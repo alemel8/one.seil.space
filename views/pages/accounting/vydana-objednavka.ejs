@@ -1,0 +1,186 @@
+<%
+  const kc = n => Number(n || 0).toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const den = d => d ? new Date(d).toLocaleDateString('cs-CZ') : '–';
+  const jmenoUzivatele = u => ((u.first_name || '') + ' ' + (u.last_name || '')).trim() || u.email || '';
+  const jmeno = jmenoUzivatele(podklad);
+  const mista = lokality.map(l => [l.city, l.country].filter(Boolean).join(', '));
+  const stavLabel = (PODKLAD_STAVY.find(s => s[0] === podklad.status) || [, podklad.status])[1];
+  const mena = podklad.currency || 'CZK';
+
+  // Režim úprav (docs/moduly.md): jeden formulář záznamu, pole leží na více
+  // kartách přes form=, aby se nevnořil formulář příloh.
+  const CESTA = '/ucetnictvi/vydane-objednavky';
+  const urlZpet = CESTA + '/' + podklad.id;
+  const rezim = rezimUprav ? 'upravy' : 'zobrazeni';
+  const F = 'formObjednavka';
+  const nadpis = (podklad.kody || []).join(', ') || podklad.title || 'Vydaná objednávka';
+  // Pole čísla faktury ukazuje navázanou fakturu; routa podle něj pozná, že se vazba nemění.
+  const cisloFaktury = podklad.invoice_id ? (podklad.faktura_cislo || '') : (podklad.invoice_number || '');
+  const lideMoznosti = kVyberu.map(u => [u.public_id, jmenoUzivatele(u) + (u.is_active ? '' : ' (neaktivní)')]);
+  const MAX_CASTKA = 9999999999.99;
+%>
+
+<form method="post" action="<%= urlZpet %>" id="<%= F %>" class="upravitelne" autocomplete="off"></form>
+
+<div class="detail" data-rezim="<%= rezim %>">
+<div class="page-header">
+  <div class="page-header-left">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+      <h1><%= nadpis %></h1>
+      <span class="badge badge-<%= tonStavu(podklad.status) %>"><%= stavLabel %></span>
+    </div>
+    <p>
+      <%= mista.join(' · ') %><% if (mista.length) { %> · <% } %>
+      <% if (user.can('lide.tym')) { %>
+      <a href="/lide/tym/<%= podklad.public_id %>?tab=podklady" style="color:var(--link);text-decoration:none;"><%= jmeno %></a>
+      <% } else { %><%= jmeno %><% } %>
+      · <%= den(podklad.report_date) %>
+    </p>
+  </div>
+  <div class="page-header-akce">
+    <a href="<%= CESTA %>" class="btn btn-outline" data-zpet>← Na objednávky</a>
+    <%- include('../../includes/upravit', { formular: F, urlUpravit: '?upravit=1', urlZpet }) %>
+  </div>
+</div>
+
+<% if (saved) { %>
+<div data-hlaska class="jen-zobrazeni" style="background:#dcfce7;color:#166534;border:1px solid #bbf7d0;padding:10px 16px;border-radius:8px;margin-bottom:16px;">✓ Uloženo</div>
+<% } %>
+<% if (error) { %>
+<div data-hlaska style="background:var(--danger-bg);color:var(--danger);padding:10px 16px;border-radius:8px;margin-bottom:16px;">⚠ <%= error %></div>
+<% } %>
+
+<div class="vo-grid">
+
+  <div>
+    <div class="card" style="margin-bottom:20px;">
+      <div class="card-header"><h2 style="font-size:15px;font-weight:600;margin:0;">Rozpis práce a výdajů</h2></div>
+      <div class="card-body">
+        <%- include('../../includes/pole', { pole: { label: 'Rozpis práce a výdajů', name: 'breakdown', typ: 'textarea', rows: 8, form: F,
+          value: podklad.breakdown, skrytyPopisek: true, tridaHodnoty: 'pole-mono',
+          placeholder: 'Práce 135 h × 320 = 43 200,–' } }) %>
+        <% if (podklad.airtable_id && podklad.breakdown) { %>
+        <div class="jen-zobrazeni" style="margin-top:12px;font-size:12px;color:var(--text-muted);">
+          Text tak, jak byl v Airtable – záměrně se nepřepisoval do řádků,
+          aby se u starých objednávek nezkomolila čísla.
+        </div>
+        <% } %>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:20px;">
+      <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;">
+        <h2 style="font-size:15px;font-weight:600;margin:0;">Doklady k objednávce</h2>
+        <span style="font-size:13px;color:var(--text-muted);"><%= soubory.length %> souborů</span>
+      </div>
+      <div class="card-body">
+        <%- include('../../includes/prilohy', { soubory, KATEGORIE_PRILOH }) %>
+
+        <%# Samostatný formulář, ne součást formuláře záznamu: nahrání stránku načte
+            znovu, proto jen v zobrazení, ať nezmizí rozepsané úpravy. %>
+        <form method="post" action="<%= urlZpet %>/prilohy" enctype="multipart/form-data"
+              class="jen-zobrazeni vo-nahrat">
+          <select name="category" class="form-select" aria-label="Druh dokladu">
+            <% KATEGORIE_OBJEDNAVKY.forEach(function (k) { %>
+            <option value="<%= k %>" <%= k === 'vydajovy_doklad' ? 'selected' : '' %>><%= KATEGORIE_PRILOH[k] %></option>
+            <% }) %>
+          </select>
+          <input type="file" name="soubory" multiple required class="form-control" aria-label="Soubory">
+          <button type="submit" class="btn btn-outline">Nahrát</button>
+        </form>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header"><h2 style="font-size:15px;font-weight:600;margin:0;">Poznámka</h2></div>
+      <div class="card-body">
+        <%- include('../../includes/pole', { pole: { label: 'Poznámka', name: 'notes', typ: 'textarea', rows: 3, form: F,
+          value: podklad.notes, skrytyPopisek: true } }) %>
+      </div>
+    </div>
+  </div>
+
+  <div>
+    <div class="card" style="margin-bottom:20px;">
+      <div class="card-header"><h2 style="font-size:15px;font-weight:600;margin:0;">Objednávka</h2></div>
+      <div class="card-body" style="display:flex;flex-direction:column;gap:14px;">
+        <%- include('../../includes/pole', { pole: { label: 'Komu', name: 'osoba', typ: 'select', form: F, required: true,
+          moznosti: lideMoznosti, value: podklad.public_id } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Označení', name: 'title', form: F, value: podklad.title,
+          placeholder: 'např. Servis linky, Hamburg' } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Čísla zakázek', name: 'kody', form: F, tridaHodnoty: 'pole-mono',
+          value: (podklad.kody || []).join(', '), hint: 'Víc čísel oddělte čárkou.' } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Lokalita', name: 'lokality', typ: 'textarea', rows: 2, form: F,
+          value: lokalityPole, zobraz: mista.join(' · '), placeholder: 'Hamburg, Německo',
+          hint: 'Jedna lokalita na řádek ve tvaru Město, Země.' } }) %>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <%- include('../../includes/pole', { pole: { label: 'Datum', name: 'report_date', typ: 'date', form: F, required: true,
+            value: podklad.report_date } }) %>
+          <%- include('../../includes/pole', { pole: { label: 'Stav', name: 'status', typ: 'select', form: F,
+            moznosti: PODKLAD_STAVY, value: podklad.status } }) %>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header"><h2 style="font-size:15px;font-weight:600;margin:0;">K fakturaci</h2></div>
+      <div class="card-body">
+        <div class="jen-zobrazeni" style="font-family:var(--font-mono);font-size:22px;font-weight:600;color:var(--success);margin-bottom:12px;">
+          <%= kc(podklad.total_amount) %> <%= mena === 'CZK' ? 'Kč' : mena %>
+        </div>
+
+        <%# Inline display by přebil skrytí .jen-upravy, proto sloupec až uvnitř. %>
+        <div class="jen-upravy"><div style="display:flex;flex-direction:column;gap:14px;">
+          <div style="display:grid;grid-template-columns:1fr 90px;gap:12px;">
+            <%- include('../../includes/pole', { pole: { label: 'Částka', name: 'total_amount', typ: 'number', form: F,
+              step: '0.01', min: 0, max: MAX_CASTKA, value: podklad.total_amount } }) %>
+            <%- include('../../includes/pole', { pole: { label: 'Měna', name: 'currency', typ: 'select', form: F,
+              moznosti: MENY, value: mena } }) %>
+          </div>
+          <%- include('../../includes/pole', { pole: { label: 'Číslo vydané faktury', name: 'invoice_number', form: F,
+            value: cisloFaktury, tridaHodnoty: 'pole-mono',
+            hint: 'Faktura klientovi. Když je v systému, objednávka se na ni naváže.' } }) %>
+        </div></div>
+
+        <div class="jen-zobrazeni">
+        <% if (podklad.invoice_id) { %>
+          <dl style="display:grid;grid-template-columns:auto 1fr;gap:8px 16px;font-size:13.5px;margin:0;">
+            <dt style="color:var(--text-muted);">Faktura</dt>
+            <dd><a href="/ucetnictvi/vydane-faktury/<%= podklad.invoice_id %>" style="color:var(--link);text-decoration:none;"><%= podklad.faktura_cislo %></a></dd>
+            <dt style="color:var(--text-muted);">Stav</dt>
+            <dd><%= podklad.faktura_stav %></dd>
+            <dt style="color:var(--text-muted);">Vystavena</dt>
+            <dd><%= den(podklad.faktura_datum) %></dd>
+            <dt style="color:var(--text-muted);">Částka</dt>
+            <dd style="font-family:var(--font-mono);"><%= kc(podklad.faktura_castka) %></dd>
+          </dl>
+          <% if (Math.abs(Number(podklad.faktura_castka) - Number(podklad.total_amount)) > 1) { %>
+          <div style="margin-top:12px;background:var(--info-bg);color:var(--info);border-radius:8px;padding:10px 12px;font-size:12.5px;">
+            Faktura klientovi je na jinou částku než objednávka – to je běžné,
+            klientovi se účtuje jiná sazba než technikovi.
+          </div>
+          <% } %>
+        <% } else if (podklad.invoice_number) { %>
+          <div style="background:var(--warning-bg);color:#92400e;border-radius:8px;padding:10px 12px;font-size:12.5px;">
+            Faktura <strong><%= podklad.invoice_number %></strong> není v systému.
+            <% if (podklad.airtable_id) { %>PDF z Airtable je uložené mezi doklady vlevo.<% } %>
+          </div>
+        <% } else { %>
+          <div style="color:var(--text-muted);font-size:13px;">Faktura zatím není vystavena.</div>
+        <% } %>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<%- include('../../includes/upravit', { paticka: true, formular: F, urlZpet }) %>
+</div>
+
+<style>
+.vo-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 24px; align-items: start; }
+@media (max-width: 900px) { .vo-grid { grid-template-columns: 1fr; } }
+.vo-nahrat { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+.vo-nahrat .form-select { width: auto; flex: 0 0 auto; }
+.vo-nahrat .form-control { flex: 1 1 200px; min-width: 0; }
+</style>

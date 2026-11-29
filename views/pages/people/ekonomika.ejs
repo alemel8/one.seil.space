@@ -33,7 +33,7 @@
       <tbody>
         <% if (!lide.length) { %>
           <tr><td colspan="5" style="text-align:center;padding:48px;color:var(--text-muted);">
-            Zatím nikdo nemá fakturační podklady ani mzdy
+            Zatím nikdo nemá vydané objednávky ani mzdy
           </td></tr>
         <% } %>
         <% lide.forEach(function (u) { %>
@@ -42,7 +42,7 @@
             <strong style="color:var(--text-primary);"><%= jmeno(u) %></strong>
             <% if (!u.is_active) { %><span class="badge" style="background:var(--danger-bg);color:#991b1b;margin-left:8px;">Neaktivní</span><% } %>
             <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">
-              <%= u.ucet.prijmyPocet %> podkladů · <%= u.ucet.vydajePocet %> mezd · <%= u.ucet.ostatniPocet %> plateb
+              <%= u.ucet.prijmyPocet %> objednávek · <%= u.ucet.vydajePocet %> mezd · <%= u.ucet.ostatniPocet %> plateb
             </div>
           </td>
           <td style="text-align:right;font-family:var(--font-mono);font-size:13px;color:var(--success);"><%= kc(u.ucet.prijmy) %></td>

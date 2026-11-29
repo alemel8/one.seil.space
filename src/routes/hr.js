@@ -6,10 +6,8 @@
 
 import { getDb } from '../db.js';
 import {
-  osobniUctyVsech, mzdyPrehled, mzdoveRoky, podkladyPrehled, podkladySouhrn,
-  mzdaDetail, podkladDetail, PODKLAD_STAVY, KATEGORIE_PRILOH,
+  osobniUctyVsech, mzdyPrehled, mzdoveRoky, mzdaDetail, KATEGORIE_PRILOH,
 } from '../hr.js';
-import { parametr, strankovani } from '../strankovani.js';
 
 export default async function hrRoutes(fastify) {
   const sql = getDb();
@@ -69,37 +67,6 @@ export default async function hrRoutes(fastify) {
     }, { layout: 'layouts/base.ejs' });
   });
 
-  // ── Detail fakturačního podkladu ─────────────────────────────
-  fastify.get('/lide/podklady/:id', async (request, reply) => {
-    const data = await podkladDetail(sql, request.params.id);
-    if (!data) return reply.code(404).send('Podklad nenalezen');
-    return reply.view('pages/people/podklad-detail.ejs', {
-      pageTitle: 'Fakturační podklad', currentPath: '/lide/podklady',
-      user: request.user, ...data, KATEGORIE_PRILOH, PODKLAD_STAVY,
-    }, { layout: 'layouts/base.ejs' });
-  });
-
-  // ── Fakturační podklady ──────────────────────────────────────
-  fastify.get('/lide/podklady', async (request, reply) => {
-    const stav = parametr(request.query.stav);
-    const filtry = {
-      q: parametr(request.query.q),
-      stav: PODKLAD_STAVY.some(s => s[0] === stav) ? stav : '',
-      osoba: parametr(request.query.osoba),
-    };
-    const { pocet, celkem } = await podkladySouhrn(sql, filtry);
-    const strany = strankovani({
-      cesta: '/lide/podklady', query: request.query, celkem: pocet, zachovat: ['q', 'stav', 'osoba'],
-    });
-    const [podklady, lide] = await Promise.all([
-      podkladyPrehled(sql, filtry, { limit: strany.naStranku, offset: strany.offset }),
-      sql`SELECT DISTINCT u.public_id, u.first_name, u.last_name
-            FROM users u JOIN hr_work_reports w ON w.user_id = u.id ORDER BY u.last_name`,
-    ]);
-
-    return reply.view('pages/people/podklady.ejs', {
-      pageTitle: 'Fakturační podklady', currentPath: '/lide/podklady',
-      user: request.user, podklady, total: pocet, strany, lide, filtry, celkem, PODKLAD_STAVY,
-    }, { layout: 'layouts/base.ejs' });
-  });
+  // Fakturační podklady se přestěhovaly do Účetnictví jako Vydané objednávky
+  // (src/routes/vydane-objednavky.js), staré adresy přesměrovává tamtéž.
 }

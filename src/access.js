@@ -45,7 +45,10 @@ export const ACCESS_SECTIONS = [
     label: 'Účetnictví',
     items: [
       { key: 'ucetnictvi.prehled',         label: 'Finanční přehled', path: '/ucetnictvi/prehled' },
-      { key: 'ucetnictvi.objednavky',      label: 'Objednávky',       path: '/ucetnictvi/objednavky', extraPaths: ['/ucetnictvi/migrace'] },
+      { key: 'ucetnictvi.objednavky',      label: 'Přijaté objednávky', path: '/ucetnictvi/objednavky', extraPaths: ['/ucetnictvi/migrace'] },
+      // Dřív Fakturační podklady v Lidé & Kultura (klíč lide.podklady, migrace 054).
+      // Částky jsou výdělky konkrétních lidí, proto zůstává jen pro správce.
+      { key: 'ucetnictvi.vydane-objednavky', label: 'Vydané objednávky', path: '/ucetnictvi/vydane-objednavky', adminOnly: true },
       { key: 'ucetnictvi.prijate-faktury', label: 'Přijaté faktury',  path: '/ucetnictvi/prijate-faktury' },
       { key: 'ucetnictvi.vydane-faktury',  label: 'Vydané faktury',   path: '/ucetnictvi/vydane-faktury' },
       { key: 'ucetnictvi.upominky',        label: 'Upomínky',         path: '/ucetnictvi/upominky' },
@@ -107,7 +110,6 @@ export const ACCESS_SECTIONS = [
       { key: 'lide.tym',       label: 'Tým',                 path: '/lide/tym' },
       { key: 'lide.ekonomika', label: 'Ekonomika lidí',      path: '/lide/ekonomika', defaultDeny: true },
       { key: 'lide.mzdy',      label: 'Mzdy',                path: '/lide/mzdy',      defaultDeny: true },
-      { key: 'lide.podklady',  label: 'Fakturační podklady', path: '/lide/podklady' },
       // Editor přístupů si nelze odebrat – viz isAllowed()
       { key: 'lide.pristupy',  label: 'Přístupy',            path: '/lide/pristupy', locked: true },
     ],

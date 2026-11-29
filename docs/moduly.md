@@ -485,7 +485,41 @@ Typy firem: Zákazník, Dodavatel, Partner, Jiný. Každý kontakt může mít m
 
 ---
 
+## Vydané objednávky (`src/routes/vydane-objednavky.js`)
+
+Dřív Fakturační podklady v Lidé & Kultura, od 29. 11. 2026 v Účetnictví a s možností
+založit nový záznam a upravit stávající. Data zůstala v `hr_work_reports`
+(s `hr_work_report_projects` a `hr_work_report_locations`), dotazy jsou v `src/hr.js`.
+Položka katalogu `ucetnictvi.vydane-objednavky` je `adminOnly`, protože částky jsou
+výdělky konkrétních lidí. Migrace 054 na ni převedla uložená práva z `lide.podklady`.
+
+| Route | Popis |
+|---|---|
+| `GET /ucetnictvi/vydane-objednavky` | Seznam s filtrem (hledání i v číslech zakázek, člověk, stav) a modalem nové objednávky |
+| `POST /ucetnictvi/vydane-objednavky/vytvorit` | Založení, multipart: pole a soubory `rozpis` a `doklady` |
+| `GET /ucetnictvi/vydane-objednavky/:id` | Detail v režimu úprav |
+| `POST /ucetnictvi/vydane-objednavky/:id` | Uložení všech polí formuláře |
+| `POST /ucetnictvi/vydane-objednavky/:id/prilohy` | Nahrání dokladů zvoleného druhu |
+| `GET /lide/podklady`, `/lide/podklady/:id` | 301 na nové adresy, i s filtrem |
+
+- Čísla zakázek jsou v jednom poli oddělená čárkou, lokality po řádcích ve tvaru
+  „Město, Země“ (země za poslední čárkou). Uložení oba seznamy přepíše celé.
+- Číslo vydané faktury: existuje-li faktura toho čísla (`type = 'issued'`), objednávka
+  se na ni naváže, jinak zůstane jen číslo a detail ho ukáže s varováním. Pole ukazuje
+  číslo navázané faktury; dokud ho nikdo nezmění, vazba i uložené `invoice_number`
+  zůstávají, i když se faktura mezitím přečíslovala.
+- Přílohy jen v druzích `rozpis_prace`, `vydajovy_doklad` a `vystavena_faktura`: mzdová
+  kategorie by pod objednávkou obešla právo na Mzdy. Stahují se přes
+  `/doklady/priloha/:id` s právem `ucetnictvi.vydane-objednavky`.
+- Rozpis a poznámka se ukládají doslova, bez `trim()`, jinak by Uložit beze změny
+  přepsalo rozpis převzatý z Airtable.
+
+---
+
 ## Objednávky – Toneráček (`src/routes/toneracek.js`)
+
+V menu Účetnictví se jmenují **Přijaté objednávky** (celkový přehled bez `?eshop=`
+má týž nadpis), na rozdíl od Vydaných objednávek výše.
 
 | Route | Popis |
 |---|---|
@@ -696,7 +730,7 @@ Přehled toho, co konkrétní člověk vidí, je na `/lide/tym/:id?tab=pristupy`
 
 ### Detail člena – serverové záložky
 
-Záložky podléhají přístupové matici, strážce vidí jen cestu, ne `?tab=`: Mzdy a Hodiny chtějí `lide.mzdy`, Ekonomika a Platby `lide.ekonomika`, Podklady `lide.podklady`. Bez práva není záložka v pruhu a `?tab=` otevře Detail. Totéž platí pro cizí osobní přílohy na `/doklady/priloha/:id`.
+Záložky podléhají přístupové matici, strážce vidí jen cestu, ne `?tab=`: Mzdy a Hodiny chtějí `lide.mzdy`, Ekonomika a Platby `lide.ekonomika`, Objednávky (`?tab=podklady`) `ucetnictvi.vydane-objednavky`. Bez práva není záložka v pruhu a `?tab=` otevře Detail. Totéž platí pro cizí osobní přílohy na `/doklady/priloha/:id`.
 
 Detail běží na `?tab=` se serverovým renderem (vzor z `views/pages/projects/detail.ejs`),
 ne na klientském přepínání. Každá záložka si nese vlastní dotaz, takže se
@@ -706,7 +740,7 @@ načítá jen ta otevřená, a počty do popisků jdou spočítat jen na serveru
 |---|---|
 | `detail`, `banka` | osobní údaje, bankovní spojení |
 | `ekonomika` | příjmy − výdaje − platby = zůstatek + poslední pohyby ze všech tří zdrojů |
-| `podklady` | fakturační podklady s vazbou na vydanou fakturu |
+| `podklady` | vydané objednávky (dřív fakturační podklady) s vazbou na vydanou fakturu, popisek Objednávky |
 | `mzdy` | mzdové listy; měsíc se dvěma listy je označený |
 | `vydaje` | platby mimo mzdu (zálohy, proplacené nákupy) |
 | `dokumenty` | osobní a smluvní dokumenty |
@@ -723,7 +757,7 @@ Dotazy nad ním jsou v `src/hr.js`. Airtable to nepojmenoval, ale je to běžný
 vyplatilo. Pozor na dvě různá čísla se stejným jménem – do zůstatku patří
 `paid_total + cash_paid` (co odešlo z účtu), do nákladů firmy `company_cost`.
 
-Zůstatek se ukazuje jen tomu, kdo má fakturační podklady. U dohodáře žádná
+Zůstatek se ukazuje jen tomu, kdo má vydané objednávky (dřív fakturační podklady). U dohodáře žádná
 příjmová strana není a rozdíl by byl jen záporným součtem výplat; místo něj
 je odpracovaný čas a odměna.
 
@@ -923,7 +957,7 @@ Odkaz Duplikovat na detailu vede na `GET /ucetnictvi/vydane-faktury?duplikovat=<
 
 ### Smazání vydaného dokladu
 
-Tlačítko Smazat na detailu je jen u dokladu bez překážky, jinak karta Akce řekne proč; totéž kontroluje `prekazkaSmazani()` při POSTu pod zámkem řádku. Smazat nejde doklad se stavem V POHODĚ nebo Odesláno (XML má účetní a import se tady nepozná), doklad k objednávce e-shopu, doklad se spárovanou platbou nebo fakturačním podkladem a zálohová faktura, ze které vznikla vydaná.
+Tlačítko Smazat na detailu je jen u dokladu bez překážky, jinak karta Akce řekne proč; totéž kontroluje `prekazkaSmazani()` při POSTu pod zámkem řádku. Smazat nejde doklad se stavem V POHODĚ nebo Odesláno (XML má účetní a import se tady nepozná), doklad k objednávce e-shopu, doklad se spárovanou platbou nebo vydanou objednávkou a zálohová faktura, ze které vznikla vydaná.
 
 S dokladem zmizí položky, historie e-mailů a upomínky. Když byl poslední v řadě a e-mailem neodešel, čítač se vrátí a číslo dostane další doklad. Jinak v řadě zůstane díra, opravit ji jde v Číselných řadách. Smazání se zapisuje do logu s číslem a uživatelem.
 
@@ -945,7 +979,7 @@ const radky = await sql`… ORDER BY datum DESC, id DESC LIMIT ${strany.naStrank
 - Akce v řádku vrací na `strany.aktualni`, návratovou adresu z formuláře kontroluje `bezpecnyNavrat` (`src/navrat.js`).
 - Výběr řádků pro export platí pro jednu stránku. Na víc dokladů se zvětší počet řádků.
 
-Kde stránkování je: přijaté, vydané a zálohové faktury, upomínky, účtenky, banka, objednávky, firmy a kontakty včetně jejich objednávek a faktur, úkoly a měření na úkolu, projekty, podklady, záložky člena (podklady, mzdy, platby), ruční náklady a běhy marketingu.
+Kde stránkování je: přijaté, vydané a zálohové faktury, upomínky, účtenky, banka, objednávky, firmy a kontakty včetně jejich objednávek a faktur, úkoly a měření na úkolu, projekty, vydané objednávky, záložky člena (objednávky, mzdy, platby), ruční náklady a běhy marketingu.
 Vědomě bez něj: přehledy se součty, mřížka mezd, přístupová matice, krátké číselníky a konfigurace (řady, účetní osnova, šablony faktur, e-shopy, healthchecky) a import z Google Disku, kde výběr potřebuje všechny řádky.
 
 `← Zpět` s atributem `data-zpet` vede tam, odkud člověk na záznam přišel, i se stránkou a filtrem, a přežije uložení (`public/js/app.js`). Řádek tabulky je `<tr data-href>` se skutečným odkazem `.radek-odkaz` v buňce; ovládací prvky a buňky s `data-bez-prokliku` klik nepřebírají.
@@ -965,7 +999,7 @@ Přijaté a vydané faktury a účtenky mají společný filtr: `src/filtr-dokla
 Pruh je jediný `views/includes/zalozky.ejs`, klíč ověřuje `zalozka()` ze `src/zalozky.js`: neznámý klíč i pole z `?tab=a&tab=b` otevřou první záložku. Formulář na záložce má vlastní id a vlastní POST, který zapisuje jen své sloupce a vrací se na `?tab=X&saved=1`. Tužka musí nést `tab`, jinak se tiše vypne kontrola při Uložit.
 
 Kde záložky jsou: detail e-shopu, Nastavení firmy, Můj profil (Osobní údaje, Heslo, Notifikace; `/nastaveni` přesměruje na Notifikace), Healthchecky (Sledované aplikace, Notifikace), detail firmy, kontaktu, projektu a člena, přehled marketingu (`?tab=prehled|kanaly|vyhledavani`, jen ke čtení), upomínky podle stavu (`?status=ceka|odeslana|zrusena|vse`), vydané a zálohové faktury (`?typ=zalohove`).
-Vědomě bez záložek: faktura, účtenka, objednávka, úkol, mzda a podklad, kde je potřeba vidět údaje současně, a přístupová matice.
+Vědomě bez záložek: faktura, účtenka, objednávka, úkol, mzda a vydaná objednávka, kde je potřeba vidět údaje současně, a přístupová matice.
 
 ### Přehledy e-shopů (dlaždice, logo, pohyb)
 
@@ -1076,7 +1110,7 @@ Kde režim je: detail e-shopu (čtyři záložky), firma (základní informace
 a poznámky – ty mají vlastní `POST /crm/firmy/:id/poznamky`, aby formulář
 jen s textarea nepřepisoval zbytek řádku), projekt, podprojekt, člen týmu
 (detail, bankovní účet), Můj profil (osobní údaje), Nastavení firmy (všechny čtyři záložky),
-účtenka a přijatá faktura. **Vydaná faktura** zůstává u modalu – její úprava
+účtenka, přijatá faktura a vydaná objednávka. **Vydaná faktura** zůstává u modalu – její úprava
 obsahuje editor položek, který do karet detailu nepatří.
 
 Zvláštnosti jednotlivých stránek:

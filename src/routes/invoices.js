@@ -461,7 +461,7 @@ const PROC_NELZE_SMAZAT = {
   pohoda:     'Doklad je v POHODĚ nebo se pro ni exportoval.',
   objednavka: 'Doklad patří k objednávce e-shopu.',
   banka:      'Doklad je spárovaný s platbou v bance. Nejdřív platbu odpárujte.',
-  podklad:    'Doklad je navázaný na fakturační podklad.',
+  podklad:    'Doklad je navázaný na vydanou objednávku.',
   zalohova:   'Ze zálohové faktury už vznikla vydaná faktura.',
 };
 

@@ -1,0 +1,288 @@
+// Vydané objednávky v Účetnictví – dřív Fakturační podklady v Lidé & Kultura.
+//
+// Záznam je pořád tentýž řádek hr_work_reports: komu je práce objednaná, čísla
+// zakázek, lokality, rozpis práce a výdajů, částka a vazba na vydanou fakturu
+// klientovi. Mění se jen místo v menu, název a to, že jde založit nový záznam
+// a upravit stávající (dřív byly podklady jen k nahlédnutí z Airtable).
+//
+// Jen pro správce: částky jsou výdělky konkrétních lidí. Položka katalogu je
+// adminOnly a tenhle hook to drží i pro staré adresy /lide/podklady.
+
+import { getDb, generateId } from '../db.js';
+import {
+  podkladyPrehled, podkladySouhrn, podkladDetail, PODKLAD_STAVY, KATEGORIE_PRILOH,
+} from '../hr.js';
+import { addAttachment, isArchivableMime } from '../attachments.js';
+import { rozdelLokalitu } from '../airtable-map.js';
+import { rezimUprav } from '../upravy.js';
+import { jenDatum, prazskeDatum } from '../prazsky-cas.js';
+import { parametr, strankovani } from '../strankovani.js';
+
+export const CESTA = '/ucetnictvi/vydane-objednavky';
+export const MENY = ['CZK', 'EUR', 'USD'];
+// Přílohy, které k objednávce patří. Mzdové kategorie sem nesmí – výplatní
+// páska pod objednávkou by obešla právo na Mzdy.
+export const KATEGORIE_OBJEDNAVKY = ['rozpis_prace', 'vydajovy_doklad', 'vystavena_faktura'];
+const MAX_CASTKA = 9999999999.99; // NUMERIC(12,2)
+
+// Text hlášky nikdy nejde z adresy, jen kód.
+const CHYBY = {
+  __proto__: null,
+  osoba: 'Vyberte, komu je objednávka vydaná.',
+  datum: 'Datum musí být skutečný kalendářní den.',
+  castka: 'Částka musí být číslo, nesmí být záporná ani větší než 9 999 999 999,99.',
+  soubor: 'Vyberte aspoň jeden soubor.',
+};
+
+/** „A-1, B-2; C-3“ → ['A-1', 'B-2', 'C-3'] bez prázdných a duplicit. */
+export function rozdelKody(text) {
+  return [...new Set(String(text ?? '').split(/[,;\n]/).map(s => s.trim()).filter(Boolean))];
+}
+
+/** Řádek „Město, Země“ na lokalitu; víc lokalit = víc řádků. Dělí se na poslední čárce. */
+export function rozdelLokality(text) {
+  const videne = new Set();
+  return String(text ?? '').split(/\r?\n/)
+    .map(rozdelLokalitu)
+    .filter(l => l.city)
+    .filter(l => {
+      const k = `${l.city}\u0000${l.country}`;
+      if (videne.has(k)) return false;
+      videne.add(k);
+      return true;
+    });
+}
+
+/** Lokality do textového pole: jedna na řádek, stejně jako je rozdelLokality() čte. */
+export function lokalityDoPole(lokality) {
+  return (lokality || []).map(l => [l.city, l.country].filter(Boolean).join(', ')).join('\n');
+}
+
+function castkaZFormulare(hodnota) {
+  const s = String(hodnota ?? '').replace(/\s/g, '').replace(',', '.');
+  if (s === '') return 0;
+  const n = Number(s);
+  return Number.isFinite(n) && n >= 0 && n <= MAX_CASTKA ? Math.round(n * 100) / 100 : null;
+}
+
+export default async function vydaneObjednavkyRoutes(fastify) {
+  const sql = getDb();
+
+  fastify.addHook('preHandler', async (request, reply) => {
+    if (!request.user?.is_admin) return reply.code(403).send('Přístup odepřen');
+  });
+
+  // Komu jde objednávku vydat: aktivní lidé a k tomu ten, komu už patří
+  // (i vypnutý účet, jinak by ho výběr potichu přepsal prvním v seznamu).
+  async function lideKVyberu(userId = null) {
+    return sql`
+      SELECT public_id, first_name, last_name, email, is_active
+        FROM users
+       WHERE is_active OR id = ${userId}
+       ORDER BY last_name, first_name, id
+    `;
+  }
+
+  async function nactiFormular(request) {
+    if (!request.isMultipart()) return { fields: request.body || {}, soubory: [] };
+    const fields = {};
+    const soubory = [];
+    for await (const part of request.parts()) {
+      if (part.type === 'file') {
+        const buf = await part.toBuffer();
+        if (buf.length && isArchivableMime(part.mimetype)) {
+          soubory.push({ pole: part.fieldname, buf, mime: part.mimetype, originalName: part.filename });
+        }
+      } else {
+        fields[part.fieldname] = part.value;
+      }
+    }
+    return { fields, soubory };
+  }
+
+  /** Pole formuláře na sloupce. Vrací { hodnoty } nebo { chyba } s kódem z CHYBY. */
+  async function prectiPole(b) {
+    const [osoba] = await sql`SELECT id FROM users WHERE public_id = ${parametr(b.osoba)}`;
+    if (!osoba) return { chyba: 'osoba' };
+    const datum = jenDatum(parametr(b.report_date));
+    if (!datum) return { chyba: 'datum' };
+    const castka = castkaZFormulare(b.total_amount);
+    if (castka === null) return { chyba: 'castka' };
+    const stav = parametr(b.status);
+    const mena = parametr(b.currency);
+    return {
+      hodnoty: {
+        user_id: osoba.id,
+        report_date: datum,
+        title: parametr(b.title).trim(),
+        // Víceřádkový text bez trim(): rozpis z Airtable se ukládal doslova
+        // a Uložit beze změny ho nesmí přepsat (ani koncový řádek).
+        breakdown: String(b.breakdown ?? '').replace(/\r\n/g, '\n'),
+        total_amount: castka,
+        currency: MENY.includes(mena) ? mena : 'CZK',
+        status: PODKLAD_STAVY.some(s => s[0] === stav) ? stav : 'rozpracovano',
+        notes: String(b.notes ?? '').replace(/\r\n/g, '\n'),
+      },
+      kody: rozdelKody(b.kody),
+      lokality: rozdelLokality(b.lokality),
+      cisloFaktury: parametr(b.invoice_number).trim(),
+    };
+  }
+
+  /** Číslo vydané faktury → její id. Bez shody zůstane jen číslo, detail ho ukáže s varováním. */
+  async function fakturaPodleCisla(cislo) {
+    if (!cislo) return null;
+    const [f] = await sql`
+      SELECT id FROM accounting_invoices
+       WHERE type = 'issued' AND number = ${cislo}
+       ORDER BY issue_date DESC NULLS LAST, id DESC LIMIT 1
+    `;
+    return f?.id ?? null;
+  }
+
+  async function ulozVazby(tx, id, { kody, lokality }) {
+    await tx`DELETE FROM hr_work_report_projects  WHERE report_id = ${id}`;
+    await tx`DELETE FROM hr_work_report_locations WHERE report_id = ${id}`;
+    for (const kod of kody) {
+      await tx`INSERT INTO hr_work_report_projects (report_id, project_code)
+               VALUES (${id}, ${kod}) ON CONFLICT DO NOTHING`;
+    }
+    for (const l of lokality) {
+      await tx`INSERT INTO hr_work_report_locations (report_id, city, country)
+               VALUES (${id}, ${l.city}, ${l.country}) ON CONFLICT DO NOTHING`;
+    }
+  }
+
+  async function ulozPrilohy(request, id, soubory, kategorie) {
+    for (const s of soubory) {
+      await addAttachment(sql, 'work_report', id, {
+        ...s, category: kategorie(s), baseName: 'objednavka',
+        uploadedBy: request.user.id, log: request.log,
+      }).catch(err => request.log.error({ err, objednavka: id }, 'přílohu objednávky se nepodařilo uložit'));
+    }
+  }
+
+  // ── Staré adresy z Lidé & Kultura ────────────────────────────
+  // Záložky v prohlížeči a odkazy v e-mailech vedou dál, i s filtrem.
+  const dotaz = (url) => { const i = url.indexOf('?'); return i === -1 ? '' : url.slice(i); };
+  fastify.get('/lide/podklady', async (request, reply) =>
+    reply.redirect(CESTA + dotaz(request.url), 301));
+  fastify.get('/lide/podklady/:id', async (request, reply) =>
+    reply.redirect(`${CESTA}/${encodeURIComponent(request.params.id)}${dotaz(request.url)}`, 301));
+
+  // ── Seznam ───────────────────────────────────────────────────
+  fastify.get('/ucetnictvi/vydane-objednavky', async (request, reply) => {
+    const stav = parametr(request.query.stav);
+    const filtry = {
+      q: parametr(request.query.q),
+      stav: PODKLAD_STAVY.some(s => s[0] === stav) ? stav : '',
+      osoba: parametr(request.query.osoba),
+    };
+    const { pocet, celkem } = await podkladySouhrn(sql, filtry);
+    const strany = strankovani({
+      cesta: CESTA, query: request.query, celkem: pocet, zachovat: ['q', 'stav', 'osoba'],
+    });
+    const [podklady, lide, kVyberu] = await Promise.all([
+      podkladyPrehled(sql, filtry, { limit: strany.naStranku, offset: strany.offset }),
+      sql`SELECT DISTINCT u.public_id, u.first_name, u.last_name
+            FROM users u JOIN hr_work_reports w ON w.user_id = u.id ORDER BY u.last_name`,
+      lideKVyberu(),
+    ]);
+
+    return reply.view('pages/accounting/vydane-objednavky.ejs', {
+      pageTitle: 'Vydané objednávky', currentPath: CESTA,
+      user: request.user, podklady, total: pocet, strany, lide, filtry, celkem, PODKLAD_STAVY,
+      kVyberu, MENY, dnes: prazskeDatum(new Date()),
+      error: CHYBY[request.query.error] || null,
+    }, { layout: 'layouts/base.ejs' });
+  });
+
+  // ── Založení ─────────────────────────────────────────────────
+  fastify.post('/ucetnictvi/vydane-objednavky/vytvorit', async (request, reply) => {
+    const { fields, soubory } = await nactiFormular(request);
+    const pole = await prectiPole(fields);
+    if (pole.chyba) return reply.redirect(`${CESTA}?error=${pole.chyba}`);
+
+    const id = generateId();
+    const invoiceId = await fakturaPodleCisla(pole.cisloFaktury);
+    await sql.begin(async tx => {
+      await tx`
+        INSERT INTO hr_work_reports ${tx({
+          id, ...pole.hodnoty,
+          invoice_id: invoiceId, invoice_number: pole.cisloFaktury,
+          created_by: request.user.id, modified_by: request.user.id,
+        })}
+      `;
+      await ulozVazby(tx, id, pole);
+    });
+
+    // Rozpis práce a výdajové doklady mají každý své pole, kategorie jde z něj.
+    await ulozPrilohy(request, id, soubory.filter(s => s.pole === 'rozpis' || s.pole === 'doklady'),
+      s => (s.pole === 'rozpis' ? 'rozpis_prace' : 'vydajovy_doklad'));
+
+    request.log.info({ objednavka: id, userId: request.user.id }, 'vydaná objednávka založena');
+    return reply.redirect(`${CESTA}/${id}?saved=1`);
+  });
+
+  // ── Detail ───────────────────────────────────────────────────
+  fastify.get('/ucetnictvi/vydane-objednavky/:id', async (request, reply) => {
+    const data = await podkladDetail(sql, request.params.id);
+    if (!data) return reply.code(404).send('Objednávka nenalezena');
+    const kVyberu = await lideKVyberu(data.podklad.user_id);
+    return reply.view('pages/accounting/vydana-objednavka.ejs', {
+      pageTitle: 'Vydaná objednávka', currentPath: CESTA,
+      user: request.user, ...data, kVyberu, MENY,
+      KATEGORIE_PRILOH, KATEGORIE_OBJEDNAVKY, PODKLAD_STAVY,
+      lokalityPole: lokalityDoPole(data.lokality),
+      saved: request.query.saved === '1',
+      error: CHYBY[request.query.error] || null,
+      rezimUprav: rezimUprav(request.query),
+    }, { layout: 'layouts/base.ejs' });
+  });
+
+  // ── Uložení ──────────────────────────────────────────────────
+  // Přepisuje všechny sloupce formuláře naráz (docs/moduly.md, režim úprav).
+  fastify.post('/ucetnictvi/vydane-objednavky/:id', async (request, reply) => {
+    const id = request.params.id;
+    const [puvodni] = await sql`
+      SELECT w.id, w.invoice_id, w.invoice_number, i.number AS faktura_cislo
+        FROM hr_work_reports w LEFT JOIN accounting_invoices i ON i.id = w.invoice_id
+       WHERE w.id = ${id}
+    `;
+    if (!puvodni) return reply.code(404).send('Objednávka nenalezena');
+
+    const pole = await prectiPole(request.body || {});
+    if (pole.chyba) return reply.redirect(`${CESTA}/${encodeURIComponent(id)}?error=${pole.chyba}&upravit=1`);
+
+    // Pole ukazuje číslo navázané faktury. Když ho nikdo nezměnil, vazba zůstává,
+    // i kdyby se faktura mezitím přečíslovala nebo podklad nesl starší číslo.
+    const bezeZmeny = puvodni.invoice_id && pole.cisloFaktury === (puvodni.faktura_cislo ?? '');
+    const faktura = bezeZmeny
+      ? { invoice_id: puvodni.invoice_id, invoice_number: puvodni.invoice_number }
+      : { invoice_id: await fakturaPodleCisla(pole.cisloFaktury), invoice_number: pole.cisloFaktury };
+
+    await sql.begin(async tx => {
+      await tx`
+        UPDATE hr_work_reports SET ${tx({
+          ...pole.hodnoty, ...faktura, modified_by: request.user.id,
+        })}, modified_at = NOW()
+         WHERE id = ${id}
+      `;
+      await ulozVazby(tx, id, pole);
+    });
+    return reply.redirect(`${CESTA}/${encodeURIComponent(id)}?saved=1`);
+  });
+
+  // ── Přílohy ──────────────────────────────────────────────────
+  fastify.post('/ucetnictvi/vydane-objednavky/:id/prilohy', async (request, reply) => {
+    const id = request.params.id;
+    const [w] = await sql`SELECT id FROM hr_work_reports WHERE id = ${id}`;
+    if (!w) return reply.code(404).send('Objednávka nenalezena');
+
+    const { fields, soubory } = await nactiFormular(request);
+    if (!soubory.length) return reply.redirect(`${CESTA}/${encodeURIComponent(id)}?error=soubor`);
+    const kategorie = KATEGORIE_OBJEDNAVKY.includes(fields.category) ? fields.category : 'vydajovy_doklad';
+    await ulozPrilohy(request, id, soubory, () => kategorie);
+    return reply.redirect(`${CESTA}/${encodeURIComponent(id)}?saved=1`);
+  });
+}

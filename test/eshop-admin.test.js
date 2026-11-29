@@ -130,7 +130,7 @@ describe('seznam objednávek po e-shopech', () => {
     const res = await get(`/ucetnictvi/objednavky?q=${r}`);
     assert.equal(res.status, 200);
     const html = await res.text();
-    assert.match(html, /<h1>Objednávky<\/h1>/);
+    assert.match(html, /<h1>Přijaté objednávky<\/h1>/);
     for (const cislo of Object.values(ctx.cislo)) {
       assert.ok(html.includes(`class="radek-odkaz">${cislo}</a>`), `objednávka ${cislo} v přehledu, číslo bez #`);
     }

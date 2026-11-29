@@ -58,6 +58,14 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
       VALUES (${f.fak}, 'received', ${`PF-${r}`}, ${`Dod ${r}`}, '33333333', 'CZ33', 'A', 'B', 'C', 'Rakousko', 1000.55, 210.11, 1210.99, 'GBP', '2026-02-02', '2026-02-16', '2026-02-20', 'Zaplacena', 'N', '518', '321', FALSE)`;
     await sql`INSERT INTO accounting_invoices (id, type, number, supplier, amount, vat_amount, total_amount, currency, issue_date, status, supplier_country)
       VALUES (${f.fak2}, 'received', ${`PG-${r}`}, ${`Dod2 ${r}`}, 0, 0, 0, 'CZK', '2026-02-02', 'Nezaplacena', '')`;
+    // Vydané objednávky: neznámé číslo faktury bez vazby a vazba, jejíž faktura má jiné číslo než uložené.
+    f.vo = `kolovo${r}`; f.vo2 = `kolovp${r}`;
+    await sql`INSERT INTO hr_work_reports (id, user_id, report_date, title, breakdown, total_amount, currency, status, invoice_number, notes)
+      VALUES (${f.vo}, ${f.clen2.id}, '2026-02-03', 'Ozn', ${'Rozpis 1\nRozpis 2\n'}, 1234.5, 'EUR', 'odeslano', ${`NENI-${r}`}, ${'Pozn 1\nPozn 2'})`;
+    await sql`INSERT INTO hr_work_report_projects (report_id, project_code) VALUES (${f.vo}, 'K-1'), (${f.vo}, 'K-2')`;
+    await sql`INSERT INTO hr_work_report_locations (report_id, city, country) VALUES (${f.vo}, 'Hamburg', 'Německo'), (${f.vo}, 'Brno', '')`;
+    await sql`INSERT INTO hr_work_reports (id, user_id, report_date, total_amount, status, invoice_id, invoice_number)
+      VALUES (${f.vo2}, ${f.clen.id}, '2026-02-04', 0, 'storno', ${f.fak}, 'STARE-CISLO')`;
     [nastaveni] = await sql`SELECT * FROM company_settings ORDER BY id LIMIT 1`;
     if (!nastaveni) [f.novaNastaveni] = await sql`INSERT INTO company_settings (name) VALUES ('kolo') RETURNING id`;
     f.nastaveniId = nastaveni?.id ?? f.novaNastaveni.id;
@@ -75,6 +83,7 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
     if (nastaveni) await sql`UPDATE company_settings SET ${sql(nastaveni, ...FIRMA_SLOUPCE, 'updated_at')} WHERE id = ${nastaveni.id}`;
     else if (f.novaNastaveni) await sql`DELETE FROM company_settings WHERE id = ${f.novaNastaveni.id}`;
     await sql`DELETE FROM session WHERE sid = ${session?.sid ?? ''}`;
+    await sql`DELETE FROM hr_work_reports WHERE id = ANY(${[f.vo ?? '', f.vo2 ?? '']})`;
     await sql`DELETE FROM accounting_invoices WHERE id = ANY(${[f.fak ?? '', f.fak2 ?? '']})`;
     await sql`DELETE FROM receipts WHERE id = ANY(${[f.uct?.id ?? 0, f.uct2?.id ?? 0]})`;
     await sql`DELETE FROM project_items WHERE id = ${f.item ?? ''}`;
@@ -117,6 +126,13 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
   test('účtenka, Reprezentace a forma mimo nabídku: route přepíše formu i odpočet', () => kolo(`/ucetnictvi/uctenky/${f.uct2.id}?upravit=1`, radek('receipts', f.uct2.id), { ocekavane: { payment_method: 'Hotovost', vat_deductible: false } }));
   test('přijatá faktura', () => kolo(`/ucetnictvi/prijate-faktury/${f.fak}?upravit=1`, radek('accounting_invoices', f.fak)));
   test('přijatá faktura s prázdným státem', () => kolo(`/ucetnictvi/prijate-faktury/${f.fak2}?upravit=1`, radek('accounting_invoices', f.fak2), { ocekavane: { supplier_country: 'Česká republika' } }));
+  const objednavka = (id) => async () => ({
+    ...(await radek('hr_work_reports', id)()),
+    kody: (await sql`SELECT project_code FROM hr_work_report_projects WHERE report_id = ${id} ORDER BY project_code`).map(x => x.project_code),
+    lokality: (await sql`SELECT city || '|' || country AS l FROM hr_work_report_locations WHERE report_id = ${id} ORDER BY city`).map(x => x.l),
+  });
+  test('vydaná objednávka, neaktivní člověk a víc zakázek i lokalit', () => kolo(`/ucetnictvi/vydane-objednavky/${f.vo}?upravit=1`, objednavka(f.vo)));
+  test('vydaná objednávka navázaná na fakturu jiného čísla', () => kolo(`/ucetnictvi/vydane-objednavky/${f.vo2}?upravit=1`, objednavka(f.vo2)));
   test('Můj profil', () => kolo('/profil?upravit=1', radek('users', f.admin.id), { tlacitko: '.card-header-akce .upravit-ulozit' }));
   // Nastavení firmy po záložkách: každá má vlastní POST, výchozí hodnoty se zapíšou jen na své záložce.
   const firmaPlna = () => sql`UPDATE company_settings SET ${sql({ name: `Fi ${r}`, ico: '01', dic: 'CZ02', address: 'A3', city: 'C4', zip: 'Z5', country: 'Polsko', phone: '+6', email: 'e7@example.invalid', bank_account: 'B8', bank_name: 'N9', iban: 'I10', swift: 'S11', vat_payer: true, invoice_note: 'P12\nP13', pohoda_cash_account: 'K14', pohoda_predkontace: 'Q15', pohoda_predkontace_prijate: 'Q16', pohoda_predkontace_repre: 'Q17', gdrive_root_folder_id: 'G18' }, ...FIRMA_SLOUPCE)} WHERE id = ${f.nastaveniId}`;

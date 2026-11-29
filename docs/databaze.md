@@ -47,7 +47,7 @@ PostgreSQL session store (connect-pg-simple). Spravuje se automaticky.
 
 Přeneseno z Airtable základen, které se ruší. Kolem jednoho člověka se točí
 tři toky a jejich rozdíl je jeho **osobní zůstatek**:
-příjmy (fakturační podklady) − výdaje (mzdy) − platby mimo mzdu.
+příjmy (vydané objednávky, dřív fakturační podklady) − výdaje (mzdy) − platby mimo mzdu.
 
 ### `hr_employments`
 Zaměstnanecký poměr. Vlastní tabulka, ne sloupce na `users` – sazba i typ
@@ -62,8 +62,9 @@ Zaměstnanecký poměr. Vlastní tabulka, ne sloupce na `users` – sazba i typ
 | `started_on`, `ended_on` | DATE | |
 
 ### `hr_work_reports`
-Fakturační podklad – jedna služební cesta nebo zakázka, ze které vznikla
-vydaná faktura.
+Vydaná objednávka (v UI do 11/2026 Fakturační podklad) – jedna služební cesta
+nebo zakázka, ze které vznikla vydaná faktura. Zakládá a upravuje se v Účetnictví
+→ Vydané objednávky.
 
 | Sloupec | Typ | Popis |
 |---|---|---|

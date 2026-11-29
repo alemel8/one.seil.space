@@ -45,6 +45,10 @@ describe('vyhodnocení práv', () => {
     assert.equal(isAllowed(uzivatel({ 'nastaveni.firma': true }), 'nastaveni.firma'), false);
     assert.equal(isAllowed(uzivatel({ 'monitoring.healthchecky': true }), 'monitoring.healthchecky'), false);
     assert.equal(isAllowed(spravce(), 'nastaveni.firma'), true);
+    // Vydané objednávky jsou výdělky lidí: v Účetnictví, ale dál jen pro správce
+    assert.equal(isAllowed(uzivatel(), 'ucetnictvi.vydane-objednavky'), false);
+    assert.equal(isAllowed(uzivatel({ 'ucetnictvi.vydane-objednavky': true }), 'ucetnictvi.vydane-objednavky'), false);
+    assert.equal(isAllowed(uzivatel(), 'ucetnictvi.objednavky'), true, 'přijaté objednávky zůstávají všem');
   });
 
   test('správce nepřijde o editor přístupů, ani když ho odškrtne', () => {
@@ -63,7 +67,7 @@ describe('vyhodnocení práv', () => {
 
     // Zbytek katalogu se chová dál po starém – nasazení nikoho neodřízne
     assert.equal(isAllowed(spravce(), 'lide.tym'), true);
-    assert.equal(isAllowed(spravce(), 'lide.podklady'), true);
+    assert.equal(isAllowed(spravce(), 'ucetnictvi.vydane-objednavky'), true);
 
     // A role je pořád tvrdší než matice
     assert.equal(isAllowed(uzivatel({ 'lide.mzdy': true }), 'lide.mzdy'), false);

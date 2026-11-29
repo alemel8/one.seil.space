@@ -822,7 +822,7 @@ export default async function toneracekRoutes(fastify) {
     const eshopy = vsechnyEshopy.filter(e => e.active || e.id === shop?.id);
     // Toneráček si nechává dosavadní nadpis („Objednávky Toneráček“, ne
     // název e-shopu „Toneráček.cz“), ostatní e-shopy se jmenují podle sebe.
-    const nadpis = !shop ? 'Objednávky'
+    const nadpis = !shop ? 'Přijaté objednávky'
       : shop.slug === VYCHOZI_ESHOP ? 'Objednávky Toneráček' : `Objednávky ${shop.name}`;
 
     const conditions = [];

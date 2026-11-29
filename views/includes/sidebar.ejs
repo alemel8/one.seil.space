@@ -144,7 +144,14 @@
           <% if (can('ucetnictvi.objednavky')) { %>
           <li>
             <a href="/ucetnictvi/objednavky" class="nav-sub-link <%= currentPath && currentPath.startsWith('/ucetnictvi/objednavky') ? 'active' : '' %>">
-              Objednávky
+              Přijaté objednávky
+            </a>
+          </li>
+          <% } %>
+          <% if (can('ucetnictvi.vydane-objednavky')) { %>
+          <li>
+            <a href="/ucetnictvi/vydane-objednavky" class="nav-sub-link <%= currentPath && currentPath.startsWith('/ucetnictvi/vydane-objednavky') ? 'active' : '' %>">
+              Vydané objednávky
             </a>
           </li>
           <% } %>
@@ -336,13 +343,6 @@
           <li>
             <a href="/lide/mzdy" class="nav-sub-link <%= currentPath && currentPath.startsWith('/lide/mzdy') ? 'active' : '' %>">
               Mzdy
-            </a>
-          </li>
-          <% } %>
-          <% if (can('lide.podklady')) { %>
-          <li>
-            <a href="/lide/podklady" class="nav-sub-link <%= currentPath && currentPath.startsWith('/lide/podklady') ? 'active' : '' %>">
-              Fakturační podklady
             </a>
           </li>
           <% } %>

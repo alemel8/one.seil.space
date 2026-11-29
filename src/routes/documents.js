@@ -82,7 +82,7 @@ export default async function documentsRoutes(fastify) {
     // Cokoliv navázaného na člověka je osobní údaj.
     const osobni = row.owner_id !== null;
     // Správci navíc platí přístupová matice: výplatní páska se nesmí stáhnout bez práva na Mzdy.
-    const pravo = row.payroll_run_id ? 'lide.mzdy' : row.payroll_item_id ? 'lide.ekonomika' : row.work_report_id ? 'lide.podklady' : null;
+    const pravo = row.payroll_run_id ? 'lide.mzdy' : row.payroll_item_id ? 'lide.ekonomika' : row.work_report_id ? 'ucetnictvi.vydane-objednavky' : null;
     const smiCizi = request.user.is_admin && (!pravo || isAllowed(request.user, pravo));
     if (osobni && request.user.id !== row.owner_id && !smiCizi) {
       request.log.info({ prilohaId: id, userId: request.user.id }, 'pokus o cizí osobní přílohu');

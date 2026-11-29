@@ -21,7 +21,7 @@
     <div class="kpi-card">
       <div class="kpi-label">Příjmy</div>
       <div class="kpi-value positive" style="font-size:20px;"><%= kc2(ucet.prijmy) %></div>
-      <div class="kpi-formula"><%= ucet.prijmyPocet %> fakturačních podkladů</div>
+      <div class="kpi-formula"><%= ucet.prijmyPocet %> vydaných objednávek</div>
     </div>
     <% } else { %>
     <div class="kpi-card">
@@ -79,7 +79,7 @@
             <td class="mono"><a href="<%= odkaz %>" class="radek-odkaz"><%= den(p.datum) %></a></td>
             <td class="hide-mobile">
               <span class="badge <%= p.typ === 'podklad' ? 'badge-ok' : 'badge-neutral' %>">
-                <%= p.typ === 'podklad' ? 'Podklad' : p.typ === 'mzda' ? 'Mzda' : 'Platba' %>
+                <%= p.typ === 'podklad' ? 'Objednávka' : p.typ === 'mzda' ? 'Mzda' : 'Platba' %>
               </span>
             </td>
             <td><span class="radek-text" title="<%= p.popis %>"><%= p.popis %></span></td>
@@ -97,7 +97,7 @@
 <% if (currentTab === 'podklady') { %>
   <div class="card">
     <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;">
-      <h2 style="font-size:15px;font-weight:600;margin:0;">Fakturační podklady</h2>
+      <h2 style="font-size:15px;font-weight:600;margin:0;">Vydané objednávky</h2>
       <span style="font-size:13px;color:var(--text-secondary);font-weight:400;">celkem <%= kc2(ucet.prijmy) %> Kč bez storna</span>
     </div>
     <div class="table-wrapper" style="border:none;border-radius:0;">
@@ -105,11 +105,11 @@
         <thead><tr><th>Datum</th><th>Zakázka</th><th class="hide-mobile">Lokalita</th><th class="hide-mobile">Přílohy</th><th>Faktura</th><th class="mobil">Stav</th><th class="num mobil">Částka</th></tr></thead>
         <tbody>
           <% if (!podklady.length) { %>
-            <tr><td colspan="7"><div class="prazdno"><strong>Zatím žádné podklady</strong></div></td></tr>
+            <tr><td colspan="7"><div class="prazdno"><strong>Zatím žádné vydané objednávky</strong></div></td></tr>
           <% } %>
           <% podklady.forEach(function (w) { const lokality = (w.lokality || []).join(', '); %>
-          <tr data-href="/lide/podklady/<%= w.id %>">
-            <td class="mono"><a href="/lide/podklady/<%= w.id %>" class="radek-odkaz"><%= den(w.report_date) %></a></td>
+          <tr data-href="/ucetnictvi/vydane-objednavky/<%= w.id %>">
+            <td class="mono"><a href="/ucetnictvi/vydane-objednavky/<%= w.id %>" class="radek-odkaz"><%= den(w.report_date) %></a></td>
             <td class="mono" style="white-space:normal;"><% (w.kody || []).forEach((k, i) => { %><span style="white-space:nowrap;"><%= k %><%= i < w.kody.length - 1 ? ',' : '' %></span> <% }) %><% if (!(w.kody || []).length) { %>–<% } %></td>
             <td class="sekundarni hide-mobile"><span class="radek-text" title="<%= lokality %>"><%= lokality || '–' %></span></td>
             <td class="sekundarni hide-mobile" style="white-space:nowrap;">

@@ -71,7 +71,7 @@ export const SKUPINY = [
     polozka: (r) => ({ titulek: jmeno(r) || r.email || '–', popis: spoj(r.email, r.firma), url: `/crm/kontakty/${r.id}`, stitek: '' }),
   },
   {
-    klic: 'objednavky', nazev: 'Objednávky', pravo: 'ucetnictvi.objednavky',
+    klic: 'objednavky', nazev: 'Přijaté objednávky', pravo: 'ucetnictvi.objednavky',
     // Seznam bez parametru je celkový přehled všech e-shopů. Když všechny
     // nalezené objednávky patří jednomu e-shopu, odkaz ho předá; jinak vede
     // na celkový přehled, kde je u každé objednávky logo e-shopu.

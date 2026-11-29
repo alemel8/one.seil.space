@@ -67,7 +67,7 @@ export async function osobniUctyVsech(sql, { rok = null } = {}) {
 export async function posledniPohyby(sql, userId, limit = 12) {
   return sql`
     (SELECT 'podklad' AS typ, id, report_date AS datum,
-            COALESCE(NULLIF(title,''), 'Fakturační podklad') AS popis,
+            COALESCE(NULLIF(title,''), 'Vydaná objednávka') AS popis,
             total_amount::float8 AS castka, status
        FROM hr_work_reports WHERE user_id = ${userId} AND status <> 'storno')
     UNION ALL
@@ -175,10 +175,13 @@ export async function mzdoveRoky(sql) {
   return r.map(x => x.rok);
 }
 
-/** Podmínka přehledu podkladů, společná výpisu i souhrnu. Čte aliasy w a u. */
+/** Podmínka přehledu podkladů (Vydané objednávky), společná výpisu i souhrnu. Čte aliasy w a u. */
 function podminkaPodkladu(sql, { q = '', stav = '', osoba = '' } = {}) {
   const kde = [];
-  if (q)     kde.push(sql`(w.title ILIKE ${'%' + q + '%'} OR w.invoice_number ILIKE ${'%' + q + '%'})`);
+  // Hledá i v číslech zakázek: seznam je ukazuje ve sloupci Zakázka.
+  if (q)     kde.push(sql`(w.title ILIKE ${'%' + q + '%'} OR w.invoice_number ILIKE ${'%' + q + '%'}
+                       OR EXISTS (SELECT 1 FROM hr_work_report_projects p
+                                   WHERE p.report_id = w.id AND p.project_code ILIKE ${'%' + q + '%'}))`);
   if (stav)  kde.push(sql`w.status = ${stav}`);
   if (osoba) kde.push(sql`u.public_id = ${osoba}`);
   return kde.length

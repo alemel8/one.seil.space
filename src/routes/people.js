@@ -154,7 +154,7 @@ export default async function peopleRoutes(fastify) {
   const ZALOZKY = ['detail','banka','ekonomika','podklady','mzdy','hodiny','vydaje','dokumenty','pristupy'];
   // Strážce v server.js vidí jen cestu, ne ?tab=. Bez téhle mapy by správce bez práva
   // na Mzdy četl mzdy přes záložku člena. Hodiny staví měření vedle hodin ve mzdě.
-  const PRAVO_ZALOZKY = { ekonomika: 'lide.ekonomika', vydaje: 'lide.ekonomika', mzdy: 'lide.mzdy', hodiny: 'lide.mzdy', podklady: 'lide.podklady' };
+  const PRAVO_ZALOZKY = { ekonomika: 'lide.ekonomika', vydaje: 'lide.ekonomika', mzdy: 'lide.mzdy', hodiny: 'lide.mzdy', podklady: 'ucetnictvi.vydane-objednavky' };
   const smiZalozku = (user, tab) => !PRAVO_ZALOZKY[tab] || isAllowed(user, PRAVO_ZALOZKY[tab]);
 
   // ── Detail člena ─────────────────────────────────────────────

@@ -1,4 +1,4 @@
-// Fakturační podklady a osobní účet proti běžícímu serveru a lokální databázi:
+// Vydané objednávky (dřív fakturační podklady) a osobní účet proti běžícímu serveru a lokální databázi:
 // počet a částka v SQL bez storna, záložky člena se stránkováním, značka druhého
 // listu napříč stránkami a klíče měsíců v mřížce mezd.
 //
@@ -13,7 +13,7 @@ import { overSeznam, odkazStrany } from './pomocnici/seznamy.js';
 import { mzdyPrehled, osobniUcet } from '../src/hr.js';
 
 const kc = (n) => n.toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const detailPodkladu = (id) => `/lide/podklady/${id}`;
+const detailPodkladu = (id) => `/ucetnictvi/vydane-objednavky/${id}`;
 const pocetNa = (html, ids) => ids.filter(id => html.includes(`${detailPodkladu(id)}"`)).length;
 
 // Průchod stránkami shodu v klíči řazení odhalí jen náhodou, proto i kontrola zdrojů.
@@ -110,58 +110,58 @@ describe('fakturační podklady a osobní účet', { skip: PRESKOCIT }, () => {
     return res.text();
   };
 
-  describe('přehled /lide/podklady', () => {
+  describe('přehled /ucetnictvi/vydane-objednavky', () => {
     test('stránkování se shodným datem: každý podklad právě jednou', () => overSeznam({
-      req, adresa: `/lide/podklady?osoba=${jana.public_id}`, tokeny: podkladyJany.map(id => `${detailPodkladu(id)}"`),
+      req, adresa: `/ucetnictvi/vydane-objednavky?osoba=${jana.public_id}`, tokeny: podkladyJany.map(id => `${detailPodkladu(id)}"`),
       filtr: { osoba: jana.public_id },
     }));
 
     test('hledání, stav i člověk drží odkazy a platí na každé stránce', () => overSeznam({
-      req, adresa: `/lide/podklady?q=${r}&stav=k_fakturaci&osoba=${jana.public_id}`,
+      req, adresa: `/ucetnictvi/vydane-objednavky?q=${r}&stav=k_fakturaci&osoba=${jana.public_id}`,
       tokeny: podkladyJany.filter((_, i) => i % 10).map(id => `${detailPodkladu(id)}"`),
       filtr: { q: r, stav: 'k_fakturaci', osoba: jana.public_id },
     }));
 
     test('počet a částka za celý filtr v SQL, storno je v počtu a ne v částce', async () => {
       const ocekavano = kc((POCET - STORNO) * 100);
-      const prvni = await html(`/lide/podklady?osoba=${jana.public_id}`);
-      assert.ok(prvni.includes(`${POCET} podkladů odpovídá filtru · ${ocekavano} Kč bez storna`), 'hlavička');
-      const posledni = await html(`/lide/podklady?osoba=${jana.public_id}&page=3`);
-      assert.ok(posledni.includes(`${POCET} podkladů odpovídá filtru · ${ocekavano} Kč bez storna`), 'na poslední stránce stejné číslo');
+      const prvni = await html(`/ucetnictvi/vydane-objednavky?osoba=${jana.public_id}`);
+      assert.ok(prvni.includes(`${POCET} objednávek odpovídá filtru · ${ocekavano} Kč bez storna`), 'hlavička');
+      const posledni = await html(`/ucetnictvi/vydane-objednavky?osoba=${jana.public_id}&page=3`);
+      assert.ok(posledni.includes(`${POCET} objednávek odpovídá filtru · ${ocekavano} Kč bez storna`), 'na poslední stránce stejné číslo');
 
       const ucet = await osobniUcet(sql, jana.id);
       assert.equal(ucet.prijmy, (POCET - STORNO) * 100, 'stejně jako osobní účet');
 
-      const storna = await html(`/lide/podklady?osoba=${jana.public_id}&stav=storno`);
-      assert.ok(storna.includes(`${STORNO} podkladů odpovídá filtru · ${kc(0)} Kč bez storna`));
-      const petrovy = await html(`/lide/podklady?q=${encodeURIComponent(`Cizí ${r}`)}`);
-      assert.ok(petrovy.includes(`3 podklady odpovídají filtru · ${kc(3000)} Kč bez storna`));
+      const storna = await html(`/ucetnictvi/vydane-objednavky?osoba=${jana.public_id}&stav=storno`);
+      assert.ok(storna.includes(`${STORNO} objednávek odpovídá filtru · ${kc(0)} Kč bez storna`));
+      const petrovy = await html(`/ucetnictvi/vydane-objednavky?q=${encodeURIComponent(`Cizí ${r}`)}`);
+      assert.ok(petrovy.includes(`3 objednávky odpovídají filtru · ${kc(3000)} Kč bez storna`));
       assert.equal(pocetNa(petrovy, podkladyPetra), 3);
       const [{ pocet, castka }] = await sql`SELECT COUNT(*)::int AS pocet, COALESCE(SUM(total_amount) FILTER (WHERE status <> 'storno'), 0)::float8 AS castka FROM hr_work_reports`;
-      assert.ok((await html('/lide/podklady')).includes(`${pocet.toLocaleString('cs-CZ')} podkladů celkem · ${kc(castka)} Kč bez storna`), 'bez filtru');
+      assert.ok((await html('/ucetnictvi/vydane-objednavky')).includes(`${pocet.toLocaleString('cs-CZ')} objednávek celkem · ${kc(castka)} Kč bez storna`), 'bez filtru');
     });
 
     test('prázdný výsledek: nabídne zrušení, colspan sedí a patička není', async () => {
-      const stranka = await html(`/lide/podklady?q=${r}-nic&page=3`);
-      assert.ok(stranka.includes('Filtru neodpovídá žádný podklad'));
+      const stranka = await html(`/ucetnictvi/vydane-objednavky?q=${r}-nic&page=3`);
+      assert.ok(stranka.includes('Filtru neodpovídá žádná objednávka'));
       assert.ok(!stranka.includes('class="strankovani"'));
       const sloupcu = /<thead>[\s\S]*?<\/thead>/.exec(stranka)[0].match(/<th\b/g).length;
       assert.ok(stranka.includes(`colspan="${sloupcu}"`));
     });
 
     test('dvojitý parametr nespadne a jednorázové se nepřenáší', async () => {
-      for (const k of ['q', 'stav', 'osoba']) await html(`/lide/podklady?${k}=a&${k}=b`);
-      const dalsi = odkazStrany(await html(`/lide/podklady?osoba=${jana.public_id}&saved=1`), 'next');
+      for (const k of ['q', 'stav', 'osoba']) await html(`/ucetnictvi/vydane-objednavky?${k}=a&${k}=b`);
+      const dalsi = odkazStrany(await html(`/ucetnictvi/vydane-objednavky?osoba=${jana.public_id}&saved=1`), 'next');
       assert.ok(!dalsi.includes('saved'), dalsi);
     });
 
     test('řádek je skutečný odkaz a detail má návrat na seznam a stav česky', async () => {
-      const stranka = await html(`/lide/podklady?osoba=${jana.public_id}`);
-      assert.match(stranka, /<a href="\/lide\/podklady\/sk-[^"]+" class="radek-odkaz">/);
-      assert.match(stranka, /<tr data-href="\/lide\/podklady\/sk-/);
+      const stranka = await html(`/ucetnictvi/vydane-objednavky?osoba=${jana.public_id}`);
+      assert.match(stranka, /<a href="\/ucetnictvi\/vydane-objednavky\/sk-[^"]+" class="radek-odkaz">/);
+      assert.match(stranka, /<tr data-href="\/ucetnictvi\/vydane-objednavky\/sk-/);
       assert.ok(!/<tr[^>]*onclick/.test(stranka) && !stranka.includes('event.stopPropagation'), 'bez inline obsluhy');
       const detail = await html(detailPodkladu(podkladyJany[1]));
-      assert.match(detail, /<a href="\/lide\/podklady" class="btn btn-outline" data-zpet>/);
+      assert.match(detail, /<a href="\/ucetnictvi\/vydane-objednavky" class="btn btn-outline" data-zpet>/);
       assert.ok(detail.includes('>K fakturaci</span>'), 'stav česky, ne k_fakturaci');
     });
   });
@@ -175,7 +175,7 @@ describe('fakturační podklady a osobní účet', { skip: PRESKOCIT }, () => {
       });
       const druha = await html(clen(jana, '?tab=podklady&page=2'));
       assert.match(druha, /<nav class="tabs" aria-label="Sekce člena týmu">/);
-      assert.match(druha, /class="tab active" aria-current="page">Podklady <span class="tab-pocet">61<\/span>/);
+      assert.match(druha, /class="tab active" aria-current="page">Objednávky <span class="tab-pocet">61<\/span>/);
       assert.ok(druha.includes(`celkem ${kc((POCET - STORNO) * 100)} Kč bez storna`), 'součet z osobního účtu');
       assert.ok(!druha.includes('(61)'), 'počet není text v závorce');
     });
@@ -233,7 +233,7 @@ describe('fakturační podklady a osobní účet', { skip: PRESKOCIT }, () => {
         assert.ok(!stranka.includes('class="strankovani"'), tab);
       }
       assert.ok((await html(clen(eva, '?tab=vydaje'))).includes('Zatím žádné platby mimo mzdu'));
-      assert.ok((await html(clen(eva, '?tab=podklady'))).includes('Zatím žádné podklady'));
+      assert.ok((await html(clen(eva, '?tab=podklady'))).includes('Zatím žádné vydané objednávky'));
     });
   });
 
