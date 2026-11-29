@@ -10,6 +10,7 @@
     <p><%= total.toLocaleString('cs-CZ') %> <%= nazev %><%= maFiltr ? (malo ? ' odpovídají filtru' : ' odpovídá filtru') : ' celkem' %></p>
   </div>
   <div class="page-header-akce">
+    <a href="/projekty/sablony" class="btn btn-outline">Šablony faktur<% if (sablonBezProjektu) { %> <span class="badge badge-varovani" title="Šablony bez projektu"><%= sablonBezProjektu %> bez projektu</span><% } %></a>
     <button class="btn btn-primary" data-modal-open="modalCreateProject">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
       Nový projekt
@@ -52,7 +53,11 @@
             <span class="project-type-icon" style="--icon-url:url(/static/img/project-types/<%= meta.icon %>);--icon-color:<%= meta.color %>;" title="<%= meta.label %>"></span>
             <% }) %>
           </div>
-          <span style="font-size:12px;color:var(--text-secondary);"><%= p.item_count %> podprojekt<%= p.item_count === 1 ? '' : (p.item_count >= 2 && p.item_count <= 4 ? 'y' : 'ů') %></span>
+          <span style="font-size:12px;color:var(--text-secondary);display:flex;gap:8px;align-items:center;">
+            <% if (!p.app_count) { %><span class="badge badge-varovani" title="Žádný podprojekt nemá kontejner, healthcheck ani produkční URL">bez aplikace</span><% } %>
+            <% if (p.sablon_aktivnich) { %><span title="Aktivní šablony opakovaných faktur">🧾 <%= p.sablon_aktivnich %></span><% } %>
+            <%= p.item_count %> podprojekt<%= p.item_count === 1 ? '' : (p.item_count >= 2 && p.item_count <= 4 ? 'y' : 'ů') %>
+          </span>
         </div>
       </div>
     </a>

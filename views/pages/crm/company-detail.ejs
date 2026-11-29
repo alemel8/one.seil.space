@@ -45,6 +45,10 @@
 <div data-hlaska style="background:var(--info-bg);color:var(--info);border:1px solid #bae6fd;padding:10px 16px;border-radius:8px;margin-bottom:16px;">✓ Data aktualizována z ARES</div>
 <% } %>
 
+<% if (locals.chyba) { %>
+<div role="alert" style="background:var(--danger-bg);color:var(--danger);border:1px solid var(--danger);padding:10px 16px;border-radius:8px;margin-bottom:16px;"><%= chyba %></div>
+<% } %>
+
 <%- include('../../includes/zalozky', { nazev: 'Sekce firmy', zalozky, tab: currentTab, adresa: k => `/crm/firmy/${company.id}?tab=${k}` }) %>
 
 <!-- ══ TAB: ZÁKLADNÍ INFORMACE ══ -->
@@ -197,6 +201,42 @@
 <% } else { %>
 <div class="prazdno"><strong>Žádné kontakty</strong>Přidejte první kontakt tlačítkem výše.</div>
 <% } %>
+
+<!-- ══ TAB: PROJEKTY ══ -->
+<% } else if (currentTab === 'projekty') { %>
+<div style="display:flex;justify-content:flex-end;margin-bottom:16px;">
+  <form method="post" action="/projekty/vytvorit" style="display:flex;gap:8px;flex-wrap:wrap;">
+    <input type="hidden" name="company_id" value="<%= company.id %>">
+    <input type="text" name="name" class="form-control" placeholder="Název nového projektu" aria-label="Název nového projektu" style="min-width:220px;">
+    <button type="submit" class="btn btn-primary btn-sm">+ Nový projekt</button>
+  </form>
+</div>
+<% if (projects.length > 0) { %>
+<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px;">
+  <% projects.forEach(p => { %>
+  <a href="/projekty/<%= p.id %>" class="card" style="display:block;color:inherit;text-decoration:none;">
+    <div class="card-body" style="display:flex;flex-direction:column;gap:8px;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+        <div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><%= p.name %></div>
+        <span class="badge badge-<%= tonStavu(p.status) %>" style="flex-shrink:0;"><%= p.status %></span>
+      </div>
+      <div style="font-size:12px;color:var(--text-secondary);display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <% if (p.app_count) { %><span><%= p.app_count %> <%= p.app_count === 1 ? 'aplikace' : 'aplikací' %></span><% } else { %><span class="badge badge-varovani">bez aplikace</span><% } %>
+        <span>· <%= p.item_count %> podprojekt<%= p.item_count === 1 ? '' : (p.item_count >= 2 && p.item_count <= 4 ? 'y' : 'ů') %></span>
+        <% if (p.sablon_aktivnich) { %><span>· <%= p.sablon_aktivnich %> opakovaných faktur</span><% } %>
+        <% if (p.ukolu) { %><span>· <%= p.ukolu %> otevřených úkolů</span><% } %>
+      </div>
+    </div>
+  </a>
+  <% }) %>
+</div>
+<% } else { %>
+<div class="card"><div class="prazdno"><strong>Firma zatím nemá projekt</strong>Projekt sdruží aplikace na VPS, fakturaci, práci a komunikaci s klientem. Založte ho formulářem výše.</div></div>
+<% } %>
+
+<!-- ══ TAB: INTERAKCE ══ -->
+<% } else if (currentTab === 'interakce') { %>
+<%- include('../../includes/interakce', { osa, krok, akce: `/crm/firmy/${company.id}/interakce`, contacts, projekty: projects, ukazProjekt: true, DRUHY_INTERAKCI, popisDruhu }) %>
 
 <!-- ══ TAB: OBJEDNÁVKY ══ -->
 <% } else if (currentTab === 'objednavky') { %>

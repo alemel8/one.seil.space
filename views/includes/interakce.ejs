@@ -1,0 +1,156 @@
+<%#
+  Interakce s klientem: formulář pro zápis a časová osa (src/interakce.js).
+  Sdílí ji záložka Interakce na projektu i na firmě v CRM.
+
+    include('../../includes/interakce', { osa, krok, akce: `/projekty/${project.id}/interakce`, contacts, DRUHY_INTERAKCI, popisDruhu })
+
+  osa        řádky z casovaOsa() – ruční interakce i odeslané faktury a upomínky
+  krok       dalsiKrok() nebo null
+  akce       adresa POST pro zápis; splněno a smazání jsou `${akce}/<id>/splneno|smazat`
+  contacts   kontakty firmy pro výběr
+  projekty   (nepovinné) projekty firmy – na firmě se interakce dá přiřadit projektu
+  ukazProjekt  true → u interakce se ukáže, ke kterému projektu patří
+  fakturaUrl   (nepovinné) jestli je odkaz na fakturu vidět – bez přístupu k fakturám se ukáže jen číslo
+%>
+<%
+  const casPraha = (d) => d ? new Date(d).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–';
+  const ted = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Prague', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date()).replace(' ', 'T');
+  const dnes = ted.slice(0, 10);
+  const jmeno = (j, p) => [j, p].filter(Boolean).join(' ');
+  const seznamProjektu = locals.projekty || [];
+  const odkazFaktury = locals.fakturaUrl !== false;
+  const IKONY = { schuzka: '👥', telefonat: '📞', email: '✉️', zprava: '💬', poznamka: '📝', faktura: '🧾', upominka: '⚠️' };
+%>
+<div style="display:grid;grid-template-columns:2fr 1fr;gap:24px;align-items:start;">
+  <div style="display:flex;flex-direction:column;gap:16px;min-width:0;">
+
+    <details class="card interakce-novy" <%= osa.length ? '' : 'open' %>>
+      <summary class="card-header" style="cursor:pointer;"><strong>+ Zapsat interakci</strong></summary>
+      <form method="post" action="<%= akce %>" class="card-body" style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+        <div class="form-group">
+          <label class="form-label" for="interakce-kind">Druh</label>
+          <select id="interakce-kind" name="kind" class="form-select">
+            <% DRUHY_INTERAKCI.forEach(([k, l]) => { %><option value="<%= k %>"<%= k === 'telefonat' ? ' selected' : '' %>><%= l %></option><% }) %>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="interakce-kdy">Kdy</label>
+          <input type="datetime-local" id="interakce-kdy" name="occurred_at" class="form-control" value="<%= ted %>">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="interakce-kontakt">S kým</label>
+          <select id="interakce-kontakt" name="contact_id" class="form-select">
+            <option value="">– bez kontaktu –</option>
+            <% contacts.forEach(c => { %><option value="<%= c.id %>"><%= jmeno(c.first_name, c.last_name) || c.email || c.id %></option><% }) %>
+          </select>
+        </div>
+        <% if (seznamProjektu.length) { %>
+        <div class="form-group">
+          <label class="form-label" for="interakce-projekt">Projekt</label>
+          <select id="interakce-projekt" name="project_id" class="form-select">
+            <option value="">– celé firmy –</option>
+            <% seznamProjektu.forEach(p => { %><option value="<%= p.id %>"><%= p.name %></option><% }) %>
+          </select>
+        </div>
+        <% } else { %>
+        <div class="form-group">
+          <label class="form-label" for="interakce-krok">Další krok (ozvat se)</label>
+          <input type="date" id="interakce-krok" name="follow_up_date" class="form-control" min="<%= dnes %>">
+        </div>
+        <% } %>
+        <div class="form-group" style="grid-column:1/-1;">
+          <label class="form-label" for="interakce-predmet">Předmět</label>
+          <input type="text" id="interakce-predmet" name="subject" class="form-control" maxlength="300" placeholder="např. Konzultace k nové verzi e-shopu">
+        </div>
+        <div class="form-group" style="grid-column:1/-1;">
+          <label class="form-label" for="interakce-popis">Co se domluvilo</label>
+          <textarea id="interakce-popis" name="body" class="form-control" rows="3"></textarea>
+        </div>
+        <% if (seznamProjektu.length) { %>
+        <div class="form-group">
+          <label class="form-label" for="interakce-krok">Další krok (ozvat se)</label>
+          <input type="date" id="interakce-krok" name="follow_up_date" class="form-control" min="<%= dnes %>">
+        </div>
+        <% } %>
+        <div style="grid-column:1/-1;display:flex;justify-content:flex-end;">
+          <button type="submit" class="btn btn-primary">Zapsat</button>
+        </div>
+      </form>
+    </details>
+
+    <div class="card">
+      <div class="card-header"><strong>Historie</strong></div>
+      <% if (osa.length) { %>
+      <ol class="casova-osa">
+        <% osa.forEach(z => {
+             const email = z.zdroj === 'email';
+             const druh = email ? (z.kind === 'upominka' ? 'upominka' : 'faktura') : z.kind;
+             const nadpis = email
+               ? `${z.kind === 'upominka' ? 'Upomínka k faktuře' : 'Faktura'} ${z.faktura_cislo || ''} odeslána na ${z.email}`
+               : (z.subject || popisDruhu(z.kind));
+        %>
+        <li class="casova-osa-polozka">
+          <span class="casova-osa-ikona" aria-hidden="true"><%= IKONY[druh] || '•' %></span>
+          <div style="min-width:0;flex:1;">
+            <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+              <div style="font-weight:600;overflow-wrap:anywhere;">
+                <% if (email && odkazFaktury && z.faktura_id) { %><a href="/ucetnictvi/vydane-faktury/<%= z.faktura_id %>" style="color:inherit;"><%= nadpis %></a><% } else { %><%= nadpis %><% } %>
+              </div>
+              <span style="font-size:12px;color:var(--text-muted);white-space:nowrap;"><%= casPraha(z.kdy) %></span>
+            </div>
+            <div style="font-size:12px;color:var(--text-muted);margin-top:2px;display:flex;gap:8px;flex-wrap:wrap;">
+              <span><%= email ? (z.kind === 'upominka' ? 'Upomínka' : 'E-mail z One SEIL') : popisDruhu(z.kind) %></span>
+              <% if (jmeno(z.kontakt_jmeno, z.kontakt_prijmeni)) { %><span>· s <%= jmeno(z.kontakt_jmeno, z.kontakt_prijmeni) %></span><% } %>
+              <% if (jmeno(z.autor_jmeno, z.autor_prijmeni)) { %><span>· zapsal(a) <%= jmeno(z.autor_jmeno, z.autor_prijmeni) %></span><% } %>
+              <% if (locals.ukazProjekt && z.projekt) { %><span>· projekt <%= z.projekt %></span><% } %>
+              <% if (!email && !z.project_id && !locals.ukazProjekt) { %><span>· celé firmy</span><% } %>
+              <% if (email && z.stav === 'chyba') { %><span class="badge badge-chyba">neodešlo</span><% } %>
+            </div>
+            <% if (!email && z.body) { %><div style="margin-top:6px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;"><%= z.body %></div><% } %>
+            <% if (email && z.stav === 'chyba' && z.body) { %><div style="margin-top:6px;font-size:12px;color:var(--danger);"><%= z.body %></div><% } %>
+            <% if (!email) { %>
+            <div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap;">
+              <% if (z.follow_up_date) { %>
+                <span class="badge badge-<%= z.follow_up_done ? 'neutral' : (jenDatum(z.follow_up_date) < dnes ? 'chyba' : 'varovani') %>">
+                  <%= z.follow_up_done ? 'Splněno' : 'Ozvat se' %> <%= ceskeDatum(z.follow_up_date) %>
+                </span>
+                <% if (!z.follow_up_done) { %>
+                <form method="post" action="<%= akce %>/<%= z.id %>/splneno" style="display:inline;">
+                  <button type="submit" class="btn btn-ghost btn-sm">Hotovo</button>
+                </form>
+                <% } %>
+              <% } %>
+              <form method="post" action="<%= akce %>/<%= z.id %>/smazat" onsubmit="return confirm('Smazat záznam interakce?');" style="display:inline;margin-left:auto;">
+                <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);">Smazat</button>
+              </form>
+            </div>
+            <% } %>
+          </div>
+        </li>
+        <% }) %>
+      </ol>
+      <% } else { %>
+      <div class="prazdno"><strong>Zatím žádné interakce</strong>Zapište první schůzku nebo telefonát formulářem výše. Odeslané faktury a upomínky se sem doplňují samy.</div>
+      <% } %>
+    </div>
+  </div>
+
+  <div style="display:flex;flex-direction:column;gap:16px;">
+    <div class="card">
+      <div class="card-header"><strong>Další krok</strong></div>
+      <div class="card-body" style="font-size:13px;">
+        <% if (krok) { %>
+          <div style="font-weight:600;"><%= krok.subject || popisDruhu(krok.kind) %></div>
+          <div style="margin-top:4px;color:<%= jenDatum(krok.follow_up_date) < dnes ? 'var(--danger)' : 'var(--text-muted)' %>;">
+            Ozvat se <%= ceskeDatum(krok.follow_up_date) %><%= jenDatum(krok.follow_up_date) < dnes ? ' – po termínu' : '' %>
+          </div>
+          <form method="post" action="<%= akce %>/<%= krok.id %>/splneno" style="margin-top:10px;">
+            <button type="submit" class="btn btn-outline btn-sm">Označit jako hotové</button>
+          </form>
+        <% } else { %>
+          <span style="color:var(--text-muted);">Nic naplánováno. Termín, kdy se klientovi ozvat, přidáte u zápisu interakce.</span>
+        <% } %>
+      </div>
+    </div>
+  </div>
+</div>

@@ -1,7 +1,5 @@
-import { readFileSync, existsSync } from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { getHistoryDb } from '../db.js';
+import { stavVps } from '../aplikace.js';
 import { financePoZdrojich } from '../finance.js';
 import { sVzhledem } from '../eshop-vzhled.js';
 import { prazskyCas } from '../prazsky-cas.js';
@@ -11,27 +9,10 @@ import {
   predchoziObdobi, radaPodleKroku, stavServeru,
 } from '../prehled-domu.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const projectRoot = path.resolve(__dirname, '../..');
-const STATS_DIR = process.env.STATS_DIR || path.join(projectRoot, 'data');
 const TZ = process.env.TZ || 'Europe/Prague';
 
-function readLatest() {
-  const file = path.join(STATS_DIR, 'latest.json');
-  if (!existsSync(file)) {
-    return { error: 'Žádná data – collector ještě neběžel.', stale: true };
-  }
-  try {
-    const data = JSON.parse(readFileSync(file, 'utf8'));
-    const ageMs = Date.now() - new Date(data.collected_at).getTime();
-    data.age_minutes = Math.floor(ageMs / 60000);
-    data.stale = ageMs > 2 * 60 * 60 * 1000;
-    return data;
-  } catch (e) {
-    return { error: `Chyba čtení: ${e.message}`, stale: true };
-  }
-}
+// Snímek VPS z collectoru sdílí i detail projektu (aplikace na VPS).
+const readLatest = () => stavVps();
 
 function readHistory(hours = 72) {
   const db = getHistoryDb();

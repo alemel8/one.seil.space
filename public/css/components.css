@@ -1559,3 +1559,18 @@ a.strankovani-cislo:hover { background: var(--gray-100); border-color: var(--gra
   .eshop-logo-lg { --velikost: 32px; }
 }
 .eshop-dlazdice-jednotka { font-size: 12.5px; font-weight: 500; letter-spacing: 0; color: var(--text-muted); }
+
+/* ── Projekt: aplikace na VPS a časová osa interakcí ───────── */
+.aplikace-mrizka { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; font-size: 13px; }
+.aplikace-mrizka > div { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.aplikace-popisek { font-size: 11px; text-transform: uppercase; letter-spacing: .4px; color: var(--text-muted); margin-bottom: 4px; }
+.casova-osa { list-style: none; margin: 0; padding: 0; }
+.casova-osa-polozka { display: flex; gap: 12px; padding: 14px 20px; border-top: 1px solid var(--border); }
+.casova-osa-polozka:first-child { border-top: none; }
+.casova-osa-ikona { width: 30px; height: 30px; flex-shrink: 0; display: grid; place-items: center; border-radius: 50%; background: var(--gray-100); font-size: 14px; }
+.interakce-novy > summary { list-style: none; }
+.interakce-novy > summary::-webkit-details-marker { display: none; }
+.interakce-novy[open] > summary { border-bottom: 1px solid var(--border); }
+@media (max-width: 768px) {
+  .casova-osa-polozka { padding: 12px; gap: 10px; }
+}

@@ -176,13 +176,6 @@
             </a>
           </li>
           <% } %>
-          <% if (can('ucetnictvi.sablony-faktur')) { %>
-          <li>
-            <a href="/ucetnictvi/sablony-faktur" class="nav-sub-link <%= currentPath === '/ucetnictvi/sablony-faktur' ? 'active' : '' %>">
-              Šablony faktur
-            </a>
-          </li>
-          <% } %>
           <% if (can('ucetnictvi.uctenky')) { %>
           <li>
             <a href="/ucetnictvi/uctenky" class="nav-sub-link <%= currentPath && currentPath.startsWith('/ucetnictvi/uctenky') ? 'active' : '' %>">

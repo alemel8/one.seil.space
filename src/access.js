@@ -52,7 +52,6 @@ export const ACCESS_SECTIONS = [
       { key: 'ucetnictvi.prijate-faktury', label: 'Přijaté faktury',  path: '/ucetnictvi/prijate-faktury' },
       { key: 'ucetnictvi.vydane-faktury',  label: 'Vydané faktury',   path: '/ucetnictvi/vydane-faktury' },
       { key: 'ucetnictvi.upominky',        label: 'Upomínky',         path: '/ucetnictvi/upominky' },
-      { key: 'ucetnictvi.sablony-faktur',  label: 'Šablony faktur',   path: '/ucetnictvi/sablony-faktur' },
       { key: 'ucetnictvi.uctenky',         label: 'Účtenky',          path: '/ucetnictvi/uctenky' },
       { key: 'ucetnictvi.banka',           label: 'Banka',            path: '/ucetnictvi/banka', extraPaths: ['/api/banka'] },
     ],

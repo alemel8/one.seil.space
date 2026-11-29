@@ -1,0 +1,86 @@
+<%
+  const castka = (n, mena = 'CZK') => Number(n || 0).toLocaleString('cs-CZ', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + ' ' + (mena === 'CZK' ? 'Kč' : mena);
+  const poMenach = (o) => { const e = Object.entries(o || {}).filter(([, v]) => Number(v)); return e.length ? e.map(([m, v]) => castka(v, m)).join(' + ') : '–'; };
+  const bezProjektu = sablony.filter(t => !t.project_id);
+  const sProjektem = sablony.filter(t => t.project_id);
+  const pocet = (n, a, b, c) => `${n} ${n === 1 ? a : n >= 2 && n <= 4 ? b : c}`;
+%>
+
+<div class="page-header">
+  <div class="page-header-left">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+      <a href="/projekty" class="btn btn-ghost btn-sm">← Projekty</a>
+      <h1 style="margin:0;">Šablony faktur</h1>
+    </div>
+    <p><%= pocet(sablony.length, 'šablona', 'šablony', 'šablon') %> · pravidelně měsíčně <%= poMenach(mesicne) %> bez DPH</p>
+  </div>
+</div>
+
+<% if (prirazeno) { %>
+<div data-hlaska style="background:var(--success-bg);color:#166534;border:1px solid #bbf7d0;padding:10px 16px;border-radius:8px;margin-bottom:16px;">✓ Šablona je u projektu</div>
+<% } %>
+
+<div style="font-size:13px;color:var(--text-secondary);margin-bottom:16px;">
+  Šablony opakovaných faktur patří k projektu: zakládají a upravují se na detailu projektu v záložce Fakturace. Tady je jejich souhrn napříč projekty.
+</div>
+
+<% if (bezProjektu.length) { %>
+<div class="card" style="margin-bottom:16px;">
+  <div class="card-header"><strong>Bez projektu</strong> <span class="badge badge-varovani"><%= bezProjektu.length %></span></div>
+  <div class="card-body" style="font-size:13px;color:var(--text-secondary);padding-bottom:0;">
+    Vznikly v Účetnictví, než se šablony přestěhovaly k projektům. Generují se dál, jen u nich chybí vazba na klienta. Přiřaďte je projektu a fakturační údaje se začnou brát z CRM.
+  </div>
+  <div class="table-wrapper" style="border:none;border-radius:0;">
+    <table class="data-table">
+      <thead><tr><th>Šablona</th><th>Klient v šabloně</th><th style="text-align:right;">Bez DPH</th><th>Frekvence</th><th>Další vystavení</th><th>Přiřadit k projektu</th></tr></thead>
+      <tbody>
+        <% bezProjektu.forEach(t => { %>
+        <tr>
+          <td><a href="/projekty/sablony/<%= t.id %>" style="font-weight:600;color:inherit;"><%= t.name %></a><% if (!t.active) { %> <span class="badge badge-neutral">Pozastavená</span><% } %></td>
+          <td><%= t.client_name || '–' %><%= t.client_ico ? `, IČO ${t.client_ico}` : '' %></td>
+          <td style="text-align:right;white-space:nowrap;"><%= castka(t.castky.amount, t.currency) %></td>
+          <td style="white-space:nowrap;"><%= popisFrekvence(t.frequency) %></td>
+          <td style="white-space:nowrap;"><%= ceskeDatum(t.next_run_date) || '–' %></td>
+          <td>
+            <form method="post" action="/projekty/sablony/<%= t.id %>/projekt" style="display:flex;gap:6px;align-items:center;">
+              <select name="project_id" class="form-select" required aria-label="Projekt pro šablonu <%= t.name %>" style="min-width:180px;">
+                <option value="">– vyberte projekt –</option>
+                <% const navrh = t.company_id ? projekty.find(p => p.company_id === t.company_id) : null; %>
+                <% projekty.forEach(p => { %><option value="<%= p.id %>"<%= navrh && navrh.id === p.id ? ' selected' : '' %>><%= p.company_name %> · <%= p.name %></option><% }) %>
+              </select>
+              <button type="submit" class="btn btn-outline btn-sm">Přiřadit</button>
+            </form>
+          </td>
+        </tr>
+        <% }) %>
+      </tbody>
+    </table>
+  </div>
+</div>
+<% } %>
+
+<div class="card">
+  <div class="card-header"><strong>U projektů</strong></div>
+  <% if (sProjektem.length) { %>
+  <div class="table-wrapper" style="border:none;border-radius:0;">
+    <table class="data-table">
+      <thead><tr><th>Šablona</th><th>Projekt</th><th style="text-align:right;">Bez DPH</th><th style="text-align:right;">Měsíčně</th><th>Frekvence</th><th>Další vystavení</th><th>Stav</th></tr></thead>
+      <tbody>
+        <% sProjektem.forEach(t => { %>
+        <tr>
+          <td><a href="/projekty/sablony/<%= t.id %>" style="font-weight:600;color:inherit;"><%= t.name %></a></td>
+          <td><a href="/projekty/<%= t.project_id %>?tab=fakturace" style="color:var(--link);"><%= t.project_name %></a><div style="font-size:12px;color:var(--text-muted);"><%= t.company_name %></div></td>
+          <td style="text-align:right;white-space:nowrap;"><%= castka(t.castky.amount, t.currency) %></td>
+          <td style="text-align:right;white-space:nowrap;"><%= castka(t.mesicne, t.currency) %></td>
+          <td style="white-space:nowrap;"><%= popisFrekvence(t.frequency) %>, <%= t.day_of_month %>. den</td>
+          <td style="white-space:nowrap;"><%= ceskeDatum(t.next_run_date) || '–' %></td>
+          <td><span class="badge badge-<%= t.active ? 'ok' : 'neutral' %>"><%= t.active ? 'Aktivní' : 'Pozastavená' %></span></td>
+        </tr>
+        <% }) %>
+      </tbody>
+    </table>
+  </div>
+  <% } else { %>
+  <div class="prazdno"><strong>Žádný projekt zatím nemá šablonu</strong>Šablonu založíte na detailu projektu v záložce Fakturace.</div>
+  <% } %>
+</div>

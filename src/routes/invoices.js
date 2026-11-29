@@ -97,7 +97,7 @@ function toArray(v) {
   return Array.isArray(v) ? v : [v];
 }
 
-function parseItemRows(body) {
+export function parseItemRows(body) {
   const names  = toArray(body.item_name);
   const qtys   = toArray(body.item_qty);
   const units  = toArray(body.item_unit);
@@ -124,11 +124,11 @@ function parseItemRows(body) {
   return items;
 }
 
-function round2(n) {
+export function round2(n) {
   return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 }
 
-function sumItems(items) {
+export function sumItems(items) {
   const amount    = round2(items.reduce((s, it) => s + it.amount, 0));
   const vatAmount = round2(items.reduce((s, it) => s + it.vatAmount, 0));
   return { amount, vatAmount, total: round2(amount + vatAmount) };
@@ -146,6 +146,17 @@ async function findCrmCompanyId(sql, ico, name) {
     if (byName) return byName.id;
   }
   return null;
+}
+
+/**
+ * Projekt, ke kterému ručně vystavená faktura patří: jen když ho firma má
+ * právě jeden. Víc projektů se rozhodne na detailu projektu (Fakturace →
+ * Přiřadit), hádat by tu znamenalo tiše přiřadit fakturu špatně.
+ */
+async function jedinyProjektFirmy(sql, companyId) {
+  if (!companyId) return null;
+  const projekty = await sql`SELECT id FROM projects WHERE company_id = ${companyId} LIMIT 2`;
+  return projekty.length === 1 ? projekty[0].id : null;
 }
 
 async function findCrmContactId(sql, email) {
@@ -193,6 +204,58 @@ async function storeInvoicePdf(invoice, pdfBuffer, log) {
     // Archivace je vedlejší – když selže, e-mail už stejně odešel
     log?.warn({ err }, 'PDF faktury se nepodařilo uložit');
     return null;
+  }
+}
+
+// ── Odeslání faktury e-mailem ────────────────────────────────
+
+/**
+ * Pošle vydanou nebo zálohovou fakturu s PDF v příloze a zapíše pokus do
+ * invoice_emails. Sdílí ji tlačítko na detailu faktury a generátor
+ * opakovaných faktur (src/recurring.js), ať klient dostane z obou cest
+ * stejný e-mail i s platebními údaji. Chybu nevyhazuje, vrací { ok, error }.
+ */
+export async function odeslatFakturu(sql, invoice, email, { userId = null, log } = {}) {
+  const items = await sql`SELECT * FROM accounting_invoice_items WHERE invoice_id = ${invoice.id} ORDER BY id`;
+  const issuer = await getIssuer(sql);
+  const vatSummary = calcVatSummary(items);
+  const brand = await brandForShopId(invoice.shop_id);
+  const subject = `Faktura ${invoice.number} od ${brand ? brand.name : issuer.name}`;
+  const [ord] = await sql`SELECT order_number, payment_method FROM shop_orders WHERE id = ${invoice.order_id} LIMIT 1`;
+  // E-mail ukazuje platební údaje jen tam, kde je ukazuje i PDF v příloze.
+  // U dobírky a zaplacené faktury by číslo účtu s QR kódem svádělo k platbě,
+  // kterou nikdo nečeká.
+  const { instrukce } = zobrazeniUhrady({ invoice, paymentMethod: ord?.payment_method });
+
+  try {
+    const pdfBuffer = await renderInvoicePdf({ invoice, items, issuer, vatSummary, brand,
+      vs: paymentVs(invoice, ord?.order_number), paymentMethod: ord?.payment_method });
+    await sendInvoiceEmail({
+      invoice, issuer, brand, email, pdfBuffer, subject,
+      paymentMethod: ord?.payment_method,
+      paymentDetails: instrukce ? {
+        bankAccount:    issuer.bank_account || '',
+        iban:           issuer.iban || '',
+        variableSymbol: paymentVs(invoice, ord?.order_number),
+      } : undefined,
+    });
+
+    const pdfPath = await storeInvoicePdf(invoice, pdfBuffer, log);
+    await sql`
+      UPDATE accounting_invoices
+      SET client_email = ${email},
+          pdf_path = COALESCE(${pdfPath}, pdf_path),
+          modified_at = NOW()
+      WHERE id = ${invoice.id}
+    `;
+    await logInvoiceEmail(sql, { invoiceId: invoice.id, kind: 'faktura', email, subject,
+                                 status: 'odeslano', userId });
+    return { ok: true };
+  } catch (err) {
+    log?.error({ err }, 'Chyba odeslání faktury emailem');
+    await logInvoiceEmail(sql, { invoiceId: invoice.id, kind: 'faktura', email, subject,
+                                 status: 'chyba', error: err.message, userId });
+    return { ok: false, error: err.message };
   }
 }
 
@@ -676,6 +739,8 @@ export default async function invoicesRoutes(fastify) {
 
     const id = generateId();
     const clientIco = (b.client_ico || '').trim();
+    const companyId = await findCrmCompanyId(sql, clientIco, clientName);
+    const projectId = await jedinyProjektFirmy(sql, companyId);
 
     try {
       await sql.begin(async tx => {
@@ -685,7 +750,7 @@ export default async function invoicesRoutes(fastify) {
         await tx`
           INSERT INTO accounting_invoices
             (id, type, series_id, shop_id, number, status, client_name, client_ico, client_dic, client_address,
-             client_email, crm_company_id, crm_contact_id,
+             client_email, crm_company_id, crm_contact_id, project_id,
              amount, vat_amount, total_amount, currency, issue_date, due_date, notes,
              account_debit, account_credit)
           VALUES (
@@ -695,8 +760,9 @@ export default async function invoicesRoutes(fastify) {
             ${clientName}, ${clientIco},
             ${(b.client_dic||'').trim()}, ${(b.client_address||'').trim()},
             ${(b.client_email||'').trim().toLowerCase()},
-            ${await findCrmCompanyId(sql, clientIco, clientName)},
+            ${companyId},
             ${await findCrmContactId(sql, (b.client_email||'').trim())},
+            ${projectId},
             ${amount}, ${vatAmount}, ${total},
             ${b.currency || 'CZK'},
             ${b.issue_date || new Date().toISOString().split('T')[0]},
@@ -905,48 +971,8 @@ export default async function invoicesRoutes(fastify) {
     const email = (request.body?.email || '').trim();
     if (!email) return reply.redirect(`/ucetnictvi/vydane-faktury/${invoice.id}?error=noemail`);
 
-    const items = await sql`SELECT * FROM accounting_invoice_items WHERE invoice_id = ${invoice.id} ORDER BY id`;
-    const issuer = await getIssuer(sql);
-    const vatSummary = calcVatSummary(items);
-    const brand = await brandForShopId(invoice.shop_id);
-    const subject = `Faktura ${invoice.number} od ${brand ? brand.name : issuer.name}`;
-    const [ord] = await sql`SELECT order_number, payment_method FROM shop_orders WHERE id = ${invoice.order_id} LIMIT 1`;
-    // E-mail ukazuje platební údaje jen tam, kde je ukazuje i PDF v příloze.
-    // U dobírky a zaplacené faktury by číslo účtu s QR kódem svádělo k platbě,
-    // kterou nikdo nečeká.
-    const { instrukce } = zobrazeniUhrady({ invoice, paymentMethod: ord?.payment_method });
-
-    try {
-      const pdfBuffer = await renderInvoicePdf({ invoice, items, issuer, vatSummary, brand,
-        vs: paymentVs(invoice, ord?.order_number), paymentMethod: ord?.payment_method });
-      await sendInvoiceEmail({
-        invoice, issuer, brand, email, pdfBuffer, subject,
-        paymentMethod: ord?.payment_method,
-        paymentDetails: instrukce ? {
-          bankAccount:    issuer.bank_account || '',
-          iban:           issuer.iban || '',
-          variableSymbol: paymentVs(invoice, ord?.order_number),
-        } : undefined,
-      });
-
-      const pdfPath = await storeInvoicePdf(invoice, pdfBuffer, fastify.log);
-      await sql`
-        UPDATE accounting_invoices
-        SET client_email = ${email},
-            pdf_path = COALESCE(${pdfPath}, pdf_path),
-            modified_at = NOW()
-        WHERE id = ${invoice.id}
-      `;
-      await logInvoiceEmail(sql, { invoiceId: invoice.id, kind: 'faktura', email, subject,
-                                   status: 'odeslano', userId: request.user?.id });
-
-      return reply.redirect(`/ucetnictvi/vydane-faktury/${invoice.id}?emailSent=1`);
-    } catch (err) {
-      fastify.log.error({ err }, 'Chyba odeslání faktury emailem');
-      await logInvoiceEmail(sql, { invoiceId: invoice.id, kind: 'faktura', email, subject,
-                                   status: 'chyba', error: err.message, userId: request.user?.id });
-      return reply.redirect(`/ucetnictvi/vydane-faktury/${invoice.id}?emailError=1`);
-    }
+    const { ok } = await odeslatFakturu(sql, invoice, email, { userId: request.user?.id, log: fastify.log });
+    return reply.redirect(`/ucetnictvi/vydane-faktury/${invoice.id}?${ok ? 'emailSent' : 'emailError'}=1`);
   });
 
   // Odeslat upomínku k faktuře – vždy ruční akce
@@ -1531,62 +1557,8 @@ export default async function invoicesRoutes(fastify) {
       note: 'Přijaté faktury z one.seil.space',
     }));
 
-  // ── Opakující se faktury – šablony ───────────────────────────
-
-  fastify.get('/ucetnictvi/sablony-faktur', async (request, reply) => {
-    const templates = await sql`
-      SELECT r.*, s.name AS series_name
-      FROM recurring_invoices r
-      LEFT JOIN invoice_number_series s ON r.series_id = s.id
-      ORDER BY r.active DESC, r.name
-    `;
-    const series = await sql`
-      SELECT * FROM invoice_number_series WHERE active = TRUE AND entity_type = 'faktura' ORDER BY shop_id NULLS FIRST, name
-    `;
-    return reply.view('pages/invoices/recurring.ejs', {
-      pageTitle: 'Šablony opakujících se faktur', currentPath: '/ucetnictvi/sablony-faktur',
-      user: request.user, templates, series,
-    }, { layout: 'layouts/base.ejs' });
-  });
-
-  fastify.post('/ucetnictvi/sablony-faktur/vytvorit', async (request, reply) => {
-    const b = request.body || {};
-    const items = [];
-    const names = [].concat(b['item_name[]'] || []);
-    const qtys  = [].concat(b['item_qty[]']  || []);
-    const prices = [].concat(b['item_price[]'] || []);
-    const vats  = [].concat(b['item_vat[]']  || []);
-    for (let i = 0; i < names.length; i++) {
-      if (!names[i]) continue;
-      const qty   = Number(qtys[i]   || 1);
-      const price = Number(prices[i] || 0);
-      const vat   = Number(vats[i]   || 21);
-      items.push({ name: names[i], quantity: qty, unit: 'ks', price, vat_rate: vat, amount: qty * price, vat_amount: qty * price * vat / 100 });
-    }
-    await sql`
-      INSERT INTO recurring_invoices
-        (name, series_id, client_name, client_ico, client_dic, client_address, client_email,
-         items, frequency, day_of_month, due_days, next_run_date, active, send_email, created_by)
-      VALUES (
-        ${b.name || 'Šablona'}, ${b.series_id ? parseInt(b.series_id) : null},
-        ${(b.client_name||'').trim()}, ${(b.client_ico||'').trim()}, ${(b.client_dic||'').trim()},
-        ${(b.client_address||'').trim()}, ${(b.client_email||'').trim()},
-        ${JSON.stringify(items)},
-        ${b.frequency || 'monthly'}, ${parseInt(b.day_of_month||1)}, ${parseInt(b.due_days||14)},
-        ${b.next_run_date || new Date().toISOString().slice(0,10)},
-        TRUE, ${b.send_email === 'on'}, ${request.user.id}
-      )
-    `;
-    return reply.redirect('/ucetnictvi/sablony-faktur');
-  });
-
-  fastify.post('/ucetnictvi/sablony-faktur/:id/toggle', async (request, reply) => {
-    await sql`UPDATE recurring_invoices SET active = NOT active WHERE id = ${request.params.id}`;
-    return reply.redirect('/ucetnictvi/sablony-faktur');
-  });
-
-  fastify.post('/ucetnictvi/sablony-faktur/:id/smazat', async (request, reply) => {
-    await sql`DELETE FROM recurring_invoices WHERE id = ${request.params.id}`;
-    return reply.redirect('/ucetnictvi/sablony-faktur');
-  });
+  // Šablony opakovaných faktur se přestěhovaly do projektu (záložka Fakturace,
+  // src/routes/projects.js). Stará adresa z menu a záložek prohlížeče vede na
+  // přehled šablon, kde jsou i ty, které ještě nemají projekt.
+  fastify.get('/ucetnictvi/sablony-faktur', async (request, reply) => reply.redirect('/projekty/sablony', 301));
 }

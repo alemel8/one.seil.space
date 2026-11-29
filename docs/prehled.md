@@ -10,7 +10,8 @@ Přístup je chráněn přihlášením; existuje role uživatel a administrátor
 | **Účetnictví** | vydané i přijaté faktury, PDF, e-mail, POHODA XML export |
 | **Banka** | import Fio CSV, manuální transakce, párování faktura ↔ transakce |
 | **Účtenky** | skenování, AI rozpoznání (Claude), párování s bankou |
-| **Opakované faktury** | šablony, automatické generování dle plánu |
+| **Projekty** | obálka klienta z CRM: aplikace na VPS (kontejner, healthcheck, SSL), fakturace a šablony opakovaných faktur, úkoly a čas, interakce s klientem |
+| **Opakované faktury** | šablony u projektu, vystavení podle plánu s údaji odběratele z CRM |
 | **Objednávky** | příjem z Toneráček.cz a dalších e-shopů přes API |
 | **CRM** | firmy, kontakty, propojení s objednávkami a fakturami |
 | **Notifikace** | e-mail (Resend) + push notifikace v PWA na telefonu |
@@ -44,7 +45,9 @@ one.seil.space/
 │   ├── pdf.js              # Generování PDF faktur přes Puppeteer
 │   ├── pohoda.js           # Export do POHODA XML
 │   ├── fio-parser.js       # Parser Fio CSV bankovních výpisů
-│   ├── recurring.js        # Scheduler opakujících se faktur
+│   ├── recurring.js        # Opakované faktury: plán, vystavení ze šablony (údaje z CRM)
+│   ├── aplikace.js         # Aplikace projektu na VPS: kontejner z collectoru, healthcheck, SSL
+│   ├── interakce.js        # Interakce s klientem a časová osa (projekt i firma)
 │   ├── healthcheck-worker.js # Worker pro HTTP healthchecky
 │   ├── collector.js        # VPS stats kolektor (cron na hostu)
 │   ├── session-store.js    # PostgreSQL session store

@@ -271,7 +271,7 @@ try {
 // ── Background: opakující se faktury ─────────────────────────
 {
   const { startRecurringScheduler } = await import('./recurring.js');
-  startRecurringScheduler();
+  startRecurringScheduler(fastify.log);
 }
 
 // ── Background: healthcheck worker ────────────────────────────

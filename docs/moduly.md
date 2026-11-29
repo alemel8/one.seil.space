@@ -149,9 +149,12 @@ faktura bere DUZP.
 | `POST /ucetnictvi/prijate-faktury/:id/priloha` | Nahrát nebo nahradit přílohu |
 | `POST /ucetnictvi/vydane-faktury/pohoda-xml` | POHODA XML – agenda Vydané faktury |
 | `POST /ucetnictvi/prijate-faktury/pohoda-xml` | POHODA XML – agenda Přijaté faktury |
-| `GET /ucetnictvi/opakujici-se-faktury` | Správa šablon opakujících se faktur |
-| `POST /ucetnictvi/opakujici-se-faktury/vytvorit` | Nová šablona |
-| `POST /ucetnictvi/opakujici-se-faktury/:id/toggle` | Aktivovat / deaktivovat |
+| `GET /ucetnictvi/sablony-faktur` | Jen přesměrování (301) na `/projekty/sablony` – šablony opakovaných faktur patří k projektu (*Projekty* níž) |
+
+Ručně vystavená faktura dostane `project_id`, když má firma odběratele právě
+jeden projekt; při víc projektech se přiřadí na detailu projektu (Fakturace →
+Faktury firmy bez projektu). Odeslání e-mailem dělá `odeslatFakturu()`, kterou
+sdílí tlačítko na detailu i generátor šablon.
 
 ### Vystavení faktury
 
@@ -503,7 +506,92 @@ pod náhledem.
 | `GET /crm/kontakty/:id` | Detail kontaktu |
 | `POST /crm/kontakty/vytvorit` | Nový kontakt |
 
+| `POST /crm/firmy/:id/interakce` | Zapsat interakci s klientem; projekt jen z projektů téže firmy |
+| `POST /crm/firmy/:id/interakce/:iid/splneno` · `/smazat` | Další krok hotový / smazat interakci (jen v rámci firmy z adresy) |
+
 Typy firem: Zákazník, Dodavatel, Partner, Jiný. Každý kontakt může mít marketing consent per e-shop.
+
+Detail firmy má záložky Základní informace, **Projekty** (projekty firmy s počtem
+aplikací, aktivních šablon a otevřených úkolů, formulář pro nový projekt),
+**Interakce** (stejná časová osa jako na projektu, viz níž), Kontakty,
+Objednávky, Faktury, Smlouvy a Poznámky.
+
+---
+
+## Projekty (`src/routes/projects.js`)
+
+Projekt je obálka klienta: patří vždy firmě z CRM a skládá na jedno místo
+všechno, co se klienta týká. Detail `/projekty/:id` má záložky (`?tab=`):
+
+| Záložka | Obsah |
+|---|---|
+| `prehled` | KPI (stav aplikací, fakturováno letos, neuhrazeno, pravidelně měsíčně, odpracováno tento měsíc), formulář `formProjekt` (základní údaje, brand, poznámky), karta klienta z CRM, kontaktní osoba, poslední komunikace a další krok, smlouvy firmy |
+| `aplikace` | Aplikace na VPS – podprojekty s kontejnerem, healthcheckem nebo produkční URL (`src/aplikace.js`) |
+| `podprojekty` | Všechny podprojekty (web, e-shop, ERP, konzultace…) se stavem aplikace |
+| `fakturace` | Formulář `formFakturace` (splatnost, měna, sazba, poznámky – vlastní POST, Přehled je nepřepisuje), šablony opakovaných faktur, faktury projektu a faktury firmy bez projektu k přiřazení |
+| `prace` | Úkoly projektu (`tasks.project_id`), čas po měsících a lidech, hodnota fakturovatelné práce podle sazby |
+| `interakce` | Časová osa komunikace s klientem (`src/interakce.js`, `views/includes/interakce.ejs`) |
+
+Hlavička projektu ukazuje souhrnný stav aplikací (`souhrnAplikaci()`): projekt
+bez aplikace má odznak *Bez aplikace na VPS*, seznam projektů *bez aplikace*.
+
+| Route | Popis |
+|---|---|
+| `GET /projekty` | Seznam projektů; odkaz na Šablony faktur s počtem šablon bez projektu |
+| `POST /projekty/vytvorit` | Nový projekt (i z detailu firmy) |
+| `GET /projekty/:id` | Detail se záložkami |
+| `POST /projekty/:id` | Základní údaje, brand, poznámky (záložka Přehled) |
+| `POST /projekty/:id/fakturace` | Nastavení fakturace (záložka Fakturace) |
+| `POST /projekty/:id/sablony/vytvorit` | Nová šablona opakované faktury u projektu |
+| `POST /projekty/:id/faktury/:fid/priradit` · `/odebrat` | Faktura firmy k projektu a zpět (jen faktury téže firmy) |
+| `POST /projekty/:id/interakce` | Zapsat interakci; `…/:iid/splneno` a `…/:iid/smazat` |
+| `GET /projekty/sablony` | Přehled šablon napříč projekty (pravidelný příjem), přiřazení šablon bez projektu |
+| `POST /projekty/sablony/:sid/projekt` | Přiřadit šablonu projektu (vezme i jeho firmu) |
+| `GET /projekty/sablony/:sid` · `POST` | Detail šablony v režimu úprav, položky v editoru vydané faktury |
+| `POST /projekty/sablony/:sid/prepnout` | Pozastavit / zapnout; zapnutí se starým termínem ho posune do budoucna |
+| `POST /projekty/sablony/:sid/vystavit` | Vystavit fakturu hned, mimo plán (termín se nemění) |
+| `POST /projekty/sablony/:sid/smazat` | Smazat šablonu, vystavené faktury zůstanou |
+| `POST /projekty/podprojekty/:id/healthcheck` | Založit healthcheck z produkční URL (jen správce) |
+
+### Šablony opakovaných faktur
+
+Šablony se přestěhovaly z Účetnictví k projektu (migrace 053). Šablona nese
+`project_id` a `company_id`; **odběratele bere generátor při každém vystavení
+z firmy v CRM** (název, IČO, DIČ, adresa), údaje opsané v šabloně jsou jen
+záloha pro šablony bez firmy. E-mail: ze šablony, jinak kontaktní osoba
+projektu, jinak e-mail firmy. Faktura dostane `project_id`, `recurring_id`,
+`crm_company_id` a `source = 'sablona'`. Bez řady se číslo bere z první aktivní
+řady faktur SEIL. Částky se počítají z položek znovu, uložené součty se
+nepoužívají. Migrace napojila stávající šablony a faktury jen tam, kde to bylo
+jednoznačné (IČO nebo název odpovídá právě jedné firmě, firma má právě jeden
+projekt); zbytek je na `/projekty/sablony` v sekci *Bez projektu*.
+
+### Aplikace na VPS (`src/aplikace.js`)
+
+Podprojekt je aplikace, když má kontejner na VPS (`project_items.vps_container`),
+healthcheck nebo produkční URL. Stav skládá ze dvou nezávislých zdrojů:
+
+- **Kontejner** z `data/latest.json` (collector na hostu). Hledá se přesné jméno,
+  jinak předpona: Coolify pojmenuje kontejner `<uuid>-<sufix>` a sufix mění
+  s každým nasazením, compose `<projekt>-<služba>-1`; shoduje se i image
+  `<uuid>:<commit>`. Chybějící kontejner se hlásí jen z čerstvých dat (do 2 h).
+- **Healthcheck** s posledním výsledkem a dostupností za 24 h a 7 dní (worker
+  drží výsledky týden).
+- **SSL** z `latest.ssl_certs`, když ho collector najde (certifikáty Coolify
+  proxy v `/etc/letsencrypt` nejsou); pod 14 dní varování.
+
+### Interakce s klientem (`src/interakce.js`)
+
+Ručně zapsané schůzky, telefonáty, e-maily, zprávy a poznámky
+(`crm_interactions`) a k nim automaticky e-maily s fakturami a upomínkami
+z `invoice_emails`. Interakce patří vždy firmě, projekt je nepovinný; na
+projektu se ukazují jeho interakce i ty „celé firmy“. Pole *Další krok* je
+datum, kdy se klientovi ozvat – nejbližší nesplněný je v kartě na Přehledu
+i vpravo na záložce. Čas z formuláře je pražský a do dotazu jde jako text
+(postgres.js by parametr typu timestamp převedl v pásmu procesu).
+
+Úkol založený na záložce Práce (`POST /prace/ukoly/vytvorit` s `project_id`
+a `returnTo`) dostane projekt i firmu a vrátí se na projekt.
 
 ---
 
@@ -1013,7 +1101,7 @@ const radky = await sql`… ORDER BY datum DESC, id DESC LIMIT ${strany.naStrank
 - Výběr řádků pro export platí pro jednu stránku. Na víc dokladů se zvětší počet řádků.
 
 Kde stránkování je: přijaté, vydané a zálohové faktury, upomínky, účtenky, banka, objednávky, firmy a kontakty včetně jejich objednávek a faktur, úkoly a měření na úkolu, projekty, vydané objednávky, záložky člena (objednávky, mzdy, platby), ruční náklady a běhy marketingu.
-Vědomě bez něj: přehledy se součty, mřížka mezd, přístupová matice, krátké číselníky a konfigurace (řady, účetní osnova, šablony faktur, e-shopy, healthchecky) a import z Google Disku, kde výběr potřebuje všechny řádky.
+Vědomě bez něj: přehledy se součty, mřížka mezd, přístupová matice, krátké číselníky a konfigurace (řady, účetní osnova, šablony faktur, e-shopy, healthchecky) a import z Google Disku, kde výběr potřebuje všechny řádky. Na detailu projektu má stránkování jen tabulka faktur projektu; úkoly (100) a časová osa interakcí (100) jsou omezené počtem.
 
 `← Zpět` s atributem `data-zpet` vede tam, odkud člověk na záznam přišel, i se stránkou a filtrem, a přežije uložení (`public/js/app.js`). Řádek tabulky je `<tr data-href>` se skutečným odkazem `.radek-odkaz` v buňce; ovládací prvky a buňky s `data-bez-prokliku` klik nepřebírají.
 
@@ -1219,7 +1307,7 @@ záloha se u B2C řeší stornem objednávky.
 ## Backend workery
 
 ### Recurring scheduler (`src/recurring.js`)
-Spouští se jednou při startu serveru, pak každých 24 hodin. Prochází `recurring_invoices` se `next_run_date <= NOW()`, generuje faktury, aktualizuje `next_run_date`.
+Spouští se 30 s po startu serveru, pak každých 24 hodin (`spustitPlan()`). Prochází aktivní `recurring_invoices` s `next_run_date` nejpozději dnes (pražský den) a vystaví z nich faktury (`vystavitZeSablony()`, viz *Projekty → Šablony opakovaných faktur*). Termín posouvá v téže transakci jako vystavení, a to na první budoucí: po výpadku nebo pauze nevznikne dávka faktur za vynechaná období. Den 31 znamená konec měsíce. Chce-li šablona e-mail, pošle se přes `odeslatFakturu()` a zapíše do `invoice_emails`.
 
 ### Healthcheck worker (`src/healthcheck-worker.js`)
 Pinguje registrované URL v nastaveném intervalu. Zapisuje výsledky do `healthcheck_results`. Pokud selže, spouští notifikační pravidla. Ve stejném pětiminutovém tiku hlídá splatnost faktur a lhůtu pro daňový doklad k zaplaceným objednávkám a odeslaným dobírkám (viz *Faktury*).

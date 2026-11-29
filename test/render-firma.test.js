@@ -16,6 +16,7 @@ import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { vykresliStranku, zkontrolujDetail } from './pomocnici/render.js';
 import { lokalniDatabaze, serverBezi, prihlas, pozadavky, PRESKOCIT } from './pomocnici/server.js';
+import { DRUHY_INTERAKCI, popisDruhu } from '../src/interakce.js';
 import { strankovani } from '../src/strankovani.js';
 
 // ── A) bez serveru ──────────────────────────────────────────
@@ -30,7 +31,7 @@ const company = {
   created_at: new Date('2025-03-05T10:00:00Z'), modified_at: new Date('2026-10-01T10:00:00Z'), created_by: null, modified_by: null,
 };
 
-const ZALOZKY = ['zakladni', 'kontakty', 'objednavky', 'faktury', 'smlouvy', 'poznamky'];
+const ZALOZKY = ['zakladni', 'projekty', 'interakce', 'kontakty', 'objednavky', 'faktury', 'smlouvy', 'poznamky'];
 const FORMULARE = { zakladni: 'formFirma', poznamky: 'formPoznamky' };
 
 // Sloupce z UPDATE v src/routes/crm.js: POST /crm/firmy/:id a POST /crm/firmy/:id/poznamky
@@ -43,7 +44,7 @@ const SLOUPCE = {
 function vykresli(tab, prepis = {}) {
   return vykresliStranku('crm/company-detail', {
     pageTitle: company.name, currentPath: '/crm/firmy', company,
-    contacts: [], orders: [], invoices: [], contracts: [],
+    contacts: [], orders: [], invoices: [], contracts: [], projects: [], osa: [], krok: null, DRUHY_INTERAKCI, popisDruhu,
     stats: { totalInvoiced: 0, paidInvoices: 0, openOrders: 0, totalOrders: 0, totalInvoices: 0, totalContacts: 0 },
     creator: null, editor: null, aresUpdated: false, saved: false, tab, rezimUprav: false,
     zalozky: ZALOZKY.map(klic => ({ klic, popisek: klic })),

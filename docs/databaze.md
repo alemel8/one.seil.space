@@ -433,6 +433,40 @@ hosta z objednávky (`is_registered = FALSE`). Primární klíč
 
 ---
 
+## Projekty
+
+### `projects`
+Projekt klienta (migrace 018), vždy u firmy z CRM. Detail skládá aplikace,
+fakturaci, práci a interakce (`docs/moduly.md` → Projekty).
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `id` | TEXT PK | `generateId()` |
+| `company_id` | TEXT → crm_companies (CASCADE) | Klient |
+| `name`, `status` | TEXT | Stav: Aktivní / Pozastaveno / Dokončeno / Archivováno |
+| `primary_contact_id` | TEXT → crm_contacts (SET NULL) | Kontaktní osoba; její e-mail je výchozí pro faktury ze šablon |
+| `start_date` | DATE | |
+| `brand_*` | TEXT | Barvy, fonty, odkaz na brand manuál, poznámky |
+| `billing_payment_terms_days`, `billing_currency`, `billing_hourly_rate`, `billing_notes` | | Nastavení fakturace; sazba počítá hodnotu práce |
+| `notes` | TEXT | |
+
+### `project_items`
+Podprojekty (web, e-shop, ERP, konzultace…). Podprojekt s kontejnerem,
+healthcheckem nebo produkční URL je **aplikace** (`src/aplikace.js`).
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `id` | TEXT PK | |
+| `project_id` | TEXT → projects (CASCADE) | |
+| `type`, `name`, `status`, `description` | TEXT | Typy v `PROJECT_TYPES` (`src/routes/projects.js`) |
+| `hosting_provider`, `production_url`, `staging_url`, `repo_url`, `tech_stack` | TEXT | |
+| `vps_container` | TEXT | Kontejner na VPS – jméno nebo jeho začátek (UUID aplikace z Coolify), páruje se s `data/latest.json` (migrace 053) |
+| `shop_id` | INT → shops (SET NULL) | |
+| `healthcheck_id` | INT → healthchecks (SET NULL) | |
+| `go_live_date` | DATE | |
+
+---
+
 ## Účetnictví
 
 ### `accounting_invoices`
@@ -477,6 +511,9 @@ IČO index nezná, hlídá ji aplikace, viz `docs/moduly.md`.
 | `pohoda_v_evidenci` | BOOL | Doklad je v POHODĚ: přišel z jejího exportu, nebo ho v něm našel `scripts/import-faktury-xlsx.js`. Na rozdíl od `pohoda_exported_at` nejde o vygenerované XML |
 | `pohoda_predkontace` | TEXT | Zkratka předkontace z POHODY (`11Fp`, `5Fv`), doplňuje ji import exportu z POHODY, jde do XML jako `accounting` (migrace 050) |
 | `pohoda_cleneni_dph` | TEXT | Zkratka členění DPH z POHODY (`PD`, `bez`, `UD`), stejně jako předkontace (migrace 050) |
+| `crm_company_id` | TEXT → crm_companies | Firma odběratele |
+| `project_id` | TEXT → projects (SET NULL) | Projekt, ke kterému faktura patří: ze šablony, u ruční faktury jediný projekt firmy, jinak přiřazením na detailu projektu (migrace 053) |
+| `recurring_id` | INT → recurring_invoices (SET NULL) | Šablona, ze které faktura vznikla (migrace 053) |
 | `notes` | TEXT | |
 | `created_at` | TIMESTAMPTZ | |
 
@@ -537,20 +574,45 @@ Položky faktur.
 | `active` | BOOL | |
 
 ### `recurring_invoices`
-Šablony opakujících se faktur.
+Šablony opakovaných faktur. Patří k projektu (záložka Fakturace), generuje je
+`src/recurring.js`.
 
 | Sloupec | Typ | Popis |
 |---|---|---|
 | `id` | SERIAL PK | |
 | `name` | TEXT | Interní název šablony |
+| `project_id` | TEXT → projects (SET NULL) | Projekt (migrace 053); bez něj je šablona v přehledu *Bez projektu* |
+| `company_id` | TEXT → crm_companies (SET NULL) | Firma odběratele; při vystavení se z ní berou fakturační údaje (migrace 053) |
 | `active` | BOOL | |
 | `frequency` | TEXT | `monthly` / `quarterly` / `yearly` |
-| `next_run_date` | DATE | Kdy se má příště vygenerovat |
-| `last_run_date` | DATE | |
-| `series_id` | INT → invoice_number_series | |
-| `customer_*` | TEXT | Fakturační data |
-| `items_json` | JSONB | Pole položek faktury |
-| `send_email` | BOOL | Automaticky odeslat e-mailem |
+| `day_of_month` | INT | Den vystavení, 31 = konec měsíce |
+| `due_days` | INT | Splatnost ve dnech od vystavení |
+| `next_run_date` | DATE | Kdy se má příště vystavit |
+| `last_run_date` | DATE | Poslední vystavení plánovačem (ruční „Vystavit hned“ ho nemění) |
+| `series_id` | INT → invoice_number_series | Bez řady první aktivní řada faktur SEIL |
+| `currency` | TEXT | `CZK` / `EUR` (migrace 053) |
+| `client_name`, `client_ico`, `client_dic`, `client_address` | TEXT | Záloha údajů odběratele pro šablony bez firmy |
+| `client_email` | TEXT | E-mail pro fakturu; prázdný = kontaktní osoba projektu, jinak e-mail firmy |
+| `items` | JSONB | Pole položek `{ name, quantity, unit, price, vat_rate }`; částky se při vystavení počítají znovu |
+| `send_email` | BOOL | Vystavenou fakturu rovnou odeslat |
+| `created_by`, `modified_by`, `created_at`, `modified_at` | | |
+
+### `crm_interactions`
+Interakce s klientem (migrace 053): schůzky, telefonáty, e-maily, zprávy,
+poznámky. Časovou osu skládá `src/interakce.js` spolu s `invoice_emails`.
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `id` | TEXT PK | `generateId()` |
+| `company_id` | TEXT → crm_companies (CASCADE) | Vždy firma |
+| `project_id` | TEXT → projects (SET NULL) | Nepovinné; bez projektu = „celé firmy“ |
+| `contact_id` | TEXT → crm_contacts (SET NULL) | S kým |
+| `kind` | TEXT | `schuzka` / `telefonat` / `email` / `zprava` / `poznamka` |
+| `occurred_at` | TIMESTAMPTZ | Kdy (z formuláře v pražském čase) |
+| `subject`, `body` | TEXT | Předmět a co se domluvilo |
+| `follow_up_date` | DATE | Další krok – kdy se ozvat |
+| `follow_up_done` | BOOL | Další krok splněn |
+| `created_by`, `created_at` | | |
 
 ---
 

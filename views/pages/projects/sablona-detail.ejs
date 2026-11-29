@@ -1,0 +1,136 @@
+<%
+  const castka = (n, mena = 'CZK') => Number(n || 0).toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ' + (mena === 'CZK' ? 'Kč' : mena);
+  // Režim úprav (src/upravy.js): jeden formulář záznamu, bez JS otevře úpravy ?upravit=1.
+  const formular = 'formSablona';
+  const rezim = rezimUprav ? 'upravy' : 'zobrazeni';
+  const urlZpet = `/projekty/sablony/${sablona.id}`;
+  const zpet = sablona.project_id ? `/projekty/${sablona.project_id}?tab=fakturace` : '/projekty/sablony';
+  const polozky = (Array.isArray(sablona.items) ? sablona.items : []).filter(i => i && i.name);
+%>
+
+<div class="detail" data-rezim="<%= rezim %>">
+<div class="page-header">
+  <div class="page-header-left">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+      <a href="<%= zpet %>" class="btn btn-ghost btn-sm">← <%= sablona.project_name || 'Šablony faktur' %></a>
+      <h1 style="margin:0;"><%= sablona.name %></h1>
+      <span class="badge badge-<%= sablona.active ? 'ok' : 'neutral' %>"><%= sablona.active ? 'Aktivní' : 'Pozastavená' %></span>
+    </div>
+    <p>
+      Opakovaná faktura<% if (sablona.company_name) { %> pro <a href="/crm/firmy/<%= sablona.company_id || sablona.project_company_id %>" style="color:var(--link);"><%= sablona.company_name %></a><% } %>
+      <% if (!sablona.project_id) { %> · <span class="badge badge-varovani">bez projektu</span><% } %>
+    </p>
+  </div>
+  <div class="page-header-akce">
+    <form method="post" action="/projekty/sablony/<%= sablona.id %>/smazat" onsubmit="return confirm('Smazat šablonu? Už vystavené faktury zůstanou.');" style="display:inline;">
+      <button type="submit" class="btn btn-outline" style="color:var(--danger);">Smazat</button>
+    </form>
+    <form method="post" action="/projekty/sablony/<%= sablona.id %>/prepnout" style="display:inline;" class="jen-zobrazeni">
+      <input type="hidden" name="returnTo" value="<%= urlZpet %>">
+      <button type="submit" class="btn btn-outline"><%= sablona.active ? 'Pozastavit' : 'Zapnout' %></button>
+    </form>
+    <form method="post" action="/projekty/sablony/<%= sablona.id %>/vystavit" style="display:inline;" class="jen-zobrazeni"
+          onsubmit="return confirm('Vystavit fakturu z této šablony hned teď? Plánované vystavení se tím neposune.');">
+      <button type="submit" class="btn btn-outline">Vystavit hned</button>
+    </form>
+    <%- include('../../includes/upravit', { formular, urlUpravit: '?upravit=1', urlZpet }) %>
+  </div>
+</div>
+
+<% if (saved) { %>
+<div data-hlaska class="jen-zobrazeni" style="background:var(--success-bg);color:#166534;border:1px solid #bbf7d0;padding:10px 16px;border-radius:8px;margin-bottom:16px;">✓ Uloženo</div>
+<% } %>
+<% if (chyba) { %>
+<div role="alert" style="background:var(--danger-bg);color:var(--danger);border:1px solid var(--danger);padding:10px 16px;border-radius:8px;margin-bottom:16px;"><%= chyba %></div>
+<% } %>
+
+<form method="post" action="/projekty/sablony/<%= sablona.id %>" id="formSablona" class="upravitelne" autocomplete="off">
+<div style="display:grid;grid-template-columns:2fr 1fr;gap:24px;align-items:start;">
+  <div style="display:flex;flex-direction:column;gap:16px;min-width:0;">
+
+    <div class="card">
+      <div class="card-header"><strong>Plán vystavení</strong></div>
+      <div class="card-body" style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+        <%- include('../../includes/pole', { pole: { label: 'Název šablony', name: 'name', value: sablona.name, required: true, trida: 'jen-upravy', styl: 'grid-column:1/-1' } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Frekvence', name: 'frequency', typ: 'select', value: sablona.frequency, moznosti: FREKVENCE.map(([k, l]) => [k, l]) } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Den v měsíci', name: 'day_of_month', typ: 'number', min: 1, max: 31, value: sablona.day_of_month,
+          zobraz: `${sablona.day_of_month}. den`, hint: '31 = poslední den měsíce.' } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Další vystavení', name: 'next_run_date', typ: 'date', value: sablona.next_run_date, required: true } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Naposledy vystaveno', name: 'last_run_date', stale: true, value: sablona.last_run_date, typ: 'date', zobraz: sablona.last_run_date ? ceskeDatum(sablona.last_run_date) : 'nikdy' } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Splatnost', name: 'due_days', typ: 'number', min: 0, max: 365, value: sablona.due_days, zobraz: `${sablona.due_days} dní` } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Číselná řada', name: 'series_id', typ: 'select', value: sablona.series_id,
+          moznosti: rady.map(r => [r.id, r.name]), prazdna: '– výchozí řada SEIL –', zobraz: sablona.series_name || 'výchozí řada SEIL' } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Měna', name: 'currency', typ: 'select', value: sablona.currency, moznosti: MENY } }) %>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header"><strong>Odeslání</strong></div>
+      <div class="card-body" style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+        <%- include('../../includes/pole', { pole: { label: 'E-mail pro fakturu', name: 'client_email', typ: 'email', value: sablona.client_email,
+          zobraz: sablona.client_email || 'kontaktní osoba projektu, jinak e-mail firmy', hint: 'Prázdné = kontaktní osoba projektu, jinak e-mail firmy v CRM.' } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Odeslat e-mailem', name: 'send_email', typ: 'toggle', value: sablona.send_email,
+          popisek: 'Vystavenou fakturu rovnou poslat', zobraz: sablona.send_email ? 'Ano, hned po vystavení' : 'Ne, jen vystavit' } }) %>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header"><strong>Položky</strong></div>
+      <div class="jen-zobrazeni">
+        <div class="table-wrapper" style="border:none;border-radius:0;">
+          <table class="data-table">
+            <thead><tr><th>Popis</th><th style="text-align:right;">Množství</th><th style="text-align:right;">Cena/MJ</th><th style="text-align:right;">DPH</th><th style="text-align:right;">Bez DPH</th></tr></thead>
+            <tbody>
+              <% polozky.forEach(i => { const q = Number(i.quantity ?? 1), c = Number(i.price ?? i.price_per_unit ?? 0); %>
+              <tr>
+                <td style="overflow-wrap:anywhere;"><%= i.name %></td>
+                <td style="text-align:right;white-space:nowrap;"><%= q.toLocaleString('cs-CZ', { maximumFractionDigits: 3 }) %> <%= i.unit || 'ks' %></td>
+                <td style="text-align:right;white-space:nowrap;"><%= castka(c, sablona.currency) %></td>
+                <td style="text-align:right;"><%= Number(i.vat_rate ?? 21) %> %</td>
+                <td style="text-align:right;white-space:nowrap;"><%= castka(Math.round(q * c * 100) / 100, sablona.currency) %></td>
+              </tr>
+              <% }) %>
+            </tbody>
+            <tfoot>
+              <tr><td colspan="4" style="text-align:right;">Základ</td><td style="text-align:right;white-space:nowrap;"><%= castka(castky.amount, sablona.currency) %></td></tr>
+              <tr><td colspan="4" style="text-align:right;">DPH</td><td style="text-align:right;white-space:nowrap;"><%= castka(castky.vatAmount, sablona.currency) %></td></tr>
+              <tr><td colspan="4" style="text-align:right;font-weight:600;">Celkem</td><td style="text-align:right;white-space:nowrap;font-weight:600;"><%= castka(castky.total, sablona.currency) %></td></tr>
+            </tfoot>
+          </table>
+        </div>
+      </div>
+      <div class="card-body jen-upravy" style="display:grid;grid-template-columns:1fr;gap:14px;">
+        <%- include('../../includes/invoice-items', { items: polozky.map(i => ({ name: i.name, quantity: i.quantity ?? 1, unit: i.unit || 'ks', price_per_unit: i.price ?? i.price_per_unit ?? 0, vat_rate: i.vat_rate ?? 21 })) }) %>
+      </div>
+    </div>
+
+    <%- include('../../includes/upravit', { paticka: true, formular, urlZpet }) %>
+  </div>
+
+  <div style="display:flex;flex-direction:column;gap:16px;min-width:0;">
+    <div class="card">
+      <div class="card-header"><strong>Vystavené faktury</strong></div>
+      <% if (faktury.length) { %>
+      <div class="card-body" style="font-size:13px;display:flex;flex-direction:column;gap:8px;">
+        <% faktury.forEach(f => { %>
+        <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;">
+          <a href="/ucetnictvi/vydane-faktury/<%= f.id %>" style="color:var(--link);"><%= f.number || '–' %></a>
+          <span style="color:var(--text-muted);white-space:nowrap;"><%= ceskeDatum(f.issue_date) %></span>
+          <span class="badge badge-<%= tonStavu(f.status) %>"><%= f.status %></span>
+        </div>
+        <% }) %>
+      </div>
+      <% } else { %>
+      <div class="card-body" style="font-size:13px;color:var(--text-muted);">Z této šablony zatím nevznikla žádná faktura.</div>
+      <% } %>
+    </div>
+    <div class="card">
+      <div class="card-header"><strong>Jak to funguje</strong></div>
+      <div class="card-body" style="font-size:12px;color:var(--text-secondary);line-height:1.6;">
+        Fakturu vystaví server jednou denně, když nastane den dalšího vystavení. Odběratele vezme z firmy v CRM, takže změna adresy nebo DIČ se propíše do další faktury. Pozastavená šablona po zapnutí nevystaví faktury za vynechaná období.
+      </div>
+    </div>
+  </div>
+</div>
+</form>
+</div>

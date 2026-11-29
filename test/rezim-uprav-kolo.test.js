@@ -121,6 +121,7 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
   test('firma, poznámky', () => kolo(`/crm/firmy/${f.firma}?tab=poznamky&upravit=1`, radek('crm_companies', f.firma)));
   test('firma s prázdným státem', () => kolo(`/crm/firmy/${f.firma2}?tab=zakladni&upravit=1`, radek('crm_companies', f.firma2), { ocekavane: { country: 'Česká republika' } }));
   test('projekt', () => kolo(`/projekty/${f.projekt}?tab=prehled&upravit=1`, radek('projects', f.projekt)));
+  test('projekt, fakturace (měna mimo nabídku zůstane)', () => kolo(`/projekty/${f.projekt}?tab=fakturace&upravit=1`, radek('projects', f.projekt)));
   test('podprojekt', () => kolo(`/projekty/podprojekty/${f.item}?upravit=1`, radek('project_items', f.item)));
   test('účtenka', () => kolo(`/ucetnictvi/uctenky/${f.uct.id}?upravit=1`, radek('receipts', f.uct.id)));
   test('účtenka, Reprezentace a forma mimo nabídku: route přepíše formu i odpočet', () => kolo(`/ucetnictvi/uctenky/${f.uct2.id}?upravit=1`, radek('receipts', f.uct2.id), { ocekavane: { payment_method: 'Hotovost', vat_deductible: false } }));

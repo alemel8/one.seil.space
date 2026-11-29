@@ -1,12 +1,22 @@
 <%
-  const fmtD = d => d ? new Date(d).toLocaleDateString('cs-CZ') : '–';
+  const fmtD = d => d ? ceskeDatum(prazskeDatum(d)) || '–' : '–'; // TIMESTAMPTZ; DATE jde rovnou přes ceskeDatum
+  const fmtDT = d => d ? new Date(d).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–';
+  const castka = (n, mena = 'CZK') => Number(n || 0).toLocaleString('cs-CZ', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + ' ' + (mena === 'CZK' ? 'Kč' : mena);
+  const poMenach = (o) => { const e = Object.entries(o || {}).filter(([, v]) => Number(v)); return e.length ? e.map(([m, v]) => castka(v, m)).join(' + ') : '–'; };
+  const jmeno = (j, p) => [j, p].filter(Boolean).join(' ');
+  const hodin = (s) => (Number(s || 0) / 3600).toLocaleString('cs-CZ', { maximumFractionDigits: 1 });
   const currentTab = tab || 'prehled';
-  // Režim úprav (src/upravy.js): tužka v hlavičce jen na záložce s formulářem
+  // Režim úprav (src/upravy.js): tužka v hlavičce jen na záložkách s formulářem
   // záznamu; bez JS otevře úpravy ?upravit=1.
-  const FORMULARE = { __proto__: null, prehled: 'formProjekt' }; // tab z URL: bez prototypu ?tab=constructor nic nenajde
+  const FORMULARE = { __proto__: null, prehled: 'formProjekt', fakturace: 'formFakturace' }; // tab z URL: bez prototypu ?tab=constructor nic nenajde
   const formular = FORMULARE[currentTab] || null;
   const rezim = formular && rezimUprav ? 'upravy' : 'zobrazeni';
   const urlZalozky = `?tab=${currentTab}`;
+  const sazba = project.billing_hourly_rate ? Number(project.billing_hourly_rate) : null;
+  const meta = (t) => PROJECT_TYPES[t] || { label: t, icon: 'web.svg', color: 'var(--text-muted)' };
+  const stavUkolu = (s) => (TASK_STAVY.find(([k]) => k === s) || [s, s])[1];
+  // Jako v pole.ejs: bez ?, & a čárky, jinak by mailto předvyplnil skrytou kopii nebo text.
+  const mailto = (e) => /^[^\s@?&#%,;]+@[^\s@?&#%,;]+$/.test(String(e || '').trim()) ? 'mailto:' + String(e).trim() : null;
 %>
 
 <div class="detail" data-rezim="<%= rezim %>">
@@ -16,11 +26,12 @@
       <a href="/projekty" class="btn btn-ghost btn-sm" data-zpet>← Projekty</a>
       <h1 style="margin:0;"><%= project.name %></h1>
       <span class="badge badge-<%= tonStavu(project.status) %>"><%= project.status %></span>
+      <a href="?tab=aplikace" class="badge badge-<%= souhrn.ton %>" style="text-decoration:none;" title="Stav aplikací na VPS"><%= souhrn.text %></a>
     </div>
     <p>Klient: <a href="/crm/firmy/<%= project.company_id %>" style="color:var(--link);"><%= project.company_name %></a></p>
   </div>
   <div class="page-header-akce">
-    <form method="post" action="/projekty/<%= project.id %>/smazat" onsubmit="return confirm('Smazat projekt včetně všech podprojektů?');" style="display:inline;">
+    <form method="post" action="/projekty/<%= project.id %>/smazat" onsubmit="return confirm('Smazat projekt včetně všech podprojektů? Šablony faktur a faktury zůstanou, jen bez projektu.');" style="display:inline;">
       <button type="submit" class="btn btn-outline" style="color:var(--danger);">Smazat</button>
     </form>
     <% if (formular) { %>
@@ -32,21 +43,45 @@
 <% if (saved) { %>
 <div data-hlaska class="jen-zobrazeni" style="background:var(--success-bg);color:#166534;border:1px solid #bbf7d0;padding:10px 16px;border-radius:8px;margin-bottom:16px;">✓ Uloženo</div>
 <% } %>
+<% if (chyba) { %>
+<div role="alert" style="background:var(--danger-bg);color:var(--danger);border:1px solid var(--danger);padding:10px 16px;border-radius:8px;margin-bottom:16px;"><%= chyba %></div>
+<% } %>
 
-<!-- Tabs -->
-<%- include('../../includes/zalozky', {
-  nazev: 'Sekce projektu',
-  zalozky: [{ klic: 'prehled', popisek: 'Přehled' }, { klic: 'podprojekty', popisek: 'Podprojekty', pocet: items.length }],
-  tab: currentTab,
-  adresa: k => `?tab=${k}`,
-}) %>
+<%- include('../../includes/zalozky', { nazev: 'Sekce projektu', zalozky, tab: currentTab, adresa: k => `?tab=${k}` }) %>
 
-<!-- ══ TAB: PŘEHLED ══ -->
 <% if (currentTab === 'prehled') { %>
-<form method="post" action="/projekty/<%= project.id %>" id="formProjekt" class="upravitelne" autocomplete="off">
-<input type="hidden" name="tab" value="<%= currentTab %>">
+<!-- ══ TAB: PŘEHLED ══ -->
+<div class="kpi-grid" style="margin-bottom:20px;">
+  <a href="?tab=aplikace" class="kpi-card" style="color:inherit;text-decoration:none;">
+    <div class="kpi-label">Aplikace na VPS</div>
+    <div class="kpi-value" style="font-size:18px;"><span class="badge badge-<%= souhrn.ton %>"><%= souhrn.text %></span></div>
+    <div class="kpi-formula"><%= souhrn.pocet ? `${souhrn.pocet} ${souhrn.pocet === 1 ? 'aplikace' : 'aplikací'}` : 'propojte podprojekt s kontejnerem nebo healthcheckem' %></div>
+  </a>
+  <a href="?tab=fakturace" class="kpi-card" style="color:inherit;text-decoration:none;">
+    <div class="kpi-label">Fakturováno letos</div>
+    <div class="kpi-value" style="font-size:18px;"><%= poMenach(finance.letos) %></div>
+    <div class="kpi-formula">celkem <%= poMenach(finance.celkem) %></div>
+  </a>
+  <a href="?tab=fakturace" class="kpi-card" style="color:inherit;text-decoration:none;">
+    <div class="kpi-label">Neuhrazeno</div>
+    <div class="kpi-value <%= finance.poSplatnosti ? 'negative' : '' %>" style="font-size:18px;"><%= poMenach(finance.neuhrazeno) %></div>
+    <div class="kpi-formula"><%= finance.poSplatnosti ? `${finance.poSplatnosti} po splatnosti` : 'nic po splatnosti' %></div>
+  </a>
+  <a href="?tab=fakturace" class="kpi-card" style="color:inherit;text-decoration:none;">
+    <div class="kpi-label">Pravidelně měsíčně</div>
+    <div class="kpi-value" style="font-size:18px;"><%= poMenach(mesicne) %></div>
+    <div class="kpi-formula">bez DPH, z <%= sablony.filter(t => t.active).length %> aktivních šablon</div>
+  </a>
+  <a href="?tab=prace" class="kpi-card" style="color:inherit;text-decoration:none;">
+    <div class="kpi-label">Odpracováno tento měsíc</div>
+    <div class="kpi-value" style="font-size:18px;"><%= hodinyMinuty(hodiny.sekund) %> h</div>
+    <div class="kpi-formula"><%= sazba ? `fakturovatelně ${castka(Math.round(hodiny.fakturovatelnych / 3600 * sazba), project.billing_currency)}` : `fakturovatelně ${hodinyMinuty(hodiny.fakturovatelnych)} h` %></div>
+  </a>
+</div>
+
 <div style="display:grid;grid-template-columns:2fr 1fr;gap:24px;align-items:start;">
-  <div style="display:flex;flex-direction:column;gap:16px;">
+  <form method="post" action="/projekty/<%= project.id %>" id="formProjekt" class="upravitelne" autocomplete="off" style="display:flex;flex-direction:column;gap:16px;min-width:0;">
+    <input type="hidden" name="tab" value="prehled">
 
     <div class="card">
       <div class="card-header"><strong>Základní informace</strong></div>
@@ -55,8 +90,8 @@
         <%- include('../../includes/pole', { pole: { label: 'Název projektu', name: 'name', value: project.name, required: true, trida: 'jen-upravy' } }) %>
         <%- include('../../includes/pole', { pole: { label: 'Stav', name: 'status', typ: 'select', value: project.status, moznosti: PROJECT_STATUSES, trida: 'jen-upravy' } }) %>
         <%- include('../../includes/pole', { pole: { label: 'Kontaktní osoba', name: 'primary_contact_id', typ: 'select', value: project.primary_contact_id,
-          zobraz: (function () { const k = contacts.find(c => c.id === project.primary_contact_id); return k ? [k.first_name, k.last_name].filter(Boolean).join(' ') : ''; })(),
-          moznosti: contacts.map(c => [c.id, [c.first_name, c.last_name].filter(Boolean).join(' ')]), prazdna: '– nevybráno –' } }) %>
+          zobraz: kontakt ? jmeno(kontakt.first_name, kontakt.last_name) : '',
+          moznosti: contacts.map(c => [c.id, jmeno(c.first_name, c.last_name)]), prazdna: '– nevybráno –' } }) %>
         <%- include('../../includes/pole', { pole: { label: 'Datum zahájení', name: 'start_date', typ: 'date', value: project.start_date } }) %>
       </div>
     </div>
@@ -80,18 +115,6 @@
     </div>
 
     <div class="card">
-      <div class="card-header"><strong>Fakturace</strong></div>
-      <div class="card-body" style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
-        <%- include('../../includes/pole', { pole: { label: 'Splatnost', name: 'billing_payment_terms_days', typ: 'number', value: project.billing_payment_terms_days,
-          zobraz: project.billing_payment_terms_days ? project.billing_payment_terms_days + ' dní' : undefined, hint: 'Počet dní.' } }) %>
-        <%- include('../../includes/pole', { pole: { label: 'Měna', name: 'billing_currency', typ: 'select', value: project.billing_currency, moznosti: ['CZK', 'EUR'] } }) %>
-        <%- include('../../includes/pole', { pole: { label: 'Hodinová sazba', name: 'billing_hourly_rate', typ: 'number', step: '0.01', value: project.billing_hourly_rate,
-          zobraz: project.billing_hourly_rate ? Number(project.billing_hourly_rate).toLocaleString('cs-CZ', { maximumFractionDigits: 2 }) + ' ' + project.billing_currency + '/h' : undefined } }) %>
-        <%- include('../../includes/pole', { pole: { label: 'Poznámky k fakturaci', name: 'billing_notes', typ: 'textarea', rows: 2, value: project.billing_notes, styl: 'grid-column:1/-1' } }) %>
-      </div>
-    </div>
-
-    <div class="card">
       <div class="card-header"><strong>Poznámky</strong></div>
       <div class="card-body">
         <%- include('../../includes/pole', { pole: { label: 'Obecné poznámky', name: 'notes', typ: 'textarea', rows: 4, value: project.notes, skrytyPopisek: true } }) %>
@@ -99,9 +122,80 @@
     </div>
 
     <%- include('../../includes/upravit', { paticka: true, formular: 'formProjekt', urlZpet: urlZalozky }) %>
-  </div>
+  </form>
 
-  <div style="display:flex;flex-direction:column;gap:16px;">
+  <div style="display:flex;flex-direction:column;gap:16px;min-width:0;">
+    <div class="card">
+      <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <strong>Klient</strong>
+        <a href="/crm/firmy/<%= project.company_id %>" style="font-size:12px;color:var(--link);">Otevřít v CRM →</a>
+      </div>
+      <div class="card-body" style="font-size:13px;display:flex;flex-direction:column;gap:6px;">
+        <div style="font-weight:600;font-size:14px;"><%= firma.name || project.company_name %></div>
+        <% if (firma.ico) { %><div>IČO <span class="pole-mono"><%= firma.ico %></span><%= firma.dic ? ` · DIČ ${firma.dic}` : '' %></div><% } %>
+        <% if (adresaFirmy(firma)) { %><div style="color:var(--text-secondary);"><%= adresaFirmy(firma) %></div><% } %>
+        <% if (firma.email) { %><div><% if (mailto(firma.email)) { %><a href="<%= mailto(firma.email) %>" style="color:var(--link);"><%= firma.email %></a><% } else { %><%= firma.email %><% } %></div><% } %>
+        <% if (firma.phone) { %><div><a href="tel:<%= String(firma.phone).replace(/\s+/g, '') %>" style="color:var(--link);"><%= firma.phone %></a></div><% } %>
+        <% if (/^https?:\/\//i.test(firma.website || '')) { %><div><a href="<%= firma.website %>" target="_blank" rel="noopener noreferrer" style="color:var(--link);"><%= firma.website.replace(/^https?:\/\//i, '') %></a></div><% } %>
+        <% if (!firma.ico && !firma.email && !firma.phone) { %><div style="color:var(--text-muted);">Fakturační údaje firmy nejsou vyplněné. Šablony faktur je berou z CRM.</div><% } %>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header"><strong>Kontaktní osoba</strong></div>
+      <div class="card-body" style="font-size:13px;display:flex;flex-direction:column;gap:4px;">
+        <% if (kontakt) { %>
+          <a href="/crm/kontakty/<%= kontakt.id %>" style="font-weight:600;color:inherit;"><%= jmeno(kontakt.first_name, kontakt.last_name) %></a>
+          <% if (kontakt.title) { %><div style="color:var(--text-muted);"><%= kontakt.title %></div><% } %>
+          <% if (kontakt.email) { %><div><% if (mailto(kontakt.email)) { %><a href="<%= mailto(kontakt.email) %>" style="color:var(--link);"><%= kontakt.email %></a><% } else { %><%= kontakt.email %><% } %></div><% } %>
+          <% if (kontakt.phone) { %><div><a href="tel:<%= String(kontakt.phone).replace(/\s+/g, '') %>" style="color:var(--link);"><%= kontakt.phone %></a></div><% } %>
+        <% } else { %>
+          <span style="color:var(--text-muted);">Nevybraná. Vyberte ji tužkou nahoře.</span>
+        <% } %>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <strong>Komunikace s klientem</strong>
+        <a href="?tab=interakce" style="font-size:12px;color:var(--link);">Vše →</a>
+      </div>
+      <div class="card-body" style="font-size:13px;display:flex;flex-direction:column;gap:10px;">
+        <% if (krok) { %>
+        <div style="padding:8px 10px;border-radius:8px;background:var(--ton-varovani-bg);color:var(--ton-varovani-text);">
+          <strong>Další krok <%= ceskeDatum(krok.follow_up_date) %>:</strong> <%= krok.subject || popisDruhu(krok.kind) %>
+        </div>
+        <% } %>
+        <% if (osa.length) { %>
+          <% osa.forEach(z => { %>
+          <div>
+            <div style="font-weight:500;overflow-wrap:anywhere;"><%= z.zdroj === 'email' ? `${z.kind === 'upominka' ? 'Upomínka' : 'Faktura'} ${z.faktura_cislo || ''} odeslána` : (z.subject || popisDruhu(z.kind)) %></div>
+            <div style="color:var(--text-muted);font-size:12px;"><%= fmtDT(z.kdy) %> · <%= z.zdroj === 'email' ? z.email : popisDruhu(z.kind) %></div>
+          </div>
+          <% }) %>
+        <% } else { %>
+          <span style="color:var(--text-muted);">Zatím nic zapsáno.</span>
+        <% } %>
+      </div>
+    </div>
+
+    <% if (smlouvy.length) { %>
+    <div class="card">
+      <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <strong>Smlouvy firmy</strong>
+        <a href="/crm/firmy/<%= project.company_id %>?tab=smlouvy" style="font-size:12px;color:var(--link);">Vše →</a>
+      </div>
+      <div class="card-body" style="font-size:13px;display:flex;flex-direction:column;gap:8px;">
+        <% smlouvy.forEach(s => { %>
+        <div style="display:flex;justify-content:space-between;gap:8px;">
+          <span style="overflow-wrap:anywhere;"><%= s.title || s.type || 'Smlouva' %></span>
+          <span class="badge badge-<%= tonStavu(s.status) %>" style="flex-shrink:0;"><%= s.status %><%= s.end_date ? ` do ${ceskeDatum(s.end_date)}` : '' %></span>
+        </div>
+        <% }) %>
+      </div>
+    </div>
+    <% } %>
+
     <div class="card">
       <div class="card-header"><strong>Záznam</strong></div>
       <div class="card-body" style="font-size:13px;display:flex;flex-direction:column;gap:12px;">
@@ -117,29 +211,124 @@
     </div>
   </div>
 </div>
-</form>
 
-<!-- ══ TAB: PODPROJEKTY ══ -->
+<% } else if (currentTab === 'aplikace') { %>
+<!-- ══ TAB: APLIKACE ══ -->
+<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px;">
+  <div style="font-size:13px;color:<%= vps.error || vps.stale ? 'var(--danger)' : 'var(--text-muted)' %>;">
+    <% if (vps.error) { %>Data z VPS nejsou k dispozici: <%= vps.error %>
+    <% } else if (vps.stale) { %>Data z VPS jsou stará (<%= Math.round((vps.age_minutes || 0) / 60) %> h), stav kontejnerů nemusí odpovídat.
+    <% } else { %>Stav kontejnerů z VPS <%= vps.hostname ? `(${vps.hostname}) ` : '' %>před <%= vps.age_minutes %> min<%= vps.last_backup ? ` · poslední záloha databází před ${vps.last_backup.age_hours} h` : '' %>.<% } %>
+  </div>
+  <div style="display:flex;gap:8px;">
+    <a href="/monitoring" class="btn btn-ghost btn-sm">Monitoring VPS</a>
+    <button class="btn btn-primary btn-sm" data-modal-open="modalAddItem">+ Přidat aplikaci</button>
+  </div>
+</div>
+
+<% if (aplikace.length) { %>
+<div style="display:flex;flex-direction:column;gap:16px;">
+  <% aplikace.forEach(({ item: it, kontejner, health, ssl, stav }) => { const m = meta(it.type); %>
+  <div class="card">
+    <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+      <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+        <span class="project-type-swatch" style="background:<%= m.color %>22;">
+          <span class="project-type-icon" style="--icon-url:url(/static/img/project-types/<%= m.icon %>);--icon-color:<%= m.color %>;"></span>
+        </span>
+        <div style="min-width:0;">
+          <a href="/projekty/podprojekty/<%= it.id %>" style="font-weight:600;color:inherit;"><%= it.name %></a>
+          <div style="font-size:12px;color:var(--text-muted);"><%= m.label %><%= it.hosting_provider ? ` · ${it.hosting_provider}` : '' %><%= it.tech_stack ? ` · ${it.tech_stack}` : '' %></div>
+        </div>
+      </div>
+      <span class="badge badge-<%= stav.ton %>"><%= stav.text %></span>
+    </div>
+    <div class="card-body" style="display:flex;flex-direction:column;gap:14px;">
+      <% if (stav.problemy.length) { %>
+      <ul style="margin:0;padding-left:18px;font-size:13px;">
+        <% stav.problemy.forEach(p => { %><li style="color:<%= p.ton === 'chyba' ? 'var(--danger)' : 'var(--ton-varovani-text)' %>;"><%= p.text %></li><% }) %>
+      </ul>
+      <% } %>
+      <div class="aplikace-mrizka">
+        <div>
+          <div class="aplikace-popisek">Kontejner na VPS</div>
+          <% if (kontejner) { %>
+            <div class="pole-mono" style="font-weight:500;overflow-wrap:anywhere;"><%= kontejner.name %></div>
+            <div style="color:var(--text-muted);"><%= kontejner.status %></div>
+            <div class="pole-mono" style="color:var(--text-muted);font-size:12px;overflow-wrap:anywhere;"><%= kontejner.image %></div>
+          <% } else if (it.vps_container) { %>
+            <div class="pole-mono" style="overflow-wrap:anywhere;"><%= it.vps_container %></div>
+            <div style="color:var(--text-muted);"><%= vps.error || vps.stale ? 'stav neznámý' : 'mezi běžícími není' %></div>
+          <% } else { %>
+            <div style="color:var(--text-muted);">Nepropojeno. Doplňte jméno kontejneru v podprojektu.</div>
+          <% } %>
+        </div>
+        <div>
+          <div class="aplikace-popisek">Healthcheck</div>
+          <% if (health) { %>
+            <div style="font-weight:500;"><%= health.ok === true ? 'Odpovídá' : health.ok === false ? 'Neodpovídá' : 'Zatím bez dat' %><%= health.latency_ms ? ` · ${health.latency_ms} ms` : '' %></div>
+            <div style="color:var(--text-muted);">dostupnost 24 h <%= procenta(health.uptime_24h) %> · 7 dní <%= procenta(health.uptime_7d) %></div>
+            <% if (health.checked_at) { %><div style="color:var(--text-muted);font-size:12px;">kontrola <%= fmtDT(health.checked_at) %></div><% } %>
+          <% } else if (isAdmin && /^https?:\/\//i.test(it.production_url || '')) { %>
+            <div style="color:var(--text-muted);margin-bottom:6px;">Bez healthchecku.</div>
+            <form method="post" action="/projekty/podprojekty/<%= it.id %>/healthcheck">
+              <input type="hidden" name="returnTo" value="/projekty/<%= project.id %>?tab=aplikace">
+              <button type="submit" class="btn btn-outline btn-sm">Hlídat <%= it.production_url.replace(/^https?:\/\//i, '').replace(/\/$/, '') %></button>
+            </form>
+          <% } else { %>
+            <div style="color:var(--text-muted);">Bez healthchecku.</div>
+          <% } %>
+        </div>
+        <div>
+          <div class="aplikace-popisek">SSL certifikát</div>
+          <% if (ssl && Number.isFinite(ssl.days_left)) { %>
+            <div style="font-weight:500;">platí ještě <%= ssl.days_left %> dní</div>
+            <div style="color:var(--text-muted);">do <%= fmtD(ssl.expires) %></div>
+          <% } else { %>
+            <div style="color:var(--text-muted);">Collector ho na VPS nenašel (certifikáty spravuje proxy Coolify).</div>
+          <% } %>
+        </div>
+        <div>
+          <div class="aplikace-popisek">Odkazy</div>
+          <% [['Produkce', it.production_url], ['Staging', it.staging_url], ['Repozitář', it.repo_url]].forEach(([l, u]) => { if (!u) return; %>
+            <div><%= l %>: <% if (/^https?:\/\//i.test(u)) { %><a href="<%= u %>" target="_blank" rel="noopener noreferrer" style="color:var(--link);overflow-wrap:anywhere;"><%= u.replace(/^https?:\/\//i, '') %></a><% } else { %><%= u %><% } %></div>
+          <% }) %>
+          <% if (!it.production_url && !it.staging_url && !it.repo_url) { %><div style="color:var(--text-muted);">–</div><% } %>
+        </div>
+      </div>
+    </div>
+  </div>
+  <% }) %>
+</div>
+<% } else { %>
+<div class="card">
+  <div class="prazdno">
+    <strong>Projekt zatím nemá propojenou aplikaci na VPS</strong>
+    Přidejte podprojekt (web, e-shop, ERP…) a vyplňte u něj kontejner na VPS, produkční URL nebo healthcheck. Stav se pak ukáže tady i v hlavičce projektu.
+    <div><button class="btn btn-primary btn-sm" data-modal-open="modalAddItem">+ Přidat aplikaci</button></div>
+  </div>
+</div>
+<% } %>
+
 <% } else if (currentTab === 'podprojekty') { %>
-
+<!-- ══ TAB: PODPROJEKTY ══ -->
 <div style="display:flex;justify-content:flex-end;margin-bottom:16px;">
   <button class="btn btn-primary btn-sm" data-modal-open="modalAddItem">+ Přidat podprojekt</button>
 </div>
 
 <% if (items.length > 0) { %>
 <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px;">
-  <% items.forEach(it => { const meta = PROJECT_TYPES[it.type] || { label: it.type, icon: 'web.svg', color: 'var(--text-muted)' }; %>
+  <% items.forEach(it => { const m = meta(it.type); const st = stavPodprojektu.get(it.id); %>
   <a href="/projekty/podprojekty/<%= it.id %>" class="card" style="display:block;color:inherit;text-decoration:none;">
     <div class="card-body" style="display:flex; gap:12px;">
-      <div class="project-type-swatch" style="background:<%= meta.color %>22;">
-        <span class="project-type-icon" style="--icon-url:url(/static/img/project-types/<%= meta.icon %>);--icon-color:<%= meta.color %>;"></span>
+      <div class="project-type-swatch" style="background:<%= m.color %>22;">
+        <span class="project-type-icon" style="--icon-url:url(/static/img/project-types/<%= m.icon %>);--icon-color:<%= m.color %>;"></span>
       </div>
       <div style="min-width:0;flex:1;">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
           <div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><%= it.name %></div>
           <span class="badge badge-<%= tonStavu(it.status) %>" style="flex-shrink:0;"><%= it.status %></span>
         </div>
-        <div style="font-size:12px;color:var(--text-muted);margin-top:2px;"><%= meta.label %></div>
+        <div style="font-size:12px;color:var(--text-muted);margin-top:2px;"><%= m.label %><% if (st) { %> · <span class="badge badge-<%= st.ton %>" style="font-size:11px;"><%= st.text %></span><% } %></div>
         <% if (it.production_url) { %>
         <div style="font-size:12px;color:var(--text-muted);margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><%= it.production_url.replace(/^https?:\/\//,'') %></div>
         <% } %>
@@ -152,10 +341,235 @@
 <div class="card"><div class="prazdno"><strong>Zatím žádné podprojekty</strong>První přidejte tlačítkem výše.</div></div>
 <% } %>
 
+<% } else if (currentTab === 'fakturace') { %>
+<!-- ══ TAB: FAKTURACE ══ -->
+<div class="kpi-grid" style="margin-bottom:20px;">
+  <div class="kpi-card">
+    <div class="kpi-label">Fakturováno celkem</div>
+    <div class="kpi-value" style="font-size:18px;"><%= poMenach(finance.celkem) %></div>
+    <div class="kpi-formula">vydané faktury projektu s DPH, bez storen</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Letos</div>
+    <div class="kpi-value" style="font-size:18px;"><%= poMenach(finance.letos) %></div>
+    <div class="kpi-formula">podle data vystavení</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Neuhrazeno</div>
+    <div class="kpi-value <%= finance.poSplatnosti ? 'negative' : '' %>" style="font-size:18px;"><%= poMenach(finance.neuhrazeno) %></div>
+    <div class="kpi-formula"><%= finance.poSplatnosti ? `${finance.poSplatnosti} po splatnosti` : 'nic po splatnosti' %></div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Pravidelně měsíčně</div>
+    <div class="kpi-value" style="font-size:18px;"><%= poMenach(mesicne) %></div>
+    <div class="kpi-formula">bez DPH, čtvrtletní a roční přepočtené na měsíc</div>
+  </div>
+</div>
+
+<form method="post" action="/projekty/<%= project.id %>/fakturace" id="formFakturace" class="upravitelne card" autocomplete="off" style="margin-bottom:16px;">
+  <div class="card-header"><strong>Nastavení fakturace</strong></div>
+  <div class="card-body" style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+    <%- include('../../includes/pole', { pole: { label: 'Splatnost', name: 'billing_payment_terms_days', typ: 'number', min: 0, max: 365, value: project.billing_payment_terms_days,
+      zobraz: project.billing_payment_terms_days ? project.billing_payment_terms_days + ' dní' : undefined, hint: 'Počet dní. Předvyplní se do nových šablon.' } }) %>
+    <%- include('../../includes/pole', { pole: { label: 'Měna', name: 'billing_currency', typ: 'select', value: project.billing_currency, moznosti: MENY } }) %>
+    <%- include('../../includes/pole', { pole: { label: 'Hodinová sazba', name: 'billing_hourly_rate', typ: 'number', step: '0.01', value: project.billing_hourly_rate,
+      zobraz: project.billing_hourly_rate ? Number(project.billing_hourly_rate).toLocaleString('cs-CZ', { maximumFractionDigits: 2 }) + ' ' + project.billing_currency + '/h' : undefined, hint: 'Z ní se na záložce Práce počítá hodnota odpracovaného času.' } }) %>
+    <%- include('../../includes/pole', { pole: { label: 'Fakturační e-mail', name: 'fakturacni_email', stale: true, value: (kontakt && kontakt.email) || firma.email || '',
+      zobraz: (kontakt && kontakt.email) || firma.email || 'nevyplněný, doplňte e-mail kontaktní osoby nebo firmy v CRM' } }) %>
+    <%- include('../../includes/pole', { pole: { label: 'Poznámky k fakturaci', name: 'billing_notes', typ: 'textarea', rows: 2, value: project.billing_notes, styl: 'grid-column:1/-1' } }) %>
+    <div style="grid-column:1/-1;"><%- include('../../includes/upravit', { paticka: true, formular: 'formFakturace', urlZpet: urlZalozky }) %></div>
+  </div>
+</form>
+
+<div class="card" style="margin-bottom:16px;">
+  <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+    <strong>Opakované faktury</strong>
+    <button class="btn btn-primary btn-sm" data-modal-open="modalNovaSablona">+ Nová šablona</button>
+  </div>
+  <% if (sablony.length) { %>
+  <div class="table-wrapper" style="border:none;border-radius:0;">
+    <table class="data-table">
+      <thead><tr><th>Šablona</th><th style="text-align:right;">Bez DPH</th><th style="text-align:right;">S DPH</th><th>Frekvence</th><th>Další vystavení</th><th>Naposledy</th><th>Stav</th><th></th></tr></thead>
+      <tbody>
+        <% sablony.forEach(t => { %>
+        <tr>
+          <td><a href="/projekty/sablony/<%= t.id %>" style="font-weight:600;color:inherit;"><%= t.name %></a><% if (t.send_email) { %><div style="font-size:12px;color:var(--text-muted);">posílá se e-mailem</div><% } %></td>
+          <td style="text-align:right;white-space:nowrap;"><%= castka(t.castky.amount, t.currency) %></td>
+          <td style="text-align:right;white-space:nowrap;"><%= castka(t.castky.total, t.currency) %></td>
+          <td style="white-space:nowrap;"><%= popisFrekvence(t.frequency) %>, <%= t.day_of_month %>. den</td>
+          <td style="white-space:nowrap;<%= t.active ? '' : 'color:var(--text-muted);' %>"><%= ceskeDatum(t.next_run_date) || '–' %></td>
+          <td style="white-space:nowrap;color:var(--text-muted);"><%= t.last_run_date ? ceskeDatum(t.last_run_date) : 'nikdy' %></td>
+          <td><span class="badge badge-<%= t.active ? 'ok' : 'neutral' %>"><%= t.active ? 'Aktivní' : 'Pozastavená' %></span></td>
+          <td style="white-space:nowrap;">
+            <form method="post" action="/projekty/sablony/<%= t.id %>/prepnout" style="display:inline;">
+              <input type="hidden" name="returnTo" value="/projekty/<%= project.id %>?tab=fakturace">
+              <button type="submit" class="btn btn-ghost btn-sm"><%= t.active ? 'Pozastavit' : 'Zapnout' %></button>
+            </form>
+          </td>
+        </tr>
+        <% }) %>
+      </tbody>
+    </table>
+  </div>
+  <% } else { %>
+  <div class="prazdno"><strong>Žádné opakované faktury</strong>Hosting, správu nebo paušál fakturujte šablonou: faktura se vystaví sama v nastavený den a údaje klienta vezme z CRM.</div>
+  <% } %>
+</div>
+
+<div class="card" style="margin-bottom:16px;">
+  <div class="card-header"><strong>Faktury projektu</strong></div>
+  <% if (faktury.length) { %>
+  <div class="table-wrapper" style="border:none;border-radius:0;">
+    <table class="data-table">
+      <thead><tr><th>Číslo</th><th>Vystaveno</th><th>Splatnost</th><th style="text-align:right;">Částka</th><th>Stav</th><th>Zdroj</th><th></th></tr></thead>
+      <tbody>
+        <% faktury.forEach(f => { %>
+        <tr>
+          <td><a href="/ucetnictvi/vydane-faktury/<%= f.id %>" style="font-weight:600;color:inherit;"><%= f.number || '–' %></a><%= f.type === 'proforma' ? ' (záloha)' : '' %></td>
+          <td style="white-space:nowrap;"><%= ceskeDatum(f.issue_date) || '–' %></td>
+          <td style="white-space:nowrap;"><%= ceskeDatum(f.due_date) || '–' %></td>
+          <td style="text-align:right;white-space:nowrap;"><%= castka(f.total_amount, f.currency) %></td>
+          <td><span class="badge badge-<%= tonStavu(f.status) %>"><%= f.status %></span></td>
+          <td style="font-size:12px;color:var(--text-muted);"><% if (f.recurring_id) { %><a href="/projekty/sablony/<%= f.recurring_id %>" style="color:inherit;">Šablona</a><% } else { %><%= zdrojDokladu(f) %><% } %></td>
+          <td>
+            <form method="post" action="/projekty/<%= project.id %>/faktury/<%= f.id %>/odebrat" onsubmit="return confirm('Odebrat fakturu z projektu? Faktura zůstane, jen nebude u projektu.');" style="display:inline;">
+              <button type="submit" class="btn btn-ghost btn-sm" title="Odebrat z projektu">Odebrat</button>
+            </form>
+          </td>
+        </tr>
+        <% }) %>
+      </tbody>
+    </table>
+  </div>
+  <% if (strany) { %><%- include('../../includes/strankovani', { strany }) %><% } %>
+  <% } else { %>
+  <div class="prazdno"><strong>K projektu zatím není žádná faktura</strong>Faktury ze šablon se sem řadí samy, ostatní faktury firmy přiřadíte níž.</div>
+  <% } %>
+</div>
+
+<% if (fakturyFirmy.length) { %>
+<div class="card">
+  <div class="card-header"><strong>Faktury firmy bez projektu</strong> <span style="font-size:12px;color:var(--text-muted);font-weight:400;"><%= fakturyFirmyCelkem %> celkem<%= fakturyFirmyCelkem > fakturyFirmy.length ? `, ukazuje se posledních ${fakturyFirmy.length}` : '' %></span></div>
+  <div class="table-wrapper" style="border:none;border-radius:0;">
+    <table class="data-table">
+      <thead><tr><th>Číslo</th><th>Vystaveno</th><th style="text-align:right;">Částka</th><th>Stav</th><th></th></tr></thead>
+      <tbody>
+        <% fakturyFirmy.forEach(f => { %>
+        <tr>
+          <td><a href="/ucetnictvi/vydane-faktury/<%= f.id %>" style="color:inherit;"><%= f.number || '–' %></a><%= f.type === 'proforma' ? ' (záloha)' : '' %></td>
+          <td style="white-space:nowrap;"><%= ceskeDatum(f.issue_date) || '–' %></td>
+          <td style="text-align:right;white-space:nowrap;"><%= castka(f.total_amount, f.currency) %></td>
+          <td><span class="badge badge-<%= tonStavu(f.status) %>"><%= f.status %></span></td>
+          <td>
+            <form method="post" action="/projekty/<%= project.id %>/faktury/<%= f.id %>/priradit" style="display:inline;">
+              <button type="submit" class="btn btn-outline btn-sm">Přiřadit k projektu</button>
+            </form>
+          </td>
+        </tr>
+        <% }) %>
+      </tbody>
+    </table>
+  </div>
+</div>
+<% } %>
+
+<% } else if (currentTab === 'prace') { %>
+<!-- ══ TAB: PRÁCE ══ -->
+<div class="kpi-grid" style="margin-bottom:20px;">
+  <div class="kpi-card">
+    <div class="kpi-label">Tento měsíc</div>
+    <div class="kpi-value" style="font-size:18px;"><%= hodinyMinuty(hodiny.mesic) %> h</div>
+    <div class="kpi-formula">naměřeno na úkolech projektu</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Celkem</div>
+    <div class="kpi-value" style="font-size:18px;"><%= hodinyMinuty(hodiny.sekund) %> h</div>
+    <div class="kpi-formula">z toho fakturovatelně <%= hodinyMinuty(hodiny.fakturovatelnych) %> h</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Hodnota fakturovatelné práce</div>
+    <div class="kpi-value" style="font-size:18px;"><%= sazba ? castka(Math.round(hodiny.fakturovatelnych / 3600 * sazba), project.billing_currency) : '–' %></div>
+    <div class="kpi-formula"><%= sazba ? `sazba ${castka(sazba, project.billing_currency)}/h` : 'nastavte hodinovou sazbu na záložce Fakturace' %></div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Otevřené úkoly</div>
+    <div class="kpi-value" style="font-size:18px;"><%= pocty.ukolu %></div>
+    <div class="kpi-formula">všechny kromě hotových</div>
+  </div>
+</div>
+
+<div style="display:grid;grid-template-columns:2fr 1fr;gap:24px;align-items:start;">
+  <div class="card" style="min-width:0;">
+    <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+      <strong>Úkoly</strong>
+      <button class="btn btn-primary btn-sm" data-modal-open="modalNovyUkol">+ Nový úkol</button>
+    </div>
+    <% if (ukoly.length) { %>
+    <div class="table-wrapper" style="border:none;border-radius:0;">
+      <table class="data-table">
+        <thead><tr><th>Úkol</th><th>Stav</th><th>Řeší</th><th>Termín</th><th style="text-align:right;">Čas</th></tr></thead>
+        <tbody>
+          <% ukoly.forEach(u => { %>
+          <tr>
+            <td><a href="/prace/ukoly/<%= u.id %>" style="color:inherit;"><% if (u.code) { %><span class="pole-mono" style="color:var(--text-muted);"><%= u.code %></span> <% } %><%= u.summary || '–' %></a></td>
+            <td><span class="badge badge-<%= tonStavu(u.status) %>"><%= stavUkolu(u.status) %></span></td>
+            <td style="white-space:nowrap;"><%= jmeno(u.first_name, u.last_name) || '–' %></td>
+            <td style="white-space:nowrap;"><%= ceskeDatum(u.due_date) || '–' %></td>
+            <td style="text-align:right;white-space:nowrap;"><%= hodinyMinuty(u.sekund) %></td>
+          </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+    <% } else { %>
+    <div class="prazdno"><strong>Projekt zatím nemá úkoly</strong>Úkol založený tady se počítá do času projektu, jakmile na něm někdo spustí stopky.</div>
+    <% } %>
+  </div>
+
+  <div style="display:flex;flex-direction:column;gap:16px;min-width:0;">
+    <div class="card">
+      <div class="card-header"><strong>Čas po měsících</strong></div>
+      <% if (mesice.length) { %>
+      <div class="table-wrapper" style="border:none;border-radius:0;">
+        <table class="data-table">
+          <thead><tr><th>Měsíc</th><th style="text-align:right;">Hodin</th><th style="text-align:right;">Fakt.</th><% if (sazba) { %><th style="text-align:right;">Hodnota</th><% } %></tr></thead>
+          <tbody>
+            <% mesice.forEach(m => { const [r, mm] = m.mesic.split('-'); %>
+            <tr>
+              <td style="white-space:nowrap;"><%= Number(mm) %>/<%= r %></td>
+              <td style="text-align:right;"><%= hodin(m.sekund) %></td>
+              <td style="text-align:right;"><%= hodin(m.fakturovatelnych) %></td>
+              <% if (sazba) { %><td style="text-align:right;white-space:nowrap;"><%= castka(Math.round(m.fakturovatelnych / 3600 * sazba), project.billing_currency) %></td><% } %>
+            </tr>
+            <% }) %>
+          </tbody>
+        </table>
+      </div>
+      <% } else { %>
+      <div class="card-body" style="font-size:13px;color:var(--text-muted);">Za posledních 12 měsíců nic naměřeno.</div>
+      <% } %>
+    </div>
+    <div class="card">
+      <div class="card-header"><strong>Kdo pracoval tento měsíc</strong></div>
+      <div class="card-body" style="font-size:13px;display:flex;flex-direction:column;gap:6px;">
+        <% if (lide.length) { lide.forEach(l => { %>
+          <div style="display:flex;justify-content:space-between;gap:8px;"><span><%= jmeno(l.first_name, l.last_name) %></span><span><%= hodinyMinuty(l.sekund) %> h</span></div>
+        <% }) } else { %>
+          <span style="color:var(--text-muted);">Zatím nikdo.</span>
+        <% } %>
+      </div>
+    </div>
+  </div>
+</div>
+
+<% } else if (currentTab === 'interakce') { %>
+<!-- ══ TAB: INTERAKCE ══ -->
+<%- include('../../includes/interakce', { osa, krok, akce: `/projekty/${project.id}/interakce`, contacts, DRUHY_INTERAKCI, popisDruhu }) %>
 <% } %>
 
 <!-- ═══ Modály ═══ -->
 
+<% if (currentTab === 'aplikace' || currentTab === 'podprojekty') { %>
 <!-- Přidat podprojekt -->
 <div class="modal-backdrop" id="modalAddItem">
   <div class="modal modal-lg">
@@ -165,17 +579,17 @@
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
       </button>
     </div>
-    <form method="post" action="/projekty/<%= project.id %>/podprojekty/vytvorit">
+    <form method="post" action="/projekty/<%= project.id %>/podprojekty/vytvorit" style="display:flex;flex-direction:column;min-height:0;">
       <div class="modal-body" style="display:flex;flex-direction:column;gap:16px;">
 
         <div class="form-group">
           <label class="form-label required">Typ</label>
           <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;">
-            <% Object.entries(PROJECT_TYPES).forEach(([key, meta], i) => { %>
+            <% Object.entries(PROJECT_TYPES).forEach(([key, m], i) => { %>
             <input type="radio" name="type" id="type_<%= key %>" value="<%= key %>" class="project-type-pick" <%= i===0?'checked':'' %> required>
             <label for="type_<%= key %>" class="project-type-pick-label">
-              <span class="project-type-icon" style="--icon-url:url(/static/img/project-types/<%= meta.icon %>);--icon-color:<%= meta.color %>;width:20px;height:20px;"></span>
-              <%= meta.label %>
+              <span class="project-type-icon" style="--icon-url:url(/static/img/project-types/<%= m.icon %>);--icon-color:<%= m.color %>;width:20px;height:20px;"></span>
+              <%= m.label %>
             </label>
             <% }) %>
           </div>
@@ -191,7 +605,11 @@
           </div>
           <div class="form-group"><label class="form-label">Datum spuštění</label><input type="date" name="go_live_date" class="form-control"></div>
           <div class="form-group col-span-2"><label class="form-label">Popis</label><textarea name="description" class="form-control" rows="2" placeholder="Co tento podprojekt zahrnuje…"></textarea></div>
-          <div class="form-group col-span-2"><label class="form-label">Kde to běží (hosting)</label><input type="text" name="hosting_provider" class="form-control" placeholder="např. Coolify – VPS #1"></div>
+          <div class="form-group"><label class="form-label">Kde to běží (hosting)</label><input type="text" name="hosting_provider" class="form-control" placeholder="např. Coolify – VPS #1"></div>
+          <div class="form-group">
+            <label class="form-label">Kontejner na VPS</label>
+            <input type="text" name="vps_container" class="form-control" list="kontejnery-vps" placeholder="jméno nebo UUID z Coolify">
+          </div>
           <div class="form-group"><label class="form-label">Produkční URL</label><input type="url" name="production_url" class="form-control" placeholder="https://…"></div>
           <div class="form-group"><label class="form-label">Staging URL</label><input type="url" name="staging_url" class="form-control" placeholder="https://staging…"></div>
           <div class="form-group"><label class="form-label">Repozitář</label><input type="url" name="repo_url" class="form-control" placeholder="https://github.com/…"></div>
@@ -212,6 +630,9 @@
           </div>
           <div class="form-group col-span-2"><label class="form-label">Poznámky</label><textarea name="notes" class="form-control" rows="2"></textarea></div>
         </div>
+        <datalist id="kontejnery-vps">
+          <% kontejnery.forEach(c => { %><option value="<%= c.name %>"><%= c.image %></option><% }) %>
+        </datalist>
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-outline" data-modal-close="modalAddItem">Zrušit</button>
@@ -220,4 +641,119 @@
     </form>
   </div>
 </div>
+<% } %>
+
+<% if (currentTab === 'fakturace') { %>
+<!-- Nová šablona opakované faktury -->
+<div class="modal-backdrop" id="modalNovaSablona">
+  <div class="modal modal-lg">
+    <div class="modal-header">
+      <h2 class="modal-title">Nová opakovaná faktura</h2>
+      <button class="modal-close" data-modal-close="modalNovaSablona">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <%# Bez flexu by .modal-body neroloval a patička s tlačítkem by zůstala oříznutá pod okrajem okna. %>
+    <form method="post" action="/projekty/<%= project.id %>/sablony/vytvorit" style="display:flex;flex-direction:column;min-height:0;">
+      <div class="modal-body" style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+        <div class="form-group" style="grid-column:1/-1;font-size:13px;color:var(--text-secondary);">
+          Odběratel: <strong><%= firma.name || project.company_name %></strong><%= firma.ico ? `, IČO ${firma.ico}` : '' %>. Fakturační údaje se při každém vystavení načtou z CRM.
+        </div>
+        <div class="form-group" style="grid-column:1/-1;">
+          <label class="form-label required" for="sablona-nazev">Název šablony</label>
+          <input type="text" id="sablona-nazev" name="name" class="form-control" placeholder="např. Hosting a správa – měsíčně" required pattern=".*\S.*">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="sablona-rada">Číselná řada</label>
+          <select id="sablona-rada" name="series_id" class="form-select">
+            <option value="">– výchozí řada SEIL –</option>
+            <% rady.forEach(s => { %><option value="<%= s.id %>"><%= s.name %></option><% }) %>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="sablona-mena">Měna</label>
+          <select id="sablona-mena" name="currency" class="form-select">
+            <% MENY.forEach(m => { %><option value="<%= m %>"<%= m === project.billing_currency ? ' selected' : '' %>><%= m %></option><% }) %>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="sablona-frekvence">Frekvence</label>
+          <select id="sablona-frekvence" name="frequency" class="form-select">
+            <% FREKVENCE.forEach(([k, l]) => { %><option value="<%= k %>"><%= l %></option><% }) %>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="sablona-den">Den v měsíci</label>
+          <input type="number" id="sablona-den" name="day_of_month" class="form-control" value="1" min="1" max="31">
+          <small class="form-hint">31 = poslední den měsíce.</small>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="sablona-prvni">První vystavení</label>
+          <input type="date" id="sablona-prvni" name="next_run_date" class="form-control" value="<%= prazskeDatum(new Date()) %>" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="sablona-splatnost">Splatnost (dní)</label>
+          <input type="number" id="sablona-splatnost" name="due_days" class="form-control" value="<%= project.billing_payment_terms_days ?? 14 %>" min="0" max="365">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="sablona-email">E-mail pro fakturu</label>
+          <input type="email" id="sablona-email" name="client_email" class="form-control" placeholder="<%= (kontakt && kontakt.email) || firma.email || 'nepovinné' %>">
+          <small class="form-hint">Prázdné = kontaktní osoba projektu, jinak e-mail firmy.</small>
+        </div>
+        <div class="form-group" style="display:flex;align-items:center;gap:8px;padding-top:24px;">
+          <input type="checkbox" name="send_email" id="sablona-odeslat" value="1" style="width:18px;height:18px;">
+          <label for="sablona-odeslat" style="margin:0;cursor:pointer;font-size:14px;">Vystavenou fakturu rovnou odeslat e-mailem</label>
+        </div>
+        <%- include('../../includes/invoice-items', { items: [] }) %>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-modal-close="modalNovaSablona">Zrušit</button>
+        <button type="submit" class="btn btn-primary">Vytvořit šablonu</button>
+      </div>
+    </form>
+  </div>
+</div>
+<% } %>
+
+<% if (currentTab === 'prace') { %>
+<!-- Nový úkol projektu -->
+<div class="modal-backdrop" id="modalNovyUkol">
+  <div class="modal modal-sm">
+    <div class="modal-header">
+      <h2 class="modal-title">Nový úkol</h2>
+      <button class="modal-close" data-modal-close="modalNovyUkol">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <form method="post" action="/prace/ukoly/vytvorit" style="display:flex;flex-direction:column;min-height:0;">
+      <input type="hidden" name="project_id" value="<%= project.id %>">
+      <input type="hidden" name="returnTo" value="/projekty/<%= project.id %>?tab=prace">
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:14px;">
+        <div class="form-group">
+          <label class="form-label required" for="ukol-souhrn">Co je potřeba udělat</label>
+          <input type="text" id="ukol-souhrn" name="summary" class="form-control" required pattern=".*\S.*">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="ukol-popis">Popis</label>
+          <textarea id="ukol-popis" name="description" class="form-control" rows="3"></textarea>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="ukol-resitel">Řeší</label>
+          <select id="ukol-resitel" name="assignee_id" class="form-select">
+            <% uzivatele.forEach(u => { %><option value="<%= u.id %>"<%= user && u.id === user.id ? ' selected' : '' %>><%= jmeno(u.first_name, u.last_name) || u.id %></option><% }) %>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="ukol-termin">Termín</label>
+          <input type="date" id="ukol-termin" name="due_date" class="form-control">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-modal-close="modalNovyUkol">Zrušit</button>
+        <button type="submit" class="btn btn-primary">Založit úkol</button>
+      </div>
+    </form>
+  </div>
+</div>
+<% } %>
 </div>

@@ -153,17 +153,22 @@ export default async function workRoutes(fastify) {
   fastify.post('/prace/ukoly/vytvorit', async (request, reply) => {
     const b = request.body || {};
     const souhrn = (b.summary || '').trim();
-    if (!souhrn) return reply.redirect('/prace/ukoly?error=souhrn');
+    // Úkol z detailu projektu (záložka Práce) se vrací na projekt.
+    const zpet = bezpecnyNavrat(b.returnTo, '/prace/ukoly');
+    if (!souhrn) return reply.redirect(`${zpet}${zpet.includes('?') ? '&' : '?'}error=souhrn`);
+    // Projekt určuje i firmu: úkol projektu musí být vidět i u klienta.
+    let projekt = null;
+    if (b.project_id) [projekt] = await sql`SELECT id, company_id FROM projects WHERE id = ${b.project_id}`;
     const [{ max }] = await sql`SELECT COALESCE(MAX(seq), 0) AS max FROM tasks`;
     await sql`
-      INSERT INTO tasks (id, seq, code, summary, description, company_id, status,
+      INSERT INTO tasks (id, seq, code, summary, description, company_id, project_id, status,
                          due_date, assignee_id, author_id, created_by)
       VALUES (${generateId()}, ${max + 1}, ${'GUK-' + (max + 1)}, ${souhrn},
-              ${(b.description || '').trim()}, ${b.company_id || null}, 'todo',
+              ${(b.description || '').trim()}, ${projekt?.company_id || b.company_id || null}, ${projekt?.id || null}, 'todo',
               ${b.due_date || null}, ${b.assignee_id || request.user.id},
               ${request.user.id}, ${request.user.id})
     `;
-    return reply.redirect('/prace/ukoly');
+    return reply.redirect(zpet);
   });
 
   fastify.post('/prace/ukoly/:id/stav', async (request, reply) => {

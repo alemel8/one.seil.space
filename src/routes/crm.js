@@ -3,9 +3,13 @@ import { rezimUprav } from '../upravy.js';
 import { parametr, strankovani } from '../strankovani.js';
 import { zalozka } from '../zalozky.js';
 import { escapujLike } from '../hledani.js';
+import { bezpecnyNavrat } from '../navrat.js';
+import { DRUHY_INTERAKCI, casovaOsa, dalsiKrok, interakceZFormulare, popisDruhu, smazatInterakci, splnitKrok, zapsatInterakci } from '../interakce.js';
 
 const ZALOZKY_FIRMY = [
   ['zakladni', 'Základní informace'],
+  ['projekty', 'Projekty'],
+  ['interakce', 'Interakce'],
   ['kontakty', 'Kontakty'],
   ['objednavky', 'Objednávky'],
   ['faktury', 'Faktury'],
@@ -92,6 +96,8 @@ export default async function crmRoutes(fastify) {
       SELECT
         (SELECT COUNT(*)::int FROM crm_contacts  WHERE company_id = ${company.id}) AS kontaktu,
         (SELECT COUNT(*)::int FROM crm_contracts WHERE company_id = ${company.id}) AS smluv,
+        (SELECT COUNT(*)::int FROM projects WHERE company_id = ${company.id}) AS projektu,
+        (SELECT COUNT(*)::int FROM crm_interactions WHERE company_id = ${company.id}) AS interakci,
         o.objednavek, o.otevrenych, f.faktur, f.zaplacenych, f.fakturovano
       FROM (
         SELECT COUNT(*)::int AS objednavek,
@@ -107,13 +113,33 @@ export default async function crmRoutes(fastify) {
     const stats = {
       totalInvoiced: Number(souhrn.fakturovano), paidInvoices: souhrn.zaplacenych, openOrders: souhrn.otevrenych,
       totalOrders: souhrn.objednavek, totalInvoices: souhrn.faktur, totalContacts: souhrn.kontaktu, totalContracts: souhrn.smluv,
+      totalProjects: souhrn.projektu, totalInteractions: souhrn.interakci,
     };
 
     const cesta = `/crm/firmy/${company.id}`;
     const osoba = async (id) => (id ? (await sql`SELECT first_name, last_name, email FROM users WHERE id = ${id}`)[0] || null : null);
     let contacts = [], orders = [], invoices = [], contracts = [], strany = null, creator = null, editor = null;
+    let projects = [], osa = [], krok = null;
     if (tab === 'zakladni') {
       [creator, editor] = await Promise.all([osoba(company.created_by), osoba(company.modified_by)]);
+    } else if (tab === 'projekty') {
+      // Aplikace = podprojekt s kontejnerem, healthcheckem nebo produkční URL (src/aplikace.js).
+      projects = await sql`
+        SELECT p.id, p.name, p.status, p.start_date,
+               (SELECT COUNT(*)::int FROM project_items pi WHERE pi.project_id = p.id) AS item_count,
+               (SELECT COUNT(*)::int FROM project_items pi WHERE pi.project_id = p.id
+                   AND (pi.vps_container <> '' OR pi.healthcheck_id IS NOT NULL OR pi.production_url <> '')) AS app_count,
+               (SELECT COUNT(*)::int FROM recurring_invoices r WHERE r.project_id = p.id AND r.active) AS sablon_aktivnich,
+               (SELECT COUNT(*)::int FROM tasks t WHERE t.project_id = p.id AND t.status <> 'done') AS ukolu
+          FROM projects p WHERE p.company_id = ${company.id}
+         ORDER BY p.status = 'Aktivní' DESC, p.modified_at DESC, p.id`;
+    } else if (tab === 'interakce') {
+      [contacts, projects, osa, krok] = await Promise.all([
+        sql`SELECT id, first_name, last_name, email FROM crm_contacts WHERE company_id = ${company.id} ORDER BY last_name, first_name, id`,
+        sql`SELECT id, name FROM projects WHERE company_id = ${company.id} ORDER BY name, id`,
+        casovaOsa(sql, { firmaId: company.id, limit: 100 }),
+        dalsiKrok(sql, { firmaId: company.id }),
+      ]);
     } else if (tab === 'kontakty') {
       contacts = await sql`SELECT * FROM crm_contacts WHERE company_id = ${company.id} ORDER BY last_name, first_name, id`;
     } else if (tab === 'objednavky') {
@@ -139,11 +165,15 @@ export default async function crmRoutes(fastify) {
     return reply.view('pages/crm/company-detail.ejs', {
       pageTitle: company.name, currentPath: '/crm/firmy', user: request.user,
       company, contacts, orders, invoices, contracts, stats, strany,
-      creator, editor,
+      creator, editor, projects, osa, krok, DRUHY_INTERAKCI, popisDruhu,
+      chyba: request.query.error === 'interakce-prazdna' ? 'Vyplňte předmět nebo popis interakce.' : null,
       aresUpdated: request.query.ares === '1',
       saved: request.query.saved === '1',
       tab,
-      zalozky: sPocty(ZALOZKY_FIRMY, { kontakty: stats.totalContacts, objednavky: stats.totalOrders, faktury: stats.totalInvoices, smlouvy: stats.totalContracts }),
+      zalozky: sPocty(ZALOZKY_FIRMY, {
+        projekty: stats.totalProjects, interakce: stats.totalInteractions,
+        kontakty: stats.totalContacts, objednavky: stats.totalOrders, faktury: stats.totalInvoices, smlouvy: stats.totalContracts,
+      }),
       rezimUprav: rezimUprav(request.query),
     }, { layout: 'layouts/base.ejs' });
   });
@@ -189,6 +219,38 @@ export default async function crmRoutes(fastify) {
       WHERE id = ${request.params.id}
     `;
     return reply.redirect(`/crm/firmy/${request.params.id}?tab=poznamky&saved=1`);
+  });
+
+  // ── Interakce s klientem (src/interakce.js) ────────────────
+  // Na firmě jde interakci přiřadit kterémukoli jejímu projektu, nebo nechat
+  // „celé firmy“. Splnění a smazání hlídá firma z adresy: id z cizí firmy nic nezmění.
+
+  fastify.post('/crm/firmy/:id/interakce', async (request, reply) => {
+    const [company] = await sql`SELECT id FROM crm_companies WHERE id = ${request.params.id}`;
+    if (!company) return reply.code(404).send('Firma nenalezena');
+    const data = interakceZFormulare(request.body || {});
+    if (data.chyba) return reply.redirect(`/crm/firmy/${company.id}?tab=interakce&error=interakce-${data.chyba}`);
+    if (data.contactId) {
+      const [k] = await sql`SELECT id FROM crm_contacts WHERE id = ${data.contactId}`;
+      if (!k) data.contactId = null;
+    }
+    let projectId = null;
+    if (data.projectId) {
+      const [p] = await sql`SELECT id FROM projects WHERE id = ${data.projectId} AND company_id = ${company.id}`;
+      projectId = p?.id ?? null;
+    }
+    await zapsatInterakci(sql, { companyId: company.id, projectId, data, userId: request.user?.id || null });
+    return reply.redirect(`/crm/firmy/${company.id}?tab=interakce&saved=1`);
+  });
+
+  fastify.post('/crm/firmy/:id/interakce/:iid/splneno', async (request, reply) => {
+    await splnitKrok(sql, { id: request.params.iid, firmaId: request.params.id });
+    return reply.redirect(bezpecnyNavrat(request.body?.returnTo, `/crm/firmy/${request.params.id}?tab=interakce`));
+  });
+
+  fastify.post('/crm/firmy/:id/interakce/:iid/smazat', async (request, reply) => {
+    await smazatInterakci(sql, { id: request.params.iid, firmaId: request.params.id });
+    return reply.redirect(`/crm/firmy/${request.params.id}?tab=interakce`);
   });
 
   // ── Kontakty ───────────────────────────────────────────────

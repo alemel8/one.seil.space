@@ -15,18 +15,19 @@ import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { vykresliStranku, zkontrolujDetail } from './pomocnici/render.js';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
-import { PROJECT_TYPES } from '../src/routes/projects.js';
+import { PROJECT_TYPES, PROJECT_STATUSES, ITEM_STATUSES, MENY, ZALOZKY_PROJEKTU } from '../src/routes/projects.js';
+import { FREKVENCE, popisFrekvence, adresaFirmy } from '../src/recurring.js';
+import { DRUHY_INTERAKCI, popisDruhu } from '../src/interakce.js';
+import { TASK_STAVY, hodinyMinuty } from '../src/prace.js';
+import { procenta, souhrnAplikaci } from '../src/aplikace.js';
 
-// Stejná pole jako v src/routes/projects.js (routa je neexportuje).
-const PROJECT_STATUSES = ['Aktivní', 'Pozastaveno', 'Dokončeno', 'Archivováno'];
-const ITEM_STATUSES    = ['V přípravě', 'Aktivní', 'Pozastaveno', 'Dokončeno'];
-
-// Sloupce z UPDATE v src/routes/projects.js (+ hidden tab, podle kterého POST přesměruje)
+// Sloupce z UPDATE v src/routes/projects.js (+ hidden tab, podle kterého POST přesměruje).
+// Fakturace má vlastní formulář na své záložce (POST /projekty/:id/fakturace).
 const SLOUPCE_PROJEKTU = ['name', 'status', 'primary_contact_id', 'start_date', 'brand_primary_color', 'brand_secondary_color',
-  'brand_fonts', 'brand_assets_url', 'brand_notes', 'billing_payment_terms_days', 'billing_currency', 'billing_hourly_rate',
-  'billing_notes', 'notes', 'tab'];
+  'brand_fonts', 'brand_assets_url', 'brand_notes', 'notes', 'tab'];
+const SLOUPCE_FAKTURACE = ['billing_payment_terms_days', 'billing_currency', 'billing_hourly_rate', 'billing_notes'];
 const SLOUPCE_PODPROJEKTU = ['name', 'status', 'description', 'hosting_provider', 'production_url', 'staging_url', 'repo_url',
-  'tech_stack', 'shop_id', 'healthcheck_id', 'go_live_date', 'notes'];
+  'tech_stack', 'vps_container', 'shop_id', 'healthcheck_id', 'go_live_date', 'notes'];
 
 const DATUM = new Date('2026-01-10T00:00:00Z');
 const project = {
@@ -42,20 +43,28 @@ const shops = [{ id: 7, name: 'Dílna' }];
 const item = {
   id: 'item1', project_id: 'proj1', project_name: project.name, company_id: 'firma1', company_name: project.company_name,
   type: 'web', name: 'Prezentace <b>webu</b>', status: 'Aktivní', description: '', hosting_provider: 'Coolify – VPS #1',
-  production_url: 'https://dilnavlnenka.cz', staging_url: '', repo_url: '', tech_stack: '', shop_id: 7, healthcheck_id: null,
+  production_url: 'https://dilnavlnenka.cz', staging_url: '', repo_url: '', tech_stack: '', vps_container: '', shop_id: 7, healthcheck_id: null,
   go_live_date: DATUM, notes: '', created_at: DATUM, modified_at: DATUM,
 };
 
 function vykresliProjekt(tab, prepis = {}) {
+  const kontakt = contacts.find(c => c.id === (prepis.project ?? project).primary_contact_id) ?? null;
   return vykresliStranku('projects/detail', {
-    pageTitle: project.name, currentPath: '/projekty', project, contacts, items: [], healthchecks, shops,
-    PROJECT_TYPES, PROJECT_STATUSES, ITEM_STATUSES, tab, saved: false, rezimUprav: false, ...prepis,
+    pageTitle: project.name, currentPath: '/projekty', project, firma: { id: 'firma1', name: 'Vlněnka s.r.o.' }, kontakt, contacts,
+    items: [], healthchecks, shops, aplikace: [], stavPodprojektu: new Map(), souhrn: souhrnAplikaci([]), vps: { stale: true, error: 'x' }, kontejnery: [],
+    finance: { celkem: {}, letos: {}, neuhrazeno: {}, poSplatnosti: 0 }, sablony: [], mesicne: {}, rady: [], faktury: [], fakturyFirmy: [], fakturyFirmyCelkem: 0,
+    strany: null, hodiny: { sekund: 0, fakturovatelnych: 0, mesic: 0 }, ukoly: [], mesice: [], lide: [], uzivatele: [], osa: [], krok: null, smlouvy: [],
+    PROJECT_TYPES, PROJECT_STATUSES, ITEM_STATUSES, MENY, FREKVENCE, TASK_STAVY, DRUHY_INTERAKCI,
+    popisFrekvence, popisDruhu, hodinyMinuty, procenta, adresaFirmy,
+    zalozky: ZALOZKY_PROJEKTU.map(([klic, popisek]) => ({ klic, popisek })), pocty: { faktur: 0, sablon: 0, ukolu: 0, interakci: 0 },
+    tab, chyba: null, saved: false, rezimUprav: false, isAdmin: true, ...prepis,
   });
 }
 function vykresliPodprojekt(prepis = {}) {
   return vykresliStranku('projects/item-detail', {
     pageTitle: item.name, currentPath: '/projekty', item, health: null, shop: null, healthchecks, shops,
-    PROJECT_TYPES, ITEM_STATUSES, saved: false, rezimUprav: false, ...prepis,
+    kontejner: null, ssl: null, vps: { stale: true }, stav: { ton: 'neutral', text: 'Bez monitoringu', problemy: [] }, procenta, kontejnery: [],
+    PROJECT_TYPES, ITEM_STATUSES, chyba: null, saved: false, rezimUprav: false, isAdmin: true, ...prepis,
   });
 }
 
@@ -64,6 +73,15 @@ test('projekt, záložka prehled: tužka, formulář a všechny sloupce v obou r
   zkontrolujDetail(zobrazeni, { formular: 'formProjekt', sloupce: SLOUPCE_PROJEKTU, rezim: 'zobrazeni' });
   const upravy = await vykresliProjekt('prehled', { rezimUprav: true });
   zkontrolujDetail(upravy, { formular: 'formProjekt', sloupce: SLOUPCE_PROJEKTU, rezim: 'upravy' });
+});
+
+test('projekt, záložka fakturace: vlastní formulář s fakturačními sloupci v obou režimech', async () => {
+  zkontrolujDetail(await vykresliProjekt('fakturace'), { formular: 'formFakturace', sloupce: SLOUPCE_FAKTURACE, rezim: 'zobrazeni' });
+  const upravy = await vykresliProjekt('fakturace', { rezimUprav: true });
+  zkontrolujDetail(upravy, { formular: 'formFakturace', sloupce: SLOUPCE_FAKTURACE, rezim: 'upravy' });
+  assert.match(upravy, /<div class="pole-hodnota">14 dní<\/div>/, 'splatnost s jednotkou');
+  assert.match(upravy, /<div class="pole-hodnota">1 500 CZK\/h<\/div>/, 'sazba česky s měnou');
+  assert.ok(upravy.includes('href="?tab=fakturace&amp;upravit=1"'), 'tužka bez JS otevře úpravy na Fakturaci');
 });
 
 test('projekt, záložka podprojekty: bez tužky a ?upravit=1 úpravy neotevře', async () => {
@@ -87,8 +105,7 @@ test('projekt: hodnoty jako text, vzorek barvy jen u platného hexu, modal úpra
   assert.ok(html.includes('Web &lt;Vlněnka&gt;'), 'název se escapuje');
   assert.ok(html.includes('Poznámka &lt;b&gt;tučně&lt;/b&gt;'), 'poznámka se escapuje');
   assert.match(html, /<div class="pole-hodnota">Jana Nováková<\/div>/, 'kontaktní osoba jako jméno, ne id');
-  assert.match(html, /<div class="pole-hodnota">14 dní<\/div>/, 'splatnost s jednotkou');
-  assert.match(html, /<div class="pole-hodnota">1 500 CZK\/h<\/div>/, 'sazba česky s měnou');
+  assert.ok(!html.includes('name="billing_hourly_rate"'), 'fakturace je na své záložce');
   assert.ok(html.includes('10. 1. 2026'), 'datum zahájení česky nezávisle na časovém pásmu');
   assert.match(html, /<span class="barva-vzorek" style="background:#14E6E6;"><\/span><code>#14E6E6<\/code>/, 'platný hex má vzorek');
   assert.ok(!html.includes('background:tmavě'), 'neplatná barva do style nejde');
@@ -202,23 +219,31 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     }
   });
 
-  test('POST projektu uloží a vrátí na záložku bez upravit', async () => {
-    const res = await http.post(`/projekty/${ids.projekt}`, {
+  test('POST projektu uloží a vrátí na záložku bez upravit, fakturace se ukládá zvlášť', async () => {
+    await sql`UPDATE projects SET billing_payment_terms_days = 21, billing_currency = 'CZK' WHERE id = ${ids.projekt}`;
+    let res = await http.post(`/projekty/${ids.projekt}`, {
       tab: 'prehled', name: `Projekt ${r} nový`, status: 'Pozastaveno', primary_contact_id: '', start_date: '2026-02-01',
-      billing_payment_terms_days: '30', billing_currency: 'EUR', billing_hourly_rate: '1500.5', notes: 'pozn.',
+      billing_payment_terms_days: '30', billing_currency: 'EUR', notes: 'pozn.',
     });
     assert.equal(res.status, 302);
     assert.equal(res.headers.get('location'), `/projekty/${ids.projekt}?tab=prehled&saved=1`);
-    const [p] = await sql`SELECT name, status, billing_payment_terms_days, billing_currency, billing_hourly_rate, notes FROM projects WHERE id = ${ids.projekt}`;
+    let [p] = await sql`SELECT name, status, billing_payment_terms_days, billing_currency, billing_hourly_rate, notes FROM projects WHERE id = ${ids.projekt}`;
     assert.equal(p.name, `Projekt ${r} nový`);
     assert.equal(p.status, 'Pozastaveno');
-    assert.equal(p.billing_payment_terms_days, 30);
-    assert.equal(p.billing_currency, 'EUR');
-    assert.equal(Number(p.billing_hourly_rate), 1500.5);
     assert.equal(p.notes, 'pozn.');
+    assert.deepEqual([p.billing_payment_terms_days, p.billing_currency], [21, 'CZK'], 'Přehled fakturaci nepřepíše');
 
-    const html = await (await http.get(`/projekty/${ids.projekt}?tab=prehled&saved=1`)).text();
+    let html = await (await http.get(`/projekty/${ids.projekt}?tab=prehled&saved=1`)).text();
     assert.ok(html.includes('data-rezim="zobrazeni"') && html.includes('✓ Uloženo'), 'po uložení zpět v zobrazení s hláškou');
+
+    res = await http.post(`/projekty/${ids.projekt}/fakturace`, {
+      billing_payment_terms_days: '30', billing_currency: 'EUR', billing_hourly_rate: '1500,5', billing_notes: 'do 5.',
+    });
+    assert.equal(res.headers.get('location'), `/projekty/${ids.projekt}?tab=fakturace&saved=1`);
+    [p] = await sql`SELECT name, billing_payment_terms_days, billing_currency, billing_hourly_rate, billing_notes FROM projects WHERE id = ${ids.projekt}`;
+    assert.deepEqual([p.name, p.billing_payment_terms_days, p.billing_currency, Number(p.billing_hourly_rate), p.billing_notes],
+      [`Projekt ${r} nový`, 30, 'EUR', 1500.5, 'do 5.'], 'desetinná čárka v sazbě projde, název zůstane');
+    html = await (await http.get(`/projekty/${ids.projekt}?tab=fakturace&saved=1`)).text();
     assert.match(html, /<div class="pole-hodnota">1 500,5 EUR\/h<\/div>/, 'sazba se ukáže s novou měnou');
   });
 

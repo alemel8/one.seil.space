@@ -20,7 +20,8 @@
 // v15: celkový přehled objednávek a marketingu, dlaždice e-shopů, pohyb
 //      (components.css, prehledy.css, prehledy.js, marketing.js)
 // v16: nová domovská stránka, Finance a Monitoring bez posouvání (domov.css, domov.js)
-const CACHE_NAME = 'one-seil-v16';
+// v17: projekt – aplikace na VPS a časová osa interakcí (components.css)
+const CACHE_NAME = 'one-seil-v17';
 
 // Při instalaci – předcache jen statické assets
 self.addEventListener('install', event => {
