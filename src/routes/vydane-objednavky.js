@@ -2,8 +2,8 @@
 //
 // Záznam je pořád tentýž řádek hr_work_reports: komu je práce objednaná, čísla
 // zakázek, lokality, rozpis práce a výdajů, částka a vazba na vydanou fakturu
-// klientovi. Mění se jen místo v menu, název a to, že jde založit nový záznam
-// a upravit stávající (dřív byly podklady jen k nahlédnutí z Airtable).
+// klientovi, nově i firma z CRM, pro kterou se práce dělá. Proti podkladům jde
+// záznam založit, upravit i smazat (dřív byly jen k nahlédnutí z Airtable).
 //
 // Jen pro správce: částky jsou výdělky konkrétních lidí. Položka katalogu je
 // adminOnly a tenhle hook to drží i pro staré adresy /lide/podklady.
@@ -12,7 +12,7 @@ import { getDb, generateId } from '../db.js';
 import {
   podkladyPrehled, podkladySouhrn, podkladDetail, PODKLAD_STAVY, KATEGORIE_PRILOH,
 } from '../hr.js';
-import { addAttachment, isArchivableMime } from '../attachments.js';
+import { addAttachment, isArchivableMime, deleteAttachment } from '../attachments.js';
 import { rozdelLokalitu } from '../airtable-map.js';
 import { rezimUprav } from '../upravy.js';
 import { jenDatum, prazskeDatum } from '../prazsky-cas.js';
@@ -32,7 +32,22 @@ const CHYBY = {
   datum: 'Datum musí být skutečný kalendářní den.',
   castka: 'Částka musí být číslo, nesmí být záporná ani větší než 9 999 999 999,99.',
   soubor: 'Vyberte aspoň jeden soubor.',
+  firma: 'Vybraná firma v CRM už není. Vyberte jinou, nebo nechte bez firmy.',
 };
+
+// Proč objednávku nejde smazat. Kód jde adresou, text jen odsud.
+const PROC_NELZE_SMAZAT = {
+  __proto__: null,
+  faktura: 'Objednávka je navázaná na vydanou fakturu. Nejdřív v úpravách smažte číslo faktury.',
+  fakturovano: 'Vyfakturovaná objednávka patří do osobního účtu technika. Pokud neplatí, přepněte ji na Storno.',
+};
+
+/** Kód překážky smazání, nebo null. Čte řádek hr_work_reports. */
+export function prekazkaSmazani(w) {
+  if (w.invoice_id) return 'faktura';
+  if (w.status === 'fakturovano') return 'fakturovano';
+  return null;
+}
 
 /** „A-1, B-2; C-3“ → ['A-1', 'B-2', 'C-3'] bez prázdných a duplicit. */
 export function rozdelKody(text) {
@@ -83,6 +98,10 @@ export default async function vydaneObjednavkyRoutes(fastify) {
     `;
   }
 
+  // Firmy do výběru jsou všechny z CRM (jako u nového projektu), do filtru
+  // seznamu jen ty, které nějakou objednávku mají.
+  const firmyKVyberu = () => sql`SELECT id, name FROM crm_companies ORDER BY name, id`;
+
   async function nactiFormular(request) {
     if (!request.isMultipart()) return { fields: request.body || {}, soubory: [] };
     const fields = {};
@@ -110,6 +129,12 @@ export default async function vydaneObjednavkyRoutes(fastify) {
     if (castka === null) return { chyba: 'castka' };
     const stav = parametr(b.status);
     const mena = parametr(b.currency);
+    const firmaId = parametr(b.firma);
+    let firma = null;
+    if (firmaId) {
+      [firma] = await sql`SELECT id FROM crm_companies WHERE id = ${firmaId}`;
+      if (!firma) return { chyba: 'firma' };
+    }
     return {
       hodnoty: {
         user_id: osoba.id,
@@ -121,6 +146,7 @@ export default async function vydaneObjednavkyRoutes(fastify) {
         total_amount: castka,
         currency: MENY.includes(mena) ? mena : 'CZK',
         status: PODKLAD_STAVY.some(s => s[0] === stav) ? stav : 'rozpracovano',
+        crm_company_id: firma?.id ?? null,
         notes: String(b.notes ?? '').replace(/\r\n/g, '\n'),
       },
       kody: rozdelKody(b.kody),
@@ -177,22 +203,27 @@ export default async function vydaneObjednavkyRoutes(fastify) {
       q: parametr(request.query.q),
       stav: PODKLAD_STAVY.some(s => s[0] === stav) ? stav : '',
       osoba: parametr(request.query.osoba),
+      firma: parametr(request.query.firma),
     };
     const { pocet, celkem } = await podkladySouhrn(sql, filtry);
     const strany = strankovani({
-      cesta: CESTA, query: request.query, celkem: pocet, zachovat: ['q', 'stav', 'osoba'],
+      cesta: CESTA, query: request.query, celkem: pocet, zachovat: ['q', 'stav', 'osoba', 'firma'],
     });
-    const [podklady, lide, kVyberu] = await Promise.all([
+    const [podklady, lide, firmyFiltru, kVyberu, firmy] = await Promise.all([
       podkladyPrehled(sql, filtry, { limit: strany.naStranku, offset: strany.offset }),
       sql`SELECT DISTINCT u.public_id, u.first_name, u.last_name
             FROM users u JOIN hr_work_reports w ON w.user_id = u.id ORDER BY u.last_name`,
+      sql`SELECT DISTINCT c.id, c.name
+            FROM crm_companies c JOIN hr_work_reports w ON w.crm_company_id = c.id ORDER BY c.name`,
       lideKVyberu(),
+      firmyKVyberu(),
     ]);
 
     return reply.view('pages/accounting/vydane-objednavky.ejs', {
       pageTitle: 'Vydané objednávky', currentPath: CESTA,
-      user: request.user, podklady, total: pocet, strany, lide, filtry, celkem, PODKLAD_STAVY,
-      kVyberu, MENY, dnes: prazskeDatum(new Date()),
+      user: request.user, podklady, total: pocet, strany, lide, firmyFiltru, filtry, celkem, PODKLAD_STAVY,
+      kVyberu, firmy, MENY, dnes: prazskeDatum(new Date()),
+      smazano: request.query.smazano === '1',
       error: CHYBY[request.query.error] || null,
     }, { layout: 'layouts/base.ejs' });
   });
@@ -228,10 +259,12 @@ export default async function vydaneObjednavkyRoutes(fastify) {
   fastify.get('/ucetnictvi/vydane-objednavky/:id', async (request, reply) => {
     const data = await podkladDetail(sql, request.params.id);
     if (!data) return reply.code(404).send('Objednávka nenalezena');
-    const kVyberu = await lideKVyberu(data.podklad.user_id);
+    const [kVyberu, firmy] = await Promise.all([lideKVyberu(data.podklad.user_id), firmyKVyberu()]);
     return reply.view('pages/accounting/vydana-objednavka.ejs', {
       pageTitle: 'Vydaná objednávka', currentPath: CESTA,
-      user: request.user, ...data, kVyberu, MENY,
+      user: request.user, ...data, kVyberu, firmy, MENY,
+      nelzeSmazat: PROC_NELZE_SMAZAT[prekazkaSmazani(data.podklad)] || null,
+      chybaSmazani: PROC_NELZE_SMAZAT[request.query.smazatError] || null,
       KATEGORIE_PRILOH, KATEGORIE_OBJEDNAVKY, PODKLAD_STAVY,
       lokalityPole: lokalityDoPole(data.lokality),
       saved: request.query.saved === '1',
@@ -271,6 +304,34 @@ export default async function vydaneObjednavkyRoutes(fastify) {
       await ulozVazby(tx, id, pole);
     });
     return reply.redirect(`${CESTA}/${encodeURIComponent(id)}?saved=1`);
+  });
+
+  // ── Smazání ──────────────────────────────────────────────────
+  // Kontrola a mazání pod zámkem řádku: souběžné uložení s číslem faktury
+  // počká a po smazání už nic nenajde. Soubory příloh až po úspěšném zápisu.
+  fastify.post('/ucetnictvi/vydane-objednavky/:id/smazat', async (request, reply) => {
+    const id = request.params.id;
+    const vysledek = await sql.begin(async tx => {
+      const [w] = await tx`SELECT * FROM hr_work_reports WHERE id = ${id} FOR UPDATE`;
+      if (!w) return null;
+      const prekazka = prekazkaSmazani(w);
+      if (prekazka) return { prekazka };
+      const soubory = await tx`SELECT path FROM attachments WHERE work_report_id = ${id}`;
+      await tx`DELETE FROM attachments WHERE work_report_id = ${id}`;
+      await tx`DELETE FROM hr_work_reports WHERE id = ${id}`;
+      // Soubor, na který ještě něco ukazuje (účtenka, faktura, jiná příloha), zůstane.
+      const cesty = soubory.map(x => x.path);
+      const drzene = new Set((await tx`SELECT path FROM attachment_files WHERE path = ANY(${cesty})`).map(x => x.path));
+      return { w, soubory: cesty.filter(c => !drzene.has(c)), priloh: cesty.length };
+    });
+
+    if (!vysledek) return reply.code(404).send('Objednávka nenalezena');
+    if (vysledek.prekazka) return reply.redirect(`${CESTA}/${encodeURIComponent(id)}?smazatError=${vysledek.prekazka}`);
+    for (const cesta of vysledek.soubory) await deleteAttachment(cesta);
+    const { w } = vysledek;
+    request.log.info({ objednavka: id, komu: w.user_id, castka: Number(w.total_amount), title: w.title,
+      priloh: vysledek.priloh, userId: request.user.id }, 'vydaná objednávka smazána');
+    return reply.redirect(`${CESTA}?smazano=1`);
   });
 
   // ── Přílohy ──────────────────────────────────────────────────

@@ -175,15 +175,21 @@ export async function mzdoveRoky(sql) {
   return r.map(x => x.rok);
 }
 
-/** Podmínka přehledu podkladů (Vydané objednávky), společná výpisu i souhrnu. Čte aliasy w a u. */
-function podminkaPodkladu(sql, { q = '', stav = '', osoba = '' } = {}) {
+/**
+ * Podmínka přehledu podkladů (Vydané objednávky), společná výpisu i souhrnu.
+ * Čte aliasy w, u a c (firma). Hledá v týchž sloupcích jako skupina
+ * Vydané objednávky v globálním hledání (src/hledani.js), i v číslech zakázek
+ * a názvu firmy, které seznam ukazuje.
+ */
+function podminkaPodkladu(sql, { q = '', stav = '', osoba = '', firma = '' } = {}) {
   const kde = [];
-  // Hledá i v číslech zakázek: seznam je ukazuje ve sloupci Zakázka.
   if (q)     kde.push(sql`(w.title ILIKE ${'%' + q + '%'} OR w.invoice_number ILIKE ${'%' + q + '%'}
+                       OR c.name ILIKE ${'%' + q + '%'}
                        OR EXISTS (SELECT 1 FROM hr_work_report_projects p
                                    WHERE p.report_id = w.id AND p.project_code ILIKE ${'%' + q + '%'}))`);
   if (stav)  kde.push(sql`w.status = ${stav}`);
   if (osoba) kde.push(sql`u.public_id = ${osoba}`);
+  if (firma) kde.push(sql`w.crm_company_id = ${firma}`);
   return kde.length
     ? kde.reduce((a, b) => sql`${a} AND ${b}`, sql`WHERE TRUE`) : sql``;
 }
@@ -196,6 +202,7 @@ export async function podkladySouhrn(sql, filtry) {
       FROM hr_work_reports w
       JOIN users u ON u.id = w.user_id
       LEFT JOIN accounting_invoices i ON i.id = w.invoice_id
+      LEFT JOIN crm_companies c ON c.id = w.crm_company_id
       ${podminkaPodkladu(sql, filtry)}
   `;
   return souhrn;
@@ -206,7 +213,7 @@ export async function podkladyPrehled(sql, filtry, { limit, offset }) {
   return sql`
     SELECT w.*, w.total_amount::float8 AS total_amount,
            u.public_id, u.first_name, u.last_name,
-           i.number AS faktura_cislo, i.status AS faktura_stav,
+           i.number AS faktura_cislo, i.status AS faktura_stav, c.name AS firma,
            COALESCE(ARRAY(SELECT DISTINCT project_code FROM hr_work_report_projects
                            WHERE report_id = w.id ORDER BY project_code), '{}') AS kody,
            COALESCE(ARRAY(SELECT DISTINCT city FROM hr_work_report_locations
@@ -215,6 +222,7 @@ export async function podkladyPrehled(sql, filtry, { limit, offset }) {
       FROM hr_work_reports w
       JOIN users u ON u.id = w.user_id
       LEFT JOIN accounting_invoices i ON i.id = w.invoice_id
+      LEFT JOIN crm_companies c ON c.id = w.crm_company_id
       ${podminkaPodkladu(sql, filtry)}
      ORDER BY w.report_date DESC, w.id DESC
      LIMIT ${limit} OFFSET ${offset}
@@ -252,11 +260,13 @@ export async function podkladDetail(sql, id) {
            u.public_id, u.first_name, u.last_name,
            i.number AS faktura_cislo, i.status AS faktura_stav,
            i.total_amount::float8 AS faktura_castka, i.issue_date AS faktura_datum,
+           c.name AS firma,
            COALESCE(ARRAY(SELECT DISTINCT project_code FROM hr_work_report_projects
                            WHERE report_id = w.id ORDER BY project_code), '{}') AS kody
       FROM hr_work_reports w
       JOIN users u ON u.id = w.user_id
       LEFT JOIN accounting_invoices i ON i.id = w.invoice_id
+      LEFT JOIN crm_companies c ON c.id = w.crm_company_id
      WHERE w.id = ${id}
   `;
   if (!podklad) return null;

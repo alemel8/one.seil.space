@@ -510,18 +510,20 @@ Typy firem: Zákazník, Dodavatel, Partner, Jiný. Každý kontakt může mít m
 ## Vydané objednávky (`src/routes/vydane-objednavky.js`)
 
 Dřív Fakturační podklady v Lidé & Kultura, od 29. 11. 2026 v Účetnictví a s možností
-založit nový záznam a upravit stávající. Data zůstala v `hr_work_reports`
+založit nový záznam, upravit ho a smazat. Od 30. 11. 2026 nese i firmu z CRM
+(`crm_company_id`), pro kterou se práce dělá. Data zůstala v `hr_work_reports`
 (s `hr_work_report_projects` a `hr_work_report_locations`), dotazy jsou v `src/hr.js`.
 Položka katalogu `ucetnictvi.vydane-objednavky` je `adminOnly`, protože částky jsou
 výdělky konkrétních lidí. Migrace 054 na ni převedla uložená práva z `lide.podklady`.
 
 | Route | Popis |
 |---|---|
-| `GET /ucetnictvi/vydane-objednavky` | Seznam s filtrem (hledání i v číslech zakázek, člověk, stav) a modalem nové objednávky |
+| `GET /ucetnictvi/vydane-objednavky` | Seznam s filtrem (hledání v označení, číslech zakázek, firmě a čísle faktury; člověk, firma, stav) a modalem nové objednávky |
 | `POST /ucetnictvi/vydane-objednavky/vytvorit` | Založení, multipart: pole a soubory `rozpis` a `doklady` |
 | `GET /ucetnictvi/vydane-objednavky/:id` | Detail v režimu úprav |
 | `POST /ucetnictvi/vydane-objednavky/:id` | Uložení všech polí formuláře |
 | `POST /ucetnictvi/vydane-objednavky/:id/prilohy` | Nahrání dokladů zvoleného druhu |
+| `POST /ucetnictvi/vydane-objednavky/:id/smazat` | Smazání i s doklady, jen bez překážky |
 | `GET /lide/podklady`, `/lide/podklady/:id` | 301 na nové adresy, i s filtrem |
 
 - Čísla zakázek jsou v jednom poli oddělená čárkou, lokality po řádcích ve tvaru
@@ -535,6 +537,13 @@ výdělky konkrétních lidí. Migrace 054 na ni převedla uložená práva z `l
   `/doklady/priloha/:id` s právem `ucetnictvi.vydane-objednavky`.
 - Rozpis a poznámka se ukládají doslova, bez `trim()`, jinak by Uložit beze změny
   přepsalo rozpis převzatý z Airtable.
+- Smazat nejde objednávku navázanou na vydanou fakturu (nejdřív smazat číslo faktury
+  v úpravách) ani vyfakturovanou, ta patří do osobního účtu; jinak ji přepnout na Storno.
+  Tlačítko je jen bez překážky, jinak karta K fakturaci řekne proč; totéž hlídá
+  `prekazkaSmazani()` pod zámkem řádku. Soubory příloh se mažou až po zápisu a jen ty,
+  na které neukazuje nic dalšího (`attachment_files`). Smazání jde do logu.
+- Globální hledání má skupinu Vydané objednávky (jen správce), hledá v týchž sloupcích
+  jako filtr seznamu (`podminkaPodkladu()` v `src/hr.js`).
 
 ---
 

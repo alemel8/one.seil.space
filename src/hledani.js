@@ -13,6 +13,7 @@
 // /hledat nepatří do katalogu v access.js – nemá vlastní data.
 
 import { ACCESS_KEYS, isAllowed, visibleSections } from './access.js';
+import { PODKLAD_STAVY } from './hr.js';
 
 export const MIN_DELKA = 2;
 export const MAX_DELKA = 100;
@@ -41,6 +42,7 @@ const castka = (n) => (n == null ? '' : Number(n).toLocaleString('cs-CZ', { mini
 const spoj   = (...casti) => casti.filter(Boolean).join(' · ');
 const jmeno  = (r) => [r.first_name, r.last_name].filter(Boolean).join(' ').trim();
 
+const STAVY_OBJEDNAVKY = Object.fromEntries(PODKLAD_STAVY);
 const STAVY_UKOLU = { todo: 'Nezačato', in_progress: 'Pracuje se', testing: 'Testuje se', on_hold: 'Odloženo', done: 'Hotovo' };
 
 /**
@@ -93,6 +95,29 @@ export const SKUPINY = [
       titulek: spoj(`#${r.order_number}`, r.company || jmeno(r) || r.email),
       popis: spoj(r.eshop, datum(r.created_at), castka(r.total_price)),
       url: `/ucetnictvi/objednavky/${r.id}`, stitek: r.status || '',
+    }),
+  },
+  {
+    // Hledá v týchž sloupcích jako filtr seznamu (podminkaPodkladu v src/hr.js).
+    klic: 'vydane-objednavky', nazev: 'Vydané objednávky', pravo: 'ucetnictvi.vydane-objednavky',
+    odkazSeznam: (q) => `/ucetnictvi/vydane-objednavky?q=${encodeURIComponent(q)}`,
+    dotaz: (sql, vzor, limit) => sql`
+      SELECT w.id, w.title, w.status, w.report_date, w.total_amount, w.currency,
+             u.first_name, u.last_name, c.name AS firma,
+             ARRAY(SELECT p.project_code FROM hr_work_report_projects p
+                    WHERE p.report_id = w.id ORDER BY p.project_code) AS kody
+        FROM hr_work_reports w
+        JOIN users u ON u.id = w.user_id
+        LEFT JOIN crm_companies c ON c.id = w.crm_company_id
+       WHERE w.title ILIKE ${vzor} OR w.invoice_number ILIKE ${vzor} OR c.name ILIKE ${vzor}
+          OR EXISTS (SELECT 1 FROM hr_work_report_projects p WHERE p.report_id = w.id AND p.project_code ILIKE ${vzor})
+       ORDER BY w.report_date DESC, w.id DESC LIMIT ${limit}`,
+    polozka: (r) => ({
+      titulek: (r.kody || []).join(', ') || r.title || 'Vydaná objednávka',
+      popis: spoj(r.firma, jmeno(r), datum(r.report_date),
+        r.total_amount == null ? '' : Number(r.total_amount).toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+          + ' ' + (!r.currency || r.currency === 'CZK' ? 'Kč' : r.currency)),
+      url: `/ucetnictvi/vydane-objednavky/${r.id}`, stitek: STAVY_OBJEDNAVKY[r.status] || '',
     }),
   },
   {

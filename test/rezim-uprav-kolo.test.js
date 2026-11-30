@@ -60,8 +60,8 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
       VALUES (${f.fak2}, 'received', ${`PG-${r}`}, ${`Dod2 ${r}`}, 0, 0, 0, 'CZK', '2026-02-02', 'Nezaplacena', '')`;
     // Vydané objednávky: neznámé číslo faktury bez vazby a vazba, jejíž faktura má jiné číslo než uložené.
     f.vo = `kolovo${r}`; f.vo2 = `kolovp${r}`;
-    await sql`INSERT INTO hr_work_reports (id, user_id, report_date, title, breakdown, total_amount, currency, status, invoice_number, notes)
-      VALUES (${f.vo}, ${f.clen2.id}, '2026-02-03', 'Ozn', ${'Rozpis 1\nRozpis 2\n'}, 1234.5, 'EUR', 'odeslano', ${`NENI-${r}`}, ${'Pozn 1\nPozn 2'})`;
+    await sql`INSERT INTO hr_work_reports (id, user_id, report_date, title, breakdown, total_amount, currency, status, invoice_number, notes, crm_company_id)
+      VALUES (${f.vo}, ${f.clen2.id}, '2026-02-03', 'Ozn', ${'Rozpis 1\nRozpis 2\n'}, 1234.5, 'EUR', 'odeslano', ${`NENI-${r}`}, ${'Pozn 1\nPozn 2'}, ${f.firma})`;
     await sql`INSERT INTO hr_work_report_projects (report_id, project_code) VALUES (${f.vo}, 'K-1'), (${f.vo}, 'K-2')`;
     await sql`INSERT INTO hr_work_report_locations (report_id, city, country) VALUES (${f.vo}, 'Hamburg', 'Německo'), (${f.vo}, 'Brno', '')`;
     await sql`INSERT INTO hr_work_reports (id, user_id, report_date, total_amount, status, invoice_id, invoice_number)

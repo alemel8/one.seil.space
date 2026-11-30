@@ -3,7 +3,7 @@
   const stavLabel = s => (PODKLAD_STAVY.find(x => x[0] === s) || [, s])[1];
   const malo = total >= 2 && total <= 4;
   const nazev = total === 1 ? 'objednávka' : malo ? 'objednávky' : 'objednávek';
-  const maFiltr = filtry.q || filtry.stav || filtry.osoba;
+  const maFiltr = filtry.q || filtry.stav || filtry.osoba || filtry.firma;
   const CESTA = '/ucetnictvi/vydane-objednavky';
   const jmeno = u => ((u.first_name || '') + ' ' + (u.last_name || '')).trim() || u.email;
 %>
@@ -21,13 +21,16 @@
   </div>
 </div>
 
+<% if (smazano) { %>
+<div class="hlaska hlaska-ok" role="status" data-hlaska>Objednávka byla smazána.</div>
+<% } %>
 <% if (error) { %>
 <div data-hlaska style="background:var(--danger-bg);color:var(--danger);padding:10px 16px;border-radius:8px;margin-bottom:16px;">⚠ <%= error %></div>
 <% } %>
 
 <form method="get" class="filtr-lista">
   <% if (strany.vlastniVelikost) { %><input type="hidden" name="velikost" value="<%= strany.naStranku %>"><% } %>
-  <input type="text" name="q" value="<%= filtry.q %>" placeholder="Hledat zakázku, označení nebo číslo faktury…" class="form-control" aria-label="Hledat zakázku, označení nebo číslo faktury">
+  <input type="text" name="q" value="<%= filtry.q %>" placeholder="Hledat zakázku, označení, firmu nebo číslo faktury…" class="form-control" aria-label="Hledat zakázku, označení, firmu nebo číslo faktury">
   <select name="osoba" class="form-select" style="max-width:200px;" aria-label="Člověk">
     <option value="">Všichni lidé</option>
     <% lide.forEach(function (u) { %>
@@ -36,6 +39,14 @@
       </option>
     <% }) %>
   </select>
+  <% if (firmyFiltru.length) { %>
+  <select name="firma" class="form-select" style="max-width:200px;" aria-label="Firma">
+    <option value="">Všechny firmy</option>
+    <% firmyFiltru.forEach(function (c) { %>
+      <option value="<%= c.id %>" <%= filtry.firma === c.id ? 'selected' : '' %>><%= c.name %></option>
+    <% }) %>
+  </select>
+  <% } %>
   <select name="stav" class="form-select" aria-label="Stav">
     <option value="">Všechny stavy</option>
     <% PODKLAD_STAVY.forEach(function (s) { %>
@@ -52,13 +63,13 @@
   <table class="data-table" style="min-width:0;">
     <thead>
       <tr>
-        <th>Datum</th><th>Zakázka</th><th class="hide-mobile">Lokalita</th><th class="hide-mobile">Člověk</th>
+        <th>Datum</th><th>Zakázka</th><th class="hide-mobile">Firma</th><th class="hide-mobile">Lokalita</th><th class="hide-mobile">Člověk</th>
         <th>Přílohy</th><th>Faktura</th><th class="mobil">Stav</th><th class="num mobil">Částka</th>
       </tr>
     </thead>
     <tbody>
       <% if (!podklady.length) { %>
-        <tr><td colspan="8">
+        <tr><td colspan="9">
           <div class="prazdno">
             <% if (maFiltr) { %>
               <strong>Filtru neodpovídá žádná objednávka</strong>
@@ -73,6 +84,7 @@
       <tr data-href="<%= CESTA %>/<%= w.id %>">
         <td class="mono"><a href="<%= CESTA %>/<%= w.id %>" class="radek-odkaz"><%= ceskeDatum(w.report_date) %></a></td>
         <td class="mono" style="white-space:normal;"><% (w.kody || []).forEach((k, i) => { %><span style="white-space:nowrap;"><%= k %><%= i < w.kody.length - 1 ? ',' : '' %></span> <% }) %><% if (!(w.kody || []).length) { %><%= w.title || '–' %><% } %></td>
+        <td class="sekundarni hide-mobile"><span class="radek-text" title="<%= w.firma || '' %>"><%= w.firma || '–' %></span></td>
         <td class="sekundarni hide-mobile"><span class="radek-text" title="<%= lokality %>"><%= lokality || '–' %></span></td>
         <td class="sekundarni hide-mobile"><%= ((w.first_name || '') + ' ' + (w.last_name || '')).trim() %></td>
         <td class="sekundarni"><%= w.priloh ? '📎 ' + w.priloh : '–' %></td>
@@ -119,9 +131,18 @@
             <input type="date" name="report_date" id="noDatum" class="form-control" value="<%= dnes %>" required>
           </div>
 
-          <div class="form-group col-span-2">
+          <div class="form-group">
             <label class="form-label" for="noTitle">Označení</label>
             <input type="text" name="title" id="noTitle" class="form-control" placeholder="např. Servis linky, Hamburg">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="noFirma">Firma (klient)</label>
+            <select name="firma" id="noFirma" class="form-select">
+              <option value="">– bez firmy –</option>
+              <% firmy.forEach(function (c) { %>
+              <option value="<%= c.id %>"><%= c.name %></option>
+              <% }) %>
+            </select>
           </div>
 
           <div class="form-group">

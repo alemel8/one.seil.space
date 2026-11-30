@@ -18,6 +18,8 @@
   const cisloFaktury = podklad.invoice_id ? (podklad.faktura_cislo || '') : (podklad.invoice_number || '');
   const lideMoznosti = kVyberu.map(u => [u.public_id, jmenoUzivatele(u) + (u.is_active ? '' : ' (neaktivní)')]);
   const MAX_CASTKA = 9999999999.99;
+  const firmyMoznosti = firmy.map(c => [c.id, c.name]);
+  const potvrzeniSmazani = `Smazat objednávku ${nadpis}` + (soubory.length ? ` i s doklady (${soubory.length})` : '') + '? Akce nejde vrátit.';
 %>
 
 <form method="post" action="<%= urlZpet %>" id="<%= F %>" class="upravitelne" autocomplete="off"></form>
@@ -30,6 +32,9 @@
       <span class="badge badge-<%= tonStavu(podklad.status) %>"><%= stavLabel %></span>
     </div>
     <p>
+      <% if (podklad.crm_company_id && podklad.firma) { %>
+        <% if (user.can('crm.firmy')) { %><a href="/crm/firmy/<%= podklad.crm_company_id %>" style="color:var(--link);text-decoration:none;"><%= podklad.firma %></a><% } else { %><%= podklad.firma %><% } %> ·
+      <% } %>
       <%= mista.join(' · ') %><% if (mista.length) { %> · <% } %>
       <% if (user.can('lide.tym')) { %>
       <a href="/lide/tym/<%= podklad.public_id %>?tab=podklady" style="color:var(--link);text-decoration:none;"><%= jmeno %></a>
@@ -39,12 +44,20 @@
   </div>
   <div class="page-header-akce">
     <a href="<%= CESTA %>" class="btn btn-outline" data-zpet>← Na objednávky</a>
+    <% if (!nelzeSmazat) { %>
+    <form method="post" action="<%= urlZpet %>/smazat" class="jen-zobrazeni" data-potvrdit="<%= potvrzeniSmazani %>" onsubmit="return confirm(this.dataset.potvrdit)">
+      <button type="submit" class="btn btn-outline" style="color:var(--danger);">Smazat</button>
+    </form>
+    <% } %>
     <%- include('../../includes/upravit', { formular: F, urlUpravit: '?upravit=1', urlZpet }) %>
   </div>
 </div>
 
 <% if (saved) { %>
 <div data-hlaska class="jen-zobrazeni" style="background:#dcfce7;color:#166534;border:1px solid #bbf7d0;padding:10px 16px;border-radius:8px;margin-bottom:16px;">✓ Uloženo</div>
+<% } %>
+<% if (chybaSmazani) { %>
+<div class="hlaska hlaska-chyba" role="alert" data-hlaska>Objednávka se nesmazala: <%= chybaSmazani %></div>
 <% } %>
 <% if (error) { %>
 <div data-hlaska style="background:var(--danger-bg);color:var(--danger);padding:10px 16px;border-radius:8px;margin-bottom:16px;">⚠ <%= error %></div>
@@ -108,6 +121,9 @@
           moznosti: lideMoznosti, value: podklad.public_id } }) %>
         <%- include('../../includes/pole', { pole: { label: 'Označení', name: 'title', form: F, value: podklad.title,
           placeholder: 'např. Servis linky, Hamburg' } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Firma (klient)', name: 'firma', typ: 'select', form: F,
+          moznosti: firmyMoznosti, prazdna: '– bez firmy –', value: podklad.crm_company_id || '',
+          zobraz: podklad.firma || '' } }) %>
         <%- include('../../includes/pole', { pole: { label: 'Čísla zakázek', name: 'kody', form: F, tridaHodnoty: 'pole-mono',
           value: (podklad.kody || []).join(', '), hint: 'Víc čísel oddělte čárkou.' } }) %>
         <%- include('../../includes/pole', { pole: { label: 'Lokalita', name: 'lokality', typ: 'textarea', rows: 2, form: F,
@@ -167,6 +183,9 @@
           </div>
         <% } else { %>
           <div style="color:var(--text-muted);font-size:13px;">Faktura zatím není vystavena.</div>
+        <% } %>
+        <% if (nelzeSmazat) { %>
+          <p style="margin:12px 0 0;font-size:12px;color:var(--text-muted);line-height:1.5;">Smazat nejde. <%= nelzeSmazat %></p>
         <% } %>
         </div>
       </div>
