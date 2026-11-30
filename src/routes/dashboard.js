@@ -2,8 +2,14 @@ import { readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getHistoryDb } from '../db.js';
-import { naklady, popisNakladu, popisPrepoctu, trzby } from '../finance.js';
-import { CITY_COORDS, normalizeCityName, projectToMap } from '../cz-cities.js';
+import { financePoZdrojich } from '../finance.js';
+import { sVzhledem } from '../eshop-vzhled.js';
+import { prazskyCas } from '../prazsky-cas.js';
+import {
+  OKNA_MONITORINGU, PRESETY_PREHLEDU, aplikaceVOkne, historieServeru, krokyObdobi,
+  objednavkyPoEshopech, obdobiPrehledu, oknoMonitoringu, poSplatnostiPodleZdroje,
+  predchoziObdobi, radaPodleKroku, stavServeru,
+} from '../prehled-domu.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -31,12 +37,14 @@ function readHistory(hours = 72) {
   const db = getHistoryDb();
   if (!db) return [];
   try {
+    // SELECT *: cpu_load_pct v historii z dřívějška být nemusí a chybějící
+    // sloupec by vrátil prázdnou historii místo řady bez CPU. Collector píše
+    // čas jako ISO s „T“; datetime() vrací mezeru, která se řadí před „T“,
+    // a okno 24 h by tak vracelo až 47 hodin – proto strftime ve tvaru ISO.
     return db.prepare(`
-      SELECT collected_at, ram_used_mb, ram_total_mb, cpu_load_1m,
-             disk_used_gb, disk_total_gb, db_total_mb,
-             docker_running, docker_total
+      SELECT *
       FROM history
-      WHERE collected_at >= datetime('now', '-' || ? || ' hours')
+      WHERE collected_at >= strftime('%Y-%m-%dT%H:%M:%S', 'now', '-' || ? || ' hours')
       ORDER BY collected_at ASC
     `).all(hours);
   } catch {
@@ -44,86 +52,126 @@ function readHistory(hours = 72) {
   }
 }
 
+// Pevné zdroje přehledu Finance; e-shopy přibudou podle tabulky shops.
+const ZDROJE_FINANCI = {
+  fakturace: { nazev: 'Fakturace', popis: 'Vydané faktury mimo e-shopy', odkaz: '/ucetnictvi/vydane-faktury' },
+  faktury:   { nazev: 'Přijaté faktury', popis: 'Faktury od dodavatelů', odkaz: '/ucetnictvi/prijate-faktury' },
+  uctenky:   { nazev: 'Účtenky', popis: 'Účtenky a pokladní doklady', odkaz: '/ucetnictvi/uctenky' },
+  mzdy:      { nazev: 'Mzdy a odměny', popis: 'Náklad firmy na mzdy, odměny a proplacené nákupy', odkaz: '/ucetnictvi/prehled' },
+};
+
+/**
+ * Data sekce Finance za období z adresy: zdroje příjmů a nákladů, každý
+ * s řadou do grafu a součtem předchozího období, objednávky po e-shopech
+ * a co čeká na vyřízení. Zdroje filtruje až prohlížeč.
+ */
+async function dataFinanci(sql, query, ted = new Date()) {
+  const dnes = prazskyCas(ted).datum;
+  const obdobi = obdobiPrehledu(query, dnes);
+  const predchozi = predchoziObdobi(obdobi.od, obdobi.do, dnes);
+  const { krok, kroky } = krokyObdobi(obdobi.od, obdobi.do, dnes);
+
+  const [zdroje, predZdroje, objednavky, predObjednavky, poSplatnosti, [upominky], eshopy] = await Promise.all([
+    financePoZdrojich(sql, obdobi.od, obdobi.do, krok),
+    financePoZdrojich(sql, predchozi.od, predchozi.do, 'month'),
+    objednavkyPoEshopech(sql, obdobi.od, obdobi.do, krok),
+    objednavkyPoEshopech(sql, predchozi.od, predchozi.do, 'month'),
+    poSplatnostiPodleZdroje(sql, obdobi.od, obdobi.do),
+    // Upomínky se neváží na období – je to fronta k vyřízení teď
+    sql`SELECT COUNT(*)::int AS n FROM invoice_reminders WHERE status = 'ceka'`,
+    sql`SELECT id, slug, name, active, logo_mark_url, color_primary FROM shops
+         ORDER BY (slug = 'toneracek') DESC, id`.then(r => r.map(sVzhledem)),
+  ]);
+
+  const predPodleId = Object.fromEntries(predZdroje.map(z => [z.id, z.celkem]));
+  const podleId = new Map(zdroje.map(z => [z.id, z]));
+  // E-shop do přehledu patří, když je aktivní nebo má v období faktury či objednávky.
+  for (const e of eshopy) {
+    const id = `eshop:${e.slug}`;
+    if (!podleId.has(id) && (e.active || objednavky[e.slug])) {
+      podleId.set(id, { id, druh: 'prijem', eshop: e.slug, celkem: 0, pocet: 0, cizi: 0, bezKurzu: 0, rada: {} });
+    }
+  }
+  const eshopPodleSlugu = Object.fromEntries(eshopy.map(e => [e.slug, e]));
+  const poradi = (z) => (z.id === 'fakturace' ? 0 : z.eshop ? 1 + eshopy.findIndex(e => e.slug === z.eshop) : 100);
+
+  const vystup = [...podleId.values()].sort((a, b) => (a.druh === b.druh ? poradi(a) - poradi(b) : a.druh === 'prijem' ? -1 : 1)).map(z => {
+    const e = z.eshop ? eshopPodleSlugu[z.eshop] : null;
+    const pevny = ZDROJE_FINANCI[z.id] || {};
+    const obj = e ? objednavky[e.slug] : null;
+    return {
+      id: z.id, druh: z.druh,
+      nazev: e ? e.name : pevny.nazev,
+      popis: e ? 'Faktury k objednávkám e-shopu' : pevny.popis,
+      odkaz: e ? `/ucetnictvi/objednavky?eshop=${encodeURIComponent(e.slug)}` : pevny.odkaz,
+      eshop: e ? { slug: e.slug, barva: e.barva, logo: e.logo, iniciala: e.iniciala } : null,
+      celkem: Math.round(z.celkem * 100) / 100, pocet: z.pocet, cizi: z.cizi, bezKurzu: z.bezKurzu,
+      rada: radaPodleKroku(z.rada, kroky),
+      predchozi: Math.round((predPodleId[z.id] || 0) * 100) / 100,
+      poSplatnosti: poSplatnosti[z.id] || 0,
+      objednavky: e ? {
+        pocet: obj?.pocet || 0, obrat: Math.round((obj?.obrat || 0) * 100) / 100, ceka: obj?.ceka || 0,
+        rada: radaPodleKroku(obj?.rada || {}, kroky),
+        predchozi: predObjednavky[e.slug]?.pocet || 0,
+      } : null,
+    };
+  });
+
+  return {
+    obdobi: { ...obdobi, dnes }, predchozi, krok, kroky,
+    zdroje: vystup, upominky: upominky.n,
+  };
+}
+
+/** Data sekce Monitoring za okno v hodinách (24, 72, 168). */
+async function dataMonitoringu(sql, okno) {
+  return {
+    okno, ted: new Date().toISOString(),
+    stav: stavServeru(readLatest()),
+    historie: historieServeru(readHistory(okno)),
+    aplikace: await aplikaceVOkne(sql, okno),
+  };
+}
+
 export default async function dashboardRoutes(fastify) {
   const { getDb } = await import('../db.js');
   const sql = getDb();
 
+  const smiFinance = (u) => Boolean(u && (typeof u.canSection !== 'function' || u.canSection('ucetnictvi')));
+  const smiMonitoring = (u) => Boolean(u && (typeof u.can !== 'function' || u.can('monitoring.vps')));
+  const smiPrehled = (u) => Boolean(u && (typeof u.can !== 'function' || u.can('home.prehled')));
+
   // ── Domovská stránka ─────────────────────────────────────────
+  // Rámec stránky je v šabloně, čísla a grafy kreslí public/js/domov.js
+  // z dat vložených do stránky (a po změně filtru z /api/prehled/…).
   fastify.get('/', async (request, reply) => {
-    const now = new Date();
-    const monthOptions = [];
-    for (let i = 0; i < 12; i++) {
-      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      const value = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
-      const label = d.toLocaleDateString('cs-CZ', { month: 'long', year: 'numeric' });
-      monthOptions.push({ value, label });
-    }
-    const defaultMonth = monthOptions[0].value;
-    const selectedMonth = /^\d{4}-\d{2}$/.test(request.query.month || '') ? request.query.month : defaultMonth;
-    const [selYear, selMonthNum] = selectedMonth.split('-').map(Number);
-    const mStart = `${selectedMonth}-01`;
-    const mEnd   = new Date(selYear, selMonthNum, 0).toISOString().slice(0,10);
-
-    // Tržby a náklady (včetně účtenek) jdou přes src/finance.js: tam se
-    // doklady v cizí měně přepočítávají kurzem ČNB.
-    const [
-      mTrzby, mNaklady, [overdueCount], [ordersWaiting], cityRows, [remindersWaiting],
-    ] = await Promise.all([
-      trzby(sql, mStart, mEnd),
-      naklady(sql, mStart, mEnd),
-      sql`SELECT COUNT(*)::int AS n FROM accounting_invoices WHERE status='Po splatnosti' AND issue_date BETWEEN ${mStart} AND ${mEnd}`,
-      sql`SELECT COUNT(*)::int AS n FROM shop_orders WHERE status = 'Přijata' AND created_at BETWEEN ${mStart} AND ${mEnd}::date + INTERVAL '1 day'`,
-      sql`
-        SELECT COALESCE(NULLIF(TRIM(city), ''), NULLIF(TRIM(shipping_city), '')) AS order_city, COUNT(*)::int AS n
-        FROM shop_orders
-        WHERE created_at BETWEEN ${mStart} AND ${mEnd}::date + INTERVAL '1 day'
-        GROUP BY order_city
-      `,
-      // Upomínky se neváží na vybraný měsíc – je to fronta k vyřízení teď
-      sql`SELECT COUNT(*)::int AS n FROM invoice_reminders WHERE status = 'ceka'`,
+    const user = request.user;
+    const okno = oknoMonitoringu(request.query.okno);
+    const [finance, monitoring] = await Promise.all([
+      smiFinance(user) ? dataFinanci(sql, request.query) : null,
+      smiMonitoring(user) ? dataMonitoringu(sql, 24) : null,
     ]);
-
-    const latest = readLatest();
-    const vpsOk = !latest.error && !latest.stale;
-
-    // ── Mapa: agregace objednávek podle města (fakturační, jinak doručovací) ──
-    const cityCounts = new Map();
-    const unmapped = new Map();
-    for (const row of cityRows) {
-      if (!row.order_city) continue;
-      const key = normalizeCityName(row.order_city);
-      const coords = CITY_COORDS[key];
-      if (coords) {
-        const prev = cityCounts.get(key);
-        cityCounts.set(key, { label: coords[2], n: (prev?.n || 0) + row.n, lat: coords[0], lon: coords[1] });
-      } else {
-        unmapped.set(key, { label: row.order_city.trim(), n: (unmapped.get(key)?.n || 0) + row.n });
-      }
-    }
-    const mapPoints = [...cityCounts.values()].map(c => ({ ...c, ...projectToMap(c.lat, c.lon) }));
-    const otherCities = [...unmapped.values()].sort((a, b) => b.n - a.n);
+    const monitoringOkno = monitoring && okno !== 24 ? await dataMonitoringu(sql, okno) : null;
+    const strana = request.query.strana === 'monitoring' && monitoring ? 'monitoring' : 'prehled';
 
     return reply.view('pages/home.ejs', {
       pageTitle: 'Přehled', currentPath: '/',
-      user: request.user,
-      selectedMonth, monthOptions,
-      kpi: {
-        issuedMonth: mTrzby.celkem, issuedCount: mTrzby.pocet,
-        trzbyPrepocet: popisPrepoctu(mTrzby.meny),
-        // „Náklady" nejsou jen přijaté faktury – mzdy a účtenky patří do
-        // zisku taky, jinak je nadhodnocený. Rozpad viz src/finance.js.
-        receivedMonth: mNaklady.celkem,
-        naklady: mNaklady, nakladyPopis: popisNakladu(mNaklady),
-        nakladyPrepocet: popisPrepoctu(mNaklady.meny),
-        profit: mTrzby.celkem - mNaklady.celkem,
-        overdue: overdueCount.n,
-        remindersWaiting: remindersWaiting.n,
-        ordersWaiting: ordersWaiting.n,
-        uctenkyCount: mNaklady.pocty.uctenky, uctenkyMonth: mNaklady.uctenky,
-      },
-      mapPoints, otherCities,
-      vps: vpsOk ? { ram: latest.memory, cpu: latest.cpu, disk: latest.disk } : null,
+      user, strana, okno,
+      presety: PRESETY_PREHLEDU, okna: OKNA_MONITORINGU,
+      data: { finance, monitoring, monitoringOkno },
+      extraCss: '<link rel="stylesheet" href="/static/css/domov.css">',
+      extraJs: '<script src="/static/chart.umd.min.js"></script><script src="/static/js/domov.js"></script>',
     }, { layout: 'layouts/base.ejs' });
+  });
+
+  fastify.get('/api/prehled/finance', async (request, reply) => {
+    if (!smiPrehled(request.user) || !smiFinance(request.user)) return reply.code(403).send({ error: 'Přístup odepřen' });
+    return dataFinanci(sql, request.query);
+  });
+
+  fastify.get('/api/prehled/monitoring', async (request, reply) => {
+    if (!smiPrehled(request.user) || !smiMonitoring(request.user)) return reply.code(403).send({ error: 'Přístup odepřen' });
+    return dataMonitoringu(sql, oknoMonitoringu(request.query.okno));
   });
 
   // ── VPS Monitoring (přesunuto z /) ───────────────────────────

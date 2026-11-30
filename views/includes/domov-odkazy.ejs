@@ -1,0 +1,12 @@
+<%#
+  Rychlé odkazy domovské stránky (views/pages/home.ejs).
+    include('../includes/domov-odkazy', { odkazy: [{ href, nazev, popis, ikona, venku? }], svg })
+-%>
+<div class="dod">
+  <% odkazy.forEach(o => { %>
+  <a href="<%= o.href %>"<% if (o.venku) { %> target="_blank" rel="noopener"<% } %>>
+    <span class="dod-ikona"><%- svg(o.ikona) %></span>
+    <span><b><%= o.nazev %></b><small><%= o.popis %></small></span>
+  </a>
+  <% }) %>
+</div>

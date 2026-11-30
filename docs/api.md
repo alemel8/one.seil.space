@@ -369,5 +369,7 @@ tudy se registrace ověří, aniž by se na ni čekalo.
 | `GET /api/accounting-chart` | Účetní osnova pro autocomplete |
 | `POST /api/invoice-series/:id/next` | Generování čísla faktury |
 | `GET /api/healthchecks/status` | Poslední výsledky healthchecků |
+| `GET /api/prehled/finance` | Domovská stránka, sekce Finance: `{ obdobi, predchozi, krok, kroky, zdroje: [{ id, druh, nazev, celkem, rada, predchozi, objednavky? }], upominky }`; 403 bez práv k účetnictví |
+| `GET /api/prehled/monitoring?okno=` | Domovská stránka, Monitoring: `{ okno, stav, historie, aplikace: [{ nazev, ok, odezva, dostupnost, pruh }] }`; 403 bez `monitoring.vps` |
 | `GET /api/latest` | VPS stats snapshot (JSON) |
 | `GET /api/history` | VPS stats 72h historie (JSON) |

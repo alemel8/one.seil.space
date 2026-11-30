@@ -19,7 +19,8 @@
 //      podle verze je zvenku vidět nasazení migrace 049
 // v15: celkový přehled objednávek a marketingu, dlaždice e-shopů, pohyb
 //      (components.css, prehledy.css, prehledy.js, marketing.js)
-const CACHE_NAME = 'one-seil-v15';
+// v16: nová domovská stránka, Finance a Monitoring bez posouvání (domov.css, domov.js)
+const CACHE_NAME = 'one-seil-v16';
 
 // Při instalaci – předcache jen statické assets
 self.addEventListener('install', event => {

@@ -1,510 +1,281 @@
+<%#
+  Domovská stránka: přehled na jednu obrazovku bez posouvání. Stránka
+  „Přehled“ má Finance a souhrn monitoringu, „Monitoring“ podrobnosti
+  o serveru a aplikacích. Rámec je tady, čísla a grafy kreslí
+  public/js/domov.js z dat v #domovData (routa src/routes/dashboard.js).
+
+  Sekce se řídí přístupovou maticí (src/access.js) stejně jako menu:
+  Finance jen s účetnictvím, Monitoring jen s monitoring.vps.
+%>
 <%
-  // Dlaždice se řídí stejnou maticí jako menu (src/access.js) – jinak by
-  // přehled ukazoval čísla ze sekcí, do kterých uživatel nesmí.
+  const fin = data.finance;
+  const mon = data.monitoring;
   const can = k => (user && typeof user.can === 'function') ? user.can(k) : true;
-  const canS = k => (user && typeof user.canSection === 'function') ? user.canSection(k) : true;
-  // Zisk počítá routa (src/finance.js), ať se vzorec nedrží na třech místech
-  const profit = kpi.profit;
-  const monthLabel = monthOptions.find(m => m.value === selectedMonth)?.label || selectedMonth;
+  const strany = [{ id: 'prehled', nazev: 'Přehled' }];
+  if (mon) strany.push({ id: 'monitoring', nazev: 'Monitoring' });
+  const trida = !fin ? ' bez-financi' : !mon ? ' bez-monitoringu' : '';
+  const ikona = {
+    prehled: '<path d="M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z"/>',
+    monitoring: '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>',
+  };
+  const odkazy = [];
+  if (can('ucetnictvi.uctenky')) odkazy.push({ href: '/ucetnictvi/uctenky', nazev: 'Účtenky', popis: 'Evidence a export do POHODY', ikona: '<path d="M4 2v20l3-2 3 2 3-2 3 2 3-2 1 .7V2l-1 .7-3-2-3 2-3-2-3 2-3-2z"/><path d="M8 7h8M8 11h8M8 15h5"/>' });
+  odkazy.push({ href: 'https://coolify.seil.space/', nazev: 'Coolify', popis: 'Správa nasazení', venku: true, ikona: '<path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="M12 15l-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/>' });
+  if (can('trade.prehled')) odkazy.push({ href: '/trade', nazev: 'Trade SEIL', popis: 'Paper trading, fiktivní kapitál', ikona: '<polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/>' });
+  odkazy.push({ href: 'https://platform.claude.com/cost?api_key=apikey_01SYfe4d7CUHQCoeppQewiQa', nazev: 'Claude Console', popis: 'Sledování nákladů API', venku: true, ikona: '<rect x="1" y="4" width="22" height="16" rx="2"/><line x1="1" y1="10" x2="23" y2="10"/>' });
+  const svg = (obsah) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${obsah}</svg>`;
+  let i = 0;
+  const poradi = () => `--i:${i++};`;
 %>
 
-<div class="page-header">
-  <div class="page-header-left">
-    <h1>Dobrý den<% if (user && user.first_name) { %>, <%= user.first_name %><% } %></h1>
-    <p>Přehled stavu pro <%= monthLabel %></p>
-  </div>
-</div>
+<div class="domov" id="domov" data-strana="<%= strana %>">
 
-<!-- ══ ÚČETNICTVÍ ══════════════════════════════════════════════ -->
-<% if (canS('ucetnictvi')) { %>
-<div class="dash-section">
-  <div class="dash-section-header">
-    <div class="dash-section-label">Účetnictví</div>
-    <form method="get" action="/" style="margin:0;">
-      <select name="month" class="form-select" style="font-size:13px;padding:6px 10px;" onchange="this.form.submit()">
-        <% monthOptions.forEach(m => { %>
-        <option value="<%= m.value %>" <%= m.value === selectedMonth ? 'selected' : '' %>><%= m.label %></option>
-        <% }) %>
-      </select>
-    </form>
-  </div>
+  <header class="domov-lista">
+    <div class="domov-taby" role="tablist" aria-label="Stránky přehledu">
+      <% strany.forEach((s, n) => { %>
+      <button type="button" class="domov-tab" role="tab" id="tab-<%= s.id %>" aria-controls="strana-<%= s.id %>"
+              aria-selected="<%= s.id === strana %>" tabindex="<%= s.id === strana ? 0 : -1 %>" data-strana="<%= s.id %>">
+        <%- svg(ikona[s.id]) %><%= s.nazev %><span class="domov-tab-cislo"><%= n + 1 %>/<%= strany.length %></span>
+      </button>
+      <% }) %>
+      <span class="domov-tab-ukazatel" aria-hidden="true"></span>
+    </div>
 
-  <div class="kpi-grid dash-kpi-row" style="margin-bottom:24px;">
-
-    <a href="/ucetnictvi/vydane-faktury" class="kpi-card kpi-link">
-      <div class="kpi-label">Tržby</div>
-      <div class="kpi-value positive kpi-anim" data-value="<%= kpi.issuedMonth %>" data-fmt="czk" style="font-size:20px;">–</div>
-      <div class="kpi-formula kpi-anim" data-value="<%= kpi.issuedCount %>" data-fmt="count" data-suffix=" vydaných faktur">–</div>
-      <% if (kpi.trzbyPrepocet) { %><div class="kpi-formula"><%= kpi.trzbyPrepocet %></div><% } %>
-    </a>
-
-    <a href="/ucetnictvi/prijate-faktury" class="kpi-card kpi-link">
-      <div class="kpi-label">Náklady</div>
-      <div class="kpi-value negative kpi-anim" data-value="<%= kpi.receivedMonth %>" data-fmt="czk" style="font-size:20px;">–</div>
-      <div class="kpi-formula"><%= kpi.nakladyPopis %></div>
-      <% if (kpi.nakladyPrepocet) { %><div class="kpi-formula<%= kpi.naklady.meny.bezKurzu ? ' kpi-formula-varovani' : '' %>"><%= kpi.nakladyPrepocet %></div><% } %>
-    </a>
-
-    <a href="/ucetnictvi/uctenky" class="kpi-card kpi-link">
-      <div class="kpi-label">Účtenky</div>
-      <div class="kpi-value kpi-anim" data-value="<%= kpi.uctenkyMonth %>" data-fmt="czk" style="font-size:20px;">–</div>
-      <div class="kpi-formula kpi-anim" data-value="<%= kpi.uctenkyCount %>" data-fmt="count" data-suffix=" dokladů">–</div>
-    </a>
-
-    <a href="/ucetnictvi/prehled" class="kpi-card kpi-link">
-      <div class="kpi-label">Hrubý zisk</div>
-      <div class="kpi-value <%= profit >= 0 ? 'positive' : 'negative' %> kpi-anim" data-value="<%= profit %>" data-fmt="czk" style="font-size:20px;">–</div>
-      <div class="kpi-formula">Tržby − faktury − účtenky − mzdy</div>
-    </a>
-
-    <a href="/ucetnictvi/prehled" class="kpi-card kpi-link">
-      <div class="kpi-label">Po splatnosti</div>
-      <div class="kpi-value <%= kpi.overdue > 0 ? 'negative' : '' %> kpi-anim" data-value="<%= kpi.overdue %>" data-fmt="int" style="font-size:28px;">–</div>
-      <div class="kpi-formula">Faktur čeká</div>
-    </a>
-
-    <a href="/ucetnictvi/upominky" class="kpi-card kpi-link">
-      <div class="kpi-label">Upomínky</div>
-      <div class="kpi-value <%= kpi.remindersWaiting > 0 ? 'negative' : '' %> kpi-anim" data-value="<%= kpi.remindersWaiting %>" data-fmt="int" style="font-size:28px;">–</div>
-      <div class="kpi-formula">K odeslání</div>
-    </a>
-
-    <a href="/ucetnictvi/objednavky" class="kpi-card kpi-link">
-      <div class="kpi-label">Objednávky</div>
-      <div class="kpi-value primary-color kpi-anim" data-value="<%= kpi.ordersWaiting %>" data-fmt="int" style="font-size:28px;">–</div>
-      <div class="kpi-formula">K vyřízení</div>
-    </a>
-
-  </div>
-
-  <!-- Mapa objednávek podle města -->
-  <div class="dash-section-label" style="margin-bottom:10px;">Objednávky podle města – <%= monthLabel %></div>
-  <div style="display:grid;grid-template-columns:minmax(220px,320px) 1fr;gap:20px;align-items:start;">
-    <div class="cz-map-card" id="czMapCard">
-      <div class="cz-map-toolbar">
-        <button type="button" class="cz-map-btn" data-action="zoom-out" aria-label="Oddálit mapu">−</button>
-        <button type="button" class="cz-map-btn" data-action="zoom-in" aria-label="Přiblížit mapu">+</button>
-        <button type="button" class="cz-map-btn" data-action="fullscreen" aria-label="Zobrazit mapu na celou obrazovku">⛶</button>
+    <% if (fin) { %>
+    <div class="domov-filtry" data-filtry="prehled"<%= strana === 'prehled' ? '' : ' hidden' %>>
+      <div class="domov-vyber" id="vyberZdroju">
+        <button type="button" class="domov-tlacitko" aria-haspopup="true" aria-expanded="false" aria-controls="panelZdroju">
+          <%- svg('<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>') %>
+          <span class="domov-tlacitko-popis">Zdroje</span>
+          <span class="domov-tlacitko-hodnota" data-zdroje-popis>všechny</span>
+          <span class="domov-tlacitko-odznak" data-zdroje-odznak hidden></span>
+        </button>
+        <div class="domov-panel" id="panelZdroju" role="dialog" aria-label="Filtr zdrojů" hidden></div>
       </div>
-      <div class="cz-map-wrap" id="czMapWrap">
-        <div class="cz-map-inner" id="czMapInner">
-          <img src="/static/img/cz-mapa.svg" alt="Mapa ČR" class="cz-map-bg">
-          <% mapPoints.forEach(p => { %>
-          <div class="cz-map-pin" style="left:<%= p.xPct.toFixed(2) %>%;top:<%= p.yPct.toFixed(2) %>%;" title="<%= p.label %>: <%= p.n %> objednávek">
-            <span class="cz-map-dot"><%= p.n %></span>
-            <span class="cz-map-pin-label"><%= p.label %></span>
+
+      <div class="domov-vyber" id="vyberObdobi">
+        <div class="domov-obdobi">
+          <button type="button" class="domov-posun" data-posun="-1" aria-label="Předchozí období"><%- svg('<polyline points="15 18 9 12 15 6"/>') %></button>
+          <button type="button" class="domov-tlacitko" aria-haspopup="true" aria-expanded="false" aria-controls="panelObdobi">
+            <%- svg('<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>') %>
+            <span class="domov-tlacitko-hodnota" data-obdobi-nazev><%= fin.obdobi.nazev %></span>
+          </button>
+          <button type="button" class="domov-posun" data-posun="1" aria-label="Další období"><%- svg('<polyline points="9 18 15 12 9 6"/>') %></button>
+        </div>
+        <div class="domov-panel" id="panelObdobi" role="dialog" aria-label="Výběr období" hidden>
+          <div class="domov-panel-oddil" role="radiogroup" aria-label="Předvolby">
+            <% presety.forEach(([hodnota, nazev]) => { %>
+            <button type="button" class="domov-volba" role="radio" data-obdobi="<%= hodnota %>" aria-checked="false">
+              <svg class="domov-volba-fajfka" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+              <%= nazev %>
+            </button>
+            <% }) %>
           </div>
-          <% }) %>
-          <% if (mapPoints.length === 0) { %>
-          <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--text-muted);font-size:13px;">Žádné objednávky v tomto měsíci</div>
-          <% } %>
+          <div class="domov-panel-oddil">
+            <div class="domov-panel-nadpis">Měsíc</div>
+            <div class="domov-mesice" data-mesice role="radiogroup" aria-label="Měsíc"></div>
+          </div>
+          <div class="domov-panel-oddil">
+            <div class="domov-panel-nadpis">Vlastní období</div>
+            <form class="domov-vlastni" data-vlastni>
+              <label>Od<input type="date" name="od" required></label>
+              <label>Do<input type="date" name="do" required></label>
+              <button type="submit">Použít</button>
+            </form>
+          </div>
         </div>
       </div>
     </div>
-    <div>
-      <% if (otherCities.length > 0) { %>
-      <div style="font-size:12px;color:var(--text-muted);font-weight:600;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:8px;">Ostatní obce</div>
-      <div style="display:flex;flex-direction:column;gap:6px;max-height:220px;overflow-y:auto;">
-        <% otherCities.forEach(c => { %>
-        <div style="display:flex;justify-content:space-between;font-size:13px;">
-          <span><%= c.label %></span>
-          <span style="font-weight:600;color:var(--text-primary);"><%= c.n %></span>
-        </div>
+    <% } %>
+
+    <% if (mon) { %>
+    <div class="domov-filtry" data-filtry="monitoring"<%= strana === 'monitoring' ? '' : ' hidden' %>>
+      <span class="domov-zive" data-zive>živě</span>
+      <div class="domov-segment" role="group" aria-label="Okno monitoringu">
+        <% okna.forEach(([h, nazev]) => { %>
+        <button type="button" data-okno="<%= h %>" aria-pressed="<%= h === okno %>"><%= nazev %></button>
         <% }) %>
       </div>
-      <% } %>
-    </div>
-  </div>
-</div>
-
-<% } %>
-
-<!-- ══ MONITORING ═════════════════════════════════════════════ -->
-<% if (can('monitoring.vps')) { %>
-<div class="dash-section">
-  <div class="dash-section-header">
-    <div class="dash-section-label">Monitoring</div>
-    <a href="/monitoring" style="font-size:11px;color:var(--primary);font-weight:500;text-decoration:none;">Zobrazit detail →</a>
-  </div>
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:24px;">
-
-    <% if (vps) { %>
-    <div class="kpi-grid" style="grid-template-columns:1fr 1fr 1fr;">
-      <% if (vps.ram) { %>
-      <div class="kpi-card">
-        <div class="kpi-label">RAM</div>
-        <% const ramPct = Math.round(vps.ram.used_mb / vps.ram.total_mb * 100); %>
-        <div class="kpi-value kpi-anim <%= ramPct > 90 ? 'negative' : ramPct > 75 ? '' : 'positive' %>"
-             data-value="<%= ramPct %>" data-fmt="int" data-suffix=" %" style="font-size:22px;">–</div>
-        <div class="kpi-formula"><%= vps.ram.used_mb %> / <%= vps.ram.total_mb %> MB</div>
-      </div>
-      <% } %>
-      <% if (vps.cpu) { %>
-      <div class="kpi-card">
-        <div class="kpi-label">CPU load</div>
-        <% const cpuVal = vps.cpu.load_1m || 0; %>
-        <div class="kpi-value kpi-anim <%= cpuVal > 2 ? 'negative' : 'positive' %>"
-             data-value="<%= cpuVal %>" data-fmt="dec" style="font-size:22px;">–</div>
-        <div class="kpi-formula">1min průměr</div>
-      </div>
-      <% } %>
-      <% if (vps.disk) { %>
-      <div class="kpi-card">
-        <div class="kpi-label">Disk</div>
-        <% const diskPct = Math.round(vps.disk.used_gb / vps.disk.total_gb * 100); %>
-        <div class="kpi-value kpi-anim <%= diskPct > 85 ? 'negative' : diskPct > 70 ? '' : 'positive' %>"
-             data-value="<%= diskPct %>" data-fmt="int" data-suffix=" %" style="font-size:22px;">–</div>
-        <div class="kpi-formula"><%= vps.disk.used_gb %> / <%= vps.disk.total_gb %> GB</div>
-      </div>
-      <% } %>
-    </div>
-    <% } else { %>
-    <div class="card" style="display:flex;align-items:center;justify-content:center;min-height:80px;">
-      <span style="color:var(--text-muted);font-size:13px;">VPS collector neběží · <a href="/monitoring" style="color:var(--primary);">detail</a></span>
     </div>
     <% } %>
+  </header>
 
-    <!-- Healthchecky aplikací -->
-    <div class="card" id="hcCard">
-      <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;">
-        <span>Aplikace</span>
-        <span id="hcUpdated" style="font-size:11px;color:var(--text-muted);"></span>
+  <noscript><div class="hlaska hlaska-varovani">Přehled kreslí grafy JavaScriptem – zapněte ho v prohlížeči.</div></noscript>
+
+  <div class="domov-strany">
+
+    <!-- ══ STRANA 1: PŘEHLED ══════════════════════════════════════ -->
+    <section class="domov-strana domov-prehled<%= trida %>" id="strana-prehled" role="tabpanel" aria-labelledby="tab-prehled"<%= strana === 'prehled' ? '' : ' hidden' %>>
+
+      <% if (fin) { %>
+      <div class="domov-sekce" style="grid-area:fh;<%= poradi() %>">
+        <span class="domov-sekce-nazev">Finance</span>
+        <span class="domov-sekce-info" data-finance-info><%= fin.obdobi.rozsah %></span>
+        <span class="domov-sekce-cara"></span>
+        <% if (can('ucetnictvi.prehled')) { %><a class="domov-sekce-odkaz" href="/ucetnictvi/prehled">Finanční přehled →</a><% } %>
       </div>
-      <div class="card-body" id="hcBody" style="display:flex;flex-direction:column;gap:6px;padding:12px 16px;">
-        <span style="color:var(--text-muted);font-size:13px;">Načítám…</span>
+
+      <a href="/ucetnictvi/vydane-faktury" class="dk" data-kpi="trzby" style="grid-area:k1;--barva:var(--g-prijmy);<%= poradi() %>">
+        <div class="dk-hlava"><span class="dk-nazev"><i class="dk-tecka"></i>Tržby</span><span class="dk-zmena" data-zmena></span></div>
+        <div class="dk-hodnota" data-hodnota>–</div>
+        <div class="dk-popis" data-popis>&nbsp;</div>
+        <div class="dk-graf" data-spark></div>
+      </a>
+      <a href="/ucetnictvi/prijate-faktury" class="dk" data-kpi="naklady" style="grid-area:k2;--barva:var(--g-naklady);<%= poradi() %>">
+        <div class="dk-hlava"><span class="dk-nazev"><i class="dk-tecka"></i>Náklady</span><span class="dk-zmena" data-zmena></span></div>
+        <div class="dk-hodnota" data-hodnota>–</div>
+        <div class="dk-popis" data-popis>&nbsp;</div>
+        <div class="dk-graf" data-spark></div>
+      </a>
+      <a href="/ucetnictvi/prehled" class="dk dk-hero" data-kpi="zisk" style="grid-area:k3;--barva:#14E6E6;<%= poradi() %>">
+        <div class="dk-hlava"><span class="dk-nazev"><i class="dk-tecka"></i>Hrubý zisk</span><span class="dk-zmena" data-zmena></span></div>
+        <div class="dk-hodnota" data-hodnota>–</div>
+        <div class="dk-popis" data-popis>&nbsp;</div>
+        <div class="dk-graf" data-spark></div>
+      </a>
+      <a href="/ucetnictvi/objednavky" class="dk" data-kpi="objednavky" style="grid-area:k4;--barva:var(--g-prijmy);<%= poradi() %>">
+        <div class="dk-hlava"><span class="dk-nazev" title="Přijaté objednávky z e-shopů"><i class="dk-tecka"></i>Objednávky</span><span class="dk-zmena" data-zmena></span></div>
+        <div class="dk-hodnota" data-hodnota>–</div>
+        <div class="dk-popis" data-popis>&nbsp;</div>
+        <div class="dk-graf" data-spark></div>
+      </a>
+
+      <div class="dk dk-ukoly" style="grid-area:uk;<%= poradi() %>">
+        <span class="dk-nazev">K vyřízení</span>
+        <a class="dk-ukol" href="/ucetnictvi/prehled" data-ukol="poSplatnosti" data-ton="chyba">
+          <span class="dk-ukol-ikona"><%- svg('<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>') %></span>
+          <span class="dk-ukol-text" title="Vydané faktury po splatnosti v období">Po splatnosti</span><span class="dk-ukol-pocet" data-pocet>–</span>
+        </a>
+        <a class="dk-ukol" href="/ucetnictvi/upominky" data-ukol="upominky" data-ton="ceka">
+          <span class="dk-ukol-ikona"><%- svg('<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>') %></span>
+          <span class="dk-ukol-text" title="Upomínky čekající na odeslání">Upomínky</span><span class="dk-ukol-pocet" data-pocet>–</span>
+        </a>
+        <a class="dk-ukol" href="/ucetnictvi/objednavky?status=P%C5%99ijata" data-ukol="objednavky" data-ton="info">
+          <span class="dk-ukol-ikona"><%- svg('<path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/>') %></span>
+          <span class="dk-ukol-text" title="Objednávky ve stavu Přijata">Objednávky</span><span class="dk-ukol-pocet" data-pocet>–</span>
+        </a>
       </div>
-    </div>
 
-  </div>
-</div>
-
-<% } %>
-
-<!-- ══ RYCHLÉ ODKAZY ══════════════════════════════════════════ -->
-<div class="dash-section" style="margin-bottom:0;">
-  <div class="dash-section-header">
-    <div class="dash-section-label">Rychlé odkazy</div>
-  </div>
-  <div class="kpi-grid" style="grid-template-columns:1fr 1fr;">
-    <% if (can('ucetnictvi.uctenky')) { %>
-    <a href="/ucetnictvi/uctenky" class="kpi-card kpi-link" style="display:flex;align-items:center;gap:14px;">
-      <div style="font-size:24px;">🧾</div>
-      <div>
-        <div style="font-weight:600;color:var(--text-primary);">Účtenky</div>
-        <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Evidence a export do POHODY</div>
+      <div class="dc dc-graf" data-finance style="grid-area:gr;<%= poradi() %>">
+        <div class="dc-hlava">
+          <div>
+            <h2 class="dc-titulek">Tržby a náklady</h2>
+            <div class="dc-legenda" data-legenda></div>
+          </div>
+          <div class="domov-segment maly" role="group" aria-label="Zobrazení grafu">
+            <button type="button" data-rezim="kroky" aria-pressed="true">Po dnech</button>
+            <button type="button" data-rezim="kumulativne" aria-pressed="false">Kumulativně</button>
+          </div>
+        </div>
+        <div class="dc-plocha"><canvas id="grafFinanci" role="img" aria-label="Graf tržeb a nákladů"></canvas></div>
+        <table class="sr-only" data-tabulka-financi></table>
       </div>
-    </a>
+
+      <div class="dc dc-zdroje" data-finance style="grid-area:zd;<%= poradi() %>">
+        <div class="dc-hlava">
+          <h2 class="dc-titulek">Zdroje</h2>
+          <span class="dc-pozn">Klikem zdroj vypnete nebo zapnete</span>
+        </div>
+        <div class="dz">
+          <div class="dz-sloupec">
+            <div class="dz-nadpis">Příjmy <b data-soucet="prijem"></b></div>
+            <ul class="dz-seznam" data-seznam="prijem"></ul>
+          </div>
+          <div class="dz-sloupec">
+            <div class="dz-nadpis">Náklady</div>
+            <div class="dz-kolac">
+              <canvas id="kolacNakladu" role="img" aria-label="Struktura nákladů"></canvas>
+              <div class="dz-stred"><b data-soucet="naklad">–</b><span>celkem</span></div>
+            </div>
+            <ul class="dz-seznam" data-seznam="naklad"></ul>
+          </div>
+        </div>
+      </div>
+      <% } %>
+
+      <% if (mon) { %>
+      <div class="domov-sekce" style="grid-area:mh;<%= poradi() %>">
+        <span class="domov-sekce-nazev">Monitoring</span>
+        <span class="domov-sekce-info" data-monitoring-info>posledních 24 h</span>
+        <span class="domov-sekce-cara"></span>
+        <button type="button" class="domov-sekce-odkaz" data-na-stranu="monitoring">Podrobnosti →</button>
+      </div>
+
+      <% [['ram', 'RAM', 'm1'], ['cpu', 'CPU', 'm2'], ['disk', 'Disk', 'm3']].forEach(([klic, nazev, oblast]) => { %>
+      <div class="dc dm" data-zdroj-serveru="<%= klic %>" style="grid-area:<%= oblast %>;--barva:var(--g-<%= klic %>);<%= poradi() %>">
+        <div class="dm-prsten">
+          <svg viewBox="0 0 64 64" aria-hidden="true"><circle class="pozadi" cx="32" cy="32" r="27"/><circle class="hodnota" cx="32" cy="32" r="27" stroke-dasharray="169.65" stroke-dashoffset="169.65"/></svg>
+          <span class="dm-pct" data-pct>–</span>
+        </div>
+        <div class="dm-text">
+          <div class="dm-nazev"><%= nazev %> <span class="dm-stav" data-stav>–</span></div>
+          <div class="dm-detail" data-detail>–</div>
+        </div>
+        <div class="dm-graf" data-spark></div>
+      </div>
+      <% }) %>
+
+      <div class="dc" style="grid-area:ap;<%= poradi() %>">
+        <div class="dc-hlava">
+          <h2 class="dc-titulek">Aplikace</h2>
+          <span class="dc-pozn" data-aplikace-souhrn></span>
+        </div>
+        <ul class="da-seznam" data-aplikace="prehled"></ul>
+      </div>
+      <% } %>
+
+      <% if (!mon) { %>
+      <div class="domov-sekce" style="grid-area:oh;<%= poradi() %>">
+        <span class="domov-sekce-nazev">Rychlé odkazy</span><span class="domov-sekce-cara"></span>
+      </div>
+      <div class="dc" style="grid-area:od;<%= poradi() %>"><%- include('../includes/domov-odkazy', { odkazy, svg }) %></div>
+      <% } %>
+    </section>
+
+    <% if (mon) { %>
+    <!-- ══ STRANA 2: MONITORING ═══════════════════════════════════ -->
+    <section class="domov-strana domov-monitoring" id="strana-monitoring" role="tabpanel" aria-labelledby="tab-monitoring"<%= strana === 'monitoring' ? '' : ' hidden' %>>
+      <% [
+        ['s1', 'uptime', 'Server běží', '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>'],
+        ['s2', 'docker', 'Kontejnery', '<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>'],
+        ['s3', 'postgres', 'PostgreSQL', '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>'],
+        ['s4', 'zaloha', 'Poslední záloha', '<polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/>'],
+        ['s5', 'ssl', 'SSL certifikáty', '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>'],
+        ['s6', 'data', 'Data serveru', '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>'],
+      ].forEach(([oblast, klic, nazev, obr]) => { %>
+      <div class="dc ds" data-stat="<%= klic %>" style="grid-area:<%= oblast %>;<%= poradi() %>">
+        <span class="ds-ikona"><%- svg(obr) %></span>
+        <div class="ds-text"><div class="ds-nazev"><%= nazev %></div><div class="ds-hodnota" data-hodnota>–</div></div>
+      </div>
+      <% }) %>
+
+      <div class="dc dc-zatez" style="grid-area:zg;<%= poradi() %>">
+        <div class="dc-hlava">
+          <div>
+            <h2 class="dc-titulek">Zatížení serveru</h2>
+            <div class="dc-legenda" data-legenda-zateze></div>
+          </div>
+          <span class="dc-pozn" data-zatez-pozn></span>
+        </div>
+        <div class="dc-plocha"><canvas id="grafZateze" role="img" aria-label="Graf využití RAM, CPU a disku v čase"></canvas></div>
+      </div>
+
+      <div class="dc" style="grid-area:ap;<%= poradi() %>">
+        <div class="dc-hlava">
+          <h2 class="dc-titulek">Aplikace</h2>
+          <span class="dc-pozn" data-aplikace-souhrn-detail></span>
+        </div>
+        <div class="da-popisky" aria-hidden="true"><span></span><span>Aplikace</span><span>Dostupnost</span><span>Odezva</span></div>
+        <ul class="da-seznam detail" data-aplikace="detail"></ul>
+      </div>
+
+      <div class="dc" style="grid-area:od;<%= poradi() %>">
+        <div class="dc-hlava"><h2 class="dc-titulek">Rychlé odkazy</h2></div>
+        <%- include('../includes/domov-odkazy', { odkazy, svg }) %>
+      </div>
+    </section>
     <% } %>
-    <a href="https://coolify.seil.space/" target="_blank" class="kpi-card kpi-link" style="display:flex;align-items:center;gap:14px;">
-      <div style="font-size:24px;">🚀</div>
-      <div>
-        <div style="font-weight:600;color:var(--text-primary);">Coolify</div>
-        <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Správa nasazení</div>
-      </div>
-    </a>
-    <% if (can('trade.prehled')) { %>
-    <a href="/trade" class="kpi-card kpi-link" style="display:flex;align-items:center;gap:14px;">
-      <div style="font-size:24px;">📈</div>
-      <div>
-        <div style="font-weight:600;color:var(--text-primary);">Trade SEIL</div>
-        <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Paper trading – fiktivní kapitál</div>
-      </div>
-    </a>
-    <% } %>
-    <a href="https://platform.claude.com/cost?api_key=apikey_01SYfe4d7CUHQCoeppQewiQa" target="_blank" class="kpi-card kpi-link" style="display:flex;align-items:center;gap:14px;">
-      <div style="font-size:24px;">💳</div>
-      <div>
-        <div style="font-weight:600;color:var(--text-primary);">Claude Console – Cost</div>
-        <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Sledování nákladů API</div>
-      </div>
-    </a>
   </div>
+
+  <script type="application/json" id="domovData"><%- JSON.stringify({ ...data, admin: Boolean(user && user.is_admin) }).replace(/</g, '\\u003c') %></script>
 </div>
-
-<style>
-.dash-section {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg, 12px);
-  background: var(--bg-card);
-  padding: 20px;
-  margin-bottom: 24px;
-}
-.dash-section-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-.dash-section-label {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 1px;
-  color: var(--text-muted);
-}
-.kpi-link {
-  text-decoration: none;
-  transition: transform 0.15s, box-shadow 0.15s;
-}
-.kpi-link:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 4px 16px rgba(0,0,0,0.1);
-}
-.kpi-anim {
-  transition: opacity 0.2s;
-}
-@keyframes kpi-fade-in {
-  from { opacity: 0; transform: translateY(6px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
-.kpi-card {
-  animation: kpi-fade-in 0.35s ease both;
-}
-.kpi-grid .kpi-card:nth-child(1) { animation-delay: 0ms; }
-.kpi-grid .kpi-card:nth-child(2) { animation-delay: 50ms; }
-.kpi-grid .kpi-card:nth-child(3) { animation-delay: 100ms; }
-.kpi-grid .kpi-card:nth-child(4) { animation-delay: 150ms; }
-.kpi-grid .kpi-card:nth-child(5) { animation-delay: 200ms; }
-.kpi-grid .kpi-card:nth-child(6) { animation-delay: 250ms; }
-
-.cz-map-card {
-  position: relative;
-}
-.cz-map-toolbar {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  z-index: 2;
-  display: flex;
-  gap: 4px;
-}
-.cz-map-btn {
-  width: 26px;
-  height: 26px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm, 6px);
-  background: var(--bg-card);
-  color: var(--text-secondary);
-  font-size: 14px;
-  line-height: 1;
-  cursor: pointer;
-  transition: background var(--transition-fast, 150ms ease), color var(--transition-fast, 150ms ease), border-color var(--transition-fast, 150ms ease);
-}
-.cz-map-btn:hover {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: #fff;
-}
-.cz-map-wrap {
-  position: relative;
-  width: 100%;
-  max-width: 320px;
-  aspect-ratio: 1004.4976 / 611.14276;
-  background: var(--bg-page, #f8f9fa);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md, 8px);
-  overflow: hidden;
-}
-.cz-map-inner {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  transform-origin: center center;
-  transition: transform 0.2s ease;
-}
-.cz-map-bg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
-.cz-map-pin {
-  position: absolute;
-  transform: translate(-50%, -50%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  z-index: 1;
-}
-.cz-map-dot {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 22px;
-  height: 22px;
-  padding: 0 5px;
-  border-radius: 11px;
-  background: var(--primary);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 700;
-  box-shadow: 0 1px 4px rgba(0,0,0,0.25);
-  cursor: default;
-}
-.cz-map-pin-label {
-  font-size: 9px;
-  font-family: var(--font-mono);
-  color: var(--text-muted);
-  margin-top: 2px;
-  white-space: nowrap;
-  background: var(--bg-card);
-  padding: 0 3px;
-  border-radius: 3px;
-}
-
-/* Fullscreen mode */
-.cz-map-card:fullscreen {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--bg-page);
-  padding: 40px;
-}
-.cz-map-card:fullscreen .cz-map-wrap {
-  width: 90vw;
-  max-width: 1100px;
-  height: auto;
-}
-.cz-map-card:fullscreen .cz-map-toolbar {
-  top: 24px;
-  right: 24px;
-}
-.cz-map-card:fullscreen .cz-map-btn,
-.cz-map-card:-webkit-full-screen .cz-map-btn {
-  width: 34px;
-  height: 34px;
-  font-size: 18px;
-}
-.cz-map-card:-webkit-full-screen {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--bg-page);
-  padding: 40px;
-}
-.cz-map-card:-webkit-full-screen .cz-map-wrap {
-  width: 90vw;
-  max-width: 1100px;
-  height: auto;
-}
-.cz-map-card:-webkit-full-screen .cz-map-toolbar {
-  top: 24px;
-  right: 24px;
-}
-</style>
-
-<script>
-(function () {
-  // Animace čísel
-  function animateCounter(el) {
-    const target   = parseFloat(el.dataset.value) || 0;
-    const fmt      = el.dataset.fmt || 'int';
-    const prefix   = el.dataset.prefix || '';
-    const suffix   = el.dataset.suffix || '';
-    const duration = 700;
-    const start    = performance.now();
-
-    function format(v) {
-      switch (fmt) {
-        case 'czk':   return prefix + Number(v).toLocaleString('cs-CZ',{minimumFractionDigits:2}) + ' Kč' + suffix;
-        case 'int':   return prefix + Math.round(v).toLocaleString('cs-CZ') + suffix;
-        case 'dec':   return prefix + v.toFixed(2) + suffix;
-        case 'count': return prefix + Math.round(v).toLocaleString('cs-CZ') + suffix;
-        default:      return prefix + v + suffix;
-      }
-    }
-
-    function step(now) {
-      const elapsed = now - start;
-      const progress = Math.min(elapsed / duration, 1);
-      // Ease out cubic
-      const eased = 1 - Math.pow(1 - progress, 3);
-      el.textContent = format(target * eased);
-      if (progress < 1) requestAnimationFrame(step);
-    }
-    requestAnimationFrame(step);
-  }
-
-  // Spustit animaci pro všechny prvky při načtení
-  const observer = new IntersectionObserver((entries) => {
-    entries.forEach(entry => {
-      if (entry.isIntersecting) {
-        animateCounter(entry.target);
-        observer.unobserve(entry.target);
-      }
-    });
-  }, { threshold: 0.1 });
-
-  document.querySelectorAll('.kpi-anim').forEach(el => observer.observe(el));
-
-  // Healthchecky
-  fetch('/api/healthchecks/status').then(r=>r.json()).then(checks => {
-    const body = document.getElementById('hcBody');
-    const upd  = document.getElementById('hcUpdated');
-    if (!checks.length) {
-      body.innerHTML = '<span style="color:var(--text-muted);font-size:13px;">Žádné sledované aplikace · <a href="/nastaveni/healthchecky" style="color:var(--primary);">Přidat</a></span>';
-      return;
-    }
-    body.innerHTML = checks.map(c => {
-      const ok  = c.ok;
-      const dot = ok === null ? '⚪' : ok ? '🟢' : '🔴';
-      const lat = c.latency_ms ? ` <span style="color:var(--text-muted);font-size:11px;">${c.latency_ms}ms</span>` : '';
-      const err = !ok && c.error ? `<span style="color:var(--danger);font-size:11px;"> – ${c.error}</span>` : '';
-      return `<div style="display:flex;align-items:center;gap:8px;">${dot} <span style="font-weight:500;font-size:13px;">${c.name}</span>${lat}${err}</div>`;
-    }).join('');
-    const lastCheck = checks.find(c=>c.checked_at)?.checked_at;
-    if (lastCheck) upd.textContent = 'aktualizováno ' + new Date(lastCheck).toLocaleTimeString('cs-CZ',{hour:'2-digit',minute:'2-digit'});
-  }).catch(() => {
-    document.getElementById('hcBody').innerHTML = '<span style="color:var(--text-muted);font-size:13px;">Nedostupné</span>';
-  });
-
-  // Mapa – zoom a celá obrazovka
-  const mapCard  = document.getElementById('czMapCard');
-  const mapInner = document.getElementById('czMapInner');
-  if (mapCard && mapInner) {
-    const MIN_ZOOM = 1, MAX_ZOOM = 2.5, STEP = 0.25;
-    let zoom = 1;
-
-    function applyZoom() {
-      mapInner.style.transform = 'scale(' + zoom + ')';
-    }
-
-    function isFullscreen() {
-      return document.fullscreenElement === mapCard || document.webkitFullscreenElement === mapCard;
-    }
-
-    mapCard.querySelectorAll('[data-action]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const action = btn.dataset.action;
-        if (action === 'zoom-in') {
-          zoom = Math.min(MAX_ZOOM, +(zoom + STEP).toFixed(2));
-          applyZoom();
-        } else if (action === 'zoom-out') {
-          zoom = Math.max(MIN_ZOOM, +(zoom - STEP).toFixed(2));
-          applyZoom();
-        } else if (action === 'fullscreen') {
-          if (!isFullscreen()) {
-            (mapCard.requestFullscreen || mapCard.webkitRequestFullscreen)?.call(mapCard);
-          } else {
-            (document.exitFullscreen || document.webkitExitFullscreen)?.call(document);
-          }
-        }
-      });
-    });
-
-    ['fullscreenchange', 'webkitfullscreenchange'].forEach(evt => {
-      document.addEventListener(evt, () => {
-        zoom = 1;
-        applyZoom();
-      });
-    });
-  }
-})();
-</script>

@@ -22,12 +22,34 @@ Každý modul je Fastify plugin registrovaný v `src/server.js`. Většina modul
 
 | Route | Popis |
 |---|---|
-| `GET /` | Domovská stránka s KPI kartičkami |
+| `GET /` | Domovská stránka: Finance a Monitoring na jednu obrazovku, `?obdobi=`, `?strana=monitoring`, `?okno=` |
+| `GET /api/prehled/finance` | Data sekce Finance za období (`?obdobi=` předvolba nebo `YYYY-MM`, případně `vlastni&od=&do=`) |
+| `GET /api/prehled/monitoring` | Stav serveru, historie a aplikace za okno (`?okno=24\|72\|168`) |
 | `GET /monitoring` | VPS dashboard (grafy RAM, CPU, disk, Docker, SSL) |
 | `GET /api/latest` | JSON snapshot z `latest.json` (VPS stats) |
 | `GET /api/history` | JSON z SQLite (72h historie metrik) |
 
-KPI na domovské stránce: počty faktur, objednávek, CRM kontaktů, členů týmu, účtenek.
+Domovská stránka (`views/pages/home.ejs`, `public/js/domov.js`, `public/css/domov.css`)
+se na širokém okně vejde bez posouvání; podrobnosti monitoringu jsou na druhé
+stránce přepínané v liště. Šablona drží jen rámec, čísla a grafy kreslí skript
+z dat vložených do stránky a po změně období z `/api/prehled/finance`. Období,
+srovnání a kroky grafu počítá `src/prehled-domu.js`:
+
+- „tento měsíc“ je celý kalendářní měsíc jako ve filtru dokladů, dny, které
+  ještě nebyly, zůstanou v grafu prázdné;
+- běžící období se srovnává se stejně dlouhým kusem předchozího (1.–29. 11.
+  s 1.–29. 10.), uzavřený měsíc či rok s celým předchozím;
+- graf jde do 45 dní po dnech, do 200 po týdnech (od pondělí), déle po měsících.
+
+**Zdroje** filtruje prohlížeč bez dalšího dotazu: server pošle každý zdroj zvlášť
+i s řadou do grafu (`financePoZdrojich` v `src/finance.js`). Příjmy jsou
+Fakturace (vydané faktury mimo e-shopy) a každý e-shop podle objednávky faktury,
+náklady přijaté faktury, účtenky a mzdy s odměnami. Vypnuté zdroje si pamatuje
+prohlížeč (`localStorage`). Objednávky e-shopů a „K vyřízení“ se řídí
+vybranými e-shopy, upomínky jsou fronta bez ohledu na období.
+
+Finance vidí jen ten, kdo má v matici některou položku Účetnictví, monitoring
+jen s `monitoring.vps`; obě JSON adresy si to hlídají samy, strážce matice je nezná.
 
 ---
 
@@ -819,7 +841,9 @@ data výplaty.
 
 Konzumuje to `/ucetnictvi/prehled` (`src/routes/accounting.js`) i domovská
 stránka (`src/routes/dashboard.js`). Dlaždice Náklady si nese popisek, z čeho
-se skládá – bez něj by přehled lhal.
+se skládá – bez něj by přehled lhal. Domovská stránka bere totéž rozpadlé po
+zdrojích a krocích grafu (`financePoZdrojich`) se stejnými podmínkami; součet
+zdrojů se musí rovnat `trzby()` a `naklady()`, hlídá to `test/prehled-domu.test.js`.
 
 ---
 
