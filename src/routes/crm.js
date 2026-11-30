@@ -5,6 +5,8 @@ import { zalozka } from '../zalozky.js';
 import { escapujLike } from '../hledani.js';
 import { bezpecnyNavrat } from '../navrat.js';
 import { DRUHY_INTERAKCI, casovaOsa, dalsiKrok, interakceZFormulare, popisDruhu, smazatInterakci, splnitKrok, zapsatInterakci } from '../interakce.js';
+import { STAVY_SMLUV, TYPY_SMLUV, smlouvaZFormulare, stavSmlouvy, vypovedDo } from '../smlouvy.js';
+import { prazskeDatum } from '../prazsky-cas.js';
 
 const ZALOZKY_FIRMY = [
   ['zakladni', 'Základní informace'],
@@ -159,7 +161,11 @@ export default async function crmRoutes(fastify) {
         LIMIT ${strany.naStranku} OFFSET ${strany.offset}
       `;
     } else if (tab === 'smlouvy') {
-      contracts = await sql`SELECT * FROM crm_contracts WHERE company_id = ${company.id} ORDER BY created_at DESC, id DESC`;
+      const dnes = prazskeDatum(new Date());
+      contracts = (await sql`
+        SELECT c.*, p.name AS project_name FROM crm_contracts c LEFT JOIN projects p ON p.id = c.project_id
+         WHERE c.company_id = ${company.id} ORDER BY c.created_at DESC, c.id DESC`)
+        .map(c => ({ ...c, stav: stavSmlouvy(c, dnes) }));
     }
 
     return reply.view('pages/crm/company-detail.ejs', {
@@ -380,23 +386,71 @@ export default async function crmRoutes(fastify) {
   // ── Smlouvy (CRUD) ─────────────────────────────────────────────
 
   fastify.post('/crm/firmy/:id/smlouvy/vytvorit', async (request, reply) => {
-    const b = request.body || {};
+    const d = smlouvaZFormulare(request.body || {});
+    const id = generateId();
     await sql`
-      INSERT INTO crm_contracts (id, company_id, title, type, status, signed_date, end_date, amount, currency, notes, created_by, modified_by)
-      VALUES (${generateId()}, ${request.params.id},
-              ${(b.title||'').trim()}, ${(b.type||'').trim()}, ${b.status||'Aktivní'},
-              ${b.signed_date || null}, ${b.end_date || null},
-              ${b.amount ? parseFloat(b.amount) : null}, ${b.currency||'CZK'},
-              ${(b.notes||'').trim()},
-              ${request.user?.id || null}, ${request.user?.id || null})
-    `;
-    return reply.redirect(`/crm/firmy/${request.params.id}?tab=smlouvy`);
+      INSERT INTO crm_contracts ${sql({
+        id, company_id: request.params.id, ...d,
+        created_by: request.user?.id || null, modified_by: request.user?.id || null,
+      })}`;
+    // Výpovědní lhůta, prodlužování a SLA se doplní na detailu.
+    return reply.redirect(`/crm/smlouvy/${id}`);
+  });
+
+  // ── Detail smlouvy (výpovědní lhůta, prodlužování, SLA) ──────
+  // Smlouvu jde přiřadit projektu firmy; hlídání termínů a upozornění
+  // odpovědné osobě projektu jsou v src/smlouvy.js a src/upozorneni.js.
+
+  const nactiSmlouvu = async (id) => {
+    const [c] = await sql`
+      SELECT c.*, co.name AS company_name, p.name AS project_name
+        FROM crm_contracts c
+        LEFT JOIN crm_companies co ON co.id = c.company_id
+        LEFT JOIN projects p ON p.id = c.project_id
+       WHERE c.id = ${id}`;
+    return c ?? null;
+  };
+
+  fastify.get('/crm/smlouvy/:id', async (request, reply) => {
+    const smlouva = await nactiSmlouvu(request.params.id);
+    if (!smlouva) return reply.code(404).send('Smlouva nenalezena');
+    const [projekty, kontakty] = await Promise.all([
+      smlouva.company_id ? sql`SELECT id, name FROM projects WHERE company_id = ${smlouva.company_id} ORDER BY name, id` : [],
+      smlouva.company_id ? sql`SELECT id, first_name, last_name FROM crm_contacts WHERE company_id = ${smlouva.company_id} ORDER BY last_name, first_name, id` : [],
+    ]);
+    const dnes = prazskeDatum(new Date());
+    return reply.view('pages/crm/smlouva-detail.ejs', {
+      pageTitle: smlouva.title || 'Smlouva', currentPath: '/crm/firmy', user: request.user,
+      smlouva, projekty, kontakty, stav: stavSmlouvy(smlouva, dnes), vypoved: vypovedDo(smlouva),
+      STAVY_SMLUV, TYPY_SMLUV,
+      saved: request.query.saved === '1',
+      rezimUprav: rezimUprav(request.query),
+    }, { layout: 'layouts/base.ejs' });
+  });
+
+  fastify.post('/crm/smlouvy/:id', async (request, reply) => {
+    const smlouva = await nactiSmlouvu(request.params.id);
+    if (!smlouva) return reply.code(404).send('Smlouva nenalezena');
+    const b = request.body || {};
+    const d = smlouvaZFormulare(b);
+    // Projekt a kontakt jen z firmy smlouvy – cizí id z formuláře se zahodí.
+    const [projekt] = b.project_id ? await sql`SELECT id FROM projects WHERE id = ${b.project_id} AND company_id = ${smlouva.company_id}` : [];
+    const [kontakt] = b.contact_id ? await sql`SELECT id FROM crm_contacts WHERE id = ${b.contact_id}` : [];
+    await sql`
+      UPDATE crm_contracts SET ${sql({
+        ...d, title: d.title || smlouva.title,
+        project_id: projekt?.id ?? null, contact_id: kontakt?.id ?? null,
+        modified_by: request.user?.id || null,
+      })}, modified_at = NOW()
+      WHERE id = ${smlouva.id}`;
+    return reply.redirect(`/crm/smlouvy/${smlouva.id}?saved=1`);
   });
 
   fastify.post('/crm/smlouvy/:id/smazat', async (request, reply) => {
-    const [c] = await sql`SELECT company_id FROM crm_contracts WHERE id = ${request.params.id}`;
+    const [c] = await sql`SELECT company_id, project_id FROM crm_contracts WHERE id = ${request.params.id}`;
     await sql`DELETE FROM crm_contracts WHERE id = ${request.params.id}`;
-    return reply.redirect(c ? `/crm/firmy/${c.company_id}?tab=smlouvy` : '/crm/firmy');
+    const zpet = c?.project_id ? `/projekty/${c.project_id}?tab=smlouvy` : c ? `/crm/firmy/${c.company_id}?tab=smlouvy` : '/crm/firmy';
+    return reply.redirect(bezpecnyNavrat(request.body?.returnTo, zpet));
   });
 
   // ── ARES: načtení dat firmy dle IČO ──────────────────────────

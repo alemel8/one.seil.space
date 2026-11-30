@@ -27,6 +27,8 @@ import { FREKVENCE, popisFrekvence } from '../src/recurring.js';
 import { DRUHY_INTERAKCI, popisDruhu } from '../src/interakce.js';
 import { TASK_STAVY, hodinyMinuty } from '../src/prace.js';
 import { ACCESS_KEYS, matchAccessItem } from '../src/access.js';
+import { STAVY_SMLUV, TYPY_SMLUV, stavSmlouvy } from '../src/smlouvy.js';
+import { POPIS_STAVU, TON_STAVU } from '../src/nasazeni.js';
 import { vykresliStranku, zkontrolujDetail } from './pomocnici/render.js';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
 
@@ -216,13 +218,20 @@ function vykresliProjekt(tab, prepis = {}) {
     strany: null, hodiny: { sekund: 7200, fakturovatelnych: 3600, mesic: 1800 },
     ukoly: [{ id: 't1', code: 'GUK-1', summary: 'Nasadit', status: 'in_progress', due_date: DATUM, first_name: 'Aleš', last_name: '', sekund: 3600 }],
     mesice: [{ mesic: '2026-11', sekund: 7200, fakturovatelnych: 3600 }], lide: [{ first_name: 'Aleš', last_name: '', sekund: 1800 }],
-    uzivatele: [{ id: 1, first_name: 'Test', last_name: 'Správce' }],
     osa: [
       { zdroj: 'interakce', id: 'i1', kind: 'telefonat', kdy: DATUM, subject: 'Hovor <o> cenách', body: 'Domluveno', follow_up_date: '2026-12-01', follow_up_done: false, project_id: 'proj1' },
       { zdroj: 'email', id: '5', kind: 'faktura', kdy: DATUM, subject: 'Faktura', body: '', faktura_id: 'f1', faktura_cislo: '250012', email: 'jana@vlnenka.example', stav: 'odeslano' },
     ],
     krok: { id: 'i1', kind: 'telefonat', subject: 'Poslat nabídku', follow_up_date: '2026-12-01' },
-    smlouvy: [{ id: 's1', title: 'SLA', status: 'Aktivní', end_date: '2027-01-01' }],
+    smlouvy: [{ id: 's1', title: 'SLA', status: 'Aktivní', end_date: '2027-01-01', project_id: 'proj1', sla_uptime: '99.50', notice_days: 30, auto_renew: true, renew_months: 12,
+      stav: stavSmlouvy({ status: 'Aktivní', end_date: '2027-01-01', notice_days: 30, auto_renew: true }, '2026-11-30') }],
+    smlouvyFirmy: [], naklady: [], prijateKPrirazeni: [],
+    ziskovost: { platce: true, trzby: { czk: 0, pocet: 0, bezKurzu: 0 }, faktury: { czk: 0, pocet: 0, bezKurzu: 0 }, prace: { czk: 0, sekund: 0, sekundBezSazby: 0 }, naklady: 0, zisk: 0, marze: null },
+    ziskovostCelkem: { platce: true, trzby: { czk: 0, pocet: 0, bezKurzu: 0 }, faktury: { czk: 0, pocet: 0, bezKurzu: 0 }, prace: { czk: 0, sekund: 0, sekundBezSazby: 0 }, naklady: 0, zisk: 0, marze: null },
+    odpovedny: null, dnes: '2026-11-30', STAVY_SMLUV, TYPY_SMLUV, POPIS_STAVU, TON_STAVU, wedos: false, coolifyApi: false,
+    uptime7d: 0.998, uzivatele: [{ id: 1, first_name: 'Test', last_name: 'Správce' }],
+    nasazeni: new Map([['item1', [{ id: 1, status: 'chyba', occurred_at: DATUM, commit_sha: 'abcdef1234567', commit_message: 'Oprava <košíku>', url: 'https://coolify.example/x' }]]]),
+    domeny: [{ id: 1, name: 'dilnavlnenka.cz', project_id: 'proj1', registrar: 'wedos', expires_on: '2026-12-20', stav: { ton: 'varovani', text: 'Expiruje za 20 dní' } }],
     PROJECT_TYPES, PROJECT_STATUSES, ITEM_STATUSES, MENY, FREKVENCE, TASK_STAVY, DRUHY_INTERAKCI,
     popisFrekvence, popisDruhu, hodinyMinuty, procenta, adresaFirmy,
     tab, zalozky: ZALOZKY_PROJEKTU.map(([klic, popisek]) => ({ klic, popisek })), pocty: { faktur: 1, sablon: 1, ukolu: 1, interakci: 1 },

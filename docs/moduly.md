@@ -529,6 +529,7 @@ všechno, co se klienta týká. Detail `/projekty/:id` má záložky (`?tab=`):
 | `aplikace` | Aplikace na VPS – podprojekty s kontejnerem, healthcheckem nebo produkční URL (`src/aplikace.js`) |
 | `podprojekty` | Všechny podprojekty (web, e-shop, ERP, konzultace…) se stavem aplikace |
 | `fakturace` | Formulář `formFakturace` (splatnost, měna, sazba, poznámky – vlastní POST, Přehled je nepřepisuje), šablony opakovaných faktur, faktury projektu a faktury firmy bez projektu k přiřazení |
+| `smlouvy` | Smlouvy projektu se stavem (výpověď, konec, prodloužení), SLA proti skutečné dostupnosti za 7 dní, smlouvy firmy bez projektu k přiřazení |
 | `prace` | Úkoly projektu (`tasks.project_id`), čas po měsících a lidech, hodnota fakturovatelné práce podle sazby |
 | `interakce` | Časová osa komunikace s klientem (`src/interakce.js`, `views/includes/interakce.ejs`) |
 
@@ -552,6 +553,16 @@ bez aplikace má odznak *Bez aplikace na VPS*, seznam projektů *bez aplikace*.
 | `POST /projekty/sablony/:sid/vystavit` | Vystavit fakturu hned, mimo plán (termín se nemění) |
 | `POST /projekty/sablony/:sid/smazat` | Smazat šablonu, vystavené faktury zůstanou |
 | `POST /projekty/podprojekty/:id/healthcheck` | Založit healthcheck z produkční URL (jen správce) |
+| `POST /projekty/:id/naklady/priradit` · `/naklady/:fid/odebrat` | Přijatá faktura jako náklad projektu a zpět |
+| `POST /projekty/:id/smlouvy/vytvorit` · `/smlouvy/:cid/priradit` | Nová smlouva projektu (pak detail v CRM) / smlouva firmy k projektu |
+| `POST /projekty/:id/domeny/pridat` | Ruční doména; doménu jiného projektu nepřebere |
+| `POST /projekty/podprojekty/:id/nasazeni` | Stáhnout historii nasazení z API Coolify |
+| `GET /crm/smlouvy/:id` · `POST` | Detail smlouvy v režimu úprav (platnost, výpověď, prodloužení, SLA, projekt) |
+| `GET /monitoring/domeny` | Všechny domény, expirace, SSL, přiřazení k projektu; `POST …/synchronizovat` (správce), `…/pridat`, `…/:id`, `…/:id/smazat` |
+| `POST /api/webhook/coolify/:token` | Webhook nasazení z Coolify (veřejná cesta, token v adrese) |
+
+Odpovědná osoba projektu (`projects.owner_id`, bez ní autor) dostává
+upozornění (*Upozornění podle projektu* níž).
 
 ### Šablony opakovaných faktur
 
@@ -592,6 +603,65 @@ i vpravo na záložce. Čas z formuláře je pražský a do dotazu jde jako text
 
 Úkol založený na záložce Práce (`POST /prace/ukoly/vytvorit` s `project_id`
 a `returnTo`) dostane projekt i firmu a vrátí se na projekt.
+
+### Ziskovost (`src/ziskovost.js`)
+
+Zisk = tržby z vydaných faktur projektu − přijaté faktury přiřazené
+k projektu − práce. Vše v korunách kurzem ČNB ke dni dokladu (`castka_czk`);
+doklad bez kurzu se nepřičte a ohlásí. Plátce DPH počítá bez DPH, přijatá
+faktura bez nároku na odpočet jde do nákladů celá; neplátce s DPH. Storna se
+nepočítají. Práce = naměřený čas na úkolech projektu × nákladová sazba:
+`time_entries.hourly_rate` (sazba v době měření), jinak sazba aktivního
+pracovního poměru. Čas bez sazby se ukáže zvlášť. Karta je na Fakturaci
+(letos a celkem), zisk letos v KPI na Přehledu. Přijatou fakturu jde
+k projektu přiřadit na Fakturaci i v úpravách přijaté faktury (pole Projekt,
+ukládá se jen když ho formulář posílá).
+
+### Smlouvy a SLA (`src/smlouvy.js`)
+
+`crm_contracts` má projekt, začátek, výpovědní lhůtu (`notice_days`),
+automatické prodloužení o `renew_months` a SLA (dostupnost v %, reakce
+a vyřešení v hodinách, doba podpory). Poslední den výpovědi = konec − lhůta.
+Stav: do 30 dní před výpovědí nebo koncem varování, po konci bez prodloužení
+chyba. Smlouva s prodloužením se po konci jednou denně posune (`prodlouzitSmlouvy`)
+a zapíše do interakcí firmy. Formulář detailu přepisuje celý řádek; typ, stav
+a kontakt mimo nabídku zůstanou (pole.ejs je drží vybrané).
+
+### Domény a SSL (`src/domeny.js`, `src/wedos.js`)
+
+Domény z WEDOS WAPI (`domains-list`, autorizace sha256 s pražskou hodinou)
+jednou denně v ranním běhu a tlačítkem na `/monitoring/domeny`; bez
+přístupových údajů jen ruční. Doména bez projektu se přiřadí, když ji
+v adrese podprojektu používá právě jeden projekt. Na projektu jsou domény
+přiřazené i ty, které projekt používá v adrese. SSL: worker jednou za 12 h
+ověří certifikát každého aktivního https healthchecku (TLS handshake
+s kontrolou řetězce) a uloží `ssl_expires_at`, vydavatele nebo chybu; stav
+aplikace bere certifikát přednostně odsud, collector je záloha.
+
+### Historie nasazení (`src/nasazeni.js`)
+
+Coolify posílá webhook (`deployment_success`, `deployment_failed`,
+`status_changed`); ukládá se do `app_deployments` jednou za `deployment_uuid`
+(novější stav přepíše starší). Podprojekt se páruje přes UUID aplikace
+v `vps_container` (kontejner Coolify je `<uuid>-<čas>`, compose
+`<služba>-<uuid>-<čas>`). Webhook nenese commit – s `COOLIFY_API_URL`
+a `COOLIFY_API_TOKEN` se doplní z API a jde stáhnout i starší historie.
+Nepovedené nasazení a zastavená aplikace (`status: exited`) jdou hned
+odpovědné osobě. Chyba zpracování vrací 200, ať Coolify neopakuje a po třech
+selháních kanál nevypne.
+
+### Upozornění podle projektu (`src/upozorneni.js`)
+
+Push odpovědné osobě projektu, dá se vypnout v Můj profil → Notifikace
+(`user_notification_prefs.notify_projekty`). Výpadek healthchecku hned
+(nejvýš jednou za hodinu na projekt), nasazení hned, ostatní v ranním běhu
+(pětiminutový tik workeru, jednou za pražský den od 8:00): další kroky jako
+souhrn za člověka každý den, dokud nejsou hotové; faktury projektů po
+splatnosti každá jednou; smlouvy, domény a SSL po milnících 30/7/1 den
+(SSL 14/7/1). Doména a certifikát bez projektu jdou do kanálů Monitoringu
+(události `domain_expiring`, `ssl_expiring`). Duplicity hlídá
+`notification_log`; zapisuje se i pokus bez zaregistrovaného zařízení, ať
+se worker o totéž nepokouší každých pět minut.
 
 ---
 

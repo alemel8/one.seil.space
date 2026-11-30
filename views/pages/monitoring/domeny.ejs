@@ -1,0 +1,97 @@
+<%
+  const pocet = (n, a, b, c) => `${n} ${n === 1 ? a : n >= 2 && n <= 4 ? b : c}`;
+  const sslText = (h) => {
+    if (!h) return null;
+    if (h.ssl_error) return { ton: 'varovani', text: 'chyba certifikátu', title: h.ssl_error };
+    if (!h.ssl_expires_at) return null;
+    const dni = Math.floor((new Date(h.ssl_expires_at).getTime() - Date.now()) / 86_400_000);
+    return { ton: dni < 0 ? 'chyba' : dni < 14 ? 'varovani' : 'ok', text: dni < 0 ? 'vypršel' : `${dni} dní`, title: `do ${ceskeDatum(prazskeDatum(h.ssl_expires_at))}` };
+  };
+  const projektLabel = (p) => `${p.company_name} · ${p.name}`;
+  const brzy = domeny.filter(d => d.stav.ton === 'chyba' || d.stav.ton === 'varovani').length;
+%>
+
+<div class="page-header">
+  <div class="page-header-left">
+    <h1>Domény</h1>
+    <p><%= pocet(domeny.length, 'doména', 'domény', 'domén') %><%= brzy ? ` · ${brzy} brzy expiruje` : '' %></p>
+  </div>
+  <div class="page-header-akce">
+    <% if (user && user.is_admin) { %>
+    <form method="post" action="/monitoring/domeny/synchronizovat" style="display:inline;">
+      <button type="submit" class="btn btn-outline" <%= wedos ? '' : 'disabled title="Na serveru chybí WEDOS_WAPI_USER a WEDOS_WAPI_PASS"' %>>Synchronizovat z WEDOS</button>
+    </form>
+    <% } %>
+  </div>
+</div>
+
+<% if (chyba) { %>
+<div role="alert" style="background:var(--danger-bg);color:var(--danger);border:1px solid var(--danger);padding:10px 16px;border-radius:8px;margin-bottom:16px;"><%= chyba %></div>
+<% } %>
+<% if (synchronizovano !== null) { %>
+<div data-hlaska style="background:var(--success-bg);color:#166534;border:1px solid #bbf7d0;padding:10px 16px;border-radius:8px;margin-bottom:16px;">✓ Z WEDOS načteno <%= pocet(synchronizovano, 'doména', 'domény', 'domén') %></div>
+<% } else if (saved) { %>
+<div data-hlaska style="background:var(--success-bg);color:#166534;border:1px solid #bbf7d0;padding:10px 16px;border-radius:8px;margin-bottom:16px;">✓ Uloženo</div>
+<% } %>
+
+<div style="font-size:13px;color:var(--text-secondary);margin-bottom:16px;">
+  Domény z WEDOS se načítají jednou denně<%= wedos ? '' : ' (zatím vypnuto, chybí přístup k WEDOS WAPI)' %>, ostatní jde přidat ručně. K projektu se doména přiřadí sama, když ji v adrese aplikace používá právě jeden projekt. Odpovědná osoba projektu dostane upozornění 30, 7 a 1 den před expirací; domény bez projektu jdou do kanálů v Healthchecky &amp; notifikace.
+</div>
+
+<div class="card" style="margin-bottom:16px;">
+  <% if (domeny.length) { %>
+  <div class="table-wrapper" style="border:none;border-radius:0;">
+    <table class="data-table">
+      <thead><tr><th>Doména</th><th>Expirace</th><th>SSL</th><th>Projekt</th><th></th></tr></thead>
+      <tbody>
+        <% domeny.forEach(d => { const s = sslText(d.ssl); %>
+        <tr>
+          <td>
+            <div style="font-weight:600;"><a href="https://<%= d.name %>" target="_blank" rel="noopener noreferrer" style="color:inherit;"><%= d.name %></a></div>
+            <div style="font-size:12px;color:var(--text-muted);"><%= d.registrar === 'wedos' ? 'WEDOS' : 'ručně' %><%= d.status && d.status !== 'active' ? ` · ${d.status}` : '' %><%= d.notes ? ` · ${d.notes}` : '' %></div>
+          </td>
+          <td style="white-space:nowrap;">
+            <div><%= ceskeDatum(d.expires_on) || '–' %></div>
+            <span class="badge badge-<%= d.stav.ton %>"><%= d.stav.text %></span>
+          </td>
+          <td style="white-space:nowrap;"><% if (s) { %><span class="badge badge-<%= s.ton %>" title="<%= s.title %>"><%= s.text %></span><% } else { %><span style="color:var(--text-muted);">–</span><% } %></td>
+          <td>
+            <form method="post" action="/monitoring/domeny/<%= d.id %>" style="display:flex;gap:6px;align-items:center;">
+              <select name="project_id" class="form-select" aria-label="Projekt domény <%= d.name %>" style="min-width:200px;">
+                <option value="">– bez projektu –</option>
+                <% projekty.forEach(p => { %><option value="<%= p.id %>"<%= p.id === d.project_id ? ' selected' : '' %>><%= projektLabel(p) %></option><% }) %>
+              </select>
+              <button type="submit" class="btn btn-ghost btn-sm">Uložit</button>
+            </form>
+          </td>
+          <td>
+            <form method="post" action="/monitoring/domeny/<%= d.id %>/smazat" onsubmit="return confirm('Odebrat doménu ze seznamu? U WEDOS ji další synchronizace vrátí.');" style="display:inline;">
+              <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);">Odebrat</button>
+            </form>
+          </td>
+        </tr>
+        <% }) %>
+      </tbody>
+    </table>
+  </div>
+  <% } else { %>
+  <div class="prazdno"><strong>Zatím žádné domény</strong><%= wedos ? 'Načtěte je tlačítkem Synchronizovat z WEDOS, nebo přidejte ručně níž.' : 'Přidejte je ručně níž, nebo nastavte přístup k WEDOS WAPI.' %></div>
+  <% } %>
+</div>
+
+<div class="card">
+  <div class="card-header"><strong>Přidat doménu ručně</strong></div>
+  <form method="post" action="/monitoring/domeny/pridat" class="card-body" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;align-items:end;">
+    <div class="form-group"><label class="form-label required" for="domena-nazev">Doména</label><input type="text" id="domena-nazev" name="name" class="form-control" placeholder="firma.cz" required></div>
+    <div class="form-group"><label class="form-label" for="domena-expirace">Expirace</label><input type="date" id="domena-expirace" name="expires_on" class="form-control"></div>
+    <div class="form-group">
+      <label class="form-label" for="domena-projekt">Projekt</label>
+      <select id="domena-projekt" name="project_id" class="form-select">
+        <option value="">– podle adres aplikací –</option>
+        <% projekty.forEach(p => { %><option value="<%= p.id %>"><%= projektLabel(p) %></option><% }) %>
+      </select>
+    </div>
+    <div class="form-group"><label class="form-label" for="domena-poznamka">Poznámka</label><input type="text" id="domena-poznamka" name="notes" class="form-control" placeholder="např. registrátor Forpsi"></div>
+    <div><button type="submit" class="btn btn-primary">Přidat</button></div>
+  </form>
+</div>

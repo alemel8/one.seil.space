@@ -125,6 +125,21 @@
       </div>
     </div>
 
+    <!-- Náklad projektu -->
+    <div class="card">
+      <div class="card-header"><strong>Náklad projektu</strong></div>
+      <div class="card-body">
+        <%
+          const projektFaktury = (locals.projekty || []).find(p => p.id === invoice.project_id);
+        %>
+        <%- include('../../includes/pole', { pole: { label: 'Projekt', name: 'project_id', typ: 'select', value: invoice.project_id, form: formular, skrytyPopisek: true,
+          moznosti: (locals.projekty || []).map(p => [p.id, `${p.company_name} · ${p.name}`]), prazdna: '– bez projektu –',
+          zobraz: projektFaktury ? `${projektFaktury.company_name} · ${projektFaktury.name}` : 'Bez projektu',
+          hint: 'Faktura se započte do nákladů projektu na záložce Fakturace (ziskovost).' } }) %>
+        <% if (projektFaktury) { %><a href="/projekty/<%= projektFaktury.id %>?tab=fakturace" class="jen-zobrazeni" style="font-size:12px;color:var(--link);">Ziskovost projektu →</a><% } %>
+      </div>
+    </div>
+
     <!-- Poznámka -->
     <div class="card">
       <div class="card-header"><strong>Poznámka / předmět plnění</strong></div>

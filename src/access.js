@@ -33,6 +33,7 @@ export const ACCESS_SECTIONS = [
     label: 'Monitoring',
     items: [
       { key: 'monitoring.vps', label: 'Aktuální stav VPS', path: '/monitoring' },
+      { key: 'monitoring.domeny', label: 'Domény', path: '/monitoring/domeny' },
       {
         key: 'monitoring.healthchecky', label: 'Healthchecky & notifikace',
         path: '/nastaveni/healthchecky', extraPaths: ['/nastaveni/notifikace'],

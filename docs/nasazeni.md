@@ -30,6 +30,9 @@ Viz `.env.example` pro kompletní přehled. Klíčové proměnné:
 | `SHOP_WEBHOOK_SECRET` | Tajemství pro volání zpět do e-shopu **Toneráčku** (podání balíku), shodné s `WEBHOOK_SECRET` v jeho e-shopu. Bez něj se u převodu balík nepodá. Další e-shopy mají vlastní tajemství (detail e-shopu → záložka *Napojení e-shopu*, `shops.webhook_secret`) a tohle nikdy nedostanou |
 | `STATS_DIR` | Adresář s VPS stats (`/var/lib/vps-stats`) |
 | `GOOGLE_SERVICE_ACCOUNT_JSON` | Celý JSON klíč service accountu Googlu v jedné proměnné. Jeden účet pro import faktur z Google Disku i pro sekci Marketing (GA4, Google Ads, Search Console, Merchant); jeho e-mail se přidává jako čtenář tam, odkud má číst (`src/google-auth.js`) |
+| `WEDOS_WAPI_USER`, `WEDOS_WAPI_PASS` | Přihlášení k WEDOS WAPI pro hlídání expirace domén (Monitoring → Domény, `src/wedos.js`). Heslo je **WAPI heslo**, ne heslo k účtu. WAPI se zapíná v administraci WEDOS (Můj účet → Zákazník → WAPI rozhraní) a musí v něm být povolená IP VPS `89.221.219.220`. Bez proměnných se domény jen přidávají ručně |
+| `COOLIFY_WEBHOOK_TOKEN` | Tajemství v adrese webhooku nasazení `POST /api/webhook/coolify/<token>` (aspoň 16 znaků, náhodné). Coolify ≥ v4.0.0-beta.435: Notifications → Webhook, události Deployment success, Deployment failed a Status changed. Podpis Coolify neposílá, ochranou je jen neuhodnutelná adresa |
+| `COOLIFY_API_URL`, `COOLIFY_API_TOKEN` | Volitelné: adresa Coolify (`https://coolify.…`) a API token s oprávněním `read`. Doplní k nasazení z webhooku commit a na detailu podprojektu stáhne starší historii. API se v Coolify zapíná v Settings → Advanced |
 | `MARKETING_SECRETS_KEY` | 64 hex znaků pro šifrování tokenů Sklik / Heureka / Meta v databázi (AES-256-GCM); bez něj nejde v nastavení e-shopu uložit token Skliku, Heureky ani Mety. Generuje se `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
 
 ### Generování VAPID klíčů (jednorázové)

@@ -1,0 +1,99 @@
+<%
+  const formular = 'formSmlouva';
+  const rezim = rezimUprav ? 'upravy' : 'zobrazeni';
+  const urlZpet = `/crm/smlouvy/${smlouva.id}`;
+  const zpet = smlouva.project_id ? `/projekty/${smlouva.project_id}?tab=smlouvy` : `/crm/firmy/${smlouva.company_id}?tab=smlouvy`;
+  const jmeno = (j, p) => [j, p].filter(Boolean).join(' ');
+  const cislo = (n, jednotka) => (n === null || n === undefined || n === '') ? undefined : `${Number(n).toLocaleString('cs-CZ', { maximumFractionDigits: 2 })} ${jednotka}`;
+%>
+
+<div class="detail" data-rezim="<%= rezim %>">
+<div class="page-header">
+  <div class="page-header-left">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+      <a href="<%= zpet %>" class="btn btn-ghost btn-sm" data-zpet>← <%= smlouva.project_name || smlouva.company_name || 'Firma' %></a>
+      <h1 style="margin:0;"><%= smlouva.title || 'Smlouva' %></h1>
+      <span class="badge badge-<%= stav.ton %>"><%= stav.text %></span>
+    </div>
+    <p>
+      <% if (smlouva.company_id) { %>Firma: <a href="/crm/firmy/<%= smlouva.company_id %>" style="color:var(--link);"><%= smlouva.company_name %></a><% } %>
+      <% if (smlouva.project_id) { %> · Projekt: <a href="/projekty/<%= smlouva.project_id %>?tab=smlouvy" style="color:var(--link);"><%= smlouva.project_name %></a><% } %>
+    </p>
+  </div>
+  <div class="page-header-akce">
+    <form method="post" action="/crm/smlouvy/<%= smlouva.id %>/smazat" onsubmit="return confirm('Smazat smlouvu?');" style="display:inline;" class="jen-zobrazeni">
+      <button type="submit" class="btn btn-outline" style="color:var(--danger);">Smazat</button>
+    </form>
+    <%- include('../../includes/upravit', { formular, urlUpravit: '?upravit=1', urlZpet }) %>
+  </div>
+</div>
+
+<% if (saved) { %>
+<div data-hlaska class="jen-zobrazeni" style="background:var(--success-bg);color:#166534;border:1px solid #bbf7d0;padding:10px 16px;border-radius:8px;margin-bottom:16px;">✓ Uloženo</div>
+<% } %>
+
+<form method="post" action="/crm/smlouvy/<%= smlouva.id %>" id="formSmlouva" class="upravitelne" autocomplete="off">
+<div style="display:grid;grid-template-columns:2fr 1fr;gap:24px;align-items:start;">
+  <div style="display:flex;flex-direction:column;gap:16px;min-width:0;">
+
+    <div class="card">
+      <div class="card-header"><strong>Smlouva</strong></div>
+      <div class="card-body" style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+        <%- include('../../includes/pole', { pole: { label: 'Název', name: 'title', value: smlouva.title, required: true, trida: 'jen-upravy', styl: 'grid-column:1/-1' } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Typ', name: 'type', typ: 'select', value: smlouva.type, moznosti: TYPY_SMLUV, prazdna: '– vyberte –' } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Stav', name: 'status', typ: 'select', value: smlouva.status, moznosti: STAVY_SMLUV } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Projekt', name: 'project_id', typ: 'select', value: smlouva.project_id, moznosti: projekty.map(p => [p.id, p.name]), prazdna: '– celé firmy –',
+          zobraz: smlouva.project_name || 'celé firmy' } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Kontaktní osoba', name: 'contact_id', typ: 'select', value: smlouva.contact_id, moznosti: kontakty.map(k => [k.id, jmeno(k.first_name, k.last_name)]), prazdna: '– nevybráno –' } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Hodnota', name: 'amount', typ: 'number', step: '0.01', value: smlouva.amount, zobraz: cislo(smlouva.amount, smlouva.currency || 'CZK') } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Měna', name: 'currency', typ: 'select', value: smlouva.currency, moznosti: ['CZK', 'EUR'] } }) %>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header"><strong>Platnost a výpověď</strong></div>
+      <div class="card-body" style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+        <%- include('../../includes/pole', { pole: { label: 'Podepsána', name: 'signed_date', typ: 'date', value: smlouva.signed_date } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Platí od', name: 'start_date', typ: 'date', value: smlouva.start_date } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Platí do', name: 'end_date', typ: 'date', value: smlouva.end_date, hint: 'Prázdné = na dobu neurčitou.' } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Výpovědní lhůta', name: 'notice_days', typ: 'number', min: 0, value: smlouva.notice_days,
+          zobraz: smlouva.notice_days !== null && smlouva.notice_days !== undefined ? `${smlouva.notice_days} dní${vypoved ? `, výpověď nejpozději ${ceskeDatum(vypoved)}` : ''}` : undefined, hint: 'Dny před koncem smlouvy, kdy musí výpověď nejpozději dojít.' } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Automatické prodloužení', name: 'auto_renew', typ: 'toggle', value: smlouva.auto_renew, popisek: 'Nevypovězená smlouva se prodlouží',
+          zobraz: smlouva.auto_renew ? `Ano${smlouva.renew_months ? `, o ${smlouva.renew_months} měs.` : ''}` : 'Ne' } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Prodloužit o (měsíců)', name: 'renew_months', typ: 'number', min: 1, value: smlouva.renew_months, trida: 'jen-upravy' } }) %>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header"><strong>SLA</strong></div>
+      <div class="card-body" style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+        <%- include('../../includes/pole', { pole: { label: 'Garantovaná dostupnost', name: 'sla_uptime', typ: 'number', step: '0.01', min: 0, max: 100, value: smlouva.sla_uptime, zobraz: cislo(smlouva.sla_uptime, '%'),
+          hint: 'Na projektu se porovná se skutečnou dostupností z healthchecku.' } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Podpora', name: 'sla_support_hours', value: smlouva.sla_support_hours, placeholder: 'např. Po–Pá 9–17' } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Reakce do', name: 'sla_response_hours', typ: 'number', min: 0, value: smlouva.sla_response_hours, zobraz: cislo(smlouva.sla_response_hours, 'h') } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Vyřešení do', name: 'sla_resolution_hours', typ: 'number', min: 0, value: smlouva.sla_resolution_hours, zobraz: cislo(smlouva.sla_resolution_hours, 'h') } }) %>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header"><strong>Poznámky</strong></div>
+      <div class="card-body">
+        <%- include('../../includes/pole', { pole: { label: 'Poznámky', name: 'notes', typ: 'textarea', rows: 4, value: smlouva.notes, skrytyPopisek: true } }) %>
+      </div>
+    </div>
+
+    <%- include('../../includes/upravit', { paticka: true, formular, urlZpet }) %>
+  </div>
+
+  <div style="display:flex;flex-direction:column;gap:16px;min-width:0;">
+    <div class="card">
+      <div class="card-header"><strong>Hlídání termínů</strong></div>
+      <div class="card-body" style="font-size:13px;color:var(--text-secondary);line-height:1.6;">
+        <p style="margin:0 0 8px;"><span class="badge badge-<%= stav.ton %>"><%= stav.text %></span></p>
+        Odpovědná osoba projektu dostane upozornění 30, 7 a 1 den před posledním dnem výpovědi, a u smlouvy bez prodloužení i před jejím koncem. Smlouva s automatickým prodloužením se po konci sama posune a zapíše se to do interakcí firmy.
+      </div>
+    </div>
+  </div>
+</div>
+</form>
+</div>

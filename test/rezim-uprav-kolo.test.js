@@ -58,6 +58,13 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
       VALUES (${f.fak}, 'received', ${`PF-${r}`}, ${`Dod ${r}`}, '33333333', 'CZ33', 'A', 'B', 'C', 'Rakousko', 1000.55, 210.11, 1210.99, 'GBP', '2026-02-02', '2026-02-16', '2026-02-20', 'Zaplacena', 'N', '518', '321', FALSE)`;
     await sql`INSERT INTO accounting_invoices (id, type, number, supplier, amount, vat_amount, total_amount, currency, issue_date, status, supplier_country)
       VALUES (${f.fak2}, 'received', ${`PG-${r}`}, ${`Dod2 ${r}`}, 0, 0, 0, 'CZK', '2026-02-02', 'Nezaplacena', '')`;
+    // Smlouva: plná (projekt, kontakt cizí firmy, SLA, typ a stav mimo nabídku) a prázdná.
+    f.smlouva = `kolosm${r}`; f.smlouva2 = `kolosn${r}`;
+    await sql`INSERT INTO crm_contracts (id, company_id, project_id, contact_id, title, type, status, signed_date, start_date, end_date, notice_days, auto_renew, renew_months,
+                                         amount, currency, sla_uptime, sla_response_hours, sla_resolution_hours, sla_support_hours, notes)
+      VALUES (${f.smlouva}, ${f.firma}, ${f.projekt}, ${f.kontakt}, ${`Smlouva ${r}`}, 'Starý typ', 'Legacy', '2025-12-01', '2026-01-01', '2026-12-31', 30, TRUE, 12,
+              4200.5, 'GBP', 99.95, 4, 24, 'Po–Pá 9–17', ${'Pozn 1\nPozn 2'})`;
+    await sql`INSERT INTO crm_contracts (id, company_id, title, status) VALUES (${f.smlouva2}, ${f.firma}, ${`Smlouva2 ${r}`}, 'Aktivní')`;
     // Vydané objednávky: neznámé číslo faktury bez vazby a vazba, jejíž faktura má jiné číslo než uložené.
     f.vo = `kolovo${r}`; f.vo2 = `kolovp${r}`;
     await sql`INSERT INTO hr_work_reports (id, user_id, report_date, title, breakdown, total_amount, currency, status, invoice_number, notes, crm_company_id)
@@ -86,6 +93,7 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
     await sql`DELETE FROM hr_work_reports WHERE id = ANY(${[f.vo ?? '', f.vo2 ?? '']})`;
     await sql`DELETE FROM accounting_invoices WHERE id = ANY(${[f.fak ?? '', f.fak2 ?? '']})`;
     await sql`DELETE FROM receipts WHERE id = ANY(${[f.uct?.id ?? 0, f.uct2?.id ?? 0]})`;
+    await sql`DELETE FROM crm_contracts WHERE id = ANY(${[f.smlouva ?? '', f.smlouva2 ?? '']})`;
     await sql`DELETE FROM project_items WHERE id = ${f.item ?? ''}`;
     await sql`DELETE FROM projects WHERE id = ${f.projekt ?? ''}`;
     await sql`DELETE FROM healthchecks WHERE id = ${f.hc?.id ?? 0}`;
@@ -123,6 +131,8 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
   test('projekt', () => kolo(`/projekty/${f.projekt}?tab=prehled&upravit=1`, radek('projects', f.projekt)));
   test('projekt, fakturace (měna mimo nabídku zůstane)', () => kolo(`/projekty/${f.projekt}?tab=fakturace&upravit=1`, radek('projects', f.projekt)));
   test('podprojekt', () => kolo(`/projekty/podprojekty/${f.item}?upravit=1`, radek('project_items', f.item)));
+  test('smlouva plná (typ, stav a kontakt mimo nabídku zůstanou)', () => kolo(`/crm/smlouvy/${f.smlouva}?upravit=1`, radek('crm_contracts', f.smlouva)));
+  test('smlouva prázdná', () => kolo(`/crm/smlouvy/${f.smlouva2}?upravit=1`, radek('crm_contracts', f.smlouva2)));
   test('účtenka', () => kolo(`/ucetnictvi/uctenky/${f.uct.id}?upravit=1`, radek('receipts', f.uct.id)));
   test('účtenka, Reprezentace a forma mimo nabídku: route přepíše formu i odpočet', () => kolo(`/ucetnictvi/uctenky/${f.uct2.id}?upravit=1`, radek('receipts', f.uct2.id), { ocekavane: { payment_method: 'Hotovost', vat_deductible: false } }));
   test('přijatá faktura', () => kolo(`/ucetnictvi/prijate-faktury/${f.fak}?upravit=1`, radek('accounting_invoices', f.fak)));

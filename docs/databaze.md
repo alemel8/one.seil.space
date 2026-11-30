@@ -431,6 +431,24 @@ hosta z objednávky (`is_registered = FALSE`). Primární klíč
 | `external_id` | TEXT | Nepoužívá se |
 | `modified_at` | TIMESTAMPTZ | |
 
+### `crm_contracts`
+Smlouvy firmy (migrace 014), od migrace 055 i u projektu s hlídáním termínů
+a SLA (`src/smlouvy.js`, detail `/crm/smlouvy/:id`).
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `id` | TEXT PK | |
+| `company_id` | TEXT → crm_companies | |
+| `project_id` | TEXT → projects (SET NULL) | Projekt; bez něj smlouva celé firmy |
+| `contact_id` | TEXT → crm_contacts | |
+| `title`, `type`, `status` | TEXT | Stav Aktivní / Návrh / Pozastavená / Ukončená; hlídají se jen aktivní |
+| `signed_date`, `start_date`, `end_date` | DATE | `end_date` prázdné = na dobu neurčitou |
+| `notice_days` | INT | Výpovědní lhůta: výpověď nejpozději `end_date − notice_days` |
+| `auto_renew`, `renew_months` | BOOL, INT | Po konci se smlouva posune o `renew_months` a zapíše se interakce |
+| `sla_uptime` | NUMERIC(5,2) | Garantovaná dostupnost v %, na projektu proti healthchecku za 7 dní |
+| `sla_response_hours`, `sla_resolution_hours`, `sla_support_hours` | INT, INT, TEXT | Reakce, vyřešení, doba podpory |
+| `amount`, `currency`, `notes` | | |
+
 ---
 
 ## Projekty
@@ -445,6 +463,7 @@ fakturaci, práci a interakce (`docs/moduly.md` → Projekty).
 | `company_id` | TEXT → crm_companies (CASCADE) | Klient |
 | `name`, `status` | TEXT | Stav: Aktivní / Pozastaveno / Dokončeno / Archivováno |
 | `primary_contact_id` | TEXT → crm_contacts (SET NULL) | Kontaktní osoba; její e-mail je výchozí pro faktury ze šablon |
+| `owner_id` | INT → users (SET NULL) | Odpovědná osoba – dostává upozornění projektu; bez ní autor (migrace 055) |
 | `start_date` | DATE | |
 | `brand_*` | TEXT | Barvy, fonty, odkaz na brand manuál, poznámky |
 | `billing_payment_terms_days`, `billing_currency`, `billing_hourly_rate`, `billing_notes` | | Nastavení fakturace; sazba počítá hodnotu práce |
@@ -460,7 +479,7 @@ healthcheckem nebo produkční URL je **aplikace** (`src/aplikace.js`).
 | `project_id` | TEXT → projects (CASCADE) | |
 | `type`, `name`, `status`, `description` | TEXT | Typy v `PROJECT_TYPES` (`src/routes/projects.js`) |
 | `hosting_provider`, `production_url`, `staging_url`, `repo_url`, `tech_stack` | TEXT | |
-| `vps_container` | TEXT | Kontejner na VPS – jméno nebo jeho začátek (UUID aplikace z Coolify), páruje se s `data/latest.json` (migrace 053) |
+| `vps_container` | TEXT | Kontejner na VPS – jméno nebo jeho začátek (UUID aplikace z Coolify), páruje se s `data/latest.json` (migrace 053) a s nasazeními z Coolify |
 | `shop_id` | INT → shops (SET NULL) | |
 | `healthcheck_id` | INT → healthchecks (SET NULL) | |
 | `go_live_date` | DATE | |
@@ -597,6 +616,35 @@ Položky faktur.
 | `send_email` | BOOL | Vystavenou fakturu rovnou odeslat |
 | `created_by`, `modified_by`, `created_at`, `modified_at` | | |
 
+### `domains`
+Domény (migrace 055): z WEDOS (`registrar = 'wedos'`) nebo ruční.
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `id` | SERIAL PK | |
+| `name` | TEXT UNIQUE | Malými písmeny, bez www |
+| `project_id` | TEXT → projects (SET NULL) | Ručně, nebo sám podle adres aplikací (jediný projekt) |
+| `registrar`, `status` | TEXT | `wedos` / `''`; stav z WAPI (`active`, `expired`…) |
+| `expires_on` | DATE | Expirace; u WEDOS ji přepíše další synchronizace |
+| `synced_at` | TIMESTAMPTZ | Poslední synchronizace z WEDOS |
+| `notes` | TEXT | |
+
+### `app_deployments`
+Nasazení aplikací z Coolify (migrace 055, `src/nasazeni.js`).
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `id` | BIGSERIAL PK | |
+| `source` | TEXT | `webhook` / `api` |
+| `external_id` | TEXT UNIQUE (část.) | `deployment_uuid` z Coolify |
+| `app_uuid`, `app_name` | TEXT | Aplikace v Coolify |
+| `project_item_id` | TEXT → project_items (SET NULL) | Podprojekt podle `vps_container` |
+| `status` | TEXT | `uspech` / `chyba` / `probiha` / `zruseno` / `''` |
+| `commit_sha`, `commit_message` | TEXT | Z API Coolify (webhook je nenese) |
+| `url` | TEXT | Odkaz na nasazení v Coolify |
+| `occurred_at` | TIMESTAMPTZ | |
+| `raw` | JSONB | Tělo webhooku |
+
 ### `crm_interactions`
 Interakce s klientem (migrace 053): schůzky, telefonáty, e-maily, zprávy,
 poznámky. Časovou osu skládá `src/interakce.js` spolu s `invoice_emails`.
@@ -700,6 +748,8 @@ Definice HTTP kontrol.
 | `interval_minutes` | INT | |
 | `active` | BOOL | |
 | `expected_status` | INT | Očekávaný HTTP status (výchozí 200) |
+| `ssl_expires_at`, `ssl_issuer` | TIMESTAMPTZ, TEXT | Certifikát https URL ověřený TLS handshakem, jednou za 12 h (migrace 055, `src/domeny.js`) |
+| `ssl_checked_at`, `ssl_error` | TIMESTAMPTZ, TEXT | Kdy se ověřoval a proč neprošel (např. vypršel) |
 
 ### `healthcheck_results`
 Výsledky jednotlivých pingů.

@@ -5,6 +5,7 @@ import { getDb } from './db.js';
 import { sendPushToAll } from './push.js';
 import { prazskyCas } from './prazsky-cas.js';
 import { STAVY_ZAPLACENE_KARTY, objednavkyKUpozorneni, upozorneniNaChybejiciDoklad } from './danovy-doklad.js';
+import { upozornitNaVypadek } from './upozorneni.js';
 
 const sql = getDb();
 
@@ -119,6 +120,8 @@ export async function runHealthchecks() {
           url: check.shop_id ? `/nastaveni/eshopy/${check.shop_id}?tab=healthchecky` : '/nastaveni/healthchecky',
         });
       }
+      // Odpovědné osobě projektu zvlášť, s vlastní hodinovou ochranou proti opakování (src/upozorneni.js).
+      try { await upozornitNaVypadek(sql, check, error || `HTTP ${statusCode}`); } catch (e) { console.error('[NOTIFY projekt] Error', e.message); }
     }
   }
 }

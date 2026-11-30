@@ -38,6 +38,17 @@
           </div>
         </label>
 
+        <label style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border:1px solid var(--border);border-radius:var(--radius-sm);cursor:pointer;gap:16px;margin-top:8px;">
+          <div>
+            <div style="font-size:14px;font-weight:500;color:var(--text-primary);">Moje projekty</div>
+            <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Projekty, kde jste odpovědná osoba: výpadek aplikace, nepovedené nasazení, další krok s klientem, faktura po splatnosti, konec smlouvy, expirace domény a SSL</div>
+          </div>
+          <div class="toggle-wrap" style="flex-shrink:0;">
+            <input type="checkbox" id="prefProjekty" class="toggle-input" <%= prefs.notify_projekty !== false ? 'checked' : '' %> onchange="savePref('projekty', this.checked)">
+            <span class="toggle-switch"></span>
+          </div>
+        </label>
+
       </div>
 
       <p id="prefMsg" style="font-size:13px;color:var(--text-muted);display:none;"></p>
@@ -188,7 +199,7 @@ async function savePref(type, value) {
   try {
     const res = await fetch('/api/push/prefs', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ notify_new_order: type === 'new_order' ? value : undefined }),
+      body: JSON.stringify(type === 'projekty' ? { notify_projekty: value } : { notify_new_order: value }),
     });
     if (!res.ok) throw new Error(String(res.status));
     msg.textContent = 'Uloženo.';

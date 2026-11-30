@@ -44,7 +44,7 @@ function vykresli(prepis = {}) {
 // Sloupce z UPDATE v POST /ucetnictvi/prijate-faktury/:id/upravit (src/routes/invoices.js)
 const SLOUPCE = ['number', 'supplier', 'supplier_ico', 'supplier_dic', 'supplier_address', 'supplier_city', 'supplier_zip', 'supplier_country',
   'amount', 'vat_amount', 'total_amount', 'currency', 'issue_date', 'due_date', 'notes', 'account_debit', 'account_credit', 'vat_deductible',
-  'pohoda_predkontace', 'pohoda_cleneni_dph'];
+  'pohoda_predkontace', 'pohoda_cleneni_dph', 'project_id'];
 
 test('tužka, formulář záznamu a všechny sloupce v obou režimech, bez vnořeného formuláře', async () => {
   const zobrazeni = await vykresli();

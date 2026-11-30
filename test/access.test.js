@@ -88,8 +88,8 @@ describe('vyhodnocení práv', () => {
     assert.ok(klice.includes('crm'));
 
     const monitoring = ACCESS_SECTIONS.find(s => s.key === 'monitoring');
-    assert.deepEqual(visibleItems(uzivatel(), monitoring).map(i => i.key), ['monitoring.vps']);
-    assert.equal(visibleItems(spravce(), monitoring).length, 2);
+    assert.deepEqual(visibleItems(uzivatel(), monitoring).map(i => i.key), ['monitoring.vps', 'monitoring.domeny']);
+    assert.equal(visibleItems(spravce(), monitoring).length, 3);
   });
 });
 

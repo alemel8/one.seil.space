@@ -35,9 +35,11 @@ export function stavVps({ soubor = path.join(STATS_DIR, 'latest.json'), now = Da
 
 /**
  * Kontejner podprojektu v seznamu z collectoru. Přesná shoda jména má
- * přednost; jinak předpona: Coolify pojmenuje kontejner „<uuid>-<sufix>“
- * a sufix se mění s každým nasazením, docker compose „<projekt>-<služba>-1“.
- * Image „<uuid>:<commit>“ drží UUID aplikace taky.
+ * přednost; jinak předpona: Coolify pojmenuje kontejner „<uuid>-<čas>“
+ * a čas se mění s každým nasazením, docker compose „<projekt>-<služba>-1“.
+ * Image „<uuid>:<commit>“ drží UUID aplikace taky. Aplikace Coolify typu
+ * Docker Compose má kontejnery „<služba>-<uuid>-<čas>“ – UUID uprostřed se
+ * bere jen u dlouhého klíče (UUID má 24 znaků), krátký by chytil cokoli.
  */
 export function najdiKontejner(kontejnery, klic) {
   const k = String(klic ?? '').trim();
@@ -47,6 +49,7 @@ export function najdiKontejner(kontejnery, klic) {
       const jmeno = String(c.name ?? '');
       return jmeno.startsWith(`${k}-`) || jmeno.startsWith(`${k}_`) || String(c.image ?? '').split(':')[0] === k;
     })
+    ?? (k.length >= 16 ? kontejnery.find(c => String(c.name ?? '').includes(`-${k}-`)) : null)
     ?? null;
 }
 
@@ -64,6 +67,20 @@ export function certifikatProUrl(certifikaty, url) {
   const host = hostitel(url);
   if (!host || !Array.isArray(certifikaty)) return null;
   return certifikaty.find(c => String(c.domain ?? '').toLowerCase().replace(/^www\./, '') === host) ?? null;
+}
+
+/**
+ * Certifikát aplikace: z healthchecku (TLS přímo u serveru, src/domeny.js),
+ * jinak z collectoru. Vrací { days_left, expires, issuer, error, zdroj } nebo null.
+ */
+export function sslAplikace(health, vps, url, now = Date.now()) {
+  if (health?.ssl_expires_at) {
+    const expires = new Date(health.ssl_expires_at);
+    return { days_left: Math.floor((expires.getTime() - now) / 86_400_000), expires: expires.toISOString(), issuer: health.ssl_issuer || '', error: null, zdroj: 'healthcheck' };
+  }
+  if (health?.ssl_error) return { days_left: null, expires: null, issuer: '', error: health.ssl_error, zdroj: 'healthcheck' };
+  const c = certifikatProUrl(vps?.ssl_certs, url);
+  return c ? { ...c, zdroj: 'collector' } : null;
 }
 
 /** Certifikát, který vyprší do tolika dní, je potřeba řešit. */
@@ -93,6 +110,7 @@ export function stavAplikace({ item, kontejner = null, health = null, ssl = null
   if (chceKontejner && vpsAktualni && !kontejner) problemy.push({ ton: 'chyba', text: 'Kontejner na VPS neběží' });
   if (kontejner && kontejner.healthy === false) problemy.push({ ton: 'varovani', text: 'Kontejner je nezdravý' });
   if (health && health.active === false) problemy.push({ ton: 'varovani', text: 'Healthcheck je pozastavený' });
+  if (ssl?.error) problemy.push({ ton: 'varovani', text: `SSL: ${ssl.error}` });
   if (ssl && Number.isFinite(ssl.days_left) && ssl.days_left < SSL_VAROVANI_DNI) {
     problemy.push({ ton: ssl.days_left < 0 ? 'chyba' : 'varovani', text: ssl.days_left < 0 ? 'SSL certifikát vypršel' : `SSL certifikát vyprší za ${ssl.days_left} dní` });
   }
@@ -123,6 +141,7 @@ export async function healthchecky(sql, ids) {
   if (!cisla.length) return new Map();
   const radky = await sql`
     SELECT h.id, h.name, h.url, h.active, h.interval_s,
+           h.ssl_expires_at, h.ssl_issuer, h.ssl_checked_at, h.ssl_error,
            r.ok, r.status_code, r.latency_ms, r.checked_at, r.error,
            u.den AS uptime_24h, u.tyden AS uptime_7d
       FROM healthchecks h
@@ -153,7 +172,7 @@ export async function aplikaceProjektu(sql, items, vps = stavVps()) {
   return appky.map(item => {
     const kontejner = najdiKontejner(kontejnery, item.vps_container);
     const h = item.healthcheck_id ? health.get(Number(item.healthcheck_id)) ?? null : null;
-    const ssl = certifikatProUrl(vps.ssl_certs, item.production_url);
+    const ssl = sslAplikace(h, vps, item.production_url);
     return { item, kontejner, health: h, ssl, stav: stavAplikace({ item, kontejner, health: h, ssl, vps }) };
   });
 }

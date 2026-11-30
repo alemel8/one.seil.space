@@ -20,11 +20,13 @@ import { FREKVENCE, popisFrekvence, adresaFirmy } from '../src/recurring.js';
 import { DRUHY_INTERAKCI, popisDruhu } from '../src/interakce.js';
 import { TASK_STAVY, hodinyMinuty } from '../src/prace.js';
 import { procenta, souhrnAplikaci } from '../src/aplikace.js';
+import { STAVY_SMLUV, TYPY_SMLUV } from '../src/smlouvy.js';
+import { POPIS_STAVU, TON_STAVU } from '../src/nasazeni.js';
 
 // Sloupce z UPDATE v src/routes/projects.js (+ hidden tab, podle kterého POST přesměruje).
 // Fakturace má vlastní formulář na své záložce (POST /projekty/:id/fakturace).
 const SLOUPCE_PROJEKTU = ['name', 'status', 'primary_contact_id', 'start_date', 'brand_primary_color', 'brand_secondary_color',
-  'brand_fonts', 'brand_assets_url', 'brand_notes', 'notes', 'tab'];
+  'brand_fonts', 'brand_assets_url', 'brand_notes', 'notes', 'owner_id', 'tab'];
 const SLOUPCE_FAKTURACE = ['billing_payment_terms_days', 'billing_currency', 'billing_hourly_rate', 'billing_notes'];
 const SLOUPCE_PODPROJEKTU = ['name', 'status', 'description', 'hosting_provider', 'production_url', 'staging_url', 'repo_url',
   'tech_stack', 'vps_container', 'shop_id', 'healthcheck_id', 'go_live_date', 'notes'];
@@ -53,7 +55,11 @@ function vykresliProjekt(tab, prepis = {}) {
     pageTitle: project.name, currentPath: '/projekty', project, firma: { id: 'firma1', name: 'Vlněnka s.r.o.' }, kontakt, contacts,
     items: [], healthchecks, shops, aplikace: [], stavPodprojektu: new Map(), souhrn: souhrnAplikaci([]), vps: { stale: true, error: 'x' }, kontejnery: [],
     finance: { celkem: {}, letos: {}, neuhrazeno: {}, poSplatnosti: 0 }, sablony: [], mesicne: {}, rady: [], faktury: [], fakturyFirmy: [], fakturyFirmyCelkem: 0,
-    strany: null, hodiny: { sekund: 0, fakturovatelnych: 0, mesic: 0 }, ukoly: [], mesice: [], lide: [], uzivatele: [], osa: [], krok: null, smlouvy: [],
+    strany: null, hodiny: { sekund: 0, fakturovatelnych: 0, mesic: 0 }, ukoly: [], mesice: [], lide: [], uzivatele: [{ id: 1, first_name: 'Test', last_name: 'Správce' }], osa: [], krok: null, smlouvy: [],
+    smlouvyFirmy: [], uptime7d: null, domeny: [], nasazeni: new Map(), naklady: [], prijateKPrirazeni: [],
+    ziskovost: { platce: true, trzby: { czk: 0, pocet: 0, bezKurzu: 0 }, faktury: { czk: 0, pocet: 0, bezKurzu: 0 }, prace: { czk: 0, sekund: 0, sekundBezSazby: 0 }, naklady: 0, zisk: 0, marze: null },
+    ziskovostCelkem: { platce: true, trzby: { czk: 0, pocet: 0, bezKurzu: 0 }, faktury: { czk: 0, pocet: 0, bezKurzu: 0 }, prace: { czk: 0, sekund: 0, sekundBezSazby: 0 }, naklady: 0, zisk: 0, marze: null },
+    odpovedny: null, dnes: '2026-11-30', STAVY_SMLUV, TYPY_SMLUV, POPIS_STAVU, TON_STAVU, wedos: false, coolifyApi: false,
     PROJECT_TYPES, PROJECT_STATUSES, ITEM_STATUSES, MENY, FREKVENCE, TASK_STAVY, DRUHY_INTERAKCI,
     popisFrekvence, popisDruhu, hodinyMinuty, procenta, adresaFirmy,
     zalozky: ZALOZKY_PROJEKTU.map(([klic, popisek]) => ({ klic, popisek })), pocty: { faktur: 0, sablon: 0, ukolu: 0, interakci: 0 },
@@ -64,6 +70,7 @@ function vykresliPodprojekt(prepis = {}) {
   return vykresliStranku('projects/item-detail', {
     pageTitle: item.name, currentPath: '/projekty', item, health: null, shop: null, healthchecks, shops,
     kontejner: null, ssl: null, vps: { stale: true }, stav: { ton: 'neutral', text: 'Bez monitoringu', problemy: [] }, procenta, kontejnery: [],
+    nasazeni: [], POPIS_STAVU, TON_STAVU, coolifyApi: false,
     PROJECT_TYPES, ITEM_STATUSES, chyba: null, saved: false, rezimUprav: false, isAdmin: true, ...prepis,
   });
 }

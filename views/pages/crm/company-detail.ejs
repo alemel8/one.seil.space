@@ -257,7 +257,7 @@
   <div class="card">
     <div class="card-body" style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
       <div style="flex:1;min-width:0;">
-        <div style="font-weight:600;margin-bottom:4px;"><%= c.title || 'Bez názvu' %></div>
+        <div style="font-weight:600;margin-bottom:4px;"><a href="/crm/smlouvy/<%= c.id %>" style="color:inherit;"><%= c.title || 'Bez názvu' %></a><% if (c.project_name) { %> <span style="font-weight:400;font-size:12px;color:var(--text-muted);">· projekt <%= c.project_name %></span><% } %></div>
         <div style="font-size:12px;color:var(--text-muted);">
           <% if (c.type) { %><%= c.type %> · <% } %>
           Podpis: <%= ceskeDatum(c.signed_date) || '–' %><% if (c.end_date) { %> · Platnost do: <%= ceskeDatum(c.end_date) %><% } %><% if (c.amount) { %> · <%= fmt(c.amount) %> <%= c.currency %><% } %>
@@ -265,8 +265,9 @@
         <% if (c.notes) { %><div style="font-size:12px;color:var(--text-muted);margin-top:4px;"><%= c.notes %></div><% } %>
       </div>
       <div style="display:flex;align-items:center;gap:10px;flex-shrink:0;">
-        <span class="badge badge-<%= tonStavu(c.status) %>"><%= c.status %></span>
+        <span class="badge badge-<%= c.stav ? c.stav.ton : tonStavu(c.status) %>"><%= c.stav ? c.stav.text : c.status %></span>
         <form method="post" action="/crm/smlouvy/<%= c.id %>/smazat" onsubmit="return confirm('Smazat smlouvu?')">
+          <input type="hidden" name="returnTo" value="/crm/firmy/<%= company.id %>?tab=smlouvy">
           <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);">Smazat</button>
         </form>
       </div>

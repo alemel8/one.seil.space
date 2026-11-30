@@ -1106,9 +1106,14 @@ export default async function invoicesRoutes(fastify) {
       ? await sql`SELECT * FROM accounting_bank_transactions WHERE id = ${invoice.bank_transaction_id}`
       : [null];
     const vzorPohody = invoice.pohoda_predkontace ? null : najdiVzor(invoice, await historiePredkontaci(sql, 'received'));
+    // Náklad projektu: výběr projektu do ziskovosti (src/ziskovost.js).
+    const projekty = await sql`
+      SELECT p.id, p.name, c.name AS company_name FROM projects p JOIN crm_companies c ON c.id = p.company_id
+       WHERE p.status <> 'Archivováno' OR p.id = ${invoice.project_id}
+       ORDER BY c.name, p.name, p.id`;
     return reply.view('pages/invoices/received-detail.ejs', {
       pageTitle: `Přijatá ${invoice.internal_number || invoice.number}`, currentPath: '/ucetnictvi/prijate-faktury',
-      user: request.user, invoice, bankTx, STATUSES_RECEIVED, vzorPohody,
+      user: request.user, invoice, bankTx, STATUSES_RECEIVED, vzorPohody, projekty,
       saved: request.query.saved === '1',
       error: CHYBY_PRIJATE[request.query.error] || null,
       rezimUprav: rezimUprav(request.query),
@@ -1132,6 +1137,9 @@ export default async function invoicesRoutes(fastify) {
     const [pred] = await sql`SELECT number, supplier, supplier_ico FROM accounting_invoices WHERE id = ${request.params.id} AND type = 'received'`;
     const stejnyKlic = pred && pred.number === cislo && pred.supplier.trim() === dodavatel && (pred.supplier_ico || '').trim() === ico;
     if (!stejnyKlic && await shodaBezIco(sql, { number: cislo, supplier: dodavatel, ico, krome: request.params.id })) return zpetSChybou('duplicita');
+    // Projekt (náklad projektu) jen když ho formulář posílá – starší formulář ho nesmí smazat.
+    const projekt = b.project_id === undefined ? undefined
+      : b.project_id ? (await sql`SELECT id FROM projects WHERE id = ${b.project_id}`)[0]?.id ?? null : null;
     try {
       await sql`
         UPDATE accounting_invoices SET
@@ -1155,6 +1163,7 @@ export default async function invoicesRoutes(fastify) {
           ${b.pohoda_predkontace !== undefined ? sql`pohoda_predkontace = ${zkratkaPohody(b.pohoda_predkontace)},` : sql``}
           ${b.pohoda_cleneni_dph !== undefined ? sql`pohoda_cleneni_dph = ${zkratkaPohody(b.pohoda_cleneni_dph)},` : sql``}
           vat_deductible   = ${vatDeductibleFrom(b)},
+          ${projekt !== undefined ? sql`project_id = ${projekt},` : sql``}
           modified_at      = NOW()
         WHERE id = ${request.params.id} AND type = 'received'
       `;

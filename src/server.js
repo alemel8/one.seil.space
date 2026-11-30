@@ -282,8 +282,13 @@ try {
   const { readFileSync, existsSync } = await import('node:fs');
   const STATS_DIR = process.env.STATS_DIR || './data';
 
+  const { zkontrolovatSsl } = await import('./domeny.js');
+  const { denniUpozorneni } = await import('./upozorneni.js');
   const runAll = async () => {
     try { await runHealthchecks(); } catch (e) { fastify.log.error({ err: e }, 'healthcheck worker error'); }
+    // Certifikát každého https healthchecku jednou za 12 h, ranní upozornění projektů jednou denně (src/upozorneni.js).
+    try { await zkontrolovatSsl(sql); } catch (e) { fastify.log.error({ err: e }, 'ssl check error'); }
+    try { await denniUpozorneni(sql, { log: fastify.log }); } catch (e) { fastify.log.error({ err: e }, 'project notifications error'); }
     try { await checkOverdueInvoices(); } catch (e) { fastify.log.error({ err: e }, 'overdue check error'); }
     try { await checkUninvoicedPaidOrders(); } catch (e) { fastify.log.error({ err: e }, 'invoice deadline check error'); }
     try {

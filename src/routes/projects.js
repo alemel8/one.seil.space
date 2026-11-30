@@ -13,9 +13,14 @@ import { parseItemRows } from './invoices.js';
 import {
   FREKVENCE, castkySablony, mesicniZaklad, platnaFrekvence, popisFrekvence, terminPoVystaveni, vystavitZeSablony, adresaFirmy,
 } from '../recurring.js';
-import { aplikaceProjektu, certifikatProUrl, najdiKontejner, procenta, souhrnAplikaci, stavAplikace, stavVps, healthchecky } from '../aplikace.js';
+import { aplikaceProjektu, najdiKontejner, procenta, souhrnAplikaci, sslAplikace, stavAplikace, stavVps, healthchecky } from '../aplikace.js';
 import { DRUHY_INTERAKCI, casovaOsa, dalsiKrok, interakceZFormulare, popisDruhu, smazatInterakci, splnitKrok, zapsatInterakci } from '../interakce.js';
 import { TASK_STAVY, hodinyMinuty } from '../prace.js';
+import { ziskovostProjektu, letos } from '../ziskovost.js';
+import { STAVY_SMLUV, TYPY_SMLUV, smlouvaZFormulare, stavSmlouvy } from '../smlouvy.js';
+import { domenyProjektu, nazevDomeny, stavDomeny, wedosNastaven } from '../domeny.js';
+import { POPIS_STAVU, TON_STAVU, coolifyApiNastaveno, nasazeniPodprojektu, stahnoutHistorii } from '../nasazeni.js';
+import { hostitel } from '../aplikace.js';
 
 // Typy podprojektů – jediné místo pravdy pro label/ikonu/barvu, sdílené routami i views.
 export const PROJECT_TYPES = {
@@ -41,6 +46,7 @@ export const ZALOZKY_PROJEKTU = [
   ['aplikace', 'Aplikace'],
   ['podprojekty', 'Podprojekty'],
   ['fakturace', 'Fakturace'],
+  ['smlouvy', 'Smlouvy'],
   ['prace', 'Práce'],
   ['interakce', 'Interakce'],
 ];
@@ -56,6 +62,11 @@ export const CHYBY_PROJEKTU = {
   'interakce-prazdna': 'Vyplňte předmět nebo popis interakce.',
   'healthcheck-url':  'Healthcheck potřebuje produkční URL začínající https:// nebo http://.',
   'healthcheck-admin': 'Healthcheck může založit jen administrátor.',
+  'smlouva-nazev':    'Vyplňte název smlouvy.',
+  'domena-nazev':     'Zadejte doménu ve tvaru firma.cz.',
+  'domena-obsazena':  'Tahle doména už je u jiného projektu. Přeřadit ji jde v Monitoringu, Domény.',
+  'coolify-api':      'Historii nasazení se z Coolify nepodařilo stáhnout. Zkontrolujte COOLIFY_API_URL a COOLIFY_API_TOKEN.',
+  'coolify-kontejner': 'Podprojekt nemá vyplněný kontejner (UUID aplikace v Coolify).',
 };
 
 const ANO = new Set(['on', '1', 'true']);
@@ -340,9 +351,10 @@ export default async function projectsRoutes(fastify) {
       sql`SELECT * FROM crm_companies WHERE id = ${project.company_id}`,
       sql`SELECT * FROM project_items WHERE project_id = ${project.id} ORDER BY created_at DESC, id`,
       sql`SELECT
-            (SELECT COUNT(*)::int FROM accounting_invoices WHERE project_id = ${project.id}) AS faktur,
+            (SELECT COUNT(*)::int FROM accounting_invoices WHERE project_id = ${project.id} AND type IN ('issued', 'proforma')) AS faktur,
             (SELECT COUNT(*)::int FROM recurring_invoices WHERE project_id = ${project.id}) AS sablon,
             (SELECT COUNT(*)::int FROM tasks WHERE project_id = ${project.id} AND status <> 'done') AS ukolu,
+            (SELECT COUNT(*)::int FROM crm_contracts WHERE project_id = ${project.id}) AS smluv,
             (SELECT COUNT(*)::int FROM crm_interactions
                WHERE company_id = ${project.company_id} AND (project_id = ${project.id} OR project_id IS NULL)) AS interakci`,
       sql`SELECT id, name FROM healthchecks ORDER BY name`,
@@ -362,11 +374,16 @@ export default async function projectsRoutes(fastify) {
     }
     const kontakt = contacts.find(c => c.id === project.primary_contact_id) ?? null;
 
+    const dnes = prazskeDatum(new Date());
     const data = {
       finance: null, sablony: [], mesicne: {}, rady: [], faktury: [], fakturyFirmy: [], fakturyFirmyCelkem: 0,
       strany: null, hodiny: null, ukoly: [], mesice: [], lide: [], uzivatele: [], osa: [], krok: null,
-      smlouvy: [],
+      smlouvy: [], smlouvyFirmy: [], ziskovost: null, ziskovostCelkem: null, naklady: [], prijateKPrirazeni: [],
+      domeny: [], nasazeni: new Map(),
     };
+    const [odpovedny] = project.owner_id || project.created_by
+      ? await sql`SELECT id, first_name, last_name, email FROM users WHERE id = ${project.owner_id || project.created_by}`
+      : [null];
     const zakladHodin = sql`
       FROM time_entries e JOIN tasks t ON t.id = e.task_id
      WHERE t.project_id = ${project.id} AND e.ended_at IS NOT NULL`;
@@ -381,10 +398,19 @@ export default async function projectsRoutes(fastify) {
               ${zakladHodin} AND ${tentoMesic}`,
         dalsiKrok(sql, { firmaId: project.company_id, projektId: project.id }),
         casovaOsa(sql, { firmaId: project.company_id, projektId: project.id, limit: 4 }),
-        sql`SELECT id, title, type, status, end_date FROM crm_contracts
-             WHERE company_id = ${project.company_id} ORDER BY status = 'Aktivní' DESC, end_date NULLS LAST, created_at DESC LIMIT 5`,
+        // Smlouvy projektu první, pak smlouvy firmy bez projektu.
+        sql`SELECT * FROM crm_contracts
+             WHERE project_id = ${project.id} OR (company_id = ${project.company_id} AND project_id IS NULL)
+             ORDER BY project_id IS NULL, status = 'Aktivní' DESC, end_date NULLS LAST, created_at DESC LIMIT 5`,
       ]);
-      Object.assign(data, { finance, sablony: seznam, mesicne: mesicnePoMenach(seznam), hodiny, krok, osa, smlouvy });
+      const [ziskovost, uzivatele] = await Promise.all([
+        ziskovostProjektu(sql, project.id, letos(dnes)),
+        sql`SELECT id, first_name, last_name FROM users WHERE is_active = TRUE ORDER BY first_name, last_name, id`,
+      ]);
+      Object.assign(data, {
+        finance, sablony: seznam, mesicne: mesicnePoMenach(seznam), hodiny, krok, osa, ziskovost, uzivatele,
+        smlouvy: smlouvy.map(c => ({ ...c, stav: stavSmlouvy(c, dnes) })),
+      });
     } else if (tab === 'fakturace') {
       const cesta = `/projekty/${project.id}`;
       const strany = strankovani({ cesta, query: request.query, celkem: pocty.faktur, pevne: { tab } });
@@ -393,7 +419,7 @@ export default async function projectsRoutes(fastify) {
         sablony({ projektId: project.id }),
         radyFaktur(),
         sql`SELECT f.id, f.type, f.number, f.status, f.issue_date, f.due_date, f.total_amount, f.currency, f.source, f.gdrive_file_id, f.recurring_id
-              FROM accounting_invoices f WHERE f.project_id = ${project.id}
+              FROM accounting_invoices f WHERE f.project_id = ${project.id} AND f.type IN ('issued', 'proforma')
              ORDER BY f.issue_date DESC, f.id DESC
              LIMIT ${strany.naStranku} OFFSET ${strany.offset}`,
         sql`SELECT id, type, number, status, issue_date, total_amount, currency
@@ -405,7 +431,44 @@ export default async function projectsRoutes(fastify) {
              WHERE crm_company_id = ${project.company_id} AND project_id IS NULL
                AND type IN ('issued', 'proforma') AND order_id IS NULL`,
       ]);
-      Object.assign(data, { finance, sablony: seznam, mesicne: mesicnePoMenach(seznam), rady, faktury, strany, fakturyFirmy, fakturyFirmyCelkem: n });
+      const [ziskovost, ziskovostCelkem, naklady, prijateKPrirazeni] = await Promise.all([
+        ziskovostProjektu(sql, project.id, letos(dnes)),
+        ziskovostProjektu(sql, project.id),
+        sql`SELECT id, number, internal_number, supplier, issue_date, amount, total_amount, currency, status
+              FROM accounting_invoices WHERE project_id = ${project.id} AND type = 'received'
+             ORDER BY issue_date DESC, id DESC LIMIT 100`,
+        // Nabídka pro přiřazení nákladu: přijaté faktury posledního roku bez projektu.
+        sql`SELECT id, number, internal_number, supplier, issue_date, total_amount, currency
+              FROM accounting_invoices
+             WHERE type = 'received' AND project_id IS NULL AND issue_date >= ${dnes}::date - 365
+             ORDER BY issue_date DESC, id DESC LIMIT 150`,
+      ]);
+      Object.assign(data, {
+        finance, sablony: seznam, mesicne: mesicnePoMenach(seznam), rady, faktury, strany, fakturyFirmy, fakturyFirmyCelkem: n,
+        ziskovost, ziskovostCelkem, naklady, prijateKPrirazeni,
+      });
+    } else if (tab === 'smlouvy') {
+      const [smlouvy, smlouvyFirmy] = await Promise.all([
+        sql`SELECT c.*, k.first_name AS kontakt_jmeno, k.last_name AS kontakt_prijmeni
+              FROM crm_contracts c LEFT JOIN crm_contacts k ON k.id = c.contact_id
+             WHERE c.project_id = ${project.id}
+             ORDER BY c.status = 'Aktivní' DESC, c.end_date NULLS LAST, c.created_at DESC`,
+        sql`SELECT id, title, type, status, end_date FROM crm_contracts
+             WHERE company_id = ${project.company_id} AND project_id IS NULL ORDER BY created_at DESC`,
+      ]);
+      // Skutečná dostupnost aplikací za 7 dní vedle garantované v SLA.
+      const uptime = aplikace.map(a => a.health?.uptime_7d).filter(v => v !== null && v !== undefined);
+      Object.assign(data, {
+        smlouvy: smlouvy.map(c => ({ ...c, stav: stavSmlouvy(c, dnes) })), smlouvyFirmy,
+        uptime7d: uptime.length ? Math.min(...uptime.map(Number)) : null,
+      });
+    } else if (tab === 'aplikace') {
+      const hosts = items.flatMap(i => [hostitel(i.production_url), hostitel(i.staging_url)]).filter(Boolean);
+      const [domeny, nasazeni] = await Promise.all([
+        domenyProjektu(sql, project.id, hosts),
+        nasazeniPodprojektu(sql, aplikace.map(a => a.item), 5),
+      ]);
+      Object.assign(data, { domeny: domeny.map(d => ({ ...d, stav: stavDomeny(d, dnes) })), nasazeni });
     } else if (tab === 'prace') {
       const [[hodiny], ukoly, mesice, lide, uzivatele] = await Promise.all([
         sql`SELECT COALESCE(SUM(e.duration_seconds), 0)::int AS sekund,
@@ -446,10 +509,12 @@ export default async function projectsRoutes(fastify) {
       kontejnery: vps.docker?.containers ?? [],
       PROJECT_TYPES, PROJECT_STATUSES, ITEM_STATUSES, MENY, FREKVENCE, TASK_STAVY, DRUHY_INTERAKCI,
       popisFrekvence, popisDruhu, hodinyMinuty, procenta, adresaFirmy,
+      odpovedny: odpovedny ?? null, dnes, STAVY_SMLUV, TYPY_SMLUV, POPIS_STAVU, TON_STAVU,
+      wedos: wedosNastaven(), coolifyApi: coolifyApiNastaveno(),
       tab,
       zalozky: ZALOZKY_PROJEKTU.map(([klic, popisek]) => ({
         klic, popisek,
-        pocet: { aplikace: aplikace.length, podprojekty: items.length, fakturace: pocty.faktur, prace: pocty.ukolu, interakce: pocty.interakci }[klic],
+        pocet: { aplikace: aplikace.length, podprojekty: items.length, fakturace: pocty.faktur, smlouvy: pocty.smluv, prace: pocty.ukolu, interakce: pocty.interakci }[klic],
       })),
       pocty,
       chyba: CHYBY_PROJEKTU[request.query.error] ?? null,
@@ -470,6 +535,7 @@ export default async function projectsRoutes(fastify) {
         name                        = ${orez(b.name)},
         status                      = ${orez(b.status) || 'Aktivní'},
         primary_contact_id          = ${b.primary_contact_id || null},
+        ${b.owner_id !== undefined ? sql`owner_id = ${parseInt(b.owner_id, 10) || null},` : sql``}
         start_date                  = ${jenDatum(b.start_date)},
         brand_primary_color         = ${orez(b.brand_primary_color)},
         brand_secondary_color       = ${orez(b.brand_secondary_color)},
@@ -542,7 +608,7 @@ export default async function projectsRoutes(fastify) {
   fastify.post('/projekty/:id/faktury/:fid/odebrat', async (request, reply) => {
     await sql`
       UPDATE accounting_invoices SET project_id = NULL, modified_at = NOW()
-       WHERE id = ${request.params.fid} AND project_id = ${request.params.id}`;
+       WHERE id = ${request.params.fid} AND project_id = ${request.params.id} AND type IN ('issued', 'proforma')`;
     return reply.redirect(`/projekty/${request.params.id}?tab=fakturace`);
   });
 
@@ -573,6 +639,73 @@ export default async function projectsRoutes(fastify) {
     if (!project) return reply.code(404).send('Projekt nenalezen');
     await smazatInterakci(sql, { id: request.params.iid, firmaId: project.company_id });
     return reply.redirect(`/projekty/${project.id}?tab=interakce`);
+  });
+
+  // ── Náklady projektu: přijaté faktury ────────────────────────
+  // Přiřadit jde i z detailu přijaté faktury (pole Projekt v úpravách).
+
+  fastify.post('/projekty/:id/naklady/priradit', async (request, reply) => {
+    const project = await nactiProjekt(request.params.id);
+    if (!project) return reply.code(404).send('Projekt nenalezen');
+    const fid = orez(request.body?.invoice_id);
+    if (fid) {
+      await sql`UPDATE accounting_invoices SET project_id = ${project.id}, modified_at = NOW()
+                 WHERE id = ${fid} AND type = 'received' AND project_id IS NULL`;
+    }
+    return reply.redirect(`/projekty/${project.id}?tab=fakturace`);
+  });
+
+  fastify.post('/projekty/:id/naklady/:fid/odebrat', async (request, reply) => {
+    await sql`UPDATE accounting_invoices SET project_id = NULL, modified_at = NOW()
+               WHERE id = ${request.params.fid} AND project_id = ${request.params.id} AND type = 'received'`;
+    return reply.redirect(`/projekty/${request.params.id}?tab=fakturace`);
+  });
+
+  // ── Smlouvy projektu ──────────────────────────────────────────
+  // Detail a úpravy smlouvy jsou v CRM (/crm/smlouvy/:id), tady se zakládají
+  // a přiřazují smlouvy firmy k projektu.
+
+  fastify.post('/projekty/:id/smlouvy/vytvorit', async (request, reply) => {
+    const project = await nactiProjekt(request.params.id);
+    if (!project) return reply.code(404).send('Projekt nenalezen');
+    const d = smlouvaZFormulare(request.body || {});
+    if (!d.title) return reply.redirect(`/projekty/${project.id}?tab=smlouvy&error=smlouva-nazev`);
+    const id = generateId();
+    await sql`
+      INSERT INTO crm_contracts ${sql({
+        id, company_id: project.company_id, project_id: project.id, ...d,
+        created_by: request.user?.id || null, modified_by: request.user?.id || null,
+      })}`;
+    return reply.redirect(`/crm/smlouvy/${id}`);
+  });
+
+  fastify.post('/projekty/:id/smlouvy/:cid/priradit', async (request, reply) => {
+    const project = await nactiProjekt(request.params.id);
+    if (!project) return reply.code(404).send('Projekt nenalezen');
+    await sql`UPDATE crm_contracts SET project_id = ${project.id}, modified_at = NOW()
+               WHERE id = ${request.params.cid} AND company_id = ${project.company_id} AND project_id IS NULL`;
+    return reply.redirect(`/projekty/${project.id}?tab=smlouvy`);
+  });
+
+  // ── Domény projektu ───────────────────────────────────────────
+  // Ručně přidaná doména (jiný registrátor než WEDOS, nebo než proběhne
+  // synchronizace). Existující doména bez projektu se jen přiřadí.
+
+  fastify.post('/projekty/:id/domeny/pridat', async (request, reply) => {
+    const project = await nactiProjekt(request.params.id);
+    if (!project) return reply.code(404).send('Projekt nenalezen');
+    const nazev = nazevDomeny(request.body?.name);
+    if (!nazev) return reply.redirect(`/projekty/${project.id}?tab=aplikace&error=domena-nazev`);
+    const [d] = await sql`
+      INSERT INTO domains (name, project_id, expires_on, notes)
+      VALUES (${nazev}, ${project.id}, ${jenDatum(request.body?.expires_on)}, ${orez(request.body?.notes)})
+      ON CONFLICT (name) DO UPDATE SET
+        project_id = COALESCE(domains.project_id, EXCLUDED.project_id),
+        expires_on = COALESCE(EXCLUDED.expires_on, domains.expires_on),
+        modified_at = NOW()
+      RETURNING project_id`;
+    if (d.project_id !== project.id) return reply.redirect(`/projekty/${project.id}?tab=aplikace&error=domena-obsazena`);
+    return reply.redirect(`/projekty/${project.id}?tab=aplikace`);
   });
 
   // ── Podprojekty ──────────────────────────────────────────────
@@ -610,7 +743,7 @@ export default async function projectsRoutes(fastify) {
     const vps = stavVps();
     const health = item.healthcheck_id ? (await healthchecky(sql, [item.healthcheck_id])).get(Number(item.healthcheck_id)) ?? null : null;
     const kontejner = najdiKontejner(vps.docker?.containers, item.vps_container);
-    const ssl = certifikatProUrl(vps.ssl_certs, item.production_url);
+    const ssl = sslAplikace(health, vps, item.production_url);
 
     let shop = null;
     if (item.shop_id) {
@@ -623,9 +756,12 @@ export default async function projectsRoutes(fastify) {
       sql`SELECT id, name FROM shops ORDER BY name`,
     ]);
 
+    const nasazeni = (await nasazeniPodprojektu(sql, [item], 20)).get(item.id) ?? [];
+
     return reply.view('pages/projects/item-detail.ejs', {
       pageTitle: item.name, currentPath: '/projekty', user: request.user,
       item, health, shop, healthchecks, shops, kontejner, ssl, vps,
+      nasazeni, POPIS_STAVU, TON_STAVU, coolifyApi: coolifyApiNastaveno(),
       stav: stavAplikace({ item, kontejner, health, ssl, vps }), procenta,
       kontejnery: vps.docker?.containers ?? [],
       PROJECT_TYPES, ITEM_STATUSES,
@@ -681,6 +817,21 @@ export default async function projectsRoutes(fastify) {
       });
     }
     return reply.redirect(zpet);
+  });
+
+  // Historie nasazení z API Coolify (jinak chodí jen z webhooku, od jeho zapnutí).
+  fastify.post('/projekty/podprojekty/:id/nasazeni', async (request, reply) => {
+    const [item] = await sql`SELECT id, vps_container FROM project_items WHERE id = ${request.params.id}`;
+    if (!item) return reply.code(404).send('Podprojekt nenalezen');
+    const uuid = orez(item.vps_container);
+    if (!uuid) return reply.redirect(`/projekty/podprojekty/${item.id}?error=coolify-kontejner`);
+    try {
+      await stahnoutHistorii(sql, uuid);
+    } catch (err) {
+      request.log.warn({ err, item: item.id }, 'Historie nasazení z Coolify se nestáhla');
+      return reply.redirect(`/projekty/podprojekty/${item.id}?error=coolify-api`);
+    }
+    return reply.redirect(`/projekty/podprojekty/${item.id}?saved=1`);
   });
 
   fastify.post('/projekty/podprojekty/:id/smazat', async (request, reply) => {

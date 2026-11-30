@@ -83,7 +83,7 @@
     <div class="nav-section">
       <div class="nav-section-label">Monitoring</div>
 
-      <div class="nav-item <%= currentPath === '/monitoring' ? 'open' : '' %>">
+      <div class="nav-item <%= currentPath === '/monitoring' || currentPath === '/monitoring/domeny' ? 'open' : '' %>">
         <button class="nav-link" data-toggle="sub">
           <span class="nav-icon">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -101,6 +101,13 @@
           <li>
             <a href="/monitoring" class="nav-sub-link <%= currentPath === '/monitoring' ? 'active' : '' %>">
               Aktuální stav VPS
+            </a>
+          </li>
+          <% } %>
+          <% if (can('monitoring.domeny')) { %>
+          <li>
+            <a href="/monitoring/domeny" class="nav-sub-link <%= currentPath === '/monitoring/domeny' ? 'active' : '' %>">
+              Domény
             </a>
           </li>
           <% } %>
