@@ -1,7 +1,8 @@
 /* ============================================================
-   Domovská stránka (přehled): Finance a Monitoring na jedné
-   obrazovce bez posouvání, další data na druhé stránce přepínané
-   v liště. Čísla a grafy kreslí public/js/domov.js.
+   Přehledy v rámci domovské stránky: domovská stránka (Finance
+   a Monitoring) a Finanční přehled (.fp-…). Na jedné obrazovce
+   bez posouvání, další data na stránkách přepínaných v liště.
+   Čísla a grafy kreslí public/js/domov.js.
 
    Na širokém a dost vysokém okně má přehled pevnou výšku okna
    a grafy se jí přizpůsobí. Na úzkém nebo nízkém okně (telefon,
@@ -126,7 +127,7 @@
   gap: 8px;
   margin-left: auto;
 }
-.domov-filtry[hidden] { display: none; }
+.domov-filtry[hidden], .domov-filtry [data-filtry][hidden] { display: none; }
 
 .domov-tlacitko {
   display: inline-flex;
@@ -451,6 +452,33 @@
     "od od od od ap ap";
 }
 
+/* Finanční přehled: Přehled, Cash flow, Po splatnosti. */
+.fp-prehled {
+  grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(230px, .95fr);
+  grid-template-rows: auto auto minmax(0, 1.7fr) auto minmax(112px, 1fr);
+  grid-template-areas:
+    "fh fh fh fh fh"
+    "k1 k2 k3 k4 uk"
+    "gr gr gr zd zd"
+    "rh rh rh rh rh"
+    "r1 r2 r3 r4 r5";
+}
+.fp-cashflow {
+  grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(230px, .95fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-areas:
+    "bh bh bh bh bh"
+    "k1 k2 k3 nu nu"
+    "gr gr gr zd zd";
+}
+.fp-splatnost {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-areas:
+    "s1 s1 s2 s2 s3 s3"
+    "t1 t1 t1 t2 t2 t2";
+}
+
 /* ── Nadpisy sekcí ─────────────────────────────────────────── */
 .domov-sekce {
   display: flex;
@@ -629,8 +657,14 @@ a.dk:focus-visible, a.dc:focus-visible { outline: 2px solid var(--focus-ring); o
 [data-theme="dark"] .dk-hero { border-color: rgba(20, 230, 230, .35); box-shadow: 0 0 0 1px rgba(20,230,230,.08), 0 12px 32px -14px rgba(20, 230, 230, .35); }
 a.dk-hero:hover { border-color: rgba(20, 230, 230, .55); }
 
+/* Menší karta (souhrn roku): nižší číslo, graf vyplní zbytek. */
+.dk-mala { padding-top: 11px; }
+.dk-mala .dk-hodnota { font-size: 19px; margin-top: 3px; }
+.dk-mala .dk-graf { flex: 1; min-height: 26px; height: auto; }
+
 /* K vyřízení */
 .dk-ukoly { padding: 12px 12px 10px; gap: 4px; }
+button.dk-ukol { width: 100%; border: 0; background: none; font-family: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .dk-ukoly .dk-nazev { padding: 0 4px 4px; }
 .dk-ukol {
   display: flex;
@@ -961,6 +995,63 @@ a.dk-hero:hover { border-color: rgba(20, 230, 230, .55); }
 .dod small { display: block; font-size: 11.5px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dod span { min-width: 0; }
 
+/* ── Finanční přehled ───────────────────────────────────────── */
+/* Neuhrazené faktury: pruh ve splatnosti a po splatnosti. */
+.fp-neuhrazeno { gap: 4px; }
+.fp-nu-radek {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 8px;
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  text-decoration: none;
+  transition: background var(--transition-fast);
+}
+.fp-nu-radek:hover { background: var(--gray-50); }
+.fp-nu-radek:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.fp-nu-hlava { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 13px; }
+.fp-nu-castka { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.fp-nu-pruh { display: flex; gap: 2px; height: 8px; border-radius: 4px; overflow: hidden; background: var(--gray-100); }
+.fp-nu-pruh > span { display: block; height: 100%; border-radius: 3px; }
+.fp-nu-pruh > span.po { background: var(--chyba); }
+.fp-nu-popis { display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--text-muted); }
+.fp-nu-popis .po-text { color: var(--ton-chyba-text); font-weight: 600; }
+
+/* Největší pohyby na účtu */
+.fp-pohyby li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 8px;
+  padding: 5px 6px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+}
+.fp-pohyby li:hover { background: var(--gray-50); }
+.fp-pohyby b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fp-pohyby .castka { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+.fp-pohyby small { color: var(--text-muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fp-pohyby small.mena { text-align: right; }
+.fp-pohyby .prazdne { display: block; color: var(--text-muted); padding: 6px; }
+
+/* Tabulky po splatnosti: karta drží výšku stránky, delší tabulka se posouvá uvnitř. */
+.fp-tabulka { min-height: 0; display: flex; }
+.fp-splatnost-karta { flex: 1; padding-bottom: 6px; }
+.fp-tabulka-obal { flex: 1; min-height: 0; overflow: auto; margin: 0 -16px; border-top: 1px solid var(--border); }
+.fp-tabulka-obal .data-table { margin: 0; }
+.fp-tabulka-obal thead th { position: sticky; top: 0; z-index: 1; background: var(--bg-card); }
+.fp-prazdne {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 120px;
+  color: var(--ton-ok-text);
+  font-weight: 600;
+  font-size: 13px;
+}
+a.ds { text-decoration: none; color: var(--text-primary); }
+
 /* ── Sparkline (SVG) a popisek grafů ────────────────────────── */
 .spark { display: block; width: 100%; height: 100%; overflow: visible; }
 .spark .plocha { opacity: .9; }
@@ -1024,20 +1115,42 @@ a.dk-hero:hover { border-color: rgba(20, 230, 230, .55); }
     grid-template-rows: none;
     grid-template-areas: "s1 s2" "s3 s4" "s5 s6" "zg zg" "ap ap" "od od";
   }
+  .fp-prehled {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: none;
+    grid-template-areas: "fh fh" "k1 k2" "k3 k4" "uk uk" "gr gr" "zd zd" "rh rh" "r1 r2" "r3 r4" "r5 r5";
+  }
+  .fp-cashflow {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: none;
+    grid-template-areas: "bh bh" "k1 k2" "k3 k3" "nu nu" "gr gr" "zd zd";
+  }
+  .fp-splatnost {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: none;
+    grid-template-areas: "s1 s2" "s3 s3" "t1 t1" "t2 t2";
+  }
+  .dk-mala .dk-graf { height: 40px; flex: none; }
   .dc-graf .dc-plocha, .dc-zatez .dc-plocha { min-height: 240px; }
   .dod { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 640px) {
   .domov-lista { align-items: stretch; }
+  /* Tři záložky se na telefon vejdou jen bez čísla stránky; jinak se posunou do strany. */
+  .domov-taby { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .domov-taby::-webkit-scrollbar { display: none; }
+  .domov-tab { white-space: nowrap; padding: 7px 12px; }
+  .domov-tab-cislo { display: none; }
   .domov-filtry { margin-left: 0; width: 100%; flex-wrap: wrap; }
   .domov-obdobi { flex: 1; }
   .domov-obdobi .domov-tlacitko { flex: 1; justify-content: center; }
   .domov-panel { position: fixed; left: 16px; right: 16px; top: auto; min-width: 0; }
-  .domov-prehled, .domov-prehled.bez-monitoringu, .domov-prehled.bez-financi, .domov-monitoring {
+  .domov-prehled, .domov-prehled.bez-monitoringu, .domov-prehled.bez-financi, .domov-monitoring,
+  .fp-prehled, .fp-cashflow, .fp-splatnost {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas: none;
   }
-  .domov-prehled > *, .domov-monitoring > * { grid-area: auto !important; }
+  .domov-strana > * { grid-area: auto !important; }
   .dz { grid-template-columns: minmax(0, 1fr); }
   .dod { grid-template-columns: minmax(0, 1fr); }
   .dk-hodnota { font-size: 22px; }

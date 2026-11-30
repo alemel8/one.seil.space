@@ -1,0 +1,82 @@
+<%#
+  Lišta přehledů (domovská stránka, Finanční přehled): stránky vlevo, filtry
+  vpravo. Filtr je vidět jen na stránkách, které vyjmenuje (data-filtry,
+  přepíná public/js/domov.js).
+
+    include('../includes/prehled-lista', { strany, strana, obdobi, presety, zdrojeNa, obdobiNa, monitoring })
+
+  strany      [{ id, nazev, ikona }]  ikona = obsah SVG 24×24
+  obdobi      název vybraného období; null = bez filtrů financí
+  zdrojeNa    stránky s filtrem zdrojů, obdobiNa stránky s výběrem období
+  monitoring  { okna, okno } pro výběr okna monitoringu, nebo null
+%>
+<%
+  const svgLista = (obsah) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${obsah}</svg>`;
+  const skryt = (na) => (na.includes(strana) ? '' : ' hidden');
+%>
+<header class="domov-lista">
+  <div class="domov-taby" role="tablist" aria-label="Stránky přehledu">
+    <% strany.forEach((s, n) => { %>
+    <button type="button" class="domov-tab" role="tab" id="tab-<%= s.id %>" aria-controls="strana-<%= s.id %>"
+            aria-selected="<%= s.id === strana %>" tabindex="<%= s.id === strana ? 0 : -1 %>" data-strana="<%= s.id %>">
+      <%- svgLista(s.ikona) %><%= s.nazev %><span class="domov-tab-cislo"><%= n + 1 %>/<%= strany.length %></span>
+    </button>
+    <% }) %>
+    <span class="domov-tab-ukazatel" aria-hidden="true"></span>
+  </div>
+
+  <div class="domov-filtry">
+    <% if (obdobi) { %>
+    <div class="domov-vyber" id="vyberZdroju" data-filtry="<%= zdrojeNa.join(' ') %>"<%= skryt(zdrojeNa) %>>
+      <button type="button" class="domov-tlacitko" aria-haspopup="true" aria-expanded="false" aria-controls="panelZdroju">
+        <%- svgLista('<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>') %>
+        <span class="domov-tlacitko-popis">Zdroje</span>
+        <span class="domov-tlacitko-hodnota" data-zdroje-popis>všechny</span>
+      </button>
+      <div class="domov-panel" id="panelZdroju" role="dialog" aria-label="Filtr zdrojů" hidden></div>
+    </div>
+
+    <div class="domov-vyber" id="vyberObdobi" data-filtry="<%= obdobiNa.join(' ') %>"<%= skryt(obdobiNa) %>>
+      <div class="domov-obdobi">
+        <button type="button" class="domov-posun" data-posun="-1" aria-label="Předchozí období"><%- svgLista('<polyline points="15 18 9 12 15 6"/>') %></button>
+        <button type="button" class="domov-tlacitko" aria-haspopup="true" aria-expanded="false" aria-controls="panelObdobi">
+          <%- svgLista('<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>') %>
+          <span class="domov-tlacitko-hodnota" data-obdobi-nazev><%= obdobi %></span>
+        </button>
+        <button type="button" class="domov-posun" data-posun="1" aria-label="Další období"><%- svgLista('<polyline points="9 18 15 12 9 6"/>') %></button>
+      </div>
+      <div class="domov-panel" id="panelObdobi" role="dialog" aria-label="Výběr období" hidden>
+        <div class="domov-panel-oddil" role="radiogroup" aria-label="Předvolby">
+          <% presety.forEach(([hodnota, nazev]) => { %>
+          <button type="button" class="domov-volba" role="radio" data-obdobi="<%= hodnota %>" aria-checked="false">
+            <svg class="domov-volba-fajfka" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+            <%= nazev %>
+          </button>
+          <% }) %>
+        </div>
+        <div class="domov-panel-oddil">
+          <div class="domov-panel-nadpis">Měsíc</div>
+          <div class="domov-mesice" data-mesice role="radiogroup" aria-label="Měsíc"></div>
+        </div>
+        <div class="domov-panel-oddil">
+          <div class="domov-panel-nadpis">Vlastní období</div>
+          <form class="domov-vlastni" data-vlastni>
+            <label>Od<input type="date" name="od" required></label>
+            <label>Do<input type="date" name="do" required></label>
+            <button type="submit">Použít</button>
+          </form>
+        </div>
+      </div>
+    </div>
+    <% } %>
+
+    <% if (monitoring) { %>
+    <span class="domov-zive" data-zive data-filtry="monitoring"<%= skryt(['monitoring']) %>>živě</span>
+    <div class="domov-segment" role="group" aria-label="Okno monitoringu" data-filtry="monitoring"<%= skryt(['monitoring']) %>>
+      <% monitoring.okna.forEach(([h, nazev]) => { %>
+      <button type="button" data-okno="<%= h %>" aria-pressed="<%= h === monitoring.okno %>"><%= nazev %></button>
+      <% }) %>
+    </div>
+    <% } %>
+  </div>
+</header>

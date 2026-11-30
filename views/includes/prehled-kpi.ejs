@@ -1,0 +1,13 @@
+<%#
+  Karta s číslem, změnou proti předchozímu období a mini grafem. Hodnoty
+  doplní public/js/domov.js podle data-kpi.
+
+    include('../includes/prehled-kpi', { klic, nazev, href, barva, oblast, styl, hero, titulek, mala })
+-%>
+<% const znacka = typeof href === 'string' && href ? 'a' : 'div'; -%>
+<<%= znacka %><% if (znacka === 'a') { %> href="<%= href %>"<% } %> class="dk<%= typeof hero !== 'undefined' && hero ? ' dk-hero' : '' %><%= typeof mala !== 'undefined' && mala ? ' dk-mala' : '' %>" data-kpi="<%= klic %>" style="grid-area:<%= oblast %>;--barva:<%= barva %>;<%= typeof styl === 'string' ? styl : '' %>">
+  <div class="dk-hlava"><span class="dk-nazev"<% if (typeof titulek === 'string' && titulek) { %> title="<%= titulek %>"<% } %>><i class="dk-tecka"></i><%= nazev %></span><span class="dk-zmena" data-zmena></span></div>
+  <div class="dk-hodnota" data-hodnota>–</div>
+  <div class="dk-popis" data-popis>&nbsp;</div>
+  <div class="dk-graf" data-spark></div>
+</<%= znacka %>>

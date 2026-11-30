@@ -19,13 +19,16 @@
 // vypadal jako propad.
 
 import { rozsahObdobi } from './filtr-dokladu.js';
-import { jenDatum, pridejDny } from './prazsky-cas.js';
+import { financePoZdrojich } from './finance.js';
+import { sVzhledem } from './eshop-vzhled.js';
+import { jenDatum, prazskyCas, pridejDny } from './prazsky-cas.js';
 import { STAVY_MIMO_TRZBY } from './marketing/kpi.js';
 import { posledniDenMesice, rozdilDni, rozsahCesky, vyctiDny } from './marketing/obdobi.js';
 
 export const PRESETY_PREHLEDU = [
   ['tento-mesic', 'Tento měsíc'], ['minuly-mesic', 'Minulý měsíc'],
   ['30-dni', 'Posledních 30 dní'], ['90-dni', 'Posledních 90 dní'],
+  ['12-mesicu', 'Posledních 12 měsíců'],
   ['tento-rok', 'Tento rok'], ['minuly-rok', 'Minulý rok'],
 ];
 
@@ -49,6 +52,7 @@ function denVTydnu(d) {
 export function nazevObdobi(obdobi, od, doDne) {
   if (obdobi === '30-dni') return 'Posledních 30 dní';
   if (obdobi === '90-dni') return 'Posledních 90 dní';
+  if (obdobi === '12-mesicu') return 'Posledních 12 měsíců';
   if (celyMesic(od, doDne)) return nazevMesice(od);
   if (celyRok(od, doDne)) return `Rok ${od.slice(0, 4)}`;
   return rozsahCesky(od, doDne);
@@ -70,6 +74,12 @@ export function obdobiPrehledu(query = {}, dnes) {
         return { obdobi: 'vlastni', od, do: doDne, nazev: nazevObdobi('vlastni', od, doDne), rozsah: rozsahCesky(od, doDne) };
       }
     }
+  } else if (zadane === '12-mesicu') {
+    // Dvanáct celých měsíců včetně tohoto (jako dřívější graf cash flow).
+    let od = `${dnes.slice(0, 7)}-01`;
+    for (let i = 0; i < 11; i++) od = `${pridejDny(od, -1).slice(0, 7)}-01`;
+    const doDne = posledniDenMesice(dnes);
+    return { obdobi: zadane, od, do: doDne, nazev: nazevObdobi(zadane, od, doDne), rozsah: rozsahCesky(od, doDne) };
   } else if (zadane) {
     const r = rozsahObdobi(zadane, dnes);
     if (r) return { obdobi: zadane, od: r.od, do: r.do, nazev: nazevObdobi(zadane, r.od, r.do), rozsah: rozsahCesky(r.od, r.do) };
@@ -96,9 +106,10 @@ export function predchoziObdobi(od, doDne, dnes) {
     pOd = `${rok}-01-01`;
     pKonec = `${rok}-12-31`;
   } else {
-    pKonec = pridejDny(od, -1);
-    pOd = pridejDny(pKonec, -delka);
-    return { od: pOd, do: pKonec, rozsah: rozsahCesky(pOd, pKonec) };
+    // Stejně dlouhé období těsně před tímto; u běžícího jen jeho uplynulý kus.
+    pOd = pridejDny(od, -(rozdilDni(od, doDne) + 1));
+    const pDo = pridejDny(pOd, delka);
+    return { od: pOd, do: pDo, rozsah: rozsahCesky(pOd, pDo) };
   }
   // Uzavřený měsíc či rok celý proti celému předchozímu (únor proti celému
   // lednu, rok 2025 proti přestupnému 2024), běžící jen proti stejnému kusu.
@@ -315,4 +326,216 @@ export function historieServeru(radky) {
     cpu: radky.map(h => (h.cpu_load_pct != null ? Math.round(h.cpu_load_pct * 10) / 10 : null)),
     disk: radky.map(h => procento(h.disk_used_gb, h.disk_total_gb)),
   };
+}
+
+// ── Data sekce Finance (domovská stránka i Finanční přehled) ─────
+
+// Pevné zdroje přehledu Finance; e-shopy přibudou podle tabulky shops.
+const ZDROJE_FINANCI = {
+  fakturace: { nazev: 'Fakturace', popis: 'Vydané faktury mimo e-shopy', odkaz: '/ucetnictvi/vydane-faktury' },
+  faktury:   { nazev: 'Přijaté faktury', popis: 'Faktury od dodavatelů', odkaz: '/ucetnictvi/prijate-faktury' },
+  uctenky:   { nazev: 'Účtenky', popis: 'Účtenky a pokladní doklady', odkaz: '/ucetnictvi/uctenky' },
+  mzdy:      { nazev: 'Mzdy a odměny', popis: 'Náklad firmy na mzdy, odměny a proplacené nákupy', odkaz: '/ucetnictvi/prehled' },
+};
+
+const halere = (v) => Math.round((v || 0) * 100) / 100;
+
+/** Řada zdroje podle kroků, prázdná, když zdroj v období nic nemá. */
+const radaZdroje = (z, kroky, klic = 'rada') => radaPodleKroku(z?.[klic] || {}, kroky);
+
+/**
+ * Data sekce Finance za období z adresy: zdroje příjmů a nákladů, každý
+ * s řadou do grafu, DPH a součtem předchozího období, objednávky po
+ * e-shopech a co čeká na vyřízení. Zdroje filtruje až prohlížeč.
+ */
+export async function dataFinanci(sql, query, ted = new Date()) {
+  const dnes = prazskyCas(ted).datum;
+  const obdobi = obdobiPrehledu(query, dnes);
+  const predchozi = predchoziObdobi(obdobi.od, obdobi.do, dnes);
+  const { krok, kroky } = krokyObdobi(obdobi.od, obdobi.do, dnes);
+
+  const [zdroje, predZdroje, objednavky, predObjednavky, poSplatnosti, [upominky], eshopy] = await Promise.all([
+    financePoZdrojich(sql, obdobi.od, obdobi.do, krok),
+    financePoZdrojich(sql, predchozi.od, predchozi.do, 'month'),
+    objednavkyPoEshopech(sql, obdobi.od, obdobi.do, krok),
+    objednavkyPoEshopech(sql, predchozi.od, predchozi.do, 'month'),
+    poSplatnostiPodleZdroje(sql, obdobi.od, obdobi.do),
+    // Upomínky se neváží na období – je to fronta k vyřízení teď
+    sql`SELECT COUNT(*)::int AS n FROM invoice_reminders WHERE status = 'ceka'`,
+    nactiEshopy(sql),
+  ]);
+
+  const predPodleId = Object.fromEntries(predZdroje.map(z => [z.id, z]));
+  const podleId = new Map(zdroje.map(z => [z.id, z]));
+  // E-shop do přehledu patří, když je aktivní nebo má v období faktury či objednávky.
+  for (const e of eshopy) {
+    const id = `eshop:${e.slug}`;
+    if (!podleId.has(id) && (e.active || objednavky[e.slug])) {
+      podleId.set(id, { id, druh: 'prijem', eshop: e.slug, celkem: 0, pocet: 0, cizi: 0, bezKurzu: 0, dph: 0, rada: {}, radaDph: {} });
+    }
+  }
+
+  const vystup = seradZdroje([...podleId.values()], eshopy).map(z => {
+    const e = z.eshop ? eshopy.find(x => x.slug === z.eshop) : null;
+    const pevny = ZDROJE_FINANCI[z.id] || {};
+    const obj = e ? objednavky[e.slug] : null;
+    return {
+      id: z.id, druh: z.druh,
+      nazev: e ? e.name : pevny.nazev,
+      popis: e ? 'Faktury k objednávkám e-shopu' : pevny.popis,
+      odkaz: e ? `/ucetnictvi/objednavky?eshop=${encodeURIComponent(e.slug)}` : pevny.odkaz,
+      eshop: e ? { slug: e.slug, barva: e.barva, logo: e.logo, iniciala: e.iniciala } : null,
+      celkem: halere(z.celkem), pocet: z.pocet, cizi: z.cizi, bezKurzu: z.bezKurzu, dph: halere(z.dph),
+      rada: radaZdroje(z, kroky), radaDph: radaZdroje(z, kroky, 'radaDph'),
+      predchozi: halere(predPodleId[z.id]?.celkem), predchoziDph: halere(predPodleId[z.id]?.dph),
+      poSplatnosti: poSplatnosti[z.id] || 0,
+      objednavky: e ? {
+        pocet: obj?.pocet || 0, obrat: halere(obj?.obrat), ceka: obj?.ceka || 0,
+        rada: radaPodleKroku(obj?.rada || {}, kroky),
+        predchozi: predObjednavky[e.slug]?.pocet || 0,
+      } : null,
+    };
+  });
+
+  return {
+    obdobi: { ...obdobi, dnes }, predchozi, krok, kroky,
+    zdroje: vystup, upominky: upominky.n,
+  };
+}
+
+function nactiEshopy(sql) {
+  return sql`SELECT id, slug, name, active, logo_mark_url, color_primary FROM shops
+              ORDER BY (slug = 'toneracek') DESC, id`.then(r => r.map(sVzhledem));
+}
+
+/** Příjmy (fakturace, pak e-shopy v pořadí tabulky) před náklady. */
+function seradZdroje(zdroje, eshopy) {
+  const poradi = (z) => (z.id === 'fakturace' ? 0 : z.eshop ? 1 + eshopy.findIndex(e => e.slug === z.eshop) : 100);
+  return zdroje.sort((a, b) => (a.druh === b.druh ? poradi(a) - poradi(b) : a.druh === 'prijem' ? -1 : 1));
+}
+
+// ── Finanční přehled: rok, banka, neuhrazené faktury ─────────────
+
+/**
+ * Rok, do kterého patří konec období (budoucí rok se nebere), po měsících
+ * a zdrojích. Srovnává se s předchozím rokem; letošek jen do stejného dne.
+ */
+export async function rokFinanci(sql, obdobi, dnes) {
+  const rok = Math.min(Number(obdobi.do.slice(0, 4)), Number(dnes.slice(0, 4)));
+  const od = `${rok}-01-01`;
+  const doDne = `${rok}-12-31`;
+  const predchozi = predchoziObdobi(od, doDne, dnes);
+  const { kroky } = krokyObdobi(od, doDne, dnes);
+  const [zdroje, predZdroje] = await Promise.all([
+    financePoZdrojich(sql, od, doDne, 'month'),
+    financePoZdrojich(sql, predchozi.od, predchozi.do, 'month'),
+  ]);
+  const ids = new Set([...zdroje, ...predZdroje].map(z => z.id));
+  const podle = (pole) => Object.fromEntries(pole.map(z => [z.id, z]));
+  const ted = podle(zdroje);
+  const pred = podle(predZdroje);
+  return {
+    rok, rozsah: dnes >= od && dnes < doDne ? rozsahCesky(od, dnes) : rozsahCesky(od, doDne), predchozi, kroky,
+    zdroje: [...ids].map(id => ({
+      id,
+      celkem: halere(ted[id]?.celkem), dph: halere(ted[id]?.dph),
+      rada: radaZdroje(ted[id], kroky), radaDph: radaZdroje(ted[id], kroky, 'radaDph'),
+      predchozi: halere(pred[id]?.celkem), predchoziDph: halere(pred[id]?.dph),
+    })),
+  };
+}
+
+/** Pohyb na účtu v korunách: eurový účet se přepočítá kurzem ČNB ke dni pohybu. */
+const pohybCzk = sql => sql`castka_czk(t.amount, t.currency, t.transaction_date)`;
+
+/**
+ * Pohyby na bankovních účtech v období: příjmy a výdaje po krocích grafu,
+ * součty předchozího období a pět největších příjmů a výdajů.
+ */
+export async function bankaVObdobi(sql, od, doDne, krok, kroky, predchozi) {
+  const [rady, [pred], nejvetsi] = await Promise.all([
+    sql`SELECT to_char(date_trunc(${krok}, t.transaction_date::timestamp), 'YYYY-MM-DD') AS b,
+               COALESCE(SUM(${pohybCzk(sql)}) FILTER (WHERE t.type = 'credit'), 0)::float8 AS prijem,
+               COALESCE(SUM(${pohybCzk(sql)}) FILTER (WHERE t.type = 'debit'), 0)::float8 AS vydej,
+               COUNT(*) FILTER (WHERE t.type = 'credit')::int AS n_prijem,
+               COUNT(*) FILTER (WHERE t.type = 'debit')::int AS n_vydej,
+               COUNT(*) FILTER (WHERE ${pohybCzk(sql)} IS NULL)::int AS bez_kurzu
+          FROM accounting_bank_transactions t
+         WHERE t.transaction_date BETWEEN ${od} AND ${doDne}
+         GROUP BY 1`,
+    sql`SELECT COALESCE(SUM(${pohybCzk(sql)}) FILTER (WHERE t.type = 'credit'), 0)::float8 AS prijem,
+               COALESCE(SUM(${pohybCzk(sql)}) FILTER (WHERE t.type = 'debit'), 0)::float8 AS vydej
+          FROM accounting_bank_transactions t
+         WHERE t.transaction_date BETWEEN ${predchozi.od} AND ${predchozi.do}`,
+    sql`SELECT * FROM (
+          SELECT t.type, t.counterparty_name, t.message, t.transaction_date, t.amount, t.currency,
+                 ${pohybCzk(sql)}::float8 AS czk,
+                 row_number() OVER (PARTITION BY t.type ORDER BY ${pohybCzk(sql)} DESC NULLS LAST, t.id) AS poradi
+            FROM accounting_bank_transactions t
+           WHERE t.transaction_date BETWEEN ${od} AND ${doDne}
+        ) x WHERE poradi <= 5 ORDER BY type, poradi`,
+  ]);
+  const prijem = {};
+  const vydej = {};
+  let nPrijem = 0;
+  let nVydej = 0;
+  let bezKurzu = 0;
+  for (const r of rady) {
+    prijem[r.b] = r.prijem;
+    vydej[r.b] = r.vydej;
+    nPrijem += r.n_prijem;
+    nVydej += r.n_vydej;
+    bezKurzu += r.bez_kurzu;
+  }
+  const pohyb = (r) => ({
+    nazev: (r.counterparty_name || '').trim() || (r.message || '').trim() || 'Bez protistrany',
+    zprava: r.counterparty_name ? (r.message || '').trim() : '',
+    datum: jenDatum(r.transaction_date), czk: r.czk, castka: Number(r.amount), mena: r.currency || 'CZK',
+  });
+  return {
+    prijmy: halere(Object.values(prijem).reduce((a, b) => a + b, 0)),
+    vydaje: halere(Object.values(vydej).reduce((a, b) => a + b, 0)),
+    pocetPrijmu: nPrijem, pocetVydaju: nVydej, bezKurzu,
+    radaPrijmu: radaPodleKroku(prijem, kroky), radaVydaju: radaPodleKroku(vydej, kroky),
+    predchoziPrijmy: halere(pred.prijem), predchoziVydaje: halere(pred.vydej),
+    nejvetsiPrijmy: nejvetsi.filter(r => r.type === 'credit').map(pohyb),
+    nejvetsiVydaje: nejvetsi.filter(r => r.type === 'debit').map(pohyb),
+  };
+}
+
+/**
+ * Neuhrazené faktury teď (bez ohledu na období): pohledávky = vydané,
+ * závazky = přijaté; každé celkem a z toho po splatnosti.
+ */
+export async function neuhrazeneFaktury(sql) {
+  const rows = await sql`
+    SELECT f.type,
+           COUNT(*)::int AS n,
+           COALESCE(SUM(castka_czk(f.total_amount, f.currency, COALESCE(f.taxable_date, f.issue_date))), 0)::float8 AS v,
+           COUNT(*) FILTER (WHERE f.status = 'Po splatnosti')::int AS n_po,
+           COALESCE(SUM(castka_czk(f.total_amount, f.currency, COALESCE(f.taxable_date, f.issue_date)))
+             FILTER (WHERE f.status = 'Po splatnosti'), 0)::float8 AS v_po
+      FROM accounting_invoices f
+     WHERE f.type IN ('issued', 'received') AND f.status IN ('Nezaplacena', 'Po splatnosti')
+     GROUP BY f.type`;
+  const typ = (t) => {
+    const r = rows.find(x => x.type === t);
+    return { pocet: r?.n || 0, castka: halere(r?.v), poSplatnosti: { pocet: r?.n_po || 0, castka: halere(r?.v_po) } };
+  };
+  return { pohledavky: typ('issued'), zavazky: typ('received') };
+}
+
+/** Všechno pro Finanční přehled: data Finance + rok, banka a neuhrazené faktury. */
+export async function dataFinancnihoPrehledu(sql, query, ted = new Date()) {
+  const dnes = prazskyCas(ted).datum;
+  const obdobi = obdobiPrehledu(query, dnes);
+  const predchozi = predchoziObdobi(obdobi.od, obdobi.do, dnes);
+  const { krok, kroky } = krokyObdobi(obdobi.od, obdobi.do, dnes);
+  const [finance, rok, banka, neuhrazeno] = await Promise.all([
+    dataFinanci(sql, query, ted),
+    rokFinanci(sql, obdobi, dnes),
+    bankaVObdobi(sql, obdobi.od, obdobi.do, krok, kroky, predchozi),
+    neuhrazeneFaktury(sql),
+  ]);
+  return { ...finance, rok, banka, neuhrazeno };
 }

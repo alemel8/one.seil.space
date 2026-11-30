@@ -1,0 +1,20 @@
+<%#
+  Karta grafu příjmů a výdajů po krocích nebo kumulativně (tržby a náklady,
+  pohyby na účtu). Kreslí public/js/domov.js podle data-graf.
+
+    include('../includes/prehled-graf', { graf, canvas, titulek, oblast, styl })
+-%>
+<div class="dc dc-graf" data-finance style="grid-area:<%= oblast %>;<%= typeof styl === 'string' ? styl : '' %>">
+  <div class="dc-hlava">
+    <div>
+      <h2 class="dc-titulek"><%= titulek %></h2>
+      <div class="dc-legenda" data-legenda="<%= graf %>"></div>
+    </div>
+    <div class="domov-segment maly" role="group" aria-label="Zobrazení grafu">
+      <button type="button" data-graf="<%= graf %>" data-rezim="kroky" aria-pressed="true">Po dnech</button>
+      <button type="button" data-graf="<%= graf %>" data-rezim="kumulativne" aria-pressed="false">Kumulativně</button>
+    </div>
+  </div>
+  <div class="dc-plocha"><canvas id="<%= canvas %>" role="img" aria-label="<%= titulek %>"></canvas></div>
+  <table class="sr-only" data-tabulka="<%= graf %>"></table>
+</div>

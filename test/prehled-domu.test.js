@@ -11,8 +11,8 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import postgres from 'postgres';
 import {
-  aplikaceVOkne, historieServeru, krokyObdobi, nazevObdobi, obdobiPrehledu,
-  oknoMonitoringu, predchoziObdobi, radaPodleKroku, stavServeru,
+  aplikaceVOkne, bankaVObdobi, historieServeru, krokyObdobi, nazevObdobi, neuhrazeneFaktury,
+  obdobiPrehledu, oknoMonitoringu, predchoziObdobi, radaPodleKroku, stavServeru,
 } from '../src/prehled-domu.js';
 import { financePoZdrojich, naklady, trzby } from '../src/finance.js';
 import { PRESKOCIT, lokalniDatabaze, prihlas, pozadavky, serverBezi } from './pomocnici/server.js';
@@ -30,6 +30,8 @@ describe('období přehledu', () => {
     assert.deepEqual(pick(obdobiPrehledu({ obdobi: 'tento-rok' }, DNES)), ['2026-01-01', '2026-12-31', 'Rok 2026']);
     assert.deepEqual(pick(obdobiPrehledu({ obdobi: '30-dni' }, DNES)), ['2026-10-31', '2026-11-29', 'Posledních 30 dní']);
     assert.deepEqual(pick(obdobiPrehledu({ obdobi: '2026-02' }, DNES)), ['2026-02-01', '2026-02-28', 'Únor 2026']);
+    assert.deepEqual(pick(obdobiPrehledu({ obdobi: '12-mesicu' }, DNES)), ['2025-12-01', '2026-11-30', 'Posledních 12 měsíců']);
+    assert.deepEqual(pick(obdobiPrehledu({ obdobi: '12-mesicu' }, '2026-01-15')), ['2025-02-01', '2026-01-31', 'Posledních 12 měsíců'], 'přes přelom roku');
   });
 
   test('vlastní období: prohozené meze se srovnají, příliš dlouhé a nesmysl padnou na tento měsíc', () => {
@@ -66,6 +68,11 @@ describe('srovnání s předchozím obdobím', () => {
     assert.deepEqual(rozsah(predchoziObdobi('2026-01-01', '2026-12-31', DNES)), ['2025-01-01', '2025-11-29']);
     assert.deepEqual(rozsah(predchoziObdobi('2025-01-01', '2025-12-31', DNES)), ['2024-01-01', '2024-12-31']);
     assert.deepEqual(rozsah(predchoziObdobi('2026-10-31', '2026-11-29', DNES)), ['2026-10-01', '2026-10-30']);
+  });
+
+  test('běžící obecný rozsah proti stejnému kusu stejně dlouhého období před ním', () => {
+    // 12 měsíců 1. 12. 2025 – 30. 11. 2026, dnes 20. 11.: začátky si odpovídají
+    assert.deepEqual(rozsah(predchoziObdobi('2025-12-01', '2026-11-30', '2026-11-20')), ['2024-12-01', '2025-11-20']);
   });
 });
 
@@ -132,6 +139,7 @@ describe('finance po zdrojích', { skip: PRESKOCIT }, () => {
   let sql;
   let shopId;
   let userId;
+  let uctId;
 
   before(async () => {
     sql = postgres(lokalniDatabaze(), { max: 2, onnotice: () => {} });
@@ -140,10 +148,14 @@ describe('finance po zdrojích', { skip: PRESKOCIT }, () => {
     await sql`INSERT INTO shop_orders (id, shop_id, order_number, total_price, status, created_at)
               VALUES (${`pd-o1-${r}`}, ${shopId}, '1', 1210, 'Přijata', '2033-05-09 12:00+02'),
                      (${`pd-o2-${r}`}, ${shopId}, '2', 500, 'Stornována', '2033-05-10 12:00+02')`;
-    await sql`INSERT INTO accounting_invoices (id, type, number, issue_date, total_amount, order_id, status)
-              VALUES (${`pd-e-${r}`}, 'issued', ${`PDE${r}`}, '2033-05-09', 1210, ${`pd-o1-${r}`}, 'Zaplacena'),
-                     (${`pd-v-${r}`}, 'issued', ${`PDV${r}`}, '2033-05-20', 5000, NULL, 'Po splatnosti'),
-                     (${`pd-p-${r}`}, 'received', ${`PDP${r}`}, '2033-05-05', 800, NULL, 'Zaplacena')`;
+    await sql`INSERT INTO accounting_invoices (id, type, number, issue_date, total_amount, vat_amount, order_id, status)
+              VALUES (${`pd-e-${r}`}, 'issued', ${`PDE${r}`}, '2033-05-09', 1210, 210, ${`pd-o1-${r}`}, 'Zaplacena'),
+                     (${`pd-v-${r}`}, 'issued', ${`PDV${r}`}, '2033-05-20', 5000, 0, NULL, 'Po splatnosti'),
+                     (${`pd-p-${r}`}, 'received', ${`PDP${r}`}, '2033-05-05', 800, 120, NULL, 'Zaplacena')`;
+    [{ id: uctId }] = await sql`INSERT INTO accounting_bank_accounts (name) VALUES (${`PD ${r}`}) RETURNING id`;
+    await sql`INSERT INTO accounting_bank_transactions (bank_account_id, type, amount, counterparty_name, transaction_date) VALUES
+      (${uctId}, 'credit', 1000, 'Klient A', '2033-05-02'), (${uctId}, 'credit', 3000, 'Klient B', '2033-05-12'),
+      (${uctId}, 'debit', 700, 'Dodavatel', '2033-05-13'), (${uctId}, 'credit', 999, 'Mimo', '2033-04-30')`;
     await sql`INSERT INTO receipts (vendor, total_amount, receipt_date) VALUES (${`PD ${r}`}, 120, '2033-05-06')`;
     await sql`INSERT INTO hr_payroll_runs (id, user_id, period, company_cost) VALUES (${`pd-m-${r}`}, ${userId}, '2033-05-01', 900)`;
     await sql`INSERT INTO hr_payroll_items (id, user_id, kind, paid_on, amount, description)
@@ -154,6 +166,10 @@ describe('finance po zdrojích', { skip: PRESKOCIT }, () => {
   after(async () => {
     if (!sql) return;
     await sql`DELETE FROM accounting_invoices WHERE id LIKE ${`pd-%-${r}`}`;
+    if (uctId) {
+      await sql`DELETE FROM accounting_bank_transactions WHERE bank_account_id = ${uctId}`;
+      await sql`DELETE FROM accounting_bank_accounts WHERE id = ${uctId}`;
+    }
     await sql`DELETE FROM shop_orders WHERE shop_id = ${shopId}`;
     await sql`DELETE FROM shops WHERE id = ${shopId}`;
     await sql`DELETE FROM receipts WHERE vendor = ${`PD ${r}`}`;
@@ -178,6 +194,38 @@ describe('finance po zdrojích', { skip: PRESKOCIT }, () => {
     assert.ok(podle.fakturace.celkem === 5000);
     assert.equal(podle.mzdy.celkem, 1200, 'mzda + odměna, bez zálohy');
     assert.deepEqual(Object.keys(podle[`eshop:pd-${r}`].rada), ['2033-05-09'], 'týden od pondělí 9. 5. 2033');
+  });
+
+  test('DPH po zdrojích sedí s dosavadním součtem DPH faktur', async () => {
+    const zdroje = await financePoZdrojich(sql, OD, DO, 'month');
+    const [{ vystup, vstup }] = await sql`
+      SELECT COALESCE(SUM(castka_czk(vat_amount, currency, COALESCE(taxable_date, issue_date))) FILTER (WHERE type = 'issued'), 0)::float8 AS vystup,
+             COALESCE(SUM(castka_czk(vat_amount, currency, COALESCE(taxable_date, issue_date))) FILTER (WHERE type = 'received'), 0)::float8 AS vstup
+        FROM accounting_invoices WHERE issue_date BETWEEN ${OD} AND ${DO}`;
+    const dph = (druh) => zdroje.filter(z => z.druh === druh).reduce((s, z) => s + z.dph, 0);
+    assert.equal(dph('prijem'), vystup);
+    assert.equal(dph('naklad'), vstup);
+    assert.equal(zdroje.find(z => z.id === `eshop:pd-${r}`).dph, 210);
+  });
+
+  test('banka: příjmy a výdaje v období po krocích, největší pohyby', async () => {
+    const { krok, kroky } = krokyObdobi(OD, DO, '2033-06-15');
+    const b = await bankaVObdobi(sql, OD, DO, krok, kroky, { od: '2033-04-01', do: '2033-04-30' });
+    // Jiné testy v květnu 2033 pohyby nezakládají; dubnový pohyb do období nepatří.
+    assert.equal(b.prijmy, 4000);
+    assert.equal(b.vydaje, 700);
+    assert.equal(b.pocetPrijmu, 2);
+    assert.ok(b.predchoziPrijmy >= 999);
+    assert.equal(b.radaPrijmu.length, 31);
+    assert.equal(b.radaPrijmu[11], 3000, '12. 5. je dvanáctý den');
+    assert.deepEqual(b.nejvetsiPrijmy.map(p => p.nazev), ['Klient B', 'Klient A']);
+  });
+
+  test('neuhrazené faktury: celkem a z toho po splatnosti', async () => {
+    const n = await neuhrazeneFaktury(sql);
+    assert.ok(n.pohledavky.pocet >= n.pohledavky.poSplatnosti.pocet);
+    assert.ok(n.pohledavky.poSplatnosti.pocet >= 1, 'testovací faktura po splatnosti');
+    assert.ok(n.pohledavky.castka >= 5000);
   });
 });
 
@@ -262,6 +310,33 @@ describe('přístup k datům přehledu', { skip: PRESKOCIT }, () => {
     assert.match(html, /Rychlé odkazy/);
     assert.equal((await bezMonitoringu.get('/api/prehled/monitoring')).status, 403);
     assert.equal((await bezMonitoringu.get('/api/prehled/finance')).status, 200);
+  });
+
+  test('Finanční přehled: tři stránky v rámci přehledu, data s rokem, bankou a neuhrazenými', async () => {
+    const res = await admin.get('/ucetnictvi/prehled?strana=cashflow');
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    for (const s of ['prehled', 'cashflow', 'splatnost']) assert.match(html, new RegExp(`id="strana-${s}"`));
+    assert.match(html, /data-api="\/api\/ucetnictvi\/prehled"/);
+    assert.match(html, /id="tab-cashflow"[^>]*aria-selected="true"/);
+    const d = JSON.parse(html.split('id="domovData">')[1].split('</script>')[0]).finance;
+    for (const klic of ['rok', 'banka', 'neuhrazeno', 'zdroje']) assert.ok(d[klic], klic);
+  });
+
+  test('Finanční přehled: starý odkaz ?rok=&mesic= otevře týž měsíc', async () => {
+    const html = await (await admin.get('/ucetnictvi/prehled?rok=2026&mesic=9')).text();
+    const d = JSON.parse(html.split('id="domovData">')[1].split('</script>')[0]).finance;
+    assert.equal(d.obdobi.obdobi, '2026-09');
+    assert.equal(d.obdobi.od, '2026-09-01');
+  });
+
+  test('API Finančního přehledu jen s právem k Finančnímu přehledu', async () => {
+    const res = await admin.get('/api/ucetnictvi/prehled?obdobi=2026-10');
+    assert.equal(res.status, 200);
+    const d = await res.json();
+    assert.equal(d.obdobi.od, '2026-10-01');
+    assert.equal(d.banka.radaPrijmu.length, 31);
+    assert.equal((await bezFinanci.get('/api/ucetnictvi/prehled')).status, 403);
   });
 
   test('monitoring: aplikace se stavovým pruhem po 48 úsecích', async () => {

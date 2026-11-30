@@ -1,10 +1,21 @@
 <%#
   Karta faktur po splatnosti na finančním přehledu: nejstarší řádky a odkaz na celý
-  seznam s filtrem. pocet je z COUNT, faktury jsou jen začátek seznamu.
+  seznam s filtrem. pocet je z COUNT, faktury jsou jen začátek seznamu. Bez faktur
+  po splatnosti ukáže, že je vše v pořádku.
 %>
-<div class="card">
-  <div class="card-header"><span class="pole-varovani">⚠ <%= nadpis %> (<%= pocet.toLocaleString('cs-CZ') %>)</span></div>
-  <div class="table-wrapper" style="border:none;border-radius:0;box-shadow:none;">
+<div class="dc fp-splatnost-karta">
+  <div class="dc-hlava">
+    <h2 class="dc-titulek"><span class="<%= pocet ? 'pole-varovani' : '' %>"><%= pocet ? '⚠ ' : '' %><%= nadpis %> (<%= pocet.toLocaleString('cs-CZ') %>)</span></h2>
+    <% if (pocet > faktury.length) { %>
+    <a href="<%= seznam %>?status=Po%20splatnosti" class="domov-sekce-odkaz">Zobrazit všechny (<%= pocet.toLocaleString('cs-CZ') %>)</a>
+    <% } else if (faktury.length) { %>
+    <span class="dc-pozn">od nejstarší splatnosti</span>
+    <% } %>
+  </div>
+  <% if (!faktury.length) { %>
+  <div class="fp-prazdne">Nic po splatnosti.</div>
+  <% } else { %>
+  <div class="fp-tabulka-obal">
     <table class="data-table">
       <thead><tr><th>Číslo</th><th><%= sloupecProtistrana %></th><th>Splatnost</th><th class="num">Celkem</th></tr></thead>
       <tbody>
@@ -18,11 +29,6 @@
         <% }) %>
       </tbody>
     </table>
-  </div>
-  <% if (pocet > faktury.length) { %>
-  <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 16px;padding:10px 16px;border-top:1px solid var(--border);font-size:13px;">
-    <span style="color:var(--text-secondary);"><%= faktury.length %> nejstarších</span>
-    <a href="<%= seznam %>?status=Po%20splatnosti" style="color:var(--link);font-weight:600;">Zobrazit všechny (<%= pocet.toLocaleString('cs-CZ') %>)</a>
   </div>
   <% } %>
 </div>

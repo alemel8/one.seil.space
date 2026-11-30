@@ -1,0 +1,26 @@
+<%#
+  Karta zdrojů: příjmy jako pruhy, náklady jako prstenec. Klik na zdroj ho
+  vypne nebo zapne (public/js/domov.js).
+
+    include('../includes/prehled-zdroje', { oblast, styl })
+-%>
+<div class="dc dc-zdroje" data-finance style="grid-area:<%= oblast %>;<%= typeof styl === 'string' ? styl : '' %>">
+  <div class="dc-hlava">
+    <h2 class="dc-titulek">Zdroje</h2>
+    <span class="dc-pozn">Klikem zdroj vypnete nebo zapnete</span>
+  </div>
+  <div class="dz">
+    <div class="dz-sloupec">
+      <div class="dz-nadpis">Příjmy <b data-soucet="prijem"></b></div>
+      <ul class="dz-seznam" data-seznam="prijem"></ul>
+    </div>
+    <div class="dz-sloupec">
+      <div class="dz-nadpis">Náklady</div>
+      <div class="dz-kolac">
+        <canvas id="kolacNakladu" role="img" aria-label="Struktura nákladů"></canvas>
+        <div class="dz-stred"><b data-soucet="naklad">–</b><span>celkem</span></div>
+      </div>
+      <ul class="dz-seznam" data-seznam="naklad"></ul>
+    </div>
+  </div>
+</div>

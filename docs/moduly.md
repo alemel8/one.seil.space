@@ -102,7 +102,8 @@ Trigramové indexy (`pg_trgm`) až kdyby data nebo logy ukázaly potřebu;
 | `POST /ucetnictvi/banka/:id/zrusit-parovani` | Zrušit párování |
 | `GET /ucetnictvi/banka/import` | Formulář pro import CSV |
 | `POST /ucetnictvi/banka/import` | Zpracování Fio CSV souboru |
-| `GET /ucetnictvi/prehled` | Přehled účetnictví (souhrn) |
+| `GET /ucetnictvi/prehled` | Finanční přehled: stránky Přehled, Cash flow a Po splatnosti (`?strana=`), období jako na domovské stránce (`?obdobi=`, staré `?rok=&mesic=` vede na týž měsíc) |
+| `GET /api/ucetnictvi/prehled` | Data Finančního přehledu za období (JSON, jen s právem `ucetnictvi.prehled`) |
 | `GET /ucetnictvi/objednavky` | Seznam objednávek |
 | `GET /ucetnictvi/objednavky/export.csv` | CSV export objednávek |
 | `GET /api/banka/doklady` | API: doklady pro autocomplete párování |
@@ -1005,6 +1006,15 @@ vešel se vzorec do šablony; se čtyřmi zdroji by se kopie rozešly.
 Do cashflow se nepřidává nic: mzdy i zálohy z účtu už odešly a banka je vidí,
 takže by se počítaly dvakrát. Mzda se řadí do měsíce, **za který je**, ne podle
 data výplaty.
+
+Finanční přehled stojí na týchž datech jako sekce Finance domovské stránky
+(`dataFinanci` v `src/prehled-domu.js`) a přidává k nim rok po měsících se
+srovnáním s loňskem, pohyby na bankovních účtech v období (`bankaVObdobi`,
+eurový účet kurzem ČNB ke dni pohybu) a neuhrazené faktury teď
+(`neuhrazeneFaktury`). Šablony obou stránek sdílí lištu, kartu s číslem,
+graf a zdroje (`views/includes/prehled-*.ejs`). Graf cash flow je od
+30. 11. 2026 z bankovních pohybů; `GET /api/cashflow` (faktury a účtenky po
+měsících) zůstává, stránka ho už nevolá.
 
 Konzumuje to `/ucetnictvi/prehled` (`src/routes/accounting.js`) i domovská
 stránka (`src/routes/dashboard.js`). Dlaždice Náklady si nese popisek, z čeho

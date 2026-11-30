@@ -1,7 +1,10 @@
-// Domovská stránka (views/pages/home.ejs): Finance a Monitoring.
+// Přehledy v rámci domovské stránky: domovská stránka (views/pages/home.ejs,
+// Finance a Monitoring) a Finanční přehled (views/pages/accounting/prehled.ejs).
+// Co na stránce není, se nekreslí – každá část hledá své prvky.
 //
 // Data přijdou vložená ve stránce (#domovData), změna období si je stáhne
-// z /api/prehled/finance a monitoring se obnovuje sám každou minutu.
+// z adresy v data-api (/api/prehled/finance, /api/ucetnictvi/prehled)
+// a monitoring se obnovuje sám každou minutu.
 // Filtr zdrojů se počítá tady: server pošle každý zdroj zvlášť i s řadou
 // do grafu, takže zapnutí a vypnutí zdroje je okamžité. Vypnuté zdroje si
 // prohlížeč pamatuje (localStorage), období je v adrese.
@@ -80,6 +83,7 @@
       faktury: g('--g-faktury'), uctenky: g('--g-uctenky'), mzdy: g('--g-mzdy'),
       ram: g('--g-ram'), cpu: g('--g-cpu'), disk: g('--g-disk'),
       mrizka: g('--g-mrizka'), osa: g('--g-osa'), popisky: g('--g-popisky'), plocha: g('--g-plocha'),
+      slate: g('--slate') || '#8A93A3',
     };
   }
   nactiBarvy();
@@ -167,12 +171,13 @@
       const krok = w / n;
       const sirka = Math.max(1.5, Math.min(10, krok * 0.62));
       xBodu = (i) => krok * i + krok / 2;
+      const nula = y(0);
       for (let i = 0; i < n; i++) {
         const v = hodnoty[i];
         if (v == null || budouci[i]) continue;
-        const vyska = Math.max(v > 0 ? 2 : 0, h - pad - y(v));
+        const vyska = Math.max(v !== 0 ? 2 : 0, Math.abs(nula - y(v)));
         svg.appendChild(svgEl('rect', {
-          x: xBodu(i) - sirka / 2, y: h - pad - vyska, width: sirka, height: vyska, rx: Math.min(2, sirka / 2), fill: barva, opacity: 0.85,
+          x: xBodu(i) - sirka / 2, y: v >= 0 ? nula - vyska : nula, width: sirka, height: vyska, rx: Math.min(2, sirka / 2), fill: barva, opacity: v >= 0 ? 0.85 : 0.5,
         }));
       }
     } else {
@@ -328,7 +333,7 @@
       s.hidden = !ano;
       s.inert = !ano;
     }
-    for (const f of $$('[data-filtry]')) f.hidden = f.dataset.filtry !== nova;
+    for (const f of $$('[data-filtry]')) f.hidden = !f.dataset.filtry.split(' ').includes(nova);
     zavriPanely();
     posunUkazatel();
     zapisAdresu();
@@ -362,10 +367,10 @@
       p.set('obdobi', F.obdobi.obdobi);
       if (F.obdobi.obdobi === 'vlastni') { p.set('od', F.obdobi.od); p.set('do', F.obdobi.do); }
     }
-    if (strana !== 'prehled') p.set('strana', strana);
-    if (oknoDetailu !== 24) p.set('okno', String(oknoDetailu));
+    if (taby.length && strana !== taby[0].dataset.strana) p.set('strana', strana);
+    if (data.monitoring && oknoDetailu !== 24) p.set('okno', String(oknoDetailu));
     const q = p.toString();
-    history.replaceState(history.state, '', q ? `/?${q}` : '/');
+    history.replaceState(history.state, '', q ? `${location.pathname}?${q}` : location.pathname);
   }
 
   // ── Vyskakovací panely ────────────────────────────────────────
@@ -406,11 +411,16 @@
   const grafy = {};
   const KLIC_ZDROJU = 'seil-domov-vypnute-zdroje';
   const vypnute = new Set(nacti(KLIC_ZDROJU, []));
-  let rezimGrafu = nacti('seil-domov-rezim-grafu', 'kroky') === 'kumulativne' ? 'kumulativne' : 'kroky';
+  // Režim každého grafu příjmů a výdajů zvlášť (tržby a náklady, pohyby na účtu).
+  const KLICE_REZIMU = { finance: 'seil-domov-rezim-grafu', banka: 'seil-prehled-rezim-banky' };
+  const rezimy = {};
+  for (const g of Object.keys(KLICE_REZIMU)) rezimy[g] = nacti(KLICE_REZIMU[g], 'kroky') === 'kumulativne' ? 'kumulativne' : 'kroky';
 
   const zapnuty = (z) => !vypnute.has(z.id);
   const soucet = (pole, f) => pole.reduce((s, x) => s + (f(x) || 0), 0);
-  const souctyRad = (zdroje, kroky) => kroky.map((_, i) => soucet(zdroje, z => z.rada[i]));
+  const souctyRad = (zdroje, kroky, klic = 'rada') => kroky.map((_, i) => soucet(zdroje, z => z[klic] && z[klic][i]));
+  // Zdroj roku nese jen id; příjem je fakturace a každý e-shop.
+  const jePrijem = (id) => id === 'fakturace' || id.startsWith('eshop:');
 
   function spocitej() {
     const F = data.finance;
@@ -420,12 +430,17 @@
     const budouci = F.kroky.map(k => k.budouci);
     const radaPrijmu = souctyRad(prijmy, F.kroky);
     const radaNakladu = souctyRad(naklady, F.kroky);
+    const dphVystup = souctyRad(prijmy, F.kroky, 'radaDph');
+    const dphVstup = souctyRad(naklady, F.kroky, 'radaDph');
     return {
       F, prijmy, naklady, eshopy, budouci,
       trzby: soucet(prijmy, z => z.celkem), predTrzby: soucet(prijmy, z => z.predchozi),
       nakl: soucet(naklady, z => z.celkem), predNakl: soucet(naklady, z => z.predchozi),
       radaPrijmu, radaNakladu,
       radaZisku: radaPrijmu.map((v, i) => v - radaNakladu[i]),
+      dphVystup: soucet(prijmy, z => z.dph), dphVstup: soucet(naklady, z => z.dph),
+      predDph: soucet(prijmy, z => z.predchoziDph) - soucet(naklady, z => z.predchoziDph),
+      radaDph: dphVystup.map((v, i) => v - dphVstup[i]),
       objednavky: soucet(eshopy, z => z.objednavky.pocet), predObjednavky: soucet(eshopy, z => z.objednavky.predchozi),
       obrat: soucet(eshopy, z => z.objednavky.obrat),
       radaObjednavek: F.kroky.map((_, i) => soucet(eshopy, z => z.objednavky.rada[i])),
@@ -438,24 +453,25 @@
 
   const SIPKA_NAHORU = '<svg viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><path d="M6 2l4 6H2z"/></svg>';
   const SIPKA_DOLU = '<svg viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><path d="M6 10L2 4h8z"/></svg>';
-  function zmena(e, ted, predtim, rustJeDobry, popisPredtim) {
+  /** Změna proti předchozímu období; rustJeDobry null = bez barvy (DPH). */
+  function zmena(e, ted, predtim, rustJeDobry, popisPredtim, rozsah) {
     e.className = 'dk-zmena';
     e.removeAttribute('title');
     if (!predtim && !ted) { e.replaceChildren(); return; }
     if (!predtim) {
       e.textContent = 'nové';
-      e.title = `V období ${data.finance.predchozi.rozsah} nic`;
+      e.title = `V období ${rozsah} nic`;
       return;
     }
     const pct = ((ted - predtim) / Math.abs(predtim)) * 100;
     const nahoru = pct >= 0;
     e.innerHTML = nahoru ? SIPKA_NAHORU : SIPKA_DOLU;
     e.appendChild(document.createTextNode(`${Math.abs(pct) >= 1000 ? '>999' : DES1.format(Math.abs(pct)).replace(/,0$/, '')} %`));
-    if (Math.abs(pct) >= 0.5) e.classList.add(nahoru === rustJeDobry ? 'dobre' : 'spatne');
-    e.title = `Proti ${data.finance.predchozi.rozsah}: ${popisPredtim(predtim)}`;
+    if (rustJeDobry !== null && Math.abs(pct) >= 0.5) e.classList.add(nahoru === rustJeDobry ? 'dobre' : 'spatne');
+    e.title = `Proti ${rozsah}: ${popisPredtim(predtim)}`;
   }
 
-  function nastavKpi(klic, hodnota, format, popis, predtim, rustJeDobry, formatPred, spark) {
+  function nastavKpi(klic, hodnota, format, popis, predtim, rustJeDobry, formatPred, spark, rozsah) {
     const k = $(`[data-kpi="${klic}"]`);
     if (!k) return;
     const h = $('[data-hodnota]', k);
@@ -465,8 +481,8 @@
     p.textContent = popis.text || ' ';
     p.classList.toggle('varovani', Boolean(popis.varovani));
     p.title = popis.text || '';
-    zmena($('[data-zmena]', k), hodnota || 0, predtim, rustJeDobry, formatPred);
-    if (hodnota == null) $('[data-zmena]', k).replaceChildren();
+    zmena($('[data-zmena]', k), hodnota || 0, predtim, rustJeDobry, formatPred, rozsah || data.finance.predchozi.rozsah);
+    if (hodnota == null || predtim == null) $('[data-zmena]', k).replaceChildren();
     kresliSpark($('[data-spark]', k), spark);
   }
 
@@ -487,6 +503,10 @@
       { text: s.trzby > 0 ? `Marže ${DES1.format((zisk / s.trzby) * 100)} %` : 'Tržby − náklady' },
       s.predTrzby - s.predNakl, true, kc,
       { hodnoty: s.radaZisku, popisky, budouci: s.budouci, barva: '#14E6E6', format: kc, nazev: 'Hrubý zisk' });
+    nastavKpi('dph', s.dphVystup - s.dphVstup, kc,
+      { text: `Výstup ${kcKratce(s.dphVystup)} · vstup ${kcKratce(s.dphVstup)}` },
+      s.predDph, null, kc,
+      { hodnoty: s.radaDph, popisky, budouci: s.budouci, barva: B.slate, format: kc, nazev: 'DPH k odvodu' });
     nastavKpi('objednavky', s.eshopy.length ? s.objednavky : null, cele,
       { text: s.eshopy.length ? `Obrat ${kc(s.obrat)} s DPH` : 'Žádný e-shop ve výběru' },
       s.predObjednavky, true, (v) => `${cele(v)} ${tvar(v, 'objednávka', 'objednávky', 'objednávek')}`,
@@ -508,22 +528,24 @@
     ukol('objednavky', s.ceka);
   }
 
-  function popisKroku(k) {
-    const F = data.finance;
-    if (F.krok === 'day') return `${k.popis} ${k.klic.slice(0, 4)}`;
-    if (F.krok === 'week') return `Týden od ${k.popis}`;
+  function popisKroku(k, krok = data.finance.krok) {
+    if (krok === 'day') return `${k.popis} ${k.klic.slice(0, 4)}`;
+    if (krok === 'week') return `Týden od ${k.popis}`;
     return `${MESICE[Number(k.klic.slice(5, 7)) - 1]} ${k.klic.slice(0, 4)}`;
   }
 
-  // ── Hlavní graf: tržby a náklady ─────────────────────────────
+  // ── Graf příjmů a výdajů (tržby a náklady, pohyby na účtu) ────
+  // r = { kroky, krok, budouci, prijmy, vydaje, nazvy: [příjmy, výdaje, rozdíl], rozsah }
   function kumulativne(rada, budouci) {
     let s = 0;
     return rada.map((v, i) => (budouci[i] ? null : (s += v)));
   }
-  function datasetyFinanci(s) {
-    const F = s.F;
-    const bez = (rada) => rada.map((v, i) => (s.budouci[i] ? null : v));
-    if (rezimGrafu === 'kumulativne') {
+  const rozdilRad = (r) => r.prijmy.map((v, i) => v - r.vydaje[i]);
+
+  function datasetyGrafu(graf, r) {
+    const bez = (rada) => rada.map((v, i) => (r.budouci[i] ? null : v));
+    const [nP, nV, nR] = r.nazvy;
+    if (rezimy[graf] === 'kumulativne') {
       const plocha = (barva) => (ctx) => {
         const { chart } = ctx;
         if (!chart.chartArea) return sPruhlednosti(barva, 0.12);
@@ -532,61 +554,76 @@
         g.addColorStop(1, sPruhlednosti(barva, 0));
         return g;
       };
+      const cara = { type: 'line', tension: 0.35, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, pointHoverBorderWidth: 2, pointHoverBorderColor: B.plocha };
       return [
-        { type: 'line', label: 'Tržby', data: kumulativne(s.radaPrijmu, s.budouci), borderColor: B.prijmy, backgroundColor: plocha(B.prijmy), fill: 'origin', tension: 0.35, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, pointHoverBorderWidth: 2, pointHoverBorderColor: B.plocha, pointHoverBackgroundColor: B.prijmy, order: 2 },
-        { type: 'line', label: 'Náklady', data: kumulativne(s.radaNakladu, s.budouci), borderColor: B.naklady, backgroundColor: 'transparent', fill: false, tension: 0.35, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, pointHoverBorderWidth: 2, pointHoverBorderColor: B.plocha, pointHoverBackgroundColor: B.naklady, order: 3 },
-        { type: 'line', label: 'Zisk', data: kumulativne(s.radaZisku, s.budouci), borderColor: B.zisk, borderDash: [5, 4], backgroundColor: 'transparent', fill: false, tension: 0.35, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, pointHoverBorderWidth: 2, pointHoverBorderColor: B.plocha, pointHoverBackgroundColor: B.zisk, order: 1 },
+        Object.assign({ label: nP, data: kumulativne(r.prijmy, r.budouci), borderColor: B.prijmy, backgroundColor: plocha(B.prijmy), fill: 'origin', pointHoverBackgroundColor: B.prijmy, order: 2 }, cara),
+        Object.assign({ label: nV, data: kumulativne(r.vydaje, r.budouci), borderColor: B.naklady, backgroundColor: 'transparent', fill: false, pointHoverBackgroundColor: B.naklady, order: 3 }, cara),
+        Object.assign({ label: nR, data: kumulativne(rozdilRad(r), r.budouci), borderColor: B.zisk, borderDash: [5, 4], backgroundColor: 'transparent', fill: false, pointHoverBackgroundColor: B.zisk, order: 1 }, cara),
       ];
     }
-    const sloupec = { type: 'bar', borderRadius: { topLeft: 4, topRight: 4, bottomLeft: 4, bottomRight: 4 }, borderSkipped: false, barPercentage: 0.86, categoryPercentage: F.kroky.length > 20 ? 0.8 : 0.62, maxBarThickness: 22 };
+    const sloupec = { type: 'bar', borderRadius: { topLeft: 4, topRight: 4, bottomLeft: 4, bottomRight: 4 }, borderSkipped: false, barPercentage: 0.86, categoryPercentage: r.kroky.length > 20 ? 0.8 : 0.62, maxBarThickness: 22 };
     return [
-      Object.assign({ label: 'Tržby', data: bez(s.radaPrijmu), backgroundColor: B.prijmy, hoverBackgroundColor: B.prijmy, order: 2 }, sloupec),
-      Object.assign({ label: 'Náklady', data: bez(s.radaNakladu), backgroundColor: B.naklady, hoverBackgroundColor: B.naklady, order: 3 }, sloupec),
+      Object.assign({ label: nP, data: bez(r.prijmy), backgroundColor: B.prijmy, hoverBackgroundColor: B.prijmy, order: 2 }, sloupec),
+      Object.assign({ label: nV, data: bez(r.vydaje), backgroundColor: B.naklady, hoverBackgroundColor: B.naklady, order: 3 }, sloupec),
     ];
   }
 
-  function renderGrafFinanci(s) {
-    const canvas = document.getElementById('grafFinanci');
+  function kresliGraf(graf, canvasId, r) {
+    const canvas = document.getElementById(canvasId);
     if (!canvas) return;
-    const F = s.F;
-    const tl = $('[data-rezim="kroky"]');
-    if (tl) tl.textContent = nazvyKroku[F.krok];
-    for (const b of $$('[data-rezim]')) b.setAttribute('aria-pressed', String(b.dataset.rezim === rezimGrafu));
-
-    const legenda = $('[data-legenda]');
+    const rezim = rezimy[graf];
+    const kum = rezim === 'kumulativne';
+    for (const b of $$(`[data-rezim][data-graf="${graf}"]`)) {
+      if (b.dataset.rezim === 'kroky') b.textContent = nazvyKroku[r.krok];
+      b.setAttribute('aria-pressed', String(b.dataset.rezim === rezim));
+    }
+    const soucetP = soucet(r.prijmy, v => v);
+    const soucetV = soucet(r.vydaje, v => v);
+    const legenda = $(`[data-legenda="${graf}"]`);
     if (legenda) {
       legenda.replaceChildren();
-      for (const [nazev, barva, cara, hodnota] of [
-        ['Tržby', B.prijmy, rezimGrafu === 'kumulativne', s.trzby], ['Náklady', B.naklady, rezimGrafu === 'kumulativne', s.nakl], ['Zisk', B.zisk, true, s.trzby - s.nakl],
+      for (const [nazev, barva, hodnota, maZnacku] of [
+        [r.nazvy[0], B.prijmy, soucetP, true], [r.nazvy[1], B.naklady, soucetV, true], [r.nazvy[2], B.zisk, soucetP - soucetV, kum],
       ]) {
-        if (nazev === 'Zisk' && rezimGrafu !== 'kumulativne') {
-          const span = el('span', null, 'Zisk ');
-          span.appendChild(el('b', null, kcKratce(hodnota)));
-          legenda.appendChild(span);
-          continue;
-        }
         const span = el('span');
-        const i = el('i', cara ? 'cara' : '');
-        i.style.setProperty('--barva', barva);
-        span.append(i, document.createTextNode(`${nazev} `), el('b', null, kcKratce(hodnota)));
+        if (maZnacku) {
+          const i = el('i', kum ? 'cara' : '');
+          i.style.setProperty('--barva', barva);
+          span.appendChild(i);
+        }
+        span.append(document.createTextNode(`${nazev} `), el('b', null, kcKratce(hodnota)));
         legenda.appendChild(span);
       }
     }
-    renderTabulkuFinanci(s);
+    const t = $(`[data-tabulka="${graf}"]`);
+    if (t) {
+      t.replaceChildren(el('caption', null, `${r.nazvy[0]} a ${r.nazvy[1].toLowerCase()}, ${r.rozsah}`));
+      const hlava = el('tr');
+      for (const n of ['Krok', ...r.nazvy]) hlava.appendChild(el('th', null, n));
+      t.appendChild(hlava);
+      r.kroky.forEach((k, i) => {
+        if (k.budouci) return;
+        const radek = el('tr');
+        radek.append(el('td', null, popisKroku(k, r.krok)), el('td', null, kc(r.prijmy[i])), el('td', null, kc(r.vydaje[i])), el('td', null, kc(r.prijmy[i] - r.vydaje[i])));
+        t.appendChild(radek);
+      });
+    }
     if (!maChart) return;
 
-    const popisky = F.kroky.map(k => k.popis);
-    const datasety = datasetyFinanci(s);
-    if (grafy.finance && grafy.finance._rezim === rezimGrafu) {
-      grafy.finance.data.labels = popisky;
-      grafy.finance.data.datasets.forEach((d, i) => { d.data = datasety[i].data; Object.assign(d, datasety[i]); });
-      grafy.finance.options.scales.y = osaY(kcKratce);
-      grafy.finance.options.scales.x = osaX();
-      grafy.finance.update();
+    const popisky = r.kroky.map(k => k.popis);
+    const datasety = datasetyGrafu(graf, r);
+    const g = grafy[graf];
+    if (g && g._rezim === rezim) {
+      g._r = r;
+      g.data.labels = popisky;
+      g.data.datasets.forEach((d, i) => Object.assign(d, datasety[i]));
+      g.options.scales.y = osaY(kcKratce);
+      g.options.scales.x = osaX();
+      g.update();
       return;
     }
-    if (grafy.finance) grafy.finance.destroy();
-    grafy.finance = new Chart(canvas, {
+    if (g) g.destroy();
+    const novy = new Chart(canvas, {
       type: 'bar',
       data: { labels: popisky, datasets: datasety },
       options: {
@@ -601,15 +638,15 @@
           tooltip: {
             enabled: false,
             external: vnejsiTip((i) => {
-              const sNyni = spocitej();
-              const kum = rezimGrafu === 'kumulativne';
-              const hodnota = (rada) => (sNyni.budouci[i] ? '–' : kc(kum ? kumulativne(rada, sNyni.budouci)[i] : rada[i]));
+              const R = grafy[graf]._r;
+              const k = rezimy[graf] === 'kumulativne';
+              const hodnota = (rada) => (R.budouci[i] ? '–' : kc(k ? kumulativne(rada, R.budouci)[i] : rada[i]));
               return {
-                nadpis: popisKroku(data.finance.kroky[i]) + (kum ? ' · od začátku období' : ''),
+                nadpis: popisKroku(R.kroky[i], R.krok) + (k ? ' · od začátku období' : ''),
                 radky: [
-                  { barva: B.prijmy, nazev: 'Tržby', hodnota: hodnota(sNyni.radaPrijmu) },
-                  { barva: B.naklady, nazev: 'Náklady', hodnota: hodnota(sNyni.radaNakladu) },
-                  { barva: B.zisk, nazev: 'Zisk', hodnota: hodnota(sNyni.radaZisku) },
+                  { barva: B.prijmy, nazev: R.nazvy[0], hodnota: hodnota(R.prijmy) },
+                  { barva: B.naklady, nazev: R.nazvy[1], hodnota: hodnota(R.vydaje) },
+                  { barva: B.zisk, nazev: R.nazvy[2], hodnota: hodnota(rozdilRad(R)) },
                 ],
               };
             }),
@@ -618,32 +655,112 @@
       },
       plugins: [krizPlugin],
     });
-    grafy.finance._rezim = rezimGrafu;
+    novy._rezim = rezim;
+    novy._r = r;
+    grafy[graf] = novy;
     canvas.addEventListener('pointerleave', skryjTip);
   }
 
-  function renderTabulkuFinanci(s) {
-    const t = $('[data-tabulka-financi]');
-    if (!t) return;
-    t.replaceChildren();
-    t.appendChild(el('caption', null, `Tržby a náklady, ${data.finance.obdobi.rozsah}`));
-    const hlava = el('tr');
-    for (const n of ['Krok', 'Tržby', 'Náklady', 'Zisk']) hlava.appendChild(el('th', null, n));
-    t.appendChild(hlava);
-    data.finance.kroky.forEach((k, i) => {
-      if (k.budouci) return;
-      const r = el('tr');
-      r.append(el('td', null, popisKroku(k)), el('td', null, kc(s.radaPrijmu[i])), el('td', null, kc(s.radaNakladu[i])), el('td', null, kc(s.radaZisku[i])));
-      t.appendChild(r);
+  function renderGrafFinanci(s) {
+    kresliGraf('finance', 'grafFinanci', {
+      kroky: s.F.kroky, krok: s.F.krok, budouci: s.budouci, prijmy: s.radaPrijmu, vydaje: s.radaNakladu,
+      nazvy: ['Tržby', 'Náklady', 'Zisk'], rozsah: s.F.obdobi.rozsah,
     });
   }
 
-  for (const b of $$('[data-rezim]')) {
+  for (const b of $$('[data-rezim][data-graf]')) {
     b.addEventListener('click', () => {
-      rezimGrafu = b.dataset.rezim;
-      uloz('seil-domov-rezim-grafu', rezimGrafu);
-      renderGrafFinanci(spocitej());
+      const graf = b.dataset.graf;
+      rezimy[graf] = b.dataset.rezim;
+      uloz(KLICE_REZIMU[graf], rezimy[graf]);
+      if (graf === 'banka') renderBanka();
+      else renderGrafFinanci(spocitej());
     });
+  }
+
+  // ── Finanční přehled: souhrn roku ────────────────────────────
+  function renderRok() {
+    const R = data.finance.rok;
+    if (!R || !$('[data-kpi="rok-trzby"]')) return;
+    const vybrane = (prijem) => R.zdroje.filter(z => jePrijem(z.id) === prijem && !vypnute.has(z.id));
+    const P = vybrane(true);
+    const N = vybrane(false);
+    const budouci = R.kroky.map(k => k.budouci);
+    const popisky = R.kroky.map(k => popisKroku(k, 'month'));
+    const rP = souctyRad(P, R.kroky);
+    const rN = souctyRad(N, R.kroky);
+    const rDph = souctyRad(P, R.kroky, 'radaDph').map((v, i) => v - souctyRad(N, R.kroky, 'radaDph')[i]);
+    const t = soucet(P, z => z.celkem);
+    const n = soucet(N, z => z.celkem);
+    const pt = soucet(P, z => z.predchozi);
+    const pn = soucet(N, z => z.predchozi);
+    const dph = soucet(P, z => z.dph) - soucet(N, z => z.dph);
+    const pdph = soucet(P, z => z.predchoziDph) - soucet(N, z => z.predchoziDph);
+    const mesicu = budouci.filter(b => !b).length || 1;
+    const sloupce = (hodnoty, barva, nazev, format) => ({ hodnoty, popisky, budouci, barva, format, nazev, typ: 'sloupce' });
+    const srovnani = R.predchozi.rozsah;
+    const procento = (v) => `${DES1.format(v)} %`;
+
+    nastavKpi('rok-trzby', t, kc, { text: `průměr ${kcKratce(t / mesicu)} měsíčně` }, pt, true, kc, sloupce(rP, B.prijmy, 'Tržby', kc), srovnani);
+    nastavKpi('rok-naklady', n, kc, { text: `průměr ${kcKratce(n / mesicu)} měsíčně` }, pn, false, kc, sloupce(rN, B.naklady, 'Náklady', kc), srovnani);
+    nastavKpi('rok-zisk', t - n, kc, { text: `průměr ${kcKratce((t - n) / mesicu)} měsíčně` }, pt - pn, true, kc,
+      sloupce(rP.map((v, i) => v - rN[i]), B.zisk, 'Hrubý zisk', kc), srovnani);
+    const marze = t > 0 ? ((t - n) / t) * 100 : null;
+    const predMarze = pt > 0 ? ((pt - pn) / pt) * 100 : null;
+    nastavKpi('rok-marze', marze, procento,
+      { text: predMarze != null ? `loni ${DES1.format(predMarze)} %` : 'zisk / tržby' }, null, true, procento,
+      sloupce(rP.map((v, i) => (v > 0 ? ((v - rN[i]) / v) * 100 : null)), B.zisk, 'Marže', procento), srovnani);
+    nastavKpi('rok-dph', dph, kc, { text: 'výstup − vstup' }, pdph, null, kc, sloupce(rDph, B.slate, 'DPH k odvodu', kc), srovnani);
+
+    const nazev = $('[data-rok-nazev]');
+    if (nazev) nazev.textContent = `Rok ${R.rok}`;
+    const info = $('[data-rok-info]');
+    if (info) info.textContent = `${R.rozsah} · srovnání s ${R.predchozi.rozsah}`;
+  }
+
+  // ── Finanční přehled: banka ──────────────────────────────────
+  function renderBanka() {
+    const F = data.finance;
+    const Bk = F.banka;
+    if (!Bk || !$('[data-kpi="banka-prijmy"]')) return;
+    const budouci = F.kroky.map(k => k.budouci);
+    const popisky = F.kroky.map(k => popisKroku(k));
+    const plateb = (n) => `${cele(n)} ${tvar(n, 'platba', 'platby', 'plateb')}`;
+    const rTok = Bk.radaPrijmu.map((v, i) => v - Bk.radaVydaju[i]);
+    nastavKpi('banka-prijmy', Bk.prijmy, kc, { text: plateb(Bk.pocetPrijmu) }, Bk.predchoziPrijmy, true, kc,
+      { hodnoty: Bk.radaPrijmu, popisky, budouci, barva: B.prijmy, format: kc, nazev: 'Příjmy na účet' });
+    nastavKpi('banka-vydaje', Bk.vydaje, kc, { text: plateb(Bk.pocetVydaju) }, Bk.predchoziVydaje, false, kc,
+      { hodnoty: Bk.radaVydaju, popisky, budouci, barva: B.naklady, format: kc, nazev: 'Výdaje z účtu' });
+    nastavKpi('banka-tok', Bk.prijmy - Bk.vydaje, kc,
+      Bk.bezKurzu ? { text: `Bez kurzu ČNB, v součtu chybí: ${Bk.bezKurzu} ${tvar(Bk.bezKurzu, 'pohyb', 'pohyby', 'pohybů')}`, varovani: true } : { text: 'Příjmy − výdaje' },
+      Bk.predchoziPrijmy - Bk.predchoziVydaje, true, kc,
+      { hodnoty: rTok, popisky, budouci, barva: '#14E6E6', format: kc, nazev: 'Čistý tok' });
+
+    kresliGraf('banka', 'grafBanky', {
+      kroky: F.kroky, krok: F.krok, budouci, prijmy: Bk.radaPrijmu, vydaje: Bk.radaVydaju,
+      nazvy: ['Příjmy', 'Výdaje', 'Čistý tok'], rozsah: F.obdobi.rozsah,
+    });
+
+    for (const [klic, pohyby] of [['prijmy', Bk.nejvetsiPrijmy], ['vydaje', Bk.nejvetsiVydaje]]) {
+      const seznam = $(`[data-pohyby="${klic}"]`);
+      if (!seznam) continue;
+      seznam.replaceChildren();
+      if (!pohyby.length) { seznam.appendChild(el('li', 'prazdne', 'V období nic')); continue; }
+      for (const p of pohyby) {
+        const li = el('li');
+        const nazev = el('b', null, p.nazev);
+        nazev.title = p.zprava ? `${p.nazev} · ${p.zprava}` : p.nazev;
+        const castka = el('span', 'castka', p.czk != null ? kc(p.czk) : '–');
+        // Rok jen u období přes víc let, jinak by datum zbytečně rostlo.
+        const viceLet = F.obdobi.od.slice(0, 4) !== F.obdobi.do.slice(0, 4);
+        const datum = p.datum ? `${Number(p.datum.slice(8))}. ${Number(p.datum.slice(5, 7))}.${viceLet ? ` ${p.datum.slice(0, 4)}` : ''}` : '';
+        li.append(nazev, castka, el('small', null, [datum, p.zprava].filter(Boolean).join(' · ')),
+          el('small', 'mena', p.mena !== 'CZK' ? `${p.castka.toLocaleString('cs-CZ')} ${p.mena}` : ''));
+        seznam.appendChild(li);
+      }
+    }
+    const info = $('[data-banka-info]');
+    if (info) info.textContent = `${F.obdobi.rozsah} · srovnání s ${F.predchozi.rozsah}`;
   }
 
   // ── Zdroje: seznam příjmů, kolač nákladů ─────────────────────
@@ -821,6 +938,15 @@
     renderGrafFinanci(s);
     renderZdroje(s);
     renderTlacitkoZdroju();
+    renderRok();
+    renderBanka();
+    // Odkaz na Finanční přehled si nese zvolené období.
+    const q = new URLSearchParams();
+    if (data.finance.obdobi.obdobi !== 'tento-mesic') {
+      q.set('obdobi', data.finance.obdobi.obdobi);
+      if (data.finance.obdobi.obdobi === 'vlastni') { q.set('od', data.finance.obdobi.od); q.set('do', data.finance.obdobi.do); }
+    }
+    for (const a of $$('a[data-s-obdobim]')) a.href = q.toString() ? `${a.dataset.sObdobim}?${q}` : a.dataset.sObdobim;
     const info = $('[data-finance-info]');
     if (info) info.textContent = `${data.finance.obdobi.rozsah} · srovnání s ${data.finance.predchozi.rozsah}`;
     const nazev = $('[data-obdobi-nazev]');
@@ -905,7 +1031,7 @@
     const q = new URLSearchParams(parametry);
     koren.classList.add('nacita');
     try {
-      const odpoved = await fetch(`/api/prehled/finance?${q}`, { signal: rizeni.signal, headers: { accept: 'application/json' } });
+      const odpoved = await fetch(`${koren.dataset.api || '/api/prehled/finance'}?${q}`, { signal: rizeni.signal, headers: { accept: 'application/json' } });
       if (!odpoved.ok) throw new Error(`HTTP ${odpoved.status}`);
       data.finance = await odpoved.json();
       renderFinance();

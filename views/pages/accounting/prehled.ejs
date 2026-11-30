@@ -1,262 +1,186 @@
-<%
-  const fmt = (n) => Number(n||0).toLocaleString('cs-CZ', {minimumFractionDigits:2});
-  const MONTHS = ['Led','Úno','Bře','Dub','Kvě','Čvn','Čvc','Srp','Zář','Říj','Lis','Pro'];
+<%#
+  Finanční přehled ve stejném rámci jako domovská stránka: tři stránky
+  přepínané v liště místo posouvání.
 
-  // Graf: sestavit pole 12 hodnot pro vydané a přijaté
-  const chartIssued   = Array(12).fill(0);
-  const chartReceived = Array(12).fill(0);
-  monthlyChart.forEach(r => {
-    if (r.type === 'issued')   chartIssued[r.m - 1]   = Number(r.v);
-    if (r.type === 'received') chartReceived[r.m - 1] = Number(r.v);
-  });
-  // Mzdy jdou do grafu jako vlastní řada, ne pod vymyšlený type – v
-  // accounting_invoices.type by to zamíchalo význam sloupce.
-  const chartMzdyData = (typeof chartMzdy !== 'undefined' && chartMzdy) || Array(12).fill(0);
+    Přehled       tržby, náklady, zisk, DPH, neuhrazené faktury, graf,
+                  zdroje a souhrn roku po měsících
+    Cash flow     pohyby na bankovních účtech v období
+    Po splatnosti nejstarší pohledávky a závazky po splatnosti
+
+  Rámec je tady, čísla a grafy kreslí public/js/domov.js z #domovData (po
+  změně období z /api/ucetnictvi/prehled). Neuhrazené faktury a tabulky po
+  splatnosti se na období neváží, proto jsou hotové už v HTML.
+%>
+<%
+  const fin = data.finance;
+  const nu = fin.neuhrazeno;
+  const kc = (n) => Math.round(Number(n || 0)).toLocaleString('cs-CZ') + ' Kč';
+  // Do štítku v kartě se plná částka nevejde; celá je v popisku.
+  const kratce = (n) => {
+    const v = Number(n || 0);
+    if (Math.abs(v) >= 1e6) return (v / 1e6).toLocaleString('cs-CZ', { maximumFractionDigits: 2 }) + ' mil.';
+    if (Math.abs(v) >= 1e4) return Math.round(v / 1e3).toLocaleString('cs-CZ') + ' tis.';
+    return kc(v);
+  };
+  const fmt = (n) => Number(n || 0).toLocaleString('cs-CZ', { minimumFractionDigits: 2 });
+  const tvar = (n, a, b, c) => (n === 1 ? a : n >= 2 && n <= 4 ? b : c);
+  const svg = (obsah) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${obsah}</svg>`;
+  const strany = [
+    { id: 'prehled', nazev: 'Přehled', ikona: '<path d="M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z"/>' },
+    { id: 'cashflow', nazev: 'Cash flow', ikona: '<rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/><line x1="6" y1="15" x2="10" y2="15"/>' },
+    { id: 'splatnost', nazev: 'Po splatnosti', ikona: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>' },
+  ];
+  const poSplatnostiCelkem = nu.pohledavky.poSplatnosti.pocet + nu.zavazky.poSplatnosti.pocet;
+  let i = 0;
+  const poradi = () => `--i:${i++};`;
+  // Podíl po splatnosti v pruhu neuhrazených
+  const podil = (cast, celek) => (celek > 0 && cast > 0 ? Math.max(2, Math.round((cast / celek) * 100)) : 0);
 %>
 
-<div class="page-header">
-  <div class="page-header-left">
-    <h1>Finanční přehled</h1>
-    <p>Tržby, náklady a cashflow firmy</p>
-  </div>
-  <form method="get" style="display:flex;gap:8px;align-items:center;">
-    <select name="mesic" class="form-select" style="width:auto;">
-      <% for (let m = 1; m <= 12; m++) { %>
-      <option value="<%= m %>" <%= month===m?'selected':'' %>><%= MONTHS[m-1] %></option>
-      <% } %>
-    </select>
-    <select name="rok" class="form-select" style="width:auto;">
-      <% for (let y = new Date().getFullYear(); y >= 2023; y--) { %>
-      <option value="<%= y %>" <%= year===y?'selected':'' %>><%= y %></option>
-      <% } %>
-    </select>
-    <button type="submit" class="btn btn-outline btn-sm">Zobrazit</button>
-  </form>
-</div>
+<div class="domov" id="domov" data-strana="<%= strana %>" data-api="/api/ucetnictvi/prehled">
 
-<!-- ── KPI: aktuální měsíc ── -->
-<div style="margin-bottom:6px;font-size:12px;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.5px;">
-  <%= MONTHS[month-1] %> <%= year %>
-</div>
-<div class="kpi-grid" style="margin-bottom:28px;">
-  <div class="kpi-card">
-    <div class="kpi-label">Tržby</div>
-    <div class="kpi-value positive"><%= fmt(kpi.month.issued) %></div>
-    <div class="kpi-formula">Vydané faktury</div>
-    <% if (kpi.month.trzbyPrepocet) { %><div class="kpi-formula"><%= kpi.month.trzbyPrepocet %></div><% } %>
-  </div>
-  <div class="kpi-card">
-    <div class="kpi-label">Náklady</div>
-    <div class="kpi-value negative"><%= fmt(kpi.month.received) %></div>
-    <div class="kpi-formula"><%= kpi.month.nakladyPopis %></div>
-    <% if (kpi.month.nakladyPrepocet) { %><div class="kpi-formula<%= kpi.month.naklady.meny.bezKurzu ? ' kpi-formula-varovani' : '' %>"><%= kpi.month.nakladyPrepocet %></div><% } %>
-  </div>
-  <div class="kpi-card">
-    <div class="kpi-label">Hrubý zisk</div>
-    <% const mProfit = kpi.month.issued - kpi.month.received; %>
-    <div class="kpi-value <%= mProfit >= 0 ? 'positive' : 'negative' %>"><%= fmt(mProfit) %></div>
-    <div class="kpi-formula">Tržby − náklady</div>
-  </div>
-  <div class="kpi-card">
-    <div class="kpi-label">DPH k odvodu</div>
-    <% const mVat = kpi.month.vatOut - kpi.month.vatIn; %>
-    <div class="kpi-value <%= mVat >= 0 ? '' : 'negative' %>"><%= fmt(mVat) %></div>
-    <div class="kpi-formula">DPH výstup − vstup</div>
-  </div>
-</div>
+  <%- include('../../includes/prehled-lista', {
+    strany, strana, presety, obdobi: fin.obdobi.nazev,
+    zdrojeNa: ['prehled'], obdobiNa: ['prehled', 'cashflow'], monitoring: null,
+  }) %>
 
-<%
-  // Rozpad nákladů. Bez něj by číslo přestalo sedět se seznamem přijatých
-  // faktur a nikdo by nepoznal proč – dřív totiž „Náklady" znamenaly
-  // doslova jen ty faktury.
-  const zdroje = [
-    ['Přijaté faktury', kpi.month.naklady.faktury, kpi.month.naklady.pocty.faktury, '/ucetnictvi/prijate-faktury'],
-    ['Účtenky',         kpi.month.naklady.uctenky, kpi.month.naklady.pocty.uctenky, '/ucetnictvi/uctenky'],
-    ['Mzdové náklady',  kpi.month.naklady.mzdy,    kpi.month.naklady.pocty.mzdy,    '/lide/mzdy'],
-    ['Platby mimo mzdu',kpi.month.naklady.platby,  kpi.month.naklady.pocty.platby,  '/lide/ekonomika'],
-  ].filter(z => z[2] > 0);
-%>
-<% if (zdroje.length > 1) { %>
-<div class="card" style="margin-bottom:28px;">
-  <div class="card-body" style="padding:14px 18px;">
-    <div style="font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-muted);margin-bottom:10px;">
-      Z čeho se skládají náklady
-    </div>
-    <div style="display:flex;gap:28px;flex-wrap:wrap;">
-      <% zdroje.forEach(function (z) { %>
-      <a href="<%= z[3] %>" style="text-decoration:none;color:inherit;">
-        <div style="font-size:13px;color:var(--text-muted);"><%= z[0] %></div>
-        <div style="font-family:var(--font-mono);font-size:15px;color:var(--text-primary);"><%= fmt(z[1]) %></div>
-        <div style="font-size:11.5px;color:var(--text-muted);"><%= z[2] %>×</div>
-      </a>
+  <noscript><div class="hlaska hlaska-varovani">Přehled kreslí grafy JavaScriptem – zapněte ho v prohlížeči.</div></noscript>
+
+  <div class="domov-strany">
+
+    <!-- ══ STRANA 1: PŘEHLED ══════════════════════════════════════ -->
+    <section class="domov-strana fp-prehled" id="strana-prehled" role="tabpanel" aria-labelledby="tab-prehled"<%= strana === 'prehled' ? '' : ' hidden' %>>
+      <div class="domov-sekce" style="grid-area:fh;<%= poradi() %>">
+        <span class="domov-sekce-nazev">Finance</span>
+        <span class="domov-sekce-info" data-finance-info><%= fin.obdobi.rozsah %></span>
+        <span class="domov-sekce-cara"></span>
+      </div>
+
+      <%- include('../../includes/prehled-kpi', { klic: 'trzby', nazev: 'Tržby', href: '/ucetnictvi/vydane-faktury', barva: 'var(--g-prijmy)', oblast: 'k1', styl: poradi() }) %>
+      <%- include('../../includes/prehled-kpi', { klic: 'naklady', nazev: 'Náklady', href: '/ucetnictvi/prijate-faktury', barva: 'var(--g-naklady)', oblast: 'k2', styl: poradi() }) %>
+      <%- include('../../includes/prehled-kpi', { klic: 'zisk', nazev: 'Hrubý zisk', href: null, barva: '#14E6E6', oblast: 'k3', styl: poradi(), hero: true }) %>
+      <%- include('../../includes/prehled-kpi', { klic: 'dph', nazev: 'DPH', titulek: 'DPH k odvodu: na výstupu (vydané faktury) minus na vstupu (přijaté faktury)', href: null, barva: 'var(--slate)', oblast: 'k4', styl: poradi() }) %>
+
+      <div class="dk dk-ukoly" style="grid-area:uk;<%= poradi() %>">
+        <span class="dk-nazev">Neuhrazeno teď</span>
+        <a class="dk-ukol<%= nu.pohledavky.pocet ? ' info' : '' %>" href="/ucetnictvi/vydane-faktury" title="<%= kc(nu.pohledavky.castka) %>: <%= nu.pohledavky.pocet %> <%= tvar(nu.pohledavky.pocet, 'vydaná faktura čeká', 'vydané faktury čekají', 'vydaných faktur čeká') %> na platbu">
+          <span class="dk-ukol-ikona"><%- svg('<polyline points="7 13 12 18 17 13"/><line x1="12" y1="6" x2="12" y2="18"/>') %></span>
+          <span class="dk-ukol-text">Pohledávky</span><span class="dk-ukol-pocet"><%= kratce(nu.pohledavky.castka) %></span>
+        </a>
+        <a class="dk-ukol<%= nu.zavazky.pocet ? ' ceka' : '' %>" href="/ucetnictvi/prijate-faktury" title="<%= kc(nu.zavazky.castka) %>: <%= nu.zavazky.pocet %> <%= tvar(nu.zavazky.pocet, 'přijatá faktura čeká', 'přijaté faktury čekají', 'přijatých faktur čeká') %> na zaplacení">
+          <span class="dk-ukol-ikona"><%- svg('<polyline points="7 11 12 6 17 11"/><line x1="12" y1="18" x2="12" y2="6"/>') %></span>
+          <span class="dk-ukol-text">Závazky</span><span class="dk-ukol-pocet"><%= kratce(nu.zavazky.castka) %></span>
+        </a>
+        <button type="button" class="dk-ukol<%= poSplatnostiCelkem ? ' chyba' : '' %>" data-na-stranu="splatnost">
+          <span class="dk-ukol-ikona"><%- svg('<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>') %></span>
+          <span class="dk-ukol-text">Po splatnosti</span><span class="dk-ukol-pocet"><%= poSplatnostiCelkem %></span>
+        </button>
+      </div>
+
+      <%- include('../../includes/prehled-graf', { graf: 'finance', canvas: 'grafFinanci', titulek: 'Tržby a náklady', oblast: 'gr', styl: poradi() }) %>
+      <%- include('../../includes/prehled-zdroje', { oblast: 'zd', styl: poradi() }) %>
+
+      <div class="domov-sekce" style="grid-area:rh;<%= poradi() %>">
+        <span class="domov-sekce-nazev" data-rok-nazev>Rok <%= fin.rok.rok %></span>
+        <span class="domov-sekce-info" data-rok-info><%= fin.rok.rozsah %></span>
+        <span class="domov-sekce-cara"></span>
+      </div>
+      <%- include('../../includes/prehled-kpi', { klic: 'rok-trzby', nazev: 'Tržby', barva: 'var(--g-prijmy)', oblast: 'r1', styl: poradi(), mala: true }) %>
+      <%- include('../../includes/prehled-kpi', { klic: 'rok-naklady', nazev: 'Náklady', barva: 'var(--g-naklady)', oblast: 'r2', styl: poradi(), mala: true }) %>
+      <%- include('../../includes/prehled-kpi', { klic: 'rok-zisk', nazev: 'Hrubý zisk', barva: 'var(--g-zisk)', oblast: 'r3', styl: poradi(), mala: true }) %>
+      <%- include('../../includes/prehled-kpi', { klic: 'rok-marze', nazev: 'Marže', barva: 'var(--g-zisk)', oblast: 'r4', styl: poradi(), mala: true }) %>
+      <%- include('../../includes/prehled-kpi', { klic: 'rok-dph', nazev: 'DPH', titulek: 'DPH k odvodu: výstup minus vstup', barva: 'var(--slate)', oblast: 'r5', styl: poradi(), mala: true }) %>
+    </section>
+
+    <!-- ══ STRANA 2: CASH FLOW ════════════════════════════════════ -->
+    <section class="domov-strana fp-cashflow" id="strana-cashflow" role="tabpanel" aria-labelledby="tab-cashflow"<%= strana === 'cashflow' ? '' : ' hidden' %>>
+      <div class="domov-sekce" style="grid-area:bh;<%= poradi() %>">
+        <span class="domov-sekce-nazev">Bankovní účty</span>
+        <span class="domov-sekce-info" data-banka-info><%= fin.obdobi.rozsah %></span>
+        <span class="domov-sekce-cara"></span>
+        <a class="domov-sekce-odkaz" href="/ucetnictvi/banka">Banka →</a>
+      </div>
+
+      <%- include('../../includes/prehled-kpi', { klic: 'banka-prijmy', nazev: 'Příjmy na účet', href: '/ucetnictvi/banka', barva: 'var(--g-prijmy)', oblast: 'k1', styl: poradi() }) %>
+      <%- include('../../includes/prehled-kpi', { klic: 'banka-vydaje', nazev: 'Výdaje z účtu', href: '/ucetnictvi/banka', barva: 'var(--g-naklady)', oblast: 'k2', styl: poradi() }) %>
+      <%- include('../../includes/prehled-kpi', { klic: 'banka-tok', nazev: 'Čistý tok', href: null, barva: '#14E6E6', oblast: 'k3', styl: poradi(), hero: true }) %>
+
+      <div class="dc fp-neuhrazeno" style="grid-area:nu;<%= poradi() %>">
+        <div class="dc-hlava">
+          <h2 class="dc-titulek">Neuhrazené faktury</h2>
+          <span class="dc-pozn">stav teď, bez ohledu na období</span>
+        </div>
+        <% [
+          ['Pohledávky', 'vydané', nu.pohledavky, '/ucetnictvi/vydane-faktury', 'var(--g-prijmy)'],
+          ['Závazky', 'přijaté', nu.zavazky, '/ucetnictvi/prijate-faktury', 'var(--g-naklady)'],
+        ].forEach(([nazev, druh, x, odkaz, barva]) => { %>
+        <a class="fp-nu-radek" href="<%= odkaz %>">
+          <span class="fp-nu-hlava">
+            <b><%= nazev %></b>
+            <span class="fp-nu-castka"><%= kc(x.castka) %></span>
+          </span>
+          <span class="fp-nu-pruh" role="img" aria-label="<%= nazev %>: z toho po splatnosti <%= kc(x.poSplatnosti.castka) %>">
+            <span style="width:<%= 100 - podil(x.poSplatnosti.castka, x.castka) %>%;background:<%= barva %>;"></span>
+            <span class="po" style="width:<%= podil(x.poSplatnosti.castka, x.castka) %>%;"></span>
+          </span>
+          <span class="fp-nu-popis">
+            <span><%= x.pocet %> <%= druh %> <%= tvar(x.pocet, 'faktura', 'faktury', 'faktur') %></span>
+            <span class="<%= x.poSplatnosti.pocet ? 'po-text' : '' %>">po splatnosti <%= x.poSplatnosti.pocet %> · <%= kc(x.poSplatnosti.castka) %></span>
+          </span>
+        </a>
+        <% }) %>
+      </div>
+
+      <%- include('../../includes/prehled-graf', { graf: 'banka', canvas: 'grafBanky', titulek: 'Příjmy a výdaje na účtech', oblast: 'gr', styl: poradi() }) %>
+
+      <div class="dc" data-finance style="grid-area:zd;<%= poradi() %>">
+        <div class="dc-hlava">
+          <h2 class="dc-titulek">Největší pohyby</h2>
+          <span class="dc-pozn">v období</span>
+        </div>
+        <div class="dz">
+          <div class="dz-sloupec">
+            <div class="dz-nadpis">Příjmy</div>
+            <ul class="dz-seznam fp-pohyby" data-pohyby="prijmy"></ul>
+          </div>
+          <div class="dz-sloupec">
+            <div class="dz-nadpis">Výdaje</div>
+            <ul class="dz-seznam fp-pohyby" data-pohyby="vydaje"></ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ══ STRANA 3: PO SPLATNOSTI ════════════════════════════════ -->
+    <section class="domov-strana fp-splatnost" id="strana-splatnost" role="tabpanel" aria-labelledby="tab-splatnost"<%= strana === 'splatnost' ? '' : ' hidden' %>>
+      <% [
+        ['s1', 'Pohledávky po splatnosti', nu.pohledavky.poSplatnosti, '<polyline points="7 13 12 18 17 13"/><line x1="12" y1="6" x2="12" y2="18"/>'],
+        ['s2', 'Závazky po splatnosti', nu.zavazky.poSplatnosti, '<polyline points="7 11 12 6 17 11"/><line x1="12" y1="18" x2="12" y2="6"/>'],
+      ].forEach(([oblast, nazev, x, obr]) => { %>
+      <div class="dc ds <%= x.pocet ? 'chyba' : 'ok' %>" style="grid-area:<%= oblast %>;<%= poradi() %>">
+        <span class="ds-ikona"><%- svg(obr) %></span>
+        <div class="ds-text"><div class="ds-nazev"><%= nazev %></div><div class="ds-hodnota"><%= kc(x.castka) %> <small><%= x.pocet %> <%= tvar(x.pocet, 'faktura', 'faktury', 'faktur') %></small></div></div>
+      </div>
       <% }) %>
-    </div>
-  </div>
-</div>
-<% } %>
+      <a class="dc ds <%= fin.upominky ? 'pozor' : 'ok' %>" href="/ucetnictvi/upominky" style="grid-area:s3;<%= poradi() %>">
+        <span class="ds-ikona"><%- svg('<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>') %></span>
+        <div class="ds-text"><div class="ds-nazev">Upomínky k odeslání</div><div class="ds-hodnota"><%= fin.upominky %> <small>otevřít upomínky</small></div></div>
+      </a>
 
-<!-- ── KPI: rok ── -->
-<div style="margin-bottom:6px;font-size:12px;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.5px;">
-  Celý rok <%= year %>
-</div>
-<div class="kpi-grid" style="margin-bottom:32px;">
-  <div class="kpi-card">
-    <div class="kpi-label">Tržby</div>
-    <div class="kpi-value positive"><%= fmt(kpi.year.issued) %></div>
-    <div class="kpi-formula">Vydané faktury</div>
-    <% if (kpi.year.trzbyPrepocet) { %><div class="kpi-formula"><%= kpi.year.trzbyPrepocet %></div><% } %>
-  </div>
-  <div class="kpi-card">
-    <div class="kpi-label">Náklady</div>
-    <div class="kpi-value negative"><%= fmt(kpi.year.received) %></div>
-    <div class="kpi-formula"><%= kpi.year.nakladyPopis %></div>
-    <% if (kpi.year.nakladyPrepocet) { %><div class="kpi-formula<%= kpi.year.naklady.meny.bezKurzu ? ' kpi-formula-varovani' : '' %>"><%= kpi.year.nakladyPrepocet %></div><% } %>
-  </div>
-  <div class="kpi-card">
-    <div class="kpi-label">Hrubý zisk</div>
-    <% const yProfit = kpi.year.issued - kpi.year.received; %>
-    <div class="kpi-value <%= yProfit >= 0 ? 'positive' : 'negative' %>"><%= fmt(yProfit) %></div>
-    <div class="kpi-formula">Tržby − náklady</div>
-  </div>
-  <div class="kpi-card">
-    <div class="kpi-label">Cashflow (banka)</div>
-    <% const cashNet = cash.in - cash.out; %>
-    <div class="kpi-value <%= cashNet >= 0 ? 'positive' : 'negative' %>"><%= fmt(cashNet) %></div>
-    <div class="kpi-formula">Příjmy − výdaje</div>
-  </div>
-</div>
-
-<!-- ── Graf tržeb ── -->
-<div style="display:grid;grid-template-columns:2fr 1fr;gap:24px;margin-bottom:28px;">
-  <div class="card">
-    <div class="card-header">Tržby a náklady po měsících – <%= year %></div>
-    <div class="card-body">
-      <canvas id="chartMonthly" height="120"></canvas>
-    </div>
-  </div>
-
-  <!-- Cash flow 12 měsíců -->
-  <div class="card" style="grid-column:1/-1;">
-    <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;">
-      <span>Cash flow – posledních 12 měsíců</span>
-      <span style="font-size:11px;color:var(--text-muted);">vydané faktury vs. přijaté faktury + účtenky</span>
-    </div>
-    <div class="card-body">
-      <canvas id="chartCashflow" height="100"></canvas>
-    </div>
-  </div>
-
-  <!-- Pohledávky / závazky -->
-  <div style="display:flex;flex-direction:column;gap:16px;">
-    <div class="card">
-      <div class="card-header">Nezaplacené pohledávky</div>
-      <div class="card-body">
-        <div style="font-size:24px;font-weight:700;color:var(--text-primary);">
-          <%= fmt(pending.issued.v) %> Kč
-        </div>
-        <div style="font-size:13px;color:var(--text-muted);margin-top:4px;"><%= pending.issued.n %> faktur čeká na platbu</div>
+      <div style="grid-area:t1;<%= poradi() %>" class="fp-tabulka">
+        <%- include('_po-splatnosti', {
+          nadpis: 'Pohledávky po splatnosti', sloupecProtistrana: 'Klient', pocet: overdueCount.issued, faktury: overdue.issued,
+          seznam: '/ucetnictvi/vydane-faktury', protistrana: inv => inv.client_name, fmt,
+        }) %>
       </div>
-    </div>
-    <div class="card">
-      <div class="card-header">Nezaplacené závazky</div>
-      <div class="card-body">
-        <div style="font-size:24px;font-weight:700;color:var(--danger);">
-          <%= fmt(pending.received.v) %> Kč
-        </div>
-        <div style="font-size:13px;color:var(--text-muted);margin-top:4px;"><%= pending.received.n %> faktur nezaplaceno</div>
+      <div style="grid-area:t2;<%= poradi() %>" class="fp-tabulka">
+        <%- include('_po-splatnosti', {
+          nadpis: 'Závazky po splatnosti', sloupecProtistrana: 'Dodavatel', pocet: overdueCount.received, faktury: overdue.received,
+          seznam: '/ucetnictvi/prijate-faktury', protistrana: inv => inv.supplier, fmt,
+        }) %>
       </div>
-    </div>
+    </section>
   </div>
+
+  <script type="application/json" id="domovData"><%- JSON.stringify({ ...data, admin: Boolean(user && user.is_admin) }).replace(/</g, '\\u003c') %></script>
 </div>
-
-<!-- ── Faktury po splatnosti ── -->
-<% if (overdue.issued.length > 0 || overdue.received.length > 0) { %>
-<%# Dvě karty vedle sebe jen tam, kde se do nich vejde celá tabulka bez posouvání. %>
-<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,500px),1fr));gap:24px;">
-
-  <% if (overdue.issued.length > 0) { %>
-  <%- include('_po-splatnosti', {
-    nadpis: 'Pohledávky po splatnosti', sloupecProtistrana: 'Klient', pocet: overdueCount.issued, faktury: overdue.issued,
-    seznam: '/ucetnictvi/vydane-faktury', protistrana: inv => inv.client_name, fmt,
-  }) %>
-  <% } %>
-
-  <% if (overdue.received.length > 0) { %>
-  <%- include('_po-splatnosti', {
-    nadpis: 'Závazky po splatnosti', sloupecProtistrana: 'Dodavatel', pocet: overdueCount.received, faktury: overdue.received,
-    seznam: '/ucetnictvi/prijate-faktury', protistrana: inv => inv.supplier, fmt,
-  }) %>
-  <% } %>
-
-</div>
-<% } %>
-
-<script src="/static/chart.umd.min.js"></script>
-<script>
-new Chart(document.getElementById('chartMonthly'), {
-  type: 'bar',
-  data: {
-    labels: <%- JSON.stringify(MONTHS) %>,
-    datasets: [
-      {
-        label: 'Tržby',
-        data: <%- JSON.stringify(chartIssued) %>,
-        backgroundColor: 'rgba(0,212,232,0.7)',
-        borderColor: 'rgba(0,212,232,1)',
-        borderWidth: 1,
-        borderRadius: 4,
-      },
-      {
-        label: 'Přijaté faktury',
-        data: <%- JSON.stringify(chartReceived) %>,
-        backgroundColor: 'rgba(239,68,68,0.5)',
-        borderColor: 'rgba(239,68,68,1)',
-        borderWidth: 1,
-        borderRadius: 4,
-        stack: 'naklady',
-      },
-      {
-        label: 'Mzdy',
-        data: <%- JSON.stringify(chartMzdyData) %>,
-        backgroundColor: 'rgba(245,158,11,0.55)',
-        borderColor: 'rgba(245,158,11,1)',
-        borderWidth: 1,
-        borderRadius: 4,
-        stack: 'naklady',
-      },
-    ],
-  },
-  options: {
-    responsive: true,
-    plugins: { legend: { position: 'top' } },
-    scales: { y: { beginAtZero: true, ticks: { callback: v => v.toLocaleString('cs-CZ') + ' Kč' } } },
-  },
-});
-
-// Cash flow graf (dynamická data)
-fetch('/api/cashflow?months=12').then(r => r.json()).then(rows => {
-  const labels  = rows.map(r => r.month);
-  const income  = rows.map(r => r.income);
-  const expense = rows.map(r => r.expense);
-  const profit  = rows.map(r => r.income - r.expense);
-  new Chart(document.getElementById('chartCashflow'), {
-    type: 'bar',
-    data: {
-      labels,
-      datasets: [
-        { label: 'Příjmy', data: income,  backgroundColor: 'rgba(0,212,232,0.7)', borderColor: 'rgba(0,212,232,1)', borderWidth: 1, borderRadius: 4 },
-        { label: 'Výdaje', data: expense, backgroundColor: 'rgba(239,68,68,0.5)', borderColor: 'rgba(239,68,68,1)', borderWidth: 1, borderRadius: 4 },
-        { label: 'Zisk',   data: profit,  type: 'line', borderColor: '#7c3aed', backgroundColor: 'transparent', borderWidth: 2, pointRadius: 3, tension: 0.3 },
-      ],
-    },
-    options: {
-      responsive: true,
-      plugins: { legend: { position: 'top' } },
-      scales: { y: { beginAtZero: true, ticks: { callback: v => v.toLocaleString('cs-CZ') + ' Kč' } } },
-    },
-  });
-}).catch(() => {
-  const el = document.getElementById('chartCashflow');
-  if (el) el.parentElement.innerHTML = '<p style="color:var(--text-muted);font-size:13px;text-align:center;padding:20px;">Graf není dostupný</p>';
-});
-</script>

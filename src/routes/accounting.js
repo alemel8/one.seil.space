@@ -1,5 +1,5 @@
 import { getDb, generateId } from '../db.js';
-import { naklady, mzdyPoMesicich, popisNakladu, popisPrepoctu, trzby } from '../finance.js';
+import { PRESETY_PREHLEDU, dataFinancnihoPrehledu } from '../prehled-domu.js';
 import { prazskeDatum } from '../prazsky-cas.js';
 import { parametr, strankovani } from '../strankovani.js';
 import { bezpecnyNavrat } from '../navrat.js';
@@ -393,85 +393,48 @@ export default async function accountingRoutes(fastify) {
   });
 
   // ── Finanční přehled (KPI) ─────────────────────────────────
+  // Finanční přehled ve stejném rámci jako domovská stránka (public/js/domov.js):
+  // Přehled, Cash flow a Po splatnosti jako stránky přepínané v liště. Čísla
+  // a grafy kreslí skript z dat vložených do stránky, po změně období
+  // z /api/ucetnictvi/prehled. Tabulky po splatnosti se neváží na období,
+  // proto jsou v HTML hotové.
+  const obdobiZAdresy = (q) => {
+    // Staré odkazy ?rok=&mesic= vedou na týž měsíc.
+    if (!q.obdobi && /^\d{4}$/.test(q.rok || '')) {
+      const m = Math.min(12, Math.max(1, parseInt(q.mesic || '1', 10) || 1));
+      return { obdobi: `${q.rok}-${String(m).padStart(2, '0')}` };
+    }
+    return q;
+  };
+
   fastify.get('/ucetnictvi/prehled', async (request, reply) => {
-    const now   = new Date();
-    const year  = parseInt(request.query.rok  || now.getFullYear(),  10);
-    const month = parseInt(request.query.mesic || (now.getMonth() + 1), 10);
-
-    const mStart = `${year}-${String(month).padStart(2,'0')}-01`;
-    const mEnd   = new Date(year, month, 0).toISOString().slice(0, 10);
-    const yStart = `${year}-01-01`;
-    const yEnd   = `${year}-12-31`;
-
-    // Všechny částky jsou v korunách: doklad v cizí měně se přepočítá kurzem
-    // ČNB ke dni dokladu (castka_czk, migrations/049_kurzy_cnb.sql).
-
-    // Měsíc
-    const mTrzby = await trzby(sql, mStart, mEnd);
-    // Náklady už nejsou jen přijaté faktury – viz src/finance.js
-    const mNaklady = await naklady(sql, mStart, mEnd);
-    const [mVatOut]   = await sql`SELECT COALESCE(SUM(castka_czk(vat_amount, currency, COALESCE(taxable_date, issue_date))),0)::numeric AS v FROM accounting_invoices WHERE type='issued'   AND issue_date BETWEEN ${mStart} AND ${mEnd}`;
-    const [mVatIn]    = await sql`SELECT COALESCE(SUM(castka_czk(vat_amount, currency, COALESCE(taxable_date, issue_date))),0)::numeric AS v FROM accounting_invoices WHERE type='received' AND issue_date BETWEEN ${mStart} AND ${mEnd}`;
-
-    // Rok
-    const yTrzby = await trzby(sql, yStart, yEnd);
-    const yNaklady = await naklady(sql, yStart, yEnd);
-    const [yVatOut]   = await sql`SELECT COALESCE(SUM(castka_czk(vat_amount, currency, COALESCE(taxable_date, issue_date))),0)::numeric AS v FROM accounting_invoices WHERE type='issued'   AND issue_date BETWEEN ${yStart} AND ${yEnd}`;
-    const [yVatIn]    = await sql`SELECT COALESCE(SUM(castka_czk(vat_amount, currency, COALESCE(taxable_date, issue_date))),0)::numeric AS v FROM accounting_invoices WHERE type='received' AND issue_date BETWEEN ${yStart} AND ${yEnd}`;
-
-    // Nezaplacené faktury. Přehled ukáže nejstarší po splatnosti, celý seznam je
-    // na stránce faktur, proto počet zvlášť z COUNT.
-    const overdueIssued   = await sql`SELECT id, number, client_name, total_amount, currency, due_date FROM accounting_invoices WHERE type='issued'   AND status='Po splatnosti' ORDER BY due_date, id LIMIT ${PO_SPLATNOSTI_NA_PREHLEDU}`;
-    const overdueReceived = await sql`SELECT id, number, supplier,    total_amount, currency, due_date FROM accounting_invoices WHERE type='received' AND status='Po splatnosti' ORDER BY due_date, id LIMIT ${PO_SPLATNOSTI_NA_PREHLEDU}`;
-    const [overdueCount]  = await sql`
-      SELECT COUNT(*) FILTER (WHERE type='issued')::int AS issued, COUNT(*) FILTER (WHERE type='received')::int AS received
-      FROM accounting_invoices WHERE status='Po splatnosti'
-    `;
-    const pendingIssued   = await sql`SELECT COUNT(*)::int AS n, COALESCE(SUM(castka_czk(total_amount, currency, COALESCE(taxable_date, issue_date))),0)::numeric AS v FROM accounting_invoices WHERE type='issued'   AND status='Nezaplacena'`;
-    const pendingReceived = await sql`SELECT COUNT(*)::int AS n, COALESCE(SUM(castka_czk(total_amount, currency, COALESCE(taxable_date, issue_date))),0)::numeric AS v FROM accounting_invoices WHERE type='received' AND status='Nezaplacena'`;
-
-    // Graf – měsíce roku
-    const monthlyChart = await sql`
-      SELECT
-        EXTRACT(MONTH FROM issue_date)::int AS m,
-        type,
-        COALESCE(SUM(castka_czk(total_amount, currency, COALESCE(taxable_date, issue_date))),0)::numeric AS v
-      FROM accounting_invoices
-      WHERE issue_date BETWEEN ${yStart} AND ${yEnd}
-      GROUP BY m, type ORDER BY m
-    `;
-
-    // Cashflow banka (typy: credit/debit)
-    // Pohyby na eurovém účtu jsou v eurech, i ty se přepočítají ke dni pohybu.
-    const [cashIn]  = await sql`SELECT COALESCE(SUM(castka_czk(amount, currency, transaction_date)),0)::numeric AS v FROM accounting_bank_transactions WHERE type='credit'`;
-    const [cashOut] = await sql`SELECT COALESCE(SUM(castka_czk(amount, currency, transaction_date)),0)::numeric AS v FROM accounting_bank_transactions WHERE type='debit'`;
+    const strana = ['cashflow', 'splatnost'].includes(request.query.strana) ? request.query.strana : 'prehled';
+    const [finance, overdueIssued, overdueReceived, [overdueCount]] = await Promise.all([
+      dataFinancnihoPrehledu(sql, obdobiZAdresy(request.query)),
+      // Nejstarší po splatnosti; celý seznam je na stránce faktur, proto počet zvlášť z COUNT.
+      sql`SELECT id, number, client_name, total_amount, currency, due_date FROM accounting_invoices WHERE type='issued'   AND status='Po splatnosti' ORDER BY due_date, id LIMIT ${PO_SPLATNOSTI_NA_PREHLEDU}`,
+      sql`SELECT id, number, supplier,    total_amount, currency, due_date FROM accounting_invoices WHERE type='received' AND status='Po splatnosti' ORDER BY due_date, id LIMIT ${PO_SPLATNOSTI_NA_PREHLEDU}`,
+      sql`SELECT COUNT(*) FILTER (WHERE type='issued')::int AS issued, COUNT(*) FILTER (WHERE type='received')::int AS received
+            FROM accounting_invoices WHERE status='Po splatnosti'`,
+    ]);
 
     return reply.view('pages/accounting/prehled.ejs', {
       pageTitle: 'Finanční přehled', currentPath: '/ucetnictvi/prehled',
-      user: request.user, year, month,
-      kpi: {
-        month: {
-          issued: mTrzby.celkem, received: mNaklady.celkem,
-          trzbyPrepocet: popisPrepoctu(mTrzby.meny),
-          naklady: mNaklady, nakladyPopis: popisNakladu(mNaklady),
-          nakladyPrepocet: popisPrepoctu(mNaklady.meny),
-          vatOut: Number(mVatOut.v), vatIn: Number(mVatIn.v),
-        },
-        year: {
-          issued: yTrzby.celkem, received: yNaklady.celkem,
-          trzbyPrepocet: popisPrepoctu(yTrzby.meny),
-          naklady: yNaklady, nakladyPopis: popisNakladu(yNaklady),
-          nakladyPrepocet: popisPrepoctu(yNaklady.meny),
-          vatOut: Number(yVatOut.v), vatIn: Number(yVatIn.v),
-        },
-      },
-      chartMzdy: await mzdyPoMesicich(sql, year),
+      user: request.user, strana, presety: PRESETY_PREHLEDU,
+      data: { finance },
       overdue: { issued: overdueIssued, received: overdueReceived },
       overdueCount,
-      pending: { issued: pendingIssued[0], received: pendingReceived[0] },
-      monthlyChart,
-      cash: { in: Number(cashIn.v), out: Number(cashOut.v) },
+      extraCss: '<link rel="stylesheet" href="/static/css/domov.css">',
+      extraJs: '<script src="/static/chart.umd.min.js"></script><script src="/static/js/domov.js"></script>',
     }, { layout: 'layouts/base.ejs' });
+  });
+
+  // Strážce matice zná jen /ucetnictvi/prehled, ne tuhle adresu – hlídá si ji sama.
+  fastify.get('/api/ucetnictvi/prehled', async (request, reply) => {
+    if (!request.user || (typeof request.user.can === 'function' && !request.user.can('ucetnictvi.prehled'))) {
+      return reply.code(403).send({ error: 'Přístup odepřen' });
+    }
+    return dataFinancnihoPrehledu(sql, obdobiZAdresy(request.query));
   });
 
   // ── Export objednávek CSV ─────────────────────────────────

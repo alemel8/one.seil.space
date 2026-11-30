@@ -93,6 +93,9 @@ export async function trzby(sql, from, to) {
 
 export const KROKY_GRAFU = ['day', 'week', 'month'];
 
+/** DPH faktury v korunách, týž den kurzu jako částka (alias `f`). */
+const dphFaktur = sql => sql`COALESCE(SUM(castka_czk(f.vat_amount, f.currency, COALESCE(f.taxable_date, f.issue_date))),0)::float8 AS dph`;
+
 /** SQL kroku grafu jako „YYYY-MM-DD“ jeho začátku; `sloupec` je pevný název sloupce DATE. */
 const krokSql = (sql, krok, sloupec) =>
   sql`to_char(date_trunc(${krok}, ${sql.unsafe(sloupec)}::timestamp), 'YYYY-MM-DD')`;
@@ -102,21 +105,22 @@ const krokSql = (sql, krok, sloupec) =>
  * (`krok` = day, week, nebo month; týden začíná pondělím).
  *
  * Vrací pole `{ id, druh: 'prijem'|'naklad', eshop?, celkem, pocet, cizi,
- * bezKurzu, rada: { 'YYYY-MM-DD': Kč } }`: fakturace a tři zdroje nákladů
- * vždy, e-shop jen s fakturou v období (slugem, název a vzhled doplní
- * volající).
+ * bezKurzu, dph, rada: { 'YYYY-MM-DD': Kč }, radaDph }`: fakturace a tři
+ * zdroje nákladů vždy, e-shop jen s fakturou v období (slugem, název
+ * a vzhled doplní volající). DPH mají jen faktury (vydané = výstup, přijaté
+ * = vstup), ve stejném přepočtu kurzem jako dosud Finanční přehled.
  */
 export async function financePoZdrojich(sql, from, to, krok = 'month') {
   if (!KROKY_GRAFU.includes(krok)) throw new Error(`financePoZdrojich: neznámý krok ${krok}`);
   const [prijmy, faktury, uctenky, mzdy, platby] = await Promise.all([
-    sql`SELECT ${krokSql(sql, krok, 'f.issue_date')} AS b, COALESCE(s.slug, '') AS eshop, ${souhrn(sql)}
+    sql`SELECT ${krokSql(sql, krok, 'f.issue_date')} AS b, COALESCE(s.slug, '') AS eshop, ${souhrn(sql)}, ${dphFaktur(sql)}
           FROM accounting_invoices f
           LEFT JOIN shop_orders o ON o.id = f.order_id
           LEFT JOIN shops s ON s.id = o.shop_id
           ${vKorunach.faktura(sql)}
          WHERE f.type = 'issued' AND f.issue_date BETWEEN ${from} AND ${to}
          GROUP BY 1, 2`,
-    sql`SELECT ${krokSql(sql, krok, 'f.issue_date')} AS b, ${souhrn(sql)}
+    sql`SELECT ${krokSql(sql, krok, 'f.issue_date')} AS b, ${souhrn(sql)}, ${dphFaktur(sql)}
           FROM accounting_invoices f ${vKorunach.faktura(sql)}
          WHERE f.type = 'received' AND f.issue_date BETWEEN ${from} AND ${to}
          GROUP BY 1`,
@@ -136,7 +140,7 @@ export async function financePoZdrojich(sql, from, to, krok = 'month') {
   const zdroje = new Map();
   const zdroj = (id, druh, eshop) => {
     if (!zdroje.has(id)) {
-      zdroje.set(id, { id, druh, ...(eshop ? { eshop } : {}), celkem: 0, pocet: 0, cizi: 0, bezKurzu: 0, rada: {} });
+      zdroje.set(id, { id, druh, ...(eshop ? { eshop } : {}), celkem: 0, pocet: 0, cizi: 0, bezKurzu: 0, dph: 0, rada: {}, radaDph: {} });
     }
     return zdroje.get(id);
   };
@@ -146,6 +150,10 @@ export async function financePoZdrojich(sql, from, to, krok = 'month') {
     z.cizi += r.cizi || 0;
     z.bezKurzu += r.bez_kurzu || 0;
     z.rada[r.b] = (z.rada[r.b] || 0) + r.v;
+    if (r.dph) {
+      z.dph += r.dph;
+      z.radaDph[r.b] = (z.radaDph[r.b] || 0) + r.dph;
+    }
   };
 
   for (const [id, druh] of [['fakturace', 'prijem'], ['faktury', 'naklad'], ['uctenky', 'naklad'], ['mzdy', 'naklad']]) zdroj(id, druh);
@@ -155,19 +163,6 @@ export async function financePoZdrojich(sql, from, to, krok = 'month') {
   for (const r of [...mzdy, ...platby]) pricti(zdroje.get('mzdy'), r);
 
   return [...zdroje.values()];
-}
-
-/** Mzdové náklady po měsících roku – třetí řada do grafu tržeb a nákladů. */
-export async function mzdyPoMesicich(sql, year) {
-  const rows = await sql`
-    SELECT EXTRACT(MONTH FROM period)::int AS m, COALESCE(SUM(company_cost),0)::float8 AS v
-      FROM hr_payroll_runs
-     WHERE period BETWEEN ${`${year}-01-01`} AND ${`${year}-12-31`}
-     GROUP BY m ORDER BY m
-  `;
-  const pole = Array(12).fill(0);
-  for (const r of rows) pole[r.m - 1] = r.v;
-  return pole;
 }
 
 /** Popisek pod číslo nákladů, aby bylo poznat, z čeho se skládá. */

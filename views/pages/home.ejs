@@ -11,13 +11,9 @@
   const fin = data.finance;
   const mon = data.monitoring;
   const can = k => (user && typeof user.can === 'function') ? user.can(k) : true;
-  const strany = [{ id: 'prehled', nazev: 'Přehled' }];
-  if (mon) strany.push({ id: 'monitoring', nazev: 'Monitoring' });
+  const strany = [{ id: 'prehled', nazev: 'Přehled', ikona: '<path d="M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z"/>' }];
+  if (mon) strany.push({ id: 'monitoring', nazev: 'Monitoring', ikona: '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>' });
   const trida = !fin ? ' bez-financi' : !mon ? ' bez-monitoringu' : '';
-  const ikona = {
-    prehled: '<path d="M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z"/>',
-    monitoring: '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>',
-  };
   const odkazy = [];
   if (can('ucetnictvi.uctenky')) odkazy.push({ href: '/ucetnictvi/uctenky', nazev: 'Účtenky', popis: 'Evidence a export do POHODY', ikona: '<path d="M4 2v20l3-2 3 2 3-2 3 2 3-2 1 .7V2l-1 .7-3-2-3 2-3-2-3 2-3-2z"/><path d="M8 7h8M8 11h8M8 15h5"/>' });
   odkazy.push({ href: 'https://coolify.seil.space/', nazev: 'Coolify', popis: 'Správa nasazení', venku: true, ikona: '<path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="M12 15l-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/>' });
@@ -28,77 +24,13 @@
   const poradi = () => `--i:${i++};`;
 %>
 
-<div class="domov" id="domov" data-strana="<%= strana %>">
+<div class="domov" id="domov" data-strana="<%= strana %>" data-api="/api/prehled/finance">
 
-  <header class="domov-lista">
-    <div class="domov-taby" role="tablist" aria-label="Stránky přehledu">
-      <% strany.forEach((s, n) => { %>
-      <button type="button" class="domov-tab" role="tab" id="tab-<%= s.id %>" aria-controls="strana-<%= s.id %>"
-              aria-selected="<%= s.id === strana %>" tabindex="<%= s.id === strana ? 0 : -1 %>" data-strana="<%= s.id %>">
-        <%- svg(ikona[s.id]) %><%= s.nazev %><span class="domov-tab-cislo"><%= n + 1 %>/<%= strany.length %></span>
-      </button>
-      <% }) %>
-      <span class="domov-tab-ukazatel" aria-hidden="true"></span>
-    </div>
-
-    <% if (fin) { %>
-    <div class="domov-filtry" data-filtry="prehled"<%= strana === 'prehled' ? '' : ' hidden' %>>
-      <div class="domov-vyber" id="vyberZdroju">
-        <button type="button" class="domov-tlacitko" aria-haspopup="true" aria-expanded="false" aria-controls="panelZdroju">
-          <%- svg('<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>') %>
-          <span class="domov-tlacitko-popis">Zdroje</span>
-          <span class="domov-tlacitko-hodnota" data-zdroje-popis>všechny</span>
-          <span class="domov-tlacitko-odznak" data-zdroje-odznak hidden></span>
-        </button>
-        <div class="domov-panel" id="panelZdroju" role="dialog" aria-label="Filtr zdrojů" hidden></div>
-      </div>
-
-      <div class="domov-vyber" id="vyberObdobi">
-        <div class="domov-obdobi">
-          <button type="button" class="domov-posun" data-posun="-1" aria-label="Předchozí období"><%- svg('<polyline points="15 18 9 12 15 6"/>') %></button>
-          <button type="button" class="domov-tlacitko" aria-haspopup="true" aria-expanded="false" aria-controls="panelObdobi">
-            <%- svg('<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>') %>
-            <span class="domov-tlacitko-hodnota" data-obdobi-nazev><%= fin.obdobi.nazev %></span>
-          </button>
-          <button type="button" class="domov-posun" data-posun="1" aria-label="Další období"><%- svg('<polyline points="9 18 15 12 9 6"/>') %></button>
-        </div>
-        <div class="domov-panel" id="panelObdobi" role="dialog" aria-label="Výběr období" hidden>
-          <div class="domov-panel-oddil" role="radiogroup" aria-label="Předvolby">
-            <% presety.forEach(([hodnota, nazev]) => { %>
-            <button type="button" class="domov-volba" role="radio" data-obdobi="<%= hodnota %>" aria-checked="false">
-              <svg class="domov-volba-fajfka" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
-              <%= nazev %>
-            </button>
-            <% }) %>
-          </div>
-          <div class="domov-panel-oddil">
-            <div class="domov-panel-nadpis">Měsíc</div>
-            <div class="domov-mesice" data-mesice role="radiogroup" aria-label="Měsíc"></div>
-          </div>
-          <div class="domov-panel-oddil">
-            <div class="domov-panel-nadpis">Vlastní období</div>
-            <form class="domov-vlastni" data-vlastni>
-              <label>Od<input type="date" name="od" required></label>
-              <label>Do<input type="date" name="do" required></label>
-              <button type="submit">Použít</button>
-            </form>
-          </div>
-        </div>
-      </div>
-    </div>
-    <% } %>
-
-    <% if (mon) { %>
-    <div class="domov-filtry" data-filtry="monitoring"<%= strana === 'monitoring' ? '' : ' hidden' %>>
-      <span class="domov-zive" data-zive>živě</span>
-      <div class="domov-segment" role="group" aria-label="Okno monitoringu">
-        <% okna.forEach(([h, nazev]) => { %>
-        <button type="button" data-okno="<%= h %>" aria-pressed="<%= h === okno %>"><%= nazev %></button>
-        <% }) %>
-      </div>
-    </div>
-    <% } %>
-  </header>
+  <%- include('../includes/prehled-lista', {
+    strany, strana, presety, obdobi: fin ? fin.obdobi.nazev : null,
+    zdrojeNa: ['prehled'], obdobiNa: ['prehled'],
+    monitoring: mon ? { okna, okno } : null,
+  }) %>
 
   <noscript><div class="hlaska hlaska-varovani">Přehled kreslí grafy JavaScriptem – zapněte ho v prohlížeči.</div></noscript>
 
@@ -112,37 +44,17 @@
         <span class="domov-sekce-nazev">Finance</span>
         <span class="domov-sekce-info" data-finance-info><%= fin.obdobi.rozsah %></span>
         <span class="domov-sekce-cara"></span>
-        <% if (can('ucetnictvi.prehled')) { %><a class="domov-sekce-odkaz" href="/ucetnictvi/prehled">Finanční přehled →</a><% } %>
+        <% if (can('ucetnictvi.prehled')) { %><a class="domov-sekce-odkaz" href="/ucetnictvi/prehled" data-s-obdobim="/ucetnictvi/prehled">Finanční přehled →</a><% } %>
       </div>
 
-      <a href="/ucetnictvi/vydane-faktury" class="dk" data-kpi="trzby" style="grid-area:k1;--barva:var(--g-prijmy);<%= poradi() %>">
-        <div class="dk-hlava"><span class="dk-nazev"><i class="dk-tecka"></i>Tržby</span><span class="dk-zmena" data-zmena></span></div>
-        <div class="dk-hodnota" data-hodnota>–</div>
-        <div class="dk-popis" data-popis>&nbsp;</div>
-        <div class="dk-graf" data-spark></div>
-      </a>
-      <a href="/ucetnictvi/prijate-faktury" class="dk" data-kpi="naklady" style="grid-area:k2;--barva:var(--g-naklady);<%= poradi() %>">
-        <div class="dk-hlava"><span class="dk-nazev"><i class="dk-tecka"></i>Náklady</span><span class="dk-zmena" data-zmena></span></div>
-        <div class="dk-hodnota" data-hodnota>–</div>
-        <div class="dk-popis" data-popis>&nbsp;</div>
-        <div class="dk-graf" data-spark></div>
-      </a>
-      <a href="/ucetnictvi/prehled" class="dk dk-hero" data-kpi="zisk" style="grid-area:k3;--barva:#14E6E6;<%= poradi() %>">
-        <div class="dk-hlava"><span class="dk-nazev"><i class="dk-tecka"></i>Hrubý zisk</span><span class="dk-zmena" data-zmena></span></div>
-        <div class="dk-hodnota" data-hodnota>–</div>
-        <div class="dk-popis" data-popis>&nbsp;</div>
-        <div class="dk-graf" data-spark></div>
-      </a>
-      <a href="/ucetnictvi/objednavky" class="dk" data-kpi="objednavky" style="grid-area:k4;--barva:var(--g-prijmy);<%= poradi() %>">
-        <div class="dk-hlava"><span class="dk-nazev" title="Přijaté objednávky z e-shopů"><i class="dk-tecka"></i>Objednávky</span><span class="dk-zmena" data-zmena></span></div>
-        <div class="dk-hodnota" data-hodnota>–</div>
-        <div class="dk-popis" data-popis>&nbsp;</div>
-        <div class="dk-graf" data-spark></div>
-      </a>
+      <%- include('../includes/prehled-kpi', { klic: 'trzby', nazev: 'Tržby', href: '/ucetnictvi/vydane-faktury', barva: 'var(--g-prijmy)', oblast: 'k1', styl: poradi() }) %>
+      <%- include('../includes/prehled-kpi', { klic: 'naklady', nazev: 'Náklady', href: '/ucetnictvi/prijate-faktury', barva: 'var(--g-naklady)', oblast: 'k2', styl: poradi() }) %>
+      <%- include('../includes/prehled-kpi', { klic: 'zisk', nazev: 'Hrubý zisk', href: '/ucetnictvi/prehled', barva: '#14E6E6', oblast: 'k3', styl: poradi(), hero: true }) %>
+      <%- include('../includes/prehled-kpi', { klic: 'objednavky', nazev: 'Objednávky', titulek: 'Přijaté objednávky z e-shopů', href: '/ucetnictvi/objednavky', barva: 'var(--g-prijmy)', oblast: 'k4', styl: poradi() }) %>
 
       <div class="dk dk-ukoly" style="grid-area:uk;<%= poradi() %>">
         <span class="dk-nazev">K vyřízení</span>
-        <a class="dk-ukol" href="/ucetnictvi/prehled" data-ukol="poSplatnosti" data-ton="chyba">
+        <a class="dk-ukol" href="/ucetnictvi/prehled?strana=splatnost" data-ukol="poSplatnosti" data-ton="chyba">
           <span class="dk-ukol-ikona"><%- svg('<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>') %></span>
           <span class="dk-ukol-text" title="Vydané faktury po splatnosti v období">Po splatnosti</span><span class="dk-ukol-pocet" data-pocet>–</span>
         </a>
@@ -156,41 +68,9 @@
         </a>
       </div>
 
-      <div class="dc dc-graf" data-finance style="grid-area:gr;<%= poradi() %>">
-        <div class="dc-hlava">
-          <div>
-            <h2 class="dc-titulek">Tržby a náklady</h2>
-            <div class="dc-legenda" data-legenda></div>
-          </div>
-          <div class="domov-segment maly" role="group" aria-label="Zobrazení grafu">
-            <button type="button" data-rezim="kroky" aria-pressed="true">Po dnech</button>
-            <button type="button" data-rezim="kumulativne" aria-pressed="false">Kumulativně</button>
-          </div>
-        </div>
-        <div class="dc-plocha"><canvas id="grafFinanci" role="img" aria-label="Graf tržeb a nákladů"></canvas></div>
-        <table class="sr-only" data-tabulka-financi></table>
-      </div>
+      <%- include('../includes/prehled-graf', { graf: 'finance', canvas: 'grafFinanci', titulek: 'Tržby a náklady', oblast: 'gr', styl: poradi() }) %>
 
-      <div class="dc dc-zdroje" data-finance style="grid-area:zd;<%= poradi() %>">
-        <div class="dc-hlava">
-          <h2 class="dc-titulek">Zdroje</h2>
-          <span class="dc-pozn">Klikem zdroj vypnete nebo zapnete</span>
-        </div>
-        <div class="dz">
-          <div class="dz-sloupec">
-            <div class="dz-nadpis">Příjmy <b data-soucet="prijem"></b></div>
-            <ul class="dz-seznam" data-seznam="prijem"></ul>
-          </div>
-          <div class="dz-sloupec">
-            <div class="dz-nadpis">Náklady</div>
-            <div class="dz-kolac">
-              <canvas id="kolacNakladu" role="img" aria-label="Struktura nákladů"></canvas>
-              <div class="dz-stred"><b data-soucet="naklad">–</b><span>celkem</span></div>
-            </div>
-            <ul class="dz-seznam" data-seznam="naklad"></ul>
-          </div>
-        </div>
-      </div>
+      <%- include('../includes/prehled-zdroje', { oblast: 'zd', styl: poradi() }) %>
       <% } %>
 
       <% if (mon) { %>
