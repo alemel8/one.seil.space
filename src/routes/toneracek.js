@@ -3,12 +3,14 @@ import { sendOrderCancelledEmail } from '../email.js';
 import { brandForShopId } from '../brand.js';
 import { sendPushToAll } from '../push.js';
 import { renderSeriesNumber } from '../series-format.js';
-import { fetchPacketLabelPdf, jePrevzataDopravcem, popisStavuZasilky } from '../packeta.js';
+import { fetchPacketLabelPdf, fetchPacketsLabelsPdf, jePrevzataDopravcem, popisStavuZasilky } from '../packeta.js';
 import { SLEDOVAT_DNI } from '../sledovani-zasilek.js';
 import {
-  DUVODY_POZASTAVENI, ExpediceBeziError, najdiObjednavkyKExpedici, objednavkySeStavemSkladu,
-  objednavkyVsechEshopuSeStavemSkladu, prazskyCas, spustExpedici, zalozBeh,
+  DUVODY_POZASTAVENI, ExpediceBeziError, kadenceEshopu, najdiObjednavkyKExpedici, normalizujCisloZasilky,
+  objednavkySeStavemSkladu, objednavkyVsechEshopuSeStavemSkladu, popisKadence, prazskyCas, pristiExpedice,
+  spustExpedici, zalozBeh,
 } from '../expedice.js';
+import { bezpecnyNavrat } from '../navrat.js';
 import { okamzikPlatbySql } from '../danovy-doklad.js';
 import { VYRIZENA, vyridObjednavku } from '../vyrizeni-objednavky.js';
 import { ceskeDatum } from '../prazsky-cas.js';
@@ -171,6 +173,38 @@ function eshopParam(shop) {
 function seznamObjednavek(shop, ...parametry) {
   const p = [...parametry, eshopParam(shop)].filter(Boolean);
   return '/ucetnictvi/objednavky' + (p.length ? '?' + p.join('&') : '');
+}
+
+/**
+ * Kadence automatické expedice řečí obsluhy, pro tooltipy seznamu i detailu:
+ * „ve středu a v neděli v 19:00“ a nejbližší termín „st 3. 12. v 19:00“.
+ */
+function kadenceProUi(shop, now = new Date()) {
+  const kadence = kadenceEshopu(shop);
+  return { popis: popisKadence(kadence), pristi: pristiExpedice(kadence, now) };
+}
+
+/** Kolik objednávek jde najednou do hromadné akce – víc než stránka seznamu neukáže. */
+const MAX_VYBER = 100;
+
+/** Id vybraných objednávek z formuláře (`ids` jednou i vícekrát), bez duplicit. */
+function vybraneObjednavky(body) {
+  return [...new Set([].concat(body?.ids ?? []).map(v => String(v).trim()).filter(Boolean))].slice(0, MAX_VYBER);
+}
+
+/**
+ * Návrat do seznamu po hromadné akci: tentýž filtr i stránka, bez hlášek
+ * minulé akce. Jinam než na seznam objednávek nevede.
+ */
+function navratDoSeznamu(zpet, parametry) {
+  const SEZNAM = '/ucetnictvi/objednavky';
+  const url = new URL(bezpecnyNavrat(zpet, SEZNAM), 'http://seil.invalid');
+  if (url.pathname !== SEZNAM) return SEZNAM + '?' + new URLSearchParams(parametry);
+  for (const klic of ['expedice', 'preskoceno', 'error']) url.searchParams.delete(klic);
+  for (const [klic, hodnota] of Object.entries(parametry)) {
+    if (hodnota !== '' && hodnota != null) url.searchParams.set(klic, String(hodnota));
+  }
+  return url.pathname + url.search;
 }
 
 /**
@@ -814,10 +848,12 @@ export default async function toneracekRoutes(fastify) {
     if (slug && !shop) return reply.code(404).send('E-shop nenalezen');
 
     // Všechny e-shopy kvůli logu u objednávky; dlaždice jen aktivní a zvolený.
+    const ted = new Date();
     const vsechnyEshopy = (await sql`
-      SELECT id, slug, name, url, active, logo_mark_url, color_primary, warehouse_dispatch_since
+      SELECT id, slug, name, url, active, logo_mark_url, color_primary, warehouse_dispatch_since,
+             warehouse_email, warehouse_dispatch_days, warehouse_dispatch_time
       FROM shops ORDER BY (slug = ${VYCHOZI_ESHOP}) DESC, id
-    `).map(sVzhledem);
+    `).map(e => ({ ...sVzhledem(e), kadence: kadenceProUi(e, ted) }));
     const eshopPodleId = Object.fromEntries(vsechnyEshopy.map(e => [e.id, e]));
     const eshopy = vsechnyEshopy.filter(e => e.active || e.id === shop?.id);
     // Toneráček si nechává dosavadní nadpis („Objednávky Toneráček“, ne
@@ -894,12 +930,18 @@ export default async function toneracekRoutes(fastify) {
     const souhrny = { celkem: souhrnEshopu(null), ...Object.fromEntries(eshopy.map(e => [e.id, souhrnEshopu(e.id)])) };
 
     // Výsledek ručního běhu se čte z databáze, ne z query parametru – takhle
-    // banner sedí, i když požadavek spadl uprostřed expedice.
-    const [expedice] = shop && request.query.expedice
+    // banner sedí, i když požadavek spadl uprostřed expedice. Hromadné
+    // odeslání vybraných objednávek nese běh za každý e-shop („?expedice=12,13“).
+    const idBehu = [...new Set(parametr(request.query.expedice).split(',')
+      .map(v => parseInt(v, 10)).filter(n => n > 0))].slice(0, 10);
+    const expedice = idBehu.length
       ? await sql`
-          SELECT * FROM warehouse_dispatches
-          WHERE id = ${parseInt(request.query.expedice, 10) || 0} AND shop_id = ${shop.id}`
+          SELECT d.*, s.name AS shop_name, s.slug AS shop_slug
+          FROM warehouse_dispatches d JOIN shops s ON s.id = d.shop_id
+          WHERE d.id = ANY(${idBehu}::int[]) ${shop ? sql`AND d.shop_id = ${shop.id}` : sql``}
+          ORDER BY d.id`
       : [];
+    const preskoceno = parseInt(parametr(request.query.preskoceno), 10) || 0;
 
     return reply.view('pages/toneracek/orders.ejs', {
       pageTitle: nadpis, currentPath: '/ucetnictvi/objednavky',
@@ -908,7 +950,9 @@ export default async function toneracekRoutes(fastify) {
       eshopQs: eshopParam(shop), strany,
       q, statusFilter, skladFilter, statusCounts, ORDER_STATUSES, skladCounts,
       duvody: DUVODY_POZASTAVENI,
-      expedice: expedice || null, error: request.query.error || null,
+      expedice, preskoceno, error: request.query.error || null, normalizujCisloZasilky,
+      kadence: shop ? kadenceProUi(shop, ted) : null,
+      aktualniAdresa: request.url,
       extraCss: '<link rel="stylesheet" href="/static/css/prehledy.css">',
       extraJs: '<script src="/static/js/prehledy.js"></script>',
     }, { layout: 'layouts/base.ejs' });
@@ -956,7 +1000,7 @@ export default async function toneracekRoutes(fastify) {
       duvody: DUVODY_POZASTAVENI,
       sentBy: sentBy ? `${sentBy.first_name} ${sentBy.last_name}`.trim() : null,
       rucneOdeslano: Boolean(order.warehouse_sent_by) || beh?.kind === 'rucni',
-      expedice: expedice || null,
+      expedice: expedice || null, kadence: kadenceProUi(shop),
       sledovani: sledovaniZasilky(order, { maFakturu: Boolean(invoice) }),
     }, { layout: 'layouts/base.ejs' });
   });
@@ -1108,6 +1152,113 @@ export default async function toneracekRoutes(fastify) {
 
     await spustExpedici(sql, fastify.log, { shop, dispatch: beh });
     return reply.redirect(`${detail}?expedice=${beh.id}`);
+  });
+
+  // ── Admin: Odeslání vybraných objednávek do skladu ─────────
+  //
+  // Hromadná akce v seznamu. Stejný běh jako tlačítko na detailu, jen
+  // s několika objednávkami: jeden e-mail skladu na e-shop (každý má vlastní
+  // sklad a kopii), pořadí Toneráček první jako u automatu. Odejde jen to, co
+  // by šlo i automaticky – nezaplacené a už odeslané se přeskočí a obsluha se
+  // dozví kolik.
+
+  fastify.post('/ucetnictvi/objednavky/vybrane/expedice', async (request, reply) => {
+    if (!request.user) return reply.redirect('/prihlasit');
+    const zpet = request.body?.zpet;
+    const ids = vybraneObjednavky(request.body);
+    if (!ids.length) return reply.redirect(navratDoSeznamu(zpet, { error: 'vyber-prazdny' }));
+
+    const radky = await sql`SELECT id, shop_id FROM shop_orders WHERE id = ANY(${ids}::text[])`;
+    const shopIds = [...new Set(radky.map(r => r.shop_id))];
+    const shopy = shopIds.length
+      ? await sql`SELECT * FROM shops WHERE id = ANY(${shopIds}::int[]) ORDER BY (slug = ${VYCHOZI_ESHOP}) DESC, id`
+      : [];
+
+    // Přeskočené = vybrané minus to, co šlo do běhu: nezaplacené, už ve
+    // skladu, neexistující, bez e-shopu i e-shop bez adresy skladu.
+    const behy = [];
+    let doBehu = 0;
+    let chyba = '';
+    for (const shop of shopy) {
+      const jehoIds = radky.filter(r => r.shop_id === shop.id).map(r => r.id);
+      if (!shop.warehouse_email) {
+        chyba ||= 'sklad-email';
+        continue;
+      }
+      const lze = (await najdiObjednavkyKExpedici(sql, shop, { orderIds: jehoIds })).map(o => o.id);
+      if (!lze.length) continue;
+
+      let beh;
+      try {
+        beh = await zalozBeh(sql, {
+          shop, kind: 'rucni', runDate: prazskyCas().datum, userId: request.user.id, orderIds: lze,
+        });
+      } catch (err) {
+        // Zámek drží automat nebo druhý operátor; ostatní e-shopy jdou dál.
+        if (err instanceof ExpediceBeziError) {
+          chyba = 'expedice-bezi';
+          continue;
+        }
+        throw err;
+      }
+      await spustExpedici(sql, fastify.log, { shop, dispatch: beh });
+      behy.push(beh.id);
+      doBehu += lze.length;
+    }
+    const preskoceno = ids.length - doBehu;
+
+    return reply.redirect(navratDoSeznamu(zpet, {
+      expedice: behy.join(','),
+      preskoceno: preskoceno || '',
+      error: chyba || (!behy.length ? 'vyber-nelze' : ''),
+    }));
+  });
+
+  // ── Admin: Štítky vybraných objednávek v jednom PDF ────────
+  //
+  // Volá se fetchem z lišty hromadných akcí: soubor se stáhne a lišta ukáže,
+  // ke kterým objednávkám štítek chybí (hlavička X-Bez-Stitku). Štítky jsou
+  // v pořadí výběru, zásilka sdílená víc objednávkami jen jednou. Nic se tu
+  // nepodává ani neodesílá – objednávka bez zásilky se jen vynechá.
+
+  fastify.post('/ucetnictvi/objednavky/vybrane/stitky', async (request, reply) => {
+    if (!request.user) return reply.code(401).send({ error: 'Přihlášení vypršelo, načtěte stránku znovu.' });
+    const ids = vybraneObjednavky(request.body);
+    if (!ids.length) return reply.code(400).send({ error: 'Nejsou vybrané žádné objednávky.' });
+
+    const poradi = new Map(ids.map((id, i) => [id, i]));
+    const radky = (await sql`
+      SELECT id, order_number, tracking_number FROM shop_orders WHERE id = ANY(${ids}::text[])
+    `).sort((a, b) => poradi.get(a.id) - poradi.get(b.id));
+
+    const zasilky = new Map();   // číslo zásilky (jen číslice) → čísla objednávek
+    const bezStitku = [];
+    for (const r of radky) {
+      const norm = normalizujCisloZasilky(r.tracking_number);
+      if (!norm) { bezStitku.push(r.order_number); continue; }
+      const klic = norm.replace(/\D/g, '');
+      zasilky.set(klic, [...(zasilky.get(klic) ?? []), r.order_number]);
+    }
+    if (!zasilky.size) {
+      return reply.code(422).send({ error: 'Žádná z vybraných objednávek nemá zásilku Zásilkovny, štítek není z čeho stáhnout.' });
+    }
+
+    try {
+      const { pdf, vynechane } = await fetchPacketsLabelsPdf([...zasilky.keys()]);
+      for (const id of vynechane) bezStitku.push(...(zasilky.get(id) ?? []));
+      if (vynechane.length) {
+        fastify.log.warn({ vynechane }, 'Zásilkovna odmítla štítky některých zásilek, stáhly se ostatní');
+      }
+      reply.header('Content-Type', 'application/pdf');
+      reply.header('Content-Disposition', `attachment; filename="stitky-zasilkovna-${prazskyCas().datum}.pdf"`);
+      reply.header('Cache-Control', 'no-store');
+      reply.header('X-Stitku', String(zasilky.size - vynechane.length));
+      reply.header('X-Bez-Stitku', encodeURIComponent(bezStitku.join(',')));
+      return reply.send(pdf);
+    } catch (err) {
+      fastify.log.error({ err }, 'Štítky vybraných objednávek se nepodařilo stáhnout');
+      return reply.code(502).send({ error: `Štítky se nepodařilo stáhnout ze Zásilkovny: ${err.message}` });
+    }
   });
 
   // ── Admin: Zrušení značky „sklad to má" ────────────────────

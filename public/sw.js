@@ -22,7 +22,9 @@
 // v16: nová domovská stránka, Finance a Monitoring bez posouvání (domov.css, domov.js)
 // v17: projekt – aplikace na VPS a časová osa interakcí (components.css)
 // v18: Finanční přehled v rámci domovské stránky (domov.css, domov.js)
-const CACHE_NAME = 'one-seil-v18';
+// v19: kadence expedice v nastavení e-shopu – dny jako přepínací tlačítka
+//      (components.css); podle verze je zvenku vidět nasazení migrace 056
+const CACHE_NAME = 'one-seil-v19';
 
 // Při instalaci – předcache jen statické assets
 self.addEventListener('install', event => {

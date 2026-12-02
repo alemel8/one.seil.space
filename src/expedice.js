@@ -1,10 +1,12 @@
 /**
- * Ranní expedice zaplacených objednávek do skladu.
+ * Automatická expedice zaplacených objednávek do skladu.
  *
- * Každý všední den po šesté hodině pražského času odejde skladu jeden e-mail
+ * V den expedice od nastaveného času (pražského) odejde skladu jeden e-mail
  * se všemi zaplacenými objednávkami, které ještě nedostal, a se štítky
- * Zásilkovny v příloze. Co přijde v pátek po odeslání, jde v pondělí – víkend
- * oknem neprojde.
+ * Zásilkovny v příloze. Dny a čas má každý e-shop vlastní
+ * (`shops.warehouse_dispatch_days`, `warehouse_dispatch_time`, migrace 056):
+ * Toneráček ve všední dny v 6:00, Dílna Vlněnka ve středu a v neděli v 19:00.
+ * Co přijde po posledním odeslání, čeká na další den expedice.
  *
  * ## Pořadí zápisů se nesmí měnit
  *
@@ -48,8 +50,11 @@ export { prazskyCas };
 
 // ── Konstanty ─────────────────────────────────────────────────
 
-/** Hodina pražského času, od které se ráno odesílá. */
-export const HODINA_EXPEDICE = 6;
+/**
+ * Kadence e-shopu bez vlastního nastavení: všední dny v 6:00. Tak jezdila
+ * expedice pro všechny, než si ji e-shop mohl nastavit (migrace 056).
+ */
+export const VYCHOZI_KADENCE = Object.freeze({ dny: Object.freeze([1, 2, 3, 4, 5]), cas: '06:00' });
 
 /**
  * Dopočtené řádky, které e-shop ukládá mezi položky objednávky (doprava,
@@ -71,7 +76,7 @@ const BACKOFF_MS = 10 * 60_000;
 const TRVALE_HTTP = [400, 401, 403, 404, 422];
 
 /**
- * E-shop, který jde v ranní expedici první a jehož odkazy a pushe zůstávají
+ * E-shop, který jde v automatické expedici první a jehož odkazy a pushe zůstávají
  * bez označení e-shopu (seznam objednávek ho ukazuje bez ?eshop=).
  */
 const VYCHOZI_ESHOP = 'toneracek';
@@ -187,12 +192,98 @@ export function seskupPodleZasilek(objednavky, polozkyPodleObjednavky) {
   return [...skupiny.values()];
 }
 
+// ── Kadence ──────────────────────────────────────────────────
+
+const CAS_KADENCE = /^([01]\d|2[0-3]):([0-5]\d)/;
+
 /**
- * Okno pro odeslání. Bez horní hranice schválně: když server ležel do
- * jedenácti, je lepší poslat v jedenáct než až další den.
+ * Kadence e-shopu z řádku `shops`: dny jako ISO čísla (1 = pondělí) a čas
+ * „HH:MM“. Sloupec TIME vrací postgres.js jako „19:00:00“. Řádek bez sloupců
+ * (starý dotaz, test) dostane výchozí kadenci; prázdné pole dnů je platné
+ * a znamená „jen ručně“.
  */
-export function jeVOkne({ den, hodina }) {
-  return den >= 1 && den <= 5 && hodina >= HODINA_EXPEDICE;
+export function kadenceEshopu(shop) {
+  const surove = shop?.warehouse_dispatch_days;
+  const dny = Array.isArray(surove)
+    ? [...new Set(surove.map(Number).filter(d => Number.isInteger(d) && d >= 1 && d <= 7))].sort((a, b) => a - b)
+    : [...VYCHOZI_KADENCE.dny];
+  const m = String(shop?.warehouse_dispatch_time ?? '').match(CAS_KADENCE);
+  return { dny, cas: m ? `${m[1]}:${m[2]}` : VYCHOZI_KADENCE.cas };
+}
+
+/**
+ * Dny a čas z formuláře nastavení. Vrací null, když čas nedává smysl – dny
+ * mimo 1–7 se tiše zahodí (zaškrtávátka jiné hodnoty neposílají).
+ */
+export function kadenceZFormulare({ dny, cas }) {
+  const m = String(cas ?? '').trim().match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
+  if (!m) return null;
+  const vybrane = [].concat(dny ?? []).map(d => Number(d))
+    .filter(d => Number.isInteger(d) && d >= 1 && d <= 7);
+  return {
+    dny: [...new Set(vybrane)].sort((a, b) => a - b),
+    cas: `${m[1].padStart(2, '0')}:${m[2]}`,
+  };
+}
+
+const minutyCasu = (cas) => {
+  const [h, m] = String(cas).split(':').map(Number);
+  return h * 60 + m;
+};
+
+/**
+ * Okno pro odeslání: den expedice od nastaveného času. Bez horní hranice
+ * schválně – když server ležel do jedenácti, je lepší poslat v jedenáct než
+ * až příští den expedice.
+ */
+export function jeVOkne({ den, hodina, minuta = 0 }, kadence = VYCHOZI_KADENCE) {
+  return kadence.dny.includes(den) && hodina * 60 + minuta >= minutyCasu(kadence.cas);
+}
+
+const DNY_KRATCE = ['', 'po', 'út', 'st', 'čt', 'pá', 'so', 'ne'];
+// „ve středu a v neděli“ – předložka podle prvního písmene dne.
+const DNY_V = ['', 'v pondělí', 'v úterý', 've středu', 've čtvrtek', 'v pátek', 'v sobotu', 'v neděli'];
+
+/** „6:00“ z „06:00“. */
+const casCesky = (cas) => String(cas).replace(/^0(\d)/, '$1');
+
+/** Popisky dnů pro zaškrtávátka v nastavení. */
+export const DNY_EXPEDICE = Object.freeze([1, 2, 3, 4, 5, 6, 7].map(d => [d, DNY_KRATCE[d][0].toUpperCase() + DNY_KRATCE[d].slice(1)]));
+
+/** Kadence řečí obsluhy: „ve všední dny v 6:00“, „ve středu a v neděli v 19:00“. */
+export function popisKadence(kadence) {
+  const { dny, cas } = kadence;
+  if (!dny.length) return 'jen ručně, automat neposílá';
+  const klic = dny.join(',');
+  let kdy;
+  if (klic === '1,2,3,4,5,6,7') kdy = 'každý den';
+  else if (klic === '1,2,3,4,5') kdy = 've všední dny';
+  else if (klic === '6,7') kdy = 'o víkendu';
+  else {
+    const nazvy = dny.map(d => DNY_V[d]);
+    kdy = nazvy.length === 1 ? nazvy[0] : `${nazvy.slice(0, -1).join(', ')} a ${nazvy.at(-1)}`;
+  }
+  return `${kdy} v ${casCesky(cas)}`;
+}
+
+/**
+ * Nejbližší termín automatické expedice po `now`: „st 3. 12. v 19:00“, null
+ * u „jen ručně“. Dnešek, jehož čas už minul, se nepočítá – běh buď proběhl,
+ * nebo právě poběží, a co se zaplatí teď, půjde až příště.
+ */
+export function pristiExpedice(kadence, now = new Date()) {
+  if (!kadence.dny.length) return null;
+  const ted = prazskyCas(now);
+  const minutyTed = ted.hodina * 60 + ted.minuta;
+  const [rok, mesic, den] = ted.datum.split('-').map(Number);
+  for (let posun = 0; posun <= 7; posun++) {
+    const denTydne = ((ted.den - 1 + posun) % 7) + 1;
+    if (!kadence.dny.includes(denTydne)) continue;
+    if (posun === 0 && minutyTed >= minutyCasu(kadence.cas)) continue;
+    const d = new Date(Date.UTC(rok, mesic - 1, den + posun));
+    return `${DNY_KRATCE[denTydne]} ${d.getUTCDate()}. ${d.getUTCMonth() + 1}. v ${casCesky(kadence.cas)}`;
+  }
+  return null;
 }
 
 /**
@@ -292,7 +383,7 @@ export class ExpediceBeziError extends Error {
 }
 
 /**
- * Podmínka „objednávka patří do skladu“. Jediná definice, kterou sdílí ranní
+ * Podmínka „objednávka patří do skladu“. Jediná definice, kterou sdílí automatický
  * běh i seznam objednávek – kdyby si každý filtroval po svém, ikona
  * v administraci by tvrdila něco jiného než e-mail.
  *
@@ -307,7 +398,7 @@ export function podminkaKExpedici(sql, shop) {
 /**
  * Tatáž podmínka pro všechny e-shopy naráz (celkový přehled objednávek):
  * e-shop a začátek expedice se berou z připojené tabulky `s` (shops), ne
- * z jednoho e-shopu předem. Ranní běh ji nepoužívá, ten jede vždy po e-shopu.
+ * z jednoho e-shopu předem. Automatický běh ji nepoužívá, ten jede vždy po e-shopu.
  */
 function podminkaKExpediciVsech(sql) {
   return podminka(sql, sql`s.id`, sql`COALESCE(s.warehouse_dispatch_since, DATE '1970-01-01')`);
@@ -375,14 +466,17 @@ export function objednavkyVsechEshopuSeStavemSkladu(sql, where) {
 
 /**
  * S `orderId` jen ta jedna objednávka (tlačítko „Odeslat do skladu“ na
- * detailu) – a jen když by šla i ráno. Ruční odeslání tedy nepošle skladu
- * nic, co by automat zadržel jako nezaplacené.
+ * detailu), s `orderIds` jen vybrané ze seznamu – a v obou případech jen
+ * ty, které by šly i automaticky. Ruční odeslání tedy nepošle skladu nic, co
+ * by automat zadržel jako nezaplacené nebo co sklad už má.
  */
-export async function najdiObjednavkyKExpedici(sql, shop, { orderId = null } = {}) {
-  const jedna = orderId ? sql`AND o.id = ${orderId}` : sql``;
+export async function najdiObjednavkyKExpedici(sql, shop, { orderId = null, orderIds = null } = {}) {
+  const vyber = orderId ? sql`AND o.id = ${orderId}`
+    : orderIds ? sql`AND o.id = ANY(${orderIds}::text[])`
+    : sql``;
   return sql`
     SELECT * FROM (${
-      objednavkySeStavemSkladu(sql, shop, sql`WHERE ${podminkaKExpedici(sql, shop)} ${jedna}`)
+      objednavkySeStavemSkladu(sql, shop, sql`WHERE ${podminkaKExpedici(sql, shop)} ${vyber}`)
     }) x ORDER BY x.created_at`;
 }
 
@@ -404,10 +498,10 @@ export async function nactiPolozky(sql, orderIds) {
  * Požádá e-shop, ať podá zásilku u Zásilkovny.
  *
  * Bydlelo to v routách objednávek, protože jediným volajícím bylo přepnutí na
- * „Vyřízena“. Teď to potřebuje i ranní běh: u převodu vzniká balík až tím
+ * „Vyřízena“. Teď to potřebuje i automatický běh: u převodu vzniká balík až tím
  * přepnutím, takže zaplacená objednávka ráno žádný štítek nemá.
  *
- * Nikdy nevyhazuje – přepnutí stavu ani ranní běh nesmí spadnout kvůli tomu,
+ * Nikdy nevyhazuje – přepnutí stavu ani automatický běh nesmí spadnout kvůli tomu,
  * že Zásilkovna zrovna neodpovídá. Vrací i HTTP stav, aby volající poznal
  * trvalou chybu (chybí výdejní místo) od přechodné (e-shop je dole).
  */
@@ -488,10 +582,11 @@ export async function webhookSecretEshopu(shopId, log, znacka = null) {
  * pro oba částečné indexy naráz: prázdný výsledek znamená „dnes už běželo“
  * nebo „něco právě běží“ a volající nemá co dělat.
  *
- * `orderId` jen u ručního běhu z detailu objednávky. Zámek „jeden rozběhnutý
- * běh na e-shop“ platí i pro něj, takže se nepotká s ranním během.
+ * `orderId` jen u ručního běhu z detailu objednávky, `orderIds` u výběru ze
+ * seznamu objednávek. Zámek „jeden rozběhnutý běh na e-shop“ platí i pro ně,
+ * takže se nepotkají s automatickým během.
  */
-export async function zalozBeh(sql, { shop, kind = 'auto', runDate, userId = null, orderId = null }) {
+export async function zalozBeh(sql, { shop, kind = 'auto', runDate, userId = null, orderId = null, orderIds = null }) {
   try {
     if (kind === 'auto') {
       const [row] = await sql`
@@ -503,8 +598,9 @@ export async function zalozBeh(sql, { shop, kind = 'auto', runDate, userId = nul
     }
 
     const [row] = await sql`
-      INSERT INTO warehouse_dispatches (shop_id, kind, run_date, status, attempt, recipient, started_by, order_id)
-      VALUES (${shop.id}, 'rucni', ${runDate}, 'probiha', 1, ${shop.warehouse_email}, ${userId}, ${orderId})
+      INSERT INTO warehouse_dispatches (shop_id, kind, run_date, status, attempt, recipient, started_by, order_id, order_ids)
+      VALUES (${shop.id}, 'rucni', ${runDate}, 'probiha', 1, ${shop.warehouse_email}, ${userId}, ${orderId},
+              ${orderIds?.length ? sql`${orderIds}::text[]` : null})
       RETURNING *`;
     return row;
   } catch (err) {
@@ -557,14 +653,14 @@ export async function dokonciBeh(sql, dispatch) {
 
 /**
  * Od kdy se sbírá – začátek posledního doběhlého běhu, jinak nic. Odeslání
- * jedné objednávky z detailu se nepočítá: ostatní zaplacené objednávky
- * zůstaly ležet a patří do období příštího běhu.
+ * jedné objednávky z detailu ani výběru ze seznamu se nepočítá: ostatní
+ * zaplacené objednávky zůstaly ležet a patří do období příštího běhu.
  */
 async function zacatekObdobi(sql, shop, dispatch) {
   const [row] = await sql`
     SELECT started_at FROM warehouse_dispatches
     WHERE shop_id = ${shop.id} AND status IN ('odeslano', 'prazdno') AND id <> ${dispatch.id}
-      AND order_id IS NULL
+      AND order_id IS NULL AND order_ids IS NULL
     ORDER BY started_at DESC LIMIT 1`;
   return row?.started_at ?? null;
 }
@@ -633,13 +729,16 @@ export async function spustExpedici(sql, log, { shop, dispatch }) {
 }
 
 async function provedExpedici(sql, log, { shop, dispatch }) {
-  // Jedna objednávka z detailu: obsluha výsledek vidí hned na stránce, push
-  // ostatním by jen bzučel – a zapsaný do notification_log by na týden umlčel
-  // ten ranní, kdyby objednávka zůstala zadržená.
-  const jedna = Boolean(dispatch.order_id);
-  const oznam = (pozastavene) => (jedna ? null : oznamPozastavene(sql, pozastavene, log, shop));
+  // Jedna objednávka z detailu nebo výběr ze seznamu: obsluha výsledek vidí
+  // hned na stránce, push ostatním by jen bzučel – a zapsaný do
+  // notification_log by na týden umlčel ten automatický, kdyby objednávka
+  // zůstala zadržená.
+  const vyber = Boolean(dispatch.order_id || dispatch.order_ids?.length);
+  const oznam = (pozastavene) => (vyber ? null : oznamPozastavene(sql, pozastavene, log, shop));
 
-  const objednavky = await najdiObjednavkyKExpedici(sql, shop, { orderId: dispatch.order_id });
+  const objednavky = await najdiObjednavkyKExpedici(sql, shop, {
+    orderId: dispatch.order_id, orderIds: dispatch.order_ids?.length ? dispatch.order_ids : null,
+  });
 
   if (!objednavky.length) {
     await sql`
@@ -753,8 +852,8 @@ async function provedExpedici(sql, log, { shop, dispatch }) {
   // ── E-mail ──
   const polozky = await nactiPolozky(sql, ids);
   const skupiny = seskupPodleZasilek(kExpedici.map(x => x.order), polozky);
-  // Jedna objednávka nemá období – e-mail řekne „k 18. 11. 14:32“.
-  const obdobiOd = jedna ? null : await zacatekObdobi(sql, shop, dispatch);
+  // Výběr nemá období – e-mail řekne „k 18. 11. 14:32“.
+  const obdobiOd = vyber ? null : await zacatekObdobi(sql, shop, dispatch);
   const [issuer] = await sql`SELECT * FROM company_settings LIMIT 1`;
   const { subject, html } = sestavEmail({
     shopName: shop.name, obdobiOd, obdobiDo: new Date(), skupiny,
@@ -810,7 +909,7 @@ let bezi = false;
 async function zpracujShop(sql, log, shop) {
   const ted = new Date();
   const prazsky = prazskyCas(ted);
-  if (!jeVOkne(prazsky)) return;
+  if (!jeVOkne(prazsky, kadenceEshopu(shop))) return;
 
   const [dnesni] = await sql`
     SELECT * FROM warehouse_dispatches
@@ -846,7 +945,7 @@ export async function tikExpedice(log) {
   try {
     const sql = getDb();
     // E-shopy jdou po sobě a Packeta umí odpovídat po desítkách sekund –
-    // pevné pořadí s Toneráčkem první, ať mu ranní e-mail nezdrží jiný e-shop.
+    // pevné pořadí s Toneráčkem první, ať mu e-mail nezdrží jiný e-shop.
     // Bez adresy skladu se e-shop přeskakuje jako dřív (expedice vypnutá).
     const shopy = await sql`
       SELECT * FROM shops WHERE active = TRUE AND warehouse_email <> ''
@@ -855,7 +954,7 @@ export async function tikExpedice(log) {
       try {
         await zpracujShop(sql, log, shop);
       } catch (err) {
-        log?.error?.({ err, shop: shop.slug }, 'Ranní expedice selhala');
+        log?.error?.({ err, shop: shop.slug }, 'Automatická expedice selhala');
       }
     }
   } finally {

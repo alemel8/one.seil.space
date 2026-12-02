@@ -163,9 +163,11 @@ Registrované e-shopy.
 | `support_email`, `support_phone`, `support_phone_link` | TEXT | Kontakty v patičce |
 | `tagline`, `claim`, `logo_mark_url`, `logo_wordmark_url` | TEXT | Vzhled e-mailů |
 | `color_primary`, `color_primary_dark`, `color_primary_light`, `color_on_primary_soft` | TEXT | Barvy značky |
-| `warehouse_email` | TEXT | Adresa skladu pro ranní expedici; prázdné = vypnuto (migrace 037) |
+| `warehouse_email` | TEXT | Adresa skladu pro automatickou expedici; prázdné = vypnuto (migrace 037) |
 | `warehouse_email_bcc` | TEXT | Skrytá kopie expedice; prázdné = bez kopie (migrace 038) |
 | `warehouse_dispatch_since` | DATE | Objednávky přijaté dřív se do skladu neposílají |
+| `warehouse_dispatch_days` | SMALLINT[] | Dny automatické expedice, ISO (1 = pondělí … 7 = neděle); výchozí `{1,2,3,4,5}`, prázdné = jen ručně (migrace 056) |
+| `warehouse_dispatch_time` | TIME | Pražský čas, od kterého v den expedice odejde e-mail; výchozí 06:00 (migrace 056) |
 | `webhook_secret` | TEXT | `x-webhook-secret` pro volání e-shopu (podání balíku); prázdné = balík se nepodá. Toneráček ho nepoužívá, jede na `SHOP_WEBHOOK_SECRET` z prostředí (migrace 040) |
 | `marketing_margin_pct` | NUMERIC(5,2) | Odhad marže v % z ceny bez DPH pro položky bez `cost_price`; `0` = bez odhadu (migrace 042) |
 | `marketing_pno_alert_pct` | NUMERIC(5,2) | Práh PNO v % pro upozornění; `0` = bez upozornění (migrace 042) |
@@ -252,7 +254,7 @@ Položky objednávek.
 | `cost_price_vat_included` | BOOLEAN | `TRUE` = `cost_price` s DPH, `FALSE` = bez DPH (Toneráček), NULL = neznámo |
 
 ### `warehouse_dispatches`
-Jeden běh ranní expedice do skladu. Zároveň zámek – řádek vzniká před prací.
+Jeden běh expedice do skladu (automatické nebo ruční). Zároveň zámek – řádek vzniká před prací.
 
 | Sloupec | Typ | Popis |
 |---|---|---|
@@ -268,6 +270,8 @@ Jeden běh ranní expedice do skladu. Zároveň zámek – řádek vzniká před
 | `order_count`, `held_count` | INT | Odeslané a zadržené objednávky |
 | `error` | TEXT | |
 | `started_by` | INT → users | U ručního spuštění |
+| `order_id` | TEXT | Jedna objednávka poslaná z detailu (migrace 051); NULL = běh celé expedice |
+| `order_ids` | TEXT[] | Objednávky vybrané v seznamu a poslané hromadně (migrace 056); NULL = jiný běh |
 
 Dva částečné unikátní indexy: `(shop_id, run_date) WHERE kind='auto'` (jeden
 automatický běh na den) a `(shop_id) WHERE status='probiha'` (nejvýš jeden

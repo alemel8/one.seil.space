@@ -59,7 +59,13 @@ ${telo}
   const xml = await res.text();
 
   const fault = xml.match(/<faultstring>([\s\S]*?)<\/faultstring>/);
-  if (fault) throw new Error(`Packeta API: ${unescapeXml(fault[1])}`);
+  if (fault) {
+    // Celá odpověď jde s chybou dál: detail chyby (např. PacketIdsFault) říká,
+    // která zásilka vadí, a volající podle něj může zbytek zkusit znovu.
+    const err = new Error(`Packeta API: ${unescapeXml(fault[1])}`);
+    err.xml = xml;
+    throw err;
+  }
   return xml;
 }
 
@@ -73,6 +79,50 @@ export async function fetchPacketLabelPdf(packetId, format = 'A6 on A6') {
   if (!result) throw new Error('Packeta API: štítek se nepodařilo načíst (neočekávaná odpověď)');
 
   return Buffer.from(result[1], 'base64');
+}
+
+/**
+ * Čísla zásilek, která Zásilkovna v chybě `PacketIdsFault` odmítla
+ * (neexistují, patří jinému odesílateli, zrušené). Bez takové chyby prázdné.
+ */
+export function odmitnuteZasilky(xml) {
+  const detail = String(xml ?? '').match(/<(?:[\w-]+:)?PacketIdsFault\b[\s\S]*?<\/(?:[\w-]+:)?PacketIdsFault>/)?.[0];
+  if (!detail) return [];
+  return [...detail.matchAll(/<(?:[\w-]+:)?packetId\b[^>]*>\s*([^<]*?)\s*</g)]
+    .map(m => m[1].replace(/\D/g, '')).filter(Boolean);
+}
+
+/**
+ * Štítky víc zásilek v jednom PDF (packetsLabelsPdf), v pořadí čísel
+ * zásilek, jak přišla. Formát stejný jako u jednoho štítku, ať jde tisknout
+ * na tutéž tiskárnu.
+ *
+ * Jedna vadná zásilka by jinak shodila celý soubor: když Zásilkovna odmítne
+ * jen některé, zkusí se zbytek ještě jednou bez nich a odmítnuté se vrátí
+ * ve `vynechane` (čísla zásilek bez „Z“), ať je obsluha vidí.
+ */
+export async function fetchPacketsLabelsPdf(packetIds, { format = 'A6 on A6', fetchImpl } = {}) {
+  const ids = [...new Set(packetIds.map(packetIdZ))];
+  if (!ids.length) throw new Error('Není žádná zásilka, ke které stáhnout štítek');
+
+  const zavolej = async (seznam) => {
+    const xml = await soapVolani('packetsLabelsPdf', `
+      <packetIds>${seznam.map(id => `<id>${escapeXml(id)}</id>`).join('')}</packetIds>
+      <format>${escapeXml(format)}</format>
+      <offset>0</offset>`, { fetchImpl, timeoutMs: 60_000 });
+    const result = xml.match(/<packetsLabelsPdfResult>([\s\S]*?)<\/packetsLabelsPdfResult>/);
+    if (!result) throw new Error('Packeta API: štítky se nepodařilo načíst (neočekávaná odpověď)');
+    return Buffer.from(result[1], 'base64');
+  };
+
+  try {
+    return { pdf: await zavolej(ids), vynechane: [] };
+  } catch (err) {
+    const odmitnute = odmitnuteZasilky(err.xml).filter(id => ids.includes(id));
+    const zbyle = ids.filter(id => !odmitnute.includes(id));
+    if (!odmitnute.length || !zbyle.length) throw err;
+    return { pdf: await zavolej(zbyle), vynechane: odmitnute };
+  }
 }
 
 // ── Stav zásilky ──────────────────────────────────────────────

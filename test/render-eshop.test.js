@@ -8,6 +8,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { vykresliStranku, zkontrolujDetail } from './pomocnici/render.js';
+import { DNY_EXPEDICE } from '../src/expedice.js';
 
 const ZALOZKY = [
   ['zakladni',     'Základní informace', 'formZakladni'],
@@ -31,6 +32,7 @@ function vykresli(tab, prepis = {}) {
   return vykresliStranku('settings/shop-detail', {
     pageTitle: shop.name, currentPath: '/nastaveni/eshopy', shop, tab, zalozky: ZALOZKY,
     checks: [], channels: [], rules: [], eshopKlice: [], expedice: [], marketingZdroje: [], marketingBehy: [],
+    kadence: { dny: [3, 7], cas: '19:00', popis: 've středu a v neděli v 19:00', pristi: 'ne 6. 12. v 19:00', DNY: DNY_EXPEDICE },
     rady: [{ id: 3, name: 'Faktury', entity_type: 'faktura', format: 'YYYYNNNN', current_number: 4, start_number: 1, active: true, poradi: 5, cislo: '20260005' }],
     chybaRad: null,
     maPacketaHeslo: false, maWebhookSecret: false, tajemstviZProstredi: false, otiskWebhookSecret: '', vydavaEshopKlice: true,
@@ -44,7 +46,7 @@ const SLOUPCE = {
   zakladni:  ['name', 'url', 'active'],
   identita:  ['email_from_name', 'email_from_address', 'email_reply_to', 'support_email', 'support_phone', 'support_phone_link',
               'tagline', 'claim', 'logo_mark_url', 'logo_wordmark_url', 'color_primary', 'color_primary_dark', 'color_primary_light', 'color_on_primary_soft'],
-  expedice:  ['warehouse_email', 'warehouse_email_bcc', 'warehouse_dispatch_since'],
+  expedice:  ['warehouse_email', 'warehouse_email_bcc', 'warehouse_dispatch_since', 'warehouse_dispatch_days', 'warehouse_dispatch_time'],
   marketing: ['marketing_margin_pct', 'marketing_pno_alert_pct'],
   rady:      ['name_3', 'format_3', 'dalsi_3'],
 };

@@ -13,19 +13,21 @@
   const SKLAD_BARVA = { odeslano: 'var(--ton-ok-text)', ceka: 'var(--ton-varovani-text)', blokovano: 'var(--ton-chyba-text)' };
 
   function skladPopis(o) {
+    const eshopObjednavky = eshopPodleId[o.shop_id] || shop;
     if (o.sklad_stav === 'odeslano') {
       return 'Odesláno do skladu ' + fmtCas(o.warehouse_sent_at)
-           + (o.warehouse_dispatch_id && o.sklad_beh !== 'rucni' ? ' (ranní expedice)' : ' (ručně)');
+           + (o.warehouse_dispatch_id && o.sklad_beh !== 'rucni' ? ' (automatická expedice)' : ' (ručně)');
     }
     if (o.sklad_stav === 'blokovano') {
       return 'Nešlo do skladu: ' + (duvody[o.warehouse_hold_reason] || o.warehouse_hold_reason);
     }
     if (o.sklad_stav === 'ceka') {
-      return 'Zaplaceno – půjde do skladu v příští ranní expedici'
-           + (o.tracking_number ? '' : ' (zásilka se podá při expedici)');
+      const pristi = eshopObjednavky?.kadence?.pristi;
+      return (pristi ? 'Zaplaceno – půjde do skladu v příští expedici (' + pristi + ')'
+                     : 'Zaplaceno – automat neposílá, do skladu jde jen ručně')
+           + (o.tracking_number ? '' : ', zásilka se podá při expedici');
     }
     if (o.status === 'Stornována') return 'Stornováno – do skladu nejde';
-    const eshopObjednavky = eshopPodleId[o.shop_id] || shop;
     if (eshopObjednavky && new Date(o.created_at) < new Date(eshopObjednavky.warehouse_dispatch_since)) {
       return 'Přijata před spuštěním expedice – sklad ji dostal ručně';
     }
@@ -90,7 +92,7 @@
     <input type="hidden" name="shop_id" value="<%= shop.id %>">
     <button type="submit" class="btn btn-outline" <%= shop.warehouse_email ? '' : 'disabled' %>
             title="<%= shop.warehouse_email
-              ? 'Ranní expedice jede ve všední dny v 06:00 na ' + shop.warehouse_email
+              ? 'Automatická expedice: ' + kadence.popis + ' na ' + shop.warehouse_email
               : 'E-shop nemá vyplněnou adresu skladu – doplňte ji v Nastavení → Eshopy' %>">
       Odeslat expedici teď
     </button>
@@ -102,30 +104,52 @@
 <%- include('../../includes/eshop-dlazdice', { nazev: 'E-shop', polozky: dlazdice }) %>
 <% } %>
 
-<!-- Výsledek expedice (čte se z databáze, ne z URL – přežije i pád uprostřed běhu) -->
-<% if (expedice) { %>
-  <% if (expedice.status === 'odeslano') { %>
+<!-- Výsledek expedice (čte se z databáze, ne z URL – přežije i pád uprostřed běhu).
+     Hromadné odeslání vybraných objednávek má běh za každý e-shop. -->
+<%
+  // Tvar podle počtu: [1, 2–4, 5 a víc].
+  const tvar = (n, jedna, dve, pet) => n === 1 ? jedna : n >= 2 && n <= 4 ? dve : pet;
+  const objednavek = (n) => n + ' ' + tvar(n, 'objednávka', 'objednávky', 'objednávek');
+  // Odkaz na zadržené vede do e-shopu běhu; v seznamu e-shopu zůstává jeho filtr.
+  const zadrzene = (beh) => shop ? odkaz('sklad=blokovano')
+    : '/ucetnictvi/objednavky?sklad=blokovano&eshop=' + encodeURIComponent(beh.shop_slug);
+  // V celkovém přehledu nebo u víc běhů začíná hláška jménem e-shopu
+  // („Toneráček.cz – expedici se nepodařilo…“), jinak velkým písmenem.
+  const sJmenem = !shop || expedice.length > 1;
+  const veta = (text) => sJmenem ? text.charAt(0).toLowerCase() + text.slice(1) : text;
+%>
+<% expedice.forEach(beh => { const vyber = Boolean(beh.order_ids && beh.order_ids.length); const jmeno = sJmenem ? beh.shop_name : ''; %>
+  <% if (beh.status === 'odeslano') { %>
     <div class="hlaska hlaska-ok">
-      ✓ Expedice odeslána: <strong><%= expedice.order_count %></strong> objednávek na <%= expedice.recipient %>.
-      <% if (expedice.held_count > 0) { %>
-        <a href="<%= odkaz('sklad=blokovano') %>"><%= expedice.held_count %> objednávek zadrženo</a>.
+      ✓ <% if (jmeno) { %><strong><%= jmeno %></strong> – <% } %><%= veta(vyber ? 'Vybrané objednávky odeslány do skladu' : 'Expedice odeslána') %>: <strong><%= objednavek(beh.order_count) %></strong> na <%= beh.recipient %>.
+      <% if (beh.held_count > 0) { %>
+        <a href="<%= zadrzene(beh) %>"><%= objednavek(beh.held_count) %> <%= tvar(beh.held_count, 'zadržena', 'zadrženy', 'zadrženo') %></a>.
       <% } %>
     </div>
-  <% } else if (expedice.status === 'prazdno') { %>
+  <% } else if (beh.status === 'prazdno') { %>
     <div class="hlaska hlaska-info">
-      Nic k odeslání – všechny zaplacené objednávky už sklad má.
-      <% if (expedice.held_count > 0) { %>
-        <a href="<%= odkaz('sklad=blokovano') %>"><%= expedice.held_count %> objednávek se nepodařilo připravit</a>.
+      <% if (jmeno) { %><strong><%= jmeno %></strong> – <% } %><%= veta(vyber ? 'Z vybraných objednávek do skladu nic neodešlo.' : 'Nic k odeslání – všechny zaplacené objednávky už sklad má.') %>
+      <% if (beh.held_count > 0) { %>
+        <a href="<%= zadrzene(beh) %>"><%= beh.held_count %> <%= tvar(beh.held_count, 'objednávku', 'objednávky', 'objednávek') %> se nepodařilo připravit</a>.
       <% } %>
     </div>
-  <% } else if (expedice.status === 'chyba') { %>
+  <% } else if (beh.status === 'chyba') { %>
     <div class="hlaska hlaska-chyba">
-      Expedici se nepodařilo odeslat: <%= expedice.error %><br>
-      Nic nebylo označeno jako odeslané – zkuste to znovu, nebo počkejte na ranní běh.
+      <% if (jmeno) { %><strong><%= jmeno %></strong> – <% } %><%= veta('Expedici se nepodařilo odeslat') %>: <%= beh.error %><br>
+      Nic nebylo označeno jako odeslané – zkuste to znovu, nebo počkejte na automatický běh.
     </div>
   <% } else { %>
-    <div class="hlaska hlaska-info">Expedice právě běží…</div>
+    <div class="hlaska hlaska-info"><% if (jmeno) { %><strong><%= jmeno %></strong> – <% } %><%= veta('Expedice právě běží…') %></div>
   <% } %>
+<% }) %>
+
+<% if (preskoceno > 0) { %>
+<div class="hlaska hlaska-info">
+  <%= objednavek(preskoceno) %> z výběru do skladu <%= tvar(preskoceno,
+    'nešla: už je ve skladu, není zaplacená, nebo e-shop nemá adresu skladu.',
+    'nešly: už jsou ve skladu, nejsou zaplacené, nebo e-shop nemá adresu skladu.',
+    'nešlo: už jsou ve skladu, nejsou zaplacené, nebo e-shop nemá adresu skladu.') %>
+</div>
 <% } %>
 
 <% if (error === 'expedice-bezi') { %>
@@ -136,7 +160,31 @@
 <div class="hlaska hlaska-chyba">
   E-shop nemá vyplněnou adresu skladu – doplňte ji v <a href="/nastaveni/eshopy/<%= shop.id %>?tab=expedice">Nastavení → Eshopy</a>.
 </div>
+<% } else if (error === 'sklad-email') { %>
+<div class="hlaska hlaska-chyba">
+  Některý e-shop z výběru nemá vyplněnou adresu skladu – doplňte ji v <a href="/nastaveni/eshopy">Nastavení → Eshopy</a>.
+</div>
+<% } else if (error === 'vyber-nelze') { %>
+<div class="hlaska hlaska-chyba">
+  Do skladu nešlo nic: vybrané objednávky už sklad má, nebo nejsou zaplacené.
+</div>
+<% } else if (error === 'vyber-prazdny') { %>
+<div class="hlaska hlaska-chyba">Nejsou vybrané žádné objednávky.</div>
 <% } %>
+
+<!-- Hromadné akce nad vybranými objednávkami (skript dole) -->
+<div id="vyberLista" class="hromadna-lista" style="display:none;" aria-live="polite">
+  <strong id="vyberPocet"></strong>
+  <span class="sekundarni" style="margin-right:auto;">Výběr platí jen pro tuto stránku<%= strany.pocetStran > 1 ? ` (${strany.strana} z ${strany.pocetStran})` : '' %>.</span>
+  <form id="vyberSkladForm" method="post" action="/ucetnictvi/objednavky/vybrane/expedice" style="display:inline;">
+    <input type="hidden" name="zpet" value="<%= aktualniAdresa %>">
+    <div data-vyber-ids></div>
+    <button type="submit" class="btn btn-primary btn-sm" id="vyberSklad">Odeslat do skladu</button>
+  </form>
+  <button type="button" class="btn btn-outline btn-sm" id="vyberStitky">↓ Štítky PDF</button>
+  <button type="button" class="btn btn-ghost btn-sm" id="vyberZrusit">Zrušit výběr</button>
+  <span id="vyberZprava" class="sekundarni" style="flex-basis:100%;display:none;"></span>
+</div>
 
 <!-- Statistiky stavů -->
 <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:20px;">
@@ -192,6 +240,7 @@
   <table class="data-table">
     <thead>
       <tr>
+        <th style="width:36px;"><input type="checkbox" id="vyberVse" title="Vybrat všechny na této stránce" aria-label="Vybrat všechny objednávky na této stránce"></th>
         <th class="sloupec-logo"><span class="sr-only">E-shop</span></th>
         <th>Číslo</th>
         <th>Zákazník</th>
@@ -207,6 +256,11 @@
       <% if (orders.length > 0) { %>
         <% orders.forEach((o, i) => { const e = eshopPodleId[o.shop_id]; %>
         <tr data-href="/ucetnictvi/objednavky/<%= o.id %>" class="radek-eshopu" style="--i:<%= i %>;<%= e ? '--eshop-barva:' + e.barva + ';' : '' %>">
+          <td data-bez-prokliku>
+            <input type="checkbox" class="vyber-cb" value="<%= o.id %>" aria-label="Vybrat objednávku <%= o.order_number %>"
+                   data-sklad="<%= ['ceka', 'blokovano'].includes(o.sklad_stav) ? '1' : '' %>"
+                   data-stitek="<%= normalizujCisloZasilky(o.tracking_number) ? '1' : '' %>">
+          </td>
           <td class="sloupec-logo"><% if (e) { %><%- include('../../includes/eshop-logo', { eshop: e, velikost: 'sm' }) %><% } %></td>
           <td class="mono"><a href="/ucetnictvi/objednavky/<%= o.id %>" class="radek-odkaz"><%= o.order_number %></a></td>
           <td><span class="radek-text" title="<%= o.first_name %> <%= o.last_name %>"><%= o.first_name %> <%= o.last_name %></span></td>
@@ -219,7 +273,7 @@
         </tr>
         <% }); %>
       <% } else { %>
-      <tr><td colspan="9">
+      <tr><td colspan="10">
         <div class="prazdno">
           <% if (filtrAktivni) { %>
             <strong>Filtru neodpovídá žádná objednávka</strong>
@@ -235,3 +289,104 @@
   </table>
 </div>
 <%- include('../../includes/strankovani', { strany }) %>
+
+<script>
+(() => {
+  const lista = document.getElementById('vyberLista');
+  const vse = document.getElementById('vyberVse');
+  const pocet = document.getElementById('vyberPocet');
+  const skladTl = document.getElementById('vyberSklad');
+  const stitkyTl = document.getElementById('vyberStitky');
+  const zprava = document.getElementById('vyberZprava');
+  const vstupy = lista.querySelector('[data-vyber-ids]');
+  const vsechny = () => [...document.querySelectorAll('.vyber-cb')];
+  const vybrane = () => vsechny().filter(c => c.checked);
+
+  function ukazZpravu(text, chyba) {
+    zprava.textContent = text;
+    zprava.style.display = text ? '' : 'none';
+    zprava.style.fontWeight = chyba ? '600' : '';
+  }
+
+  function obnov() {
+    const v = vybrane();
+    const doSkladu = v.filter(c => c.dataset.sklad).length;
+    const seStitkem = v.filter(c => c.dataset.stitek).length;
+    pocet.textContent = v.length + ' vybráno';
+    vstupy.innerHTML = '';
+    for (const c of v) {
+      const i = document.createElement('input');
+      i.type = 'hidden'; i.name = 'ids'; i.value = c.value;
+      vstupy.appendChild(i);
+    }
+    skladTl.textContent = 'Odeslat do skladu (' + doSkladu + ')';
+    skladTl.disabled = doSkladu === 0;
+    skladTl.title = doSkladu === v.length ? '' : (v.length - doSkladu) + ' z výběru do skladu nepůjde: sklad je už má, nebo nejsou zaplacené';
+    stitkyTl.textContent = '↓ Štítky PDF (' + seStitkem + ')';
+    stitkyTl.disabled = seStitkem === 0;
+    stitkyTl.title = seStitkem === v.length ? '' : (v.length - seStitkem) + ' z výběru nemá zásilku Zásilkovny, štítek se nestáhne';
+    lista.style.display = v.length ? 'flex' : 'none';
+    if (!v.length) ukazZpravu('');
+    const vsech = vsechny().length;
+    vse.checked = v.length > 0 && v.length === vsech;
+    vse.indeterminate = v.length > 0 && v.length < vsech;
+  }
+
+  vse.addEventListener('change', () => { vsechny().forEach(c => { c.checked = vse.checked; }); obnov(); });
+  document.addEventListener('change', (e) => { if (e.target.classList?.contains('vyber-cb')) obnov(); });
+  document.getElementById('vyberZrusit').addEventListener('click', () => {
+    vsechny().forEach(c => { c.checked = false; });
+    obnov();
+  });
+
+  document.getElementById('vyberSkladForm').addEventListener('submit', (e) => {
+    const n = vybrane().filter(c => c.dataset.sklad).length;
+    if (!confirm('Odešle skladu hned e-mail s ' + n + (n === 1 ? ' vybranou objednávkou' : ' vybranými objednávkami')
+      + ' a štítky Zásilkovny (jeden e-mail na e-shop). Pokračovat?')) { e.preventDefault(); return; }
+    skladTl.disabled = true;
+    skladTl.textContent = 'Odesílám…';
+  });
+
+  // Štítky jdou fetchem: soubor se stáhne a lišta řekne, ke kterým
+  // objednávkám štítek chybí (hlavička X-Bez-Stitku).
+  stitkyTl.addEventListener('click', async () => {
+    const telo = new URLSearchParams();
+    vybrane().filter(c => c.dataset.stitek).forEach(c => telo.append('ids', c.value));
+    stitkyTl.disabled = true;
+    stitkyTl.textContent = 'Stahuji štítky…';
+    ukazZpravu('');
+    try {
+      const res = await fetch('/ucetnictvi/objednavky/vybrane/stitky', {
+        method: 'POST', body: telo, headers: { accept: 'application/pdf, application/json' },
+      });
+      const typ = res.headers.get('content-type') || '';
+      if (!res.ok || !typ.includes('application/pdf')) {
+        const data = typ.includes('json') ? await res.json().catch(() => ({})) : {};
+        throw new Error(data.error || (res.redirected ? 'Přihlášení vypršelo, načtěte stránku znovu.' : 'Štítky se nepodařilo stáhnout (HTTP ' + res.status + ').'));
+      }
+      const soubor = await res.blob();
+      const jmeno = (res.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || 'stitky.pdf';
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(soubor);
+      a.download = jmeno;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+
+      const stitku = Number(res.headers.get('x-stitku')) || 0;
+      const bez = decodeURIComponent(res.headers.get('x-bez-stitku') || '').split(',').filter(Boolean);
+      ukazZpravu('Staženo ' + stitku + ' ' + (stitku === 1 ? 'štítek' : stitku >= 2 && stitku <= 4 ? 'štítky' : 'štítků')
+        + (bez.length ? '. Zásilkovna nevrátila štítek k objednávkám ' + bez.map(n => '#' + n).join(', ') + '.' : '.'), bez.length > 0);
+    } catch (err) {
+      ukazZpravu(err.message, true);
+    } finally {
+      obnov();
+    }
+  });
+
+  // Prohlížeč po návratu tlačítkem Zpět vrátí zaškrtnutí, lišta musí sedět s nimi.
+  window.addEventListener('pageshow', obnov);
+  obnov();
+})();
+</script>

@@ -192,3 +192,52 @@ describe('odeslání jedné objednávky z detailu', () => {
     assert.equal(push.length, 0, 'push by na týden umlčel ten ranní');
   });
 });
+
+describe('odeslání vybraných objednávek ze seznamu', () => {
+  test('vybere jen vybrané, a z nich jen ty, které by šly i automaticky', async () => {
+    const a = await objednavka('VYBER-A');
+    const b = await objednavka('VYBER-B');
+    const nevybrana = await objednavka('VYBER-NEVYBRANA');
+    const nezaplacena = await objednavka('VYBER-NEZAPLACENA', { status: 'Přijata' });
+    const odeslana = await objednavka('VYBER-ODESLANA');
+    await sql`UPDATE shop_orders SET warehouse_sent_at = NOW() WHERE id = ${odeslana}`;
+
+    const vybrane = (await najdiObjednavkyKExpedici(sql, shop, { orderIds: [a, b, nezaplacena, odeslana] })).map(o => o.id);
+    assert.deepEqual(vybrane.sort(), [a, b].sort());
+    assert.ok(!vybrane.includes(nevybrana));
+  });
+
+  test('běh si výběr pamatuje a drží zámek e-shopu', async () => {
+    const a = await objednavka('VYBER-ZAMEK-A');
+    const b = await objednavka('VYBER-ZAMEK-B');
+    const beh = await zalozBeh(sql, { shop, kind: 'rucni', runDate: '2026-09-10', orderIds: [a, b] });
+    assert.deepEqual(beh.order_ids, [a, b]);
+    assert.equal(beh.order_id, null);
+    assert.equal(await zalozBeh(sql, { shop, kind: 'auto', runDate: '2026-09-10' }), null,
+      'automat se s rozběhnutým výběrem nepotká');
+    await sql`UPDATE warehouse_dispatches SET status = 'chyba' WHERE id = ${beh.id}`;
+  });
+
+  test('zadržené z výběru: nevybraných se nedotkne a push neposílá', async () => {
+    const bezMista = await objednavka('VYBER-BEZ-MISTA', { pickup_point_id: '' });
+    const neplatna = await objednavka('VYBER-NEPLATNA', { tracking_number: 'předáno osobně' });
+    const nevybrana = await objednavka('VYBER-NEVYBRANA-2', { pickup_point_id: '' });
+    const beh = await zalozBeh(sql, { shop, kind: 'rucni', runDate: '2026-09-11', orderIds: [bezMista, neplatna] });
+
+    const vysledek = await spustExpedici(sql, null, { shop, dispatch: beh });
+    assert.equal(vysledek.status, 'prazdno');
+    assert.equal(vysledek.heldCount, 2);
+
+    const duvody = Object.fromEntries((await sql`
+      SELECT id, warehouse_hold_reason FROM shop_orders WHERE id = ANY(${[bezMista, neplatna, nevybrana]})
+    `).map(o => [o.id, o.warehouse_hold_reason]));
+    assert.deepEqual(duvody, {
+      [bezMista]: 'bez-vydejniho-mista', [neplatna]: 'neplatne-cislo-zasilky', [nevybrana]: '',
+    });
+
+    const push = await sql`
+      SELECT 1 FROM notification_log
+      WHERE event_type = 'expedice_blokovana' AND event_key = ANY(${[bezMista, neplatna]})`;
+    assert.equal(push.length, 0, 'push by na týden umlčel ten automatický');
+  });
+});

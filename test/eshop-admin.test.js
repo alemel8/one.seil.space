@@ -135,8 +135,9 @@ describe('seznam objednávek po e-shopech', () => {
       assert.ok(html.includes(`class="radek-odkaz">${cislo}</a>`), `objednávka ${cislo} v přehledu, číslo bez #`);
     }
     assert.ok(!html.includes(`#${ctx.cislo.karta}`), 'číslo bez #');
-    // Logo e-shopu v prvním sloupci: testovací e-shop logo nemá, ukáže iniciálu v barvě.
-    assert.match(html, /<tr data-href="\/ucetnictvi\/objednavky\/TEST-ADM-[^"]+" class="radek-eshopu"[^>]*>\s*<td class="sloupec-logo"><span class="eshop-logo/);
+    // Logo e-shopu hned za zaškrtávátkem hromadných akcí: testovací e-shop
+    // logo nemá, ukáže iniciálu v barvě.
+    assert.match(html, /<tr data-href="\/ucetnictvi\/objednavky\/TEST-ADM-[^"]+" class="radek-eshopu"[^>]*>\s*<td data-bez-prokliku>\s*<input type="checkbox" class="vyber-cb"[^>]*>\s*<\/td>\s*<td class="sloupec-logo"><span class="eshop-logo/);
     assert.ok(html.includes(`title="${ctx.shop.name}"`), 'logo nese název e-shopu');
     assert.ok(html.includes('href="/ucetnictvi/objednavky?status='), 'chipy bez e-shopu');
     assert.ok(!html.includes('name="shop_id"'), 'celkový přehled nemá ruční expedici, ta je po e-shopech');

@@ -71,6 +71,12 @@
 </div>
 <% } %>
 
+<% if (typeof error !== 'undefined' && error === 'sklad-cas') { %>
+<div data-hlaska style="background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;padding:12px 16px;border-radius:8px;margin-bottom:20px;">
+  Čas expedice musí být ve tvaru HH:MM, třeba 06:00 nebo 19:00.
+</div>
+<% } %>
+
 <% if (typeof error !== 'undefined' && error === 'sklad-datum') { %>
 <div data-hlaska style="background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;padding:12px 16px;border-radius:8px;margin-bottom:20px;">
   Datum „posílat objednávky přijaté od" musí být ve tvaru RRRR-MM-DD.
@@ -172,7 +178,7 @@
           zobraz: shop.active ? 'Aktivní' : 'Neaktivní', disabled: tajemstviZProstredi,
           hint: tajemstviZProstredi
             ? 'Toneráček se vypnout nedá – jeho API klíč z prostředí stav nečte, ale expedice a noční stahování ano, vypnutí by ho rozpůlilo.'
-            : 'Neaktivní e-shop přeskočí ranní expedice i noční stahování marketingu a jeho klíče pro /api/eshop přestanou platit.' } }) %>
+            : 'Neaktivní e-shop přeskočí automatickou expedici i noční stahování marketingu a jeho klíče pro /api/eshop přestanou platit.' } }) %>
       </div>
       <div class="upravit-radek">
         <span style="font-size:12px;color:var(--text-muted);">Založen <%= shop.created_at ? ceskeDatum(prazskeDatum(shop.created_at)) : '–' %></span>
@@ -361,10 +367,10 @@
       <div class="card-header">Expedice do skladu</div>
       <div class="card-body">
         <p style="font-size:13px;color:var(--text-muted);margin:0 0 16px;">
-          Každý všední den v 6:00 pražského času odejde na tuhle adresu jeden
-          e-mail se zaplacenými objednávkami, které sklad ještě nedostal, a se
-          štítky Zásilkovny v příloze. Co se zaplatí v pátek po odeslání, jde
-          v pondělí. Prázdná adresa znamená, že je expedice vypnutá.
+          V nastavené dny a čas (pražský) odejde na tuhle adresu jeden e-mail se
+          zaplacenými objednávkami, které sklad ještě nedostal, a se štítky
+          Zásilkovny v příloze. Co se zaplatí po odeslání, jde v příští den
+          expedice. Prázdná adresa znamená, že je expedice vypnutá.
         </p>
 
         <% if (shop.warehouse_email && (!maPacketaHeslo || !maWebhookSecret)) { %>
@@ -373,7 +379,7 @@
           <% if (!maPacketaHeslo) { %>Bez <code>PACKETA_API_PASSWORD</code> se nestáhnou štítky.<% } %>
           <% if (!maWebhookSecret && tajemstviZProstredi) { %>Bez <code>SHOP_WEBHOOK_SECRET</code> se u převodu nepodá balík.<% } %>
           <% if (!maWebhookSecret && !tajemstviZProstredi) { %>Bez tajemství pro podání balíku (<a href="<%= urlDetailu %>?tab=napojeni">Napojení e-shopu</a>) se u převodu nepodá balík.<% } %>
-          Objednávky se v takovém případě jen zadrží a čekají na další ráno.
+          Objednávky se v takovém případě jen zadrží a čekají na další expedici.
         </div>
         <% } %>
 
@@ -385,6 +391,28 @@
               zobraz: shop.warehouse_email_bcc ? undefined : 'Bez kopie', hint: 'Dostane tentýž e-mail i se štítky. Skrytě, ať sklad neodpovídá oběma. Prázdné = bez kopie.' } }) %>
             <%- include('../../includes/pole', { pole: { label: 'Posílat objednávky přijaté od', name: 'warehouse_dispatch_since', typ: 'date', value: shop.warehouse_dispatch_since,
               hint: 'Starší objednávky vyřídil sklad ručně, automat je nikdy nepošle. Prázdné pole datum nezmění.' } }) %>
+            <div></div>
+
+            <%# Kadence automatické expedice: zaškrtávátka dnů nejsou v pole.ejs, stejný tvar ručně. %>
+            <input type="hidden" name="kadence" value="1">
+            <div class="form-group pole">
+              <span class="form-label" id="popisek-dny-expedice">Dny expedice</span>
+              <div class="pole-hodnota<%= kadence.dny.length ? '' : ' pole-varovani' %>"><%= kadence.dny.length
+                ? kadence.popis.replace(/ v \d{1,2}:\d\d$/, '').replace(/^./, c => c.toUpperCase())
+                : 'Jen ručně – automat neposílá' %></div>
+              <div class="dny-expedice jen-upravy" role="group" aria-labelledby="popisek-dny-expedice">
+                <% kadence.DNY.forEach(([cislo, zkratka]) => { %>
+                <label class="den-expedice">
+                  <input type="checkbox" name="warehouse_dispatch_days" value="<%= cislo %>"<%= kadence.dny.includes(cislo) ? ' checked' : '' %>>
+                  <span><%= zkratka %></span>
+                </label>
+                <% }) %>
+              </div>
+              <small class="form-hint jen-upravy">Bez zaškrtnutého dne automat neposílá nic a expedice jde jen ručně (tlačítka v objednávkách).</small>
+            </div>
+            <%- include('../../includes/pole', { pole: { label: 'Čas odeslání', name: 'warehouse_dispatch_time', typ: 'time', value: kadence.cas, step: 300, required: true,
+              zobraz: kadence.dny.length ? kadence.cas.replace(/^0(\d)/, '$1') + (kadence.pristi ? ' · příště ' + kadence.pristi : '') : '–',
+              hint: 'Pražský čas. Automat kontroluje každých 5 minut, e-mail odejde nejpozději pár minut po nastaveném čase.' } }) %>
           </div>
           <%- include('../../includes/upravit', { paticka: true, formular: 'formExpedice', urlZpet: urlZalozky }) %>
         </form>

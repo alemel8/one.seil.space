@@ -167,7 +167,7 @@ describe('seznam objednávek', { skip: PRESKOCIT }, () => {
     const html = await nacti(`${adresaEshopu()}&q=${r}-nic&page=3`);
     assert.ok(html.includes('Filtru neodpovídá žádná objednávka'));
     assert.ok(!html.includes('class="strankovani"'));
-    assert.match(html, /<td colspan="9">/);
+    assert.match(html, /<td colspan="10">/);
     assert.ok(html.includes(`<a href="${SEZNAM}?eshop=${slug}" class="btn btn-outline btn-sm">Zrušit filtr</a>`));
   });
 

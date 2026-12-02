@@ -303,7 +303,7 @@ dny, které jdou na fakturu:
 |---|---|
 | Platba kartou | pražského dne `paid_at`; bez něj (před migrací 039) pražského dne založení, je-li objednávka „Zaplaceno" nebo „Vyřízena". Objednávky přenesené z Airtable (`id` začíná `rec`) se takhle nehlídají – jsou z doby před spuštěním e-shopu |
 | Bankovní převod | dne úhrady zálohové faktury |
-| Dobírka | pražského dne `warehouse_sent_at` – ranní expedice ji do skladu pošle sama, fakturu vystaví až „Vyřízena" |
+| Dobírka | pražského dne `warehouse_sent_at` – automatická expedice ji do skladu pošle sama, fakturu vystaví až „Vyřízena" |
 
 U každé objednávky uvede, do kdy lhůta běží nebo kdy uplynula. Dedupe je řádek
 v `notification_log` (`faktura_lhuta`, klíč = pražské datum). Jen interní push
@@ -725,6 +725,8 @@ má týž nadpis), na rozdíl od Vydaných objednávek výše.
 | `POST /ucetnictvi/objednavky/:id/poznamka` | Přidat poznámku |
 | `GET /ucetnictvi/objednavky/:id/stitek` | Štítek Zásilkovny v PDF (stahuje se z Packety při každém načtení) |
 | `POST /ucetnictvi/objednavky/expedice` | Ruční spuštění expedice do skladu |
+| `POST /ucetnictvi/objednavky/vybrane/expedice` | Hromadná akce: vybrané objednávky do skladu, jeden běh (a e-mail) na e-shop; `zpet` = adresa seznamu, kam se vrátit |
+| `POST /ucetnictvi/objednavky/vybrane/stitky` | Hromadná akce: štítky vybraných objednávek v jednom PDF (volá se fetchem, `X-Bez-Stitku` = objednávky bez štítku) |
 | `POST /ucetnictvi/objednavky/:id/sklad` | Označit / odznačit odeslání do skladu |
 | `GET /ucetnictvi/migrace` | Migrace dat z Airtable (jednorázové) |
 
@@ -753,11 +755,14 @@ stejně. Nákupní cena se e-shopu nikdy nevrací – `by-number` vybírá sloup
 položek výslovně. Na těchto datech staví sekce Marketing (PNO, ROAS, marže
 po kanálech); její tabulky popisuje [databaze.md](databaze.md#marketing).
 
-### Ranní expedice do skladu
+### Automatická expedice do skladu
 
-Každý všední den po šesté hodině pražského času odejde skladu jeden e-mail se
+V den expedice od nastaveného času (pražského) odejde skladu jeden e-mail se
 zaplacenými objednávkami, které ještě nedostal, a se štítky Zásilkovny
-v příloze. Data žijí v migraci 037 (`shop_orders.warehouse_sent_at`,
+v příloze. Dny a čas má každý e-shop vlastní (`shops.warehouse_dispatch_days`,
+`warehouse_dispatch_time`, migrace 056; Toneráček ve všední dny v 6:00, Dílna
+Vlněnka ve středu a v neděli v 19:00), bez zaškrtnutého dne automat neposílá
+a expedice jde jen ručně. Data žijí v migraci 037 (`shop_orders.warehouse_sent_at`,
 `warehouse_dispatches`, `shops.warehouse_email`), logiku má `src/expedice.js`,
 adresu skladu záložka *Expedice do skladu* v detailu e-shopu. Tentýž formulář drží i adresu pro
 skrytou kopii (`shops.warehouse_email_bcc`, migrace 038) – kopie chodí skrytě,
@@ -786,6 +791,17 @@ společného: to je kopie zákaznické pošty.
 Kód dodavatele, podle kterého sklad vychystává, posílá e-shop v položce
 objednávky (`supplierCode` → `shop_order_items.supplier_code`). Když chybí,
 řádek vytiskne interní SKU s poznámkou – `sku` **není** kód dodavatele.
+
+**Hromadné akce v seznamu.** V Přijatých objednávkách jde zaškrtnout objednávky
+na stránce a z lišty nahoře je poslat do skladu, nebo stáhnout jejich štítky.
+Odeslání je ruční běh s výběrem (`warehouse_dispatches.order_ids`, migrace 056),
+jeden na e-shop: odejde jen to, co by šlo i automaticky (zaplacené, ještě ne ve
+skladu), zbytek se přeskočí a hláška řekne kolik. Výběr ani jedna objednávka
+z detailu (`order_id`) neposouvá začátek období příštího automatického e-mailu
+a neposílá push o zadržených. Štítky stahuje jedno volání Zásilkovny
+(`packetsLabelsPdf`, formát A6 jako u jednoho štítku); když Zásilkovna některou
+zásilku odmítne, stáhnou se ostatní a lišta vypíše, ke kterým objednávkám štítek
+chybí. Objednávka bez zásilky se jen vynechá – stažení štítků nic nepodává.
 
 ---
 
@@ -1105,7 +1121,7 @@ Vše admin-only.
 | `POST /nastaveni/eshopy/:id/identita` | Identita e-shopu v e-mailech |
 | `POST /nastaveni/eshopy/:id/eshop-klic/vytvorit`, `…/eshop-klic/:keyId/zrusit` | Klíče pro `/api/eshop` (ne pro Toneráček) |
 | `POST /nastaveni/eshopy/:id/webhook-secret` | Tajemství pro podání balíku (`akce=vygenerovat\|nastavit\|vymazat`; ne pro Toneráček) |
-| `POST /nastaveni/eshopy/:id/expedice` | Adresa skladu a datum, od kterého se posílá |
+| `POST /nastaveni/eshopy/:id/expedice` | Adresa skladu, datum, od kterého se posílá, a kadence (dny `warehouse_dispatch_days`, čas `warehouse_dispatch_time`; skryté `kadence=1`, bez něj zůstane kadence beze změny) |
 | `GET /nastaveni/eshopy/:id/nahled-emailu` | Náhled šablony bez odeslání |
 | `GET /nastaveni/ucetni-osnova`, `POST …/ucetni-osnova/vytvorit`, `POST …/ucetni-osnova/:id/smazat\|toggle` | Číselník účtů (MD/D pro předkontaci) |
 | `GET /api/accounting-chart` | API: účty pro autocomplete |
@@ -1117,7 +1133,7 @@ Detail běží na `?tab=` se serverovým renderem (stejně jako detail člena
 a projektu) a načítá jen data otevřené záložky; ostatní dostává šablona
 prázdná. Záložky: `zakladni` (název, URL, stav; slug jen pro čtení),
 `identita`, `napojeni` (klíče `/api/eshop`, tajemství pro balík),
-`expedice` (adresa skladu, poslední běhy), `marketing` (marže, práh PNO,
+`expedice` (adresa skladu, dny a čas expedice, poslední běhy), `marketing` (marže, práh PNO,
 platformy, poslední stažení), `healthchecky` (healthchecky, alerty při
 výpadku, „+ Healthcheck“). Neznámý klíč otevře `zakladni`.
 
@@ -1393,8 +1409,8 @@ Spouští se 30 s po startu serveru, pak každých 24 hodin (`spustitPlan()`). P
 Pinguje registrované URL v nastaveném intervalu. Zapisuje výsledky do `healthcheck_results`. Pokud selže, spouští notifikační pravidla. Ve stejném pětiminutovém tiku hlídá splatnost faktur a lhůtu pro daňový doklad k zaplaceným objednávkám a odeslaným dobírkám (viz *Faktury*).
 
 ### Expedice do skladu (`src/expedice.js`)
-Tiká každých 5 minut (poprvé 20 s po startu). Ve všední den po 6:00 pražského
-času založí jeden běh na e-shop s vyplněnou adresou skladu, dožádá chybějící
+Tiká každých 5 minut (poprvé 20 s po startu). V den expedice e-shopu od jeho
+nastaveného času (pražského) založí jeden běh na e-shop s vyplněnou adresou skladu, dožádá chybějící
 balíky u e-shopu, stáhne štítky z Packety a odešle jeden e-mail. Po přechodné
 chybě opakuje s lineárním odstupem (10, 20, 30… minut, nejvýš šestkrát), pak
 si řekne o obsluhu pushem a tlačítkem „Odeslat expedici teď". Pražský čas

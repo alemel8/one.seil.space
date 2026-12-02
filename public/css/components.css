@@ -880,6 +880,19 @@ a.strankovani-cislo:hover { background: var(--gray-100); border-color: var(--gra
 .kod { background: var(--gray-100); padding: 2px 6px; border-radius: 4px; font-size: 12px; }
 [data-theme="dark"] .kod { background: var(--sidebar-hover); } /* --gray-100 se v tmavém režimu nepřepisuje */
 .pole-zaskrtavaci { display: flex; align-items: center; gap: 8px; font-size: 13.5px; padding: 9px 0; cursor: pointer; }
+/* Dny automatické expedice (nastavení e-shopu → Expedice): zaškrtávátka jako
+   řada přepínacích tlačítek. Vstup leží přes tlačítko, takže klik, klávesnice
+   i čtečka pracují s obyčejným checkboxem. */
+.dny-expedice { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 0; }
+.den-expedice { position: relative; display: inline-flex; }
+.den-expedice input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.den-expedice span {
+  min-width: 42px; padding: 8px 0; text-align: center; font-size: 13px; font-weight: 500;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--bg-card); color: var(--text-secondary);
+}
+.den-expedice input:checked + span { background: var(--primary-light); border-color: var(--primary); color: var(--primary-dark); }
+.den-expedice input:focus-visible + span { outline: 2px solid var(--primary); outline-offset: 2px; }
+[data-theme="dark"] .den-expedice input:checked + span { background: var(--sidebar-active); color: var(--primary); }
 .upravit-paticka { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 /* Patička vedle jiného obsahu (Založen, Náhled e-mailu) v jedné lince. */
 .upravit-radek { display: flex; gap: 14px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-top: 18px; }
@@ -908,6 +921,7 @@ a.strankovani-cislo:hover { background: var(--gray-100); border-color: var(--gra
   .page-header > .page-header-akce .btn { width: auto; flex: 1 1 auto; height: 44px; }
   .page-header > .page-header-akce .btn-ikona { flex: 0 0 44px; width: 44px; height: 44px; min-height: 44px; }
   .pole-hodnota { min-height: 44px; } /* .form-control má na mobilu 44 px */
+  .den-expedice span { min-width: 44px; padding: 12px 0; }
   .card-header-akce .btn-ikona { width: 40px; height: 40px; min-height: 40px; }
 
   /* ── KPI grid – 2 × 2 ────────────────────────────────────── */

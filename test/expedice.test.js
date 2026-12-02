@@ -1,17 +1,19 @@
-// Jednotkový test ranní expedice do skladu – běží bez databáze i serveru:
+// Jednotkový test automatické expedice do skladu – běží bez databáze i serveru:
 //
 //   node --test test/expedice.test.js
 //
 // Hlídá tři věci, na kterých stojí celý automat: že se číslo zásilky ve všech
 // zápisech sloučí na jeden klíč, že řádek pro sklad má přesně dohodnutý tvar
 // „kód - 2x - název", a že se okno i obnova po restartu rozhodují správně
-// (pátek večer → pondělí, odeslaný e-mail se nikdy neposílá podruhé).
+// (pátek večer → pondělí, odeslaný e-mail se nikdy neposílá podruhé), a to
+// i podle kadence e-shopu (Dílna ve středu a v neděli v 19:00).
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  formatujCisloZasilky, jeMultipack, jePseudoPolozka, jeVOkne, normalizujCisloZasilky,
-  prazskyCas, radekPolozky, rozhodniBeh, seskupPodleZasilek, sestavEmail, zasilkyPlural,
+  VYCHOZI_KADENCE, formatujCisloZasilky, jeMultipack, jePseudoPolozka, jeVOkne, kadenceEshopu,
+  kadenceZFormulare, normalizujCisloZasilky, popisKadence, prazskyCas, pristiExpedice, radekPolozky,
+  rozhodniBeh, seskupPodleZasilek, sestavEmail, zasilkyPlural,
 } from '../src/expedice.js';
 
 describe('číslo zásilky', () => {
@@ -134,6 +136,68 @@ describe('pražský čas a okno odeslání', () => {
     assert.equal(jeVOkne({ den: 1, hodina: 5 }), false);
     assert.equal(jeVOkne({ den: 1, hodina: 6 }), true);
     assert.equal(jeVOkne({ den: 5, hodina: 15 }), true);
+  });
+});
+
+describe('kadence e-shopu', () => {
+  // Dílna Vlněnka podle zadání: středa a neděle v 19:00. Řádek tak, jak ho
+  // vrací postgres.js (SMALLINT[] jako čísla, TIME jako „19:00:00“).
+  const dilna = kadenceEshopu({ warehouse_dispatch_days: [7, 3], warehouse_dispatch_time: '19:00:00' });
+
+  test('řádek e-shopu: dny seřazené, čas bez sekund; bez sloupců výchozí kadence', () => {
+    assert.deepEqual(dilna, { dny: [3, 7], cas: '19:00' });
+    assert.deepEqual(kadenceEshopu({}), { dny: [1, 2, 3, 4, 5], cas: '06:00' });
+    assert.deepEqual(kadenceEshopu({ warehouse_dispatch_days: [], warehouse_dispatch_time: '06:00:00' }).dny, [],
+      'prázdné pole je „jen ručně“, ne výchozí kadence');
+  });
+
+  test('výchozí kadence je dosavadní chování: všední dny v 6:00', () => {
+    assert.deepEqual([...VYCHOZI_KADENCE.dny], [1, 2, 3, 4, 5]);
+    assert.equal(VYCHOZI_KADENCE.cas, '06:00');
+  });
+
+  test('okno: jen ve zvolené dny a od zvoleného času, i s minutami', () => {
+    // 2. 12. 2026 je středa, zimní čas (UTC+1).
+    assert.equal(jeVOkne(prazskyCas(new Date('2026-12-02T17:59:00Z')), dilna), false, 'středa 18:59');
+    assert.equal(jeVOkne(prazskyCas(new Date('2026-12-02T18:00:00Z')), dilna), true, 'středa 19:00');
+    assert.equal(jeVOkne(prazskyCas(new Date('2026-12-02T23:30:00Z')), dilna), false, 'po půlnoci je čtvrtek');
+    assert.equal(jeVOkne(prazskyCas(new Date('2026-12-02T22:30:00Z')), dilna), true, 'středa 23:30 – bez horní hranice');
+    assert.equal(jeVOkne(prazskyCas(new Date('2026-12-06T18:05:00Z')), dilna), true, 'neděle 19:05');
+    assert.equal(jeVOkne(prazskyCas(new Date('2026-12-04T18:05:00Z')), dilna), false, 'pátek ne');
+    assert.equal(jeVOkne({ den: 1, hodina: 6, minuta: 29 }, { dny: [1], cas: '06:30' }), false);
+    assert.equal(jeVOkne({ den: 1, hodina: 6, minuta: 30 }, { dny: [1], cas: '06:30' }), true);
+  });
+
+  test('bez dnů automat neposílá nikdy', () => {
+    for (let den = 1; den <= 7; den++) assert.equal(jeVOkne({ den, hodina: 23, minuta: 59 }, { dny: [], cas: '00:00' }), false);
+  });
+
+  test('popis řečí obsluhy', () => {
+    assert.equal(popisKadence(VYCHOZI_KADENCE), 've všední dny v 6:00');
+    assert.equal(popisKadence(dilna), 've středu a v neděli v 19:00');
+    assert.equal(popisKadence({ dny: [1, 2, 3, 4, 5, 6, 7], cas: '07:30' }), 'každý den v 7:30');
+    assert.equal(popisKadence({ dny: [1, 3, 5], cas: '06:00' }), 'v pondělí, ve středu a v pátek v 6:00');
+    assert.equal(popisKadence({ dny: [4], cas: '12:00' }), 've čtvrtek v 12:00');
+    assert.equal(popisKadence({ dny: [], cas: '06:00' }), 'jen ručně, automat neposílá');
+  });
+
+  test('příští termín: dnešek s uplynulým časem se přeskočí', () => {
+    assert.equal(pristiExpedice(dilna, new Date('2026-12-02T17:59:00Z')), 'st 2. 12. v 19:00');
+    assert.equal(pristiExpedice(dilna, new Date('2026-12-02T18:01:00Z')), 'ne 6. 12. v 19:00');
+    // Pátek po šesté → pondělí, přes konec měsíce i roku.
+    assert.equal(pristiExpedice(VYCHOZI_KADENCE, new Date('2026-12-04T06:00:00Z')), 'po 7. 12. v 6:00');
+    assert.equal(pristiExpedice(VYCHOZI_KADENCE, new Date('2026-12-31T12:00:00Z')), 'pá 1. 1. v 6:00');
+    assert.equal(pristiExpedice({ dny: [3], cas: '06:00' }, new Date('2026-12-02T12:00:00Z')), 'st 9. 12. v 6:00',
+      'jediný den v týdnu, dnešní čas minul → za týden');
+    assert.equal(pristiExpedice({ dny: [], cas: '06:00' }), null);
+  });
+
+  test('formulář: dny 1–7 bez duplicit, čas HH:MM, jinak null', () => {
+    assert.deepEqual(kadenceZFormulare({ dny: ['7', '3', '3', '9', 'x'], cas: '19:00' }), { dny: [3, 7], cas: '19:00' });
+    assert.deepEqual(kadenceZFormulare({ dny: '5', cas: '6:05' }), { dny: [5], cas: '06:05' }, 'jeden den přijde jako řetězec');
+    assert.deepEqual(kadenceZFormulare({ dny: undefined, cas: '06:00' }), { dny: [], cas: '06:00' }, 'nic nezaškrtnuto');
+    assert.equal(kadenceZFormulare({ dny: ['1'], cas: '24:00' }), null);
+    assert.equal(kadenceZFormulare({ dny: ['1'], cas: '' }), null);
   });
 });
 

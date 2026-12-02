@@ -20,11 +20,11 @@
   let skladText;
   if (order.sklad_stav === 'odeslano') {
     skladText = 'Odesláno do skladu ' + new Date(order.warehouse_sent_at).toLocaleString('cs-CZ')
-      + (order.warehouse_dispatch_id && !rucneOdeslano ? ' ranní expedicí' : (sentBy ? ' ručně – ' + sentBy : ' ručně'));
+      + (order.warehouse_dispatch_id && !rucneOdeslano ? ' automatickou expedicí' : (sentBy ? ' ručně – ' + sentBy : ' ručně'));
   } else if (order.sklad_stav === 'blokovano') {
     skladText = 'Nešlo do skladu: ' + (duvody[order.warehouse_hold_reason] || order.warehouse_hold_reason);
   } else if (order.sklad_stav === 'ceka') {
-    skladText = 'Čeká na ranní expedici'
+    skladText = (kadence.pristi ? 'Čeká na příští expedici (' + kadence.pristi + ')' : 'Čeká na ruční odeslání – automat neposílá')
       + (order.tracking_number ? '' : ' – zásilka se podá až při expedici');
   } else if (order.status === 'Stornována') {
     skladText = 'Stornováno – do skladu nejde';
@@ -69,7 +69,7 @@
   <% } else if (expedice.status === 'chyba') { %>
     <div class="hlaska hlaska-chyba">
       Do skladu se nepodařilo odeslat: <%= expedice.error %><br>
-      Objednávka zůstává v ranní expedici – zkuste to znovu, nebo počkejte na ranní běh.
+      Objednávka zůstává v příští expedici – zkuste to znovu, nebo počkejte na automatický běh.
     </div>
   <% } else { %>
     <div class="hlaska hlaska-info">Nic se neodeslalo – objednávka už ve skladu je, nebo do něj zatím nepatří.</div>
@@ -224,7 +224,7 @@
             </span>
             <% if (order.warehouse_sent_at) { %>
               <form method="post" action="/ucetnictvi/objednavky/<%= order.id %>/sklad" style="display:inline;"
-                    onsubmit="return confirm('Objednávka se znovu zařadí do příští ranní expedice. Pokračovat?')">
+                    onsubmit="return confirm('Objednávka se znovu zařadí do příští expedice. Pokračovat?')">
                 <input type="hidden" name="akce" value="zrusit">
                 <button type="submit" class="btn btn-ghost btn-sm">Zrušit označení</button>
               </form>
@@ -234,7 +234,7 @@
                     onsubmit="if (!confirm('Odešle skladu hned e-mail s touto objednávkou a štítkem Zásilkovny. Pokračovat?')) return false; this.querySelector('button').disabled = true; return true;">
                 <button type="submit" class="btn btn-outline btn-sm" <%= shop.warehouse_email ? '' : 'disabled' %>
                         title="<%= shop.warehouse_email
-                          ? 'Pošle skladu hned e-mail s touto objednávkou a štítkem na ' + shop.warehouse_email + ', stejně jako ranní expedice.'
+                          ? 'Pošle skladu hned e-mail s touto objednávkou a štítkem na ' + shop.warehouse_email + ', stejně jako automatická expedice (' + kadence.popis + ').'
                           : 'E-shop nemá vyplněnou adresu skladu – doplňte ji v Nastavení → Eshopy' %>">
                   Odeslat do skladu
                 </button>

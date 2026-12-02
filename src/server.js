@@ -305,9 +305,9 @@ try {
   setInterval(runAll, 5 * 60_000);
 }
 
-// ── Background: ranní expedice do skladu ─────────────────────
+// ── Background: automatická expedice do skladu ───────────────
 //
-// Tik si sám hlídá okno (všední den po šesté pražského času) i to, že za den
+// Tik si sám hlídá okno (dny a čas z nastavení e-shopu, pražský čas) i to, že za den
 // proběhne jeden běh, takže restart v šest ráno odeslání jen o pár minut
 // posune. Pořadí zápisů uvnitř je popsané v hlavičce src/expedice.js.
 {

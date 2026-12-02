@@ -10,6 +10,7 @@ import { maKlic } from '../marketing/tajemstvi.js';
 import { isConfigured as maGoogleServiceAccount, serviceAccountEmail } from '../google-auth.js';
 import { citelnaChyba, idSlozky } from '../gdrive.js';
 import { zalozka } from '../zalozky.js';
+import { DNY_EXPEDICE, kadenceEshopu, kadenceZFormulare, popisKadence, pristiExpedice } from '../expedice.js';
 
 /**
  * Toneráček jede přes /api/toneracek s klíčem z TONERACEK_API_KEY a jeho
@@ -311,7 +312,7 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
     // nedefinované proměnné. `extra.tab` dávají přímo renderující POSTy
     // (nový klíč, tajemství, ověření), které nemají query string.
     const tab = zalozka(ZALOZKY_ESHOPU, extra.tab ?? request.query.tab);
-    const data = { checks: [], channels: [], rules: [], eshopKlice: [], expedice: [], marketingZdroje: [], marketingBehy: [], rady: [] };
+    const data = { checks: [], channels: [], rules: [], eshopKlice: [], expedice: [], kadence: null, marketingZdroje: [], marketingBehy: [], rady: [] };
 
     if (tab === 'healthchecky') {
       [data.checks, data.channels, data.rules] = await Promise.all([
@@ -347,6 +348,8 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
         SELECT * FROM warehouse_dispatches WHERE shop_id = ${shop.id}
         ORDER BY started_at DESC LIMIT 5
       `;
+      const kadence = kadenceEshopu(shop);
+      data.kadence = { ...kadence, popis: popisKadence(kadence), pristi: pristiExpedice(kadence), DNY: DNY_EXPEDICE };
     }
     if (tab === 'marketing') {
       // Napojení platforem a poslední běhy nočního stahování
@@ -549,6 +552,10 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
   // Prázdná adresa znamená vypnuto – po nasazení tedy automat mlčí, dokud si
   // ho někdo vědomě nezapne. `warehouse_dispatch_since` chrání první ráno:
   // starší objednávky vyřídil sklad ručně a nemá je dostat znovu.
+  //
+  // Kadence (dny a čas, migrace 056): žádný zaškrtnutý den = automat neposílá,
+  // expedice jen ručně. Skryté `kadence=1` odliší „nic nezaškrtnuto“ od
+  // formuláře, který dny vůbec neposlal – ten kadenci nechá, jak byla.
 
   fastify.post('/nastaveni/eshopy/:id/expedice', async (request, reply) => {
     const b = request.body || {};
@@ -570,11 +577,20 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
       return reply.redirect(`/nastaveni/eshopy/${shopId}?tab=expedice&error=sklad-datum&upravit=1`);
     }
 
+    const kadence = b.kadence === '1'
+      ? kadenceZFormulare({ dny: b.warehouse_dispatch_days, cas: b.warehouse_dispatch_time })
+      : undefined;
+    if (kadence === null) {
+      return reply.redirect(`/nastaveni/eshopy/${shopId}?tab=expedice&error=sklad-cas&upravit=1`);
+    }
+
     await sql`
       UPDATE shops SET
         warehouse_email = ${email},
         warehouse_email_bcc = ${bcc},
-        warehouse_dispatch_since = COALESCE(${since || null}::date, warehouse_dispatch_since)
+        warehouse_dispatch_since = COALESCE(${since || null}::date, warehouse_dispatch_since),
+        warehouse_dispatch_days = COALESCE(${kadence ? sql`${kadence.dny}::smallint[]` : null}, warehouse_dispatch_days),
+        warehouse_dispatch_time = COALESCE(${kadence?.cas ?? null}::time, warehouse_dispatch_time)
       WHERE id = ${shopId}
     `;
     return reply.redirect(`/nastaveni/eshopy/${shopId}?tab=expedice&saved=1`);
