@@ -499,8 +499,8 @@ pod náhledem.
 |---|---|
 | `GET /crm/firmy` | Seznam firem |
 | `GET /crm/firmy/:id` | Detail firmy (kontakty, objednávky, faktury) |
-| `POST /crm/firmy/vytvorit` | Nová firma; s IČO doplní zbytek z ARES, druhou firmu se stejným IČO nezaloží; přiřadí jí dřívější vydané faktury se stejným IČO |
-| `POST /crm/firmy/:id` | Úprava firmy (celý řádek, formulář záznamu na záložce Základní informace); `?ares=IČO` zapíše datum ověření v ARES; s IČO přiřadí nespárované vydané faktury |
+| `POST /crm/firmy/vytvorit` | Nová firma; s IČO doplní zbytek z ARES, druhou firmu se stejným IČO nezaloží; přiřadí jí dřívější vydané faktury (IČO, bez IČO podle DIČ) |
+| `POST /crm/firmy/:id` | Úprava firmy (celý řádek, formulář záznamu na záložce Základní informace); `?ares=IČO` zapíše datum ověření v ARES; přiřadí nespárované vydané faktury (IČO, bez IČO podle DIČ) |
 | `POST /crm/firmy/:id/poznamky` | Jen poznámky – formulář na záložce Poznámky, zbytek řádku nechává |
 | `POST /crm/firmy/doplnit-z-ares` | Hromadně doplní z ARES prázdné údaje firem s IČO (na pozadí, jeden běh naráz) |
 | `GET /crm/firmy/doplnit-z-ares/stav` | Průběh a výsledek hromadného doplnění (JSON pro seznam firem) |
@@ -515,11 +515,14 @@ pod náhledem.
 Typy firem: Zákazník, Dodavatel, Partner, Jiný. Každý kontakt může mít marketing consent per e-shop.
 
 **Párování vydaných faktur** (`src/parovani-faktur.js`): faktura dostane firmu
-při vystavení nebo importu z POHODY, jen když firma už existuje. Po založení
-firmy s IČO a po každém uložení firmy s IČO se k ní proto přiřadí vydané doklady
-(i dobropisy) se stejným IČO (`ico_klic`), které zatím žádnou firmu nemají.
-Doklad jiné firmy se nepřepisuje a při duplicitním IČO ve Firmách se nepáruje
-nic. Detail po uložení ukáže, kolik dokladů přibylo (`?sparovano=`).
+při vystavení (IČO, DIČ, přesný název) nebo importu z POHODY (přesné IČO), jen
+když firma už existuje. Po založení firmy, po každém uložení firmy a na konci
+importu z POHODY se proto k firmám přiřadí vydané doklady (i dobropisy), které
+zatím žádnou firmu nemají: podle IČO (`ico_klic`), a když IČO chybí u firmy nebo
+u faktury, podle DIČ (zahraniční firma bez českého IČO). Mají-li IČO obě strany,
+DIČ nerozhoduje (skupinové DIČ sdílí víc firem). Doklad jiné firmy se
+nepřepisuje a při duplicitním IČO nebo DIČ ve Firmách se podle něj nepáruje nic.
+Detail po uložení ukáže, kolik dokladů přibylo (`?sparovano=`).
 
 ### ARES (`src/ares.js`, `public/js/ares.js`)
 
@@ -1586,6 +1589,11 @@ Doklady v cizí měně mají v POHODĚ korunový ekvivalent – ukládá se ten
 (`currency='CZK'`) a původní částka jde do `notes`.
 
 `--jen-uhrazene` je `--sync-status`, který zapíše jen faktury uhrazené v POHODĚ a tady ne a zruší jejich čekající upomínky; faktury z e-shopu zaplacené jen tady nechá. Přijatým fakturám import doplňuje `supplier_number` ze sloupce Doklad, jen prázdné.
+
+**Firma v CRM:** nová faktura dostane firmu podle přesného IČO. Na konci importu
+(ne v `--dry-run`) se nespárované vydané doklady dopárují jako po založení firmy
+(`src/parovani-faktur.js`: IČO v jakémkoli zápisu, bez IČO podle DIČ) a výpis
+řekne kolik.
 
 **Stav:** `K likvidaci = 0` → Zaplacena (`paid_date` = datum likvidace),
 jinak po splatnosti / nezaplacena podle `Splatno`. `--sync-status` srovná

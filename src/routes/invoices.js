@@ -20,6 +20,7 @@ import { bezpecnyNavrat } from '../navrat.js';
 import { zalozka } from '../zalozky.js';
 import { filtrDokladu, podminkyFiltru } from '../filtr-dokladu.js';
 import { nactiPodklady, vyberFakturacniEmail } from '../fakturacni-email.js';
+import { firmaPodleDic } from '../parovani-faktur.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(__dirname, '../..');
@@ -137,11 +138,15 @@ export function sumItems(items) {
 
 // ── Napojení faktury na CRM ──────────────────────────────────
 
-async function findCrmCompanyId(sql, ico, name) {
+// Firma podle IČO, pak podle DIČ (zahraniční firma bez IČO, src/parovani-faktur.js),
+// nakonec podle přesného názvu.
+async function findCrmCompanyId(sql, ico, name, dic = '') {
   if (ico) {
     const [byIco] = await sql`SELECT id FROM crm_companies WHERE ico = ${ico} LIMIT 1`;
     if (byIco) return byIco.id;
   }
+  const byDic = await firmaPodleDic(sql, { dic, ico });
+  if (byDic) return byDic;
   if (name) {
     const [byName] = await sql`SELECT id FROM crm_companies WHERE LOWER(name) = ${name.toLowerCase()} LIMIT 1`;
     if (byName) return byName.id;
@@ -766,7 +771,7 @@ export default async function invoicesRoutes(fastify) {
 
     const id = generateId();
     const clientIco = (b.client_ico || '').trim();
-    const companyId = await findCrmCompanyId(sql, clientIco, clientName);
+    const companyId = await findCrmCompanyId(sql, clientIco, clientName, (b.client_dic || '').trim());
     const projectId = await jedinyProjektFirmy(sql, companyId);
 
     try {

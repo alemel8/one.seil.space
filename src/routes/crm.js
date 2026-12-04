@@ -104,8 +104,9 @@ export default async function crmRoutes(fastify) {
     }, { layout: 'layouts/base.ejs' });
   });
 
-  // Po založení firmy nebo uložení jejího IČO se k ní přiřadí dřívější vydané
-  // faktury se stejným IČO (src/parovani-faktur.js) a detail ukáže kolik.
+  // Po založení nebo uložení firmy se k ní přiřadí dřívější vydané faktury se
+  // stejným IČO, u firmy nebo faktury bez IČO se stejným DIČ
+  // (src/parovani-faktur.js), a detail ukáže kolik.
   // Firma je v tu chvíli uložená: chyba párování ji neshodí, jen se zapíše do logu.
   const sparovat = async (request, firmaId) => {
     try { return await sparujFakturyFirmy(sql, firmaId); }
@@ -152,7 +153,7 @@ export default async function crmRoutes(fastify) {
         created_by: request.user?.id || null, modified_by: request.user?.id || null,
       })}
     `;
-    return reply.redirect(poUlozeni(id, ico ? await sparovat(request, id) : 0));
+    return reply.redirect(poUlozeni(id, await sparovat(request, id)));
   });
 
   // Hromadné doplnění prázdných údajů z ARES (src/ares-doplneni.js). Běží na
@@ -307,9 +308,10 @@ export default async function crmRoutes(fastify) {
         modified_at       = NOW()
       WHERE id = ${request.params.id}
     `;
-    // Párovat při každém uložení s IČO, ne jen při změně: bere jen doklady bez
-    // firmy, takže opakování nic nepokazí, a chytí i IČO doplněné dřív, než párování existovalo.
-    return reply.redirect(poUlozeni(request.params.id, ico ? await sparovat(request, request.params.id) : 0));
+    // Párovat při každém uložení, ne jen při změně IČO nebo DIČ: bere jen doklady
+    // bez firmy, takže opakování nic nepokazí, a chytí i údaje doplněné dřív, než
+    // párování existovalo. Firma bez IČO i DIČ nespáruje nic.
+    return reply.redirect(poUlozeni(request.params.id, await sparovat(request, request.params.id)));
   });
 
   // Záložka Poznámky má formulář jen s textarea. Přes POST /crm/firmy/:id, který
