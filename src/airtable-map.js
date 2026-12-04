@@ -56,6 +56,22 @@ const F = {
   },
   user: { email: 'fldAdVbRyUea1zvkL', jmeno: 'fldiCbHxvRtCYpgNd',
           prijmeni: 'fldbsioEBbeHYMw1X', sazba: 'fldTjE0QVVMca1pMA' },
+  // Základna Dílny Vlněnky (POPTAVKY_DILNY níž)
+  poptavka: {
+    nazev: 'fldsdwGG3qvQBVapW', stav: 'fldQ08XkyJCPi05Tl', jmeno: 'fldKRwDcqlW3ehKtG',
+    email: 'fldu0uMU4kiFbEa5d', telefon: 'fldMbRflpIKVMvBsh', druh: 'fldj7fZQiN3e2Aytr',
+    velikost: 'fldJNtnbxjGU2WO8Y', prize: 'fldRlQJBmYWcGPsq5', termin: 'fldx9GLhwcH6cL20Y',
+    poznamka: 'fldZXf8LXACkIYPur', predloha: 'fldCf5N029sbjCIAe', kosik: 'fldK1tn7oWm4E8HgD',
+    pletarka: 'fldNAso1NkEB1UfeQ', cenaUpleteni: 'fldC1HEKDkxSqvLdA', platnostDo: 'fldgRh6oxLETvkc4M',
+    poznamkaObsluhy: 'fldlVxNlibiTpfFYC', smazatPo: 'fldRVnF8EVoa3jp7c', vytvoreno: 'fldgUcyISixhgbIY9',
+  },
+  polozkaNabidky: {
+    nazev: 'fldR6p0beZwYQrHl8', poptavka: 'fldDEXM0Nv3d5wn4Z', varianta: 'fldtQeNxBSss2u0sL',
+    pocet: 'fldamibI3a4IyPrLK', cenaZaKus: 'fld3qsZtI8cZxOUJ4', poznamka: 'fldzldJSGYk7VvAJz',
+    vytvoreno: 'fldJTEA05z2FdJEnL',
+  },
+  pletarka: { jmeno: 'fldA5ZOJAm9ZUOu9U' },
+  varianta: { sku: 'fld4wBUWMPORM8jvj' },
 };
 
 // ── drobní pomocníci ─────────────────────────────────────────
@@ -344,6 +360,144 @@ export function mapujUzivatele(rec) {
     jmeno: String(c[F.user.jmeno] ?? '').trim(),
     prijmeni: String(c[F.user.prijmeni] ?? '').trim(),
     hourlyRate: c[F.user.sazba] == null ? null : cislo(c[F.user.sazba]),
+  };
+}
+
+// ── poptávky Dílny Vlněnky ───────────────────────────────────
+//
+// Základna Dílny (ne HR): tabulky Poptávky a Položky nabídky, které plnil
+// formulář /upleteme-za-vas, než web začal posílat poptávky do One SEIL.
+// ID podle eshop-dilnavlnenka.cz src/lib/zakazky/schema.generated.ts.
+// Převzatá poptávka má stejný tvar jako nová z API e-shopu (typ Upletení,
+// stejné údaje ve stejném pořadí), ať se v seznamu neliší.
+// Import: src/poptavky-import.js, scripts/import-poptavky-airtable.js.
+
+export const POPTAVKY_DILNY = Object.freeze({
+  baze: 'appvGZ7FkCrmJXYvg',
+  poptavky: 'tblPTJxZBuVDpm9Jd',
+  polozky: 'tblg0qw3KSb4rtQyx',
+  pletarky: 'tblZntmMJn6Jhc0LY',
+  varianty: 'tblfht602pmjPq1g8',
+});
+
+// Popisky stavů jsou v Airtable i v One SEIL stejné (src/poptavky.js
+// STAVY_POPTAVEK, test to hlídá). Map, ne objekt: „constructor“ není stav.
+const STAV_POPTAVKY = new Map([
+  ['Nová', 'nova'], ['Domlouvá se', 'domlouva_se'], ['Nabídka odeslaná', 'nabidka_odeslana'],
+  ['Objednaná', 'objednana'], ['Příze odeslaná', 'prize_odeslana'], ['Poslat zákazníkovi', 'poslat_zakaznikovi'],
+  ['Odeslaná zákazníkovi', 'odeslana_zakaznikovi'], ['Hotová', 'hotova'], ['Zrušená', 'zrusena'],
+]);
+export const STAVY_POPTAVEK_AIRTABLE = STAV_POPTAVKY;
+
+// Údaje v pořadí, v jakém je posílá web Dílny (src/app/api/poptavka-upleteni/route.ts).
+const UDAJE_POPTAVKY = [
+  ['druh', 'Co uplést'], ['velikost', 'Velikost a míry'], ['prize', 'Příze'],
+  ['kosik', 'Zboží z košíku'], ['termin', 'Termín'],
+];
+
+/** Odkaz na záznam: REST API vrací ['rec…'], konektor Airtable [{ id, name }]. */
+function odkazy(v) {
+  return pole(v)
+    .map(x => (typeof x === 'string' ? { id: x, name: '' } : { id: String(x?.id ?? ''), name: String(x?.name ?? '').trim() }))
+    .filter(x => x.id);
+}
+
+const retezec = v => (v == null ? '' : String(typeof v === 'object' ? (v.name ?? '') : v)).trim();
+
+/**
+ * Co se musí dohledat zvlášť: jména pletařek a SKU variant (REST API vrací
+ * u odkazu jen ID). Pletařka z konektoru jméno nese, dohledávat ji netřeba.
+ */
+export function odkazyKDohledani(poptavky, polozky) {
+  const pletarky = new Set();
+  const varianty = new Set();
+  for (const rec of poptavky) for (const o of odkazy(bunky(rec)[F.poptavka.pletarka])) if (!o.name) pletarky.add(o.id);
+  for (const rec of polozky) for (const o of odkazy(bunky(rec)[F.polozkaNabidky.varianta])) varianty.add(o.id);
+  return { pletarky: [...pletarky], varianty: [...varianty] };
+}
+
+/** Řádek tabulky Položky nabídky. SKU z mapy ID varianty → SKU. */
+export function mapujPolozkuNabidky(rec, skuVariant = new Map()) {
+  const c = bunky(rec);
+  const varianta = odkazy(c[F.polozkaNabidky.varianta])[0]?.id ?? null;
+  const pocet = c[F.polozkaNabidky.pocet];
+  return {
+    airtableId: rec.id,
+    poptavka: odkazy(c[F.polozkaNabidky.poptavka])[0]?.id ?? null,
+    vytvoreno: retezec(c[F.polozkaNabidky.vytvoreno] ?? rec.createdTime),
+    varianta,
+    sku: varianta ? retezec(skuVariant.get(varianta)) : '',
+    nazev: retezec(c[F.polozkaNabidky.nazev]),
+    pocet: pocet == null || pocet === '' ? null : Number(pocet),
+    cenaZaKus: Math.round(cislo(c[F.polozkaNabidky.cenaZaKus])),
+    poznamka: retezec(c[F.polozkaNabidky.poznamka]),
+  };
+}
+
+/**
+ * Poptávka z Airtable na vstup pro normalizujPoptavku() a pole, která
+ * zalozPoptavku() bere jen při importu (stav, datum přijetí, lhůta…).
+ *
+ * polozky: záznamy Položek nabídky (stačí všechny, berou se jen ty s odkazem
+ * na tuhle poptávku), pletarky: ID → jméno, skuVariant: ID → SKU.
+ * Řádky nabídky: Cena za upletení jako „Upletení“ 1 ks, za ní položky podle
+ * času založení. smazatPo chybí (undefined), když ho Airtable nemá: lhůtu pak
+ * dopočítá zalozPoptavku() podle e-shopu, null by znamenalo „řídí se objednávkou“.
+ */
+export function mapujPoptavku(rec, { polozky = [], pletarky = new Map(), skuVariant = new Map() } = {}) {
+  const c = bunky(rec);
+  const upozorneni = [];
+
+  const stavAirtable = retezec(c[F.poptavka.stav]);
+  let stav = STAV_POPTAVKY.get(stavAirtable) ?? null;
+  if (!stav) {
+    if (stavAirtable) upozorneni.push(`Stav „${stavAirtable}“ One SEIL nezná, poptávka je Nová.`);
+    stav = 'nova';
+  }
+
+  const pletarka = odkazy(c[F.poptavka.pletarka])[0] ?? null;
+  const zhotovitel = pletarka ? (pletarka.name || retezec(pletarky.get(pletarka.id))) : '';
+  if (pletarka && !zhotovitel) upozorneni.push(`Pletařka ${pletarka.id} nemá v Airtable jméno, zhotovitel zůstal prázdný.`);
+
+  const radky = [];
+  const cenaUpleteni = c[F.poptavka.cenaUpleteni];
+  if (cenaUpleteni != null && cenaUpleteni !== '' && Number.isFinite(Number(cenaUpleteni))) {
+    radky.push({ sku: '', nazev: 'Upletení', pocet: 1, cenaZaKus: Math.round(Number(cenaUpleteni)), poznamka: '' });
+  }
+  const vlastni = polozky
+    .map(p => mapujPolozkuNabidky(p, skuVariant))
+    .filter(p => p.poptavka === rec.id)
+    .sort((a, b) => a.vytvoreno.localeCompare(b.vytvoreno) || a.airtableId.localeCompare(b.airtableId));
+  for (const p of vlastni) {
+    if (p.varianta && !p.sku) upozorneni.push(`Položka „${p.nazev}“: varianta ${p.varianta} nemá SKU, řádek je bez něj.`);
+    radky.push({ sku: p.sku, nazev: p.nazev, pocet: p.pocet, cenaZaKus: p.cenaZaKus, poznamka: p.poznamka });
+  }
+
+  const udaje = UDAJE_POPTAVKY
+    .map(([klic, popisek]) => ({ klic, popisek, hodnota: retezec(c[F.poptavka[klic]]) }))
+    .filter(u => u.hodnota);
+
+  return {
+    airtableId: rec.id,
+    prijatoAt: retezec(c[F.poptavka.vytvoreno] ?? rec.createdTime) || null,
+    stav, stavAirtable,
+    smazatPo: datum(c[F.poptavka.smazatPo]) ?? undefined,
+    nabidkaPlatiDo: datum(c[F.poptavka.platnostDo]),
+    zhotovitel,
+    poznamkaObsluhy: retezec(c[F.poptavka.poznamkaObsluhy]),
+    vstup: {
+      typ: 'Upletení',
+      nazev: retezec(c[F.poptavka.nazev]),
+      jmeno: retezec(c[F.poptavka.jmeno]),
+      email: retezec(c[F.poptavka.email]),
+      telefon: retezec(c[F.poptavka.telefon]),
+      zprava: retezec(c[F.poptavka.poznamka]),
+      jazyk: 'cs',
+      udaje,
+      polozky: radky,
+    },
+    prilohy: prilohy(rec, F.poptavka.predloha, 'predloha'),
+    upozorneni,
   };
 }
 

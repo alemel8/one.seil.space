@@ -60,8 +60,8 @@ async function zavolej(url, { pokus = 0 } = {}) {
   return res.json();
 }
 
-/** Všechny záznamy tabulky, stránka po stránce. */
-export async function* zaznamy(baseId, tableId, { fieldIds } = {}) {
+/** Všechny záznamy tabulky (nebo jen ty, které projdou vzorcem), stránka po stránce. */
+export async function* zaznamy(baseId, tableId, { fieldIds, vzorec } = {}) {
   let offset;
   do {
     const url = new URL(`${API}/${baseId}/${tableId}`);
@@ -69,6 +69,7 @@ export async function* zaznamy(baseId, tableId, { fieldIds } = {}) {
     url.searchParams.set('pageSize', '100');
     if (offset) url.searchParams.set('offset', offset);
     for (const f of fieldIds ?? []) url.searchParams.append('fields[]', f);
+    if (vzorec) url.searchParams.set('filterByFormula', vzorec);
 
     const data = await zavolej(url);
     // Stránka se hned vydá ven, ať se její přílohy stáhnou dřív, než jejich
@@ -76,6 +77,23 @@ export async function* zaznamy(baseId, tableId, { fieldIds } = {}) {
     yield* data.records;
     offset = data.offset;
   } while (offset);
+}
+
+/**
+ * Hodnota jednoho pole u vybraných záznamů: Map ID → text. Čte jen to pole
+ * (např. jméno pletařky, ne její e-mail a telefon), po padesáti ID.
+ */
+export async function hodnotyPodleId(baseId, tableId, ids, fieldId) {
+  const mapa = new Map();
+  const platna = [...new Set(ids)].filter(id => /^rec[A-Za-z0-9]{14}$/.test(id));
+  for (let i = 0; i < platna.length; i += 50) {
+    const vzorec = `OR(${platna.slice(i, i + 50).map(id => `RECORD_ID()='${id}'`).join(',')})`;
+    for await (const rec of zaznamy(baseId, tableId, { fieldIds: [fieldId], vzorec })) {
+      const v = rec.fields?.[fieldId];
+      mapa.set(rec.id, String(typeof v === 'object' && v !== null ? (v.name ?? '') : (v ?? '')).trim());
+    }
+  }
+  return mapa;
 }
 
 /** Jeden záznam – používá se k obnovení propadlých odkazů na přílohy. */

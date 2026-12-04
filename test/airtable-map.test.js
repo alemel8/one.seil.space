@@ -13,7 +13,9 @@ import {
   mapujUkol, mapujMereni,
   cisloMesice, rozdelLokalitu, cisloFakturyZNazvu, kategoriePrilohyMzdy,
   kategorieDokumentu, kontrolaUhrazeno, POLE,
+  mapujPoptavku, mapujPolozkuNabidky, odkazyKDohledani, STAVY_POPTAVEK_AIRTABLE,
 } from '../src/airtable-map.js';
+import { STAVY_POPTAVEK } from '../src/poptavky.js';
 
 const fix = JSON.parse(readFileSync(new URL('./fixtures/airtable.json', import.meta.url), 'utf8'));
 
@@ -225,5 +227,108 @@ describe('úkoly a měření času', () => {
     assert.equal(typ({ id: 's', name: 'Meeting' }), 'meeting');
     assert.equal(typ({ id: 's', name: 'Task' }), 'task');
     assert.equal(typ(undefined), 'task');
+  });
+});
+
+// ── Poptávky Dílny Vlněnky: vymyšlené záznamy ve tvaru REST API ──
+
+describe('poptávky Dílny Vlněnky', () => {
+  const P = POLE.poptavka;
+  const N = POLE.polozkaNabidky;
+  const plna = {
+    id: 'recPoptavka000001', createdTime: '2026-12-01T09:15:00.000Z',
+    fields: {
+      [P.nazev]: 'Svetr: Jana Testová', [P.stav]: 'Domlouvá se', [P.jmeno]: 'Jana Testová',
+      [P.email]: 'jana@example.invalid', [P.telefon]: '+420 777 000 111', [P.druh]: 'Svetr',
+      [P.velikost]: 'M\nobvod hrudníku 96 cm', [P.prize]: 'merino, šedá', [P.termin]: 'do Vánoc',
+      [P.poznamka]: 'Copánkový vzor', [P.kosik]: '6× Merino šedá à 189 Kč',
+      [P.predloha]: [{ id: 'attPredloha00001', url: 'https://example.invalid/predloha.jpg', filename: 'predloha.jpg', size: 91130, type: 'image/jpeg' }],
+      [P.pletarka]: ['recPletarka00001'], [P.cenaUpleteni]: 2500, [P.platnostDo]: '2026-12-20',
+      [P.poznamkaObsluhy]: 'Volat po 17. hodině', [P.smazatPo]: '2027-12-01', [P.vytvoreno]: '2026-12-01T09:15:00.000Z',
+    },
+  };
+  const polozka = (id, poptavka, vytvoreno, pole) => ({ id, createdTime: vytvoreno, fields: { [N.poptavka]: [poptavka], [N.vytvoreno]: vytvoreno, ...pole } });
+  const polozky = [
+    polozka('recPolozka000002', plna.id, '2026-12-01T09:16:00.000Z', { [N.nazev]: 'Knoflíky', [N.pocet]: 5, [N.cenaZaKus]: 12 }),
+    polozka('recPolozka000001', plna.id, '2026-12-01T09:15:30.000Z', {
+      [N.nazev]: 'Merino šedá (MER-1)', [N.varianta]: ['recVarianta00001'], [N.pocet]: 6, [N.cenaZaKus]: 189.4, [N.poznamka]: 'na tělo',
+    }),
+    polozka('recPolozka000003', 'recJinaPoptavka01', '2026-12-01T09:00:00.000Z', { [N.nazev]: 'Cizí', [N.pocet]: 1, [N.cenaZaKus]: 1 }),
+  ];
+  const pletarky = new Map([['recPletarka00001', 'Marie Pletařka']]);
+  const skuVariant = new Map([['recVarianta00001', 'MER-1']]);
+
+  test('plný záznam: stav, zhotovitel, údaje v pořadí webu, řádky, přílohy a lhůty', () => {
+    const m = mapujPoptavku(plna, { polozky, pletarky, skuVariant });
+    assert.equal(m.airtableId, plna.id);
+    assert.equal(m.prijatoAt, '2026-12-01T09:15:00.000Z');
+    assert.deepEqual([m.stav, m.stavAirtable], ['domlouva_se', 'Domlouvá se']);
+    assert.equal(m.zhotovitel, 'Marie Pletařka');
+    assert.deepEqual([m.smazatPo, m.nabidkaPlatiDo, m.poznamkaObsluhy], ['2027-12-01', '2026-12-20', 'Volat po 17. hodině']);
+    assert.deepEqual({ ...m.vstup, udaje: undefined, polozky: undefined }, {
+      typ: 'Upletení', nazev: 'Svetr: Jana Testová', jmeno: 'Jana Testová', email: 'jana@example.invalid',
+      telefon: '+420 777 000 111', zprava: 'Copánkový vzor', jazyk: 'cs', udaje: undefined, polozky: undefined,
+    });
+    assert.deepEqual(m.vstup.udaje, [
+      { klic: 'druh', popisek: 'Co uplést', hodnota: 'Svetr' },
+      { klic: 'velikost', popisek: 'Velikost a míry', hodnota: 'M\nobvod hrudníku 96 cm' },
+      { klic: 'prize', popisek: 'Příze', hodnota: 'merino, šedá' },
+      { klic: 'kosik', popisek: 'Zboží z košíku', hodnota: '6× Merino šedá à 189 Kč' },
+      { klic: 'termin', popisek: 'Termín', hodnota: 'do Vánoc' },
+    ], 'klíče a popisky jako u poptávky z webu Dílny');
+    assert.deepEqual(m.vstup.polozky, [
+      { sku: '', nazev: 'Upletení', pocet: 1, cenaZaKus: 2500, poznamka: '' },
+      { sku: 'MER-1', nazev: 'Merino šedá (MER-1)', pocet: 6, cenaZaKus: 189, poznamka: 'na tělo' },
+      { sku: '', nazev: 'Knoflíky', pocet: 5, cenaZaKus: 12, poznamka: '' },
+    ], 'Upletení první, položky podle času založení, cizí poptávka ne, ceny v celých Kč');
+    assert.deepEqual(m.prilohy.map(a => [a.airtableId, a.filename, a.size, a.mime, a.kategorie]),
+      [['attPredloha00001', 'predloha.jpg', 91130, 'image/jpeg', 'predloha']]);
+    assert.deepEqual(m.upozorneni, []);
+  });
+
+  test('nejmenší záznam: bez lhůty (dopočítá ji One SEIL), bez řádků a údajů', () => {
+    const m = mapujPoptavku({ id: 'recPoptavka000002', createdTime: '2026-12-04T18:00:00.000Z', fields: { [P.nazev]: 'Ponožky: Petr', [P.email]: 'p@example.invalid', [P.stav]: 'Nová' } });
+    assert.equal(m.smazatPo, undefined, 'null by znamenalo „řídí se objednávkou“');
+    assert.equal(m.nabidkaPlatiDo, null);
+    assert.equal(m.prijatoAt, '2026-12-04T18:00:00.000Z', 'bez pole Vytvořeno čas založení záznamu');
+    assert.deepEqual([m.stav, m.zhotovitel, m.vstup.udaje, m.vstup.polozky, m.prilohy, m.upozorneni], ['nova', '', [], [], [], []]);
+  });
+
+  test('tvar z konektoru: volba i odkaz jako objekt, pletařka se jménem bez dohledání', () => {
+    const rec = { id: 'recPoptavka000003', createdTime: '2026-12-02T10:00:00.000Z', cellValuesByFieldId: {
+      [P.stav]: { id: 'selX', name: 'Hotová' }, [P.druh]: { id: 'selY', name: 'Čepice' },
+      [P.pletarka]: [{ id: 'recPletarka00002', name: 'Eva Pletařka' }], [P.email]: 'e@example.invalid',
+    } };
+    const m = mapujPoptavku(rec);
+    assert.deepEqual([m.stav, m.zhotovitel, m.vstup.udaje[0].hodnota], ['hotova', 'Eva Pletařka', 'Čepice']);
+    assert.deepEqual(odkazyKDohledani([rec], []).pletarky, [], 'jméno už je v odkazu');
+  });
+
+  test('neznámý stav, pletařka bez jména a varianta bez SKU: převezme se s upozorněním', () => {
+    for (const stav of ['Archiv', 'constructor', 'toString']) {
+      const m = mapujPoptavku({ id: 'recPoptavka000004', fields: { [P.stav]: stav } });
+      assert.equal(m.stav, 'nova', stav);
+      assert.ok(m.upozorneni.some(u => u.includes(`„${stav}“`)), stav);
+    }
+    const rec = { id: 'recPoptavka000005', fields: { [P.pletarka]: ['recPletarka00009'] } };
+    const m = mapujPoptavku(rec, {
+      polozky: [polozka('recPolozka000009', rec.id, '2026-12-01T00:00:00.000Z', { [N.nazev]: 'Alpaka', [N.varianta]: ['recVarianta00009'], [N.pocet]: 2, [N.cenaZaKus]: 99 })],
+    });
+    assert.equal(m.zhotovitel, '');
+    assert.equal(m.vstup.polozky[0].sku, '');
+    assert.equal(m.upozorneni.length, 2);
+    assert.deepEqual(odkazyKDohledani([rec], polozky), { pletarky: ['recPletarka00009'], varianty: ['recVarianta00001'] });
+  });
+
+  test('položka nabídky sama: odkaz na poptávku, varianta, prázdný počet', () => {
+    const p = mapujPolozkuNabidky(polozka('recPolozka000010', 'recPoptavka000001', '2026-12-01T00:00:00.000Z', { [N.nazev]: ' Merino ', [N.varianta]: ['recVarianta00001'] }), skuVariant);
+    assert.deepEqual({ ...p }, {
+      airtableId: 'recPolozka000010', poptavka: 'recPoptavka000001', vytvoreno: '2026-12-01T00:00:00.000Z',
+      varianta: 'recVarianta00001', sku: 'MER-1', nazev: 'Merino', pocet: null, cenaZaKus: 0, poznamka: '',
+    });
+  });
+
+  test('popisky stavů v Airtable odpovídají stavům One SEIL', () => {
+    assert.deepEqual([...STAVY_POPTAVEK_AIRTABLE].map(([popisek, klic]) => [klic, popisek]), STAVY_POPTAVEK);
   });
 });
