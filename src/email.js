@@ -563,3 +563,134 @@ export async function sendPoptavkaZWebuEmail({ issuer, to, poptavka, eshop }) {
   });
   return { id: id || '' };
 }
+
+// ── Nabídka k poptávce ───────────────────────────────────────
+
+/** Den sloupce DATE jako „YYYY-MM-DD“ (Date z postgres.js je půlnoc UTC). */
+const isoDen = (d) => {
+  const s = d instanceof Date ? (Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10)) : String(d ?? '').slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : '';
+};
+
+const TEXTY_NABIDKY = {
+  cs: {
+    predmet: (cislo, od) => `Nabídka k poptávce ${cislo} (${od})`,
+    nadpis: 'Nabídka', pozdrav: 'Dobrý den,', uvod: 'děkujeme za poptávku, posíláme nabídku.',
+    polozka: 'Položka', celkem: 'Celkem', soucet: 'Celkem s DPH',
+    platnost: (d) => `Nabídka platí do ${d}.`, odpoved: 'Na tento e-mail můžete rovnou odpovědět.',
+    kc: (n) => `${Number(n).toLocaleString('cs-CZ')} Kč`,
+    datum: (d) => ceskeDatum(isoDen(d)),
+  },
+  en: {
+    predmet: (cislo, od) => `Quote for your inquiry ${cislo} (${od})`,
+    nadpis: 'Quote', pozdrav: 'Hello,', uvod: 'thank you for your inquiry, please find our quote below.',
+    polozka: 'Item', celkem: 'Total', soucet: 'Total incl. VAT',
+    platnost: (d) => `This quote is valid until ${d}.`, odpoved: 'You can reply directly to this email.',
+    kc: (n) => `CZK ${Number(n).toLocaleString('en-GB')}`,
+    datum: (d) => {
+      const den = isoDen(d);
+      return den ? new Date(`${den}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '';
+    },
+  },
+};
+
+/** Jazyk e-mailu nabídky: čeština (i pro slovenštinu), jinak angličtina. */
+export function jazykNabidky(jazyk) {
+  return ['cs', 'sk'].includes(String(jazyk || 'cs').toLowerCase()) ? 'cs' : 'en';
+}
+
+/**
+ * Předmět a tělo nabídky k poptávce. Čistá funkce, odesílá
+ * sendNabidkaPoptavkyEmail(), náhled ji vykreslí beze změny.
+ *
+ * S `brand` (e-shop s vyplněnou identitou) je to zákaznický e-mail v obálce
+ * e-shopu, bez ní prostý firemní e-mail podepsaný vystavovatelem (poptávka
+ * bez e-shopu nebo e-shop bez identity, třeba Isvana před spuštěním).
+ * Ceny s DPH v celých korunách, stejně jako objednávka, která z nabídky vznikne.
+ * Rozpis má dva sloupce (počet × cena za kus je pod názvem), aby se vešel
+ * i na telefon. Vyplněný text nabídky nahrazuje celý úvod včetně oslovení.
+ *
+ * poptavka: { cislo, jazyk, nabidka_text, nabidka_plati_do }
+ * polozky:  [{ nazev, pocet, cena_za_kus, poznamka }]
+ */
+export function emailNabidkyPoptavky({ poptavka: p, polozky, brand = null, issuer = {} }) {
+  const jazyk = jazykNabidky(p.jazyk);
+  const t = TEXTY_NABIDKY[jazyk];
+  const od = brand?.name || issuer?.name || 'SEIL';
+  const subject = t.predmet(p.cislo, od);
+  const barva = brand?.color_primary || '#0f172a';
+
+  const radky = (polozky || []).map((r) => {
+    const pocet = Number(r.pocet);
+    const cena = Number(r.cena_za_kus ?? r.cenaZaKus ?? 0);
+    return { nazev: r.nazev, poznamka: r.poznamka || '', pocet, cena, celkem: pocet * cena };
+  });
+  const soucet = radky.reduce((s, r) => s + r.celkem, 0);
+  const bunka = 'padding:9px 0;border-bottom:1px solid #f1f5f9;font-size:14px;color:#18181b;vertical-align:top';
+  const hlavicka = 'padding:0 0 6px;border-bottom:1px solid #e2e8f0;font-size:11px;color:#71717a;font-weight:600;text-transform:uppercase;letter-spacing:0.05em';
+  const cislo = (n) => n.toLocaleString(jazyk === 'cs' ? 'cs-CZ' : 'en-GB');
+  const tabulka = `
+        <table cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;margin:0 0 20px">
+          <tr>
+            <th align="left" style="${hlavicka}">${esc(t.polozka)}</th>
+            <th align="right" style="${hlavicka};padding-left:16px">${esc(t.celkem)}</th>
+          </tr>
+          ${radky.map((r) => `<tr>
+            <td style="${bunka}">${esc(r.nazev)}${r.pocet !== 1 ? `<div style="font-size:13px;color:#475569;margin-top:2px">${esc(`${cislo(r.pocet)} × ${t.kc(r.cena)}`)}</div>` : ''}${r.poznamka ? `<div style="font-size:12px;color:#94a3b8;margin-top:2px">${esc(r.poznamka)}</div>` : ''}</td>
+            <td align="right" style="${bunka};padding-left:16px;white-space:nowrap">${esc(t.kc(r.celkem))}</td>
+          </tr>`).join('')}
+          <tr>
+            <td align="right" style="padding:12px 0 0;font-size:14px;font-weight:700;color:#18181b">${esc(t.soucet)}</td>
+            <td align="right" style="padding:12px 0 0 16px;font-size:15px;font-weight:700;color:${esc(barva)};white-space:nowrap">${esc(t.kc(soucet))}</td>
+          </tr>
+        </table>`;
+
+  const text = String(p.nabidka_text || '').trim();
+  const platiDo = p.nabidka_plati_do ? t.datum(p.nabidka_plati_do) : '';
+  const uvod = text
+    ? `<p style="font-size:15px;color:#334155;line-height:1.6;margin:0 0 20px">${escRadky(text)}</p>`
+    : `<p style="font-size:15px;color:#334155;margin:0 0 16px">${esc(t.pozdrav)}</p>
+        <p style="font-size:14px;color:#475569;line-height:1.6;margin:0 0 20px">${esc(t.uvod)}</p>`;
+  const body = `
+        ${uvod}
+        ${tabulka}
+        ${platiDo ? `<p style="font-size:14px;color:#334155;margin:0 0 12px"><strong>${esc(t.platnost(platiDo))}</strong></p>` : ''}
+        <p style="font-size:13px;color:#64748b;margin:0">${esc(t.odpoved)}</p>`;
+
+  if (brand) {
+    const html = emailShell({
+      brand, issuer, title: subject,
+      bannerHtml: banner({ tone: 'blue', icon: '📝', title: `${t.nadpis} ${p.cislo}` }),
+      body,
+    });
+    return { subject, html: jazyk === 'cs' ? html : html.replace('<html lang="cs">', `<html lang="${jazyk}">`), jazyk };
+  }
+
+  const html = `<!DOCTYPE html>
+<html lang="${jazyk}"><head><meta charset="utf-8"><title>${esc(subject)}</title></head>
+<body style="margin:0;padding:0;background:#f1f5f9;font-family:Inter,-apple-system,sans-serif">
+<div style="max-width:560px;margin:0 auto;padding:32px 16px">
+  <div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:28px 32px">
+    <h1 style="font-size:18px;color:#0f172a;margin:0 0 18px">${esc(t.nadpis)} ${esc(p.cislo)}</h1>
+${body}
+    <p style="font-size:14px;color:#334155;margin:20px 0 0">${esc(issuer?.name || '')}</p>
+  </div>
+</div>
+</body></html>`;
+  return { subject, html, jazyk };
+}
+
+/**
+ * Pošle nabídku zákazníkovi za odesílatele z odesilatelNabidky()
+ * (src/poptavky-nabidka.js): e-shop jako zákaznickou poštu, SEIL jako
+ * firemní. Skrytá kopie jde do schránky, kam chodí odpovědi.
+ * Vrací { id, subject }.
+ */
+export async function sendNabidkaPoptavkyEmail({ poptavka, polozky, odesilatel }) {
+  const { subject, html } = emailNabidkyPoptavky({ poptavka, polozky, brand: odesilatel.brand, issuer: odesilatel.issuer });
+  const id = await deliver({
+    audience: odesilatel.audience, from: odesilatel.from, replyTo: odesilatel.replyTo || undefined,
+    to: poptavka.email, bcc: odesilatel.bcc || undefined, subject, html,
+  });
+  return { id: id || '', subject };
+}

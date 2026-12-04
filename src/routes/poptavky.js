@@ -1,5 +1,5 @@
 // Poptávky v Účetnictví: seznam, ruční založení, detail s úpravami, řádky
-// nabídky, přílohy, vazba na kontakt v CRM a smazání.
+// nabídky a jejich odeslání e-mailem, přílohy, vazba na kontakt v CRM a smazání.
 //
 // Jádro (stavy, založení, dotazy seznamu a detailu) je v src/poptavky.js:
 // sdílí ho API e-shopů, veřejný formulář statických stránek i import
@@ -25,6 +25,7 @@ import {
   poctyZalozek, poptavkyPrehled, souhrnyEshopu, poptavkaDetail, soucetRadku, kontaktPodleEmailu,
   radek, typSouboru,
 } from '../poptavky.js';
+import { PREKAZKY_NABIDKY, nahledNabidky, odeslatNabidku, odesilatelNabidky, prekazkaNabidky } from '../poptavky-nabidka.js';
 
 export const CESTA = '/ucetnictvi/poptavky';
 
@@ -54,6 +55,10 @@ const CHYBY = {
   polozek: 'Nabídka může mít nejvýš 200 řádků.',
   soucet: 'Součet nabídky nesmí být záporný.',
   nabidkaZamcena: 'Z nabídky už vznikla objednávka. Změny dělejte v objednávce.',
+  nabidkaEmail: PREKAZKY_NABIDKY.email,
+  nabidkaRadky: PREKAZKY_NABIDKY.radky,
+  nabidkaBrzy: 'Nabídka odešla před chvílí. Jestli ji chcete poslat znovu, zkuste to za minutu.',
+  nabidkaOdeslani: 'Nabídka neodešla, důvod je v historii poptávky. Zkuste to znovu, nebo zákazníkovi napište sami.',
   soubor: 'Vyberte aspoň jeden soubor.',
   kontaktCrm: 'Vybraný kontakt v CRM už neexistuje.',
 };
@@ -66,6 +71,7 @@ const ULOZENO = {
   1: 'Uloženo',
   zalozeno: 'Poptávka založena',
   nabidka: 'Nabídka uložena',
+  odeslano: 'Nabídka odeslána zákazníkovi',
   prilohy: 'Přílohy nahrány',
   priloha: 'Příloha smazána',
   kontakt: 'Kontakt v CRM změněn',
@@ -329,6 +335,8 @@ export default async function poptavkyRoutes(fastify) {
       hledatKontakt.length >= 2 ? hledejKontakty(hledatKontakt) : [],
     ]);
     const eshop = vsechny.find(e => e.id === p.shop_id) ?? null;
+    // Za koho nabídka odejde, ukazuje se u tlačítka (s objednávkou se už neposílá).
+    const odesilatel = p.shop_order_id ? null : await odesilatelNabidky(sql, p);
 
     return reply.view('pages/accounting/poptavka.ejs', {
       pageTitle: `Poptávka ${p.cislo}`, currentPath: CESTA,
@@ -344,6 +352,7 @@ export default async function poptavkyRoutes(fastify) {
       error: CHYBY[request.query.error] || null,
       rezimUprav: rezimUprav(request.query),
       rezimNabidky: request.query.upravit === 'nabidka' && !p.shop_order_id,
+      odesilatel, prekazkaNabidky: prekazkaNabidky(p, data.polozky),
     }, { layout: 'layouts/base.ejs' });
   });
 
@@ -470,6 +479,32 @@ export default async function poptavkyRoutes(fastify) {
       `;
     });
     return reply.redirect(adresa(id, 'saved=nabidka'));
+  });
+
+  // ── Nabídka e-mailem: náhled a odeslání ──────────────────────
+  // Náhled ukáže přesně ten e-mail, který odejde (src/poptavky-nabidka.js),
+  // v sandboxovaném iframe; tlačítko Odeslat je až na něm.
+  fastify.get('/ucetnictvi/poptavky/:id/nabidka/nahled', async (request, reply) => {
+    const nahled = await nahledNabidky(sql, request.params.id);
+    if (!nahled) return reply.code(404).send('Poptávka nenalezena');
+    return reply.view('pages/accounting/poptavka-nabidka.ejs', {
+      pageTitle: `Nabídka ${nahled.poptavka.cislo}`, currentPath: CESTA,
+      user: request.user, ...nahled, PREKAZKY_NABIDKY,
+    }, { layout: 'layouts/base.ejs' });
+  });
+
+  fastify.post('/ucetnictvi/poptavky/:id/nabidka/odeslat', async (request, reply) => {
+    const id = request.params.id;
+    const vysledek = await odeslatNabidku(sql, id, { uzivatelId: request.user.id, log: request.log });
+    if (vysledek.nenalezena) return reply.code(404).send('Poptávka nenalezena');
+    if (vysledek.chyba) {
+      const kod = {
+        objednavka: 'nabidkaZamcena', email: 'nabidkaEmail', radky: 'nabidkaRadky',
+        brzy: 'nabidkaBrzy', odeslani: 'nabidkaOdeslani',
+      }[vysledek.chyba] || 'nabidkaOdeslani';
+      return reply.redirect(adresa(id, `error=${kod}`) + '#nabidka');
+    }
+    return reply.redirect(adresa(id, 'saved=odeslano') + '#nabidka');
   });
 
   // ── Vazba na kontakt v CRM ───────────────────────────────────

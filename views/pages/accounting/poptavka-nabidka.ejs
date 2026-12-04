@@ -1,0 +1,79 @@
+<%#
+  Náhled nabídky k poptávce: přesně ten e-mail, který odejde
+  (src/poptavky-nabidka.js), v iframe bez skriptů. Odeslat jde až odsud.
+  allow-same-origin jen kvůli výšce rámu podle obsahu; skripty v e-mailu
+  se nespustí (chybí allow-scripts), odkazy neotevřou nové okno.
+%>
+<%
+  const p = poptavka;
+  const url = '/ucetnictvi/poptavky/' + encodeURIComponent(p.id);
+  const o = odesilatel;
+  const potvrzeni = `Odeslat nabídku na ${p.email}?`;
+%>
+<div class="page-header">
+  <div class="page-header-left">
+    <nav aria-label="Drobečková navigace" style="font-size:13px;color:var(--text-muted);margin-bottom:6px;">
+      <a href="/ucetnictvi/poptavky" style="color:var(--text-muted);text-decoration:none;">Poptávky</a>
+      <span aria-hidden="true"> › </span>
+      <a href="<%= url %>" style="color:var(--text-muted);text-decoration:none;" class="mono"><%= p.cislo %></a>
+      <span aria-hidden="true"> › </span>
+      <span style="color:var(--text-primary);">Nabídka e-mailem</span>
+    </nav>
+    <h1>Náhled nabídky</h1>
+  </div>
+  <div class="page-header-akce">
+    <a href="<%= url %>#nabidka" class="btn btn-outline">← Zpět na poptávku</a>
+    <% if (!prekazka) { %>
+    <form method="post" action="<%= url %>/nabidka/odeslat" data-potvrdit="<%= potvrzeni %>" onsubmit="return confirm(this.dataset.potvrdit)">
+      <button type="submit" class="btn btn-primary">Odeslat zákazníkovi</button>
+    </form>
+    <% } %>
+  </div>
+</div>
+
+<% if (prekazka) { %>
+<div class="hlaska hlaska-chyba" role="alert">Nabídka teď odejít nemůže: <%= PREKAZKY_NABIDKY[prekazka] %></div>
+<% } %>
+
+<div class="card" style="margin-bottom:20px;">
+  <div class="card-body">
+    <dl class="nahled-hlavicky">
+      <dt>Od</dt><dd><%= o.from %></dd>
+      <dt>Komu</dt><dd><%= p.email || '–' %></dd>
+      <dt>Odpovědi na</dt><dd><%= o.replyTo || '–' %></dd>
+      <dt>Skrytá kopie</dt><dd><%= o.bcc || 'bez kopie' %></dd>
+      <dt>Předmět</dt><dd><%= subject %></dd>
+    </dl>
+    <% if (o.duvod) { %>
+    <p class="sekundarni" style="font-size:13px;margin:12px 0 0;">Odejde jako <strong><%= o.jmeno %></strong>, protože <%= o.duvod %>.
+      <% if (p.shop_id) { %>Za e-shop půjde, až bude mít vyplněnou identitu (Nastavení → Eshopy → Identita e-mailů).<% } %></p>
+    <% } %>
+    <% if (p.nabidka_odeslana_at) { %>
+    <p class="sekundarni" style="font-size:13px;margin:8px 0 0;">Nabídka už jednou odešla <%= new Date(p.nabidka_odeslana_at).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague' }) %>; odesláním půjde znovu.</p>
+    <% } %>
+  </div>
+</div>
+
+<iframe class="nahled-emailu" id="nahled-emailu" sandbox="allow-same-origin" srcdoc="<%= html %>" title="Náhled e-mailu s nabídkou"></iframe>
+
+<style>
+.nahled-hlavicky { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 0; font-size: 13.5px; }
+.nahled-hlavicky dt { color: var(--text-muted); }
+.nahled-hlavicky dd { margin: 0; overflow-wrap: anywhere; }
+.nahled-emailu { display: block; width: 100%; height: 900px; border: 1px solid var(--border); border-radius: 12px; background: #f1f5f9; }
+</style>
+<script>
+(() => {
+  const ram = document.getElementById('nahled-emailu');
+  const vyska = () => {
+    const doc = ram.contentDocument;
+    if (!doc?.documentElement) return;
+    ram.style.height = '300px'; // jinak by rám po rozšíření okna nikdy nezmenšil
+    ram.style.height = Math.max(300, doc.documentElement.scrollHeight) + 'px';
+  };
+  ram.addEventListener('load', vyska);
+  if (ram.contentDocument?.readyState === 'complete') vyska();
+  let cekani;
+  window.addEventListener('resize', () => { clearTimeout(cekani); cekani = setTimeout(vyska, 150); });
+})();
+</script>

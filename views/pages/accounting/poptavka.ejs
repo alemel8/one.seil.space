@@ -285,7 +285,7 @@
         <div class="sekundarni" style="font-size:13.5px;">Nabídka zatím nemá řádky.<% if (!p.shop_order_id) { %> Doplníte je tužkou.<% } %></div>
       <% } else { %>
       <div class="table-wrapper">
-        <table class="data-table" style="min-width:0;">
+        <table class="data-table pop-prehled" style="min-width:0;">
           <thead><tr><th>Položka</th><th class="num">Počet</th><th class="num">Cena za kus</th><th class="num">Celkem</th></tr></thead>
           <tbody>
             <% polozky.forEach(function (r) { %>
@@ -303,6 +303,15 @@
         </table>
       </div>
       <div class="pop-soucet">Celkem s DPH <strong><%= kc(soucet) %></strong></div>
+      <% } %>
+      <% if (odesilatel && polozky.length) { %>
+      <div class="pop-odeslani">
+        <a href="<%= url %>/nabidka/nahled" class="btn btn-outline btn-sm">Náhled a odeslání e-mailem</a>
+        <span class="sekundarni" style="font-size:12.5px;">
+          <% if (prekazkaNabidky) { %>Odeslat teď nejde: <%= prekazkaNabidky === 'email' ? 'poptávka nemá e-mail zákazníka' : 'nabídka nemá řádky' %>.<% } else { %>
+          Odejde za <strong><%= odesilatel.jmeno %></strong> z <%= odesilatel.from.replace(/^.*<([^>]+)>$/, '$1') %><%= odesilatel.duvod ? ' (' + odesilatel.duvod + ')' : '' %>.<% } %>
+        </span>
+      </div>
       <% } %>
     </div>
 
@@ -333,7 +342,7 @@
         value: p.nabidka_odeslana_at ? casPraha(p.nabidka_odeslana_at) : '', zobraz: p.nabidka_odeslana_at ? casPraha(p.nabidka_odeslana_at) : 'zatím ne' } }) %>
     </div>
     <%- include('../../includes/pole', { pole: { label: 'Text nabídky', name: 'nabidka_text', typ: 'textarea', rows: 5, form: FN,
-      value: p.nabidka_text, maxlength: 10000, hint: 'Jde do e-mailu nad rozpis položek.' } }) %>
+      value: p.nabidka_text, maxlength: 10000, hint: 'Úvod e-mailu nad rozpisem položek, i s oslovením. Prázdný = „Dobrý den, děkujeme za poptávku, posíláme nabídku.“ (u anglické poptávky anglicky).' } }) %>
 
     <%- include('../../includes/upravit', { paticka: true, formular: FN, urlZpet: url + '#nabidka' }) %>
   </div>
@@ -396,6 +405,7 @@
 @media (max-width: 900px) { .pop-grid { grid-template-columns: minmax(0, 1fr); } }
 .pop-sloupec { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 .pop-karta { margin-top: 20px; }
+.pop-odeslani { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 14px; }
 .pop-nadpis { font-size: 15px; font-weight: 600; margin: 0; }
 .pop-hlavicka { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .pop-telo { display: flex; flex-direction: column; gap: 14px; }
@@ -424,6 +434,7 @@
 .pop-nalezene { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .pop-nalezene li { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .pop-nalezene li > span { min-width: 0; display: flex; flex-direction: column; }
+.pop-prehled td:first-child { min-width: 170px; }
 .pop-radky .form-control { min-width: 80px; }
 .pop-radky td:first-child .form-control { min-width: 200px; }
 .pop-radky .pop-cislo { width: 110px; text-align: right; }

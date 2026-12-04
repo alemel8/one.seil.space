@@ -216,6 +216,8 @@ function detail({ poptavka: p = {}, ...prepis } = {}) {
     smiCrm: true, hledatKontakt: '', nalezeneKontakty: [],
     nelzeSmazat: radek.shop_order_id ? 'objednávka' : null, chybaSmazani: null, ulozeno: null, error: null,
     rezimUprav: false, rezimNabidky: false,
+    odesilatel: radek.shop_order_id ? null : { jmeno: 'Dílna Vlněnka', from: 'Dílna Vlněnka <noreply@dilna.example.invalid>', duvod: '' },
+    prekazkaNabidky: null,
     ...prepis,
   });
 }
@@ -291,6 +293,19 @@ describe('šablona detailu', () => {
     assert.ok(!bez.includes('Příze odeslaná'));
     const vyrobni = await detail({ poptavka: { vyrobni_kroky: false, stav: 'prize_odeslana' }, rezimUprav: true });
     assert.match(vyrobni, /<option value="prize_odeslana" selected>Příze odeslaná<\/option>/);
+  });
+
+  test('nabídka: náhled a odeslání s tím, za koho odejde; po objednávce ne', async () => {
+    const html = await detail();
+    assert.ok(html.includes(`href="${CESTA}/pop1/nabidka/nahled"`));
+    assert.match(html, /Odejde za <strong>Dílna Vlněnka<\/strong> z noreply@dilna\.example\.invalid\./);
+    const seil = await detail({ odesilatel: { jmeno: 'SEIL s.r.o.', from: 'SEIL s.r.o. <no-reply@seil.cz>', duvod: 'e-shop nemá vyplněnou identitu e-mailů' } });
+    assert.ok(seil.includes('Odejde za <strong>SEIL s.r.o.</strong> z no-reply@seil.cz (e-shop nemá vyplněnou identitu e-mailů).'));
+    const bezEmailu = await detail({ prekazkaNabidky: 'email' });
+    assert.ok(bezEmailu.includes('Odeslat teď nejde: poptávka nemá e-mail zákazníka.'));
+    const poObjednavce = await detail({ poptavka: { shop_order_id: 'o1', objednavka_cislo: '2026123', objednavka_stav: 'Přijata', smazat_po: null } });
+    assert.ok(!poObjednavce.includes('/nabidka/nahled'));
+    assert.ok(!(await detail({ polozky: [] })).includes('/nabidka/nahled'), 'bez řádků není co posílat');
   });
 
   test('hledání kontaktu v CRM jen s právem', async () => {
