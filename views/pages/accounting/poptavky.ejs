@@ -1,0 +1,260 @@
+<%
+  const CESTA = '/ucetnictvi/poptavky';
+  const tvar = (n, jedna, dve, pet) => n === 1 ? jedna : n >= 2 && n <= 4 ? dve : pet;
+  const stavy = new Map(STAVY_POPISKY);
+  const zdroje = new Map(ZDROJE_POPTAVEK);
+  const maFiltr = Boolean(filtry.q || filtry.zdroj || filtry.kontakt || filtry.firma);
+  const vychoziZalozka = ZALOZKY_POPTAVEK[0][0];
+
+  // Odkazy drží e-shop, filtry a vlastní velikost stránky; záložka a stránka
+  // se mění. Prázdné parametry do adresy nejdou.
+  const zaklad = {
+    eshop: shop ? shop.slug : '', q: filtry.q, zdroj: filtry.zdroj, kontakt: filtry.kontakt, firma: filtry.firma,
+    tab: tab === vychoziZalozka ? '' : tab, velikost: strany.vlastniVelikost ? String(strany.naStranku) : '',
+  };
+  const odkaz = (zmeny = {}) => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries({ ...zaklad, ...zmeny })) if (v) p.set(k, v);
+    const s = p.toString();
+    return CESTA + (s ? '?' + s : '');
+  };
+
+  const zalozky = ZALOZKY_POPTAVEK.map(([klic, popisek]) => ({ klic, popisek, pocet: pocty[klic] }));
+
+  // Dlaždice: počet poptávek a kolik z nich je nových.
+  const hodnotaDlazdice = (x = { celkem: 0, nove: 0 }) => ({
+    text: x.celkem.toLocaleString('cs-CZ'), cislo: x.celkem, jednotka: tvar(x.celkem, 'poptávka', 'poptávky', 'poptávek'),
+  });
+  const popisDlazdice = (x = { celkem: 0, nove: 0 }) => [x.nove
+    ? { text: x.nove.toLocaleString('cs-CZ') + ' ' + tvar(x.nove, 'nová', 'nové', 'nových'), ton: 'varovani' }
+    : { text: 'žádná nová' }];
+  const dlazdice = [
+    { href: odkaz({ eshop: '', q: '', zdroj: '', kontakt: '', firma: '', velikost: '' }), aktivni: !shop, eshop: null,
+      nazev: 'Celkový přehled', hodnota: hodnotaDlazdice(souhrny.celkem), popis: popisDlazdice(souhrny.celkem) },
+    ...eshopy.map(e => ({
+      href: odkaz({ eshop: e.slug, q: '', zdroj: '', kontakt: '', firma: '', velikost: '' }),
+      aktivni: Boolean(shop && e.id === shop.id), eshop: e, nazev: e.name,
+      hodnota: hodnotaDlazdice(souhrny[e.id]), popis: popisDlazdice(souhrny[e.id]),
+    })),
+  ];
+
+  const jmenoKontaktu = k => ((k.first_name || '') + ' ' + (k.last_name || '')).trim() || k.email || 'kontakt';
+  const sloupcu = tab === 'ke-smazani' ? 9 : 8;
+%>
+
+<div class="page-header">
+  <div class="page-header-left">
+    <h1><%= shop ? 'Poptávky ' + shop.name : 'Poptávky' %></h1>
+    <p><%= total.toLocaleString('cs-CZ') %> <%= tvar(total, 'poptávka', 'poptávky', 'poptávek') %><%= maFiltr ? (total >= 2 && total <= 4 ? ' odpovídají filtru' : ' odpovídá filtru') : '' %> na záložce <%= ZALOZKY_POPTAVEK.find(z => z[0] === tab)[1] %></p>
+  </div>
+  <div class="page-header-akce">
+    <button type="button" class="btn btn-primary" data-modal-open="modalNovaPoptavka">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      Nová poptávka
+    </button>
+  </div>
+</div>
+
+<% if (smazano) { %>
+<div class="hlaska hlaska-ok" role="status" data-hlaska>Poptávka byla smazána i s přílohami.</div>
+<% } %>
+<% if (error) { %>
+<div class="hlaska hlaska-chyba" role="alert" data-hlaska>Poptávka se nezaložila: <%= error %></div>
+<% } %>
+
+<% if (eshopy.length) { %>
+<%- include('../../includes/eshop-dlazdice', { nazev: 'E-shop', polozky: dlazdice }) %>
+<% } %>
+
+<%- include('../../includes/zalozky', { nazev: 'Poptávky podle stavu', zalozky, tab, adresa: k => odkaz({ tab: k === vychoziZalozka ? '' : k }) }) %>
+
+<form method="get" action="<%= CESTA %>" class="filtr-lista">
+  <% if (shop) { %><input type="hidden" name="eshop" value="<%= shop.slug %>"><% } %>
+  <% if (tab !== vychoziZalozka) { %><input type="hidden" name="tab" value="<%= tab %>"><% } %>
+  <% if (filtry.kontakt) { %><input type="hidden" name="kontakt" value="<%= filtry.kontakt %>"><% } %>
+  <% if (filtry.firma) { %><input type="hidden" name="firma" value="<%= filtry.firma %>"><% } %>
+  <% if (strany.vlastniVelikost) { %><input type="hidden" name="velikost" value="<%= strany.naStranku %>"><% } %>
+  <input type="text" name="q" value="<%= filtry.q %>" placeholder="Hledat číslo, jméno, e-mail, telefon, firmu…" class="form-control" aria-label="Hledat číslo, jméno, e-mail, telefon, firmu nebo název">
+  <select name="zdroj" class="form-select" aria-label="Odkud poptávka přišla">
+    <option value="">Všechny zdroje</option>
+    <% ZDROJE_POPTAVEK.forEach(function (z) { %>
+      <option value="<%= z[0] %>" <%= filtry.zdroj === z[0] ? 'selected' : '' %>><%= z[1] %></option>
+    <% }) %>
+  </select>
+  <button type="submit" class="btn btn-outline">Filtrovat</button>
+  <% if (maFiltr) { %>
+    <a href="<%= odkaz({ q: '', zdroj: '', kontakt: '', firma: '' }) %>" class="btn btn-ghost">Zrušit filtr</a>
+  <% } %>
+</form>
+
+<% if (kontaktFiltr || filtry.kontakt) { %>
+<div class="hlaska hlaska-info">
+  Jen poptávky kontaktu <strong><%= kontaktFiltr ? jmenoKontaktu(kontaktFiltr) : 'který už v CRM není' %></strong>.
+  <a href="<%= odkaz({ kontakt: '' }) %>">Ukázat všechny</a>
+</div>
+<% } %>
+<% if (firmaFiltr || filtry.firma) { %>
+<div class="hlaska hlaska-info">
+  Jen poptávky firmy <strong><%= firmaFiltr ? firmaFiltr.name : 'která už v CRM není' %></strong>.
+  <a href="<%= odkaz({ firma: '' }) %>">Ukázat všechny</a>
+</div>
+<% } %>
+
+<div class="table-wrapper">
+  <table class="data-table" style="min-width:0;">
+    <thead>
+      <tr>
+        <th class="sloupec-logo"><span class="sr-only">E-shop</span></th>
+        <th>Číslo</th>
+        <th class="hide-mobile">Přijato</th>
+        <th>Název</th>
+        <th class="hide-mobile">Zákazník</th>
+        <th class="hide-mobile">Typ</th>
+        <th class="mobil">Stav</th>
+        <th class="hide-mobile">Přílohy</th>
+        <% if (tab === 'ke-smazani') { %><th>Smazat po</th><% } %>
+      </tr>
+    </thead>
+    <tbody>
+      <% if (!poptavky.length) { %>
+        <tr><td colspan="<%= sloupcu %>">
+          <div class="prazdno">
+            <% if (maFiltr) { %>
+              <strong>Filtru neodpovídá žádná poptávka</strong>
+              <a href="<%= odkaz({ q: '', zdroj: '', kontakt: '', firma: '' }) %>" class="btn btn-outline btn-sm">Zrušit filtr</a>
+            <% } else if (tab === 'nove') { %>
+              <strong>Žádné nové poptávky</strong>
+              Nové poptávky sem chodí z e-shopů a z formulářů na webu, ručně je zapíšete tlačítkem Nová poptávka.
+            <% } else if (tab === 'ke-smazani') { %>
+              <strong>Nic ke smazání</strong>
+              Poptávka sem přijde, až jí uplyne lhůta uchování.
+            <% } else { %>
+              <strong>Tady zatím nic není</strong>
+            <% } %>
+          </div>
+        </td></tr>
+      <% } %>
+      <% poptavky.forEach(function (p, i) { const e = eshopPodleId[p.shop_id] || SEIL; const kdo = p.jmeno || p.firma || p.email || p.telefon; %>
+      <tr data-href="<%= CESTA %>/<%= p.id %>" class="radek-eshopu" style="--i:<%= i %>;--eshop-barva:<%= e.barva %>;">
+        <td class="sloupec-logo"><%- include('../../includes/eshop-logo', { eshop: e, velikost: 'sm' }) %></td>
+        <td class="mono"><a href="<%= CESTA %>/<%= p.id %>" class="radek-odkaz"><%= p.cislo %></a></td>
+        <td class="mono sekundarni hide-mobile"><%= ceskeDatum(prazskeDatum(p.prijato_at)) %></td>
+        <td><span class="radek-text" title="<%= p.nazev %>"><%= p.nazev || '–' %></span></td>
+        <td class="sekundarni hide-mobile"><span class="radek-text" title="<%= kdo %>"><%= kdo || '–' %><% if (p.jmeno && p.firma) { %> · <%= p.firma %><% } %></span></td>
+        <td class="sekundarni hide-mobile"><%= p.typ || '–' %><% if (p.zdroj === 'rucne') { %> <span title="Zapsáno ručně">✎</span><% } %></td>
+        <td class="mobil"><span class="badge badge-<%= tonStavu(p.stav) %>"><%= stavy.get(p.stav) || p.stav %></span></td>
+        <td class="sekundarni hide-mobile"><%= p.priloh ? '📎 ' + p.priloh : '–' %></td>
+        <% if (tab === 'ke-smazani') { %><td class="mono sekundarni"><%= p.smazat_po ? ceskeDatum(p.smazat_po) : '–' %></td><% } %>
+      </tr>
+      <% }) %>
+    </tbody>
+  </table>
+</div>
+<%- include('../../includes/strankovani', { strany }) %>
+
+<!-- Modal: ručně zapsaná poptávka (telefon, e-mail, osobně). Nabídka a další
+     údaje se doplní na detailu. -->
+<div class="modal-backdrop" id="modalNovaPoptavka">
+  <div class="modal">
+    <div class="modal-header">
+      <h2 class="modal-title">Nová poptávka</h2>
+      <button type="button" class="modal-close" data-modal-close="modalNovaPoptavka" aria-label="Zavřít">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <form method="post" action="<%= CESTA %>/vytvorit" enctype="multipart/form-data" autocomplete="off" id="formNovaPoptavka">
+      <input type="hidden" name="zpet" value="<%= strany.aktualni %>">
+      <div class="modal-body">
+        <div class="form-grid">
+          <div class="form-group">
+            <label class="form-label" for="npEshop">E-shop</label>
+            <select name="eshop" id="npEshop" class="form-select">
+              <option value="">SEIL (bez e-shopu)</option>
+              <% vsechny.forEach(function (e) { %>
+              <option value="<%= e.id %>" <%= shop && shop.id === e.id ? 'selected' : '' %>><%= e.name %><%= e.active ? '' : ' (neaktivní)' %></option>
+              <% }) %>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="npTyp">Typ</label>
+            <input type="text" name="typ" id="npTyp" class="form-control" list="npTypy" maxlength="100" placeholder="např. Nezávazná poptávka">
+            <datalist id="npTypy"><% typy.forEach(function (t) { %><option value="<%= t %>"></option><% }) %></datalist>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="npKanal">Jak přišla</label>
+            <select name="kanal" id="npKanal" class="form-select">
+              <% KANALY.forEach(function (k) { %><option value="<%= k[0] %>"><%= k[1] %></option><% }) %>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label required" for="npPrijato">Přijato</label>
+            <input type="date" name="prijato" id="npPrijato" class="form-control" value="<%= dnes %>" max="<%= dnes %>" required>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="npJmeno">Jméno a příjmení</label>
+            <input type="text" name="jmeno" id="npJmeno" class="form-control" maxlength="200">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="npFirma">Firma</label>
+            <input type="text" name="firma" id="npFirma" class="form-control" maxlength="200">
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="npEmail">E-mail</label>
+            <input type="email" name="email" id="npEmail" class="form-control" maxlength="254">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="npTelefon">Telefon</label>
+            <input type="tel" name="telefon" id="npTelefon" class="form-control" maxlength="50">
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="npIco">IČO</label>
+            <input type="text" name="ico" id="npIco" class="form-control" maxlength="20" inputmode="numeric">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="npJazyk">Jazyk nabídky</label>
+            <select name="jazyk" id="npJazyk" class="form-select">
+              <% JAZYKY.forEach(function (j) { %><option value="<%= j[0] %>"><%= j[1] %></option><% }) %>
+            </select>
+          </div>
+
+          <div class="form-group col-span-2">
+            <label class="form-label" for="npZprava">Co zákazník chce</label>
+            <textarea name="zprava" id="npZprava" class="form-control" rows="4" maxlength="10000"></textarea>
+          </div>
+
+          <div class="form-group col-span-2">
+            <label class="form-label" for="npSoubory">Přílohy od zákazníka</label>
+            <input type="file" name="soubory" id="npSoubory" class="form-control" multiple>
+            <small class="form-hint">Vyplňte jméno nebo firmu a k tomu e-mail nebo telefon.</small>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline" data-modal-close="modalNovaPoptavka">Zrušit</button>
+        <button type="submit" class="btn btn-primary">Založit poptávku</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+// Jméno nebo firma a e-mail nebo telefon: atribut required neumí „jedno z“.
+// Server to kontroluje taky, tady jde jen o to, aby se modal nezavřel s chybou.
+(() => {
+  const f = document.getElementById('formNovaPoptavka');
+  if (!f) return;
+  const v = (n) => f.elements[n].value.trim();
+  const vynuluj = () => { f.elements.jmeno.setCustomValidity(''); f.elements.email.setCustomValidity(''); };
+  f.addEventListener('input', vynuluj);
+  f.addEventListener('submit', (e) => {
+    vynuluj();
+    if (!v('jmeno') && !v('firma')) f.elements.jmeno.setCustomValidity('Vyplňte jméno nebo firmu.');
+    else if (!v('email') && !v('telefon')) f.elements.email.setCustomValidity('Vyplňte e-mail nebo telefon.');
+    if (!f.checkValidity()) { e.preventDefault(); f.reportValidity(); }
+  });
+})();
+</script>

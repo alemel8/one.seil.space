@@ -14,6 +14,7 @@
 
 import { ACCESS_KEYS, isAllowed, visibleSections } from './access.js';
 import { PODKLAD_STAVY } from './hr.js';
+import { popisStavu } from './poptavky.js';
 
 export const MIN_DELKA = 2;
 export const MAX_DELKA = 100;
@@ -71,6 +72,28 @@ export const SKUPINY = [
        WHERE c.first_name ILIKE ${vzor} OR c.last_name ILIKE ${vzor} OR c.email ILIKE ${vzor} OR c.phone ILIKE ${vzor}
        ORDER BY c.last_name, c.first_name LIMIT ${limit}`,
     polozka: (r) => ({ titulek: jmeno(r) || r.email || '–', popis: spoj(r.email, r.firma), url: `/crm/kontakty/${r.id}`, stitek: '' }),
+  },
+  {
+    // Hledá v týchž sloupcích jako filtr seznamu (podminkaPoptavek v src/poptavky.js),
+    // telefon i bez mezer. Seznam otevře záložku Vše, ať najde i uzavřené.
+    klic: 'poptavky', nazev: 'Poptávky', pravo: 'ucetnictvi.poptavky',
+    odkazSeznam: (q) => `/ucetnictvi/poptavky?q=${encodeURIComponent(q)}&tab=vse`,
+    dotaz: (sql, vzor, limit) => {
+      const cislice = vzor.replace(/\D/g, '');
+      const vzorTelefonu = cislice.length >= 3 ? `%${cislice}%` : null;
+      return sql`
+        SELECT p.id, p.cislo, p.nazev, p.stav, p.jmeno, p.firma, p.email, p.telefon, p.prijato_at, s.name AS eshop
+          FROM poptavky p LEFT JOIN shops s ON s.id = p.shop_id
+         WHERE p.cislo ILIKE ${vzor} OR p.jmeno ILIKE ${vzor} OR p.email ILIKE ${vzor}
+            OR p.telefon ILIKE ${vzor} OR p.firma ILIKE ${vzor} OR p.nazev ILIKE ${vzor}
+            OR (${vzorTelefonu}::text IS NOT NULL AND regexp_replace(p.telefon, '\\D', '', 'g') LIKE ${vzorTelefonu})
+         ORDER BY p.prijato_at DESC, p.id DESC LIMIT ${limit}`;
+    },
+    polozka: (r) => ({
+      titulek: spoj(r.cislo, r.nazev || r.jmeno || r.firma || r.email),
+      popis: spoj(r.eshop || 'SEIL', datum(r.prijato_at), r.jmeno || r.firma || r.email || r.telefon),
+      url: `/ucetnictvi/poptavky/${r.id}`, stitek: popisStavu(r.stav),
+    }),
   },
   {
     klic: 'objednavky', nazev: 'Přijaté objednávky', pravo: 'ucetnictvi.objednavky',

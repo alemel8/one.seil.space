@@ -1,0 +1,550 @@
+// Poptávky v Účetnictví: seznam, ruční založení, detail s úpravami, řádky
+// nabídky, přílohy, vazba na kontakt v CRM a smazání.
+//
+// Jádro (stavy, založení, dotazy seznamu a detailu) je v src/poptavky.js:
+// sdílí ho API e-shopů, veřejný formulář statických stránek i import
+// z Airtable. Tady je jen to, co patří k obrazovkám administrace.
+//
+// Právo hlídá strážce matice podle cesty (ucetnictvi.poptavky), routa
+// sama nic nekontroluje. Výjimka je hledání kontaktu v CRM: jména a e-maily
+// kontaktů ukáže jen tomu, kdo smí do CRM.
+
+import { randomBytes } from 'node:crypto';
+import { getDb } from '../db.js';
+import { isAllowed } from '../access.js';
+import { addAttachment, removeAttachment, deleteAttachment, markMissingFiles } from '../attachments.js';
+import { rezimUprav } from '../upravy.js';
+import { jenDatum, prazskeDatum } from '../prazsky-cas.js';
+import { parametr, strankovani } from '../strankovani.js';
+import { zalozka } from '../zalozky.js';
+import { sVzhledem } from '../eshop-vzhled.js';
+import { escapujLike } from '../hledani.js';
+import {
+  STAVY_POPTAVEK, ZALOZKY_POPTAVEK, ZDROJE_POPTAVEK, KANALY, KATEGORIE_PRILOH_POPTAVKY, LIMITY,
+  stavyProEshop, jeStav, popisStavu, normalizujPoptavku, zalozPoptavku, zapisRadky, zapisUdalost,
+  poctyZalozek, poptavkyPrehled, souhrnyEshopu, poptavkaDetail, soucetRadku, kontaktPodleEmailu,
+  radek, typSouboru,
+} from '../poptavky.js';
+
+export const CESTA = '/ucetnictvi/poptavky';
+
+/** Jazyky poptávky (texty nabídky). Jiný jazyk z API zůstane vybraný, pole.ejs ho drží. */
+export const JAZYKY = [['cs', 'Čeština'], ['en', 'Angličtina']];
+
+/** Poptávka bez e-shopu: značka SEIL se stejným vzhledem jako e-shop bez loga. */
+const SEIL = sVzhledem({ id: null, slug: '', name: 'SEIL', color_primary: null, logo_mark_url: null });
+
+const MAX_TEXT = 10_000;
+
+// Text hlášky nikdy nejde z adresy, jen kód.
+const CHYBY = {
+  __proto__: null,
+  kontakt: 'Vyplňte e-mail nebo telefon, jinak zákazníkovi nejde odpovědět.',
+  jmeno: 'Vyplňte jméno nebo firmu zákazníka.',
+  email: 'E-mail nemá platný tvar.',
+  ico: 'IČO neprošlo kontrolou (osm číslic s kontrolní číslicí).',
+  dlouhe: 'Některý údaj je příliš dlouhý.',
+  datum: 'Datum musí být skutečný kalendářní den.',
+  budoucnost: 'Poptávka nemůže být přijatá v budoucnosti.',
+  smazatPo: 'Vyplňte, do kdy se má poptávka smazat. Bez data by nikdy nepřišla na řadu.',
+  eshop: 'Vybraný e-shop už neexistuje.',
+  stav: 'Neznámý stav poptávky.',
+  vyrizuje: 'Vybraný člověk už v systému není.',
+  polozky: 'Řádek nabídky musí mít počet 1 až 100 000 a cenu v celých korunách (nejvýš 10 000 000).',
+  polozek: 'Nabídka může mít nejvýš 200 řádků.',
+  soucet: 'Součet nabídky nesmí být záporný.',
+  nabidkaZamcena: 'Z nabídky už vznikla objednávka. Změny dělejte v objednávce.',
+  soubor: 'Vyberte aspoň jeden soubor.',
+  kontaktCrm: 'Vybraný kontakt v CRM už neexistuje.',
+};
+
+// Pořadí, ve kterém se chyby z normalizujPoptavku() hlásí (ukáže se jedna).
+const PORADI_CHYB = ['jmeno', 'kontakt', 'email', 'ico', 'dlouhe', 'polozky'];
+
+const ULOZENO = {
+  __proto__: null,
+  1: 'Uloženo',
+  zalozeno: 'Poptávka založena',
+  nabidka: 'Nabídka uložena',
+  prilohy: 'Přílohy nahrány',
+  priloha: 'Příloha smazána',
+  kontakt: 'Kontakt v CRM změněn',
+};
+
+const PROC_NELZE_SMAZAT = {
+  __proto__: null,
+  objednavka: 'Z poptávky vznikla objednávka a poptávka se teď řídí jí. Smazat nejde.',
+};
+
+/** Kód první chyby z normalizujPoptavku(), nebo null. */
+function prvniChyba(chyby) {
+  const kody = Object.values(chyby);
+  return PORADI_CHYB.find(k => kody.includes(k)) ?? kody[0] ?? null;
+}
+
+/** Celé číslo z formuláře („1 234“ i „-50“), jinak null. */
+function celeCislo(hodnota) {
+  const s = parametr(hodnota).replace(/\s/g, '');
+  return /^-?\d{1,9}$/.test(s) ? Number(s) : null;
+}
+
+/** Víceřádkový text formuláře: \r\n → \n, bez trim() (Uložit beze změny ho nesmí přepsat). */
+function viceradkovy(hodnota) {
+  return String(Array.isArray(hodnota) ? hodnota[0] : (hodnota ?? '')).replace(/\r\n?/g, '\n');
+}
+
+/**
+ * Řádky nabídky z formuláře. Pole mají jedinečná jména podle pořadí
+ * (polozka_0_nazev, polozka_0_pocet, …), vykresluje je server. Řádek bez
+ * názvu se neukládá – tím se i maže.
+ */
+export function radkyNabidky(b) {
+  const indexy = [...new Set(Object.keys(b)
+    .map(k => /^polozka_(\d{1,4})_nazev$/.exec(k)?.[1])
+    .filter(Boolean).map(Number))].sort((x, y) => x - y);
+  const polozky = [];
+  for (const i of indexy) {
+    const nazev = radek(b[`polozka_${i}_nazev`]);
+    if (!nazev) continue;
+    const sku = radek(b[`polozka_${i}_sku`]);
+    const poznamka = radek(b[`polozka_${i}_poznamka`]);
+    const pocetText = parametr(b[`polozka_${i}_pocet`]);
+    const cenaText = parametr(b[`polozka_${i}_cena`]);
+    const pocet = pocetText === '' ? 1 : celeCislo(pocetText);
+    const cena = cenaText === '' ? 0 : celeCislo(cenaText);
+    if (pocet === null || pocet < 1 || pocet > LIMITY.pocet || cena === null || Math.abs(cena) > LIMITY.cena) {
+      return { chyba: 'polozky' };
+    }
+    if (nazev.length > LIMITY.polozkaNazev || sku.length > LIMITY.sku || poznamka.length > LIMITY.polozkaPoznamka) {
+      return { chyba: 'dlouhe' };
+    }
+    polozky.push({ sku, nazev, pocet, cenaZaKus: cena, poznamka });
+  }
+  if (polozky.length > LIMITY.polozek) return { chyba: 'polozek' };
+  if (soucetRadku(polozky) < 0) return { chyba: 'soucet' };
+  return { polozky };
+}
+
+/**
+ * E-shop jde změnit jen u poptávky zapsané ručně nebo bez e-shopu a jen
+ * dokud z ní nevznikla objednávka (ta patří e-shopu poptávky).
+ */
+export function eshopLzeMenit(p) {
+  return !p.shop_order_id && (p.zdroj === 'rucne' || p.shop_id === null);
+}
+
+export default async function poptavkyRoutes(fastify) {
+  const sql = getDb();
+
+  /** Všechny e-shopy se vzhledem a s tím, jestli poptávky mají nebo přijímají. */
+  async function vsechnyEshopy() {
+    const radky = await sql`
+      SELECT s.id, s.slug, s.name, s.url, s.active, s.logo_mark_url, s.color_primary,
+             (sp.shop_id IS NOT NULL) AS ma_nastaveni,
+             EXISTS (SELECT 1 FROM poptavky p WHERE p.shop_id = s.id) AS ma_poptavky
+        FROM shops s LEFT JOIN shop_poptavky sp ON sp.shop_id = s.id
+       ORDER BY s.id
+    `;
+    return radky.map(sVzhledem);
+  }
+
+  // Kdo může poptávku vyřizovat: aktivní lidé s právem na Poptávky a k tomu
+  // ten, kdo ji vyřizuje teď (i bez práva, jinak by ho výběr potichu přepsal).
+  async function lideKVyberu(vyrizujeId = null) {
+    const lide = await sql`
+      SELECT u.id, u.public_id, u.first_name, u.last_name, u.email, u.is_active, u.is_admin,
+             COALESCE((SELECT jsonb_object_agg(a.access_key, a.allowed)
+                         FROM user_access a WHERE a.user_id = u.id), '{}'::jsonb) AS access
+        FROM users u
+       WHERE u.is_active OR u.id = ${vyrizujeId}
+       ORDER BY u.last_name, u.first_name, u.id
+    `;
+    return lide.filter(u => u.id === vyrizujeId || (u.is_active && isAllowed(u, 'ucetnictvi.poptavky')));
+  }
+
+  async function nactiFormular(request) {
+    if (!request.isMultipart()) return { fields: request.body || {}, soubory: [] };
+    const fields = {};
+    const soubory = [];
+    for await (const part of request.parts()) {
+      if (part.type === 'file') {
+        const buf = await part.toBuffer();
+        if (buf.length) soubory.push({ buf, mime: typSouboru(buf) || part.mimetype || 'application/octet-stream', originalName: part.filename });
+      } else if (!(part.fieldname in fields)) {
+        fields[part.fieldname] = part.value;
+      }
+    }
+    return { fields, soubory };
+  }
+
+  /** E-shop z formuláře: '' = bez e-shopu (SEIL). Vrací { shopId } nebo { chyba }. */
+  async function eshopZFormulare(hodnota) {
+    const v = parametr(hodnota);
+    if (!v) return { shopId: null };
+    if (!/^\d{1,9}$/.test(v)) return { chyba: 'eshop' };
+    const [s] = await sql`SELECT id FROM shops WHERE id = ${Number(v)}`;
+    return s ? { shopId: s.id } : { chyba: 'eshop' };
+  }
+
+  async function ulozPrilohy(request, id, soubory, kategorie) {
+    let ulozeno = 0;
+    for (const s of soubory) {
+      try {
+        await addAttachment(sql, 'poptavka', id, {
+          ...s, category: kategorie,
+          // Náhodná část jména: /media/ i /doklady/soubor/ servírují soubor podle
+          // jména každému přihlášenému, osobní fotka zákazníka se nesmí dát uhodnout.
+          baseName: `poptavka-${randomBytes(8).toString('hex')}`,
+          uploadedBy: request.user.id, archive: false, log: request.log,
+        });
+        ulozeno++;
+      } catch (err) {
+        request.log.error({ err, poptavka: id }, 'přílohu poptávky se nepodařilo uložit');
+      }
+    }
+    return ulozeno;
+  }
+
+  async function hledejKontakty(q) {
+    const vzor = `%${escapujLike(q)}%`;
+    return sql`
+      SELECT c.id, c.first_name, c.last_name, c.email, c.phone, f.name AS firma
+        FROM crm_contacts c LEFT JOIN crm_companies f ON f.id = c.company_id
+       WHERE c.first_name ILIKE ${vzor} OR c.last_name ILIKE ${vzor}
+          OR (c.first_name || ' ' || c.last_name) ILIKE ${vzor}
+          OR c.email ILIKE ${vzor} OR c.phone ILIKE ${vzor} OR f.name ILIKE ${vzor}
+       ORDER BY c.last_name, c.first_name, c.id
+       LIMIT 20
+    `;
+  }
+
+  const adresa = (id, dotaz = '') => `${CESTA}/${encodeURIComponent(id)}${dotaz ? '?' + dotaz : ''}`;
+
+  // ── Seznam ───────────────────────────────────────────────────
+  fastify.get('/ucetnictvi/poptavky', async (request, reply) => {
+    const vsechny = await vsechnyEshopy();
+    const slug = parametr(request.query.eshop).toLowerCase();
+    const shop = slug ? vsechny.find(e => e.slug === slug) ?? null : null;
+    if (slug && !shop) return reply.code(404).send('E-shop nenalezen');
+
+    const zdroj = parametr(request.query.zdroj);
+    const filtry = {
+      q: parametr(request.query.q).slice(0, 200),
+      shopId: shop?.id ?? null,
+      zdroj: ZDROJE_POPTAVEK.some(z => z[0] === zdroj) ? zdroj : '',
+      kontakt: parametr(request.query.kontakt).slice(0, 64),
+      firma: parametr(request.query.firma).slice(0, 64),
+    };
+    const tab = zalozka(ZALOZKY_POPTAVEK, parametr(request.query.tab));
+    const dnes = prazskeDatum(new Date());
+
+    const pocty = await poctyZalozek(sql, filtry, dnes);
+    const strany = strankovani({
+      cesta: CESTA, query: request.query, celkem: pocty[tab],
+      zachovat: ['q', 'zdroj', 'kontakt', 'firma', 'tab'],
+      pevne: shop ? { eshop: shop.slug } : {},
+    });
+    const [poptavky, souhrny, typy, kontaktFiltr, firmaFiltr] = await Promise.all([
+      poptavkyPrehled(sql, filtry, { zalozka: tab, dnes, limit: strany.naStranku, offset: strany.offset }),
+      souhrnyEshopu(sql),
+      sql`SELECT DISTINCT typ FROM poptavky WHERE typ <> '' ORDER BY typ LIMIT 50`,
+      filtry.kontakt ? sql`SELECT id, first_name, last_name, email FROM crm_contacts WHERE id = ${filtry.kontakt}` : [],
+      filtry.firma ? sql`SELECT id, name FROM crm_companies WHERE id = ${filtry.firma}` : [],
+    ]);
+
+    // Dlaždice: e-shopy, které poptávky mají nebo je přijímají (záložka Poptávky
+    // v nastavení e-shopu), a zvolený. Toneráček bez poptávek tu nemá co dělat.
+    const eshopy = vsechny.filter(e => e.ma_poptavky || e.ma_nastaveni || e.id === shop?.id);
+
+    return reply.view('pages/accounting/poptavky.ejs', {
+      pageTitle: 'Poptávky', currentPath: CESTA,
+      user: request.user, poptavky, total: pocty[tab], strany, filtry, tab, pocty,
+      STAVY_POPISKY: STAVY_POPTAVEK, ZALOZKY_POPTAVEK, ZDROJE_POPTAVEK, KANALY, JAZYKY,
+      shop, eshopy, vsechny, SEIL, souhrny,
+      eshopPodleId: Object.fromEntries(vsechny.map(e => [e.id, e])),
+      kontaktFiltr: kontaktFiltr[0] ?? null, firmaFiltr: firmaFiltr[0] ?? null,
+      typy: typy.map(t => t.typ), dnes,
+      smazano: request.query.smazano === '1',
+      error: CHYBY[request.query.error] || null,
+      extraCss: '<link rel="stylesheet" href="/static/css/prehledy.css">',
+      extraJs: '<script src="/static/js/prehledy.js"></script>',
+    }, { layout: 'layouts/base.ejs' });
+  });
+
+  // ── Ruční založení ───────────────────────────────────────────
+  // Poptávka z telefonu, e-mailu nebo osobně. Kanál jde do údajů poptávky.
+  fastify.post('/ucetnictvi/poptavky/vytvorit', async (request, reply) => {
+    const { fields, soubory } = await nactiFormular(request);
+    const zpet = parametr(fields.zpet).startsWith(CESTA) ? parametr(fields.zpet) : CESTA;
+    const chyba = (kod) => reply.redirect(`${zpet}${zpet.includes('?') ? '&' : '?'}error=${kod}`);
+
+    const eshop = await eshopZFormulare(fields.eshop);
+    if (eshop.chyba) return chyba(eshop.chyba);
+
+    const dnes = prazskeDatum(new Date());
+    const den = parametr(fields.prijato) ? jenDatum(parametr(fields.prijato)) : dnes;
+    if (!den) return chyba('datum');
+    if (den > dnes) return chyba('budoucnost');
+
+    const kanal = KANALY.find(k => k[0] === parametr(fields.kanal));
+    const { data, chyby } = normalizujPoptavku({
+      jmeno: fields.jmeno, email: fields.email, telefon: fields.telefon,
+      firma: fields.firma, ico: fields.ico, typ: fields.typ, zprava: fields.zprava,
+      jazyk: fields.jazyk,
+      udaje: kanal ? [{ klic: 'kanal', popisek: 'Kanál', hodnota: kanal[1] }] : [],
+    });
+    const kod = prvniChyba(chyby);
+    if (kod) return chyba(kod);
+
+    const vysledek = await zalozPoptavku(sql, {
+      ...data, shopId: eshop.shopId, zdroj: 'rucne',
+      // Dnešní poptávka dostane čas zápisu, starší poledne svého dne (pořadí v seznamu).
+      prijatoAt: den === dnes ? new Date() : new Date(`${den}T12:00:00Z`),
+      udalost: kanal ? `Poptávka zapsána ručně (${kanal[1].toLowerCase()})` : 'Poptávka zapsána ručně',
+    }, {
+      prilohy: soubory.map(s => ({ ...s, category: 'predloha' })),
+      uzivatelId: request.user.id, log: request.log,
+    });
+
+    request.log.info({ poptavka: vysledek.id, cislo: vysledek.cislo, shopId: eshop.shopId, userId: request.user.id },
+      'poptávka zapsána ručně');
+    return reply.redirect(adresa(vysledek.id, 'saved=zalozeno'));
+  });
+
+  // ── Detail ───────────────────────────────────────────────────
+  fastify.get('/ucetnictvi/poptavky/:id', async (request, reply) => {
+    const data = await poptavkaDetail(sql, request.params.id);
+    if (!data) return reply.code(404).send('Poptávka nenalezena');
+    const p = data.poptavka;
+
+    const smiCrm = request.user.can('crm.kontakty');
+    const hledatKontakt = smiCrm ? parametr(request.query.hledatKontakt).slice(0, 100) : '';
+    const [lide, vsechny, nalezeneKontakty] = await Promise.all([
+      lideKVyberu(p.vyrizuje),
+      vsechnyEshopy(),
+      hledatKontakt.length >= 2 ? hledejKontakty(hledatKontakt) : [],
+    ]);
+    const eshop = vsechny.find(e => e.id === p.shop_id) ?? null;
+
+    return reply.view('pages/accounting/poptavka.ejs', {
+      pageTitle: `Poptávka ${p.cislo}`, currentPath: CESTA,
+      user: request.user, ...data, soubory: markMissingFiles(data.soubory),
+      eshop, vsechny, SEIL, lide, JAZYKY, KATEGORIE_PRILOH_POPTAVKY, ZDROJE_POPTAVEK, STAVY_POPISKY: STAVY_POPTAVEK,
+      stavy: stavyProEshop({ vyrobni_kroky: p.vyrobni_kroky }),
+      soucet: soucetRadku(data.polozky),
+      eshopLzeMenit: eshopLzeMenit(p),
+      smiCrm, hledatKontakt, nalezeneKontakty,
+      nelzeSmazat: p.shop_order_id ? PROC_NELZE_SMAZAT.objednavka : null,
+      chybaSmazani: PROC_NELZE_SMAZAT[request.query.smazatError] || null,
+      ulozeno: ULOZENO[request.query.saved] || null,
+      error: CHYBY[request.query.error] || null,
+      rezimUprav: rezimUprav(request.query),
+      rezimNabidky: request.query.upravit === 'nabidka' && !p.shop_order_id,
+    }, { layout: 'layouts/base.ejs' });
+  });
+
+  // ── Uložení (karty Zákazník a Interní) ───────────────────────
+  // Přepisuje všechny sloupce formuláře naráz (docs/moduly.md, režim úprav).
+  // Text od zákazníka (zpráva, údaje, souhlas) se nemění; zprávu jde upravit
+  // jen u ručně zapsané poptávky, kde ji psala obsluha.
+  fastify.post('/ucetnictvi/poptavky/:id', async (request, reply) => {
+    const id = request.params.id;
+    const [puvodni] = await sql`
+      SELECT id, cislo, shop_id, zdroj, email, stav, vyrizuje, shop_order_id, crm_contact_id
+        FROM poptavky WHERE id = ${id}
+    `;
+    if (!puvodni) return reply.code(404).send('Poptávka nenalezena');
+    const b = request.body || {};
+    const chyba = (kod) => reply.redirect(adresa(id, `error=${kod}&upravit=1`));
+
+    const { data, chyby } = normalizujPoptavku({
+      jmeno: b.jmeno, email: b.email, telefon: b.telefon, firma: b.firma, ico: b.ico,
+      typ: b.typ, nazev: b.nazev, jazyk: b.jazyk,
+      zprava: puvodni.zdroj === 'rucne' ? b.zprava : '',
+    });
+    // Poptávka z webu nemusí mít jméno (formulář chce jen e-mail) a obsluha ho
+    // nemusí znát; změnu stavu kvůli tomu neodmítáme. Povinné je jen u ručního zápisu.
+    delete chyby.jmeno;
+    const kod = prvniChyba(chyby);
+    if (kod) return chyba(kod);
+
+    const stav = parametr(b.stav);
+    if (!jeStav(stav)) return chyba('stav');
+
+    let shopId = puvodni.shop_id;
+    if (eshopLzeMenit(puvodni)) {
+      const eshop = await eshopZFormulare(b.eshop);
+      if (eshop.chyba) return chyba(eshop.chyba);
+      shopId = eshop.shopId;
+    }
+
+    let vyrizuje = null;
+    const kdo = parametr(b.vyrizuje);
+    if (kdo) {
+      const [u] = await sql`SELECT id FROM users WHERE public_id = ${kdo}`;
+      if (!u) return chyba('vyrizuje');
+      vyrizuje = u.id;
+    }
+
+    const zhotovitel = radek(b.zhotovitel);
+    const poznamka = viceradkovy(b.poznamka_obsluhy);
+    if (zhotovitel.length > LIMITY.jmeno || poznamka.length > MAX_TEXT) return chyba('dlouhe');
+
+    const hodnoty = {
+      shop_id: shopId, typ: data.typ, nazev: data.nazev, stav,
+      jmeno: data.jmeno, email: data.email, telefon: data.telefon,
+      firma: data.firma, ico: data.ico, jazyk: data.jazyk,
+      vyrizuje, zhotovitel, poznamka_obsluhy: poznamka,
+    };
+    if (puvodni.zdroj === 'rucne') hodnoty.zprava = data.zprava;
+    // S objednávkou se lhůta řídí objednávkou a pole ve formuláři není.
+    if (!puvodni.shop_order_id) {
+      const zadano = parametr(b.smazat_po);
+      if (!zadano) return chyba('smazatPo');
+      const smazatPo = jenDatum(zadano);
+      if (!smazatPo) return chyba('datum');
+      hodnoty.smazat_po = smazatPo;
+    }
+
+    // Nový e-mail: když k němu v CRM je kontakt, poptávka se k němu přiřadí.
+    // Bez shody zůstává dosavadní vazba (mohla být přiřazená ručně).
+    let novyKontakt = null;
+    if (data.email && data.email.toLowerCase() !== (puvodni.email || '').toLowerCase()) {
+      const k = await kontaktPodleEmailu(sql, data.email);
+      if (k.contactId && k.contactId !== puvodni.crm_contact_id) {
+        novyKontakt = k;
+        hodnoty.crm_contact_id = k.contactId;
+        hodnoty.crm_company_id = k.companyId;
+      }
+    }
+
+    await sql.begin(async tx => {
+      await tx`
+        UPDATE poptavky SET ${tx({ ...hodnoty, modified_by: request.user.id })}, modified_at = NOW()
+         WHERE id = ${id}
+      `;
+      if (stav !== puvodni.stav) {
+        await zapisUdalost(tx, id, 'stav', `Stav: ${popisStavu(puvodni.stav)} → ${popisStavu(stav)}`,
+          { z: puvodni.stav, na: stav }, request.user.id);
+      }
+      if (novyKontakt) {
+        await zapisUdalost(tx, id, 'kontakt', 'Přiřazeno ke kontaktu v CRM podle nového e-mailu',
+          { contact_id: novyKontakt.contactId }, request.user.id);
+      }
+    });
+    return reply.redirect(adresa(id, 'saved=1'));
+  });
+
+  // ── Nabídka (řádky, platnost, text) ──────────────────────────
+  // Vlastní karta s vlastním formulářem: řádky vykresluje server (stávající
+  // a tři prázdné), skript nic nepřidává, takže kontrola při Uložit funguje.
+  fastify.post('/ucetnictvi/poptavky/:id/nabidka', async (request, reply) => {
+    const id = request.params.id;
+    const [p] = await sql`SELECT id, shop_order_id FROM poptavky WHERE id = ${id}`;
+    if (!p) return reply.code(404).send('Poptávka nenalezena');
+    const chyba = (kod) => reply.redirect(adresa(id, `error=${kod}&upravit=nabidka`));
+    if (p.shop_order_id) return reply.redirect(adresa(id, 'error=nabidkaZamcena'));
+
+    const b = request.body || {};
+    const radky = radkyNabidky(b);
+    if (radky.chyba) return chyba(radky.chyba);
+    const zadano = parametr(b.nabidka_plati_do);
+    const platiDo = zadano ? jenDatum(zadano) : null;
+    if (zadano && !platiDo) return chyba('datum');
+    const textNabidky = viceradkovy(b.nabidka_text);
+    if (textNabidky.length > MAX_TEXT) return chyba('dlouhe');
+
+    await sql.begin(async tx => {
+      // Zámek řádku: souběžný převod na objednávku čeká, řádky se pod ním nemění.
+      const [zamcena] = await tx`SELECT shop_order_id FROM poptavky WHERE id = ${id} FOR UPDATE`;
+      if (zamcena?.shop_order_id) return;
+      await zapisRadky(tx, id, radky.polozky);
+      await tx`
+        UPDATE poptavky SET nabidka_plati_do = ${platiDo}, nabidka_text = ${textNabidky},
+                            modified_by = ${request.user.id}, modified_at = NOW()
+         WHERE id = ${id}
+      `;
+    });
+    return reply.redirect(adresa(id, 'saved=nabidka'));
+  });
+
+  // ── Vazba na kontakt v CRM ───────────────────────────────────
+  // Přiřadit jde jen existující kontakt; nový kontakt z poptávky nevzniká
+  // (vznikne až objednávkou). Prázdná hodnota vazbu zruší.
+  fastify.post('/ucetnictvi/poptavky/:id/kontakt', async (request, reply) => {
+    const id = request.params.id;
+    if (!request.user.can('crm.kontakty')) return reply.code(403).send('Přiřadit kontakt smí jen ten, kdo vidí kontakty v CRM.');
+    const [p] = await sql`SELECT id, crm_contact_id FROM poptavky WHERE id = ${id}`;
+    if (!p) return reply.code(404).send('Poptávka nenalezena');
+
+    const kontaktId = parametr((request.body || {}).kontakt);
+    let kontakt = null;
+    if (kontaktId) {
+      [kontakt] = await sql`SELECT id, company_id FROM crm_contacts WHERE id = ${kontaktId}`;
+      if (!kontakt) return reply.redirect(adresa(id, 'error=kontaktCrm'));
+    }
+    if ((kontakt?.id ?? null) === p.crm_contact_id) return reply.redirect(adresa(id));
+
+    await sql.begin(async tx => {
+      await tx`
+        UPDATE poptavky SET crm_contact_id = ${kontakt?.id ?? null}, crm_company_id = ${kontakt?.company_id ?? null},
+                            modified_by = ${request.user.id}, modified_at = NOW()
+         WHERE id = ${id}
+      `;
+      await zapisUdalost(tx, id, 'kontakt',
+        kontakt ? 'Ručně přiřazeno ke kontaktu v CRM' : 'Vazba na kontakt v CRM zrušena',
+        { contact_id: kontakt?.id ?? null, puvodni: p.crm_contact_id }, request.user.id);
+    });
+    return reply.redirect(adresa(id, 'saved=kontakt'));
+  });
+
+  // ── Přílohy ──────────────────────────────────────────────────
+  fastify.post('/ucetnictvi/poptavky/:id/prilohy', async (request, reply) => {
+    const id = request.params.id;
+    const [p] = await sql`SELECT id FROM poptavky WHERE id = ${id}`;
+    if (!p) return reply.code(404).send('Poptávka nenalezena');
+
+    const { fields, soubory } = await nactiFormular(request);
+    if (!soubory.length) return reply.redirect(adresa(id, 'error=soubor'));
+    const kategorie = KATEGORIE_PRILOH_POPTAVKY[fields.category] ? fields.category : 'podklad';
+    await ulozPrilohy(request, id, soubory, kategorie);
+    return reply.redirect(adresa(id, 'saved=prilohy'));
+  });
+
+  fastify.post('/ucetnictvi/poptavky/:id/prilohy/:pid/smazat', async (request, reply) => {
+    const id = request.params.id;
+    const pid = Number(request.params.pid);
+    if (!Number.isInteger(pid) || pid <= 0) return reply.code(400).send('Neplatné ID přílohy.');
+    const [priloha] = await sql`SELECT id FROM attachments WHERE id = ${pid} AND poptavka_id = ${id}`;
+    if (!priloha) return reply.code(404).send('Příloha nenalezena');
+    await removeAttachment(sql, pid);
+    request.log.info({ poptavka: id, prilohaId: pid, userId: request.user.id }, 'příloha poptávky smazána');
+    return reply.redirect(adresa(id, 'saved=priloha'));
+  });
+
+  // ── Smazání ──────────────────────────────────────────────────
+  // Kontrola a mazání pod zámkem řádku: souběžný převod na objednávku počká
+  // a po smazání už nic nenajde. Soubory příloh až po úspěšném zápisu.
+  fastify.post('/ucetnictvi/poptavky/:id/smazat', async (request, reply) => {
+    const id = request.params.id;
+    const vysledek = await sql.begin(async tx => {
+      const [p] = await tx`SELECT id, cislo, shop_id, shop_order_id FROM poptavky WHERE id = ${id} FOR UPDATE`;
+      if (!p) return null;
+      if (p.shop_order_id) return { prekazka: 'objednavka' };
+      const soubory = (await tx`SELECT path FROM attachments WHERE poptavka_id = ${id}`).map(x => x.path);
+      // Přílohy, řádky nabídky a historie jdou s poptávkou (ON DELETE CASCADE).
+      await tx`DELETE FROM poptavky WHERE id = ${id}`;
+      // Soubor, na který ještě něco ukazuje, zůstane.
+      const drzene = new Set((await tx`SELECT path FROM attachment_files WHERE path = ANY(${soubory})`).map(x => x.path));
+      return { p, soubory: soubory.filter(c => !drzene.has(c)), priloh: soubory.length };
+    });
+
+    if (!vysledek) return reply.code(404).send('Poptávka nenalezena');
+    if (vysledek.prekazka) return reply.redirect(adresa(id, `smazatError=${vysledek.prekazka}`));
+    for (const cesta of vysledek.soubory) await deleteAttachment(cesta);
+    // Do logu jen číslo a e-shop, žádné osobní údaje.
+    request.log.info({ poptavka: id, cislo: vysledek.p.cislo, shopId: vysledek.p.shop_id,
+      priloh: vysledek.priloh, userId: request.user.id }, 'poptávka smazána');
+    return reply.redirect(`${CESTA}?smazano=1`);
+  });
+}

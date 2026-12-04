@@ -68,6 +68,7 @@ export default async function documentsRoutes(fastify) {
 
     const [row] = await sql`
       SELECT a.path, a.mime, a.original_name, a.task_id, a.payroll_run_id, a.payroll_item_id, a.work_report_id,
+             a.poptavka_id,
              COALESCE(wr.user_id, pr.user_id, pi.user_id, d.user_id) AS owner_id
         FROM attachments a
         LEFT JOIN hr_work_reports  wr ON wr.id = a.work_report_id
@@ -77,6 +78,14 @@ export default async function documentsRoutes(fastify) {
        WHERE a.id = ${id}
     `;
     if (!row) return reply.code(404).send('Příloha nenalezena.');
+
+    // Příloha poptávky (fotka nebo podklad od zákazníka) nemá vlastníka mezi
+    // uživateli, takže by ji níž pustilo každému. Platí pro ni právo na
+    // Poptávky, i pro správce: ten se k ní dostane jen s ním.
+    if (row.poptavka_id && !isAllowed(request.user, 'ucetnictvi.poptavky')) {
+      request.log.info({ prilohaId: id, userId: request.user.id }, 'pokus o přílohu poptávky bez práva');
+      return reply.code(403).send('K této příloze nemáte přístup.');
+    }
 
     // Přílohy úkolů jsou pracovní materiál, ty vidí každý přihlášený.
     // Cokoliv navázaného na člověka je osobní údaj.

@@ -73,6 +73,20 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
     await sql`INSERT INTO hr_work_report_locations (report_id, city, country) VALUES (${f.vo}, 'Hamburg', 'Německo'), (${f.vo}, 'Brno', '')`;
     await sql`INSERT INTO hr_work_reports (id, user_id, report_date, total_amount, status, invoice_id, invoice_number)
       VALUES (${f.vo2}, ${f.clen.id}, '2026-02-04', 0, 'storno', ${f.fak}, 'STARE-CISLO')`;
+    // Poptávky: ruční se vším vyplněným (výrobní stav u e-shopu bez výroby, jazyk mimo nabídku, vyřizuje
+    // neaktivní správce, kontakt cizí firmy, nabídka se slevou a dopravou) a z webu jen s e-mailem, bez e-shopu.
+    f.pop = `kolopop${r}`; f.pop2 = `kolopoq${r}`;
+    await sql`INSERT INTO poptavky (id, cislo, shop_id, zdroj, typ, nazev, stav, jmeno, email, telefon, firma, ico, jazyk, zprava, udaje, zdroj_url,
+                                    souhlas_text, souhlas_at, crm_contact_id, crm_company_id, vyrizuje, zhotovitel, nabidka_text, nabidka_plati_do,
+                                    nabidka_odeslana_at, poznamka_obsluhy, smazat_po, prijato_at)
+      VALUES (${f.pop}, ${`KOLO-${r}`}, ${f.shop.id}, 'rucne', 'Typ', 'Nazev', 'prize_odeslana', 'Jmeno Prijmeni', 'Pop@Kolo.example.invalid', '+420 777 000 333',
+              'Firma', '12345679', 'de', ${'Zprava 1\nZprava 2'}, ${sql.json([{ klic: 'kanal', popisek: 'Kanál', hodnota: 'Telefon' }])}, 'https://kolo.example.invalid/f',
+              'Souhlas', '2026-02-01T10:00:00Z', ${f.kontakt}, ${f.firma2}, ${f.clen2.id}, 'Pletarka', ${'Text 1\nText 2'}, '2026-03-31', '2026-02-02T09:00:00Z',
+              ${'Pozn 1\nPozn 2'}, '2027-02-01', '2026-02-01T09:00:00Z')`;
+    await sql`INSERT INTO poptavky_polozky (poptavka_id, poradi, sku, nazev, pocet, cena_za_kus, poznamka)
+      VALUES (${f.pop}, 0, 'SKU-1', 'Polozka', 3, 1250, 'P'), (${f.pop}, 1, 'DOPRAVA', 'Doprava', 1, 89, ''), (${f.pop}, 2, '', 'Sleva', 1, -100, 'S')`;
+    await sql`INSERT INTO poptavky (id, cislo, zdroj, email, udaje, prijato_at, smazat_po)
+      VALUES (${f.pop2}, ${`KOLP-${r}`}, 'formular', 'web@kolo.example.invalid', ${sql.json([{ klic: 'model', popisek: 'Model', hodnota: 'X' }])}, '2026-02-01T09:00:00Z', '2027-02-01')`;
     [nastaveni] = await sql`SELECT * FROM company_settings ORDER BY id LIMIT 1`;
     if (!nastaveni) [f.novaNastaveni] = await sql`INSERT INTO company_settings (name) VALUES ('kolo') RETURNING id`;
     f.nastaveniId = nastaveni?.id ?? f.novaNastaveni.id;
@@ -90,6 +104,7 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
     if (nastaveni) await sql`UPDATE company_settings SET ${sql(nastaveni, ...FIRMA_SLOUPCE, 'updated_at')} WHERE id = ${nastaveni.id}`;
     else if (f.novaNastaveni) await sql`DELETE FROM company_settings WHERE id = ${f.novaNastaveni.id}`;
     await sql`DELETE FROM session WHERE sid = ${session?.sid ?? ''}`;
+    await sql`DELETE FROM poptavky WHERE id = ANY(${[f.pop ?? '', f.pop2 ?? '']})`;
     await sql`DELETE FROM hr_work_reports WHERE id = ANY(${[f.vo ?? '', f.vo2 ?? '']})`;
     await sql`DELETE FROM accounting_invoices WHERE id = ANY(${[f.fak ?? '', f.fak2 ?? '']})`;
     await sql`DELETE FROM receipts WHERE id = ANY(${[f.uct?.id ?? 0, f.uct2?.id ?? 0]})`;
@@ -105,12 +120,12 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
   });
 
   /** Otevře úpravy, klikne Uložit bez změny a porovná řádek; `ocekavane` = sloupce, které se změnit smějí (záměrné výchozí hodnoty). */
-  async function kolo(url, nacti, { ocekavane = {}, tlacitko = '.page-header-akce .upravit-ulozit', pripravit } = {}) {
+  async function kolo(url, nacti, { ocekavane = {}, tlacitko = '.page-header-akce .upravit-ulozit', pripravit, ulozeno = 'saved=1' } = {}) {
     if (pripravit) await pripravit();
     const pred = await nacti();
     await page.goto(BASE + url, { waitUntil: 'networkidle0' });
     await Promise.all([page.waitForNavigation({ waitUntil: 'load', timeout: 5000 }), page.click(tlacitko)]);
-    assert.ok(page.url().includes('saved=1'), `uložení se povedlo, ${page.url()}`);
+    assert.ok(page.url().includes(ulozeno), `uložení se povedlo, ${page.url()}`);
     const po = await nacti();
     const rozdily = {};
     for (const k of Object.keys(pred)) if (!IGNORUJ.has(k) && norm(pred[k]) !== norm(po[k])) rozdily[k] = norm(po[k]);
@@ -144,6 +159,18 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
   });
   test('vydaná objednávka, neaktivní člověk a víc zakázek i lokalit', () => kolo(`/ucetnictvi/vydane-objednavky/${f.vo}?upravit=1`, objednavka(f.vo)));
   test('vydaná objednávka navázaná na fakturu jiného čísla', () => kolo(`/ucetnictvi/vydane-objednavky/${f.vo2}?upravit=1`, objednavka(f.vo2)));
+  // Poptávka má dva formuláře vedle sebe; řádek i řádky nabídky se čtou spolu, aby Uložit jednoho nesáhl na druhý.
+  const poptavka = (id) => async () => ({
+    ...(await radek('poptavky', id)()),
+    radky: (await sql`SELECT poradi, sku, nazev, pocet, cena_za_kus, poznamka FROM poptavky_polozky WHERE poptavka_id = ${id} ORDER BY poradi, id`)
+      .map(x => [x.poradi, x.sku, x.nazev, x.pocet, x.cena_za_kus, x.poznamka].join('|')),
+  });
+  const nabidka = { tlacitko: '#nabidka .card-header-akce .upravit-ulozit', ulozeno: 'saved=nabidka' };
+  test('poptávka ruční: výrobní stav a jazyk mimo nabídku, neaktivní vyřizující', () => kolo(`/ucetnictvi/poptavky/${f.pop}?upravit=1`, poptavka(f.pop)));
+  test('poptávka z webu bez jména a bez e-shopu: prázdný název dostane výchozí', () => kolo(`/ucetnictvi/poptavky/${f.pop2}?upravit=1`, poptavka(f.pop2),
+    { ocekavane: { nazev: 'Poptávka: web@kolo.example.invalid' } }));
+  test('poptávka, nabídka se slevou a dopravou', () => kolo(`/ucetnictvi/poptavky/${f.pop}?upravit=nabidka`, poptavka(f.pop), nabidka));
+  test('poptávka, prázdná nabídka', () => kolo(`/ucetnictvi/poptavky/${f.pop2}?upravit=nabidka`, poptavka(f.pop2), nabidka));
   test('Můj profil', () => kolo('/profil?upravit=1', radek('users', f.admin.id), { tlacitko: '.card-header-akce .upravit-ulozit' }));
   // Nastavení firmy po záložkách: každá má vlastní POST, výchozí hodnoty se zapíšou jen na své záložce.
   const firmaPlna = () => sql`UPDATE company_settings SET ${sql({ name: `Fi ${r}`, ico: '01', dic: 'CZ02', address: 'A3', city: 'C4', zip: 'Z5', country: 'Polsko', phone: '+6', email: 'e7@example.invalid', bank_account: 'B8', bank_name: 'N9', iban: 'I10', swift: 'S11', vat_payer: true, invoice_note: 'P12\nP13', pohoda_cash_account: 'K14', pohoda_predkontace: 'Q15', pohoda_predkontace_prijate: 'Q16', pohoda_predkontace_repre: 'Q17', gdrive_root_folder_id: 'G18' }, ...FIRMA_SLOUPCE)} WHERE id = ${f.nastaveniId}`;

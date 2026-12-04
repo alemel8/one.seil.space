@@ -148,6 +148,13 @@
             </a>
           </li>
           <% } %>
+          <% if (can('ucetnictvi.poptavky')) { %>
+          <li>
+            <a href="/ucetnictvi/poptavky" class="nav-sub-link <%= currentPath && currentPath.startsWith('/ucetnictvi/poptavky') ? 'active' : '' %>">
+              Poptávky
+            </a>
+          </li>
+          <% } %>
           <% if (can('ucetnictvi.objednavky')) { %>
           <li>
             <a href="/ucetnictvi/objednavky" class="nav-sub-link <%= currentPath && currentPath.startsWith('/ucetnictvi/objednavky') ? 'active' : '' %>">

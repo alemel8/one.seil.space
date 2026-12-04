@@ -1,0 +1,438 @@
+<%
+  const CESTA = '/ucetnictvi/poptavky';
+  const p = poptavka;
+  const url = CESTA + '/' + p.id;
+  const e = eshop || SEIL;
+
+  // Dva formuláře, každý se svým režimem úprav (docs/moduly.md): záznam
+  // (karty Zákazník a Vyřízení, tužka v hlavičce) a nabídka (vlastní karta
+  // s tužkou). Obaly data-rezim se nesmí vnořit, proto je karta Nabídka
+  // až za obalem záznamu.
+  const F = 'formPoptavka';
+  const FN = 'formNabidka';
+  const rezim = rezimUprav ? 'upravy' : 'zobrazeni';
+  const rezimN = rezimNabidky ? 'upravy' : 'zobrazeni';
+
+  const popisStavu = new Map(STAVY_POPISKY);
+  // Stav mimo nabídku e-shopu (výrobní krok po vypnutí výroby) zůstane ve výběru se svým popiskem.
+  const stavMoznosti = STAVY_POPISKY.filter(([k]) => k === p.stav || stavy.some(s => s[0] === k));
+  const zdroj = new Map(ZDROJE_POPTAVEK).get(p.zdroj) || p.zdroj;
+  const casPraha = d => d ? new Date(d).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–';
+  const kc = n => Number(n || 0).toLocaleString('cs-CZ') + ' Kč';
+  const jmenoUzivatele = u => ((u.first_name || '') + ' ' + (u.last_name || '')).trim() || u.email || '';
+  const lideMoznosti = lide.map(u => [u.public_id, jmenoUzivatele(u) + (u.is_active ? '' : ' (neaktivní)')]);
+  const eshopyMoznosti = vsechny.map(s => [String(s.id), s.name + (s.active ? '' : ' (neaktivní)')]);
+  const odkudUrl = /^https?:\/\//i.test(p.zdroj_url || '') ? p.zdroj_url : '';
+  const kontaktJmeno = [p.kontakt_jmeno, p.kontakt_prijmeni].filter(Boolean).join(' ') || p.kontakt_email || 'kontakt';
+  const dnes = prazskeDatum(new Date());
+  const poLhute = p.smazat_po && jenDatum(p.smazat_po) <= dnes;
+  const obrazky = soubory.filter(f => !f.missing && /^image\/(jpeg|png|webp|gif)$/.test(f.mime || ''));
+  // Řádky nabídky do formuláře: stávající a tři prázdné. Skript nic nepřidává,
+  // kontrola při Uložit tak porovná formulář se stránkou ze serveru.
+  const radkyFormulare = [...polozky, ...Array.from({ length: 3 }, () => ({ nazev: '', sku: '', pocet: 1, cena_za_kus: '', poznamka: '' }))];
+  const potvrzeniSmazani = `Smazat poptávku ${p.cislo}` + (soubory.length ? ` i s přílohami (${soubory.length})` : '') + '? Akce nejde vrátit.';
+  const DRUH_UDALOSTI = { prijata: '📥', stav: '🔁', nabidka: '✉️', objednavka: '🛒', kontakt: '👤', upozorneni: '⚠' };
+%>
+
+<form method="post" action="<%= url %>" id="<%= F %>" class="upravitelne" autocomplete="off"></form>
+<form method="post" action="<%= url %>/nabidka" id="<%= FN %>" class="upravitelne" autocomplete="off"></form>
+
+<div class="detail" data-rezim="<%= rezim %>">
+<div class="page-header">
+  <div class="page-header-left">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+      <%- include('../../includes/eshop-logo', { eshop: e }) %>
+      <h1><%= p.nazev || p.cislo %></h1>
+      <span class="badge badge-<%= tonStavu(p.stav) %>"><%= popisStavu.get(p.stav) || p.stav %></span>
+    </div>
+    <p><span class="mono"><%= p.cislo %></span> · <%= e.name %> · <%= zdroj %> · přijato <%= casPraha(p.prijato_at) %></p>
+  </div>
+  <div class="page-header-akce">
+    <a href="<%= CESTA %>" class="btn btn-outline" data-zpet>← Na poptávky</a>
+    <% if (!nelzeSmazat) { %>
+    <form method="post" action="<%= url %>/smazat" class="jen-zobrazeni" data-potvrdit="<%= potvrzeniSmazani %>" onsubmit="return confirm(this.dataset.potvrdit)">
+      <button type="submit" class="btn btn-outline" style="color:var(--danger);">Smazat</button>
+    </form>
+    <% } %>
+    <%- include('../../includes/upravit', { formular: F, urlUpravit: '?upravit=1', urlZpet: url }) %>
+  </div>
+</div>
+
+<% if (ulozeno) { %>
+<div class="hlaska hlaska-ok jen-zobrazeni" role="status" data-hlaska>✓ <%= ulozeno %></div>
+<% } %>
+<% if (chybaSmazani) { %>
+<div class="hlaska hlaska-chyba" role="alert" data-hlaska>Poptávka se nesmazala: <%= chybaSmazani %></div>
+<% } %>
+<% if (error) { %>
+<div class="hlaska hlaska-chyba" role="alert" data-hlaska>⚠ <%= error %></div>
+<% } %>
+<% if (poLhute && !p.shop_order_id) { %>
+<div class="hlaska hlaska-varovani jen-zobrazeni">Lhůta uchování uplynula <%= ceskeDatum(p.smazat_po) %>. Když poptávku už nepotřebujete, smažte ji; jinak posuňte datum v kartě Vyřízení.</div>
+<% } %>
+
+<div class="pop-grid">
+  <div class="pop-sloupec">
+
+    <div class="card">
+      <div class="card-header"><h2 class="pop-nadpis">Co poslal zákazník</h2></div>
+      <div class="card-body pop-telo">
+        <% if (p.zdroj === 'rucne') { %>
+          <%- include('../../includes/pole', { pole: { label: 'Co zákazník chce', name: 'zprava', typ: 'textarea', rows: 5, form: F,
+            value: p.zprava, maxlength: 10000, hint: 'Zapsáno ručně, proto jde upravit. Text z webu zůstává, jak ho zákazník poslal.' } }) %>
+        <% } else if (p.zprava) { %>
+          <div class="pop-text"><%= p.zprava %></div>
+        <% } else { %>
+          <div class="sekundarni">Bez zprávy.</div>
+        <% } %>
+
+        <% if ((p.udaje || []).length) { %>
+        <dl class="pop-udaje">
+          <% p.udaje.forEach(function (u) { %>
+          <dt><%= u.popisek || u.klic %></dt>
+          <dd><%= u.hodnota %></dd>
+          <% }) %>
+        </dl>
+        <% } %>
+
+        <% if (p.souhlas_text || p.souhlas_at || odkudUrl) { %>
+        <dl class="pop-udaje pop-udaje-paticka">
+          <% if (p.souhlas_text || p.souhlas_at) { %>
+          <dt>Souhlas</dt>
+          <dd><%= p.souhlas_text || 'udělen' %><% if (p.souhlas_at) { %> · <%= casPraha(p.souhlas_at) %><% } %></dd>
+          <% } %>
+          <% if (odkudUrl) { %>
+          <dt>Odesláno ze stránky</dt>
+          <dd><a href="<%= odkudUrl %>" target="_blank" rel="noopener noreferrer nofollow"><%= odkudUrl %></a></dd>
+          <% } %>
+        </dl>
+        <% } %>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;">
+        <h2 class="pop-nadpis">Přílohy</h2>
+        <span class="sekundarni" style="font-size:13px;"><%= soubory.length %> <%= soubory.length === 1 ? 'soubor' : soubory.length >= 2 && soubory.length <= 4 ? 'soubory' : 'souborů' %></span>
+      </div>
+      <div class="card-body">
+        <% if (obrazky.length) { %>
+        <div class="pop-nahledy">
+          <% obrazky.forEach(function (f) { %>
+          <a href="/doklady/priloha/<%= f.id %>" target="_blank" rel="noopener" title="<%= f.original_name %>">
+            <img src="/doklady/priloha/<%= f.id %>" alt="<%= f.original_name %>" loading="lazy" decoding="async" width="96" height="96">
+          </a>
+          <% }) %>
+        </div>
+        <% } %>
+
+        <% if (!soubory.length) { %>
+        <div class="sekundarni" style="font-size:13.5px;">Bez příloh.</div>
+        <% } %>
+        <ul class="pop-prilohy">
+          <% soubory.forEach(function (f) { %>
+          <li>
+            <span class="pop-priloha-nazev" title="<%= f.original_name %>"><%= f.original_name %></span>
+            <span class="sekundarni pop-priloha-druh"><%= KATEGORIE_PRILOH_POPTAVKY[f.category] || 'Ostatní' %></span>
+            <% if (f.missing) { %>
+              <span class="badge badge-chyba">chybí soubor</span>
+            <% } else { %>
+              <a href="/doklady/priloha/<%= f.id %>" target="_blank" rel="noopener" class="btn btn-ghost btn-sm">Zobrazit</a>
+              <a href="/doklady/priloha/<%= f.id %>?download=1" class="btn btn-ghost btn-sm" title="Stáhnout" aria-label="Stáhnout <%= f.original_name %>">↓</a>
+            <% } %>
+            <form method="post" action="<%= url %>/prilohy/<%= f.id %>/smazat" class="jen-zobrazeni"
+                  data-potvrdit="Smazat přílohu <%= f.original_name %>? Akce nejde vrátit." onsubmit="return confirm(this.dataset.potvrdit)">
+              <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);" aria-label="Smazat přílohu <%= f.original_name %>" title="Smazat">✕</button>
+            </form>
+          </li>
+          <% }) %>
+        </ul>
+
+        <%# Samostatný formulář, ne součást formuláře záznamu: nahrání stránku načte
+            znovu, proto jen v zobrazení, ať nezmizí rozepsané úpravy. %>
+        <form method="post" action="<%= url %>/prilohy" enctype="multipart/form-data" class="jen-zobrazeni pop-nahrat">
+          <select name="category" class="form-select" aria-label="Druh přílohy">
+            <% Object.entries(KATEGORIE_PRILOH_POPTAVKY).forEach(function ([k, popisek]) { %>
+            <option value="<%= k %>" <%= k === 'podklad' ? 'selected' : '' %>><%= popisek %></option>
+            <% }) %>
+          </select>
+          <input type="file" name="soubory" multiple required class="form-control" aria-label="Soubory">
+          <button type="submit" class="btn btn-outline">Nahrát</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <div class="pop-sloupec">
+    <div class="card">
+      <div class="card-header"><h2 class="pop-nadpis">Zákazník</h2></div>
+      <div class="card-body pop-telo">
+        <%- include('../../includes/pole', { pole: { label: 'Jméno a příjmení', name: 'jmeno', form: F, value: p.jmeno, maxlength: 200 } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Firma', name: 'firma', form: F, value: p.firma, maxlength: 200 } }) %>
+        <div class="pop-dvojice">
+          <%- include('../../includes/pole', { pole: { label: 'IČO', name: 'ico', form: F, value: p.ico, maxlength: 20, tridaHodnoty: 'pole-mono' } }) %>
+          <%- include('../../includes/pole', { pole: { label: 'Jazyk', name: 'jazyk', typ: 'select', form: F, moznosti: JAZYKY, value: p.jazyk } }) %>
+        </div>
+        <%- include('../../includes/pole', { pole: { label: 'E-mail', name: 'email', typ: 'email', form: F, value: p.email, maxlength: 254 } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Telefon', name: 'telefon', typ: 'tel', form: F, value: p.telefon, maxlength: 50,
+          hint: 'Vyplňte e-mail nebo telefon, jinak zákazníkovi nejde odpovědět.' } }) %>
+
+        <div class="jen-zobrazeni pop-crm" id="crm">
+          <div class="form-label">Kontakt v CRM</div>
+          <% if (p.crm_contact_id) { %>
+            <div>
+              <% if (user.can('crm.kontakty')) { %><a href="/crm/kontakty/<%= p.crm_contact_id %>"><%= kontaktJmeno %></a><% } else { %><%= kontaktJmeno %><% } %>
+              <% if (p.crm_company_id && p.crm_firma) { %>
+                · <% if (user.can('crm.firmy')) { %><a href="/crm/firmy/<%= p.crm_company_id %>"><%= p.crm_firma %></a><% } else { %><%= p.crm_firma %><% } %>
+              <% } %>
+            </div>
+            <div class="pop-crm-akce">
+              <a href="<%= CESTA %>?kontakt=<%= encodeURIComponent(p.crm_contact_id) %>&tab=vse" class="btn btn-ghost btn-sm">Poptávky kontaktu</a>
+              <% if (smiCrm) { %>
+              <form method="post" action="<%= url %>/kontakt">
+                <input type="hidden" name="kontakt" value="">
+                <button type="submit" class="btn btn-ghost btn-sm">Zrušit vazbu</button>
+              </form>
+              <% } %>
+            </div>
+          <% } else { %>
+            <div class="sekundarni" style="font-size:13.5px;">Nepřiřazeno. Kontakt podle e-mailu se přiřadí sám; nový v CRM vznikne až objednávkou.</div>
+          <% } %>
+
+          <% if (smiCrm) { %>
+          <form method="get" action="<%= url %>#crm" class="pop-hledat" role="search">
+            <input type="search" name="hledatKontakt" value="<%= hledatKontakt %>" class="form-control" minlength="2" maxlength="100"
+                   placeholder="Najít kontakt: jméno, e-mail, telefon, firma" aria-label="Najít kontakt v CRM">
+            <button type="submit" class="btn btn-outline btn-sm">Hledat</button>
+          </form>
+          <% if (hledatKontakt.length >= 2) { %>
+            <% if (!nalezeneKontakty.length) { %>
+            <div class="sekundarni" style="font-size:13px;">Žádný kontakt neodpovídá.</div>
+            <% } %>
+            <ul class="pop-nalezene">
+              <% nalezeneKontakty.forEach(function (k) { %>
+              <li>
+                <span><strong><%= [k.first_name, k.last_name].filter(Boolean).join(' ') || '(bez jména)' %></strong>
+                  <span class="sekundarni"><%= [k.email, k.phone, k.firma].filter(Boolean).join(' · ') %></span></span>
+                <% if (k.id !== p.crm_contact_id) { %>
+                <form method="post" action="<%= url %>/kontakt">
+                  <input type="hidden" name="kontakt" value="<%= k.id %>">
+                  <button type="submit" class="btn btn-outline btn-sm">Přiřadit</button>
+                </form>
+                <% } else { %><span class="badge badge-ok">přiřazený</span><% } %>
+              </li>
+              <% }) %>
+            </ul>
+          <% } %>
+          <% } %>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header"><h2 class="pop-nadpis">Vyřízení</h2></div>
+      <div class="card-body pop-telo">
+        <div class="pop-dvojice">
+          <% if (eshopLzeMenit) { %>
+            <%- include('../../includes/pole', { pole: { label: 'E-shop', name: 'eshop', typ: 'select', form: F,
+              moznosti: eshopyMoznosti, prazdna: 'SEIL (bez e-shopu)', value: p.shop_id === null ? '' : String(p.shop_id),
+              zobraz: e.name, hint: 'Objednávku z nabídky jde vytvořit jen v e-shopu.' } }) %>
+          <% } else { %>
+            <%- include('../../includes/pole', { pole: { label: 'E-shop', name: 'eshop_zobrazeni', stale: true, value: e.name } }) %>
+          <% } %>
+          <%- include('../../includes/pole', { pole: { label: 'Stav', name: 'stav', typ: 'select', form: F, moznosti: stavMoznosti, value: p.stav } }) %>
+        </div>
+        <div class="pop-dvojice">
+          <%- include('../../includes/pole', { pole: { label: 'Typ', name: 'typ', form: F, value: p.typ, maxlength: 100 } }) %>
+          <%- include('../../includes/pole', { pole: { label: 'Vyřizuje', name: 'vyrizuje', typ: 'select', form: F,
+            moznosti: lideMoznosti, prazdna: '– nikdo –', value: p.vyrizuje_public_id || '' } }) %>
+        </div>
+        <%- include('../../includes/pole', { pole: { label: 'Název', name: 'nazev', form: F, value: p.nazev, maxlength: 300,
+          hint: 'Prázdný název se složí z typu a jména zákazníka.' } }) %>
+        <div class="pop-dvojice">
+          <%- include('../../includes/pole', { pole: { label: 'Zhotovitel', name: 'zhotovitel', form: F, value: p.zhotovitel, maxlength: 200,
+            hint: 'Kdo zakázku udělá, např. pletařka u Dílny.' } }) %>
+          <% if (p.shop_order_id) { %>
+            <%- include('../../includes/pole', { pole: { label: 'Smazat nejpozději', name: 'smazat_po_zobrazeni', stale: true, value: 'řídí se objednávkou' } }) %>
+          <% } else { %>
+            <%- include('../../includes/pole', { pole: { label: 'Smazat nejpozději', name: 'smazat_po', typ: 'date', form: F, required: true,
+              value: p.smazat_po, tridaHodnoty: poLhute ? 'pole-varovani' : '',
+              hint: 'Odeslaná nabídka lhůtu sama prodlouží, objednávka ji zruší.' } }) %>
+          <% } %>
+        </div>
+        <%- include('../../includes/pole', { pole: { label: 'Poznámka obsluhy', name: 'poznamka_obsluhy', typ: 'textarea', rows: 3, form: F,
+          value: p.poznamka_obsluhy, maxlength: 10000 } }) %>
+      </div>
+    </div>
+  </div>
+</div>
+
+<%- include('../../includes/upravit', { paticka: true, formular: F, urlZpet: url }) %>
+</div>
+
+<div class="card pop-karta" id="nabidka" data-rezim="<%= rezimN %>">
+  <div class="card-header pop-hlavicka">
+    <h2 class="pop-nadpis">Nabídka</h2>
+    <% if (!p.shop_order_id) { %>
+    <div class="card-header-akce">
+      <%- include('../../includes/upravit', { formular: FN, urlUpravit: '?upravit=nabidka#nabidka', urlZpet: url + '#nabidka' }) %>
+    </div>
+    <% } %>
+  </div>
+  <div class="card-body pop-telo">
+    <div class="jen-zobrazeni">
+      <% if (!polozky.length) { %>
+        <div class="sekundarni" style="font-size:13.5px;">Nabídka zatím nemá řádky.<% if (!p.shop_order_id) { %> Doplníte je tužkou.<% } %></div>
+      <% } else { %>
+      <div class="table-wrapper">
+        <table class="data-table" style="min-width:0;">
+          <thead><tr><th>Položka</th><th class="num">Počet</th><th class="num">Cena za kus</th><th class="num">Celkem</th></tr></thead>
+          <tbody>
+            <% polozky.forEach(function (r) { %>
+            <tr>
+              <td>
+                <%= r.nazev %><% if (r.sku) { %> <span class="mono sekundarni" style="font-size:12px;"><%= r.sku %></span><% } %>
+                <% if (r.poznamka) { %><div class="sekundarni" style="font-size:12.5px;"><%= r.poznamka %></div><% } %>
+              </td>
+              <td class="num"><%= r.pocet.toLocaleString('cs-CZ') %></td>
+              <td class="num"><%= kc(r.cena_za_kus) %></td>
+              <td class="num"><%= kc(r.pocet * r.cena_za_kus) %></td>
+            </tr>
+            <% }) %>
+          </tbody>
+        </table>
+      </div>
+      <div class="pop-soucet">Celkem s DPH <strong><%= kc(soucet) %></strong></div>
+      <% } %>
+    </div>
+
+    <div class="jen-upravy">
+      <div class="table-wrapper">
+        <table class="data-table pop-radky" style="min-width:0;">
+          <thead><tr><th>Položka</th><th>SKU</th><th class="num">Počet</th><th class="num">Cena za kus s DPH</th><th>Poznámka</th></tr></thead>
+          <tbody>
+            <% radkyFormulare.forEach(function (r, i) { %>
+            <tr>
+              <td><input type="text" class="form-control" form="<%= FN %>" name="polozka_<%= i %>_nazev" value="<%= r.nazev %>" maxlength="300" aria-label="Řádek <%= i + 1 %>: položka"></td>
+              <td><input type="text" class="form-control pop-sku" form="<%= FN %>" name="polozka_<%= i %>_sku" value="<%= r.sku %>" maxlength="100" aria-label="Řádek <%= i + 1 %>: SKU"></td>
+              <td><input type="number" class="form-control pop-cislo" form="<%= FN %>" name="polozka_<%= i %>_pocet" value="<%= r.pocet %>" min="1" max="100000" step="1" aria-label="Řádek <%= i + 1 %>: počet" data-pocet></td>
+              <td><input type="number" class="form-control pop-cislo" form="<%= FN %>" name="polozka_<%= i %>_cena" value="<%= r.cena_za_kus %>" min="-10000000" max="10000000" step="1" aria-label="Řádek <%= i + 1 %>: cena za kus s DPH" data-cena></td>
+              <td><input type="text" class="form-control" form="<%= FN %>" name="polozka_<%= i %>_poznamka" value="<%= r.poznamka %>" maxlength="500" aria-label="Řádek <%= i + 1 %>: poznámka"></td>
+            </tr>
+            <% }) %>
+          </tbody>
+        </table>
+      </div>
+      <div class="pop-soucet">Celkem s DPH <strong data-soucet><%= kc(soucet) %></strong></div>
+      <small class="form-hint">Ceny s DPH v celých korunách. Dopravu zapište jako řádek se SKU DOPRAVA, slevu zápornou cenou. Řádek smažete tak, že vymažete jeho název. Víc řádků přibude po uložení.</small>
+    </div>
+
+    <div class="pop-dvojice">
+      <%- include('../../includes/pole', { pole: { label: 'Nabídka platí do', name: 'nabidka_plati_do', typ: 'date', form: FN, value: p.nabidka_plati_do } }) %>
+      <%- include('../../includes/pole', { pole: { label: 'Odeslána zákazníkovi', name: 'nabidka_odeslana', stale: true,
+        value: p.nabidka_odeslana_at ? casPraha(p.nabidka_odeslana_at) : '', zobraz: p.nabidka_odeslana_at ? casPraha(p.nabidka_odeslana_at) : 'zatím ne' } }) %>
+    </div>
+    <%- include('../../includes/pole', { pole: { label: 'Text nabídky', name: 'nabidka_text', typ: 'textarea', rows: 5, form: FN,
+      value: p.nabidka_text, maxlength: 10000, hint: 'Jde do e-mailu nad rozpis položek.' } }) %>
+
+    <%- include('../../includes/upravit', { paticka: true, formular: FN, urlZpet: url + '#nabidka' }) %>
+  </div>
+</div>
+
+<div class="card pop-karta">
+  <div class="card-header"><h2 class="pop-nadpis">Objednávka</h2></div>
+  <div class="card-body">
+    <% if (p.shop_order_id) { %>
+      <p style="margin:0;">
+        Z poptávky vznikla objednávka
+        <% if (user.can('ucetnictvi.objednavky')) { %><a href="/ucetnictvi/objednavky/<%= p.shop_order_id %>" class="mono">#<%= p.objednavka_cislo %></a><% } else { %><span class="mono">#<%= p.objednavka_cislo %></span><% } %>
+        <span class="badge badge-<%= tonStavu(p.objednavka_stav) %>"><%= p.objednavka_stav %></span>.
+        Poptávka se teď řídí objednávkou: nabídku už nejde měnit a smazat ji nejde.
+      </p>
+    <% } else { %>
+      <p class="sekundarni" style="margin:0;font-size:13.5px;">Až zákazník nabídku přijme, vytvoříte z ní tady objednávku e-shopu.</p>
+    <% } %>
+  </div>
+</div>
+
+<div class="card pop-karta">
+  <div class="card-header"><h2 class="pop-nadpis">Historie</h2></div>
+  <div class="card-body">
+    <ul class="pop-historie">
+      <% udalosti.forEach(function (u) { const kdo = [u.kdo_jmeno, u.kdo_prijmeni].filter(Boolean).join(' '); %>
+      <li class="<%= u.druh === 'upozorneni' ? 'pop-historie-upozorneni' : '' %>">
+        <span class="pop-historie-ikona" aria-hidden="true"><%= DRUH_UDALOSTI[u.druh] || '•' %></span>
+        <span class="mono sekundarni pop-historie-cas"><%= casPraha(u.created_at) %></span>
+        <span class="pop-historie-text"><%= u.text %><% if (kdo) { %> <span class="sekundarni">· <%= kdo %></span><% } %></span>
+      </li>
+      <% }) %>
+    </ul>
+  </div>
+</div>
+
+<script>
+// Součet nabídky při psaní. Jen přepočet: řádky ani pole skript nepřidává.
+(() => {
+  const karta = document.getElementById('nabidka');
+  const vystup = karta && karta.querySelector('[data-soucet]');
+  if (!vystup) return;
+  const cislo = (el) => { const n = Number(String(el.value).replace(/\s/g, '')); return Number.isFinite(n) ? n : 0; };
+  const prepocitej = () => {
+    let soucet = 0;
+    karta.querySelectorAll('.pop-radky tbody tr').forEach((tr) => {
+      if (!tr.querySelector('input[name$="_nazev"]').value.trim()) return;
+      const pocet = tr.querySelector('[data-pocet]').value === '' ? 1 : cislo(tr.querySelector('[data-pocet]'));
+      soucet += pocet * cislo(tr.querySelector('[data-cena]'));
+    });
+    vystup.textContent = soucet.toLocaleString('cs-CZ') + ' Kč';
+  };
+  karta.addEventListener('input', prepocitej);
+  document.getElementById('<%= FN %>').addEventListener('reset', () => setTimeout(prepocitej));
+})();
+</script>
+
+<style>
+.pop-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 24px; align-items: start; }
+@media (max-width: 900px) { .pop-grid { grid-template-columns: minmax(0, 1fr); } }
+.pop-sloupec { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.pop-karta { margin-top: 20px; }
+.pop-nadpis { font-size: 15px; font-weight: 600; margin: 0; }
+.pop-hlavicka { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.pop-telo { display: flex; flex-direction: column; gap: 14px; }
+.pop-dvojice { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+@media (max-width: 600px) { .pop-dvojice { grid-template-columns: 1fr; } }
+.pop-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.55; }
+.pop-udaje { display: grid; grid-template-columns: minmax(110px, max-content) minmax(0, 1fr); gap: 8px 16px; font-size: 13.5px; margin: 0; }
+.pop-udaje dt { color: var(--text-muted); }
+.pop-udaje dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pop-udaje-paticka { padding-top: 12px; border-top: 1px solid var(--border); }
+.pop-nahledy { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.pop-nahledy img { width: 96px; height: 96px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); background: var(--gray-50); display: block; }
+.pop-prilohy { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.pop-prilohy li { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 6px; background: var(--gray-50); font-size: 13px; }
+.pop-priloha-nazev { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pop-priloha-druh { font-size: 12px; white-space: nowrap; }
+.pop-prilohy form { margin: 0; }
+@media (max-width: 600px) { .pop-priloha-druh { display: none; } }
+.pop-nahrat { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+.pop-nahrat .form-select { width: auto; flex: 0 0 auto; }
+.pop-nahrat .form-control { flex: 1 1 200px; min-width: 0; }
+.pop-crm { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 13.5px; }
+.pop-crm-akce, .pop-hledat { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.pop-crm-akce form, .pop-nalezene form { margin: 0; }
+.pop-hledat .form-control { flex: 1 1 200px; min-width: 0; }
+.pop-nalezene { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.pop-nalezene li { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.pop-nalezene li > span { min-width: 0; display: flex; flex-direction: column; }
+.pop-radky .form-control { min-width: 80px; }
+.pop-radky td:first-child .form-control { min-width: 200px; }
+.pop-radky .pop-cislo { width: 110px; text-align: right; }
+.pop-radky .pop-sku { width: 120px; }
+.pop-soucet { text-align: right; font-size: 14.5px; margin-top: 10px; }
+.pop-soucet strong { font-family: var(--font-mono); margin-left: 8px; }
+.pop-historie { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; font-size: 13.5px; }
+.pop-historie li { display: grid; grid-template-columns: 22px max-content minmax(0, 1fr); gap: 10px; align-items: baseline; }
+.pop-historie-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.pop-historie-upozorneni .pop-historie-text { color: var(--ton-varovani-text); }
+@media (max-width: 600px) { .pop-historie li { grid-template-columns: 22px minmax(0, 1fr); } .pop-historie-cas { grid-column: 2; } .pop-historie-text { grid-column: 2; } }
+</style>

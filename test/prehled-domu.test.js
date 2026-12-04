@@ -234,7 +234,7 @@ describe('přístup k datům přehledu', { skip: PRESKOCIT }, () => {
   let sql;
   const uzivatele = [];
   const sid = [];
-  let admin; let bezFinanci; let bezMonitoringu;
+  let admin; let bezFinanci; let bezMonitoringu; let jenPoptavky;
 
   const zaloz = async (jmeno, zakazane = []) => {
     const [u] = await sql`INSERT INTO users (email, password_hash, is_active, is_admin, first_name)
@@ -254,6 +254,8 @@ describe('přístup k datům přehledu', { skip: PRESKOCIT }, () => {
     admin = await zaloz('admin');
     bezFinanci = await zaloz('bezfin', ucetnictvi);
     bezMonitoringu = await zaloz('bezmon', ['monitoring.vps']);
+    // Koordinátorka poptávek: z Účetnictví jen Poptávky (osobní údaje zákazníků, ne čísla firmy).
+    jenPoptavky = await zaloz('jenpop', ucetnictvi.filter(k => k !== 'ucetnictvi.poptavky'));
   });
 
   after(async () => {
@@ -302,6 +304,14 @@ describe('přístup k datům přehledu', { skip: PRESKOCIT }, () => {
     assert.match(html, /"finance":null/);
     assert.equal((await bezFinanci.get('/api/prehled/finance')).status, 403);
     assert.equal((await bezFinanci.get('/api/prehled/monitoring')).status, 200);
+  });
+
+  test('jen s Poptávkami z Účetnictví ani Finance, ani jejich data', async () => {
+    const html = await (await jenPoptavky.get('/')).text();
+    assert.doesNotMatch(html, /data-kpi="trzby"/);
+    assert.match(html, /"finance":null/);
+    assert.equal((await jenPoptavky.get('/api/prehled/finance')).status, 403);
+    assert.equal((await jenPoptavky.get('/ucetnictvi/poptavky')).status, 200);
   });
 
   test('bez monitoringu ani jeho stránka, ani data', async () => {

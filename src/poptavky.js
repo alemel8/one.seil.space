@@ -1,0 +1,600 @@
+// Poptávky (Účetnictví → Poptávky) – jádro bez Fastify.
+//
+// Poptávka přichází třemi cestami a všechny končí v zalozPoptavku():
+//   • API e-shopu   POST /api/eshop/poptavky   (src/routes/eshop-api.js)
+//   • veřejný formulář statické stránky  POST /api/formular/:klic  (src/routes/formular.js)
+//   • ručně v administraci  POST /ucetnictvi/poptavky/vytvorit  (src/routes/poptavky.js)
+// a jednorázově import z Airtable (scripts/import-poptavky-airtable.js).
+//
+// Opakované odeslání téže poptávky (e-shop zkusí znovu po timeoutu, import
+// běží podruhé) ji nezdvojí: odesílatel posílá externí klíč, import ID
+// z Airtable a podle nich se vrátí už uložená poptávka.
+
+import { randomBytes, createHash } from 'node:crypto';
+import { generateId } from './db.js';
+import { saveAttachment, deleteAttachment } from './attachments.js';
+import { prazskeDatum, jenDatum } from './prazsky-cas.js';
+import { normalizujIco } from './ares.js';
+
+// ── Stavy ──────────────────────────────────────────────────────
+
+/** Všechny stavy v pořadí průběhu. Výrobní kroky má jen e-shop s vyrobni_kroky (Dílna). */
+export const STAVY_POPTAVEK = [
+  ['nova',                 'Nová'],
+  ['domlouva_se',          'Domlouvá se'],
+  ['nabidka_odeslana',     'Nabídka odeslaná'],
+  ['objednana',            'Objednaná'],
+  ['prize_odeslana',       'Příze odeslaná'],
+  ['poslat_zakaznikovi',   'Poslat zákazníkovi'],
+  ['odeslana_zakaznikovi', 'Odeslaná zákazníkovi'],
+  ['hotova',               'Hotová'],
+  ['zrusena',              'Zrušená'],
+];
+
+export const VYROBNI_STAVY = new Set(['prize_odeslana', 'poslat_zakaznikovi', 'odeslana_zakaznikovi']);
+const KONECNE_STAVY = new Set(['hotova', 'zrusena']);
+const PORADI = new Map(STAVY_POPTAVEK.map(([klic], i) => [klic, i]));
+
+export function popisStavu(stav) {
+  return (STAVY_POPTAVEK.find(s => s[0] === stav) || [, stav])[1];
+}
+
+export function jeStav(stav) {
+  return PORADI.has(stav);
+}
+
+/**
+ * Stavy do výběru u jedné poptávky. Bez výrobních kroků e-shopu je výběr
+ * nenabízí; stav, ve kterém poptávka už je, zůstane vybraný i tak (pole.ejs
+ * drží hodnotu mimo možnosti).
+ */
+export function stavyProEshop(nastaveni) {
+  return nastaveni?.vyrobni_kroky ? STAVY_POPTAVEK : STAVY_POPTAVEK.filter(([k]) => !VYROBNI_STAVY.has(k));
+}
+
+/**
+ * Automatická změna stavu (odeslaná nabídka, objednávka) jde jen dopředu:
+ * poptávku, kterou už někdo posunul dál nebo uzavřel, nevrací zpátky.
+ * Vrací nový stav, nebo ten původní.
+ */
+export function posunStavu(aktualni, cil) {
+  if (!PORADI.has(cil) || KONECNE_STAVY.has(aktualni)) return aktualni;
+  return (PORADI.get(cil) > (PORADI.get(aktualni) ?? -1)) ? cil : aktualni;
+}
+
+// ── Záložky seznamu ────────────────────────────────────────────
+
+export const ZALOZKY_POPTAVEK = [
+  ['nove',         'Nové'],
+  ['rozpracovane', 'Rozpracované'],
+  ['uzavrene',     'Uzavřené'],
+  ['ke-smazani',   'Ke smazání'],
+  ['vse',          'Vše'],
+];
+
+const ROZPRACOVANE = ['domlouva_se', 'nabidka_odeslana', 'objednana', 'prize_odeslana', 'poslat_zakaznikovi', 'odeslana_zakaznikovi'];
+const UZAVRENE = ['hotova', 'zrusena'];
+
+export const ZDROJE_POPTAVEK = [
+  ['eshop',    'E-shop'],
+  ['formular', 'Formulář na webu'],
+  ['rucne',    'Ručně'],
+];
+
+/** Kanál ručně zapsané poptávky (do údajů poptávky). */
+export const KANALY = [
+  ['telefon', 'Telefon'],
+  ['email',   'E-mail'],
+  ['osobne',  'Osobně'],
+  ['jine',    'Jinak'],
+];
+
+/** Kategorie příloh poptávky a jejich popisky (prilohy.ejs bere mapu klíč → popisek). */
+export const KATEGORIE_PRILOH_POPTAVKY = {
+  predloha: 'Předloha od zákazníka',
+  podklad:  'Podklad',
+  jine:     'Ostatní',
+};
+
+// ── Nastavení po e-shopech ─────────────────────────────────────
+
+/** Výchozí hodnoty, když e-shop řádek v shop_poptavky nemá (a pro poptávky bez e-shopu). */
+export const VYCHOZI_NASTAVENI = Object.freeze({
+  vyrobni_kroky: false,
+  uchovani_mesicu: 12,
+  formular_aktivni: false,
+  formular_klic: null,
+  povolene_domeny: [],
+  email_upozorneni: '',
+});
+
+export async function nastaveniPoptavek(sql, shopId) {
+  if (!shopId) return { ...VYCHOZI_NASTAVENI };
+  const [radek] = await sql`SELECT * FROM shop_poptavky WHERE shop_id = ${shopId}`;
+  return radek ? { ...VYCHOZI_NASTAVENI, ...radek } : { ...VYCHOZI_NASTAVENI, shop_id: shopId };
+}
+
+// ── Data ───────────────────────────────────────────────────────
+
+/**
+ * „2026-12-04“ + 12 měsíců → „2027-12-04“; 31. 1. + 1 → 28. 2. (poslední den
+ * měsíce). Bere řetězec i hodnotu sloupce DATE; neplatné datum dá null.
+ */
+export function pridejMesice(datum, mesicu) {
+  const den = jenDatum(datum);
+  if (!den) return null;
+  const [r, m, d] = den.split('-').map(Number);
+  const prvni = new Date(Date.UTC(r, m - 1 + Number(mesicu), 1));
+  const posledni = new Date(Date.UTC(prvni.getUTCFullYear(), prvni.getUTCMonth() + 1, 0)).getUTCDate();
+  prvni.setUTCDate(Math.min(d, posledni));
+  return prvni.toISOString().slice(0, 10);
+}
+
+/**
+ * Nová lhůta po další zprávě zákazníkovi (odeslaná nabídka): rok od poslední
+ * zprávy, ale nikdy kratší než dosavadní. Poptávka s objednávkou (NULL) se
+ * řídí objednávkou a zůstane bez lhůty.
+ */
+export function smazatPoPoZprave(dosavadni, dnes, mesicu) {
+  if (dosavadni === null) return null;
+  const nova = pridejMesice(dnes, mesicu);
+  const stara = jenDatum(dosavadni);
+  return stara && stara > nova ? stara : nova;
+}
+
+// ── Čištění vstupu ─────────────────────────────────────────────
+
+export const LIMITY = Object.freeze({
+  jmeno: 200, email: 254, telefon: 50, firma: 200, ico: 20, typ: 100, nazev: 300,
+  zprava: 10_000, zdrojUrl: 2000, souhlasText: 2000,
+  udaju: 50, klic: 100, popisek: 200, hodnota: 5000,
+  polozek: 200, polozkaNazev: 300, sku: 100, polozkaPoznamka: 500,
+  pocet: 100_000, cena: 10_000_000,
+});
+
+// Řídicí znaky a obracení směru textu pryč; uvozovky a < > zůstávají (šablony escapují).
+const RIDICI = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F‪-‮⁦-⁩]/g;
+
+/** Jeden řádek: bez řídicích znaků, zalomení na mezeru, oříznutý. */
+export function radek(hodnota) {
+  const s = Array.isArray(hodnota) ? hodnota[0] : hodnota;
+  return String(s ?? '').replace(/[\r\n\t]+/g, ' ').replace(RIDICI, '').trim();
+}
+
+/** Víc řádků: \r\n → \n, bez řídicích znaků, okraje oříznuté. */
+export function text(hodnota) {
+  const s = Array.isArray(hodnota) ? hodnota[0] : hodnota;
+  return String(s ?? '').replace(/\r\n?/g, '\n').replace(RIDICI, '').trim();
+}
+
+const EMAIL = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/;
+
+export function platnyEmail(email) {
+  return EMAIL.test(email) && email.length <= LIMITY.email;
+}
+
+/** Jen http(s) adresa, jinak ''. Odkaz se na detailu vykreslí jako <a href>. */
+export function bezpecnaUrl(hodnota) {
+  const s = radek(hodnota);
+  if (!s) return '';
+  try {
+    const u = new URL(s);
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.toString().slice(0, LIMITY.zdrojUrl) : '';
+  } catch {
+    return '';
+  }
+}
+
+/** Typ souboru podle prvních bajtů – přípona ani hlavička odesílatele se nečtou. */
+export function typSouboru(buf) {
+  if (!buf || buf.length < 12) return null;
+  if (buf[0] === 0xFF && buf[1] === 0xD8 && buf[2] === 0xFF) return 'image/jpeg';
+  if (buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]))) return 'image/png';
+  if (buf.subarray(0, 4).toString('latin1') === 'RIFF' && buf.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp';
+  if (buf.subarray(0, 5).toString('latin1') === '%PDF-') return 'application/pdf';
+  return null;
+}
+
+/**
+ * Vstup od odesílatele na data pro zalozPoptavku().
+ *
+ * Přísný režim (ruční formulář) chyby vrací v `chyby` (pole → kód). Mírný
+ * režim (API e-shopu) poptávku neodmítá kvůli maličkostem: delší text
+ * zkrátí, nadbytečné řádky přesune do údajů, neplatný e-mail nebo IČO
+ * odloží do údajů – a všechno to vrátí v `upozorneni`. Odmítnout jde jen
+ * poptávka, na kterou se nedá odpovědět (bez e-mailu i telefonu).
+ */
+export function normalizujPoptavku(vstup = {}, { mirne = false } = {}) {
+  const upozorneni = [];
+  const chyby = {};
+  const udaje = [];
+
+  const omez = (pole, hodnota, limit, popis) => {
+    if (hodnota.length <= limit) return hodnota;
+    if (!mirne) { chyby[pole] = 'dlouhe'; return hodnota; }
+    upozorneni.push(`${popis} bylo delší než ${limit} znaků a je zkrácené.`);
+    return hodnota.slice(0, limit);
+  };
+
+  const jmeno = omez('jmeno', radek(vstup.jmeno), LIMITY.jmeno, 'Jméno');
+  const firma = omez('firma', radek(vstup.firma), LIMITY.firma, 'Firma');
+  const telefon = omez('telefon', radek(vstup.telefon), LIMITY.telefon, 'Telefon');
+  const typ = omez('typ', radek(vstup.typ), LIMITY.typ, 'Typ');
+  const zprava = omez('zprava', text(vstup.zprava), LIMITY.zprava, 'Zpráva');
+
+  let email = radek(vstup.email);
+  if (email && !platnyEmail(email)) {
+    if (!mirne) chyby.email = 'email';
+    else {
+      upozorneni.push('E-mail nemá platný tvar, je uložený jen v údajích.');
+      udaje.push({ klic: 'email_neplatny', popisek: 'E-mail (neplatný tvar)', hodnota: email.slice(0, LIMITY.hodnota) });
+    }
+    email = mirne ? '' : email;
+  }
+
+  let ico = radek(vstup.ico);
+  if (ico) {
+    const platne = normalizujIco(ico);
+    if (platne) ico = platne;
+    else if (!mirne) chyby.ico = 'ico';
+    else {
+      upozorneni.push('IČO neprošlo kontrolou, je uložené jen v údajích.');
+      udaje.push({ klic: 'ico_neplatne', popisek: 'IČO (neprošlo kontrolou)', hodnota: ico.slice(0, LIMITY.hodnota) });
+      ico = '';
+    }
+  }
+
+  const jazyk = /^[a-z]{2}$/.test(radek(vstup.jazyk).toLowerCase()) ? radek(vstup.jazyk).toLowerCase() : 'cs';
+
+  const zdrojUrlVstup = radek(vstup.zdrojUrl);
+  const zdrojUrl = bezpecnaUrl(zdrojUrlVstup);
+  if (zdrojUrlVstup && !zdrojUrl) upozorneni.push('Adresa, odkud poptávka přišla, není http(s) a neuložila se.');
+
+  // Údaje formuláře v pořadí odesílatele, prázdné pryč.
+  const vstupniUdaje = Array.isArray(vstup.udaje) ? vstup.udaje : [];
+  const platneUdaje = [];
+  for (const u of vstupniUdaje) {
+    if (!u || typeof u !== 'object') continue;
+    const hodnota = text(u.hodnota).slice(0, LIMITY.hodnota);
+    if (!hodnota) continue;
+    platneUdaje.push({
+      klic: radek(u.klic).slice(0, LIMITY.klic),
+      popisek: (radek(u.popisek) || radek(u.klic) || 'Údaj').slice(0, LIMITY.popisek),
+      hodnota,
+    });
+  }
+  if (platneUdaje.length > LIMITY.udaju) {
+    const zbytek = platneUdaje.splice(LIMITY.udaju - 1);
+    platneUdaje.push({
+      klic: 'dalsi_udaje', popisek: 'Další údaje',
+      hodnota: zbytek.map(u => `${u.popisek}: ${u.hodnota}`).join('\n').slice(0, LIMITY.hodnota),
+    });
+    upozorneni.push(`Údajů bylo víc než ${LIMITY.udaju}, zbytek je spojený do jednoho.`);
+  }
+
+  // Řádky (košík u Dílny, nabídka u ruční poptávky).
+  const polozky = [];
+  const navic = [];
+  const vstupniPolozky = Array.isArray(vstup.polozky) ? vstup.polozky : [];
+  for (const p of vstupniPolozky) {
+    const nazev = radek(p?.nazev).slice(0, LIMITY.polozkaNazev);
+    const pocet = Number(p?.pocet);
+    const cena = Number(p?.cenaZaKus ?? 0);
+    if (!nazev || !Number.isInteger(pocet) || pocet < 1 || pocet > LIMITY.pocet
+        || !Number.isFinite(cena) || Math.abs(cena) > LIMITY.cena) {
+      if (!mirne) { chyby.polozky = 'polozky'; continue; }
+      upozorneni.push(`Řádek „${nazev || '?'}“ nemá platný název, počet nebo cenu a vynechal se.`);
+      continue;
+    }
+    const polozka = {
+      sku: radek(p.sku).slice(0, LIMITY.sku),
+      nazev, pocet,
+      cenaZaKus: Math.round(cena),
+      poznamka: radek(p.poznamka).slice(0, LIMITY.polozkaPoznamka),
+    };
+    if (polozky.length < LIMITY.polozek) polozky.push(polozka);
+    else navic.push(polozka);
+  }
+  if (navic.length) {
+    platneUdaje.push({
+      klic: 'dalsi_polozky', popisek: 'Další položky',
+      hodnota: navic.map(p => `${p.pocet}× ${p.nazev}${p.sku ? ` (${p.sku})` : ''} à ${p.cenaZaKus} Kč`).join('\n').slice(0, LIMITY.hodnota),
+    });
+    upozorneni.push(`Řádků bylo víc než ${LIMITY.polozek}, zbylých ${navic.length} je v údajích.`);
+  }
+
+  const souhlasText = text(vstup.souhlasText).slice(0, LIMITY.souhlasText);
+  const souhlasCas = vstup.souhlasAt ? new Date(vstup.souhlasAt) : null;
+  const souhlasAt = souhlasCas && !Number.isNaN(souhlasCas.getTime()) ? souhlasCas : null;
+
+  if (!email && !telefon) chyby.kontakt = 'kontakt';
+  if (!mirne && !jmeno && !firma) chyby.jmeno = 'jmeno';
+
+  const kdo = jmeno || firma || email || telefon;
+  const nazev = omez('nazev', radek(vstup.nazev), LIMITY.nazev, 'Název') || `${typ || 'Poptávka'}: ${kdo}`.slice(0, LIMITY.nazev);
+
+  return {
+    data: {
+      typ, nazev, jmeno, email, telefon, firma, ico, jazyk, zprava,
+      udaje: [...platneUdaje, ...udaje],
+      zdrojUrl, souhlasText, souhlasAt, polozky,
+    },
+    upozorneni,
+    chyby,
+  };
+}
+
+// ── Založení ───────────────────────────────────────────────────
+
+// Jmenný prostor advisory zámku (src/vyrizeni-objednavky.js má 52_001).
+const ZAMEK_POPTAVKY = 52_002;
+
+/** Už uložená poptávka podle klíče odesílatele, nebo null. */
+async function existujici(sql, { shopId, externiId, airtableId }) {
+  if (airtableId) {
+    const [p] = await sql`SELECT id, cislo, stav FROM poptavky WHERE airtable_id = ${airtableId}`;
+    if (p) return p;
+  }
+  if (externiId && shopId) {
+    const [p] = await sql`SELECT id, cislo, stav FROM poptavky WHERE shop_id = ${shopId} AND externi_id = ${externiId}`;
+    if (p) return p;
+  }
+  return null;
+}
+
+/** Kontakt v CRM podle e-mailu (nejstarší se shodnou adresou) a jeho firma. */
+export async function kontaktPodleEmailu(sql, email) {
+  if (!email) return { contactId: null, companyId: null };
+  const [c] = await sql`
+    SELECT id, company_id FROM crm_contacts
+     WHERE LOWER(email) = LOWER(${email})
+     ORDER BY created_at, id LIMIT 1
+  `;
+  return { contactId: c?.id ?? null, companyId: c?.company_id ?? null };
+}
+
+async function smazSoubory(ulozene) {
+  for (const f of ulozene) await deleteAttachment(f.filename).catch(() => {});
+}
+
+/**
+ * Založí poptávku i s řádky, přílohami a první událostí historie.
+ *
+ * data: výstup normalizujPoptavku() doplněný o shopId, zdroj, externiId,
+ *       airtableId, prijatoAt, případně stav, smazatPo, zhotovitel,
+ *       nabidkaPlatiDo, poznamkaObsluhy (import), udalost (text první události).
+ * prilohy: [{ buf, mime, originalName, category, airtableId }]
+ *
+ * Vrací { id, cislo, stav, nova }. nova: false = poptávka s tímtéž klíčem už
+ * byla uložená a vrací se ta (bez nového čísla, bez nových souborů).
+ */
+export async function zalozPoptavku(sql, data, { prilohy = [], uzivatelId = null, upozorneni = [], log = null } = {}) {
+  // 1) Opakované odeslání se pozná ještě před zápisem souborů.
+  const drive = await existujici(sql, data);
+  if (drive) return { ...drive, nova: false };
+
+  // 2) Soubory na disk. Jméno má náhodnou část: /media/ servíruje soubory
+  //    každému přihlášenému bez kontroly práv (src/server.js), časové razítko
+  //    samo by šlo uhodnout.
+  const ulozene = [];
+  try {
+    for (const p of prilohy) {
+      const saved = await saveAttachment(p.buf, p.mime, `poptavka-${randomBytes(8).toString('hex')}`, { log, archive: false });
+      ulozene.push({
+        ...saved,
+        sha: createHash('sha256').update(p.buf).digest('hex'),
+        originalName: radek(p.originalName).slice(0, 255) || saved.filename,
+        category: KATEGORIE_PRILOH_POPTAVKY[p.category] ? p.category : 'predloha',
+        airtableId: p.airtableId ?? null,
+      });
+    }
+
+    const vysledek = await sql.begin(async tx => {
+      // 3) Pod zámkem znovu: dva souběžné pokusy se stejným klíčem projdou bodem 1 oba.
+      if (data.externiId || data.airtableId) {
+        const klic = data.airtableId ? `at:${data.airtableId}` : `${data.shopId}:${data.externiId}`;
+        await tx`SELECT pg_advisory_xact_lock(${ZAMEK_POPTAVKY}, hashtext(${klic}))`;
+        const znovu = await existujici(tx, data);
+        if (znovu) return { ...znovu, nova: false };
+      }
+
+      const nastaveni = await nastaveniPoptavek(tx, data.shopId);
+      const prijato = data.prijatoAt ? new Date(data.prijatoAt) : new Date();
+      const den = prazskeDatum(prijato);
+      const [{ cislo }] = await tx`SELECT dalsi_interni_cislo('POP', ${den}::date) AS cislo`;
+      const id = generateId();
+      const crm = await kontaktPodleEmailu(tx, data.email);
+      const stav = jeStav(data.stav) ? data.stav : 'nova';
+      const smazatPo = data.smazatPo !== undefined
+        ? jenDatum(data.smazatPo)
+        : pridejMesice(den, nastaveni.uchovani_mesicu);
+
+      await tx`
+        INSERT INTO poptavky ${tx({
+          id, cislo, shop_id: data.shopId ?? null, zdroj: data.zdroj || 'rucne',
+          typ: data.typ || '', nazev: data.nazev || '', stav,
+          jmeno: data.jmeno || '', email: data.email || '', telefon: data.telefon || '',
+          firma: data.firma || '', ico: data.ico || '', jazyk: data.jazyk || 'cs',
+          zprava: data.zprava || '', udaje: tx.json(data.udaje || []),
+          zdroj_url: data.zdrojUrl || '', souhlas_text: data.souhlasText || '', souhlas_at: data.souhlasAt ?? null,
+          crm_contact_id: crm.contactId, crm_company_id: crm.companyId,
+          zhotovitel: data.zhotovitel || '', nabidka_plati_do: jenDatum(data.nabidkaPlatiDo) ?? null,
+          poznamka_obsluhy: data.poznamkaObsluhy || '',
+          smazat_po: smazatPo, externi_id: data.externiId || null, airtable_id: data.airtableId || null,
+          prijato_at: prijato, created_by: uzivatelId, modified_by: uzivatelId,
+        })}
+      `;
+
+      await zapisRadky(tx, id, data.polozky || []);
+
+      for (const [i, f] of ulozene.entries()) {
+        await tx`
+          INSERT INTO attachments
+            (path, original_name, mime, size, sha256, category, sort_order, poptavka_id, airtable_id, uploaded_by)
+          VALUES (${f.filename}, ${f.originalName}, ${f.mime}, ${f.size}, ${f.sha}, ${f.category}, ${i},
+                  ${id}, ${f.airtableId}, ${uzivatelId})
+        `;
+      }
+
+      await zapisUdalost(tx, id, 'prijata', data.udalost || 'Poptávka přijata', {}, uzivatelId);
+      if (upozorneni.length) await zapisUdalost(tx, id, 'upozorneni', upozorneni.join('\n'), {}, null);
+      if (crm.contactId) await zapisUdalost(tx, id, 'kontakt', 'Přiřazeno ke kontaktu v CRM podle e-mailu', { contact_id: crm.contactId }, null);
+
+      return { id, cislo, stav, nova: true };
+    });
+
+    if (!vysledek.nova) await smazSoubory(ulozene);
+    return vysledek;
+  } catch (err) {
+    await smazSoubory(ulozene);
+    throw err;
+  }
+}
+
+/** Řádky nabídky poptávky: celé přepsání (DELETE + INSERT) v transakci volajícího. */
+export async function zapisRadky(tx, poptavkaId, polozky) {
+  await tx`DELETE FROM poptavky_polozky WHERE poptavka_id = ${poptavkaId}`;
+  for (const [i, p] of polozky.entries()) {
+    await tx`
+      INSERT INTO poptavky_polozky (poptavka_id, poradi, sku, nazev, pocet, cena_za_kus, poznamka)
+      VALUES (${poptavkaId}, ${i}, ${p.sku || ''}, ${p.nazev}, ${p.pocet}, ${p.cenaZaKus}, ${p.poznamka || ''})
+    `;
+  }
+}
+
+export async function zapisUdalost(sql, poptavkaId, druh, textUdalosti, detail = {}, uzivatelId = null) {
+  await sql`
+    INSERT INTO poptavky_udalosti (poptavka_id, druh, text, detail, created_by)
+    VALUES (${poptavkaId}, ${druh}, ${textUdalosti}, ${sql.json(detail)}, ${uzivatelId})
+  `;
+}
+
+// ── Seznam a detail ────────────────────────────────────────────
+
+/**
+ * Podmínka seznamu bez záložky (záložky mají vlastní počty nad stejným
+ * filtrem). Hledá v týchž sloupcích jako skupina Poptávky v globálním
+ * hledání (src/hledani.js). Čte alias p.
+ */
+export function podminkaPoptavek(sql, { q = '', shopId = null, zdroj = '', kontakt = '', firma = '' } = {}) {
+  const kde = [];
+  if (q) {
+    const vzor = `%${q}%`;
+    const cislice = q.replace(/\D/g, '');
+    const vzorTelefonu = cislice.length >= 3 ? `%${cislice}%` : null;
+    kde.push(sql`(p.cislo ILIKE ${vzor} OR p.jmeno ILIKE ${vzor} OR p.email ILIKE ${vzor}
+                  OR p.telefon ILIKE ${vzor} OR p.firma ILIKE ${vzor} OR p.nazev ILIKE ${vzor}
+                  OR (${vzorTelefonu}::text IS NOT NULL
+                      AND regexp_replace(p.telefon, '\\D', '', 'g') LIKE ${vzorTelefonu}))`);
+  }
+  if (shopId) kde.push(sql`p.shop_id = ${shopId}`);
+  if (zdroj) kde.push(sql`p.zdroj = ${zdroj}`);
+  if (kontakt) kde.push(sql`p.crm_contact_id = ${kontakt}`);
+  if (firma) kde.push(sql`p.crm_company_id = ${firma}`);
+  return kde;
+}
+
+function podminkaZalozky(sql, zalozka, dnes) {
+  switch (zalozka) {
+    case 'nove':         return sql`p.stav = 'nova'`;
+    case 'rozpracovane': return sql`p.stav = ANY(${ROZPRACOVANE})`;
+    case 'uzavrene':     return sql`p.stav = ANY(${UZAVRENE})`;
+    case 'ke-smazani':   return sql`p.smazat_po <= ${dnes}::date`;
+    default:             return null;
+  }
+}
+
+function kde(sql, casti) {
+  const platne = casti.filter(Boolean);
+  return platne.length ? platne.reduce((a, b) => sql`${a} AND ${b}`, sql`WHERE TRUE`) : sql``;
+}
+
+/** Počty záložek nad společným filtrem: { nove, rozpracovane, uzavrene, 'ke-smazani', vse }. */
+export async function poctyZalozek(sql, filtry, dnes) {
+  const [r] = await sql`
+    SELECT COUNT(*) FILTER (WHERE p.stav = 'nova')::int                  AS nove,
+           COUNT(*) FILTER (WHERE p.stav = ANY(${ROZPRACOVANE}))::int    AS rozpracovane,
+           COUNT(*) FILTER (WHERE p.stav = ANY(${UZAVRENE}))::int        AS uzavrene,
+           COUNT(*) FILTER (WHERE p.smazat_po <= ${dnes}::date)::int     AS ke_smazani,
+           COUNT(*)::int                                                AS vse
+      FROM poptavky p
+      ${kde(sql, podminkaPoptavek(sql, filtry))}
+  `;
+  return { nove: r.nove, rozpracovane: r.rozpracovane, uzavrene: r.uzavrene, 'ke-smazani': r.ke_smazani, vse: r.vse };
+}
+
+/** Stránka seznamu. ORDER BY končí id, jinak by stránkování mohlo řádek přeskočit. */
+export async function poptavkyPrehled(sql, filtry, { zalozka, dnes, limit, offset }) {
+  return sql`
+    SELECT p.id, p.cislo, p.shop_id, p.zdroj, p.typ, p.nazev, p.stav, p.jmeno, p.email,
+           p.telefon, p.firma, p.prijato_at, p.smazat_po, p.shop_order_id,
+           (SELECT COUNT(*)::int FROM attachments a WHERE a.poptavka_id = p.id) AS priloh
+      FROM poptavky p
+      ${kde(sql, [...podminkaPoptavek(sql, filtry), podminkaZalozky(sql, zalozka, dnes)])}
+     ORDER BY p.prijato_at DESC, p.id DESC
+     LIMIT ${limit} OFFSET ${offset}
+  `;
+}
+
+/** Počet řádků seznamu pro stránkování (filtr i záložka). */
+export async function pocetPoptavek(sql, filtry, { zalozka, dnes }) {
+  const [r] = await sql`
+    SELECT COUNT(*)::int AS pocet FROM poptavky p
+      ${kde(sql, [...podminkaPoptavek(sql, filtry), podminkaZalozky(sql, zalozka, dnes)])}
+  `;
+  return r.pocet;
+}
+
+/** Počty po e-shopech na dlaždice: { celkem: {celkem, nove}, [shopId]: {…} }. */
+export async function souhrnyEshopu(sql) {
+  const radky = await sql`
+    SELECT shop_id, COUNT(*)::int AS celkem, COUNT(*) FILTER (WHERE stav = 'nova')::int AS nove
+      FROM poptavky GROUP BY shop_id
+  `;
+  const souhrny = { celkem: { celkem: 0, nove: 0 } };
+  for (const r of radky) {
+    souhrny.celkem.celkem += r.celkem;
+    souhrny.celkem.nove += r.nove;
+    if (r.shop_id !== null) souhrny[r.shop_id] = { celkem: r.celkem, nove: r.nove };
+  }
+  return souhrny;
+}
+
+/** Jedna poptávka se vším, co detail ukazuje. Null, když neexistuje. */
+export async function poptavkaDetail(sql, id) {
+  const [poptavka] = await sql`
+    SELECT p.*,
+           s.name AS eshop_nazev, s.slug AS eshop_slug, s.active AS eshop_aktivni,
+           COALESCE(sp.vyrobni_kroky, FALSE) AS vyrobni_kroky,
+           COALESCE(sp.uchovani_mesicu, 12) AS uchovani_mesicu,
+           c.first_name AS kontakt_jmeno, c.last_name AS kontakt_prijmeni, c.email AS kontakt_email,
+           f.name AS crm_firma,
+           o.order_number AS objednavka_cislo, o.status AS objednavka_stav,
+           v.first_name AS vyrizuje_jmeno, v.last_name AS vyrizuje_prijmeni, v.public_id AS vyrizuje_public_id
+      FROM poptavky p
+      LEFT JOIN shops s           ON s.id = p.shop_id
+      LEFT JOIN shop_poptavky sp  ON sp.shop_id = p.shop_id
+      LEFT JOIN crm_contacts c    ON c.id = p.crm_contact_id
+      LEFT JOIN crm_companies f   ON f.id = p.crm_company_id
+      LEFT JOIN shop_orders o     ON o.id = p.shop_order_id
+      LEFT JOIN users v           ON v.id = p.vyrizuje
+     WHERE p.id = ${id}
+  `;
+  if (!poptavka) return null;
+  const [polozky, soubory, udalosti] = await Promise.all([
+    sql`SELECT id, poradi, sku, nazev, pocet, cena_za_kus, poznamka
+          FROM poptavky_polozky WHERE poptavka_id = ${id} ORDER BY poradi, id`,
+    sql`SELECT id, path, original_name, mime, size, category, sort_order
+          FROM attachments WHERE poptavka_id = ${id} ORDER BY sort_order, id`,
+    sql`SELECT u.id, u.druh, u.text, u.detail, u.created_at,
+               k.first_name AS kdo_jmeno, k.last_name AS kdo_prijmeni
+          FROM poptavky_udalosti u LEFT JOIN users k ON k.id = u.created_by
+         WHERE u.poptavka_id = ${id} ORDER BY u.created_at DESC, u.id DESC`,
+  ]);
+  return { poptavka, polozky, soubory, udalosti };
+}
+
+/** Součet řádků nabídky v celých korunách s DPH. */
+export function soucetRadku(polozky) {
+  return (polozky || []).reduce((s, p) => s + Number(p.pocet) * Number(p.cena_za_kus ?? p.cenaZaKus ?? 0), 0);
+}

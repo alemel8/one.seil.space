@@ -257,7 +257,7 @@ export function markMissingAttachments(rows) {
 
 // ── Přílohy navázané na záznam ────────────────────────────────
 // Tabulka attachments drží vlastníka „výlučným obloukem": vyplněný je právě
-// jeden z pěti sloupců. Tady je jediné místo, kde se překládá název entity
+// jeden ze šesti sloupců. Tady je jediné místo, kde se překládá název entity
 // na sloupec – routy ani šablony to vědět nemusí.
 
 export const ATTACHMENT_OWNERS = Object.freeze({
@@ -266,6 +266,7 @@ export const ATTACHMENT_OWNERS = Object.freeze({
   payroll_item: 'payroll_item_id',
   document:     'document_id',
   task:         'task_id',
+  poptavka:     'poptavka_id',
 });
 
 function ownerColumn(owner) {

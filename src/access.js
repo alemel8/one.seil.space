@@ -46,6 +46,8 @@ export const ACCESS_SECTIONS = [
     label: 'Účetnictví',
     items: [
       { key: 'ucetnictvi.prehled',         label: 'Finanční přehled', path: '/ucetnictvi/prehled' },
+      // Poptávky nesou osobní údaje zákazníků; výchozí práva převzala z Přijatých objednávek (migrace 058).
+      { key: 'ucetnictvi.poptavky',        label: 'Poptávky',         path: '/ucetnictvi/poptavky' },
       { key: 'ucetnictvi.objednavky',      label: 'Přijaté objednávky', path: '/ucetnictvi/objednavky', extraPaths: ['/ucetnictvi/migrace'] },
       // Dřív Fakturační podklady v Lidé & Kultura (klíč lide.podklady, migrace 054).
       // Částky jsou výdělky konkrétních lidí, proto zůstává jen pro správce.

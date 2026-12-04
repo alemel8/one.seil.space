@@ -14,8 +14,11 @@ const TONY = new Map(Object.entries({
   'Aktivní': 'ok', 'Pozastaveno': 'varovani', 'Dokončeno': 'ok', 'Archivováno': 'neutral', 'Ukončená': 'neutral',
   // Firmy podle ARES (src/ares.js); Neaktivní zůstává neutrální
   'Zaniklá': 'chyba',
-  // Upomínky
+  // Upomínky (zrusena platí i pro Zrušenou poptávku)
   ceka: 'varovani', odeslana: 'ok', zrusena: 'neutral',
+  // Poptávky (src/poptavky.js)
+  nova: 'varovani', domlouva_se: 'info', nabidka_odeslana: 'info', objednana: 'ok',
+  prize_odeslana: 'info', poslat_zakaznikovi: 'varovani', odeslana_zakaznikovi: 'info', hotova: 'ok',
 }));
 
 export function tonStavu(stav) {
