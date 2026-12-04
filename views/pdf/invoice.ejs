@@ -2,87 +2,98 @@
 <html lang="cs">
 <head>
 <meta charset="UTF-8">
+<%
+  // Jedna měna pro položky i součty: CZK jako „Kč“, jinak kód (EUR).
+  // Dřív měly položky napevno „Kč“ i na faktuře v eurech.
+  const mena = !invoice.currency || invoice.currency === 'CZK' ? 'Kč' : invoice.currency;
+  const castka = (n) => Number(n).toLocaleString('cs-CZ', { minimumFractionDigits: 2 }) + ' ' + mena;
+  const odberatel = invoice.client_name || [invoice.first_name, invoice.last_name].filter(Boolean).join(' ');
+  // Rekapitulace DPH (§ 29 ZDPH: základ, sazba a daň za každou sazbu). Při jediné
+  // sazbě to celé řekne součet vpravo („DPH 21 %“), tabulka jen při víc sazbách.
+  const sazby = vatSummary || [];
+  const jednaSazba = sazby.length === 1 ? sazby[0] : null;
+%>
 <style>
+  /* Minimalistický doklad: černobílý, tenké linky, žádné barevné plochy.
+     Barvu nese jen stav dokladu a u e-shopu název značky. */
   * { margin:0; padding:0; box-sizing:border-box; }
-  body { font-family: 'Helvetica Neue', Arial, sans-serif; font-size:10pt; color:#1a1a1a; }
+  html, body { background:#fff; }
+  body { font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; font-size:9.5pt; line-height:1.5;
+         color:#111; font-variant-numeric: tabular-nums; }
+  .page { padding-bottom:22mm; }
 
+  .popis { font-size:7.5pt; letter-spacing:0.08em; text-transform:uppercase; color:#888; margin-bottom:3px; }
+  .slabe { color:#666; }
 
   /* Hlavička */
-  .header { display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:32px; }
-  .company-logo { font-size:22pt; font-weight:700; color:#0F7E89; letter-spacing:-0.5px; }
+  .header { display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:44px; }
+  .vystavitel { font-size:13pt; font-weight:600; letter-spacing:-0.01em; }
   .brand-logo { display:flex; align-items:center; gap:10px; }
-  .brand-logo img { height:34px; width:auto; }
-  .brand-logo .brand-name { font-size:20pt; font-weight:700; letter-spacing:-0.5px; }
-  .invoice-title { text-align:right; }
-  .invoice-title h1 { font-size:18pt; font-weight:700; color:#1a1a1a; margin-bottom:4px; }
-  .invoice-title .number { font-size:14pt; color:#0F7E89; font-weight:600; }
+  .brand-logo img { height:28px; width:auto; }
+  .brand-logo .brand-name { font-size:15pt; font-weight:600; letter-spacing:-0.01em; }
+  .doklad { text-align:right; }
+  .doklad h1 { font-size:8pt; font-weight:500; letter-spacing:0.12em; color:#888; margin-bottom:2px; }
+  .doklad .cislo { font-size:20pt; font-weight:300; letter-spacing:-0.01em; line-height:1.1; }
+  .stav { display:inline-block; margin-top:8px; font-size:7.5pt; font-weight:600; letter-spacing:0.12em; }
+  .stav-k-uhrade, .stav-dobirka { color:#666; }
+  .stav-zaplaceno { color:#15803d; }
+  .stav-po-splatnosti { color:#b91c1c; }
 
-  /* Adresy */
-  .addresses { display:flex; gap:40px; margin-bottom:32px; }
-  .address-block { flex:1; }
-  .address-block h4 { font-size:8pt; text-transform:uppercase; letter-spacing:0.5px; color:#6b7280; margin-bottom:8px; border-bottom:1px solid #e5e7eb; padding-bottom:4px; }
-  .address-block .company-name { font-weight:600; font-size:11pt; margin-bottom:4px; }
-  .address-block p { line-height:1.6; color:#374151; }
-  .address-block .ico { margin-top:6px; font-size:9pt; color:#6b7280; }
+  /* Strany */
+  .strany { display:flex; gap:48px; margin-bottom:32px; }
+  .strana { flex:1; }
+  .strana .nazev { font-weight:600; font-size:10.5pt; margin-bottom:2px; }
+  .strana .identifikace { margin-top:6px; color:#666; font-size:8.5pt; }
 
-  /* Metadata faktury */
-  .meta-table { width:100%; margin-bottom:28px; border-collapse:collapse; }
-  .meta-table td { padding:5px 8px; font-size:9.5pt; }
-  .meta-table .label { color:#6b7280; width:140px; }
-  .meta-table .value { font-weight:500; }
-  .meta-table tr:nth-child(odd) td { background:#f9fafb; }
+  /* Údaje dokladu v jednom řádku */
+  .udaje { display:flex; flex-wrap:wrap; align-items:flex-end; gap:12px 20px; padding:14px 0; margin-bottom:28px;
+           border-top:0.5pt solid #ddd; border-bottom:0.5pt solid #ddd; }
+  .udaj .hodnota { font-weight:500; }
 
   /* Položky */
-  .items-table { width:100%; border-collapse:collapse; margin-bottom:24px; }
-  .items-table th { background:#0F7E89; color:#FFFFFF; padding:8px 10px; text-align:left; font-size:9pt; font-weight:600; }
-  .items-table th:last-child, .items-table td:last-child { text-align:right; }
-  .items-table th:nth-child(2), .items-table td:nth-child(2) { text-align:center; }
-  .items-table td { padding:7px 10px; border-bottom:1px solid #f3f4f6; font-size:9.5pt; }
-  .items-table tr:nth-child(even) td { background:#f9fafb; }
+  .polozky { width:100%; border-collapse:collapse; margin-bottom:20px; }
+  .polozky th { font-size:7.5pt; font-weight:500; letter-spacing:0.08em; text-transform:uppercase; color:#888;
+                text-align:left; padding:0 8px 8px; border-bottom:0.5pt solid #111; }
+  .polozky td { padding:9px 8px; border-bottom:0.5pt solid #e5e5e5; vertical-align:top; }
+  .polozky th:first-child, .polozky td:first-child { padding-left:0; }
+  .polozky th:last-child, .polozky td:last-child { padding-right:0; }
+  .polozky .cislo-sl { text-align:right; white-space:nowrap; }
+  .polozky .stred { text-align:center; white-space:nowrap; }
 
-  /* Souhrn */
-  .summary { margin-left:auto; width:260px; }
-  .summary-row { display:flex; justify-content:space-between; padding:5px 0; font-size:9.5pt; }
-  .summary-row.total { border-top:2px solid #0F7E89; margin-top:8px; padding-top:8px; font-size:12pt; font-weight:700; color:#0F7E89; }
-  .summary-row .label { color:#6b7280; }
+  /* Rekapitulace DPH a součet */
+  .souhrn { display:flex; justify-content:space-between; align-items:flex-start; gap:40px; margin-bottom:36px; }
+  .dph { border-collapse:collapse; font-size:8.5pt; color:#666; }
+  .dph th { font-size:7.5pt; font-weight:500; letter-spacing:0.08em; text-transform:uppercase; color:#888;
+            text-align:right; padding:0 0 4px 18px; }
+  .dph td { text-align:right; padding:2px 0 2px 18px; }
+  .dph th:first-child, .dph td:first-child { text-align:left; padding-left:0; }
+  .soucet { margin-left:auto; width:250px; }
+  .soucet-radek { display:flex; justify-content:space-between; padding:3px 0; }
+  .soucet-radek .slabe { color:#888; }
+  .soucet-radek.celkem { border-top:0.5pt solid #111; margin-top:8px; padding-top:10px; align-items:baseline; }
+  .soucet-radek.celkem span:first-child { font-size:9pt; font-weight:500; }
+  .soucet-radek.celkem span:last-child { font-size:16pt; font-weight:600; letter-spacing:-0.01em; }
 
-  /* DPH tabulka */
-  .vat-table { width:100%; border-collapse:collapse; margin-bottom:20px; font-size:9pt; }
-  .vat-table th { background:#f3f4f6; padding:5px 8px; text-align:right; color:#6b7280; font-weight:600; }
-  .vat-table th:first-child { text-align:left; }
-  .vat-table td { padding:4px 8px; text-align:right; border-bottom:1px solid #f3f4f6; }
-  .vat-table td:first-child { text-align:left; }
+  /* Platba */
+  .platba { display:flex; justify-content:space-between; align-items:flex-start; gap:24px;
+            padding-top:14px; border-top:0.5pt solid #ddd; margin-bottom:20px; }
+  .platba h4 { font-size:7.5pt; font-weight:500; letter-spacing:0.08em; text-transform:uppercase; color:#888; margin-bottom:8px; }
+  .platba-udaje { display:grid; grid-template-columns:auto auto; gap:2px 28px; }
+  .platba-udaje .slabe { color:#888; }
+  .platba-qr { text-align:center; flex:0 0 auto; }
+  .platba-qr img { width:84px; height:84px; display:block; }
+  .platba-qr .popis { margin:4px 0 0; }
 
-  /* Platební info */
-  .payment-info { background:#E3FBFB; border:1px solid #14E6E6; border-radius:6px; padding:12px 16px; margin-bottom:20px;
-                  display:flex; justify-content:space-between; align-items:flex-start; gap:20px; }
-  .payment-info > .payment-info-body { flex:1; }
-  .payment-qr { text-align:center; flex:0 0 auto; }
-  .payment-qr img { width:90px; height:90px; display:block; }
-  .payment-qr-label { font-size:8pt; color:#6b7280; margin-top:3px; }
-  .payment-info h4 { color:#0F7E89; font-size:9pt; margin-bottom:6px; text-transform:uppercase; letter-spacing:0.5px; }
-  .payment-info-grid { display:grid; grid-template-columns:1fr 1fr; gap:4px 20px; }
-  .payment-info-grid div { font-size:9.5pt; }
-  .payment-info-grid .label { color:#6b7280; font-size:8.5pt; }
+  .poznamka { font-size:8pt; color:#888; margin-bottom:12px; }
 
-  /* Patička
-     position:fixed ji Chrome při tisku zopakuje na spodku každé stránky.
-     Obsah nad ní si drží odstup přes padding-bottom na .page, jinak by na
-     plné stránce poslední řádek tabulky zmizel pod ní. */
-  .footer { position:fixed; bottom:0; left:0; right:0;
-            padding-top:10px; border-top:1px solid #e5e7eb;
-            font-size:8.5pt; color:#9ca3af; text-align:center; background:#fff; }
-  .page { padding-bottom:26mm; }
-
-  .badge-paid { display:inline-block; background:#dcfce7; color:#166534; padding:2px 8px; border-radius:4px; font-size:9pt; font-weight:600; }
-  .badge-unpaid { display:inline-block; background:#fef3c7; color:#92400e; padding:2px 8px; border-radius:4px; font-size:9pt; font-weight:600; }
-  .badge-overdue { display:inline-block; background:#fee2e2; color:#991b1b; padding:2px 8px; border-radius:4px; font-size:9pt; font-weight:600; }
+  /* Patička: position:fixed ji Chrome při tisku zopakuje na spodku každé
+     stránky; .page si drží odstup, aby pod ní nezmizel poslední řádek. */
+  .footer { position:fixed; bottom:0; left:0; right:0; font-size:7.5pt; color:#999; background:#fff; }
 </style>
 </head>
 <body>
 <div class="page">
 
-  <!-- Hlavička -->
   <div class="header">
     <div>
       <%# Doklad k objednávce nese v záhlaví značku e-shopu, u kterého zákazník
@@ -91,128 +102,105 @@
       <% if (brand) { %>
         <div class="brand-logo">
           <% if (brand.logo_mark_url) { %><img src="<%= brand.logo_mark_url %>" alt=""><% } %>
-          <span class="brand-name" style="color:<%= brand.color_primary || '#0F7E89' %>"><%= brand.name %></span>
+          <span class="brand-name" style="color:<%= brand.color_primary || '#111' %>"><%= brand.name %></span>
         </div>
       <% } else { %>
-        <div class="company-logo"><%= issuer.name || 'one.seil.space' %></div>
-        <p style="color:#6b7280;font-size:9pt;margin-top:4px;"><%= issuer.address %>, <%= issuer.zip %> <%= issuer.city %></p>
+        <div class="vystavitel"><%= issuer.name || 'one.seil.space' %></div>
       <% } %>
     </div>
-    <div class="invoice-title">
+    <div class="doklad">
       <h1><%= invoice.type === 'proforma' ? 'ZÁLOHOVÁ FAKTURA' : 'FAKTURA' %></h1>
-      <div class="number"><%= invoice.number %></div>
-      <div style="margin-top:8px;">
-        <%# Razítko řídí `uhrada` z renderInvoiceHtml() (zobrazeniUhrady() v
-            src/danovy-doklad.js). Dobírka razítko ZAPLACENO nedostane, i když
-            je objednávka vyřízená: zákazník platí až při převzetí a nevyzvednutá
-            zásilka by nechala „zaplacený“ doklad bez peněz. Ani PO SPLATNOSTI –
-            u dobírky to znamená, že ji ještě nikdo nespároval s penězi od
-            Zásilkovny, ne že zákazník dluží. %>
-        <% if (uhrada.zaplaceno) { %>
-          <span class="badge-paid">ZAPLACENO</span>
-        <% } else if (uhrada.dobirka) { %>
-          <span class="badge-unpaid">DOBÍRKA</span>
-        <% } else if (invoice.status === 'Po splatnosti') { %>
-          <span class="badge-overdue">PO SPLATNOSTI</span>
-        <% } else { %>
-          <span class="badge-unpaid">K ÚHRADĚ</span>
-        <% } %>
-      </div>
+      <div class="cislo"><%= invoice.number %></div>
+      <%# Stav řídí `uhrada` z renderInvoiceHtml() (zobrazeniUhrady() v
+          src/danovy-doklad.js). Dobírka ZAPLACENO nedostane, i když je
+          objednávka vyřízená: zákazník platí až při převzetí a nevyzvednutá
+          zásilka by nechala „zaplacený“ doklad bez peněz. Ani PO SPLATNOSTI –
+          u dobírky to znamená, že ji ještě nikdo nespároval s penězi od
+          Zásilkovny, ne že zákazník dluží. %>
+      <% if (uhrada.zaplaceno) { %>
+        <div class="stav stav-zaplaceno">ZAPLACENO</div>
+      <% } else if (uhrada.dobirka) { %>
+        <div class="stav stav-dobirka">DOBÍRKA</div>
+      <% } else if (invoice.status === 'Po splatnosti') { %>
+        <div class="stav stav-po-splatnosti">PO SPLATNOSTI</div>
+      <% } else { %>
+        <div class="stav stav-k-uhrade">K ÚHRADĚ</div>
+      <% } %>
     </div>
   </div>
 
-  <!-- Adresy -->
-  <div class="addresses">
-    <div class="address-block">
-      <h4>Dodavatel</h4>
-      <div class="company-name"><%= issuer.name %></div>
-      <p>
+  <div class="strany">
+    <div class="strana">
+      <div class="popis">Dodavatel</div>
+      <div class="nazev"><%= issuer.name %></div>
+      <div>
         <%= issuer.address %><br>
         <%= issuer.zip %> <%= issuer.city %><br>
         <%= issuer.country || 'Česká republika' %>
-      </p>
-      <% if (issuer.ico) { %>
-      <div class="ico">
-        IČO: <strong><%= issuer.ico %></strong>
-        <% if (issuer.dic) { %> &nbsp;|&nbsp; DIČ: <strong><%= issuer.dic %></strong><% } %>
       </div>
+      <% if (issuer.ico) { %>
+      <div class="identifikace">IČO <%= issuer.ico %><% if (issuer.dic) { %> · DIČ <%= issuer.dic %><% } %></div>
       <% } %>
     </div>
 
-    <div class="address-block">
-      <h4>Odběratel</h4>
-      <div class="company-name"><%= invoice.client_name || (invoice.first_name + ' ' + invoice.last_name).trim() %></div>
-      <p>
+    <div class="strana">
+      <div class="popis">Odběratel</div>
+      <div class="nazev"><%= odberatel %></div>
+      <div>
         <% if (invoice.client_address) { %><%= invoice.client_address %><br><% } %>
         <% if (invoice.client_zip || invoice.client_city) { %><%= invoice.client_zip %> <%= invoice.client_city %><br><% } %>
         <%= invoice.client_country || 'Česká republika' %>
-      </p>
-      <% if (invoice.client_ico) { %>
-      <div class="ico">
-        IČO: <strong><%= invoice.client_ico %></strong>
-        <% if (invoice.client_dic) { %> &nbsp;|&nbsp; DIČ: <strong><%= invoice.client_dic %></strong><% } %>
       </div>
+      <% if (invoice.client_ico) { %>
+      <div class="identifikace">IČO <%= invoice.client_ico %><% if (invoice.client_dic) { %> · DIČ <%= invoice.client_dic %><% } %></div>
       <% } %>
     </div>
   </div>
 
-  <!-- Metadata -->
   <%# Všechna data přes ceskeDatum(), ne toLocaleDateString(): to čte datum
       v pásmu procesu a na stroji západně od UTC by vystavení a splatnost
-      ukázalo o den dřív než DUZP o řádek níž. Dobírka se neplatí do data
-      splatnosti, ale při převzetí – datum v databázi slouží jen obsluze. %>
-  <table class="meta-table">
-    <tr>
-      <td class="label">Datum vystavení</td>
-      <td class="value"><%= ceskeDatum(invoice.issue_date) %></td>
-      <td class="label" style="padding-left:40px;">Datum splatnosti</td>
-      <td class="value"><%= uhrada.dobirka ? 'Při převzetí' : (invoice.due_date ? ceskeDatum(invoice.due_date) : 'Ihned') %></td>
-    </tr>
-    <%# Daňový doklad musí nést den plnění nebo přijetí úplaty, liší-li se ode
-        dne vystavení (§ 29 odst. 1 písm. h ZDPH). Tiskne se vždy, i když je
-        shodný – čtenář pak nemusí domýšlet, co znamená chybějící řádek.
-        Zálohová faktura daňovým dokladem není, `uhrada.duzp` je u ní prázdné. %>
-    <% if (uhrada.duzp) { %>
-    <tr>
-      <td class="label">Datum uskutečnění zdanitelného plnění</td>
-      <td class="value" colspan="3"><%= ceskeDatum(uhrada.duzp) %></td>
-    </tr>
-    <% } %>
-    <tr>
-      <td class="label">Forma platby</td>
-      <td class="value"><%= uhrada.formaPlatby %></td>
-      <td class="label" style="padding-left:40px;">Variabilní symbol</td>
-      <td class="value"><%= vs || invoice.number %></td>
-    </tr>
-    <% if (invoice.order_number) { %>
-    <tr>
-      <td class="label">Číslo objednávky</td>
-      <td class="value" colspan="3"><%= invoice.order_number %></td>
-    </tr>
-    <% } %>
-  </table>
+      ukázalo o den dřív než DUZP vedle. Dobírka se neplatí do data
+      splatnosti, ale při převzetí – datum v databázi slouží jen obsluze.
 
-  <!-- Položky -->
-  <table class="items-table">
+      Daňový doklad musí nést den plnění nebo přijetí úplaty, liší-li se ode
+      dne vystavení (§ 29 odst. 1 písm. h ZDPH). Tiskne se vždy, i když je
+      shodný – čtenář pak nemusí domýšlet, co znamená chybějící údaj. Nadpis
+      celým názvem potvrdil majitel s účetní (docs/moduly.md), měnit jen po
+      dohodě; zalomení na dva řádky je jen kvůli šířce.
+      Zálohová faktura daňovým dokladem není, `uhrada.duzp` je u ní prázdné. %>
+  <div class="udaje">
+    <div class="udaj"><div class="popis">Vystaveno</div><div class="hodnota"><%= ceskeDatum(invoice.issue_date) %></div></div>
+    <% if (uhrada.duzp) { %>
+    <div class="udaj"><div class="popis">Datum uskutečnění<br>zdanitelného plnění</div><div class="hodnota"><%= ceskeDatum(uhrada.duzp) %></div></div>
+    <% } %>
+    <div class="udaj"><div class="popis">Splatnost</div><div class="hodnota"><%= uhrada.dobirka ? 'Při převzetí' : (invoice.due_date ? ceskeDatum(invoice.due_date) : 'Ihned') %></div></div>
+    <div class="udaj"><div class="popis">Forma platby</div><div class="hodnota"><%= uhrada.formaPlatby %></div></div>
+    <div class="udaj"><div class="popis">Variabilní symbol</div><div class="hodnota"><%= vs || invoice.number %></div></div>
+    <% if (invoice.order_number) { %>
+    <div class="udaj"><div class="popis">Číslo objednávky</div><div class="hodnota"><%= invoice.order_number %></div></div>
+    <% } %>
+  </div>
+
+  <table class="polozky">
     <thead>
       <tr>
-        <th style="width:50%;">Popis</th>
-        <th style="width:10%;">Množství</th>
-        <th style="width:8%;">MJ</th>
-        <th style="width:14%;">Cena/MJ</th>
-        <th style="width:8%;">DPH %</th>
-        <th style="width:10%;">Celkem</th>
+        <th style="width:46%;">Popis</th>
+        <th class="stred" style="width:9%;">Množství</th>
+        <th class="stred" style="width:7%;">MJ</th>
+        <th class="cislo-sl" style="width:15%;">Cena/MJ</th>
+        <th class="stred" style="width:8%;">DPH</th>
+        <th class="cislo-sl" style="width:15%;">Celkem</th>
       </tr>
     </thead>
     <tbody>
       <% items.forEach(item => { %>
       <tr>
         <td><%= item.name %></td>
-        <td style="text-align:center;"><%= item.quantity %></td>
-        <td style="text-align:center;"><%= item.unit || 'ks' %></td>
-        <td style="text-align:right;"><%= Number(item.price_per_unit).toLocaleString('cs-CZ', {minimumFractionDigits:2}) %> Kč</td>
-        <td style="text-align:center;"><%= item.vat_rate %> %</td>
-        <td style="text-align:right;font-weight:500;"><%= Number(item.total).toLocaleString('cs-CZ', {minimumFractionDigits:2}) %> Kč</td>
+        <td class="stred"><%= item.quantity %></td>
+        <td class="stred"><%= item.unit || 'ks' %></td>
+        <td class="cislo-sl"><%= castka(item.price_per_unit) %></td>
+        <td class="stred"><%= item.vat_rate %> %</td>
+        <td class="cislo-sl"><%= castka(item.total) %></td>
       </tr>
       <% }) %>
       <%# Faktury bez rozpisu (import z POHODY) – ať tabulka není prázdná %>
@@ -221,107 +209,75 @@
            const rate = base ? Math.round((Number(invoice.vat_amount) || 0) / base * 100) : 0; %>
       <tr>
         <td><%= invoice.notes || 'Fakturovaná částka' %></td>
-        <td style="text-align:center;">1</td>
-        <td style="text-align:center;">ks</td>
-        <td style="text-align:right;"><%= base.toLocaleString('cs-CZ', {minimumFractionDigits:2}) %> Kč</td>
-        <td style="text-align:center;"><%= rate %> %</td>
-        <td style="text-align:right;font-weight:500;"><%= Number(invoice.total_amount).toLocaleString('cs-CZ', {minimumFractionDigits:2}) %> Kč</td>
+        <td class="stred">1</td>
+        <td class="stred">ks</td>
+        <td class="cislo-sl"><%= castka(base) %></td>
+        <td class="stred"><%= rate %> %</td>
+        <td class="cislo-sl"><%= castka(invoice.total_amount) %></td>
       </tr>
       <% } %>
     </tbody>
   </table>
 
-  <!-- DPH souhrn + celkem -->
-  <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:24px;">
-
-    <!-- DPH tabulka -->
-    <% if (vatSummary && vatSummary.length > 0) { %>
-    <div style="width:320px;">
-      <table class="vat-table">
-        <thead>
-          <tr><th>Sazba DPH</th><th>Základ</th><th>DPH</th><th>Celkem</th></tr>
-        </thead>
-        <tbody>
-          <% vatSummary.forEach(vs => { %>
-          <tr>
-            <td><%= vs.rate %> %</td>
-            <td><%= Number(vs.base).toLocaleString('cs-CZ', {minimumFractionDigits:2}) %> Kč</td>
-            <td><%= Number(vs.vat).toLocaleString('cs-CZ', {minimumFractionDigits:2}) %> Kč</td>
-            <%# Dopočet je pojistka, ne oprava: zdrojem pravdy je calcVatSummary(). %>
-            <td><%= Number(vs.total ?? (Number(vs.base) + Number(vs.vat))).toLocaleString('cs-CZ', {minimumFractionDigits:2}) %> Kč</td>
-          </tr>
-          <% }) %>
-        </tbody>
-      </table>
-    </div>
+  <div class="souhrn">
+    <% if (sazby.length > 1) { %>
+    <table class="dph">
+      <thead>
+        <tr><th>Sazba DPH</th><th>Základ</th><th>DPH</th><th>Celkem</th></tr>
+      </thead>
+      <tbody>
+        <% sazby.forEach(sazba => { %>
+        <tr>
+          <td><%= sazba.rate %> %</td>
+          <td><%= castka(sazba.base) %></td>
+          <td><%= castka(sazba.vat) %></td>
+          <%# Dopočet je pojistka, ne oprava: zdrojem pravdy je calcVatSummary(). %>
+          <td><%= castka(sazba.total ?? (Number(sazba.base) + Number(sazba.vat))) %></td>
+        </tr>
+        <% }) %>
+      </tbody>
+    </table>
     <% } %>
 
-    <!-- Celkem -->
-    <div class="summary">
-      <div class="summary-row">
-        <span class="label">Základ daně celkem</span>
-        <span><%= Number(invoice.amount).toLocaleString('cs-CZ', {minimumFractionDigits:2}) %> <%= invoice.currency || 'Kč' %></span>
-      </div>
-      <div class="summary-row">
-        <span class="label">DPH celkem</span>
-        <span><%= Number(invoice.vat_amount).toLocaleString('cs-CZ', {minimumFractionDigits:2}) %> <%= invoice.currency || 'Kč' %></span>
-      </div>
-      <div class="summary-row total">
+    <div class="soucet">
+      <div class="soucet-radek"><span class="slabe">Základ daně</span><span><%= castka(invoice.amount) %></span></div>
+      <div class="soucet-radek"><span class="slabe"><%= jednaSazba ? `DPH ${jednaSazba.rate} %` : 'DPH' %></span><span><%= castka(invoice.vat_amount) %></span></div>
+      <div class="soucet-radek celkem">
         <%# Dobírka se platí dopravci při převzetí, ne na účet do data splatnosti. %>
-        <span><%= uhrada.zaplaceno ? 'CELKEM' : (uhrada.dobirka ? 'K ÚHRADĚ DOBÍRKOU' : 'K ÚHRADĚ') %></span>
-        <span><%= Number(invoice.total_amount).toLocaleString('cs-CZ', {minimumFractionDigits:2}) %> <%= invoice.currency || 'Kč' %></span>
+        <span><%= uhrada.zaplaceno ? 'Celkem' : (uhrada.dobirka ? 'K úhradě dobírkou' : 'K úhradě') %></span>
+        <span><%= castka(invoice.total_amount) %></span>
       </div>
     </div>
   </div>
 
-  <!-- Platební info -->
   <%# Zaplacený doklad platební instrukce neuvádí. Číslo účtu a variabilní
       symbol na faktuře, která je vyřízená a uhrazená, svádí k druhé platbě –
       a u dobírky k platbě, která se nespáruje, protože peníze vybere dopravce. %>
   <% if (uhrada.dobirka) { %>
-  <div class="payment-info">
-    <div class="payment-info-body">
-      <strong>Úhrada dobírkou při převzetí zásilky</strong>
-    </div>
-  </div>
+  <div class="platba"><div>Úhrada dobírkou při převzetí zásilky</div></div>
   <% } else if (uhrada.instrukce) { %>
-  <div class="payment-info">
-    <div class="payment-info-body">
-    <h4>Platební instrukce</h4>
-    <div class="payment-info-grid">
-      <div>
-        <div class="label">Číslo účtu</div>
-        <div><strong><%= issuer.bank_account || '–' %></strong></div>
+  <div class="platba">
+    <div>
+      <h4>Platební instrukce</h4>
+      <div class="platba-udaje">
+        <span class="slabe">Číslo účtu</span><span><strong><%= issuer.bank_account || '–' %></strong></span>
+        <span class="slabe">Variabilní symbol</span><span><strong><%= vs || invoice.number %></strong></span>
+        <span class="slabe">IBAN</span><span><%= issuer.iban || '–' %></span>
+        <span class="slabe">SWIFT/BIC</span><span><%= issuer.swift || '–' %></span>
+        <% if (issuer.bank_name) { %><span class="slabe">Banka</span><span><%= issuer.bank_name %></span><% } %>
       </div>
-      <div>
-        <div class="label">IBAN</div>
-        <div><%= issuer.iban || '–' %></div>
-      </div>
-      <div>
-        <div class="label">Banka</div>
-        <div><%= issuer.bank_name || '–' %></div>
-      </div>
-      <div>
-        <div class="label">SWIFT/BIC</div>
-        <div><%= issuer.swift || '–' %></div>
-      </div>
-      <div>
-        <div class="label">Variabilní symbol</div>
-        <div><strong><%= vs || invoice.number %></strong></div>
-      </div>
-    </div>
     </div>
     <% if (qrDataUri) { %>
-    <div class="payment-qr">
+    <div class="platba-qr">
       <img src="<%= qrDataUri %>" alt="QR platba">
-      <div class="payment-qr-label">QR platba</div>
+      <div class="popis">QR platba</div>
     </div>
     <% } %>
   </div>
   <% } %>
 
   <% if (issuer.invoice_note) { %>
-  <p style="font-size:9pt;color:#6b7280;margin-bottom:16px;"><%= issuer.invoice_note %></p>
+  <p class="poznamka"><%= issuer.invoice_note %></p>
   <% } %>
 
   <!-- Patička
@@ -331,13 +287,9 @@
        (ruční, opakované, import z POHODY) se podepisují vystavitelem. -->
   <div class="footer">
     <% if (brand) { %>
-      <%= brand.name %>
-      <% if (brand.claim) { %>&nbsp;|&nbsp; <%= brand.claim %><% } %>
-      <% if (brand.support_email) { %>&nbsp;|&nbsp; <%= brand.support_email %><% } %>
+      <%= brand.name %><% if (brand.claim) { %> · <%= brand.claim %><% } %><% if (brand.support_email) { %> · <%= brand.support_email %><% } %>
     <% } else { %>
-      <%= issuer.name %> &nbsp;|&nbsp; IČO: <%= issuer.ico %>
-      <% if (issuer.dic) { %>&nbsp;|&nbsp; DIČ: <%= issuer.dic %><% } %>
-      <% if (issuer.email) { %>&nbsp;|&nbsp; <%= issuer.email %><% } %>
+      <%= issuer.name %> · IČO <%= issuer.ico %><% if (issuer.dic) { %> · DIČ <%= issuer.dic %><% } %><% if (issuer.email) { %> · <%= issuer.email %><% } %>
     <% } %>
   </div>
 
