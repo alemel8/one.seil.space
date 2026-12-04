@@ -397,6 +397,7 @@ Firmy (zákazníci, dodavatelé, …).
 | `ico`, `dic` | TEXT | |
 | `address`, `city`, `zip`, `country` | TEXT | |
 | `phone`, `email`, `website` | TEXT | |
+| `billing_email` | TEXT | Fakturační e-mail: faktury a upomínky přednostně sem, prázdné = `email` (migrace 059) |
 | `notes` | TEXT | |
 | `created_at` | TIMESTAMPTZ | |
 
@@ -471,6 +472,7 @@ fakturaci, práci a interakce (`docs/moduly.md` → Projekty).
 | `start_date` | DATE | |
 | `brand_*` | TEXT | Barvy, fonty, odkaz na brand manuál, poznámky |
 | `billing_payment_terms_days`, `billing_currency`, `billing_hourly_rate`, `billing_notes` | | Nastavení fakturace; sazba počítá hodnotu práce |
+| `billing_email` | TEXT | Fakturační e-mail projektu, přebíjí `crm_companies.billing_email`; prázdné = podle firmy (migrace 059) |
 | `notes` | TEXT | |
 
 ### `project_items`

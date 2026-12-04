@@ -68,9 +68,17 @@
       <div class="card-header"><strong>Odeslání</strong></div>
       <div class="card-body" style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
         <%- include('../../includes/pole', { pole: { label: 'E-mail pro fakturu', name: 'client_email', typ: 'email', value: sablona.client_email,
-          zobraz: sablona.client_email || 'kontaktní osoba projektu, jinak e-mail firmy', hint: 'Prázdné = kontaktní osoba projektu, jinak e-mail firmy v CRM.' } }) %>
+          zobraz: sablona.client_email ? undefined
+            : prijemce.email ? `${prijemce.email} (${ZDROJE_FAKTURACNIHO_EMAILU[prijemce.zdroj]})`
+            : 'nevyplněný, doplňte fakturační e-mail projektu nebo firmy',
+          hint: prijemceBezSablony.email
+            ? `Prázdné = ${prijemceBezSablony.email} (${ZDROJE_FAKTURACNIHO_EMAILU[prijemceBezSablony.zdroj]}).`
+            : 'Prázdné = fakturační e-mail projektu nebo firmy v CRM; zatím žádný není.' } }) %>
         <%- include('../../includes/pole', { pole: { label: 'Odeslat e-mailem', name: 'send_email', typ: 'toggle', value: sablona.send_email,
-          popisek: 'Vystavenou fakturu rovnou poslat', zobraz: sablona.send_email ? 'Ano, hned po vystavení' : 'Ne, jen vystavit' } }) %>
+          popisek: 'Vystavenou fakturu rovnou poslat',
+          zobraz: !sablona.send_email ? 'Ne, jen vystavit' : prijemce.email ? 'Ano, hned po vystavení' : 'Ano, ale chybí e-mail: faktura se jen vystaví' } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Skrytá kopie', name: 'skryta_kopie', stale: true, value: skrytaKopie,
+          zobraz: skrytaKopie || 'vypnutá' } }) %>
       </div>
     </div>
 

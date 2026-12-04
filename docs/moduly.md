@@ -611,13 +611,30 @@ upozornění (*Upozornění podle projektu* níž).
 Šablony se přestěhovaly z Účetnictví k projektu (migrace 053). Šablona nese
 `project_id` a `company_id`; **odběratele bere generátor při každém vystavení
 z firmy v CRM** (název, IČO, DIČ, adresa), údaje opsané v šabloně jsou jen
-záloha pro šablony bez firmy. E-mail: ze šablony, jinak kontaktní osoba
-projektu, jinak e-mail firmy. Faktura dostane `project_id`, `recurring_id`,
+záloha pro šablony bez firmy. E-mail vybírá `vyberFakturacniEmail()`
+(`src/fakturacni-email.js`): e-mail v šabloně → fakturační e-mail projektu
+(záložka Fakturace) → fakturační e-mail firmy (CRM, Adresa a kontakt) →
+kontaktní osoba projektu → e-mail firmy. Stejné pořadí platí pro ruční
+odeslání a upomínky (`resolveClientEmail`, kontakt uvedený na faktuře jde
+před kontakt projektu). Faktura dostane `project_id`, `recurring_id`,
 `crm_company_id` a `source = 'sablona'`. Bez řady se číslo bere z první aktivní
 řady faktur SEIL. Částky se počítají z položek znovu, uložené součty se
 nepoužívají. Migrace napojila stávající šablony a faktury jen tam, kde to bylo
 jednoznačné (IČO nebo název odpovídá právě jedné firmě, firma má právě jeden
 projekt); zbytek je na `/projekty/sablony` v sekci *Bez projektu*.
+
+**E-mail s firemní fakturou** (`firemniEmailFaktury()` v `src/email.js`,
+ruční i ze šablony, ne e-shopové): odesílatel `<firma> <no-reply@seil.cz>`
+(`MAIL_FROM` ho přebije), odpovědi na `MAIL_REPLY_TO`, jinak e-mail firmy
+z Nastavení firmy, skrytá kopie na `INVOICE_BCC` (výchozí `invoice@seil.cz`).
+Text: oslovení, „v příloze Vám zasíláme (pravidelnou měsíční) fakturu“,
+souhrn, platební údaje, poděkování, kam s dotazem a podpis. Detail šablony
+ukazuje, kam faktura odejde a s jakou kopií.
+
+Náhled: `node scripts/nahled-faktury-emailem.js <id šablony> <adresa> [YYYY-MM-DD]`
+sestaví fakturu, kterou by šablona ten den vystavila, a pošle ji s předmětem
+„NÁHLED – …“ bez skryté kopie. Databázi jen čte, číslo z řady nespotřebuje;
+`--soubory <adresář>` uloží PDF a HTML, `--neodesilat` nic nepošle.
 
 ### Aplikace na VPS (`src/aplikace.js`)
 

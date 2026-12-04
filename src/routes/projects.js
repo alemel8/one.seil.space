@@ -21,6 +21,8 @@ import { STAVY_SMLUV, TYPY_SMLUV, smlouvaZFormulare, stavSmlouvy } from '../smlo
 import { domenyProjektu, nazevDomeny, stavDomeny, wedosNastaven } from '../domeny.js';
 import { POPIS_STAVU, TON_STAVU, coolifyApiNastaveno, nasazeniPodprojektu, stahnoutHistorii } from '../nasazeni.js';
 import { hostitel } from '../aplikace.js';
+import { ZDROJE_FAKTURACNIHO_EMAILU, fakturacniEmailZFormulare, nactiPodklady, vyberFakturacniEmail } from '../fakturacni-email.js';
+import { skrytaKopieFaktur } from '../email.js';
 
 // Typy podprojektů – jediné místo pravdy pro label/ikonu/barvu, sdílené routami i views.
 export const PROJECT_TYPES = {
@@ -64,6 +66,7 @@ export const CHYBY_PROJEKTU = {
   'healthcheck-admin': 'Healthcheck může založit jen administrátor.',
   'smlouva-nazev':    'Vyplňte název smlouvy.',
   'domena-nazev':     'Zadejte doménu ve tvaru firma.cz.',
+  'fakturacni-email': 'Fakturační e-mail musí být jedna platná adresa, např. fakturace@firma.cz.',
   'domena-obsazena':  'Tahle doména už je u jiného projektu. Přeřadit ji jde v Monitoringu, Domény.',
   'coolify-api':      'Historii nasazení se z Coolify nepodařilo stáhnout. Zkontrolujte COOLIFY_API_URL a COOLIFY_API_TOKEN.',
   'coolify-kontejner': 'Podprojekt nemá vyplněný kontejner (UUID aplikace v Coolify).',
@@ -271,15 +274,20 @@ export default async function projectsRoutes(fastify) {
   fastify.get('/projekty/sablony/:sid', async (request, reply) => {
     const sablona = await nactiSablonu(request.params.sid);
     if (!sablona) return reply.code(404).send('Šablona nenalezena');
-    const [rady, faktury] = await Promise.all([
+    const [rady, faktury, podklady] = await Promise.all([
       radyFaktur(),
       sql`SELECT id, number, status, issue_date, due_date, total_amount, currency
             FROM accounting_invoices WHERE recurring_id = ${sablona.id}
            ORDER BY issue_date DESC, id DESC LIMIT 24`,
+      nactiPodklady(sql, { projektId: sablona.project_id, firmaId: sablona.project_company_id ?? sablona.company_id }),
     ]);
     return reply.view('pages/projects/sablona-detail.ejs', {
       pageTitle: sablona.name, currentPath: '/projekty', user: request.user,
       sablona, castky: castkySablony(sablona.items), rady, faktury, FREKVENCE, MENY, popisFrekvence,
+      // Kam faktura odejde – stejné pořadí jako generátor (src/recurring.js odberatel).
+      prijemce: vyberFakturacniEmail({ sablona, ...podklady }),
+      prijemceBezSablony: vyberFakturacniEmail(podklady),
+      ZDROJE_FAKTURACNIHO_EMAILU, skrytaKopie: skrytaKopieFaktur(),
       chyba: CHYBY_PROJEKTU[request.query.error] ?? null,
       saved: request.query.saved === '1',
       rezimUprav: rezimUprav(request.query),
@@ -505,6 +513,10 @@ export default async function projectsRoutes(fastify) {
     return reply.view('pages/projects/detail.ejs', {
       pageTitle: project.name, currentPath: '/projekty', user: request.user,
       project, firma: firma ?? {}, kontakt, contacts, items, healthchecks: healthcheckySeznam, shops,
+      // Fakturační e-mail: co platí teď a co by platilo bez vlastní adresy projektu.
+      fakturacni: vyberFakturacniEmail({ projekt: project, firma, kontakt }),
+      fakturacniBezProjektu: vyberFakturacniEmail({ firma, kontakt }),
+      ZDROJE_FAKTURACNIHO_EMAILU,
       aplikace, stavPodprojektu, souhrn: souhrnAplikaci(aplikace), vps, ...data,
       kontejnery: vps.docker?.containers ?? [],
       PROJECT_TYPES, PROJECT_STATUSES, ITEM_STATUSES, MENY, FREKVENCE, TASK_STAVY, DRUHY_INTERAKCI,
@@ -553,12 +565,18 @@ export default async function projectsRoutes(fastify) {
   fastify.post('/projekty/:id/fakturace', async (request, reply) => {
     const b = request.body || {};
     const sazba = parseFloat(String(b.billing_hourly_rate ?? '').replace(',', '.'));
+    // Fakturační e-mail projektu (migrace 059): jedna adresa, prázdné = podle firmy.
+    const { email, chyba: spatnyEmail } = fakturacniEmailZFormulare(b.billing_email);
+    if (spatnyEmail) {
+      return reply.redirect(`/projekty/${request.params.id}?tab=fakturace&upravit=1&error=fakturacni-email`);
+    }
     await sql`
       UPDATE projects SET
         billing_payment_terms_days  = ${b.billing_payment_terms_days ? cislo(b.billing_payment_terms_days, { min: 0, max: 365, vychozi: null }) : null},
         billing_currency            = ${orez(b.billing_currency) || 'CZK'},
         billing_hourly_rate         = ${Number.isFinite(sazba) ? sazba : null},
         billing_notes               = ${orez(b.billing_notes)},
+        ${b.billing_email !== undefined ? sql`billing_email = ${email}` : sql`billing_email = billing_email`},
         modified_by                 = ${request.user?.id || null},
         modified_at                 = NOW()
       WHERE id = ${request.params.id}

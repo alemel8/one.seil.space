@@ -7,8 +7,9 @@
 // Údaje uložené v šabloně zůstávají jen jako záloha pro šablony bez firmy.
 
 import { getDb, generateId } from './db.js';
-import { dalsiCisloRady } from './series-format.js';
+import { dalsiCisloRady, nahledRady } from './series-format.js';
 import { jenDatum, prazskeDatum, pridejDny } from './prazsky-cas.js';
+import { nactiPodklady, vyberFakturacniEmail } from './fakturacni-email.js';
 
 export const FREKVENCE = [
   ['monthly',   'Měsíčně',    1],
@@ -82,7 +83,8 @@ export function adresaFirmy(firma) {
 
 /**
  * Odběratel faktury ze šablony: firma z CRM, jinak text uložený v šabloně.
- * E-mail: ze šablony, jinak kontaktní osoba projektu, jinak e-mail firmy.
+ * E-mail vybírá vyberFakturacniEmail() (src/fakturacni-email.js): šablona →
+ * fakturační e-mail projektu → firmy → kontaktní osoba → e-mail firmy.
  */
 export async function odberatel(sql, sablona) {
   const zalozni = {
@@ -92,16 +94,12 @@ export async function odberatel(sql, sablona) {
   if (!sablona.company_id) return zalozni;
   const [firma] = await sql`SELECT * FROM crm_companies WHERE id = ${sablona.company_id}`;
   if (!firma) return zalozni;
-  let email = String(sablona.client_email ?? '').trim();
-  if (!email && sablona.project_id) {
-    const [k] = await sql`
-      SELECT k.email FROM projects p JOIN crm_contacts k ON k.id = p.primary_contact_id
-       WHERE p.id = ${sablona.project_id} AND COALESCE(k.email, '') <> ''`;
-    email = k?.email ?? '';
-  }
+  const { projekt, kontakt } = sablona.project_id
+    ? await nactiPodklady(sql, { projektId: sablona.project_id, firmaId: firma.id })
+    : { projekt: null, kontakt: null };
   return {
     name: firma.name, ico: firma.ico, dic: firma.dic, address: adresaFirmy(firma),
-    email: email || firma.email || '',
+    email: vyberFakturacniEmail({ sablona, projekt, firma, kontakt }).email,
   };
 }
 
@@ -118,13 +116,8 @@ async function radaSablony(sql, sablona) {
   return r ?? null;
 }
 
-/**
- * Vystaví vydanou fakturu ze šablony a vrátí ji. Číslo, hlavička i položky
- * vznikají v jedné transakci – nepovedené vystavení číslo z řady nespotřebuje.
- * Termíny šablony neposouvá; plánovač (spustitPlan) je posune přes
- * `vTransakci(tx)` v téže transakci, ať po pádu nevznikne faktura dvakrát.
- */
-export async function vystavitZeSablony(sql, sablona, { now = new Date(), userId = null, vTransakci = null } = {}) {
+/** Co faktura ze šablony ponese – společné pro vystavení a náhled. */
+async function podkladyFaktury(sql, sablona, now) {
   const polozky = polozkySablony(sablona.items);
   if (!polozky.length) throw new Error('Šablona nemá žádnou položku');
   const { amount, vatAmount, total } = castkySablony(sablona.items);
@@ -132,6 +125,42 @@ export async function vystavitZeSablony(sql, sablona, { now = new Date(), userId
   const dueDate = pridejDny(issueDate, Math.max(0, Number(sablona.due_days) || 0));
   const klient = await odberatel(sql, sablona);
   const rada = await radaSablony(sql, sablona);
+  return { polozky, amount, vatAmount, total, issueDate, dueDate, klient, rada };
+}
+
+/**
+ * Náhled faktury, kterou by šablona vystavila v den `now`: řádek faktury
+ * a položky ve tvaru tabulek, číslo jen nahlédnuté (nahledRady), nic se
+ * nezapisuje a z řady se nic nespotřebuje. Pro scripts/nahled-faktury-emailem.js.
+ */
+export async function nahledZeSablony(sql, sablona, { now = new Date() } = {}) {
+  const { polozky, amount, vatAmount, total, issueDate, dueDate, klient, rada } = await podkladyFaktury(sql, sablona, now);
+  const [radaCela] = rada ? await sql`SELECT * FROM invoice_number_series WHERE id = ${rada.id}` : [];
+  const datum = (d) => new Date(`${d}T00:00:00Z`);
+  const invoice = {
+    id: `nahled-${sablona.id}`, type: 'issued', series_id: rada?.id ?? null, shop_id: rada?.shop_id ?? null,
+    number: radaCela ? nahledRady(radaCela, now).cislo : `FV-${issueDate.slice(0, 4)}-nahled`, status: 'Nezaplacena',
+    client_name: klient.name || '', client_ico: klient.ico || '', client_dic: klient.dic || '', client_address: klient.address || '',
+    client_email: String(klient.email || '').trim().toLowerCase(),
+    crm_company_id: sablona.company_id ?? null, project_id: sablona.project_id ?? null, recurring_id: sablona.id, order_id: null,
+    amount, vat_amount: vatAmount, total_amount: total, currency: sablona.currency || 'CZK',
+    issue_date: datum(issueDate), due_date: datum(dueDate), taxable_date: null, paid_date: null, source: 'sablona', notes: null,
+  };
+  const items = polozky.map((it, i) => ({
+    id: i + 1, invoice_id: invoice.id, name: it.name, quantity: it.quantity, unit: it.unit, price_per_unit: it.price,
+    vat_rate: it.vatRate, amount: it.amount, vat_amount: it.vatAmount, total: it.total,
+  }));
+  return { invoice, items };
+}
+
+/**
+ * Vystaví vydanou fakturu ze šablony a vrátí ji. Číslo, hlavička i položky
+ * vznikají v jedné transakci – nepovedené vystavení číslo z řady nespotřebuje.
+ * Termíny šablony neposouvá; plánovač (spustitPlan) je posune přes
+ * `vTransakci(tx)` v téže transakci, ať po pádu nevznikne faktura dvakrát.
+ */
+export async function vystavitZeSablony(sql, sablona, { now = new Date(), userId = null, vTransakci = null } = {}) {
+  const { polozky, amount, vatAmount, total, issueDate, dueDate, klient, rada } = await podkladyFaktury(sql, sablona, now);
   const id = generateId();
 
   await sql.begin(async tx => {

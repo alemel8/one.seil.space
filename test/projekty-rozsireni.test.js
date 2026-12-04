@@ -16,7 +16,7 @@ import path from 'node:path';
 import postgres from 'postgres';
 import {
   dalsiTermin, terminPoVystaveni, polozkySablony, castkySablony, mesicniZaklad, adresaFirmy,
-  vystavitZeSablony, spustitPlan,
+  vystavitZeSablony, spustitPlan, odberatel,
 } from '../src/recurring.js';
 import { najdiKontejner, certifikatProUrl, stavAplikace, souhrnAplikaci, stavVps, jeAplikace, procenta } from '../src/aplikace.js';
 import { interakceZFormulare, okamzikZFormulare, casovaOsa, dalsiKrok } from '../src/interakce.js';
@@ -29,6 +29,7 @@ import { TASK_STAVY, hodinyMinuty } from '../src/prace.js';
 import { ACCESS_KEYS, matchAccessItem } from '../src/access.js';
 import { STAVY_SMLUV, TYPY_SMLUV, stavSmlouvy } from '../src/smlouvy.js';
 import { POPIS_STAVU, TON_STAVU } from '../src/nasazeni.js';
+import { ZDROJE_FAKTURACNIHO_EMAILU } from '../src/fakturacni-email.js';
 import { vykresliStranku, zkontrolujDetail } from './pomocnici/render.js';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
 
@@ -208,6 +209,8 @@ const sablona = { id: 7, name: 'Hosting', currency: 'CZK', frequency: 'monthly',
 
 function vykresliProjekt(tab, prepis = {}) {
   return vykresliStranku('projects/detail', {
+    fakturacni: { email: 'jana@vlnenka.example', zdroj: 'kontakt' }, fakturacniBezProjektu: { email: 'jana@vlnenka.example', zdroj: 'kontakt' },
+    ZDROJE_FAKTURACNIHO_EMAILU,
     pageTitle: projekt.name, currentPath: '/projekty', project: projekt, firma, kontakt, contacts: [kontakt],
     items: [item], healthchecks: [{ id: 3, name: 'Web' }], shops: [], aplikace, stavPodprojektu: new Map([[item.id, aplikace[0].stav]]),
     souhrn: souhrnAplikaci(aplikace), vps: { age_minutes: 5, stale: false, docker: { containers: KONTEJNERY } }, kontejnery: KONTEJNERY,
@@ -239,7 +242,7 @@ function vykresliProjekt(tab, prepis = {}) {
   });
 }
 
-const SLOUPCE_FAKTURACE = ['billing_payment_terms_days', 'billing_currency', 'billing_hourly_rate', 'billing_notes'];
+const SLOUPCE_FAKTURACE = ['billing_payment_terms_days', 'billing_currency', 'billing_hourly_rate', 'billing_email', 'billing_notes'];
 
 test('detail projektu: každá záložka se vykreslí, tužka jen na Přehledu a Fakturaci', async () => {
   for (const [tab] of ZALOZKY_PROJEKTU) {
@@ -295,7 +298,9 @@ test('detail šablony: tužka, formulář a pole plánu v obou režimech', async
     frequency: 'quarterly', day_of_month: 31, due_days: 14, next_run_date: DATUM, last_run_date: null, currency: 'EUR', client_email: '', send_email: false, active: true,
     items: [{ name: 'Hosting', quantity: 1, price: 100, vat_rate: 21 }] };
   const locals = { pageTitle: s.name, currentPath: '/projekty', sablona: s, castky: castkySablony(s.items), rady: [{ id: 1, name: 'SEIL 25' }], faktury: [],
-    FREKVENCE, MENY, popisFrekvence, chyba: null, saved: false };
+    FREKVENCE, MENY, popisFrekvence, chyba: null, saved: false,
+    prijemce: { email: 'jana@vlnenka.example', zdroj: 'kontakt' }, prijemceBezSablony: { email: 'jana@vlnenka.example', zdroj: 'kontakt' },
+    ZDROJE_FAKTURACNIHO_EMAILU, skrytaKopie: 'invoice@seil.cz' };
   const sloupce = ['name', 'frequency', 'day_of_month', 'next_run_date', 'due_days', 'series_id', 'currency', 'client_email', 'send_email'];
   zkontrolujDetail(await vykresliStranku('projects/sablona-detail', { ...locals, rezimUprav: false }), { formular: 'formSablona', sloupce, rezim: 'zobrazeni' });
   const html = await vykresliStranku('projects/sablona-detail', { ...locals, rezimUprav: true });
@@ -500,6 +505,50 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal(f2.client_name, `Starý klient ${r}`);
     assert.equal(f2.project_id, null);
     assert.ok(f2.number, 'číslo i bez řady');
+  });
+
+  test('fakturační e-mail: šablona → projekt → firma → kontakt → e-mail firmy', async () => {
+    const [t] = await sql`
+      INSERT INTO recurring_invoices (name, project_id, company_id, items, next_run_date, active)
+      VALUES (${`E-mail ${r}`}, ${ids.projekt}, ${ids.firma}, ${sql.json([{ name: 'X', quantity: 1, price: 10, vat_rate: 21 }])}, '2030-01-01', FALSE)
+      RETURNING *`;
+    const kam = async (sablona = t) => (await odberatel(sql, sablona)).email;
+    assert.equal(await kam(), `jana-${r}@example.invalid`, 'bez fakturačních adres kontaktní osoba projektu');
+
+    // Fakturační e-mail firmy z formuláře CRM přebije kontakt; jiný formulář ho nesmaže.
+    const [firma] = await sql`SELECT * FROM crm_companies WHERE id = ${ids.firma}`;
+    const formFirmy = Object.fromEntries(['name', 'company_type', 'ico', 'dic', 'country', 'city', 'zip', 'address', 'email', 'phone', 'website', 'notes']
+      .map(k => [k, firma[k] ?? '']));
+    let res = await http.post(`/crm/firmy/${ids.firma}`, { ...formFirmy, billing_email: 'a@b.cz; c@d.cz' });
+    assert.equal(res.headers.get('location'), `/crm/firmy/${ids.firma}?upravit=1&error=fakturacni-email`, 'dvě adresy firma nepřijme');
+    res = await http.post(`/crm/firmy/${ids.firma}`, { ...formFirmy, billing_email: ` Ucetni-${r}@Example.invalid ` });
+    assert.equal(res.status, 302);
+    assert.equal((await sql`SELECT billing_email FROM crm_companies WHERE id = ${ids.firma}`)[0].billing_email, `ucetni-${r}@example.invalid`);
+    assert.equal(await kam(), `ucetni-${r}@example.invalid`, 'fakturační e-mail firmy');
+    await http.post(`/crm/firmy/${ids.firma}`, formFirmy);
+    assert.equal((await sql`SELECT billing_email FROM crm_companies WHERE id = ${ids.firma}`)[0].billing_email, `ucetni-${r}@example.invalid`,
+      'formulář bez pole billing_email adresu nemaže');
+
+    // Projekt: neplatná adresa se neuloží, platná přebije firmu.
+    const fakturace = { billing_payment_terms_days: '14', billing_currency: 'CZK', billing_hourly_rate: '', billing_notes: '' };
+    res = await http.post(`/projekty/${ids.projekt}/fakturace`, { ...fakturace, billing_email: 'a@b.cz, c@d.cz' });
+    assert.equal(res.headers.get('location'), `/projekty/${ids.projekt}?tab=fakturace&upravit=1&error=fakturacni-email`);
+    res = await http.post(`/projekty/${ids.projekt}/fakturace`, { ...fakturace, billing_email: `Projekt-${r}@example.invalid` });
+    assert.equal(res.headers.get('location'), `/projekty/${ids.projekt}?tab=fakturace&saved=1`);
+    assert.equal(await kam(), `projekt-${r}@example.invalid`, 'fakturační e-mail projektu');
+    const html = await (await http.get(`/projekty/${ids.projekt}?tab=fakturace`)).text();
+    assert.ok(html.includes(`projekt-${r}@example.invalid`) && html.includes(`ucetni-${r}@example.invalid`), 'formulář ukazuje adresu projektu i náhradu z firmy');
+    const detail = await (await http.get(`/projekty/sablony/${t.id}`)).text();
+    assert.ok(detail.includes('fakturační e-mail projektu') && detail.includes('invoice@seil.cz'), 'detail šablony říká, kam a s jakou kopií faktura půjde');
+
+    // E-mail přímo v šabloně má přednost před vším.
+    assert.equal(await kam({ ...t, client_email: `Sablona-${r}@example.invalid` }), `sablona-${r}@example.invalid`);
+
+    // Vrátit: prázdné pole projektu = podle firmy.
+    await http.post(`/projekty/${ids.projekt}/fakturace`, { ...fakturace, billing_email: '' });
+    assert.equal(await kam(), `ucetni-${r}@example.invalid`);
+    await sql`UPDATE crm_companies SET billing_email = '' WHERE id = ${ids.firma}`;
+    await sql`DELETE FROM recurring_invoices WHERE id = ${t.id}`;
   });
 
   test('šablona bez projektu se přiřadí z přehledu', async () => {

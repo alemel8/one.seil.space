@@ -19,6 +19,7 @@ import { parametr, strankovani } from '../strankovani.js';
 import { bezpecnyNavrat } from '../navrat.js';
 import { zalozka } from '../zalozky.js';
 import { filtrDokladu, podminkyFiltru } from '../filtr-dokladu.js';
+import { nactiPodklady, vyberFakturacniEmail } from '../fakturacni-email.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(__dirname, '../..');
@@ -165,20 +166,30 @@ async function findCrmContactId(sql, email) {
   return row?.id ?? null;
 }
 
-/** E-mail klienta: přednostně z faktury, jinak dohledaný v CRM. */
+/**
+ * E-mail klienta pro ruční odeslání a upomínky: přednostně z faktury, jinak
+ * stejné pořadí jako u šablon (vyberFakturacniEmail – fakturační e-mail
+ * projektu, firmy, kontakt, obecný e-mail firmy), nakonec firma podle IČO.
+ * Kontakt uvedený přímo na faktuře má přednost před kontaktem projektu.
+ */
 async function resolveClientEmail(sql, invoice) {
   if (invoice.client_email) return invoice.client_email;
 
+  const { projekt, firma, kontakt: kontaktProjektu } = await nactiPodklady(sql, {
+    projektId: invoice.project_id ?? null, firmaId: invoice.crm_company_id ?? null,
+  });
+  let kontakt = kontaktProjektu;
   if (invoice.crm_contact_id) {
     const [c] = await sql`SELECT email FROM crm_contacts WHERE id = ${invoice.crm_contact_id}`;
-    if (c?.email) return c.email;
+    if (c?.email) kontakt = c;
   }
-  if (invoice.crm_company_id) {
-    const [c] = await sql`SELECT email FROM crm_companies WHERE id = ${invoice.crm_company_id}`;
-    if (c?.email) return c.email;
-  }
+  const { email } = vyberFakturacniEmail({ projekt, firma, kontakt });
+  if (email) return email;
+
   if (invoice.client_ico) {
-    const [c] = await sql`SELECT email FROM crm_companies WHERE ico = ${invoice.client_ico} AND email <> '' LIMIT 1`;
+    const [c] = await sql`
+      SELECT COALESCE(NULLIF(billing_email, ''), email) AS email FROM crm_companies
+       WHERE ico = ${invoice.client_ico} AND (billing_email <> '' OR email <> '') LIMIT 1`;
     if (c?.email) return c.email;
   }
   return '';
@@ -210,35 +221,56 @@ async function storeInvoicePdf(invoice, pdfBuffer, log) {
 // ── Odeslání faktury e-mailem ────────────────────────────────
 
 /**
+ * PDF a parametry e-mailu s fakturou – bez odeslání a bez zápisu. Sdílí ho
+ * odeslatFakturu() a náhled (scripts/nahled-faktury-emailem.js), ať náhled
+ * ukazuje přesně to, co klient dostane. `items` jsou řádky ve tvaru
+ * accounting_invoice_items; bez nich se načtou k faktuře.
+ */
+export async function pripravEmailFaktury(sql, invoice, email, items = null) {
+  const polozky = items ?? await sql`SELECT * FROM accounting_invoice_items WHERE invoice_id = ${invoice.id} ORDER BY id`;
+  const issuer = await getIssuer(sql);
+  const vatSummary = calcVatSummary(polozky);
+  const brand = await brandForShopId(invoice.shop_id);
+  const subject = `Faktura ${invoice.number} od ${brand ? brand.name : issuer.name}`;
+  const [ord] = invoice.order_id
+    ? await sql`SELECT order_number, payment_method FROM shop_orders WHERE id = ${invoice.order_id} LIMIT 1`
+    : [];
+  // E-mail ukazuje platební údaje jen tam, kde je ukazuje i PDF v příloze.
+  // U dobírky a zaplacené faktury by číslo účtu s QR kódem svádělo k platbě,
+  // kterou nikdo nečeká.
+  const { instrukce } = zobrazeniUhrady({ invoice, paymentMethod: ord?.payment_method });
+  // Faktura ze šablony se v e-mailu představí jako pravidelná (měsíční…).
+  const [sablona] = invoice.recurring_id
+    ? await sql`SELECT frequency FROM recurring_invoices WHERE id = ${invoice.recurring_id}`
+    : [];
+
+  const pdfBuffer = await renderInvoicePdf({ invoice, items: polozky, issuer, vatSummary, brand,
+    vs: paymentVs(invoice, ord?.order_number), paymentMethod: ord?.payment_method });
+  return {
+    invoice, issuer, brand, email, pdfBuffer, subject,
+    frekvence: sablona?.frequency ?? null,
+    paymentMethod: ord?.payment_method,
+    paymentDetails: instrukce ? {
+      bankAccount:    issuer.bank_account || '',
+      iban:           issuer.iban || '',
+      variableSymbol: paymentVs(invoice, ord?.order_number),
+    } : undefined,
+  };
+}
+
+/**
  * Pošle vydanou nebo zálohovou fakturu s PDF v příloze a zapíše pokus do
  * invoice_emails. Sdílí ji tlačítko na detailu faktury a generátor
  * opakovaných faktur (src/recurring.js), ať klient dostane z obou cest
  * stejný e-mail i s platebními údaji. Chybu nevyhazuje, vrací { ok, error }.
  */
 export async function odeslatFakturu(sql, invoice, email, { userId = null, log } = {}) {
-  const items = await sql`SELECT * FROM accounting_invoice_items WHERE invoice_id = ${invoice.id} ORDER BY id`;
-  const issuer = await getIssuer(sql);
-  const vatSummary = calcVatSummary(items);
-  const brand = await brandForShopId(invoice.shop_id);
-  const subject = `Faktura ${invoice.number} od ${brand ? brand.name : issuer.name}`;
-  const [ord] = await sql`SELECT order_number, payment_method FROM shop_orders WHERE id = ${invoice.order_id} LIMIT 1`;
-  // E-mail ukazuje platební údaje jen tam, kde je ukazuje i PDF v příloze.
-  // U dobírky a zaplacené faktury by číslo účtu s QR kódem svádělo k platbě,
-  // kterou nikdo nečeká.
-  const { instrukce } = zobrazeniUhrady({ invoice, paymentMethod: ord?.payment_method });
-
+  let subject = `Faktura ${invoice.number}`;
   try {
-    const pdfBuffer = await renderInvoicePdf({ invoice, items, issuer, vatSummary, brand,
-      vs: paymentVs(invoice, ord?.order_number), paymentMethod: ord?.payment_method });
-    await sendInvoiceEmail({
-      invoice, issuer, brand, email, pdfBuffer, subject,
-      paymentMethod: ord?.payment_method,
-      paymentDetails: instrukce ? {
-        bankAccount:    issuer.bank_account || '',
-        iban:           issuer.iban || '',
-        variableSymbol: paymentVs(invoice, ord?.order_number),
-      } : undefined,
-    });
+    const zprava = await pripravEmailFaktury(sql, invoice, email);
+    subject = zprava.subject;
+    const { pdfBuffer } = zprava;
+    await sendInvoiceEmail(zprava);
 
     const pdfPath = await storeInvoicePdf(invoice, pdfBuffer, log);
     await sql`

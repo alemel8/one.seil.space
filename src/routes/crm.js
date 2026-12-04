@@ -10,6 +10,7 @@ import { prazskeDatum } from '../prazsky-cas.js';
 import { nactiFirmu, normalizujIco, statusChyby } from '../ares.js';
 import { isAllowed } from '../access.js';
 import { POPISKY_POLI, pocetKandidatu, spustitDoplneni, stavDoplneni } from '../ares-doplneni.js';
+import { fakturacniEmailZFormulare } from '../fakturacni-email.js';
 
 const ZALOZKY_FIRMY = [
   ['zakladni', 'Základní informace'],
@@ -33,6 +34,7 @@ const CHYBY_DETAILU = {
   __proto__: null,
   'interakce-prazdna': 'Vyplňte předmět nebo popis interakce.',
   'ico-existuje': 'Firma s tímto IČO už v CRM je, tady ji máte. Druhou jsem nezakládal.',
+  'fakturacni-email': 'Fakturační e-mail musí být jedna platná adresa, např. fakturace@firma.cz. Nic se neuložilo.',
 };
 
 // Hlášky seznamu firem po nepovedeném založení (POST /crm/firmy/vytvorit).
@@ -259,6 +261,9 @@ export default async function crmRoutes(fastify) {
   // a záznam ARES – jen pokud IČO ve formuláři je pořád to načtené.
   fastify.post('/crm/firmy/:id', async (request, reply) => {
     const b = request.body || {};
+    // Fakturační e-mail (migrace 059) jen když ho formulář posílá; neplatný = nic neukládat.
+    const fakturacni = b.billing_email !== undefined ? fakturacniEmailZFormulare(b.billing_email) : null;
+    if (fakturacni?.chyba) return reply.redirect(`/crm/firmy/${request.params.id}?upravit=1&error=fakturacni-email`);
     const ico = normalizujIco(b.ico) || (b.ico || '').trim();
     const aresIco = normalizujIco(request.query.ares);
     let ares = null;
@@ -277,6 +282,7 @@ export default async function crmRoutes(fastify) {
         zip               = ${(b.zip              ||'').trim()},
         address           = ${(b.address          ||'').trim()},
         email             = ${(b.email            ||'').trim()},
+        ${fakturacni ? sql`billing_email = ${fakturacni.email},` : sql``}
         phone             = ${(b.phone            ||'').trim()},
         website           = ${(b.website          ||'').trim()},
         notes             = ${(b.notes            ||'').trim()},

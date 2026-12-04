@@ -505,8 +505,13 @@
     <%- include('../../includes/pole', { pole: { label: 'Měna', name: 'billing_currency', typ: 'select', value: project.billing_currency, moznosti: MENY } }) %>
     <%- include('../../includes/pole', { pole: { label: 'Hodinová sazba', name: 'billing_hourly_rate', typ: 'number', step: '0.01', value: project.billing_hourly_rate,
       zobraz: project.billing_hourly_rate ? Number(project.billing_hourly_rate).toLocaleString('cs-CZ', { maximumFractionDigits: 2 }) + ' ' + project.billing_currency + '/h' : undefined, hint: 'Z ní se na záložce Práce počítá hodnota odpracovaného času.' } }) %>
-    <%- include('../../includes/pole', { pole: { label: 'Fakturační e-mail', name: 'fakturacni_email', stale: true, value: (kontakt && kontakt.email) || firma.email || '',
-      zobraz: (kontakt && kontakt.email) || firma.email || 'nevyplněný, doplňte e-mail kontaktní osoby nebo firmy v CRM' } }) %>
+    <%- include('../../includes/pole', { pole: { label: 'Fakturační e-mail', name: 'billing_email', typ: 'email', value: project.billing_email,
+      zobraz: project.billing_email ? undefined
+        : fakturacni.email ? `${fakturacni.email} (${ZDROJE_FAKTURACNIHO_EMAILU[fakturacni.zdroj]})`
+        : 'nevyplněný, faktury se neodešlou',
+      hint: fakturacniBezProjektu.email
+        ? `Prázdné = ${fakturacniBezProjektu.email} (${ZDROJE_FAKTURACNIHO_EMAILU[fakturacniBezProjektu.zdroj]}).`
+        : 'Prázdné = fakturační e-mail firmy v CRM; ten zatím chybí.' } }) %>
     <%- include('../../includes/pole', { pole: { label: 'Poznámky k fakturaci', name: 'billing_notes', typ: 'textarea', rows: 2, value: project.billing_notes, styl: 'grid-column:1/-1' } }) %>
     <div style="grid-column:1/-1;"><%- include('../../includes/upravit', { paticka: true, formular: 'formFakturace', urlZpet: urlZalozky }) %></div>
   </div>
@@ -881,8 +886,8 @@
         </div>
         <div class="form-group">
           <label class="form-label" for="sablona-email">E-mail pro fakturu</label>
-          <input type="email" id="sablona-email" name="client_email" class="form-control" placeholder="<%= (kontakt && kontakt.email) || firma.email || 'nepovinné' %>">
-          <small class="form-hint">Prázdné = kontaktní osoba projektu, jinak e-mail firmy.</small>
+          <input type="email" id="sablona-email" name="client_email" class="form-control" placeholder="<%= fakturacni.email || 'nepovinné' %>">
+          <small class="form-hint">Prázdné = fakturační e-mail projektu nebo firmy (Nastavení fakturace výše).</small>
         </div>
         <div class="form-group" style="display:flex;align-items:center;gap:8px;padding-top:24px;">
           <input type="checkbox" name="send_email" id="sablona-odeslat" value="1" style="width:18px;height:18px;">
