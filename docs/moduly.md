@@ -555,14 +555,16 @@ základní záznam, výpis z OR nese osobní údaje statutárů a neukládá se.
   jinak jde firma do výsledku pod „adresa nesedí“, protože by se na fakturu
   dostala smíchaná adresa. Zápis přepíše jen pole, které je pořád prázdné,
   takže ruční úpravu během běhu nepřepíše. Datum ověření se nezapisuje.
-  Běh je na pozadí a v paměti procesu (jeden naráz, dotazy po jednom s pauzou
-  200 ms); seznam ukazuje průběh a po konci výsledek se seznamy firem, které
+  Běh je na pozadí (jeden naráz, dotazy po jednom s pauzou 200 ms), průběh
+  a výsledek se ukládají do tabulky `ares_doplneni` (migrace 060), takže
+  přežijí restart; hlavička seznamu pak odkazuje na „výsledek doplnění
+  z ARES“ s časem. Běh, který přerušil restart (nasazení), se po něm ohlásí
+  jako přerušený. Seznam ukazuje průběh a po konci výsledek se seznamy firem, které
   ARES nezná, mají neplatné IČO nebo se nenačetly. Firmy, které ARES nezná,
   jsou ve výsledku jako „pravděpodobně zaniklé“: ARES zaniklé subjekty
   nevrací ani ve výpisu z OR, občas jde o špatné IČO v CRM. Stav firmy se
-  kvůli tomu nemění. Pět výpadků ARES za sebou
-  běh zastaví, obnova serveru ho přeruší; nové spuštění pokračuje tím, co
-  zůstalo prázdné.
+  kvůli tomu nemění. Pět výpadků ARES za sebou běh zastaví; nové spuštění
+  pokračuje tím, co zůstalo prázdné.
 - Testy: `test/ares.test.js` a `test/ares-doplneni.test.js` bez sítě (druhý
   s lokální DB), `test/crm-ares.test.js` proti serveru s napodobeninou ARES
   (`ARES_URL` na serveru, `TEST_ARES_PORT` v testu).

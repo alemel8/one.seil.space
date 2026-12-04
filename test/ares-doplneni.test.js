@@ -4,8 +4,8 @@
 // jako celek a jen když to, co firma už má, sedí se sídlem v ARES. Část
 // s databází pouští celý běh nad lokální testovací DB s falešným ARES
 // (bez sítě a bez serveru): zápis jen do prázdných polí i při souběžné
-// úpravě, seznamy problémových firem, jeden běh naráz a přerušení, když
-// ARES opakovaně neodpovídá.
+// úpravě, seznamy problémových firem, jeden běh naráz, přerušení, když
+// ARES opakovaně neodpovídá, a výsledek v databázi po restartu.
 //
 //   node --test test/ares-doplneni.test.js
 //   DATABASE_URL=postgresql://…@127.0.0.1/… node --test test/ares-doplneni.test.js
@@ -119,6 +119,7 @@ describe('běh nad databází', { skip: PRESKOCIT }, () => {
     if (!sql) return;
     try {
       await sql`DELETE FROM crm_companies WHERE id LIKE ${`dopl${r}%`}`;
+      if (userId) await sql`DELETE FROM ares_doplneni WHERE spustil = ${userId}`;
       if (userId) await sql`DELETE FROM users WHERE id = ${userId}`;
     } finally {
       await sql.end({ timeout: 5 });
@@ -130,7 +131,7 @@ describe('běh nad databází', { skip: PRESKOCIT }, () => {
     const { spusteno, hotovo } = await spustitDoplneni(sql, { userId, nacti: falesny(), pauzaMs: 0 });
     assert.equal(spusteno, true);
     await hotovo;
-    const s = stavDoplneni();
+    const s = await stavDoplneni(sql);
     assert.equal(s.bezi, false);
     assert.equal(s.celkem, pred, 'prošly všechny firmy, kterým něco chybí');
     assert.equal(s.zpracovano, s.celkem);
@@ -181,7 +182,7 @@ describe('běh nad databází', { skip: PRESKOCIT }, () => {
     const druhe = await spustitDoplneni(sql, { userId, pauzaMs: 0, nacti: falesny() });
     assert.equal(prvni.spusteno, true);
     assert.equal(druhe.spusteno, false);
-    assert.equal(stavDoplneni().bezi, true);
+    assert.equal((await stavDoplneni(sql)).bezi, true);
     pust();
     await prvni.hotovo;
     const [{ zustava }] = await sql`SELECT COUNT(*)::int AS zustava FROM crm_companies WHERE id = ${id('prazdna')} AND dic = ''`;
@@ -196,7 +197,7 @@ describe('běh nad databází', { skip: PRESKOCIT }, () => {
       nacti: async () => { throw new AresChyba('nedostupne', 'ARES je nedostupný'); },
     });
     await hotovo;
-    const s = stavDoplneni();
+    const s = await stavDoplneni(sql);
     assert.equal(s.chyby.length, 5);
     assert.match(s.preruseno, /5× za sebou neodpověděl/);
     assert.equal((await firma('prazdna')).dic, '', 'nic se nezapsalo');
@@ -208,11 +209,39 @@ describe('běh nad databází', { skip: PRESKOCIT }, () => {
       nacti: async (i) => ({ udaje: { ...udaje(i), founded_date: 'není datum' }, raw: {} }),
     });
     await hotovo;
-    assert.match(stavDoplneni().preruseno, /Doplňování spadlo/);
-    assert.equal(stavDoplneni().bezi, false);
+    const s = await stavDoplneni(sql);
+    assert.match(s.preruseno, /Doplňování spadlo/);
+    assert.equal(s.bezi, false);
     const znovu = await spustitDoplneni(sql, { userId, pauzaMs: 0, nacti: falesny() });
     assert.equal(znovu.spusteno, true);
     await znovu.hotovo;
     assert.equal((await firma('prazdna')).dic, 'CZ27082440');
+  });
+
+  test('výsledek je v databázi a po restartu se ukáže stejný', async () => {
+    const { hotovo } = await spustitDoplneni(sql, { userId, nacti: falesny(), pauzaMs: 0 });
+    await hotovo;
+    const pred = await stavDoplneni(sql);
+    zapomenStav(); // jako po restartu procesu
+    assert.deepEqual(await stavDoplneni(sql), pred);
+    const [radek] = await sql`SELECT konec, spustil FROM ares_doplneni ORDER BY id DESC LIMIT 1`;
+    assert.ok(radek.konec, 'konec běhu je v databázi');
+    assert.equal(radek.spustil, userId);
+  });
+
+  test('běh přerušený restartem se po něm ohlásí jako přerušený, ne jako běžící', async () => {
+    let pust;
+    const brzda = new Promise(res => { pust = res; });
+    const beh = await spustitDoplneni(sql, { userId, pauzaMs: 0, nacti: async (i) => { await brzda; return falesny()(i); } });
+    zapomenStav(); // proces skončil uprostřed běhu
+    const s = await stavDoplneni(sql);
+    assert.equal(s.bezi, false);
+    assert.match(s.preruseno, /přerušil restart serveru/);
+    const [radek] = await sql`SELECT stav FROM ares_doplneni ORDER BY id DESC LIMIT 1`;
+    assert.equal(radek.stav.bezi, false, 'oprava je i v databázi');
+    const novy = await spustitDoplneni(sql, { userId, pauzaMs: 0, nacti: falesny() });
+    assert.equal(novy.spusteno, true, 'nový běh jde spustit');
+    pust();
+    await Promise.all([beh.hotovo, novy.hotovo]);
   });
 });

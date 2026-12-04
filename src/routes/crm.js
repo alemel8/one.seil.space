@@ -91,14 +91,16 @@ export default async function crmRoutes(fastify) {
       SELECT DISTINCT source FROM crm_companies WHERE source IS NOT NULL ORDER BY source
     `;
     // Hromadné doplnění z ARES: běžící ukáže každému, výsledek jen po ?doplneni=1
-    // (přesměrování po spuštění), ať nevisí v seznamu napořád.
-    const doplneni = stavDoplneni();
+    // (přesměrování po spuštění nebo odkaz v hlavičce), ať nevisí v seznamu napořád.
+    const doplneni = await stavDoplneni(sql);
+    const ukazatDoplneni = Boolean(doplneni && (doplneni.bezi || request.query.doplneni === '1'));
 
     return reply.view('pages/crm/companies.ejs', {
       pageTitle: 'Firmy', currentPath: '/crm/firmy', user: request.user,
       companies, q, typeFilter, sourceFilter, sources, total: count, strany,
       chyba: CHYBY_SEZNAMU[request.query.error] ?? null,
-      doplneni: doplneni && (doplneni.bezi || request.query.doplneni === '1') ? doplneni : null,
+      doplneni: ukazatDoplneni ? doplneni : null,
+      posledniDoplneni: doplneni && !ukazatDoplneni ? (doplneni.konec || doplneni.zacatek) : null,
       kandidatuAres: doplneni?.bezi ? 0 : await pocetKandidatu(sql),
       POPISKY_POLI,
     }, { layout: 'layouts/base.ejs' });
@@ -164,7 +166,7 @@ export default async function crmRoutes(fastify) {
   });
 
   fastify.get('/crm/firmy/doplnit-z-ares/stav', async (request, reply) => {
-    return reply.send(stavDoplneni() ?? { bezi: false });
+    return reply.send((await stavDoplneni(sql)) ?? { bezi: false });
   });
 
   fastify.get('/crm/firmy/:id', async (request, reply) => {

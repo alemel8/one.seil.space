@@ -4,11 +4,12 @@
   const TONY_TYPU = { __proto__: null, 'Zákazník': 'ok', 'Dodavatel': 'info', 'Oboje': 'varovani' };
   const cislo = n => Number(n || 0).toLocaleString('cs-CZ');
   const firem = n => n === 1 ? 'firmy' : 'firem'; // 2. pád: „u 1 firmy“, „u 5 firem“
+  const casPraha = d => new Date(d).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 %>
 <div class="page-header">
   <div class="page-header-left">
     <h1>Firmy</h1>
-    <p><%= total.toLocaleString('cs-CZ') %> <%= total === 1 ? 'firma' : total >= 2 && total <= 4 ? 'firmy' : 'firem' %><%= !sFiltrem ? ' celkem' : total >= 2 && total <= 4 ? ' odpovídají filtru' : ' odpovídá filtru' %></p>
+    <p><%= total.toLocaleString('cs-CZ') %> <%= total === 1 ? 'firma' : total >= 2 && total <= 4 ? 'firmy' : 'firem' %><%= !sFiltrem ? ' celkem' : total >= 2 && total <= 4 ? ' odpovídají filtru' : ' odpovídá filtru' %><% if (locals.posledniDoplneni) { %> · <a href="/crm/firmy?doplneni=1" data-posledni-doplneni style="color:var(--link);">výsledek doplnění z ARES <%= casPraha(posledniDoplneni) %></a><% } %></p>
   </div>
   <div class="page-header-akce">
     <% if (locals.kandidatuAres > 0) { %>
@@ -47,7 +48,7 @@
 %>
 <div class="hlaska <%= d.preruseno ? 'hlaska-varovani' : 'hlaska-ok' %>" role="status" data-hlaska data-doplneni-hotovo>
   <div>
-    <%= d.preruseno ? 'Doplnění z ARES skončilo předčasně' : 'Doplnění z ARES hotovo' %>:
+    <%= d.preruseno ? 'Doplnění z ARES skončilo předčasně' : 'Doplnění z ARES hotovo' %> <%= casPraha(d.konec || d.zacatek) %>:
     prošlo <%= cislo(d.zpracovano) %> z <%= cislo(d.celkem) %> <%= d.celkem === 1 ? 'firmy' : 'firem' %> s IČO a chybějícím údajem,
     doplněno u <%= cislo(d.doplneno) %><%= pole.length ? ` (${pole.join(', ')})` : '' %>, beze změny <%= cislo(d.bezeZmeny) %>.
   </div>
