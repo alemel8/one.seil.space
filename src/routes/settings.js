@@ -11,6 +11,8 @@ import { isConfigured as maGoogleServiceAccount, serviceAccountEmail } from '../
 import { citelnaChyba, idSlozky } from '../gdrive.js';
 import { zalozka } from '../zalozky.js';
 import { DNY_EXPEDICE, kadenceEshopu, kadenceZFormulare, popisKadence, pristiExpedice } from '../expedice.js';
+import { nastaveniPoptavek, normalizujDomeny, platnyEmail } from '../poptavky.js';
+import { adresaAplikace } from '../email.js';
 
 /**
  * Toneráček jede přes /api/toneracek s klíčem z TONERACEK_API_KEY a jeho
@@ -32,6 +34,7 @@ const ZALOZKY_ESHOPU = [
   ['rady',         'Číselné řady',       'formRady'],
   ['napojeni',     'Napojení e-shopu',   null],
   ['expedice',     'Expedice do skladu', 'formExpedice'],
+  ['poptavky',     'Poptávky',           'formPoptavky'],
   ['marketing',    'Marketing',          'formMarketing'],
   ['healthchecky', 'Healthchecky',       null],
 ];
@@ -312,7 +315,8 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
     // nedefinované proměnné. `extra.tab` dávají přímo renderující POSTy
     // (nový klíč, tajemství, ověření), které nemají query string.
     const tab = zalozka(ZALOZKY_ESHOPU, extra.tab ?? request.query.tab);
-    const data = { checks: [], channels: [], rules: [], eshopKlice: [], expedice: [], kadence: null, marketingZdroje: [], marketingBehy: [], rady: [] };
+    const data = { checks: [], channels: [], rules: [], eshopKlice: [], expedice: [], kadence: null, marketingZdroje: [], marketingBehy: [], rady: [],
+      poptavkyNastaveni: null, adresaFormulare: '' };
 
     if (tab === 'healthchecky') {
       [data.checks, data.channels, data.rules] = await Promise.all([
@@ -351,6 +355,13 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
       const kadence = kadenceEshopu(shop);
       data.kadence = { ...kadence, popis: popisKadence(kadence), pristi: pristiExpedice(kadence), DNY: DNY_EXPEDICE };
     }
+    if (tab === 'poptavky') {
+      // Bez řádku v shop_poptavky platí výchozí hodnoty; klíč formuláře je
+      // veřejný (stojí v action na webu), proto se ukazuje celý.
+      data.poptavkyNastaveni = await nastaveniPoptavek(sql, shop.id);
+      const klic = data.poptavkyNastaveni.formular_klic;
+      data.adresaFormulare = klic ? `${adresaAplikace()}/api/formular/${klic}` : '';
+    }
     if (tab === 'marketing') {
       // Napojení platforem a poslední běhy nočního stahování
       // (src/marketing/zdroje.js). Tokeny se neukazují, jen otisk.
@@ -382,6 +393,7 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
       maSecretsKey: maKlic(),
       overeni: extra.overeni || null,
       saved: request.query.saved === '1',
+      novyKlicFormulare: request.query.klic === 'novy',
       error: extra.error || request.query.error || null,
       chybaRad: CHYBY_RAD[request.query.error] || null,
       rezimUprav: rezimUprav(request.query),
@@ -594,6 +606,71 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
       WHERE id = ${shopId}
     `;
     return reply.redirect(`/nastaveni/eshopy/${shopId}?tab=expedice&saved=1`);
+  });
+
+  // ── Poptávky: výrobní kroky, uchování a veřejný formulář ─────
+  //
+  // Řádek shop_poptavky (migrace 058) vzniká prvním uložením, do té doby
+  // platí výchozí hodnoty (src/poptavky.js). Formulář záznamu klíč nikdy
+  // nepíše: vydává ho samostatný POST níž, nebo se vygeneruje sám při
+  // zapnutí formuláře, když ještě není. Zapnout jde jen s aspoň jednou
+  // povolenou doménou a e-mailem, kam One SEIL poptávku pošle.
+
+  fastify.post('/nastaveni/eshopy/:id/poptavky', async (request, reply) => {
+    const shopId = parseInt(request.params.id, 10);
+    if (!shopId) return reply.code(400).send('Neplatný eshop');
+    const b = request.body || {};
+    const chyba = (kod) => reply.redirect(`/nastaveni/eshopy/${shopId}?tab=poptavky&error=${kod}&upravit=1`);
+
+    const [shop] = await sql`SELECT id FROM shops WHERE id = ${shopId}`;
+    if (!shop) return reply.code(404).send('Eshop nenalezen');
+
+    const mesicu = Number(String(b.uchovani_mesicu ?? '').trim());
+    if (!Number.isInteger(mesicu) || mesicu < 1 || mesicu > 120) return chyba('poptavky-uchovani');
+
+    const domeny = normalizujDomeny(b.povolene_domeny);
+    if (domeny === null) return chyba('poptavky-domeny');
+
+    const email = String(b.email_upozorneni ?? '').trim().toLowerCase();
+    if (email && !platnyEmail(email)) return chyba('poptavky-email');
+
+    const zapnout = (v) => v === '1' || v === 'on';
+    const aktivni = zapnout(b.formular_aktivni);
+    if (aktivni && (!domeny.length || !email)) return chyba('poptavky-formular');
+
+    const novyKlic = crypto.randomBytes(18).toString('base64url');
+    await sql`
+      INSERT INTO shop_poptavky (shop_id, vyrobni_kroky, uchovani_mesicu, formular_aktivni, formular_klic,
+                                 povolene_domeny, email_upozorneni, modified_at)
+      VALUES (${shopId}, ${zapnout(b.vyrobni_kroky)}, ${mesicu}, ${aktivni}, ${aktivni ? novyKlic : null},
+              ${domeny}, ${email}, NOW())
+      ON CONFLICT (shop_id) DO UPDATE SET
+        vyrobni_kroky    = EXCLUDED.vyrobni_kroky,
+        uchovani_mesicu  = EXCLUDED.uchovani_mesicu,
+        formular_aktivni = EXCLUDED.formular_aktivni,
+        formular_klic    = COALESCE(shop_poptavky.formular_klic, EXCLUDED.formular_klic),
+        povolene_domeny  = EXCLUDED.povolene_domeny,
+        email_upozorneni = EXCLUDED.email_upozorneni,
+        modified_at      = NOW()
+    `;
+    return reply.redirect(`/nastaveni/eshopy/${shopId}?tab=poptavky&saved=1`);
+  });
+
+  // Nový klíč veřejného formuláře. Starý tím přestane platit: stránka s ním
+  // dostane 404, dokud se v ní action nezmění.
+  fastify.post('/nastaveni/eshopy/:id/poptavky/klic', async (request, reply) => {
+    const shopId = parseInt(request.params.id, 10);
+    if (!shopId) return reply.code(400).send('Neplatný eshop');
+    const [shop] = await sql`SELECT id FROM shops WHERE id = ${shopId}`;
+    if (!shop) return reply.code(404).send('Eshop nenalezen');
+
+    const klic = crypto.randomBytes(18).toString('base64url');
+    await sql`
+      INSERT INTO shop_poptavky (shop_id, formular_klic, modified_at) VALUES (${shopId}, ${klic}, NOW())
+      ON CONFLICT (shop_id) DO UPDATE SET formular_klic = EXCLUDED.formular_klic, modified_at = NOW()
+    `;
+    request.log.info({ shop: shopId, userId: request.user?.id }, 'Nový klíč veřejného formuláře poptávek');
+    return reply.redirect(`/nastaveni/eshopy/${shopId}?tab=poptavky&klic=novy`);
   });
 
   // ── Marketing: marže, práh PNO a napojení platforem ──────────

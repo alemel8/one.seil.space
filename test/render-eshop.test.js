@@ -16,6 +16,7 @@ const ZALOZKY = [
   ['rady',         'Číselné řady',       'formRady'],
   ['napojeni',     'Napojení e-shopu',   null],
   ['expedice',     'Expedice do skladu', 'formExpedice'],
+  ['poptavky',     'Poptávky',           'formPoptavky'],
   ['marketing',    'Marketing',          'formMarketing'],
   ['healthchecky', 'Healthchecky',       null],
 ];
@@ -35,18 +36,22 @@ function vykresli(tab, prepis = {}) {
     kadence: { dny: [3, 7], cas: '19:00', popis: 've středu a v neděli v 19:00', pristi: 'ne 6. 12. v 19:00', DNY: DNY_EXPEDICE },
     rady: [{ id: 3, name: 'Faktury', entity_type: 'faktura', format: 'YYYYNNNN', current_number: 4, start_number: 1, active: true, poradi: 5, cislo: '20260005' }],
     chybaRad: null,
+    poptavkyNastaveni: { vyrobni_kroky: true, uchovani_mesicu: 3, formular_aktivni: true, formular_klic: 'Klic_formulare-0123456789',
+      povolene_domeny: ['https://isvana.example.invalid', 'http://isvana.example.invalid'], email_upozorneni: 'info@example.invalid' },
+    adresaFormulare: 'https://one.example.invalid/api/formular/Klic_formulare-0123456789',
     maPacketaHeslo: false, maWebhookSecret: false, tajemstviZProstredi: false, otiskWebhookSecret: '', vydavaEshopKlice: true,
     novyEshopKlic: null, novyWebhookSecret: null, serviceAccountEmail: '', maGoogleSa: false, maSecretsKey: false, overeni: null,
     saved: false, error: null, rezimUprav: false, ...prepis,
   });
 }
 
-// Sloupce z UPDATE v src/routes/settings.js (zakladni, identita, expedice, marketing)
+// Sloupce z UPDATE v src/routes/settings.js (zakladni, identita, expedice, poptavky, marketing)
 const SLOUPCE = {
   zakladni:  ['name', 'url', 'active'],
   identita:  ['email_from_name', 'email_from_address', 'email_reply_to', 'support_email', 'support_phone', 'support_phone_link',
               'tagline', 'claim', 'logo_mark_url', 'logo_wordmark_url', 'color_primary', 'color_primary_dark', 'color_primary_light', 'color_on_primary_soft'],
   expedice:  ['warehouse_email', 'warehouse_email_bcc', 'warehouse_dispatch_since', 'warehouse_dispatch_days', 'warehouse_dispatch_time'],
+  poptavky:  ['vyrobni_kroky', 'uchovani_mesicu', 'formular_aktivni', 'povolene_domeny', 'email_upozorneni'],
   marketing: ['marketing_margin_pct', 'marketing_pno_alert_pct'],
   rady:      ['name_3', 'format_3', 'dalsi_3'],
 };
@@ -108,4 +113,32 @@ test('marketing: marže a práh PNO v samostatné kartě, platformy mimo dosah t
   assert.match(html, /<div class="pole-hodnota">33 %<\/div>/, 'marže jako procenta');
   assert.match(html, /<div class="pole-hodnota">Upozornění vypnuté<\/div>/, 'nula má význam, ne pomlčku');
   assert.ok(html.indexOf('Reklamní platformy') > html.indexOf('</form>'), 'formulář marže končí před kartou platforem');
+});
+
+test('poptávky: hodnoty jako text, adresa formuláře s ukázkou, klíč mimo formulář záznamu', async () => {
+  const html = await vykresli('poptavky');
+  assert.match(html, /<div class="pole-hodnota">3 měsíce<\/div>/);
+  assert.ok(html.includes('https://isvana.example.invalid, http://isvana.example.invalid'), 'domény v zobrazení za sebou');
+  assert.ok(html.includes('https://one.example.invalid/api/formular/Klic_formulare-0123456789'), 'adresa pro action');
+  assert.ok(html.includes('&lt;form action=&#34;https://one.example.invalid/api/formular/Klic_formulare-0123456789&#34; method=&#34;post&#34;&gt;')
+    || html.includes('&lt;form action=&quot;https://one.example.invalid/api/formular/Klic_formulare-0123456789&quot; method=&quot;post&quot;&gt;'), 'ukázka je escapovaná');
+  assert.match(html, /action="\/nastaveni\/eshopy\/7\/poptavky\/klic"[^>]*onsubmit="return confirm\('Obnovit klíč\?/, 'obnovení klíče se potvrzuje');
+  assert.ok(html.includes('>Obnovit klíč</button>'));
+
+  const bezKlice = await vykresli('poptavky', {
+    poptavkyNastaveni: { vyrobni_kroky: false, uchovani_mesicu: 12, formular_aktivni: false, formular_klic: null, povolene_domeny: [], email_upozorneni: '' },
+    adresaFormulare: '',
+  });
+  assert.match(bezKlice, /<div class="pole-hodnota">12 měsíců<\/div>/);
+  assert.match(bezKlice, /<div class="pole-hodnota pole-hodnota-blok">Žádná<\/div>/);
+  assert.match(bezKlice, /<div class="pole-hodnota">Bez e-mailu<\/div>/);
+  assert.ok(bezKlice.includes('>Vygenerovat klíč</button>'));
+  assert.ok(!bezKlice.includes('onsubmit="return confirm(\'Obnovit klíč'), 'první klíč se nepotvrzuje');
+});
+
+test('poptávky: chybová hláška podle kódu a upozornění na nový klíč', async () => {
+  const html = await vykresli('poptavky', { error: 'poptavky-formular', rezimUprav: true });
+  assert.ok(html.includes('Veřejný formulář jde zapnout jen s aspoň jednou povolenou doménou a e-mailem pro upozornění.'));
+  const klic = await vykresli('poptavky', { novyKlicFormulare: true });
+  assert.ok(klic.includes('Nový klíč formuláře je platný a starý už ne.'));
 });

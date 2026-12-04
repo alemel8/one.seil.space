@@ -107,6 +107,28 @@ uloží šifrovaný (`MARKETING_SECRETS_KEY` v prostředí). Platforma „E-shop
 (kopie z Toneráčku ji má). Bez napojení přehled ukazuje jen objednávky a ruční
 náklady.
 
+### Poptávky (volitelné)
+
+Poptávky e-shopu chodí do Účetnictví → Poptávky. E-shop se serverem (Dílna)
+je posílá přes `POST /api/eshop/poptavky` se svým klíčem z kroku 4 a v záložce
+**Poptávky** nic nepotřebuje, kromě dvou voleb:
+
+- **Výrobní kroky**: přidá stavy Příze odeslaná, Poslat zákazníkovi
+  a Odeslaná zákazníkovi (zakázky Dílny; migrace 058 je Dílně zapnula).
+- **Uchovat poptávku bez objednávky**: kolik měsíců od přijetí (výchozí 12),
+  potom se poptávka ukáže v záložce Ke smazání.
+
+Stránka **bez vlastního serveru** (Isvana na `isvana.seil.cz`, statické HTML
+na FTP) posílá formulář z prohlížeče na veřejný formulář
+`POST /api/formular/:klic` (`docs/api.md`). Na to stačí e-shop založit jako
+**neaktivní** (expedice ani noční stahování ho pak neberou, zkratku zvolit
+neutrální, změnit nejde) a v záložce Poptávky vyplnit povolené domény (přesně,
+i se schématem; dokud stránka běží i na `http://`, obě varianty), e-mail pro
+upozornění (kam One SEIL pošle celou poptávku, odpověď z pošty jde rovnou
+zákazníkovi) a zapnout veřejný formulář; klíč se při zapnutí vygeneruje sám.
+Adresu pro `action` a seznam polí ukáže tatáž záložka. Obnovení klíče starou
+adresu zneplatní hned, stránku je pak potřeba nahrát znovu.
+
 ### Co potřebuje e-shop (kopie e-shopu Toneráčku)
 
 | Proměnná | Hodnota |

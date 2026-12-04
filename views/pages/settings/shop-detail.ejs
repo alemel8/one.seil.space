@@ -83,6 +83,26 @@
 </div>
 <% } %>
 
+<%
+  const chybyPoptavek = {
+    'poptavky-uchovani': 'Uchování musí být celý počet měsíců od 1 do 120.',
+    'poptavky-domeny':   'Povolené domény: každý řádek musí být adresa webu i se schématem, třeba https://isvana.seil.cz, a nejvýš 20 domén.',
+    'poptavky-email':    'E-mail pro upozornění není platná adresa.',
+    'poptavky-formular': 'Veřejný formulář jde zapnout jen s aspoň jednou povolenou doménou a e-mailem pro upozornění.',
+  };
+%>
+<% if (typeof error !== 'undefined' && chybyPoptavek[error]) { %>
+<div data-hlaska style="background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;padding:12px 16px;border-radius:8px;margin-bottom:20px;">
+  <%= chybyPoptavek[error] %>
+</div>
+<% } %>
+
+<% if (typeof novyKlicFormulare !== 'undefined' && novyKlicFormulare) { %>
+<div data-hlaska class="jen-zobrazeni" style="background:#fef9c3;border:1px solid #fde047;padding:12px 16px;border-radius:8px;margin-bottom:20px;">
+  Nový klíč formuláře je platný a starý už ne. Přepište adresu v <code>action</code> formuláře na webu (záložka Poptávky níž), jinak stránka poptávky neodešle.
+</div>
+<% } %>
+
 <% if (typeof error !== 'undefined' && error === 'webhook-secret') { %>
 <div data-hlaska style="background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;padding:12px 16px;border-radius:8px;margin-bottom:20px;">
   Tajemství pro podání balíku musí mít aspoň 32 znaků a žádnou mezeru.
@@ -453,6 +473,96 @@
           </table>
         </div>
         <% } %>
+      </div>
+    </div>
+<% } %>
+
+<% if (tab === 'poptavky') { %>
+<%
+  const np = poptavkyNastaveni;
+  const mesice = (n) => n === 1 ? 'měsíc' : n >= 2 && n <= 4 ? 'měsíce' : 'měsíců';
+  const ukazka = adresaFormulare ? [
+    `<form action="${adresaFormulare}" method="post">`,
+    '  <input name="jmeno" autocomplete="name">',
+    '  <input name="email" type="email" required autocomplete="email">',
+    '  <input name="telefon" type="tel" autocomplete="tel">',
+    '  <textarea name="zprava"></textarea>',
+    '  <label><input type="checkbox" name="souhlas" value="ano" required> Souhlasím…</label>',
+    '  <input type="hidden" name="typ" value="Nezávazná poptávka">',
+    '  <input type="hidden" name="jazyk" value="cs">',
+    '  <input type="hidden" name="souhlas_text" value="Text souhlasu, jak ho zákazník viděl">',
+    '  <input type="hidden" name="externi_id" value="">  <!-- UUID ze skriptu -->',
+    '  <input name="web" value="" tabindex="-1" autocomplete="off" hidden>  <!-- past na roboty -->',
+    '  <button>Odeslat</button>',
+    '</form>',
+  ].join('\n') : '';
+%>
+    <!-- Poptávky -->
+    <div class="card">
+      <div class="card-header">Poptávky</div>
+      <div class="card-body">
+        <p style="font-size:13px;color:var(--text-muted);margin:0 0 16px;">
+          Jak se poptávky tohoto e-shopu chovají v Účetnictví → Poptávky a jestli je přijímá
+          veřejný formulář na statické stránce bez vlastního serveru. E-shop se serverem posílá
+          poptávky přes API se svým klíčem (záložka Napojení e-shopu) a formulář nepotřebuje.
+        </p>
+        <form method="post" action="/nastaveni/eshopy/<%= shop.id %>/poptavky" id="formPoptavky" class="upravitelne" autocomplete="off">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+            <%- include('../../includes/pole', { pole: { label: 'Výrobní kroky', name: 'vyrobni_kroky', typ: 'toggle', value: np.vyrobni_kroky,
+              popisek: 'Stavy výroby u poptávek', hint: 'Přidá stavy Příze odeslaná, Poslat zákazníkovi a Odeslaná zákazníkovi (zakázky Dílny).' } }) %>
+            <%- include('../../includes/pole', { pole: { label: 'Uchovat poptávku bez objednávky', name: 'uchovani_mesicu', typ: 'number', value: np.uchovani_mesicu,
+              min: 1, max: 120, step: 1, required: true, zobraz: `${np.uchovani_mesicu} ${mesice(np.uchovani_mesicu)}`,
+              hint: 'Měsíců od přijetí, odeslaná nabídka lhůtu prodlouží. Potom se poptávka ukáže v záložce Ke smazání.' } }) %>
+            <%- include('../../includes/pole', { pole: { label: 'Veřejný formulář', name: 'formular_aktivni', typ: 'toggle', value: np.formular_aktivni,
+              popisek: 'Přijímat poptávky z formuláře na webu',
+              hint: 'Jen s aspoň jednou povolenou doménou a e-mailem pro upozornění. Klíč se při zapnutí vygeneruje sám.' } }) %>
+            <%- include('../../includes/pole', { pole: { label: 'E-mail pro upozornění', name: 'email_upozorneni', typ: 'email', value: np.email_upozorneni,
+              placeholder: 'info@seil.cz', zobraz: np.email_upozorneni ? undefined : 'Bez e-mailu',
+              hint: 'Jen veřejný formulář; poptávky z API e-mailuje e-shop sám. Odpověď z pošty půjde rovnou zákazníkovi.' } }) %>
+            <%- include('../../includes/pole', { pole: { label: 'Povolené domény', name: 'povolene_domeny', typ: 'textarea', rows: 3,
+              value: np.povolene_domeny.join('\n'), zobraz: np.povolene_domeny.length ? np.povolene_domeny.join(', ') : 'Žádná',
+              placeholder: 'https://isvana.seil.cz', styl: 'grid-column:1 / -1',
+              hint: 'Jedna na řádek i se schématem; http:// a https:// jsou dvě různé. Formulář odjinud One SEIL odmítne.' } }) %>
+          </div>
+          <%- include('../../includes/upravit', { paticka: true, formular: 'formPoptavky', urlZpet: urlZalozky }) %>
+        </form>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:20px;">
+      <div class="card-header">Veřejný formulář na webu</div>
+      <div class="card-body">
+        <% if (adresaFormulare) { %>
+        <p style="font-size:13px;color:var(--text-muted);margin:0 0 10px;">
+          Adresa pro <code>action</code> formuláře<%= np.formular_aktivni ? '' : ' (formulář je vypnutý, adresa zatím odpovídá 404)' %>.
+          Klíč v ní je veřejný, chrání ho povolené domény a limity (5 poptávek z jedné adresy za hodinu, 200 za den).
+        </p>
+        <code class="kod" style="display:block;word-break:break-all;margin-bottom:14px;"><%= adresaFormulare %></code>
+        <table class="data-table" style="font-size:13px;margin-bottom:14px;">
+          <thead><tr><th>Pole</th><th>Význam</th></tr></thead>
+          <tbody>
+            <tr><td><code>email</code></td><td>povinné, platný e-mail</td></tr>
+            <tr><td><code>souhlas</code></td><td>povinné, jakákoli hodnota (<code>ano</code>, <code>yes</code>)</td></tr>
+            <tr><td><code>jmeno</code>, <code>telefon</code>, <code>firma</code>, <code>ico</code>, <code>zprava</code></td><td>nepovinné</td></tr>
+            <tr><td><code>typ</code>, <code>jazyk</code>, <code>souhlas_text</code></td><td>skrytá: druh poptávky, <code>cs</code> nebo <code>en</code>, text souhlasu v jazyce stránky</td></tr>
+            <tr><td><code>externi_id</code></td><td>UUID na jeden vyplněný formulář, opakované odeslání nezaloží druhou poptávku</td></tr>
+            <tr><td><code>web</code>, <code>_honey</code></td><td>past na roboty: na stránce skrytá a prázdná</td></tr>
+            <tr><td>ostatní</td><td>uloží se k poptávce jako údaje (třeba <code>model</code>)</td></tr>
+          </tbody>
+        </table>
+        <pre style="font-size:12px;background:var(--gray-50, #f8fafc);border:1px solid var(--border, #e2e8f0);border-radius:8px;padding:12px;overflow-x:auto;margin:0 0 14px;"><code><%= ukazka %></code></pre>
+        <p style="font-size:13px;color:var(--text-muted);margin:0 0 14px;">
+          Se skriptem: <code>fetch</code> s tělem <code>new URLSearchParams(new FormData(form))</code> a hlavičkou
+          <code>Accept: application/json</code>; odpověď <code>{ "ok": true }</code>, nebo <code>{ "ok": false, "error", "pole" }</code>.
+          Podrobně v <code>docs/api.md</code>.
+        </p>
+        <% } else { %>
+        <p style="font-size:13px;color:var(--text-muted);margin:0 0 14px;">Formulář zatím nemá klíč. Vygeneruje se při zapnutí formuláře, nebo tlačítkem níž.</p>
+        <% } %>
+        <form method="post" action="/nastaveni/eshopy/<%= shop.id %>/poptavky/klic" class="jen-zobrazeni"
+              <% if (adresaFormulare) { %>onsubmit="return confirm('Obnovit klíč? Stránka se starým klíčem přestane poptávky odesílat, dokud v ní adresu nezměníte.')"<% } %>>
+          <button type="submit" class="btn btn-outline btn-sm"><%= adresaFormulare ? 'Obnovit klíč' : 'Vygenerovat klíč' %></button>
+        </form>
       </div>
     </div>
 <% } %>

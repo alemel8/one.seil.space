@@ -460,3 +460,106 @@ ${html}
   });
   return { id: id || '' };
 }
+
+// ── Poptávka z veřejného formuláře ───────────────────────────
+
+const CAS_POPTAVKY = new Intl.DateTimeFormat('cs-CZ', {
+  timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit',
+});
+
+/** Hodnota do e-mailu: escapovaná, zalomení řádků zůstanou. */
+const escRadky = (hodnota) => esc(hodnota).replace(/\r?\n/g, '<br>');
+
+/** Adresa One SEIL pro odkazy v e-mailech (APP_URL, výchozí produkce). */
+export function adresaAplikace() {
+  return String(process.env.APP_URL || 'https://one.seil.space').replace(/\/+$/, '');
+}
+
+/**
+ * Předmět a tělo e-mailu s celou poptávkou z veřejného formuláře
+ * (POST /api/formular/:klic). Čistá funkce, odesílá sendPoptavkaZWebuEmail().
+ *
+ * Nahrazuje FormSubmit: obchod má mít v poště všechno, co zákazník vyplnil,
+ * a odpovědět rovnou z ní (Reply-To je zákazník). Každá hodnota jde přes
+ * esc(), formulář vyplnil kdokoli z internetu.
+ *
+ * poptavka: { id, cislo, jmeno, email, telefon, firma, ico, typ, jazyk, zprava,
+ *             udaje, zdrojUrl, souhlasText, prijatoAt }
+ */
+export function emailPoptavkyZWebu({ poptavka: p, eshop }) {
+  const jednoradkove = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+  const udaje = Array.isArray(p.udaje) ? p.udaje : [];
+  const model = udaje.find((u) => u.klic === 'model')?.hodnota;
+  const co = jednoradkove(model || p.typ);
+  const kdo = jednoradkove(p.jmeno || p.email);
+  const jazyk = String(p.jazyk || 'cs').toLowerCase();
+  const nazevEshopu = jednoradkove(eshop) || 'SEIL';
+  const subject = `Poptávka z webu ${nazevEshopu}${co ? `: ${co}` : ''} (${kdo})${jazyk !== 'cs' ? ` (${jazyk.toUpperCase()})` : ''}`
+    .slice(0, 250);
+
+  const odkaz = `${adresaAplikace()}/ucetnictvi/poptavky/${encodeURIComponent(p.id)}`;
+  const prijato = p.prijatoAt ? CAS_POPTAVKY.format(new Date(p.prijatoAt)) : '';
+  const radek = (popisek, hodnota) => (hodnota ? infoRow(popisek, hodnota) : '');
+
+  const zakaznik = [
+    radek('Jméno', p.jmeno && esc(p.jmeno)),
+    radek('E-mail', p.email && `<a href="mailto:${esc(p.email)}" style="color:#2563eb">${esc(p.email)}</a>`),
+    radek('Telefon', p.telefon && `<a href="tel:${esc(String(p.telefon).replace(/[^\d+]/g, ''))}" style="color:#2563eb">${esc(p.telefon)}</a>`),
+    radek('Firma', p.firma && esc(p.firma)),
+    radek('IČO', p.ico && esc(p.ico)),
+  ].join('');
+
+  const vyplneno = [
+    radek('Typ', p.typ && esc(p.typ)),
+    ...udaje.map((u) => radek(u.popisek || u.klic || 'Údaj', u.hodnota && escRadky(u.hodnota))),
+    radek('Jazyk stránky', jazyk !== 'cs' && esc(jazyk.toUpperCase())),
+  ].join('');
+
+  const zprava = p.zprava
+    ? `<div style="background:#f4f4f5;border-radius:10px;padding:16px 20px;margin-bottom:20px">
+          ${sectionLabel('Zpráva')}
+          <div style="font-size:14px;color:#18181b;line-height:1.55">${escRadky(p.zprava)}</div>
+        </div>`
+    : '';
+
+  const odkud = [
+    radek('Číslo', esc(p.cislo)),
+    radek('Přijato', prijato && esc(prijato)),
+    radek('Stránka', p.zdrojUrl && `<a href="${esc(p.zdrojUrl)}" style="color:#2563eb">${esc(p.zdrojUrl)}</a>`),
+    radek('Souhlas', p.souhlasText ? escRadky(p.souhlasText) : 'zaškrtnutý'),
+  ].join('');
+
+  const html = `<!DOCTYPE html>
+<html lang="cs"><head><meta charset="utf-8"><title>${esc(subject)}</title></head>
+<body style="margin:0;padding:0;background:#f1f5f9;font-family:Inter,-apple-system,sans-serif">
+<div style="max-width:560px;margin:0 auto;padding:32px 16px">
+  <div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:28px 32px">
+    <h1 style="font-size:18px;color:#0f172a;margin:0 0 6px">Nová poptávka z webu ${esc(nazevEshopu)}</h1>
+    <p style="font-size:13px;color:#64748b;margin:0 0 20px">Odpověď na tento e-mail půjde přímo zákazníkovi${p.email ? ` (${esc(p.email)})` : ''}.</p>
+    ${infoBlock('Zákazník', zakaznik)}
+    ${vyplneno ? infoBlock('Vyplnil ve formuláři', vyplneno) : ''}
+    ${zprava}
+    ${infoBlock('Poptávka', odkud)}
+    <div style="text-align:center;margin:24px 0 4px">
+      <a href="${esc(odkaz)}" style="display:inline-block;padding:12px 28px;background:#0f172a;color:#fff;border-radius:10px;text-decoration:none;font-weight:700;font-size:14px">Otevřít v One SEIL</a>
+    </div>
+  </div>
+</div>
+</body></html>`;
+
+  return { subject, html };
+}
+
+/**
+ * Pošle poptávku z veřejného formuláře do schránky obchodu. Firemní pošta
+ * (audience company, odesílatel SEIL), Reply-To = zákazník, aby odpověď z pošty
+ * šla rovnou jemu. Vrací id zprávy z Resendu.
+ */
+export async function sendPoptavkaZWebuEmail({ issuer, to, poptavka, eshop }) {
+  const { subject, html } = emailPoptavkyZWebu({ poptavka, eshop });
+  const id = await deliver({
+    audience: 'company', from: companySenderFor(issuer), replyTo: poptavka.email || companyReplyToFor(issuer),
+    to, subject, html,
+  });
+  return { id: id || '' };
+}

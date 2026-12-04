@@ -39,6 +39,8 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
       VALUES (${`kolo-clen2-${r}@example.invalid`}, 'x', 'Spravce', 'Neaktivni', '', TRUE, FALSE) RETURNING id, public_id`;
     [f.shop] = await sql`INSERT INTO shops (slug, name, url, active, email_from_name, email_from_address, email_reply_to, support_email, support_phone, support_phone_link, tagline, claim, logo_mark_url, logo_wordmark_url, color_primary, color_primary_dark, color_primary_light, color_on_primary_soft, warehouse_email, warehouse_email_bcc, warehouse_dispatch_since, marketing_margin_pct, marketing_pno_alert_pct)
       VALUES (${`kolo-${r}`}, ${`Kolo ${r}`}, 'https://kolo.example.invalid', TRUE, 'Od', 'od@kolo.example.invalid', 'rep@kolo.example.invalid', 'sup@kolo.example.invalid', '+420 1', 'tel:1', 'Tag', 'Claim', 'https://kolo.example.invalid/m.png', 'https://kolo.example.invalid/w.png', '#111111', '#222222', '#333333', '#444444', 'sklad@kolo.example.invalid', 'kopie@kolo.example.invalid', '2026-03-05', 33.33, 12.5) RETURNING id`;
+    await sql`INSERT INTO shop_poptavky (shop_id, vyrobni_kroky, uchovani_mesicu, formular_aktivni, formular_klic, povolene_domeny, email_upozorneni)
+      VALUES (${f.shop.id}, TRUE, 18, TRUE, ${`kolo-klic-${r}-0000000000`}, ${['https://kolo.example.invalid', 'http://kolo.example.invalid']}, 'pop@kolo.example.invalid')`;
     [f.shop2] = await sql`INSERT INTO shops (slug, name, url, active, email_from_name, email_from_address) VALUES (${`kolo2-${r}`}, ${`Kolo2 ${r}`}, 'https://kolo2.example.invalid', FALSE, 'Od', 'od2@kolo.example.invalid') RETURNING id`;
     f.firma = `kolof${r}`; f.firma2 = `kolog${r}`; f.kontakt = `kolok${r}`; f.projekt = `kolop${r}`; f.item = `koloi${r}`; f.fak = `kolofak${r}`; f.fak2 = `kolofag${r}`;
     await sql`INSERT INTO crm_companies (id, name, company_type, ico, dic, country, city, zip, address, email, phone, website, notes, legal_form, founded_date, registration_info, company_status)
@@ -139,6 +141,9 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
   for (const tab of ['zakladni', 'identita', 'expedice', 'marketing']) {
     test(`e-shop, ${tab}`, () => kolo(`/nastaveni/eshopy/${f.shop.id}?tab=${tab}&upravit=1`, radek('shops', f.shop.id)));
   }
+  // shop_poptavky nemá sloupec id, řádek patří e-shopu (shop_id je primární klíč).
+  test('e-shop, poptavky', () => kolo(`/nastaveni/eshopy/${f.shop.id}?tab=poptavky&upravit=1`,
+    async () => (await sql`SELECT * FROM shop_poptavky WHERE shop_id = ${f.shop.id}`)[0]));
   test('e-shop vypnutý, zakladni', () => kolo(`/nastaveni/eshopy/${f.shop2.id}?tab=zakladni&upravit=1`, radek('shops', f.shop2.id)));
   test('firma, základní informace', () => kolo(`/crm/firmy/${f.firma}?tab=zakladni&upravit=1`, radek('crm_companies', f.firma)));
   test('firma, poznámky', () => kolo(`/crm/firmy/${f.firma}?tab=poznamky&upravit=1`, radek('crm_companies', f.firma)));

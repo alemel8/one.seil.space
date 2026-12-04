@@ -115,6 +115,29 @@ export async function nastaveniPoptavek(sql, shopId) {
   return radek ? { ...VYCHOZI_NASTAVENI, ...radek } : { ...VYCHOZI_NASTAVENI, shop_id: shopId };
 }
 
+/** Nejvýš tolik povolených domén veřejného formuláře. */
+export const MAX_DOMEN = 20;
+
+/**
+ * Povolené domény veřejného formuláře z textu formuláře nastavení (jedna na
+ * řádek; čárka a mezera oddělí taky) na přesné originy, jak je posílá
+ * prohlížeč: „https://isvana.seil.cz/en/“ → „https://isvana.seil.cz“.
+ * Jen http(s) se schématem (http a https jsou dva různé originy), bez
+ * opakování, nejvýš MAX_DOMEN. Neplatný řádek → null, nic se neuloží.
+ */
+export function normalizujDomeny(vstup) {
+  const casti = String(Array.isArray(vstup) ? vstup.join('\n') : vstup ?? '').split(/[\s,]+/).filter(Boolean);
+  const domeny = [];
+  for (const cast of casti) {
+    if (!/^https?:\/\/[^/]/i.test(cast)) return null;
+    let origin;
+    try { origin = new URL(cast).origin; } catch { return null; }
+    if (!origin || origin === 'null') return null;
+    if (!domeny.includes(origin)) domeny.push(origin);
+  }
+  return domeny.length > MAX_DOMEN ? null : domeny;
+}
+
 // ── Data ───────────────────────────────────────────────────────
 
 /**
@@ -397,6 +420,58 @@ export function poptavkaZApi(telo) {
   }
 
   return { data, prilohy, upozorneni, externiId };
+}
+
+// ── Vstup z veřejného formuláře ────────────────────────────────
+
+// Pole, která formulář statické stránky zná jménem; ostatní (bez „_“ na
+// začátku) jdou do údajů poptávky, jak je zákazník vyplnil.
+const POLE_FORMULARE = new Set(['jmeno', 'email', 'telefon', 'firma', 'ico', 'zprava', 'typ', 'jazyk',
+  'souhlas', 'souhlas_text', 'externi_id', 'web']);
+const KLIC_UDAJE = /^[A-Za-z][\w-]{0,49}$/;
+
+/**
+ * Pole formuláře (application/x-www-form-urlencoded, POST /api/formular/:klic)
+ * na data pro zalozPoptavku(). Přísně: zákazník na stránce chybu opraví, proto
+ * se nic tiše nezkracuje. Povinný je platný e-mail a souhlas (jakákoli
+ * neprázdná hodnota: česká stránka posílá „ano“, anglická „yes“), jméno ne.
+ * Každé pole se zúží na jeden řetězec. Odkud poptávka přišla, dosadí volající
+ * z ověřeného originu, z formuláře se to nečte.
+ *
+ * Vrací { data, externiId, upozorneni }, nebo { pole: [názvy vadných polí] }.
+ */
+export function poptavkaZFormulare(telo) {
+  const b = objektApi(telo);
+  const udaje = [];
+  for (const [klic, hodnota] of Object.entries(b)) {
+    if (POLE_FORMULARE.has(klic) || klic.startsWith('_') || !KLIC_UDAJE.test(klic)) continue;
+    udaje.push({ klic, popisek: (klic.charAt(0).toUpperCase() + klic.slice(1)).replace(/[_-]+/g, ' '), hodnota });
+  }
+
+  // Název v seznamu: model (Isvana) řekne víc než typ, který je u formuláře pořád stejný.
+  const model = radek(b.model);
+  const kdo = radek(b.jmeno) || radek(b.firma) || radek(b.email);
+  const { data, upozorneni, chyby } = normalizujPoptavku({
+    jmeno: b.jmeno, email: b.email, telefon: b.telefon, firma: b.firma, ico: b.ico,
+    typ: b.typ, zprava: b.zprava, jazyk: b.jazyk, udaje,
+    nazev: model && kdo ? `${model}: ${kdo}`.slice(0, LIMITY.nazev) : '',
+    souhlasText: b.souhlas_text,
+  });
+  // Jméno ani telefon formulář nevyžaduje (jen e-mail); příliš dlouhé jméno ale zůstává chybou.
+  if (chyby.jmeno === 'jmeno') delete chyby.jmeno;
+  delete chyby.kontakt;
+  if (!data.email && !chyby.email) chyby.email = 'email';
+  const souhlas = radek(b.souhlas);
+  if (!souhlas) chyby.souhlas = 'souhlas';
+  const pole = Object.keys(chyby);
+  if (pole.length) return { pole };
+
+  const klic = radek(b.externi_id);
+  return {
+    data: { ...data, souhlasAt: new Date(), zdrojUrl: '' },
+    externiId: EXTERNI_ID.test(klic) ? klic : null,
+    upozorneni,
+  };
 }
 
 // ── Upozornění ─────────────────────────────────────────────────

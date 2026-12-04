@@ -6,6 +6,21 @@ Aplikace běží v **Docker kontejneru** spravovaném přes **Coolify** na VPS `
 
 Databáze PostgreSQL 16 běží jako separátní service na stejném VPS.
 
+### IP adresa klienta
+
+`one.seil.space` **není za Cloudflare**: DNS ukazuje přímo na VPS
+(89.221.219.220, ověřeno 4. 12. 2026), mezi klientem a aplikací je jen proxy
+Coolify. Ta dává adresu klienta do `X-Forwarded-For` jako poslední položku;
+předchozí položky poslal klient a může je podvrhnout. Fastify běží bez
+`trustProxy`, takže `request.ip` je adresa proxy.
+
+Kde na adrese klienta záleží (limit veřejného formuláře poptávek,
+`src/formular-limity.js`), bere se proto poslední položka `X-Forwarded-For`
+a `CF-Connecting-IP` se nečte: bez Cloudflare by ji podvrhl kdokoli. Kdyby
+se `one.seil.space` někdy schovalo za Cloudflare, poslední položka by byla
+adresa Cloudflare a limit by platil pro všechny najednou; pak číst
+`CF-Connecting-IP`, ale jen od adres Cloudflare.
+
 ---
 
 ## Environment proměnné
@@ -20,6 +35,7 @@ Viz `.env.example` pro kompletní přehled. Klíčové proměnné:
 | `RESEND_API_KEY` | API klíč pro odesílání e-mailů |
 | `MAIL_FROM` | Odesílatel **firemní** pošty (`SEIL s.r.o. <noreply@seil.cz>`). Zákaznické e-maily e-shopů se odsud neberou – identitu mají v tabulce `shops`. |
 | `MAIL_REPLY_TO` | Kam chodí odpovědi klientů (`obchod@seil.cz`) |
+| `APP_URL` | Adresa One SEIL pro odkazy v e-mailech (tlačítko „Otevřít v One SEIL“ u poptávky z webu) a pro `action` veřejného formuláře v nastavení e-shopu. Výchozí `https://one.seil.space`, bez lomítka na konci |
 | `SHOP_SENDS_PAYMENT_EMAIL` | Přechodový přepínač: `1` = zálohovou fakturu už neposílá Seil, ale e-shop v potvrzení objednávky. Zapnout až po nasazení e-shopu. |
 | `ANTHROPIC_API_KEY` | Claude API pro AI analýzu účtenek |
 | `VAPID_PUBLIC_KEY` | Web Push public key |

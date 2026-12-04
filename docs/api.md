@@ -1,7 +1,8 @@
 # API dokumentace
 
 API pro e-shopy: `/api/toneracek` (Toneráček) a `/api/eshop` (ostatní e-shopy,
-stejný kontrakt). Starší multi-shop API `/api/v1` (hlavička `X-API-Key`,
+stejný kontrakt). Statické stránky bez serveru posílají poptávky na veřejný
+formulář `/api/formular/:klic` (bez klíče v hlavičce, viz níž). Starší multi-shop API `/api/v1` (hlavička `X-API-Key`,
 klíče v tabulce `api_keys`) a veřejný Swagger na `/api/docs` jsou od
 26. 10. 2026 pryč: nikdo je nepoužíval a klíč z `api_keys` otevíral čtení
 i úpravy všech kontaktů v CRM. Tabulka `api_keys` v databázi zůstala, kód
@@ -364,6 +365,87 @@ nastavení.
 | `413` | `{ "error" }` tělo nad 8 MB |
 | `415` | `{ "error" }` jiný `Content-Type` než `application/json`, před čtením těla |
 | `500` | `{ "error" }`; zopakovat se stejným `externiId` |
+
+---
+
+## Veřejný formulář poptávky (`/api/formular`)
+
+### POST /api/formular/:klic
+
+Poptávka z formuláře na statické stránce bez vlastního serveru (Isvana na
+`isvana.seil.cz`) rovnou z prohlížeče do Účetnictví → Poptávky
+(`src/routes/formular.js`). E-shop se serverem používá `POST /api/eshop/poptavky`.
+
+Klíč, povolené domény a e-mail pro upozornění se nastavují v Nastavení →
+Eshopy → detail → záložka **Poptávky**. Klíč je veřejný (stojí v `action`
+formuláře), proto o přijetí rozhoduje i origin a limity. Formulář nezávisí
+na tom, jestli je e-shop aktivní (Isvana je neaktivní e-shop před spuštěním).
+
+Kontroly v tomhle pořadí, první čtyři dřív, než se čte tělo:
+
+1. klíč existuje a formulář je zapnutý, jinak `404`;
+2. hlavička `Origin` je přesně jedna z povolených domén (i se schématem;
+   chybějící nebo `null` je cizí), jinak `403`;
+3. `Content-Type: application/x-www-form-urlencoded`, jinak `415` (JSON by
+   v prohlížeči spouštěl preflight, multipart se nepřijímá vůbec);
+4. tělo nejvýš 64 KiB, jinak `413`;
+5. past na roboty: neprázdné `_honey` nebo `web` vrátí úspěch a nic neuloží;
+6. pole (níž), jinak `400` s `pole`;
+7. nejvýš 5 poptávek z jedné IP adresy za hodinu a 200 z jednoho formuláře
+   za pražský den, jinak `429`. IP je poslední položka `X-Forwarded-For`
+   (přidává ji proxy Coolify, `docs/nasazeni.md`), `CF-Connecting-IP` se nečte.
+   Limity drží proces v paměti, restart je vynuluje.
+
+| Pole | Význam |
+|---|---|
+| `email` | povinné, platný e-mail |
+| `souhlas` | povinné, jakákoli neprázdná hodnota (česká stránka posílá `ano`, anglická `yes`) |
+| `jmeno`, `telefon`, `firma`, `ico`, `zprava` | nepovinné; bez jména je v názvu e-mail |
+| `typ` | druh poptávky (skryté pole, třeba „Nezávazná poptávka“) |
+| `jazyk` | `cs` nebo `en`; podle něj i jazyk chybových hlášek (bez něj `Accept-Language`) |
+| `souhlas_text` | text souhlasu v jazyce stránky, uloží se s časem přijetí |
+| `externi_id` | UUID na jeden vyplněný formulář (nejvýš 100 znaků `A–Z a–z 0–9 . _ : -`); opakované odeslání vrátí úspěch bez druhé poptávky |
+| `_honey`, `web` | past na roboty, na stránce skrytá a prázdná |
+| ostatní | bez `_` na začátku a s názvem z písmen, číslic, `_` a `-` (nejvýš 50 znaků) se uloží jako údaje poptávky, popisek z názvu pole: `model` → „Model“; `model` dá i název poptávky „{model}: {jméno}“ |
+
+Každé pole je jeden řetězec (opakované pole bere první hodnotu). Odkud
+poptávka přišla (`zdroj_url`), dosadí server z ověřeného originu, z těla ani
+z `Referer` se to nečte. Stav, e-shop ani zdroj z těla nastavit nejde.
+
+Po uložení (jen u nové poptávky, ne u opakování) bez čekání: push „Nová
+poptávka – <e-shop>“ jako u API a e-mail s celou poptávkou na adresu
+z nastavení. E-mail odchází jako firemní pošta (`MAIL_FROM`), Reply-To je
+zákazník (odpověď z pošty jde rovnou jemu), předmět „Poptávka z webu
+{e-shop}: {model nebo typ} ({jméno nebo e-mail})“ a u jiného jazyka než
+češtiny „(EN)“; tlačítko vede na detail v One SEIL (`APP_URL`). Jestli e-mail
+odešel, je vidět v historii poptávky.
+
+Odpověď podle hlavičky `Accept`: s `application/json` JSON, jinak malá
+stránka v češtině nebo angličtině (pro odeslání bez JavaScriptu) s odkazem
+zpět a kontaktem info@seil.cz. Hlavička `Access-Control-Allow-Origin` jde
+na každé odpovědi s povoleným originem, i na chybě, takže skript chybu přečte.
+Text chyby je vždy obecný, nikdy vnitřní chyba serveru.
+
+| Stav | Tělo (JSON) |
+|---|---|
+| `200` | `{ "ok": true }` (i past na roboty a opakování se stejným `externi_id`) |
+| `400` | `{ "ok": false, "error", "pole": ["email", "souhlas"] }` |
+| `403`, `404`, `413`, `415`, `429`, `500` | `{ "ok": false, "error" }` |
+
+Skript na stránce:
+
+```js
+const res = await fetch(form.action, {
+  method: 'POST',
+  headers: { Accept: 'application/json' },        // Content-Type nastaví URLSearchParams sám
+  body: new URLSearchParams(new FormData(form)),  // externi_id: crypto.randomUUID() na vyplněný formulář
+});
+const d = await res.json().catch(() => ({}));
+if (d.ok === true) { /* poděkování */ }
+else if (res.status === 400) { /* zvýraznit d.pole */ }
+else if (res.status === 429) { /* příliš mnoho pokusů */ }
+else { /* d.error + napište nám na info@seil.cz */ }
+```
 
 ---
 

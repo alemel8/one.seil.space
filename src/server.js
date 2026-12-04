@@ -107,7 +107,9 @@ fastify.setErrorHandler(async (err, request, reply) => {
 // i výplatní pásky komukoli, kdo uhodne název souboru. Profilové fotky
 // se z něj berou jen na stránkách za přihlášením.
 // '/api/eshop' si klíč ověřuje sám (src/eshop-klice.js) – bez session.
-const VEREJNE_CESTY = ['/prihlasit', '/health', '/static', '/health/api', '/api/toneracek', '/api/eshop', '/health/cookie-test', '/api/webhook'];
+// '/api/formular' je veřejný formulář poptávky statických stránek; klíč,
+// origin, typ těla a limity hlídá src/routes/formular.js.
+const VEREJNE_CESTY = ['/prihlasit', '/health', '/static', '/health/api', '/api/toneracek', '/api/eshop', '/api/formular', '/health/cookie-test', '/api/webhook'];
 const jeVerejna = (url) => VEREJNE_CESTY.some(p => url === p || url.startsWith(p + '/') || url.startsWith(p + '?'));
 
 // ── Auth hook ─────────────────────────────────────────────────
@@ -215,6 +217,7 @@ const { default: receiptsRoutes }   = await import('./routes/receipts.js');
 const { default: documentsRoutes }  = await import('./routes/documents.js');
 const { default: toneracekRoutes }  = await import('./routes/toneracek.js');
 const { default: eshopApiRoutes }   = await import('./routes/eshop-api.js');
+const { default: formularRoutes }   = await import('./routes/formular.js');
 const { default: settingsRoutes }   = await import('./routes/settings.js');
 const { default: monitoringRoutes } = await import('./routes/monitoring.js');
 const { default: pushRoutes }       = await import('./routes/push.js');
@@ -238,6 +241,7 @@ await fastify.register(receiptsRoutes);
 await fastify.register(documentsRoutes);
 await fastify.register(toneracekRoutes);
 await fastify.register(eshopApiRoutes);
+await fastify.register(formularRoutes);
 await fastify.register(settingsRoutes);
 await fastify.register(monitoringRoutes);
 await fastify.register(pushRoutes);
