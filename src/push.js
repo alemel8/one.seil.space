@@ -1,5 +1,6 @@
 import webpush from 'web-push';
 import { getDb } from './db.js';
+import { isAllowed } from './access.js';
 
 const VAPID_PUBLIC  = process.env.VAPID_PUBLIC_KEY;
 const VAPID_PRIVATE = process.env.VAPID_PRIVATE_KEY;
@@ -58,6 +59,49 @@ export async function sendPushToAll(payload, type = 'new_order') {
   }
 
   return odesli(sql, subs, payload);
+}
+
+// Preference (sloupec user_notification_prefs) pro sendPushOpravnenym; kdo řádek nemá, má zapnuto.
+const PREFERENCE = { nova_poptavka: 'notify_nova_poptavka' };
+
+/**
+ * Notifikace jen aktivním uživatelům, kteří smějí na `pravo` (matice přístupů,
+ * stejné pravidlo jako strážce rout v src/access.js) a mají zapnutou preferenci
+ * `pref`. `krome` je id uživatele, který akci udělal sám (ruční poptávka)
+ * a upozornění nepotřebuje. Na rozdíl od sendPushToAll nepošle nic tomu, kdo
+ * by po kliknutí na notifikaci dostal „Přístup odepřen“ – a hlavně mu do
+ * telefonu nepošle jméno zákazníka.
+ */
+export async function sendPushOpravnenym({ pravo, pref, krome = null }, payload) {
+  ensureConfigured();
+  if (!configured) return { odeslano: 0, selhalo: 0, duvod: 'nejsou nastavené VAPID klíče' };
+
+  const sql = getDb();
+  const ids = await prijemciPushe(sql, { pravo, pref, krome });
+  if (!ids.length) {
+    return { odeslano: 0, selhalo: 0, duvod: `nikdo s právem „${pravo}“ a zapnutým typem nemá registrované zařízení` };
+  }
+
+  const subs = await sql`SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ANY(${ids})`;
+  return odesli(sql, subs, payload);
+}
+
+/** Id uživatelů pro sendPushOpravnenym: aktivní, s právem, se zapnutým typem a se zařízením. */
+export async function prijemciPushe(sql, { pravo, pref, krome = null }) {
+  const sloupec = PREFERENCE[pref];
+  if (!sloupec) throw new Error(`Neznámá preference notifikace: ${pref}`);
+  const lide = await sql`
+    SELECT u.id, u.is_admin,
+           COALESCE((SELECT jsonb_object_agg(a.access_key, a.allowed)
+                       FROM user_access a WHERE a.user_id = u.id), '{}'::jsonb) AS access
+      FROM users u
+      LEFT JOIN user_notification_prefs p ON p.user_id = u.id
+     WHERE u.is_active
+       AND u.id IS DISTINCT FROM ${krome}::int
+       AND COALESCE(p.${sql(sloupec)}, TRUE)
+       AND EXISTS (SELECT 1 FROM push_subscriptions ps WHERE ps.user_id = u.id)
+  `;
+  return lide.filter(u => isAllowed(u, pravo)).map(u => u.id);
 }
 
 /**

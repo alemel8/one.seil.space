@@ -22,6 +22,9 @@
  * objednávky, CRM) jsou tu zkopírované, ne sdílené: routa Toneráčku je
  * v provozu a každá změna v ní je riziko pro e-shop, který jede. Až bude
  * Dílna stabilní, jde to sloučit – s regresními testy obou API.
+ *
+ * Navíc proti Toneráčku je jen POST /api/eshop/poptavky (Účetnictví →
+ * Poptávky, src/poptavky.js); Toneráček poptávky neposílá.
  */
 
 import { getDb, generateId } from '../db.js';
@@ -32,6 +35,7 @@ import { okamzikPlatbySql } from '../danovy-doklad.js';
 import { ceskeDatum } from '../prazsky-cas.js';
 import { eshopPodleKlice, zaznamenejPouziti } from '../eshop-klice.js';
 import { atribuceZTela, nakupniCenaZPolozky } from '../atribuce-objednavky.js';
+import { poptavkaZApi, zalozPoptavku, pushNovaPoptavka } from '../poptavky.js';
 
 // Tytéž popisky, jaké ukládá Toneráček – admin, faktury (danovy-doklad.js),
 // expedice i párování plateb podle nich rozhodují.
@@ -297,6 +301,24 @@ async function prideleneCisloObjednavky(sql, shopId) {
     ORDER BY CAST(order_number AS INTEGER) DESC LIMIT 1
   `;
   return last ? String(parseInt(last.order_number, 10) + 1) : '10001';
+}
+
+// ── Poptávky ───────────────────────────────────────────────────
+
+// Tři přílohy do 5 MB jsou v base64 asi 6,7 MB; zbytek je rezerva na text.
+const POPTAVKA_BODY_LIMIT = 8 * 1024 * 1024;
+
+/**
+ * Chyby routy poptávek jako `{ error }`. Jen pro tuhle routu (volba
+ * errorHandler): setErrorHandler na celý plugin by změnil odpovědi
+ * ostatních endpointů, se kterými e-shopy počítají.
+ */
+function chybaPoptavkyApi(err, request, reply) {
+  if (err.statusCode === 413) return reply.code(413).send({ error: 'Poptávka je příliš velká (nejvýš 8 MB i s přílohami v base64)' });
+  if (err.statusCode === 415) return reply.code(415).send({ error: 'Poptávka musí být JSON (Content-Type: application/json)' });
+  if (err.statusCode === 400) return reply.code(400).send({ error: 'Tělo požadavku není platný JSON' });
+  request.log.error({ err, shop: request.eshop?.slug }, 'Poptávka z API e-shopu se neuložila');
+  return reply.code(500).send({ error: 'Poptávku se nepodařilo uložit' });
 }
 
 // ── Routy ──────────────────────────────────────────────────────
@@ -650,6 +672,47 @@ export default async function eshopApiRoutes(fastify) {
       .catch(err => request.log.error({ err, orderNumber }, 'Push o nové objednávce selhal'));
 
     return reply.send({ orderId, orderNumber, invoiceNumber });
+  });
+
+  // ── Poptávky ─────────────────────────────────────────────────
+
+  /*
+   * Poptávka z formuláře e-shopu (Dílna: Upleteme za vás). Nevyžaduje
+   * vyplněnou identitu e-shopu jako objednávky: poptávka se nesmí ztratit
+   * kvůli nastavení. Maličkosti ořízne a vrátí v `upozorneni`, odmítne jen
+   * poptávku bez e-mailu i telefonu. Opakování se stejným externiId vrátí
+   * tutéž poptávku (200) bez nového čísla, souborů a pushe. docs/api.md.
+   */
+  fastify.post('/api/eshop/poptavky', {
+    ...SKRYTO,
+    bodyLimit: POPTAVKA_BODY_LIMIT,
+    errorHandler: chybaPoptavkyApi,
+    // Až po ověření klíče (hook pluginu běží dřív) a dřív, než se čte tělo:
+    // text/plain by Fastify přečetl jako řetězec, multipart by nečetl vůbec.
+    onRequest: async (request, reply) => {
+      const typ = String(request.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+      if (typ !== 'application/json') {
+        return reply.code(415).send({ error: 'Poptávka musí být JSON (Content-Type: application/json)' });
+      }
+    },
+  }, async (request, reply) => {
+    const shop = request.eshop;
+    const vstup = poptavkaZApi(request.body);
+    if (vstup.chyba) return reply.code(400).send(vstup.chyba);
+
+    const { data, prilohy, upozorneni, externiId } = vstup;
+    const p = await zalozPoptavku(sql, {
+      ...data, shopId: shop.id, zdroj: 'eshop', externiId,
+      udalost: `Poptávka přijata z e-shopu ${shop.name}`,
+    }, { prilohy, upozorneni, log: request.log });
+
+    // Do logu jen identifikátory, nikdy jméno ani e-mail zákazníka.
+    request.log.info({ poptavka: p.id, cislo: p.cislo, shop: shop.slug, nova: p.nova }, 'Poptávka z API e-shopu');
+    if (p.nova) pushNovaPoptavka(p, { eshop: shop.name, kdo: data.jmeno || data.firma || data.email || data.telefon, typ: data.typ, log: request.log });
+
+    return reply.code(p.nova ? 201 : 200).send({
+      id: p.id, cislo: p.cislo, stav: p.stav, adresa: `/ucetnictvi/poptavky/${p.id}`, upozorneni,
+    });
   });
 
   // ── Objednávky: změny ────────────────────────────────────────

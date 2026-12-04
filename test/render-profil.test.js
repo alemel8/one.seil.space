@@ -85,6 +85,18 @@ test('záložka Notifikace: přepínač podle předvoleb, stav push a skript jen
   assert.ok(!html.includes('id="prefNewOrder" class="toggle-input" checked'));
 });
 
+test('Nová poptávka: přepínač jen s právem Poptávky, bez řádku předvoleb zapnutý', async () => {
+  let html = await vykresli({ tab: 'notifikace' });
+  assert.ok(html.includes('id="prefNovaPoptavka" class="toggle-input" checked'));
+  assert.ok(html.includes("savePref('nova_poptavka', this.checked)"));
+  html = await vykresli({ tab: 'notifikace', prefs: { notify_new_order: true, notify_nova_poptavka: false } });
+  assert.ok(html.includes('id="prefNovaPoptavka"'));
+  assert.ok(!html.includes('id="prefNovaPoptavka" class="toggle-input" checked'));
+  html = await vykresli({ tab: 'notifikace', user: uzivatel({ can: (klic) => klic !== 'ucetnictvi.poptavky' }) });
+  assert.ok(!html.includes('id="prefNovaPoptavka"'));
+  assert.ok(html.includes('id="prefNewOrder"'), 'ostatní přepínače zůstanou');
+});
+
 test('hlášky jsou nad záložkami a text chyby se escapuje; chyba hesla úpravy neotevře', async () => {
   const html = await vykresli({ saved: true, rezimUprav: true });
   assert.ok(html.indexOf('Změny uloženy') < html.indexOf('class="tabs"'));
@@ -183,6 +195,27 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     for (const [kod, text] of [['notimage', 'Fotka musí být obrázek'], ['nofile', 'Vyberte soubor s fotkou']]) {
       assert.ok((await (await req.get(`/profil?tab=udaje&error=${kod}`)).text()).includes(text), kod);
     }
+  });
+
+  test('přepínač Nová poptávka se uloží sám a ostatní předvolby nechá', async () => {
+    await sql`INSERT INTO user_notification_prefs (user_id, notify_new_order, notify_projekty, notify_nova_poptavka) VALUES (${userId}, FALSE, TRUE, TRUE)
+      ON CONFLICT (user_id) DO UPDATE SET notify_new_order = FALSE, notify_projekty = TRUE, notify_nova_poptavka = TRUE`;
+    const posli = (telo) => fetch(`${BASE}/api/push/prefs`, {
+      method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(telo),
+    });
+    const predvolby = async () => (await sql`
+      SELECT notify_new_order, notify_projekty, notify_nova_poptavka FROM user_notification_prefs WHERE user_id = ${userId}`)[0];
+
+    assert.equal((await posli({ notify_nova_poptavka: false })).status, 200);
+    assert.deepEqual({ ...(await predvolby()) }, { notify_new_order: false, notify_projekty: true, notify_nova_poptavka: false });
+    const res = await fetch(`${BASE}/api/push/prefs`, { headers: { cookie } });
+    assert.deepEqual(await res.json(), { notify_new_order: false, notify_projekty: true, notify_nova_poptavka: false });
+    const html = await (await req.get('/profil?tab=notifikace')).text();
+    assert.ok(html.includes('id="prefNovaPoptavka"'), 'bez uloženého omezení smí na Poptávky');
+    assert.ok(!html.includes('id="prefNovaPoptavka" class="toggle-input" checked'));
+
+    assert.equal((await posli({ notify_new_order: true })).status, 200);
+    assert.deepEqual({ ...(await predvolby()) }, { notify_new_order: true, notify_projekty: true, notify_nova_poptavka: false });
   });
 
   test('záložka Notifikace načte předvolby; stará adresa /nastaveni přesměruje', async () => {

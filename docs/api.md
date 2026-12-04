@@ -260,7 +260,8 @@ Pro další e-shopy napojené stejně jako Toneráček (první je Dílna Vlněnk
 **Stejných 11 endpointů, těla, stavové kódy i tvary odpovědí** jako
 `/api/toneracek/*` výš – e-shop, který je kopií Toneráčku, mění jen předponu
 cesty a klíč. Shodu hlídá `test/toneracek-kontrakt.test.js` (jeden scénář
-přes obě API, porovnání se vzorem z doby před zásahem).
+přes obě API, porovnání se vzorem z doby před zásahem). Navíc má jen
+[`POST /api/eshop/poptavky`](#post-apieshoppoptavky-navíc-proti-toneráčku).
 
 | Metoda a cesta | Jako u Toneráčku |
 |---|---|
@@ -311,6 +312,59 @@ Postup napojení nového e-shopu je v [druhy-eshop.md](druhy-eshop.md).
 > Toneráčku jako `GET /users/:id`, jinak `404` (dřív kterýkoli kontakt v CRM
 > podle id, na neznámé id `500`).
 
+### POST /api/eshop/poptavky (navíc proti Toneráčku)
+
+Poptávka z formuláře e-shopu (Dílna: *Upleteme za vás*) do Účetnictví →
+Poptávky (`src/poptavky.js`). E-shop se bere z klíče. Vyplněnou identitu
+e-mailů jako `POST /orders` **nevyžaduje**: poptávka se nesmí ztratit kvůli
+nastavení.
+
+```json
+{
+  "externiId": "6f1c2a9e-3b7d-4c55-9a0e-1f2b3c4d5e6f",
+  "typ": "Upletení",
+  "nazev": "Svetr: Jana Nováková",
+  "zakaznik": { "jmeno": "Jana Nováková", "email": "jana@example.cz", "telefon": "+420 777 000 111", "firma": "", "ico": "" },
+  "zprava": "Text zákazníka",
+  "jazyk": "cs",
+  "udaje": [{ "klic": "druh", "popisek": "Co uplést", "hodnota": "Svetr" }],
+  "polozky": [{ "sku": "MER-100", "nazev": "Merino šedá 100 g", "pocet": 6, "cenaZaKus": 189 }],
+  "souhlas": { "text": "Souhlasím se zpracováním osobních údajů…", "cas": "2026-12-04T10:00:00Z" },
+  "zdrojUrl": "https://www.dilnavlnenka.cz/upleteme-za-vas",
+  "prilohy": [{ "nazev": "predloha.jpg", "typ": "image/jpeg", "obsahBase64": "…", "puvodniNazev": "IMG_2041.jpg" }]
+}
+```
+
+- **Povinný je jen kontakt**: platný `zakaznik.email` nebo `zakaznik.telefon`.
+  Bez obou `400 { "error": "…", "pole": ["zakaznik.email", "zakaznik.telefon"] }`.
+- **Mírný režim**: maličkosti poptávku neodmítnou. Delší text se zkrátí
+  (jméno 200, zpráva 10 000 znaků), neplatný e-mail nebo IČO jde do údajů,
+  řádky nad 200 a údaje nad 50 se spojí do jednoho údaje, vadný řádek nebo
+  příloha se vynechá. Všechno to vrátí `upozorneni` a zapíše se do historie
+  poptávky. `zdrojUrl` jen `http(s)`; bez `nazev` je název „{typ}: {jméno}“.
+- **`externiId`** (UUID na vyplněný formulář; nejvýš 100 znaků `A–Z a–z 0–9 . _ : -`):
+  opakované odeslání téže poptávky (timeout, `5xx`) vrátí `200` s toutéž
+  poptávkou bez nového čísla, souborů a push notifikace. Platí v rámci
+  e-shopu. Bez něj se opakování nepozná.
+- **Přílohy**: nejvýš 3, dohromady do 5 MB, typ podle prvních bajtů (JPEG,
+  PNG, WebP, PDF; `typ` z těla se nečte), uložené beze změny. Celé tělo
+  nejvýš 8 MB.
+- `polozky[].cenaZaKus` s DPH v celých Kč (zaokrouhlí se) jako u objednávek.
+- Nová poptávka dostane číslo `POP26-0001`, stav Nová, lhůtu smazání podle
+  nastavení e-shopu (výchozí 12 měsíců) a vazbu na existující kontakt v CRM
+  podle e-mailu (nový kontakt nevzniká). Push „Nová poptávka – <e-shop>“
+  dostanou lidé s právem Poptávky, kteří ho mají zapnutý v Můj profil →
+  Notifikace. E-mail do schránky obchodu posílá dál e-shop sám.
+
+| Stav | Tělo |
+|---|---|
+| `201` nová, `200` už uložená (`externiId`) | `{ "id", "cislo": "POP26-0001", "stav": "nova", "adresa": "/ucetnictvi/poptavky/<id>", "upozorneni": [] }` |
+| `400` | `{ "error", "pole" }` bez kontaktu; `{ "error" }`, když tělo není platný JSON |
+| `401` | `{ "error": "Unauthorized" }` bez platného klíče, před čtením těla |
+| `413` | `{ "error" }` tělo nad 8 MB |
+| `415` | `{ "error" }` jiný `Content-Type` než `application/json`, před čtením těla |
+| `500` | `{ "error" }`; zopakovat se stejným `externiId` |
+
 ---
 
 ## Push API (`/api/push`)
@@ -354,8 +408,9 @@ Zkušební notifikace na zařízení přihlášeného uživatele. Bez těla.
 
 Response: `{ "odeslano": 1, "selhalo": 0, "duvod": "" }` – `duvod` je vyplněný jen
 když neodešlo nic (chybí VAPID klíče, účet nemá registrované zařízení, push
-službu odmítla). Jediný jiný spouštěč notifikace je skutečná objednávka, takže
-tudy se registrace ověří, aniž by se na ni čekalo.
+službu odmítla). Jiné spouštěče notifikace jsou skutečná objednávka, nová
+poptávka a upozornění k projektům, takže tudy se registrace ověří, aniž by se
+na ně čekalo.
 
 ---
 
@@ -370,7 +425,7 @@ tudy se registrace ověří, aniž by se na ni čekalo.
 | `POST /api/invoice-series/:id/next` | Generování čísla faktury |
 | `GET /api/healthchecks/status` | Poslední výsledky healthchecků |
 | `GET /api/ucetnictvi/prehled` | Finanční přehled: totéž co `/api/prehled/finance` a navíc `rok`, `banka` (příjmy a výdaje na účtech po krocích, pět největších) a `neuhrazeno`; 403 bez `ucetnictvi.prehled` |
-| `GET /api/prehled/finance` | Domovská stránka, sekce Finance: `{ obdobi, predchozi, krok, kroky, zdroje: [{ id, druh, nazev, celkem, rada, predchozi, objednavky? }], upominky }`; 403 bez práv k účetnictví |
+| `GET /api/prehled/finance` | Domovská stránka, sekce Finance: `{ obdobi, predchozi, krok, kroky, zdroje: [{ id, druh, nazev, celkem, rada, predchozi, objednavky? }], upominky }`; 403 bez práv k účetnictví (samotné Poptávky nestačí) |
 | `GET /api/prehled/monitoring?okno=` | Domovská stránka, Monitoring: `{ okno, stav, historie, aplikace: [{ nazev, ok, odezva, dostupnost, pruh }] }`; 403 bez `monitoring.vps` |
 | `GET /api/latest` | VPS stats snapshot (JSON) |
 | `GET /api/history` | VPS stats 72h historie (JSON) |

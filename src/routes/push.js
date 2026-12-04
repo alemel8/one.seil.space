@@ -65,12 +65,14 @@ export default async function pushRoutes(fastify) {
     const hodnota = (v) => (typeof v === 'boolean' ? v : null);
     const objednavka = hodnota(b.notify_new_order);
     const projekty = hodnota(b.notify_projekty);
+    const poptavka = hodnota(b.notify_nova_poptavka);
     await sql`
-      INSERT INTO user_notification_prefs (user_id, notify_new_order, notify_projekty, updated_at)
-      VALUES (${request.user.id}, ${objednavka ?? true}, ${projekty ?? true}, NOW())
+      INSERT INTO user_notification_prefs (user_id, notify_new_order, notify_projekty, notify_nova_poptavka, updated_at)
+      VALUES (${request.user.id}, ${objednavka ?? true}, ${projekty ?? true}, ${poptavka ?? true}, NOW())
       ON CONFLICT (user_id) DO UPDATE SET
-        notify_new_order = COALESCE(${objednavka}::boolean, user_notification_prefs.notify_new_order),
-        notify_projekty  = COALESCE(${projekty}::boolean, user_notification_prefs.notify_projekty),
+        notify_new_order     = COALESCE(${objednavka}::boolean, user_notification_prefs.notify_new_order),
+        notify_projekty      = COALESCE(${projekty}::boolean, user_notification_prefs.notify_projekty),
+        notify_nova_poptavka = COALESCE(${poptavka}::boolean, user_notification_prefs.notify_nova_poptavka),
         updated_at = NOW()
     `;
     return reply.send({ ok: true });
@@ -80,11 +82,12 @@ export default async function pushRoutes(fastify) {
   fastify.get('/api/push/prefs', async (request, reply) => {
     if (!request.user) return reply.code(401).send({ error: 'Unauthorized' });
     const [prefs] = await sql`
-      SELECT notify_new_order, notify_projekty FROM user_notification_prefs WHERE user_id = ${request.user.id}
+      SELECT notify_new_order, notify_projekty, notify_nova_poptavka FROM user_notification_prefs WHERE user_id = ${request.user.id}
     `;
     return reply.send({
       notify_new_order: prefs ? prefs.notify_new_order : true,
       notify_projekty: prefs ? prefs.notify_projekty : true,
+      notify_nova_poptavka: prefs ? prefs.notify_nova_poptavka : true,
     });
   });
 }

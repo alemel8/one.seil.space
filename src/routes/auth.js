@@ -32,12 +32,12 @@ export default async function authRoutes(fastify) {
   fastify.get('/profil', async (request, reply) => {
     const tab = zalozka(ZALOZKY_PROFILU, request.query.tab);
     const [prefs] = tab === 'notifikace'
-      ? await sql`SELECT notify_new_order, notify_projekty FROM user_notification_prefs WHERE user_id = ${request.user.id}`
+      ? await sql`SELECT notify_new_order, notify_projekty, notify_nova_poptavka FROM user_notification_prefs WHERE user_id = ${request.user.id}`
       : [];
     return reply.view('pages/profil.ejs', {
       pageTitle: 'Můj profil', currentPath: '/profil',
       user: request.user, tab, zalozky: ZALOZKY_PROFILU,
-      prefs: prefs ?? { notify_new_order: true, notify_projekty: true },
+      prefs: prefs ?? { notify_new_order: true, notify_projekty: true, notify_nova_poptavka: true },
       saved: request.query.saved === '1',
       error: CHYBY_PROFILU[request.query.error] || null,
       rezimUprav: rezimUprav(request.query),

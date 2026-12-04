@@ -15,6 +15,7 @@ import { generateId } from './db.js';
 import { saveAttachment, deleteAttachment } from './attachments.js';
 import { prazskeDatum, jenDatum } from './prazsky-cas.js';
 import { normalizujIco } from './ares.js';
+import { sendPushOpravnenym } from './push.js';
 
 // ── Stavy ──────────────────────────────────────────────────────
 
@@ -212,7 +213,7 @@ export function normalizujPoptavku(vstup = {}, { mirne = false } = {}) {
   const omez = (pole, hodnota, limit, popis) => {
     if (hodnota.length <= limit) return hodnota;
     if (!mirne) { chyby[pole] = 'dlouhe'; return hodnota; }
-    upozorneni.push(`${popis} bylo delší než ${limit} znaků a je zkrácené.`);
+    upozorneni.push(`Pole „${popis}“ bylo delší než ${limit} znaků a je zkrácené.`);
     return hodnota.slice(0, limit);
   };
 
@@ -322,6 +323,99 @@ export function normalizujPoptavku(vstup = {}, { mirne = false } = {}) {
     upozorneni,
     chyby,
   };
+}
+
+// ── Vstup z API e-shopu ────────────────────────────────────────
+
+/** Přílohy z API: nejvýš tři, dohromady do 5 MB (Dílna posílá jednu předlohu do 5 MB). */
+export const API_PRILOHY = Object.freeze({ pocet: 3, celkem: 5 * 1024 * 1024 });
+const EXTERNI_ID = /^[\w.:-]{1,100}$/;
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+
+/** Jen řetězec nebo číslo; objekt by se jinak uložil jako „[object Object]“. */
+const hodnotaApi = (v) => (typeof v === 'string' || typeof v === 'number' ? v : '');
+const objektApi = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+
+/**
+ * Tělo POST /api/eshop/poptavky (kontrakt v docs/api.md) na data pro
+ * zalozPoptavku(). Mírný režim: přílohu navíc, vadnou nebo nad součet
+ * velikostí vynechá s upozorněním, typ pozná podle prvních bajtů (JPEG, PNG,
+ * WebP, PDF) a soubor uloží beze změny. Odmítne jen poptávku, na kterou se
+ * nedá odpovědět (bez e-mailu i telefonu).
+ *
+ * Vrací { data, prilohy, upozorneni, externiId }, nebo { chyba: { error, pole } }.
+ */
+export function poptavkaZApi(telo) {
+  const b = objektApi(telo);
+  const z = objektApi(b.zakaznik);
+  const souhlas = objektApi(b.souhlas);
+  const { data, upozorneni, chyby } = normalizujPoptavku({
+    jmeno: hodnotaApi(z.jmeno), email: hodnotaApi(z.email), telefon: hodnotaApi(z.telefon),
+    firma: hodnotaApi(z.firma), ico: hodnotaApi(z.ico),
+    typ: hodnotaApi(b.typ), nazev: hodnotaApi(b.nazev), zprava: hodnotaApi(b.zprava), jazyk: hodnotaApi(b.jazyk),
+    udaje: b.udaje, polozky: b.polozky, zdrojUrl: hodnotaApi(b.zdrojUrl),
+    souhlasText: hodnotaApi(souhlas.text), souhlasAt: hodnotaApi(souhlas.cas),
+  }, { mirne: true });
+  if (chyby.kontakt) {
+    return { chyba: { error: 'Poptávka nemá platný e-mail ani telefon, není kam odpovědět.', pole: ['zakaznik.email', 'zakaznik.telefon'] } };
+  }
+
+  let externiId = null;
+  const klic = typeof b.externiId === 'string' ? b.externiId.trim() : '';
+  if (EXTERNI_ID.test(klic)) externiId = klic;
+  else if (b.externiId !== undefined && b.externiId !== null && b.externiId !== '') {
+    upozorneni.push('externiId nemá platný tvar (nejvýš 100 znaků: písmena, číslice, . _ : -), opakované odeslání téže poptávky se nepozná.');
+  }
+
+  const prilohy = [];
+  let celkem = 0;
+  const vstupni = Array.isArray(b.prilohy) ? b.prilohy : [];
+  for (const [i, puvodni] of vstupni.entries()) {
+    const p = objektApi(puvodni);
+    const nazev = (radek(hodnotaApi(p.puvodniNazev)) || radek(hodnotaApi(p.nazev))).slice(0, 255) || `priloha-${i + 1}`;
+    if (prilohy.length >= API_PRILOHY.pocet) {
+      upozorneni.push(`Příloh bylo víc než ${API_PRILOHY.pocet}, „${nazev}“ se neuložila.`);
+      continue;
+    }
+    const obsah = typeof p.obsahBase64 === 'string' ? p.obsahBase64.replace(/^data:[^,]*;base64,/, '').replace(/\s+/g, '') : '';
+    const buf = obsah && BASE64.test(obsah) ? Buffer.from(obsah, 'base64') : null;
+    if (!buf?.length) {
+      upozorneni.push(`Příloha „${nazev}“ nemá obsah v base64 a neuložila se.`);
+      continue;
+    }
+    const mime = typSouboru(buf);
+    if (!mime) {
+      upozorneni.push(`Příloha „${nazev}“ není JPEG, PNG, WebP ani PDF a neuložila se.`);
+      continue;
+    }
+    if (celkem + buf.length > API_PRILOHY.celkem) {
+      upozorneni.push(`Přílohy dohromady přesáhly 5 MB, „${nazev}“ se neuložila.`);
+      continue;
+    }
+    celkem += buf.length;
+    prilohy.push({ buf, mime, originalName: nazev, category: 'predloha' });
+  }
+
+  return { data, prilohy, upozorneni, externiId };
+}
+
+// ── Upozornění ─────────────────────────────────────────────────
+
+/**
+ * Push o nové poptávce lidem s právem Poptávky a zapnutým typem (Můj profil →
+ * Notifikace), kromě autora ruční poptávky. Nečeká se na něj, výsledek jde
+ * jen do logu (bez jména zákazníka). Import z Airtable nepushuje.
+ */
+export function pushNovaPoptavka(p, { eshop, kdo, typ, krome = null, log = null }) {
+  sendPushOpravnenym({ pravo: 'ucetnictvi.poptavky', pref: 'nova_poptavka', krome }, {
+    title: `Nová poptávka – ${eshop || 'SEIL'}`,
+    body: [p.cislo, kdo, typ].filter(Boolean).join(' · '),
+    url: `/ucetnictvi/poptavky/${p.id}`,
+  })
+    .then(({ odeslano, selhalo, duvod }) => {
+      if (!odeslano) log?.warn({ poptavka: p.id, selhalo, duvod }, 'Push o nové poptávce neodešel');
+    })
+    .catch(err => log?.error({ err, poptavka: p.id }, 'Push o nové poptávce selhal'));
 }
 
 // ── Založení ───────────────────────────────────────────────────

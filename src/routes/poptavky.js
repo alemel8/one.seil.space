@@ -21,7 +21,7 @@ import { sVzhledem } from '../eshop-vzhled.js';
 import { escapujLike } from '../hledani.js';
 import {
   STAVY_POPTAVEK, ZALOZKY_POPTAVEK, ZDROJE_POPTAVEK, KANALY, KATEGORIE_PRILOH_POPTAVKY, LIMITY,
-  stavyProEshop, jeStav, popisStavu, normalizujPoptavku, zalozPoptavku, zapisRadky, zapisUdalost,
+  stavyProEshop, jeStav, popisStavu, normalizujPoptavku, zalozPoptavku, zapisRadky, zapisUdalost, pushNovaPoptavka,
   poctyZalozek, poptavkyPrehled, souhrnyEshopu, poptavkaDetail, soucetRadku, kontaktPodleEmailu,
   radek, typSouboru,
 } from '../poptavky.js';
@@ -182,8 +182,8 @@ export default async function poptavkyRoutes(fastify) {
     const v = parametr(hodnota);
     if (!v) return { shopId: null };
     if (!/^\d{1,9}$/.test(v)) return { chyba: 'eshop' };
-    const [s] = await sql`SELECT id FROM shops WHERE id = ${Number(v)}`;
-    return s ? { shopId: s.id } : { chyba: 'eshop' };
+    const [s] = await sql`SELECT id, name FROM shops WHERE id = ${Number(v)}`;
+    return s ? { shopId: s.id, nazev: s.name } : { chyba: 'eshop' };
   }
 
   async function ulozPrilohy(request, id, soubory, kategorie) {
@@ -308,6 +308,10 @@ export default async function poptavkyRoutes(fastify) {
 
     request.log.info({ poptavka: vysledek.id, cislo: vysledek.cislo, shopId: eshop.shopId, userId: request.user.id },
       'poptávka zapsána ručně');
+    // Ostatním s právem Poptávky; kdo ji zapsal, o ní ví.
+    pushNovaPoptavka(vysledek, {
+      eshop: eshop.nazev, kdo: data.jmeno || data.firma, typ: data.typ, krome: request.user.id, log: request.log,
+    });
     return reply.redirect(adresa(vysledek.id, 'saved=zalozeno'));
   });
 
