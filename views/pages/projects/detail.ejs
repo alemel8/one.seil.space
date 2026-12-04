@@ -29,7 +29,7 @@
       <a href="/projekty" class="btn btn-ghost btn-sm" data-zpet>← Projekty</a>
       <h1 style="margin:0;"><%= project.name %></h1>
       <span class="badge badge-<%= tonStavu(project.status) %>"><%= project.status %></span>
-      <a href="?tab=aplikace" class="badge badge-<%= souhrn.ton %>" style="text-decoration:none;" title="Stav aplikací na VPS"><%= souhrn.text %></a>
+      <a href="?tab=podprojekty" class="badge badge-<%= souhrn.ton %>" style="text-decoration:none;" title="Stav aplikací na VPS"><%= souhrn.text %></a>
     </div>
     <p>Klient: <a href="/crm/firmy/<%= project.company_id %>" style="color:var(--link);"><%= project.company_name %></a></p>
   </div>
@@ -55,7 +55,7 @@
 <% if (currentTab === 'prehled') { %>
 <!-- ══ TAB: PŘEHLED ══ -->
 <div class="kpi-grid" style="margin-bottom:20px;">
-  <a href="?tab=aplikace" class="kpi-card" style="color:inherit;text-decoration:none;">
+  <a href="?tab=podprojekty" class="kpi-card" style="color:inherit;text-decoration:none;">
     <div class="kpi-label">Aplikace na VPS</div>
     <div class="kpi-value" style="font-size:18px;"><span class="badge badge-<%= souhrn.ton %>"><%= souhrn.text %></span></div>
     <div class="kpi-formula"><%= souhrn.pocet ? `${souhrn.pocet} ${souhrn.pocet === 1 ? 'aplikace' : 'aplikací'}` : 'propojte podprojekt s kontejnerem nebo healthcheckem' %></div>
@@ -239,23 +239,30 @@
   </div>
 </div>
 
-<% } else if (currentTab === 'aplikace') { %>
-<!-- ══ TAB: APLIKACE ══ -->
+<% } else if (currentTab === 'podprojekty') { %>
+<!-- ══ TAB: PODPROJEKTY (i aplikace na VPS) ══ -->
+<%
+  // Podprojekt s kontejnerem, healthcheckem nebo produkční URL je aplikace
+  // (src/aplikace.js): má provozní řádek a jde nahoru, ostatní pod něj.
+  const aplikacePodle = new Map(aplikace.map(a => [a.item.id, a]));
+  const serazene = [...items].sort((a, b) => Number(aplikacePodle.has(b.id)) - Number(aplikacePodle.has(a.id)));
+%>
 <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px;">
-  <div style="font-size:13px;color:<%= vps.error || vps.stale ? 'var(--danger)' : 'var(--text-muted)' %>;">
-    <% if (vps.error) { %>Data z VPS nejsou k dispozici: <%= vps.error %>
+  <div style="font-size:13px;color:<%= aplikace.length && (vps.error || vps.stale) ? 'var(--danger)' : 'var(--text-muted)' %>;">
+    <% if (!aplikace.length) { %>Aplikace na VPS je podprojekt s kontejnerem, healthcheckem nebo produkční adresou.
+    <% } else if (vps.error) { %>Data z VPS nejsou k dispozici: <%= vps.error %>
     <% } else if (vps.stale) { %>Data z VPS jsou stará (<%= Math.round((vps.age_minutes || 0) / 60) %> h), stav kontejnerů nemusí odpovídat.
     <% } else { %>Stav kontejnerů z VPS <%= vps.hostname ? `(${vps.hostname}) ` : '' %>před <%= vps.age_minutes %> min<%= vps.last_backup ? ` · poslední záloha databází před ${vps.last_backup.age_hours} h` : '' %>.<% } %>
   </div>
   <div style="display:flex;gap:8px;">
     <a href="/monitoring" class="btn btn-ghost btn-sm">Monitoring VPS</a>
-    <button class="btn btn-primary btn-sm" data-modal-open="modalAddItem">+ Přidat aplikaci</button>
+    <button class="btn btn-primary btn-sm" data-modal-open="modalAddItem">+ Přidat podprojekt</button>
   </div>
 </div>
 
-<% if (aplikace.length) { %>
+<% if (items.length) { %>
 <div style="display:flex;flex-direction:column;gap:16px;">
-  <% aplikace.forEach(({ item: it, kontejner, health, ssl, stav }) => { const m = meta(it.type); %>
+  <% serazene.forEach(it => { const m = meta(it.type); const a = aplikacePodle.get(it.id); %>
   <div class="card">
     <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
       <div style="display:flex;align-items:center;gap:10px;min-width:0;">
@@ -267,8 +274,12 @@
           <div style="font-size:12px;color:var(--text-muted);"><%= m.label %><%= it.hosting_provider ? ` · ${it.hosting_provider}` : '' %><%= it.tech_stack ? ` · ${it.tech_stack}` : '' %></div>
         </div>
       </div>
-      <span class="badge badge-<%= stav.ton %>"><%= stav.text %></span>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <span class="badge badge-<%= tonStavu(it.status) %>"><%= it.status %></span>
+        <% if (a) { %><span class="badge badge-<%= a.stav.ton %>" title="Stav aplikace na VPS"><%= a.stav.text %></span><% } %>
+      </div>
     </div>
+    <% if (a) { const { kontejner, health, ssl, stav } = a; %>
     <div class="card-body" style="display:flex;flex-direction:column;gap:14px;">
       <% if (stav.problemy.length) { %>
       <ul style="margin:0;padding-left:18px;font-size:13px;">
@@ -298,7 +309,7 @@
           <% } else if (isAdmin && /^https?:\/\//i.test(it.production_url || '')) { %>
             <div style="color:var(--text-muted);margin-bottom:6px;">Bez healthchecku.</div>
             <form method="post" action="/projekty/podprojekty/<%= it.id %>/healthcheck">
-              <input type="hidden" name="returnTo" value="/projekty/<%= project.id %>?tab=aplikace">
+              <input type="hidden" name="returnTo" value="/projekty/<%= project.id %>?tab=podprojekty">
               <button type="submit" class="btn btn-outline btn-sm">Hlídat <%= it.production_url.replace(/^https?:\/\//i, '').replace(/\/$/, '') %></button>
             </form>
           <% } else { %>
@@ -336,15 +347,21 @@
         </div>
       </div>
     </div>
+    <% } else { %>
+    <div class="card-body" style="font-size:13px;color:var(--text-secondary);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+      <span style="overflow-wrap:anywhere;"><%= it.description || 'Bez popisu.' %><%= it.go_live_date ? ` Spuštění ${ceskeDatum(it.go_live_date)}.` : '' %></span>
+      <a href="/projekty/podprojekty/<%= it.id %>" style="font-size:12px;color:var(--link);white-space:nowrap;">Detail →</a>
+    </div>
+    <% } %>
   </div>
   <% }) %>
 </div>
 <% } else { %>
 <div class="card">
   <div class="prazdno">
-    <strong>Projekt zatím nemá propojenou aplikaci na VPS</strong>
-    Přidejte podprojekt (web, e-shop, ERP…) a vyplňte u něj kontejner na VPS, produkční URL nebo healthcheck. Stav se pak ukáže tady i v hlavičce projektu.
-    <div><button class="btn btn-primary btn-sm" data-modal-open="modalAddItem">+ Přidat aplikaci</button></div>
+    <strong>Zatím žádné podprojekty</strong>
+    Přidejte web, e-shop, ERP nebo třeba konzultace. Když podprojekt dostane kontejner na VPS, produkční adresu nebo healthcheck, ukáže se u něj stav aplikace a projekt ho bude hlídat.
+    <div><button class="btn btn-primary btn-sm" data-modal-open="modalAddItem">+ Přidat podprojekt</button></div>
   </div>
 </div>
 <% } %>
@@ -521,8 +538,13 @@
     <%- include('../../includes/pole', { pole: { label: 'Měna', name: 'billing_currency', typ: 'select', value: project.billing_currency, moznosti: MENY } }) %>
     <%- include('../../includes/pole', { pole: { label: 'Hodinová sazba', name: 'billing_hourly_rate', typ: 'number', step: '0.01', value: project.billing_hourly_rate,
       zobraz: project.billing_hourly_rate ? Number(project.billing_hourly_rate).toLocaleString('cs-CZ', { maximumFractionDigits: 2 }) + ' ' + project.billing_currency + '/h' : undefined, hint: 'Z ní se na záložce Práce počítá hodnota odpracovaného času.' } }) %>
-    <%- include('../../includes/pole', { pole: { label: 'Fakturační e-mail', name: 'fakturacni_email', stale: true, value: (kontakt && kontakt.email) || firma.email || '',
-      zobraz: (kontakt && kontakt.email) || firma.email || 'nevyplněný, doplňte e-mail kontaktní osoby nebo firmy v CRM' } }) %>
+    <%- include('../../includes/pole', { pole: { label: 'Fakturační e-mail', name: 'billing_email', typ: 'email', multiple: true, value: project.billing_email,
+      zobraz: project.billing_email ? undefined
+        : fakturacni.email ? `${fakturacni.email} (${ZDROJE_FAKTURACNIHO_EMAILU[fakturacni.zdroj]})`
+        : 'nevyplněný, faktury se neodešlou',
+      hint: fakturacniBezProjektu.email
+        ? `Prázdné = ${fakturacniBezProjektu.email} (${ZDROJE_FAKTURACNIHO_EMAILU[fakturacniBezProjektu.zdroj]}).`
+        : 'Prázdné = fakturační e-mail firmy v CRM; ten zatím chybí.' } }) %>
     <%- include('../../includes/pole', { pole: { label: 'Poznámky k fakturaci', name: 'billing_notes', typ: 'textarea', rows: 2, value: project.billing_notes, styl: 'grid-column:1/-1' } }) %>
     <div style="grid-column:1/-1;"><%- include('../../includes/upravit', { paticka: true, formular: 'formFakturace', urlZpet: urlZalozky }) %></div>
   </div>
@@ -769,7 +791,7 @@
 
 <!-- ═══ Modály ═══ -->
 
-<% if (currentTab === 'aplikace' || currentTab === 'podprojekty') { %>
+<% if (currentTab === 'podprojekty') { %>
 <!-- Přidat podprojekt -->
 <div class="modal-backdrop" id="modalAddItem">
   <div class="modal modal-lg">
@@ -897,8 +919,8 @@
         </div>
         <div class="form-group">
           <label class="form-label" for="sablona-email">E-mail pro fakturu</label>
-          <input type="email" id="sablona-email" name="client_email" class="form-control" placeholder="<%= (kontakt && kontakt.email) || firma.email || 'nepovinné' %>">
-          <small class="form-hint">Prázdné = kontaktní osoba projektu, jinak e-mail firmy.</small>
+          <input type="email" multiple id="sablona-email" name="client_email" class="form-control" placeholder="<%= fakturacni.email || 'nepovinné' %>">
+          <small class="form-hint">Prázdné = fakturační e-mail projektu nebo firmy (Nastavení fakturace výše).</small>
         </div>
         <div class="form-group" style="display:flex;align-items:center;gap:8px;padding-top:24px;">
           <input type="checkbox" name="send_email" id="sablona-odeslat" value="1" style="width:18px;height:18px;">

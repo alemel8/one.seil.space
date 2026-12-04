@@ -105,6 +105,7 @@ describe('ARES ve Firmách', { skip: PRESKOCIT_ARES }, () => {
     await browser?.close();
     if (sql) {
       await sql`DELETE FROM crm_companies WHERE created_by = ${userId} OR modified_by = ${userId} OR ico = ANY(${Object.values(ICO)})`;
+      if (userId) await sql`DELETE FROM ares_doplneni WHERE spustil = ${userId}`;
       if (sid) await sql`DELETE FROM session WHERE sid = ${sid}`;
       if (userId) await sql`DELETE FROM users WHERE id = ${userId}`;
       await sql.end();
@@ -370,6 +371,8 @@ describe('ARES ve Firmách', { skip: PRESKOCIT_ARES }, () => {
     const hlaska = await page.$eval('[data-doplneni-hotovo]', el => el.textContent.replace(/\s+/g, ' '));
     assert.match(hlaska, /Doplnění z ARES hotovo/);
     assert.match(hlaska, /Adresa v CRM nesedí se sídlem v ARES, adresa se nedoplnila: \d+/);
+    assert.match(hlaska, /Pravděpodobně zaniklé, ARES firmu s tímto IČO nezná: \d+ \(nebo je v CRM špatné IČO\)/);
+    assert.ok(hlaska.includes(`Ruční ${ICO.nezname} · IČO ${ICO.nezname}`), 'firma, kterou ARES nezná, je v seznamu');
     assert.ok(await page.$(`[data-doplneni-hotovo] a[href="/crm/firmy/ares${r}nesedi"]`), 'pobočka je v seznamu s odkazem');
 
     const d = await firma(`ares${r}doplnit`);
@@ -390,6 +393,9 @@ describe('ARES ve Firmách', { skip: PRESKOCIT_ARES }, () => {
     assert.equal(stav.bezi, false);
     await page.goto(`${BASE}/crm/firmy`, { waitUntil: 'networkidle0' });
     assert.equal(await page.$('[data-doplneni-hotovo]'), null, 'bez ?doplneni=1 výsledek v seznamu nevisí');
+    assert.match(await page.$eval('[data-posledni-doplneni]', el => el.textContent), /^výsledek doplnění z ARES \d+\. \d+\. \d{4} \d+:\d\d$/);
+    await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.click('[data-posledni-doplneni]')]);
+    assert.match(await page.$eval('[data-doplneni-hotovo]', el => el.textContent), /Doplnění z ARES hotovo \d+\. \d+\. \d{4}/, 'odkaz výsledek znovu otevře');
   });
 
   test('bez chyb v JavaScriptu', () => {

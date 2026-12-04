@@ -40,7 +40,9 @@ export function normalizujIco(vstup) {
 }
 
 // Záložní názvy právních forem z číselníku ARES (PravniForma, zdroj res),
-// když se číselník nedá stáhnout. Jen formy, se kterými se SEIL reálně potká.
+// když se číselník nedá stáhnout nebo kód nezná. Jen formy, se kterými se
+// SEIL reálně potká. 332 v číselníku ARES chybí, ARES ho přesto vrací
+// (Národní filmový archiv); název je z klasifikace právních forem ČSÚ.
 const ZALOZNI_FORMY = new Map(Object.entries({
   101: 'Fyzická osoba podnikající dle živnostenského zákona',
   105: 'Fyzická osoba podnikající dle jiných zákonů než živnostenského a zákona o zemědělství',
@@ -58,6 +60,7 @@ const ZALOZNI_FORMY = new Map(Object.entries({
   301: 'Státní podnik',
   325: 'Organizační složka státu',
   331: 'Příspěvková organizace',
+  332: 'Státní příspěvková organizace',
   421: 'Odštěpný závod zahraniční právnické osoby',
   601: 'Vysoká škola (veřejná, státní)',
   706: 'Spolek',

@@ -55,6 +55,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import postgres from 'postgres';
 import { readSheet } from './lib/xlsx-lite.js';
+import { sparujFaktury } from '../src/parovani-faktur.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT      = path.resolve(__dirname, '..');
@@ -640,6 +641,10 @@ try {
   const oznacit = await sql`SELECT id FROM accounting_invoices WHERE id = ANY(${ids}) AND NOT pohoda_v_evidenci`;
   if (!DRY_RUN) await sql`UPDATE accounting_invoices SET pohoda_v_evidenci = TRUE WHERE id = ANY(${oznacit.map(r => r.id)})`;
   const zkratkyZmeneny = await zapisZkratky();
+  // Nové doklady dostaly firmu jen podle přesného IČO. Zbytek (firma jen s DIČ,
+  // IČO v jiném zápisu, firma založená až po dřívějším importu) dopáruje
+  // src/parovani-faktur.js stejně jako po založení firmy v CRM.
+  const sparovano = DRY_RUN ? null : await sparujFaktury(sql);
 
   if (warnings.length) {
     console.log('\n━━━ Ke kontrole ━━━');
@@ -653,6 +658,9 @@ try {
               (stats.receivedZero ? `, ${stats.receivedZero} nepropojeno, v POHODĚ s nulou (viz Ke kontrole)` : ''));
   console.log(`Číslo dodavatele doplněno u ${stats.dokladDoplnen} přijatých faktur`);
   console.log(`Nově označeno V POHODĚ: ${oznacit.length}`);
+  console.log(sparovano === null
+    ? 'Párování vydaných faktur k firmám: v dry-run se nespouští'
+    : `Párování vydaných faktur k firmám: ${sparovano.celkem} (podle IČO ${sparovano.podleIco}, podle DIČ ${sparovano.podleDic})`);
   console.log(zkratkyZmeneny === null
     ? 'Předkontace a členění DPH: databáze nemá sloupce (migrace 050 neproběhla), nic nezapsáno – spustit znovu po nasazení'
     : `Předkontace a členění DPH: ${zkratkyZmeneny} dokladů doplněno nebo změněno` +

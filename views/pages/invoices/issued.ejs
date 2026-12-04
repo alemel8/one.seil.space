@@ -201,7 +201,7 @@ window.addEventListener('pageshow', bulkUpdate);
         </div>
         <div class="form-group" style="grid-column:1/-1;">
           <label class="form-label">E-mail klienta</label>
-          <input type="email" name="client_email" class="form-control" placeholder="pro odeslání faktury" value="<%= hodnota('client_email') %>">
+          <input type="email" multiple name="client_email" class="form-control" placeholder="pro odeslání faktury" value="<%= hodnota('client_email') %>">
         </div>
 
         <%- include('../../includes/invoice-items', { items: predloha ? predloha.polozky : [] }) %>

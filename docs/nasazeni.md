@@ -33,7 +33,8 @@ Viz `.env.example` pro kompletní přehled. Klíčové proměnné:
 | `SESSION_SECRET` | Min. 32 znaků, náhodný řetězec |
 | `COOKIE_SECURE` | `true` v produkci za HTTPS |
 | `RESEND_API_KEY` | API klíč pro odesílání e-mailů |
-| `MAIL_FROM` | Odesílatel **firemní** pošty (`SEIL s.r.o. <noreply@seil.cz>`). Zákaznické e-maily e-shopů se odsud neberou – identitu mají v tabulce `shops`. |
+| `MAIL_FROM` | Odesílatel **firemní** pošty. Bez něj `<jméno firmy> <no-reply@seil.cz>`; když je nastavený, přebije to (dřív `SEIL s.r.o. <noreply@seil.cz>`). Zákaznické e-maily e-shopů se odsud neberou – identitu mají v tabulce `shops`. |
+| `INVOICE_BCC` | Skrytá kopie každé firemní faktury (ruční i ze šablony, ne e-shopové). Bez proměnné žádná kopie; `invoice@seil.cz` nepoužívat, ta schránka je jen pro přijaté faktury. Víc adres oddělit čárkou. |
 | `MAIL_REPLY_TO` | Kam chodí odpovědi klientů (`obchod@seil.cz`) |
 | `APP_URL` | Adresa One SEIL pro odkazy v e-mailech (tlačítko „Otevřít v One SEIL“ u poptávky z webu) a pro `action` veřejného formuláře v nastavení e-shopu. Výchozí `https://one.seil.space`, bez lomítka na konci |
 | `SHOP_SENDS_PAYMENT_EMAIL` | Přechodový přepínač: `1` = zálohovou fakturu už neposílá Seil, ale e-shop v potvrzení objednávky. Zapnout až po nasazení e-shopu. |

@@ -125,6 +125,7 @@ test('ARES v úpravách: formulář označený pro ares.js, Načíst z ARES nic 
   const html = await vykresli('zakladni', { rezimUprav: true });
   assert.match(html, /<form method="post" action="\/crm\/firmy\/firmatest01" id="formFirma" class="upravitelne" autocomplete="off" data-ares="uprava" data-ares-krome="firmatest01">/);
   const formular = html.slice(html.indexOf('id="formFirma"'), html.indexOf('</form>', html.indexOf('id="formFirma"')));
+  assert.match(formular, /<input type="email"[^>]*name="billing_email"[^>]*multiple/, 'fakturační e-mail firmy přijme víc adres oddělených čárkou');
   assert.match(formular, /<div class="card-header-akce jen-upravy">\s*<button type="button" class="btn btn-outline btn-sm" data-ares-nacist/, 'Načíst z ARES je jen v úpravách a je type=button – formulář neodešle');
   assert.match(formular, /<div class="ares-stav jen-upravy" data-ares-stav aria-live="polite"[^>]*><\/div>/, 'místo pro výsledek je prázdné a hlásí se čtečce');
   assert.ok(html.includes('<script src="/static/js/ares.js"></script>'));

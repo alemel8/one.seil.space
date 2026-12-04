@@ -21,6 +21,8 @@ import { STAVY_SMLUV, TYPY_SMLUV, smlouvaZFormulare, stavSmlouvy } from '../smlo
 import { domenyProjektu, nazevDomeny, stavDomeny, wedosNastaven } from '../domeny.js';
 import { POPIS_STAVU, TON_STAVU, coolifyApiNastaveno, nasazeniPodprojektu, stahnoutHistorii } from '../nasazeni.js';
 import { hostitel } from '../aplikace.js';
+import { ZDROJE_FAKTURACNIHO_EMAILU, fakturacniEmailZFormulare, nactiPodklady, vyberFakturacniEmail } from '../fakturacni-email.js';
+import { skrytaKopieFaktur } from '../email.js';
 
 // Typy podprojektů – jediné místo pravdy pro label/ikonu/barvu, sdílené routami i views.
 export const PROJECT_TYPES = {
@@ -40,16 +42,20 @@ export const PROJECT_STATUSES = ['Aktivní', 'Pozastaveno', 'Dokončeno', 'Archi
 export const ITEM_STATUSES    = ['V přípravě', 'Aktivní', 'Pozastaveno', 'Dokončeno'];
 export const MENY = ['CZK', 'EUR'];
 
-// Záložky detailu projektu; počty v odznacích doplňuje routa.
+// Záložky detailu projektu; počty v odznacích doplňuje routa. Aplikace na VPS
+// jsou podprojekty s provozem a ukazují se na záložce Podprojekty; dřívější
+// samostatná záložka ?tab=aplikace vede tam (STARE_ZALOZKY).
 export const ZALOZKY_PROJEKTU = [
   ['prehled', 'Přehled'],
-  ['aplikace', 'Aplikace'],
   ['podprojekty', 'Podprojekty'],
   ['fakturace', 'Fakturace'],
   ['smlouvy', 'Smlouvy'],
   ['prace', 'Práce'],
   ['interakce', 'Interakce'],
 ];
+// Záložky, které se sloučily do jiných: staré odkazy (záložky prohlížeče,
+// push upozornění odeslaná před sloučením) vedou na nové místo.
+const STARE_ZALOZKY = { __proto__: null, aplikace: 'podprojekty' };
 
 // Hlášky podle ?error=. Text nikdy nejde z adresy.
 export const CHYBY_PROJEKTU = {
@@ -64,6 +70,7 @@ export const CHYBY_PROJEKTU = {
   'healthcheck-admin': 'Healthcheck může založit jen administrátor.',
   'smlouva-nazev':    'Vyplňte název smlouvy.',
   'domena-nazev':     'Zadejte doménu ve tvaru firma.cz.',
+  'fakturacni-email': 'Fakturační e-mail musí být platná adresa, např. fakturace@firma.cz; víc adres oddělte čárkou.',
   'domena-obsazena':  'Tahle doména už je u jiného projektu. Přeřadit ji jde v Monitoringu, Domény.',
   'coolify-api':      'Historii nasazení se z Coolify nepodařilo stáhnout. Zkontrolujte COOLIFY_API_URL a COOLIFY_API_TOKEN.',
   'coolify-kontejner': 'Podprojekt nemá vyplněný kontejner (UUID aplikace v Coolify).',
@@ -271,15 +278,20 @@ export default async function projectsRoutes(fastify) {
   fastify.get('/projekty/sablony/:sid', async (request, reply) => {
     const sablona = await nactiSablonu(request.params.sid);
     if (!sablona) return reply.code(404).send('Šablona nenalezena');
-    const [rady, faktury] = await Promise.all([
+    const [rady, faktury, podklady] = await Promise.all([
       radyFaktur(),
       sql`SELECT id, number, status, issue_date, due_date, total_amount, currency
             FROM accounting_invoices WHERE recurring_id = ${sablona.id}
            ORDER BY issue_date DESC, id DESC LIMIT 24`,
+      nactiPodklady(sql, { projektId: sablona.project_id, firmaId: sablona.project_company_id ?? sablona.company_id }),
     ]);
     return reply.view('pages/projects/sablona-detail.ejs', {
       pageTitle: sablona.name, currentPath: '/projekty', user: request.user,
       sablona, castky: castkySablony(sablona.items), rady, faktury, FREKVENCE, MENY, popisFrekvence,
+      // Kam faktura odejde – stejné pořadí jako generátor (src/recurring.js odberatel).
+      prijemce: vyberFakturacniEmail({ sablona, ...podklady }),
+      prijemceBezSablony: vyberFakturacniEmail(podklady),
+      ZDROJE_FAKTURACNIHO_EMAILU, skrytaKopie: skrytaKopieFaktur(),
       chyba: CHYBY_PROJEKTU[request.query.error] ?? null,
       saved: request.query.saved === '1',
       rezimUprav: rezimUprav(request.query),
@@ -344,7 +356,7 @@ export default async function projectsRoutes(fastify) {
   fastify.get('/projekty/:id', async (request, reply) => {
     const project = await nactiProjekt(request.params.id);
     if (!project) return reply.code(404).send('Projekt nenalezen');
-    const tab = zalozka(ZALOZKY_PROJEKTU, request.query.tab);
+    const tab = zalozka(ZALOZKY_PROJEKTU, STARE_ZALOZKY[request.query.tab] ?? request.query.tab);
     const vps = stavVps();
 
     const [[firma], items, [pocty], healthcheckySeznam, shops] = await Promise.all([
@@ -468,7 +480,7 @@ export default async function projectsRoutes(fastify) {
         smlouvy: smlouvy.map(c => ({ ...c, stav: stavSmlouvy(c, dnes) })), smlouvyFirmy,
         uptime7d: uptime.length ? Math.min(...uptime.map(Number)) : null,
       });
-    } else if (tab === 'aplikace') {
+    } else if (tab === 'podprojekty') {
       const hosts = items.flatMap(i => [hostitel(i.production_url), hostitel(i.staging_url)]).filter(Boolean);
       const [domeny, nasazeni] = await Promise.all([
         domenyProjektu(sql, project.id, hosts),
@@ -511,6 +523,10 @@ export default async function projectsRoutes(fastify) {
     return reply.view('pages/projects/detail.ejs', {
       pageTitle: project.name, currentPath: '/projekty', user: request.user,
       project, firma: firma ?? {}, kontakt, contacts, items, healthchecks: healthcheckySeznam, shops,
+      // Fakturační e-mail: co platí teď a co by platilo bez vlastní adresy projektu.
+      fakturacni: vyberFakturacniEmail({ projekt: project, firma, kontakt }),
+      fakturacniBezProjektu: vyberFakturacniEmail({ firma, kontakt }),
+      ZDROJE_FAKTURACNIHO_EMAILU,
       aplikace, stavPodprojektu, souhrn: souhrnAplikaci(aplikace), vps, ...data,
       kontejnery: vps.docker?.containers ?? [],
       PROJECT_TYPES, PROJECT_STATUSES, ITEM_STATUSES, MENY, FREKVENCE, TASK_STAVY, DRUHY_INTERAKCI,
@@ -520,7 +536,7 @@ export default async function projectsRoutes(fastify) {
       tab,
       zalozky: ZALOZKY_PROJEKTU.map(([klic, popisek]) => ({
         klic, popisek,
-        pocet: { aplikace: aplikace.length, podprojekty: items.length, fakturace: pocty.faktur, smlouvy: pocty.smluv, prace: pocty.ukolu, interakce: pocty.interakci }[klic],
+        pocet: { podprojekty: items.length, fakturace: pocty.faktur, smlouvy: pocty.smluv, prace: pocty.ukolu, interakce: pocty.interakci }[klic],
       })),
       pocty,
       chyba: CHYBY_PROJEKTU[request.query.error] ?? null,
@@ -565,12 +581,18 @@ export default async function projectsRoutes(fastify) {
   fastify.post('/projekty/:id/fakturace', async (request, reply) => {
     const b = request.body || {};
     const sazba = parseFloat(String(b.billing_hourly_rate ?? '').replace(',', '.'));
+    // Fakturační e-mail projektu (migrace 059): jedna nebo víc adres oddělených čárkou, prázdné = podle firmy.
+    const { email, chyba: spatnyEmail } = fakturacniEmailZFormulare(b.billing_email);
+    if (spatnyEmail) {
+      return reply.redirect(`/projekty/${request.params.id}?tab=fakturace&upravit=1&error=fakturacni-email`);
+    }
     await sql`
       UPDATE projects SET
         billing_payment_terms_days  = ${b.billing_payment_terms_days ? cislo(b.billing_payment_terms_days, { min: 0, max: 365, vychozi: null }) : null},
         billing_currency            = ${orez(b.billing_currency) || 'CZK'},
         billing_hourly_rate         = ${Number.isFinite(sazba) ? sazba : null},
         billing_notes               = ${orez(b.billing_notes)},
+        ${b.billing_email !== undefined ? sql`billing_email = ${email}` : sql`billing_email = billing_email`},
         modified_by                 = ${request.user?.id || null},
         modified_at                 = NOW()
       WHERE id = ${request.params.id}
@@ -707,7 +729,7 @@ export default async function projectsRoutes(fastify) {
     const project = await nactiProjekt(request.params.id);
     if (!project) return reply.code(404).send('Projekt nenalezen');
     const nazev = nazevDomeny(request.body?.name);
-    if (!nazev) return reply.redirect(`/projekty/${project.id}?tab=aplikace&error=domena-nazev`);
+    if (!nazev) return reply.redirect(`/projekty/${project.id}?tab=podprojekty&error=domena-nazev`);
     const [d] = await sql`
       INSERT INTO domains (name, project_id, expires_on, notes)
       VALUES (${nazev}, ${project.id}, ${jenDatum(request.body?.expires_on)}, ${orez(request.body?.notes)})
@@ -716,8 +738,8 @@ export default async function projectsRoutes(fastify) {
         expires_on = COALESCE(EXCLUDED.expires_on, domains.expires_on),
         modified_at = NOW()
       RETURNING project_id`;
-    if (d.project_id !== project.id) return reply.redirect(`/projekty/${project.id}?tab=aplikace&error=domena-obsazena`);
-    return reply.redirect(`/projekty/${project.id}?tab=aplikace`);
+    if (d.project_id !== project.id) return reply.redirect(`/projekty/${project.id}?tab=podprojekty&error=domena-obsazena`);
+    return reply.redirect(`/projekty/${project.id}?tab=podprojekty`);
   });
 
   // ── Podprojekty ──────────────────────────────────────────────

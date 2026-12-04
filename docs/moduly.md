@@ -500,8 +500,8 @@ pod náhledem.
 |---|---|
 | `GET /crm/firmy` | Seznam firem |
 | `GET /crm/firmy/:id` | Detail firmy (kontakty, objednávky, faktury) |
-| `POST /crm/firmy/vytvorit` | Nová firma; s IČO doplní zbytek z ARES, druhou firmu se stejným IČO nezaloží; přiřadí jí dřívější vydané faktury se stejným IČO |
-| `POST /crm/firmy/:id` | Úprava firmy (celý řádek, formulář záznamu na záložce Základní informace); `?ares=IČO` zapíše datum ověření v ARES; s IČO přiřadí nespárované vydané faktury |
+| `POST /crm/firmy/vytvorit` | Nová firma; s IČO doplní zbytek z ARES, druhou firmu se stejným IČO nezaloží; přiřadí jí dřívější vydané faktury (IČO, bez IČO podle DIČ) |
+| `POST /crm/firmy/:id` | Úprava firmy (celý řádek, formulář záznamu na záložce Základní informace); `?ares=IČO` zapíše datum ověření v ARES; přiřadí nespárované vydané faktury (IČO, bez IČO podle DIČ) |
 | `POST /crm/firmy/:id/poznamky` | Jen poznámky – formulář na záložce Poznámky, zbytek řádku nechává |
 | `POST /crm/firmy/doplnit-z-ares` | Hromadně doplní z ARES prázdné údaje firem s IČO (na pozadí, jeden běh naráz) |
 | `GET /crm/firmy/doplnit-z-ares/stav` | Průběh a výsledek hromadného doplnění (JSON pro seznam firem) |
@@ -516,11 +516,14 @@ pod náhledem.
 Typy firem: Zákazník, Dodavatel, Partner, Jiný. Každý kontakt může mít marketing consent per e-shop.
 
 **Párování vydaných faktur** (`src/parovani-faktur.js`): faktura dostane firmu
-při vystavení nebo importu z POHODY, jen když firma už existuje. Po založení
-firmy s IČO a po každém uložení firmy s IČO se k ní proto přiřadí vydané doklady
-(i dobropisy) se stejným IČO (`ico_klic`), které zatím žádnou firmu nemají.
-Doklad jiné firmy se nepřepisuje a při duplicitním IČO ve Firmách se nepáruje
-nic. Detail po uložení ukáže, kolik dokladů přibylo (`?sparovano=`).
+při vystavení (IČO, DIČ, přesný název) nebo importu z POHODY (přesné IČO), jen
+když firma už existuje. Po založení firmy, po každém uložení firmy a na konci
+importu z POHODY se proto k firmám přiřadí vydané doklady (i dobropisy), které
+zatím žádnou firmu nemají: podle IČO (`ico_klic`), a když IČO chybí u firmy nebo
+u faktury, podle DIČ (zahraniční firma bez českého IČO). Mají-li IČO obě strany,
+DIČ nerozhoduje (skupinové DIČ sdílí víc firem). Doklad jiné firmy se
+nepřepisuje a při duplicitním IČO nebo DIČ ve Firmách se podle něj nepáruje nic.
+Detail po uložení ukáže, kolik dokladů přibylo (`?sparovano=`).
 
 ### ARES (`src/ares.js`, `public/js/ares.js`)
 
@@ -528,7 +531,8 @@ nic. Detail po uložení ukáže, kolik dokladů přibylo (`?sparovano=`).
 DIČ (u člena skupiny pro DPH DIČ skupiny), právní formu a datum vzniku,
 spisovou značku jen výpis z obchodního rejstříku (druhý dotaz, jen u firmy
 zapsané v OR). Názvy právních forem jsou v číselníku ARES, server je drží den
-v paměti. Adresa: v Praze obvod („Praha 7“), v obci bez ulic část obce před
+v paměti; kód, který číselník nezná (332, Státní příspěvková organizace),
+vezme název ze záložního seznamu v `src/ares.js`. Adresa: v Praze obvod („Praha 7“), v obci bez ulic část obce před
 číslem, PSČ „170 00“. IČO se před dotazem ověří kontrolní číslicí, platné se
 ukládá na osm číslic (párování faktur přes IČO). Do `ares_data` jde jen
 základní záznam, výpis z OR nese osobní údaje statutárů a neukládá se.
@@ -552,11 +556,16 @@ základní záznam, výpis z OR nese osobní údaje statutárů a neukládá se.
   jinak jde firma do výsledku pod „adresa nesedí“, protože by se na fakturu
   dostala smíchaná adresa. Zápis přepíše jen pole, které je pořád prázdné,
   takže ruční úpravu během běhu nepřepíše. Datum ověření se nezapisuje.
-  Běh je na pozadí a v paměti procesu (jeden naráz, dotazy po jednom s pauzou
-  200 ms); seznam ukazuje průběh a po konci výsledek se seznamy firem, které
-  ARES nezná, mají neplatné IČO nebo se nenačetly. Pět výpadků ARES za sebou
-  běh zastaví, obnova serveru ho přeruší; nové spuštění pokračuje tím, co
-  zůstalo prázdné.
+  Běh je na pozadí (jeden naráz, dotazy po jednom s pauzou 200 ms), průběh
+  a výsledek se ukládají do tabulky `ares_doplneni` (migrace 060), takže
+  přežijí restart; hlavička seznamu pak odkazuje na „výsledek doplnění
+  z ARES“ s časem. Běh, který přerušil restart (nasazení), se po něm ohlásí
+  jako přerušený. Seznam ukazuje průběh a po konci výsledek se seznamy firem, které
+  ARES nezná, mají neplatné IČO nebo se nenačetly. Firmy, které ARES nezná,
+  jsou ve výsledku jako „pravděpodobně zaniklé“: ARES zaniklé subjekty
+  nevrací ani ve výpisu z OR, občas jde o špatné IČO v CRM. Stav firmy se
+  kvůli tomu nemění. Pět výpadků ARES za sebou běh zastaví; nové spuštění
+  pokračuje tím, co zůstalo prázdné.
 - Testy: `test/ares.test.js` a `test/ares-doplneni.test.js` bez sítě (druhý
   s lokální DB), `test/crm-ares.test.js` proti serveru s napodobeninou ARES
   (`ARES_URL` na serveru, `TEST_ARES_PORT` v testu).
@@ -576,8 +585,7 @@ všechno, co se klienta týká. Detail `/projekty/:id` má záložky (`?tab=`):
 | Záložka | Obsah |
 |---|---|
 | `prehled` | KPI (stav aplikací, fakturováno letos, neuhrazeno, pravidelně měsíčně, odpracováno tento měsíc), formulář `formProjekt` (základní údaje, brand, poznámky), karta klienta z CRM, kontaktní osoba, poslední komunikace a další krok, smlouvy firmy |
-| `aplikace` | Aplikace na VPS – podprojekty s kontejnerem, healthcheckem nebo produkční URL (`src/aplikace.js`) |
-| `podprojekty` | Všechny podprojekty (web, e-shop, ERP, konzultace…) se stavem aplikace |
+| `podprojekty` | Všechny podprojekty (web, e-shop, ERP, konzultace…). Aplikace na VPS – podprojekty s kontejnerem, healthcheckem nebo produkční URL (`src/aplikace.js`) – jsou nahoře s provozním řádkem (kontejner, healthcheck a dostupnost, SSL, poslední nasazení, odkazy), ostatní stručně s popisem. Pod nimi domény projektu. Dřívější samostatná záložka `?tab=aplikace` se sem sloučila a stará adresa sem vede (`STARE_ZALOZKY` v routě) |
 | `fakturace` | Formulář `formFakturace` (splatnost, měna, sazba, poznámky – vlastní POST, Přehled je nepřepisuje), šablony opakovaných faktur, faktury projektu a faktury firmy bez projektu k přiřazení |
 | `smlouvy` | Smlouvy projektu se stavem (výpověď, konec, prodloužení), SLA proti skutečné dostupnosti za 7 dní, smlouvy firmy bez projektu k přiřazení |
 | `prace` | Úkoly projektu (`tasks.project_id`), čas po měsících a lidech, hodnota fakturovatelné práce podle sazby |
@@ -626,13 +634,33 @@ firmy.
 Šablony se přestěhovaly z Účetnictví k projektu (migrace 053). Šablona nese
 `project_id` a `company_id`; **odběratele bere generátor při každém vystavení
 z firmy v CRM** (název, IČO, DIČ, adresa), údaje opsané v šabloně jsou jen
-záloha pro šablony bez firmy. E-mail: ze šablony, jinak kontaktní osoba
-projektu, jinak e-mail firmy. Faktura dostane `project_id`, `recurring_id`,
+záloha pro šablony bez firmy. E-mail vybírá `vyberFakturacniEmail()`
+(`src/fakturacni-email.js`): e-mail v šabloně → fakturační e-mail projektu
+(záložka Fakturace) → fakturační e-mail firmy (CRM, Adresa a kontakt) →
+kontaktní osoba projektu → e-mail firmy. Stejné pořadí platí pro ruční
+odeslání a upomínky (`resolveClientEmail`, kontakt uvedený na faktuře jde
+před kontakt projektu). Faktura dostane `project_id`, `recurring_id`,
 `crm_company_id` a `source = 'sablona'`. Bez řady se číslo bere z první aktivní
 řady faktur SEIL. Částky se počítají z položek znovu, uložené součty se
 nepoužívají. Migrace napojila stávající šablony a faktury jen tam, kde to bylo
 jednoznačné (IČO nebo název odpovídá právě jedné firmě, firma má právě jeden
 projekt); zbytek je na `/projekty/sablony` v sekci *Bez projektu*.
+
+**E-mail s firemní fakturou** (`firemniEmailFaktury()` v `src/email.js`,
+ruční i ze šablony, ne e-shopové): odesílatel `<firma> <no-reply@seil.cz>`
+(`MAIL_FROM` ho přebije), odpovědi na `MAIL_REPLY_TO`, jinak e-mail firmy
+z Nastavení firmy, skrytá kopie jen když je nastavené `INVOICE_BCC` (výchozí
+žádná: `invoice@seil.cz` je schránka pro přijaté faktury). Fakturační e-mail
+smí mít víc adres oddělených čárkou, faktura jde všem jako příjemcům.
+Předmět „Faktura č. <číslo>“ (zálohová „Zálohová faktura č. …“; e-shopové
+faktury dál „Faktura <číslo> od <e-shop>“). Text: oslovení, „v příloze Vám
+zasíláme fakturu č. …“, souhrn, platební údaje, poděkování a podpis. Detail šablony
+ukazuje, kam faktura odejde a s jakou kopií.
+
+Náhled: `node scripts/nahled-faktury-emailem.js <id šablony> <adresa> [YYYY-MM-DD]`
+sestaví fakturu, kterou by šablona ten den vystavila, a pošle ji s předmětem
+„NÁHLED – …“ bez skryté kopie. Databázi jen čte, číslo z řady nespotřebuje;
+`--soubory <adresář>` uloží PDF a HTML, `--neodesilat` nic nepošle.
 
 ### Aplikace na VPS (`src/aplikace.js`)
 
@@ -1485,7 +1513,7 @@ záloha se u B2C řeší stornem objednávky.
 ## Backend workery
 
 ### Recurring scheduler (`src/recurring.js`)
-Spouští se 30 s po startu serveru, pak každých 24 hodin (`spustitPlan()`). Prochází aktivní `recurring_invoices` s `next_run_date` nejpozději dnes (pražský den) a vystaví z nich faktury (`vystavitZeSablony()`, viz *Projekty → Šablony opakovaných faktur*). Termín posouvá v téže transakci jako vystavení, a to na první budoucí: po výpadku nebo pauze nevznikne dávka faktur za vynechaná období. Den 31 znamená konec měsíce. Chce-li šablona e-mail, pošle se přes `odeslatFakturu()` a zapíše do `invoice_emails`.
+Plánovač tiká každých 5 minut (`tikPlanu()`), vystavuje ale až **od 9:00 pražského času** (`HODINA_VYSTAVENI`), aby e-maily s fakturou chodily klientům ráno; restart v noci nic nepošle a výpadek v devět se dožene po startu. Termín se posouvá jen tehdy, když je v databázi pořád ten načtený, takže dva souběžné běhy (při nasazení chvíli běží starý i nový kontejner) nevystaví jednu fakturu dvakrát. Každý tik volá `spustitPlan()`, který prochází aktivní `recurring_invoices` s `next_run_date` nejpozději dnes (pražský den) a vystaví z nich faktury (`vystavitZeSablony()`, viz *Projekty → Šablony opakovaných faktur*). Termín posouvá v téže transakci jako vystavení, a to na první budoucí: po výpadku nebo pauze nevznikne dávka faktur za vynechaná období. Den 31 znamená konec měsíce. Chce-li šablona e-mail, pošle se přes `odeslatFakturu()` a zapíše do `invoice_emails`.
 
 ### Healthcheck worker (`src/healthcheck-worker.js`)
 Pinguje registrované URL v nastaveném intervalu. Zapisuje výsledky do `healthcheck_results`. Pokud selže, spouští notifikační pravidla. Ve stejném pětiminutovém tiku hlídá splatnost faktur a lhůtu pro daňový doklad k zaplaceným objednávkám a odeslaným dobírkám (viz *Faktury*).
@@ -1563,6 +1591,11 @@ Doklady v cizí měně mají v POHODĚ korunový ekvivalent – ukládá se ten
 (`currency='CZK'`) a původní částka jde do `notes`.
 
 `--jen-uhrazene` je `--sync-status`, který zapíše jen faktury uhrazené v POHODĚ a tady ne a zruší jejich čekající upomínky; faktury z e-shopu zaplacené jen tady nechá. Přijatým fakturám import doplňuje `supplier_number` ze sloupce Doklad, jen prázdné.
+
+**Firma v CRM:** nová faktura dostane firmu podle přesného IČO. Na konci importu
+(ne v `--dry-run`) se nespárované vydané doklady dopárují jako po založení firmy
+(`src/parovani-faktur.js`: IČO v jakémkoli zápisu, bez IČO podle DIČ) a výpis
+řekne kolik.
 
 **Stav:** `K likvidaci = 0` → Zaplacena (`paid_date` = datum likvidace),
 jinak po splatnosti / nezaplacena podle `Splatno`. `--sync-status` srovná

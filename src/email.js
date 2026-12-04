@@ -6,6 +6,7 @@ import {
 } from './email-templates.js';
 import { zobrazeniUhrady } from './danovy-doklad.js';
 import { ceskeDatum } from './prazsky-cas.js';
+import { rozdelAdresy } from './fakturacni-email.js';
 
 let resend = null;
 function getResend() {
@@ -16,15 +17,27 @@ function getResend() {
 // Odesílatel firemní pošty (faktury mimo e-shop, upomínky B2B). Zákaznické
 // e-maily e-shopů si odesílatele berou ze značky v `shops` – viz src/brand.js.
 //
-//   MAIL_FROM      – plná adresa včetně jména, např. "SEIL s.r.o. <noreply@seil.cz>"
-//   MAIL_REPLY_TO  – kam mají chodit odpovědi; z noreply schránky se neodpovídá
-const MAIL_FROM     = process.env.MAIL_FROM || 'SEIL s.r.o. <noreply@seil.cz>';
+//   MAIL_FROM      – plná adresa včetně jména, např. "SEIL s.r.o. <no-reply@seil.cz>"
+//   MAIL_REPLY_TO  – kam mají chodit odpovědi; z no-reply schránky se neodpovídá
+//   INVOICE_BCC    – skrytá kopie každé firemní faktury (výchozí žádná;
+//                    invoice@seil.cz je jen pro přijaté); víc adres oddělit čárkou
+const FIREMNI_ADRESA = 'no-reply@seil.cz';
+const MAIL_FROM     = process.env.MAIL_FROM || `SEIL s.r.o. <${FIREMNI_ADRESA}>`;
 const MAIL_REPLY_TO = process.env.MAIL_REPLY_TO || '';
 
 export function companySenderFor(issuer) {
   if (process.env.MAIL_FROM) return process.env.MAIL_FROM;
-  // Jméno bereme z nastavení firmy, adresu drží noreply
-  return issuer?.name ? `${issuer.name} <noreply@seil.cz>` : MAIL_FROM;
+  // Jméno bereme z nastavení firmy, adresu drží no-reply
+  return issuer?.name ? `${issuer.name} <${FIREMNI_ADRESA}>` : MAIL_FROM;
+}
+
+/**
+ * Skrytá kopie firemních faktur, výchozí žádná: invoice@seil.cz je schránka
+ * jen pro přijaté faktury (rozhodnutí majitele 4. 12. 2026), vydaná faktura by
+ * se tam načetla jako přijatá. Čte se při každém odeslání, ať jde změnit bez restartu testů.
+ */
+export function skrytaKopieFaktur() {
+  return process.env.INVOICE_BCC || '';
 }
 
 export function companyReplyToFor(issuer) {
@@ -76,7 +89,7 @@ export function bccFor(audience, to, explicit) {
   const seznam = String(explicit ?? process.env.EMAIL_BCC ?? '');
   if (!explicit && audience !== 'customer') return undefined;
   // Ať nechodí dvakrát, když adresátem je zrovna jedna z kopií.
-  const videne = new Set([holaAdresa(to)]);
+  const videne = new Set(rozdelAdresy(Array.isArray(to) ? to.join(',') : to).map(holaAdresa));
   const kopie = seznam.split(/[,;]/).map((a) => a.trim()).filter((a) => {
     const klic = holaAdresa(a);
     if (!klic || videne.has(klic)) return false;
@@ -96,8 +109,11 @@ async function deliver({ audience, from, replyTo, to, bcc: skrytaKopie, subject,
     throw new Error(`Zákaznický e-mail se pokusil odejít z firemní adresy: ${from}`);
   }
 
-  if (isUndeliverable(to)) {
-    throw new Error(`Adresa nemůže existovat, neodesílám: ${to}`);
+  // Fakturační e-mail může nést víc adres („a@x.cz, b@y.cz“), Resend je chce jako pole.
+  const prijemci = rozdelAdresy(to);
+  const nedorucitelna = prijemci.find(isUndeliverable);
+  if (nedorucitelna) {
+    throw new Error(`Adresa nemůže existovat, neodesílám: ${nedorucitelna}`);
   }
 
   if (!process.env.RESEND_API_KEY) {
@@ -105,10 +121,11 @@ async function deliver({ audience, from, replyTo, to, bcc: skrytaKopie, subject,
     return '';
   }
 
-  const bcc = bccFor(audience, to, skrytaKopie);
+  if (!prijemci.length) throw new Error('Chybí adresa příjemce');
+  const bcc = bccFor(audience, prijemci, skrytaKopie);
 
   const { data, error } = await getResend().emails.send({
-    from, to: [to], subject, html,
+    from, to: prijemci, subject, html,
     ...(replyTo ? { replyTo } : {}),
     ...(bcc ? { bcc } : {}),
     ...(attachments ? { attachments } : {}),
@@ -362,7 +379,7 @@ export async function sendInvoiceEmail({
   invoice, issuer, brand, email, pdfBuffer, subject, intro, paymentDetails, trackingNumber,
   paid = false, paymentMethod = '',
 }) {
-  const emailSubject = subject || `Faktura ${invoice.number} od ${brand ? brand.name : issuer.name}`;
+  const emailSubject = subject || predmetFaktury({ invoice, brand });
   const emailIntro = intro || `v příloze zasíláme fakturu č. <strong>${esc(invoice.number)}</strong>.`;
   const attachments = pdfAttachment(invoice, pdfBuffer);
 
@@ -409,21 +426,55 @@ export async function sendInvoiceEmail({
     return;
   }
 
+  await deliver({
+    ...firemniEmailFaktury({ invoice, issuer, subject: emailSubject, intro, payment, summary }),
+    to: email, attachments,
+  });
+}
+
+/**
+ * Předmět e-mailu s fakturou. Firemní faktura jen „Faktura č. <číslo>“
+ * (zálohová „Zálohová faktura č. …“), e-shopová nese i jméno obchodu,
+ * protože zákazník e-shop od SEIL s.r.o. nezná.
+ */
+export function predmetFaktury({ invoice, brand = null }) {
+  if (brand) return `Faktura ${invoice.number} od ${brand.name}`;
+  return `${invoice.type === 'proforma' ? 'Zálohová faktura' : 'Faktura'} č. ${invoice.number}`;
+}
+
+/**
+ * Firemní faktura (mimo e-shop): odesílatel no-reply@seil.cz se jménem firmy,
+ * odpovědi na e-mail firmy, skrytá kopie na INVOICE_BCC a zdvořilý text
+ * (bez přívlastku „pravidelná měsíční“ a bez věty o dotazech – přání majitele 4. 12. 2026).
+ * Vrací hlavičky a HTML bez příjemce a příloh – samostatně kvůli testům
+ * a náhledu (scripts/nahled-faktury-emailem.js).
+ */
+export function firemniEmailFaktury({ invoice, issuer, subject, intro, payment, summary }) {
+  const replyTo = companyReplyToFor(issuer);
+  const druh = invoice.type === 'proforma' ? 'zálohovou fakturu' : 'fakturu';
+  const uvod = intro || `v příloze Vám zasíláme ${druh} č. <strong>${esc(invoice.number)}</strong>.`;
+  const odstavec = (text, okraj = '0 0 12px') =>
+    `<p style="font-size:14px;color:#475569;line-height:1.6;margin:${okraj}">${text}</p>`;
+
   const html = `<!DOCTYPE html>
-<html lang="cs"><head><meta charset="utf-8"><title>${esc(emailSubject)}</title></head>
+<html lang="cs"><head><meta charset="utf-8"><title>${esc(subject)}</title></head>
 <body style="margin:0;padding:0;background:#f1f5f9;font-family:Inter,-apple-system,sans-serif">
 <div style="max-width:560px;margin:0 auto;padding:32px 16px">
   <div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:28px 32px">
-${body}
-    <p style="font-size:14px;color:#334155;margin:16px 0 0">${esc(issuer?.name || '')}</p>
+        <p style="font-size:15px;color:#334155;margin:0 0 16px">Dobrý den,</p>
+        ${odstavec(uvod, '0 0 20px')}
+        ${infoBlock(invoice.type === 'proforma' ? 'Zálohová faktura' : 'Faktura', summary)}
+        ${payment ? paymentBlock(payment) : ''}
+        ${odstavec('Děkujeme Vám za důvěru a spolupráci.', '20px 0 12px')}
+    <p style="font-size:14px;color:#334155;line-height:1.6;margin:20px 0 0">S pozdravem<br><strong>${esc(issuer?.name || '')}</strong></p>
   </div>
 </div>
 </body></html>`;
 
-  await deliver({
-    audience: 'company', from: companySenderFor(issuer), replyTo: companyReplyToFor(issuer),
-    to: email, subject: emailSubject, html, attachments,
-  });
+  return {
+    audience: 'company', from: companySenderFor(issuer), replyTo,
+    bcc: skrytaKopieFaktur() || undefined, subject, html,
+  };
 }
 
 // ── Expedice do skladu ───────────────────────────────────────

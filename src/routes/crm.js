@@ -10,6 +10,7 @@ import { prazskeDatum } from '../prazsky-cas.js';
 import { nactiFirmu, normalizujIco, statusChyby } from '../ares.js';
 import { isAllowed } from '../access.js';
 import { POPISKY_POLI, pocetKandidatu, spustitDoplneni, stavDoplneni } from '../ares-doplneni.js';
+import { fakturacniEmailZFormulare } from '../fakturacni-email.js';
 import { sparujFakturyFirmy } from '../parovani-faktur.js';
 
 const ZALOZKY_FIRMY = [
@@ -34,6 +35,7 @@ const CHYBY_DETAILU = {
   __proto__: null,
   'interakce-prazdna': 'Vyplňte předmět nebo popis interakce.',
   'ico-existuje': 'Firma s tímto IČO už v CRM je, tady ji máte. Druhou jsem nezakládal.',
+  'fakturacni-email': 'Fakturační e-mail musí být platná adresa, např. fakturace@firma.cz; víc adres oddělte čárkou. Nic se neuložilo.',
 };
 
 // Hlášky seznamu firem po nepovedeném založení (POST /crm/firmy/vytvorit).
@@ -89,21 +91,24 @@ export default async function crmRoutes(fastify) {
       SELECT DISTINCT source FROM crm_companies WHERE source IS NOT NULL ORDER BY source
     `;
     // Hromadné doplnění z ARES: běžící ukáže každému, výsledek jen po ?doplneni=1
-    // (přesměrování po spuštění), ať nevisí v seznamu napořád.
-    const doplneni = stavDoplneni();
+    // (přesměrování po spuštění nebo odkaz v hlavičce), ať nevisí v seznamu napořád.
+    const doplneni = await stavDoplneni(sql);
+    const ukazatDoplneni = Boolean(doplneni && (doplneni.bezi || request.query.doplneni === '1'));
 
     return reply.view('pages/crm/companies.ejs', {
       pageTitle: 'Firmy', currentPath: '/crm/firmy', user: request.user,
       companies, q, typeFilter, sourceFilter, sources, total: count, strany,
       chyba: CHYBY_SEZNAMU[request.query.error] ?? null,
-      doplneni: doplneni && (doplneni.bezi || request.query.doplneni === '1') ? doplneni : null,
+      doplneni: ukazatDoplneni ? doplneni : null,
+      posledniDoplneni: doplneni && !ukazatDoplneni ? (doplneni.konec || doplneni.zacatek) : null,
       kandidatuAres: doplneni?.bezi ? 0 : await pocetKandidatu(sql),
       POPISKY_POLI,
     }, { layout: 'layouts/base.ejs' });
   });
 
-  // Po založení firmy nebo uložení jejího IČO se k ní přiřadí dřívější vydané
-  // faktury se stejným IČO (src/parovani-faktur.js) a detail ukáže kolik.
+  // Po založení nebo uložení firmy se k ní přiřadí dřívější vydané faktury se
+  // stejným IČO, u firmy nebo faktury bez IČO se stejným DIČ
+  // (src/parovani-faktur.js), a detail ukáže kolik.
   // Firma je v tu chvíli uložená: chyba párování ji neshodí, jen se zapíše do logu.
   const sparovat = async (request, firmaId) => {
     try { return await sparujFakturyFirmy(sql, firmaId); }
@@ -150,7 +155,7 @@ export default async function crmRoutes(fastify) {
         created_by: request.user?.id || null, modified_by: request.user?.id || null,
       })}
     `;
-    return reply.redirect(poUlozeni(id, ico ? await sparovat(request, id) : 0));
+    return reply.redirect(poUlozeni(id, await sparovat(request, id)));
   });
 
   // Hromadné doplnění prázdných údajů z ARES (src/ares-doplneni.js). Běží na
@@ -161,7 +166,7 @@ export default async function crmRoutes(fastify) {
   });
 
   fastify.get('/crm/firmy/doplnit-z-ares/stav', async (request, reply) => {
-    return reply.send(stavDoplneni() ?? { bezi: false });
+    return reply.send((await stavDoplneni(sql)) ?? { bezi: false });
   });
 
   fastify.get('/crm/firmy/:id', async (request, reply) => {
@@ -270,6 +275,9 @@ export default async function crmRoutes(fastify) {
   // a záznam ARES – jen pokud IČO ve formuláři je pořád to načtené.
   fastify.post('/crm/firmy/:id', async (request, reply) => {
     const b = request.body || {};
+    // Fakturační e-mail (migrace 059) jen když ho formulář posílá; neplatný = nic neukládat.
+    const fakturacni = b.billing_email !== undefined ? fakturacniEmailZFormulare(b.billing_email) : null;
+    if (fakturacni?.chyba) return reply.redirect(`/crm/firmy/${request.params.id}?upravit=1&error=fakturacni-email`);
     const ico = normalizujIco(b.ico) || (b.ico || '').trim();
     const aresIco = normalizujIco(request.query.ares);
     let ares = null;
@@ -288,6 +296,7 @@ export default async function crmRoutes(fastify) {
         zip               = ${(b.zip              ||'').trim()},
         address           = ${(b.address          ||'').trim()},
         email             = ${(b.email            ||'').trim()},
+        ${fakturacni ? sql`billing_email = ${fakturacni.email},` : sql``}
         phone             = ${(b.phone            ||'').trim()},
         website           = ${(b.website          ||'').trim()},
         notes             = ${(b.notes            ||'').trim()},
@@ -301,9 +310,10 @@ export default async function crmRoutes(fastify) {
         modified_at       = NOW()
       WHERE id = ${request.params.id}
     `;
-    // Párovat při každém uložení s IČO, ne jen při změně: bere jen doklady bez
-    // firmy, takže opakování nic nepokazí, a chytí i IČO doplněné dřív, než párování existovalo.
-    return reply.redirect(poUlozeni(request.params.id, ico ? await sparovat(request, request.params.id) : 0));
+    // Párovat při každém uložení, ne jen při změně IČO nebo DIČ: bere jen doklady
+    // bez firmy, takže opakování nic nepokazí, a chytí i údaje doplněné dřív, než
+    // párování existovalo. Firma bez IČO i DIČ nespáruje nic.
+    return reply.redirect(poUlozeni(request.params.id, await sparovat(request, request.params.id)));
   });
 
   // Záložka Poznámky má formulář jen s textarea. Přes POST /crm/firmy/:id, který

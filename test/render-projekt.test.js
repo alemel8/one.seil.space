@@ -13,6 +13,7 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import postgres from 'postgres';
+import { ZDROJE_FAKTURACNIHO_EMAILU } from '../src/fakturacni-email.js';
 import { vykresliStranku, zkontrolujDetail, hodnotyFormulare, uzivatel } from './pomocnici/render.js';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
 import { PROJECT_TYPES, PROJECT_STATUSES, ITEM_STATUSES, MENY, ZALOZKY_PROJEKTU } from '../src/routes/projects.js';
@@ -27,7 +28,7 @@ import { POPIS_STAVU, TON_STAVU } from '../src/nasazeni.js';
 // Fakturace má vlastní formulář na své záložce (POST /projekty/:id/fakturace).
 const SLOUPCE_PROJEKTU = ['name', 'status', 'primary_contact_id', 'start_date', 'brand_primary_color', 'brand_secondary_color',
   'brand_fonts', 'brand_assets_url', 'brand_notes', 'notes', 'owner_id', 'tab'];
-const SLOUPCE_FAKTURACE = ['billing_payment_terms_days', 'billing_currency', 'billing_hourly_rate', 'billing_notes'];
+const SLOUPCE_FAKTURACE = ['billing_payment_terms_days', 'billing_currency', 'billing_hourly_rate', 'billing_email', 'billing_notes'];
 const SLOUPCE_PODPROJEKTU = ['name', 'status', 'description', 'hosting_provider', 'production_url', 'staging_url', 'repo_url',
   'tech_stack', 'vps_container', 'shop_id', 'healthcheck_id', 'go_live_date', 'notes'];
 
@@ -52,6 +53,8 @@ const item = {
 function vykresliProjekt(tab, prepis = {}) {
   const kontakt = contacts.find(c => c.id === (prepis.project ?? project).primary_contact_id) ?? null;
   return vykresliStranku('projects/detail', {
+    fakturacni: { email: 'jana@vlnenka.example', zdroj: 'kontakt' }, fakturacniBezProjektu: { email: 'jana@vlnenka.example', zdroj: 'kontakt' },
+    ZDROJE_FAKTURACNIHO_EMAILU,
     pageTitle: project.name, currentPath: '/projekty', project, firma: { id: 'firma1', name: 'Vlněnka s.r.o.' }, kontakt, contacts,
     items: [], healthchecks, shops, aplikace: [], stavPodprojektu: new Map(), souhrn: souhrnAplikaci([]), vps: { stale: true, error: 'x' }, kontejnery: [],
     finance: { celkem: {}, letos: {}, neuhrazeno: {}, poSplatnosti: 0 }, sablony: [], mesicne: {}, rady: [], faktury: [], fakturyFirmy: [], fakturyFirmyCelkem: 0,
@@ -90,6 +93,7 @@ test('projekt, záložka fakturace: vlastní formulář s fakturačními sloupci
   assert.match(upravy, /<div class="pole-hodnota">14 dní<\/div>/, 'splatnost s jednotkou');
   assert.match(upravy, /<div class="pole-hodnota">1 500 CZK\/h<\/div>/, 'sazba česky s měnou');
   assert.ok(upravy.includes('href="?tab=fakturace&amp;upravit=1"'), 'tužka bez JS otevře úpravy na Fakturaci');
+  assert.match(upravy, /<input type="email"[^>]*name="billing_email"[^>]*multiple/, 'fakturační e-mail přijme víc adres oddělených čárkou');
 });
 
 test('projekt, záložka podprojekty: bez tužky a ?upravit=1 úpravy neotevře', async () => {

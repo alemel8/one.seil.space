@@ -12,7 +12,9 @@
  * doručovací adresu), nedoplní se z adresy nic – smíchaná adresa by
  * skončila na faktuře. Taková firma je ve výsledku pod „adresa nesedí“.
  *
- * Běh je jeden na proces a drží se v paměti: obnova serveru ho přeruší
+ * Běh je jeden na proces. Stav se průběžně ukládá do tabulky
+ * `ares_doplneni` (migrace 060), takže výsledek přežije restart serveru
+ * (každé nasazení). Restart běh přeruší; po něm se ohlásí jako přerušený
  * a nové spuštění pokračuje tím, co zůstalo prázdné. Do ARES chodí
  * dotazy po jednom s pauzou, ať se nenarazí na limit.
  */
@@ -32,6 +34,8 @@ export const POPISKY_POLI = {
 
 const MAX_SEZNAM = 200;          // firem v každém seznamu problémů
 const MAX_VYPADKU_ZA_SEBOU = 5;  // pak se běh přeruší, ARES nejspíš neodpovídá
+const ULOZIT_PO = 25;            // firmách se průběh uloží do databáze
+const PRERUSENO_RESTARTEM = 'Doplňování přerušil restart serveru (třeba nové nasazení). Spusťte ho znovu, pokračuje tím, co zůstalo prázdné.';
 
 const text = (v) => (v === null || v === undefined ? '' : String(v).trim());
 const prazdne = (v) => (v instanceof Date ? false : text(v) === '');
@@ -71,16 +75,43 @@ export function doplnitPrazdne(firma, udaje) {
   return { zmeny, adresaNesedi };
 }
 
-let stav = null;
+let stav = null;     // běžící nebo poslední doplnění
+let nacteno = false; // poslední výsledek z databáze už je ve `stav`
 
-/** Stav posledního (nebo běžícího) doplnění, kopie pro šablonu a JSON. */
-export function stavDoplneni() {
-  return stav ? JSON.parse(JSON.stringify(stav)) : null;
+const kopie = (s) => (s ? JSON.parse(JSON.stringify(s)) : null);
+
+/**
+ * Stav běžícího nebo posledního doplnění, kopie pro šablonu a JSON. Po
+ * restartu ho jednou načte z databáze. Běh, který tam pořád „běží“, tenhle
+ * proces nespustil, takže ho přerušil restart: ohlásí se jako přerušený.
+ */
+export async function stavDoplneni(sql) {
+  if (stav || nacteno) return kopie(stav);
+  const [radek] = await sql`SELECT id, stav FROM ares_doplneni ORDER BY id DESC LIMIT 1`;
+  nacteno = true;
+  if (radek?.stav.bezi) {
+    radek.stav.bezi = false;
+    radek.stav.preruseno = PRERUSENO_RESTARTEM;
+    await sql`UPDATE ares_doplneni SET stav = ${sql.json(radek.stav)} WHERE id = ${radek.id}`;
+  }
+  if (!stav && radek) stav = radek.stav; // mezitím mohl začít nový běh
+  return kopie(stav);
 }
 
-/** Jen pro testy. */
+/** Jen pro testy: jako po restartu procesu. */
 export function zapomenStav() {
   stav = null;
+  nacteno = false;
+}
+
+/** Uloží průběh; chyba zápisu běh nezastaví, jen se zaloguje. */
+async function ulozit(sql, id, beh, log) {
+  if (!id) return;
+  try {
+    await sql`UPDATE ares_doplneni SET stav = ${sql.json(beh)}, konec = ${beh.konec} WHERE id = ${id}`;
+  } catch (err) {
+    log?.warn({ err }, 'uložení průběhu doplnění z ARES');
+  }
 }
 
 /** Podmínka: firma má IČO a chybí jí aspoň jedno pole doplnění. */
@@ -126,16 +157,28 @@ function poznamenej(seznam, firma, duvod) {
  */
 export async function spustitDoplneni(sql, { userId = null, nacti = nactiFirmu, pauzaMs = 200, log = null } = {}) {
   if (stav?.bezi) return { spusteno: false, hotovo: Promise.resolve() };
-  const firmy = await kandidati(sql);
-  stav = {
+  // Stav hned, před prvním await: dva rychlé kliky nespustí dva běhy.
+  const beh = {
     bezi: true, zacatek: new Date().toISOString(), konec: null, preruseno: null,
-    celkem: firmy.length, zpracovano: 0, doplneno: 0, bezeZmeny: 0,
+    celkem: 0, zpracovano: 0, doplneno: 0, bezeZmeny: 0,
     pole: Object.fromEntries(POLE_DOPLNENI.map(k => [k, 0])),
     neplatne: [], nezname: [], nesedi: [], chyby: [],
   };
-  const beh = stav;
+  stav = beh;
+  nacteno = true;
+  let id = null;
 
-  const hotovo = (async () => {
+  // Příprava proběhne před návratem, aby stránka po přesměrování znala počet.
+  const priprava = (async () => {
+    const firmy = await kandidati(sql);
+    beh.celkem = firmy.length;
+    [{ id }] = await sql`
+      INSERT INTO ares_doplneni (zacatek, spustil, stav)
+      VALUES (${beh.zacatek}, ${userId}, ${sql.json(beh)}) RETURNING id`;
+    return firmy;
+  })();
+
+  const hotovo = priprava.then(async (firmy) => {
     let vypadkuZaSebou = 0;
     for (const firma of firmy) {
       const ico = normalizujIco(firma.ico);
@@ -176,14 +219,18 @@ export async function spustitDoplneni(sql, { userId = null, nacti = nactiFirmu, 
         if (pauzaMs) await new Promise(res => setTimeout(res, pauzaMs));
       }
       beh.zpracovano += 1;
+      if (beh.zpracovano % ULOZIT_PO === 0) await ulozit(sql, id, beh, log);
     }
-  })().catch((err) => {
+  }).catch((err) => {
     beh.preruseno = `Doplňování spadlo: ${err?.message || err}`;
     log?.error({ err }, 'hromadné doplnění z ARES');
-  }).finally(() => {
+  }).finally(async () => {
     beh.bezi = false;
     beh.konec = new Date().toISOString();
+    await ulozit(sql, id, beh, log);
+    log?.info({ celkem: beh.celkem, doplneno: beh.doplneno, nezname: beh.nezname.length, preruseno: beh.preruseno }, 'hromadné doplnění z ARES skončilo');
   });
 
+  await priprava.catch(() => {}); // chybu ohlásí stav běhu (catch výš)
   return { spusteno: true, hotovo };
 }
