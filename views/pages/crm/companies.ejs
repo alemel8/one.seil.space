@@ -2,6 +2,8 @@
   const sFiltrem = Boolean(q || typeFilter || sourceFilter);
   const SIRKA_VYBERU = 'max-width:min(100%,260px);'; // dlouhá volba by jinak roztáhla select i stránku
   const TONY_TYPU = { __proto__: null, 'Zákazník': 'ok', 'Dodavatel': 'info', 'Oboje': 'varovani' };
+  const cislo = n => Number(n || 0).toLocaleString('cs-CZ');
+  const firem = n => n === 1 ? 'firmy' : 'firem'; // 2. pád: „u 1 firmy“, „u 5 firem“
 %>
 <div class="page-header">
   <div class="page-header-left">
@@ -9,6 +11,12 @@
     <p><%= total.toLocaleString('cs-CZ') %> <%= total === 1 ? 'firma' : total >= 2 && total <= 4 ? 'firmy' : 'firem' %><%= !sFiltrem ? ' celkem' : total >= 2 && total <= 4 ? ' odpovídají filtru' : ' odpovídá filtru' %></p>
   </div>
   <div class="page-header-akce">
+    <% if (locals.kandidatuAres > 0) { %>
+    <%# Hromadné doplnění z ARES (src/ares-doplneni.js): jen prázdná pole, vyplněná se nemění. %>
+    <form method="post" action="/crm/firmy/doplnit-z-ares" onsubmit="return confirm('U <%= cislo(kandidatuAres) %> <%= firem(kandidatuAres) %> s IČO chybí některý údaj. Doplnit prázdné údaje z ARES? Vyplněné se nezmění. Co ARES neuvádí (třeba spisovou značku u živnostníka), zůstane prázdné.')">
+      <button type="submit" class="btn btn-outline" title="U firem s IČO doplní z ARES chybějící DIČ, adresu, právní formu a další údaje. Vyplněné se nemění.">Doplnit z ARES</button>
+    </form>
+    <% } %>
     <button class="btn btn-primary" data-modal-open="modalCreateCompany">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
       Přidat firmu
@@ -18,6 +26,40 @@
 
 <% if (locals.chyba) { %>
 <div class="hlaska hlaska-chyba" role="alert" data-hlaska><%= chyba %></div>
+<% } %>
+
+<% if (locals.doplneni) { const d = doplneni; %>
+<% if (d.bezi) { %>
+<div class="hlaska hlaska-info" role="status" data-doplneni-bezi>
+  Doplňování z ARES běží: zpracováno <strong data-zpracovano><%= cislo(d.zpracovano) %></strong> z <%= cislo(d.celkem) %> <%= d.celkem === 1 ? 'firmy' : 'firem' %>,
+  doplněno u <strong data-doplneno><%= cislo(d.doplneno) %></strong>. Stránka se po dokončení obnoví sama.
+</div>
+<% } else {
+  const pole = Object.entries(d.pole).filter(([, n]) => n > 0).map(([k, n]) => `${POPISKY_POLI[k] || k} ${cislo(n)}`);
+  const seznamy = [
+    ['nesedi', 'Adresa v CRM nesedí se sídlem v ARES, adresa se nedoplnila', 'ostatní údaje ano'],
+    ['nezname', 'ARES firmu s tímto IČO nezná', null],
+    ['neplatne', 'IČO nemá platnou kontrolní číslici', null],
+    ['chyby', 'Údaje z ARES se nepodařilo načíst', null],
+  ].filter(([k]) => d[k].length);
+%>
+<div class="hlaska <%= d.preruseno ? 'hlaska-varovani' : 'hlaska-ok' %>" role="status" data-hlaska data-doplneni-hotovo>
+  <div>
+    <%= d.preruseno ? 'Doplnění z ARES skončilo předčasně' : 'Doplnění z ARES hotovo' %>:
+    prošlo <%= cislo(d.zpracovano) %> z <%= cislo(d.celkem) %> <%= d.celkem === 1 ? 'firmy' : 'firem' %> s IČO a chybějícím údajem,
+    doplněno u <%= cislo(d.doplneno) %><%= pole.length ? ` (${pole.join(', ')})` : '' %>, beze změny <%= cislo(d.bezeZmeny) %>.
+  </div>
+  <% if (d.preruseno) { %><div style="margin-top:6px;"><%= d.preruseno %></div><% } %>
+  <% seznamy.forEach(([k, nadpis, dodatek]) => { %>
+  <details style="margin-top:8px;">
+    <summary><%= nadpis %>: <%= cislo(d[k].length) %><%= dodatek ? ` (${dodatek})` : '' %></summary>
+    <ul style="margin:6px 0 0 18px;padding:0;">
+      <% d[k].forEach(f => { %><li><a href="/crm/firmy/<%= f.id %>"><%= f.name || '(bez názvu)' %></a> · IČO <%= f.ico %><% if (f.duvod) { %> · <%= f.duvod %><% } %></li><% }) %>
+    </ul>
+  </details>
+  <% }) %>
+</div>
+<% } %>
 <% } %>
 
 <form method="get" class="filtr-lista">
@@ -163,3 +205,27 @@
   </div>
 </div>
 <script src="/static/js/ares.js"></script>
+<script>
+// Průběh hromadného doplnění z ARES: po dvou sekundách stav, po konci výsledek.
+(function () {
+  var el = document.querySelector('[data-doplneni-bezi]');
+  if (!el) return;
+  var cislo = function (n) { return Number(n || 0).toLocaleString('cs-CZ'); };
+  var casovac = setInterval(function () {
+    fetch('/crm/firmy/doplnit-z-ares/stav', { headers: { Accept: 'application/json' } })
+      .then(function (r) { return r.json(); })
+      .then(function (s) {
+        if (!s.bezi) {
+          clearInterval(casovac);
+          var url = new URL(location.href);
+          url.searchParams.set('doplneni', '1');
+          location.replace(url);
+          return;
+        }
+        el.querySelector('[data-zpracovano]').textContent = cislo(s.zpracovano);
+        el.querySelector('[data-doplneno]').textContent = cislo(s.doplneno);
+      })
+      .catch(function () { /* další pokus za dvě sekundy */ });
+  }, 2000);
+})();
+</script>

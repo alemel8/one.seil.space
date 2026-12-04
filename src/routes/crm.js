@@ -9,6 +9,7 @@ import { STAVY_SMLUV, TYPY_SMLUV, smlouvaZFormulare, stavSmlouvy, vypovedDo } fr
 import { prazskeDatum } from '../prazsky-cas.js';
 import { nactiFirmu, normalizujIco, statusChyby } from '../ares.js';
 import { isAllowed } from '../access.js';
+import { POPISKY_POLI, pocetKandidatu, spustitDoplneni, stavDoplneni } from '../ares-doplneni.js';
 
 const ZALOZKY_FIRMY = [
   ['zakladni', 'Základní informace'],
@@ -86,11 +87,17 @@ export default async function crmRoutes(fastify) {
     const sources     = await sql`
       SELECT DISTINCT source FROM crm_companies WHERE source IS NOT NULL ORDER BY source
     `;
+    // Hromadné doplnění z ARES: běžící ukáže každému, výsledek jen po ?doplneni=1
+    // (přesměrování po spuštění), ať nevisí v seznamu napořád.
+    const doplneni = stavDoplneni();
 
     return reply.view('pages/crm/companies.ejs', {
       pageTitle: 'Firmy', currentPath: '/crm/firmy', user: request.user,
       companies, q, typeFilter, sourceFilter, sources, total: count, strany,
       chyba: CHYBY_SEZNAMU[request.query.error] ?? null,
+      doplneni: doplneni && (doplneni.bezi || request.query.doplneni === '1') ? doplneni : null,
+      kandidatuAres: doplneni?.bezi ? 0 : await pocetKandidatu(sql),
+      POPISKY_POLI,
     }, { layout: 'layouts/base.ejs' });
   });
 
@@ -134,6 +141,17 @@ export default async function crmRoutes(fastify) {
       })}
     `;
     return reply.redirect(`/crm/firmy/${id}?saved=1`);
+  });
+
+  // Hromadné doplnění prázdných údajů z ARES (src/ares-doplneni.js). Běží na
+  // pozadí, seznam firem ukazuje průběh přes /stav a po konci výsledek.
+  fastify.post('/crm/firmy/doplnit-z-ares', async (request, reply) => {
+    await spustitDoplneni(sql, { userId: request.user?.id ?? null, log: fastify.log });
+    return reply.redirect('/crm/firmy?doplneni=1');
+  });
+
+  fastify.get('/crm/firmy/doplnit-z-ares/stav', async (request, reply) => {
+    return reply.send(stavDoplneni() ?? { bezi: false });
   });
 
   fastify.get('/crm/firmy/:id', async (request, reply) => {

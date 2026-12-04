@@ -502,6 +502,8 @@ pod náhledem.
 | `POST /crm/firmy/vytvorit` | Nová firma; s IČO doplní zbytek z ARES, druhou firmu se stejným IČO nezaloží |
 | `POST /crm/firmy/:id` | Úprava firmy (celý řádek, formulář záznamu na záložce Základní informace); `?ares=IČO` zapíše datum ověření v ARES |
 | `POST /crm/firmy/:id/poznamky` | Jen poznámky – formulář na záložce Poznámky, zbytek řádku nechává |
+| `POST /crm/firmy/doplnit-z-ares` | Hromadně doplní z ARES prázdné údaje firem s IČO (na pozadí, jeden běh naráz) |
+| `GET /crm/firmy/doplnit-z-ares/stav` | Průběh a výsledek hromadného doplnění (JSON pro seznam firem) |
 | `GET /api/ares/:ico` | Údaje firmy z ARES (klíče = sloupce `crm_companies`) a firmy v CRM se stejným IČO (`vCrm`, jen s právem Firmy) |
 | `GET /crm/kontakty` | Seznam kontaktů |
 | `GET /crm/kontakty/:id` | Detail kontaktu |
@@ -534,8 +536,22 @@ základní záznam, výpis z OR nese osobní údaje statutárů a neukládá se.
   s „Dříve: …“ a tlačítkem Ponechat, prázdný údaj z ARES nic nemaže. Ukládá
   se až Uložit; formulář pak míří na `?ares=IČO` a server zapíše datum ověření,
   jen když IČO ve formuláři je pořád to načtené.
-- Testy: `test/ares.test.js` bez sítě, `test/crm-ares.test.js` proti serveru
-  s napodobeninou ARES (`ARES_URL` na serveru, `TEST_ARES_PORT` v testu).
+- **Doplnit z ARES** (hlavička seznamu, `src/ares-doplneni.js`) projde firmy
+  s IČO, kterým chybí některý údaj, a doplní jen prázdná pole; vyplněná se
+  nemění, ani když se od ARES liší (na to je Aktualizovat z ARES u firmy).
+  Adresa se doplňuje jako celek a jen tehdy, když ulice, město nebo PSČ, které
+  firma už má, sedí se sídlem v ARES (Praha bez obvodu sedí na „Praha 7“);
+  jinak jde firma do výsledku pod „adresa nesedí“, protože by se na fakturu
+  dostala smíchaná adresa. Zápis přepíše jen pole, které je pořád prázdné,
+  takže ruční úpravu během běhu nepřepíše. Datum ověření se nezapisuje.
+  Běh je na pozadí a v paměti procesu (jeden naráz, dotazy po jednom s pauzou
+  200 ms); seznam ukazuje průběh a po konci výsledek se seznamy firem, které
+  ARES nezná, mají neplatné IČO nebo se nenačetly. Pět výpadků ARES za sebou
+  běh zastaví, obnova serveru ho přeruší; nové spuštění pokračuje tím, co
+  zůstalo prázdné.
+- Testy: `test/ares.test.js` a `test/ares-doplneni.test.js` bez sítě (druhý
+  s lokální DB), `test/crm-ares.test.js` proti serveru s napodobeninou ARES
+  (`ARES_URL` na serveru, `TEST_ARES_PORT` v testu).
 
 Detail firmy má záložky Základní informace, **Projekty** (projekty firmy s počtem
 aplikací, aktivních šablon a otevřených úkolů, formulář pro nový projekt),

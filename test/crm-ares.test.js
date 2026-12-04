@@ -49,8 +49,9 @@ describe('ARES ve Firmách', { skip: PRESKOCIT_ARES }, () => {
   let mock, sql, api, userId, sid, browser, page;
   const jsChyby = [];
 
-  const ICO = { nova: nahodneIco(), dupl: nahodneIco(), detail: nahodneIco(), dialog: nahodneIco(), chyba: nahodneIco(), nezname: nahodneIco() };
-  for (const k of ['nova', 'dupl', 'detail', 'dialog']) {
+  const ICO = { nova: nahodneIco(), dupl: nahodneIco(), detail: nahodneIco(), dialog: nahodneIco(), chyba: nahodneIco(), nezname: nahodneIco(),
+    doplnit: nahodneIco(), nesedi: nahodneIco() };
+  for (const k of ['nova', 'dupl', 'detail', 'dialog', 'doplnit', 'nesedi']) {
     firmy.set(ICO[k], zaznam(ICO[k]));
     vypisy.set(ICO[k], { zaznamy: [{ primarniZaznam: true, spisovaZnacka: [{ soud: 'KSBR', oddil: 'C', vlozka: 4242, datumZapisu: '2019-04-01' }] }] });
   }
@@ -351,6 +352,44 @@ describe('ARES ve Firmách', { skip: PRESKOCIT_ARES }, () => {
     await page.keyboard.press('Backspace');
     assert.equal(await page.$eval('#modalCreateCompany [type="submit"]', el => el.disabled), false, 'jiné IČO zakládání zase pustí');
     assert.equal(await page.$eval('#modalCreateCompany [data-ares-stav]', el => el.textContent), '');
+  });
+
+  // ── Hromadné doplnění ───────────────────────────────────
+
+  test('Doplnit z ARES v seznamu: doplní prázdné, vyplněné nechá, průběh a výsledek ukáže seznam', async () => {
+    const prazdna = { dic: '', address: '', zip: '', country: '', legal_form: '', registration_info: '', company_status: '' };
+    await sql`INSERT INTO crm_companies ${sql([
+      { ...prazdna, id: `ares${r}doplnit`, name: 'Moje Vlněnka', ico: ICO.doplnit, city: 'Brno', phone: '+420 111 222 333' },
+      { ...prazdna, id: `ares${r}nesedi`, name: 'Vlněnka pobočka', ico: ICO.nesedi, city: 'Ostrava', phone: '' },
+    ])}`;
+    await page.goto(`${BASE}/crm/firmy`, { waitUntil: 'networkidle0' });
+    const tlacitko = 'form[action="/crm/firmy/doplnit-z-ares"] [type="submit"]';
+    await Promise.all([page.waitForNavigation({ waitUntil: 'domcontentloaded' }), page.click(tlacitko)]); // confirm odsouhlasí page.on('dialog')
+    assert.match(page.url(), /\/crm\/firmy\?doplneni=1$/);
+    await page.waitForSelector('[data-doplneni-hotovo]', { timeout: 30_000 }); // běžící stránka se po konci obnoví sama
+    const hlaska = await page.$eval('[data-doplneni-hotovo]', el => el.textContent.replace(/\s+/g, ' '));
+    assert.match(hlaska, /Doplnění z ARES hotovo/);
+    assert.match(hlaska, /Adresa v CRM nesedí se sídlem v ARES, adresa se nedoplnila: \d+/);
+    assert.ok(await page.$(`[data-doplneni-hotovo] a[href="/crm/firmy/ares${r}nesedi"]`), 'pobočka je v seznamu s odkazem');
+
+    const d = await firma(`ares${r}doplnit`);
+    assert.equal(d.name, 'Moje Vlněnka', 'vyplněný název zůstal');
+    assert.equal(d.phone, '+420 111 222 333');
+    assert.equal(d.dic, `CZ${ICO.doplnit}`);
+    assert.equal(d.address, 'Údolní 53/7');
+    assert.equal(d.zip, '602 00');
+    assert.equal(d.legal_form, 'Společnost s ručením omezeným');
+    assert.equal(d.registration_info, 'C 4242 vedená u Krajského soudu v Brně');
+    assert.equal(d.modified_by, userId);
+    const n = await firma(`ares${r}nesedi`);
+    assert.equal(n.city, 'Ostrava');
+    assert.equal(n.address, '', 'k jinému městu se ulice nedoplnila');
+    assert.equal(n.dic, `CZ${ICO.nesedi}`, 'ostatní údaje ano');
+
+    const stav = await (await api.get('/crm/firmy/doplnit-z-ares/stav')).json();
+    assert.equal(stav.bezi, false);
+    await page.goto(`${BASE}/crm/firmy`, { waitUntil: 'networkidle0' });
+    assert.equal(await page.$('[data-doplneni-hotovo]'), null, 'bez ?doplneni=1 výsledek v seznamu nevisí');
   });
 
   test('bez chyb v JavaScriptu', () => {
