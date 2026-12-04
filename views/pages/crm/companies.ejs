@@ -38,7 +38,9 @@
   const pole = Object.entries(d.pole).filter(([, n]) => n > 0).map(([k, n]) => `${POPISKY_POLI[k] || k} ${cislo(n)}`);
   const seznamy = [
     ['nesedi', 'Adresa v CRM nesedí se sídlem v ARES, adresa se nedoplnila', 'ostatní údaje ano'],
-    ['nezname', 'ARES firmu s tímto IČO nezná', null],
+    // ARES zaniklé subjekty nevrací (ani výpis z OR), takže „nezná“ je skoro
+    // vždy zaniklá firma nebo skončený živnostník; občas špatné IČO v CRM.
+    ['nezname', 'Pravděpodobně zaniklé, ARES firmu s tímto IČO nezná', 'nebo je v CRM špatné IČO'],
     ['neplatne', 'IČO nemá platnou kontrolní číslici', null],
     ['chyby', 'Údaje z ARES se nepodařilo načíst', null],
   ].filter(([k]) => d[k].length);

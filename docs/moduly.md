@@ -527,7 +527,8 @@ nic. Detail po uložení ukáže, kolik dokladů přibylo (`?sparovano=`).
 DIČ (u člena skupiny pro DPH DIČ skupiny), právní formu a datum vzniku,
 spisovou značku jen výpis z obchodního rejstříku (druhý dotaz, jen u firmy
 zapsané v OR). Názvy právních forem jsou v číselníku ARES, server je drží den
-v paměti. Adresa: v Praze obvod („Praha 7“), v obci bez ulic část obce před
+v paměti; kód, který číselník nezná (332, Státní příspěvková organizace),
+vezme název ze záložního seznamu v `src/ares.js`. Adresa: v Praze obvod („Praha 7“), v obci bez ulic část obce před
 číslem, PSČ „170 00“. IČO se před dotazem ověří kontrolní číslicí, platné se
 ukládá na osm číslic (párování faktur přes IČO). Do `ares_data` jde jen
 základní záznam, výpis z OR nese osobní údaje statutárů a neukládá se.
@@ -553,7 +554,10 @@ základní záznam, výpis z OR nese osobní údaje statutárů a neukládá se.
   takže ruční úpravu během běhu nepřepíše. Datum ověření se nezapisuje.
   Běh je na pozadí a v paměti procesu (jeden naráz, dotazy po jednom s pauzou
   200 ms); seznam ukazuje průběh a po konci výsledek se seznamy firem, které
-  ARES nezná, mají neplatné IČO nebo se nenačetly. Pět výpadků ARES za sebou
+  ARES nezná, mají neplatné IČO nebo se nenačetly. Firmy, které ARES nezná,
+  jsou ve výsledku jako „pravděpodobně zaniklé“: ARES zaniklé subjekty
+  nevrací ani ve výpisu z OR, občas jde o špatné IČO v CRM. Stav firmy se
+  kvůli tomu nemění. Pět výpadků ARES za sebou
   běh zastaví, obnova serveru ho přeruší; nové spuštění pokračuje tím, co
   zůstalo prázdné.
 - Testy: `test/ares.test.js` a `test/ares-doplneni.test.js` bez sítě (druhý

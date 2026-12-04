@@ -110,6 +110,11 @@ describe('převod záznamu ARES', () => {
     assert.equal(prevedZAres(PRAHA, { pravniFormy: new Map([['112', 'Společnost s ručením omezeným']]) }).legal_form, 'Akciová společnost');
   });
 
+  test('332 v číselníku ARES chybí: název ze záložního seznamu', () => {
+    const formy = new Map([['331', 'Příspěvková organizace']]); // stažený číselník bez 332
+    assert.equal(prevedZAres({ ...PRAHA, pravniForma: '332' }, { pravniFormy: formy }).legal_form, 'Státní příspěvková organizace');
+  });
+
   test('neznámý kód právní formy zůstane kódem', () => {
     assert.equal(prevedZAres({ ...PRAHA, pravniForma: '998' }).legal_form, '998');
     assert.equal(prevedZAres({ ...PRAHA, pravniForma: undefined }).legal_form, '');
