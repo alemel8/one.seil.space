@@ -1,6 +1,7 @@
 // Opakované faktury: šablony patří k projektu (záložka Fakturace na detailu
 // projektu, src/routes/projects.js) a jednou denně z nich vznikají vydané
-// faktury. Spouštění: 30 s po startu, pak každých 24 hodin.
+// faktury. Spouštění: tik každých 5 minut, vystavuje se až od 9:00 pražského
+// času (HODINA_VYSTAVENI), ať e-maily s fakturou chodí klientům ráno.
 //
 // Fakturační údaje klienta se berou z firmy v CRM v okamžiku vystavení, ne ze
 // šablony: změna adresy nebo DIČ v CRM se tak propíše do další faktury.
@@ -8,7 +9,7 @@
 
 import { getDb, generateId } from './db.js';
 import { dalsiCisloRady, nahledRady } from './series-format.js';
-import { jenDatum, prazskeDatum, pridejDny } from './prazsky-cas.js';
+import { jenDatum, prazskeDatum, prazskyCas, pridejDny } from './prazsky-cas.js';
 import { nactiPodklady, vyberFakturacniEmail } from './fakturacni-email.js';
 
 export const FREKVENCE = [
@@ -226,13 +227,25 @@ export async function spustitPlan({ sql = getDb(), now = new Date(), log, jen = 
       const dalsi = terminPoVystaveni(sablona.next_run_date, sablona.frequency, sablona.day_of_month, dnes);
       const faktura = await vystavitZeSablony(sql, sablona, {
         now,
-        vTransakci: tx => tx`UPDATE recurring_invoices SET last_run_date = ${dnes}, next_run_date = ${dalsi} WHERE id = ${sablona.id}`,
+        vTransakci: async tx => {
+          // Jen když termín je pořád ten načtený: souběžný běh (při nasazení chvíli
+          // běží starý i nový kontejner) by jinak vystavil tutéž fakturu podruhé.
+          const posun = await tx`
+            UPDATE recurring_invoices SET last_run_date = ${dnes}, next_run_date = ${dalsi}
+             WHERE id = ${sablona.id} AND next_run_date = ${jenDatum(sablona.next_run_date)}`;
+          if (posun.count !== 1) throw new JizVystaveno();
+        },
       });
       const email = await odeslatZeSablony(sql, sablona, faktura, { log });
       if (email.ok === false && !email.preskoceno) log?.warn(`[recurring] Šablona ${sablona.id}: e-mail neodešel (${email.error})`);
       log?.info(`[recurring] Šablona ${sablona.id} → faktura ${faktura.number}, příští ${dalsi}`);
       vysledky.push({ sablona: sablona.id, faktura: faktura.id, dalsi });
     } catch (err) {
+      if (err instanceof JizVystaveno) {
+        // Transakce se vrátila i s číslem z řady, faktura vznikla v druhém běhu.
+        log?.info(`[recurring] Šablona ${sablona.id}: mezitím vystavil jiný běh, přeskakuji`);
+        continue;
+      }
       log?.error({ err }, `[recurring] Šablona ${sablona.id} selhala`);
       vysledky.push({ sablona: sablona.id, chyba: err.message });
     }
@@ -240,11 +253,42 @@ export async function spustitPlan({ sql = getDb(), now = new Date(), log, jen = 
   return vysledky;
 }
 
-/** Plánovač: `log` je logger Fastify (pino), ať chyby skončí v docker logs se zbytkem. */
+class JizVystaveno extends Error {}
+
+/**
+ * Od kolika hodin (pražský čas) se ze šablon vystavuje a posílá – rozhodnutí
+ * majitele 4. 12. 2026: e-maily s měsíční fakturou odcházejí v 9 ráno.
+ */
+export const HODINA_VYSTAVENI = 9;
+
+/**
+ * Smí plánovač teď vystavovat? Od 9:00 do půlnoci pražského času. Restart
+ * v noci tak nic nepošle; když server v devět neběžel, dožene to po startu.
+ */
+export function jeCasVystavovat(now = new Date()) {
+  return prazskyCas(now).hodina >= HODINA_VYSTAVENI;
+}
+
+let bezi = false;
+
+/** Jeden tik plánovače: mimo čas nic, a nikdy dva běhy v jednom procesu naráz. */
+export async function tikPlanu({ log, now = new Date(), ...volby } = {}) {
+  if (bezi || !jeCasVystavovat(now)) return [];
+  bezi = true;
+  try {
+    return await spustitPlan({ ...volby, now, log });
+  } finally {
+    bezi = false;
+  }
+}
+
+/**
+ * Plánovač: tik každých 5 minut, jako expedice (src/expedice.js). Šablona se
+ * po vystavení posune na další termín, takže další tiky téhož dne nic nenajdou.
+ * `log` je logger Fastify (pino), ať chyby skončí v docker logs se zbytkem.
+ */
 export function startRecurringScheduler(log) {
-  const runAndSchedule = async () => {
-    try { await spustitPlan({ log }); } catch (err) { log?.error({ err }, '[recurring] Chyba plánovače'); }
-    setTimeout(runAndSchedule, 24 * 60 * 60 * 1000);
-  };
-  setTimeout(runAndSchedule, 30 * 1000);
+  const tik = () => tikPlanu({ log }).catch(err => log?.error({ err }, '[recurring] Chyba plánovače'));
+  setTimeout(tik, 30_000);
+  setInterval(tik, 5 * 60_000);
 }

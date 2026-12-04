@@ -16,7 +16,7 @@ import path from 'node:path';
 import postgres from 'postgres';
 import {
   dalsiTermin, terminPoVystaveni, polozkySablony, castkySablony, mesicniZaklad, adresaFirmy,
-  vystavitZeSablony, spustitPlan, odberatel,
+  vystavitZeSablony, spustitPlan, odberatel, jeCasVystavovat, tikPlanu, HODINA_VYSTAVENI,
 } from '../src/recurring.js';
 import { najdiKontejner, certifikatProUrl, stavAplikace, souhrnAplikaci, stavVps, jeAplikace, procenta } from '../src/aplikace.js';
 import { interakceZFormulare, okamzikZFormulare, casovaOsa, dalsiKrok } from '../src/interakce.js';
@@ -46,6 +46,19 @@ test('dalsiTermin: konec měsíce, čtvrtletí, rok a změna času bez posunu dn
   assert.equal(dalsiTermin(new Date('2026-05-10T00:00:00Z'), 'monthly', 10), '2026-06-10', 'DATE z postgres.js');
   assert.equal(dalsiTermin('2026-05-10', 'neznama', 10), '2026-06-10', 'neznámá frekvence = měsíčně');
   assert.throws(() => dalsiTermin('2026-02-30', 'monthly', 1));
+});
+
+test('šablony se vystavují až od 9:00 pražského času, v zimě i v létě', async () => {
+  assert.equal(HODINA_VYSTAVENI, 9);
+  assert.equal(jeCasVystavovat(new Date('2026-12-04T22:59:00Z')), true, '23:59 předchozího dne (pro ten den už je po devíti)');
+  assert.equal(jeCasVystavovat(new Date('2026-12-04T23:00:00Z')), false, 'půlnoc 5. 12. SEČ');
+  assert.equal(jeCasVystavovat(new Date('2026-12-05T07:59:00Z')), false, '8:59 SEČ');
+  assert.equal(jeCasVystavovat(new Date('2026-12-05T08:00:00Z')), true, '9:00 SEČ');
+  assert.equal(jeCasVystavovat(new Date('2026-07-05T06:59:00Z')), false, '8:59 SELČ');
+  assert.equal(jeCasVystavovat(new Date('2026-07-05T07:00:00Z')), true, '9:00 SELČ');
+  // Před devátou tik na databázi vůbec nesáhne.
+  const sql = () => { throw new Error('před 9:00 se nemá číst'); };
+  assert.deepEqual(await tikPlanu({ sql, now: new Date('2026-12-05T05:00:00Z') }), []);
 });
 
 test('terminPoVystaveni: po dlouhé pauze první budoucí termín, ne dávka faktur', () => {
@@ -497,6 +510,17 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal(f.issue_date.toISOString().slice(0, 10), '2026-11-29');
     assert.equal(f.due_date.toISOString().slice(0, 10), '2026-12-13');
     assert.deepEqual(await spustitPlan({ sql, now, jen: [t.id] }), [], 'podruhé už nic');
+
+    // Dva běhy naráz (starý a nový kontejner při nasazení): faktura vznikne jen jednou.
+    const [soubeh] = await sql`
+      INSERT INTO recurring_invoices (name, series_id, project_id, company_id, items, frequency, day_of_month, due_days, next_run_date, active, send_email)
+      VALUES (${`Souběh ${r}`}, ${radaId}, ${ids.projekt}, ${ids.firma}, ${sql.json([{ name: 'Paušál', quantity: 1, price: 100, vat_rate: 21 }])},
+              'monthly', 5, 14, '2026-11-05', TRUE, FALSE) RETURNING *`;
+    const behy = await Promise.all([spustitPlan({ sql, now, jen: [soubeh.id] }), spustitPlan({ sql, now, jen: [soubeh.id] })]);
+    assert.equal(behy.flat().length, 1, 'jeden běh vystavil, druhý přeskočil');
+    assert.equal(behy.flat()[0].chyba, undefined);
+    const [{ pocet }] = await sql`SELECT count(*)::int AS pocet FROM accounting_invoices WHERE recurring_id = ${soubeh.id}`;
+    assert.equal(pocet, 1, 'jedna faktura ze šablony');
 
     // Šablona bez řady a bez firmy (stará z Účetnictví): údaje ze šablony.
     const [stara] = await sql`
