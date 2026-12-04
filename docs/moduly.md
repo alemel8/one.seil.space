@@ -73,7 +73,9 @@ Firmy (`name`, `city`, `country`, `ico`), Kontakty (`first_name`,
 (`number`, `client_name`; i zálohové – ty seznam neukáže, proto štítek
 „Zálohová“), Přijaté faktury (`number`, `supplier`), Účtenky (`vendor`,
 `number`, `notes`), Projekty (název projektu i firmy), Úkoly (`code`,
-`summary` – jako seznam, všem všechny) a Tým (jméno, e-mail).
+`summary` – jako seznam, všem všechny), Tým (jméno, e-mail) a Poptávky (číslo,
+jméno, e-mail, telefon, firma, název; štítek je stav, jen s právem
+`ucetnictvi.poptavky`).
 
 **Smlouva „hledání = seznam“:** skupina hledá přesně v těch sloupcích, ve
 kterých filtruje seznam, na který odkazuje „Všechny v seznamu →“. Kdo přidá
@@ -515,6 +517,11 @@ pod náhledem.
 
 Typy firem: Zákazník, Dodavatel, Partner, Jiný. Každý kontakt může mít marketing consent per e-shop.
 
+Detail firmy i kontaktu má záložku **Poptávky** (poptávky přiřazené podle
+e-mailu nebo ručně, s počtem a stránkováním, odkaz na seznam Poptávek s filtrem
+`firma`/`kontakt`), ale jen pro toho, kdo má právo `ucetnictvi.poptavky`; bez
+něj záložka chybí a `?tab=poptavky` otevře výchozí.
+
 **Párování vydaných faktur** (`src/parovani-faktur.js`): faktura dostane firmu
 při vystavení (IČO, DIČ, přesný název) nebo importu z POHODY (přesné IČO), jen
 když firma už existuje. Po založení firmy, po každém uložení firmy a na konci
@@ -750,6 +757,132 @@ se worker o totéž nepokouší každých pět minut.
 
 ---
 
+## Poptávky (`src/routes/poptavky.js`, `src/poptavky.js`)
+
+Účetnictví → Poptávky: poptávky zákazníků ze tří míst, všechny končí
+v `zalozPoptavku()` (`src/poptavky.js`, bez Fastify):
+
+- **API e-shopu** `POST /api/eshop/poptavky` (Dílna Vlněnka, později e-shop Isvana),
+  klíč e-shopu; e-mail do schránky obchodu posílá dál e-shop sám,
+- **veřejný formulář** `POST /api/formular/:klic` statické stránky (Isvana před
+  spuštěním e-shopu); celou poptávku e-mailem na adresu ze záložky Poptávky
+  e-shopu pošle One SEIL (`sendPoptavkaZWebuEmail`, Reply-To = zákazník),
+- **ručně** tlačítkem „+ Nová poptávka“ (telefon, e-mail, osobně).
+
+Obě veřejné cesty popisuje [api.md](api.md). Nová poptávka dostane číslo
+`POP26-0001` (`dalsi_interni_cislo('POP', den přijetí)` v téže transakci, bez
+děr), stav Nová a vazbu na kontakt v CRM podle e-mailu (nejstarší kontakt se
+shodnou adresou a jeho firma); kontakt z poptávky nevzniká, ten založí až
+objednávka. Opakované odeslání téhož formuláře (`externiId` z API, `externi_id`
+z formuláře) vrátí už uloženou poptávku, bez nového čísla, souborů a pushe.
+
+| Route | Popis |
+|---|---|
+| `GET /ucetnictvi/poptavky` | Seznam: dlaždice Celkový přehled + e-shopy, záložky Nové / Rozpracované / Uzavřené / Ke smazání / Vše, filtr `q` (číslo, jméno, e-mail, telefon, firma, název), zdroj, `kontakt`, `firma`, stránkování |
+| `POST /ucetnictvi/poptavky/vytvorit` | Ruční založení (multipart, přílohy); povinné jméno nebo firma a e-mail nebo telefon; kanál jde do údajů |
+| `GET /ucetnictvi/poptavky/:id` | Detail: Zákazník (+ CRM), Co poslal zákazník, Nabídka, Objednávka, Interní, Přílohy, Historie |
+| `POST /ucetnictvi/poptavky/:id` | Tužka → Uložit: karty Zákazník (údaje zákazníka, typ, název, jazyk; zpráva jen u ručně zapsané) a Interní (stav, vyřizuje, zhotovitel, poznámka obsluhy, smazat nejpozději; e-shop jen u ručně zapsané nebo bez e-shopu, a to bez objednávky). Nový e-mail přiřadí poptávku ke kontaktu v CRM, když k němu kontakt existuje |
+| `POST /ucetnictvi/poptavky/:id/nabidka` | Řádky nabídky, platnost a text (vlastní karta s tužkou, řádky po indexu, DELETE + INSERT) |
+| `GET /ucetnictvi/poptavky/:id/nabidka/nahled` | Náhled přesně toho e-mailu, který odejde |
+| `POST /ucetnictvi/poptavky/:id/nabidka/odeslat` | Odeslání nabídky zákazníkovi |
+| `POST /ucetnictvi/poptavky/:id/objednavka` | Přijatá objednávka e-shopu z nabídky (právo `ucetnictvi.objednavky`) |
+| `POST /ucetnictvi/poptavky/:id/kontakt` | Přiřadit nebo odebrat existující kontakt CRM (právo `crm.kontakty`, výběr přes `vyber.js`) |
+| `POST /ucetnictvi/poptavky/:id/prilohy` · `/prilohy/:pid/smazat` | Nahrání a smazání přílohy |
+| `POST /ucetnictvi/poptavky/:id/smazat` | Smazání i se soubory; s napojenou objednávkou nejde a detail řekne proč |
+
+**Stavy** (`STAVY_POPTAVEK`, tóny v `src/stavy.js`): Nová, Domlouvá se, Nabídka
+odeslaná, Objednaná, [jen e-shop s výrobními kroky, tj. Dílna: Příze odeslaná,
+Poslat zákazníkovi, Odeslaná zákazníkovi], Hotová, Zrušená. Tužkou jde nastavit
+kterýkoli, automaticky (odeslaná nabídka, objednávka) se stav posouvá jen
+dopředu (`posunStavu`).
+
+**Lhůta uchování** (`smazat_po`): přijetí + `uchovani_mesicu` e-shopu (výchozí 12).
+Odeslaná nabídka ji posune na dnes + lhůta, nikdy nezkrátí; objednávka ji
+vynuluje (údaje se pak drží s objednávkou). Záložka Ke smazání ukazuje poptávky
+po lhůtě; mazání je ve v1 ruční.
+
+**Nabídka e-mailem** (`src/poptavky-nabidka.js`): řádky s cenou s DPH v celých
+Kč (jako objednávky, součet pak sedí), doprava jako řádek se SKU `DOPRAVA`,
+platnost a úvodní text; pevné texty CZ/EN podle jazyka poptávky. E-mail odejde
+za e-shop s vyplněnou identitou (zákaznická pošta), jinak za SEIL (poptávka bez
+e-shopu, e-shop bez identity jako Isvana před spuštěním); kdo je odesílatel,
+ukazuje náhled. Skrytá kopie jde do schránky, kam chodí odpovědi. Odeslání
+zapíše historii, posune stav na Nabídka odeslaná a lhůtu uchování; druhé
+odeslání do minuty a souběžný dvojklik zastaví.
+
+**Objednávka z poptávky** (`src/poptavky-objednavka.js`): první objednávka
+založená v administraci. Jde jen s právem `ucetnictvi.objednavky`, když poptávka
+má e-shop, ještě nemá objednávku, nabídka má řádek, e-shop je aktivní a má
+identitu e-mailů (jinak karta řekne proč; Isvana tedy až jako e-shop). Formulář
+na stránce je předvyplněný z poptávky: fakturační údaje (jméno i příjmení
+povinné kvůli Zásilkovně), výdejní místo Zásilkovny (ID a název povinné: na
+detailu objednávky změnit nejde a bez něj by ji expedice zadržela), platba
+převodem nebo dobírkou. Doručení jde na fakturační jméno a kontakt, jiný
+příjemce není (balík Dílny podává e-shop podle fakturačního zákazníka). Položky
+jsou řádky nabídky beze změny. V jedné transakci (`FOR UPDATE` na poptávce, dvojklik
+nezaloží druhou): číslo z řady e-shopu, `shop_orders` (Přijata, Zásilkovna)
+a položky, vazba `poptavky.shop_order_id`, stav Objednaná, historie. Po commitu
+CRM jako u každé objednávky (kontakt z poptávky má přednost) a u převodu
+zálohová faktura s e-mailem v identitě e-shopu (`issueProformaForOrder` s volbou
+`poslatVzdy`, přepínač `SHOP_SENDS_PAYMENT_EMAIL` tu neplatí); co se nepovede,
+ukáže detail objednávky jako upozornění (`?prevod=`), objednávka zůstane.
+Dál je to běžná objednávka: zaplacená zálohovka (u dobírky hned) ji pošle do
+expedice, stav Vyřízena vystaví fakturu. E-shop u ní neodepíše sklad a nepošle
+potvrzení. Detail objednávky má odkaz „Z poptávky POP…“ (jen s právem k Poptávkám).
+
+**Přílohy**: kategorie Předloha, Podklad, Ostatní, soubory s náhodnou částí jména;
+otevírají se jen přes `/doklady/priloha/:id`, a to s právem `ucetnictvi.poptavky`
+(jinak 403, i pro správce bez toho práva). Z API a z převzetí z Airtable se ukládají
+beze změny (typ podle prvních bajtů: JPEG, PNG, WebP, PDF), ručně nahrané se
+zmenšují jako doklady.
+
+**Práva**: položka `ucetnictvi.poptavky` (migrace 058 ji dala těm, kdo měli
+uložené Přijaté objednávky; bez uloženého záznamu platí jako ostatní položky).
+Kdo má z Účetnictví jen Poptávky, nevidí na domovské stránce Finance. Záložka
+Poptávky u kontaktu a firmy v CRM a skupina Poptávky v hledání jsou jen s tímto
+právem. Push „Nová poptávka“ (`sendPushOpravnenym`) dostanou aktivní uživatelé
+s právem a zapnutou volbou v profilu; autor ručně zapsané poptávky ne, převzetí
+z Airtable nikdy. Do logu jdou jen identifikátory, nikdy jméno ani e-mail.
+
+**Nastavení po e-shopech** (detail e-shopu, záložka Poptávky, tabulka
+`shop_poptavky`): výrobní kroky, lhůta uchování v měsících, veřejný formulář
+(zapnutý, klíč, povolené domény se schématem, e-mail pro upozornění). Klíč se
+generuje samostatným tlačítkem; zapnout formulář jde jen s klíčem, doménou
+a e-mailem. E-shop bez řádku má výchozí hodnoty.
+
+### Převzetí poptávek Dílny z Airtable (`scripts/import-poptavky-airtable.js`)
+
+Do 12/2026 ukládal web Dílny poptávky do Airtable (základna `appvGZ7FkCrmJXYvg`,
+tabulky Poptávky a Položky nabídky). `npm run import:poptavky` je převezme:
+nanečisto (výchozí) vypíše, co vznikne, `--ulozit` založí chybějící přes
+`zalozPoptavku()` (`airtable_id`, bez pushe; stav, datum přijetí a lhůta
+z Airtable; pletařka jako zhotovitel; Cena za upletení jako řádek „Upletení“;
+údaje jako u poptávky z webu), `--overit` porovná každé převzaté pole, řádky
+i soubory (otisk proti čerstvě staženému) a vypíše záznamy, které lze v Airtable
+smazat. Záznam se převezme celý, nebo vůbec (nestažená příloha = další pokus
+při dalším běhu); opakovaný běh nic nezdvojí. Výpis nese jen identifikátory
+a počty. Mapování `mapujPoptavku()` v `src/airtable-map.js`, jádro
+`src/poptavky-import.js`.
+
+Spouští se v produkčním kontejneru (přílohy na `/app/data`) s jednorázovým
+tokenem jen pro čtení základny Dílny, předaným proměnnou, ne v příkazu:
+
+```bash
+read -rs AIRTABLE_API_KEY && export AIRTABLE_API_KEY
+docker exec -e AIRTABLE_API_KEY <kontejner> node scripts/import-poptavky-airtable.js
+docker exec -e AIRTABLE_API_KEY <kontejner> node scripts/import-poptavky-airtable.js --ulozit
+docker exec -e AIRTABLE_API_KEY <kontejner> node scripts/import-poptavky-airtable.js --overit
+```
+
+Přechod Dílny, se souhlasem majitele: tabulky Poptávky a Položky nabídky
+v Airtable jen pro čtení → import (nanečisto, `--ulozit`, `--overit`) → nasazení
+webu Dílny s ukládáním do One SEIL → import znovu (poptávky z mezidobí) →
+kontrola majitele v One SEIL (údaje, příloha se otevře) → smazání převzatých
+záznamů v Airtable (jen ID, která `--overit` vypsal). Tabulky v Airtable
+zůstanou, pletařky a sleva pro ně na nich dál stojí.
+
+---
+
 ## Vydané objednávky (`src/routes/vydane-objednavky.js`)
 
 Dřív Fakturační podklady v Lidé & Kultura, od 29. 11. 2026 v Účetnictví a s možností
@@ -964,7 +1097,7 @@ z `api_keys` otevíral všechny kontakty v CRM.
 | `POST /api/push/unsubscribe` | Odregistrace |
 | `POST /api/push/status` | Stav subscription pro aktuální zařízení |
 
-Uživatel zapíná notifikace v Můj profil, záložka Notifikace (`/profil?tab=notifikace`). Každý uživatel/zařízení má vlastní subscription. Při nové objednávce `sendPushToAll()` odešle notifikaci všem registrovaným.
+Uživatel zapíná notifikace v Můj profil, záložka Notifikace (`/profil?tab=notifikace`). Každý uživatel/zařízení má vlastní subscription. Při nové objednávce `sendPushToAll()` odešle notifikaci všem registrovaným. Novou poptávku pošle `sendPushOpravnenym()` jen aktivním uživatelům s právem `ucetnictvi.poptavky` a zapnutou volbou „Nová poptávka“ (`user_notification_prefs.notify_nova_poptavka`); text nese číslo, jméno a typ, ne e-mail.
 
 ---
 
@@ -1139,7 +1272,8 @@ pro e-podání na ČSSZ.
 **Servírování** – `/doklady/soubor/:filename` pro účtenky a faktury (stačí být
 přihlášen) a `/doklady/priloha/:id` pro personální přílohy, kde se autorizuje
 **podle záznamu, ne podle názvu souboru**: mzdy a osobní dokumenty vidí jen
-správce nebo jejich vlastník.
+správce nebo jejich vlastník, přílohy poptávek jen ten, kdo má právo
+`ucetnictvi.poptavky`.
 
 `data/media` **není veřejná cesta** – `/media` bylo do srpna 2026 v seznamu
 veřejných cest, takže kdo znal název souboru, stáhl si doklad bez přihlášení.
@@ -1147,6 +1281,8 @@ veřejných cest, takže kdo znal název souboru, stáhl si doklad bez přihlá�
 ---
 
 ## Migrace z Airtable (`scripts/migrate-airtable-hr.js`)
+
+Poptávky Dílny Vlněnky (jiná základna) převádí `scripts/import-poptavky-airtable.js`, viz Poptávky výš.
 
 Jednorázový přenos personální agendy. Jádro převodu je v `src/airtable-map.js`
 jako čisté funkce, takže se dá otestovat na skutečných odpovědích z API
@@ -1218,7 +1354,8 @@ a projektu) a načítá jen data otevřené záložky; ostatní dostává šablo
 prázdná. Záložky: `zakladni` (název, URL, stav; slug jen pro čtení),
 `identita`, `napojeni` (klíče `/api/eshop`, tajemství pro balík),
 `expedice` (adresa skladu, dny a čas expedice, poslední běhy), `marketing` (marže, práh PNO,
-platformy, poslední stažení), `healthchecky` (healthchecky, alerty při
+platformy, poslední stažení), `poptavky` (výrobní kroky, lhůta uchování,
+veřejný formulář; viz Poptávky), `healthchecky` (healthchecky, alerty při
 výpadku, „+ Healthcheck“). Neznámý klíč otevře `zakladni`.
 
 Konvence: každý POST se vrací na svou záložku –
@@ -1237,7 +1374,7 @@ projektu a člena týmu.
 nečte, ale expedice a noční stahování ano – přepínač je proto zašedlý
 a routa u něj `active` z těla ignoruje.
 
-Záložky `zakladni`, `identita`, `rady`, `expedice` a `marketing` jsou formuláře
+Záložky `zakladni`, `identita`, `rady`, `expedice`, `marketing` a `poptavky` jsou formuláře
 záznamu v režimu úprav (třetí prvek `ZALOZKY_ESHOPU` je id formuláře,
 `napojeni` a `healthchecky` ho nemají, a tak tužku neukazují). Marketing má
 marži a práh PNO ve vlastní kartě; napojení platforem pod ní má dál své

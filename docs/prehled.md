@@ -13,6 +13,7 @@ Přístup je chráněn přihlášením; existuje role uživatel a administrátor
 | **Projekty** | obálka klienta z CRM: aplikace na VPS (kontejner, healthcheck, SSL), fakturace a šablony opakovaných faktur, úkoly a čas, interakce s klientem |
 | **Opakované faktury** | šablony u projektu, vystavení podle plánu s údaji odběratele z CRM |
 | **Objednávky** | příjem z Toneráček.cz a dalších e-shopů přes API |
+| **Poptávky** | z API e-shopů, z veřejného formuláře statické stránky a ručně; nabídka e-mailem, převod na objednávku e-shopu, vazba na CRM, push |
 | **CRM** | firmy, kontakty, propojení s objednávkami a fakturami |
 | **Notifikace** | e-mail (Resend) + push notifikace v PWA na telefonu |
 | **VPS monitoring** | RAM, CPU, disk, Docker, SSL, backupy, 72h grafy |
@@ -57,6 +58,10 @@ one.seil.space/
 │   ├── upravy.js           # Režim úprav na detailech (tužka → Uložit): kdy je otevřený (?upravit=1)
 │   ├── prijata-faktura.js  # Kontroly čísla přijaté faktury, které index neumí (stejný název bez IČO, stejné číslo, datum a částka)
 │   ├── prazsky-cas.js      # Pražský čas a kalendářní data nezávislá na TZ procesu (ceskeDatum, jenDatum)
+│   ├── poptavky.js         # Poptávky: stavy, čištění vstupu, založení (API, formulář, ručně, import), seznam a detail
+│   ├── poptavky-nabidka.js # Nabídka k poptávce e-mailem: odesílatel, náhled, odeslání
+│   ├── poptavky-objednavka.js # Přijatá objednávka e-shopu z poptávky
+│   ├── poptavky-import.js  # Převzetí poptávek Dílny z Airtable (scripts/import-poptavky-airtable.js)
 │   └── routes/             # Fastify route pluginy (viz moduly.md)
 ├── views/                  # EJS šablony
 │   ├── layouts/base.ejs    # Hlavní layout (navbar, sidebar)
@@ -87,6 +92,17 @@ E-shop → /api/toneracek/orders nebo /api/eshop/orders
   → Upsert zákazník do CRM
   → Push notifikace všem uživatelům
   → (volitelně) e-mail zákazníkovi
+```
+
+### Příchozí poptávka
+```
+E-shop → POST /api/eshop/poptavky (klíč e-shopu)
+Statická stránka → POST /api/formular/:klic (veřejný klíč, povolené domény, limity)
+Administrace → + Nová poptávka
+  → zalozPoptavku(): číslo POP26-…, řádky, přílohy, historie, kontakt v CRM podle e-mailu
+  → Push jen oprávněným (ucetnictvi.poptavky, volba Nová poptávka)
+  → z formuláře: e-mail celé poptávky do schránky e-shopu (Reply-To = zákazník)
+  → nabídka e-mailem → Vytvořit objednávku → běžná objednávka e-shopu (zálohovka, expedice, faktura)
 ```
 
 ### Faktura

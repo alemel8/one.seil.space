@@ -134,9 +134,9 @@ Do migrace 022 uměl systém právě **jednu** přílohu na doklad (sloupce
 `attachment_path`/`_mime`/`_size` přímo na tabulce). Mzdový balíček od účetní
 jich má 4 až 17, proto vlastní tabulka.
 
-Vlastník se drží **výlučným obloukem**: vyplněný je právě jeden z pěti FK
+Vlastník se drží **výlučným obloukem**: vyplněný je právě jeden z šesti FK
 sloupců (`work_report_id`, `payroll_run_id`, `payroll_item_id`, `document_id`,
-`task_id`), což hlídá CHECK. Proti dvojici (typ, id) to má skutečné cizí klíče
+`task_id`, `poptavka_id` od migrace 058), což hlídá CHECK. Proti dvojici (typ, id) to má skutečné cizí klíče
 a kaskádu – smazaný mzdový list po sobě nenechá osiřelé soubory.
 
 Účtenky a faktury se sem **nepřevádějí** – fungují a mají vlastní UI.
@@ -276,6 +276,60 @@ Jeden běh expedice do skladu (automatické nebo ruční). Zároveň zámek – 
 Dva částečné unikátní indexy: `(shop_id, run_date) WHERE kind='auto'` (jeden
 automatický běh na den) a `(shop_id) WHERE status='probiha'` (nejvýš jeden
 rozběhnutý běh, i kdyby klikli dva operátoři naráz).
+
+---
+
+## Poptávky
+
+Účetnictví → Poptávky (migrace 058, `src/poptavky.js`, popis v
+[moduly.md](moduly.md), sekce Poptávky). Do `shops`
+ani `shop_orders` se nesahá: nastavení po e-shopech je ve vlastní tabulce 1:1.
+
+### `poptavky`
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `id` | TEXT PK | `generateId()` |
+| `cislo` | TEXT UNIQUE | `POP26-0001` z `dalsi_interni_cislo('POP', den přijetí)` v transakci zápisu |
+| `shop_id` | INT → shops, SET NULL | E-shop poptávky (logo, řada objednávek, identita e-mailu); NULL = SEIL bez e-shopu |
+| `zdroj` | TEXT | `eshop` (API e-shopu i převzetí z Airtable), `formular` (veřejný formulář), `rucne` |
+| `typ`, `nazev` | TEXT | Např. Upletení, „Svetr: Jana Nováková“ |
+| `stav` | TEXT | `nova`, `domlouva_se`, `nabidka_odeslana`, `objednana`, `prize_odeslana`, `poslat_zakaznikovi`, `odeslana_zakaznikovi`, `hotova`, `zrusena` (výrobní kroky jen s `shop_poptavky.vyrobni_kroky`, hlídá aplikace) |
+| `jmeno`, `email`, `telefon`, `firma`, `ico`, `jazyk` | TEXT | Zákazník; `jazyk` řídí texty nabídky (cs/en) |
+| `zprava` | TEXT | Text zákazníka |
+| `udaje` | JSONB | Pole formuláře konkrétního webu `[{klic, popisek, hodnota}]`, jen ke čtení |
+| `zdroj_url`, `souhlas_text`, `souhlas_at` | TEXT, TIMESTAMPTZ | Odkud poptávka přišla (jen http/https) a souhlas, jak ho zákazník viděl |
+| `crm_contact_id`, `crm_company_id` | TEXT → CRM, SET NULL | Kontakt podle e-mailu nebo ručně přiřazený a jeho firma |
+| `vyrizuje` | INT → users, SET NULL | Kdo poptávku vyřizuje |
+| `zhotovitel` | TEXT | U Dílny pletařka |
+| `nabidka_text`, `nabidka_plati_do`, `nabidka_odeslana_at` | TEXT, DATE, TIMESTAMPTZ | Nabídka e-mailem |
+| `poznamka_obsluhy` | TEXT | Interní |
+| `smazat_po` | DATE | Lhůta uchování osobních údajů; NULL = řídí se objednávkou (záložka Ke smazání ji pak nebere) |
+| `shop_order_id` | TEXT → shop_orders, SET NULL | Objednávka z poptávky (partial UNIQUE: nejvýš jedna) |
+| `externi_id` | TEXT | Klíč odesílatele, partial UNIQUE s `shop_id`: opakované odeslání nezdvojí |
+| `airtable_id` | TEXT | Partial UNIQUE: převzetí z Airtable se při opakování přeskočí |
+| `prijato_at` | TIMESTAMPTZ | Kdy poptávka přišla (u převzatých z Airtable čas založení tam) |
+
+Indexy: `stav`, `shop_id`, `LOWER(email)`, `(prijato_at DESC, id DESC)`, kontakt a firma (partial).
+
+### `poptavky_polozky`
+Řádky nabídky: `poptavka_id` (CASCADE), `poradi`, `sku`, `nazev`, `pocet` (> 0),
+`cena_za_kus` (INT, celé Kč s DPH jako objednávky: objednávka z nabídky má
+stejný součet), `poznamka`. Uložení nabídky je přepíše celé (DELETE + INSERT).
+
+### `poptavky_udalosti`
+Historie na detailu: `druh` (`prijata`, `stav`, `nabidka`, `objednavka`,
+`kontakt`, `upozorneni`), `text`, `detail` JSONB, `created_by`, `created_at`.
+
+### `shop_poptavky`
+Nastavení poptávek e-shopu, 1:1 se `shops` (CASCADE). Řádek nemusí existovat,
+pak platí výchozí hodnoty: `vyrobni_kroky` (FALSE; Dílna TRUE ze seedu),
+`uchovani_mesicu` (12, 1–120), `formular_aktivni`, `formular_klic` (UNIQUE,
+veřejný: stojí v `action` formuláře), `povolene_domeny` TEXT[] (přesné originy
+se schématem), `email_upozorneni` (kam One SEIL pošle poptávku z formuláře).
+
+Push: `user_notification_prefs.notify_nova_poptavka` (výchozí TRUE). Přístup:
+klíč `ucetnictvi.poptavky` v `user_access`, seed z `ucetnictvi.objednavky`.
 
 ---
 
