@@ -397,7 +397,7 @@ Firmy (zákazníci, dodavatelé, …).
 | `ico`, `dic` | TEXT | |
 | `address`, `city`, `zip`, `country` | TEXT | |
 | `phone`, `email`, `website` | TEXT | |
-| `billing_email` | TEXT | Fakturační e-mail: faktury a upomínky přednostně sem, prázdné = `email` (migrace 059) |
+| `billing_email` | TEXT | Fakturační e-mail, víc adres oddělených čárkou: faktury a upomínky přednostně sem, prázdné = `email` (migrace 059) |
 | `notes` | TEXT | |
 | `created_at` | TIMESTAMPTZ | |
 

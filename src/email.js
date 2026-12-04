@@ -6,6 +6,7 @@ import {
 } from './email-templates.js';
 import { zobrazeniUhrady } from './danovy-doklad.js';
 import { ceskeDatum } from './prazsky-cas.js';
+import { rozdelAdresy } from './fakturacni-email.js';
 
 let resend = null;
 function getResend() {
@@ -18,8 +19,8 @@ function getResend() {
 //
 //   MAIL_FROM      – plná adresa včetně jména, např. "SEIL s.r.o. <no-reply@seil.cz>"
 //   MAIL_REPLY_TO  – kam mají chodit odpovědi; z no-reply schránky se neodpovídá
-//   INVOICE_BCC    – skrytá kopie každé firemní faktury (výchozí invoice@seil.cz,
-//                    prázdná hodnota kopii vypne); víc adres oddělit čárkou
+//   INVOICE_BCC    – skrytá kopie každé firemní faktury (výchozí žádná;
+//                    invoice@seil.cz je jen pro přijaté); víc adres oddělit čárkou
 const FIREMNI_ADRESA = 'no-reply@seil.cz';
 const MAIL_FROM     = process.env.MAIL_FROM || `SEIL s.r.o. <${FIREMNI_ADRESA}>`;
 const MAIL_REPLY_TO = process.env.MAIL_REPLY_TO || '';
@@ -30,9 +31,13 @@ export function companySenderFor(issuer) {
   return issuer?.name ? `${issuer.name} <${FIREMNI_ADRESA}>` : MAIL_FROM;
 }
 
-/** Skrytá kopie firemních faktur; čte se při každém odeslání, ať jde změnit bez restartu testů. */
+/**
+ * Skrytá kopie firemních faktur, výchozí žádná: invoice@seil.cz je schránka
+ * jen pro přijaté faktury (rozhodnutí majitele 4. 12. 2026), vydaná faktura by
+ * se tam načetla jako přijatá. Čte se při každém odeslání, ať jde změnit bez restartu testů.
+ */
 export function skrytaKopieFaktur() {
-  return process.env.INVOICE_BCC ?? 'invoice@seil.cz';
+  return process.env.INVOICE_BCC || '';
 }
 
 export function companyReplyToFor(issuer) {
@@ -84,7 +89,7 @@ export function bccFor(audience, to, explicit) {
   const seznam = String(explicit ?? process.env.EMAIL_BCC ?? '');
   if (!explicit && audience !== 'customer') return undefined;
   // Ať nechodí dvakrát, když adresátem je zrovna jedna z kopií.
-  const videne = new Set([holaAdresa(to)]);
+  const videne = new Set(rozdelAdresy(Array.isArray(to) ? to.join(',') : to).map(holaAdresa));
   const kopie = seznam.split(/[,;]/).map((a) => a.trim()).filter((a) => {
     const klic = holaAdresa(a);
     if (!klic || videne.has(klic)) return false;
@@ -104,8 +109,11 @@ async function deliver({ audience, from, replyTo, to, bcc: skrytaKopie, subject,
     throw new Error(`Zákaznický e-mail se pokusil odejít z firemní adresy: ${from}`);
   }
 
-  if (isUndeliverable(to)) {
-    throw new Error(`Adresa nemůže existovat, neodesílám: ${to}`);
+  // Fakturační e-mail může nést víc adres („a@x.cz, b@y.cz“), Resend je chce jako pole.
+  const prijemci = rozdelAdresy(to);
+  const nedorucitelna = prijemci.find(isUndeliverable);
+  if (nedorucitelna) {
+    throw new Error(`Adresa nemůže existovat, neodesílám: ${nedorucitelna}`);
   }
 
   if (!process.env.RESEND_API_KEY) {
@@ -113,10 +121,11 @@ async function deliver({ audience, from, replyTo, to, bcc: skrytaKopie, subject,
     return '';
   }
 
-  const bcc = bccFor(audience, to, skrytaKopie);
+  if (!prijemci.length) throw new Error('Chybí adresa příjemce');
+  const bcc = bccFor(audience, prijemci, skrytaKopie);
 
   const { data, error } = await getResend().emails.send({
-    from, to: [to], subject, html,
+    from, to: prijemci, subject, html,
     ...(replyTo ? { replyTo } : {}),
     ...(bcc ? { bcc } : {}),
     ...(attachments ? { attachments } : {}),

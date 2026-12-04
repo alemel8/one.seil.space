@@ -640,7 +640,9 @@ projekt); zbytek je na `/projekty/sablony` v sekci *Bez projektu*.
 **E-mail s firemní fakturou** (`firemniEmailFaktury()` v `src/email.js`,
 ruční i ze šablony, ne e-shopové): odesílatel `<firma> <no-reply@seil.cz>`
 (`MAIL_FROM` ho přebije), odpovědi na `MAIL_REPLY_TO`, jinak e-mail firmy
-z Nastavení firmy, skrytá kopie na `INVOICE_BCC` (výchozí `invoice@seil.cz`).
+z Nastavení firmy, skrytá kopie jen když je nastavené `INVOICE_BCC` (výchozí
+žádná: `invoice@seil.cz` je schránka pro přijaté faktury). Fakturační e-mail
+smí mít víc adres oddělených čárkou, faktura jde všem jako příjemcům.
 Předmět „Faktura č. <číslo>“ (zálohová „Zálohová faktura č. …“; e-shopové
 faktury dál „Faktura <číslo> od <e-shop>“). Text: oslovení, „v příloze Vám
 zasíláme fakturu č. …“, souhrn, platební údaje, poděkování a podpis. Detail šablony

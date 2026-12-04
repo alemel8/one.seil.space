@@ -126,9 +126,9 @@
         <%- include('../../includes/pole', { pole: { label: 'Stát', name: 'country', value: company.country, vychozi: 'Česká republika', styl: 'grid-column:1/-1' } }) %>
         <%- include('../../includes/pole', { pole: { label: 'E-mail', name: 'email', typ: 'email', value: company.email } }) %>
         <%- include('../../includes/pole', { pole: { label: 'Telefon', name: 'phone', typ: 'tel', value: company.phone } }) %>
-        <%- include('../../includes/pole', { pole: { label: 'Fakturační e-mail', name: 'billing_email', typ: 'email', value: company.billing_email,
+        <%- include('../../includes/pole', { pole: { label: 'Fakturační e-mail', name: 'billing_email', typ: 'email', multiple: true, value: company.billing_email,
           zobraz: company.billing_email || !company.email ? undefined : `nevyplněný, faktury jdou na ${company.email}`,
-          hint: 'Sem chodí faktury a upomínky. Prázdné = e-mail firmy. Projekt může mít vlastní.' } }) %>
+          hint: 'Sem chodí faktury a upomínky, víc adres oddělte čárkou. Prázdné = e-mail firmy. Projekt může mít vlastní.' } }) %>
         <%- include('../../includes/pole', { pole: { label: 'Web', name: 'website', typ: 'url', value: company.website } }) %>
       </div>
     </div>

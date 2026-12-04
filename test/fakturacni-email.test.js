@@ -4,10 +4,10 @@
 //
 // Pořadí adres (src/fakturacni-email.js) a hlavičky e-mailu s fakturou
 // (firemniEmailFaktury v src/email.js): odesílatel no-reply@seil.cz, skrytá
-// kopie na invoice@seil.cz, zdvořilý text a pravidelná faktura ze šablony.
+// kopie jen přes INVOICE_BCC, zdvořilý text, předmět a víc adres najednou.
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { fakturacniEmailZFormulare, vyberFakturacniEmail, ZDROJE_FAKTURACNIHO_EMAILU } from '../src/fakturacni-email.js';
+import { fakturacniEmailZFormulare, rozdelAdresy, vyberFakturacniEmail, ZDROJE_FAKTURACNIHO_EMAILU } from '../src/fakturacni-email.js';
 import { firemniEmailFaktury, bccFor, predmetFaktury } from '../src/email.js';
 
 describe('výběr fakturačního e-mailu', () => {
@@ -31,13 +31,21 @@ describe('výběr fakturačního e-mailu', () => {
     assert.deepEqual(vyberFakturacniEmail({ firma: { email: null, billing_email: '' } }), { email: '', zdroj: null });
   });
 
-  it('z formuláře bere jednu adresu, prázdné pole je v pořádku', () => {
+  it('z formuláře bere jednu i víc adres oddělených čárkou, prázdné pole je v pořádku', () => {
     assert.deepEqual(fakturacniEmailZFormulare(' Fakturace@Firma.cz '), { email: 'fakturace@firma.cz' });
+    assert.deepEqual(fakturacniEmailZFormulare('Makovsky@Top-db.cz,havrda@ph-tonery.cz'), { email: 'makovsky@top-db.cz, havrda@ph-tonery.cz' });
+    assert.deepEqual(fakturacniEmailZFormulare(' a@b.cz ; c@d.cz, a@b.cz, '), { email: 'a@b.cz, c@d.cz' }, 'středník, mezery, duplicita, čárka na konci');
     assert.deepEqual(fakturacniEmailZFormulare(''), { email: '' });
     assert.deepEqual(fakturacniEmailZFormulare(undefined), { email: '' });
-    for (const spatne of ['a@b.cz, c@d.cz', 'a@b.cz;c@d.cz', 'Jana <a@b.cz>', 'bez-zavinace', 'a@b', 'a b@c.cz']) {
+    for (const spatne of ['Jana <a@b.cz>', 'bez-zavinace', 'a@b', 'a b@c.cz', 'a@b.cz c@d.cz', 'a@b.cz, bez-zavinace']) {
       assert.deepEqual(fakturacniEmailZFormulare(spatne), { chyba: true }, spatne);
     }
+  });
+
+  it('rozdelAdresy dělí podle čárky a středníku a vynechá prázdné', () => {
+    assert.deepEqual(rozdelAdresy('a@b.cz, c@d.cz;e@f.cz,, '), ['a@b.cz', 'c@d.cz', 'e@f.cz']);
+    assert.deepEqual(rozdelAdresy(''), []);
+    assert.deepEqual(rozdelAdresy(null), []);
   });
 
   it('každý zdroj má popisek pro formuláře', () => {
@@ -65,11 +73,13 @@ describe('e-mail s firemní fakturou', () => {
     assert.equal(e.audience, 'company');
   });
 
-  it('skrytá kopie jde na invoice@seil.cz, INVOICE_BCC ji změní nebo vypne', () => {
-    assert.equal(firemniEmailFaktury(zaklad).bcc, 'invoice@seil.cz');
-    assert.deepEqual(bccFor('company', 'klient@firma.cz', firemniEmailFaktury(zaklad).bcc), ['invoice@seil.cz']);
+  it('skrytá kopie je výchozí vypnutá (invoice@seil.cz je jen pro přijaté), INVOICE_BCC ji zapne', () => {
+    assert.equal(firemniEmailFaktury(zaklad).bcc, undefined);
+    assert.equal(bccFor('company', 'klient@firma.cz', firemniEmailFaktury(zaklad).bcc), undefined);
     process.env.INVOICE_BCC = 'a@seil.cz, b@seil.cz';
     assert.deepEqual(bccFor('company', 'klient@firma.cz', firemniEmailFaktury(zaklad).bcc), ['a@seil.cz', 'b@seil.cz']);
+    assert.deepEqual(bccFor('company', ['klient@firma.cz', 'A@seil.cz'], firemniEmailFaktury(zaklad).bcc), ['b@seil.cz'],
+      'kopie se nepošle adresátovi, který je mezi příjemci');
     process.env.INVOICE_BCC = '';
     assert.equal(firemniEmailFaktury(zaklad).bcc, undefined);
   });

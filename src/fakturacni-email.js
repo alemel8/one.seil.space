@@ -17,14 +17,22 @@ export const ZDROJE_FAKTURACNIHO_EMAILU = {
 
 const cisty = (e) => String(e ?? '').trim().toLowerCase();
 
-// Jedna adresa bez mezer a oddělovačů: Resend bere příjemce jako položku pole
-// a „a@x.cz, b@y.cz“ v jedné položce by neodešlo nikam.
+// Jedna adresa bez mezer a oddělovačů. Víc adres se píše „a@x.cz, b@y.cz“
+// a deliver() v src/email.js je rozdělí na samostatné příjemce.
 const JEDEN_EMAIL = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
 
-/** Fakturační e-mail z formuláře: { email } malými písmeny, nebo { chyba: true }. Prázdný je v pořádku. */
+/** Adresy z textu „a@x.cz, b@y.cz“ (čárka nebo středník), oříznuté, bez prázdných. */
+export function rozdelAdresy(text) {
+  return String(text ?? '').split(/[,;]/).map((a) => a.trim()).filter(Boolean);
+}
+
+/**
+ * Fakturační e-mail z formuláře: { email } malými písmeny, víc adres jako
+ * „a@x.cz, b@y.cz“ bez duplicit, nebo { chyba: true }. Prázdný je v pořádku.
+ */
 export function fakturacniEmailZFormulare(hodnota) {
-  const email = cisty(hodnota);
-  return email && !JEDEN_EMAIL.test(email) ? { chyba: true } : { email };
+  const adresy = [...new Set(rozdelAdresy(cisty(hodnota)))];
+  return adresy.some((a) => !JEDEN_EMAIL.test(a)) ? { chyba: true } : { email: adresy.join(', ') };
 }
 
 /**

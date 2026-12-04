@@ -66,7 +66,7 @@ export const CHYBY_PROJEKTU = {
   'healthcheck-admin': 'Healthcheck může založit jen administrátor.',
   'smlouva-nazev':    'Vyplňte název smlouvy.',
   'domena-nazev':     'Zadejte doménu ve tvaru firma.cz.',
-  'fakturacni-email': 'Fakturační e-mail musí být jedna platná adresa, např. fakturace@firma.cz.',
+  'fakturacni-email': 'Fakturační e-mail musí být platná adresa, např. fakturace@firma.cz; víc adres oddělte čárkou.',
   'domena-obsazena':  'Tahle doména už je u jiného projektu. Přeřadit ji jde v Monitoringu, Domény.',
   'coolify-api':      'Historii nasazení se z Coolify nepodařilo stáhnout. Zkontrolujte COOLIFY_API_URL a COOLIFY_API_TOKEN.',
   'coolify-kontejner': 'Podprojekt nemá vyplněný kontejner (UUID aplikace v Coolify).',
@@ -577,7 +577,7 @@ export default async function projectsRoutes(fastify) {
   fastify.post('/projekty/:id/fakturace', async (request, reply) => {
     const b = request.body || {};
     const sazba = parseFloat(String(b.billing_hourly_rate ?? '').replace(',', '.'));
-    // Fakturační e-mail projektu (migrace 059): jedna adresa, prázdné = podle firmy.
+    // Fakturační e-mail projektu (migrace 059): jedna nebo víc adres oddělených čárkou, prázdné = podle firmy.
     const { email, chyba: spatnyEmail } = fakturacniEmailZFormulare(b.billing_email);
     if (spatnyEmail) {
       return reply.redirect(`/projekty/${request.params.id}?tab=fakturace&upravit=1&error=fakturacni-email`);

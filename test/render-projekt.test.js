@@ -93,6 +93,7 @@ test('projekt, záložka fakturace: vlastní formulář s fakturačními sloupci
   assert.match(upravy, /<div class="pole-hodnota">14 dní<\/div>/, 'splatnost s jednotkou');
   assert.match(upravy, /<div class="pole-hodnota">1 500 CZK\/h<\/div>/, 'sazba česky s měnou');
   assert.ok(upravy.includes('href="?tab=fakturace&amp;upravit=1"'), 'tužka bez JS otevře úpravy na Fakturaci');
+  assert.match(upravy, /<input type="email"[^>]*name="billing_email"[^>]*multiple/, 'fakturační e-mail přijme víc adres oddělených čárkou');
 });
 
 test('projekt, záložka podprojekty: bez tužky a ?upravit=1 úpravy neotevře', async () => {

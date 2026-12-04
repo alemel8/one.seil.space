@@ -35,7 +35,7 @@ const CHYBY_DETAILU = {
   __proto__: null,
   'interakce-prazdna': 'Vyplňte předmět nebo popis interakce.',
   'ico-existuje': 'Firma s tímto IČO už v CRM je, tady ji máte. Druhou jsem nezakládal.',
-  'fakturacni-email': 'Fakturační e-mail musí být jedna platná adresa, např. fakturace@firma.cz. Nic se neuložilo.',
+  'fakturacni-email': 'Fakturační e-mail musí být platná adresa, např. fakturace@firma.cz; víc adres oddělte čárkou. Nic se neuložilo.',
 };
 
 // Hlášky seznamu firem po nepovedeném založení (POST /crm/firmy/vytvorit).

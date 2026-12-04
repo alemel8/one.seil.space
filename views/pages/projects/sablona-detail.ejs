@@ -67,7 +67,7 @@
     <div class="card">
       <div class="card-header"><strong>Odeslání</strong></div>
       <div class="card-body" style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
-        <%- include('../../includes/pole', { pole: { label: 'E-mail pro fakturu', name: 'client_email', typ: 'email', value: sablona.client_email,
+        <%- include('../../includes/pole', { pole: { label: 'E-mail pro fakturu', name: 'client_email', typ: 'email', multiple: true, value: sablona.client_email,
           zobraz: sablona.client_email ? undefined
             : prijemce.email ? `${prijemce.email} (${ZDROJE_FAKTURACNIHO_EMAILU[prijemce.zdroj]})`
             : 'nevyplněný, doplňte fakturační e-mail projektu nebo firmy',

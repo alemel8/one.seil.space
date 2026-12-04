@@ -88,6 +88,7 @@
     p.max != null ? ` max="${esc(p.max)}"` : '',
     p.step != null ? ` step="${esc(p.step)}"` : '',
     p.list ? ` list="${esc(p.list)}"` : '',
+    p.multiple ? ' multiple' : '',
     p.required && typ === 'text' ? ' pattern=".*\\S.*" title="Pole nesmí být prázdné"' : '',
   ].join('');
 %>

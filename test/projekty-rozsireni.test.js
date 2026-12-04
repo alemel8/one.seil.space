@@ -520,8 +520,11 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     const [firma] = await sql`SELECT * FROM crm_companies WHERE id = ${ids.firma}`;
     const formFirmy = Object.fromEntries(['name', 'company_type', 'ico', 'dic', 'country', 'city', 'zip', 'address', 'email', 'phone', 'website', 'notes']
       .map(k => [k, firma[k] ?? '']));
-    let res = await http.post(`/crm/firmy/${ids.firma}`, { ...formFirmy, billing_email: 'a@b.cz; c@d.cz' });
-    assert.equal(res.headers.get('location'), `/crm/firmy/${ids.firma}?upravit=1&error=fakturacni-email`, 'dvě adresy firma nepřijme');
+    let res = await http.post(`/crm/firmy/${ids.firma}`, { ...formFirmy, billing_email: 'Jana <a@b.cz>' });
+    assert.equal(res.headers.get('location'), `/crm/firmy/${ids.firma}?upravit=1&error=fakturacni-email`, 'adresu se jménem firma nepřijme');
+    res = await http.post(`/crm/firmy/${ids.firma}`, { ...formFirmy, billing_email: `Prvni-${r}@example.invalid; druha-${r}@example.invalid` });
+    assert.equal((await sql`SELECT billing_email FROM crm_companies WHERE id = ${ids.firma}`)[0].billing_email,
+      `prvni-${r}@example.invalid, druha-${r}@example.invalid`, 'víc adres se uloží oddělených čárkou');
     res = await http.post(`/crm/firmy/${ids.firma}`, { ...formFirmy, billing_email: ` Ucetni-${r}@Example.invalid ` });
     assert.equal(res.status, 302);
     assert.equal((await sql`SELECT billing_email FROM crm_companies WHERE id = ${ids.firma}`)[0].billing_email, `ucetni-${r}@example.invalid`);
@@ -532,7 +535,7 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
 
     // Projekt: neplatná adresa se neuloží, platná přebije firmu.
     const fakturace = { billing_payment_terms_days: '14', billing_currency: 'CZK', billing_hourly_rate: '', billing_notes: '' };
-    res = await http.post(`/projekty/${ids.projekt}/fakturace`, { ...fakturace, billing_email: 'a@b.cz, c@d.cz' });
+    res = await http.post(`/projekty/${ids.projekt}/fakturace`, { ...fakturace, billing_email: 'a@b.cz c@d.cz' });
     assert.equal(res.headers.get('location'), `/projekty/${ids.projekt}?tab=fakturace&upravit=1&error=fakturacni-email`);
     res = await http.post(`/projekty/${ids.projekt}/fakturace`, { ...fakturace, billing_email: `Projekt-${r}@example.invalid` });
     assert.equal(res.headers.get('location'), `/projekty/${ids.projekt}?tab=fakturace&saved=1`);
@@ -540,7 +543,7 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     const html = await (await http.get(`/projekty/${ids.projekt}?tab=fakturace`)).text();
     assert.ok(html.includes(`projekt-${r}@example.invalid`) && html.includes(`ucetni-${r}@example.invalid`), 'formulář ukazuje adresu projektu i náhradu z firmy');
     const detail = await (await http.get(`/projekty/sablony/${t.id}`)).text();
-    assert.ok(detail.includes('fakturační e-mail projektu') && detail.includes('invoice@seil.cz'), 'detail šablony říká, kam a s jakou kopií faktura půjde');
+    assert.ok(detail.includes('fakturační e-mail projektu') && /Skrytá kopie[\s\S]{0,300}vypnutá/.test(detail), 'detail šablony říká, kam faktura půjde a že bez kopie');
 
     // E-mail přímo v šabloně má přednost před vším.
     assert.equal(await kam({ ...t, client_email: `Sablona-${r}@example.invalid` }), `sablona-${r}@example.invalid`);
