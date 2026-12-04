@@ -1398,6 +1398,32 @@ Zvláštnosti jednotlivých stránek:
   Povinné textové pole odmítne i samé mezery, `mailto:` dostane jen hodnota bez
   `?`, `&` a čárky, které by přidaly příjemce nebo předvyplněný text.
 
+### Rozbalovací nabídky s hledáním (`public/js/vyber.js`)
+
+Každý `<select>` v systému (načítá se v `views/layouts/base.ejs`) dostane místo
+nativního rozbalení panel s polem „Hledat…“: otevře se kliknutím nebo prvním
+napsaným znakem a psaní filtruje volby bez ohledu na velikost písmen
+a diakritiku, víc slov každé zvlášť („skoda auto“ najde „Škoda Auto a.s.“).
+Na počítači visí panel pod polem (u spodního okraje nad ním), na telefonu
+(do 768 px) vyjede zespodu nad klávesnici; klávesnice se tam otevře sama jen
+u nabídky delší než 10 voleb. Šipky, PageUp/PageDown, Enter vybere, Esc
+a klik mimo zavřou bez změny, Tab jde na další pole. `optgroup` se ukáže jako
+nadpis skupiny.
+
+- **Nativní select zůstává** ve formuláři, jen neviditelný pod ovládáním
+  `.vyber`: nese hodnotu, `name`, `required` i `form=`. Šablony i skripty
+  stránek s ním pracují jako dřív: výběr vyvolá `input` a `change` (inline
+  `onchange`, filtry, přepočty), přiřazení `.value` / `.selectedIndex`, reset
+  formuláře, změna voleb i selecty přidané skriptem se v ovládání projeví samy.
+- **Vzhled** dává select: ovládání převezme jeho třídy a inline styl
+  (`.form-select`, `.stav-vyber badge-…`, `max-width`), platí pro něj tedy
+  i pravidla režimu úprav. Šířka `auto` je podle nejdelší volby jako u nativního.
+- **Povinné pole** bez volby ukáže bublinu prohlížeče u pole a ovládání zčervená.
+- **Výjimka:** `<select data-nativni>` zůstane nativní; `multiple` a `size` > 1
+  se nemění vůbec.
+- Esc na zavřené nabídce v režimu úprav úpravy nezruší (stejně jako na selectu),
+  Esc v otevřeném panelu zavře jen panel.
+
 ### Identita e-shopu v e-mailech
 
 Odesílatel, barvy, loga a kontakty pro zákaznické e-maily jsou sloupce tabulky

@@ -65,7 +65,7 @@ one.seil.space/
 │   └── pdf/invoice.ejs     # Šablona pro PDF faktury
 ├── public/
 │   ├── sw.js               # Service Worker (PWA + push notifikace)
-│   ├── js/                 # app.js (menu, modaly, téma), hledani.js (našeptávač), upravy.js (režim úprav), marketing.js, stopky, doklady
+│   ├── js/                 # app.js (menu, modaly, téma), hledani.js (našeptávač), upravy.js (režim úprav), vyber.js (nabídky s hledáním), marketing.js, stopky, doklady
 │   ├── css/                # variables, layout, components, auth
 │   ├── chart.umd.min.js    # Chart.js 4.4.7 (UMD, MIT) pro grafy
 │   └── manifest.json       # PWA manifest

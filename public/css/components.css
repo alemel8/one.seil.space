@@ -1610,3 +1610,184 @@ a.strankovani-cislo:hover { background: var(--gray-100); border-color: var(--gra
 @media (max-width: 768px) {
   .casova-osa-polozka { padding: 12px; gap: 10px; }
 }
+
+/* ── Rozbalovací nabídky s hledáním (public/js/vyber.js) ──── */
+/* Ovládání .vyber nese třídy a inline styl původního selectu (.form-select,
+   .stav-vyber …), takže vypadá a chová se v rozložení jako on. Text vybrané
+   volby a neviditelná nejdelší volba leží v jedné buňce mřížky: šířka „auto“
+   je pak jako u nativního selectu, užší pole text zkrátí třemi tečkami. */
+.vyber {
+  position: relative;
+  display: inline-grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+  min-width: 0;
+  line-height: normal;
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.vyber[hidden] { display: none; }
+/* V buňce tabulky se nativní select nezužuje pod nejdelší volbu (stav
+   v řádku by se na telefonu zkrátil na „Nezaúčt…“), sloupec mu ustoupí. */
+:is(td, th) .vyber { grid-template-columns: minmax(min-content, 1fr) auto; }
+/* Nativní select zůstává pod ovládáním: nese hodnotu formuláře a ukotvuje
+   bublinu prohlížeče u povinného pole. */
+.vyber > select {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  margin: 0 !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+.vyber-text,
+.vyber-miska {
+  grid-area: 1 / 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.vyber-text:empty::before { content: '\200b'; }   /* prázdná volba drží výšku řádku */
+.vyber-miska { visibility: hidden; }
+.vyber-sipka {
+  grid-area: 1 / 2;
+  width: 12px;
+  height: 12px;
+  background: var(--text-muted);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+  transition: transform var(--transition-fast);
+}
+.vyber[aria-expanded="true"] .vyber-sipka { transform: rotate(180deg); }
+.vyber.stav-vyber { column-gap: 0; }
+.vyber.stav-vyber > .vyber-sipka { display: none; }   /* šipku kreslí pozadí .stav-vyber */
+.vyber.form-select:focus-within,
+.vyber.form-select[aria-expanded="true"] {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(20, 230, 230, 0.18);
+}
+.vyber.stav-vyber:focus-within:not(:focus) { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.vyber.form-select.vyber-neplatne { border-color: var(--danger); }
+.vyber[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
+
+.vyber-panel {
+  position: fixed;
+  z-index: 1001;
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  font-family: var(--font-primary);
+  font-size: 13.5px;
+  color: var(--text-primary);
+  outline: none;
+}
+.vyber-panel[hidden],
+.vyber-pozadi[hidden] { display: none; }
+.vyber-hlavicka { display: none; }
+.vyber-hledat {
+  flex: none;
+  width: 100%;
+  margin-bottom: 6px;
+  padding: 8px 10px;
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  color: var(--text-primary);
+  background: var(--bg-card);
+  outline: none;
+}
+.vyber-hledat::placeholder { color: var(--text-placeholder); }
+.vyber-hledat:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(20, 230, 230, 0.18); }
+[data-theme="dark"] .vyber-hledat { background: var(--sidebar-hover); }
+.vyber-seznam {
+  position: relative;               /* offsetTop voleb se počítá od seznamu */
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.vyber-volba {
+  position: relative;
+  padding: 8px 30px 8px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.vyber-volba[hidden],
+.vyber-skupina[hidden] { display: none; }
+.vyber-volba[aria-selected="true"] { background: var(--gray-100); }
+.vyber-volba.vybrana { font-weight: 600; }
+.vyber-volba.vybrana::after {
+  content: '';
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin-top: -7px;
+  background: var(--primary-dark);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+[data-theme="dark"] .vyber-volba.vybrana::after { background: var(--primary); }
+.vyber-volba[aria-disabled="true"] { color: var(--text-placeholder); cursor: default; }
+.vyber-volba mark { background: var(--primary-light); color: inherit; border-radius: 2px; }
+[data-theme="dark"] .vyber-volba mark { background: rgba(20, 230, 230, 0.22); }
+.vyber-skupina {
+  padding: 8px 10px 4px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .4px;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.vyber-prazdno { padding: 12px 10px; text-align: center; color: var(--text-muted); }
+
+/* Telefon: panel vyjede zespodu (jako modal) a drží se nad klávesnicí –
+   spodní okraj a výšku mu podle visualViewport nastavuje skript. */
+.vyber-pozadi { position: fixed; inset: 0; z-index: 1000; background: rgba(10, 22, 38, 0.45); }
+html.vyber-zamceno,
+html.vyber-zamceno body { overflow: hidden; }
+.vyber-panel.vyber-panel-mobil {
+  left: 0;
+  right: 0;
+  padding: 6px 12px calc(10px + env(safe-area-inset-bottom));
+  border-bottom: 0;
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  font-size: 16px;                 /* menší písmo by iOS při psaní přiblížil */
+}
+.vyber-panel-mobil .vyber-hlavicka {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 0 8px 4px;
+}
+.vyber-nadpis { font-size: 15px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vyber-zavrit {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  margin-right: -6px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 26px;
+  line-height: 1;
+  cursor: pointer;
+}
+.vyber-panel-mobil .vyber-hledat { min-height: 44px; padding: 10px 12px; margin-bottom: 8px; }
+.vyber-panel-mobil .vyber-volba { padding: 12px 36px 12px 12px; }
+.vyber-panel-mobil .vyber-volba.vybrana::after { right: 12px; }

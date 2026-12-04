@@ -265,7 +265,9 @@
   });
 
   // Esc = Zrušit, ale ne tam, kde Esc patří prvku samotnému (rozbalený
-  // select, kalendář, našeptávač datalistu), ne přes otevřený modal – ten
+  // select, kalendář, našeptávač datalistu), ne na nabídce s hledáním
+  // (vyber.js – její Esc zavírá panel a netrpělivé druhé Esc by po zavření
+  // panelu zahodilo úpravy), ne přes otevřený modal – ten
   // zavírá app.js – a ne mimo upravovaný formulář (hledání v liště, heslo vedle
   // karty na profilu, token platformy). Bez capture, aby náhled dokladu
   // (doklad-nahled.js) mohl Esc dál zastavit u sebe. Posluchač vzniká dřív než
@@ -275,7 +277,7 @@
     if (e.key !== 'Escape' || e.isComposing) return;
     if (document.querySelector('.modal-backdrop.open')) return;
     const t = e.target;
-    if (t && (t.tagName === 'SELECT' || (t.tagName === 'INPUT' && (t.type === 'date' || t.hasAttribute('list'))))) return;
+    if (t && (t.tagName === 'SELECT' || t.classList?.contains('vyber') || (t.tagName === 'INPUT' && (t.type === 'date' || t.hasAttribute('list'))))) return;
     const obal = vUpravach();
     if (obal && (t === document.body || (obal.contains(t) && (!t.form || t.form === formular(obal))))) zavri(obal);
   });
