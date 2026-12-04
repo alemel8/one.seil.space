@@ -1,0 +1,41 @@
+<%#
+  Tabulka poptávek (Účetnictví → Poptávky) na záložce detailu firmy a kontaktu.
+  Záložku dostane jen ten, kdo má právo k Poptávkám (src/routes/crm.js).
+
+    include('_poptavky', { poptavky, strany, popisky: POPISKY_STAVU_POPTAVEK, sZakaznikem: true, vse: '/ucetnictvi/poptavky?…' })
+
+  sZakaznikem  sloupec Zákazník: firma má poptávky od více lidí, kontakt jen své
+  vse          seznam Poptávek s filtrem na tenhle kontakt nebo firmu
+%>
+<div class="table-wrapper">
+  <table class="data-table">
+    <thead>
+      <tr>
+        <th>Číslo</th>
+        <th>Přijato</th>
+        <th>Název</th>
+        <% if (sZakaznikem) { %><th class="hide-mobile">Zákazník</th><% } %>
+        <th>Stav</th>
+      </tr>
+    </thead>
+    <tbody>
+      <% if (poptavky.length > 0) { %>
+        <% poptavky.forEach(p => { const adresa = `/ucetnictvi/poptavky/${encodeURIComponent(p.id)}`; %>
+        <tr data-href="<%= adresa %>">
+          <td class="mono"><a href="<%= adresa %>" class="radek-odkaz"><%= p.cislo %></a></td>
+          <td class="mono sekundarni"><%= ceskeDatum(prazskeDatum(p.prijato_at)) %></td>
+          <td><%= p.nazev || '–' %></td>
+          <% if (sZakaznikem) { %><td class="hide-mobile"><%= p.jmeno || p.firma || '–' %></td><% } %>
+          <td><span class="badge badge-<%= tonStavu(p.stav) %>"><%= popisky.get(p.stav) || p.stav %></span></td>
+        </tr>
+        <% }) %>
+      <% } else { %>
+        <tr><td colspan="<%= sZakaznikem ? 5 : 4 %>"><div class="prazdno"><strong>Žádné poptávky</strong>Poptávka se sem přiřadí sama podle e-mailu, nebo ručně na detailu poptávky.</div></td></tr>
+      <% } %>
+    </tbody>
+  </table>
+</div>
+<%- include('../../includes/strankovani', { strany }) %>
+<% if (poptavky.length > 0) { %>
+<p style="font-size:13px;margin:10px 0 0;"><a href="<%= vse %>" style="color:var(--link);text-decoration:none;">Otevřít v Poptávkách →</a></p>
+<% } %>

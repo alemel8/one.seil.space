@@ -1,5 +1,5 @@
 // Detail kontaktu (views/pages/crm/contact-detail.ejs) vykreslený bez serveru
-// a databáze: záložky Přehled, Objednávky a Faktury, stránka jen ke čtení.
+// a databáze: záložky Přehled, Poptávky, Objednávky a Faktury, stránka jen ke čtení.
 // Seznamy se stránkováním a součty ze SQL proti databázi: test/seznam-crm.test.js.
 //
 //   node --test test/render-kontakt.test.js
@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { vykresliStranku } from './pomocnici/render.js';
 import { strankovani } from '../src/strankovani.js';
+import { STAVY_POPTAVEK } from '../src/poptavky.js';
 
 const contact = {
   id: 'kontakttest01', first_name: 'Jana', last_name: 'Nováková <b>tučně</b>', title: 'Jednatelka',
@@ -140,4 +141,32 @@ test('prázdné záložky: prázdný stav přes všechny sloupce a bez patičky'
   const fak = await vykresli('faktury', { invoices: [], strany: strankovani({ cesta: '/x', celkem: 0, pevne: { tab: 'faktury' } }) });
   assert.ok(fak.includes('<td colspan="6"><div class="prazdno"><strong>Žádné faktury</strong>'));
   assert.ok(!fak.includes('class="strankovani"'));
+});
+
+test('poptávky: řádek je odkaz, stav popiskem, název se escapuje, odkaz na seznam s filtrem', async () => {
+  const poptavky = [
+    { id: 'pop1', cislo: 'POP26-0007', prijato_at: new Date('2026-03-05T23:30:00Z'), nazev: 'Svetr <b>na míru</b>', stav: 'domlouva_se', jmeno: 'Jana', firma: '' },
+    { id: 'pop 2', cislo: 'POP26-0008', prijato_at: new Date('2026-03-01T10:00:00Z'), nazev: '', stav: 'nova', jmeno: '', firma: '' },
+  ];
+  const html = await vykresli('poptavky', {
+    zalozky: [...ZALOZKY, { klic: 'poptavky', popisek: 'Poptávky', pocet: 2 }],
+    poptavky, POPISKY_STAVU_POPTAVEK: new Map(STAVY_POPTAVEK),
+    strany: strankovani({ cesta: `/crm/kontakty/${contact.id}`, celkem: 2, pevne: { tab: 'poptavky' } }),
+  });
+  assert.ok(html.includes('<tr data-href="/ucetnictvi/poptavky/pop1">'), 'řádek bez onclick');
+  assert.ok(html.includes('<a href="/ucetnictvi/poptavky/pop1" class="radek-odkaz">POP26-0007</a>'));
+  assert.ok(html.includes('/ucetnictvi/poptavky/pop%202"'), 'id se v adrese kóduje');
+  assert.ok(html.includes('6. 3. 2026'), 'den přijetí podle Prahy');
+  assert.ok(html.includes('>Domlouvá se</span>') && html.includes('>Nová</span>'), 'popisek stavu, ne klíč');
+  assert.ok(html.includes('Svetr &lt;b&gt;na míru&lt;/b&gt;') && !html.includes('<b>na míru</b>'), 'název se escapuje');
+  assert.equal((html.match(/<th\b/g) || []).length, 4, 'kontakt nemá sloupec Zákazník');
+  assert.ok(html.includes('href="/ucetnictvi/poptavky?tab=vse&amp;kontakt=kontakttest01"'), 'odkaz na seznam s filtrem kontaktu');
+  assert.match(html, /<div class="strankovani" data-seznam="\/crm\/kontakty\/kontakttest01\?tab=poptavky">/);
+
+  const prazdna = await vykresli('poptavky', {
+    poptavky: [], POPISKY_STAVU_POPTAVEK: new Map(STAVY_POPTAVEK),
+    strany: strankovani({ cesta: '/x', celkem: 0, pevne: { tab: 'poptavky' } }),
+  });
+  assert.ok(prazdna.includes('<td colspan="4"><div class="prazdno"><strong>Žádné poptávky</strong>'));
+  assert.ok(!prazdna.includes('class="strankovani"') && !prazdna.includes('Otevřít v Poptávkách'), 'bez řádků ani patička, ani odkaz');
 });

@@ -132,6 +132,9 @@
   </div>
 </div>
 
+<% } else if (tab === 'poptavky') { %>
+<%- include('_poptavky', { poptavky, strany, popisky: POPISKY_STAVU_POPTAVEK, sZakaznikem: false, vse: `/ucetnictvi/poptavky?tab=vse&kontakt=${encodeURIComponent(contact.id)}` }) %>
+
 <% } else if (tab === 'objednavky') { %>
 <%- include('_objednavky', { objednavky: orders, strany, sZakaznikem: false }) %>
 

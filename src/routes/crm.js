@@ -12,12 +12,14 @@ import { isAllowed } from '../access.js';
 import { POPISKY_POLI, pocetKandidatu, spustitDoplneni, stavDoplneni } from '../ares-doplneni.js';
 import { fakturacniEmailZFormulare } from '../fakturacni-email.js';
 import { sparujFakturyFirmy } from '../parovani-faktur.js';
+import { STAVY_POPTAVEK } from '../poptavky.js';
 
 const ZALOZKY_FIRMY = [
   ['zakladni', 'Základní informace'],
   ['projekty', 'Projekty'],
   ['interakce', 'Interakce'],
   ['kontakty', 'Kontakty'],
+  ['poptavky', 'Poptávky'],
   ['objednavky', 'Objednávky'],
   ['faktury', 'Faktury'],
   ['smlouvy', 'Smlouvy'],
@@ -26,9 +28,17 @@ const ZALOZKY_FIRMY = [
 
 const ZALOZKY_KONTAKTU = [
   ['prehled', 'Přehled'],
+  ['poptavky', 'Poptávky'],
   ['objednavky', 'Objednávky'],
   ['faktury', 'Faktury'],
 ];
+
+// Záložka Poptávky jen s právem k Účetnictví → Poptávky: jsou v nich osobní
+// údaje z formulářů webu, které CRM jinak nevidí. Bez práva záložka není
+// a ?tab=poptavky otevře výchozí.
+const zalozkyProUzivatele = (zalozky, user) =>
+  user.can('ucetnictvi.poptavky') ? zalozky : zalozky.filter(([klic]) => klic !== 'poptavky');
+const POPISKY_STAVU_POPTAVEK = new Map(STAVY_POPTAVEK);
 
 // Hlášky detailu firmy podle ?error= (adresa nese jen kód, text je tady).
 const CHYBY_DETAILU = {
@@ -173,7 +183,8 @@ export default async function crmRoutes(fastify) {
     const [company] = await sql`SELECT * FROM crm_companies WHERE id = ${request.params.id}`;
     if (!company) return reply.code(404).send('Firma nenalezena');
 
-    const tab = zalozka(ZALOZKY_FIRMY, request.query.tab);
+    const zalozkyFirmy = zalozkyProUzivatele(ZALOZKY_FIRMY, request.user);
+    const tab = zalozka(zalozkyFirmy, request.query.tab);
 
     // Počty v záložkách a KPI ze SQL: řádky se načítají jen pro otevřenou záložku
     // a po stránkách, z nich by to vyšlo špatně. Fakturováno sčítá všechny typy
@@ -184,6 +195,7 @@ export default async function crmRoutes(fastify) {
         (SELECT COUNT(*)::int FROM crm_contracts WHERE company_id = ${company.id}) AS smluv,
         (SELECT COUNT(*)::int FROM projects WHERE company_id = ${company.id}) AS projektu,
         (SELECT COUNT(*)::int FROM crm_interactions WHERE company_id = ${company.id}) AS interakci,
+        (SELECT COUNT(*)::int FROM poptavky WHERE crm_company_id = ${company.id}) AS poptavek,
         o.objednavek, o.otevrenych, f.faktur, f.zaplacenych, f.fakturovano
       FROM (
         SELECT COUNT(*)::int AS objednavek,
@@ -199,13 +211,13 @@ export default async function crmRoutes(fastify) {
     const stats = {
       totalInvoiced: Number(souhrn.fakturovano), paidInvoices: souhrn.zaplacenych, openOrders: souhrn.otevrenych,
       totalOrders: souhrn.objednavek, totalInvoices: souhrn.faktur, totalContacts: souhrn.kontaktu, totalContracts: souhrn.smluv,
-      totalProjects: souhrn.projektu, totalInteractions: souhrn.interakci,
+      totalProjects: souhrn.projektu, totalInteractions: souhrn.interakci, totalInquiries: souhrn.poptavek,
     };
 
     const cesta = `/crm/firmy/${company.id}`;
     const osoba = async (id) => (id ? (await sql`SELECT first_name, last_name, email FROM users WHERE id = ${id}`)[0] || null : null);
     let contacts = [], orders = [], invoices = [], contracts = [], strany = null, creator = null, editor = null;
-    let projects = [], osa = [], krok = null;
+    let projects = [], osa = [], krok = null, poptavky = [];
     if (tab === 'zakladni') {
       [creator, editor] = await Promise.all([osoba(company.created_by), osoba(company.modified_by)]);
     } else if (tab === 'projekty') {
@@ -228,6 +240,14 @@ export default async function crmRoutes(fastify) {
       ]);
     } else if (tab === 'kontakty') {
       contacts = await sql`SELECT * FROM crm_contacts WHERE company_id = ${company.id} ORDER BY last_name, first_name, id`;
+    } else if (tab === 'poptavky') {
+      strany = strankovani({ cesta, query: request.query, celkem: stats.totalInquiries, pevne: { tab } });
+      poptavky = await sql`
+        SELECT id, cislo, prijato_at, nazev, stav, jmeno, firma
+          FROM poptavky WHERE crm_company_id = ${company.id}
+         ORDER BY prijato_at DESC, id DESC
+         LIMIT ${strany.naStranku} OFFSET ${strany.offset}
+      `;
     } else if (tab === 'objednavky') {
       strany = strankovani({ cesta, query: request.query, celkem: stats.totalOrders, pevne: { tab } });
       orders = await sql`
@@ -255,14 +275,14 @@ export default async function crmRoutes(fastify) {
     return reply.view('pages/crm/company-detail.ejs', {
       pageTitle: company.name, currentPath: '/crm/firmy', user: request.user,
       company, contacts, orders, invoices, contracts, stats, strany,
-      creator, editor, projects, osa, krok, DRUHY_INTERAKCI, popisDruhu,
+      creator, editor, projects, osa, krok, DRUHY_INTERAKCI, popisDruhu, poptavky, POPISKY_STAVU_POPTAVEK,
       chyba: CHYBY_DETAILU[request.query.error] ?? null,
       saved: request.query.saved === '1',
       sparovano: Math.max(0, Number.parseInt(request.query.sparovano, 10) || 0),
       tab,
-      zalozky: sPocty(ZALOZKY_FIRMY, {
-        projekty: stats.totalProjects, interakce: stats.totalInteractions,
-        kontakty: stats.totalContacts, objednavky: stats.totalOrders, faktury: stats.totalInvoices, smlouvy: stats.totalContracts,
+      zalozky: sPocty(zalozkyFirmy, {
+        projekty: stats.totalProjects, interakce: stats.totalInteractions, kontakty: stats.totalContacts,
+        poptavky: stats.totalInquiries, objednavky: stats.totalOrders, faktury: stats.totalInvoices, smlouvy: stats.totalContracts,
       }),
       rezimUprav: rezimUprav(request.query),
     }, { layout: 'layouts/base.ejs' });
@@ -412,7 +432,8 @@ export default async function crmRoutes(fastify) {
     `;
     if (!contact) return reply.code(404).send('Kontakt nenalezen');
 
-    const tab = zalozka(ZALOZKY_KONTAKTU, request.query.tab);
+    const zalozkyKontaktu = zalozkyProUzivatele(ZALOZKY_KONTAKTU, request.user);
+    const tab = zalozka(zalozkyKontaktu, request.query.tab);
 
     /*
      * Zákazník e-shopu má v Seilu i doklady, jen se sem dosud netahaly.
@@ -431,7 +452,8 @@ export default async function crmRoutes(fastify) {
     // „Zaplaceno" se počítá z dokladů, ne z objednávek – objednávka může být
     // přijatá a nezaplacená a sečíst ji jako tržbu by bylo zavádějící.
     const [s] = await sql`
-      SELECT o.objednavek, o.utraceno, o.posledni, f.faktur, f.zaplaceno
+      SELECT o.objednavek, o.utraceno, o.posledni, f.faktur, f.zaplaceno,
+             (SELECT COUNT(*)::int FROM poptavky WHERE crm_contact_id = ${contact.id}) AS poptavek
       FROM (
         SELECT COUNT(*)::int AS objednavek, COALESCE(SUM(total_price), 0) AS utraceno, MAX(created_at) AS posledni
         FROM shop_orders WHERE crm_contact_id = ${contact.id}
@@ -442,13 +464,21 @@ export default async function crmRoutes(fastify) {
       ) f
     `;
     const souhrn = {
-      objednavek: s.objednavek, faktur: s.faktur, posledni: s.posledni,
+      objednavek: s.objednavek, faktur: s.faktur, posledni: s.posledni, poptavek: s.poptavek,
       utraceno: Number(s.utraceno), zaplaceno: Number(s.zaplaceno),
     };
 
     const cesta = `/crm/kontakty/${contact.id}`;
-    let orders = [], invoices = [], strany = null;
-    if (tab === 'objednavky') {
+    let orders = [], invoices = [], poptavky = [], strany = null;
+    if (tab === 'poptavky') {
+      strany = strankovani({ cesta, query: request.query, celkem: souhrn.poptavek, pevne: { tab } });
+      poptavky = await sql`
+        SELECT id, cislo, prijato_at, nazev, stav, jmeno, firma
+          FROM poptavky WHERE crm_contact_id = ${contact.id}
+         ORDER BY prijato_at DESC, id DESC
+         LIMIT ${strany.naStranku} OFFSET ${strany.offset}
+      `;
+    } else if (tab === 'objednavky') {
       strany = strankovani({ cesta, query: request.query, celkem: souhrn.objednavek, pevne: { tab } });
       orders = await sql`
         SELECT id, order_number, status, total_price, currency, created_at
@@ -470,8 +500,8 @@ export default async function crmRoutes(fastify) {
     return reply.view('pages/crm/contact-detail.ejs', {
       pageTitle: `${contact.first_name} ${contact.last_name}`.trim() || contact.email || 'Kontakt',
       currentPath: '/crm/kontakty', user: request.user,
-      contact, orders, invoices, souhrn, strany, tab,
-      zalozky: sPocty(ZALOZKY_KONTAKTU, { objednavky: souhrn.objednavek, faktury: souhrn.faktur }),
+      contact, orders, invoices, souhrn, strany, tab, poptavky, POPISKY_STAVU_POPTAVEK,
+      zalozky: sPocty(zalozkyKontaktu, { poptavky: souhrn.poptavek, objednavky: souhrn.objednavek, faktury: souhrn.faktur }),
     }, { layout: 'layouts/base.ejs' });
   });
 
