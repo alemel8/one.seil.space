@@ -39,7 +39,7 @@
 </div>
 
 <% if (saved) { %>
-<div data-hlaska class="jen-zobrazeni" style="background:#dcfce7;color:#166534;border:1px solid #bbf7d0;padding:10px 16px;border-radius:8px;margin-bottom:16px;">✓ Uloženo</div>
+<div data-hlaska class="jen-zobrazeni" style="background:#dcfce7;color:#166534;border:1px solid #bbf7d0;padding:10px 16px;border-radius:8px;margin-bottom:16px;">✓ Uloženo<% if (locals.sparovano) { %>. K firmě se přiřadily dřívější vydané faktury se stejným IČO: <%= sparovano %> (<a href="/crm/firmy/<%= company.id %>?tab=faktury" style="color:inherit">záložka Faktury</a>).<% } %></div>
 <% } %>
 
 <% if (locals.chyba) { %>

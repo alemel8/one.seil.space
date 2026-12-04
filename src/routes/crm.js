@@ -11,6 +11,7 @@ import { nactiFirmu, normalizujIco, statusChyby } from '../ares.js';
 import { isAllowed } from '../access.js';
 import { POPISKY_POLI, pocetKandidatu, spustitDoplneni, stavDoplneni } from '../ares-doplneni.js';
 import { fakturacniEmailZFormulare } from '../fakturacni-email.js';
+import { sparujFakturyFirmy } from '../parovani-faktur.js';
 
 const ZALOZKY_FIRMY = [
   ['zakladni', 'Základní informace'],
@@ -103,6 +104,15 @@ export default async function crmRoutes(fastify) {
     }, { layout: 'layouts/base.ejs' });
   });
 
+  // Po založení firmy nebo uložení jejího IČO se k ní přiřadí dřívější vydané
+  // faktury se stejným IČO (src/parovani-faktur.js) a detail ukáže kolik.
+  // Firma je v tu chvíli uložená: chyba párování ji neshodí, jen se zapíše do logu.
+  const sparovat = async (request, firmaId) => {
+    try { return await sparujFakturyFirmy(sql, firmaId); }
+    catch (err) { request.log.error({ err, firmaId }, 'Párování faktur k firmě'); return 0; }
+  };
+  const poUlozeni = (id, sparovano) => `/crm/firmy/${id}?saved=1${sparovano ? `&sparovano=${sparovano}` : ''}`;
+
   // Nová firma. S IČO se údaje doplní z ARES: co vyplnil uživatel, má přednost,
   // prázdná pole a údaje, které formulář nemá (právní forma, spisová značka,
   // datum vzniku, stav), dá ARES. Bez JavaScriptu tak stačí zadat jen IČO.
@@ -142,7 +152,7 @@ export default async function crmRoutes(fastify) {
         created_by: request.user?.id || null, modified_by: request.user?.id || null,
       })}
     `;
-    return reply.redirect(`/crm/firmy/${id}?saved=1`);
+    return reply.redirect(poUlozeni(id, ico ? await sparovat(request, id) : 0));
   });
 
   // Hromadné doplnění prázdných údajů z ARES (src/ares-doplneni.js). Běží na
@@ -245,6 +255,7 @@ export default async function crmRoutes(fastify) {
       creator, editor, projects, osa, krok, DRUHY_INTERAKCI, popisDruhu,
       chyba: CHYBY_DETAILU[request.query.error] ?? null,
       saved: request.query.saved === '1',
+      sparovano: Math.max(0, Number.parseInt(request.query.sparovano, 10) || 0),
       tab,
       zalozky: sPocty(ZALOZKY_FIRMY, {
         projekty: stats.totalProjects, interakce: stats.totalInteractions,
@@ -296,7 +307,9 @@ export default async function crmRoutes(fastify) {
         modified_at       = NOW()
       WHERE id = ${request.params.id}
     `;
-    return reply.redirect(`/crm/firmy/${request.params.id}?saved=1`);
+    // Párovat při každém uložení s IČO, ne jen při změně: bere jen doklady bez
+    // firmy, takže opakování nic nepokazí, a chytí i IČO doplněné dřív, než párování existovalo.
+    return reply.redirect(poUlozeni(request.params.id, ico ? await sparovat(request, request.params.id) : 0));
   });
 
   // Záložka Poznámky má formulář jen s textarea. Přes POST /crm/firmy/:id, který

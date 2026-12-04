@@ -27,7 +27,9 @@
 // v20: ARES ve Firmách – založení firmy z IČO a aktualizace v režimu úprav
 //      (ares.js, components.css)
 // v21: rozbalovací nabídky s hledáním (vyber.js, components.css, upravy.js)
-const CACHE_NAME = 'one-seil-v21';
+// v22: statika beze změny, podle verze je zvenku vidět nasazení migrace 057
+//      (kontaktní osoba projektu z týmu)
+const CACHE_NAME = 'one-seil-v22';
 
 // Při instalaci – předcache jen statické assets
 self.addEventListener('install', event => {

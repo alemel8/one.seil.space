@@ -468,6 +468,7 @@ fakturaci, práci a interakce (`docs/moduly.md` → Projekty).
 | `company_id` | TEXT → crm_companies (CASCADE) | Klient |
 | `name`, `status` | TEXT | Stav: Aktivní / Pozastaveno / Dokončeno / Archivováno |
 | `primary_contact_id` | TEXT → crm_contacts (SET NULL) | Kontaktní osoba; její e-mail je výchozí pro faktury ze šablon |
+| `primary_contact_user_id` | INT → users (SET NULL) | Kontaktní osoba z týmu SEIL (migrace 057); vylučuje se s `primary_contact_id` (CHECK `projects_jedna_kontaktni_osoba`), pro faktury se nepoužije |
 | `owner_id` | INT → users (SET NULL) | Odpovědná osoba – dostává upozornění projektu; bez ní autor (migrace 055) |
 | `start_date` | DATE | |
 | `brand_*` | TEXT | Barvy, fonty, odkaz na brand manuál, poznámky |

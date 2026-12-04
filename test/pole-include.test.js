@@ -126,6 +126,20 @@ test('select: hodnota mimo nabídku zůstane vybraná, aby ji uložení nepřeps
   assert.match(html, /<option value="Aktivní">Aktivní<\/option>/, 'první volba nabídky vybraná není');
 });
 
+test('select se skupinami: optgroup za volbami, výběr i text hledá ve skupinách', async () => {
+  const skupiny = [['Klient <b>', [['k1', 'Jana']]], ['Prázdná', []], ['Tým', [['tym:5', 'Eva'], ['tym:6', 'Petr']]]];
+  const html = await vykresli({ label: 'Kontakt', name: 'kontakt', typ: 'select', value: 'tym:5', prazdna: '– nic –', skupiny });
+  assert.match(html, /<div class="pole-hodnota">Eva<\/div>/, 'v zobrazení popisek volby ze skupiny');
+  assert.match(html, /<option value="">– nic –<\/option>\s*<optgroup label="Klient &lt;b&gt;">\s*<option value="k1">Jana<\/option>\s*<\/optgroup>/,
+    'prázdná volba první, popisek skupiny escapovaný');
+  assert.match(html, /<optgroup label="Tým">\s*<option value="tym:5" selected>Eva<\/option>\s*<option value="tym:6">Petr<\/option>/);
+  assert.ok(!html.includes('label="Prázdná"'), 'prázdná skupina se nevykreslí');
+
+  const mimo = await vykresli({ label: 'Kontakt', name: 'kontakt', typ: 'select', value: 'stary', skupiny });
+  assert.match(mimo, /<select class="form-select" id="pole-kontakt" name="kontakt">\s*<option value="stary" selected>stary<\/option>/,
+    'hodnota mimo všechny skupiny zůstane vybraná před nimi');
+});
+
 test('každý formulář režimu úprav má autocomplete="off", jinak prohlížeč po F5 a Zpět vrátí staré hodnoty', () => {
   const views = fileURLToPath(new URL('../views/', import.meta.url));
   let pocet = 0;

@@ -4,6 +4,7 @@
   const castka = (n, mena = 'CZK') => Number(n || 0).toLocaleString('cs-CZ', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + ' ' + (mena === 'CZK' ? 'Kč' : mena);
   const poMenach = (o) => { const e = Object.entries(o || {}).filter(([, v]) => Number(v)); return e.length ? e.map(([m, v]) => castka(v, m)).join(' + ') : '–'; };
   const jmeno = (j, p) => [j, p].filter(Boolean).join(' ');
+  const jmenoClena = (u) => jmeno(u.first_name, u.last_name) || u.email || String(u.id); // jako seznam Tým
   const hodin = (s) => (Number(s || 0) / 3600).toLocaleString('cs-CZ', { maximumFractionDigits: 1 });
   const currentTab = tab || 'prehled';
   // Režim úprav (src/upravy.js): tužka v hlavičce jen na záložkách s formulářem
@@ -96,9 +97,15 @@
         <%# Název a stav jsou v zobrazení v hlavičce stránky – v kartě jen při úpravách. %>
         <%- include('../../includes/pole', { pole: { label: 'Název projektu', name: 'name', value: project.name, required: true, trida: 'jen-upravy' } }) %>
         <%- include('../../includes/pole', { pole: { label: 'Stav', name: 'status', typ: 'select', value: project.status, moznosti: PROJECT_STATUSES, trida: 'jen-upravy' } }) %>
-        <%- include('../../includes/pole', { pole: { label: 'Kontaktní osoba', name: 'primary_contact_id', typ: 'select', value: project.primary_contact_id,
-          zobraz: kontakt ? jmeno(kontakt.first_name, kontakt.last_name) : '',
-          moznosti: contacts.map(c => [c.id, jmeno(c.first_name, c.last_name)]), prazdna: '– nevybráno –' } }) %>
+        <%# Kontakt klienta z CRM, nebo člen týmu jako „tym:<id>“ (POST /projekty/:id, migrace 057). %>
+        <%- include('../../includes/pole', { pole: { label: 'Kontaktní osoba', name: 'primary_contact_id', typ: 'select',
+          value: project.primary_contact_user_id ? `tym:${project.primary_contact_user_id}` : project.primary_contact_id,
+          zobraz: kontakt ? jmeno(kontakt.first_name, kontakt.last_name) : kontaktTym ? `${jmenoClena(kontaktTym)} (tým SEIL)` : '',
+          skupiny: [
+            ['Kontakty klienta', contacts.map(c => [c.id, jmeno(c.first_name, c.last_name)])],
+            ['Tým SEIL', tym.map(u => [`tym:${u.id}`, jmenoClena(u) + (u.is_active ? '' : ' (neaktivní)')])],
+          ],
+          prazdna: '– nevybráno –', hint: 'Faktury ze šablon jdou na e-mail kontaktu klienta, u člena týmu na e-mail firmy.' } }) %>
         <%- include('../../includes/pole', { pole: { label: 'Datum zahájení', name: 'start_date', typ: 'date', value: project.start_date } }) %>
         <%- include('../../includes/pole', { pole: { label: 'Odpovědná osoba', name: 'owner_id', typ: 'select', value: project.owner_id,
           moznosti: uzivatele.map(u => [u.id, jmeno(u.first_name, u.last_name) || String(u.id)]), prazdna: '– autor projektu –',
@@ -160,6 +167,15 @@
           <% if (kontakt.title) { %><div style="color:var(--text-muted);"><%= kontakt.title %></div><% } %>
           <% if (kontakt.email) { %><div><% if (mailto(kontakt.email)) { %><a href="<%= mailto(kontakt.email) %>" style="color:var(--link);"><%= kontakt.email %></a><% } else { %><%= kontakt.email %><% } %></div><% } %>
           <% if (kontakt.phone) { %><div><a href="tel:<%= String(kontakt.phone).replace(/\s+/g, '') %>" style="color:var(--link);"><%= kontakt.phone %></a></div><% } %>
+        <% } else if (kontaktTym) { %>
+          <% if (!locals.user || typeof user.can !== 'function' || user.can('lide.tym')) { %>
+            <a href="/lide/tym/<%= kontaktTym.public_id %>" style="font-weight:600;color:inherit;"><%= jmenoClena(kontaktTym) %></a>
+          <% } else { %>
+            <span style="font-weight:600;"><%= jmenoClena(kontaktTym) %></span>
+          <% } %>
+          <div style="color:var(--text-muted);"><%= ['Tým SEIL', kontaktTym.position, kontaktTym.is_active ? '' : 'neaktivní'].filter(Boolean).join(' · ') %></div>
+          <% if (kontaktTym.email) { %><div><% if (mailto(kontaktTym.email)) { %><a href="<%= mailto(kontaktTym.email) %>" style="color:var(--link);"><%= kontaktTym.email %></a><% } else { %><%= kontaktTym.email %><% } %></div><% } %>
+          <% if (kontaktTym.phone) { %><div><a href="tel:<%= String(kontaktTym.phone).replace(/\s+/g, '') %>" style="color:var(--link);"><%= kontaktTym.phone %></a></div><% } %>
         <% } else { %>
           <span style="color:var(--text-muted);">Nevybraná. Vyberte ji tužkou nahoře.</span>
         <% } %>

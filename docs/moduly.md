@@ -499,8 +499,8 @@ pod náhledem.
 |---|---|
 | `GET /crm/firmy` | Seznam firem |
 | `GET /crm/firmy/:id` | Detail firmy (kontakty, objednávky, faktury) |
-| `POST /crm/firmy/vytvorit` | Nová firma; s IČO doplní zbytek z ARES, druhou firmu se stejným IČO nezaloží |
-| `POST /crm/firmy/:id` | Úprava firmy (celý řádek, formulář záznamu na záložce Základní informace); `?ares=IČO` zapíše datum ověření v ARES |
+| `POST /crm/firmy/vytvorit` | Nová firma; s IČO doplní zbytek z ARES, druhou firmu se stejným IČO nezaloží; přiřadí jí dřívější vydané faktury se stejným IČO |
+| `POST /crm/firmy/:id` | Úprava firmy (celý řádek, formulář záznamu na záložce Základní informace); `?ares=IČO` zapíše datum ověření v ARES; s IČO přiřadí nespárované vydané faktury |
 | `POST /crm/firmy/:id/poznamky` | Jen poznámky – formulář na záložce Poznámky, zbytek řádku nechává |
 | `POST /crm/firmy/doplnit-z-ares` | Hromadně doplní z ARES prázdné údaje firem s IČO (na pozadí, jeden běh naráz) |
 | `GET /crm/firmy/doplnit-z-ares/stav` | Průběh a výsledek hromadného doplnění (JSON pro seznam firem) |
@@ -513,6 +513,13 @@ pod náhledem.
 | `POST /crm/firmy/:id/interakce/:iid/splneno` · `/smazat` | Další krok hotový / smazat interakci (jen v rámci firmy z adresy) |
 
 Typy firem: Zákazník, Dodavatel, Partner, Jiný. Každý kontakt může mít marketing consent per e-shop.
+
+**Párování vydaných faktur** (`src/parovani-faktur.js`): faktura dostane firmu
+při vystavení nebo importu z POHODY, jen když firma už existuje. Po založení
+firmy s IČO a po každém uložení firmy s IČO se k ní proto přiřadí vydané doklady
+(i dobropisy) se stejným IČO (`ico_klic`), které zatím žádnou firmu nemají.
+Doklad jiné firmy se nepřepisuje a při duplicitním IČO ve Firmách se nepáruje
+nic. Detail po uložení ukáže, kolik dokladů přibylo (`?sparovano=`).
 
 ### ARES (`src/ares.js`, `public/js/ares.js`)
 
@@ -605,6 +612,13 @@ bez aplikace má odznak *Bez aplikace na VPS*, seznam projektů *bez aplikace*.
 
 Odpovědná osoba projektu (`projects.owner_id`, bez ní autor) dostává
 upozornění (*Upozornění podle projektu* níž).
+
+Kontaktní osoba projektu se vybírá ze dvou skupin: *Kontakty klienta* (kontakty
+firmy v CRM, `primary_contact_id`) a *Tým SEIL* (aktivní lidé z Lidé & Kultura
+→ Tým, `primary_contact_user_id`, ve formuláři jako `tym:<id>`; už vybraný
+neaktivní člen zůstává v nabídce s označením). Projekt má nejvýš jednu. Faktury
+ze šablon berou e-mail jen z kontaktu klienta, s členem týmu jdou na e-mail
+firmy.
 
 ### Šablony opakovaných faktur
 

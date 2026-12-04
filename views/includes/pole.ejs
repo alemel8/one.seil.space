@@ -15,6 +15,7 @@
                required u textového pole odmítne i samé mezery (pattern), routa by je po trim() uložila prázdné
     rows       textarea, výchozí 3
     moznosti   select: [[hodnota, popisek], …] nebo ['A', 'B']; porovnává se jako řetězec
+    skupiny    select: [[popisek skupiny, moznosti], …] → <optgroup> za volbami z moznosti; prázdná skupina se nevykreslí
     prazdna    select: popisek prázdné volby (value=""), bez něj prázdná volba není
     popisek    toggle/checkbox: text vedle přepínače (výchozí label)
     hodnotaVstupu  toggle/checkbox: odesílaná value, výchozí '1' (routy berou '1' i 'on')
@@ -41,11 +42,14 @@
     && !(typeof hodnota === 'number' && Number.isNaN(hodnota));
   const zaskrtavaci = typ === 'toggle' || typ === 'checkbox';
 
-  const moznosti = (p.moznosti || []).map(m => Array.isArray(m) ? [String(m[0]), String(m[1])] : [String(m), String(m)]);
+  const volba = m => Array.isArray(m) ? [String(m[0]), String(m[1])] : [String(m), String(m)];
+  const moznosti = (p.moznosti || []).map(volba);
+  const skupiny = (p.skupiny || []).map(([s, ms]) => [String(s), (ms || []).map(volba)]).filter(([, ms]) => ms.length);
+  const vsechnyMoznosti = () => [...moznosti, ...skupiny.flatMap(([, ms]) => ms)];
   // Hodnota mimo nabídku (starší data, kontakt z jiné firmy) zůstane vybraná –
   // jinak by uložení formuláře potichu přepsalo sloupec první volbou.
-  if (typ === 'select' && maHodnotu && !moznosti.some(([v]) => v === String(hodnota))) moznosti.unshift([String(hodnota), String(hodnota)]);
-  const vybrana = maHodnotu ? moznosti.find(([v]) => v === String(hodnota)) : undefined;
+  if (typ === 'select' && maHodnotu && !vsechnyMoznosti().some(([v]) => v === String(hodnota))) moznosti.unshift([String(hodnota), String(hodnota)]);
+  const vybrana = maHodnotu ? vsechnyMoznosti().find(([v]) => v === String(hodnota)) : undefined;
 
   let text;
   if (p.zobraz !== undefined && p.zobraz !== null) text = String(p.zobraz);
@@ -102,6 +106,9 @@
   <select class="form-select"<%- spolecne %>>
     <% if (p.prazdna !== undefined && p.prazdna !== null) { %><option value=""<%= !vybrana ? ' selected' : '' %>><%= p.prazdna %></option><% } %>
     <% moznosti.forEach(([v, l]) => { %><option value="<%= v %>"<%= vybrana && vybrana[0] === v ? ' selected' : '' %>><%= l %></option><% }) %>
+    <% skupiny.forEach(([s, ms]) => { %><optgroup label="<%= s %>">
+      <% ms.forEach(([v, l]) => { %><option value="<%= v %>"<%= vybrana && vybrana[0] === v ? ' selected' : '' %>><%= l %></option><% }) %>
+    </optgroup><% }) %>
   </select>
     <% } else if (typ === 'toggle') { %>
   <label class="toggle-label">
