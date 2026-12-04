@@ -1,6 +1,6 @@
 import { getDb, generateId } from '../db.js';
 import { renderInvoicePdf } from '../pdf.js';
-import { sendInvoiceEmail, sendReminderEmail } from '../email.js';
+import { sendInvoiceEmail, sendReminderEmail, predmetFaktury } from '../email.js';
 import { brandForShopId } from '../brand.js';
 import { buildPohodaXml } from '../pohoda.js';
 import { historiePredkontaci, najdiVzor } from '../pohoda-vzor.js';
@@ -231,7 +231,7 @@ export async function pripravEmailFaktury(sql, invoice, email, items = null) {
   const issuer = await getIssuer(sql);
   const vatSummary = calcVatSummary(polozky);
   const brand = await brandForShopId(invoice.shop_id);
-  const subject = `Faktura ${invoice.number} od ${brand ? brand.name : issuer.name}`;
+  const subject = predmetFaktury({ invoice, brand });
   const [ord] = invoice.order_id
     ? await sql`SELECT order_number, payment_method FROM shop_orders WHERE id = ${invoice.order_id} LIMIT 1`
     : [];
@@ -239,16 +239,11 @@ export async function pripravEmailFaktury(sql, invoice, email, items = null) {
   // U dobírky a zaplacené faktury by číslo účtu s QR kódem svádělo k platbě,
   // kterou nikdo nečeká.
   const { instrukce } = zobrazeniUhrady({ invoice, paymentMethod: ord?.payment_method });
-  // Faktura ze šablony se v e-mailu představí jako pravidelná (měsíční…).
-  const [sablona] = invoice.recurring_id
-    ? await sql`SELECT frequency FROM recurring_invoices WHERE id = ${invoice.recurring_id}`
-    : [];
 
   const pdfBuffer = await renderInvoicePdf({ invoice, items: polozky, issuer, vatSummary, brand,
     vs: paymentVs(invoice, ord?.order_number), paymentMethod: ord?.payment_method });
   return {
     invoice, issuer, brand, email, pdfBuffer, subject,
-    frekvence: sablona?.frequency ?? null,
     paymentMethod: ord?.payment_method,
     paymentDetails: instrukce ? {
       bankAccount:    issuer.bank_account || '',
@@ -265,7 +260,7 @@ export async function pripravEmailFaktury(sql, invoice, email, items = null) {
  * stejný e-mail i s platebními údaji. Chybu nevyhazuje, vrací { ok, error }.
  */
 export async function odeslatFakturu(sql, invoice, email, { userId = null, log } = {}) {
-  let subject = `Faktura ${invoice.number}`;
+  let subject = predmetFaktury({ invoice });
   try {
     const zprava = await pripravEmailFaktury(sql, invoice, email);
     subject = zprava.subject;

@@ -368,9 +368,9 @@ export function invoiceSummaryRows(invoice, uhrada) {
  */
 export async function sendInvoiceEmail({
   invoice, issuer, brand, email, pdfBuffer, subject, intro, paymentDetails, trackingNumber,
-  paid = false, paymentMethod = '', frekvence = null,
+  paid = false, paymentMethod = '',
 }) {
-  const emailSubject = subject || `Faktura ${invoice.number} od ${brand ? brand.name : issuer.name}`;
+  const emailSubject = subject || predmetFaktury({ invoice, brand });
   const emailIntro = intro || `v příloze zasíláme fakturu č. <strong>${esc(invoice.number)}</strong>.`;
   const attachments = pdfAttachment(invoice, pdfBuffer);
 
@@ -418,28 +418,32 @@ export async function sendInvoiceEmail({
   }
 
   await deliver({
-    ...firemniEmailFaktury({ invoice, issuer, subject: emailSubject, intro, payment, summary, frekvence }),
+    ...firemniEmailFaktury({ invoice, issuer, subject: emailSubject, intro, payment, summary }),
     to: email, attachments,
   });
 }
 
-// Frekvence šablony (src/recurring.js FREKVENCE) → přívlastek v úvodní větě.
-const PRAVIDELNA = { __proto__: null, monthly: 'měsíční', quarterly: 'čtvrtletní', yearly: 'roční' };
+/**
+ * Předmět e-mailu s fakturou. Firemní faktura jen „Faktura č. <číslo>“
+ * (zálohová „Zálohová faktura č. …“), e-shopová nese i jméno obchodu,
+ * protože zákazník e-shop od SEIL s.r.o. nezná.
+ */
+export function predmetFaktury({ invoice, brand = null }) {
+  if (brand) return `Faktura ${invoice.number} od ${brand.name}`;
+  return `${invoice.type === 'proforma' ? 'Zálohová faktura' : 'Faktura'} č. ${invoice.number}`;
+}
 
 /**
  * Firemní faktura (mimo e-shop): odesílatel no-reply@seil.cz se jménem firmy,
- * odpovědi na e-mail firmy, skrytá kopie na INVOICE_BCC a zdvořilý text.
+ * odpovědi na e-mail firmy, skrytá kopie na INVOICE_BCC a zdvořilý text
+ * (bez přívlastku „pravidelná měsíční“ a bez věty o dotazech – přání majitele 4. 12. 2026).
  * Vrací hlavičky a HTML bez příjemce a příloh – samostatně kvůli testům
  * a náhledu (scripts/nahled-faktury-emailem.js).
  */
-export function firemniEmailFaktury({ invoice, issuer, subject, intro, payment, summary, frekvence = null }) {
+export function firemniEmailFaktury({ invoice, issuer, subject, intro, payment, summary }) {
   const replyTo = companyReplyToFor(issuer);
-  const druh = invoice.type === 'proforma' ? 'zálohovou fakturu'
-    : PRAVIDELNA[frekvence] ? `pravidelnou ${PRAVIDELNA[frekvence]} fakturu` : 'fakturu';
+  const druh = invoice.type === 'proforma' ? 'zálohovou fakturu' : 'fakturu';
   const uvod = intro || `v příloze Vám zasíláme ${druh} č. <strong>${esc(invoice.number)}</strong>.`;
-  const dotazy = replyTo
-    ? 'Máte-li k faktuře jakýkoli dotaz, stačí odpovědět na tento e-mail.'
-    : issuer?.phone ? `Máte-li k faktuře jakýkoli dotaz, zavolejte nám na ${esc(issuer.phone)}.` : '';
   const odstavec = (text, okraj = '0 0 12px') =>
     `<p style="font-size:14px;color:#475569;line-height:1.6;margin:${okraj}">${text}</p>`;
 
@@ -453,7 +457,6 @@ export function firemniEmailFaktury({ invoice, issuer, subject, intro, payment, 
         ${infoBlock(invoice.type === 'proforma' ? 'Zálohová faktura' : 'Faktura', summary)}
         ${payment ? paymentBlock(payment) : ''}
         ${odstavec('Děkujeme Vám za důvěru a spolupráci.', '20px 0 12px')}
-        ${dotazy ? odstavec(dotazy) : ''}
     <p style="font-size:14px;color:#334155;line-height:1.6;margin:20px 0 0">S pozdravem<br><strong>${esc(issuer?.name || '')}</strong></p>
   </div>
 </div>

@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakturacniEmailZFormulare, vyberFakturacniEmail, ZDROJE_FAKTURACNIHO_EMAILU } from '../src/fakturacni-email.js';
-import { firemniEmailFaktury, bccFor } from '../src/email.js';
+import { firemniEmailFaktury, bccFor, predmetFaktury } from '../src/email.js';
 
 describe('výběr fakturačního e-mailu', () => {
   const plne = {
@@ -55,7 +55,7 @@ describe('e-mail s firemní fakturou', () => {
   });
 
   const issuer = { name: 'SEIL s.r.o.', email: 'info@seil.cz', phone: '+420 777 000 000' };
-  const zaklad = { invoice: { number: '21260027', type: 'issued' }, issuer, subject: 'Faktura 21260027 od SEIL s.r.o.', summary: '' };
+  const zaklad = { invoice: { number: '21260027', type: 'issued' }, issuer, subject: 'Faktura č. 21260027', summary: '' };
   const text = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 
   it('odchází z no-reply@seil.cz se jménem firmy, odpovědi jdou na e-mail firmy', () => {
@@ -74,26 +74,21 @@ describe('e-mail s firemní fakturou', () => {
     assert.equal(firemniEmailFaktury(zaklad).bcc, undefined);
   });
 
-  it('zdvořilý text: oslovení, poděkování, kam s dotazem a podpis', () => {
+  it('zdvořilý text: oslovení, poděkování a podpis, bez „pravidelné“ a bez věty o dotazech', () => {
     const t = text(firemniEmailFaktury(zaklad).html);
-    assert.match(t, /Dobrý den, v příloze Vám zasíláme fakturu č\. 21260027 \./);
-    assert.match(t, /Děkujeme Vám za důvěru a spolupráci\./);
-    assert.match(t, /stačí odpovědět na tento e-mail/);
-    assert.match(t, /S pozdravem SEIL s\.r\.o\./);
+    assert.match(t, /Dobrý den, v příloze Vám zasíláme fakturu č\. 21260027 \. Faktura.* Děkujeme Vám za důvěru a spolupráci\. S pozdravem SEIL s\.r\.o\./);
+    assert.doesNotMatch(t, /pravideln|měsíční|Máte-li|odpovědět|zavolejte/);
+    assert.doesNotMatch(text(firemniEmailFaktury({ ...zaklad, issuer: { name: 'SEIL s.r.o.', phone: '+420 777 000 000' } }).html), /Máte-li|zavolejte/);
   });
 
-  it('faktura ze šablony je pravidelná měsíční, zálohová se tak jmenuje', () => {
-    assert.match(text(firemniEmailFaktury({ ...zaklad, frekvence: 'monthly' }).html), /pravidelnou měsíční fakturu č\. 21260027/);
-    assert.match(text(firemniEmailFaktury({ ...zaklad, frekvence: 'quarterly' }).html), /pravidelnou čtvrtletní fakturu/);
+  it('zálohová faktura se v textu tak jmenuje', () => {
     assert.match(text(firemniEmailFaktury({ ...zaklad, invoice: { number: 'ZF1', type: 'proforma' } }).html), /zálohovou fakturu č\. ZF1/);
-    assert.match(text(firemniEmailFaktury({ ...zaklad, frekvence: 'constructor' }).html), /zasíláme fakturu č\./, 'neznámá frekvence = obyčejná faktura');
   });
 
-  it('bez e-mailu firmy nenabízí odpověď, ale telefon', () => {
-    const e = firemniEmailFaktury({ ...zaklad, issuer: { name: 'SEIL s.r.o.', phone: '+420 777 000 000' } });
-    assert.equal(e.replyTo, undefined);
-    assert.match(text(e.html), /zavolejte nám na \+420 777 000 000/);
-    assert.doesNotMatch(text(e.html), /odpovědět na tento e-mail/);
+  it('předmět: firemní jen „Faktura č. <číslo>“, e-shopová i se jménem obchodu', () => {
+    assert.equal(predmetFaktury({ invoice: { number: '25260014', type: 'issued' } }), 'Faktura č. 25260014');
+    assert.equal(predmetFaktury({ invoice: { number: 'ZF1', type: 'proforma' } }), 'Zálohová faktura č. ZF1');
+    assert.equal(predmetFaktury({ invoice: { number: '250012', type: 'issued' }, brand: { name: 'Dílna Vlněnka' } }), 'Faktura 250012 od Dílna Vlněnka');
   });
 
   it('číslo faktury a název firmy se escapují', () => {

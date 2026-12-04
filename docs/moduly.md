@@ -641,8 +641,9 @@ projekt); zbytek je na `/projekty/sablony` v sekci *Bez projektu*.
 ruční i ze šablony, ne e-shopové): odesílatel `<firma> <no-reply@seil.cz>`
 (`MAIL_FROM` ho přebije), odpovědi na `MAIL_REPLY_TO`, jinak e-mail firmy
 z Nastavení firmy, skrytá kopie na `INVOICE_BCC` (výchozí `invoice@seil.cz`).
-Text: oslovení, „v příloze Vám zasíláme (pravidelnou měsíční) fakturu“,
-souhrn, platební údaje, poděkování, kam s dotazem a podpis. Detail šablony
+Předmět „Faktura č. <číslo>“ (zálohová „Zálohová faktura č. …“; e-shopové
+faktury dál „Faktura <číslo> od <e-shop>“). Text: oslovení, „v příloze Vám
+zasíláme fakturu č. …“, souhrn, platební údaje, poděkování a podpis. Detail šablony
 ukazuje, kam faktura odejde a s jakou kopií.
 
 Náhled: `node scripts/nahled-faktury-emailem.js <id šablony> <adresa> [YYYY-MM-DD]`
