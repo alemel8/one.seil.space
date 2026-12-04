@@ -646,7 +646,7 @@ jednoznačné (IČO nebo název odpovídá právě jedné firmě, firma má prá
 projekt); zbytek je na `/projekty/sablony` v sekci *Bez projektu*.
 
 **E-mail s firemní fakturou** (`firemniEmailFaktury()` v `src/email.js`,
-ruční i ze šablony, ne e-shopové): odesílatel `<firma> <no-reply@seil.cz>`
+ruční i ze šablony, ne e-shopové): odesílatel `<firma> <noreply@seil.cz>`
 (`MAIL_FROM` ho přebije), odpovědi na `MAIL_REPLY_TO`, jinak e-mail firmy
 z Nastavení firmy, skrytá kopie jen když je nastavené `INVOICE_BCC` (výchozí
 žádná: `invoice@seil.cz` je schránka pro přijaté faktury). Fakturační e-mail

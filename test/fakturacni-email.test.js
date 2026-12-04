@@ -3,7 +3,7 @@
 //   node --test test/fakturacni-email.test.js
 //
 // Pořadí adres (src/fakturacni-email.js) a hlavičky e-mailu s fakturou
-// (firemniEmailFaktury v src/email.js): odesílatel no-reply@seil.cz, skrytá
+// (firemniEmailFaktury v src/email.js): odesílatel noreply@seil.cz, skrytá
 // kopie jen přes INVOICE_BCC, zdvořilý text, předmět a víc adres najednou.
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -66,9 +66,9 @@ describe('e-mail s firemní fakturou', () => {
   const zaklad = { invoice: { number: '21260027', type: 'issued' }, issuer, subject: 'Faktura č. 21260027', summary: '' };
   const text = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 
-  it('odchází z no-reply@seil.cz se jménem firmy, odpovědi jdou na e-mail firmy', () => {
+  it('odchází z noreply@seil.cz se jménem firmy, odpovědi jdou na e-mail firmy', () => {
     const e = firemniEmailFaktury(zaklad);
-    assert.equal(e.from, 'SEIL s.r.o. <no-reply@seil.cz>');
+    assert.equal(e.from, 'SEIL s.r.o. <noreply@seil.cz>');
     assert.equal(e.replyTo, 'info@seil.cz');
     assert.equal(e.audience, 'company');
   });

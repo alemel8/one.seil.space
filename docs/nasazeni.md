@@ -18,7 +18,7 @@ Viz `.env.example` pro kompletní přehled. Klíčové proměnné:
 | `SESSION_SECRET` | Min. 32 znaků, náhodný řetězec |
 | `COOKIE_SECURE` | `true` v produkci za HTTPS |
 | `RESEND_API_KEY` | API klíč pro odesílání e-mailů |
-| `MAIL_FROM` | Odesílatel **firemní** pošty. Bez něj `<jméno firmy> <no-reply@seil.cz>`; když je nastavený, přebije to (dřív `SEIL s.r.o. <noreply@seil.cz>`). Zákaznické e-maily e-shopů se odsud neberou – identitu mají v tabulce `shops`. |
+| `MAIL_FROM` | Odesílatel **firemní** pošty, v Coolify `SEIL s.r.o. <noreply@seil.cz>` (rozhodnutí majitele 4. 12. 2026). Bez něj `<jméno firmy> <noreply@seil.cz>`. Zákaznické e-maily e-shopů se odsud neberou – identitu mají v tabulce `shops`. |
 | `INVOICE_BCC` | Skrytá kopie každé firemní faktury (ruční i ze šablony, ne e-shopové). Bez proměnné žádná kopie; `invoice@seil.cz` nepoužívat, ta schránka je jen pro přijaté faktury. Víc adres oddělit čárkou. |
 | `MAIL_REPLY_TO` | Kam chodí odpovědi klientů (`obchod@seil.cz`) |
 | `SHOP_SENDS_PAYMENT_EMAIL` | Přechodový přepínač: `1` = zálohovou fakturu už neposílá Seil, ale e-shop v potvrzení objednávky. Zapnout až po nasazení e-shopu. |
