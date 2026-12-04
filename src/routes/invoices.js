@@ -1148,6 +1148,8 @@ export default async function invoicesRoutes(fastify) {
       user: request.user, invoice, bankTx, STATUSES_RECEIVED, vzorPohody, projekty,
       saved: request.query.saved === '1',
       error: CHYBY_PRIJATE[request.query.error] || null,
+      nelzeSmazat: PROC_NELZE_SMAZAT[await prekazkaSmazani(sql, invoice)] || null,
+      chybaSmazani: PROC_NELZE_SMAZAT[request.query.smazatError] || null,
       rezimUprav: rezimUprav(request.query),
     }, { layout: 'layouts/base.ejs' });
   });
@@ -1206,6 +1208,44 @@ export default async function invoicesRoutes(fastify) {
     return reply.redirect(`/ucetnictvi/prijate-faktury/${request.params.id}?saved=1`);
   });
 
+  // Smazání přijaté faktury, překážky jako u vydané. Doklad z POHODY by příští import
+  // z exportu založil znovu, proto se nemaže. Soubor z Google Disku zůstane zapsaný
+  // jako načtený: automatika ho znovu nenačte, ruční výběr na stránce Disku ano.
+  fastify.post('/ucetnictvi/prijate-faktury/:id/smazat', async (request, reply) => {
+    const vysledek = await sql.begin(async tx => {
+      const [invoice] = await tx`
+        SELECT * FROM accounting_invoices WHERE id = ${request.params.id} AND type = 'received' FOR UPDATE
+      `;
+      if (!invoice) return null;
+      const prekazka = await prekazkaSmazani(tx, invoice);
+      if (prekazka) return { invoice, prekazka };
+
+      await tx`DELETE FROM accounting_invoices WHERE id = ${invoice.id}`;
+      // Poslední interní číslo (PF26-0042) se vrátí, ať po faktuře založené omylem
+      // nezůstane díra. Podmínka na posledni pozná, že mezitím nevzniklo další.
+      const interni = /^PF(\d{2})-(\d+)$/.exec(invoice.internal_number || '');
+      if (interni) {
+        await tx`
+          UPDATE interni_rady SET posledni = posledni - 1
+          WHERE druh = 'PF' AND rok = ${Number(interni[1])} AND posledni = ${Number(interni[2])}
+        `;
+      }
+      // Soubor přílohy smazat jen, když na něj nic jiného neukazuje.
+      const [sdileny] = invoice.attachment_path
+        ? await tx`SELECT 1 FROM attachment_files WHERE path = ${invoice.attachment_path} LIMIT 1`
+        : [];
+      return { invoice, smazatSoubor: Boolean(invoice.attachment_path && !sdileny) };
+    });
+
+    if (!vysledek) return reply.code(404).send('Faktura nenalezena');
+    const { invoice, prekazka, smazatSoubor } = vysledek;
+    if (prekazka) return reply.redirect(`/ucetnictvi/prijate-faktury/${invoice.id}?smazatError=${prekazka}`);
+
+    if (smazatSoubor) await deleteAttachment(invoice.attachment_path);
+    request.log.info({ id: invoice.id, number: invoice.number, internal: invoice.internal_number, supplier: invoice.supplier, userId: request.user?.id }, 'Smazána přijatá faktura');
+    return reply.redirect('/ucetnictvi/prijate-faktury?smazano=1');
+  });
+
   fastify.get('/ucetnictvi/prijate-faktury', async (request, reply) => {
     const filtr        = filtrDokladu(request.query);
     const statusFilter = parametr(request.query.status);
@@ -1230,6 +1270,7 @@ export default async function invoicesRoutes(fastify) {
       pageTitle: 'Přijaté faktury', currentPath: '/ucetnictvi/prijate-faktury',
       user: request.user, invoices, total: count, strany,
       filtr, statusFilter, STATUSES_RECEIVED,
+      smazano: request.query.smazano === '1',
       dodavatele: (await sql`
         SELECT supplier FROM accounting_invoices WHERE type = 'received' AND supplier <> ''
         GROUP BY supplier ORDER BY supplier LIMIT 500

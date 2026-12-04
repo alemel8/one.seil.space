@@ -9,6 +9,13 @@
   const rezim = rezimUprav ? 'upravy' : 'zobrazeni';
   const urlZpet = `/ucetnictvi/prijate-faktury/${invoice.id}`;
   const MAX_CASTKA = 9999999999.99; // sloupce DECIMAL(12,2): větší číslo by skončilo chybou databáze
+  // Smazání: tlačítko jen bez překážky (src/routes/invoices.js, prekazkaSmazani), vždy s potvrzením.
+  const nelzeSmazat = locals.nelzeSmazat || null;
+  const potvrzeniSmazani = `Opravdu smazat přijatou fakturu ${invoice.internal_number || invoice.number}`
+    + (invoice.supplier ? ` od ${invoice.supplier}` : '') + ` na ${fmt(invoice.total_amount)} ${invoice.currency}?`
+    + (invoice.attachment_path ? ' Smaže se i příloha.' : '')
+    + (invoice.gdrive_file_id ? ' Soubor na Google Disku zůstane a sám se znovu nenačte.' : '')
+    + ' Akce nejde vrátit.';
 %>
 
 <div class="detail" data-rezim="<%= rezim %>">
@@ -29,6 +36,11 @@
        data-nahled-velikost="<%= invoice.attachment_size || 0 %>">📄 Zobrazit přílohu</a>
     <% } %>
     <button class="btn btn-outline" data-modal-open="modalStatus">🔄 Stav</button>
+    <% if (!nelzeSmazat) { %>
+    <form method="post" action="/ucetnictvi/prijate-faktury/<%= invoice.id %>/smazat" class="jen-zobrazeni" data-potvrdit="<%= potvrzeniSmazani %>" onsubmit="return confirm(this.dataset.potvrdit)">
+      <button type="submit" class="btn btn-outline" style="color:var(--danger);">🗑 Smazat</button>
+    </form>
+    <% } %>
     <%- include('../../includes/upravit', { formular, urlUpravit: '?upravit=1', urlZpet }) %>
   </div>
 </div>
@@ -39,6 +51,9 @@
 
 <% if (saved) { %>
 <div data-hlaska class="jen-zobrazeni" style="background:#dcfce7;color:#166534;border:1px solid #bbf7d0;padding:10px 16px;border-radius:8px;margin-bottom:16px;">✓ Uloženo</div>
+<% } %>
+<% if (locals.chybaSmazani) { %>
+<div data-hlaska class="hlaska hlaska-chyba" role="alert">Faktura se nesmazala: <%= chybaSmazani %></div>
 <% } %>
 <% if (locals.error) { %>
 <div data-hlaska style="background:var(--danger-bg);color:var(--danger);padding:10px 16px;border-radius:8px;margin-bottom:16px;">⚠ <%= error %></div>
@@ -307,6 +322,13 @@
           <input type="hidden" name="ids" value="<%= invoice.id %>">
           <button type="submit" class="btn btn-ghost" style="width:100%;">↓ POHODA XML</button>
         </form>
+        <% if (nelzeSmazat) { %>
+        <p style="margin:0;font-size:12px;color:var(--text-muted);line-height:1.5;">Smazat nejde. <%= nelzeSmazat %></p>
+        <% } else { %>
+        <form method="post" action="/ucetnictvi/prijate-faktury/<%= invoice.id %>/smazat" class="jen-zobrazeni" data-potvrdit="<%= potvrzeniSmazani %>" onsubmit="return confirm(this.dataset.potvrdit)">
+          <button type="submit" class="btn btn-ghost" style="width:100%;color:var(--danger);">🗑 Smazat fakturu</button>
+        </form>
+        <% } %>
       </div>
     </div>
 
