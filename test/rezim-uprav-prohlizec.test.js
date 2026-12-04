@@ -247,28 +247,33 @@ describe('režim úprav v prohlížeči', { skip: PRESKOCIT }, () => {
   test('dvojklik na Zrušit nespustí tlačítko, které se pod kurzorem objeví', async () => {
     await jdi(`/crm/firmy/${firmaId}?tab=zakladni`);
     await otevrit();
-    assert.equal(await page.$eval('.page-header-akce button[onclick="syncAres()"]', el => el.offsetParent), null, 'v úpravách je Sync ARES skrytý');
+    assert.equal(await page.$eval('.page-header-akce [data-ares-aktualizovat]', el => el.offsetParent), null, 'v úpravách je Aktualizovat z ARES skrytý');
+    const ares = [];
+    const hlidac = q => { if (q.url().includes('ares')) ares.push(q.url()); };
+    page.on('request', hlidac);
     odpoved = 'dismiss';
     const [x, y] = await stred('.page-header-akce .upravit-zrusit');
     await page.mouse.click(x, y, { count: 2 });
     await pauza(400);
-    assert.equal(await rezim(), 'zobrazeni');
-    assert.deepEqual(dialogy, [], 'Sync ARES se ani nezeptal');
-    const [f] = await sql`SELECT ares_synced_at FROM crm_companies WHERE id = ${firmaId}`;
-    assert.equal(f.ares_synced_at, null);
+    page.off('request', hlidac);
+    assert.equal(await rezim(), 'zobrazeni', 'druhý klik neotevřel úpravy přes Aktualizovat z ARES');
+    assert.deepEqual(ares, [], 'ani dotaz na ARES');
+    assert.equal(await url(), `/crm/firmy/${firmaId}?tab=zakladni`);
   });
 
-  test('Sync ARES se při kliknutí zeptá a odmítnutí nic nespustí', async () => {
+  test('Aktualizovat z ARES otevře úpravy; neplatné IČO ohlásí a nic nevyplní', async () => {
+    // IČO 12345678 nemá platnou kontrolní číslici, server se na ARES vůbec neptá.
     await jdi(`/crm/firmy/${firmaId}?tab=zakladni`);
-    odpoved = 'dismiss';
-    const ares = [];
-    const hlidac = q => { if (q.url().includes('/ares')) ares.push(q.url()); };
-    page.on('request', hlidac);
-    await page.click('.page-header-akce button[onclick="syncAres()"]');
-    await pauza(300);
-    page.off('request', hlidac);
-    assert.deepEqual(dialogy, ['confirm']);
-    assert.deepEqual(ares, [], 'bez souhlasu nejde ani dotaz na ARES');
+    await page.click('.page-header-akce [data-ares-aktualizovat]');
+    await page.waitForFunction(() => document.querySelector('[data-ares-stav]')?.textContent.includes('ARES:'));
+    assert.equal(await rezim(), 'upravy');
+    assert.match(await page.$eval('[data-ares-stav]', el => el.textContent), /kontrolní číslici/);
+    assert.equal(await page.$eval('#pole-name', el => el.value), `Firma ${r}`, 'název zůstal');
+    assert.equal(await url(), `/crm/firmy/${firmaId}?tab=zakladni&upravit=1`);
+    await page.click('.page-header-akce .upravit-zrusit');
+    await pauza();
+    assert.deepEqual(dialogy, [], 'nic se nezměnilo, Zrušit se neptá');
+    assert.equal(await page.$eval('[data-ares-stav]', el => el.textContent), '', 'Zrušit výsledek smaže');
   });
 
   test('dvojklik na tužku otevře úpravy a nic neuloží, fokus zůstane v prvním poli', async () => {

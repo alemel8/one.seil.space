@@ -12,6 +12,8 @@ const TONY = new Map(Object.entries({
   done: 'ok', in_progress: 'info', on_hold: 'neutral', todo: 'varovani',
   // Projekty a smlouvy
   'Aktivní': 'ok', 'Pozastaveno': 'varovani', 'Dokončeno': 'ok', 'Archivováno': 'neutral', 'Ukončená': 'neutral',
+  // Firmy podle ARES (src/ares.js); Neaktivní zůstává neutrální
+  'Zaniklá': 'chyba',
   // Upomínky
   ceka: 'varovani', odeslana: 'ok', zrusena: 'neutral',
 }));

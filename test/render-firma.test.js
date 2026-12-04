@@ -46,7 +46,7 @@ function vykresli(tab, prepis = {}) {
     pageTitle: company.name, currentPath: '/crm/firmy', company,
     contacts: [], orders: [], invoices: [], contracts: [], projects: [], osa: [], krok: null, DRUHY_INTERAKCI, popisDruhu,
     stats: { totalInvoiced: 0, paidInvoices: 0, openOrders: 0, totalOrders: 0, totalInvoices: 0, totalContacts: 0 },
-    creator: null, editor: null, aresUpdated: false, saved: false, tab, rezimUprav: false,
+    creator: null, editor: null, saved: false, tab, rezimUprav: false,
     zalozky: ZALOZKY.map(klic => ({ klic, popisek: klic })),
     strany: strankovani({ cesta: `/crm/firmy/${company.id}`, celkem: 0, pevne: { tab } }),
     ...prepis,
@@ -77,10 +77,10 @@ test('základní informace: hodnoty jako text a odkaz, datum nezávisle na pásm
   assert.match(html, /<option value="Zákazník" selected>Zákazník<\/option>/, 'typ má předvybranou hodnotu');
   assert.ok(html.includes('href="?tab=zakladni&amp;upravit=1"'), 'tužka bez JS otevře úpravy na téže záložce');
   assert.ok(html.includes('href="?tab=zakladni" class="btn btn-ghost upravit-zrusit"'), 'Zrušit vede zpět bez upravit');
-  assert.match(html, /<button type="button" class="btn btn-outline jen-zobrazeni" onclick="syncAres\(\)">/, 'Sync ARES v plné velikosti vedle tužky');
+  assert.match(html, /<a href="\?tab=zakladni&amp;upravit=1&amp;ares=1" class="btn btn-outline jen-zobrazeni" data-ares-aktualizovat>/, 'Aktualizovat z ARES v plné velikosti vedle tužky, bez JS odkaz do úprav');
   assert.ok(!html.includes('modalEdit') && !html.includes('✏️ Upravit'), 'modal úprav i jeho tlačítko jsou pryč');
   assert.ok(html.includes('<div class="upravit-paticka jen-upravy">'), 'dlouhý formulář má patičku');
-  // první </form> patří skrytému aresForm v hlavičce – hledá se až od formuláře záznamu
+  // hledá se až od formuláře záznamu, ať případný formulář v hlavičce kontrolu neobejde
   const zacatekFormulare = html.indexOf('id="formFirma"');
   assert.ok(zacatekFormulare > -1 && html.indexOf('</form>', zacatekFormulare) > html.indexOf('Ověřit v ARES'), 'formulář obaluje celý grid záložky včetně pravého sloupce');
 });
@@ -90,7 +90,7 @@ test('karta Poznámky je vidět i bez poznámky, hláška Uloženo se v úpravá
   assert.match(html, /<strong>Poznámky<\/strong>/, 'karta je vždy – jinak by poznámka nešla poprvé vyplnit');
   assert.match(html, /<div class="pole-hodnota pole-hodnota-blok"><span class="pole-prazdne">–/, 'prázdná poznámka ukáže pomlčku');
   assert.match(html, /class="jen-zobrazeni"[^>]*>✓ Uloženo</, 'banner Uloženo je jen pro režim zobrazení');
-  assert.ok(html.includes('ARES naposledy synchronizován:'), 'řádek o synchronizaci zůstal');
+  assert.ok(html.includes('Údaje naposledy ověřeny v ARES: 9. 9. 2026'), 'řádek s datem ověření v ARES zůstal');
 });
 
 test('záložka poznámky: vlastní routa, jen textarea, žádná hidden pole', async () => {
@@ -113,19 +113,27 @@ test('neznámá záložka z URL nenajde formulář ani v prototypu objektu', asy
 
 test('bez IČO a bez formuláře záznamu nejsou v hlavičce žádné akce', async () => {
   const html = await vykresli('kontakty', { company: { ...company, ico: '' } });
-  assert.ok(!html.includes('page-header-akce') && !html.includes('syncAres()"'), 'prázdný obal akcí se nevykreslí');
+  assert.ok(!html.includes('page-header-akce') && !html.includes('data-ares-aktualizovat'), 'prázdný obal akcí se nevykreslí');
   const sAres = await vykresli('kontakty');
-  assert.ok(sAres.includes('class="page-header-akce"') && sAres.includes('Sync ARES'), 'Sync ARES je i na záložce bez tužky');
+  assert.ok(sAres.includes('class="page-header-akce"') && sAres.includes('Aktualizovat z ARES'), 'Aktualizovat z ARES je i na záložce bez tužky');
+  assert.ok(sAres.includes('href="?tab=zakladni&amp;upravit=1&amp;ares=1"'), 'z jiné záložky vede do úprav Základních informací');
 });
 
 // ── B) proti serveru a lokální databázi ─────────────────────
 
-test('Sync ARES: jen v zobrazení, před přepisem se zeptá a IČO z formuláře skript nerozbije', async () => {
-  const html = await vykresli('zakladni', { company: { ...company, ico: "12\\34'</script>" }, aresUpdated: true });
-  assert.match(html, /<button type="button" class="btn btn-outline jen-zobrazeni" onclick="syncAres\(\)">/);
-  assert.ok(html.includes("if (!confirm('Přepsat název"), 'přepis údajů nejde spustit bez dotazu');
-  assert.ok(html.includes(`var ico = "12\\\\34'\\u003c/script>";`), 'IČO je v inline skriptu jako bezpečný řetězec');
-  assert.match(html, /<div data-hlaska style="[^"]*">✓ Data aktualizována z ARES/, 'hláška zmizí po přepnutí režimu');
+test('ARES v úpravách: formulář označený pro ares.js, Načíst z ARES nic neodešle, starý slepý přepis je pryč', async () => {
+  const html = await vykresli('zakladni', { rezimUprav: true });
+  assert.match(html, /<form method="post" action="\/crm\/firmy\/firmatest01" id="formFirma" class="upravitelne" autocomplete="off" data-ares="uprava" data-ares-krome="firmatest01">/);
+  const formular = html.slice(html.indexOf('id="formFirma"'), html.indexOf('</form>', html.indexOf('id="formFirma"')));
+  assert.match(formular, /<div class="card-header-akce jen-upravy">\s*<button type="button" class="btn btn-outline btn-sm" data-ares-nacist/, 'Načíst z ARES je jen v úpravách a je type=button – formulář neodešle');
+  assert.match(formular, /<div class="ares-stav jen-upravy" data-ares-stav aria-live="polite"[^>]*><\/div>/, 'místo pro výsledek je prázdné a hlásí se čtečce');
+  assert.ok(html.includes('<script src="/static/js/ares.js"></script>'));
+  assert.ok(!html.includes('syncAres') && !html.includes('/ares"') && !html.includes('aresForm'), 'žádný formulář, který by údaje přepsal bez kontroly');
+});
+
+test('chyba ico-existuje: hláška nad záložkami', async () => {
+  const html = await vykresli('zakladni', { chyba: 'Firma s tímto IČO už v CRM je.' });
+  assert.match(html, /<div role="alert"[^>]*>Firma s tímto IČO už v CRM je\.<\/div>/);
 });
 
 describe('proti serveru', { skip: PRESKOCIT }, () => {

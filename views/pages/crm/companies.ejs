@@ -16,6 +16,10 @@
   </div>
 </div>
 
+<% if (locals.chyba) { %>
+<div class="hlaska hlaska-chyba" role="alert" data-hlaska><%= chyba %></div>
+<% } %>
+
 <form method="get" class="filtr-lista">
   <% if (strany.vlastniVelikost) { %><input type="hidden" name="velikost" value="<%= strany.naStranku %>"><% } %>
   <input type="text" name="q" value="<%= q %>" placeholder="Hledat název, město, IČO…" class="form-control" aria-label="Hledat název, město, zemi nebo IČO">
@@ -78,25 +82,35 @@
 </div>
 <%- include('../../includes/strankovani', { strany }) %>
 
-<!-- Modal: Přidat firmu -->
+<!-- Modal: Přidat firmu. IČO vyplní zbytek z ARES (public/js/ares.js), při uložení
+     doplní server i právní formu, spisovou značku, datum vzniku a stav (src/ares.js). -->
 <div class="modal-backdrop" id="modalCreateCompany">
-  <div class="modal modal-sm">
+  <div class="modal">
     <div class="modal-header">
       <h2 class="modal-title">Přidat firmu</h2>
-      <button class="modal-close" data-modal-close="modalCreateCompany">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      <button class="modal-close" data-modal-close="modalCreateCompany" aria-label="Zavřít">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
       </button>
     </div>
-    <form method="post" action="/crm/firmy/vytvorit">
+    <form method="post" action="/crm/firmy/vytvorit" data-ares="nova" autocomplete="off">
       <div class="modal-body">
-        <div class="form-grid" style="grid-template-columns:1fr 1fr;gap:14px;">
+        <div class="form-grid" style="gap:14px;">
           <div class="form-group col-span-2">
-            <label class="form-label required">Název firmy</label>
-            <input type="text" name="name" class="form-control" placeholder="např. ACME s.r.o." required>
+            <label class="form-label" for="novaFirmaIco">IČO</label>
+            <div class="ico-radek">
+              <input type="text" name="ico" id="novaFirmaIco" class="form-control" inputmode="numeric" maxlength="12" placeholder="12345678" aria-describedby="novaFirmaIcoHint">
+              <button type="button" class="btn btn-outline" data-ares-nacist>Načíst z ARES</button>
+            </div>
+            <small class="form-hint" id="novaFirmaIcoHint">Po zadání IČO se název, DIČ a sídlo načtou z ARES. Firmu bez IČO vyplňte ručně.</small>
+          </div>
+          <div class="ares-stav col-span-2" data-ares-stav aria-live="polite"></div>
+          <div class="form-group col-span-2">
+            <label class="form-label required" for="novaFirmaNazev">Název firmy</label>
+            <input type="text" name="name" id="novaFirmaNazev" class="form-control" placeholder="např. ACME s.r.o." required>
           </div>
           <div class="form-group">
-            <label class="form-label">Typ</label>
-            <select name="company_type" class="form-select">
+            <label class="form-label" for="novaFirmaTyp">Typ</label>
+            <select name="company_type" id="novaFirmaTyp" class="form-select">
               <option value="Zákazník">Zákazník</option>
               <option value="Dodavatel">Dodavatel</option>
               <option value="Oboje">Oboje</option>
@@ -104,28 +118,40 @@
             </select>
           </div>
           <div class="form-group">
-            <label class="form-label">Země</label>
-            <input type="text" name="country" class="form-control" placeholder="Česko">
+            <label class="form-label" for="novaFirmaDic">DIČ</label>
+            <input type="text" name="dic" id="novaFirmaDic" class="form-control" placeholder="CZ12345678">
+          </div>
+          <div class="form-group col-span-2">
+            <label class="form-label" for="novaFirmaAdresa">Ulice a číslo</label>
+            <input type="text" name="address" id="novaFirmaAdresa" class="form-control" placeholder="Nádražní 1">
           </div>
           <div class="form-group">
-            <label class="form-label">Město</label>
-            <input type="text" name="city" class="form-control" placeholder="Praha">
+            <label class="form-label" for="novaFirmaMesto">Město</label>
+            <input type="text" name="city" id="novaFirmaMesto" class="form-control" placeholder="Praha">
           </div>
           <div class="form-group">
-            <label class="form-label">Telefon</label>
-            <input type="text" name="phone" class="form-control" placeholder="+420 000 000 000">
+            <label class="form-label" for="novaFirmaPsc">PSČ</label>
+            <input type="text" name="zip" id="novaFirmaPsc" class="form-control" placeholder="110 00">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="novaFirmaZeme">Země</label>
+            <input type="text" name="country" id="novaFirmaZeme" class="form-control" placeholder="Česká republika">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="novaFirmaTelefon">Telefon</label>
+            <input type="text" name="phone" id="novaFirmaTelefon" class="form-control" placeholder="+420 000 000 000">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="novaFirmaEmail">E-mail</label>
+            <input type="email" name="email" id="novaFirmaEmail" class="form-control" placeholder="info@firma.cz">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="novaFirmaWeb">Web</label>
+            <input type="url" name="website" id="novaFirmaWeb" class="form-control" placeholder="https://firma.cz">
           </div>
           <div class="form-group col-span-2">
-            <label class="form-label">E-mail</label>
-            <input type="email" name="email" class="form-control" placeholder="info@firma.cz">
-          </div>
-          <div class="form-group col-span-2">
-            <label class="form-label">Web</label>
-            <input type="url" name="website" class="form-control" placeholder="https://firma.cz">
-          </div>
-          <div class="form-group col-span-2">
-            <label class="form-label">Poznámky</label>
-            <textarea name="notes" class="form-control" rows="2" placeholder="Libovolné poznámky…"></textarea>
+            <label class="form-label" for="novaFirmaPoznamky">Poznámky</label>
+            <textarea name="notes" id="novaFirmaPoznamky" class="form-control" rows="2" placeholder="Libovolné poznámky…"></textarea>
           </div>
         </div>
       </div>
@@ -136,3 +162,4 @@
     </form>
   </div>
 </div>
+<script src="/static/js/ares.js"></script>

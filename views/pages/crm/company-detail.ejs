@@ -25,11 +25,11 @@
   <% if (company.ico || formular) { %>
   <div class="page-header-akce">
     <% if (company.ico) { %>
-    <form method="post" action="/crm/firmy/<%= company.id %>/ares" id="aresForm" style="display:none;"></form>
-    <button type="button" class="btn btn-outline jen-zobrazeni" onclick="syncAres()">
-      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:4px;"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
-      Sync ARES
-    </button>
+    <%# Otevře úpravy a vyplní je z ARES (public/js/ares.js), uloží až Uložit. Bez JS a z jiné záložky odkaz. %>
+    <a href="?tab=zakladni&amp;upravit=1&amp;ares=1" class="btn btn-outline jen-zobrazeni" data-ares-aktualizovat>
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:4px;" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+      Aktualizovat z ARES
+    </a>
     <% } %>
     <% if (formular) { %>
     <%- include('../../includes/upravit', { formular, urlUpravit: `${urlZalozky}&upravit=1`, urlZpet: urlZalozky }) %>
@@ -41,9 +41,6 @@
 <% if (saved) { %>
 <div data-hlaska class="jen-zobrazeni" style="background:#dcfce7;color:#166534;border:1px solid #bbf7d0;padding:10px 16px;border-radius:8px;margin-bottom:16px;">✓ Uloženo</div>
 <% } %>
-<% if (aresUpdated) { %>
-<div data-hlaska style="background:var(--info-bg);color:var(--info);border:1px solid #bae6fd;padding:10px 16px;border-radius:8px;margin-bottom:16px;">✓ Data aktualizována z ARES</div>
-<% } %>
 
 <% if (locals.chyba) { %>
 <div role="alert" style="background:var(--danger-bg);color:var(--danger);border:1px solid var(--danger);padding:10px 16px;border-radius:8px;margin-bottom:16px;"><%= chyba %></div>
@@ -54,7 +51,7 @@
 <!-- ══ TAB: ZÁKLADNÍ INFORMACE ══ -->
 <% if (currentTab === 'zakladni') { %>
 
-<form method="post" action="/crm/firmy/<%= company.id %>" id="formFirma" class="upravitelne" autocomplete="off">
+<form method="post" action="/crm/firmy/<%= company.id %>" id="formFirma" class="upravitelne" autocomplete="off" data-ares="uprava" data-ares-krome="<%= company.id %>">
 <div style="display:grid;grid-template-columns:2fr 1fr;gap:24px;align-items:start;">
   <div style="display:flex;flex-direction:column;gap:20px;">
 
@@ -94,8 +91,14 @@
 
     <!-- Identifikace -->
     <div class="card">
-      <div class="card-header"><strong>Identifikace</strong></div>
+      <div class="card-header" style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <strong>Identifikace</strong>
+        <div class="card-header-akce jen-upravy">
+          <button type="button" class="btn btn-outline btn-sm" data-ares-nacist title="Vyplní údaje podle IČO z registru ARES, uloží až Uložit">Načíst z ARES</button>
+        </div>
+      </div>
       <div class="card-body" style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+        <div class="ares-stav jen-upravy" data-ares-stav aria-live="polite" style="grid-column:1/-1"></div>
         <%# Název, typ a stav jsou v zobrazení v hlavičce stránky – tady jen v úpravách. %>
         <%- include('../../includes/pole', { pole: { label: 'Název', name: 'name', value: company.name, required: true, trida: 'jen-upravy', styl: 'grid-column:1/-1' } }) %>
         <%- include('../../includes/pole', { pole: { label: 'Typ', name: 'company_type', typ: 'select', value: company.company_type || 'Zákazník', moznosti: ['Zákazník', 'Dodavatel', 'Partner', 'Jiný'], trida: 'jen-upravy' } }) %>
@@ -107,7 +110,7 @@
         <%- include('../../includes/pole', { pole: { label: 'Datum vzniku', name: 'founded_date', typ: 'date', value: company.founded_date } }) %>
         <% if (company.ares_synced_at) { %>
         <div style="grid-column:1/-1;">
-          <div style="color:var(--text-muted);font-size:11px;">ARES naposledy synchronizován: <%= fmtD(company.ares_synced_at) %></div>
+          <div style="color:var(--text-muted);font-size:11px;">Údaje naposledy ověřeny v ARES: <%= fmtD(company.ares_synced_at) %></div>
         </div>
         <% } %>
       </div>
@@ -362,36 +365,5 @@ document.querySelectorAll('[data-modal-open]').forEach(function(b) {
     if (el) el.classList.add('open');
   });
 });
-
-async function syncAres() {
-  var ico = <%- JSON.stringify(String(company.ico || '')).replace(/</g, '\\u003c') %>;
-  if (!ico) return;
-  // Přepis nejde vrátit a prázdné údaje z ARES smažou i DIČ a spisovou značku.
-  if (!confirm('Přepsat název, adresu, DIČ a další údaje firmy daty z ARES? Původní hodnoty nejde vrátit.')) return;
-  var btn = event.target.closest('button');
-  btn.disabled = true; btn.textContent = 'Načítám…';
-  try {
-    var res  = await fetch('/api/ares/' + ico);
-    var data = await res.json();
-    if (!res.ok) { alert('ARES: ' + (data.error || 'chyba')); btn.disabled=false; btn.textContent='Sync ARES'; return; }
-    var form = document.getElementById('aresForm');
-    var set  = function(n, v) { var i=document.createElement('input'); i.type='hidden'; i.name=n; i.value=v||''; form.appendChild(i); };
-    set('name',              data.name);
-    set('ico',               data.ico);
-    set('dic',               data.dic);
-    set('address',           data.address);
-    set('city',              data.city);
-    set('zip',               data.zip);
-    set('country',           data.country);
-    set('legal_form',        data.legal_form);
-    set('founded_date',      data.founded_date || '');
-    set('registration_info', data.registration_info || '');
-    set('company_status',    data.company_status || '');
-    set('raw',               JSON.stringify(data.raw));
-    form.submit();
-  } catch(e) {
-    alert('ARES nedostupný: ' + e.message);
-    btn.disabled=false; btn.textContent='Sync ARES';
-  }
-}
 </script>
+<script src="/static/js/ares.js"></script>

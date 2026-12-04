@@ -24,7 +24,9 @@
 // v18: Finanční přehled v rámci domovské stránky (domov.css, domov.js)
 // v19: kadence expedice v nastavení e-shopu – dny jako přepínací tlačítka
 //      (components.css); podle verze je zvenku vidět nasazení migrace 056
-const CACHE_NAME = 'one-seil-v19';
+// v20: ARES ve Firmách – založení firmy z IČO a aktualizace v režimu úprav
+//      (ares.js, components.css)
+const CACHE_NAME = 'one-seil-v20';
 
 // Při instalaci – předcache jen statické assets
 self.addEventListener('install', event => {

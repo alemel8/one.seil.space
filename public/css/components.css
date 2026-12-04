@@ -647,6 +647,28 @@ table.data-table {
 .hlaska-chyba { background: var(--ton-chyba-bg); color: var(--ton-chyba-text); }
 .hlaska-info { background: var(--ton-info-bg); color: var(--ton-info-text); }
 
+/* ARES ve Firmách (public/js/ares.js): výsledek načtení pod IČO a pole, která
+   ARES přepsal nebo doplnil. Prázdný výsledek zůstává ve stránce kvůli
+   aria-live, jen není vidět. */
+.ares-stav { padding: 8px 12px; border-radius: var(--radius-sm); font-size: 12.5px; line-height: 1.5; }
+.ares-stav:empty { display: none; }
+.ares-stav a { color: inherit; font-weight: 700; }
+.ares-stav[data-ton="ok"] { background: var(--ton-ok-bg); color: var(--ton-ok-text); }
+.ares-stav[data-ton="info"] { background: var(--ton-info-bg); color: var(--ton-info-text); }
+.ares-stav[data-ton="varovani"] { background: var(--ton-varovani-bg); color: var(--ton-varovani-text); }
+.ares-stav[data-ton="chyba"] { background: var(--ton-chyba-bg); color: var(--ton-chyba-text); }
+.ares-zmena :is(.form-control, .form-select) { border-color: var(--ton-info-text); background: var(--ton-info-bg); }
+.ares-puvodni { overflow-wrap: anywhere; }
+.btn-odkaz {
+  background: none; border: 0; padding: 0; font: inherit; color: var(--primary-dark);
+  text-decoration: underline; cursor: pointer;
+}
+[data-theme="dark"] .btn-odkaz { color: var(--primary); }
+.ico-radek { display: flex; gap: 8px; }
+/* Firma s tímto IČO už v CRM je: Přidat firmu zablokované i na pohled. */
+form[data-ares] [type="submit"]:disabled { opacity: .45; cursor: not-allowed; }
+.ico-radek .form-control { flex: 1; min-width: 0; }
+
 /* Výběr řádků v seznamu: nad obsahem pod lištou aplikace. V toku stránky by po prvním
    zaškrtnutí posunula tabulku pod kurzorem a další klik by vybral jiný řádek.
    Deep Space na světlé cyan: bílá na cyan má 1,6:1. */

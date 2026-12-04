@@ -7,6 +7,8 @@ import { bezpecnyNavrat } from '../navrat.js';
 import { DRUHY_INTERAKCI, casovaOsa, dalsiKrok, interakceZFormulare, popisDruhu, smazatInterakci, splnitKrok, zapsatInterakci } from '../interakce.js';
 import { STAVY_SMLUV, TYPY_SMLUV, smlouvaZFormulare, stavSmlouvy, vypovedDo } from '../smlouvy.js';
 import { prazskeDatum } from '../prazsky-cas.js';
+import { nactiFirmu, normalizujIco, statusChyby } from '../ares.js';
+import { isAllowed } from '../access.js';
 
 const ZALOZKY_FIRMY = [
   ['zakladni', 'Základní informace'],
@@ -25,11 +27,30 @@ const ZALOZKY_KONTAKTU = [
   ['faktury', 'Faktury'],
 ];
 
+// Hlášky detailu firmy podle ?error= (adresa nese jen kód, text je tady).
+const CHYBY_DETAILU = {
+  __proto__: null,
+  'interakce-prazdna': 'Vyplňte předmět nebo popis interakce.',
+  'ico-existuje': 'Firma s tímto IČO už v CRM je, tady ji máte. Druhou jsem nezakládal.',
+};
+
+// Hlášky seznamu firem po nepovedeném založení (POST /crm/firmy/vytvorit).
+const CHYBY_SEZNAMU = {
+  __proto__: null,
+  'ico-neplatne': 'IČO nemá platnou kontrolní číslici, firma se nezaložila. Zkontrolujte, jestli v něm není překlep.',
+  'ares-nenalezeno': 'Firmu s tímto IČO se z ARES nepodařilo načíst a název nebyl vyplněný, takže se nezaložila. Vyplňte název, nebo to zkuste znovu.',
+  nazev: 'Vyplňte název firmy, nebo IČO, podle kterého se údaje načtou z ARES.',
+};
+
 /** Záložky s počtem řádků v odznaku; záložka bez počtu odznak nemá. */
 const sPocty = (seznam, pocty) => seznam.map(([klic, popisek]) => ({ klic, popisek, pocet: pocty[klic] }));
 
 export default async function crmRoutes(fastify) {
   const sql = getDb();
+
+  // Firma se stejným IČO: porovnávají se jen číslice bez nul na začátku, starší
+  // záznamy mívají IČO s mezerami („270 82 440“) nebo bez úvodních nul.
+  const stejneIco = (ico) => sql`ico <> '' AND ltrim(regexp_replace(ico, '[^0-9]', '', 'g'), '0') = ${ico.replace(/^0+/, '')}`;
 
   // Firma kontaktu: název připojené firmy, jinak text z účtu. Kontakt založený
   // v aplikaci má jen company_id, účet z e-shopu často jen company_name.
@@ -69,20 +90,50 @@ export default async function crmRoutes(fastify) {
     return reply.view('pages/crm/companies.ejs', {
       pageTitle: 'Firmy', currentPath: '/crm/firmy', user: request.user,
       companies, q, typeFilter, sourceFilter, sources, total: count, strany,
+      chyba: CHYBY_SEZNAMU[request.query.error] ?? null,
     }, { layout: 'layouts/base.ejs' });
   });
 
+  // Nová firma. S IČO se údaje doplní z ARES: co vyplnil uživatel, má přednost,
+  // prázdná pole a údaje, které formulář nemá (právní forma, spisová značka,
+  // datum vzniku, stav), dá ARES. Bez JavaScriptu tak stačí zadat jen IČO.
+  // Druhou firmu se stejným IČO nezaloží – faktury se k firmě párují přes IČO
+  // (findCrmCompanyId v routes/invoices.js) a vybraly by jen jednu z nich.
   fastify.post('/crm/firmy/vytvorit', async (request, reply) => {
     const b = request.body || {};
+    const pole = (k) => String(b[k] ?? '').trim();
+    let ico = '';
+    if (pole('ico')) {
+      ico = normalizujIco(b.ico);
+      if (!ico) return reply.redirect('/crm/firmy?error=ico-neplatne');
+      const [existujici] = await sql`SELECT id FROM crm_companies WHERE ${stejneIco(ico)} ORDER BY created_at, id LIMIT 1`;
+      if (existujici) return reply.redirect(`/crm/firmy/${existujici.id}?error=ico-existuje`);
+    }
+    let ares = null;
+    if (ico) {
+      try { ares = await nactiFirmu(ico); }
+      catch (err) { request.log.warn({ err, ico }, 'ARES při založení firmy'); }
+    }
+    const z = ares?.udaje ?? {};
+    const name = pole('name') || z.name || '';
+    if (!name) return reply.redirect(`/crm/firmy?error=${ico ? 'ares-nenalezeno' : 'nazev'}`);
+    const id = generateId();
     await sql`
-      INSERT INTO crm_companies (id, name, company_type, country, city, email, phone, website, notes, created_by, modified_by)
-      VALUES (${generateId()}, ${(b.name||'').trim()}, ${b.company_type||'Zákazník'},
-              ${(b.country||'').trim()}, ${(b.city||'').trim()},
-              ${(b.email||'').trim()}, ${(b.phone||'').trim()},
-              ${(b.website||'').trim()}, ${(b.notes||'').trim()},
-              ${request.user?.id || null}, ${request.user?.id || null})
+      INSERT INTO crm_companies ${sql({
+        id, name, company_type: b.company_type || 'Zákazník', ico,
+        dic: pole('dic') || z.dic || '',
+        address: pole('address') || z.address || '',
+        city: pole('city') || z.city || '',
+        zip: pole('zip') || z.zip || '',
+        country: pole('country') || z.country || '',
+        email: pole('email'), phone: pole('phone'), website: pole('website'), notes: pole('notes'),
+        legal_form: z.legal_form || '', founded_date: z.founded_date || null,
+        registration_info: z.registration_info || '', company_status: z.company_status || '',
+        ares_data: ares ? sql.json(ares.raw) : null, ares_synced_at: ares ? new Date() : null,
+        created_by: request.user?.id || null, modified_by: request.user?.id || null,
+      })}
     `;
-    return reply.redirect('/crm/firmy');
+    return reply.redirect(`/crm/firmy/${id}?saved=1`);
   });
 
   fastify.get('/crm/firmy/:id', async (request, reply) => {
@@ -172,8 +223,7 @@ export default async function crmRoutes(fastify) {
       pageTitle: company.name, currentPath: '/crm/firmy', user: request.user,
       company, contacts, orders, invoices, contracts, stats, strany,
       creator, editor, projects, osa, krok, DRUHY_INTERAKCI, popisDruhu,
-      chyba: request.query.error === 'interakce-prazdna' ? 'Vyplňte předmět nebo popis interakce.' : null,
-      aresUpdated: request.query.ares === '1',
+      chyba: CHYBY_DETAILU[request.query.error] ?? null,
       saved: request.query.saved === '1',
       tab,
       zalozky: sPocty(ZALOZKY_FIRMY, {
@@ -184,13 +234,25 @@ export default async function crmRoutes(fastify) {
     }, { layout: 'layouts/base.ejs' });
   });
 
+  // Úprava firmy z formuláře Základní informace. Platné IČO se uloží na osm
+  // číslic, aby sedělo párování faktur přes IČO; neplatné zůstane, jak je
+  // (zahraniční identifikátor). ?ares=IČO přidá public/js/ares.js do adresy
+  // formuláře, když pole vyplnil z ARES: pak se k firmě zapíše i datum ověření
+  // a záznam ARES – jen pokud IČO ve formuláři je pořád to načtené.
   fastify.post('/crm/firmy/:id', async (request, reply) => {
     const b = request.body || {};
+    const ico = normalizujIco(b.ico) || (b.ico || '').trim();
+    const aresIco = normalizujIco(request.query.ares);
+    let ares = null;
+    if (aresIco && aresIco === ico) {
+      try { ares = await nactiFirmu(aresIco); }
+      catch (err) { request.log.warn({ err, ico }, 'ARES při uložení firmy'); }
+    }
     await sql`
       UPDATE crm_companies SET
         name              = ${(b.name             ||'').trim()},
         company_type      = ${b.company_type      ||'Zákazník'},
-        ico               = ${(b.ico              ||'').trim()},
+        ico               = ${ico},
         dic               = ${(b.dic              ||'').trim()},
         country           = ${(b.country          ||'').trim()},
         city              = ${(b.city             ||'').trim()},
@@ -204,6 +266,8 @@ export default async function crmRoutes(fastify) {
         founded_date      = ${b.founded_date      || null},
         registration_info = ${(b.registration_info||'').trim()},
         company_status    = ${(b.company_status   ||'').trim()},
+        ares_data         = ${ares ? sql.json(ares.raw) : sql`ares_data`},
+        ares_synced_at    = ${ares ? sql`NOW()` : sql`ares_synced_at`},
         modified_by       = ${request.user?.id    || null},
         modified_at       = NOW()
       WHERE id = ${request.params.id}
@@ -453,110 +517,28 @@ export default async function crmRoutes(fastify) {
     return reply.redirect(bezpecnyNavrat(request.body?.returnTo, zpet));
   });
 
-  // ── ARES: načtení dat firmy dle IČO ──────────────────────────
-
-  const LEGAL_FORMS = {
-    '101': 'Fyzická osoba – podnikatel (OSVČ)',
-    '104': 'Zemědělský podnikatel',
-    '105': 'Veřejná obchodní společnost (v.o.s.)',
-    '106': 'Komanditní společnost (k.s.)',
-    '111': 'Akciová společnost (stará)',
-    '112': 'Společnost s ručením omezeným (s.r.o.)',
-    '113': 'Komanditní spol. na akciích',
-    '118': 'Evropská společnost (SE)',
-    '121': 'Akciová společnost (a.s.)',
-    '141': 'Obecně prospěšná společnost',
-    '145': 'Fundace',
-    '151': 'Nadace',
-    '161': 'Spolek',
-    '205': 'Bytové družstvo',
-    '211': 'Státní podnik',
-    '231': 'Příspěvková organizace',
-    '301': 'Příspěvková organizace (státní)',
-    '325': 'Organizační složka státu',
-    '421': 'Obec',
-    '422': 'Město',
-  };
-
+  // ── ARES: údaje firmy podle IČO (src/ares.js) ─────────────────
+  // Volá formulář nové firmy, režim úprav firmy (public/js/ares.js) a nová
+  // přijatá faktura (dodavatel). Klíče odpovědi jsou sloupce crm_companies.
+  // vCrm jsou firmy, které už IČO mají – jen pro toho, kdo smí do Firem;
+  // ?krome= vynechá firmu, kterou uživatel právě upravuje.
   fastify.get('/api/ares/:ico', async (request, reply) => {
-    const ico = request.params.ico.replace(/\D/g, '');
-    if (ico.length < 6 || ico.length > 8) return reply.code(400).send({ error: 'Neplatné IČO' });
-    const ico8 = ico.padStart(8, '0');
-
+    let udaje;
     try {
-      const res = await fetch(`https://ares.gov.cz/ekonomicke-subjekty-v-be/rest/ekonomicke-subjekty/${ico8}`, {
-        headers: { Accept: 'application/json' },
-        signal: AbortSignal.timeout(10000),
-      });
-      if (res.status === 404) return reply.code(404).send({ error: 'Subjekt nenalezen v ARES' });
-      if (!res.ok) return reply.code(502).send({ error: `ARES API chyba: ${res.status}` });
-
-      const data = await res.json();
-      const addr = data.sidlo || {};
-
-      // Sestavení ulice
-      const streetNum = addr.cisloDomovni
-        ? `${addr.cisloDomovni}${addr.cisloOrientacni ? '/' + addr.cisloOrientacni : ''}`
-        : '';
-      const street = [addr.nazevUlice, streetNum].filter(Boolean).join(' ');
-
-      // Spisová značka z dalšíUdaje
-      let registrationInfo = '';
-      for (const item of data.dalsiUdaje || []) {
-        if (item.spisovaZnacka) {
-          registrationInfo = item.spisovaZnacka;
-          break;
-        }
-      }
-
-      // Stav subjektu
-      const companyStatus = data.seznamRegistraci?.stavZdrojeVr === 'AKTIVNI'
-        ? 'Aktivní'
-        : data.seznamRegistraci?.stavZdrojeRos === 'AKTIVNI' ? 'Aktivní' : 'Neaktivní';
-
-      return reply.send({
-        ico:              data.ico,
-        dic:              data.dic || '',
-        name:             data.obchodniJmeno || '',
-        address:          street,
-        city:             addr.nazevObce || '',
-        zip:              addr.psc ? String(addr.psc) : '',
-        country:          addr.nazevStatu || 'Česká republika',
-        country_code:     addr.kodStatu || 'CZ',
-        legal_form:       LEGAL_FORMS[data.pravniForma] || data.pravniForma || '',
-        founded_date:     data.datumVzniku || null,
-        registration_info: registrationInfo,
-        company_status:   companyStatus,
-        raw:              data,
-      });
+      ({ udaje } = await nactiFirmu(request.params.ico));
     } catch (err) {
-      return reply.code(502).send({ error: `ARES nedostupný: ${err.message}` });
+      if (!err?.kod) throw err;
+      return reply.code(statusChyby(err)).send({ error: err.message });
     }
-  });
-
-  // Uložení ARES dat na firmu
-  fastify.post('/crm/firmy/:id/ares', async (request, reply) => {
-    const b = request.body || {};
-    await sql`
-      UPDATE crm_companies SET
-        name              = ${(b.name             ||'').trim()},
-        ico               = ${(b.ico              ||'').trim()},
-        dic               = ${(b.dic              ||'').trim()},
-        address           = ${(b.address          ||'').trim()},
-        city              = ${(b.city             ||'').trim()},
-        zip               = ${(b.zip              ||'').trim()},
-        country           = ${(b.country          ||'').trim()},
-        legal_form        = ${(b.legal_form       ||'').trim()},
-        founded_date      = ${b.founded_date || null},
-        registration_info = ${(b.registration_info||'').trim()},
-        company_status    = ${(b.company_status   ||'').trim()},
-        ares_data         = ${b.raw ? JSON.stringify(b.raw) : sql`ares_data`}::jsonb,
-        ares_synced_at    = NOW(),
-        modified_by       = ${request.user?.id || null},
-        modified_at       = NOW()
-      WHERE id = ${request.params.id}
-    `;
-    return reply.redirect(`/crm/firmy/${request.params.id}?ares=1`);
+    let vCrm = [];
+    if (isAllowed(request.user, 'crm.firmy')) {
+      const krome = parametr(request.query.krome);
+      vCrm = await sql`
+        SELECT id, name FROM crm_companies
+         WHERE ${stejneIco(udaje.ico)} ${krome ? sql`AND id <> ${krome}` : sql``}
+         ORDER BY created_at, id LIMIT 5`;
+    }
+    return reply.send({ ...udaje, vCrm });
   });
 
   fastify.post('/crm/kontakty/:id', async (request, reply) => {

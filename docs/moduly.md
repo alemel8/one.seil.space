@@ -499,10 +499,10 @@ pod náhledem.
 |---|---|
 | `GET /crm/firmy` | Seznam firem |
 | `GET /crm/firmy/:id` | Detail firmy (kontakty, objednávky, faktury) |
-| `POST /crm/firmy/vytvorit` | Nová firma |
-| `POST /crm/firmy/:id` | Úprava firmy (celý řádek, formulář záznamu na záložce Základní informace) |
+| `POST /crm/firmy/vytvorit` | Nová firma; s IČO doplní zbytek z ARES, druhou firmu se stejným IČO nezaloží |
+| `POST /crm/firmy/:id` | Úprava firmy (celý řádek, formulář záznamu na záložce Základní informace); `?ares=IČO` zapíše datum ověření v ARES |
 | `POST /crm/firmy/:id/poznamky` | Jen poznámky – formulář na záložce Poznámky, zbytek řádku nechává |
-| `POST /crm/firmy/:id/ares` | Sync dat z ARES (obchodní rejstřík) |
+| `GET /api/ares/:ico` | Údaje firmy z ARES (klíče = sloupce `crm_companies`) a firmy v CRM se stejným IČO (`vCrm`, jen s právem Firmy) |
 | `GET /crm/kontakty` | Seznam kontaktů |
 | `GET /crm/kontakty/:id` | Detail kontaktu |
 | `POST /crm/kontakty/vytvorit` | Nový kontakt |
@@ -511,6 +511,31 @@ pod náhledem.
 | `POST /crm/firmy/:id/interakce/:iid/splneno` · `/smazat` | Další krok hotový / smazat interakci (jen v rámci firmy z adresy) |
 
 Typy firem: Zákazník, Dodavatel, Partner, Jiný. Každý kontakt může mít marketing consent per e-shop.
+
+### ARES (`src/ares.js`, `public/js/ares.js`)
+
+Údaje firmy podle IČO z registru ARES. Základní záznam dává název, sídlo,
+DIČ (u člena skupiny pro DPH DIČ skupiny), právní formu a datum vzniku,
+spisovou značku jen výpis z obchodního rejstříku (druhý dotaz, jen u firmy
+zapsané v OR). Názvy právních forem jsou v číselníku ARES, server je drží den
+v paměti. Adresa: v Praze obvod („Praha 7“), v obci bez ulic část obce před
+číslem, PSČ „170 00“. IČO se před dotazem ověří kontrolní číslicí, platné se
+ukládá na osm číslic (párování faktur přes IČO). Do `ares_data` jde jen
+základní záznam, výpis z OR nese osobní údaje statutárů a neukládá se.
+
+- **Přidat firmu** (dialog v seznamu): kurzor stojí v IČO, po osmi číslicích
+  se název, DIČ a sídlo načtou samy. Firma s tímto IČO už v CRM → dialog
+  odkáže na ni a zakládání zablokuje. Server při založení načte ARES znovu:
+  co uživatel vyplnil, má přednost, prázdná pole a právní formu, spisovou
+  značku, datum vzniku a stav doplní ARES. Bez JavaScriptu stačí jen IČO.
+- **Aktualizovat z ARES** (hlavička detailu, jen u firmy s IČO) otevře režim
+  úprav a pole vyplní z ARES; v úpravách totéž umí „Načíst z ARES“ v kartě
+  Identifikace (i pro právě zapsané IČO). Přepsané pole je zvýrazněné
+  s „Dříve: …“ a tlačítkem Ponechat, prázdný údaj z ARES nic nemaže. Ukládá
+  se až Uložit; formulář pak míří na `?ares=IČO` a server zapíše datum ověření,
+  jen když IČO ve formuláři je pořád to načtené.
+- Testy: `test/ares.test.js` bez sítě, `test/crm-ares.test.js` proti serveru
+  s napodobeninou ARES (`ARES_URL` na serveru, `TEST_ARES_PORT` v testu).
 
 Detail firmy má záložky Základní informace, **Projekty** (projekty firmy s počtem
 aplikací, aktivních šablon a otevřených úkolů, formulář pro nový projekt),
@@ -1266,11 +1291,11 @@ Jak to drží pohromadě:
   Text chyby určuje mapa v routě nebo šabloně, adresa nese jen kód: odkaz by
   jinak mohl přihlášenému podstrčit vymyšlenou zprávu.
 - **Pojistka proti dvojkliku.** Přepnutí režimu vymění tlačítka: pod tužkou
-  leží po otevření Uložit, pod Zrušit po zavření třeba Sync ARES. Druhý klik
+  leží po otevření Uložit, pod Zrušit po zavření třeba Aktualizovat z ARES. Druhý klik
   dvojkliku (`e.detail >= 2`) do sekundy po přepnutí skript zahodí. Uložit navíc
   první půlsekundu po otevření nereaguje vůbec, protože telefon dvě klepnutí
-  za dvojklik počítat nemusí. Podržený Enter formulář neodešle. Sync ARES se před
-  přepisem zeptá a v úpravách je skrytý. Testy proto po tužce čekají přes
+  za dvojklik počítat nemusí. Podržený Enter formulář neodešle. Aktualizovat
+  z ARES jen vyplní úpravy, uloží až Uložit. Testy proto po tužce čekají přes
   půl sekundy, než kliknou na Uložit.
 - **Zpět po uložení.** Prohlížeč může po Zpět ukázat stránku z paměti (bfcache)
   se starými výchozími hodnotami a další Uložit by uloženou změnu potichu vrátilo.

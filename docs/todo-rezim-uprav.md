@@ -40,5 +40,5 @@ Testy projektu běží v Chromiu přes Puppeteer. Kontrola při Uložit je jedno
 ověřená i ve Firefoxu a WebKitu přes Playwright. Skutečné Safari ani telefon ověřené
 nejsou, před větší vlnou úprav z mobilu vyzkoušet cizí Storno na iPhonu. Týká se to
 hlavně počítání dvojkliku (`e.detail`) na dotykovém displeji
-a dialogu `beforeunload`, který iOS Safari nemusí ukázat. Záchranou proti přepisu
-z ARES je i bez toho dotaz před synchronizací.
+a dialogu `beforeunload`, který iOS Safari nemusí ukázat. Údaje z ARES se bez
+Uložit nezapíšou, takže omylem spuštěné načtení stačí zrušit.
