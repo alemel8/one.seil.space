@@ -416,7 +416,7 @@ export function poptavkaZApi(telo) {
       continue;
     }
     celkem += buf.length;
-    prilohy.push({ buf, mime, originalName: nazev, category: 'predloha' });
+    prilohy.push({ buf, mime, originalName: nazev, category: 'predloha', bezeZmeny: true });
   }
 
   return { data, prilohy, upozorneni, externiId };
@@ -532,7 +532,9 @@ async function smazSoubory(ulozene) {
  * data: výstup normalizujPoptavku() doplněný o shopId, zdroj, externiId,
  *       airtableId, prijatoAt, případně stav, smazatPo, zhotovitel,
  *       nabidkaPlatiDo, poznamkaObsluhy (import), udalost (text první události).
- * prilohy: [{ buf, mime, originalName, category, airtableId }]
+ * prilohy: [{ buf, mime, originalName, category, airtableId, bezeZmeny }]
+ *          bezeZmeny: soubor z API e-shopu a z importu se uloží, jak přišel (typ
+ *          je ověřený podle prvních bajtů); ruční nahrání se zmenšuje jako doklady.
  *
  * Vrací { id, cislo, stav, nova }. nova: false = poptávka s tímtéž klíčem už
  * byla uložená a vrací se ta (bez nového čísla, bez nových souborů).
@@ -548,7 +550,7 @@ export async function zalozPoptavku(sql, data, { prilohy = [], uzivatelId = null
   const ulozene = [];
   try {
     for (const p of prilohy) {
-      const saved = await saveAttachment(p.buf, p.mime, `poptavka-${randomBytes(8).toString('hex')}`, { log, archive: false });
+      const saved = await saveAttachment(p.buf, p.mime, `poptavka-${randomBytes(8).toString('hex')}`, { log, archive: p.bezeZmeny === true });
       ulozene.push({
         ...saved,
         sha: createHash('sha256').update(p.buf).digest('hex'),

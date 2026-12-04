@@ -20,7 +20,7 @@ import postgres from 'postgres';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi } from './pomocnici/server.js';
 import { poptavkaZApi, API_PRILOHY, LIMITY } from '../src/poptavky.js';
 import { prijemciPushe } from '../src/push.js';
-import { MEDIA_DIR, deleteAttachment } from '../src/attachments.js';
+import { MEDIA_DIR, compressImage, deleteAttachment } from '../src/attachments.js';
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 const JPEG = Buffer.concat([Buffer.from([0xFF, 0xD8, 0xFF, 0xE0]), Buffer.alloc(60, 1)]);
@@ -297,6 +297,24 @@ describe('POST /api/eshop/poptavky', { skip: PRESKOCIT }, () => {
     assert.deepEqual(znovu.body, { id, cislo, stav: 'nova', adresa: `/ucetnictvi/poptavky/${id}`, upozorneni: [] });
     assert.equal(await pocet(dilna), 1);
     assert.deepEqual(souboryS(obsah), [prilohy[0].path], 'opakování nenechá na disku další soubor');
+  });
+
+  test('fotka JPEG se uloží beze změny, i když by ji zmenšování dokladů přeuložilo', async () => {
+    const sharp = (await import('sharp').catch(() => null))?.default;
+    if (!sharp) return; // bez sharpu se nezmenšuje nic, není co ověřit
+    const barva = () => crypto.randomInt(256); // jiný obsah než soubory souběžných běhů
+    const obsah = await sharp({ create: { width: 400, height: 300, channels: 3, background: { r: barva(), g: barva(), b: barva() } } })
+      .jpeg({ quality: 100 }).toBuffer();
+    assert.ok((await compressImage(obsah, 'image/jpeg')).compressed, 'fixtura: ruční nahrání by ji přeuložilo menší');
+    const res = await posli(dilna.klic, {
+      externiId: crypto.randomUUID(), zakaznik: { telefon: '603000222' },
+      prilohy: [{ nazev: 'predloha.jpg', obsahBase64: b64(obsah) }],
+    });
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    const [priloha] = await sql`SELECT path, mime, size, sha256 FROM attachments WHERE poptavka_id = ${res.body.id}`;
+    assert.deepEqual([priloha.mime, priloha.size], ['image/jpeg', obsah.length]);
+    assert.equal(priloha.sha256, crypto.createHash('sha256').update(obsah).digest('hex'));
+    assert.deepEqual(souboryS(obsah), [priloha.path], 'na disku přesně poslané bajty');
   });
 
   test('souběžně se stejným klíčem jedna poptávka a jeden soubor', async () => {
