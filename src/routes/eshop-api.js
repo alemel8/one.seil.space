@@ -25,6 +25,10 @@
  *
  * Navíc proti Toneráčku je jen POST /api/eshop/poptavky (Účetnictví →
  * Poptávky, src/poptavky.js); Toneráček poptávky neposílá.
+ *
+ * Číslo objednávky, CRM a zálohovku odsud bere i převod poptávky na
+ * objednávku (src/poptavky-objednavka.js), jediná objednávka e-shopu, která
+ * vzniká v administraci. Proto jsou ty tři funkce exportované.
  */
 
 import { getDb, generateId } from '../db.js';
@@ -145,7 +149,7 @@ async function doplnPrazdneUdaje(sql, contactId, hodnoty) {
  * přihlásí řádkem v crm_contact_shops s výslovným is_registered = FALSE
  * (výchozí hodnota sloupce je TRUE).
  */
-async function upsertCustomerToCRM(sql, shop, { email, firstName, lastName, company, phone, city, country }) {
+export async function upsertCustomerToCRM(sql, shop, { email, firstName, lastName, company, phone, city, country }) {
   if (!email) return { contactId: null, companyId: null };
   const source = shop.name;
 
@@ -232,21 +236,28 @@ async function renderProformaPdf(sql, proforma) {
 /**
  * Vystaví zálohovou fakturu a – dokud SHOP_SENDS_PAYMENT_EMAIL není zapnuté –
  * ji i odešle. Přepínač je globální a platí pro všechny e-shopy stejně
- * (viz issueProformaForOrder v routes/toneracek.js).
+ * (viz issueProformaForOrder v routes/toneracek.js). `poslatVzdy` ho obejde:
+ * objednávku z poptávky zakládá administrace, e-shop o ní neví a platební
+ * e-mail by jinak zákazníkovi nikdo neposlal.
+ *
+ * Chyba se jen zaloguje. Vrací { proforma, odeslano, chyba } pro volajícího,
+ * který chce výsledek ukázat; API ho nečte.
  */
-async function issueProformaForOrder(sql, log, orderId) {
+export async function issueProformaForOrder(sql, log, orderId, { poslatVzdy = false } = {}) {
+  let proforma = null;
+  const vysledek = (odeslano = false, chyba = null) => ({ proforma, odeslano, chyba });
   try {
     const [order] = await sql`SELECT * FROM shop_orders WHERE id = ${orderId}`;
-    if (!order) return;
+    if (!order) return vysledek();
 
     const alreadyIssued = await sql`
       SELECT id FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'proforma' LIMIT 1
     `;
-    const proforma = await ensureProformaForOrder(sql, order);
-    if (alreadyIssued.length) return;
+    proforma = await ensureProformaForOrder(sql, order);
+    if (alreadyIssued.length) return vysledek();
 
-    if (process.env.SHOP_SENDS_PAYMENT_EMAIL === '1') return;
-    if (!order.email) return;
+    if (process.env.SHOP_SENDS_PAYMENT_EMAIL === '1' && !poslatVzdy) return vysledek();
+    if (!order.email) return vysledek();
 
     const { sendInvoiceEmail } = await import('../email.js');
     const { paymentVs } = await import('../series-format.js');
@@ -266,14 +277,16 @@ async function issueProformaForOrder(sql, log, orderId) {
         dueDate: ceskeDatum(proforma.due_date),
       },
     });
+    return vysledek(true);
   } catch (err) {
     log.error({ err }, 'Chyba při vystavení/odeslání zálohové faktury');
+    return vysledek(false, err);
   }
 }
 
 // ── Číslo objednávky (kopie z routes/toneracek.js) ─────────────
 
-async function prideleneCisloObjednavky(sql, shopId) {
+export async function prideleneCisloObjednavky(sql, shopId) {
   const [orderSeries] = await sql`
     SELECT * FROM invoice_number_series
     WHERE shop_id = ${shopId} AND entity_type = 'objednavka' AND active = TRUE

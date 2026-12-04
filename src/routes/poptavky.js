@@ -1,13 +1,15 @@
 // Poptávky v Účetnictví: seznam, ruční založení, detail s úpravami, řádky
-// nabídky a jejich odeslání e-mailem, přílohy, vazba na kontakt v CRM a smazání.
+// nabídky a jejich odeslání e-mailem, převod na objednávku e-shopu, přílohy,
+// vazba na kontakt v CRM a smazání.
 //
 // Jádro (stavy, založení, dotazy seznamu a detailu) je v src/poptavky.js:
 // sdílí ho API e-shopů, veřejný formulář statických stránek i import
 // z Airtable. Tady je jen to, co patří k obrazovkám administrace.
 //
 // Právo hlídá strážce matice podle cesty (ucetnictvi.poptavky), routa
-// sama nic nekontroluje. Výjimka je hledání kontaktu v CRM: jména a e-maily
-// kontaktů ukáže jen tomu, kdo smí do CRM.
+// sama nic nekontroluje. Výjimky: hledání kontaktu v CRM (jména a e-maily
+// kontaktů ukáže jen tomu, kdo smí do CRM) a převod na objednávku (jen
+// s právem k Přijatým objednávkám).
 
 import { randomBytes } from 'node:crypto';
 import { getDb } from '../db.js';
@@ -26,6 +28,10 @@ import {
   radek, typSouboru,
 } from '../poptavky.js';
 import { PREKAZKY_NABIDKY, nahledNabidky, odeslatNabidku, odesilatelNabidky, prekazkaNabidky } from '../poptavky-nabidka.js';
+import {
+  PLATBY_OBJEDNAVKY, PREKAZKY_OBJEDNAVKY, objednavkaZPoptavky, prekazkaObjednavky, udajeObjednavkyZFormulare,
+  vychoziUdajeObjednavky,
+} from '../poptavky-objednavka.js';
 
 export const CESTA = '/ucetnictvi/poptavky';
 
@@ -61,7 +67,28 @@ const CHYBY = {
   nabidkaOdeslani: 'Nabídka neodešla, důvod je v historii poptávky. Zkuste to znovu, nebo zákazníkovi napište sami.',
   soubor: 'Vyberte aspoň jeden soubor.',
   kontaktCrm: 'Vybraný kontakt v CRM už neexistuje.',
+  // Převod na objednávku: kódy z udajeObjednavkyZFormulare() a překážky (src/poptavky-objednavka.js).
+  ...Object.fromEntries(Object.entries({
+    jmeno: 'Vyplňte jméno i příjmení zákazníka, Zásilkovna bez nich balík nepřijme.',
+    email: 'Vyplňte platný e-mail zákazníka: přijde na něj zálohová faktura a e-shop podle něj podá balík.',
+    ico: 'IČO neprošlo kontrolou (osm číslic s kontrolní číslicí).',
+    misto: 'Vyplňte výdejní místo Zásilkovny: číslo (ID) i název. Na detailu objednávky se už doplnit nedá.',
+    platba: 'Vyberte platbu převodem, nebo dobírkou.',
+    dlouhe: 'Některý údaj objednávky je příliš dlouhý.',
+    ...PREKAZKY_OBJEDNAVKY,
+  }).map(([kod, text]) => [`objednavka-${kod}`, text])),
 };
+
+/**
+ * Hláška, ke které stránka skočí na kartu (#nabidka, #objednavka), se ukáže
+ * v té kartě, ne nahoře: nahoře by ji po skoku nikdo neviděl.
+ */
+function kartaHlasky(query) {
+  const kod = parametr(query.error) || parametr(query.saved);
+  if (kod.startsWith('objednavka-')) return 'objednavka';
+  if (['nabidkaEmail', 'nabidkaRadky', 'nabidkaBrzy', 'nabidkaOdeslani', 'odeslano'].includes(kod)) return 'nabidka';
+  return null;
+}
 
 // Pořadí, ve kterém se chyby z normalizujPoptavku() hlásí (ukáže se jedna).
 const PORADI_CHYB = ['jmeno', 'kontakt', 'email', 'ico', 'dlouhe', 'polozky'];
@@ -337,6 +364,7 @@ export default async function poptavkyRoutes(fastify) {
     const eshop = vsechny.find(e => e.id === p.shop_id) ?? null;
     // Za koho nabídka odejde, ukazuje se u tlačítka (s objednávkou se už neposílá).
     const odesilatel = p.shop_order_id ? null : await odesilatelNabidky(sql, p);
+    const smiObjednavku = request.user.can('ucetnictvi.objednavky');
 
     return reply.view('pages/accounting/poptavka.ejs', {
       pageTitle: `Poptávka ${p.cislo}`, currentPath: CESTA,
@@ -353,6 +381,10 @@ export default async function poptavkyRoutes(fastify) {
       rezimUprav: rezimUprav(request.query),
       rezimNabidky: request.query.upravit === 'nabidka' && !p.shop_order_id,
       odesilatel, prekazkaNabidky: prekazkaNabidky(p, data.polozky),
+      kartaHlasky: kartaHlasky(request.query),
+      smiObjednavku, PREKAZKY_OBJEDNAVKY, PLATBY_OBJEDNAVKY,
+      prekazkaObjednavky: smiObjednavku ? await prekazkaObjednavky(p, data.polozky, eshop) : null,
+      objednavkaVychozi: vychoziUdajeObjednavky(p),
     }, { layout: 'layouts/base.ejs' });
   });
 
@@ -505,6 +537,25 @@ export default async function poptavkyRoutes(fastify) {
       return reply.redirect(adresa(id, `error=${kod}`) + '#nabidka');
     }
     return reply.redirect(adresa(id, 'saved=odeslano') + '#nabidka');
+  });
+
+  // ── Převod na objednávku e-shopu ─────────────────────────────
+  // Po založení rovnou na detail objednávky. Dvojklik: druhý požadavek
+  // počká na zámek poptávky, najde objednávku a přesměruje na ni taky.
+  fastify.post('/ucetnictvi/poptavky/:id/objednavka', async (request, reply) => {
+    const id = request.params.id;
+    if (!request.user.can('ucetnictvi.objednavky')) {
+      return reply.code(403).send('Objednávku z poptávky vytvoří jen ten, kdo má přístup k Přijatým objednávkám.');
+    }
+    const { udaje, chyba } = udajeObjednavkyZFormulare(request.body || {});
+    if (chyba) return reply.redirect(adresa(id, `error=objednavka-${chyba}`) + '#objednavka');
+
+    const vysledek = await objednavkaZPoptavky(sql, id, udaje, { uzivatelId: request.user.id, log: request.log });
+    if (vysledek.nenalezena) return reply.code(404).send('Poptávka nenalezena');
+    if (vysledek.chyba === 'objednavka') return reply.redirect(`/ucetnictvi/objednavky/${encodeURIComponent(vysledek.orderId)}`);
+    if (vysledek.chyba) return reply.redirect(adresa(id, `error=objednavka-${vysledek.chyba}`) + '#objednavka');
+    const prevod = vysledek.upozorneni.length ? vysledek.upozorneni.join(',') : 'ok';
+    return reply.redirect(`/ucetnictvi/objednavky/${encodeURIComponent(vysledek.orderId)}?prevod=${prevod}`);
   });
 
   // ── Vazba na kontakt v CRM ───────────────────────────────────

@@ -48,6 +48,7 @@
     <p style="margin-top:4px;font-size:13px;color:var(--text-muted);">
       <%= new Date(order.created_at).toLocaleString('cs-CZ') %>
       <% if (cisloFaktury) { %>&nbsp;·&nbsp;Faktura <%= cisloFaktury %><% } %>
+      <% if (zPoptavky) { %>&nbsp;·&nbsp;Z poptávky <a href="/ucetnictvi/poptavky/<%= encodeURIComponent(zPoptavky.id) %>" class="mono" style="color:var(--link);"><%= zPoptavky.cislo %></a><% } %>
     </p>
   </div>
 </div>
@@ -55,6 +56,11 @@
 <% if (typeof saved !== 'undefined' && saved) { %>
 <div class="hlaska hlaska-ok">✓ Uloženo</div>
 <% } %>
+
+<%# Výsledek převodu poptávky na objednávku (kódy z adresy, texty z routy). %>
+<% prevod.forEach(function (kod) { const [ton, text] = VYSLEDKY_PREVODU[kod]; %>
+<div class="hlaska hlaska-<%= ton %>" role="<%= ton === 'ok' ? 'status' : 'alert' %>"><%= ton === 'ok' ? '✓ ' : '⚠ ' %><%= text %></div>
+<% }) %>
 
 <%# Výsledek „Odeslat do skladu“ – čte se z databáze, ne z URL. %>
 <% if (expedice) { %>

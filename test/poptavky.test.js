@@ -25,6 +25,7 @@ import {
   zalozPoptavku,
 } from '../src/poptavky.js';
 import { radkyNabidky, eshopLzeMenit, JAZYKY } from '../src/routes/poptavky.js';
+import { PLATBY_OBJEDNAVKY, PREKAZKY_OBJEDNAVKY, vychoziUdajeObjednavky } from '../src/poptavky-objednavka.js';
 import { MEDIA_DIR, deleteAttachment } from '../src/attachments.js';
 import { sVzhledem } from '../src/eshop-vzhled.js';
 import { strankovani } from '../src/strankovani.js';
@@ -217,7 +218,9 @@ function detail({ poptavka: p = {}, ...prepis } = {}) {
     nelzeSmazat: radek.shop_order_id ? 'objednávka' : null, chybaSmazani: null, ulozeno: null, error: null,
     rezimUprav: false, rezimNabidky: false,
     odesilatel: radek.shop_order_id ? null : { jmeno: 'Dílna Vlněnka', from: 'Dílna Vlněnka <noreply@dilna.example.invalid>', duvod: '' },
-    prekazkaNabidky: null,
+    prekazkaNabidky: null, kartaHlasky: null,
+    smiObjednavku: true, PREKAZKY_OBJEDNAVKY, PLATBY_OBJEDNAVKY, prekazkaObjednavky: null,
+    objednavkaVychozi: vychoziUdajeObjednavky(radek),
     ...prepis,
   });
 }

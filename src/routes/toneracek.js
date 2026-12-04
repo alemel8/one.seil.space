@@ -62,6 +62,16 @@ const PAYMENT_LABELS = {
   cod: 'Dobírka',
 };
 
+// Výsledek převodu poptávky na objednávku: ?prevod= po přesměrování
+// z POST /ucetnictvi/poptavky/:id/objednavka. V adrese jen kódy, texty jsou tady.
+const VYSLEDKY_PREVODU = Object.freeze({
+  __proto__: null,
+  ok: ['ok', 'Objednávka vytvořena z poptávky.'],
+  crm: ['varovani', 'Objednávka je vytvořená, ale zápis zákazníka do CRM se nepovedl. Kontakt přiřaďte ručně.'],
+  zalohovka: ['chyba', 'Objednávka je vytvořená, ale zálohovou fakturu se nepodařilo vystavit. Vystavte ji tlačítkem v kartě Faktura.'],
+  zalohovkaEmail: ['varovani', 'Zálohová faktura je vystavená, ale e-mail zákazníkovi neodešel. Pošlete ji z detailu faktury.'],
+});
+
 // ── CRM upsert zákazníka ──────────────────────────────────────
 
 async function upsertCustomerToCRM(sql, { email, firstName, lastName, company, phone, city, country, isRegistered, source = SOURCE }) {
@@ -990,6 +1000,15 @@ export default async function toneracekRoutes(fastify) {
           SELECT * FROM warehouse_dispatches
           WHERE id = ${parseInt(request.query.expedice, 10) || 0} AND order_id = ${order.id}`
       : [];
+    // Poptávka, ze které objednávka vznikla (Účetnictví → Poptávky,
+    // src/poptavky-objednavka.js); odkaz i výsledek převodu jen s právem.
+    const smiPoptavky  = request.user.can('ucetnictvi.poptavky');
+    const [zPoptavky]  = smiPoptavky
+      ? await sql`SELECT id, cislo FROM poptavky WHERE shop_order_id = ${order.id} LIMIT 1`
+      : [];
+    const prevod       = zPoptavky
+      ? String(request.query.prevod || '').split(',').filter(k => VYSLEDKY_PREVODU[k]).slice(0, 4)
+      : [];
 
     return reply.view('pages/toneracek/order-detail.ejs', {
       pageTitle: `Objednávka #${order.order_number}`,
@@ -1002,6 +1021,7 @@ export default async function toneracekRoutes(fastify) {
       rucneOdeslano: Boolean(order.warehouse_sent_by) || beh?.kind === 'rucni',
       expedice: expedice || null, kadence: kadenceProUi(shop),
       sledovani: sledovaniZasilky(order, { maFakturu: Boolean(invoice) }),
+      zPoptavky: zPoptavky || null, prevod, VYSLEDKY_PREVODU,
     }, { layout: 'layouts/base.ejs' });
   });
 
