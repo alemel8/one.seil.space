@@ -107,7 +107,7 @@ export async function zpracovatWebhook(sql, telo, { odeslat, env = process.env, 
       await upozornit(sql, {
         userId: await prijemceProjektu(sql, item.project_id), typ: 'projekt_vypadek', klic: `${item.project_id}:coolify:${appUuid}`, cooldownMs: 3_600_000,
         title: `🔴 ${telo.application_name || item.name}: aplikace se zastavila`, body: 'Coolify hlásí zastavený kontejner (exited).',
-        url: `/projekty/${item.project_id}?tab=aplikace`, odeslat,
+        url: `/projekty/${item.project_id}?tab=podprojekty`, odeslat,
       });
     }
     return { ignorovano: 'status_changed se neukládá', udalost };

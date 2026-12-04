@@ -73,7 +73,7 @@ export async function upozornitNaVypadek(sql, check, chyba, { odeslat } = {}) {
   for (const p of projekty) {
     await upozornit(sql, {
       userId: await prijemceProjektu(sql, p.id), typ: 'projekt_vypadek', klic: `${p.id}:${check.id}`, cooldownMs: 3_600_000,
-      title: `🔴 ${p.name}: aplikace neodpovídá`, body: `${check.name} (${check.url}) – ${chyba}`, url: `/projekty/${p.id}?tab=aplikace`, odeslat,
+      title: `🔴 ${p.name}: aplikace neodpovídá`, body: `${check.name} (${check.url}) – ${chyba}`, url: `/projekty/${p.id}?tab=podprojekty`, odeslat,
     });
   }
   return projekty.length;
@@ -199,7 +199,7 @@ export async function denniUpozorneni(sql, { now = new Date(), odeslat, vynutit 
       const title = `Doména ${d.name}: ${stav.text.toLowerCase()}`;
       const komu = await prijemceProjektu(sql, d.project_id);
       if (komu) {
-        const r = await upozornit(sql, { userId: komu, typ: 'domena_expirace', klic, title, body: d.project_name ? `Projekt ${d.project_name}` : '', url: `/projekty/${d.project_id}?tab=aplikace`, odeslat });
+        const r = await upozornit(sql, { userId: komu, typ: 'domena_expirace', klic, title, body: d.project_name ? `Projekt ${d.project_name}` : '', url: `/projekty/${d.project_id}?tab=podprojekty`, odeslat });
         if (r.odeslano !== undefined) souhrn.domeny++;
       } else if (!(await uzOdeslano(sql, 'domain_expiring', klic))) {
         await doKanalu('domain_expiring', klic, `⚠️ **${title}**`, { title, url: '/monitoring/domeny' });
@@ -223,7 +223,7 @@ export async function denniUpozorneni(sql, { now = new Date(), odeslat, vynutit 
       const projekty = (h.projekty || []).filter(Boolean);
       if (projekty.length) {
         for (const pid of projekty) {
-          const r = await upozornit(sql, { userId: await prijemceProjektu(sql, pid), typ: 'ssl_expirace', klic: `${pid}:${klic}`, title, body: h.url, url: `/projekty/${pid}?tab=aplikace`, odeslat });
+          const r = await upozornit(sql, { userId: await prijemceProjektu(sql, pid), typ: 'ssl_expirace', klic: `${pid}:${klic}`, title, body: h.url, url: `/projekty/${pid}?tab=podprojekty`, odeslat });
           if (r.odeslano !== undefined) souhrn.ssl++;
         }
       } else if (!(await uzOdeslano(sql, 'ssl_expiring', klic))) {

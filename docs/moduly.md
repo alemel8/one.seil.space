@@ -584,8 +584,7 @@ všechno, co se klienta týká. Detail `/projekty/:id` má záložky (`?tab=`):
 | Záložka | Obsah |
 |---|---|
 | `prehled` | KPI (stav aplikací, fakturováno letos, neuhrazeno, pravidelně měsíčně, odpracováno tento měsíc), formulář `formProjekt` (základní údaje, brand, poznámky), karta klienta z CRM, kontaktní osoba, poslední komunikace a další krok, smlouvy firmy |
-| `aplikace` | Aplikace na VPS – podprojekty s kontejnerem, healthcheckem nebo produkční URL (`src/aplikace.js`) |
-| `podprojekty` | Všechny podprojekty (web, e-shop, ERP, konzultace…) se stavem aplikace |
+| `podprojekty` | Všechny podprojekty (web, e-shop, ERP, konzultace…). Aplikace na VPS – podprojekty s kontejnerem, healthcheckem nebo produkční URL (`src/aplikace.js`) – jsou nahoře s provozním řádkem (kontejner, healthcheck a dostupnost, SSL, poslední nasazení, odkazy), ostatní stručně s popisem. Pod nimi domény projektu. Dřívější samostatná záložka `?tab=aplikace` se sem sloučila a stará adresa sem vede (`STARE_ZALOZKY` v routě) |
 | `fakturace` | Formulář `formFakturace` (splatnost, měna, sazba, poznámky – vlastní POST, Přehled je nepřepisuje), šablony opakovaných faktur, faktury projektu a faktury firmy bez projektu k přiřazení |
 | `smlouvy` | Smlouvy projektu se stavem (výpověď, konec, prodloužení), SLA proti skutečné dostupnosti za 7 dní, smlouvy firmy bez projektu k přiřazení |
 | `prace` | Úkoly projektu (`tasks.project_id`), čas po měsících a lidech, hodnota fakturovatelné práce podle sazby |

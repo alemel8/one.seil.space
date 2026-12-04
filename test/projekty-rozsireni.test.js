@@ -285,14 +285,20 @@ test('detail projektu: Přehled nenese fakturační pole, Fakturace má vlastní
   assert.ok(fakturace.includes('id="itemRows"'), 'editor položek z vydané faktury');
 });
 
-test('detail projektu: Aplikace ukazuje kontejner, dostupnost a stav v hlavičce', async () => {
-  const html = await vykresliProjekt('aplikace');
+test('detail projektu: Podprojekty ukazují u aplikací kontejner, dostupnost a stav, ostatní stručně', async () => {
+  const konzultace = { id: 'item2', type: 'konzultace', name: 'SEO <konzultace>', status: 'Aktivní', description: 'Měsíční audit', go_live_date: null };
+  const html = await vykresliProjekt('podprojekty', { items: [konzultace, item] });
   assert.ok(html.includes('ns4wo0gg8c4kccsgsko8kc0g-101530842716'));
   assert.ok(html.includes('dostupnost 24 h 100 % · 7 dní 99,8 %'));
-  assert.ok(html.includes('E-shop &lt;b&gt;'), 'název se escapuje');
-  assert.match(html, /class="badge badge-ok"[^>]*title="Stav aplikací na VPS">Aplikace běží</);
-  const prazdna = await vykresliProjekt('aplikace', { aplikace: [], souhrn: souhrnAplikaci([]) });
-  assert.ok(prazdna.includes('Projekt zatím nemá propojenou aplikaci na VPS'));
+  assert.ok(html.includes('E-shop &lt;b&gt;') && html.includes('SEO &lt;konzultace&gt;'), 'názvy se escapují');
+  assert.ok(html.indexOf('E-shop &lt;b&gt;') < html.indexOf('SEO &lt;konzultace&gt;'), 'aplikace jsou nahoře');
+  assert.match(html, /title="Stav aplikace na VPS">Běží</, 'u aplikace stav na VPS');
+  assert.ok(html.includes('Měsíční audit') && html.includes('href="/projekty/podprojekty/item2"'), 'podprojekt bez provozu jen s popisem');
+  assert.ok(html.includes('<strong>Domény</strong>') && html.includes('id="modalAddItem"'), 'domény a přidání podprojektu na téže záložce');
+  assert.match(html, /<a href="\?tab=podprojekty" class="badge badge-ok"[^>]*title="Stav aplikací na VPS">Aplikace běží</, 'odznak v hlavičce vede na Podprojekty');
+  assert.ok(!html.includes('?tab=aplikace'), 'na zrušenou záložku nic neodkazuje');
+  const prazdna = await vykresliProjekt('podprojekty', { items: [], aplikace: [], souhrn: souhrnAplikaci([]) });
+  assert.ok(prazdna.includes('Zatím žádné podprojekty'));
   assert.match(prazdna, /badge-varovani[^>]*>Bez aplikace na VPS</);
 });
 
@@ -655,11 +661,13 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
   });
 
   test('podprojekt: kontejner se uloží, healthcheck z produkční URL', async () => {
-    const res = await http.post(`/projekty/podprojekty/${ids.item}/healthcheck`, { returnTo: `/projekty/${ids.projekt}?tab=aplikace` });
-    assert.equal(res.headers.get('location'), `/projekty/${ids.projekt}?tab=aplikace`);
+    const res = await http.post(`/projekty/podprojekty/${ids.item}/healthcheck`, { returnTo: `/projekty/${ids.projekt}?tab=podprojekty` });
+    assert.equal(res.headers.get('location'), `/projekty/${ids.projekt}?tab=podprojekty`);
     const [i] = await sql`SELECT pi.healthcheck_id, h.url FROM project_items pi JOIN healthchecks h ON h.id = pi.healthcheck_id WHERE pi.id = ${ids.item}`;
     assert.equal(i.url, 'https://web.example.invalid');
+    // Stará adresa záložky Aplikace (odkazy v dřívějších upozorněních) otevře Podprojekty.
     const html = await (await http.get(`/projekty/${ids.projekt}?tab=aplikace`)).text();
+    assert.match(html, /class="tab active" aria-current="page">Podprojekty/);
     assert.ok(html.includes(`kontejner-${r}`));
     assert.ok(html.includes('Zatím bez dat') || html.includes('Odpovídá') || html.includes('Neodpovídá'));
   });

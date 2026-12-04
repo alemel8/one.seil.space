@@ -29,7 +29,8 @@
 // v21: rozbalovací nabídky s hledáním (vyber.js, components.css, upravy.js)
 // v22: statika beze změny, podle verze je zvenku vidět nasazení migrace 057
 //      (kontaktní osoba projektu z týmu)
-const CACHE_NAME = 'one-seil-v22';
+// v23: projekt – záložky Aplikace a Podprojekty sloučené (šablona; verze kvůli ověření nasazení zvenku)
+const CACHE_NAME = 'one-seil-v23';
 
 // Při instalaci – předcache jen statické assets
 self.addEventListener('install', event => {

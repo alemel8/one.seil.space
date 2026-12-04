@@ -42,16 +42,20 @@ export const PROJECT_STATUSES = ['Aktivní', 'Pozastaveno', 'Dokončeno', 'Archi
 export const ITEM_STATUSES    = ['V přípravě', 'Aktivní', 'Pozastaveno', 'Dokončeno'];
 export const MENY = ['CZK', 'EUR'];
 
-// Záložky detailu projektu; počty v odznacích doplňuje routa.
+// Záložky detailu projektu; počty v odznacích doplňuje routa. Aplikace na VPS
+// jsou podprojekty s provozem a ukazují se na záložce Podprojekty; dřívější
+// samostatná záložka ?tab=aplikace vede tam (STARE_ZALOZKY).
 export const ZALOZKY_PROJEKTU = [
   ['prehled', 'Přehled'],
-  ['aplikace', 'Aplikace'],
   ['podprojekty', 'Podprojekty'],
   ['fakturace', 'Fakturace'],
   ['smlouvy', 'Smlouvy'],
   ['prace', 'Práce'],
   ['interakce', 'Interakce'],
 ];
+// Záložky, které se sloučily do jiných: staré odkazy (záložky prohlížeče,
+// push upozornění odeslaná před sloučením) vedou na nové místo.
+const STARE_ZALOZKY = { __proto__: null, aplikace: 'podprojekty' };
 
 // Hlášky podle ?error=. Text nikdy nejde z adresy.
 export const CHYBY_PROJEKTU = {
@@ -352,7 +356,7 @@ export default async function projectsRoutes(fastify) {
   fastify.get('/projekty/:id', async (request, reply) => {
     const project = await nactiProjekt(request.params.id);
     if (!project) return reply.code(404).send('Projekt nenalezen');
-    const tab = zalozka(ZALOZKY_PROJEKTU, request.query.tab);
+    const tab = zalozka(ZALOZKY_PROJEKTU, STARE_ZALOZKY[request.query.tab] ?? request.query.tab);
     const vps = stavVps();
 
     const [[firma], items, [pocty], healthcheckySeznam, shops] = await Promise.all([
@@ -476,7 +480,7 @@ export default async function projectsRoutes(fastify) {
         smlouvy: smlouvy.map(c => ({ ...c, stav: stavSmlouvy(c, dnes) })), smlouvyFirmy,
         uptime7d: uptime.length ? Math.min(...uptime.map(Number)) : null,
       });
-    } else if (tab === 'aplikace') {
+    } else if (tab === 'podprojekty') {
       const hosts = items.flatMap(i => [hostitel(i.production_url), hostitel(i.staging_url)]).filter(Boolean);
       const [domeny, nasazeni] = await Promise.all([
         domenyProjektu(sql, project.id, hosts),
@@ -532,7 +536,7 @@ export default async function projectsRoutes(fastify) {
       tab,
       zalozky: ZALOZKY_PROJEKTU.map(([klic, popisek]) => ({
         klic, popisek,
-        pocet: { aplikace: aplikace.length, podprojekty: items.length, fakturace: pocty.faktur, smlouvy: pocty.smluv, prace: pocty.ukolu, interakce: pocty.interakci }[klic],
+        pocet: { podprojekty: items.length, fakturace: pocty.faktur, smlouvy: pocty.smluv, prace: pocty.ukolu, interakce: pocty.interakci }[klic],
       })),
       pocty,
       chyba: CHYBY_PROJEKTU[request.query.error] ?? null,
@@ -725,7 +729,7 @@ export default async function projectsRoutes(fastify) {
     const project = await nactiProjekt(request.params.id);
     if (!project) return reply.code(404).send('Projekt nenalezen');
     const nazev = nazevDomeny(request.body?.name);
-    if (!nazev) return reply.redirect(`/projekty/${project.id}?tab=aplikace&error=domena-nazev`);
+    if (!nazev) return reply.redirect(`/projekty/${project.id}?tab=podprojekty&error=domena-nazev`);
     const [d] = await sql`
       INSERT INTO domains (name, project_id, expires_on, notes)
       VALUES (${nazev}, ${project.id}, ${jenDatum(request.body?.expires_on)}, ${orez(request.body?.notes)})
@@ -734,8 +738,8 @@ export default async function projectsRoutes(fastify) {
         expires_on = COALESCE(EXCLUDED.expires_on, domains.expires_on),
         modified_at = NOW()
       RETURNING project_id`;
-    if (d.project_id !== project.id) return reply.redirect(`/projekty/${project.id}?tab=aplikace&error=domena-obsazena`);
-    return reply.redirect(`/projekty/${project.id}?tab=aplikace`);
+    if (d.project_id !== project.id) return reply.redirect(`/projekty/${project.id}?tab=podprojekty&error=domena-obsazena`);
+    return reply.redirect(`/projekty/${project.id}?tab=podprojekty`);
   });
 
   // ── Podprojekty ──────────────────────────────────────────────

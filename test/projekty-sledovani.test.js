@@ -260,7 +260,7 @@ describe('proti databázi a serveru', { skip: PRESKOCIT }, () => {
     const vypadky = odeslane.filter(o => o.title.includes('neodpovídá'));
     assert.equal(vypadky.length, 1, 'v rámci hodiny jen jednou');
     assert.equal(vypadky[0].userId, user2);
-    assert.equal(vypadky[0].url, `/projekty/${ids.projekt}?tab=aplikace`);
+    assert.equal(vypadky[0].url, `/projekty/${ids.projekt}?tab=podprojekty`);
   });
 
   test('ranní upozornění: další krok, faktura po splatnosti, smlouva, doména; podruhé nic nového', async () => {
@@ -372,7 +372,7 @@ describe('proti databázi a serveru', { skip: PRESKOCIT }, () => {
 
     // Ruční doména u projektu; doména jiného projektu se nepřebere.
     res = await http.post(`/projekty/${ids.projekt2}/domeny/pridat`, { name: `https://www.d${r}.cz/` });
-    assert.equal(res.headers.get('location'), `/projekty/${ids.projekt2}?tab=aplikace&error=domena-obsazena`);
+    assert.equal(res.headers.get('location'), `/projekty/${ids.projekt2}?tab=podprojekty&error=domena-obsazena`);
     res = await http.post(`/projekty/${ids.projekt2}/domeny/pridat`, { name: `nova${r}.cz`, expires_on: '2027-05-01' });
     assert.equal((await sql`SELECT project_id FROM domains WHERE name = ${`nova${r}.cz`}`)[0].project_id, ids.projekt2);
   });
