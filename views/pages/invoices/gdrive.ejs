@@ -8,7 +8,8 @@
   // Doklady z doby před automatikou jsou v systému z POHODY, proto nejsou předvybrané.
   const predAutomatikou = files.filter(f => f.stav === 'vychozi');
   const nesparovane = files.filter(f => f.stav === 'nesparovano');
-  const pending = files.filter(f => f.stav !== 'vychozi' && f.stav !== 'nesparovano');
+  // Načtený soubor bez faktury: fakturu z něj někdo smazal. Znovu ji založí jen výslovný výběr.
+  const pending = files.filter(f => f.stav !== 'vychozi' && f.stav !== 'nesparovano' && f.stav !== 'naimportovano');
   const veFronte = (f) => automatikaHlida && (f.stav === 'cekajici' || !f.stav);
   const vFronte = files.filter(veFronte).length;
 %>
@@ -150,7 +151,7 @@
         <% files.forEach(f => { %>
           <tr>
             <td>
-              <input type="checkbox" class="gd-cb" name="file_ids" value="<%= f.id %>" aria-label="Vybrat <%= f.name %>" <%- f.stav === 'vychozi' ? 'data-pred-automatikou' : f.stav === 'nesparovano' ? 'data-pred-automatikou data-nesparovano' : 'checked' %> onchange="gdUpdate()">
+              <input type="checkbox" class="gd-cb" name="file_ids" value="<%= f.id %>" aria-label="Vybrat <%= f.name %>" <%- f.stav === 'vychozi' ? 'data-pred-automatikou' : f.stav === 'nesparovano' ? 'data-pred-automatikou data-nesparovano' : f.stav === 'naimportovano' ? '' : 'checked' %> onchange="gdUpdate()">
             </td>
             <td>
               <span class="radek-text" title="<%= f.name %>">
@@ -169,6 +170,8 @@
               <% } else if (f.stav === 'nesparovano') { %>
                 <span class="badge badge-varovani" title="<%= f.chyba %>">Nespárováno</span>
                 <button type="submit" name="zalozit_novou" value="<%= f.id %>" class="btn btn-ghost btn-sm" title="Faktura v systému není, založit ji z tohoto dokladu">Založit jako novou</button>
+              <% } else if (f.stav === 'naimportovano') { %>
+                <span class="badge badge-neutral" title="Faktura z tohoto dokladu byla smazána. Sama se znovu nenačte, výběrem ji založíte znovu.">Faktura smazána</span>
               <% } else if (f.stav === 'chyba') { %>
                 <span class="badge badge-chyba" title="<%= f.chyba %>">Chyba</span>
                 <% if (automatikaHlida && f.pokusy < MAX_POKUSU) { %><span class="sekundarni" style="font-size:11px;">zkusí se znovu</span><% } %>

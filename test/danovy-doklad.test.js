@@ -411,7 +411,8 @@ describe('PDF faktury (HTML ze šablony)', () => {
   });
   const html = (invoice, extra = {}) => renderInvoiceHtml({ invoice, items, issuer, vatSummary, ...extra });
   const DUZP = (text) => new RegExp(
-    `Datum uskutečnění zdanitelného plnění</td>\\s*<td class="value" colspan="3">${text.replace(/\./g, '\\.')}</td>`);
+    `Datum uskutečnění<br>zdanitelného plnění</div><div class="hodnota">${text.replace(/\./g, '\\.')}</div>`);
+  const udaj = (popis, hodnota) => new RegExp(`${popis}</div><div class="hodnota">${hodnota.replace(/\./g, '\\.')}</div>`);
 
   test('dobírka: žádné ZAPLACENO, QR ani číslo účtu – jen text o dobírce', async () => {
     const h = await html(
@@ -423,30 +424,30 @@ describe('PDF faktury (HTML ze šablony)', () => {
     assert.doesNotMatch(h, /Platební instrukce/);
     assert.doesNotMatch(h, /19-2000145399\/0800/);          // číslo účtu
     assert.match(h, /Úhrada dobírkou při převzetí zásilky/);
-    assert.match(h, /badge-unpaid">DOBÍRKA/);
-    assert.match(h, /Forma platby<\/td>\s*<td class="value">Dobírka<\/td>/);
-    assert.match(h, /Datum splatnosti<\/td>\s*<td class="value">Při převzetí<\/td>/);
+    assert.match(h, /stav-dobirka">DOBÍRKA/);
+    assert.match(h, udaj('Forma platby', 'Dobírka'));
+    assert.match(h, udaj('Splatnost', 'Při převzetí'));
     assert.doesNotMatch(h, /21\. 10\. 2026/);                 // splatnost +14 dní z databáze
-    assert.match(h, /<span>K ÚHRADĚ DOBÍRKOU<\/span>/);
+    assert.match(h, /<span>K úhradě dobírkou<\/span>/);
     assert.match(h, DUZP('7. 10. 2026'));
   });
 
   test('dobírka po splatnosti neříká zákazníkovi PO SPLATNOSTI', async () => {
     const h = await html(faktura({ status: 'Po splatnosti', paid_date: null }), { paymentMethod: 'Dobírka' });
-    assert.match(h, /badge-unpaid">DOBÍRKA/);
+    assert.match(h, /stav-dobirka">DOBÍRKA/);
     assert.doesNotMatch(h, /PO SPLATNOSTI/);
     assert.doesNotMatch(h, /Platební instrukce/);
   });
 
   test('karta: ZAPLACENO, bez instrukcí, DUZP = den platby', async () => {
     const h = await html(faktura(), { paymentMethod: 'Platba kartou', paid: true });
-    assert.match(h, /badge-paid">ZAPLACENO/);
+    assert.match(h, /stav-zaplaceno">ZAPLACENO/);
     assert.doesNotMatch(h, /Platební instrukce/);
     assert.doesNotMatch(h, /data:image\/png/);
-    assert.match(h, /Forma platby<\/td>\s*<td class="value">Platba kartou<\/td>/);
+    assert.match(h, udaj('Forma platby', 'Platba kartou'));
     assert.match(h, DUZP('1. 10. 2026'));
-    assert.match(h, /Datum vystavení<\/td>\s*<td class="value">7\. 10\. 2026<\/td>/);
-    assert.match(h, /Datum splatnosti<\/td>\s*<td class="value">21\. 10\. 2026<\/td>/);
+    assert.match(h, udaj('Vystaveno', '7. 10. 2026'));
+    assert.match(h, udaj('Splatnost', '21. 10. 2026'));
   });
 
   test('ruční nezaplacená faktura: DUZP = vystavení, instrukce i QR zůstávají', async () => {
@@ -454,15 +455,15 @@ describe('PDF faktury (HTML ze šablony)', () => {
     assert.match(h, DUZP('7. 10. 2026'));
     assert.match(h, /Platební instrukce/);
     assert.match(h, /data:image\/png/);
-    assert.match(h, /badge-unpaid">K ÚHRADĚ/);
-    assert.match(h, /<span>K ÚHRADĚ<\/span>/);
-    assert.match(h, /Datum splatnosti<\/td>\s*<td class="value">21\. 10\. 2026<\/td>/);
-    assert.match(h, /Forma platby<\/td>\s*<td class="value">Bankovní převod<\/td>/);
+    assert.match(h, /stav-k-uhrade">K ÚHRADĚ/);
+    assert.match(h, /<span>K úhradě<\/span>/);
+    assert.match(h, udaj('Splatnost', '21. 10. 2026'));
+    assert.match(h, udaj('Forma platby', 'Bankovní převod'));
   });
 
   test('ruční faktura po splatnosti dál ukazuje PO SPLATNOSTI', async () => {
     const h = await html(faktura({ status: 'Po splatnosti', taxable_date: undefined }));
-    assert.match(h, /badge-overdue">PO SPLATNOSTI/);
+    assert.match(h, /stav-po-splatnosti">PO SPLATNOSTI/);
     assert.match(h, /Platební instrukce/);
   });
 
@@ -472,14 +473,31 @@ describe('PDF faktury (HTML ze šablony)', () => {
       { paymentMethod: 'Bankovní převod', vs: '10234' },
     );
     assert.match(h, /ZÁLOHOVÁ FAKTURA/);
-    assert.doesNotMatch(h, /Datum uskutečnění zdanitelného plnění/);
+    assert.doesNotMatch(h, /zdanitelného plnění/);
     assert.match(h, /Platební instrukce/);
   });
 
   test('datum z opakované faktury (řetězec) se tiskne stejně', async () => {
     const h = await html({ ...faktura({ status: 'Nezaplacena' }), issue_date: '2026-10-07', taxable_date: undefined });
     assert.match(h, DUZP('7. 10. 2026'));
-    assert.match(h, /Datum vystavení<\/td>\s*<td class="value">7\. 10\. 2026<\/td>/);
+    assert.match(h, udaj('Vystaveno', '7. 10. 2026'));
+  });
+
+  test('jedna sazba DPH: sazba u součtu, bez tabulky rekapitulace; víc sazeb: tabulka', async () => {
+    const jedna = await html(faktura());
+    assert.match(jedna, /<span class="slabe">DPH 21 %<\/span>/);
+    assert.doesNotMatch(jedna, /class="dph"/);
+    const vice = await renderInvoiceHtml({ invoice: faktura(), items, issuer,
+      vatSummary: [{ rate: 21, base: 800, vat: 168, total: 968 }, { rate: 12, base: 200, vat: 24, total: 224 }] });
+    assert.match(vice, /class="dph"/);
+    assert.match(vice, /<td>12 %<\/td>\s*<td>200,00 Kč<\/td>\s*<td>24,00 Kč<\/td>/);
+    assert.match(vice, /<span class="slabe">DPH<\/span>/);
+  });
+
+  test('faktura v eurech má EUR u položek i součtů, ne Kč', async () => {
+    const h = await html(faktura({ currency: 'EUR' }));
+    assert.doesNotMatch(h, /Kč/);
+    assert.match(h, /1\s210,00 EUR/);
   });
 });
 
