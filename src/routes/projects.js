@@ -379,7 +379,7 @@ export default async function projectsRoutes(fastify) {
       finance: null, sablony: [], mesicne: {}, rady: [], faktury: [], fakturyFirmy: [], fakturyFirmyCelkem: 0,
       strany: null, hodiny: null, ukoly: [], mesice: [], lide: [], uzivatele: [], osa: [], krok: null,
       smlouvy: [], smlouvyFirmy: [], ziskovost: null, ziskovostCelkem: null, naklady: [], prijateKPrirazeni: [],
-      domeny: [], nasazeni: new Map(),
+      domeny: [], nasazeni: new Map(), tym: [], kontaktTym: null,
     };
     const [odpovedny] = project.owner_id || project.created_by
       ? await sql`SELECT id, first_name, last_name, email FROM users WHERE id = ${project.owner_id || project.created_by}`
@@ -403,12 +403,18 @@ export default async function projectsRoutes(fastify) {
              WHERE project_id = ${project.id} OR (company_id = ${project.company_id} AND project_id IS NULL)
              ORDER BY project_id IS NULL, status = 'Aktivní' DESC, end_date NULLS LAST, created_at DESC LIMIT 5`,
       ]);
-      const [ziskovost, uzivatele] = await Promise.all([
+      const [ziskovost, tym] = await Promise.all([
         ziskovostProjektu(sql, project.id, letos(dnes)),
-        sql`SELECT id, first_name, last_name FROM users WHERE is_active = TRUE ORDER BY first_name, last_name, id`,
+        // Lidé & Kultura → Tým: aktivní pro odpovědnou i kontaktní osobu, k tomu
+        // už vybraný kontakt, i když mezitím skončil (výběr ho nesmí ztratit).
+        sql`SELECT id, public_id, first_name, last_name, email, phone, position, is_active FROM users
+             WHERE is_active = TRUE OR id = ${project.primary_contact_user_id ?? null}
+             ORDER BY first_name, last_name, id`,
       ]);
       Object.assign(data, {
-        finance, sablony: seznam, mesicne: mesicnePoMenach(seznam), hodiny, krok, osa, ziskovost, uzivatele,
+        tym, kontaktTym: tym.find(u => u.id === project.primary_contact_user_id) ?? null,
+        uzivatele: tym.filter(u => u.is_active),
+        finance, sablony: seznam, mesicne: mesicnePoMenach(seznam), hodiny, krok, osa, ziskovost,
         smlouvy: smlouvy.map(c => ({ ...c, stav: stavSmlouvy(c, dnes) })),
       });
     } else if (tab === 'fakturace') {
@@ -530,11 +536,17 @@ export default async function projectsRoutes(fastify) {
   // uložení vynulovalo.
   fastify.post('/projekty/:id', async (request, reply) => {
     const b = request.body || {};
+    // Kontaktní osoba: id kontaktu firmy z CRM, nebo „tym:<id>“ pro člena
+    // týmu (Lidé & Kultura → Tým). Sloupce se vylučují (migrace 057).
+    const kontakt = String(b.primary_contact_id ?? '').trim();
+    const zTymu = /^tym:(\d{1,9})$/.exec(kontakt);
+    const [clenTymu] = zTymu ? await sql`SELECT id FROM users WHERE id = ${parseInt(zTymu[1], 10)}` : [];
     await sql`
       UPDATE projects SET
         name                        = ${orez(b.name)},
         status                      = ${orez(b.status) || 'Aktivní'},
-        primary_contact_id          = ${b.primary_contact_id || null},
+        primary_contact_id          = ${zTymu ? null : kontakt || null},
+        primary_contact_user_id     = ${clenTymu?.id ?? null},
         ${b.owner_id !== undefined ? sql`owner_id = ${parseInt(b.owner_id, 10) || null},` : sql``}
         start_date                  = ${jenDatum(b.start_date)},
         brand_primary_color         = ${orez(b.brand_primary_color)},

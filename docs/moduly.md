@@ -606,6 +606,13 @@ bez aplikace má odznak *Bez aplikace na VPS*, seznam projektů *bez aplikace*.
 Odpovědná osoba projektu (`projects.owner_id`, bez ní autor) dostává
 upozornění (*Upozornění podle projektu* níž).
 
+Kontaktní osoba projektu se vybírá ze dvou skupin: *Kontakty klienta* (kontakty
+firmy v CRM, `primary_contact_id`) a *Tým SEIL* (aktivní lidé z Lidé & Kultura
+→ Tým, `primary_contact_user_id`, ve formuláři jako `tym:<id>`; už vybraný
+neaktivní člen zůstává v nabídce s označením). Projekt má nejvýš jednu. Faktury
+ze šablon berou e-mail jen z kontaktu klienta, s členem týmu jdou na e-mail
+firmy.
+
 ### Šablony opakovaných faktur
 
 Šablony se přestěhovaly z Účetnictví k projektu (migrace 053). Šablona nese

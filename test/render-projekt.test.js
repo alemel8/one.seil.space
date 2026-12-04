@@ -13,7 +13,7 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import postgres from 'postgres';
-import { vykresliStranku, zkontrolujDetail } from './pomocnici/render.js';
+import { vykresliStranku, zkontrolujDetail, hodnotyFormulare, uzivatel } from './pomocnici/render.js';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
 import { PROJECT_TYPES, PROJECT_STATUSES, ITEM_STATUSES, MENY, ZALOZKY_PROJEKTU } from '../src/routes/projects.js';
 import { FREKVENCE, popisFrekvence, adresaFirmy } from '../src/recurring.js';
@@ -56,6 +56,7 @@ function vykresliProjekt(tab, prepis = {}) {
     items: [], healthchecks, shops, aplikace: [], stavPodprojektu: new Map(), souhrn: souhrnAplikaci([]), vps: { stale: true, error: 'x' }, kontejnery: [],
     finance: { celkem: {}, letos: {}, neuhrazeno: {}, poSplatnosti: 0 }, sablony: [], mesicne: {}, rady: [], faktury: [], fakturyFirmy: [], fakturyFirmyCelkem: 0,
     strany: null, hodiny: { sekund: 0, fakturovatelnych: 0, mesic: 0 }, ukoly: [], mesice: [], lide: [], uzivatele: [{ id: 1, first_name: 'Test', last_name: 'Správce' }], osa: [], krok: null, smlouvy: [],
+    tym: [{ id: 1, public_id: '0123456789ab', first_name: 'Test', last_name: 'Správce', is_active: true }], kontaktTym: null,
     smlouvyFirmy: [], uptime7d: null, domeny: [], nasazeni: new Map(), naklady: [], prijateKPrirazeni: [],
     ziskovost: { platce: true, trzby: { czk: 0, pocet: 0, bezKurzu: 0 }, faktury: { czk: 0, pocet: 0, bezKurzu: 0 }, prace: { czk: 0, sekund: 0, sekundBezSazby: 0 }, naklady: 0, zisk: 0, marze: null },
     ziskovostCelkem: { platce: true, trzby: { czk: 0, pocet: 0, bezKurzu: 0 }, faktury: { czk: 0, pocet: 0, bezKurzu: 0 }, prace: { czk: 0, sekund: 0, sekundBezSazby: 0 }, naklady: 0, zisk: 0, marze: null },
@@ -105,6 +106,32 @@ test('projekt: neznámá záložka nemá tužku a kontakt mimo firmu se neukáž
   const html = await vykresliProjekt('prehled', { project: { ...project, primary_contact_id: 'cizi-kontakt' } });
   assert.match(html, /<label class="form-label" for="pole-primary_contact_id">Kontaktní osoba<\/label>\s*<div class="pole-hodnota"><span class="pole-prazdne">/, 'v zobrazení pomlčka, ne id');
   assert.match(html, /<option value="cizi-kontakt" selected>/, 'v úpravách zůstane vybraný, uložení ho nesmaže');
+});
+
+test('projekt: kontaktní osoba z týmu SEIL ve výběru, v zobrazení i v kartě', async () => {
+  const clen = { id: 5, public_id: 'a1b2c3d4e5f6', first_name: 'Eva', last_name: 'Týmová', email: 'eva@example.invalid',
+    phone: '+420 777 000 111', position: 'Projektová <b>manažerka</b>', is_active: true };
+  const byvaly = { id: 6, public_id: 'f6e5d4c3b2a1', first_name: 'Bývalý', last_name: 'Kolega', is_active: false };
+  const p = { ...project, primary_contact_id: null, primary_contact_user_id: 5 };
+  const html = await vykresliProjekt('prehled', { project: p, tym: [clen, byvaly], kontaktTym: clen, rezimUprav: true });
+
+  assert.match(html, /<optgroup label="Kontakty klienta">\s*<option value="kont1">Jana Nováková<\/option>/, 'kontakty firmy ve vlastní skupině');
+  assert.match(html, /<optgroup label="Tým SEIL">\s*<option value="tym:5" selected>Eva Týmová<\/option>\s*<option value="tym:6">Bývalý Kolega \(neaktivní\)<\/option>/,
+    'tým ve druhé skupině, vybraný člen předvybraný');
+  assert.equal(hodnotyFormulare(html, 'formProjekt').primary_contact_id, 'tym:5', 'uložení beze změny člena týmu neztratí');
+  assert.match(html, /<div class="pole-hodnota">Eva Týmová \(tým SEIL\)<\/div>/, 'v zobrazení jméno s označením týmu');
+  assert.ok(html.includes('<a href="/lide/tym/a1b2c3d4e5f6" style="font-weight:600;color:inherit;">Eva Týmová</a>'), 'karta odkazuje na Tým');
+  assert.ok(html.includes('Tým SEIL · Projektová &lt;b&gt;manažerka&lt;/b&gt;'), 'pozice escapovaná');
+  assert.ok(html.includes('href="mailto:eva@example.invalid"') && html.includes('href="tel:+420777000111"'), 'e-mail a telefon jako odkazy');
+  assert.ok(!html.includes('Nevybraná. Vyberte ji tužkou nahoře.'));
+
+  const bezPrava = await vykresliProjekt('prehled', { project: p, tym: [clen], kontaktTym: clen,
+    user: uzivatel({ can: (k) => k !== 'lide.tym' }) });
+  assert.ok(!bezPrava.includes('href="/lide/tym/') && bezPrava.includes('<span style="font-weight:600;">Eva Týmová</span>'),
+    'bez přístupu k Týmu jméno bez odkazu');
+
+  const bezKontaktu = await vykresliProjekt('prehled', { contacts: [], project: { ...project, primary_contact_id: null } });
+  assert.ok(!bezKontaktu.includes('<optgroup label="Kontakty klienta">'), 'prázdná skupina se nevykreslí');
 });
 
 test('projekt: hodnoty jako text, vzorek barvy jen u platného hexu, modal úprav je pryč', async () => {
@@ -223,6 +250,47 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
       await sql`UPDATE projects SET primary_contact_id = NULL WHERE id = ${ids.projekt}`;
       await sql`DELETE FROM crm_contacts WHERE id = ${kontakt}`;
       await sql`DELETE FROM crm_companies WHERE id = ${firma2}`;
+    }
+  });
+
+  test('kontaktní osoba z týmu: uloží se místo kontaktu z CRM a zpět, neaktivní zůstane ve výběru', async () => {
+    const kontakt = `tprojc${r}`;
+    await sql`INSERT INTO crm_contacts (id, first_name, last_name, company_id) VALUES (${kontakt}, 'Klientský', 'Kontakt', ${ids.firma})`;
+    const [clen] = await sql`
+      INSERT INTO users (email, password_hash, first_name, last_name, is_active)
+      VALUES (${`clen-${r}@example.invalid`}, 'x', 'Člen', ${`Týmu ${r}`}, FALSE) RETURNING id, public_id`;
+    const zaklad = { tab: 'prehled', name: `Projekt ${r}`, status: 'Aktivní' };
+    const ulozeno = async () => {
+      const [p] = await sql`SELECT primary_contact_id, primary_contact_user_id FROM projects WHERE id = ${ids.projekt}`;
+      return [p.primary_contact_id, p.primary_contact_user_id];
+    };
+    try {
+      await http.post(`/projekty/${ids.projekt}`, { ...zaklad, primary_contact_id: kontakt });
+      assert.deepEqual(await ulozeno(), [kontakt, null]);
+
+      const res = await http.post(`/projekty/${ids.projekt}`, { ...zaklad, primary_contact_id: `tym:${clen.id}` });
+      assert.equal(res.status, 302);
+      assert.deepEqual(await ulozeno(), [null, clen.id], 'člen týmu nahradí kontakt z CRM');
+
+      const html = await (await http.get(`/projekty/${ids.projekt}?upravit=1`)).text();
+      assert.ok(html.includes(`<option value="tym:${clen.id}" selected>Člen Týmu ${r} (neaktivní)</option>`), 'vybraný neaktivní člen zůstane ve výběru');
+      assert.match(html, /<option value="[^"]+">Klientský Kontakt<\/option>/, 'kontakty klienta dál v nabídce');
+      assert.ok(html.includes(`<div class="pole-hodnota">Člen Týmu ${r} (tým SEIL)</div>`));
+      assert.ok(html.includes(`href="/lide/tym/${clen.public_id}"`), 'karta odkazuje na člena týmu');
+
+      await http.post(`/projekty/${ids.projekt}`, { ...zaklad, primary_contact_id: 'tym:999999999' });
+      assert.deepEqual(await ulozeno(), [null, null], 'neexistující člen nic nevybere a neshodí uložení');
+
+      await http.post(`/projekty/${ids.projekt}`, { ...zaklad, primary_contact_id: `tym:${clen.id}` });
+      await http.post(`/projekty/${ids.projekt}`, { ...zaklad, primary_contact_id: kontakt });
+      assert.deepEqual(await ulozeno(), [kontakt, null], 'kontakt z CRM nahradí člena týmu');
+
+      await assert.rejects(sql`UPDATE projects SET primary_contact_user_id = ${clen.id} WHERE id = ${ids.projekt}`,
+        /projects_jedna_kontaktni_osoba/, 'databáze nepustí obě kontaktní osoby naráz');
+    } finally {
+      await sql`UPDATE projects SET primary_contact_id = NULL, primary_contact_user_id = NULL WHERE id = ${ids.projekt}`;
+      await sql`DELETE FROM crm_contacts WHERE id = ${kontakt}`;
+      await sql`DELETE FROM users WHERE id = ${clen.id}`;
     }
   });
 

@@ -230,6 +230,7 @@ function vykresliProjekt(tab, prepis = {}) {
     ziskovostCelkem: { platce: true, trzby: { czk: 0, pocet: 0, bezKurzu: 0 }, faktury: { czk: 0, pocet: 0, bezKurzu: 0 }, prace: { czk: 0, sekund: 0, sekundBezSazby: 0 }, naklady: 0, zisk: 0, marze: null },
     odpovedny: null, dnes: '2026-11-30', STAVY_SMLUV, TYPY_SMLUV, POPIS_STAVU, TON_STAVU, wedos: false, coolifyApi: false,
     uptime7d: 0.998, uzivatele: [{ id: 1, first_name: 'Test', last_name: 'Správce' }],
+    tym: [{ id: 1, public_id: '0123456789ab', first_name: 'Test', last_name: 'Správce', is_active: true }], kontaktTym: null,
     nasazeni: new Map([['item1', [{ id: 1, status: 'chyba', occurred_at: DATUM, commit_sha: 'abcdef1234567', commit_message: 'Oprava <košíku>', url: 'https://coolify.example/x' }]]]),
     domeny: [{ id: 1, name: 'dilnavlnenka.cz', project_id: 'proj1', registrar: 'wedos', expires_on: '2026-12-20', stav: { ton: 'varovani', text: 'Expiruje za 20 dní' } }],
     PROJECT_TYPES, PROJECT_STATUSES, ITEM_STATUSES, MENY, FREKVENCE, TASK_STAVY, DRUHY_INTERAKCI,
