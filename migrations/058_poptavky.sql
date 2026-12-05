@@ -30,6 +30,18 @@
 
 SET LOCAL lock_timeout = '2s';
 
+-- ── Zámky, na které se dá čekat, jako první ───────────────────
+-- CREATE TABLE poptavky zamkne cizími klíči shops, shop_orders, users
+-- a CRM proti zápisu až do konce migrace. Kdyby se teprve potom čekalo na
+-- přílohy (běžící záloha, rozpracovaná transakce) nebo na předvolby push,
+-- stály by zápisy Toneráčku celou dobu čekání. Proto se tyhle dva zámky
+-- berou dřív než zámky tabulek Toneráčku; nedostane-li je migrace do 2 s,
+-- skončí dřív, než na Toneráček sáhne.
+LOCK TABLE attachments IN ACCESS EXCLUSIVE MODE;
+
+-- Push o nové poptávce
+ALTER TABLE user_notification_prefs ADD COLUMN IF NOT EXISTS notify_nova_poptavka BOOLEAN NOT NULL DEFAULT TRUE;
+
 -- ── Poptávky ──────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS poptavky (
   id                  TEXT PRIMARY KEY,
@@ -157,9 +169,6 @@ ALTER TABLE attachments ADD CONSTRAINT attachments_jeden_vlastnik CHECK (
 
 CREATE INDEX IF NOT EXISTS attachments_poptavka_idx
   ON attachments (poptavka_id, sort_order) WHERE poptavka_id IS NOT NULL;
-
--- ── Push o nové poptávce ──────────────────────────────────────
-ALTER TABLE user_notification_prefs ADD COLUMN IF NOT EXISTS notify_nova_poptavka BOOLEAN NOT NULL DEFAULT TRUE;
 
 -- ── Přístup ───────────────────────────────────────────────────
 -- Nový klíč bez uloženého řádku znamená „vidí“ (src/access.js). Poptávky

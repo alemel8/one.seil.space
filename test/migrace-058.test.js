@@ -2,7 +2,8 @@
 // Hlídá se tu, co z ní dělá bezpečnou změnu, aby to pozdější úprava souboru
 // nerozbila potichu:
 //
-//  - lock_timeout nejvýš 2 s od prvního příkazu;
+//  - lock_timeout nejvýš 2 s od prvního příkazu a zámky příloh a předvoleb
+//    push dřív, než cizí klíče zamknou tabulky Toneráčku;
 //  - shops ani shop_orders nemění, jen na ně odkazuje cizími klíči;
 //  - jediné DROP je výměna CHECK attachments_jeden_vlastnik a hned za ním
 //    stojí ADD se všemi dosavadními vlastníky a poptávkou;
@@ -36,9 +37,25 @@ test('lock_timeout nejvýš 2 s od prvního příkazu', () => {
   assert.ok(ms > 0 && ms <= 2000, `lock_timeout ${ms} ms`);
 });
 
+test('zámky, na které se dá čekat, dřív než cizí klíče na tabulky Toneráčku', () => {
+  // CREATE TABLE poptavky drží zámky shops, shop_orders, users a CRM až do
+  // konce migrace: čekání na přílohy nebo předvolby push až po něm by po
+  // celou dobu zdržovalo zápisy Toneráčku.
+  const vse = prikazy();
+  const prvniTabulka = vse.findIndex((p) => /^CREATE TABLE/i.test(p));
+  assert.ok(prvniTabulka > 0);
+  assert.equal(vse[1], 'LOCK TABLE attachments IN ACCESS EXCLUSIVE MODE', 'zámek příloh hned za lock_timeout');
+  const predvolby = vse.findIndex((p) => /^ALTER TABLE user_notification_prefs\b/i.test(p));
+  assert.ok(predvolby > 0 && predvolby < prvniTabulka, 'předvolby push dřív než první CREATE TABLE');
+  for (const p of vse.slice(prvniTabulka)) {
+    assert.doesNotMatch(p, /^(LOCK TABLE|ALTER TABLE user_notification_prefs)\b/i, `po CREATE TABLE už žádné další čekání: ${p.slice(0, 80)}`);
+  }
+});
+
 test('jen známé druhy příkazů, shops ani shop_orders se nemění', () => {
   const povolene = [
     /^SET LOCAL lock_timeout /i,
+    /^LOCK TABLE attachments IN ACCESS EXCLUSIVE MODE$/i,
     /^CREATE TABLE IF NOT EXISTS (poptavky|poptavky_polozky|poptavky_udalosti|shop_poptavky) \(/i,
     /^CREATE (UNIQUE )?INDEX IF NOT EXISTS \w+ ON (poptavky|poptavky_polozky|poptavky_udalosti|attachments) /i,
     /^COMMENT ON COLUMN (poptavky|shop_poptavky)\.\w+ IS /i,
