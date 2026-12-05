@@ -145,7 +145,7 @@ stejně jako po ručním spárování; dřív ho webhook nezapisoval.
 | `GET /ucetnictvi/vydane-faktury` | Seznam vydaných faktur |
 | `GET /ucetnictvi/vydane-faktury/nova` | Formulář nové faktury |
 | `POST /ucetnictvi/vydane-faktury/vytvorit` | Vytvořit fakturu |
-| `POST /ucetnictvi/vydane-faktury/:id/smazat` | Smazat doklad, který nejde do POHODY (*Smazání vydaného dokladu* níž) |
+| `POST /ucetnictvi/vydane-faktury/:id/smazat` | Smazat doklad bez překážky (*Smazání vydaného dokladu* níž) |
 | `GET /ucetnictvi/vydane-faktury?duplikovat=<id>` | Formulář nové faktury předvyplněný podle jiné (*Duplikace vydané faktury* níž) |
 | `GET /ucetnictvi/vydane-faktury/:id` | Detail faktury |
 | `GET /ucetnictvi/vydane-faktury/:id/pdf` | Stáhnout PDF |
@@ -163,6 +163,7 @@ stejně jako po ručním spárování; dřív ho webhook nezapisoval.
 | `POST /ucetnictvi/prijate-faktury/:id/upravit` | Uložit fakturu z detailu (celý řádek, pole přes `form=`); přesměruje na `?saved=1`, při chybě na `?error=duplicita` nebo `datum` s `&upravit=1` |
 | `POST /ucetnictvi/prijate-faktury/:id/stav` | Změnit stav faktury |
 | `POST /ucetnictvi/prijate-faktury/:id/priloha` | Nahrát nebo nahradit přílohu |
+| `POST /ucetnictvi/prijate-faktury/:id/smazat` | Smazat fakturu bez spárované platby (*Smazání přijaté faktury* níž) |
 | `POST /ucetnictvi/vydane-faktury/pohoda-xml` | POHODA XML – agenda Vydané faktury |
 | `POST /ucetnictvi/prijate-faktury/pohoda-xml` | POHODA XML – agenda Přijaté faktury |
 | `GET /ucetnictvi/sablony-faktur` | Jen přesměrování (301) na `/projekty/sablony` – šablony opakovaných faktur patří k projektu (*Projekty* níž) |
@@ -299,6 +300,9 @@ vystavení), ať dosavadní sloupce zůstaly na svých místech.
 **Upomínky se nikdy neodesílají automaticky.** Worker je jen připraví do fronty na
 `/ucetnictvi/upominky`, odeslání spouští člověk. Tři stupně důrazu (upozornění →
 upomínka → předžalobní výzva) definuje `sendReminderEmail()` v `src/email.js`.
+Upomínka firemnímu klientovi (`firemniUpominka()`) má tutéž obálku jako firemní
+faktura včetně skryté kopie na `obchod@seil.cz` (`INVOICE_BCC`); upomínka
+zákazníkovi e-shopu kopii nemá.
 **Upomínku k dobírce nejde poslat ani ručně** – detail faktury místo tlačítka
 radí spárovat ji s platbou od Zásilkovny a `deliverReminder()` ji odmítne
 a důvod zapíše do historie odeslání.
@@ -1407,9 +1411,15 @@ Odkaz Duplikovat na detailu vede na `GET /ucetnictvi/vydane-faktury?duplikovat=<
 
 ### Smazání vydaného dokladu
 
-Tlačítko Smazat na detailu je jen u dokladu bez překážky, jinak karta Akce řekne proč; totéž kontroluje `prekazkaSmazani()` při POSTu pod zámkem řádku. Smazat nejde doklad se stavem V POHODĚ nebo Odesláno (XML má účetní a import se tady nepozná), doklad k objednávce e-shopu, doklad se spárovanou platbou nebo vydanou objednávkou a zálohová faktura, ze které vznikla vydaná.
+Tlačítko Smazat na detailu je jen u dokladu bez překážky, jinak karta Akce řekne proč; totéž kontroluje `prekazkaSmazani()` při POSTu pod zámkem řádku. Smazat nejde doklad k objednávce e-shopu (e-shop z něj bere číslo a stav), doklad se spárovanou platbou nebo vydanou objednávkou a zálohová faktura, ze které vznikla vydaná. Před smazáním se prohlížeč vždy zeptá.
 
-S dokladem zmizí položky, historie e-mailů a upomínky. Když byl poslední v řadě a e-mailem neodešel, čítač se vrátí a číslo dostane další doklad. Jinak v řadě zůstane díra, opravit ji jde v Číselných řadách. Smazání se zapisuje do logu s číslem a uživatelem.
+POHODA překážkou není: doklady vznikají v One SEIL a do POHODY jde jen XML (rozhodnutí 5. 12. 2026). Doklad se stavem V POHODĚ nebo Odesláno zůstane v POHODĚ, potvrzení na to upozorní a smazat ho tam je ruční krok. Import z exportu POHODY (`scripts/import-faktury-xlsx.js`) by doklad, který v POHODĚ zůstal, založil znovu.
+
+S dokladem zmizí položky, historie e-mailů a upomínky. Když byl poslední v řadě, e-mailem neodešel a do POHODY se nedostal, čítač se vrátí a číslo dostane další doklad. Jinak v řadě zůstane díra, opravit ji jde v Číselných řadách: číslo, které má POHODA, by další XML založilo podruhé. Smazání se zapisuje do logu s číslem a uživatelem.
+
+### Smazání přijaté faktury
+
+Stejné tlačítko a potvrzení jako u vydaných, v hlavičce detailu i v kartě Akce (v režimu úprav skryté). Drží ji jen spárovaná platba; faktura z POHODY se smaže a potvrzení řekne, že v POHODĚ zůstane. Poslední interní číslo PF se vrátí (`interni_rady`), soubor přílohy se smaže, jen když na něj neukazuje jiný záznam (`attachment_files`). Soubor z Google Disku zůstane v `gdrive_soubory` jako `naimportovano` bez faktury: automatika ho znovu nenačte a stránka Disku ho ukáže jako Faktura smazána, nepředvybraný.
 
 ### Stránkování seznamů
 

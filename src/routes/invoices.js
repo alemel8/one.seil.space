@@ -550,10 +550,9 @@ export async function generateInvoiceForOrder(sql, order, { fromProforma, now = 
   return invoice;
 }
 
-/** Proč vydaný doklad smazat nejde. Ukazuje se na detailu, adresa nese jen kód. */
+/** Proč doklad smazat nejde. Ukazuje se na detailu, adresa nese jen kód. */
 const PROC_NELZE_SMAZAT = {
   __proto__: null,
-  pohoda:     'Doklad je v POHODĚ nebo se pro ni exportoval.',
   objednavka: 'Doklad patří k objednávce e-shopu.',
   banka:      'Doklad je spárovaný s platbou v bance. Nejdřív platbu odpárujte.',
   podklad:    'Doklad je navázaný na vydanou objednávku.',
@@ -561,14 +560,13 @@ const PROC_NELZE_SMAZAT = {
 };
 
 /**
- * Kód překážky smazání, nebo null. „Odesláno“ se počítá jako v POHODĚ: XML už má
- * účetní a jestli ho naimportovala, se tady nepozná. Doklad k objednávce se nemaže
- * vůbec: e-shop z něj bere číslo a stav a příznak V POHODĚ doplní až import z exportu,
- * takže „není v POHODĚ“ u něj nic neznamená. Spárovanou platbu nebo podklad by cizí
- * klíč potichu odvázal a zůstaly by vést k dokladu, který není.
+ * Kód překážky smazání, nebo null. POHODA mezi překážkami není: doklady vznikají
+ * v One SEIL, do POHODY jde jen XML a smazání v POHODĚ si hlídá majitel (rozhodnutí
+ * 5. 12. 2026). Potvrzení na detailu na to upozorní. Doklad k objednávce se nemaže,
+ * e-shop z něj bere číslo a stav. Spárovanou platbu nebo podklad by cizí klíč potichu
+ * odvázal a zůstaly by vést k dokladu, který není.
  */
 async function prekazkaSmazani(sql, invoice) {
-  if (invoice.pohoda_v_evidenci || invoice.pohoda_exported_at) return 'pohoda';
   if (invoice.order_id) return 'objednavka';
   const [vazby] = await sql`
     SELECT
@@ -923,8 +921,8 @@ export default async function invoicesRoutes(fastify) {
     return reply.redirect(`/ucetnictvi/vydane-faktury/${invoice.id}`);
   });
 
-  // Smazání vydaného dokladu, který do POHODY neodešel. Zámek řádku drží kontrolu
-  // a mazání pohromadě: souběžný export do POHODY počká a nic už nenajde.
+  // Smazání vydaného dokladu. Zámek řádku drží kontrolu a mazání pohromadě:
+  // souběžné párování nebo export do POHODY počká a nic už nenajde.
   fastify.post('/ucetnictvi/vydane-faktury/:id/smazat', async (request, reply) => {
     const vysledek = await sql.begin(async tx => {
       const [invoice] = await tx`
@@ -935,9 +933,11 @@ export default async function invoicesRoutes(fastify) {
       if (prekazka) return { invoice, prekazka };
 
       // Poslední číslo řady se vrátí, ať po faktuře založené omylem nezůstane díra.
-      // Číslo, které už klient dostal e-mailem, se nepoužije pro jiný doklad.
+      // Číslo, které už dostal klient e-mailem nebo POHODA, se nepoužije pro jiný
+      // doklad: další XML by v POHODĚ narazilo na doklad se stejným číslem.
       const [odeslano] = await tx`SELECT 1 FROM invoice_emails WHERE invoice_id = ${invoice.id} AND status = 'odeslano' LIMIT 1`;
-      const [rada] = invoice.series_id && !odeslano
+      const vPohode = invoice.pohoda_v_evidenci || invoice.pohoda_exported_at;
+      const [rada] = invoice.series_id && !odeslano && !vPohode
         ? await tx`SELECT * FROM invoice_number_series WHERE id = ${invoice.series_id} FOR UPDATE`
         : [];
       if (rada && renderSeriesNumber(rada) === invoice.number) {
@@ -1208,9 +1208,10 @@ export default async function invoicesRoutes(fastify) {
     return reply.redirect(`/ucetnictvi/prijate-faktury/${request.params.id}?saved=1`);
   });
 
-  // Smazání přijaté faktury, překážky jako u vydané. Doklad z POHODY by příští import
-  // z exportu založil znovu, proto se nemaže. Soubor z Google Disku zůstane zapsaný
-  // jako načtený: automatika ho znovu nenačte, ruční výběr na stránce Disku ano.
+  // Smazání přijaté faktury. Drží ji jen spárovaná platba, ne POHODA: tam fakturu
+  // smaže majitel ručně, jinak ji import z exportu POHODY (scripts/import-faktury-xlsx.js)
+  // založí znovu. Soubor z Google Disku zůstane zapsaný jako načtený: automatika ho
+  // znovu nenačte, ruční výběr na stránce Disku ano.
   fastify.post('/ucetnictvi/prijate-faktury/:id/smazat', async (request, reply) => {
     const vysledek = await sql.begin(async tx => {
       const [invoice] = await tx`

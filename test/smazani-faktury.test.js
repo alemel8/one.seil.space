@@ -1,4 +1,4 @@
-// Smazání vydaného dokladu: jen bez vazby na POHODU, objednávku, banku a podklad.
+// Smazání vydaného dokladu: i z POHODY, jen bez vazby na objednávku, banku a podklad.
 // Jede proti běžícímu serveru a lokální databázi, po sobě uklidí.
 //
 //   DATABASE_URL=postgresql://…@127.0.0.1/… TEST_BASE_URL=http://127.0.0.1:3999 \
@@ -88,22 +88,30 @@ describe('smazání vydaného dokladu', { skip: PRESKOCIT }, () => {
     assert.ok((await (await req.get(res.headers.get('location'))).text()).includes('Doklad byl smazán.'));
   });
 
-  const prekazky = [
-    ['V POHODĚ', { pohoda_v_evidenci: true }, 'pohoda', 'Doklad je v POHODĚ'],
-    ['Odesláno do POHODY', { pohoda_exported_at: new Date() }, 'pohoda', 'Doklad je v POHODĚ'],
+  const zPohody = [
+    ['V POHODĚ', { pohoda_v_evidenci: true }],
+    ['Odesláno do POHODY', { pohoda_exported_at: new Date() }],
   ];
-  for (const [nazev, over, kod, text] of prekazky) {
-    test(`${nazev}: tlačítko není, karta řekne proč a POST nic nesmaže`, async () => {
+  for (const [nazev, over] of zPohody) {
+    test(`${nazev}: smaže se a okno upozorní, že v POHODĚ zůstane`, async () => {
       const id = await faktura(over);
       const html = await detail(id);
-      assert.ok(!html.includes(`${id}/smazat`));
-      assert.ok(html.includes(text));
-      const res = await smaz(id);
-      assert.equal(res.headers.get('location'), `${SEZNAM}/${id}?smazatError=${kod}`);
-      assert.equal(await existuje(id), true);
-      assert.ok((await (await req.get(res.headers.get('location'))).text()).includes('Doklad se nesmazal'));
+      assert.ok(!html.includes('Smazat nejde'));
+      const formulare = html.match(/<form[^>]*\/smazat"[^>]*>/g) || [];
+      assert.equal(formulare.length, 2);
+      for (const f of formulare) {
+        assert.ok(f.includes('onsubmit="return confirm(this.dataset.potvrdit)"'), f);
+        assert.ok(f.includes('Doklad zůstane v POHODĚ, tam ho smažte ručně.'), f);
+      }
+      assert.equal((await smaz(id)).headers.get('location'), `${SEZNAM}?smazano=1`);
+      assert.equal(await existuje(id), false);
     });
   }
+
+  test('doklad mimo POHODU na POHODU v okně neupozorňuje', async () => {
+    const id = await faktura();
+    assert.ok(!(await detail(id)).includes('zůstane v POHODĚ'));
+  });
 
   test('doklad k objednávce se nesmaže, i když příznak POHODY nemá', async () => {
     await sql`
@@ -143,7 +151,7 @@ describe('smazání vydaného dokladu', { skip: PRESKOCIT }, () => {
     assert.equal((await smaz('neexistuje')).status, 404);
   });
 
-  test('poslední číslo řady se vrátí, starší ani odeslané e-mailem ne', async () => {
+  test('poslední číslo řady se vrátí, starší, odeslané e-mailem ani z POHODY ne', async () => {
     const start = await citacRady();
     const prvni = await zRady();
     const druha = await zRady();
@@ -162,5 +170,14 @@ describe('smazání vydaného dokladu', { skip: PRESKOCIT }, () => {
     await smaz(treti);
     assert.equal(await existuje(treti), false);
     assert.equal(await citacRady(), start + 2, 'číslo, které klient dostal, se znovu nepřidělí');
+
+    for (const pohoda of [sql`pohoda_exported_at = NOW()`, sql`pohoda_v_evidenci = TRUE`]) {
+      const posledni = await zRady();
+      await sql`UPDATE accounting_invoices SET ${pohoda} WHERE id = ${posledni}`;
+      const pred = await citacRady();
+      await smaz(posledni);
+      assert.equal(await existuje(posledni), false);
+      assert.equal(await citacRady(), pred, 'číslo, které má POHODA, by další XML založilo podruhé');
+    }
   });
 });

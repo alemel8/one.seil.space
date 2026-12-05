@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakturacniEmailZFormulare, rozdelAdresy, vyberFakturacniEmail, ZDROJE_FAKTURACNIHO_EMAILU } from '../src/fakturacni-email.js';
-import { firemniEmailFaktury, bccFor, predmetFaktury } from '../src/email.js';
+import { firemniEmailFaktury, firemniUpominka, bccFor, predmetFaktury } from '../src/email.js';
 
 describe('výběr fakturačního e-mailu', () => {
   const plne = {
@@ -83,6 +83,17 @@ describe('e-mail s firemní fakturou', () => {
       'kopie se nepošle adresátovi, který je mezi příjemci');
     process.env.INVOICE_BCC = '';
     assert.equal(firemniEmailFaktury(zaklad).bcc, undefined);
+  });
+
+  it('upomínka firemnímu klientovi má tutéž obálku a kopii na obchod@seil.cz', () => {
+    const u = firemniUpominka({ issuer, subject: 'Upomínka', html: '<p>x</p>' });
+    assert.equal(u.from, 'SEIL s.r.o. <noreply@seil.cz>');
+    assert.equal(u.replyTo, 'info@seil.cz');
+    assert.equal(u.audience, 'company');
+    assert.equal(u.bcc, 'obchod@seil.cz');
+    assert.deepEqual(bccFor('company', 'klient@firma.cz', u.bcc), ['obchod@seil.cz']);
+    process.env.INVOICE_BCC = '';
+    assert.equal(firemniUpominka({ issuer, subject: 'Upomínka', html: '' }).bcc, undefined);
   });
 
   it('zdvořilý text: oslovení, poděkování a podpis, bez „pravidelné“ a bez věty o dotazech', () => {

@@ -1,4 +1,4 @@
-// Smazání přijaté faktury: vždy s potvrzením, jen mimo POHODU a bez spárované platby.
+// Smazání přijaté faktury: vždy s potvrzením, i z POHODY, jen bez spárované platby.
 // Jede proti běžícímu serveru a lokální databázi, po sobě uklidí.
 //
 //   DATABASE_URL=postgresql://…@127.0.0.1/… TEST_BASE_URL=http://127.0.0.1:3999 \
@@ -98,29 +98,39 @@ describe('smazání přijaté faktury', { skip: PRESKOCIT }, () => {
     assert.equal(existsSync(path.join(MEDIA, priloha)), true);
   });
 
-  const prekazky = [
-    ['V POHODĚ', { pohoda_v_evidenci: true }, 'pohoda'],
-    ['Odesláno do POHODY', { pohoda_exported_at: new Date() }, 'pohoda'],
+  const zPohody = [
+    ['V POHODĚ', { pohoda_v_evidenci: true }],
+    ['Odesláno do POHODY', { pohoda_exported_at: new Date() }],
   ];
-  for (const [nazev, over, kod] of prekazky) {
-    test(`${nazev}: tlačítko není, karta řekne proč a POST nic nesmaže`, async () => {
+  for (const [nazev, over] of zPohody) {
+    test(`${nazev}: smaže se, okno upozorní, že v POHODĚ zůstane`, async () => {
       const id = await faktura(over);
       const html = await detail(id);
-      assert.ok(!html.includes(`${id}/smazat`));
-      assert.ok(html.includes('Smazat nejde. Doklad je v POHODĚ'));
-      const res = await smaz(id);
-      assert.equal(res.headers.get('location'), `${SEZNAM}/${id}?smazatError=${kod}`);
-      assert.equal(await existuje(id), true);
-      assert.ok((await (await req.get(res.headers.get('location'))).text()).includes('Faktura se nesmazala'));
+      assert.ok(!html.includes('Smazat nejde'));
+      const formulare = html.match(/<form[^>]*\/smazat"[^>]*>/g) || [];
+      assert.equal(formulare.length, 2);
+      for (const f of formulare) assert.ok(f.includes('Faktura zůstane v POHODĚ, tam ji smažte ručně.'), f);
+      assert.equal((await smaz(id)).headers.get('location'), `${SEZNAM}?smazano=1`);
+      assert.equal(await existuje(id), false);
     });
   }
+
+  test('faktura mimo POHODU na POHODU v okně neupozorňuje', async () => {
+    const id = await faktura();
+    assert.ok(!(await detail(id)).includes('zůstane v POHODĚ'));
+  });
 
   test('spárovaná platba fakturu drží, z obou stran párování', async () => {
     const a = await faktura();
     const [tx] = await sql`INSERT INTO accounting_bank_transactions (bank_account_id, type, amount, transaction_date, matched_invoice_id) VALUES (${ucet.id}, 'debit', 121, CURRENT_DATE, ${a}) RETURNING id`;
     uklid.banka.push(tx.id);
-    assert.equal((await smaz(a)).headers.get('location'), `${SEZNAM}/${a}?smazatError=banka`);
+    const html = await detail(a);
+    assert.ok(!html.includes(`${a}/smazat`));
+    assert.ok(html.includes('Smazat nejde. Doklad je spárovaný s platbou v bance.'));
+    const res = await smaz(a);
+    assert.equal(res.headers.get('location'), `${SEZNAM}/${a}?smazatError=banka`);
     assert.equal(await existuje(a), true);
+    assert.ok((await (await req.get(res.headers.get('location'))).text()).includes('Faktura se nesmazala'));
 
     const b = await faktura({ bank_transaction_id: tx.id });
     assert.equal((await smaz(b)).headers.get('location'), `${SEZNAM}/${b}?smazatError=banka`);

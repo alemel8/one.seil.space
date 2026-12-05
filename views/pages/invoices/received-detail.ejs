@@ -15,6 +15,7 @@
     + (invoice.supplier ? ` od ${invoice.supplier}` : '') + ` na ${fmt(invoice.total_amount)} ${invoice.currency}?`
     + (invoice.attachment_path ? ' Smaže se i příloha.' : '')
     + (invoice.gdrive_file_id ? ' Soubor na Google Disku zůstane a sám se znovu nenačte.' : '')
+    + (invoice.pohoda_v_evidenci || invoice.pohoda_exported_at ? ' Faktura zůstane v POHODĚ, tam ji smažte ručně.' : '')
     + ' Akce nejde vrátit.';
 %>
 

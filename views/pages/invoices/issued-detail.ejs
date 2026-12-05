@@ -3,7 +3,8 @@
 <%
   const nelzeSmazat = locals.nelzeSmazat || null;
   const potvrzeniSmazani = `Smazat doklad ${invoice.number} i s položkami? Akce nejde vrátit.`
-    + ((locals.emailLog || []).some(e => e.status === 'odeslano') ? ' Doklad už byl odeslán e-mailem.' : '');
+    + ((locals.emailLog || []).some(e => e.status === 'odeslano') ? ' Doklad už byl odeslán e-mailem.' : '')
+    + (invoice.pohoda_v_evidenci || invoice.pohoda_exported_at ? ' Doklad zůstane v POHODĚ, tam ho smažte ručně. Jeho číslo se znovu nepoužije.' : '');
 %>
 <div class="page-header">
   <div class="page-header-left">
