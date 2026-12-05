@@ -92,7 +92,7 @@ export const sectionLabel = (text) =>
 /** `value` se nezescapuje – volající sem posílá i odkazy a zvýraznění. */
 export const infoRow = (label, value) =>
   `<tr>
-    <td style="padding:4px 0;font-size:13px;color:#71717a;width:140px;vertical-align:top">${esc(label)}</td>
+    <td style="padding:4px 12px 4px 0;font-size:13px;color:#71717a;width:140px;vertical-align:top">${esc(label)}</td>
     <td style="padding:4px 0;font-size:13px;color:#18181b;font-weight:500">${value}</td>
   </tr>`;
 

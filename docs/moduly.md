@@ -350,6 +350,20 @@ zákazníkovi e-shopu kopii nemá.
 radí spárovat ji s platbou od Zásilkovny a `deliverReminder()` ji odmítne
 a důvod zapíše do historie odeslání.
 
+**Výjimka: připomínka platby převodem** (`src/pripominka-platby.js`). Zákazník
+e-shopu, který objednal převodem a 3 dny po vystavení zálohovky nezaplatil,
+dostane jednou e-mail od e-shopu (`pripominkaPlatby()` v `src/email.js`):
+položky, platební údaje s QR kódem, zálohovka v příloze a nabídka zrušení
+objednávky odpovědí. Není to upomínka (zálohovka ještě nebývá po splatnosti),
+do fronty `/ucetnictvi/upominky` nepatří; zapisuje se jen do historie odeslání
+zálohovky (`invoice_emails`, kind `upominka`, popisek „Připomínka platby“)
+a na detailu objednávky je řádek, kdy odejde nebo kdy odešla. Posílá se 9–20 h
+pražského času, jen k zálohovkám vystaveným před 3 až 14 dny a jen když se účet
+v měně zálohovky v poslední hodině stáhl z Fio. Nespárovaná příchozí platba se
+stejnou částkou od vystavení ji zastaví (push správcům: možná zaplaceno bez VS).
+Neúspěšné odeslání se znovu nezkouší (push). Náhled na jinou adresu bez zápisu:
+`scripts/nahled-pripominky-platby.js <číslo objednávky> <adresa>`.
+
 ### Lhůta pro daňový doklad
 
 Faktura k objednávce vzniká jen ručním vyřízením, ale povinnost přiznat daň
@@ -1852,6 +1866,12 @@ Plánovač tiká každých 5 minut (`tikPlanu()`), vystavuje ale až **od 9:00 p
 
 ### Healthcheck worker (`src/healthcheck-worker.js`)
 Pinguje registrované URL v nastaveném intervalu. Zapisuje výsledky do `healthcheck_results`. Pokud selže, spouští notifikační pravidla. Ve stejném pětiminutovém tiku hlídá splatnost faktur a lhůtu pro daňový doklad k zaplaceným objednávkám a odeslaným dobírkám (viz *Faktury*).
+
+### Připomínka platby převodem (`src/pripominka-platby.js`)
+Tiká každých 5 minut (poprvé 2 min po startu), posílá 9–20 h pražského času.
+Pravidla viz *Faktury → Hlídání splatnosti a upomínky*. Odeslání drží advisory
+lock na id zálohovky a pod ním znovu ověří, že připomínka ještě neodešla, takže
+dva kontejnery při nasazení nepošlou dvě.
 
 ### Expedice do skladu (`src/expedice.js`)
 Tiká každých 5 minut (poprvé 20 s po startu). V den expedice e-shopu od jeho

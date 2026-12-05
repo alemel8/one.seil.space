@@ -369,6 +369,16 @@ try {
   startFioScheduler(fastify.log);
 }
 
+// ── Background: připomínka platby převodem ───────────────────
+//
+// Zákazník e-shopu, který 3 dny po objednávce převodem nezaplatil, dostane
+// jednou připomínku se zálohovkou (9–20 h pražského času). Jen když se banka
+// v poslední hodině stáhla. Podrobnosti v hlavičce src/pripominka-platby.js.
+{
+  const { startPripominkaPlatbyScheduler } = await import('./pripominka-platby.js');
+  startPripominkaPlatbyScheduler(fastify.log);
+}
+
 // ── Graceful shutdown ─────────────────────────────────────────
 
 const shutdown = async (signal) => {

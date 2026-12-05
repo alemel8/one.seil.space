@@ -5,6 +5,7 @@ import { sendPushToAll } from '../push.js';
 import { renderSeriesNumber } from '../series-format.js';
 import { fetchPacketLabelPdf, fetchPacketsLabelsPdf, jePrevzataDopravcem, popisStavuZasilky } from '../packeta.js';
 import { SLEDOVAT_DNI } from '../sledovani-zasilek.js';
+import { popisPripominky } from '../pripominka-platby.js';
 import {
   DUVODY_POZASTAVENI, ExpediceBeziError, kadenceEshopu, najdiObjednavkyKExpedici, normalizujCisloZasilky,
   objednavkySeStavemSkladu, objednavkyVsechEshopuSeStavemSkladu, popisKadence, prazskyCas, pristiExpedice,
@@ -983,7 +984,13 @@ export default async function toneracekRoutes(fastify) {
     if (!order) return reply.code(404).send('Objednávka nenalezena');
     const items        = await sql`SELECT * FROM shop_order_items WHERE order_id = ${order.id} ORDER BY id`;
     const [invoice]    = await sql`SELECT id, number FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'issued' LIMIT 1`;
-    const [proforma]   = await sql`SELECT id, number, status FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'proforma' LIMIT 1`;
+    const [proforma]   = await sql`SELECT id, number, status, issue_date FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'proforma' LIMIT 1`;
+    // Připomínka platby převodem (src/pripominka-platby.js): poslední pokus
+    // z historie zálohovky, jinak den, kdy odejde sama.
+    const [pripominka] = proforma
+      ? await sql`SELECT status, email, sent_at, error FROM invoice_emails
+                   WHERE invoice_id = ${proforma.id} AND kind = 'upominka' ORDER BY sent_at DESC LIMIT 1`
+      : [];
     // Běh, který objednávku skladu poslal: ranní, nebo ruční (tlačítko na
     // detailu, „Odeslat expedici teď“). Kdo ji poslal ručně, je u běhu;
     // `warehouse_sent_by` nesou jen staré značky bez odeslání.
@@ -1016,6 +1023,7 @@ export default async function toneracekRoutes(fastify) {
       pageTitle: `Objednávka #${order.order_number}`,
       currentPath: '/ucetnictvi/objednavky', user: request.user,
       order, items, ORDER_STATUSES, invoice: invoice || null, proforma: proforma || null,
+      pripominka: popisPripominky({ order, proforma, pripominka }),
       shop, eshopQs: eshopParam(shop), vychoziEshop: VYCHOZI_ESHOP,
       error: request.query.error || null, saved: request.query.saved === '1',
       duvody: DUVODY_POZASTAVENI,

@@ -200,7 +200,8 @@
           <span title="<%= e.status === 'odeslano' ? 'Odesláno' : 'Chyba' %>"><%= e.status === 'odeslano' ? '✅' : '⚠️' %></span>
           <div>
             <div>
-              <%= e.kind === 'upominka' ? `Upomínka ${e.reminder_level || ''}`.trim() : 'Faktura' %>
+              <%# U zálohovky z e-shopu je upomínkou připomínka platby převodem (src/pripominka-platby.js). %>
+              <%= e.kind === 'upominka' ? (invoice.type === 'proforma' ? 'Připomínka platby' : `Upomínka ${e.reminder_level || ''}`.trim()) : 'Faktura' %>
               → <%= e.email %>
             </div>
             <div style="color:var(--text-muted);font-size:12px;">

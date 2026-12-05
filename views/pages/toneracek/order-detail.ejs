@@ -322,6 +322,10 @@
           </form>
         <% } else if (isTransfer && proforma && !proformaPaid && !invoice) { %>
           <p style="font-size:12px;color:var(--text-muted);margin-bottom:0;">Po přijetí platby (párování s bankovní transakcí) bude možné objednávku vyřídit a vystavit běžnou fakturu.</p>
+          <%# Připomínka platby převodem, src/pripominka-platby.js %>
+          <% if (typeof pripominka !== 'undefined' && pripominka) { %>
+          <p style="font-size:12px;color:<%= pripominka.ton === 'neutral' ? 'var(--text-muted)' : `var(--ton-${pripominka.ton}-text)` %>;margin:8px 0 0;" data-pripominka-platby><%= pripominka.text %></p>
+          <% } %>
         <% } else if (invoice) { %>
           <div style="margin-bottom:10px;font-size:13px;">
             <span style="color:var(--text-muted);">Faktura vystavena:</span>

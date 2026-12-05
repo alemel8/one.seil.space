@@ -353,6 +353,114 @@ export function firemniUpominka({ issuer, subject, html }) {
   };
 }
 
+// ── Připomínka platby převodem ───────────────────────────────
+//
+// Zákazník e-shopu objednal s platbou převodem a za PRIPOMENOUT_PO_DNECH dní
+// peníze nedorazily (src/pripominka-platby.js). Není to upomínka: zálohovka
+// ještě nemusí být po splatnosti a zákazník nic nedluží, jen mu připomínáme
+// objednávku. Proto jiný text než REMINDER_LEVELS_B2C: co si objednal,
+// platební údaje s QR kódem a cesta ven, když o zboží už nestojí.
+
+/** Částka pro zákazníka: celé koruny bez haléřů, jinak dvě desetinná místa. */
+export function castkaProZakaznika(amount, currency) {
+  const n = Number(amount);
+  const mena = !currency || currency === 'CZK' ? 'Kč' : currency;
+  const cislo = Number.isInteger(n)
+    ? n.toLocaleString('cs-CZ')
+    : n.toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return `${cislo} ${mena}`;
+}
+
+/**
+ * Předmět a HTML připomínky, bez odeslání: sdílí je odeslání
+ * (sendPaymentReminderEmail) a náhled (scripts/nahled-pripominky-platby.js).
+ * `items` jsou řádky shop_order_items (název, množství, cena za kus),
+ * `paymentDetails` tytéž údaje, jaké nese zálohovka.
+ */
+export function pripominkaPlatby({ brand, issuer, order, items = [], proforma, paymentDetails }) {
+  const subject = `Připomínka platby k objednávce #${order.order_number}`;
+  const mena = proforma.currency || order.currency;
+
+  // Název vlevo, cena vpravo: infoRow() má popisek v úzkém sloupci a dlouhý
+  // název příze by se v něm lámal po slovech.
+  const radky = items.map((i) => {
+    const ks = Number(i.quantity);
+    return `<tr>
+    <td style="padding:4px 12px 4px 0;font-size:13px;color:#18181b">${esc(i.name)}${ks > 1 ? ` <span style="color:#71717a">× ${ks}</span>` : ''}</td>
+    <td style="padding:4px 0;font-size:13px;color:#18181b;text-align:right;white-space:nowrap">${castkaProZakaznika(Number(i.price) * ks, mena)}</td>
+  </tr>`;
+  }).join('');
+  const celkem = `<tr>
+    <td style="padding:10px 12px 0 0;font-size:14px;font-weight:700;color:#18181b;border-top:1px solid #e4e4e7">Celkem</td>
+    <td style="padding:10px 0 0;font-size:14px;font-weight:700;color:#18181b;text-align:right;white-space:nowrap;border-top:1px solid #e4e4e7">${castkaProZakaznika(proforma.total_amount, mena)}</td>
+  </tr>`;
+
+  const payment = {
+    ...paymentDetails,
+    amount: castkaProZakaznika(proforma.total_amount, mena),
+    qrImageUrl: qrPaymentImageUrl(brand, {
+      iban: paymentDetails?.iban,
+      amount: proforma.total_amount,
+      variableSymbol: paymentDetails?.variableSymbol,
+      message: `Zálohová faktura ${proforma.number}`,
+    }),
+  };
+
+  const kontakt = brand.support_email
+    ? `<a href="mailto:${esc(brand.support_email)}" style="color:${brand.color_primary};text-decoration:none">${esc(brand.support_email)}</a>`
+    : '';
+
+  const html = emailShell({
+    brand, issuer, title: subject,
+    bannerHtml: banner({
+      tone: 'amber', icon: '⏳',
+      title: 'Objednávka čeká na platbu',
+      subtitle: `Objednávka #${order.order_number} z ${ceskeDatum(proforma.issue_date)}`,
+    }),
+    body: `
+        <p style="font-size:15px;color:#334155;margin:0 0 16px">Dobrý den,</p>
+        <p style="font-size:14px;color:#475569;line-height:1.6;margin:0 0 20px">
+          děkujeme za vaši objednávku č. <strong>${esc(order.order_number)}</strong>. Platba převodem nám k ní zatím nedorazila,
+          proto vám posíláme platební údaje ještě jednou. Jakmile peníze přijdou, objednávku vám připravíme k odeslání.
+        </p>
+        <div style="background:#f4f4f5;border-radius:10px;padding:16px 20px;margin-bottom:20px">
+          ${sectionLabel('Vaše objednávka')}
+          <table cellpadding="0" cellspacing="0" width="100%">${radky}${celkem}</table>
+        </div>
+        ${paymentBlock(payment)}
+        <p style="font-size:14px;color:#475569;line-height:1.6;margin:0 0 12px">
+          Pokud jste už zaplatili, děkujeme a tuto zprávu prosím neberte v úvahu, platba a e-mail se nejspíš minuly.
+        </p>
+        <p style="font-size:14px;color:#475569;line-height:1.6;margin:0 0 20px">
+          Pokud o objednávku už nemáte zájem, stačí odpovědět na tento e-mail a objednávku zrušíme.
+        </p>
+        ${note(`Zálohovou fakturu ${esc(proforma.number)} přikládáme znovu v příloze.${kontakt ? ` Máte dotaz? Napište nám na ${kontakt}.` : ''}`)}`,
+  });
+
+  return { subject, html };
+}
+
+/**
+ * Odešle připomínku platby zákazníkovi e-shopu se zálohovkou v příloze.
+ * Bez značky e-shopu se neposílá, stejně jako storno: zákazník by dostal
+ * e-mail od SEIL s.r.o. místo od obchodu, kde nakoupil.
+ */
+export async function sendPaymentReminderEmail({ brand, email, pdfBuffer, subject: jinyPredmet, ...zprava }) {
+  if (!brand) throw new Error(`Objednávka #${zprava.order?.order_number} nemá značku e-shopu, připomínka platby se neodesílá`);
+  const { html, ...vychozi } = pripominkaPlatby({ brand, ...zprava });
+  // Jiný předmět jen pro náhled („NÁHLED – …“), zákazník dostane výchozí.
+  const subject = jinyPredmet || vychozi.subject;
+  const attachments = pdfBuffer ? [{
+    filename: `zalohova-faktura-${zprava.proforma.number}.pdf`,
+    content: Buffer.from(pdfBuffer).toString('base64'),
+  }] : undefined;
+  await deliver({
+    audience: 'customer', from: brandSender(brand), replyTo: brandReplyTo(brand),
+    to: email, subject, html, attachments,
+  });
+  return { subject };
+}
+
 // ── Faktury ──────────────────────────────────────────────────
 
 /**
