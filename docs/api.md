@@ -237,7 +237,7 @@ zálohová faktura se u nich nevystavuje. Když proforma ještě neexistuje,
 endpoint ji vystaví.
 
 > Variabilní symbol je `invoiceVs()` z čísla zálohové faktury, tedy přesně to,
-> co tiskne PDF a podle čeho páruje `POST /api/banka` příchozí platbu. Dokud si
+> co tiskne PDF a podle čeho páruje příchozí platbu stahování z Fio i `POST /api/webhook/banka` (`src/banka.js`). Dokud si
 > ho e-shop vymýšlel sám (číslo objednávky), platba se nespárovala.
 
 ---

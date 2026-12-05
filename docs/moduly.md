@@ -103,8 +103,8 @@ Trigramové indexy (`pg_trgm`) až kdyby data nebo logy ukázaly potřebu;
 | `POST /ucetnictvi/banka/vytvorit` | Manuální transakce |
 | `POST /ucetnictvi/banka/:id/parovat` | Spárovat s fakturou nebo účtenkou |
 | `POST /ucetnictvi/banka/:id/zrusit-parovani` | Zrušit párování |
-| `GET /ucetnictvi/banka/import` | Formulář pro import CSV |
-| `POST /ucetnictvi/banka/import` | Zpracování Fio CSV souboru |
+| `POST /ucetnictvi/banka/fio` | Stáhnout pohyby z Fio hned (jinak každých 10 minut samo), výsledek v `?fio=ok\|pockat\|chyba&nove=&sparovano=` |
+| `POST /api/webhook/banka` | Pohyby z jiného zdroje (hlavička `x-api-key: BANK_WEBHOOK_SECRET`), ukládají se a párují stejně jako z Fio |
 | `GET /ucetnictvi/prehled` | Finanční přehled: stránky Přehled, Cash flow a Po splatnosti (`?strana=`), období jako na domovské stránce (`?obdobi=`, staré `?rok=&mesic=` vede na týž měsíc) |
 | `GET /api/ucetnictvi/prehled` | Data Finančního přehledu za období (JSON, jen s právem `ucetnictvi.prehled`) |
 | `GET /ucetnictvi/objednavky` | Seznam objednávek |
@@ -112,17 +112,29 @@ Trigramové indexy (`pg_trgm`) až kdyby data nebo logy ukázaly potřebu;
 | `GET /api/banka/doklady` | API: doklady pro autocomplete párování |
 | `GET /api/cashflow` | API: data cash flow |
 
-**Párování plateb.** Webhook `POST /api/webhook/banka` páruje jen příchozí
-platby, podle variabilního symbolu: nejdřív jako podřetězec čísla faktury
-nebo zálohovky, a když nic, podle čísla objednávky (zálohovka e-shopu se platí
-pod ním). Faktury k dobírce se podle čísla nepárují – peníze posílá Zásilkovna
-souhrnně pod vlastním symbolem – a stornované doklady taky ne. Páruje se jen
-jednoznačná shoda: když symbol sedí na víc dokladů (20260042, ZF-20260042
-i FV-2026-0042 mají týž VS), platba zůstane nespárovaná a rozhodne obsluha –
-ani shoda částky nerozhoduje (`vyberDokladKPlatbe()` v `src/routes/accounting.js`).
-Den úhrady (`paid_date`) je den pohybu na účtu (`transaction_date`), i při
-ručním spárování (`zaplatDokladPohybem()`) – u zálohovky z něj vystavená
-faktura bere DUZP.
+**Pohyby z Fio.** S `FIO_API_TOKEN` stahuje `src/fio-banka.js` každých 10 minut
+pohyby přes Fio API (`periods`, od posledního staženého dne s týdenním
+překryvem, nejdál 89 dní zpátky). Stav a chyba posledního stažení je
+v tabulce `fio_stahovani` (token jen jako otisk) a ukazuje se na stránce Banka.
+První stažení novým tokenem začíná dneškem, starší pohyby doplní ruční import
+CSV (`npm run import:vypisy`); nový token k účtu, který se už stahoval, naváže
+na předchozí. Duplicity hlídá `external_id` (ID pohybu z Fio).
+
+**Párování plateb** (`src/banka.js`, společné pro Fio i webhook) páruje jen
+příchozí platby, podle variabilního symbolu: nejdřív proti číslu faktury nebo
+zálohovky, a když nic, proti číslu objednávky (zálohovka e-shopu se platí pod
+ním). Porovnává se celý symbol s posledními 10 číslicemi čísla, obojí bez
+úvodních nul (`invoiceVs()`), ne podřetězec: z banky sem jde každý příchozí
+pohyb a krátký nebo cizí symbol nesmí sednout na náhodný doklad. Faktury
+k dobírce se podle čísla nepárují – peníze posílá Zásilkovna souhrnně pod
+vlastním symbolem – a stornované doklady taky ne. Páruje se jen jednoznačná
+shoda: když symbol sedí na víc dokladů (20260042, ZF-20260042 i FV-2026-0042
+mají týž VS), platba zůstane nespárovaná a rozhodne obsluha – ani shoda částky
+nerozhoduje (`vyberDokladKPlatbe()`). Den úhrady (`paid_date`) je den pohybu
+na účtu (`transaction_date`), automaticky i při ručním spárování
+(`zaplatDokladPohybem()`) – u zálohovky z něj vystavená faktura bere DUZP.
+Automaticky spárovaná faktura nese odkaz na pohyb (`bank_transaction_id`)
+stejně jako po ručním spárování; dřív ho webhook nezapisoval.
 
 ---
 

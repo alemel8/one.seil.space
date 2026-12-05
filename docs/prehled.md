@@ -8,7 +8,7 @@ Přístup je chráněn přihlášením; existuje role uživatel a administrátor
 | Oblast | Funkce |
 |---|---|
 | **Účetnictví** | vydané i přijaté faktury, PDF, e-mail, POHODA XML export |
-| **Banka** | import Fio CSV, manuální transakce, párování faktura ↔ transakce |
+| **Banka** | automatické stahování z Fio API, import Fio CSV, manuální transakce, párování faktura ↔ transakce |
 | **Účtenky** | skenování, AI rozpoznání (Claude), párování s bankou |
 | **Projekty** | obálka klienta z CRM: aplikace na VPS (kontejner, healthcheck, SSL), fakturace a šablony opakovaných faktur, úkoly a čas, interakce s klientem |
 | **Opakované faktury** | šablony u projektu, vystavení podle plánu s údaji odběratele z CRM |

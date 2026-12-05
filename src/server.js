@@ -359,6 +359,16 @@ try {
   startGdriveScheduler(fastify.log);
 }
 
+// ── Background: pohyby z Fio banky ───────────────────────────
+//
+// Každých 10 minut stáhne nové pohyby přes Fio API (FIO_API_TOKEN) a příchozí
+// platby spáruje s doklady podle VS. Bez tokenu nedělá nic. Podrobnosti
+// v hlavičce src/fio-banka.js, pravidla párování v src/banka.js.
+{
+  const { startFioScheduler } = await import('./fio-banka.js');
+  startFioScheduler(fastify.log);
+}
+
 // ── Graceful shutdown ─────────────────────────────────────────
 
 const shutdown = async (signal) => {

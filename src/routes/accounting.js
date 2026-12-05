@@ -3,50 +3,17 @@ import { PRESETY_PREHLEDU, dataFinancnihoPrehledu } from '../prehled-domu.js';
 import { prazskeDatum } from '../prazsky-cas.js';
 import { parametr, strankovani } from '../strankovani.js';
 import { bezpecnyNavrat } from '../navrat.js';
+import { ulozPohyby, vyberDokladKPlatbe, zaplatDokladPohybem } from '../banka.js';
+import { stahniZFio, stavFio, tokenyFio } from '../fio-banka.js';
 
 // Pozn: vydané a přijaté faktury jsou v src/routes/invoices.js
-// Tento soubor spravuje bankovní záznamy, manuální položky a Fio CSV import
+// Tento soubor spravuje bankovní záznamy, manuální položky, webhook banky
+// a ruční spuštění stahování z Fio API (src/fio-banka.js)
 
 const PO_SPLATNOSTI_NA_PREHLEDU = 10;
 
-/**
- * Doklad, ke kterému se příchozí platba sama spáruje, nebo null.
- *
- * Variabilní symbol se hledá jako podřetězec čísla dokladu, takže jeden
- * symbol sedí na víc dokladů: vydaná faktura e-shopu 20260042, zálohovka
- * ZF-20260042 i B2B faktura ve starém tvaru FV-2026-0042 mají všechny VS
- * 20260042. Dřív se vzal kterýkoli z nich (LIMIT 1 bez pořadí) a platba
- * skončila u cizího dokladu – ten, kdo zaplatil, pak dostal upomínku.
- *
- * Páruje se proto jen jednoznačná shoda. Víc kandidátů znamená, že platba
- * zůstane nespárovaná a rozhodne obsluha v přehledu banky – ani shoda částky
- * nerozhoduje: dvě objednávky na stejnou částku jsou u e-shopu běžné a chybné
- * spárování je dražší než ruční. Jediný kandidát se páruje jako dřív, i když
- * částka nesedí (doplatek, zaokrouhlení).
- */
-export function vyberDokladKPlatbe(kandidati) {
-  return kandidati.length === 1 ? kandidati[0] : null;
-}
-
-/**
- * Ručně spárovaný doklad je zaplacený ke dni pohybu na účtu, ne ke dni, kdy
- * ho obsluha spárovala – u zálohovky z něj vystavená faktura bere DUZP
- * a hlídání lhůty den, od kterého lhůta běží. Stejně jako automatické
- * párování ve webhooku. Pražský dnešek jen jako pojistka pro případ, že by
- * pohyb mezitím zmizel (sloupec `transaction_date` je NOT NULL).
- */
-export async function zaplatDokladPohybem(sql, { docId, txId, now = new Date() }) {
-  await sql`
-    UPDATE accounting_invoices
-    SET status = 'Zaplacena',
-        paid_date = COALESCE(
-          (SELECT transaction_date FROM accounting_bank_transactions WHERE id = ${txId}),
-          ${prazskeDatum(now)}::date
-        ),
-        bank_transaction_id = ${txId}, modified_at = NOW()
-    WHERE id = ${docId} AND status != 'Zaplacena'
-  `;
-}
+// Párování a zaplacení dokladu sdílí s webhookem a stahováním z Fio src/banka.js.
+export { vyberDokladKPlatbe, zaplatDokladPohybem };
 
 export default async function accountingRoutes(fastify) {
   const sql = getDb();
@@ -86,11 +53,30 @@ export default async function accountingRoutes(fastify) {
       LIMIT ${strany.naStranku} OFFSET ${strany.offset}
     `;
 
+    // Výsledek ručního „Stáhnout z Fio“ (POST níž) jde přes adresu, ať po
+    // obnovení stránky nestahuje znovu.
+    const fioVysledek = ['ok', 'pockat', 'chyba'].includes(request.query.fio) ? {
+      stav: request.query.fio,
+      nove: Math.max(0, parseInt(request.query.nove, 10) || 0),
+      sparovano: Math.max(0, parseInt(request.query.sparovano, 10) || 0),
+    } : null;
+
     return reply.view('pages/accounting/bank.ejs', {
       pageTitle: 'Banka', currentPath: '/ucetnictvi/banka',
       user: request.user, transactions, total: count, strany,
-      q, typeFilter,
+      q, typeFilter, fio: await stavFio(sql), fioVysledek,
     }, { layout: 'layouts/base.ejs' });
+  });
+
+  // Ruční stažení z Fio, jinak běží samo každých 10 minut (src/fio-banka.js).
+  fastify.post('/ucetnictvi/banka/fio', async (request, reply) => {
+    if (!tokenyFio().length) return reply.redirect('/ucetnictvi/banka');
+    const { bezi, vysledky } = await stahniZFio(sql, { log: request.log });
+    let stav = 'ok', nove = 0, sparovano = 0;
+    if (bezi || vysledky.some(v => v.preskoceno || v.prechodna)) stav = 'pockat';
+    if (vysledky.some(v => v.chyba && !v.prechodna)) stav = 'chyba';
+    for (const v of vysledky) { nove += v.imported || 0; sparovano += v.matched || 0; }
+    return reply.redirect(`/ucetnictvi/banka?fio=${stav}&nove=${nove}&sparovano=${sparovano}`);
   });
 
   fastify.post('/ucetnictvi/banka/vytvorit', async (request, reply) => {
@@ -197,106 +183,21 @@ export default async function accountingRoutes(fastify) {
     const body = request.body;
     const items = Array.isArray(body) ? body : [body];
 
-    let imported = 0, skipped = 0, matched = 0;
-
-    for (const rec of items) {
-      const externalId = rec.external_id ?? rec.transactionId ?? rec.id ?? null;
-
-      if (externalId) {
-        const exists = await sql`SELECT id FROM accounting_bank_transactions WHERE external_id = ${String(externalId)} LIMIT 1`;
-        if (exists[0]) { skipped++; continue; }
-      }
-
-      const rawAmount  = parseFloat(rec.amount ?? 0);
-      const type       = rawAmount < 0 ? 'debit' : 'credit';
-      const amount     = Math.abs(rawAmount);
-      const currency   = rec.currency || 'CZK';
-      const txDate     = rec.transaction_date || rec.date || prazskeDatum(new Date());
-      const vs         = rec.variable_symbol || rec.variableSymbol || '';
-      const ks         = rec.constant_symbol  || rec.constantSymbol  || '';
-      const ss         = rec.specific_symbol  || rec.specificSymbol  || '';
-      const msg        = rec.message          || rec.userDescription || rec.description || '';
-      const cpAccount  = rec.counterparty_account || rec.counterpartyAccountNumber || '';
-      const cpName     = rec.counterparty_name    || rec.counterpartyName    || '';
-
-      // Auto-párování podle variabilního symbolu.
-      //
-      // Dvě větve, protože doklady nemají jednotný symbol: běžná faktura se
-      // platí pod svým číslem, ale zálohová faktura k objednávce e-shopu pod
-      // číslem objednávky – to je jediné číslo, které zákazník zná dřív, než
-      // mu doklad dorazí. Číslo objednávky v čísle zálohovky není, takže samo
-      // hledání v `number` by tyhle platby nechalo nespárované. Viz
-      // paymentVs() v src/series-format.js.
-      //
-      // Jen příchozí platby: odchozí platba dodavateli nese VS jeho faktury
-      // a ten se snadno trefí do čísla naší (20260042) – zálohovka by se
-      // „zaplatila“ a objednávka odešla do skladu bez peněz.
-      //
-      // Faktury k dobírce se podle čísla nepárují. Zákazník platí dopravci
-      // a Zásilkovna posílá peníze souhrnně pod vlastním symbolem; shoda VS
-      // s číslem dobírkové faktury je vždycky náhoda. Dřív byly tyhle faktury
-      // od vystavení „Zaplacena“ a do hledání nespadaly. Stornované doklady
-      // taky ne – platba k nim nepatří a jen by dělaly z jednoznačné shody
-      // nejednoznačnou.
-      //
-      // Víc kandidátů = žádné párování, viz vyberDokladKPlatbe(). Druhá větev
-      // (číslo objednávky) se zkouší jen tehdy, když první nenašla nic –
-      // nejednoznačná první větev nechá platbu obsluze.
-      let matchedInvoiceId = null;
-      if (vs && type === 'credit') {
-        const vsClean = vs.replace(/\s/g, '');
-        const podleCisla = await sql`
-          SELECT i.id FROM accounting_invoices i
-          WHERE i.type IN ('issued', 'proforma') AND i.status NOT IN ('Zaplacena', 'Storno')
-            AND REPLACE(REPLACE(i.number, '-', ''), '/', '') LIKE ${'%' + vsClean + '%'}
-            AND NOT EXISTS (
-              SELECT 1 FROM shop_orders o
-              WHERE o.id = i.order_id AND o.payment_method = 'Dobírka'
-            )
-        `;
-
-        let hit = vyberDokladKPlatbe(podleCisla);
-        if (!podleCisla.length) {
-          const podleObjednavky = await sql`
-            SELECT i.id FROM accounting_invoices i
-            JOIN shop_orders o ON o.id = i.order_id
-            WHERE i.type = 'proforma' AND i.status NOT IN ('Zaplacena', 'Storno')
-              AND REPLACE(REPLACE(o.order_number, '-', ''), '/', '') = ${vsClean}
-          `;
-          hit = vyberDokladKPlatbe(podleObjednavky);
-        }
-
-        if (hit) {
-          matchedInvoiceId = hit.id;
-          matched++;
-        }
-      }
-
-      await sql`
-        INSERT INTO accounting_bank_transactions
-          (bank_account_id, external_id, type, amount, currency,
-           counterparty_account, counterparty_name,
-           variable_symbol, constant_symbol, specific_symbol,
-           message, transaction_date, matched_invoice_id)
-        VALUES (
-          ${bankAccountId}, ${externalId ? String(externalId) : null},
-          ${type}, ${amount}, ${currency},
-          ${cpAccount}, ${cpName},
-          ${vs}, ${ks}, ${ss},
-          ${msg}, ${txDate}, ${matchedInvoiceId}
-        )
-      `;
-
-      if (matchedInvoiceId) {
-        await sql`
-          UPDATE accounting_invoices
-          SET status = 'Zaplacena', paid_date = ${txDate}, modified_at = NOW()
-          WHERE id = ${matchedInvoiceId} AND status != 'Zaplacena'
-        `;
-      }
-
-      imported++;
-    }
+    // Uložení a auto-párování podle VS je společné se stahováním z Fio,
+    // pravidla párování popisuje hlavička src/banka.js.
+    const pohyby = items.map(rec => ({
+      externalId:     rec.external_id ?? rec.transactionId ?? rec.id ?? null,
+      datum:          rec.transaction_date || rec.date || prazskeDatum(new Date()),
+      castka:         parseFloat(rec.amount ?? 0),
+      mena:           rec.currency || 'CZK',
+      protiucet:      rec.counterparty_account || rec.counterpartyAccountNumber || '',
+      nazevProtiuctu: rec.counterparty_name    || rec.counterpartyName    || '',
+      vs:             rec.variable_symbol || rec.variableSymbol || '',
+      ks:             rec.constant_symbol || rec.constantSymbol || '',
+      ss:             rec.specific_symbol || rec.specificSymbol || '',
+      zprava:         rec.message || rec.userDescription || rec.description || '',
+    }));
+    const { imported, skipped, matched } = await ulozPohyby(sql, { bankAccountId, pohyby });
 
     return reply.send({ ok: true, imported, skipped, matched });
   });

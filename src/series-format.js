@@ -46,9 +46,9 @@ export function renderSeriesNumber(series, date = new Date()) {
  * Variabilní symbol z čísla faktury.
  *
  * Banky přijímají nejvýše 10 číslic, takže z čísla vezmeme číslice a necháme
- * posledních 10 – konec čísla nese pořadí, začátek jen prefix a rok. Zůstává
- * tak podřetězcem čísla faktury, na kterém stojí auto-párování plateb
- * v src/routes/accounting.js.
+ * posledních 10 – konec čísla nese pořadí, začátek jen prefix a rok. Stejně
+ * zkracuje číslo dokladu auto-párování plateb v src/banka.js (klicVs), kdo
+ * mění tohle, musí změnit i jeho.
  */
 export function invoiceVs(number) {
   const digits = String(number ?? '').replace(/\D/g, '');
@@ -62,10 +62,10 @@ export function invoiceVs(number) {
  * je jediné číslo, které zákazník zná ještě než mu doklad dorazí, a vidí ho
  * na děkovné stránce i v potvrzení. Běžná faktura se platí pod svým číslem.
  *
- * Pozor: auto-párování v accounting.js hledalo VS jako podřetězec čísla
- * faktury. Číslo objednávky v čísle zálohovky není, takže tam kvůli téhle
- * výjimce přibyla druhá větev – přes order_id. Kdo mění tohle, musí projít
- * i ji, jinak platby přestanou párovat.
+ * Pozor: auto-párování v src/banka.js porovnává VS s číslem dokladu. Číslo
+ * objednávky v čísle zálohovky není, takže tam kvůli téhle výjimce je druhá
+ * větev – přes order_id. Kdo mění tohle, musí projít i ji, jinak platby
+ * přestanou párovat.
  */
 export function paymentVs(invoice, orderNumber) {
   if (invoice?.type === 'proforma' && orderNumber) return invoiceVs(orderNumber);
