@@ -566,9 +566,12 @@ const PROC_NELZE_SMAZAT = {
  * vůbec: e-shop z něj bere číslo a stav a příznak V POHODĚ doplní až import z exportu,
  * takže „není v POHODĚ“ u něj nic neznamená. Spárovanou platbu nebo podklad by cizí
  * klíč potichu odvázal a zůstaly by vést k dokladu, který není.
+ *
+ * Přijatou fakturu POHODA nedrží: doklady vznikají v One SEIL a do POHODY jde jen
+ * XML, smazání v POHODĚ si hlídá majitel (rozhodnutí 5. 12. 2026).
  */
 async function prekazkaSmazani(sql, invoice) {
-  if (invoice.pohoda_v_evidenci || invoice.pohoda_exported_at) return 'pohoda';
+  if (invoice.type !== 'received' && (invoice.pohoda_v_evidenci || invoice.pohoda_exported_at)) return 'pohoda';
   if (invoice.order_id) return 'objednavka';
   const [vazby] = await sql`
     SELECT
@@ -1208,9 +1211,10 @@ export default async function invoicesRoutes(fastify) {
     return reply.redirect(`/ucetnictvi/prijate-faktury/${request.params.id}?saved=1`);
   });
 
-  // Smazání přijaté faktury, překážky jako u vydané. Doklad z POHODY by příští import
-  // z exportu založil znovu, proto se nemaže. Soubor z Google Disku zůstane zapsaný
-  // jako načtený: automatika ho znovu nenačte, ruční výběr na stránce Disku ano.
+  // Smazání přijaté faktury. Drží ji jen spárovaná platba, ne POHODA: tam fakturu
+  // smaže majitel ručně, jinak ji import z exportu POHODY (scripts/import-faktury-xlsx.js)
+  // založí znovu. Soubor z Google Disku zůstane zapsaný jako načtený: automatika ho
+  // znovu nenačte, ruční výběr na stránce Disku ano.
   fastify.post('/ucetnictvi/prijate-faktury/:id/smazat', async (request, reply) => {
     const vysledek = await sql.begin(async tx => {
       const [invoice] = await tx`
