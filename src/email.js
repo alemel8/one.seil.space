@@ -19,7 +19,7 @@ function getResend() {
 //
 //   MAIL_FROM      – plná adresa včetně jména; v Coolify "SEIL s.r.o. <noreply@seil.cz>"
 //   MAIL_REPLY_TO  – kam mají chodit odpovědi; z noreply schránky se neodpovídá
-//   INVOICE_BCC    – skrytá kopie každé firemní faktury (výchozí obchod@seil.cz,
+//   INVOICE_BCC    – skrytá kopie každé firemní faktury a upomínky (výchozí obchod@seil.cz,
 //                    prázdná = vypnuto; invoice@seil.cz je jen pro přijaté); víc adres čárkou
 const FIREMNI_ADRESA = 'noreply@seil.cz';
 const MAIL_FROM     = process.env.MAIL_FROM || `SEIL s.r.o. <${FIREMNI_ADRESA}>`;
@@ -32,8 +32,8 @@ export function companySenderFor(issuer) {
 }
 
 /**
- * Skrytá kopie firemních faktur: výchozí obchod@seil.cz (přání majitele
- * 5. 12. 2026). Nikdy invoice@seil.cz – ta schránka je jen pro přijaté faktury
+ * Skrytá kopie firemních faktur a upomínek: výchozí obchod@seil.cz (přání
+ * majitele 5. 12. 2026, u upomínek týž den). Nikdy invoice@seil.cz – ta schránka je jen pro přijaté faktury
  * a vydaná by se v ní načetla jako přijatá. INVOICE_BCC ji přebije, prázdná
  * hodnota kopii vypne (náhledový skript). Čte se při každém odeslání, ať jde
  * změnit bez restartu testů.
@@ -336,11 +336,21 @@ ${body}
 </div>
 </body></html>`;
 
-  await deliver({
-    audience: 'company', from: companySenderFor(issuer), replyTo: companyReplyToFor(issuer),
-    to: email, subject, html, attachments,
-  });
+  await deliver({ ...firemniUpominka({ issuer, subject, html }), to: email, attachments });
   return { subject };
+}
+
+/**
+ * Hlavičky upomínky firemnímu klientovi: táž obálka jako u firemní faktury
+ * (noreply@ se jménem firmy, odpovědi na firmu) a táž skrytá kopie na
+ * obchod@seil.cz, ať obchod vidí i to, čím se klientovi připomínala platba.
+ * Upomínka zákazníkovi e-shopu kopii nemá, stejně jako jeho faktura.
+ */
+export function firemniUpominka({ issuer, subject, html }) {
+  return {
+    audience: 'company', from: companySenderFor(issuer), replyTo: companyReplyToFor(issuer),
+    bcc: skrytaKopieFaktur() || undefined, subject, html,
+  };
 }
 
 // ── Faktury ──────────────────────────────────────────────────

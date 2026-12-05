@@ -287,6 +287,9 @@ vystavení), ať dosavadní sloupce zůstaly na svých místech.
 **Upomínky se nikdy neodesílají automaticky.** Worker je jen připraví do fronty na
 `/ucetnictvi/upominky`, odeslání spouští člověk. Tři stupně důrazu (upozornění →
 upomínka → předžalobní výzva) definuje `sendReminderEmail()` v `src/email.js`.
+Upomínka firemnímu klientovi (`firemniUpominka()`) má tutéž obálku jako firemní
+faktura včetně skryté kopie na `obchod@seil.cz` (`INVOICE_BCC`); upomínka
+zákazníkovi e-shopu kopii nemá.
 **Upomínku k dobírce nejde poslat ani ručně** – detail faktury místo tlačítka
 radí spárovat ji s platbou od Zásilkovny a `deliverReminder()` ji odmítne
 a důvod zapíše do historie odeslání.
