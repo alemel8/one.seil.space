@@ -19,8 +19,8 @@ function getResend() {
 //
 //   MAIL_FROM      – plná adresa včetně jména; v Coolify "SEIL s.r.o. <noreply@seil.cz>"
 //   MAIL_REPLY_TO  – kam mají chodit odpovědi; z noreply schránky se neodpovídá
-//   INVOICE_BCC    – skrytá kopie každé firemní faktury (výchozí žádná;
-//                    invoice@seil.cz je jen pro přijaté); víc adres oddělit čárkou
+//   INVOICE_BCC    – skrytá kopie každé firemní faktury (výchozí obchod@seil.cz,
+//                    prázdná = vypnuto; invoice@seil.cz je jen pro přijaté); víc adres čárkou
 const FIREMNI_ADRESA = 'noreply@seil.cz';
 const MAIL_FROM     = process.env.MAIL_FROM || `SEIL s.r.o. <${FIREMNI_ADRESA}>`;
 const MAIL_REPLY_TO = process.env.MAIL_REPLY_TO || '';
@@ -32,12 +32,14 @@ export function companySenderFor(issuer) {
 }
 
 /**
- * Skrytá kopie firemních faktur, výchozí žádná: invoice@seil.cz je schránka
- * jen pro přijaté faktury (rozhodnutí majitele 4. 12. 2026), vydaná faktura by
- * se tam načetla jako přijatá. Čte se při každém odeslání, ať jde změnit bez restartu testů.
+ * Skrytá kopie firemních faktur: výchozí obchod@seil.cz (přání majitele
+ * 5. 12. 2026). Nikdy invoice@seil.cz – ta schránka je jen pro přijaté faktury
+ * a vydaná by se v ní načetla jako přijatá. INVOICE_BCC ji přebije, prázdná
+ * hodnota kopii vypne (náhledový skript). Čte se při každém odeslání, ať jde
+ * změnit bez restartu testů.
  */
 export function skrytaKopieFaktur() {
-  return process.env.INVOICE_BCC || '';
+  return process.env.INVOICE_BCC ?? 'obchod@seil.cz';
 }
 
 export function companyReplyToFor(issuer) {

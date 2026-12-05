@@ -4,7 +4,7 @@
 //
 // Pořadí adres (src/fakturacni-email.js) a hlavičky e-mailu s fakturou
 // (firemniEmailFaktury v src/email.js): odesílatel noreply@seil.cz, skrytá
-// kopie jen přes INVOICE_BCC, zdvořilý text, předmět a víc adres najednou.
+// kopie na obchod@seil.cz, zdvořilý text, předmět a víc adres najednou.
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakturacniEmailZFormulare, rozdelAdresy, vyberFakturacniEmail, ZDROJE_FAKTURACNIHO_EMAILU } from '../src/fakturacni-email.js';
@@ -73,9 +73,10 @@ describe('e-mail s firemní fakturou', () => {
     assert.equal(e.audience, 'company');
   });
 
-  it('skrytá kopie je výchozí vypnutá (invoice@seil.cz je jen pro přijaté), INVOICE_BCC ji zapne', () => {
-    assert.equal(firemniEmailFaktury(zaklad).bcc, undefined);
-    assert.equal(bccFor('company', 'klient@firma.cz', firemniEmailFaktury(zaklad).bcc), undefined);
+  it('skrytá kopie jde na obchod@seil.cz (nikdy invoice@), INVOICE_BCC ji změní nebo vypne', () => {
+    assert.equal(firemniEmailFaktury(zaklad).bcc, 'obchod@seil.cz');
+    assert.deepEqual(bccFor('company', 'klient@firma.cz', firemniEmailFaktury(zaklad).bcc), ['obchod@seil.cz']);
+    assert.doesNotMatch(firemniEmailFaktury(zaklad).bcc, /invoice@/);
     process.env.INVOICE_BCC = 'a@seil.cz, b@seil.cz';
     assert.deepEqual(bccFor('company', 'klient@firma.cz', firemniEmailFaktury(zaklad).bcc), ['a@seil.cz', 'b@seil.cz']);
     assert.deepEqual(bccFor('company', ['klient@firma.cz', 'A@seil.cz'], firemniEmailFaktury(zaklad).bcc), ['b@seil.cz'],
