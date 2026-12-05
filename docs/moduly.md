@@ -1160,7 +1160,12 @@ měsíce DUZP. **Přednost má API a ruční náklad**: má-li platforma za tent
 měsíc data z API, nebo do něj zasahuje ruční náklad, faktura je jen ke
 kontrole (tabulka „Fakturováno proti naměřenému“, rozdíl nad 10 % je
 zvýrazněný). Fakturu dostane e-shop, když platformu používá právě jeden
-aktivní; jinak je jen v součtu všech e-shopů. Storno se nepočítá. Faktura
+aktivní. Používá-li ji víc e-shopů, faktura se rozpočítá podle podílu jejich
+nákladů z API na platformě (u Seznamu Sklik i Zboží.cz dohromady): v měsíci
+DUZP, a když ten měsíc data z API nemá, za celou dobu, kterou API zná.
+E-shop vidí svůj podíl (v nákladech i ve srovnání po měsících), přehled všech
+e-shopů celou fakturu. Bez nákladů z API u kteréhokoli z nich je faktura jen
+v součtu všech e-shopů. Storno se nepočítá. Faktura
 Seznamu může obsahovat i jiné služby než reklamu (Firmy.cz) – pak je
 v nákladech celá; přesně to řeší napojení Skliku nebo ruční náklad.
 

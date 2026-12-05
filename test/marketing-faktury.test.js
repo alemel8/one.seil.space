@@ -1,6 +1,7 @@
 // Náklady na reklamu z přijatých faktur (src/marketing/faktury.js): kdo je
-// reklamní dodavatel, komu faktura patří, kdy se počítá a kdy je jen ke
-// kontrole (přednost má API a ruční náklad) a jak se rozpočítá po dnech.
+// reklamní dodavatel, komu faktura patří (víc e-shopům podle nákladů z API),
+// kdy se počítá a kdy je jen ke kontrole (přednost má API a ruční náklad)
+// a jak se rozpočítá po dnech.
 // Čisté funkce, bez databáze; SQL část hlídá test/marketing-route.test.js.
 //
 //   node --test test/marketing-faktury.test.js
@@ -8,7 +9,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  icoKlic, dodavatelReklamy, vyhodnotFaktury, nakladFakturyPoDnech, nakladFakturyVObdobi,
+  icoKlic, dodavatelReklamy, vyhodnotFaktury, nakladFakturyPoDnech, nakladFakturyVObdobi, fakturaProVyber,
 } from '../src/marketing/faktury.js';
 
 describe('icoKlic', () => {
@@ -55,17 +56,63 @@ describe('vyhodnotFaktury', () => {
   test('platformu používá jeden aktivní e-shop: faktura patří jemu a počítá se', () => {
     const [f] = vyhodnotFaktury([faktura(HEUREKA)], { pouziti: [{ shop_id: 1, platform: 'heureka' }] }, [1, 2]);
     assert.equal(f.eshopId, 1);
+    assert.deepEqual(f.podily, [{ eshopId: 1, podil: 1 }]);
+    assert.equal(f.rozpocet, null);
     assert.equal(f.stav, 'zapocteno');
     assert.equal(f.platform, 'heureka');
     assert.deepEqual([f.mesic, f.od, f.do], ['2026-11', '2026-11-01', '2026-11-30']);
   });
 
-  test('víc e-shopů nebo žádný: nepřiřazená, počítá se jen do součtu', () => {
-    const dva = vyhodnotFaktury([faktura(GOOGLE)], { pouziti: [{ shop_id: 1, platform: 'google_ads' }, { shop_id: 2, platform: 'google_ads' }] }, [1, 2]);
-    assert.equal(dva[0].eshopId, null);
-    assert.equal(dva[0].stav, 'zapocteno');
-    const zadny = vyhodnotFaktury([faktura(GOOGLE)], { pouziti: [] }, [1, 2]);
-    assert.equal(zadny[0].eshopId, null);
+  const DVA_GOOGLE = [{ shop_id: 1, platform: 'google_ads' }, { shop_id: 2, platform: 'google_ads' }];
+
+  test('víc e-shopů bez nákladů z API, nebo žádný: nepřiřazená, jen v součtu', () => {
+    const [dva] = vyhodnotFaktury([faktura(GOOGLE)], { pouziti: DVA_GOOGLE }, [1, 2]);
+    assert.equal(dva.eshopId, null);
+    assert.deepEqual(dva.podily, []);
+    assert.equal(dva.rozpocet, null);
+    assert.equal(dva.stav, 'zapocteno');
+    const [zadny] = vyhodnotFaktury([faktura(GOOGLE)], { pouziti: [], apiCelkem: [{ shop_id: 1, platform: 'google_ads', cost: 100 }] }, [1, 2]);
+    assert.deepEqual(zadny.podily, [], 'platformu nikdo nepoužívá, není komu rozpočítat');
+  });
+
+  test('víc e-shopů: rozpočítá se podle nákladů z API v měsíci DUZP', () => {
+    const apiMesice = [
+      { shop_id: 1, platform: 'google_ads', mesic: '2026-11', cost: 300 },
+      { shop_id: 2, platform: 'google_ads', mesic: '2026-11', cost: 100 },
+      { shop_id: 2, platform: 'google_ads', mesic: '2026-10', cost: 9999 },
+    ];
+    const [f] = vyhodnotFaktury([faktura(GOOGLE)], { pouziti: DVA_GOOGLE, apiMesice, apiCelkem: [{ shop_id: 2, platform: 'google_ads', cost: 1 }] }, [1, 2]);
+    assert.equal(f.eshopId, null);
+    assert.deepEqual(f.podily, [{ eshopId: 1, podil: 0.75 }, { eshopId: 2, podil: 0.25 }]);
+    assert.equal(f.rozpocet, 'mesic');
+    assert.equal(f.stav, 'api', 'měsíc má data z API: faktura je jen ke kontrole');
+  });
+
+  test('víc e-shopů, měsíc bez API: podle nákladů z API za celou dobu, faktura se počítá', () => {
+    const apiCelkem = [
+      { shop_id: 1, platform: 'google_ads', cost: 200 },
+      { shop_id: 2, platform: 'google_ads', cost: 600 },
+      { shop_id: 2, platform: 'meta', cost: 5000 },
+      { shop_id: 3, platform: 'google_ads', cost: 5000 },
+    ];
+    const [f] = vyhodnotFaktury([faktura(GOOGLE)], { pouziti: DVA_GOOGLE, apiCelkem }, [1, 2]);
+    assert.deepEqual(f.podily, [{ eshopId: 1, podil: 0.25 }, { eshopId: 2, podil: 0.75 }], 'jiná platforma ani neaktivní e-shop se nepočítá');
+    assert.equal(f.rozpocet, 'historie');
+    assert.equal(f.stav, 'zapocteno');
+  });
+
+  test('e-shop bez nákladu z API dostane nulu a v podílech není', () => {
+    const [f] = vyhodnotFaktury([faktura(GOOGLE)], { pouziti: DVA_GOOGLE, apiCelkem: [{ shop_id: 2, platform: 'google_ads', cost: 50 }] }, [1, 2]);
+    assert.deepEqual(f.podily, [{ eshopId: 2, podil: 1 }]);
+    assert.equal(f.eshopId, null, 'používají ji dva, faktura jen připadne celá jednomu');
+  });
+
+  test('Seznam: podíl ze Skliku i Zboží dohromady', () => {
+    const [f] = vyhodnotFaktury([faktura(SEZNAM, { duzp: '2026-01-31' })], {
+      pouziti: [{ shop_id: 1, platform: 'sklik' }, { shop_id: 2, platform: 'zbozi' }],
+      apiCelkem: [{ shop_id: 1, platform: 'sklik', cost: 100 }, { shop_id: 1, platform: 'zbozi', cost: 100 }, { shop_id: 2, platform: 'zbozi', cost: 200 }],
+    }, [1, 2]);
+    assert.deepEqual(f.podily, [{ eshopId: 1, podil: 0.5 }, { eshopId: 2, podil: 0.5 }]);
   });
 
   test('neaktivní e-shop se do přiřazení nepočítá', () => {
@@ -108,11 +155,32 @@ describe('vyhodnotFaktury', () => {
     }, [1, 2]);
     assert.equal(f.stav, 'rucne');
     assert.equal(f.eshopId, 2);
+    assert.deepEqual(f.podily, [{ eshopId: 2, podil: 1 }]);
   });
 
   test('cizí měna bez kurzu ČNB se nepočítá', () => {
     const [f] = vyhodnotFaktury([faktura(GOOGLE, { zaklad: null, currency: 'EUR' })], { pouziti: [] }, [1]);
     assert.equal(f.stav, 'bez-kurzu');
+  });
+});
+
+describe('fakturaProVyber', () => {
+  const f = { id: 'x', zaklad: 1000, zaklad_mena: 40, podily: [{ eshopId: 1, podil: 0.25 }, { eshopId: 2, podil: 0.75 }] };
+
+  test('všechny e-shopy: celá faktura, i nerozpočtená', () => {
+    assert.equal(fakturaProVyber(f, [1, 2], true).zaklad, 1000);
+    assert.equal(fakturaProVyber({ ...f, podily: [] }, [1, 2], true).zaklad, 1000);
+  });
+
+  test('jeden e-shop: jeho podíl, celá částka zůstává vedle', () => {
+    const v = fakturaProVyber(f, [2], false);
+    assert.deepEqual([v.podil, v.zaklad, v.zaklad_mena, v.zakladCely], [0.75, 750, 30, 1000]);
+    assert.equal(fakturaProVyber({ ...f, zaklad: null }, [2], false).zaklad, null, 'bez kurzu zůstane bez částky');
+  });
+
+  test('e-shop bez podílu fakturu nevidí', () => {
+    assert.equal(fakturaProVyber(f, [3], false), null);
+    assert.equal(fakturaProVyber({ ...f, podily: [] }, [1], false), null);
   });
 });
 

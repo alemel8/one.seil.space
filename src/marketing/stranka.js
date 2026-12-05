@@ -32,7 +32,7 @@ import * as kpi from './kpi.js';
 import { KANAL_POPIS, KANALY, bezDph, marzeObjednavek, rozdelPodleKanalu, rozpoctiManualniNakladPoDnech, seskupKanalyGa4, spoctiKpi, STAVY_MIMO_TRZBY } from './kpi.js';
 import { PLATFORMA_KANAL, PLATFORMA_POPIS as POPIS_PLATFORMY, varovaniZdroju } from './prehled.js';
 import { nactiZdroje } from './zdroje.js';
-import { fakturyReklamy, nakladFakturyPoDnech, pokrytiFaktur, vyhodnotFaktury } from './faktury.js';
+import { fakturaProVyber, fakturyReklamy, nakladFakturyPoDnech, pokrytiFaktur, vyhodnotFaktury } from './faktury.js';
 import { zaokrouhli2 } from './normalizace.js';
 import { posledniDenMesice, rozsahCesky } from './obdobi.js';
 import { krokyObdobi, obdobiPrehledu, predchoziObdobi } from '../prehled-domu.js';
@@ -292,7 +292,7 @@ export async function dataMarketingu(sql, query = {}, ted = new Date()) {
     return {
       ...zaklad, souhrn: prazdnySouhrn(), pred: {}, rady: {}, nakladyPlatforem: [], kanaly: [], skupiny: [], pokryti: 0,
       platformy: [], kampane: [], ga4: { ma: false, kroky: [], kanaly: [] }, organika: { ma: false, dotazy: [] },
-      merchant: { ma: false }, eshopStat: { ma: false }, faktury: { polozky: [], zapocteno: 0, kontrola: 0, nepriradene: 0 },
+      merchant: { ma: false }, eshopStat: { ma: false }, faktury: { polozky: [], zapocteno: 0, kontrola: 0, nepriradene: 0, rozpoctene: 0 },
       mesice: [], varovani: [], upozorneni: {},
     };
   }
@@ -361,9 +361,11 @@ export async function dataMarketingu(sql, query = {}, ted = new Date()) {
   }
 
   // ── Faktury: komu patří a co se počítá ──
+  // Ve výběru všech e-shopů celé, u jednoho e-shopu jeho podíl (faktura víc
+  // e-shopů se rozpočítá podle nákladů z API, src/marketing/faktury.js).
   const vyhodnocene = vyhodnotFaktury(fakturyRows, pokryti, vsechny.map(e => e.id));
   const vsechnyEshopy = !zvoleny;
-  const fakturyVyberu = vyhodnocene.filter(f => (f.eshopId == null ? vsechnyEshopy : ids.includes(f.eshopId)));
+  const fakturyVyberu = vyhodnocene.map(f => fakturaProVyber(f, ids, vsechnyEshopy)).filter(Boolean);
   const mimoApi = nakladyMimoApi(rucni, fakturyVyberu, od, do_);
   const mimoApiPred = nakladyMimoApi(rucniPred, fakturyVyberu, predchozi.od, predchozi.do);
 
@@ -550,8 +552,11 @@ export async function dataMarketingu(sql, query = {}, ted = new Date()) {
       id: f.id, cislo: f.number || f.internal_number || '', interni: f.internal_number || '',
       dodavatel: f.supplier, platform: f.platform, popis: PLATFORMA_POPIS[f.platform] ?? f.platform,
       eshop: f.eshopId == null ? null : slugEshopu.get(f.eshopId) ?? null,
+      podily: (f.podily ?? []).map(x => ({ eshop: slugEshopu.get(x.eshopId) ?? null, podil: x.podil })),
+      rozpocet: f.rozpocet, podil: f.podil,
       duzp: f.duzp, mesic: f.mesic, mena: f.currency || 'CZK',
       zaklad: f.zaklad == null ? null : zaokrouhli2(f.zaklad), zakladMena: zaokrouhli2(f.zaklad_mena),
+      zakladCely: f.zakladCely == null ? null : zaokrouhli2(f.zakladCely),
       stav: f.stav,
       vObdobi: zaokrouhli2(Object.values(nakladFakturyPoDnech(f, od, do_)).reduce((s, v) => s + v, 0)),
     }))
@@ -633,7 +638,9 @@ export async function dataMarketingu(sql, query = {}, ted = new Date()) {
       polozky: polozkyFaktur,
       zapocteno: zaokrouhli2(polozkyFaktur.filter(f => f.stav === 'zapocteno').reduce((s, f) => s + f.vObdobi, 0)),
       kontrola: zaokrouhli2(polozkyFaktur.filter(f => f.stav === 'api' || f.stav === 'rucne').reduce((s, f) => s + (f.zaklad || 0), 0)),
-      nepriradene: polozkyFaktur.filter(f => f.eshop == null).length,
+      // Jen v součtu všech e-shopů: víc e-shopů a žádný náklad z API k rozpočítání.
+      nepriradene: polozkyFaktur.filter(f => !f.podily.length).length,
+      rozpoctene: polozkyFaktur.filter(f => f.rozpocet).length,
     },
     mesice: radkyMesicu,
     varovani,

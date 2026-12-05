@@ -1569,6 +1569,10 @@
     rucne: ['Kontrola', 'neutral', 'Měsíc kryje ruční náklad, faktura slouží ke kontrole'],
     'bez-kurzu': ['Bez kurzu', 'varovani', 'Cizí měna bez kurzu ČNB, v nákladech chybí'],
   };
+  const ROZPOCET_FAKTURY = {
+    mesic: 'podle nákladů z API v měsíci DUZP',
+    historie: 'podle nákladů z API za celou dobu (měsíc DUZP data z API nemá)',
+  };
 
   function renderNaklady(M, sp) {
     const S = M.souhrn;
@@ -1602,7 +1606,16 @@
 
     const tabulkaFaktur = $('[data-mk-faktury]');
     const sOdkazy = tabulkaFaktur && tabulkaFaktur.hasAttribute('data-odkazy');
-    const nazevEshopu = (slug) => (slug ? (M.eshopy.find(e => e.slug === slug) || {}).nazev || slug : 'jen v součtu');
+    const nazevEshopu = (slug) => (M.eshopy.find(e => e.slug === slug) || {}).nazev || slug || '?';
+    // Faktura víc e-shopů je rozpočtená podle jejich nákladů z API.
+    const eshopFaktury = (f) => {
+      if (f.eshop) return bunka('td', nazevEshopu(f.eshop));
+      if (!f.podily.length) {
+        return bunka('td', 'jen v součtu', 'sekundarni', 'Platformu používá víc e-shopů a žádný z nich nemá náklady z API, podle kterých by se faktura rozpočítala');
+      }
+      const rozpis = `${f.podily.map(p => `${nazevEshopu(p.eshop)} ${pct1(p.podil * 100)}`).join(' · ')} – ${ROZPOCET_FAKTURY[f.rozpocet] || ''}`;
+      return M.eshop ? bunka('td', `podíl ${pct1(f.podil * 100)}`, null, rozpis) : bunka('td', 'rozpočteno', null, rozpis);
+    };
     vyplnTabulku(tabulkaFaktur, [
       ['DUZP', 0, 1], ['Dodavatel'], ['Platforma', 0, 1], ['E-shop', 0, 1], ['Základ', 1], ['Stav'],
     ], F.polozky.map(f => {
@@ -1621,8 +1634,9 @@
       const cizi = f.mena && f.mena !== 'CZK' ? `${DES2.format(f.zakladMena)} ${f.mena}` : '';
       return [
         bunka('td', datumKratce(f.duzp), 'mk-datum'), dodavatel,
-        nazevSeZnackou(barvaKanalu(f.platform), f.popis), bunka('td', nazevEshopu(f.eshop), f.eshop ? '' : 'sekundarni'),
-        num(f.zaklad == null ? cizi || '–' : kc(f.zaklad), cizi ? `${cizi} kurzem ČNB` : null, 'silne'), stav,
+        nazevSeZnackou(barvaKanalu(f.platform), f.popis), eshopFaktury(f),
+        num(f.zaklad == null ? cizi || '–' : kc(f.zaklad),
+          [f.podil < 1 ? `${pct1(f.podil * 100)} z ${kc(f.zakladCely)}` : '', cizi ? `${cizi} kurzem ČNB` : ''].filter(Boolean).join(' · ') || null, 'silne'), stav,
       ];
     }), 'V období nejsou faktury od Googlu, Seznamu, Mety ani Heureky.');
 

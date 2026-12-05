@@ -23,8 +23,13 @@
  *   je započtená přes něj. Nic se tak nesčítá dvakrát.
  * - **E-shop**: platformu „používá“ e-shop, který ji má v napojení, v ručních
  *   nákladech nebo v datech z API. Používá-li ji právě jeden aktivní e-shop,
- *   faktura patří jemu; jinak je nepřiřazená a počítá se jen do součtu všech
- *   e-shopů.
+ *   faktura patří jemu.
+ * - **Víc e-shopů** (doplněno týž den): faktura se rozpočítá podle podílu
+ *   jejich nákladů z API na platformě (u Seznamu Sklik i Zboží.cz) – v měsíci
+ *   DUZP, a když ten měsíc data z API nemá (to je právě započtená faktura),
+ *   za celou dobu, kterou API zná. Kdo z nich nemá žádný náklad z API, dostane
+ *   nulu. Bez nákladů z API u kteréhokoli z nich zůstane faktura nepřiřazená
+ *   a počítá se jen do součtu všech e-shopů.
  *
  * Dodavatel se pozná podle klíče IČO/DIČ (ico_klic z migrace 045: bez
  * mezer, předpony CZ a úvodních nul) a teprve bez něj podle názvu. Seznam
@@ -104,39 +109,47 @@ export async function fakturyReklamy(sql, od, do_) {
 
 /**
  * Kdo co používá a co je pokryté: e-shopy podle platformy (napojení, ruční
- * náklady, náklady z API), měsíce s nákladem z API a ruční náklady
- * zasahující do měsíců faktur. Jen aktivní e-shopy.
+ * náklady, náklady z API), náklady z API po měsících faktur a za celou dobu
+ * a ruční náklady zasahující do měsíců faktur. Používání jen u aktivních
+ * e-shopů.
  */
 export async function pokrytiFaktur(sql, od, do_) {
   const zacatek = prvniDen(od);
   const konec = posledniDenMesice(do_);
-  const [pouziti, apiMesice, rucni] = await Promise.all([
+  const [pouziti, apiMesice, rucni, apiCelkem] = await Promise.all([
     sql`SELECT DISTINCT x.shop_id, x.platform FROM (
           SELECT shop_id, platform FROM marketing_sources
           UNION SELECT shop_id, platform FROM marketing_manual_costs
           UNION SELECT DISTINCT shop_id, platform FROM marketing_daily_stats WHERE segment_kind = '' AND cost > 0
         ) x JOIN shops s ON s.id = x.shop_id AND s.active`,
-    sql`SELECT shop_id, platform, to_char(date_trunc('month', date), 'YYYY-MM') AS mesic
+    sql`SELECT shop_id, platform, to_char(date_trunc('month', date), 'YYYY-MM') AS mesic, SUM(cost)::float8 AS cost
           FROM marketing_daily_stats
          WHERE segment_kind = '' AND cost > 0 AND date BETWEEN ${zacatek} AND ${konec}
          GROUP BY 1, 2, 3`,
     sql`SELECT shop_id, platform, date_from::text AS date_from, date_to::text AS date_to, invoice_id
           FROM marketing_manual_costs
          WHERE date_from <= ${konec} AND date_to >= ${zacatek}`,
+    // Podíly pro rozpočítání faktury, jejíž měsíc data z API nemá.
+    sql`SELECT shop_id, platform, SUM(cost)::float8 AS cost
+          FROM marketing_daily_stats
+         WHERE segment_kind = '' AND cost > 0
+         GROUP BY 1, 2`,
   ]);
-  return { pouziti, apiMesice, rucni };
+  return { pouziti, apiMesice, rucni, apiCelkem };
 }
 
 /**
  * Rozhodne o každé faktuře: komu patří a jestli se počítá. Čistá funkce
- * (testy bez databáze). Vrací faktury s `eshopId` (null = nepřiřazená),
- * `mesic` („YYYY-MM“) a `stav`:
+ * (testy bez databáze). Vrací faktury s `eshopId` (jediný e-shop, jinak
+ * null), `podily` (`[{ eshopId, podil }]`, součet 1; prázdné = jen v součtu
+ * všech e-shopů), `rozpocet` ('mesic' | 'historie' | null – podle čeho se
+ * víc e-shopům rozpočítala), `mesic` („YYYY-MM“) a `stav`:
  *   'zapocteno' – počítá se do nákladů,
  *   'api'       – platforma má za měsíc náklady z API, faktura jen ke kontrole,
  *   'rucne'     – měsíc kryje ruční náklad (nebo je na ruční náklad navázaná),
  *   'bez-kurzu' – cizí měna bez kurzu ČNB, nepočítá se.
  */
-export function vyhodnotFaktury(faktury, { pouziti = [], apiMesice = [], rucni = [] }, aktivniEshopy = []) {
+export function vyhodnotFaktury(faktury, { pouziti = [], apiMesice = [], rucni = [], apiCelkem = [] }, aktivniEshopy = []) {
   const aktivni = new Set(aktivniEshopy.map(Number));
   const eshopyPlatformy = new Map();
   for (const r of pouziti) {
@@ -155,12 +168,23 @@ export function vyhodnotFaktury(faktury, { pouziti = [], apiMesice = [], rucni =
 
     // Navázaná na ruční náklad: patří jeho e-shopu a je započtená přes něj.
     if (navazane.has(f.id)) {
-      return { ...f, platform: d.platform, eshopId: navazane.get(f.id), mesic, od: zacatek, do: konec, stav: 'rucne' };
+      const id = navazane.get(f.id);
+      return { ...f, platform: d.platform, eshopId: id, podily: [{ eshopId: id, podil: 1 }], rozpocet: null, mesic, od: zacatek, do: konec, stav: 'rucne' };
     }
 
     const eshopy = new Set();
     for (const p of d.kontrola) for (const id of eshopyPlatformy.get(p) ?? []) eshopy.add(id);
     const eshopId = eshopy.size === 1 ? [...eshopy][0] : null;
+    let podily = eshopId == null ? [] : [{ eshopId, podil: 1 }];
+    let rozpocet = null;
+    if (eshopy.size > 1) {
+      podily = podilyPodleNakladu(apiMesice.filter(r => r.mesic === mesic), d.kontrola, eshopy);
+      rozpocet = podily.length ? 'mesic' : null;
+      if (!podily.length) {
+        podily = podilyPodleNakladu(apiCelkem, d.kontrola, eshopy);
+        rozpocet = podily.length ? 'historie' : null;
+      }
+    }
     // Pokrytí se hledá u e-shopu faktury, u nepřiřazené u kteréhokoli.
     const tenEshop = (shopId) => eshopId == null || Number(shopId) === eshopId;
 
@@ -170,8 +194,37 @@ export function vyhodnotFaktury(faktury, { pouziti = [], apiMesice = [], rucni =
       && jenDatum(r.date_from) <= konec && jenDatum(r.date_to) >= zacatek)) stav = 'rucne';
     else if (f.zaklad == null) stav = 'bez-kurzu';
 
-    return { ...f, platform: d.platform, eshopId, mesic, od: zacatek, do: konec, stav };
+    return { ...f, platform: d.platform, eshopId, podily, rozpocet, mesic, od: zacatek, do: konec, stav };
   });
+}
+
+/**
+ * Podíly e-shopů na nákladech z API za platformy `platformy`: jen e-shopy
+ * z `eshopy` s nenulovým nákladem, součet 1. Bez nákladů prázdné pole.
+ */
+function podilyPodleNakladu(radky, platformy, eshopy) {
+  const naklady = new Map();
+  for (const r of radky) {
+    const id = Number(r.shop_id);
+    if (!eshopy.has(id) || !platformy.includes(r.platform)) continue;
+    naklady.set(id, (naklady.get(id) ?? 0) + (Number(r.cost) || 0));
+  }
+  const celkem = [...naklady.values()].reduce((s, v) => s + v, 0);
+  if (!(celkem > 0)) return [];
+  return [...naklady].filter(([, v]) => v > 0).sort((a, b) => a[0] - b[0]).map(([id, v]) => ({ eshopId: id, podil: v / celkem }));
+}
+
+/**
+ * Faktura, jak ji vidí výběr e-shopů: celá ve výběru všech e-shopů, jinak
+ * podíl vybraných (`zaklad` a `zaklad_mena` zmenšené, `zakladCely` celý).
+ * Faktura bez podílu ve výběru → null.
+ */
+export function fakturaProVyber(f, ids, vsechnyEshopy) {
+  if (vsechnyEshopy) return { ...f, podil: 1, zakladCely: f.zaklad };
+  const podil = (f.podily ?? []).filter(p => ids.includes(p.eshopId)).reduce((s, p) => s + p.podil, 0);
+  if (!(podil > 0)) return null;
+  const cast = (v) => (v == null ? v : v * podil);
+  return { ...f, podil, zakladCely: f.zaklad, zaklad: cast(f.zaklad), zaklad_mena: cast(f.zaklad_mena) };
 }
 
 /**

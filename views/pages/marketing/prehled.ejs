@@ -227,7 +227,7 @@
       <%- kpiKarta('mk-n-celkem', 'Náklady celkem', '#14E6E6', 'k1', { hero: true, titulek: 'Bez DPH: z API, ručně a z přijatých faktur' }) %>
       <%- kpiKarta('mk-n-api', 'Z API platforem', 'var(--g-naklady)', 'k2', { titulek: 'Náklady, které platformy posílají každou noc' }) %>
       <%- kpiKarta('mk-n-rucni', 'Ručně zadané', 'var(--g-naklady)', 'k3', { titulek: 'Ruční náklady rozpočítané po dnech' }) %>
-      <%- kpiKarta('mk-n-faktury', 'Z faktur', 'var(--g-naklady)', 'k4', { titulek: 'Základ bez DPH z faktur reklamních dodavatelů, kde platforma nemá data z API ani ruční náklad' }) %>
+      <%- kpiKarta('mk-n-faktury', 'Z faktur', 'var(--g-naklady)', 'k4', { titulek: 'Základ bez DPH z faktur reklamních dodavatelů, kde platforma nemá data z API ani ruční náklad; faktura víc e-shopů se rozpočítá podle jejich nákladů z API' }) %>
 
       <div class="dk dk-ukoly" style="grid-area:uk;<%= poradi() %>">
         <span class="dk-nazev">Faktury v období</span>
@@ -241,7 +241,7 @@
         </span>
         <span class="dk-ukol" data-mk-ukol="fNepriradene" data-ton="ceka">
           <span class="dk-ukol-ikona"><%- svg('<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>') %></span>
-          <span class="dk-ukol-text" title="Platformu používá víc e-shopů nebo žádný: faktura je jen v součtu všech e-shopů">Bez e-shopu</span><span class="dk-ukol-pocet" data-pocet>–</span>
+          <span class="dk-ukol-text" title="Platformu používá víc e-shopů a žádný z nich nemá náklady z API, podle kterých by se faktura rozpočítala (nebo ji nepoužívá žádný): faktura je jen v součtu všech e-shopů">Bez e-shopu</span><span class="dk-ukol-pocet" data-pocet>–</span>
         </span>
       </div>
 

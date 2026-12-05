@@ -280,6 +280,19 @@ describe('sekce Marketing', { skip: !DATABASE_URL && 'bez DATABASE_URL' }, () =>
       await sql`
         INSERT INTO marketing_daily_stats (shop_id, platform, date, segment_kind, segment, cost, clicks)
         VALUES (${ctx.shop.id}, 'sklik', '2019-04-10', '', '', 300, 30)`;
+
+      // Google Ads používají dva testovací e-shopy: v květnu 100 a 300 Kč z API.
+      const [druhy] = await sql`
+        INSERT INTO shops (slug, name, url, active, email_from_name, email_from_address)
+        VALUES (${`test-mkt2-${r}`}, ${`Marketing test 2 ${r}`}, 'https://example.invalid', TRUE, 'Test', 'noreply@example.invalid')
+        RETURNING *`;
+      uklid.shops.push(druhy.id);
+      ctx.shop2 = druhy;
+      await sql`
+        INSERT INTO marketing_daily_stats (shop_id, platform, date, segment_kind, segment, cost, clicks)
+        VALUES (${ctx.shop.id}, 'google_ads', '2019-05-10', '', '', 100, 10),
+               (${druhy.id}, 'google_ads', '2019-05-12', '', '', 300, 30)`;
+      ctx.fGoogle = await faktura({ supplier: 'Google Ireland Limited', supplier_dic: 'IE6388047V', duzp: '2019-05-31', amount: 1000 });
     });
 
     test('Heureka se počítá, Seznam s daty z API jen kontroluje, jiné a stornované faktury ne', async () => {
@@ -320,6 +333,26 @@ describe('sekce Marketing', { skip: !DATABASE_URL && 'bez DATABASE_URL' }, () =>
       const f = d.faktury.polozky.find(x => x.id === ctx.fHeureka);
       assert.equal(f.vObdobi, 1000, '3 100 / 31 dní × 10');
       assert.equal(d.souhrn.nakladyFaktury, 1000);
+    });
+
+    test('víc e-shopů: faktura se rozpočítá podle nákladů z API v měsíci', async () => {
+      const KVETEN = 'obdobi=vlastni&od=2019-05-01&do=2019-05-31';
+      const vse = (await data(KVETEN)).faktury.polozky.find(x => x.id === ctx.fGoogle);
+      assert.equal(vse?.stav, 'api', 'měsíc má data z API, faktura je ke kontrole');
+      assert.equal(vse.eshop, null);
+      assert.equal(vse.rozpocet, 'mesic');
+      assert.deepEqual(vse.podily, [{ eshop: ctx.shop.slug, podil: 0.25 }, { eshop: ctx.shop2.slug, podil: 0.75 }]);
+      assert.equal(vse.zaklad, 1000, 've výběru všech e-shopů celá');
+
+      for (const [eshop, podil, api] of [[ctx.shop, 0.25, 100], [ctx.shop2, 0.75, 300]]) {
+        const d = await data(`eshop=${encodeURIComponent(eshop.slug)}&${KVETEN}`);
+        const f = d.faktury.polozky.find(x => x.id === ctx.fGoogle);
+        assert.deepEqual([f?.podil, f?.zaklad, f?.zakladCely], [podil, 1000 * podil, 1000], eshop.slug);
+        assert.equal(d.faktury.kontrola, 1000 * podil);
+        const radek = d.mesice.find(m => m.mesic === '2019-05' && m.platform === 'google_ads');
+        assert.deepEqual([radek?.api, radek?.faktury, radek?.rozdil], [api, 1000 * podil, 1000 * podil - api], `${eshop.slug}: fakturováno proti API`);
+        assert.equal(d.souhrn.nakladyFaktury, 0, 'kontrolní faktura se nepočítá');
+      }
     });
   });
 
