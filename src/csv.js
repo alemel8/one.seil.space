@@ -1,12 +1,14 @@
 /**
  * Buňky exportu CSV pro Excel, LibreOffice i Numbers: každá hodnota
  * v uvozovkách, uvnitř zdvojené uvozovky, oddělovač středník, na začátku
- * souboru BOM (stejný tvar jako exporty vydaných a přijatých faktur
- * v src/routes/invoices.js; export účtenek má jiný).
+ * souboru BOM. Používají ho exporty objednávek (src/routes/accounting.js)
+ * a vydaných a přijatých faktur (src/routes/invoices.js); export účtenek
+ * v src/routes/receipts.js má jiný tvar a tuhle ochranu nemá.
  *
  * ## Text zvenku jako vzorec
  *
- * Jméno, e-mail nebo telefon zákazníka přichází z pokladny e-shopu a může
+ * Jméno, e-mail nebo telefon zákazníka přichází z pokladny e-shopu, dodavatel
+ * a číslo přijaté faktury z dokladu z Google Disku. Takový text může
  * začínat znakem, který tabulka po otevření souboru vezme jako začátek vzorce
  * (=, +, -, @, tabulátor, CR): „=HYPERLINK(…)“ by v buňce byl odkaz, ne
  * jméno. `bezVzorce` takovou hodnotu předsadí apostrofem (doporučení OWASP

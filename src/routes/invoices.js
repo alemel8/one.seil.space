@@ -21,6 +21,7 @@ import { zalozka } from '../zalozky.js';
 import { filtrDokladu, podminkyFiltru } from '../filtr-dokladu.js';
 import { nactiPodklady, vyberFakturacniEmail } from '../fakturacni-email.js';
 import { firmaPodleDic } from '../parovani-faktur.js';
+import { bezVzorce, radekCsv } from '../csv.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(__dirname, '../..');
@@ -1623,22 +1624,26 @@ export default async function invoicesRoutes(fastify) {
   });
 
   // ── Export CSV ────────────────────────────────────────────────
+  // Text (číslo, jméno, IČO, měna, stav, interní číslo) jde přes bezVzorce:
+  // jméno klienta přichází z pokladny e-shopu, dodavatel a číslo z dokladu
+  // z Google Disku a „=…“ by tabulka vzala jako vzorec. Částky a data ne,
+  // záporná částka má zůstat číslem.
   fastify.get('/ucetnictvi/vydane-faktury/export.csv', async (request, reply) => {
     const invoices = await sql`SELECT * FROM accounting_invoices WHERE type='issued' ORDER BY issue_date DESC`;
     // DUZP až na konci – kdo si export načítá podle pořadí sloupců, o nic nepřijde.
     // Bez taxable_date je to datum vystavení, stejně jako v PDF a v POHODĚ.
     const header = 'Číslo;Klient;IČO;Vystavení;Splatnost;Zaplaceno;Základ;DPH;Celkem;Měna;Stav;DUZP';
-    const rows = invoices.map(i => [
-      i.number, i.client_name||'', i.client_ico||'',
+    const rows = invoices.map(i => radekCsv([
+      ...[i.number, i.client_name, i.client_ico].map(bezVzorce),
       i.issue_date?.toISOString?.()?.slice(0,10) || '',
       i.due_date?.toISOString?.()?.slice(0,10)   || '',
       i.paid_date?.toISOString?.()?.slice(0,10)  || '',
       String(i.amount||0).replace('.',','),
       String(i.vat_amount||0).replace('.',','),
       String(i.total_amount||0).replace('.',','),
-      i.currency, i.status,
+      ...[i.currency, i.status].map(bezVzorce),
       jenDatum(i.taxable_date) ?? jenDatum(i.issue_date) ?? '',
-    ].map(v => `"${String(v).replace(/"/g,'""')}"`).join(';')).join('\n');
+    ])).join('\n');
     reply.header('Content-Type', 'text/csv; charset=utf-8');
     reply.header('Content-Disposition', 'attachment; filename="vydane-faktury.csv"');
     return reply.send('﻿' + header + '\n' + rows);
@@ -1647,16 +1652,16 @@ export default async function invoicesRoutes(fastify) {
   fastify.get('/ucetnictvi/prijate-faktury/export.csv', async (request, reply) => {
     const invoices = await sql`SELECT * FROM accounting_invoices WHERE type='received' ORDER BY issue_date DESC`;
     const header = 'Číslo;Dodavatel;IČO;Přijato;Splatnost;Zaplaceno;Základ;DPH;Celkem;Měna;Stav;Interní číslo';
-    const rows = invoices.map(i => [
-      i.number, i.supplier||'', i.supplier_ico||'',
+    const rows = invoices.map(i => radekCsv([
+      ...[i.number, i.supplier, i.supplier_ico].map(bezVzorce),
       i.issue_date?.toISOString?.()?.slice(0,10) || '',
       i.due_date?.toISOString?.()?.slice(0,10)   || '',
       i.paid_date?.toISOString?.()?.slice(0,10)  || '',
       String(i.amount||0).replace('.',','),
       String(i.vat_amount||0).replace('.',','),
       String(i.total_amount||0).replace('.',','),
-      i.currency, i.status, i.internal_number || '',
-    ].map(v => `"${String(v).replace(/"/g,'""')}"`).join(';')).join('\n');
+      ...[i.currency, i.status, i.internal_number].map(bezVzorce),
+    ])).join('\n');
     reply.header('Content-Type', 'text/csv; charset=utf-8');
     reply.header('Content-Disposition', 'attachment; filename="prijate-faktury.csv"');
     return reply.send('﻿' + header + '\n' + rows);

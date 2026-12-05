@@ -297,6 +297,15 @@ není „k úhradě" a dobírka nemá splatnost, ale „K úhradě při převzet
 CSV export vydaných faktur má DUZP v posledním sloupci (bez `taxable_date` datum
 vystavení), ať dosavadní sloupce zůstaly na svých místech.
 
+Exporty vydaných i přijatých faktur (`/ucetnictvi/vydane-faktury/export.csv`,
+`/ucetnictvi/prijate-faktury/export.csv`) předsadí apostrof textu, který začíná
+znakem vzorce (=, +, -, @, tabulátor, CR): číslo, klient nebo dodavatel, IČO,
+měna, stav a interní číslo (`bezVzorce` v `src/csv.js`, jako export objednávek).
+Jméno klienta přichází z pokladny e-shopu, dodavatel a číslo z dokladu
+z Google Disku, „=…“ by tabulka jinak vzala jako vzorec. Částky a data se
+nemění, záporná částka zůstane číslem. Do 5. 12. 2026 šel text do těchto
+exportů bez ochrany.
+
 ### Hlídání splatnosti a upomínky
 
 `checkOverdueInvoices()` v `src/healthcheck-worker.js` běží každých 5 minut a:
