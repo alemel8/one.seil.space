@@ -424,6 +424,29 @@ describe('automatický import', { skip: PRESKOCIT }, () => {
       assert.equal((await importujSoubor(sql, null, 'tvar-1', { extract: usd })).vysledek, 'merged');
     });
 
+    // Produkce 5. 12. 2026: Twilio INV17895142 a WorkLounge FV20261751 mají
+    // v POHODĚ v Dokladu jen číslice.
+    test('písmena před číslem se nepočítají, v obou směrech', async () => {
+      await pohoda('inv_bez_predpony', { supplier_number: '17895142' });
+      await stary('pred-1');
+      const sPredponou = async () => ({ ...(await usd()), number: 'INV17895142' });
+      assert.equal((await importujSoubor(sql, null, 'pred-1', { extract: sPredponou })).invoiceId, 'inv_bez_predpony');
+      await pohoda('inv_s_predponou', { supplier_number: 'FV-20261751' });
+      await stary('pred-2');
+      const bezPredpony = async () => ({ ...(await usd()), number: '20261751' });
+      assert.equal((await importujSoubor(sql, null, 'pred-2', { extract: bezPredpony })).invoiceId, 'inv_s_predponou');
+    });
+
+    test('písmena za číslicemi nebo krátké číslo se neořezávají', async () => {
+      await pohoda('inv_uprostred', { supplier_number: '69EW9T-0014' });
+      await stary('upr-1');
+      assert.equal((await importujSoubor(sql, null, 'upr-1', { extract: usd })).vysledek, 'nesparovano');
+      await pohoda('inv_kratka', { supplier_number: '21430', issue_date: '2026-10-01' });
+      await stary('upr-2');
+      const kratka = async () => ({ ...(await usd()), number: 'FV21430' });
+      assert.equal((await importujSoubor(sql, null, 'upr-2', { extract: kratka })).vysledek, 'nesparovano');
+    });
+
     test('starý doklad bez faktury nic nezaloží: Nespárováno a automatika ho nezkouší', async () => {
       await stary('nic-1');
       let vytezeni = 0;

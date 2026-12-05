@@ -60,14 +60,17 @@ export async function shodaBezCisla(sql, { supplier, ico, datum, celkem }) {
  * Doklad). Jediná cesta k dokladu bez IČO a v cizí měně, kde datum ani částka nesedí.
  * Dvě různá IČO jsou různí dodavatelé. Když jedna strana IČO nemá, krátké číslo samo
  * nestačí (číslo 2143 může mít kdokoli), chce aspoň datum nebo částku. Víc shod = žádná.
+ * Písmena před číslem se nepočítají (INV17895142 = 17895142, FV20261751 = 20261751):
+ * na dokladu je dodavatel píše, v POHODĚ často ne. Jen když za nimi následuje
+ * aspoň šest číslic a nic dalšího, IM69EW9T-0011 zůstává celé.
  */
 export async function shodaCislaDodavatele(sql, { cislo, ico, datum, celkem }) {
-  const klic = String(cislo || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
+  const klic = String(cislo || '').toUpperCase().replace(/[^0-9A-Z]/g, '').replace(/^[A-Z]+(\d{6,})$/, '$1');
   if (!klic) return null;
   const shody = await sql`
     SELECT id, attachment_path FROM accounting_invoices
     WHERE type = 'received' AND gdrive_file_id IS NULL
-      AND regexp_replace(upper(supplier_number), '[^0-9A-Z]', '', 'g') = ${klic}
+      AND regexp_replace(regexp_replace(upper(supplier_number), '[^0-9A-Z]', '', 'g'), '^[A-Z]+([0-9]{6,})$', '\\1') = ${klic}
       AND (
         ico_klic(supplier_ico) = ico_klic(${ico})
         OR (

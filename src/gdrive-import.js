@@ -39,7 +39,9 @@ const PAUZA_MEZI_POKUSY_MS = 60 * 60_000;
 /** Pojistka proti tomu, aby se najednou vytěžily stovky dokladů. Zbytek příště. */
 const MAX_ZA_KONTROLU = 25;
 
-const EXTRACT_PROMPT = `Z tohoto dokladu vyextrahuj data přijaté faktury. Vrať POUZE platný JSON objekt bez markdown bloků ani dalšího textu:
+// Částky za celý doklad: konečná faktura s odečtenou zálohou (WEDOS) má „k úhradě 0 Kč“,
+// ale v účetnictví je to faktura na plnou částku.
+const EXTRACT_PROMPT = `Z tohoto dokladu vyextrahuj data přijaté faktury. Částky ber za celý doklad: amount = základ bez DPH, vat_amount = DPH, total_amount = celková částka dokladu včetně DPH, i když je už uhrazená (kreditem, zálohou, kartou) a k úhradě zbývá 0. Vrať POUZE platný JSON objekt bez markdown bloků ani dalšího textu:
 {"number":"číslo faktury od dodavatele","supplier":"název dodavatele","supplier_ico":"IČO dodavatele, ne odběratele, nebo null","amount":základ_bez_DPH_číslo,"vat_amount":DPH_číslo,"total_amount":celková_částka_číslo,"currency":"CZK","issue_date":"YYYY-MM-DD nebo null","due_date":"YYYY-MM-DD nebo null","notes":"předmět plnění nebo null"}`;
 
 export async function extractInvoiceData(buf, mimeType, log) {
