@@ -6,7 +6,8 @@
 //
 // Hlídá hlavně to, co by v účetnictví nadělalo škodu: první kontrola nic
 // nenaimportuje, stejná faktura z POHODY se doplní a nezaloží znovu, nevytěžený
-// doklad nezaloží prázdnou fakturu a pokusy o něj mají strop.
+// doklad nezaloží prázdnou fakturu a pokusy o něj mají strop. Ztracený soubor
+// přílohy se při připojení doplní, existující se nepřepíše.
 
 import { test, describe, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -56,6 +57,7 @@ describe('automatický import', { skip: PRESKOCIT }, () => {
   let importujSoubor;
   let MAX_POKUSU;
   let deleteAttachment;
+  let attachmentMissing;
   let doklady;
   let oznameni;
 
@@ -85,7 +87,7 @@ describe('automatický import', { skip: PRESKOCIT }, () => {
     });
     process.env.GOOGLE_SERVICE_ACCOUNT_JSON = JSON.stringify({ client_email: 'test@test.iam.gserviceaccount.com', private_key: privateKey });
     ({ tikGdrive, importujSoubor, MAX_POKUSU } = await import('../src/gdrive-import.js'));
-    ({ deleteAttachment } = await import('../src/attachments.js'));
+    ({ deleteAttachment, attachmentMissing } = await import('../src/attachments.js'));
   });
 
   // Přílohy jdou do data/media a cesta se nedá přesměrovat, proto se mažou i s fakturami.
@@ -481,6 +483,45 @@ describe('automatický import', { skip: PRESKOCIT }, () => {
     test('nový doklad (ne starý) se k faktuře z POHODY taky připojí a nezdvojí', async () => {
       await pohoda('inv_nova');
       assert.equal((await importujSoubor(sql, null, 'nova-1', { extract: usd })).vysledek, 'merged');
+      assert.equal(await pocet(), 1);
+    });
+
+    // Produkce 5. 12. 2026: přílohy uložené před trvalým svazkem zmizely
+    // s kontejnerem, záznam na ně ukazuje dál (WEDOS PF26-0043, Homolka PF26-0036).
+    test('chybějící soubor přílohy se při připojení doplní z Disku', async () => {
+      const ztraceny = 'inv_recv_ztraceny-test.pdf';
+      await pohoda('inv_ztracena', { attachment_path: ztraceny, attachment_mime: 'application/pdf' });
+      await stary('ztr-1');
+      assert.equal((await importujSoubor(sql, null, 'ztr-1', { extract: usd })).vysledek, 'merged');
+      const [r] = await sql`SELECT attachment_path, attachment_mime, attachment_size FROM accounting_invoices WHERE id = 'inv_ztracena'`;
+      assert.notEqual(r.attachment_path, ztraceny, 'odkaz na ztracený soubor se nahradil');
+      assert.match(r.attachment_path, /^inv_recv_gd/);
+      assert.equal(attachmentMissing(r.attachment_path), false, 'nový soubor na disku je');
+      assert.equal(r.attachment_size, PDF.length);
+    });
+
+    test('existující příloha se při připojení nepřepíše', async () => {
+      const { saveAttachment } = await import('../src/attachments.js');
+      const vlastni = await saveAttachment(Buffer.from('%PDF-1.4 vlastni'), 'application/pdf', 'inv_recv');
+      try {
+        await pohoda('inv_vlastni', { attachment_path: vlastni.filename, attachment_mime: 'application/pdf' });
+        await stary('vl-1');
+        assert.equal((await importujSoubor(sql, null, 'vl-1', { extract: usd })).vysledek, 'merged');
+        const [r] = await sql`SELECT attachment_path FROM accounting_invoices WHERE id = 'inv_vlastni'`;
+        assert.equal(r.attachment_path, vlastni.filename);
+      } finally {
+        await deleteAttachment(vlastni.filename);
+      }
+    });
+
+    test('jenParovat: ani nový nebo chybový soubor nezaloží fakturu', async () => {
+      await sql`INSERT INTO gdrive_soubory (file_id, nazev, slozka, stav, pokusy) VALUES ('jp-chyba', 'x.pdf', '2026', 'chyba', 5)`;
+      assert.equal((await importujSoubor(sql, null, 'jp-chyba', { extract: usd, jenParovat: true })).vysledek, 'nesparovano');
+      assert.equal((await stav('jp-chyba')).stav, 'nesparovano');
+      assert.equal((await importujSoubor(sql, null, 'jp-bez-zaznamu', { extract: usd, jenParovat: true })).vysledek, 'nesparovano');
+      assert.equal(await pocet(), 0, 'nic nevzniklo');
+      await pohoda('inv_jp');
+      assert.equal((await importujSoubor(sql, null, 'jp-chyba', { extract: usd, jenParovat: true })).vysledek, 'merged');
       assert.equal(await pocet(), 1);
     });
   });

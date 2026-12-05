@@ -17,11 +17,16 @@
 //
 // Starý doklad ze složky (stav vychozi) je v systému z POHODY, proto se jen připojuje.
 // Když se k němu faktura nenajde, nic se nezaloží a soubor dostane stav nesparovano;
-// novou fakturu založí jen výslovná volba člověka (zalozitNovou).
+// novou fakturu založí jen výslovná volba člověka (zalozitNovou). Volba jenParovat
+// totéž vynutí u jakéhokoli souboru (hromadné párování roku).
+//
+// Příloha: připojená faktura si nechá svou, jen když její soubor na disku opravdu
+// je. Přílohy uložené před trvalým svazkem (do 19. 8. 2026) zmizely s kontejnerem,
+// záznam na ně ale ukazuje dál; ty se doplní z Disku.
 
 import Anthropic from '@anthropic-ai/sdk';
 import { getDb, generateId } from './db.js';
-import { saveAttachment, deleteAttachment } from './attachments.js';
+import { saveAttachment, deleteAttachment, attachmentMissing } from './attachments.js';
 import { sendPushToAll } from './push.js';
 import { jenDatum, prazskeDatum } from './prazsky-cas.js';
 import { downloadFile, findReceivedInvoices, getFile, isConfigured, ROK_CHYBI } from './gdrive.js';
@@ -111,11 +116,12 @@ async function zapisHotovo(sql, fileId, meta, invoiceId) {
  * Naimportuje jeden soubor. Vrací { vysledek, invoiceId }, kde vysledek je
  * 'imported' (nová faktura), 'merged' (připojeno k existující), 'skipped' (soubor
  * už v systému je) nebo 'nesparovano' (starý doklad bez faktury, nic nevzniklo).
+ * `jenParovat: true` nezaloží novou fakturu u žádného souboru, jen připojí.
  * Selhání zapíše k souboru a vyhodí dál.
  */
-export async function importujSoubor(sql, log, fileId, { extract = extractInvoiceData, zalozitNovou = false } = {}) {
+export async function importujSoubor(sql, log, fileId, { extract = extractInvoiceData, zalozitNovou = false, jenParovat: vynutitParovani = false } = {}) {
   const [zaznam] = await sql`SELECT stav FROM gdrive_soubory WHERE file_id = ${fileId}`;
-  const jenParovat = !zalozitNovou && ['vychozi', 'nesparovano'].includes(zaznam?.stav);
+  const jenParovat = vynutitParovani || (!zalozitNovou && ['vychozi', 'nesparovano'].includes(zaznam?.stav));
   try {
     const [existing] = await sql`SELECT id FROM accounting_invoices WHERE gdrive_file_id = ${fileId}`;
     if (existing) {
@@ -168,8 +174,9 @@ export async function importujSoubor(sql, log, fileId, { extract = extractInvoic
       || (!cisloDokladu && await shodaBezCisla(sql, { supplier, ico, datum, celkem: totalAmount }))
     )) throw duplicita();
 
-    // Příloha se nepřepisuje, když ji stejná faktura už má.
-    const saved = stejna?.attachment_path
+    // Příloha se nepřepisuje, když ji stejná faktura už má a soubor je na disku.
+    const maPrilohu = Boolean(stejna?.attachment_path) && !attachmentMissing(stejna.attachment_path);
+    const saved = maPrilohu
       ? null
       : await saveAttachment(buf, mime, 'inv_recv_gd', { log });
 
