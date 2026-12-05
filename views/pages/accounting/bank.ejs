@@ -3,8 +3,15 @@
   const nekolik = total >= 2 && total <= 4;
   const cas = (okamzik) => new Date(okamzik).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' });
   const tvar = (n, jeden, par, mnoho) => `${n} ${n === 1 ? jeden : (n >= 2 && n <= 4 ? par : mnoho)}`;
-  // U víc tokenů (víc účtů) se k hlášce připíše účet.
-  const fioUcet = (t) => fio.tokeny.length > 1 && t.ucet ? ` (${t.ucet})` : '';
+  // U víc tokenů se k chybě připíše účet, a dokud se poprvé nestáhlo, proměnná s tokenem.
+  const fioUcet = (t) => fio.tokeny.length > 1 ? ` (${t.ucet || t.promenna})` : '';
+  // Token otevřeného účtu; token, který ještě nic nestáhl, účet nezná.
+  const fioTohotoUctu = fio.tokeny.filter(t => t.bank_account_id === ucet.id);
+  const fioNeznamyUcet = fio.tokeny.filter(t => !t.bank_account_id && !t.chyba);
+  const popisUctu = (u) => u.name.includes(u.currency) ? u.name : `${u.name} (${u.currency})`;
+  // Přepínač účtů přes src/zalozky stejně jako jinde; výchozí účet bez parametru.
+  const zalozkyUctu = ucty.map(u => [String(u.id), popisUctu(u)]);
+  const adresaZalozky = (klic) => klic === String(ucty[0].id) ? '/ucetnictvi/banka' : `/ucetnictvi/banka?ucet=${klic}`;
 %>
 <div class="page-header">
   <div class="page-header-left">
@@ -14,6 +21,7 @@
   <div class="page-header-akce">
     <% if (fio.zapnuto) { %>
     <form method="post" action="/ucetnictvi/banka/fio">
+      <% if (ucet.id !== ucty[0].id) { %><input type="hidden" name="ucet" value="<%= ucet.id %>"><% } %>
       <button type="submit" class="btn btn-outline">Stáhnout z Fio</button>
     </form>
     <% } %>
@@ -23,6 +31,10 @@
     </button>
   </div>
 </div>
+
+<% if (ucty.length > 1) { %>
+<%- include('../../includes/zalozky', { nazev: 'Bankovní účty', zalozky: zalozkyUctu, tab: String(ucet.id), adresa: adresaZalozky }) %>
+<% } %>
 
 <% if (fioVysledek) { %>
   <% if (fioVysledek.stav === 'ok') { %>
@@ -43,17 +55,24 @@
     <% if (t.posledni_uspech_at) { %>Naposledy staženo <%= cas(t.posledni_uspech_at) %>.<% } %>
   </div>
   <% }) %>
-  <% fio.tokeny.filter(t => !t.chyba).forEach(t => { %>
+  <%# Chyby všech tokenů jsou vidět na každém účtu, ať se vypršelý token eurového účtu nepřehlédne. %>
+  <% fioTohotoUctu.filter(t => !t.chyba).forEach(t => { %>
   <p class="form-hint" style="margin-bottom:16px;">
-    Pohyby z Fio<%= fioUcet(t) %> se stahují samy každých 10 minut a příchozí platby se podle variabilního symbolu párují s doklady.
-    <% if (t.posledni_uspech_at) { %>Naposledy staženo <%= cas(t.posledni_uspech_at) %>.<% } else { %>Zatím neproběhlo.<% } %>
+    Pohyby z Fio se stahují samy každých 10 minut a příchozí platby se podle variabilního symbolu párují s doklady.
+    <% if (t.posledni_uspech_at) { %>Naposledy staženo <%= cas(t.posledni_uspech_at) %>.<% } %>
   </p>
   <% }) %>
+  <% if (!fioTohotoUctu.length && fioNeznamyUcet.length) { %>
+  <p class="form-hint" style="margin-bottom:16px;">Stahování z Fio<%= fio.tokeny.length > 1 ? ` (${fioNeznamyUcet.map(t => t.promenna).join(', ')})` : '' %> zatím neproběhlo.</p>
+  <% } else if (!fioTohotoUctu.length) { %>
+  <p class="form-hint" style="margin-bottom:16px;">Pohyby tohoto účtu se z Fio nestahují: v nastavení serveru k němu není token (FIO_API_TOKEN, FIO_API_TOKEN_EUR, FIO_API_TOKEN_USD).</p>
+  <% } %>
 <% } else { %>
   <p class="form-hint" style="margin-bottom:16px;">Pohyby z Fio se zatím nestahují samy: na serveru chybí FIO_API_TOKEN.</p>
 <% } %>
 
 <form method="get" class="filtr-lista">
+  <% if (ucet.id !== ucty[0].id) { %><input type="hidden" name="ucet" value="<%= ucet.id %>"><% } %>
   <% if (strany.vlastniVelikost) { %><input type="hidden" name="velikost" value="<%= strany.naStranku %>"><% } %>
   <input type="text" name="q" value="<%= q||'' %>" placeholder="Hledat protistranu, zprávu, VS…" class="form-control" aria-label="Hledat protistranu, zprávu nebo variabilní symbol">
   <select name="type" class="form-select" aria-label="Typ">
@@ -62,7 +81,7 @@
     <option value="debit"  <%= typeFilter==='debit' ?'selected':'' %>>Výdaj</option>
   </select>
   <button type="submit" class="btn btn-outline">Filtrovat</button>
-  <% if (filtrAktivni) { %><a href="/ucetnictvi/banka" class="btn btn-ghost">Zrušit filtr</a><% } %>
+  <% if (filtrAktivni) { %><a href="<%= adresaUctu %>" class="btn btn-ghost">Zrušit filtr</a><% } %>
 </form>
 
 <div class="table-wrapper">
@@ -120,7 +139,7 @@
         <div class="prazdno">
           <% if (filtrAktivni) { %>
             <strong>Filtru neodpovídá žádná transakce</strong>
-            <a href="/ucetnictvi/banka" class="btn btn-outline btn-sm">Zrušit filtr</a>
+            <a href="<%= adresaUctu %>" class="btn btn-outline btn-sm">Zrušit filtr</a>
           <% } else { %>
             <strong>Zatím žádné transakce</strong>
             Transakci zapíšete tlačítkem Nová transakce.
@@ -145,7 +164,9 @@
     <form method="post" action="/ucetnictvi/banka/vytvorit">
       <%# Nová transakce je podle data nahoře, návrat na první stránku téhož filtru. %>
       <input type="hidden" name="redirect_to" value="<%= strany.odkaz(1) %>">
+      <input type="hidden" name="bank_account_id" value="<%= ucet.id %>">
       <div class="modal-body">
+        <% if (ucty.length > 1) { %><p class="form-hint" style="margin:0 0 14px;">Zapíše se do účtu <strong><%= popisUctu(ucet) %></strong>.</p><% } %>
         <div class="form-grid" style="grid-template-columns:1fr 1fr;gap:14px;">
           <div class="form-group col-span-2">
             <label class="form-label">Popis</label>
@@ -169,7 +190,7 @@
           <div class="form-group">
             <label class="form-label">Měna</label>
             <select name="currency" class="form-select">
-              <option>CZK</option><option>EUR</option><option>USD</option>
+              <% [...new Set([ucet.currency || 'CZK', 'CZK', 'EUR', 'USD'])].forEach(m => { %><option<%= m === (ucet.currency || 'CZK') ? ' selected' : '' %>><%= m %></option><% }) %>
             </select>
           </div>
           <div class="form-group col-span-2">

@@ -15,33 +15,50 @@ const PO_SPLATNOSTI_NA_PREHLEDU = 10;
 // Párování a zaplacení dokladu sdílí s webhookem a stahováním z Fio src/banka.js.
 export { vyberDokladKPlatbe, zaplatDokladPohybem };
 
+/**
+ * Aktivní bankovní účty pro přepínač na stránce Banka, podle id. První je
+ * výchozí: na něj vede /ucetnictvi/banka bez ?ucet= a do něj zapisuje webhook.
+ * Když žádný není, založí se hlavní účet jako dřív.
+ */
+export async function aktivniUcty(sql) {
+  const ucty = await sql`
+    SELECT id, name, account_number, currency FROM accounting_bank_accounts
+    WHERE active = TRUE ORDER BY id
+  `;
+  if (ucty.length) return ucty;
+  return sql`
+    INSERT INTO accounting_bank_accounts (name, bank_name, account_number, currency)
+    VALUES ('Hlavní účet', 'Fio banka', '2800828200/2010', 'CZK')
+    RETURNING id, name, account_number, currency
+  `;
+}
+
+/** Účet z ?ucet= nebo z formuláře; neznámý nebo neaktivní znamená výchozí. */
+export const vybranyUcet = (ucty, hodnota) => ucty.find(u => String(u.id) === String(hodnota ?? '')) ?? ucty[0];
+
+/** Adresa seznamu účtu: výchozí účet bez parametru, ať staré odkazy vedou tamtéž. */
+export const adresaUctu = (ucty, ucet) => (ucet.id === ucty[0].id ? '/ucetnictvi/banka' : `/ucetnictvi/banka?ucet=${ucet.id}`);
+
 export default async function accountingRoutes(fastify) {
   const sql = getDb();
 
   // ── Banka ──────────────────────────────────────────────────
 
   fastify.get('/ucetnictvi/banka', async (request, reply) => {
-    const accounts = await sql`SELECT id FROM accounting_bank_accounts WHERE active = TRUE ORDER BY id LIMIT 1`;
-    let defaultAccountId = accounts[0]?.id;
-    if (!defaultAccountId) {
-      const [acc] = await sql`
-        INSERT INTO accounting_bank_accounts (name, bank_name, account_number, currency)
-        VALUES ('Hlavní účet', 'Fio banka', '2800828200/2010', 'CZK') RETURNING id
-      `;
-      defaultAccountId = acc.id;
-    }
+    const ucty = await aktivniUcty(sql);
+    const ucet = vybranyUcet(ucty, parametr(request.query.ucet));
 
     const q          = parametr(request.query.q);
     const typeFilter = parametr(request.query.type);
 
-    const conditions = [sql`t.bank_account_id = ${defaultAccountId}`];
+    const conditions = [sql`t.bank_account_id = ${ucet.id}`];
     if (q) conditions.push(sql`(t.counterparty_name ILIKE ${'%'+q+'%'} OR t.message ILIKE ${'%'+q+'%'} OR t.variable_symbol ILIKE ${'%'+q+'%'})`);
     if (typeFilter) conditions.push(sql`t.type = ${typeFilter}`);
     const where = sql`WHERE ${conditions.reduce((a, b) => sql`${a} AND ${b}`)}`;
 
     const [{ count }] = await sql`SELECT COUNT(*)::int AS count FROM accounting_bank_transactions t ${where}`;
     // Pohybů je víc než dokladů a procházejí se po řadě podle data, proto 50 na stránku.
-    const strany = strankovani({ cesta: '/ucetnictvi/banka', query: request.query, celkem: count, naStranku: 50, zachovat: ['q', 'type'] });
+    const strany = strankovani({ cesta: '/ucetnictvi/banka', query: request.query, celkem: count, naStranku: 50, zachovat: ['ucet', 'q', 'type'] });
     const transactions = await sql`
       SELECT t.*,
              i.number AS matched_invoice_number,
@@ -65,6 +82,7 @@ export default async function accountingRoutes(fastify) {
       pageTitle: 'Banka', currentPath: '/ucetnictvi/banka',
       user: request.user, transactions, total: count, strany,
       q, typeFilter, fio: await stavFio(sql), fioVysledek,
+      ucty, ucet, adresaUctu: adresaUctu(ucty, ucet),
     }, { layout: 'layouts/base.ejs' });
   });
 
@@ -76,20 +94,15 @@ export default async function accountingRoutes(fastify) {
     if (bezi || vysledky.some(v => v.preskoceno || v.prechodna)) stav = 'pockat';
     if (vysledky.some(v => v.chyba && !v.prechodna)) stav = 'chyba';
     for (const v of vysledky) { nove += v.imported || 0; sparovano += v.matched || 0; }
-    return reply.redirect(`/ucetnictvi/banka?fio=${stav}&nove=${nove}&sparovano=${sparovano}`);
+    const ucet = /^\d+$/.test(String(request.body?.ucet ?? '')) ? `&ucet=${request.body.ucet}` : '';
+    return reply.redirect(`/ucetnictvi/banka?fio=${stav}&nove=${nove}&sparovano=${sparovano}${ucet}`);
   });
 
   fastify.post('/ucetnictvi/banka/vytvorit', async (request, reply) => {
     const b = request.body || {};
-    const accounts = await sql`SELECT id FROM accounting_bank_accounts WHERE active = TRUE ORDER BY id LIMIT 1`;
-    let bankAccountId = accounts[0]?.id;
-    if (!bankAccountId) {
-      const [acc] = await sql`
-        INSERT INTO accounting_bank_accounts (name, bank_name, account_number, currency)
-        VALUES ('Hlavní účet', 'Fio banka', '2800828200/2010', 'CZK') RETURNING id
-      `;
-      bankAccountId = acc.id;
-    }
+    // Do účtu, který je na stránce otevřený; měna podle účtu, když ji formulář nepošle.
+    const ucet = vybranyUcet(await aktivniUcty(sql), b.bank_account_id);
+    const bankAccountId = ucet.id;
 
     const amount = parseFloat(b.amount || 0);
     const type = (b.type === 'debit' || amount < 0) ? 'debit' : 'credit';
@@ -100,7 +113,7 @@ export default async function accountingRoutes(fastify) {
          variable_symbol, transaction_date, notes)
       VALUES (
         ${bankAccountId}, ${type}, ${Math.abs(amount)},
-        ${b.currency || 'CZK'}, ${b.description || ''},
+        ${b.currency || ucet.currency || 'CZK'}, ${b.description || ''},
         ${b.counterparty || ''},
         ${b.variable_symbol || ''},
         ${b.date || new Date().toISOString().split('T')[0]},
@@ -170,15 +183,8 @@ export default async function accountingRoutes(fastify) {
       return reply.status(401).send({ ok: false, error: 'Unauthorized' });
     }
 
-    const accounts = await sql`SELECT id FROM accounting_bank_accounts WHERE active = TRUE ORDER BY id LIMIT 1`;
-    let bankAccountId = accounts[0]?.id;
-    if (!bankAccountId) {
-      const [acc] = await sql`
-        INSERT INTO accounting_bank_accounts (name, bank_name, account_number, currency)
-        VALUES ('Hlavní účet', 'Fio banka', '2800828200/2010', 'CZK') RETURNING id
-      `;
-      bankAccountId = acc.id;
-    }
+    // Webhook neříká, na který účet: pohyby jdou do výchozího (prvního) účtu.
+    const bankAccountId = (await aktivniUcty(sql))[0].id;
 
     const body = request.body;
     const items = Array.isArray(body) ? body : [body];

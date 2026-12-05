@@ -99,8 +99,8 @@ Trigramové indexy (`pg_trgm`) až kdyby data nebo logy ukázaly potřebu;
 
 | Route | Popis |
 |---|---|
-| `GET /ucetnictvi/banka` | Seznam bankovních transakcí |
-| `POST /ucetnictvi/banka/vytvorit` | Manuální transakce |
+| `GET /ucetnictvi/banka` | Seznam bankovních transakcí účtu; víc aktivních účtů = záložky, `?ucet=<id>` (bez parametru první účet podle id, neznámý nebo neaktivní taky) |
+| `POST /ucetnictvi/banka/vytvorit` | Manuální transakce do účtu z `bank_account_id` (jinak do prvního), měna podle účtu |
 | `POST /ucetnictvi/banka/:id/parovat` | Spárovat s fakturou nebo účtenkou |
 | `POST /ucetnictvi/banka/:id/zrusit-parovani` | Zrušit párování |
 | `POST /ucetnictvi/banka/fio` | Stáhnout pohyby z Fio hned (jinak každých 10 minut samo), výsledek v `?fio=ok\|pockat\|chyba&nove=&sparovano=` |
@@ -112,10 +112,10 @@ Trigramové indexy (`pg_trgm`) až kdyby data nebo logy ukázaly potřebu;
 | `GET /api/banka/doklady` | API: doklady pro autocomplete párování |
 | `GET /api/cashflow` | API: data cash flow |
 
-**Pohyby z Fio.** S `FIO_API_TOKEN` stahuje `src/fio-banka.js` každých 10 minut
+**Pohyby z Fio.** S `FIO_API_TOKEN` (a `FIO_API_TOKEN_EUR`, `FIO_API_TOKEN_USD` pro další účty, každý účet má u Fio vlastní token) stahuje `src/fio-banka.js` každých 10 minut
 pohyby přes Fio API (`periods`, od posledního staženého dne s týdenním
 překryvem, nejdál 89 dní zpátky). Stav a chyba posledního stažení je
-v tabulce `fio_stahovani` (token jen jako otisk) a ukazuje se na stránce Banka.
+v tabulce `fio_stahovani` (token jen jako otisk) a ukazuje se na stránce Banka: stažení u záložky svého účtu, chyby všech tokenů na každé záložce. Webhook zapisuje do prvního účtu.
 První stažení novým tokenem začíná dneškem, starší pohyby doplní ruční import
 CSV (`npm run import:vypisy`); nový token k účtu, který se už stahoval, naváže
 na předchozí. Duplicity hlídá `external_id` (ID pohybu z Fio).

@@ -13,7 +13,7 @@ import crypto from 'node:crypto';
 import postgres from 'postgres';
 import {
   bezTokenu, datumPohybu, FioChyba, odKdyStahovat, otiskTokenu, prectiVypis,
-  stahniPohyby, stahniZFio, stavFio, tokenyFio,
+  stahniPohyby, stahniZFio, stavFio, tokenyFio, zdrojeTokenu,
 } from '../src/fio-banka.js';
 import { klicVs, ulozPohyby } from '../src/banka.js';
 import { strankovani } from '../src/strankovani.js';
@@ -142,6 +142,14 @@ describe('stažení', () => {
   test('tokeny z prostředí: čárka nebo mezera, bez opakování; otisk token neprozradí', () => {
     assert.deepEqual(tokenyFio({ FIO_API_TOKEN: ' abc, def ;abc\n' }), ['abc', 'def']);
     assert.deepEqual(tokenyFio({}), []);
+    assert.deepEqual(zdrojeTokenu({
+      FIO_API_TOKEN_USD: 'usd', FIO_API_URL: 'http://x', FIO_API_TOKEN: 'czk', FIO_API_TOKEN_EUR: 'eur, czk', FIO_API_TOKENX: 'ne',
+    }), [
+      { promenna: 'FIO_API_TOKEN', token: 'czk' },
+      { promenna: 'FIO_API_TOKEN_EUR', token: 'eur' },
+      { promenna: 'FIO_API_TOKEN_USD', token: 'usd' },
+    ], 'nejdřív FIO_API_TOKEN, pak _EUR a _USD; adresa API ani podobné názvy nejsou token');
+    assert.deepEqual(tokenyFio({ FIO_API_TOKEN_EUR: 'eur' }), ['eur'], 'stačí i jen token pro jinou měnu');
     assert.equal(otiskTokenu(TOKEN).length, 16);
     assert.ok(!TOKEN.includes(otiskTokenu(TOKEN)));
     assert.equal(bezTokenu(`x/${TOKEN}/y`, [TOKEN]), 'x/…/y');
@@ -161,10 +169,17 @@ describe('klíč variabilního symbolu', () => {
 });
 
 describe('stránka Banka', () => {
-  const vykresli = (fio, fioVysledek = null) => vykresliStranku('accounting/bank', {
-    pageTitle: 'Banka', currentPath: '/ucetnictvi/banka', transactions: [], total: 0, q: '', typeFilter: '',
-    strany: strankovani({ cesta: '/ucetnictvi/banka', celkem: 0, naStranku: 50 }), fio, fioVysledek,
-  });
+  const CZK = { id: 1, name: 'Hlavní účet', account_number: '2800828200/2010', currency: 'CZK' };
+  const EUR = { id: 2, name: 'Fio EUR 2900000001', account_number: '2900000001/2010', currency: 'EUR' };
+  const USD = { id: 3, name: 'Fio USD 2900000002', account_number: '2900000002/2010', currency: 'USD' };
+  const vykresli = (fio, fioVysledek = null, { ucty = [CZK], ucet = ucty[0], q = '' } = {}) => {
+    const query = { ...(ucet.id !== ucty[0].id && { ucet: String(ucet.id) }), ...(q && { q }) };
+    return vykresliStranku('accounting/bank', {
+      pageTitle: 'Banka', currentPath: '/ucetnictvi/banka', transactions: [], total: 0, q, typeFilter: '',
+      strany: strankovani({ cesta: '/ucetnictvi/banka', query, celkem: 0, naStranku: 50, zachovat: ['ucet', 'q', 'type'] }),
+      fio, fioVysledek, ucty, ucet, adresaUctu: ucet.id === ucty[0].id ? '/ucetnictvi/banka' : `/ucetnictvi/banka?ucet=${ucet.id}`,
+    });
+  };
   const text = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 
   test('bez tokenu: jen poznámka, tlačítko Stáhnout z Fio chybí', async () => {
@@ -174,31 +189,74 @@ describe('stránka Banka', () => {
   });
 
   test('s tokenem: tlačítko, kdy se naposledy stahovalo, chyba jako hláška', async () => {
-    const ok = await vykresli({ zapnuto: true, tokeny: [{ token_otisk: 'x', posledni_uspech_at: new Date('2026-12-05T13:15:00Z'), ucet: 'Hlavní účet' }] });
-    assert.match(ok, /<form method="post" action="\/ucetnictvi\/banka\/fio">/);
+    const ok = await vykresli({ zapnuto: true, tokeny: [{
+      promenna: 'FIO_API_TOKEN', token_otisk: 'x', bank_account_id: 1, posledni_uspech_at: new Date('2026-12-05T13:15:00Z'), ucet: 'Hlavní účet',
+    }] });
+    assert.match(ok, /<form method="post" action="\/ucetnictvi\/banka\/fio">\s*<button/);
     assert.match(text(ok), /Pohyby z Fio se stahují samy každých 10 minut .* Naposledy staženo 5\. 12\. 2026 14:15\./);
     assert.ok(!ok.includes('hlaska-chyba'));
+    assert.ok(!ok.includes('class="tabs"'), 'jeden účet: bez přepínače');
 
-    const nikdy = await vykresli({ zapnuto: true, tokeny: [{ token_otisk: 'x' }] });
-    assert.match(text(nikdy), /Zatím neproběhlo\./);
+    const nikdy = await vykresli({ zapnuto: true, tokeny: [{ promenna: 'FIO_API_TOKEN', token_otisk: 'x' }] });
+    assert.match(text(nikdy), /Stahování z Fio zatím neproběhlo\./);
 
     const chyba = await vykresli({ zapnuto: true, tokeny: [{
-      token_otisk: 'x', chyba: 'Fio token neplatí: <test>', chyba_od: new Date('2026-12-05T09:00:00Z'),
-      posledni_uspech_at: new Date('2026-12-04T09:00:00Z'), ucet: 'Hlavní účet',
+      promenna: 'FIO_API_TOKEN', token_otisk: 'x', bank_account_id: 1, chyba: 'Fio token neplatí: <test>',
+      chyba_od: new Date('2026-12-05T09:00:00Z'), posledni_uspech_at: new Date('2026-12-04T09:00:00Z'), ucet: 'Hlavní účet',
     }] });
     assert.match(chyba, /class="hlaska hlaska-chyba" role="alert"/);
     assert.match(text(chyba), /Stahování z Fio selhává od 5\. 12\. 2026 10:00: Fio token neplatí: &lt;test&gt;/);
     assert.match(text(chyba), /Naposledy staženo 4\. 12\. 2026 10:00\./);
     assert.ok(!text(chyba).includes('se stahují samy'), 'při chybě netvrdí, že se stahuje');
+    assert.ok(!text(chyba).includes('nestahují'), 'účet token má, jen selhává');
   });
 
-  test('víc tokenů: u hlášky je účet', async () => {
-    const html = await vykresli({ zapnuto: true, tokeny: [
-      { token_otisk: 'a', ucet: 'Fio CZK 1', posledni_uspech_at: new Date('2026-12-05T13:15:00Z') },
-      { token_otisk: 'b', ucet: 'Fio EUR 2', chyba: 'x', chyba_od: new Date('2026-12-05T13:15:00Z') },
-    ] });
-    assert.match(text(html), /Pohyby z Fio \(Fio CZK 1\) se stahují/);
-    assert.match(text(html), /Stahování z Fio \(Fio EUR 2\) selhává/);
+  describe('víc účtů', () => {
+    const ucty = [CZK, EUR, USD];
+    const fio = { zapnuto: true, tokeny: [
+      { promenna: 'FIO_API_TOKEN', token_otisk: 'a', bank_account_id: 1, ucet: CZK.name, posledni_uspech_at: new Date('2026-12-05T13:15:00Z') },
+      { promenna: 'FIO_API_TOKEN_EUR', token_otisk: 'b', bank_account_id: 2, ucet: EUR.name, chyba: 'x', chyba_od: new Date('2026-12-05T13:15:00Z') },
+      { promenna: 'FIO_API_TOKEN_USD', token_otisk: 'c' },
+    ] };
+
+    test('přepínač účtů: výchozí bez parametru, ostatní ?ucet=, otevřený je aktivní', async () => {
+      const html = await vykresli(fio, null, { ucty, ucet: EUR });
+      assert.match(html, /<nav class="tabs" aria-label="Bankovní účty">/);
+      assert.match(html, /<a href="\/ucetnictvi\/banka" class="tab">Hlavní účet \(CZK\)<\/a>/);
+      assert.match(html, /<a href="\/ucetnictvi\/banka\?ucet=2" class="tab active" aria-current="page">Fio EUR 2900000001<\/a>/);
+      assert.match(html, /<a href="\/ucetnictvi\/banka\?ucet=3" class="tab">Fio USD 2900000002<\/a>/);
+    });
+
+    test('formuláře na stránce drží otevřený účet', async () => {
+      const html = await vykresli(fio, null, { ucty, ucet: EUR, q: 'x' });
+      assert.match(html, /<form method="get" class="filtr-lista">\s*<input type="hidden" name="ucet" value="2">/);
+      assert.match(html, /<form method="post" action="\/ucetnictvi\/banka\/fio">\s*<input type="hidden" name="ucet" value="2">/);
+      assert.match(html, /<input type="hidden" name="bank_account_id" value="2">/);
+      assert.match(html, /<input type="hidden" name="redirect_to" value="\/ucetnictvi\/banka\?ucet=2&amp;q=x">/);
+      assert.match(html, /<option selected>EUR<\/option>/, 'měna nové transakce podle účtu');
+      assert.match(text(html), /Zapíše se do účtu Fio EUR 2900000001 ?\./);
+      assert.match(html, /<a href="\/ucetnictvi\/banka\?ucet=2" class="btn btn-ghost">Zrušit filtr<\/a>/);
+
+      const vychozi = await vykresli(fio, null, { ucty, ucet: CZK });
+      assert.ok(!/name="ucet"/.test(vychozi), 'výchozí účet parametr nenese');
+      assert.match(vychozi, /<option selected>CZK<\/option>/);
+    });
+
+    test('stav Fio: u účtu jeho stažení, chyby všech tokenů vidět všude', async () => {
+      const czk = text(await vykresli(fio, null, { ucty, ucet: CZK }));
+      assert.match(czk, /Pohyby z Fio se stahují samy .* Naposledy staženo 5\. 12\. 2026 14:15\./);
+      assert.match(czk, /Stahování z Fio \(Fio EUR 2900000001\) selhává/, 'chyba eurového účtu je vidět i na korunovém');
+
+      const eur = text(await vykresli(fio, null, { ucty, ucet: EUR }));
+      assert.match(eur, /Stahování z Fio \(Fio EUR 2900000001\) selhává/);
+      assert.ok(!eur.includes('se stahují samy'));
+
+      const usd = text(await vykresli(fio, null, { ucty, ucet: USD }));
+      assert.match(usd, /Stahování z Fio \(FIO_API_TOKEN_USD\) zatím neproběhlo\./, 'nový token účet ještě nezná');
+
+      const bezTokenu = text(await vykresli({ zapnuto: true, tokeny: fio.tokeny.slice(0, 2) }, null, { ucty, ucet: USD }));
+      assert.match(bezTokenu, /Pohyby tohoto účtu se z Fio nestahují/);
+    });
   });
 
   test('výsledek ručního stažení česky podle počtu', async () => {
@@ -388,10 +446,15 @@ describe('uložení a párování v databázi', { skip: !process.env.DATABASE_UR
       await stahni('2026-12-05T10:30:00Z');
       assert.deepEqual((await stav()).chyba_od, chybaOd, 'chyba trvá od prvního selhání');
 
-      const naStrance = await stavFio(sql, { FIO_API_TOKEN: TOKEN });
+      const naStrance = await stavFio(sql, { FIO_API_TOKEN_EUR: TOKEN });
       assert.equal(naStrance.zapnuto, true);
       assert.match(naStrance.tokeny[0].chyba, /token neplatí/);
       assert.equal(naStrance.tokeny[0].ucet, `Test Fio ${r}`);
+      assert.equal(naStrance.tokeny[0].bank_account_id, ucetId);
+      assert.equal(naStrance.tokeny[0].promenna, 'FIO_API_TOKEN_EUR');
+      assert.equal(naStrance.tokeny[0].token_otisk, otiskTokenu(TOKEN));
+      const novy = await stavFio(sql, { FIO_API_TOKEN: 'jeste-nestahoval' });
+      assert.deepEqual(novy.tokeny, [{ promenna: 'FIO_API_TOKEN', token_otisk: otiskTokenu('jeste-nestahoval') }]);
       assert.deepEqual(await stavFio(sql, {}), { zapnuto: false, tokeny: [] });
 
       odpoved = () => ({ status: 409 });

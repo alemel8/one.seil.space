@@ -189,9 +189,11 @@ describe('seznam banky a přehled po splatnosti', { skip: PRESKOCIT }, () => {
     test('záložky modalu párování nemají cyan jako barvu textu a výběr účtu je jednoznačný', () => {
       const sablona = readFileSync(new URL('../views/pages/accounting/bank.ejs', import.meta.url), 'utf8');
       assert.match(sablona, /\.bank-tab\.active \{ color: var\(--text-primary\); border-bottom-color: var\(--primary\); \}/);
+      // Účty bere jediný dotaz (aktivniUcty) a výchozí je první podle id.
       const routa = readFileSync(new URL('../src/routes/accounting.js', import.meta.url), 'utf8');
-      assert.equal((routa.match(/accounting_bank_accounts WHERE active = TRUE ORDER BY id LIMIT 1/g) || []).length, 3);
+      assert.equal((routa.match(/FROM accounting_bank_accounts\s+WHERE active = TRUE ORDER BY id\b/g) || []).length, 1);
       assert.ok(!/WHERE active = TRUE LIMIT 1/.test(routa));
+      assert.ok(!/SELECT id FROM accounting_bank_accounts/.test(routa), 'žádná routa si účet nevybírá po svém');
     });
   });
 

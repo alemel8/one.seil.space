@@ -3,8 +3,11 @@
  *
  * ## Token
  *
- * FIO_API_TOKEN v prostředí serveru (Coolify), víc tokenů oddělených čárkou
- * (Fio vydává token vždy k jednomu účtu). Token se zakládá v internetovém
+ * Fio vydává token vždy k jednomu účtu. V prostředí serveru (Coolify) je
+ * FIO_API_TOKEN pro korunový účet a FIO_API_TOKEN_EUR, FIO_API_TOKEN_USD
+ * (obecně FIO_API_TOKEN_<cokoli>) pro další; v jedné proměnné jich může být
+ * i víc oddělených čárkou. Na který účet pohyby patří, říká až odpověď Fio,
+ * název proměnné je jen popisek pro stránku. Token se zakládá v internetovém
  * bankovnictví: Nastavení → API, s právem jen ke sledování účtu. Platí
  * nejvýš 180 dní, s automatickým prodlužováním se platnost obnoví při
  * každém přihlášení do bankovnictví. Do databáze ani do logu se token
@@ -59,8 +62,28 @@ export class FioChyba extends Error {
   }
 }
 
+/**
+ * Tokeny z prostředí s názvem proměnné, odkud jsou: nejdřív FIO_API_TOKEN,
+ * pak FIO_API_TOKEN_<cokoli> podle abecedy. Stejný token podruhé se vynechá.
+ */
+export function zdrojeTokenu(env = process.env) {
+  const promenne = Object.keys(env)
+    .filter(k => k === 'FIO_API_TOKEN' || /^FIO_API_TOKEN_[A-Z0-9_]+$/.test(k))
+    .sort((a, b) => (a === 'FIO_API_TOKEN' ? -1 : b === 'FIO_API_TOKEN' ? 1 : a.localeCompare(b)));
+  const videne = new Set();
+  const zdroje = [];
+  for (const promenna of promenne) {
+    for (const token of String(env[promenna] ?? '').split(/[\s,;]+/).filter(Boolean)) {
+      if (videne.has(token)) continue;
+      videne.add(token);
+      zdroje.push({ promenna, token });
+    }
+  }
+  return zdroje;
+}
+
 export function tokenyFio(env = process.env) {
-  return [...new Set(String(env.FIO_API_TOKEN ?? '').split(/[\s,;]+/).filter(Boolean))];
+  return zdrojeTokenu(env).map(z => z.token);
 }
 
 /** Otisk tokenu pro fio_stahovani; z něj se token zpátky nezíská. */
@@ -162,7 +185,7 @@ export async function stahniPohyby(token, od, doDne, fetchImpl = fetch) {
   }
   if (res.status === 500) {
     throw new FioChyba('Fio token neplatí: neexistuje, vypršela mu platnost, nebo je založený před méně než 5 minutami. '
-      + 'Zkontrolujte ho v internetovém bankovnictví (Nastavení → API) a případně vložte nový do FIO_API_TOKEN.');
+      + 'Zkontrolujte ho v internetovém bankovnictví (Nastavení → API) a případně vložte nový do nastavení serveru (Coolify).');
   }
   if (res.status === 422) {
     throw new FioChyba('Fio odmítlo pohyby starší 90 dní. Ty je potřeba doplnit importem výpisu (CSV).');
@@ -287,23 +310,29 @@ export async function stahniZFio(sql = getDb(), { tokeny = tokenyFio(), now = ne
   }
 }
 
-/** Stav pro stránku Banka: zapnuto a u každého tokenu poslední stažení nebo chyba. */
+/**
+ * Stav pro stránku Banka: zapnuto a u každého tokenu proměnná, účet (po
+ * prvním úspěšném stažení), poslední stažení nebo chyba.
+ */
 export async function stavFio(sql, env = process.env) {
-  const otisky = tokenyFio(env).map(otiskTokenu);
-  if (!otisky.length) return { zapnuto: false, tokeny: [] };
+  const zdroje = zdrojeTokenu(env).map(z => ({ promenna: z.promenna, token_otisk: otiskTokenu(z.token) }));
+  if (!zdroje.length) return { zapnuto: false, tokeny: [] };
   const radky = await sql`
-    SELECT f.token_otisk, f.posledni_uspech_at, f.chyba, f.chyba_od,
+    SELECT f.token_otisk, f.bank_account_id, f.posledni_uspech_at, f.chyba, f.chyba_od,
            f.novych_celkem, f.sparovano_celkem, a.name AS ucet
     FROM fio_stahovani f
     LEFT JOIN accounting_bank_accounts a ON a.id = f.bank_account_id
-    WHERE f.token_otisk = ANY(${otisky})
+    WHERE f.token_otisk = ANY(${zdroje.map(z => z.token_otisk)})
   `;
-  return { zapnuto: true, tokeny: otisky.map(o => radky.find(r => r.token_otisk === o) ?? { token_otisk: o }) };
+  return {
+    zapnuto: true,
+    tokeny: zdroje.map(z => ({ ...radky.find(r => r.token_otisk === z.token_otisk), ...z })),
+  };
 }
 
 export function startFioScheduler(log) {
   if (!tokenyFio().length) {
-    log?.info?.('Fio: FIO_API_TOKEN není nastaven, pohyby z banky se nestahují');
+    log?.info?.('Fio: FIO_API_TOKEN ani FIO_API_TOKEN_* nejsou nastavené, pohyby z banky se nestahují');
     return;
   }
   const tik = () => stahniZFio(getDb(), { log })
