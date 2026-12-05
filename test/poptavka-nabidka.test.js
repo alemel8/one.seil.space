@@ -119,7 +119,7 @@ describe('stránka náhledu nabídky', () => {
     const html = await zaklad({ prekazka: 'radky' });
     assert.ok(!html.includes('/nabidka/odeslat'));
     assert.ok(html.includes(PREKAZKY_NABIDKY.radky));
-    const seil = await zaklad({ odesilatel: { from: 'SEIL s.r.o. <no-reply@seil.cz>', replyTo: 'info@seil.cz', bcc: 'info@seil.cz', jmeno: 'SEIL s.r.o.', duvod: 'e-shop nemá vyplněnou identitu e-mailů' } });
+    const seil = await zaklad({ odesilatel: { from: 'SEIL s.r.o. <noreply@seil.cz>', replyTo: 'info@seil.cz', bcc: 'info@seil.cz', jmeno: 'SEIL s.r.o.', duvod: 'e-shop nemá vyplněnou identitu e-mailů' } });
     assert.ok(seil.includes('Odejde jako <strong>SEIL s.r.o.</strong>, protože e-shop nemá vyplněnou identitu e-mailů.'));
   });
 });

@@ -302,8 +302,8 @@ describe('šablona detailu', () => {
     const html = await detail();
     assert.ok(html.includes(`href="${CESTA}/pop1/nabidka/nahled"`));
     assert.match(html, /Odejde za <strong>Dílna Vlněnka<\/strong> z noreply@dilna\.example\.invalid\./);
-    const seil = await detail({ odesilatel: { jmeno: 'SEIL s.r.o.', from: 'SEIL s.r.o. <no-reply@seil.cz>', duvod: 'e-shop nemá vyplněnou identitu e-mailů' } });
-    assert.ok(seil.includes('Odejde za <strong>SEIL s.r.o.</strong> z no-reply@seil.cz (e-shop nemá vyplněnou identitu e-mailů).'));
+    const seil = await detail({ odesilatel: { jmeno: 'SEIL s.r.o.', from: 'SEIL s.r.o. <noreply@seil.cz>', duvod: 'e-shop nemá vyplněnou identitu e-mailů' } });
+    assert.ok(seil.includes('Odejde za <strong>SEIL s.r.o.</strong> z noreply@seil.cz (e-shop nemá vyplněnou identitu e-mailů).'));
     const bezEmailu = await detail({ prekazkaNabidky: 'email' });
     assert.ok(bezEmailu.includes('Odeslat teď nejde: poptávka nemá e-mail zákazníka.'));
     const poObjednavce = await detail({ poptavka: { shop_order_id: 'o1', objednavka_cislo: '2026123', objednavka_stav: 'Přijata', smazat_po: null } });
