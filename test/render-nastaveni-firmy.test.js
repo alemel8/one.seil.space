@@ -40,7 +40,10 @@ const company = {
 function vykresli(prepis = {}) {
   return vykresliStranku('settings/company', {
     pageTitle: 'Nastavení firmy', currentPath: '/nastaveni/firma', company, saved: false, error: null, rezimUprav: false,
-    tab: 'zakladni', zalozky: ZALOZKY, serviceAccount: 'one-seil@example.invalid', chybaKontroly: '', ...prepis,
+    tab: 'zakladni', zalozky: ZALOZKY, serviceAccount: 'one-seil@example.invalid', chybaKontroly: '',
+    zapisNaDisk: { klient: true, klic: true, pripojeno: false, email: '', od: null, chyba: '', navrat: 'https://one.example.invalid/nastaveni/firma/disk/google/navrat' },
+    schranka: { nastavena: false, ucet: 'invoice@example.invalid', kontrola: null, chyba: '' },
+    ...prepis,
   });
 }
 
@@ -121,6 +124,28 @@ test('Google Disk: účet služby, poslední kontrola, chyba s odkazem na konzol
   const bezKlice = await vykresli({ tab: 'disk', serviceAccount: null });
   assert.ok(bezKlice.includes('Není nastavený'));
   assert.ok(bezKlice.includes('Zatím neproběhla'));
+});
+
+test('Google Disk: nahrávání z One SEIL a schránka podle stavu, texty escapované', async () => {
+  const bezKlienta = await vykresli({ tab: 'disk', zapisNaDisk: { klient: false, klic: true, navrat: 'https://one.example.invalid/navrat' } });
+  assert.ok(bezKlienta.includes('GOOGLE_OAUTH_CLIENT_ID'));
+  assert.ok(bezKlienta.includes('https://one.example.invalid/navrat'), 'adresa přesměrování pro Google Cloud');
+  assert.ok(!bezKlienta.includes('/disk/google/pripojit'));
+
+  const nepripojeno = await vykresli({ tab: 'disk' });
+  assert.ok(nepripojeno.includes('href="/nastaveni/firma/disk/google/pripojit"'));
+  assert.ok(nepripojeno.includes('INVOICE_IMAP_PASSWORD'), 'schránka bez hesla');
+
+  const pripojeno = await vykresli({ tab: 'disk',
+    zapisNaDisk: { klient: true, klic: true, pripojeno: true, email: 'majitel@example.invalid', od: new Date('2026-12-05T10:00:00Z'), chyba: 'Přihlášení <b>vypršelo</b>' },
+    schranka: { nastavena: true, ucet: 'invoice@example.invalid', kontrola: new Date('2026-12-05T10:05:00Z'), chyba: '' } });
+  assert.ok(pripojeno.includes('majitel@example.invalid'));
+  assert.ok(pripojeno.includes('5. 12. 2026'));
+  assert.ok(pripojeno.includes('Přihlášení &lt;b&gt;vypršelo&lt;/b&gt;'));
+  assert.ok(pripojeno.includes('Připojit Google účet znovu'));
+  assert.match(pripojeno, /action="\/nastaveni\/firma\/disk\/google\/odpojit"/);
+  assert.ok(pripojeno.includes('href="/ucetnictvi/prijate-faktury/schranka"'));
+  assert.ok(!(await vykresli({ tab: 'zakladni' })).includes('Schránka pro přijaté faktury'), 'karty patří jen na záložku Disku');
 });
 
 test('hlášky: Uloženo jen v zobrazení, chyba zůstane vidět i v úpravách a nepřipadne na neznámý kód', async () => {

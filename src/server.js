@@ -226,6 +226,7 @@ const { default: userSettingsRoutes } = await import('./routes/user-settings.js'
 const { default: tradeRoutes }      = await import('./routes/trade.js');
 const { default: marketingRoutes }  = await import('./routes/marketing.js');
 const { default: hledaniRoutes }    = await import('./routes/hledani.js');
+const { default: schrankaRoutes }   = await import('./routes/schranka.js');
 
 await fastify.register(dashboardRoutes);
 await fastify.register(hledaniRoutes);
@@ -240,6 +241,7 @@ await fastify.register(vydaneObjednavkyRoutes);
 await fastify.register(poptavkyRoutes);
 await fastify.register(vydaneNabidkyRoutes);
 await fastify.register(invoicesRoutes);
+await fastify.register(schrankaRoutes);
 await fastify.register(receiptsRoutes);
 await fastify.register(documentsRoutes);
 await fastify.register(toneracekRoutes);
@@ -360,6 +362,26 @@ try {
 {
   const { startGdriveScheduler } = await import('./gdrive-import.js');
   startGdriveScheduler(fastify.log);
+}
+
+// ── Background: přijaté faktury z One SEIL na Google Disk ────
+//
+// Každé 2 minuty nahraje nové přijaté faktury s přílohou do složky rok → měsíc →
+// Přijaté faktury jménem připojeného Google účtu. Bez připojení nedělá nic.
+// Podrobnosti v hlavičce src/gdrive-nahravani.js.
+{
+  const { startNahravaniScheduler } = await import('./gdrive-nahravani.js');
+  startNahravaniScheduler(fastify.log);
+}
+
+// ── Background: schránka invoice@ ────────────────────────────
+//
+// Každých 5 minut projde nové e-maily (jen čtení), přílohy vytěží a založí jako
+// přijaté faktury. Bez INVOICE_IMAP_PASSWORD nedělá nic. Podrobnosti v hlavičce
+// src/schranka-dokladu.js.
+{
+  const { startSchrankaScheduler } = await import('./schranka-dokladu.js');
+  startSchrankaScheduler(fastify.log);
 }
 
 // ── Background: pohyby z Fio banky ───────────────────────────

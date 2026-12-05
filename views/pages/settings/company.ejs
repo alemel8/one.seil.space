@@ -124,5 +124,61 @@
     <div><a href="/ucetnictvi/prijate-faktury/gdrive" class="btn btn-outline btn-sm">Otevřít import z Google Disku</a></div>
   </div>
 </div>
+<%
+  const kdy = (d) => d ? new Date(d).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague' }) : '';
+%>
+<div class="card" style="margin-top:20px;">
+  <div class="card-header"><strong>Nahrávání faktur z One SEIL na Disk</strong></div>
+  <div class="card-body" style="display:grid;grid-template-columns:1fr;gap:16px;">
+    <p class="sekundarni" style="margin:0;">
+      Přijatá faktura založená v One SEIL (ručně nebo ze schránky) se s přílohou uloží do složky
+      rok → měsíc → Přijaté faktury podle DUZP. Účet služby do „Můj disk“ zapisovat neumí, proto se
+      nahrává jménem Google účtu, kterému složka patří.
+    </p>
+    <% if (!zapisNaDisk.klient) { %>
+    <div class="hlaska hlaska-chyba" role="alert" style="margin:0;">
+      Chybí klient OAuth: v Coolify nastavte <code>GOOGLE_OAUTH_CLIENT_ID</code> a <code>GOOGLE_OAUTH_CLIENT_SECRET</code>.
+      Adresa přesměrování pro Google Cloud: <code style="overflow-wrap:anywhere;"><%= zapisNaDisk.navrat %></code>
+    </div>
+    <% } else if (zapisNaDisk.pripojeno) { %>
+    <%- include('../../includes/pole', { pole: { label: 'Připojený účet', value: zapisNaDisk.email || 'Připojeno', stale: true } }) %>
+    <%- include('../../includes/pole', { pole: { label: 'Nahrávají se faktury založené od', value: kdy(zapisNaDisk.od), stale: true } }) %>
+    <% if (zapisNaDisk.chyba) { %>
+    <div class="hlaska hlaska-chyba" role="alert" style="margin:0;overflow-wrap:anywhere;"><strong>Nahrávání stojí:</strong> <%= zapisNaDisk.chyba %></div>
+    <% } %>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <a href="/nastaveni/firma/disk/google/pripojit" class="btn btn-outline btn-sm"><%= zapisNaDisk.chyba ? 'Připojit Google účet znovu' : 'Připojit jiný účet' %></a>
+      <form method="post" action="/nastaveni/firma/disk/google/odpojit" onsubmit="return confirm('Odpojit Google účet? Nové faktury se přestanou nahrávat na Disk.')">
+        <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);">Odpojit</button>
+      </form>
+    </div>
+    <% } else { %>
+    <% if (!zapisNaDisk.klic) { %>
+    <div class="hlaska hlaska-chyba" role="alert" style="margin:0;">Chybí <code>MARKETING_SECRETS_KEY</code>, bez něj se přihlášení Googlu nedá bezpečně uložit.</div>
+    <% } %>
+    <div>
+      <a href="/nastaveni/firma/disk/google/pripojit" class="btn btn-primary btn-sm">Připojit Google účet</a>
+      <span class="sekundarni" style="margin-left:8px;font-size:12px;">Přihlaste se účtem, kterému složka „SEIL - účetnictví“ patří.</span>
+    </div>
+    <% } %>
+  </div>
+</div>
+<div class="card" style="margin-top:20px;">
+  <div class="card-header"><strong>Schránka pro přijaté faktury</strong></div>
+  <div class="card-body" style="display:grid;grid-template-columns:1fr;gap:16px;">
+    <p class="sekundarni" style="margin:0;">
+      PDF z e-mailů ve schránce se samo vytěží a založí jako přijatá faktura, a tím i na Disku.
+      Schránka se jen čte, e-maily v ní zůstávají beze změny.
+    </p>
+    <%- include('../../includes/pole', { pole: { label: 'Schránka', value: schranka.nastavena ? schranka.ucet : 'Není nastavená (proměnná INVOICE_IMAP_PASSWORD)', stale: true } }) %>
+    <% if (schranka.nastavena) { %>
+    <%- include('../../includes/pole', { pole: { label: 'Poslední kontrola', value: kdy(schranka.kontrola) || 'Zatím neproběhla', stale: true } }) %>
+    <% } %>
+    <% if (schranka.chyba) { %>
+    <div class="hlaska hlaska-chyba" role="alert" style="margin:0;overflow-wrap:anywhere;"><strong>Poslední kontrola selhala:</strong> <%= schranka.chyba %></div>
+    <% } %>
+    <div><a href="/ucetnictvi/prijate-faktury/schranka" class="btn btn-outline btn-sm">Otevřít doklady ze schránky</a></div>
+  </div>
+</div>
 <% } %>
 </div>

@@ -1,0 +1,90 @@
+<%
+  const kdy = (d) => d ? new Date(d).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–';
+  // Stav přílohy → odznak a vysvětlení na najetí myší.
+  const STAVY = {
+    cekajici:      ['info',     'Ve frontě',       'Zpracuje se při příští kontrole schránky, do 5 minut.'],
+    naimportovano: ['ok',       'Založeno',        'Z přílohy vznikla nová přijatá faktura.'],
+    v_systemu:     ['info',     'Už v One SEIL',   'Faktura v One SEIL už byla (z Disku nebo ručně), příloha se k ní jen připojila.'],
+    duplicitni:    ['neutral',  'Stejný soubor',   'Stejný soubor přišel už dřív.'],
+    neni_doklad:   ['neutral',  'Není faktura',    ''],
+    bez_prilohy:   ['neutral',  'Bez PDF',         'E-mail nemá PDF ani přiložený obrázek. Fakturu stáhněte z odkazu v e-mailu a nahrajte ručně.'],
+    chyba:         ['chyba',    'Chyba',           ''],
+  };
+%>
+<div class="page-header">
+  <div class="page-header-left">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+      <a href="/ucetnictvi/prijate-faktury" class="btn btn-ghost btn-sm" data-zpet>← Zpět</a>
+      <h1>Doklady ze schránky</h1>
+    </div>
+    <p>Přílohy e-mailů ve schránce <strong><%= ucet %></strong>. Faktura z přílohy se založí sama a uloží se i na Google Disk.</p>
+  </div>
+</div>
+
+<% if (znovu) { %>
+<div class="hlaska hlaska-ok" role="status">Příloha se zpracuje znovu při příští kontrole schránky, do 5 minut.</div>
+<% } %>
+<% if (!nastavena) { %>
+<div class="hlaska hlaska-chyba" role="alert">Schránka není nastavená: v Coolify chybí proměnná <code>INVOICE_IMAP_PASSWORD</code> (heslo ke schránce <%= ucet %>).</div>
+<% } else if (chyba) { %>
+<div class="hlaska hlaska-chyba" role="alert" style="overflow-wrap:anywhere;"><strong>Poslední kontrola selhala:</strong> <%= chyba %></div>
+<% } else if (!kontrola) { %>
+<div class="hlaska hlaska-info" role="status">Schránka se zatím nekontrolovala. První kontrola jen zapíše, co ve schránce je, a načítají se až nové e-maily.</div>
+<% } else { %>
+<p class="sekundarni" style="margin:0 0 12px;">Poslední kontrola <%= kdy(kontrola) %>. Schránka se kontroluje každých 5 minut a e-maily v ní zůstávají beze změny.</p>
+<% } %>
+
+<% if (!doklady.length) { %>
+<div class="card">
+  <div class="card-body" style="text-align:center;padding:32px;color:var(--text-muted);">
+    <strong style="display:block;margin-bottom:4px;">Zatím žádné doklady</strong>
+    Načítají se e-maily, které do schránky přijdou po první kontrole.
+  </div>
+</div>
+<% } else { %>
+<div class="table-wrapper">
+  <table class="data-table">
+    <thead>
+      <tr>
+        <th>Přišlo</th><th class="hide-mobile">Od</th><th>Příloha</th><th class="mobil">Výsledek</th><th>Faktura</th><th></th>
+      </tr>
+    </thead>
+    <tbody>
+      <% doklady.forEach(d => {
+        const [ton, popisek, vychoziVysvetleni] = STAVY[d.stav] || ['neutral', d.stav, ''];
+        const vysvetleni = d.duvod || vychoziVysvetleni;
+        const lzeZnovu = d.cast_zpravy && (d.stav === 'chyba' || d.stav === 'neni_doklad');
+      %>
+        <tr>
+          <td class="sekundarni" style="white-space:nowrap;"><%= kdy(d.prijato) %></td>
+          <td class="hide-mobile"><span class="radek-text" title="<%= d.odesilatel %>"><%= d.odesilatel %></span></td>
+          <td>
+            <span class="radek-text" title="<%= d.predmet %>"><%= d.nazev || d.predmet || '–' %></span>
+            <% if (d.nazev && d.predmet) { %><span class="sekundarni radek-text" style="display:block;font-size:12px;" title="<%= d.predmet %>"><%= d.predmet %></span><% } %>
+          </td>
+          <td class="mobil">
+            <span class="badge badge-<%= ton %>" title="<%= vysvetleni %>"><%= popisek %></span>
+            <% if (d.stav === 'chyba' && d.pokusy >= MAX_POKUSU) { %><span class="sekundarni" style="font-size:12px;">vzdáno</span><% } %>
+            <% if (vysvetleni && ['chyba', 'neni_doklad'].includes(d.stav)) { %>
+            <span class="sekundarni" style="display:block;font-size:12px;max-width:340px;overflow-wrap:anywhere;"><%= vysvetleni %></span>
+            <% } %>
+          </td>
+          <td class="mono">
+            <% if (d.invoice_id && (d.internal_number || d.cislo_faktury)) { %>
+            <a href="/ucetnictvi/prijate-faktury/<%= d.invoice_id %>" class="radek-odkaz" title="<%= d.dodavatel_faktury %>"><%= d.internal_number || d.cislo_faktury %></a>
+            <% } else { %>–<% } %>
+          </td>
+          <td style="text-align:right;">
+            <% if (lzeZnovu) { %>
+            <form method="post" action="/ucetnictvi/prijate-faktury/schranka/<%= d.id %>/znovu" style="display:inline;">
+              <button type="submit" class="btn btn-ghost btn-sm">Zkusit znovu</button>
+            </form>
+            <% } %>
+          </td>
+        </tr>
+      <% }) %>
+    </tbody>
+  </table>
+</div>
+<%- include('../../includes/strankovani', { strany }) %>
+<% } %>

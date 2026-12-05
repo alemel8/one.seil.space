@@ -37,7 +37,7 @@ export function tonStavu(stav, druh) {
 }
 
 const ZDROJE = new Map(Object.entries({
-  rucne: 'Ručně', gdrive: 'Google Disk', pohoda: 'POHODA', eshop: 'E-shop', sablona: 'Šablona',
+  rucne: 'Ručně', gdrive: 'Google Disk', pohoda: 'POHODA', eshop: 'E-shop', sablona: 'Šablona', email: 'E-mail',
 }));
 
 /** Odkud doklad přišel. Doklad z Disku připojený k existující faktuře nese oba zdroje. */

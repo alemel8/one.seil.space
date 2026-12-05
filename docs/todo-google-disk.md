@@ -101,8 +101,53 @@ faktury přes Claude trvá zhruba 10 sekund.
 
 Když Google hlásí vypnuté Drive API, stránka i záložka Google Disk v Nastavení firmy ukážou odkaz na jeho zapnutí v Google Cloud.
 
-Přístup je **jen pro čtení** (scope `drive.readonly`) – aplikace na Disku nic
-nemění ani nemaže.
+Účet služby má přístup **jen pro čtení** (scope `drive.readonly`). Zapisuje jen
+druhý směr níže, jménem připojeného Google účtu, a jen nové soubory a jejich verze;
+nic nemaže.
+
+---
+
+## Druhý směr: z One SEIL na Disk
+
+Přijatá faktura s přílohou založená v One SEIL (ručně, ze schránky invoice@, příloha
+doplněná později) se nahraje do `<kořen>/<rok>/<měsíc>/Přijaté faktury` podle DUZP,
+bez DUZP podle data vystavení (`src/gdrive-nahravani.js`). Chybějící složky se založí
+ve tvaru sousedních (`12. Prosinec` vedle `11. Listopad`, bez háčků jako na Disku SEIL).
+Nahrávají se jen faktury založené po prvním připojení účtu; starší na Disku většinou
+jsou, jen bez vazby, a vznikly by kopie. Vyměněná příloha jde jako nová verze téhož
+souboru, ale jen u souboru, který nahrál One SEIL. Smazaná faktura soubor na Disku
+nechá. Stav je na detailu faktury u přílohy, po 6 neúspěšných pokusech přijde push
+a tlačítko Zkusit znovu.
+
+Kontrola Disku nahraný soubor nevezme jako nový doklad: ID se vyhradí předem
+(`files.generateIds`) a řádek `gdrive_soubory` je `naimportovano` dřív, než soubor
+vznikne. Opakovaný pokus po výpadku nahraje soubor se stejným ID, kopie nevznikne.
+
+Účet služby nahrávat nemůže (nemá úložiště, do „Můj disk“ ho Google odmítne), proto
+OAuth jménem majitele složky (`src/gdrive-zapis.js`, scope `drive`):
+
+- [ ] Google Cloud, projekt s účtem služby → **APIs & Services → OAuth consent screen**:
+      typ External, stav **In production** (v Testing Google přihlášení po 7 dnech zneplatní)
+- [ ] **Credentials → Create credentials → OAuth client ID → Web application**,
+      Authorized redirect URI `https://one.seil.space/nastaveni/firma/disk/google/navrat`
+- [ ] Coolify: `GOOGLE_OAUTH_CLIENT_ID` a `GOOGLE_OAUTH_CLIENT_SECRET` (klient z kroku výš),
+      `MARKETING_SECRETS_KEY` už je; redeploy
+- [ ] Nastavení firmy → Google Disk → **Připojit Google účet**, přihlásit se účtem, kterému
+      složka patří. Google ukáže „aplikace není ověřená“: Rozšířené → Přejít na One SEIL.
+
+## Schránka invoice@seil.cz
+
+Přílohy e-mailů ve schránce se vytěží Claudem a založí jako přijaté faktury se zdrojem
+E-mail, odtud jdou na Disk (`src/schranka-dokladu.js`, stránka Přijaté faktury → Ze
+schránky). Schránka se jen čte. První kontrola zapíše, kde schránka je, a načítají se
+až nové e-maily. Faktura a doklad o platbě se založí; zálohová faktura, dobropis a jiné
+PDF se jen zapíšou jako Není faktura. Doklad, který v One SEIL už je (z Disku, ručně),
+nic nezaloží: odkaz vede na něj a chybějící příloha se mu doplní.
+
+- [ ] Coolify: `INVOICE_IMAP_PASSWORD` (heslo ke schránce invoice@seil.cz), redeploy
+- [ ] Meta (Business Suite → Fakturace → Kontakty) a Sklik: fakturační e-mail invoice@seil.cz
+- Google Ads u automatických plateb fakturu e-mailem neposílá ani nedává přes API;
+  měsíční fakturu je potřeba stáhnout (Fakturace → Dokumenty) a nahrát do One SEIL.
 
 ---
 

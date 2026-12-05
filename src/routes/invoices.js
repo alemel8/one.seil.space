@@ -14,6 +14,7 @@ import { denUhradyZFormulare, uhradaFakturyObjednavky, zobrazeniUhrady } from '.
 import { ceskeDatum, jenDatum, prazskeDatum, pridejDny } from '../prazsky-cas.js';
 import { rezimUprav } from '../upravy.js';
 import { extractInvoiceData, importujSoubor, MAX_POKUSU } from '../gdrive-import.js';
+import { nahratBrzy, stavNahrani } from '../gdrive-nahravani.js';
 import { shodaBezIco } from '../prijata-faktura.js';
 import { parametr, strankovani, VELIKOSTI } from '../strankovani.js';
 import { bezpecnyNavrat } from '../navrat.js';
@@ -1334,6 +1335,8 @@ export default async function invoicesRoutes(fastify) {
       nelzeSmazat: PROC_NELZE_SMAZAT[await prekazkaSmazani(sql, invoice)] || null,
       chybaSmazani: PROC_NELZE_SMAZAT[request.query.smazatError] || null,
       rezimUprav: rezimUprav(request.query),
+      // Druhý směr synchronizace s Diskem (src/gdrive-nahravani.js).
+      naDisk: stavNahrani(invoice, (await sql`SELECT gdrive_nahravat_od FROM company_settings LIMIT 1`)[0]),
     }, { layout: 'layouts/base.ejs' });
   });
 
@@ -1524,6 +1527,7 @@ export default async function invoicesRoutes(fastify) {
       if (attachmentPath) await deleteAttachment(attachmentPath);
       throw err;
     }
+    if (attachmentPath) nahratBrzy(fastify.log);
     // Odpovídáme JSON (front-end přesměruje)
     return reply.code(201).send({ id: newId });
   });
@@ -1688,6 +1692,7 @@ export default async function invoicesRoutes(fastify) {
       WHERE id = ${request.params.id}
     `;
     if (prev?.attachment_path) await deleteAttachment(prev.attachment_path);
+    nahratBrzy(fastify.log);
     return reply.send({ id: request.params.id, attachment_path: saved.filename });
   });
 

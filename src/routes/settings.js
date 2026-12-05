@@ -9,6 +9,9 @@ import { behySyncu, nactiZdroje, nastavMarketingEshopu, tajemstviZdroje, ulozZdr
 import { maKlic } from '../marketing/tajemstvi.js';
 import { isConfigured as maGoogleServiceAccount, serviceAccountEmail } from '../google-auth.js';
 import { citelnaChyba, idSlozky } from '../gdrive.js';
+import { adresaNavratu, adresaPrihlaseni, maKlienta, novyStav, odvolej, vymenKod, zahodToken } from '../gdrive-zapis.js';
+import { nahratBrzy } from '../gdrive-nahravani.js';
+import { isConfigured as maSchranku, nastaveni as nastaveniSchranky } from '../schranka-dokladu.js';
 import { zalozka } from '../zalozky.js';
 import { DNY_EXPEDICE, kadenceEshopu, kadenceZFormulare, popisKadence, pristiExpedice } from '../expedice.js';
 import { lideProPoptavky, nastaveniPoptavek, normalizujDomeny, platnyEmail, prevedPoptavkySystemu, ZAMEK_SYSTEMU_POPTAVEK } from '../poptavky.js';
@@ -54,7 +57,18 @@ const CHYBY_RAD = {
   'rada-poradi': 'Řada se neuložila: příští pořadí musí být celé číslo od 1 výš.',
   'rada-obsazena': 'Řada se neuložila: příští číslo už má existující doklad. Zadejte vyšší pořadí.',
 };
-const CHYBY_FIRMY = { __proto__: null, nazev: 'Název firmy je povinný.', ...CHYBY_RAD };
+const CHYBY_FIRMY = {
+  __proto__: null,
+  nazev: 'Název firmy je povinný.',
+  ...CHYBY_RAD,
+  'google-klient': 'Chybí klient OAuth: nastavte GOOGLE_OAUTH_CLIENT_ID a GOOGLE_OAUTH_CLIENT_SECRET (postup v docs/todo-google-disk.md).',
+  'google-klic': 'Chybí MARKETING_SECRETS_KEY, bez něj se přihlášení Googlu nedá bezpečně uložit.',
+  'google-stav': 'Přihlášení Googlu se nedá ověřit (vypršelo nebo bylo otevřené v jiném okně). Zkuste Připojit Google účet znovu.',
+  'google-zamitnuto': 'Přihlášení Googlu bylo zrušeno, účet se nepřipojil.',
+  'google-chyba': 'Google účet se nepodařilo připojit. Podrobnosti jsou v logu serveru, zkuste to znovu.',
+  'google-disk': 'Google nepovolil přístup k Disku. Při přihlášení nechte zaškrtnutý přístup ke Google Disku.',
+  'google-token': 'Google nevrátil obnovovací token. Odeberte One SEIL na myaccount.google.com/permissions a připojte účet znovu.',
+};
 const textFirmy = (hodnota) => String(hodnota ?? '').trim();
 
 /** Doklad, jehož číslo řada přiděluje. Objednávky se nekontrolují, čísla mají v shop_orders. */
@@ -92,6 +106,21 @@ export default async function settingsRoutes(fastify) {
       // Jen z databáze: kontrola při Uložit načítá tuhle adresu s limitem 5 s, živé volání Disku sem nepatří.
       serviceAccount: serviceAccountEmail(),
       chybaKontroly: citelnaChyba(firma.gdrive_posledni_chyba),
+      zapisNaDisk: {
+        klient: maKlienta(),
+        klic: maKlic(),
+        pripojeno: Boolean(firma.gdrive_oauth_token_enc),
+        email: firma.gdrive_oauth_email || '',
+        od: firma.gdrive_nahravat_od || null,
+        chyba: firma.gdrive_zapis_chyba || '',
+        navrat: adresaNavratu(),
+      },
+      schranka: {
+        nastavena: maSchranku(),
+        ucet: nastaveniSchranky().user,
+        kontrola: firma.schranka_posledni_kontrola || null,
+        chyba: firma.schranka_posledni_chyba || '',
+      },
     }, { layout: 'layouts/base.ejs' });
   });
 
@@ -147,6 +176,56 @@ export default async function settingsRoutes(fastify) {
     const [firma] = await sql`SELECT gdrive_root_folder_id FROM company_settings LIMIT 1`;
     // Chyba poslední kontroly patří k předchozí složce, k nové by jen mátla.
     await ulozFirmu({ gdrive_root_folder_id: id, ...(firma?.gdrive_root_folder_id === id ? {} : { gdrive_posledni_chyba: '' }) });
+    return reply.redirect('/nastaveni/firma?tab=disk&saved=1');
+  });
+
+  // ── Zápis na Google Disk: připojení Google účtu (src/gdrive-zapis.js) ──
+
+  const chybaDisku = (klic) => `/nastaveni/firma?tab=disk&error=${klic}`;
+
+  fastify.get('/nastaveni/firma/disk/google/pripojit', async (request, reply) => {
+    if (!maKlienta()) return reply.redirect(chybaDisku('google-klient'));
+    if (!maKlic()) return reply.redirect(chybaDisku('google-klic'));
+    const stav = novyStav();
+    request.session.googleDiskStav = stav;
+    return reply.redirect(adresaPrihlaseni(stav));
+  });
+
+  fastify.get('/nastaveni/firma/disk/google/navrat', async (request, reply) => {
+    const { code, state, error } = request.query || {};
+    const ocekavany = request.session.googleDiskStav;
+    request.session.googleDiskStav = undefined;
+    const shodaStavu = typeof state === 'string' && typeof ocekavany === 'string' && state.length === ocekavany.length
+      && crypto.timingSafeEqual(Buffer.from(state), Buffer.from(ocekavany));
+    if (!shodaStavu) return reply.redirect(chybaDisku('google-stav'));
+    if (error) return reply.redirect(chybaDisku(error === 'access_denied' ? 'google-zamitnuto' : 'google-chyba'));
+    if (!code) return reply.redirect(chybaDisku('google-chyba'));
+
+    let pripojeni;
+    try {
+      pripojeni = await vymenKod(code);
+    } catch (err) {
+      fastify.log.warn({ err }, 'Připojení Google účtu pro zápis na Disk selhalo');
+      const klic = /přístup k Disku/.test(err.message) ? 'google-disk' : /obnovovací token/.test(err.message) ? 'google-token' : 'google-chyba';
+      return reply.redirect(chybaDisku(klic));
+    }
+    const [firma] = await sql`SELECT gdrive_nahravat_od FROM company_settings LIMIT 1`;
+    await ulozFirmu({
+      gdrive_oauth_token_enc: pripojeni.tokenEnc,
+      gdrive_oauth_email: pripojeni.email,
+      gdrive_zapis_chyba: '',
+      // Po znovupřipojení se nahrají i faktury z doby, kdy přihlášení neplatilo.
+      ...(firma?.gdrive_nahravat_od ? {} : { gdrive_nahravat_od: new Date() }),
+    });
+    nahratBrzy(fastify.log);
+    return reply.redirect('/nastaveni/firma?tab=disk&saved=1');
+  });
+
+  fastify.post('/nastaveni/firma/disk/google/odpojit', async (request, reply) => {
+    const [firma] = await sql`SELECT gdrive_oauth_token_enc FROM company_settings LIMIT 1`;
+    if (firma?.gdrive_oauth_token_enc) await odvolej(firma.gdrive_oauth_token_enc);
+    zahodToken();
+    await ulozFirmu({ gdrive_oauth_token_enc: '', gdrive_oauth_email: '', gdrive_zapis_chyba: '' });
     return reply.redirect('/nastaveni/firma?tab=disk&saved=1');
   });
 
