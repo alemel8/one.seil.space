@@ -17,27 +17,29 @@ function getResend() {
 // Odesílatel firemní pošty (faktury mimo e-shop, upomínky B2B). Zákaznické
 // e-maily e-shopů si odesílatele berou ze značky v `shops` – viz src/brand.js.
 //
-//   MAIL_FROM      – plná adresa včetně jména, např. "SEIL s.r.o. <no-reply@seil.cz>"
-//   MAIL_REPLY_TO  – kam mají chodit odpovědi; z no-reply schránky se neodpovídá
-//   INVOICE_BCC    – skrytá kopie každé firemní faktury (výchozí žádná;
-//                    invoice@seil.cz je jen pro přijaté); víc adres oddělit čárkou
-const FIREMNI_ADRESA = 'no-reply@seil.cz';
+//   MAIL_FROM      – plná adresa včetně jména; v Coolify "SEIL s.r.o. <noreply@seil.cz>"
+//   MAIL_REPLY_TO  – kam mají chodit odpovědi; z noreply schránky se neodpovídá
+//   INVOICE_BCC    – skrytá kopie každé firemní faktury (výchozí obchod@seil.cz,
+//                    prázdná = vypnuto; invoice@seil.cz je jen pro přijaté); víc adres čárkou
+const FIREMNI_ADRESA = 'noreply@seil.cz';
 const MAIL_FROM     = process.env.MAIL_FROM || `SEIL s.r.o. <${FIREMNI_ADRESA}>`;
 const MAIL_REPLY_TO = process.env.MAIL_REPLY_TO || '';
 
 export function companySenderFor(issuer) {
   if (process.env.MAIL_FROM) return process.env.MAIL_FROM;
-  // Jméno bereme z nastavení firmy, adresu drží no-reply
+  // Jméno bereme z nastavení firmy, adresu drží noreply
   return issuer?.name ? `${issuer.name} <${FIREMNI_ADRESA}>` : MAIL_FROM;
 }
 
 /**
- * Skrytá kopie firemních faktur, výchozí žádná: invoice@seil.cz je schránka
- * jen pro přijaté faktury (rozhodnutí majitele 4. 12. 2026), vydaná faktura by
- * se tam načetla jako přijatá. Čte se při každém odeslání, ať jde změnit bez restartu testů.
+ * Skrytá kopie firemních faktur: výchozí obchod@seil.cz (přání majitele
+ * 5. 12. 2026). Nikdy invoice@seil.cz – ta schránka je jen pro přijaté faktury
+ * a vydaná by se v ní načetla jako přijatá. INVOICE_BCC ji přebije, prázdná
+ * hodnota kopii vypne (náhledový skript). Čte se při každém odeslání, ať jde
+ * změnit bez restartu testů.
  */
 export function skrytaKopieFaktur() {
-  return process.env.INVOICE_BCC || '';
+  return process.env.INVOICE_BCC ?? 'obchod@seil.cz';
 }
 
 export function companyReplyToFor(issuer) {
@@ -443,7 +445,7 @@ export function predmetFaktury({ invoice, brand = null }) {
 }
 
 /**
- * Firemní faktura (mimo e-shop): odesílatel no-reply@seil.cz se jménem firmy,
+ * Firemní faktura (mimo e-shop): odesílatel noreply@seil.cz se jménem firmy,
  * odpovědi na e-mail firmy, skrytá kopie na INVOICE_BCC a zdvořilý text
  * (bez přívlastku „pravidelná měsíční“ a bez věty o dotazech – přání majitele 4. 12. 2026).
  * Vrací hlavičky a HTML bez příjemce a příloh – samostatně kvůli testům

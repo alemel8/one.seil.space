@@ -573,7 +573,7 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     const html = await (await http.get(`/projekty/${ids.projekt}?tab=fakturace`)).text();
     assert.ok(html.includes(`projekt-${r}@example.invalid`) && html.includes(`ucetni-${r}@example.invalid`), 'formulář ukazuje adresu projektu i náhradu z firmy');
     const detail = await (await http.get(`/projekty/sablony/${t.id}`)).text();
-    assert.ok(detail.includes('fakturační e-mail projektu') && /Skrytá kopie[\s\S]{0,300}vypnutá/.test(detail), 'detail šablony říká, kam faktura půjde a že bez kopie');
+    assert.ok(detail.includes('fakturační e-mail projektu') && /Skrytá kopie[\s\S]{0,300}obchod@seil\.cz/.test(detail), 'detail šablony říká, kam faktura půjde a s jakou kopií');
 
     // E-mail přímo v šabloně má přednost před vším.
     assert.equal(await kam({ ...t, client_email: `Sablona-${r}@example.invalid` }), `sablona-${r}@example.invalid`);
