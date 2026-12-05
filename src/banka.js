@@ -14,9 +14,14 @@
  *
  * ## Párování
  *
- * Jen příchozí platby. Odchozí platba dodavateli nese VS jeho faktury a ten
- * se snadno trefí do čísla naší: zálohovka by se „zaplatila“ a objednávka
- * odešla do skladu bez peněz.
+ * Příchozí platby s vydanými fakturami a zálohovkami, odchozí jen s přijatými
+ * fakturami (najdiPrijatouKPlatbe). Odchozí platba dodavateli nese VS jeho
+ * faktury a ten se snadno trefí do čísla naší: zálohovka by se „zaplatila“
+ * a objednávka odešla do skladu bez peněz. Proto výdaj nikdy nehledá mezi
+ * vydanými a u přijatých musí sedět i částka a měna.
+ *
+ * Pohyb, ke kterému se doklad hned nenašel, zkouší sparujNezlikvidovane()
+ * po každém stažení znovu: faktura mohla přijít až po platbě.
  *
  * Variabilní symbol se porovnává celý, ne jako podřetězec čísla dokladu.
  * Na doklad se tiskne invoiceVs() (posledních 10 číslic čísla), takže se
@@ -40,7 +45,7 @@
  * objednávku do skladu, proto radši nespárovat než spárovat špatně.
  */
 
-import { prazskeDatum } from './prazsky-cas.js';
+import { prazskeDatum, pridejDny } from './prazsky-cas.js';
 
 /**
  * Doklad, ke kterému se příchozí platba sama spáruje, nebo null.
@@ -130,7 +135,84 @@ export async function najdiDokladKPlatbe(sql, vs) {
 }
 
 /**
- * Uloží pohyby na účet a příchozí spáruje. Pohyb:
+ * Přijatá faktura, kterou platí odchozí platba, nebo null. VS se porovná
+ * s číslem od dodavatele (bez něj s číslem faktury) stejně jako u příjmů,
+ * a navíc musí sedět částka i měna: VS si volí dodavatel a čísla různých
+ * dodavatelů se můžou opakovat. Nabízí se i zaplacená faktura, která ještě
+ * nemá pohyb (z POHODY), té se jen připojí. Páruje se jen jednoznačná shoda.
+ */
+export async function najdiPrijatouKPlatbe(sql, { vs, castka, mena }) {
+  const klic = klicVs(vs);
+  if (!klic || !(castka > 0)) return null;
+  const kandidati = await sql`
+    SELECT i.id FROM accounting_invoices i
+    WHERE i.type = 'received' AND i.status != 'Storno' AND i.bank_transaction_id IS NULL
+      AND i.currency = ${mena || 'CZK'} AND i.total_amount = ROUND(${castka}::numeric, 2)
+      AND LTRIM(RIGHT(REGEXP_REPLACE(COALESCE(NULLIF(i.supplier_number, ''), i.number), '[^0-9]', '', 'g'), 10), '0') = ${klic}
+  `;
+  return vyberDokladKPlatbe(kandidati)?.id ?? null;
+}
+
+/** Doklad k pohybu: příjem k vydané faktuře nebo zálohovce, výdaj k přijaté faktuře. */
+export function najdiDokladKPohybu(sql, { type, vs, castka, mena }) {
+  return type === 'credit' ? najdiDokladKPlatbe(sql, vs) : najdiPrijatouKPlatbe(sql, { vs, castka, mena });
+}
+
+/** Zapíše likvidaci pohybu dokladem: nezaplacený zaplatí ke dni pohybu, zaplacenému jen připojí pohyb. */
+async function zlikvidujPohyb(sql, { txId, docId }) {
+  await sql`
+    UPDATE accounting_bank_transactions
+    SET matched_invoice_id = ${docId}, matched_at = NOW()
+    WHERE id = ${txId}
+  `;
+  await pripojPohybKZaplaceneFakture(sql, { docId, txId });
+  await zaplatDokladPohybem(sql, { docId, txId });
+}
+
+/** Kolik dní zpátky se zkoušejí nespárované pohyby znovu. */
+export const DODATECNE_DNU = 90;
+
+/**
+ * Znovu zkusí spárovat pohyby, ke kterým se při stažení doklad nenašel:
+ * faktura mohla přijít až po platbě (přijatá z Disku, vydaná později).
+ * Volá se po každém stažení z Fio, tedy nejpozději do 10 minut od vzniku faktury.
+ *
+ * Jen pohyby, které přišly z banky samy (Fio, webhook: external_id a ne import
+ * CSV) za posledních DODATECNE_DNU dní, a jen s VS. Starší ani ručně zapsané
+ * se nebudí: zaplacená zálohovka pošle objednávku do skladu. Pohyb, který
+ * mezitím zlikvidoval člověk, se přeskočí. Vrací počet spárovaných.
+ */
+export async function sparujNezlikvidovane(sql, { now = new Date() } = {}) {
+  const od = pridejDny(prazskeDatum(now), -DODATECNE_DNU);
+  const pohyby = await sql`
+    SELECT id FROM accounting_bank_transactions
+    WHERE matched_invoice_id IS NULL AND matched_receipt_id IS NULL
+      AND external_id IS NOT NULL AND import_id IS NULL
+      AND transaction_date >= ${od} AND variable_symbol ~ '[1-9]'
+    ORDER BY id
+  `;
+  let sparovano = 0;
+  for (const { id } of pohyby) {
+    const hotovo = await sql.begin(async tx => {
+      const [t] = await tx`
+        SELECT id, type, amount, currency, variable_symbol FROM accounting_bank_transactions
+        WHERE id = ${id} AND matched_invoice_id IS NULL AND matched_receipt_id IS NULL
+        FOR UPDATE
+      `;
+      if (!t) return false;
+      const docId = await najdiDokladKPohybu(tx, { type: t.type, vs: t.variable_symbol, castka: Number(t.amount), mena: t.currency });
+      if (!docId) return false;
+      await zlikvidujPohyb(tx, { txId: t.id, docId });
+      return true;
+    });
+    if (hotovo) sparovano++;
+  }
+  return sparovano;
+}
+
+/**
+ * Uloží pohyby na účet a spáruje je s doklady (příjmy s vydanými, výdaje
+ * s přijatými, viz najdiDokladKPohybu). Pohyb:
  *   { externalId, datum: 'YYYY-MM-DD', castka (záporná = výdaj), mena,
  *     protiucet, nazevProtiuctu, vs, ks, ss, zprava, poznamka }
  *
@@ -163,17 +245,11 @@ export async function ulozPohyby(sql, { bankAccountId, pohyby }) {
         RETURNING id
       `;
       if (!radek) return 'duplicita';
-      if (type !== 'credit') return 'ulozeno';
 
-      const docId = await najdiDokladKPlatbe(tx, p.vs);
+      const docId = await najdiDokladKPohybu(tx, { type, vs: p.vs, castka: Math.abs(castka), mena: p.mena || 'CZK' });
       if (!docId) return 'ulozeno';
 
-      await tx`
-        UPDATE accounting_bank_transactions
-        SET matched_invoice_id = ${docId}, matched_at = NOW()
-        WHERE id = ${radek.id}
-      `;
-      await zaplatDokladPohybem(tx, { docId, txId: radek.id });
+      await zlikvidujPohyb(tx, { txId: radek.id, docId });
       return 'sparovano';
     });
 

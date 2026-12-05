@@ -15,7 +15,7 @@ import {
   bezTokenu, CEKANI_MS, datumPohybu, FioChyba, odKdyStahovat, otiskTokenu, prectiVypis,
   stahniPohyby, stahniZFio, stavFio, tokenyFio, zdrojeTokenu,
 } from '../src/fio-banka.js';
-import { klicVs, ulozPohyby } from '../src/banka.js';
+import { klicVs, sparujNezlikvidovane, ulozPohyby } from '../src/banka.js';
 import { strankovani } from '../src/strankovani.js';
 import { lokalniDatabaze } from './pomocnici/server.js';
 import { vykresliStranku } from './pomocnici/render.js';
@@ -280,6 +280,12 @@ describe('stránka Banka', () => {
     assert.equal(await veta(7, 2), 'Z Fio přibylo 7 nových pohybů, z toho 2 spárované s doklady.');
     assert.equal(await veta(12, 5), 'Z Fio přibylo 12 nových pohybů, z toho 5 spárovaných s doklady.');
     assert.match(text(await vykresli(fio, { stav: 'pockat', nove: 0, sparovano: 0 })), /jednou za 30 sekund/);
+    // Starší pohyby, ke kterým faktura přišla po platbě, jsou zvlášť: nepatří do „z toho“.
+    const dodatecne = async (d) => text(await vykresli(fio, { stav: 'ok', nove: 0, sparovano: 0, dodatecne: d })).match(/Dodatečně [^.]*\./)?.[0];
+    assert.equal(await dodatecne(0), undefined);
+    assert.equal(await dodatecne(1), 'Dodatečně se spároval 1 starší pohyb, faktura k němu přišla až po platbě.');
+    assert.equal(await dodatecne(3), 'Dodatečně se spárovaly 3 starší pohyby, faktura k nim přišla až po platbě.');
+    assert.equal(await dodatecne(6), 'Dodatečně se spárovalo 6 starších pohybů, faktura k nim přišla až po platbě.');
   });
 });
 
@@ -288,7 +294,8 @@ describe('uložení a párování v databázi', { skip: !process.env.DATABASE_UR
   const r = crypto.randomBytes(4).toString('hex');
   // Náhodná čísla, ať se nepotkají s doklady jiných testů.
   const cislo = () => String(1_000_000_000 + crypto.randomInt(0, 999_999_999)).slice(1);
-  const vs = { faktura: cislo(), podretezec: cislo(), dvojice: cislo(), objednavka: cislo(), dobirka: cislo(), vydaj: cislo(), planovac: cislo() };
+  const vs = { faktura: cislo(), podretezec: cislo(), dvojice: cislo(), objednavka: cislo(), dobirka: cislo(), vydaj: cislo(), planovac: cislo(),
+    prijata: cislo(), pohoda: cislo(), castka: cislo(), mena: cislo(), dve: cislo(), pozdeVydana: cislo(), pozdePrijata: cislo(), csv: cislo(), rucni: cislo(), stary: cislo(), clovek: cislo() };
   const ucetCislo = '9' + cislo().slice(1);
   let shopId, ucetId;
   const tokeny = [TOKEN, 'b'.repeat(32) + r];
@@ -329,6 +336,7 @@ describe('uložení a párování v databázi', { skip: !process.env.DATABASE_UR
     await sql`DELETE FROM fio_stahovani WHERE token_otisk = ANY(${tokeny.map(otiskTokenu)})`;
     await sql`UPDATE accounting_invoices SET bank_transaction_id = NULL WHERE id = ANY(${ids.faktury})`;
     await sql`DELETE FROM accounting_bank_transactions WHERE bank_account_id = ${ucetId} OR external_id LIKE ${r + '-%'}`;
+    await sql`DELETE FROM accounting_bank_imports WHERE bank_account_id = ${ucetId}`;
     await sql`DELETE FROM accounting_invoices WHERE id = ANY(${ids.faktury})`;
     await sql`DELETE FROM shop_orders WHERE id = ANY(${ids.objednavky})`;
     await sql`DELETE FROM accounting_bank_accounts WHERE id = ${ucetId}`;
@@ -405,6 +413,72 @@ describe('uložení a párování v databázi', { skip: !process.env.DATABASE_UR
       { ...platba('h', 10, ''), datum: null },
     ] });
     assert.deepEqual(souhrn, { imported: 0, skipped: 2, matched: 0 });
+  });
+
+  test('výdaj se spáruje s přijatou fakturou podle čísla od dodavatele, když sedí i částka', async () => {
+    const id = await faktura({ type: 'received', number: `PF${r}a`, supplier_number: `FA-${vs.prijata}`, supplier: 'Dodavatel', total_amount: 1210 });
+    // Stejné číslo od jiného dodavatele s jinou částkou platbu nezmate.
+    const jina = await faktura({ type: 'received', number: `PF${r}b`, supplier_number: vs.prijata, supplier: 'Jiný', total_amount: 99 });
+    const souhrn = await ulozPohyby(sql, { bankAccountId: ucetId, pohyby: [platba('p1', -1210, vs.prijata, '2026-12-02')] });
+    assert.deepEqual(souhrn, { imported: 1, skipped: 0, matched: 1 });
+    const [tx] = await sql`SELECT id, matched_invoice_id FROM accounting_bank_transactions WHERE external_id = ${`${r}-p1`}`;
+    assert.equal(tx.matched_invoice_id, id);
+    assert.deepEqual(await doklad(id), { status: 'Zaplacena', paid_date: '2026-12-02', bank_transaction_id: tx.id });
+    assert.equal((await doklad(jina)).status, 'Nezaplacena');
+  });
+
+  test('výdaj: zaplacená faktura z POHODY dostane jen odkaz; jiná částka, měna nebo dvě shody nechají platbu obsluze', async () => {
+    // Bez čísla od dodavatele se bere číslo faktury.
+    const pohoda = await faktura({ type: 'received', number: vs.pohoda, status: 'Zaplacena', paid_date: '2026-11-30', total_amount: 300 });
+    const castka = await faktura({ type: 'received', number: vs.castka, total_amount: 400 });
+    const mena = await faktura({ type: 'received', number: vs.mena, total_amount: 50, currency: 'EUR' });
+    const dveA = await faktura({ type: 'received', number: `A${vs.dve}`, total_amount: 60 });
+    const dveB = await faktura({ type: 'received', number: `B${vs.dve}`, total_amount: 60 });
+    const souhrn = await ulozPohyby(sql, { bankAccountId: ucetId, pohyby: [
+      platba('p2', -300, vs.pohoda), platba('p3', -401, vs.castka), platba('p4', -50, vs.mena), platba('p5', -60, vs.dve),
+    ] });
+    assert.deepEqual(souhrn, { imported: 4, skipped: 0, matched: 1 });
+    const [tx] = await sql`SELECT id FROM accounting_bank_transactions WHERE external_id = ${`${r}-p2`}`;
+    assert.deepEqual(await doklad(pohoda), { status: 'Zaplacena', paid_date: '2026-11-30', bank_transaction_id: tx.id });
+    for (const id of [castka, mena, dveA, dveB]) assert.equal((await doklad(id)).status, 'Nezaplacena');
+  });
+
+  test('dodatečně: faktura, která přijde po platbě, se spáruje při dalším stažení; CSV, ruční, staré a zlikvidované pohyby ne', async () => {
+    const now = new Date('2026-12-05T12:00:00Z');
+    await ulozPohyby(sql, { bankAccountId: ucetId, pohyby: [
+      platba('l1', 1000, vs.pozdeVydana), platba('l2', -700, vs.pozdePrijata), platba('l3', 1000, vs.stary, '2026-08-01'),
+    ] });
+    const [{ id: importId }] = await sql`INSERT INTO accounting_bank_imports (bank_account_id, filename) VALUES (${ucetId}, ${`test-${r}.csv`}) RETURNING id`;
+    const pohyb = (navic) => ({ bank_account_id: ucetId, type: 'credit', amount: 1000, currency: 'CZK', transaction_date: '2026-12-03', message: `test ${r}`, ...navic });
+    const jinaFaktura = await faktura({ number: `JINA${r}` });
+    await sql`INSERT INTO accounting_bank_transactions ${sql([
+      pohyb({ external_id: `${r}-l4`, import_id: importId, variable_symbol: vs.csv, matched_invoice_id: null }),
+      pohyb({ external_id: null, import_id: null, variable_symbol: vs.rucni, matched_invoice_id: null }),
+      pohyb({ external_id: `${r}-l6`, import_id: null, variable_symbol: vs.clovek, matched_invoice_id: jinaFaktura }),
+    ])}`;
+
+    // Faktury přišly až teď.
+    const vydana = await faktura({ number: `FV-${vs.pozdeVydana}` });
+    const prijata = await faktura({ type: 'received', number: `PF${r}l`, supplier_number: vs.pozdePrijata, total_amount: 700 });
+    const nesmi = [];
+    for (const v of [vs.stary, vs.csv, vs.rucni, vs.clovek]) nesmi.push(await faktura({ number: v }));
+
+    const { vysledky, dodatecne } = await stahniZFio(sql, { tokeny: [], now });
+    assert.deepEqual(vysledky, []);
+    assert.ok(dodatecne >= 2, `dodatečně ${dodatecne}`);
+    const odkaz = async (ext) => (await sql`SELECT id, matched_invoice_id FROM accounting_bank_transactions WHERE external_id = ${ext}`)[0];
+    const [l1, l2] = [await odkaz(`${r}-l1`), await odkaz(`${r}-l2`)];
+    assert.equal(l1.matched_invoice_id, vydana);
+    assert.equal(l2.matched_invoice_id, prijata);
+    assert.deepEqual(await doklad(vydana), { status: 'Zaplacena', paid_date: '2026-12-03', bank_transaction_id: l1.id });
+    assert.equal((await doklad(prijata)).bank_transaction_id, l2.id);
+    for (const id of nesmi) assert.equal((await doklad(id)).status, 'Nezaplacena', id);
+    assert.equal((await odkaz(`${r}-l6`)).matched_invoice_id, jinaFaktura, 'co zlikvidoval člověk, zůstane');
+
+    // Podruhé už není co párovat.
+    await sparujNezlikvidovane(sql, { now });
+    const [{ pocet }] = await sql`SELECT COUNT(*)::int AS pocet FROM accounting_bank_transactions WHERE external_id IN (${`${r}-l1`}, ${`${r}-l2`}) AND matched_invoice_id IS NOT NULL`;
+    assert.equal(pocet, 2);
   });
 
   describe('plánovač', () => {

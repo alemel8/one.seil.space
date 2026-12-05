@@ -81,6 +81,7 @@ export default async function accountingRoutes(fastify) {
       stav: request.query.fio,
       nove: Math.max(0, parseInt(request.query.nove, 10) || 0),
       sparovano: Math.max(0, parseInt(request.query.sparovano, 10) || 0),
+      dodatecne: Math.max(0, parseInt(request.query.dodatecne, 10) || 0),
     } : null;
 
     return reply.view('pages/accounting/bank.ejs', {
@@ -94,13 +95,14 @@ export default async function accountingRoutes(fastify) {
   // Ruční stažení z Fio, jinak běží samo každých 10 minut (src/fio-banka.js).
   fastify.post('/ucetnictvi/banka/fio', async (request, reply) => {
     if (!tokenyFio().length) return reply.redirect('/ucetnictvi/banka');
-    const { bezi, vysledky } = await stahniZFio(sql, { log: request.log });
+    // dodatecne: starší pohyby, ke kterým faktura přišla až po platbě (sparujNezlikvidovane).
+    const { bezi, vysledky, dodatecne = 0 } = await stahniZFio(sql, { log: request.log });
     let stav = 'ok', nove = 0, sparovano = 0;
     if (bezi || vysledky.some(v => v.preskoceno || v.prechodna)) stav = 'pockat';
     if (vysledky.some(v => v.chyba && !v.prechodna)) stav = 'chyba';
     for (const v of vysledky) { nove += v.imported || 0; sparovano += v.matched || 0; }
     const ucet = /^\d+$/.test(String(request.body?.ucet ?? '')) ? `&ucet=${request.body.ucet}` : '';
-    return reply.redirect(`/ucetnictvi/banka?fio=${stav}&nove=${nove}&sparovano=${sparovano}${ucet}`);
+    return reply.redirect(`/ucetnictvi/banka?fio=${stav}&nove=${nove}&sparovano=${sparovano}${dodatecne ? `&dodatecne=${dodatecne}` : ''}${ucet}`);
   });
 
   fastify.post('/ucetnictvi/banka/vytvorit', async (request, reply) => {
@@ -246,20 +248,28 @@ export default async function accountingRoutes(fastify) {
         SELECT id::text, number, vendor AS name, total_amount, currency, receipt_date AS date, 'receipt' AS doc_type
         FROM receipts
         WHERE bank_tx_id IS NULL AND status != 'Storno'
-          AND (${q} = '' OR vendor ILIKE ${like} OR number ILIKE ${like})
+          AND (${q} = '' OR vendor ILIKE ${like} OR number ILIKE ${like} OR internal_number ILIKE ${like})
         ORDER BY receipt_date DESC LIMIT 20
       `;
       return reply.send(rows);
     }
 
+    // Záložky okna: vydané (se zálohovkami), přijaté; invoice = obojí. Dřív byly
+    // v jednom seznamu a 20 nejnovějších zaplnily vydané z e-shopů.
+    const typy = { issued: ['issued', 'proforma'], received: ['received'] }[type] ?? ['issued', 'proforma', 'received'];
     // I zaplacené faktury bez pohybu (z POHODY, ručně, kartou) jdou zlikvidovat,
-    // v nabídce jsou až za nezaplacenými.
+    // v nabídce jsou až za nezaplacenými. Přijatá se ukazuje jako v seznamu
+    // přijatých: interní číslo, pod ním číslo od dodavatele.
     const rows = await sql`
-      SELECT id, number, COALESCE(NULLIF(client_name, ''), supplier, '') AS name,
+      SELECT id, COALESCE(NULLIF(internal_number, ''), number) AS number,
+             CASE WHEN type = 'received' AND NULLIF(internal_number, '') IS NOT NULL
+                  THEN COALESCE(NULLIF(supplier_number, ''), number) ELSE '' END AS cislo_dodavatele,
+             COALESCE(NULLIF(client_name, ''), supplier, '') AS name,
              total_amount, currency, issue_date AS date, type AS doc_type, status
       FROM accounting_invoices
-      WHERE bank_transaction_id IS NULL AND status != 'Storno'
-        AND (${q} = '' OR number ILIKE ${like} OR client_name ILIKE ${like} OR supplier ILIKE ${like})
+      WHERE bank_transaction_id IS NULL AND status != 'Storno' AND type = ANY(${typy})
+        AND (${q} = '' OR number ILIKE ${like} OR internal_number ILIKE ${like} OR supplier_number ILIKE ${like}
+             OR client_name ILIKE ${like} OR supplier ILIKE ${like})
       ORDER BY (status = 'Zaplacena'), issue_date DESC LIMIT 20
     `;
     return reply.send(rows);

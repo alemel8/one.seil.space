@@ -136,11 +136,32 @@ na účtu (`transaction_date`), automaticky i při ručním spárování
 Automaticky spárovaná faktura nese odkaz na pohyb (`bank_transaction_id`)
 stejně jako po ručním spárování; dřív ho webhook nezapisoval.
 
+**Odchozí platby** se párují jen s přijatými fakturami
+(`najdiPrijatouKPlatbe()`): VS proti číslu od dodavatele (`supplier_number`,
+bez něj proti číslu faktury) stejně zkrácenému jako u příjmů, a navíc musí
+sedět částka i měna, protože VS si volí dodavatel a čísla různých dodavatelů
+se opakují. Výdaj nikdy nehledá mezi vydanými, jinak by VS dodavatele mohl
+„zaplatit“ naši zálohovku. Zaplacená přijatá faktura bez pohybu (z POHODY)
+dostane jen odkaz, stav i den úhrady zůstanou.
+
+**Dodatečné párování.** Faktura může přijít až po platbě (přijatá z Disku,
+vydaná později). Po každém stažení z Fio (`stahniZFio()`, tedy nejpozději do
+10 minut) zkusí `sparujNezlikvidovane()` znovu nespárované pohyby s VS za
+posledních 90 dní, a to jen ty, které přišly z banky samy (`external_id`
+bez `import_id`): import CSV a ručně zapsané se nebudí, protože zaplacená
+zálohovka pošle objednávku do skladu. Pohyb, který mezitím zlikvidoval
+člověk, se přeskočí. Ruční stažení počet hlásí zvlášť (`?dodatecne=`).
+
 **Likvidace.** Pohyb s přiřazenou fakturou nebo účtenkou je zlikvidovaný,
 v seznamu má doklad ve sloupci Zlikvidováno a filtr `likvidace` ho odliší.
-Ručně se likviduje tlačítkem Spárovat v řádku: okno nabídne nestornované
-faktury bez pohybu (vydané i přijaté, u přijaté s prázdným odběratelem je
-název dodavatel) a účtenky bez pohybu. Nezaplacené jsou první a výběrem se
+Ručně se likviduje ikonou v řádku: okno „Zlikvidovat: popis částka“ má
+záložky Vydané faktury (se zálohovkami), Přijaté faktury a Účtenky, příjem se
+otevře na vydaných, výdaj na přijatých (`/api/banka/doklady?type=issued|received|receipt`,
+`invoice` = oba druhy faktur). Nabízí nestornované doklady bez pohybu, přijatou
+s interním číslem a pod ním číslem od dodavatele (hledá se podle čísla,
+interního čísla, čísla od dodavatele, odběratele i dodavatele; u přijaté
+s prázdným odběratelem je název dodavatel). Dřív byly faktury v jednom seznamu
+a 20 nejnovějších zaplnily vydané z e-shopů. Nezaplacené jsou první a výběrem se
 zaplatí ke dni pohybu. Zaplacené (z POHODY, ručně, kartou) jsou za nimi
 s označením Zaplacená a dostanou jen odkaz na pohyb, stav i den úhrady
 zůstanou (`pripojPohybKZaplaceneFakture()`); zrušení párování jim vezme

@@ -41,7 +41,7 @@
 import crypto from 'node:crypto';
 import { getDb } from './db.js';
 import { jenDatum, prazskeDatum, pridejDny } from './prazsky-cas.js';
-import { ulozPohyby } from './banka.js';
+import { sparujNezlikvidovane, ulozPohyby } from './banka.js';
 
 export const FIO_API = 'https://fioapi.fio.cz/v1/rest';
 // FIO_API_URL jen pro zkoušku proti napodobenině API na vlastním stroji.
@@ -310,7 +310,15 @@ export async function stahniZFio(sql = getDb(), { tokeny = tokenyFio(), now = ne
   try {
     const vysledky = [];
     for (const token of tokeny) vysledky.push(await stahniToken(sql, token, { now, fetchImpl, log }));
-    return { vysledky };
+    // Faktura mohla přijít až po platbě: nespárované pohyby zkusit znovu.
+    let dodatecne = 0;
+    try {
+      dodatecne = await sparujNezlikvidovane(sql, { now });
+      if (dodatecne) log?.info?.({ sparovano: dodatecne }, 'Fio: dodatečně spárované pohyby');
+    } catch (err) {
+      log?.error?.({ chyba: bezTokenu(err?.message, tokeny) }, 'Fio: dodatečné párování selhalo');
+    }
+    return { vysledky, dodatecne };
   } finally {
     bezi = false;
   }

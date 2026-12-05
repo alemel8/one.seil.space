@@ -176,8 +176,11 @@ describe('seznam banky a přehled po splatnosti', { skip: PRESKOCIT }, () => {
         issue_date: '2026-01-15', amount: 50, vat_amount: 0, total_amount: 50, currency: 'CZK',
       })}`;
       try {
-        const res = await req.get(`/api/banka/doklady?type=invoice&q=SBP${r}`);
-        assert.deepEqual((await res.json()).map(d => [d.number, d.name]), [[`SBP${r}`, `Dodavatel ${r}`]]);
+        // Interní číslo PF dává přijaté faktuře trigger, pod ním je číslo od dodavatele.
+        const [{ internal_number: interni }] = await sql`SELECT internal_number FROM accounting_invoices WHERE id = ${id}`;
+        assert.match(interni, /^PF/);
+        const res = await req.get(`/api/banka/doklady?type=received&q=SBP${r}`);
+        assert.deepEqual((await res.json()).map(d => [d.number, d.cislo_dodavatele, d.name]), [[interni, `SBP${r}`, `Dodavatel ${r}`]]);
       } finally {
         await sql`DELETE FROM accounting_invoices WHERE id = ${id}`;
       }
@@ -215,6 +218,29 @@ describe('seznam banky a přehled po splatnosti', { skip: PRESKOCIT }, () => {
         assert.deepEqual({ ...poZruseni }, { status: 'Zaplacena', paid_date: '2026-01-12', bank_transaction_id: null });
       } finally {
         await sql`DELETE FROM accounting_invoices WHERE id LIKE ${`sb-${r}-z%`}`;
+      }
+    });
+
+    test('okno likvidace: vydané a přijaté zvlášť, přijatá s interním číslem a číslem od dodavatele, hledá se i podle nich', async () => {
+      const doklad = (pripona, type, navic = {}) => ({
+        id: `sb-${r}-o${pripona}`, type, number: `SBO${r}${pripona}`, status: 'Nezaplacena', client_name: '', supplier: '',
+        issue_date: '2026-01-10', amount: 70, vat_amount: 0, total_amount: 70, currency: 'CZK', internal_number: null, supplier_number: '', ...navic,
+      });
+      await sql`INSERT INTO accounting_invoices ${sql([
+        doklad('v', 'issued', { client_name: `Odběratel ${r}` }),
+        doklad('z', 'proforma', { client_name: `Odběratel ${r}` }),
+        doklad('p', 'received', { supplier: `Dodavatel ${r}`, internal_number: `PFO${r}`, supplier_number: `DOD-${r}` }),
+      ])}`;
+      try {
+        const nabidka = async (typ, q) => (await (await req.get(`/api/banka/doklady?type=${typ}&q=${encodeURIComponent(q)}`)).json())
+          .map(d => [d.number, d.cislo_dodavatele, d.name]);
+        assert.deepEqual((await nabidka('issued', `SBO${r}`)).map(d => d[0]).sort(), [`SBO${r}v`, `SBO${r}z`]);
+        assert.deepEqual(await nabidka('received', `SBO${r}`), [[`PFO${r}`, `DOD-${r}`, `Dodavatel ${r}`]]);
+        assert.deepEqual(await nabidka('received', `DOD-${r}`), [[`PFO${r}`, `DOD-${r}`, `Dodavatel ${r}`]], 'podle čísla od dodavatele');
+        assert.deepEqual(await nabidka('received', `PFO${r}`), [[`PFO${r}`, `DOD-${r}`, `Dodavatel ${r}`]], 'podle interního čísla');
+        assert.equal((await nabidka('invoice', `SBO${r}`)).length, 3, 'invoice = vydané i přijaté');
+      } finally {
+        await sql`DELETE FROM accounting_invoices WHERE id LIKE ${`sb-${r}-o%`}`;
       }
     });
 
@@ -295,7 +321,7 @@ describe('seznam banky a přehled po splatnosti', { skip: PRESKOCIT }, () => {
       assert.ok(await page.$('#modalCreateTransaction.open'));
     });
 
-    test('klik na Spárovat otevře okno s doklady, výběr faktury pohyb zlikviduje a vrátí na tutéž stránku', async () => {
+    test('klik na ikonu likvidace otevře okno s doklady, výběr faktury pohyb zlikviduje a vrátí na tutéž stránku', async () => {
       // Dřív tlačítko volalo openModal, která z app.js ven nevidí: klik skončil chybou a nic se neotevřelo.
       const adresa = `${SEZNAM}?q=${r}&page=2`;
       const id = txIds[NA_DRUHE];
@@ -303,8 +329,12 @@ describe('seznam banky a přehled po splatnosti', { skip: PRESKOCIT }, () => {
       // Fakturu zaplatilo párování v serverovém testu, zaplacená se v okně nenabízí.
       await sql`UPDATE accounting_invoices SET status = 'Nezaplacena', paid_date = NULL, bank_transaction_id = NULL WHERE id = ${fakturaId}`;
       await jdi(adresa);
+      assert.equal(await page.$eval(`[data-parovat="${id}"]`, b => b.innerText.trim()), '', 'v řádku jen ikona');
+      assert.equal(await page.$eval(`[data-parovat="${id}"]`, b => b.getAttribute('title')), 'Zlikvidovat');
       await page.click(`[data-parovat="${id}"]`);
       await page.waitForSelector('#modalPair.open', { timeout: 3000 });
+      assert.equal(await page.$eval('#pairTitle', h => h.textContent), `Zlikvidovat: ${zpravy[NA_DRUHE]} +150,00 CZK`);
+      assert.equal(await page.$eval('#modalPair .bank-tab.active', b => b.textContent), 'Vydané faktury', 'příjem začíná u vydaných');
       await page.type('#pairSearch', `SB${r}`);
       const radek = await page.waitForFunction((cislo) => [...document.querySelectorAll('#pairResults tr')].find(tr => tr.textContent.includes(cislo)), { timeout: 5000 }, `SB${r}`);
       assert.match(await radek.evaluate(tr => tr.textContent), new RegExp(`Klient ${r}`));
@@ -315,6 +345,27 @@ describe('seznam banky a přehled po splatnosti', { skip: PRESKOCIT }, () => {
       assert.deepEqual(jsChyby.slice(chybPred), []);
       await req.post(`${SEZNAM}/${id}/zrusit-parovani`, {});
       await sql`UPDATE accounting_invoices SET status = 'Nezaplacena', paid_date = NULL, bank_transaction_id = NULL WHERE id = ${fakturaId}`;
+    });
+
+    test('výdaj otevře okno na přijatých fakturách, záložky přepínají nabídku', async () => {
+      const id = txIds[NA_DRUHE + 1];
+      await jdi(`${SEZNAM}?q=${r}&page=2`);
+      await page.click(`[data-parovat="${id}"]`);
+      await page.waitForSelector('#modalPair.open', { timeout: 3000 });
+      assert.equal(await page.$eval('#pairTitle', h => h.textContent), `Zlikvidovat: ${zpravy[NA_DRUHE + 1]} -151,00 CZK`);
+      assert.equal(await page.$eval('#modalPair .bank-tab.active', b => b.textContent), 'Přijaté faktury');
+      // Až po načtení nabídky; klik přímo na prvek, souřadnice by při animaci otevření mohly minout.
+      await page.waitForFunction(() => !document.getElementById('pairResults').textContent.includes('Hledám'), { timeout: 5000 });
+      const dotazy = [];
+      const sleduj = q => { if (q.url().includes('/api/banka/doklady')) dotazy.push(new URL(q.url()).searchParams.get('type')); };
+      page.on('request', sleduj);
+      await page.$eval('#modalPair [data-druh="receipt"]', b => b.click());
+      await page.$eval('#modalPair [data-druh="issued"]', b => b.click());
+      await new Promise(res => setTimeout(res, 300));
+      page.off('request', sleduj);
+      assert.deepEqual(dotazy, ['receipt', 'issued']);
+      assert.equal(await page.$eval('#modalPair .bank-tab.active', b => b.textContent), 'Vydané faktury');
+      await page.$eval('#modalPair [data-modal-close="modalPair"]', b => b.click());
     });
 
     test('stránka nepřetéká na telefonu ani v užším okně s bočním menu', async () => {
