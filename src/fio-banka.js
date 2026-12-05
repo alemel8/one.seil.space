@@ -49,6 +49,12 @@ const adresaApi = () => (process.env.FIO_API_URL || FIO_API).replace(/\/+$/, '')
 export const INTERVAL_MS = 10 * 60_000;
 /** Fio: jeden dotaz na token za 30 s. */
 export const ODSTUP_MS = 30_000;
+/**
+ * Jak dlouho čekat na odpověď. Na neplatný token Fio odpovídá chybou 500 až
+ * po zhruba 30 s (ověřeno 5. 12. 2026), s čekáním 30 s se hlásilo „neodpovědělo“
+ * místo „token neplatí“.
+ */
+export const CEKANI_MS = 60_000;
 const PREKRYV_DNU = 7;
 /** Starší pohyby chce Fio jen po silné autorizaci v bankovnictví (422). */
 const NEJVIC_DNU_ZPET = 89;
@@ -175,16 +181,16 @@ export async function stahniPohyby(token, od, doDne, fetchImpl = fetch) {
   const url = `${adresaApi()}/periods/${encodeURIComponent(token)}/${od}/${doDne}/transactions.json`;
   let res;
   try {
-    res = await fetchImpl(url, { signal: AbortSignal.timeout(30_000), headers: { accept: 'application/json' } });
+    res = await fetchImpl(url, { signal: AbortSignal.timeout(CEKANI_MS), headers: { accept: 'application/json' } });
   } catch (err) {
-    const pricina = err?.name === 'TimeoutError' ? 'neodpovědělo do 30 s' : (err?.cause?.message || err?.message || 'neznámá chyba');
+    const pricina = err?.name === 'TimeoutError' ? `neodpovědělo do ${CEKANI_MS / 1000} s` : (err?.cause?.message || err?.message || 'neznámá chyba');
     throw new FioChyba(`Fio API není dostupné: ${bezTokenu(pricina, token)}.`);
   }
   if (res.status === 409) {
     throw new FioChyba('Fio odmítlo dotaz, předchozí byl před méně než 30 sekundami.', { prechodna: true });
   }
   if (res.status === 500) {
-    throw new FioChyba('Fio token neplatí: neexistuje, vypršela mu platnost, nebo je založený před méně než 5 minutami. '
+    throw new FioChyba('Fio token neplatí: neexistuje, není potvrzený (SMS, push), vypršela mu platnost, nebo je potvrzený před méně než 5 minutami. '
       + 'Zkontrolujte ho v internetovém bankovnictví (Nastavení → API) a případně vložte nový do nastavení serveru (Coolify).');
   }
   if (res.status === 422) {

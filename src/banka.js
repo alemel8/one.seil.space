@@ -89,6 +89,18 @@ export async function zaplatDokladPohybem(sql, { docId, txId, now = new Date() }
 }
 
 /**
+ * Likvidace pohybu fakturou, která už je zaplacená (z POHODY, ručně, kartou):
+ * faktura dostane odkaz na pohyb, stav i den úhrady zůstávají. Na nezaplacenou
+ * fakturu nesahá, tu zaplatí zaplatDokladPohybem().
+ */
+export async function pripojPohybKZaplaceneFakture(sql, { docId, txId }) {
+  await sql`
+    UPDATE accounting_invoices SET bank_transaction_id = ${txId}, modified_at = NOW()
+    WHERE id = ${docId} AND status = 'Zaplacena' AND bank_transaction_id IS NULL
+  `;
+}
+
+/**
  * Id dokladu, ke kterému patří příchozí platba s tímto VS, nebo null.
  * Číslo dokladu i objednávky se v SQL zkracuje stejně jako VS v klicVs():
  * jen číslice, posledních 10, bez úvodních nul.

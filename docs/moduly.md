@@ -99,7 +99,7 @@ Trigramové indexy (`pg_trgm`) až kdyby data nebo logy ukázaly potřebu;
 
 | Route | Popis |
 |---|---|
-| `GET /ucetnictvi/banka` | Seznam bankovních transakcí účtu; víc aktivních účtů = záložky, `?ucet=<id>` (bez parametru první účet podle id, neznámý nebo neaktivní taky) |
+| `GET /ucetnictvi/banka` | Seznam bankovních transakcí účtu; víc aktivních účtů = záložky, `?ucet=<id>` (bez parametru první účet podle id, neznámý nebo neaktivní taky); `?likvidace=ano\|ne` jen zlikvidované (pohyb má fakturu nebo účtenku) nebo nezlikvidované |
 | `POST /ucetnictvi/banka/vytvorit` | Manuální transakce do účtu z `bank_account_id` (jinak do prvního), měna podle účtu |
 | `POST /ucetnictvi/banka/:id/parovat` | Spárovat s fakturou nebo účtenkou |
 | `POST /ucetnictvi/banka/:id/zrusit-parovani` | Zrušit párování |
@@ -135,6 +135,17 @@ na účtu (`transaction_date`), automaticky i při ručním spárování
 (`zaplatDokladPohybem()`) – u zálohovky z něj vystavená faktura bere DUZP.
 Automaticky spárovaná faktura nese odkaz na pohyb (`bank_transaction_id`)
 stejně jako po ručním spárování; dřív ho webhook nezapisoval.
+
+**Likvidace.** Pohyb s přiřazenou fakturou nebo účtenkou je zlikvidovaný,
+v seznamu má doklad ve sloupci Zlikvidováno a filtr `likvidace` ho odliší.
+Ručně se likviduje tlačítkem Spárovat v řádku: okno nabídne nestornované
+faktury bez pohybu (vydané i přijaté, u přijaté s prázdným odběratelem je
+název dodavatel) a účtenky bez pohybu. Nezaplacené jsou první a výběrem se
+zaplatí ke dni pohybu. Zaplacené (z POHODY, ručně, kartou) jsou za nimi
+s označením Zaplacená a dostanou jen odkaz na pohyb, stav i den úhrady
+zůstanou (`pripojPohybKZaplaceneFakture()`); zrušení párování jim vezme
+jen odkaz. Tlačítko dřív volalo `openModal` z `app.js`, která je
+schovaná v jeho uzávěru, a nic neotevřelo; okno teď otevírá skript stránky.
 
 ---
 

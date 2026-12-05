@@ -89,6 +89,32 @@ describe('seznam banky a přehled po splatnosti', { skip: PRESKOCIT }, () => {
       assert.match(html, /<option value="credit" selected>/);
     });
 
+    test('filtr likvidace: zlikvidované mají doklad, platí i na další stránce, sloupec se jmenuje Zlikvidováno', async () => {
+      const id = txIds[3];
+      await sql`UPDATE accounting_bank_transactions SET matched_invoice_id = ${fakturaId} WHERE id = ${id}`;
+      try {
+        const zlikvidovane = await nacti(`${SEZNAM}?q=${r}&likvidace=ano`);
+        assert.deepEqual(zpravy.filter(z => zlikvidovane.includes(z)), [zpravy[3]]);
+        assert.ok(zlikvidovane.includes('1 transakce odpovídá filtru'));
+        assert.match(zlikvidovane, /<option value="ano" selected>Zlikvidované<\/option>/);
+        assert.match(zlikvidovane, /<th class="hide-mobile">Zlikvidováno<\/th>/);
+        assert.ok(!zlikvidovane.includes('>Spárováno<'));
+
+        const nezlikvidovane = await nacti(`${SEZNAM}?q=${r}&likvidace=ne&page=3`);
+        assert.equal(zpravy.filter(z => nezlikvidovane.includes(z)).length, POCET - 1 - 100);
+        assert.ok(!nezlikvidovane.includes(zpravy[3]));
+        assert.equal(new URL(odkazStrany(nezlikvidovane, 'prev'), 'http://x').searchParams.get('likvidace'), 'ne');
+        assert.ok(nezlikvidovane.includes(`${POCET - 1} transakcí odpovídá filtru`));
+
+        // Neznámá hodnota filtr nezapne.
+        const nesmysl = await nacti(`${SEZNAM}?q=${r}&likvidace=mozna`);
+        assert.ok(nesmysl.includes(`${POCET} transakcí odpovídá filtru`));
+        assert.match(nesmysl, /<option value="">Zlikvidované i nezlikvidované<\/option>/);
+      } finally {
+        await sql`UPDATE accounting_bank_transactions SET matched_invoice_id = NULL WHERE id = ${id}`;
+      }
+    });
+
     test('hledání najde i variabilní symbol a protistranu', async () => {
       const podleVs = await nacti(`${SEZNAM}?q=77${r}`);
       assert.deepEqual(zpravy.filter(z => podleVs.includes(z)), [zpravy[7]]);
@@ -143,6 +169,55 @@ describe('seznam banky a přehled po splatnosti', { skip: PRESKOCIT }, () => {
       await req.post(`${SEZNAM}/${id}/zrusit-parovani`, {});
     });
 
+    test('okno párování: přijatá faktura s prázdným odběratelem ukáže dodavatele', async () => {
+      const id = `sb-${r}-p`;
+      await sql`INSERT INTO accounting_invoices ${sql({
+        id, type: 'received', number: `SBP${r}`, status: 'Nezaplacena', client_name: '', supplier: `Dodavatel ${r}`,
+        issue_date: '2026-01-15', amount: 50, vat_amount: 0, total_amount: 50, currency: 'CZK',
+      })}`;
+      try {
+        const res = await req.get(`/api/banka/doklady?type=invoice&q=SBP${r}`);
+        assert.deepEqual((await res.json()).map(d => [d.number, d.name]), [[`SBP${r}`, `Dodavatel ${r}`]]);
+      } finally {
+        await sql`DELETE FROM accounting_invoices WHERE id = ${id}`;
+      }
+    });
+
+    test('zaplacená faktura bez pohybu: v nabídce až za nezaplacenou, likvidace nemění stav ani den úhrady', async () => {
+      const id = txIds[5];
+      const doklad = (pripona, status, navic = {}) => ({
+        id: `sb-${r}-z${pripona}`, type: 'issued', number: `SBZ${r}${pripona}`, status, client_name: `Zaplacený ${r}`,
+        issue_date: '2026-01-10', amount: 80, vat_amount: 0, total_amount: 80, currency: 'CZK', paid_date: null, bank_transaction_id: null, ...navic,
+      });
+      await sql`INSERT INTO accounting_invoices ${sql([
+        doklad('a', 'Zaplacena', { paid_date: '2026-01-12', issue_date: '2026-01-20' }),
+        doklad('b', 'Nezaplacena'),
+        doklad('c', 'Storno'),
+        doklad('d', 'Zaplacena', { paid_date: '2026-01-12', bank_transaction_id: txIds[6] }),
+      ])}`;
+      try {
+        const res = await req.get(`/api/banka/doklady?type=invoice&q=SBZ${r}`);
+        assert.deepEqual((await res.json()).map(d => [d.number, d.status]), [
+          [`SBZ${r}b`, 'Nezaplacena'], [`SBZ${r}a`, 'Zaplacena'],
+        ], 'nezaplacená první i přes starší datum, storno a zaplacená s pohybem chybí');
+
+        const adresa = `${SEZNAM}?q=${r}`;
+        const odpoved = await req.post(`${SEZNAM}/${id}/parovat`, { document_type: 'invoice', document_id: `sb-${r}-za`, redirect_to: adresa });
+        assert.equal(odpoved.headers.get('location'), adresa);
+        const [faktura] = await sql`SELECT status, paid_date::text AS paid_date, bank_transaction_id FROM accounting_invoices WHERE id = ${`sb-${r}-za`}`;
+        assert.deepEqual({ ...faktura }, { status: 'Zaplacena', paid_date: '2026-01-12', bank_transaction_id: id });
+        const [tx] = await sql`SELECT matched_invoice_id FROM accounting_bank_transactions WHERE id = ${id}`;
+        assert.equal(tx.matched_invoice_id, `sb-${r}-za`);
+        assert.ok((await nacti(`${SEZNAM}?q=${r}&likvidace=ano`)).includes(`SBZ${r}a`), 'pohyb je zlikvidovaný touto fakturou');
+
+        await req.post(`${SEZNAM}/${id}/zrusit-parovani`, {});
+        const [poZruseni] = await sql`SELECT status, paid_date::text AS paid_date, bank_transaction_id FROM accounting_invoices WHERE id = ${`sb-${r}-za`}`;
+        assert.deepEqual({ ...poZruseni }, { status: 'Zaplacena', paid_date: '2026-01-12', bank_transaction_id: null });
+      } finally {
+        await sql`DELETE FROM accounting_invoices WHERE id LIKE ${`sb-${r}-z%`}`;
+      }
+    });
+
     test('nová transakce vede na první stránku téhož filtru, kde nový řádek je', async () => {
       const html = await nacti(`${SEZNAM}?q=${r}&type=credit&page=2`);
       const navrat = /action="\/ucetnictvi\/banka\/vytvorit">[\s\S]*?name="redirect_to" value="([^"]+)"/.exec(html)[1].replace(/&amp;/g, '&');
@@ -174,7 +249,7 @@ describe('seznam banky a přehled po splatnosti', { skip: PRESKOCIT }, () => {
     });
 
     test('dvojitý parametr ani NUL nespadnou, formulář filtru nemá page', async () => {
-      for (const dotaz of [`q=${r}&q=jine`, 'type=credit&type=debit', 'q=%00']) {
+      for (const dotaz of [`q=${r}&q=jine`, 'type=credit&type=debit', 'likvidace=ano&likvidace=ne', 'q=%00']) {
         assert.equal((await req.get(`${SEZNAM}?${dotaz}`)).status, 200, dotaz);
       }
       const filtr = /<form method="get" class="filtr-lista">[\s\S]*?<\/form>/.exec(await nacti(`${SEZNAM}?q=${r}&page=2`))[0];
@@ -220,17 +295,26 @@ describe('seznam banky a přehled po splatnosti', { skip: PRESKOCIT }, () => {
       assert.ok(await page.$('#modalCreateTransaction.open'));
     });
 
-    test('potvrzení párování z modalu vrátí na tutéž stránku a filtr', async () => {
+    test('klik na Spárovat otevře okno s doklady, výběr faktury pohyb zlikviduje a vrátí na tutéž stránku', async () => {
+      // Dřív tlačítko volalo openModal, která z app.js ven nevidí: klik skončil chybou a nic se neotevřelo.
       const adresa = `${SEZNAM}?q=${r}&page=2`;
       const id = txIds[NA_DRUHE];
+      const chybPred = jsChyby.length;
+      // Fakturu zaplatilo párování v serverovém testu, zaplacená se v okně nenabízí.
+      await sql`UPDATE accounting_invoices SET status = 'Nezaplacena', paid_date = NULL, bank_transaction_id = NULL WHERE id = ${fakturaId}`;
       await jdi(adresa);
-      // Tlačítko Spárovat dnes končí na openModal (banka se nestahuje, docs/todo-rezim-uprav.md), tady jde jen o návrat.
-      await page.evaluate((tx) => { try { window.bankPairOpen(tx); } catch {} }, id);
-      await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.evaluate((d) => window.bankPairConfirm(d), fakturaId)]);
+      await page.click(`[data-parovat="${id}"]`);
+      await page.waitForSelector('#modalPair.open', { timeout: 3000 });
+      await page.type('#pairSearch', `SB${r}`);
+      const radek = await page.waitForFunction((cislo) => [...document.querySelectorAll('#pairResults tr')].find(tr => tr.textContent.includes(cislo)), { timeout: 5000 }, `SB${r}`);
+      assert.match(await radek.evaluate(tr => tr.textContent), new RegExp(`Klient ${r}`));
+      await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), radek.evaluate(tr => tr.querySelector('button').click())]);
       assert.equal(await url(), adresa);
       const [tx] = await sql`SELECT matched_invoice_id FROM accounting_bank_transactions WHERE id = ${id}`;
       assert.equal(tx.matched_invoice_id, fakturaId);
+      assert.deepEqual(jsChyby.slice(chybPred), []);
       await req.post(`${SEZNAM}/${id}/zrusit-parovani`, {});
+      await sql`UPDATE accounting_invoices SET status = 'Nezaplacena', paid_date = NULL, bank_transaction_id = NULL WHERE id = ${fakturaId}`;
     });
 
     test('stránka nepřetéká na telefonu ani v užším okně s bočním menu', async () => {

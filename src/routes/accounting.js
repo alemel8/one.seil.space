@@ -4,7 +4,7 @@ import { prazskeDatum } from '../prazsky-cas.js';
 import { bezVzorce, radekCsv } from '../csv.js';
 import { parametr, strankovani } from '../strankovani.js';
 import { bezpecnyNavrat } from '../navrat.js';
-import { ulozPohyby, vyberDokladKPlatbe, zaplatDokladPohybem } from '../banka.js';
+import { pripojPohybKZaplaceneFakture, ulozPohyby, vyberDokladKPlatbe, zaplatDokladPohybem } from '../banka.js';
 import { stahniZFio, stavFio, tokenyFio } from '../fio-banka.js';
 
 // Pozn: vydané a přijaté faktury jsou v src/routes/invoices.js
@@ -51,15 +51,19 @@ export default async function accountingRoutes(fastify) {
 
     const q          = parametr(request.query.q);
     const typeFilter = parametr(request.query.type);
+    // Zlikvidovaný pohyb = přiřazený k faktuře nebo účtence.
+    const likvidace  = ['ano', 'ne'].includes(parametr(request.query.likvidace)) ? parametr(request.query.likvidace) : '';
 
     const conditions = [sql`t.bank_account_id = ${ucet.id}`];
     if (q) conditions.push(sql`(t.counterparty_name ILIKE ${'%'+q+'%'} OR t.message ILIKE ${'%'+q+'%'} OR t.variable_symbol ILIKE ${'%'+q+'%'})`);
     if (typeFilter) conditions.push(sql`t.type = ${typeFilter}`);
+    if (likvidace === 'ano') conditions.push(sql`(t.matched_invoice_id IS NOT NULL OR t.matched_receipt_id IS NOT NULL)`);
+    if (likvidace === 'ne') conditions.push(sql`t.matched_invoice_id IS NULL AND t.matched_receipt_id IS NULL`);
     const where = sql`WHERE ${conditions.reduce((a, b) => sql`${a} AND ${b}`)}`;
 
     const [{ count }] = await sql`SELECT COUNT(*)::int AS count FROM accounting_bank_transactions t ${where}`;
     // Pohybů je víc než dokladů a procházejí se po řadě podle data, proto 50 na stránku.
-    const strany = strankovani({ cesta: '/ucetnictvi/banka', query: request.query, celkem: count, naStranku: 50, zachovat: ['ucet', 'q', 'type'] });
+    const strany = strankovani({ cesta: '/ucetnictvi/banka', query: request.query, celkem: count, naStranku: 50, zachovat: ['ucet', 'q', 'type', 'likvidace'] });
     const transactions = await sql`
       SELECT t.*,
              i.number AS matched_invoice_number,
@@ -82,7 +86,7 @@ export default async function accountingRoutes(fastify) {
     return reply.view('pages/accounting/bank.ejs', {
       pageTitle: 'Banka', currentPath: '/ucetnictvi/banka',
       user: request.user, transactions, total: count, strany,
-      q, typeFilter, fio: await stavFio(sql), fioVysledek,
+      q, typeFilter, likvidace, fio: await stavFio(sql), fioVysledek,
       ucty, ucet, adresaUctu: adresaUctu(ucty, ucet),
     }, { layout: 'layouts/base.ejs' });
   });
@@ -154,6 +158,8 @@ export default async function accountingRoutes(fastify) {
             matched_at = NOW(), matched_by = ${request.user.id}
         WHERE id = ${txId}
       `;
+      // Zaplacená faktura jen dostane odkaz na pohyb, den úhrady se nemění.
+      await pripojPohybKZaplaceneFakture(sql, { docId, txId });
       // Den úhrady = den pohybu na účtu, viz zaplatDokladPohybem()
       await zaplatDokladPohybem(sql, { docId, txId });
     }
@@ -246,13 +252,15 @@ export default async function accountingRoutes(fastify) {
       return reply.send(rows);
     }
 
+    // I zaplacené faktury bez pohybu (z POHODY, ručně, kartou) jdou zlikvidovat,
+    // v nabídce jsou až za nezaplacenými.
     const rows = await sql`
-      SELECT id, number, COALESCE(client_name, supplier, '') AS name,
-             total_amount, currency, issue_date AS date, type AS doc_type
+      SELECT id, number, COALESCE(NULLIF(client_name, ''), supplier, '') AS name,
+             total_amount, currency, issue_date AS date, type AS doc_type, status
       FROM accounting_invoices
-      WHERE bank_transaction_id IS NULL AND status NOT IN ('Zaplacena', 'Storno')
+      WHERE bank_transaction_id IS NULL AND status != 'Storno'
         AND (${q} = '' OR number ILIKE ${like} OR client_name ILIKE ${like} OR supplier ILIKE ${like})
-      ORDER BY issue_date DESC LIMIT 20
+      ORDER BY (status = 'Zaplacena'), issue_date DESC LIMIT 20
     `;
     return reply.send(rows);
   });

@@ -5,14 +5,9 @@ co čeká na rozhodnutí nebo se vědomě neřešilo.
 
 ## Čeká na rozhodnutí
 
-- **Tlačítko Spárovat v bance nikdy nefungovalo.** Banka se zatím nestahuje, takže
-  se to teď neřeší (rozhodnutí z 31. 10. 2026). `views/pages/accounting/bank.ejs`
-  volá `openModal`, která je jen uvnitř closure v `public/js/app.js`, klik skončí
-  chybou. Výstup modalu je už escapovaný. Zprovoznění je `window.openModal =
-  openModal` v `app.js` a `COALESCE(NULLIF(client_name,''), supplier, '')`
-  v `GET /api/banka/doklady`, jinak budou přijaté faktury bez názvu. Spustí to
-  ruční párování, které označuje faktury jako zaplacené a v provozu ještě neběželo.
-  Odkaz `?parovat=` z `received-detail.ejs` zatím nikdo nečte.
+- Odkaz `?parovat=` z `received-detail.ejs` zatím nikdo nečte. (Tlačítko
+  Spárovat v bance a názvy přijatých faktur v jeho okně jsou opravené 5. 12. 2026,
+  když se banka začala stahovat z Fio.)
 
 ## Drobnosti, které se neřešily
 

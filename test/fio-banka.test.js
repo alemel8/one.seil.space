@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import postgres from 'postgres';
 import {
-  bezTokenu, datumPohybu, FioChyba, odKdyStahovat, otiskTokenu, prectiVypis,
+  bezTokenu, CEKANI_MS, datumPohybu, FioChyba, odKdyStahovat, otiskTokenu, prectiVypis,
   stahniPohyby, stahniZFio, stavFio, tokenyFio, zdrojeTokenu,
 } from '../src/fio-banka.js';
 import { klicVs, ulozPohyby } from '../src/banka.js';
@@ -124,6 +124,18 @@ describe('stažení', () => {
     assert.match((await chyba(503)).message, /chybou 503/);
   });
 
+  test('na pomalou chybu 500 se čeká: Fio ji u neplatného tokenu posílá až po ~30 s', async () => {
+    assert.ok(CEKANI_MS >= 45_000, `čekání ${CEKANI_MS} ms`);
+    let signal;
+    const fetchImpl = async (url, moznosti) => {
+      signal = moznosti.signal;
+      throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+    };
+    const err = await stahniPohyby(TOKEN, '2026-12-05', '2026-12-05', fetchImpl).catch(e => e);
+    assert.ok(signal instanceof AbortSignal && !signal.aborted);
+    assert.equal(err.message, `Fio API není dostupné: neodpovědělo do ${CEKANI_MS / 1000} s.`);
+  });
+
   test('výpadek sítě: zpráva bez tokenu z adresy', async () => {
     const fetchImpl = async (url) => { throw new TypeError('fetch failed', { cause: new Error(`connect ECONNREFUSED ${url}`) }); };
     const err = await stahniPohyby(TOKEN, '2026-12-05', '2026-12-05', fetchImpl).catch(e => e);
@@ -175,8 +187,8 @@ describe('stránka Banka', () => {
   const vykresli = (fio, fioVysledek = null, { ucty = [CZK], ucet = ucty[0], q = '' } = {}) => {
     const query = { ...(ucet.id !== ucty[0].id && { ucet: String(ucet.id) }), ...(q && { q }) };
     return vykresliStranku('accounting/bank', {
-      pageTitle: 'Banka', currentPath: '/ucetnictvi/banka', transactions: [], total: 0, q, typeFilter: '',
-      strany: strankovani({ cesta: '/ucetnictvi/banka', query, celkem: 0, naStranku: 50, zachovat: ['ucet', 'q', 'type'] }),
+      pageTitle: 'Banka', currentPath: '/ucetnictvi/banka', transactions: [], total: 0, q, typeFilter: '', likvidace: '',
+      strany: strankovani({ cesta: '/ucetnictvi/banka', query, celkem: 0, naStranku: 50, zachovat: ['ucet', 'q', 'type', 'likvidace'] }),
       fio, fioVysledek, ucty, ucet, adresaUctu: ucet.id === ucty[0].id ? '/ucetnictvi/banka' : `/ucetnictvi/banka?ucet=${ucet.id}`,
     });
   };
