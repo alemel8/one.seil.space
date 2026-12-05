@@ -86,19 +86,28 @@
     <h1><%= nadpis %></h1>
     <p><%= total.toLocaleString('cs-CZ') %> <%= total === 1 ? 'objednávka' : nekolik ? 'objednávky' : 'objednávek' %> <%= filtrAktivni ? (nekolik ? 'odpovídají' : 'odpovídá') + ' filtru' : (shop ? 'celkem' : 'ze všech e-shopů') %></p>
   </div>
-  <% if (shop) { %>
-  <form method="post" action="/ucetnictvi/objednavky/expedice" class="page-header-akce"
-        onsubmit="return confirm('Odešle skladu e-mail se všemi zaplacenými objednávkami, které ještě nedostal. Pokračovat?')">
-    <input type="hidden" name="shop_id" value="<%= shop.id %>">
-    <button type="submit" class="btn btn-outline" <%= shop.warehouse_email ? '' : 'disabled' %>
+  <%# Export bere e-shop z dlaždice (jinak všechny), ostatní filtry ne, jako u faktur.
+      Formulář expedice stojí pod hlavičkou a tlačítko se k němu hlásí přes form=,
+      ať jsou obě akce v jednom řádku i bez zvoleného e-shopu. %>
+  <div class="page-header-akce">
+    <a href="/ucetnictvi/objednavky/export.csv<%= eshopQs ? '?' + eshopQs : '' %>" class="btn btn-outline btn-sm"
+       title="<%= shop ? 'Všechny objednávky e-shopu ' + shop.name + ' jako CSV' : 'Všechny objednávky všech e-shopů jako CSV' %>">↓ CSV</a>
+    <% if (shop) { %>
+    <button type="submit" form="formExpedice" class="btn btn-outline" <%= shop.warehouse_email ? '' : 'disabled' %>
             title="<%= shop.warehouse_email
               ? 'Automatická expedice: ' + kadence.popis + ' na ' + shop.warehouse_email
               : 'E-shop nemá vyplněnou adresu skladu – doplňte ji v Nastavení → Eshopy' %>">
       Odeslat expedici teď
     </button>
-  </form>
-  <% } %>
+    <% } %>
+  </div>
 </div>
+<% if (shop) { %>
+<form id="formExpedice" method="post" action="/ucetnictvi/objednavky/expedice"
+      onsubmit="return confirm('Odešle skladu e-mail se všemi zaplacenými objednávkami, které ještě nedostal. Pokračovat?')">
+  <input type="hidden" name="shop_id" value="<%= shop.id %>">
+</form>
+<% } %>
 
 <% if (eshopy.length > 1) { %>
 <%- include('../../includes/eshop-dlazdice', { nazev: 'E-shop', polozky: dlazdice }) %>

@@ -1,6 +1,7 @@
 import { getDb, generateId } from '../db.js';
 import { PRESETY_PREHLEDU, dataFinancnihoPrehledu } from '../prehled-domu.js';
 import { prazskeDatum } from '../prazsky-cas.js';
+import { bezVzorce, radekCsv } from '../csv.js';
 import { parametr, strankovani } from '../strankovani.js';
 import { bezpecnyNavrat } from '../navrat.js';
 import { ulozPohyby, vyberDokladKPlatbe, zaplatDokladPohybem } from '../banka.js';
@@ -345,20 +346,38 @@ export default async function accountingRoutes(fastify) {
   });
 
   // ── Export objednávek CSV ─────────────────────────────────
+  // Tlačítko „↓ CSV“ v Přijatých objednávkách. Sloupce jako seznam
+  // (src/routes/toneracek.js): zákazník z fakturačního jména, celkem
+  // total_price, datum přijetí v pražském čase. S ?eshop= jen objednávky
+  // jednoho e-shopu (dlaždice v seznamu), jinak všechny. Ostatní filtry
+  // seznamu se neberou, jako u exportu faktur. Text od zákazníka jde přes
+  // bezVzorce (src/csv.js), částka ne.
   fastify.get('/ucetnictvi/objednavky/export.csv', async (request, reply) => {
+    const slug = parametr(request.query.eshop).toLowerCase();
+    let shopId = null;
+    if (slug) {
+      const [shop] = await sql`SELECT id FROM shops WHERE slug = ${slug}`;
+      if (!shop) return reply.code(404).send('E-shop nenalezen');
+      shopId = shop.id;
+    }
     const orders = await sql`
-      SELECT o.*, s.name AS shop_name
+      SELECT o.order_number, o.first_name, o.last_name, o.company, o.email, o.phone,
+             o.total_price, o.currency, o.status, o.created_at, s.name AS shop_name
       FROM shop_orders o LEFT JOIN shops s ON o.shop_id = s.id
-      ORDER BY o.created_at DESC
+      ${shopId ? sql`WHERE o.shop_id = ${shopId}` : sql``}
+      ORDER BY o.created_at DESC, o.id DESC
     `;
+    const zakaznik = (o) => [o.first_name, o.last_name].map(x => (x ?? '').trim()).filter(Boolean).join(' ')
+      || (o.company ?? '').trim();
     const header = 'Číslo;Eshop;Zákazník;Email;Telefon;Celkem;Měna;Stav;Datum';
-    const rows = orders.map(o => [
-      o.order_number, o.shop_name||'', o.customer_name||'', o.customer_email||'', o.customer_phone||'',
-      String(o.total_amount||0).replace('.',','), o.currency||'CZK', o.status,
-      o.created_at?.toISOString?.()?.slice(0,10) || '',
-    ].map(v => `"${String(v).replace(/"/g,'""')}"`).join(';')).join('\n');
+    const rows = orders.map(o => radekCsv([
+      ...[o.order_number, o.shop_name, zakaznik(o), o.email, o.phone].map(bezVzorce),
+      String(o.total_price ?? 0).replace('.', ','),
+      ...[o.currency || 'CZK', o.status].map(bezVzorce),
+      prazskeDatum(o.created_at) ?? '',
+    ])).join('\n');
     reply.header('Content-Type', 'text/csv; charset=utf-8');
-    reply.header('Content-Disposition', 'attachment; filename="objednavky.csv"');
-    return reply.send('﻿' + header + '\n' + rows);
+    reply.header('Content-Disposition', `attachment; filename="objednavky${slug ? `-${slug}` : ''}.csv"`);
+    return reply.send('\ufeff' + header + '\n' + rows);
   });
 }

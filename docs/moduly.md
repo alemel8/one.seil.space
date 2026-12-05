@@ -108,7 +108,7 @@ Trigramové indexy (`pg_trgm`) až kdyby data nebo logy ukázaly potřebu;
 | `GET /ucetnictvi/prehled` | Finanční přehled: stránky Přehled, Cash flow a Po splatnosti (`?strana=`), období jako na domovské stránce (`?obdobi=`, staré `?rok=&mesic=` vede na týž měsíc) |
 | `GET /api/ucetnictvi/prehled` | Data Finančního přehledu za období (JSON, jen s právem `ucetnictvi.prehled`) |
 | `GET /ucetnictvi/objednavky` | Seznam objednávek |
-| `GET /ucetnictvi/objednavky/export.csv` | CSV export objednávek |
+| `GET /ucetnictvi/objednavky/export.csv` | CSV export objednávek (tlačítko „↓ CSV“ v Přijatých objednávkách; podrobnosti v části Objednávky – Toneráček) |
 | `GET /api/banka/doklady` | API: doklady pro autocomplete párování |
 | `GET /api/cashflow` | API: data cash flow |
 
@@ -1009,11 +1009,28 @@ má týž nadpis), na rozdíl od Vydaných objednávek výše.
 | `POST /ucetnictvi/objednavky/:id/stav` | Změna stavu + automatická faktura |
 | `POST /ucetnictvi/objednavky/:id/poznamka` | Přidat poznámku |
 | `GET /ucetnictvi/objednavky/:id/stitek` | Štítek Zásilkovny v PDF (stahuje se z Packety při každém načtení) |
+| `GET /ucetnictvi/objednavky/export.csv` | Export CSV (tlačítko „↓ CSV“ v hlavičce seznamu): s `?eshop=<slug>` objednávky jednoho e-shopu, bez něj všech; ostatní filtry seznamu se neberou, jako u exportu faktur. Route je v `src/routes/accounting.js` |
 | `POST /ucetnictvi/objednavky/expedice` | Ruční spuštění expedice do skladu |
 | `POST /ucetnictvi/objednavky/vybrane/expedice` | Hromadná akce: vybrané objednávky do skladu, jeden běh (a e-mail) na e-shop; `zpet` = adresa seznamu, kam se vrátit |
 | `POST /ucetnictvi/objednavky/vybrane/stitky` | Hromadná akce: štítky vybraných objednávek v jednom PDF (volá se fetchem, `X-Bez-Stitku` = objednávky bez štítku) |
 | `POST /ucetnictvi/objednavky/:id/sklad` | Označit / odznačit odeslání do skladu |
 | `GET /ucetnictvi/migrace` | Migrace dat z Airtable (jednorázové) |
+
+**Export CSV** má sloupce Číslo, Eshop, Zákazník, Email, Telefon, Celkem,
+Měna, Stav a Datum (středník, uvozovky, BOM jako u faktur). Zákazník je
+fakturační jméno a příjmení jako v seznamu, bez nich firma; Celkem je
+`total_price` s desetinnou čárkou; Datum je den přijetí v pražském čase
+(`prazskeDatum`), takže objednávka z 0:30 je v exportu týž den jako
+v seznamu. Pořadí jako seznam (`created_at DESC, id DESC`). Text od
+zákazníka, který začíná znakem vzorce (=, +, -, @, tabulátor, CR), dostane
+apostrof (`bezVzorce` v `src/csv.js`, ochrana proti CSV injection); tabulka
+ho pak bere jako text, takže telefon „+420 …“ zůstane celý i s plusem. Excel
+při otevření souboru apostrof skryje, LibreOffice Calc a import přes Power
+Query ho v buňce ukážou (jiný zápis v CSV, který by zabránil vzorci i bez
+apostrofu, není; bez něj by z telefonu bylo číslo bez plusu). Do 5. 12. 2026
+export četl neexistující sloupce: zákazník, e-mail a telefon byly prázdné,
+částka všude 0 a datum den v UTC (objednávka z 0:30 pražského času měla
+předchozí den).
 
 Stavy v administraci: Přijata → Vyřízena / Stornována. Přechod do „Vyřízena"
 automaticky vytvoří fakturu (pravidla viz *Faktura k objednávce e-shopu*)
