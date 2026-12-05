@@ -146,6 +146,7 @@ stejně jako po ručním spárování; dřív ho webhook nezapisoval.
 | `GET /ucetnictvi/vydane-faktury/nova` | Formulář nové faktury |
 | `POST /ucetnictvi/vydane-faktury/vytvorit` | Vytvořit fakturu |
 | `POST /ucetnictvi/vydane-faktury/:id/smazat` | Smazat doklad bez překážky (*Smazání vydaného dokladu* níž) |
+| `POST /ucetnictvi/vydane-faktury/smazat-vybrane` | Hromadně smazat vybrané doklady, jen s právem jednatele (*Hromadné mazání faktur* níž) |
 | `GET /ucetnictvi/vydane-faktury?duplikovat=<id>` | Formulář nové faktury předvyplněný podle jiné (*Duplikace vydané faktury* níž) |
 | `GET /ucetnictvi/vydane-faktury/:id` | Detail faktury |
 | `GET /ucetnictvi/vydane-faktury/:id/pdf` | Stáhnout PDF |
@@ -164,6 +165,7 @@ stejně jako po ručním spárování; dřív ho webhook nezapisoval.
 | `POST /ucetnictvi/prijate-faktury/:id/stav` | Změnit stav faktury |
 | `POST /ucetnictvi/prijate-faktury/:id/priloha` | Nahrát nebo nahradit přílohu |
 | `POST /ucetnictvi/prijate-faktury/:id/smazat` | Smazat fakturu bez spárované platby (*Smazání přijaté faktury* níž) |
+| `POST /ucetnictvi/prijate-faktury/smazat-vybrane` | Hromadně smazat vybrané faktury, jen s právem jednatele (*Hromadné mazání faktur* níž) |
 | `POST /ucetnictvi/vydane-faktury/pohoda-xml` | POHODA XML – agenda Vydané faktury |
 | `POST /ucetnictvi/prijate-faktury/pohoda-xml` | POHODA XML – agenda Přijaté faktury |
 | `GET /ucetnictvi/sablony-faktur` | Jen přesměrování (301) na `/projekty/sablony` – šablony opakovaných faktur patří k projektu (*Projekty* níž) |
@@ -1483,6 +1485,12 @@ S dokladem zmizí položky, historie e-mailů a upomínky. Když byl poslední v
 ### Smazání přijaté faktury
 
 Stejné tlačítko a potvrzení jako u vydaných, v hlavičce detailu i v kartě Akce (v režimu úprav skryté). Drží ji jen spárovaná platba; faktura z POHODY se smaže a potvrzení řekne, že v POHODĚ zůstane. Poslední interní číslo PF se vrátí (`interni_rady`), soubor přílohy se smaže, jen když na něj neukazuje jiný záznam (`attachment_files`). Soubor z Google Disku zůstane v `gdrive_soubory` jako `naimportovano` bez faktury: automatika ho znovu nenačte a stránka Disku ho ukáže jako Faktura smazána, nepředvybraný.
+
+### Hromadné mazání faktur
+
+V liště hromadného výběru seznamu Vydaných a Přijatých faktur je tlačítko Smazat vybrané, jen pro toho, kdo má podpráva *Hromadné mazání* (`ucetnictvi.vydane-faktury-mazani`, `ucetnictvi.prijate-faktury-mazani` v `src/access.js`). Jsou jen pro správce a bez uloženého záznamu neplatí; podle rozhodnutí majitele 5. 12. 2026 patří jednateli. Migrace 063 je při nasazení dala aktivním správcům s aktivním úvazkem Jednatel nebo pozicí CEO či jednatel, dalším je zaškrtne majitel v Lidé & Kultura → Přístupy. Zálohové faktury hromadný výběr nemají.
+
+Před smazáním se prohlížeč vždy zeptá a řekne, kolik vybraných je v POHODĚ a kolik patří k objednávkám e-shopu. Server každý doklad maže stejnou funkcí jako detail (`smazVydanyDoklad()`, `smazPrijatouFakturu()`), takže platí stejné překážky; doklad s překážkou zůstane a seznam ukáže, kolik se smazalo a kolik ne. Maže se od nejvyššího čísla, aby se po smazání posledních faktur řady vrátila všechna jejich čísla. Výběr platí pro jednu stránku seznamu, nejvýš 100 dokladů; po smazání se vrátí na tutéž stránku i s filtrem.
 
 ### Stránkování seznamů
 

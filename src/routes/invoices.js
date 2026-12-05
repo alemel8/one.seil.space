@@ -15,7 +15,7 @@ import { ceskeDatum, jenDatum, prazskeDatum, pridejDny } from '../prazsky-cas.js
 import { rezimUprav } from '../upravy.js';
 import { extractInvoiceData, importujSoubor, MAX_POKUSU } from '../gdrive-import.js';
 import { shodaBezIco } from '../prijata-faktura.js';
-import { parametr, strankovani } from '../strankovani.js';
+import { parametr, strankovani, VELIKOSTI } from '../strankovani.js';
 import { bezpecnyNavrat } from '../navrat.js';
 import { zalozka } from '../zalozky.js';
 import { filtrDokladu, podminkyFiltru } from '../filtr-dokladu.js';
@@ -579,6 +579,132 @@ async function prekazkaSmazani(sql, invoice) {
 }
 
 /**
+ * Smaže vydaný doklad, když tomu nic nebrání (prekazkaSmazani). Vrací null, když
+ * doklad není, { invoice, prekazka }, když smazat nejde, jinak { invoice }. Zámek
+ * řádku drží kontrolu a mazání pohromadě: souběžné párování nebo export do POHODY
+ * počká a nic už nenajde. Soubory se mažou až po zápisu do databáze.
+ */
+async function smazVydanyDoklad(sql, id, request) {
+  const vysledek = await sql.begin(async tx => {
+    const [invoice] = await tx`
+      SELECT * FROM accounting_invoices WHERE id = ${id} AND type IN ('issued', 'proforma') FOR UPDATE
+    `;
+    if (!invoice) return null;
+    const prekazka = await prekazkaSmazani(tx, invoice);
+    if (prekazka) return { invoice, prekazka };
+
+    // Poslední číslo řady se vrátí, ať po faktuře založené omylem nezůstane díra.
+    // Číslo, které už dostal klient e-mailem nebo POHODA, se nepoužije pro jiný
+    // doklad: další XML by v POHODĚ narazilo na doklad se stejným číslem.
+    const [odeslano] = await tx`SELECT 1 FROM invoice_emails WHERE invoice_id = ${invoice.id} AND status = 'odeslano' LIMIT 1`;
+    const vPohode = invoice.pohoda_v_evidenci || invoice.pohoda_exported_at;
+    const [rada] = invoice.series_id && !odeslano && !vPohode
+      ? await tx`SELECT * FROM invoice_number_series WHERE id = ${invoice.series_id} FOR UPDATE`
+      : [];
+    if (rada && renderSeriesNumber(rada) === invoice.number) {
+      await tx`UPDATE invoice_number_series SET current_number = current_number - 1 WHERE id = ${rada.id}`;
+    }
+
+    await tx`DELETE FROM accounting_invoices WHERE id = ${invoice.id}`;
+    // Objednávka nesmí dál nést číslo smazané faktury: hledání podle něj by vedlo
+    // nikam a faktura vystavená bez řady by ho převzala (generateInvoiceForOrder).
+    if (invoice.order_id && invoice.type === 'issued') {
+      await tx`
+        UPDATE shop_orders SET invoice_number = '', modified_at = NOW()
+        WHERE id = ${invoice.order_id} AND invoice_number = ${invoice.number}
+      `;
+    }
+    return { invoice };
+  });
+
+  if (!vysledek || vysledek.prekazka) return vysledek;
+  const { invoice } = vysledek;
+  if (invoice.pdf_path) await unlink(path.join(PDFS_DIR, path.basename(invoice.pdf_path))).catch(() => {});
+  if (invoice.attachment_path) await deleteAttachment(invoice.attachment_path);
+  request.log.info({ id: invoice.id, number: invoice.number, type: invoice.type, orderId: invoice.order_id, userId: request.user?.id }, 'Smazán vydaný doklad');
+  return vysledek;
+}
+
+/**
+ * Smaže přijatou fakturu, když tomu nic nebrání; vrací totéž co smazVydanyDoklad.
+ * Drží ji jen spárovaná platba, ne POHODA: tam fakturu smaže majitel ručně, jinak
+ * ji import z exportu POHODY (scripts/import-faktury-xlsx.js) založí znovu. Soubor
+ * z Google Disku zůstane zapsaný jako načtený: automatika ho znovu nenačte, ruční
+ * výběr na stránce Disku ano.
+ */
+async function smazPrijatouFakturu(sql, id, request) {
+  const vysledek = await sql.begin(async tx => {
+    const [invoice] = await tx`
+      SELECT * FROM accounting_invoices WHERE id = ${id} AND type = 'received' FOR UPDATE
+    `;
+    if (!invoice) return null;
+    const prekazka = await prekazkaSmazani(tx, invoice);
+    if (prekazka) return { invoice, prekazka };
+
+    await tx`DELETE FROM accounting_invoices WHERE id = ${invoice.id}`;
+    // Poslední interní číslo (PF26-0042) se vrátí, ať po faktuře založené omylem
+    // nezůstane díra. Podmínka na posledni pozná, že mezitím nevzniklo další.
+    const interni = /^PF(\d{2})-(\d+)$/.exec(invoice.internal_number || '');
+    if (interni) {
+      await tx`
+        UPDATE interni_rady SET posledni = posledni - 1
+        WHERE druh = 'PF' AND rok = ${Number(interni[1])} AND posledni = ${Number(interni[2])}
+      `;
+    }
+    // Soubor přílohy smazat jen, když na něj nic jiného neukazuje.
+    const [sdileny] = invoice.attachment_path
+      ? await tx`SELECT 1 FROM attachment_files WHERE path = ${invoice.attachment_path} LIMIT 1`
+      : [];
+    return { invoice, smazatSoubor: Boolean(invoice.attachment_path && !sdileny) };
+  });
+
+  if (!vysledek || vysledek.prekazka) return vysledek;
+  const { invoice, smazatSoubor } = vysledek;
+  if (smazatSoubor) await deleteAttachment(invoice.attachment_path);
+  request.log.info({ id: invoice.id, number: invoice.number, internal: invoice.internal_number, supplier: invoice.supplier, userId: request.user?.id }, 'Smazána přijatá faktura');
+  return vysledek;
+}
+
+// Hromadné mazání ze seznamu: podpráva jednatele (src/access.js, migrace 063).
+const PRAVO_MAZANI_VYDANYCH = 'ucetnictvi.vydane-faktury-mazani';
+const PRAVO_MAZANI_PRIJATYCH = 'ucetnictvi.prijate-faktury-mazani';
+
+/** Vybraná ID z formuláře seznamu: bez opakování a nejvýš jedna největší stránka. */
+function vybranaId(body) {
+  return [...new Set([].concat(body?.ids ?? []).map(String).filter(Boolean))].slice(0, VELIKOSTI.at(-1));
+}
+
+/** Kladné celé číslo z adresy, jinak 0. */
+function pocetZAdresy(hodnota) {
+  const n = Number(parametr(hodnota));
+  return Number.isSafeInteger(n) && n > 0 ? n : 0;
+}
+
+/**
+ * Pro šablonu seznamu: počty po smazání (jedno z detailu i hromadné), jestli
+ * smí uživatel mazat hromadně a kam se po hromadném smazání vrátit.
+ */
+function vysledekMazani(request) {
+  const pravo = request.url.startsWith('/ucetnictvi/prijate-faktury') ? PRAVO_MAZANI_PRIJATYCH : PRAVO_MAZANI_VYDANYCH;
+  return {
+    smazano: pocetZAdresy(request.query.smazano),
+    nesmazano: pocetZAdresy(request.query.nesmazano),
+    mazatHromadne: Boolean(request.user?.can(pravo)),
+    navrat: request.url,
+  };
+}
+
+/** Adresa seznamu s počty po hromadném smazání; filtr a stránka zůstanou. */
+function sVysledkem(navrat, { smazano, nesmazano }) {
+  const url = new URL(navrat, 'http://seznam.invalid');
+  url.searchParams.delete('smazano');
+  url.searchParams.delete('nesmazano');
+  if (smazano) url.searchParams.set('smazano', String(smazano));
+  if (nesmazano) url.searchParams.set('nesmazano', String(nesmazano));
+  return url.pathname + url.search;
+}
+
+/**
  * Předvyplněný formulář nové faktury podle staré. Převezme odběratele, položky
  * a předkontaci, dostane dnešní datum a stejně dlouhou splatnost. Číslo, úhrada,
  * vazba na objednávku ani stav v POHODĚ se nepřebírají, jde o nový doklad.
@@ -689,7 +815,7 @@ export default async function invoicesRoutes(fastify) {
       user: request.user, invoices, total: pocty[typ], strany, typ, adresaZalozky,
       zalozky: DRUHY_VYDANYCH.map(([klic, popisek]) => ({ klic, popisek, pocet: pocty[klic].toLocaleString('cs-CZ') })),
       filtr, statusFilter, STATUSES_ISSUED, series, vychoziRada, predloha, dnes: prazskeDatum(new Date()),
-      smazano: request.query.smazano === '1',
+      ...vysledekMazani(request),
       klienti: (await sql`
         SELECT client_name FROM accounting_invoices WHERE type IN ('issued', 'proforma') AND client_name <> ''
         GROUP BY client_name ORDER BY MAX(issue_date) DESC LIMIT 500
@@ -919,49 +1045,31 @@ export default async function invoicesRoutes(fastify) {
     return reply.redirect(`/ucetnictvi/vydane-faktury/${invoice.id}`);
   });
 
-  // Smazání vydaného dokladu. Zámek řádku drží kontrolu a mazání pohromadě:
-  // souběžné párování nebo export do POHODY počká a nic už nenajde.
+  // Smazání vydaného dokladu z detailu (smazVydanyDoklad).
   fastify.post('/ucetnictvi/vydane-faktury/:id/smazat', async (request, reply) => {
-    const vysledek = await sql.begin(async tx => {
-      const [invoice] = await tx`
-        SELECT * FROM accounting_invoices WHERE id = ${request.params.id} AND type IN ('issued', 'proforma') FOR UPDATE
-      `;
-      if (!invoice) return null;
-      const prekazka = await prekazkaSmazani(tx, invoice);
-      if (prekazka) return { invoice, prekazka };
-
-      // Poslední číslo řady se vrátí, ať po faktuře založené omylem nezůstane díra.
-      // Číslo, které už dostal klient e-mailem nebo POHODA, se nepoužije pro jiný
-      // doklad: další XML by v POHODĚ narazilo na doklad se stejným číslem.
-      const [odeslano] = await tx`SELECT 1 FROM invoice_emails WHERE invoice_id = ${invoice.id} AND status = 'odeslano' LIMIT 1`;
-      const vPohode = invoice.pohoda_v_evidenci || invoice.pohoda_exported_at;
-      const [rada] = invoice.series_id && !odeslano && !vPohode
-        ? await tx`SELECT * FROM invoice_number_series WHERE id = ${invoice.series_id} FOR UPDATE`
-        : [];
-      if (rada && renderSeriesNumber(rada) === invoice.number) {
-        await tx`UPDATE invoice_number_series SET current_number = current_number - 1 WHERE id = ${rada.id}`;
-      }
-
-      await tx`DELETE FROM accounting_invoices WHERE id = ${invoice.id}`;
-      // Objednávka nesmí dál nést číslo smazané faktury: hledání podle něj by vedlo
-      // nikam a faktura vystavená bez řady by ho převzala (generateInvoiceForOrder).
-      if (invoice.order_id && invoice.type === 'issued') {
-        await tx`
-          UPDATE shop_orders SET invoice_number = '', modified_at = NOW()
-          WHERE id = ${invoice.order_id} AND invoice_number = ${invoice.number}
-        `;
-      }
-      return { invoice };
-    });
-
+    const vysledek = await smazVydanyDoklad(sql, request.params.id, request);
     if (!vysledek) return reply.code(404).send('Faktura nenalezena');
     const { invoice, prekazka } = vysledek;
     if (prekazka) return reply.redirect(`/ucetnictvi/vydane-faktury/${invoice.id}?smazatError=${prekazka}`);
-
-    if (invoice.pdf_path) await unlink(path.join(PDFS_DIR, path.basename(invoice.pdf_path))).catch(() => {});
-    if (invoice.attachment_path) await deleteAttachment(invoice.attachment_path);
-    request.log.info({ id: invoice.id, number: invoice.number, type: invoice.type, orderId: invoice.order_id, userId: request.user?.id }, 'Smazán vydaný doklad');
     return reply.redirect(`/ucetnictvi/vydane-faktury?${invoice.type === 'proforma' ? 'typ=zalohove&' : ''}smazano=1`);
+  });
+
+  // Hromadné smazání vybraných dokladů ze seznamu, jen s právem jednatele.
+  // Od nejvyššího čísla: čítač řady se vrací jen o poslední číslo, takže
+  // smazání posledních několika faktur vrátí všechna jejich čísla.
+  fastify.post('/ucetnictvi/vydane-faktury/smazat-vybrane', async (request, reply) => {
+    if (!request.user?.can(PRAVO_MAZANI_VYDANYCH)) return reply.code(403).send('Hromadně mazat faktury smí jen jednatel.');
+    const ids = vybranaId(request.body);
+    const doklady = ids.length
+      ? await sql`SELECT id, number FROM accounting_invoices WHERE id = ANY(${ids}) AND type IN ('issued', 'proforma')`
+      : [];
+    doklady.sort((a, b) => String(b.number).localeCompare(String(a.number), 'cs', { numeric: true }));
+    const pocty = { smazano: 0, nesmazano: 0 };
+    for (const d of doklady) {
+      const v = await smazVydanyDoklad(sql, d.id, request);
+      if (v) pocty[v.prekazka ? 'nesmazano' : 'smazano']++;
+    }
+    return reply.redirect(sVysledkem(bezpecnyNavrat(request.body?.navrat, '/ucetnictvi/vydane-faktury'), pocty));
   });
 
   // Změna stavu faktury
@@ -1214,43 +1322,30 @@ export default async function invoicesRoutes(fastify) {
     return reply.redirect(`/ucetnictvi/prijate-faktury/${request.params.id}?saved=1`);
   });
 
-  // Smazání přijaté faktury. Drží ji jen spárovaná platba, ne POHODA: tam fakturu
-  // smaže majitel ručně, jinak ji import z exportu POHODY (scripts/import-faktury-xlsx.js)
-  // založí znovu. Soubor z Google Disku zůstane zapsaný jako načtený: automatika ho
-  // znovu nenačte, ruční výběr na stránce Disku ano.
+  // Smazání přijaté faktury z detailu (smazPrijatouFakturu).
   fastify.post('/ucetnictvi/prijate-faktury/:id/smazat', async (request, reply) => {
-    const vysledek = await sql.begin(async tx => {
-      const [invoice] = await tx`
-        SELECT * FROM accounting_invoices WHERE id = ${request.params.id} AND type = 'received' FOR UPDATE
-      `;
-      if (!invoice) return null;
-      const prekazka = await prekazkaSmazani(tx, invoice);
-      if (prekazka) return { invoice, prekazka };
-
-      await tx`DELETE FROM accounting_invoices WHERE id = ${invoice.id}`;
-      // Poslední interní číslo (PF26-0042) se vrátí, ať po faktuře založené omylem
-      // nezůstane díra. Podmínka na posledni pozná, že mezitím nevzniklo další.
-      const interni = /^PF(\d{2})-(\d+)$/.exec(invoice.internal_number || '');
-      if (interni) {
-        await tx`
-          UPDATE interni_rady SET posledni = posledni - 1
-          WHERE druh = 'PF' AND rok = ${Number(interni[1])} AND posledni = ${Number(interni[2])}
-        `;
-      }
-      // Soubor přílohy smazat jen, když na něj nic jiného neukazuje.
-      const [sdileny] = invoice.attachment_path
-        ? await tx`SELECT 1 FROM attachment_files WHERE path = ${invoice.attachment_path} LIMIT 1`
-        : [];
-      return { invoice, smazatSoubor: Boolean(invoice.attachment_path && !sdileny) };
-    });
-
+    const vysledek = await smazPrijatouFakturu(sql, request.params.id, request);
     if (!vysledek) return reply.code(404).send('Faktura nenalezena');
-    const { invoice, prekazka, smazatSoubor } = vysledek;
+    const { invoice, prekazka } = vysledek;
     if (prekazka) return reply.redirect(`/ucetnictvi/prijate-faktury/${invoice.id}?smazatError=${prekazka}`);
-
-    if (smazatSoubor) await deleteAttachment(invoice.attachment_path);
-    request.log.info({ id: invoice.id, number: invoice.number, internal: invoice.internal_number, supplier: invoice.supplier, userId: request.user?.id }, 'Smazána přijatá faktura');
     return reply.redirect('/ucetnictvi/prijate-faktury?smazano=1');
+  });
+
+  // Hromadné smazání vybraných faktur ze seznamu, jen s právem jednatele.
+  // Od nejvyššího interního čísla, ať se vrátí všechna čísla posledních faktur.
+  fastify.post('/ucetnictvi/prijate-faktury/smazat-vybrane', async (request, reply) => {
+    if (!request.user?.can(PRAVO_MAZANI_PRIJATYCH)) return reply.code(403).send('Hromadně mazat faktury smí jen jednatel.');
+    const ids = vybranaId(request.body);
+    const faktury = ids.length
+      ? await sql`SELECT id, internal_number FROM accounting_invoices WHERE id = ANY(${ids}) AND type = 'received'`
+      : [];
+    faktury.sort((a, b) => String(b.internal_number ?? '').localeCompare(String(a.internal_number ?? ''), 'cs', { numeric: true }));
+    const pocty = { smazano: 0, nesmazano: 0 };
+    for (const f of faktury) {
+      const v = await smazPrijatouFakturu(sql, f.id, request);
+      if (v) pocty[v.prekazka ? 'nesmazano' : 'smazano']++;
+    }
+    return reply.redirect(sVysledkem(bezpecnyNavrat(request.body?.navrat, '/ucetnictvi/prijate-faktury'), pocty));
   });
 
   fastify.get('/ucetnictvi/prijate-faktury', async (request, reply) => {
@@ -1277,7 +1372,7 @@ export default async function invoicesRoutes(fastify) {
       pageTitle: 'Přijaté faktury', currentPath: '/ucetnictvi/prijate-faktury',
       user: request.user, invoices, total: count, strany,
       filtr, statusFilter, STATUSES_RECEIVED,
-      smazano: request.query.smazano === '1',
+      ...vysledekMazani(request),
       dodavatele: (await sql`
         SELECT supplier FROM accounting_invoices WHERE type = 'received' AND supplier <> ''
         GROUP BY supplier ORDER BY supplier LIMIT 500

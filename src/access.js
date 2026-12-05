@@ -66,8 +66,22 @@ export const ACCESS_SECTIONS = [
       // Dřív Fakturační podklady v Lidé & Kultura (klíč lide.podklady, migrace 054).
       // Částky jsou výdělky konkrétních lidí, proto zůstává jen pro správce.
       { key: 'ucetnictvi.vydane-objednavky', label: 'Vydané objednávky', path: '/ucetnictvi/vydane-objednavky', adminOnly: true },
-      { key: 'ucetnictvi.prijate-faktury', label: 'Přijaté faktury',  path: '/ucetnictvi/prijate-faktury' },
-      { key: 'ucetnictvi.vydane-faktury',  label: 'Vydané faktury',   path: '/ucetnictvi/vydane-faktury' },
+      // Hromadné mazání ze seznamu jen pro jednatele (rozhodnutí majitele 5. 12. 2026),
+      // seed migrace 063. Jednotlivou fakturu na detailu smaže každý, kdo seznam vidí.
+      {
+        key: 'ucetnictvi.prijate-faktury', label: 'Přijaté faktury', path: '/ucetnictvi/prijate-faktury',
+        podprava: [
+          { key: 'ucetnictvi.prijate-faktury-mazani', label: 'Hromadné mazání', adminOnly: true, defaultDeny: true,
+            popis: 'jednatel: smaže v seznamu víc vybraných faktur najednou' },
+        ],
+      },
+      {
+        key: 'ucetnictvi.vydane-faktury', label: 'Vydané faktury', path: '/ucetnictvi/vydane-faktury',
+        podprava: [
+          { key: 'ucetnictvi.vydane-faktury-mazani', label: 'Hromadné mazání', adminOnly: true, defaultDeny: true,
+            popis: 'jednatel: smaže v seznamu víc vybraných faktur najednou' },
+        ],
+      },
       { key: 'ucetnictvi.upominky',        label: 'Upomínky',         path: '/ucetnictvi/upominky' },
       { key: 'ucetnictvi.uctenky',         label: 'Účtenky',          path: '/ucetnictvi/uctenky' },
       { key: 'ucetnictvi.banka',           label: 'Banka',            path: '/ucetnictvi/banka', extraPaths: ['/api/banka'] },

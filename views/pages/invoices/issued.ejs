@@ -22,8 +22,12 @@
   <% } %>
 </div>
 
+<% const pocetSTvarem = (n, a, b, c) => `${n.toLocaleString('cs-CZ')} ${n === 1 ? a : n >= 2 && n <= 4 ? b : c}`; %>
 <% if (locals.smazano) { %>
-<div class="hlaska hlaska-ok" role="status">Doklad byl smazán.</div>
+<div class="hlaska hlaska-ok" role="status"><%= smazano === 1 && !locals.nesmazano ? 'Doklad byl smazán.' : `Smazáno: ${pocetSTvarem(smazano, 'doklad', 'doklady', 'dokladů')}.` %></div>
+<% } %>
+<% if (locals.nesmazano) { %>
+<div class="hlaska hlaska-chyba" role="alert">Nesmazáno: <%= pocetSTvarem(nesmazano, 'doklad', 'doklady', 'dokladů') %>. Brání tomu spárovaná platba, vydaná objednávka nebo navázaná faktura, důvod ukáže detail dokladu.</div>
 <% } %>
 
 <%- include('../../includes/zalozky', { nazev: 'Druh faktur', zalozky, tab: typ, adresa: adresaZalozky }) %>
@@ -38,6 +42,13 @@
     <div id="bulkInputs"></div>
     <button type="submit" class="btn btn-primary btn-sm">↓ Export POHODA XML</button>
   </form>
+  <% if (locals.mazatHromadne) { %>
+  <form id="bulkSmazatForm" method="post" action="/ucetnictvi/vydane-faktury/smazat-vybrane" style="display:inline;" onsubmit="return bulkPotvrditSmazani()">
+    <input type="hidden" name="navrat" value="<%= navrat %>">
+    <div id="bulkSmazatInputs"></div>
+    <button type="submit" class="btn btn-outline btn-sm" style="color:var(--danger);">🗑 Smazat vybrané</button>
+  </form>
+  <% } %>
   <button type="button" class="btn btn-ghost btn-sm" onclick="bulkClearAll()">Zrušit výběr</button>
 </div>
 <% } %>
@@ -71,7 +82,8 @@
           <% if (!zalohove) { %>
           <td data-bez-prokliku>
             <input type="checkbox" class="bulk-cb" value="<%= inv.id %>" onchange="bulkUpdate()" aria-label="Vybrat fakturu <%= inv.number %>"
-                   data-exported="<%= inv.pohoda_v_evidenci || inv.pohoda_exported_at ? '1' : '' %>">
+                   data-exported="<%= inv.pohoda_v_evidenci || inv.pohoda_exported_at ? '1' : '' %>"
+                   data-objednavka="<%= inv.order_id ? '1' : '' %>">
           </td>
           <% } %>
           <td class="mono">
@@ -125,6 +137,8 @@ function bulkUpdate() {
   const inp = document.getElementById('bulkInputs');
   document.getElementById('bulkCount').textContent = `${cbs.length} vybráno`;
   inp.innerHTML = [...cbs].map(c => `<input type="hidden" name="ids" value="${c.value}">`).join('');
+  const smazat = document.getElementById('bulkSmazatInputs');
+  if (smazat) smazat.innerHTML = inp.innerHTML;
 
   // Opakovaný import založí doklad v POHODĚ znovu – ať to není překvapení
   const exported = [...cbs].filter(c => c.dataset.exported).length;
@@ -143,6 +157,20 @@ function bulkClearAll() {
   document.querySelectorAll('.bulk-cb').forEach(c => c.checked = false);
   document.getElementById('bulkSelectAll').checked = false;
   bulkUpdate();
+}
+// Hromadné smazání (jen s právem jednatele): stejný výběr jako export, vždy s potvrzením.
+const bulkTvar = (n, a, b, c) => `${n} ${n === 1 ? a : n >= 2 && n <= 4 ? b : c}`;
+const bulkVPohode = (cbs) => {
+  const n = cbs.filter(c => c.dataset.exported).length;
+  return n ? ` ${n} z nich ${n >= 2 && n <= 4 ? 'jsou' : 'je'} v POHODĚ, tam je smažte ručně.` : '';
+};
+function bulkPotvrditSmazani() {
+  const cbs = [...document.querySelectorAll('.bulk-cb:checked')];
+  const k = cbs.filter(c => c.dataset.objednavka).length;
+  return confirm(`Opravdu smazat ${bulkTvar(cbs.length, 'vybraný doklad', 'vybrané doklady', 'vybraných dokladů')}?`
+    + bulkVPohode(cbs)
+    + (k === 1 ? ' U jednoho zůstane objednávka e-shopu bez faktury.' : k ? ` U ${k} z nich zůstanou objednávky e-shopu bez faktury.` : '')
+    + ' Doklady se spárovanou platbou, vydanou objednávkou nebo navázanou fakturou zůstanou. Akce nejde vrátit.');
 }
 // Prohlížeč po návratu tlačítkem Zpět vrátí zaškrtnutí, lišta musí sedět s nimi.
 window.addEventListener('pageshow', bulkUpdate);
