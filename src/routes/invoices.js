@@ -553,21 +553,19 @@ export async function generateInvoiceForOrder(sql, order, { fromProforma, now = 
 /** Proč doklad smazat nejde. Ukazuje se na detailu, adresa nese jen kód. */
 const PROC_NELZE_SMAZAT = {
   __proto__: null,
-  objednavka: 'Doklad patří k objednávce e-shopu.',
   banka:      'Doklad je spárovaný s platbou v bance. Nejdřív platbu odpárujte.',
   podklad:    'Doklad je navázaný na vydanou objednávku.',
   zalohova:   'Ze zálohové faktury už vznikla vydaná faktura.',
 };
 
 /**
- * Kód překážky smazání, nebo null. POHODA mezi překážkami není: doklady vznikají
- * v One SEIL, do POHODY jde jen XML a smazání v POHODĚ si hlídá majitel (rozhodnutí
- * 5. 12. 2026). Potvrzení na detailu na to upozorní. Doklad k objednávce se nemaže,
- * e-shop z něj bere číslo a stav. Spárovanou platbu nebo podklad by cizí klíč potichu
- * odvázal a zůstaly by vést k dokladu, který není.
+ * Kód překážky smazání, nebo null. POHODA ani objednávka e-shopu mezi překážkami
+ * nejsou (rozhodnutí 5. 12. 2026): doklady vznikají v One SEIL, do POHODY jde jen XML
+ * a smazání v POHODĚ si hlídá majitel; objednávka zůstane a fakturu k ní jde vystavit
+ * znovu. Potvrzení na detailu na obojí upozorní. Spárovanou platbu nebo podklad by
+ * cizí klíč potichu odvázal a zůstaly by vést k dokladu, který není.
  */
 async function prekazkaSmazani(sql, invoice) {
-  if (invoice.order_id) return 'objednavka';
   const [vazby] = await sql`
     SELECT
       EXISTS (SELECT 1 FROM accounting_bank_transactions WHERE matched_invoice_id = ${invoice.id}) AS banka,
@@ -706,7 +704,7 @@ export default async function invoicesRoutes(fastify) {
     const items = await sql`SELECT * FROM accounting_invoice_items WHERE invoice_id = ${invoice.id} ORDER BY id`;
     const vatSummary = calcVatSummary(items);
     const [order] = invoice.order_id
-      ? await sql`SELECT payment_method, shipping_method, tracking_number FROM shop_orders WHERE id = ${invoice.order_id}`
+      ? await sql`SELECT id, order_number, status, payment_method, shipping_method, tracking_number FROM shop_orders WHERE id = ${invoice.order_id}`
       : [null];
     const emailSent  = request.query.emailSent  === '1';
     const emailError = request.query.emailError === '1';
@@ -945,6 +943,14 @@ export default async function invoicesRoutes(fastify) {
       }
 
       await tx`DELETE FROM accounting_invoices WHERE id = ${invoice.id}`;
+      // Objednávka nesmí dál nést číslo smazané faktury: hledání podle něj by vedlo
+      // nikam a faktura vystavená bez řady by ho převzala (generateInvoiceForOrder).
+      if (invoice.order_id && invoice.type === 'issued') {
+        await tx`
+          UPDATE shop_orders SET invoice_number = '', modified_at = NOW()
+          WHERE id = ${invoice.order_id} AND invoice_number = ${invoice.number}
+        `;
+      }
       return { invoice };
     });
 
@@ -954,7 +960,7 @@ export default async function invoicesRoutes(fastify) {
 
     if (invoice.pdf_path) await unlink(path.join(PDFS_DIR, path.basename(invoice.pdf_path))).catch(() => {});
     if (invoice.attachment_path) await deleteAttachment(invoice.attachment_path);
-    request.log.info({ id: invoice.id, number: invoice.number, type: invoice.type, userId: request.user?.id }, 'Smazán vydaný doklad');
+    request.log.info({ id: invoice.id, number: invoice.number, type: invoice.type, orderId: invoice.order_id, userId: request.user?.id }, 'Smazán vydaný doklad');
     return reply.redirect(`/ucetnictvi/vydane-faktury?${invoice.type === 'proforma' ? 'typ=zalohove&' : ''}smazano=1`);
   });
 

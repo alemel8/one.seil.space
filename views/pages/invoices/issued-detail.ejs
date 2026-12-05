@@ -2,9 +2,15 @@
 <% const lzeDuplikovat = invoice.type === 'issued' && Number(invoice.total_amount) > 0; %>
 <%
   const nelzeSmazat = locals.nelzeSmazat || null;
+  const objednavka = locals.order || null;
   const potvrzeniSmazani = `Smazat doklad ${invoice.number} i s položkami? Akce nejde vrátit.`
     + ((locals.emailLog || []).some(e => e.status === 'odeslano') ? ' Doklad už byl odeslán e-mailem.' : '')
-    + (invoice.pohoda_v_evidenci || invoice.pohoda_exported_at ? ' Doklad zůstane v POHODĚ, tam ho smažte ručně. Jeho číslo se znovu nepoužije.' : '');
+    + (invoice.pohoda_v_evidenci || invoice.pohoda_exported_at ? ' Doklad zůstane v POHODĚ, tam ho smažte ručně. Jeho číslo se znovu nepoužije.' : '')
+    + (objednavka ? (invoice.type === 'proforma'
+        ? ` Objednávka #${objednavka.order_number} zůstane bez zálohové faktury. Novou s jiným číslem vystavíte na detailu objednávky, e-shop si ji vystaví i sám, když zákazník otevře platební údaje.`
+        : ` Objednávka #${objednavka.order_number} zůstane bez faktury. ${objednavka.status === 'Vyřízena'
+            ? 'Novou vystavíte tlačítkem na detailu objednávky.'
+            : 'Novou vystaví vyřízení objednávky a pošle ji zákazníkovi.'}`) : '');
 %>
 <div class="page-header">
   <div class="page-header-left">

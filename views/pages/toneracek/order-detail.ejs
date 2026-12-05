@@ -328,6 +328,12 @@
             <a href="/ucetnictvi/vydane-faktury/<%= invoice.id %>" style="color:var(--link);font-weight:500;"> <%= invoice.number %></a>
           </div>
           <a href="/ucetnictvi/vydane-faktury/<%= invoice.id %>/pdf" target="_blank" class="btn btn-outline" style="width:100%;text-align:center;margin-bottom:6px;">📄 Stáhnout PDF</a>
+        <% } else if (order.status === 'Vyřízena') { %>
+          <%# Vyřízená objednávka bez faktury: faktura se smazala. Vyřízení už neproběhne znovu. %>
+          <p style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">Objednávka je vyřízená, ale faktura k ní není. Nová se zákazníkovi sama nepošle, odeslat ji jde z detailu faktury.</p>
+          <form method="post" action="/ucetnictvi/objednavky/<%= order.id %>/generovat-fakturu">
+            <button type="submit" class="btn btn-primary" style="width:100%;">Vystavit fakturu</button>
+          </form>
         <% } else if (sledovani.ceka) { %>
           <p style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">Faktura se vystaví a odešle zákazníkovi sama, jakmile Zásilkovna převezme zásilku.</p>
         <% } else if (!isTransfer) { %>

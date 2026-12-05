@@ -1,4 +1,4 @@
-// Smazání vydaného dokladu: i z POHODY, jen bez vazby na objednávku, banku a podklad.
+// Smazání vydaného dokladu: i z POHODY a k objednávce, jen bez vazby na banku a podklad.
 // Jede proti běžícímu serveru a lokální databázi, po sobě uklidí.
 //
 //   DATABASE_URL=postgresql://…@127.0.0.1/… TEST_BASE_URL=http://127.0.0.1:3999 \
@@ -60,7 +60,7 @@ describe('smazání vydaného dokladu', { skip: PRESKOCIT }, () => {
     if (ucet) await sql`DELETE FROM accounting_bank_accounts WHERE id = ${ucet.id}`;
     if (uklid.podklady.length) await sql`DELETE FROM hr_work_reports WHERE id = ANY(${uklid.podklady})`;
     await sql`DELETE FROM accounting_invoices WHERE id = ANY(${uklid.faktury})`;
-    await sql`DELETE FROM shop_orders WHERE id = ${`TEST-SM-${r}`}`;
+    await sql`DELETE FROM shop_orders WHERE id LIKE ${`TEST-SM-${r}%`}`;
     if (shop) await sql`DELETE FROM shops WHERE id = ${shop.id}`;
     if (rada) await sql`DELETE FROM invoice_number_series WHERE id = ${rada.id}`;
     await sql`DELETE FROM session WHERE sid = ANY(${uklid.sids})`;
@@ -113,13 +113,47 @@ describe('smazání vydaného dokladu', { skip: PRESKOCIT }, () => {
     assert.ok(!(await detail(id)).includes('zůstane v POHODĚ'));
   });
 
-  test('doklad k objednávce se nesmaže, i když příznak POHODY nemá', async () => {
-    await sql`
+  const objednavka = async (stav, platba = 'Platba kartou') => {
+    const id = `TEST-SM-${r}-o${++citac}`;
+    const [o] = await sql`
       INSERT INTO shop_orders (id, shop_id, order_number, status, payment_method, email, first_name, last_name, total_price)
-      VALUES (${`TEST-SM-${r}`}, ${shop.id}, ${`9${crypto.randomInt(1e8)}`}, 'Přijata', 'Platba kartou', 'o@example.invalid', 'T', 'M', 121)`;
-    const id = await faktura({ order_id: `TEST-SM-${r}`, shop_id: shop.id });
-    assert.equal((await smaz(id)).headers.get('location'), `${SEZNAM}/${id}?smazatError=objednavka`);
-    assert.equal(await existuje(id), true);
+      VALUES (${id}, ${shop.id}, ${`9${crypto.randomInt(1e8)}`}, ${stav}, ${platba}, 'o@example.invalid', 'T', 'M', 121)
+      RETURNING id, order_number`;
+    return o;
+  };
+
+  test('faktura k vyřízené objednávce se smaže, objednávka zůstane bez čísla a fakturu k ní jde vystavit znovu', async () => {
+    const o = await objednavka('Vyřízena');
+    const id = await faktura({ order_id: o.id, shop_id: shop.id });
+    const [{ number }] = await sql`SELECT number FROM accounting_invoices WHERE id = ${id}`;
+    await sql`UPDATE shop_orders SET invoice_number = ${number} WHERE id = ${o.id}`;
+
+    assert.ok((await detail(id)).includes(`Objednávka #${o.order_number} zůstane bez faktury. Novou vystavíte tlačítkem na detailu objednávky.`));
+    assert.equal((await smaz(id)).headers.get('location'), `${SEZNAM}?smazano=1`);
+    assert.equal(await existuje(id), false);
+    const [po] = await sql`SELECT invoice_number FROM shop_orders WHERE id = ${o.id}`;
+    assert.equal(po.invoice_number, '', 'objednávka nenese číslo smazané faktury');
+
+    const stranka = await (await req.get(`/ucetnictvi/objednavky/${o.id}`)).text();
+    assert.ok(stranka.includes(`action="/ucetnictvi/objednavky/${o.id}/generovat-fakturu"`));
+    const res = await req.post(`/ucetnictvi/objednavky/${o.id}/generovat-fakturu`);
+    const nova = res.headers.get('location').split('/').pop();
+    uklid.faktury.push(nova);
+    const [f] = await sql`SELECT order_id, type FROM accounting_invoices WHERE id = ${nova}`;
+    assert.deepEqual({ ...f }, { order_id: o.id, type: 'issued' });
+    assert.ok(!(await (await req.get(`/ucetnictvi/objednavky/${o.id}`)).text()).includes('generovat-fakturu'));
+  });
+
+  test('u nevyřízené objednávky okno řekne, že fakturu vystaví vyřízení; zálohovou nahradí e-shop', async () => {
+    const o = await objednavka('Přijata', 'Bankovní převod');
+    const f = await faktura({ order_id: o.id, shop_id: shop.id });
+    assert.ok((await detail(f)).includes(`Objednávka #${o.order_number} zůstane bez faktury. Novou vystaví vyřízení objednávky a pošle ji zákazníkovi.`));
+
+    const z = await faktura({ type: 'proforma', order_id: o.id, shop_id: shop.id });
+    assert.ok((await detail(z)).includes(`Objednávka #${o.order_number} zůstane bez zálohové faktury.`));
+    assert.equal((await smaz(z)).headers.get('location'), `${SEZNAM}?typ=zalohove&smazano=1`);
+    assert.equal(await existuje(z), false);
+    assert.equal((await sql`SELECT 1 FROM shop_orders WHERE id = ${o.id}`).length, 1);
   });
 
   test('spárovaná platba a fakturační podklad doklad drží', async () => {

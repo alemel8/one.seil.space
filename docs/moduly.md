@@ -1472,7 +1472,9 @@ Odkaz Duplikovat na detailu vede na `GET /ucetnictvi/vydane-faktury?duplikovat=<
 
 ### Smazání vydaného dokladu
 
-Tlačítko Smazat na detailu je jen u dokladu bez překážky, jinak karta Akce řekne proč; totéž kontroluje `prekazkaSmazani()` při POSTu pod zámkem řádku. Smazat nejde doklad k objednávce e-shopu (e-shop z něj bere číslo a stav), doklad se spárovanou platbou nebo vydanou objednávkou a zálohová faktura, ze které vznikla vydaná. Před smazáním se prohlížeč vždy zeptá.
+Tlačítko Smazat na detailu je jen u dokladu bez překážky, jinak karta Akce řekne proč; totéž kontroluje `prekazkaSmazani()` při POSTu pod zámkem řádku. Smazat nejde doklad se spárovanou platbou nebo vydanou objednávkou a zálohová faktura, ze které vznikla vydaná. Před smazáním se prohlížeč vždy zeptá.
+
+Doklad k objednávce e-shopu smazat jde (rozhodnutí 5. 12. 2026), objednávka zůstane. Po smazání faktury se z `shop_orders.invoice_number` smaže její číslo a e-shop ukáže objednávku bez faktury (bere ji z `accounting_invoices`). Nevyřízené objednávce vystaví novou fakturu vyřízení a pošle ji zákazníkovi; vyřízené ji vystaví tlačítko Vystavit fakturu na detailu objednávky (`POST /ucetnictvi/objednavky/:id/generovat-fakturu`), poslat ji jde z detailu faktury. Smazanou zálohovou fakturu nahradí tlačítko na detailu objednávky, nebo si ji s novým číslem vystaví e-shop, když zákazník otevře platební údaje. Potvrzení na detailu dokladu to všechno řekne.
 
 POHODA překážkou není: doklady vznikají v One SEIL a do POHODY jde jen XML (rozhodnutí 5. 12. 2026). Doklad se stavem V POHODĚ nebo Odesláno zůstane v POHODĚ, potvrzení na to upozorní a smazat ho tam je ruční krok. Import z exportu POHODY (`scripts/import-faktury-xlsx.js`) by doklad, který v POHODĚ zůstal, založil znovu.
 
