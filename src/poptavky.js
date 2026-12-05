@@ -9,6 +9,10 @@
 // Opakované odeslání téže poptávky (e-shop zkusí znovu po timeoutu, import
 // běží podruhé) ji nezdvojí: odesílatel posílá externí klíč, import ID
 // z Airtable a podle nich se vrátí už uložená poptávka.
+//
+// Kdo poptávku vidí, určuje rozsahPoptavek() níž: člověk přiřazený k systému
+// (e-shopu) vidí poptávky systému, každý ty, které vyřizuje, a všechny jen
+// ten, kdo má podprávo Všechny systémy (jednatel).
 
 import { randomBytes, createHash } from 'node:crypto';
 import { generateId } from './db.js';
@@ -16,6 +20,7 @@ import { saveAttachment, deleteAttachment } from './attachments.js';
 import { prazskeDatum, jenDatum } from './prazsky-cas.js';
 import { normalizujIco } from './ares.js';
 import { sendPushOpravnenym } from './push.js';
+import { isAllowed } from './access.js';
 
 // ── Stavy ──────────────────────────────────────────────────────
 
@@ -107,12 +112,144 @@ export const VYCHOZI_NASTAVENI = Object.freeze({
   formular_klic: null,
   povolene_domeny: [],
   email_upozorneni: '',
+  vyrizuje: null,
 });
 
+// Sloupce vyjmenované: připravený dotaz se SELECT * by po přidání sloupce
+// migrací za běhu skončil chybou „cached plan must not change result type“
+// a uvnitř transakce (založení poptávky) by ho postgres.js nezopakoval.
 export async function nastaveniPoptavek(sql, shopId) {
   if (!shopId) return { ...VYCHOZI_NASTAVENI };
-  const [radek] = await sql`SELECT * FROM shop_poptavky WHERE shop_id = ${shopId}`;
+  const [radek] = await sql`
+    SELECT shop_id, vyrobni_kroky, uchovani_mesicu, formular_aktivni, formular_klic,
+           povolene_domeny, email_upozorneni, vyrizuje, modified_at
+      FROM shop_poptavky WHERE shop_id = ${shopId}
+  `;
   return radek ? { ...VYCHOZI_NASTAVENI, ...radek } : { ...VYCHOZI_NASTAVENI, shop_id: shopId };
+}
+
+// ── Kdo poptávky vidí a vyřizuje ───────────────────────────────
+//
+// Rozhodnutí majitele 5. 12. 2026: poptávku vyřizuje člověk přiřazený
+// k systému, ze kterého přišla (shop_poptavky.vyrizuje, Nastavení → Eshopy
+// → Poptávky), jeden na systém. S právem Poptávky vidí každý poptávky svých
+// systémů a ty, které vyřizuje; všechny jen s podprávem Všechny systémy
+// (jednatel, src/access.js). Platí všude, kudy poptávka vyjde ven: seznam,
+// detail a jeho akce, hledání, CRM, přílohy, odkaz z objednávky i push.
+
+export const PRAVO_POPTAVKY = 'ucetnictvi.poptavky';
+export const PRAVO_VSECHNY_SYSTEMY = 'ucetnictvi.poptavky-vse';
+
+/** Vidí uživatel poptávky všech systémů? Podpráva platí jen spolu s právem Poptávky. */
+export function vidiVsechnyPoptavky(user) {
+  return isAllowed(user, PRAVO_VSECHNY_SYSTEMY);
+}
+
+/**
+ * Podmínka viditelnosti nad aliasem p. Kdo vidí všechny systémy, dostane
+ * TRUE; ostatní poptávky, které vyřizují, a poptávky systémů, ke kterým
+ * jsou přiřazení. Poptávka bez e-shopu a bez vyřizujícího se nerovná ničemu.
+ */
+export function rozsahPoptavek(sql, user) {
+  if (vidiVsechnyPoptavky(user)) return sql`TRUE`;
+  const uid = Number.isInteger(user?.id) ? user.id : null;
+  return sql`(p.vyrizuje = ${uid}::int
+              OR p.shop_id IN (SELECT sp.shop_id FROM shop_poptavky sp WHERE sp.vyrizuje = ${uid}::int))`;
+}
+
+/** Smí uživatel poptávku vidět? Neexistující poptávka = false. */
+export async function poptavkaViditelna(sql, user, id) {
+  const [r] = await sql`SELECT 1 FROM poptavky p WHERE p.id = ${String(id)} AND ${rozsahPoptavek(sql, user)}`;
+  return Boolean(r);
+}
+
+/**
+ * Lidé, kterým jde poptávku nebo systém přidělit: aktivní s právem Poptávky
+ * a k tomu ten, kdo ji má teď (i neaktivní nebo bez práva, jinak by ho
+ * výběr potichu přepsal; `muzeVyrizovat: false` mu ve výběru přidá
+ * vysvětlení). Podle příjmení.
+ */
+export async function lideProPoptavky(sql, soucasnyId = null) {
+  const lide = await sql`
+    SELECT u.id, u.public_id, u.first_name, u.last_name, u.email, u.is_active, u.is_admin,
+           COALESCE((SELECT jsonb_object_agg(a.access_key, a.allowed)
+                       FROM user_access a WHERE a.user_id = u.id), '{}'::jsonb) AS access
+      FROM users u
+     WHERE u.is_active OR u.id = ${soucasnyId}::int
+     ORDER BY u.last_name, u.first_name, u.id
+  `;
+  return lide
+    .map(u => ({ ...u, muzeVyrizovat: Boolean(u.is_active && isAllowed(u, PRAVO_POPTAVKY)) }))
+    .filter(u => u.id === soucasnyId || u.muzeVyrizovat);
+}
+
+/** Jméno člověka do historie a hlášek; bez člověka „nikdo“. */
+export function jmenoVyrizujiciho(u) {
+  if (!u) return 'nikdo';
+  return [u.first_name, u.last_name].filter(Boolean).join(' ').trim() || u.email || 'neznámý uživatel';
+}
+
+/**
+ * Jmenný prostor advisory zámku „člověk systému“ (52_001 vyřízení objednávky,
+ * 52_002 opakované odeslání poptávky), druhý klíč je id e-shopu. Založení
+ * poptávky ho drží sdíleně, uložení nastavení Poptávek výhradně.
+ */
+export const ZAMEK_SYSTEMU_POPTAVEK = 52_003;
+
+/**
+ * Kdo vyřizuje poptávky systému: přiřazený člověk, ale jen aktivní a s právem
+ * Poptávky (jinak by poptávku dostal někdo, kdo ji neotevře). Null = nikdo,
+ * poptávky systému pak hlídá ten, kdo vidí všechny systémy.
+ *
+ * `zamknout` (v transakci založení poptávky) drží sdílený zámek systému do
+ * commitu: výměna člověka v nastavení (výhradní zámek téhož systému) počká,
+ * až poptávka vznikne, a převede i ji; nebo poptávka počká na výměnu
+ * a dostane nového. Zámek nestojí na řádku nastavení, takže platí i pro
+ * systém, který ho ještě nemá (první uložení záložky Poptávky).
+ */
+export async function vyrizujiciSystemu(sql, shopId, { zamknout = false } = {}) {
+  if (!shopId) return null;
+  if (zamknout) await sql`SELECT pg_advisory_xact_lock_shared(${ZAMEK_SYSTEMU_POPTAVEK}::int, ${shopId}::int)`;
+  const [sp] = await sql`SELECT vyrizuje FROM shop_poptavky WHERE shop_id = ${shopId}`;
+  if (!sp?.vyrizuje) return null;
+  const [u] = await sql`
+    SELECT u.id, u.is_admin,
+           COALESCE((SELECT jsonb_object_agg(a.access_key, a.allowed)
+                       FROM user_access a WHERE a.user_id = u.id), '{}'::jsonb) AS access
+      FROM users u
+     WHERE u.id = ${sp.vyrizuje} AND u.is_active
+  `;
+  return u && isAllowed(u, PRAVO_POPTAVKY) ? u.id : null;
+}
+
+/**
+ * Výměna člověka systému (v transakci uložení nastavení): jeho poptávky
+ * systému a ty, které nikdo nevyřizuje, převezme nový. Bez nového zůstanou
+ * nepřiřazené a vidí je jen ten, kdo vidí všechny systémy. Převádí se
+ * i uzavřené: původní člověk k nim tím ztratí přístup. Každá převedená
+ * poptávka dostane záznam do historie. Vrací počet převedených.
+ */
+export async function prevedPoptavkySystemu(tx, { shopId, z = null, na = null, uzivatelId = null }) {
+  if (z === na) return 0;
+  const lide = await tx`SELECT id, first_name, last_name, email FROM users WHERE id = ANY(${[z, na].filter(Boolean)}::int[])`;
+  const jmeno = (id) => jmenoVyrizujiciho(lide.find(u => u.id === id));
+  const prevedene = await tx`
+    WITH puvodni AS (
+      SELECT id, vyrizuje FROM poptavky
+       WHERE shop_id = ${shopId}
+         AND (vyrizuje IS NULL OR vyrizuje = ${z}::int)
+         AND vyrizuje IS DISTINCT FROM ${na}::int
+       FOR UPDATE
+    )
+    UPDATE poptavky p SET vyrizuje = ${na}::int, modified_by = ${uzivatelId}, modified_at = NOW()
+      FROM puvodni WHERE p.id = puvodni.id
+    RETURNING p.id, puvodni.vyrizuje AS predtim
+  `;
+  for (const r of prevedene) {
+    await zapisUdalost(tx, r.id, 'vyrizuje', `Vyřizuje: ${jmeno(r.predtim)} → ${jmeno(na)} (změna v nastavení systému)`,
+      { z: r.predtim, na }, uzivatelId);
+  }
+  return prevedene.length;
 }
 
 /** Nejvýš tolik povolených domén veřejného formuláře. */
@@ -477,16 +614,44 @@ export function poptavkaZFormulare(telo) {
 // ── Upozornění ─────────────────────────────────────────────────
 
 /**
- * Push o nové poptávce lidem s právem Poptávky a zapnutým typem (Můj profil →
- * Notifikace), kromě autora ruční poptávky. Nečeká se na něj, výsledek jde
- * jen do logu (bez jména zákazníka). Import z Airtable nepushuje.
+ * Komu jde push o nové poptávce systému: `vyber` pro sendPushOpravnenym
+ * (řádek s id, is_admin, access). Člověk systému, když nějaký je; jinak
+ * a u poptávky bez e-shopu ti, kdo vidí všechny systémy. Nezáleží na tom,
+ * jestli má člověk systému zařízení nebo push vypnutý: jednatel je jen
+ * záloha pro systém bez člověka (rozhodnutí majitele 5. 12. 2026).
  */
-export function pushNovaPoptavka(p, { eshop, kdo, typ, krome = null, log = null }) {
-  sendPushOpravnenym({ pravo: 'ucetnictvi.poptavky', pref: 'nova_poptavka', krome }, {
+export async function vyberPrijemcuPoptavky(sql, shopId) {
+  const vyrizujici = await vyrizujiciSystemu(sql, shopId);
+  return { vyrizujici, vyber: vyrizujici ? (u => u.id === vyrizujici) : vidiVsechnyPoptavky };
+}
+
+/**
+ * Push o nové poptávce se zapnutým typem (Můj profil → Notifikace) člověku
+ * přiřazenému k systému. Když systém nikoho nemá a u poptávky bez e-shopu
+ * dostanou push ti, kdo vidí všechny systémy (jednatel). Autor ruční
+ * poptávky ho nedostane. Volající na něj nečeká, výsledek jde jen do logu
+ * (bez jména zákazníka); vrácený promise je pro testy. Import z Airtable
+ * nepushuje.
+ *
+ * `shopId` je povinný (null = poptávka bez e-shopu): bez něj by push potichu
+ * dostal jednatel místo člověka systému, proto se pak neodešle nikomu.
+ */
+export function pushNovaPoptavka(sql, p, { shopId, eshop, kdo, typ, krome = null, log = null }) {
+  if (shopId === undefined) {
+    log?.error({ poptavka: p.id }, 'Push o nové poptávce: volající nepředal shopId, neodešel');
+    return Promise.resolve();
+  }
+  const payload = {
     title: `Nová poptávka – ${eshop || 'SEIL'}`,
     body: [p.cislo, kdo, typ].filter(Boolean).join(' · '),
     url: `/ucetnictvi/poptavky/${p.id}`,
-  })
+  };
+  return vyberPrijemcuPoptavky(sql, shopId)
+    .then(async ({ vyrizujici, vyber }) => {
+      // Poptávku zapsal sám vyřizující systému: o ní ví a jednatel ji nepotřebuje.
+      if (vyrizujici && vyrizujici === krome) return { odeslano: 1 };
+      return sendPushOpravnenym({ pravo: PRAVO_POPTAVKY, pref: 'nova_poptavka', krome, vyber }, payload);
+    })
     .then(({ odeslano, selhalo, duvod }) => {
       if (!odeslano) log?.warn({ poptavka: p.id, selhalo, duvod }, 'Push o nové poptávce neodešel');
     })
@@ -536,10 +701,14 @@ async function smazSoubory(ulozene) {
  *          bezeZmeny: soubor z API e-shopu a z importu se uloží, jak přišel (typ
  *          je ověřený podle prvních bajtů); ruční nahrání se zmenšuje jako doklady.
  *
+ * nahradniVyrizujici: kdo poptávku vyřizuje, když systém nikoho přiřazeného
+ *          nemá (ruční zápis: autor, ať o poptávku nepřijde). Jinak ji dostane
+ *          člověk systému (vyrizujiciSystemu), bez něj nikdo.
+ *
  * Vrací { id, cislo, stav, nova }. nova: false = poptávka s tímtéž klíčem už
  * byla uložená a vrací se ta (bez nového čísla, bez nových souborů).
  */
-export async function zalozPoptavku(sql, data, { prilohy = [], uzivatelId = null, upozorneni = [], log = null } = {}) {
+export async function zalozPoptavku(sql, data, { prilohy = [], uzivatelId = null, nahradniVyrizujici = null, upozorneni = [], log = null } = {}) {
   // 1) Opakované odeslání se pozná ještě před zápisem souborů.
   const drive = await existujici(sql, data);
   if (drive) return { ...drive, nova: false };
@@ -570,6 +739,7 @@ export async function zalozPoptavku(sql, data, { prilohy = [], uzivatelId = null
       }
 
       const nastaveni = await nastaveniPoptavek(tx, data.shopId);
+      const vyrizuje = (await vyrizujiciSystemu(tx, data.shopId, { zamknout: true })) ?? nahradniVyrizujici ?? null;
       const prijato = data.prijatoAt ? new Date(data.prijatoAt) : new Date();
       const den = prazskeDatum(prijato);
       const [{ cislo }] = await tx`SELECT dalsi_interni_cislo('POP', ${den}::date) AS cislo`;
@@ -588,7 +758,7 @@ export async function zalozPoptavku(sql, data, { prilohy = [], uzivatelId = null
           firma: data.firma || '', ico: data.ico || '', jazyk: data.jazyk || 'cs',
           zprava: data.zprava || '', udaje: tx.json(data.udaje || []),
           zdroj_url: data.zdrojUrl || '', souhlas_text: data.souhlasText || '', souhlas_at: data.souhlasAt ?? null,
-          crm_contact_id: crm.contactId, crm_company_id: crm.companyId,
+          crm_contact_id: crm.contactId, crm_company_id: crm.companyId, vyrizuje,
           zhotovitel: data.zhotovitel || '', nabidka_plati_do: jenDatum(data.nabidkaPlatiDo) ?? null,
           poznamka_obsluhy: data.poznamkaObsluhy || '',
           smazat_po: smazatPo, externi_id: data.externiId || null, airtable_id: data.airtableId || null,
@@ -645,10 +815,12 @@ export async function zapisUdalost(sql, poptavkaId, druh, textUdalosti, detail =
 /**
  * Podmínka seznamu bez záložky (záložky mají vlastní počty nad stejným
  * filtrem). Hledá v týchž sloupcích jako skupina Poptávky v globálním
- * hledání (src/hledani.js). Čte alias p.
+ * hledání (src/hledani.js). Čte alias p. `uzivatel` je povinný: seznam
+ * ukáže jen poptávky, které smí vidět (rozsahPoptavek).
  */
-export function podminkaPoptavek(sql, { q = '', shopId = null, zdroj = '', kontakt = '', firma = '' } = {}) {
-  const kde = [];
+export function podminkaPoptavek(sql, { uzivatel, q = '', shopId = null, zdroj = '', kontakt = '', firma = '' } = {}) {
+  if (uzivatel === undefined) throw new Error('podminkaPoptavek: chybí uživatel, seznam by ukázal všechny poptávky');
+  const kde = [rozsahPoptavek(sql, uzivatel)];
   if (q) {
     const vzor = `%${q}%`;
     const cislice = q.replace(/\D/g, '');
@@ -707,20 +879,11 @@ export async function poptavkyPrehled(sql, filtry, { zalozka, dnes, limit, offse
   `;
 }
 
-/** Počet řádků seznamu pro stránkování (filtr i záložka). */
-export async function pocetPoptavek(sql, filtry, { zalozka, dnes }) {
-  const [r] = await sql`
-    SELECT COUNT(*)::int AS pocet FROM poptavky p
-      ${kde(sql, [...podminkaPoptavek(sql, filtry), podminkaZalozky(sql, zalozka, dnes)])}
-  `;
-  return r.pocet;
-}
-
-/** Počty po e-shopech na dlaždice: { celkem: {celkem, nove}, [shopId]: {…} }. */
-export async function souhrnyEshopu(sql) {
+/** Počty po e-shopech na dlaždice z poptávek, které uživatel vidí: { celkem: {celkem, nove}, [shopId]: {…} }. */
+export async function souhrnyEshopu(sql, uzivatel) {
   const radky = await sql`
-    SELECT shop_id, COUNT(*)::int AS celkem, COUNT(*) FILTER (WHERE stav = 'nova')::int AS nove
-      FROM poptavky GROUP BY shop_id
+    SELECT p.shop_id, COUNT(*)::int AS celkem, COUNT(*) FILTER (WHERE p.stav = 'nova')::int AS nove
+      FROM poptavky p WHERE ${rozsahPoptavek(sql, uzivatel)} GROUP BY p.shop_id
   `;
   const souhrny = { celkem: { celkem: 0, nove: 0 } };
   for (const r of radky) {

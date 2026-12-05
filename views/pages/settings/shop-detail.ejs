@@ -89,6 +89,7 @@
     'poptavky-domeny':   'Povolené domény: každý řádek musí být adresa webu i se schématem, třeba https://isvana.seil.cz, a nejvýš 20 domén.',
     'poptavky-email':    'E-mail pro upozornění není platná adresa.',
     'poptavky-formular': 'Veřejný formulář jde zapnout jen s aspoň jednou povolenou doménou a e-mailem pro upozornění.',
+    'poptavky-vyrizuje': 'Vybraný člověk poptávky vyřizovat nemůže: není aktivní nebo nemá v Přístupech Poptávky.',
   };
 %>
 <% if (typeof error !== 'undefined' && chybyPoptavek[error]) { %>
@@ -481,6 +482,23 @@
 <%
   const np = poptavkyNastaveni;
   const mesice = (n) => n === 1 ? 'měsíc' : n >= 2 && n <= 4 ? 'měsíce' : 'měsíců';
+  // Kdo poptávky systému vyřizuje (migrace 061). Hodnota je public_id jako u Vyřizuje na poptávce.
+  const lideP = typeof lidePoptavek !== 'undefined' ? lidePoptavek : [];
+  const jmenoClena = u => ((u.first_name || '') + ' ' + (u.last_name || '')).trim() || u.email || '';
+  const vyrizujiciSystemu = lideP.find(u => u.id === np.vyrizuje) || null;
+  // Kdo je přiřazený, ale vyřizovat nemůže (neaktivní, bez práva Poptávky), platí jako nikdo (vyrizujiciSystemu v src/poptavky.js).
+  const proc = u => !u.is_active ? 'neaktivní' : u.muzeVyrizovat === false ? 'bez práva Poptávky' : '';
+  const lidePMoznosti = lideP.map(u => [u.public_id, jmenoClena(u) + (proc(u) ? ` (${proc(u)})` : '')]);
+  const zobrazVyrizujici = !vyrizujiciSystemu ? 'Nikdo: nepřiřazené poptávky systému vidí jen ten, kdo má v Přístupech Všechny systémy'
+    : proc(vyrizujiciSystemu) ? `${jmenoClena(vyrizujiciSystemu)} (${proc(vyrizujiciSystemu)}): nové poptávky nedostane, systém je jako bez člověka`
+    : undefined;
+  const prevedeno = typeof prevedenoPoptavek !== 'undefined' ? prevedenoPoptavek : null;
+  // Poptávky ve 4. pádě: „3 poptávky teď vyřizuje Jana Nováková“.
+  const poptavekAkuzativ = n => n === 1 ? 'poptávku' : n >= 2 && n <= 4 ? 'poptávky' : 'poptávek';
+  const hlaskaPrevedeni = !prevedeno ? 'Člověk, který poptávky vyřizuje, se změnil.'
+    : `Člověk, který poptávky vyřizuje, se změnil: ${prevedeno.toLocaleString('cs-CZ')} ${poptavekAkuzativ(prevedeno)} teď `
+      + (vyrizujiciSystemu ? `vyřizuje ${jmenoClena(vyrizujiciSystemu)}.`
+        : `nikdo nevyřizuje, vidí ${prevedeno === 1 ? 'ji' : 'je'} jen ten, kdo má v Přístupech Všechny systémy.`);
   const ukazka = adresaFormulare ? [
     `<form action="${adresaFormulare}" method="post">`,
     '  <input name="jmeno" autocomplete="name">',
@@ -506,8 +524,18 @@
           veřejný formulář na statické stránce bez vlastního serveru. E-shop se serverem posílá
           poptávky přes API se svým klíčem (záložka Napojení e-shopu) a formulář nepotřebuje.
         </p>
+        <% if (prevedeno !== null) { %>
+        <div data-hlaska class="hlaska hlaska-ok jen-zobrazeni" role="status" style="margin-bottom:14px;">
+          <%= hlaskaPrevedeni %>
+        </div>
+        <% } %>
         <form method="post" action="/nastaveni/eshopy/<%= shop.id %>/poptavky" id="formPoptavky" class="upravitelne" autocomplete="off">
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+            <%- include('../../includes/pole', { pole: { label: 'Kdo poptávky vyřizuje', name: 'vyrizuje', typ: 'select',
+              moznosti: lidePMoznosti, prazdna: '– nikdo –', value: vyrizujiciSystemu ? vyrizujiciSystemu.public_id : '',
+              zobraz: zobrazVyrizujici,
+              styl: 'grid-column:1 / -1',
+              hint: 'Dostane nové poptávky systému jako Vyřizuje a push o nich, vidí všechny poptávky systému. Když ho vyměníte, jeho poptávky systému i ty, které nikdo nevyřizuje, převezme nový. Nabízí se, kdo má v Přístupech Poptávky.' } }) %>
             <%- include('../../includes/pole', { pole: { label: 'Výrobní kroky', name: 'vyrobni_kroky', typ: 'toggle', value: np.vyrobni_kroky,
               popisek: 'Stavy výroby u poptávek', hint: 'Přidá stavy Příze odeslaná, Poslat zákazníkovi a Odeslaná zákazníkovi (zakázky Dílny).' } }) %>
             <%- include('../../includes/pole', { pole: { label: 'Uchovat poptávku bez objednávky', name: 'uchovani_mesicu', typ: 'number', value: np.uchovani_mesicu,

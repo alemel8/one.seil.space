@@ -268,6 +268,8 @@ describe('náhled a odeslání přes routy', { skip: PRESKOCIT }, () => {
     await serverBezi();
     [admin] = await sql`INSERT INTO users (email, password_hash, first_name, last_name, is_admin)
       VALUES (${`nab-admin-${r}@example.invalid`}, 'x', 'Nab', 'Správce', TRUE) RETURNING id`;
+    // Všechny systémy jako současní správci při nasazení (migrace 061).
+    await sql`INSERT INTO user_access (user_id, access_key, allowed) VALUES (${admin.id}, 'ucetnictvi.poptavky-vse', TRUE)`;
     session = await prihlas(sql, admin.id);
     http = pozadavky(session.cookie);
   });

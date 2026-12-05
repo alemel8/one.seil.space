@@ -323,7 +323,7 @@
       if (stav === 'prihlaseni') return hlaska(obal, 'Přihlášení vypršelo. Přihlaste se v jiném panelu a klikněte znovu na Uložit, rozepsané údaje tu zůstávají.');
       // Jednou se zeptá znovu, podruhé odešle: kontrola nesmí Uložit zablokovat, ani když fetch trvale selhává.
       if (stav === 'sit' && !sitSelhala) { sitSelhala = true; return hlaska(obal, 'Server teď neodpovídá. Údaje zůstávají ve formuláři, zkuste uložit znovu.'); }
-      if (stav === 'smazano') return hlaska(obal, 'Tento záznam mezitím někdo smazal, uložit už nejde.');
+      if (stav === 'smazano') return hlaska(obal, 'Tento záznam mezitím někdo smazal, nebo k němu už nemáte přístup; uložit už nejde.');
       if (stav !== 'konflikt') return odesli(form);
       // Pole, které se liší při každém načtení, by jinak uložení znemožnilo navždy.
       const pocet = (rozepsano?.pocet || 0) + 1;

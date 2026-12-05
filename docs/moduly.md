@@ -75,7 +75,7 @@ Firmy (`name`, `city`, `country`, `ico`), Kontakty (`first_name`,
 `number`, `notes`), Projekty (název projektu i firmy), Úkoly (`code`,
 `summary` – jako seznam, všem všechny), Tým (jméno, e-mail) a Poptávky (číslo,
 jméno, e-mail, telefon, firma, název; štítek je stav, jen s právem
-`ucetnictvi.poptavky`).
+`ucetnictvi.poptavky` a jen poptávky, které uživatel smí vidět, viz Poptávky).
 
 **Smlouva „hledání = seznam“:** skupina hledá přesně v těch sloupcích, ve
 kterých filtruje seznam, na který odkazuje „Všechny v seznamu →“. Kdo přidá
@@ -524,7 +524,8 @@ Typy firem: Zákazník, Dodavatel, Partner, Jiný. Každý kontakt může mít m
 Detail firmy i kontaktu má záložku **Poptávky** (poptávky přiřazené podle
 e-mailu nebo ručně, s počtem a stránkováním, odkaz na seznam Poptávek s filtrem
 `firma`/`kontakt`), ale jen pro toho, kdo má právo `ucetnictvi.poptavky`; bez
-něj záložka chybí a `?tab=poptavky` otevře výchozí.
+něj záložka chybí a `?tab=poptavky` otevře výchozí. Počet i řádky jsou jen
+z poptávek, které uživatel smí vidět (svůj systém, nebo je vyřizuje; viz Poptávky).
 
 **Párování vydaných faktur** (`src/parovani-faktur.js`): faktura dostane firmu
 při vystavení (IČO, DIČ, přesný název) nebo importu z POHODY (přesné IČO), jen
@@ -782,7 +783,7 @@ z formuláře) vrátí už uloženou poptávku, bez nového čísla, souborů a 
 
 | Route | Popis |
 |---|---|
-| `GET /ucetnictvi/poptavky` | Seznam: dlaždice Celkový přehled + e-shopy, záložky Nové / Rozpracované / Uzavřené / Ke smazání / Vše, filtr `q` (číslo, jméno, e-mail, telefon, firma, název), zdroj, `kontakt`, `firma`, stránkování |
+| `GET /ucetnictvi/poptavky` | Seznam (jen poptávky, které uživatel smí vidět): dlaždice Celkový přehled + e-shopy, záložky Nové / Rozpracované / Uzavřené / Ke smazání / Vše, filtr `q` (číslo, jméno, e-mail, telefon, firma, název), zdroj, `kontakt`, `firma`, stránkování |
 | `POST /ucetnictvi/poptavky/vytvorit` | Ruční založení (multipart, přílohy); povinné jméno nebo firma a e-mail nebo telefon; kanál jde do údajů |
 | `GET /ucetnictvi/poptavky/:id` | Detail: Zákazník (+ CRM), Co poslal zákazník, Nabídka, Objednávka, Interní, Přílohy, Historie |
 | `POST /ucetnictvi/poptavky/:id` | Tužka → Uložit: karty Zákazník (údaje zákazníka, typ, název, jazyk; zpráva jen u ručně zapsané) a Interní (stav, vyřizuje, zhotovitel, poznámka obsluhy, smazat nejpozději; e-shop jen u ručně zapsané nebo bez e-shopu, a to bez objednávky). Nový e-mail přiřadí poptávku ke kontaktu v CRM, když k němu kontakt existuje |
@@ -844,12 +845,61 @@ zmenšují jako doklady.
 uložené Přijaté objednávky; bez uloženého záznamu platí jako ostatní položky).
 Kdo má z Účetnictví jen Poptávky, nevidí na domovské stránce Finance. Záložka
 Poptávky u kontaktu a firmy v CRM a skupina Poptávky v hledání jsou jen s tímto
-právem. Push „Nová poptávka“ (`sendPushOpravnenym`) dostanou aktivní uživatelé
-s právem a zapnutou volbou v profilu; autor ručně zapsané poptávky ne, převzetí
-z Airtable nikdy. Do logu jdou jen identifikátory, nikdy jméno ani e-mail.
+právem. Do logu jdou jen identifikátory, nikdy jméno ani e-mail.
+
+**Kdo poptávky vyřizuje a kdo je vidí** (migrace 061, rozhodnutí majitele
+5. 12. 2026): poptávku vyřizuje člověk z týmu přiřazený k systému (e-shopu nebo
+webu), ze kterého přišla, jeden na systém: Nastavení → Eshopy → detail →
+Poptávky, pole „Kdo poptávky vyřizuje“ (`shop_poptavky.vyrizuje`). Nová poptávka
+systému ho dostane rovnou jako Vyřizuje (API, veřejný formulář, převzetí
+z Airtable i ruční zápis). Vybrat jde jen aktivního člověka s právem Poptávky;
+kdo je neaktivní nebo právo ztratil, platí jako nikdo a výběr to u něj napíše.
+Ručně zapsanou poptávku do SEIL dostane jako Vyřizuje autor, který nevidí
+všechny systémy (jinak by ji po uložení neviděl); kdo vidí všechny systémy, ji
+nechá nepřiřazenou. Nepřiřazenou poptávku systému převezme jeho člověk, až ho
+systém dostane; poptávka SEIL nemá systém ani člověka a zůstane nepřiřazená,
+dokud někdo na detailu nevyplní Vyřizuje.
+
+S právem Poptávky vidí každý jen poptávky svých systémů a ty, které vyřizuje
+(`rozsahPoptavek` v `src/poptavky.js`, alias `p`): seznam s dlaždicemi a typy,
+detail a každá akce s `:id` (mimo rozsah 404 „Poptávka nenalezena“ z hooku
+pluginu), hledání, záložka Poptávky v CRM, přílohy (`/doklady/priloha/:id`,
+také 404; bez práva Poptávky 403) a odkaz „Z poptávky“ na detailu objednávky. Ručně zapsat nebo přesunout
+poptávku jde jen do svého systému nebo do SEIL. Kdo poptávku předá jinému nebo
+ji přesune mimo svůj rozsah, vrátí se po uložení na seznam s vysvětlením.
+
+Všechny poptávky vidí jen ten, kdo má podprávo `ucetnictvi.poptavky-vse`
+(v matici řádek „Všechny systémy“ pod Poptávkami; jen správci, bez uloženého
+záznamu neplatí; migrace 061 ho dala aktivním správcům s Poptávkami, komu
+nepatří, tomu ho majitel odškrtne). Poptávky systému bez člověka a poptávky bez
+e-shopu, které nikdo nevyřizuje, vidí jen on, proto ho musí mít aspoň jeden
+člověk. Mezi správci je to pořádková volba, ne závora: Přístupy i Nastavení
+spravuje každý správce, takže si ho (jako Mzdy) může zaškrtnout sám.
+
+Výměna člověka v nastavení (`prevedPoptavkySystemu`, v transakci uložení pod
+výhradním advisory zámkem systému `ZAMEK_SYSTEMU_POPTAVEK`; založení poptávky
+drží týž zámek sdíleně, takže se s výměnou nemine ani při prvním uložení
+záložky, kdy řádek `shop_poptavky` ještě není) převede na nového jeho poptávky
+systému i ty, které nikdo nevyřizuje, včetně uzavřených (původní k nim ztratí
+přístup); poptávky přidělené někomu třetímu nechá. Bez nového člověka je
+uvolní. Uložení poptávky tužkou zapíše Vyřizuje, jen když na výběr uživatel
+sáhl (adresa formuláře nese, kdo vyřizoval při vykreslení: `?pred_vyrizuje=`
+s `public_id`, prázdné = nikdo; formulář bez ní se porovná s uloženým), a zapisuje
+pod zámkem řádku: výběr, na který nikdo nesáhl, tak nevrátí převod, který mezitím
+udělalo nastavení, ani když přišel mezi kontrolou při Uložit a odesláním. Každá
+změna vyřizujícího, u poptávky i převodem, je v historii (druh `vyrizuje`) od
+hodnoty, kterou zápis skutečně přepsal.
+
+Push „Nová poptávka“ (`pushNovaPoptavka` → `sendPushOpravnenym` s výběrem
+příjemců) dostane člověk systému se zapnutou volbou v profilu; když systém
+nikoho nemá (nebo je jeho člověk neaktivní či bez práva Poptávky) a u poptávky
+bez e-shopu ti, kdo vidí všechny systémy. Za vypnutou
+volbu nebo chybějící zařízení člověka systému ho jednatel nedostane. Autor ručně
+zapsané poptávky push nedostane, převzetí z Airtable nikdy.
 
 **Nastavení po e-shopech** (detail e-shopu, záložka Poptávky, tabulka
-`shop_poptavky`): výrobní kroky, lhůta uchování v měsících, veřejný formulář
+`shop_poptavky`): kdo poptávky vyřizuje (viz výš; po výměně hláška s počtem
+převedených), výrobní kroky, lhůta uchování v měsících, veřejný formulář
 (zapnutý, klíč, povolené domény se schématem, e-mail pro upozornění). Klíč se
 generuje samostatným tlačítkem; zapnout formulář jde jen s klíčem, doménou
 a e-mailem. E-shop bez řádku má výchozí hodnoty.
@@ -1101,7 +1151,7 @@ z `api_keys` otevíral všechny kontakty v CRM.
 | `POST /api/push/unsubscribe` | Odregistrace |
 | `POST /api/push/status` | Stav subscription pro aktuální zařízení |
 
-Uživatel zapíná notifikace v Můj profil, záložka Notifikace (`/profil?tab=notifikace`). Každý uživatel/zařízení má vlastní subscription. Při nové objednávce `sendPushToAll()` odešle notifikaci všem registrovaným. Novou poptávku pošle `sendPushOpravnenym()` jen aktivním uživatelům s právem `ucetnictvi.poptavky` a zapnutou volbou „Nová poptávka“ (`user_notification_prefs.notify_nova_poptavka`); text nese číslo, jméno a typ, ne e-mail.
+Uživatel zapíná notifikace v Můj profil, záložka Notifikace (`/profil?tab=notifikace`). Každý uživatel/zařízení má vlastní subscription. Při nové objednávce `sendPushToAll()` odešle notifikaci všem registrovaným. Novou poptávku pošle `sendPushOpravnenym()` jen aktivním uživatelům s právem `ucetnictvi.poptavky` a zapnutou volbou „Nová poptávka“ (`user_notification_prefs.notify_nova_poptavka`), a z nich jen člověku přiřazenému k systému poptávky; bez něj a u poptávky bez e-shopu těm, kdo vidí všechny systémy (viz Poptávky). Text nese číslo, jméno a typ, ne e-mail.
 
 ---
 
@@ -1148,8 +1198,18 @@ požadavek došel na routu bez kontroly.
 Pravidla vyhodnocení:
 
 - Bez uloženého záznamu platí „vidí“ – nasazení migrace nikomu nic neodebere.
+  Výjimkou jsou položky s `defaultDeny` (Ekonomika lidí, Mzdy, Poptávky →
+  Všechny systémy): ty bez záznamu neplatí a otevře je až zaškrtnutí v matici.
 - Matice umí jen ubírat: `adminOnly` sekce zůstane nedostupná i zaškrtnutá.
 - Správce nikdy nepřijde o `GET /lide/pristupy`, jinak by se zamkl.
+- Podprávo (`podprava` u položky katalogu, dnes jen Poptávky → Všechny systémy)
+  je v matici řádek pod položkou a platí jen spolu s ní (`isAllowed` kontroluje
+  i položku). Přepínač sekce ho nezaškrtne, musí se vědomě. Klíč je
+  v `ACCESS_KEYS`, matice ho tedy uloží; vlastní cestu nemá, hlídá ho kód modulu.
+- Matice ukládá každý klíč katalogu (nezaškrtnutý = false). Formulář proto nese
+  otisk katalogu (`VERZE_KATALOGU`, skryté `acc_verze`): stránka otevřená před
+  nasazením nové položky se neuloží a řekne proč, jinak by novou položku všem
+  odeslaným vypnula (např. seed Všech systémů z migrace 061).
 - Skrytí položky z menu nestačí – `preHandler` v `src/server.js` vrací na
   zakázané cestě 403 (`views/pages/errors/403.ejs`), a to i pro POST.
 
@@ -1277,7 +1337,8 @@ pro e-podání na ČSSZ.
 přihlášen) a `/doklady/priloha/:id` pro personální přílohy, kde se autorizuje
 **podle záznamu, ne podle názvu souboru**: mzdy a osobní dokumenty vidí jen
 správce nebo jejich vlastník, přílohy poptávek jen ten, kdo má právo
-`ucetnictvi.poptavky`.
+`ucetnictvi.poptavky` a poptávku smí vidět (svůj systém, nebo ji vyřizuje;
+jinak 404 jako detail poptávky, aby postupně zkoušená id nic neprozradila).
 
 `data/media` **není veřejná cesta** – `/media` bylo do srpna 2026 v seznamu
 veřejných cest, takže kdo znal název souboru, stáhl si doklad bez přihlášení.

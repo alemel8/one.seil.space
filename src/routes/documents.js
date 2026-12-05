@@ -13,6 +13,7 @@ import { createReadStream, existsSync, statSync } from 'node:fs';
 import { MEDIA_DIR, mimeForFile } from '../attachments.js';
 import { getDb } from '../db.js';
 import { isAllowed } from '../access.js';
+import { poptavkaViditelna, vidiVsechnyPoptavky } from '../poptavky.js';
 
 // Co prohlížeč umí bezpečně ukázat. Zbytek se nabídne ke stažení – XML ani
 // ZIP nemá smysl otevírat inline a u HTML/SVG by to byl zbytečný risk.
@@ -81,10 +82,19 @@ export default async function documentsRoutes(fastify) {
 
     // Příloha poptávky (fotka nebo podklad od zákazníka) nemá vlastníka mezi
     // uživateli, takže by ji níž pustilo každému. Platí pro ni právo na
-    // Poptávky, i pro správce: ten se k ní dostane jen s ním.
-    if (row.poptavka_id && !isAllowed(request.user, 'ucetnictvi.poptavky')) {
-      request.log.info({ prilohaId: id, userId: request.user.id }, 'pokus o přílohu poptávky bez práva');
-      return reply.code(403).send('K této příloze nemáte přístup.');
+    // Poptávky, i pro správce: ten se k ní dostane jen s ním. A jen
+    // u poptávky, kterou smí vidět (svůj systém, nebo ji vyřizuje); příloha
+    // cizí poptávky je pro něj nenalezená jako detail poptávky. Id příloh
+    // jdou po sobě a dají se zkoušet, 403 by prozradilo, že tu cizí je.
+    if (row.poptavka_id) {
+      if (!isAllowed(request.user, 'ucetnictvi.poptavky')) {
+        request.log.info({ prilohaId: id, userId: request.user.id }, 'pokus o přílohu poptávky bez práva');
+        return reply.code(403).send('K této příloze nemáte přístup.');
+      }
+      if (!vidiVsechnyPoptavky(request.user) && !(await poptavkaViditelna(sql, request.user, row.poptavka_id))) {
+        request.log.info({ prilohaId: id, userId: request.user.id }, 'příloha poptávky mimo rozsah uživatele');
+        return reply.code(404).send('Příloha nenalezena.');
+      }
     }
 
     // Přílohy úkolů jsou pracovní materiál, ty vidí každý přihlášený.

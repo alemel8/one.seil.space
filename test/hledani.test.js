@@ -57,7 +57,8 @@ test('skupiny se ptají jen tam, kam uživatel smí', async () => {
 
   const spravce = falesnySql();
   await hledej(spravce.sql, { is_admin: true, access: {} }, 'ab');
-  assert.equal(spravce.zachyceno.length, SKUPINY.length, 'správce se ptá všech skupin');
+  // Dotaz skupiny má LIMIT; vnořená podmínka (rozsah poptávek) se nepočítá.
+  assert.equal(spravce.zachyceno.filter((s) => s.includes('LIMIT')).length, SKUPINY.length, 'správce se ptá všech skupin');
 });
 
 test('stránky menu se hledají bez diakritiky a podle práv', () => {

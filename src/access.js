@@ -12,6 +12,12 @@
 // Hledání (/hledat) v katalogu záměrně není: nemá vlastní data a každou
 // skupinu výsledků filtruje přes isAllowed() týmž klíčem, kterým strážce
 // hlídá URL detailu (src/hledani.js).
+//
+// Podpráva (`podprava` u položky) nerozhoduje o adrese, ale o rozsahu dat
+// na ní: nemá cestu, strážce rout ani menu ji neznají a platí jen spolu se
+// svou položkou. Má vlastní řádek v matici i v user_access.
+
+import { createHash } from 'node:crypto';
 
 export const ACCESS_SECTIONS = [
   {
@@ -47,7 +53,15 @@ export const ACCESS_SECTIONS = [
     items: [
       { key: 'ucetnictvi.prehled',         label: 'Finanční přehled', path: '/ucetnictvi/prehled' },
       // Poptávky nesou osobní údaje zákazníků; výchozí práva převzala z Přijatých objednávek (migrace 058).
-      { key: 'ucetnictvi.poptavky',        label: 'Poptávky',         path: '/ucetnictvi/poptavky' },
+      // Bez Všech systémů vidí jen poptávky systémů, ke kterým je přiřazený, a ty, které vyřizuje (src/poptavky.js).
+      {
+        key: 'ucetnictvi.poptavky', label: 'Poptávky', path: '/ucetnictvi/poptavky',
+        podprava: [
+          // Jednatel (rozhodnutí majitele 5. 12. 2026). Při nasazení dostali současní správci (migrace 061).
+          { key: 'ucetnictvi.poptavky-vse', label: 'Všechny systémy', adminOnly: true, defaultDeny: true,
+            popis: 'vidí poptávky všech systémů i bez e-shopu; push jen u systému bez člověka a u poptávky bez e-shopu' },
+        ],
+      },
       { key: 'ucetnictvi.objednavky',      label: 'Přijaté objednávky', path: '/ucetnictvi/objednavky', extraPaths: ['/ucetnictvi/migrace'] },
       // Dřív Fakturační podklady v Lidé & Kultura (klíč lide.podklady, migrace 054).
       // Částky jsou výdělky konkrétních lidí, proto zůstává jen pro správce.
@@ -123,9 +137,26 @@ export const ACCESS_ITEMS = ACCESS_SECTIONS.flatMap(
   section => section.items.map(item => ({ ...item, section }))
 );
 
-export const ACCESS_KEYS = ACCESS_ITEMS.map(i => i.key);
+/**
+ * Podpráva položky s odkazem na položku (`parent`) i sekci. V ACCESS_ITEMS
+ * není: nemá cestu, takže ji strážce rout, menu ani hledání stránek nevidí.
+ */
+export const ACCESS_SUBITEMS = ACCESS_ITEMS.flatMap(
+  item => (item.podprava || []).map(sub => ({ ...sub, section: item.section, parent: item }))
+);
 
-const ITEMS_BY_KEY = new Map(ACCESS_ITEMS.map(i => [i.key, i]));
+/** Všechny klíče, které matice ukládá: položky i podpráva. */
+export const ACCESS_KEYS = [...ACCESS_ITEMS, ...ACCESS_SUBITEMS].map(i => i.key);
+
+/**
+ * Otisk katalogu, který nese formulář matice. Matice ukládá každý klíč
+ * katalogu (nezaškrtnutý = false), takže stránka otevřená před nasazením
+ * nové položky by ji po nasazení všem vypnula, třeba seed „Všechny systémy“
+ * z migrace 061. Formulář s jiným otiskem se neuloží (src/routes/people.js).
+ */
+export const VERZE_KATALOGU = createHash('sha256').update(ACCESS_KEYS.join('\n')).digest('hex').slice(0, 12);
+
+const ITEMS_BY_KEY = new Map([...ACCESS_ITEMS, ...ACCESS_SUBITEMS].map(i => [i.key, i]));
 
 export function accessItem(key) {
   return ITEMS_BY_KEY.get(key) ?? null;
@@ -140,8 +171,14 @@ export function accessItem(key) {
  */
 export function isAllowed(user, item) {
   if (!user) return false;
-  const it = typeof item === 'string' ? accessItem(item) : item;
+  // Objekt z katalogu se dohledá podle klíče: jen záznam z katalogu nese
+  // sekci a u podpráva i položku nad ním (`parent`), syrový objekt
+  // z ACCESS_SECTIONS by kontrolu role nebo položky přeskočil.
+  const it = typeof item === 'string' ? accessItem(item) : (accessItem(item?.key) ?? item);
   if (!it) return true;               // co katalog nezná, to neomezuje
+
+  // Podpráva rozšiřuje položku, nenahrazuje ji: bez položky neplatí.
+  if (it.parent && !isAllowed(user, it.parent)) return false;
 
   // Role je tvrdší než matice – zaškrtnutí nepovýší uživatele na správce.
   if ((it.adminOnly || it.section?.adminOnly) && !user.is_admin) return false;

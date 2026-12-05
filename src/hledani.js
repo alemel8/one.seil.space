@@ -14,7 +14,7 @@
 
 import { ACCESS_KEYS, isAllowed, visibleSections } from './access.js';
 import { PODKLAD_STAVY } from './hr.js';
-import { popisStavu } from './poptavky.js';
+import { popisStavu, rozsahPoptavek } from './poptavky.js';
 
 export const MIN_DELKA = 2;
 export const MAX_DELKA = 100;
@@ -48,7 +48,8 @@ const STAVY_UKOLU = { todo: 'Nezačato', in_progress: 'Pracuje se', testing: 'Te
 
 /**
  * Skupiny výsledků v pořadí, v jakém se ukazují. `pravo` je klíč položky
- * z ACCESS_SECTIONS; `dotaz` dostane LIKE vzor a limit; `polozka` převede
+ * z ACCESS_SECTIONS; `dotaz` dostane LIKE vzor, limit a uživatele (rozsah
+ * dat uvnitř sekce, třeba poptávky jen svých systémů); `polozka` převede
  * řádek na { titulek, popis, url, stitek }; `odkazSeznam` dostane dotaz
  * a nalezené řádky (objednávky podle nich volí e-shop).
  */
@@ -75,18 +76,20 @@ export const SKUPINY = [
   },
   {
     // Hledá v týchž sloupcích jako filtr seznamu (podminkaPoptavek v src/poptavky.js),
-    // telefon i bez mezer. Seznam otevře záložku Vše, ať najde i uzavřené.
+    // telefon i bez mezer, a jen v poptávkách, které uživatel smí vidět
+    // (rozsahPoptavek). Seznam otevře záložku Vše, ať najde i uzavřené.
     klic: 'poptavky', nazev: 'Poptávky', pravo: 'ucetnictvi.poptavky',
     odkazSeznam: (q) => `/ucetnictvi/poptavky?q=${encodeURIComponent(q)}&tab=vse`,
-    dotaz: (sql, vzor, limit) => {
+    dotaz: (sql, vzor, limit, user) => {
       const cislice = vzor.replace(/\D/g, '');
       const vzorTelefonu = cislice.length >= 3 ? `%${cislice}%` : null;
       return sql`
         SELECT p.id, p.cislo, p.nazev, p.stav, p.jmeno, p.firma, p.email, p.telefon, p.prijato_at, s.name AS eshop
           FROM poptavky p LEFT JOIN shops s ON s.id = p.shop_id
-         WHERE p.cislo ILIKE ${vzor} OR p.jmeno ILIKE ${vzor} OR p.email ILIKE ${vzor}
+         WHERE (p.cislo ILIKE ${vzor} OR p.jmeno ILIKE ${vzor} OR p.email ILIKE ${vzor}
             OR p.telefon ILIKE ${vzor} OR p.firma ILIKE ${vzor} OR p.nazev ILIKE ${vzor}
-            OR (${vzorTelefonu}::text IS NOT NULL AND regexp_replace(p.telefon, '\\D', '', 'g') LIKE ${vzorTelefonu})
+            OR (${vzorTelefonu}::text IS NOT NULL AND regexp_replace(p.telefon, '\\D', '', 'g') LIKE ${vzorTelefonu}))
+           AND ${rozsahPoptavek(sql, user)}
          ORDER BY p.prijato_at DESC, p.id DESC LIMIT ${limit}`;
     },
     polozka: (r) => ({
@@ -260,7 +263,7 @@ export async function hledej(sql, user, vstup, { limitNaSkupinu = 10 } = {}) {
   const vzor = '%' + escapujLike(q) + '%';
 
   const povolene = povoleneSkupiny(user);
-  const radky = await Promise.all(povolene.map((s) => s.dotaz(sql, vzor, limit)));
+  const radky = await Promise.all(povolene.map((s) => s.dotaz(sql, vzor, limit, user)));
 
   const skupiny = [];
   const stranky = hledejStranky(user, q);

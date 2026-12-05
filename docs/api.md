@@ -353,9 +353,11 @@ nastavení.
 - `polozky[].cenaZaKus` s DPH v celých Kč (zaokrouhlí se) jako u objednávek.
 - Nová poptávka dostane číslo `POP26-0001`, stav Nová, lhůtu smazání podle
   nastavení e-shopu (výchozí 12 měsíců) a vazbu na existující kontakt v CRM
-  podle e-mailu (nový kontakt nevzniká). Push „Nová poptávka – <e-shop>“
-  dostanou lidé s právem Poptávky, kteří ho mají zapnutý v Můj profil →
-  Notifikace. E-mail do schránky obchodu posílá dál e-shop sám.
+  podle e-mailu (nový kontakt nevzniká). Vyřizuje ji rovnou člověk systému
+  z Nastavení → Eshopy → detail → Poptávky a push „Nová poptávka – <e-shop>“
+  dostane on, má-li ho zapnutý v Můj profil → Notifikace. Systém bez člověka
+  hlídají ti, kdo vidí všechny systémy, a push dostanou oni (`docs/moduly.md`,
+  Poptávky). E-mail do schránky obchodu posílá dál e-shop sám.
 
 | Stav | Tělo |
 |---|---|

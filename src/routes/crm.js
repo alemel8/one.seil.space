@@ -12,7 +12,7 @@ import { isAllowed } from '../access.js';
 import { POPISKY_POLI, pocetKandidatu, spustitDoplneni, stavDoplneni } from '../ares-doplneni.js';
 import { fakturacniEmailZFormulare } from '../fakturacni-email.js';
 import { sparujFakturyFirmy } from '../parovani-faktur.js';
-import { STAVY_POPTAVEK } from '../poptavky.js';
+import { STAVY_POPTAVEK, rozsahPoptavek } from '../poptavky.js';
 
 const ZALOZKY_FIRMY = [
   ['zakladni', 'Základní informace'],
@@ -195,7 +195,8 @@ export default async function crmRoutes(fastify) {
         (SELECT COUNT(*)::int FROM crm_contracts WHERE company_id = ${company.id}) AS smluv,
         (SELECT COUNT(*)::int FROM projects WHERE company_id = ${company.id}) AS projektu,
         (SELECT COUNT(*)::int FROM crm_interactions WHERE company_id = ${company.id}) AS interakci,
-        (SELECT COUNT(*)::int FROM poptavky WHERE crm_company_id = ${company.id}) AS poptavek,
+        (SELECT COUNT(*)::int FROM poptavky p
+          WHERE p.crm_company_id = ${company.id} AND ${rozsahPoptavek(sql, request.user)}) AS poptavek,
         o.objednavek, o.otevrenych, f.faktur, f.zaplacenych, f.fakturovano
       FROM (
         SELECT COUNT(*)::int AS objednavek,
@@ -242,10 +243,11 @@ export default async function crmRoutes(fastify) {
       contacts = await sql`SELECT * FROM crm_contacts WHERE company_id = ${company.id} ORDER BY last_name, first_name, id`;
     } else if (tab === 'poptavky') {
       strany = strankovani({ cesta, query: request.query, celkem: stats.totalInquiries, pevne: { tab } });
+      // Jen poptávky, které uživatel smí vidět (jeho systémy), stejně jako počet v záložce.
       poptavky = await sql`
-        SELECT id, cislo, prijato_at, nazev, stav, jmeno, firma
-          FROM poptavky WHERE crm_company_id = ${company.id}
-         ORDER BY prijato_at DESC, id DESC
+        SELECT p.id, p.cislo, p.prijato_at, p.nazev, p.stav, p.jmeno, p.firma
+          FROM poptavky p WHERE p.crm_company_id = ${company.id} AND ${rozsahPoptavek(sql, request.user)}
+         ORDER BY p.prijato_at DESC, p.id DESC
          LIMIT ${strany.naStranku} OFFSET ${strany.offset}
       `;
     } else if (tab === 'objednavky') {
@@ -453,7 +455,8 @@ export default async function crmRoutes(fastify) {
     // přijatá a nezaplacená a sečíst ji jako tržbu by bylo zavádějící.
     const [s] = await sql`
       SELECT o.objednavek, o.utraceno, o.posledni, f.faktur, f.zaplaceno,
-             (SELECT COUNT(*)::int FROM poptavky WHERE crm_contact_id = ${contact.id}) AS poptavek
+             (SELECT COUNT(*)::int FROM poptavky p
+               WHERE p.crm_contact_id = ${contact.id} AND ${rozsahPoptavek(sql, request.user)}) AS poptavek
       FROM (
         SELECT COUNT(*)::int AS objednavek, COALESCE(SUM(total_price), 0) AS utraceno, MAX(created_at) AS posledni
         FROM shop_orders WHERE crm_contact_id = ${contact.id}
@@ -473,9 +476,9 @@ export default async function crmRoutes(fastify) {
     if (tab === 'poptavky') {
       strany = strankovani({ cesta, query: request.query, celkem: souhrn.poptavek, pevne: { tab } });
       poptavky = await sql`
-        SELECT id, cislo, prijato_at, nazev, stav, jmeno, firma
-          FROM poptavky WHERE crm_contact_id = ${contact.id}
-         ORDER BY prijato_at DESC, id DESC
+        SELECT p.id, p.cislo, p.prijato_at, p.nazev, p.stav, p.jmeno, p.firma
+          FROM poptavky p WHERE p.crm_contact_id = ${contact.id} AND ${rozsahPoptavek(sql, request.user)}
+         ORDER BY p.prijato_at DESC, p.id DESC
          LIMIT ${strany.naStranku} OFFSET ${strany.offset}
       `;
     } else if (tab === 'objednavky') {

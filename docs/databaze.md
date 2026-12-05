@@ -29,7 +29,8 @@ Uživatelé systému.
 
 ### `user_access`
 Přístupová matice – kdo vidí kterou sekci systému. Klíče definuje katalog
-v `src/access.js`; chybějící řádek znamená „vidí“.
+v `src/access.js`; chybějící řádek znamená „vidí“, kromě položek s `defaultDeny`
+(Ekonomika lidí, Mzdy, Poptávky → Všechny systémy), ty bez záznamu neplatí.
 
 | Sloupec | Typ | Popis |
 |---|---|---|
@@ -281,7 +282,7 @@ rozběhnutý běh, i kdyby klikli dva operátoři naráz).
 
 ## Poptávky
 
-Účetnictví → Poptávky (migrace 058, `src/poptavky.js`, popis v
+Účetnictví → Poptávky (migrace 058 a 061, `src/poptavky.js`, popis v
 [moduly.md](moduly.md), sekce Poptávky). Do `shops`
 ani `shop_orders` se nesahá: nastavení po e-shopech je ve vlastní tabulce 1:1.
 
@@ -300,7 +301,7 @@ ani `shop_orders` se nesahá: nastavení po e-shopech je ve vlastní tabulce 1:1
 | `udaje` | JSONB | Pole formuláře konkrétního webu `[{klic, popisek, hodnota}]`, jen ke čtení |
 | `zdroj_url`, `souhlas_text`, `souhlas_at` | TEXT, TIMESTAMPTZ | Odkud poptávka přišla (jen http/https) a souhlas, jak ho zákazník viděl |
 | `crm_contact_id`, `crm_company_id` | TEXT → CRM, SET NULL | Kontakt podle e-mailu nebo ručně přiřazený a jeho firma |
-| `vyrizuje` | INT → users, SET NULL | Kdo poptávku vyřizuje |
+| `vyrizuje` | INT → users, SET NULL | Kdo poptávku vyřizuje; nová poptávka systému dostane člověka systému (`shop_poptavky.vyrizuje`). Kdo nevidí všechny systémy, vidí poptávky, které vyřizuje, a poptávky svých systémů |
 | `zhotovitel` | TEXT | U Dílny pletařka |
 | `nabidka_text`, `nabidka_plati_do`, `nabidka_odeslana_at` | TEXT, DATE, TIMESTAMPTZ | Nabídka e-mailem |
 | `poznamka_obsluhy` | TEXT | Interní |
@@ -310,7 +311,7 @@ ani `shop_orders` se nesahá: nastavení po e-shopech je ve vlastní tabulce 1:1
 | `airtable_id` | TEXT | Partial UNIQUE: převzetí z Airtable se při opakování přeskočí |
 | `prijato_at` | TIMESTAMPTZ | Kdy poptávka přišla (u převzatých z Airtable čas založení tam) |
 
-Indexy: `stav`, `shop_id`, `LOWER(email)`, `(prijato_at DESC, id DESC)`, kontakt a firma (partial).
+Indexy: `stav`, `shop_id`, `LOWER(email)`, `(prijato_at DESC, id DESC)`, kontakt a firma (partial), `vyrizuje` (partial, migrace 061: viditelnost se ptá při každém seznamu).
 
 ### `poptavky_polozky`
 Řádky nabídky: `poptavka_id` (CASCADE), `poradi`, `sku`, `nazev`, `pocet` (> 0),
@@ -319,17 +320,25 @@ stejný součet), `poznamka`. Uložení nabídky je přepíše celé (DELETE + I
 
 ### `poptavky_udalosti`
 Historie na detailu: `druh` (`prijata`, `stav`, `nabidka`, `objednavka`,
-`kontakt`, `upozorneni`), `text`, `detail` JSONB, `created_by`, `created_at`.
+`kontakt`, `upozorneni`, `vyrizuje`; poslední z migrace 061 pro změnu, kdo
+poptávku vyřizuje, `detail` = `{z, na}` s id uživatelů), `text`, `detail` JSONB,
+`created_by`, `created_at`.
 
 ### `shop_poptavky`
 Nastavení poptávek e-shopu, 1:1 se `shops` (CASCADE). Řádek nemusí existovat,
 pak platí výchozí hodnoty: `vyrobni_kroky` (FALSE; Dílna TRUE ze seedu),
 `uchovani_mesicu` (12, 1–120), `formular_aktivni`, `formular_klic` (UNIQUE,
 veřejný: stojí v `action` formuláře), `povolene_domeny` TEXT[] (přesné originy
-se schématem), `email_upozorneni` (kam One SEIL pošle poptávku z formuláře).
+se schématem), `email_upozorneni` (kam One SEIL pošle poptávku z formuláře),
+`vyrizuje` (INT → users, SET NULL, migrace 061: člověk systému, dostává nové
+poptávky jako Vyřizuje, vidí všechny poptávky systému a dostává o nich push;
+NULL = nikdo, nepřiřazené poptávky systému vidí jen ten, kdo vidí všechny systémy).
 
 Push: `user_notification_prefs.notify_nova_poptavka` (výchozí TRUE). Přístup:
-klíč `ucetnictvi.poptavky` v `user_access`, seed z `ucetnictvi.objednavky`.
+klíč `ucetnictvi.poptavky` v `user_access`, seed z `ucetnictvi.objednavky`;
+podprávo `ucetnictvi.poptavky-vse` (Všechny systémy, jen správci, bez záznamu
+neplatí), seed migrace 061 pro aktivní správce, kterým nikdo nevypnul
+Poptávky (`ON CONFLICT DO NOTHING`).
 
 ---
 

@@ -721,7 +721,7 @@ export default async function eshopApiRoutes(fastify) {
 
     // Do logu jen identifikátory, nikdy jméno ani e-mail zákazníka.
     request.log.info({ poptavka: p.id, cislo: p.cislo, shop: shop.slug, nova: p.nova }, 'Poptávka z API e-shopu');
-    if (p.nova) pushNovaPoptavka(p, { eshop: shop.name, kdo: data.jmeno || data.firma || data.email || data.telefon, typ: data.typ, log: request.log });
+    if (p.nova) pushNovaPoptavka(sql, p, { shopId: shop.id, eshop: shop.name, kdo: data.jmeno || data.firma || data.email || data.telefon, typ: data.typ, log: request.log });
 
     return reply.code(p.nova ? 201 : 200).send({
       id: p.id, cislo: p.cislo, stav: p.stav, adresa: `/ucetnictvi/poptavky/${p.id}`, upozorneni,

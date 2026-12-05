@@ -39,6 +39,12 @@
   ];
 
   const jmenoKontaktu = k => ((k.first_name || '') + ' ' + (k.last_name || '')).trim() || k.email || 'kontakt';
+  // Kdo nevidí všechny systémy, má seznam zúžený (rozsahPoptavek, src/poptavky.js).
+  const omezeny = typeof vseVidi !== 'undefined' && !vseVidi;
+  const ROZSAH = 'Vidíte poptávky systémů, ke kterým jste přiřazení, a ty, které vyřizujete.';
+  // Nová poptávka z dlaždice systému, kam uživatel nezapisuje: výběr spadne na SEIL.
+  const kVyberu = typeof eshopyKVyberu !== 'undefined' ? eshopyKVyberu : vsechny;
+  const ciziSystem = shop && !kVyberu.some(e => e.id === shop.id) ? shop : null;
   const sloupcu = tab === 'ke-smazani' ? 9 : 8;
 %>
 
@@ -46,6 +52,7 @@
   <div class="page-header-left">
     <h1><%= shop ? 'Poptávky ' + shop.name : 'Poptávky' %></h1>
     <p><%= total.toLocaleString('cs-CZ') %> <%= tvar(total, 'poptávka', 'poptávky', 'poptávek') %><%= maFiltr ? (total >= 2 && total <= 4 ? ' odpovídají filtru' : ' odpovídá filtru') : '' %> na záložce <%= ZALOZKY_POPTAVEK.find(z => z[0] === tab)[1] %></p>
+    <% if (omezeny) { %><p data-rozsah><%= ROZSAH %></p><% } %>
   </div>
   <div class="page-header-akce">
     <button type="button" class="btn btn-primary" data-modal-open="modalNovaPoptavka">
@@ -57,6 +64,9 @@
 
 <% if (smazano) { %>
 <div class="hlaska hlaska-ok" role="status" data-hlaska>Poptávka byla smazána i s přílohami.</div>
+<% } %>
+<% if (typeof presunuto !== 'undefined' && presunuto) { %>
+<div class="hlaska hlaska-ok" role="status" data-hlaska>Uloženo. Poptávku teď vyřizuje někdo jiný nebo patří do systému, ke kterému nejste přiřazení, proto ji v seznamu už nevidíte.</div>
 <% } %>
 <% if (error) { %>
 <div class="hlaska hlaska-chyba" role="alert" data-hlaska>Poptávka se nezaložila: <%= error %></div>
@@ -124,12 +134,17 @@
               <a href="<%= odkaz({ q: '', zdroj: '', kontakt: '', firma: '' }) %>" class="btn btn-outline btn-sm">Zrušit filtr</a>
             <% } else if (tab === 'nove') { %>
               <strong>Žádné nové poptávky</strong>
+              <% if (omezeny) { %>
+              Nové poptávky sem chodí ze systémů, ke kterým jste přiřazení (Nastavení → Eshopy → Poptávky), a od toho, kdo vám poptávku předá. Ručně je zapíšete tlačítkem Nová poptávka.
+              <% } else { %>
               Nové poptávky sem chodí z e-shopů a z formulářů na webu, ručně je zapíšete tlačítkem Nová poptávka.
+              <% } %>
             <% } else if (tab === 'ke-smazani') { %>
               <strong>Nic ke smazání</strong>
               Poptávka sem přijde, až jí uplyne lhůta uchování.
             <% } else { %>
               <strong>Tady zatím nic není</strong>
+              <% if (omezeny) { %><%= ROZSAH %><% } %>
             <% } %>
           </div>
         </td></tr>
@@ -170,10 +185,14 @@
             <label class="form-label" for="npEshop">E-shop</label>
             <select name="eshop" id="npEshop" class="form-select">
               <option value="">SEIL (bez e-shopu)</option>
-              <% vsechny.forEach(function (e) { %>
+              <%# Jen systémy, kam ji uživatel smí zapsat (kdo nevidí všechny, má svoje). %>
+              <% kVyberu.forEach(function (e) { %>
               <option value="<%= e.id %>" <%= shop && shop.id === e.id ? 'selected' : '' %>><%= e.name %><%= e.active ? '' : ' (neaktivní)' %></option>
               <% }) %>
             </select>
+            <% if (ciziSystem) { %>
+            <small class="form-hint" data-cizi-system>Do systému <%= ciziSystem.name %> poptávku zapsat nemůžete, nejste k němu přiřazení.<%= kVyberu.length ? ' Vyberte svůj systém, jinak bude poptávka v SEIL.' : ' Poptávka bude v SEIL (bez e-shopu).' %></small>
+            <% } %>
           </div>
           <div class="form-group">
             <label class="form-label" for="npTyp">Typ</label>

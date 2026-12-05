@@ -51,7 +51,7 @@ const SLOUPCE = {
   identita:  ['email_from_name', 'email_from_address', 'email_reply_to', 'support_email', 'support_phone', 'support_phone_link',
               'tagline', 'claim', 'logo_mark_url', 'logo_wordmark_url', 'color_primary', 'color_primary_dark', 'color_primary_light', 'color_on_primary_soft'],
   expedice:  ['warehouse_email', 'warehouse_email_bcc', 'warehouse_dispatch_since', 'warehouse_dispatch_days', 'warehouse_dispatch_time'],
-  poptavky:  ['vyrobni_kroky', 'uchovani_mesicu', 'formular_aktivni', 'povolene_domeny', 'email_upozorneni'],
+  poptavky:  ['vyrizuje', 'vyrobni_kroky', 'uchovani_mesicu', 'formular_aktivni', 'povolene_domeny', 'email_upozorneni'],
   marketing: ['marketing_margin_pct', 'marketing_pno_alert_pct'],
   rady:      ['name_3', 'format_3', 'dalsi_3'],
 };
@@ -134,6 +134,36 @@ test('poptávky: hodnoty jako text, adresa formuláře s ukázkou, klíč mimo f
   assert.match(bezKlice, /<div class="pole-hodnota">Bez e-mailu<\/div>/);
   assert.ok(bezKlice.includes('>Vygenerovat klíč</button>'));
   assert.ok(!bezKlice.includes('onsubmit="return confirm(\'Obnovit klíč'), 'první klíč se nepotvrzuje');
+});
+
+test('poptávky: kdo je vyřizuje, výběr s vysvětlením a hláška po výměně člověka', async () => {
+  const lide = [
+    { id: 11, public_id: 'pub-a', first_name: 'Jana', last_name: 'Aktivní', email: 'a@example.invalid', is_active: true, muzeVyrizovat: true },
+    { id: 12, public_id: 'pub-n', first_name: 'Petr', last_name: 'Neaktivní', email: 'n@example.invalid', is_active: false, muzeVyrizovat: false },
+    { id: 13, public_id: 'pub-b', first_name: 'Eva', last_name: 'Bezprava', email: 'b@example.invalid', is_active: true, muzeVyrizovat: false },
+  ];
+  const nastaveni = { vyrobni_kroky: false, uchovani_mesicu: 12, formular_aktivni: false, formular_klic: null, povolene_domeny: [], email_upozorneni: '' };
+  const s = (vyrizuje, prepis = {}) => vykresli('poptavky', { lidePoptavek: lide, poptavkyNastaveni: { ...nastaveni, vyrizuje }, adresaFormulare: '', ...prepis });
+
+  assert.match(await s(null), /Nikdo: nepřiřazené poptávky systému vidí jen ten, kdo má v Přístupech Všechny systémy/);
+  const neaktivni = await s(12, { rezimUprav: true });
+  assert.ok(neaktivni.includes('>Petr Neaktivní (neaktivní)</option>'), 'volba ve výběru s vysvětlením');
+  assert.ok(neaktivni.includes('>Eva Bezprava (bez práva Poptávky)</option>'));
+  assert.match(neaktivni, /Petr Neaktivní \(neaktivní\): nové poptávky nedostane, systém je jako bez člověka/);
+  assert.match(await s(13), /Eva Bezprava \(bez práva Poptávky\): nové poptávky nedostane/);
+  assert.doesNotMatch(await s(11), /nové poptávky nedostane|Nikdo:/, 'člověk, který vyřizovat může, bez vysvětlení');
+
+  const hlaska = async (vyrizuje, n) => (/<div data-hlaska class="hlaska hlaska-ok jen-zobrazeni"[^>]*>\s*([^<]*?)\s*<\/div>/
+    .exec(await s(vyrizuje, { prevedenoPoptavek: n })) || [])[1];
+  assert.equal(await hlaska(11, 1), 'Člověk, který poptávky vyřizuje, se změnil: 1 poptávku teď vyřizuje Jana Aktivní.');
+  assert.equal(await hlaska(11, 3), 'Člověk, který poptávky vyřizuje, se změnil: 3 poptávky teď vyřizuje Jana Aktivní.');
+  assert.equal(await hlaska(11, 5), 'Člověk, který poptávky vyřizuje, se změnil: 5 poptávek teď vyřizuje Jana Aktivní.');
+  assert.equal(await hlaska(null, 1),
+    'Člověk, který poptávky vyřizuje, se změnil: 1 poptávku teď nikdo nevyřizuje, vidí ji jen ten, kdo má v Přístupech Všechny systémy.');
+  assert.equal(await hlaska(null, 4),
+    'Člověk, který poptávky vyřizuje, se změnil: 4 poptávky teď nikdo nevyřizuje, vidí je jen ten, kdo má v Přístupech Všechny systémy.');
+  assert.equal(await hlaska(11, 0), 'Člověk, který poptávky vyřizuje, se změnil.');
+  assert.equal(await hlaska(11, null), undefined, 'bez výměny žádná hláška');
 });
 
 test('poptávky: chybová hláška podle kódu a upozornění na nový klíč', async () => {

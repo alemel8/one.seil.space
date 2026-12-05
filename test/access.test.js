@@ -7,7 +7,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import {
-  ACCESS_SECTIONS, ACCESS_ITEMS, ACCESS_KEYS,
+  ACCESS_SECTIONS, ACCESS_ITEMS, ACCESS_SUBITEMS, ACCESS_KEYS,
   accessItem, isAllowed, visibleItems, visibleSections, matchAccessItem,
 } from '../src/access.js';
 
@@ -71,6 +71,33 @@ describe('vyhodnocení práv', () => {
 
     // A role je pořád tvrdší než matice
     assert.equal(isAllowed(uzivatel({ 'lide.mzdy': true }), 'lide.mzdy'), false);
+  });
+
+  test('podpráva platí jen se svou položkou, jen pro správce a jen vědomě zaškrtnutá', () => {
+    const vse = 'ucetnictvi.poptavky-vse';
+    // Všechny systémy (jednatel): bez uloženého záznamu je nemá ani správce.
+    assert.equal(isAllowed(spravce(), vse), false);
+    assert.equal(isAllowed(spravce({ [vse]: true }), vse), true);
+    assert.equal(isAllowed(spravce({ [vse]: false }), vse), false);
+    // Bez Poptávek nic nerozšiřuje.
+    assert.equal(isAllowed(spravce({ [vse]: true, 'ucetnictvi.poptavky': false }), vse), false);
+    // Role je tvrdší než matice: člen týmu ani zaškrtnutím.
+    assert.equal(isAllowed(uzivatel({ [vse]: true }), vse), false);
+    // Podpráva nebere nadřazené položce nic.
+    assert.equal(isAllowed(uzivatel(), 'ucetnictvi.poptavky'), true);
+
+    // Syrový objekt z ACCESS_SECTIONS nenese položku nad sebou ani sekci;
+    // isAllowed ho dohledá podle klíče, jinak by kontrolu položky a role přeskočil.
+    const surove = ACCESS_SECTIONS.find(s => s.key === 'ucetnictvi').items
+      .find(i => i.key === 'ucetnictvi.poptavky').podprava[0];
+    assert.equal(surove.parent, undefined);
+    assert.equal(isAllowed(spravce({ [vse]: true, 'ucetnictvi.poptavky': false }), surove), false, 'bez Poptávek');
+    assert.equal(isAllowed(spravce({ [vse]: true }), surove), true);
+    const nastaveni = ACCESS_SECTIONS.find(s => s.key === 'nastaveni');
+    const polozkaNastaveni = nastaveni.items.find(i => !i.adminOnly);
+    assert.ok(nastaveni.adminOnly && polozkaNastaveni && polozkaNastaveni.section === undefined,
+      'položka Nastavení bez vlastního adminOnly, sekci nese jen katalog');
+    assert.equal(isAllowed(uzivatel({ [polozkaNastaveni.key]: true }), polozkaNastaveni), false, 'role sekce platí i pro syrový objekt');
   });
 
   test('nepřihlášený nevidí nic, neznámý klíč neomezuje', () => {
@@ -160,5 +187,33 @@ describe('mapování URL na položku katalogu', () => {
   test('accessItem vrací položku i sekci', () => {
     assert.equal(accessItem('crm.kontakty').section.label, 'CRM');
     assert.equal(accessItem('nesmysl'), null);
+  });
+});
+
+describe('podpráva', () => {
+  test('má klíč v matici, rodiče i sekci, ale žádnou cestu', () => {
+    assert.ok(ACCESS_SUBITEMS.length >= 1);
+    for (const sub of ACCESS_SUBITEMS) {
+      assert.ok(ACCESS_KEYS.includes(sub.key), `${sub.key} se ukládá v matici`);
+      assert.ok(!ACCESS_ITEMS.some(i => i.key === sub.key), `${sub.key} není položka menu ani strážce`);
+      assert.match(sub.key, /^[a-z-]+\.[a-z0-9-]+$/);
+      assert.ok(sub.key.startsWith(sub.parent.key), `${sub.key} navazuje na ${sub.parent.key}`);
+      assert.equal(sub.section, sub.parent.section);
+      assert.equal(sub.path, undefined, 'podpráva nerozhoduje o adrese');
+      assert.ok(sub.label);
+      assert.equal(accessItem(sub.key).parent.key, sub.parent.key);
+      // Bez defaultDeny by ji dostal každý, kdo nemá uložený záznam.
+      assert.equal(sub.defaultDeny, true, `${sub.key} se zaškrtává vědomě`);
+    }
+  });
+
+  test('adresa poptávky dál patří Poptávkám, ne podprávu', () => {
+    assert.equal(matchAccessItem('/ucetnictvi/poptavky/abc')?.key, 'ucetnictvi.poptavky');
+  });
+
+  test('podpráva není v menu ani mezi viditelnými položkami', () => {
+    const vse = { 'ucetnictvi.poptavky-vse': true };
+    const klice = visibleSections(spravce(vse)).flatMap(s => s.items.map(i => i.key));
+    assert.ok(!klice.includes('ucetnictvi.poptavky-vse'));
   });
 });

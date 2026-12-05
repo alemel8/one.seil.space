@@ -32,6 +32,8 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
     sql = postgres(lokalniDatabaze(), { max: 2, onnotice: () => {} });
     await serverBezi();
     [f.admin] = await sql`INSERT INTO users (email, password_hash, first_name, last_name, is_admin) VALUES (${`kolo-admin-${r}@example.invalid`}, 'x', 'Kolo', ${`Správce ${r}`}, TRUE) RETURNING id`;
+    // Všechny systémy jako současní správci při nasazení (migrace 061).
+    await sql`INSERT INTO user_access (user_id, access_key, allowed) VALUES (${f.admin.id}, 'ucetnictvi.poptavky-vse', TRUE)`;
     session = await prihlas(sql, f.admin.id);
     [f.clen] = await sql`INSERT INTO users (email, password_hash, first_name, last_name, title, phone, position, bio, address, city, zip, country, bank_account, bank_name, iban, is_admin, is_active)
       VALUES (${`kolo-clen-${r}@example.invalid`}, 'x', 'Jmeno', 'Prijmeni', 'Ing.', '+420 777 000 111', 'Pozice', ${'Bio 1\nBio 2'}, 'Ulice 1', 'Mesto', '602 00', 'Slovensko', '111/0100', 'Banka', 'CZ65', FALSE, TRUE) RETURNING id, public_id`;
@@ -39,8 +41,9 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
       VALUES (${`kolo-clen2-${r}@example.invalid`}, 'x', 'Spravce', 'Neaktivni', '', TRUE, FALSE) RETURNING id, public_id`;
     [f.shop] = await sql`INSERT INTO shops (slug, name, url, active, email_from_name, email_from_address, email_reply_to, support_email, support_phone, support_phone_link, tagline, claim, logo_mark_url, logo_wordmark_url, color_primary, color_primary_dark, color_primary_light, color_on_primary_soft, warehouse_email, warehouse_email_bcc, warehouse_dispatch_since, marketing_margin_pct, marketing_pno_alert_pct)
       VALUES (${`kolo-${r}`}, ${`Kolo ${r}`}, 'https://kolo.example.invalid', TRUE, 'Od', 'od@kolo.example.invalid', 'rep@kolo.example.invalid', 'sup@kolo.example.invalid', '+420 1', 'tel:1', 'Tag', 'Claim', 'https://kolo.example.invalid/m.png', 'https://kolo.example.invalid/w.png', '#111111', '#222222', '#333333', '#444444', 'sklad@kolo.example.invalid', 'kopie@kolo.example.invalid', '2026-03-05', 33.33, 12.5) RETURNING id`;
-    await sql`INSERT INTO shop_poptavky (shop_id, vyrobni_kroky, uchovani_mesicu, formular_aktivni, formular_klic, povolene_domeny, email_upozorneni)
-      VALUES (${f.shop.id}, TRUE, 18, TRUE, ${`kolo-klic-${r}-0000000000`}, ${['https://kolo.example.invalid', 'http://kolo.example.invalid']}, 'pop@kolo.example.invalid')`;
+    // Člověk systému je neaktivní správce: výběr ho musí nabídnout, jinak by ho Uložit beze změny vymazal.
+    await sql`INSERT INTO shop_poptavky (shop_id, vyrobni_kroky, uchovani_mesicu, formular_aktivni, formular_klic, povolene_domeny, email_upozorneni, vyrizuje)
+      VALUES (${f.shop.id}, TRUE, 18, TRUE, ${`kolo-klic-${r}-0000000000`}, ${['https://kolo.example.invalid', 'http://kolo.example.invalid']}, 'pop@kolo.example.invalid', ${f.clen2.id})`;
     [f.shop2] = await sql`INSERT INTO shops (slug, name, url, active, email_from_name, email_from_address) VALUES (${`kolo2-${r}`}, ${`Kolo2 ${r}`}, 'https://kolo2.example.invalid', FALSE, 'Od', 'od2@kolo.example.invalid') RETURNING id`;
     f.firma = `kolof${r}`; f.firma2 = `kolog${r}`; f.kontakt = `kolok${r}`; f.projekt = `kolop${r}`; f.item = `koloi${r}`; f.fak = `kolofak${r}`; f.fak2 = `kolofag${r}`;
     await sql`INSERT INTO crm_companies (id, name, company_type, ico, dic, country, city, zip, address, email, phone, website, notes, legal_form, founded_date, registration_info, company_status)
