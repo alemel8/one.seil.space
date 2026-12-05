@@ -553,7 +553,7 @@ export async function dataMarketingu(sql, query = {}, ted = new Date()) {
       dodavatel: f.supplier, platform: f.platform, popis: PLATFORMA_POPIS[f.platform] ?? f.platform,
       eshop: f.eshopId == null ? null : slugEshopu.get(f.eshopId) ?? null,
       podily: (f.podily ?? []).map(x => ({ eshop: slugEshopu.get(x.eshopId) ?? null, podil: x.podil })),
-      rozpocet: f.rozpocet, podil: f.podil,
+      rozpocet: f.rozpocet, bezEshopu: f.bezEshopu ?? null, podil: f.podil,
       duzp: f.duzp, mesic: f.mesic, mena: f.currency || 'CZK',
       zaklad: f.zaklad == null ? null : zaokrouhli2(f.zaklad), zakladMena: zaokrouhli2(f.zaklad_mena),
       zakladCely: f.zakladCely == null ? null : zaokrouhli2(f.zakladCely),
@@ -640,7 +640,7 @@ export async function dataMarketingu(sql, query = {}, ted = new Date()) {
       kontrola: zaokrouhli2(polozkyFaktur.filter(f => f.stav === 'api' || f.stav === 'rucne').reduce((s, f) => s + (f.zaklad || 0), 0)),
       // Jen v součtu všech e-shopů: víc e-shopů a žádný náklad z API k rozpočítání.
       nepriradene: polozkyFaktur.filter(f => !f.podily.length).length,
-      rozpoctene: polozkyFaktur.filter(f => f.rozpocet).length,
+      rozpoctene: polozkyFaktur.filter(f => f.rozpocet === 'mesic' || f.rozpocet === 'historie').length,
     },
     mesice: radkyMesicu,
     varovani,

@@ -7,7 +7,8 @@
 // a ručním nákladem Heureky a kontroluje tržby bez DPH, PNO, kanály a marži
 // v datech přehledu (/api/marketing/prehled; stránka je jen rámec, čísla
 // kreslí public/js/domov.js). Náklady z přijatých faktur hlídá samostatný
-// blok v roce 2019, kde jiná data nejsou. Mazání ručního nákladu cizího
+// blok v letech 2018 a 2019, kde jiná data nejsou (rozpočítání víc e-shopům,
+// shoda částky, vznik e-shopu). Mazání ručního nákladu cizího
 // e-shopu nesmí projít, nesprávce bez práva v matici dostane 403.
 //
 // Jede proti běžícímu serveru a testovací databázi; přihlášení obchází
@@ -271,6 +272,9 @@ describe('sekce Marketing', { skip: !DATABASE_URL && 'bez DATABASE_URL' }, () =>
     };
 
     before(async () => {
+      // Testovací e-shop funguje od roku 2019 (faktury z doby před vznikem
+      // e-shopu mu nepatří), druhý e-shop až od prvních dat z API v květnu.
+      await sql`UPDATE shops SET created_at = '2019-01-01 12:00+01' WHERE id = ${ctx.shop.id}`;
       ctx.fHeureka = await faktura({ supplier: 'Heureka Group a.s.', supplier_ico: '07822774', supplier_dic: 'CZ07822774', duzp: '2019-03-31', amount: 3100, vat_amount: 651 });
       ctx.fSeznam = await faktura({ supplier: 'Seznam.cz, a.s.', supplier_ico: '26168685', supplier_dic: 'CZ26168685', duzp: '2019-04-30', amount: 350, vat_amount: 73.5 });
       ctx.fCloud = await faktura({ supplier: 'Google Cloud EMEA Limited', supplier_dic: 'IE3668997OH', duzp: '2019-03-15', amount: 999 });
@@ -293,6 +297,16 @@ describe('sekce Marketing', { skip: !DATABASE_URL && 'bez DATABASE_URL' }, () =>
         VALUES (${ctx.shop.id}, 'google_ads', '2019-05-10', '', '', 100, 10),
                (${druhy.id}, 'google_ads', '2019-05-12', '', '', 300, 30)`;
       ctx.fGoogle = await faktura({ supplier: 'Google Ireland Limited', supplier_dic: 'IE6388047V', duzp: '2019-05-31', amount: 1000 });
+
+      // Červen: Google fakturuje každý účet zvlášť, faktura = náklad druhého e-shopu.
+      await sql`
+        INSERT INTO marketing_daily_stats (shop_id, platform, date, segment_kind, segment, cost, clicks)
+        VALUES (${ctx.shop.id}, 'google_ads', '2019-06-10', '', '', 50, 5),
+               (${druhy.id}, 'google_ads', '2019-06-12', '', '', 2000, 200)`;
+      ctx.fGoogleCerven = await faktura({ supplier: 'Google Ireland Limited', supplier_dic: 'IE6388047V', duzp: '2019-06-30', amount: 1990 });
+      // Únor: druhý e-shop ještě nefungoval. Prosinec 2018: nefungoval žádný.
+      ctx.fGoogleUnor = await faktura({ supplier: 'Google Ireland Limited', supplier_dic: 'IE6388047V', duzp: '2019-02-28', amount: 400 });
+      ctx.fHeurekaDrive = await faktura({ supplier: 'Heureka Group a.s.', supplier_ico: '07822774', duzp: '2018-12-31', amount: 600 });
     });
 
     test('Heureka se počítá, Seznam s daty z API jen kontroluje, jiné a stornované faktury ne', async () => {
@@ -300,6 +314,7 @@ describe('sekce Marketing', { skip: !DATABASE_URL && 'bez DATABASE_URL' }, () =>
       const f = Object.fromEntries(d.faktury.polozky.map(x => [x.id, x]));
 
       assert.equal(f[ctx.fHeureka]?.stav, 'zapocteno');
+      assert.equal(f[ctx.fHeureka].eshop, ctx.shop.slug, 'Heureku používá jen testovací e-shop (ruční náklad)');
       assert.equal(f[ctx.fHeureka].zaklad, 3100, 'základ bez DPH');
       assert.equal(f[ctx.fHeureka].vObdobi, 3100, 'celý měsíc DUZP v období');
       assert.equal(f[ctx.fHeureka].mesic, '2019-03');
@@ -353,6 +368,42 @@ describe('sekce Marketing', { skip: !DATABASE_URL && 'bez DATABASE_URL' }, () =>
         assert.deepEqual([radek?.api, radek?.faktury, radek?.rozdil], [api, 1000 * podil, 1000 * podil - api], `${eshop.slug}: fakturováno proti API`);
         assert.equal(d.souhrn.nakladyFaktury, 0, 'kontrolní faktura se nepočítá');
       }
+    });
+
+    test('shoda částky: faktura patří celá e-shopu, jehož náklad z API odpovídá', async () => {
+      const CERVEN = 'obdobi=vlastni&od=2019-06-01&do=2019-06-30';
+      const vse = (await data(CERVEN)).faktury.polozky.find(x => x.id === ctx.fGoogleCerven);
+      assert.equal(vse?.eshop, ctx.shop2.slug, '1 990 proti 2 000 z API je v toleranci 2 %');
+      assert.equal(vse.rozpocet, 'castka');
+      assert.deepEqual(vse.podily, [{ eshop: ctx.shop2.slug, podil: 1 }]);
+      assert.equal(vse.stav, 'api');
+
+      const druhy = await data(`eshop=${encodeURIComponent(ctx.shop2.slug)}&${CERVEN}`);
+      assert.equal(druhy.faktury.polozky.find(x => x.id === ctx.fGoogleCerven)?.zaklad, 1990, 'celá');
+      const prvni = await data(`eshop=${encodeURIComponent(ctx.shop.slug)}&${CERVEN}`);
+      assert.ok(!prvni.faktury.polozky.some(x => x.id === ctx.fGoogleCerven), 'druhý e-shop fakturu nevidí');
+    });
+
+    test('vznik e-shopu: před ním faktura e-shopu nepatří', async () => {
+      // Únor: Google používají oba e-shopy, fungoval jen první (založení).
+      const unor = (await data('obdobi=vlastni&od=2019-02-01&do=2019-02-28')).faktury.polozky.find(x => x.id === ctx.fGoogleUnor);
+      assert.equal(unor?.eshop, ctx.shop.slug);
+      assert.equal(unor.rozpocet, null, 'jediný fungující e-shop, nic se nerozpočítává');
+      assert.equal(unor.stav, 'zapocteno');
+
+      // Prosinec 2018: nefungoval žádný, faktura je jen v součtu.
+      const PROSINEC = 'obdobi=vlastni&od=2018-12-01&do=2018-12-31';
+      const vse = await data(PROSINEC);
+      const drive = vse.faktury.polozky.find(x => x.id === ctx.fHeurekaDrive);
+      assert.equal(drive?.eshop, null);
+      assert.deepEqual(drive.podily, []);
+      assert.equal(drive.bezEshopu, 'pred-vznikem');
+      assert.equal(drive.stav, 'zapocteno');
+      assert.equal(vse.souhrn.nakladyFaktury, 600, 've výběru všech e-shopů se počítá');
+      assert.equal(vse.faktury.nepriradene, 1);
+      const jeden = await data(`eshop=${encodeURIComponent(ctx.shop.slug)}&${PROSINEC}`);
+      assert.ok(!jeden.faktury.polozky.some(x => x.id === ctx.fHeurekaDrive), 'e-shop ji nevidí');
+      assert.equal(jeden.souhrn.nakladyFaktury, 0);
     });
   });
 

@@ -1573,6 +1573,12 @@
     mesic: 'podle nákladů z API v měsíci DUZP',
     historie: 'podle nákladů z API za celou dobu (měsíc DUZP data z API nemá)',
   };
+  // Proč faktura nepatří žádnému e-shopu (src/marketing/faktury.js).
+  const BEZ_ESHOPU = {
+    nikdo: 'Platformu nepoužívá žádný aktivní e-shop',
+    'pred-vznikem': 'V měsíci DUZP ještě nefungoval žádný e-shop, který platformu používá',
+    'bez-api': 'Platformu používá víc e-shopů a žádný z nich nemá náklady z API, podle kterých by se faktura rozpočítala',
+  };
 
   function renderNaklady(M, sp) {
     const S = M.souhrn;
@@ -1607,11 +1613,15 @@
     const tabulkaFaktur = $('[data-mk-faktury]');
     const sOdkazy = tabulkaFaktur && tabulkaFaktur.hasAttribute('data-odkazy');
     const nazevEshopu = (slug) => (M.eshopy.find(e => e.slug === slug) || {}).nazev || slug || '?';
-    // Faktura víc e-shopů je rozpočtená podle jejich nákladů z API.
+    // Faktura víc e-shopů patří tomu, jehož náklad z API odpovídá částce,
+    // jinak je rozpočtená podle jejich nákladů z API.
     const eshopFaktury = (f) => {
-      if (f.eshop) return bunka('td', nazevEshopu(f.eshop));
+      if (f.eshop) {
+        return bunka('td', nazevEshopu(f.eshop), null,
+          f.rozpocet === 'castka' ? 'Platformu používá víc e-shopů, částka faktury odpovídá nákladu z API tohoto e-shopu v měsíci DUZP' : null);
+      }
       if (!f.podily.length) {
-        return bunka('td', 'jen v součtu', 'sekundarni', 'Platformu používá víc e-shopů a žádný z nich nemá náklady z API, podle kterých by se faktura rozpočítala');
+        return bunka('td', 'jen v součtu', 'sekundarni', `${BEZ_ESHOPU[f.bezEshopu] || BEZ_ESHOPU['bez-api']}: faktura se počítá jen do součtu všech e-shopů`);
       }
       const rozpis = `${f.podily.map(p => `${nazevEshopu(p.eshop)} ${pct1(p.podil * 100)}`).join(' · ')} – ${ROZPOCET_FAKTURY[f.rozpocet] || ''}`;
       return M.eshop ? bunka('td', `podíl ${pct1(f.podil * 100)}`, null, rozpis) : bunka('td', 'rozpočteno', null, rozpis);
