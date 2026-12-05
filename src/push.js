@@ -68,26 +68,28 @@ const PREFERENCE = { nova_poptavka: 'notify_nova_poptavka' };
  * Notifikace jen aktivním uživatelům, kteří smějí na `pravo` (matice přístupů,
  * stejné pravidlo jako strážce rout v src/access.js) a mají zapnutou preferenci
  * `pref`. `krome` je id uživatele, který akci udělal sám (ruční poptávka)
- * a upozornění nepotřebuje. Na rozdíl od sendPushToAll nepošle nic tomu, kdo
- * by po kliknutí na notifikaci dostal „Přístup odepřen“ – a hlavně mu do
- * telefonu nepošle jméno zákazníka.
+ * a upozornění nepotřebuje. `vyber` zúží příjemce dál (poptávka jde jen
+ * člověku jejího systému, src/poptavky.js); dostává řádek s id, is_admin
+ * a access. Na rozdíl od sendPushToAll nepošle nic tomu, kdo by po kliknutí
+ * na notifikaci dostal „Přístup odepřen“ – a hlavně mu do telefonu nepošle
+ * jméno zákazníka.
  */
-export async function sendPushOpravnenym({ pravo, pref, krome = null }, payload) {
+export async function sendPushOpravnenym({ pravo, pref, krome = null, vyber = null }, payload) {
   ensureConfigured();
   if (!configured) return { odeslano: 0, selhalo: 0, duvod: 'nejsou nastavené VAPID klíče' };
 
   const sql = getDb();
-  const ids = await prijemciPushe(sql, { pravo, pref, krome });
+  const ids = await prijemciPushe(sql, { pravo, pref, krome, vyber });
   if (!ids.length) {
-    return { odeslano: 0, selhalo: 0, duvod: `nikdo s právem „${pravo}“ a zapnutým typem nemá registrované zařízení` };
+    return { odeslano: 0, selhalo: 0, duvod: `nikdo z příjemců (právo „${pravo}“) nemá zapnutý typ a registrované zařízení` };
   }
 
   const subs = await sql`SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ANY(${ids})`;
   return odesli(sql, subs, payload);
 }
 
-/** Id uživatelů pro sendPushOpravnenym: aktivní, s právem, se zapnutým typem a se zařízením. */
-export async function prijemciPushe(sql, { pravo, pref, krome = null }) {
+/** Id uživatelů pro sendPushOpravnenym: aktivní, s právem, vybraní, se zapnutým typem a se zařízením. */
+export async function prijemciPushe(sql, { pravo, pref, krome = null, vyber = null }) {
   const sloupec = PREFERENCE[pref];
   if (!sloupec) throw new Error(`Neznámá preference notifikace: ${pref}`);
   const lide = await sql`
@@ -101,7 +103,7 @@ export async function prijemciPushe(sql, { pravo, pref, krome = null }) {
        AND COALESCE(p.${sql(sloupec)}, TRUE)
        AND EXISTS (SELECT 1 FROM push_subscriptions ps WHERE ps.user_id = u.id)
   `;
-  return lide.filter(u => isAllowed(u, pravo)).map(u => u.id);
+  return lide.filter(u => isAllowed(u, pravo) && (!vyber || vyber(u))).map(u => u.id);
 }
 
 /**

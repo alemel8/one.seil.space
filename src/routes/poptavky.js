@@ -6,14 +6,15 @@
 // sdílí ho API e-shopů, veřejný formulář statických stránek i import
 // z Airtable. Tady je jen to, co patří k obrazovkám administrace.
 //
-// Právo hlídá strážce matice podle cesty (ucetnictvi.poptavky), routa
-// sama nic nekontroluje. Výjimky: hledání kontaktu v CRM (jména a e-maily
-// kontaktů ukáže jen tomu, kdo smí do CRM) a převod na objednávku (jen
-// s právem k Přijatým objednávkám).
+// Právo na sekci hlídá strážce matice podle cesty (ucetnictvi.poptavky).
+// Které poptávky kdo vidí, hlídá tenhle plugin: seznam jen s rozsahem
+// uživatele (rozsahPoptavek v src/poptavky.js) a každá routa s :id přes
+// preHandler níž, poptávku mimo rozsah ohlásí jako nenalezenou. Navíc:
+// hledání kontaktu v CRM (jména a e-maily kontaktů ukáže jen tomu, kdo smí
+// do CRM) a převod na objednávku (jen s právem k Přijatým objednávkám).
 
 import { randomBytes } from 'node:crypto';
 import { getDb } from '../db.js';
-import { isAllowed } from '../access.js';
 import { addAttachment, removeAttachment, deleteAttachment, markMissingFiles } from '../attachments.js';
 import { rezimUprav } from '../upravy.js';
 import { jenDatum, prazskeDatum } from '../prazsky-cas.js';
@@ -26,6 +27,7 @@ import {
   stavyProEshop, jeStav, popisStavu, normalizujPoptavku, zalozPoptavku, zapisRadky, zapisUdalost, pushNovaPoptavka,
   poctyZalozek, poptavkyPrehled, souhrnyEshopu, poptavkaDetail, soucetRadku, kontaktPodleEmailu,
   radek, typSouboru,
+  vidiVsechnyPoptavky, rozsahPoptavek, poptavkaViditelna, lideProPoptavky, jmenoVyrizujiciho,
 } from '../poptavky.js';
 import { PREKAZKY_NABIDKY, nahledNabidky, odeslatNabidku, odesilatelNabidky, prekazkaNabidky } from '../poptavky-nabidka.js';
 import {
@@ -55,8 +57,9 @@ const CHYBY = {
   budoucnost: 'Poptávka nemůže být přijatá v budoucnosti.',
   smazatPo: 'Vyplňte, do kdy se má poptávka smazat. Bez data by nikdy nepřišla na řadu.',
   eshop: 'Vybraný e-shop už neexistuje.',
+  eshopCizi: 'Poptávku jde dát jen do systému, ke kterému jste přiřazení, nebo do SEIL bez e-shopu.',
   stav: 'Neznámý stav poptávky.',
-  vyrizuje: 'Vybraný člověk už v systému není.',
+  vyrizuje: 'Vybraný člověk poptávky vyřizovat nemůže: není aktivní nebo nemá přístup k Poptávkám.',
   polozky: 'Řádek nabídky musí mít počet 1 až 100 000 a cenu v celých korunách (nejvýš 10 000 000).',
   polozek: 'Nabídka může mít nejvýš 200 řádků.',
   soucet: 'Součet nabídky nesmí být záporný.',
@@ -169,31 +172,28 @@ export function eshopLzeMenit(p) {
 export default async function poptavkyRoutes(fastify) {
   const sql = getDb();
 
-  /** Všechny e-shopy se vzhledem a s tím, jestli poptávky mají nebo přijímají. */
-  async function vsechnyEshopy() {
+  /**
+   * Všechny e-shopy se vzhledem a s tím, jestli poptávky přijímají, jestli
+   * má uživatel nějakou z nich vidět (ma_poptavky jen v jeho rozsahu) a kdo
+   * je k systému přiřazený (vyrizuje_systemu).
+   */
+  async function vsechnyEshopy(user) {
     const radky = await sql`
       SELECT s.id, s.slug, s.name, s.url, s.active, s.logo_mark_url, s.color_primary,
-             (sp.shop_id IS NOT NULL) AS ma_nastaveni,
-             EXISTS (SELECT 1 FROM poptavky p WHERE p.shop_id = s.id) AS ma_poptavky
+             (sp.shop_id IS NOT NULL) AS ma_nastaveni, sp.vyrizuje AS vyrizuje_systemu,
+             EXISTS (SELECT 1 FROM poptavky p WHERE p.shop_id = s.id AND ${rozsahPoptavek(sql, user)}) AS ma_poptavky
         FROM shops s LEFT JOIN shop_poptavky sp ON sp.shop_id = s.id
        ORDER BY s.id
     `;
     return radky.map(sVzhledem);
   }
 
-  // Kdo může poptávku vyřizovat: aktivní lidé s právem na Poptávky a k tomu
-  // ten, kdo ji vyřizuje teď (i bez práva, jinak by ho výběr potichu přepsal).
-  async function lideKVyberu(vyrizujeId = null) {
-    const lide = await sql`
-      SELECT u.id, u.public_id, u.first_name, u.last_name, u.email, u.is_active, u.is_admin,
-             COALESCE((SELECT jsonb_object_agg(a.access_key, a.allowed)
-                         FROM user_access a WHERE a.user_id = u.id), '{}'::jsonb) AS access
-        FROM users u
-       WHERE u.is_active OR u.id = ${vyrizujeId}
-       ORDER BY u.last_name, u.first_name, u.id
-    `;
-    return lide.filter(u => u.id === vyrizujeId || (u.is_active && isAllowed(u, 'ucetnictvi.poptavky')));
-  }
+  /** Do kterých systémů smí uživatel poptávku zapsat nebo přesunout: všechny, nebo ty svoje. */
+  const eshopyUzivatele = (user, vsechny) =>
+    vidiVsechnyPoptavky(user) ? vsechny : vsechny.filter(e => e.vyrizuje_systemu === user.id);
+
+  // Kdo může poptávku vyřizovat (src/poptavky.js, stejný výběr jako člověk systému v nastavení e-shopu).
+  const lideKVyberu = (vyrizujeId = null) => lideProPoptavky(sql, vyrizujeId);
 
   async function nactiFormular(request) {
     if (!request.isMultipart()) return { fields: request.body || {}, soubory: [] };
@@ -210,14 +210,31 @@ export default async function poptavkyRoutes(fastify) {
     return { fields, soubory };
   }
 
-  /** E-shop z formuláře: '' = bez e-shopu (SEIL). Vrací { shopId } nebo { chyba }. */
-  async function eshopZFormulare(hodnota) {
+  /**
+   * E-shop z formuláře: '' = bez e-shopu (SEIL). `povolene` jsou id systémů,
+   * do kterých smí uživatel poptávku dát (null = všechny). Vrací { shopId }
+   * nebo { chyba }.
+   */
+  async function eshopZFormulare(hodnota, povolene = null) {
     const v = parametr(hodnota);
     if (!v) return { shopId: null };
     if (!/^\d{1,9}$/.test(v)) return { chyba: 'eshop' };
     const [s] = await sql`SELECT id, name FROM shops WHERE id = ${Number(v)}`;
-    return s ? { shopId: s.id, nazev: s.name } : { chyba: 'eshop' };
+    if (!s) return { chyba: 'eshop' };
+    if (povolene && !povolene.includes(s.id)) return { chyba: 'eshopCizi' };
+    return { shopId: s.id, nazev: s.name };
   }
+
+  // Poptávka mimo rozsah uživatele (cizí systém, vyřizuje ji někdo jiný) je
+  // pro něj nenalezená, u každé routy s :id včetně akcí (uložit, nabídka,
+  // objednávka, přílohy, smazat). Kdo vidí všechny systémy, dotaz nedělá.
+  fastify.addHook('preHandler', async (request, reply) => {
+    const id = request.params?.id;
+    if (id === undefined || vidiVsechnyPoptavky(request.user)) return;
+    if (!(await poptavkaViditelna(sql, request.user, id))) {
+      return reply.code(404).send('Poptávka nenalezena');
+    }
+  });
 
   async function ulozPrilohy(request, id, soubory, kategorie) {
     let ulozeno = 0;
@@ -255,13 +272,20 @@ export default async function poptavkyRoutes(fastify) {
 
   // ── Seznam ───────────────────────────────────────────────────
   fastify.get('/ucetnictvi/poptavky', async (request, reply) => {
-    const vsechny = await vsechnyEshopy();
+    const user = request.user;
+    const vsechny = await vsechnyEshopy(user);
+    const vseVidi = vidiVsechnyPoptavky(user);
+    // Dlaždice: e-shopy, které poptávky mají nebo je přijímají (záložka Poptávky
+    // v nastavení e-shopu). Toneráček bez poptávek tu nemá co dělat. Kdo nevidí
+    // všechny systémy, má jen svoje a ty, odkud vyřizuje nějakou poptávku.
+    const kDlazdicim = vsechny.filter(e => e.ma_poptavky || (vseVidi ? e.ma_nastaveni : e.vyrizuje_systemu === user.id));
     const slug = parametr(request.query.eshop).toLowerCase();
-    const shop = slug ? vsechny.find(e => e.slug === slug) ?? null : null;
+    const shop = slug ? (vseVidi ? vsechny : kDlazdicim).find(e => e.slug === slug) ?? null : null;
     if (slug && !shop) return reply.code(404).send('E-shop nenalezen');
 
     const zdroj = parametr(request.query.zdroj);
     const filtry = {
+      uzivatel: user,
       q: parametr(request.query.q).slice(0, 200),
       shopId: shop?.id ?? null,
       zdroj: ZDROJE_POPTAVEK.some(z => z[0] === zdroj) ? zdroj : '',
@@ -279,25 +303,26 @@ export default async function poptavkyRoutes(fastify) {
     });
     const [poptavky, souhrny, typy, kontaktFiltr, firmaFiltr] = await Promise.all([
       poptavkyPrehled(sql, filtry, { zalozka: tab, dnes, limit: strany.naStranku, offset: strany.offset }),
-      souhrnyEshopu(sql),
-      sql`SELECT DISTINCT typ FROM poptavky WHERE typ <> '' ORDER BY typ LIMIT 50`,
+      souhrnyEshopu(sql, user),
+      sql`SELECT DISTINCT p.typ FROM poptavky p WHERE p.typ <> '' AND ${rozsahPoptavek(sql, user)} ORDER BY p.typ LIMIT 50`,
       filtry.kontakt ? sql`SELECT id, first_name, last_name, email FROM crm_contacts WHERE id = ${filtry.kontakt}` : [],
       filtry.firma ? sql`SELECT id, name FROM crm_companies WHERE id = ${filtry.firma}` : [],
     ]);
 
-    // Dlaždice: e-shopy, které poptávky mají nebo je přijímají (záložka Poptávky
-    // v nastavení e-shopu), a zvolený. Toneráček bez poptávek tu nemá co dělat.
-    const eshopy = vsechny.filter(e => e.ma_poptavky || e.ma_nastaveni || e.id === shop?.id);
+    const eshopy = shop && !kDlazdicim.includes(shop) ? [...kDlazdicim, shop] : kDlazdicim;
 
     return reply.view('pages/accounting/poptavky.ejs', {
       pageTitle: 'Poptávky', currentPath: CESTA,
       user: request.user, poptavky, total: pocty[tab], strany, filtry, tab, pocty,
       STAVY_POPISKY: STAVY_POPTAVEK, ZALOZKY_POPTAVEK, ZDROJE_POPTAVEK, KANALY, JAZYKY,
       shop, eshopy, vsechny, SEIL, souhrny,
+      // Nová poptávka: jen systémy, kam ji uživatel smí dát (a SEIL bez e-shopu).
+      eshopyKVyberu: eshopyUzivatele(user, vsechny), vseVidi,
       eshopPodleId: Object.fromEntries(vsechny.map(e => [e.id, e])),
       kontaktFiltr: kontaktFiltr[0] ?? null, firmaFiltr: firmaFiltr[0] ?? null,
       typy: typy.map(t => t.typ), dnes,
       smazano: request.query.smazano === '1',
+      presunuto: request.query.presunuto === '1',
       error: CHYBY[request.query.error] || null,
       extraCss: '<link rel="stylesheet" href="/static/css/prehledy.css">',
       extraJs: '<script src="/static/js/prehledy.js"></script>',
@@ -311,7 +336,9 @@ export default async function poptavkyRoutes(fastify) {
     const zpet = parametr(fields.zpet).startsWith(CESTA) ? parametr(fields.zpet) : CESTA;
     const chyba = (kod) => reply.redirect(`${zpet}${zpet.includes('?') ? '&' : '?'}error=${kod}`);
 
-    const eshop = await eshopZFormulare(fields.eshop);
+    const povolene = vidiVsechnyPoptavky(request.user) ? null
+      : eshopyUzivatele(request.user, await vsechnyEshopy(request.user)).map(e => e.id);
+    const eshop = await eshopZFormulare(fields.eshop, povolene);
     if (eshop.chyba) return chyba(eshop.chyba);
 
     const dnes = prazskeDatum(new Date());
@@ -336,14 +363,19 @@ export default async function poptavkyRoutes(fastify) {
       udalost: kanal ? `Poptávka zapsána ručně (${kanal[1].toLowerCase()})` : 'Poptávka zapsána ručně',
     }, {
       prilohy: soubory.map(s => ({ ...s, category: 'predloha' })),
+      // Poptávku systému dostane jeho člověk. SEIL (bez e-shopu): omezený autor ji dostane
+      // jako Vyřizuje, jinak by ji hned po zápisu neviděl. Kdo vidí všechny systémy, ji
+      // nechá nepřiřazenou: SEIL nemá člověka, takže zůstane nepřiřazená, dokud někdo
+      // na detailu nevyplní Vyřizuje (převod v nastavení se týká jen poptávek systému).
       uzivatelId: request.user.id, log: request.log,
+      nahradniVyrizujici: povolene ? request.user.id : null,
     });
 
     request.log.info({ poptavka: vysledek.id, cislo: vysledek.cislo, shopId: eshop.shopId, userId: request.user.id },
       'poptávka zapsána ručně');
-    // Ostatním s právem Poptávky; kdo ji zapsal, o ní ví.
-    pushNovaPoptavka(vysledek, {
-      eshop: eshop.nazev, kdo: data.jmeno || data.firma, typ: data.typ, krome: request.user.id, log: request.log,
+    // Člověku systému, bez něj jednateli; kdo ji zapsal, o ní ví.
+    pushNovaPoptavka(sql, vysledek, {
+      shopId: eshop.shopId, eshop: eshop.nazev, kdo: data.jmeno || data.firma, typ: data.typ, krome: request.user.id, log: request.log,
     });
     return reply.redirect(adresa(vysledek.id, 'saved=zalozeno'));
   });
@@ -358,10 +390,13 @@ export default async function poptavkyRoutes(fastify) {
     const hledatKontakt = smiCrm ? parametr(request.query.hledatKontakt).slice(0, 100) : '';
     const [lide, vsechny, nalezeneKontakty] = await Promise.all([
       lideKVyberu(p.vyrizuje),
-      vsechnyEshopy(),
+      vsechnyEshopy(request.user),
       hledatKontakt.length >= 2 ? hledejKontakty(hledatKontakt) : [],
     ]);
     const eshop = vsechny.find(e => e.id === p.shop_id) ?? null;
+    // Výběr e-shopu: kam smí uživatel poptávku přesunout, a ten její.
+    const eshopyKVyberu = eshopyUzivatele(request.user, vsechny);
+    if (eshop && !eshopyKVyberu.includes(eshop)) eshopyKVyberu.push(eshop);
     // Za koho nabídka odejde, ukazuje se u tlačítka (s objednávkou se už neposílá).
     const odesilatel = p.shop_order_id ? null : await odesilatelNabidky(sql, p);
     const smiObjednavku = request.user.can('ucetnictvi.objednavky');
@@ -369,7 +404,7 @@ export default async function poptavkyRoutes(fastify) {
     return reply.view('pages/accounting/poptavka.ejs', {
       pageTitle: `Poptávka ${p.cislo}`, currentPath: CESTA,
       user: request.user, ...data, soubory: markMissingFiles(data.soubory),
-      eshop, vsechny, SEIL, lide, JAZYKY, KATEGORIE_PRILOH_POPTAVKY, ZDROJE_POPTAVEK, STAVY_POPISKY: STAVY_POPTAVEK,
+      eshop, vsechny: eshopyKVyberu, SEIL, lide, JAZYKY, KATEGORIE_PRILOH_POPTAVKY, ZDROJE_POPTAVEK, STAVY_POPISKY: STAVY_POPTAVEK,
       stavy: stavyProEshop({ vyrobni_kroky: p.vyrobni_kroky }),
       soucet: soucetRadku(data.polozky),
       eshopLzeMenit: eshopLzeMenit(p),
@@ -418,18 +453,33 @@ export default async function poptavkyRoutes(fastify) {
 
     let shopId = puvodni.shop_id;
     if (eshopLzeMenit(puvodni)) {
-      const eshop = await eshopZFormulare(b.eshop);
+      // Kdo nevidí všechny systémy, přesune poptávku jen do svého systému (nebo do SEIL);
+      // e-shop, ve kterém už je, smí nechat.
+      const povolene = vidiVsechnyPoptavky(request.user) ? null
+        : [...eshopyUzivatele(request.user, await vsechnyEshopy(request.user)).map(e => e.id), puvodni.shop_id].filter(Boolean);
+      const eshop = await eshopZFormulare(b.eshop, povolene);
       if (eshop.chyba) return chyba(eshop.chyba);
       shopId = eshop.shopId;
     }
 
-    let vyrizuje = null;
+    // Vyřizovat smí jen ten, koho výběr nabízí (aktivní s právem Poptávky),
+    // nebo ten, kdo poptávku vyřizuje teď. Přidělení dává přístup k poptávce.
+    //
+    // Adresa formuláře nese, kdo vyřizoval při jeho vykreslení (?pred_vyrizuje=,
+    // prázdné = nikdo). Kdo na výběr nesáhl, vyřizujícího nemění: mezitím ho mohlo
+    // přepsat nastavení systému (prevedPoptavkySystemu) a výběr by ho vrátil.
+    // Formulář bez parametru (otevřený před nasazením) se porovná s načtením nahoře.
     const kdo = parametr(b.vyrizuje);
-    if (kdo) {
-      const [u] = await sql`SELECT id FROM users WHERE public_id = ${kdo}`;
+    const pred = typeof request.query?.pred_vyrizuje === 'string' ? request.query.pred_vyrizuje : null;
+    const nesahl = pred !== null && kdo === pred;
+    const lide = await lideKVyberu(puvodni.vyrizuje);
+    let vyrizuje = null;
+    if (!nesahl && kdo) {
+      const u = lide.find(x => x.public_id === kdo);
       if (!u) return chyba('vyrizuje');
       vyrizuje = u.id;
     }
+    const chceZmenit = pred !== null ? !nesahl : vyrizuje !== puvodni.vyrizuje;
 
     const zhotovitel = radek(b.zhotovitel);
     const poznamka = viceradkovy(b.poznamka_obsluhy);
@@ -463,20 +513,56 @@ export default async function poptavkyRoutes(fastify) {
       }
     }
 
-    await sql.begin(async tx => {
-      await tx`
-        UPDATE poptavky SET ${tx({ ...hodnoty, modified_by: request.user.id })}, modified_at = NOW()
-         WHERE id = ${id}
-      `;
-      if (stav !== puvodni.stav) {
-        await zapisUdalost(tx, id, 'stav', `Stav: ${popisStavu(puvodni.stav)} → ${popisStavu(stav)}`,
-          { z: puvodni.stav, na: stav }, request.user.id);
-      }
-      if (novyKontakt) {
-        await zapisUdalost(tx, id, 'kontakt', 'Přiřazeno ke kontaktu v CRM podle nového e-mailu',
-          { contact_id: novyKontakt.contactId }, request.user.id);
-      }
-    });
+    // Zápis porovnává se zamčeným řádkem, ne s načtením nahoře: mezitím mohla
+    // proběhnout změna člověka systému (prevedPoptavkySystemu přepíše vyřizujícího
+    // pod stejným zámkem) nebo převod na objednávku.
+    const ZMIZELA = new Error('poptavka-zmizela');
+    try {
+      await sql.begin(async tx => {
+        const [ted] = await tx`
+          SELECT stav, vyrizuje, shop_id, shop_order_id FROM poptavky WHERE id = ${id} FOR UPDATE
+        `;
+        if (!ted) throw ZMIZELA;
+        const zapsat = { ...hodnoty };
+        // Vyřizujícího zapíše jen ten, kdo ho ve formuláři změnil (chceZmenit výš),
+        // a jen když se liší od uloženého; historie začíná u hodnoty, kterou přepíše.
+        const meniVyrizujiciho = chceZmenit && vyrizuje !== ted.vyrizuje;
+        if (!meniVyrizujiciho) delete zapsat.vyrizuje;
+        // Mezitím z ní vznikla objednávka: e-shop a lhůta se už řídí objednávkou.
+        if (ted.shop_order_id) {
+          zapsat.shop_id = ted.shop_id;
+          delete zapsat.smazat_po;
+        }
+        await tx`
+          UPDATE poptavky SET ${tx({ ...zapsat, modified_by: request.user.id })}, modified_at = NOW()
+           WHERE id = ${id}
+        `;
+        if (stav !== ted.stav) {
+          await zapisUdalost(tx, id, 'stav', `Stav: ${popisStavu(ted.stav)} → ${popisStavu(stav)}`,
+            { z: ted.stav, na: stav }, request.user.id);
+        }
+        if (meniVyrizujiciho) {
+          // Člověk, kterému ji mezitím předalo nastavení systému, ve výběru být nemusí.
+          const jmeno = async (uid) => jmenoVyrizujiciho(lide.find(x => x.id === uid)
+            ?? (uid ? (await tx`SELECT first_name, last_name, email FROM users WHERE id = ${uid}`)[0] : null));
+          await zapisUdalost(tx, id, 'vyrizuje', `Vyřizuje: ${await jmeno(ted.vyrizuje)} → ${await jmeno(vyrizuje)}`,
+            { z: ted.vyrizuje, na: vyrizuje }, request.user.id);
+        }
+        if (novyKontakt) {
+          await zapisUdalost(tx, id, 'kontakt', 'Přiřazeno ke kontaktu v CRM podle nového e-mailu',
+            { contact_id: novyKontakt.contactId }, request.user.id);
+        }
+      });
+    } catch (err) {
+      if (err === ZMIZELA) return reply.code(404).send('Poptávka nenalezena');
+      throw err;
+    }
+    // Předaná jinému člověku nebo přesunutá do cizího systému: uživatel ji
+    // už nevidí, detail by mu ukázal „nenalezena“.
+    if (!vidiVsechnyPoptavky(request.user) && !(await poptavkaViditelna(sql, request.user, id))) {
+      request.log.info({ poptavka: id, userId: request.user.id }, 'poptávka předána mimo rozsah uživatele');
+      return reply.redirect(`${CESTA}?presunuto=1`);
+    }
     return reply.redirect(adresa(id, 'saved=1'));
   });
 

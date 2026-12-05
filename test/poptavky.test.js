@@ -370,12 +370,15 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
   const idZAdresy = (res) => decodeURIComponent((res.headers.get('location') || '').split('?')[0].split('/').pop());
   const poptavkaZDb = async (id) => (await sql`SELECT * FROM poptavky WHERE id = ${id}`)[0];
 
-  async function uzivatel(jmeno, { admin = false, zakazat = [] } = {}) {
+  // Správce dostane Všechny systémy jako současní správci při nasazení (migrace 061);
+  // bez nich by viděl jen poptávky systémů, ke kterým je přiřazený.
+  async function uzivatel(jmeno, { admin = false, zakazat = [], vse = admin } = {}) {
     const [u] = await sql`
       INSERT INTO users (email, password_hash, first_name, last_name, is_admin)
       VALUES (${`pop-${jmeno}-${r}@example.invalid`}, 'x', 'Test', ${jmeno}, ${admin}) RETURNING id, public_id`;
     uklid.users.push(u.id);
     for (const klic of zakazat) await sql`INSERT INTO user_access (user_id, access_key, allowed) VALUES (${u.id}, ${klic}, FALSE)`;
+    if (vse) await sql`INSERT INTO user_access (user_id, access_key, allowed) VALUES (${u.id}, 'ucetnictvi.poptavky-vse', TRUE)`;
     const { sid, cookie } = await prihlas(sql, u.id);
     uklid.sids.push(sid);
     return { ...u, cookie, req: pozadavky(cookie) };
@@ -555,6 +558,8 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
 
     const html = await (await ctx.admin.req.get(`${CESTA}/${id}?hledatKontakt=${encodeURIComponent(`Kontakt ${r}`)}`)).text();
     assert.ok(html.includes('přiřazený'), 'hledání najde i přiřazený kontakt');
+    // Bez CRM, ale poptávku vidí: vyřizuje ji (jinak by dostal 404 dřív než 403).
+    await sql`UPDATE poptavky SET vyrizuje = ${ctx.bezCrm.id} WHERE id = ${id}`;
     assert.equal((await ctx.bezCrm.req.post(`${CESTA}/${id}/kontakt`, { kontakt: '' })).status, 403);
     const bezCrmHtml = await (await ctx.bezCrm.req.get(`${CESTA}/${id}?hledatKontakt=Karel`)).text();
     assert.ok(!bezCrmHtml.includes('name="hledatKontakt"') && !bezCrmHtml.includes(`Kontakt-${r}@`), 'bez práva na CRM nevidí hledání ani kontakty');

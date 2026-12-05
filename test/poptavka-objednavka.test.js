@@ -337,12 +337,14 @@ describe('převod přes routy', { skip: PRESKOCIT }, () => {
   const uklid = { users: [], sids: [], shops: [], poptavky: [] };
   let sql; let eshop; let admin; let bezObjednavek;
 
+  // Správce dostane Všechny systémy jako současní správci při nasazení (migrace 061).
   async function uzivatel(jmeno, { admin: jeAdmin = false, zakazat = [] } = {}) {
     const [u] = await sql`
       INSERT INTO users (email, password_hash, first_name, last_name, is_admin)
       VALUES (${`obj-${jmeno}-${r}@example.invalid`}, 'x', 'Test', ${jmeno}, ${jeAdmin}) RETURNING id`;
     uklid.users.push(u.id);
     for (const klic of zakazat) await sql`INSERT INTO user_access (user_id, access_key, allowed) VALUES (${u.id}, ${klic}, FALSE)`;
+    if (jeAdmin) await sql`INSERT INTO user_access (user_id, access_key, allowed) VALUES (${u.id}, 'ucetnictvi.poptavky-vse', TRUE)`;
     const { sid, cookie } = await prihlas(sql, u.id);
     uklid.sids.push(sid);
     return { ...u, req: pozadavky(cookie) };
@@ -430,6 +432,8 @@ describe('převod přes routy', { skip: PRESKOCIT }, () => {
 
   test('bez práva k Přijatým objednávkám: formulář chybí a routa vrátí 403', async () => {
     const p = await zaloz();
+    // Poptávku vidí, protože ji vyřizuje (jinak by dostal 404 dřív než 403).
+    await sql`UPDATE poptavky SET vyrizuje = ${bezObjednavek.id} WHERE id = ${p.id}`;
     const html = await (await bezObjednavek.req.get(`/ucetnictvi/poptavky/${p.id}`)).text();
     assert.ok(!html.includes(`/ucetnictvi/poptavky/${p.id}/objednavka"`));
     const res = await bezObjednavek.req.post(`/ucetnictvi/poptavky/${p.id}/objednavka`, telo());

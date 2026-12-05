@@ -11,7 +11,7 @@ import { isConfigured as maGoogleServiceAccount, serviceAccountEmail } from '../
 import { citelnaChyba, idSlozky } from '../gdrive.js';
 import { zalozka } from '../zalozky.js';
 import { DNY_EXPEDICE, kadenceEshopu, kadenceZFormulare, popisKadence, pristiExpedice } from '../expedice.js';
-import { nastaveniPoptavek, normalizujDomeny, platnyEmail } from '../poptavky.js';
+import { lideProPoptavky, nastaveniPoptavek, normalizujDomeny, platnyEmail, prevedPoptavkySystemu, ZAMEK_SYSTEMU_POPTAVEK } from '../poptavky.js';
 import { adresaAplikace } from '../email.js';
 
 /**
@@ -361,6 +361,9 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
       data.poptavkyNastaveni = await nastaveniPoptavek(sql, shop.id);
       const klic = data.poptavkyNastaveni.formular_klic;
       data.adresaFormulare = klic ? `${adresaAplikace()}/api/formular/${klic}` : '';
+      // Kdo poptávky systému vyřizuje: stejný výběr jako u poptávky (src/poptavky.js).
+      data.lidePoptavek = await lideProPoptavky(sql, data.poptavkyNastaveni.vyrizuje);
+      data.prevedenoPoptavek = /^\d{1,6}$/.test(String(request.query.prevedeno ?? '')) ? Number(request.query.prevedeno) : null;
     }
     if (tab === 'marketing') {
       // Napojení platforem a poslední běhy nočního stahování
@@ -608,13 +611,18 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
     return reply.redirect(`/nastaveni/eshopy/${shopId}?tab=expedice&saved=1`);
   });
 
-  // ── Poptávky: výrobní kroky, uchování a veřejný formulář ─────
+  // ── Poptávky: kdo je vyřizuje, výrobní kroky, uchování a veřejný formulář ─
   //
   // Řádek shop_poptavky (migrace 058) vzniká prvním uložením, do té doby
   // platí výchozí hodnoty (src/poptavky.js). Formulář záznamu klíč nikdy
   // nepíše: vydává ho samostatný POST níž, nebo se vygeneruje sám při
   // zapnutí formuláře, když ještě není. Zapnout jde jen s aspoň jednou
   // povolenou doménou a e-mailem, kam One SEIL poptávku pošle.
+  //
+  // Člověk systému (migrace 061) dostává nové poptávky systému jako
+  // Vyřizuje a vidí všechny poptávky systému. Při výměně převezme nový jeho
+  // poptávky systému i ty, které nikdo nevyřizuje (prevedPoptavkySystemu),
+  // v téže transakci jako uložení.
 
   fastify.post('/nastaveni/eshopy/:id/poptavky', async (request, reply) => {
     const shopId = parseInt(request.params.id, 10);
@@ -639,20 +647,52 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
     if (aktivni && (!domeny.length || !email)) return chyba('poptavky-formular');
 
     const novyKlic = crypto.randomBytes(18).toString('base64url');
-    await sql`
-      INSERT INTO shop_poptavky (shop_id, vyrobni_kroky, uchovani_mesicu, formular_aktivni, formular_klic,
-                                 povolene_domeny, email_upozorneni, modified_at)
-      VALUES (${shopId}, ${zapnout(b.vyrobni_kroky)}, ${mesicu}, ${aktivni}, ${aktivni ? novyKlic : null},
-              ${domeny}, ${email}, NOW())
-      ON CONFLICT (shop_id) DO UPDATE SET
-        vyrobni_kroky    = EXCLUDED.vyrobni_kroky,
-        uchovani_mesicu  = EXCLUDED.uchovani_mesicu,
-        formular_aktivni = EXCLUDED.formular_aktivni,
-        formular_klic    = COALESCE(shop_poptavky.formular_klic, EXCLUDED.formular_klic),
-        povolene_domeny  = EXCLUDED.povolene_domeny,
-        email_upozorneni = EXCLUDED.email_upozorneni,
-        modified_at      = NOW()
-    `;
+    const neplatnyClovek = new Error('poptavky-vyrizuje');
+    let prevedeno;
+    try {
+      prevedeno = await sql.begin(async tx => {
+        // Výhradní zámek systému: dvě souběžná uložení by převáděla poptávky každé
+        // od jiného „původního“ člověka a založení poptávky (sdílený zámek
+        // v vyrizujiciSystemu, src/poptavky.js) by se s výměnou minulo. Zámek
+        // nestojí na řádku, takže drží i při prvním uložení, kdy řádek ještě není.
+        await tx`SELECT pg_advisory_xact_lock(${ZAMEK_SYSTEMU_POPTAVEK}::int, ${shopId}::int)`;
+        const [puvodni] = await tx`SELECT vyrizuje FROM shop_poptavky WHERE shop_id = ${shopId} FOR UPDATE`;
+        const z = puvodni?.vyrizuje ?? null;
+        // Vybrat jde jen z nabídky výběru (aktivní s právem Poptávky), nebo nechat toho, kdo je tu teď.
+        const kdo = String(b.vyrizuje ?? '').trim();
+        let na = null;
+        if (kdo) {
+          const u = (await lideProPoptavky(tx, z)).find(x => x.public_id === kdo);
+          if (!u) throw neplatnyClovek;
+          na = u.id;
+        }
+
+        await tx`
+          INSERT INTO shop_poptavky (shop_id, vyrobni_kroky, uchovani_mesicu, formular_aktivni, formular_klic,
+                                     povolene_domeny, email_upozorneni, vyrizuje, modified_at)
+          VALUES (${shopId}, ${zapnout(b.vyrobni_kroky)}, ${mesicu}, ${aktivni}, ${aktivni ? novyKlic : null},
+                  ${domeny}, ${email}, ${na}, NOW())
+          ON CONFLICT (shop_id) DO UPDATE SET
+            vyrobni_kroky    = EXCLUDED.vyrobni_kroky,
+            uchovani_mesicu  = EXCLUDED.uchovani_mesicu,
+            formular_aktivni = EXCLUDED.formular_aktivni,
+            formular_klic    = COALESCE(shop_poptavky.formular_klic, EXCLUDED.formular_klic),
+            povolene_domeny  = EXCLUDED.povolene_domeny,
+            email_upozorneni = EXCLUDED.email_upozorneni,
+            vyrizuje         = EXCLUDED.vyrizuje,
+            modified_at      = NOW()
+        `;
+        const pocet = await prevedPoptavkySystemu(tx, { shopId, z, na, uzivatelId: request.user?.id ?? null });
+        return { pocet, zmena: z !== na };
+      });
+    } catch (err) {
+      if (err === neplatnyClovek) return chyba('poptavky-vyrizuje');
+      throw err;
+    }
+    if (prevedeno.zmena) {
+      request.log.info({ shop: shopId, prevedeno: prevedeno.pocet, userId: request.user?.id }, 'Poptávky systému: změna člověka, který je vyřizuje');
+      return reply.redirect(`/nastaveni/eshopy/${shopId}?tab=poptavky&saved=1&prevedeno=${prevedeno.pocet}`);
+    }
     return reply.redirect(`/nastaveni/eshopy/${shopId}?tab=poptavky&saved=1`);
   });
 

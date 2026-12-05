@@ -210,7 +210,7 @@ export default async function formularRoutes(fastify) {
     // Do logu jen identifikátory, nikdy jméno ani e-mail zákazníka.
     request.log.info({ poptavka: p.id, cislo: p.cislo, shop: formular.shop_id, nova: p.nova }, 'Poptávka z veřejného formuláře');
     if (p.nova) {
-      pushNovaPoptavka(p, { eshop: formular.eshop, kdo: data.jmeno || data.firma || data.email, typ: data.typ, log: request.log });
+      pushNovaPoptavka(sql, p, { shopId: formular.shop_id, eshop: formular.eshop, kdo: data.jmeno || data.firma || data.email, typ: data.typ, log: request.log });
       if (formular.email_upozorneni) {
         poslatUpozorneni(sql, { formular, p, data, origin, prijatoAt: ted, log: request.log });
       }

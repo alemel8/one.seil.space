@@ -111,8 +111,13 @@ náklady.
 
 Poptávky e-shopu chodí do Účetnictví → Poptávky. E-shop se serverem (Dílna)
 je posílá přes `POST /api/eshop/poptavky` se svým klíčem z kroku 4 a v záložce
-**Poptávky** nic nepotřebuje, kromě dvou voleb:
+**Poptávky** nic nepotřebuje, kromě tří voleb:
 
+- **Kdo poptávky vyřizuje**: člověk z týmu, který dostane nové poptávky e-shopu
+  jako Vyřizuje a push o nich a vidí všechny poptávky e-shopu. Bez něj vidí
+  nepřiřazené poptávky e-shopu jen ten, kdo má v Přístupech u Poptávek
+  zaškrtnuté Všechny systémy (jednatel). Výměna převede na nového poptávky
+  původního člověka i nepřiřazené.
 - **Výrobní kroky**: přidá stavy Příze odeslaná, Poslat zákazníkovi
   a Odeslaná zákazníkovi (zakázky Dílny; migrace 058 je Dílně zapnula).
 - **Uchovat poptávku bez objednávky**: kolik měsíců od přijetí (výchozí 12),

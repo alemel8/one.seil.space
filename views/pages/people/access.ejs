@@ -36,8 +36,17 @@
   Přístupy byly uloženy.
 </div>
 <% } %>
+<% if (typeof zastarale !== 'undefined' && zastarale) { %>
+<div style="background:var(--danger-bg);color:var(--danger);border-radius:8px;padding:10px 16px;margin-bottom:20px;font-size:14px;">
+  ⚠ Nic se neuložilo: stránka byla otevřená ještě před změnou seznamu přístupů v systému.
+  Tady je aktuální stav, zaškrtněte změny znovu a uložte.
+</div>
+<% } %>
 
 <form method="post" action="/lide/pristupy">
+  <%# Otisk katalogu: formulář ze stránky otevřené před nasazením nové
+      položky server odmítne, jinak by ji všem vypnul (src/access.js). %>
+  <input type="hidden" name="acc_verze" value="<%= typeof verzeKatalogu !== 'undefined' ? verzeKatalogu : '' %>">
   <%# Které sloupce formulář posílá – bez toho by uživatel s prázdným
       výběrem vypadl z požadavku a jeho matice by zůstala nedotčená. %>
   <% members.forEach(m => { %><input type="hidden" name="acc_user" value="<%= m.id %>"><% }); %>
@@ -129,6 +138,44 @@
             </td>
             <% }); %>
           </tr>
+
+          <%# Podpráva (např. Poptávky → Všechny systémy): platí jen spolu s položkou
+              nad ní a přepínač celé sekce ji nezaškrtne, musí se vědomě. %>
+          <% (item.podprava || []).forEach(sub => { %>
+          <tr class="access-item-row access-sub-row">
+            <td>
+              <span class="access-item-label access-sub-label"><%= sub.label %></span>
+              <% if (sub.defaultDeny) { %>
+                <span class="badge access-item-citlive" title="Bez zaškrtnutí nevidí ani správce">citlivé</span>
+              <% } %>
+              <span class="access-item-path access-sub-popis">platí jen s položkou <%= item.label %><%= sub.popis ? ': ' + sub.popis : '' %></span>
+            </td>
+            <% members.forEach(m => {
+                 const s = stav(m, section, sub);
+                 const disabled = s.blokovano || s.zamceno;
+                 const popis = s.blokovano ? 'Vyžaduje roli Správce'
+                             : jmeno(m) + ' – ' + item.label + ' → ' + sub.label;
+            %>
+            <td style="text-align:center;">
+              <span class="access-cell" title="<%= popis %>">
+                <input type="checkbox" class="access-check access-check-sub"
+                       data-section="<%= section.key %>" data-user="<%= m.id %>"
+                       name="acc__<%= m.id %>__<%= sub.key %>"
+                       <%= s.checked ? 'checked' : '' %>
+                       <%= disabled ? 'disabled' : '' %>>
+                <% if (disabled) { %>
+                  <span class="access-lock" aria-hidden="true">
+                    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                    </svg>
+                  </span>
+                  <% if (s.checked) { %><input type="hidden" name="acc__<%= m.id %>__<%= sub.key %>" value="1"><% } %>
+                <% } %>
+              </span>
+            </td>
+            <% }); %>
+          </tr>
+          <% }); %>
           <% }); %>
           <% }); %>
         </tbody>
@@ -176,6 +223,8 @@
   display: block; padding-left: 18px; margin-top: 2px;
   font-family: var(--font-mono); font-size: 10.5px; color: var(--text-muted);
 }
+.access-sub-row .access-sub-label { padding-left: 36px; font-size: 13px; }
+.access-sub-row .access-sub-popis { padding-left: 36px; font-family: inherit; font-size: 11.5px; }
 
 .access-check {
   width: 17px; height: 17px; cursor: pointer;
@@ -194,8 +243,10 @@
 <script>
 (function () {
   // Políčko v hlavičce sekce přepíná všechny své záložky pro daného člověka
-  // a samo ukazuje stav (zaškrtnuto / nic / neurčito).
-  var boxes = Array.prototype.slice.call(document.querySelectorAll('.access-check:not(.access-check-all)'));
+  // a samo ukazuje stav (zaškrtnuto / nic / neurčito). Podpráva (Všechny
+  // systémy) do toho nepatří: dává víc dat, ne další stránku, a zaškrtává
+  // se vědomě.
+  var boxes = Array.prototype.slice.call(document.querySelectorAll('.access-check:not(.access-check-all):not(.access-check-sub)'));
   var masters = Array.prototype.slice.call(document.querySelectorAll('.access-check-all'));
 
   function childrenOf(master) {

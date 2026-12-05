@@ -20,7 +20,8 @@
   const casPraha = d => d ? new Date(d).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–';
   const kc = n => Number(n || 0).toLocaleString('cs-CZ') + ' Kč';
   const jmenoUzivatele = u => ((u.first_name || '') + ' ' + (u.last_name || '')).trim() || u.email || '';
-  const lideMoznosti = lide.map(u => [u.public_id, jmenoUzivatele(u) + (u.is_active ? '' : ' (neaktivní)')]);
+  const lideMoznosti = lide.map(u => [u.public_id, jmenoUzivatele(u)
+    + (!u.is_active ? ' (neaktivní)' : u.muzeVyrizovat === false ? ' (bez práva Poptávky)' : '')]);
   const eshopyMoznosti = vsechny.map(s => [String(s.id), s.name + (s.active ? '' : ' (neaktivní)')]);
   const odkudUrl = /^https?:\/\//i.test(p.zdroj_url || '') ? p.zdroj_url : '';
   const kontaktJmeno = [p.kontakt_jmeno, p.kontakt_prijmeni].filter(Boolean).join(' ') || p.kontakt_email || 'kontakt';
@@ -31,10 +32,12 @@
   // kontrola při Uložit tak porovná formulář se stránkou ze serveru.
   const radkyFormulare = [...polozky, ...Array.from({ length: 3 }, () => ({ nazev: '', sku: '', pocet: 1, cena_za_kus: '', poznamka: '' }))];
   const potvrzeniSmazani = `Smazat poptávku ${p.cislo}` + (soubory.length ? ` i s přílohami (${soubory.length})` : '') + '? Akce nejde vrátit.';
-  const DRUH_UDALOSTI = { prijata: '📥', stav: '🔁', nabidka: '✉️', objednavka: '🛒', kontakt: '👤', upozorneni: '⚠' };
+  const DRUH_UDALOSTI = { prijata: '📥', stav: '🔁', nabidka: '✉️', objednavka: '🛒', kontakt: '👤', upozorneni: '⚠', vyrizuje: '🙋' };
 %>
 
-<form method="post" action="<%= url %>" id="<%= F %>" class="upravitelne" autocomplete="off"></form>
+<%# Adresa nese, kdo poptávku vyřizoval při vykreslení: uložení bez sáhnutí na výběr
+    Vyřizuje tak nevrátí předání, které mezitím udělalo nastavení systému. %>
+<form method="post" action="<%= url %>?pred_vyrizuje=<%= encodeURIComponent(p.vyrizuje_public_id || '') %>" id="<%= F %>" class="upravitelne" autocomplete="off"></form>
 <form method="post" action="<%= url %>/nabidka" id="<%= FN %>" class="upravitelne" autocomplete="off"></form>
 
 <div class="detail" data-rezim="<%= rezim %>">

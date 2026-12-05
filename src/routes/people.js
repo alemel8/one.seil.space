@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  ACCESS_SECTIONS, ACCESS_KEYS, isAllowed, loadAccessMatrix, saveUserAccess,
+  ACCESS_SECTIONS, ACCESS_KEYS, VERZE_KATALOGU, accessItem, isAllowed, loadAccessMatrix, saveUserAccess,
 } from '../access.js';
 import {
   osobniUcet, posledniPohyby, podkladyUzivatele, mzdyUzivatele,
@@ -115,13 +115,20 @@ export default async function peopleRoutes(fastify) {
 
     return reply.view('pages/people/access.ejs', {
       pageTitle: 'Přístupy', currentPath: '/lide/pristupy', user: request.user,
-      members, matrix, sections: ACCESS_SECTIONS, isAllowed,
-      saved: request.query.saved === '1',
+      members, matrix, sections: ACCESS_SECTIONS, isAllowed, verzeKatalogu: VERZE_KATALOGU,
+      saved: request.query.saved === '1', zastarale: request.query.error === 'zastarale',
     }, { layout: 'layouts/base.ejs' });
   });
 
   fastify.post('/lide/pristupy', async (request, reply) => {
     const b = request.body || {};
+    // Stránka otevřená před nasazením nové položky (nebo podpráva) ji nemá
+    // a uložení by ji všem odeslaným vypnulo. Nic se neuloží, uživatel
+    // stránku načte znovu (VERZE_KATALOGU, src/access.js).
+    if (b.acc_verze !== VERZE_KATALOGU) {
+      request.log.info({ userId: request.user?.id }, 'Přístupy: formulář se starým katalogem, neuloženo');
+      return reply.redirect('/lide/pristupy?error=zastarale');
+    }
     const known = new Set(ACCESS_KEYS);
     const existing = new Set((await sql`SELECT id FROM users`).map(m => m.id));
 
@@ -142,6 +149,17 @@ export default async function peopleRoutes(fastify) {
       const userId = Number(match[1]);
       if (!perUser.has(userId) || !known.has(match[2])) continue;
       perUser.get(userId).push(match[2]);
+    }
+
+    // Podprávo bez zaškrtnuté položky se uloží jako vypnuté. Uložené by
+    // jinak čekalo pod vypnutou položkou a po jejím pozdějším zaškrtnutí
+    // potichu ožilo (Všechny systémy po návratu Poptávek).
+    for (const [userId, keys] of perUser) {
+      const zaskrtnute = new Set(keys);
+      perUser.set(userId, keys.filter(k => {
+        const parent = accessItem(k)?.parent;
+        return !parent || zaskrtnute.has(parent.key);
+      }));
     }
 
     await sql.begin(async tx => {

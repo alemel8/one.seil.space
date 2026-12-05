@@ -17,6 +17,7 @@ import { ceskeDatum } from '../prazsky-cas.js';
 import { atribuceZTela, nakupniCenaZPolozky } from '../atribuce-objednavky.js';
 import { parametr, strankovani } from '../strankovani.js';
 import { sVzhledem } from '../eshop-vzhled.js';
+import { rozsahPoptavek } from '../poptavky.js';
 
 const PRAZSKY_CAS = new Intl.DateTimeFormat('cs-CZ', {
   timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -1004,7 +1005,8 @@ export default async function toneracekRoutes(fastify) {
     // src/poptavky-objednavka.js); odkaz i výsledek převodu jen s právem.
     const smiPoptavky  = request.user.can('ucetnictvi.poptavky');
     const [zPoptavky]  = smiPoptavky
-      ? await sql`SELECT id, cislo FROM poptavky WHERE shop_order_id = ${order.id} LIMIT 1`
+      ? await sql`SELECT p.id, p.cislo FROM poptavky p
+                   WHERE p.shop_order_id = ${order.id} AND ${rozsahPoptavek(sql, request.user)} LIMIT 1`
       : [];
     const prevod       = zPoptavky
       ? String(request.query.prevod || '').split(',').filter(k => VYSLEDKY_PREVODU[k]).slice(0, 4)

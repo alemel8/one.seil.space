@@ -53,7 +53,7 @@
         <label style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border:1px solid var(--border);border-radius:var(--radius-sm);cursor:pointer;gap:16px;margin-top:8px;">
           <div>
             <div style="font-size:14px;font-weight:500;color:var(--text-primary);">Nová poptávka</div>
-            <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Poptávka z e-shopu, z formuláře na webu nebo zapsaná ručně někým jiným (Účetnictví → Poptávky)</div>
+            <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Poptávka ze systému, který vyřizujete (e-shop nebo formulář na webu; Účetnictví → Poptávky). S právem Všechny systémy navíc poptávky systémů bez člověka a poptávky bez e-shopu. Na poptávku, kterou zapíšete sami, upozornění nepřijde.</div>
           </div>
           <div class="toggle-wrap" style="flex-shrink:0;">
             <input type="checkbox" id="prefNovaPoptavka" class="toggle-input" <%= prefs.notify_nova_poptavka !== false ? 'checked' : '' %> onchange="savePref('nova_poptavka', this.checked)">

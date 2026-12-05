@@ -100,7 +100,7 @@ E-shop → POST /api/eshop/poptavky (klíč e-shopu)
 Statická stránka → POST /api/formular/:klic (veřejný klíč, povolené domény, limity)
 Administrace → + Nová poptávka
   → zalozPoptavku(): číslo POP26-…, řádky, přílohy, historie, kontakt v CRM podle e-mailu
-  → Push jen oprávněným (ucetnictvi.poptavky, volba Nová poptávka)
+  → Vyřizuje člověk systému (Nastavení → Eshopy → Poptávky), push jemu; bez člověka těm, kdo vidí všechny systémy
   → z formuláře: e-mail celé poptávky do schránky e-shopu (Reply-To = zákazník)
   → nabídka e-mailem → Vytvořit objednávku → běžná objednávka e-shopu (zálohovka, expedice, faktura)
 ```
