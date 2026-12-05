@@ -13,8 +13,8 @@ import {
 
 describe('icoKlic', () => {
   test('stejně jako SQL ico_klic(): bez mezer, velkými, bez CZ a úvodních nul', () => {
-    assert.equal(icoKlic('CZ 02387727'), '2387727');
-    assert.equal(icoKlic('02387727'), '2387727');
+    assert.equal(icoKlic('CZ 07822774'), '7822774');
+    assert.equal(icoKlic('07822774'), '7822774');
     assert.equal(icoKlic('ie 6388047 v'), 'IE6388047V');
     assert.equal(icoKlic(''), null);
     assert.equal(icoKlic(null), null);
@@ -27,7 +27,7 @@ describe('dodavatelReklamy', () => {
   test('podle DIČ a IČO', () => {
     assert.equal(platforma({ supplier: 'Google Ireland Limited', supplier_dic: 'IE 6388047 V' }), 'google_ads');
     assert.equal(platforma({ supplier: 'Seznam.cz, a.s.', supplier_ico: '26168685' }), 'sklik');
-    assert.equal(platforma({ supplier: 'Heureka Group a.s.', supplier_ico: '02387727', supplier_dic: 'CZ02387727' }), 'heureka');
+    assert.equal(platforma({ supplier: 'Heureka Group a.s.', supplier_ico: '07822774', supplier_dic: 'CZ07822774' }), 'heureka');
     assert.equal(platforma({ supplier: 'Meta Platforms Ireland Ltd.', supplier_dic: 'IE9692928F' }), 'meta');
   });
 
@@ -49,7 +49,7 @@ describe('dodavatelReklamy', () => {
 describe('vyhodnotFaktury', () => {
   const GOOGLE = dodavatelReklamy({ supplier_dic: 'IE6388047V' });
   const SEZNAM = dodavatelReklamy({ supplier_ico: '26168685' });
-  const HEUREKA = dodavatelReklamy({ supplier_ico: '02387727' });
+  const HEUREKA = dodavatelReklamy({ supplier_ico: '07822774' });
   const faktura = (dodavatel, prepis = {}) => ({ id: 'f1', duzp: '2026-11-30', zaklad: 3000, dodavatel, ...prepis });
 
   test('platformu používá jeden aktivní e-shop: faktura patří jemu a počítá se', () => {

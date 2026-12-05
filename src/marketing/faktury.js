@@ -45,7 +45,8 @@ export const DODAVATELE_REKLAMY = [
   { platform: 'google_ads', popis: 'Google Ireland', klice: ['IE6388047V'], nazev: /\bgoogle\s+ireland\b/i, kontrola: ['google_ads'] },
   { platform: 'sklik', popis: 'Seznam.cz', klice: ['26168685'], nazev: /^\s*seznam\.cz\b/i, kontrola: ['sklik', 'zbozi'] },
   { platform: 'meta', popis: 'Meta Platforms Ireland', klice: ['IE9692928F'], nazev: /\b(meta\s+platforms|facebook)\s+ireland\b/i, kontrola: ['meta'] },
-  { platform: 'heureka', popis: 'Heureka Group', klice: ['2387727'], nazev: /\bheureka\s+group\b/i, kontrola: ['heureka'] },
+  // Heureka Group a.s., IČO 07822774 (ARES, faktury v Účetnictví od 2022).
+  { platform: 'heureka', popis: 'Heureka Group', klice: ['7822774'], nazev: /\bheureka\s+group\b/i, kontrola: ['heureka'] },
 ];
 
 /**

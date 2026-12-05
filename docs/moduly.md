@@ -1152,7 +1152,7 @@ nad seznamem přepínač `views/includes/eshop-prepinac.ejs`.
 
 **Náklady z přijatých faktur** (`src/marketing/faktury.js`, rozhodnutí
 z 5. 12. 2026): přijaté faktury Googlu (DIČ IE6388047V), Seznamu (IČO 26168685,
-Sklik i Zboží.cz), Mety (DIČ IE9692928F) a Heureky (IČO 02387727) se poznají
+Sklik i Zboží.cz), Mety (DIČ IE9692928F) a Heureky (IČO 07822774) se poznají
 podle IČO/DIČ, bez nich podle názvu; jiná firma s podobným názvem (Google
 Cloud) ne. Počítá se základ bez DPH v Kč (cizí měna kurzem ČNB ke DUZP,
 bez kurzu se nepočítá a přehled to hlásí), rozprostřený po dnech kalendářního

@@ -271,10 +271,10 @@ describe('sekce Marketing', { skip: !DATABASE_URL && 'bez DATABASE_URL' }, () =>
     };
 
     before(async () => {
-      ctx.fHeureka = await faktura({ supplier: 'Heureka Group a.s.', supplier_ico: '02387727', supplier_dic: 'CZ02387727', duzp: '2019-03-31', amount: 3100, vat_amount: 651 });
+      ctx.fHeureka = await faktura({ supplier: 'Heureka Group a.s.', supplier_ico: '07822774', supplier_dic: 'CZ07822774', duzp: '2019-03-31', amount: 3100, vat_amount: 651 });
       ctx.fSeznam = await faktura({ supplier: 'Seznam.cz, a.s.', supplier_ico: '26168685', supplier_dic: 'CZ26168685', duzp: '2019-04-30', amount: 350, vat_amount: 73.5 });
       ctx.fCloud = await faktura({ supplier: 'Google Cloud EMEA Limited', supplier_dic: 'IE3668997OH', duzp: '2019-03-15', amount: 999 });
-      ctx.fStorno = await faktura({ supplier: 'Heureka Group a.s.', supplier_ico: '02387727', duzp: '2019-03-20', amount: 777, status: 'Storno' });
+      ctx.fStorno = await faktura({ supplier: 'Heureka Group a.s.', supplier_ico: '07822774', duzp: '2019-03-20', amount: 777, status: 'Storno' });
       ctx.fBezKurzu = await faktura({ supplier: 'Google Ireland Limited', supplier_dic: 'IE6388047V', duzp: '2019-03-10', amount: 50, currency: 'XYZ' });
       // Sklik testovacího e-shopu má za duben náklad z API: faktura Seznamu je jen ke kontrole.
       await sql`
