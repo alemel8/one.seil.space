@@ -49,321 +49,120 @@
     </div>
     <% } %>
 
-    <!-- PRÁCE -->
-    <% if (canS('prace')) { %>
+    <%
+      // Skupiny s podstránkami. Název skupiny je odkaz na první podstránku,
+      // kterou uživatel smí (jako v GrapeNetu), rozbaluje a sbaluje jen šipka
+      // vedle něj. Odkaz skupiny i podpoložky se berou z téhož seznamu, takže
+      // se nemůžou rozejít.
+      //
+      // Položka: [klíč matice, adresa, popisek, přesně]. „Přesně“ znamená
+      // aktivní jen na té adrese, jinak i na podstránkách (detail, nový záznam).
+      // Cesta skupiny ji nechá rozbalenou i na stránkách mimo podpoložky.
+      const ikona = obsah => '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + obsah + '</svg>';
+      const SKUPINY = [
+        {
+          klic: 'prace', popisek: 'Práce', cesta: '/prace',
+          ikona: ikona('<circle cx="12" cy="13" r="8"/><polyline points="12 9 12 13 15 15"/><line x1="9" y1="2" x2="15" y2="2"/>'),
+          polozky: [
+            ['prace.muj-cas', '/prace',        'Můj čas', true],
+            ['prace.ukoly',   '/prace/ukoly',  'Úkoly',   true],
+            ['prace.vykazy',  '/prace/vykazy', 'Výkazy',  true],
+          ],
+        },
+        {
+          klic: 'monitoring', popisek: 'Monitoring', cesta: null,
+          ikona: ikona('<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/>'),
+          polozky: [
+            ['monitoring.vps',          '/monitoring',             'Aktuální stav VPS',         true],
+            ['monitoring.domeny',       '/monitoring/domeny',      'Domény',                    true],
+            ['monitoring.healthchecky', '/nastaveni/healthchecky', 'Healthchecky & notifikace', true],
+          ],
+        },
+        {
+          klic: 'ucetnictvi', popisek: 'Účetnictví', cesta: '/ucetnictvi',
+          ikona: ikona('<rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>'),
+          polozky: [
+            ['ucetnictvi.prehled',           '/ucetnictvi/prehled',           'Finanční přehled',   true],
+            ['ucetnictvi.poptavky',          '/ucetnictvi/poptavky',          'Poptávky'],
+            ['ucetnictvi.objednavky',        '/ucetnictvi/objednavky',        'Přijaté objednávky'],
+            ['ucetnictvi.vydane-objednavky', '/ucetnictvi/vydane-objednavky', 'Vydané objednávky'],
+            ['ucetnictvi.prijate-faktury',   '/ucetnictvi/prijate-faktury',   'Přijaté faktury'],
+            ['ucetnictvi.vydane-faktury',    '/ucetnictvi/vydane-faktury',    'Vydané faktury'],
+            ['ucetnictvi.upominky',          '/ucetnictvi/upominky',          'Upomínky'],
+            ['ucetnictvi.uctenky',           '/ucetnictvi/uctenky',           'Účtenky'],
+            ['ucetnictvi.banka',             '/ucetnictvi/banka',             'Banka',              true],
+          ],
+        },
+        {
+          klic: 'crm', popisek: 'CRM', cesta: '/crm',
+          ikona: ikona('<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>'),
+          polozky: [
+            ['crm.firmy',    '/crm/firmy',    'Firmy'],
+            ['crm.kontakty', '/crm/kontakty', 'Kontakty'],
+          ],
+        },
+        {
+          klic: 'marketing', popisek: 'Marketing', cesta: '/marketing',
+          ikona: ikona('<polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/>'),
+          polozky: [
+            ['marketing.prehled', '/marketing',         'Přehled',       true],
+            ['marketing.naklady', '/marketing/naklady', 'Ruční náklady'],
+            ['marketing.sync',    '/marketing/sync',    'Synchronizace'],
+          ],
+        },
+        {
+          klic: 'nastaveni', popisek: 'Nastavení', cesta: '/nastaveni', jenSpravce: true,
+          ikona: ikona('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>'),
+          polozky: [
+            ['nastaveni.firma',         '/nastaveni/firma',         'Nastavení firmy', true],
+            ['nastaveni.ucetni-osnova', '/nastaveni/ucetni-osnova', 'Účetní osnova',   true],
+            ['nastaveni.eshopy',        '/nastaveni/eshopy',        'Eshopy',          true],
+          ],
+        },
+        {
+          klic: 'lide', popisek: 'Lidé & Kultura', cesta: '/lide', jenSpravce: true,
+          ikona: ikona('<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>'),
+          polozky: [
+            ['lide.tym',       '/lide/tym',       'Tým',            true],
+            ['lide.ekonomika', '/lide/ekonomika', 'Ekonomika lidí', true],
+            ['lide.mzdy',      '/lide/mzdy',      'Mzdy'],
+            ['lide.pristupy',  '/lide/pristupy',  'Přístupy',       true],
+          ],
+        },
+      ];
+      const cesta = currentPath || '';
+    %>
+    <% SKUPINY.forEach(s => {
+      if (s.jenSpravce && !(user && user.is_admin)) return;
+      if (!canS(s.klic)) return;
+      const polozky = s.polozky
+        .filter(([klic]) => can(klic))
+        .map(([, adresa, popisek, presne]) => ({
+          adresa, popisek, aktivni: presne ? cesta === adresa : cesta.startsWith(adresa),
+        }));
+      if (!polozky.length) return;
+      const otevreno = (s.cesta && cesta.startsWith(s.cesta)) || polozky.some(p => p.aktivni);
+    %>
     <div class="nav-section">
-      <div class="nav-section-label">Práce</div>
-      <div class="nav-item <%= currentPath && currentPath.startsWith('/prace') ? 'open' : '' %>">
-        <button class="nav-link" data-toggle="sub">
-          <span class="nav-icon">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="13" r="8"/><polyline points="12 9 12 13 15 15"/><line x1="9" y1="2" x2="15" y2="2"/>
-            </svg>
-          </span>
-          <span class="nav-label">Práce</span>
-          <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
-        </button>
+      <div class="nav-section-label"><%= s.popisek %></div>
+      <div class="nav-item<%= otevreno ? ' open' : '' %>">
+        <div class="nav-skupina">
+          <a href="<%= polozky[0].adresa %>" class="nav-link">
+            <span class="nav-icon"><%- s.ikona %></span>
+            <span class="nav-label"><%= s.popisek %></span>
+          </a>
+          <button type="button" class="nav-rozbalit" data-toggle="sub" aria-label="Podstránky: <%= s.popisek %>">
+            <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+        </div>
         <ul class="nav-sub">
-          <% if (can('prace.muj-cas')) { %>
-          <li><a href="/prace" class="nav-sub-link <%= currentPath === '/prace' ? 'active' : '' %>">Můj čas</a></li>
-          <% } %>
-          <% if (can('prace.ukoly')) { %>
-          <li><a href="/prace/ukoly" class="nav-sub-link <%= currentPath === '/prace/ukoly' ? 'active' : '' %>">Úkoly</a></li>
-          <% } %>
-          <% if (can('prace.vykazy')) { %>
-          <li><a href="/prace/vykazy" class="nav-sub-link <%= currentPath === '/prace/vykazy' ? 'active' : '' %>">Výkazy</a></li>
-          <% } %>
+          <% polozky.forEach(p => { %>
+          <li><a href="<%= p.adresa %>" class="nav-sub-link<%= p.aktivni ? ' active' : '' %>"><%= p.popisek %></a></li>
+          <% }) %>
         </ul>
       </div>
     </div>
-    <% } %>
-
-    <!-- MONITORING -->
-    <% if (canS('monitoring')) { %>
-    <div class="nav-section">
-      <div class="nav-section-label">Monitoring</div>
-
-      <div class="nav-item <%= currentPath === '/monitoring' || currentPath === '/monitoring/domeny' ? 'open' : '' %>">
-        <button class="nav-link" data-toggle="sub">
-          <span class="nav-icon">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/>
-              <rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/>
-            </svg>
-          </span>
-          <span class="nav-label">Monitoring</span>
-          <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="9 18 15 12 9 6"/>
-          </svg>
-        </button>
-        <ul class="nav-sub">
-          <% if (can('monitoring.vps')) { %>
-          <li>
-            <a href="/monitoring" class="nav-sub-link <%= currentPath === '/monitoring' ? 'active' : '' %>">
-              Aktuální stav VPS
-            </a>
-          </li>
-          <% } %>
-          <% if (can('monitoring.domeny')) { %>
-          <li>
-            <a href="/monitoring/domeny" class="nav-sub-link <%= currentPath === '/monitoring/domeny' ? 'active' : '' %>">
-              Domény
-            </a>
-          </li>
-          <% } %>
-          <% if (can('monitoring.healthchecky')) { %>
-          <li>
-            <a href="/nastaveni/healthchecky" class="nav-sub-link <%= currentPath === '/nastaveni/healthchecky' ? 'active' : '' %>">
-              Healthchecky &amp; notifikace
-            </a>
-          </li>
-          <% } %>
-        </ul>
-      </div>
-    </div>
-    <% } %>
-
-    <!-- ÚČETNICTVÍ -->
-    <% if (canS('ucetnictvi')) { %>
-    <div class="nav-section">
-      <div class="nav-section-label">Účetnictví</div>
-
-      <div class="nav-item <%= currentPath && currentPath.startsWith('/ucetnictvi') ? 'open' : '' %>">
-        <button class="nav-link" data-toggle="sub">
-          <span class="nav-icon">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>
-            </svg>
-          </span>
-          <span class="nav-label">Účetnictví</span>
-          <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="9 18 15 12 9 6"/>
-          </svg>
-        </button>
-        <ul class="nav-sub">
-          <% if (can('ucetnictvi.prehled')) { %>
-          <li>
-            <a href="/ucetnictvi/prehled" class="nav-sub-link <%= currentPath === '/ucetnictvi/prehled' ? 'active' : '' %>">
-              Finanční přehled
-            </a>
-          </li>
-          <% } %>
-          <% if (can('ucetnictvi.poptavky')) { %>
-          <li>
-            <a href="/ucetnictvi/poptavky" class="nav-sub-link <%= currentPath && currentPath.startsWith('/ucetnictvi/poptavky') ? 'active' : '' %>">
-              Poptávky
-            </a>
-          </li>
-          <% } %>
-          <% if (can('ucetnictvi.objednavky')) { %>
-          <li>
-            <a href="/ucetnictvi/objednavky" class="nav-sub-link <%= currentPath && currentPath.startsWith('/ucetnictvi/objednavky') ? 'active' : '' %>">
-              Přijaté objednávky
-            </a>
-          </li>
-          <% } %>
-          <% if (can('ucetnictvi.vydane-objednavky')) { %>
-          <li>
-            <a href="/ucetnictvi/vydane-objednavky" class="nav-sub-link <%= currentPath && currentPath.startsWith('/ucetnictvi/vydane-objednavky') ? 'active' : '' %>">
-              Vydané objednávky
-            </a>
-          </li>
-          <% } %>
-          <% if (can('ucetnictvi.prijate-faktury')) { %>
-          <li>
-            <a href="/ucetnictvi/prijate-faktury" class="nav-sub-link <%= currentPath && currentPath.startsWith('/ucetnictvi/prijate-faktury') ? 'active' : '' %>">
-              Přijaté faktury
-            </a>
-          </li>
-          <% } %>
-          <% if (can('ucetnictvi.vydane-faktury')) { %>
-          <li>
-            <a href="/ucetnictvi/vydane-faktury" class="nav-sub-link <%= currentPath && currentPath.startsWith('/ucetnictvi/vydane-faktury') ? 'active' : '' %>">
-              Vydané faktury
-            </a>
-          </li>
-          <% } %>
-          <% if (can('ucetnictvi.upominky')) { %>
-          <li>
-            <a href="/ucetnictvi/upominky" class="nav-sub-link <%= currentPath && currentPath.startsWith('/ucetnictvi/upominky') ? 'active' : '' %>">
-              Upomínky
-            </a>
-          </li>
-          <% } %>
-          <% if (can('ucetnictvi.uctenky')) { %>
-          <li>
-            <a href="/ucetnictvi/uctenky" class="nav-sub-link <%= currentPath && currentPath.startsWith('/ucetnictvi/uctenky') ? 'active' : '' %>">
-              Účtenky
-            </a>
-          </li>
-          <% } %>
-          <% if (can('ucetnictvi.banka')) { %>
-          <li>
-            <a href="/ucetnictvi/banka" class="nav-sub-link <%= currentPath === '/ucetnictvi/banka' ? 'active' : '' %>">
-              Banka
-            </a>
-          </li>
-          <% } %>
-        </ul>
-      </div>
-    </div>
-    <% } %>
-
-    <!-- CRM -->
-    <% if (canS('crm')) { %>
-    <div class="nav-section">
-      <div class="nav-section-label">CRM</div>
-
-      <div class="nav-item <%= currentPath && currentPath.startsWith('/crm') ? 'open' : '' %>">
-        <button class="nav-link" data-toggle="sub">
-          <span class="nav-icon">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>
-              <path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>
-            </svg>
-          </span>
-          <span class="nav-label">CRM</span>
-          <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="9 18 15 12 9 6"/>
-          </svg>
-        </button>
-        <ul class="nav-sub">
-          <% if (can('crm.firmy')) { %>
-          <li>
-            <a href="/crm/firmy" class="nav-sub-link <%= currentPath && currentPath.startsWith('/crm/firmy') ? 'active' : '' %>">
-              Firmy
-            </a>
-          </li>
-          <% } %>
-          <% if (can('crm.kontakty')) { %>
-          <li>
-            <a href="/crm/kontakty" class="nav-sub-link <%= currentPath && currentPath.startsWith('/crm/kontakty') ? 'active' : '' %>">
-              Kontakty
-            </a>
-          </li>
-          <% } %>
-        </ul>
-      </div>
-    </div>
-    <% } %>
-
-    <!-- MARKETING -->
-    <% if (canS('marketing')) { %>
-    <div class="nav-section">
-      <div class="nav-section-label">Marketing</div>
-
-      <div class="nav-item <%= currentPath && currentPath.startsWith('/marketing') ? 'open' : '' %>">
-        <button class="nav-link" data-toggle="sub">
-          <span class="nav-icon">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/>
-            </svg>
-          </span>
-          <span class="nav-label">Marketing</span>
-          <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="9 18 15 12 9 6"/>
-          </svg>
-        </button>
-        <ul class="nav-sub">
-          <% if (can('marketing.prehled')) { %>
-          <li>
-            <a href="/marketing" class="nav-sub-link <%= currentPath === '/marketing' ? 'active' : '' %>">
-              Přehled
-            </a>
-          </li>
-          <% } %>
-          <% if (can('marketing.naklady')) { %>
-          <li>
-            <a href="/marketing/naklady" class="nav-sub-link <%= currentPath && currentPath.startsWith('/marketing/naklady') ? 'active' : '' %>">
-              Ruční náklady
-            </a>
-          </li>
-          <% } %>
-          <% if (can('marketing.sync')) { %>
-          <li>
-            <a href="/marketing/sync" class="nav-sub-link <%= currentPath && currentPath.startsWith('/marketing/sync') ? 'active' : '' %>">
-              Synchronizace
-            </a>
-          </li>
-          <% } %>
-        </ul>
-      </div>
-    </div>
-    <% } %>
-
-    <!-- NASTAVENÍ (pouze admin) -->
-    <% if (user && user.is_admin && canS('nastaveni')) { %>
-    <div class="nav-section">
-      <div class="nav-section-label">Nastavení</div>
-      <div class="nav-item <%= currentPath && currentPath.startsWith('/nastaveni') ? 'open' : '' %>">
-        <button class="nav-link" data-toggle="sub">
-          <span class="nav-icon">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-            </svg>
-          </span>
-          <span class="nav-label">Nastavení</span>
-          <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
-        </button>
-        <ul class="nav-sub">
-          <% if (can('nastaveni.firma')) { %><li><a href="/nastaveni/firma" class="nav-sub-link <%= currentPath === '/nastaveni/firma' ? 'active' : '' %>">Nastavení firmy</a></li><% } %>
-          <% if (can('nastaveni.ucetni-osnova')) { %><li><a href="/nastaveni/ucetni-osnova" class="nav-sub-link <%= currentPath === '/nastaveni/ucetni-osnova' ? 'active' : '' %>">Účetní osnova</a></li><% } %>
-          <% if (can('nastaveni.eshopy')) { %><li><a href="/nastaveni/eshopy" class="nav-sub-link <%= currentPath === '/nastaveni/eshopy' ? 'active' : '' %>">Eshopy</a></li><% } %>
-        </ul>
-      </div>
-    </div>
-    <% } %>
-
-    <!-- LIDÉ & KULTURA (pouze admin) -->
-    <% if (user && user.is_admin && canS('lide')) { %>
-    <div class="nav-section">
-      <div class="nav-section-label">Lidé &amp; Kultura</div>
-
-      <div class="nav-item <%= currentPath && currentPath.startsWith('/lide') ? 'open' : '' %>">
-        <button class="nav-link" data-toggle="sub">
-          <span class="nav-icon">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>
-            </svg>
-          </span>
-          <span class="nav-label">Lidé &amp; Kultura</span>
-          <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="9 18 15 12 9 6"/>
-          </svg>
-        </button>
-        <ul class="nav-sub">
-          <% if (can('lide.tym')) { %>
-          <li>
-            <a href="/lide/tym" class="nav-sub-link <%= currentPath === '/lide/tym' ? 'active' : '' %>">
-              Tým
-            </a>
-          </li>
-          <% } %>
-          <% if (can('lide.ekonomika')) { %>
-          <li>
-            <a href="/lide/ekonomika" class="nav-sub-link <%= currentPath === '/lide/ekonomika' ? 'active' : '' %>">
-              Ekonomika lidí
-            </a>
-          </li>
-          <% } %>
-          <% if (can('lide.mzdy')) { %>
-          <li>
-            <a href="/lide/mzdy" class="nav-sub-link <%= currentPath && currentPath.startsWith('/lide/mzdy') ? 'active' : '' %>">
-              Mzdy
-            </a>
-          </li>
-          <% } %>
-          <% if (can('lide.pristupy')) { %>
-          <li>
-            <a href="/lide/pristupy" class="nav-sub-link <%= currentPath === '/lide/pristupy' ? 'active' : '' %>">
-              Přístupy
-            </a>
-          </li>
-          <% } %>
-        </ul>
-      </div>
-    </div>
-    <% } %>
+    <% }) %>
 
   </nav>
 

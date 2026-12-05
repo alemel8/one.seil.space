@@ -53,3 +53,45 @@ test('menu ukazuje jen sekce, které uživatel smí', async () => {
     assert.ok(!html.includes(`<span class="nav-label">${text}</span>`), `${text} v menu není`);
   }
 });
+
+// Skupiny menu: název, odkaz skupiny a podpoložky v pořadí, jak je menu ukazuje.
+function skupiny(html) {
+  return html.split('<div class="nav-skupina">').slice(1).map(kus => ({
+    nazev: kus.match(/<span class="nav-label">([^<]*)<\/span>/)?.[1],
+    odkaz: kus.match(/<a href="([^"]*)" class="nav-link"/)?.[1],
+    podstranky: [...kus.split('</ul>')[0].matchAll(/<a href="([^"]*)" class="nav-sub-link/g)].map(m => m[1]),
+  }));
+}
+
+test('název skupiny vede na její první podstránku', async () => {
+  const seznam = skupiny(await vykresli(uzivatel()));
+  assert.deepEqual(seznam.map(s => [s.nazev, s.odkaz]), [
+    ['Práce', '/prace'],
+    ['Monitoring', '/monitoring'],
+    ['Účetnictví', '/ucetnictvi/prehled'],
+    ['CRM', '/crm/firmy'],
+    ['Marketing', '/marketing'],
+    ['Nastavení', '/nastaveni/firma'],
+    ['Lidé &amp; Kultura', '/lide/tym'],
+  ]);
+  for (const s of seznam) assert.equal(s.odkaz, s.podstranky[0], `${s.nazev}: odkaz skupiny je první podpoložka`);
+});
+
+test('bez práva na první podstránku vede skupina na další, kterou uživatel smí', async () => {
+  const seznam = skupiny(await vykresli(uzivatel({ can: k => k !== 'ucetnictvi.prehled' && k !== 'monitoring.vps' })));
+  const ucetnictvi = seznam.find(s => s.nazev === 'Účetnictví');
+  assert.equal(ucetnictvi.odkaz, '/ucetnictvi/poptavky');
+  assert.ok(!ucetnictvi.podstranky.includes('/ucetnictvi/prehled'), 'nepovolená podstránka v menu není');
+  assert.equal(seznam.find(s => s.nazev === 'Monitoring').odkaz, '/monitoring/domeny');
+});
+
+test('rozbaluje jen šipka, odkaz skupiny je obyčejný odkaz', async () => {
+  const html = await vykresli(uzivatel(), '/ucetnictvi/objednavky/12');
+  assert.doesNotMatch(html, /class="nav-link"[^>]*data-toggle/, 'odkaz skupiny nic nerozbaluje');
+  assert.doesNotMatch(html, /<button[^>]*class="nav-link"/, 'skupina už není tlačítko');
+  const sipky = html.match(/<button type="button" class="nav-rozbalit" data-toggle="sub"/g) ?? [];
+  assert.equal(sipky.length, 7, 'každá skupina má svou šipku');
+  const otevrena = html.match(/<div class="nav-item open">[\s\S]*?<span class="nav-label">([^<]*)<\/span>/)?.[1];
+  assert.equal(otevrena, 'Účetnictví', 'skupina s otevřenou stránkou je rozbalená');
+  assert.match(html, /<a href="\/ucetnictvi\/objednavky" class="nav-sub-link active">Přijaté objednávky<\/a>/);
+});

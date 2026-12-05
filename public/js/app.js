@@ -31,27 +31,22 @@ document.addEventListener('DOMContentLoaded', () => {
   const jeSbaleno = () => html.getAttribute('data-sidebar') === 'collapsed';
 
   // ── Sidebar nav – accordion ───────────────────────────────
-  document.querySelectorAll('.nav-link[data-toggle="sub"]').forEach(link => {
-    link.addEventListener('click', e => {
-      e.preventDefault();
-      const item = link.closest('.nav-item');
-      // Sbalený pruh: skupina je jedna ikona a vede na svou první
-      // podstránku (jako v GrapeNetu) – rozbalovat není kam.
-      if (!mqMobil.matches && jeSbaleno()) {
-        const prvni = item.querySelector('.nav-sub-link');
-        if (prvni) window.location.href = prvni.getAttribute('href');
-        return;
-      }
+  // Název skupiny je obyčejný odkaz na její první podstránku (jako
+  // v GrapeNetu), rozbaluje a sbaluje jen šipka vedle něj. Ve sbaleném
+  // pruhu je šipka skrytá a skupina je jen ikona s odkazem.
+  document.querySelectorAll('[data-toggle="sub"]').forEach(sipka => {
+    sipka.addEventListener('click', () => {
+      const item = sipka.closest('.nav-item');
       const isOpen = item.classList.contains('open');
       item.closest('.sidebar-nav')
           ?.querySelectorAll('.nav-item.open')
           .forEach(el => {
             if (el === item) return;
             el.classList.remove('open');
-            el.querySelector('.nav-link[data-toggle="sub"]')?.setAttribute('aria-expanded', 'false');
+            el.querySelector('[data-toggle="sub"]')?.setAttribute('aria-expanded', 'false');
           });
       item.classList.toggle('open', !isOpen);
-      link.setAttribute('aria-expanded', String(!isOpen));
+      sipka.setAttribute('aria-expanded', String(!isOpen));
     });
   });
 
@@ -59,8 +54,8 @@ document.addEventListener('DOMContentLoaded', () => {
   document.querySelectorAll('.nav-sub-link.active').forEach(link => {
     link.closest('.nav-item')?.classList.add('open');
   });
-  document.querySelectorAll('.nav-link[data-toggle="sub"]').forEach(link => {
-    link.setAttribute('aria-expanded', String(link.closest('.nav-item')?.classList.contains('open') ?? false));
+  document.querySelectorAll('[data-toggle="sub"]').forEach(sipka => {
+    sipka.setAttribute('aria-expanded', String(sipka.closest('.nav-item')?.classList.contains('open') ?? false));
   });
 
   // ── Záložky detailu – aktivní do zorného pole ─────────────
@@ -271,7 +266,7 @@ document.addEventListener('DOMContentLoaded', () => {
   mqMobil.addEventListener('change', closeSidebar);
   nastavSidebar(jeSbaleno());
 
-  sidebar?.querySelectorAll('.nav-sub-link').forEach(link => {
+  sidebar?.querySelectorAll('.nav-sub-link, .nav-skupina > .nav-link').forEach(link => {
     link.addEventListener('click', () => {
       if (mqMobil.matches) closeSidebar();
     });

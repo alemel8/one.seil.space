@@ -31,7 +31,8 @@
 //      (kontaktní osoba projektu z týmu)
 // v23: projekt – záložky Aplikace a Podprojekty sloučené (šablona; verze kvůli ověření nasazení zvenku)
 // v24: Účetnictví → Poptávky (statika beze změny; verze kvůli ověření nasazení migrace 058 zvenku)
-const CACHE_NAME = 'one-seil-v24';
+// v25: název skupiny v menu vede na první podstránku, šipka zvlášť rozbaluje (layout.css, app.js)
+const CACHE_NAME = 'one-seil-v25';
 
 // Při instalaci – předcache jen statické assets
 self.addEventListener('install', event => {

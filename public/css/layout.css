@@ -171,7 +171,27 @@ body.app-body {
   flex-shrink: 0;
 }
 
-.nav-item.open > .nav-link .nav-chevron {
+/* Skupina: název je odkaz na první podstránku, šipka vedle jen rozbalí
+   a sbalí. Šipka sedí tam, kde dřív byla uvnitř odkazu (20 px od kraje). */
+.nav-skupina { display: flex; align-items: stretch; }
+.nav-skupina > .nav-link { flex: 1 1 auto; width: auto; min-width: 0; padding-right: 0; }
+
+.nav-rozbalit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 0 20px 0 10px;
+  border: none;
+  background: none;
+  cursor: pointer;
+  transition: background var(--transition-fast);
+}
+
+.nav-rozbalit:hover { background: var(--sidebar-hover); }
+.nav-rozbalit:hover .nav-chevron { color: var(--white); }
+
+.nav-item.open > .nav-skupina .nav-chevron {
   transform: rotate(90deg);
   color: var(--primary);
 }
@@ -615,6 +635,7 @@ body.app-body {
 .topbar-hamburger .ikona-sipka { display: none; }
 
 .nav-link:focus-visible,
+.nav-rozbalit:focus-visible,
 .nav-sub-link:focus-visible,
 .topbar-hamburger:focus-visible {
   outline: 2px solid var(--primary);
@@ -696,7 +717,7 @@ body.app-body {
 
   html[data-sidebar="collapsed"] .nav-section-label,
   html[data-sidebar="collapsed"] .nav-label,
-  html[data-sidebar="collapsed"] .nav-chevron,
+  html[data-sidebar="collapsed"] .nav-rozbalit,
   html[data-sidebar="collapsed"] .sidebar-user-info,
   html[data-sidebar="collapsed"] .nav-item > .nav-sub,
   html[data-sidebar="collapsed"] .sidebar-logo-img { display: none; }
@@ -706,7 +727,7 @@ body.app-body {
 
   html[data-sidebar="collapsed"] .nav-link { justify-content: center; padding: 12px 0; }
   html[data-sidebar="collapsed"] .nav-section + .nav-section { border-top: 1px solid var(--sidebar-border); }
-  html[data-sidebar="collapsed"] .nav-item.open > .nav-link .nav-icon { color: var(--primary); }
+  html[data-sidebar="collapsed"] .nav-item.open > .nav-skupina .nav-icon { color: var(--primary); }
 
   html[data-sidebar="collapsed"] .sidebar-footer { padding: 16px 8px; }
   html[data-sidebar="collapsed"] .sidebar-user { padding: 8px 0; justify-content: center; }

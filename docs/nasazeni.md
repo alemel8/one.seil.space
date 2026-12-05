@@ -231,5 +231,9 @@ v horní liště, na mobilu totéž tlačítko otevírá drawer. Stav drží
 v `views/layouts/base.ejs` ještě před načtením stylů, aby stránka
 nebliknula. Sbalený vzhled je v `public/css/layout.css` v bloku
 `@media not all and (max-width: 768px)`, přesném doplňku mobilního bloku;
-tutéž hranici používá `matchMedia` v `public/js/app.js`. Sbalená skupina
-je jedna ikona a vede na svou první podstránku.
+tutéž hranici používá `matchMedia` v `public/js/app.js`. Název skupiny
+(Účetnictví, CRM…) je odkaz na její první podstránku, kterou uživatel smí;
+rozbaluje a sbaluje jen šipka vedle něj. Odkaz i podpoložky se vykreslují
+z jednoho seznamu `SKUPINY` ve `views/includes/sidebar.ejs`, takže nová
+podstránka se přidává jen tam (a do katalogu v `src/access.js`). Sbalená
+skupina je jedna ikona se stejným odkazem.
