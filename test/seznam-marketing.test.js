@@ -1,6 +1,6 @@
-// Seznamy a záložky sekce Marketing: stránkování ručních nákladů a běhů syncu,
-// návrat po smazání v řádku, záložky přehledu a odkazy v hlavičce podle práv.
-// Čísla přehledu hlídá test/marketing-route.test.js.
+// Seznamy a přehled sekce Marketing: stránkování ručních nákladů a běhů syncu,
+// návrat po smazání v řádku, stránky přehledu v liště, výběr e-shopu a odkazy
+// podle práv. Čísla přehledu hlídá test/marketing-route.test.js.
 //
 //   DATABASE_URL=… TEST_BASE_URL=… SESSION_SECRET=… node --test test/seznam-marketing.test.js
 
@@ -13,27 +13,31 @@ import { vykresliStranku } from './pomocnici/render.js';
 import { rozsahCesky } from '../src/marketing/obdobi.js';
 import { strankovani } from '../src/strankovani.js';
 
-const ZALOZKY = [['prehled', 'Přehled'], ['kanaly', 'Kanály'], ['vyhledavani', 'Vyhledávání a e-shop']];
+const STRANY = ['vykon', 'kampane', 'navstevnost', 'naklady'];
 
 const dekoduj = (a) => a.replace(/&amp;/g, '&');
 const hrefy = (blok) => [...blok.matchAll(/href="([^"]*)"/g)].map(m => dekoduj(m[1]));
 const parametry = (adresa) => new URL(adresa, 'http://x').searchParams;
-const pruhZalozek = (html) => /<nav class="tabs"[^]*?<\/nav>/.exec(html)?.[0] ?? '';
-const prepinacEshopu = (html) => /<nav class="eshop-dlazdice" aria-label="E-shop"[^]*?<\/nav>/.exec(html)?.[0] ?? '';
 const paticka = (html) => /<div class="strankovani"[^]*?<\/nav>/.exec(html)?.[0] ?? '';
-const aktivniZalozka = (html) => /class="tab active" aria-current="page">([^<]+)</.exec(pruhZalozek(html))?.[1];
+const stranaPrehledu = (html) => /id="domov" data-strana="([^"]*)"/.exec(html)?.[1];
+const vybraneTaby = (html) => [...html.matchAll(/aria-selected="true"[^>]*data-strana="([^"]+)"/g)].map(m => m[1]);
+const viditelneStrany = (html) => [...html.matchAll(/<section class="domov-strana[^"]*" id="strana-([a-z]+)"[^>]*>/g)].filter(m => !/\shidden\b/.test(m[0])).map(m => m[1]);
+const panelEshopu = (html) => /<div class="domov-panel" id="panelEshopu"[^]*?<\/div>\s*<\/div>/.exec(html)?.[0] ?? '';
+const zaskrtnuteEshopy = (html) => [...panelEshopu(html).matchAll(/data-eshop="([^"]*)" aria-checked="true"/g)].map(m => m[1]);
+const dataStranky = (html) => JSON.parse(/<script type="application\/json" id="domovData">([^]*?)<\/script>/.exec(html)?.[1] ?? 'null')?.marketing;
 
 describe('Marketing bez aktivního e-shopu', () => {
   const spolecne = { eshopy: [], shop: null, vychoziEshop: 'toneracek', saved: false, error: null, dotaz: () => '' };
 
-  test('přehled nespadne a záložky neukazuje', async () => {
+  test('přehled nespadne a lištu ani data neukazuje', async () => {
     const html = await vykresliStranku('marketing/prehled', {
-      ...spolecne, prehled: null, dotazPrehledu: () => '', zalozky: ZALOZKY, tab: 'prehled',
-      obdobi: { preset: 'tento-mesic', od: '2026-11-01', do: '2026-11-30', popis: 'listopad 2026' },
+      strana: 'vykon', presety: [],
+      data: { marketing: { eshopy: [], eshop: null, obdobi: { obdobi: 'tento-mesic', od: '2026-11-01', do: '2026-11-30', nazev: 'Listopad 2026' } } },
     });
     assert.ok(html.includes('Žádný aktivní e-shop'));
-    assert.ok(!html.includes('class="tabs"'));
-    assert.ok(!html.includes('page-header-akce'), 'odkazy v hlavičce potřebují e-shop');
+    assert.ok(html.includes('Nastavení → Eshopy'), 'kdo smí, ví kde e-shop založit');
+    assert.ok(!html.includes('id="domovData"'));
+    assert.ok(!html.includes('domov-lista'));
   });
 
   test('ruční náklady nespadnou', async () => {
@@ -72,7 +76,7 @@ describe('Marketing bez aktivního e-shopu', () => {
   });
 });
 
-describe('seznamy a záložky Marketingu', { skip: PRESKOCIT }, () => {
+describe('seznamy a přehled Marketingu', { skip: PRESKOCIT }, () => {
   const r = Math.random().toString(36).slice(2, 9);
   // Víc než dřívější tiché stropy: 200 u nákladů, 50 u běhů.
   const POCET_NAKLADU = 205;
@@ -153,11 +157,11 @@ describe('seznamy a záložky Marketingu', { skip: PRESKOCIT }, () => {
     }));
     behy = await sql`INSERT INTO marketing_sync_runs ${sql(radky)} RETURNING id, error`;
 
-    // Řádky pro záložky přehledu.
+    // Řádky pro přehled (Návštěvnost); GA4 kanál ve tvaru, jak ho ukládá adaptér.
     const den = '2026-01-15';
     await sql`INSERT INTO marketing_daily_stats ${sql([
       { shop_id: shop.id, platform: 'ga4', date: den, sessions: 1000, purchase: 10, purchase_revenue: 5000 },
-      { shop_id: shop.id, platform: 'ga4', date: den, segment_kind: 'channel', segment: 'Organic Search', sessions: 1000, purchase: 10, purchase_revenue: 5000 },
+      { shop_id: shop.id, platform: 'ga4', date: den, segment_kind: 'channel', segment: 'google / organic', sessions: 1000, purchase: 10, purchase_revenue: 5000 },
       { shop_id: shop.id, platform: 'search_console', date: den, clicks: 500, impressions: 9000, position_sum: 27000 },
       { shop_id: shop.id, platform: 'merchant', date: den, clicks: 40, impressions: 800, approved_items: 100, disapproved_items: 2 },
       { shop_id: shop.id, platform: 'eshop', date: den, searches_no_result: 7, carts_abandoned: 3, carts_value: 900 },
@@ -346,197 +350,128 @@ describe('seznamy a záložky Marketingu', { skip: PRESKOCIT }, () => {
     assert.ok(!sync.includes('class="strankovani"'));
   });
 
-  // ── Záložky přehledu ───────────────────────────────────────
+  // ── Přehled: stránky, e-shop a odkazy ──────────────────────
 
-  const SEKCE = {
-    prehled: ['class="kpi-card"', 'Tržby a náklady po dnech', 'Náklady po platformách'],
-    kanaly: ['zdroj objednávky zná', 'Cesta zákazníka (GA4)', 'Kanály podle GA4'],
-    vyhledavani: ['Organické vyhledávání (Search Console)', 'Merchant Center', 'Z e-shopu'],
-  };
-
-  for (const [tab, popisek] of ZALOZKY) {
-    test(`záložka ${popisek}: jen její sekce, období a varování zůstávají nad pruhem`, async () => {
-      const html = await nacti(req, prehled(tab === 'prehled' ? '' : `&tab=${tab}`));
-      assert.equal(aktivniZalozka(html), popisek);
-      assert.equal(pruhZalozek(html).match(/aria-current="page"/g).length, 1);
-      for (const [klic, sekce] of Object.entries(SEKCE)) {
-        for (const text of sekce) assert.equal(html.includes(text), klic === tab, `${text} na záložce ${tab}`);
-      }
-      const pruh = html.indexOf('class="tabs"');
-      assert.ok(html.indexOf('name="obdobi"') < pruh, 'období je nad pruhem');
-      assert.ok(html.indexOf('Žádná platforma není napojená') < pruh, 'varování je nad pruhem');
-      assert.ok(html.indexOf('Žádná platforma není napojená') >= 0);
-      assert.ok(prepinacEshopu(html) && html.indexOf('aria-label="E-shop"') < html.indexOf('name="obdobi"'), 'přepínač e-shopů je nad obdobím');
-      assert.ok(pruh < html.indexOf(SEKCE[tab][0]), 'obsah záložky je pod pruhem');
-    });
-  }
-
-  test('neznámý klíč záložky ukáže první záložku, ne prázdnou stránku', async () => {
-    for (const tab of ['tab=xyz', 'tab=', 'tab=__proto__', 'tab=constructor', 'tab=kanaly&tab=vyhledavani', 'tab=KANALY']) {
-      const html = await nacti(req, prehled(`&${tab}`));
-      assert.equal(aktivniZalozka(html), 'Přehled', tab);
-      assert.ok(html.includes('class="kpi-card"'), tab);
-      assert.ok(!html.includes('name="tab"'), `${tab}: výchozí záložka se do formuláře nepíše`);
-      for (const a of hrefy(prepinacEshopu(html))) assert.ok(!parametry(a).has('tab'), `${tab}: ${a}`);
+  test('stránka přehledu: výchozí Výkon, z adresy platná, staré záložky na nejbližší', async () => {
+    const pripady = [
+      ['', 'vykon'], ['&strana=kampane', 'kampane'], ['&strana=navstevnost', 'navstevnost'], ['&strana=naklady', 'naklady'],
+      ['&tab=prehled', 'vykon'], ['&tab=kanaly', 'kampane'], ['&tab=vyhledavani', 'navstevnost'],
+      ['&strana=naklady&tab=kanaly', 'naklady'],
+      // Opakovaný parametr: platí první, jako všude jinde.
+      ['&tab=kanaly&tab=vyhledavani', 'kampane'],
+    ];
+    for (const [dalsi, cekam] of pripady) {
+      const html = await nacti(req, prehled(dalsi));
+      assert.equal(stranaPrehledu(html), cekam, dalsi);
+      assert.deepEqual(vybraneTaby(html), [cekam], `${dalsi}: v liště je vybraná právě jedna`);
+      assert.deepEqual(viditelneStrany(html), [cekam], `${dalsi}: ostatní stránky jsou skryté`);
     }
   });
 
-  test('záložka přežije přepnutí e-shopu: drží i období', async () => {
-    const html = await nacti(req, `/marketing?eshop=${shop.slug}&obdobi=30-dni&tab=kanaly`);
-    const odkazy = hrefy(prepinacEshopu(html));
-    assert.ok(odkazy.length >= 2, 'test potřebuje aspoň dva aktivní e-shopy');
-    for (const a of odkazy) {
-      // Celkový přehled (bez eshop) záložky nemá, drží jen období.
-      assert.equal(parametry(a).get('tab'), parametry(a).has('eshop') ? 'kanaly' : null, a);
-      assert.equal(parametry(a).get('obdobi'), '30-dni', a);
-      assert.ok(a.startsWith('/marketing?'), a);
-    }
-    assert.ok(odkazy.some(a => parametry(a).get('eshop') === shop.slug), 'odkaz na tento e-shop');
-    assert.ok(odkazy.some(a => parametry(a).get('eshop') === 'toneracek'), 'Toneráček s parametrem');
-    assert.equal(odkazy.filter(a => !parametry(a).has('eshop')).length, 1, 'celkový přehled bez parametru');
-
-    const jiny = odkazy.find(a => parametry(a).get('eshop') === shopPrazdny.slug);
-    assert.ok(jiny, 'odkaz na druhý e-shop');
-    const poPrepnuti = await nacti(req, jiny);
-    assert.equal(aktivniZalozka(poPrepnuti), 'Kanály', 'po kliknutí je otevřená tatáž záložka');
-    assert.ok(poPrepnuti.includes(shopPrazdny.name));
-  });
-
-  test('záložka přežije změnu období: skrytá pole formuláře', async () => {
-    const html = await nacti(req, `/marketing?eshop=${shop.slug}&obdobi=30-dni&tab=vyhledavani`);
-    const formular = /<form method="get" action="\/marketing"[^]*?<\/form>/.exec(html)[0];
-    assert.ok(formular.includes('<input type="hidden" name="tab" value="vyhledavani">'));
-    assert.ok(formular.includes(`<input type="hidden" name="eshop" value="${shop.slug}">`));
-
-    // Co formulář odešle: skrytá pole a zvolené období.
-    const poZmene = await nacti(req, `/marketing?eshop=${shop.slug}&tab=vyhledavani&obdobi=minuly-mesic`);
-    assert.equal(aktivniZalozka(poZmene), 'Vyhledávání a e-shop');
-    assert.match(poZmene, /<option value="minuly-mesic" selected>/);
-  });
-
-  test('celkový přehled: dlaždice, tabulka e-shopů s logem a součty, bez záložek', async () => {
-    const html = await nacti(req, `/marketing?${OBDOBI}`);
-    assert.ok(!html.includes('class="tabs"'), 'celkový přehled záložky nemá');
-    assert.ok(html.includes('Všechny e-shopy'));
-    assert.ok(!html.includes('Nastavení napojení'), 'napojení je vždy jednoho e-shopu');
-
-    const dlazdice = prepinacEshopu(html);
-    assert.match(dlazdice, /<a href="\/marketing\?obdobi=vlastni&amp;od=2026-01-01&amp;do=2026-01-31" class="eshop-dlazdice-polozka"[^>]*aria-current="page"/);
-    assert.equal((dlazdice.match(/aria-current="page"/g) ?? []).length, 1);
-    assert.ok(dlazdice.includes('Celkový přehled'));
-
-    const tabulka = /<table class="data-table radky-eshopu">[^]*?<\/table>/.exec(html)?.[0] ?? '';
-    const adresa = `/marketing?eshop=${shop.slug}&amp;obdobi=vlastni&amp;od=2026-01-01&amp;do=2026-01-31`;
-    assert.ok(tabulka.includes(`<tr data-href="${adresa}" class="radek-eshopu"`), 'řádek vede na přehled e-shopu ve stejném období');
-    assert.match(tabulka, new RegExp(`<td class="sloupec-logo"><span class="eshop-logo eshop-logo-sm" style="--eshop-barva:#[0-9A-Fa-f]{3,6};" title="${shop.name}">`), 'logo v prvním sloupci');
-    assert.ok(tabulka.includes('<td>Celkem</td>'));
-
-    // Ruční náklady Heureky e-shopu jsou v součtu po platformách i s jeho logem.
-    const platformy = /<div class="card-header">Náklady po platformách<\/div>[^]*?<\/table>/.exec(html)?.[0] ?? '';
-    assert.match(platformy, new RegExp(`<td>Heureka</td>\\s*<td><span class="loga-eshopu">[^]*?title="${shop.name}: `));
-
-    // Graf: tržby po e-shopech nad sebou.
-    const data = JSON.parse(/<script type="application\/json" id="marketing-data">([^<]*)<\/script>/.exec(html)?.[1] ?? 'null');
-    assert.ok(data, 'graf má data');
-    assert.ok(data.eshopy.some(e => e.nazev === shop.name && /^#[0-9a-f]{3,6}$/i.test(e.barva)));
-    assert.equal(data.eshopy.length, (dlazdice.match(/class="eshop-dlazdice-polozka"/g) ?? []).length - 1, 'řada za každý e-shop z dlaždic');
-  });
-
-  test('neznámý e-shop v adrese přehledu ukáže celkový přehled, ne cizí e-shop', async () => {
-    const html = await nacti(req, `/marketing?eshop=neexistuje-${r}&${OBDOBI}`);
-    assert.ok(html.includes('Všechny e-shopy'));
-    assert.ok(!html.includes('class="tabs"'));
-  });
-
-  test('přepnutí záložky drží e-shop i období, vlastní rozsah včetně mezí', async () => {
-    const html = await nacti(req, `/marketing?eshop=${shop.slug}&${OBDOBI}&tab=kanaly`);
-    const odkazy = hrefy(pruhZalozek(html));
-    assert.equal(odkazy.length, 3);
-    for (const a of odkazy) {
-      const p = parametry(a);
-      assert.equal(p.get('eshop'), shop.slug, a);
-      assert.equal(p.get('obdobi'), 'vlastni', a);
-      assert.equal(p.get('od'), '2026-01-01', a);
-      assert.equal(p.get('do'), '2026-01-31', a);
-    }
-    assert.deepEqual(odkazy.map(a => parametry(a).get('tab')), [null, 'kanaly', 'vyhledavani'], 'výchozí záložka se do adresy nepíše');
-    for (const a of hrefy(prepinacEshopu(html))) {
-      const p = parametry(a);
-      // Celkový přehled (bez eshop) záložky nemá, drží jen období.
-      assert.deepEqual([p.get('obdobi'), p.get('od'), p.get('do'), p.get('tab')], ['vlastni', '2026-01-01', '2026-01-31', p.has('eshop') ? 'kanaly' : null], a);
+  test('neznámá stránka nebo záložka ukáže Výkon, nic z prototypu', async () => {
+    for (const dalsi of ['strana=xyz', 'strana=', 'strana=KAMPANE', 'strana=kampane&strana=naklady',
+      'tab=xyz', 'tab=__proto__', 'tab=constructor', 'tab=toString', 'strana=__proto__']) {
+      const html = await nacti(req, prehled(`&${dalsi}`));
+      assert.equal(stranaPrehledu(html), 'vykon', dalsi);
+      assert.deepEqual(vybraneTaby(html), ['vykon'], dalsi);
+      assert.ok(!html.includes('[object'), dalsi);
     }
   });
 
-  test('výchozí záložka se nikam nepřipisuje', async () => {
-    const html = await nacti(req, `/marketing?eshop=${shop.slug}&obdobi=30-dni`);
-    assert.ok(!html.includes('name="tab"'));
-    for (const a of hrefy(prepinacEshopu(html))) assert.ok(!parametry(a).has('tab'), a);
-    assert.ok(!parametry(hrefy(pruhZalozek(html))[0]).has('tab'));
-  });
+  test('výběr e-shopu: zvolený je zaškrtnutý, bez výběru i s neznámým všechny', async () => {
+    let html = await nacti(req, prehled());
+    assert.deepEqual(zaskrtnuteEshopy(html), [shop.slug]);
+    assert.ok(panelEshopu(html).includes(`data-eshop="${shopPrazdny.slug}" aria-checked="false"`), 'ostatní e-shopy jsou v nabídce');
+    assert.match(html, new RegExp(`data-eshop-nazev>${shop.name}<`));
+    assert.equal(dataStranky(html).eshop, shop.slug);
 
-  test('odkazy na ruční náklady a synchronizaci záložku ani období nenesou', async () => {
-    const html = await nacti(req, prehled('&tab=kanaly'));
-    assert.ok(html.includes(`href="/marketing/naklady?eshop=${shop.slug}"`));
-    assert.ok(html.includes(`href="/marketing/sync?eshop=${shop.slug}"`));
-  });
+    html = await nacti(req, `/marketing?eshop=${shop.slug.toUpperCase()}&${OBDOBI}`);
+    assert.deepEqual(zaskrtnuteEshopy(html), [shop.slug], 'velikost písmen nevadí');
 
-  test('graf a jeho skript jen na záložce s grafem', async () => {
-    const html = await nacti(req, prehled());
-    for (const text of ['id="marketing-graf"', 'id="marketing-data"', '/static/js/marketing.js']) assert.ok(html.includes(text), text);
-    for (const tab of ['kanaly', 'vyhledavani']) {
-      const jina = await nacti(req, prehled(`&tab=${tab}`));
-      for (const text of ['id="marketing-graf"', 'id="marketing-data"', '/static/js/marketing.js', 'chart.umd.min.js']) assert.ok(!jina.includes(text), `${tab}: ${text}`);
+    for (const adresa of [`/marketing?${OBDOBI}`, `/marketing?eshop=neexistuje-${r}&${OBDOBI}`, `/marketing?eshop=${shop.slug}&eshop=toneracek&${OBDOBI}`]) {
+      html = await nacti(req, adresa);
+      assert.deepEqual(zaskrtnuteEshopy(html), [''], `${adresa}: všechny e-shopy`);
+      assert.match(html, /data-eshop-nazev>všechny</, adresa);
+      assert.equal(dataStranky(html).eshop, null, adresa);
     }
   });
 
-  test('tabulka dotazů má popisek Top 10 a ukazuje deset nejsilnějších', async () => {
-    const html = await nacti(req, prehled('&tab=vyhledavani'));
-    assert.ok(html.includes('Top 10'));
+  test('odkazy na seznamy a napojení nesou zvolený e-shop, bez výběru vedou obecně', async () => {
+    let html = await nacti(req, prehled());
+    assert.ok(html.includes(`href="/marketing/naklady?eshop=${shop.slug}" data-s-eshopem="/marketing/naklady"`));
+    assert.ok(html.includes(`href="/marketing/sync?eshop=${shop.slug}" data-s-eshopem="/marketing/sync"`));
+    assert.ok(html.includes(`href="/nastaveni/eshopy/${shop.id}?tab=marketing" data-napojeni`));
+
+    html = await nacti(req, `/marketing?${OBDOBI}`);
+    assert.ok(html.includes('href="/marketing/naklady" data-s-eshopem="/marketing/naklady"'));
+    assert.ok(html.includes('href="/marketing/sync" data-s-eshopem="/marketing/sync"'));
+    assert.ok(html.includes('href="/nastaveni/eshopy" data-napojeni'), 'napojení je vždy jednoho e-shopu');
+    assert.ok(!html.includes('?tab=marketing'));
+  });
+
+  test('data přehledu: dotazy Search Console podle kliků, GA4 kanály a Merchant', async () => {
+    const res = await req.get(`/api/marketing/prehled?eshop=${shop.slug}&${OBDOBI}`);
+    assert.equal(res.status, 200);
+    const d = await res.json();
     const dotazy = Array.from({ length: 12 }, (_, i) => `dotaz-${r}-${String(i).padStart(2, '0')}`);
-    assert.deepEqual(dotazy.filter(d => html.includes(d)), dotazy.slice(0, 10));
+    assert.deepEqual(d.organika.dotazy.map(x => x.dotaz), dotazy, 'všech dvanáct, nejvíc kliků první');
+    assert.equal(d.organika.dotazy[0].kliky, 100);
+    assert.equal(d.souhrn.organika.kliky, 500);
+    assert.equal(d.souhrn.navstevy, 1000);
+    assert.ok(d.ga4.kanaly.some(k => k.kanal === 'organic' && k.navstevy === 1000), 'google / organic z GA4');
+    assert.equal(d.merchant.zamitnute, 2);
+    assert.equal(d.upozorneni.bezVysledku, 7);
+    assert.equal(d.upozorneni.kosiky, 3);
   });
 
-  // ── Odkazy v hlavičce podle práv ───────────────────────────
+  // ── Odkazy podle práv ──────────────────────────────────────
 
   const odkazNaklady = () => `href="/marketing/naklady?eshop=${shop.slug}"`;
   const odkazSync = () => `href="/marketing/sync?eshop=${shop.slug}"`;
   const odkazNastaveni = () => `href="/nastaveni/eshopy/${shop.id}?tab=marketing"`;
 
-  test('správce vidí v hlavičce všechny tři odkazy', async () => {
+  test('správce vidí ruční náklady, synchronizaci, napojení i odkazy na faktury', async () => {
     const html = await nacti(req, prehled());
     for (const o of [odkazNaklady(), odkazSync(), odkazNastaveni()]) assert.ok(html.includes(o), o);
+    assert.ok(html.includes('Nastavení napojení'));
+    assert.ok(html.includes('data-mk-faktury data-odkazy'), 'faktury v tabulce vedou na doklad');
   });
 
-  test('nesprávce bez nastavení: nastavení nevidí ani v hlavičce, ani ve varování', async () => {
+  test('nesprávce bez nastavení: napojení nevidí ani v sekci, ani u varování', async () => {
     const html = await nacti(bezny, prehled());
     assert.ok(html.includes(odkazNaklady()));
     assert.ok(html.includes(odkazSync()));
     assert.ok(!html.includes(odkazNastaveni()));
+    assert.ok(!html.includes('data-napojeni'));
     assert.ok(!html.includes('Nastavení napojení'));
-    assert.ok(html.includes('Žádná platforma není napojená'), 'varování zůstává, jen bez odkazu');
   });
 
   test('odebrané právo schová odkaz, který by skončil na 403', async () => {
     try {
       await odeberPrava(beznyId, ['marketing.naklady']);
       let html = await nacti(bezny, prehled());
-      assert.ok(!html.includes(odkazNaklady()));
+      assert.ok(!html.includes('/marketing/naklady'), 'ani v sekci Výkon, ani na stránce Náklady');
       assert.ok(html.includes(odkazSync()));
       assert.equal((await bezny.get(`/marketing/naklady?eshop=${shop.slug}`)).status, 403, 'strážce platí dál');
 
-      const prazdny = await nacti(bezny, `/marketing?eshop=${shopPrazdny.slug}`);
-      assert.ok(prazdny.includes('Žádné náklady'));
-      assert.ok(!prazdny.includes('zadat ručně'), 'ani odkaz v prázdném stavu');
-
       await odeberPrava(beznyId, ['marketing.sync']);
       html = await nacti(bezny, prehled());
-      assert.ok(!html.includes(odkazSync()));
-      assert.ok(!html.includes('page-header-akce'), 'prázdný blok akcí se nevykreslí');
+      assert.ok(!html.includes('/marketing/sync'), 'ani úkol Chyby napojení');
+      assert.ok(html.includes('data-mk-ukol="chybyZdroju"'), 'úkol zůstává, jen nevede na sync');
     } finally {
       await vratPrava(beznyId);
     }
-    const prazdny = await nacti(bezny, `/marketing?eshop=${shopPrazdny.slug}`);
-    assert.ok(prazdny.includes('zadat ručně'));
+  });
+
+  test('bez práva na přijaté faktury tabulka faktur neodkazuje', async () => {
+    try {
+      await odeberPrava(spravce.id, ['ucetnictvi.prijate-faktury']);
+      const html = await nacti(req, prehled('&strana=naklady'));
+      assert.ok(html.includes('data-mk-faktury>'));
+      assert.ok(!html.includes('data-odkazy'));
+    } finally {
+      await vratPrava(spravce.id);
+    }
   });
 
   test('správce s odebraným nastavením e-shopů odkaz nevidí', async () => {
@@ -544,6 +479,7 @@ describe('seznamy a záložky Marketingu', { skip: PRESKOCIT }, () => {
       await odeberPrava(spravce.id, ['nastaveni.eshopy']);
       const html = await nacti(req, prehled());
       assert.ok(!html.includes(odkazNastaveni()));
+      assert.ok(!html.includes('data-napojeni'));
       const sync = await nacti(req, `/marketing/sync?eshop=${shop.slug}`);
       assert.ok(!sync.includes(odkazNastaveni()));
       assert.ok(sync.includes('Nastavení → Eshopy (správce)'));

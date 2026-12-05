@@ -23,10 +23,25 @@
   --g-ram:      #009aa5;
   --g-cpu:      #f47230;
   --g-disk:     #6a4ce2;
+  --g-reklama:  #3d5a80;
   --g-mrizka:   #EEF1F5;
   --g-osa:      #D1D8E0;
   --g-popisky:  #5F6B7A;
   --g-plocha:   #FFFFFF;
+
+  /* Kanály a platformy Marketingu (--k-<id>, pořadí SKUPINY_KANALU
+     v src/marketing/stranka.js). Barva patří kanálu, ne pořadí; sada
+     prošla validátorem palety v tomto pořadí ve světlém i tmavém režimu.
+     Světlé odstíny pod 3:1 proti kartě mají vždy popisek nebo tabulku. */
+  --k-google_ads: #257de0;
+  --k-sklik:      #f47230;
+  --k-organic:    #00b894;
+  --k-heureka:    #f2a600;
+  --k-meta:       #ee7fac;
+  --k-direct:     #008a17;
+  --k-zbozi:      #6a4ce2;
+  --k-ostatni:    #ec4647;
+  --k-neznamy:    #9AA5B4;
 
   --ok:         #16a34a;
   --pozor:      #d97706;
@@ -52,10 +67,21 @@
   --g-ram:      #17adb5;
   --g-cpu:      #e76624;
   --g-disk:     #9887ef;
+  --g-reklama:  #7e9cc4;
   --g-mrizka:   #1F2A3C;
   --g-osa:      #2E3847;
   --g-popisky:  #808B9A;
   --g-plocha:   #141F30;
+
+  --k-google_ads: #338ced;
+  --k-sklik:      #e76624;
+  --k-organic:    #00a888;
+  --k-heureka:    #d28e05;
+  --k-meta:       #e24d8b;
+  --k-direct:     #0aac23;
+  --k-zbozi:      #9887ef;
+  --k-ostatni:    #eb6263;
+  --k-neznamy:    #5A6472;
 
   --ok:         #22c55e;
   --pozor:      #f59e0b;
@@ -477,6 +503,44 @@
   grid-template-areas:
     "s1 s1 s2 s2 s3 s3"
     "t1 t1 t1 t2 t2 t2";
+}
+
+/* Marketing: Výkon, Kampaně, Návštěvnost, Náklady. */
+.mk-vykon {
+  grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(230px, .95fr);
+  grid-template-rows: auto auto minmax(0, 1.7fr) auto minmax(112px, 1fr);
+  grid-template-areas:
+    "vh vh vh vh vh"
+    "k1 k2 k3 k4 uk"
+    "gr gr gr zd zd"
+    "rh rh rh rh rh"
+    "r1 r2 r3 r4 r5";
+}
+/* Tabulka platforem bere výšku podle řádků, kampaně a graf zbytek. */
+.mk-kampane {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-rows: auto minmax(0, max-content) minmax(200px, 1fr);
+  grid-template-areas:
+    "s1 s2 s3 s4 s5 s6"
+    "pt pt pt pt pt pt"
+    "km km km km gn gn";
+}
+.mk-navstevnost {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-rows: auto minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-areas:
+    "k1 k2 k3 k4 k5"
+    "fu fu ka ka ka"
+    "pr pr sc sc sc";
+}
+.mk-naklady {
+  grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(230px, .95fr);
+  grid-template-rows: auto auto minmax(0, 1.25fr) minmax(0, 1fr);
+  grid-template-areas:
+    "nh nh nh nh nh"
+    "k1 k2 k3 k4 uk"
+    "ft ft ft ft ft"
+    "mt mt mt mt mt";
 }
 
 /* ── Nadpisy sekcí ─────────────────────────────────────────── */
@@ -1052,6 +1116,128 @@ button.dk-ukol { width: 100%; border: 0; background: none; font-family: inherit;
 }
 a.ds { text-decoration: none; color: var(--text-primary); }
 
+/* ── Marketing ──────────────────────────────────────────────── */
+/* E-shop v liště: logo menší než v tabulkách, ať tlačítko drží výšku. */
+[data-eshop-znak] { display: inline-flex; }
+.domov-tlacitko .eshop-logo, .domov-volba .eshop-logo { --velikost: 20px; border-radius: 5px; }
+.domov-tlacitko .eshop-logo-vse svg { width: 58%; height: 58%; color: inherit; }
+
+.mk-varovani {
+  flex-shrink: 0;
+  padding: 8px 14px;
+  border-radius: var(--radius-md);
+  background: var(--ton-varovani-bg);
+  color: var(--ton-varovani-text);
+  font-size: 13px;
+}
+.mk-varovani.chyba { background: var(--ton-chyba-bg); color: var(--ton-chyba-text); }
+.mk-varovani[hidden] { display: none; }
+.mk-varovani summary { cursor: pointer; font-weight: 600; }
+.mk-varovani ul { margin: 6px 0 2px; padding-left: 20px; }
+.mk-varovani li { line-height: 1.6; }
+.mk-varovani-odkaz { display: inline-block; margin-top: 4px; font-weight: 600; color: inherit; }
+
+.mk-prazdne-radek { list-style: none; padding: 6px 8px; color: var(--text-muted); font-size: 12.5px; }
+
+/* Tabulky v kartách: hustší než seznamy dokladů, záhlaví drží nahoře. */
+.mk-tabulka-karta { min-height: 0; padding-bottom: 6px; }
+.data-table.mk-tabulka { font-size: 12.5px; }
+.data-table.mk-tabulka th { padding: 8px 10px; font-size: 10.5px; }
+.data-table.mk-tabulka td { padding: 7px 10px; }
+.data-table.mk-tabulka th:first-child, .data-table.mk-tabulka td:first-child { padding-left: 16px; }
+.data-table.mk-tabulka th:last-child, .data-table.mk-tabulka td:last-child { padding-right: 16px; }
+.data-table.mk-tabulka td.num { font-size: 12px; }
+.data-table.mk-tabulka td.silne { font-weight: 700; }
+.data-table.mk-tabulka tfoot td {
+  position: sticky;
+  bottom: 0;
+  background: var(--bg-card);
+  border-top: 1px solid var(--border);
+  border-bottom: none;
+  font-weight: 700;
+}
+.data-table.mk-tabulka td.mk-prazdne { padding: 22px 16px; text-align: center; color: var(--text-muted); white-space: normal; }
+.data-table.mk-tabulka tbody tr:has(.mk-prazdne):hover { background: none; }
+.mk-nazev { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 300px; }
+.mk-nazev .domov-znacka { flex-shrink: 0; }
+.mk-nazev-text { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-primary); }
+a.mk-nazev-text { text-decoration: none; }
+a.mk-nazev-text:hover { text-decoration: underline; }
+.mk-nazev small { color: var(--text-muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; min-width: 0; }
+.mk-nazev-text + small::before { content: '· '; }
+.data-table.mk-tabulka .mk-dotaz { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.data-table.mk-tabulka .mk-datum { white-space: nowrap; font-family: var(--font-mono); font-size: 12px; }
+.data-table.mk-tabulka td.mk-odchylka { color: var(--ton-varovani-text); font-weight: 700; }
+.data-table.mk-tabulka .badge { white-space: nowrap; }
+.data-table.mk-tabulka .mk-mesic { white-space: nowrap; }
+.mk-mesic-kratky { display: none; }
+/* Užší okno: méně důležité sloupce pryč, ať se vejde PNO a ROAS. */
+@media (max-width: 1599px) {
+  .data-table.mk-tabulka .mk-velke { display: none; }
+}
+@media (max-width: 1399px) {
+  .data-table.mk-tabulka .mk-siroke { display: none; }
+}
+
+/* Odkud chodí objednávky: prstenec vlevo, kanály vpravo jako jeho legenda. */
+.mk .dk-ukol-text { font-size: 12.5px; }
+.mk-kanaly { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(90px, 32%) minmax(0, 1fr); gap: 14px; align-items: center; }
+.mk-kolac { height: 100%; max-height: 170px; }
+.mk-kanaly-seznam { display: flex; flex-direction: column; min-height: 0; max-height: 100%; }
+.mk-kanaly-seznam ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; min-height: 0; overflow: auto; scrollbar-width: thin; }
+.mk-kanal {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) 30px 54px 30px;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  font-size: 11.5px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  background: linear-gradient(to right, color-mix(in srgb, var(--barva, transparent) 13%, transparent) var(--podil, 0%), transparent var(--podil, 0%));
+}
+.mk-kanal b, .mk-kanal > span:nth-child(4), .mk-kanal small { text-align: right; white-space: nowrap; }
+.mk-kanal b { font-weight: 700; }
+.mk-kanal small { color: var(--text-muted); font-size: 11px; }
+.mk-kanal-nazev { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mk-kanaly-hlava { background: none; padding-bottom: 2px; font: 700 9.5px/14px var(--font-mono); letter-spacing: .6px; text-transform: uppercase; color: var(--text-muted); }
+.mk-kanaly-hlava span:nth-child(n+3) { text-align: right; }
+
+/* Podíl návštěv kanálu: pruh a procento. */
+.mk-podil { display: flex; align-items: center; gap: 8px; min-width: 110px; }
+.mk-podil-pruh { flex: 1; height: 5px; border-radius: 3px; background: var(--gray-100); overflow: hidden; }
+.mk-podil-pruh > span { display: block; height: 100%; border-radius: 3px; background: var(--barva); }
+.mk-podil-cislo { font: 600 11.5px var(--font-mono); color: var(--text-secondary); min-width: 34px; text-align: right; }
+
+/* Cesta zákazníka (GA4): pruhy proti návštěvám. */
+.mk-trychtyr { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; overflow: auto; }
+.mk-krok-hlava { display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; margin-bottom: 4px; }
+.mk-krok-nazev { font-weight: 600; color: var(--text-secondary); }
+.mk-krok-hlava b { margin-left: auto; font-weight: 700; font-variant-numeric: tabular-nums; }
+.mk-krok-hlava small { color: var(--text-muted); font-size: 11px; white-space: nowrap; min-width: 118px; text-align: right; }
+.mk-krok-pruh { display: block; height: 10px; border-radius: 4px; background: var(--gray-100); overflow: hidden; }
+.mk-krok-pruh > span {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--g-prijmy);
+  transition: width 600ms cubic-bezier(.2, .8, .2, 1);
+}
+.mk-krok.posledni .mk-krok-pruh > span { background: var(--g-zisk); }
+.mk-krok-pozn { margin-top: auto; font-size: 11.5px; color: var(--text-muted); }
+
+/* Merchant Center a e-shop: dvě karty pod sebou, čísla 2 × 2. */
+.mk-sloupec { display: flex; flex-direction: column; gap: var(--mezera); min-height: 0; }
+.mk-sloupec > .dc { flex: 1; min-height: 0; }
+.mk-cisla { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; align-content: start; }
+.mk-cislo dt { font-size: 11.5px; color: var(--text-muted); font-weight: 600; }
+.mk-cislo dd { margin: 2px 0 0; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mk-cislo.ok dd { color: var(--ton-ok-text); }
+.mk-cislo.chyba dd { color: var(--ton-chyba-text); }
+.mk-cislo.varovani dd { color: var(--ton-varovani-text); }
+.mk-cisla .mk-prazdne-radek { grid-column: 1 / -1; padding: 6px 0; }
+
 /* ── Sparkline (SVG) a popisek grafů ────────────────────────── */
 .spark { display: block; width: 100%; height: 100%; overflow: visible; }
 .spark .plocha { opacity: .9; }
@@ -1130,6 +1316,27 @@ a.ds { text-decoration: none; color: var(--text-primary); }
     grid-template-rows: none;
     grid-template-areas: "s1 s2" "s3 s3" "t1 t1" "t2 t2";
   }
+  .mk-vykon {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: none;
+    grid-template-areas: "vh vh" "k1 k2" "k3 k4" "uk uk" "gr gr" "zd zd" "rh rh" "r1 r2" "r3 r4" "r5 r5";
+  }
+  .mk-kampane {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: none;
+    grid-template-areas: "s1 s2" "s3 s4" "s5 s6" "pt pt" "km km" "gn gn";
+  }
+  .mk-navstevnost {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: none;
+    grid-template-areas: "k1 k2" "k3 k3" "k4 k5" "fu fu" "ka ka" "sc sc" "pr pr";
+  }
+  .mk-naklady {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: none;
+    grid-template-areas: "nh nh" "k1 k2" "k3 k4" "uk uk" "ft ft" "mt mt";
+  }
+  .mk-tabulka-karta .fp-tabulka-obal { max-height: 460px; }
   .dk-mala .dk-graf { height: 40px; flex: none; }
   .dc-graf .dc-plocha, .dc-zatez .dc-plocha { min-height: 240px; }
   .dod { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1146,7 +1353,7 @@ a.ds { text-decoration: none; color: var(--text-primary); }
   .domov-obdobi .domov-tlacitko { flex: 1; justify-content: center; }
   .domov-panel { position: fixed; left: 16px; right: 16px; top: auto; min-width: 0; }
   .domov-prehled, .domov-prehled.bez-monitoringu, .domov-prehled.bez-financi, .domov-monitoring,
-  .fp-prehled, .fp-cashflow, .fp-splatnost {
+  .fp-prehled, .fp-cashflow, .fp-splatnost, .mk-vykon, .mk-kampane, .mk-navstevnost, .mk-naklady {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas: none;
   }
@@ -1154,10 +1361,35 @@ a.ds { text-decoration: none; color: var(--text-primary); }
   .dz { grid-template-columns: minmax(0, 1fr); }
   .dod { grid-template-columns: minmax(0, 1fr); }
   .dk-hodnota { font-size: 22px; }
+  .domov-filtry .domov-vyber { flex: 1; }
+  .domov-filtry .domov-vyber > .domov-tlacitko { width: 100%; }
+  .mk-nazev { max-width: 190px; }
+  .mk-kanaly { grid-template-columns: minmax(0, 1fr); }
+  .mk-kolac { height: 150px; flex: none; }
+  /* Nadpis sekce s několika odkazy: odkazy na nový řádek místo přesahu. */
+  .mk .domov-sekce { flex-wrap: wrap; row-gap: 4px; }
+  .mk .domov-sekce-nazev { white-space: nowrap; }
+}
+/* Telefon: layout.css schová u tabulek sloupce od pátého; tabulky Marketingu
+   místo toho skrývají vybrané sloupce třídou hide-mobile. */
+@media (max-width: 768px) {
+  /* components.css dává tabulkám na telefonu min. 560 px; tyhle mají sloupce vybrané na šířku. */
+  .domov .data-table.mk-tabulka { min-width: 0; }
+  .domov .data-table.mk-tabulka th, .domov .data-table.mk-tabulka td { display: table-cell; }
+  .domov .data-table.mk-tabulka .hide-mobile { display: none; }
+  .domov .data-table.mk-tabulka .mk-nazev small { display: none; }
+  .domov .data-table.mk-tabulka th, .domov .data-table.mk-tabulka td { padding-left: 8px; padding-right: 8px; }
+  .domov .data-table.mk-tabulka th:first-child, .domov .data-table.mk-tabulka td:first-child { padding-left: 14px; }
+  .domov .data-table.mk-tabulka th:last-child, .domov .data-table.mk-tabulka td:last-child { padding-right: 14px; }
+  .domov .mk-tabulka .mk-nazev { max-width: 120px; }
+  .domov .mk-tabulka .mk-dotaz { max-width: 160px; }
+  .domov .mk-podil { min-width: 72px; }
+  .mk-mesic-dlouhy { display: none; }
+  .mk-mesic-kratky { display: inline; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .domov-strana, .domov-strana[hidden], .domov-tab-ukazatel, .dm-prsten .hodnota, .dz-pruh > span { transition: none !important; }
+  .domov-strana, .domov-strana[hidden], .domov-tab-ukazatel, .dm-prsten .hodnota, .dz-pruh > span, .mk-krok-pruh > span { transition: none !important; }
   .domov-strana:not([hidden]) > *, .domov-panel { animation: none; }
   .domov-zive::before, .da-tecka.chyba { animation: none; }
   a.dk:hover, a.dc:hover { transform: none; }

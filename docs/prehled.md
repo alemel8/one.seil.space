@@ -18,7 +18,7 @@ Přístup je chráněn přihlášením; existuje role uživatel a administrátor
 | **Notifikace** | e-mail (Resend) + push notifikace v PWA na telefonu |
 | **VPS monitoring** | RAM, CPU, disk, Docker, SSL, backupy, 72h grafy |
 | **Healthchecky** | HTTP ping monitorovaných URL, notifikace při výpadku |
-| **Marketing** | PNO, ROAS, marže a zisk po reklamě po e-shopech; náklady z GA4, Google Ads, Search Console, Merchant, Sklik/Zboží, Heureka, Meta a z e-shopu; ruční náklady; noční synchronizace |
+| **Marketing** | PNO, ROAS, marže a zisk po reklamě po e-shopech; zobrazení, kliky, CTR, návštěvy a odkud chodí objednávky; data z GA4, Google Ads, Search Console, Merchant, Sklik/Zboží, Heureka, Meta a z e-shopu; ruční náklady a náklady z přijatých faktur; noční synchronizace |
 | **Správa** | uživatelé, nastavení firmy včetně číselných řad SEIL, e-shopy (číselné řady a klíče pro API v detailu e-shopu) |
 
 ## Technologický stack
@@ -70,7 +70,7 @@ one.seil.space/
 │   └── pdf/invoice.ejs     # Šablona pro PDF faktury
 ├── public/
 │   ├── sw.js               # Service Worker (PWA + push notifikace)
-│   ├── js/                 # app.js (menu, modaly, téma), hledani.js (našeptávač), upravy.js (režim úprav), vyber.js (nabídky s hledáním), marketing.js, stopky, doklady
+│   ├── js/                 # app.js (menu, modaly, téma), hledani.js (našeptávač), upravy.js (režim úprav), vyber.js (nabídky s hledáním), domov.js (domovská stránka, Finanční přehled, Marketing), stopky, doklady
 │   ├── css/                # variables, layout, components, auth
 │   ├── chart.umd.min.js    # Chart.js 4.4.7 (UMD, MIT) pro grafy
 │   └── manifest.json       # PWA manifest

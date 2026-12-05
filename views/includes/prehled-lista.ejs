@@ -3,12 +3,14 @@
   vpravo. Filtr je vidět jen na stránkách, které vyjmenuje (data-filtry,
   přepíná public/js/domov.js).
 
-    include('../includes/prehled-lista', { strany, strana, obdobi, presety, zdrojeNa, obdobiNa, monitoring })
+    include('../includes/prehled-lista', { strany, strana, obdobi, presety, zdrojeNa, obdobiNa, monitoring, eshopy })
 
   strany      [{ id, nazev, ikona }]  ikona = obsah SVG 24×24
   obdobi      název vybraného období; null = bez filtrů financí
-  zdrojeNa    stránky s filtrem zdrojů, obdobiNa stránky s výběrem období
+  zdrojeNa    stránky s filtrem zdrojů (prázdné = bez filtru), obdobiNa stránky s výběrem období
   monitoring  { okna, okno } pro výběr okna monitoringu, nebo null
+  eshopy      { seznam, vybrany, na } pro výběr e-shopu (Marketing), jinak nic;
+              seznam = e-shopy prošlé sVzhledem(), vybrany = slug nebo null (všechny)
 %>
 <%
   const svgLista = (obsah) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${obsah}</svg>`;
@@ -26,7 +28,28 @@
   </div>
 
   <div class="domov-filtry">
-    <% if (obdobi) { %>
+    <% if (typeof eshopy === 'object' && eshopy && eshopy.seznam.length > 1) { const vybranyEshop = eshopy.seznam.find(e => e.slug === eshopy.vybrany); %>
+    <div class="domov-vyber" id="vyberEshopu" data-filtry="<%= eshopy.na.join(' ') %>"<%= skryt(eshopy.na) %>>
+      <button type="button" class="domov-tlacitko" aria-haspopup="true" aria-expanded="false" aria-controls="panelEshopu">
+        <span data-eshop-znak><%- include('eshop-logo', { eshop: vybranyEshop || null, velikost: 'sm', dekorace: true }) %></span>
+        <span class="domov-tlacitko-popis">E-shop</span>
+        <span class="domov-tlacitko-hodnota" data-eshop-nazev><%= vybranyEshop ? vybranyEshop.name : 'všechny' %></span>
+      </button>
+      <div class="domov-panel" id="panelEshopu" role="dialog" aria-label="Výběr e-shopu" hidden>
+        <div class="domov-panel-oddil" role="radiogroup" aria-label="E-shop">
+          <% [null, ...eshopy.seznam].forEach(e => { %>
+          <button type="button" class="domov-volba" role="radio" data-eshop="<%= e ? e.slug : '' %>" aria-checked="<%= (e ? e.slug : null) === (eshopy.vybrany || null) %>">
+            <svg class="domov-volba-fajfka" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+            <%- include('eshop-logo', { eshop: e, velikost: 'sm', dekorace: true }) %>
+            <span data-nazev><%= e ? e.name : 'Všechny e-shopy' %></span>
+          </button>
+          <% }) %>
+        </div>
+      </div>
+    </div>
+    <% } %>
+
+    <% if (obdobi && zdrojeNa.length) { %>
     <div class="domov-vyber" id="vyberZdroju" data-filtry="<%= zdrojeNa.join(' ') %>"<%= skryt(zdrojeNa) %>>
       <button type="button" class="domov-tlacitko" aria-haspopup="true" aria-expanded="false" aria-controls="panelZdroju">
         <%- svgLista('<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>') %>
@@ -35,7 +58,9 @@
       </button>
       <div class="domov-panel" id="panelZdroju" role="dialog" aria-label="Filtr zdrojů" hidden></div>
     </div>
+    <% } %>
 
+    <% if (obdobi) { %>
     <div class="domov-vyber" id="vyberObdobi" data-filtry="<%= obdobiNa.join(' ') %>"<%= skryt(obdobiNa) %>>
       <div class="domov-obdobi">
         <button type="button" class="domov-posun" data-posun="-1" aria-label="Předchozí období"><%- svgLista('<polyline points="15 18 9 12 15 6"/>') %></button>

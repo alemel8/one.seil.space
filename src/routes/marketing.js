@@ -1,30 +1,31 @@
 /**
- * Sekce Marketing: přehled PNO/ROAS/ROI po e-shopech, ruční náklady
- * a stav noční synchronizace (plán D3). Čísla skládá src/marketing/prehled.js
- * z SQL pomocníků v kpi.js; tady je jen načtení, formuláře a vykreslení.
+ * Sekce Marketing: přehled výkonu, kampaní, návštěvnosti a nákladů ve
+ * stejném rámci jako domovská stránka, ruční náklady a stav noční
+ * synchronizace (plán D3). Data přehledu skládá src/marketing/stranka.js
+ * (náklady z přijatých faktur src/marketing/faktury.js), čísla a grafy kreslí
+ * public/js/domov.js; tady je jen načtení, formuláře a vykreslení.
  *
  * Přístup hlídá přístupová matice přes katalog v src/access.js (sekce
  * `marketing`); ruční spuštění syncu je navíc jen pro správce, protože
  * spotřebovává kvóty API platforem.
  *
  * E-shop se volí `?eshop=<slug>` jako u objednávek (toneracek.js). Přehled
- * bez parametru je celkový přes všechny aktivní e-shopy (součet hotových
- * přehledů jednotlivých e-shopů, sestavCelkovyPrehled); ruční náklady
- * a synchronizace jsou vždy jednoho e-shopu, bez parametru Toneráčku.
- * Data dvou e-shopů se v jednom dotazu nemíchají – každý dotaz nese shop_id.
+ * bez parametru je celkový přes všechny aktivní e-shopy (součty v SQL přes
+ * všechny vybrané e-shopy); ruční náklady a synchronizace jsou vždy jednoho
+ * e-shopu, bez parametru Toneráčku.
  */
 
 import { getDb } from '../db.js';
 import { prazskyCas, jenDatum } from '../prazsky-cas.js';
-import { PRESETY, rozsahCesky, vyhodnotObdobi } from '../marketing/obdobi.js';
-import * as kpi from '../marketing/kpi.js';
-import { PLATFORMA_POPIS, sestavCelkovyPrehled, sestavPrehled } from '../marketing/prehled.js';
+import { rozsahCesky } from '../marketing/obdobi.js';
+import { PLATFORMA_POPIS } from '../marketing/prehled.js';
+import { dataMarketingu } from '../marketing/stranka.js';
+import { PRESETY_PREHLEDU } from '../prehled-domu.js';
 import { behySyncu, nactiZdroje, pocetBehuSyncu } from '../marketing/zdroje.js';
 import { maKlic } from '../marketing/tajemstvi.js';
 import { isConfigured as maGoogleServiceAccount } from '../google-auth.js';
 import { parametr, strankovani } from '../strankovani.js';
 import { bezpecnyNavrat } from '../navrat.js';
-import { zalozka } from '../zalozky.js';
 import { sVzhledem } from '../eshop-vzhled.js';
 
 const VYCHOZI_ESHOP = 'toneracek';
@@ -32,12 +33,14 @@ const VYCHOZI_ESHOP = 'toneracek';
 const PREHLEDY_CSS = '<link rel="stylesheet" href="/static/css/prehledy.css">';
 const PREHLEDY_JS = '<script src="/static/js/prehledy.js"></script>';
 
-/** Záložky přehledu; první je výchozí a do adresy se nepíše. */
-const ZALOZKY_PREHLEDU = [
-  ['prehled', 'Přehled'],
-  ['kanaly', 'Kanály'],
-  ['vyhledavani', 'Vyhledávání a e-shop'],
-];
+/** Stránky přehledu v liště; první je výchozí a do adresy se nepíše. */
+export const STRANY_PREHLEDU = ['vykon', 'kampane', 'navstevnost', 'naklady'];
+
+/**
+ * Staré záložky (?tab=) vedou na nejbližší stránku nového přehledu. Map, ne
+ * objekt: ?tab=__proto__ ani ?tab=constructor nesmí najít nic z prototypu.
+ */
+const STARE_ZALOZKY = new Map([['prehled', 'vykon'], ['kanaly', 'kampane'], ['vyhledavani', 'navstevnost']]);
 
 /** Platformy ručních nákladů – stejný seznam jako CHECK v migraci 042. */
 export const RUCNI_PLATFORMY = ['google_ads', 'sklik', 'zbozi', 'heureka', 'meta', 'ostatni'];
@@ -48,11 +51,8 @@ const MAX_RUCNI_CASTKA = 10_000_000;
 export default async function marketingRoutes(fastify) {
   const sql = getDb();
 
-  /**
-   * Aktivní e-shopy a ten z `?eshop=`. Bez parametru (nebo s neznámým) je
-   * u přehledu `celkovy` e-shop null = celkový přehled, jinde Toneráček.
-   */
-  async function eshopZDotazu(query, { celkovy = false } = {}) {
+  /** Aktivní e-shopy a ten z `?eshop=`; bez parametru (nebo s neznámým) Toneráček. */
+  async function eshopZDotazu(query) {
     const eshopy = (await sql`
       SELECT id, slug, name, url, active, logo_mark_url, color_primary,
              marketing_margin_pct::float8 AS marketing_margin_pct,
@@ -61,29 +61,21 @@ export default async function marketingRoutes(fastify) {
       ORDER BY (slug = ${VYCHOZI_ESHOP}) DESC, name`).map(sVzhledem);
     const slug = parametr(query?.eshop).toLowerCase();
     const zvoleny = eshopy.find(e => e.slug === slug);
-    if (celkovy) return { eshopy, shop: zvoleny ?? null };
     const shop = zvoleny ?? eshopy.find(e => e.slug === VYCHOZI_ESHOP) ?? eshopy[0] ?? null;
     return { eshopy, shop };
   }
 
   /**
-   * Query string s e-shopem a případně obdobím. E-shop jde do adresy vždy,
+   * Query string s e-shopem a dalšími parametry. E-shop jde do adresy vždy,
    * i Toneráček: přehled bez parametru je celkový.
    */
-  function dotaz(shop, obdobi, dalsi = {}) {
+  function dotaz(shop, dalsi = {}) {
     const q = new URLSearchParams();
     if (shop) q.set('eshop', shop.slug);
-    if (obdobi) {
-      q.set('obdobi', obdobi.preset);
-      if (obdobi.preset === 'vlastni') { q.set('od', obdobi.od); q.set('do', obdobi.do); }
-    }
     for (const [k, v] of Object.entries(dalsi)) if (v != null && v !== '') q.set(k, String(v));
     const s = q.toString();
     return s ? `?${s}` : '';
   }
-
-  /** Dotaz přehledu: e-shop, období a záložka. Stejná adresa pro záložky i přepínač e-shopů. */
-  const dotazPrehledu = (shop, obdobi, tab) => dotaz(shop, obdobi, { tab: !tab || tab === ZALOZKY_PREHLEDU[0][0] ? null : tab });
 
   /** Parametry odkazů stran: e-shop, na kterém seznam opravdu je, ne hodnota z adresy. */
   const eshopSeznamu = (shop) => (shop.slug === VYCHOZI_ESHOP ? {} : { eshop: shop.slug });
@@ -96,62 +88,31 @@ export default async function marketingRoutes(fastify) {
   });
 
   // ── Přehled ─────────────────────────────────────────────────
+  //
+  // Rámec stránky je v šabloně, čísla a grafy kreslí public/js/domov.js
+  // z dat vložených do stránky; po změně období nebo e-shopu si je stáhne
+  // z /api/marketing/prehled.
 
-  /** Data jednoho e-shopu za období a jeho hotový přehled (sestavPrehled). */
-  async function nactiPrehled(shop, obdobi, dnes) {
-    const rozsah = { shopId: shop.id, od: obdobi.od, do: obdobi.do };
-    const [objednavky, nakladyApi, rucni, trzbyDny, nakladyDny, apiDny, funnel, kanalyGa4Radky, organika, merchant, konverze, eshopDny, zdroje] = await Promise.all([
-      kpi.objednavkyZaObdobi(sql, rozsah),
-      kpi.nakladyPlatforem(sql, rozsah),
-      kpi.rucniNaklady(sql, rozsah),
-      kpi.trzbyPoDnech(sql, rozsah),
-      kpi.nakladyPoDnech(sql, rozsah),
-      kpi.dnyNakladuPlatforem(sql, rozsah),
-      kpi.funnelGa4(sql, rozsah),
-      kpi.kanalyGa4(sql, rozsah),
-      kpi.organikaSearchConsole(sql, rozsah),
-      kpi.stavMerchantu(sql, rozsah),
-      kpi.platformniKonverze(sql, rozsah),
-      kpi.eshopStatistiky(sql, rozsah),
-      nactiZdroje(sql, shop.id),
-    ]);
-    const polozky = await kpi.polozkyObjednavek(sql, objednavky.map(o => o.id));
-
-    // Skládá se celý i pro jednu záložku: varování nad pruhem potřebují zdroje a ruční
-    // náklady, kanály tržby a náklady, takže úspora by chtěla rozebrat sestavPrehled.
-    const prehled = sestavPrehled({
-      shop, obdobi, objednavky, polozky, nakladyApi, rucni, trzbyDny, nakladyDny, apiDny,
-      funnel, kanalyGa4Radky, organika, merchant, konverze, eshopDny, zdroje, dnes,
-    });
-    prehled.graf.barva = shop.barva;
-    return prehled;
-  }
+  const smiPrehled = (u) => Boolean(u && (typeof u.can !== 'function' || u.can('marketing.prehled')));
 
   fastify.get('/marketing', async (request, reply) => {
-    const { eshopy, shop } = await eshopZDotazu(request.query, { celkovy: true });
-    const dnes = prazskyCas().datum;
-    const obdobi = vyhodnotObdobi(request.query, dnes);
-    const tab = shop ? zalozka(ZALOZKY_PREHLEDU, request.query.tab) : null;
-    const stranka = {
-      pageTitle: 'Marketing', ...spolecne(request, '/marketing', eshopy, shop),
-      obdobi, presety: PRESETY, dotaz, dotazPrehledu, zalozky: ZALOZKY_PREHLEDU, tab, dnes,
-    };
-
-    if (!eshopy.length) {
-      return reply.view('pages/marketing/prehled.ejs', { ...stranka, prehled: null, celkem: null, souhrny: [] }, { layout: 'layouts/base.ejs' });
-    }
-
-    // Dlaždice ukazují čísla všech e-shopů, proto se přehled skládá každému –
-    // e-shopy jsou dva, dotazy běží souběžně.
-    const souhrny = await Promise.all(eshopy.map(async e => ({ shop: e, prehled: await nactiPrehled(e, obdobi, dnes) })));
-    const celkem = sestavCelkovyPrehled(souhrny);
-    const prehled = shop ? souhrny.find(s => s.shop.id === shop.id).prehled : null;
-    const graf = !shop || tab === 'prehled';
-
+    const q = request.query;
+    const stara = STARE_ZALOZKY.get(parametr(q.tab));
+    const strana = STRANY_PREHLEDU.includes(q.strana) ? q.strana : stara ?? STRANY_PREHLEDU[0];
+    const marketing = await dataMarketingu(sql, q);
     return reply.view('pages/marketing/prehled.ejs', {
-      ...stranka, prehled, celkem, souhrny,
-      extraJs: (graf ? '<script src="/static/chart.umd.min.js"></script><script src="/static/js/marketing.js"></script>' : '') + PREHLEDY_JS,
+      pageTitle: 'Marketing', currentPath: '/marketing',
+      user: request.user, strana, presety: PRESETY_PREHLEDU,
+      data: { marketing },
+      extraCss: '<link rel="stylesheet" href="/static/css/domov.css">',
+      extraJs: '<script src="/static/chart.umd.min.js"></script><script src="/static/js/domov.js"></script>',
     }, { layout: 'layouts/base.ejs' });
+  });
+
+  // Strážce matice zná jen /marketing, ne tuhle adresu – hlídá si ji sama.
+  fastify.get('/api/marketing/prehled', async (request, reply) => {
+    if (!smiPrehled(request.user)) return reply.code(403).send({ error: 'Přístup odepřen' });
+    return dataMarketingu(sql, request.query);
   });
 
   // ── Ruční náklady ───────────────────────────────────────────
@@ -188,7 +149,7 @@ export default async function marketingRoutes(fastify) {
     const b = request.body || {};
     const { shop } = await eshopZDotazu({ eshop: b.eshop });
     if (!shop) return reply.code(400).send('Neznámý e-shop');
-    const zpet = (chyba) => reply.redirect(`/marketing/naklady${dotaz(shop, null, chyba ? { error: chyba } : { saved: 1 })}`);
+    const zpet = (chyba) => reply.redirect(`/marketing/naklady${dotaz(shop, chyba ? { error: chyba } : { saved: 1 })}`);
 
     const platform = String(b.platform || '').trim();
     if (!RUCNI_PLATFORMY.includes(platform)) return zpet('platforma');
@@ -212,7 +173,7 @@ export default async function marketingRoutes(fastify) {
     const id = /^\d{1,9}$/.test(request.params.id) ? Number(request.params.id) : 0;
     // Jen vlastní e-shop: id z cizího e-shopu se nesmaže, ani omylem.
     const { count } = await sql`DELETE FROM marketing_manual_costs WHERE id = ${id} AND shop_id = ${shop.id}`;
-    const navrat = bezpecnyNavrat(request.body?.redirect_to, `/marketing/naklady${dotaz(shop, null)}`);
+    const navrat = bezpecnyNavrat(request.body?.redirect_to, `/marketing/naklady${dotaz(shop)}`);
     return reply.redirect(count ? `${navrat}${navrat.includes('?') ? '&' : '?'}smazano=1` : navrat);
   });
 
@@ -248,7 +209,7 @@ export default async function marketingRoutes(fastify) {
     const b = request.body || {};
     const { shop } = await eshopZDotazu({ eshop: b.eshop });
     if (!shop) return reply.code(400).send('Neznámý e-shop');
-    const zpet = (chyba, dalsi = {}) => reply.redirect(`/marketing/sync${dotaz(shop, null, chyba ? { error: chyba, ...dalsi } : { saved: 1, ...dalsi })}`);
+    const zpet = (chyba, dalsi = {}) => reply.redirect(`/marketing/sync${dotaz(shop, chyba ? { error: chyba, ...dalsi } : { saved: 1, ...dalsi })}`);
 
     let sync;
     try {

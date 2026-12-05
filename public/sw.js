@@ -34,7 +34,9 @@
 // v25: název skupiny v menu vede na první podstránku, šipka zvlášť rozbaluje (layout.css, app.js)
 // v26: poptávky po systémech, hláška při Uložit u záznamu, ke kterému už není přístup
 //      (upravy.js); podle verze je zvenku vidět nasazení migrace 061
-const CACHE_NAME = 'one-seil-v26';
+// v27: Marketing v rámci domovské stránky – výkon, kampaně, návštěvnost,
+//      náklady z faktur (domov.css, domov.js); marketing.js odstraněn
+const CACHE_NAME = 'one-seil-v27';
 
 // Při instalaci – předcache jen statické assets
 self.addEventListener('install', event => {

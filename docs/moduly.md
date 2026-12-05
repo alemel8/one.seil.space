@@ -1121,21 +1121,53 @@ chybí. Objednávka bez zásilky se jen vynechá – stažení štítků nic nep
 ## Marketing (`src/routes/marketing.js`, `src/marketing/`)
 
 Přehled účinnosti reklamy po e-shopech: tržby bez DPH z vlastních objednávek
-(zdroj pravdy), náklady stažené z reklamních platforem nebo zadané ručně,
-PNO, ROAS, cena za objednávku, marže a zisk po reklamě, kanály podle zdroje
-objednávky, cesta zákazníka z GA4, organika ze Search Console, stav položek
-v Merchant Center a statistiky e-shopu (hledání bez výsledku, opuštěné košíky).
-Data se počítají po e-shopech (`?eshop=<slug>`) a v jednom dotazu se nemíchají.
-Přehled bez parametru je celkový: součet hotových přehledů všech aktivních
-e-shopů (`sestavCelkovyPrehled` v `src/marketing/prehled.js` – PNO, ROAS a cena
-za objednávku ze součtů, zisk po reklamě jen nad e-shopy se známou marží),
-tabulka e-shopů s logem a graf s tržbami e-shopů nad sebou. Ruční náklady
-a synchronizace jsou vždy jednoho e-shopu, bez parametru Toneráčku.
-Nad přehledem je dlaždicový přepínač (`views/includes/eshop-dlazdice.ejs`).
+(zdroj pravdy), náklady stažené z reklamních platforem, zadané ručně nebo
+z přijatých faktur, PNO, ROAS, cena za objednávku, marže a zisk po reklamě,
+zobrazení, kliky, CTR a CPC, kanály podle zdroje objednávky, cesta zákazníka
+z GA4, organika ze Search Console, stav položek v Merchant Center a statistiky
+e-shopu (hledání bez výsledku, opuštěné košíky).
+
+Stránka je ve stejném rámci jako domovská stránka a Finanční přehled
+(`views/includes/prehled-lista.ejs`, `public/js/domov.js`, `public/css/domov.css`):
+čtyři stránky v liště místo posouvání (`?strana=vykon|kampane|navstevnost|naklady`,
+staré `?tab=` vedou na nejbližší), vpravo výběr e-shopu a období. **Výkon** –
+tržby, náklady, PNO, objednávky s CPA, zobrazení, kliky, CTR, návštěvy,
+konverzní míra, graf tržeb a nákladů a odkud chodí objednávky (kanály
+s podílem a PNO). **Kampaně** – platformy (zobrazení, kliky, CTR, CPC,
+náklady, konverze, objednávky a tržby podle atribuce Seilu, PNO), kampaně
+s ROAS a náklady po platformách nad sebou. **Návštěvnost** – GA4 (návštěvy,
+uživatelé, cesta zákazníka, kanály), Search Console s dotazy, Merchant Center
+a statistiky e-shopu. **Náklady** – z API, ručně a z faktur, faktury
+reklamních dodavatelů a srovnání fakturovaného s naměřeným po měsících.
+
+Data skládá `dataMarketingu()` v `src/marketing/stranka.js` jedním průchodem
+za vybrané e-shopy; šablona dostane hotová čísla v `#domovData`, po změně
+období nebo e-shopu si je skript stáhne z `/api/marketing/prehled` (bez
+přenačtení stránky, adresa se přepíše). Bez `?eshop=` (nebo s neznámým) je
+přehled všech aktivních e-shopů dohromady. Ke každému číslu je i předchozí
+stejně dlouhé období a řada po dnech, týdnech nebo měsících (`krokyObdobi`
+ze `src/prehled-domu.js`, stejně jako na domovské stránce). Ruční náklady
+a synchronizace jsou vždy jednoho e-shopu, bez parametru Toneráčku, a mají
+nad seznamem přepínač `views/includes/eshop-prepinac.ejs`.
+
+**Náklady z přijatých faktur** (`src/marketing/faktury.js`, rozhodnutí
+z 5. 12. 2026): přijaté faktury Googlu (DIČ IE6388047V), Seznamu (IČO 26168685,
+Sklik i Zboží.cz), Mety (DIČ IE9692928F) a Heureky (IČO 02387727) se poznají
+podle IČO/DIČ, bez nich podle názvu; jiná firma s podobným názvem (Google
+Cloud) ne. Počítá se základ bez DPH v Kč (cizí měna kurzem ČNB ke DUZP,
+bez kurzu se nepočítá a přehled to hlásí), rozprostřený po dnech kalendářního
+měsíce DUZP. **Přednost má API a ruční náklad**: má-li platforma za tentýž
+měsíc data z API, nebo do něj zasahuje ruční náklad, faktura je jen ke
+kontrole (tabulka „Fakturováno proti naměřenému“, rozdíl nad 10 % je
+zvýrazněný). Fakturu dostane e-shop, když platformu používá právě jeden
+aktivní; jinak je jen v součtu všech e-shopů. Storno se nepočítá. Faktura
+Seznamu může obsahovat i jiné služby než reklamu (Firmy.cz) – pak je
+v nákladech celá; přesně to řeší napojení Skliku nebo ruční náklad.
 
 | Route | Popis |
 |---|---|
-| `GET /marketing` | Přehled za období (`?obdobi=tento-mesic\|minuly-mesic\|30-dni\|vlastni&od=&do=`) |
+| `GET /marketing` | Přehled (`?strana=`, `?eshop=`, `?obdobi=` jako na domovské stránce, `vlastni&od=&do=`) |
+| `GET /api/marketing/prehled` | Data přehledu v JSON pro `domov.js` (stejné parametry; právo `marketing.prehled`) |
 | `GET /marketing/naklady` | Ruční náklady e-shopu (platformy bez API, období před napojením) |
 | `POST /marketing/naklady/vytvorit` | Založí ruční náklad (bez DPH, rozpočítá se po dnech) |
 | `POST /marketing/naklady/:id/smazat` | Smaže ruční náklad – jen vlastního e-shopu |
@@ -1149,7 +1181,9 @@ Nad přehledem je dlaždicový přepínač (`views/includes/eshop-dlazdice.ejs`)
 tržby = Σ `total_price` / 1,21 bez stavů Stornována a Platba se nezdařila
 (Čeká na platbu se počítá, storno ji zpětně vyřadí; vedle toho „z toho
 zaplaceno“); náklady bez DPH = denní součty `marketing_daily_stats`
-(`segment_kind = ''`) + ruční náklady rozpočítané na překryv s obdobím;
+(`segment_kind = ''`) + ruční náklady rozpočítané na překryv s obdobím
++ započtené faktury (viz výše); ruční náklad a data z API pro tentýž den
+se sečtou obojí a přehled překryv hlásí;
 PNO = náklady / tržby × 100; ROAS = tržby / náklady; CPA = náklady / objednávky;
 marže z `shop_order_items.cost_price`, bez ní odhadem `shops.marketing_margin_pct`;
 zisk = marže − náklady; ROI = zisk / náklady. Kanál objednávky je poslední
@@ -1169,9 +1203,10 @@ token, který leží v databázi šifrovaný AES-256-GCM klíčem `MARKETING_SEC
 čte `{url}/api/marketing/statistika` s `x-webhook-secret` (Toneráček
 `SHOP_WEBHOOK_SECRET`, ostatní `shops.webhook_secret`). Čisté moduly
 (`obdobi`, `normalizace`, `http`, `tajemstvi`, `sync-pravidla`, `kpi`,
-`prehled`) mají testy bez databáze (`test/marketing-*.test.js`); stránky
-testují `test/marketing-route.test.js` a `test/marketing-nastaveni.test.js`
-proti lokální databázi.
+`faktury`) mají testy bez databáze (`test/marketing-*.test.js`); přehled
+a jeho data testují `test/marketing-route.test.js` (čísla, faktury)
+a `test/seznam-marketing.test.js` (stránky, výběr e-shopu, práva), nastavení
+`test/marketing-nastaveni.test.js` – vše proti lokální databázi.
 
 ## API e-shopů
 

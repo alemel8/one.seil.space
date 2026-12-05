@@ -1,10 +1,12 @@
 // Přehledy v rámci domovské stránky: domovská stránka (views/pages/home.ejs,
-// Finance a Monitoring) a Finanční přehled (views/pages/accounting/prehled.ejs).
+// Finance a Monitoring), Finanční přehled (views/pages/accounting/prehled.ejs)
+// a Marketing (views/pages/marketing/prehled.ejs).
 // Co na stránce není, se nekreslí – každá část hledá své prvky.
 //
-// Data přijdou vložená ve stránce (#domovData), změna období si je stáhne
-// z adresy v data-api (/api/prehled/finance, /api/ucetnictvi/prehled)
-// a monitoring se obnovuje sám každou minutu.
+// Data přijdou vložená ve stránce (#domovData), změna období (a u Marketingu
+// e-shopu) si je stáhne z adresy v data-api (/api/prehled/finance,
+// /api/ucetnictvi/prehled, /api/marketing/prehled) a monitoring se obnovuje
+// sám každou minutu.
 // Filtr zdrojů se počítá tady: server pošle každý zdroj zvlášť i s řadou
 // do grafu, takže zapnutí a vypnutí zdroje je okamžité. Vypnuté zdroje si
 // prohlížeč pamatuje (localStorage), období je v adrese.
@@ -41,6 +43,8 @@
     if (a >= 1e3) return CELA.format(Math.round(v / 1e3)) + ' tis.';
     return CELA.format(Math.round(v));
   }
+  /** Popisky osy: mezi 1 a 10 tisíci s desetinou, jinak by se kroky 1,5 a 2 tis. jmenovaly stejně. */
+  const kcOsa = (v) => (Math.abs(v) >= 1e3 && Math.abs(v) < 1e4 ? `${DES1.format(v / 1e3).replace(/,0$/, '')} tis.` : kcKratce(v));
   const tvar = (n, jeden, dva, pet) => (n === 1 ? jeden : n >= 2 && n <= 4 ? dva : pet);
   const nazvyKroku = { day: 'Po dnech', week: 'Po týdnech', month: 'Po měsících' };
   const MESICE = ['leden', 'únor', 'březen', 'duben', 'květen', 'červen', 'červenec', 'srpen', 'září', 'říjen', 'listopad', 'prosinec'];
@@ -84,6 +88,9 @@
       ram: g('--g-ram'), cpu: g('--g-cpu'), disk: g('--g-disk'),
       mrizka: g('--g-mrizka'), osa: g('--g-osa'), popisky: g('--g-popisky'), plocha: g('--g-plocha'),
       slate: g('--slate') || '#8A93A3',
+      reklama: g('--g-reklama'),
+      kanaly: Object.fromEntries(['google_ads', 'sklik', 'organic', 'heureka', 'meta', 'direct', 'ostatni', 'zbozi', 'neznamy']
+        .map(k => [k, g(`--k-${k}`)])),
     };
   }
   nactiBarvy();
@@ -362,11 +369,12 @@
   // ── Adresa: období, stránka a okno přežijí obnovení stránky ────
   function zapisAdresu() {
     const p = new URLSearchParams();
-    const F = data.finance;
+    const F = obdobiData();
     if (F && F.obdobi.obdobi !== 'tento-mesic') {
       p.set('obdobi', F.obdobi.obdobi);
       if (F.obdobi.obdobi === 'vlastni') { p.set('od', F.obdobi.od); p.set('do', F.obdobi.do); }
     }
+    if (data.marketing && data.marketing.eshop) p.set('eshop', data.marketing.eshop);
     if (taby.length && strana !== taby[0].dataset.strana) p.set('strana', strana);
     if (data.monitoring && oknoDetailu !== 24) p.set('okno', String(oknoDetailu));
     const q = p.toString();
@@ -409,10 +417,12 @@
   //  FINANCE
   // ════════════════════════════════════════════════════════════
   const grafy = {};
+  /** Data, ke kterým patří výběr období: Finance, nebo Marketing. */
+  const obdobiData = () => data.finance || data.marketing || null;
   const KLIC_ZDROJU = 'seil-domov-vypnute-zdroje';
   const vypnute = new Set(nacti(KLIC_ZDROJU, []));
   // Režim každého grafu příjmů a výdajů zvlášť (tržby a náklady, pohyby na účtu).
-  const KLICE_REZIMU = { finance: 'seil-domov-rezim-grafu', banka: 'seil-prehled-rezim-banky' };
+  const KLICE_REZIMU = { finance: 'seil-domov-rezim-grafu', banka: 'seil-prehled-rezim-banky', marketing: 'seil-marketing-rezim-grafu' };
   const rezimy = {};
   for (const g of Object.keys(KLICE_REZIMU)) rezimy[g] = nacti(KLICE_REZIMU[g], 'kroky') === 'kumulativne' ? 'kumulativne' : 'kroky';
 
@@ -617,7 +627,7 @@
       g._r = r;
       g.data.labels = popisky;
       g.data.datasets.forEach((d, i) => Object.assign(d, datasety[i]));
-      g.options.scales.y = osaY(kcKratce);
+      g.options.scales.y = osaY(kcOsa);
       g.options.scales.x = osaX();
       g.update();
       return;
@@ -632,7 +642,7 @@
         animation: klid ? false : { duration: 650, easing: 'easeOutQuart' },
         interaction: { mode: 'index', intersect: false },
         layout: { padding: { top: 4 } },
-        scales: { x: osaX(), y: osaY(kcKratce) },
+        scales: { x: osaX(), y: osaY(kcOsa) },
         plugins: {
           legend: { display: false },
           tooltip: {
@@ -674,6 +684,7 @@
       rezimy[graf] = b.dataset.rezim;
       uloz(KLICE_REZIMU[graf], rezimy[graf]);
       if (graf === 'banka') renderBanka();
+      else if (graf === 'marketing') renderGrafMarketingu();
       else renderGrafFinanci(spocitej());
     });
   }
@@ -949,8 +960,14 @@
     for (const a of $$('a[data-s-obdobim]')) a.href = q.toString() ? `${a.dataset.sObdobim}?${q}` : a.dataset.sObdobim;
     const info = $('[data-finance-info]');
     if (info) info.textContent = `${data.finance.obdobi.rozsah} · srovnání s ${data.finance.predchozi.rozsah}`;
+    renderObdobi();
+  }
+
+  /** Název období v liště a dostupnost posunu dopředu (Finance i Marketing). */
+  function renderObdobi() {
+    if (!obdobiData()) return;
     const nazev = $('[data-obdobi-nazev]');
-    if (nazev) nazev.textContent = data.finance.obdobi.nazev;
+    if (nazev) nazev.textContent = obdobiData().obdobi.nazev;
     const dalsi = $('[data-posun="1"]');
     if (dalsi) dalsi.disabled = posunuteObdobi(1) === null;
   }
@@ -963,7 +980,7 @@
 
   /** Parametry sousedního období (smer ±1), null když by začínalo v budoucnu. */
   function posunuteObdobi(smer) {
-    const o = data.finance.obdobi;
+    const o = obdobiData().obdobi;
     const dnes = o.dnes;
     let p;
     if (o.od.endsWith('-01') && o.do === posledniDen(o.od)) {
@@ -984,7 +1001,7 @@
   }
 
   function pripravPanelObdobi() {
-    const o = data.finance.obdobi;
+    const o = obdobiData().obdobi;
     for (const b of $$('[data-obdobi]')) b.setAttribute('aria-checked', String(b.dataset.obdobi === o.obdobi));
     const mesice = $('[data-mesice]');
     if (mesice) {
@@ -1023,26 +1040,655 @@
     });
   }
 
+  // Období se načítá pro data stránky: Finance (domov, Finanční přehled), nebo
+  // Marketing, kde nese i zvolený e-shop (a změna e-shopu zase období).
   let rizeni = null;
   async function nactiFinance(parametry) {
     zavriPanely();
     if (rizeni) rizeni.abort();
     rizeni = new AbortController();
     const q = new URLSearchParams(parametry);
+    if (data.marketing) {
+      const o = data.marketing.obdobi;
+      if (!('obdobi' in parametry)) {
+        q.set('obdobi', o.obdobi);
+        if (o.obdobi === 'vlastni') { q.set('od', o.od); q.set('do', o.do); }
+      }
+      if (!('eshop' in parametry) && data.marketing.eshop) q.set('eshop', data.marketing.eshop);
+    }
     koren.classList.add('nacita');
     try {
       const odpoved = await fetch(`${koren.dataset.api || '/api/prehled/finance'}?${q}`, { signal: rizeni.signal, headers: { accept: 'application/json' } });
       if (!odpoved.ok) throw new Error(`HTTP ${odpoved.status}`);
-      data.finance = await odpoved.json();
-      renderFinance();
+      const nova = await odpoved.json();
+      if (data.marketing) { data.marketing = nova; renderMarketing(); } else { data.finance = nova; renderFinance(); }
       zapisAdresu();
     } catch (e) {
       if (e.name === 'AbortError') return;
-      const info = $('[data-finance-info]');
+      const info = $('[data-finance-info]') || $('[data-mk-info]');
       if (info) info.textContent = 'Období se nepodařilo načíst, zkuste to znovu.';
     } finally {
       koren.classList.remove('nacita');
     }
+  }
+
+  // ════════════════════════════════════════════════════════════
+  //  MARKETING
+  // ════════════════════════════════════════════════════════════
+  // Stránka Marketing (views/pages/marketing/prehled.ejs): data.marketing ze
+  // src/marketing/stranka.js. Všechna čísla jsou hotová ze serveru, tady se
+  // jen kreslí; změna e-shopu i období si stáhne nová data celá.
+  const DES2 = new Intl.NumberFormat('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const kc2 = (v) => (v == null ? '–' : `${DES2.format(v)} Kč`);
+  const pct1 = (v) => (v == null ? '–' : `${DES1.format(v)} %`);
+  const pct2 = (v) => (v == null ? '–' : `${DES2.format(v)} %`);
+  const nasobek = (v) => (v == null ? '–' : `${DES2.format(v)}×`);
+  const podilPct = (a, b) => (b > 0 ? (a / b) * 100 : null);
+  const barvaKanalu = (id) => B.kanaly[id] || B.osa;
+  const datumKratce = (d) => `${Number(d.slice(8))}. ${Number(d.slice(5, 7))}. ${d.slice(0, 4)}`;
+  const mesicNazev = (m) => `${MESICE[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
+  /** Měsíc v tabulce: celým názvem, na telefonu krátce („11/26“). */
+  function mesicBunka(m) {
+    const td = el('td', 'mk-mesic');
+    td.append(el('span', 'mk-mesic-dlouhy', mesicNazev(m)), el('span', 'mk-mesic-kratky', `${Number(m.slice(5, 7))}/${m.slice(2, 4)}`));
+    td.title = mesicNazev(m);
+    return td;
+  }
+
+  /** Změna v procentních bodech (PNO, CTR, konverzní poměr): relativní procenta by u podílů mátla. */
+  function zmenaBody(e, ted, predtim, rustJeDobry, rozsah) {
+    e.className = 'dk-zmena';
+    e.removeAttribute('title');
+    if (ted == null || predtim == null) { e.replaceChildren(); return; }
+    const rozdil = ted - predtim;
+    e.innerHTML = rozdil >= 0 ? SIPKA_NAHORU : SIPKA_DOLU;
+    e.appendChild(document.createTextNode(`${DES1.format(Math.abs(rozdil)).replace(/,0$/, '')} p. b.`));
+    if (Math.abs(rozdil) >= 0.05) e.classList.add((rozdil >= 0) === rustJeDobry ? 'dobre' : 'spatne');
+    e.title = `Proti ${rozsah}: ${DES2.format(predtim)} %`;
+  }
+  function kpiPodil(klic, hodnota, popis, predtim, rustJeDobry, spark, rozsah) {
+    nastavKpi(klic, hodnota, pct2, popis, null, rustJeDobry, pct2, spark, rozsah);
+    const k = $(`[data-kpi="${klic}"]`);
+    if (k) zmenaBody($('[data-zmena]', k), hodnota, predtim, rustJeDobry, rozsah);
+  }
+
+  // ── Tabulky (jména kampaní, dotazů a dodavatelů jdou jen přes textContent) ──
+  function bunka(tag, text, trida, titulek) {
+    const c = el(tag, trida || null, text);
+    if (titulek) c.title = titulek;
+    return c;
+  }
+  const num = (text, titulek, trida) => bunka('td', text, `num${trida ? ` ${trida}` : ''}`, titulek);
+  function znacka(barva) {
+    const z = el('span', 'domov-znacka');
+    z.style.setProperty('--barva', barva);
+    return z;
+  }
+  function nazevSeZnackou(barva, text, pod) {
+    const td = el('td');
+    const obal = el('span', 'mk-nazev');
+    obal.append(znacka(barva), el('span', 'mk-nazev-text', text));
+    if (pod) obal.appendChild(el('small', null, pod));
+    td.appendChild(obal);
+    td.title = pod ? `${text} · ${pod}` : text;
+    return td;
+  }
+  /** Tabulka: hlavička [text, num?, skryt na mobilu?], řádky jako pole <td>, patička, prázdný stav. */
+  function vyplnTabulku(tabulka, hlavicka, radky, prazdne, paticka) {
+    if (!tabulka) return;
+    tabulka.replaceChildren();
+    const thead = el('thead');
+    const tr = el('tr');
+    // Třetí položka hlavičky: 1 = bez sloupce na telefonu, 2 = i pod 1400 px, 3 = i pod 1600 px.
+    const skryti = (m) => [m >= 1 && 'hide-mobile', m >= 2 && 'mk-siroke', m >= 3 && 'mk-velke'].filter(Boolean);
+    for (const [text, cislo, mobil, titulek] of hlavicka) tr.appendChild(bunka('th', text, [cislo ? 'num' : '', ...skryti(mobil)].filter(Boolean).join(' '), titulek));
+    thead.appendChild(tr);
+    const tbody = el('tbody');
+    if (!radky.length) {
+      const r = el('tr');
+      const td = el('td', 'mk-prazdne', prazdne);
+      td.colSpan = hlavicka.length;
+      r.appendChild(td);
+      tbody.appendChild(r);
+    }
+    for (const bunky of radky) {
+      const r = el('tr');
+      bunky.forEach((td, i) => { if (hlavicka[i]) td.classList.add(...skryti(hlavicka[i][2])); r.appendChild(td); });
+      tbody.appendChild(r);
+    }
+    tabulka.append(thead, tbody);
+    if (paticka && radky.length > 1) {
+      const tfoot = el('tfoot');
+      const r = el('tr');
+      paticka.forEach((td, i) => { if (hlavicka[i]) td.classList.add(...skryti(hlavicka[i][2])); r.appendChild(td); });
+      tfoot.appendChild(r);
+      tabulka.appendChild(tfoot);
+    }
+  }
+
+  // ── Výkon ────────────────────────────────────────────────────
+  function renderVykon(M, sp) {
+    const S = M.souhrn;
+    const P = M.pred;
+    const R = M.rady;
+    const rozsah = P.rozsah;
+    nastavKpi('mk-trzby', S.trzby, kc,
+      { text: `z toho zaplaceno ${kcKratce(S.zaplaceno)}` },
+      P.trzby, true, kc, sp(R.trzby, B.prijmy, kc, 'Tržby bez DPH'), rozsah);
+
+    const casti = [['API', S.nakladyApi], ['ručně', S.nakladyRucni], ['faktury', S.nakladyFaktury]].filter(([, v]) => v > 0);
+    nastavKpi('mk-naklady', S.naklady, kc,
+      { text: casti.length ? casti.map(([n, v]) => `${n} ${kcKratce(v)}`).join(' · ') : 'Žádné náklady v období' },
+      P.naklady, false, kc, sp(R.naklady, B.naklady, kc, 'Náklady na reklamu'), rozsah);
+
+    const radaPno = R.naklady.map((v, i) => (R.trzby[i] > 0 ? (v / R.trzby[i]) * 100 : null));
+    const nadPrahem = M.prahPno != null && S.pno != null && S.pno > M.prahPno;
+    nastavKpi('mk-pno', S.pno, pct1,
+      { text: `ROAS ${nasobek(S.roas)}${M.prahPno != null ? ` · práh ${DES1.format(M.prahPno).replace(/,0$/, '')} %` : ''}`, varovani: nadPrahem },
+      null, false, pct1, Object.assign(sp(radaPno, '#14E6E6', pct1, 'PNO'), { prah: M.prahPno }), rozsah);
+    const kPno = $('[data-kpi="mk-pno"]');
+    if (kPno) zmenaBody($('[data-zmena]', kPno), S.pno, P.pno, false, rozsah);
+
+    nastavKpi('mk-objednavky', S.objednavky, cele,
+      { text: `CPA ${S.cpa == null ? '–' : kc(S.cpa)} · průměr ${S.prumerna == null ? '–' : kc(S.prumerna)}` },
+      P.objednavky, true, (v) => `${cele(v)} ${tvar(v, 'objednávka', 'objednávky', 'objednávek')}`,
+      Object.assign(sp(R.objednavky, B.prijmy, (v) => `${cele(v)} obj.`, 'Objednávky'), { typ: 'sloupce' }), rozsah);
+
+    const rk = S.reklama;
+    const maReklamu = rk.zobrazeni > 0 || rk.kliky > 0;
+    const sReklamou = M.platformy.filter(p => p.zobrazeni > 0).map(p => p.popis);
+    nastavKpi('mk-zobrazeni', maReklamu ? rk.zobrazeni : null, cele,
+      { text: maReklamu ? (sReklamou.join(', ') || 'placené platformy') : 'Bez dat z reklamních platforem' },
+      P.zobrazeni, true, cele, sp(R.zobrazeni, B.reklama, cele, 'Zobrazení reklam'), rozsah);
+    nastavKpi('mk-kliky', maReklamu ? rk.kliky : null, cele,
+      { text: maReklamu ? `cena za klik ${kc2(rk.cpc)}` : 'Bez dat z reklamních platforem' },
+      P.kliky, true, cele, sp(R.kliky, B.reklama, cele, 'Kliky'), rozsah);
+    kpiPodil('mk-ctr', rk.ctr,
+      { text: maReklamu ? `${cele(rk.kliky)} kliků z ${cele(rk.zobrazeni)} zobrazení` : 'Bez dat z reklamních platforem' },
+      podilPct(P.klikyZ, P.zobrazeni), true,
+      sp(R.klikyZ.map((v, i) => podilPct(v, R.zobrazeni[i])), B.reklama, pct2, 'CTR'), rozsah);
+
+    const maGa = M.ga4.ma;
+    nastavKpi('mk-navstevy', maGa ? S.navstevy : null, cele,
+      { text: maGa ? `${cele(S.uzivatele)} ${tvar(S.uzivatele, 'uživatel', 'uživatelé', 'uživatelů')}` : 'Bez dat z Google Analytics' },
+      P.navstevy, true, cele, sp(R.navstevy, B.prijmy, cele, 'Návštěvy'), rozsah);
+    kpiPodil('mk-konverze', maGa ? S.konverzniPomer : null,
+      { text: maGa ? `${cele(S.objednavky)} obj. z ${cele(S.navstevy)} návštěv` : 'Bez dat z Google Analytics' },
+      podilPct(P.objednavky, P.navstevy), true,
+      sp(R.objednavky.map((v, i) => podilPct(v, R.navstevy[i])), B.prijmy, pct2, 'Konverzní poměr'), rozsah);
+
+    // K řešení
+    const U = M.upozorneni;
+    const nenapojeno = M.varovani.some(v => v.typ === 'nenastaveno');
+    for (const [klic, n] of [['chybyZdroju', U.chybyZdroju], ['zamitnute', U.zamitnute], ['bezVysledku', U.bezVysledku], ['kosiky', U.kosiky]]) {
+      const u = $(`[data-mk-ukol="${klic}"]`);
+      if (!u) continue;
+      const pocet = $('[data-pocet]', u);
+      u.classList.remove('chyba', 'ceka', 'info');
+      if (klic === 'chybyZdroju' && !n && nenapojeno) {
+        pocet._hodnota = 0;
+        pocet.textContent = 'nenapojeno';
+        u.classList.add('ceka');
+        continue;
+      }
+      pocitej(pocet, n || 0, cele);
+      if (n > 0) u.classList.add(u.dataset.ton);
+    }
+    const chyby = $('[data-mk-ukol="chybyZdroju"]');
+    if (chyby) chyby.title = M.varovani.map(v => (v.eshopNazev && !M.eshop ? `${v.eshopNazev}: ${v.text}` : v.text)).join('\n') || 'Všechny napojené platformy mají čerstvá data';
+
+    renderKanaly(M);
+  }
+
+  function renderGrafMarketingu() {
+    const M = data.marketing;
+    if (!M) return;
+    kresliGraf('marketing', 'grafMarketingu', {
+      kroky: M.kroky, krok: M.krok, budouci: M.kroky.map(k => k.budouci),
+      prijmy: M.rady.trzby, vydaje: M.rady.naklady,
+      nazvy: ['Tržby', 'Náklady na reklamu', 'Po reklamě'], rozsah: M.obdobi.rozsah,
+    });
+  }
+
+  // ── Odkud chodí objednávky: prstenec objednávek a seznam kanálů ──
+  // Seznam je zároveň legenda prstence (stejné barvy kanálů); řádek nese
+  // počet objednávek, tržby a podíl na tržbách jako podbarvení.
+  function renderKanaly(M) {
+    const seznam = $('[data-mk-kanaly]');
+    if (!seznam) return;
+    const trzby = M.souhrn.trzby;
+    const skupiny = M.skupiny.filter(s => s.pocet > 0 || s.trzby > 0);
+    seznam.replaceChildren();
+    if (!skupiny.length) seznam.appendChild(el('li', 'mk-prazdne-radek', 'V období nejsou objednávky'));
+    for (const s of [...skupiny].sort((a, b) => b.trzby - a.trzby || b.pocet - a.pocet)) {
+      const podil = trzby > 0 ? (s.trzby / trzby) * 100 : 0;
+      const li = el('li', 'mk-kanal');
+      li.style.setProperty('--barva', barvaKanalu(s.id));
+      li.style.setProperty('--podil', `${podil.toFixed(1)}%`);
+      li.append(znacka(barvaKanalu(s.id)), el('span', 'mk-kanal-nazev', s.nazev), el('b', null, cele(s.pocet)),
+        el('span', null, kcKratce(s.trzby)), el('small', null, `${Math.round(podil)} %`));
+      const pno = s.naklady > 0 && s.trzby > 0 ? `, náklady ${kc(s.naklady)}, PNO ${pct1((s.naklady / s.trzby) * 100)}` : '';
+      li.title = `${s.nazev}${s.nazev !== s.popis ? ` (${s.popis})` : ''}: ${s.pocet} ${tvar(s.pocet, 'objednávka', 'objednávky', 'objednávek')}, ${kc(s.trzby)} bez DPH${pno}`;
+      seznam.appendChild(li);
+    }
+    const stred = $('[data-mk-soucet="objednavky"]');
+    if (stred) pocitej(stred, M.souhrn.objednavky, cele);
+    const pokryti = $('[data-mk-pokryti]');
+    if (pokryti) pokryti.textContent = M.souhrn.objednavky ? `zdroj zná ${Math.round(M.pokryti * 100)} % objednávek` : '';
+
+    const tabulka = $('[data-mk-tabulka-kanalu]');
+    if (tabulka) {
+      tabulka.replaceChildren(el('caption', null, `Objednávky podle kanálu, ${M.obdobi.rozsah}`));
+      const hlava = el('tr');
+      for (const n of ['Kanál', 'Objednávky', 'Tržby bez DPH']) hlava.appendChild(el('th', null, n));
+      tabulka.appendChild(hlava);
+      for (const s of skupiny) {
+        const r = el('tr');
+        r.append(el('td', null, s.nazev), el('td', null, cele(s.pocet)), el('td', null, kc(s.trzby)));
+        tabulka.appendChild(r);
+      }
+    }
+
+    const canvas = document.getElementById('kolacKanalu');
+    if (!canvas || !maChart) return;
+    const hodnoty = M.skupiny.map(s => s.pocet);
+    const prazdny = hodnoty.every(v => v === 0);
+    const dataKolace = prazdny ? [1] : hodnoty;
+    const barvy = prazdny ? [B.mrizka] : M.skupiny.map(s => barvaKanalu(s.id));
+    if (grafy.kanaly) {
+      Object.assign(grafy.kanaly.data.datasets[0], { data: dataKolace, backgroundColor: barvy, borderColor: B.plocha });
+      grafy.kanaly._prazdny = prazdny;
+      grafy.kanaly.update();
+      return;
+    }
+    grafy.kanaly = new Chart(canvas, {
+      type: 'doughnut',
+      data: { labels: M.skupiny.map(s => s.nazev), datasets: [{ data: dataKolace, backgroundColor: barvy, borderColor: B.plocha, borderWidth: 2, hoverOffset: 4, borderRadius: 3 }] },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        cutout: '74%',
+        animation: klid ? false : { duration: 700, easing: 'easeOutQuart' },
+        layout: { padding: 4 },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            enabled: false,
+            external: vnejsiTip((i) => {
+              if (grafy.kanaly._prazdny) return { nadpis: '', radky: [{ barva: B.osa, nazev: 'V období nejsou objednávky', hodnota: '–' }] };
+              const Mn = data.marketing;
+              const s = Mn.skupiny[i];
+              const podil = Mn.souhrn.objednavky > 0 ? Math.round((s.pocet / Mn.souhrn.objednavky) * 100) : 0;
+              return { nadpis: s.nazev, radky: [{ barva: barvaKanalu(s.id), nazev: `${podil} % objednávek`, hodnota: `${cele(s.pocet)} obj.` }] };
+            }),
+          },
+        },
+      },
+    });
+    grafy.kanaly._prazdny = prazdny;
+    canvas.addEventListener('pointerleave', skryjTip);
+  }
+
+  // ── Kampaně ──────────────────────────────────────────────────
+  function stat(klic, hodnota, pod) {
+    const h = $(`[data-mk-stat="${klic}"] [data-hodnota]`);
+    if (!h) return;
+    h.replaceChildren(document.createTextNode(`${hodnota} `));
+    if (pod) h.appendChild(el('small', null, pod));
+  }
+
+  function renderKampane(M) {
+    const S = M.souhrn;
+    const rk = S.reklama;
+    stat('naklady', kc(S.naklady), S.nakladyApi > 0 && S.nakladyApi !== S.naklady ? `z API ${kcKratce(S.nakladyApi)}` : '');
+    stat('cpc', kc2(rk.cpc), rk.kliky ? `${cele(rk.kliky)} kliků` : '');
+    stat('ctr', pct2(rk.ctr), rk.zobrazeni ? `${cele(rk.zobrazeni)} zobrazení` : '');
+    stat('konverze', rk.konverze ? DES1.format(rk.konverze).replace(/,0$/, '') : '–', rk.hodnota ? `hodnota ${kcKratce(rk.hodnota)}` : '');
+    stat('roas', nasobek(S.nakladyApi > 0 && rk.hodnota > 0 ? rk.hodnota / S.nakladyApi : null), 'hodnota konverzí / náklady z API');
+    stat('cpa', S.cpa == null ? '–' : kc(S.cpa), `${cele(S.objednavky)} ${tvar(S.objednavky, 'objednávka', 'objednávky', 'objednávek')}`);
+
+    // Platformy
+    const soucetP = (k) => M.platformy.reduce((s, p) => s + (p[k] || 0), 0);
+    const nakladyTitulek = (p) => [['z API', p.api], ['ručně', p.rucni], ['z faktur', p.faktury]].filter(([, v]) => v > 0).map(([n, v]) => `${n} ${kc(v)}`).join(' · ');
+    vyplnTabulku($('[data-mk-platformy]'), [
+      ['Platforma'], ['Zobrazení', 1, 1], ['Kliky', 1, 1], ['CTR', 1, 1], ['CPC', 1, 1], ['Náklady', 1], ['Konverze', 1, 1, 'Konverze podle platformy'],
+      ['Hodnota konverzí', 1, 2], ['Obj.', 1, 0, 'Objednávky podle atribuce Seilu (poslední dotyk)'], ['Tržby', 1, 2, 'Tržby bez DPH z objednávek kanálu'], ['PNO', 1, 0, 'Náklady / tržby bez DPH'],
+    ], M.platformy.map(p => [
+      nazevSeZnackou(barvaKanalu(p.platform), p.popis),
+      num(p.zobrazeni ? cele(p.zobrazeni) : '–'), num(p.kliky ? cele(p.kliky) : '–'), num(pct2(p.ctr)), num(kc2(p.cpc)),
+      num(p.naklady > 0 ? kc(p.naklady) : '–', nakladyTitulek(p), 'silne'),
+      num(p.konverze ? DES1.format(p.konverze).replace(/,0$/, '') : '–'), num(p.hodnota ? kc(p.hodnota) : '–'),
+      num(cele(p.objednavky)), num(p.trzby ? kc(p.trzby) : '–'), num(pct1(p.pno), p.trzby ? `${kc(p.naklady)} / ${kc(p.trzby)} tržeb` : null),
+    ]), 'Žádná data z reklamních platforem ani náklady v období.', [
+      bunka('td', 'Celkem'), num(cele(soucetP('zobrazeni'))), num(cele(soucetP('kliky'))), num(pct2(rk.ctr)), num(kc2(rk.cpc)),
+      num(kc(soucetP('naklady'))), num(DES1.format(soucetP('konverze')).replace(/,0$/, '')), num(kc(soucetP('hodnota'))),
+      num(cele(soucetP('objednavky'))), num(kc(soucetP('trzby'))),
+      num(pct1(soucetP('trzby') > 0 ? (soucetP('naklady') / soucetP('trzby')) * 100 : null)),
+    ]);
+
+    // Kampaně
+    const viceEshopu = !M.eshop && M.eshopy.length > 1;
+    const nazevEshopu = (slug) => (M.eshopy.find(e => e.slug === slug) || {}).nazev || slug;
+    vyplnTabulku($('[data-mk-kampane]'), [
+      ['Kampaň'], ['Náklady', 1], ['Kliky', 1, 1], ['CTR', 1, 2], ['CPC', 1, 3], ['Konverze', 1], ['Hodnota', 1, 3], ['ROAS', 1, 0, 'Hodnota konverzí / náklady podle platformy'],
+    ], M.kampane.map(c => [
+      nazevSeZnackou(barvaKanalu(c.platform), c.nazev || '(bez názvu)', viceEshopu ? `${c.popis} · ${nazevEshopu(c.eshop)}` : c.popis),
+      num(kc(c.naklady), null, 'silne'), num(cele(c.kliky)), num(pct2(c.ctr)), num(kc2(c.cpc)),
+      num(c.konverze ? DES1.format(c.konverze).replace(/,0$/, '') : '–'), num(c.hodnota ? kc(c.hodnota) : '–'), num(nasobek(c.roas)),
+    ]), 'Platformy zatím neposlaly kampaně (Google Ads, Sklik a Meta je posílají po napojení).');
+
+    renderGrafPlatforem(M);
+  }
+
+  // Vrstvy sloupce odspodu. Pořadí ověřené validátorem palety: sousední
+  // barvy se odliší i pro barvoslepé ve světlém i tmavém režimu, i když
+  // některá platforma chybí (Sklik se Zbožím vedle sebe jsou v pořádku).
+  // Menší platformy dole u osy, kde jdou přečíst.
+  const VRSTVY_NAKLADU = ['heureka', 'meta', 'google_ads', 'sklik', 'zbozi', 'ostatni'];
+  const poradiVrstvy = (p) => { const i = VRSTVY_NAKLADU.indexOf(p.platform); return i < 0 ? VRSTVY_NAKLADU.length : i; };
+
+  function renderGrafPlatforem(M) {
+    const popisky = M.kroky.map(k => k.popis);
+    const budouci = M.kroky.map(k => k.budouci);
+    const platformy = M.platformy.filter(p => p.naklady > 0).sort((a, b) => poradiVrstvy(a) - poradiVrstvy(b));
+    const legenda = $('[data-legenda="platformy"]');
+    if (legenda) {
+      legenda.replaceChildren();
+      if (!platformy.length) legenda.appendChild(el('span', null, 'V období žádné náklady'));
+      for (const p of platformy) {
+        const span = el('span');
+        const i = el('i');
+        i.style.setProperty('--barva', barvaKanalu(p.platform));
+        span.append(i, document.createTextNode(`${p.popis} `), el('b', null, kcKratce(p.naklady)));
+        legenda.appendChild(span);
+      }
+    }
+    const t = $('[data-tabulka="platformy"]');
+    if (t) {
+      t.replaceChildren(el('caption', null, `Náklady po platformách, ${M.obdobi.rozsah}`));
+      const hlava = el('tr');
+      for (const n of ['Krok', ...platformy.map(p => p.popis)]) hlava.appendChild(el('th', null, n));
+      t.appendChild(hlava);
+      M.kroky.forEach((k, i) => {
+        if (k.budouci) return;
+        const r = el('tr');
+        r.appendChild(el('td', null, popisKroku(k, M.krok)));
+        for (const p of platformy) r.appendChild(el('td', null, kc(p.rada[i])));
+        t.appendChild(r);
+      });
+    }
+    const canvas = document.getElementById('grafPlatforem');
+    if (!canvas || !maChart) return;
+    // Mezera 2 px v barvě plochy mezi díly sloupce, ať se sousední barvy nespojí.
+    const datasety = platformy.map(p => ({
+      type: 'bar', label: p.popis, data: p.rada.map((v, i) => (budouci[i] ? null : v)),
+      backgroundColor: barvaKanalu(p.platform), hoverBackgroundColor: barvaKanalu(p.platform),
+      borderColor: B.plocha, borderWidth: { top: 2, bottom: 0, left: 0, right: 0 }, borderRadius: 3, borderSkipped: 'start',
+      stack: 'naklady', barPercentage: 0.86, categoryPercentage: M.kroky.length > 20 ? 0.8 : 0.62, maxBarThickness: 22,
+    }));
+    if (grafy.platformy) grafy.platformy.destroy();
+    grafy.platformy = new Chart(canvas, {
+      type: 'bar',
+      data: { labels: popisky, datasets: datasety },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: klid ? false : { duration: 650, easing: 'easeOutQuart' },
+        interaction: { mode: 'index', intersect: false },
+        layout: { padding: { top: 4 } },
+        scales: { x: osaX({ stacked: true }), y: osaY(kcOsa, { stacked: true }) },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            enabled: false,
+            external: vnejsiTip((i) => {
+              const Mn = data.marketing;
+              const pl = Mn.platformy.filter(p => p.naklady > 0).sort((a, b) => poradiVrstvy(b) - poradiVrstvy(a));
+              const radky = pl.map(p => ({ barva: barvaKanalu(p.platform), nazev: p.popis, hodnota: kc(p.rada[i]) }));
+              radky.push({ barva: B.osa, nazev: 'Celkem', hodnota: kc(pl.reduce((s, p) => s + p.rada[i], 0)) });
+              return { nadpis: popisKroku(Mn.kroky[i], Mn.krok), radky };
+            }),
+          },
+        },
+      },
+      plugins: [krizPlugin],
+    });
+    canvas.addEventListener('pointerleave', skryjTip);
+  }
+
+  // ── Návštěvnost ──────────────────────────────────────────────
+  function renderNavstevnost(M, sp) {
+    const S = M.souhrn;
+    const P = M.pred;
+    const R = M.rady;
+    const rozsah = P.rozsah;
+    const maGa = M.ga4.ma;
+    const bezGa = { text: 'Bez dat z Google Analytics 4' };
+    nastavKpi('mk-ga-navstevy', maGa ? S.navstevy : null, cele,
+      maGa ? { text: `${cele(S.uzivatele)} ${tvar(S.uzivatele, 'uživatel', 'uživatelé', 'uživatelů')}` } : bezGa,
+      P.navstevy, true, cele, sp(R.navstevy, B.prijmy, cele, 'Návštěvy'), rozsah);
+    nastavKpi('mk-ga-uzivatele', maGa ? S.uzivatele : null, cele,
+      maGa ? { text: S.uzivatele ? `${DES1.format(S.navstevy / S.uzivatele)} návštěvy na uživatele` : '' } : bezGa,
+      P.uzivatele, true, cele, sp(R.uzivatele, B.prijmy, cele, 'Uživatelé'), rozsah);
+    kpiPodil('mk-ga-konverze', maGa ? S.konverzniPomer : null,
+      maGa ? { text: `${cele(S.objednavky)} obj. Seilu, ${cele(M.ga4.nakupyGa4)} nákupů v GA4` } : bezGa,
+      podilPct(P.objednavky, P.navstevy), true,
+      sp(R.objednavky.map((v, i) => podilPct(v, R.navstevy[i])), B.prijmy, pct2, 'Konverzní poměr'), rozsah);
+    const maSc = M.organika.ma;
+    const bezSc = { text: 'Bez dat ze Search Console' };
+    nastavKpi('mk-org-kliky', maSc ? S.organika.kliky : null, cele,
+      maSc ? { text: `neplacené z Googlu · CTR ${pct2(S.organika.ctr)}` } : bezSc,
+      P.orgKliky, true, cele, sp(R.orgKliky, barvaKanalu('organic'), cele, 'Kliky z vyhledávání'), rozsah);
+    nastavKpi('mk-org-zobrazeni', maSc ? S.organika.zobrazeni : null, cele,
+      maSc ? { text: `ve vyhledávání · pozice ${S.organika.pozice == null ? '–' : DES1.format(S.organika.pozice)}` } : bezSc,
+      P.orgZobrazeni, true, cele, sp(R.orgZobrazeni, barvaKanalu('organic'), cele, 'Zobrazení ve vyhledávání'), rozsah);
+
+    // Cesta zákazníka: pruhy proti návštěvám, u každého kroku podíl z předchozího.
+    const trychtyr = $('[data-mk-trychtyr]');
+    if (trychtyr) {
+      trychtyr.replaceChildren();
+      if (!maGa) trychtyr.appendChild(el('li', 'mk-prazdne-radek', 'Bez dat z Google Analytics 4 za toto období.'));
+      else {
+        const prvni = M.ga4.kroky[0].hodnota;
+        M.ga4.kroky.forEach((k, i) => {
+          const li = el('li', i === M.ga4.kroky.length - 1 ? 'mk-krok posledni' : 'mk-krok');
+          const predchozi = i > 0 ? M.ga4.kroky[i - 1].hodnota : null;
+          const hlava = el('div', 'mk-krok-hlava');
+          hlava.append(el('span', 'mk-krok-nazev', k.nazev), el('b', null, cele(k.hodnota)));
+          if (predchozi != null) hlava.appendChild(el('small', null, predchozi > 0 ? `${pct1((k.hodnota / predchozi) * 100)} z předchozího` : '–'));
+          const pruh = el('span', 'mk-krok-pruh');
+          const vypln = el('span');
+          vypln.style.width = '0%';
+          pruh.appendChild(vypln);
+          li.append(hlava, pruh);
+          li.title = `${k.nazev}: ${cele(k.hodnota)}${prvni > 0 ? ` (${pct2((k.hodnota / prvni) * 100)} návštěv)` : ''}`;
+          trychtyr.appendChild(li);
+          requestAnimationFrame(() => requestAnimationFrame(() => { vypln.style.width = `${prvni > 0 ? Math.max((k.hodnota / prvni) * 100, k.hodnota > 0 ? 1 : 0) : 0}%`; }));
+        });
+        const pozn = el('li', 'mk-krok-pozn', `Objednávky v Seilu: ${cele(S.objednavky)} – GA4 nevidí nákupy bez souhlasu s měřením.`);
+        trychtyr.appendChild(pozn);
+      }
+    }
+
+    const navstevy = M.ga4.kanaly.reduce((s, k) => s + k.navstevy, 0);
+    vyplnTabulku($('[data-mk-ga-kanaly]'), [
+      ['Kanál'], ['Návštěvy', 1], ['Podíl'], ['Nákupy', 1, 1], ['Konv. míra', 1, 1, 'Nákupy GA4 / návštěvy kanálu'], ['Tržby GA4', 1, 2],
+    ], M.ga4.kanaly.map(k => {
+      const td = el('td', 'mk-podil-bunka');
+      const podil = navstevy > 0 ? (k.navstevy / navstevy) * 100 : 0;
+      const p = el('span', 'mk-podil');
+      const pr = el('span', 'mk-podil-pruh');
+      const v = el('span');
+      v.style.width = `${Math.max(podil, k.navstevy > 0 ? 2 : 0)}%`;
+      v.style.setProperty('--barva', barvaKanalu(k.skupina));
+      pr.appendChild(v);
+      p.append(pr, el('span', 'mk-podil-cislo', `${Math.round(podil)} %`));
+      td.appendChild(p);
+      return [
+        nazevSeZnackou(barvaKanalu(k.skupina), k.popis), num(cele(k.navstevy), null, 'silne'), td,
+        num(cele(k.nakupy)), num(pct2(k.konverzniPomer)), num(k.trzby ? kc(k.trzby) : '–'),
+      ];
+    }), maGa ? 'GA4 neposlalo rozpad podle kanálů.' : 'Bez dat z Google Analytics 4 za toto období.');
+
+    vyplnTabulku($('[data-mk-dotazy]'), [
+      ['Dotaz'], ['Kliky', 1], ['Zobrazení', 1, 1], ['CTR', 1, 1], ['Pozice', 1, 0, 'Průměrná pozice ve výsledcích Google'],
+    ], M.organika.dotazy.map(d => [
+      bunka('td', d.dotaz, 'mk-dotaz', d.dotaz), num(cele(d.kliky), null, 'silne'), num(cele(d.zobrazeni)), num(pct2(d.ctr)),
+      num(d.pozice == null ? '–' : DES1.format(d.pozice)),
+    ]), maSc ? 'Search Console neposlala dotazy (anonymní dotazy Google neukazuje).' : 'Bez dat ze Search Console za toto období.');
+
+    const cisla = (dl, polozky, prazdne) => {
+      if (!dl) return;
+      dl.replaceChildren();
+      if (!polozky) { dl.appendChild(el('div', 'mk-prazdne-radek', prazdne)); return; }
+      for (const [nazev, hodnota, ton] of polozky) {
+        const box = el('div', ton ? `mk-cislo ${ton}` : 'mk-cislo');
+        box.append(el('dt', null, nazev), el('dd', null, hodnota));
+        dl.appendChild(box);
+      }
+    };
+    const Me = M.merchant;
+    cisla($('[data-mk-merchant]'), Me.ma ? [
+      ['Kliky', cele(Me.kliky)], ['Zobrazení', cele(Me.zobrazeni)],
+      ['Schválené produkty', cele(Me.schvalene), 'ok'], ['Zamítnuté produkty', cele(Me.zamitnute), Me.zamitnute > 0 ? 'chyba' : ''],
+    ] : null, 'Bez dat z Merchant Center za toto období.');
+    const mp = $('[data-mk-merchant-pozn]');
+    if (mp) mp.textContent = Me.ma && Me.den ? `stav produktů k ${datumKratce(Me.den)}` : '';
+    const E = M.eshopStat;
+    cisla($('[data-mk-eshop]'), E.ma ? [
+      ['Hledání', cele(E.hledani)],
+      ['Bez výsledku', `${cele(E.bezVysledku)}${E.hledani > 0 ? ` (${Math.round((E.bezVysledku / E.hledani) * 100)} %)` : ''}`, E.bezVysledku > 0 ? 'varovani' : ''],
+      ['Opuštěné košíky', cele(E.kosiky)], ['Hodnota košíků', kc(E.kosikyHodnota)],
+    ] : null, 'Bez statistik z e-shopu za toto období.');
+  }
+
+  // ── Náklady ──────────────────────────────────────────────────
+  const STAV_FAKTURY = {
+    zapocteno: ['Započteno', 'ok', 'Základ je v nákladech na reklamu'],
+    api: ['Kontrola', 'info', 'Za měsíc jsou náklady z API platformy, faktura slouží ke kontrole'],
+    rucne: ['Kontrola', 'neutral', 'Měsíc kryje ruční náklad, faktura slouží ke kontrole'],
+    'bez-kurzu': ['Bez kurzu', 'varovani', 'Cizí měna bez kurzu ČNB, v nákladech chybí'],
+  };
+
+  function renderNaklady(M, sp) {
+    const S = M.souhrn;
+    const P = M.pred;
+    const R = M.rady;
+    const rozsah = P.rozsah;
+    const F = M.faktury;
+    nastavKpi('mk-n-celkem', S.naklady, kc, { text: `PNO ${pct1(S.pno)} · ROAS ${nasobek(S.roas)}` },
+      P.naklady, false, kc, sp(R.naklady, '#14E6E6', kc, 'Náklady celkem'), rozsah);
+    const sApi = M.platformy.filter(p => p.api > 0).map(p => p.popis);
+    nastavKpi('mk-n-api', S.nakladyApi, kc, { text: sApi.length ? sApi.join(', ') : 'Žádná platforma neposlala náklady' },
+      P.nakladyApi, false, kc, sp(R.nakladyApi, B.naklady, kc, 'Z API'), rozsah);
+    nastavKpi('mk-n-rucni', S.nakladyRucni, kc, { text: 'rozpočítané po dnech období' },
+      P.nakladyRucni, false, kc, sp(R.nakladyRucni, B.naklady, kc, 'Ručně'), rozsah);
+    const zapoctene = F.polozky.filter(f => f.stav === 'zapocteno').length;
+    nastavKpi('mk-n-faktury', S.nakladyFaktury, kc,
+      { text: `${cele(zapoctene)} ${tvar(zapoctene, 'faktura', 'faktury', 'faktur')} · měsíc DUZP po dnech` },
+      P.nakladyFaktury, false, kc, sp(R.nakladyFaktury, B.naklady, kc, 'Z faktur'), rozsah);
+
+    for (const [klic, n] of [
+      ['fZapocteno', zapoctene],
+      ['fKontrola', F.polozky.filter(f => f.stav === 'api' || f.stav === 'rucne').length],
+      ['fNepriradene', F.nepriradene],
+    ]) {
+      const u = $(`[data-mk-ukol="${klic}"]`);
+      if (!u) continue;
+      pocitej($('[data-pocet]', u), n, cele);
+      u.classList.remove('chyba', 'ceka', 'info');
+      if (n > 0) u.classList.add(u.dataset.ton);
+    }
+
+    const tabulkaFaktur = $('[data-mk-faktury]');
+    const sOdkazy = tabulkaFaktur && tabulkaFaktur.hasAttribute('data-odkazy');
+    const nazevEshopu = (slug) => (slug ? (M.eshopy.find(e => e.slug === slug) || {}).nazev || slug : 'jen v součtu');
+    vyplnTabulku(tabulkaFaktur, [
+      ['DUZP', 0, 1], ['Dodavatel'], ['Platforma', 0, 1], ['E-shop', 0, 1], ['Základ', 1], ['Stav'],
+    ], F.polozky.map(f => {
+      const dodavatel = el('td');
+      const obal = el('span', 'mk-nazev');
+      const jmeno = sOdkazy ? el('a', 'mk-nazev-text', f.dodavatel) : el('span', 'mk-nazev-text', f.dodavatel);
+      if (sOdkazy) jmeno.href = `/ucetnictvi/prijate-faktury/${encodeURIComponent(f.id)}`;
+      obal.append(jmeno, el('small', null, f.cislo));
+      dodavatel.appendChild(obal);
+      dodavatel.title = `${f.dodavatel} · ${f.cislo}`;
+      const [text, ton, vysvetleni] = STAV_FAKTURY[f.stav] || [f.stav, 'neutral', ''];
+      const stav = el('td');
+      const badge = el('span', `badge badge-${ton}`, text);
+      badge.title = vysvetleni;
+      stav.appendChild(badge);
+      const cizi = f.mena && f.mena !== 'CZK' ? `${DES2.format(f.zakladMena)} ${f.mena}` : '';
+      return [
+        bunka('td', datumKratce(f.duzp), 'mk-datum'), dodavatel,
+        nazevSeZnackou(barvaKanalu(f.platform), f.popis), bunka('td', nazevEshopu(f.eshop), f.eshop ? '' : 'sekundarni'),
+        num(f.zaklad == null ? cizi || '–' : kc(f.zaklad), cizi ? `${cizi} kurzem ČNB` : null, 'silne'), stav,
+      ];
+    }), 'V období nejsou faktury od Googlu, Seznamu, Mety ani Heureky.');
+
+    vyplnTabulku($('[data-mk-mesice]'), [
+      ['Měsíc'], ['Platforma'], ['Z API', 1, 1], ['Ručně', 1, 1], ['Fakturováno', 1], ['Rozdíl', 1],
+    ], M.mesice.map(r => {
+      const rozdil = num(r.rozdil == null ? '–' : `${r.rozdil > 0 ? '+' : ''}${kc(r.rozdil)}`,
+        r.rozdil == null ? 'Rozdíl se ukáže, když je za měsíc faktura i náklad z API nebo ručně' : 'Fakturováno − (API + ručně)');
+      const zaklad = r.api + r.rucni;
+      if (r.rozdil != null && zaklad > 0 && Math.abs(r.rozdil) / zaklad > 0.1) rozdil.classList.add('mk-odchylka');
+      return [
+        mesicBunka(r.mesic), nazevSeZnackou(barvaKanalu(r.platform), r.popis),
+        num(r.api ? kc(r.api) : '–'), num(r.rucni ? kc(r.rucni) : '–'), num(r.faktury ? kc(r.faktury) : '–', null, 'silne'), rozdil,
+      ];
+    }), 'V měsících období nejsou náklady ani faktury.');
+  }
+
+  // ── Upozornění nad stránkami ─────────────────────────────────
+  function renderVarovani(M) {
+    const box = $('[data-mk-varovani]');
+    if (!box) return;
+    const seznam = M.varovani;
+    box.hidden = !seznam.length;
+    if (!seznam.length) return;
+    const chyb = seznam.filter(v => v.typ !== 'nenastaveno').length;
+    box.classList.toggle('chyba', chyb > 0);
+    const jenNapojeni = seznam.every(v => ['chyba', 'bez-dat', 'zastarale', 'nenastaveno'].includes(v.typ));
+    $('summary', box).textContent = chyb
+      ? `${chyb} ${tvar(chyb, 'upozornění', 'upozornění', 'upozornění')} ${jenNapojeni ? 'k napojení platforem' : 'k datům Marketingu'}`
+      : 'Platformy nejsou napojené – čísla jsou jen z objednávek, ručních nákladů a faktur';
+    const ul = $('ul', box);
+    ul.replaceChildren(...seznam.map(v => el('li', null, v.eshopNazev && !M.eshop && M.eshopy.length > 1 ? `${v.eshopNazev}: ${v.text}` : v.text)));
+  }
+
+  // ── E-shop ───────────────────────────────────────────────────
+  function renderEshop(M) {
+    for (const b of $$('#panelEshopu [data-eshop]')) b.setAttribute('aria-checked', String((b.dataset.eshop || null) === (M.eshop || null)));
+    const vybrany = $(`#panelEshopu [data-eshop="${M.eshop ? CSS.escape(M.eshop) : ''}"]`);
+    const nazev = $('[data-eshop-nazev]');
+    if (nazev) nazev.textContent = M.eshop && vybrany ? $('[data-nazev]', vybrany).textContent : 'všechny';
+    const znak = $('[data-eshop-znak]');
+    const logo = vybrany && $('.eshop-logo', vybrany);
+    if (znak && logo) znak.replaceChildren(logo.cloneNode(true));
+    for (const a of $$('a[data-s-eshopem]')) a.href = M.eshop ? `${a.dataset.sEshopem}?eshop=${encodeURIComponent(M.eshop)}` : a.dataset.sEshopem;
+    const zvoleny = M.eshopy.find(e => e.slug === M.eshop);
+    for (const a of $$('a[data-napojeni]')) a.href = zvoleny ? `/nastaveni/eshopy/${encodeURIComponent(zvoleny.id)}?tab=marketing` : '/nastaveni/eshopy';
+    const obj = $('[data-kpi="mk-objednavky"]');
+    if (obj) obj.href = M.eshop ? `/ucetnictvi/objednavky?eshop=${encodeURIComponent(M.eshop)}` : '/ucetnictvi/objednavky';
+  }
+  for (const b of $$('#panelEshopu [data-eshop]')) b.addEventListener('click', () => nactiFinance({ eshop: b.dataset.eshop }));
+
+  function renderMarketing() {
+    const M = data.marketing;
+    if (!M) return;
+    const popisky = M.kroky.map(k => popisKroku(k, M.krok));
+    const budouci = M.kroky.map(k => k.budouci);
+    const sp = (hodnoty, barva, format, nazev) => ({ hodnoty, popisky, budouci, barva, format, nazev });
+    renderVykon(M, sp);
+    renderGrafMarketingu();
+    renderKampane(M);
+    renderNavstevnost(M, sp);
+    renderNaklady(M, sp);
+    renderVarovani(M);
+    renderEshop(M);
+    for (const info of $$('[data-mk-info]')) info.textContent = `${M.obdobi.rozsah} · srovnání s ${M.predchozi.rozsah}`;
+    renderObdobi();
   }
 
   // ════════════════════════════════════════════════════════════
@@ -1367,6 +2013,7 @@
   //  START, TÉMA, VELIKOST
   // ════════════════════════════════════════════════════════════
   renderFinance();
+  renderMarketing();
   renderMonitoring();
   if (data.finance) renderPanelZdroju();
   posunUkazatel();
@@ -1394,6 +2041,7 @@
     nactiBarvy();
     for (const k of Object.keys(grafy)) { if (grafy[k]) grafy[k].destroy(); grafy[k] = null; }
     renderFinance();
+    renderMarketing();
     renderMonitoring();
     if (strana === 'monitoring') kresliMonitoringDetail();
   }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });

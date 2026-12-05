@@ -1,12 +1,14 @@
 // Sekce Marketing: přehled, ruční náklady, synchronizace a přístupová matice
-// (src/routes/marketing.js, src/marketing/prehled.js).
+// (src/routes/marketing.js, src/marketing/stranka.js, src/marketing/faktury.js).
 //
 // Čísla v přehledu se počítají z objednávek a nákladů konkrétního e-shopu –
 // test si založí vlastní e-shop s objednávkami (zaplacená kartou s gclid,
 // stornovaná, čekající na platbu bez atribuce), řádkem statistik Skliku
 // a ručním nákladem Heureky a kontroluje tržby bez DPH, PNO, kanály a marži
-// přímo v HTML. Mazání ručního nákladu cizího e-shopu nesmí projít,
-// nesprávce bez práva v matici dostane 403.
+// v datech přehledu (/api/marketing/prehled; stránka je jen rámec, čísla
+// kreslí public/js/domov.js). Náklady z přijatých faktur hlídá samostatný
+// blok v roce 2019, kde jiná data nejsou. Mazání ručního nákladu cizího
+// e-shopu nesmí projít, nesprávce bez práva v matici dostane 403.
 //
 // Jede proti běžícímu serveru a testovací databázi; přihlášení obchází
 // vložením session. Po sobě uklidí.
@@ -34,7 +36,7 @@ function lokalniDatabaze() {
 }
 
 let sql;
-const uklid = { shops: [], users: [], sids: [], orders: [] };
+const uklid = { shops: [], users: [], sids: [], orders: [], faktury: [] };
 const ctx = {};
 
 async function prihlas(userId) {
@@ -134,6 +136,7 @@ describe('sekce Marketing', { skip: !DATABASE_URL && 'bez DATABASE_URL' }, () =>
 
   after(async () => {
     if (!sql) return;
+    if (uklid.faktury.length) await sql`DELETE FROM accounting_invoices WHERE id = ANY(${uklid.faktury})`;
     const shops = uklid.shops.length ? uklid.shops : [0];
     await sql`DELETE FROM shop_orders WHERE shop_id = ANY(${shops})`;
     await sql`DELETE FROM marketing_daily_stats WHERE shop_id = ANY(${shops})`;
@@ -154,47 +157,170 @@ describe('sekce Marketing', { skip: !DATABASE_URL && 'bez DATABASE_URL' }, () =>
     assert.equal(res.headers.get('location'), '/prihlasit');
   });
 
-  test('přehled: tržby bez DPH bez storna, PNO z API i ručních nákladů a marže', async () => {
+  const dotazEshopu = (od = ctx.od, do_ = ctx.dnes) => `eshop=${encodeURIComponent(ctx.shop.slug)}&obdobi=vlastni&od=${od}&do=${do_}`;
+  const data = async (dotaz, cookie = ctx.cookie) => {
+    const res = await get(`/api/marketing/prehled?${dotaz}`, cookie);
+    assert.equal(res.status, 200);
+    return res.json();
+  };
+
+  test('stránka je rámec s daty pro domov.js, e-shop v přepínači', async () => {
     const res = await get(cestaPrehledu());
     assert.equal(res.status, 200);
     const html = await text(res);
-    assert.ok(html.includes(ctx.shop.name), 'přepínač/nadpis nese e-shop');
-    // (1210 + 605) / 1,21 = 1 500,00 – stornovaná za 5 000 se nepočítá
-    assert.ok(html.includes('1 500,00 Kč'), 'tržby bez DPH');
-    assert.ok(!html.includes('5 000,00'), 'storno nepatří do tržeb');
+    assert.ok(html.includes(ctx.shop.name), 'přepínač nese e-shop');
+    assert.ok(html.includes('id="domovData"'), 'data pro domov.js');
+    assert.ok(html.includes('/static/js/domov.js'));
+    assert.ok(html.includes('data-strana="vykon"'), 'výchozí stránka Výkon');
+    assert.ok(!html.includes('/static/js/marketing.js'), 'starý skript je pryč');
+  });
+
+  test('přehled: tržby bez DPH bez storna, PNO z API i ručních nákladů a marže', async () => {
+    const d = await data(dotazEshopu());
+    assert.equal(d.eshop, ctx.shop.slug);
+    const s = d.souhrn;
+    // (1210 + 605) / 1,21 = 1 500 – stornovaná za 5 000 se nepočítá
+    assert.equal(s.trzby, 1500, 'tržby bez DPH');
+    assert.equal(s.objednavky, 2);
     // náklady 100 (Sklik z API) + 62 (Heureka ručně, celé období) = 162 → PNO 10,8 %
-    assert.ok(html.includes('162,00 Kč'), 'náklady celkem');
-    assert.ok(html.includes('10,8 %'), 'PNO');
+    assert.equal(s.naklady, 162);
+    assert.equal(s.nakladyApi, 100);
+    assert.equal(s.nakladyRucni, 62);
+    assert.equal(s.pno, 10.8);
     // marže ze známé nákupní ceny: 1165/1,21 − 500 = 462,81 (DOPRAVA se přeskočí)
-    assert.ok(html.includes('462,81 Kč'), 'marže ze známé nákupní ceny');
-    // zaplaceno jen karta se stavem Zaplaceno: 1210/1,21 = 1 000,00
-    assert.ok(html.includes('zaplaceno 1 000,00 Kč'), 'z toho zaplaceno');
-    assert.ok(html.includes('Heureka'), 'ruční náklad v tabulce platforem');
-    assert.ok(html.includes('id="marketing-data"'), 'data pro graf');
+    assert.equal(s.marze, 462.81);
+    // zaplaceno jen karta se stavem Zaplaceno: 1210/1,21 = 1 000
+    assert.equal(s.zaplaceno, 1000);
+    assert.equal(s.reklama.kliky, 40, 'kliky ze Skliku');
+
+    const plat = Object.fromEntries(d.platformy.map(p => [p.platform, p]));
+    assert.equal(plat.sklik?.api, 100, 'Sklik z API');
+    assert.equal(plat.heureka?.rucni, 62, 'Heureka ručně');
+    assert.equal(plat.heureka?.naklady, 62);
   });
 
-  test('záložka Kanály: objednávky a tržby po kanálech, pokrytí atribuce', async () => {
-    const res = await get(`${cestaPrehledu()}&tab=kanaly`);
-    assert.equal(res.status, 200);
-    const html = await text(res);
-    // Google Ads (gclid) 1 objednávka, Sklik má náklad bez objednávky, neznámý 1
-    assert.ok(/Google Ads<\/td>\s*<td[^>]*>1</.test(html), 'Google Ads s jednou objednávkou');
-    assert.ok(/Neznámý \(bez atribuce\)<\/td>\s*<td[^>]*>1</.test(html), 'objednávka bez atribuce');
-    assert.ok(html.includes('zdroj objednávky zná 50 %'), 'pokrytí atribuce');
-    assert.ok(!html.includes('5 000,00'), 'storno nepatří ani do kanálů');
+  test('kanály: objednávky po skupinách a pokrytí atribuce, storno ne', async () => {
+    const d = await data(dotazEshopu());
+    const sk = Object.fromEntries(d.skupiny.map(x => [x.id, x]));
+    assert.equal(sk.google_ads?.pocet, 1, 'Google Ads (gclid) jedna objednávka');
+    assert.equal(sk.neznamy?.pocet, 1, 'objednávka bez atribuce');
+    assert.equal(d.skupiny.reduce((a, x) => a + x.pocet, 0), 2, 'storno nepatří ani do kanálů');
+    assert.equal(d.pokryti, 0.5, 'zdroj zná polovina objednávek');
   });
 
-  test('přehled bez dat ukazuje pomlčky a varování o nenastavených platformách', async () => {
-    const res = await get(`/marketing?eshop=${encodeURIComponent(ctx.shop.slug)}&obdobi=vlastni&od=2020-01-01&do=2020-01-31`);
-    assert.equal(res.status, 200);
-    const html = await text(res);
-    assert.ok(html.includes('Žádná platforma není napojená'));
-    assert.ok(html.includes('nejsou objednávky ani náklady'));
+  test('stará záložka vede na nejbližší stránku, neznámá strana na Výkon', async () => {
+    assert.ok((await text(await get(`${cestaPrehledu()}&tab=kanaly`))).includes('id="domov" data-strana="kampane"'));
+    assert.ok((await text(await get(`${cestaPrehledu()}&tab=vyhledavani`))).includes('id="domov" data-strana="navstevnost"'));
+    assert.ok((await text(await get(`${cestaPrehledu()}&strana=naklady`))).includes('id="domov" data-strana="naklady"'));
+    assert.ok((await text(await get(`${cestaPrehledu()}&strana=nic`))).includes('id="domov" data-strana="vykon"'));
   });
 
-  test('neplatné vlastní období spadne na tento měsíc s vysvětlením', async () => {
-    const html = await (await get(`/marketing?eshop=${encodeURIComponent(ctx.shop.slug)}&obdobi=vlastni&od=2026-13-01&do=x`)).text();
-    assert.ok(html.includes('vlastní období se nepoužilo'));
+  test('přehled bez dat: nuly a varování o nenapojených platformách', async () => {
+    const d = await data(dotazEshopu('2020-01-01', '2020-01-31'));
+    assert.equal(d.souhrn.objednavky, 0);
+    assert.equal(d.souhrn.trzby, 0);
+    assert.equal(d.souhrn.pno, null);
+    assert.ok(d.varovani.some(v => v.typ === 'nenastaveno' && v.text.includes('Žádná platforma není napojená')));
+  });
+
+  test('neplatné vlastní období spadne na tento měsíc', async () => {
+    const d = await data(`eshop=${encodeURIComponent(ctx.shop.slug)}&obdobi=vlastni&od=2026-13-01&do=x`);
+    assert.equal(d.obdobi.obdobi, 'tento-mesic');
+    assert.equal(d.obdobi.od, `${ctx.dnes.slice(0, 7)}-01`);
+  });
+
+  test('ruční náklad i data z API pro stejný den hlásí překryv', async () => {
+    const [n] = await sql`
+      INSERT INTO marketing_manual_costs (shop_id, platform, date_from, date_to, amount, note, created_by)
+      VALUES (${ctx.shop.id}, 'sklik', ${ctx.vcera}, ${ctx.vcera}, 10, 'překryv test', ${ctx.userId}) RETURNING id`;
+    try {
+      const d = await data(dotazEshopu());
+      const v = d.varovani.find(x => x.typ === 'prekryv');
+      assert.ok(v, 'varování o překryvu');
+      assert.equal(v.platform, 'sklik');
+      assert.equal(v.eshop, ctx.shop.slug);
+      assert.match(v.text, /^Sklik: ruční náklad i data z API pro 1 den .* – v součtu je obojí\.$/);
+      assert.equal(d.souhrn.naklady, 172, 'v součtu je obojí');
+    } finally {
+      await sql`DELETE FROM marketing_manual_costs WHERE id = ${n.id}`;
+    }
+  });
+
+  test('stránka i data bez práva na přehled: 403', async () => {
+    await sql`INSERT INTO user_access (user_id, access_key, allowed) VALUES (${ctx.beznyId}, 'marketing.prehled', FALSE)`;
+    try {
+      assert.equal((await get('/api/marketing/prehled', ctx.beznyCookie)).status, 403);
+      assert.equal((await get('/marketing', ctx.beznyCookie)).status, 403);
+    } finally {
+      await sql`DELETE FROM user_access WHERE user_id = ${ctx.beznyId} AND access_key = 'marketing.prehled'`;
+    }
+  });
+
+  describe('náklady z přijatých faktur', () => {
+    // Rok 2019: test nesmí potkat faktury, statistiky ani ruční náklady jiných dat.
+    const faktura = async (over) => {
+      const id = `mkt-f-${r}-${crypto.randomBytes(3).toString('hex')}`;
+      uklid.faktury.push(id);
+      const f = { status: 'Nezaplacena', currency: 'CZK', supplier_ico: null, supplier_dic: '', vat_amount: 0, ...over };
+      await sql`
+        INSERT INTO accounting_invoices (id, type, number, status, supplier, supplier_ico, supplier_dic,
+                                         issue_date, taxable_date, amount, vat_amount, total_amount, currency)
+        VALUES (${id}, 'received', ${id}, ${f.status}, ${f.supplier}, ${f.supplier_ico}, ${f.supplier_dic},
+                ${f.duzp}, ${f.duzp}, ${f.amount}, ${f.vat_amount}, ${f.amount + f.vat_amount}, ${f.currency})`;
+      return id;
+    };
+
+    before(async () => {
+      ctx.fHeureka = await faktura({ supplier: 'Heureka Group a.s.', supplier_ico: '02387727', supplier_dic: 'CZ02387727', duzp: '2019-03-31', amount: 3100, vat_amount: 651 });
+      ctx.fSeznam = await faktura({ supplier: 'Seznam.cz, a.s.', supplier_ico: '26168685', supplier_dic: 'CZ26168685', duzp: '2019-04-30', amount: 350, vat_amount: 73.5 });
+      ctx.fCloud = await faktura({ supplier: 'Google Cloud EMEA Limited', supplier_dic: 'IE3668997OH', duzp: '2019-03-15', amount: 999 });
+      ctx.fStorno = await faktura({ supplier: 'Heureka Group a.s.', supplier_ico: '02387727', duzp: '2019-03-20', amount: 777, status: 'Storno' });
+      ctx.fBezKurzu = await faktura({ supplier: 'Google Ireland Limited', supplier_dic: 'IE6388047V', duzp: '2019-03-10', amount: 50, currency: 'XYZ' });
+      // Sklik testovacího e-shopu má za duben náklad z API: faktura Seznamu je jen ke kontrole.
+      await sql`
+        INSERT INTO marketing_daily_stats (shop_id, platform, date, segment_kind, segment, cost, clicks)
+        VALUES (${ctx.shop.id}, 'sklik', '2019-04-10', '', '', 300, 30)`;
+    });
+
+    test('Heureka se počítá, Seznam s daty z API jen kontroluje, jiné a stornované faktury ne', async () => {
+      const d = await data('obdobi=vlastni&od=2019-03-01&do=2019-04-30');
+      const f = Object.fromEntries(d.faktury.polozky.map(x => [x.id, x]));
+
+      assert.equal(f[ctx.fHeureka]?.stav, 'zapocteno');
+      assert.equal(f[ctx.fHeureka].zaklad, 3100, 'základ bez DPH');
+      assert.equal(f[ctx.fHeureka].vObdobi, 3100, 'celý měsíc DUZP v období');
+      assert.equal(f[ctx.fHeureka].mesic, '2019-03');
+
+      assert.equal(f[ctx.fSeznam]?.stav, 'api');
+      assert.equal(f[ctx.fSeznam].vObdobi, 0, 'ke kontrole se nepočítá');
+
+      assert.equal(f[ctx.fBezKurzu]?.stav, 'bez-kurzu');
+      assert.ok(d.varovani.some(v => v.typ === 'bez-kurzu'), 'chybějící kurz je vidět');
+
+      assert.ok(!f[ctx.fCloud], 'Google Cloud není reklama');
+      assert.ok(!f[ctx.fStorno], 'storno se nepočítá');
+
+      assert.equal(d.souhrn.nakladyFaktury, 3100);
+      assert.equal(d.souhrn.naklady, 3400, '300 z API + 3 100 z faktury');
+      assert.equal(d.faktury.zapocteno, 3100);
+      assert.equal(d.faktury.kontrola, 350);
+    });
+
+    test('po měsících: fakturováno proti API a rozdíl', async () => {
+      const d = await data('obdobi=vlastni&od=2019-03-01&do=2019-04-30');
+      const duben = d.mesice.find(m => m.mesic === '2019-04' && m.platform === 'sklik');
+      assert.deepEqual([duben?.api, duben?.faktury, duben?.rozdil], [300, 350, 50]);
+      const brezen = d.mesice.find(m => m.mesic === '2019-03' && m.platform === 'heureka');
+      assert.equal(brezen?.faktury, 3100);
+      assert.equal(brezen.rozdil, null, 'bez API a ručního nákladu není s čím srovnat');
+    });
+
+    test('část měsíce: faktura se rozpočítá po dnech', async () => {
+      const d = await data('obdobi=vlastni&od=2019-03-01&do=2019-03-10');
+      const f = d.faktury.polozky.find(x => x.id === ctx.fHeureka);
+      assert.equal(f.vObdobi, 1000, '3 100 / 31 dní × 10');
+      assert.equal(d.souhrn.nakladyFaktury, 1000);
+    });
   });
 
   test('ruční náklady: založit, odmítnout špatné období, smazat jen vlastní e-shop', async () => {
