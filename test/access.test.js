@@ -169,6 +169,14 @@ describe('kontrola katalogu při startu (overKatalog)', () => {
       const upominky = faktury.items.pop();
       faktury.items.push({ skupina: 'upominky', label: 'Upomínky', items: [upominky] });
     }, /skupina upominky je vnořená ve skupině faktury/);
+    // Skupina bez názvu: neprojde sama ani jako obal vnořené skupiny.
+    spadne(k => { skupina(k, 'poptavky').skupina = ''; }, /skupina bez názvu/);
+    spadne(k => {
+      const faktury = skupina(k, 'faktury');
+      faktury.skupina = '  ';
+      const upominky = faktury.items.pop();
+      faktury.items.push({ skupina: 'upominky', label: 'Upomínky', items: [upominky] });
+    }, /skupina bez názvu/);
   });
 
   test('skupina a odkaz menu jen ve stromu', () => {

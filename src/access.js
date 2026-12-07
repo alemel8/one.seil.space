@@ -226,7 +226,14 @@ export function overKatalog(sekce = ACCESS_SECTIONS) {
       if (druh === 'list') listy.push([uzel, section]);
       else if (druh === 'odkaz') odkazy.push([uzel, section]);
       else if (druh === 'skupina') {
-        if (skupina) {
+        // Název skupiny je její klíč v menu; prázdný by navíc prošel vnořením
+        // a normalizace by vnitřní listy do plochého seznamu nedala, strážce
+        // by je nemapoval. Vnoření se proto pozná podle null, ne pravdivosti.
+        if (!uzel.skupina.trim()) {
+          chyby.push(`${section.key}: skupina bez názvu (skupina: ${JSON.stringify(uzel.skupina)})`);
+          return;
+        }
+        if (skupina !== null) {
           chyby.push(`${section.key}: skupina ${uzel.skupina} je vnořená ve skupině ${skupina}, menu má nejvýš tři úrovně`);
           return;
         }

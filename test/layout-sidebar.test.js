@@ -343,8 +343,19 @@ describe('spodní lišta na mobilu', () => {
     for (const cesta of ['/ucetnictvi/prehled', '/ucetnictvi/upominky', '/ucetnictvi/vydane-faktury/abc123?strana=2']) {
       assert.equal(ucetnictvi(spodniLista(await vykresli(uzivatel(), cesta))).aktivni, true, cesta);
     }
-    for (const cesta of ['/crm/firmy', '/ucetnictvi/objednavkyX']) {
+    for (const cesta of ['/crm/firmy', '/ucetnictviX', '/']) {
       assert.equal(ucetnictvi(spodniLista(await vykresli(uzivatel(), cesta))).aktivni, false, cesta);
+    }
+  });
+
+  test('pod /ucetnictvi bez stránky (403, 404) záložka svítí jako rozbalená sekce menu', async () => {
+    for (const cesta of ['/ucetnictvi/objednavkyX', '/ucetnictvi/neexistuje?x=1']) {
+      const html = await vykresli(uzivatel(), cesta);
+      assert.equal(ucetnictvi(spodniLista(html)).aktivni, true, cesta);
+      const zacatek = html.indexOf('<nav class="sidebar-nav"');
+      const menuHtml = html.slice(zacatek, html.indexOf('</nav>', zacatek));
+      assert.ok(zacatek > 0 && menuHtml.includes('nav-ucetnictvi'), `${cesta}: menu je na stránce`);
+      assert.doesNotMatch(menuHtml, /aria-current="page"/, `${cesta}: v menu nesvítí žádná stránka`);
     }
   });
 

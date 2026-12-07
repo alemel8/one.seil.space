@@ -63,7 +63,9 @@
     const canNav = k => (user && typeof user.can === 'function') ? user.can(k) : true;
     // Účetnictví bere záložku z menu: je vidět, kdo v sekci smí cokoli
     // (koordinátorka jen s poptávkami taky), vede na první stránku, kterou
-    // smí, a svítí se stránkou sekce. Ostatní záložky mají svá pravidla.
+    // smí, a svítí jako rozbalená sekce v postranním menu: se stránkou sekce
+    // i na adrese pod /ucetnictvi bez stránky (403, 404). Ostatní záložky
+    // mají svá pravidla.
     const navUcetnictvi = menu.polozky.find(p => p.klic === 'ucetnictvi');
   %>
   <nav class="bottom-nav" id="bottomNav">
@@ -75,7 +77,7 @@
       </a>
       <% } %>
       <% if (navUcetnictvi) { %>
-      <a href="<%= navUcetnictvi.odkaz %>" class="bottom-nav-item <%= navUcetnictvi.aktivni ? 'active' : '' %>">
+      <a href="<%= navUcetnictvi.odkaz %>" class="bottom-nav-item <%= navUcetnictvi.otevrena ? 'active' : '' %>">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
         <span>Účetnictví</span>
       </a>
