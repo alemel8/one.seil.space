@@ -15,6 +15,7 @@
     "import:vypisy": "node scripts/import-vypisy-csv.js",
     "import:airtable": "node scripts/migrate-airtable-hr.js",
     "import:poptavky": "node scripts/import-poptavky-airtable.js",
+    "import:pletarky": "node scripts/import-pletarky-airtable.js",
     "test": "node --env-file=.env --test test/"
   },
   "engines": {

@@ -70,7 +70,16 @@ const F = {
     pocet: 'fldamibI3a4IyPrLK', cenaZaKus: 'fld3qsZtI8cZxOUJ4', poznamka: 'fldzldJSGYk7VvAJz',
     vytvoreno: 'fldJTEA05z2FdJEnL',
   },
-  pletarka: { jmeno: 'fldA5ZOJAm9ZUOu9U' },
+  // Registrované pletařky: jméno čte i převzetí poptávek (zhotovitel),
+  // ostatní pole import pletařek (PLETARKY_DILNY níž).
+  pletarka: {
+    jmeno: 'fldA5ZOJAm9ZUOu9U', email: 'fldfv2xUmFgBjCYUm', telefon: 'fldhst8FpfC5OdKwZ',
+    region: 'fldRqc3SIvAeqvyiz', dovednosti: 'flde6OPWKF5Z05Pgm', kapacita: 'fldnJ2mlYYajX7bsY',
+    zkusenost: 'fldalVZAuuoIUfHEZ', oSobe: 'fldPGmwmoDRAJCtZJ', ico: 'fld1i2YbTdUYHML5h',
+    firmaAres: 'fldCTeofCTT4StvCm', vydejniMistoId: 'fldZhCa7qEbxaehFD', vydejniMisto: 'fld4vPdh6kr1nVIBu',
+    ukazka: 'fldofWVkpz0m71jk4', souhlas: 'fldKIZvkEPGiEqHzy', stav: 'fld5cTq2I17kGPWz0',
+    poznamka: 'fldTT9IKTvXEToaAf', smazatPo: 'fldWKzUe5QgirKuwt', vytvoreno: 'fldz35lsy6kH0sPzE',
+  },
   varianta: { sku: 'fld4wBUWMPORM8jvj' },
 };
 
@@ -498,6 +507,182 @@ export function mapujPoptavku(rec, { polozky = [], pletarky = new Map(), skuVari
     },
     prilohy: prilohy(rec, F.poptavka.predloha, 'predloha'),
     upozorneni,
+  };
+}
+
+// ── registrované pletařky Dílny Vlněnky ──────────────────────
+//
+// Tabulka Registrované pletařky v základně Dílny, kterou plnil formulář
+// /pro-pletarky, než web začal posílat registrace do One SEIL. ID polí podle
+// eshop-dilnavlnenka.cz src/lib/zakazky/schema.generated.ts. Volby výběrů
+// jsou popisky z formuláře (DOVEDNOSTI a KAPACITY v src/content/formulare.ts,
+// STAVY_PLETARKY v src/lib/zakazky/schema.ts); na kódy je převede číselník
+// One SEIL (DOVEDNOSTI a KAPACITY v src/pletarky.js), který předá volající,
+// ať tenhle soubor zůstane bez závislostí.
+// Sloučení duplicit, kontrola a zápis: src/pletarky-import.js,
+// scripts/import-pletarky-airtable.js.
+
+export const PLETARKY_DILNY = Object.freeze({ baze: POPTAVKY_DILNY.baze, pletarky: POPTAVKY_DILNY.pletarky });
+
+/**
+ * Stavy registrace v Airtable. V One SEIL registrovaná pletařka spolupracuje
+ * hned (rozhodnutí majitele 6. 12. 2026), takže Nová i Kontaktovaná jsou
+ * `spolupracuje`.
+ *  - overeno: obsluha s pletařkou na té adrese už je v kontaktu, e-mail se
+ *    bere jako potvrzený. U Nové ho potvrdí až nastavení hesla z pozvánky.
+ *  - rozhoduje: o stavu sloučených záznamů rozhoduje nejnovější záznam
+ *    s takovým stavem.
+ * Map, ne objekt: „constructor“ není stav.
+ */
+const STAV_PLETARKY = new Map([
+  ['Nová',           Object.freeze({ stav: 'spolupracuje',   overeno: false, rozhoduje: false })],
+  ['Kontaktovaná',   Object.freeze({ stav: 'spolupracuje',   overeno: true,  rozhoduje: false })],
+  ['Spolupracuje',   Object.freeze({ stav: 'spolupracuje',   overeno: true,  rozhoduje: true })],
+  ['Nespolupracuje', Object.freeze({ stav: 'nespolupracuje', overeno: false, rozhoduje: true })],
+]);
+export const STAVY_PLETAREK_AIRTABLE = STAV_PLETARKY;
+
+/**
+ * Popisek volby k porovnání: bez rozdílu velikosti písmen, mezer a druhu
+ * pomlčky (web dřív psal „2–3 kusy“ s krátkou pomlčkou, dnes se spojovníkem).
+ */
+export function klicVolby(popisek) {
+  return String(popisek ?? '').normalize('NFC').replace(/\p{Pd}/gu, '-')
+    .replace(/\s+/g, ' ').trim().toLocaleLowerCase('cs');
+}
+
+/** Číselník [[kód, popisek], …] → mapa popisku i kódu na kód. */
+function kodyVoleb(ciselnik) {
+  const mapa = new Map();
+  for (const [kod, popisek] of ciselnik) {
+    mapa.set(klicVolby(kod), kod);
+    mapa.set(klicVolby(popisek), kod);
+  }
+  return mapa;
+}
+
+/** Jméno a příjmení z jednoho pole: dělí se na POSLEDNÍ mezeře, bez mezery jde celé do jména. */
+export function rozdelJmeno(cele) {
+  const s = String(cele ?? '').replace(/\s+/g, ' ').trim();
+  const i = s.lastIndexOf(' ');
+  return i === -1 ? { jmeno: s, prijmeni: '' } : { jmeno: s.slice(0, i), prijmeni: s.slice(i + 1) };
+}
+
+/**
+ * Proč rozdělení jména nemusí sedět, nebo null. Text je pro výpis, proto
+ * bez jména samotného: hlásí prázdné jméno, jedno slovo, víc než dvě slova
+ * a tečku či čárku (titul).
+ */
+export function sporneJmeno(cele) {
+  const s = String(cele ?? '').replace(/\s+/g, ' ').trim();
+  if (!s) return 'chybí, účet zůstane bez jména';
+  if (/[.,]/.test(s)) return 'obsahuje tečku nebo čárku (titul?), jméno a příjmení zkontrolujte';
+  const slov = s.split(' ').length;
+  if (slov === 1) return 'jedno slovo, celé jde do jména';
+  if (slov > 2) return `${slov} ${slov < 5 ? 'slova' : 'slov'}, příjmení je jen poslední z nich`;
+  return null;
+}
+
+const UDELEN = /udělen\s+(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?\s*(Z|[+-]\d{2}:?\d{2})?/iu;
+
+/**
+ * Čas souhlasu z textu „udělen <ISO> …“ (tak ho zapisoval web) jako ISO
+ * řetězec, nebo null. Bez pásma platí UTC: pole Souhlas je v UTC.
+ */
+export function casSouhlasu(text) {
+  const m = UDELEN.exec(String(text ?? ''));
+  if (!m) return null;
+  const [, den, hodinyMinuty, sekundy = '00', zlomek = '', pasmo = 'Z'] = m;
+  const ms = zlomek ? `.${zlomek.slice(0, 3).padEnd(3, '0')}` : '';
+  const zona = /^[+-]\d{4}$/.test(pasmo) ? `${pasmo.slice(0, 3)}:${pasmo.slice(3)}` : pasmo.toUpperCase();
+  const d = new Date(`${den}T${hodinyMinuty}:${sekundy}${ms}${zona}`);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+/** Okamžik jako ISO řetězec, nebo null. */
+function okamzik(v) {
+  const s = retezec(v);
+  if (!s) return null;
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+/**
+ * Záznam tabulky Registrované pletařky na hodnoty pro One SEIL.
+ *
+ * ciselniky: { dovednosti, kapacity } jako DOVEDNOSTI a KAPACITY
+ * v src/pletarky.js ([[kód, popisek], …]). Popisky z Airtable se převedou
+ * na kódy (dovednosti v pořadí číselníku). Neznámý popisek se vynechá,
+ * ohlásí v `upozorneni` a pole se zapíše do `ztraty` (hodnota z Airtable,
+ * která se do One SEIL nepřenese).
+ *
+ * Texty jsou jen oříznuté, e-mail malými písmeny. Délky a tvary (IČO,
+ * telefon, výdejní místo) kontroluje až import stejnými pravidly jako
+ * formulář One SEIL. Upozornění nikdy nenesou jméno, e-mail ani telefon.
+ */
+export function mapujPletarku(rec, { dovednosti: ciselnikDovednosti, kapacity: ciselnikKapacit } = {}) {
+  if (!ciselnikDovednosti || !ciselnikKapacit) {
+    throw new Error('mapujPletarku potřebuje číselníky dovedností a kapacit (src/pletarky.js)');
+  }
+  const c = bunky(rec);
+  const upozorneni = [];
+  const ztraty = new Set();
+
+  const stavAirtable = retezec(c[F.pletarka.stav]);
+  let stav = STAV_PLETARKY.get(stavAirtable);
+  if (!stav) {
+    upozorneni.push(stavAirtable ? `Stav „${stavAirtable}“ One SEIL nezná, bere se jako Nová.` : 'Záznam nemá stav, bere se jako Nová.');
+    stav = STAV_PLETARKY.get('Nová');
+  }
+
+  const kodDovednosti = kodyVoleb(ciselnikDovednosti);
+  const znameDovednosti = new Set();
+  for (const popisek of jmenaVoleb(c[F.pletarka.dovednosti])) {
+    const kod = kodDovednosti.get(klicVolby(popisek));
+    if (kod) znameDovednosti.add(kod);
+    else {
+      upozorneni.push(`Dovednost „${retezec(popisek)}“ One SEIL nezná, vynechá se.`);
+      ztraty.add('dovednosti');
+    }
+  }
+
+  const popisekKapacity = retezec(c[F.pletarka.kapacita]);
+  const kapacita = popisekKapacity ? (kodyVoleb(ciselnikKapacit).get(klicVolby(popisekKapacity)) ?? '') : '';
+  if (popisekKapacity && !kapacita) {
+    upozorneni.push(`Kapacitu „${popisekKapacity}“ One SEIL nezná, zůstane prázdná.`);
+    ztraty.add('kapacita');
+  }
+
+  const jmenoCele = retezec(c[F.pletarka.jmeno]).replace(/\s+/g, ' ');
+  const souhlasText = retezec(c[F.pletarka.souhlas]);
+  return {
+    airtableId: rec.id,
+    vytvoreno: okamzik(c[F.pletarka.vytvoreno]) ?? okamzik(rec.createdTime),
+    email: retezec(c[F.pletarka.email]).toLowerCase(),
+    jmenoCele,
+    ...rozdelJmeno(jmenoCele),
+    telefon: retezec(c[F.pletarka.telefon]),
+    stavAirtable,
+    stav: stav.stav,
+    overeno: stav.overeno,
+    rozhodujeOStavu: stav.rozhoduje,
+    dovednosti: ciselnikDovednosti.map(([kod]) => kod).filter(kod => znameDovednosti.has(kod)),
+    kapacita,
+    region: retezec(c[F.pletarka.region]),
+    zkusenost: retezec(c[F.pletarka.zkusenost]),
+    oSobe: retezec(c[F.pletarka.oSobe]),
+    ico: retezec(c[F.pletarka.ico]),
+    firmaAres: retezec(c[F.pletarka.firmaAres]),
+    vydejniMistoId: retezec(c[F.pletarka.vydejniMistoId]),
+    vydejniMisto: retezec(c[F.pletarka.vydejniMisto]),
+    souhlasText,
+    souhlasAt: casSouhlasu(souhlasText),
+    poznamka: retezec(c[F.pletarka.poznamka]),
+    smazatPo: datum(c[F.pletarka.smazatPo]),
+    // recordId: ze kterého záznamu se ukázka stahuje (obnova propadlého odkazu)
+    ukazky: prilohy(rec, F.pletarka.ukazka, 'ukazka').map(a => ({ ...a, recordId: rec.id })),
+    upozorneni,
+    ztraty: [...ztraty],
   };
 }
 

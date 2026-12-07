@@ -1,0 +1,192 @@
+{
+  "_popis": "Smyšlené registrace pletařek ve tvaru odpovědi Airtable REST API (returnFieldsByFieldId=true, ID polí podle schema.generated.ts e-shopu Dílny) pro test/pletarky-import.test.js. Test nahradí {r} náhodnou částí a odkazy na ukázky obslouží podvržený fetch.",
+  "records": [
+    {
+      "id": "recPletImport0001",
+      "createdTime": "2026-11-07T09:30:04.000Z",
+      "fields": {
+        "fldA5ZOJAm9ZUOu9U": "Anna Testovací",
+        "fldfv2xUmFgBjCYUm": "anna.{r}@pletarky-test.cz",
+        "fldhst8FpfC5OdKwZ": "+420 777 100 001",
+        "fldRqc3SIvAeqvyiz": "Vysočina",
+        "flde6OPWKF5Z05Pgm": ["Svetry", "Šály a nákrčníky"],
+        "fldnJ2mlYYajX7bsY": "2-3 kusy",
+        "fldalVZAuuoIUfHEZ": "Od dětství",
+        "fldPGmwmoDRAJCtZJ": "Pletu ráda.\nHlavně svetry.",
+        "fld1i2YbTdUYHML5h": "27074358",
+        "fldCTeofCTT4StvCm": "Testovací Pletařka",
+        "fldZhCa7qEbxaehFD": "12345",
+        "fld4vPdh6kr1nVIBu": "Z-BOX Testov 1",
+        "fldofWVkpz0m71jk4": [
+          { "id": "attPletImport001a", "url": "https://dl.pletarky-test.invalid/ukazka/anna-1.png", "filename": "anna-svetr.png", "size": 100, "type": "image/png" }
+        ],
+        "fldKIZvkEPGiEqHzy": "udělen 2026-11-07T09:30:00.000Z přes formulář na webu",
+        "fld5cTq2I17kGPWz0": "Spolupracuje",
+        "fldTT9IKTvXEToaAf": "Domluva po telefonu",
+        "fldWKzUe5QgirKuwt": "2028-11-07",
+        "fldz35lsy6kH0sPzE": "2026-11-07T09:30:04.000Z"
+      }
+    },
+    {
+      "id": "recPletImport0002",
+      "createdTime": "2026-11-08T08:00:03.000Z",
+      "fields": {
+        "fldA5ZOJAm9ZUOu9U": "Bára Testovací",
+        "fldfv2xUmFgBjCYUm": "Bara.{r}@Pletarky-Test.cz",
+        "fldhst8FpfC5OdKwZ": "+420 777 100 002",
+        "fldRqc3SIvAeqvyiz": "Praha",
+        "flde6OPWKF5Z05Pgm": ["Ponožky"],
+        "fldnJ2mlYYajX7bsY": "1 kus",
+        "fldalVZAuuoIUfHEZ": "Pět let",
+        "fldPGmwmoDRAJCtZJ": "Starší text o sobě",
+        "fldofWVkpz0m71jk4": [
+          { "id": "attPletImport002a", "url": "https://dl.pletarky-test.invalid/ukazka/bara-1.jpg", "filename": "ponozky.jpg", "size": 100, "type": "image/jpeg" }
+        ],
+        "fldKIZvkEPGiEqHzy": "udělen 2026-11-08T08:00:00.000Z přes formulář na webu",
+        "fld5cTq2I17kGPWz0": "Spolupracuje",
+        "fldTT9IKTvXEToaAf": "Starší poznámka",
+        "fldWKzUe5QgirKuwt": "2028-11-08",
+        "fldz35lsy6kH0sPzE": "2026-11-08T08:00:03.000Z"
+      }
+    },
+    {
+      "id": "recPletImport0003",
+      "createdTime": "2026-11-20T10:00:02.000Z",
+      "fields": {
+        "fldA5ZOJAm9ZUOu9U": "Bára Testovací",
+        "fldfv2xUmFgBjCYUm": "bara.{r}@pletarky-test.cz",
+        "fldhst8FpfC5OdKwZ": "+420 777 100 003",
+        "flde6OPWKF5Z05Pgm": ["Čepice", "Ponožky"],
+        "fldnJ2mlYYajX7bsY": "4 a více",
+        "fldofWVkpz0m71jk4": [
+          { "id": "attPletImport003a", "url": "https://dl.pletarky-test.invalid/ukazka/propadly/bara-2.png", "filename": "cepice.png", "size": 100, "type": "image/png" }
+        ],
+        "fldKIZvkEPGiEqHzy": "udělen 2026-11-20T10:00:00.000Z přes formulář na webu",
+        "fld5cTq2I17kGPWz0": "Nespolupracuje",
+        "fldTT9IKTvXEToaAf": "Nespolehlivá",
+        "fldWKzUe5QgirKuwt": "2028-11-20",
+        "fldz35lsy6kH0sPzE": "2026-11-20T10:00:02.000Z"
+      }
+    },
+    {
+      "id": "recPletImport0004",
+      "createdTime": "2026-11-10T12:00:00.000Z",
+      "fields": {
+        "fldA5ZOJAm9ZUOu9U": "Cecílie",
+        "fldfv2xUmFgBjCYUm": "cecilie.{r}@pletarky-test.cz",
+        "fldhst8FpfC5OdKwZ": "777 100 004",
+        "fldRqc3SIvAeqvyiz": "Brno",
+        "flde6OPWKF5Z05Pgm": ["Svetry", "Háčkování"],
+        "fldnJ2mlYYajX7bsY": "10 kusů",
+        "fldKIZvkEPGiEqHzy": "telefonicky obsluze",
+        "fld5cTq2I17kGPWz0": "Kontaktovaná",
+        "fldz35lsy6kH0sPzE": "2026-11-10T12:00:00.000Z"
+      }
+    },
+    {
+      "id": "recPletImport0005",
+      "createdTime": "2026-11-12T07:15:02.000Z",
+      "fields": {
+        "fldA5ZOJAm9ZUOu9U": "Dana Marie Testovací",
+        "fldfv2xUmFgBjCYUm": "dana.{r}@pletarky-test.cz",
+        "fldhst8FpfC5OdKwZ": "12 34",
+        "flde6OPWKF5Z05Pgm": ["Amigurumi"],
+        "fldnJ2mlYYajX7bsY": "1 kus",
+        "fld1i2YbTdUYHML5h": "12345678",
+        "fldKIZvkEPGiEqHzy": "udělen 2026-11-12T07:15:00Z přes formulář na webu",
+        "fld5cTq2I17kGPWz0": "Nová",
+        "fldWKzUe5QgirKuwt": "2028-11-12",
+        "fldz35lsy6kH0sPzE": "2026-11-12T07:15:02.000Z"
+      }
+    },
+    {
+      "id": "recPletImport0006",
+      "createdTime": "2026-11-14T18:00:02.000Z",
+      "fields": {
+        "fldA5ZOJAm9ZUOu9U": "Eva Testovací",
+        "fldfv2xUmFgBjCYUm": "eva.{r}@pletarky-test.cz",
+        "fldhst8FpfC5OdKwZ": "+420 777 100 006",
+        "flde6OPWKF5Z05Pgm": ["Dětské oblečení"],
+        "fldnJ2mlYYajX7bsY": "1 kus",
+        "fldKIZvkEPGiEqHzy": "udělen 2026-11-14T18:00:00.000Z přes formulář na webu",
+        "fld5cTq2I17kGPWz0": "Spolupracuje",
+        "fldWKzUe5QgirKuwt": "2028-11-14",
+        "fldz35lsy6kH0sPzE": "2026-11-14T18:00:02.000Z"
+      }
+    },
+    {
+      "id": "recPletImport0007",
+      "createdTime": "2026-11-15T09:00:02.000Z",
+      "fields": {
+        "fldA5ZOJAm9ZUOu9U": "Františka Testovací",
+        "fldfv2xUmFgBjCYUm": "frantiska.{r}@pletarky-test.cz",
+        "fldhst8FpfC5OdKwZ": "+420 777 100 007",
+        "flde6OPWKF5Z05Pgm": ["Svetry"],
+        "fldnJ2mlYYajX7bsY": "1 kus",
+        "fldKIZvkEPGiEqHzy": "udělen 2026-11-15T09:00:00.000Z přes formulář na webu",
+        "fld5cTq2I17kGPWz0": "Spolupracuje",
+        "fldWKzUe5QgirKuwt": "2028-11-15",
+        "fldz35lsy6kH0sPzE": "2026-11-15T09:00:02.000Z"
+      }
+    },
+    {
+      "id": "recPletImport0008",
+      "createdTime": "2026-11-16T10:00:00.000Z",
+      "fields": {
+        "fldA5ZOJAm9ZUOu9U": "Bezadresa Testovací",
+        "flde6OPWKF5Z05Pgm": ["Svetry"],
+        "fldnJ2mlYYajX7bsY": "1 kus",
+        "fld5cTq2I17kGPWz0": "Nová",
+        "fldz35lsy6kH0sPzE": "2026-11-16T10:00:00.000Z"
+      }
+    },
+    {
+      "id": "recPletImport0009",
+      "createdTime": "2026-11-17T11:00:02.000Z",
+      "fields": {
+        "fldA5ZOJAm9ZUOu9U": "Hana Testovací",
+        "fldfv2xUmFgBjCYUm": "hana.{r}@pletarky-test.cz",
+        "fldhst8FpfC5OdKwZ": "+420 777 100 009",
+        "flde6OPWKF5Z05Pgm": ["Čepice"],
+        "fldnJ2mlYYajX7bsY": "1 kus",
+        "fldofWVkpz0m71jk4": [
+          { "id": "attPletImport009a", "url": "https://dl.pletarky-test.invalid/ukazka/hana-1.webp", "filename": "hana-cepice-1.webp", "size": 100, "type": "image/webp" },
+          { "id": "attPletImport009b", "url": "https://dl.pletarky-test.invalid/ukazka/hana-2.png", "filename": "hana-cepice-2.png", "size": 100, "type": "image/png" }
+        ],
+        "fldKIZvkEPGiEqHzy": "udělen 2026-11-17T11:00:00.000Z přes formulář na webu",
+        "fld5cTq2I17kGPWz0": "Spolupracuje",
+        "fldWKzUe5QgirKuwt": "2028-11-17",
+        "fldz35lsy6kH0sPzE": "2026-11-17T11:00:02.000Z"
+      }
+    },
+    {
+      "id": "recPletImport0010",
+      "createdTime": "2026-11-18T12:00:02.000Z",
+      "fields": {
+        "fldA5ZOJAm9ZUOu9U": "Ivana Testovací",
+        "fldfv2xUmFgBjCYUm": "ivana.{r}@pletarky-test.cz",
+        "fldhst8FpfC5OdKwZ": "+420 777 100 010",
+        "flde6OPWKF5Z05Pgm": ["Ponožky"],
+        "fldnJ2mlYYajX7bsY": "1 kus",
+        "fldKIZvkEPGiEqHzy": "udělen 2026-11-18T12:00:00.000Z přes formulář na webu",
+        "fld5cTq2I17kGPWz0": "Spolupracuje",
+        "fldWKzUe5QgirKuwt": "2028-11-18",
+        "fldz35lsy6kH0sPzE": "2026-11-18T12:00:02.000Z"
+      }
+    },
+    {
+      "id": "recPletImport0011",
+      "createdTime": "2026-11-19T13:00:02.000Z",
+      "fields": {
+        "fldA5ZOJAm9ZUOu9U": "Jana Testovací",
+        "fldfv2xUmFgBjCYUm": "jana.{r}@pletarky-test.cz",
+        "flde6OPWKF5Z05Pgm": ["Svetry"],
+        "fldnJ2mlYYajX7bsY": "1 kus",
+        "fldKIZvkEPGiEqHzy": "udělen 2026-11-19T13:00:00.000Z přes formulář na webu",
+        "fld5cTq2I17kGPWz0": "Spolupracuje",
+        "fldWKzUe5QgirKuwt": "2028-11-19",
+        "fldz35lsy6kH0sPzE": "2026-11-19T13:00:02.000Z"
+      }
+    }
+  ]
+}
