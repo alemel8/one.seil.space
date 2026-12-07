@@ -735,7 +735,7 @@ export async function sendPoptavkaZWebuEmail({ issuer, to, poptavka, eshop }) {
   return { id: id || '' };
 }
 
-// ── Nabídka k poptávce ───────────────────────────────────────
+// ── Vydaná nabídka ───────────────────────────────────────────
 
 /** Den sloupce DATE jako „YYYY-MM-DD“ (Date z postgres.js je půlnoc UTC). */
 const isoDen = (d) => {
@@ -745,7 +745,7 @@ const isoDen = (d) => {
 
 const TEXTY_NABIDKY = {
   cs: {
-    predmet: (cislo, od) => `Nabídka k poptávce ${cislo} (${od})`,
+    predmet: (cislo, poptavka, od) => `Nabídka ${cislo} k poptávce ${poptavka} (${od})`,
     nadpis: 'Nabídka', pozdrav: 'Dobrý den,', uvod: 'děkujeme za poptávku, posíláme nabídku.',
     polozka: 'Položka', celkem: 'Celkem', soucet: 'Celkem s DPH',
     platnost: (d) => `Nabídka platí do ${d}.`, odpoved: 'Na tento e-mail můžete rovnou odpovědět.',
@@ -753,7 +753,7 @@ const TEXTY_NABIDKY = {
     datum: (d) => ceskeDatum(isoDen(d)),
   },
   en: {
-    predmet: (cislo, od) => `Quote for your inquiry ${cislo} (${od})`,
+    predmet: (cislo, poptavka, od) => `Quote ${cislo} for your inquiry ${poptavka} (${od})`,
     nadpis: 'Quote', pozdrav: 'Hello,', uvod: 'thank you for your inquiry, please find our quote below.',
     polozka: 'Item', celkem: 'Total', soucet: 'Total incl. VAT',
     platnost: (d) => `This quote is valid until ${d}.`, odpoved: 'You can reply directly to this email.',
@@ -771,8 +771,9 @@ export function jazykNabidky(jazyk) {
 }
 
 /**
- * Předmět a tělo nabídky k poptávce. Čistá funkce, odesílá
- * sendNabidkaPoptavkyEmail(), náhled ji vykreslí beze změny.
+ * Předmět a tělo vydané nabídky. Čistá funkce, odesílá sendNabidkaEmail(),
+ * náhled ji vykreslí beze změny. Číslo nabídky (Q26-0001) je v předmětu
+ * i v záhlaví, v předmětu i číslo poptávky, na kterou zákazník odpovídá.
  *
  * S `brand` (e-shop s vyplněnou identitou) je to zákaznický e-mail v obálce
  * e-shopu, bez ní prostý firemní e-mail podepsaný vystavovatelem (poptávka
@@ -781,14 +782,14 @@ export function jazykNabidky(jazyk) {
  * Rozpis má dva sloupce (počet × cena za kus je pod názvem), aby se vešel
  * i na telefon. Vyplněný text nabídky nahrazuje celý úvod včetně oslovení.
  *
- * poptavka: { cislo, jazyk, nabidka_text, nabidka_plati_do }
+ * nabidka: { cislo, poptavka_cislo, jazyk, text, plati_do }
  * polozky:  [{ nazev, pocet, cena_za_kus, poznamka }]
  */
-export function emailNabidkyPoptavky({ poptavka: p, polozky, brand = null, issuer = {} }) {
-  const jazyk = jazykNabidky(p.jazyk);
+export function emailNabidky({ nabidka: n, polozky, brand = null, issuer = {} }) {
+  const jazyk = jazykNabidky(n.jazyk);
   const t = TEXTY_NABIDKY[jazyk];
   const od = brand?.name || issuer?.name || 'SEIL';
-  const subject = t.predmet(p.cislo, od);
+  const subject = t.predmet(n.cislo, n.poptavka_cislo, od);
   const barva = brand?.color_primary || '#0f172a';
 
   const radky = (polozky || []).map((r) => {
@@ -816,8 +817,8 @@ export function emailNabidkyPoptavky({ poptavka: p, polozky, brand = null, issue
           </tr>
         </table>`;
 
-  const text = String(p.nabidka_text || '').trim();
-  const platiDo = p.nabidka_plati_do ? t.datum(p.nabidka_plati_do) : '';
+  const text = String(n.text || '').trim();
+  const platiDo = n.plati_do ? t.datum(n.plati_do) : '';
   const uvod = text
     ? `<p style="font-size:15px;color:#334155;line-height:1.6;margin:0 0 20px">${escRadky(text)}</p>`
     : `<p style="font-size:15px;color:#334155;margin:0 0 16px">${esc(t.pozdrav)}</p>
@@ -831,7 +832,7 @@ export function emailNabidkyPoptavky({ poptavka: p, polozky, brand = null, issue
   if (brand) {
     const html = emailShell({
       brand, issuer, title: subject,
-      bannerHtml: banner({ tone: 'blue', icon: '📝', title: `${t.nadpis} ${p.cislo}` }),
+      bannerHtml: banner({ tone: 'blue', icon: '📝', title: `${t.nadpis} ${n.cislo}` }),
       body,
     });
     return { subject, html: jazyk === 'cs' ? html : html.replace('<html lang="cs">', `<html lang="${jazyk}">`), jazyk };
@@ -842,7 +843,7 @@ export function emailNabidkyPoptavky({ poptavka: p, polozky, brand = null, issue
 <body style="margin:0;padding:0;background:#f1f5f9;font-family:Inter,-apple-system,sans-serif">
 <div style="max-width:560px;margin:0 auto;padding:32px 16px">
   <div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:28px 32px">
-    <h1 style="font-size:18px;color:#0f172a;margin:0 0 18px">${esc(t.nadpis)} ${esc(p.cislo)}</h1>
+    <h1 style="font-size:18px;color:#0f172a;margin:0 0 18px">${esc(t.nadpis)} ${esc(n.cislo)}</h1>
 ${body}
     <p style="font-size:14px;color:#334155;margin:20px 0 0">${esc(issuer?.name || '')}</p>
   </div>
@@ -853,15 +854,15 @@ ${body}
 
 /**
  * Pošle nabídku zákazníkovi za odesílatele z odesilatelNabidky()
- * (src/poptavky-nabidka.js): e-shop jako zákaznickou poštu, SEIL jako
+ * (src/nabidky-odeslani.js): e-shop jako zákaznickou poštu, SEIL jako
  * firemní. Skrytá kopie jde do schránky, kam chodí odpovědi.
  * Vrací { id, subject }.
  */
-export async function sendNabidkaPoptavkyEmail({ poptavka, polozky, odesilatel }) {
-  const { subject, html } = emailNabidkyPoptavky({ poptavka, polozky, brand: odesilatel.brand, issuer: odesilatel.issuer });
+export async function sendNabidkaEmail({ nabidka, polozky, odesilatel }) {
+  const { subject, html } = emailNabidky({ nabidka, polozky, brand: odesilatel.brand, issuer: odesilatel.issuer });
   const id = await deliver({
     audience: odesilatel.audience, from: odesilatel.from, replyTo: odesilatel.replyTo || undefined,
-    to: poptavka.email, bcc: odesilatel.bcc || undefined, subject, html,
+    to: nabidka.email, bcc: odesilatel.bcc || undefined, subject, html,
   });
   return { id: id || '', subject };
 }

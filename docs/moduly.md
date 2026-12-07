@@ -998,14 +998,21 @@ Odeslaná nabídka ji posune na dnes + lhůta, nikdy nezkrátí; objednávka ji
 vynuluje (údaje se pak drží s objednávkou). Záložka Ke smazání ukazuje poptávky
 po lhůtě; mazání je ve v1 ruční.
 
-**Nabídka e-mailem** (`src/poptavky-nabidka.js`): řádky s cenou s DPH v celých
-Kč (jako objednávky, součet pak sedí), doprava jako řádek se SKU `DOPRAVA`,
-platnost a úvodní text; pevné texty CZ/EN podle jazyka poptávky. E-mail odejde
-za e-shop s vyplněnou identitou (zákaznická pošta), jinak za SEIL (poptávka bez
-e-shopu, e-shop bez identity jako Isvana před spuštěním); kdo je odesílatel,
-ukazuje náhled. Skrytá kopie jde do schránky, kam chodí odpovědi. Odeslání
-zapíše historii, posune stav na Nabídka odeslaná a lhůtu uchování; druhé
-odeslání do minuty a souběžný dvojklik zastaví.
+**Nabídka e-mailem** (`src/nabidky-odeslani.js`, náhled a odeslání na detailu
+vydané nabídky): řádky s cenou s DPH v celých Kč (jako objednávky, součet pak
+sedí), doprava jako řádek se SKU `DOPRAVA`, platnost a úvodní text; pevné texty
+CZ/EN podle jazyka nabídky. Předmět nese číslo nabídky i poptávky („Nabídka
+Q26-0001 k poptávce POP26-0003 (Dílna Vlněnka)“), číslo nabídky je i v záhlaví.
+E-mail odejde za e-shop poptávky s vyplněnou identitou (zákaznická pošta), jinak
+za SEIL (poptávka bez e-shopu, e-shop bez identity jako Isvana před spuštěním);
+kdo je odesílatel, ukazuje detail i náhled. Skrytá kopie jde do schránky, kam
+chodí odpovědi. Postup: pod zámkem poptávky a jejích nabídek (`zamkniNabidky`)
+překážky a zábor `odesila_od`, e-mail mimo transakci, pak pod zámkem dokončení.
+Stav se přepíná podmíněně: když nabídka mezitím skončila, zapíše se jen, že
+e-mail odešel po uzavření. Jinak Odeslaná se snímkem obsahu v historii, poptávka
+Nabídka odeslaná (jen dopředu) a delší lhůta uchování. Selhání e-mailu zábor
+uvolní a důvod zapíše do historie. Druhé odeslání do minuty, zábor jiného
+procesu a souběžný dvojklik zastaví.
 
 **Objednávka z poptávky** (`src/poptavky-objednavka.js`): první objednávka
 založená v administraci. Jde jen s právem `ucetnictvi.objednavky`, když poptávka

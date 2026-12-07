@@ -253,7 +253,9 @@ describe('vydané nabídky proti serveru', { skip: PRESKOCIT }, () => {
 
   test('odmítnutí a zrušení podle tabulky stavů; konečný stav je zamčený', async () => {
     const id = pop.a.nabidka.id;
-    // Odeslaná (předchozí test): odmítnutí s důvodem.
+    // Odeslaná (předchozí test): odmítnutí s důvodem. Lhůta uchování poptávky
+    // se prodlouží (zákazník odpověděl), jako po odeslání.
+    await sql`UPDATE poptavky SET smazat_po = CURRENT_DATE + 10 WHERE id = ${pop.a.id}`;
     const res = await u.R.req.post(`${CESTA}/${id}/odmitnout`, { duvod: 'Moc drahé' });
     assert.equal(res.headers.get('location'), `${CESTA}/${id}?saved=odmitnuta`);
     const n = await nabidka(id);
@@ -261,9 +263,12 @@ describe('vydané nabídky proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal(n.duvod_odmitnuti, 'Moc drahé');
     assert.ok(n.rozhodnuto_at);
     assert.match((await udalosti(id)).at(-1).text, /Odeslaná → Odmítnutá\. Zákazník nabídku odmítl: Moc drahé/);
-    // Poptávka zůstává otevřená.
-    const [p] = await sql`SELECT stav FROM poptavky WHERE id = ${pop.a.id}`;
+    // Poptávka zůstává otevřená, s delší lhůtou a událostí.
+    const [p] = await sql`SELECT stav, smazat_po >= CURRENT_DATE + 300 AS delsi FROM poptavky WHERE id = ${pop.a.id}`;
     assert.equal(p.stav, 'nova');
+    assert.equal(p.delsi, true, 'lhůta uchování prodloužená o uchování e-shopu');
+    const [up] = await sql`SELECT text FROM poptavky_udalosti WHERE poptavka_id = ${pop.a.id} AND druh = 'nabidka' ORDER BY id DESC LIMIT 1`;
+    assert.equal(up.text, `Zákazník odmítl nabídku ${pop.a.nabidka.cislo}: Moc drahé`);
 
     assert.equal((await u.R.req.post(`${CESTA}/${id}`, { nazev: 'X', email: 'a@b.cz' })).headers.get('location'), `${CESTA}/${id}?error=uzavrena`);
     assert.equal((await u.R.req.post(`${CESTA}/${id}/zrusit`)).headers.get('location'), `${CESTA}/${id}?error=uzavrena#rozhodnuti`);

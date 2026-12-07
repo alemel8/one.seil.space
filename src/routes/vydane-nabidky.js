@@ -1,6 +1,6 @@
 // Vydané nabídky (Účetnictví → Nabídky → Vydané nabídky): seznam, detail
-// s úpravami tužkou, odmítnutí a zrušení. Odeslání e-mailem a schválení
-// zákazníkem přidávají src/nabidky-odeslani.js a src/nabidky-objednavka.js.
+// s úpravami tužkou, náhled a odeslání e-mailem (src/nabidky-odeslani.js),
+// odmítnutí a zrušení.
 //
 // Jádro (stavy, akce, zámky, založení, dotazy) je v src/nabidky.js. Nabídka
 // vzniká na detailu poptávky (POST /ucetnictvi/poptavky/:id/vytvorit-nabidku
@@ -18,7 +18,11 @@ import { jenDatum, prazskeDatum } from '../prazsky-cas.js';
 import { parametr, strankovani } from '../strankovani.js';
 import { zalozka } from '../zalozky.js';
 import { sVzhledem } from '../eshop-vzhled.js';
-import { LIMITY, normalizujPoptavku, radek, soucetRadku, vidiVsechnyPoptavky } from '../poptavky.js';
+import {
+  LIMITY, normalizujPoptavku, radek, smazatPoPoZprave, soucetRadku, vidiVsechnyPoptavky,
+  zapisUdalost,
+} from '../poptavky.js';
+import { PREKAZKY_ODESLANI, nahledNabidky, odesilatelNabidky, odeslatNabidku, prekazkaOdeslani } from '../nabidky-odeslani.js';
 import {
   CESTA_NABIDEK as CESTA, STAVY_NABIDEK, ZALOZKY_NABIDEK, KONECNE_STAVY,
   nabidkaDetail, nabidkaViditelna, nabidkyPrehled, odesilaSe, poctyZalozekNabidek, popisStavuNabidky,
@@ -51,6 +55,12 @@ const CHYBY = {
   odesilaSe: 'Nabídka se právě odesílá, zkuste to za chvíli.',
   akce: 'Tohle s nabídkou v jejím stavu udělat nejde.',
   duvod: 'Důvod odmítnutí je příliš dlouhý.',
+  // Odeslání e-mailem (kódy z odeslatNabidku).
+  stav: 'Nabídka je uzavřená (schválená, odmítnutá nebo zrušená), znovu se neposílá.',
+  radky: PREKAZKY_ODESLANI.radky,
+  brzy: 'Nabídka se právě odesílá nebo odešla před chvílí. Zkontrolujte historii, než ji pošlete znovu.',
+  odeslani: 'E-mail se nepodařilo odeslat. Důvod je v historii nabídky, zkuste to znovu.',
+  bezEmailu: PREKAZKY_ODESLANI.email,
 };
 
 const ULOZENO = {
@@ -59,6 +69,8 @@ const ULOZENO = {
   zalozena: 'Nabídka založena. Zkontrolujte řádky, text a platnost a pak ji pošlete zákazníkovi.',
   odmitnuta: 'Zapsáno: zákazník nabídku odmítl. Poptávka zůstává otevřená, můžete udělat další nabídku.',
   zrusena: 'Nabídka zrušena.',
+  odeslana: 'Nabídka odeslána zákazníkovi.',
+  poUzavreni: 'E-mail odešel, ale nabídka se mezitím uzavřela, stav zůstal. Podrobnosti jsou v historii.',
 };
 
 const PORADI_CHYB = ['kontakt', 'email', 'ico', 'dlouhe'];
@@ -132,6 +144,9 @@ export default async function vydaneNabidkyRoutes(fastify) {
     const vsechny = await vsechnyEshopy();
     const eshop = vsechny.find(e => e.id === n.shop_id) ?? null;
     const lzeUpravit = smiAkci(n.stav, 'upravit');
+    // Za koho nabídka odejde, jen dokud ji jde poslat.
+    const odesilatel = smiAkci(n.stav, 'odeslat') ? await odesilatelNabidky(sql, n) : null;
+    const prekazka = prekazkaOdeslani(n, data.polozky);
 
     return reply.view('pages/accounting/nabidka.ejs', {
       pageTitle: `Nabídka ${n.cislo}`, currentPath: CESTA,
@@ -140,10 +155,31 @@ export default async function vydaneNabidkyRoutes(fastify) {
       poPlatnosti: jePoPlatnosti(n, dnes),
       lzeUpravit, smiAkci, odesilaSe: odesilaSe(n),
       zmenenaPoOdeslani: zmenaOdOdeslani(data.polozky, data.posledniOdeslani),
+      odesilatel, prekazkaOdeslani: prekazka ? PREKAZKY_ODESLANI[prekazka] : null,
       ulozeno: ULOZENO[request.query.saved] || null,
       error: CHYBY[request.query.error] || null,
       rezimUprav: lzeUpravit && rezimUprav(request.query),
     }, { layout: 'layouts/base.ejs' });
+  });
+
+  // ── Náhled a odeslání e-mailem ───────────────────────────────
+  // Náhled je přesně ten e-mail, který odejde; Odeslat jde až z něj.
+  fastify.get('/ucetnictvi/vydane-nabidky/:id/nahled', async (request, reply) => {
+    const data = await nahledNabidky(sql, request.params.id);
+    if (!data) return reply.code(404).send('Nabídka nenalezena');
+    return reply.view('pages/accounting/nabidka-nahled.ejs', {
+      pageTitle: `Náhled nabídky ${data.nabidka.cislo}`, currentPath: CESTA,
+      user: request.user, ...data, PREKAZKY_ODESLANI,
+    }, { layout: 'layouts/base.ejs' });
+  });
+
+  fastify.post('/ucetnictvi/vydane-nabidky/:id/odeslat', async (request, reply) => {
+    const id = request.params.id;
+    const v = await odeslatNabidku(sql, id, { uzivatelId: request.user.id, log: request.log });
+    if (v.nenalezena) return reply.code(404).send('Nabídka nenalezena');
+    // Chybějící e-mail má jiný text než neplatný e-mail při uložení.
+    if (v.chyba) return reply.redirect(adresa(id, `error=${v.chyba === 'email' ? 'bezEmailu' : v.chyba}`) + '#odeslani');
+    return reply.redirect(adresa(id, `saved=${v.poUzavreni ? 'poUzavreni' : 'odeslana'}`) + '#odeslani');
   });
 
   // ── Uložení (hlavička, zákazník a řádky naráz) ───────────────
@@ -212,7 +248,9 @@ export default async function vydaneNabidkyRoutes(fastify) {
   });
 
   // ── Zákazník odmítl / Zrušit ─────────────────────────────────
-  // Jen změní stav nabídky. Poptávka zůstává, jak je, a jde udělat další nabídku.
+  // Změní stav nabídky. Poptávka zůstává otevřená a jde udělat další nabídku;
+  // odmítnutí jen prodlouží její lhůtu uchování (zákazník odpověděl, jako
+  // u odeslání nikdy nezkrátí, u poptávky bez lhůty nic).
   async function uzavri(request, reply, akce) {
     const id = request.params.id;
     const duvod = akce === 'odmitnout' ? radek((request.body || {}).duvod) : '';
@@ -235,6 +273,17 @@ export default async function vydaneNabidkyRoutes(fastify) {
         : 'Nabídka zrušena';
       await zapisUdalostNabidky(tx, id, 'rozhodnuti', `${popisStavuNabidky(n.stav)} → ${popisStavuNabidky(stav)}. ${text}`,
         { z: n.stav, na: stav, duvod }, request.user.id);
+      if (akce === 'odmitnout') {
+        const p = zamceno.poptavka;
+        const [{ mesicu }] = await tx`
+          SELECT COALESCE((SELECT uchovani_mesicu FROM shop_poptavky WHERE shop_id = ${p.shop_id}), 12) AS mesicu`;
+        const smazatPo = smazatPoPoZprave(p.smazat_po, prazskeDatum(new Date()), mesicu);
+        if (smazatPo !== null && smazatPo !== jenDatum(p.smazat_po)) {
+          await tx`UPDATE poptavky SET smazat_po = ${smazatPo}, modified_by = ${request.user.id}, modified_at = NOW() WHERE id = ${p.id}`;
+        }
+        await zapisUdalost(tx, p.id, 'nabidka', `Zákazník odmítl nabídku ${n.cislo}${duvod ? `: ${duvod}` : ''}`,
+          { nabidkaId: id, cislo: n.cislo, duvod }, request.user.id);
+      }
       return { ok: true };
     });
     if (vysledek.nenalezena) return reply.code(404).send('Nabídka nenalezena');

@@ -59,7 +59,7 @@ one.seil.space/
 │   ├── prijata-faktura.js  # Kontroly čísla přijaté faktury, které index neumí (stejný název bez IČO, stejné číslo, datum a částka)
 │   ├── prazsky-cas.js      # Pražský čas a kalendářní data nezávislá na TZ procesu (ceskeDatum, jenDatum)
 │   ├── poptavky.js         # Přijaté poptávky: stavy, čištění vstupu, založení (API, formulář, ručně, import), seznam a detail
-│   ├── poptavky-nabidka.js # Nabídka k poptávce e-mailem: odesílatel, náhled, odeslání
+│   ├── nabidky-odeslani.js # Vydaná nabídka e-mailem: odesílatel, náhled, odeslání pod záborem
 │   ├── poptavky-objednavka.js # Přijatá objednávka e-shopu z poptávky
 │   ├── poptavky-import.js  # Převzetí poptávek Dílny z Airtable (scripts/import-poptavky-airtable.js)
 │   └── routes/             # Fastify route pluginy (viz moduly.md)

@@ -1,30 +1,30 @@
 <%#
-  Náhled nabídky k poptávce: přesně ten e-mail, který odejde
-  (src/poptavky-nabidka.js), v iframe bez skriptů. Odeslat jde až odsud.
+  Náhled vydané nabídky: přesně ten e-mail, který odejde
+  (src/nabidky-odeslani.js), v iframe bez skriptů. Odeslat jde až odsud.
   allow-same-origin jen kvůli výšce rámu podle obsahu; skripty v e-mailu
   se nespustí (chybí allow-scripts), odkazy neotevřou nové okno.
 %>
 <%
-  const p = poptavka;
-  const url = '/ucetnictvi/poptavky/' + encodeURIComponent(p.id);
+  const n = nabidka;
+  const url = '/ucetnictvi/vydane-nabidky/' + encodeURIComponent(n.id);
   const o = odesilatel;
-  const potvrzeni = `Odeslat nabídku na ${p.email}?`;
+  const potvrzeni = `Odeslat nabídku ${n.cislo} na ${n.email}?`;
 %>
 <div class="page-header">
   <div class="page-header-left">
     <nav aria-label="Drobečková navigace" style="font-size:13px;color:var(--text-muted);margin-bottom:6px;">
-      <a href="/ucetnictvi/poptavky" style="color:var(--text-muted);text-decoration:none;">Přijaté poptávky</a>
+      <a href="/ucetnictvi/vydane-nabidky" style="color:var(--text-muted);text-decoration:none;">Vydané nabídky</a>
       <span aria-hidden="true"> › </span>
-      <a href="<%= url %>" style="color:var(--text-muted);text-decoration:none;" class="mono"><%= p.cislo %></a>
+      <a href="<%= url %>" style="color:var(--text-muted);text-decoration:none;" class="mono"><%= n.cislo %></a>
       <span aria-hidden="true"> › </span>
-      <span style="color:var(--text-primary);">Nabídka e-mailem</span>
+      <span style="color:var(--text-primary);">Náhled e-mailu</span>
     </nav>
-    <h1>Náhled nabídky</h1>
+    <h1>Náhled nabídky <span class="mono"><%= n.cislo %></span></h1>
   </div>
   <div class="page-header-akce">
-    <a href="<%= url %>#nabidka" class="btn btn-outline">← Zpět na poptávku</a>
+    <a href="<%= url %>#odeslani" class="btn btn-outline">← Zpět na nabídku</a>
     <% if (!prekazka) { %>
-    <form method="post" action="<%= url %>/nabidka/odeslat" data-potvrdit="<%= potvrzeni %>" onsubmit="return confirm(this.dataset.potvrdit)">
+    <form method="post" action="<%= url %>/odeslat" data-potvrdit="<%= potvrzeni %>" onsubmit="return confirm(this.dataset.potvrdit)">
       <button type="submit" class="btn btn-primary">Odeslat zákazníkovi</button>
     </form>
     <% } %>
@@ -32,24 +32,24 @@
 </div>
 
 <% if (prekazka) { %>
-<div class="hlaska hlaska-chyba" role="alert">Nabídka teď odejít nemůže: <%= PREKAZKY_NABIDKY[prekazka] %></div>
+<div class="hlaska hlaska-chyba" role="alert">Nabídka teď odejít nemůže: <%= PREKAZKY_ODESLANI[prekazka] %></div>
 <% } %>
 
 <div class="card" style="margin-bottom:20px;">
   <div class="card-body">
     <dl class="nahled-hlavicky">
       <dt>Od</dt><dd><%= o.from %></dd>
-      <dt>Komu</dt><dd><%= p.email || '–' %></dd>
+      <dt>Komu</dt><dd><%= n.email || '–' %></dd>
       <dt>Odpovědi na</dt><dd><%= o.replyTo || '–' %></dd>
       <dt>Skrytá kopie</dt><dd><%= o.bcc || 'bez kopie' %></dd>
       <dt>Předmět</dt><dd><%= subject %></dd>
     </dl>
     <% if (o.duvod) { %>
     <p class="sekundarni" style="font-size:13px;margin:12px 0 0;">Odejde jako <strong><%= o.jmeno %></strong>, protože <%= o.duvod %>.
-      <% if (p.shop_id) { %>Za e-shop půjde, až bude mít vyplněnou identitu (Nastavení → Eshopy → Identita e-mailů).<% } %></p>
+      <% if (n.shop_id) { %>Za e-shop půjde, až bude mít vyplněnou identitu (Nastavení → Eshopy → Identita e-mailů).<% } %></p>
     <% } %>
-    <% if (p.nabidka_odeslana_at) { %>
-    <p class="sekundarni" style="font-size:13px;margin:8px 0 0;">Nabídka už jednou odešla <%= new Date(p.nabidka_odeslana_at).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague' }) %>; odesláním půjde znovu.</p>
+    <% if (n.odeslana_at) { %>
+    <p class="sekundarni" style="font-size:13px;margin:8px 0 0;">Nabídka už jednou odešla <%= new Date(n.odeslana_at).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague' }) %>; odesláním půjde znovu.</p>
     <% } %>
   </div>
 </div>
