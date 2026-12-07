@@ -15,7 +15,7 @@
 <div class="page-header">
   <div class="page-header-left">
     <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-      <a href="<%= invoice.type === 'proforma' ? '/ucetnictvi/vydane-faktury?typ=zalohove' : '/ucetnictvi/vydane-faktury' %>" class="btn btn-ghost btn-sm" data-zpet>← Zpět</a>
+      <a href="<%= invoice.type === 'proforma' ? '/ucetnictvi/zalohove-faktury' : '/ucetnictvi/vydane-faktury' %>" class="btn btn-ghost btn-sm" data-zpet>← Zpět</a>
       <h1><%= invoice.type === 'proforma' ? 'Zálohová faktura' : 'Faktura' %> <%= invoice.number %></h1>
       <span class="badge badge-<%= tonStavu(invoice.status) %>" style="font-size:13px;"><%= invoice.status %></span>
     </div>

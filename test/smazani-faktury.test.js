@@ -13,6 +13,8 @@ import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './po
 
 const r = crypto.randomBytes(4).toString('hex');
 const SEZNAM = '/ucetnictvi/vydane-faktury';
+// Zálohová faktura má vlastní seznam, detail a smazání ale jedou pod Vydanými.
+const ZALOHOVE = '/ucetnictvi/zalohove-faktury';
 
 describe('smazání vydaného dokladu', { skip: PRESKOCIT }, () => {
   let sql, req, adminId, rada, shop, ucet;
@@ -151,7 +153,7 @@ describe('smazání vydaného dokladu', { skip: PRESKOCIT }, () => {
 
     const z = await faktura({ type: 'proforma', order_id: o.id, shop_id: shop.id });
     assert.ok((await detail(z)).includes(`Objednávka #${o.order_number} zůstane bez zálohové faktury.`));
-    assert.equal((await smaz(z)).headers.get('location'), `${SEZNAM}?typ=zalohove&smazano=1`);
+    assert.equal((await smaz(z)).headers.get('location'), `${ZALOHOVE}?smazano=1`);
     assert.equal(await existuje(z), false);
     assert.equal((await sql`SELECT 1 FROM shop_orders WHERE id = ${o.id}`).length, 1);
   });
@@ -172,8 +174,12 @@ describe('smazání vydaného dokladu', { skip: PRESKOCIT }, () => {
 
   test('zálohová bez objednávky se smaže, s navázanou fakturou ne; přijatá faktura tudy nejde', async () => {
     const z = await faktura({ type: 'proforma' });
-    assert.equal((await smaz(z)).headers.get('location'), `${SEZNAM}?typ=zalohove&smazano=1`);
+    const res = await smaz(z);
+    assert.equal(res.headers.get('location'), `${ZALOHOVE}?smazano=1`);
     assert.equal(await existuje(z), false);
+    const seznam = await (await req.get(res.headers.get('location'))).text();
+    assert.ok(seznam.includes('Doklad byl smazán.'), 'hláška na seznamu zálohových');
+    assert.match(seznam, /class="tab active" aria-current="page">Zálohové/);
 
     const z2 = await faktura({ type: 'proforma' });
     await faktura({ proforma_invoice_id: z2 });

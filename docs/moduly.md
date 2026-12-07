@@ -70,9 +70,10 @@ mimo levé menu, např. `/trade`),
 Firmy (`name`, `city`, `country`, `ico`), Kontakty (`first_name`,
 `last_name`, `email`, `phone`), Objednávky (`order_number`, jméno, `email`,
 `phone`, `invoice_number`, `company`, všechny e-shopy), Vydané faktury
-(`number`, `client_name`; i zálohové – ty seznam neukáže, proto štítek
-„Zálohová“), Přijaté faktury (`number`, `supplier`), Účtenky (`vendor`,
-`number`, `notes`), Projekty (název projektu i firmy), Úkoly (`code`,
+(`number`, `client_name`; i zálohové se štítkem „Zálohová“, a když jsou
+ve výsledku jen ony, „Všechny v seznamu“ vede na Zálohové faktury
+`/ucetnictvi/zalohove-faktury`), Přijaté faktury (`number`, `supplier`),
+Účtenky (`vendor`, `number`, `notes`), Projekty (název projektu i firmy), Úkoly (`code`,
 `summary` – jako seznam, všem všechny), Tým (jméno, e-mail) a Poptávky (číslo,
 jméno, e-mail, telefon, firma, název; štítek je stav, jen s právem
 `ucetnictvi.poptavky` a jen poptávky, které uživatel smí vidět, viz Poptávky).
@@ -174,7 +175,8 @@ schovaná v jeho uzávěru, a nic neotevřelo; okno teď otevírá skript strán
 
 | Route | Popis |
 |---|---|
-| `GET /ucetnictvi/vydane-faktury` | Seznam vydaných faktur |
+| `GET /ucetnictvi/vydane-faktury` | Seznam vydaných faktur; stará záložka `?typ=zalohove` přesměruje (302) na Zálohové faktury i s ostatními parametry (*Vydané a zálohové faktury* níž) |
+| `GET /ucetnictvi/zalohove-faktury` | Seznam zálohových faktur, v menu Účetnictví → Faktury → Zálohové faktury; právo Vydaných faktur |
 | `GET /ucetnictvi/vydane-faktury/nova` | Formulář nové faktury |
 | `POST /ucetnictvi/vydane-faktury/vytvorit` | Vytvořit fakturu |
 | `POST /ucetnictvi/vydane-faktury/:id/smazat` | Smazat doklad bez překážky (*Smazání vydaného dokladu* níž) |
@@ -206,6 +208,27 @@ Ručně vystavená faktura dostane `project_id`, když má firma odběratele pr�
 jeden projekt; při víc projektech se přiřadí na detailu projektu (Fakturace →
 Faktury firmy bez projektu). Odeslání e-mailem dělá `odeslatFakturu()`, kterou
 sdílí tlačítko na detailu i generátor šablon.
+
+### Vydané a zálohové faktury
+
+Zálohové faktury (`type = 'proforma'`) mají v menu vlastní položku Účetnictví →
+Faktury → Zálohové faktury a vlastní adresu `/ucetnictvi/zalohove-faktury`.
+Vlastní právo ani řádek v matici nemají: v katalogu jsou odkazem menu, který se
+řídí právem Vydaných faktur, a strážce zná jejich adresu z `extraPaths` Vydaných
+faktur (`src/access.js`). Kdo nemá Vydané faktury, nevidí ani zálohové a na jejich
+adrese dostane 403.
+
+Oba seznamy kreslí jedna obsluha `seznamVydanych()` se záložkami Vydané | Zálohové
+(`DRUHY_VYDANYCH`): záložky vedou na dvě adresy, drží filtr a stav a odznak říká,
+kolik shod filtru je ve druhém seznamu. Stránkování, formulář filtru i Zrušit filtr
+jedou po adrese seznamu. Detail obou druhů zůstává na `/ucetnictvi/vydane-faktury/:id`
+(odkazy v e-mailech, bance, CRM a projektech), v menu ale svítí seznam podle druhu
+dokladu (`seznamVydanehoDokladu()`) a tam vede i Zpět a návrat po smazání.
+
+Dřív byly zálohové záložkou `?typ=zalohove`. Ta přesměruje 302 na novou adresu
+i se stránkou, filtrem a hledáním, jen bez `typ`. Ne 301: trvalé přesměrování si
+prohlížeč uloží a po návratu na starší verzi by vedlo na adresu, kterou ta nezná.
+Opakovaný nebo neznámý `typ` dál otevře Vydané.
 
 ### Vystavení faktury
 
@@ -1650,7 +1673,7 @@ Přijaté a vydané faktury a účtenky mají společný filtr: `src/filtr-dokla
 
 Pruh je jediný `views/includes/zalozky.ejs`, klíč ověřuje `zalozka()` ze `src/zalozky.js`: neznámý klíč i pole z `?tab=a&tab=b` otevřou první záložku. Formulář na záložce má vlastní id a vlastní POST, který zapisuje jen své sloupce a vrací se na `?tab=X&saved=1`. Tužka musí nést `tab`, jinak se tiše vypne kontrola při Uložit.
 
-Kde záložky jsou: detail e-shopu, Nastavení firmy, Můj profil (Osobní údaje, Heslo, Notifikace; `/nastaveni` přesměruje na Notifikace), Healthchecky (Sledované aplikace, Notifikace), detail firmy, kontaktu, projektu a člena, přehled marketingu (`?tab=prehled|kanaly|vyhledavani`, jen ke čtení), upomínky podle stavu (`?status=ceka|odeslana|zrusena|vse`), vydané a zálohové faktury (`?typ=zalohove`).
+Kde záložky jsou: detail e-shopu, Nastavení firmy, Můj profil (Osobní údaje, Heslo, Notifikace; `/nastaveni` přesměruje na Notifikace), Healthchecky (Sledované aplikace, Notifikace), detail firmy, kontaktu, projektu a člena, přehled marketingu (`?tab=prehled|kanaly|vyhledavani`, jen ke čtení), upomínky podle stavu (`?status=ceka|odeslana|zrusena|vse`), vydané a zálohové faktury (záložky vedou na dvě adresy, `/ucetnictvi/vydane-faktury` a `/ucetnictvi/zalohove-faktury`; stará `?typ=zalohove` přesměruje, viz *Vydané a zálohové faktury*).
 Vědomě bez záložek: faktura, účtenka, objednávka, úkol, mzda a vydaná objednávka, kde je potřeba vidět údaje současně, a přístupová matice.
 
 ### Přehledy e-shopů (dlaždice, logo, pohyb)

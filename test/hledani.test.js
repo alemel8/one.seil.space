@@ -61,6 +61,17 @@ test('skupiny se ptají jen tam, kam uživatel smí', async () => {
   assert.equal(spravce.zachyceno.filter((s) => s.includes('LIMIT')).length, SKUPINY.length, 'správce se ptá všech skupin');
 });
 
+test('Všechny v seznamu: samé zálohové faktury vedou na Zálohové faktury, jinak na Vydané', () => {
+  const faktury = SKUPINY.find((s) => s.klic === 'vydane-faktury');
+  const q = 'ZF 26/č&x=1';
+  const k = encodeURIComponent(q);
+  assert.equal(faktury.odkazSeznam(q, [{ type: 'proforma' }, { type: 'proforma' }]), `/ucetnictvi/zalohove-faktury?q=${k}`);
+  assert.equal(faktury.odkazSeznam(q, [{ type: 'proforma' }, { type: 'issued' }]), `/ucetnictvi/vydane-faktury?q=${k}`);
+  // Bez řádků (prázdná stránka hledání nabízí oblasti) vede na Vydané.
+  assert.equal(faktury.odkazSeznam(q, []), `/ucetnictvi/vydane-faktury?q=${k}`);
+  assert.equal(faktury.odkazSeznam(q), `/ucetnictvi/vydane-faktury?q=${k}`);
+});
+
 test('stránky menu se hledají bez diakritiky a podle práv', () => {
   const polozky = hledejStranky({ is_admin: true, access: {} }, 'ucetnictvi');
   assert.ok(polozky.some((p) => p.url === '/ucetnictvi/prehled'), 'Finanční přehled pod Účetnictvím');
@@ -126,11 +137,15 @@ describe('hledání proti serveru', { skip: !process.env.DATABASE_URL && 'bez DA
     uklid.shops.push(shop.id);
     ctx.shop = shop;
     ctx.firma = `test_hled_f_${r}`; ctx.kontakt = `test_hled_k_${r}`; ctx.objednavka = `test_hled_o_${r}`;
+    ctx.zalohova = `test_hled_z_${r}`;
     await sql`INSERT INTO crm_companies (id, name, company_type) VALUES (${ctx.firma}, ${`Firma ${T}`}, 'Zákazník')`;
     await sql`INSERT INTO crm_contacts (id, first_name, last_name, email, company_id)
               VALUES (${ctx.kontakt}, 'Kontakt', ${T}, ${`k-${r}@example.invalid`}, ${ctx.firma})`;
     await sql`INSERT INTO shop_orders (id, shop_id, order_number, status, email, first_name, last_name, total_price)
               VALUES (${ctx.objednavka}, ${shop.id}, ${T}, 'Přijata', ${`o-${r}@example.invalid`}, 'Objednávka', 'Test', 100)`;
+    // Jediná faktura s T je zálohová: Všechny v seznamu má vést na Zálohové faktury.
+    await sql`INSERT INTO accounting_invoices (id, type, number, client_name, status, issue_date, amount, vat_amount, total_amount)
+              VALUES (${ctx.zalohova}, 'proforma', ${`ZF-${T}`}, 'Klient hledání', 'Zaplacena', '2026-01-15', 100, 21, 121)`;
     // Šest objednávek celkem – našeptávač má limit 5 na skupinu, stránka 10.
     for (let i = 1; i <= 5; i++) {
       await sql`INSERT INTO shop_orders (id, shop_id, order_number, status, email, first_name, last_name, total_price)
@@ -141,6 +156,7 @@ describe('hledání proti serveru', { skip: !process.env.DATABASE_URL && 'bez DA
   after(async () => {
     if (!sql) return;
     if (uklid.shops.length) await sql`DELETE FROM shop_orders WHERE shop_id = ANY(${uklid.shops})`;
+    await sql`DELETE FROM accounting_invoices WHERE id = ${ctx.zalohova ?? ''}`;
     await sql`DELETE FROM crm_contacts WHERE id = ${ctx.kontakt ?? ''}`;
     await sql`DELETE FROM crm_companies WHERE id = ${ctx.firma ?? ''}`;
     if (uklid.shops.length) await sql`DELETE FROM shops WHERE id = ANY(${uklid.shops})`;
@@ -161,6 +177,17 @@ describe('hledání proti serveru', { skip: !process.env.DATABASE_URL && 'bez DA
     assert.equal((html.match(new RegExp(`/ucetnictvi/objednavky/${ctx.objednavka}`, 'g')) || []).length, 6, 'stránka ukáže všech šest objednávek (limit 10)');
     assert.ok(html.includes(`/crm/firmy?q=${encodeURIComponent(T)}`), 'odkaz na seznam firem');
     assert.ok(html.includes(`eshop=${encodeURIComponent(ctx.shop.slug)}`), 'seznam objednávek dostane e-shop, když jsou všechny z jednoho');
+  });
+
+  test('samé zálohové faktury: Všechny v seznamu vede na Zálohové faktury a ty je najdou', async () => {
+    const html = await (await get(`/hledat?q=${encodeURIComponent(T)}`)).text();
+    assert.ok(html.includes(`/ucetnictvi/vydane-faktury/${ctx.zalohova}`), 'zálohová ve výsledcích, detail pod Vydanými');
+    const seznam = `/ucetnictvi/zalohove-faktury?q=${encodeURIComponent(T)}`;
+    assert.ok(html.includes(`href="${seznam}"`), 'odkaz na seznam zálohových');
+    assert.ok(!html.includes('typ=zalohove'), 'stará záložka se už nevyrábí');
+    const res = await get(seznam);
+    assert.equal(res.status, 200);
+    assert.ok((await res.text()).includes(`/ucetnictvi/vydane-faktury/${ctx.zalohova}`), 'seznam najde totéž co hledání');
   });
 
   test('běžný uživatel bez práva na firmy firmu nedostane, ostatní ano', async () => {

@@ -108,6 +108,7 @@ describe('seznamy dokladů s filtrem', { skip: PRESKOCIT }, () => {
 
   const PRIJATE = '/ucetnictvi/prijate-faktury';
   const VYDANE = '/ucetnictvi/vydane-faktury';
+  const ZALOHOVE = '/ucetnictvi/zalohove-faktury';
   const UCTENKY = '/ucetnictvi/uctenky';
   const prijate = (dotaz) => `${PRIJATE}?dodavatel=${r}&${dotaz}`;
 
@@ -178,8 +179,9 @@ describe('seznamy dokladů s filtrem', { skip: PRESKOCIT }, () => {
     const html = await (await req.get(adresa)).text();
     assert.ok(html.includes(`fd-${r}-v`));
     assert.ok(!html.includes(`fd-${r}-z`), 'zálohová je na druhé záložce');
-    assert.ok(html.includes(`typ=zalohove&amp;dodavatel=${r}&amp;obdobi=2026-10`), html.match(/typ=zalohove[^"]*/)?.[0]);
-    assert.ok(await obsahuje(`${VYDANE}?typ=zalohove&dodavatel=${r}`, `fd-${r}-z`));
+    assert.ok(html.includes(`href="${ZALOHOVE}?dodavatel=${r}&amp;obdobi=2026-10" class="tab"`), html.match(/zalohove-faktury[^"]*/)?.[0]);
+    assert.ok(await obsahuje(`${ZALOHOVE}?dodavatel=${r}`, `fd-${r}-z`));
+    assert.ok(!await obsahuje(`${ZALOHOVE}?dodavatel=${r}`, `fd-${r}-v`), 'vydaná není mezi zálohovými');
     assert.ok(await obsahuje(`${VYDANE}?q=55443322&dodavatel=${r}`, `fd-${r}-v`), 'IČO klienta');
     assert.ok(!await obsahuje(`${VYDANE}?dodavatel=${r}&obdobi=2026-09`, `fd-${r}-v`));
   });

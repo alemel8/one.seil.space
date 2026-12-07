@@ -1,7 +1,7 @@
 <%
   const zalohove = typ === 'zalohove';
   const sFiltrem = Boolean(filtr.aktivni || statusFilter);
-  const bezFiltru = zalohove ? '/ucetnictvi/vydane-faktury?typ=zalohove' : '/ucetnictvi/vydane-faktury';
+  const bezFiltru = zalohove ? '/ucetnictvi/zalohove-faktury' : '/ucetnictvi/vydane-faktury';
   const tvar = (jedna, dve, pet) => total === 1 ? jedna : total >= 2 && total <= 4 ? dve : pet;
   const castka = n => Number(n).toLocaleString('cs-CZ', { minimumFractionDigits: 2 });
   const predloha = locals.predloha || null;
@@ -55,7 +55,6 @@
 
 <form method="get" class="filtr-lista">
   <% if (strany.vlastniVelikost) { %><input type="hidden" name="velikost" value="<%= strany.naStranku %>"><% } %>
-  <% if (zalohove) { %><input type="hidden" name="typ" value="zalohove"><% } %>
   <%- include('../../includes/filtr-dokladu', { filtr, hledatPopisek: 'Hledat číslo, klienta, IČO, částku…', dodavatelPopisek: 'Klient', dodavatele: klienti }) %>
   <select name="status" class="form-select" aria-label="Stav">
     <option value="">Všechny stavy</option>

@@ -30,12 +30,31 @@ const PDFS_DIR   = path.join(projectRoot, 'data/pdfs');
 const STATUSES_ISSUED   = ['Nezaplacena', 'Zaplacena', 'Po splatnosti', 'Storno'];
 const STATUSES_RECEIVED = ['Nezaplacena', 'Zaplacena', 'Po splatnosti', 'Storno'];
 
-// Záložky seznamu vydaných faktur (?typ=): zálohové jsou řádky s type = 'proforma'.
-const DRUHY_VYDANYCH = [['vydane', 'Vydané'], ['zalohove', 'Zálohové']];
+// Záložky Vydané | Zálohové nad seznamem vydaných dokladů: [klíč, popisek, adresa].
+// Zálohové jsou řádky s type = 'proforma' a v menu mají vlastní položku
+// (src/access.js), proto i vlastní adresu. Dřívější ?typ=zalohove přesměruje.
+const DRUHY_VYDANYCH = [
+  ['vydane', 'Vydané', '/ucetnictvi/vydane-faktury'],
+  ['zalohove', 'Zálohové', '/ucetnictvi/zalohove-faktury'],
+];
 // Záložky upomínek (?status=): klíč je hodnota sloupce status, Vše je bez podmínky.
 // Záložky importu z Disku: co ještě ve faktuřách není a co už je.
 const ZALOZKY_GDRIVE = [['nenahrane', 'Nenahrané'], ['nahrane', 'Nahrané']];
 const ZALOZKY_UPOMINEK = [['ceka', 'Čeká na odeslání'], ['odeslana', 'Odeslané'], ['zrusena', 'Zrušené'], ['vse', 'Vše']];
+
+/** Adresa seznamu podle klíče z DRUHY_VYDANYCH. */
+function adresaDruhu(klic) {
+  return DRUHY_VYDANYCH.find(([k]) => k === klic)[2];
+}
+
+/**
+ * Adresa seznamu, na kterém vydaný doklad je: zálohová faktura na Zálohových
+ * fakturách, ostatní na Vydaných. Detail obou bydlí pod /ucetnictvi/vydane-faktury/:id
+ * (odkazy v e-mailech, bance, CRM a projektech), v menu má ale svítit jeho seznam.
+ */
+export function seznamVydanehoDokladu(invoice) {
+  return adresaDruhu(invoice?.type === 'proforma' ? 'zalohove' : 'vydane');
+}
 
 // Nárok na odpočet DPH: checkbox chodí z prohlížeče jen zaškrtnutý.
 // U reprezentace ho zákon nepřipouští (§ 72 odst. 4 ZDPH), proto ho
@@ -751,14 +770,16 @@ export default async function invoicesRoutes(fastify) {
   // VYDANÉ FAKTURY
   // ══════════════════════════════════════════════════════════
 
-  fastify.get('/ucetnictvi/vydane-faktury', async (request, reply) => {
+  // Seznam vydaných, nebo zálohových faktur (typ je klíč z DRUHY_VYDANYCH).
+  // Každý jede po své adrese: stránkování, filtr, hledání i Zrušit filtr.
+  async function seznamVydanych(request, reply, typ) {
+    const cesta = adresaDruhu(typ);
     const filtr        = filtrDokladu(request.query);
     const statusFilter = parametr(request.query.status);
-    const typ = zalozka(DRUHY_VYDANYCH, request.query.typ);
     const zalohove = typ === 'zalohove';
 
     // Filtr platí pro obě záložky: odznak řekne, kolik shod je na té druhé,
-    // a přechod na ni ho drží (hledání v liště sem vede i pro zálohové faktury).
+    // a přechod na ni ho drží (hledání v liště vede i na zálohové faktury).
     const conditions = [sql`type IN ('issued', 'proforma')`, ...podminkyFiltru(sql, filtr, {
       datum: 'issue_date', dodavatel: 'client_name', hledat: ['number', 'client_name', 'client_ico', 'notes'],
     })];
@@ -771,8 +792,7 @@ export default async function invoicesRoutes(fastify) {
       FROM accounting_invoices ${where}
     `;
     const strany = strankovani({
-      cesta: '/ucetnictvi/vydane-faktury', query: request.query, celkem: pocty[typ],
-      zachovat: [...filtr.zachovat, 'status'], pevne: zalohove ? { typ } : {},
+      cesta, query: request.query, celkem: pocty[typ], zachovat: [...filtr.zachovat, 'status'],
     });
     const invoices = await sql`
       SELECT * FROM accounting_invoices ${where} AND type = ${zalohove ? 'proforma' : 'issued'}
@@ -802,17 +822,17 @@ export default async function invoicesRoutes(fastify) {
     const radaDuplikatu = predloha && (series.find(s => s.id === predloha.series_id) || radaPodleCisla(predloha.number, series));
     const vychoziRada = (radaDuplikatu || series.find(s => !s.shop_id))?.id ?? null;
 
+    // Záložka vede na adresu svého seznamu s týmž filtrem a stavem, od první stránky.
     const adresaZalozky = (klic) => {
       const p = new URLSearchParams();
-      if (klic !== DRUHY_VYDANYCH[0][0]) p.set('typ', klic);
       for (const k of filtr.zachovat) if (parametr(request.query[k])) p.set(k, parametr(request.query[k]));
       if (statusFilter) p.set('status', statusFilter);
       const s = p.toString();
-      return `/ucetnictvi/vydane-faktury${s ? `?${s}` : ''}`;
+      return `${adresaDruhu(klic)}${s ? `?${s}` : ''}`;
     };
 
     return reply.view('pages/invoices/issued.ejs', {
-      pageTitle: zalohove ? 'Zálohové faktury' : 'Vydané faktury', currentPath: '/ucetnictvi/vydane-faktury',
+      pageTitle: zalohove ? 'Zálohové faktury' : 'Vydané faktury', currentPath: cesta,
       user: request.user, invoices, total: pocty[typ], strany, typ, adresaZalozky,
       zalozky: DRUHY_VYDANYCH.map(([klic, popisek]) => ({ klic, popisek, pocet: pocty[klic].toLocaleString('cs-CZ') })),
       filtr, statusFilter, STATUSES_ISSUED, series, vychoziRada, predloha, dnes: prazskeDatum(new Date()),
@@ -823,7 +843,25 @@ export default async function invoicesRoutes(fastify) {
       `).map(r => r.client_name),
       formError: zalohove ? '' : FORM_ERRORS[request.query.formError] || '',
     }, { layout: 'layouts/base.ejs' });
+  }
+
+  // Obě adresy doslovně: test/access.test.js hledá v routách cestu každé
+  // stránky katalogu i odkazu menu.
+  fastify.get('/ucetnictvi/vydane-faktury', async (request, reply) => {
+    // Zálohové faktury bývaly záložkou ?typ=zalohove. Adresy uložené v prohlížeči
+    // a staré odkazy vedou na jejich vlastní adresu i se stránkou, filtrem a hledáním.
+    // 302, ne 301: trvalé přesměrování si prohlížeč uloží a po návratu na starší
+    // verzi by vedlo na adresu, kterou ta nezná. Opakovaný nebo neznámý typ
+    // zůstává jako dřív na Vydaných (zalozka()).
+    if (zalozka(DRUHY_VYDANYCH, request.query.typ) === 'zalohove') {
+      const stara = new URL(request.url, 'http://seznam.invalid');
+      stara.searchParams.delete('typ');
+      return reply.redirect(`/ucetnictvi/zalohove-faktury${stara.search}`, 302);
+    }
+    return seznamVydanych(request, reply, 'vydane');
   });
+
+  fastify.get('/ucetnictvi/zalohove-faktury', (request, reply) => seznamVydanych(request, reply, 'zalohove'));
 
   fastify.get('/ucetnictvi/vydane-faktury/:id', async (request, reply) => {
     const [invoice] = await sql`SELECT * FROM accounting_invoices WHERE id = ${request.params.id} AND type IN ('issued', 'proforma')`;
@@ -843,7 +881,7 @@ export default async function invoicesRoutes(fastify) {
       SELECT * FROM invoice_reminders WHERE invoice_id = ${invoice.id} ORDER BY level
     `;
     return reply.view('pages/invoices/issued-detail.ejs', {
-      pageTitle: `${invoice.type === 'proforma' ? 'Zálohová faktura' : 'Faktura'} ${invoice.number}`, currentPath: '/ucetnictvi/vydane-faktury',
+      pageTitle: `${invoice.type === 'proforma' ? 'Zálohová faktura' : 'Faktura'} ${invoice.number}`, currentPath: seznamVydanehoDokladu(invoice),
       user: request.user, invoice, items, vatSummary, STATUSES_ISSUED, order,
       emailSent, emailError, emailLog, emailCelkem, reminders,
       suggestedEmail: await resolveClientEmail(sql, invoice),
@@ -1052,7 +1090,7 @@ export default async function invoicesRoutes(fastify) {
     if (!vysledek) return reply.code(404).send('Faktura nenalezena');
     const { invoice, prekazka } = vysledek;
     if (prekazka) return reply.redirect(`/ucetnictvi/vydane-faktury/${invoice.id}?smazatError=${prekazka}`);
-    return reply.redirect(`/ucetnictvi/vydane-faktury?${invoice.type === 'proforma' ? 'typ=zalohove&' : ''}smazano=1`);
+    return reply.redirect(`${seznamVydanehoDokladu(invoice)}?smazano=1`);
   });
 
   // Hromadné smazání vybraných dokladů ze seznamu, jen s právem jednatele.

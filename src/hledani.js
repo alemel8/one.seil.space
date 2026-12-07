@@ -148,8 +148,10 @@ export const SKUPINY = [
   },
   {
     klic: 'vydane-faktury', nazev: 'Vydané faktury', pravo: 'ucetnictvi.vydane-faktury',
-    // Seznam má vydané a zálohové na zvláštních záložkách; samé zálohové vedou na tu svou.
-    odkazSeznam: (q, radky = []) => `/ucetnictvi/vydane-faktury?${radky.length && radky.every(r => r.type === 'proforma') ? 'typ=zalohove&' : ''}q=${encodeURIComponent(q)}`,
+    // Vydané a zálohové faktury mají každá svůj seznam. Samé zálohové vedou na
+    // Zálohové faktury, jinak Vydané: odznak záložky Zálohové tam řekne, kolik shod je u nich.
+    odkazSeznam: (q, radky = []) => `${radky.length && radky.every(r => r.type === 'proforma')
+      ? '/ucetnictvi/zalohove-faktury' : '/ucetnictvi/vydane-faktury'}?q=${encodeURIComponent(q)}`,
     dotaz: (sql, vzor, limit) => sql`
       SELECT id, number, type, status, client_name, issue_date, total_amount
         FROM accounting_invoices

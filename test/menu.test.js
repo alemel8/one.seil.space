@@ -6,6 +6,8 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { ACCESS_ITEMS, ACCESS_SECTIONS, accessItem, isAllowed } from '../src/access.js';
 import { MENU_SEKCE, sestavMenu } from '../src/menu.js';
+// currentPath detailu vydaného dokladu; modul rout se načte i bez databáze.
+import { seznamVydanehoDokladu } from '../src/routes/invoices.js';
 
 // Uživatel jako v src/server.js: řádek users s maticí `access` a zkratkou can.
 function uzivatel({ is_admin = false, access = {} } = {}) {
@@ -105,6 +107,18 @@ describe('co svítí a co je rozbalené', () => {
     const menu = sestavMenu(spravce(), '/ucetnictvi/vydane-faktury/123');
     assert.deepEqual(svitici(menu), ['ucetnictvi.vydane-faktury']);
     assert.deepEqual(otevrene(menu), ['ucetnictvi', 'faktury']);
+  });
+
+  test('detail zálohové faktury rozsvítí odkaz Zálohové faktury, ne Vydané', () => {
+    // Detail zálohovky bydlí pod /ucetnictvi/vydane-faktury/:id, podle adresy by svítily
+    // Vydané. Routa proto posílá currentPath seznamu podle druhu dokladu.
+    const zalohova = sestavMenu(spravce(), seznamVydanehoDokladu({ type: 'proforma' }));
+    assert.deepEqual(svitici(zalohova), ['ucetnictvi.zalohove-faktury']);
+    assert.equal(zalohova.aktivniKlic, 'ucetnictvi.zalohove-faktury');
+    assert.deepEqual(otevrene(zalohova), ['ucetnictvi', 'faktury']);
+    for (const type of ['issued', undefined]) {
+      assert.deepEqual(svitici(sestavMenu(spravce(), seznamVydanehoDokladu({ type }))), ['ucetnictvi.vydane-faktury'], String(type));
+    }
   });
 
   test('/ rozsvítí Přehled a nic jiného', () => {

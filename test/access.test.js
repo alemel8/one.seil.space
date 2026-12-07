@@ -323,6 +323,15 @@ describe('katalog odpovídá skutečným routám', () => {
       .map(i => `${i.key} → ${i.path}`);
     assert.deepEqual(chybi, [], 'katalog slibuje cesty, které nikam nevedou');
   });
+
+  test('každý odkaz menu má registrovanou routu', () => {
+    // Odkaz menu v ACCESS_ITEMS není (nemá řádek v matici), menu na něj ale vede.
+    const odkazy = ACCESS_SECTIONS.flatMap(s => (s.strom ?? []).flatMap(u => (druhUzlu(u) === 'skupina' ? u.items : [u])))
+      .filter(u => druhUzlu(u) === 'odkaz');
+    assert.deepEqual(odkazy.map(o => o.path), ['/ucetnictvi/zalohove-faktury']);
+    const chybi = odkazy.filter(o => !registrovane.has(o.path)).map(o => `${o.odkaz} → ${o.path}`);
+    assert.deepEqual(chybi, [], 'menu slibuje cesty, které nikam nevedou');
+  });
 });
 
 describe('mapování URL na položku katalogu', () => {
@@ -352,6 +361,10 @@ describe('mapování URL na položku katalogu', () => {
   test('vedlejší cesty patří ke své sekci', () => {
     assert.equal(key('/crm/smlouvy/9/smazat'), 'crm.firmy');
     assert.equal(key('/ucetnictvi/migrace'), 'ucetnictvi.objednavky');
+    // Seznam zálohových faktur hlídá právo Vydaných faktur, detail bydlí pod nimi.
+    assert.equal(key('/ucetnictvi/zalohove-faktury'), 'ucetnictvi.vydane-faktury');
+    assert.equal(key('/ucetnictvi/zalohove-faktury?q=ZF&page=2'), 'ucetnictvi.vydane-faktury');
+    assert.equal(key('/ucetnictvi/zalohove-fakturyX'), null);
   });
 
   test('query a fragment nevadí', () => {

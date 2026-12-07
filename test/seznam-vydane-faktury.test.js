@@ -1,5 +1,6 @@
-// Seznam vydaných a zálohových faktur: stránkování obou záložek, počty v odznacích,
-// filtry v odkazech, hromadný výběr jen u vydaných, detail a jeho modaly v prohlížeči.
+// Seznam vydaných a zálohových faktur: dvě adresy, stránkování obou záložek, počty
+// v odznacích, filtry v odkazech, přesměrování staré záložky ?typ=zalohove, hromadný
+// výběr jen u vydaných, svítící položka menu, detail a jeho modaly v prohlížeči.
 //
 //   node --test test/seznam-vydane-faktury.test.js        (jen šablona bez serveru)
 //   DATABASE_URL=… TEST_BASE_URL=… SESSION_SECRET=… node --test test/seznam-vydane-faktury.test.js
@@ -15,6 +16,8 @@ import { filtrDokladu } from '../src/filtr-dokladu.js';
 import { strankovani } from '../src/strankovani.js';
 
 const SEZNAM = '/ucetnictvi/vydane-faktury';
+// Zálohové faktury mají vlastní adresu, detail ale bydlí pod Vydanými.
+const ZALOHOVE = '/ucetnictvi/zalohove-faktury';
 const detail = (id) => `${SEZNAM}/${id}`;
 const STATUSES_ISSUED = ['Nezaplacena', 'Zaplacena', 'Po splatnosti', 'Storno'];
 
@@ -23,9 +26,9 @@ describe('šablona seznamu bez serveru', () => {
     const typ = prepis.typ ?? 'vydane';
     return vykresliStranku('invoices/issued', {
       invoices: [], total: 0, typ, filtr: filtrDokladu({ q: prepis.q }), klienti: [], statusFilter: '', STATUSES_ISSUED, series: [], formError: '',
-      strany: strankovani({ cesta: SEZNAM, query: {}, celkem: 0 }),
+      strany: strankovani({ cesta: typ === 'zalohove' ? ZALOHOVE : SEZNAM, query: {}, celkem: 0 }),
       zalozky: [{ klic: 'vydane', popisek: 'Vydané', pocet: 0 }, { klic: 'zalohove', popisek: 'Zálohové', pocet: 0 }],
-      adresaZalozky: (k) => (k === 'vydane' ? SEZNAM : `${SEZNAM}?typ=${k}`),
+      adresaZalozky: (k) => (k === 'vydane' ? SEZNAM : ZALOHOVE),
       ...prepis,
     });
   };
@@ -57,8 +60,18 @@ describe('šablona seznamu bez serveru', () => {
     assert.ok(vydane.includes('Filtru neodpovídá žádná faktura'));
     assert.ok(vydane.includes(`<a href="${SEZNAM}" class="btn btn-outline btn-sm">Zrušit filtr</a>`));
     const zalohove = await vykresli({ typ: 'zalohove', statusFilter: 'Storno' });
-    assert.ok(zalohove.includes(`<a href="${SEZNAM}?typ=zalohove" class="btn btn-outline btn-sm">Zrušit filtr</a>`));
-    assert.ok(zalohove.includes(`<a href="${SEZNAM}?typ=zalohove" class="btn btn-ghost">Zrušit filtr</a>`));
+    assert.ok(zalohove.includes(`<a href="${ZALOHOVE}" class="btn btn-outline btn-sm">Zrušit filtr</a>`));
+    assert.ok(zalohove.includes(`<a href="${ZALOHOVE}" class="btn btn-ghost">Zrušit filtr</a>`));
+  });
+
+  test('záložky vedou na dvě adresy a nic nenese starý parametr typ', async () => {
+    for (const typ of ['vydane', 'zalohove']) {
+      const html = await vykresli({ typ, q: 'nic' });
+      assert.match(html, new RegExp(`<a href="${SEZNAM}" class="tab[^"]*"[^>]*>Vydané`), typ);
+      assert.match(html, new RegExp(`<a href="${ZALOHOVE}" class="tab[^"]*"[^>]*>Zálohové`), typ);
+      assert.ok(!html.includes('name="typ"'), `${typ}: formulář filtru jede po adrese seznamu, skryté pole typ nemá`);
+      assert.ok(!html.includes('typ=zalohove'), typ);
+    }
   });
 
   test('český tvar v podtitulku', async () => {
@@ -88,6 +101,9 @@ describe('seznam vydaných a zálohových faktur', { skip: PRESKOCIT }, () => {
   const POCET_ZALOHOVYCH = 61;
   let sql; let sid; let req; let uzivatel; let cookie;
   const vydane = []; const zalohove = [];
+  // Členové týmu bez role správce: účetní bez uložených práv Vydané faktury vidí,
+  // druhý je má v matici odškrtnuté (a s nimi i Zálohové faktury).
+  const clenove = {};
 
   before(async () => {
     sql = postgres(lokalniDatabaze(), { max: 2, onnotice: () => {} });
@@ -97,6 +113,12 @@ describe('seznam vydaných a zálohových faktur', { skip: PRESKOCIT }, () => {
     sid = prihlaseni.sid;
     cookie = prihlaseni.cookie;
     req = pozadavky(cookie);
+    for (const [klic, sVydanymi] of [['ucetni', true], ['bezVydanych', false]]) {
+      const [u] = await sql`INSERT INTO users (email, password_hash, is_active, is_admin) VALUES (${`sv-${klic.toLowerCase()}-${r}@example.invalid`}, 'x', TRUE, FALSE) RETURNING id`;
+      if (!sVydanymi) await sql`INSERT INTO user_access (user_id, access_key, allowed) VALUES (${u.id}, 'ucetnictvi.vydane-faktury', FALSE)`;
+      const p = await prihlas(sql, u.id);
+      clenove[klic] = { id: u.id, sid: p.sid, req: pozadavky(p.cookie) };
+    }
     // Shodné datum i čas založení: pořadí mezi stranami drží jen poslední klíč.
     // Bez splatnosti, jinak by je worker přepnul na Po splatnosti.
     const cas = new Date('2026-01-15T10:00:00Z');
@@ -113,9 +135,10 @@ describe('seznam vydaných a zálohových faktur', { skip: PRESKOCIT }, () => {
   });
 
   after(async () => {
+    const clen = Object.values(clenove);
     await sql`DELETE FROM accounting_invoices WHERE id = ANY(${[...vydane, ...zalohove]})`;
-    await sql`DELETE FROM session WHERE sid = ${sid}`;
-    await sql`DELETE FROM users WHERE id = ${uzivatel.id}`;
+    await sql`DELETE FROM session WHERE sid = ANY(${[sid, ...clen.map(c => c.sid)]})`;
+    await sql`DELETE FROM users WHERE id = ANY(${[uzivatel.id, ...clen.map(c => c.id)]})`;
     await sql.end();
   });
 
@@ -126,26 +149,35 @@ describe('seznam vydaných a zálohových faktur', { skip: PRESKOCIT }, () => {
   };
   const naStrance = (stranka, ids) => ids.filter(id => stranka.includes(detail(id)));
   const pocetZalozky = (stranka, popisek) => new RegExp(`${popisek} <span class="tab-pocet">([^<]*)</span>`).exec(stranka)?.[1];
+  // Adresy odkazů levého menu, které svítí (aria-current, views/includes/sidebar.ejs).
+  const svitiVMenu = (stranka) => [...stranka.matchAll(/<a href="([^"]*)" class="nav-sub-link active" aria-current="page">/g)].map(m => m[1]);
 
   test('vydané: každý řádek právě jednou při shodném klíči řazení, neplatné page nespadne', () => overSeznam({
     req, adresa: `${SEZNAM}?q=${r}`, tokeny: vydane.map(detail), filtr: { q: r },
   }));
 
-  test('zálohové: každý řádek právě jednou, odkazy drží typ a filtr', () => overSeznam({
-    req, adresa: `${SEZNAM}?typ=zalohove&q=${r}`, tokeny: zalohove.map(detail), filtr: { typ: 'zalohove', q: r },
-  }));
+  test('zálohové: každý řádek právě jednou, odkazy stran jedou po vlastní adrese a drží filtr', async () => {
+    await overSeznam({ req, adresa: `${ZALOHOVE}?q=${r}`, tokeny: zalohove.map(detail), filtr: { q: r } });
+    const stranka = await html(`${ZALOHOVE}?q=${r}&page=2`);
+    for (const rel of ['next', 'prev']) {
+      const odkaz = new URL(odkazStrany(stranka, rel), 'http://x');
+      assert.equal(odkaz.pathname, ZALOHOVE, rel);
+      assert.equal(odkaz.searchParams.has('typ'), false, rel);
+    }
+    assert.ok(stranka.includes(`data-seznam="${ZALOHOVE}?q=${r}&amp;page=2"`), 'Zpět z detailu se vrátí na tuto stránku');
+  });
 
   test('záložky neukazují doklady té druhé', async () => {
     const proVydane = await html(`${SEZNAM}?q=${r}&velikost=100`);
     assert.equal(naStrance(proVydane, zalohove).length, 0);
     assert.equal(naStrance(proVydane, vydane).length, POCET_VYDANYCH);
-    const proZalohove = await html(`${SEZNAM}?typ=zalohove&q=${r}&velikost=100`);
+    const proZalohove = await html(`${ZALOHOVE}?q=${r}&velikost=100`);
     assert.equal(naStrance(proZalohove, vydane).length, 0);
     assert.equal(naStrance(proZalohove, zalohove).length, POCET_ZALOHOVYCH);
   });
 
   test('odznaky mají počty celého filtru z SQL, ne z načtené stránky', async () => {
-    for (const adresa of [`${SEZNAM}?q=${r}`, `${SEZNAM}?typ=zalohove&q=${r}`, `${SEZNAM}?q=${r}&page=3`]) {
+    for (const adresa of [`${SEZNAM}?q=${r}`, `${ZALOHOVE}?q=${r}`, `${SEZNAM}?q=${r}&page=3`]) {
       const stranka = await html(adresa);
       assert.equal(pocetZalozky(stranka, 'Vydané'), String(POCET_VYDANYCH), adresa);
       assert.equal(pocetZalozky(stranka, 'Zálohové'), String(POCET_ZALOHOVYCH), adresa);
@@ -162,29 +194,76 @@ describe('seznam vydaných a zálohových faktur', { skip: PRESKOCIT }, () => {
     assert.equal(pocetZalozky(stranka, 'Zálohové'), z.toLocaleString('cs-CZ'));
   });
 
-  test('otevřená záložka je aktivní a přechod na druhou drží filtr', async () => {
+  test('otevřená záložka je aktivní a přechod na druhou adresu drží filtr', async () => {
     const stranka = await html(`${SEZNAM}?q=${r}&status=Zaplacena&page=2`);
     assert.match(stranka, /class="tab active" aria-current="page">Vydané/);
-    assert.ok(stranka.includes(`href="${SEZNAM}?typ=zalohove&amp;q=${r}&amp;status=Zaplacena" class="tab"`));
-    const druha = await html(`${SEZNAM}?typ=zalohove&q=${r}&status=Zaplacena`);
+    assert.ok(stranka.includes(`href="${ZALOHOVE}?q=${r}&amp;status=Zaplacena" class="tab"`));
+    const druha = await html(`${ZALOHOVE}?q=${r}&status=Zaplacena`);
     assert.match(druha, /class="tab active" aria-current="page">Zálohové/);
     assert.ok(druha.includes(`href="${SEZNAM}?q=${r}&amp;status=Zaplacena" class="tab"`));
   });
 
-  test('neznámý nebo dvojitý typ je záložka Vydané a odkazy ho nenesou', async () => {
-    for (const dotaz of ['typ=nesmysl', 'typ=zalohove&typ=vydane', 'typ=__proto__']) {
+  test('neznámý, opakovaný nebo vydaný typ je záložka Vydané a odkazy ho nenesou', async () => {
+    for (const dotaz of ['typ=nesmysl', 'typ=zalohove&typ=vydane', 'typ=zalohove&typ=zalohove', 'typ=__proto__', 'typ=vydane', 'typ=']) {
       const stranka = await html(`${SEZNAM}?q=${r}&${dotaz}`);
       assert.match(stranka, /class="tab active" aria-current="page">Vydané/, dotaz);
       assert.equal(naStrance(stranka, vydane).length, 25, dotaz);
       assert.ok(!odkazStrany(stranka, 'next').includes('typ='), dotaz);
     }
+    // Na adrese Zálohových rozhoduje adresa, typ se nečte.
+    const zalohoveSTypem = await html(`${ZALOHOVE}?q=${r}&typ=vydane`);
+    assert.match(zalohoveSTypem, /class="tab active" aria-current="page">Zálohové/);
+    assert.equal(naStrance(zalohoveSTypem, zalohove).length, 25);
   });
 
-  test('filtr podle stavu platí na další stránce obou záložek', async () => {
-    for (const [dotaz, ids] of [[`q=${r}`, vydane], [`typ=zalohove&q=${r}`, zalohove]]) {
+  test('stará záložka ?typ=zalohove: 302 na Zálohové faktury se stránkou, filtrem i hledáním, bez typ', async () => {
+    const presmeruj = async (adresa) => {
+      const res = await req.get(adresa);
+      assert.equal(res.status, 302, `${adresa}: dočasné přesměrování, 301 by si prohlížeč uložil natrvalo`);
+      return res.headers.get('location');
+    };
+    assert.equal(await presmeruj(`${SEZNAM}?typ=zalohove`), ZALOHOVE);
+    assert.equal(await presmeruj(`${SEZNAM}?typ=zalohove&q=${r}&status=Zaplacena&page=2`), `${ZALOHOVE}?q=${r}&status=Zaplacena&page=2`);
+    // typ kdekoli v dotazu, ostatní parametry zůstanou v původním pořadí
+    assert.equal(await presmeruj(`${SEZNAM}?dodavatel=${r}&obdobi=2026-01&typ=zalohove&velikost=50&page=2&pohoda=neodeslano`),
+      `${ZALOHOVE}?dodavatel=${r}&obdobi=2026-01&velikost=50&page=2&pohoda=neodeslano`);
+    // Hledaný text s diakritikou a znaky adresy dojde beze změny.
+    const q = `Klient ${r} & "č"=1`;
+    const cil = new URL(await presmeruj(`${SEZNAM}?typ=zalohove&q=${encodeURIComponent(q)}&od=2026-01-01`), 'http://x');
+    assert.equal(cil.pathname, ZALOHOVE);
+    assert.deepEqual([...cil.searchParams], [['q', q], ['od', '2026-01-01']]);
+
+    // Cíl je druhá stránka zaplacených zálohových podle filtru, jako dřív záložka.
+    const stranka = await html(await presmeruj(`${SEZNAM}?typ=zalohove&q=${r}&status=Zaplacena&page=2`));
+    assert.match(stranka, /class="tab active" aria-current="page">Zálohové/);
+    const zaplacene = zalohove.filter((_, i) => i % 2);
+    const radky = naStrance(stranka, zalohove);
+    assert.equal(radky.length, zaplacene.length - 25);
+    assert.ok(radky.every(id => zaplacene.includes(id)));
+  });
+
+  test('bez Vydaných faktur strážce nepustí ani na Zálohové faktury, menu je neukáže', async () => {
+    const { req: bez } = clenove.bezVydanych;
+    for (const adresa of [ZALOHOVE, `${ZALOHOVE}?q=${r}&page=2`, '/ucetnictvi/%7Aalohove-faktury', `${SEZNAM}?typ=zalohove&q=${r}`, detail(zalohove[0])]) {
+      const res = await bez.get(adresa);
+      assert.equal(res.status, 403, adresa);
+      const stranka = await res.text();
+      assert.ok(stranka.includes('Účetnictví → Vydané faktury'), `${adresa}: Zálohové hlídá právo Vydaných faktur`);
+      assert.ok(!stranka.includes(`href="${ZALOHOVE}"`) && !stranka.includes(`href="${SEZNAM}"`), `${adresa}: v menu nejsou`);
+    }
+    // Člen týmu bez role správce a bez uložených práv Zálohové vidí (výchozí „vidí“).
+    const res = await clenove.ucetni.req.get(`${ZALOHOVE}?q=${r}`);
+    assert.equal(res.status, 200);
+    const stranka = await res.text();
+    assert.equal(naStrance(stranka, zalohove).length, 25);
+    assert.deepEqual(svitiVMenu(stranka), [ZALOHOVE]);
+  });
+
+  test('filtr podle stavu platí na další stránce obou seznamů', async () => {
+    for (const [adresa, ids] of [[`${SEZNAM}?q=${r}`, vydane], [`${ZALOHOVE}?q=${r}`, zalohove]]) {
       const zaplacene = ids.filter((_, i) => i % 2);
       assert.ok(zaplacene.length > 25);
-      const stranka = await html(`${SEZNAM}?${dotaz}&status=Zaplacena&page=2`);
+      const stranka = await html(`${adresa}&status=Zaplacena&page=2`);
       const radky = naStrance(stranka, ids);
       assert.equal(radky.length, zaplacene.length - 25);
       assert.ok(radky.every(id => zaplacene.includes(id)));
@@ -195,20 +274,23 @@ describe('seznam vydaných a zálohových faktur', { skip: PRESKOCIT }, () => {
   test('podtitulek odliší filtr a český tvar sedí na výsledek', async () => {
     assert.ok((await html(`${SEZNAM}?q=${r}dve`)).includes('2 faktury odpovídají filtru'));
     assert.ok((await html(`${SEZNAM}?q=${r}`)).includes(`${POCET_VYDANYCH} faktur odpovídá filtru`));
-    assert.ok((await html(`${SEZNAM}?typ=zalohove&q=${r}`)).includes(`${POCET_ZALOHOVYCH} zálohových faktur odpovídá filtru`));
+    assert.ok((await html(`${ZALOHOVE}?q=${r}`)).includes(`${POCET_ZALOHOVYCH} zálohových faktur odpovídá filtru`));
     assert.match(await html(SEZNAM), /\d faktur(a|y)? celkem/);
   });
 
-  test('Zrušit filtr drží záložku, formulář filtru nese typ a nemá page', async () => {
-    const proZalohove = await html(`${SEZNAM}?typ=zalohove&q=${r}`);
-    assert.ok(proZalohove.includes(`<a href="${SEZNAM}?typ=zalohove" class="btn btn-ghost">Zrušit filtr</a>`));
-    assert.ok(proZalohove.includes('<input type="hidden" name="typ" value="zalohove">'));
-    const proVydane = await html(`${SEZNAM}?q=${r}`);
+  test('Zrušit filtr drží adresu seznamu, formulář filtru nemá typ ani page', async () => {
+    const proZalohove = await html(`${ZALOHOVE}?q=${r}&page=2`);
+    assert.ok(proZalohove.includes(`<a href="${ZALOHOVE}" class="btn btn-ghost">Zrušit filtr</a>`));
+    const proVydane = await html(`${SEZNAM}?q=${r}&page=2`);
     assert.ok(proVydane.includes(`<a href="${SEZNAM}" class="btn btn-ghost">Zrušit filtr</a>`));
-    assert.ok(!proVydane.includes('name="typ"'));
-    const filtr = /<form method="get" class="filtr-lista">[^]*?<\/form>/.exec(proVydane)[0];
-    assert.ok(!filtr.includes('name="page"'));
+    // Formulář bez action odešle filtr na adresu stránky, typ nepotřebuje.
+    for (const stranka of [proVydane, proZalohove]) {
+      const filtr = /<form method="get" class="filtr-lista">[^]*?<\/form>/.exec(stranka)[0];
+      assert.ok(!filtr.includes('name="page"'));
+      assert.ok(!filtr.includes('name="typ"'));
+    }
     assert.ok(!(await html(SEZNAM)).includes('Zrušit filtr'));
+    assert.ok(!(await html(ZALOHOVE)).includes('Zrušit filtr'));
   });
 
   test('formError se nepřenáší a otevře modal jen na vydaných', async () => {
@@ -218,7 +300,7 @@ describe('seznam vydaných a zálohových faktur', { skip: PRESKOCIT }, () => {
     for (const rel of ['next', 'prev']) assert.ok(!odkazStrany(stranka, rel).includes('formError'), rel);
     assert.ok(!/data-seznam="[^"]*formError/.test(stranka));
 
-    const proZalohove = await html(`${SEZNAM}?typ=zalohove&q=${r}&formError=klient`);
+    const proZalohove = await html(`${ZALOHOVE}?q=${r}&formError=klient`);
     assert.ok(!proZalohove.includes('Vyplňte klienta.'));
     assert.ok(!proZalohove.includes('modalCreate'));
 
@@ -242,7 +324,7 @@ describe('seznam vydaných a zálohových faktur', { skip: PRESKOCIT }, () => {
     assert.ok(stranka.includes(`${SEZNAM}/export.csv`));
     assert.equal((stranka.match(/class="bulk-cb"/g) || []).length, 25);
 
-    const proZalohove = await html(`${SEZNAM}?typ=zalohove&q=${r}`);
+    const proZalohove = await html(`${ZALOHOVE}?q=${r}`);
     for (const nesmi of ['bulkBar', 'bulk-cb', 'bulkSelectAll', 'pohoda-xml', 'export.csv', 'modalCreate']) {
       assert.ok(!proZalohove.includes(nesmi), nesmi);
     }
@@ -276,15 +358,16 @@ describe('seznam vydaných a zálohových faktur', { skip: PRESKOCIT }, () => {
 
   test('útočný text ve filtru: v odkazech záložek a stran se escapuje a zůstane stejný', async () => {
     const q = `"><img src=x onerror=alert(1)>&x=1${r}`;
-    const stranka = await html(`${SEZNAM}?typ=zalohove&q=${encodeURIComponent(q)}`);
+    const stranka = await html(`${ZALOHOVE}?q=${encodeURIComponent(q)}`);
     assert.ok(!stranka.includes('<img src=x'));
-    const odkaz = /href="([^"]*)" class="tab"/.exec(stranka)[1].replace(/&amp;/g, '&');
-    assert.equal(new URL(odkaz, 'http://x').searchParams.get('q'), q);
+    const odkaz = new URL(/href="([^"]*)" class="tab"/.exec(stranka)[1].replace(/&amp;/g, '&'), 'http://x');
+    assert.equal(odkaz.pathname, SEZNAM);
+    assert.equal(odkaz.searchParams.get('q'), q);
   });
 
   test('dvojité parametry a shoda bez výsledku nespadnou', async () => {
     assert.equal((await req.get(`${SEZNAM}?q=${r}&q=jine&status=a&status=b`)).status, 200);
-    const prazdne = await html(`${SEZNAM}?typ=zalohove&q=${r}-nic&page=3`);
+    const prazdne = await html(`${ZALOHOVE}?q=${r}-nic&page=3`);
     assert.ok(prazdne.includes('Filtru neodpovídá žádná faktura'));
     assert.ok(!prazdne.includes('class="strankovani"'));
   });
@@ -298,11 +381,19 @@ describe('seznam vydaných a zálohových faktur', { skip: PRESKOCIT }, () => {
       assert.match(stranka, /<h1>Faktura SV/);
     });
 
-    test('zálohová: stejný detail, odkaz zpět na záložku Zálohové', async () => {
+    test('zálohová: stejný detail, odkaz zpět na Zálohové faktury', async () => {
       const stranka = await html(detail(zalohove[1]));
-      assert.ok(stranka.includes(`<a href="${SEZNAM}?typ=zalohove" class="btn btn-ghost btn-sm" data-zpet>`));
+      assert.ok(stranka.includes(`<a href="${ZALOHOVE}" class="btn btn-ghost btn-sm" data-zpet>`));
       assert.match(stranka, /<h1>Zálohová faktura ZF/);
       assert.ok(!stranka.includes('name="taxable_date"'), 'zálohová faktura nemá DUZP');
+    });
+
+    test('menu: seznam i detail zálohové faktury rozsvítí Zálohové faktury, vydané Vydané faktury', async () => {
+      assert.deepEqual(svitiVMenu(await html(`${ZALOHOVE}?q=${r}`)), [ZALOHOVE]);
+      assert.deepEqual(svitiVMenu(await html(`${SEZNAM}?q=${r}`)), [SEZNAM]);
+      // Detail obou bydlí pod Vydanými fakturami, currentPath posílá routa podle druhu dokladu.
+      assert.deepEqual(svitiVMenu(await html(detail(zalohove[1]))), [ZALOHOVE]);
+      assert.deepEqual(svitiVMenu(await html(detail(vydane[1]))), [SEZNAM]);
     });
 
     test('přijatá: odznak přes tón', async () => {
@@ -455,7 +546,7 @@ describe('seznam vydaných a zálohových faktur', { skip: PRESKOCIT }, () => {
     });
 
     test('klik do řádku otevře detail', async () => {
-      await page.goto(`${BASE}${SEZNAM}?typ=zalohove&q=${r}`, { waitUntil: 'networkidle0' });
+      await page.goto(`${BASE}${ZALOHOVE}?q=${r}`, { waitUntil: 'networkidle0' });
       const [navigace] = await Promise.all([
         page.waitForNavigation({ waitUntil: 'networkidle0' }),
         page.click('tbody tr td:nth-child(2)'),
@@ -465,10 +556,26 @@ describe('seznam vydaných a zálohových faktur', { skip: PRESKOCIT }, () => {
     });
 
     test('Zpět z detailu vede na stránku a filtr seznamu', async () => {
-      const adresa = `${SEZNAM}?typ=zalohove&q=${r}&page=2`;
+      const adresa = `${ZALOHOVE}?q=${r}&page=2`;
       await page.goto(BASE + adresa, { waitUntil: 'networkidle0' });
       await page.goto(BASE + detail(zalohove[0]), { waitUntil: 'networkidle0' });
       assert.equal(await page.$eval('a[data-zpet]', a => a.getAttribute('href')), adresa);
+    });
+
+    test('stará záložka ?typ=zalohove: prohlížeč skončí na Zálohových fakturách, svítí jejich položka menu', async () => {
+      // Třetí stránka: předchozí test si zapamatoval druhou, Zpět níž tak ověří tuhle návštěvu.
+      const odpoved = await page.goto(`${BASE}${SEZNAM}?typ=zalohove&q=${r}&page=3`, { waitUntil: 'networkidle0' });
+      assert.equal(odpoved.status(), 200);
+      assert.equal(odpoved.request().redirectChain()[0]?.response()?.status(), 302);
+      assert.equal(page.url(), `${BASE}${ZALOHOVE}?q=${r}&page=3`);
+      // Otevřená je cesta Účetnictví → Faktury → Zálohové faktury, odkaz je vidět.
+      const odkaz = await page.$eval('.sidebar-nav a[aria-current="page"]', a => ({
+        href: a.getAttribute('href'), text: a.textContent, viditelny: getComputedStyle(a).visibility === 'visible' && a.getBoundingClientRect().height > 0,
+      }));
+      assert.deepEqual(odkaz, { href: ZALOHOVE, text: 'Zálohové faktury', viditelny: true });
+      // Zpět z detailu vede na novou adresu i se stránkou a filtrem.
+      await page.goto(BASE + detail(zalohove[0]), { waitUntil: 'networkidle0' });
+      assert.equal(await page.$eval('a[data-zpet]', a => a.getAttribute('href')), `${ZALOHOVE}?q=${r}&page=3`);
     });
 
     test('bez chyb JavaScriptu', () => {
