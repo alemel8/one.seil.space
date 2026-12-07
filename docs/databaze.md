@@ -135,13 +135,15 @@ Do migrace 022 uměl systém právě **jednu** přílohu na doklad (sloupce
 `attachment_path`/`_mime`/`_size` přímo na tabulce). Mzdový balíček od účetní
 jich má 4 až 17, proto vlastní tabulka.
 
-Vlastník se drží **výlučným obloukem**: vyplněný je právě jeden ze sedmi FK
+Vlastník se drží **výlučným obloukem**: vyplněný je právě jeden z osmi FK
 sloupců (`work_report_id`, `payroll_run_id`, `payroll_item_id`, `document_id`,
-`task_id`, `poptavka_id` od migrace 058, `pletarka_id` od migrace 065), což hlídá CHECK. Proti dvojici (typ, id) to má skutečné cizí klíče
+`task_id`, `poptavka_id` od migrace 058, `pletarka_id` od migrace 065,
+`nakupni_doklad_id` od migrace 068), což hlídá CHECK. Proti dvojici (typ, id) to má skutečné cizí klíče
 a kaskádu – smazaný mzdový list po sobě nenechá osiřelé soubory.
 Ukázky práce pletařky (`pletarka_id`, kategorie `ukazka`) stáhne přes
 `/doklady/priloha/:id` jen uživatel s právem `crm.pletarky`, i správce
-(`src/routes/documents.js`).
+(`src/routes/documents.js`). Přílohy nákupních dokladů (`nakupni_doklad_id`)
+stáhne jen ten, kdo má právo agendy podle druhu dokladu, i správce.
 
 Nový sloupec vlastníka potřebuje kromě `ATTACHMENT_OWNERS` i pravidlo stažení
 v `PRAVIDLA_STAZENI_PRILOHY` (`src/attachments.js`) a místo v SELECTu
@@ -396,6 +398,49 @@ Přístup: klíč `ucetnictvi.vydane-nabidky` převzal uložené hodnoty
 `ucetnictvi.poptavky` (`ON CONFLICT DO NOTHING`). Push jednou na objednávku
 a druh potíže po zaplacení: `notification_log` s `event_type`
 `nabidka_po_zaplaceni` a `event_key` `<objednávka>:<druh>`.
+
+---
+
+## Nákupní doklady
+
+Účetnictví → Poptávky → Vydané poptávky a Účetnictví → Nabídky → Přijaté
+nabídky (migrace 068, `src/nakupni-doklady.js`, popis v [moduly.md](moduly.md),
+sekce Nákup). Vlastní evidence, se zákaznickými poptávkami a nabídkami nesdílí
+tabulky.
+
+### `nakupni_doklady`
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `id` | TEXT PK | `generateId()` |
+| `druh` | TEXT | `vydana_poptavka` nebo `prijata_nabidka`; každý dotaz podle id ho filtruje |
+| `cislo` | TEXT UNIQUE | `VP26-0001` nebo `PN26-0001` z `dalsi_interni_cislo('VP' / 'PN', den)` |
+| `predchozi_id` | TEXT → nakupni_doklady, RESTRICT | Jen u nabídky: vydaná poptávka (CHECK); částečný UNIQUE = nejvýš jedna nabídka na poptávku. Poptávku s nabídkou smazat nejde |
+| `shop_id` | INT → shops, SET NULL | Pro který systém se nakupuje (prázdné = SEIL), jen filtr |
+| `crm_company_id`, `crm_contact_id` | TEXT → CRM, SET NULL | Dodavatel a kontaktní osoba |
+| `stav` | TEXT | CHECK podle druhu: poptávka `rozpracovana`, `odeslana`, `zodpovezena`, `zrusena`; nabídka `nova`, `schvalena`, `odmitnuta` |
+| `nazev`, `datum` | TEXT, DATE | Předmět a datum dokladu |
+| `odpoved_do`, `plati_do` | DATE | Termín odpovědi (poptávka), platnost (nabídka, jen upozornění) |
+| `cislo_dodavatele` | TEXT | Číslo nabídky u dodavatele |
+| `mena`, `ceny_s_dph` | TEXT, BOOL | Měna (CHECK tři velká písmena, aplikace nabízí CZK, EUR, USD), ceny řádků s DPH (výchozí ne) |
+| `text`, `poznamka` | TEXT | Co poptáváme / podmínky nabídky, interní poznámka |
+| `created_by`, `modified_by` | INT → users, SET NULL | Audit |
+
+Indexy: `(druh, created_at DESC, id DESC)`, `crm_company_id` (částečný).
+
+### `nakupni_doklady_polozky`
+`doklad_id` (CASCADE), `poradi`, `nazev`, `kod`, `pocet` NUMERIC(12,3) > 0,
+`jednotka`, `cena_za_jednotku` NUMERIC(14,2) (prázdná = bez ceny, u poptávky
+vždy), `poznamka`. Součty se počítají, neukládají. Uložení přepíše řádky celé.
+
+### `nakupni_doklady_udalosti`
+Historie: `druh` (`zalozen`, `uprava`, `stav`, `navazani`, `priloha`), `text`,
+`detail` JSONB, `created_by`, `created_at`.
+
+Přílohy: `attachments.nakupni_doklad_id` (CASCADE) s indexem
+`(nakupni_doklad_id, sort_order)`. Přístup: klíče `ucetnictvi.vydane-poptavky`
+a `ucetnictvi.prijate-nabidky` převzaly uložené hodnoty
+`ucetnictvi.prijate-faktury` (`ON CONFLICT DO NOTHING`).
 
 ---
 
