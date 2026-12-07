@@ -66,6 +66,8 @@ const CHYBY = {
   brzy: 'Nabídka se právě odesílá nebo odešla před chvílí. Zkontrolujte historii, než ji pošlete znovu.',
   odeslani: 'E-mail se nepodařilo odeslat. Důvod je v historii nabídky, zkuste to znovu.',
   bezEmailu: PREKAZKY_ODESLANI.email,
+  nizsi: 'Fakturu z nižší platby teď vystavit nejde: zálohová faktura není zaplacená, nebo faktura už existuje.',
+  nizsiPravo: 'Přijmout nižší platbu smí jen ten, kdo má přístup k Vydaným fakturám.',
 };
 
 // Chyby schválení (?error=schvaleni-<kód>): ukáže je karta Rozhodnutí
@@ -98,6 +100,7 @@ const ULOZENO = {
   zrusena: 'Nabídka zrušena.',
   odeslana: 'Nabídka odeslána zákazníkovi.',
   schvalena: 'Zákazník schválil, objednávka je vytvořená.',
+  faktura: 'Nižší platba přijata, faktura je vystavená a odeslaná zákazníkovi.',
   zaznamenana: 'Schválení zapsáno. Fakturu vystavte ručně ve Vydaných fakturách.',
   poUzavreni: 'E-mail odešel, ale nabídka se mezitím uzavřela, stav zůstal. Podrobnosti jsou v historii.',
 };
@@ -327,6 +330,22 @@ export default async function vydaneNabidkyRoutes(fastify) {
     }
     const vysledek = v.upozorneni.length ? `&vysledek=${v.upozorneni.join(',')}` : '';
     return reply.redirect(adresa(id, `saved=schvalena${vysledek}`) + '#rozhodnuti');
+  });
+
+  // ── Přijmout nižší platbu a vystavit fakturu ─────────────────
+  // Když platby nepokryly zálohovku, konečná faktura sama nevznikne
+  // (src/nabidky-po-zaplaceni.js). Obsluha s právem Vydané faktury ji tu
+  // vystaví z toho, co přišlo; jinak by ji vystavila sama doplatkem.
+  fastify.post('/ucetnictvi/vydane-nabidky/:id/prijmout-nizsi', async (request, reply) => {
+    const id = request.params.id;
+    if (!request.user.can('ucetnictvi.vydane-faktury')) return reply.redirect(adresa(id, 'error=nizsiPravo') + '#navazane');
+    const [n] = await sql`SELECT shop_order_id FROM nabidky WHERE id = ${id} AND stav = 'schvalena'`;
+    if (!n?.shop_order_id) return reply.redirect(adresa(id, 'error=nizsi') + '#navazane');
+    const { zpracujZaplaceneNabidky } = await import('../nabidky-po-zaplaceni.js');
+    const [v] = await zpracujZaplaceneNabidky(sql, request.log, { orderId: n.shop_order_id, prijmoutNizsi: true, uzivatelId: request.user.id });
+    if (v?.vysledek !== 'vystavena') return reply.redirect(adresa(id, 'error=nizsi') + '#navazane');
+    request.log.info({ nabidka: id, orderId: n.shop_order_id, userId: request.user.id }, 'nižší platba přijata, faktura vystavena');
+    return reply.redirect(adresa(id, 'saved=faktura') + '#navazane');
   });
 
   // ── Zákazník odmítl / Zrušit ─────────────────────────────────

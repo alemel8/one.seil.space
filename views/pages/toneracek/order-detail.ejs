@@ -311,7 +311,12 @@
         <% } %>
 
         <% if (isTransfer && proformaPaid && order.status !== 'Vyřízena' && !invoice) { %>
+          <% if (locals.zNabidky) { %>
+          <%# Objednávka z nabídky: faktura po zaplacení, src/nabidky-po-zaplaceni.js %>
+          <div class="hlaska hlaska-varovani" style="padding:10px 12px;font-size:12px;margin-bottom:0;" data-faktura-po-zaplaceni>💰 Zálohová faktura je uhrazena, ale konečná faktura zatím nevznikla. Důvod (třeba nižší platba) je na nabídce v kartě Navázané doklady.</div>
+          <% } else { %>
           <div class="hlaska hlaska-ok" style="padding:10px 12px;font-size:12px;margin-bottom:0;">💰 Zálohová faktura je uhrazena. Po přepnutí stavu objednávky na <strong>Vyřízena</strong> se automaticky vystaví a odešle běžná faktura.</div>
+          <% } %>
         <% } %>
 
         <% if (isTransfer && !proforma && !invoice) { %>
@@ -321,7 +326,11 @@
             <button type="submit" class="btn btn-primary" style="width:100%;">Vystavit zálohovou fakturu</button>
           </form>
         <% } else if (isTransfer && proforma && !proformaPaid && !invoice) { %>
+          <% if (locals.zNabidky) { %>
+          <p style="font-size:12px;color:var(--text-muted);margin-bottom:0;" data-faktura-po-zaplaceni>Objednávka je ze schválené nabídky: hned po zaplacení zálohové faktury se vystaví a zákazníkovi odešle konečná faktura s datem plnění v den platby. Do skladu objednávka půjde až potom.</p>
+          <% } else { %>
           <p style="font-size:12px;color:var(--text-muted);margin-bottom:0;">Po přijetí platby (párování s bankovní transakcí) bude možné objednávku vyřídit a vystavit běžnou fakturu.</p>
+          <% } %>
           <%# Připomínka platby převodem, src/pripominka-platby.js %>
           <% if (typeof pripominka !== 'undefined' && pripominka) { %>
           <p style="font-size:12px;color:<%= pripominka.ton === 'neutral' ? 'var(--text-muted)' : `var(--ton-${pripominka.ton}-text)` %>;margin:8px 0 0;" data-pripominka-platby><%= pripominka.text %></p>

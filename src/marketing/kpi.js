@@ -9,8 +9,8 @@
  *   s 21 % DPH (toneracek.js:496-501); tržby se v marketingu srovnávají
  *   s náklady bez DPH, takže i ony jsou bez DPH. Dělí se až součet, ne každá
  *   objednávka zvlášť (haléře by se nasčítaly).
- * - **Den** objednávky = pražský den `created_at` (vzor podminkaKExpedici,
- *   src/expedice.js:299-311): `created_at >= (od::date::timestamp AT TIME
+ * - **Den** objednávky = pražský den `created_at` (vzor `podminka`
+ *   v src/expedice.js): `created_at >= (od::date::timestamp AT TIME
  *   ZONE 'Europe/Prague')`, horní mez obdobně s `do + 1`. Rozsah na
  *   `created_at` využije index.
  * - **Stavy**: počítá se všechno kromě `Stornována` a `Platba se nezdařila`.
@@ -68,7 +68,7 @@ export function bezDph(sDph) {
  * sleva za registraci) – do tržeb za zboží ani do marže nepatří.
  *
  * sjednotit s expedice.js: kopie `PSEUDO_SKU` a `jePseudoPolozka`
- * (src/expedice.js:59,96-98). Import odtamtud by do čistého modulu i do
+ * (src/expedice.js). Import odtamtud by do čistého modulu i do
  * jeho testu přitáhl db.js, email.js a push.js (nativní better-sqlite3,
  * čtvrt vteřiny při startu a pád testu na stroji bez sestaveného modulu);
  * až bude seznam v samostatném modulu, vzít ho odtamtud. Test hlídá, že se
@@ -476,9 +476,11 @@ export function podminkaObdobi(sql, od, do_) {
  * při převzetí. Očekává aliasy `o` (shop_orders) a `p` (poslední zálohovka).
  *
  * sjednotit s expedice.js: řádek se stavy i tři větve platby jsou doslovná
- * kopie z `podminkaKExpedici` (src/expedice.js:306-311) – expedice.js právě
- * upravuje jiný agent; až bude mít `podminkaZaplaceno(sql)`, vzít ji
- * odtamtud. Stavy jsou v kopii schválně: stornovaná objednávka kartou
+ * kopie z `podminka` v src/expedice.js; až tam bude samostatná
+ * `podminkaZaplaceno(sql)`, vzít ji odtamtud. Doplněk expedice pro převod
+ * ze schválené nabídky (do skladu až s `nabidky.zaplaceno_at`) se sem
+ * schválně nekopíruje: peníze přišly, objednávka je zaplacená, i když
+ * nepokryly celou zálohovku. Stavy jsou v kopii schválně: stornovaná objednávka kartou
  * s číslem zásilky ani „Čeká na platbu“ nesmí vyjít jako zaplacená, ať se
  * výraz použije v kterémkoli dotazu. COALESCE kvůli převodu bez zálohovky:
  * `p.status` je z LEFT JOIN NULL a `NULL = 'Zaplacena'` by dalo NULL místo

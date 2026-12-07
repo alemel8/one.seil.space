@@ -500,7 +500,7 @@ describe('SQL pomocníci', () => {
   test('podmínka zaplaceno: doslovná kopie pravidel z expedice.js i se stavy, vždy TRUE/FALSE (sjednotit s expedice.js)', () => {
     const db = falesnaDatabaze();
     const text = podminkaZaplaceno(db.sql).text.replace(/\s+/g, ' ').trim();
-    // Kopie z podminkaKExpedici (src/expedice.js:306-311): řádek se stavy a tři větve platby.
+    // Kopie z `podminka` v src/expedice.js: řádek se stavy a tři větve platby.
     for (const pravidlo of [
       "o.status NOT IN ('Stornována', 'Čeká na platbu', 'Platba se nezdařila')",
       "(o.payment_method = 'Platba kartou' AND (o.status IN ('Zaplaceno', 'Vyřízena') OR o.tracking_number <> ''))",

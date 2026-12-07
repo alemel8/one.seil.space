@@ -119,6 +119,7 @@ export async function najdiKPripomenuti(sql, { now = new Date(), shopId = null }
   return sql`
     SELECT i.id, i.number, i.total_amount, i.currency, i.issue_date,
            o.id AS order_id, o.order_number, o.email,
+           EXISTS (SELECT 1 FROM nabidky n WHERE n.shop_order_id = o.id) AS z_nabidky,
            EXISTS (
              SELECT 1 FROM fio_stahovani f
              JOIN accounting_bank_accounts a ON a.id = f.bank_account_id
@@ -161,6 +162,9 @@ export async function pripravPripominku(sql, proformaId) {
   if (!order) throw new Error(`Zálohová faktura ${proforma.number} nemá objednávku`);
 
   const items = await sql`SELECT name, quantity, price FROM shop_order_items WHERE order_id = ${order.id} ORDER BY id`;
+  // Objednávka ze schválené nabídky (zakázka na míru): jiná věta o tom, co
+  // bude po platbě (rozhodnutí majitele ze 7. 12. 2026).
+  const [zNabidky] = await sql`SELECT 1 FROM nabidky WHERE shop_order_id = ${order.id} LIMIT 1`;
   const invoiceItems = await sql`SELECT * FROM accounting_invoice_items WHERE invoice_id = ${proforma.id} ORDER BY id`;
   const [issuer] = await sql`SELECT * FROM company_settings LIMIT 1`;
   const brand = await brandForShopId(order.shop_id);
@@ -174,7 +178,7 @@ export async function pripravPripominku(sql, proformaId) {
   });
 
   return {
-    brand, issuer: issuer || {}, order, items, proforma, email: order.email, pdfBuffer,
+    brand, issuer: issuer || {}, order, items, proforma, email: order.email, pdfBuffer, zNabidky: Boolean(zNabidky),
     paymentDetails: {
       bankAccount: issuer?.bank_account || '',
       iban: issuer?.iban || '',

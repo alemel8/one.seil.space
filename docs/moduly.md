@@ -258,7 +258,9 @@ při změně čísla nebo dodavatele, aby dvojice vzniklá dřív nezablokovala 
 ### Faktura k objednávce e-shopu
 
 Vzniká přepnutím objednávky na „Vyřízena" (nebo záchrannou akcí
-`POST /ucetnictvi/objednavky/:id/generovat-fakturu`) v `generateInvoiceForOrder()`. Stav, den úhrady a DUZP (`taxable_date`) určuje
+`POST /ucetnictvi/objednavky/:id/generovat-fakturu`) v `generateInvoiceForOrder()`.
+Objednávka ze schválené nabídky ji dostane už po zaplacení zálohovky (viz
+*Přijaté poptávky → Konečná faktura hned po zaplacení zálohovky*). Stav, den úhrady a DUZP (`taxable_date`) určuje
 `uhradaFakturyObjednavky()` v `src/danovy-doklad.js`:
 
 | Platba | Stav | `paid_date` = `taxable_date` |
@@ -1040,6 +1042,52 @@ Nabídka bez e-shopu (SEIL) a nabídka neaktivního e-shopu se jen zaznamená
 lhůty mazání, fakturu obsluha vystaví ručně. E-shop u objednávky z nabídky
 neodepíše sklad a nepošle potvrzení.
 
+**Konečná faktura hned po zaplacení zálohovky** (`src/nabidky-po-zaplaceni.js`,
+`vystavFakturuPoZaplaceni` v `src/vyrizeni-objednavky.js`; rozhodnutí majitele
+kvůli 15denní lhůtě daňového dokladu při dlouhé výrobě): jen objednávky, na které
+ukazuje schválená nabídka (`nabidky.shop_order_id`). Ostatní objednávky e-shopů
+fakturuje dál vyřízení. Vstup `zpracujZaplaceneNabidky` vybere schválené nabídky
+bez `zaplaceno_at`, jejichž poslední zálohovka je Zaplacena, a u každé pod zámkem
+objednávky (`podZamkemObjednavky`, týž jako vyřízení a ruční „Vystavit fakturu“)
+vše ověří znovu:
+
+- vydaná faktura už existuje (vystavil ji člověk): jen `zaplaceno_at` a událost;
+- příchozí pohyby spárované k zálohovce v její měně (`pokrytiZalohove`) pokryjí
+  částku s rozdílem nejvýš 1 Kč, nebo zálohovka nemá žádný pohyb (ruční stav
+  Zaplacena = rozhodnutí obsluhy): `generateInvoiceForOrder` se zálohovkou,
+  DUZP i den úhrady = `paid_date` zálohovky, `zaplaceno_at` v téže transakci;
+- jinak nic: do historie nabídky jde, kolik přišlo a kolik chybí, a obsluha
+  dostane push. Doplatek spárovaný později fakturu dokončí, „Přijmout nižší
+  platbu a vystavit fakturu“ (`POST /ucetnictvi/vydane-nabidky/:id/prijmout-nizsi`,
+  právo Vydané faktury) ji vystaví hned.
+
+E-mail s fakturou jde až po commitu (`odesliFakturuZakaznikovi` s předmětem
+„Děkujeme za platbu objednávky #…“ a úvodem o přijaté platbě) a zapíše se do
+`invoice_emails` jako každé odeslání faktury, i to z vyřízení. `zaplaceno_at` se
+nastaví jednou a nemaže: smazaná automatická faktura sama znovu nevznikne,
+novou vystaví člověk. Spouští se vždy po commitu párování, nikdy v jeho
+transakci: konec každého `stahniZFio` pro všechny objednávky (záchranná síť
+i pro zálohovku zaplacenou skriptem CSV), webhook banky, ruční spárování a ruční
+stav Zaplacena (formulář stavu u takové zálohovky předem řekne, že datum úhrady
+bude datem plnění faktury). Chyba párování nezastaví: důvod jde do historie
+nabídky, jen když se změnil text, a obsluha dostane jeden push na objednávku
+a druh potíže (`notification_log`, `nabidka_po_zaplaceni`). Selže-li jen e-mail,
+faktura zůstane a jde poslat z detailu.
+
+Na to navazuje:
+
+- **Expedice** pošle převod z nabídky do skladu až se `zaplaceno_at`
+  (`podminka` v `src/expedice.js`), nedoplacenou objednávku sloupec Sklad
+  ukáže jako nezaplacenou. Marketing ji za zaplacenou počítá dál, peníze přišly.
+- **Sledování zásilek** (`src/sledovani-zasilek.js`) jinak objednávku
+  s vydanou fakturou vynechá (bere ji jako zásah člověka). Objednávku z nabídky
+  sleduje i s fakturou: když Zásilkovna balík od skladu převezme, vyřízení
+  fakturu najde a jen přepne stav, druhou nevystaví a e-mail nepošle.
+- **Detail objednávky** u objednávky z nabídky říká, že faktura vzniká po
+  zaplacení zálohovky, ne po vyřízení.
+- **Připomínka platby** k zálohovce z nabídky píše „Jakmile platba dorazí,
+  pustíme se do vaší zakázky.“ místo věty o přípravě k odeslání.
+
 **Přílohy**: kategorie Předloha, Podklad, Ostatní, soubory s náhodnou částí jména;
 otevírají se jen přes `/doklady/priloha/:id`, a to s právem `ucetnictvi.poptavky`
 (jinak 403, i pro správce bez toho práva). Z API a z převzetí z Airtable se ukládají
@@ -1325,6 +1373,8 @@ společného: to je kopie zákaznické pošty.
   jedině zálohová faktura ve stavu „Zaplacena" – tracking u převodu nic
   neznamená, protože e-shop podá balík i nezaplacené objednávce, když zákazník
   po neúspěšné kartě přepne na převod. Dobírka jde vždy, balík má od založení.
+  Převod ze schválené nabídky čeká navíc na `nabidky.zaplaceno_at`
+  (konečná faktura po zaplacení), nedoplacený do skladu nejde.
 - **Jeden běh na e-shop a pražský den hlídá unikátní index, ne cooldown.**
   Druhý index dovolí nejvýš jeden rozběhnutý běh, takže se automat a ruční
   spuštění nikdy nepotkají.

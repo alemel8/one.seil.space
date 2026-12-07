@@ -164,6 +164,12 @@ export default async function accountingRoutes(fastify) {
       await pripojPohybKZaplaceneFakture(sql, { docId, txId });
       // Den úhrady = den pohybu na účtu, viz zaplatDokladPohybem()
       await zaplatDokladPohybem(sql, { docId, txId });
+      // Zálohovka objednávky z nabídky: hned konečná faktura (po commitu párování).
+      const [zalohova] = await sql`SELECT order_id FROM accounting_invoices WHERE id = ${docId} AND type = 'proforma' AND order_id IS NOT NULL`;
+      if (zalohova) {
+        const { poZaplaceniBezChyby } = await import('../nabidky-po-zaplaceni.js');
+        await poZaplaceniBezChyby(sql, request.log, { orderId: zalohova.order_id, uzivatelId: request.user.id });
+      }
     }
     return reply.redirect(navrat);
   });
@@ -213,6 +219,11 @@ export default async function accountingRoutes(fastify) {
       zprava:         rec.message || rec.userDescription || rec.description || '',
     }));
     const { imported, skipped, matched } = await ulozPohyby(sql, { bankAccountId, pohyby });
+    // Zaplacené zálohovky objednávek z nabídek: konečná faktura (po commitu párování).
+    if (matched) {
+      const { poZaplaceniBezChyby } = await import('../nabidky-po-zaplaceni.js');
+      await poZaplaceniBezChyby(sql, request.log);
+    }
 
     return reply.send({ ok: true, imported, skipped, matched });
   });

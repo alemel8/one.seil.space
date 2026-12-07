@@ -27,8 +27,11 @@ const PRAZSKY_CAS = new Intl.DateTimeFormat('cs-CZ', {
 /**
  * Co o objednávce ví sledování zásilek (src/sledovani-zasilek.js), řečí
  * detailu. `ceka` = automat ji vyřídí sám, až Zásilkovna převezme balík.
+ * Stejné pravidlo jako najdiSledovaneZasilky(): faktura u nevyřízené
+ * objednávky automat zastaví, kromě objednávky z nabídky, která fakturu
+ * dostává už po zaplacení zálohovky.
  */
-function sledovaniZasilky(order, { maFakturu, now = new Date() }) {
+function sledovaniZasilky(order, { maFakturu, zNabidky = false, now = new Date() }) {
   const sledovanaDo = order.warehouse_sent_at
     ? new Date(order.warehouse_sent_at).getTime() + SLEDOVAT_DNI * 86_400_000
     : 0;
@@ -36,7 +39,7 @@ function sledovaniZasilky(order, { maFakturu, now = new Date() }) {
     stav: order.packet_status ? popisStavuZasilky(order.packet_status, order.packet_status_text) : '',
     kdy: order.packet_status_at ? PRAZSKY_CAS.format(new Date(order.packet_status_at)) : '',
     prevzato: jePrevzataDopravcem({ codeText: order.packet_status }),
-    ceka: Boolean(order.warehouse_sent_at && order.tracking_number) && !maFakturu && !order.auto_fulfilled_at
+    ceka: Boolean(order.warehouse_sent_at && order.tracking_number) && (!maFakturu || zNabidky) && !order.auto_fulfilled_at
       && !['Vyřízena', 'Stornována'].includes(order.status) && now.getTime() < sledovanaDo,
     vyrizenoAutomaticky: order.auto_fulfilled_at ? PRAZSKY_CAS.format(new Date(order.auto_fulfilled_at)) : '',
     chyba: order.auto_fulfill_error || '',
@@ -986,6 +989,10 @@ export default async function toneracekRoutes(fastify) {
     const items        = await sql`SELECT * FROM shop_order_items WHERE order_id = ${order.id} ORDER BY id`;
     const [invoice]    = await sql`SELECT id, number FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'issued' LIMIT 1`;
     const [proforma]   = await sql`SELECT id, number, status, issue_date FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'proforma' LIMIT 1`;
+    // Objednávka ze schválené nabídky: konečná faktura vzniká po zaplacení
+    // zálohovky, ne po vyřízení (src/nabidky-po-zaplaceni.js). Jen příznak,
+    // číslo nabídky a odkaz ukazuje karta řetězu podle práv.
+    const [zNabidky]   = await sql`SELECT zaplaceno_at FROM nabidky WHERE shop_order_id = ${order.id} LIMIT 1`;
     // Připomínka platby převodem (src/pripominka-platby.js): poslední pokus
     // z historie zálohovky, jinak den, kdy odejde sama.
     const [pripominka] = proforma
@@ -1032,7 +1039,8 @@ export default async function toneracekRoutes(fastify) {
       sentBy: sentBy ? `${sentBy.first_name} ${sentBy.last_name}`.trim() : null,
       rucneOdeslano: Boolean(order.warehouse_sent_by) || beh?.kind === 'rucni',
       expedice: expedice || null, kadence: kadenceProUi(shop),
-      sledovani: sledovaniZasilky(order, { maFakturu: Boolean(invoice) }),
+      sledovani: sledovaniZasilky(order, { maFakturu: Boolean(invoice), zNabidky: Boolean(zNabidky) }),
+      zNabidky: zNabidky || null,
       zPoptavky: zPoptavky || null, prevod, VYSLEDKY_PREVODU,
     }, { layout: 'layouts/base.ejs' });
   });

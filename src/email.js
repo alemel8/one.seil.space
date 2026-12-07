@@ -375,9 +375,10 @@ export function castkaProZakaznika(amount, currency) {
  * Předmět a HTML připomínky, bez odeslání: sdílí je odeslání
  * (sendPaymentReminderEmail) a náhled (scripts/nahled-pripominky-platby.js).
  * `items` jsou řádky shop_order_items (název, množství, cena za kus),
- * `paymentDetails` tytéž údaje, jaké nese zálohovka.
+ * `paymentDetails` tytéž údaje, jaké nese zálohovka. `zNabidky` (objednávka
+ * ze schválené nabídky, zakázka na míru) mění větu o tom, co bude po platbě.
  */
-export function pripominkaPlatby({ brand, issuer, order, items = [], proforma, paymentDetails }) {
+export function pripominkaPlatby({ brand, issuer, order, items = [], proforma, paymentDetails, zNabidky = false }) {
   const subject = `Připomínka platby k objednávce #${order.order_number}`;
   const mena = proforma.currency || order.currency;
 
@@ -421,7 +422,7 @@ export function pripominkaPlatby({ brand, issuer, order, items = [], proforma, p
         <p style="font-size:15px;color:#334155;margin:0 0 16px">Dobrý den,</p>
         <p style="font-size:14px;color:#475569;line-height:1.6;margin:0 0 20px">
           děkujeme za vaši objednávku č. <strong>${esc(order.order_number)}</strong>. Platba převodem nám k ní zatím nedorazila,
-          proto vám posíláme platební údaje ještě jednou. Jakmile peníze přijdou, objednávku vám připravíme k odeslání.
+          proto vám posíláme platební údaje ještě jednou. ${zNabidky ? 'Jakmile platba dorazí, pustíme se do vaší zakázky.' : 'Jakmile peníze přijdou, objednávku vám připravíme k odeslání.'}
         </p>
         <div style="background:#f4f4f5;border-radius:10px;padding:16px 20px;margin-bottom:20px">
           ${sectionLabel('Vaše objednávka')}

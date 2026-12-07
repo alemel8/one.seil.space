@@ -14,8 +14,12 @@
  * SLEDOVAT_DNI dnech, ještě nejsou vyřízené ani stornované, mají číslo
  * zásilky a nemají vydanou fakturu. Faktura u nevyřízené objednávky znamená,
  * že na ni sáhl člověk (záchranné „Vystavit fakturu“, vrácení stavu
- * z „Vyřízena“), a automat mu do toho nemluví. Stejně tak objednávka, kterou
- * automat už jednou vyřídil (`auto_fulfilled_at`) a člověk ji vrátil zpátky.
+ * z „Vyřízena“), a automat mu do toho nemluví. Výjimkou je objednávka ze
+ * schválené nabídky: ta fakturu dostává už po zaplacení zálohovky
+ * (src/nabidky-po-zaplaceni.js), takže se sleduje i s ní a vyřízení pak jen
+ * přepne stav (druhou fakturu nevystaví, e-mail nepošle, o balík nežádá).
+ * Stejně tak objednávka, kterou automat už jednou vyřídil
+ * (`auto_fulfilled_at`) a člověk ji vrátil zpátky.
  *
  * Jednu zásilku se ptá nejvýš jednou za INTERVAL_KONTROLY_MIN minut. Sklad
  * předává balíky jednou dvakrát denně, takže zákazník dostane e-mail do půl
@@ -66,9 +70,10 @@ export async function najdiSledovaneZasilky(sql, { now = new Date(), davka = DAV
       AND o.packet_status <> ALL(${STAVY_KONECNE}::text[])
       AND (o.packet_checked_at IS NULL
            OR o.packet_checked_at <= ${now}::timestamptz - make_interval(mins => ${INTERVAL_KONTROLY_MIN}))
-      AND NOT EXISTS (
-        SELECT 1 FROM accounting_invoices i WHERE i.order_id = o.id AND i.type = 'issued'
-      )
+      AND (NOT EXISTS (
+             SELECT 1 FROM accounting_invoices i WHERE i.order_id = o.id AND i.type = 'issued'
+           )
+           OR EXISTS (SELECT 1 FROM nabidky n WHERE n.shop_order_id = o.id))
     ORDER BY o.packet_checked_at NULLS FIRST, o.warehouse_sent_at
     LIMIT ${davka}`;
 }

@@ -304,7 +304,7 @@ let bezi = false;
  * skipped, matched } | { otisk, chyba } | { otisk, preskoceno }] }, nebo
  * { bezi: true }, když stahování už běží.
  */
-export async function stahniZFio(sql = getDb(), { tokeny = tokenyFio(), now = new Date(), fetchImpl = fetch, log } = {}) {
+export async function stahniZFio(sql = getDb(), { tokeny = tokenyFio(), now = new Date(), fetchImpl = fetch, log, poZaplaceni = {} } = {}) {
   if (bezi) return { bezi: true, vysledky: [] };
   bezi = true;
   try {
@@ -318,7 +318,12 @@ export async function stahniZFio(sql = getDb(), { tokeny = tokenyFio(), now = ne
     } catch (err) {
       log?.error?.({ chyba: bezTokenu(err?.message, tokeny) }, 'Fio: dodatečné párování selhalo');
     }
-    return { vysledky, dodatecne };
+    // Zaplacené zálohovky objednávek z nabídek: konečná faktura. Pro všechny
+    // objednávky, ať se zálohovka zaplatila jakkoli (i skriptem CSV výpisů).
+    // Chyba nezastaví stahování, jde jen do logu a historie nabídky.
+    const { poZaplaceniBezChyby } = await import('./nabidky-po-zaplaceni.js');
+    const faktury = await poZaplaceniBezChyby(sql, log, { now, ...poZaplaceni });
+    return { vysledky, dodatecne, faktury };
   } finally {
     bezi = false;
   }

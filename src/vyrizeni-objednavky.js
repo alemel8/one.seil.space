@@ -7,6 +7,11 @@
  * - sledování zásilek (src/sledovani-zasilek.js), když Zásilkovna hlásí, že
  *   balík převzala.
  *
+ * Objednávka ze schválené nabídky dostane fakturu dřív, hned po zaplacení
+ * zálohovky (vystavFakturuPoZaplaceni níž, volá ji src/nabidky-po-zaplaceni.js):
+ * u dlouhé výroby by jinak uplynula 15denní lhůta daňového dokladu. Vyřízení
+ * pak fakturu najde a jen přepne stav, druhou nevystaví a e-mail nepošle.
+ *
  * ## Zámek
  *
  * Oba můžou přijít naráz: obsluha klikne ve chvíli, kdy tik zrovna vyřizuje
@@ -28,6 +33,8 @@
 import { brandForShopId } from './brand.js';
 import { pozadejEshopOPodaniBaliku } from './expedice.js';
 import { zobrazeniUhrady } from './danovy-doklad.js';
+import { ceskeDatum } from './prazsky-cas.js';
+import { zapisUdalostNabidky } from './nabidky.js';
 
 /** První klíč dvouklíčového advisory locku – jmenný prostor „vyřízení objednávky“. */
 const ZAMEK_VYRIZENI = 52_001;
@@ -45,16 +52,24 @@ export const VYRIZENA = 'Vyřízena';
 export async function podZamkemObjednavky(sql, orderId, fn) {
   return sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(${ZAMEK_VYRIZENI}, hashtext(${String(orderId)}))`;
-    return fn();
+    // `tx` dostane `fn`, které chce zápisy v téže transakci jako zámek
+    // (faktura po zaplacení a zaplaceno_at naráz).
+    return fn(tx);
   });
 }
 
 /**
  * Výchozí doručení faktury: PDF a e-mail „vyřízena a předána dopravci“.
  * Text e-mailu je tentýž, jaký dřív posílalo přepnutí stavu v routách.
+ * Faktura po zaplacení zálohovky posílá vlastní `predmet` a `uvod`
+ * a bez sledovacího čísla (balík ještě neodešel).
+ *
+ * Každý pokus se zapíše do invoice_emails jako tlačítko na detailu faktury:
+ * detail ukáže, že zákazník fakturu dostal, a smazání faktury pak její
+ * číslo do řady nevrátí. Chyba e-mailu se zapíše a vyhodí dál.
  */
-export async function odesliFakturuZakaznikovi(sql, order, invoice) {
-  const { calcVatSummary } = await import('./routes/invoices.js');
+export async function odesliFakturuZakaznikovi(sql, order, invoice, { predmet = null, uvod = null, sledovani = true } = {}) {
+  const { calcVatSummary, logInvoiceEmail } = await import('./routes/invoices.js');
   const { renderInvoicePdf } = await import('./pdf.js');
   const { sendInvoiceEmail } = await import('./email.js');
 
@@ -87,13 +102,118 @@ export async function odesliFakturuZakaznikovi(sql, order, invoice) {
   // je to jedna zpráva, ne dvě varianty. Sledovací číslo tu bývá
   // (e-shop ho pošle hned po podání zásilky), ale když chybí,
   // zbytek e-mailu dává smysl i bez něj.
-  await sendInvoiceEmail({
-    invoice, issuer, brand, email: order.email, pdfBuffer,
-    paid: uhrada.zaplaceno, paymentMethod: order.payment_method,
-    trackingNumber: order.tracking_number || undefined,
-    subject: `Objednávka #${order.order_number} vyřízena a předána dopravci`,
-    intro: `Vaše objednávka č. <strong>${order.order_number}</strong> byla vyřízena a předána dopravci.<br>V příloze naleznete fakturu${order.tracking_number ? ', níže sledovací číslo zásilky' : ''}.${uhrada.dobirka ? '<br>Částku zaplatíte při převzetí zásilky.' : ''}`,
+  const tracking = sledovani ? order.tracking_number || '' : '';
+  const subject = predmet ?? `Objednávka #${order.order_number} vyřízena a předána dopravci`;
+  try {
+    await sendInvoiceEmail({
+      invoice, issuer, brand, email: order.email, pdfBuffer,
+      paid: uhrada.zaplaceno, paymentMethod: order.payment_method,
+      trackingNumber: tracking || undefined,
+      subject,
+      intro: uvod ?? `Vaše objednávka č. <strong>${order.order_number}</strong> byla vyřízena a předána dopravci.<br>V příloze naleznete fakturu${tracking ? ', níže sledovací číslo zásilky' : ''}.${uhrada.dobirka ? '<br>Částku zaplatíte při převzetí zásilky.' : ''}`,
+    });
+  } catch (err) {
+    await logInvoiceEmail(sql, { invoiceId: invoice.id, kind: 'faktura', email: order.email, subject, status: 'chyba', error: err.message })
+      .catch(() => {});
+    throw err;
+  }
+  await logInvoiceEmail(sql, { invoiceId: invoice.id, kind: 'faktura', email: order.email, subject, status: 'odeslano' });
+}
+
+/**
+ * Kolik ze zálohovky pokryly platby: součet příchozích pohybů spárovaných
+ * k ní v její měně (pohyb v jiné měně se nepočítá). Doplatek spárovaný ručně
+ * se tak započítá. Zálohovka Zaplacena bez jediného pohybu (ruční stav) je
+ * rozhodnutí obsluhy a bere se jako celá částka. Rozdíl do 1 Kč je pokrytý.
+ */
+export async function pokrytiZalohove(sql, proforma) {
+  const mena = proforma.currency || 'CZK';
+  const [r] = await sql`
+    SELECT COUNT(*)::int AS pohybu,
+           COALESCE(SUM(amount) FILTER (WHERE currency = ${mena}), 0) AS zaplaceno
+      FROM accounting_bank_transactions
+     WHERE matched_invoice_id = ${proforma.id} AND type = 'credit'
+  `;
+  const castka = Number(proforma.total_amount);
+  if (!r.pohybu) return { pokryto: true, zaplaceno: castka, castka, bezPohybu: true };
+  const zaplaceno = Number(r.zaplaceno);
+  return { pokryto: zaplaceno >= castka - 1, zaplaceno, castka, bezPohybu: false };
+}
+
+const kc = (n) => `${Number(n || 0).toLocaleString('cs-CZ')} Kč`;
+
+/**
+ * Konečná faktura k objednávce ze schválené nabídky hned po zaplacení
+ * zálohovky (rozhodnutí majitele z 6. 12. 2026). Vrací:
+ *
+ * - `{ vysledek: 'vystavena', faktura, email, chyba }`: faktura vznikla,
+ *   `email` je 'odeslan' | 'chyba' | 'bez-adresy';
+ * - `{ vysledek: 'existovala', faktura }`: fakturu vystavil člověk dřív,
+ *   jen se zapsalo zaplaceno_at;
+ * - `{ vysledek: 'nizsi', zaplaceno, castka }`: platby nepokryly zálohovku,
+ *   faktura nevznikla (přijmout nižší platbu jde s `prijmoutNizsi`);
+ * - `{ vysledek: 'nezaplaceno' | 'hotovo' | 'neni' }`: není co dělat.
+ *
+ * Pod zámkem objednávky (týž jako vyřízení a ruční „Vystavit fakturu“) se
+ * vše znovu ověří a faktura i `nabidky.zaplaceno_at` se zapíšou v jedné
+ * transakci; e-mail až po commitu. zaplaceno_at se nastaví jednou a nemaže:
+ * smazaná faktura proto sama znovu nevznikne, novou vystaví člověk. DUZP
+ * i den úhrady je `paid_date` zálohovky (uhradaFakturyObjednavky), tedy den
+ * pohybu na účtu.
+ */
+export async function vystavFakturuPoZaplaceni(sql, log, {
+  orderId, prijmoutNizsi = false, uzivatelId = null, now = new Date(), odesliFakturu = odesliFakturuZakaznikovi,
+} = {}) {
+  const v = await podZamkemObjednavky(sql, orderId, async (tx) => {
+    const [n] = await tx`SELECT id, cislo, stav, zaplaceno_at FROM nabidky WHERE shop_order_id = ${orderId}`;
+    if (!n || n.stav !== 'schvalena') return { vysledek: 'neni' };
+    if (n.zaplaceno_at) return { vysledek: 'hotovo', nabidka: n };
+    const [order] = await tx`SELECT * FROM shop_orders WHERE id = ${orderId}`;
+    if (!order) return { vysledek: 'neni' };
+    const [proforma] = await tx`
+      SELECT * FROM accounting_invoices
+       WHERE order_id = ${orderId} AND type = 'proforma' AND status <> 'Storno'
+       ORDER BY created_at DESC, id DESC LIMIT 1`;
+    if (!proforma || proforma.status !== 'Zaplacena') return { vysledek: 'nezaplaceno', nabidka: n, order };
+
+    const [existujici] = await tx`SELECT * FROM accounting_invoices WHERE order_id = ${orderId} AND type = 'issued' LIMIT 1`;
+    if (existujici) {
+      await tx`UPDATE nabidky SET zaplaceno_at = NOW() WHERE id = ${n.id}`;
+      await zapisUdalostNabidky(tx, n.id, 'platba',
+        `Zálohová faktura ${proforma.number} je zaplacená. Faktura ${existujici.number} už byla vystavená dřív, nová nevznikla.`,
+        { proformaId: proforma.id, fakturaId: existujici.id }, uzivatelId);
+      return { vysledek: 'existovala', nabidka: n, order, faktura: existujici };
+    }
+
+    const pokryti = await pokrytiZalohove(tx, proforma);
+    if (!pokryti.pokryto && !prijmoutNizsi) return { vysledek: 'nizsi', nabidka: n, order, proforma, ...pokryti };
+
+    const { generateInvoiceForOrder } = await import('./routes/invoices.js');
+    const faktura = await generateInvoiceForOrder(tx, order, { fromProforma: proforma, now });
+    await tx`UPDATE nabidky SET zaplaceno_at = NOW() WHERE id = ${n.id}`;
+    const nizsi = !pokryti.pokryto ? ` Obsluha přijala nižší platbu ${kc(pokryti.zaplaceno)} z ${kc(pokryti.castka)}.` : '';
+    await zapisUdalostNabidky(tx, n.id, 'platba',
+      `Zálohová faktura ${proforma.number} zaplacena, vystavena faktura ${faktura.number} s datem plnění ${ceskeDatum(faktura.taxable_date)}.${nizsi}`,
+      { proformaId: proforma.id, fakturaId: faktura.id, zaplaceno: pokryti.zaplaceno, castka: pokryti.castka, prijmoutNizsi: !pokryti.pokryto },
+      uzivatelId);
+    return { vysledek: 'vystavena', nabidka: n, order, faktura, proforma };
   });
+  if (v.vysledek !== 'vystavena') return v;
+
+  const { order, faktura } = v;
+  log?.info?.({ orderId, invoiceId: faktura.id, number: faktura.number }, 'Faktura po zaplacení zálohovky vystavena');
+  if (!order.email) return { ...v, email: 'bez-adresy', chyba: '' };
+  try {
+    await odesliFakturu(sql, order, faktura, {
+      predmet: `Děkujeme za platbu objednávky #${order.order_number}`,
+      uvod: `Platbu za objednávku č. <strong>${order.order_number}</strong> jsme přijali, v příloze je faktura.`,
+      sledovani: false,
+    });
+    return { ...v, email: 'odeslan', chyba: '' };
+  } catch (err) {
+    log?.error?.({ err, orderId }, 'E-mail s fakturou po zaplacení neodešel');
+    return { ...v, email: 'chyba', chyba: `E-mail s fakturou ${faktura.number} zákazníkovi neodešel: ${err.message}` };
+  }
 }
 
 /**

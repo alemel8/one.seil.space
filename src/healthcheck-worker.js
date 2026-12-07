@@ -302,7 +302,8 @@ export async function checkUninvoicedPaidOrders() {
   // expedice) historie z Airtable nemá, takže stačí podmínka tady.
   //
   // Zálohovky přes GROUP BY, ne korelovaným poddotazem: dokud není co hlásit,
-  // dotaz se opakuje každých pět minut a `accounting_invoices.order_id` nemá index.
+  // dotaz se opakuje každých pět minut (částečný index `accounting_invoices.order_id`
+  // z migrace 067 pomůže hledání podle objednávky, ne tomuhle průchodu všemi).
   const kandidati = await sql`
     WITH zalohy AS (
       SELECT order_id, MIN(paid_date) AS uhrazeno

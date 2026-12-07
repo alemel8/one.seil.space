@@ -1,0 +1,139 @@
+// Co se děje po zaplacení zálohovky k objednávce ze schválené nabídky.
+// Jeden vstup pro všechny cesty, kterými se zálohovka stane zaplacenou:
+//
+//   - konec každého stažení z Fio (src/fio-banka.js), pro všechny
+//     objednávky: záchranná síť i pro přímý UPDATE skriptu CSV výpisů,
+//     nejpozději do 10 minut;
+//   - webhook banky po uložení pohybů (src/routes/accounting.js);
+//   - ruční spárování pohybu a ruční stav Zaplacena na detailu zálohovky
+//     (jen ta objednávka).
+//
+// Volá se vždy až po commitu párování, nikdy v jeho transakci: e-mail by
+// jinak odešel i při rollbacku.
+//
+// V etapě 2a: konečná faktura (vystavFakturuPoZaplaceni v
+// src/vyrizeni-objednavky.js), datum plnění = den platby. Etapa 2b sem přidá
+// žádost o odpis skladu u e-shopu.
+//
+// Když platby nepokryjí zálohovku, faktura nevznikne a objednávka nejde do
+// skladu (podminka v src/expedice.js hlídá zaplaceno_at). Obsluha dostane
+// push a buď spáruje doplatek, nebo na nabídce přijme nižší platbu
+// (prijmoutNizsi). Chyba nezastaví párování ani ostatní objednávky: důvod
+// jde do historie nabídky, jen když se změnil text, obsluha dostane jeden
+// push na objednávku a druh problému a další běh to zkusí znovu. Po 10 dnech
+// upozorní i hlídání lhůty daňového dokladu (src/healthcheck-worker.js).
+
+import { sendPushToAll } from './push.js';
+import { zapisUdalostNabidky } from './nabidky.js';
+import { vystavFakturuPoZaplaceni } from './vyrizeni-objednavky.js';
+
+const kc = (n) => `${Number(n || 0).toLocaleString('cs-CZ')} Kč`;
+
+/** Druh záznamu v notification_log: jeden push na objednávku a druh problému. */
+const UDALOST_PUSH = 'nabidka_po_zaplaceni';
+
+/**
+ * Objednávky ze schválených nabídek bez zaplaceno_at, jejichž poslední
+ * nestornovaná zálohovka je Zaplacena. Bere jen nabidky.shop_order_id, tedy
+ * objednávky vzniklé schválením nabídky; starší objednávky z poptávek
+ * fakturuje dál vyřízení.
+ */
+export async function objednavkyKFakturePoZaplaceni(sql, { orderId = null } = {}) {
+  return sql`
+    SELECT n.id AS nabidka_id, n.cislo, n.shop_order_id
+      FROM nabidky n
+      JOIN LATERAL (
+        SELECT status FROM accounting_invoices
+         WHERE order_id = n.shop_order_id AND type = 'proforma' AND status <> 'Storno'
+         ORDER BY created_at DESC, id DESC LIMIT 1
+      ) z ON TRUE
+     WHERE n.stav = 'schvalena' AND n.shop_order_id IS NOT NULL AND n.zaplaceno_at IS NULL
+       AND z.status = 'Zaplacena'
+       ${orderId ? sql`AND n.shop_order_id = ${String(orderId)}` : sql``}
+     ORDER BY n.rozhodnuto_at NULLS LAST, n.id
+  `;
+}
+
+/**
+ * Problém k nabídce: do historie jen při změně textu, push jednou na
+ * objednávku a druh. Sám nikdy nevyhodí (párování nesmí spadnout).
+ */
+async function ohlasProblem(sql, log, notify, { nabidkaId, orderId, orderNumber, druh, text }) {
+  try {
+    const [posledni] = await sql`
+      SELECT text FROM nabidky_udalosti
+       WHERE nabidka_id = ${nabidkaId} AND druh = 'upozorneni' AND detail->>'poZaplaceni' = 'true'
+       ORDER BY created_at DESC, id DESC LIMIT 1`;
+    if (posledni?.text !== text) {
+      await zapisUdalostNabidky(sql, nabidkaId, 'upozorneni', text, { poZaplaceni: true, druh, orderId });
+    }
+    const klic = `${orderId}:${druh}`;
+    const [uz] = await sql`SELECT 1 FROM notification_log WHERE event_type = ${UDALOST_PUSH} AND event_key = ${klic} LIMIT 1`;
+    if (uz) return;
+    await sql`INSERT INTO notification_log (event_type, event_key, message) VALUES (${UDALOST_PUSH}, ${klic}, ${text.slice(0, 500)})`;
+    await notify({
+      title: orderNumber ? `Objednávka #${orderNumber} z nabídky: faktura po zaplacení` : 'Objednávka z nabídky: faktura po zaplacení',
+      body: text,
+      url: `/ucetnictvi/vydane-nabidky/${encodeURIComponent(nabidkaId)}#navazane`,
+    }, 'expedice');
+  } catch (err) {
+    log?.warn?.({ err, nabidka: nabidkaId, orderId }, 'Problém po zaplacení zálohovky se nepodařilo ohlásit');
+  }
+}
+
+/**
+ * Projde zaplacené zálohovky objednávek z nabídek (s `orderId` jen tu jednu)
+ * a vystaví konečné faktury. `prijmoutNizsi` (tlačítko na nabídce) vystaví
+ * fakturu i z nižší platby. Vrací pole { orderId, nabidkaId, vysledek, … }.
+ */
+export async function zpracujZaplaceneNabidky(sql, log, {
+  orderId = null, prijmoutNizsi = false, uzivatelId = null, now = new Date(),
+  notify = sendPushToAll, odesliFakturu,
+} = {}) {
+  const kandidati = await objednavkyKFakturePoZaplaceni(sql, { orderId });
+  const vysledky = [];
+  for (const k of kandidati) {
+    const zaklad = { orderId: k.shop_order_id, nabidkaId: k.nabidka_id };
+    try {
+      const v = await vystavFakturuPoZaplaceni(sql, log, {
+        orderId: k.shop_order_id, prijmoutNizsi, uzivatelId, now, ...(odesliFakturu ? { odesliFakturu } : {}),
+      });
+      const orderNumber = v.order?.order_number ?? null;
+      if (v.vysledek === 'nizsi') {
+        await ohlasProblem(sql, log, notify, {
+          ...zaklad, orderNumber, druh: 'nizsi',
+          text: `Platby pokryly ${kc(v.zaplaceno)} z ${kc(v.castka)} zálohové faktury ${v.proforma.number}. Faktura nevznikla a objednávka nejde do skladu: spárujte doplatek, nebo přijměte nižší platbu.`,
+        });
+      } else if (v.vysledek === 'vystavena' && v.email === 'chyba') {
+        await ohlasProblem(sql, log, notify, { ...zaklad, orderNumber, druh: 'email', text: `${v.chyba}. Pošlete ji z detailu faktury.` });
+      } else if (v.vysledek === 'vystavena' && v.email === 'bez-adresy') {
+        await ohlasProblem(sql, log, notify, {
+          ...zaklad, orderNumber, druh: 'email',
+          text: `Faktura ${v.faktura.number} je vystavená, ale objednávka nemá e-mail zákazníka. Pošlete ji ručně.`,
+        });
+      }
+      vysledky.push({ ...zaklad, vysledek: v.vysledek, fakturaId: v.faktura?.id ?? null, email: v.email ?? null });
+    } catch (err) {
+      log?.error?.({ err, orderId: k.shop_order_id, nabidka: k.nabidka_id }, 'Fakturu po zaplacení zálohovky se nepodařilo vystavit');
+      await ohlasProblem(sql, log, notify, {
+        ...zaklad, orderNumber: null, druh: 'chyba',
+        text: `Fakturu po zaplacení zálohové faktury se nepodařilo vystavit: ${err.message}. Další pokus proběhne při příštím stažení z banky.`,
+      });
+      vysledky.push({ ...zaklad, vysledek: 'chyba', chyba: err.message });
+    }
+  }
+  return vysledky;
+}
+
+/**
+ * Bezpečné volání z míst, kde zálohovka mohla zaplacenou právě stát
+ * (párování, ruční stav, stažení z banky): chyba jde jen do logu.
+ */
+export async function poZaplaceniBezChyby(sql, log, opts = {}) {
+  try {
+    return await zpracujZaplaceneNabidky(sql, log, opts);
+  } catch (err) {
+    log?.error?.({ err, orderId: opts.orderId ?? null }, 'Zpracování zaplacených nabídek selhalo');
+    return [];
+  }
+}

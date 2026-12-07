@@ -256,6 +256,9 @@
           <label class="form-label">Datum úhrady</label>
           <input type="date" name="paid_date" class="form-control"
                  value="<%= typeof vychoziDenUhrady !== 'undefined' ? vychoziDenUhrady : '' %>">
+          <% if (locals.fakturaPoZaplaceni) { %>
+          <small class="form-hint" data-faktura-po-zaplaceni>Objednávka je ze schválené nabídky: po uložení stavu Zaplacena se hned vystaví a zákazníkovi odešle konečná faktura. Datum úhrady bude jejím datem plnění, vyplňte proto den, kdy peníze skutečně přišly.</small>
+          <% } %>
         </div>
       </div>
       <div class="modal-footer">

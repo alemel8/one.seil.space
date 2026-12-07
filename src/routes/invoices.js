@@ -222,7 +222,7 @@ async function resolveClientEmail(sql, invoice) {
 
 // ── Odeslané e-maily ─────────────────────────────────────────
 
-async function logInvoiceEmail(sql, { invoiceId, kind, level = null, email, subject, status, error = '', userId = null }) {
+export async function logInvoiceEmail(sql, { invoiceId, kind, level = null, email, subject, status, error = '', userId = null }) {
   await sql`
     INSERT INTO invoice_emails (invoice_id, kind, reminder_level, email, subject, status, error, sent_by)
     VALUES (${invoiceId}, ${kind}, ${level}, ${email}, ${subject}, ${status}, ${error}, ${userId ?? null})
@@ -880,6 +880,11 @@ export default async function invoicesRoutes(fastify) {
     const reminders  = await sql`
       SELECT * FROM invoice_reminders WHERE invoice_id = ${invoice.id} ORDER BY level
     `;
+    // Nezaplacená zálohovka objednávky z nabídky: stav Zaplacena hned vystaví
+    // a odešle konečnou fakturu (src/nabidky-po-zaplaceni.js), formulář to řekne.
+    const [poZaplaceni] = invoice.type === 'proforma' && invoice.order_id && invoice.status !== 'Zaplacena'
+      ? await sql`SELECT 1 FROM nabidky WHERE shop_order_id = ${invoice.order_id} AND zaplaceno_at IS NULL LIMIT 1`
+      : [];
     return reply.view('pages/invoices/issued-detail.ejs', {
       pageTitle: `${invoice.type === 'proforma' ? 'Zálohová faktura' : 'Faktura'} ${invoice.number}`, currentPath: seznamVydanehoDokladu(invoice),
       user: request.user, invoice, items, vatSummary, STATUSES_ISSUED, order,
@@ -890,6 +895,7 @@ export default async function invoicesRoutes(fastify) {
       chybaSmazani: PROC_NELZE_SMAZAT[request.query.smazatError] || null,
       // Předvyplněný den úhrady ve změně stavu: už zapsaný, jinak pražský dnešek
       vychoziDenUhrady: denUhradyZFormulare(invoice.paid_date),
+      fakturaPoZaplaceni: Boolean(poZaplaceni),
       // Data dokladu stejně jako v PDF – nezávisle na časovém pásmu procesu
       ceskeDatum,
     }, { layout: 'layouts/base.ejs' });
@@ -999,24 +1005,30 @@ export default async function invoicesRoutes(fastify) {
   });
 
   // Vystavit běžnou fakturu z objednávky – ruční záchranná akce
-  // (normálně se vystavuje automaticky při vyřízení objednávky, viz src/vyrizeni-objednavky.js)
+  // (normálně se vystavuje automaticky při vyřízení objednávky, viz src/vyrizeni-objednavky.js,
+  // u objednávky z nabídky hned po zaplacení zálohovky). Pod zámkem objednávky
+  // a s kontrolou až pod ním, ať se nesrazí s automatem ani s vyřízením.
   fastify.post('/ucetnictvi/objednavky/:id/generovat-fakturu', async (request, reply) => {
     if (!request.user) return reply.redirect('/prihlasit');
+    const { podZamkemObjednavky } = await import('../vyrizeni-objednavky.js');
 
-    const [order] = await sql`SELECT * FROM shop_orders WHERE id = ${request.params.id}`;
-    if (!order) return reply.code(404).send('Objednávka nenalezena');
+    const v = await podZamkemObjednavky(sql, request.params.id, async (tx) => {
+      const [order] = await tx`SELECT * FROM shop_orders WHERE id = ${request.params.id}`;
+      if (!order) return { nenalezena: true };
 
-    const [existing] = await sql`SELECT id FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'issued' LIMIT 1`;
-    if (existing) return reply.redirect(`/ucetnictvi/vydane-faktury/${existing.id}`);
+      const [existing] = await tx`SELECT id FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'issued' LIMIT 1`;
+      if (existing) return { invoiceId: existing.id };
 
-    const isTransfer = order.payment_method === 'Bankovní převod';
-    const [proforma] = await sql`SELECT * FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'proforma' LIMIT 1`;
-    if (isTransfer && (!proforma || proforma.status !== 'Zaplacena')) {
-      return reply.redirect(`/ucetnictvi/objednavky/${order.id}?error=proforma-nezaplacena`);
-    }
+      const isTransfer = order.payment_method === 'Bankovní převod';
+      const [proforma] = await tx`SELECT * FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'proforma' LIMIT 1`;
+      if (isTransfer && (!proforma || proforma.status !== 'Zaplacena')) return { orderId: order.id, nezaplacena: true };
 
-    const invoice = await generateInvoiceForOrder(sql, order, { fromProforma: isTransfer ? proforma : null });
-    return reply.redirect(`/ucetnictvi/vydane-faktury/${invoice.id}`);
+      const invoice = await generateInvoiceForOrder(tx, order, { fromProforma: isTransfer ? proforma : null });
+      return { invoiceId: invoice.id };
+    });
+    if (v.nenalezena) return reply.code(404).send('Objednávka nenalezena');
+    if (v.nezaplacena) return reply.redirect(`/ucetnictvi/objednavky/${v.orderId}?error=proforma-nezaplacena`);
+    return reply.redirect(`/ucetnictvi/vydane-faktury/${v.invoiceId}`);
   });
 
   // Úprava vydané faktury (hlavička i položky)
@@ -1122,7 +1134,17 @@ export default async function invoicesRoutes(fastify) {
     if (status === 'Zaplacena') {
       updates.push(sql`paid_date = ${denUhradyZFormulare(paid_date)}`);
     }
-    await sql`UPDATE accounting_invoices SET ${updates.reduce((a, b) => sql`${a}, ${b}`)} WHERE id = ${request.params.id}`;
+    const [zmenena] = await sql`
+      UPDATE accounting_invoices SET ${updates.reduce((a, b) => sql`${a}, ${b}`)}
+       WHERE id = ${request.params.id} AND type IN ('issued', 'proforma')
+      RETURNING type, order_id`;
+    if (!zmenena) return reply.code(404).send('Faktura nenalezena');
+    // Zálohovka objednávky z nabídky: zaplacená hned dostane konečnou fakturu
+    // s datem plnění = den úhrady (formulář na to upozorní).
+    if (status === 'Zaplacena' && zmenena.type === 'proforma' && zmenena.order_id) {
+      const { poZaplaceniBezChyby } = await import('../nabidky-po-zaplaceni.js');
+      await poZaplaceniBezChyby(sql, request.log, { orderId: zmenena.order_id, uzivatelId: request.user.id });
+    }
     return reply.redirect(`/ucetnictvi/vydane-faktury/${request.params.id}`);
   });
 
@@ -1710,7 +1732,8 @@ export default async function invoicesRoutes(fastify) {
     if (!STATUSES_RECEIVED.includes(status)) return reply.code(400).send('Neplatný stav');
     const updates = [sql`status = ${status}`, sql`modified_at = NOW()`];
     if (status === 'Zaplacena') updates.push(sql`paid_date = CURRENT_DATE`);
-    await sql`UPDATE accounting_invoices SET ${updates.reduce((a, b) => sql`${a}, ${b}`)} WHERE id = ${request.params.id}`;
+    // Jen přijatá: podle id by šlo přepnout i vydanou nebo zálohovku.
+    await sql`UPDATE accounting_invoices SET ${updates.reduce((a, b) => sql`${a}, ${b}`)} WHERE id = ${request.params.id} AND type = 'received'`;
     return reply.redirect(bezpecnyNavrat(redirect_to, `/ucetnictvi/prijate-faktury/${request.params.id}`));
   });
 

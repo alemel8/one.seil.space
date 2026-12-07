@@ -388,6 +388,11 @@ export class ExpediceBeziError extends Error {
  * v administraci by tvrdila něco jiného než e-mail.
  *
  * Očekává alias `o` (shop_orders) a `p` (poslední zálohová faktura).
+ *
+ * Převod ze schválené nabídky jde do skladu až s `nabidky.zaplaceno_at`
+ * (konečná faktura vznikla, src/nabidky-po-zaplaceni.js): když platby
+ * zálohovku nepokryly, objednávka čeká, dokud obsluha nespáruje doplatek
+ * nebo nepřijme nižší platbu. Sloupec Sklad ji pak ukáže jako nezaplacenou.
  */
 export function podminkaKExpedici(sql, shop) {
   // DATE sloupec z pg přijde jako Date; do dotazu patří „YYYY-MM-DD“, ať se nekonvertuje přes pásmo.
@@ -415,7 +420,9 @@ function podminka(sql, shopId, od) {
          (o.payment_method = 'Platba kartou'   AND (o.status IN ('Zaplaceno', 'Vyřízena') OR o.tracking_number <> ''))
       OR (o.payment_method = 'Bankovní převod' AND p.status = 'Zaplacena')
       OR  o.payment_method = 'Dobírka'
-    )`;
+    )
+    AND (o.payment_method <> 'Bankovní převod'
+         OR NOT EXISTS (SELECT 1 FROM nabidky n WHERE n.shop_order_id = o.id AND n.zaplaceno_at IS NULL))`;
 }
 
 /** Stav pro sloupec „Sklad“ v administraci. Staví na téže podmínce jako e-mail. */
