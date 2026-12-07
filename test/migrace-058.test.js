@@ -104,7 +104,16 @@ async function vTransakci(telo) {
   assert.ok(['127.0.0.1', 'localhost'].includes(new URL(DATABASE_URL).hostname), 'jen lokální databáze');
   const sql = postgres(DATABASE_URL, { max: 1, onnotice: () => {} });
   try {
-    await sql.begin(async (tx) => { await telo(tx); throw ZRUSIT; });
+    await sql.begin(async (tx) => {
+      // Migrace 065 přidala sedmého vlastníka příloh (pletařka). Starý CHECK
+      // z 058 by řádky s pletarka_id odmítl; rollback na konci je vrátí.
+      const [sloupec] = await tx`
+        SELECT 1 FROM information_schema.columns
+         WHERE table_schema = current_schema() AND table_name = 'attachments' AND column_name = 'pletarka_id'`;
+      if (sloupec) await tx`DELETE FROM attachments WHERE pletarka_id IS NOT NULL`;
+      await telo(tx);
+      throw ZRUSIT;
+    });
   } catch (e) {
     if (e !== ZRUSIT) throw e;
   } finally {

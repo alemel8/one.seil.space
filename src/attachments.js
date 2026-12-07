@@ -258,7 +258,7 @@ export function markMissingAttachments(rows) {
 
 // ── Přílohy navázané na záznam ────────────────────────────────
 // Tabulka attachments drží vlastníka „výlučným obloukem": vyplněný je právě
-// jeden ze šesti sloupců. Tady je jediné místo, kde se překládá název entity
+// jeden ze sedmi sloupců. Tady je jediné místo, kde se překládá název entity
 // na sloupec – routy ani šablony to vědět nemusí.
 //
 // Nový vlastník potřebuje i pravidlo v tabulce stažení (PRAVIDLA_STAZENI_PRILOHY
@@ -272,6 +272,9 @@ export const ATTACHMENT_OWNERS = Object.freeze({
   document:     'document_id',
   task:         'task_id',
   poptavka:     'poptavka_id',
+  // Ukázky práce pletařky (migrace 065). Stažení jen s právem crm.pletarky
+  // (pravidlo níž), jméno souboru s náhodnou částí (src/pletarky.js).
+  pletarka:     'pletarka_id',
 });
 
 function ownerColumn(owner) {
@@ -290,7 +293,8 @@ function ownerColumn(owner) {
 //   osobni     – vlastník (owner_id, uživatel záznamu), jinak jen správce,
 //                a to s právem `pravo`, má-li ho pravidlo;
 //   poptavka   – právo `pravo` i pro správce, pak rozsah poptávky (svůj
-//                systém, nebo ji vyřizuje), který routa ověří v databázi.
+//                systém, nebo ji vyřizuje), který routa ověří v databázi;
+//   pravo      – jen s právem `pravo`, i pro správce, bez dalšího rozsahu.
 
 const pravidlo = (kdo, pravo = null) => Object.freeze({ kdo, pravo });
 
@@ -308,6 +312,9 @@ export const PRAVIDLA_STAZENI_PRILOHY = Object.freeze({
   // Fotky a podklady od zákazníka nemají vlastníka mezi uživateli, takže je
   // hlídá právo na Přijaté poptávky, i u správce.
   poptavka_id:     pravidlo('poptavka', 'ucetnictvi.poptavky'),
+  // Ukázky práce pletařky (fotky od ní) také nemají vlastníka mezi uživateli:
+  // jen s právem na Pletařky, i u správce.
+  pletarka_id:     pravidlo('pravo', 'crm.pletarky'),
 });
 
 const POVOLIT = Object.freeze({ stav: 'povolit' });
@@ -340,6 +347,10 @@ export function rozhodniStazeniPrilohy(user, row) {
   if (kdo === 'poptavka') {
     if (!isAllowed(user, pravo)) return odeprit(403, 'pokus o přílohu poptávky bez práva');
     return { stav: 'rozsah-poptavky', poptavkaId: row[sloupec] };
+  }
+
+  if (kdo === 'pravo') {
+    return isAllowed(user, pravo) ? POVOLIT : odeprit(403, `pokus o přílohu bez práva ${pravo}`);
   }
 
   if (kdo === 'osobni') {

@@ -92,6 +92,20 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
       VALUES (${f.pop}, 0, 'SKU-1', 'Polozka', 3, 1250, 'P'), (${f.pop}, 1, 'DOPRAVA', 'Doprava', 1, 89, ''), (${f.pop}, 2, '', 'Sleva', 1, -100, 'S')`;
     await sql`INSERT INTO poptavky (id, cislo, zdroj, email, udaje, prijato_at, smazat_po)
       VALUES (${f.pop2}, ${`KOLP-${r}`}, 'formular', 'web@kolo.example.invalid', ${sql.json([{ klic: 'model', popisek: 'Model', hodnota: 'X' }])}, '2026-02-01T09:00:00Z', '2027-02-01')`;
+    // Pletařky na e-shopu s výrobními kroky: plná (vyřazená, dovednosti v pořadí číselníku, všechny sloupce
+    // včetně těch jen ke čtení) a prázdná (bez dovedností a kapacity). Údaje smyšlené.
+    f.pk = `kolopk${r}`; f.pk2 = `kolopl${r}`; f.plet = `koloplet${r}`; f.plet2 = `kolopleu${r}`;
+    await sql`INSERT INTO crm_contacts (id, email, first_name, last_name)
+      VALUES (${f.pk}, ${`kolo-pletarka-${r}@pletarky-test.cz`}, 'Testovací', 'Pletařka'), (${f.pk2}, ${`kolo-pletarka2-${r}@pletarky-test.cz`}, 'Testovací', 'Prázdná')`;
+    await sql`INSERT INTO crm_contact_shops (contact_id, shop_id, is_registered, password_backup)
+      VALUES (${f.pk}, ${f.shop.id}, TRUE, 'PWDHASH:x'), (${f.pk2}, ${f.shop.id}, TRUE, '')`;
+    await sql`INSERT INTO pletarky (id, contact_id, shop_id, stav, email_overen_at, dovednosti, kapacita, region, zkusenost, o_sobe, ico, firma_ares,
+                                    vydejni_misto_id, vydejni_misto, souhlas_text, souhlas_at, registrovana_at, smazat_po, poznamka_obsluhy,
+                                    pozvanka_odeslana_at, zdroj, externi_id, airtable_ids, novy_ucet)
+      VALUES (${f.plet}, ${f.pk}, ${f.shop.id}, 'nespolupracuje', '2026-02-03T08:00:00Z', ${['svetry', 'cepice', 'amigurumi']}, '4+', 'Vysočina', 'Pletu 10 let',
+              ${'O mně 1\nO mně 2'}, '12345679', 'Testovací Pletařka s.r.o.', '1234', 'Z-BOX Testov', 'Souhlas z formuláře', '2026-02-01T10:00:00Z',
+              '2026-02-01T10:00:00Z', '2028-02-29', ${'Pozn 1\nPozn 2'}, '2026-02-04T09:00:00Z', 'import', ${`ext-${r}`}, ${['recKolo1', 'recKolo2']}, TRUE)`;
+    await sql`INSERT INTO pletarky (id, contact_id, shop_id, zdroj, smazat_po) VALUES (${f.plet2}, ${f.pk2}, ${f.shop.id}, 'formular-novy', '2027-02-01')`;
     [nastaveni] = await sql`SELECT * FROM company_settings ORDER BY id LIMIT 1`;
     if (!nastaveni) [f.novaNastaveni] = await sql`INSERT INTO company_settings (name) VALUES ('kolo') RETURNING id`;
     f.nastaveniId = nastaveni?.id ?? f.novaNastaveni.id;
@@ -119,6 +133,8 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
     await sql`DELETE FROM healthchecks WHERE id = ${f.hc?.id ?? 0}`;
     await sql`DELETE FROM crm_contacts WHERE id = ${f.kontakt ?? ''}`;
     await sql`DELETE FROM crm_companies WHERE id = ANY(${[f.firma ?? '', f.firma2 ?? '']})`;
+    // Účty a profily pletařek jdou kaskádou s kontaktem.
+    await sql`DELETE FROM crm_contacts WHERE id = ANY(${[f.pk ?? '', f.pk2 ?? '']})`;
     await sql`DELETE FROM shops WHERE id = ANY(${[f.shop?.id ?? 0, f.shop2?.id ?? 0]})`;
     await sql`DELETE FROM users WHERE id = ANY(${[f.admin?.id ?? 0, f.clen?.id ?? 0, f.clen2?.id ?? 0]})`;
     await sql.end();
@@ -179,6 +195,9 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
     { ocekavane: { nazev: 'Poptávka: web@kolo.example.invalid' } }));
   test('poptávka, nabídka se slevou a dopravou', () => kolo(`/ucetnictvi/poptavky/${f.pop}?upravit=nabidka`, poptavka(f.pop), nabidka));
   test('poptávka, prázdná nabídka', () => kolo(`/ucetnictvi/poptavky/${f.pop2}?upravit=nabidka`, poptavka(f.pop2), nabidka));
+  // Pletařka: formulář zapisuje jen sloupce SLOUPCE_FORMULARE, ostatní jsou jen ke čtení a musí zůstat.
+  test('pletařka plná: vyřazená, dovednosti, kapacita a všechny sloupce profilu', () => kolo(`/crm/pletarky/${f.plet}?upravit=1`, radek('pletarky', f.plet)));
+  test('pletařka prázdná: bez dovedností a kapacity', () => kolo(`/crm/pletarky/${f.plet2}?upravit=1`, radek('pletarky', f.plet2)));
   test('Můj profil', () => kolo('/profil?upravit=1', radek('users', f.admin.id), { tlacitko: '.card-header-akce .upravit-ulozit' }));
   // Nastavení firmy po záložkách: každá má vlastní POST, výchozí hodnoty se zapíšou jen na své záložce.
   const firmaPlna = () => sql`UPDATE company_settings SET ${sql({ name: `Fi ${r}`, ico: '01', dic: 'CZ02', address: 'A3', city: 'C4', zip: 'Z5', country: 'Polsko', phone: '+6', email: 'e7@example.invalid', bank_account: 'B8', bank_name: 'N9', iban: 'I10', swift: 'S11', vat_payer: true, invoice_note: 'P12\nP13', pohoda_cash_account: 'K14', pohoda_predkontace: 'Q15', pohoda_predkontace_prijate: 'Q16', pohoda_predkontace_repre: 'Q17', gdrive_root_folder_id: 'G18' }, ...FIRMA_SLOUPCE)} WHERE id = ${f.nastaveniId}`;

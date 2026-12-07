@@ -19,6 +19,8 @@ const TONY = new Map(Object.entries({
   // Poptávky (src/poptavky.js)
   nova: 'varovani', domlouva_se: 'info', nabidka_odeslana: 'info', objednana: 'ok',
   prize_odeslana: 'info', poslat_zakaznikovi: 'varovani', odeslana_zakaznikovi: 'info', hotova: 'ok',
+  // Pletařky (src/pletarky.js); nespolupracuje zůstává neutrální
+  spolupracuje: 'ok',
 }));
 
 export function tonStavu(stav) {

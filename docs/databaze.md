@@ -135,10 +135,13 @@ Do migrace 022 uměl systém právě **jednu** přílohu na doklad (sloupce
 `attachment_path`/`_mime`/`_size` přímo na tabulce). Mzdový balíček od účetní
 jich má 4 až 17, proto vlastní tabulka.
 
-Vlastník se drží **výlučným obloukem**: vyplněný je právě jeden z šesti FK
+Vlastník se drží **výlučným obloukem**: vyplněný je právě jeden ze sedmi FK
 sloupců (`work_report_id`, `payroll_run_id`, `payroll_item_id`, `document_id`,
-`task_id`, `poptavka_id` od migrace 058), což hlídá CHECK. Proti dvojici (typ, id) to má skutečné cizí klíče
+`task_id`, `poptavka_id` od migrace 058, `pletarka_id` od migrace 065), což hlídá CHECK. Proti dvojici (typ, id) to má skutečné cizí klíče
 a kaskádu – smazaný mzdový list po sobě nenechá osiřelé soubory.
+Ukázky práce pletařky (`pletarka_id`, kategorie `ukazka`) stáhne přes
+`/doklady/priloha/:id` jen uživatel s právem `crm.pletarky`, i správce
+(`src/routes/documents.js`).
 
 Nový sloupec vlastníka potřebuje kromě `ATTACHMENT_OWNERS` i pravidlo stažení
 v `PRAVIDLA_STAZENI_PRILOHY` (`src/attachments.js`) a místo v SELECTu
@@ -174,7 +177,7 @@ Registrované e-shopy.
 | `warehouse_dispatch_since` | DATE | Objednávky přijaté dřív se do skladu neposílají |
 | `warehouse_dispatch_days` | SMALLINT[] | Dny automatické expedice, ISO (1 = pondělí … 7 = neděle); výchozí `{1,2,3,4,5}`, prázdné = jen ručně (migrace 056) |
 | `warehouse_dispatch_time` | TIME | Pražský čas, od kterého v den expedice odejde e-mail; výchozí 06:00 (migrace 056) |
-| `webhook_secret` | TEXT | `x-webhook-secret` pro volání e-shopu (podání balíku); prázdné = balík se nepodá. Toneráček ho nepoužívá, jede na `SHOP_WEBHOOK_SECRET` z prostředí (migrace 040) |
+| `webhook_secret` | TEXT | `x-webhook-secret` pro volání e-shopu (podání balíku, pozvánky pletařek k heslu); prázdné = balík se nepodá a pozvánka neodejde. Toneráček ho nepoužívá, jede na `SHOP_WEBHOOK_SECRET` z prostředí (migrace 040) |
 | `marketing_margin_pct` | NUMERIC(5,2) | Odhad marže v % z ceny bez DPH pro položky bez `cost_price`; `0` = bez odhadu (migrace 042) |
 | `marketing_pno_alert_pct` | NUMERIC(5,2) | Práh PNO v % pro upozornění; `0` = bez upozornění (migrace 042) |
 
@@ -331,7 +334,9 @@ poptávku vyřizuje, `detail` = `{z, na}` s id uživatelů), `text`, `detail` JS
 
 ### `shop_poptavky`
 Nastavení poptávek e-shopu, 1:1 se `shops` (CASCADE). Řádek nemusí existovat,
-pak platí výchozí hodnoty: `vyrobni_kroky` (FALSE; Dílna TRUE ze seedu),
+pak platí výchozí hodnoty: `vyrobni_kroky` (FALSE; Dílna TRUE ze seedu; od
+migrace 065 i brána pletařek: bez něj e-shop nemá `/api/eshop/pletarky`
+a v CRM → Pletařky se k němu pletařka nezaloží),
 `uchovani_mesicu` (12, 1–120), `formular_aktivni`, `formular_klic` (UNIQUE,
 veřejný: stojí v `action` formuláře), `povolene_domeny` TEXT[] (přesné originy
 se schématem), `email_upozorneni` (kam One SEIL pošle poptávku z formuláře),
@@ -503,6 +508,62 @@ hosta z objednávky (`is_registered = FALSE`). Primární klíč
 | `first_name`, `last_name`, `phone`, `company_name`, `address`, `city`, `zip` | TEXT | Profil v e-shopu; `NULL` = převzít z `crm_contacts` |
 | `external_id` | TEXT | Nepoužívá se |
 | `modified_at` | TIMESTAMPTZ | |
+
+Smazání řádku vezme kaskádou i profil pletařky v tomhle e-shopu (`pletarky`).
+
+### `pletarky`
+Profil pletařky Dílny k registrovanému účtu e-shopu (migrace 065, CRM →
+Pletařky, `src/pletarky.js`), 1:1 k `crm_contact_shops`. Do `crm_contacts` se
+kvůli pletařkám nic nepíše. Zakládá ho registrace z e-shopu
+(`POST /api/eshop/pletarky`), obsluha a import z Airtable.
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `id` | TEXT PK | `generateId()` |
+| `contact_id`, `shop_id` | TEXT, INT | UNIQUE; cizí klíč na `crm_contact_shops (contact_id, shop_id)` (CASCADE) |
+| `stav` | TEXT | `spolupracuje` (výchozí, registrovaná pletařka spolupracuje hned) / `nespolupracuje` (bez slevy a poptávek, účet zůstává) |
+| `email_overen_at` | TIMESTAMPTZ | Potvrzení adresy: hlásí e-shop (`/overeno`), ručně obsluha; vypnout nejde |
+| `dovednosti` | TEXT[] | Kódy číselníku `DOVEDNOSTI` (kopie e-shopu) |
+| `kapacita` | TEXT | Kód `1`, `2-3`, `4+` (`KAPACITY`) |
+| `region`, `zkusenost`, `o_sobe`, `ico`, `firma_ares`, `vydejni_misto_id`, `vydejni_misto` | TEXT | Profil z formuláře e-shopu, `''` = nevyplněno |
+| `souhlas_text`, `souhlas_at` | TEXT, TIMESTAMPTZ | Jak a kdy pletařka dala souhlas |
+| `registrovana_at` | TIMESTAMPTZ | Registrace profilu |
+| `smazat_po` | DATE | Lhůta uchování: registrace + 2 roky, aktivitou se neposouvá; obsluha ji smí zkrátit, posunout za registraci + 2 roky ne |
+| `profil_smazan_at` | TIMESTAMPTZ | Záznam vyřazené pletařky po odvolání souhlasu: zůstane jen stav a lhůta, bez osobních údajů profilu; nová registrace účtu skončí `409 uz-pletarka` |
+| `poznamka_obsluhy` | TEXT | Jen pro obsluhu, do e-shopu nikdy |
+| `pozvanka_odeslana_at` | TIMESTAMPTZ | Poslední pozvánka k nastavení hesla |
+| `zdroj` | TEXT | `formular-novy`, `formular-ucet`, `obsluha`, `import` |
+| `externi_id` | TEXT | Klíč odesílatele registrace (jeden vyplněný formulář), UNIQUE se `shop_id`; opakování vrátí tentýž profil |
+| `airtable_ids` | TEXT[] | Záznamy Airtable sloučené importem (trvale i v `pletarky_airtable`) |
+| `novy_ucet` | BOOL | Registrace účet v e-shopu založila nebo povýšila z hosta; vrací se i při opakování |
+| `created_by`, `modified_by` | INT → users (SET NULL) | |
+| `created_at`, `modified_at` | TIMESTAMPTZ | |
+
+Ukázky práce jsou v `attachments` (`pletarka_id`, kategorie `ukazka`),
+jméno souboru má náhodnou část (`pletarka-<16 hex>`). Indexy: partial UNIQUE
+`(shop_id, externi_id)`, `(shop_id, registrovana_at DESC, id DESC)`.
+
+Přístup: klíč `crm.pletarky` v `user_access`, seed z `crm.kontakty`
+(`ON CONFLICT DO NOTHING`). Etapa 2 (migrace 066) přidá oslovení pletařek
+poptávkami (`poptavky_pletarky`, `poptavky_rozeslani`); kód etapy 1 je nečte.
+
+### `pletarky_airtable`
+ID záznamů z Airtable, které převzal import pletařek
+(`src/pletarky-import.js`, migrace 065), bez osobních údajů. Řádek přežije
+smazání profilu, takže další běh importu profil smazaný v One SEIL
+(odvolání souhlasu, obsluha) znovu nezaloží a `--overit` ho vypíše zvlášť.
+Pozdější záznam se stejným e-mailem jako smazaný profil (duplicita přidaná
+do Airtable po převzetí) import zapíše rovnou bez profilu, takže profil
+z něj nevznikne ani po smazání starších záznamů v Airtable.
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `shop_id` | INT | E-shop pletařek; PK se `airtable_id`. Záměrně bez cizího klíče na `shops` (migrace 065 na tabulky e-shopů nesahá), testy po sobě řádky mažou samy |
+| `airtable_id` | TEXT | ID záznamu v Airtable |
+| `pletarka_id` | TEXT → pletarky (SET NULL) | Profil, který z ID vznikl. `NULL` = profil byl v One SEIL smazán celý, nebo pozdější záznam smazaného profilu zapsaný rovnou jako smazaný; odkaz na řádek s `profil_smazan_at` = zůstal jen záznam vyřazené pletařky |
+| `prevzato_at` | TIMESTAMPTZ | Kdy import záznam převzal nebo zapsal jako smazaný |
+
+Index `(pletarka_id)`.
 
 ### `crm_contracts`
 Smlouvy firmy (migrace 014), od migrace 055 i u projektu s hlídáním termínů

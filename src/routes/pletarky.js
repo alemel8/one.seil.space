@@ -1,0 +1,338 @@
+// CRM → Pletařky: seznam se záložkami a filtry, ruční založení, detail
+// v režimu tužka → pole → Uložit, ukázky práce, ruční potvrzení e-mailu,
+// pozvánka k nastavení hesla a smazání profilu.
+//
+// Jádro (číselníky, dotazy, zápisy) je v src/pletarky.js, pozvánka
+// v src/pletarky-pozvanka.js. Tady je jen to, co patří k obrazovkám.
+//
+// Právo crm.pletarky hlídá strážce matice podle cesty (src/access.js),
+// ukázky práce se stahují jen přes /doklady/priloha se stejným právem.
+// Osobní údaje: do logu jen id (pletařka, kontakt, e-shop, příloha,
+// uživatel), nikdy jméno, e-mail ani telefon.
+//
+// Etapa 2 (rozesílání poptávek, migrace 066) přidá na detail historii
+// oslovení; místo je označené „Etapa 2“ tady i v šabloně detailu.
+
+import { getDb } from '../db.js';
+import { rezimUprav } from '../upravy.js';
+import { jenDatum, prazskeDatum } from '../prazsky-cas.js';
+import { parametr, strankovani } from '../strankovani.js';
+import { zalozka } from '../zalozky.js';
+import { typSouboru } from '../poptavky.js';
+import {
+  DOVEDNOSTI, KAPACITY, STAVY_PLETAREK, ZALOZKY_PLETAREK, ZDROJE_PLETAREK, KATEGORIE_PRILOH_PLETARKY,
+  TYPY_UKAZKY, LIMITY_PLETARKY, LHUTA_MESICU, NOVE_DNI, NAKUPY_DNI,
+  seznamPletarek, poctyPletarek, pletarkaDetail, ulozPletarku, potvrdEmail, smazatPletarku,
+  pridejUkazku, smazatUkazku, eshopyPletarek, zalozeniZFormulare, zalozPletarkuObsluhou,
+} from '../pletarky.js';
+import { poslatPozvanku, prekazkaPozvanky } from '../pletarky-pozvanka.js';
+
+export const CESTA = '/crm/pletarky';
+
+// Text hlášky nikdy nejde z adresy, jen kód.
+const CHYBY = {
+  __proto__: null,
+  ico: 'IČO neprošlo kontrolou (osm číslic s kontrolní číslicí). Nic se neuložilo.',
+  'vydejni-misto': 'ID výdejního místa jsou jen číslice (číslo pobočky Zásilkovny). Nic se neuložilo.',
+  'smazat-po': 'Vyplňte, do kdy se má profil smazat. Bez data by nikdy nepřišel na řadu. Nic se neuložilo.',
+  'smazat-po-lhute': 'Smazat nejpozději může být nejvýš 2 roky od registrace, lhůta se neposouvá. Nic se neuložilo.',
+  ciselnik: 'Vybraná dovednost, kapacita nebo stav není v nabídce. Nic se neuložilo.',
+  dlouhe: 'Některý údaj je příliš dlouhý. Nic se neuložilo.',
+  neplatne: 'Některý údaj má neplatný tvar. Nic se neuložilo.',
+  'profil-smazan': 'Profil je smazaný, zůstal jen záznam vyřazené pletařky. Upravit ani doplnit ho nejde.',
+  'zaznam-lhuta': 'Záznam vyřazené pletařky půjde smazat až po lhůtě uchování. Do té doby brání nové registraci se slevou.',
+  'aktivni-zakazka': 'Pletařka má rozpracovanou zakázku. Profil půjde smazat, až bude poptávka hotová nebo zrušená.',
+  soubor: 'Vyberte aspoň jeden obrázek.',
+  typ: 'Ukázka práce musí být obrázek JPEG, PNG nebo WebP. Jiné soubory se nenahrály.',
+  velky: 'Soubor je větší než 20 MB, nenahrál se.',
+  nahrani: 'Některou ukázku se nepodařilo uložit. Zkuste to znovu.',
+  existuje: 'Pletařka s tímto e-mailem už v CRM je, tady ji máte. Druhou jsem nezakládal.',
+};
+
+const ULOZENO = {
+  __proto__: null,
+  1: 'Uloženo',
+  zalozeno: 'Pletařka založena i s účtem v e-shopu. Heslo si nastaví z pozvánky, pošlete jí ji tlačítkem Poslat pozvánku k heslu.',
+  'zalozeno-ucet': 'Pletařka založena k účtu, který už v e-shopu byl. Jméno, telefon i heslo zůstaly podle účtu; když heslo nemá, pošlete jí pozvánku k heslu.',
+  email: 'E-mail potvrzen ručně',
+  ukazky: 'Ukázky práce nahrány',
+  ukazka: 'Ukázka práce smazána',
+  zaznam: 'Profil smazán. Zůstal jen záznam vyřazené pletařky (stav a lhůta, bez osobních údajů profilu), který brání nové registraci se slevou.',
+};
+
+/** Proč pozvánka nemůže odejít ze strany One SEIL (prekazkaPozvanky). Tlačítko na detailu to řekne místo sebe. */
+const PREKAZKY_POZVANKY = {
+  __proto__: null,
+  'chybi-adresa': 'E-shop nemá vyplněnou adresu (Nastavení → Eshopy → Základní), pozvánku není kam poslat.',
+  'bez-pletarek': 'E-shop nemá zapnuté pletařky (Nastavení → Eshopy → Poptávky → Výrobní kroky), pozvánka by profil nenašla.',
+  'chybi-tajemstvi': 'E-shop nemá tajemství pro volání e-shopu (Nastavení → Eshopy → Napojení e-shopu), bez něj pozvánka neodejde.',
+};
+
+/** Výsledek pozvánky podle ?pozvanka=: [tón hlášky, text]. */
+const POZVANKA = {
+  __proto__: null,
+  odeslana: ['ok', 'Pozvánka k nastavení hesla odešla. Odkaz v ní platí 14 dní, dřívější odkazy přestaly platit.'],
+  'ma-heslo': ['info', 'Heslo už má, pozvánka neodešla. Když ho zapomněla, ať si při přihlášení do e-shopu klikne na Zapomenuté heslo.'],
+  nenalezeno: ['chyba', 'E-shop nenašel účet s profilem pletařky, pozvánka neodešla. Zkontrolujte, že je účet v e-shopu registrovaný a aktivní; u právě založené pletařky to zkuste za pár minut.'],
+  'bez-pozvanek': ['chyba', 'E-shop pozvánky zatím neumí (adresu /api/auth/pozvanka nezná), pozvánka neodešla.'],
+  limit: ['chyba', 'E-shop teď další pozvánku nepustí (limit odeslaných e-mailů). Zkuste to později.'],
+  'spatne-tajemstvi': ['chyba', 'E-shop nepřijal tajemství: tajemství v nastavení e-shopu (Napojení e-shopu) a WEBHOOK_SECRET v e-shopu se liší. Pozvánka neodešla.'],
+  'eshop-bez-tajemstvi': ['chyba', 'E-shop nemá nastavené tajemství (WEBHOOK_SECRET), pozvánky nepřijímá. Vložte do něj tajemství z nastavení e-shopu v One SEIL.'],
+  'email-neodesel': ['chyba', 'E-mail s pozvánkou z e-shopu neodešel a dřívější odkazy přestaly platit. Zkuste to za chvíli znovu.'],
+  'seil-nedostupny': ['chyba', 'E-shop si nedokázal ověřit účet pletařky v One SEIL, pozvánka neodešla. Zkuste to za chvíli znovu; když to nepomůže, zkontrolujte v e-shopu SEIL_API_URL a SEIL_API_KEY.'],
+  presmerovani: ['chyba', 'Adresa e-shopu v nastavení přesměrovává jinam, pozvánka neodešla. Opravte adresu e-shopu (Nastavení → Eshopy → Základní).'],
+  'casovy-limit': ['chyba', 'E-shop neodpověděl včas, není jisté, jestli pozvánka odešla. Zkuste to za chvíli znovu, nový odkaz zruší ten předchozí.'],
+  nedostupny: ['chyba', 'E-shop teď není dostupný, pozvánka neodešla. Zkuste to za chvíli znovu.'],
+  chyba: ['chyba', 'E-shop pozvánku nepřijal kvůli neočekávané chybě. Zkuste to později.'],
+  brzy: ['info', 'Pozvánka odešla před chvílí. Jestli ji chcete poslat znovu, zkuste to za minutu.'],
+  'chybi-adresa': ['chyba', PREKAZKY_POZVANKY['chybi-adresa']],
+  'bez-pletarek': ['chyba', PREKAZKY_POZVANKY['bez-pletarek']],
+  'chybi-tajemstvi': ['chyba', PREKAZKY_POZVANKY['chybi-tajemstvi']],
+  nespolupracuje: ['chyba', 'Pletařka nespolupracuje, pozvánka pro pletařky se jí neposílá. K zákaznickému účtu se dostane přes Zapomenuté heslo.'],
+  ucet: ['chyba', 'Účet pletařky v e-shopu není registrovaný a aktivní, pozvánka by nikam nevedla.'],
+  zaznam: ['chyba', 'Profil je smazaný, pozvánka se neposílá.'],
+  'bez-emailu': ['chyba', 'Kontakt pletařky nemá e-mail, pozvánku není kam poslat.'],
+};
+
+// Ruční založení: hláška v modalu, který se po chybě otevře znovu s vyplněnými údaji.
+const CHYBY_ZALOZENI = {
+  __proto__: null,
+  eshop: 'Vyberte e-shop, ke kterému pletařka patří.',
+  email: 'Vyplňte platný e-mail pletařky. Podle něj se najde nebo založí účet v e-shopu a přijde na něj pozvánka k heslu.',
+  jmeno: 'Vyplňte jméno pletařky.',
+  telefon: 'Telefon může mít jen číslice, mezery a znaky + ( ) / - a aspoň 9 číslic.',
+  souhlas: 'Vyplňte, jak a kdy pletařka dala souhlas (třeba „telefonicky“ nebo „osobně na trhu“, den je v poli Den souhlasu). Bez toho ji založit nejde.',
+  'souhlas-den': 'Den souhlasu musí být skutečný kalendářní den, nejpozději dnes.',
+  ico: 'IČO neprošlo kontrolou (osm číslic s kontrolní číslicí).',
+  'vydejni-misto': 'ID výdejního místa jsou jen číslice (číslo pobočky Zásilkovny).',
+  ciselnik: 'Vybraná dovednost nebo kapacita není v nabídce.',
+  dlouhe: 'Některý údaj je příliš dlouhý.',
+  neplatne: 'Některý údaj má neplatný tvar.',
+  'uz-pletarka': 'Účet s tímto e-mailem už profil pletařky má, nebo po ní zůstal záznam vyřazené pletařky. Najdete ji v seznamu na záložce Všechny.',
+};
+
+/** Kód hlášky z chyb normalizujPole() (detail) – ukáže se jedna. */
+function kodChyby(chyby) {
+  if (chyby.smazat_po === 'po-lhute') return 'smazat-po-lhute';
+  if (chyby.smazat_po) return 'smazat-po';
+  if (chyby.ico) return chyby.ico === 'ico' ? 'ico' : 'neplatne';
+  if (chyby.vydejni_misto_id === 'jen-cislice') return 'vydejni-misto';
+  if (Object.values(chyby).includes('dlouhe')) return 'dlouhe';
+  if (chyby.dovednosti || chyby.kapacita || chyby.stav) return 'ciselnik';
+  return 'neplatne';
+}
+
+/** Kód hlášky z chyb zalozeniZFormulare() (modal ručního založení). */
+function kodZalozeni(chyby) {
+  if (chyby.email) return 'email';
+  if (chyby.jmeno === 'povinne') return 'jmeno';
+  if (chyby.telefon) return 'telefon';
+  if (chyby.souhlas_text === 'povinne') return 'souhlas';
+  if (chyby.souhlas_den) return 'souhlas-den';
+  return kodChyby(chyby);
+}
+
+/** Pole modalu ručního založení: co se po chybě vrátí do formuláře. */
+const POLE_ZALOZENI = [
+  'eshop', 'email', 'jmeno', 'prijmeni', 'telefon', 'kapacita', 'region', 'zkusenost', 'o_sobe', 'ico',
+  'firma_ares', 'vydejni_misto_id', 'vydejni_misto', 'souhlas_text', 'souhlas_den', 'poznamka_obsluhy',
+];
+
+export default async function pletarkyRoutes(fastify) {
+  const sql = getDb();
+
+  const adresa = (id, dotaz = '') => `${CESTA}/${encodeURIComponent(id)}${dotaz ? '?' + dotaz : ''}`;
+
+  // ── Seznam ───────────────────────────────────────────────────
+  async function vykresliSeznam(request, reply, { novaPletarka = null } = {}) {
+    const q = novaPletarka ? {} : request.query;
+    const dnes = prazskeDatum(new Date());
+    const dovednost = parametr(q.dovednost);
+    const kapacita = parametr(q.kapacita);
+    const filtry = {
+      dovednost: DOVEDNOSTI.some(([k]) => k === dovednost) ? dovednost : '',
+      kapacita: KAPACITY.some(([k]) => k === kapacita) ? kapacita : '',
+      region: parametr(q.region).slice(0, LIMITY_PLETARKY.region),
+      nakupy: parametr(q.nakupy) === '1',
+      hledani: parametr(q.q).slice(0, 200),
+    };
+    const tab = zalozka(ZALOZKY_PLETAREK, parametr(q.tab));
+    const [pocty, eshopy] = await Promise.all([poctyPletarek(sql, filtry, dnes), eshopyPletarek(sql)]);
+    const strany = strankovani({
+      cesta: CESTA, query: q, celkem: pocty[tab],
+      zachovat: ['q', 'dovednost', 'kapacita', 'region', 'nakupy', 'tab'],
+    });
+    const pletarky = await seznamPletarek(sql, { ...filtry, zalozka: tab }, { limit: strany.naStranku, offset: strany.offset, dnes });
+
+    if (novaPletarka) reply.code(400);
+    return reply.view('pages/crm/pletarky.ejs', {
+      pageTitle: 'Pletařky', currentPath: CESTA, user: request.user,
+      pletarky, pocty, tab, filtry, strany, total: pocty[tab], eshopy, dnes,
+      DOVEDNOSTI, KAPACITY, STAVY_PLETAREK, ZALOZKY_PLETAREK, NOVE_DNI, NAKUPY_DNI, LIMITY_PLETARKY,
+      smazano: !novaPletarka && request.query.smazano === '1',
+      novaPletarka,
+    }, { layout: 'layouts/base.ejs' });
+  }
+
+  fastify.get('/crm/pletarky', async (request, reply) => vykresliSeznam(request, reply));
+
+  // ── Ruční založení ───────────────────────────────────────────
+  // Pletařka z telefonu nebo osobně: účet e-shopu (existující se jen použije)
+  // a profil se zdrojem 'obsluha'. Povinné je, jak a kdy dala souhlas.
+  // Pozvánku k heslu pošle obsluha z detailu (e-shop nový profil nemusí
+  // vidět hned, sleva i seznam se v něm obnovují s odstupem).
+  fastify.post('/crm/pletarky/vytvorit', async (request, reply) => {
+    const b = request.body || {};
+    const hodnoty = Object.fromEntries(POLE_ZALOZENI.map((k) => [k, parametr(b[k])]));
+    hodnoty.dovednosti = (Array.isArray(b.dovednosti) ? b.dovednosti : [b.dovednosti]).filter((k) => typeof k === 'string' && k);
+    const chyba = (kod) => vykresliSeznam(request, reply, { novaPletarka: { hodnoty, chyba: CHYBY_ZALOZENI[kod] } });
+
+    const eshopy = await eshopyPletarek(sql);
+    const eshopId = parametr(b.eshop) || (eshopy.length === 1 ? String(eshopy[0].id) : '');
+    const shop = eshopy.find((s) => String(s.id) === eshopId);
+    if (!shop) return chyba('eshop');
+
+    const { data, chyby } = zalozeniZFormulare(b, { dnes: prazskeDatum(new Date()) });
+    if (Object.keys(chyby).length) return chyba(kodZalozeni(chyby));
+
+    const vysledek = await zalozPletarkuObsluhou(sql, shop, data, { uzivatelId: request.user.id });
+    if (vysledek.chyba === 'uz-pletarka') {
+      if (vysledek.id) return reply.redirect(adresa(vysledek.id, 'error=existuje'));
+      return chyba('uz-pletarka');
+    }
+    request.log.info({ pletarka: vysledek.id, contactId: vysledek.contactId, shopId: shop.id,
+      novyUcet: vysledek.novyUcet, userId: request.user.id }, 'pletařka založena ručně');
+    return reply.redirect(adresa(vysledek.id, vysledek.novyUcet ? 'saved=zalozeno' : 'saved=zalozeno-ucet'));
+  });
+
+  // ── Detail ───────────────────────────────────────────────────
+  fastify.get('/crm/pletarky/:id', async (request, reply) => {
+    const data = await pletarkaDetail(sql, request.params.id);
+    if (!data) return reply.code(404).send('Pletařka nenalezena');
+    const p = data.pletarka;
+    const zaznam = Boolean(p.profil_smazan_at);
+    const dnes = prazskeDatum(new Date());
+    const prekazka = zaznam ? null : await prekazkaPozvanky(sql, p.shop_id, request.log);
+    const pozvanka = POZVANKA[request.query.pozvanka] || null;
+
+    return reply.view('pages/crm/pletarka-detail.ejs', {
+      pageTitle: [p.jmeno, p.prijmeni].filter(Boolean).join(' ') || p.email || 'Pletařka',
+      currentPath: CESTA, user: request.user,
+      pletarka: p, ukazky: data.ukazky, zaznam, dnes,
+      poLhute: jenDatum(p.smazat_po) <= dnes,
+      DOVEDNOSTI, KAPACITY, STAVY_PLETAREK, ZDROJE_PLETAREK, LHUTA_MESICU, LIMITY_PLETARKY,
+      KATEGORIE_PRILOH: KATEGORIE_PRILOH_PLETARKY,
+      prekazkaPozvanky: prekazka ? PREKAZKY_POZVANKY[prekazka] : null,
+      // Etapa 2: historie oslovení jen s can('ucetnictvi.poptavky') a jen
+      // poptávky v rozsahPoptavek(sql, user) (src/poptavky.js), jako všude v CRM.
+      rezimUprav: !zaznam && rezimUprav(request.query),
+      ulozeno: ULOZENO[request.query.saved] || null,
+      error: CHYBY[request.query.error] || null,
+      pozvanka: pozvanka ? { ton: pozvanka[0], text: pozvanka[1] } : null,
+    }, { layout: 'layouts/base.ejs' });
+  });
+
+  // ── Uložení (karty Profil a Spolupráce) ──────────────────────
+  // Zapisuje jen SLOUPCE_FORMULARE (plán A4) s kontrolou normalizujPole();
+  // sloupce, které detail ukazuje jen ke čtení (souhlas, potvrzení e-mailu,
+  // registrace, zdroj, pozvánka, externí ID), z těla nečte.
+  fastify.post('/crm/pletarky/:id', async (request, reply) => {
+    const id = request.params.id;
+    const vysledek = await ulozPletarku(sql, id, request.body || {}, { uzivatelId: request.user.id });
+    if (!vysledek) return reply.code(404).send('Pletařka nenalezena');
+    if (vysledek.chyba) return reply.redirect(adresa(id, `error=${vysledek.chyba}`));
+    if (vysledek.chyby) return reply.redirect(adresa(id, `error=${kodChyby(vysledek.chyby)}&upravit=1`));
+    request.log.info({ pletarka: id, zmeneno: vysledek.zmeneno, userId: request.user.id }, 'pletařka uložena');
+    return reply.redirect(adresa(id, 'saved=1'));
+  });
+
+  // ── Ruční potvrzení e-mailu ──────────────────────────────────
+  // Když hlášení z e-shopu nedorazilo. Vypnout nejde.
+  fastify.post('/crm/pletarky/:id/potvrdit-email', async (request, reply) => {
+    const id = request.params.id;
+    if (!(await potvrdEmail(sql, id, { uzivatelId: request.user.id }))) {
+      const [p] = await sql`SELECT profil_smazan_at FROM pletarky WHERE id = ${String(id)}`;
+      if (!p) return reply.code(404).send('Pletařka nenalezena');
+      return reply.redirect(adresa(id, p.profil_smazan_at ? 'error=profil-smazan' : 'saved=email'));
+    }
+    request.log.info({ pletarka: id, userId: request.user.id }, 'e-mail pletařky potvrzen ručně');
+    return reply.redirect(adresa(id, 'saved=email'));
+  });
+
+  // ── Pozvánka k nastavení hesla ───────────────────────────────
+  fastify.post('/crm/pletarky/:id/pozvanka', async (request, reply) => {
+    const id = request.params.id;
+    const vysledek = await poslatPozvanku(sql, id, { log: request.log });
+    if (!vysledek) return reply.code(404).send('Pletařka nenalezena');
+    const kod = vysledek.ok ? 'odeslana' : vysledek.kod;
+    request.log.info({ pletarka: id, vysledek: kod, userId: request.user.id }, 'pozvánka pletařky k heslu');
+    return reply.redirect(adresa(id, `pozvanka=${encodeURIComponent(kod)}`));
+  });
+
+  // ── Ukázky práce ─────────────────────────────────────────────
+  // Jen obrázky (typ podle prvních bajtů), zmenšené jako doklady. Jméno
+  // souboru má náhodnou část (pridejUkazku → nazevSouboruUkazky).
+  fastify.post('/crm/pletarky/:id/prilohy', async (request, reply) => {
+    const id = request.params.id;
+    const [p] = await sql`SELECT id, profil_smazan_at FROM pletarky WHERE id = ${String(id)}`;
+    if (!p) return reply.code(404).send('Pletařka nenalezena');
+    if (p.profil_smazan_at) return reply.redirect(adresa(id, 'error=profil-smazan'));
+    if (!request.isMultipart()) return reply.redirect(adresa(id, 'error=soubor'));
+
+    let ulozeno = 0;
+    let jinyTyp = 0;
+    let selhalo = 0;
+    try {
+      for await (const part of request.parts()) {
+        if (part.type !== 'file') continue;
+        const buf = await part.toBuffer();
+        if (!buf.length) continue;
+        const mime = typSouboru(buf);
+        if (!TYPY_UKAZKY.includes(mime)) { jinyTyp++; continue; }
+        try {
+          await pridejUkazku(sql, p.id, {
+            buf, mime, originalName: part.filename, uzivatelId: request.user.id, archive: false, log: request.log,
+          });
+          ulozeno++;
+        } catch (err) {
+          selhalo++;
+          request.log.error({ err, pletarka: p.id }, 'ukázku práce se nepodařilo uložit');
+        }
+      }
+    } catch (err) {
+      if (err?.code !== 'FST_REQ_FILE_TOO_LARGE') throw err;
+      return reply.redirect(adresa(id, ulozeno ? 'saved=ukazky&error=velky' : 'error=velky'));
+    }
+    if (ulozeno) request.log.info({ pletarka: p.id, ukazek: ulozeno, userId: request.user.id }, 'ukázky práce nahrány');
+    const chyba = selhalo ? 'nahrani' : jinyTyp ? 'typ' : ulozeno ? '' : 'soubor';
+    return reply.redirect(adresa(id, [ulozeno ? 'saved=ukazky' : '', chyba ? `error=${chyba}` : ''].filter(Boolean).join('&')));
+  });
+
+  fastify.post('/crm/pletarky/:id/prilohy/:aid/smazat', async (request, reply) => {
+    const { id, aid } = request.params;
+    if (!(await smazatUkazku(sql, id, aid))) return reply.code(404).send('Ukázka nenalezena');
+    request.log.info({ pletarka: id, prilohaId: Number(aid), userId: request.user.id }, 'ukázka práce smazána');
+    return reply.redirect(adresa(id, 'saved=ukazka'));
+  });
+
+  // ── Smazání profilu ──────────────────────────────────────────
+  // Zákaznický účet zůstává. Vyřazená pletařka (Nespolupracuje) po sobě
+  // nechá záznam se stavem a lhůtou, který brání nové registraci se slevou;
+  // po lhůtě uchování se maže celý (smazatPletarku s uplne).
+  fastify.post('/crm/pletarky/:id/smazat', async (request, reply) => {
+    const id = request.params.id;
+    const [p] = await sql`SELECT id, contact_id, shop_id, smazat_po, profil_smazan_at FROM pletarky WHERE id = ${String(id)}`;
+    if (!p) return reply.code(404).send('Pletařka nenalezena');
+    const uplne = jenDatum(p.smazat_po) <= prazskeDatum(new Date());
+    // Záznam vyřazené pletařky se maže jen celý, a to až po lhůtě (tlačítko
+    // na detailu je jen tehdy); dřív by se jen znovu zapsal týž záznam.
+    if (p.profil_smazan_at && !uplne) return reply.redirect(adresa(id, 'error=zaznam-lhuta'));
+    const vysledek = await smazatPletarku(sql, p.id, { uplne, uzivatelId: request.user.id });
+    if (!vysledek) return reply.code(404).send('Pletařka nenalezena');
+    if (vysledek.chyba) return reply.redirect(adresa(id, `error=${vysledek.chyba}`));
+    request.log.info({ pletarka: p.id, contactId: p.contact_id, shopId: p.shop_id, zachovanZaznam: vysledek.zachovanZaznam,
+      priloh: vysledek.priloh, userId: request.user.id }, 'profil pletařky smazán');
+    if (vysledek.zachovanZaznam) return reply.redirect(adresa(id, 'saved=zaznam'));
+    return reply.redirect(`${CESTA}?smazano=1`);
+  });
+}

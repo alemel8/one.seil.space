@@ -50,7 +50,9 @@
         <tr data-href="/crm/kontakty/<%= contact.id %>">
           <td>
             <a href="/crm/kontakty/<%= contact.id %>" class="radek-odkaz"><%= [contact.first_name, contact.last_name].filter(Boolean).join(' ') || contact.email || '(bez jména)' %></a>
-            <% if (contact.is_registered) { %><br><span class="badge badge-ok">Registrovaný</span><% } %>
+            <%# registrovany: příznak kontaktu nebo registrace v e-shopu; pletarka_stav jen s právem k pletařkám (routa) %>
+            <% if (contact.registrovany ?? contact.is_registered) { %><br><span class="badge badge-ok">Registrovaný</span><% } %>
+            <% if (contact.pletarka_stav) { %><%- (contact.registrovany ?? contact.is_registered) ? ' ' : '<br>' %><span class="badge badge-<%= tonStavu(contact.pletarka_stav) %>">Pletařka</span><% } %>
           </td>
           <td>
             <% if (contact.company_id && contact.company_display_name) { %>

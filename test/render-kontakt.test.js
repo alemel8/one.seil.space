@@ -171,3 +171,59 @@ test('poptávky: řádek je odkaz, stav popiskem, název se escapuje, odkaz na s
   assert.ok(prazdna.includes('<td colspan="4"><div class="prazdno"><strong>Žádné poptávky</strong>'));
   assert.ok(!prazdna.includes('class="strankovani"') && !prazdna.includes('Otevřít v Přijatých poptávkách'), 'bez řádků ani patička, ani odkaz');
 });
+
+// ── Záložka Pletařka a odznaky (CRM → Pletařky) ────────────────
+// Routa posílá `pletarka` jen s právem crm.pletarky a jen u kontaktu s profilem;
+// `registrovany` je příznak kontaktu nebo registrace v kterémkoli e-shopu.
+
+const pletarka = {
+  id: 'pletarka01', shop_id: 7, stav: 'spolupracuje', email_overen_at: new Date('2026-11-02T09:15:00Z'),
+  dovednosti: ['svetry', 'amigurumi'], kapacita: '1', region: 'Vysočina <b>sever</b>',
+  registrovana_at: new Date('2026-11-01T10:00:00Z'), smazat_po: new Date('2028-11-01T00:00:00Z'), profil_smazan_at: null,
+  ma_heslo: false, eshop_nazev: 'Dílna Vlněnka (test)',
+};
+const POPISKY_PLETAREK = {
+  POPISKY_DOVEDNOSTI: new Map([['svetry', 'Svetry'], ['amigurumi', 'Amigurumi']]),
+  POPISKY_STAVU_PLETARKY: new Map([['spolupracuje', 'Spolupracuje'], ['nespolupracuje', 'Nespolupracuje']]),
+};
+const ZALOZKY_S_PLETARKOU = [ZALOZKY[0], { klic: 'pletarka', popisek: 'Pletařka' }, ...ZALOZKY.slice(1)];
+
+test('záložka Pletařka: jen ke čtení, stav, e-mail, heslo, dovednosti, region a odkaz na detail', async () => {
+  const html = await vykresli('pletarka', { zalozky: ZALOZKY_S_PLETARKOU, pletarka, ...POPISKY_PLETAREK, strany: null });
+  assert.match(html, /href="\/crm\/kontakty\/kontakttest01\?tab=pletarka" class="tab active" aria-current="page">Pletařka</);
+  assert.ok(!/<form\b/.test(html), 'žádný formulář');
+  assert.ok(!html.includes('data-rezim') && !html.includes('upravit-otevrit') && !html.includes('upravit=1'), 'žádný režim úprav');
+  assert.ok(html.includes('href="/crm/pletarky/pletarka01"'), 'odkaz na detail pletařky');
+  assert.ok(html.includes('>Spolupracuje</span>'));
+  assert.ok(html.includes('Ano, 2. 11. 2026'), 'e-mail potvrzen');
+  assert.ok(html.includes('Nenastavené'), 'heslo podle zálohy');
+  assert.ok(html.includes('Svetry, Amigurumi'));
+  assert.ok(html.includes('Vysočina &lt;b&gt;sever&lt;/b&gt;') && !html.includes('<b>sever</b>'), 'region se escapuje');
+  assert.ok(!html.includes('class="kpi-card"'), 'souhrn přehledu tu není');
+});
+
+test('záznam po odvolání souhlasu: záložka bez údajů profilu, bez odznaku Pletařka', async () => {
+  const html = await vykresli('pletarka', {
+    zalozky: ZALOZKY_S_PLETARKOU, pletarka: { ...pletarka, stav: 'nespolupracuje', profil_smazan_at: new Date('2026-12-01T10:00:00Z') },
+    ...POPISKY_PLETAREK, strany: null,
+  });
+  assert.ok(html.includes('Profil smazán'));
+  assert.ok(!html.includes('Svetry') && !html.includes('Vysočina'), 'údaje profilu se neukazují');
+  assert.ok(!html.includes('title="Nespolupracuje">Pletařka</span>'), 'záznam po odvolání odznak nemá');
+});
+
+test('odznaky: Registrovaný i podle účtu e-shopu, Pletařka jen s profilem od routy', async () => {
+  const host = { ...contact, is_registered: false };
+  let html = await vykresli('prehled', { contact: { ...host, registrovany: true }, pletarka, ...POPISKY_PLETAREK });
+  assert.match(html, /<span class="badge badge-ok">Registrovaný<\/span>/, 'registrace v e-shopu stačí');
+  assert.ok(html.includes('Registrovaný zákazník'));
+  assert.match(html, /<span class="badge badge-ok" title="Spolupracuje">Pletařka<\/span>/);
+  assert.ok(!html.includes('tab=pletarka'), 'bez záložky v seznamu záložek ji stránka nevymyslí');
+
+  html = await vykresli('prehled', { contact: { ...host, registrovany: false } });
+  assert.match(html, /<span class="badge badge-neutral">Host<\/span>/);
+  assert.ok(!html.includes('>Pletařka</span>'), 'bez profilu (nebo bez práva) odznak není');
+
+  html = await vykresli('prehled', { contact: host });
+  assert.match(html, /<span class="badge badge-neutral">Host<\/span>/, 'bez sloupce registrovany platí příznak kontaktu');
+});

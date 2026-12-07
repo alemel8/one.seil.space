@@ -68,10 +68,11 @@ describe('strom Účetnictví', () => {
   });
 
   test('otisk katalogu je stejný jako před stromem', () => {
-    // Hodnota z main 48e8747 (ploché Účetnictví). Otevřený formulář Přístupů
-    // s jiným otiskem se neuloží, strom tedy nesmí změnit klíče ani pořadí.
-    // Nový klíč otisk změní záměrně a test se pak přepíše vědomě.
-    assert.equal(VERZE_KATALOGU, '1cdf3874ba46');
+    // Hodnota z main 48e8747 (ploché Účetnictví) byla '1cdf3874ba46'. Otevřený
+    // formulář Přístupů s jiným otiskem se neuloží, strom tedy nesmí změnit
+    // klíče ani pořadí. Nový klíč otisk změní záměrně a test se pak přepíše
+    // vědomě: crm.pletarky (migrace 065) ho posunul na dnešní hodnotu.
+    assert.equal(VERZE_KATALOGU, 'df9e3139160a');
   });
 
   test('žádné zpětné odkazy: list ve skupině nese jen její klíč a popisek', () => {

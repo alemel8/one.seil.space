@@ -59,10 +59,10 @@ export default async function documentsRoutes(fastify) {
     });
   });
 
-  // Přílohy záznamů – mzdy, platby, osobní dokumenty, rozpisy prací, úkoly
-  // a poptávky. Kdo smí co, rozhoduje tabulka pravidel podle sloupce
-  // vlastníka (rozhodniStazeniPrilohy v src/attachments.js); tady zůstává
-  // jen rozsah poptávky, který potřebuje databázi.
+  // Přílohy záznamů – mzdy, platby, osobní dokumenty, rozpisy prací, úkoly,
+  // poptávky a ukázky práce pletařek. Kdo smí co, rozhoduje tabulka pravidel
+  // podle sloupce vlastníka (rozhodniStazeniPrilohy v src/attachments.js); tady
+  // zůstává jen rozsah poptávky, který potřebuje databázi.
   fastify.get('/doklady/priloha/:id', async (request, reply) => {
     if (!request.user) return reply.code(401).send('Unauthorized');
     const id = Number(request.params.id);
@@ -74,6 +74,7 @@ export default async function documentsRoutes(fastify) {
     const [row] = await sql`
       SELECT a.path, a.mime, a.original_name,
              a.work_report_id, a.payroll_run_id, a.payroll_item_id, a.document_id, a.task_id, a.poptavka_id,
+             a.pletarka_id,
              COALESCE(wr.user_id, pr.user_id, pi.user_id, d.user_id) AS owner_id
         FROM attachments a
         LEFT JOIN hr_work_reports  wr ON wr.id = a.work_report_id

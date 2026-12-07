@@ -1,0 +1,260 @@
+<%
+  const CESTA = '/crm/pletarky';
+  const p = pletarka;
+  const url = CESTA + '/' + encodeURIComponent(p.id);
+
+  // Jeden formulář záznamu přes karty Profil a Spolupráce (pole míří přes
+  // form=, formulář je prázdný nahoře, takže se nic nevnořuje). Zapisuje jen
+  // sloupce SLOUPCE_FORMULARE z src/pletarky.js; ostatní jsou pole-stale.
+  // Záznam vyřazené pletařky (profil smazaný) formulář ani tužku nemá.
+  const F = 'formPletarka';
+  const rezim = rezimUprav ? 'upravy' : 'zobrazeni';
+  const L = LIMITY_PLETARKY;
+
+  const jmeno = [p.jmeno, p.prijmeni].filter(Boolean).join(' ') || p.email || '(bez jména)';
+  const stavy = new Map(STAVY_PLETAREK);
+  const dovednosti = new Map(DOVEDNOSTI);
+  const zdroj = new Map(ZDROJE_PLETAREK).get(p.zdroj) || p.zdroj;
+  const casPraha = d => d ? new Date(d).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+  const vybrane = p.dovednosti || [];
+  const textDovednosti = vybrane.map(k => dovednosti.get(k) || k).join(', ');
+  const ucetAktivni = Boolean(p.ucet_registrovany && p.ucet_aktivni);
+  const obrazky = ukazky.filter(f => !f.missing && /^image\/(jpeg|png|webp|gif)$/.test(f.mime || ''));
+  const smiKontakty = user.can('crm.kontakty');
+
+  const potvrzeniSmazani = zaznam
+    ? 'Smazat záznam vyřazené pletařky? Pak se může z účtu znovu registrovat. Zákaznický účet v e-shopu zůstane. Akce nejde vrátit.'
+    : (poLhute
+      ? 'Lhůta uchování uplynula. Smazat profil celý' + (ukazky.length ? ` i s ukázkami práce (${ukazky.length})` : '') + ', bez záznamu? Pletařka se pak může z účtu registrovat znovu. Zákaznický účet v e-shopu zůstane. Akce nejde vrátit.'
+      : (p.stav === 'nespolupracuje'
+        ? 'Smazat profil' + (ukazky.length ? ` i s ukázkami práce (${ukazky.length})` : '') + '? Pletařka je vyřazená, proto po ní zůstane záznam se stavem a lhůtou, bez osobních údajů profilu, a novou registraci se slevou nedostane. Zákaznický účet v e-shopu zůstane. Akce nejde vrátit.'
+        : 'Smazat profil pletařky' + (ukazky.length ? ` i s ukázkami práce (${ukazky.length})` : '') + '? Zákaznický účet v e-shopu zůstane. Akce nejde vrátit.'));
+  const potvrzeniPozvanky = `Poslat na ${p.email} e-mail s odkazem k nastavení hesla? Odkaz platí 14 dní, dřívější odkazy přestanou platit.`;
+%>
+
+<% if (!zaznam) { %>
+<form method="post" action="<%= url %>" id="<%= F %>" class="upravitelne" autocomplete="off"></form>
+<% } %>
+
+<div class="detail" data-rezim="<%= rezim %>">
+<div class="page-header">
+  <div class="page-header-left">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+      <h1><%= jmeno %></h1>
+      <% if (zaznam) { %>
+        <span class="badge badge-neutral">Profil smazán</span>
+      <% } else { %>
+        <span class="badge badge-<%= tonStavu(p.stav) %>"><%= stavy.get(p.stav) || p.stav %></span>
+      <% } %>
+      <% if (poLhute) { %><span class="badge badge-varovani">Po lhůtě</span><% } %>
+    </div>
+    <p>Pletařka · <%= p.eshop_nazev %> · registrována <%= ceskeDatum(prazskeDatum(p.registrovana_at)) %></p>
+  </div>
+  <div class="page-header-akce">
+    <a href="<%= CESTA %>" class="btn btn-outline" data-zpet>← Pletařky</a>
+    <% if (!zaznam || poLhute) { %>
+    <form method="post" action="<%= url %>/smazat" class="jen-zobrazeni" data-potvrdit="<%= potvrzeniSmazani %>" onsubmit="return confirm(this.dataset.potvrdit)">
+      <button type="submit" class="btn btn-outline" style="color:var(--danger);"><%= zaznam ? 'Smazat záznam' : 'Smazat profil' %></button>
+    </form>
+    <% } %>
+    <% if (!zaznam) { %>
+    <%- include('../../includes/upravit', { formular: F, urlUpravit: '?upravit=1', urlZpet: url }) %>
+    <% } %>
+  </div>
+</div>
+
+<% if (ulozeno) { %>
+<div class="hlaska hlaska-ok jen-zobrazeni" role="status" data-hlaska>✓ <%= ulozeno %></div>
+<% } %>
+<% if (pozvanka) { %>
+<div class="hlaska hlaska-<%= pozvanka.ton %> jen-zobrazeni" role="<%= pozvanka.ton === 'chyba' ? 'alert' : 'status' %>" data-hlaska><%= pozvanka.text %></div>
+<% } %>
+<% if (error) { %>
+<div class="hlaska hlaska-chyba" role="alert" data-hlaska>⚠ <%= error %></div>
+<% } %>
+<% if (zaznam) { %>
+<div class="hlaska hlaska-info">
+  Profil vyřazené pletařky (Nespolupracuje) je smazaný, ať odvolala souhlas, nebo ho smazala obsluha. Zůstal jen záznam se stavem a lhůtou, který brání nové registraci se slevou.
+  <%= poLhute ? 'Lhůta uplynula, záznam můžete smazat.' : `Smazat ho půjde od ${ceskeDatum(jenDatum(p.smazat_po))}.` %>
+</div>
+<% } else if (poLhute) { %>
+<div class="hlaska hlaska-varovani jen-zobrazeni">Lhůta uchování uplynula <%= ceskeDatum(jenDatum(p.smazat_po)) %>. Smažte profil (tlačítko Smazat profil), pletařka se pak může z účtu znovu registrovat.</div>
+<% } %>
+
+<div class="plet-grid">
+  <div class="plet-sloupec">
+
+    <% if (zaznam) { %>
+    <div class="card">
+      <div class="card-header"><h2 class="plet-nadpis">Záznam vyřazené pletařky</h2></div>
+      <div class="card-body plet-telo">
+        <%- include('../../includes/pole', { pole: { label: 'Stav', name: 'stav_zobrazeni', stale: true, value: stavy.get(p.stav) || p.stav } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Profil smazán', name: 'profil_smazan_zobrazeni', stale: true, value: casPraha(p.profil_smazan_at) } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Smazat nejpozději', name: 'smazat_po_zobrazeni', stale: true, typ: 'date', value: p.smazat_po } }) %>
+      </div>
+    </div>
+    <% } else { %>
+
+    <div class="card">
+      <div class="card-header"><h2 class="plet-nadpis">Profil</h2></div>
+      <div class="card-body plet-telo">
+        <%# Dovednosti: zaškrtávátka se stejným name, pole.ejs je neumí. Skryté prázdné
+            pole téhož jména pošle i prázdný výběr (nezaškrtnutá pole v těle chybí). %>
+        <div class="form-group pole plet-cela">
+          <span class="form-label" id="popisek-dovednosti">Dovednosti</span>
+          <div class="pole-hodnota"><% if (textDovednosti) { %><%= textDovednosti %><% } else { %><span class="pole-prazdne">–<span class="sr-only"> nevyplněno</span></span><% } %></div>
+          <input type="hidden" name="dovednosti" value="" form="<%= F %>">
+          <div class="dny-expedice plet-dovednosti jen-upravy" role="group" aria-labelledby="popisek-dovednosti">
+            <% DOVEDNOSTI.forEach(([kod, popisek]) => { %>
+            <label class="den-expedice">
+              <input type="checkbox" name="dovednosti" value="<%= kod %>" form="<%= F %>"<%= vybrane.includes(kod) ? ' checked' : '' %>>
+              <span><%= popisek %></span>
+            </label>
+            <% }) %>
+          </div>
+        </div>
+        <%- include('../../includes/pole', { pole: { label: 'Kapacita za měsíc', name: 'kapacita', typ: 'select', form: F, moznosti: KAPACITY, prazdna: 'Neuvedeno', value: p.kapacita } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Region', name: 'region', form: F, value: p.region, maxlength: L.region } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Zkušenost', name: 'zkusenost', form: F, value: p.zkusenost, maxlength: L.zkusenost } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'IČO', name: 'ico', form: F, value: p.ico, maxlength: 12, tridaHodnoty: 'pole-mono',
+          hint: 'Osm číslic, nebo prázdné.' } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'O sobě', name: 'o_sobe', typ: 'textarea', rows: 4, form: F, value: p.o_sobe, maxlength: L.oSobe, trida: 'plet-cela' } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Firma z ARES', name: 'firma_ares', form: F, value: p.firma_ares, maxlength: L.firmaAres, trida: 'plet-cela' } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Výdejní místo (ID)', name: 'vydejni_misto_id', form: F, value: p.vydejni_misto_id, maxlength: L.vydejniMistoId,
+          tridaHodnoty: 'pole-mono', hint: 'Číslo pobočky Zásilkovny.' } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Výdejní místo (název)', name: 'vydejni_misto', form: F, value: p.vydejni_misto, maxlength: L.vydejniMisto } }) %>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header plet-hlavicka">
+        <h2 class="plet-nadpis">Ukázky práce</h2>
+        <span class="sekundarni" style="font-size:13px;"><%= ukazky.length %> <%= ukazky.length === 1 ? 'obrázek' : ukazky.length >= 2 && ukazky.length <= 4 ? 'obrázky' : 'obrázků' %></span>
+      </div>
+      <div class="card-body">
+        <% if (obrazky.length) { %>
+        <div class="plet-nahledy">
+          <% obrazky.forEach(function (f) { %>
+          <a href="/doklady/priloha/<%= f.id %>" target="_blank" rel="noopener" title="<%= f.original_name %>">
+            <img src="/doklady/priloha/<%= f.id %>" alt="<%= f.original_name %>" loading="lazy" decoding="async" width="96" height="96">
+          </a>
+          <% }) %>
+        </div>
+        <% } %>
+        <%- include('../../includes/prilohy', { soubory: ukazky, KATEGORIE_PRILOH, prazdnePrilohy: 'Zatím žádné ukázky práce.',
+          smazatPrilohu: f => url + '/prilohy/' + f.id + '/smazat' }) %>
+        <%# Samostatný formulář, ne součást formuláře záznamu: nahrání stránku načte
+            znovu, proto jen v zobrazení, ať nezmizí rozepsané úpravy. %>
+        <form method="post" action="<%= url %>/prilohy" enctype="multipart/form-data" class="jen-zobrazeni plet-nahrat">
+          <input type="file" name="soubory" multiple required accept="image/jpeg,image/png,image/webp" class="form-control" aria-label="Obrázky ukázek práce">
+          <button type="submit" class="btn btn-outline">Nahrát</button>
+        </form>
+      </div>
+    </div>
+
+    <%# Etapa 2: karta Oslovení (historie oslovení pletařky poptávkami) – jen
+        s user.can('ucetnictvi.poptavky') a jen poptávky v rozsahPoptavek(sql, user). %>
+    <% } %>
+  </div>
+
+  <div class="plet-sloupec">
+    <div class="card">
+      <div class="card-header"><h2 class="plet-nadpis">Účet v e-shopu</h2></div>
+      <div class="card-body plet-telo">
+        <%- include('../../includes/pole', { pole: { label: 'E-mail', name: 'email_zobrazeni', typ: 'email', stale: true, value: p.email, trida: 'plet-cela' } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Telefon', name: 'telefon_zobrazeni', typ: 'tel', stale: true, value: p.telefon } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'E-shop', name: 'eshop_zobrazeni', stale: true, value: p.eshop_nazev } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Účet', name: 'ucet_zobrazeni', stale: true,
+          value: ucetAktivni ? 'Registrovaný a aktivní' : 'Neaktivní', tridaHodnoty: ucetAktivni ? '' : 'pole-varovani' } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Heslo', name: 'heslo_zobrazeni', stale: true,
+          value: p.ma_heslo ? 'Nastavené' : 'Nenastavené', hint: 'Podle zálohy hesla, kterou One SEIL k účtu drží.' } }) %>
+        <% if (smiKontakty) { %>
+        <div class="plet-cela plet-odkaz"><a href="/crm/kontakty/<%= encodeURIComponent(p.contact_id) %>">Kontakt v CRM →</a></div>
+        <% } %>
+
+        <% if (!zaznam) { %>
+        <div class="plet-cela plet-akce jen-zobrazeni">
+          <% if (prekazkaPozvanky) { %>
+            <p class="form-hint plet-prekazka"><strong>Pozvánku k heslu teď poslat nejde.</strong> <%= prekazkaPozvanky %></p>
+          <% } else if (p.stav !== 'spolupracuje') { %>
+            <p class="form-hint plet-prekazka"><strong>Pozvánku k heslu teď poslat nejde.</strong> Pletařka nespolupracuje, pozvánka pro pletařky se jí neposílá. K zákaznickému účtu se dostane přes Zapomenuté heslo.</p>
+          <% } else if (!ucetAktivni) { %>
+            <p class="form-hint plet-prekazka"><strong>Pozvánku k heslu teď poslat nejde.</strong> Účet v e-shopu není registrovaný a aktivní.</p>
+          <% } else { %>
+          <form method="post" action="<%= url %>/pozvanka" data-potvrdit="<%= potvrzeniPozvanky %>" onsubmit="return confirm(this.dataset.potvrdit)">
+            <button type="submit" class="btn btn-outline btn-sm">Poslat pozvánku k heslu</button>
+          </form>
+          <small class="form-hint">E-shop pošle odkaz k nastavení hesla na 14 dní<%= p.ma_heslo ? '. Podle zálohy heslo už má, e-shop pak pozvánku odmítne.' : '.' %></small>
+          <% } %>
+        </div>
+        <%- include('../../includes/pole', { pole: { label: 'Pozvánka k heslu odeslána', name: 'pozvanka_zobrazeni', stale: true, value: casPraha(p.pozvanka_odeslana_at), trida: 'plet-cela' } }) %>
+        <% } %>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header"><h2 class="plet-nadpis">Spolupráce</h2></div>
+      <div class="card-body plet-telo">
+        <% if (!zaznam) { %>
+        <%- include('../../includes/pole', { pole: { label: 'Stav', name: 'stav', typ: 'select', form: F, moznosti: STAVY_PLETAREK, value: p.stav,
+          hint: 'Nespolupracuje zruší slevu i poptávky, zákaznický účet zůstává.' } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Smazat nejpozději', name: 'smazat_po', typ: 'date', form: F, required: true, value: p.smazat_po,
+          tridaHodnoty: poLhute ? 'pole-varovani' : '', hint: `Registrace a ${LHUTA_MESICU / 12} roky, aktivitou se neposouvá. Po lhůtě profil smažte.` } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'E-mail potvrzen', name: 'email_overen_zobrazeni', stale: true,
+          value: p.email_overen_at ? 'Ano, ' + casPraha(p.email_overen_at) : 'Ne', tridaHodnoty: p.email_overen_at ? '' : 'pole-varovani', trida: 'plet-cela' } }) %>
+        <% if (!p.email_overen_at) { %>
+        <div class="plet-cela plet-akce jen-zobrazeni">
+          <form method="post" action="<%= url %>/potvrdit-email"
+                data-potvrdit="Potvrdit e-mail ručně? Jen když víte, že pletařka adresu v e-shopu už potvrdila (odkazem z e-mailu nebo nastavením hesla), ale One SEIL o tom zprávu nedostal. Slevu v e-shopu to nezapne, tu zapíná jen potvrzení adresy v e-shopu. Vypnout to nejde."
+                onsubmit="return confirm(this.dataset.potvrdit)">
+            <button type="submit" class="btn btn-outline btn-sm">Potvrdit e-mail ručně</button>
+          </form>
+          <small class="form-hint">Jen pro případ, že pletařka adresu v e-shopu potvrdila, ale hlášení do One SEIL nedorazilo. Slevu 8 % zapíná jen potvrzení adresy v e-shopu: když pletařce ověřovací e-mail nepřišel, ať si ho v e-shopu v účtu nechá poslat znovu, nebo použije Zapomenuté heslo.</small>
+        </div>
+        <% } %>
+        <%- include('../../includes/pole', { pole: { label: 'Poznámka obsluhy', name: 'poznamka_obsluhy', typ: 'textarea', rows: 3, form: F, value: p.poznamka_obsluhy,
+          maxlength: L.poznamkaObsluhy, trida: 'plet-cela', hint: 'Jen pro One SEIL, do e-shopu nejde.' } }) %>
+        <% } %>
+        <%- include('../../includes/pole', { pole: { label: 'Registrována', name: 'registrovana_zobrazeni', stale: true, value: casPraha(p.registrovana_at) } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Zdroj', name: 'zdroj_zobrazeni', stale: true, value: zdroj } }) %>
+        <% if (!zaznam) { %>
+        <%- include('../../includes/pole', { pole: { label: 'Souhlas', name: 'souhlas_zobrazeni', typ: 'textarea', stale: true, trida: 'plet-cela',
+          value: [p.souhlas_text, casPraha(p.souhlas_at)].filter(Boolean).join('\n') } }) %>
+        <% if (p.externi_id) { %>
+        <%- include('../../includes/pole', { pole: { label: 'Externí ID registrace', name: 'externi_id_zobrazeni', stale: true, value: p.externi_id, tridaHodnoty: 'pole-mono', trida: 'plet-cela' } }) %>
+        <% } %>
+        <% if ((p.airtable_ids || []).length) { %>
+        <%- include('../../includes/pole', { pole: { label: 'Záznamy v Airtable', name: 'airtable_zobrazeni', stale: true, value: p.airtable_ids.join(', '), tridaHodnoty: 'pole-mono', trida: 'plet-cela' } }) %>
+        <% } %>
+        <% } %>
+      </div>
+    </div>
+  </div>
+</div>
+
+<% if (!zaznam) { %>
+<%- include('../../includes/upravit', { paticka: true, formular: F, urlZpet: url }) %>
+<% } %>
+</div>
+
+<style>
+.plet-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 24px; align-items: start; }
+@media (max-width: 900px) { .plet-grid { grid-template-columns: minmax(0, 1fr); } }
+.plet-sloupec { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.plet-nadpis { font-size: 15px; font-weight: 600; margin: 0; }
+.plet-hlavicka { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.plet-telo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 16px; align-items: start; }
+.plet-telo .form-group { margin-bottom: 0; }
+.plet-telo .plet-cela { grid-column: 1 / -1; }
+@media (max-width: 600px) { .plet-telo { grid-template-columns: minmax(0, 1fr); } }
+.plet-dovednosti .den-expedice span { padding: 8px 12px; }
+.plet-akce { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 4px 0 8px; }
+.plet-akce form { margin: 0; }
+.plet-prekazka { margin: 0; }
+.plet-odkaz { font-size: 13.5px; padding: 2px 0 8px; }
+.plet-odkaz a { color: var(--link); }
+.plet-nahledy { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.plet-nahledy img { width: 96px; height: 96px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); background: var(--gray-50); display: block; }
+.plet-nahrat { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+.plet-nahrat .form-control { flex: 1 1 200px; min-width: 0; }
+</style>

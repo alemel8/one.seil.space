@@ -550,7 +550,7 @@ Soubory chodí dvěma cestami:
 | Cesta | Kdo se dostane | K čemu |
 |---|---|---|
 | `GET /doklady/soubor/:filename` | kdokoli přihlášený | účtenky a faktury |
-| `GET /doklady/priloha/:id` | rozhoduje se podle záznamu v DB | mzdy, platby, dokumenty, rozpisy prací, přílohy úkolů a poptávek |
+| `GET /doklady/priloha/:id` | rozhoduje se podle záznamu v DB | mzdy, platby, dokumenty, rozpisy prací, přílohy úkolů a poptávek, ukázky práce pletařek |
 
 Druhá cesta je nutná proto, že u výplatní pásky nestačí „je přihlášen" – jeden
 zaměstnanec by dosáhl na pásku druhého. Mzdové a osobní přílohy dostane jen
@@ -684,6 +684,97 @@ Detail firmy má záložky Základní informace, **Projekty** (projekty firmy s 
 aplikací, aktivních šablon a otevřených úkolů, formulář pro nový projekt),
 **Interakce** (stejná časová osa jako na projektu, viz níž), Kontakty,
 Objednávky, Faktury, Smlouvy a Poznámky.
+
+### Pletařky (`src/routes/pletarky.js`, `src/pletarky.js`)
+
+CRM → Pletařky: registrované pletařky Dílny Vlněnky (migrace 065, rozhodnutí
+majitele 6. 12. 2026). Pletařka je registrovaný účet e-shopu
+(`crm_contact_shops`) a k němu profil v tabulce `pletarky`, 1:1 k účtu; do
+`crm_contacts` se kvůli ní nic nepíše. Pletařky má jen e-shop se zapnutými
+výrobními kroky poptávek (`shop_poptavky.vyrobni_kroky`, dnes Dílna). One SEIL
+je pro pletařky zdroj pravdy, hesla, tokeny a potvrzení adres drží e-shop.
+Profil vzniká třemi cestami, všechny zakládají účet přes `registrujUcetEshopu()`
+(sdílí ji i `POST /api/eshop/users`) a profil přes `zalozPletarku()`:
+registrace z formuláře e-shopu (`POST /api/eshop/pletarky`, [api.md](api.md)),
+ručně obsluhou a importem z Airtable (níž u Poptávek).
+
+| Route | Popis |
+|---|---|
+| `GET /crm/pletarky` | Seznam od nejnovější registrace: záložky Nové (registrace za 30 dní) / Spolupracuje / Nespolupracuje / Ke smazání (po lhůtě) / Všechny s počty, filtr dovednost, kapacita, region, „Nové (30 dní) s nákupem“ a `q` (jméno, e-mail, telefon i bez mezer, region), stránkování |
+| `POST /crm/pletarky/vytvorit` | Ruční založení (modal na seznamu); chyba vykreslí seznam s otevřeným modalem a vyplněnými údaji (400) |
+| `GET /crm/pletarky/:id` | Detail: Profil, Ukázky práce, Účet v e-shopu, Spolupráce |
+| `POST /crm/pletarky/:id` | Tužka → Uložit: jen `SLOUPCE_FORMULARE` (stav, dovednosti, kapacita, region, zkušenost, o sobě, IČO, firma z ARES, výdejní místo, smazat nejpozději, poznámka obsluhy) |
+| `POST /crm/pletarky/:id/potvrdit-email` | Ruční potvrzení e-mailu, když pletařka adresu v e-shopu potvrdila, ale hlášení do One SEIL nedorazilo; slevu v e-shopu nezapíná (tu zapíná jen potvrzení adresy v e-shopu), vypnout nejde |
+| `POST /crm/pletarky/:id/pozvanka` | Pozvánka k nastavení hesla (požádá e-shop) |
+| `POST /crm/pletarky/:id/prilohy` · `/prilohy/:aid/smazat` | Nahrání a smazání ukázky práce |
+| `POST /crm/pletarky/:id/smazat` | Smazání profilu, zákaznický účet zůstává |
+
+**Stavy** jsou jen dva: Spolupracuje (výchozí, registrovaná pletařka
+spolupracuje hned) a Nespolupracuje (bez slevy a poptávek, účet zůstává).
+Sleva 8 % v e-shopu platí pro potvrzenou adresu ve stavu Spolupracuje před
+lhůtou (`GET /api/eshop/pletarky/seznam`, potvrzení adresy hlídá e-shop).
+Zneužití slevy hlídá obsluha: záložka Nové a filtr „Nové s nákupem“, sloupec
+Nákupy se slevou je součet řádků SLEVA-REG „Sleva pro pletařky…“ a počet
+objednávek za 90 dní, bez stornovaných. **Lhůta** `smazat_po` je registrace
++ 2 roky a aktivitou se neposouvá; po ní je pletařka v záložce Ke smazání.
+Obsluha ji smí zkrátit, změna data za registraci + 2 roky skončí chybou
+`smazat-po-lhute` a nic se neuloží. Kontroluje se jen změna data: profil
+z importu s pozdějším datem z Airtable jde dál ukládat.
+
+**Detail** je v režimu tužka → Uložit (viz Režim úprav). Souhlas, potvrzení
+e-mailu, registrace, zdroj, pozvánka, externí ID a ID z Airtable jsou jen ke
+čtení a routa je nečte. **Ukázky práce** jsou přílohy s kategorií `ukazka`
+(`attachments.pletarka_id`); soubor má vždy jméno s náhodnou částí
+(`pletarka-<16 hex>`), protože `/media/` a `/doklady/soubor/` vydají soubor
+podle jména. Otevřou se jen přes `/doklady/priloha/:id` s právem
+`crm.pletarky` (jinak 403, i pro správce). Vždy jen JPEG, PNG a WebP (typ
+podle prvních bajtů); z registrace a importu se ukládají beze změny, od
+obsluhy (do 20 MB na soubor) zmenšené jako doklady.
+
+**Pozvánka k heslu** (`src/pletarky-pozvanka.js`): One SEIL pošle
+`POST {shops.url}/api/auth/pozvanka` s `{ email }` a tajemstvím e-shopu
+v `x-webhook-secret` (totéž jako pro podání balíku), čeká 15 s a přesměrování
+nesleduje. Token na 14 dní, e-mail a nastavení hesla vyřídí e-shop. Před
+voláním se podmíněně zapíše `pozvanka_odeslana_at` (druhý klik do minuty nic
+nepošle), při neúspěchu se vrátí původní čas. Odpověď e-shopu detail ukáže
+hláškou (heslo už má, účet nenašel, limit, tajemství nesedí nebo chybí,
+e-mail neodešel; kódy v [api.md](api.md));
+bez adresy, zapnutých pletařek (výrobní kroky poptávek) nebo tajemství
+e-shopu tlačítko rovnou řekne, co chybí. Pletařce ve stavu Nespolupracuje
+se pozvánka neposílá (k zákaznickému účtu se dostane přes Zapomenuté heslo).
+Pozvánky jsou jen jednotlivě a import ani ruční založení je neposílají.
+
+**Ruční založení** (telefonicky, osobně): e-shop, e-mail, jméno, příjmení,
+telefon, profil a povinně „Jak a kdy dala souhlas“ s dnem souhlasu
+(`souhlas_text`, `souhlas_at`). Účet e-shopu vznikne bez hesla, už
+registrovaný účet se jen použije beze změny jména, telefonu i hesla. Host
+z objednávky se povýší a nechá si své údaje: jméno, příjmení a telefon
+z modalu mají přednost, prázdné pole doplní účet, firma, adresa a souhlas
+s marketingem zůstanou podle účtu. Zdroj `obsluha`. Má-li účet profil, vede
+založení na jeho detail.
+
+**Smazání profilu** (i odvolání souhlasu z e-shopu, `POST
+/api/eshop/pletarky/:userId/odvolat`): profil ve stavu Spolupracuje zmizí
+i s ukázkami, soubory se mažou až po zápisu. Po stavu Nespolupracuje zůstane
+záznam vyřazené pletařky jen se stavem a lhůtou (`profil_smazan_at`), bez
+osobních údajů profilu. Brání nové registraci se slevou (`409 uz-pletarka`),
+nemá formulář ani tužku a smazat jde až po lhůtě. Obsluha po lhůtě maže
+profil i záznam celý.
+
+**Kontakty**: detail kontaktu má záložku **Pletařka** (jen ke čtení: stav,
+e-mail potvrzen, heslo podle zálohy, dovednosti, region a odkaz na detail
+pletařky), ale jen s právem `crm.pletarky` a jen u kontaktu s profilem.
+Odznak Pletařka v seznamu i na detailu je jen s tímto právem a jen u živého
+profilu. Odznak Registrovaný bere příznak kontaktu (účet Toneráčku) nebo
+registraci v kterémkoli e-shopu, registrovaná zákaznice Dílny tak už nesvítí
+jako Host. Hledání skupinu Pletařky nemá, pletařka se najde jako kontakt.
+
+**Práva**: položka `crm.pletarky` (migrace 065 převzala uložené právo ke
+Kontaktům; bez uloženého záznamu platí jako ostatní položky). Do logu jdou jen
+identifikátory, nikdy jméno, e-mail ani telefon.
+Rozesílání poptávek pletařkám, historie oslovení na detailu a počty zakázek
+přijdou s etapou 2 (migrace 066); do té doby jsou počty zakázek v API nulové
+a smazání profilu rozpracovaná zakázka nezastaví.
 
 ---
 
@@ -1035,7 +1126,61 @@ v Airtable jen pro čtení → import (nanečisto, `--ulozit`, `--overit`) → n
 webu Dílny s ukládáním do One SEIL → import znovu (poptávky z mezidobí) →
 kontrola majitele v One SEIL (údaje, příloha se otevře) → smazání převzatých
 záznamů v Airtable (jen ID, která `--overit` vypsal). Tabulky v Airtable
-zůstanou, pletařky a sleva pro ně na nich dál stojí.
+zůstanou. Pletařky se převádějí do CRM → Pletařky (převzetí níž); slevu pro
+ně bere e-shop z Airtable, dokud se nenasadí jeho verze napojená na One SEIL
+(`GET /api/eshop/pletarky/seznam`).
+
+### Převzetí pletařek Dílny z Airtable (`scripts/import-pletarky-airtable.js`)
+
+Do 12/2026 ukládal web Dílny registrace pletařek do Airtable (tabulka
+Registrované pletařky v téže základně). `npm run import:pletarky` je převezme
+do CRM → Pletařky stejným postupem jako poptávky: nanečisto (výchozí, nic
+nestáhne ani nezapíše), `--ulozit`, `--overit` (porovná profil, účet
+i soubory ukázek a vypíše záznamy, které lze v Airtable smazat; zvlášť ty,
+jejichž profil byl v One SEIL smazán), `--eshop=<slug>`
+(výchozí `dilnavlnenka`). Mapování `mapujPletarku()` v `src/airtable-map.js`,
+jádro `src/pletarky-import.js`.
+
+- Víc záznamů na jeden e-mail se sloučí do jednoho profilu: základem je
+  nejnovější záznam, prázdná pole doplní starší, ukázky práce se vezmou ze
+  všech a ID všech záznamů jdou do `airtable_ids`.
+- Stav: o něm rozhoduje nejnovější záznam se stavem Spolupracuje nebo
+  Nespolupracuje, jinak `spolupracuje` (Nová a Kontaktovaná také). E-mail je
+  potvrzený (čas importu), když je některý záznam Spolupracuje nebo
+  Kontaktovaná; u Nové ho doplní až nastavení hesla z pozvánky.
+- Dovednosti a kapacita z popisků na kódy; neznámý popisek, neplatný
+  telefon nebo IČO výpis ohlásí a hodnotu nepřevezme, příliš dlouhý text se
+  zkrátí. `--overit` to hlásí jako nepřenesené, takový záznam mezi
+  smazatelné nejde.
+- Jméno se dělí na poslední mezeře, souhlas se převezme celý a jeho čas se
+  vyčte z textu „udělen <ISO>“ (jinak vytvoření záznamu). Smazat nejpozději
+  → `smazat_po` (jinak registrace + 2 roky), Poznámka → `poznamka_obsluhy`.
+- Účet: k registrovanému účtu e-shopu se jen připojí profil (heslo ani jméno
+  se nemění, telefon se doplní jen do prázdného). Jinak vznikne registrovaný
+  účet bez hesla; host z objednávky si nechá své údaje a z Airtable se doplní
+  jen prázdné. Zdroj `import`, pozvánky import neposílá.
+- Ukázky práce se stáhnou beze změny (jen JPEG, PNG a WebP podle prvních
+  bajtů) pod náhodným jménem. Záznam se převede celý, nebo vůbec; opakovaný
+  běh přeskočí profil, který k účtu už existuje.
+- Převzatá ID záznamů si One SEIL pamatuje v `pletarky_airtable` (bez
+  osobních údajů). Další běh proto přeskočí i profil, který byl v One SEIL
+  smazán (odvolání souhlasu nebo obsluha, i jen se záznamem vyřazené
+  pletařky), a vypíše ho jen podle ID. Pozdější záznam se stejným e-mailem
+  (duplicita přidaná do Airtable po převzetí) se k takovému profilu
+  nepřevezme: výpis ho vyjmenuje a `--ulozit` ho zapíše jako smazaný, takže
+  profil z něj nevznikne ani po smazání starších záznamů v Airtable
+  a `--overit` ho vrátí mezi smazanými.
+
+Běží jen v produkčním kontejneru (ukázky musí přistát ve svazku médií)
+s jednorázovým tokenem jen pro čtení základny Dílny, předaným proměnnou
+jako u poptávek (`docker exec -e AIRTABLE_API_KEY <kontejner> node
+scripts/import-pletarky-airtable.js [--ulozit | --overit]`), a jen se souhlasem
+majitele. Nanečisto musí ukázat přesně 2 pletařky. Od prvního `--ulozit` se
+pletařky v Airtable needitují, změny jen v One SEIL: další běh existující
+profil přeskočí a profil smazaný v One SEIL znovu nezaloží. Záznamy
+v Airtable se mažou až po týdnu provozu, novém `--overit` a kontrole
+majitele (shodné i smazané v One SEIL, ty `--overit` vypíše zvlášť a samy
+návratový kód 1 nezpůsobí); pak se token zruší.
 
 ---
 
@@ -1301,7 +1446,8 @@ a `test/seznam-marketing.test.js` (stránky, výběr e-shopu, práva), nastaven�
 
 `/api/toneracek/*` (`src/routes/toneracek.js`, klíč `TONERACEK_API_KEY`)
 a `/api/eshop/*` (`src/routes/eshop-api.js`, klíč z detailu e-shopu →
-*Napojení e-shopu*), popis v [api.md](api.md). Starší multi-shop API
+*Napojení e-shopu*), popis v [api.md](api.md). `/api/eshop` má navíc
+poptávky a pletařky (ty jen e-shop s výrobními kroky poptávek). Starší multi-shop API
 `/api/v1` (`src/routes/api.js`, hlavička `X-API-Key`) a Swagger na
 `/api/docs` byly 26. 10. 2026 odstraněny – nikdo je nepoužíval a klíč
 z `api_keys` otevíral všechny kontakty v CRM.
@@ -1516,6 +1662,7 @@ smí) a rozhoduje čistá funkce `rozhodniStazeniPrilohy()`; routa
 | osobní dokument (`document_id`) | vlastník, kterýkoli správce |
 | úkol (`task_id`) | každý přihlášený (pracovní materiál) |
 | poptávka (`poptavka_id`) | kdo má `ucetnictvi.poptavky` (i správce jen s ním) a poptávku smí vidět: svůj systém, nebo ji vyřizuje; jinak 404 jako detail poptávky, aby postupně zkoušená id nic neprozradila |
+| ukázka práce pletařky (`pletarka_id`) | kdo má `crm.pletarky` (i správce jen s ním), bez dalšího rozsahu; jinak 403 |
 
 Řádek bez žádného sloupce z tabulky, tedy vlastník, o kterém kód neví,
 dostane 404 a varování v logu („příloha bez známého vlastníka“). Nový vlastník
@@ -1593,7 +1740,7 @@ Vše admin-only.
 | `POST /nastaveni/eshopy/:id/zakladni` | Název, URL a stav e-shopu; slug je neměnný |
 | `POST /nastaveni/eshopy/:id/identita` | Identita e-shopu v e-mailech |
 | `POST /nastaveni/eshopy/:id/eshop-klic/vytvorit`, `…/eshop-klic/:keyId/zrusit` | Klíče pro `/api/eshop` (ne pro Toneráček) |
-| `POST /nastaveni/eshopy/:id/webhook-secret` | Tajemství pro podání balíku (`akce=vygenerovat\|nastavit\|vymazat`; ne pro Toneráček) |
+| `POST /nastaveni/eshopy/:id/webhook-secret` | Tajemství pro volání e-shopu: podání balíku a pozvánky pletařek (`akce=vygenerovat\|nastavit\|vymazat`; ne pro Toneráček) |
 | `POST /nastaveni/eshopy/:id/expedice` | Adresa skladu, datum, od kterého se posílá, a kadence (dny `warehouse_dispatch_days`, čas `warehouse_dispatch_time`; skryté `kadence=1`, bez něj zůstane kadence beze změny) |
 | `GET /nastaveni/eshopy/:id/nahled-emailu` | Náhled šablony bez odeslání |
 | `GET /nastaveni/ucetni-osnova`, `POST …/ucetni-osnova/vytvorit`, `POST …/ucetni-osnova/:id/smazat\|toggle` | Číselník účtů (MD/D pro předkontaci) |
@@ -1605,7 +1752,7 @@ Vše admin-only.
 Detail běží na `?tab=` se serverovým renderem (stejně jako detail člena
 a projektu) a načítá jen data otevřené záložky; ostatní dostává šablona
 prázdná. Záložky: `zakladni` (název, URL, stav; slug jen pro čtení),
-`identita`, `napojeni` (klíče `/api/eshop`, tajemství pro balík),
+`identita`, `napojeni` (klíče `/api/eshop`, tajemství pro volání e-shopu),
 `expedice` (adresa skladu, dny a čas expedice, poslední běhy), `marketing` (marže, práh PNO,
 platformy, poslední stažení), `poptavky` (výrobní kroky, lhůta uchování,
 veřejný formulář; viz Přijaté poptávky), `healthchecky` (healthchecky, alerty při
@@ -1815,7 +1962,7 @@ Kde režim je: detail e-shopu (čtyři záložky), firma (základní informace
 a poznámky – ty mají vlastní `POST /crm/firmy/:id/poznamky`, aby formulář
 jen s textarea nepřepisoval zbytek řádku), projekt, podprojekt, člen týmu
 (detail, bankovní účet), Můj profil (osobní údaje), Nastavení firmy (všechny čtyři záložky),
-účtenka, přijatá faktura a vydaná objednávka. **Vydaná faktura** zůstává u modalu – její úprava
+účtenka, přijatá faktura, vydaná objednávka a pletařka (CRM → Pletařky). **Vydaná faktura** zůstává u modalu – její úprava
 obsahuje editor položek, který do karet detailu nepatří.
 
 Zvláštnosti jednotlivých stránek:
@@ -1850,6 +1997,12 @@ Zvláštnosti jednotlivých stránek:
   Hláška `duplicita` znamená stejné číslo od stejného dodavatele, jiný dodavatel
   se stejným číslem projde (viz pravidlo u faktur výš).
   Odkaz „Upravit fakturu“ v kartě Akce je `?upravit=1` s `data-upravit-otevrit`.
+- **Pletařka**: stejně prázdný formulář `formPletarka` nad stránkou, pole
+  karet Profil a Spolupráce na něj míří `form=` (mezi nimi leží formuláře
+  ukázek práce, pozvánky a potvrzení e-mailu). Dovednosti jsou zaškrtávátka
+  se stejným `name` a skrytým prázdným polem téhož jména, takže jde uložit
+  i prázdný výběr (`{}`). Nahrání ukázek je jen v zobrazení, aby nezmizely
+  rozepsané úpravy. Záznam vyřazené pletařky formulář ani tužku nemá.
 - **Include `pole.ejs`** umí navíc `vychozi` (hodnota jen pro vstup, když je
   sloupec prázdný – Stát „Česká republika“; zobrazení ukáže „–“, uložení ji
   zapíše do sloupce), `tridaHodnoty` (`pole-mono` například pro IČO na detailu

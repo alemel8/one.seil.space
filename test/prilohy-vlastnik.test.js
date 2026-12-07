@@ -50,11 +50,12 @@ describe('tabulka pravidel stažení', () => {
 
   test('druh pravidla je známý a právo je položka katalogu', () => {
     for (const [sloupec, { kdo, pravo }] of Object.entries(PRAVIDLA_STAZENI_PRILOHY)) {
-      assert.ok(['prihlaseny', 'osobni', 'poptavka'].includes(kdo), `${sloupec}: neznámý druh ${kdo}`);
+      assert.ok(['prihlaseny', 'osobni', 'poptavka', 'pravo'].includes(kdo), `${sloupec}: neznámý druh ${kdo}`);
       // isAllowed neznámý klíč pouští: překlep by cizí výplatní pásku otevřel
       // každému správci, u poptávky každému přihlášenému.
       if (pravo !== null) assert.ok(accessItem(pravo), `${sloupec}: právo ${pravo} není v katalogu`);
       if (kdo === 'poptavka') assert.ok(pravo, `${sloupec}: poptávka bez práva by byla pro každého`);
+      if (kdo === 'pravo') assert.ok(pravo, `${sloupec}: druh „pravo“ bez práva by byl pro každého`);
     }
     assert.ok(Object.isFrozen(PRAVIDLA_STAZENI_PRILOHY));
     assert.ok(Object.values(PRAVIDLA_STAZENI_PRILOHY).every(Object.isFrozen));
@@ -120,6 +121,19 @@ describe('osobní přílohy jako dnes: vlastník, jinak správce s právem', () 
   });
 });
 
+describe('ukázky práce pletařek', () => {
+  test('pletarka_id: jen s právem na Pletařky, i u správce, bez dalšího rozsahu', () => {
+    const row = radek({ pletarka_id: 'p1' });
+    const duvod = 'pokus o přílohu bez práva crm.pletarky';
+    odepreno(spravce(SPRAVCE, { 'crm.pletarky': false }), row, 403, duvod, 'správce, kterému Pletařky vzali');
+    odepreno(clen(CIZI, { 'crm.pletarky': false }), row, 403, duvod, 'člen bez práva');
+    odepreno(clen(CIZI, { 'crm.pletarky': false, 'crm.kontakty': true }), row, 403, duvod, 'Kontakty nestačí');
+    povoleno(clen(CIZI, { 'crm.pletarky': true }), row, 'člen s právem');
+    povoleno(spravce(SPRAVCE), row, 'správce bez uloženého záznamu (výchozí „vidí“)');
+    povoleno(clen(CIZI), row, 'člen bez uloženého záznamu: výchozí práva převzala migrace 065 z Kontaktů');
+  });
+});
+
 describe('přílohy úkolů a poptávek', () => {
   test('task_id: každý přihlášený, pracovní materiál', () => {
     const row = radek({ task_id: 't1' });
@@ -149,7 +163,7 @@ describe('neznámý vlastník se nevydá', () => {
     const radky = {
       'nic nevyplněno': radek(),
       'jen owner_id': radek({}, VLASTNIK),
-      'nový vlastník, o kterém kód neví': { ...radek(), pletarka_id: 'p1' },
+      'nový vlastník, o kterém kód neví': { ...radek(), zakazka_id: 'z1' },
       'nový osobní vlastník s owner_id': { ...radek({}, VLASTNIK), smlouva_id: 's1' },
       'řádek bez sloupců vlastníka': { path: 'x.pdf' },
       'žádný řádek': undefined,

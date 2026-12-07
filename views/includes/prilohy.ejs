@@ -2,6 +2,11 @@
   Seznam příloh jednoho záznamu, seskupený podle typu dokumentu.
   Očekává `soubory` (řádky z attachments) a `KATEGORIE_PRILOH`.
   Odkazy vedou na /doklady/priloha/:id, která autorizuje podle vlastníka.
+
+  Volitelně:
+    smazatPrilohu   f → adresa POST, která přílohu smaže (vlastní routa záznamu);
+                    u řádku přibude ✕ s potvrzením, jen v režimu zobrazení
+    prazdnePrilohy  text, když záznam žádnou přílohu nemá
 %>
 <%
   const velikost = b => {
@@ -24,7 +29,7 @@
 
 <% if (!soubory || !soubory.length) { %>
   <div style="padding:24px;text-align:center;color:var(--text-muted);font-size:13.5px;">
-    K tomuto záznamu nejsou žádné dokumenty
+    <%= locals.prazdnePrilohy || 'K tomuto záznamu nejsou žádné dokumenty' %>
   </div>
 <% } %>
 
@@ -48,6 +53,12 @@
            class="btn btn-ghost btn-sm" title="Zobrazit">Zobrazit</a>
         <a href="/doklady/priloha/<%= f.id %>?download=1"
            class="btn btn-ghost btn-sm" title="Stáhnout">↓</a>
+      <% } %>
+      <% if (locals.smazatPrilohu) { %>
+        <form method="post" action="<%= smazatPrilohu(f) %>" class="jen-zobrazeni" style="margin:0;"
+              data-potvrdit="Smazat <%= f.original_name %>? Akce nejde vrátit." onsubmit="return confirm(this.dataset.potvrdit)">
+          <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);" aria-label="Smazat <%= f.original_name %>" title="Smazat">✕</button>
+        </form>
       <% } %>
     </div>
     <% }) %>
