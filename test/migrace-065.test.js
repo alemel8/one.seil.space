@@ -20,6 +20,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import postgres from 'postgres';
+import { bezPrilohMimo } from './pomocnici/migrace.js';
 
 const OBSAH = readFileSync(new URL('../migrations/065_pletarky.sql', import.meta.url), 'utf8');
 const VLASTNICI = ['work_report_id', 'payroll_run_id', 'payroll_item_id', 'document_id', 'task_id', 'poptavka_id', 'pletarka_id'];
@@ -134,7 +135,13 @@ async function vTransakci(telo) {
   assert.ok(['127.0.0.1', 'localhost'].includes(new URL(DATABASE_URL).hostname), 'jen lokální databáze');
   const sql = postgres(DATABASE_URL, { max: 1, onnotice: () => {} });
   try {
-    await sql.begin(async (tx) => { await telo(tx); throw ZRUSIT; });
+    await sql.begin(async (tx) => {
+      // Nákupní doklad (068) je osmý vlastník příloh; CHECK z 065 by jeho
+      // řádky odmítl. Rollback na konci je vrátí.
+      await bezPrilohMimo(tx, VLASTNICI);
+      await telo(tx);
+      throw ZRUSIT;
+    });
   } catch (e) {
     if (e !== ZRUSIT) throw e;
   } finally {

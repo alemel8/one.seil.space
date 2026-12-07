@@ -37,12 +37,18 @@ test('každá skupina má právo z katalogu matice', () => {
 // Klíč bez skupiny by prošel bez varování a doklady nové agendy by hledání
 // nenašlo. Klíče bez seznamu (přehled, banka, upomínky) skupinu mít nemusí.
 test('nové seznamy dokladů mají skupinu hledání pod svým klíčem', () => {
-  const sKlicem = ['ucetnictvi.vydane-nabidky'].filter((k) => ACCESS_KEYS.includes(k));
-  assert.ok(sKlicem.length, 'Vydané nabídky jsou v katalogu');
-  for (const k of sKlicem) assert.ok(SKUPINY.some((s) => s.pravo === k), `${k} nemá skupinu v src/hledani.js`);
-  const nabidky = SKUPINY.find((s) => s.pravo === 'ucetnictvi.vydane-nabidky');
-  assert.equal(nabidky.klic, 'vydane-nabidky');
-  assert.equal(nabidky.nazev, 'Vydané nabídky');
+  const nove = [
+    ['ucetnictvi.vydane-nabidky', 'vydane-nabidky', 'Vydané nabídky'],
+    ['ucetnictvi.vydane-poptavky', 'vydane-poptavky', 'Vydané poptávky'],
+    ['ucetnictvi.prijate-nabidky', 'prijate-nabidky', 'Přijaté nabídky'],
+  ];
+  for (const [pravo, klic, nazev] of nove) {
+    assert.ok(ACCESS_KEYS.includes(pravo), `${pravo} je v katalogu`);
+    const skupina = SKUPINY.find((s) => s.pravo === pravo);
+    assert.ok(skupina, `${pravo} nemá skupinu v src/hledani.js`);
+    assert.equal(skupina.klic, klic);
+    assert.equal(skupina.nazev, nazev);
+  }
 });
 
 function falesnySql() {
@@ -93,9 +99,13 @@ test('stránky menu se hledají bez diakritiky a podle práv', () => {
 
 test('poptávky: skupina výsledků i stránka se jmenují Přijaté poptávky', () => {
   assert.equal(SKUPINY.find((s) => s.klic === 'poptavky').nazev, 'Přijaté poptávky');
-  // Stránku najde i dosavadní název, ukáže ale popisek z katalogu.
+  // Stránku najde i dosavadní název, ukáže ale popisek z katalogu. Vydané
+  // poptávky (nákup, migrace 068) jsou druhá stránka téhož slova.
   const stranky = hledejStranky({ is_admin: true, access: {} }, 'poptavky');
-  assert.deepEqual(stranky.map((p) => [p.titulek, p.popis, p.url]), [['Přijaté poptávky', 'Účetnictví', '/ucetnictvi/poptavky']]);
+  assert.deepEqual(stranky.map((p) => [p.titulek, p.popis, p.url]), [
+    ['Přijaté poptávky', 'Účetnictví', '/ucetnictvi/poptavky'],
+    ['Vydané poptávky', 'Účetnictví', '/ucetnictvi/vydane-poptavky'],
+  ]);
 });
 
 // ── B) proti serveru a lokální databázi ─────────────────────

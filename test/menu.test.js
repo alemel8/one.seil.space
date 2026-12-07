@@ -72,8 +72,8 @@ describe('skladba menu', () => {
       : p.klic));
     assert.deepEqual(tvar, [
       'ucetnictvi.prehled',
-      ['poptavky', 'Poptávky', '/ucetnictvi/poptavky', ['ucetnictvi.poptavky']],
-      ['nabidky', 'Nabídky', '/ucetnictvi/vydane-nabidky', ['ucetnictvi.vydane-nabidky']],
+      ['poptavky', 'Poptávky', '/ucetnictvi/poptavky', ['ucetnictvi.poptavky', 'ucetnictvi.vydane-poptavky']],
+      ['nabidky', 'Nabídky', '/ucetnictvi/prijate-nabidky', ['ucetnictvi.prijate-nabidky', 'ucetnictvi.vydane-nabidky']],
       ['objednavky', 'Objednávky', '/ucetnictvi/objednavky', ['ucetnictvi.objednavky', 'ucetnictvi.vydane-objednavky']],
       ['faktury', 'Faktury', '/ucetnictvi/prijate-faktury',
         ['ucetnictvi.prijate-faktury', 'ucetnictvi.vydane-faktury', 'ucetnictvi.zalohove-faktury', 'ucetnictvi.upominky']],
@@ -84,8 +84,8 @@ describe('skladba menu', () => {
     // matice Přístupů, hledání stránek i stránka 403, kde skupina chybí.
     assert.deepEqual(ucetnictvi.polozky.map(p => (p.typ === 'skupina' ? [p.label, p.polozky.map(s => s.label)] : p.label)), [
       'Finanční přehled',
-      ['Poptávky', ['Přijaté poptávky']],
-      ['Nabídky', ['Vydané nabídky']],
+      ['Poptávky', ['Přijaté poptávky', 'Vydané poptávky']],
+      ['Nabídky', ['Přijaté nabídky', 'Vydané nabídky']],
       ['Objednávky', ['Přijaté objednávky', 'Vydané objednávky']],
       ['Faktury', ['Přijaté faktury', 'Vydané faktury', 'Zálohové faktury', 'Upomínky']],
       'Účtenky',
@@ -233,7 +233,10 @@ describe('práva', () => {
   });
 
   test('odkaz sekce i skupiny vede na první stránku, kterou uživatel smí', () => {
-    const menu = sestavMenu(spravce({ 'ucetnictvi.prehled': false, 'ucetnictvi.poptavky': false, 'ucetnictvi.vydane-nabidky': false, 'ucetnictvi.prijate-faktury': false }), '/');
+    const menu = sestavMenu(spravce({
+      'ucetnictvi.prehled': false, 'ucetnictvi.poptavky': false, 'ucetnictvi.vydane-poptavky': false,
+      'ucetnictvi.prijate-nabidky': false, 'ucetnictvi.vydane-nabidky': false, 'ucetnictvi.prijate-faktury': false,
+    }), '/');
     assert.equal(sekce(menu, 'ucetnictvi').odkaz, '/ucetnictvi/objednavky', 'do hloubky, první stránka první skupiny');
     assert.equal(skupina(menu, 'faktury').odkaz, '/ucetnictvi/vydane-faktury');
     const jenUpominky = sestavMenu(spravce({ 'ucetnictvi.prijate-faktury': false, 'ucetnictvi.vydane-faktury': false }), '/');

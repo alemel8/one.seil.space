@@ -60,7 +60,7 @@ export default async function documentsRoutes(fastify) {
   });
 
   // Přílohy záznamů – mzdy, platby, osobní dokumenty, rozpisy prací, úkoly,
-  // poptávky a ukázky práce pletařek. Kdo smí co, rozhoduje tabulka pravidel
+  // poptávky, ukázky práce pletařek a nákupní doklady. Kdo smí co, rozhoduje tabulka pravidel
   // podle sloupce vlastníka (rozhodniStazeniPrilohy v src/attachments.js); tady
   // zůstává jen rozsah poptávky, který potřebuje databázi.
   fastify.get('/doklady/priloha/:id', async (request, reply) => {
@@ -70,17 +70,20 @@ export default async function documentsRoutes(fastify) {
 
     // Všechny sloupce vlastníka z tabulky pravidel: bez svého sloupce by
     // příloha neměla známého vlastníka a nevydala by se nikomu. owner_id je
-    // uživatel osobního záznamu (rozpis práce, mzda, platba, dokument).
+    // uživatel osobního záznamu (rozpis práce, mzda, platba, dokument),
+    // nakupni_druh druh nákupního dokladu (právo podle něj).
     const [row] = await sql`
       SELECT a.path, a.mime, a.original_name,
              a.work_report_id, a.payroll_run_id, a.payroll_item_id, a.document_id, a.task_id, a.poptavka_id,
-             a.pletarka_id,
-             COALESCE(wr.user_id, pr.user_id, pi.user_id, d.user_id) AS owner_id
+             a.pletarka_id, a.nakupni_doklad_id,
+             COALESCE(wr.user_id, pr.user_id, pi.user_id, d.user_id) AS owner_id,
+             nd.druh AS nakupni_druh
         FROM attachments a
         LEFT JOIN hr_work_reports  wr ON wr.id = a.work_report_id
         LEFT JOIN hr_payroll_runs  pr ON pr.id = a.payroll_run_id
         LEFT JOIN hr_payroll_items pi ON pi.id = a.payroll_item_id
         LEFT JOIN hr_documents     d  ON d.id  = a.document_id
+        LEFT JOIN nakupni_doklady  nd ON nd.id = a.nakupni_doklad_id
        WHERE a.id = ${id}
     `;
     if (!row) return reply.code(404).send('Příloha nenalezena.');

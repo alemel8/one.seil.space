@@ -220,8 +220,8 @@ describe('levé menu', () => {
     const ucetnictvi = menu.find(p => p.klic === 'ucetnictvi');
     assert.deepEqual(ucetnictvi.polozky.map(p => (p.typ === 'skupina' ? [p.label, p.odkaz, p.polozky.map(s => s.label)] : p.label)), [
       'Finanční přehled',
-      ['Poptávky', '/ucetnictvi/poptavky', ['Přijaté poptávky']],
-      ['Nabídky', '/ucetnictvi/vydane-nabidky', ['Vydané nabídky']],
+      ['Poptávky', '/ucetnictvi/poptavky', ['Přijaté poptávky', 'Vydané poptávky']],
+      ['Nabídky', '/ucetnictvi/prijate-nabidky', ['Přijaté nabídky', 'Vydané nabídky']],
       ['Objednávky', '/ucetnictvi/objednavky', ['Přijaté objednávky', 'Vydané objednávky']],
       ['Faktury', '/ucetnictvi/prijate-faktury', ['Přijaté faktury', 'Vydané faktury', 'Zálohové faktury', 'Upomínky']],
       'Účtenky',

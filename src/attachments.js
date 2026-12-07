@@ -258,7 +258,7 @@ export function markMissingAttachments(rows) {
 
 // ── Přílohy navázané na záznam ────────────────────────────────
 // Tabulka attachments drží vlastníka „výlučným obloukem": vyplněný je právě
-// jeden ze sedmi sloupců. Tady je jediné místo, kde se překládá název entity
+// jeden z osmi sloupců. Tady je jediné místo, kde se překládá název entity
 // na sloupec – routy ani šablony to vědět nemusí.
 //
 // Nový vlastník potřebuje i pravidlo v tabulce stažení (PRAVIDLA_STAZENI_PRILOHY
@@ -275,6 +275,10 @@ export const ATTACHMENT_OWNERS = Object.freeze({
   // Ukázky práce pletařky (migrace 065). Stažení jen s právem crm.pletarky
   // (pravidlo níž), jméno souboru s náhodnou částí (src/pletarky.js).
   pletarka:     'pletarka_id',
+  // Podklady a nabídky od dodavatelů (migrace 068). Stažení jen s právem
+  // podle druhu dokladu (pravidlo níž), jméno souboru s náhodnou částí
+  // (src/routes/nakupni-doklady.js).
+  nakupni_doklad: 'nakupni_doklad_id',
 });
 
 function ownerColumn(owner) {
@@ -294,7 +298,9 @@ function ownerColumn(owner) {
 //                a to s právem `pravo`, má-li ho pravidlo;
 //   poptavka   – právo `pravo` i pro správce, pak rozsah poptávky (svůj
 //                systém, nebo ji vyřizuje), který routa ověří v databázi;
-//   pravo      – jen s právem `pravo`, i pro správce, bez dalšího rozsahu.
+//   pravo      – jen s právem `pravo`, i pro správce, bez dalšího rozsahu;
+//   nakup      – právo podle druhu nákupního dokladu (PRAVA_PRILOH_NAKUPU),
+//                i pro správce; druh vrací SELECT routy jako nakupni_druh.
 
 const pravidlo = (kdo, pravo = null) => Object.freeze({ kdo, pravo });
 
@@ -315,6 +321,19 @@ export const PRAVIDLA_STAZENI_PRILOHY = Object.freeze({
   // Ukázky práce pletařky (fotky od ní) také nemají vlastníka mezi uživateli:
   // jen s právem na Pletařky, i u správce.
   pletarka_id:     pravidlo('pravo', 'crm.pletarky'),
+  // Ceny a podklady dodavatelů: vydaná poptávka s právem Vydané poptávky,
+  // přijatá nabídka s právem Přijaté nabídky, i u správce.
+  nakupni_doklad_id: pravidlo('nakup'),
+});
+
+/**
+ * Právo na přílohu nákupního dokladu podle jeho druhu. Musí se rovnat
+ * právům agend v src/nakupni-doklady.js (hlídá test/prilohy-vlastnik.test.js);
+ * neznámý druh dostane 404.
+ */
+export const PRAVA_PRILOH_NAKUPU = Object.freeze({
+  vydana_poptavka: 'ucetnictvi.vydane-poptavky',
+  prijata_nabidka: 'ucetnictvi.prijate-nabidky',
 });
 
 const POVOLIT = Object.freeze({ stav: 'povolit' });
@@ -322,8 +341,8 @@ const odeprit = (kod, duvod, uroven = 'info') => ({ stav: 'odeprit', kod, duvod,
 
 /**
  * Smí uživatel přílohu stáhnout? Rozhoduje bez databáze podle řádku
- * attachments se všemi sloupci vlastníka a s owner_id (SELECT v
- * src/routes/documents.js). Vrací jedno z:
+ * attachments se všemi sloupci vlastníka, s owner_id a u nákupního dokladu
+ * s jeho druhem nakupni_druh (SELECT v src/routes/documents.js). Vrací jedno z:
  *   { stav: 'povolit' }
  *   { stav: 'odeprit', kod: 401 | 403 | 404, duvod, uroven } – duvod a uroven jsou pro log
  *   { stav: 'rozsah-poptavky', poptavkaId } – právo na Přijaté poptávky má, rozsah
@@ -351,6 +370,12 @@ export function rozhodniStazeniPrilohy(user, row) {
 
   if (kdo === 'pravo') {
     return isAllowed(user, pravo) ? POVOLIT : odeprit(403, `pokus o přílohu bez práva ${pravo}`);
+  }
+
+  if (kdo === 'nakup') {
+    const pravoDruhu = Object.hasOwn(PRAVA_PRILOH_NAKUPU, row.nakupni_druh ?? '') ? PRAVA_PRILOH_NAKUPU[row.nakupni_druh] : null;
+    if (!pravoDruhu) return odeprit(404, 'příloha nákupního dokladu neznámého druhu', 'warn');
+    return isAllowed(user, pravoDruhu) ? POVOLIT : odeprit(403, `pokus o přílohu nákupního dokladu bez práva ${pravoDruhu}`);
   }
 
   if (kdo === 'osobni') {

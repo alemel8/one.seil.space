@@ -116,6 +116,20 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
     await sql`INSERT INTO nabidky_polozky (nabidka_id, poradi, sku, nazev, pocet, cena_za_kus, poznamka)
       VALUES (${f.nab}, 0, 'SKU-1', 'Polozka', 3, 1250, 'P'), (${f.nab}, 1, 'DOPRAVA', 'Doprava', 1, 89, ''), (${f.nab}, 2, '', 'Sleva', 1, -100, 'S')`;
     await sql`INSERT INTO nabidky (id, cislo, poptavka_id, email) VALUES (${f.nab2}, ${`KR-${r}`}, ${f.pop2}, 'web@kolo.example.invalid')`;
+    // Nákup: vydaná poptávka Zodpovězená (stav zamčený nabídkou), s kontaktem cizí firmy, neaktivním systémem
+    // a měnou mimo nabídku; přijatá nabídka k ní schválená s cenami s DPH a desetinnými řádky; prázdná nabídka.
+    f.vp = `kolovp${r}`; f.pn = `kolopn${r}`; f.pn2 = `kolopo${r}`;
+    await sql`INSERT INTO nakupni_doklady (id, druh, cislo, stav, nazev, datum, odpoved_do, shop_id, crm_company_id, crm_contact_id, mena, text, poznamka)
+      VALUES (${f.vp}, 'vydana_poptavka', ${`KVP-${r}`}, 'zodpovezena', 'Poptavka', '2026-02-05', '2026-02-20', ${f.shop2.id}, ${f.firma}, ${f.kontakt}, 'GBP',
+              ${'Text 1\nText 2'}, ${'Pozn 1\nPozn 2'})`;
+    await sql`INSERT INTO nakupni_doklady_polozky (doklad_id, poradi, nazev, kod, pocet, jednotka, cena_za_jednotku, poznamka)
+      VALUES (${f.vp}, 0, 'Merino', 'M-1', 2.5, 'kg', NULL, 'P'), (${f.vp}, 1, 'Alpaka', '', 1, '', NULL, '')`;
+    await sql`INSERT INTO nakupni_doklady (id, druh, cislo, predchozi_id, stav, nazev, datum, plati_do, shop_id, crm_company_id, mena, ceny_s_dph, cislo_dodavatele, text, poznamka)
+      VALUES (${f.pn}, 'prijata_nabidka', ${`KPN-${r}`}, ${f.vp}, 'schvalena', 'Nabidka', '2026-02-06', '2026-01-31', ${f.shop.id}, ${f.firma2}, 'EUR', TRUE, 'NAB-1',
+              ${'Podminky 1\nPodminky 2'}, 'Pozn')`;
+    await sql`INSERT INTO nakupni_doklady_polozky (doklad_id, poradi, nazev, kod, pocet, jednotka, cena_za_jednotku, poznamka)
+      VALUES (${f.pn}, 0, 'Merino', 'M-1', 2.5, 'kg', 1234.5, 'P'), (${f.pn}, 1, 'Vzorek', '', 0.125, 'g', 0.1, ''), (${f.pn}, 2, 'Doprava', '', 1, '', NULL, 'zdarma')`;
+    await sql`INSERT INTO nakupni_doklady (id, druh, cislo, stav) VALUES (${f.pn2}, 'prijata_nabidka', ${`KPO-${r}`}, 'nova')`;
     [nastaveni] = await sql`SELECT * FROM company_settings ORDER BY id LIMIT 1`;
     if (!nastaveni) [f.novaNastaveni] = await sql`INSERT INTO company_settings (name) VALUES ('kolo') RETURNING id`;
     f.nastaveniId = nastaveni?.id ?? f.novaNastaveni.id;
@@ -133,6 +147,8 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
     if (nastaveni) await sql`UPDATE company_settings SET ${sql(nastaveni, ...FIRMA_SLOUPCE, 'updated_at')} WHERE id = ${nastaveni.id}`;
     else if (f.novaNastaveni) await sql`DELETE FROM company_settings WHERE id = ${f.novaNastaveni.id}`;
     await sql`DELETE FROM session WHERE sid = ${session?.sid ?? ''}`;
+    await sql`DELETE FROM nakupni_doklady WHERE id = ANY(${[f.pn ?? '', f.pn2 ?? '']})`;
+    await sql`DELETE FROM nakupni_doklady WHERE id = ${f.vp ?? ''}`;
     await sql`DELETE FROM poptavky WHERE id = ANY(${[f.pop ?? '', f.pop2 ?? '']})`;
     await sql`DELETE FROM hr_work_reports WHERE id = ANY(${[f.vo ?? '', f.vo2 ?? '']})`;
     await sql`DELETE FROM accounting_invoices WHERE id = ANY(${[f.fak ?? '', f.fak2 ?? '']})`;
@@ -211,6 +227,16 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
     { ocekavane: { nazev: 'Poptávka: web@kolo.example.invalid' } }));
   test('vydaná nabídka odeslaná, se slevou, dopravou a jazykem mimo nabídku (bez záznamu úpravy)', () => kolo(`/ucetnictvi/vydane-nabidky/${f.nab}?upravit=1`, nabidka(f.nab)));
   test('vydaná nabídka prázdná', () => kolo(`/ucetnictvi/vydane-nabidky/${f.nab2}?upravit=1`, nabidka(f.nab2)));
+  // Nákupní doklad: hlavička i řádky v jednom formuláři, události se Uložit beze změny nepřidají.
+  const nakup = (id) => async () => ({
+    ...(await radek('nakupni_doklady', id)()),
+    radky: (await sql`SELECT poradi, nazev, kod, pocet, jednotka, cena_za_jednotku, poznamka FROM nakupni_doklady_polozky WHERE doklad_id = ${id} ORDER BY poradi, id`)
+      .map(x => [x.poradi, x.nazev, x.kod, x.pocet, x.jednotka, x.cena_za_jednotku, x.poznamka].join('|')),
+    udalosti: (await sql`SELECT COUNT(*)::int AS n FROM nakupni_doklady_udalosti WHERE doklad_id = ${id}`)[0].n,
+  });
+  test('vydaná poptávka Zodpovězená: kontakt cizí firmy, neaktivní systém a měna mimo nabídku zůstanou', () => kolo(`/ucetnictvi/vydane-poptavky/${f.vp}?upravit=1`, nakup(f.vp)));
+  test('přijatá nabídka schválená: ceny s DPH, desetinné počty a ceny, řádek bez ceny', () => kolo(`/ucetnictvi/prijate-nabidky/${f.pn}?upravit=1`, nakup(f.pn)));
+  test('přijatá nabídka prázdná', () => kolo(`/ucetnictvi/prijate-nabidky/${f.pn2}?upravit=1`, nakup(f.pn2)));
   // Pletařka: formulář zapisuje jen sloupce SLOUPCE_FORMULARE, ostatní jsou jen ke čtení a musí zůstat.
   test('pletařka plná: vyřazená, dovednosti, kapacita a všechny sloupce profilu', () => kolo(`/crm/pletarky/${f.plet}?upravit=1`, radek('pletarky', f.plet)));
   test('pletařka prázdná: bez dovedností a kapacity', () => kolo(`/crm/pletarky/${f.plet2}?upravit=1`, radek('pletarky', f.plet2)));

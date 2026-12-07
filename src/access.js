@@ -84,11 +84,17 @@ export const ACCESS_SECTIONS = [
                 popis: 'vidí poptávky všech systémů i bez e-shopu; push jen u systému bez člověka a u poptávky bez e-shopu' },
             ],
           },
+          // Nákupní strana (migrace 068): poptávky dodavatelům. Ceny dodavatelů
+          // vidí, kdo vidí jejich faktury: výchozí práva převzala z Přijatých
+          // faktur, koordinátorka Dílny je nevidí. Finance ne.
+          { key: 'ucetnictvi.vydane-poptavky', label: 'Vydané poptávky', path: '/ucetnictvi/vydane-poptavky', finance: false },
         ],
       },
       {
         skupina: 'nabidky', label: 'Nabídky',
         items: [
+          // Nabídky od dodavatelů (migrace 068), práva jako Vydané poptávky.
+          { key: 'ucetnictvi.prijate-nabidky', label: 'Přijaté nabídky', path: '/ucetnictvi/prijate-nabidky', finance: false },
           // Vyřizuje je ten, kdo vyřizuje poptávky: vidí nabídky poptávek ve svém rozsahu
           // (Všechny systémy platí i tady), výchozí práva převzala z Přijatých poptávek
           // (migrace 067). Finance ne, stejně jako poptávky.

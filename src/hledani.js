@@ -16,6 +16,7 @@ import { ACCESS_KEYS, isAllowed, visibleSections } from './access.js';
 import { PODKLAD_STAVY } from './hr.js';
 import { popisStavu, rozsahPoptavek } from './poptavky.js';
 import { popisStavuNabidky, rozsahNabidek, zobrazenyStav } from './nabidky.js';
+import { DRUHY_NAKUPU, hledaniNakupu, popisStavuNakupu } from './nakupni-doklady.js';
 
 export const MIN_DELKA = 2;
 export const MAX_DELKA = 100;
@@ -46,6 +47,33 @@ const jmeno  = (r) => [r.first_name, r.last_name].filter(Boolean).join(' ').trim
 
 const STAVY_OBJEDNAVKY = Object.fromEntries(PODKLAD_STAVY);
 const STAVY_UKOLU = { todo: 'Nezačato', in_progress: 'Pracuje se', testing: 'Testuje se', on_hold: 'Odloženo', done: 'Hotovo' };
+
+/**
+ * Skupina nákupních dokladů jednoho druhu (vydané poptávky, přijaté
+ * nabídky). Hledá týmiž sloupci jako filtr seznamu (hledaniNakupu
+ * v src/nakupni-doklady.js): číslo dokladu i navázaného dokladu, předmět,
+ * číslo nabídky dodavatele, název a IČO dodavatele. Seznam otevře záložku
+ * Vše, ať najde i uzavřené.
+ */
+function skupinaNakupu(klic, druh) {
+  const cfg = DRUHY_NAKUPU[druh];
+  return {
+    klic, nazev: cfg.seznam, pravo: cfg.pravo,
+    odkazSeznam: (q) => `${cfg.cesta}?q=${encodeURIComponent(q)}&tab=vse`,
+    dotaz: (sql, vzor, limit) => sql`
+      SELECT d.id, d.cislo, d.nazev, d.stav, d.datum, d.shop_id, f.name AS firma, s.name AS eshop
+        FROM nakupni_doklady d
+        LEFT JOIN crm_companies f ON f.id = d.crm_company_id
+        LEFT JOIN shops s ON s.id = d.shop_id
+       WHERE d.druh = ${druh} AND ${hledaniNakupu(sql, vzor)}
+       ORDER BY d.created_at DESC, d.id DESC LIMIT ${limit}`,
+    polozka: (r) => ({
+      titulek: spoj(r.cislo, r.nazev || r.firma),
+      popis: spoj(r.firma, r.shop_id ? r.eshop : 'SEIL', datum(r.datum)),
+      url: `${cfg.cesta}/${r.id}`, stitek: popisStavuNakupu(druh, r.stav),
+    }),
+  };
+}
 
 /**
  * Skupiny výsledků v pořadí, v jakém se ukazují. `pravo` je klíč položky
@@ -99,6 +127,8 @@ export const SKUPINY = [
       url: `/ucetnictvi/poptavky/${r.id}`, stitek: popisStavu(r.stav),
     }),
   },
+  skupinaNakupu('vydane-poptavky', 'vydana_poptavka'),
+  skupinaNakupu('prijate-nabidky', 'prijata_nabidka'),
   {
     // Hledá v týchž sloupcích jako filtr seznamu (podminkaNabidek v src/nabidky.js):
     // číslo nabídky i poptávky, telefon i bez mezer, jen v nabídkách poptávek,

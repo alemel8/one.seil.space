@@ -11,7 +11,8 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ATTACHMENT_OWNERS, PRAVIDLA_STAZENI_PRILOHY, rozhodniStazeniPrilohy } from '../src/attachments.js';
+import { ATTACHMENT_OWNERS, PRAVIDLA_STAZENI_PRILOHY, PRAVA_PRILOH_NAKUPU, rozhodniStazeniPrilohy } from '../src/attachments.js';
+import { DRUHY_NAKUPU } from '../src/nakupni-doklady.js';
 import { accessItem } from '../src/access.js';
 
 const VLASTNIK = 7;
@@ -50,7 +51,7 @@ describe('tabulka pravidel stažení', () => {
 
   test('druh pravidla je známý a právo je položka katalogu', () => {
     for (const [sloupec, { kdo, pravo }] of Object.entries(PRAVIDLA_STAZENI_PRILOHY)) {
-      assert.ok(['prihlaseny', 'osobni', 'poptavka', 'pravo'].includes(kdo), `${sloupec}: neznámý druh ${kdo}`);
+      assert.ok(['prihlaseny', 'osobni', 'poptavka', 'pravo', 'nakup'].includes(kdo), `${sloupec}: neznámý druh ${kdo}`);
       // isAllowed neznámý klíč pouští: překlep by cizí výplatní pásku otevřel
       // každému správci, u poptávky každému přihlášenému.
       if (pravo !== null) assert.ok(accessItem(pravo), `${sloupec}: právo ${pravo} není v katalogu`);
@@ -71,6 +72,9 @@ describe('tabulka pravidel stažení', () => {
     for (const sloupec of Object.keys(PRAVIDLA_STAZENI_PRILOHY)) {
       assert.match(seznam, new RegExp(`\\ba\\.${sloupec}\\b`), `SELECT v src/routes/documents.js nevrací a.${sloupec}`);
     }
+    // Nákupní doklad rozhoduje podle druhu dokladu, ne jen podle sloupce.
+    assert.match(seznam, /\bnd\.druh AS nakupni_druh\b/, 'SELECT nevrací druh nákupního dokladu');
+    assert.match(routa, /LEFT JOIN nakupni_doklady\s+nd ON nd\.id = a\.nakupni_doklad_id/);
   });
 });
 
@@ -131,6 +135,38 @@ describe('ukázky práce pletařek', () => {
     povoleno(clen(CIZI, { 'crm.pletarky': true }), row, 'člen s právem');
     povoleno(spravce(SPRAVCE), row, 'správce bez uloženého záznamu (výchozí „vidí“)');
     povoleno(clen(CIZI), row, 'člen bez uloženého záznamu: výchozí práva převzala migrace 065 z Kontaktů');
+  });
+});
+
+describe('přílohy nákupních dokladů', () => {
+  test('práva podle druhu jsou práva agend nákupu a jsou v katalogu', () => {
+    assert.deepEqual({ ...PRAVA_PRILOH_NAKUPU },
+      Object.fromEntries(Object.values(DRUHY_NAKUPU).map(cfg => [cfg.druh, cfg.pravo])));
+    for (const pravo of Object.values(PRAVA_PRILOH_NAKUPU)) assert.ok(accessItem(pravo), pravo);
+    assert.ok(Object.isFrozen(PRAVA_PRILOH_NAKUPU));
+  });
+
+  test('nakupni_doklad_id: právo podle druhu dokladu, i pro správce', () => {
+    const poptavka = radek({ nakupni_doklad_id: 'nd1', nakupni_druh: 'vydana_poptavka' });
+    const nabidka = radek({ nakupni_doklad_id: 'nd2', nakupni_druh: 'prijata_nabidka' });
+    odepreno(spravce(SPRAVCE, { 'ucetnictvi.vydane-poptavky': false }), poptavka, 403,
+      'pokus o přílohu nákupního dokladu bez práva ucetnictvi.vydane-poptavky', 'správce bez Vydaných poptávek');
+    povoleno(spravce(SPRAVCE, { 'ucetnictvi.vydane-poptavky': false }), nabidka, 'nabídku hlídá jiné právo');
+    odepreno(clen(CIZI, { 'ucetnictvi.prijate-nabidky': false }), nabidka, 403,
+      'pokus o přílohu nákupního dokladu bez práva ucetnictvi.prijate-nabidky');
+    odepreno(clen(CIZI, { 'ucetnictvi.prijate-faktury': true, 'ucetnictvi.prijate-nabidky': false }), nabidka, 403,
+      undefined, 'Přijaté faktury nestačí, práva převzala jen migrace');
+    povoleno(clen(CIZI), poptavka, 'člen bez uloženého záznamu (výchozí „vidí“)');
+    povoleno(spravce(SPRAVCE), nabidka);
+  });
+
+  test('nákupní doklad neznámého druhu (chybí JOIN): 404 a varování', () => {
+    for (const druh of [undefined, null, 'jiny', '__proto__', 'toString']) {
+      const r = rozhodniStazeniPrilohy(spravce(SPRAVCE), radek({ nakupni_doklad_id: 'nd3', nakupni_druh: druh }));
+      assert.equal(r.stav, 'odeprit', String(druh));
+      assert.equal(r.kod, 404, String(druh));
+      assert.equal(r.uroven, 'warn', String(druh));
+    }
   });
 });
 

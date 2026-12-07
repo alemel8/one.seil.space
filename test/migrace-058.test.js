@@ -18,6 +18,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import postgres from 'postgres';
+import { bezPrilohMimo } from './pomocnici/migrace.js';
 
 const OBSAH = readFileSync(new URL('../migrations/058_poptavky.sql', import.meta.url), 'utf8');
 const VLASTNICI = ['work_report_id', 'payroll_run_id', 'payroll_item_id', 'document_id', 'task_id', 'poptavka_id'];
@@ -96,6 +97,7 @@ test('data zapisuje jen seed Dílny a práv, bez přepisu', () => {
   assert.match(prava, /^INSERT INTO user_access \(user_id, access_key, allowed, updated_at\) SELECT user_id, 'ucetnictvi\.poptavky', allowed, NOW\(\) FROM user_access WHERE access_key = 'ucetnictvi\.objednavky' ON CONFLICT \(user_id, access_key\) DO NOTHING$/);
 });
 
+const VLASTNICI_058 = ['work_report_id', 'payroll_run_id', 'payroll_item_id', 'document_id', 'task_id', 'poptavka_id'];
 const DATABASE_URL = process.env.DATABASE_URL || '';
 const volby = { skip: !DATABASE_URL && 'bez DATABASE_URL' };
 const ZRUSIT = new Error('rollback');
@@ -105,12 +107,10 @@ async function vTransakci(telo) {
   const sql = postgres(DATABASE_URL, { max: 1, onnotice: () => {} });
   try {
     await sql.begin(async (tx) => {
-      // Migrace 065 přidala sedmého vlastníka příloh (pletařka). Starý CHECK
-      // z 058 by řádky s pletarka_id odmítl; rollback na konci je vrátí.
-      const [sloupec] = await tx`
-        SELECT 1 FROM information_schema.columns
-         WHERE table_schema = current_schema() AND table_name = 'attachments' AND column_name = 'pletarka_id'`;
-      if (sloupec) await tx`DELETE FROM attachments WHERE pletarka_id IS NOT NULL`;
+      // Pozdější migrace přidaly vlastníky příloh (pletařka 065, nákupní
+      // doklad 068). Starý CHECK z 058 by jejich řádky odmítl; rollback na
+      // konci je vrátí.
+      await bezPrilohMimo(tx, VLASTNICI_058);
       await telo(tx);
       throw ZRUSIT;
     });

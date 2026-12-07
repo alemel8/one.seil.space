@@ -1,0 +1,487 @@
+// Nákupní doklady – jádro bez Fastify. Dvě agendy nákupní strany
+// (rozhodnutí majitele 6. 12. 2026, migrace 068):
+//
+//   Účetnictví → Poptávky → Vydané poptávky (VP26-0001, dodavatelům)
+//   Účetnictví → Nabídky → Přijaté nabídky (PN26-0001, od dodavatelů)
+//
+// Evidence s navázáním: z vydané poptávky vznikne tlačítkem „Vytvořit
+// přijatou nabídku“ přijatá nabídka (dodavatel, systém, měna a řádky bez
+// cen), poptávka se tím sama přepne na Zodpovězená. Nabídka jde založit
+// i bez poptávky (dodavatel ji poslal sám). Odeslání e-mailem z One SEIL,
+// nákupní objednávky a porovnání nabídek jsou mimo rozsah.
+//
+// Data jsou v jedné tabulce s druhem, oddělená od poptávek a nabídek
+// zákazníků. Každý dotaz podle id filtruje druh: id cizího druhu je
+// nenalezené (404), ne doklad z jiné agendy. Kdo co vidí: právo agendy
+// (DRUHY_NAKUPU[druh].pravo), bez rozsahu po systémech; systém je jen
+// filtr.
+//
+// Zámky: vytvoření nabídky i smazání nabídky s poptávkou zamykají
+// poptávku první, pak nabídku. Souběh tak neskončí deadlockem a dvojí
+// klik na „Vytvořit přijatou nabídku“ vrátí tutéž nabídku.
+
+import { generateId } from './db.js';
+import { isAllowed } from './access.js';
+import { prazskeDatum, jenDatum } from './prazsky-cas.js';
+import { parametr } from './strankovani.js';
+import { radek } from './poptavky.js';
+import { markMissingFiles } from './attachments.js';
+
+const tvary = (jedna, dve, pet) => Object.freeze({ jedna, dve, pet });
+
+export const DRUHY_NAKUPU = Object.freeze({
+  vydana_poptavka: Object.freeze({
+    druh: 'vydana_poptavka',
+    cesta: '/ucetnictvi/vydane-poptavky',
+    pravo: 'ucetnictvi.vydane-poptavky',
+    predpona: 'VP',
+    nazev: 'Vydaná poptávka',
+    seznam: 'Vydané poptávky',
+    jednotne: 'poptávka',
+    koho: 'poptávku',
+    pocet: tvary('poptávka', 'poptávky', 'poptávek'),
+    stavy: Object.freeze([
+      ['rozpracovana', 'Rozpracovaná'], ['odeslana', 'Odeslaná'], ['zodpovezena', 'Zodpovězená'], ['zrusena', 'Zrušená'],
+    ]),
+    // Zodpovězená vzniká jen přijatou nabídkou, ručně ji nastavit nejde.
+    rucne: Object.freeze(['rozpracovana', 'odeslana', 'zrusena']),
+    vychozi: 'rozpracovana',
+    zalozky: Object.freeze([
+      ['otevrene', 'Otevřené'], ['zodpovezene', 'Zodpovězené'], ['zrusene', 'Zrušené'], ['vse', 'Vše'],
+    ]),
+    termin: 'odpoved_do',
+    terminPopisek: 'Odpověď do',
+    sCenami: false,
+  }),
+  prijata_nabidka: Object.freeze({
+    druh: 'prijata_nabidka',
+    cesta: '/ucetnictvi/prijate-nabidky',
+    pravo: 'ucetnictvi.prijate-nabidky',
+    predpona: 'PN',
+    nazev: 'Přijatá nabídka',
+    seznam: 'Přijaté nabídky',
+    jednotne: 'nabídka',
+    koho: 'nabídku',
+    pocet: tvary('nabídka', 'nabídky', 'nabídek'),
+    stavy: Object.freeze([['nova', 'Nová'], ['schvalena', 'Schválená'], ['odmitnuta', 'Odmítnutá']]),
+    rucne: Object.freeze(['nova', 'schvalena', 'odmitnuta']),
+    vychozi: 'nova',
+    zalozky: Object.freeze([['nove', 'Nové'], ['schvalene', 'Schválené'], ['odmitnute', 'Odmítnuté'], ['vse', 'Vše']]),
+    termin: 'plati_do',
+    terminPopisek: 'Platí do',
+    sCenami: true,
+  }),
+});
+
+/** Měny, které jde vybrat (v databázi jen tvar tří písmen). */
+export const MENY = Object.freeze(['CZK', 'EUR', 'USD']);
+
+export const LIMITY_NAKUPU = Object.freeze({
+  nazev: 300, cisloDodavatele: 100, text: 10_000, poznamka: 10_000,
+  polozek: 200, polozkaNazev: 300, kod: 100, jednotka: 20, polozkaPoznamka: 500,
+});
+
+export function konfiguraceNakupu(druh) {
+  const cfg = Object.hasOwn(DRUHY_NAKUPU, druh) ? DRUHY_NAKUPU[druh] : null;
+  if (!cfg) throw new Error(`Neznámý druh nákupního dokladu: ${druh}`);
+  return cfg;
+}
+
+export function smiNakup(user, druh) {
+  return Boolean(user) && isAllowed(user, konfiguraceNakupu(druh).pravo);
+}
+
+export function popisStavuNakupu(druh, stav) {
+  return konfiguraceNakupu(druh).stavy.find(([k]) => k === stav)?.[1] ?? stav;
+}
+
+/** Nabídka ve stavu Nová s uplynulou platností. Jen upozornění, stav se nemění. */
+export function jePoPlatnostiNakupu(d, dnes = prazskeDatum(new Date())) {
+  const plati = jenDatum(d?.plati_do);
+  return d?.druh === 'prijata_nabidka' && d.stav === 'nova' && Boolean(plati) && plati < dnes;
+}
+
+// ── Čísla ──────────────────────────────────────────────────────
+
+/**
+ * Desetinné číslo z formuláře: mezery pryč, desetinná čárka i tečka.
+ * Vrací normalizovaný řetězec („1234.5“) pro NUMERIC, '' u prázdného
+ * pole, jinak null. `cele` je nejvýš číslic před desetinnou čárkou.
+ */
+export function desetinneCislo(hodnota, { mist, cele }) {
+  const s = parametr(hodnota).replace(/[\s  ]/g, '').replace(',', '.');
+  if (s === '') return '';
+  const vzor = new RegExp(`^-?\\d{1,${cele}}(\\.\\d{1,${mist}})?$`);
+  return vzor.test(s) ? s : null;
+}
+
+/** Cena řádku z formuláře (cena) i z databáze (cena_za_jednotku). */
+const cenaRadku = r => (r.cena !== undefined ? r.cena : r.cena_za_jednotku);
+
+/** Součet řádků s cenou zaokrouhlený na haléře, null když žádný řádek cenu nemá. */
+export function soucetNakupu(polozky) {
+  const sCenou = polozky.filter(r => { const c = cenaRadku(r); return c !== null && c !== undefined && c !== ''; });
+  if (!sCenou.length) return null;
+  const haleru = sCenou.reduce((s, r) => s + Math.round(Number(r.pocet) * Number(cenaRadku(r)) * 100), 0);
+  return haleru / 100;
+}
+
+/** Částka v měně dokladu („1 234,50 Kč“, „99,00 €“). */
+export function penize(castka, mena = 'CZK') {
+  if (castka === null || castka === undefined || castka === '') return '–';
+  try {
+    return Number(castka).toLocaleString('cs-CZ', { style: 'currency', currency: mena || 'CZK' });
+  } catch {
+    return `${Number(castka).toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${mena}`;
+  }
+}
+
+/** Množství s nejvýš třemi desetinnými místy („1,5“, „12“). */
+export function mnozstvi(pocet) {
+  return Number(pocet).toLocaleString('cs-CZ', { maximumFractionDigits: 3 });
+}
+
+// ── Řádky ──────────────────────────────────────────────────────
+
+/**
+ * Řádky z formuláře (polozka_0_nazev, polozka_0_kod, …, vykresluje je
+ * server). Řádek bez názvu se neukládá, tím se i maže. Počet je kladné
+ * desetinné číslo (prázdný = 1), cena desetinná se dvěma místy, prázdná
+ * = bez ceny. Vydaná poptávka cenu nebere (`sCenami` false). Vrací
+ * { polozky } nebo { chyba }: polozky (počet nebo cena mimo meze),
+ * dlouhe, polozek (víc než 200).
+ */
+export function radkyNakupu(b, { sCenami }) {
+  const indexy = [...new Set(Object.keys(b || {})
+    .map(k => /^polozka_(\d{1,4})_nazev$/.exec(k)?.[1])
+    .filter(Boolean).map(Number))].sort((x, y) => x - y);
+  const polozky = [];
+  for (const i of indexy) {
+    const nazev = radek(b[`polozka_${i}_nazev`]);
+    if (!nazev) continue;
+    const kod = radek(b[`polozka_${i}_kod`]);
+    const jednotka = radek(b[`polozka_${i}_jednotka`]);
+    const poznamka = radek(b[`polozka_${i}_poznamka`]);
+    const pocetText = desetinneCislo(b[`polozka_${i}_pocet`], { mist: 3, cele: 9 });
+    const pocet = pocetText === '' ? '1' : pocetText;
+    if (pocet === null || !(Number(pocet) > 0)) return { chyba: 'polozky' };
+    let cena = null;
+    if (sCenami) {
+      const cenaText = desetinneCislo(b[`polozka_${i}_cena`], { mist: 2, cele: 12 });
+      if (cenaText === null) return { chyba: 'polozky' };
+      cena = cenaText === '' ? null : cenaText;
+    }
+    if (nazev.length > LIMITY_NAKUPU.polozkaNazev || kod.length > LIMITY_NAKUPU.kod
+      || jednotka.length > LIMITY_NAKUPU.jednotka || poznamka.length > LIMITY_NAKUPU.polozkaPoznamka) {
+      return { chyba: 'dlouhe' };
+    }
+    polozky.push({ nazev, kod, pocet, jednotka, cena, poznamka });
+  }
+  if (polozky.length > LIMITY_NAKUPU.polozek) return { chyba: 'polozek' };
+  return { polozky };
+}
+
+/** Řádky dokladu: celé přepsání (DELETE + INSERT) v transakci volajícího. */
+export async function zapisRadkyNakupu(tx, dokladId, polozky) {
+  await tx`DELETE FROM nakupni_doklady_polozky WHERE doklad_id = ${dokladId}`;
+  for (const [i, r] of polozky.entries()) {
+    await tx`
+      INSERT INTO nakupni_doklady_polozky (doklad_id, poradi, nazev, kod, pocet, jednotka, cena_za_jednotku, poznamka)
+      VALUES (${dokladId}, ${i}, ${r.nazev}, ${r.kod || ''}, ${r.pocet}, ${r.jednotka || ''},
+              ${cenaRadku(r) ?? null}, ${r.poznamka || ''})
+    `;
+  }
+}
+
+export async function zapisUdalostNakupu(sql, dokladId, druh, text, detail = {}, uzivatelId = null) {
+  await sql`
+    INSERT INTO nakupni_doklady_udalosti (doklad_id, druh, text, detail, created_by)
+    VALUES (${dokladId}, ${druh}, ${text}, ${sql.json(detail)}, ${uzivatelId})
+  `;
+}
+
+// ── Hlavička z formuláře ───────────────────────────────────────
+
+/** Víceřádkový text formuláře: \r\n → \n, bez trim() (Uložit beze změny ho nesmí přepsat). */
+function viceradkovy(hodnota) {
+  return String(Array.isArray(hodnota) ? hodnota[0] : (hodnota ?? '')).replace(/\r\n?/g, '\n');
+}
+
+/** Id z výběru: '' = nic, jinak řetězec bez mezer (do 64 znaků), cokoli jiného null. */
+function idZVyberu(hodnota) {
+  const v = parametr(hodnota);
+  if (!v) return '';
+  return /^[\w-]{1,64}$/.test(v) ? v : null;
+}
+
+/**
+ * Hlavička dokladu z formuláře úprav. Vrací { data } nebo { chyba }:
+ * dlouhe, datum, mena, vyber. Stav, firmu, kontakt a systém ověří routa
+ * pod zámkem a v databázi; tady jen tvar. `puvodniMena` projde, i když
+ * není v MENY (starší záznam), ať Uložit beze změny nespadne.
+ */
+export function hlavickaNakupu(b, druh, { puvodniMena = null } = {}) {
+  const cfg = konfiguraceNakupu(druh);
+  const nazev = radek(b.nazev);
+  const cisloDodavatele = cfg.sCenami ? radek(b.cislo_dodavatele) : '';
+  const text = viceradkovy(b.text);
+  const poznamka = viceradkovy(b.poznamka);
+  if (nazev.length > LIMITY_NAKUPU.nazev || cisloDodavatele.length > LIMITY_NAKUPU.cisloDodavatele
+    || text.length > LIMITY_NAKUPU.text || poznamka.length > LIMITY_NAKUPU.poznamka) {
+    return { chyba: 'dlouhe' };
+  }
+  const datum = jenDatum(parametr(b.datum));
+  if (!datum) return { chyba: 'datum' };
+  const terminText = parametr(b[cfg.termin]);
+  const termin = terminText ? jenDatum(terminText) : null;
+  if (terminText && !termin) return { chyba: 'datum' };
+  const mena = parametr(b.mena).toUpperCase() || 'CZK';
+  if (!MENY.includes(mena) && mena !== puvodniMena) return { chyba: 'mena' };
+  const firma = idZVyberu(b.firma);
+  const kontakt = idZVyberu(b.kontakt);
+  const system = parametr(b.system);
+  if (firma === null || kontakt === null || (system && !/^\d{1,9}$/.test(system))) return { chyba: 'vyber' };
+  return {
+    data: {
+      nazev, datum, [cfg.termin]: termin, mena, text, poznamka,
+      ...(cfg.sCenami ? { cislo_dodavatele: cisloDodavatele, ceny_s_dph: ['1', 'on', 'true'].includes(parametr(b.ceny_s_dph)) } : {}),
+      firma: firma || null, kontakt: kontakt || null, system: system ? Number(system) : null,
+      stav: parametr(b.stav),
+    },
+  };
+}
+
+// ── Seznam ─────────────────────────────────────────────────────
+
+/**
+ * Podmínka seznamu bez záložky nad aliasy d (doklad) a f (firma). Hledá
+ * podle čísla dokladu i navázaného dokladu, předmětu, čísla dodavatele,
+ * názvu a IČO firmy. `system` '' = všechny, 'seil' = bez systému, jinak
+ * id e-shopu. Tytéž sloupce prohledává skupina v src/hledani.js.
+ */
+export function podminkaNakupu(sql, druh, { q = '', system = '' } = {}) {
+  konfiguraceNakupu(druh);
+  const kde = [sql`d.druh = ${druh}`];
+  if (q) kde.push(hledaniNakupu(sql, `%${q}%`));
+  if (system === 'seil') kde.push(sql`d.shop_id IS NULL`);
+  else if (/^\d{1,9}$/.test(system)) kde.push(sql`d.shop_id = ${Number(system)}`);
+  return kde;
+}
+
+/** Hledání v nákupních dokladech nad aliasy d a f; sdílí ho seznam i src/hledani.js. */
+export function hledaniNakupu(sql, vzor) {
+  return sql`(d.cislo ILIKE ${vzor} OR d.nazev ILIKE ${vzor} OR d.cislo_dodavatele ILIKE ${vzor}
+              OR f.name ILIKE ${vzor} OR f.ico ILIKE ${vzor}
+              OR EXISTS (SELECT 1 FROM nakupni_doklady x
+                          WHERE (x.id = d.predchozi_id OR x.predchozi_id = d.id) AND x.cislo ILIKE ${vzor}))`;
+}
+
+function podminkaZalozky(sql, zalozka) {
+  switch (zalozka) {
+    case 'otevrene':    return sql`d.stav IN ('rozpracovana', 'odeslana')`;
+    case 'zodpovezene': return sql`d.stav = 'zodpovezena'`;
+    case 'zrusene':     return sql`d.stav = 'zrusena'`;
+    case 'nove':        return sql`d.stav = 'nova'`;
+    case 'schvalene':   return sql`d.stav = 'schvalena'`;
+    case 'odmitnute':   return sql`d.stav = 'odmitnuta'`;
+    default:            return null;
+  }
+}
+
+function kde(sql, casti) {
+  const platne = casti.filter(Boolean);
+  return platne.reduce((a, b) => sql`${a} AND ${b}`, sql`WHERE TRUE`);
+}
+
+/** Počty záložek agendy nad společným filtrem: { [klíč záložky]: počet }. */
+export async function poctyZalozekNakupu(sql, druh, filtry) {
+  const cfg = konfiguraceNakupu(druh);
+  const sloupce = cfg.zalozky.map(([klic], i) => {
+    const podminka = podminkaZalozky(sql, klic);
+    return podminka ? sql`COUNT(*) FILTER (WHERE ${podminka})::int AS ${sql(`z${i}`)}` : sql`COUNT(*)::int AS ${sql(`z${i}`)}`;
+  }).reduce((a, b) => sql`${a}, ${b}`);
+  const [r] = await sql`
+    SELECT ${sloupce}
+      FROM nakupni_doklady d LEFT JOIN crm_companies f ON f.id = d.crm_company_id
+      ${kde(sql, podminkaNakupu(sql, druh, filtry))}
+  `;
+  return Object.fromEntries(cfg.zalozky.map(([klic], i) => [klic, r[`z${i}`]]));
+}
+
+/**
+ * Stránka seznamu: firma, navázaný doklad a součet řádků s cenou.
+ * ORDER BY končí id, jinak by stránkování mohlo řádek přeskočit.
+ */
+export async function nakupPrehled(sql, druh, filtry, { zalozka, limit, offset }) {
+  return sql`
+    SELECT d.id, d.druh, d.cislo, d.stav, d.nazev, d.datum, d.odpoved_do, d.plati_do, d.mena, d.ceny_s_dph,
+           d.shop_id, d.cislo_dodavatele, d.created_at,
+           f.name AS firma, f.ico AS firma_ico,
+           x.id AS navazany_id, x.cislo AS navazany_cislo, x.stav AS navazany_stav,
+           (SELECT ROUND(SUM(r.pocet * r.cena_za_jednotku), 2) FROM nakupni_doklady_polozky r WHERE r.doklad_id = d.id) AS soucet
+      FROM nakupni_doklady d
+      LEFT JOIN crm_companies f ON f.id = d.crm_company_id
+      LEFT JOIN nakupni_doklady x ON x.id = d.predchozi_id OR x.predchozi_id = d.id
+      ${kde(sql, [...podminkaNakupu(sql, druh, filtry), podminkaZalozky(sql, zalozka)])}
+     ORDER BY d.created_at DESC, d.id DESC
+     LIMIT ${limit} OFFSET ${offset}
+  `;
+}
+
+// ── Detail ─────────────────────────────────────────────────────
+
+/**
+ * Doklad agendy se vším, co detail ukazuje: firma a kontakt z CRM, systém,
+ * navázaný doklad, řádky, historie a přílohy. Null, když neexistuje nebo
+ * je jiného druhu.
+ */
+export async function nakupDetail(sql, druh, id) {
+  konfiguraceNakupu(druh);
+  const [doklad] = await sql`
+    SELECT d.*,
+           f.name AS firma, f.ico AS firma_ico, f.email AS firma_email, f.phone AS firma_telefon,
+           k.first_name AS kontakt_jmeno, k.last_name AS kontakt_prijmeni, k.email AS kontakt_email, k.phone AS kontakt_telefon,
+           s.name AS eshop_nazev,
+           x.id AS navazany_id, x.cislo AS navazany_cislo, x.stav AS navazany_stav, x.druh AS navazany_druh,
+           x.datum AS navazany_datum, x.mena AS navazany_mena,
+           (SELECT ROUND(SUM(r.pocet * r.cena_za_jednotku), 2) FROM nakupni_doklady_polozky r WHERE r.doklad_id = x.id) AS navazany_soucet
+      FROM nakupni_doklady d
+      LEFT JOIN crm_companies f ON f.id = d.crm_company_id
+      LEFT JOIN crm_contacts k  ON k.id = d.crm_contact_id
+      LEFT JOIN shops s         ON s.id = d.shop_id
+      LEFT JOIN nakupni_doklady x ON x.id = d.predchozi_id OR x.predchozi_id = d.id
+     WHERE d.id = ${String(id)} AND d.druh = ${druh}
+  `;
+  if (!doklad) return null;
+  const [polozky, udalosti, prilohy] = await Promise.all([
+    sql`SELECT id, poradi, nazev, kod, pocet, jednotka, cena_za_jednotku, poznamka
+          FROM nakupni_doklady_polozky WHERE doklad_id = ${doklad.id} ORDER BY poradi, id`,
+    sql`SELECT u.id, u.druh, u.text, u.detail, u.created_at, k.first_name AS kdo_jmeno, k.last_name AS kdo_prijmeni
+          FROM nakupni_doklady_udalosti u LEFT JOIN users k ON k.id = u.created_by
+         WHERE u.doklad_id = ${doklad.id} ORDER BY u.created_at DESC, u.id DESC`,
+    sql`SELECT id, path, original_name, mime, size, created_at
+          FROM attachments WHERE nakupni_doklad_id = ${doklad.id} ORDER BY sort_order, id`,
+  ]);
+  return { doklad, polozky, udalosti, prilohy: markMissingFiles(prilohy), soucet: soucetNakupu(polozky) };
+}
+
+/** Existuje doklad toho druhu? (preHandler rout s :id) */
+export async function nakupExistuje(sql, druh, id) {
+  const [r] = await sql`SELECT 1 FROM nakupni_doklady WHERE id = ${String(id)} AND druh = ${druh}`;
+  return Boolean(r);
+}
+
+// ── Založení ───────────────────────────────────────────────────
+
+/**
+ * Nový doklad z modálu seznamu: číslo z roční řady druhu, výchozí stav,
+ * dnešní datum. Firmu a systém ověří routa (existují). Vrací { id, cislo }.
+ */
+export async function zalozNakup(sql, druh, { nazev = '', firmaId = null, shopId = null, termin = null, mena = 'CZK' } = {}, { uzivatelId = null } = {}) {
+  const cfg = konfiguraceNakupu(druh);
+  return sql.begin(async tx => {
+    const dnes = prazskeDatum(new Date());
+    const [{ cislo }] = await tx`SELECT dalsi_interni_cislo(${cfg.predpona}, ${dnes}::date) AS cislo`;
+    const id = generateId();
+    await tx`
+      INSERT INTO nakupni_doklady ${tx({
+        id, druh, cislo, stav: cfg.vychozi, nazev, datum: dnes, shop_id: shopId, crm_company_id: firmaId,
+        [cfg.termin]: termin, mena, created_by: uzivatelId, modified_by: uzivatelId,
+      })}
+    `;
+    await zapisUdalostNakupu(tx, id, 'zalozen', `${cfg.nazev} založena`, {}, uzivatelId);
+    return { id, cislo };
+  });
+}
+
+export const PREKAZKY_NABIDKY_Z_POPTAVKY = Object.freeze({
+  zrusena: 'Poptávka je zrušená. Pokud dodavatel přece jen odpověděl, změňte nejdřív stav tužkou.',
+});
+
+/**
+ * „Vytvořit přijatou nabídku“ na vydané poptávce, jedna transakce pod
+ * zámkem poptávky. Když nabídka už je, vrátí ji (dvojí klik, souběh).
+ * Jinak zkopíruje dodavatele, kontakt, systém, měnu, předmět a řádky bez
+ * cen, poptávku přepne na Zodpovězená a zapíše událost na obou. Vrací
+ * { ok, id, cislo, existovala }, { nenalezena } nebo { chyba }.
+ */
+export async function vytvorPrijatouNabidku(sql, poptavkaId, { uzivatelId = null } = {}) {
+  return sql.begin(async tx => {
+    const [p] = await tx`SELECT * FROM nakupni_doklady WHERE id = ${String(poptavkaId)} AND druh = 'vydana_poptavka' FOR UPDATE`;
+    if (!p) return { nenalezena: true };
+    const [uz] = await tx`SELECT id, cislo FROM nakupni_doklady WHERE predchozi_id = ${p.id}`;
+    if (uz) return { ok: true, id: uz.id, cislo: uz.cislo, existovala: true };
+    if (p.stav === 'zrusena') return { chyba: 'zrusena' };
+
+    const dnes = prazskeDatum(new Date());
+    const [{ cislo }] = await tx`SELECT dalsi_interni_cislo('PN', ${dnes}::date) AS cislo`;
+    const id = generateId();
+    await tx`
+      INSERT INTO nakupni_doklady ${tx({
+        id, druh: 'prijata_nabidka', cislo, predchozi_id: p.id, stav: 'nova', nazev: p.nazev, datum: dnes,
+        shop_id: p.shop_id, crm_company_id: p.crm_company_id, crm_contact_id: p.crm_contact_id,
+        mena: p.mena, ceny_s_dph: p.ceny_s_dph, created_by: uzivatelId, modified_by: uzivatelId,
+      })}
+    `;
+    const radky = await tx`
+      SELECT nazev, kod, pocet, jednotka, poznamka FROM nakupni_doklady_polozky WHERE doklad_id = ${p.id} ORDER BY poradi, id`;
+    await zapisRadkyNakupu(tx, id, radky.map(r => ({ ...r, cena: null })));
+    await zapisUdalostNakupu(tx, id, 'navazani', `Přijatá nabídka založena k vydané poptávce ${p.cislo} (řádky bez cen)`,
+      { poptavkaId: p.id, radku: radky.length }, uzivatelId);
+    if (p.stav !== 'zodpovezena') {
+      await tx`UPDATE nakupni_doklady SET stav = 'zodpovezena', modified_by = ${uzivatelId}, modified_at = NOW() WHERE id = ${p.id}`;
+    }
+    await zapisUdalostNakupu(tx, p.id, 'navazani',
+      `Přijatá nabídka ${cislo}${p.stav !== 'zodpovezena' ? `. ${popisStavuNakupu('vydana_poptavka', p.stav)} → Zodpovězená` : ''}`,
+      { nabidkaId: id, cislo, z: p.stav }, uzivatelId);
+    return { ok: true, id, cislo, existovala: false };
+  });
+}
+
+// ── Smazání ────────────────────────────────────────────────────
+
+export const PROC_NELZE_SMAZAT_NAKUP = Object.freeze({
+  nabidka: 'K poptávce je přijatá nabídka. Nejdřív smažte ji (jde jen nabídka ve stavu Nová).',
+  stav: 'Smazat jde jen nabídku ve stavu Nová. Schválenou nebo odmítnutou nechte v evidenci.',
+});
+
+/** Proč doklad smazat nejde, nebo null. `maNabidku` jen u vydané poptávky. */
+export function prekazkaSmazaniNakupu(d, { maNabidku = false } = {}) {
+  if (d.druh === 'vydana_poptavka') return maNabidku ? 'nabidka' : null;
+  return d.stav === 'nova' ? null : 'stav';
+}
+
+/**
+ * Smazání dokladu i s řádky, historií a řádky příloh (kaskáda). Nabídka
+ * k poptávce vrátí poptávku ze Zodpovězené na Odeslanou. Vrací null
+ * (nenalezen), { prekazka } nebo { d, soubory, priloh }; soubory z disku
+ * smaže volající až po commitu (jen ty, na které nic jiného neukazuje).
+ */
+export async function smazNakup(sql, druh, id, { uzivatelId = null } = {}) {
+  konfiguraceNakupu(druh);
+  return sql.begin(async tx => {
+    const [pred] = await tx`SELECT predchozi_id FROM nakupni_doklady WHERE id = ${String(id)} AND druh = ${druh}`;
+    if (!pred) return null;
+    // Poptávka první, pak nabídka (pořadí jako vytvorPrijatouNabidku).
+    const [p] = pred.predchozi_id
+      ? await tx`SELECT id, cislo, stav FROM nakupni_doklady WHERE id = ${pred.predchozi_id} FOR UPDATE`
+      : [null];
+    const [d] = await tx`SELECT * FROM nakupni_doklady WHERE id = ${String(id)} AND druh = ${druh} FOR UPDATE`;
+    if (!d) return null;
+    const [nabidka] = druh === 'vydana_poptavka'
+      ? await tx`SELECT 1 FROM nakupni_doklady WHERE predchozi_id = ${d.id}`
+      : [null];
+    const prekazka = prekazkaSmazaniNakupu(d, { maNabidku: Boolean(nabidka) });
+    if (prekazka) return { prekazka };
+
+    const soubory = (await tx`SELECT path FROM attachments WHERE nakupni_doklad_id = ${d.id}`).map(x => x.path);
+    await tx`DELETE FROM nakupni_doklady WHERE id = ${d.id}`;
+    if (p && p.stav === 'zodpovezena') {
+      await tx`UPDATE nakupni_doklady SET stav = 'odeslana', modified_by = ${uzivatelId}, modified_at = NOW() WHERE id = ${p.id}`;
+      await zapisUdalostNakupu(tx, p.id, 'navazani', `Přijatá nabídka ${d.cislo} smazána. Zodpovězená → Odeslaná`,
+        { nabidkaCislo: d.cislo, z: 'zodpovezena', na: 'odeslana' }, uzivatelId);
+    }
+    const drzene = new Set((await tx`SELECT path FROM attachment_files WHERE path = ANY(${soubory})`).map(x => x.path));
+    return { d, soubory: soubory.filter(c => !drzene.has(c)), priloh: soubory.length };
+  });
+}

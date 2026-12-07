@@ -45,8 +45,8 @@ describe('strom Účetnictví', () => {
       : u.key));
     assert.deepEqual(tvar, [
       'ucetnictvi.prehled',
-      ['poptavky', 'Poptávky', ['ucetnictvi.poptavky']],
-      ['nabidky', 'Nabídky', ['ucetnictvi.vydane-nabidky']],
+      ['poptavky', 'Poptávky', ['ucetnictvi.poptavky', 'ucetnictvi.vydane-poptavky']],
+      ['nabidky', 'Nabídky', ['ucetnictvi.prijate-nabidky', 'ucetnictvi.vydane-nabidky']],
       ['objednavky', 'Objednávky', ['ucetnictvi.objednavky', 'ucetnictvi.vydane-objednavky']],
       ['faktury', 'Faktury', ['ucetnictvi.prijate-faktury', 'ucetnictvi.vydane-faktury', 'ucetnictvi.zalohove-faktury', 'ucetnictvi.upominky']],
       'ucetnictvi.uctenky',
@@ -62,7 +62,8 @@ describe('strom Účetnictví', () => {
     }
     // Pořadí je pořadí řádků v matici i otisk katalogu.
     assert.deepEqual(ucetnictvi.items.map(i => i.key), [
-      'ucetnictvi.prehled', 'ucetnictvi.poptavky', 'ucetnictvi.vydane-nabidky', 'ucetnictvi.objednavky', 'ucetnictvi.vydane-objednavky',
+      'ucetnictvi.prehled', 'ucetnictvi.poptavky', 'ucetnictvi.vydane-poptavky', 'ucetnictvi.prijate-nabidky', 'ucetnictvi.vydane-nabidky',
+      'ucetnictvi.objednavky', 'ucetnictvi.vydane-objednavky',
       'ucetnictvi.prijate-faktury', 'ucetnictvi.vydane-faktury', 'ucetnictvi.upominky',
       'ucetnictvi.uctenky', 'ucetnictvi.banka',
     ]);
@@ -72,8 +73,9 @@ describe('strom Účetnictví', () => {
     // Strom (etapa 1) otisk neměnil: '1cdf3874ba46' jako ploché Účetnictví.
     // Otevřený formulář Přístupů s jiným otiskem se neuloží. Nový klíč otisk
     // změní záměrně a test se pak přepíše vědomě: crm.pletarky (migrace 065)
-    // a ucetnictvi.vydane-nabidky (migrace 067).
-    assert.equal(VERZE_KATALOGU, '2b4ff8c856b6');
+    // a ucetnictvi.vydane-nabidky (migrace 067), ucetnictvi.vydane-poptavky
+    // a ucetnictvi.prijate-nabidky (migrace 068).
+    assert.equal(VERZE_KATALOGU, '9b795be434a8');
   });
 
   test('žádné zpětné odkazy: list ve skupině nese jen její klíč a popisek', () => {
@@ -125,6 +127,8 @@ describe('strom Účetnictví', () => {
     ]);
     assert.ok(!FINANCNI_KLICE.includes('ucetnictvi.poptavky'));
     assert.ok(!FINANCNI_KLICE.includes('ucetnictvi.vydane-nabidky'), 'nabídky Finanční přehled neotevřou');
+    assert.ok(!FINANCNI_KLICE.includes('ucetnictvi.vydane-poptavky'), 'nákup Finanční přehled neotevře');
+    assert.ok(!FINANCNI_KLICE.includes('ucetnictvi.prijate-nabidky'), 'nákup Finanční přehled neotevře');
   });
 
   test('seznam poptávek se jmenuje Přijaté poptávky ve skupině Poptávky, klíč i adresa zůstaly', () => {

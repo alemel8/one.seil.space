@@ -30,9 +30,21 @@ const TONY_NABIDEK = new Map(Object.entries({
   schvalena: 'ok', odmitnuta: 'chyba', zrusena: 'neutral',
 }));
 
-/** Tón odznaku. `druh` 'nabidka' bere mapu Vydaných nabídek, jinak společnou. */
+// Nákupní doklady (src/nakupni-doklady.js): vydaná poptávka čeká na
+// dodavatele (odeslana info), zodpovězená je vyřízená; nabídka od dodavatele
+// čeká na rozhodnutí (nova varovani).
+const TONY_NAKUPU = new Map(Object.entries({
+  rozpracovana: 'varovani', odeslana: 'info', zodpovezena: 'ok', zrusena: 'neutral',
+  nova: 'varovani', schvalena: 'ok', odmitnuta: 'chyba',
+}));
+
+/**
+ * Tón odznaku. `druh` 'nabidka' bere mapu Vydaných nabídek, 'nakup' mapu
+ * nákupních dokladů, jinak společnou.
+ */
 export function tonStavu(stav, druh) {
   if (druh === 'nabidka') return TONY_NABIDEK.get(stav) ?? 'neutral';
+  if (druh === 'nakup') return TONY_NAKUPU.get(stav) ?? 'neutral';
   return TONY.get(stav) ?? 'neutral';
 }
 

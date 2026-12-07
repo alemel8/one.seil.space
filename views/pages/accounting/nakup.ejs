@@ -1,0 +1,178 @@
+<%#
+  Seznam nákupních dokladů jednoho druhu: Vydané poptávky nebo Přijaté
+  nabídky (cfg ze src/nakupni-doklady.js, DRUHY_NAKUPU). Záložky podle
+  stavu, hledání, filtr systému, stránkování a modál založení.
+%>
+<%
+  const CESTA = cfg.cesta;
+  const tvar = (n, t) => n === 1 ? t.jedna : n >= 2 && n <= 4 ? t.dve : t.pet;
+  const maFiltr = Boolean(filtry.q || filtry.system);
+  const jePoptavka = cfg.druh === 'vydana_poptavka';
+
+  // Odkazy drží hledání, systém a vlastní velikost stránky; záložka a stránka se mění.
+  const zaklad = {
+    q: filtry.q, system: filtry.system,
+    tab: tab === vychozi ? '' : tab, velikost: strany.vlastniVelikost ? String(strany.naStranku) : '',
+  };
+  const odkaz = (zmeny = {}) => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries({ ...zaklad, ...zmeny })) if (v) p.set(k, v);
+    const s = p.toString();
+    return CESTA + (s ? '?' + s : '');
+  };
+  const zalozky = cfg.zalozky.map(([klic, popisek]) => ({ klic, popisek, pocet: pocty[klic] }));
+  const popisZalozky = cfg.zalozky.find(z => z[0] === tab)[1];
+  const total = pocty[tab];
+  const systemPodleId = Object.fromEntries(systemy.map(s => [s.id, s.name]));
+  const novy = jePoptavka ? 'Nová poptávka' : 'Nová nabídka';
+  const sloupcu = jePoptavka ? 8 : 9;
+%>
+
+<div class="page-header">
+  <div class="page-header-left">
+    <h1><%= cfg.seznam %></h1>
+    <p><%= total.toLocaleString('cs-CZ') %> <%= tvar(total, cfg.pocet) %><%= maFiltr ? (total >= 2 && total <= 4 ? ' odpovídají filtru' : ' odpovídá filtru') : '' %> na záložce <%= popisZalozky %></p>
+  </div>
+  <div class="page-header-akce">
+    <button type="button" class="btn btn-primary" data-modal-open="modalNovyNakup">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      <%= novy %>
+    </button>
+  </div>
+</div>
+
+<% if (smazano) { %>
+<div class="hlaska hlaska-ok" role="status" data-hlaska><%= cfg.nazev %> byla smazána i s přílohami.</div>
+<% } %>
+<% if (error) { %>
+<div class="hlaska hlaska-chyba" role="alert" data-hlaska>Nezaloženo: <%= error %></div>
+<% } %>
+
+<%- include('../../includes/zalozky', { nazev: cfg.seznam + ' podle stavu', zalozky, tab, adresa: k => odkaz({ tab: k === vychozi ? '' : k }) }) %>
+
+<form method="get" action="<%= CESTA %>" class="filtr-lista">
+  <% if (tab !== vychozi) { %><input type="hidden" name="tab" value="<%= tab %>"><% } %>
+  <% if (strany.vlastniVelikost) { %><input type="hidden" name="velikost" value="<%= strany.naStranku %>"><% } %>
+  <input type="text" name="q" value="<%= filtry.q %>" placeholder="Hledat číslo, předmět, dodavatele, IČO…" class="form-control"
+         aria-label="Hledat číslo dokladu, předmět, číslo dodavatele, název nebo IČO dodavatele">
+  <select name="system" class="form-select" aria-label="Systém">
+    <option value="">Všechny systémy</option>
+    <option value="seil" <%= filtry.system === 'seil' ? 'selected' : '' %>>SEIL (bez systému)</option>
+    <% systemy.forEach(function (s) { %>
+    <option value="<%= s.id %>" <%= filtry.system === String(s.id) ? 'selected' : '' %>><%= s.name %><%= s.active ? '' : ' (neaktivní)' %></option>
+    <% }) %>
+  </select>
+  <button type="submit" class="btn btn-outline">Hledat</button>
+  <% if (maFiltr) { %>
+    <a href="<%= odkaz({ q: '', system: '' }) %>" class="btn btn-ghost">Zrušit filtr</a>
+  <% } %>
+</form>
+
+<div class="table-wrapper">
+  <table class="data-table" style="min-width:0;">
+    <thead>
+      <tr>
+        <th>Číslo</th>
+        <th class="hide-mobile">Datum</th>
+        <th>Předmět</th>
+        <th class="hide-mobile">Dodavatel</th>
+        <th class="hide-mobile"><%= jePoptavka ? 'Nabídka' : 'Poptávka' %></th>
+        <th class="hide-mobile">Systém</th>
+        <% if (!jePoptavka) { %><th class="num">Součet</th><% } %>
+        <th class="hide-mobile"><%= cfg.terminPopisek %></th>
+        <th class="mobil">Stav</th>
+      </tr>
+    </thead>
+    <tbody>
+      <% if (!doklady.length) { %>
+        <tr><td colspan="<%= sloupcu %>">
+          <div class="prazdno">
+            <% if (maFiltr) { %>
+              <strong>Filtru neodpovídá žádná <%= cfg.jednotne %></strong>
+              <a href="<%= odkaz({ q: '', system: '' }) %>" class="btn btn-outline btn-sm">Zrušit filtr</a>
+            <% } else if (jePoptavka) { %>
+              <strong>Tady zatím nic není</strong>
+              Poptávku dodavateli založíte tlačítkem Nová poptávka. Odpověď dodavatele zapíšete na jejím detailu tlačítkem Vytvořit přijatou nabídku.
+            <% } else { %>
+              <strong>Tady zatím nic není</strong>
+              Nabídku dodavatele založíte tlačítkem Nová nabídka, nebo z vydané poptávky tlačítkem Vytvořit přijatou nabídku.
+            <% } %>
+          </div>
+        </td></tr>
+      <% } %>
+      <% doklady.forEach(function (d, i) {
+           const termin = d[cfg.termin];
+           const poPlatnosti = jePoPlatnostiNakupu(d, dnes); %>
+      <tr data-href="<%= CESTA %>/<%= d.id %>" style="--i:<%= i %>;">
+        <td class="mono"><a href="<%= CESTA %>/<%= d.id %>" class="radek-odkaz"><%= d.cislo %></a></td>
+        <td class="mono sekundarni hide-mobile"><%= ceskeDatum(d.datum) %></td>
+        <td><span class="radek-text" title="<%= d.nazev %>"><%= d.nazev || '–' %></span></td>
+        <td class="sekundarni hide-mobile"><span class="radek-text" title="<%= d.firma || '' %>"><%= d.firma || '–' %></span></td>
+        <td class="mono sekundarni hide-mobile"><%= d.navazany_cislo || '–' %></td>
+        <td class="sekundarni hide-mobile"><%= d.shop_id ? (systemPodleId[d.shop_id] || '–') : 'SEIL' %></td>
+        <% if (!jePoptavka) { %><td class="num mono"><%= penize(d.soucet, d.mena) %></td><% } %>
+        <td class="mono sekundarni hide-mobile<%= poPlatnosti ? ' pole-varovani' : '' %>"><%= termin ? ceskeDatum(termin) : '–' %></td>
+        <td class="mobil"><span class="badge badge-<%= tonStavu(d.stav, 'nakup') %>"><%= popisStavuNakupu(cfg.druh, d.stav) %></span></td>
+      </tr>
+      <% }) %>
+    </tbody>
+  </table>
+</div>
+<%- include('../../includes/strankovani', { strany }) %>
+
+<!-- Modal: nový doklad. Řádky, kontakt a ostatní údaje se doplní na detailu,
+     který se po založení otevře v úpravách. -->
+<div class="modal-backdrop" id="modalNovyNakup">
+  <div class="modal">
+    <div class="modal-header">
+      <h2 class="modal-title"><%= novy %></h2>
+      <button type="button" class="modal-close" data-modal-close="modalNovyNakup" aria-label="Zavřít">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <form method="post" action="<%= CESTA %>/vytvorit" autocomplete="off" id="formNovyNakup">
+      <div class="modal-body">
+        <div class="form-grid">
+          <div class="form-group col-span-2">
+            <label class="form-label required" for="nnNazev">Předmět</label>
+            <input type="text" name="nazev" id="nnNazev" class="form-control" maxlength="300" required pattern=".*\S.*"
+                   placeholder="<%= jePoptavka ? 'např. Příze Merino 50 kg' : 'např. Nabídka na přízi Merino' %>">
+          </div>
+          <div class="form-group col-span-2">
+            <label class="form-label" for="nnFirma">Dodavatel</label>
+            <select name="firma" id="nnFirma" class="form-select">
+              <option value="">Bez dodavatele (doplníte později)</option>
+              <% firmy.forEach(function (f) { %>
+              <option value="<%= f.id %>"><%= f.name %><%= f.ico ? ' · ' + f.ico : '' %></option>
+              <% }) %>
+            </select>
+            <small class="form-hint">Firma z CRM. Novou založíte v CRM → Firmy (i z IČO přes ARES).</small>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="nnSystem">Pro systém</label>
+            <select name="system" id="nnSystem" class="form-select">
+              <option value="">SEIL (bez systému)</option>
+              <% systemy.forEach(function (s) { %>
+              <option value="<%= s.id %>" <%= filtry.system === String(s.id) ? 'selected' : '' %>><%= s.name %><%= s.active ? '' : ' (neaktivní)' %></option>
+              <% }) %>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="nnMena">Měna</label>
+            <select name="mena" id="nnMena" class="form-select">
+              <% MENY.forEach(function (m) { %><option value="<%= m %>"><%= m %></option><% }) %>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="nnTermin"><%= cfg.terminPopisek %></label>
+            <input type="date" name="termin" id="nnTermin" class="form-control" min="<%= dnes %>">
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline" data-modal-close="modalNovyNakup">Zrušit</button>
+        <button type="submit" class="btn btn-primary">Založit</button>
+      </div>
+    </form>
+  </div>
+</div>

@@ -1,0 +1,128 @@
+<%#
+  Řádky nákupního dokladu: tabulka v režimu zobrazení a editor v režimu
+  úprav (data-rezim nejbližšího obalu). Editor vykresluje server: stávající
+  řádky a tři prázdné; skript nic nepřidává, jen přepočítá součet při psaní.
+  Počet a cena jsou desetinná čísla s čárkou i tečkou (src/nakupni-doklady.js,
+  radkyNakupu).
+
+    include('../../includes/radky-nakupu', { polozky, soucet, sCenami, mena, sDph, form: 'formNakup' })
+
+  polozky   řádky { nazev, kod, pocet, jednotka, cena_za_jednotku, poznamka }
+  soucet    součet řádků s cenou, null když cenu nemá žádný
+  sCenami   sloupec Cena (přijatá nabídka); vydaná poptávka ceny nemá
+  mena      měna dokladu (CZK, EUR, USD)
+  sDph      ceny jsou s DPH (jen popisek součtu)
+  form      id formuláře editoru; bez něj jen tabulka ke čtení
+%>
+<%
+  const formR = locals.form || null;
+  const sCenamiR = Boolean(locals.sCenami);
+  const menaR = locals.mena || 'CZK';
+  const popisSouctu = locals.sDph ? 'Celkem s DPH' : 'Celkem bez DPH';
+  // Hodnota do pole: NUMERIC z databáze ('3.000', '1250.50') s desetinnou čárkou a bez nul navíc.
+  const doPole = x => (x === null || x === undefined || x === '') ? '' : String(Number(x)).replace('.', ',');
+  const radkyFormulare = formR
+    ? [...polozky, ...Array.from({ length: 3 }, () => ({ nazev: '', kod: '', pocet: '', jednotka: '', cena_za_jednotku: '', poznamka: '' }))]
+    : [];
+%>
+<div class="radky-nakupu" data-radky-nakupu data-mena="<%= menaR %>">
+  <div class="<%= formR ? 'jen-zobrazeni' : '' %>">
+    <% if (!polozky.length) { %>
+      <div class="sekundarni" style="font-size:13.5px;"><%= locals.prazdne || 'Bez řádků.' %></div>
+    <% } else { %>
+    <div class="table-wrapper">
+      <table class="data-table pop-prehled" style="min-width:0;">
+        <thead><tr>
+          <th>Položka</th><th class="num">Počet</th>
+          <% if (sCenamiR) { %><th class="num">Cena za jednotku</th><th class="num">Celkem</th><% } %>
+        </tr></thead>
+        <tbody>
+          <% polozky.forEach(function (r) { const maCenu = r.cena_za_jednotku !== null && r.cena_za_jednotku !== undefined; %>
+          <tr>
+            <td>
+              <%= r.nazev %><% if (r.kod) { %> <span class="mono sekundarni" style="font-size:12px;"><%= r.kod %></span><% } %>
+              <% if (r.poznamka) { %><div class="sekundarni" style="font-size:12.5px;"><%= r.poznamka %></div><% } %>
+            </td>
+            <td class="num"><%= mnozstvi(r.pocet) %><%= r.jednotka ? ' ' + r.jednotka : '' %></td>
+            <% if (sCenamiR) { %>
+            <td class="num"><%= maCenu ? penize(r.cena_za_jednotku, menaR) : '–' %></td>
+            <td class="num"><%= maCenu ? penize(Math.round(Number(r.pocet) * Number(r.cena_za_jednotku) * 100) / 100, menaR) : '–' %></td>
+            <% } %>
+          </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+    <% if (sCenamiR) { %><div class="pop-soucet"><%= popisSouctu %> <strong><%= penize(soucet, menaR) %></strong></div><% } %>
+    <% } %>
+  </div>
+
+  <% if (formR) { %>
+  <div class="jen-upravy">
+    <div class="table-wrapper">
+      <table class="data-table pop-radky" style="min-width:0;">
+        <thead><tr>
+          <th>Položka a poznámka</th><th>Kód</th><th class="num">Počet</th><th>Jednotka</th>
+          <% if (sCenamiR) { %><th class="num" title="Cena za jednotku">Jedn. cena</th><% } %>
+        </tr></thead>
+        <tbody>
+          <% radkyFormulare.forEach(function (r, i) { %>
+          <tr>
+            <td>
+              <input type="text" class="form-control" form="<%= formR %>" name="polozka_<%= i %>_nazev" value="<%= r.nazev %>" maxlength="300" aria-label="Řádek <%= i + 1 %>: položka">
+              <input type="text" class="form-control pop-poznamka" form="<%= formR %>" name="polozka_<%= i %>_poznamka" value="<%= r.poznamka %>" maxlength="500" placeholder="Poznámka k řádku" aria-label="Řádek <%= i + 1 %>: poznámka">
+            </td>
+            <td><input type="text" class="form-control pop-sku" form="<%= formR %>" name="polozka_<%= i %>_kod" value="<%= r.kod %>" maxlength="100" aria-label="Řádek <%= i + 1 %>: kód"></td>
+            <td><input type="text" inputmode="decimal" class="form-control pop-cislo" form="<%= formR %>" name="polozka_<%= i %>_pocet" value="<%= doPole(r.pocet) %>" maxlength="20" placeholder="1" aria-label="Řádek <%= i + 1 %>: počet" data-pocet></td>
+            <td><input type="text" class="form-control pop-jednotka" form="<%= formR %>" name="polozka_<%= i %>_jednotka" value="<%= r.jednotka %>" maxlength="20" placeholder="ks" aria-label="Řádek <%= i + 1 %>: jednotka"></td>
+            <% if (sCenamiR) { %>
+            <td><input type="text" inputmode="decimal" class="form-control pop-cislo" form="<%= formR %>" name="polozka_<%= i %>_cena" value="<%= doPole(r.cena_za_jednotku) %>" maxlength="20" aria-label="Řádek <%= i + 1 %>: cena za jednotku" data-cena></td>
+            <% } %>
+          </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+    <% if (sCenamiR) { %><div class="pop-soucet"><%= popisSouctu %> <strong data-soucet><%= penize(soucet, menaR) %></strong></div><% } %>
+    <small class="form-hint">
+      Počet<%= sCenamiR ? ' a cenu' : '' %> pište s desetinnou čárkou (1,5). Prázdný počet = 1.
+      <%= sCenamiR ? 'Cenu nechte prázdnou, když ji dodavatel neuvedl. ' : 'Poptávka ceny nemá, doplníte je v přijaté nabídce. ' %>Řádek smažete tak, že vymažete jeho název. Víc řádků přibude po uložení.
+    </small>
+  </div>
+  <% if (sCenamiR) { %>
+  <script>
+  // Součet řádků při psaní. Jen přepočet: řádky ani pole skript nepřidává.
+  (() => {
+    const obal = document.currentScript.closest('[data-radky-nakupu]');
+    const vystup = obal && obal.querySelector('[data-soucet]');
+    if (!vystup) return;
+    const mena = obal.dataset.mena || 'CZK';
+    const cislo = (el) => {
+      const s = String(el.value).replace(/[\s  ]/g, '').replace(',', '.');
+      const n = Number(s);
+      return s !== '' && Number.isFinite(n) ? n : null;
+    };
+    const format = (x) => {
+      try { return x.toLocaleString('cs-CZ', { style: 'currency', currency: mena }); }
+      catch { return x.toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ' + mena; }
+    };
+    const prepocitej = () => {
+      let haleru = 0; let sCenou = 0;
+      obal.querySelectorAll('.pop-radky tbody tr').forEach((tr) => {
+        if (!tr.querySelector('input[name$="_nazev"]').value.trim()) return;
+        const cena = cislo(tr.querySelector('[data-cena]'));
+        if (cena === null) return;
+        const pocet = cislo(tr.querySelector('[data-pocet]'));
+        haleru += Math.round((pocet === null ? 1 : pocet) * cena * 100);
+        sCenou++;
+      });
+      vystup.textContent = sCenou ? format(haleru / 100) : '–';
+    };
+    obal.addEventListener('input', prepocitej);
+    const formular = document.getElementById('<%= formR %>');
+    if (formular) formular.addEventListener('reset', () => setTimeout(prepocitej));
+  })();
+  </script>
+  <% } %>
+  <% } %>
+</div>
