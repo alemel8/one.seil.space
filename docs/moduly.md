@@ -675,7 +675,7 @@ ručně obsluhou a importem z Airtable (níž u Poptávek).
 | `POST /crm/pletarky/vytvorit` | Ruční založení (modal na seznamu); chyba vykreslí seznam s otevřeným modalem a vyplněnými údaji (400) |
 | `GET /crm/pletarky/:id` | Detail: Profil, Ukázky práce, Účet v e-shopu, Spolupráce |
 | `POST /crm/pletarky/:id` | Tužka → Uložit: jen `SLOUPCE_FORMULARE` (stav, dovednosti, kapacita, region, zkušenost, o sobě, IČO, firma z ARES, výdejní místo, smazat nejpozději, poznámka obsluhy) |
-| `POST /crm/pletarky/:id/potvrdit-email` | Ruční potvrzení e-mailu, když hlášení z e-shopu nedorazilo; vypnout nejde |
+| `POST /crm/pletarky/:id/potvrdit-email` | Ruční potvrzení e-mailu, když pletařka adresu v e-shopu potvrdila, ale hlášení do One SEIL nedorazilo; slevu v e-shopu nezapíná (tu zapíná jen potvrzení adresy v e-shopu), vypnout nejde |
 | `POST /crm/pletarky/:id/pozvanka` | Pozvánka k nastavení hesla (požádá e-shop) |
 | `POST /crm/pletarky/:id/prilohy` · `/prilohy/:aid/smazat` | Nahrání a smazání ukázky práce |
 | `POST /crm/pletarky/:id/smazat` | Smazání profilu, zákaznický účet zůstává |
@@ -688,6 +688,9 @@ Zneužití slevy hlídá obsluha: záložka Nové a filtr „Nové s nákupem“
 Nákupy se slevou je součet řádků SLEVA-REG „Sleva pro pletařky…“ a počet
 objednávek za 90 dní, bez stornovaných. **Lhůta** `smazat_po` je registrace
 + 2 roky a aktivitou se neposouvá; po ní je pletařka v záložce Ke smazání.
+Obsluha ji smí zkrátit, změna data za registraci + 2 roky skončí chybou
+`smazat-po-lhute` a nic se neuloží. Kontroluje se jen změna data: profil
+z importu s pozdějším datem z Airtable jde dál ukládat.
 
 **Detail** je v režimu tužka → Uložit (viz Režim úprav). Souhlas, potvrzení
 e-mailu, registrace, zdroj, pozvánka, externí ID a ID z Airtable jsou jen ke
@@ -707,15 +710,19 @@ voláním se podmíněně zapíše `pozvanka_odeslana_at` (druhý klik do minuty
 nepošle), při neúspěchu se vrátí původní čas. Odpověď e-shopu detail ukáže
 hláškou (heslo už má, účet nenašel, limit, tajemství nesedí nebo chybí,
 e-mail neodešel; kódy v [api.md](api.md));
-bez adresy nebo tajemství e-shopu tlačítko rovnou řekne, co chybí. Pozvánky
-jsou jen jednotlivě a import ani ruční založení je neposílají.
+bez adresy, zapnutých pletařek (výrobní kroky poptávek) nebo tajemství
+e-shopu tlačítko rovnou řekne, co chybí. Pletařce ve stavu Nespolupracuje
+se pozvánka neposílá (k zákaznickému účtu se dostane přes Zapomenuté heslo).
+Pozvánky jsou jen jednotlivě a import ani ruční založení je neposílají.
 
 **Ruční založení** (telefonicky, osobně): e-shop, e-mail, jméno, příjmení,
 telefon, profil a povinně „Jak a kdy dala souhlas“ s dnem souhlasu
-(`souhlas_text`, `souhlas_at`). Účet e-shopu vznikne bez hesla (host
-z objednávky se povýší), už registrovaný účet se jen použije beze změny jména,
-telefonu i hesla. Zdroj `obsluha`. Má-li účet profil, vede založení na jeho
-detail.
+(`souhlas_text`, `souhlas_at`). Účet e-shopu vznikne bez hesla, už
+registrovaný účet se jen použije beze změny jména, telefonu i hesla. Host
+z objednávky se povýší a nechá si své údaje: jméno, příjmení a telefon
+z modalu mají přednost, prázdné pole doplní účet, firma, adresa a souhlas
+s marketingem zůstanou podle účtu. Zdroj `obsluha`. Má-li účet profil, vede
+založení na jeho detail.
 
 **Smazání profilu** (i odvolání souhlasu z e-shopu, `POST
 /api/eshop/pletarky/:userId/odvolat`): profil ve stavu Spolupracuje zmizí
@@ -1096,7 +1103,8 @@ Do 12/2026 ukládal web Dílny registrace pletařek do Airtable (tabulka
 Registrované pletařky v téže základně). `npm run import:pletarky` je převezme
 do CRM → Pletařky stejným postupem jako poptávky: nanečisto (výchozí, nic
 nestáhne ani nezapíše), `--ulozit`, `--overit` (porovná profil, účet
-i soubory ukázek a vypíše záznamy, které lze v Airtable smazat), `--eshop=<slug>`
+i soubory ukázek a vypíše záznamy, které lze v Airtable smazat; zvlášť ty,
+jejichž profil byl v One SEIL smazán), `--eshop=<slug>`
 (výchozí `dilnavlnenka`). Mapování `mapujPletarku()` v `src/airtable-map.js`,
 jádro `src/pletarky-import.js`.
 
@@ -1121,6 +1129,10 @@ jádro `src/pletarky-import.js`.
 - Ukázky práce se stáhnou beze změny (jen JPEG, PNG a WebP podle prvních
   bajtů) pod náhodným jménem. Záznam se převede celý, nebo vůbec; opakovaný
   běh přeskočí profil, který k účtu už existuje.
+- Převzatá ID záznamů si One SEIL pamatuje v `pletarky_airtable` (bez
+  osobních údajů). Další běh proto přeskočí i profil, který byl v One SEIL
+  smazán (odvolání souhlasu nebo obsluha, i jen se záznamem vyřazené
+  pletařky), a vypíše ho jen podle ID.
 
 Běží jen v produkčním kontejneru (ukázky musí přistát ve svazku médií)
 s jednorázovým tokenem jen pro čtení základny Dílny, předaným proměnnou
@@ -1128,8 +1140,10 @@ jako u poptávek (`docker exec -e AIRTABLE_API_KEY <kontejner> node
 scripts/import-pletarky-airtable.js [--ulozit | --overit]`), a jen se souhlasem
 majitele. Nanečisto musí ukázat přesně 2 pletařky. Od prvního `--ulozit` se
 pletařky v Airtable needitují, změny jen v One SEIL: další běh existující
-profil přeskočí. Záznamy v Airtable se mažou až po týdnu provozu, novém
-`--overit` a kontrole majitele; pak se token zruší.
+profil přeskočí a profil smazaný v One SEIL znovu nezaloží. Záznamy
+v Airtable se mažou až po týdnu provozu, novém `--overit` a kontrole
+majitele (shodné i smazané v One SEIL, ty `--overit` vypíše zvlášť a samy
+návratový kód 1 nezpůsobí); pak se token zruší.
 
 ---
 

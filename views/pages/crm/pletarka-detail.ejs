@@ -75,10 +75,10 @@
 <% if (zaznam) { %>
 <div class="hlaska hlaska-info">
   Profil vyřazené pletařky (Nespolupracuje) je smazaný, ať odvolala souhlas, nebo ho smazala obsluha. Zůstal jen záznam se stavem a lhůtou, který brání nové registraci se slevou.
-  <%= poLhute ? 'Lhůta uplynula, záznam můžete smazat.' : `Smazat ho půjde po ${ceskeDatum(jenDatum(p.smazat_po))}.` %>
+  <%= poLhute ? 'Lhůta uplynula, záznam můžete smazat.' : `Smazat ho půjde od ${ceskeDatum(jenDatum(p.smazat_po))}.` %>
 </div>
 <% } else if (poLhute) { %>
-<div class="hlaska hlaska-varovani jen-zobrazeni">Lhůta uchování uplynula <%= ceskeDatum(jenDatum(p.smazat_po)) %>. Když pletařka nespolupracuje, smažte profil; jinak posuňte datum v kartě Spolupráce.</div>
+<div class="hlaska hlaska-varovani jen-zobrazeni">Lhůta uchování uplynula <%= ceskeDatum(jenDatum(p.smazat_po)) %>. Smažte profil (tlačítko Smazat profil), pletařka se pak může z účtu znovu registrovat.</div>
 <% } %>
 
 <div class="plet-grid">
@@ -176,6 +176,8 @@
         <div class="plet-cela plet-akce jen-zobrazeni">
           <% if (prekazkaPozvanky) { %>
             <p class="form-hint plet-prekazka"><strong>Pozvánku k heslu teď poslat nejde.</strong> <%= prekazkaPozvanky %></p>
+          <% } else if (p.stav !== 'spolupracuje') { %>
+            <p class="form-hint plet-prekazka"><strong>Pozvánku k heslu teď poslat nejde.</strong> Pletařka nespolupracuje, pozvánka pro pletařky se jí neposílá. K zákaznickému účtu se dostane přes Zapomenuté heslo.</p>
           <% } else if (!ucetAktivni) { %>
             <p class="form-hint plet-prekazka"><strong>Pozvánku k heslu teď poslat nejde.</strong> Účet v e-shopu není registrovaný a aktivní.</p>
           <% } else { %>
@@ -203,11 +205,11 @@
         <% if (!p.email_overen_at) { %>
         <div class="plet-cela plet-akce jen-zobrazeni">
           <form method="post" action="<%= url %>/potvrdit-email"
-                data-potvrdit="Potvrdit e-mail ručně? Udělejte to jen, když víte, že adresa patří pletařce (třeba jste si s ní psali). Potvrzení zapne slevu a poptávky a vypnout ho nejde."
+                data-potvrdit="Potvrdit e-mail ručně? Jen když víte, že pletařka adresu v e-shopu už potvrdila (odkazem z e-mailu nebo nastavením hesla), ale One SEIL o tom zprávu nedostal. Slevu v e-shopu to nezapne, tu zapíná jen potvrzení adresy v e-shopu. Vypnout to nejde."
                 onsubmit="return confirm(this.dataset.potvrdit)">
             <button type="submit" class="btn btn-outline btn-sm">Potvrdit e-mail ručně</button>
           </form>
-          <small class="form-hint">Když potvrzení z e-shopu nedorazilo. Bez něj pletařka nemá slevu ani poptávky.</small>
+          <small class="form-hint">Jen pro případ, že pletařka adresu v e-shopu potvrdila, ale hlášení do One SEIL nedorazilo. Slevu 8 % zapíná jen potvrzení adresy v e-shopu: když pletařce ověřovací e-mail nepřišel, ať si ho v e-shopu v účtu nechá poslat znovu, nebo použije Zapomenuté heslo.</small>
         </div>
         <% } %>
         <%- include('../../includes/pole', { pole: { label: 'Poznámka obsluhy', name: 'poznamka_obsluhy', typ: 'textarea', rows: 3, form: F, value: p.poznamka_obsluhy,

@@ -88,6 +88,27 @@ CREATE UNIQUE INDEX IF NOT EXISTS pletarky_externi_idx
 CREATE INDEX IF NOT EXISTS pletarky_registrovana_idx
   ON pletarky (shop_id, registrovana_at DESC, id DESC);
 
+-- ── Převzetí z Airtable ───────────────────────────────────────
+-- ID záznamů z Airtable, které import (src/pletarky-import.js) už převzal,
+-- jen ID a odkaz na profil, bez osobních údajů. Řádek přežije smazání
+-- profilu: pletarka_id NULL znamená, že profil byl v One SEIL smazán celý
+-- (odvolání souhlasu nebo obsluha), odkaz na řádek s profil_smazan_at, že
+-- z něj zůstal jen záznam vyřazené pletařky. Další běh importu takové ID
+-- přeskočí, smazaný profil znovu nevznikne.
+-- shop_id záměrně bez cizího klíče na tabulku e-shopů (viz hlavička),
+-- testy po sobě řádky svých testovacích e-shopů mažou samy.
+CREATE TABLE IF NOT EXISTS pletarky_airtable (
+  shop_id      INTEGER NOT NULL,
+  airtable_id  TEXT NOT NULL,
+  pletarka_id  TEXT REFERENCES pletarky(id) ON DELETE SET NULL,
+  prevzato_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (shop_id, airtable_id)
+);
+
+COMMENT ON COLUMN pletarky_airtable.pletarka_id IS 'Profil, který z ID záznamu vznikl. NULL = profil byl v One SEIL smazán celý (odvolání souhlasu, obsluha), import ho znovu nezaloží.';
+
+CREATE INDEX IF NOT EXISTS pletarky_airtable_pletarka_idx ON pletarky_airtable (pletarka_id);
+
 -- ── Přílohy: sedmý vlastník (ukázky práce) ────────────────────
 -- CASCADE maže jen řádky, soubory z disku maže smazání profilu po commitu.
 ALTER TABLE attachments ADD COLUMN IF NOT EXISTS pletarka_id TEXT REFERENCES pletarky(id) ON DELETE CASCADE;

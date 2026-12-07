@@ -25,11 +25,14 @@
  *                    ještě nejsou; ukázky práce beze změny, pozvánky neposílá
  *   --overit         nic nezapisuje: porovná převzaté profily s Airtable a vypíše,
  *                    co lze v Airtable smazat (smazat až po kontrole a se souhlasem
- *                    majitele)
+ *                    majitele); zvlášť záznamy, jejichž profil byl v One SEIL
+ *                    smazán (návratový kód kvůli nim zůstává 0)
  *   --eshop=<slug>   e-shop pletařek (výchozí dilnavlnenka)
  *
  * Od prvního --ulozit se pletařky v Airtable needitují, změny jen v One SEIL:
  * další běh profil, který už existuje, přeskočí a úpravu by nepřevzal.
+ * Převzatá ID záznamů zůstávají v pletarky_airtable, takže další běh
+ * přeskočí i záznam, jehož profil byl v One SEIL smazán.
  * Výpis nese jen ID záznamů a profilů, stavy a počty, ne jména, e-maily
  * ani telefony.
  */
@@ -73,10 +76,18 @@ try {
     console.log(`Ověření pletařek z Airtable proti One SEIL (e-shop ${shop.name})`);
     const v = await overPletarky(sql, zdroj, { shopId: shop.id });
     const lisi = v.lisi.flatMap(x => x.airtableIds).length;
-    console.log(`\nZáznamů v Airtable: ${v.celkem}; sedí ${v.sedi.length}, liší se ${lisi}, chybí ${v.chybi.length}.`);
+    console.log(`\nZáznamů v Airtable: ${v.celkem}; sedí ${v.sedi.length}, liší se ${lisi}, chybí ${v.chybi.length}, ` +
+      `smazáno v One SEIL ${v.smazane.length}.`);
     if (v.sedi.length) {
       console.log(`Po kontrole v One SEIL a se souhlasem majitele lze v Airtable smazat (${v.sedi.length}):`);
       for (const id of v.sedi) console.log(`  ${id}`);
+    }
+    // Profil smazaný v One SEIL (odvolání souhlasu, obsluha) není chyba
+    // převzetí: další běh ho znovu nezaloží, záznam v Airtable se po kontrole
+    // majitelem smaže ručně jako ty, které sedí.
+    if (v.smazane.length) {
+      console.log(`Smazáno v One SEIL, v Airtable smazat po kontrole majitelem (${v.smazane.length}):`);
+      for (const id of v.smazane) console.log(`  ${id}`);
     }
     if (v.lisi.length || v.chybi.length) kod = 1;
   } else {

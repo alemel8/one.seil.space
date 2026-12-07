@@ -22,6 +22,7 @@
 
 import { getDb } from './db.js';
 import { webhookSecretEshopu } from './expedice.js';
+import { maPletarky } from './pletarky.js';
 
 /** Jak dlouho se čeká na e-shop. Obsluha čeká na stránku, proto kratší než u podání balíku. */
 export const POZVANKA_CASOVY_LIMIT_MS = 15_000;
@@ -36,13 +37,16 @@ function adresaEshopu(url) {
 
 /**
  * Proč pozvánka nemůže odejít ze strany One SEIL: 'chybi-adresa' (e-shop
- * nemá vyplněnou adresu), 'chybi-tajemstvi' (e-shop nemá tajemství pro
- * volání), jinak null. Na detailu pletařky podle toho tlačítko řekne, co
- * chybí, a poslatPozvanku() se kvůli tomu ani nedotkne pozvanka_odeslana_at.
+ * nemá vyplněnou adresu), 'bez-pletarek' (e-shop nemá zapnuté pletařky,
+ * maPletarky: pozvánka by v e-shopu profil nenašla), 'chybi-tajemstvi'
+ * (e-shop nemá tajemství pro volání), jinak null. Na detailu pletařky podle
+ * toho tlačítko řekne, co chybí, a poslatPozvanku() se kvůli tomu ani
+ * nedotkne pozvanka_odeslana_at.
  */
 export async function prekazkaPozvanky(sql, shopId, log = null) {
   const [shop] = await sql`SELECT url FROM shops WHERE id = ${shopId}`;
   if (!shop || !adresaEshopu(shop.url)) return 'chybi-adresa';
+  if (!(await maPletarky(sql, shopId))) return 'bez-pletarek';
   if (!(await webhookSecretEshopu(shopId, log))) return 'chybi-tajemstvi';
   return null;
 }
@@ -125,9 +129,11 @@ export async function pozadejEshopOPozvanku(log, shop, { email, pletarkaId }, { 
 /**
  * Pozvánka z detailu pletařky: kontroly, pojistka proti dvojkliku, volání
  * e-shopu. Vrací výsledek pozadejEshopOPozvanku(), { ok: false, kod } s kódem
- * zaznam (profil smazaný, zůstal záznam vyřazené pletařky), ucet (účet e-shopu není
- * registrovaný a aktivní), brzy (pozvánka odešla před chvílí), nebo null,
- * když pletařka není.
+ * zaznam (profil smazaný, zůstal záznam vyřazené pletařky), nespolupracuje
+ * (pozvánka pro pletařky jde jen spolupracující, k účtu se dostane přes
+ * Zapomenuté heslo), ucet (účet e-shopu není registrovaný a aktivní),
+ * překážkou z prekazkaPozvanky(), brzy (pozvánka odešla před chvílí), nebo
+ * null, když pletařka není.
  *
  * Pojistka: podmíněný zápis pozvanka_odeslana_at PŘED voláním, druhý klik do
  * minuty nic nepošle. Když e-shop pozvánku nepošle (jakákoli chyba včetně
@@ -136,7 +142,7 @@ export async function pozadejEshopOPozvanku(log, shop, { email, pletarkaId }, { 
  */
 export async function poslatPozvanku(sql, pletarkaId, { log = null, casovyLimit = POZVANKA_CASOVY_LIMIT_MS } = {}) {
   const [p] = await sql`
-    SELECT p.id, p.shop_id, p.profil_smazan_at, c.email, (cs.is_registered AND cs.active) AS ucet_aktivni
+    SELECT p.id, p.shop_id, p.stav, p.profil_smazan_at, c.email, (cs.is_registered AND cs.active) AS ucet_aktivni
       FROM pletarky p
       JOIN crm_contacts c       ON c.id = p.contact_id
       JOIN crm_contact_shops cs ON cs.contact_id = p.contact_id AND cs.shop_id = p.shop_id
@@ -144,6 +150,7 @@ export async function poslatPozvanku(sql, pletarkaId, { log = null, casovyLimit 
   `;
   if (!p) return null;
   if (p.profil_smazan_at) return { ok: false, kod: 'zaznam' };
+  if (p.stav !== 'spolupracuje') return { ok: false, kod: 'nespolupracuje' };
   if (!p.ucet_aktivni) return { ok: false, kod: 'ucet' };
   if (!p.email) return { ok: false, kod: 'bez-emailu' };
   const prekazka = await prekazkaPozvanky(sql, p.shop_id, log);

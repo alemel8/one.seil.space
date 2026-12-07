@@ -5,7 +5,8 @@
 //  - lock_timeout nejvýš 2 s od prvního příkazu a zámek příloh dřív, než
 //    cizí klíče zamknou účty e-shopů a uživatele;
 //  - tabulky e-shopů a objednávek nezmiňuje vůbec, profil odkazuje jen na
-//    účet (crm_contact_shops);
+//    účet (crm_contact_shops) a převzatá ID z Airtable (pletarky_airtable)
+//    jen na profil, shop_id bez cizího klíče;
 //  - jediné DROP je výměna CHECK attachments_jeden_vlastnik a hned za ním
 //    stojí ADD se všemi dosavadními vlastníky a pletařkou;
 //  - data zapisuje jen seed práva Pletařky z Kontaktů, ON CONFLICT DO
@@ -54,9 +55,9 @@ test('jen známé druhy příkazů, tabulky e-shopů a objednávek se nezmiňuj�
   const povolene = [
     /^SET LOCAL lock_timeout /i,
     /^LOCK TABLE attachments IN ACCESS EXCLUSIVE MODE$/i,
-    /^CREATE TABLE IF NOT EXISTS pletarky \(/i,
-    /^CREATE (UNIQUE )?INDEX IF NOT EXISTS \w+ ON (pletarky|attachments) /i,
-    /^COMMENT ON COLUMN pletarky\.\w+ IS /i,
+    /^CREATE TABLE IF NOT EXISTS (pletarky|pletarky_airtable) \(/i,
+    /^CREATE (UNIQUE )?INDEX IF NOT EXISTS \w+ ON (pletarky|pletarky_airtable|attachments) /i,
+    /^COMMENT ON COLUMN (pletarky|pletarky_airtable)\.\w+ IS /i,
     /^ALTER TABLE attachments ADD COLUMN IF NOT EXISTS pletarka_id TEXT REFERENCES pletarky\(id\) ON DELETE CASCADE$/i,
     /^ALTER TABLE attachments DROP CONSTRAINT IF EXISTS attachments_jeden_vlastnik$/i,
     /^ALTER TABLE attachments ADD CONSTRAINT attachments_jeden_vlastnik CHECK \(/i,
@@ -75,12 +76,35 @@ test('jen známé druhy příkazů, tabulky e-shopů a objednávek se nezmiňuj�
 });
 
 test('profil odkazuje na účet e-shopu, ne na kontakt ani e-shop zvlášť', () => {
-  const tabulka = prikazy().find((p) => /^CREATE TABLE IF NOT EXISTS pletarky/i.test(p));
+  const tabulka = prikazy().find((p) => /^CREATE TABLE IF NOT EXISTS pletarky \(/i.test(p));
   assert.match(tabulka, /FOREIGN KEY \(contact_id, shop_id\) REFERENCES crm_contact_shops \(contact_id, shop_id\) ON DELETE CASCADE/);
   assert.match(tabulka, /UNIQUE \(contact_id, shop_id\)/);
   assert.equal((tabulka.match(/\bREFERENCES\b/g) || []).length, 3, 'účet a dvakrát users (created_by, modified_by)');
   assert.match(tabulka, /CHECK \(stav IN \('spolupracuje', 'nespolupracuje'\)\)/);
   assert.match(tabulka, /CHECK \(zdroj IN \('formular-novy', 'formular-ucet', 'obsluha', 'import'\)\)/);
+});
+
+test('převzatá ID z Airtable odkazují jen na profil, e-shop bez cizího klíče', () => {
+  const tabulka = prikazy().find((p) => /^CREATE TABLE IF NOT EXISTS pletarky_airtable \(/i.test(p));
+  assert.ok(tabulka, 'tabulka pletarky_airtable');
+  // Části definice oddělené čárkou mimo závorky.
+  const telo = tabulka.slice(tabulka.indexOf('(') + 1, tabulka.lastIndexOf(')'));
+  const casti = [];
+  let hloubka = 0;
+  let zacatek = 0;
+  for (let i = 0; i < telo.length; i++) {
+    if (telo[i] === '(') hloubka++;
+    else if (telo[i] === ')') hloubka--;
+    else if (telo[i] === ',' && hloubka === 0) { casti.push(telo.slice(zacatek, i).trim()); zacatek = i + 1; }
+  }
+  casti.push(telo.slice(zacatek).trim());
+  assert.deepEqual(casti, [
+    'shop_id INTEGER NOT NULL',
+    'airtable_id TEXT NOT NULL',
+    'pletarka_id TEXT REFERENCES pletarky(id) ON DELETE SET NULL',
+    'prevzato_at TIMESTAMPTZ NOT NULL DEFAULT NOW()',
+    'PRIMARY KEY (shop_id, airtable_id)',
+  ]);
 });
 
 test('jediné DROP je CHECK příloh a hned za ním ADD se všemi vlastníky', () => {
@@ -201,6 +225,34 @@ test('zrušený účet e-shopu vezme profil i řádky příloh, kontakt a jiné 
            (SELECT COUNT(*) FROM crm_contacts WHERE id = ${u.contactId})::int AS kontakty`)[0];
   assert.deepEqual({ ...(await pocty(a)) }, { profily: 0, prilohy: 0, kontakty: 1 });
   assert.deepEqual({ ...(await pocty(b)) }, { profily: 1, prilohy: 1, kontakty: 1 }, 'jiná pletařka zůstane');
+}));
+
+test('převzaté ID přežije smazání profilu (pletarka_id NULL), v e-shopu jen jednou', volby, () => vTransakci(async (tx) => {
+  await tx.unsafe(OBSAH);
+  await tx.unsafe(OBSAH);
+  const a = await ucet(tx, 'h');
+  const b = await ucet(tx, 'i', a.shopId);
+  const pa = await pletarka(tx, a);
+  const pb = await pletarka(tx, b);
+  const prevzato = (sp, shopId, airtableId, pletarkaId) => sp`
+    INSERT INTO pletarky_airtable (shop_id, airtable_id, pletarka_id) VALUES (${shopId}, ${airtableId}, ${pletarkaId})`;
+  await prevzato(tx, a.shopId, `${r}rec1`, pa);
+  await prevzato(tx, a.shopId, `${r}rec2`, pa);
+  await prevzato(tx, a.shopId, `${r}rec3`, pb);
+  assert.equal(await pokus(tx, (sp) => prevzato(sp, a.shopId, `${r}rec1`, pb)), '23505', 'totéž ID v témž e-shopu podruhé');
+  assert.equal(await pokus(tx, (sp) => prevzato(sp, a.shopId + 1000000, `${r}rec1`, null)), 'projde', 'v jiném e-shopu zvlášť, e-shop bez cizího klíče');
+  assert.equal(await pokus(tx, (sp) => prevzato(sp, a.shopId, `${r}rec4`, `${r}neni`)), '23503', 'jen na existující profil');
+
+  // Smazání profilu (Spolupracuje) a zrušení účtu e-shopu (kaskáda přes profil).
+  await tx`DELETE FROM pletarky WHERE id = ${pa}`;
+  await tx`DELETE FROM crm_contact_shops WHERE contact_id = ${b.contactId} AND shop_id = ${b.shopId}`;
+  const radky = await tx`
+    SELECT airtable_id, pletarka_id FROM pletarky_airtable WHERE shop_id = ${a.shopId} ORDER BY airtable_id`;
+  assert.deepEqual(radky.map((x) => ({ ...x })), [
+    { airtable_id: `${r}rec1`, pletarka_id: null },
+    { airtable_id: `${r}rec2`, pletarka_id: null },
+    { airtable_id: `${r}rec3`, pletarka_id: null },
+  ]);
 }));
 
 test('Pletařky dostane, kdo smí na Kontakty; uložené právo se nepřepíše', volby, () => vTransakci(async (tx) => {

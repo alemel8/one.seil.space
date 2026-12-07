@@ -134,9 +134,15 @@ describe('detail pletařky', () => {
     assert.ok(!potvrzena.includes('/potvrdit-email'), 'potvrzený e-mail už tlačítko nemá (vypnout nejde)');
     const nepotvrzena = await detail(prazdna);
     assert.match(nepotvrzena, /<form method="post" action="\/crm\/pletarky\/pletarka02\/potvrdit-email"[\s\S]*?onsubmit="return confirm\(this\.dataset\.potvrdit\)">\s*<button type="submit" class="btn btn-outline btn-sm">Potvrdit e-mail ručně<\/button>/);
+    // Slevu zapíná jen potvrzení adresy v e-shopu, ruční potvrzení v One SEIL ne.
+    assert.ok(!nepotvrzena.includes('zapne slevu'), 'ruční potvrzení neslibuje slevu');
+    assert.ok(nepotvrzena.includes('Slevu v e-shopu to nezapne, tu zapíná jen potvrzení adresy v e-shopu.'));
+    assert.ok(nepotvrzena.includes('Slevu 8 % zapíná jen potvrzení adresy v e-shopu'));
 
-    assert.match(potvrzena, /<form method="post" action="\/crm\/pletarky\/pletarka01\/pozvanka" data-potvrdit="Poslat na testovaci\.pletarka@pletarky-test\.cz e-mail s odkazem k nastavení hesla\?[^"]*" onsubmit="return confirm\(this\.dataset\.potvrdit\)">/);
-    assert.ok(potvrzena.includes('Poslat pozvánku k heslu'));
+    // Pozvánka jen spolupracující pletařce (plna je Nespolupracuje).
+    const spolupracujici = await detail({ ...plna, stav: 'spolupracuje' });
+    assert.match(spolupracujici, /<form method="post" action="\/crm\/pletarky\/pletarka01\/pozvanka" data-potvrdit="Poslat na testovaci\.pletarka@pletarky-test\.cz e-mail s odkazem k nastavení hesla\?[^"]*" onsubmit="return confirm\(this\.dataset\.potvrdit\)">/);
+    assert.ok(spolupracujici.includes('Poslat pozvánku k heslu'));
 
     assert.match(potvrzena, /<form method="post" action="\/crm\/pletarky\/pletarka01\/smazat" class="jen-zobrazeni" data-potvrdit="Smazat profil[^"]*Pletařka je vyřazená[^"]*" onsubmit="return confirm/);
     assert.ok(potvrzena.includes('>Smazat profil</button>'));
@@ -145,13 +151,20 @@ describe('detail pletařky', () => {
     const poLhute = await detail(plna, { poLhute: true, ukazky });
     assert.match(poLhute, /data-potvrdit="Lhůta uchování uplynula\. Smazat profil celý i s ukázkami práce \(2\), bez záznamu\?/);
     assert.ok(poLhute.includes('badge badge-varovani">Po lhůtě'));
+    // Po lhůtě jen smazání, posunout lhůtu nejde.
+    assert.ok(poLhute.includes('Lhůta uchování uplynula 1. 11. 2028. Smažte profil (tlačítko Smazat profil), pletařka se pak může z účtu znovu registrovat.'));
+    assert.ok(!poLhute.includes('posuňte'));
   });
 
-  test('pozvánka: bez adresy nebo tajemství e-shopu tlačítko řekne, co chybí', async () => {
-    const html = await detail(plna, { prekazkaPozvanky: 'E-shop nemá tajemství pro volání e-shopu.' });
+  test('pozvánka: bez adresy, tajemství, spolupráce nebo aktivního účtu tlačítko řekne, proč nejde', async () => {
+    const spolupracujici = { ...plna, stav: 'spolupracuje' };
+    const html = await detail(spolupracujici, { prekazkaPozvanky: 'E-shop nemá tajemství pro volání e-shopu.' });
     assert.ok(!html.includes('/pozvanka"'), 'formulář pozvánky není');
     assert.ok(html.includes('Pozvánku k heslu teď poslat nejde.') && html.includes('E-shop nemá tajemství pro volání e-shopu.'));
-    const neaktivni = await detail({ ...plna, ucet_aktivni: false });
+    const vyrazena = await detail(plna);
+    assert.ok(!vyrazena.includes('/pozvanka"'), 'Nespolupracuje: formulář pozvánky není');
+    assert.ok(vyrazena.includes('Pozvánku k heslu teď poslat nejde.</strong> Pletařka nespolupracuje, pozvánka pro pletařky se jí neposílá. K zákaznickému účtu se dostane přes Zapomenuté heslo.'));
+    const neaktivni = await detail({ ...spolupracujici, ucet_aktivni: false });
     assert.ok(!neaktivni.includes('/pozvanka"'));
     assert.ok(neaktivni.includes('Účet v e-shopu není registrovaný a aktivní.'));
   });
@@ -173,7 +186,7 @@ describe('detail pletařky', () => {
     assert.ok(!html.includes('id="formPletarka"') && !html.includes('upravitelne'));
     assert.ok(!html.includes('/smazat"'), 'před lhůtou smazat nejde');
     assert.ok(!html.includes('/pozvanka"') && !html.includes('/potvrdit-email"') && !html.includes('/prilohy"'));
-    assert.ok(html.includes('Profil smazán') && html.includes('Smazat ho půjde po 1. 11. 2028.'));
+    assert.ok(html.includes('Profil smazán') && html.includes('Smazat ho půjde od 1. 11. 2028.'));
     const poLhute = await detail(zaznamPoOdvolani, { poLhute: true });
     assert.ok(poLhute.includes('>Smazat záznam</button>'));
     assert.match(poLhute, /data-potvrdit="Smazat záznam vyřazené pletařky\?/);

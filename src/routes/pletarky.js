@@ -35,6 +35,7 @@ const CHYBY = {
   ico: 'IČO neprošlo kontrolou (osm číslic s kontrolní číslicí). Nic se neuložilo.',
   'vydejni-misto': 'ID výdejního místa jsou jen číslice (číslo pobočky Zásilkovny). Nic se neuložilo.',
   'smazat-po': 'Vyplňte, do kdy se má profil smazat. Bez data by nikdy nepřišel na řadu. Nic se neuložilo.',
+  'smazat-po-lhute': 'Smazat nejpozději může být nejvýš 2 roky od registrace, lhůta se neposouvá. Nic se neuložilo.',
   ciselnik: 'Vybraná dovednost, kapacita nebo stav není v nabídce. Nic se neuložilo.',
   dlouhe: 'Některý údaj je příliš dlouhý. Nic se neuložilo.',
   neplatne: 'Některý údaj má neplatný tvar. Nic se neuložilo.',
@@ -63,6 +64,7 @@ const ULOZENO = {
 const PREKAZKY_POZVANKY = {
   __proto__: null,
   'chybi-adresa': 'E-shop nemá vyplněnou adresu (Nastavení → Eshopy → Základní), pozvánku není kam poslat.',
+  'bez-pletarek': 'E-shop nemá zapnuté pletařky (Nastavení → Eshopy → Poptávky → Výrobní kroky), pozvánka by profil nenašla.',
   'chybi-tajemstvi': 'E-shop nemá tajemství pro volání e-shopu (Nastavení → Eshopy → Napojení e-shopu), bez něj pozvánka neodejde.',
 };
 
@@ -84,7 +86,9 @@ const POZVANKA = {
   chyba: ['chyba', 'E-shop pozvánku nepřijal kvůli neočekávané chybě. Zkuste to později.'],
   brzy: ['info', 'Pozvánka odešla před chvílí. Jestli ji chcete poslat znovu, zkuste to za minutu.'],
   'chybi-adresa': ['chyba', PREKAZKY_POZVANKY['chybi-adresa']],
+  'bez-pletarek': ['chyba', PREKAZKY_POZVANKY['bez-pletarek']],
   'chybi-tajemstvi': ['chyba', PREKAZKY_POZVANKY['chybi-tajemstvi']],
+  nespolupracuje: ['chyba', 'Pletařka nespolupracuje, pozvánka pro pletařky se jí neposílá. K zákaznickému účtu se dostane přes Zapomenuté heslo.'],
   ucet: ['chyba', 'Účet pletařky v e-shopu není registrovaný a aktivní, pozvánka by nikam nevedla.'],
   zaznam: ['chyba', 'Profil je smazaný, pozvánka se neposílá.'],
   'bez-emailu': ['chyba', 'Kontakt pletařky nemá e-mail, pozvánku není kam poslat.'],
@@ -109,6 +113,7 @@ const CHYBY_ZALOZENI = {
 
 /** Kód hlášky z chyb normalizujPole() (detail) – ukáže se jedna. */
 function kodChyby(chyby) {
+  if (chyby.smazat_po === 'po-lhute') return 'smazat-po-lhute';
   if (chyby.smazat_po) return 'smazat-po';
   if (chyby.ico) return chyby.ico === 'ico' ? 'ico' : 'neplatne';
   if (chyby.vydejni_misto_id === 'jen-cislice') return 'vydejni-misto';

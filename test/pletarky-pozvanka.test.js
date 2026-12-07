@@ -46,7 +46,7 @@ describe('pozvánka pletařky k heslu', { skip: PRESKOCIT }, () => {
   const uklid = { shops: [], kontakty: [], users: [], sids: [] };
   let rezim = 'ok';
   let eshop; let url; let sql;
-  let shop; let bezTajemstvi; let bezAdresy; let spatnaAdresa; let zavreny;
+  let shop; let bezTajemstvi; let bezAdresy; let spatnaAdresa; let zavreny; let bezPletarek;
 
   // Zachycený log: každé volání { uroven, data, zprava }.
   const zaznamy = [];
@@ -56,18 +56,22 @@ describe('pozvánka pletařky k heslu', { skip: PRESKOCIT }, () => {
   const nastav = (novy) => { rezim = novy; prijate.length = 0; };
   const radek = async (id) => (await sql`SELECT * FROM pletarky WHERE id = ${id}`)[0];
 
-  async function zalozEshop(nazev, { adresa = url, tajemstvi = SECRET } = {}) {
+  /** pletarky: brána pletařek (shop_poptavky.vyrobni_kroky). */
+  async function zalozEshop(nazev, { adresa = url, tajemstvi = SECRET, pletarky = true } = {}) {
     const [s] = await sql`
       INSERT INTO shops (slug, name, url, webhook_secret, active, email_from_name, email_from_address)
       VALUES (${`test-plet-poz-${nazev}-${r}`}, ${`Test pozvánky ${nazev} ${r}`}, ${adresa}, ${tajemstvi}, TRUE, '', '')
       RETURNING id`;
     uklid.shops.push(s.id);
-    await sql`INSERT INTO shop_poptavky (shop_id, vyrobni_kroky) VALUES (${s.id}, TRUE)`;
+    await sql`INSERT INTO shop_poptavky (shop_id, vyrobni_kroky) VALUES (${s.id}, ${pletarky})`;
     return s;
   }
 
   /** Pletařka s registrovaným a aktivním účtem (nebo podle voleb). */
-  async function pletarka(jmeno, { eshopId = shop.id, aktivni = true, bezEmailu = false, profilSmazan = null } = {}) {
+  async function pletarka(jmeno, {
+    eshopId = shop.id, aktivni = true, bezEmailu = false, profilSmazan = null,
+    stav = profilSmazan ? 'nespolupracuje' : 'spolupracuje',
+  } = {}) {
     const email = bezEmailu ? null : `pozvanka-${jmeno}-${r}@pletarky-test.cz`;
     const contactId = `test_plet_poz_${crypto.randomBytes(6).toString('hex')}`;
     await sql`INSERT INTO crm_contacts (id, email, first_name, last_name, source)
@@ -78,7 +82,7 @@ describe('pozvánka pletařky k heslu', { skip: PRESKOCIT }, () => {
     const id = `test_plet_poz_${crypto.randomBytes(6).toString('hex')}`;
     await sql`INSERT INTO pletarky ${sql({
       id, contact_id: contactId, shop_id: eshopId, zdroj: 'obsluha', smazat_po: '2028-12-31',
-      stav: profilSmazan ? 'nespolupracuje' : 'spolupracuje', profil_smazan_at: profilSmazan,
+      stav, profil_smazan_at: profilSmazan,
     })}`;
     return { id, contactId, email };
   }
@@ -117,6 +121,8 @@ describe('pozvánka pletařky k heslu', { skip: PRESKOCIT }, () => {
     bezAdresy = await zalozEshop('bez-adresy', { adresa: '' });
     spatnaAdresa = await zalozEshop('spatna-adresa', { adresa: 'dilna.pletarky-test.cz' });
     zavreny = await zalozEshop('zavreny', { adresa: `http://127.0.0.1:${volnyPort}` });
+    // Adresa i tajemství v pořádku, jen pletařky vypnuté: bez brány by pozvánka odešla.
+    bezPletarek = await zalozEshop('bez-pletarek', { pletarky: false });
   });
 
   after(async () => {
@@ -196,6 +202,7 @@ describe('pozvánka pletařky k heslu', { skip: PRESKOCIT }, () => {
     assert.equal(await prekazkaPozvanky(sql, bezAdresy.id), 'chybi-adresa');
     assert.equal(await prekazkaPozvanky(sql, spatnaAdresa.id), 'chybi-adresa');
     assert.equal(await prekazkaPozvanky(sql, bezTajemstvi.id), 'chybi-tajemstvi');
+    assert.equal(await prekazkaPozvanky(sql, bezPletarek.id), 'bez-pletarek');
   });
 
   test('poslatPozvanku: zapíše čas odeslání, druhý klik do minuty nic nepošle', async () => {
@@ -262,6 +269,20 @@ describe('pozvánka pletařky k heslu', { skip: PRESKOCIT }, () => {
     assert.equal(await poslatPozvanku(sql, 'neexistuje', { log }), null);
   });
 
+  test('poslatPozvanku: e-shop s vypnutými pletařkami a pletařka Nespolupracuje nic nepošlou ani nezapíšou', async () => {
+    nastav('ok');
+    const brana = await pletarka('bez-pletarek', { eshopId: bezPletarek.id });
+    const drive = new Date(Date.now() - 10 * 60_000);
+    await sql`UPDATE pletarky SET pozvanka_odeslana_at = ${drive} WHERE id = ${brana.id}`;
+    assert.deepEqual(await poslatPozvanku(sql, brana.id, { log }), { ok: false, kod: 'bez-pletarek' });
+    assert.equal((await radek(brana.id)).pozvanka_odeslana_at.getTime(), drive.getTime(), 'čas odeslání se nezměnil');
+
+    const vyrazena = await pletarka('nespolupracuje', { stav: 'nespolupracuje' });
+    assert.deepEqual(await poslatPozvanku(sql, vyrazena.id, { log }), { ok: false, kod: 'nespolupracuje' });
+    assert.equal((await radek(vyrazena.id)).pozvanka_odeslana_at, null, 'pojistka proti dvojkliku se nezapsala');
+    assert.equal(prijate.length, 0, 'falešný e-shop nedostal žádné volání');
+  });
+
   test('log: jen id pletařky, HTTP stav a kód, nikdy e-mail ani jméno', () => {
     assert.ok(zaznamy.length >= 10, `zachyceno ${zaznamy.length} záznamů`);
     const text = JSON.stringify(zaznamy);
@@ -319,5 +340,29 @@ describe('pozvánka pletařky k heslu', { skip: PRESKOCIT }, () => {
     html = await (await get(res.headers.get('location'))).text();
     assert.ok(html.includes('E-mail s pozvánkou z e-shopu neodešel a dřívější odkazy přestaly platit.'));
     assert.equal((await post('/crm/pletarky/neexistuje/pozvanka')).status, 404);
+
+    // Vyřazená pletařka: místo tlačítka vysvětlení, routa nic nepošle.
+    const vyrazena = await pletarka('routa-vyrazena', { stav: 'nespolupracuje' });
+    const detailVyrazene = `/crm/pletarky/${encodeURIComponent(vyrazena.id)}`;
+    html = await (await get(detailVyrazene)).text();
+    assert.ok(!html.includes('Poslat pozvánku k heslu</button>'));
+    assert.ok(html.includes('Pletařka nespolupracuje, pozvánka pro pletařky se jí neposílá.'));
+    nastav('ok');
+    res = await post(`${detailVyrazene}/pozvanka`);
+    assert.equal(res.headers.get('location'), `${detailVyrazene}?pozvanka=nespolupracuje`);
+    html = await (await get(res.headers.get('location'))).text();
+    assert.ok(html.includes('K zákaznickému účtu se dostane přes Zapomenuté heslo.'));
+    assert.equal((await radek(vyrazena.id)).pozvanka_odeslana_at, null);
+
+    // E-shop s vypnutými pletařkami: tlačítko řekne proč, routa nic nepošle.
+    const brana = await pletarka('routa-brana', { eshopId: bezPletarek.id });
+    const detailBrany = `/crm/pletarky/${encodeURIComponent(brana.id)}`;
+    html = await (await get(detailBrany)).text();
+    assert.ok(!html.includes('Poslat pozvánku k heslu</button>'));
+    assert.ok(html.includes('E-shop nemá zapnuté pletařky (Nastavení → Eshopy → Poptávky → Výrobní kroky), pozvánka by profil nenašla.'));
+    res = await post(`${detailBrany}/pozvanka`);
+    assert.equal(res.headers.get('location'), `${detailBrany}?pozvanka=bez-pletarek`);
+    assert.equal((await radek(brana.id)).pozvanka_odeslana_at, null);
+    assert.equal(prijate.length, 0, 'falešný e-shop nedostal žádné volání');
   });
 });

@@ -21,6 +21,7 @@ import { LHUTA_MESICU } from '../src/pletarky.js';
 import { pridejMesice } from '../src/poptavky.js';
 import { prazskeDatum } from '../src/prazsky-cas.js';
 import { MEDIA_DIR, deleteAttachment } from '../src/attachments.js';
+import { upsertCustomerToCRM } from '../src/routes/eshop-api.js';
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 const PDF = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n');
@@ -286,7 +287,7 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal((await sql`SELECT COUNT(*)::int AS n FROM crm_contacts WHERE LOWER(email) = ${mail}`)[0].n, 0);
   });
 
-  test('ruční založení k existujícímu účtu: účet beze změny, podruhé vede na existující profil, host se povýší', async () => {
+  test('ruční založení k existujícímu účtu: účet beze změny, podruhé vede na existující profil, host se povýší a nechá si údaje', async () => {
     const ucet = await kontakt('ucet', { heslo: 'PWDHASH:$2b$04$puvodni', krestni: 'Původní', telefon: '+420 777 999 888' });
     const telo = {
       eshop: String(shop.id), email: ucet.email.toUpperCase(), jmeno: 'Jiné', prijmeni: 'Jméno', telefon: '+420 777 000 000',
@@ -312,25 +313,63 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
     assert.ok(html.includes('Pletařka s tímto e-mailem už v CRM je'));
     assert.equal((await sql`SELECT COUNT(*)::int AS n FROM pletarky WHERE contact_id = ${ucet.contactId}`)[0].n, 1);
 
-    const host = await kontakt('host', { ucet: 'host' });
-    res = await spravce.req.post('/crm/pletarky/vytvorit', { ...telo, email: host.email });
+    // Host z objednávky přesně jako z API e-shopu (upsertCustomerToCRM):
+    // údaje jen v kontaktu, profil účtu prázdný (NULL = z kontaktu).
+    const host = async (jmeno) => {
+      const mail = email(jmeno);
+      const { contactId } = await upsertCustomerToCRM(sql, shop, {
+        email: mail, firstName: 'Objednávková', lastName: `Hostka ${jmeno}`, phone: '+420 777 555 444',
+      });
+      uklid.kontakty.push(contactId);
+      return { contactId, email: mail };
+    };
+    const kontaktHosta = async (contactId) => ({ ...(await sql`SELECT * FROM crm_contacts WHERE id = ${contactId}`)[0] });
+    const ucetHosta = async (contactId) => ({ ...(await sql`
+      SELECT cs.is_registered, cs.active, cs.password_backup, cs.marketing_consent,
+             COALESCE(cs.first_name, c.first_name) AS jmeno, COALESCE(cs.last_name, c.last_name) AS prijmeni,
+             COALESCE(cs.phone, c.phone) AS telefon
+        FROM crm_contact_shops cs JOIN crm_contacts c ON c.id = cs.contact_id
+       WHERE cs.contact_id = ${contactId} AND cs.shop_id = ${shop.id}`)[0] });
+
+    // Prázdné příjmení a telefon v modalu: zůstanou podle účtu, kontakt beze změny.
+    const h1 = await host('host');
+    const kontaktPred = await kontaktHosta(h1.contactId);
+    assert.deepEqual(await ucetHosta(h1.contactId), {
+      is_registered: false, active: true, password_backup: '', marketing_consent: false,
+      jmeno: 'Objednávková', prijmeni: 'Hostka host', telefon: '+420 777 555 444',
+    }, 'host jako z objednávky');
+    res = await spravce.req.post('/crm/pletarky/vytvorit', { ...telo, email: h1.email.toUpperCase(), prijmeni: '', telefon: '' });
+    assert.match(res.headers.get('location'), /\?saved=zalozeno$/);
+    assert.deepEqual(await ucetHosta(h1.contactId), {
+      is_registered: true, active: true, password_backup: '', marketing_consent: false,
+      jmeno: 'Jiné', prijmeni: kontaktPred.last_name, telefon: kontaktPred.phone,
+    });
+    assert.deepEqual(await kontaktHosta(h1.contactId), kontaktPred, 'crm_contacts se nezměnil');
+    assert.equal((await radek(idZAdresy(res))).novy_ucet, true);
+
+    // Vyplněné příjmení a telefon: v účtu e-shopu jsou hodnoty z modalu.
+    const h2 = await host('host-vyplneny');
+    const kontaktPred2 = await kontaktHosta(h2.contactId);
+    res = await spravce.req.post('/crm/pletarky/vytvorit', { ...telo, email: h2.email });
     assert.match(res.headers.get('location'), /\?saved=zalozeno$/);
     const [h] = await sql`
-      SELECT is_registered, active, password_backup FROM crm_contact_shops
-       WHERE contact_id = ${host.contactId} AND shop_id = ${shop.id}`;
-    assert.deepEqual({ ...h }, { is_registered: true, active: true, password_backup: '' });
-    assert.equal((await radek(idZAdresy(res))).novy_ucet, true);
+      SELECT first_name, last_name, phone FROM crm_contact_shops
+       WHERE contact_id = ${h2.contactId} AND shop_id = ${shop.id}`;
+    assert.deepEqual({ ...h }, { first_name: 'Jiné', last_name: 'Jméno', phone: '+420 777 000 000' });
+    assert.deepEqual(await kontaktHosta(h2.contactId), kontaktPred2, 'crm_contacts se nezměnil');
   });
 
   test('detail: uložení zapíše jen sloupce formuláře, chyba vrátí režim úprav a nic neuloží', async () => {
     const p = await pletarka('ulozeni');
     const pred1 = await radek(p.id);
+    // Zkrácená lhůta (posunout za registraci + 2 roky nejde, viz test lhůty).
+    const kratsi = pridejMesice(prazskeDatum(new Date()), 12);
     const { get, post } = spravce.req;
     let res = await post(detail(p.id), [
       ['dovednosti', ''], ['dovednosti', 'cepice'], ['dovednosti', 'svetry'],
       ['kapacita', '4+'], ['region', 'Jižní Morava'], ['zkusenost', 'Pletu 5 let'], ['o_sobe', 'Ráda pletu.\r\nHlavně čepice.'],
       ['ico', '12345679'], ['firma_ares', 'Testovací Pletařka'], ['vydejni_misto_id', '4321'], ['vydejni_misto', 'Z-BOX Testov'],
-      ['stav', 'nespolupracuje'], ['smazat_po', '2029-01-31'], ['poznamka_obsluhy', 'Volat odpoledne'],
+      ['stav', 'nespolupracuje'], ['smazat_po', kratsi], ['poznamka_obsluhy', 'Volat odpoledne'],
       // Sloupce jen ke čtení: routa je nečte.
       ['souhlas_text', 'podvrh'], ['souhlas_at', '2020-01-01'], ['email_overen_at', '2020-01-01'], ['registrovana_at', '2020-01-01'],
       ['zdroj', 'import'], ['externi_id', 'podvrh'], ['airtable_ids', 'recPodvrh'], ['pozvanka_odeslana_at', '2020-01-01'],
@@ -343,7 +382,7 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
     assert.deepEqual(
       [u.kapacita, u.region, u.zkusenost, u.o_sobe, u.ico, u.firma_ares, u.vydejni_misto_id, u.vydejni_misto, u.stav, u.smazat_po_text, u.poznamka_obsluhy],
       ['4+', 'Jižní Morava', 'Pletu 5 let', 'Ráda pletu.\nHlavně čepice.', '12345679', 'Testovací Pletařka', '4321', 'Z-BOX Testov',
-        'nespolupracuje', '2029-01-31', 'Volat odpoledne']);
+        'nespolupracuje', kratsi, 'Volat odpoledne']);
     assert.equal(u.modified_by, spravce.id);
     for (const sloupec of ['souhlas_text', 'souhlas_at', 'email_overen_at', 'registrovana_at', 'zdroj', 'externi_id', 'airtable_ids',
       'pozvanka_odeslana_at', 'profil_smazan_at', 'contact_id', 'shop_id', 'novy_ucet']) {
@@ -371,6 +410,42 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
 
     assert.equal((await get('/crm/pletarky/neexistuje')).status, 404);
     assert.equal((await post('/crm/pletarky/neexistuje', { region: 'x' })).status, 404);
+  });
+
+  test('detail: lhůta uchování jde zkrátit, ne posunout za registraci + 2 roky', async () => {
+    const registrovana = pred(100);
+    const nejpozdeji = pridejMesice(prazskeDatum(registrovana), LHUTA_MESICU);
+    // Datum za lhůtou, jaké může přinést import z Airtable.
+    const p = await pletarka('lhuta', { registrovana, smazatPo: pridejMesice(nejpozdeji, 1) });
+    const { get, post } = spravce.req;
+    const puvodni = await radek(p.id);
+
+    // Jiné pole jde uložit dál, formulář datum pošle beze změny.
+    let res = await post(detail(p.id), { region: 'Pardubický kraj', smazat_po: puvodni.smazat_po_text });
+    assert.equal(res.headers.get('location'), `${detail(p.id)}?saved=1`);
+    const ulozena = await radek(p.id);
+    assert.equal(ulozena.region, 'Pardubický kraj');
+    assert.equal(ulozena.smazat_po_text, puvodni.smazat_po_text);
+
+    // Posun za registraci + 2 roky: chyba a nic se neuloží, ani ostatní pole.
+    res = await post(detail(p.id), { smazat_po: pridejMesice(nejpozdeji, 6), region: 'Jinde', stav: 'nespolupracuje' });
+    assert.equal(res.headers.get('location'), `${detail(p.id)}?error=smazat-po-lhute&upravit=1`);
+    assert.deepEqual(await radek(p.id), ulozena, 'řádek se nezměnil');
+    const html = await (await get(res.headers.get('location'))).text();
+    assert.ok(html.includes('Smazat nejpozději může být nejvýš 2 roky od registrace, lhůta se neposouvá. Nic se neuložilo.'));
+    assert.ok(html.includes('data-rezim="upravy"'));
+
+    // Zkrácení projde, přesně registrace + 2 roky také.
+    const kratsi = pridejMesice(prazskeDatum(registrovana), 12);
+    res = await post(detail(p.id), { smazat_po: kratsi });
+    assert.equal(res.headers.get('location'), `${detail(p.id)}?saved=1`);
+    assert.equal((await radek(p.id)).smazat_po_text, kratsi);
+    res = await post(detail(p.id), { smazat_po: nejpozdeji });
+    assert.equal(res.headers.get('location'), `${detail(p.id)}?saved=1`);
+    assert.equal((await radek(p.id)).smazat_po_text, nejpozdeji);
+    res = await post(detail(p.id), { smazat_po: pridejMesice(nejpozdeji, 1) });
+    assert.equal(res.headers.get('location'), `${detail(p.id)}?error=smazat-po-lhute&upravit=1`);
+    assert.equal((await radek(p.id)).smazat_po_text, nejpozdeji, 'zpět za lhůtu už ne');
   });
 
   test('ruční potvrzení e-mailu: zapíše čas jednou, tlačítko pak zmizí', async () => {

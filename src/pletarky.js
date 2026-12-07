@@ -503,6 +503,40 @@ export async function registrujUcetEshopu(tx, shop, udaje, { pwdhash = null, exi
   return { contactId: contact.id, novy, novyUcet: true };
 }
 
+/**
+ * Účet podle e-mailu (malými písmeny) tak, jak ho najde registrujUcetEshopu()
+ * (nejstarší kontakt s tou adresou), i s údaji, které e-shop u účtu ukazuje
+ * (účet e-shopu, prázdné NULL = z kontaktu). `zamknout` zamkne řádek kontaktu
+ * (FOR UPDATE OF c): tentýž, který pak v téže transakci zamyká
+ * registrujUcetEshopu(), takže druhý zámek jen projde. Null, když kontakt není.
+ * Sdílí ho ruční založení obsluhou a import z Airtable.
+ */
+export async function ucetPodleEmailu(sql, shopId, email, { zamknout = false } = {}) {
+  const [u] = await sql`
+    SELECT c.id AS contact_id, (cs.contact_id IS NOT NULL) AS ma_ucet,
+           COALESCE(cs.is_registered, FALSE) AS registrovany, COALESCE(cs.active, FALSE) AS aktivni,
+           COALESCE(cs.marketing_consent, FALSE) AS marketing,
+           COALESCE(cs.first_name, c.first_name, '') AS jmeno, COALESCE(cs.last_name, c.last_name, '') AS prijmeni,
+           COALESCE(cs.phone, c.phone, '') AS telefon, COALESCE(cs.company_name, c.company_name, '') AS firma,
+           COALESCE(cs.address, c.address, '') AS ulice, COALESCE(cs.city, c.city, '') AS mesto,
+           COALESCE(cs.zip, c.zip, '') AS psc
+      FROM crm_contacts c
+      LEFT JOIN crm_contact_shops cs ON cs.contact_id = c.id AND cs.shop_id = ${shopId}
+     WHERE LOWER(c.email) = ${email}
+     ORDER BY c.created_at
+     LIMIT 1
+     ${zamknout ? sql`FOR UPDATE OF c` : sql``}
+  `;
+  return u ?? null;
+}
+
+/**
+ * Druh účtu z ucetPodleEmailu(): novy (kontakt není), kontakt (kontakt
+ * z CRM bez účtu v tomhle e-shopu), host (z objednávky, neregistrovaný),
+ * registrovany.
+ */
+export const druhUctu = (u) => (!u ? 'novy' : !u.ma_ucet ? 'kontakt' : u.registrovany ? 'registrovany' : 'host');
+
 // ── Profil ─────────────────────────────────────────────────────
 
 // Sloupce vyjmenované: připravený dotaz se SELECT * by po přidání sloupce
@@ -712,6 +746,11 @@ export async function nastavStav(sql, id, stav, { uzivatelId = null } = {}) {
  * normalizujPole(). Změna stavu jde přes tutéž logiku jako nastavStav().
  * Záznam po odvolání souhlasu se neupravuje.
  *
+ * Lhůta uchování se neposouvá: změněné smazat_po smí být nejvýš registrace
+ * + LHUTA_MESICU (zásady slibují nejvýš 2 roky od registrace), jinak chyba
+ * smazat_po 'po-lhute'. Kontroluje se jen změna data: záznam z importu může
+ * mít z Airtable pozdější datum a ostatní pole musí jít uložit dál.
+ *
  * Vrací { ok: true, zmeneno: [sloupce] }, { chyby: { sloupec: kód } } (vadná
  * pole, nic se neuložilo), { chyba: 'profil-smazan' } (záznam po odvolání),
  * nebo null, když pletařka není.
@@ -722,9 +761,15 @@ export async function ulozPletarku(sql, id, zmeny, {
   const { data, chyby } = normalizujPole(zmeny, { povolene, minDovednosti, prazdnaKapacita });
   if (Object.keys(chyby).length) return { chyby };
   return sql.begin(async (tx) => {
-    const [p] = await tx`SELECT id, stav, profil_smazan_at FROM pletarky WHERE id = ${String(id)} FOR UPDATE`;
+    const [p] = await tx`
+      SELECT id, stav, profil_smazan_at, registrovana_at, smazat_po FROM pletarky WHERE id = ${String(id)} FOR UPDATE
+    `;
     if (!p) return null;
     if (p.profil_smazan_at) return { chyba: 'profil-smazan' };
+    if (data.smazat_po !== undefined && data.smazat_po !== jenDatum(p.smazat_po)
+        && data.smazat_po > pridejMesice(prazskeDatum(p.registrovana_at), LHUTA_MESICU)) {
+      return { chyby: { smazat_po: 'po-lhute' } };
+    }
     const { stav, ...sloupce } = data;
     const zmeneno = Object.keys(sloupce);
     if (stav !== undefined && await zmenStav(tx, p, stav, uzivatelId)) zmeneno.push('stav');
@@ -1142,6 +1187,13 @@ export function zalozeniZFormulare(vstup, { dnes = prazskeDatum(new Date()), ted
  * heslo ani profil účtu se nemění) a profil se zdrojem 'obsluha'. Heslo si
  * pletařka nastaví z pozvánky (src/pletarky-pozvanka.js).
  *
+ * Host z objednávky se povýší na registrovaný účet. registrujUcetEshopu()
+ * by jeho účet přepsal jen tím, co dostane: nevyplněné příjmení a telefon
+ * by jako '' zakryly údaje z objednávky, firma a adresa by zmizely a souhlas
+ * s marketingem by se vypnul. Host proto dostane své dosavadní údaje (jako
+ * u importu), jen vyplněné jméno, příjmení a telefon z modalu mají přednost,
+ * protože je obsluha zadala teď.
+ *
  * shop = { id, name } z eshopyPletarek(), data ze zalozeniZFormulare().
  * Vrací { id, contactId, novyUcet }, nebo { chyba: 'uz-pletarka', id }, když
  * účet už profil nebo záznam po odvolání souhlasu má (id toho profilu).
@@ -1149,7 +1201,19 @@ export function zalozeniZFormulare(vstup, { dnes = prazskeDatum(new Date()), ted
 export async function zalozPletarkuObsluhou(sql, shop, data, { uzivatelId = null } = {}) {
   try {
     return await sql.begin(async (tx) => {
-      const { contactId, novyUcet } = await registrujUcetEshopu(tx, shop, data.ucet, { existujici: true });
+      // Zámek drží týž řádek kontaktu, který pak zamyká registrujUcetEshopu().
+      const puvodni = await ucetPodleEmailu(tx, shop.id, data.ucet.email, { zamknout: true });
+      const udaje = druhUctu(puvodni) === 'host'
+        ? {
+          email: data.ucet.email,
+          jmeno: data.ucet.jmeno || puvodni.jmeno,
+          prijmeni: data.ucet.prijmeni || puvodni.prijmeni,
+          telefon: data.ucet.telefon || puvodni.telefon,
+          firma: puvodni.firma, ulice: puvodni.ulice, mesto: puvodni.mesto, psc: puvodni.psc,
+          souhlasMarketing: puvodni.marketing,
+        }
+        : data.ucet;
+      const { contactId, novyUcet } = await registrujUcetEshopu(tx, shop, udaje, { existujici: true });
       const p = await zalozPletarku(tx, {
         contactId, shopId: shop.id, zdroj: 'obsluha', profil: data.profil,
         souhlasText: data.souhlasText, souhlasAt: data.souhlasAt, poznamkaObsluhy: data.poznamkaObsluhy,

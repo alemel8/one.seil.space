@@ -163,6 +163,9 @@ describe('jádro pletařek nad databází', { skip: PRESKOCIT }, () => {
 
   test('detail a uložení formuláře obsluhy: jen sloupce z A4, stav, lhůta a vadná pole', async () => {
     const p = await pletarka('detail');
+    // Lhůtu jde zkrátit, posunout za registraci + LHUTA_MESICU ne.
+    const nejpozdeji = pridejMesice(prazskeDatum(p.registrovana_at), LHUTA_MESICU);
+    const kratsi = pridejMesice(prazskeDatum(p.registrovana_at), 12);
     let d = await pletarkaDetail(sql, p.id);
     assert.equal(d.pletarka.email, email('detail'));
     assert.equal(d.pletarka.eshop_nazev, shop.name);
@@ -171,7 +174,7 @@ describe('jádro pletařek nad databází', { skip: PRESKOCIT }, () => {
 
     let v = await ulozPletarku(sql, p.id, {
       dovednosti: ['detske', 'svetry'], kapacita: '', region: ' Brno ', o_sobe: 'Řádek 1\r\nŘádek 2', ico: '',
-      stav: 'nespolupracuje', smazat_po: '2029-01-31', poznamka_obsluhy: 'Volat odpoledne',
+      stav: 'nespolupracuje', smazat_po: kratsi, poznamka_obsluhy: 'Volat odpoledne',
       email_overen_at: '2026-01-01', externi_id: 'podvrh', zdroj: 'import',
     }, { uzivatelId: null });
     assert.deepEqual(v.ok, true);
@@ -181,13 +184,17 @@ describe('jádro pletařek nad databází', { skip: PRESKOCIT }, () => {
     assert.equal(d.pletarka.region, 'Brno');
     assert.equal(d.pletarka.o_sobe, 'Řádek 1\nŘádek 2');
     assert.equal(d.pletarka.stav, 'nespolupracuje');
-    assert.equal(jenDatum(d.pletarka.smazat_po), '2029-01-31');
+    assert.equal(jenDatum(d.pletarka.smazat_po), kratsi);
     assert.equal(d.pletarka.email_overen_at, null, 'stale sloupce se nečtou');
     assert.equal(d.pletarka.externi_id, null);
     assert.equal(d.pletarka.zdroj, 'obsluha');
 
     v = await ulozPletarku(sql, p.id, { ico: '12345678', smazat_po: '2029-02-30', kapacita: '10', region: 'Nemá se uložit' });
     assert.deepEqual(v, { chyby: { ico: 'ico', smazat_po: 'datum', kapacita: 'neznamy-kod' } });
+    assert.equal((await pletarkaDetail(sql, p.id)).pletarka.region, 'Brno');
+    v = await ulozPletarku(sql, p.id, { smazat_po: pridejMesice(nejpozdeji, 1), region: 'Nemá se uložit' });
+    assert.deepEqual(v, { chyby: { smazat_po: 'po-lhute' } });
+    assert.equal(jenDatum((await pletarkaDetail(sql, p.id)).pletarka.smazat_po), kratsi);
     assert.equal((await pletarkaDetail(sql, p.id)).pletarka.region, 'Brno');
     assert.equal(await ulozPletarku(sql, 'neexistuje', { region: 'x' }), null);
 

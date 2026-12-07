@@ -523,13 +523,13 @@ kvůli pletařkám nic nepíše. Zakládá ho registrace z e-shopu
 | `region`, `zkusenost`, `o_sobe`, `ico`, `firma_ares`, `vydejni_misto_id`, `vydejni_misto` | TEXT | Profil z formuláře e-shopu, `''` = nevyplněno |
 | `souhlas_text`, `souhlas_at` | TEXT, TIMESTAMPTZ | Jak a kdy pletařka dala souhlas |
 | `registrovana_at` | TIMESTAMPTZ | Registrace profilu |
-| `smazat_po` | DATE | Lhůta uchování: registrace + 2 roky, aktivitou se neposouvá |
+| `smazat_po` | DATE | Lhůta uchování: registrace + 2 roky, aktivitou se neposouvá; obsluha ji smí zkrátit, posunout za registraci + 2 roky ne |
 | `profil_smazan_at` | TIMESTAMPTZ | Záznam vyřazené pletařky po odvolání souhlasu: zůstane jen stav a lhůta, bez osobních údajů profilu; nová registrace účtu skončí `409 uz-pletarka` |
 | `poznamka_obsluhy` | TEXT | Jen pro obsluhu, do e-shopu nikdy |
 | `pozvanka_odeslana_at` | TIMESTAMPTZ | Poslední pozvánka k nastavení hesla |
 | `zdroj` | TEXT | `formular-novy`, `formular-ucet`, `obsluha`, `import` |
 | `externi_id` | TEXT | Klíč odesílatele registrace (jeden vyplněný formulář), UNIQUE se `shop_id`; opakování vrátí tentýž profil |
-| `airtable_ids` | TEXT[] | Záznamy Airtable sloučené importem |
+| `airtable_ids` | TEXT[] | Záznamy Airtable sloučené importem (trvale i v `pletarky_airtable`) |
 | `novy_ucet` | BOOL | Registrace účet v e-shopu založila nebo povýšila z hosta; vrací se i při opakování |
 | `created_by`, `modified_by` | INT → users (SET NULL) | |
 | `created_at`, `modified_at` | TIMESTAMPTZ | |
@@ -541,6 +541,21 @@ jméno souboru má náhodnou část (`pletarka-<16 hex>`). Indexy: partial UNIQU
 Přístup: klíč `crm.pletarky` v `user_access`, seed z `crm.kontakty`
 (`ON CONFLICT DO NOTHING`). Etapa 2 (migrace 066) přidá oslovení pletařek
 poptávkami (`poptavky_pletarky`, `poptavky_rozeslani`); kód etapy 1 je nečte.
+
+### `pletarky_airtable`
+ID záznamů z Airtable, které převzal import pletařek
+(`src/pletarky-import.js`, migrace 065), bez osobních údajů. Řádek přežije
+smazání profilu, takže další běh importu profil smazaný v One SEIL
+(odvolání souhlasu, obsluha) znovu nezaloží a `--overit` ho vypíše zvlášť.
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `shop_id` | INT | E-shop pletařek; PK se `airtable_id`. Záměrně bez cizího klíče na `shops` (migrace 065 na tabulky e-shopů nesahá), testy po sobě řádky mažou samy |
+| `airtable_id` | TEXT | ID záznamu v Airtable |
+| `pletarka_id` | TEXT → pletarky (SET NULL) | Profil, který z ID vznikl. `NULL` = profil byl v One SEIL smazán celý; odkaz na řádek s `profil_smazan_at` = zůstal jen záznam vyřazené pletařky |
+| `prevzato_at` | TIMESTAMPTZ | Kdy import záznam převzal |
+
+Index `(pletarka_id)`.
 
 ### `crm_contracts`
 Smlouvy firmy (migrace 014), od migrace 055 i u projektu s hlídáním termínů

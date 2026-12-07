@@ -19,7 +19,7 @@ import {
 } from '../src/airtable-map.js';
 import { MEDIA_DIR, deleteAttachment } from '../src/attachments.js';
 import { generateId } from '../src/db.js';
-import { DOVEDNOSTI, KAPACITY, zalozPletarku } from '../src/pletarky.js';
+import { DOVEDNOSTI, KAPACITY, nastavStav, smazatPletarku, zalozPletarku } from '../src/pletarky.js';
 import {
   bezOsobnichUdaju, dataPletarky, importujPletarky, nactiPletarky, overPletarky, zdrojAirtable,
 } from '../src/pletarky-import.js';
@@ -389,7 +389,11 @@ describe('převzetí do One SEIL', { skip: PRESKOCIT }, () => {
     const soubory = await sql`
       SELECT a.path FROM attachments a JOIN pletarky p ON p.id = a.pletarka_id WHERE p.shop_id = ${shop?.id ?? 0}`;
     await sql`DELETE FROM crm_contacts WHERE LOWER(email) = ANY(${EMAILY}::text[])`;
-    if (shop) await sql`DELETE FROM shops WHERE id = ${shop.id}`;
+    if (shop) {
+      // Převzatá ID nemají cizí klíč na e-shop, se smazáním e-shopu nezmizí.
+      await sql`DELETE FROM pletarky_airtable WHERE shop_id = ${shop.id}`;
+      await sql`DELETE FROM shops WHERE id = ${shop.id}`;
+    }
     for (const { path: s } of soubory) await deleteAttachment(s).catch(() => {});
     await sql.end();
   });
@@ -615,5 +619,53 @@ describe('převzetí do One SEIL', { skip: PRESKOCIT }, () => {
       writeFileSync(souborHany, obsahHany);
       writeFileSync(souborBary, obsahBary);
     }
+  });
+
+  test('profil smazaný v One SEIL další běh znovu nezaloží, ověření ho vypíše zvlášť', async () => {
+    // Převzatá ID zůstávají v pletarky_airtable, bez osobních údajů.
+    const anna = await profil(ID(1));
+    const bara = await profil(ID(3));
+    const hana = await profil(ID(9));
+    const prevzate = await sql`
+      SELECT airtable_id, pletarka_id FROM pletarky_airtable WHERE shop_id = ${shop.id} ORDER BY airtable_id`;
+    assert.deepEqual(prevzate.map((x) => x.airtable_id), [1, 2, 3, 4, 5, 6, 7, 9, 10].map(ID), 'bez e-mailu a profil odjinud ne');
+    const k = Object.fromEntries(prevzate.map((x) => [x.airtable_id, x.pletarka_id]));
+    assert.deepEqual([k[ID(1)], k[ID(2)], k[ID(3)], k[ID(9)]], [anna.id, bara.id, bara.id, hana.id]);
+
+    // Spolupracuje: profil zmizí celý. Nespolupracuje: zůstane záznam
+    // vyřazené pletařky. Nespolupracuje s uplne (obsluha po lhůtě): zmizí celý.
+    assert.equal(anna.stav, 'spolupracuje');
+    assert.equal((await smazatPletarku(sql, anna.id)).zachovanZaznam, false);
+    assert.equal(bara.stav, 'nespolupracuje');
+    assert.equal((await smazatPletarku(sql, bara.id)).zachovanZaznam, true);
+    assert.deepEqual(await nastavStav(sql, hana.id, 'nespolupracuje'), { zmeneno: true });
+    assert.equal((await smazatPletarku(sql, hana.id, { uplne: true })).zachovanZaznam, false);
+    const [{ zbylo }] = await sql`
+      SELECT COUNT(*) FILTER (WHERE pletarka_id IS NULL)::int AS zbylo FROM pletarky_airtable WHERE shop_id = ${shop.id}`;
+    assert.equal(zbylo, 2, 'Anna a Hana bez profilu, ID zůstala');
+
+    const profilu = () => pocet(sql`SELECT COUNT(*)::int AS n FROM pletarky WHERE shop_id = ${shop.id}`);
+    const predBehem = await profilu();
+    for (const ulozit of [false, true]) {
+      const v = await beh({ ulozit });
+      assert.deepEqual(v, { zaznamu: 11, pletarek: 10, novych: 0, preskoceno: 9, chyb: 1 }, ulozit ? 's uložením' : 'nanečisto');
+      for (const ids of [ID(1), ID(9), `${ID(2)}, ${ID(3)}`]) {
+        assert.ok(radkyVypisu().includes(`  = ${ids}: profil byl v One SEIL smazán (odvolání nebo obsluha), nepřevezme se`), ids);
+      }
+      assert.deepEqual(volani.stazeni, [], 'nic se nestahuje');
+      bezOsobnichUdajuVeVypisu(vypis);
+    }
+    assert.equal(await profilu(), predBehem, 'smazaný profil znovu nevznikl');
+    assert.equal(await pocet(sql`
+      SELECT COUNT(*)::int AS n FROM pletarky
+       WHERE shop_id = ${shop.id} AND airtable_ids && ${[ID(1), ID(2), ID(3), ID(9)]}::text[]`), 0);
+    const [zaznamBary] = await sql`SELECT stav, profil_smazan_at, airtable_ids FROM pletarky WHERE id = ${bara.id}`;
+    assert.deepEqual([zaznamBary.stav, zaznamBary.profil_smazan_at instanceof Date, zaznamBary.airtable_ids], ['nespolupracuje', true, []]);
+
+    const v = await over();
+    assert.deepEqual(v.smazane, [ID(1), ID(2), ID(9), ID(3)], 'smazané v One SEIL, ne mezi chybějícími');
+    assert.deepEqual(v.chybi, [ID(8), ID(11)]);
+    assert.ok(vypis.includes(`  − ${ID(1)}: profil byl v One SEIL smazán (odvolání nebo obsluha), nepřevezme se`));
+    bezOsobnichUdajuVeVypisu(vypis);
   });
 });
