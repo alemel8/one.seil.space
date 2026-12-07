@@ -32,7 +32,9 @@
  * Od prvního --ulozit se pletařky v Airtable needitují, změny jen v One SEIL:
  * další běh profil, který už existuje, přeskočí a úpravu by nepřevzal.
  * Převzatá ID záznamů zůstávají v pletarky_airtable, takže další běh
- * přeskočí i záznam, jehož profil byl v One SEIL smazán.
+ * přeskočí i záznam, jehož profil byl v One SEIL smazán. Pozdější záznam se
+ * stejným e-mailem jako smazaný profil --ulozit zapíše jako smazaný (výpis
+ * ho vyjmenuje), profil z něj nevznikne ani po smazání starších záznamů.
  * Výpis nese jen ID záznamů a profilů, stavy a počty, ne jména, e-maily
  * ani telefony.
  */

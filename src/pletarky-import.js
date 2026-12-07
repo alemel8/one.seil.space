@@ -31,8 +31,11 @@
 // nebo vznikl z některého ze záznamů. Převzatá ID záznamů si One SEIL
 // pamatuje i v tabulce pletarky_airtable (bez osobních údajů), takže další
 // běh nezaloží znovu ani profil, který byl v One SEIL mezitím smazán
-// (odvolání souhlasu, obsluha). Od prvního převzetí se pletařky v Airtable
-// needitují: další běh existující profil přeskočí a změnu by nepřevzal.
+// (odvolání souhlasu, obsluha). Pozdější záznam se stejným e-mailem jako
+// smazaný profil (duplicita přidaná do Airtable po převzetí) se tam zapíše
+// bez profilu jako smazaný, ať z něj profil nevznikne, až starší záznamy
+// z Airtable zmizí. Od prvního převzetí se pletařky v Airtable needitují:
+// další běh existující profil přeskočí a změnu by nepřevzal.
 //
 // Výpis nese jen ID záznamů a profilů, stavy a počty, nikdy jméno, e-mail
 // ani telefon.
@@ -374,29 +377,34 @@ async function eshopSPletarkami(sql, shopId) {
 }
 
 /**
- * Záznamy, které import už převzal a jejichž profil byl v One SEIL smazán
- * (odvolání souhlasu, obsluha): v pletarky_airtable bez profilu (smazán
- * celý), nebo s odkazem na záznam vyřazené pletařky (profil_smazan_at).
- * `ids` výběr omezí. Vrací Set ID záznamů.
+ * Záznamy zapsané v pletarky_airtable (`ids` výběr omezí): `prevzate` všechna
+ * jejich ID, `smazane` ta, jejichž profil byl v One SEIL smazán (odvolání
+ * souhlasu, obsluha): bez profilu (smazán celý, nebo pozdější záznam
+ * zapsaný rovnou jako smazaný), nebo s odkazem na záznam vyřazené pletařky
+ * (profil_smazan_at). Obojí jako Set ID záznamů.
  */
-async function smazaneVOneSeil(sql, shopId, ids = null) {
+async function prevzataId(sql, shopId, ids = null) {
   const radky = await sql`
-    SELECT a.airtable_id
+    SELECT a.airtable_id, (a.pletarka_id IS NULL OR p.profil_smazan_at IS NOT NULL) AS smazan
       FROM pletarky_airtable a
       LEFT JOIN pletarky p ON p.id = a.pletarka_id
      WHERE a.shop_id = ${shopId}
-       AND (a.pletarka_id IS NULL OR p.profil_smazan_at IS NOT NULL)
        ${ids ? sql`AND a.airtable_id = ANY(${ids}::text[])` : sql``}
   `;
-  return new Set(radky.map((r) => r.airtable_id));
+  return {
+    prevzate: new Set(radky.map((r) => r.airtable_id)),
+    smazane: new Set(radky.filter((r) => r.smazan).map((r) => r.airtable_id)),
+  };
 }
 
 /**
  * Profily, které už v One SEIL jsou: k účtu se stejným e-mailem, nebo
  * z některého ze záznamů (airtable_ids). Vrací funkci data → profil, nebo
  * null. Když import některý ze záznamů už převzal a profil z něj byl
- * v One SEIL smazán (smazaneVOneSeil), vrátí { smazan: true } a to má
- * přednost: smazaný profil nesmí vzniknout znovu.
+ * v One SEIL smazán (prevzataId), vrátí { smazan: true, neprevzate } a to má
+ * přednost: smazaný profil nesmí vzniknout znovu. neprevzate = záznamy
+ * skupiny, které v pletarky_airtable ještě nejsou (pozdější záznam se
+ * stejným e-mailem); s uložením je importujPletarky zapíše jako smazané.
  */
 async function prevzateProfily(sql, shopId, data) {
   const emaily = [...new Set(data.map((d) => d.email).filter(Boolean))];
@@ -407,15 +415,41 @@ async function prevzateProfily(sql, shopId, data) {
      WHERE p.shop_id = ${shopId}
        AND (LOWER(c.email) = ANY(${emaily}::text[]) OR p.airtable_ids && ${ids}::text[])
   `;
-  const smazane = await smazaneVOneSeil(sql, shopId, ids);
-  return (d) => (d.airtableIds.some((id) => smazane.has(id)) ? { smazan: true } : null)
+  const { prevzate, smazane } = await prevzataId(sql, shopId, ids);
+  const smazany = (d) => (d.airtableIds.some((id) => smazane.has(id))
+    ? { smazan: true, neprevzate: d.airtableIds.filter((id) => !prevzate.has(id)) }
+    : null);
+  return (d) => smazany(d)
     ?? radky.find((p) => p.airtable_ids.some((id) => d.airtableIds.includes(id)))
     ?? (d.email ? radky.find((p) => p.email === d.email) : null)
     ?? null;
 }
 
+/**
+ * Záznamy skupiny, jejíž profil byl v One SEIL smazán, které import nikdy
+ * nepřevzal (pozdější záznam se stejným e-mailem): zapíší se do
+ * pletarky_airtable bez profilu, tedy jako smazané. Další běh je přeskočí,
+ * i když starší záznamy z Airtable mezitím zmizí, a --overit je vrátí mezi
+ * smazanými. Už zapsané ID se nemění. Vrací ID, která se teď zapsala.
+ */
+async function zapisJakoSmazane(sql, shopId, airtableIds) {
+  const radky = await sql`
+    INSERT INTO pletarky_airtable (shop_id, airtable_id, pletarka_id)
+    SELECT ${shopId}::int, unnest(${airtableIds}::text[]), NULL::text
+    ON CONFLICT DO NOTHING
+    RETURNING airtable_id
+  `;
+  const zapsane = new Set(radky.map((r) => r.airtable_id));
+  return airtableIds.filter((id) => zapsane.has(id));
+}
+
 /** Řádek výpisu u záznamů, jejichž profil byl v One SEIL smazán. */
 const SMAZANO_V_ONE_SEIL = 'profil byl v One SEIL smazán (odvolání nebo obsluha), nepřevezme se';
+
+/** Doplněk toho řádku: záznamy skupiny, které import nepřevzal a zapíše jako smazané. */
+const neprevzateJakoSmazane = (ids, ulozit) => (ids.length
+  ? `; záznamy ${ids.join(', ')} import nepřevzal, ${ulozit ? 'zapisují se' : 'zapíšou se'} jako smazané`
+  : '');
 
 function popisPrevzateho(p, d) {
   const mimo = d.airtableIds.filter((id) => !p.airtable_ids.includes(id));
@@ -468,7 +502,8 @@ async function zapisPletarku(sql, zdroj, shop, d, { ted }) {
       `;
       if (jiz) throw new UzPrevzato(jiz.id);
       // Převzaté dřív: profil mohl být mezitím smazán, nebo z něj zůstal jen
-      // záznam vyřazené pletařky (airtable_ids prázdné).
+      // záznam vyřazené pletařky (airtable_ids prázdné). Zbytek skupiny pak
+      // zapíše jako smazaný importujPletarky.
       const [prevzaty] = await tx`
         SELECT a.pletarka_id, p.profil_smazan_at
           FROM pletarky_airtable a LEFT JOIN pletarky p ON p.id = a.pletarka_id
@@ -518,7 +553,8 @@ function popisUctu(ucet) {
 /**
  * Nanečisto (ulozit: false) jen vypíše, co by vzniklo: nic nestáhne ani
  * nezapíše, databázi jen čte. S ulozit: true založí profily, které v One SEIL
- * ještě nejsou. ted = čas importu (email_overen_at).
+ * ještě nejsou, a pozdější záznamy smazaných profilů zapíše jako smazané
+ * (zapisJakoSmazane). ted = čas importu (email_overen_at).
  * Vrací { zaznamu, pletarek, novych, preskoceno, chyb }.
  */
 export async function importujPletarky(sql, zdroj, { shopId, ulozit = false, vypis = console.log, ted = new Date() } = {}) {
@@ -538,7 +574,12 @@ export async function importujPletarky(sql, zdroj, { shopId, ulozit = false, vyp
     }
     const p = drive(d);
     if (p?.smazan) {
-      vypis(`  = ${ids}: ${SMAZANO_V_ONE_SEIL}`);
+      // Pozdější záznam smazaného profilu se zapíše jako smazaný, ať z něj
+      // profil nevznikne, až starší záznamy z Airtable zmizí.
+      const neprevzate = ulozit && p.neprevzate.length
+        ? await zapisJakoSmazane(sql, shop.id, p.neprevzate)
+        : p.neprevzate;
+      vypis(`  = ${ids}: ${SMAZANO_V_ONE_SEIL}${neprevzateJakoSmazane(neprevzate, ulozit)}`);
       vysledek.preskoceno++;
       continue;
     }
@@ -561,8 +602,13 @@ export async function importujPletarky(sql, zdroj, { shopId, ulozit = false, vyp
     if (z.chyba) {
       vypis(`  ! ${ids}: ${z.chyba}, nepřevezme se`);
       vysledek.chyb++;
+    } else if (z.preskoceno && z.smazan) {
+      // Souběh: smazání zjistil až zápis, zbytek skupiny se zapíše stejně.
+      const zapsane = await zapisJakoSmazane(sql, shop.id, d.airtableIds);
+      vypis(`  = ${ids}: ${SMAZANO_V_ONE_SEIL}${neprevzateJakoSmazane(zapsane, true)}`);
+      vysledek.preskoceno++;
     } else if (z.preskoceno) {
-      vypis(z.smazan ? `  = ${ids}: ${SMAZANO_V_ONE_SEIL}` : `  = ${ids} mezitím vznikl profil${z.id ? ` ${z.id}` : ' k účtu'}, přeskakuji`);
+      vypis(`  = ${ids} mezitím vznikl profil${z.id ? ` ${z.id}` : ' k účtu'}, přeskakuji`);
       vysledek.preskoceno++;
     } else {
       vypis(`  + ${z.id} ← ${ids} | ${popis(d)} | ${popisUctu(z.ucet)}`);
@@ -651,8 +697,10 @@ async function rozdilyProfilu(sql, zdroj, p, vlastni) {
  * Vrací { celkem, sedi: [ID záznamů], lisi: [{ airtableIds, id, pole }],
  * chybi: [ID záznamů], smazane: [ID záznamů] }. smazane = import záznam
  * převzal a profil z něj byl v One SEIL smazán (odvolání souhlasu nebo
- * obsluha), další běh ho znovu nezaloží. chybi = záznam není v airtable_ids
- * žádného profilu a import ho nepřevzal (přeskočený nebo bez e-mailu).
+ * obsluha), nebo ho zapsal jako smazaný (pozdější záznam se stejným
+ * e-mailem jako smazaný profil); další běh z něj profil nezaloží. chybi =
+ * záznam není v airtable_ids žádného profilu a import ho nepřevzal
+ * (přeskočený nebo bez e-mailu).
  * V Airtable se smí smazat jen to, co je v `sedi` a `smazane`, vždy až po
  * kontrole majitelem.
  */
@@ -675,7 +723,7 @@ export async function overPletarky(sql, zdroj, { shopId, vypis = console.log } =
   const vysledek = { celkem: zaznamy.length, sedi: [], lisi: [], chybi: [], smazane: [] };
 
   const vProfilech = new Set(profily.flatMap((p) => p.airtable_ids));
-  const smazane = await smazaneVOneSeil(sql, shop.id);
+  const { smazane } = await prevzataId(sql, shop.id);
   for (const z of zaznamy) {
     if (vProfilech.has(z.airtableId)) continue;
     if (smazane.has(z.airtableId)) {

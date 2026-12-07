@@ -1132,7 +1132,11 @@ jádro `src/pletarky-import.js`.
 - Převzatá ID záznamů si One SEIL pamatuje v `pletarky_airtable` (bez
   osobních údajů). Další běh proto přeskočí i profil, který byl v One SEIL
   smazán (odvolání souhlasu nebo obsluha, i jen se záznamem vyřazené
-  pletařky), a vypíše ho jen podle ID.
+  pletařky), a vypíše ho jen podle ID. Pozdější záznam se stejným e-mailem
+  (duplicita přidaná do Airtable po převzetí) se k takovému profilu
+  nepřevezme: výpis ho vyjmenuje a `--ulozit` ho zapíše jako smazaný, takže
+  profil z něj nevznikne ani po smazání starších záznamů v Airtable
+  a `--overit` ho vrátí mezi smazanými.
 
 Běží jen v produkčním kontejneru (ukázky musí přistát ve svazku médií)
 s jednorázovým tokenem jen pro čtení základny Dílny, předaným proměnnou

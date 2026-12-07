@@ -67,6 +67,19 @@ const HANA_2 = {
 };
 let hana2 = 'chyba';
 
+/** Soubory v data/media s tímto obsahem (jiné relace tam mohou zapisovat souběžně). */
+function naDisku(buf) {
+  if (!existsSync(MEDIA_DIR)) return [];
+  return readdirSync(MEDIA_DIR).filter((f) => {
+    try {
+      const cesta = path.join(MEDIA_DIR, f);
+      return statSync(cesta).size === buf.length && readFileSync(cesta).equals(buf);
+    } catch {
+      return false;
+    }
+  });
+}
+
 // ── Podvržený fetch: Airtable API, odkazy na přílohy, jinam nic ──
 const TABULKA = `/v0/${PLETARKY_DILNY.baze}/${PLETARKY_DILNY.pletarky}`;
 const STRANKA = 4;
@@ -339,19 +352,6 @@ describe('převzetí do One SEIL', { skip: PRESKOCIT }, () => {
       FROM attachments WHERE pletarka_id = ${pletarkaId} ORDER BY sort_order
   `;
   const pocet = async (dotaz) => (await dotaz)[0].n;
-
-  /** Soubory v data/media s tímto obsahem (jiné relace tam mohou zapisovat souběžně). */
-  function naDisku(buf) {
-    if (!existsSync(MEDIA_DIR)) return [];
-    return readdirSync(MEDIA_DIR).filter((f) => {
-      try {
-        const cesta = path.join(MEDIA_DIR, f);
-        return statSync(cesta).size === buf.length && readFileSync(cesta).equals(buf);
-      } catch {
-        return false;
-      }
-    });
-  }
 
   before(async () => {
     sql = postgres(lokalniDatabaze(), { max: 2, onnotice: () => {} });
@@ -667,5 +667,143 @@ describe('převzetí do One SEIL', { skip: PRESKOCIT }, () => {
     assert.deepEqual(v.chybi, [ID(8), ID(11)]);
     assert.ok(vypis.includes(`  − ${ID(1)}: profil byl v One SEIL smazán (odvolání nebo obsluha), nepřevezme se`));
     bezOsobnichUdajuVeVypisu(vypis);
+  });
+});
+
+// ── Pozdější záznam profilu smazaného v One SEIL ───────────────
+
+describe('pozdější záznam se stejným e-mailem jako profil smazaný v One SEIL', { skip: PRESKOCIT }, () => {
+  const TED = new Date('2026-12-07T10:00:00.000Z');
+  const EMAILY = ['kamila', 'lenka', 'marta'].map(email);
+  const vypis = [];
+  let sql; let shop;
+
+  /** Záznam Airtable se smyšlenými údaji, stav Spolupracuje. */
+  const zaznam = (id, jmeno, vytvoreno, pole = {}) => ({
+    id, createdTime: vytvoreno,
+    fields: {
+      [P.jmeno]: 'Zuzana Testovací', [P.email]: email(jmeno), [P.dovednosti]: ['Svetry'], [P.kapacita]: '1 kus',
+      [P.souhlas]: `udělen ${vytvoreno} přes formulář na webu`, [P.stav]: 'Spolupracuje', [P.vytvoreno]: vytvoreno,
+      ...pole,
+    },
+  });
+  const Z = {
+    K1: zaznam(ID(21), 'kamila', '2026-11-01T08:00:00.000Z'),
+    L1: zaznam(ID(22), 'lenka', '2026-11-01T09:00:00.000Z'),
+    K2: zaznam(ID(23), 'kamila', '2026-11-25T08:00:00.000Z'),
+    L2: zaznam(ID(24), 'lenka', '2026-11-25T09:00:00.000Z'),
+  };
+  /** Zdroj jen s vybranými záznamy, bez sítě. */
+  const vlastniZdroj = (zaznamy, stahni = async () => { throw new Error('bez ukázek'); }) => ({
+    async* pletarky() { yield* zaznamy; },
+    stahni,
+  });
+  const beh = (zaznamy, volby = {}) => {
+    vypis.length = 0;
+    return importujPletarky(sql, vlastniZdroj(zaznamy, volby.stahni), {
+      shopId: shop.id, vypis: (x) => vypis.push(x), ted: TED, ulozit: Boolean(volby.ulozit),
+    });
+  };
+  const over = (zaznamy) => {
+    vypis.length = 0;
+    return overPletarky(sql, vlastniZdroj(zaznamy), { shopId: shop.id, vypis: (x) => vypis.push(x) });
+  };
+  const zapsane = async () => Object.fromEntries((await sql`
+    SELECT airtable_id, pletarka_id FROM pletarky_airtable WHERE shop_id = ${shop.id} ORDER BY airtable_id`)
+    .map((x) => [x.airtable_id, x.pletarka_id]));
+  const profil = async (jmeno) => (await sql`
+    SELECT p.id, p.stav, p.profil_smazan_at, p.airtable_ids
+      FROM pletarky p JOIN crm_contacts c ON c.id = p.contact_id
+     WHERE p.shop_id = ${shop.id} AND LOWER(c.email) = ${email(jmeno)}`)[0] ?? null;
+  const smazany = (ids, novy = null, cas = 'zapisují se') => `  = ${ids}: profil byl v One SEIL smazán (odvolání nebo obsluha), nepřevezme se${
+    novy ? `; záznamy ${novy} import nepřevzal, ${cas} jako smazané` : ''}`;
+
+  before(async () => {
+    sql = postgres(lokalniDatabaze(), { max: 2, onnotice: () => {} });
+    [shop] = await sql`
+      INSERT INTO shops (slug, name, url, active, email_from_name, email_from_address)
+      VALUES (${`test-plet-pozdejsi-${r}`}, ${`Test Pozdější ${r}`}, 'https://www.pletarky-test.cz', TRUE, '', '')
+      RETURNING id, name`;
+    await sql`INSERT INTO shop_poptavky (shop_id, vyrobni_kroky) VALUES (${shop.id}, TRUE)`;
+  });
+
+  after(async () => {
+    if (!sql) return;
+    const soubory = await sql`
+      SELECT a.path FROM attachments a JOIN pletarky p ON p.id = a.pletarka_id WHERE p.shop_id = ${shop?.id ?? 0}`;
+    await sql`DELETE FROM crm_contacts WHERE LOWER(email) = ANY(${EMAILY}::text[])`;
+    if (shop) {
+      // Převzatá ID nemají cizí klíč na e-shop, se smazáním e-shopu nezmizí.
+      await sql`DELETE FROM pletarky_airtable WHERE shop_id = ${shop.id}`;
+      await sql`DELETE FROM shops WHERE id = ${shop.id}`;
+    }
+    for (const { path: s } of soubory) await deleteAttachment(s).catch(() => {});
+    await sql.end();
+  });
+
+  test('zapíše se jako smazaný, ověření ho vrátí mezi smazanými a profil nevznikne ani bez staršího záznamu', async () => {
+    assert.deepEqual(await beh([Z.K1, Z.L1], { ulozit: true }), { zaznamu: 2, pletarek: 2, novych: 2, preskoceno: 0, chyb: 0 });
+    // Kamila (Spolupracuje) zmizí celá, z Lenky (Nespolupracuje) zůstane záznam vyřazené pletařky.
+    const kamila = await profil('kamila');
+    assert.equal((await smazatPletarku(sql, kamila.id)).zachovanZaznam, false);
+    const lenka = await profil('lenka');
+    assert.deepEqual(await nastavStav(sql, lenka.id, 'nespolupracuje'), { zmeneno: true });
+    assert.equal((await smazatPletarku(sql, lenka.id)).zachovanZaznam, true);
+    assert.deepEqual(await zapsane(), { [ID(21)]: null, [ID(22)]: lenka.id });
+
+    // Do Airtable přibyla ke každé nová registrace se stejným e-mailem.
+    const vsechny = [Z.K1, Z.L1, Z.K2, Z.L2];
+    const ocekavano = { zaznamu: 4, pletarek: 2, novych: 0, preskoceno: 2, chyb: 0 };
+    assert.deepEqual(await beh(vsechny), ocekavano);
+    assert.deepEqual(vypis, [
+      smazany(`${ID(21)}, ${ID(23)}`, ID(23), 'zapíšou se'), smazany(`${ID(22)}, ${ID(24)}`, ID(24), 'zapíšou se'),
+    ]);
+    assert.deepEqual(await zapsane(), { [ID(21)]: null, [ID(22)]: lenka.id }, 'nanečisto se nic nezapíše');
+
+    assert.deepEqual(await beh(vsechny, { ulozit: true }), ocekavano);
+    assert.deepEqual(vypis, [smazany(`${ID(21)}, ${ID(23)}`, ID(23)), smazany(`${ID(22)}, ${ID(24)}`, ID(24))]);
+    assert.deepEqual(await zapsane(), { [ID(21)]: null, [ID(22)]: lenka.id, [ID(23)]: null, [ID(24)]: null });
+    bezOsobnichUdajuVeVypisu(vypis);
+
+    // Opakovaný běh už nic nezapisuje.
+    assert.deepEqual(await beh(vsechny, { ulozit: true }), ocekavano);
+    assert.deepEqual(vypis, [smazany(`${ID(21)}, ${ID(23)}`), smazany(`${ID(22)}, ${ID(24)}`)]);
+
+    let v = await over(vsechny);
+    assert.deepEqual([v.smazane, v.chybi, v.sedi, v.lisi], [[ID(21), ID(22), ID(23), ID(24)], [], [], []]);
+    assert.ok(vypis.includes(`  − ${ID(23)}: profil byl v One SEIL smazán (odvolání nebo obsluha), nepřevezme se`));
+
+    // Majitel smaže v Airtable starší záznamy, zůstanou jen pozdější.
+    assert.deepEqual(await beh([Z.K2, Z.L2], { ulozit: true }), { zaznamu: 2, pletarek: 2, novych: 0, preskoceno: 2, chyb: 0 });
+    assert.deepEqual(vypis, [smazany(ID(23)), smazany(ID(24))]);
+    assert.equal(await profil('kamila'), null, 'smazaný profil znovu nevznikl');
+    const zaznamLenky = await profil('lenka');
+    assert.deepEqual(
+      [zaznamLenky.id, zaznamLenky.stav, zaznamLenky.profil_smazan_at instanceof Date, zaznamLenky.airtable_ids],
+      [lenka.id, 'nespolupracuje', true, []],
+    );
+    v = await over([Z.K2, Z.L2]);
+    assert.deepEqual([v.smazane, v.chybi], [[ID(23), ID(24)], []]);
+    bezOsobnichUdajuVeVypisu(vypis);
+  });
+
+  test('souběh: smazání zjistí až zápis, zbytek skupiny se zapíše jako smazaný a stažená ukázka zmizí', async () => {
+    const obrazek = jedinecny(PNG);
+    const M1 = zaznam(ID(25), 'marta', '2026-11-02T08:00:00.000Z', {
+      [P.ukazka]: [{ id: 'attPletImport025a', url: 'https://dl.pletarky-test.invalid/ukazka/marta-1.png', filename: 'marta.png', size: 100, type: 'image/png' }],
+    });
+    const M2 = zaznam(ID(26), 'marta', '2026-11-26T08:00:00.000Z');
+    // Mezi začátkem běhu a zápisem M1 převzal jiný běh a profil z něj někdo smazal.
+    const stahni = async () => {
+      await sql`INSERT INTO pletarky_airtable (shop_id, airtable_id, pletarka_id) VALUES (${shop.id}, ${ID(25)}, NULL)`;
+      return obrazek;
+    };
+    assert.deepEqual(await beh([M1, M2], { ulozit: true, stahni }), { zaznamu: 2, pletarek: 1, novych: 0, preskoceno: 1, chyb: 0 });
+    assert.deepEqual(vypis, [smazany(`${ID(25)}, ${ID(26)}`, ID(26))]);
+    const z = await zapsane();
+    assert.deepEqual([z[ID(25)], z[ID(26)]], [null, null]);
+    assert.equal(await profil('marta'), null);
+    assert.equal((await sql`SELECT COUNT(*)::int AS n FROM crm_contacts WHERE LOWER(email) = ${email('marta')}`)[0].n, 0, 'ani účet');
+    assert.deepEqual(naDisku(obrazek), [], 'stažená ukázka se smazala');
   });
 });

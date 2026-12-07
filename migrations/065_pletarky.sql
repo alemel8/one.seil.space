@@ -94,7 +94,10 @@ CREATE INDEX IF NOT EXISTS pletarky_registrovana_idx
 -- profilu: pletarka_id NULL znamená, že profil byl v One SEIL smazán celý
 -- (odvolání souhlasu nebo obsluha), odkaz na řádek s profil_smazan_at, že
 -- z něj zůstal jen záznam vyřazené pletařky. Další běh importu takové ID
--- přeskočí, smazaný profil znovu nevznikne.
+-- přeskočí, smazaný profil znovu nevznikne. Pozdější záznam se stejným
+-- e-mailem jako smazaný profil (duplicita přidaná do Airtable po převzetí)
+-- import zapíše rovnou bez profilu, ať z něj profil nevznikne, až starší
+-- záznamy z Airtable zmizí.
 -- shop_id záměrně bez cizího klíče na tabulku e-shopů (viz hlavička),
 -- testy po sobě řádky svých testovacích e-shopů mažou samy.
 CREATE TABLE IF NOT EXISTS pletarky_airtable (
@@ -105,7 +108,7 @@ CREATE TABLE IF NOT EXISTS pletarky_airtable (
   PRIMARY KEY (shop_id, airtable_id)
 );
 
-COMMENT ON COLUMN pletarky_airtable.pletarka_id IS 'Profil, který z ID záznamu vznikl. NULL = profil byl v One SEIL smazán celý (odvolání souhlasu, obsluha), import ho znovu nezaloží.';
+COMMENT ON COLUMN pletarky_airtable.pletarka_id IS 'Profil, který z ID záznamu vznikl. NULL = profil byl v One SEIL smazán celý (odvolání souhlasu, obsluha), nebo jde o pozdější záznam se stejným e-mailem jako smazaný profil. Import z něj profil nezaloží.';
 
 CREATE INDEX IF NOT EXISTS pletarky_airtable_pletarka_idx ON pletarky_airtable (pletarka_id);
 

@@ -547,13 +547,16 @@ ID záznamů z Airtable, které převzal import pletařek
 (`src/pletarky-import.js`, migrace 065), bez osobních údajů. Řádek přežije
 smazání profilu, takže další běh importu profil smazaný v One SEIL
 (odvolání souhlasu, obsluha) znovu nezaloží a `--overit` ho vypíše zvlášť.
+Pozdější záznam se stejným e-mailem jako smazaný profil (duplicita přidaná
+do Airtable po převzetí) import zapíše rovnou bez profilu, takže profil
+z něj nevznikne ani po smazání starších záznamů v Airtable.
 
 | Sloupec | Typ | Popis |
 |---|---|---|
 | `shop_id` | INT | E-shop pletařek; PK se `airtable_id`. Záměrně bez cizího klíče na `shops` (migrace 065 na tabulky e-shopů nesahá), testy po sobě řádky mažou samy |
 | `airtable_id` | TEXT | ID záznamu v Airtable |
-| `pletarka_id` | TEXT → pletarky (SET NULL) | Profil, který z ID vznikl. `NULL` = profil byl v One SEIL smazán celý; odkaz na řádek s `profil_smazan_at` = zůstal jen záznam vyřazené pletařky |
-| `prevzato_at` | TIMESTAMPTZ | Kdy import záznam převzal |
+| `pletarka_id` | TEXT → pletarky (SET NULL) | Profil, který z ID vznikl. `NULL` = profil byl v One SEIL smazán celý, nebo pozdější záznam smazaného profilu zapsaný rovnou jako smazaný; odkaz na řádek s `profil_smazan_at` = zůstal jen záznam vyřazené pletařky |
+| `prevzato_at` | TIMESTAMPTZ | Kdy import záznam převzal nebo zapsal jako smazaný |
 
 Index `(pletarka_id)`.
 
