@@ -40,7 +40,9 @@
 //      stropu výšky, šipky po úrovních (layout.css, app.js)
 // v30: Vydané nabídky a karta Navázané doklady (components.css); podle verze
 //      je zvenku vidět nasazení migrace 067
-const CACHE_NAME = 'one-seil-v30';
+// v31: statika beze změny, nákupní strana (Vydané poptávky, Přijaté nabídky);
+//      podle verze je zvenku vidět nasazení migrace 068
+const CACHE_NAME = 'one-seil-v31';
 
 // Při instalaci – předcache jen statické assets
 self.addEventListener('install', event => {
