@@ -311,10 +311,10 @@ ani `shop_orders` se nesahá: nastavení po e-shopech je ve vlastní tabulce 1:1
 | `crm_contact_id`, `crm_company_id` | TEXT → CRM, SET NULL | Kontakt podle e-mailu nebo ručně přiřazený a jeho firma |
 | `vyrizuje` | INT → users, SET NULL | Kdo poptávku vyřizuje; nová poptávka systému dostane člověka systému (`shop_poptavky.vyrizuje`). Kdo nevidí všechny systémy, vidí poptávky, které vyřizuje, a poptávky svých systémů |
 | `zhotovitel` | TEXT | U Dílny pletařka |
-| `nabidka_text`, `nabidka_plati_do`, `nabidka_odeslana_at` | TEXT, DATE, TIMESTAMPTZ | Nabídka e-mailem |
+| `nabidka_text`, `nabidka_plati_do`, `nabidka_odeslana_at` | TEXT, DATE, TIMESTAMPTZ | Nabídka odeslaná postaru (před migrací 067); píše je jen import z Airtable, detail ji ukáže ke čtení. Nové nabídky jsou v `nabidky` |
 | `poznamka_obsluhy` | TEXT | Interní |
 | `smazat_po` | DATE | Lhůta uchování osobních údajů; NULL = řídí se objednávkou (záložka Ke smazání ji pak nebere) |
-| `shop_order_id` | TEXT → shop_orders, SET NULL | Objednávka z poptávky (partial UNIQUE: nejvýš jedna) |
+| `shop_order_id` | TEXT → shop_orders, SET NULL | Objednávka z poptávky (partial UNIQUE: nejvýš jedna); od migrace 067 ji zapíše schválení nabídky, objednávka postaru ji má bez nabídky |
 | `externi_id` | TEXT | Klíč odesílatele, partial UNIQUE s `shop_id`: opakované odeslání nezdvojí |
 | `airtable_id` | TEXT | Partial UNIQUE: převzetí z Airtable se při opakování přeskočí |
 | `prijato_at` | TIMESTAMPTZ | Kdy poptávka přišla (u převzatých z Airtable čas založení tam) |
@@ -322,9 +322,10 @@ ani `shop_orders` se nesahá: nastavení po e-shopech je ve vlastní tabulce 1:1
 Indexy: `stav`, `shop_id`, `LOWER(email)`, `(prijato_at DESC, id DESC)`, kontakt a firma (partial), `vyrizuje` (partial, migrace 061: viditelnost se ptá při každém seznamu).
 
 ### `poptavky_polozky`
-Řádky nabídky: `poptavka_id` (CASCADE), `poradi`, `sku`, `nazev`, `pocet` (> 0),
-`cena_za_kus` (INT, celé Kč s DPH jako objednávky: objednávka z nabídky má
-stejný součet), `poznamka`. Uložení nabídky je přepíše celé (DELETE + INSERT).
+Řádky košíku z webu (karta Co poslal zákazník, jen ke čtení) a u poptávek
+postaru řádky nabídky: `poptavka_id` (CASCADE), `poradi`, `sku`, `nazev`,
+`pocet` (> 0), `cena_za_kus` (INT, celé Kč s DPH jako objednávky), `poznamka`.
+První nabídka k poptávce z nich převezme řádky.
 
 ### `poptavky_udalosti`
 Historie na detailu: `druh` (`prijata`, `stav`, `nabidka`, `objednavka`,
@@ -349,6 +350,52 @@ klíč `ucetnictvi.poptavky` v `user_access`, seed z `ucetnictvi.objednavky`;
 podprávo `ucetnictvi.poptavky-vse` (Všechny systémy, jen správci, bez záznamu
 neplatí), seed migrace 061 pro aktivní správce, kterým nikdo nevypnul
 Přijaté poptávky (`ON CONFLICT DO NOTHING`).
+
+## Vydané nabídky
+
+Účetnictví → Nabídky → Vydané nabídky (migrace 067, `src/nabidky.js`, popis
+v [moduly.md](moduly.md), sekce Přijaté poptávky). Nabídka je vždy k poptávce
+a e-shop, rozsah práv, lhůta uchování i kdo vyřizuje se řídí poptávkou.
+
+### `nabidky`
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `id` | TEXT PK | `generateId()` |
+| `cislo` | TEXT UNIQUE | `Q26-0001` z `dalsi_interni_cislo('Q', den)` v transakci založení, jedna roční řada pro všechny e-shopy |
+| `poptavka_id` | TEXT → poptavky, CASCADE | Poptávka; vlastní `shop_id` nabídka nemá |
+| `stav` | TEXT | `rozpracovana`, `odeslana`, `schvalena`, `odmitnuta`, `zrusena`; mění ho jen akce, „Po platnosti“ se odvozuje z `plati_do` |
+| `nazev`, `jmeno`, `email`, `telefon`, `firma`, `ico`, `jazyk` | TEXT | Snímek zákazníka z poptávky (odeslaná nabídka se nezmění s poptávkou) |
+| `crm_contact_id`, `crm_company_id` | TEXT → CRM, SET NULL | Kontakt a firma |
+| `text`, `plati_do` | TEXT, DATE | Úvodní text e-mailu a volitelná platnost |
+| `odeslana_at`, `odesila_od` | TIMESTAMPTZ | Poslední odeslání a zábor odesílání (mladší než minuta brání schválení, úpravám i druhému odeslání) |
+| `rozhodnuto_at`, `duvod_odmitnuti` | TIMESTAMPTZ, TEXT | Schválení, odmítnutí nebo zrušení |
+| `poznamka_obsluhy` | TEXT | Interní |
+| `zaplaceno_at` | TIMESTAMPTZ | Kdy One SEIL přijal platbu zálohovky a vystavil konečnou fakturu (nebo našel fakturu vystavenou ručně). Nastaví se jednou, nemaže se; expedice pošle převod z nabídky do skladu až s ním |
+| `shop_order_id` | TEXT → shop_orders, SET NULL | Objednávka ze schválení; CHECK: má ji jen schválená, partial UNIQUE: jedna objednávka patří jedné nabídce |
+| `created_by`, `modified_by` | INT → users, SET NULL | Audit |
+
+Indexy: `poptavka_id`, `stav`, `(created_at DESC, id DESC)`.
+
+### `nabidky_polozky`
+Řádky nabídky ve tvaru `poptavky_polozky`: `nabidka_id` (CASCADE), `poradi`,
+`sku`, `nazev`, `pocet` (> 0), `cena_za_kus` (INT, celé Kč s DPH; doprava jako
+řádek se SKU `DOPRAVA`). Objednávka z nabídky má stejný součet. Uložení je
+přepíše celé.
+
+### `nabidky_udalosti`
+Historie: `druh` (`zalozena`, `uprava`, `odeslana` se snímkem předmětu, adresy,
+řádků, součtu, textu a platnosti, `rozhodnuti`, `objednavka`, `platba`,
+`upozorneni`; upozornění po zaplacení zálohovky nese `detail.poZaplaceni`
+a `detail.druh` `nizsi`, `email` nebo `chyba`), `text`, `detail` JSONB,
+`created_by`, `created_at`.
+
+Indexy pro řetěz dokladů a fakturu po zaplacení (migrace 067):
+`accounting_invoices (order_id)` a `(proforma_invoice_id)`, oba částečné.
+Přístup: klíč `ucetnictvi.vydane-nabidky` převzal uložené hodnoty
+`ucetnictvi.poptavky` (`ON CONFLICT DO NOTHING`). Push jednou na objednávku
+a druh potíže po zaplacení: `notification_log` s `event_type`
+`nabidka_po_zaplaceni` a `event_key` `<objednávka>:<druh>`.
 
 ---
 

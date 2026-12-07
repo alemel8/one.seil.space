@@ -113,6 +113,11 @@ before(async () => {
   await objednavka('d-host', D, dHost, `71${n}`);
   const dUcet = await kontakt('d-ucet', { source: d.name });
   await ucetEshopu(dUcet, D, true);
+  // Objednávka d-host vznikla schválením nabídky: nabídka se smaže s ní,
+  // poptávka zůstane (jinak by zbyla schválená nabídka bez objednávky).
+  await sql`INSERT INTO poptavky (id, cislo, shop_id, stav) VALUES (${`TEST-UKL-POP-${r}`}, ${`POPUKL${r}`}, ${D}, 'objednana')`;
+  await sql`INSERT INTO nabidky (id, cislo, poptavka_id, stav, shop_order_id)
+            VALUES (${`TEST-UKL-N-${r}`}, ${`QUKL${r}`}, ${`TEST-UKL-POP-${r}`}, 'schvalena', ${ctx.objednavky['d-host']})`;
 
   // Zákazník Toneráčku (s účtem), který si na Dílně zkusil účet i objednávku.
   const oba = await kontakt('oba', { registrovany: true, source: 'Toneráček.cz' });
@@ -165,6 +170,7 @@ before(async () => {
 
 after(async () => {
   if (!sql) return;
+  await sql`DELETE FROM poptavky WHERE id = ${`TEST-UKL-POP-${r}`}`;
   await sql`DELETE FROM shop_orders WHERE id = ANY(${uklid.orders})`;
   await sql`DELETE FROM crm_contacts WHERE id = ANY(${uklid.contacts})`;
   await sql`DELETE FROM shops WHERE id = ANY(${uklid.shops})`;
@@ -184,6 +190,7 @@ describe('úklid jiného e-shopu než Toneráčku', () => {
     assert.match(vysledek.stdout, new RegExp(`ponechat .*ukl-pletarka-${r}@.*profil pletařky`));
     assert.match(vysledek.stdout, new RegExp(`ponechat .*ukl-vyrazena-${r}@.*profil pletařky`));
     assert.match(vysledek.stdout, /z toho pletařky \(profil nebo záznam po odvolání\): 2/);
+    assert.match(vysledek.stdout, new RegExp(`Schválené nabídky k nim \\(1, poptávky zůstávají\\): QUKL${r}`));
     assert.doesNotMatch(vysledek.stdout, new RegExp(`ukl-t-bez-obj-${r}@`), 'zákazník Toneráčku do výpisu nepatří');
     assert.doesNotMatch(vysledek.stdout, new RegExp(`ukl-t-s-obj-${r}@`));
     assert.ok(await existuje('crm_contacts', ctx.kontakty['d-host']));
@@ -206,6 +213,8 @@ describe('úklid jiného e-shopu než Toneráčku', () => {
     }
     assert.equal(await existuje('crm_contacts', ctx.kontakty['d-host']), false);
     assert.equal(await existuje('crm_contacts', ctx.kontakty['d-ucet']), false);
+    assert.equal(await existuje('nabidky', `TEST-UKL-N-${r}`), false, 'schválená nabídka testovací objednávky smazána');
+    assert.ok(await existuje('poptavky', `TEST-UKL-POP-${r}`), 'poptávka zůstává');
 
     // Zákazník obou e-shopů: kontakt i účet Toneráčku zůstávají, účet Dílny ne.
     assert.ok(await existuje('crm_contacts', ctx.kontakty.oba));

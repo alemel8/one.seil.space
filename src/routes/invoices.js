@@ -21,6 +21,7 @@ import { zalozka } from '../zalozky.js';
 import { filtrDokladu, podminkyFiltru } from '../filtr-dokladu.js';
 import { nactiPodklady, vyberFakturacniEmail } from '../fakturacni-email.js';
 import { firmaPodleDic } from '../parovani-faktur.js';
+import { retezKObjednavce } from '../navazane-doklady.js';
 import { bezVzorce, radekCsv } from '../csv.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -885,6 +886,10 @@ export default async function invoicesRoutes(fastify) {
     const [poZaplaceni] = invoice.type === 'proforma' && invoice.order_id && invoice.status !== 'Zaplacena'
       ? await sql`SELECT 1 FROM nabidky WHERE shop_order_id = ${invoice.order_id} AND zaplaceno_at IS NULL LIMIT 1`
       : [];
+    // Doklad objednávky z poptávky nebo nabídky: karta Navázané doklady místo
+    // odkazu „Z objednávky“ (src/navazane-doklady.js). Běžná objednávka z webu
+    // si odkaz nechá.
+    const retez = await retezKObjednavce(sql, request.user, { orderId: invoice.order_id, invoiceId: invoice.id }, request.log);
     return reply.view('pages/invoices/issued-detail.ejs', {
       pageTitle: `${invoice.type === 'proforma' ? 'Zálohová faktura' : 'Faktura'} ${invoice.number}`, currentPath: seznamVydanehoDokladu(invoice),
       user: request.user, invoice, items, vatSummary, STATUSES_ISSUED, order,
@@ -895,7 +900,7 @@ export default async function invoicesRoutes(fastify) {
       chybaSmazani: PROC_NELZE_SMAZAT[request.query.smazatError] || null,
       // Předvyplněný den úhrady ve změně stavu: už zapsaný, jinak pražský dnešek
       vychoziDenUhrady: denUhradyZFormulare(invoice.paid_date),
-      fakturaPoZaplaceni: Boolean(poZaplaceni),
+      fakturaPoZaplaceni: Boolean(poZaplaceni), retez,
       // Data dokladu stejně jako v PDF – nezávisle na časovém pásmu procesu
       ceskeDatum,
     }, { layout: 'layouts/base.ejs' });

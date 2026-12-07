@@ -1,0 +1,35 @@
+<%#
+  Karta Navázané doklady: řetěz prodeje ze src/navazane-doklady.js
+  (retezDokladu). Parametr: retez { doklady, dalsi }. Doklad bez práva má
+  jen druh a stav (omezeny). Aktuální doklad stránky je zvýrazněný a bez
+  odkazu na sebe, chybějící další krok je čárkovaně s důvodem.
+%>
+<ol class="retez" data-retez>
+  <% retez.doklady.forEach(function (d) { %>
+  <li class="retez-krok<%= d.aktualni ? ' retez-aktualni' : '' %><%= d.omezeny ? ' retez-omezeny' : '' %>" data-krok="<%= d.krok %>"<% if (d.aktualni) { %> aria-current="true"<% } %>>
+    <span class="retez-druh"><%= d.druh %></span>
+    <span class="retez-hlavni">
+      <% if (!d.omezeny) { %>
+        <% if (d.url && !d.aktualni) { %><a href="<%= d.url %>" class="mono retez-cislo"><%= d.cislo %></a><% } else { %><span class="mono retez-cislo"><%= d.cislo %></span><% } %>
+      <% } %>
+      <span class="badge badge-<%= d.ton %>"><%= d.stavText %></span>
+    </span>
+    <% if (!d.omezeny) { %>
+    <span class="retez-meta mono sekundarni"><%= d.datum %><% if (d.castka) { %> · <%= d.castka %><% } %></span>
+    <% } %>
+  </li>
+  <% }) %>
+  <% if (retez.dalsi) { const a = retez.dalsi.akce; %>
+  <li class="retez-krok retez-chybi" data-dalsi="<%= retez.dalsi.krok %>">
+    <span class="retez-druh"><%= retez.dalsi.druh %></span>
+    <span class="retez-duvod"><%= retez.dalsi.duvod %></span>
+    <% if (a && a.metoda === 'post') { %>
+    <form method="post" action="<%= a.url %>" class="retez-akce"<% if (a.potvrdit) { %> data-potvrdit="<%= a.potvrdit %>" onsubmit="return confirm(this.dataset.potvrdit)"<% } %>>
+      <button type="submit" class="btn btn-outline btn-sm" data-akce="<%= a.klic %>"><%= a.text %></button>
+    </form>
+    <% } else if (a) { %>
+    <a href="<%= a.url %>" class="btn btn-outline btn-sm retez-akce" data-akce="<%= a.klic %>"><%= a.text %></a>
+    <% } %>
+  </li>
+  <% } %>
+</ol>

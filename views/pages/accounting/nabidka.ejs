@@ -212,12 +212,14 @@
 
 <div class="card pop-karta jen-zobrazeni" id="navazane">
   <div class="card-header"><h2 class="pop-nadpis">Navázané doklady</h2></div>
-  <div class="card-body">
-    <% if (locals.retez) { %>
-      <%- include('../../includes/navazane-doklady', { retez, aktualni: 'nabidka' }) %>
-    <% } else { %>
-      <p style="margin:0;font-size:13.5px;">Poptávka <a href="<%= urlPoptavky %>" class="mono"><%= n.poptavka_cislo %></a><% if (n.shop_order_id) { %> · objednávka <span class="mono">#<%= n.objednavka_cislo %></span><% } %></p>
+  <div class="card-body pop-telo">
+    <% if (locals.navazaneUlozeno) { %>
+    <div class="hlaska hlaska-ok pop-hlaska" role="status" data-hlaska>✓ <%= navazaneUlozeno %></div>
     <% } %>
+    <% if (locals.navazaneChyba) { %>
+    <div class="hlaska hlaska-chyba pop-hlaska" role="alert" data-hlaska>⚠ <%= navazaneChyba %></div>
+    <% } %>
+    <% if (locals.retez) { %><%- include('../../includes/navazane-doklady', { retez }) %><% } %>
   </div>
 </div>
 

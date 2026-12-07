@@ -296,37 +296,14 @@
     <% if (kartaHlasky === 'navazane' && error) { %>
     <div class="hlaska hlaska-chyba pop-hlaska" role="alert" data-hlaska>⚠ <%= error %></div>
     <% } %>
-    <% if (locals.retez) { %>
-      <%- include('../../includes/navazane-doklady', { retez, aktualni: 'poptavka' }) %>
-    <% } else { %>
-      <% if (!nabidky.length) { %>
-      <p class="sekundarni" style="margin:0;font-size:13.5px;">K poptávce zatím není nabídka.<% if (smiNabidky && !prekazkaNabidky) { %> Vytvoříte ji tlačítkem nahoře: převezme zákazníka, jazyk a řádky košíku.<% } else if (!smiNabidky) { %> Nabídku vytvoří ten, kdo má přístup k Vydaným nabídkám.<% } %></p>
-      <% } else { %>
-      <div class="table-wrapper">
-        <table class="data-table pop-prehled" style="min-width:0;" data-nabidky-poptavky>
-          <thead><tr><th>Nabídka</th><th class="hide-mobile">Vytvořena</th><th class="num">Součet</th><th class="hide-mobile">Platí do</th><th>Stav</th></tr></thead>
-          <tbody>
-            <% nabidky.forEach(function (n) { const st = zobrazenyStav(n, dnes); %>
-            <tr>
-              <td class="mono"><% if (smiNabidky) { %><a href="<%= CESTA_NABIDEK %>/<%= n.id %>"><%= n.cislo %></a><% } else { %><%= n.cislo %><% } %></td>
-              <td class="mono sekundarni hide-mobile"><%= ceskeDatum(prazskeDatum(n.created_at)) %></td>
-              <td class="num mono"><%= kc(n.soucet) %></td>
-              <td class="mono sekundarni hide-mobile"><%= n.plati_do ? ceskeDatum(n.plati_do) : '–' %></td>
-              <td><span class="badge badge-<%= tonStavu(st, 'nabidka') %>"><%= popisStavuNabidky(st) %></span></td>
-            </tr>
-            <% }) %>
-          </tbody>
-        </table>
-      </div>
-      <% } %>
-      <% if (p.shop_order_id) { %>
-      <p style="margin:0;font-size:13.5px;">
-        Objednávka
-        <% if (user.can('ucetnictvi.objednavky')) { %><a href="/ucetnictvi/objednavky/<%= p.shop_order_id %>" class="mono">#<%= p.objednavka_cislo %></a><% } else { %><span class="mono">#<%= p.objednavka_cislo %></span><% } %>
-        <span class="badge badge-<%= tonStavu(p.objednavka_stav) %>"><%= p.objednavka_stav %></span>.
-        Poptávka se teď řídí objednávkou a smazat ji nejde.
-      </p>
-      <% } %>
+    <% if (locals.retez) { %><%- include('../../includes/navazane-doklady', { retez }) %><% } %>
+    <% if (!nabidky.length && !p.shop_order_id && smiNabidky && !prekazkaNabidky) { %>
+    <p class="sekundarni" style="margin:0;font-size:13.5px;">Nabídku vytvoříte tlačítkem nahoře: převezme zákazníka, jazyk a řádky košíku.</p>
+    <% } else if (!nabidky.length && !p.shop_order_id && !smiNabidky) { %>
+    <p class="sekundarni" style="margin:0;font-size:13.5px;">Nabídku vytvoří ten, kdo má přístup k Vydaným nabídkám.</p>
+    <% } %>
+    <% if (p.shop_order_id) { %>
+    <p class="sekundarni" style="margin:0;font-size:13.5px;">Poptávka se teď řídí objednávkou a smazat ji nejde.</p>
     <% } %>
     <% if (prekazkaNabidky && smiNabidky && !p.shop_order_id) { %>
     <p class="sekundarni" style="margin:0;font-size:13px;">Novou nabídku teď vytvořit nejde: <%= PREKAZKY_ZALOZENI[prekazkaNabidky] %></p>

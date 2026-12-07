@@ -18,7 +18,7 @@ import { ceskeDatum } from '../prazsky-cas.js';
 import { atribuceZTela, nakupniCenaZPolozky } from '../atribuce-objednavky.js';
 import { parametr, strankovani } from '../strankovani.js';
 import { sVzhledem } from '../eshop-vzhled.js';
-import { rozsahPoptavek } from '../poptavky.js';
+import { retezKObjednavce } from '../navazane-doklady.js';
 
 const PRAZSKY_CAS = new Intl.DateTimeFormat('cs-CZ', {
   timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -1016,15 +1016,12 @@ export default async function toneracekRoutes(fastify) {
           SELECT * FROM warehouse_dispatches
           WHERE id = ${parseInt(request.query.expedice, 10) || 0} AND order_id = ${order.id}`
       : [];
-    // Poptávka, ze které objednávka vznikla (Účetnictví → Poptávky → Přijaté
-    // poptávky); od etapy 2a přes schválenou nabídku (src/nabidky-objednavka.js),
-    // dřív převodem z poptávky. Odkaz i výsledek schválení jen s právem.
-    const smiPoptavky  = request.user.can('ucetnictvi.poptavky');
-    const [zPoptavky]  = smiPoptavky
-      ? await sql`SELECT p.id, p.cislo FROM poptavky p
-                   WHERE p.shop_order_id = ${order.id} AND ${rozsahPoptavek(sql, request.user)} LIMIT 1`
-      : [];
-    const prevod       = zPoptavky
+    // Řetěz poptávka → nabídka → objednávka → zálohová → faktura (karta
+    // Navázané doklady, src/navazane-doklady.js), jen u objednávky, na kterou
+    // ukazuje nabídka nebo poptávka. Poptávku mimo rozsah ukáže jen druhem
+    // a stavem. Výsledek schválení (?prevod=) patří jen k takové objednávce.
+    const retez        = await retezKObjednavce(sql, request.user, { orderId: order.id }, request.log);
+    const prevod       = retez
       ? String(request.query.prevod || '').split(',').filter(k => VYSLEDKY_PREVODU[k]).slice(0, 4)
       : [];
 
@@ -1041,7 +1038,7 @@ export default async function toneracekRoutes(fastify) {
       expedice: expedice || null, kadence: kadenceProUi(shop),
       sledovani: sledovaniZasilky(order, { maFakturu: Boolean(invoice), zNabidky: Boolean(zNabidky) }),
       zNabidky: zNabidky || null,
-      zPoptavky: zPoptavky || null, prevod, VYSLEDKY_PREVODU,
+      retez, prevod, VYSLEDKY_PREVODU,
     }, { layout: 'layouts/base.ejs' });
   });
 

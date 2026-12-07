@@ -24,9 +24,10 @@ import {
   zapisUdalost,
 } from '../poptavky.js';
 import { PREKAZKY_ODESLANI, nahledNabidky, odesilatelNabidky, odeslatNabidku, prekazkaOdeslani } from '../nabidky-odeslani.js';
+import { retezDokladu } from '../navazane-doklady.js';
 import {
   PLATBY_OBJEDNAVKY, PREKAZKY_SCHVALENI, prekazkaSchvaleni, rezimSchvaleni, schvalitNabidku, udajeObjednavkyZFormulare,
-  upozorneniSchvaleni, vychoziUdajeObjednavky, zaznamenatSchvaleni,
+  upozorneniSchvaleni, vychoziUdajeObjednavky, vystavZalohovou, zaznamenatSchvaleni,
 } from '../nabidky-objednavka.js';
 import {
   CESTA_NABIDEK as CESTA, STAVY_NABIDEK, ZALOZKY_NABIDEK, KONECNE_STAVY,
@@ -68,7 +69,14 @@ const CHYBY = {
   bezEmailu: PREKAZKY_ODESLANI.email,
   nizsi: 'Fakturu z nižší platby teď vystavit nejde: zálohová faktura není zaplacená, nebo faktura už existuje.',
   nizsiPravo: 'Přijmout nižší platbu smí jen ten, kdo má přístup k Vydaným fakturám.',
+  // Zálohová faktura z karty Navázané doklady.
+  zalohova: 'Zálohovou fakturu tu vystavit nejde: nabídka není schválená, objednávka se neplatí převodem, nebo je stornovaná.',
+  zalohovaUz: 'Zálohová faktura k objednávce už existuje.',
+  zalohovaChyba: 'Zálohovou fakturu se nepodařilo vystavit. Důvod je v historii nabídky.',
 };
+
+/** Hlášky akcí z karty Navázané doklady: ukáže je ta karta (stránka na ni skočí), ne hlavička. */
+const KODY_NAVAZANE = new Set(['nizsi', 'nizsiPravo', 'zalohova', 'zalohovaUz', 'zalohovaChyba', 'faktura', 'fakturaBezEmailu', 'zalohovaOdeslana', 'zalohovaBezEmailu']);
 
 // Chyby schválení (?error=schvaleni-<kód>): ukáže je karta Rozhodnutí
 // zákazníka s otevřeným formulářem, ne hlavička stránky.
@@ -101,6 +109,9 @@ const ULOZENO = {
   odeslana: 'Nabídka odeslána zákazníkovi.',
   schvalena: 'Zákazník schválil, objednávka je vytvořená.',
   faktura: 'Nižší platba přijata, faktura je vystavená a odeslaná zákazníkovi.',
+  fakturaBezEmailu: 'Nižší platba přijata a faktura je vystavená, ale e-mail zákazníkovi neodešel. Důvod je v historii, fakturu pošlete z jejího detailu.',
+  zalohovaOdeslana: 'Zálohová faktura je vystavená a odeslaná zákazníkovi.',
+  zalohovaBezEmailu: 'Zálohová faktura je vystavená, ale e-mail zákazníkovi neodešel. Pošlete ji z detailu faktury.',
   zaznamenana: 'Schválení zapsáno. Fakturu vystavte ručně ve Vydaných fakturách.',
   poUzavreni: 'E-mail odešel, ale nabídka se mezitím uzavřela, stav zůstal. Podrobnosti jsou v historii.',
 };
@@ -180,6 +191,7 @@ export default async function vydaneNabidkyRoutes(fastify) {
     const odesilatel = smiAkci(n.stav, 'odeslat') ? await odesilatelNabidky(sql, n) : null;
     const prekazka = prekazkaOdeslani(n, data.polozky);
     const kodChyby = parametr(request.query.error);
+    const kodUlozeni = parametr(request.query.saved);
     const chybaSchvaleni = kodChyby.startsWith('schvaleni-') ? CHYBY_SCHVALENI[kodChyby.slice('schvaleni-'.length)] || null : null;
     // Karta Rozhodnutí zákazníka: formulář schválení podle e-shopu poptávky.
     const eshopRadek = n.shop_id ? { id: n.shop_id, active: n.eshop_aktivni } : null;
@@ -192,6 +204,7 @@ export default async function vydaneNabidkyRoutes(fastify) {
     } : null;
     const vysledky = parametr(request.query.vysledek).split(',').filter(k => VYSLEDKY_SCHVALENI[k]).slice(0, 3)
       .map(k => VYSLEDKY_SCHVALENI[k]);
+    const retez = await retezDokladu(sql, request.user, { nabidkaId: n.id }, { dnes });
 
     return reply.view('pages/accounting/nabidka.ejs', {
       pageTitle: `Nabídka ${n.cislo}`, currentPath: CESTA,
@@ -201,9 +214,11 @@ export default async function vydaneNabidkyRoutes(fastify) {
       lzeUpravit, smiAkci, odesilaSe: odesilaSe(n),
       zmenenaPoOdeslani: zmenaOdOdeslani(data.polozky, data.posledniOdeslani),
       odesilatel, prekazkaOdeslani: prekazka ? PREKAZKY_ODESLANI[prekazka] : null,
-      schvaleni, chybaSchvaleni, vysledkySchvaleni: vysledky, PLATBY_OBJEDNAVKY, PREKAZKY_SCHVALENI,
-      ulozeno: ULOZENO[request.query.saved] || null,
-      error: CHYBY[kodChyby] || null,
+      schvaleni, chybaSchvaleni, vysledkySchvaleni: vysledky, PLATBY_OBJEDNAVKY, PREKAZKY_SCHVALENI, retez,
+      ulozeno: KODY_NAVAZANE.has(kodUlozeni) ? null : ULOZENO[kodUlozeni] || null,
+      error: KODY_NAVAZANE.has(kodChyby) ? null : CHYBY[kodChyby] || null,
+      navazaneUlozeno: KODY_NAVAZANE.has(kodUlozeni) ? ULOZENO[kodUlozeni] : null,
+      navazaneChyba: KODY_NAVAZANE.has(kodChyby) ? CHYBY[kodChyby] : null,
       rezimUprav: lzeUpravit && rezimUprav(request.query),
     }, { layout: 'layouts/base.ejs' });
   });
@@ -345,7 +360,28 @@ export default async function vydaneNabidkyRoutes(fastify) {
     const [v] = await zpracujZaplaceneNabidky(sql, request.log, { orderId: n.shop_order_id, prijmoutNizsi: true, uzivatelId: request.user.id });
     if (v?.vysledek !== 'vystavena') return reply.redirect(adresa(id, 'error=nizsi') + '#navazane');
     request.log.info({ nabidka: id, orderId: n.shop_order_id, userId: request.user.id }, 'nižší platba přijata, faktura vystavena');
-    return reply.redirect(adresa(id, 'saved=faktura') + '#navazane');
+    return reply.redirect(adresa(id, `saved=${v.email === 'odeslan' ? 'faktura' : 'fakturaBezEmailu'}`) + '#navazane');
+  });
+
+  // ── Zálohová faktura z karty Navázané doklady ───────────────
+  // Když zálohovka po schválení nevznikla (chyba PDF, e-mailu), vystaví ji
+  // tu ten, kdo nabídku vyřizuje, a pošle zákazníkovi. Dnešní tlačítko pod
+  // objednávkou chce Přijaté objednávky a e-mail neposílá. Pod zámkem
+  // objednávky (vystavZalohovou), takže se nesrazí se schválením.
+  fastify.post('/ucetnictvi/vydane-nabidky/:id/zalohova', async (request, reply) => {
+    const id = request.params.id;
+    const [n] = await sql`
+      SELECT n.id, n.shop_order_id, o.order_number, o.email, o.payment_method, o.status
+        FROM nabidky n JOIN shop_orders o ON o.id = n.shop_order_id
+       WHERE n.id = ${id} AND n.stav = 'schvalena'`;
+    if (!n || n.payment_method !== 'Bankovní převod' || n.status === 'Stornována') {
+      return reply.redirect(adresa(id, 'error=zalohova') + '#navazane');
+    }
+    const v = await vystavZalohovou(sql, request.log, {
+      nabidkaId: n.id, orderId: n.shop_order_id, orderNumber: n.order_number, email: n.email, uzivatelId: request.user.id,
+    });
+    const kod = { ok: 'saved=zalohovaOdeslana', zalohovkaEmail: 'saved=zalohovaBezEmailu', uz: 'error=zalohovaUz' }[v] ?? 'error=zalohovaChyba';
+    return reply.redirect(adresa(id, kod) + '#navazane');
   });
 
   // ── Zákazník odmítl / Zrušit ─────────────────────────────────

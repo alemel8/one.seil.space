@@ -31,9 +31,9 @@ import {
   vidiVsechnyPoptavky, rozsahPoptavek, poptavkaViditelna, lideProPoptavky, jmenoVyrizujiciho,
 } from '../poptavky.js';
 import {
-  CESTA_NABIDEK, PREKAZKY_ZALOZENI, maNabidkuPostaru, nabidkyPoptavky, popisStavuNabidky, prekazkaZalozeni,
-  smiNabidky, zalozNabidku, zobrazenyStav,
+  CESTA_NABIDEK, PREKAZKY_ZALOZENI, maNabidkuPostaru, nabidkyPoptavky, prekazkaZalozeni, smiNabidky, zalozNabidku,
 } from '../nabidky.js';
+import { retezDokladu } from '../navazane-doklady.js';
 
 export const CESTA = '/ucetnictvi/poptavky';
 
@@ -356,11 +356,12 @@ export default async function poptavkyRoutes(fastify) {
 
     const smiCrm = request.user.can('crm.kontakty');
     const hledatKontakt = smiCrm ? parametr(request.query.hledatKontakt).slice(0, 100) : '';
-    const [lide, vsechny, nalezeneKontakty, nabidky] = await Promise.all([
+    const [lide, vsechny, nalezeneKontakty, nabidky, retez] = await Promise.all([
       lideKVyberu(p.vyrizuje),
       vsechnyEshopy(request.user),
       hledatKontakt.length >= 2 ? hledejKontakty(hledatKontakt) : [],
       nabidkyPoptavky(sql, p.id),
+      retezDokladu(sql, request.user, { poptavkaId: p.id }),
     ]);
     const eshop = vsechny.find(e => e.id === p.shop_id) ?? null;
     // Výběr e-shopu: kam smí uživatel poptávku přesunout, a ten její.
@@ -382,8 +383,8 @@ export default async function poptavkyRoutes(fastify) {
       error: CHYBY[request.query.error] || null,
       rezimUprav: rezimUprav(request.query),
       kartaHlasky: kartaHlasky(request.query),
-      // Nabídky k poptávce (karta Navázané doklady) a nabídka odeslaná postaru.
-      nabidky, CESTA_NABIDEK, popisStavuNabidky, zobrazenyStav,
+      // Nabídky k poptávce, řetěz dokladů (karta Navázané doklady) a nabídka odeslaná postaru.
+      nabidky, retez,
       ridiSeNabidkou: ridiSeNabidkou(p, nabidky),
       smiNabidky: smiNabidky(request.user),
       prekazkaNabidky: prekazkaZalozeni(p), PREKAZKY_ZALOZENI,

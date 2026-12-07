@@ -48,7 +48,6 @@
     <p style="margin-top:4px;font-size:13px;color:var(--text-muted);">
       <%= new Date(order.created_at).toLocaleString('cs-CZ') %>
       <% if (cisloFaktury) { %>&nbsp;·&nbsp;Faktura <%= cisloFaktury %><% } %>
-      <% if (zPoptavky) { %>&nbsp;·&nbsp;Z poptávky <a href="/ucetnictvi/poptavky/<%= encodeURIComponent(zPoptavky.id) %>" class="mono" style="color:var(--link);"><%= zPoptavky.cislo %></a><% } %>
     </p>
   </div>
 </div>
@@ -109,6 +108,16 @@
 
   <!-- ── Levý sloupec ───────────────────────────────────────── -->
   <div style="display:flex;flex-direction:column;gap:16px;">
+
+    <% if (locals.retez) { %>
+    <!-- Navázané doklady: objednávka z poptávky nebo nabídky (src/navazane-doklady.js) -->
+    <div class="card" id="navazane">
+      <div class="card-body">
+        <h2 style="font-size:13px;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:.05em;margin:0 0 16px;">Navázané doklady</h2>
+        <%- include('../../includes/navazane-doklady', { retez }) %>
+      </div>
+    </div>
+    <% } %>
 
     <!-- Položky -->
     <div class="card">
@@ -313,7 +322,7 @@
         <% if (isTransfer && proformaPaid && order.status !== 'Vyřízena' && !invoice) { %>
           <% if (locals.zNabidky) { %>
           <%# Objednávka z nabídky: faktura po zaplacení, src/nabidky-po-zaplaceni.js %>
-          <div class="hlaska hlaska-varovani" style="padding:10px 12px;font-size:12px;margin-bottom:0;" data-faktura-po-zaplaceni>💰 Zálohová faktura je uhrazena, ale konečná faktura zatím nevznikla. Důvod (třeba nižší platba) je na nabídce v kartě Navázané doklady.</div>
+          <div class="hlaska hlaska-varovani" style="padding:10px 12px;font-size:12px;margin-bottom:0;" data-faktura-po-zaplaceni>💰 Zálohová faktura je uhrazena, ale konečná faktura zatím nevznikla. Důvod (třeba nižší platba) je v kartě <a href="#navazane" style="color:inherit;">Navázané doklady</a>.</div>
           <% } else { %>
           <div class="hlaska hlaska-ok" style="padding:10px 12px;font-size:12px;margin-bottom:0;">💰 Zálohová faktura je uhrazena. Po přepnutí stavu objednávky na <strong>Vyřízena</strong> se automaticky vystaví a odešle běžná faktura.</div>
           <% } %>

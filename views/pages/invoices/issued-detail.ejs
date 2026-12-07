@@ -65,7 +65,7 @@
         <% if (invoice.paid_date) { %>
         <div><div style="color:var(--text-muted);font-size:12px;">Zaplaceno</div><div class="pole-uspech"><%= ceskeDatum(invoice.paid_date) %></div></div>
         <% } %>
-        <% if (invoice.order_id) { %>
+        <% if (invoice.order_id && !locals.retez) { %>
         <div><div style="color:var(--text-muted);font-size:12px;">Z objednávky</div><div><a href="/ucetnictvi/objednavky/<%= invoice.order_id %>" style="color:var(--link);">Zobrazit objednávku</a></div></div>
         <% } %>
         <% if (invoice.notes) { %>
@@ -73,6 +73,14 @@
         <% } %>
       </div>
     </div>
+
+    <% if (locals.retez) { %>
+    <!-- Navázané doklady: objednávka z poptávky nebo nabídky (src/navazane-doklady.js) -->
+    <div class="card" style="margin-bottom:20px;" id="navazane">
+      <div class="card-header"><strong>Navázané doklady</strong></div>
+      <div class="card-body"><%- include('../../includes/navazane-doklady', { retez }) %></div>
+    </div>
+    <% } %>
 
     <% if (order) { %>
     <!-- Platba a doprava z objednávky -->

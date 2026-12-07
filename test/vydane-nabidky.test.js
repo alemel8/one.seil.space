@@ -296,7 +296,7 @@ describe('vydané nabídky proti serveru', { skip: PRESKOCIT }, () => {
     pop.a.treti = n;
     // Detail poptávky: karta Navázané doklady vypíše všechny nabídky.
     const html = await (await u.R.req.get(`${POPTAVKY}/${pop.a.id}`)).text();
-    assert.ok(html.includes('data-nabidky-poptavky'));
+    assert.ok(html.includes('data-retez'));
     assert.ok(html.includes(`>${pop.a.nabidka.cislo}</a>`));
     assert.ok(html.includes(`>${n.cislo}</a>`));
     assert.ok(html.includes('data-kosik'), 'košík jen ke čtení v kartě Co poslal zákazník');

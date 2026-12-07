@@ -26,7 +26,8 @@ import {
   zalozPoptavku,
 } from '../src/poptavky.js';
 import { eshopLzeMenit, ridiSeNabidkou, JAZYKY } from '../src/routes/poptavky.js';
-import { CESTA_NABIDEK, PREKAZKY_ZALOZENI, popisStavuNabidky, zobrazenyStav } from '../src/nabidky.js';
+import { CESTA_NABIDEK, PREKAZKY_ZALOZENI } from '../src/nabidky.js';
+import { sestavRetez } from '../src/navazane-doklady.js';
 import { MEDIA_DIR, deleteAttachment } from '../src/attachments.js';
 import { sVzhledem } from '../src/eshop-vzhled.js';
 import { strankovani } from '../src/strankovani.js';
@@ -186,6 +187,15 @@ function poptavka(prepis = {}) {
 
 function detail({ poptavka: p = {}, nabidky = [], ...prepis } = {}) {
   const radek = poptavka(p);
+  const smiNabidky = prepis.smiNabidky ?? true;
+  // Karta Navázané doklady jako z routy (retezDokladu), jen bez databáze.
+  const order = radek.shop_order_id ? {
+    id: radek.shop_order_id, order_number: radek.objednavka_cislo, status: radek.objednavka_stav,
+    payment_method: 'Bankovní převod', total_price: 378, created_at: new Date('2026-12-03T10:00:00Z'),
+  } : null;
+  const retez = sestavRetez({ poptavka: radek, nabidky: [...nabidky].reverse(), order }, {
+    prava: { poptavka: true, nabidky: smiNabidky, objednavka: true, faktury: true }, kotva: { poptavkaId: radek.id },
+  });
   return vykresliStranku('accounting/poptavka', {
     poptavka: radek,
     polozky: [{ id: 1, poradi: 0, sku: 'MER-1', nazev: 'Příze <b>', pocet: 2, cena_za_kus: 189, poznamka: '' }],
@@ -198,8 +208,8 @@ function detail({ poptavka: p = {}, nabidky = [], ...prepis } = {}) {
     smiCrm: true, hledatKontakt: '', nalezeneKontakty: [],
     nelzeSmazat: radek.shop_order_id ? 'objednávka' : null, chybaSmazani: null, ulozeno: null, error: null,
     rezimUprav: false, kartaHlasky: null,
-    nabidky, CESTA_NABIDEK, popisStavuNabidky, zobrazenyStav, ridiSeNabidkou: ridiSeNabidkou(radek, nabidky),
-    smiNabidky: true, prekazkaNabidky: radek.shop_order_id ? 'objednavka' : null, PREKAZKY_ZALOZENI,
+    nabidky, retez, ridiSeNabidkou: ridiSeNabidkou(radek, nabidky),
+    smiNabidky, prekazkaNabidky: radek.shop_order_id ? 'objednavka' : null, PREKAZKY_ZALOZENI,
     nabidkaPostaru: Boolean(radek.nabidka_odeslana_at) && !nabidky.length,
     ...prepis,
   });
@@ -242,18 +252,20 @@ describe('šablona detailu', () => {
     assert.equal((html.match(/data-rezim="/g) || []).length, 1);
     assert.ok(!html.includes('id="formNabidka"'), 'formulář nabídky na poptávce zanikl');
     assert.ok(!html.includes('id="objednavka"'), 'karta Objednávka zanikla');
-    assert.ok(html.includes(`<a href="${CESTA_NABIDEK}/n2">Q26-0002</a>`));
+    assert.ok(html.includes(`<a href="${CESTA_NABIDEK}/n2" class="mono retez-cislo">Q26-0002</a>`));
+    assert.ok(html.includes('data-krok="poptavka" aria-current="true"'), 'poptávka je aktuální doklad karty');
     assert.match(html, /4[\s\u00a0]589 Kč/);
     assert.ok(html.includes('badge-info">Odeslaná<'));
     assert.ok(html.includes(`action="${CESTA}/pop1/vytvorit-nabidku"`), 'další nabídku jde vytvořit');
     // Košík ze webu jen ke čtení v kartě Co poslal zákazník, bez polí formuláře.
     assert.ok(html.includes('data-kosik'));
     assert.ok(!html.includes('name="polozka_0_nazev"'));
-    // Bez práva Vydané nabídky jen přehled bez odkazu a bez tlačítka.
+    // Bez práva Vydané nabídky jen druh a stav, bez čísla, odkazu a tlačítka.
     const bez = await detail({ smiNabidky: false, nabidky: [{ id: 'n2', cislo: 'Q26-0002', stav: 'odeslana', created_at: new Date(), soucet: 1 }] });
     assert.ok(!bez.includes('vytvorit-nabidku'));
     assert.ok(!bez.includes(`${CESTA_NABIDEK}/n2`));
-    assert.ok(bez.includes('Q26-0002'));
+    assert.ok(!bez.includes('Q26-0002'));
+    assert.match(bez, /Vydaná nabídka<\/span>\s*<span class="retez-hlavni">\s*<span class="badge badge-info">Odeslaná</);
   });
 
   test('schválená nabídka: lhůta se řídí nabídkou, pole Smazat nejpozději není', async () => {

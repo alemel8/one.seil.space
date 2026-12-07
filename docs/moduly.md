@@ -1088,6 +1088,26 @@ Na to navazuje:
 - **Připomínka platby** k zálohovce z nabídky píše „Jakmile platba dorazí,
   pustíme se do vaší zakázky.“ místo věty o přípravě k odeslání.
 
+**Navázané doklady** (`src/navazane-doklady.js`,
+`views/includes/navazane-doklady.ejs`): karta s řetězem Přijatá poptávka →
+Vydané nabídky → Přijatá objednávka → Zálohová faktura → Vydaná faktura na
+detailu poptávky, nabídky, objednávky a zálohovky či faktury. Řetěz se skládá
+z cizích klíčů (`nabidky.poptavka_id`, `nabidky.shop_order_id`, u objednávky
+postaru `poptavky.shop_order_id`, `accounting_invoices.order_id`) a je stejný
+z kteréhokoli článku; doklad stránky je zvýrazněný. Na objednávce a faktuře se
+dotaz pustí jen u objednávky, na kterou ukazuje nabídka nebo poptávka; běžná
+objednávka z webu kartu nemá a faktura si nechá odkaz „Z objednávky“. Chyba
+kartu jen skryje (log). Bez práva na druh dokladu (Přijaté poptávky a Vydané
+nabídky navíc jen v rozsahu poptávky, Přijaté objednávky, Vydané faktury) jen
+druh a stav, bez čísla, data, částky a odkazu. Za posledním dokladem je další
+krok s důvodem, proč ještě nejde (`DUVODY_KROKU`), a tlačítko jen pro toho, kdo
+má právo cílové routy: Vytvořit nabídku (mimo poptávku, tam je v hlavičce
+karty), Zákazník schválil… (skok na rozhodnutí), Vystavit zálohovou fakturu
+(`POST /ucetnictvi/vydane-nabidky/:id/zalohova`, když u převodu chybí; pod
+zámkem objednávky, s e-mailem zákazníkovi) a Přijmout nižší platbu (navíc
+Vydané faktury, důvod z historie nabídky jen s právem na nabídku). Ruční
+„Vystavit fakturu“ karta nenabízí.
+
 **Přílohy**: kategorie Předloha, Podklad, Ostatní, soubory s náhodnou částí jména;
 otevírají se jen přes `/doklady/priloha/:id`, a to s právem `ucetnictvi.poptavky`
 (jinak 403, i pro správce bez toho práva). Z API a z převzetí z Airtable se ukládají
@@ -1118,7 +1138,8 @@ S právem Přijaté poptávky vidí každý jen poptávky svých systémů a ty,
 (`rozsahPoptavek` v `src/poptavky.js`, alias `p`): seznam s dlaždicemi a typy,
 detail a každá akce s `:id` (mimo rozsah 404 „Poptávka nenalezena“ z hooku
 pluginu), hledání, záložka Přijaté poptávky v CRM, přílohy (`/doklady/priloha/:id`,
-také 404; bez práva Přijaté poptávky 403) a odkaz „Z poptávky“ na detailu objednávky. Ručně zapsat nebo přesunout
+také 404; bez práva Přijaté poptávky 403) a karta Navázané doklady (poptávku mimo rozsah ukáže jen
+druhem a stavem). Ručně zapsat nebo přesunout
 poptávku jde jen do svého systému nebo do SEIL. Kdo poptávku předá jinému nebo
 ji přesune mimo svůj rozsah, vrátí se po uložení na seznam s vysvětlením.
 

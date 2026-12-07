@@ -110,6 +110,13 @@ try {
     SELECT id, number, type, status, total_amount FROM accounting_invoices WHERE order_id = ANY(${orderIds})
   ` : [];
   const invoiceIds = invoices.map((i) => i.id);
+  // Schválené nabídky, ze kterých objednávky vznikly. Bez nich by po smazání
+  // objednávky zůstaly schválené nabídky bez objednávky, které vypadají jako
+  // schválení SEIL (faktura ručně). Řádky a historie odejdou kaskádou,
+  // poptávka zůstává.
+  const nabidky = orderIds.length ? await sql`
+    SELECT id, cislo FROM nabidky WHERE shop_order_id = ANY(${orderIds})
+  ` : [];
 
   console.log(`Objednávky (${orders.length}):`);
   for (const o of orders) {
@@ -118,6 +125,9 @@ try {
   console.log(`\nDoklady k nim (${invoices.length}):`);
   for (const i of invoices) {
     console.log(`   ${i.number.padEnd(16)} ${i.type.padEnd(9)} ${i.status}`);
+  }
+  if (nabidky.length) {
+    console.log(`\nSchválené nabídky k nim (${nabidky.length}, poptávky zůstávají): ${nabidky.map((n) => n.cislo).join(', ')}`);
   }
 
   /*
@@ -241,6 +251,7 @@ try {
       await tx`DELETE FROM accounting_invoices WHERE id = ANY(${invoiceIds})`;
     }
     if (orderIds.length) {
+      await tx`DELETE FROM nabidky          WHERE shop_order_id = ANY(${orderIds})`;
       await tx`DELETE FROM shop_order_items WHERE order_id = ANY(${orderIds})`;
       await tx`DELETE FROM shop_orders      WHERE id = ANY(${orderIds})`;
     }

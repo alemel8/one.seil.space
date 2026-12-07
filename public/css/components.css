@@ -1791,3 +1791,28 @@ html.vyber-zamceno body { overflow: hidden; }
 .vyber-panel-mobil .vyber-hledat { min-height: 44px; padding: 10px 12px; margin-bottom: 8px; }
 .vyber-panel-mobil .vyber-volba { padding: 12px 36px 12px 12px; }
 .vyber-panel-mobil .vyber-volba.vybrana::after { right: 12px; }
+
+/* Karta Navázané doklady (views/includes/navazane-doklady.ejs): řetěz
+   prodeje se svislou čarou, aktuální doklad zvýrazněný, chybějící krok čárkovaně. */
+.retez { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.retez-krok {
+  position: relative; display: grid; grid-template-columns: 150px minmax(0, 1fr) max-content;
+  gap: 4px 14px; align-items: center; padding: 8px 12px; font-size: 13.5px;
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+}
+.retez-krok + .retez-krok::before {
+  content: ''; position: absolute; left: 20px; top: -9px; height: 8px; border-left: 1px solid var(--border-strong);
+}
+.retez-druh { font-size: 12px; color: var(--text-muted); }
+.retez-hlavni { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.retez-cislo { font-weight: 600; }
+a.retez-cislo { color: var(--link); text-decoration: none; }
+a.retez-cislo:hover { text-decoration: underline; }
+.retez-aktualni { border-color: var(--link); box-shadow: inset 3px 0 0 var(--link); }
+.retez-chybi { border-style: dashed; grid-template-columns: 150px minmax(0, 1fr); }
+.retez-duvod { color: var(--text-secondary); line-height: 1.45; }
+.retez-akce { grid-column: 2; justify-self: start; margin: 0; }
+@media (max-width: 600px) {
+  .retez-krok, .retez-chybi { grid-template-columns: minmax(0, 1fr); }
+  .retez-akce { grid-column: 1; }
+}
