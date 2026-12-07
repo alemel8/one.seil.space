@@ -31,7 +31,8 @@ import {
   vidiVsechnyPoptavky, rozsahPoptavek, poptavkaViditelna, lideProPoptavky, jmenoVyrizujiciho,
 } from '../poptavky.js';
 import {
-  CESTA_NABIDEK, PREKAZKY_ZALOZENI, maNabidkuPostaru, nabidkyPoptavky, prekazkaZalozeni, smiNabidky, zalozNabidku,
+  CESTA_NABIDEK, PREKAZKY_ZALOZENI, maNabidkuPostaru, nabidkyPoptavky, odesilaSe, prekazkaZalozeni, smiNabidky,
+  zalozNabidku,
 } from '../nabidky.js';
 import { retezDokladu } from '../navazane-doklady.js';
 
@@ -96,6 +97,7 @@ const PROC_NELZE_SMAZAT = {
   objednavka: 'Z poptávky vznikla objednávka a poptávka se teď řídí jí. Smazat nejde.',
   nabidkaSchvalena: 'Zákazník schválil nabídku k této poptávce a poptávka se teď řídí jí. Smazat nejde.',
   nabidkaOdeslana: 'Poptávka má odeslanou nabídku. Nejdřív ji uzavřete: zrušte ji, nebo zapište, že ji zákazník odmítl.',
+  nabidkaOdesilaSe: 'Nabídka k poptávce se právě odesílá zákazníkovi. Zkuste to za chvíli.',
 };
 
 /**
@@ -107,6 +109,7 @@ export function prekazkaSmazani(p, nabidky = []) {
   if (p.shop_order_id) return 'objednavka';
   if (nabidky.some(n => n.stav === 'schvalena')) return 'nabidkaSchvalena';
   if (nabidky.some(n => n.stav === 'odeslana')) return 'nabidkaOdeslana';
+  if (nabidky.some(n => odesilaSe(n))) return 'nabidkaOdesilaSe';
   return null;
 }
 
@@ -134,7 +137,7 @@ function viceradkovy(hodnota) {
  */
 export function eshopLzeMenit(p, nabidky = []) {
   return !p.shop_order_id && (p.zdroj === 'rucne' || p.shop_id === null)
-    && !nabidky.some(n => n.stav === 'odeslana' || n.stav === 'schvalena');
+    && !nabidky.some(n => n.stav === 'odeslana' || n.stav === 'schvalena' || odesilaSe(n));
 }
 
 export default async function poptavkyRoutes(fastify) {
@@ -387,7 +390,7 @@ export default async function poptavkyRoutes(fastify) {
       nabidky, retez,
       ridiSeNabidkou: ridiSeNabidkou(p, nabidky),
       smiNabidky: smiNabidky(request.user),
-      prekazkaNabidky: prekazkaZalozeni(p), PREKAZKY_ZALOZENI,
+      prekazkaNabidky: prekazkaZalozeni(p, nabidky), PREKAZKY_ZALOZENI,
       nabidkaPostaru: maNabidkuPostaru(p, nabidky),
     }, { layout: 'layouts/base.ejs' });
   });
@@ -403,7 +406,7 @@ export default async function poptavkyRoutes(fastify) {
         FROM poptavky WHERE id = ${id}
     `;
     if (!puvodni) return reply.code(404).send('Poptávka nenalezena');
-    const nabidkyPred = await sql`SELECT stav FROM nabidky WHERE poptavka_id = ${id}`;
+    const nabidkyPred = await sql`SELECT stav, odesila_od FROM nabidky WHERE poptavka_id = ${id}`;
     const b = request.body || {};
     const chyba = (kod) => reply.redirect(adresa(id, `error=${kod}&upravit=1`));
 
@@ -497,7 +500,7 @@ export default async function poptavkyRoutes(fastify) {
         if (!ted) throw ZMIZELA;
         // Nabídky čte až pod zámkem poptávky: zápisy nabídek ho berou první taky
         // (zamkniNabidky v src/nabidky.js), takže se mezitím nezmění.
-        const nabidkyTed = await tx`SELECT stav FROM nabidky WHERE poptavka_id = ${id}`;
+        const nabidkyTed = await tx`SELECT stav, odesila_od FROM nabidky WHERE poptavka_id = ${id}`;
         const zapsat = { ...hodnoty };
         // Vyřizujícího zapíše jen ten, kdo ho ve formuláři změnil (chceZmenit výš),
         // a jen když se liší od uloženého; historie začíná u hodnoty, kterou přepíše.
@@ -508,8 +511,8 @@ export default async function poptavkyRoutes(fastify) {
         if (ridiSeNabidkou(ted, nabidkyTed)) {
           zapsat.shop_id = ted.shop_id;
           delete zapsat.smazat_po;
-        } else if (zapsat.shop_id !== ted.shop_id && nabidkyTed.some(n => n.stav === 'odeslana')) {
-          // Mezitím odešla nabídka: zákazník ji dostal za dosavadní e-shop.
+        } else if (zapsat.shop_id !== ted.shop_id && nabidkyTed.some(n => n.stav === 'odeslana' || odesilaSe(n))) {
+          // Mezitím odešla (nebo se právě odesílá) nabídka: zákazník ji dostal za dosavadní e-shop.
           throw ESHOP_NABIDKA;
         }
         await tx`
@@ -643,7 +646,7 @@ export default async function poptavkyRoutes(fastify) {
     const vysledek = await sql.begin(async tx => {
       const [p] = await tx`SELECT id, cislo, shop_id, shop_order_id FROM poptavky WHERE id = ${id} FOR UPDATE`;
       if (!p) return null;
-      const nabidky = await tx`SELECT id, stav FROM nabidky WHERE poptavka_id = ${id} ORDER BY id FOR UPDATE`;
+      const nabidky = await tx`SELECT id, stav, odesila_od FROM nabidky WHERE poptavka_id = ${id} ORDER BY id FOR UPDATE`;
       const prekazka = prekazkaSmazani(p, nabidky);
       if (prekazka) return { prekazka };
       const soubory = (await tx`SELECT path FROM attachments WHERE poptavka_id = ${id}`).map(x => x.path);

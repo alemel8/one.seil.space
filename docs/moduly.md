@@ -979,15 +979,29 @@ z formuláře) vrátí už uloženou poptávku, bez nového čísla, souborů a 
 |---|---|
 | `GET /ucetnictvi/poptavky` | Seznam (jen poptávky, které uživatel smí vidět): dlaždice Celkový přehled + e-shopy, záložky Nové / Rozpracované / Uzavřené / Ke smazání / Vše, filtr `q` (číslo, jméno, e-mail, telefon, firma, název), zdroj, `kontakt`, `firma`, stránkování |
 | `POST /ucetnictvi/poptavky/vytvorit` | Ruční založení (multipart, přílohy); povinné jméno nebo firma a e-mail nebo telefon; kanál jde do údajů |
-| `GET /ucetnictvi/poptavky/:id` | Detail: Zákazník (+ CRM), Co poslal zákazník, Nabídka, Objednávka, Interní, Přílohy, Historie |
+| `GET /ucetnictvi/poptavky/:id` | Detail: Zákazník (+ CRM), Co poslal zákazník (jen ke čtení), Navázané doklady, u nabídky odeslané postaru karta jen ke čtení, Interní, Přílohy, Historie |
 | `POST /ucetnictvi/poptavky/:id` | Tužka → Uložit: karty Zákazník (údaje zákazníka, typ, název, jazyk; zpráva jen u ručně zapsané) a Interní (stav, vyřizuje, zhotovitel, poznámka obsluhy, smazat nejpozději; e-shop jen u ručně zapsané nebo bez e-shopu, a to bez objednávky). Nový e-mail přiřadí poptávku ke kontaktu v CRM, když k němu kontakt existuje |
-| `POST /ucetnictvi/poptavky/:id/nabidka` | Řádky nabídky, platnost a text (vlastní karta s tužkou, řádky po indexu, DELETE + INSERT) |
-| `GET /ucetnictvi/poptavky/:id/nabidka/nahled` | Náhled přesně toho e-mailu, který odejde |
-| `POST /ucetnictvi/poptavky/:id/nabidka/odeslat` | Odeslání nabídky zákazníkovi |
-| `POST /ucetnictvi/poptavky/:id/objednavka` | Přijatá objednávka e-shopu z nabídky (právo `ucetnictvi.objednavky`) |
+| `POST /ucetnictvi/poptavky/:id/vytvorit-nabidku` | Vydaná nabídka z poptávky (navíc právo `ucetnictvi.vydane-nabidky`), pak 303 na nabídku v režimu úprav. Nejde u zrušené poptávky, poptávky s objednávkou a poptávky se schválenou nabídkou (SEIL: další by vedla k druhé ruční faktuře) |
+| `GET /ucetnictvi/poptavky/:id/nabidka/nahled` | Stará adresa: 302 na náhled nejnovější nabídky, jinak na poptávku |
+| `POST /ucetnictvi/poptavky/:id/nabidka` · `/nabidka/odeslat` · `/objednavka` | Staré adresy karet Nabídka a Objednávka: nic nezapíšou, 303 na poptávku s hláškou |
 | `POST /ucetnictvi/poptavky/:id/kontakt` | Přiřadit nebo odebrat existující kontakt CRM (právo `crm.kontakty`, výběr přes `vyber.js`) |
 | `POST /ucetnictvi/poptavky/:id/prilohy` · `/prilohy/:pid/smazat` | Nahrání a smazání přílohy |
-| `POST /ucetnictvi/poptavky/:id/smazat` | Smazání i se soubory; s napojenou objednávkou nejde a detail řekne proč |
+| `POST /ucetnictvi/poptavky/:id/smazat` | Smazání i se soubory; nejde s napojenou objednávkou, se schválenou nebo odeslanou nabídkou a s nabídkou, která se právě odesílá (zábor `odesila_od`); detail řekne proč |
+
+E-shop poptávky (jen u ručně zapsané nebo bez e-shopu) nejde změnit, když má
+nabídku odeslanou, schválenou nebo právě odesílanou: zákazník nabídku dostal
+za dosavadní e-shop.
+
+| Route (Vydané nabídky, `src/routes/vydane-nabidky.js`) | Popis |
+|---|---|
+| `GET /ucetnictvi/vydane-nabidky` | Seznam v rozsahu poptávek: dlaždice e-shopů, záložky Otevřené / Po platnosti / Schválené / Odmítnuté a zrušené / Vše, hledání (Q, POP, jméno, e-mail, číslice telefonu, firma, název), stránkování |
+| `GET /ucetnictvi/vydane-nabidky/:id` | Detail: Zákazník, Vyřízení, Položky, Text, Odeslání, Rozhodnutí zákazníka, Navázané doklady, Historie; `?upravit=1` tužka pro hlavičku i řádky. Mimo rozsah 404 |
+| `POST /ucetnictvi/vydane-nabidky/:id` | Uložení úprav (jen Rozpracovaná a Odeslaná, ne během odesílání) |
+| `GET /ucetnictvi/vydane-nabidky/:id/nahled` · `POST …/odeslat` | Náhled e-mailu a odeslání |
+| `POST /ucetnictvi/vydane-nabidky/:id/schvalit` | Zákazník schválil: objednávka a zálohovka, u SEIL a neaktivního e-shopu jen zaznamenání. Nejde, když zákazník k poptávce už schválil jinou nabídku |
+| `POST /ucetnictvi/vydane-nabidky/:id/odmitnout` · `…/zrusit` | Zákazník odmítl (s důvodem) / Zrušit nabídku |
+| `POST /ucetnictvi/vydane-nabidky/:id/zalohova` | Vystavit a poslat zálohovou fakturu, když u převodu chybí (pod zámkem objednávky) |
+| `POST /ucetnictvi/vydane-nabidky/:id/prijmout-nizsi` | Přijmout nižší platbu a vystavit fakturu (navíc právo Vydané faktury) |
 
 **Stavy** (`STAVY_POPTAVEK`, tóny v `src/stavy.js`): Nová, Domlouvá se, Nabídka
 odeslaná, Objednaná, [jen e-shop s výrobními kroky, tj. Dílna: Příze odeslaná,
@@ -1051,10 +1065,14 @@ bez `zaplaceno_at`, jejichž poslední zálohovka je Zaplacena, a u každé pod 
 objednávky (`podZamkemObjednavky`, týž jako vyřízení a ruční „Vystavit fakturu“)
 vše ověří znovu:
 
-- vydaná faktura už existuje (vystavil ji člověk): jen `zaplaceno_at` a událost;
+- objednávka je stornovaná: faktura nevznikne, obsluha dostane push (platbu
+  vrátit, nebo objednávku obnovit; obnovenou vezme další běh);
+- platná vydaná faktura už existuje (vystavil ji člověk): jen `zaplaceno_at`
+  a událost. Stornovaná faktura se nepočítá;
 - příchozí pohyby spárované k zálohovce v její měně (`pokrytiZalohove`) pokryjí
-  částku s rozdílem nejvýš 1 Kč, nebo zálohovka nemá žádný pohyb (ruční stav
-  Zaplacena = rozhodnutí obsluhy): `generateInvoiceForOrder` se zálohovkou,
+  částku s rozdílem nejvýš 1 Kč, nebo zálohovka nemá žádný spárovaný pohyb
+  (ruční stav Zaplacena = rozhodnutí obsluhy; omylem spárovaný odchozí pohyb se
+  počítá jako pohyb s nulovým příspěvkem): `generateInvoiceForOrder` se zálohovkou,
   DUZP i den úhrady = `paid_date` zálohovky, `zaplaceno_at` v téže transakci;
 - jinak nic: do historie nabídky jde, kolik přišlo a kolik chybí, a obsluha
   dostane push. Doplatek spárovaný později fakturu dokončí, „Přijmout nižší
@@ -1073,6 +1091,14 @@ bude datem plnění faktury). Chyba párování nezastaví: důvod jde do histor
 nabídky, jen když se změnil text, a obsluha dostane jeden push na objednávku
 a druh potíže (`notification_log`, `nabidka_po_zaplaceni`). Selže-li jen e-mail,
 faktura zůstane a jde poslat z detailu.
+
+**Zrušené párování** (`POST /ucetnictvi/banka/:id/zrusit-parovani`) u zálohovky
+objednávky z nabídky, která ještě nemá `zaplaceno_at`: když k zálohovce nezůstal
+spárovaný žádný pohyb, `poZruseniParovani` ji pod zámkem objednávky vrátí na
+Nezaplacena (bez dne úhrady a odkazu na pohyb) a zapíše událost. Jinak by ji
+automat bral jako ruční úhradu celé částky a vystavil fakturu bez peněz. Ostatní
+doklady zrušení párování nemění jako dřív; vystavenou fakturu nevrací (na to je
+dobropis).
 
 Na to navazuje:
 
@@ -1101,12 +1127,13 @@ kartu jen skryje (log). Bez práva na druh dokladu (Přijaté poptávky a Vydan�
 nabídky navíc jen v rozsahu poptávky, Přijaté objednávky, Vydané faktury) jen
 druh a stav, bez čísla, data, částky a odkazu. Za posledním dokladem je další
 krok s důvodem, proč ještě nejde (`DUVODY_KROKU`), a tlačítko jen pro toho, kdo
-má právo cílové routy: Vytvořit nabídku (mimo poptávku, tam je v hlavičce
-karty), Zákazník schválil… (skok na rozhodnutí), Vystavit zálohovou fakturu
+má právo cílové routy: Vytvořit nabídku (Přijaté poptávky i Vydané nabídky;
+mimo poptávku, tam je v hlavičce karty), Zákazník schválil… (skok na rozhodnutí), Vystavit zálohovou fakturu
 (`POST /ucetnictvi/vydane-nabidky/:id/zalohova`, když u převodu chybí; pod
 zámkem objednávky, s e-mailem zákazníkovi) a Přijmout nižší platbu (navíc
 Vydané faktury, důvod z historie nabídky jen s právem na nabídku). Ruční
-„Vystavit fakturu“ karta nenabízí.
+„Vystavit fakturu“ karta nenabízí. Stornovaná vydaná faktura se v řetězu
+ukáže, ale další krok pak chce novou fakturu.
 
 **Přílohy**: kategorie Předloha, Podklad, Ostatní, soubory s náhodnou částí jména;
 otevírají se jen přes `/doklady/priloha/:id`, a to s právem `ucetnictvi.poptavky`

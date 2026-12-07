@@ -90,6 +90,8 @@ describe('navázané doklady bez databáze', () => {
     assert.deepEqual([jinde.akce.klic, jinde.akce.metoda, jinde.akce.url], ['vytvorit-nabidku', 'post', '/ucetnictvi/poptavky/pop1/vytvorit-nabidku']);
     assert.equal(retez(data, { kotva: { poptavkaId: 'pop1' } }).dalsi.akce, null);
     assert.equal(retez(data, { prava: { ...VSE, nabidky: false }, kotva: {} }).dalsi.akce, null);
+    // POST jde přes plugin poptávek: bez práva Přijaté poptávky by skončil 403.
+    assert.equal(retez(data, { prava: { ...VSE, poptavka: false }, kotva: {} }).dalsi.akce, null);
     // Odmítnutá nabídka poptávku neuzavře, další jde vytvořit.
     const po = retez({ ...data, nabidky: [nabidka({ stav: 'odmitnuta', shop_order_id: null })] }, { kotva: {} }).dalsi;
     assert.equal(po.duvod, DUVODY_KROKU.zadnaOtevrena);
@@ -154,6 +156,10 @@ describe('navázané doklady bez databáze', () => {
     assert.equal(retez({ order: { ...OBJEDNAVKA, payment_method: 'Dobírka' }, faktury: [] }).dalsi.duvod, DUVODY_KROKU.dobirka);
     assert.equal(retez({ order: { ...OBJEDNAVKA, payment_method: 'Platba kartou' }, faktury: [] }).dalsi.duvod, DUVODY_KROKU.priVyrizeni);
     assert.equal(retez({ order: { ...OBJEDNAVKA, status: 'Stornována' }, faktury: [] }).dalsi.duvod, DUVODY_KROKU.objednavkaStornovana);
+    // Stornovaná faktura není platná faktura: řetěz chce novou.
+    const storno = retez({ faktury: [zalohova({ status: 'Zaplacena' }), { ...FAKTURA, status: 'Storno' }] }).dalsi;
+    assert.deepEqual([storno.krok, storno.duvod], ['faktura', DUVODY_KROKU.fakturaStorno]);
+    assert.equal(retez({ faktury: [zalohova({ status: 'Zaplacena' }), { ...FAKTURA, status: 'Storno' }, FAKTURA] }).dalsi, null);
   });
 
   test('šablona: odkazy, aktuální doklad bez odkazu na sebe, omezený doklad jen se stavem, tlačítko s potvrzením', async () => {

@@ -114,7 +114,10 @@ test('překážky založení a nabídka postaru', () => {
   assert.equal(prekazkaZalozeni({ stav: 'nova', shop_order_id: null }), null);
   assert.equal(prekazkaZalozeni({ stav: 'zrusena', shop_order_id: null }), 'zrusena');
   assert.equal(prekazkaZalozeni({ stav: 'objednana', shop_order_id: 'o1' }), 'objednavka');
-  for (const kod of ['zrusena', 'objednavka']) assert.ok(PREKAZKY_ZALOZENI[kod]);
+  // Schválená nabídka bez e-shopu (SEIL) objednávku nemá; další nabídka by vedla k druhé faktuře.
+  assert.equal(prekazkaZalozeni({ stav: 'objednana', shop_order_id: null }, [{ stav: 'schvalena' }]), 'schvalena');
+  assert.equal(prekazkaZalozeni({ stav: 'nova', shop_order_id: null }, [{ stav: 'odmitnuta' }, { stav: 'zrusena' }]), null);
+  for (const kod of ['zrusena', 'objednavka', 'schvalena']) assert.ok(PREKAZKY_ZALOZENI[kod]);
   assert.equal(maNabidkuPostaru({ nabidka_odeslana_at: new Date() }, []), true);
   assert.equal(maNabidkuPostaru({ nabidka_odeslana_at: new Date() }, [{ id: 'n1' }]), false, 'po založení nové nabídky karta postaru zmizí');
   assert.equal(maNabidkuPostaru({ nabidka_odeslana_at: null }, []), false);
@@ -127,6 +130,10 @@ test('poptávka a její nabídky: smazání, lhůta a změna e-shopu', () => {
   assert.equal(prekazkaSmazani(p, [{ stav: 'odeslana' }]), 'nabidkaOdeslana');
   assert.equal(prekazkaSmazani(p, [{ stav: 'odeslana' }, { stav: 'schvalena' }]), 'nabidkaSchvalena');
   assert.equal(prekazkaSmazani({ ...p, shop_order_id: 'o1' }, []), 'objednavka');
+  // Rozpracovaná nabídka, která se právě odesílá: e-mail možná už odešel.
+  const odesila = { stav: 'rozpracovana', odesila_od: new Date() };
+  assert.equal(prekazkaSmazani(p, [odesila]), 'nabidkaOdesilaSe');
+  assert.equal(prekazkaSmazani(p, [{ stav: 'rozpracovana', odesila_od: new Date(Date.now() - 2 * 60_000) }]), null, 'opuštěný zábor nebrání');
 
   assert.equal(ridiSeNabidkou(p, [{ stav: 'odeslana' }]), false);
   assert.equal(ridiSeNabidkou(p, [{ stav: 'schvalena' }]), true, 'schválená SEIL nabídka zruší lhůtu jako objednávka');
@@ -136,6 +143,7 @@ test('poptávka a její nabídky: smazání, lhůta a změna e-shopu', () => {
   assert.equal(eshopLzeMenit(p, [{ stav: 'rozpracovana' }]), true, 'rozpracovaná jde s poptávkou');
   assert.equal(eshopLzeMenit(p, [{ stav: 'odeslana' }]), false);
   assert.equal(eshopLzeMenit(p, [{ stav: 'schvalena' }]), false);
+  assert.equal(eshopLzeMenit(p, [odesila]), false, 'během odesílání e-shop nejde změnit');
   assert.equal(eshopLzeMenit({ zdroj: 'eshop', shop_id: 2, shop_order_id: null }), false);
   assert.equal(eshopLzeMenit({ zdroj: 'formular', shop_id: null, shop_order_id: null }), true);
   assert.equal(eshopLzeMenit({ zdroj: 'rucne', shop_id: 2, shop_order_id: 'o1' }), false);

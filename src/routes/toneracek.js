@@ -74,7 +74,7 @@ const VYSLEDKY_PREVODU = Object.freeze({
   __proto__: null,
   ok: ['ok', 'Objednávka vytvořena ze schválené nabídky.'],
   crm: ['varovani', 'Objednávka je vytvořená, ale zápis zákazníka do CRM se nepovedl. Kontakt přiřaďte ručně.'],
-  zalohovka: ['chyba', 'Objednávka je vytvořená, ale zálohovou fakturu se nepodařilo vystavit. Vystavte ji tlačítkem v kartě Faktura.'],
+  zalohovka: ['chyba', 'Objednávka je vytvořená, ale zálohovou fakturu se nepodařilo vystavit. Vystavte ji tlačítkem v kartě Navázané doklady, odejde i zákazníkovi.'],
   zalohovkaEmail: ['varovani', 'Zálohová faktura je vystavená, ale e-mail zákazníkovi neodešel. Pošlete ji z detailu faktury.'],
 });
 

@@ -328,7 +328,10 @@
           <% } %>
         <% } %>
 
-        <% if (isTransfer && !proforma && !invoice) { %>
+        <% if (isTransfer && !proforma && !invoice && locals.zNabidky) { %>
+          <%# Objednávka z nabídky: zálohovku vystaví (a pošle zákazníkovi) tlačítko v kartě Navázané doklady. %>
+          <p style="font-size:12px;color:var(--text-muted);margin-bottom:0;">Zálohová faktura ještě nebyla vystavena. Vystavte ji v kartě <a href="#navazane" style="color:var(--link);">Navázané doklady</a>, odejde i zákazníkovi.</p>
+        <% } else if (isTransfer && !proforma && !invoice) { %>
           <!-- Normálně se vystaví automaticky hned při vzniku objednávky – pokud chybí, šlo o chybu (např. PDF/e-mail) -->
           <p style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">Zálohová faktura ještě nebyla vystavena.</p>
           <form method="post" action="/ucetnictvi/objednavky/<%= order.id %>/generovat-zalohovou-fakturu">

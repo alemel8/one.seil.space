@@ -122,17 +122,21 @@ export async function odesliFakturuZakaznikovi(sql, order, invoice, { predmet = 
 
 /**
  * Kolik ze zálohovky pokryly platby: součet příchozích pohybů spárovaných
- * k ní v její měně (pohyb v jiné měně se nepočítá). Doplatek spárovaný ručně
- * se tak započítá. Zálohovka Zaplacena bez jediného pohybu (ruční stav) je
- * rozhodnutí obsluhy a bere se jako celá částka. Rozdíl do 1 Kč je pokrytý.
+ * k ní v její měně (pohyb v jiné měně ani odchozí pohyb se nepočítá).
+ * Doplatek spárovaný ručně se tak započítá. Zálohovka Zaplacena bez jediného
+ * spárovaného pohybu (ruční stav) je rozhodnutí obsluhy a bere se jako celá
+ * částka; omylem spárovaný odchozí pohyb to není (počítá se do pohybů, ne do
+ * součtu). Zrušené párování zálohovku vrací na Nezaplacena
+ * (poZruseniParovani v src/nabidky-po-zaplaceni.js). Rozdíl do 1 Kč (1 jednotky
+ * měny) je pokrytý.
  */
 export async function pokrytiZalohove(sql, proforma) {
   const mena = proforma.currency || 'CZK';
   const [r] = await sql`
     SELECT COUNT(*)::int AS pohybu,
-           COALESCE(SUM(amount) FILTER (WHERE currency = ${mena}), 0) AS zaplaceno
+           COALESCE(SUM(amount) FILTER (WHERE type = 'credit' AND currency = ${mena}), 0) AS zaplaceno
       FROM accounting_bank_transactions
-     WHERE matched_invoice_id = ${proforma.id} AND type = 'credit'
+     WHERE matched_invoice_id = ${proforma.id}
   `;
   const castka = Number(proforma.total_amount);
   if (!r.pohybu) return { pokryto: true, zaplaceno: castka, castka, bezPohybu: true };
@@ -152,6 +156,8 @@ const kc = (n) => `${Number(n || 0).toLocaleString('cs-CZ')} Kč`;
  *   jen se zapsalo zaplaceno_at;
  * - `{ vysledek: 'nizsi', zaplaceno, castka }`: platby nepokryly zálohovku,
  *   faktura nevznikla (přijmout nižší platbu jde s `prijmoutNizsi`);
+ * - `{ vysledek: 'stornovana', proforma }`: objednávka je stornovaná,
+ *   faktura nevznikne;
  * - `{ vysledek: 'nezaplaceno' | 'hotovo' | 'neni' }`: není co dělat.
  *
  * Pod zámkem objednávky (týž jako vyřízení a ruční „Vystavit fakturu“) se
@@ -175,8 +181,13 @@ export async function vystavFakturuPoZaplaceni(sql, log, {
        WHERE order_id = ${orderId} AND type = 'proforma' AND status <> 'Storno'
        ORDER BY created_at DESC, id DESC LIMIT 1`;
     if (!proforma || proforma.status !== 'Zaplacena') return { vysledek: 'nezaplaceno', nabidka: n, order };
+    // Stornovaná objednávka daňový doklad nedostane, i když zákazník zaplatil:
+    // obsluha platbu vrátí, nebo objednávku obnoví (pak ji vezme další běh).
+    if (order.status === 'Stornována') return { vysledek: 'stornovana', nabidka: n, order, proforma };
 
-    const [existujici] = await tx`SELECT * FROM accounting_invoices WHERE order_id = ${orderId} AND type = 'issued' LIMIT 1`;
+    // Stornovaná faktura se nepočítá: platná faktura k objednávce není.
+    const [existujici] = await tx`
+      SELECT * FROM accounting_invoices WHERE order_id = ${orderId} AND type = 'issued' AND status <> 'Storno' LIMIT 1`;
     if (existujici) {
       await tx`UPDATE nabidky SET zaplaceno_at = NOW() WHERE id = ${n.id}`;
       await zapisUdalostNabidky(tx, n.id, 'platba',

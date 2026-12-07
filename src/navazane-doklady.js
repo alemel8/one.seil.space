@@ -52,6 +52,7 @@ export const DUVODY_KROKU = Object.freeze({
   nizsiBezPrava: 'Platby nepokryly celou zálohovou fakturu, konečná faktura nevznikla. Doplatek nebo přijetí nižší platby vyřeší ten, kdo má přístup k Vydaným fakturám.',
   chybaBezPrava: 'Konečná faktura po zaplacení zatím nevznikla. Důvod vidí ten, kdo má přístup k Vydaným fakturám.',
   fakturaSmazana: 'Konečná faktura po zaplacení byla smazána a sama znovu nevznikne. Vystaví ji až vyřízení objednávky.',
+  fakturaStorno: 'Konečná faktura je stornovaná a nová sama nevznikne. Vystavte ji ve Vydaných fakturách.',
   priVyrizeni: 'Faktura vznikne při vyřízení objednávky.',
   dobirka: 'Dobírka: faktura vznikne při vyřízení objednávky.',
 });
@@ -219,12 +220,13 @@ function dalsiKrok({ p, nabidky, order, vydane, posledniZalohova, problem, prava
     if (p.stav === 'zrusena') return krok('nabidka', DUVODY_KROKU.poptavkaZrusena);
     // Na poptávce je „Vytvořit nabídku“ v hlavičce karty, jinde tlačítkem kroku.
     return krok('nabidka', nabidky.length ? DUVODY_KROKU.zadnaOtevrena : DUVODY_KROKU.bezNabidky,
-      prava.nabidky && !naPoptavce
+      prava.poptavka && prava.nabidky && !naPoptavce
         ? { klic: 'vytvorit-nabidku', text: 'Vytvořit nabídku', metoda: 'post', url: `/ucetnictvi/poptavky/${encodeURIComponent(p.id)}/vytvorit-nabidku` }
         : null);
   }
 
-  if (vydane.length) return null;
+  if (vydane.some(f => f.status !== 'Storno')) return null;
+  if (vydane.length) return krok('faktura', DUVODY_KROKU.fakturaStorno);
   if (order.status === 'Stornována') return krok('faktura', DUVODY_KROKU.objednavkaStornovana);
   if (order.payment_method === 'Dobírka') return krok('faktura', DUVODY_KROKU.dobirka);
   if (order.payment_method !== 'Bankovní převod') return krok('faktura', DUVODY_KROKU.priVyrizeni);

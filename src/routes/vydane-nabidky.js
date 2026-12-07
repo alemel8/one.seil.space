@@ -197,7 +197,8 @@ export default async function vydaneNabidkyRoutes(fastify) {
     const eshopRadek = n.shop_id ? { id: n.shop_id, active: n.eshop_aktivni } : null;
     const schvaleni = smiAkci(n.stav, 'schvalit') ? {
       rezim: rezimSchvaleni(eshopRadek),
-      prekazka: await prekazkaSchvaleni(n, { shop_order_id: n.poptavka_objednavka_id }, data.polozky, eshopRadek),
+      prekazka: await prekazkaSchvaleni(n, { shop_order_id: n.poptavka_objednavka_id }, data.polozky, eshopRadek,
+        await sql`SELECT id, stav FROM nabidky WHERE poptavka_id = ${n.poptavka_id}`),
       upozorneni: upozorneniSchvaleni(n, data.polozky, data.posledniOdeslani, dnes),
       udaje: vychoziUdajeObjednavky(n),
       otevrit: Boolean(chybaSchvaleni),

@@ -21,7 +21,7 @@ import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
 import { vykresliStranku } from './pomocnici/render.js';
 import {
-  PLATBY_OBJEDNAVKY, PREKAZKY_SCHVALENI, rezimSchvaleni, schvalitNabidku, udajeObjednavkyZFormulare,
+  PLATBY_OBJEDNAVKY, PREKAZKY_SCHVALENI, prekazkaSchvaleni, rezimSchvaleni, schvalitNabidku, udajeObjednavkyZFormulare,
   upozorneniSchvaleni, vychoziUdajeObjednavky, vystavZalohovou, zaznamenatSchvaleni,
 } from '../src/nabidky-objednavka.js';
 import { odeslatNabidku } from '../src/nabidky-odeslani.js';
@@ -75,6 +75,14 @@ describe('údaje objednávky z formuláře', () => {
     assert.equal(rezimSchvaleni({ id: 1, active: true }), 'objednavka');
     assert.equal(rezimSchvaleni({ id: 1, active: false }), 'zaznamenat');
     assert.equal(rezimSchvaleni(null), 'zaznamenat');
+  });
+
+  test('jiná schválená nabídka téže poptávky schválení zastaví (druhá ruční faktura)', async () => {
+    const n = { id: 'n2', stav: 'rozpracovana', odesila_od: null };
+    const p = { shop_order_id: null };
+    assert.equal(await prekazkaSchvaleni(n, p, [], null, [{ id: 'n1', stav: 'schvalena' }, n]), 'schvalena');
+    assert.equal(await prekazkaSchvaleni(n, p, [], null, [{ id: 'n1', stav: 'zrusena' }, n]), null);
+    assert.ok(PREKAZKY_SCHVALENI.schvalena);
   });
 
   test('upozornění: neodeslaná, po platnosti, změna od odeslání', () => {
@@ -333,6 +341,8 @@ describe('schválení nabídky', { skip: PRESKOCIT }, () => {
     assert.equal(p.smazat_po, null);
     assert.equal(p.shop_order_id, null);
     assert.ok((await udalostiNabidky(n.id)).some((x) => x.text.includes('fakturu je potřeba vystavit ručně')));
+    // Schválená nabídka SEIL objednávku nemá: další nabídka k poptávce by vedla k druhé faktuře.
+    assert.deepEqual(await zalozNabidku(sql, seil.p.id), { chyba: 'schvalena' });
 
     const neakt = await zaloz({ shopId: neaktivni.id });
     assert.deepEqual(await zaznamenatSchvaleni(sql, neakt.n.id, { log }), { ok: true });

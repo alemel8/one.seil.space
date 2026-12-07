@@ -25,7 +25,7 @@
 
 import { sendPushToAll } from './push.js';
 import { zapisUdalostNabidky } from './nabidky.js';
-import { vystavFakturuPoZaplaceni } from './vyrizeni-objednavky.js';
+import { podZamkemObjednavky, vystavFakturuPoZaplaceni } from './vyrizeni-objednavky.js';
 
 const kc = (n) => `${Number(n || 0).toLocaleString('cs-CZ')} Kč`;
 
@@ -104,6 +104,11 @@ export async function zpracujZaplaceneNabidky(sql, log, {
           ...zaklad, orderNumber, druh: 'nizsi',
           text: `Platby pokryly ${kc(v.zaplaceno)} z ${kc(v.castka)} zálohové faktury ${v.proforma.number}. Faktura nevznikla a objednávka nejde do skladu: spárujte doplatek, nebo přijměte nižší platbu.`,
         });
+      } else if (v.vysledek === 'stornovana') {
+        await ohlasProblem(sql, log, notify, {
+          ...zaklad, orderNumber, druh: 'storno',
+          text: `Objednávka #${orderNumber} je stornovaná, ale zálohová faktura ${v.proforma.number} je zaplacená. Konečná faktura se nevystaví: platbu zákazníkovi vraťte, nebo objednávku obnovte.`,
+        });
       } else if (v.vysledek === 'vystavena' && v.email === 'chyba') {
         await ohlasProblem(sql, log, notify, { ...zaklad, orderNumber, druh: 'email', text: `${v.chyba}. Pošlete ji z detailu faktury.` });
       } else if (v.vysledek === 'vystavena' && v.email === 'bez-adresy') {
@@ -123,6 +128,43 @@ export async function zpracujZaplaceneNabidky(sql, log, {
     }
   }
   return vysledky;
+}
+
+/**
+ * Zrušené párování pohybu se zálohovkou objednávky z nabídky, která ještě
+ * nemá konečnou fakturu: když k zálohovce nezůstal spárovaný žádný pohyb,
+ * vrátí ji na Nezaplacena. Jinak by ji automat bral jako ruční úhradu celé
+ * částky (pokrytiZalohove) a vystavil fakturu, kterou nikdo nezaplatil.
+ * Ostatních dokladů se netýká, zrušení párování u nich stav nemění. Pod
+ * zámkem objednávky, takže se nepotká s vystavováním faktury. Vrací true,
+ * když zálohovku vrátil; chyba jde jen do logu.
+ */
+export async function poZruseniParovani(sql, log, invoiceId, { uzivatelId = null } = {}) {
+  try {
+    const [z] = await sql`
+      SELECT i.id, i.number, i.order_id, n.id AS nabidka_id
+        FROM accounting_invoices i JOIN nabidky n ON n.shop_order_id = i.order_id
+       WHERE i.id = ${invoiceId} AND i.type = 'proforma' AND i.status = 'Zaplacena'
+         AND n.stav = 'schvalena' AND n.zaplaceno_at IS NULL`;
+    if (!z) return false;
+    return await podZamkemObjednavky(sql, z.order_id, async (tx) => {
+      const [n] = await tx`SELECT zaplaceno_at FROM nabidky WHERE id = ${z.nabidka_id}`;
+      if (!n || n.zaplaceno_at) return false;
+      const [zbyva] = await tx`SELECT 1 FROM accounting_bank_transactions WHERE matched_invoice_id = ${z.id} LIMIT 1`;
+      if (zbyva) return false;
+      const zmena = await tx`
+        UPDATE accounting_invoices SET status = 'Nezaplacena', paid_date = NULL, bank_transaction_id = NULL, modified_at = NOW()
+         WHERE id = ${z.id} AND status = 'Zaplacena'`;
+      if (!zmena.count) return false;
+      await zapisUdalostNabidky(tx, z.nabidka_id, 'platba',
+        `Párování platby se zálohovou fakturou ${z.number} bylo zrušeno a jiná platba k ní spárovaná není: zálohová faktura je zase nezaplacená.`,
+        { proformaId: z.id, zrusenoParovani: true }, uzivatelId);
+      return true;
+    });
+  } catch (err) {
+    log?.error?.({ err, invoiceId }, 'Zálohovku po zrušení párování se nepodařilo vrátit na nezaplacenou');
+    return false;
+  }
 }
 
 /**

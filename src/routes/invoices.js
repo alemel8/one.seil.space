@@ -1002,10 +1002,13 @@ export default async function invoicesRoutes(fastify) {
     const [order] = await sql`SELECT * FROM shop_orders WHERE id = ${request.params.id}`;
     if (!order) return reply.code(404).send('Objednávka nenalezena');
 
-    const [existing] = await sql`SELECT id FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'proforma' LIMIT 1`;
-    if (existing) return reply.redirect(`/ucetnictvi/objednavky/${order.id}`);
-
-    await generateProformaForOrder(sql, order);
+    // Pod zámkem objednávky jako zálohovka ze schválené nabídky
+    // (vystavZalohovou), ať dvě tlačítka nevystaví dvě zálohovky.
+    const { podZamkemObjednavky } = await import('../vyrizeni-objednavky.js');
+    await podZamkemObjednavky(sql, order.id, async () => {
+      const [existing] = await sql`SELECT id FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'proforma' LIMIT 1`;
+      if (!existing) await generateProformaForOrder(sql, order);
+    });
     return reply.redirect(`/ucetnictvi/objednavky/${order.id}`);
   });
 

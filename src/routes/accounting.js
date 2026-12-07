@@ -245,6 +245,12 @@ export default async function accountingRoutes(fastify) {
       SET matched_invoice_id = NULL, matched_receipt_id = NULL, matched_at = NULL, matched_by = NULL
       WHERE id = ${request.params.id}
     `;
+    // Zálohovka objednávky z nabídky bez spárované platby se vrací na
+    // Nezaplacena, jinak by z ní automat vystavil fakturu jako z ruční úhrady.
+    if (tx?.matched_invoice_id) {
+      const { poZruseniParovani } = await import('../nabidky-po-zaplaceni.js');
+      await poZruseniParovani(sql, request.log, tx.matched_invoice_id, { uzivatelId: request.user.id });
+    }
     return reply.redirect(bezpecnyNavrat(request.body?.redirect_to, '/ucetnictvi/banka'));
   });
 

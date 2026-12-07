@@ -46,6 +46,7 @@ export const PREKAZKY_SCHVALENI = Object.freeze({
   stav: 'Nabídka je uzavřená (schválená, odmítnutá nebo zrušená).',
   odesilaSe: 'Nabídka se právě odesílá, zkuste to za chvíli.',
   objednavka: 'K poptávce už objednávka vznikla.',
+  schvalena: 'Zákazník už k poptávce schválil jinou nabídku.',
   radky: 'Nabídka nemá žádný řádek. Objednávka vzniká z řádků nabídky.',
   identita: 'E-shop nemá vyplněnou identitu e-mailů (Nastavení → Eshopy), bez ní nejde vystavit zálohová faktura ani faktura.',
   rezim: 'U nabídky se teď schvaluje jinak (e-shop se mezitím změnil). Načtěte stránku znovu.',
@@ -82,11 +83,16 @@ export function upozorneniSchvaleni(n, polozky, posledniOdeslani, dnes = prazske
   };
 }
 
-/** Překážka schválení, nebo null. Identitu e-shopu ověřuje jako POST /api/eshop/orders. */
-export async function prekazkaSchvaleni(n, p, polozky, eshop) {
+/**
+ * Překážka schválení, nebo null. Identitu e-shopu ověřuje jako POST
+ * /api/eshop/orders. `nabidky` jsou všechny nabídky poptávky (id, stav):
+ * schválená nabídka bez e-shopu objednávku nemá, druhá by vedla k druhé faktuře.
+ */
+export async function prekazkaSchvaleni(n, p, polozky, eshop, nabidky = []) {
   if (!smiAkci(n.stav, 'schvalit')) return 'stav';
   if (odesilaSe(n)) return 'odesilaSe';
   if (p.shop_order_id) return 'objednavka';
+  if (nabidky.some(x => x.stav === 'schvalena' && x.id !== n.id)) return 'schvalena';
   if (rezimSchvaleni(eshop) === 'zaznamenat') return null;
   if (!polozky?.length) return 'radky';
   try {
@@ -187,7 +193,7 @@ async function kontrolaPodZamkem(tx, zamceno, { potvrzeno, rezim }) {
   const polozky = await tx`
     SELECT sku, nazev, pocet, cena_za_kus, poznamka FROM nabidky_polozky WHERE nabidka_id = ${n.id} ORDER BY poradi, id
   `;
-  const prekazka = await prekazkaSchvaleni(n, p, polozky, eshop);
+  const prekazka = await prekazkaSchvaleni(n, p, polozky, eshop, zamceno.nabidky);
   if (prekazka) return prekazka === 'objednavka' ? { chyba: prekazka, orderId: p.shop_order_id } : { chyba: prekazka };
   if (rezimSchvaleni(eshop) !== rezim) return { chyba: 'rezim' };
   const [posledni] = await tx`

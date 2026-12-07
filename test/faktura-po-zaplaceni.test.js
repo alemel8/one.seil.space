@@ -22,7 +22,7 @@ import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
 import { pripominkaPlatby } from '../src/email.js';
 import { schvalitNabidku, udajeObjednavkyZFormulare } from '../src/nabidky-objednavka.js';
-import { zpracujZaplaceneNabidky } from '../src/nabidky-po-zaplaceni.js';
+import { poZruseniParovani, zpracujZaplaceneNabidky } from '../src/nabidky-po-zaplaceni.js';
 import { zalozNabidku } from '../src/nabidky.js';
 import { zalozPoptavku } from '../src/poptavky.js';
 import { stahniZFio } from '../src/fio-banka.js';
@@ -275,6 +275,67 @@ describe('faktura po zaplacení zálohovky', { skip: PRESKOCIT }, () => {
     assert.equal(stav.sklad_stav, 'ceka');
   });
 
+  test('zrušené párování: bez jiné platby zálohovka zase nezaplacená a faktura sama nevznikne', async () => {
+    const { n, orderId, proforma } = await schvalena('zruseni');
+    const prvni = await zaplat(proforma, 4000);
+    const druhy = await zaplat(proforma, 589);
+    // Jedno ze dvou párování zrušené: zbývá spárovaná platba, stav se nemění.
+    await sql`UPDATE accounting_bank_transactions SET matched_invoice_id = NULL WHERE id = ${druhy}`;
+    assert.equal(await poZruseniParovani(sql, log, proforma.id), false);
+    assert.equal((await sql`SELECT status FROM accounting_invoices WHERE id = ${proforma.id}`)[0].status, 'Zaplacena');
+    // Zrušené i druhé: nic spárovaného nezůstalo, zálohovka se vrací.
+    await sql`UPDATE accounting_bank_transactions SET matched_invoice_id = NULL WHERE id = ${prvni}`;
+    assert.equal(await poZruseniParovani(sql, log, proforma.id), true);
+    const [z] = await sql`SELECT status, paid_date, bank_transaction_id FROM accounting_invoices WHERE id = ${proforma.id}`;
+    assert.deepEqual([z.status, z.paid_date, z.bank_transaction_id], ['Nezaplacena', null, null]);
+    assert.ok((await udalosti(n.id)).some((u) => u.druh === 'platba' && u.detail?.zrusenoParovani));
+    assert.deepEqual(await zpracuj({ orderId }), []);
+    assert.equal((await faktury(orderId)).length, 0, 'bez platby nevznikne faktura jako z ruční úhrady');
+    assert.equal(await poZruseniParovani(sql, log, proforma.id), false, 'nezaplacenou podruhé nevrací');
+  });
+
+  test('odchozí pohyb spárovaný k zálohovce není úhrada celé částky', async () => {
+    const { orderId, proforma } = await schvalena('odchozi');
+    pohybu++;
+    const [t] = await sql`
+      INSERT INTO accounting_bank_transactions (bank_account_id, external_id, type, amount, currency, variable_symbol, transaction_date, matched_invoice_id, matched_at)
+      VALUES (${ucet.id}, ${`fpz-${r}-${pohybu}`}, 'debit', 4589, 'CZK', '', '2026-12-03', ${proforma.id}, NOW()) RETURNING id`;
+    await sql`UPDATE accounting_invoices SET status = 'Zaplacena', paid_date = '2026-12-03', bank_transaction_id = ${t.id} WHERE id = ${proforma.id}`;
+    const [v] = await zpracuj({ orderId });
+    assert.equal(v.vysledek, 'nizsi');
+    assert.equal((await faktury(orderId)).length, 0);
+    assert.ok(pushe.at(-1).body.includes('Platby pokryly 0 Kč z 4'), 'odchozí pohyb se do pokrytí nepočítá');
+  });
+
+  test('stornovaná objednávka se zaplacenou zálohovkou: faktura nevznikne, jeden push', async () => {
+    const { n, orderId, proforma } = await schvalena('storno');
+    await zaplat(proforma, 4589);
+    await sql`UPDATE shop_orders SET status = 'Stornována' WHERE id = ${orderId}`;
+    pushe.length = 0;
+    const [v] = await zpracuj({ orderId });
+    assert.equal(v.vysledek, 'stornovana');
+    assert.equal((await faktury(orderId)).length, 0);
+    assert.equal((await nabidka(n.id)).zaplaceno_at, null, 'po obnovení objednávky fakturu vystaví další běh');
+    assert.equal(pushe.length, 1);
+    assert.match(pushe[0].body, /stornovaná/);
+    await zpracuj({ orderId });
+    assert.equal(pushe.length, 1, 'push jen jednou');
+    await sql`UPDATE shop_orders SET status = 'Přijata' WHERE id = ${orderId}`;
+    assert.equal((await zpracuj({ orderId }))[0].vysledek, 'vystavena');
+  });
+
+  test('stornovaná vydaná faktura se nepočítá: vznikne nová', async () => {
+    const { n, orderId, proforma } = await schvalena('fstorno');
+    await zaplat(proforma, 4589);
+    await sql`INSERT INTO accounting_invoices (id, type, status, order_id, shop_id, total_amount)
+              VALUES (${`fpz-fs-${r}`}, 'issued', 'Storno', ${orderId}, ${eshop.id}, 4589)`;
+    const [v] = await zpracuj({ orderId });
+    assert.equal(v.vysledek, 'vystavena');
+    const vse = await faktury(orderId);
+    assert.deepEqual(vse.map((f) => f.status).sort(), ['Storno', 'Zaplacena']);
+    assert.ok((await nabidka(n.id)).zaplaceno_at);
+  });
+
   test('neodeslaný e-mail: faktura zůstane, upozornění a push', async () => {
     const { n, orderId, proforma } = await schvalena('selhani');
     await zaplat(proforma, 4589);
@@ -384,6 +445,21 @@ describe('faktura po zaplacení přes routy', { skip: PRESKOCIT }, () => {
     const { proforma: druha } = await schvalena('prijata');
     await spravce.req.post(`/ucetnictvi/prijate-faktury/${druha.id}/stav`, { status: 'Zaplacena' });
     assert.equal((await sql`SELECT status FROM accounting_invoices WHERE id = ${druha.id}`)[0].status, 'Nezaplacena');
+  });
+
+  test('zrušení párování přes routu vrátí zálohovku na Nezaplacena, faktura nevznikne', async () => {
+    const { orderId, proforma } = await schvalena('zruseni');
+    const [t] = await sql`
+      INSERT INTO accounting_bank_transactions (bank_account_id, external_id, type, amount, currency, transaction_date)
+      VALUES (${ucet.id}, ${`fpzr-${r}-3`}, 'credit', 1500, 'CZK', '2026-12-02') RETURNING id`;
+    await spravce.req.post(`/ucetnictvi/banka/${t.id}/parovat`, { document_type: 'invoice', document_id: proforma.id });
+    assert.equal((await sql`SELECT status FROM accounting_invoices WHERE id = ${proforma.id}`)[0].status, 'Zaplacena', 'párování zaplatí i jinou částku');
+    assert.equal((await faktury(orderId)).length, 0, 'nižší platba fakturu nevystaví');
+    assert.equal((await spravce.req.post(`/ucetnictvi/banka/${t.id}/zrusit-parovani`, {})).status, 302);
+    const [z] = await sql`SELECT status, paid_date FROM accounting_invoices WHERE id = ${proforma.id}`;
+    assert.deepEqual([z.status, z.paid_date], ['Nezaplacena', null]);
+    await zpracujZaplaceneNabidky(sql, log, { orderId, notify: async () => {}, odesliFakturu: async () => {} });
+    assert.equal((await faktury(orderId)).length, 0);
   });
 
   test('přijmout nižší platbu: bez práva Vydané faktury ne, s ním faktura', async () => {

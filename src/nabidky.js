@@ -225,10 +225,14 @@ export function zmenaOdOdeslani(polozky, snimek) {
 export const PREKAZKY_ZALOZENI = Object.freeze({
   zrusena: 'Poptávka je zrušená. Pokud zákazník přece jen chce nabídku, změňte nejdřív stav tužkou.',
   objednavka: 'Z poptávky už vznikla objednávka.',
+  schvalena: 'Zákazník už k poptávce schválil nabídku. Další by vedla k druhé faktuře.',
 });
 
-export function prekazkaZalozeni(p) {
+/** Proč k poptávce nejde vytvořit nabídku, nebo null. `nabidky` jsou nabídky poptávky (stav). */
+export function prekazkaZalozeni(p, nabidky = []) {
   if (p.shop_order_id) return 'objednavka';
+  // Schválená nabídka bez e-shopu objednávku nemá; druhá by znamenala druhou ruční fakturu.
+  if (nabidky.some(n => n.stav === 'schvalena')) return 'schvalena';
   if (p.stav === 'zrusena') return 'zrusena';
   return null;
 }
@@ -252,7 +256,7 @@ export async function zalozNabidku(sql, poptavkaId, { uzivatelId = null, log = n
     const zamceno = await zamkniNabidky(tx, { poptavkaId });
     if (!zamceno) return { nenalezena: true };
     const { poptavka: p, nabidky } = zamceno;
-    const prekazka = prekazkaZalozeni(p);
+    const prekazka = prekazkaZalozeni(p, nabidky);
     if (prekazka) return { chyba: prekazka };
 
     const dnes = prazskeDatum(new Date());
@@ -436,7 +440,7 @@ export async function nabidkaDetail(sql, id) {
 /** Nabídky poptávky pro její detail (číslo, stav, součet, platnost), nejnovější první. */
 export async function nabidkyPoptavky(sql, poptavkaId) {
   return sql`
-    SELECT n.id, n.cislo, n.stav, n.plati_do, n.odeslana_at, n.created_at, n.shop_order_id, n.zaplaceno_at,
+    SELECT n.id, n.cislo, n.stav, n.plati_do, n.odeslana_at, n.odesila_od, n.created_at, n.shop_order_id, n.zaplaceno_at,
            (SELECT COALESCE(SUM(r.pocet * r.cena_za_kus), 0)::bigint FROM nabidky_polozky r WHERE r.nabidka_id = n.id) AS soucet
       FROM nabidky n WHERE n.poptavka_id = ${poptavkaId}
      ORDER BY n.created_at DESC, n.id DESC
