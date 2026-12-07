@@ -80,6 +80,12 @@
 <% } else if (poLhute) { %>
 <div class="hlaska hlaska-varovani jen-zobrazeni">Lhůta uchování uplynula <%= ceskeDatum(jenDatum(p.smazat_po)) %>. Smažte profil (tlačítko Smazat profil), pletařka se pak může z účtu znovu registrovat.</div>
 <% } %>
+<% if (!zaznam && p.stav === 'nespolupracuje' && locals.aktivniZakazky) { const vice = locals.aktivniZakazky > 1; %>
+<div class="hlaska hlaska-info jen-zobrazeni">
+  Pletařka už nespolupracuje, ale má <%= vice ? `rozpracované zakázky (${locals.aktivniZakazky})` : 'rozpracovanou zakázku' %>.
+  <%= vice ? 'Ty dokončí' : 'Tu dokončí' %>, nové poptávky ani slevu už nedostane. Profil půjde smazat, až <%= vice ? 'budou poptávky hotové nebo zrušené' : 'bude poptávka hotová nebo zrušená' %>.
+</div>
+<% } %>
 
 <div class="plet-grid">
   <div class="plet-sloupec">

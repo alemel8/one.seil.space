@@ -192,6 +192,24 @@ describe('detail pletařky', () => {
     assert.match(poLhute, /data-potvrdit="Smazat záznam vyřazené pletařky\?/);
   });
 
+  test('Nespolupracuje s rozpracovanou zakázkou: hláška, že ji dokončí; jinak žádná', async () => {
+    const jedna = await detail(plna, { aktivniZakazky: 1 });
+    assert.ok(jedna.includes('<div class="hlaska hlaska-info jen-zobrazeni">'));
+    assert.ok(jedna.includes('Pletařka už nespolupracuje, ale má rozpracovanou zakázku.'));
+    assert.ok(jedna.includes('Tu dokončí, nové poptávky ani slevu už nedostane. Profil půjde smazat, až bude poptávka hotová nebo zrušená.'));
+    const dve = await detail(plna, { aktivniZakazky: 2 });
+    assert.ok(dve.includes('Pletařka už nespolupracuje, ale má rozpracované zakázky (2).'));
+    assert.ok(dve.includes('Ty dokončí, nové poptávky ani slevu už nedostane. Profil půjde smazat, až budou poptávky hotové nebo zrušené.'));
+    for (const [popis, html] of [
+      ['bez zakázky', await detail(plna, { aktivniZakazky: 0 })],
+      ['bez údaje', await detail(plna)],
+      ['spolupracuje', await detail(prazdna, { aktivniZakazky: 1 })],
+      ['záznam po odvolání', await detail(zaznamPoOdvolani, { aktivniZakazky: 1 })],
+    ]) {
+      assert.ok(!html.includes('už nespolupracuje, ale má'), popis);
+    }
+  });
+
   test('historie oslovení zatím na stránce není (etapa 2)', async () => {
     const html = await detail(plna);
     assert.ok(!html.includes('Oslovení') && !html.includes('poptavky_pletarky'));

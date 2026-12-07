@@ -6,7 +6,8 @@
 // proti běžícímu serveru a lokální databázi: ruční založení s fotkou,
 // opakované založení se stejným klíčem, Uložit beze změny, nabídka a její
 // zámek po objednávce, CRM, přílohy s právem a bez něj, hledání a smazání
-// i se soubory na disku.
+// i se soubory na disku; rozeslanou poptávku, na kterou pletařka čeká nebo
+// ji plete, jde smazat až po zrušení (oslovení se zruší v témže uložení).
 //
 //   DATABASE_URL=postgresql://…@127.0.0.1/… TEST_BASE_URL=http://127.0.0.1:3999 \
 //   SESSION_SECRET=<stejný jako server> node --test test/poptavky.test.js
@@ -27,6 +28,7 @@ import {
 import { radkyNabidky, eshopLzeMenit, JAZYKY } from '../src/routes/poptavky.js';
 import { PLATBY_OBJEDNAVKY, PREKAZKY_OBJEDNAVKY, vychoziUdajeObjednavky } from '../src/poptavky-objednavka.js';
 import { MEDIA_DIR, deleteAttachment } from '../src/attachments.js';
+import { registrujUcetEshopu, zalozPletarku } from '../src/pletarky.js';
 import { sVzhledem } from '../src/eshop-vzhled.js';
 import { strankovani } from '../src/strankovani.js';
 
@@ -724,5 +726,58 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
       assert.equal(n, 0, tabulka);
     }
     assert.equal((await ctx.admin.req.post(`${CESTA}/${id}/smazat`)).status, 404);
+  });
+
+  test('rozeslaná poptávka, na kterou pletařka čeká nebo ji plete, nejde smazat; zrušení oslovení uzavře a pak smazat jde', async () => {
+    const pletarka = await sql.begin(async (tx) => {
+      const ucet = await registrujUcetEshopu(tx, { id: ctx.vyroba, name: `Výroba ${r}` }, {
+        email: `pletarka-pop-${r}@pletarky-test.cz`, jmeno: 'Testovací', prijmeni: 'Pletařka', telefon: '',
+      });
+      uklid.kontakty.push(ucet.contactId);
+      return zalozPletarku(tx, {
+        contactId: ucet.contactId, shopId: ctx.vyroba, zdroj: 'obsluha', stav: 'spolupracuje', emailOverenAt: new Date(),
+        profil: { dovednosti: ['svetry'], kapacita: '1' },
+      });
+    });
+    // Oslovení přímo v tabulce (rozeslání testuje test/pletarky-rozeslani.test.js).
+    const oslov = async (id, stav) => (await sql`
+      INSERT INTO poptavky_pletarky (poptavka_id, pletarka_id, stav, odeslano_at)
+      VALUES (${id}, ${pletarka.id}, ${stav}, NOW()) RETURNING id`)[0].id;
+    const smazat = (id) => ctx.admin.req.post(`${CESTA}/${id}/smazat`);
+    const maSmazat = async (id) => (await (await ctx.admin.req.get(`${CESTA}/${id}`)).text()).includes(`action="${CESTA}/${id}/smazat"`);
+    const PROC = 'Poptávka byla rozeslána pletařkám a některá z nich na ni čeká nebo ji plete. Nejdřív ji zrušte (stav Zrušená), pletařky dostanou zprávu.';
+
+    const id = await rucniPoptavka({ jmeno: `Pletařky ${r}` });
+    assert.equal(await maSmazat(id), true, 'bez oslovení smazat jde');
+    const o = await oslov(id, 'nabidla');
+    assert.equal(await maSmazat(id), false, 'detail Smazat nenabídne');
+    let res = await smazat(id);
+    assert.equal(res.headers.get('location'), `${CESTA}/${id}?smazatError=pletarky`);
+    const html = await (await ctx.admin.req.get(`${CESTA}/${id}?smazatError=pletarky`)).text();
+    assert.ok(html.includes(`Poptávka se nesmazala: ${PROC}`));
+    assert.ok(await poptavkaZDb(id), 'poptávka zůstala');
+
+    // Stav Zrušená: oslovení se uzavře v transakci uložení, událost s id; pak smazat jde.
+    const pole = hodnotyFormulare(await (await ctx.admin.req.get(`${CESTA}/${id}?upravit=1`)).text(), 'formPoptavka');
+    res = await ctx.admin.req.post(`${CESTA}/${id}`, { ...pole, stav: 'zrusena' });
+    assert.equal(res.headers.get('location'), `${CESTA}/${id}?saved=1`);
+    assert.equal((await sql`SELECT stav FROM poptavky_pletarky WHERE id = ${o}`)[0].stav, 'zrusena');
+    const [u] = await sql`
+      SELECT text, detail, created_by FROM poptavky_udalosti WHERE poptavka_id = ${id} AND druh = 'pletarky' ORDER BY id LIMIT 1`;
+    assert.deepEqual([u.text, u.detail.akce, u.detail.pletarka_ids, u.created_by],
+      ['Poptávka zrušena, oslovení pletařek uzavřeno (1)', 'zruseni', [pletarka.id], ctx.admin.id]);
+    assert.equal(await maSmazat(id), true);
+    res = await smazat(id);
+    assert.equal(res.headers.get('location'), `${CESTA}?smazano=1`);
+    assert.equal(await poptavkaZDb(id), undefined);
+    assert.equal((await sql`SELECT COUNT(*)::int AS n FROM poptavky_pletarky WHERE id = ${o}`)[0].n, 0);
+
+    // Vybraná pletařka: smazat nejde, dokud poptávka není hotová (zakázka skončila).
+    const hotova = await rucniPoptavka({ jmeno: `Hotová ${r}` });
+    await oslov(hotova, 'vybrana');
+    assert.equal((await smazat(hotova)).headers.get('location'), `${CESTA}/${hotova}?smazatError=pletarky`);
+    await sql`UPDATE poptavky SET stav = 'hotova' WHERE id = ${hotova}`;
+    assert.equal(await maSmazat(hotova), true);
+    assert.equal((await smazat(hotova)).headers.get('location'), `${CESTA}?smazano=1`);
   });
 });

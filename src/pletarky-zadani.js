@@ -309,13 +309,14 @@ const radky = (text) => esc(text).replace(/\n/g, '<br>');
  * Obálka e-mailu pletařce ve vzhledu zákaznických e-mailů značky e-shopu
  * (emailShell). Bez právní řádky vystavovatele: pletařka jedná s e-shopem,
  * identita SEIL se jí neukazuje. `telo` je hotové HTML (volající escapuje).
- * Pro e-maily části B (výběr, zrušení) stejně jako pro zadání.
+ * Pro e-maily po rozhodnutí (src/pletarky-zakazky.js) stejně jako pro zadání;
+ * `ton` = barva banneru (green, blue, amber, red).
  */
-export function obalkaEmailuPletarce({ brand, subject, nadpis, podnadpis = '', telo }) {
+export function obalkaEmailuPletarce({ brand, subject, nadpis, podnadpis = '', telo, ton = 'blue' }) {
   return emailShell({
     brand,
     title: subject,
-    bannerHtml: banner({ tone: 'blue', icon: '🧶', title: nadpis, subtitle: podnadpis }),
+    bannerHtml: banner({ tone: ton, icon: '🧶', title: nadpis, subtitle: podnadpis }),
     body: telo,
   });
 }

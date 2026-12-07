@@ -1,7 +1,8 @@
 // CRM → Pletařky proti běžícímu serveru a lokální databázi: práva, seznam
 // (záložky, filtry, nákupy se slevou za 90 dní), ruční založení, uložení
 // detailu (jen sloupce formuláře), ruční potvrzení e-mailu, ukázky práce,
-// smazání profilu a záložka Pletařka s odznaky v Kontaktech.
+// smazání profilu (i s rozpracovanou zakázkou) a záložka Pletařka s odznaky
+// v Kontaktech.
 //
 // Pozvánku k heslu s falešným e-shopem testuje test/pletarky-pozvanka.test.js,
 // šablony bez serveru test/render-pletarky.test.js. Data jsou smyšlená
@@ -18,10 +19,11 @@ import path from 'node:path';
 import postgres from 'postgres';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
 import { LHUTA_MESICU } from '../src/pletarky.js';
-import { pridejMesice } from '../src/poptavky.js';
+import { pridejMesice, zalozPoptavku } from '../src/poptavky.js';
 import { prazskeDatum } from '../src/prazsky-cas.js';
 import { MEDIA_DIR, deleteAttachment } from '../src/attachments.js';
 import { upsertCustomerToCRM } from '../src/routes/eshop-api.js';
+import { closeAll } from '../src/db.js';
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 const PDF = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n');
@@ -110,6 +112,7 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
       const soubory = await sql`
         SELECT a.path FROM attachments a JOIN pletarky p ON p.id = a.pletarka_id WHERE p.shop_id = ${shop.id}`;
       await sql`DELETE FROM shop_orders WHERE shop_id = ${shop.id}`;
+      await sql`DELETE FROM poptavky WHERE shop_id = ${shop.id}`;
       await sql`DELETE FROM crm_contacts WHERE id = ANY(${uklid.kontakty}) OR LOWER(email) = ANY(${uklid.emaily})`;
       await sql`DELETE FROM shops WHERE id = ${shop.id}`;
       for (const { path: soubor } of soubory) await deleteAttachment(soubor).catch(() => {});
@@ -117,6 +120,7 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
     if (uklid.sids.length) await sql`DELETE FROM session WHERE sid = ANY(${uklid.sids})`;
     if (uklid.users.length) await sql`DELETE FROM users WHERE id = ANY(${uklid.users})`;
     await sql.end();
+    await closeAll();
   });
 
   test('bez práva crm.pletarky: seznam, detail i akce 403, v Kontaktech ani záložka, ani odznak', async () => {
@@ -560,6 +564,31 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal(res.headers.get('location'), '/crm/pletarky?smazano=1');
     assert.equal(await radek(v.id), undefined);
     assert.equal((await post('/crm/pletarky/neexistuje/smazat')).status, 404);
+  });
+
+  test('Nespolupracuje s rozpracovanou zakázkou: detail na ni upozorní, profil se smaže až po dokončení poptávky', async () => {
+    const { get, post } = spravce.req;
+    const HLASKA = 'Pletařka už nespolupracuje, ale má rozpracovanou zakázku.';
+    const n = await pletarka('zakazka', { stav: 'nespolupracuje' });
+    // Ruční poptávka (bez rozeslání) a oslovení vybrané pletařky přímo v tabulce.
+    const q = await zalozPoptavku(sql, {
+      shopId: shop.id, zdroj: 'rucne', prijatoAt: pred(30), typ: 'Upletení', nazev: 'Svetr',
+      jmeno: 'Testovací Zákaznice', email: email('zakaznice'),
+    });
+    await sql`INSERT INTO poptavky_pletarky (poptavka_id, pletarka_id, stav, odeslano_at) VALUES (${q.id}, ${n.id}, 'vybrana', NOW())`;
+
+    assert.ok((await (await get(detail(n.id))).text()).includes(HLASKA));
+    let res = await post(`${detail(n.id)}/smazat`);
+    assert.equal(res.headers.get('location'), `${detail(n.id)}?error=aktivni-zakazka`);
+    assert.equal((await radek(n.id)).profil_smazan_at, null, 'nic se nesmazalo');
+    assert.ok((await (await get(`${detail(n.id)}?error=aktivni-zakazka`)).text()).includes('Pletařka má rozpracovanou zakázku.'));
+
+    // Hotová poptávka: hláška zmizí a vyřazená pletařka se smaže na záznam.
+    await sql`UPDATE poptavky SET stav = 'hotova' WHERE id = ${q.id}`;
+    assert.ok(!(await (await get(detail(n.id))).text()).includes(HLASKA));
+    res = await post(`${detail(n.id)}/smazat`);
+    assert.equal(res.headers.get('location'), `${detail(n.id)}?saved=zaznam`);
+    assert.ok((await radek(n.id)).profil_smazan_at instanceof Date);
   });
 
   test('Kontakty: záložka Pletařka jen ke čtení a odznaky Registrovaný a Pletařka', async () => {

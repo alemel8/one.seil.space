@@ -30,6 +30,7 @@ import {
   vidiVsechnyPoptavky, rozsahPoptavek, poptavkaViditelna, lideProPoptavky, jmenoVyrizujiciho,
 } from '../poptavky.js';
 import { PREKAZKY_NABIDKY, nahledNabidky, odeslatNabidku, odesilatelNabidky, prekazkaNabidky } from '../poptavky-nabidka.js';
+import { maOtevreneOsloveni, poZruseniPoptavky, zrusitOsloveni } from '../pletarky-zakazky.js';
 import {
   PLATBY_OBJEDNAVKY, PREKAZKY_OBJEDNAVKY, objednavkaZPoptavky, prekazkaObjednavky, udajeObjednavkyZFormulare,
   vychoziUdajeObjednavky,
@@ -110,6 +111,7 @@ const ULOZENO = {
 const PROC_NELZE_SMAZAT = {
   __proto__: null,
   objednavka: 'Z poptávky vznikla objednávka a poptávka se teď řídí jí. Smazat nejde.',
+  pletarky: 'Poptávka byla rozeslána pletařkám a některá z nich na ni čeká nebo ji plete. Nejdřív ji zrušte (stav Zrušená), pletařky dostanou zprávu.',
 };
 
 /** Kód první chyby z normalizujPoptavku(), nebo null. */
@@ -409,7 +411,8 @@ export default async function poptavkyRoutes(fastify) {
       soucet: soucetRadku(data.polozky),
       eshopLzeMenit: eshopLzeMenit(p),
       smiCrm, hledatKontakt, nalezeneKontakty,
-      nelzeSmazat: p.shop_order_id ? PROC_NELZE_SMAZAT.objednavka : null,
+      nelzeSmazat: p.shop_order_id ? PROC_NELZE_SMAZAT.objednavka
+        : await maOtevreneOsloveni(sql, p.id) ? PROC_NELZE_SMAZAT.pletarky : null,
       chybaSmazani: PROC_NELZE_SMAZAT[request.query.smazatError] || null,
       ulozeno: ULOZENO[request.query.saved] || null,
       error: CHYBY[request.query.error] || null,
@@ -517,8 +520,9 @@ export default async function poptavkyRoutes(fastify) {
     // proběhnout změna člověka systému (prevedPoptavkySystemu přepíše vyřizujícího
     // pod stejným zámkem) nebo převod na objednávku.
     const ZMIZELA = new Error('poptavka-zmizela');
+    let zrusene = [];
     try {
-      await sql.begin(async tx => {
+      zrusene = await sql.begin(async tx => {
         const [ted] = await tx`
           SELECT stav, vyrizuje, shop_id, shop_order_id FROM poptavky WHERE id = ${id} FOR UPDATE
         `;
@@ -552,11 +556,17 @@ export default async function poptavkyRoutes(fastify) {
           await zapisUdalost(tx, id, 'kontakt', 'Přiřazeno ke kontaktu v CRM podle nového e-mailu',
             { contact_id: novyKontakt.contactId }, request.user.id);
         }
+        // Zrušení uzavře oslovení pletařek v téže transakci (src/pletarky-zakazky.js);
+        // e-maily jim odejdou až po commitu.
+        return stav === 'zrusena' && ted.stav !== 'zrusena'
+          ? zrusitOsloveni(tx, id, { uzivatelId: request.user.id })
+          : [];
       });
     } catch (err) {
       if (err === ZMIZELA) return reply.code(404).send('Poptávka nenalezena');
       throw err;
     }
+    if (zrusene.length) await poZruseniPoptavky(sql, id, zrusene, { log: request.log, uzivatelId: request.user.id });
     // Předaná jinému člověku nebo přesunutá do cizího systému: uživatel ji
     // už nevidí, detail by mu ukázal „nenalezena“.
     if (!vidiVsechnyPoptavky(request.user) && !(await poptavkaViditelna(sql, request.user, id))) {
@@ -707,6 +717,8 @@ export default async function poptavkyRoutes(fastify) {
       const [p] = await tx`SELECT id, cislo, shop_id, shop_order_id FROM poptavky WHERE id = ${id} FOR UPDATE`;
       if (!p) return null;
       if (p.shop_order_id) return { prekazka: 'objednavka' };
+      // Pletařka na poptávku čeká nebo ji plete: nejdřív zrušit (dostanou zprávu).
+      if (await maOtevreneOsloveni(tx, id)) return { prekazka: 'pletarky' };
       const soubory = (await tx`SELECT path FROM attachments WHERE poptavka_id = ${id}`).map(x => x.path);
       // Přílohy, řádky nabídky a historie jdou s poptávkou (ON DELETE CASCADE).
       await tx`DELETE FROM poptavky WHERE id = ${id}`;

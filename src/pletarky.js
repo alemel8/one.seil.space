@@ -19,9 +19,13 @@
 // práce mají v názvu souboru náhodnou část (nazevSouboruUkazky) a stahují se
 // jen přes /doklady/priloha s právem crm.pletarky (src/routes/documents.js).
 //
-// Etapa 2 (migrace 066, rozesílání poptávek) navazuje na místech označených
-// „Etapa 2“: počty zakázek, kontrola rozpracované zakázky a změna stavu.
-// Kód etapy 1 tabulky poptavky_pletarky ani poptavky_rozeslani nečte.
+// Etapa 2 (migrace 066, rozesílání poptávek, src/pletarky-rozeslani.js
+// a src/pletarky-zakazky.js) sem přidává oslovení pletařky: počty zakázek
+// (poctyZakazek), rozpracovanou zakázku (maAktivniZakazku brání smazání
+// profilu) a změnu na Nespolupracuje, která pletařce uzavře otevřená
+// oslovení. Pořadí zámků: kód tady zamyká profil pletařky (K) a řádky jejích
+// oslovení, nikdy řádek poptávky; události historie k poptávkám píše až po
+// commitu (hlavička src/pletarky-rozeslani.js).
 
 import { randomBytes, createHash } from 'node:crypto';
 import { generateId } from './db.js';
@@ -29,7 +33,7 @@ import { saveAttachment, deleteAttachment, loadAttachments } from './attachments
 import { prazskeDatum, jenDatum } from './prazsky-cas.js';
 import { normalizujIco } from './ares.js';
 import { escapujLike, normalizujDotaz } from './hledani.js';
-import { pridejMesice, radek, text, platnyEmail, typSouboru } from './poptavky.js';
+import { pridejMesice, radek, text, platnyEmail, typSouboru, zapisUdalost } from './poptavky.js';
 
 // ── Číselníky ──────────────────────────────────────────────────
 
@@ -710,34 +714,67 @@ export async function poctyPletarek(sql, filtry = {}, dnes = prazskeDatum(new Da
   return { nove: r.nove, spolupracuje: r.spolupracuje, nespolupracuje: r.nespolupracuje, 'ke-smazani': r.ke_smazani, vse: r.vse };
 }
 
+/** Poptávka „není hotová ani zrušená“ = stav mimo tyhle dva. */
+const UZAVRENE_POPTAVKY = Object.freeze(['hotova', 'zrusena']);
+
 /**
- * Změna stavu v transakci volajícího (řádek už zamčený, `p` = { id, stav }).
- * Vrací true, když se stav změnil.
+ * Změna stavu v transakci volajícího (řádek profilu už zamčený, `p` =
+ * { id, stav }). Přechod na Nespolupracuje uzavře otevřená oslovení pletařky
+ * (odeslano, nabidla, chyba → zrusena) bez e-mailu, pod zámkem profilu
+ * a bez zámku poptávky (pořadí zámků v hlavičce). Vybraná zakázka zůstává,
+ * pletařka ji dokončí. Vrací null, když se stav nezměnil, jinak řádky
+ * uzavřených oslovení [{ id, poptavka_id }] pro zapisUzavreniOsloveni().
  */
 async function zmenStav(tx, p, stav, uzivatelId) {
-  if (p.stav === stav) return false;
+  if (p.stav === stav) return null;
   await tx`
     UPDATE pletarky SET stav = ${stav}, modified_by = ${uzivatelId}, modified_at = NOW()
      WHERE id = ${p.id}
   `;
-  // Etapa 2: přechod na Nespolupracuje uzavře otevřená oslovení pletařky
-  // (poptavky_pletarky odeslano, nabidla → zrusena, bez e-mailu) a zapíše
-  // historii poptávek. Vybraná zakázka, která není hotová ani zrušená, zůstává.
-  return true;
+  if (stav !== 'nespolupracuje') return [];
+  return [...await tx`
+    UPDATE poptavky_pletarky SET stav = 'zrusena', rozhodnuto_at = NOW()
+     WHERE pletarka_id = ${p.id} AND stav IN ('odeslano', 'nabidla', 'chyba')
+    RETURNING id, poptavka_id
+  `];
+}
+
+/**
+ * Po commitu změny na Nespolupracuje: událost historie ke každé dotčené
+ * poptávce, každá vlastním příkazem (ne v transakci, která drží profil:
+ * cizí klíč události sahá na řádek poptávky). Stav oslovení s rozhodnuto_at
+ * je záznamem sám, selhání jde jen do logu.
+ */
+async function zapisUzavreniOsloveni(sql, pletarkaId, radky, { uzivatelId = null, log = null } = {}) {
+  for (const poptavkaId of new Set(radky.map((r) => r.poptavka_id))) {
+    try {
+      await zapisUdalost(sql, poptavkaId, 'pletarky', 'Pletařka už nespolupracuje, oslovení je uzavřené',
+        { akce: 'nespolupracuje', pletarka_ids: [pletarkaId] }, uzivatelId);
+    } catch (err) {
+      log?.error?.({ poptavka: poptavkaId, pletarka: pletarkaId, chyba: err?.code || err?.name }, 'Událost o uzavření oslovení se nezapsala');
+    }
+  }
 }
 
 /**
  * Nastaví stav (spolupracuje / nespolupracuje). Záznam po odvolání souhlasu
- * se nemění. Vrací { zmeneno }, nebo null (nenalezena) či { chyba }.
+ * se nemění. Nespolupracuje uzavře otevřená oslovení (zmenStav) a po commitu
+ * zapíše historii poptávek. Vrací { zmeneno } a k tomu `zruseno` (počet
+ * uzavřených oslovení), když nějaká byla; nebo null (nenalezena) či { chyba }.
  */
-export async function nastavStav(sql, id, stav, { uzivatelId = null } = {}) {
+export async function nastavStav(sql, id, stav, { uzivatelId = null, log = null } = {}) {
   if (!KODY_STAVU.has(stav)) return { chyba: 'neznamy-stav' };
-  return sql.begin(async (tx) => {
+  const vysledek = await sql.begin(async (tx) => {
     const [p] = await tx`SELECT id, stav, profil_smazan_at FROM pletarky WHERE id = ${String(id)} FOR UPDATE`;
     if (!p) return null;
     if (p.profil_smazan_at) return { chyba: 'profil-smazan' };
-    return { zmeneno: await zmenStav(tx, p, stav, uzivatelId) };
+    const zruseno = await zmenStav(tx, p, stav, uzivatelId);
+    return { pletarkaId: p.id, zmeneno: zruseno !== null, zruseno: zruseno ?? [] };
   });
+  if (!vysledek || vysledek.chyba) return vysledek;
+  if (!vysledek.zruseno.length) return { zmeneno: vysledek.zmeneno };
+  await zapisUzavreniOsloveni(sql, vysledek.pletarkaId, vysledek.zruseno, { uzivatelId, log });
+  return { zmeneno: vysledek.zmeneno, zruseno: vysledek.zruseno.length };
 }
 
 /**
@@ -753,14 +790,15 @@ export async function nastavStav(sql, id, stav, { uzivatelId = null } = {}) {
  *
  * Vrací { ok: true, zmeneno: [sloupce] }, { chyby: { sloupec: kód } } (vadná
  * pole, nic se neuložilo), { chyba: 'profil-smazan' } (záznam po odvolání),
- * nebo null, když pletařka není.
+ * nebo null, když pletařka není. Uzavřená oslovení (změna na Nespolupracuje)
+ * zapíše do historie poptávek až po commitu; `log` dostane jen selhání.
  */
 export async function ulozPletarku(sql, id, zmeny, {
-  uzivatelId = null, povolene = SLOUPCE_FORMULARE, minDovednosti = 0, prazdnaKapacita = true,
+  uzivatelId = null, povolene = SLOUPCE_FORMULARE, minDovednosti = 0, prazdnaKapacita = true, log = null,
 } = {}) {
   const { data, chyby } = normalizujPole(zmeny, { povolene, minDovednosti, prazdnaKapacita });
   if (Object.keys(chyby).length) return { chyby };
-  return sql.begin(async (tx) => {
+  const vysledek = await sql.begin(async (tx) => {
     const [p] = await tx`
       SELECT id, stav, profil_smazan_at, registrovana_at, smazat_po FROM pletarky WHERE id = ${String(id)} FOR UPDATE
     `;
@@ -772,15 +810,19 @@ export async function ulozPletarku(sql, id, zmeny, {
     }
     const { stav, ...sloupce } = data;
     const zmeneno = Object.keys(sloupce);
-    if (stav !== undefined && await zmenStav(tx, p, stav, uzivatelId)) zmeneno.push('stav');
+    const zruseno = stav === undefined ? null : await zmenStav(tx, p, stav, uzivatelId);
+    if (zruseno) zmeneno.push('stav');
     if (Object.keys(sloupce).length) {
       await tx`
         UPDATE pletarky SET ${tx(sloupce)}, modified_by = ${uzivatelId}, modified_at = NOW()
          WHERE id = ${p.id}
       `;
     }
-    return { ok: true, zmeneno };
+    return { ok: true, zmeneno, pletarkaId: p.id, zruseno: zruseno ?? [] };
   });
+  if (!vysledek?.ok) return vysledek;
+  if (vysledek.zruseno.length) await zapisUzavreniOsloveni(sql, vysledek.pletarkaId, vysledek.zruseno, { uzivatelId, log });
+  return { ok: true, zmeneno: vysledek.zmeneno };
 }
 
 /**
@@ -798,22 +840,35 @@ export async function potvrdEmail(sql, id, { uzivatelId = null } = {}) {
 
 /**
  * Má pletařka rozpracovanou zakázku (vybrané oslovení, poptávka není hotová
- * ani zrušená)? Etapa 1 oslovení nemá, takže nikdy.
+ * ani zrušená)? Brání smazání profilu a odvolání souhlasu.
  */
-async function maAktivniZakazku(tx, pletarkaId) {
-  // Etapa 2: SELECT 1 FROM poptavky_pletarky o JOIN poptavky q ON q.id = o.poptavka_id
-  //   WHERE o.pletarka_id = … AND o.stav = 'vybrana' AND q.stav NOT IN ('hotova', 'zrusena')
-  return false;
+export async function maAktivniZakazku(sql, pletarkaId) {
+  const [r] = await sql`
+    SELECT 1 FROM poptavky_pletarky o JOIN poptavky q ON q.id = o.poptavka_id
+     WHERE o.pletarka_id = ${String(pletarkaId)} AND o.stav = 'vybrana' AND q.stav <> ALL(${UZAVRENE_POPTAVKY})
+     LIMIT 1
+  `;
+  return Boolean(r);
 }
 
 /**
- * Počty zakázek pro administraci pletařky v e-shopu. Etapa 1 rozesílání
- * nemá, proto vždy nuly.
+ * Počty zakázek pro administraci pletařky v e-shopu (GET …/:userId) i detail
+ * v CRM: cekaNaOdpoved = oslovení odeslano u poptávky, která není hotová
+ * ani zrušená a nemá vybranou pletařku; rozpracovane = vybraná u poptávky,
+ * která není hotová ani zrušená.
  */
 export async function poctyZakazek(sql, pletarkaId) {
-  // Etapa 2: cekaNaOdpoved = oslovení 'odeslano', rozpracovane = 'vybrana'
-  // s poptávkou, která není hotová ani zrušená (poptavky_pletarky).
-  return { cekaNaOdpoved: 0, rozpracovane: 0 };
+  const [r] = await sql`
+    SELECT COUNT(*) FILTER (
+             WHERE o.stav = 'odeslano'
+               AND NOT EXISTS (SELECT 1 FROM poptavky_pletarky v WHERE v.poptavka_id = o.poptavka_id AND v.stav = 'vybrana')
+           )::int AS ceka,
+           COUNT(*) FILTER (WHERE o.stav = 'vybrana')::int AS rozpracovane
+      FROM poptavky_pletarky o
+      JOIN poptavky q ON q.id = o.poptavka_id
+     WHERE o.pletarka_id = ${String(pletarkaId)} AND q.stav <> ALL(${UZAVRENE_POPTAVKY})
+  `;
+  return { cekaNaOdpoved: r.ceka, rozpracovane: r.rozpracovane };
 }
 
 /**
@@ -825,7 +880,10 @@ export async function poctyZakazek(sql, pletarkaId) {
  *  - Stav Nespolupracuje: zůstane záznam jen se stavem, lhůtou
  *    a profil_smazan_at, bez osobních údajů profilu. Nová registrace účtu
  *    pak skončí 409 uz-pletarka. `uplne` (obsluha po lhůtě) smaže i záznam.
- *  - S rozpracovanou zakázkou (etapa 2) { chyba: 'aktivni-zakazka' }.
+ *  - S rozpracovanou zakázkou { chyba: 'aktivni-zakazka' } a nic se nesmaže.
+ *    Po zámku profilu zamkne i řádky oslovení pletařky a kontroluje až pak:
+ *    souběžný výběr (zámek poptávky a řádek oslovení) buď doběhne dřív
+ *    a smazání vybranou uvidí, nebo počká a smazaný řádek už nevybere.
  *
  * Vrací { ok: true, zachovanZaznam, priloh }, { chyba }, nebo null (nenalezena).
  */
@@ -833,6 +891,7 @@ export async function smazatPletarku(sql, id, { uplne = false, uzivatelId = null
   const vysledek = await sql.begin(async (tx) => {
     const [p] = await tx`SELECT id, stav FROM pletarky WHERE id = ${String(id)} FOR UPDATE`;
     if (!p) return null;
+    await tx`SELECT id FROM poptavky_pletarky WHERE pletarka_id = ${p.id} ORDER BY id FOR UPDATE`;
     if (await maAktivniZakazku(tx, p.id)) return { chyba: 'aktivni-zakazka' };
     const soubory = (await tx`SELECT path FROM attachments WHERE pletarka_id = ${p.id}`).map((x) => x.path);
     const zachovat = p.stav === 'nespolupracuje' && !uplne;

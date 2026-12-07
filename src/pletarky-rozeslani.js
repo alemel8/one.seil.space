@@ -227,14 +227,15 @@ export async function vyberPrijemcePushe(sql, { vyrizuje = null, shop_id: shopId
 }
 
 /**
- * Push obsluze k poptávce (chyba rozeslání, neúplná značka; část B: odpověď
- * pletařky) s předvolbou nova_poptavka. V payloadu jen číslo poptávky a odkaz
- * na ni, nikdy jméno zákazníka ani pletařky.
+ * Push obsluze k poptávce (chyba rozeslání, neúplná značka, odpověď pletařky
+ * v src/pletarky-zakazky.js) s předvolbou nova_poptavka. V payloadu jen číslo
+ * poptávky a odkaz na ni, nikdy jméno zákazníka ani pletařky.
  *
- * poptavka: { id, cislo, vyrizuje, shop_id }; zprava: { body } (věta bez jmen).
+ * poptavka: { id, cislo, vyrizuje, shop_id }; zprava: { body } (věta bez jmen);
+ * krome: id uživatele, který push nedostane (zapsal odpověď sám).
  * Nikdy nevyhodí; vrací { odeslano, selhalo, duvod, kdo }.
  */
-export async function pushObsluze(sql, poptavka, { body = '' } = {}, { log = null, odeslat = sendPushOpravnenym } = {}) {
+export async function pushObsluze(sql, poptavka, { body = '' } = {}, { log = null, odeslat = sendPushOpravnenym, krome = null } = {}) {
   try {
     const { kdo, vyber } = await vyberPrijemcePushe(sql, poptavka);
     const payload = {
@@ -242,7 +243,7 @@ export async function pushObsluze(sql, poptavka, { body = '' } = {}, { log = nul
       body,
       url: `/ucetnictvi/poptavky/${encodeURIComponent(poptavka.id)}`,
     };
-    const v = await odeslat({ pravo: PRAVO_POPTAVKY, pref: 'nova_poptavka', vyber }, payload);
+    const v = await odeslat({ pravo: PRAVO_POPTAVKY, pref: 'nova_poptavka', krome, vyber }, payload);
     if (!v?.odeslano) log?.warn?.({ poptavka: poptavka.id, kdo, selhalo: v?.selhalo, duvod: v?.duvod }, 'Push o pletařkách neodešel');
     return { odeslano: v?.odeslano ?? 0, selhalo: v?.selhalo ?? 0, duvod: v?.duvod ?? '', kdo };
   } catch (err) {

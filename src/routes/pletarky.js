@@ -23,7 +23,7 @@ import {
   DOVEDNOSTI, KAPACITY, STAVY_PLETAREK, ZALOZKY_PLETAREK, ZDROJE_PLETAREK, KATEGORIE_PRILOH_PLETARKY,
   TYPY_UKAZKY, LIMITY_PLETARKY, LHUTA_MESICU, NOVE_DNI, NAKUPY_DNI,
   seznamPletarek, poctyPletarek, pletarkaDetail, ulozPletarku, potvrdEmail, smazatPletarku,
-  pridejUkazku, smazatUkazku, eshopyPletarek, zalozeniZFormulare, zalozPletarkuObsluhou,
+  pridejUkazku, smazatUkazku, eshopyPletarek, zalozeniZFormulare, zalozPletarkuObsluhou, poctyZakazek,
 } from '../pletarky.js';
 import { poslatPozvanku, prekazkaPozvanky } from '../pletarky-pozvanka.js';
 
@@ -223,6 +223,9 @@ export default async function pletarkyRoutes(fastify) {
       DOVEDNOSTI, KAPACITY, STAVY_PLETAREK, ZDROJE_PLETAREK, LHUTA_MESICU, LIMITY_PLETARKY,
       KATEGORIE_PRILOH: KATEGORIE_PRILOH_PLETARKY,
       prekazkaPozvanky: prekazka ? PREKAZKY_POZVANKY[prekazka] : null,
+      // Rozpracované zakázky (vybraná, poptávka není hotová ani zrušená): po
+      // Nespolupracuje je pletařka dokončí, detail na ně upozorní.
+      aktivniZakazky: zaznam ? 0 : (await poctyZakazek(sql, p.id)).rozpracovane,
       // Etapa 2: historie oslovení jen s can('ucetnictvi.poptavky') a jen
       // poptávky v rozsahPoptavek(sql, user) (src/poptavky.js), jako všude v CRM.
       rezimUprav: !zaznam && rezimUprav(request.query),
@@ -238,7 +241,7 @@ export default async function pletarkyRoutes(fastify) {
   // registrace, zdroj, pozvánka, externí ID), z těla nečte.
   fastify.post('/crm/pletarky/:id', async (request, reply) => {
     const id = request.params.id;
-    const vysledek = await ulozPletarku(sql, id, request.body || {}, { uzivatelId: request.user.id });
+    const vysledek = await ulozPletarku(sql, id, request.body || {}, { uzivatelId: request.user.id, log: request.log });
     if (!vysledek) return reply.code(404).send('Pletařka nenalezena');
     if (vysledek.chyba) return reply.redirect(adresa(id, `error=${vysledek.chyba}`));
     if (vysledek.chyby) return reply.redirect(adresa(id, `error=${kodChyby(vysledek.chyby)}&upravit=1`));
