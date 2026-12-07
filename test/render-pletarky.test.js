@@ -210,9 +210,49 @@ describe('detail pletařky', () => {
     }
   });
 
-  test('historie oslovení zatím na stránce není (etapa 2)', async () => {
-    const html = await detail(plna);
-    assert.ok(!html.includes('Oslovení') && !html.includes('poptavky_pletarky'));
+  // Historie oslovení: routa posílá `osloveni` jen s právem k Poptávkám (jinak
+  // null) a jen poptávky v rozsahu uživatele (test/pletarky-ui.test.js).
+  const osloveni = [
+    { id: 21, stav: 'vybrana', cena_prace: 1500, termin: new Date('2027-01-20T00:00:00Z'), odeslano_at: new Date('2026-12-02T09:00:00Z'),
+      created_at: new Date('2026-12-02T09:00:00Z'), poptavka_id: 'pop<1>', cislo: 'POP26-0007' },
+    { id: 20, stav: 'chyba', cena_prace: null, termin: null, odeslano_at: null,
+      created_at: new Date('2026-11-20T09:00:00Z'), poptavka_id: 'pop2', cislo: 'POP26-0003' },
+  ];
+
+  test('historie oslovení: bez práva k Poptávkám (null) karta není', async () => {
+    for (const html of [await detail(plna), await detail(plna, { osloveni: null })]) {
+      assert.ok(!html.includes('id="osloveni"') && !html.includes('Oslovení poptávkami'));
+    }
+  });
+
+  test('historie oslovení: poptávka jako odkaz na kartu Pletařky, stav, cena, termín a kdy', async () => {
+    const { STAVY_OSLOVENI } = await import('../src/pletarky-rozeslani.js');
+    const html = await detail(plna, { osloveni, STAVY_OSLOVENI });
+    const karta = html.slice(html.indexOf('id="osloveni"'));
+    assert.ok(karta.includes('Oslovení poptávkami'));
+    assert.ok(karta.includes('href="/ucetnictvi/poptavky/pop%3C1%3E#pletarky" class="mono">POP26-0007</a>'));
+    assert.ok(karta.includes('href="/ucetnictvi/poptavky/pop2#pletarky"'));
+    assert.match(karta, /badge badge-ok">Vybraná</);
+    assert.match(karta, /badge badge-chyba">Neodešlo</);
+    assert.match(karta, /<td class="num">\s*1\s500 Kč\s*<div class="sekundarni">termín <span class="plet-datum">20\. 1\. 2027<\/span><\/div>/);
+    assert.ok(karta.includes('osloveno <span class="plet-datum">2. 12. 2026</span>'), 'kdy odešlo');
+    assert.ok(karta.includes('osloveno <span class="plet-datum">20. 11. 2026</span>'), 'neodeslané: kdy vzniklo');
+    assert.match(karta, /<td class="num">\s*–\s*<\/td>/, 'bez ceny a termínu pomlčka');
+    assert.ok(karta.indexOf('POP26-0007') < karta.indexOf('POP26-0003'), 'pořadí od routy (nejnovější první)');
+    // Záznam po odvolání souhlasu historii ukazuje taky (poptávky zůstávají).
+    assert.ok((await detail(zaznamPoOdvolani, { osloveni, STAVY_OSLOVENI })).includes('id="osloveni"'));
+  });
+
+  test('historie oslovení: prázdná podle rozsahu uživatele', async () => {
+    const jen = await detail(plna, { osloveni: [], user: uzivatel({ can: (k) => k !== 'ucetnictvi.poptavky-vse' }) });
+    assert.ok(jen.includes('Zatím ji žádná poptávka neoslovila (z poptávek, které vidíte).'));
+    const vse = await detail(plna, { osloveni: [] });
+    assert.ok(vse.includes('Zatím ji žádná poptávka neoslovila.'));
+  });
+
+  test('ruční potvrzení e-mailu: nápověda řekne, že bez potvrzení poptávky nechodí', async () => {
+    const html = await detail(prazdna);
+    assert.ok(html.includes('Bez potvrzení tady nedostane poptávky.'));
   });
 });
 

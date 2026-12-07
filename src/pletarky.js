@@ -1253,6 +1253,11 @@ export function zalozeniZFormulare(vstup, { dnes = prazskeDatum(new Date()), ted
  * u importu), jen vyplněné jméno, příjmení a telefon z modalu mají přednost,
  * protože je obsluha zadala teď.
  *
+ * Kontakt z CRM bez účtu v tomhle e-shopu dostane nový účet. Prázdné jméno,
+ * příjmení a telefon z modalu se doplní z kontaktu (jinak by je '' v účtu
+ * zakrylo); firma, adresa ani souhlas s marketingem se z kontaktu nepřebírají,
+ * ty patří účtu jiného e-shopu nebo obchodnímu vztahu.
+ *
  * shop = { id, name } z eshopyPletarek(), data ze zalozeniZFormulare().
  * Vrací { id, contactId, novyUcet }, nebo { chyba: 'uz-pletarka', id }, když
  * účet už profil nebo záznam po odvolání souhlasu má (id toho profilu).
@@ -1262,16 +1267,22 @@ export async function zalozPletarkuObsluhou(sql, shop, data, { uzivatelId = null
     return await sql.begin(async (tx) => {
       // Zámek drží týž řádek kontaktu, který pak zamyká registrujUcetEshopu().
       const puvodni = await ucetPodleEmailu(tx, shop.id, data.ucet.email, { zamknout: true });
-      const udaje = druhUctu(puvodni) === 'host'
+      const druh = druhUctu(puvodni);
+      const doplnene = druh === 'host' || druh === 'kontakt'
         ? {
           email: data.ucet.email,
           jmeno: data.ucet.jmeno || puvodni.jmeno,
           prijmeni: data.ucet.prijmeni || puvodni.prijmeni,
           telefon: data.ucet.telefon || puvodni.telefon,
+        }
+        : null;
+      const udaje = druh === 'host'
+        ? {
+          ...doplnene,
           firma: puvodni.firma, ulice: puvodni.ulice, mesto: puvodni.mesto, psc: puvodni.psc,
           souhlasMarketing: puvodni.marketing,
         }
-        : data.ucet;
+        : doplnene ?? data.ucet;
       const { contactId, novyUcet } = await registrujUcetEshopu(tx, shop, udaje, { existujici: true });
       const p = await zalozPletarku(tx, {
         contactId, shopId: shop.id, zdroj: 'obsluha', profil: data.profil,

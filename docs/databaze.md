@@ -285,7 +285,7 @@ rozběhnutý běh, i kdyby klikli dva operátoři naráz).
 
 ## Poptávky
 
-Účetnictví → Poptávky (migrace 058 a 061, `src/poptavky.js`, popis v
+Účetnictví → Poptávky (migrace 058, 061 a 066, `src/poptavky.js`, popis v
 [moduly.md](moduly.md), sekce Poptávky). Do `shops`
 ani `shop_orders` se nesahá: nastavení po e-shopech je ve vlastní tabulce 1:1.
 
@@ -305,7 +305,7 @@ ani `shop_orders` se nesahá: nastavení po e-shopech je ve vlastní tabulce 1:1
 | `zdroj_url`, `souhlas_text`, `souhlas_at` | TEXT, TIMESTAMPTZ | Odkud poptávka přišla (jen http/https) a souhlas, jak ho zákazník viděl |
 | `crm_contact_id`, `crm_company_id` | TEXT → CRM, SET NULL | Kontakt podle e-mailu nebo ručně přiřazený a jeho firma |
 | `vyrizuje` | INT → users, SET NULL | Kdo poptávku vyřizuje; nová poptávka systému dostane člověka systému (`shop_poptavky.vyrizuje`). Kdo nevidí všechny systémy, vidí poptávky, které vyřizuje, a poptávky svých systémů |
-| `zhotovitel` | TEXT | U Dílny pletařka |
+| `zhotovitel` | TEXT | U Dílny pletařka: výběr na kartě Pletařky sem zapíše jméno vybrané (pak je v detailu jen ke čtení), jinak volný text |
 | `nabidka_text`, `nabidka_plati_do`, `nabidka_odeslana_at` | TEXT, DATE, TIMESTAMPTZ | Nabídka e-mailem |
 | `poznamka_obsluhy` | TEXT | Interní |
 | `smazat_po` | DATE | Lhůta uchování osobních údajů; NULL = řídí se objednávkou (záložka Ke smazání ji pak nebere) |
@@ -323,9 +323,12 @@ stejný součet), `poznamka`. Uložení nabídky je přepíše celé (DELETE + I
 
 ### `poptavky_udalosti`
 Historie na detailu: `druh` (`prijata`, `stav`, `nabidka`, `objednavka`,
-`kontakt`, `upozorneni`, `vyrizuje`; poslední z migrace 061 pro změnu, kdo
-poptávku vyřizuje, `detail` = `{z, na}` s id uživatelů), `text`, `detail` JSONB,
-`created_by`, `created_at`.
+`kontakt`, `upozorneni`, `vyrizuje`, `pletarky`; `vyrizuje` z migrace 061 pro
+změnu, kdo poptávku vyřizuje, `detail` = `{z, na}` s id uživatelů; `pletarky`
+z migrace 066 pro rozeslání, odpovědi, výběr, zrušení a e-maily pletařkám,
+`detail` nese jen `pletarka_ids`, počty a kódy, jména doplní detail při
+vykreslení), `text`, `detail` JSONB, `created_by`, `created_at`. CHECK druhů
+se mění výměnou pod stejným jménem `poptavky_udalosti_druh_check`.
 
 ### `shop_poptavky`
 Nastavení poptávek e-shopu, 1:1 se `shops` (CASCADE). Řádek nemusí existovat,
@@ -337,7 +340,48 @@ veřejný: stojí v `action` formuláře), `povolene_domeny` TEXT[] (přesné or
 se schématem), `email_upozorneni` (kam One SEIL pošle poptávku z formuláře),
 `vyrizuje` (INT → users, SET NULL, migrace 061: člověk systému, dostává nové
 poptávky jako Vyřizuje, vidí všechny poptávky systému a dostává o nich push;
-NULL = nikdo, nepřiřazené poptávky systému vidí jen ten, kdo vidí všechny systémy).
+NULL = nikdo, nepřiřazené poptávky systému vidí jen ten, kdo vidí všechny systémy),
+`pletarky_automaticky` (BOOL, FALSE, migrace 066: nová poptávka z API se sama
+rozešle pletařkám od 8 do 20 h; ukládá se jen s `vyrobni_kroky`).
+
+### `poptavky_rozeslani`
+Příznaky rozeslání pletařkám, 1:1 k poptávce (migrace 066,
+`src/pletarky-rozeslani.js`). Do `poptavky` kvůli pletařkám nepřibyl žádný
+sloupec. Řádek zakládá `zalozPoptavku` u poptávky z API e-shopu s výrobními
+kroky, u ostatních až tlačítko Rozeslat pletařkám.
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `poptavka_id` | TEXT PK → poptavky (CASCADE) | |
+| `rozeslat` | BOOL | Rozešle automatika (přepínač e-shopu byl při přijetí zapnutý); FALSE = jen tlačítkem |
+| `predloha_pletarkam` | BOOL | Poptávka odeslaná podle nových zásad (`predlohaPletarkam` z e-shopu): předloha smí všem osloveným, jinak až vybrané |
+| `rozeslano_at` | TIMESTAMPTZ | Kdy průchod rozeslání doběhl (i když nikdo nesplňoval podmínky); automatika pak poptávku nebere |
+| `created_at` | TIMESTAMPTZ | |
+
+Index `(created_at)` jen pro `rozeslat AND rozeslano_at IS NULL` (plánovač).
+
+### `poptavky_pletarky`
+Oslovení pletařky poptávkou, jeden řádek na poptávku a pletařku (migrace 066,
+`UNIQUE (poptavka_id, pletarka_id)`). Vybraná pletařka je řádek ve stavu
+`vybrana`, nejvýš jeden na poptávku (partial UNIQUE). Rozeslání, výběr,
+odpovědi, zrušení i Poslat znovu se řadí zámkem řádku poptávky.
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `id` | BIGSERIAL PK | V API e-shopu `:rid` zakázky |
+| `poptavka_id` | TEXT → poptavky (CASCADE) | |
+| `pletarka_id` | TEXT → pletarky (CASCADE) | |
+| `stav` | TEXT | `odeslano` → `nabidla` / `odmitla` (odpověď) → `vybrana` / `nevybrana` (výběr); `chyba` = e-mail neodešel, `zrusena` = poptávka zrušena nebo pletařka už nespolupracuje |
+| `cena_prace` | INT | Cena za práci v celých Kč (bez příze), > 0 |
+| `termin` | DATE | Termín pletařky |
+| `zprava` | TEXT | Zpráva k odpovědi |
+| `predloha_odeslana` | BOOL | Pletařka dostala předlohu celou (přeuložené obrázky) |
+| `odeslano_at`, `odpoved_at`, `rozhodnuto_at` | TIMESTAMPTZ | E-mail se zadáním, poslední odpověď, výběr nebo zrušení |
+| `zapsal` | INT → users (SET NULL) | Kdo z obsluhy zapsal odpověď za pletařku; NULL = odpověděla sama přes API, nebo zatím neodpověděla |
+| `chyba` | TEXT | Proč e-mail neodešel, bez osobních údajů |
+| `created_at` | TIMESTAMPTZ | |
+
+Indexy: partial UNIQUE `(poptavka_id) WHERE stav = 'vybrana'`, `(pletarka_id, stav)`.
 
 Push: `user_notification_prefs.notify_nova_poptavka` (výchozí TRUE). Přístup:
 klíč `ucetnictvi.poptavky` v `user_access`, seed z `ucetnictvi.objednavky`;
@@ -539,8 +583,10 @@ jméno souboru má náhodnou část (`pletarka-<16 hex>`). Indexy: partial UNIQU
 `(shop_id, externi_id)`, `(shop_id, registrovana_at DESC, id DESC)`.
 
 Přístup: klíč `crm.pletarky` v `user_access`, seed z `crm.kontakty`
-(`ON CONFLICT DO NOTHING`). Etapa 2 (migrace 066) přidá oslovení pletařek
-poptávkami (`poptavky_pletarky`, `poptavky_rozeslani`); kód etapy 1 je nečte.
+(`ON CONFLICT DO NOTHING`). Oslovení pletařky poptávkami je
+v `poptavky_pletarky` (migrace 066, u Poptávek). Smazaný řádek profilu je
+vezme kaskádou, záznam vyřazené pletařky je nechá; s rozpracovanou zakázkou
+smazání ani odvolání neprojde (`aktivni-zakazka`).
 
 ### `pletarky_airtable`
 ID záznamů z Airtable, které převzal import pletařek

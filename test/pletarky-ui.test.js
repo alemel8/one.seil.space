@@ -363,6 +363,33 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
     assert.deepEqual(await kontaktHosta(h2.contactId), kontaktPred2, 'crm_contacts se nezměnil');
   });
 
+  test('ruční založení ke kontaktu z CRM bez účtu v e-shopu: nový účet, prázdná pole z kontaktu, firma ani marketing ne', async () => {
+    const mail = email('kontakt-crm');
+    const contactId = `test_plet_${crypto.randomBytes(6).toString('hex')}`;
+    await sql`
+      INSERT INTO crm_contacts (id, email, first_name, last_name, phone, company_name, address, city, zip, marketing_consent, source)
+      VALUES (${contactId}, ${mail}, 'Kontaktová', 'Z CRM', '+420 777 333 222', 'Firma kontaktu (test)', 'Testovací 1', 'Testov',
+              '11000', TRUE, 'test')`;
+    uklid.kontakty.push(contactId);
+    const kontaktPred = { ...(await sql`SELECT * FROM crm_contacts WHERE id = ${contactId}`)[0] };
+    const res = await spravce.req.post('/crm/pletarky/vytvorit', {
+      eshop: String(shop.id), email: mail, jmeno: 'Modalová', prijmeni: '', telefon: '',
+      souhlas_text: 'e-mailem (test)', souhlas_den: denPred(1),
+    });
+    assert.equal(res.status, 302);
+    assert.match(res.headers.get('location'), /\?saved=zalozeno$/);
+    const [u] = await sql`
+      SELECT is_registered, active, password_backup, first_name, last_name, phone, company_name, address, city, zip, marketing_consent
+        FROM crm_contact_shops WHERE contact_id = ${contactId} AND shop_id = ${shop.id}`;
+    assert.deepEqual({ ...u }, {
+      is_registered: true, active: true, password_backup: '', first_name: 'Modalová', last_name: 'Z CRM', phone: '+420 777 333 222',
+      company_name: '', address: '', city: '', zip: '', marketing_consent: false,
+    }, 'vyplněné jméno z modalu, prázdné příjmení a telefon z kontaktu');
+    assert.deepEqual({ ...(await sql`SELECT * FROM crm_contacts WHERE id = ${contactId}`)[0] }, kontaktPred, 'crm_contacts se nezměnil');
+    const p = await radek(idZAdresy(res));
+    assert.deepEqual([p.contact_id, p.novy_ucet], [contactId, true]);
+  });
+
   test('detail: uložení zapíše jen sloupce formuláře, chyba vrátí režim úprav a nic neuloží', async () => {
     const p = await pletarka('ulozeni');
     const pred1 = await radek(p.id);
@@ -589,6 +616,50 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
     res = await post(`${detail(n.id)}/smazat`);
     assert.equal(res.headers.get('location'), `${detail(n.id)}?saved=zaznam`);
     assert.ok((await radek(n.id)).profil_smazan_at instanceof Date);
+  });
+
+  test('detail: historie oslovení jen s právem k Poptávkám a jen poptávky v rozsahu uživatele', async () => {
+    const p = await pletarka('historie', { overen: new Date() });
+    // Dvě ruční poptávky: jednu vyřizuje správce (bez Všech systémů vidí jen ji), druhou nikdo.
+    const poptavka = async (jmeno, vyrizuje) => {
+      const q = await zalozPoptavku(sql, {
+        shopId: shop.id, zdroj: 'rucne', prijatoAt: pred(3), typ: 'Upletení', nazev: 'Svetr',
+        jmeno: 'Testovací Zákaznice', email: email(jmeno),
+      });
+      await sql`UPDATE poptavky SET vyrizuje = ${vyrizuje} WHERE id = ${q.id}`;
+      return (await sql`SELECT id, cislo FROM poptavky WHERE id = ${q.id}`)[0];
+    };
+    const moje = await poptavka('historie-moje', spravce.id);
+    const cizi = await poptavka('historie-cizi', null);
+    const termin = pridejMesice(prazskeDatum(new Date()), 1);
+    await sql`INSERT INTO poptavky_pletarky (poptavka_id, pletarka_id, stav, odeslano_at, cena_prace, termin)
+              VALUES (${moje.id}, ${p.id}, 'nabidla', NOW(), 1200, ${termin})`;
+    await sql`INSERT INTO poptavky_pletarky (poptavka_id, pletarka_id, stav, odeslano_at) VALUES (${cizi.id}, ${p.id}, 'odeslano', NOW())`;
+    const odkaz = (q) => `href="/ucetnictvi/poptavky/${encodeURIComponent(q.id)}#pletarky"`;
+    const karta = async (u) => {
+      const res = await u.req.get(detail(p.id));
+      assert.equal(res.status, 200);
+      const html = await res.text();
+      const od = html.indexOf('id="osloveni"');
+      return od < 0 ? null : html.slice(od, html.indexOf('</table>', od) + 8);
+    };
+
+    let k = await karta(spravce);
+    assert.ok(k.includes('Oslovení poptávkami') && k.includes(odkaz(moje)) && k.includes(moje.cislo));
+    assert.match(k, /badge badge-varovani">Nabídla</);
+    assert.match(k, /<td class="num">\s*1\s200 Kč\s*<div class="sekundarni">termín/);
+    assert.ok(!k.includes(odkaz(cizi)) && !k.includes(cizi.cislo), 'poptávka mimo rozsah se neukáže');
+
+    const vse = await uzivatel('historie-vse', { admin: true });
+    await sql`INSERT INTO user_access (user_id, access_key, allowed) VALUES (${vse.id}, 'ucetnictvi.poptavky-vse', TRUE)`;
+    k = await karta(vse);
+    assert.ok(k.includes(odkaz(moje)) && k.includes(odkaz(cizi)), 'se Všemi systémy obě');
+    assert.ok(k.indexOf(cizi.cislo) < k.indexOf(moje.cislo), 'od nejnovějšího oslovení');
+
+    const bezPoptavek = await uzivatel('historie-bez', { admin: true, zakazat: ['ucetnictvi.poptavky'] });
+    assert.equal(await karta(bezPoptavek), null, 'bez práva k Poptávkám karta není');
+    const html = await (await bezPoptavek.req.get(detail(p.id))).text();
+    assert.ok(!html.includes(`/ucetnictvi/poptavky/${encodeURIComponent(moje.id)}`));
   });
 
   test('Kontakty: záložka Pletařka jen ke čtení a odznaky Registrovaný a Pletařka', async () => {

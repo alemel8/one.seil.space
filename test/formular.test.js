@@ -513,6 +513,32 @@ describe('nastavení poptávek e-shopu', { skip: PRESKOCIT }, () => {
     assert.equal((await formular(novy)).status, 400);
   });
 
+  test('automatické rozesílání pletařkám: uloží se a načte jen s výrobními kroky', async () => {
+    const stranka = async () => (await pozadavky(sAdmin.cookie).get(`/nastaveni/eshopy/${shop.id}?tab=poptavky&upravit=1`)).text();
+    const zaklad = { uchovani_mesicu: '12', povolene_domeny: '', email_upozorneni: '' };
+
+    await ulozit({ ...zaklad, pletarky_automaticky: '1' });
+    assert.deepEqual([(await nastaveni()).vyrobni_kroky, (await nastaveni()).pletarky_automaticky], [false, false], 'bez výrobních kroků se neuloží');
+    assert.ok(!(await stranka()).includes('name="pletarky_automaticky"'), 'bez výrobních kroků přepínač není');
+
+    await ulozit({ ...zaklad, vyrobni_kroky: '1', pletarky_automaticky: '1' });
+    assert.equal((await nastaveni()).pletarky_automaticky, true);
+    let html = await stranka();
+    assert.match(html, /name="pletarky_automaticky"[^>]*checked/, 'načte se zapnutý');
+    assert.ok(html.includes('Automaticky, od 8 do 20 h'));
+
+    await ulozit({ ...zaklad, vyrobni_kroky: '1' });
+    assert.equal((await nastaveni()).pletarky_automaticky, false, 'nezaškrtnutý přepínač se vypne');
+    html = await stranka();
+    assert.doesNotMatch(html, /name="pletarky_automaticky"[^>]*checked/);
+    assert.ok(html.includes('Jen ručně z karty poptávky'));
+
+    await ulozit({ ...zaklad, vyrobni_kroky: 'on', pletarky_automaticky: 'on' });
+    assert.equal((await nastaveni()).pletarky_automaticky, true);
+    await ulozit({ ...zaklad, pletarky_automaticky: '1' });
+    assert.equal((await nastaveni()).pletarky_automaticky, false, 'vypnutí výrobních kroků vypne i rozesílání');
+  });
+
   test('bez správce 403, neznámý e-shop 404', async () => {
     const pred = await nastaveni();
     const clenovy = pozadavky(sClen.cookie);

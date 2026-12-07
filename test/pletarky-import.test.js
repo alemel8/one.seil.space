@@ -807,3 +807,63 @@ describe('pozdější záznam se stejným e-mailem jako profil smazaný v One SE
     assert.deepEqual(naDisku(obrazek), [], 'stažená ukázka se smazala');
   });
 });
+
+describe('kontakt z CRM bez účtu v e-shopu', { skip: PRESKOCIT }, () => {
+  const TED = new Date('2026-12-07T10:00:00.000Z');
+  const EMAIL = email('nora');
+  const vypis = [];
+  let sql; let shop;
+
+  before(async () => {
+    sql = postgres(lokalniDatabaze(), { max: 2, onnotice: () => {} });
+    [shop] = await sql`
+      INSERT INTO shops (slug, name, url, active, email_from_name, email_from_address)
+      VALUES (${`test-plet-kontakt-${r}`}, ${`Test Kontakt ${r}`}, 'https://www.pletarky-test.cz', TRUE, '', '')
+      RETURNING id, name`;
+    await sql`INSERT INTO shop_poptavky (shop_id, vyrobni_kroky) VALUES (${shop.id}, TRUE)`;
+  });
+
+  after(async () => {
+    if (!sql) return;
+    await sql`DELETE FROM crm_contacts WHERE LOWER(email) = ${EMAIL}`;
+    if (shop) {
+      await sql`DELETE FROM pletarky_airtable WHERE shop_id = ${shop.id}`;
+      await sql`DELETE FROM shops WHERE id = ${shop.id}`;
+    }
+    await sql.end();
+  });
+
+  test('nový účet: jméno z Airtable, prázdné příjmení a telefon z kontaktu; firma, adresa ani marketing z kontaktu ne', async () => {
+    const contactId = generateId();
+    await sql`
+      INSERT INTO crm_contacts (id, email, first_name, last_name, phone, company_name, address, city, zip, marketing_consent, source)
+      VALUES (${contactId}, ${EMAIL}, 'Kontaktová', 'Z CRM', '+420 777 333 222', 'Firma kontaktu (test)', 'Testovací 1', 'Testov',
+              '11000', TRUE, 'test')`;
+    const kontaktPred = { ...(await sql`SELECT * FROM crm_contacts WHERE id = ${contactId}`)[0] };
+    // Jednoslovné jméno bez telefonu: příjmení i telefon v Airtable chybí.
+    const zaznam = {
+      id: ID(41), createdTime: '2026-11-03T08:00:00.000Z',
+      fields: {
+        [P.jmeno]: 'Nora', [P.email]: EMAIL, [P.dovednosti]: ['Svetry'], [P.kapacita]: '1 kus',
+        [P.souhlas]: 'udělen 2026-11-03T08:00:00.000Z přes formulář na webu', [P.stav]: 'Spolupracuje',
+        [P.vytvoreno]: '2026-11-03T08:00:00.000Z',
+      },
+    };
+    const zdroj = { async* pletarky() { yield zaznam; }, stahni: async () => { throw new Error('bez ukázek'); } };
+    const vysledek = await importujPletarky(sql, zdroj, { shopId: shop.id, vypis: (x) => vypis.push(x), ted: TED, ulozit: true });
+    assert.deepEqual(vysledek, { zaznamu: 1, pletarek: 1, novych: 1, preskoceno: 0, chyb: 0 });
+    assert.ok(vypis.some((x) => x.includes(`${ID(41)} |`) && x.includes('účet: nový ke kontaktu z CRM, bez hesla')), vypis.join('\n'));
+    bezOsobnichUdajuVeVypisu(vypis);
+
+    const [u] = await sql`
+      SELECT is_registered, password_backup, first_name, last_name, phone, company_name, address, city, zip, marketing_consent
+        FROM crm_contact_shops WHERE contact_id = ${contactId} AND shop_id = ${shop.id}`;
+    assert.deepEqual({ ...u }, {
+      is_registered: true, password_backup: '', first_name: 'Nora', last_name: 'Z CRM', phone: '+420 777 333 222',
+      company_name: '', address: '', city: '', zip: '', marketing_consent: false,
+    });
+    assert.deepEqual({ ...(await sql`SELECT * FROM crm_contacts WHERE id = ${contactId}`)[0] }, kontaktPred, 'kontakt beze změny');
+    const [p] = await sql`SELECT contact_id, novy_ucet FROM pletarky WHERE shop_id = ${shop.id}`;
+    assert.deepEqual({ ...p }, { contact_id: contactId, novy_ucet: true });
+  });
+});

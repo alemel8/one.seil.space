@@ -657,12 +657,14 @@ export async function rozeslaniPoptavky(sql, poptavkaId) {
 /**
  * Oslovení poptávky pro kartu, v pořadí odeslání. `jmeno` je z účtu e-shopu
  * nebo kontaktu (jako jinde v CRM), u záznamu po odvolání null.
+ * `pletarka_stav` je stav profilu: pletařce, která už nespolupracuje, karta
+ * nenabídne odpověď, výběr ani Poslat znovu.
  */
 export async function osloveniPoptavky(sql, poptavkaId) {
   return sql`
     SELECT o.id, o.pletarka_id, o.stav, o.cena_prace, o.termin, o.zprava, o.predloha_odeslana,
            o.odeslano_at, o.odpoved_at, o.rozhodnuto_at, o.zapsal, o.chyba, o.created_at,
-           p.profil_smazan_at,
+           p.profil_smazan_at, p.stav AS pletarka_stav,
            CASE WHEN p.profil_smazan_at IS NULL THEN
              NULLIF(TRIM(COALESCE(cs.first_name, c.first_name, '') || ' ' || COALESCE(cs.last_name, c.last_name, '')), '')
            END AS jmeno

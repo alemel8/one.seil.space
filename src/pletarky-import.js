@@ -324,6 +324,9 @@ const POPIS_UCTU = Object.freeze({
  * nový kontakt i účet, nový účet ke kontaktu z CRM, nebo povýšení hosta. Host
  * dostane své dosavadní údaje (registrujUcetEshopu je jinak přepíše tím, co
  * dostane) a z Airtable se doplní jen prázdné; souhlas s marketingem zůstane.
+ * Nový účet ke kontaktu z CRM má údaje z Airtable a prázdné jméno, příjmení
+ * a telefon doplní z kontaktu; firmu, adresu ani souhlas s marketingem
+ * z kontaktu nebere.
  */
 async function ucetProImport(tx, shop, d) {
   const puvodni = await ucetPodleEmailu(tx, shop.id, d.email, { zamknout: true });
@@ -334,7 +337,12 @@ async function ucetProImport(tx, shop, d) {
       telefon: puvodni.telefon || d.telefon, firma: puvodni.firma, ulice: puvodni.ulice,
       mesto: puvodni.mesto, psc: puvodni.psc, souhlasMarketing: puvodni.marketing,
     }
-    : { email: d.email, jmeno: d.jmeno, prijmeni: d.prijmeni, telefon: d.telefon };
+    : druh === 'kontakt'
+      ? {
+        email: d.email, jmeno: d.jmeno || puvodni.jmeno, prijmeni: d.prijmeni || puvodni.prijmeni,
+        telefon: d.telefon || puvodni.telefon,
+      }
+      : { email: d.email, jmeno: d.jmeno, prijmeni: d.prijmeni, telefon: d.telefon };
   const { contactId, novyUcet } = await registrujUcetEshopu(tx, shop, udaje, { existujici: true });
 
   let telefonDoplnen = false;

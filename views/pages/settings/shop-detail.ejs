@@ -539,6 +539,13 @@
               hint: 'Dostane nové poptávky systému jako Vyřizuje a push o nich, vidí všechny poptávky systému. Když ho vyměníte, jeho poptávky systému i ty, které nikdo nevyřizuje, převezme nový. Nabízí se, kdo má v Přístupech Poptávky.' } }) %>
             <%- include('../../includes/pole', { pole: { label: 'Výrobní kroky', name: 'vyrobni_kroky', typ: 'toggle', value: np.vyrobni_kroky,
               popisek: 'Stavy výroby u poptávek', hint: 'Přidá stavy Příze odeslaná, Poslat zákazníkovi a Odeslaná zákazníkovi (zakázky Dílny). Vypnutí vypne i registraci, slevu a poptávky pletařek.' } }) %>
+            <%# Rozesílání pletařkám jen u e-shopu s výrobními kroky; bez nich se ukládá vypnuté. %>
+            <% if (np.vyrobni_kroky) { %>
+            <%- include('../../includes/pole', { pole: { label: 'Rozesílání pletařkám', name: 'pletarky_automaticky', typ: 'toggle', value: np.pletarky_automaticky,
+              popisek: 'Automaticky rozesílat poptávky pletařkám',
+              zobraz: np.pletarky_automaticky ? 'Automaticky, od 8 do 20 h' : 'Jen ručně z karty poptávky',
+              hint: 'Nová poptávka z e-shopu odejde pletařkám, které spolupracují a mají potvrzený e-mail: hned, když přijde mezi 8 a 20 h, jinak ráno. Dostanou jen zadání, nikdy jméno ani kontakt zákazníka; předlohu hned jen u poptávek odeslaných podle nových zásad, jinak ji dostane až vybraná pletařka. Starší a ručně zapsané poptávky rozešlete tlačítkem na kartě Pletařky.' } }) %>
+            <% } %>
             <%- include('../../includes/pole', { pole: { label: 'Uchovat poptávku bez objednávky', name: 'uchovani_mesicu', typ: 'number', value: np.uchovani_mesicu,
               min: 1, max: 120, step: 1, required: true, zobraz: `${np.uchovani_mesicu} ${mesice(np.uchovani_mesicu)}`,
               hint: 'Měsíců od přijetí, odeslaná nabídka lhůtu prodlouží. Potom se poptávka ukáže v záložce Ke smazání.' } }) %>
