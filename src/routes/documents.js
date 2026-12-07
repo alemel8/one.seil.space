@@ -32,14 +32,19 @@ function disposition(typ, name) {
   return `${typ}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(cely)}`;
 }
 
-function posliSoubor(reply, { full, name, mime, download }) {
+/**
+ * Pošle soubor z disku (`full`), nebo z paměti (`buf`: přeuložená předloha
+ * pro API pletařek, src/routes/eshop-api.js) se stejnými hlavičkami: typ,
+ * délka, jméno (inline jen typy z NAHLED_MIME), nosniff a soukromá cache.
+ */
+export function posliSoubor(reply, { full, buf = null, name, mime, download }) {
   const inline = !download && NAHLED_MIME.has(mime);
   reply.header('Content-Type', mime);
-  reply.header('Content-Length', statSync(full).size);
+  reply.header('Content-Length', buf ? buf.length : statSync(full).size);
   reply.header('Content-Disposition', disposition(inline ? 'inline' : 'attachment', name));
   reply.header('X-Content-Type-Options', 'nosniff');
   reply.header('Cache-Control', 'private, max-age=3600');
-  return reply.send(createReadStream(full));
+  return reply.send(buf ?? createReadStream(full));
 }
 
 export default async function documentsRoutes(fastify) {

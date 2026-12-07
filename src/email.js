@@ -600,6 +600,13 @@ export function firemniEmailFaktury({ invoice, issuer, subject, intro, payment, 
 // ── Expedice do skladu ───────────────────────────────────────
 
 /**
+ * Strop příloh jednoho e-mailu v bajtech: Resend bere nejvýš 40 MB, rezerva je
+ * na kódování a tělo. Platí pro štítky expedice i předlohy pletařkám
+ * (src/pletarky-zadani.js), které se nad strop nepřikládají.
+ */
+export const STROP_PRILOH_B = 35 * 1024 * 1024;
+
+/**
  * Interní e-mail skladu se seznamem zásilek a štítky v příloze.
  *
  * Firemní identita je tu správně – sklad je náš dodavatel, ne zákazník
@@ -610,7 +617,7 @@ export function firemniEmailFaktury({ invoice, issuer, subject, intro, payment, 
  */
 export async function sendExpediceEmail({ issuer, to, bcc, subject, html, attachments }) {
   const velikost = (attachments ?? []).reduce((soucet, a) => soucet + (a.content?.length ?? 0), 0);
-  if (velikost > 35 * 1024 * 1024) {
+  if (velikost > STROP_PRILOH_B) {
     throw new Error('Štítky v příloze přesahují limit Resendu (40 MB) – rozděl expedici na víc běhů');
   }
 
@@ -864,4 +871,42 @@ export async function sendNabidkaPoptavkyEmail({ poptavka, polozky, odesilatel }
     to: poptavka.email, bcc: odesilatel.bcc || undefined, subject, html,
   });
   return { id: id || '', subject };
+}
+
+// ── Pletařky (src/pletarky-rozeslani.js) ─────────────────────
+
+/**
+ * Parametry pro deliver() u e-mailu pletařce. Čistá funkce, ať jde v testu
+ * ověřit, co přesně odchází (deliver není exportovaný).
+ *
+ * Pletařka je pro e-shop dodavatelka, ale e-mail jde za značku e-shopu
+ * (audience customer, deliver tak odmítne odesílatele z @seil.cz) a nikdy
+ * za SEIL. bcc: '' vypne EMAIL_BCC (bccFor bere prázdný řetězec jako
+ * výslovně žádnou kopii): e-maily pletařkám do schránky obchodu nechodí,
+ * záznam o odeslání je na kartě poptávky. Adresa je vždy jedna, ať pletařky
+ * nevidí jedna druhou. Reply-To je obchod ze značky, odpověď pletařky jde tam.
+ */
+export function zpravaPletarce({ brand, to, subject, html, attachments }) {
+  if (!brand?.email_from_address) throw new Error('E-mail pletařce: chybí značka e-shopu');
+  const replyTo = brandReplyTo(brand);
+  if (!replyTo) throw new Error('E-mail pletařce: e-shop nemá adresu pro odpovědi');
+  const prijemci = rozdelAdresy(to);
+  if (prijemci.length !== 1) throw new Error('E-mail pletařce jde vždy na jedinou adresu');
+  const velikost = (attachments ?? []).reduce((soucet, a) => soucet + (a.content?.length ?? 0), 0);
+  if (velikost > STROP_PRILOH_B) throw new Error('Přílohy e-mailu pletařce přesahují limit Resendu');
+  return {
+    audience: 'customer', from: brandSender(brand), replyTo,
+    to: prijemci[0], bcc: '', subject, html,
+    attachments: attachments?.length ? attachments : undefined,
+  };
+}
+
+/**
+ * Pošle e-mail pletařce (zadání poptávky, později výběr a zrušení, část B).
+ * Obsah staví volající (src/pletarky-zadani.js). Vrací { id, subject }.
+ */
+export async function sendEmailPletarce(zprava) {
+  const parametry = zpravaPletarce(zprava);
+  const id = await deliver(parametry);
+  return { id: id || '', subject: parametry.subject };
 }

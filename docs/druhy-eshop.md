@@ -112,7 +112,7 @@ náklady.
 
 Poptávky e-shopu chodí do Účetnictví → Poptávky → Přijaté poptávky. E-shop se
 serverem (Dílna) je posílá přes `POST /api/eshop/poptavky` se svým klíčem
-z kroku 4 a v záložce **Poptávky** nic nepotřebuje, kromě tří voleb:
+z kroku 4 a v záložce **Poptávky** nic nepotřebuje, kromě těchto voleb:
 
 - **Kdo poptávky vyřizuje**: člověk z týmu, který dostane nové poptávky e-shopu
   jako Vyřizuje a push o nich a vidí všechny poptávky e-shopu. Bez něj vidí
@@ -123,8 +123,17 @@ z kroku 4 a v záložce **Poptávky** nic nepotřebuje, kromě tří voleb:
   a Odeslaná zákazníkovi (zakázky Dílny; migrace 058 je Dílně zapnula).
   Od migrace 065 jsou i branou pletařek: jen e-shop s výrobními kroky má
   `/api/eshop/pletarky` (registrace, seznam pro slevu, profil; jinak `404`)
-  a jen k němu jde v CRM → Pletařky založit pletařku. Vypnutí tedy vypne
-  i registraci, slevu a poptávky pletařek.
+  a jen k němu jde v CRM → Pletařky založit pletařku a rozesílat poptávky
+  pletařkám (karta Pletařky v detailu poptávky, od migrace 066). Vypnutí tedy
+  vypne i registraci, slevu a poptávky pletařek.
+- **Rozesílání pletařkám** (jen u e-shopu s výrobními kroky, výchozí vypnuté):
+  „Automaticky rozesílat poptávky pletařkám“. Nová poptávka z API e-shopu pak
+  sama odejde pletařkám, které spolupracují a mají potvrzený e-mail, od 8 do
+  20 h (v noci přijatá ráno), jen se zadáním bez jména a kontaktu zákazníka
+  (z volných textů jen přesné výskyty, viz [moduly.md](moduly.md)).
+  E-maily pletařkám odcházejí za identitu e-mailů e-shopu (krok 2, včetně
+  adresy pro odpovědi), nikdy za SEIL: bez ní se nerozesílá. Vypnuté
+  rozesílání nechá jen tlačítko Rozeslat pletařkám na kartě poptávky.
 - **Uchovat poptávku bez objednávky**: kolik měsíců od přijetí (výchozí 12),
   potom se poptávka ukáže v záložce Ke smazání.
 

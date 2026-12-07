@@ -702,7 +702,7 @@ ručně obsluhou a importem z Airtable (níž u Poptávek).
 |---|---|
 | `GET /crm/pletarky` | Seznam od nejnovější registrace: záložky Nové (registrace za 30 dní) / Spolupracuje / Nespolupracuje / Ke smazání (po lhůtě) / Všechny s počty, filtr dovednost, kapacita, region, „Nové (30 dní) s nákupem“ a `q` (jméno, e-mail, telefon i bez mezer, region), stránkování |
 | `POST /crm/pletarky/vytvorit` | Ruční založení (modal na seznamu); chyba vykreslí seznam s otevřeným modalem a vyplněnými údaji (400) |
-| `GET /crm/pletarky/:id` | Detail: Profil, Ukázky práce, Účet v e-shopu, Spolupráce |
+| `GET /crm/pletarky/:id` | Detail: Profil, Ukázky práce, Oslovení poptávkami (jen s právem k Poptávkám), Účet v e-shopu, Spolupráce |
 | `POST /crm/pletarky/:id` | Tužka → Uložit: jen `SLOUPCE_FORMULARE` (stav, dovednosti, kapacita, region, zkušenost, o sobě, IČO, firma z ARES, výdejní místo, smazat nejpozději, poznámka obsluhy) |
 | `POST /crm/pletarky/:id/potvrdit-email` | Ruční potvrzení e-mailu, když pletařka adresu v e-shopu potvrdila, ale hlášení do One SEIL nedorazilo; slevu v e-shopu nezapíná (tu zapíná jen potvrzení adresy v e-shopu), vypnout nejde |
 | `POST /crm/pletarky/:id/pozvanka` | Pozvánka k nastavení hesla (požádá e-shop) |
@@ -750,8 +750,10 @@ telefon, profil a povinně „Jak a kdy dala souhlas“ s dnem souhlasu
 registrovaný účet se jen použije beze změny jména, telefonu i hesla. Host
 z objednávky se povýší a nechá si své údaje: jméno, příjmení a telefon
 z modalu mají přednost, prázdné pole doplní účet, firma, adresa a souhlas
-s marketingem zůstanou podle účtu. Zdroj `obsluha`. Má-li účet profil, vede
-založení na jeho detail.
+s marketingem zůstanou podle účtu. Kontakt z CRM bez účtu v tomto e-shopu
+dostane nový účet: prázdné jméno, příjmení a telefon z modalu doplní kontakt,
+firmu, adresu ani souhlas s marketingem z kontaktu nebere. Zdroj `obsluha`.
+Má-li účet profil, vede založení na jeho detail.
 
 **Smazání profilu** (i odvolání souhlasu z e-shopu, `POST
 /api/eshop/pletarky/:userId/odvolat`): profil ve stavu Spolupracuje zmizí
@@ -772,9 +774,21 @@ jako Host. Hledání skupinu Pletařky nemá, pletařka se najde jako kontakt.
 **Práva**: položka `crm.pletarky` (migrace 065 převzala uložené právo ke
 Kontaktům; bez uloženého záznamu platí jako ostatní položky). Do logu jdou jen
 identifikátory, nikdy jméno, e-mail ani telefon.
-Rozesílání poptávek pletařkám, historie oslovení na detailu a počty zakázek
-přijdou s etapou 2 (migrace 066); do té doby jsou počty zakázek v API nulové
-a smazání profilu rozpracovaná zakázka nezastaví.
+
+**Oslovení poptávkami** (etapa 2, migrace 066; rozeslání popisují Poptávky):
+detail pletařky má kartu s historií oslovení (číslo poptávky s odkazem na její
+kartu Pletařky, stav, cena za práci, termín, kdy), ale jen s právem
+`ucetnictvi.poptavky` a jen poptávky, které uživatel smí vidět
+(`rozsahPoptavek`, jako seznam poptávek: poptávku cizího systému neukáže).
+Záznam vyřazené pletařky (smazaný profil) kartu nemá: historie poptávky u něj
+místo jména píše „pletařka zrušila registraci“ a z CRM se jméno k poptávkám
+dohledat nesmí. Bez potvrzené adresy pletařka poptávky nedostává, nápověda ručního potvrzení
+to říká. **Rozpracovaná zakázka** (vybraná u poptávky, která není hotová ani
+zrušená): Nespolupracuje uzavře jen otevřená oslovení, zakázku pletařka
+dokončí a detail na ni upozorní. Smazání profilu ani odvolání souhlasu
+s rozpracovanou zakázkou neprojde (`aktivni-zakazka`), dokud poptávka není
+hotová nebo zrušená. Počty zakázek (`cekaNaOdpoved`, `rozpracovane`) vrací
+i API e-shopu.
 
 ---
 
@@ -977,15 +991,19 @@ z formuláře) vrátí už uloženou poptávku, bez nového čísla, souborů a 
 |---|---|
 | `GET /ucetnictvi/poptavky` | Seznam (jen poptávky, které uživatel smí vidět): dlaždice Celkový přehled + e-shopy, záložky Nové / Rozpracované / Uzavřené / Ke smazání / Vše, filtr `q` (číslo, jméno, e-mail, telefon, firma, název), zdroj, `kontakt`, `firma`, stránkování |
 | `POST /ucetnictvi/poptavky/vytvorit` | Ruční založení (multipart, přílohy); povinné jméno nebo firma a e-mail nebo telefon; kanál jde do údajů |
-| `GET /ucetnictvi/poptavky/:id` | Detail: Zákazník (+ CRM), Co poslal zákazník, Nabídka, Objednávka, Interní, Přílohy, Historie |
-| `POST /ucetnictvi/poptavky/:id` | Tužka → Uložit: karty Zákazník (údaje zákazníka, typ, název, jazyk; zpráva jen u ručně zapsané) a Interní (stav, vyřizuje, zhotovitel, poznámka obsluhy, smazat nejpozději; e-shop jen u ručně zapsané nebo bez e-shopu, a to bez objednávky). Nový e-mail přiřadí poptávku ke kontaktu v CRM, když k němu kontakt existuje |
+| `GET /ucetnictvi/poptavky/:id` | Detail: Zákazník (+ CRM), Co poslal zákazník, Nabídka, Pletařky (jen e-shop s výrobními kroky), Objednávka, Interní, Přílohy, Historie |
+| `POST /ucetnictvi/poptavky/:id` | Tužka → Uložit: karty Zákazník (údaje zákazníka, typ, název, jazyk; zpráva jen u ručně zapsané) a Interní (stav, vyřizuje, zhotovitel, poznámka obsluhy, smazat nejpozději; e-shop jen u ručně zapsané nebo bez e-shopu, a to bez objednávky; s vybranou pletařkou je zhotovitel jen ke čtení a routa ho nečte). Nový e-mail přiřadí poptávku ke kontaktu v CRM, když k němu kontakt existuje |
 | `POST /ucetnictvi/poptavky/:id/nabidka` | Řádky nabídky, platnost a text (vlastní karta s tužkou, řádky po indexu, DELETE + INSERT) |
 | `GET /ucetnictvi/poptavky/:id/nabidka/nahled` | Náhled přesně toho e-mailu, který odejde |
 | `POST /ucetnictvi/poptavky/:id/nabidka/odeslat` | Odeslání nabídky zákazníkovi |
 | `POST /ucetnictvi/poptavky/:id/objednavka` | Přijatá objednávka e-shopu z nabídky (právo `ucetnictvi.objednavky`) |
+| `POST /ucetnictvi/poptavky/:id/pletarky/rozeslat` | Karta Pletařky: rozeslat pletařkám, které poptávku ještě nedostaly (na pozadí, bez okna 8–20 h a přepínače automatiky) |
+| `POST /ucetnictvi/poptavky/:id/pletarky/:oid/odpoved` | Zapsat odpověď za pletařku (`zajem` ano s `cena` a `termin`, nebo ne; `zprava`) |
+| `POST /ucetnictvi/poptavky/:id/pletarky/:oid/vybrat` | Vybrat pletařku; ostatním čekajícím „Zakázku jsme zadali jinde“ |
+| `POST /ucetnictvi/poptavky/:id/pletarky/:oid/znovu` | Poslat znovu e-mail se zadáním, který neodešel |
 | `POST /ucetnictvi/poptavky/:id/kontakt` | Přiřadit nebo odebrat existující kontakt CRM (právo `crm.kontakty`, výběr přes `vyber.js`) |
 | `POST /ucetnictvi/poptavky/:id/prilohy` · `/prilohy/:pid/smazat` | Nahrání a smazání přílohy |
-| `POST /ucetnictvi/poptavky/:id/smazat` | Smazání i se soubory; s napojenou objednávkou nejde a detail řekne proč |
+| `POST /ucetnictvi/poptavky/:id/smazat` | Smazání i se soubory; s napojenou objednávkou nejde, ani když na ni pletařka čeká nebo ji plete (nejdřív zrušit), a detail řekne proč |
 
 **Stavy** (`STAVY_POPTAVEK`, tóny v `src/stavy.js`): Nová, Domlouvá se, Nabídka
 odeslaná, Objednaná, [jen e-shop s výrobními kroky, tj. Dílna: Příze odeslaná,
@@ -1092,10 +1110,166 @@ zapsané poptávky push nedostane, převzetí z Airtable nikdy.
 
 **Nastavení po e-shopech** (detail e-shopu, záložka Poptávky, tabulka
 `shop_poptavky`): kdo poptávky vyřizuje (viz výš; po výměně hláška s počtem
-převedených), výrobní kroky, lhůta uchování v měsících, veřejný formulář
+převedených), výrobní kroky (jejich vypnutí vypne i registraci, slevu
+a poptávky pletařek), automatické rozesílání pletařkám (`pletarky_automaticky`,
+jen s výrobními kroky, bez nich se ukládá vypnuté; níž), lhůta uchování v měsících, veřejný formulář
 (zapnutý, klíč, povolené domény se schématem, e-mail pro upozornění). Klíč se
 generuje samostatným tlačítkem; zapnout formulář jde jen s klíčem, doménou
 a e-mailem. E-shop bez řádku má výchozí hodnoty.
+
+### Rozeslání pletařkám (`src/pletarky-rozeslani.js`, `src/pletarky-zakazky.js`)
+
+Druhá etapa pletařek (migrace 066, rozhodnutí majitele 6. 12. 2026): poptávka
+e-shopu s výrobními kroky (Dílna) se rozešle pletařkám z CRM → Pletařky, každé
+vlastním e-mailem se zadáním. Pletařka odpoví cenou za práci a termínem, nebo
+odmítne, a obsluha jednu vybere. Oslovení je řádek `poptavky_pletarky` (jedna
+pletařka a poptávka), příznaky rozeslání drží `poptavky_rozeslani`
+([databaze.md](databaze.md)). Zadání a e-maily skládá `src/pletarky-zadani.js`.
+
+**Kdy.** Automaticky jen poptávka z API e-shopu, u které byl při přijetí
+zapnutý přepínač „Automaticky rozesílat poptávky pletařkám“ (Nastavení →
+Eshopy → detail → Poptávky, `shop_poptavky.pletarky_automaticky`, výchozí
+vypnutý). Přijatá od 8:00 do 19:59 pražského času odejde hned po odpovědi
+e-shopu, jinak ji ráno vezme plánovač (každých 5 minut, první tik 2 minuty po
+startu). Plánovač bere jen poptávky přijaté za posledních 7 dní, ne hotové ani
+zrušené a bez vybrané pletařky; vypnutý přepínač zastaví i ty, které na
+automatiku teprve čekají. Ostatní (převzaté z Airtable, ručně zapsané, starší,
+s vypnutou automatikou) a pletařky registrované později obslouží tlačítko
+**Rozeslat pletařkám** na kartě: kdykoli, jen těm, které poptávku ještě
+nedostaly, na pozadí (výsledek ukáže karta po obnovení). Poptávku zrušenou
+nebo hotovou bez výběru a vrácenou do práce tlačítko (a jen tlačítko, ne
+automatika) pošle i pletařkám, jejichž oslovení bylo zrušené: řádek oslovení
+zůstane se stejným id, vrátí se na Odesláno a odpověď i rozhodnutí se
+vynulují. Odmítnuté a nevybrané znovu nedostanou nic, Neodešlo má Poslat
+znovu. Potvrzení tlačítka to řekne („… nebo jim byla zrušena“) a historie
+rozeslání uvede počet znovu oslovených.
+
+**Komu.** Pletařka e-shopu poptávky ve stavu Spolupracuje, s potvrzenou
+adresou (`email_overen_at`), před lhůtou `smazat_po`, bez záznamu po odvolání
+souhlasu, s aktivním registrovaným účtem, která tuto poptávku ještě nedostala
+(tlačítko navíc i ta se zrušeným oslovením).
+Když nikdo nesplňuje, historie řekne „Žádná pletařka ke spolupráci“ a poptávka
+platí jako rozeslaná (automatika ji už nezkouší).
+
+**Jak.** Každá pletařka je krátká transakce: zámek řádku poptávky (`FOR NO KEY
+UPDATE`; týmž zámkem se řadí výběr, odpovědi, zrušení i Poslat znovu, uložení
+záznamu bere `FOR UPDATE`), zámek profilu pletařky (`FOR SHARE`), nová
+kontrola podmínek, e-mail a řádek oslovení Odesláno nebo Neodešlo, commit. Dva
+kontejnery při nasazení tak nepošlou e-mail dvakrát. E-maily jdou po jednom
+s odstupem 0,6 s. Kdo na konci průchodu překlopí `rozeslano_at`, zapíše
+událost „Rozesláno N pletařkám“ (s počtem neodeslaných). Neodeslaný e-mail
+zůstane na kartě jako Neodešlo s důvodem (bez adres) a obsluha dostane push;
+znovu ho pošle tlačítko Poslat znovu. Push (i o odpovědi pletařky, jen číslo
+poptávky) jde s předvolbou „Nová poptávka“ tomu, kdo poptávku vyřizuje, jinak
+člověku systému, jinak těm, kdo vidí všechny systémy.
+
+**E-mail pletařce** odchází jen za značku e-shopu (identita e-mailů z Nastavení
+→ Eshopy, odesílatel nikdy z @seil.cz, odpovědi do schránky obchodu), bez
+skryté kopie a na jedinou adresu. Neúplná identita nebo chybějící adresa pro
+odpovědi rozesílání, výběr i Poslat znovu zastaví; karta řekne, co chybí,
+historie a push jednou. Předmět „Nová zakázka k upletení: <co uplést>
+(POP…)“, nikdy název poptávky (nese jméno zákazníka). Pletařka dostane jen
+zadání podle bílého seznamu: číslo, co uplést, velikost a míry, přízi, zboží
+(jen názvy a počty), termín a poznámku zákazníka. Z volných textů zmizí
+e-maily, telefony v běžných zápisech a částky; jméno (celé i jednotlivá
+slova), firma, IČO, e-mail a telefon zákazníka se nahradí „…“, jen když jsou
+napsané jako v poptávce (bez ohledu na velikost písmen a diakritiku). Jméno
+v jiném pádě („Novákové“) se nepozná: automatika takovou poznámku pošle, při
+ručním rozeslání ji má zachytit obsluha (upravit jde jen poznámka ručně
+zapsané poptávky). **Nikdy** nedostane pole jméno, e-mail, telefon, firmu ani
+IČO zákazníka, název poptávky, poznámku obsluhy, historii ani ceny. Odpovídá
+na e-mail cenou za práci a termínem (obsluha odpověď zapíše na kartě), časem
+v administraci e-shopu (API v [api.md](api.md)).
+
+**Předloha** jsou přílohy poptávky s kategorií Předloha (Podklad ani Ostatní
+nikdy): jen obrázky JPEG, PNG a WebP, vždy přeuložené (sharp, bez metadat)
+pod jménem `predloha-<n>.<ext>`. U poptávky odeslané podle nových zásad
+(příznak `predlohaPletarkam` z e-shopu) ji dostanou všechny oslovené s e-mailem
+se zadáním, u ostatních až vybraná pletařka. PDF a jiné typy, nečitelný
+obrázek nebo příloha nad limit e-mailu se automaticky nepošlou a karta
+u pletařky ukáže „předlohu pošlete ručně“.
+
+**Karta Pletařky** na detailu (jen e-shop s výrobními kroky, mezi Nabídkou
+a Objednávkou, bez režimu úprav: každá akce je samostatný formulář, POST
+a návrat na `#pletarky` s hláškou v kartě):
+
+- stav rozeslání: kdy a kolika, kolika e-mail neodešel, čekání na automatiku
+  (nebo proč nečeká), neúplná identita e-shopu s odkazem do nastavení, co bude
+  s předlohou;
+- oslovené pletařky: jméno (odkaz do CRM jen s právem `crm.pletarky`, po
+  zrušení registrace „pletařka zrušila registraci“), stav, cena za práci,
+  termín, zpráva, příznak předlohy, důvod neodeslání a časy;
+- **Zapsat odpověď** za pletařku v `<details>` na řádku (ne modal ani režim
+  úprav): zájem s cenou za práci (celé Kč 1–100 000) a termínem (ne
+  v minulosti, nejvýš 12 měsíců dopředu), nebo nezájem, a zpráva do 2000
+  znaků. Zapíše se i kdo ji zapsal; změna názoru jde, dokud nikdo není
+  vybraný. Chyba nechá formulář otevřený s hláškou;
+- **Vybrat** s potvrzením (upozorní, když pletařka neodpověděla, poptávka nemá
+  předlohu nebo ji nejde poslat celou), **Poslat znovu** u Neodešlo
+  a **Rozeslat pletařkám** s počtem neoslovených (a zrušených) v potvrzení;
+  potvrzení připomene, že jméno zákazníka v jiném tvaru čištění nepozná
+  a poznámku má obsluha nejdřív zkontrolovat. Bez nich karta řekne proč.
+  Předloha, kterou automaticky poslat nejde, má větu se správným tvarem
+  („1 z 2 souborů … nepůjde, pošlete ho ručně“) a soubor, který chybí na
+  disku, vlastní větu („… chybí na disku, nahrajte ho znovu“).
+
+Po výběru a u hotové nebo zrušené poptávky karta nic nenabízí. Pletařce, která
+už nespolupracuje nebo zrušila registraci, nenabídne odpověď, výběr ani Poslat
+znovu (u jména „už nespolupracuje“) a routy odpovědi a výběru ji odmítnou
+hláškou: přechod na Nespolupracuje jí otevřená oslovení uzavřel a změna
+odmítnutí na zájem by jí jinak otevřela cestu k zakázce. Jádro stav pletařky
+ověří ještě jednou až pod zámkem řádku oslovení (i u odpovědi z API e-shopu)
+a přechod na Nespolupracuje zamyká i odmítnutá oslovení: odpověď, která se
+s ním potká, buď skončí hláškou (API 409), nebo ji přechod hned uzavře.
+Routy jsou pod
+`/ucetnictvi/poptavky/:id/pletarky/…`, takže platí strážce matice (právo
+`ucetnictvi.poptavky`, jinak 403) i viditelnost poptávky (mimo rozsah 404);
+oslovení jiné poptávky je také 404.
+
+**Výběr** (`vybratPletarku`): pod zámkem poptávky se oslovení Odesláno nebo
+Nabídla změní na Vybraná (nejvýš jedna na poptávku), ostatní otevřená na
+Nevybraná; odmítnutá a neodeslaná zůstanou. Zhotovitel poptávky dostane jméno
+vybrané pletařky: formulář záznamu ho pak ukazuje jen ke čtení (s právem
+s odkazem do CRM) a uložení ho nečte. Po commitu vybraná dostane „Zakázka je
+vaše“ (s předlohou, pokud ji ještě nemá celou), nevybrané „Zakázku jsme
+zadali jinde“; co neodešlo, je v historii a hlášce. Stav poptávky ani nabídka
+se nemění a výběr změnit nejde.
+
+**Zrušení** (uložení záznamu se stavem Zrušená) v téže transakci uzavře
+oslovení Odesláno, Nabídla, Neodešlo i Vybraná (→ Zrušeno) a po commitu pošle
+čekajícím „Poptávka už není aktuální“, vybrané „Zakázka byla zrušena“.
+**Hotová bez vybrané pletařky** (uložení se stavem Hotová, rozhodnutí majitele
+7. 12. 2026) uzavře stejně Odesláno, Nabídla a Neodešlo, odmítnutá zůstanou;
+čekající dostanou „Poptávka už není aktuální“, historie „Poptávka hotová bez
+vybrané pletařky, oslovení uzavřeno (N)“. S vybranou pletařkou Hotová nic
+neuzavírá (zakázka skončila u ní). Těsně před každým e-mailem po výběru nebo
+uzavření se ověří, že oslovení je pořád ve stavu, kvůli kterému e-mail
+odchází: když ho obsluha mezitím zrušila nebo oslovila znovu, e-mail se
+vynechá (jen do logu).
+**Smazat** nejde poptávku, na kterou pletařka čeká nebo ji plete (oslovení
+Odesláno, Nabídla nebo Vybraná a poptávka není hotová ani zrušená): detail
+Smazat nenabídne a řekne, ať ji obsluha nejdřív zruší. Hotovou smazat jde.
+Pletařka přepnutá v CRM na Nespolupracuje ztratí otevřená oslovení (Odesláno,
+Nabídla, Neodešlo → Zrušeno, bez e-mailu, s událostí v historii poptávky),
+vybranou zakázku dokončí.
+
+**Historie** (druh `pletarky`, ikona 🧶): rozeslání, odpovědi, výběr, e-maily,
+které neodešly, zrušení, hotová bez výběru a uzavření po Nespolupracuje. Událost nese jen id
+pletařek a počty, jména doplní detail při vykreslení (po zrušení registrace
+„pletařka zrušila registraci“); jméno vybrané zůstává jen v textu Zhotovitel.
+
+**Odchylky od plánu** (etapa 2, po revizi 7. 12. 2026):
+
+- Migrace 066 zamyká tabulku poptávek (`LOCK TABLE poptavky IN SHARE ROW
+  EXCLUSIVE MODE`) hned za přidáním přepínače, před výměnou CHECK historie.
+  Plán zámek neměl: starý kontejner zapisuje poptávku a pak historii, migrace
+  by držela historii a čekala na poptávky a skončila by deadlockem.
+- Hotová poptávka bez vybrané pletařky uzavírá čekající oslovení a tlačítko
+  Rozeslat pletařkám umí znovu oslovit zrušené (rozhodnutí majitele
+  7. 12. 2026). Plán řešil jen zrušení a tlačítko „jen neosloveným“.
+- Odpověď pletařky přes API má vlastní limit těla 64 KB
+  (`ODPOVED_BODY_LIMIT`, 413 `prilis-velke`), plán počítal s limitem jako
+  u poptávek. Pletařka, která mezitím přestala spolupracovat, dostane 409.
 
 ### Převzetí poptávek Dílny z Airtable (`scripts/import-poptavky-airtable.js`)
 

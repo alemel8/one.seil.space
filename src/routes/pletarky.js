@@ -10,20 +10,24 @@
 // Osobní údaje: do logu jen id (pletařka, kontakt, e-shop, příloha,
 // uživatel), nikdy jméno, e-mail ani telefon.
 //
-// Etapa 2 (rozesílání poptávek, migrace 066) přidá na detail historii
-// oslovení; místo je označené „Etapa 2“ tady i v šabloně detailu.
+// Detail ukazuje i historii oslovení poptávkami (etapa 2, migrace 066), ale
+// jen tomu, kdo má právo k Poptávkám, a jen poptávky v jeho rozsahu
+// (rozsahPoptavek v src/poptavky.js, jako seznam poptávek). Záznam vyřazené
+// pletařky (profil smazaný) ji nemá: historie poptávky u ní místo jména píše
+// „pletařka zrušila registraci“, jméno záznamu se k poptávkám nesmí dohledat.
 
 import { getDb } from '../db.js';
 import { rezimUprav } from '../upravy.js';
 import { jenDatum, prazskeDatum } from '../prazsky-cas.js';
 import { parametr, strankovani } from '../strankovani.js';
 import { zalozka } from '../zalozky.js';
-import { typSouboru } from '../poptavky.js';
+import { PRAVO_POPTAVKY, rozsahPoptavek, typSouboru } from '../poptavky.js';
+import { STAVY_OSLOVENI } from '../pletarky-rozeslani.js';
 import {
   DOVEDNOSTI, KAPACITY, STAVY_PLETAREK, ZALOZKY_PLETAREK, ZDROJE_PLETAREK, KATEGORIE_PRILOH_PLETARKY,
   TYPY_UKAZKY, LIMITY_PLETARKY, LHUTA_MESICU, NOVE_DNI, NAKUPY_DNI,
   seznamPletarek, poctyPletarek, pletarkaDetail, ulozPletarku, potvrdEmail, smazatPletarku,
-  pridejUkazku, smazatUkazku, eshopyPletarek, zalozeniZFormulare, zalozPletarkuObsluhou,
+  pridejUkazku, smazatUkazku, eshopyPletarek, zalozeniZFormulare, zalozPletarkuObsluhou, poctyZakazek,
 } from '../pletarky.js';
 import { poslatPozvanku, prekazkaPozvanky } from '../pletarky-pozvanka.js';
 
@@ -206,6 +210,22 @@ export default async function pletarkyRoutes(fastify) {
   });
 
   // ── Detail ───────────────────────────────────────────────────
+  /**
+   * Oslovení pletařky poptávkami pro kartu na detailu, od nejnovějšího: jen
+   * poptávky, které uživatel smí vidět (rozsahPoptavek nad aliasem p). Bez
+   * údajů zákazníka, jen číslo poptávky a údaje oslovení.
+   */
+  async function osloveniPletarky(pletarkaId, user) {
+    return sql`
+      SELECT o.id, o.stav, o.cena_prace, o.termin, o.odeslano_at, o.created_at, p.id AS poptavka_id, p.cislo
+        FROM poptavky_pletarky o
+        JOIN poptavky p ON p.id = o.poptavka_id
+       WHERE o.pletarka_id = ${pletarkaId} AND ${rozsahPoptavek(sql, user)}
+       ORDER BY o.created_at DESC, o.id DESC
+       LIMIT 200
+    `;
+  }
+
   fastify.get('/crm/pletarky/:id', async (request, reply) => {
     const data = await pletarkaDetail(sql, request.params.id);
     if (!data) return reply.code(404).send('Pletařka nenalezena');
@@ -223,8 +243,13 @@ export default async function pletarkyRoutes(fastify) {
       DOVEDNOSTI, KAPACITY, STAVY_PLETAREK, ZDROJE_PLETAREK, LHUTA_MESICU, LIMITY_PLETARKY,
       KATEGORIE_PRILOH: KATEGORIE_PRILOH_PLETARKY,
       prekazkaPozvanky: prekazka ? PREKAZKY_POZVANKY[prekazka] : null,
-      // Etapa 2: historie oslovení jen s can('ucetnictvi.poptavky') a jen
-      // poptávky v rozsahPoptavek(sql, user) (src/poptavky.js), jako všude v CRM.
+      // Rozpracované zakázky (vybraná, poptávka není hotová ani zrušená): po
+      // Nespolupracuje je pletařka dokončí, detail na ně upozorní.
+      aktivniZakazky: zaznam ? 0 : (await poctyZakazek(sql, p.id)).rozpracovane,
+      // Historie oslovení: bez práva k Poptávkám a u záznamu vyřazené
+      // pletařky null (karta se neukáže).
+      osloveni: !zaznam && request.user.can(PRAVO_POPTAVKY) ? await osloveniPletarky(p.id, request.user) : null,
+      STAVY_OSLOVENI,
       rezimUprav: !zaznam && rezimUprav(request.query),
       ulozeno: ULOZENO[request.query.saved] || null,
       error: CHYBY[request.query.error] || null,
@@ -238,7 +263,7 @@ export default async function pletarkyRoutes(fastify) {
   // registrace, zdroj, pozvánka, externí ID), z těla nečte.
   fastify.post('/crm/pletarky/:id', async (request, reply) => {
     const id = request.params.id;
-    const vysledek = await ulozPletarku(sql, id, request.body || {}, { uzivatelId: request.user.id });
+    const vysledek = await ulozPletarku(sql, id, request.body || {}, { uzivatelId: request.user.id, log: request.log });
     if (!vysledek) return reply.code(404).send('Pletařka nenalezena');
     if (vysledek.chyba) return reply.redirect(adresa(id, `error=${vysledek.chyba}`));
     if (vysledek.chyby) return reply.redirect(adresa(id, `error=${kodChyby(vysledek.chyby)}&upravit=1`));

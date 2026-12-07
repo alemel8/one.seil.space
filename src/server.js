@@ -380,6 +380,16 @@ try {
   startPripominkaPlatbyScheduler(fastify.log);
 }
 
+// ── Background: rozeslání poptávek pletařkám ─────────────────
+//
+// Každých 5 minut dožene poptávky e-shopu se zapnutou automatikou, které
+// neodešly hned po přijetí (posílá se jen 8–20 h pražského času).
+// Podrobnosti v hlavičce src/pletarky-rozeslani.js.
+{
+  const { startRozeslaniScheduler } = await import('./pletarky-rozeslani.js');
+  startRozeslaniScheduler(fastify.log);
+}
+
 // ── Graceful shutdown ─────────────────────────────────────────
 
 const shutdown = async (signal) => {

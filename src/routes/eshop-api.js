@@ -26,9 +26,11 @@
  * Navíc proti Toneráčku je POST /api/eshop/poptavky (Účetnictví →
  * Poptávky → Přijaté poptávky, src/poptavky.js) a /api/eshop/pletarky…
  * (CRM → Pletařky, src/pletarky.js): registrace pletařky, seznam pro slevu,
- * potvrzení e-mailu, profil a odvolání souhlasu. Pletařky má jen e-shop se
- * zapnutými výrobními kroky poptávek (shop_poptavky.vyrobni_kroky, Dílna),
- * ostatní dostanou 404. Toneráček poptávky ani pletařky neposílá.
+ * potvrzení e-mailu, profil a odvolání souhlasu, a zakázky pro administraci
+ * pletařky (src/pletarky-zakazky.js): seznam a detail oslovení, předloha
+ * a odpověď cenou za práci a termínem. Pletařky má jen e-shop se zapnutými
+ * výrobními kroky poptávek (shop_poptavky.vyrobni_kroky, Dílna), ostatní
+ * dostanou 404. Toneráček poptávky ani pletařky neposílá.
  *
  * Číslo objednávky, CRM a zálohovku odsud bere i převod poptávky na
  * objednávku (src/poptavky-objednavka.js), jediná objednávka e-shopu, která
@@ -44,11 +46,16 @@ import { ceskeDatum } from '../prazsky-cas.js';
 import { eshopPodleKlice, zaznamenejPouziti } from '../eshop-klice.js';
 import { atribuceZTela, nakupniCenaZPolozky } from '../atribuce-objednavky.js';
 import { poptavkaZApi, zalozPoptavku, pushNovaPoptavka } from '../poptavky.js';
+import { poPrijetiPoptavky } from '../pletarky-rozeslani.js';
 import {
   PROFIL_UCTU, UzRegistrovan, registrujUcetEshopu, maPletarky, registraceZApi, registrujPletarku,
   seznamProEshop, pletarkaProEshop, pletarkaProApi, poctyZakazek, potvrdEmail, ulozPletarku,
   smazatPletarku, sloupceZProfiluApi, polaApi, PRAVIDLA_API,
 } from '../pletarky.js';
+import {
+  zakazkyProApi, zakazkaDetailProApi, predlohaZakazkyProApi, odpovedZApi,
+} from '../pletarky-zakazky.js';
+import { posliSoubor } from './documents.js';
 
 // Tytéž popisky, jaké ukládá Toneráček – admin, faktury (danovy-doklad.js),
 // expedice i párování plateb podle nich rozhodují.
@@ -344,6 +351,9 @@ function chybaPoptavkyApi(err, request, reply) {
 
 // Ukázka práce do 5 MB je v base64 asi 6,7 MB; zbytek je rezerva na text.
 const PLETARKA_BODY_LIMIT = 8 * 1024 * 1024;
+// Odpověď na zakázku: zpráva má nejvýš 2000 znaků a i celá poslaná jako \uXXXX
+// dá tělo kolem 12 KB; 64 KB je rezerva.
+const ODPOVED_BODY_LIMIT = 64 * 1024;
 
 /** Texty chyb pletařek podle kódu (smlouva s e-shopem v docs/api.md). */
 const CHYBY_PLETAREK = Object.freeze({
@@ -354,6 +364,10 @@ const CHYBY_PLETAREK = Object.freeze({
   'ucet-nenalezen':      'Registrovaný a aktivní účet e-shopu nenalezen',
   'pletarka-nenalezena': 'Pletařka nenalezena',
   'aktivni-zakazka':     'Pletařka má rozpracovanou zakázku',
+  'zakazky-nedostupne':  'Zakázky vidí jen spolupracující pletařka s potvrzeným e-mailem',
+  'zakazka-nenalezena':  'Zakázka nenalezena',
+  'priloha-nenalezena':  'Předloha nenalezena',
+  'zakazka-uzavrena':    'Na zakázku už nejde odpovědět (pletařka je vybraná nebo poptávka uzavřená)',
 });
 
 /**
@@ -362,7 +376,12 @@ const CHYBY_PLETAREK = Object.freeze({
  * chyby: `detail` chyby Postgresu nese hodnoty řádku, tedy osobní údaje.
  */
 function chybaPletarkyApi(err, request, reply) {
-  if (err.statusCode === 413) return reply.code(413).send({ error: 'Požadavek je příliš velký (registrace nejvýš 8 MB i s ukázkou v base64)', kod: 'prilis-velke' });
+  if (err.statusCode === 413) {
+    // Limit té routy (registrace 8 MB, odpověď 64 KB, jinak výchozí 1 MB Fastify).
+    const limit = request.routeOptions?.bodyLimit ?? 0;
+    const kolik = limit >= 1024 * 1024 ? `${Math.round(limit / (1024 * 1024))} MB` : `${Math.round(limit / 1024)} KB`;
+    return reply.code(413).send({ error: `Požadavek je příliš velký (nejvýš ${kolik})`, kod: 'prilis-velke' });
+  }
   if (err.statusCode === 415) return reply.code(415).send({ error: 'Tělo musí být JSON (Content-Type: application/json)', kod: 'nepodporovany-typ' });
   if (err.statusCode === 400) return reply.code(400).send({ error: 'Tělo požadavku není platný JSON', kod: 'neplatna-data' });
   request.log.error({
@@ -660,7 +679,8 @@ export default async function eshopApiRoutes(fastify) {
    * vyplněnou identitu e-shopu jako objednávky: poptávka se nesmí ztratit
    * kvůli nastavení. Maličkosti ořízne a vrátí v `upozorneni`, odmítne jen
    * poptávku bez e-mailu i telefonu. Opakování se stejným externiId vrátí
-   * tutéž poptávku (200) bez nového čísla, souborů a pushe. docs/api.md.
+   * tutéž poptávku (200) bez nového čísla, souborů, pushe a rozeslání
+   * pletařkám. docs/api.md.
    */
   fastify.post('/api/eshop/poptavky', {
     ...SKRYTO,
@@ -688,6 +708,10 @@ export default async function eshopApiRoutes(fastify) {
     // Do logu jen identifikátory, nikdy jméno ani e-mail zákazníka.
     request.log.info({ poptavka: p.id, cislo: p.cislo, shop: shop.slug, nova: p.nova }, 'Poptávka z API e-shopu');
     if (p.nova) pushNovaPoptavka(sql, p, { shopId: shop.id, eshop: shop.name, kdo: data.jmeno || data.firma || data.email || data.telefon, typ: data.typ, log: request.log });
+    // Rozeslání pletařkám (src/pletarky-rozeslani.js): nová poptávka se zapnutou
+    // automatikou e-shopu odejde v okně 8–20 h hned, na pozadí po odpovědi.
+    // Nečeká se na ně a chyba odpověď e-shopu nezmění.
+    poPrijetiPoptavky(sql, p, { log: request.log });
 
     return reply.code(p.nova ? 201 : 200).send({
       id: p.id, cislo: p.cislo, stav: p.stav, adresa: `/ucetnictvi/poptavky/${p.id}`, upozorneni,
@@ -795,6 +819,57 @@ export default async function eshopApiRoutes(fastify) {
       pletarka: p.id, shop: request.eshop.slug, zachovanZaznam: vysledek.zachovanZaznam, priloh: vysledek.priloh,
     }, 'Pletařka odvolala souhlas v e-shopu');
     return reply.send({ ok: true });
+  });
+
+  // ── Zakázky pletařky (administrace v e-shopu) ────────────────
+  //
+  // Jádro je v src/pletarky-zakazky.js. Všechno vidí jen pletařka ve stavu
+  // Spolupracuje s potvrzenou adresou; jinak jen rozpracovanou vybranou
+  // zakázku (poptávka není hotová ani zrušená), bez ní 404. `:rid` = id
+  // oslovení, `:aid` = id přílohy, obojí jen v rámci `:userId` a e-shopu
+  // klíče, jinak 404. Nikdy údaje zákazníka, poznámka obsluhy, historie ani
+  // ceny zboží (výslovné seznamy polí v docs/api.md).
+
+  fastify.get('/api/eshop/pletarky/:userId/poptavky', PLETARKY_CTENI, async (request, reply) => {
+    const p = await pletarkaProEshop(sql, request.eshop.id, request.params.userId);
+    if (!p) return chybaPletarky(reply, 404, 'pletarka-nenalezena');
+    const zakazky = await zakazkyProApi(sql, p, request.eshop.id);
+    if (!zakazky) return chybaPletarky(reply, 404, 'zakazky-nedostupne');
+    return reply.send({ zakazky });
+  });
+
+  fastify.get('/api/eshop/pletarky/:userId/poptavky/:rid', PLETARKY_CTENI, async (request, reply) => {
+    const p = await pletarkaProEshop(sql, request.eshop.id, request.params.userId);
+    if (!p) return chybaPletarky(reply, 404, 'pletarka-nenalezena');
+    const zakazka = await zakazkaDetailProApi(sql, p, request.eshop.id, request.params.rid);
+    if (!zakazka) return chybaPletarky(reply, 404, 'zakazka-nenalezena');
+    return reply.send(zakazka);
+  });
+
+  // Předloha stejně jako v e-mailu (přeuložený obrázek predloha-<n>.<ext>)
+  // s hlavičkami jako /doklady (posliSoubor).
+  fastify.get('/api/eshop/pletarky/:userId/poptavky/:rid/prilohy/:aid', PLETARKY_CTENI, async (request, reply) => {
+    const p = await pletarkaProEshop(sql, request.eshop.id, request.params.userId);
+    if (!p) return chybaPletarky(reply, 404, 'pletarka-nenalezena');
+    const v = await predlohaZakazkyProApi(sql, p, request.eshop.id, request.params.rid, request.params.aid);
+    if (v.chyba) return chybaPletarky(reply, 404, v.chyba);
+    return posliSoubor(reply, { buf: v.soubor.buf, name: v.soubor.filename, mime: v.soubor.mime, download: false });
+  });
+
+  // Odpověď pletařky: zájem s cenou za práci a termínem, nebo nezájem.
+  // Změnit ji jde, dokud obsluha nikoho nevybrala; pak 409 zakazka-uzavrena.
+  fastify.post('/api/eshop/pletarky/:userId/poptavky/:rid/odpoved', { ...PLETARKY_ZAPIS, bodyLimit: ODPOVED_BODY_LIMIT }, async (request, reply) => {
+    const p = await pletarkaProEshop(sql, request.eshop.id, request.params.userId);
+    if (!p) return chybaPletarky(reply, 404, 'pletarka-nenalezena');
+    const v = await odpovedZApi(sql, p, request.eshop.id, request.params.rid, request.body, { log: request.log });
+    if (v.chyba === 'neplatna-data') {
+      return reply.code(400).send({ error: `Neplatná odpověď: ${Object.keys(v.chyby).join(', ')}`, kod: 'neplatna-data' });
+    }
+    if (v.chyba) {
+      request.log.info({ pletarka: p.id, shop: request.eshop.slug, kod: v.chyba, duvod: v.duvod }, 'Odpověď pletařky z e-shopu odmítnuta');
+      return v.chyba === 'konflikt' ? chybaPletarky(reply, 409, 'zakazka-uzavrena') : chybaPletarky(reply, 404, 'zakazka-nenalezena');
+    }
+    return reply.send(v.zakazka);
   });
 
   // ── Objednávky: změny ────────────────────────────────────────

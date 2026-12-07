@@ -7,6 +7,10 @@
 // u každého volání, POST bez dat s tělem {}. Zakládá si vlastní e-shopy
 // (Dílna s výrobními kroky, druhý pro izolaci, třetí bez nich) a smyšlené
 // účty na doméně pletarky-test.cz a po sobě je uklidí i se soubory ukázek.
+// Zakázky pletařky (etapa 2, src/pletarky-zakazky.js): poptávky „přijaté“
+// před 30 dny (plánovač serveru je nevezme) s oslovením zapsaným přímo
+// v tabulce; seznam, detail, předloha a odpověď, cizí :rid a :aid, přístup
+// podle stavu a potvrzené adresy, počty a odvolání s rozpracovanou zakázkou.
 //
 //   DATABASE_URL=postgresql://…@127.0.0.1/… TEST_BASE_URL=http://127.0.0.1:3999 \
 //   node --test test/pletarky-api.test.js
@@ -20,10 +24,11 @@ import path from 'node:path';
 import postgres from 'postgres';
 import bcrypt from 'bcryptjs';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi } from './pomocnici/server.js';
-import { registraceZApi, normalizujPole, LIMITY_PLETARKY, DOVEDNOSTI, KAPACITY, LHUTA_MESICU } from '../src/pletarky.js';
-import { pridejMesice } from '../src/poptavky.js';
-import { prazskeDatum } from '../src/prazsky-cas.js';
+import { registraceZApi, normalizujPole, nastavStav, LIMITY_PLETARKY, DOVEDNOSTI, KAPACITY, LHUTA_MESICU } from '../src/pletarky.js';
+import { pridejMesice, zalozPoptavku, typSouboru } from '../src/poptavky.js';
+import { prazskeDatum, pridejDny } from '../src/prazsky-cas.js';
 import { MEDIA_DIR, deleteAttachment } from '../src/attachments.js';
+import { closeAll } from '../src/db.js';
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 const PDF = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n');
@@ -220,9 +225,9 @@ describe('API pletařek /api/eshop/pletarky', { skip: PRESKOCIT }, () => {
   }
 
   /** Jen hlavičky s ohlášenou délkou: 413 musí přijít dřív, než server tělo čte. */
-  function jenHlavicky(shop, delka) {
+  function jenHlavicky(shop, delka, cesta = '') {
     return new Promise((resolve, reject) => {
-      const req = http.request(`${BASE}/api/eshop/pletarky`, {
+      const req = http.request(`${BASE}/api/eshop/pletarky${cesta}`, {
         method: 'POST',
         headers: { authorization: `Bearer ${shop.klic}`, 'content-type': 'application/json', 'content-length': delka },
       });
@@ -296,10 +301,15 @@ describe('API pletařek /api/eshop/pletarky', { skip: PRESKOCIT }, () => {
     if (!sql) return;
     const soubory = await sql`
       SELECT a.path FROM attachments a JOIN pletarky p ON p.id = a.pletarka_id WHERE p.shop_id = ANY(${shops})`;
+    // Poptávky zakázek dřív než e-shopy (poptavky.shop_id je ON DELETE SET NULL, samy by zůstaly).
+    const souboryPoptavek = await sql`
+      SELECT a.path FROM attachments a JOIN poptavky q ON q.id = a.poptavka_id WHERE q.shop_id = ANY(${shops})`;
+    await sql`DELETE FROM poptavky WHERE shop_id = ANY(${shops})`;
     if (emaily.length) await sql`DELETE FROM crm_contacts WHERE LOWER(email) = ANY(${emaily})`;
     await sql`DELETE FROM shops WHERE id = ANY(${shops})`;
-    for (const { path: soubor } of soubory) await deleteAttachment(soubor).catch(() => {});
+    for (const { path: soubor } of [...soubory, ...souboryPoptavek]) await deleteAttachment(soubor).catch(() => {});
     await sql.end();
+    await closeAll();
   });
 
   test('bez klíče 401; e-shop bez výrobních kroků dostane 404 nepodporovano na všech cestách', async () => {
@@ -337,7 +347,7 @@ describe('API pletařek /api/eshop/pletarky', { skip: PRESKOCIT }, () => {
     assert.deepEqual([res.status, res.body.kod], [415, 'nepodporovany-typ']);
 
     res = await jenHlavicky(dilna, 8 * 1024 * 1024 + 1);
-    assert.deepEqual([res.status, res.body.kod], [413, 'prilis-velke']);
+    assert.deepEqual([res.status, res.body.kod, res.body.error], [413, 'prilis-velke', 'Požadavek je příliš velký (nejvýš 8 MB)']);
     res = await api(dilna, 'POST', '', teloNove(mail, {
       ukazka: { nazev: 'velka.png', typ: 'image/png', obsahBase64: b64(Buffer.concat([PNG, Buffer.alloc(5 * 1024 * 1024)])) },
     }));
@@ -703,5 +713,239 @@ describe('API pletařek /api/eshop/pletarky', { skip: PRESKOCIT }, () => {
     assert.notEqual(res.body.id, id);
     res = await api(druha, 'GET', '/seznam');
     assert.equal(res.body.pletarky.some((x) => x.email === email('izolace')), false);
+  });
+
+  test(':userId s bajtem NUL: všech 8 rout vrátí 404 pletarka-nenalezena, ne 500', async () => {
+    for (const [method, cesta, telo] of [
+      ['GET', '/%00'], ['GET', '/%00/poptavky'], ['GET', '/%00/poptavky/1'], ['GET', '/%00/poptavky/1/prilohy/1'],
+      ['POST', '/%00/poptavky/1/odpoved', { zajem: false }], ['POST', '/%00/overeno', {}],
+      ['PATCH', '/%00', { profil: { region: 'x' } }], ['POST', '/%00/odvolat', {}],
+    ]) {
+      const res = await api(dilna, method, cesta, telo);
+      assert.deepEqual([res.status, res.body.kod], [404, 'pletarka-nenalezena'], `${method} ${cesta}`);
+    }
+  });
+
+  // ── Zakázky pletařky (etapa 2) ──────────────────────────────
+
+  /** Poptávka „přijatá“ před 30 dny (plánovač serveru ji nevezme) se smyšleným zákazníkem. */
+  const PRIJATO = new Date(Date.now() - 30 * 86_400_000);
+  function zakazka(shop = dilna, prilohy = []) {
+    return zalozPoptavku(sql, {
+      shopId: shop.id, zdroj: 'eshop', externiId: crypto.randomUUID(), prijatoAt: PRIJATO, predlohaPletarkam: false,
+      typ: 'Upletení', nazev: 'Svetr: Jana Nováková', jmeno: 'Jana Nováková', email: 'zakaznice.novakova@pletarky-test.cz',
+      telefon: '+420 777 123 456', firma: 'Pletení Nováková s.r.o.', ico: '12345678',
+      zprava: 'Jsem Jana Nováková, volejte na 777 123 456. Rozpočet do 2 000 Kč.',
+      udaje: [
+        { klic: 'druh', popisek: 'Co uplést', hodnota: 'Svetr' },
+        { klic: 'termin', popisek: 'Termín', hodnota: 'do konce měsíce' },
+        { klic: 'kosik', popisek: 'Zboží z košíku', hodnota: 'Merino šedá 100 g × 6 = 1 134 Kč' },
+      ],
+      polozky: [{ sku: 'MER-1', nazev: 'Merino šedá 100 g', pocet: 6, cenaZaKus: 189, poznamka: 'cena 189 Kč' }],
+    }, { prilohy });
+  }
+  const souborPoptavky = (buf, mime, category = 'predloha') => ({ buf, mime, originalName: 'Jana Nováková.bin', category, bezeZmeny: true });
+  /** Oslovení přímo v tabulce (rozeslání testuje test/pletarky-rozeslani.test.js). */
+  const oslov = async (poptavkaId, pletarkaId, stav = 'odeslano') => Number((await sql`
+    INSERT INTO poptavky_pletarky (poptavka_id, pletarka_id, stav, odeslano_at)
+    VALUES (${poptavkaId}, ${pletarkaId}, ${stav}, NOW()) RETURNING id`)[0].id);
+  /** Pletařka registrovaná přes API, volitelně s potvrzenou adresou: { id, userId }. */
+  async function pletarkaApi(jmeno, { shop = dilna, overit = true } = {}) {
+    const res = await api(shop, 'POST', '', teloNove(email(jmeno)));
+    assert.equal(res.status, 201);
+    if (overit) assert.equal((await api(shop, 'POST', `/${res.body.userId}/overeno`, {})).status, 200);
+    return res.body;
+  }
+  const POLE_ZAKAZKY = ['cislo', 'coUplest', 'id', 'lzeOdpovedet', 'odeslano', 'odpoved', 'rozhodnuto', 'stavRozeslani', 'stavZakazky', 'termin'];
+  /** Nic o zákazníkovi, žádné ceny zboží ani Kč, žádné klíče s údaji, poznámkou obsluhy nebo historií. */
+  function bezZakaznika(body, popis) {
+    const json = JSON.stringify(body);
+    const slozeny = json.normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase();
+    for (const zakazane of ['jana', 'novakova', 'zakaznice', '777 123 456', '777123456', '12345678', 'pleteni novakova', '1 134', '2 000', 'kosik']) {
+      assert.ok(!slozeny.includes(zakazane), `${popis}: obsahuje „${zakazane}“`);
+    }
+    assert.doesNotMatch(json, /kč|czk/i, popis);
+    const zakazane = /jmeno|email|telefon|firma|ico|udaje|udalost|histori|obsluh|zaKus|za_kus|sku|shop|contact|kontakt|airtable|extern|created|modified|zapsal|chyba/i;
+    assert.deepEqual(klice(body).filter((k) => zakazane.test(k)), [], popis);
+  }
+
+  test('zakázky: seznam, detail, předloha a odpověď s hlavičkami jako z e-shopu; bez údajů zákazníka a cen zboží', async () => {
+    const { id: pid, userId } = await pletarkaApi('zakazky');
+    let res = await api(dilna, 'GET', `/${userId}/poptavky`);
+    assert.deepEqual([res.status, res.body], [200, { zakazky: [] }]);
+
+    const q = await zakazka(dilna, [souborPoptavky(PNG, 'image/png'), souborPoptavky(PDF, 'application/pdf'), souborPoptavky(PNG, 'image/png', 'podklad')]);
+    const o = await oslov(q.id, pid);
+    res = await api(dilna, 'GET', `/${userId}/poptavky`);
+    assert.equal(res.status, 200);
+    assert.deepEqual(Object.keys(res.body), ['zakazky']);
+    assert.equal(res.body.zakazky.length, 1);
+    const [z] = res.body.zakazky;
+    assert.deepEqual(Object.keys(z).sort(), POLE_ZAKAZKY);
+    assert.deepEqual([z.id, z.cislo, z.coUplest, z.termin, z.stavRozeslani, z.stavZakazky, z.rozhodnuto, z.lzeOdpovedet, z.odpoved],
+      [o, q.cislo, 'Svetr', 'do konce měsíce', 'odeslano', null, false, true, null]);
+    assert.match(z.odeslano, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    bezZakaznika(res.body, 'seznam');
+
+    res = await api(dilna, 'GET', `/${userId}/poptavky/${o}`);
+    assert.equal(res.status, 200);
+    assert.deepEqual(Object.keys(res.body).sort(), [...POLE_ZAKAZKY, 'predlohaPoVyberu', 'predlohy', 'zadani'].sort());
+    assert.deepEqual(Object.keys(res.body.zadani).sort(), ['cislo', 'coUplest', 'poznamka', 'prize', 'termin', 'velikost', 'zbozi']);
+    assert.deepEqual(res.body.zadani.zbozi, [{ nazev: 'Merino šedá 100 g', pocet: 6 }]);
+    assert.ok(res.body.zadani.poznamka.startsWith('Jsem …'), res.body.zadani.poznamka);
+    assert.deepEqual([res.body.predlohy, res.body.predlohaPoVyberu], [[], true], 'předlohu dostane až vybraná');
+    bezZakaznika(res.body, 'detail');
+    const [obrazek] = await sql`SELECT id FROM attachments WHERE poptavka_id = ${q.id} ORDER BY sort_order, id LIMIT 1`;
+    res = await api(dilna, 'GET', `/${userId}/poptavky/${o}/prilohy/${obrazek.id}`);
+    assert.deepEqual([res.status, res.body.kod], [404, 'priloha-nenalezena']);
+
+    // Nabídka: cena za práci a termín; odpověď vrací detail.
+    const termin = pridejDny(prazskeDatum(new Date()), 14);
+    res = await api(dilna, 'POST', `/${userId}/poptavky/${o}/odpoved`, { zajem: true, cena: 1500, termin, zprava: 'Zvládnu do Vánoc.' });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.deepEqual([res.body.id, res.body.stavRozeslani, res.body.lzeOdpovedet, Boolean(res.body.zadani)], [o, 'nabidla', true, true]);
+    assert.deepEqual({ ...res.body.odpoved, kdy: null }, { zajem: true, cena: 1500, termin, zprava: 'Zvládnu do Vánoc.', kdy: null });
+    let [radek] = await sql`SELECT stav, cena_prace, zapsal FROM poptavky_pletarky WHERE id = ${o}`;
+    assert.deepEqual([radek.stav, radek.cena_prace, radek.zapsal], ['nabidla', 1500, null]);
+    const [u] = await sql`
+      SELECT detail, created_by FROM poptavky_udalosti WHERE poptavka_id = ${q.id} AND druh = 'pletarky' ORDER BY id DESC LIMIT 1`;
+    assert.deepEqual([u.detail.akce, u.detail.pletarka_ids, u.detail.zapsala_obsluha, u.created_by], ['odpoved', [pid], false, null]);
+
+    // Vadná data 400 se seznamem polí, cizí typ obsahu 415; nic se nezmění.
+    res = await api(dilna, 'POST', `/${userId}/poptavky/${o}/odpoved`, { zajem: true, cena: '1 500 Kč', termin: '2020-01-01' });
+    assert.deepEqual([res.status, res.body.kod, res.body.error], [400, 'neplatna-data', 'Neplatná odpověď: cena, termin']);
+    res = await api(dilna, 'POST', `/${userId}/poptavky/${o}/odpoved`, 'ano');
+    assert.deepEqual([res.status, res.body.kod, res.body.error], [400, 'neplatna-data', 'Neplatná odpověď: zajem']);
+    res = await api(dilna, 'POST', `/${userId}/poptavky/${o}/odpoved`, null, { typ: 'text/plain', surove: 'ano' });
+    assert.deepEqual([res.status, res.body.kod], [415, 'nepodporovany-typ']);
+    [radek] = await sql`SELECT stav, cena_prace FROM poptavky_pletarky WHERE id = ${o}`;
+    assert.deepEqual([radek.stav, radek.cena_prace], ['nabidla', 1500]);
+
+    // Změna názoru, dokud nikdo není vybraný.
+    res = await api(dilna, 'POST', `/${userId}/poptavky/${o}/odpoved`, { zajem: false, zprava: '' });
+    assert.equal(res.status, 200);
+    assert.deepEqual([res.body.stavRozeslani, res.body.odpoved.zajem, res.body.odpoved.cena, res.body.odpoved.termin], ['odmitla', false, null, null]);
+    bezZakaznika(res.body, 'odpověď');
+
+    // Tělo odpovědi nejvýš 64 KB: 413 dřív, než server tělo čte, s limitem té routy v textu.
+    res = await jenHlavicky(dilna, 64 * 1024 + 1, `/${userId}/poptavky/${o}/odpoved`);
+    assert.deepEqual([res.status, res.body.kod, res.body.error], [413, 'prilis-velke', 'Požadavek je příliš velký (nejvýš 64 KB)']);
+  });
+
+  test('zakázky: cizí :rid a :aid 404; po rozhodnutí nevybraná jen číslo a výsledek, vybraná předlohu jako v e-mailu', async () => {
+    const a = await pletarkaApi('zak-a');
+    const b = await pletarkaApi('zak-b');
+    const c = await pletarkaApi('zak-c', { shop: druha });
+    const q = await zakazka(dilna, [souborPoptavky(PNG, 'image/png'), souborPoptavky(PDF, 'application/pdf'), souborPoptavky(PNG, 'image/png', 'podklad')]);
+    const oA = await oslov(q.id, a.id, 'nabidla');
+    const oB = await oslov(q.id, b.id);
+    const oC = await oslov((await zakazka(druha)).id, c.id);
+    const [obrazek, pdf, podklad] = await sql`SELECT id FROM attachments WHERE poptavka_id = ${q.id} ORDER BY sort_order, id`;
+
+    for (const rid of [oB, oC, 'abc', '0', '999999999999']) {
+      for (const [method, cesta, telo] of [
+        ['GET', `/${a.userId}/poptavky/${rid}`],
+        ['POST', `/${a.userId}/poptavky/${rid}/odpoved`, { zajem: false }],
+        ['GET', `/${a.userId}/poptavky/${rid}/prilohy/${obrazek.id}`],
+      ]) {
+        const res = await api(dilna, method, cesta, telo);
+        assert.deepEqual([res.status, res.body.kod], [404, 'zakazka-nenalezena'], `${method} ${cesta}`);
+      }
+    }
+    // Klíč druhého e-shopu pletařku Dílny nezná a jeho pletařka oslovení Dílny nevidí.
+    let res = await api(druha, 'GET', `/${a.userId}/poptavky`);
+    assert.deepEqual([res.status, res.body.kod], [404, 'pletarka-nenalezena']);
+    res = await api(druha, 'GET', `/${c.userId}/poptavky/${oA}`);
+    assert.deepEqual([res.status, res.body.kod], [404, 'zakazka-nenalezena']);
+    res = await api(dilna, 'GET', `/${a.userId}/poptavky`);
+    assert.deepEqual(res.body.zakazky.map((z) => z.id), [oA]);
+    assert.equal((await sql`SELECT stav FROM poptavky_pletarky WHERE id = ${oB}`)[0].stav, 'odeslano', 'cizí odpověď nic nezměnila');
+
+    // Rozhodnuto (výběr dělá obsluha na kartě poptávky): a vybraná, b nevybraná.
+    await sql`UPDATE poptavky_pletarky SET stav = 'vybrana', rozhodnuto_at = NOW() WHERE id = ${oA}`;
+    await sql`UPDATE poptavky_pletarky SET stav = 'nevybrana', rozhodnuto_at = NOW() WHERE id = ${oB}`;
+    const zuzena = { id: oB, cislo: q.cislo, coUplest: 'Svetr', stavRozeslani: 'nevybrana', rozhodnuto: true };
+    res = await api(dilna, 'GET', `/${b.userId}/poptavky/${oB}`);
+    assert.deepEqual([res.status, res.body], [200, zuzena]);
+    res = await api(dilna, 'GET', `/${b.userId}/poptavky`);
+    assert.deepEqual(res.body.zakazky, [zuzena]);
+    res = await api(dilna, 'POST', `/${b.userId}/poptavky/${oB}/odpoved`, { zajem: false });
+    assert.deepEqual([res.status, res.body.kod], [409, 'zakazka-uzavrena']);
+    res = await api(dilna, 'GET', `/${b.userId}/poptavky/${oB}/prilohy/${obrazek.id}`);
+    assert.deepEqual([res.status, res.body.kod], [404, 'priloha-nenalezena']);
+
+    // Vybraná: stav zakázky a předloha jako v e-mailu (přeuložený obrázek); PDF ani podklad ne.
+    res = await api(dilna, 'GET', `/${a.userId}/poptavky/${oA}`);
+    assert.deepEqual([res.body.stavRozeslani, res.body.stavZakazky, res.body.rozhodnuto, res.body.lzeOdpovedet, res.body.predlohaPoVyberu],
+      ['vybrana', 'ceka', true, false, false]);
+    assert.deepEqual(res.body.predlohy, [{ id: Number(obrazek.id), nazev: 'predloha-1.png', typ: 'image/png' }]);
+    bezZakaznika(res.body, 'vybraná');
+    const soubor = await fetch(`${BASE}/api/eshop/pletarky/${a.userId}/poptavky/${oA}/prilohy/${obrazek.id}`, {
+      headers: { authorization: `Bearer ${dilna.klic}`, 'content-type': 'application/json' },
+    });
+    assert.equal(soubor.status, 200);
+    const obsah = Buffer.from(await soubor.arrayBuffer());
+    assert.equal(typSouboru(obsah), 'image/png');
+    assert.deepEqual(
+      ['content-type', 'content-length', 'content-disposition', 'x-content-type-options', 'cache-control'].map((h) => soubor.headers.get(h)),
+      ['image/png', String(obsah.length), 'inline; filename="predloha-1.png"; filename*=UTF-8\'\'predloha-1.png', 'nosniff', 'private, max-age=3600']);
+    for (const aid of [pdf.id, podklad.id, 'abc']) {
+      res = await api(dilna, 'GET', `/${a.userId}/poptavky/${oA}/prilohy/${aid}`);
+      assert.deepEqual([res.status, res.body.kod], [404, 'priloha-nenalezena'], String(aid));
+    }
+    res = await api(dilna, 'POST', `/${a.userId}/poptavky/${oA}/odpoved`, { zajem: false });
+    assert.deepEqual([res.status, res.body.kod], [409, 'zakazka-uzavrena'], 'vybraná odpověď už nemění');
+  });
+
+  test('zakázky: nepotvrzená adresa a Nespolupracuje vidí jen rozpracovanou vybranou; odvolání s ní 409; počty v profilu', async () => {
+    const { id: pid, userId } = await pletarkaApi('zak-pristup', { overit: false });
+    const q1 = await zakazka();
+    const o1 = await oslov(q1.id, pid);
+    let res = await api(dilna, 'GET', `/${userId}/poptavky`);
+    assert.deepEqual([res.status, res.body.kod], [404, 'zakazky-nedostupne'], 'nepotvrzená adresa');
+    for (const [method, cesta, telo] of [['GET', `/${userId}/poptavky/${o1}`], ['POST', `/${userId}/poptavky/${o1}/odpoved`, { zajem: false }]]) {
+      res = await api(dilna, method, cesta, telo);
+      assert.deepEqual([res.status, res.body.kod], [404, 'zakazka-nenalezena'], `${method} ${cesta}`);
+    }
+
+    // Rozpracovanou vybranou zakázku vidí i bez potvrzené adresy.
+    const q2 = await zakazka();
+    const o2 = await oslov(q2.id, pid, 'vybrana');
+    res = await api(dilna, 'GET', `/${userId}/poptavky`);
+    assert.deepEqual(res.body.zakazky.map((z) => [z.id, z.stavRozeslani, z.stavZakazky]), [[o2, 'vybrana', 'ceka']]);
+    assert.equal((await api(dilna, 'GET', `/${userId}/poptavky/${o1}`)).status, 404);
+    assert.equal((await api(dilna, 'GET', `/${userId}/poptavky/${o2}`)).status, 200);
+
+    // Po potvrzení vidí všechno; počty v profilu.
+    assert.equal((await api(dilna, 'POST', `/${userId}/overeno`, {})).status, 200);
+    res = await api(dilna, 'GET', `/${userId}/poptavky`);
+    assert.deepEqual(res.body.zakazky.map((z) => z.id).sort(), [o1, o2].sort());
+    assert.deepEqual((await api(dilna, 'GET', `/${userId}`)).body.pocty, { cekaNaOdpoved: 1, rozpracovane: 1 });
+
+    // Nespolupracuje (obsluha v CRM): otevřené oslovení se uzavře, rozpracovanou zakázku dokončí.
+    assert.deepEqual(await nastavStav(sql, pid, 'nespolupracuje'), { zmeneno: true, zruseno: 1 });
+    res = await api(dilna, 'GET', `/${userId}/poptavky`);
+    assert.deepEqual(res.body.zakazky.map((z) => z.id), [o2]);
+    assert.equal((await api(dilna, 'GET', `/${userId}/poptavky/${o1}`)).status, 404);
+    assert.deepEqual((await api(dilna, 'GET', `/${userId}`)).body.pocty, { cekaNaOdpoved: 0, rozpracovane: 1 });
+    res = await api(dilna, 'POST', `/${userId}/odvolat`, {});
+    assert.deepEqual([res.status, res.body.kod], [409, 'aktivni-zakazka']);
+    const profil = await profilDb(dilna, userId);
+    assert.ok(profil.souhlas_at && !profil.profil_smazan_at, 'nic se nesmazalo');
+
+    // Poptávka hotová: zakázky nejsou a odvolání projde.
+    await sql`UPDATE poptavky SET stav = 'hotova' WHERE id = ${q2.id}`;
+    res = await api(dilna, 'GET', `/${userId}/poptavky`);
+    assert.deepEqual([res.status, res.body.kod], [404, 'zakazky-nedostupne']);
+    assert.deepEqual((await api(dilna, 'GET', `/${userId}`)).body.pocty, { cekaNaOdpoved: 0, rozpracovane: 0 });
+    res = await api(dilna, 'POST', `/${userId}/odvolat`, {});
+    assert.deepEqual([res.status, res.body], [200, { ok: true }]);
+  });
+
+  test('zakázky na e-shopu bez výrobních kroků: 404 nepodporovano', async () => {
+    for (const [method, cesta, telo] of [['GET', '/x/poptavky'], ['GET', '/x/poptavky/1'], ['GET', '/x/poptavky/1/prilohy/1'], ['POST', '/x/poptavky/1/odpoved', { zajem: false }]]) {
+      const res = await api(vypnuto, method, cesta, telo);
+      assert.deepEqual([res.status, res.body.kod], [404, 'nepodporovano'], `${method} ${cesta}`);
+    }
   });
 });
