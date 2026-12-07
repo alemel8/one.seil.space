@@ -1,17 +1,12 @@
 import { getHistoryDb } from '../db.js';
 import { stavVps } from '../aplikace.js';
-import { ACCESS_SECTIONS } from '../access.js';
+import { FINANCNI_KLICE } from '../access.js';
 import {
   OKNA_MONITORINGU, PRESETY_PREHLEDU, aplikaceVOkne, dataFinanci, historieServeru,
   oknoMonitoringu, stavServeru,
 } from '../prehled-domu.js';
 
 const TZ = process.env.TZ || 'Europe/Prague';
-
-// Položky Účetnictví, se kterými jsou vidět Finance (tržby, náklady, mzdy).
-// Poptávky mezi ně nepatří: nesou jen kontakty zákazníků, ne čísla firmy.
-const FINANCNI_POLOZKY = ACCESS_SECTIONS.find(s => s.key === 'ucetnictvi').items
-  .map(i => i.key).filter(klic => klic !== 'ucetnictvi.poptavky');
 
 // Snímek VPS z collectoru sdílí i detail projektu (aplikace na VPS).
 const readLatest = () => stavVps();
@@ -49,10 +44,12 @@ export default async function dashboardRoutes(fastify) {
   const { getDb } = await import('../db.js');
   const sql = getDb();
 
-  // Finance vidí, kdo má některou položku Účetnictví kromě Poptávek: kdo
-  // vyřizuje jen poptávky (koordinátorka Dílny), nemá vidět tržby ani mzdy.
+  // Finance (tržby, náklady, mzdy) vidí, kdo má aspoň jednu položku
+  // s výslovným finance: true v katalogu (FINANCNI_KLICE). Ne „cokoli
+  // z Účetnictví kromě výjimek“: nová položka (nabídky, nákup) by jinak
+  // ukázala čísla firmy i tomu, kdo vyřizuje jen poptávky (koordinátorka Dílny).
   const smiFinance = (u) => Boolean(u && (typeof u.can !== 'function'
-    || FINANCNI_POLOZKY.some(klic => u.can(klic))));
+    || FINANCNI_KLICE.some(klic => u.can(klic))));
   const smiMonitoring = (u) => Boolean(u && (typeof u.can !== 'function' || u.can('monitoring.vps')));
   const smiPrehled = (u) => Boolean(u && (typeof u.can !== 'function' || u.can('home.prehled')));
 

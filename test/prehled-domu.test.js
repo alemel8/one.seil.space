@@ -234,13 +234,14 @@ describe('přístup k datům přehledu', { skip: PRESKOCIT }, () => {
   let sql;
   const uzivatele = [];
   const sid = [];
-  let admin; let bezFinanci; let bezMonitoringu; let jenPoptavky;
+  let admin; let bezFinanci; let bezMonitoringu; let jenPoptavky; let ucetni;
 
-  const zaloz = async (jmeno, zakazane = []) => {
+  const zaloz = async (jmeno, zakazane = [], povolene = []) => {
     const [u] = await sql`INSERT INTO users (email, password_hash, is_active, is_admin, first_name)
                           VALUES (${`${jmeno}-${r}@example.invalid`}, 'x', TRUE, TRUE, ${jmeno}) RETURNING id`;
     uzivatele.push(u.id);
     for (const klic of zakazane) await sql`INSERT INTO user_access (user_id, access_key, allowed) VALUES (${u.id}, ${klic}, FALSE)`;
+    for (const klic of povolene) await sql`INSERT INTO user_access (user_id, access_key, allowed) VALUES (${u.id}, ${klic}, TRUE)`;
     const p = await prihlas(sql, u.id);
     sid.push(p.sid);
     return pozadavky(p.cookie);
@@ -249,13 +250,17 @@ describe('přístup k datům přehledu', { skip: PRESKOCIT }, () => {
   before(async () => {
     sql = postgres(lokalniDatabaze(), { max: 2, onnotice: () => {} });
     await serverBezi();
-    const { ACCESS_SECTIONS } = await import('../src/access.js');
+    const { ACCESS_SECTIONS, FINANCNI_KLICE } = await import('../src/access.js');
     const ucetnictvi = ACCESS_SECTIONS.find(s => s.key === 'ucetnictvi').items.map(i => i.key);
     admin = await zaloz('admin');
     bezFinanci = await zaloz('bezfin', ucetnictvi);
     bezMonitoringu = await zaloz('bezmon', ['monitoring.vps']);
-    // Koordinátorka poptávek: z Účetnictví jen Poptávky (osobní údaje zákazníků, ne čísla firmy).
-    jenPoptavky = await zaloz('jenpop', ucetnictvi.filter(k => k !== 'ucetnictvi.poptavky'));
+    // Koordinátorka poptávek: výslovný zákaz všech finančních klíčů (které to
+    // jsou, hlídá test/access.test.js), Poptávky výslovně povolené (osobní
+    // údaje zákazníků, ne čísla firmy).
+    jenPoptavky = await zaloz('jenpop', FINANCNI_KLICE, ['ucetnictvi.poptavky']);
+    // Účetní s jedinou finanční položkou (Účtenky), zbytek Účetnictví zakázaný.
+    ucetni = await zaloz('ucetni', ucetnictvi.filter(k => k !== 'ucetnictvi.uctenky'), ['ucetnictvi.uctenky']);
   });
 
   after(async () => {
@@ -306,12 +311,27 @@ describe('přístup k datům přehledu', { skip: PRESKOCIT }, () => {
     assert.equal((await bezFinanci.get('/api/prehled/monitoring')).status, 200);
   });
 
-  test('jen s Poptávkami z Účetnictví ani Finance, ani jejich data', async () => {
+  test('koordinátorka bez finančních klíčů, jen s Poptávkami: ani Finance, ani jejich data', async () => {
     const html = await (await jenPoptavky.get('/')).text();
     assert.doesNotMatch(html, /data-kpi="trzby"/);
+    assert.doesNotMatch(html, /domov-sekce-nazev">Finance</);
     assert.match(html, /"finance":null/);
     assert.equal((await jenPoptavky.get('/api/prehled/finance')).status, 403);
     assert.equal((await jenPoptavky.get('/ucetnictvi/poptavky')).status, 200);
+  });
+
+  test('účetní s jediným finančním klíčem Finance i jejich data vidí', async () => {
+    const res = await ucetni.get('/');
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.match(html, /domov-sekce-nazev">Finance</);
+    assert.match(html, /data-kpi="trzby"/);
+    assert.doesNotMatch(html, /"finance":null/);
+    const api = await ucetni.get('/api/prehled/finance?obdobi=2026-10');
+    assert.equal(api.status, 200);
+    assert.equal((await api.json()).obdobi.od, '2026-10-01');
+    // Finance na domovské stránce neotevírají další stránky Účetnictví, ty dál hlídá matice.
+    assert.equal((await ucetni.get('/ucetnictvi/prehled')).status, 403);
   });
 
   test('bez monitoringu ani jeho stránka, ani data', async () => {

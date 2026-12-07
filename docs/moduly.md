@@ -48,9 +48,12 @@ náklady přijaté faktury, účtenky a mzdy s odměnami. Vypnuté zdroje si pam
 prohlížeč (`localStorage`). Objednávky e-shopů a „K vyřízení“ se řídí
 vybranými e-shopy, upomínky jsou fronta bez ohledu na období.
 
-Finance vidí jen ten, kdo má v matici některou položku Účetnictví kromě Poptávek
-(kdo vyřizuje jen poptávky, nevidí tržby ani mzdy), monitoring jen
-s `monitoring.vps`; obě JSON adresy si to hlídají samy, strážce matice je nezná.
+Finance vidí jen ten, kdo má v matici některou položku s výslovným `finance: true`
+v katalogu (`FINANCNI_KLICE` v `src/access.js`: všechny dnešní položky Účetnictví
+kromě Poptávek). Příznak je u položek Účetnictví povinný, takže nová položka
+(nabídky, nákup) Finance neotevře, dokud ji někdo vědomě neoznačí; kdo vyřizuje
+jen poptávky, nevidí tržby ani mzdy. Monitoring jen s `monitoring.vps`; obě JSON
+adresy si to hlídají samy, strážce matice je nezná.
 
 ---
 
