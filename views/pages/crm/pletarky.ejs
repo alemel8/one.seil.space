@@ -204,7 +204,9 @@
             <input type="text" name="prijmeni" id="npPrijmeni" class="form-control" maxlength="<%= L.prijmeni %>" value="<%= h('prijmeni') %>">
           </div>
           <small class="form-hint col-span-2" style="margin-top:-6px;">
-            Když účet s tímto e-mailem v e-shopu už je, pletařka se k němu jen připojí: jméno, telefon ani heslo účtu se nezmění.
+            Když registrovaný účet s tímto e-mailem v e-shopu už je, pletařka se k němu jen připojí: jméno, telefon ani heslo účtu se nezmění.
+            Host z objednávky se povýší na registrovaný účet: vyplněné jméno, příjmení a telefon odsud mají přednost, prázdná pole zůstanou podle objednávky.
+            Kontakt z CRM bez účtu v tomto e-shopu dostane nový účet a prázdná pole se doplní z kontaktu.
           </small>
 
           <div class="form-group col-span-2">

@@ -5,7 +5,9 @@
 // Část B jede proti běžícímu serveru a lokální databázi: klíč, typ obsahu
 // a velikost se hlídají dřív, než se tělo čte; 201 a při opakování (i souběžném)
 // 200 s jedním souborem na disku; klíč odesílatele platí po e-shopech; 400 jen
-// bez kontaktu; upozornění v odpovědi i v historii. Část C: komu přijde push.
+// bez kontaktu; upozornění v odpovědi i v historii; řádek rozeslání pletařkám
+// (migrace 066) jen u e-shopu s výrobními kroky a se zapnutou automatikou
+// rozeslání hned po přijetí. Část C: komu přijde push.
 //
 //   DATABASE_URL=postgresql://…@127.0.0.1/… TEST_BASE_URL=http://127.0.0.1:3999 \
 //   node --test test/eshop-poptavky.test.js
@@ -20,6 +22,7 @@ import postgres from 'postgres';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi } from './pomocnici/server.js';
 import { poptavkaZApi, API_PRILOHY, LIMITY } from '../src/poptavky.js';
 import { prijemciPushe } from '../src/push.js';
+import { jeCasRozesilat } from '../src/pletarky-rozeslani.js';
 import { MEDIA_DIR, compressImage, deleteAttachment } from '../src/attachments.js';
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
@@ -124,6 +127,14 @@ describe('převod těla API na poptávku', () => {
     assert.ok(v.upozorneni.some(u => u.includes('„rozbite.png“') && u.includes('base64')));
     assert.ok(v.upozorneni.some(u => u.includes('„bez-obsahu.png“')));
     assert.ok(v.upozorneni.some(u => u.includes('„ctvrta.png“') && u.includes(`víc než ${API_PRILOHY.pocet}`)));
+  });
+
+  test('příznak predlohaPletarkam platí jen jako true (starý e-shop ho neposílá)', () => {
+    const zaklad = { zakaznik: { telefon: '777000111' } };
+    assert.equal(poptavkaZApi({ ...zaklad, predlohaPletarkam: true }).data.predlohaPletarkam, true);
+    for (const hodnota of [undefined, null, false, 'true', 1, {}, []]) {
+      assert.equal(poptavkaZApi({ ...zaklad, predlohaPletarkam: hodnota }).data.predlohaPletarkam, false, JSON.stringify(hodnota));
+    }
   });
 
   test('přílohy dohromady nejvýš 5 MB: co se nevejde, vynechá', () => {
@@ -354,6 +365,58 @@ describe('POST /api/eshop/poptavky', { skip: PRESKOCIT }, () => {
     assert.equal(u.text, res.body.upozorneni.join('\n'));
     const [{ n }] = await sql`SELECT COUNT(*)::int AS n FROM attachments WHERE poptavka_id = ${res.body.id}`;
     assert.equal(n, 0);
+  });
+
+  const rozeslani = async (id) => {
+    const [x] = await sql`SELECT rozeslat, predloha_pletarkam, rozeslano_at FROM poptavky_rozeslani WHERE poptavka_id = ${id}`;
+    return x ? { ...x } : null;
+  };
+
+  test('řádek rozeslání pletařkám jen u e-shopu s výrobními kroky, příznaky podle přepínače a těla', async () => {
+    const vyrobni = await zalozEshop('Vyrobni');
+    await sql`INSERT INTO shop_poptavky (shop_id, vyrobni_kroky, pletarky_automaticky) VALUES (${vyrobni.id}, TRUE, FALSE)`;
+    const telo = { externiId: crypto.randomUUID(), zakaznik: { telefon: '603000333' }, predlohaPletarkam: true };
+    const a = await posli(vyrobni.klic, telo);
+    assert.equal(a.status, 201, JSON.stringify(a.body));
+    assert.deepEqual(await rozeslani(a.body.id), { rozeslat: false, predloha_pletarkam: true, rozeslano_at: null });
+
+    // Opakování řádek nezdvojí ani nepřepíše.
+    const znovu = await posli(vyrobni.klic, { ...telo, predlohaPletarkam: false });
+    assert.equal(znovu.status, 200);
+    const [{ n }] = await sql`SELECT COUNT(*)::int AS n FROM poptavky_rozeslani WHERE poptavka_id = ${a.body.id}`;
+    assert.equal(n, 1);
+    assert.equal((await rozeslani(a.body.id)).predloha_pletarkam, true);
+
+    const bezPriznaku = await posli(vyrobni.klic, { externiId: crypto.randomUUID(), zakaznik: { telefon: '603000333' } });
+    assert.deepEqual(await rozeslani(bezPriznaku.body.id), { rozeslat: false, predloha_pletarkam: false, rozeslano_at: null }, 'starý e-shop bez příznaku');
+
+    const bezKroku = await posli(druhy.klic, { externiId: crypto.randomUUID(), zakaznik: { telefon: '603000333' }, predlohaPletarkam: true });
+    assert.equal(bezKroku.status, 201);
+    assert.equal(await rozeslani(bezKroku.body.id), null, 'e-shop bez výrobních kroků');
+  });
+
+  test('zapnutá automatika: v okně 8–20 h rozeslání hned po přijetí (tady bez pletařek), mimo okno počká', async () => {
+    const auto = await zalozEshop('Auto');
+    await sql`INSERT INTO shop_poptavky (shop_id, vyrobni_kroky, pletarky_automaticky) VALUES (${auto.id}, TRUE, TRUE)`;
+    const predtim = jeCasRozesilat(new Date());
+    const res = await posli(auto.klic, { externiId: crypto.randomUUID(), zakaznik: { telefon: '603000444' }, predlohaPletarkam: true });
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    const potom = jeCasRozesilat(new Date());
+    assert.equal((await rozeslani(res.body.id)).rozeslat, true);
+
+    if (predtim && potom) {
+      let r2 = null;
+      for (let i = 0; i < 100 && !r2?.rozeslano_at; i++) {
+        if (i) await new Promise((hotovo) => setTimeout(hotovo, 50));
+        r2 = await rozeslani(res.body.id);
+      }
+      assert.ok(r2.rozeslano_at, 'rozesláno hned po přijetí, ne až plánovačem');
+      const u = await sql`SELECT text, detail FROM poptavky_udalosti WHERE poptavka_id = ${res.body.id} AND druh = 'pletarky'`;
+      assert.deepEqual(u.map((x) => [x.text, x.detail]), [['Žádná pletařka ke spolupráci', { pletarka_ids: [], odeslano: 0, chyby: 0 }]]);
+    } else if (!predtim && !potom) {
+      await new Promise((hotovo) => setTimeout(hotovo, 300));
+      assert.equal((await rozeslani(res.body.id)).rozeslano_at, null, 'mimo okno čeká na plánovač');
+    }
   });
 });
 

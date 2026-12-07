@@ -65,4 +65,29 @@
 .pop-historie-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .pop-historie-upozorneni .pop-historie-text { color: var(--ton-varovani-text); }
 @media (max-width: 600px) { .pop-historie li { grid-template-columns: 22px minmax(0, 1fr); } .pop-historie-cas { grid-column: 2; } .pop-historie-text { grid-column: 2; } }
+/* Karta Pletařky v detailu poptávky (views/pages/accounting/poptavka.ejs). */
+.pop-historie-jmena { color: var(--text-muted); }
+.pop-pletarky-stav { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13.5px; }
+.pop-pletarky-chyba { color: var(--ton-varovani-text); }
+.pop-osloveni { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border-top: 1px solid var(--border); }
+.pop-osloveni-radek { display: flex; flex-direction: column; gap: 6px; padding: 12px 0; border-bottom: 1px solid var(--border); font-size: 13.5px; }
+.pop-osloveni-hlava { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.pop-osloveni-jmeno { font-weight: 600; font-size: 14px; }
+.pop-osloveni-jmeno a { color: var(--link); }
+.pop-osloveni-udaj { white-space: nowrap; }
+.pop-osloveni-zprava { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; padding-left: 10px; border-left: 3px solid var(--border); }
+.pop-osloveni-casy { font-size: 12.5px; }
+.pop-osloveni-akce { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
+.pop-osloveni-akce form { margin: 0; }
+.pop-odpoved > summary { list-style: none; cursor: pointer; display: inline-flex; }
+.pop-odpoved > summary::-webkit-details-marker { display: none; }
+.pop-odpoved[open] { flex-basis: 100%; }
+.pop-odpoved[open] > summary { margin-bottom: 10px; }
+.pop-odpoved-form { display: flex; flex-direction: column; gap: 10px; max-width: 560px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--gray-50); }
+.pop-odpoved-form .form-group { margin: 0; }
+.pop-odpoved-zajem { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.pop-odpoved-zajem legend { padding: 0; margin-bottom: 4px; width: 100%; }
+.pop-odpoved-zajem label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.pop-rozeslat { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 13px; }
+.pop-rozeslat form { margin: 0; }
 </style>

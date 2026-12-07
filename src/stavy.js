@@ -21,6 +21,8 @@ const TONY = new Map(Object.entries({
   prize_odeslana: 'info', poslat_zakaznikovi: 'varovani', odeslana_zakaznikovi: 'info', hotova: 'ok',
   // Pletařky (src/pletarky.js); nespolupracuje zůstává neutrální
   spolupracuje: 'ok',
+  // Oslovení pletařek poptávkou (src/pletarky-rozeslani.js); zrusena viz výš
+  odeslano: 'info', chyba: 'chyba', nabidla: 'varovani', odmitla: 'neutral', vybrana: 'ok', nevybrana: 'neutral',
 }));
 
 // Vydané nabídky (src/nabidky.js) mají vlastní mapu: „odeslana“ je u Upomínek

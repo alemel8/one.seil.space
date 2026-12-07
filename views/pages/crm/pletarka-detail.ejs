@@ -80,6 +80,12 @@
 <% } else if (poLhute) { %>
 <div class="hlaska hlaska-varovani jen-zobrazeni">Lhůta uchování uplynula <%= ceskeDatum(jenDatum(p.smazat_po)) %>. Smažte profil (tlačítko Smazat profil), pletařka se pak může z účtu znovu registrovat.</div>
 <% } %>
+<% if (!zaznam && p.stav === 'nespolupracuje' && locals.aktivniZakazky) { const vice = locals.aktivniZakazky > 1; %>
+<div class="hlaska hlaska-info jen-zobrazeni">
+  Pletařka už nespolupracuje, ale má <%= vice ? `rozpracované zakázky (${locals.aktivniZakazky})` : 'rozpracovanou zakázku' %>.
+  <%= vice ? 'Ty dokončí' : 'Tu dokončí' %>, nové poptávky ani slevu už nedostane. Profil půjde smazat, až <%= vice ? 'budou poptávky hotové nebo zrušené' : 'bude poptávka hotová nebo zrušená' %>.
+</div>
+<% } %>
 
 <div class="plet-grid">
   <div class="plet-sloupec">
@@ -152,8 +158,46 @@
       </div>
     </div>
 
-    <%# Etapa 2: karta Oslovení (historie oslovení pletařky poptávkami) – jen
-        s user.can('ucetnictvi.poptavky') a jen poptávky v rozsahPoptavek(sql, user). %>
+    <% } %>
+
+    <%# Historie oslovení poptávkami: routa ji posílá jen s právem k Poptávkám
+        (jinak null) a jen poptávky v rozsahu uživatele; údaje zákazníka v ní nejsou.
+        Záznam vyřazené pletařky kartu nemá (historie poptávky jeho jméno neukazuje). %>
+    <% if (!zaznam && locals.osloveni) { const popisOsloveni = new Map(locals.STAVY_OSLOVENI || []); %>
+    <div class="card" id="osloveni">
+      <div class="card-header plet-hlavicka">
+        <h2 class="plet-nadpis">Oslovení poptávkami</h2>
+        <span class="sekundarni" style="font-size:13px;"><%= osloveni.length %></span>
+      </div>
+      <div class="card-body">
+        <% if (!osloveni.length) { %>
+        <div class="sekundarni" style="font-size:13.5px;">Zatím ji žádná poptávka neoslovila<%= user.can('ucetnictvi.poptavky-vse') ? '' : ' (z poptávek, které vidíte)' %>.</div>
+        <% } else { %>
+        <%# Tři sloupce (datum oslovení pod číslem, termín pod cenou): v úzkém
+            sloupci detailu i na telefonu se tabulka vejde bez vodorovného posunu. %>
+        <div class="table-wrapper">
+          <table class="data-table tesna plet-osloveni" style="min-width:0;">
+            <thead><tr><th>Poptávka</th><th>Stav</th><th class="plet-osloveni-cena">Cena za práci</th></tr></thead>
+            <tbody>
+              <% osloveni.forEach(function (o) { %>
+              <tr>
+                <td>
+                  <a href="/ucetnictvi/poptavky/<%= encodeURIComponent(o.poptavka_id) %>#pletarky" class="mono"><%= o.cislo %></a>
+                  <div class="sekundarni">osloveno <span class="plet-datum"><%= ceskeDatum(prazskeDatum(o.odeslano_at || o.created_at)) %></span></div>
+                </td>
+                <td><span class="badge badge-<%= tonStavu(o.stav) %>"><%= popisOsloveni.get(o.stav) || o.stav %></span></td>
+                <td class="num">
+                  <%= o.cena_prace ? Number(o.cena_prace).toLocaleString('cs-CZ') + ' Kč' : '–' %>
+                  <% if (o.termin) { %><div class="sekundarni">termín <span class="plet-datum"><%= ceskeDatum(o.termin) %></span></div><% } %>
+                </td>
+              </tr>
+              <% }) %>
+            </tbody>
+          </table>
+        </div>
+        <% } %>
+      </div>
+    </div>
     <% } %>
   </div>
 
@@ -209,7 +253,7 @@
                 onsubmit="return confirm(this.dataset.potvrdit)">
             <button type="submit" class="btn btn-outline btn-sm">Potvrdit e-mail ručně</button>
           </form>
-          <small class="form-hint">Jen pro případ, že pletařka adresu v e-shopu potvrdila, ale hlášení do One SEIL nedorazilo. Slevu 8 % zapíná jen potvrzení adresy v e-shopu: když pletařce ověřovací e-mail nepřišel, ať si ho v e-shopu v účtu nechá poslat znovu, nebo použije Zapomenuté heslo.</small>
+          <small class="form-hint">Jen pro případ, že pletařka adresu v e-shopu potvrdila, ale hlášení do One SEIL nedorazilo. Slevu 8 % zapíná jen potvrzení adresy v e-shopu: když pletařce ověřovací e-mail nepřišel, ať si ho v e-shopu v účtu nechá poslat znovu, nebo použije Zapomenuté heslo. Bez potvrzení tady nedostane poptávky.</small>
         </div>
         <% } %>
         <%- include('../../includes/pole', { pole: { label: 'Poznámka obsluhy', name: 'poznamka_obsluhy', typ: 'textarea', rows: 3, form: F, value: p.poznamka_obsluhy,
@@ -257,4 +301,8 @@
 .plet-nahledy img { width: 96px; height: 96px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); background: var(--gray-50); display: block; }
 .plet-nahrat { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
 .plet-nahrat .form-control { flex: 1 1 200px; min-width: 0; }
+.plet-osloveni a { color: var(--link); }
+.plet-osloveni .sekundarni { margin-top: 2px; font-family: var(--font-primary); }
+.plet-osloveni .plet-datum { white-space: nowrap; }
+.plet-osloveni th.plet-osloveni-cena { text-align: right; }
 </style>

@@ -29,6 +29,9 @@ const shop = {
   marketing_margin_pct: '33.00', marketing_pno_alert_pct: '0', webhook_secret: null,
 };
 
+const nastaveniPoptavek = { vyrobni_kroky: true, pletarky_automaticky: false, uchovani_mesicu: 3, formular_aktivni: true, formular_klic: 'Klic_formulare-0123456789',
+  povolene_domeny: ['https://isvana.example.invalid', 'http://isvana.example.invalid'], email_upozorneni: 'info@example.invalid' };
+
 function vykresli(tab, prepis = {}) {
   return vykresliStranku('settings/shop-detail', {
     pageTitle: shop.name, currentPath: '/nastaveni/eshopy', shop, tab, zalozky: ZALOZKY,
@@ -36,8 +39,7 @@ function vykresli(tab, prepis = {}) {
     kadence: { dny: [3, 7], cas: '19:00', popis: 've středu a v neděli v 19:00', pristi: 'ne 6. 12. v 19:00', DNY: DNY_EXPEDICE },
     rady: [{ id: 3, name: 'Faktury', entity_type: 'faktura', format: 'YYYYNNNN', current_number: 4, start_number: 1, active: true, poradi: 5, cislo: '20260005' }],
     chybaRad: null,
-    poptavkyNastaveni: { vyrobni_kroky: true, uchovani_mesicu: 3, formular_aktivni: true, formular_klic: 'Klic_formulare-0123456789',
-      povolene_domeny: ['https://isvana.example.invalid', 'http://isvana.example.invalid'], email_upozorneni: 'info@example.invalid' },
+    poptavkyNastaveni: nastaveniPoptavek,
     adresaFormulare: 'https://one.example.invalid/api/formular/Klic_formulare-0123456789',
     maPacketaHeslo: false, maWebhookSecret: false, tajemstviZProstredi: false, otiskWebhookSecret: '', vydavaEshopKlice: true,
     novyEshopKlic: null, novyWebhookSecret: null, serviceAccountEmail: '', maGoogleSa: false, maSecretsKey: false, overeni: null,
@@ -51,7 +53,7 @@ const SLOUPCE = {
   identita:  ['email_from_name', 'email_from_address', 'email_reply_to', 'support_email', 'support_phone', 'support_phone_link',
               'tagline', 'claim', 'logo_mark_url', 'logo_wordmark_url', 'color_primary', 'color_primary_dark', 'color_primary_light', 'color_on_primary_soft'],
   expedice:  ['warehouse_email', 'warehouse_email_bcc', 'warehouse_dispatch_since', 'warehouse_dispatch_days', 'warehouse_dispatch_time'],
-  poptavky:  ['vyrizuje', 'vyrobni_kroky', 'uchovani_mesicu', 'formular_aktivni', 'povolene_domeny', 'email_upozorneni'],
+  poptavky:  ['vyrizuje', 'vyrobni_kroky', 'pletarky_automaticky', 'uchovani_mesicu', 'formular_aktivni', 'povolene_domeny', 'email_upozorneni'],
   marketing: ['marketing_margin_pct', 'marketing_pno_alert_pct'],
   rady:      ['name_3', 'format_3', 'dalsi_3'],
 };
@@ -134,6 +136,22 @@ test('poptávky: hodnoty jako text, adresa formuláře s ukázkou, klíč mimo f
   assert.match(bezKlice, /<div class="pole-hodnota">Bez e-mailu<\/div>/);
   assert.ok(bezKlice.includes('>Vygenerovat klíč</button>'));
   assert.ok(!bezKlice.includes('onsubmit="return confirm(\'Obnovit klíč'), 'první klíč se nepotvrzuje');
+});
+
+test('poptávky: automatické rozesílání pletařkám jen u e-shopu s výrobními kroky', async () => {
+  const zapnuto = await vykresli('poptavky', { poptavkyNastaveni: { ...nastaveniPoptavek, pletarky_automaticky: true } });
+  assert.match(zapnuto, /<div class="pole-hodnota">Automaticky, od 8 do 20 h<\/div>/);
+  assert.match(zapnuto, /name="pletarky_automaticky"[^>]*checked/);
+  const vypnuto = await vykresli('poptavky', { rezimUprav: true });
+  assert.match(vypnuto, /<div class="pole-hodnota">Jen ručně z karty poptávky<\/div>/);
+  assert.doesNotMatch(vypnuto, /name="pletarky_automaticky"[^>]*checked/);
+  assert.ok(vypnuto.includes('Dostanou jen zadání bez jména a kontaktu zákazníka.'), 'nápověda: komu, kdy a co pletařka dostane');
+  assert.ok(vypnuto.includes('jméno v jiném tvaru (třeba Novákové) ale nepozná a pošle'), 'nápověda nezamlčí hranici čištění');
+  assert.ok(vypnuto.includes('Rozhoduje stav přepínače při přijetí poptávky i ve chvíli rozeslání: poptávku přijatou s vypnutým přepínačem automatika nepošle ani po zapnutí'),
+    'nápověda: přepínač při přijetí i při rozeslání');
+  assert.ok(vypnuto.includes('Vypnutí vypne i registraci, slevu a poptávky pletařek.'));
+  const bezVyroby = await vykresli('poptavky', { poptavkyNastaveni: { ...nastaveniPoptavek, vyrobni_kroky: false, pletarky_automaticky: true }, rezimUprav: true });
+  assert.ok(!bezVyroby.includes('name="pletarky_automaticky"'), 'bez výrobních kroků přepínač není');
 });
 
 test('poptávky: kdo je vyřizuje, výběr s vysvětlením a hláška po výměně člověka', async () => {

@@ -42,7 +42,10 @@
 //      je zvenku vidět nasazení migrace 067
 // v31: statika beze změny, nákupní strana (Vydané poptávky, Přijaté nabídky);
 //      podle verze je zvenku vidět nasazení migrace 068
-const CACHE_NAME = 'one-seil-v31';
+// v32: pletařky etapa 2 (karta Pletařky v poptávce), nasazeno samostatně
+//      z origin/main; podle verze je zvenku vidět nasazení migrace 066
+// v33: sloučení v30, v31 a v32 (Vydané nabídky, nákupní strana, pletařky)
+const CACHE_NAME = 'one-seil-v33';
 
 // Při instalaci – předcache jen statické assets
 self.addEventListener('install', event => {

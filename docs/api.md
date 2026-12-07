@@ -334,7 +334,8 @@ nesmí ztratit kvůli nastavení.
   "polozky": [{ "sku": "MER-100", "nazev": "Merino šedá 100 g", "pocet": 6, "cenaZaKus": 189 }],
   "souhlas": { "text": "Souhlasím se zpracováním osobních údajů…", "cas": "2026-12-04T10:00:00Z" },
   "zdrojUrl": "https://www.dilnavlnenka.cz/upleteme-za-vas",
-  "prilohy": [{ "nazev": "predloha.jpg", "typ": "image/jpeg", "obsahBase64": "…", "puvodniNazev": "IMG_2041.jpg" }]
+  "prilohy": [{ "nazev": "predloha.jpg", "typ": "image/jpeg", "obsahBase64": "…", "puvodniNazev": "IMG_2041.jpg" }],
+  "predlohaPletarkam": true
 }
 ```
 
@@ -353,6 +354,14 @@ nesmí ztratit kvůli nastavení.
   PNG, WebP, PDF; `typ` z těla se nečte), uložené beze změny. Celé tělo
   nejvýš 8 MB.
 - `polozky[].cenaZaKus` s DPH v celých Kč (zaokrouhlí se) jako u objednávek.
+- **`predlohaPletarkam`** (jen `true`, cokoli jiného i chybějící = `false`):
+  zákazník poptávku odeslal s textem, že zadání i předlohu dostanou pletařky.
+  U e-shopu s výrobními kroky (Dílna) pak předloha jde v příloze všem
+  osloveným pletařkám, jinak až vybrané. S vypnutými výrobními kroky se
+  nečte. Nová poptávka e-shopu se zapnutým automatickým rozesíláním se
+  pletařkám rozešle hned po přijetí (od 8 do 20 h, v noci přijatá ráno),
+  bez jména a kontaktu zákazníka (z volných textů jen přesné výskyty, viz
+  [moduly.md](moduly.md)) (`src/pletarky-rozeslani.js`).
 - Nová poptávka dostane číslo `POP26-0001`, stav Nová, lhůtu smazání podle
   nastavení e-shopu (výchozí 12 měsíců) a vazbu na existující kontakt v CRM
   podle e-mailu (nový kontakt nevzniká). Vyřizuje ji rovnou člověk systému
@@ -373,9 +382,10 @@ nesmí ztratit kvůli nastavení.
 ### Pletařky: `/api/eshop/pletarky` (navíc proti Toneráčku)
 
 Registrace pletařky z formuláře e-shopu (Dílna: `/pro-pletarky`), seznam pro
-slevu pro pletařky, potvrzení e-mailu, profil pro administraci a odvolání
-souhlasu. One SEIL je pro pletařky zdroj pravdy (CRM → Pletařky,
-`src/pletarky.js`); hesla, tokeny a potvrzení adres drží e-shop.
+slevu pro pletařky, potvrzení e-mailu, profil pro administraci, odvolání
+souhlasu a zakázky k upletení (rozeslané poptávky a odpovědi na ně). One SEIL
+je pro pletařky zdroj pravdy (CRM → Pletařky, `src/pletarky.js`, zakázky
+`src/pletarky-zakazky.js`); hesla, tokeny a potvrzení adres drží e-shop.
 
 Společná pravidla:
 
@@ -385,12 +395,16 @@ Společná pravidla:
   (`shop_poptavky.vyrobni_kroky`, Nastavení → Eshopy → detail → Poptávky).
   Jiný e-shop dostane na všech cestách `404 { "error", "kod": "nepodporovano" }`
   dřív, než se čte tělo. Vypnutím výrobních kroků se vypne i registrace,
-  sleva a profil pletařek.
+  sleva, profil a zakázky pletařek.
 - Chyby jsou vždy `{ "error": "<česká věta>", "kod": "<kód>" }`.
 - `:userId` = `crm_contacts.id` (`id` z `/api/eshop/users`) registrovaného
   a aktivního účtu tohoto e-shopu s profilem pletařky (ne záznamem po
-  odvolání), jinak `404 pletarka-nenalezena`. E-shop ho bere jen z ověřené
-  relace, nikdy z adresy nebo těla od uživatele.
+  odvolání), jinak `404 pletarka-nenalezena` (i pro id s bílými nebo
+  řídicími znaky). E-shop ho bere jen z ověřené relace, nikdy z adresy nebo
+  těla od uživatele.
+- Tělo zápisových rout má limit: registrace 8 MB, odpověď na zakázku 64 KB,
+  ostatní 1 MB. Nad limitem `413 prilis-velke` dřív, než se tělo čte
+  (`error` limit uvede).
 - Odpovědi mají výslovný seznam polí níže. Poznámka obsluhy, ID z Airtable,
   `externiId`, kdo profil založil nebo změnil ani souhlas v nich nikdy nejsou.
 
@@ -398,10 +412,14 @@ Společná pravidla:
 |---|---|---|
 | `POST /api/eshop/pletarky` | `201` nový profil, `200` opakování | `400`, `404 ucet-nenalezen`, `409 ucet-existuje \| uz-pletarka \| externi-id-obsazeno`, `413`, `415` |
 | `GET /api/eshop/pletarky/seznam` | `200 { "pletarky": [{ "email", "sleva" }] }` | |
-| `POST /api/eshop/pletarky/:userId/overeno` | `200 { "ok": true }` | `404` |
+| `POST /api/eshop/pletarky/:userId/overeno` | `200 { "ok": true }` | `404`, `413`, `415` |
 | `GET /api/eshop/pletarky/:userId` | `200` profil | `404` |
-| `PATCH /api/eshop/pletarky/:userId` | `200` profil | `400`, `404` |
-| `POST /api/eshop/pletarky/:userId/odvolat` | `200 { "ok": true }` | `404`, `409 aktivni-zakazka` |
+| `PATCH /api/eshop/pletarky/:userId` | `200` profil | `400`, `404`, `413`, `415` |
+| `POST /api/eshop/pletarky/:userId/odvolat` | `200 { "ok": true }` | `404`, `409 aktivni-zakazka`, `413`, `415` |
+| `GET /api/eshop/pletarky/:userId/poptavky` | `200 { "zakazky": [ … ] }` | `404 pletarka-nenalezena \| zakazky-nedostupne` |
+| `GET /api/eshop/pletarky/:userId/poptavky/:rid` | `200` zakázka | `404 pletarka-nenalezena \| zakazka-nenalezena` |
+| `GET /api/eshop/pletarky/:userId/poptavky/:rid/prilohy/:aid` | `200` soubor předlohy | `404 pletarka-nenalezena \| zakazka-nenalezena \| priloha-nenalezena` |
+| `POST /api/eshop/pletarky/:userId/poptavky/:rid/odpoved` | `200` zakázka | `400 neplatna-data`, `404`, `409 zakazka-uzavrena`, `413 prilis-velke`, `415` |
 
 #### POST /api/eshop/pletarky
 
@@ -500,9 +518,11 @@ nemění) a vrátí `200 { "ok": true }`.
 ```
 
 `stav` je `spolupracuje` nebo `nespolupracuje` (vyřazená pletařka profil
-vidí). Prázdná nepovinná pole jsou `""`. `pocty` jsou zakázky k upletení;
-dokud One SEIL poptávky pletařkám nerozesílá (etapa 2, migrace 066), jsou
-vždy 0.
+vidí). Prázdná nepovinná pole jsou `""`. `pocty` jsou zakázky k upletení
+(stejný výpočet jako detail pletařky v CRM): `cekaNaOdpoved` = oslovení
+čekající na odpověď (`odeslano`) u poptávky, která není hotová ani zrušená
+a nemá vybranou pletařku; `rozpracovane` = vybrané zakázky, jejichž poptávka
+není hotová ani zrušená.
 
 #### PATCH /api/eshop/pletarky/:userId
 
@@ -522,8 +542,9 @@ Odvolání souhlasu („Zrušit registraci pletařky“), tělo `{}` →
 - Po stavu `nespolupracuje` zůstane záznam jen se stavem a lhůtou, bez
   osobních údajů profilu. Nová registrace téhož účtu pak skončí
   `409 uz-pletarka`, dokud záznam po lhůtě nesmaže obsluha.
-- S rozpracovanou zakázkou `409 aktivni-zakazka` (od etapy 2; v etapě 1
-  zakázky nejsou).
+- S rozpracovanou zakázkou (vybraná, poptávka není hotová ani zrušená)
+  `409 aktivni-zakazka` a nic se nesmaže. Profil půjde smazat, až bude
+  poptávka hotová nebo zrušená.
 
 Proč takhle:
 
@@ -532,6 +553,130 @@ Proč takhle:
   a prázdným tělem vrátí `400`.
 - **`200 { "ok": true }`, ne `204`**: e-shop na úspěch volá `res.json()`,
   které na prázdné odpovědi spadne. Totéž platí pro `/overeno`.
+
+#### Zakázky pletařky: `…/:userId/poptavky`
+
+Zakázky k upletení pro administraci pletařky v e-shopu
+(`src/pletarky-zakazky.js`). Zakázka je oslovení pletařky poptávkou
+(tabulka `poptavky_pletarky`), `:rid` je jeho id.
+
+- **Přístup:** všechno vidí jen pletařka ve stavu `spolupracuje`
+  s potvrzenou adresou (`emailOveren`). Ve stavu `nespolupracuje` nebo bez
+  potvrzené adresy vidí jen rozpracovanou vybranou zakázku
+  (`stavRozeslani: "vybrana"`, poptávka není hotová ani zrušená), ať ji
+  dokončí. Bez ní seznam vrátí `404 zakazky-nedostupne` a ostatní cesty
+  `404 zakazka-nenalezena`.
+- `:rid` i `:aid` se hledají jen mezi zakázkami `:userId` v e-shopu klíče.
+  Cizí, neexistující i nečíselné id vrátí `404`, ať se nedá zjistit, že
+  existuje. Oslovení, jehož e-mail neodešel, pletařka nevidí.
+- **Nikdy** v odpovědích nejsou údaje zákazníka (jméno, e-mail, telefon,
+  firma, IČO, adresa), název poptávky, poznámka obsluhy, historie ani ceny
+  zboží. Volné texty (poznámka zákazníka, údaje zadání, zpráva k odpovědi)
+  jsou čištěné stejně jako v e-mailu: e-maily, telefony, údaje zákazníka
+  a částky s měnou nahradí „…“.
+
+`stavRozeslani` je stav oslovení:
+
+| Hodnota | Význam |
+|---|---|
+| `odeslano` | čeká na odpověď pletařky |
+| `nabidla` | nabídla cenu za práci a termín |
+| `odmitla` | zakázku nechce |
+| `vybrana` | zakázka je její |
+| `nevybrana` | zakázku dostala jiná pletařka |
+| `zrusena` | poptávka už není aktuální: zrušená, hotová bez vybrané pletařky, nebo pletařka přešla na Nespolupracuje |
+
+`stavZakazky` (jen u vybrané, jinak `null`) podle stavu poptávky: `ceka`,
+`objednano`, `prize-odeslana`, `upleteno`, `hotovo`, `zruseno`.
+
+#### GET /api/eshop/pletarky/:userId/poptavky
+
+`200 { "zakazky": [ … ] }`, od nejnovější. Položka:
+
+```json
+{
+  "id": 17, "cislo": "POP26-0007", "coUplest": "Svetr s copánky", "stavRozeslani": "nabidla",
+  "termin": "do Vánoc", "stavZakazky": null, "rozhodnuto": false, "lzeOdpovedet": true,
+  "odeslano": "2026-12-07T09:00:00.000Z",
+  "odpoved": { "zajem": true, "cena": 1800, "termin": "2026-12-20", "zprava": "", "kdy": "2026-12-07T10:00:00.000Z" }
+}
+```
+
+- `termin` je termín zákazníka ze zadání (text), `odpoved.termin` termín
+  pletařky (`YYYY-MM-DD`). `odpoved` je `null`, dokud neodpověděla.
+  `odpoved.cena` je cena za práci v celých korunách (číslo bez měny),
+  u nezájmu `null`.
+- `rozhodnuto`: obsluha vybrala pletařku (ji nebo jinou), nebo je poptávka
+  hotová či zrušená. `lzeOdpovedet`: odpověď jde zapsat nebo změnit.
+- **Po rozhodnutí bez výběru** (`nevybrana`, `zrusena`, a také `odeslano`,
+  `nabidla` a `odmitla`, když obsluha vybrala jinou nebo je poptávka
+  uzavřená) nese položka jen číslo, druh a výsledek:
+  `{ "id", "cislo", "coUplest", "stavRozeslani", "rozhodnuto": true }`.
+- `zrusena` není konečný stav: když obsluha poptávku vrátí do práce, může
+  pletařku tlačítkem oslovit znovu se **stejným id** oslovení. Položka pak
+  má `stavRozeslani: "odeslano"`, `rozhodnuto: false`, `lzeOdpovedet: true`
+  a `odpoved: null` (dřívější odpověď se nuluje). Administrace si proto id
+  oslovení nemá pamatovat jako uzavřené.
+
+#### GET /api/eshop/pletarky/:userId/poptavky/:rid
+
+Položka jako v seznamu a navíc:
+
+```json
+{
+  "zadani": {
+    "cislo": "POP26-0007", "coUplest": "Svetr s copánky", "velikost": "M", "prize": "merino",
+    "termin": "do Vánoc", "poznamka": "…", "zbozi": [{ "nazev": "Merino 50 g", "pocet": 6 }]
+  },
+  "predlohy": [{ "id": 41, "nazev": "predloha-1.jpg", "typ": "image/jpeg" }],
+  "predlohaPoVyberu": false
+}
+```
+
+- `zadani` má stejný bílý seznam jako e-mail se zadáním, chybějící údaj je
+  `""`.
+- `predlohy` jsou předlohy, které smí stáhnout (jen obrázky JPEG, PNG
+  a WebP; PDF ani jiné typy nikdy). Vybraná pletařka vždy, u poptávky
+  odeslané s `predlohaPletarkam` i každá oslovená, dokud není rozhodnuto.
+  Jinak `[]`.
+- `predlohaPoVyberu: true`: poptávka předlohu má, pletařka ji ale dostane až
+  po výběru.
+- Zúžená položka (po rozhodnutí bez výběru) zůstane zúžená, bez `zadani`
+  a předloh.
+
+#### GET /api/eshop/pletarky/:userId/poptavky/:rid/prilohy/:aid
+
+Soubor předlohy stejně jako v příloze e-mailu: obrázek přeuložený bez
+metadat, jméno `predloha-<n>.<ext>`. Hlavičky `Content-Type` (`image/jpeg`,
+`image/png` nebo `image/webp`), `Content-Length`, `Content-Disposition`
+(`inline` s jménem), `X-Content-Type-Options: nosniff` a `Cache-Control:
+private, max-age=3600`. Jen za podmínek z detailu (`predlohy`), u poptávky,
+která není zrušená, a pro přílohu, která je předlohou té poptávky. Jinak
+`404 priloha-nenalezena` (cizí `:rid` `404 zakazka-nenalezena`).
+
+#### POST /api/eshop/pletarky/:userId/poptavky/:rid/odpoved
+
+```json
+{ "zajem": true, "cena": 1800, "termin": "2026-12-20", "zprava": "Zvládnu do 20. 12." }
+```
+
+- `zajem` (boolean) je povinný. Se zájmem je povinná `cena` (cena za práci,
+  celé koruny 1 až 100 000, číslo nebo řetězec číslic) a `termin`
+  (`YYYY-MM-DD`, ne v minulosti a nejvýš 12 měsíců dopředu, pražské datum).
+  Bez zájmu se `cena` a `termin` nečtou. `zprava` je nepovinná, nejvýš 2000
+  znaků. Celé tělo nejvýš 64 KB.
+- Odpověď jde změnit (i ze zájmu na nezájem), dokud obsluha nikoho
+  nevybrala. Stejná odpověď podruhé nic nezmění.
+- `200` vrátí zakázku jako `GET …/:rid`. Obsluha dostane push (jen číslo
+  poptávky) a odpověď se zapíše do historie poptávky.
+
+| Stav | `kod` |
+|---|---|
+| `400` | `neplatna-data`: `error` vyjmenuje vadná pole („Neplatná odpověď: cena, termin“), nebo tělo není platný JSON |
+| `404` | `pletarka-nenalezena`, `zakazka-nenalezena` |
+| `409` | `zakazka-uzavrena`: pletařka už je vybraná (ona nebo jiná), poptávka je hotová nebo zrušená, oslovení je uzavřené, nebo pletařka mezitím přestala spolupracovat |
+| `413` | `prilis-velke`: tělo nad 64 KB (před čtením těla) |
+| `415` | `nepodporovany-typ`: jiný `Content-Type` než `application/json` |
 
 #### Opačným směrem: pozvánka k heslu
 
