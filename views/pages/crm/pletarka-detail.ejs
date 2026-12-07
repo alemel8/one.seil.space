@@ -161,8 +161,9 @@
     <% } %>
 
     <%# Historie oslovení poptávkami: routa ji posílá jen s právem k Poptávkám
-        (jinak null) a jen poptávky v rozsahu uživatele; údaje zákazníka v ní nejsou. %>
-    <% if (locals.osloveni) { const popisOsloveni = new Map(locals.STAVY_OSLOVENI || []); %>
+        (jinak null) a jen poptávky v rozsahu uživatele; údaje zákazníka v ní nejsou.
+        Záznam vyřazené pletařky kartu nemá (historie poptávky jeho jméno neukazuje). %>
+    <% if (!zaznam && locals.osloveni) { const popisOsloveni = new Map(locals.STAVY_OSLOVENI || []); %>
     <div class="card" id="osloveni">
       <div class="card-header plet-hlavicka">
         <h2 class="plet-nadpis">Oslovení poptávkami</h2>

@@ -1793,6 +1793,136 @@ describe('zakázky pletařek nad databází', { skip: PRESKOCIT }, () => {
     }
   });
 
+  test('hotová bez vybrané: čekající a chybová oslovení zrušená, odmítnutí zůstane, „už není aktuální“ jen čekající; s vybranou nic', async () => {
+    // Jako uložení záznamu se stavem Hotová (src/routes/poptavky.js): řádek poptávky FOR UPDATE.
+    const hotova = (id) => sql.begin(async (tx) => {
+      await tx`SELECT id FROM poptavky WHERE id = ${id} FOR UPDATE`;
+      await tx`UPDATE poptavky SET stav = 'hotova' WHERE id = ${id}`;
+      return zrusitOsloveni(tx, id, { uzivatelId: autor, duvod: 'hotova' });
+    });
+    const p = await poptavka(shop.b);
+    const oA = await osloveni(p, 'a', 'nabidla');
+    const oB = await osloveni(p, 'b', 'odmitla');
+    const oC = await osloveni(p, 'c', 'chyba');
+    const zrusene = await hotova(p.id);
+    assert.deepEqual(zrusene.map((x) => [x.id, x.pletarkaId, x.puvodni]), [[oA, pl.a.id, 'nabidla'], [oC, pl.c.id, 'chyba']]);
+    const [a, b, c] = [await radek(oA), await radek(oB), await radek(oC)];
+    assert.deepEqual([a.stav, b.stav, c.stav], ['zrusena', 'odmitla', 'zrusena']);
+    assert.ok(a.rozhodnuto_at instanceof Date && b.rozhodnuto_at === null);
+    assert.deepEqual((await akce(p.id, 'hotova')).map((x) => [x.text, x.detail, x.created_by]), [[
+      'Poptávka hotová bez vybrané pletařky, oslovení uzavřeno (2)',
+      { akce: 'hotova', pletarka_ids: [pl.a.id, pl.c.id], zruseno: 2 }, autor,
+    ]]);
+    assert.deepEqual(await akce(p.id, 'zruseni'), []);
+
+    // Po commitu stejné e-maily jako po zrušení: jen čekající, chybová nic.
+    const posta = postak();
+    const v = await poZruseniPoptavky(sql, p.id, zrusene, { posli: posta.posli, ...rychle });
+    assert.deepEqual([v.odeslano, v.chyby], [1, []]);
+    assert.deepEqual(posta.odeslane.map((e) => [e.to, e.subject]), [[pl.a.email, `Poptávka už není aktuální: Svetr (${p.cislo})`]]);
+    assert.equal(await maOtevreneOsloveni(sql, p.id), false);
+
+    // API: zrušené oslovení je zúžené a rozhodnuté.
+    const profil = await pletarkaProEshop(sql, shop.b.id, pl.a.contact_id);
+    assert.deepEqual((await zakazkyProApi(sql, profil, shop.b.id)).find((z) => z.id === oA),
+      { id: oA, cislo: p.cislo, coUplest: 'Svetr', stavRozeslani: 'zrusena', rozhodnuto: true });
+
+    // S vybranou pletařkou zakázka skončila u ní: nic se nemění, žádná událost.
+    const q = await poptavka(shop.b);
+    const qA = await osloveni(q, 'a', 'vybrana');
+    const qB = await osloveni(q, 'b', 'nabidla');
+    assert.deepEqual(await hotova(q.id), []);
+    assert.deepEqual([(await radek(qA)).stav, (await radek(qB)).stav], ['vybrana', 'nabidla']);
+    assert.deepEqual(await akce(q.id, 'hotova'), []);
+    assert.equal(await maOtevreneOsloveni(sql, q.id), false);
+  });
+
+  test('poptávka vrácená do práce: tlačítko osloví znovu jen zrušené (stejné id, bez odpovědi), automatika ani nespolupracující ne', async () => {
+    const s = await eshop('znovu');
+    for (const k of ['za', 'zb', 'zc', 'zd']) await pletarka(s, k);
+    const p = await poptavka(s);
+    const oA = await osloveni(p, 'za', 'nabidla');
+    const oB = await osloveni(p, 'zb', 'odmitla');
+    const oC = await osloveni(p, 'zc', 'nevybrana');
+    const oD = await osloveni(p, 'zd', 'odeslano');
+    await sql`UPDATE poptavky_pletarky SET zprava = 'Zvládnu do Vánoc.', zapsal = ${autor} WHERE id = ${oA}`;
+    assert.deepEqual((await zrus(p.id)).map((x) => x.id), [oA, oD]);
+    await nastavStav(sql, pl.zd.id, 'nespolupracuje');
+    await sql`UPDATE poptavky SET stav = 'nova' WHERE id = ${p.id}`;
+
+    // Automatika (přepínač zapnutý, poptávka k rozeslání, v okně) zrušené znovu neosloví.
+    assert.equal((await kandidati(sql, p.id, { now: NOW })).length, 0);
+    let posta = postak();
+    await sql`UPDATE shop_poptavky SET pletarky_automaticky = TRUE WHERE shop_id = ${s.id}`;
+    try {
+      await sql`
+        INSERT INTO poptavky_rozeslani (poptavka_id, rozeslat) VALUES (${p.id}, TRUE)
+        ON CONFLICT (poptavka_id) DO UPDATE SET rozeslat = TRUE, rozeslano_at = NULL`;
+      const auto = await rozeslatPoptavku(sql, p.id, { now: NOW, posli: posta.posli, push: pushe().push, ...rychle });
+      assert.deepEqual([auto.vysledek, auto.odeslano, auto.znovu], ['nikdo', 0, 0]);
+    } finally {
+      await sql`UPDATE shop_poptavky SET pletarky_automaticky = FALSE WHERE shop_id = ${s.id}`;
+    }
+    assert.equal(posta.odeslane.length, 0);
+    assert.equal((await radek(oA)).stav, 'zrusena');
+
+    // Tlačítko: jen zrušená, která pořád spolupracuje (zd je Nespolupracuje).
+    assert.deepEqual((await kandidati(sql, p.id, { now: NOW, vcetneZrusenych: true })).map((k) => [k.id, k.znovu]), [[pl.za.id, true]]);
+    posta = postak();
+    const v = await rozeslatPoptavku(sql, p.id, { now: NOW, rucne: true, uzivatelId: autor, posli: posta.posli, push: pushe().push, ...rychle });
+    assert.deepEqual([v.vysledek, v.odeslano, v.chyby, v.znovu, v.pletarkaIds], ['rozeslano', 1, 0, 1, [pl.za.id]]);
+    assert.deepEqual(posta.odeslane.map((e) => [e.to, e.subject]), [[pl.za.email, `Nová zakázka k upletení: Svetr (${p.cislo})`]]);
+    const a = await radek(oA);
+    assert.deepEqual(
+      [Number(a.id), a.stav, a.cena_prace, a.termin, a.zprava, a.odpoved_at, a.rozhodnuto_at, a.zapsal, a.chyba, a.odeslano_at instanceof Date],
+      [oA, 'odeslano', null, null, '', null, null, null, '', true], 'stejné id, odpověď a rozhodnutí vynulované');
+    assert.deepEqual([(await radek(oB)).stav, (await radek(oC)).stav, (await radek(oD)).stav], ['odmitla', 'nevybrana', 'zrusena']);
+    const posledni = (await udalosti(p.id)).at(-1);
+    assert.deepEqual([posledni.text, posledni.detail.pletarka_ids, posledni.detail.znovu, posledni.created_by],
+      ['Rozesláno 1 pletařce (znovu po zrušení: 1)', [pl.za.id], 1, autor]);
+
+    // API: znovu oslovená může odpovědět, stejné id oslovení.
+    const profil = await pletarkaProEshop(sql, s.id, pl.za.contact_id);
+    const z = await zakazkaDetailProApi(sql, profil, s.id, oA);
+    assert.deepEqual([z.id, z.stavRozeslani, z.rozhodnuto, z.lzeOdpovedet, z.odpoved], [oA, 'odeslano', false, true, null]);
+
+    // Druhé stisknutí: už není komu.
+    assert.equal((await kandidati(sql, p.id, { now: NOW, vcetneZrusenych: true })).length, 0);
+    posta = postak();
+    const znovu = await rozeslatPoptavku(sql, p.id, { now: NOW, rucne: true, uzivatelId: autor, posli: posta.posli, push: pushe().push, ...rychle });
+    assert.deepEqual([znovu.vysledek, znovu.odeslano, posta.odeslane.length], ['nikdo', 0, 0]);
+  });
+
+  test('dvojklik Rozeslat pletařkám u vrácené poptávky: zrušená pletařka dostane právě jeden e-mail', async () => {
+    const s = await eshop('dvojklik');
+    await pletarka(s, 'ya');
+    const p = await poptavka(s);
+    const oA = await osloveni(p, 'ya', 'nabidla');
+    await zrus(p.id);
+    await sql`UPDATE poptavky SET stav = 'nova' WHERE id = ${p.id}`;
+    const a = await spojeni();
+    const b = await spojeni();
+    const posta = postak();
+    let drzitel = null;
+    let behy = [];
+    try {
+      drzitel = await drzet((tx) => tx`SELECT 1 FROM poptavky WHERE id = ${p.id} FOR UPDATE`);
+      const volby = { now: NOW, rucne: true, uzivatelId: autor, posli: posta.posli, push: pushe().push, ...rychle };
+      behy = [rozeslatPoptavku(a.s, p.id, volby), rozeslatPoptavku(b.s, p.id, volby)];
+      assert.ok(await cekajiVsechna([a.pid, b.pid]), 'oba průchody čekají na zámek poptávky');
+      await drzitel.pustit();
+      const vysledky = await Promise.all(behy);
+      assert.deepEqual(vysledky.map((x) => x.odeslano).sort(), [0, 1]);
+      assert.deepEqual(posta.odeslane.map((e) => e.to), [pl.ya.email]);
+      assert.equal((await radek(oA)).stav, 'odeslano');
+    } finally {
+      await drzitel?.konec();
+      await Promise.allSettled(behy);
+      await a.s.end({ timeout: 5 });
+      await b.s.end({ timeout: 5 });
+    }
+  });
+
   test('otevřené oslovení brání smazání poptávky, dokud není hotová nebo zrušená', async () => {
     const p = await poptavka(shop.b);
     assert.equal(await maOtevreneOsloveni(sql, p.id), false, 'bez oslovení');

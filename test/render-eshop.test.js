@@ -145,7 +145,10 @@ test('poptávky: automatické rozesílání pletařkám jen u e-shopu s výrobn�
   const vypnuto = await vykresli('poptavky', { rezimUprav: true });
   assert.match(vypnuto, /<div class="pole-hodnota">Jen ručně z karty poptávky<\/div>/);
   assert.doesNotMatch(vypnuto, /name="pletarky_automaticky"[^>]*checked/);
-  assert.ok(vypnuto.includes('nikdy jméno ani kontakt zákazníka'), 'nápověda: komu, kdy a co pletařka dostane');
+  assert.ok(vypnuto.includes('Dostanou jen zadání bez jména a kontaktu zákazníka.'), 'nápověda: komu, kdy a co pletařka dostane');
+  assert.ok(vypnuto.includes('jméno v jiném tvaru (třeba Novákové) ale nepozná a pošle'), 'nápověda nezamlčí hranici čištění');
+  assert.ok(vypnuto.includes('Rozhoduje stav přepínače při přijetí poptávky i ve chvíli rozeslání: poptávku přijatou s vypnutým přepínačem automatika nepošle ani po zapnutí'),
+    'nápověda: přepínač při přijetí i při rozeslání');
   assert.ok(vypnuto.includes('Vypnutí vypne i registraci, slevu a poptávky pletařek.'));
   const bezVyroby = await vykresli('poptavky', { poptavkyNastaveni: { ...nastaveniPoptavek, vyrobni_kroky: false, pletarky_automaticky: true }, rezimUprav: true });
   assert.ok(!bezVyroby.includes('name="pletarky_automaticky"'), 'bez výrobních kroků přepínač není');

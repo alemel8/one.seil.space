@@ -129,7 +129,8 @@ je posílá přes `POST /api/eshop/poptavky` se svým klíčem z kroku 4 a v zá
 - **Rozesílání pletařkám** (jen u e-shopu s výrobními kroky, výchozí vypnuté):
   „Automaticky rozesílat poptávky pletařkám“. Nová poptávka z API e-shopu pak
   sama odejde pletařkám, které spolupracují a mají potvrzený e-mail, od 8 do
-  20 h (v noci přijatá ráno), jen se zadáním bez jména a kontaktu zákazníka.
+  20 h (v noci přijatá ráno), jen se zadáním bez jména a kontaktu zákazníka
+  (z volných textů jen přesné výskyty, viz [moduly.md](moduly.md)).
   E-maily pletařkám odcházejí za identitu e-mailů e-shopu (krok 2, včetně
   adresy pro odpovědi), nikdy za SEIL: bez ní se nerozesílá. Vypnuté
   rozesílání nechá jen tlačítko Rozeslat pletařkám na kartě poptávky.

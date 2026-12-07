@@ -12,7 +12,9 @@
 //
 // Detail ukazuje i historii oslovení poptávkami (etapa 2, migrace 066), ale
 // jen tomu, kdo má právo k Poptávkám, a jen poptávky v jeho rozsahu
-// (rozsahPoptavek v src/poptavky.js, jako seznam poptávek).
+// (rozsahPoptavek v src/poptavky.js, jako seznam poptávek). Záznam vyřazené
+// pletařky (profil smazaný) ji nemá: historie poptávky u ní místo jména píše
+// „pletařka zrušila registraci“, jméno záznamu se k poptávkám nesmí dohledat.
 
 import { getDb } from '../db.js';
 import { rezimUprav } from '../upravy.js';
@@ -244,8 +246,9 @@ export default async function pletarkyRoutes(fastify) {
       // Rozpracované zakázky (vybraná, poptávka není hotová ani zrušená): po
       // Nespolupracuje je pletařka dokončí, detail na ně upozorní.
       aktivniZakazky: zaznam ? 0 : (await poctyZakazek(sql, p.id)).rozpracovane,
-      // Historie oslovení: bez práva k Poptávkám null (karta se neukáže).
-      osloveni: request.user.can(PRAVO_POPTAVKY) ? await osloveniPletarky(p.id, request.user) : null,
+      // Historie oslovení: bez práva k Poptávkám a u záznamu vyřazené
+      // pletařky null (karta se neukáže).
+      osloveni: !zaznam && request.user.can(PRAVO_POPTAVKY) ? await osloveniPletarky(p.id, request.user) : null,
       STAVY_OSLOVENI,
       rezimUprav: !zaznam && rezimUprav(request.query),
       ulozeno: ULOZENO[request.query.saved] || null,

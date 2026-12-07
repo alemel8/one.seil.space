@@ -360,7 +360,8 @@ nastavení.
   osloveným pletařkám, jinak až vybrané. S vypnutými výrobními kroky se
   nečte. Nová poptávka e-shopu se zapnutým automatickým rozesíláním se
   pletařkám rozešle hned po přijetí (od 8 do 20 h, v noci přijatá ráno),
-  bez jména a kontaktu zákazníka (`src/pletarky-rozeslani.js`).
+  bez jména a kontaktu zákazníka (z volných textů jen přesné výskyty, viz
+  [moduly.md](moduly.md)) (`src/pletarky-rozeslani.js`).
 - Nová poptávka dostane číslo `POP26-0001`, stav Nová, lhůtu smazání podle
   nastavení e-shopu (výchozí 12 měsíců) a vazbu na existující kontakt v CRM
   podle e-mailu (nový kontakt nevzniká). Vyřizuje ji rovnou člověk systému
@@ -583,7 +584,7 @@ Zakázky k upletení pro administraci pletařky v e-shopu
 | `odmitla` | zakázku nechce |
 | `vybrana` | zakázka je její |
 | `nevybrana` | zakázku dostala jiná pletařka |
-| `zrusena` | poptávka už není aktuální (zrušená, nebo pletařka přešla na Nespolupracuje) |
+| `zrusena` | poptávka už není aktuální: zrušená, hotová bez vybrané pletařky, nebo pletařka přešla na Nespolupracuje |
 
 `stavZakazky` (jen u vybrané, jinak `null`) podle stavu poptávky: `ceka`,
 `objednano`, `prize-odeslana`, `upleteno`, `hotovo`, `zruseno`.
@@ -611,6 +612,11 @@ Zakázky k upletení pro administraci pletařky v e-shopu
   `nabidla` a `odmitla`, když obsluha vybrala jinou nebo je poptávka
   uzavřená) nese položka jen číslo, druh a výsledek:
   `{ "id", "cislo", "coUplest", "stavRozeslani", "rozhodnuto": true }`.
+- `zrusena` není konečný stav: když obsluha poptávku vrátí do práce, může
+  pletařku tlačítkem oslovit znovu se **stejným id** oslovení. Položka pak
+  má `stavRozeslani: "odeslano"`, `rozhodnuto: false`, `lzeOdpovedet: true`
+  a `odpoved: null` (dřívější odpověď se nuluje). Administrace si proto id
+  oslovení nemá pamatovat jako uzavřené.
 
 #### GET /api/eshop/pletarky/:userId/poptavky/:rid
 

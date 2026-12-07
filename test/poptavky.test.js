@@ -28,7 +28,7 @@ import {
 import { radkyNabidky, eshopLzeMenit, JAZYKY } from '../src/routes/poptavky.js';
 import { PLATBY_OBJEDNAVKY, PREKAZKY_OBJEDNAVKY, vychoziUdajeObjednavky } from '../src/poptavky-objednavka.js';
 import { MEDIA_DIR, deleteAttachment } from '../src/attachments.js';
-import { registrujUcetEshopu, zalozPletarku } from '../src/pletarky.js';
+import { registrujUcetEshopu, zalozPletarku, nastavStav, smazatPletarku } from '../src/pletarky.js';
 import { STAVY_OSLOVENI } from '../src/pletarky-rozeslani.js';
 import { sVzhledem } from '../src/eshop-vzhled.js';
 import { strankovani } from '../src/strankovani.js';
@@ -415,6 +415,12 @@ describe('karta Pletařky', () => {
     assert.match(k, /pletarky\/12\/vybrat" data-potvrdit="Vybrat pletařku Pletařka 12\? Zatím neodpověděla\./);
     assert.match(k, new RegExp(`action="${CESTA}/pop1/pletarky/rozeslat"\\s+data-potvrdit="Rozeslat poptávku POP26-0007 pletařkám, které ji ještě nedostaly \\(2\\)\\?`));
     assert.ok(k.includes('Rozeslat pletařkám (2)'));
+    // Potvrzení nezamlčí hranici čištění poznámky (obsluha ji má zkontrolovat).
+    assert.ok(k.includes('(2)? E-mail se zadáním odejde hned. Z poznámky zákazníka odstraníme e-maily, telefony a jeho údaje napsané jako v poptávce; jméno v jiném tvaru (třeba Novákové) nepoznáme, poznámku proto nejdřív zkontrolujte."'));
+    assert.ok(!k.includes('nebo jim byla zrušena'));
+    // Poptávka vrácená do práce: tlačítko osloví i pletařky se zrušeným oslovením.
+    const znovu = vKarte(await karta({ kandidatu: 3, kandidatuZrusenych: 2 }));
+    assert.match(znovu, /data-potvrdit="Rozeslat poptávku POP26-0007 pletařkám, které ji ještě nedostaly nebo jim byla zrušena \(3\)\? E-mail se zadáním odejde hned\./);
 
     const bez = vKarte(await karta({ kandidatu: 0 }));
     assert.ok(!bez.includes('/pletarky/rozeslat'));
@@ -426,9 +432,24 @@ describe('karta Pletařky', () => {
     const bez = vKarte(await karta({ predlohaPletarek: { pocet: 0, rucne: 0 } }));
     assert.ok(bez.includes('Poptávka nemá předlohu, pletařky dostanou jen zadání.'));
     assert.match(bez, /pletarky\/11\/vybrat" data-potvrdit="[^"]*Poptávka nemá předlohu, pletařka dostane jen zadání\./);
-    const pdf = vKarte(await karta({ predlohaPletarek: { pocet: 3, rucne: 2 } }));
-    assert.ok(pdf.includes('2 z 3 souborů předlohy automaticky nepůjde (posílají se jen obrázky JPEG, PNG a WebP), pošlete je ručně.'));
+    const pdf = vKarte(await karta({ predlohaPletarek: { pocet: 3, rucne: 2, chybi: 0 } }));
+    assert.ok(pdf.includes('2 z 3 souborů předlohy automaticky nepůjdou (posílají se jen obrázky JPEG, PNG a WebP), pošlete je ručně.'));
     assert.match(pdf, /pletarky\/11\/vybrat" data-potvrdit="[^"]*Předlohu nejde poslat celou automaticky, zbytek jí pošlete ručně\./);
+    assert.ok(!pdf.includes('chybí na disku'));
+    // Tvary pro 1 a 5 souborů jiného typu.
+    assert.ok(vKarte(await karta({ predlohaPletarek: { pocet: 2, rucne: 1 } }))
+      .includes('1 z 2 souborů předlohy automaticky nepůjde (posílají se jen obrázky JPEG, PNG a WebP), pošlete ho ručně.'));
+    assert.ok(vKarte(await karta({ predlohaPletarek: { pocet: 6, rucne: 5, chybi: 0 } }))
+      .includes('5 z 6 souborů předlohy automaticky nepůjde (posílají se jen obrázky JPEG, PNG a WebP), pošlete je ručně.'));
+    // Soubor chybí na disku: vlastní věta, ne důvod o typech, a Vybrat to řekne věcně.
+    const chybi = vKarte(await karta({ predlohaPletarek: { pocet: 1, rucne: 1, chybi: 1 } }));
+    assert.ok(chybi.includes('1 z 1 souboru předlohy chybí na disku, nahrajte ho znovu.'));
+    assert.ok(!chybi.includes('posílají se jen obrázky'), 'chybějící soubor nemá důvod o typech');
+    assert.match(chybi, /pletarky\/11\/vybrat" data-potvrdit="[^"]*Část předlohy chybí na disku: nahrajte ji znovu, jinak ji pletařka nedostane\./);
+    assert.doesNotMatch(chybi, /data-potvrdit="[^"]*zbytek jí pošlete ručně/);
+    // Obojí najednou: 2 PDF a 2 chybějící z 5.
+    assert.ok(vKarte(await karta({ predlohaPletarek: { pocet: 5, rucne: 4, chybi: 2 } })).includes(
+      '2 z 5 souborů předlohy automaticky nepůjdou (posílají se jen obrázky JPEG, PNG a WebP), pošlete je ručně. 2 z 5 souborů předlohy chybějí na disku, nahrajte je znovu.'));
     const vsem = vKarte(await karta({ rozeslani: { rozeslat: true, predloha_pletarkam: true, rozeslano_at: new Date() } }));
     assert.ok(vsem.includes('Předlohu dostanou všechny oslovené pletařky v příloze e-mailu se zadáním.'));
     assert.ok(vsem.includes('předlohu pošlete ručně'), 'čekající bez celé předlohy');
@@ -961,6 +982,11 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
       SELECT text, detail, created_by FROM poptavky_udalosti WHERE poptavka_id = ${id} AND druh = 'pletarky' ORDER BY id LIMIT 1`;
     assert.deepEqual([u.text, u.detail.akce, u.detail.pletarka_ids, u.created_by],
       ['Poptávka zrušena, oslovení pletařek uzavřeno (1)', 'zruseni', [pletarka.id], ctx.admin.id]);
+    // Po commitu routa volá poZruseniPoptavky: Výroba nemá identitu e-mailů, nic neodejde a zapíše se proč.
+    const [poZruseni] = await sql`
+      SELECT text, detail FROM poptavky_udalosti WHERE poptavka_id = ${id} AND druh = 'pletarky' AND detail->>'akce' = 'email'`;
+    assert.deepEqual([poZruseni?.text, poZruseni?.detail.duvod, poZruseni?.detail.pletarka_ids],
+      ['Pletařkám nic neodešlo: e-shop nemá vyplněnou identitu e-mailů', 'znacka', [pletarka.id]]);
     assert.equal(await maSmazat(id), true);
     res = await smazat(id);
     assert.equal(res.headers.get('location'), `${CESTA}?smazano=1`);
@@ -1160,5 +1186,109 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal(res.headers.get('location'), `${urlWeb}?error=pletarky-bez-pletarek`);
     const nahore = await (await ctx.admin.req.get(`${urlWeb}?error=pletarky-bez-pletarek`)).text();
     assert.ok(nahore.includes('⚠ E-shop poptávky nemá výrobní kroky, pletařky se mu neobesílají.'));
+
+    // Zrušení registrace vyřazené pletařky (záznam): historie ani karta jméno neukážou.
+    await nastavStav(sql, pl.b.id, 'nespolupracuje');
+    assert.equal((await smazatPletarku(sql, pl.b.id)).zachovanZaznam, true);
+    html = await stranka();
+    assert.ok(html.includes('– Karta Pletařka a, pletařka zrušila registraci, Karta Pletařka c</span>'), 'v historii místo jména záznamu');
+    assert.ok(!html.includes('Karta Pletařka b'), 'jméno záznamu nikde na stránce');
+  });
+
+  test('Hotová bez vybrané pletařky uzavře čekající oslovení; zrušená a vrácená do práce: tlačítko osloví zrušené znovu', async () => {
+    const pletarky = async (shop, klice, predpona) => {
+      const pl = {};
+      for (const k of klice) {
+        pl[k] = await sql.begin(async (tx) => {
+          const ucet = await registrujUcetEshopu(tx, shop, {
+            email: `${predpona}-${k}-${r}@pletarky-test.cz`, jmeno: 'Hotová', prijmeni: `Pletařka ${k}`, telefon: '',
+          });
+          uklid.kontakty.push(ucet.contactId);
+          return zalozPletarku(tx, {
+            contactId: ucet.contactId, shopId: shop.id, zdroj: 'obsluha', stav: 'spolupracuje', emailOverenAt: new Date(),
+            profil: { dovednosti: ['svetry'], kapacita: '1' },
+          });
+        });
+      }
+      return pl;
+    };
+    const oslov = async (id, pletarka, stav) => Number((await sql`
+      INSERT INTO poptavky_pletarky (poptavka_id, pletarka_id, stav, odeslano_at, cena_prace, odpoved_at)
+      VALUES (${id}, ${pletarka.id}, ${stav}, ${stav === 'chyba' ? null : new Date()}, ${stav === 'nabidla' ? 1500 : null},
+              ${['nabidla', 'odmitla'].includes(stav) ? new Date() : null})
+      RETURNING id`)[0].id);
+    const ulozStav = async (id, stav) => {
+      const pole = hodnotyFormulare(await (await ctx.admin.req.get(`${CESTA}/${id}?upravit=1`)).text(), 'formPoptavka');
+      const res = await ctx.admin.req.post(`${CESTA}/${id}`, { ...pole, stav });
+      assert.equal(res.headers.get('location'), `${CESTA}/${id}?saved=1`);
+    };
+    const stav = async (oid) => (await sql`SELECT stav FROM poptavky_pletarky WHERE id = ${oid}`)[0].stav;
+    const udalosti = (id) => sql`
+      SELECT text, detail, created_by FROM poptavky_udalosti WHERE poptavka_id = ${id} AND druh = 'pletarky' ORDER BY id`;
+
+    // Hotová bez výběru (Výroba nemá identitu e-mailů: e-maily se jen zapíšou, proč neodešly).
+    const pv = await pletarky({ id: ctx.vyroba, name: `Výroba ${r}` }, ['a', 'b', 'c', 'd'], 'hotova');
+    const h = await rucniPoptavka({ jmeno: `Hotová bez výběru ${r}` });
+    const oh = { a: await oslov(h, pv.a, 'odeslano'), b: await oslov(h, pv.b, 'nabidla'), c: await oslov(h, pv.c, 'chyba'), d: await oslov(h, pv.d, 'odmitla') };
+    await ulozStav(h, 'hotova');
+    assert.deepEqual([await stav(oh.a), await stav(oh.b), await stav(oh.c), await stav(oh.d)], ['zrusena', 'zrusena', 'zrusena', 'odmitla']);
+    assert.deepEqual((await udalosti(h)).map((u) => [u.text, u.detail.akce, u.detail.duvod, u.detail.pletarka_ids, u.created_by]), [
+      ['Poptávka hotová bez vybrané pletařky, oslovení uzavřeno (3)', 'hotova', undefined, [pv.a.id, pv.b.id, pv.c.id], ctx.admin.id],
+      ['Pletařkám nic neodešlo: e-shop nemá vyplněnou identitu e-mailů', 'email', 'znacka', [pv.a.id, pv.b.id], ctx.admin.id],
+    ]);
+
+    // S vybranou pletařkou Hotová nic neuzavře.
+    const hv = await rucniPoptavka({ jmeno: `Hotová s výběrem ${r}` });
+    const ov = { a: await oslov(hv, pv.a, 'vybrana'), b: await oslov(hv, pv.b, 'nevybrana') };
+    await ulozStav(hv, 'hotova');
+    assert.deepEqual([await stav(ov.a), await stav(ov.b)], ['vybrana', 'nevybrana']);
+    assert.equal((await udalosti(hv)).length, 0);
+
+    // Zrušená a vrácená do práce (e-shop s identitou, ať tlačítko projde): osloví jen zrušené.
+    const [shop] = await sql`
+      INSERT INTO shops (slug, name, url, active, email_from_name, email_from_address, email_reply_to)
+      VALUES (${`pop-znovu-${r}`}, ${`Znovu ${r}`}, 'https://www.pletarky-test.cz', TRUE,
+              ${`Dílna ${r}`}, ${`dilna-z-${r}@pletarky-test.cz`}, ${`obchod-z-${r}@pletarky-test.cz`})
+      RETURNING id, name`;
+    uklid.shops.push(shop.id);
+    await sql`INSERT INTO shop_poptavky (shop_id, vyrobni_kroky, pletarky_automaticky) VALUES (${shop.id}, TRUE, FALSE)`;
+    const pz = await pletarky(shop, ['a', 'b'], 'znovu');
+    const z = await rucniPoptavka({ eshop: String(shop.id), jmeno: `Znovu ${r}` });
+    const oz = { a: await oslov(z, pz.a, 'nabidla'), b: await oslov(z, pz.b, 'odmitla') };
+    // Poptávka už jednou rozeslaná (oslovení výš jsou z toho rozeslání).
+    await sql`INSERT INTO poptavky_rozeslani (poptavka_id, rozeslano_at) VALUES (${z}, NOW())`;
+    await ulozStav(z, 'zrusena');
+    assert.deepEqual([await stav(oz.a), await stav(oz.b)], ['zrusena', 'odmitla']);
+    await ulozStav(z, 'nova');
+    const url = `${CESTA}/${encodeURIComponent(z)}`;
+    const karta = async (dotaz = '') => {
+      const html = await (await ctx.admin.req.get(`${url}${dotaz}`)).text();
+      const od = html.indexOf('id="pletarky"');
+      return html.slice(od, html.indexOf('id="objednavka"', od));
+    };
+    let k = await karta();
+    assert.ok(k.includes('Rozeslat pletařkám (1)'), 'počet na kartě: zrušená, ne odmítnutá');
+    assert.ok(k.includes('pletařkám, které ji ještě nedostaly nebo jim byla zrušena (1)?'));
+    let res = await ctx.admin.req.post(`${url}/pletarky/rozeslat`);
+    assert.equal(res.headers.get('location'), `${url}?saved=pletarky-rozesila#pletarky`);
+    let odeslano = false;
+    for (let i = 0; i < 80 && !odeslano; i++) {
+      odeslano = (await stav(oz.a)) === 'odeslano';
+      if (!odeslano) await new Promise((r2) => setTimeout(r2, 250));
+    }
+    assert.ok(odeslano, 'zrušená znovu oslovená, stejné id');
+    assert.equal(await stav(oz.b), 'odmitla');
+    let posledni = (await udalosti(z)).at(-1);
+    for (let i = 0; i < 40 && !posledni.text.startsWith('Rozesláno'); i++) {
+      await new Promise((r2) => setTimeout(r2, 250));
+      posledni = (await udalosti(z)).at(-1);
+    }
+    assert.deepEqual([posledni.text, posledni.detail.znovu, posledni.detail.pletarka_ids],
+      ['Rozesláno 1 pletařce (znovu po zrušení: 1)', 1, [pz.a.id]]);
+    // Druhé stisknutí: stráž routy už nikoho nenajde.
+    res = await ctx.admin.req.post(`${url}/pletarky/rozeslat`);
+    assert.equal(res.headers.get('location'), `${url}?error=pletarky-nikdo#pletarky`);
+    k = await karta();
+    assert.ok(!k.includes('/pletarky/rozeslat"'), 'tlačítko už není');
   });
 });

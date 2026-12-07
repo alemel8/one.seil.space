@@ -371,12 +371,12 @@ odpovědi, zrušení i Poslat znovu se řadí zámkem řádku poptávky.
 | `id` | BIGSERIAL PK | V API e-shopu `:rid` zakázky |
 | `poptavka_id` | TEXT → poptavky (CASCADE) | |
 | `pletarka_id` | TEXT → pletarky (CASCADE) | |
-| `stav` | TEXT | `odeslano` → `nabidla` / `odmitla` (odpověď) → `vybrana` / `nevybrana` (výběr); `chyba` = e-mail neodešel, `zrusena` = poptávka zrušena nebo pletařka už nespolupracuje |
+| `stav` | TEXT | `odeslano` → `nabidla` / `odmitla` (odpověď) → `vybrana` / `nevybrana` (výběr); `chyba` = e-mail neodešel, `zrusena` = poptávka zrušena nebo hotová bez vybrané pletařky, nebo pletařka už nespolupracuje; tlačítko Rozeslat pletařkám může zrušené oslovení po návratu poptávky do práce vrátit na `odeslano` (stejné id, odpověď a rozhodnutí vynulované) |
 | `cena_prace` | INT | Cena za práci v celých Kč (bez příze), > 0 |
 | `termin` | DATE | Termín pletařky |
 | `zprava` | TEXT | Zpráva k odpovědi |
 | `predloha_odeslana` | BOOL | Pletařka dostala předlohu celou (přeuložené obrázky) |
-| `odeslano_at`, `odpoved_at`, `rozhodnuto_at` | TIMESTAMPTZ | E-mail se zadáním, poslední odpověď, výběr nebo zrušení |
+| `odeslano_at`, `odpoved_at`, `rozhodnuto_at` | TIMESTAMPTZ | E-mail se zadáním, poslední odpověď, výběr nebo zrušení (nové oslovení po zrušení je vynuluje a `odeslano_at` nastaví znovu) |
 | `zapsal` | INT → users (SET NULL) | Kdo z obsluhy zapsal odpověď za pletařku; NULL = odpověděla sama přes API, nebo zatím neodpověděla |
 | `chyba` | TEXT | Proč e-mail neodešel, bez osobních údajů |
 | `created_at` | TIMESTAMPTZ | |

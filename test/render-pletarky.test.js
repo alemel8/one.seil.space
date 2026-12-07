@@ -239,8 +239,8 @@ describe('detail pletařky', () => {
     assert.ok(karta.includes('osloveno <span class="plet-datum">20. 11. 2026</span>'), 'neodeslané: kdy vzniklo');
     assert.match(karta, /<td class="num">\s*–\s*<\/td>/, 'bez ceny a termínu pomlčka');
     assert.ok(karta.indexOf('POP26-0007') < karta.indexOf('POP26-0003'), 'pořadí od routy (nejnovější první)');
-    // Záznam po odvolání souhlasu historii ukazuje taky (poptávky zůstávají).
-    assert.ok((await detail(zaznamPoOdvolani, { osloveni, STAVY_OSLOVENI })).includes('id="osloveni"'));
+    // Záznam vyřazené pletařky historii oslovení neukazuje (jako historie poptávky).
+    assert.ok(!(await detail(zaznamPoOdvolani, { osloveni, STAVY_OSLOVENI })).includes('id="osloveni"'), 'i když routa pošle oslovení');
   });
 
   test('historie oslovení: prázdná podle rozsahu uživatele', async () => {

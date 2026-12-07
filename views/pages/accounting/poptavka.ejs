@@ -393,9 +393,15 @@
   const POPIS_CHYBI = { shop: 'e-shop', shop_id: 'e-shop', name: 'název', url: 'adresa e-shopu', email_from_name: 'jméno odesílatele',
     email_from_address: 'adresa odesílatele mimo @seil.cz', email_reply_to: 'adresa pro odpovědi' };
   const staraNaAutomatiku = Date.now() - new Date(p.prijato_at).getTime() > (locals.STARI_DNI || 7) * 86400000;
-  const predlohaRucne = predlohaP.rucne
-    ? `${predlohaP.rucne} z ${predlohaP.pocet} ${tvar(predlohaP.pocet, 'souboru', 'souborů', 'souborů')} předlohy automaticky nepůjde (posílají se jen obrázky JPEG, PNG a WebP), pošlete je ručně.`
-    : '';
+  // Co z předlohy automaticky nepůjde: soubory jiného typu obsluha pošle ručně,
+  // soubor, který chybí na disku, musí nejdřív nahrát znovu.
+  const souboru = `${predlohaP.pocet} ${tvar(predlohaP.pocet, 'souboru', 'souborů', 'souborů')} předlohy`;
+  const chybiP = predlohaP.chybi || 0;
+  const typemP = predlohaP.rucne - chybiP;
+  const predlohaRucne = [
+    typemP > 0 ? `${typemP} z ${souboru} automaticky ${tvar(typemP, 'nepůjde', 'nepůjdou', 'nepůjde')} (posílají se jen obrázky JPEG, PNG a WebP), pošlete ${tvar(typemP, 'ho', 'je', 'je')} ručně.` : '',
+    chybiP > 0 ? `${chybiP} z ${souboru} ${tvar(chybiP, 'chybí', 'chybějí', 'chybí')} na disku, nahrajte ${tvar(chybiP, 'ho', 'je', 'je')} znovu.` : '',
+  ].filter(Boolean).join(' ');
 %>
 <div class="card pop-karta" id="pletarky">
   <div class="card-header pop-hlavicka">
@@ -469,7 +475,9 @@
           o.stav === 'odeslano' ? 'Zatím neodpověděla.' : '',
           ostatni ? `Ostatní, které čekají (${ostatni}), dostanou e-mail „Zakázku jsme zadali jinde“.` : '',
           !predlohaP.pocet ? 'Poptávka nemá předlohu, pletařka dostane jen zadání.'
-            : (!o.predloha_odeslana && predlohaRucne ? 'Předlohu nejde poslat celou automaticky, zbytek jí pošlete ručně.' : ''),
+            : (o.predloha_odeslana ? ''
+              : [typemP > 0 ? 'Předlohu nejde poslat celou automaticky, zbytek jí pošlete ručně.' : '',
+                chybiP > 0 ? 'Část předlohy chybí na disku: nahrajte ji znovu, jinak ji pletařka nedostane.' : ''].filter(Boolean).join(' ')),
           'Výběr nejde vrátit.',
         ].filter(Boolean).join(' ');
       %>
@@ -536,7 +544,7 @@
     <div class="pop-rozeslat">
       <% if (kandidatu) { %>
       <form method="post" action="<%= url %>/pletarky/rozeslat"
-            data-potvrdit="Rozeslat poptávku <%= p.cislo %> pletařkám, které ji ještě nedostaly (<%= kandidatu %>)? E-mail se zadáním odejde hned, bez jména a kontaktu zákazníka."
+            data-potvrdit="Rozeslat poptávku <%= p.cislo %> pletařkám, které ji ještě nedostaly<%= locals.kandidatuZrusenych ? ' nebo jim byla zrušena' : '' %> (<%= kandidatu %>)? E-mail se zadáním odejde hned. Z poznámky zákazníka odstraníme e-maily, telefony a jeho údaje napsané jako v poptávce; jméno v jiném tvaru (třeba Novákové) nepoznáme, poznámku proto nejdřív zkontrolujte."
             onsubmit="return confirm(this.dataset.potvrdit)">
         <button type="submit" class="btn btn-outline btn-sm">Rozeslat pletařkám (<%= kandidatu %>)</button>
       </form>

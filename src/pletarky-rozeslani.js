@@ -22,7 +22,11 @@
 //   • ručně tlačítkem na kartě poptávky (rucne: true, rozeslatNaPozadi):
 //     kdykoli, i pro poptávky bez automatiky a opakovaně pro pletařky
 //     registrované později. Chybějící řádek poptavky_rozeslani založí
-//     s rozeslat = FALSE a predloha_pletarkam = FALSE.
+//     s rozeslat = FALSE a predloha_pletarkam = FALSE. Jen tlačítko osloví
+//     znovu i pletařky, jejichž oslovení je zrusena (poptávka zrušená nebo
+//     hotová bez výběru a vrácená do práce, rozhodnutí majitele 7. 12. 2026):
+//     řádek se vrátí na odeslano se stejným id a bez odpovědi. Automatika
+//     oslovuje jen pletařky bez řádku oslovení.
 //
 // ## Souběh: krátké transakce pod zámkem řádku poptávky
 //
@@ -31,9 +35,12 @@
 // transakci: zámek řádku poptávky (P, FOR NO KEY UPDATE) → zámek profilu
 // pletařky (K, FOR SHARE) → nová kontrola (poptávka není hotová ani zrušená
 // a nemá vybranou pletařku, pletařka pořád splňuje podmínky a řádek oslovení
-// pro ni ještě není) → e-mail → INSERT řádku oslovení ve STEJNÉ transakci →
-// commit. Dvojímu e-mailu brání zámek s novou kontrolou, UNIQUE jen dvojímu
-// řádku; pád mezi e-mailem a commitem zopakuje nejvýš jeden e-mail. Řádek se
+// pro ni ještě není, u ručního rozeslání nanejvýš ve stavu zrusena) → e-mail
+// → INSERT řádku oslovení (u zrušeného podmíněný UPDATE … AND stav =
+// 'zrusena') ve STEJNÉ transakci → commit. Dvojklik tlačítka tak zrušenou
+// pletařku osloví jednou: druhý průchod po zámku P najde řádek odeslano.
+// Dvojímu e-mailu brání zámek s novou kontrolou, UNIQUE jen dvojímu řádku;
+// pád mezi e-mailem a commitem zopakuje nejvýš jeden e-mail. Řádek se
 // píše tímtéž spojením: kontrola cizího klíče z jiného spojení by čekala na
 // zámek, který drží tahle transakce. Tohle je jediné místo, které drží P i K
 // (v tomto pořadí); kód, který zamyká profil pletařky (nastavStav, smazání,
@@ -127,21 +134,24 @@ const podminkyPletarky = (sql, dnes) => sql`
   AND p.smazat_po >= ${dnes}::date AND cs.is_registered AND cs.active AND COALESCE(c.email, '') <> ''`;
 
 /**
- * Pletařky, kterým poptávka může odejít a ještě neodešla: [{ id }] od
+ * Pletařky, kterým poptávka může odejít a ještě neodešla: [{ id, znovu }] od
  * nejstarší registrace. Bez zámku (počet na kartě, seznam průchodu); každá se
  * před odesláním kontroluje znovu pod zámkem. E-shop poptávky musí mít
  * výrobní kroky, jinak nikdo. `now` určuje pražské datum lhůty smazat_po.
+ * `vcetneZrusenych` (jen ruční rozeslání tlačítkem): i pletařky s oslovením
+ * zrusena, ty mají znovu = true.
  */
-export async function kandidati(sql, poptavkaId, { now = new Date() } = {}) {
+export async function kandidati(sql, poptavkaId, { now = new Date(), vcetneZrusenych = false } = {}) {
   return sql`
-    SELECT p.id
+    SELECT p.id, (o.id IS NOT NULL) AS znovu
       FROM poptavky q
       JOIN shop_poptavky sp     ON sp.shop_id = q.shop_id AND sp.vyrobni_kroky
       JOIN pletarky p           ON p.shop_id = q.shop_id
       JOIN crm_contact_shops cs ON cs.contact_id = p.contact_id AND cs.shop_id = p.shop_id
       JOIN crm_contacts c       ON c.id = p.contact_id
+      LEFT JOIN poptavky_pletarky o ON o.poptavka_id = q.id AND o.pletarka_id = p.id
      WHERE q.id = ${String(poptavkaId)} AND ${podminkyPletarky(sql, prazskeDatum(now))}
-       AND NOT EXISTS (SELECT 1 FROM poptavky_pletarky o WHERE o.poptavka_id = q.id AND o.pletarka_id = p.id)
+       AND (o.id IS NULL OR (${Boolean(vcetneZrusenych)}::boolean AND o.stav = 'zrusena'))
      ORDER BY p.registrovana_at, p.id
   `;
 }
@@ -263,15 +273,21 @@ export function textChyby(err) {
 const tvarPletarek = (n) => (n === 1 ? 'pletařce' : 'pletařkám');
 const neodeslo = (m) => (m === 1 ? '1 e-mail neodešel' : m < 5 ? `${m} e-maily neodešly` : `${m} e-mailů neodešlo`);
 
-/** Text a detail události rozeslání z řádků [{ pletarka_id, stav }]. */
-function udalostRozeslani(radky, { dalsi = false, predloha = null } = {}) {
+/**
+ * Text a detail události rozeslání z řádků [{ pletarka_id, stav }]. `znovu`
+ * = kolik z toho tlačítko oslovilo znovu po zrušení (jen počet do detailu
+ * a závorky textu; id jsou v pletarka_ids).
+ */
+function udalostRozeslani(radky, { dalsi = false, predloha = null, znovu = 0 } = {}) {
   const chyby = radky.filter((r) => r.stav === 'chyba').length;
   const odeslano = radky.length - chyby;
   let text;
   if (!radky.length) text = dalsi ? 'Žádná další pletařka ke spolupráci' : 'Žádná pletařka ke spolupráci';
   else if (!odeslano) text = `Rozeslání pletařkám: ${neodeslo(chyby)}`;
   else text = `Rozesláno ${odeslano} ${tvarPletarek(odeslano)}${chyby ? `, ${neodeslo(chyby)}` : ''}`;
+  if (radky.length && znovu) text += ` (znovu po zrušení: ${znovu})`;
   const detail = { pletarka_ids: radky.map((r) => r.pletarka_id), odeslano, chyby };
+  if (znovu) detail.znovu = znovu;
   if (predloha) detail.predloha = predloha;
   return { text, detail };
 }
@@ -380,7 +396,7 @@ export async function rozeslatPoptavku(sql, poptavkaId, {
   if (!rucne && !jeCasRozesilat(now)) return vysledek('stop', 'mimo-okno');
   if (!rucne && !cekaNaAutomatiku(s, now)) return vysledek('stop', 'neni-k-rozeslani');
 
-  const seznam = await kandidati(sql, id, { now });
+  const seznam = await kandidati(sql, id, { now, vcetneZrusenych: rucne });
   let brand = null;
   let obsah = null;
   if (seznam.length) {
@@ -403,14 +419,28 @@ export async function rozeslatPoptavku(sql, poptavkaId, {
       if (proc) return { stop: proc };
       const pletarka = await zamkniPletarku(tx, k.id, p.shop_id, dnes);
       if (!pletarka) return {};
-      const [uz] = await tx`SELECT 1 FROM poptavky_pletarky WHERE poptavka_id = ${id} AND pletarka_id = ${k.id}`;
-      if (uz) return {};
+      const [uz] = await tx`SELECT id, stav FROM poptavky_pletarky WHERE poptavka_id = ${id} AND pletarka_id = ${k.id}`;
+      // Řádek oslovení už je: znovu jen zrušené a jen tlačítkem.
+      if (uz && !(rucne && uz.stav === 'zrusena')) return {};
 
       let chyba = '';
       try {
         await posli({ brand, to: pletarka.email, subject: obsah.subject, html: obsah.html, attachments: obsah.prilohy });
       } catch (err) {
         chyba = textChyby(err);
+      }
+      if (uz) {
+        // Stejné id (:rid v API), odpověď i rozhodnutí se nulují: pletařka odpovídá znovu.
+        const [radek] = await tx`
+          UPDATE poptavky_pletarky
+             SET stav = ${chyba ? 'chyba' : 'odeslano'}, chyba = ${chyba},
+                 odeslano_at = CASE WHEN ${Boolean(chyba)}::boolean THEN NULL ELSE NOW() END,
+                 predloha_odeslana = ${!chyba && obsah.kompletni},
+                 cena_prace = NULL, termin = NULL, zprava = '', odpoved_at = NULL, rozhodnuto_at = NULL, zapsal = NULL
+           WHERE id = ${uz.id} AND stav = 'zrusena'
+          RETURNING pletarka_id, stav
+        `;
+        return { pokus: true, radek: radek ? { ...radek, znovu: true } : null, chyba };
       }
       const [radek] = await tx`
         INSERT INTO poptavky_pletarky (poptavka_id, pletarka_id, stav, predloha_odeslana, odeslano_at, chyba)
@@ -437,9 +467,10 @@ export async function rozeslatPoptavku(sql, poptavkaId, {
     const p = await zamkniPoptavku(tx, id);
     if (!p) return null;
     const predloha = moje.length && s.predloha_pletarkam ? { pocet: obsah.predloha.pocet, prilozeno: obsah.predloha.prilozeno } : null;
+    const znovu = moje.filter((r) => r.znovu).length;
     if (zastaveno) {
       if (moje.length) {
-        const u = udalostRozeslani(moje, { predloha });
+        const u = udalostRozeslani(moje, { predloha, znovu });
         await zapisUdalost(tx, id, 'pletarky', u.text, u.detail, uzivatelId);
       }
       return { prekloplo: false };
@@ -452,10 +483,10 @@ export async function rozeslatPoptavku(sql, poptavkaId, {
     `;
     if (prekloplo) {
       const vsechna = await tx`SELECT pletarka_id, stav FROM poptavky_pletarky WHERE poptavka_id = ${id} ORDER BY id`;
-      const u = udalostRozeslani(vsechna, { predloha });
+      const u = udalostRozeslani(vsechna, { predloha, znovu });
       await zapisUdalost(tx, id, 'pletarky', u.text, u.detail, uzivatelId);
     } else if (rucne) {
-      const u = udalostRozeslani(moje, { dalsi: true, predloha });
+      const u = udalostRozeslani(moje, { dalsi: true, predloha, znovu });
       await zapisUdalost(tx, id, 'pletarky', u.text, u.detail, uzivatelId);
     }
     return { prekloplo: Boolean(prekloplo) };
@@ -471,6 +502,7 @@ export async function rozeslatPoptavku(sql, poptavkaId, {
     odeslano: moje.length - chyby,
     chyby,
     pletarkaIds: moje.map((r) => r.pletarka_id),
+    znovu: moje.filter((r) => r.znovu).length,
     prekloplo: Boolean(konec?.prekloplo),
     predloha: obsah && s.predloha_pletarkam ? obsah.predloha : null,
   };

@@ -751,7 +751,9 @@ detail pletařky má kartu s historií oslovení (číslo poptávky s odkazem na
 kartu Pletařky, stav, cena za práci, termín, kdy), ale jen s právem
 `ucetnictvi.poptavky` a jen poptávky, které uživatel smí vidět
 (`rozsahPoptavek`, jako seznam poptávek: poptávku cizího systému neukáže).
-Bez potvrzené adresy pletařka poptávky nedostává, nápověda ručního potvrzení
+Záznam vyřazené pletařky (smazaný profil) kartu nemá: historie poptávky u něj
+místo jména píše „pletařka zrušila registraci“ a z CRM se jméno k poptávkám
+dohledat nesmí. Bez potvrzené adresy pletařka poptávky nedostává, nápověda ručního potvrzení
 to říká. **Rozpracovaná zakázka** (vybraná u poptávky, která není hotová ani
 zrušená): Nespolupracuje uzavře jen otevřená oslovení, zakázku pletařka
 dokončí a detail na ni upozorní. Smazání profilu ani odvolání souhlasu
@@ -1101,11 +1103,18 @@ zrušené a bez vybrané pletařky; vypnutý přepínač zastaví i ty, které n
 automatiku teprve čekají. Ostatní (převzaté z Airtable, ručně zapsané, starší,
 s vypnutou automatikou) a pletařky registrované později obslouží tlačítko
 **Rozeslat pletařkám** na kartě: kdykoli, jen těm, které poptávku ještě
-nedostaly, na pozadí (výsledek ukáže karta po obnovení).
+nedostaly, na pozadí (výsledek ukáže karta po obnovení). Poptávku zrušenou
+nebo hotovou bez výběru a vrácenou do práce tlačítko (a jen tlačítko, ne
+automatika) pošle i pletařkám, jejichž oslovení bylo zrušené: řádek oslovení
+zůstane se stejným id, vrátí se na Odesláno a odpověď i rozhodnutí se
+vynulují. Odmítnuté a nevybrané znovu nedostanou nic, Neodešlo má Poslat
+znovu. Potvrzení tlačítka to řekne („… nebo jim byla zrušena“) a historie
+rozeslání uvede počet znovu oslovených.
 
 **Komu.** Pletařka e-shopu poptávky ve stavu Spolupracuje, s potvrzenou
 adresou (`email_overen_at`), před lhůtou `smazat_po`, bez záznamu po odvolání
-souhlasu, s aktivním registrovaným účtem, která tuto poptávku ještě nedostala.
+souhlasu, s aktivním registrovaným účtem, která tuto poptávku ještě nedostala
+(tlačítko navíc i ta se zrušeným oslovením).
 Když nikdo nesplňuje, historie řekne „Žádná pletařka ke spolupráci“ a poptávka
 platí jako rozeslaná (automatika ji už nezkouší).
 
@@ -1129,8 +1138,12 @@ historie a push jednou. Předmět „Nová zakázka k upletení: <co uplést>
 (POP…)“, nikdy název poptávky (nese jméno zákazníka). Pletařka dostane jen
 zadání podle bílého seznamu: číslo, co uplést, velikost a míry, přízi, zboží
 (jen názvy a počty), termín a poznámku zákazníka. Z volných textů zmizí
-e-maily, telefony a částky a místo jména, firmy, IČO, e-mailu a telefonu
-zákazníka stojí „…“. **Nikdy** nedostane jméno, e-mail, telefon, firmu ani
+e-maily, telefony v běžných zápisech a částky; jméno (celé i jednotlivá
+slova), firma, IČO, e-mail a telefon zákazníka se nahradí „…“, jen když jsou
+napsané jako v poptávce (bez ohledu na velikost písmen a diakritiku). Jméno
+v jiném pádě („Novákové“) se nepozná: automatika takovou poznámku pošle, při
+ručním rozeslání ji má zachytit obsluha (upravit jde jen poznámka ručně
+zapsané poptávky). **Nikdy** nedostane pole jméno, e-mail, telefon, firmu ani
 IČO zákazníka, název poptávky, poznámku obsluhy, historii ani ceny. Odpovídá
 na e-mail cenou za práci a termínem (obsluha odpověď zapíše na kartě), časem
 v administraci e-shopu (API v [api.md](api.md)).
@@ -1160,8 +1173,12 @@ a návrat na `#pletarky` s hláškou v kartě):
   vybraný. Chyba nechá formulář otevřený s hláškou;
 - **Vybrat** s potvrzením (upozorní, když pletařka neodpověděla, poptávka nemá
   předlohu nebo ji nejde poslat celou), **Poslat znovu** u Neodešlo
-  a **Rozeslat pletařkám** s počtem neoslovených v potvrzení; bez nich karta
-  řekne proč.
+  a **Rozeslat pletařkám** s počtem neoslovených (a zrušených) v potvrzení;
+  potvrzení připomene, že jméno zákazníka v jiném tvaru čištění nepozná
+  a poznámku má obsluha nejdřív zkontrolovat. Bez nich karta řekne proč.
+  Předloha, kterou automaticky poslat nejde, má větu se správným tvarem
+  („1 z 2 souborů … nepůjde, pošlete ho ručně“) a soubor, který chybí na
+  disku, vlastní větu („… chybí na disku, nahrajte ho znovu“).
 
 Po výběru a u hotové nebo zrušené poptávky karta nic nenabízí. Pletařce, která
 už nespolupracuje nebo zrušila registraci, nenabídne odpověď, výběr ani Poslat
@@ -1188,6 +1205,14 @@ se nemění a výběr změnit nejde.
 **Zrušení** (uložení záznamu se stavem Zrušená) v téže transakci uzavře
 oslovení Odesláno, Nabídla, Neodešlo i Vybraná (→ Zrušeno) a po commitu pošle
 čekajícím „Poptávka už není aktuální“, vybrané „Zakázka byla zrušena“.
+**Hotová bez vybrané pletařky** (uložení se stavem Hotová, rozhodnutí majitele
+7. 12. 2026) uzavře stejně Odesláno, Nabídla a Neodešlo, odmítnutá zůstanou;
+čekající dostanou „Poptávka už není aktuální“, historie „Poptávka hotová bez
+vybrané pletařky, oslovení uzavřeno (N)“. S vybranou pletařkou Hotová nic
+neuzavírá (zakázka skončila u ní). Těsně před každým e-mailem po výběru nebo
+uzavření se ověří, že oslovení je pořád ve stavu, kvůli kterému e-mail
+odchází: když ho obsluha mezitím zrušila nebo oslovila znovu, e-mail se
+vynechá (jen do logu).
 **Smazat** nejde poptávku, na kterou pletařka čeká nebo ji plete (oslovení
 Odesláno, Nabídla nebo Vybraná a poptávka není hotová ani zrušená): detail
 Smazat nenabídne a řekne, ať ji obsluha nejdřív zruší. Hotovou smazat jde.
@@ -1196,9 +1221,22 @@ Nabídla, Neodešlo → Zrušeno, bez e-mailu, s událostí v historii poptávky
 vybranou zakázku dokončí.
 
 **Historie** (druh `pletarky`, ikona 🧶): rozeslání, odpovědi, výběr, e-maily,
-které neodešly, zrušení a uzavření po Nespolupracuje. Událost nese jen id
+které neodešly, zrušení, hotová bez výběru a uzavření po Nespolupracuje. Událost nese jen id
 pletařek a počty, jména doplní detail při vykreslení (po zrušení registrace
 „pletařka zrušila registraci“); jméno vybrané zůstává jen v textu Zhotovitel.
+
+**Odchylky od plánu** (etapa 2, po revizi 7. 12. 2026):
+
+- Migrace 066 zamyká tabulku poptávek (`LOCK TABLE poptavky IN SHARE ROW
+  EXCLUSIVE MODE`) hned za přidáním přepínače, před výměnou CHECK historie.
+  Plán zámek neměl: starý kontejner zapisuje poptávku a pak historii, migrace
+  by držela historii a čekala na poptávky a skončila by deadlockem.
+- Hotová poptávka bez vybrané pletařky uzavírá čekající oslovení a tlačítko
+  Rozeslat pletařkám umí znovu oslovit zrušené (rozhodnutí majitele
+  7. 12. 2026). Plán řešil jen zrušení a tlačítko „jen neosloveným“.
+- Odpověď pletařky přes API má vlastní limit těla 64 KB
+  (`ODPOVED_BODY_LIMIT`, 413 `prilis-velke`), plán počítal s limitem jako
+  u poptávek. Pletařka, která mezitím přestala spolupracovat, dostane 409.
 
 ### Převzetí poptávek Dílny z Airtable (`scripts/import-poptavky-airtable.js`)
 

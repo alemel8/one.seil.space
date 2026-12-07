@@ -313,17 +313,24 @@ export default async function poptavkyRoutes(fastify) {
   async function kartaPletarek(p, soubory) {
     const [rozeslani, kandidatu, znacka, [nastaveni]] = await Promise.all([
       rozeslaniPoptavky(sql, p.id),
-      kandidati(sql, p.id),
+      kandidati(sql, p.id, { vcetneZrusenych: true }),
       znackaProPletarky(p.shop_id),
       sql`SELECT pletarky_automaticky FROM shop_poptavky WHERE shop_id = ${p.shop_id}`,
     ]);
     const predlohy = soubory.filter(f => f.category === 'predloha');
     return {
       rozeslani,
+      // Tlačítko Rozeslat pletařkám osloví i ty, jejichž oslovení je zrušené (poptávka vrácená do práce).
       kandidatu: kandidatu.length,
+      kandidatuZrusenych: kandidatu.filter(k => k.znovu).length,
       znackaPletarek: znacka.duvod ? { chybi: znacka.chybi || [] } : null,
       automatikaPletarek: Boolean(nastaveni?.pletarky_automaticky),
-      predlohaPletarek: { pocet: predlohy.length, rucne: predlohy.filter(f => f.missing || !TYPY_PREDLOHY[f.mime]).length },
+      // rucne = automaticky nepůjde (jiný typ nebo soubor chybí na disku), chybi = z toho chybí na disku.
+      predlohaPletarek: {
+        pocet: predlohy.length,
+        rucne: predlohy.filter(f => f.missing || !TYPY_PREDLOHY[f.mime]).length,
+        chybi: predlohy.filter(f => f.missing).length,
+      },
     };
   }
 
@@ -658,11 +665,13 @@ export default async function poptavkyRoutes(fastify) {
           await zapisUdalost(tx, id, 'kontakt', 'Přiřazeno ke kontaktu v CRM podle nového e-mailu',
             { contact_id: novyKontakt.contactId }, request.user.id);
         }
-        // Zrušení uzavře oslovení pletařek v téže transakci (src/pletarky-zakazky.js);
-        // e-maily jim odejdou až po commitu.
-        return stav === 'zrusena' && ted.stav !== 'zrusena'
-          ? zrusitOsloveni(tx, id, { uzivatelId: request.user.id })
-          : [];
+        // Zrušení uzavře oslovení pletařek v téže transakci (src/pletarky-zakazky.js),
+        // hotová bez vybrané pletařky taky (odmítnutá zůstanou); e-maily jim
+        // odejdou až po commitu.
+        if (stav !== ted.stav && (stav === 'zrusena' || stav === 'hotova')) {
+          return zrusitOsloveni(tx, id, { uzivatelId: request.user.id, duvod: stav === 'hotova' ? 'hotova' : 'zruseni' });
+        }
+        return [];
       });
     } catch (err) {
       if (err === ZMIZELA) return reply.code(404).send('Poptávka nenalezena');
@@ -830,7 +839,7 @@ export default async function poptavkyRoutes(fastify) {
     if (['hotova', 'zrusena'].includes(p.stav)) return zpet('error=pletarky-uzavrena');
     if (p.ma_vybranou) return zpet('error=pletarky-vybrana');
     if ((await znackaProPletarky(p.shop_id)).duvod) return zpet('error=pletarky-znacka');
-    if (!(await kandidati(sql, p.id)).length) return zpet('error=pletarky-nikdo');
+    if (!(await kandidati(sql, p.id, { vcetneZrusenych: true })).length) return zpet('error=pletarky-nikdo');
     rozeslatNaPozadi(sql, p.id, { rucne: true, uzivatelId: request.user.id, log: request.log });
     request.log.info({ poptavka: p.id, userId: request.user.id }, 'rozeslání pletařkám spuštěno z karty');
     return zpet('saved=pletarky-rozesila');

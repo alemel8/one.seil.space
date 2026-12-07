@@ -6,7 +6,9 @@
 // odmítne (zapsatOdpoved: z API e-shopu, nebo za ni obsluha na kartě
 // poptávky), obsluha jednu vybere (vybratPletarku) a zrušení poptávky
 // uzavře oslovení (zrusitOsloveni v transakci uložení záznamu, e-maily
-// poZruseniPoptavky až po commitu). Sdílí to routy karty poptávky
+// poZruseniPoptavky až po commitu). Totéž stav Hotová bez vybrané pletařky
+// (rozhodnutí majitele 7. 12. 2026): čekající oslovení se uzavřou jako
+// zrušená, odmítnutá zůstanou. Sdílí to routy karty poptávky
 // (src/routes/poptavky.js) i API e-shopu (src/routes/eshop-api.js).
 //
 // ## Zámky
@@ -557,13 +559,26 @@ export async function vybratPletarku(sql, {
  * na zrusena, řádek poptávky zamčený FOR UPDATE). Otevřená oslovení
  * (odeslano, nabidla), chybová (pletařka poptávku nedostala) i vybrané
  * → zrusena; odmítnutá a nevybraná zůstanou. Událost historie jen s id.
+ *
+ * duvod 'hotova' (uložení se změnou na hotova, rozhodnutí majitele
+ * 7. 12. 2026): s vybranou pletařkou se nemění nic (zakázka skončila
+ * u ní). Bez výběru se uzavřou odeslano, nabidla a chyba, odmítnutá
+ * zůstanou; e-maily po commitu stejné jako po zrušení („Poptávka už
+ * není aktuální“ čekajícím).
+ *
  * Vrací [{ id, pletarkaId, puvodni }] pro poZruseniPoptavky() po commitu.
  */
-export async function zrusitOsloveni(tx, poptavkaId, { uzivatelId = null } = {}) {
+export async function zrusitOsloveni(tx, poptavkaId, { uzivatelId = null, duvod = 'zruseni' } = {}) {
   const id = String(poptavkaId);
+  const hotova = duvod === 'hotova';
+  if (hotova) {
+    const [vybrana] = await tx`SELECT 1 FROM poptavky_pletarky WHERE poptavka_id = ${id} AND stav = 'vybrana' LIMIT 1`;
+    if (vybrana) return [];
+  }
+  const stavy = hotova ? ['odeslano', 'nabidla', 'chyba'] : ['odeslano', 'nabidla', 'chyba', 'vybrana'];
   const puvodni = await tx`
     SELECT id, pletarka_id, stav FROM poptavky_pletarky
-     WHERE poptavka_id = ${id} AND stav IN ('odeslano', 'nabidla', 'chyba', 'vybrana')
+     WHERE poptavka_id = ${id} AND stav = ANY(${stavy})
      ORDER BY id
        FOR UPDATE
   `;
@@ -572,16 +587,23 @@ export async function zrusitOsloveni(tx, poptavkaId, { uzivatelId = null } = {})
     UPDATE poptavky_pletarky SET stav = 'zrusena', rozhodnuto_at = NOW()
      WHERE id = ANY(${puvodni.map((r) => r.id)})
   `;
-  const vybrana = puvodni.find((r) => r.stav === 'vybrana');
-  await zapisUdalost(tx, id, 'pletarky', `Poptávka zrušena, oslovení pletařek uzavřeno (${puvodni.length})`,
-    { akce: 'zruseni', pletarka_ids: puvodni.map((r) => r.pletarka_id), zruseno: puvodni.length, vybrana: vybrana?.pletarka_id ?? null },
-    uzivatelId);
+  const pletarkaIds = puvodni.map((r) => r.pletarka_id);
+  if (hotova) {
+    await zapisUdalost(tx, id, 'pletarky', `Poptávka hotová bez vybrané pletařky, oslovení uzavřeno (${puvodni.length})`,
+      { akce: 'hotova', pletarka_ids: pletarkaIds, zruseno: puvodni.length }, uzivatelId);
+  } else {
+    const vybrana = puvodni.find((r) => r.stav === 'vybrana');
+    await zapisUdalost(tx, id, 'pletarky', `Poptávka zrušena, oslovení pletařek uzavřeno (${puvodni.length})`,
+      { akce: 'zruseni', pletarka_ids: pletarkaIds, zruseno: puvodni.length, vybrana: vybrana?.pletarka_id ?? null },
+      uzivatelId);
+  }
   return puvodni.map((r) => ({ id: Number(r.id), pletarkaId: r.pletarka_id, puvodni: r.stav }));
 }
 
 /**
- * Po commitu zrušení: „Poptávka už není aktuální“ těm, které čekaly
- * (odeslano, nabidla), „Zakázka byla zrušena“ vybrané; chybovým nic.
+ * Po commitu zrušení nebo hotové bez výběru: „Poptávka už není aktuální“
+ * těm, které čekaly (odeslano, nabidla), „Zakázka byla zrušena“ vybrané;
+ * chybovým nic.
  * Nikdy nevyhodí. Vrací { odeslano, chyby: [{ osloveniId, pletarkaId, druh, chyba }] }.
  */
 export async function poZruseniPoptavky(sql, poptavkaId, zrusene = [], {

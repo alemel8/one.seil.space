@@ -662,6 +662,26 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
     assert.ok(!html.includes(`/ucetnictvi/poptavky/${encodeURIComponent(moje.id)}`));
   });
 
+  test('detail: záznam vyřazené pletařky historii oslovení neukáže (jako historie poptávky)', async () => {
+    const p = await pletarka('zaznam-osloveni', { stav: 'nespolupracuje', overen: new Date() });
+    const q = await zalozPoptavku(sql, {
+      shopId: shop.id, zdroj: 'rucne', prijatoAt: pred(3), typ: 'Upletení', nazev: 'Svetr',
+      jmeno: 'Testovací Zákaznice', email: email('zaznam-osloveni-zakaznice'),
+    });
+    // Správce v tomto souboru nemá Všechny systémy: poptávku vyřizuje on, ať je v jeho rozsahu.
+    const [{ cislo }] = await sql`UPDATE poptavky SET vyrizuje = ${spravce.id} WHERE id = ${q.id} RETURNING cislo`;
+    await sql`
+      INSERT INTO poptavky_pletarky (poptavka_id, pletarka_id, stav, odeslano_at, odpoved_at)
+      VALUES (${q.id}, ${p.id}, 'odmitla', NOW(), NOW())`;
+    let html = await (await spravce.req.get(detail(p.id))).text();
+    assert.ok(html.includes('id="osloveni"') && html.includes(cislo), 'profil historii má');
+    const res = await spravce.req.post(`${detail(p.id)}/smazat`);
+    assert.equal(res.headers.get('location'), `${detail(p.id)}?saved=zaznam`);
+    html = await (await spravce.req.get(detail(p.id))).text();
+    assert.ok(html.includes('Profil smazán'));
+    assert.ok(!html.includes('id="osloveni"') && !html.includes(cislo), 'záznam historii oslovení nemá');
+  });
+
   test('Kontakty: záložka Pletařka jen ke čtení a odznaky Registrovaný a Pletařka', async () => {
     const { get } = spravce.req;
     const p = await pletarka('kontakt', { dovednosti: ['svetry', 'ponozky'], heslo: 'PWDHASH:x', overen: new Date() });
