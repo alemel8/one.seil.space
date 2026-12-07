@@ -36,7 +36,9 @@
 //      (upravy.js); podle verze je zvenku vidět nasazení migrace 061
 // v27: Marketing v rámci domovské stránky – výkon, kampaně, návštěvnost,
 //      náklady z faktur (domov.css, domov.js); marketing.js odstraněn
-const CACHE_NAME = 'one-seil-v27';
+// v28: menu ve třech úrovních – skupiny v Účetnictví, obal podstránek bez
+//      stropu výšky, šipky po úrovních (layout.css, app.js)
+const CACHE_NAME = 'one-seil-v28';
 
 // Při instalaci – předcache jen statické assets
 self.addEventListener('install', event => {

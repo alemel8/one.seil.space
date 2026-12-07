@@ -31,31 +31,41 @@ document.addEventListener('DOMContentLoaded', () => {
   const jeSbaleno = () => html.getAttribute('data-sidebar') === 'collapsed';
 
   // ── Sidebar nav – accordion ───────────────────────────────
-  // Název skupiny je obyčejný odkaz na její první podstránku (jako
-  // v GrapeNetu), rozbaluje a sbaluje jen šipka vedle něj. Ve sbaleném
-  // pruhu je šipka skrytá a skupina je jen ikona s odkazem.
-  document.querySelectorAll('[data-toggle="sub"]').forEach(sipka => {
+  // Název sekce i skupiny třetí úrovně je obyčejný odkaz na první
+  // podstránku (jako v GrapeNetu), rozbaluje a sbaluje jen šipka vedle něj.
+  // Ve sbaleném pruhu je šipka skrytá a sekce je jen ikona s odkazem.
+  // Šipka sekce zavírá jen ostatní sekce, šipka skupiny jen ostatní skupiny
+  // téže sekce. Skupin v zavírané sekci se nedotkne: otevřenou schová CSS
+  // spolu se sekcí a po znovuotevření sekce je cesta k aktivní stránce
+  // zase vidět. Selektory jdou přes :scope >, aby šipka skupiny nepřepnula
+  // sekci, ve které leží, a šipka sekce její skupiny.
+  const sipkaPolozky = item => item.querySelector(':scope > .nav-skupina > [data-toggle="sub"]');
+  const otevriPolozku = (item, otevrit) => {
+    item.classList.toggle('open', otevrit);
+    sipkaPolozky(item)?.setAttribute('aria-expanded', String(otevrit));
+  };
+  document.querySelectorAll('.sidebar-nav [data-toggle="sub"]').forEach(sipka => {
     sipka.addEventListener('click', () => {
       const item = sipka.closest('.nav-item');
-      const isOpen = item.classList.contains('open');
-      item.closest('.sidebar-nav')
-          ?.querySelectorAll('.nav-item.open')
-          .forEach(el => {
-            if (el === item) return;
-            el.classList.remove('open');
-            el.querySelector('[data-toggle="sub"]')?.setAttribute('aria-expanded', 'false');
-          });
-      item.classList.toggle('open', !isOpen);
-      sipka.setAttribute('aria-expanded', String(!isOpen));
+      const otevrit = !item.classList.contains('open');
+      const sekce = item.parentElement.closest('.nav-item');
+      const sourozenci = sekce
+        ? sekce.querySelectorAll(':scope > .nav-obal > .nav-sub > .nav-item')
+        : item.closest('.sidebar-nav').querySelectorAll(':scope > .nav-section > .nav-item');
+      sourozenci.forEach(el => { if (el !== item && el.classList.contains('open')) otevriPolozku(el, false); });
+      otevriPolozku(item, otevrit);
     });
   });
 
-  // Auto-open active section
-  document.querySelectorAll('.nav-sub-link.active').forEach(link => {
-    link.closest('.nav-item')?.classList.add('open');
+  // Cesta k aktivní stránce je otevřená až nahoru. Šablona ji otevírá taky
+  // (src/menu.js), tady se k tomu srovná aria-expanded všech šipek.
+  document.querySelectorAll('.sidebar-nav [aria-current="page"]').forEach(odkaz => {
+    for (let item = odkaz.closest('.nav-obal')?.closest('.nav-item'); item; item = item.parentElement.closest('.nav-item')) {
+      item.classList.add('open');
+    }
   });
-  document.querySelectorAll('[data-toggle="sub"]').forEach(sipka => {
-    sipka.setAttribute('aria-expanded', String(sipka.closest('.nav-item')?.classList.contains('open') ?? false));
+  document.querySelectorAll('.sidebar-nav .nav-item').forEach(item => {
+    sipkaPolozky(item)?.setAttribute('aria-expanded', String(item.classList.contains('open')));
   });
 
   // ── Záložky detailu – aktivní do zorného pole ─────────────
@@ -266,10 +276,11 @@ document.addEventListener('DOMContentLoaded', () => {
   mqMobil.addEventListener('change', closeSidebar);
   nastavSidebar(jeSbaleno());
 
-  sidebar?.querySelectorAll('.nav-sub-link, .nav-skupina > .nav-link').forEach(link => {
-    link.addEventListener('click', () => {
-      if (mqMobil.matches) closeSidebar();
-    });
+  // Na mobilu drawer zavře klik na kterýkoli odkaz menu, i na samostatnou
+  // položku a ve třetí úrovni: po návratu zpět (bfcache) by jinak zůstal
+  // otevřený přes stránku. Šipky jsou tlačítka, drawer nechají otevřený.
+  sidebar?.querySelector('.sidebar-nav')?.addEventListener('click', e => {
+    if (mqMobil.matches && e.target.closest('a')) closeSidebar();
   });
 
   // Filtr dokladů: rychlé období se použije hned, Vlastní rozsah ukáže pole s daty.

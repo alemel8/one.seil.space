@@ -172,9 +172,12 @@ body.app-body {
 }
 
 /* Skupina: název je odkaz na první podstránku, šipka vedle jen rozbalí
-   a sbalí. Šipka sedí tam, kde dřív byla uvnitř odkazu (20 px od kraje). */
+   a sbalí. Šipka sedí tam, kde dřív byla uvnitř odkazu (20 px od kraje).
+   Stejný tvar má sekce i skupina třetí úrovně (Účetnictví → Faktury), jejíž
+   název je podstránka jako ostatní; šipky obou úrovní jsou pod sebou. */
 .nav-skupina { display: flex; align-items: stretch; }
 .nav-skupina > .nav-link { flex: 1 1 auto; width: auto; min-width: 0; padding-right: 0; }
+.nav-skupina > .nav-sub-link { flex: 1 1 auto; min-width: 0; padding-right: 0; }
 
 .nav-rozbalit {
   display: flex;
@@ -196,19 +199,53 @@ body.app-body {
   color: var(--primary);
 }
 
-/* Sub-nav items */
+/* Podstránky sekce i skupiny leží v obalu, který animuje výšku přes
+   grid-template-rows 0fr → 1fr. Nemá strop: dřívější max-height 300 px by
+   Účetnictví s otevřenou skupinou uřízl. Zavřený obal dostane navíc
+   visibility: hidden, až když animace dojede: jeho odkazy pak nejdou
+   tabulátorem a čtečka je nečte. Otevřený obal visibility jen dědí, ne
+   visible: zavřená sekce tak schová i otevřenou skupinu uvnitř a ta po
+   znovuotevření sekce ukáže cestu k aktivní stránce, jak ji nechala. */
+.nav-obal {
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  transition: grid-template-rows var(--transition-slow), visibility 0s linear var(--transition-slow);
+}
+
+.nav-item.open > .nav-obal {
+  grid-template-rows: 1fr;
+  visibility: inherit;
+  transition: grid-template-rows var(--transition-slow);
+}
+
+/* min-height 0 pustí řádek 0fr na nulu. Seznam je pozicovaný kvůli značce
+   aktivní stránky: ořízne se s ním, když se obal zavírá, a nepřečuhuje
+   přes další sekci. */
 .nav-sub {
+  position: relative;
   list-style: none;
   padding: 0;
   margin: 0;
+  min-height: 0;
   overflow: hidden;
-  max-height: 0;
-  transition: max-height var(--transition-slow);
 }
 
-.nav-item.open > .nav-sub {
-  max-height: 300px;
+/* Třetí úroveň: odsazená 64 px s vodicí čárou pod názvem skupiny (vzor
+   GrapeNet, sidebar-nav-group.tsx). Značka aktivní stránky zůstává u kraje
+   jako na druhé úrovni. */
+.nav-podskupina .nav-sub::before {
+  content: '';
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 52px;
+  width: 1px;
+  background: color-mix(in srgb, var(--sidebar-text) 30%, transparent);
+  pointer-events: none;
 }
+
+.nav-podskupina .nav-sub .nav-sub-link { padding-left: 64px; }
 
 .nav-sub-link {
   display: flex;
@@ -710,8 +747,9 @@ body.app-body {
    Blok je přesný doplněk mobilního @media (max-width: 768px): stejnou
    hranici používá matchMedia v app.js, takže CSS i JS dělí svět shodně
    i při neceločíselné šířce okna (zoom). Mimo media query by override
-   proměnné dal mobilnímu draweru 64 px. Sbalená skupina je jedna ikona
-   a vede na svou první podstránku (jako v GrapeNetu). */
+   proměnné dal mobilnímu draweru 64 px. Sbalená sekce je jedna ikona
+   a vede na svou první podstránku (jako v GrapeNetu); obal podstránek
+   i se skupinami třetí úrovně se schová celý. */
 @media not all and (max-width: 768px) {
   html[data-sidebar="collapsed"] { --sidebar-width: var(--sidebar-width-collapsed); }
 
@@ -719,7 +757,7 @@ body.app-body {
   html[data-sidebar="collapsed"] .nav-label,
   html[data-sidebar="collapsed"] .nav-rozbalit,
   html[data-sidebar="collapsed"] .sidebar-user-info,
-  html[data-sidebar="collapsed"] .nav-item > .nav-sub,
+  html[data-sidebar="collapsed"] .nav-obal,
   html[data-sidebar="collapsed"] .sidebar-logo-img { display: none; }
 
   html[data-sidebar="collapsed"] .sidebar-logo { padding: 20px 8px 16px; }
@@ -741,6 +779,8 @@ body.app-body {
 
 @media (prefers-reduced-motion: reduce) {
   .sidebar, .topbar, .main-wrapper { transition: none; }
+  /* Druhý selektor kvůli specificitě pravidla otevřeného obalu. */
+  .nav-obal, .nav-item.open > .nav-obal { transition: none; }
 }
 
 /* ============================================================

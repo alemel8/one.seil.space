@@ -12,7 +12,8 @@ import { fileURLToPath } from 'node:url';
 import { getDb, closeAll } from './db.js';
 import { runMigrations } from './migrate.js';
 import { PgSessionStore } from './session-store.js';
-import { matchAccessItem, isAllowed, visibleItems, ACCESS_SECTIONS } from './access.js';
+import { matchAccessItem, isAllowed } from './access.js';
+import { sestavMenu } from './menu.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -59,8 +60,10 @@ await fastify.register(view, {
   layout: false,
   // jenDatum/ceskeDatum: pole.ejs vykresluje datum nezávisle na TZ procesu;
   // prazskeDatum: den ze sloupce TIMESTAMPTZ, ceskeDatum čte hodnoty sloupců DATE;
-  // tonStavu: barva odznaku stavu (src/stavy.js)
-  defaultContext: { appName: 'one.seil.space', jenDatum, ceskeDatum, prazskeDatum, tonStavu, zdrojDokladu },
+  // tonStavu: barva odznaku stavu (src/stavy.js);
+  // sestavMenu: levé menu a záložka Účetnictví ve spodní liště z katalogu
+  // přístupů (src/menu.js), layout ho volá jednou za stránku
+  defaultContext: { appName: 'one.seil.space', jenDatum, ceskeDatum, prazskeDatum, tonStavu, zdrojDokladu, sestavMenu },
   options: { views: path.join(projectRoot, 'views') },
 });
 
@@ -138,12 +141,8 @@ fastify.addHook('preHandler', async (request, reply) => {
     }
 
     if (request.user) {
-      // Zkratky pro šablony (sidebar, dlaždice na homepage)
+      // Zkratka pro šablony (menu přes sestavMenu, spodní lišta, dlaždice na homepage)
       request.user.can = key => isAllowed(request.user, key);
-      request.user.canSection = key => {
-        const section = ACCESS_SECTIONS.find(s => s.key === key);
-        return section ? visibleItems(request.user, section).length > 0 : true;
-      };
 
       // Běžící stopky se vezou s uživatelem, aby je topbar viděl na každé
       // stránce – jinak by je musela předávat každá routa zvlášť. Je to

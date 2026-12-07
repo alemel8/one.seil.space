@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import ejs from 'ejs';
 import { jenDatum, ceskeDatum, prazskeDatum } from '../../src/prazsky-cas.js';
 import { tonStavu, zdrojDokladu } from '../../src/stavy.js';
+import { sestavMenu } from '../../src/menu.js';
 
 const views = fileURLToPath(new URL('../../views/', import.meta.url));
 
@@ -18,17 +19,17 @@ const views = fileURLToPath(new URL('../../views/', import.meta.url));
 export function uzivatel(prepis = {}) {
   return {
     id: 1, public_id: 'abcdef123456', is_admin: true, first_name: 'Test', last_name: 'Správce',
-    email: 't@example.invalid', photo: null, bezici_mereni: null, can: () => true, canSection: () => true, ...prepis,
+    email: 't@example.invalid', photo: null, bezici_mereni: null, can: () => true, ...prepis,
   };
 }
 
 /**
  * Vykreslí stránku `pages/<cesta>.ejs` s danými locals (bez layoutu).
- * `rezimUprav` je v locals jako v routě; pomocníky s datem dodává
+ * `rezimUprav` je v locals jako v routě; pomocníky s datem a menu dodává
  * server.js přes defaultContext, tady se přidávají stejně.
  */
 export function vykresliStranku(cesta, locals) {
-  return ejs.renderFile(`${views}pages/${cesta}.ejs`, { jenDatum, ceskeDatum, prazskeDatum, tonStavu, zdrojDokladu, user: uzivatel(), ...locals });
+  return ejs.renderFile(`${views}pages/${cesta}.ejs`, { jenDatum, ceskeDatum, prazskeDatum, tonStavu, zdrojDokladu, sestavMenu, user: uzivatel(), ...locals });
 }
 
 /**

@@ -42,7 +42,13 @@
 
   <div class="sidebar-overlay" id="sidebarOverlay"></div>
 
-  <%- include('../includes/sidebar', { currentPath, user }) %>
+  <%
+    // Menu z katalogu přístupů (src/menu.js, přichází s defaultContext): co
+    // uživatel smí, co svítí a co je rozbalené. Jednou pro levé menu i spodní
+    // lištu, aby se nemohly rozejít.
+    const menu = sestavMenu(user, currentPath);
+  %>
+  <%- include('../includes/sidebar', { currentPath, user, menu }) %>
 
   <div class="main-wrapper">
     <%- include('../includes/topbar', { pageTitle: pageTitle || 'Přehled', user, currentPath }) %>
@@ -55,6 +61,10 @@
   <!-- Mobile bottom nav (skryto na desktopu) -->
   <%
     const canNav = k => (user && typeof user.can === 'function') ? user.can(k) : true;
+    // Účetnictví bere záložku z menu: je vidět, kdo v sekci smí cokoli
+    // (koordinátorka jen s poptávkami taky), vede na první stránku, kterou
+    // smí, a svítí se stránkou sekce. Ostatní záložky mají svá pravidla.
+    const navUcetnictvi = menu.polozky.find(p => p.klic === 'ucetnictvi');
   %>
   <nav class="bottom-nav" id="bottomNav">
     <div class="bottom-nav-items">
@@ -64,8 +74,8 @@
         <span>Přehled</span>
       </a>
       <% } %>
-      <% if (canNav('ucetnictvi.prehled')) { %>
-      <a href="/ucetnictvi/prehled" class="bottom-nav-item <%= currentPath && currentPath.startsWith('/ucetnictvi') ? 'active' : '' %>">
+      <% if (navUcetnictvi) { %>
+      <a href="<%= navUcetnictvi.odkaz %>" class="bottom-nav-item <%= navUcetnictvi.aktivni ? 'active' : '' %>">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
         <span>Účetnictví</span>
       </a>

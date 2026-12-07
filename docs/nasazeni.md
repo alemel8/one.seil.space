@@ -232,9 +232,20 @@ v horní liště, na mobilu totéž tlačítko otevírá drawer. Stav drží
 v `views/layouts/base.ejs` ještě před načtením stylů, aby stránka
 nebliknula. Sbalený vzhled je v `public/css/layout.css` v bloku
 `@media not all and (max-width: 768px)`, přesném doplňku mobilního bloku;
-tutéž hranici používá `matchMedia` v `public/js/app.js`. Název skupiny
-(Účetnictví, CRM…) je odkaz na její první podstránku, kterou uživatel smí;
-rozbaluje a sbaluje jen šipka vedle něj. Odkaz i podpoložky se vykreslují
-z jednoho seznamu `SKUPINY` ve `views/includes/sidebar.ejs`, takže nová
-podstránka se přidává jen tam (a do katalogu v `src/access.js`). Sbalená
-skupina je jedna ikona se stejným odkazem.
+tutéž hranici používá `matchMedia` v `public/js/app.js`.
+
+Menu nemá vlastní seznam stránek. Strom skládá `sestavMenu` v `src/menu.js`
+z katalogu přístupů `src/access.js` (popisky, adresy, práva, svítící stránka
+a rozbalená cesta k ní), `views/includes/sidebar.ejs` ho jen kreslí a zná
+ikony sekcí. Layout ho volá jednou na stránku a z téhož výsledku bere
+spodní lišta na mobilu záložku Účetnictví: vidí ji každý, kdo v sekci smí
+cokoli, a vede na první stránku, kterou smí. Nová stránka se tedy přidává
+jen do katalogu (v Účetnictví do stromu `strom`), nová sekce navíc do
+`MENU_SEKCE` a ikona do šablony.
+
+Název sekce (Účetnictví, CRM…) i skupiny třetí úrovně (Účetnictví →
+Faktury) je odkaz na první podstránku, kterou uživatel smí; rozbaluje
+a sbaluje jen šipka vedle něj. Šipka sekce zavírá ostatní sekce, šipka
+skupiny ostatní skupiny téže sekce. Podstránky leží v obalu `.nav-obal`,
+který animuje výšku přes `grid-template-rows` bez stropu a zavřený je
+schová i před tabulátorem. Sbalená sekce je jedna ikona se stejným odkazem.

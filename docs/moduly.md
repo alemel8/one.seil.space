@@ -1319,8 +1319,10 @@ odkazy se přesměrují na kanonickou adresu, takže záložky v prohlížeči f
 ### Přístupová matice
 
 Katalog sekcí systému žije v `src/access.js` – jeden zdroj pravdy pro matici,
-levé menu i strážce rout v `src/server.js`. **Kdo přidá sekci do sidebaru,
-přidá ji i do katalogu**, jinak ji matice nezná a zůstane přístupná všem.
+levé menu i strážce rout v `src/server.js`. Menu vlastní seznam stránek
+nemá, skládá ho `src/menu.js` z katalogu: **nová stránka se přidává jen do
+katalogu** (v Účetnictví do stromu `strom`), nová sekce navíc do pořadí
+`MENU_SEKCE`. Co katalog nezná, matice neukáže a strážce pustí každého.
 
 Strážce porovnává vzor routy (`request.routeOptions.url`), ne URL požadavku:
 router cestu před hledáním dekóduje, takže `/crm/%66irmy` by se v katalogu

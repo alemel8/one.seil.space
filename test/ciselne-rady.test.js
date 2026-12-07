@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import postgres from 'postgres';
 import { nahledRady, radaPodleCisla, rokVPraze } from '../src/series-format.js';
 import { predlohaDuplikatu } from '../src/routes/invoices.js';
+import { sestavMenu } from '../src/menu.js';
 import { vykresliStranku, zkontrolujDetail } from './pomocnici/render.js';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
 
@@ -108,9 +109,14 @@ describe('šablony', () => {
     assert.ok(!html.includes('name="dalsi_3"'));
   });
   test('menu Nastavení ani přístupy řady neznají', () => {
+    // Menu skládá src/menu.js z katalogu přístupů, šablona vlastní adresy nemá.
+    const menu = sestavMenu({ is_admin: true, can: () => true }, '/nastaveni/firma');
+    assert.ok(JSON.stringify(menu).includes('/nastaveni/firma'), 'menu správce s Nastavením – jinak by kontrola prošla naprázdno');
+    assert.ok(!JSON.stringify(menu).includes('ciselne-rady'), 'řady jsou záložka Nastavení firmy, ne stránka menu');
     const koren = new URL('../', import.meta.url);
-    assert.ok(!readFileSync(new URL('views/includes/sidebar.ejs', koren), 'utf8').includes('ciselne-rady'));
-    assert.ok(!readFileSync(new URL('src/access.js', koren), 'utf8').includes('ciselne-rady'));
+    for (const soubor of ['views/includes/sidebar.ejs', 'src/menu.js', 'src/access.js']) {
+      assert.ok(!readFileSync(new URL(soubor, koren), 'utf8').includes('ciselne-rady'), soubor);
+    }
   });
   test('stránky se neomezují na šířku: karta ani obal záložky nemá max-width', () => {
     const koren = fileURLToPath(new URL('../views/', import.meta.url));

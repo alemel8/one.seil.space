@@ -1,8 +1,29 @@
 <%
-  // Viditelnost podle přístupové matice (src/access.js). Bez přihlášeného
-  // uživatele (chybové stránky) se menu nechává celé.
-  const can  = k => (user && typeof user.can === 'function') ? user.can(k) : true;
-  const canS = k => (user && typeof user.canSection === 'function') ? user.canSection(k) : true;
+  // Menu kreslí strom ze sestavMenu (src/menu.js), který předává layout:
+  // co uživatel smí, popisky, adresy, svítící stránka i rozbalená cesta jsou
+  // z katalogu přístupů (src/access.js). Šablona zná jen ikony sekcí.
+  //
+  // Sekce i skupina třetí úrovně (Účetnictví → Faktury) mají stejný tvar:
+  // název je odkaz na první podstránku, kterou uživatel smí (jako
+  // v GrapeNetu), rozbaluje a sbaluje jen šipka vedle něj. Podstránky leží
+  // v obalu .nav-obal: animuje výšku a zavřený schová odkazy i před
+  // tabulátorem (layout.css). aria-expanded i třídu open nastaví šablona
+  // podle menu, app.js je pak drží při přepínání.
+  const ikona = obsah => '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + obsah + '</svg>';
+  // Klíč sekce katalogu → ikona. Nová sekce v MENU_SEKCE potřebuje i ikonu
+  // (hlídá test/layout-sidebar.test.js).
+  const IKONY = {
+    home: ikona('<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>'),
+    projekty: ikona('<rect x="2" y="7" width="20" height="14" rx="2" ry="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>'),
+    prace: ikona('<circle cx="12" cy="13" r="8"/><polyline points="12 9 12 13 15 15"/><line x1="9" y1="2" x2="15" y2="2"/>'),
+    monitoring: ikona('<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/>'),
+    ucetnictvi: ikona('<rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>'),
+    crm: ikona('<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>'),
+    marketing: ikona('<polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/>'),
+    nastaveni: ikona('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>'),
+    lide: ikona('<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>'),
+  };
+  const SIPKA = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>';
 %>
 <aside class="sidebar" id="sidebar">
 
@@ -14,156 +35,54 @@
 
   <!-- Navigace -->
   <nav class="sidebar-nav" aria-label="Hlavní navigace">
-
-    <!-- DOMOVSKÁ STRÁNKA -->
-    <% if (can('home.prehled')) { %>
+    <% menu.polozky.forEach(s => { %>
+    <% if (s.typ === 'samostatna') { %>
     <div class="nav-section">
       <div class="nav-item">
-        <a href="/" class="nav-link <%= currentPath === '/' ? 'active' : '' %>" style="text-decoration:none;">
-          <span class="nav-icon">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
-              <polyline points="9 22 9 12 15 12 15 22"/>
-            </svg>
-          </span>
-          <span class="nav-label">Domovská stránka</span>
+        <a href="<%= s.odkaz %>" class="nav-link<%= s.aktivni ? ' active' : '' %>"<%- s.aktivni ? ' aria-current="page"' : '' %> style="text-decoration:none;">
+          <span class="nav-icon"><%- IKONY[s.klic] %></span>
+          <span class="nav-label"><%= s.label %></span>
         </a>
       </div>
     </div>
-    <% } %>
-
-    <!-- PROJEKTY -->
-    <% if (can('projekty.seznam')) { %>
+    <% } else { %>
     <div class="nav-section">
-      <div class="nav-item">
-        <a href="/projekty" class="nav-link <%= currentPath && currentPath.startsWith('/projekty') ? 'active' : '' %>" style="text-decoration:none;">
-          <span class="nav-icon">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="2" y="7" width="20" height="14" rx="2" ry="2"/>
-              <path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>
-            </svg>
-          </span>
-          <span class="nav-label">Projekty</span>
-        </a>
-      </div>
-    </div>
-    <% } %>
-
-    <%
-      // Skupiny s podstránkami. Název skupiny je odkaz na první podstránku,
-      // kterou uživatel smí (jako v GrapeNetu), rozbaluje a sbaluje jen šipka
-      // vedle něj. Odkaz skupiny i podpoložky se berou z téhož seznamu, takže
-      // se nemůžou rozejít.
-      //
-      // Položka: [klíč matice, adresa, popisek, přesně]. „Přesně“ znamená
-      // aktivní jen na té adrese, jinak i na podstránkách (detail, nový záznam).
-      // Cesta skupiny ji nechá rozbalenou i na stránkách mimo podpoložky.
-      const ikona = obsah => '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + obsah + '</svg>';
-      const SKUPINY = [
-        {
-          klic: 'prace', popisek: 'Práce', cesta: '/prace',
-          ikona: ikona('<circle cx="12" cy="13" r="8"/><polyline points="12 9 12 13 15 15"/><line x1="9" y1="2" x2="15" y2="2"/>'),
-          polozky: [
-            ['prace.muj-cas', '/prace',        'Můj čas', true],
-            ['prace.ukoly',   '/prace/ukoly',  'Úkoly',   true],
-            ['prace.vykazy',  '/prace/vykazy', 'Výkazy',  true],
-          ],
-        },
-        {
-          klic: 'monitoring', popisek: 'Monitoring', cesta: null,
-          ikona: ikona('<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/>'),
-          polozky: [
-            ['monitoring.vps',          '/monitoring',             'Aktuální stav VPS',         true],
-            ['monitoring.domeny',       '/monitoring/domeny',      'Domény',                    true],
-            ['monitoring.healthchecky', '/nastaveni/healthchecky', 'Healthchecky & notifikace', true],
-          ],
-        },
-        {
-          klic: 'ucetnictvi', popisek: 'Účetnictví', cesta: '/ucetnictvi',
-          ikona: ikona('<rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>'),
-          polozky: [
-            ['ucetnictvi.prehled',           '/ucetnictvi/prehled',           'Finanční přehled',   true],
-            ['ucetnictvi.poptavky',          '/ucetnictvi/poptavky',          'Poptávky'],
-            ['ucetnictvi.objednavky',        '/ucetnictvi/objednavky',        'Přijaté objednávky'],
-            ['ucetnictvi.vydane-objednavky', '/ucetnictvi/vydane-objednavky', 'Vydané objednávky'],
-            ['ucetnictvi.prijate-faktury',   '/ucetnictvi/prijate-faktury',   'Přijaté faktury'],
-            ['ucetnictvi.vydane-faktury',    '/ucetnictvi/vydane-faktury',    'Vydané faktury'],
-            ['ucetnictvi.upominky',          '/ucetnictvi/upominky',          'Upomínky'],
-            ['ucetnictvi.uctenky',           '/ucetnictvi/uctenky',           'Účtenky'],
-            ['ucetnictvi.banka',             '/ucetnictvi/banka',             'Banka',              true],
-          ],
-        },
-        {
-          klic: 'crm', popisek: 'CRM', cesta: '/crm',
-          ikona: ikona('<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>'),
-          polozky: [
-            ['crm.firmy',    '/crm/firmy',    'Firmy'],
-            ['crm.kontakty', '/crm/kontakty', 'Kontakty'],
-          ],
-        },
-        {
-          klic: 'marketing', popisek: 'Marketing', cesta: '/marketing',
-          ikona: ikona('<polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/>'),
-          polozky: [
-            ['marketing.prehled', '/marketing',         'Přehled',       true],
-            ['marketing.naklady', '/marketing/naklady', 'Ruční náklady'],
-            ['marketing.sync',    '/marketing/sync',    'Synchronizace'],
-          ],
-        },
-        {
-          klic: 'nastaveni', popisek: 'Nastavení', cesta: '/nastaveni', jenSpravce: true,
-          ikona: ikona('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>'),
-          polozky: [
-            ['nastaveni.firma',         '/nastaveni/firma',         'Nastavení firmy', true],
-            ['nastaveni.ucetni-osnova', '/nastaveni/ucetni-osnova', 'Účetní osnova',   true],
-            ['nastaveni.eshopy',        '/nastaveni/eshopy',        'Eshopy',          true],
-          ],
-        },
-        {
-          klic: 'lide', popisek: 'Lidé & Kultura', cesta: '/lide', jenSpravce: true,
-          ikona: ikona('<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>'),
-          polozky: [
-            ['lide.tym',       '/lide/tym',       'Tým',            true],
-            ['lide.ekonomika', '/lide/ekonomika', 'Ekonomika lidí', true],
-            ['lide.mzdy',      '/lide/mzdy',      'Mzdy'],
-            ['lide.pristupy',  '/lide/pristupy',  'Přístupy',       true],
-          ],
-        },
-      ];
-      const cesta = currentPath || '';
-    %>
-    <% SKUPINY.forEach(s => {
-      if (s.jenSpravce && !(user && user.is_admin)) return;
-      if (!canS(s.klic)) return;
-      const polozky = s.polozky
-        .filter(([klic]) => can(klic))
-        .map(([, adresa, popisek, presne]) => ({
-          adresa, popisek, aktivni: presne ? cesta === adresa : cesta.startsWith(adresa),
-        }));
-      if (!polozky.length) return;
-      const otevreno = (s.cesta && cesta.startsWith(s.cesta)) || polozky.some(p => p.aktivni);
-    %>
-    <div class="nav-section">
-      <div class="nav-section-label"><%= s.popisek %></div>
-      <div class="nav-item<%= otevreno ? ' open' : '' %>">
+      <div class="nav-section-label"><%= s.label %></div>
+      <div class="nav-item<%= s.otevrena ? ' open' : '' %>">
         <div class="nav-skupina">
-          <a href="<%= polozky[0].adresa %>" class="nav-link">
-            <span class="nav-icon"><%- s.ikona %></span>
-            <span class="nav-label"><%= s.popisek %></span>
+          <a href="<%= s.odkaz %>" class="nav-link">
+            <span class="nav-icon"><%- IKONY[s.klic] %></span>
+            <span class="nav-label"><%= s.label %></span>
           </a>
-          <button type="button" class="nav-rozbalit" data-toggle="sub" aria-label="Podstránky: <%= s.popisek %>">
-            <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
-          </button>
+          <button type="button" class="nav-rozbalit" data-toggle="sub" aria-label="Podstránky: <%= s.label %>" aria-expanded="<%= s.otevrena %>" aria-controls="nav-<%= s.klic %>"><%- SIPKA %></button>
         </div>
-        <ul class="nav-sub">
-          <% polozky.forEach(p => { %>
-          <li><a href="<%= p.adresa %>" class="nav-sub-link<%= p.aktivni ? ' active' : '' %>"><%= p.popisek %></a></li>
-          <% }) %>
-        </ul>
+        <div class="nav-obal" id="nav-<%= s.klic %>">
+          <ul class="nav-sub">
+            <% s.polozky.forEach(p => { %>
+            <% if (p.typ === 'stranka') { %>
+            <li><a href="<%= p.odkaz %>" class="nav-sub-link<%= p.aktivni ? ' active' : '' %>"<%- p.aktivni ? ' aria-current="page"' : '' %>><%= p.label %></a></li>
+            <% } else { %>
+            <li class="nav-item nav-podskupina<%= p.otevrena ? ' open' : '' %>">
+              <div class="nav-skupina">
+                <a href="<%= p.odkaz %>" class="nav-sub-link"><%= p.label %></a>
+                <button type="button" class="nav-rozbalit" data-toggle="sub" aria-label="Podstránky: <%= p.label %>" aria-expanded="<%= p.otevrena %>" aria-controls="nav-<%= s.klic %>-<%= p.klic %>"><%- SIPKA %></button>
+              </div>
+              <div class="nav-obal" id="nav-<%= s.klic %>-<%= p.klic %>">
+                <ul class="nav-sub">
+                  <% p.polozky.forEach(st => { %>
+                  <li><a href="<%= st.odkaz %>" class="nav-sub-link<%= st.aktivni ? ' active' : '' %>"<%- st.aktivni ? ' aria-current="page"' : '' %>><%= st.label %></a></li>
+                  <% }) %>
+                </ul>
+              </div>
+            </li>
+            <% } %>
+            <% }) %>
+          </ul>
+        </div>
       </div>
     </div>
+    <% } %>
     <% }) %>
-
   </nav>
 
   <!-- Footer: přihlášený uživatel -->

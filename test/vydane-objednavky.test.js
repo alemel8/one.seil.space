@@ -360,10 +360,12 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal((await req.post(`${CESTA}/neni-${r}`, { osoba: jana.public_id })).status, 404);
   });
 
-  test('menu: Přijaté a Vydané objednávky v Účetnictví, v Lidé & Kultura podklady nejsou', async () => {
+  test('menu: Přijaté a Vydané objednávky ve skupině Objednávky v Účetnictví, v Lidé & Kultura podklady nejsou', async () => {
     const html = await (await req.get(CESTA)).text();
+    assert.match(html, /<li class="nav-item nav-podskupina open">\s*<div class="nav-skupina">\s*<a href="\/ucetnictvi\/objednavky" class="nav-sub-link">Objednávky<\/a>/,
+      'skupina Objednávky je otevřená a vede na Přijaté objednávky');
     assert.match(html, /href="\/ucetnictvi\/objednavky" class="nav-sub-link[^"]*">\s*Přijaté objednávky\s*</);
-    assert.match(html, /href="\/ucetnictvi\/vydane-objednavky" class="nav-sub-link active">\s*Vydané objednávky\s*</);
+    assert.match(html, /href="\/ucetnictvi\/vydane-objednavky" class="nav-sub-link active" aria-current="page">\s*Vydané objednávky\s*</);
     assert.ok(!html.includes('Fakturační podklady'));
     assert.ok(!html.includes('href="/lide/podklady"'));
   });
