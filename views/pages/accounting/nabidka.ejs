@@ -44,6 +44,9 @@
 <% if (ulozeno) { %>
 <div class="hlaska hlaska-ok jen-zobrazeni" role="status" data-hlaska>✓ <%= ulozeno %></div>
 <% } %>
+<% if (locals.vysledkySchvaleni && vysledkySchvaleni.length) { %>
+<div class="hlaska hlaska-varovani jen-zobrazeni" role="status" data-vysledek-schvaleni><% vysledkySchvaleni.forEach(function (v) { %><div>⚠ <%= v %></div><% }) %></div>
+<% } %>
 <% if (error) { %>
 <div class="hlaska hlaska-chyba" role="alert" data-hlaska>⚠ <%= error %></div>
 <% } %>
@@ -177,8 +180,11 @@
     <% } else if (n.stav === 'zrusena') { %>
       <p style="margin:0;font-size:13.5px;" data-rozhodnuti="zrusena">Nabídka zrušena <%= casPraha(n.rozhodnuto_at) %>.</p>
     <% } else { %>
+      <% if (locals.chybaSchvaleni) { %>
+      <div class="hlaska hlaska-chyba pop-hlaska" role="alert" data-hlaska>⚠ <%= chybaSchvaleni %></div>
+      <% } %>
       <% if (locals.schvaleni) { %>
-        <%- include('../../includes/schvaleni-nabidky', { schvaleni, n, url, e, kc, soucet, polozky }) %>
+        <%- include('../../includes/schvaleni-nabidky', { schvaleni, n, url, e, kc, soucet, polozky, PLATBY_OBJEDNAVKY, PREKAZKY_SCHVALENI }) %>
       <% } %>
 
       <% if (smiAkci(n.stav, 'odmitnout')) { %>

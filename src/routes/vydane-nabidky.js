@@ -1,6 +1,7 @@
 // Vydané nabídky (Účetnictví → Nabídky → Vydané nabídky): seznam, detail
 // s úpravami tužkou, náhled a odeslání e-mailem (src/nabidky-odeslani.js),
-// odmítnutí a zrušení.
+// rozhodnutí zákazníka: schválení (src/nabidky-objednavka.js), odmítnutí
+// a zrušení.
 //
 // Jádro (stavy, akce, zámky, založení, dotazy) je v src/nabidky.js. Nabídka
 // vzniká na detailu poptávky (POST /ucetnictvi/poptavky/:id/vytvorit-nabidku
@@ -23,6 +24,10 @@ import {
   zapisUdalost,
 } from '../poptavky.js';
 import { PREKAZKY_ODESLANI, nahledNabidky, odesilatelNabidky, odeslatNabidku, prekazkaOdeslani } from '../nabidky-odeslani.js';
+import {
+  PLATBY_OBJEDNAVKY, PREKAZKY_SCHVALENI, prekazkaSchvaleni, rezimSchvaleni, schvalitNabidku, udajeObjednavkyZFormulare,
+  upozorneniSchvaleni, vychoziUdajeObjednavky, zaznamenatSchvaleni,
+} from '../nabidky-objednavka.js';
 import {
   CESTA_NABIDEK as CESTA, STAVY_NABIDEK, ZALOZKY_NABIDEK, KONECNE_STAVY,
   nabidkaDetail, nabidkaViditelna, nabidkyPrehled, odesilaSe, poctyZalozekNabidek, popisStavuNabidky,
@@ -63,6 +68,28 @@ const CHYBY = {
   bezEmailu: PREKAZKY_ODESLANI.email,
 };
 
+// Chyby schválení (?error=schvaleni-<kód>): ukáže je karta Rozhodnutí
+// zákazníka s otevřeným formulářem, ne hlavička stránky.
+const CHYBY_SCHVALENI = {
+  __proto__: null,
+  ...PREKAZKY_SCHVALENI,
+  jmeno: 'Vyplňte jméno i příjmení (Zásilkovna bez příjmení balík nepřijme).',
+  email: 'Vyplňte platný e-mail zákazníka, přijde mu na něj zálohová faktura.',
+  ico: 'IČO neprošlo kontrolou (osm číslic s kontrolní číslicí).',
+  dlouhe: 'Některý údaj je příliš dlouhý.',
+  misto: 'Vyplňte číslo výdejního místa (jen číslice) a jeho název.',
+  platba: 'Vyberte platbu převodem, nebo dobírkou.',
+  potvrzeni: 'Řádky nebo cena se od odeslání změnily. Zaškrtněte, že zákazník souhlasí s aktuálními položkami a cenou.',
+};
+
+/** Výsledek schválení na nabídce (?saved=schvalena&vysledek=…), texty jako u objednávky. */
+const VYSLEDKY_SCHVALENI = {
+  __proto__: null,
+  crm: 'Zápis zákazníka do CRM se nepovedl. Kontakt přiřaďte ručně.',
+  zalohovka: 'Zálohovou fakturu se nepodařilo vystavit. Důvod je v historii.',
+  zalohovkaEmail: 'Zálohová faktura je vystavená, ale e-mail zákazníkovi neodešel. Pošlete ji z detailu faktury.',
+};
+
 const ULOZENO = {
   __proto__: null,
   1: 'Uloženo',
@@ -70,6 +97,8 @@ const ULOZENO = {
   odmitnuta: 'Zapsáno: zákazník nabídku odmítl. Poptávka zůstává otevřená, můžete udělat další nabídku.',
   zrusena: 'Nabídka zrušena.',
   odeslana: 'Nabídka odeslána zákazníkovi.',
+  schvalena: 'Zákazník schválil, objednávka je vytvořená.',
+  zaznamenana: 'Schválení zapsáno. Fakturu vystavte ručně ve Vydaných fakturách.',
   poUzavreni: 'E-mail odešel, ale nabídka se mezitím uzavřela, stav zůstal. Podrobnosti jsou v historii.',
 };
 
@@ -147,6 +176,19 @@ export default async function vydaneNabidkyRoutes(fastify) {
     // Za koho nabídka odejde, jen dokud ji jde poslat.
     const odesilatel = smiAkci(n.stav, 'odeslat') ? await odesilatelNabidky(sql, n) : null;
     const prekazka = prekazkaOdeslani(n, data.polozky);
+    const kodChyby = parametr(request.query.error);
+    const chybaSchvaleni = kodChyby.startsWith('schvaleni-') ? CHYBY_SCHVALENI[kodChyby.slice('schvaleni-'.length)] || null : null;
+    // Karta Rozhodnutí zákazníka: formulář schválení podle e-shopu poptávky.
+    const eshopRadek = n.shop_id ? { id: n.shop_id, active: n.eshop_aktivni } : null;
+    const schvaleni = smiAkci(n.stav, 'schvalit') ? {
+      rezim: rezimSchvaleni(eshopRadek),
+      prekazka: await prekazkaSchvaleni(n, { shop_order_id: n.poptavka_objednavka_id }, data.polozky, eshopRadek),
+      upozorneni: upozorneniSchvaleni(n, data.polozky, data.posledniOdeslani, dnes),
+      udaje: vychoziUdajeObjednavky(n),
+      otevrit: Boolean(chybaSchvaleni),
+    } : null;
+    const vysledky = parametr(request.query.vysledek).split(',').filter(k => VYSLEDKY_SCHVALENI[k]).slice(0, 3)
+      .map(k => VYSLEDKY_SCHVALENI[k]);
 
     return reply.view('pages/accounting/nabidka.ejs', {
       pageTitle: `Nabídka ${n.cislo}`, currentPath: CESTA,
@@ -156,8 +198,9 @@ export default async function vydaneNabidkyRoutes(fastify) {
       lzeUpravit, smiAkci, odesilaSe: odesilaSe(n),
       zmenenaPoOdeslani: zmenaOdOdeslani(data.polozky, data.posledniOdeslani),
       odesilatel, prekazkaOdeslani: prekazka ? PREKAZKY_ODESLANI[prekazka] : null,
+      schvaleni, chybaSchvaleni, vysledkySchvaleni: vysledky, PLATBY_OBJEDNAVKY, PREKAZKY_SCHVALENI,
       ulozeno: ULOZENO[request.query.saved] || null,
-      error: CHYBY[request.query.error] || null,
+      error: CHYBY[kodChyby] || null,
       rezimUprav: lzeUpravit && rezimUprav(request.query),
     }, { layout: 'layouts/base.ejs' });
   });
@@ -245,6 +288,45 @@ export default async function vydaneNabidkyRoutes(fastify) {
     if (vysledek.nenalezena) return reply.code(404).send('Nabídka nenalezena');
     if (vysledek.chyba) return reply.redirect(adresa(id, `error=${vysledek.chyba}`));
     return reply.redirect(adresa(id, 'saved=1'));
+  });
+
+  // ── Zákazník schválil ────────────────────────────────────────
+  // Schvaluje ten, kdo nabídku vidí (právo Vydané nabídky a rozsah poptávky
+  // hlídá strážce a preHandler), Přijaté objednávky nepotřebuje. S nimi
+  // vede na novou objednávku jako dřív převod z poptávky, jinak zpět na
+  // nabídku s výsledkem. Bez e-shopu a u neaktivního e-shopu se schválení
+  // jen zaznamená.
+  fastify.post('/ucetnictvi/vydane-nabidky/:id/schvalit', async (request, reply) => {
+    const id = request.params.id;
+    const b = request.body || {};
+    const potvrzeno = parametr(b.souhlas) === '1';
+    const opts = { uzivatelId: request.user.id, potvrzeno, log: request.log };
+    const chyba = (kod) => reply.redirect(adresa(id, `error=schvaleni-${kod}`) + '#rozhodnuti');
+
+    // Režim podle e-shopu poptávky (formulář ho nese jen jako nápovědu).
+    const [zdroj] = await sql`
+      SELECT s.id, s.active FROM nabidky n JOIN poptavky p ON p.id = n.poptavka_id
+        LEFT JOIN shops s ON s.id = p.shop_id WHERE n.id = ${id}`;
+    if (!zdroj) return reply.code(404).send('Nabídka nenalezena');
+
+    if (rezimSchvaleni(zdroj.id ? zdroj : null) === 'zaznamenat') {
+      const v = await zaznamenatSchvaleni(sql, id, opts);
+      if (v.nenalezena) return reply.code(404).send('Nabídka nenalezena');
+      if (v.chyba) return chyba(v.chyba);
+      return reply.redirect(adresa(id, 'saved=zaznamenana') + '#rozhodnuti');
+    }
+
+    const { udaje, chyba: chybaFormulare } = udajeObjednavkyZFormulare(b);
+    if (chybaFormulare) return chyba(chybaFormulare);
+    const v = await schvalitNabidku(sql, id, udaje, opts);
+    if (v.nenalezena) return reply.code(404).send('Nabídka nenalezena');
+    if (v.chyba) return chyba(v.chyba);
+    if (request.user.can('ucetnictvi.objednavky')) {
+      const prevod = v.upozorneni.length ? v.upozorneni.join(',') : 'ok';
+      return reply.redirect(`/ucetnictvi/objednavky/${encodeURIComponent(v.orderId)}?prevod=${prevod}`);
+    }
+    const vysledek = v.upozorneni.length ? `&vysledek=${v.upozorneni.join(',')}` : '';
+    return reply.redirect(adresa(id, `saved=schvalena${vysledek}`) + '#rozhodnuti');
   });
 
   // ── Zákazník odmítl / Zrušit ─────────────────────────────────

@@ -35,6 +35,21 @@ const ZAMEK_VYRIZENI = 52_001;
 export const VYRIZENA = 'Vyřízena';
 
 /**
+ * Spustí `fn` pod zámkem objednávky, týmž jako vyřízení: zálohovka po
+ * schválení nabídky i tlačítkem, konečná faktura po zaplacení a ruční
+ * „Vystavit fakturu“ se tak nesrazí s vyřízením ani mezi sebou. Zámek drží
+ * transakce, `fn` pracuje přes vlastní spojení (jako provedVyrizeni), takže
+ * doklad je zapsaný hned a e-mail z `fn` neodejde k dokladu, který by se
+ * vrátil zpět.
+ */
+export async function podZamkemObjednavky(sql, orderId, fn) {
+  return sql.begin(async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(${ZAMEK_VYRIZENI}, hashtext(${String(orderId)}))`;
+    return fn();
+  });
+}
+
+/**
  * Výchozí doručení faktury: PDF a e-mail „vyřízena a předána dopravci“.
  * Text e-mailu je tentýž, jaký dřív posílalo přepnutí stavu v routách.
  */

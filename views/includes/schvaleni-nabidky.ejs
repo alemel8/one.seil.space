@@ -1,0 +1,138 @@
+<%#
+  Zákazník schválil… (karta Rozhodnutí zákazníka na detailu nabídky).
+  Formulář přímo na stránce, ne modal (src/nabidky-objednavka.js):
+  - aktivní e-shop: objednávka e-shopu z řádků nabídky, u převodu zálohovka;
+  - bez e-shopu (SEIL) nebo neaktivní e-shop: jen „Zaznamenat schválení“.
+  Upozornění (neodeslaná, po platnosti, změněná po odeslání) ověří server
+  znovu; u změny po odeslání chce zaškrtnutý souhlas zákazníka.
+
+  Parametry: schvaleni { rezim, prekazka, upozorneni, udaje, otevrit },
+  n, url, e (e-shop nebo SEIL), kc, soucet, polozky,
+  PLATBY_OBJEDNAVKY, PREKAZKY_SCHVALENI.
+%>
+<%
+  const s = schvaleni;
+  const u = s.upozorneni || {};
+  const o = s.udaje || {};
+  const souhlas = u.zmena;
+%>
+<% if (s.prekazka) { %>
+  <p class="sekundarni" style="margin:0;font-size:13.5px;" data-schvaleni-prekazka>Schválit teď nejde: <%= PREKAZKY_SCHVALENI[s.prekazka] %></p>
+<% } else { %>
+<details class="pop-prevod" data-schvaleni="<%= s.rezim %>" <%= s.otevrit ? 'open' : '' %>>
+  <summary class="btn btn-primary btn-sm">Zákazník schválil…</summary>
+  <% const varovani = [
+       u.neodeslana && 'Nabídka zákazníkovi zatím neodešla. Schvalte ji jen tehdy, když zákazník souhlasil jinak (telefonem, osobně).',
+       u.poPlatnosti && 'Nabídka je po platnosti. Schvalte ji, jen když cenu pořád držíte.',
+       u.zmena && 'Řádky nebo součet se od posledního odeslání změnily. Zákazník má v poště předchozí verzi.',
+     ].filter(Boolean); %>
+  <% if (varovani.length) { %>
+  <ul class="hlaska hlaska-varovani pop-hlaska" data-schvaleni-varovani style="margin:12px 0 0;padding-left:28px;">
+    <% varovani.forEach(function (v) { %><li><%= v %></li><% }) %>
+  </ul>
+  <% } %>
+
+  <% if (s.rezim === 'zaznamenat') { %>
+  <form method="post" action="<%= url %>/schvalit" class="pop-prevod-form"
+        data-potvrdit="Zapsat, že zákazník schválil nabídku <%= n.cislo %> za <%= kc(soucet) %>?" onsubmit="return confirm(this.dataset.potvrdit)">
+    <p style="margin:0;font-size:13.5px;">
+      <% if (n.shop_id) { %>E-shop <strong><%= e.name %></strong> není aktivní, objednávka z nabídky proto nevznikne.<% } else { %>Nabídka je bez e-shopu (SEIL), objednávka e-shopu z ní nevznikne.<% } %>
+      Zapíše se jen, že ji zákazník schválil za <strong><%= kc(soucet) %></strong>. Fakturu pak vystavte ručně ve Vydaných fakturách.
+    </p>
+    <% if (souhlas) { %>
+    <label class="pop-souhlas"><input type="checkbox" name="souhlas" value="1" required> Zákazník souhlasí s aktuálními položkami a cenou</label>
+    <% } %>
+    <div><button type="submit" class="btn btn-primary">Zaznamenat schválení</button></div>
+  </form>
+  <% } else { %>
+  <form method="post" action="<%= url %>/schvalit" autocomplete="off" class="pop-prevod-form"
+        data-potvrdit="Vytvořit objednávku e-shopu <%= e.name %> na <%= kc(soucet) %>?" onsubmit="return confirm(this.dataset.potvrdit)">
+    <p style="margin:0;font-size:13.5px;">Vznikne objednávka e-shopu <strong><%= e.name %></strong> z řádků nabídky (<%= polozky.length %>) za <strong><%= kc(soucet) %></strong> s DPH. Údaje jsou z nabídky, zkontrolujte je.</p>
+
+    <h3 class="pop-podnadpis">Fakturace</h3>
+    <div class="form-grid">
+      <div class="form-group">
+        <label class="form-label required" for="schJmeno">Jméno</label>
+        <input type="text" name="jmeno" id="schJmeno" class="form-control" maxlength="100" value="<%= o.jmeno %>" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label required" for="schPrijmeni">Příjmení</label>
+        <input type="text" name="prijmeni" id="schPrijmeni" class="form-control" maxlength="100" value="<%= o.prijmeni %>" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label required" for="schEmail">E-mail</label>
+        <input type="email" name="email" id="schEmail" class="form-control" maxlength="254" value="<%= o.email %>" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="schTelefon">Telefon</label>
+        <input type="tel" name="telefon" id="schTelefon" class="form-control" maxlength="50" value="<%= o.telefon %>">
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="schFirma">Firma</label>
+        <input type="text" name="firma" id="schFirma" class="form-control" maxlength="200" value="<%= o.firma %>">
+      </div>
+      <div class="form-group pop-dvojice">
+        <div class="form-group">
+          <label class="form-label" for="schIco">IČO</label>
+          <input type="text" name="ico" id="schIco" class="form-control" maxlength="20" inputmode="numeric" value="<%= o.ico %>">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="schDic">DIČ</label>
+          <input type="text" name="dic" id="schDic" class="form-control" maxlength="20" value="<%= o.dic %>">
+        </div>
+      </div>
+      <div class="form-group col-span-2">
+        <label class="form-label" for="schUlice">Ulice a číslo</label>
+        <input type="text" name="ulice" id="schUlice" class="form-control" maxlength="200" value="<%= o.ulice %>">
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="schMesto">Město</label>
+        <input type="text" name="mesto" id="schMesto" class="form-control" maxlength="100" value="<%= o.mesto %>">
+      </div>
+      <div class="form-group pop-dvojice">
+        <div class="form-group">
+          <label class="form-label" for="schPsc">PSČ</label>
+          <input type="text" name="psc" id="schPsc" class="form-control" maxlength="20" value="<%= o.psc %>">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="schStat">Stát</label>
+          <input type="text" name="stat" id="schStat" class="form-control" maxlength="100" value="<%= o.stat %>">
+        </div>
+      </div>
+    </div>
+
+    <h3 class="pop-podnadpis">Doručení Zásilkovnou</h3>
+    <div class="form-grid">
+      <div class="form-group">
+        <label class="form-label required" for="schMistoId">Číslo výdejního místa (ID)</label>
+        <input type="text" name="vydejni_misto_id" id="schMistoId" class="form-control mono" maxlength="10" inputmode="numeric" pattern="[0-9]{1,10}" value="<%= o.vydejni_misto_id %>" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label required" for="schMistoNazev">Název výdejního místa</label>
+        <input type="text" name="vydejni_misto_nazev" id="schMistoNazev" class="form-control" maxlength="300" value="<%= o.vydejni_misto_nazev %>" required>
+      </div>
+      <small class="form-hint col-span-2">Balík podá e-shop na jméno, e-mail a telefon z fakturace. Výdejní místo, které si zákazník vybral, najdete v mapě výdejních míst na zasilkovna.cz; na detailu objednávky se už měnit nedá.</small>
+    </div>
+
+    <h3 class="pop-podnadpis">Platba</h3>
+    <div class="pop-platby">
+      <label><input type="radio" name="platba" value="transfer" <%= o.platba === 'transfer' ? 'checked' : '' %>>
+        <span><strong><%= PLATBY_OBJEDNAVKY.transfer %></strong><span class="sekundarni"> – zákazníkovi hned odejde zálohová faktura na celou částku s QR kódem. Po zaplacení dostane fakturu a objednávka půjde do skladu.</span></span></label>
+      <label><input type="radio" name="platba" value="cod" <%= o.platba === 'cod' ? 'checked' : '' %>>
+        <span><strong><%= PLATBY_OBJEDNAVKY.cod %></strong><span class="sekundarni"> – do skladu půjde při nejbližší expedici e-shopu; zákazník od nás e-mail nedostane, potvrzením byla nabídka.</span></span></label>
+    </div>
+
+    <% if (souhlas) { %>
+    <label class="pop-souhlas"><input type="checkbox" name="souhlas" value="1" required> Zákazník souhlasí s aktuálními položkami a cenou</label>
+    <% } %>
+
+    <ul class="pop-prevod-pozn sekundarni">
+      <li>Vznikne běžná objednávka e-shopu ve stavu Přijata mezi ostatními objednávkami e-shopu.</li>
+      <li>E-shop o ní neví, takže neodepíše sklad a nepošle vlastní potvrzení.</li>
+      <li>Nabídka se zamkne jako Schválená, ostatní otevřené nabídky k poptávce se zruší a poptávka přejde do stavu Objednaná.</li>
+    </ul>
+    <div><button type="submit" class="btn btn-primary">Vytvořit objednávku</button></div>
+  </form>
+  <% } %>
+</details>
+<% } %>

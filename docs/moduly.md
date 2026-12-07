@@ -1014,25 +1014,31 @@ Nabídka odeslaná (jen dopředu) a delší lhůta uchování. Selhání e-mailu
 uvolní a důvod zapíše do historie. Druhé odeslání do minuty, zábor jiného
 procesu a souběžný dvojklik zastaví.
 
-**Objednávka z poptávky** (`src/poptavky-objednavka.js`): první objednávka
-založená v administraci. Jde jen s právem `ucetnictvi.objednavky`, když poptávka
-má e-shop, ještě nemá objednávku, nabídka má řádek, e-shop je aktivní a má
-identitu e-mailů (jinak karta řekne proč; Isvana tedy až jako e-shop). Formulář
-na stránce je předvyplněný z poptávky: fakturační údaje (jméno i příjmení
-povinné kvůli Zásilkovně), výdejní místo Zásilkovny (ID a název povinné: na
-detailu objednávky změnit nejde a bez něj by ji expedice zadržela), platba
-převodem nebo dobírkou. Doručení jde na fakturační jméno a kontakt, jiný
-příjemce není (balík Dílny podává e-shop podle fakturačního zákazníka). Položky
-jsou řádky nabídky beze změny. V jedné transakci (`FOR UPDATE` na poptávce, dvojklik
-nezaloží druhou): číslo z řady e-shopu, `shop_orders` (Přijata, Zásilkovna)
-a položky, vazba `poptavky.shop_order_id`, stav Objednaná, historie. Po commitu
-CRM jako u každé objednávky (kontakt z poptávky má přednost) a u převodu
-zálohová faktura s e-mailem v identitě e-shopu (`issueProformaForOrder` s volbou
-`poslatVzdy`, přepínač `SHOP_SENDS_PAYMENT_EMAIL` tu neplatí); co se nepovede,
-ukáže detail objednávky jako upozornění (`?prevod=`), objednávka zůstane.
-Dál je to běžná objednávka: zaplacená zálohovka (u dobírky hned) ji pošle do
-expedice, stav Vyřízena vystaví fakturu. E-shop u ní neodepíše sklad a nepošle
-potvrzení. Detail objednávky má odkaz „Z poptávky POP…“ (jen s právem k Přijatým poptávkám).
+**Zákazník schválil nabídku** (`src/nabidky-objednavka.js`, karta Rozhodnutí
+zákazníka na detailu vydané nabídky): jediná objednávka e-shopu založená
+v administraci. Schvaluje ten, kdo nabídku vidí (právo Vydané nabídky a rozsah
+její poptávky), Přijaté objednávky nepotřebuje. S nimi vede na novou objednávku
+(`?prevod=`), jinak zpět na nabídku s výsledkem. Jde, když nabídka je
+Rozpracovaná nebo Odeslaná, neodesílá se, poptávka ještě nemá objednávku,
+nabídka má řádek a e-shop má identitu e-mailů (jinak karta řekne proč).
+Upozornění: nabídka neodešla, je po platnosti, nebo se od odeslání změnily
+řádky či součet; poslední případ chce zaškrtnout „Zákazník souhlasí s aktuálními
+položkami a cenou“. Formulář na stránce je předvyplněný ze snímku zákazníka na
+nabídce: fakturační údaje (jméno i příjmení povinné kvůli Zásilkovně), výdejní
+místo Zásilkovny (ID a název povinné), platba převodem nebo dobírkou. Doručení
+jde na fakturační jméno a kontakt. V jedné transakci pod `zamkniNabidky`: číslo
+z řady e-shopu, `shop_orders` (Přijata, Zásilkovna, poznámka „Z nabídky Q…
+(poptávka POP…).“) a položky z řádků nabídky s kódem dodavatele z poslední
+objednávky téhož e-shopu se stejným SKU, nabídka Schválená s `shop_order_id`,
+ostatní otevřené nabídky poptávky Zrušené, poptávka `shop_order_id`, stav
+Objednaná (jen dopředu) a `smazat_po` NULL. Po commitu CRM (kontakt z nabídky má
+přednost) a u převodu zálohová faktura na celou částku s e-mailem v identitě
+e-shopu (`issueProformaForOrder` s volbou `poslatVzdy` pod zámkem objednávky
+`podZamkemObjednavky`); co se nepovede, jde do historie nabídky a do výsledku.
+Nabídka bez e-shopu (SEIL) a nabídka neaktivního e-shopu se jen zaznamená
+(„Zaznamenat schválení“): Schválená, sourozenci Zrušení, poptávka Objednaná bez
+lhůty mazání, fakturu obsluha vystaví ručně. E-shop u objednávky z nabídky
+neodepíše sklad a nepošle potvrzení.
 
 **Přílohy**: kategorie Předloha, Podklad, Ostatní, soubory s náhodnou částí jména;
 otevírají se jen přes `/doklady/priloha/:id`, a to s právem `ucetnictvi.poptavky`

@@ -60,7 +60,7 @@ one.seil.space/
 │   ├── prazsky-cas.js      # Pražský čas a kalendářní data nezávislá na TZ procesu (ceskeDatum, jenDatum)
 │   ├── poptavky.js         # Přijaté poptávky: stavy, čištění vstupu, založení (API, formulář, ručně, import), seznam a detail
 │   ├── nabidky-odeslani.js # Vydaná nabídka e-mailem: odesílatel, náhled, odeslání pod záborem
-│   ├── poptavky-objednavka.js # Přijatá objednávka e-shopu z poptávky
+│   ├── nabidky-objednavka.js # Zákazník schválil nabídku: objednávka e-shopu a zálohovka
 │   ├── poptavky-import.js  # Převzetí poptávek Dílny z Airtable (scripts/import-poptavky-airtable.js)
 │   └── routes/             # Fastify route pluginy (viz moduly.md)
 ├── views/                  # EJS šablony

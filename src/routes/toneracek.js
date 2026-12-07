@@ -64,11 +64,12 @@ const PAYMENT_LABELS = {
   cod: 'Dobírka',
 };
 
-// Výsledek převodu poptávky na objednávku: ?prevod= po přesměrování
-// z POST /ucetnictvi/poptavky/:id/objednavka. V adrese jen kódy, texty jsou tady.
+// Výsledek schválení nabídky: ?prevod= po přesměrování z POST
+// /ucetnictvi/vydane-nabidky/:id/schvalit (jen s právem Přijaté objednávky,
+// bez něj se vrací na nabídku). V adrese jen kódy, texty jsou tady.
 const VYSLEDKY_PREVODU = Object.freeze({
   __proto__: null,
-  ok: ['ok', 'Objednávka vytvořena z poptávky.'],
+  ok: ['ok', 'Objednávka vytvořena ze schválené nabídky.'],
   crm: ['varovani', 'Objednávka je vytvořená, ale zápis zákazníka do CRM se nepovedl. Kontakt přiřaďte ručně.'],
   zalohovka: ['chyba', 'Objednávka je vytvořená, ale zálohovou fakturu se nepodařilo vystavit. Vystavte ji tlačítkem v kartě Faktura.'],
   zalohovkaEmail: ['varovani', 'Zálohová faktura je vystavená, ale e-mail zákazníkovi neodešel. Pošlete ji z detailu faktury.'],
@@ -1009,7 +1010,8 @@ export default async function toneracekRoutes(fastify) {
           WHERE id = ${parseInt(request.query.expedice, 10) || 0} AND order_id = ${order.id}`
       : [];
     // Poptávka, ze které objednávka vznikla (Účetnictví → Poptávky → Přijaté
-    // poptávky, src/poptavky-objednavka.js); odkaz i výsledek převodu jen s právem.
+    // poptávky); od etapy 2a přes schválenou nabídku (src/nabidky-objednavka.js),
+    // dřív převodem z poptávky. Odkaz i výsledek schválení jen s právem.
     const smiPoptavky  = request.user.can('ucetnictvi.poptavky');
     const [zPoptavky]  = smiPoptavky
       ? await sql`SELECT p.id, p.cislo FROM poptavky p

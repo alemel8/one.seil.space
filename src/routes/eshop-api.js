@@ -30,9 +30,9 @@
  * zapnutými výrobními kroky poptávek (shop_poptavky.vyrobni_kroky, Dílna),
  * ostatní dostanou 404. Toneráček poptávky ani pletařky neposílá.
  *
- * Číslo objednávky, CRM a zálohovku odsud bere i převod poptávky na
- * objednávku (src/poptavky-objednavka.js), jediná objednávka e-shopu, která
- * vzniká v administraci. Proto jsou ty tři funkce exportované.
+ * Číslo objednávky, CRM a zálohovku odsud bere i schválení vydané nabídky
+ * (src/nabidky-objednavka.js), jediná objednávka e-shopu, která vzniká
+ * v administraci. Proto jsou ty tři funkce exportované.
  */
 
 import { getDb, generateId } from '../db.js';
