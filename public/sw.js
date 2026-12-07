@@ -38,7 +38,9 @@
 //      náklady z faktur (domov.css, domov.js); marketing.js odstraněn
 // v28: menu ve třech úrovních – skupiny v Účetnictví, obal podstránek bez
 //      stropu výšky, šipky po úrovních (layout.css, app.js)
-const CACHE_NAME = 'one-seil-v29';
+// v30: Vydané nabídky a karta Navázané doklady (components.css); podle verze
+//      je zvenku vidět nasazení migrace 067
+const CACHE_NAME = 'one-seil-v30';
 
 // Při instalaci – předcache jen statické assets
 self.addEventListener('install', event => {
