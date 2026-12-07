@@ -38,9 +38,11 @@ const QUALITY_LADDER = [
 ];
 
 // sharp je nepovinná závislost – když v runtime chybí (jiná platforma, ruční
-// instalace bez native modulů), ukládáme soubor tak, jak přišel.
+// instalace bez native modulů), ukládáme soubor tak, jak přišel. Exportované
+// pro předlohy pletařkám (src/pletarky-zadani.js): tam chybějící sharp naopak
+// znamená předlohu neposlat, protože bez převodu by v ní zůstala metadata.
 let sharpPromise = null;
-async function loadSharp() {
+export async function loadSharp() {
   if (!sharpPromise) {
     sharpPromise = import('sharp').then(m => m.default).catch(() => null);
   }

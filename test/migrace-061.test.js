@@ -79,7 +79,13 @@ async function vTransakci(telo) {
   assert.ok(['127.0.0.1', 'localhost'].includes(new URL(DATABASE_URL).hostname), 'jen lokální databáze');
   const sql = postgres(DATABASE_URL, { max: 1, onnotice: () => {} });
   try {
-    await sql.begin(async (tx) => { await telo(tx); throw ZRUSIT; });
+    await sql.begin(async (tx) => {
+      // Migrace 066 přidala druh „pletarky“ (rozeslání a odpovědi pletařek).
+      // Starý CHECK z 061 by takové řádky odmítl; rollback na konci je vrátí.
+      await tx`DELETE FROM poptavky_udalosti WHERE druh = 'pletarky'`;
+      await telo(tx);
+      throw ZRUSIT;
+    });
   } catch (e) {
     if (e !== ZRUSIT) throw e;
   } finally {

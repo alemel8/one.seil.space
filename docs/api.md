@@ -334,7 +334,8 @@ nastavení.
   "polozky": [{ "sku": "MER-100", "nazev": "Merino šedá 100 g", "pocet": 6, "cenaZaKus": 189 }],
   "souhlas": { "text": "Souhlasím se zpracováním osobních údajů…", "cas": "2026-12-04T10:00:00Z" },
   "zdrojUrl": "https://www.dilnavlnenka.cz/upleteme-za-vas",
-  "prilohy": [{ "nazev": "predloha.jpg", "typ": "image/jpeg", "obsahBase64": "…", "puvodniNazev": "IMG_2041.jpg" }]
+  "prilohy": [{ "nazev": "predloha.jpg", "typ": "image/jpeg", "obsahBase64": "…", "puvodniNazev": "IMG_2041.jpg" }],
+  "predlohaPletarkam": true
 }
 ```
 
@@ -353,6 +354,13 @@ nastavení.
   PNG, WebP, PDF; `typ` z těla se nečte), uložené beze změny. Celé tělo
   nejvýš 8 MB.
 - `polozky[].cenaZaKus` s DPH v celých Kč (zaokrouhlí se) jako u objednávek.
+- **`predlohaPletarkam`** (jen `true`, cokoli jiného i chybějící = `false`):
+  zákazník poptávku odeslal s textem, že zadání i předlohu dostanou pletařky.
+  U e-shopu s výrobními kroky (Dílna) pak předloha jde v příloze všem
+  osloveným pletařkám, jinak až vybrané. S vypnutými výrobními kroky se
+  nečte. Nová poptávka e-shopu se zapnutým automatickým rozesíláním se
+  pletařkám rozešle hned po přijetí (od 8 do 20 h, v noci přijatá ráno),
+  bez jména a kontaktu zákazníka (`src/pletarky-rozeslani.js`).
 - Nová poptávka dostane číslo `POP26-0001`, stav Nová, lhůtu smazání podle
   nastavení e-shopu (výchozí 12 měsíců) a vazbu na existující kontakt v CRM
   podle e-mailu (nový kontakt nevzniká). Vyřizuje ji rovnou člověk systému

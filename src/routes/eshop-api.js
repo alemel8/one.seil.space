@@ -44,6 +44,7 @@ import { ceskeDatum } from '../prazsky-cas.js';
 import { eshopPodleKlice, zaznamenejPouziti } from '../eshop-klice.js';
 import { atribuceZTela, nakupniCenaZPolozky } from '../atribuce-objednavky.js';
 import { poptavkaZApi, zalozPoptavku, pushNovaPoptavka } from '../poptavky.js';
+import { poPrijetiPoptavky } from '../pletarky-rozeslani.js';
 import {
   PROFIL_UCTU, UzRegistrovan, registrujUcetEshopu, maPletarky, registraceZApi, registrujPletarku,
   seznamProEshop, pletarkaProEshop, pletarkaProApi, poctyZakazek, potvrdEmail, ulozPletarku,
@@ -660,7 +661,8 @@ export default async function eshopApiRoutes(fastify) {
    * vyplněnou identitu e-shopu jako objednávky: poptávka se nesmí ztratit
    * kvůli nastavení. Maličkosti ořízne a vrátí v `upozorneni`, odmítne jen
    * poptávku bez e-mailu i telefonu. Opakování se stejným externiId vrátí
-   * tutéž poptávku (200) bez nového čísla, souborů a pushe. docs/api.md.
+   * tutéž poptávku (200) bez nového čísla, souborů, pushe a rozeslání
+   * pletařkám. docs/api.md.
    */
   fastify.post('/api/eshop/poptavky', {
     ...SKRYTO,
@@ -688,6 +690,10 @@ export default async function eshopApiRoutes(fastify) {
     // Do logu jen identifikátory, nikdy jméno ani e-mail zákazníka.
     request.log.info({ poptavka: p.id, cislo: p.cislo, shop: shop.slug, nova: p.nova }, 'Poptávka z API e-shopu');
     if (p.nova) pushNovaPoptavka(sql, p, { shopId: shop.id, eshop: shop.name, kdo: data.jmeno || data.firma || data.email || data.telefon, typ: data.typ, log: request.log });
+    // Rozeslání pletařkám (src/pletarky-rozeslani.js): nová poptávka se zapnutou
+    // automatikou e-shopu odejde v okně 8–20 h hned, na pozadí po odpovědi.
+    // Nečeká se na ně a chyba odpověď e-shopu nezmění.
+    poPrijetiPoptavky(sql, p, { log: request.log });
 
     return reply.code(p.nova ? 201 : 200).send({
       id: p.id, cislo: p.cislo, stav: p.stav, adresa: `/ucetnictvi/poptavky/${p.id}`, upozorneni,

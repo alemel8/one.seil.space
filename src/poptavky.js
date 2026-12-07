@@ -113,6 +113,8 @@ export const VYCHOZI_NASTAVENI = Object.freeze({
   povolene_domeny: [],
   email_upozorneni: '',
   vyrizuje: null,
+  // Automatické rozeslání nových poptávek pletařkám (migrace 066, src/pletarky-rozeslani.js).
+  pletarky_automaticky: false,
 });
 
 // Sloupce vyjmenované: připravený dotaz se SELECT * by po přidání sloupce
@@ -122,7 +124,7 @@ export async function nastaveniPoptavek(sql, shopId) {
   if (!shopId) return { ...VYCHOZI_NASTAVENI };
   const [radek] = await sql`
     SELECT shop_id, vyrobni_kroky, uchovani_mesicu, formular_aktivni, formular_klic,
-           povolene_domeny, email_upozorneni, vyrizuje, modified_at
+           povolene_domeny, email_upozorneni, vyrizuje, pletarky_automaticky, modified_at
       FROM shop_poptavky WHERE shop_id = ${shopId}
   `;
   return radek ? { ...VYCHOZI_NASTAVENI, ...radek } : { ...VYCHOZI_NASTAVENI, shop_id: shopId };
@@ -503,6 +505,10 @@ const objektApi = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : 
  * WebP, PDF) a soubor uloží beze změny. Odmítne jen poptávku, na kterou se
  * nedá odpovědět (bez e-mailu i telefonu).
  *
+ * `predlohaPletarkam` (jen true; cokoli jiného i chybějící = false): poptávka
+ * odeslaná s novým textem formuláře a zásad, předlohu smí dostat všechny
+ * oslovené pletařky (src/pletarky-rozeslani.js). Jde dál v `data`.
+ *
  * Vrací { data, prilohy, upozorneni, externiId }, nebo { chyba: { error, pole } }.
  */
 export function poptavkaZApi(telo) {
@@ -556,7 +562,7 @@ export function poptavkaZApi(telo) {
     prilohy.push({ buf, mime, originalName: nazev, category: 'predloha', bezeZmeny: true });
   }
 
-  return { data, prilohy, upozorneni, externiId };
+  return { data: { ...data, predlohaPletarkam: b.predlohaPletarkam === true }, prilohy, upozorneni, externiId };
 }
 
 // ── Vstup z veřejného formuláře ────────────────────────────────
@@ -696,7 +702,8 @@ async function smazSoubory(ulozene) {
  *
  * data: výstup normalizujPoptavku() doplněný o shopId, zdroj, externiId,
  *       airtableId, prijatoAt, případně stav, smazatPo, zhotovitel,
- *       nabidkaPlatiDo, poznamkaObsluhy (import), udalost (text první události).
+ *       nabidkaPlatiDo, poznamkaObsluhy (import), udalost (text první události),
+ *       predlohaPletarkam (API e-shopu, viz poptavkaZApi).
  * prilohy: [{ buf, mime, originalName, category, airtableId, bezeZmeny }]
  *          bezeZmeny: soubor z API e-shopu a z importu se uloží, jak přišel (typ
  *          je ověřený podle prvních bajtů); ruční nahrání se zmenšuje jako doklady.
@@ -705,8 +712,16 @@ async function smazSoubory(ulozene) {
  *          nemá (ruční zápis: autor, ať o poptávku nepřijde). Jinak ji dostane
  *          člověk systému (vyrizujiciSystemu), bez něj nikdo.
  *
- * Vrací { id, cislo, stav, nova }. nova: false = poptávka s tímtéž klíčem už
- * byla uložená a vrací se ta (bez nového čísla, bez nových souborů).
+ * Rozeslání pletařkám (migrace 066): poptávka z API e-shopu s výrobními
+ * kroky (Dílna) dostane v téže transakci řádek poptavky_rozeslani, ne až po
+ * odpovědi (dodatečný zápis by se při pádu ztratil). rozeslat = přepínač
+ * e-shopu pletarky_automaticky, predloha_pletarkam = příznak z těla.
+ * Převzaté z Airtable (airtableId) a ruční ho nedostanou, ty se rozesílají
+ * jen tlačítkem na kartě poptávky.
+ *
+ * Vrací { id, cislo, stav, nova, rozeslat }. nova: false = poptávka s tímtéž
+ * klíčem už byla uložená a vrací se ta (bez nového čísla, bez nových souborů,
+ * bez rozeslat). rozeslat: true = nová poptávka, kterou má rozeslat automatika.
  */
 export async function zalozPoptavku(sql, data, { prilohy = [], uzivatelId = null, nahradniVyrizujici = null, upozorneni = [], log = null } = {}) {
   // 1) Opakované odeslání se pozná ještě před zápisem souborů.
@@ -777,11 +792,20 @@ export async function zalozPoptavku(sql, data, { prilohy = [], uzivatelId = null
         `;
       }
 
+      const proPletarky = data.zdroj === 'eshop' && !data.airtableId && Boolean(nastaveni.vyrobni_kroky);
+      const rozeslat = proPletarky && Boolean(nastaveni.pletarky_automaticky);
+      if (proPletarky) {
+        await tx`
+          INSERT INTO poptavky_rozeslani (poptavka_id, rozeslat, predloha_pletarkam)
+          VALUES (${id}, ${rozeslat}, ${data.predlohaPletarkam === true})
+        `;
+      }
+
       await zapisUdalost(tx, id, 'prijata', data.udalost || 'Poptávka přijata', {}, uzivatelId);
       if (upozorneni.length) await zapisUdalost(tx, id, 'upozorneni', upozorneni.join('\n'), {}, null);
       if (crm.contactId) await zapisUdalost(tx, id, 'kontakt', 'Přiřazeno ke kontaktu v CRM podle e-mailu', { contact_id: crm.contactId }, null);
 
-      return { id, cislo, stav, nova: true };
+      return { id, cislo, stav, nova: true, rozeslat };
     });
 
     if (!vysledek.nova) await smazSoubory(ulozene);
