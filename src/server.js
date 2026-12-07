@@ -205,6 +205,7 @@ fastify.addHook('onRequest', async (request, reply) => {
 
 const { default: dashboardRoutes }  = await import('./routes/dashboard.js');
 const { default: crmRoutes }        = await import('./routes/crm.js');
+const { default: pletarkyRoutes }   = await import('./routes/pletarky.js');
 const { default: projectsRoutes }   = await import('./routes/projects.js');
 const { default: peopleRoutes }     = await import('./routes/people.js');
 const { default: hrRoutes }         = await import('./routes/hr.js');
@@ -229,6 +230,7 @@ const { default: hledaniRoutes }    = await import('./routes/hledani.js');
 await fastify.register(dashboardRoutes);
 await fastify.register(hledaniRoutes);
 await fastify.register(crmRoutes);
+await fastify.register(pletarkyRoutes);
 await fastify.register(projectsRoutes);
 await fastify.register(peopleRoutes);
 await fastify.register(hrRoutes);

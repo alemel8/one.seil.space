@@ -13,6 +13,7 @@ import { POPISKY_POLI, pocetKandidatu, spustitDoplneni, stavDoplneni } from '../
 import { fakturacniEmailZFormulare } from '../fakturacni-email.js';
 import { sparujFakturyFirmy } from '../parovani-faktur.js';
 import { STAVY_POPTAVEK, rozsahPoptavek } from '../poptavky.js';
+import { DOVEDNOSTI, PRAVO_PLETARKY, STAVY_PLETAREK, pletarkaKontaktu } from '../pletarky.js';
 
 const ZALOZKY_FIRMY = [
   ['zakladni', 'Základní informace'],
@@ -28,17 +29,22 @@ const ZALOZKY_FIRMY = [
 
 const ZALOZKY_KONTAKTU = [
   ['prehled', 'Přehled'],
+  ['pletarka', 'Pletařka'],
   ['poptavky', 'Poptávky'],
   ['objednavky', 'Objednávky'],
   ['faktury', 'Faktury'],
 ];
 
 // Záložka Poptávky jen s právem k Účetnictví → Poptávky: jsou v nich osobní
-// údaje z formulářů webu, které CRM jinak nevidí. Bez práva záložka není
-// a ?tab=poptavky otevře výchozí.
-const zalozkyProUzivatele = (zalozky, user) =>
-  user.can('ucetnictvi.poptavky') ? zalozky : zalozky.filter(([klic]) => klic !== 'poptavky');
+// údaje z formulářů webu, které CRM jinak nevidí. Záložka Pletařka jen
+// s právem CRM → Pletařky a jen u kontaktu, který profil pletařky má
+// (`maPletarku`). Bez nich záložka není a ?tab= otevře výchozí.
+const zalozkyProUzivatele = (zalozky, user, { maPletarku = false } = {}) => zalozky.filter(([klic]) =>
+  (klic !== 'poptavky' || user.can('ucetnictvi.poptavky'))
+  && (klic !== 'pletarka' || (maPletarku && user.can(PRAVO_PLETARKY))));
 const POPISKY_STAVU_POPTAVEK = new Map(STAVY_POPTAVEK);
+const POPISKY_DOVEDNOSTI = new Map(DOVEDNOSTI);
+const POPISKY_STAVU_PLETARKY = new Map(STAVY_PLETAREK);
 
 // Hlášky detailu firmy podle ?error= (adresa nese jen kód, text je tady).
 const CHYBY_DETAILU = {
@@ -69,6 +75,11 @@ export default async function crmRoutes(fastify) {
   // Firma kontaktu: název připojené firmy, jinak text z účtu. Kontakt založený
   // v aplikaci má jen company_id, účet z e-shopu často jen company_name.
   const firmaKontaktu = sql`COALESCE(NULLIF(co.name, ''), c.company_name)`;
+  // Odznak Registrovaný: příznak kontaktu (účet Toneráčku) nebo registrace
+  // v kterémkoli e-shopu (crm_contact_shops). Registrace v Dílně příznak
+  // kontaktu nechává FALSE, pletařka by jinak svítila jako host.
+  const registrovanyKontakt = sql`(c.is_registered OR EXISTS (
+    SELECT 1 FROM crm_contact_shops cs WHERE cs.contact_id = c.id AND cs.is_registered))`;
 
   // ── Firmy ──────────────────────────────────────────────────
 
@@ -405,9 +416,14 @@ export default async function crmRoutes(fastify) {
 
     const [{ count }] = await sql`SELECT COUNT(*)::int AS count FROM crm_contacts c ${where}`;
     const strany = strankovani({ cesta: '/crm/kontakty', query: request.query, celkem: count, zachovat: ['q', 'company', 'source'] });
+    // Odznak Pletařka jen s právem k pletařkám; záznam po odvolání souhlasu se nepočítá.
+    const stavPletarky = request.user.can(PRAVO_PLETARKY)
+      ? sql`(SELECT p.stav FROM pletarky p WHERE p.contact_id = c.id AND p.profil_smazan_at IS NULL
+              ORDER BY p.registrovana_at DESC, p.id DESC LIMIT 1)`
+      : sql`NULL::text`;
     const contacts = await sql`
       SELECT c.id, c.first_name, c.last_name, c.title, c.email, c.phone, c.company_id, c.source, c.is_registered, c.created_at,
-             ${firmaKontaktu} AS company_display_name
+             ${firmaKontaktu} AS company_display_name, ${registrovanyKontakt} AS registrovany, ${stavPletarky} AS pletarka_stav
       FROM crm_contacts c
       LEFT JOIN crm_companies co ON c.company_id = co.id
       ${where}
@@ -427,14 +443,16 @@ export default async function crmRoutes(fastify) {
 
   fastify.get('/crm/kontakty/:id', async (request, reply) => {
     const [contact] = await sql`
-      SELECT c.*, ${firmaKontaktu} AS company_display_name
+      SELECT c.*, ${firmaKontaktu} AS company_display_name, ${registrovanyKontakt} AS registrovany
       FROM crm_contacts c
       LEFT JOIN crm_companies co ON c.company_id = co.id
       WHERE c.id = ${request.params.id}
     `;
     if (!contact) return reply.code(404).send('Kontakt nenalezen');
 
-    const zalozkyKontaktu = zalozkyProUzivatele(ZALOZKY_KONTAKTU, request.user);
+    // Profil pletařky (jen s právem) rozhoduje o záložce Pletařka i odznaku.
+    const pletarka = request.user.can(PRAVO_PLETARKY) ? await pletarkaKontaktu(sql, contact.id) : null;
+    const zalozkyKontaktu = zalozkyProUzivatele(ZALOZKY_KONTAKTU, request.user, { maPletarku: Boolean(pletarka) });
     const tab = zalozka(zalozkyKontaktu, request.query.tab);
 
     /*
@@ -504,6 +522,7 @@ export default async function crmRoutes(fastify) {
       pageTitle: `${contact.first_name} ${contact.last_name}`.trim() || contact.email || 'Kontakt',
       currentPath: '/crm/kontakty', user: request.user,
       contact, orders, invoices, souhrn, strany, tab, poptavky, POPISKY_STAVU_POPTAVEK,
+      pletarka, POPISKY_DOVEDNOSTI, POPISKY_STAVU_PLETARKY,
       zalozky: sPocty(zalozkyKontaktu, { poptavky: souhrn.poptavek, objednavky: souhrn.objednavek, faktury: souhrn.faktur }),
     }, { layout: 'layouts/base.ejs' });
   });

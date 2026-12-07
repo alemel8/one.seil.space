@@ -7,6 +7,14 @@
     ['Zaplaceno na dokladech', kc(souhrn.zaplaceno)],
     ['Poslední objednávka', ceskeDatum(prazskeDatum(souhrn.posledni)) || '–'],
   ];
+  // Registrovaný: příznak kontaktu (Toneráček) nebo registrace v kterémkoli e-shopu
+  // (routa posílá `registrovany`); starší volání bez něj berou příznak kontaktu.
+  const registrovany = contact.registrovany ?? contact.is_registered;
+  // Profil pletařky posílá routa jen uživateli s právem k pletařkám.
+  const pletarka = locals.pletarka || null;
+  const zivaPletarka = pletarka && !pletarka.profil_smazan_at ? pletarka : null;
+  const popisStavuPletarky = k => (locals.POPISKY_STAVU_PLETARKY && POPISKY_STAVU_PLETARKY.get(k)) || k;
+  const popisDovednosti = k => (locals.POPISKY_DOVEDNOSTI && POPISKY_DOVEDNOSTI.get(k)) || k;
 %>
 
 <div class="page-header">
@@ -15,10 +23,13 @@
       <%# width: hlavička bez akcí roztáhne na telefonu tlačítka přes celou šířku (.page-header > *:last-child .btn) %>
       <a href="/crm/kontakty" class="btn btn-ghost btn-sm" style="width:auto;" data-zpet>← Kontakty</a>
       <h1 style="margin:0;"><%= jmeno %></h1>
-      <% if (contact.is_registered) { %>
+      <% if (registrovany) { %>
         <span class="badge badge-ok">Registrovaný</span>
       <% } else { %>
         <span class="badge badge-neutral">Host</span>
+      <% } %>
+      <% if (zivaPletarka) { %>
+        <span class="badge badge-<%= tonStavu(zivaPletarka.stav) %>" title="<%= popisStavuPletarky(zivaPletarka.stav) %>">Pletařka</span>
       <% } %>
     </div>
     <% if (contact.company_display_name) { %>
@@ -69,7 +80,7 @@
         <dd style="margin:0;"><%= ceskeDatum(prazskeDatum(contact.created_at)) %></dd>
         <dt style="color:var(--text-secondary);">Stav</dt>
         <dd style="margin:0;">
-          <% if (contact.is_registered) { %>
+          <% if (registrovany) { %>
             <span class="badge badge-ok">Registrovaný zákazník</span>
           <% } else { %>
             <span class="badge badge-neutral">Host (bez registrace)</span>
@@ -129,6 +140,40 @@
       </div>
     </div>
     <% } %>
+  </div>
+</div>
+
+<% } else if (tab === 'pletarka' && pletarka) { %>
+<%# Jen ke čtení: úpravy jsou na detailu pletařky (CRM → Pletařky). %>
+<div class="card">
+  <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+    <strong>Pletařka <%= pletarka.eshop_nazev %></strong>
+    <a href="/crm/pletarky/<%= encodeURIComponent(pletarka.id) %>" class="btn btn-outline btn-sm">Detail pletařky →</a>
+  </div>
+  <div class="card-body">
+    <dl style="display:grid;grid-template-columns:130px minmax(0,1fr);gap:8px 16px;font-size:13px;margin:0;">
+      <dt style="color:var(--text-secondary);">Stav</dt>
+      <dd style="margin:0;">
+        <% if (pletarka.profil_smazan_at) { %>
+          <span class="badge badge-neutral">Profil smazán</span>
+          <span style="color:var(--text-secondary);margin-left:6px;">zůstal jen záznam vyřazené pletařky</span>
+        <% } else { %>
+          <span class="badge badge-<%= tonStavu(pletarka.stav) %>"><%= popisStavuPletarky(pletarka.stav) %></span>
+        <% } %>
+      </dd>
+      <% if (!pletarka.profil_smazan_at) { %>
+      <dt style="color:var(--text-secondary);">E-mail potvrzen</dt>
+      <dd style="margin:0;"><%= pletarka.email_overen_at ? 'Ano, ' + ceskeDatum(prazskeDatum(pletarka.email_overen_at)) : 'Ne' %></dd>
+      <dt style="color:var(--text-secondary);">Heslo</dt>
+      <dd style="margin:0;"><%= pletarka.ma_heslo ? 'Nastavené' : 'Nenastavené' %> <span style="color:var(--text-secondary);">(podle zálohy)</span></dd>
+      <dt style="color:var(--text-secondary);">Dovednosti</dt>
+      <dd style="margin:0;"><%= (pletarka.dovednosti || []).map(popisDovednosti).join(', ') || '–' %></dd>
+      <dt style="color:var(--text-secondary);">Region</dt>
+      <dd style="margin:0;"><%= pletarka.region || '–' %></dd>
+      <% } %>
+      <dt style="color:var(--text-secondary);">Registrována</dt>
+      <dd style="margin:0;"><%= ceskeDatum(prazskeDatum(pletarka.registrovana_at)) %></dd>
+    </dl>
   </div>
 </div>
 

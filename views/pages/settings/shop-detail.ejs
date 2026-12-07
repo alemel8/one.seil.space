@@ -106,7 +106,7 @@
 
 <% if (typeof error !== 'undefined' && error === 'webhook-secret') { %>
 <div data-hlaska style="background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;padding:12px 16px;border-radius:8px;margin-bottom:20px;">
-  Tajemství pro podání balíku musí mít aspoň 32 znaků a žádnou mezeru.
+  Tajemství pro volání e-shopu musí mít aspoň 32 znaků a žádnou mezeru.
 </div>
 <% } %>
 
@@ -173,9 +173,9 @@
 
 <% if (novyWebhookSecret) { %>
 <div style="background:#fef9c3;border:1px solid #fde047;border-radius:8px;padding:16px;margin-bottom:20px;">
-  <strong>Nové tajemství pro podání balíku (zobrazí se pouze jednou!):</strong><br>
+  <strong>Nové tajemství pro volání e-shopu (zobrazí se pouze jednou!):</strong><br>
   <code style="font-family:var(--font-mono);font-size:14px;word-break:break-all;display:block;margin-top:8px;padding:8px;background:white;border-radius:4px;border:1px solid #e5e7eb;"><%= novyWebhookSecret %></code>
-  <small style="color:var(--text-muted);">Vložte ho do prostředí e-shopu jako <code>WEBHOOK_SECRET</code>. Do té doby e-shop podání balíku odmítne.</small>
+  <small style="color:var(--text-muted);">Vložte ho do prostředí e-shopu jako <code>WEBHOOK_SECRET</code>. Do té doby e-shop podání balíku i pozvánky pletařek odmítne.</small>
 </div>
 <% } %>
 
@@ -189,7 +189,7 @@
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
         <%- include('../../includes/pole', { pole: { label: 'Název', name: 'name', value: shop.name, required: true, maxlength: 100 } }) %>
         <%- include('../../includes/pole', { pole: { label: 'URL e-shopu', name: 'url', typ: 'url', value: shop.url, placeholder: 'https://toneracek.cz',
-          hint: 'Přes ni One SEIL podává balíky (/api/orders/podat-balik) a stahuje statistiku e-shopu pro Marketing.' } }) %>
+          hint: 'Přes ni One SEIL podává balíky (/api/orders/podat-balik), posílá pozvánky pletařek k heslu (/api/auth/pozvanka) a stahuje statistiku e-shopu pro Marketing.' } }) %>
         <div class="form-group pole pole-stale">
           <span class="form-label">Slug (ID)</span>
           <div class="pole-hodnota"><code class="kod"><%= shop.slug %></code></div>
@@ -267,7 +267,7 @@
 <% } %>
 
 <% if (tab === 'napojeni') { %>
-    <!-- Napojení e-shopu: klíče pro /api/eshop a tajemství pro podání balíku -->
+    <!-- Napojení e-shopu: klíče pro /api/eshop a tajemství pro volání e-shopu (podání balíku, pozvánky pletařek) -->
     <div class="card">
       <div class="card-header">Napojení e-shopu (<code>/api/eshop</code>)</div>
       <div class="card-body">
@@ -324,7 +324,7 @@
         </p>
         <% } %>
 
-        <div style="font-size:12px;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:8px;">Tajemství pro podání balíku</div>
+        <div style="font-size:12px;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:8px;">Tajemství pro volání e-shopu (podání balíku, pozvánky pletařek)</div>
         <% if (tajemstviZProstredi) { %>
         <p style="font-size:13px;color:var(--text-muted);margin:0 0 12px;">
           Toneráček podepisuje žádost o podání balíku
@@ -344,8 +344,9 @@
         <% } else { %>
         <p style="font-size:13px;color:var(--text-muted);margin:0 0 12px;">
           One SEIL jím podepisuje žádost o podání balíku
-          (<code><%= shop.url || 'URL e-shopu' %>/api/orders/podat-balik</code>, hlavička
-          <code>x-webhook-secret</code>). V e-shopu musí být stejná hodnota
+          (<code><%= shop.url || 'URL e-shopu' %>/api/orders/podat-balik</code>) a pozvánky
+          pletařek k nastavení hesla (<code>/api/auth/pozvanka</code>), vždy v hlavičce
+          <code>x-webhook-secret</code>. V e-shopu musí být stejná hodnota
           v <code>WEBHOOK_SECRET</code>. Globální <code>SHOP_WEBHOOK_SECRET</code>
           patří Toneráčku a tomuhle e-shopu se nikdy neposílá.
         </p>
@@ -355,12 +356,12 @@
             <code class="kod"><%= otiskWebhookSecret %></code>
             <span style="color:var(--text-muted);">(prvních 8 znaků SHA-256)</span>
           <% } else { %>
-            <span style="color:#b91c1c;"><strong>Chybí tajemství – balíky se u převodu nepodají.</strong> Vygenerujte ho a vložte do e-shopu jako <code>WEBHOOK_SECRET</code>.</span>
+            <span style="color:#b91c1c;"><strong>Chybí tajemství – balíky se u převodu nepodají a pozvánky pletařek neodejdou.</strong> Vygenerujte ho a vložte do e-shopu jako <code>WEBHOOK_SECRET</code>.</span>
           <% } %>
         </p>
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;">
           <form method="post" action="/nastaveni/eshopy/<%= shop.id %>/webhook-secret"
-                onsubmit="return confirm('Vygenerovat nové tajemství? Dokud ho nevložíte do e-shopu, podání balíku selže.')">
+                onsubmit="return confirm('Vygenerovat nové tajemství? Dokud ho nevložíte do e-shopu, podání balíku i pozvánky pletařek selžou.')">
             <input type="hidden" name="akce" value="vygenerovat">
             <button type="submit" class="btn btn-outline btn-sm">Vygenerovat nové</button>
           </form>
@@ -371,7 +372,7 @@
           </form>
           <% if (otiskWebhookSecret) { %>
           <form method="post" action="/nastaveni/eshopy/<%= shop.id %>/webhook-secret"
-                onsubmit="return confirm('Smazat tajemství? One SEIL pak balíky tohoto e-shopu nepodá, dokud nenastavíte nové.')">
+                onsubmit="return confirm('Smazat tajemství? One SEIL pak balíky tohoto e-shopu nepodá ani nepošle pozvánky pletařkám, dokud nenastavíte nové.')">
             <input type="hidden" name="akce" value="vymazat">
             <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);">Smazat</button>
           </form>
@@ -399,7 +400,7 @@
           <strong>Chybí přístupové údaje.</strong>
           <% if (!maPacketaHeslo) { %>Bez <code>PACKETA_API_PASSWORD</code> se nestáhnou štítky.<% } %>
           <% if (!maWebhookSecret && tajemstviZProstredi) { %>Bez <code>SHOP_WEBHOOK_SECRET</code> se u převodu nepodá balík.<% } %>
-          <% if (!maWebhookSecret && !tajemstviZProstredi) { %>Bez tajemství pro podání balíku (<a href="<%= urlDetailu %>?tab=napojeni">Napojení e-shopu</a>) se u převodu nepodá balík.<% } %>
+          <% if (!maWebhookSecret && !tajemstviZProstredi) { %>Bez tajemství pro volání e-shopu (<a href="<%= urlDetailu %>?tab=napojeni">Napojení e-shopu</a>) se u převodu nepodá balík.<% } %>
           Objednávky se v takovém případě jen zadrží a čekají na další expedici.
         </div>
         <% } %>
@@ -537,7 +538,7 @@
               styl: 'grid-column:1 / -1',
               hint: 'Dostane nové poptávky systému jako Vyřizuje a push o nich, vidí všechny poptávky systému. Když ho vyměníte, jeho poptávky systému i ty, které nikdo nevyřizuje, převezme nový. Nabízí se, kdo má v Přístupech Poptávky.' } }) %>
             <%- include('../../includes/pole', { pole: { label: 'Výrobní kroky', name: 'vyrobni_kroky', typ: 'toggle', value: np.vyrobni_kroky,
-              popisek: 'Stavy výroby u poptávek', hint: 'Přidá stavy Příze odeslaná, Poslat zákazníkovi a Odeslaná zákazníkovi (zakázky Dílny).' } }) %>
+              popisek: 'Stavy výroby u poptávek', hint: 'Přidá stavy Příze odeslaná, Poslat zákazníkovi a Odeslaná zákazníkovi (zakázky Dílny). Vypnutí vypne i registraci, slevu a poptávky pletařek.' } }) %>
             <%- include('../../includes/pole', { pole: { label: 'Uchovat poptávku bez objednávky', name: 'uchovani_mesicu', typ: 'number', value: np.uchovani_mesicu,
               min: 1, max: 120, step: 1, required: true, zobraz: `${np.uchovani_mesicu} ${mesice(np.uchovani_mesicu)}`,
               hint: 'Měsíců od přijetí, odeslaná nabídka lhůtu prodlouží. Potom se poptávka ukáže v záložce Ke smazání.' } }) %>

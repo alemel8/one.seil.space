@@ -1,0 +1,301 @@
+<%
+  const CESTA = '/crm/pletarky';
+  const tvar = (n, jedna, dve, pet) => n === 1 ? jedna : n >= 2 && n <= 4 ? dve : pet;
+  const dovednosti = new Map(DOVEDNOSTI);
+  const kapacity = new Map(KAPACITY);
+  const stavy = new Map(STAVY_PLETAREK);
+  const L = LIMITY_PLETARKY;
+  const maFiltr = Boolean(filtry.dovednost || filtry.kapacita || filtry.region || filtry.nakupy || filtry.hledani);
+  const vychoziZalozka = ZALOZKY_PLETAREK[0][0];
+  const nazevZalozky = ZALOZKY_PLETAREK.find(z => z[0] === tab)[1];
+
+  // Odkazy drží filtry a vlastní velikost stránky; záložka a stránka se mění.
+  // Prázdné parametry do adresy nejdou.
+  const zaklad = {
+    q: filtry.hledani, dovednost: filtry.dovednost, kapacita: filtry.kapacita, region: filtry.region,
+    nakupy: filtry.nakupy ? '1' : '', tab: tab === vychoziZalozka ? '' : tab,
+    velikost: strany.vlastniVelikost ? String(strany.naStranku) : '',
+  };
+  const odkaz = (zmeny = {}) => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries({ ...zaklad, ...zmeny })) if (v) p.set(k, v);
+    const s = p.toString();
+    return CESTA + (s ? '?' + s : '');
+  };
+  const bezFiltru = { q: '', dovednost: '', kapacita: '', region: '', nakupy: '' };
+  const zalozky = ZALOZKY_PLETAREK.map(([klic, popisek]) => ({ klic, popisek, pocet: pocty[klic] }));
+  const kc = n => Number(n || 0).toLocaleString('cs-CZ') + ' Kč';
+
+  // Po chybě ručního založení se modal otevře znovu s tím, co obsluha vyplnila.
+  const nova = locals.novaPletarka || null;
+  const h = k => (nova && nova.hodnoty[k] != null ? nova.hodnoty[k] : '');
+  const vybraneNove = nova ? nova.hodnoty.dovednosti || [] : [];
+%>
+
+<div class="page-header">
+  <div class="page-header-left">
+    <h1>Pletařky</h1>
+    <p><%= total.toLocaleString('cs-CZ') %> <%= tvar(total, 'pletařka', 'pletařky', 'pletařek') %><%= maFiltr ? (total >= 2 && total <= 4 ? ' odpovídají filtru' : ' odpovídá filtru') : '' %> na záložce <%= nazevZalozky %></p>
+  </div>
+  <div class="page-header-akce">
+    <button type="button" class="btn btn-primary" data-modal-open="modalNovaPletarka">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      Přidat pletařku
+    </button>
+  </div>
+</div>
+
+<% if (smazano) { %>
+<div class="hlaska hlaska-ok" role="status" data-hlaska>Profil pletařky byl smazán i s ukázkami práce. Zákaznický účet v e-shopu zůstal.</div>
+<% } %>
+
+<%- include('../../includes/zalozky', { nazev: 'Pletařky podle stavu', zalozky, tab, adresa: k => odkaz({ tab: k === vychoziZalozka ? '' : k }) }) %>
+
+<form method="get" action="<%= CESTA %>" class="filtr-lista">
+  <% if (tab !== vychoziZalozka) { %><input type="hidden" name="tab" value="<%= tab %>"><% } %>
+  <% if (strany.vlastniVelikost) { %><input type="hidden" name="velikost" value="<%= strany.naStranku %>"><% } %>
+  <input type="text" name="q" value="<%= filtry.hledani %>" placeholder="Hledat jméno, e-mail, telefon…" class="form-control" aria-label="Hledat jméno, e-mail, telefon nebo region">
+  <select name="dovednost" class="form-select" aria-label="Dovednost">
+    <option value="">Všechny dovednosti</option>
+    <% DOVEDNOSTI.forEach(([k, popisek]) => { %><option value="<%= k %>" <%= filtry.dovednost === k ? 'selected' : '' %>><%= popisek %></option><% }) %>
+  </select>
+  <select name="kapacita" class="form-select" aria-label="Kapacita za měsíc">
+    <option value="">Jakákoli kapacita</option>
+    <% KAPACITY.forEach(([k, popisek]) => { %><option value="<%= k %>" <%= filtry.kapacita === k ? 'selected' : '' %>><%= popisek %> měsíčně</option><% }) %>
+  </select>
+  <input type="text" name="region" value="<%= filtry.region %>" placeholder="Region" class="form-control filtr-uzsi" maxlength="<%= L.region %>" aria-label="Region">
+  <label class="plet-filtr-volba">
+    <input type="checkbox" name="nakupy" value="1" <%= filtry.nakupy ? 'checked' : '' %>>
+    Nové (<%= NOVE_DNI %> dní) s nákupem
+  </label>
+  <button type="submit" class="btn btn-outline">Filtrovat</button>
+  <% if (maFiltr) { %>
+    <a href="<%= odkaz(bezFiltru) %>" class="btn btn-ghost">Zrušit filtr</a>
+  <% } %>
+</form>
+
+<div class="table-wrapper">
+  <%# tesna + min-width:0: devět sloupců z plánu se vejde i vedle menu (1366 px),
+      na telefonu zůstane jméno a stav bez posouvání do strany (jako Poptávky). %>
+  <table class="data-table tesna plet-tabulka" style="min-width:0;">
+    <thead>
+      <tr>
+        <th>Jméno</th>
+        <th class="hide-mobile">Region</th>
+        <th class="hide-mobile">Dovednosti</th>
+        <th class="hide-mobile">Kapacita</th>
+        <th class="mobil">Stav</th>
+        <th class="hide-mobile"><span title="Podle zálohy hesla, kterou One SEIL drží k účtu e-shopu">Heslo</span></th>
+        <th class="hide-mobile">E-mail potvrzen</th>
+        <th class="hide-mobile">Registrace</th>
+        <th class="hide-mobile"><span title="Objednávky s řádkem Sleva pro pletařky za posledních <%= NAKUPY_DNI %> dní, bez stornovaných">Nákupy se slevou</span></th>
+      </tr>
+    </thead>
+    <tbody>
+      <% if (!pletarky.length) { %>
+        <tr><td colspan="9">
+          <div class="prazdno">
+            <% if (maFiltr) { %>
+              <strong>Filtru neodpovídá žádná pletařka</strong>
+              <a href="<%= odkaz(bezFiltru) %>" class="btn btn-outline btn-sm">Zrušit filtr</a>
+            <% } else if (tab === 'nove') { %>
+              <strong>Za posledních <%= NOVE_DNI %> dní se žádná pletařka neregistrovala</strong>
+              Ostatní jsou na záložce <a href="<%= odkaz({ tab: 'vse' }) %>">Všechny</a>.
+            <% } else if (tab === 'ke-smazani') { %>
+              <strong>Nic ke smazání</strong>
+              Pletařka sem přijde, až jí uplyne lhůta uchování (registrace a dva roky).
+            <% } else if (tab === 'nespolupracuje') { %>
+              <strong>Žádná vyřazená pletařka</strong>
+            <% } else if (tab === 'spolupracuje') { %>
+              <strong>Teď nespolupracuje žádná pletařka</strong>
+            <% } else { %>
+              <strong>Zatím žádné pletařky</strong>
+              Registrace přicházejí z formuláře e-shopu, ručně pletařku založíte tlačítkem Přidat pletařku.
+            <% } %>
+          </div>
+        </td></tr>
+      <% } %>
+      <% pletarky.forEach(function (p) {
+        const jmeno = [p.jmeno, p.prijmeni].filter(Boolean).join(' ') || p.email || '(bez jména)';
+        const zaznam = Boolean(p.profil_smazan_at);
+        const textDovednosti = (p.dovednosti || []).map(k => dovednosti.get(k) || k).join(', ');
+        const poLhute = jenDatum(p.smazat_po) <= dnes;
+      %>
+      <tr data-href="<%= CESTA %>/<%= encodeURIComponent(p.id) %>">
+        <td>
+          <a href="<%= CESTA %>/<%= encodeURIComponent(p.id) %>" class="radek-odkaz"><%= jmeno %></a>
+          <% if (p.email && jmeno !== p.email) { %><br><span class="sekundarni plet-email" title="<%= p.email %>"><%= p.email %></span><% } %>
+        </td>
+        <td class="hide-mobile"><% if (p.region) { %><span class="radek-text" title="<%= p.region %>"><%= p.region %></span><% } else { %>–<% } %></td>
+        <td class="hide-mobile"><% if (textDovednosti) { %><span class="radek-text" title="<%= textDovednosti %>"><%= textDovednosti %></span><% } else { %>–<% } %></td>
+        <td class="hide-mobile sekundarni plet-nowrap"><%= p.kapacita ? kapacity.get(p.kapacita) || p.kapacita : '–' %></td>
+        <td class="mobil">
+          <% if (zaznam) { %>
+            <span class="badge badge-neutral" title="Profil smazaný, zůstal jen záznam vyřazené pletařky">Profil smazán</span>
+          <% } else { %>
+            <span class="badge badge-<%= tonStavu(p.stav) %>"><%= stavy.get(p.stav) || p.stav %></span>
+          <% } %>
+          <% if (poLhute) { %><span class="badge badge-varovani" title="Lhůta uchování uplynula <%= ceskeDatum(jenDatum(p.smazat_po)) %>">Po lhůtě</span><% } %>
+        </td>
+        <td class="hide-mobile sekundarni"><%= zaznam ? '–' : p.ma_heslo ? 'Ano' : 'Ne' %></td>
+        <td class="<%= p.email_overen_at ? 'mono ' : '' %>sekundarni hide-mobile"><%= p.email_overen_at ? ceskeDatum(prazskeDatum(p.email_overen_at)) : (zaznam ? '–' : 'Ne') %></td>
+        <td class="mono sekundarni hide-mobile"><%= ceskeDatum(prazskeDatum(p.registrovana_at)) %></td>
+        <td class="hide-mobile sekundarni plet-nowrap">
+          <% if (p.nakupy_objednavek) { %><%= kc(p.nakupy_sleva) %><br><span class="plet-pocet"><%= p.nakupy_objednavek %> <%= tvar(p.nakupy_objednavek, 'objednávka', 'objednávky', 'objednávek') %></span><% } else { %>–<% } %>
+        </td>
+      </tr>
+      <% }) %>
+    </tbody>
+  </table>
+</div>
+<%- include('../../includes/strankovani', { strany }) %>
+
+<!-- Modal: ručně založená pletařka (telefon, osobně). Účet v e-shopu vznikne
+     bez hesla, heslo si nastaví z pozvánky poslané z detailu. -->
+<div class="modal-backdrop<%= nova ? ' open' : '' %>" id="modalNovaPletarka">
+  <div class="modal">
+    <div class="modal-header">
+      <h2 class="modal-title">Přidat pletařku</h2>
+      <button type="button" class="modal-close" data-modal-close="modalNovaPletarka" aria-label="Zavřít">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <% if (!eshopy.length) { %>
+    <div class="modal-body">
+      <p style="margin:0;font-size:13.5px;">Pletařky má jen e-shop se zapnutými výrobními kroky poptávek (Nastavení → Eshopy → Poptávky). Žádný takový teď není, pletařku proto není kam založit.</p>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn btn-outline" data-modal-close="modalNovaPletarka">Zavřít</button>
+    </div>
+    <% } else { %>
+    <form method="post" action="<%= CESTA %>/vytvorit" autocomplete="off" id="formNovaPletarka">
+      <div class="modal-body">
+        <% if (nova && nova.chyba) { %>
+        <div class="hlaska hlaska-chyba" role="alert" data-hlaska>Pletařka se nezaložila: <%= nova.chyba %></div>
+        <% } %>
+        <div class="form-grid">
+          <% if (eshopy.length > 1) { %>
+          <div class="form-group col-span-2">
+            <label class="form-label required" for="npEshop">E-shop</label>
+            <select name="eshop" id="npEshop" class="form-select" required>
+              <% eshopy.forEach(function (e) { %>
+              <option value="<%= e.id %>" <%= h('eshop') === String(e.id) ? 'selected' : '' %>><%= e.name %><%= e.active ? '' : ' (neaktivní)' %></option>
+              <% }) %>
+            </select>
+          </div>
+          <% } else { %>
+          <input type="hidden" name="eshop" value="<%= eshopy[0].id %>">
+          <% } %>
+
+          <div class="form-group">
+            <label class="form-label required" for="npEmail">E-mail</label>
+            <input type="email" name="email" id="npEmail" class="form-control" maxlength="<%= L.email %>" required value="<%= h('email') %>">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="npTelefon">Telefon</label>
+            <input type="tel" name="telefon" id="npTelefon" class="form-control" maxlength="<%= L.telefon %>" pattern="[+0-9 \(\)\/\-]*" title="Číslice, mezery a znaky + ( ) / -" value="<%= h('telefon') %>">
+          </div>
+          <div class="form-group">
+            <label class="form-label required" for="npJmeno">Jméno</label>
+            <input type="text" name="jmeno" id="npJmeno" class="form-control" maxlength="<%= L.jmeno %>" required pattern=".*\S.*" title="Pole nesmí být prázdné" value="<%= h('jmeno') %>">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="npPrijmeni">Příjmení</label>
+            <input type="text" name="prijmeni" id="npPrijmeni" class="form-control" maxlength="<%= L.prijmeni %>" value="<%= h('prijmeni') %>">
+          </div>
+          <small class="form-hint col-span-2" style="margin-top:-6px;">
+            Když účet s tímto e-mailem v e-shopu už je, pletařka se k němu jen připojí: jméno, telefon ani heslo účtu se nezmění.
+          </small>
+
+          <div class="form-group col-span-2">
+            <label class="form-label required" for="npSouhlas">Jak a kdy dala souhlas</label>
+            <textarea name="souhlas_text" id="npSouhlas" class="form-control" rows="2" maxlength="<%= L.souhlasText %>" required placeholder="např. telefonicky, souhlasí se zpracováním údajů pro spolupráci na zakázkách"><%= h('souhlas_text') %></textarea>
+          </div>
+          <div class="form-group">
+            <label class="form-label required" for="npSouhlasDen">Den souhlasu</label>
+            <input type="date" name="souhlas_den" id="npSouhlasDen" class="form-control" max="<%= dnes %>" required value="<%= h('souhlas_den') || dnes %>">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="npKapacita">Kapacita za měsíc</label>
+            <select name="kapacita" id="npKapacita" class="form-select">
+              <option value="">Neuvedeno</option>
+              <% KAPACITY.forEach(([k, popisek]) => { %><option value="<%= k %>" <%= h('kapacita') === k ? 'selected' : '' %>><%= popisek %></option><% }) %>
+            </select>
+          </div>
+
+          <div class="form-group col-span-2">
+            <span class="form-label" id="npDovednostiPopisek">Dovednosti</span>
+            <div class="dny-expedice plet-dovednosti" role="group" aria-labelledby="npDovednostiPopisek">
+              <% DOVEDNOSTI.forEach(([k, popisek]) => { %>
+              <label class="den-expedice">
+                <input type="checkbox" name="dovednosti" value="<%= k %>"<%= vybraneNove.includes(k) ? ' checked' : '' %>>
+                <span><%= popisek %></span>
+              </label>
+              <% }) %>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="npRegion">Region</label>
+            <input type="text" name="region" id="npRegion" class="form-control" maxlength="<%= L.region %>" value="<%= h('region') %>">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="npZkusenost">Zkušenost</label>
+            <input type="text" name="zkusenost" id="npZkusenost" class="form-control" maxlength="<%= L.zkusenost %>" value="<%= h('zkusenost') %>">
+          </div>
+          <div class="form-group col-span-2">
+            <label class="form-label" for="npOSobe">O sobě</label>
+            <textarea name="o_sobe" id="npOSobe" class="form-control" rows="2" maxlength="<%= L.oSobe %>"><%= h('o_sobe') %></textarea>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="npIco">IČO</label>
+            <input type="text" name="ico" id="npIco" class="form-control" maxlength="12" inputmode="numeric" value="<%= h('ico') %>">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="npFirma">Firma z ARES</label>
+            <input type="text" name="firma_ares" id="npFirma" class="form-control" maxlength="<%= L.firmaAres %>" value="<%= h('firma_ares') %>">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="npMistoId">Výdejní místo (ID)</label>
+            <input type="text" name="vydejni_misto_id" id="npMistoId" class="form-control" maxlength="<%= L.vydejniMistoId %>" inputmode="numeric" pattern="\d*" title="Jen číslice (číslo pobočky Zásilkovny)" value="<%= h('vydejni_misto_id') %>">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="npMisto">Výdejní místo (název)</label>
+            <input type="text" name="vydejni_misto" id="npMisto" class="form-control" maxlength="<%= L.vydejniMisto %>" value="<%= h('vydejni_misto') %>">
+          </div>
+          <div class="form-group col-span-2">
+            <label class="form-label" for="npPoznamka">Poznámka obsluhy</label>
+            <textarea name="poznamka_obsluhy" id="npPoznamka" class="form-control" rows="2" maxlength="<%= L.poznamkaObsluhy %>"><%= h('poznamka_obsluhy') %></textarea>
+            <small class="form-hint">Jen pro One SEIL, do e-shopu nejde.</small>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <small class="form-hint plet-paticka-hint">Účet v e-shopu vznikne bez hesla. Heslo si pletařka nastaví z pozvánky, kterou jí pošlete z detailu.</small>
+        <button type="button" class="btn btn-outline" data-modal-close="modalNovaPletarka">Zrušit</button>
+        <button type="submit" class="btn btn-primary">Založit pletařku</button>
+      </div>
+    </form>
+    <% } %>
+  </div>
+</div>
+
+<% if (nova) { %>
+<script>
+// Modal otevřený serverem po chybě: zamknout rolování stránky jako openModal() v app.js.
+document.body.style.overflow = 'hidden';
+</script>
+<% } %>
+
+<style>
+.plet-filtr-volba { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; color: var(--text-primary); cursor: pointer; }
+.plet-email { font-size: 12px; display: inline-block; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+/* Dlouhé hlavičky (E-mail potvrzen, Nákupy se slevou) na dva řádky, region a dovednosti užší. */
+.plet-tabulka th { white-space: normal; }
+.plet-tabulka .radek-text { min-width: 0; max-width: 170px; overflow-wrap: break-word; }
+.plet-tabulka .plet-nowrap { white-space: nowrap; }
+.plet-tabulka .plet-pocet { font-size: 11.5px; }
+.plet-dovednosti .den-expedice span { padding: 8px 12px; }
+.plet-paticka-hint { margin-right: auto; max-width: 360px; }
+@media (max-width: 600px) { .plet-paticka-hint { display: none; } }
+</style>

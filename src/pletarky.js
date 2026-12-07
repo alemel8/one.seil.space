@@ -1073,3 +1073,120 @@ export async function registrujPletarku(sql, shop, data, { log = null } = {}) {
   if (vysledek.status !== 201) await smazSoubor();
   return vysledek;
 }
+
+// ── Obrazovky CRM (src/routes/pletarky.js, detail kontaktu) ─────
+
+/** E-shopy s pletařkami (výrobní kroky poptávek, dnes Dílna): kam jde pletařku založit ručně. */
+export async function eshopyPletarek(sql) {
+  return sql`
+    SELECT s.id, s.name, s.slug, s.active
+      FROM shops s JOIN shop_poptavky sp ON sp.shop_id = s.id
+     WHERE sp.vyrobni_kroky
+     ORDER BY s.id
+  `;
+}
+
+/**
+ * Formulář ručního založení (modal na seznamu CRM → Pletařky): účet e-shopu
+ * (email, jmeno, prijmeni, telefon), profil (SLOUPCE_PROFILU a
+ * poznamka_obsluhy, nepovinný, doplní se i na detailu) a povinně, jak a kdy
+ * pletařka dala souhlas (souhlas_text a den souhlas_den, ne v budoucnosti).
+ * Dnešní souhlas dostane čas zápisu, starší poledne svého dne (jako ručně
+ * zapsaná poptávka). `dnes` je pražské datum.
+ *
+ * Vrací { data: { ucet, profil, poznamkaObsluhy, souhlasText, souhlasAt },
+ * chyby: { pole: kód } } s kódy povinne, email, telefon, dlouhe, neplatne,
+ * datum, budoucnost a kódy normalizujPole().
+ */
+export function zalozeniZFormulare(vstup, { dnes = prazskeDatum(new Date()), ted = new Date() } = {}) {
+  const v = objekt(vstup) || {};
+  const chyby = {};
+
+  const email = (textPole(v.email) ?? '').toLowerCase();
+  if (!email) chyby.email = 'povinne';
+  else if (email.length > LIMITY_PLETARKY.email || !platnyEmail(email)) chyby.email = 'email';
+  const jmeno = textPole(v.jmeno);
+  if (jmeno === null) chyby.jmeno = 'neplatne';
+  else if (!jmeno) chyby.jmeno = 'povinne';
+  else if (jmeno.length > LIMITY_PLETARKY.jmeno) chyby.jmeno = 'dlouhe';
+  const prijmeni = textPole(v.prijmeni);
+  if (prijmeni === null) chyby.prijmeni = 'neplatne';
+  else if (prijmeni.length > LIMITY_PLETARKY.prijmeni) chyby.prijmeni = 'dlouhe';
+  const telefon = telefonPole(v.telefon);
+  if (telefon === null) chyby.telefon = 'telefon';
+
+  const { data: profil, chyby: chybyProfilu } = normalizujPole(v, { povolene: [...SLOUPCE_PROFILU, 'poznamka_obsluhy'] });
+  Object.assign(chyby, chybyProfilu);
+
+  const souhlasText = typeof v.souhlas_text === 'string' ? text(v.souhlas_text) : '';
+  if (!souhlasText) chyby.souhlas_text = 'povinne';
+  else if (souhlasText.length > LIMITY_PLETARKY.souhlasText) chyby.souhlas_text = 'dlouhe';
+  const den = typeof v.souhlas_den === 'string' ? jenDatum(v.souhlas_den.trim()) : null;
+  if (!den) chyby.souhlas_den = 'datum';
+  else if (den > dnes) chyby.souhlas_den = 'budoucnost';
+  const souhlasAt = den && den <= dnes ? (den === dnes ? ted : new Date(`${den}T12:00:00Z`)) : null;
+
+  const { poznamka_obsluhy: poznamkaObsluhy = '', ...sloupceProfilu } = profil;
+  return {
+    data: {
+      ucet: { email, jmeno: jmeno ?? '', prijmeni: prijmeni ?? '', telefon: telefon ?? '' },
+      profil: sloupceProfilu, poznamkaObsluhy, souhlasText, souhlasAt,
+    },
+    chyby,
+  };
+}
+
+/**
+ * Ruční založení obsluhou v jedné transakci: účet e-shopu přes
+ * registrujUcetEshopu() s `existujici` (už registrovaný účet se jen použije,
+ * heslo ani profil účtu se nemění) a profil se zdrojem 'obsluha'. Heslo si
+ * pletařka nastaví z pozvánky (src/pletarky-pozvanka.js).
+ *
+ * shop = { id, name } z eshopyPletarek(), data ze zalozeniZFormulare().
+ * Vrací { id, contactId, novyUcet }, nebo { chyba: 'uz-pletarka', id }, když
+ * účet už profil nebo záznam po odvolání souhlasu má (id toho profilu).
+ */
+export async function zalozPletarkuObsluhou(sql, shop, data, { uzivatelId = null } = {}) {
+  try {
+    return await sql.begin(async (tx) => {
+      const { contactId, novyUcet } = await registrujUcetEshopu(tx, shop, data.ucet, { existujici: true });
+      const p = await zalozPletarku(tx, {
+        contactId, shopId: shop.id, zdroj: 'obsluha', profil: data.profil,
+        souhlasText: data.souhlasText, souhlasAt: data.souhlasAt, poznamkaObsluhy: data.poznamkaObsluhy,
+        novyUcet, uzivatelId,
+      });
+      return { id: p.id, contactId, novyUcet };
+    });
+  } catch (err) {
+    if (!(err instanceof UzPletarka)) throw err;
+    // Týž kontakt jako v registrujUcetEshopu(): nejstarší s touto adresou.
+    const [p] = await sql`
+      SELECT p.id
+        FROM crm_contacts c JOIN pletarky p ON p.contact_id = c.id AND p.shop_id = ${shop.id}
+       WHERE LOWER(c.email) = ${data.ucet.email}
+       ORDER BY c.created_at LIMIT 1
+    `;
+    return { chyba: 'uz-pletarka', id: p?.id ?? null };
+  }
+}
+
+/**
+ * Profil pletařky kontaktu pro záložku Pletařka v detailu kontaktu (jen ke
+ * čtení) a odznak. Kontakt má profil nejvýš v jednom e-shopu s pletařkami;
+ * kdyby jich bylo víc, přednost má živý profil před záznamem po odvolání
+ * souhlasu a pak nejnovější registrace. Null, když profil není.
+ */
+export async function pletarkaKontaktu(sql, contactId) {
+  const [p] = await sql`
+    SELECT p.id, p.shop_id, p.stav, p.email_overen_at, p.dovednosti, p.kapacita, p.region,
+           p.registrovana_at, p.smazat_po, p.profil_smazan_at,
+           (cs.password_backup <> '') AS ma_heslo, s.name AS eshop_nazev
+      FROM pletarky p
+      JOIN crm_contact_shops cs ON cs.contact_id = p.contact_id AND cs.shop_id = p.shop_id
+      JOIN shops s              ON s.id = p.shop_id
+     WHERE p.contact_id = ${String(contactId)}
+     ORDER BY (p.profil_smazan_at IS NULL) DESC, p.registrovana_at DESC, p.id DESC
+     LIMIT 1
+  `;
+  return p ?? null;
+}
