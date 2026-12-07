@@ -57,7 +57,7 @@ import {
   MAX_CENA_PRACE, MAX_ZPRAVA_ODPOVEDI, CHYBY_ODPOVEDI, DUVODY_ZAKAZEK, DRUHY_EMAILU,
 } from '../src/pletarky-zakazky.js';
 import { prazskeDatum, pridejDny, ceskeDatum } from '../src/prazsky-cas.js';
-import { deleteAttachment } from '../src/attachments.js';
+import { deleteAttachment, loadSharp } from '../src/attachments.js';
 import { closeAll } from '../src/db.js';
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
@@ -162,6 +162,16 @@ describe('zadání pro pletařku bez údajů zákazníka', () => {
     // Telefon zákazníka i bez mezer a předvolby, jen číslice.
     const jinak = citliveUdaje({ telefon: '00420 602 333 444' });
     assert.equal(vycistiText('Číslo 602333444 a 420602333444', jinak), 'Číslo … a …');
+    // IČO nalepené na písmena (DIČ) a číslice IČO a telefonu s jinými oddělovači.
+    assert.equal(t('DIČ CZ12345678, IC12345678, IČO 123 45 678'), 'DIČ CZ…, IC…, IČO …');
+    assert.equal(t('Volejte 777  123  456, 777 – 123 – 456 nebo 7771 23456'), 'Volejte …, … nebo …');
+    // Slovenský telefon napsaný domácím tvarem s nulou.
+    const sk = citliveUdaje({ telefon: '+421 905 123 456' });
+    assert.equal(vycistiText('Volajte 0905 123 456, 0905123456 alebo 0905/123 456', sk), 'Volajte …, … alebo …');
+    // IČO uložené s úvodní nulou zákazník píše i bez ní.
+    assert.equal(vycistiText('IČO 1234561 a 01234561', citliveUdaje({ ico: '01234561' })), 'IČO … a …');
+    // Jiná čísla zůstanou (data, míry, desetimístná).
+    assert.equal(t('Objednávka 9123456780'), 'Objednávka 9123456780');
   });
 
   test('zadání: bílý seznam, zboží jen název a počet; košík, název poptávky ani kontakty ne', () => {
@@ -1456,6 +1466,46 @@ describe('zakázky pletařek nad databází', { skip: PRESKOCIT }, () => {
     assert.ok(posta2.odeslane[0].html.includes('Předlohu od zákazníka už máte z prvního e-mailu.'));
   });
 
+  test('zrušení během přípravy e-mailů po výběru: vybraná dostane jen „Zakázka byla zrušena“, předlohu ne', async () => {
+    const soubor = (buf, mime, nazev) => ({ buf, mime, originalName: nazev, category: 'predloha', bezeZmeny: true });
+    const p = await poptavka(shop.b, { prilohy: [soubor(PNG, 'image/png', 'a.png')] });
+    const { o } = await rozeslat(p);
+    const posta = postak();
+    // Výběr už commitnul a připravuje předlohu (sharp); obsluha mezitím poptávku zruší.
+    const nacti = async () => {
+      const zrusene = await zrus(p.id);
+      await poZruseniPoptavky(sql, p.id, zrusene, { posli: posta.posli, ...rychle });
+      return loadSharp();
+    };
+    const v = await vybratPletarku(sql, { osloveniId: o.a, posli: posta.posli, nacti, ...rychle });
+    assert.equal(v.ok, true);
+    assert.deepEqual(v.emaily.chyby, []);
+    // Nejdřív e-mail o zrušení (odešel během přípravy), pak nevybrané; „Zakázka je vaše“ se vynechala.
+    const prijato = posta.odeslane.map((e) => [e.to, e.subject.split(':')[0]]);
+    assert.deepEqual(prijato[0], [pl.a.email, 'Zakázka byla zrušena']);
+    assert.deepEqual(prijato.slice(1).sort(), [
+      [pl.b.email, 'Zakázku jsme zadali jinde'],
+      [pl.c.email, 'Zakázku jsme zadali jinde'],
+    ].sort());
+    assert.ok(posta.odeslane.every((e) => e.attachments === undefined), 'předloha k zrušené zakázce neodešla');
+    const a = await radek(o.a);
+    assert.deepEqual([a.stav, a.predloha_odeslana], ['zrusena', false]);
+    assert.deepEqual((await akce(p.id, 'email')), [], 'vynechání není chyba odeslání');
+  });
+
+  test('e-mail o zrušení se vynechá, když obsluha pletařku mezitím oslovila znovu', async () => {
+    const p = await poptavka(shop.b);
+    const { o } = await rozeslat(p);
+    const zrusene = await zrus(p.id);
+    // Poptávka vrácená do práce a pletařka a znovu oslovená dřív, než e-maily o zrušení odešly.
+    await sql`UPDATE poptavky SET stav = 'nova' WHERE id = ${p.id}`;
+    await sql`UPDATE poptavky_pletarky SET stav = 'odeslano', rozhodnuto_at = NULL WHERE id = ${o.a}`;
+    const posta = postak();
+    const v = await poZruseniPoptavky(sql, p.id, zrusene, { posli: posta.posli, ...rychle });
+    assert.deepEqual([v.odeslano, v.chyby], [2, []]);
+    assert.deepEqual(posta.odeslane.map((e) => e.to).sort(), [pl.b.email, pl.c.email].sort());
+  });
+
   test('dva souběžné výběry: projde jen jeden a „Zakázka je vaše“ odejde jednou', async () => {
     const p = await poptavka(shop.b);
     const oA = await osloveni(p, 'a', 'nabidla');
@@ -1677,6 +1727,70 @@ describe('zakázky pletařek nad databází', { skip: PRESKOCIT }, () => {
     assert.deepEqual(await ulozPletarku(sql, d.id, { stav: 'nespolupracuje' }, { uzivatelId: autor }), { ok: true, zmeneno: ['stav'] });
     assert.equal((await radek(oNova)).stav, 'zrusena');
     assert.deepEqual((await udalosti(nova.id)).map((e) => [e.text, e.detail.akce]), [['Pletařka už nespolupracuje, oslovení je uzavřené', 'nespolupracuje']]);
+  });
+
+  // Odmítnutí → zájem souběžně s přechodem pletařky na Nespolupracuje (zápis
+  // obsluhy na kartě i odpověď z API e-shopu): nespolupracující nesmí zůstat nabídka.
+  const odpovedet = (cesta, s, p, o, profil) => (cesta === 'api'
+    ? odpovedZApi(s, profil, shop.soubeh.id, o, { zajem: true, cena: 1800, termin: TERMIN }, { now: NOW, push: pushe().push })
+    : zapsatOdpoved(s, { osloveniId: o, poptavkaId: p.id, zajem: true, cena: '1800', termin: TERMIN, zapsal: autor, now: NOW, push: pushe().push }));
+
+  test('odmítnutí → zájem × Nespolupracuje, Nespolupracuje dřív: odpověď skončí konfliktem a odmítnutí zůstane', async () => {
+    for (const cesta of ['obsluha', 'api']) {
+      const k = await pletarka(shop.soubeh, `na-${cesta}`);
+      const p = await poptavka(shop.soubeh);
+      const o = await osloveni(p, `na-${cesta}`, 'odmitla');
+      const profil = await pletarkaProEshop(sql, shop.soubeh.id, k.contact_id);
+      const odpS = await spojeni();
+      let drzitel = null;
+      let beh = null;
+      try {
+        drzitel = await drzet((tx) => tx`SELECT 1 FROM poptavky WHERE id = ${p.id} FOR NO KEY UPDATE`);
+        beh = odpovedet(cesta, odpS.s, p, o, profil);
+        assert.ok(await ceka(drzitel.pid), `${cesta}: odpověď čeká na zámek poptávky`);
+        assert.deepEqual(await nastavStav(sql, k.id, 'nespolupracuje', { uzivatelId: autor }), { zmeneno: true }, cesta);
+        await drzitel.pustit();
+        assert.deepEqual(await beh, { chyba: 'konflikt', duvod: 'nespolupracuje' }, cesta);
+        const x = await radek(o);
+        assert.deepEqual([x.stav, x.cena_prace], ['odmitla', null], `${cesta}: odmítnutí beze změny`);
+        assert.deepEqual(await akce(p.id, 'odpoved'), [], `${cesta}: žádná událost odpovědi`);
+      } finally {
+        await drzitel?.konec();
+        await Promise.allSettled([beh]);
+        await odpS.s.end({ timeout: 5 });
+      }
+    }
+  });
+
+  test('odmítnutí → zájem × Nespolupracuje, odpověď dřív: Nespolupracuje počká a nabídku hned uzavře', async () => {
+    for (const cesta of ['obsluha', 'api']) {
+      const k = await pletarka(shop.soubeh, `nb-${cesta}`);
+      const p = await poptavka(shop.soubeh);
+      const o = await osloveni(p, `nb-${cesta}`, 'odmitla');
+      const profil = await pletarkaProEshop(sql, shop.soubeh.id, k.contact_id);
+      const odpS = await spojeni();
+      const stavS = await spojeni();
+      let drzitel = null;
+      const behy = [];
+      try {
+        // Odpověď už přepsala řádek oslovení a stojí na zápisu události.
+        drzitel = await drzet((tx) => tx`LOCK TABLE poptavky_udalosti IN SHARE MODE`);
+        behy.push(odpovedet(cesta, odpS.s, p, o, profil));
+        assert.ok(await ceka(drzitel.pid), `${cesta}: odpověď čeká uprostřed transakce`);
+        behy.push(nastavStav(stavS.s, k.id, 'nespolupracuje', { uzivatelId: autor }));
+        assert.ok(await ceka(odpS.pid), `${cesta}: Nespolupracuje čeká na řádek oslovení, který drží odpověď`);
+        await drzitel.pustit();
+        const [v, n] = await Promise.all(behy);
+        assert.equal(v.ok, true, cesta);
+        assert.deepEqual(n, { zmeneno: true, zruseno: 1 }, cesta);
+        assert.equal((await radek(o)).stav, 'zrusena', `${cesta}: nabídka nespolupracující pletařky uzavřená`);
+      } finally {
+        await drzitel?.konec();
+        await Promise.allSettled(behy);
+        await odpS.s.end({ timeout: 5 });
+        await stavS.s.end({ timeout: 5 });
+      }
+    }
   });
 
   test('otevřené oslovení brání smazání poptávky, dokud není hotová nebo zrušená', async () => {

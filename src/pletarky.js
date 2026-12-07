@@ -331,7 +331,7 @@ export function registraceZApi(telo) {
     ucet = { email, jmeno: jmeno ?? '', prijmeni: prijmeni ?? '', telefon: tel ?? '', pwdhash };
   } else if (varianta === 'ucet') {
     userId = typeof b.userId === 'string' ? b.userId.trim() : '';
-    if (!userId || userId.length > 100 || /[\s\x00-\x1F\x7F]/.test(userId)) vadna.push('userId');
+    if (!platneUserId(userId)) vadna.push('userId');
     telefon = telefonPole(b.telefon);
     if (telefon === null) vadna.push('telefon');
     if (b.emailOveren !== undefined && b.emailOveren !== null && typeof b.emailOveren !== 'boolean') vadna.push('emailOveren');
@@ -722,8 +722,12 @@ const UZAVRENE_POPTAVKY = Object.freeze(['hotova', 'zrusena']);
  * { id, stav }). Přechod na Nespolupracuje uzavře otevřená oslovení pletařky
  * (odeslano, nabidla, chyba → zrusena) bez e-mailu, pod zámkem profilu
  * a bez zámku poptávky (pořadí zámků v hlavičce). Vybraná zakázka zůstává,
- * pletařka ji dokončí. Vrací null, když se stav nezměnil, jinak řádky
- * uzavřených oslovení [{ id, poptavka_id }] pro zapisUzavreniOsloveni().
+ * pletařka ji dokončí. Odmítnutá oslovení zůstávají, jen se zamknou: odpověď,
+ * která je právě mění na zájem, doběhne dřív a UPDATE ji uzavře; pozdější
+ * odpověď stav pletařky přečte až po zámku řádku oslovení (zapsatOdpoved
+ * v src/pletarky-zakazky.js) a skončí konfliktem. Vrací null, když se stav
+ * nezměnil, jinak řádky uzavřených oslovení [{ id, poptavka_id }] pro
+ * zapisUzavreniOsloveni().
  */
 async function zmenStav(tx, p, stav, uzivatelId) {
   if (p.stav === stav) return null;
@@ -732,6 +736,10 @@ async function zmenStav(tx, p, stav, uzivatelId) {
      WHERE id = ${p.id}
   `;
   if (stav !== 'nespolupracuje') return [];
+  // Odmítnutí se nepřepisují, jen zamknou: odpověď, která drží řádek oslovení
+  // (odmítnutí → zájem), doběhne dřív a UPDATE níž (nový snímek) její nabídku
+  // uzavře. Pořadí zámků se nemění (profil → řádky oslovení).
+  await tx`SELECT 1 FROM poptavky_pletarky WHERE pletarka_id = ${p.id} AND stav = 'odmitla' FOR UPDATE`;
   return [...await tx`
     UPDATE poptavky_pletarky SET stav = 'zrusena', rozhodnuto_at = NOW()
      WHERE pletarka_id = ${p.id} AND stav IN ('odeslano', 'nabidla', 'chyba')
@@ -989,10 +997,22 @@ export async function maPletarky(sql, shopId) {
 }
 
 /**
+ * Tvar id účtu z e-shopu (crm_contacts.id): neprázdné, nejvýš 100 znaků, bez
+ * bílých a řídicích znaků. NUL by Postgres u textového parametru odmítl
+ * (22021) a API by vrátilo 500 místo 404. Sdílí registrace i routy :userId.
+ */
+export function platneUserId(userId) {
+  const id = typeof userId === 'string' ? userId : '';
+  return Boolean(id) && id.length <= 100 && !/[\s\x00-\x1F\x7F]/.test(id);
+}
+
+/**
  * Profil pro API e-shopu: `userId` = crm_contacts.id registrovaného a aktivního
- * účtu téhož e-shopu s profilem (ne záznamem po odvolání). Jinak null.
+ * účtu téhož e-shopu s profilem (ne záznamem po odvolání). Jinak null, i pro
+ * id nepřípustného tvaru (platneUserId).
  */
 export async function pletarkaProEshop(sql, shopId, userId) {
+  if (!platneUserId(userId)) return null;
   const [p] = await sql`
     SELECT ${sloupceP(sql)}
       FROM pletarky p

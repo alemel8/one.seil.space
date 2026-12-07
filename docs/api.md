@@ -398,8 +398,12 @@ Společná pravidla:
 - Chyby jsou vždy `{ "error": "<česká věta>", "kod": "<kód>" }`.
 - `:userId` = `crm_contacts.id` (`id` z `/api/eshop/users`) registrovaného
   a aktivního účtu tohoto e-shopu s profilem pletařky (ne záznamem po
-  odvolání), jinak `404 pletarka-nenalezena`. E-shop ho bere jen z ověřené
-  relace, nikdy z adresy nebo těla od uživatele.
+  odvolání), jinak `404 pletarka-nenalezena` (i pro id s bílými nebo
+  řídicími znaky). E-shop ho bere jen z ověřené relace, nikdy z adresy nebo
+  těla od uživatele.
+- Tělo zápisových rout má limit: registrace 8 MB, odpověď na zakázku 64 KB,
+  ostatní 1 MB. Nad limitem `413 prilis-velke` dřív, než se tělo čte
+  (`error` limit uvede).
 - Odpovědi mají výslovný seznam polí níže. Poznámka obsluhy, ID z Airtable,
   `externiId`, kdo profil založil nebo změnil ani souhlas v nich nikdy nejsou.
 
@@ -407,14 +411,14 @@ Společná pravidla:
 |---|---|---|
 | `POST /api/eshop/pletarky` | `201` nový profil, `200` opakování | `400`, `404 ucet-nenalezen`, `409 ucet-existuje \| uz-pletarka \| externi-id-obsazeno`, `413`, `415` |
 | `GET /api/eshop/pletarky/seznam` | `200 { "pletarky": [{ "email", "sleva" }] }` | |
-| `POST /api/eshop/pletarky/:userId/overeno` | `200 { "ok": true }` | `404` |
+| `POST /api/eshop/pletarky/:userId/overeno` | `200 { "ok": true }` | `404`, `413`, `415` |
 | `GET /api/eshop/pletarky/:userId` | `200` profil | `404` |
-| `PATCH /api/eshop/pletarky/:userId` | `200` profil | `400`, `404` |
-| `POST /api/eshop/pletarky/:userId/odvolat` | `200 { "ok": true }` | `404`, `409 aktivni-zakazka` |
+| `PATCH /api/eshop/pletarky/:userId` | `200` profil | `400`, `404`, `413`, `415` |
+| `POST /api/eshop/pletarky/:userId/odvolat` | `200 { "ok": true }` | `404`, `409 aktivni-zakazka`, `413`, `415` |
 | `GET /api/eshop/pletarky/:userId/poptavky` | `200 { "zakazky": [ … ] }` | `404 pletarka-nenalezena \| zakazky-nedostupne` |
 | `GET /api/eshop/pletarky/:userId/poptavky/:rid` | `200` zakázka | `404 pletarka-nenalezena \| zakazka-nenalezena` |
 | `GET /api/eshop/pletarky/:userId/poptavky/:rid/prilohy/:aid` | `200` soubor předlohy | `404 pletarka-nenalezena \| zakazka-nenalezena \| priloha-nenalezena` |
-| `POST /api/eshop/pletarky/:userId/poptavky/:rid/odpoved` | `200` zakázka | `400 neplatna-data`, `404`, `409 zakazka-uzavrena`, `415` |
+| `POST /api/eshop/pletarky/:userId/poptavky/:rid/odpoved` | `200` zakázka | `400 neplatna-data`, `404`, `409 zakazka-uzavrena`, `413 prilis-velke`, `415` |
 
 #### POST /api/eshop/pletarky
 
@@ -654,7 +658,7 @@ která není zrušená, a pro přílohu, která je předlohou té poptávky. Jin
   celé koruny 1 až 100 000, číslo nebo řetězec číslic) a `termin`
   (`YYYY-MM-DD`, ne v minulosti a nejvýš 12 měsíců dopředu, pražské datum).
   Bez zájmu se `cena` a `termin` nečtou. `zprava` je nepovinná, nejvýš 2000
-  znaků.
+  znaků. Celé tělo nejvýš 64 KB.
 - Odpověď jde změnit (i ze zájmu na nezájem), dokud obsluha nikoho
   nevybrala. Stejná odpověď podruhé nic nezmění.
 - `200` vrátí zakázku jako `GET …/:rid`. Obsluha dostane push (jen číslo
@@ -664,7 +668,8 @@ která není zrušená, a pro přílohu, která je předlohou té poptávky. Jin
 |---|---|
 | `400` | `neplatna-data`: `error` vyjmenuje vadná pole („Neplatná odpověď: cena, termin“), nebo tělo není platný JSON |
 | `404` | `pletarka-nenalezena`, `zakazka-nenalezena` |
-| `409` | `zakazka-uzavrena`: pletařka už je vybraná (ona nebo jiná), poptávka je hotová nebo zrušená, nebo oslovení je uzavřené |
+| `409` | `zakazka-uzavrena`: pletařka už je vybraná (ona nebo jiná), poptávka je hotová nebo zrušená, oslovení je uzavřené, nebo pletařka mezitím přestala spolupracovat |
+| `413` | `prilis-velke`: tělo nad 64 KB (před čtením těla) |
 | `415` | `nepodporovany-typ`: jiný `Content-Type` než `application/json` |
 
 #### Opačným směrem: pozvánka k heslu

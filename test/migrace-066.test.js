@@ -3,7 +3,9 @@
 // bezpečnou změnu, aby to pozdější úprava souboru nerozbila potichu:
 //
 //  - lock_timeout nejvýš 2 s od prvního příkazu a pořadí příkazů podle
-//    plánu (sloupec přepínače, výměna CHECK, dvě nové tabulky, indexy);
+//    plánu (sloupec přepínače, zámek poptávek, výměna CHECK, dvě nové
+//    tabulky, indexy). Zámek poptávek stojí před výměnou CHECK, jinak hrozí
+//    deadlock se starým kontejnerem (zapíše poptávku, pak historii);
 //  - tabulky e-shopů a objednávek nezmiňuje vůbec a do tabulky poptávek
 //    nepřidává sloupec (starý kontejner nic nového nečte);
 //  - jediné DROP je výměna CHECK druhů historie a hned za ním stojí ADD se
@@ -53,10 +55,11 @@ test('lock_timeout nejvýš 2 s od prvního příkazu', () => {
   assert.ok(ms > 0 && ms <= 2000, `lock_timeout ${ms} ms`);
 });
 
-test('pořadí příkazů podle plánu: přepínač, výměna CHECK, rozeslání, oslovení, indexy, popisy', () => {
+test('pořadí příkazů: přepínač, zámek poptávek, výměna CHECK, rozeslání, oslovení, indexy, popisy', () => {
   const druh = (p) => {
     if (/^SET LOCAL lock_timeout /i.test(p)) return 'lock_timeout';
     if (/^ALTER TABLE shop_poptavky ADD COLUMN IF NOT EXISTS pletarky_automaticky /i.test(p)) return 'prepinac';
+    if (/^LOCK TABLE poptavky IN SHARE ROW EXCLUSIVE MODE$/i.test(p)) return 'zamek';
     if (/^ALTER TABLE poptavky_udalosti DROP CONSTRAINT/i.test(p)) return 'drop';
     if (/^ALTER TABLE poptavky_udalosti ADD CONSTRAINT/i.test(p)) return 'add';
     if (/^CREATE TABLE IF NOT EXISTS poptavky_rozeslani /i.test(p)) return 'rozeslani';
@@ -67,13 +70,14 @@ test('pořadí příkazů podle plánu: přepínač, výměna CHECK, rozeslání
   };
   // Opakované indexy a popisy se sloučí, zbytek musí jít přesně v tomhle pořadí.
   const poradi = prikazy().map(druh).filter((d, i, vse) => i === 0 || d !== vse[i - 1]);
-  assert.deepEqual(poradi, ['lock_timeout', 'prepinac', 'drop', 'add', 'rozeslani', 'osloveni', 'index', 'popis']);
+  assert.deepEqual(poradi, ['lock_timeout', 'prepinac', 'zamek', 'drop', 'add', 'rozeslani', 'osloveni', 'index', 'popis']);
 });
 
 test('jen známé druhy příkazů, tabulky e-shopů a objednávek se nezmiňují, nic se nepřepisuje', () => {
   const povolene = [
     /^SET LOCAL lock_timeout /i,
     /^ALTER TABLE shop_poptavky ADD COLUMN IF NOT EXISTS pletarky_automaticky BOOLEAN NOT NULL DEFAULT FALSE$/i,
+    /^LOCK TABLE poptavky IN SHARE ROW EXCLUSIVE MODE$/i,
     /^ALTER TABLE poptavky_udalosti DROP CONSTRAINT IF EXISTS poptavky_udalosti_druh_check$/i,
     /^ALTER TABLE poptavky_udalosti ADD CONSTRAINT poptavky_udalosti_druh_check CHECK \(/i,
     /^CREATE TABLE IF NOT EXISTS (poptavky_rozeslani|poptavky_pletarky) \(/i,

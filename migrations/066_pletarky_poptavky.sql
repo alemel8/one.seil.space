@@ -26,12 +26,18 @@
 -- dosavadní druhy.
 --
 -- **Co zamyká:** přidání sloupce s konstantní výchozí hodnotou zamkne
--- nastavení poptávek jen na okamžik (tabulka se nepřepisuje), výměna CHECK
--- zamkne historii poptávek na dobu kontroly existujících řádků a cizí klíče
--- nových tabulek zamknou poptávky, pletařky a uživatele jen proti zápisu do
--- konce migrace, čtení (přihlášení, seznamy) běží dál. lock_timeout jako
--- v 058: radši ať start spadne a zkusí se znovu, než aby se za migrací
--- řadily zápisy poptávek a přihlášení.
+-- nastavení poptávek jen na okamžik (tabulka se nepřepisuje). Hned potom se
+-- poptávky zamknou proti zápisu (SHARE ROW EXCLUSIVE, stejný zámek, jaký by
+-- si později vzaly cizí klíče nových tabulek), a to dřív, než výměna CHECK
+-- zamkne historii poptávek na dobu kontroly existujících řádků. Tabulky se
+-- tak berou v pořadí, v jakém je bere aplikace (nastavení poptávek →
+-- poptávky → historie): starý kontejner, který právě zapsal poptávku a jde
+-- zapsat událost historie, jinak s migrací uvázl navzájem (deadlock místo
+-- chyby startu, obětí mohl být i jeho zápis). Cizí klíče nových tabulek
+-- zamknou ještě pletařky a uživatele. Všechno jen proti zápisu do konce
+-- migrace, čtení (přihlášení, seznamy) běží dál. lock_timeout jako v 058:
+-- radši ať start spadne a zkusí se znovu, než aby se za migrací řadily
+-- zápisy poptávek a přihlášení.
 --
 -- Není čistě přidávající: vyměňuje CHECK poptavky_udalosti_druh_check. Data
 -- nezapisuje. Hlídá test/migrace-066.test.js.
@@ -42,6 +48,15 @@ SET LOCAL lock_timeout = '2s';
 -- Nastavení → Eshopy → detail → Poptávky: „Automaticky rozesílat poptávky
 -- pletařkám“. Výchozí vypnutý, zapíná ho majitel.
 ALTER TABLE shop_poptavky ADD COLUMN IF NOT EXISTS pletarky_automaticky BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- ── Zámek poptávek ────────────────────────────────────────────
+-- Poptávky proti zápisu hned tady, v pořadí, v jakém tabulky bere aplikace
+-- (nastavení poptávek → poptávky → historie). Cizí klíče nových tabulek si
+-- stejný zámek vezmou tak jako tak; až po výměně CHECK by se migrace se
+-- starým kontejnerem, který právě zapsal poptávku a jde zapsat událost
+-- historie, zablokovaly navzájem. Ne dřív než přepínač: založení poptávky
+-- čte nastavení poptávek dřív, než poptávku zapíše.
+LOCK TABLE poptavky IN SHARE ROW EXCLUSIVE MODE;
 
 -- ── Historie: rozeslání a odpovědi pletařek ───────────────────
 -- Událost nese v detail jen id pletařek a počty, jména se doplní při
@@ -95,7 +110,7 @@ COMMENT ON COLUMN shop_poptavky.pletarky_automaticky    IS 'Nová poptávka z AP
 COMMENT ON COLUMN poptavky_rozeslani.rozeslat           IS 'Rozešle automatika (přepínač e-shopu byl při přijetí zapnutý). FALSE = jen tlačítkem Rozeslat pletařkám.';
 COMMENT ON COLUMN poptavky_rozeslani.predloha_pletarkam IS 'Poptávka odeslaná s novým textem formuláře a zásad (predlohaPletarkam z e-shopu): předloha smí všem osloveným, jinak až vybrané.';
 COMMENT ON COLUMN poptavky_rozeslani.rozeslano_at       IS 'Kdy průchod rozeslání doběhl (i když nikdo nesplňoval podmínky). Automatika pak poptávku znovu nebere.';
-COMMENT ON COLUMN poptavky_pletarky.stav                IS 'odeslano → nabidla/odmitla (odpověď) → vybrana/nevybrana (výběr obsluhy). chyba = e-mail neodešel, zrusena = poptávka zrušena nebo pletařka už nespolupracuje.';
+COMMENT ON COLUMN poptavky_pletarky.stav                IS 'odeslano → nabidla/odmitla (odpověď) → vybrana/nevybrana (výběr obsluhy). chyba = e-mail neodešel. zrusena = poptávka zrušená nebo hotová bez vybrané pletařky, nebo pletařka už nespolupracuje. Tlačítko Rozeslat pletařkám ji po návratu poptávky do práce může oslovit znovu (zrusena → odeslano).';
 COMMENT ON COLUMN poptavky_pletarky.cena_prace          IS 'Cena za práci v celých korunách, jak ji pletařka nabídla (bez příze).';
 COMMENT ON COLUMN poptavky_pletarky.predloha_odeslana   IS 'Pletařka dostala předlohu celou v příloze e-mailu (přeuložený obrázek).';
 COMMENT ON COLUMN poptavky_pletarky.zapsal              IS 'Kdo z obsluhy zapsal odpověď za pletařku. NULL = odpověděla sama (API e-shopu), nebo zatím neodpověděla.';

@@ -14,7 +14,10 @@
 // Proto vycistiText(): pryč jdou e-mailové adresy, telefonní čísla a ceny
 // a přesné výskyty údajů té poptávky (celé jméno i jeho slova delší než
 // 2 znaky, firma, IČO, e-mail, telefon i bez mezer a předvolby) se nahradí
-// „…“ bez ohledu na velikost písmen a diakritiku. Skloňované tvary jména
+// „…“ bez ohledu na velikost písmen a diakritiku. IČO se nahradí i nalepené
+// na písmena (DIČ „CZ12345678“) a číslice IČO a telefonu i s jinými
+// oddělovači („777 – 123 – 456“, „123 45 678“), telefon i s 00420/00421 nebo
+// s domácí nulou („0905 123 456“). Skloňované tvary jména
 // („Nováková“ → „Novákové“) se nepoznají; poznámku se jménem v jiném pádě
 // musí zachytit obsluha, automatika ji pošle.
 //
@@ -52,6 +55,12 @@ export const UDAJE_ZADANI = Object.freeze([
 
 const ELIPSA = '…';
 const ZNAK_SLOVA = /[\p{L}\p{N}]/u;
+const CISLICE = /\p{N}/u;
+const JEN_CISLICE = /^\p{N}+$/u;
+// Běh číslic s oddělovači uvnitř („0905 123 456“, „777 – 123 – 456“, „123 45 678“).
+const BEH_CISLIC = /(?<!\p{N})\p{N}(?:[ \t .\-/–()]*\p{N})*/gu;
+/** Číslo bez předvolby 420/421 (i s 00) a bez domácí nuly, když zbude 9 číslic. */
+const narodniCislo = (cislice) => cislice.replace(/^(?:(?:00)?42[01]|0)(?=\d{9}$)/, '');
 // Řídicí znaky a obracení směru textu (stejně jako radek() v src/poptavky.js).
 const RIDICI = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F‪-‮⁦-⁩]/g;
 
@@ -96,11 +105,13 @@ function nahradVyskyty(text, hledane) {
   const { s, od, po } = slozit(text);
   const useky = [];
   for (const h of hledane) {
+    // IČO a číslice telefonu hlídají hranici jen proti číslicím: DIČ „CZ12345678“ je IČO s předponou.
+    const hranice = JEN_CISLICE.test(h) ? CISLICE : ZNAK_SLOVA;
     for (let i = s.indexOf(h); i !== -1; i = s.indexOf(h, i + 1)) {
       const konec = i + h.length;
       const pred = i > 0 ? s[i - 1] : '';
       const za = konec < s.length ? s[konec] : '';
-      if (ZNAK_SLOVA.test(pred) || ZNAK_SLOVA.test(za)) continue;
+      if (hranice.test(pred) || hranice.test(za)) continue;
       useky.push([od[i], po[konec - 1]]);
     }
   }
@@ -123,9 +134,11 @@ function nahradVyskyty(text, hledane) {
 
 /**
  * Údaje zákazníka té poptávky, které se ve volném textu nahradí „…“: celé
- * jméno a jeho slova delší než 2 znaky, firma, IČO, e-mail a telefon (i bez
- * mezer, jen číslice a bez předvolby). Vrací složené řetězce (bez diakritiky,
- * malými písmeny) od nejdelšího, vstup pro vycistiText().
+ * jméno a jeho slova delší než 2 znaky, firma, IČO (i bez úvodních nul)
+ * a e-mail a telefon (i bez mezer, jen číslice, bez předvolby 420/421 a bez
+ * domácí nuly). Čistě číselné údaje (IČO, číslice telefonu) vycistiText()
+ * hledá i nalepené na písmena a s jinými oddělovači. Vrací složené řetězce
+ * (bez diakritiky, malými písmeny) od nejdelšího, vstup pro vycistiText().
  */
 export function citliveUdaje(poptavka = {}) {
   const hodnoty = new Set();
@@ -138,6 +151,8 @@ export function citliveUdaje(poptavka = {}) {
   for (const slovo of jmeno.split(/[^\p{L}\p{N}]+/u)) if (slovo.length > 2) pridej(slovo);
   pridej(poptavka.firma);
   pridej(poptavka.ico, 5);
+  // IČO se ukládá doplněné nulou (normalizujIco), zákazník ho píše i bez ní.
+  pridej(String(poptavka.ico ?? '').replace(/^0+/, ''), 5);
   pridej(poptavka.email);
   const telefon = String(poptavka.telefon ?? '').trim();
   if (telefon) {
@@ -145,7 +160,7 @@ export function citliveUdaje(poptavka = {}) {
     pridej(telefon, 6);
     pridej(telefon.replace(/\s+/g, ''), 6);
     pridej(cislice, 6);
-    pridej(cislice.replace(/^(?:00)?42[01](?=\d{9}$)/, ''), 6);
+    pridej(narodniCislo(cislice), 6);
     if (cislice.length > 9) pridej(cislice.slice(-9), 9);
   }
   return [...hodnoty].sort((a, b) => b.length - a.length);
@@ -160,6 +175,14 @@ export function vycistiText(text, citlive = []) {
   let t = String(text ?? '').replace(/\r\n?/g, '\n').replace(RIDICI, '');
   t = t.replace(EMAIL, ELIPSA).replace(TELEFON, ELIPSA);
   t = nahradVyskyty(t, citlive);
+  // Číslice IČO a telefonu zákazníka i s jinými oddělovači a s předvolbou nebo domácí nulou.
+  const cisla = new Set(citlive.filter((h) => JEN_CISLICE.test(h)));
+  if (cisla.size) {
+    t = t.replace(BEH_CISLIC, (beh) => {
+      const c = beh.replace(/\D/g, '');
+      return cisla.has(c) || cisla.has(narodniCislo(c)) ? ELIPSA : beh;
+    });
+  }
   t = t.replace(CASTKA_S_MENOU, ELIPSA).replace(CASTKA_S_CARKOU, ELIPSA).replace(MENA, ELIPSA);
   return t.replace(/…(?:[ \t]*…)+/g, ELIPSA).trim();
 }

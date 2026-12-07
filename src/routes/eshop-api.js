@@ -351,6 +351,9 @@ function chybaPoptavkyApi(err, request, reply) {
 
 // Ukázka práce do 5 MB je v base64 asi 6,7 MB; zbytek je rezerva na text.
 const PLETARKA_BODY_LIMIT = 8 * 1024 * 1024;
+// Odpověď na zakázku: zpráva má nejvýš 2000 znaků a i celá poslaná jako \uXXXX
+// dá tělo kolem 12 KB; 64 KB je rezerva.
+const ODPOVED_BODY_LIMIT = 64 * 1024;
 
 /** Texty chyb pletařek podle kódu (smlouva s e-shopem v docs/api.md). */
 const CHYBY_PLETAREK = Object.freeze({
@@ -373,7 +376,12 @@ const CHYBY_PLETAREK = Object.freeze({
  * chyby: `detail` chyby Postgresu nese hodnoty řádku, tedy osobní údaje.
  */
 function chybaPletarkyApi(err, request, reply) {
-  if (err.statusCode === 413) return reply.code(413).send({ error: 'Požadavek je příliš velký (registrace nejvýš 8 MB i s ukázkou v base64)', kod: 'prilis-velke' });
+  if (err.statusCode === 413) {
+    // Limit té routy (registrace 8 MB, odpověď 64 KB, jinak výchozí 1 MB Fastify).
+    const limit = request.routeOptions?.bodyLimit ?? 0;
+    const kolik = limit >= 1024 * 1024 ? `${Math.round(limit / (1024 * 1024))} MB` : `${Math.round(limit / 1024)} KB`;
+    return reply.code(413).send({ error: `Požadavek je příliš velký (nejvýš ${kolik})`, kod: 'prilis-velke' });
+  }
   if (err.statusCode === 415) return reply.code(415).send({ error: 'Tělo musí být JSON (Content-Type: application/json)', kod: 'nepodporovany-typ' });
   if (err.statusCode === 400) return reply.code(400).send({ error: 'Tělo požadavku není platný JSON', kod: 'neplatna-data' });
   request.log.error({
@@ -850,7 +858,7 @@ export default async function eshopApiRoutes(fastify) {
 
   // Odpověď pletařky: zájem s cenou za práci a termínem, nebo nezájem.
   // Změnit ji jde, dokud obsluha nikoho nevybrala; pak 409 zakazka-uzavrena.
-  fastify.post('/api/eshop/pletarky/:userId/poptavky/:rid/odpoved', PLETARKY_ZAPIS, async (request, reply) => {
+  fastify.post('/api/eshop/pletarky/:userId/poptavky/:rid/odpoved', { ...PLETARKY_ZAPIS, bodyLimit: ODPOVED_BODY_LIMIT }, async (request, reply) => {
     const p = await pletarkaProEshop(sql, request.eshop.id, request.params.userId);
     if (!p) return chybaPletarky(reply, 404, 'pletarka-nenalezena');
     const v = await odpovedZApi(sql, p, request.eshop.id, request.params.rid, request.body, { log: request.log });

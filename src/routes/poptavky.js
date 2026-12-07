@@ -867,6 +867,8 @@ export default async function poptavkyRoutes(fastify) {
       const pole = Object.keys(CHYBY_ODPOVEDI).find(k => v.chyby[k]) || 'zajem';
       return reply.redirect(naKartuPletarek(p.id, `error=pletarky-odpoved-${pole}&osloveni=${oid}`));
     }
+    // Pletařka mezitím přešla na Nespolupracuje (kontrola v akceKarty proběhla bez zámku).
+    if (v.duvod === 'nespolupracuje') return reply.redirect(naKartuPletarek(p.id, 'error=pletarky-nespolupracuje'));
     if (v.chyba) return reply.redirect(naKartuPletarek(p.id, `error=pletarky-zakazka-${v.duvod}`));
     return reply.redirect(naKartuPletarek(p.id, v.bezeZmeny ? 'saved=pletarky-odpoved-stejna' : 'saved=pletarky-odpoved'));
   });

@@ -225,9 +225,9 @@ describe('API pletařek /api/eshop/pletarky', { skip: PRESKOCIT }, () => {
   }
 
   /** Jen hlavičky s ohlášenou délkou: 413 musí přijít dřív, než server tělo čte. */
-  function jenHlavicky(shop, delka) {
+  function jenHlavicky(shop, delka, cesta = '') {
     return new Promise((resolve, reject) => {
-      const req = http.request(`${BASE}/api/eshop/pletarky`, {
+      const req = http.request(`${BASE}/api/eshop/pletarky${cesta}`, {
         method: 'POST',
         headers: { authorization: `Bearer ${shop.klic}`, 'content-type': 'application/json', 'content-length': delka },
       });
@@ -347,7 +347,7 @@ describe('API pletařek /api/eshop/pletarky', { skip: PRESKOCIT }, () => {
     assert.deepEqual([res.status, res.body.kod], [415, 'nepodporovany-typ']);
 
     res = await jenHlavicky(dilna, 8 * 1024 * 1024 + 1);
-    assert.deepEqual([res.status, res.body.kod], [413, 'prilis-velke']);
+    assert.deepEqual([res.status, res.body.kod, res.body.error], [413, 'prilis-velke', 'Požadavek je příliš velký (nejvýš 8 MB)']);
     res = await api(dilna, 'POST', '', teloNove(mail, {
       ukazka: { nazev: 'velka.png', typ: 'image/png', obsahBase64: b64(Buffer.concat([PNG, Buffer.alloc(5 * 1024 * 1024)])) },
     }));
@@ -715,6 +715,17 @@ describe('API pletařek /api/eshop/pletarky', { skip: PRESKOCIT }, () => {
     assert.equal(res.body.pletarky.some((x) => x.email === email('izolace')), false);
   });
 
+  test(':userId s bajtem NUL: všech 8 rout vrátí 404 pletarka-nenalezena, ne 500', async () => {
+    for (const [method, cesta, telo] of [
+      ['GET', '/%00'], ['GET', '/%00/poptavky'], ['GET', '/%00/poptavky/1'], ['GET', '/%00/poptavky/1/prilohy/1'],
+      ['POST', '/%00/poptavky/1/odpoved', { zajem: false }], ['POST', '/%00/overeno', {}],
+      ['PATCH', '/%00', { profil: { region: 'x' } }], ['POST', '/%00/odvolat', {}],
+    ]) {
+      const res = await api(dilna, method, cesta, telo);
+      assert.deepEqual([res.status, res.body.kod], [404, 'pletarka-nenalezena'], `${method} ${cesta}`);
+    }
+  });
+
   // ── Zakázky pletařky (etapa 2) ──────────────────────────────
 
   /** Poptávka „přijatá“ před 30 dny (plánovač serveru ji nevezme) se smyšleným zákazníkem. */
@@ -815,6 +826,10 @@ describe('API pletařek /api/eshop/pletarky', { skip: PRESKOCIT }, () => {
     assert.equal(res.status, 200);
     assert.deepEqual([res.body.stavRozeslani, res.body.odpoved.zajem, res.body.odpoved.cena, res.body.odpoved.termin], ['odmitla', false, null, null]);
     bezZakaznika(res.body, 'odpověď');
+
+    // Tělo odpovědi nejvýš 64 KB: 413 dřív, než server tělo čte, s limitem té routy v textu.
+    res = await jenHlavicky(dilna, 64 * 1024 + 1, `/${userId}/poptavky/${o}/odpoved`);
+    assert.deepEqual([res.status, res.body.kod, res.body.error], [413, 'prilis-velke', 'Požadavek je příliš velký (nejvýš 64 KB)']);
   });
 
   test('zakázky: cizí :rid a :aid 404; po rozhodnutí nevybraná jen číslo a výsledek, vybraná předlohu jako v e-mailu', async () => {

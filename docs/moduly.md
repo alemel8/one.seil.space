@@ -1167,7 +1167,11 @@ Po výběru a u hotové nebo zrušené poptávky karta nic nenabízí. Pletařce
 už nespolupracuje nebo zrušila registraci, nenabídne odpověď, výběr ani Poslat
 znovu (u jména „už nespolupracuje“) a routy odpovědi a výběru ji odmítnou
 hláškou: přechod na Nespolupracuje jí otevřená oslovení uzavřel a změna
-odmítnutí na zájem by jí jinak otevřela cestu k zakázce. Routy jsou pod
+odmítnutí na zájem by jí jinak otevřela cestu k zakázce. Jádro stav pletařky
+ověří ještě jednou až pod zámkem řádku oslovení (i u odpovědi z API e-shopu)
+a přechod na Nespolupracuje zamyká i odmítnutá oslovení: odpověď, která se
+s ním potká, buď skončí hláškou (API 409), nebo ji přechod hned uzavře.
+Routy jsou pod
 `/ucetnictvi/poptavky/:id/pletarky/…`, takže platí strážce matice (právo
 `ucetnictvi.poptavky`, jinak 403) i viditelnost poptávky (mimo rozsah 404);
 oslovení jiné poptávky je také 404.
