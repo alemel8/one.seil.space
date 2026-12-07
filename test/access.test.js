@@ -7,8 +7,9 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import {
-  ACCESS_SECTIONS, ACCESS_ITEMS, ACCESS_SUBITEMS, ACCESS_KEYS,
-  accessItem, isAllowed, visibleItems, visibleSections, matchAccessItem,
+  ACCESS_SECTIONS, ACCESS_ITEMS, ACCESS_SUBITEMS, ACCESS_KEYS, VERZE_KATALOGU, FINANCNI_KLICE,
+  accessItem, isAllowed, visibleItems, visibleSections, matchAccessItem, matchesPath,
+  druhUzlu, overKatalog,
 } from '../src/access.js';
 
 const spravce  = (access = {}) => ({ id: 1, is_admin: true,  access });
@@ -28,6 +29,186 @@ describe('katalog přístupů', () => {
       assert.ok(item.label, `${item.key} nemá popisek`);
       assert.ok(item.path?.startsWith('/'), `${item.key} nemá cestu`);
     }
+  });
+});
+
+describe('strom Účetnictví', () => {
+  const ucetnictvi = ACCESS_SECTIONS.find(s => s.key === 'ucetnictvi');
+
+  // Listy stromu do hloubky, v pořadí, jak je menu ukazuje.
+  const listyStromu = strom => strom.flatMap(u => (druhUzlu(u) === 'skupina' ? u.items : [u]))
+    .filter(u => druhUzlu(u) === 'list');
+
+  test('menu má tři úrovně: Finanční přehled, Poptávky, Objednávky, Faktury, Účtenky, Banka', () => {
+    const tvar = ucetnictvi.strom.map(u => (druhUzlu(u) === 'skupina'
+      ? [u.skupina, u.label, u.items.map(v => v.key ?? v.odkaz)]
+      : u.key));
+    assert.deepEqual(tvar, [
+      'ucetnictvi.prehled',
+      ['poptavky', 'Poptávky', ['ucetnictvi.poptavky']],
+      ['objednavky', 'Objednávky', ['ucetnictvi.objednavky', 'ucetnictvi.vydane-objednavky']],
+      ['faktury', 'Faktury', ['ucetnictvi.prijate-faktury', 'ucetnictvi.vydane-faktury', 'ucetnictvi.zalohove-faktury', 'ucetnictvi.upominky']],
+      'ucetnictvi.uctenky',
+      'ucetnictvi.banka',
+    ]);
+  });
+
+  test('ploché položky jsou listy stromu ve stejném pořadí, pořadí klíčů se nemění', () => {
+    for (const section of ACCESS_SECTIONS.filter(s => s.strom)) {
+      const listy = listyStromu(section.strom);
+      assert.equal(section.items.length, listy.length, section.key);
+      listy.forEach((list, i) => assert.equal(section.items[i], list, `${section.key}: ${list.key} je týž objekt na téže pozici`));
+    }
+    // Pořadí je pořadí řádků v matici i otisk katalogu.
+    assert.deepEqual(ucetnictvi.items.map(i => i.key), [
+      'ucetnictvi.prehled', 'ucetnictvi.poptavky', 'ucetnictvi.objednavky', 'ucetnictvi.vydane-objednavky',
+      'ucetnictvi.prijate-faktury', 'ucetnictvi.vydane-faktury', 'ucetnictvi.upominky',
+      'ucetnictvi.uctenky', 'ucetnictvi.banka',
+    ]);
+  });
+
+  test('otisk katalogu je stejný jako před stromem', () => {
+    // Hodnota z main 48e8747 (ploché Účetnictví). Otevřený formulář Přístupů
+    // s jiným otiskem se neuloží, strom tedy nesmí změnit klíče ani pořadí.
+    // Nový klíč otisk změní záměrně a test se pak přepíše vědomě.
+    assert.equal(VERZE_KATALOGU, '1cdf3874ba46');
+  });
+
+  test('žádné zpětné odkazy: list ve skupině nese jen její klíč a popisek', () => {
+    assert.doesNotThrow(() => JSON.stringify(ACCESS_SECTIONS), 'katalog nemá cykly');
+    const vsechnyUzly = ACCESS_SECTIONS.flatMap(s => [...(s.strom ?? []), ...s.items])
+      .flatMap(u => (druhUzlu(u) === 'skupina' ? [u, ...u.items] : [u]))
+      .flatMap(u => [u, ...(u.podprava ?? [])]);
+    for (const uzel of vsechnyUzly) {
+      assert.equal(uzel.section, undefined, `${uzel.key ?? uzel.odkaz ?? uzel.skupina} nenese sekci`);
+      assert.equal(uzel.parent, undefined, `${uzel.key ?? uzel.odkaz ?? uzel.skupina} nenese rodiče`);
+    }
+    for (const list of ucetnictvi.items) {
+      const skupina = ucetnictvi.strom.find(u => druhUzlu(u) === 'skupina' && u.items.includes(list));
+      if (skupina) assert.deepEqual(list.skupina, { klic: skupina.skupina, label: skupina.label }, list.key);
+      else assert.equal(list.skupina, undefined, `${list.key} je na druhé úrovni`);
+    }
+    // Skupina je jen popis, ne položka matice: kopie v ACCESS_ITEMS ji nese taky.
+    assert.deepEqual(accessItem('ucetnictvi.upominky').skupina, { klic: 'faktury', label: 'Faktury' });
+  });
+
+  test('odkaz menu Zálohové faktury není položka matice, strážce ho hlídá právem Vydaných faktur', () => {
+    const faktury = ucetnictvi.strom.find(u => u.skupina === 'faktury');
+    const odkaz = faktury.items.find(u => druhUzlu(u) === 'odkaz');
+    assert.deepEqual(odkaz, {
+      odkaz: 'ucetnictvi.zalohove-faktury', label: 'Zálohové faktury',
+      path: '/ucetnictvi/zalohove-faktury', pravo: 'ucetnictvi.vydane-faktury',
+    });
+    // V items by ho matice kreslila jako acc__<id>__undefined.
+    assert.ok(ACCESS_SECTIONS.every(s => s.items.every(i => druhUzlu(i) === 'list')), 'items jsou jen listy');
+    assert.ok(!ACCESS_KEYS.includes('ucetnictvi.zalohove-faktury'), 'odkaz menu nemá řádek v matici');
+    assert.ok(ACCESS_KEYS.every(k => typeof k === 'string'));
+    assert.equal(accessItem('ucetnictvi.zalohove-faktury'), null);
+
+    assert.equal(matchAccessItem('/ucetnictvi/zalohove-faktury')?.key, 'ucetnictvi.vydane-faktury');
+    assert.equal(matchAccessItem('/ucetnictvi/zalohove-faktury?strana=2&q=x')?.key, 'ucetnictvi.vydane-faktury');
+    assert.equal(matchAccessItem('/ucetnictvi/zalohove-faktury/export.csv')?.key, 'ucetnictvi.vydane-faktury');
+    assert.equal(isAllowed(uzivatel({ 'ucetnictvi.vydane-faktury': false }), matchAccessItem('/ucetnictvi/zalohove-faktury')), false,
+      'bez Vydaných faktur strážce Zálohové nepustí');
+  });
+
+  test('každý list Účetnictví říká, jestli otevírá Finance; Poptávky ne', () => {
+    for (const list of ucetnictvi.items) {
+      assert.equal(typeof list.finance, 'boolean', `${list.key} nemá finance: true/false`);
+    }
+    assert.deepEqual(FINANCNI_KLICE, [
+      'ucetnictvi.prehled', 'ucetnictvi.objednavky', 'ucetnictvi.vydane-objednavky',
+      'ucetnictvi.prijate-faktury', 'ucetnictvi.vydane-faktury', 'ucetnictvi.upominky',
+      'ucetnictvi.uctenky', 'ucetnictvi.banka',
+    ]);
+    assert.ok(!FINANCNI_KLICE.includes('ucetnictvi.poptavky'));
+  });
+
+  test('matchesPath porovnává po segmentech a umí exact', () => {
+    assert.equal(matchesPath('/ucetnictvi/objednavky', '/ucetnictvi/objednavky'), true);
+    assert.equal(matchesPath('/ucetnictvi/objednavky/12', '/ucetnictvi/objednavky'), true);
+    assert.equal(matchesPath('/ucetnictvi/objednavkyX', '/ucetnictvi/objednavky'), false);
+    assert.equal(matchesPath('/prace/ukoly', '/prace', true), false);
+    assert.equal(matchesPath('/prace', '/prace', true), true);
+    assert.equal(matchesPath('/profil', '/', true), false);
+  });
+});
+
+describe('kontrola katalogu při startu (overKatalog)', () => {
+  // Zkouší se na kopiích, živý katalog zůstává, jak je.
+  const kopie = () => structuredClone(ACCESS_SECTIONS);
+  const sekce = (k, klic) => k.find(s => s.key === klic);
+  const skupina = (k, klic) => sekce(k, 'ucetnictvi').strom.find(u => u.skupina === klic);
+  const list = (k, klic) => sekce(k, klic.split('.')[0]).strom?.flatMap(u => (druhUzlu(u) === 'skupina' ? u.items : [u]))
+    .find(u => u.key === klic) ?? sekce(k, klic.split('.')[0]).items.find(u => u.key === klic);
+  const odkaz = k => skupina(k, 'faktury').items.find(u => druhUzlu(u) === 'odkaz');
+  const spadne = (uprava, chyba) => {
+    const k = kopie();
+    uprava(k);
+    assert.throws(() => overKatalog(k), chyba);
+  };
+
+  test('živý katalog i jeho nezměněná kopie projdou', () => {
+    assert.doesNotThrow(() => overKatalog());
+    assert.doesNotThrow(() => overKatalog(kopie()));
+  });
+
+  test('prázdná a vnořená skupina', () => {
+    spadne(k => { skupina(k, 'poptavky').items = []; }, /skupina poptavky je prázdná/);
+    spadne(k => { delete skupina(k, 'poptavky').items; }, /skupina poptavky je prázdná/);
+    spadne(k => {
+      const faktury = skupina(k, 'faktury');
+      const upominky = faktury.items.pop();
+      faktury.items.push({ skupina: 'upominky', label: 'Upomínky', items: [upominky] });
+    }, /skupina upominky je vnořená ve skupině faktury/);
+  });
+
+  test('skupina a odkaz menu jen ve stromu', () => {
+    spadne(k => { sekce(k, 'crm').items.push({ skupina: 'x', label: 'X', items: [{ key: 'crm.x', label: 'X', path: '/crm/x' }] }); },
+      /crm: skupina nebo odkaz menu patří do stromu/);
+    spadne(k => { sekce(k, 'ucetnictvi').strom.push({ label: 'Bez druhu', path: '/ucetnictvi/nic' }); }, /uzel bez key, odkaz i skupina/);
+  });
+
+  test('stejná adresa dvakrát: cesta, extraPaths i odkaz menu', () => {
+    spadne(k => { list(k, 'ucetnictvi.uctenky').path = '/ucetnictvi/banka'; }, /adresa \/ucetnictvi\/banka je v katalogu víckrát/);
+    spadne(k => { list(k, 'ucetnictvi.banka').extraPaths.push('/crm/smlouvy'); }, /adresa \/crm\/smlouvy je v katalogu víckrát/);
+    spadne(k => { odkaz(k).path = '/ucetnictvi/upominky'; }, /adresa \/ucetnictvi\/upominky je v katalogu víckrát/);
+    // Adresa odkazu v extraPaths jiného listu, než kterým se odkaz řídí.
+    spadne(k => {
+      list(k, 'ucetnictvi.vydane-faktury').extraPaths = [];
+      list(k, 'ucetnictvi.prijate-faktury').extraPaths = ['/ucetnictvi/zalohove-faktury'];
+    }, /adresa \/ucetnictvi\/zalohove-faktury je v katalogu víckrát/);
+    // Druhý odkaz menu na téže adrese.
+    spadne(k => { skupina(k, 'faktury').items.push({ ...odkaz(k), odkaz: 'ucetnictvi.zalohy-2' }); },
+      /adresa \/ucetnictvi\/zalohove-faktury je v katalogu víckrát/);
+  });
+
+  test('vadná adresa nebo extraPaths', () => {
+    spadne(k => { delete list(k, 'crm.kontakty').path; }, /crm\.kontakty: adresa undefined musí být řetězec/);
+    spadne(k => { list(k, 'ucetnictvi.banka').extraPaths = '/api/banka'; }, /extraPaths musí být pole/);
+  });
+
+  test('odkaz menu s cizím právem, s překlepem nebo bez mapování ve strážci', () => {
+    spadne(k => { odkaz(k).pravo = 'crm.firmy'; }, /právo crm\.firmy není list sekce ucetnictvi/);
+    spadne(k => { odkaz(k).pravo = 'ucetnictvi.vydane-faktur'; }, /právo ucetnictvi\.vydane-faktur není list sekce ucetnictvi/);
+    spadne(k => { list(k, 'ucetnictvi.vydane-faktury').extraPaths = []; },
+      /strážce mapuje \/ucetnictvi\/zalohove-faktury jinam než na ucetnictvi\.vydane-faktury/);
+    spadne(k => { odkaz(k).pravo = 'ucetnictvi.prijate-faktury'; },
+      /strážce mapuje \/ucetnictvi\/zalohove-faktury jinam než na ucetnictvi\.prijate-faktury/);
+  });
+
+  test('list Účetnictví bez finance: true/false', () => {
+    spadne(k => { delete list(k, 'ucetnictvi.banka').finance; }, /ucetnictvi\.banka: chybí finance/);
+    spadne(k => { list(k, 'ucetnictvi.poptavky').finance = 'ne'; }, /ucetnictvi\.poptavky: chybí finance/);
+    // Jinde příznak povinný není.
+    assert.equal(list(kopie(), 'crm.firmy').finance, undefined);
+  });
+
+  test('ohlásí všechny chyby najednou', () => {
+    const k = kopie();
+    skupina(k, 'poptavky').items = [];
+    delete list(k, 'ucetnictvi.banka').finance;
+    assert.throws(() => overKatalog(k), (err) => /prázdná/.test(err.message) && /ucetnictvi\.banka: chybí finance/.test(err.message));
   });
 });
 

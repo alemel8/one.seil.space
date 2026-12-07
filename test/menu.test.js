@@ -1,0 +1,265 @@
+// Levé menu z katalogu přístupů (src/menu.js): co uživatel vidí, co svítí
+// a co je rozbalené. Nepotřebuje běžící server ani databázi:
+//   node --test test/menu.test.js
+
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { ACCESS_ITEMS, ACCESS_SECTIONS, accessItem, isAllowed } from '../src/access.js';
+import { MENU_SEKCE, sestavMenu } from '../src/menu.js';
+
+// Uživatel jako v src/server.js: řádek users s maticí `access` a zkratkou can.
+function uzivatel({ is_admin = false, access = {} } = {}) {
+  const user = { id: 1, is_admin, access };
+  user.can = klic => isAllowed(user, klic);
+  return user;
+}
+const spravce = (access = {}) => uzivatel({ is_admin: true, access });
+
+const KLICE_UCETNICTVI = ACCESS_ITEMS.filter(i => i.section.key === 'ucetnictvi').map(i => i.key);
+
+// Koordinátorka Dílny: z Účetnictví jen Poptávky, ostatní klíče výslovně zakázané.
+const koordinatorka = () => uzivatel({
+  access: Object.fromEntries(KLICE_UCETNICTVI.filter(k => k !== 'ucetnictvi.poptavky').map(k => [k, false])),
+});
+
+// Všechny uzly menu do hloubky.
+const uzly = menu => menu.polozky.flatMap(function rozbal(u) { return [u, ...(u.polozky ?? []).flatMap(rozbal)]; });
+const stranky = menu => uzly(menu).filter(u => u.typ === 'stranka' || u.typ === 'samostatna');
+// Klíč svítící stránky; samostatná položka nese klíč sekce, stránku v `pravo`.
+const svitici = menu => stranky(menu).filter(u => u.aktivni).map(u => (u.typ === 'samostatna' ? u.pravo : u.klic));
+const otevrene = menu => uzly(menu).filter(u => u.otevrena).map(u => u.klic);
+const sekce = (menu, klic) => menu.polozky.find(p => p.klic === klic);
+const skupina = (menu, klic) => sekce(menu, 'ucetnictvi')?.polozky.find(p => p.typ === 'skupina' && p.klic === klic);
+
+describe('skladba menu', () => {
+  test('pořadí a samostatné položky jako v dosavadním sidebaru, Trade v menu není', () => {
+    const menu = sestavMenu(spravce(), '/');
+    assert.deepEqual(menu.polozky.map(p => [p.typ, p.klic, p.label, p.odkaz]), [
+      ['samostatna', 'home', 'Domovská stránka', '/'],
+      ['samostatna', 'projekty', 'Projekty', '/projekty'],
+      ['sekce', 'prace', 'Práce', '/prace'],
+      ['sekce', 'monitoring', 'Monitoring', '/monitoring'],
+      ['sekce', 'ucetnictvi', 'Účetnictví', '/ucetnictvi/prehled'],
+      ['sekce', 'crm', 'CRM', '/crm/firmy'],
+      ['sekce', 'marketing', 'Marketing', '/marketing'],
+      ['sekce', 'nastaveni', 'Nastavení', '/nastaveni/firma'],
+      ['sekce', 'lide', 'Lidé & Kultura', '/lide/tym'],
+    ]);
+  });
+
+  test('menu zná každou sekci katalogu kromě Trade, každou jednou', () => {
+    const vMenu = MENU_SEKCE.map(m => m.sekce);
+    assert.equal(new Set(vMenu).size, vMenu.length);
+    assert.deepEqual([...vMenu].sort(), ACCESS_SECTIONS.map(s => s.key).filter(k => k !== 'trade').sort(),
+      'nová sekce katalogu patří do MENU_SEKCE (src/menu.js)');
+  });
+
+  test('sekce jen pro správce odpovídají katalogu', () => {
+    for (const m of MENU_SEKCE) {
+      const section = ACCESS_SECTIONS.find(s => s.key === m.sekce);
+      assert.equal(Boolean(m.jenSpravce), Boolean(section.adminOnly), m.sekce);
+    }
+  });
+
+  test('Účetnictví ve třech úrovních, popisky a adresy z katalogu', () => {
+    const ucetnictvi = sekce(sestavMenu(spravce(), '/'), 'ucetnictvi');
+    const tvar = ucetnictvi.polozky.map(p => (p.typ === 'skupina'
+      ? [p.klic, p.label, p.odkaz, p.polozky.map(s => s.klic)]
+      : p.klic));
+    assert.deepEqual(tvar, [
+      'ucetnictvi.prehled',
+      ['poptavky', 'Poptávky', '/ucetnictvi/poptavky', ['ucetnictvi.poptavky']],
+      ['objednavky', 'Objednávky', '/ucetnictvi/objednavky', ['ucetnictvi.objednavky', 'ucetnictvi.vydane-objednavky']],
+      ['faktury', 'Faktury', '/ucetnictvi/prijate-faktury',
+        ['ucetnictvi.prijate-faktury', 'ucetnictvi.vydane-faktury', 'ucetnictvi.zalohove-faktury', 'ucetnictvi.upominky']],
+      'ucetnictvi.uctenky',
+      'ucetnictvi.banka',
+    ]);
+    for (const s of stranky({ polozky: [ucetnictvi] })) {
+      const list = accessItem(s.klic);
+      if (!list) continue;
+      assert.equal(s.label, list.label, s.klic);
+      assert.equal(s.odkaz, list.path, s.klic);
+      assert.equal(s.pravo, s.klic, `${s.klic}: list se řídí svým klíčem`);
+    }
+    const zalohove = skupina({ polozky: [ucetnictvi] }, 'faktury').polozky[2];
+    assert.deepEqual(zalohove, {
+      typ: 'stranka', klic: 'ucetnictvi.zalohove-faktury', pravo: 'ucetnictvi.vydane-faktury',
+      label: 'Zálohové faktury', odkaz: '/ucetnictvi/zalohove-faktury', aktivni: false,
+    });
+  });
+});
+
+describe('co svítí a co je rozbalené', () => {
+  test('správce na Zálohových fakturách: svítí odkaz menu, otevřená skupina Faktury i sekce', () => {
+    const menu = sestavMenu(spravce(), '/ucetnictvi/zalohove-faktury');
+    assert.deepEqual(svitici(menu), ['ucetnictvi.zalohove-faktury']);
+    assert.equal(menu.aktivniKlic, 'ucetnictvi.zalohove-faktury');
+    assert.deepEqual(otevrene(menu), ['ucetnictvi', 'faktury'], 'otevřená je jen cesta k aktivní stránce');
+    assert.equal(sekce(menu, 'ucetnictvi').aktivni, true, 'záložka Účetnictví ve spodní liště svítí');
+    assert.equal(skupina(menu, 'faktury').aktivni, true);
+    assert.equal(skupina(menu, 'objednavky').otevrena, false);
+  });
+
+  test('detail vydané faktury rozsvítí Vydané faktury', () => {
+    const menu = sestavMenu(spravce(), '/ucetnictvi/vydane-faktury/123');
+    assert.deepEqual(svitici(menu), ['ucetnictvi.vydane-faktury']);
+    assert.deepEqual(otevrene(menu), ['ucetnictvi', 'faktury']);
+  });
+
+  test('/ rozsvítí Přehled a nic jiného', () => {
+    const menu = sestavMenu(spravce(), '/');
+    assert.deepEqual(svitici(menu), ['home.prehled']);
+    assert.equal(sekce(menu, 'home').aktivni, true);
+    assert.deepEqual(otevrene(menu), []);
+  });
+
+  test('stránky mimo menu nerozsvítí nic, ani domovskou stránku', () => {
+    for (const cesta of ['/profil', '/hledat', '/hledat?q=faktura', '/prace/xyz', '/trade', '/trade/obchod/1']) {
+      const menu = sestavMenu(spravce(), cesta);
+      assert.deepEqual(svitici(menu), [], cesta);
+      assert.equal(menu.aktivniKlic, null, cesta);
+      assert.ok(menu.polozky.every(p => !p.aktivni), `${cesta}: žádná sekce nesvítí`);
+    }
+  });
+
+  test('Můj čas svítí jen přesně na /prace, podstránky patří svým stránkám', () => {
+    assert.deepEqual(svitici(sestavMenu(spravce(), '/prace')), ['prace.muj-cas']);
+    assert.deepEqual(svitici(sestavMenu(spravce(), '/prace/ukoly/42')), ['prace.ukoly']);
+    assert.deepEqual(svitici(sestavMenu(spravce(), '/marketing/naklady')), ['marketing.naklady'], 'nejdelší shoda, ne Přehled marketingu');
+    assert.deepEqual(svitici(sestavMenu(spravce(), '/projekty/podprojekty/7')), ['projekty.seznam']);
+  });
+
+  test('/ucetnictvi/objednavkyX neodpovídá ničemu', () => {
+    const menu = sestavMenu(spravce(), '/ucetnictvi/objednavkyX');
+    assert.deepEqual(svitici(menu), []);
+    assert.ok(uzly(menu).every(u => !u.aktivni));
+    assert.deepEqual(svitici(sestavMenu(spravce(), '/projektyX')), []);
+  });
+
+  test('? a # v cestě nevadí', () => {
+    assert.deepEqual(svitici(sestavMenu(spravce(), '/ucetnictvi/vydane-faktury?strana=2&q=x')), ['ucetnictvi.vydane-faktury']);
+    assert.deepEqual(svitici(sestavMenu(spravce(), '/ucetnictvi/zalohove-faktury#seznam')), ['ucetnictvi.zalohove-faktury']);
+    assert.deepEqual(svitici(sestavMenu(spravce(), '/ucetnictvi/banka?ucet=eur#pohyby')), ['ucetnictvi.banka']);
+    assert.deepEqual(svitici(sestavMenu(spravce(), '/?obdobi=mesic')), ['home.prehled']);
+    assert.deepEqual(svitici(sestavMenu(spravce(), '/#finance')), ['home.prehled']);
+  });
+
+  test('vedlejší adresy strážce (extraPaths) nesvítí, sekci drží rozbalenou její cesta', () => {
+    // Jejich stránky posílají adresu rodiče; request.url posílají jen stránky 403, 404 a 500.
+    for (const [cesta, klic] of [['/ucetnictvi/migrace', 'ucetnictvi'], ['/crm/smlouvy/9', 'crm']]) {
+      const menu = sestavMenu(spravce(), cesta);
+      assert.deepEqual(svitici(menu), [], cesta);
+      assert.deepEqual(otevrene(menu), [klic], `${cesta}: rozbalená sekce, skupiny zavřené`);
+      assert.equal(sekce(menu, klic).aktivni, false, `${cesta}: záložka ve spodní liště nesvítí`);
+    }
+    // Healthchecky patří Monitoringu, adresa je pod Nastavením: rozbalené obě jako dosud.
+    const menu = sestavMenu(spravce(), '/nastaveni/healthchecky');
+    assert.deepEqual(svitici(menu), ['monitoring.healthchecky']);
+    assert.deepEqual(otevrene(menu), ['monitoring', 'nastaveni']);
+  });
+
+  test('stránka 403: nesvítí stránka, kterou uživatel nevidí, ani kratší sousední', () => {
+    const bezNakladu = spravce({ 'marketing.naklady': false });
+    const menu = sestavMenu(bezNakladu, '/marketing/naklady');
+    assert.deepEqual(svitici(menu), []);
+    assert.equal(sekce(menu, 'marketing').otevrena, true);
+  });
+});
+
+describe('práva', () => {
+  test('koordinátorka vidí z Účetnictví jen skupinu Poptávky, sekce vede na Poptávky', () => {
+    const menu = sestavMenu(koordinatorka(), '/');
+    const ucetnictvi = sekce(menu, 'ucetnictvi');
+    assert.equal(ucetnictvi.odkaz, '/ucetnictvi/poptavky', 'odkaz sekce i záložky ve spodní liště');
+    assert.deepEqual(ucetnictvi.polozky.map(p => [p.typ, p.klic, p.polozky?.map(s => s.klic)]), [
+      ['skupina', 'poptavky', ['ucetnictvi.poptavky']],
+    ]);
+    assert.equal(ucetnictvi.aktivni, false);
+    // Na poptávce svítí Poptávky i záložka Účetnictví.
+    const naPoptavce = sestavMenu(koordinatorka(), '/ucetnictvi/poptavky/55');
+    assert.deepEqual(svitici(naPoptavce), ['ucetnictvi.poptavky']);
+    assert.equal(sekce(naPoptavce, 'ucetnictvi').aktivni, true);
+    assert.deepEqual(otevrene(naPoptavce), ['ucetnictvi', 'poptavky']);
+    // Sekce jen pro správce nevidí.
+    assert.equal(sekce(menu, 'nastaveni'), undefined);
+    assert.equal(sekce(menu, 'lide'), undefined);
+  });
+
+  test('bez Vydaných faktur zmizí i Zálohové', () => {
+    const menu = sestavMenu(spravce({ 'ucetnictvi.vydane-faktury': false }), '/ucetnictvi/zalohove-faktury');
+    assert.deepEqual(skupina(menu, 'faktury').polozky.map(s => s.klic), ['ucetnictvi.prijate-faktury', 'ucetnictvi.upominky']);
+    assert.ok(!stranky(menu).some(s => s.pravo === 'ucetnictvi.vydane-faktury'));
+    assert.deepEqual(svitici(menu), [], 'na stránce 403 nic nesvítí');
+  });
+
+  test('prázdná skupina ani prázdná sekce se nezobrazí', () => {
+    const bezObjednavek = sestavMenu(spravce({ 'ucetnictvi.objednavky': false, 'ucetnictvi.vydane-objednavky': false }), '/');
+    assert.equal(skupina(bezObjednavek, 'objednavky'), undefined);
+    assert.ok(skupina(bezObjednavek, 'faktury'));
+    assert.ok(uzly(bezObjednavek).every(u => !u.polozky || u.polozky.length > 0), 'žádný prázdný seznam');
+
+    const bezUcetnictvi = sestavMenu(spravce(Object.fromEntries(KLICE_UCETNICTVI.map(k => [k, false]))), '/ucetnictvi/prehled');
+    assert.equal(sekce(bezUcetnictvi, 'ucetnictvi'), undefined);
+  });
+
+  test('odkaz sekce i skupiny vede na první stránku, kterou uživatel smí', () => {
+    const menu = sestavMenu(spravce({ 'ucetnictvi.prehled': false, 'ucetnictvi.poptavky': false, 'ucetnictvi.prijate-faktury': false }), '/');
+    assert.equal(sekce(menu, 'ucetnictvi').odkaz, '/ucetnictvi/objednavky', 'do hloubky, první stránka první skupiny');
+    assert.equal(skupina(menu, 'faktury').odkaz, '/ucetnictvi/vydane-faktury');
+    const jenUpominky = sestavMenu(spravce({ 'ucetnictvi.prijate-faktury': false, 'ucetnictvi.vydane-faktury': false }), '/');
+    assert.equal(skupina(jenUpominky, 'faktury').odkaz, '/ucetnictvi/upominky');
+    const bezPrehledu = sestavMenu(spravce({ 'monitoring.vps': false }), '/');
+    assert.equal(sekce(bezPrehledu, 'monitoring').odkaz, '/monitoring/domeny');
+  });
+
+  test('člen týmu bez role správce: nic adminOnly', () => {
+    const menu = sestavMenu(uzivatel(), '/');
+    assert.ok(!stranky(menu).some(s => ['monitoring.healthchecky', 'ucetnictvi.vydane-objednavky'].includes(s.pravo)));
+    assert.equal(sekce(menu, 'nastaveni'), undefined);
+  });
+
+  test('bez uživatele (stránky 404 a 500) nic pro správce ani citlivé', () => {
+    for (const user of [null, undefined]) {
+      const menu = sestavMenu(user, '/neexistuje');
+      const klice = menu.polozky.map(p => p.klic);
+      assert.ok(klice.includes('home') && klice.includes('ucetnictvi') && klice.includes('crm'), 'běžné sekce zůstávají');
+      assert.ok(!klice.includes('nastaveni') && !klice.includes('lide'), 'sekce jen pro správce ne');
+      for (const s of stranky(menu)) {
+        const item = accessItem(s.pravo);
+        assert.ok(!item.adminOnly && !item.section.adminOnly && !item.defaultDeny, `${s.klic} není jen pro správce`);
+      }
+      assert.ok(!stranky(menu).some(s => s.pravo === 'ucetnictvi.vydane-objednavky'));
+      assert.ok(stranky(menu).some(s => s.klic === 'ucetnictvi.zalohove-faktury'), 'Zálohové s Vydanými, které nejsou jen pro správce');
+    }
+  });
+
+  test('uživatel jen se zkratkou can, jak ho napodobují šablonové testy', () => {
+    const jenPrace = sestavMenu({ is_admin: false, can: k => k.startsWith('prace') }, '/prace');
+    assert.deepEqual(jenPrace.polozky.map(p => p.klic), ['prace']);
+    // Sekce jen pro správce nepovolí ani can, které pustí všechno.
+    const vse = sestavMenu({ is_admin: false, can: () => true }, '/');
+    assert.ok(!vse.polozky.some(p => p.klic === 'nastaveni' || p.klic === 'lide'));
+    assert.equal(sestavMenu({ is_admin: true, can: () => true }, '/').polozky.length, MENU_SEKCE.length);
+  });
+});
+
+describe('nikdy nespadne', () => {
+  test('currentPath undefined, číslo i jiný typ: nic nesvítí ani není rozbalené', () => {
+    for (const cesta of [undefined, null, 42, NaN, {}, ['/'], '', '?q=1', '#x']) {
+      let menu;
+      assert.doesNotThrow(() => { menu = sestavMenu(spravce(), cesta); }, String(cesta));
+      assert.deepEqual(svitici(menu), [], String(cesta));
+      assert.deepEqual(otevrene(menu), [], String(cesta));
+      assert.equal(menu.polozky.length, MENU_SEKCE.length, `${String(cesta)}: menu je celé`);
+    }
+  });
+
+  test('podivný uživatel nebo can, které vyhodí výjimku', () => {
+    assert.doesNotThrow(() => sestavMenu({}, '/'));
+    assert.doesNotThrow(() => sestavMenu('uzivatel', '/'));
+    assert.doesNotThrow(() => sestavMenu({ is_admin: true, access: null }, '/'));
+    const menu = sestavMenu({ is_admin: true, can: () => { throw new Error('rozbité'); } }, '/');
+    assert.deepEqual(menu.polozky, [], 'bez jistoty o právech nic');
+  });
+});

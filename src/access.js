@@ -1,8 +1,19 @@
 // Přístupová matice – katalog sekcí systému a vyhodnocení práv.
 //
 // Jeden zdroj pravdy pro tři místa: matici v Lidé & Kultura → Přístupy,
-// položky v levém menu a strážce rout na serveru. Kdo přidá novou sekci do
-// sidebaru, přidá ji i sem – jinak ji matice nezná a zůstane přístupná všem.
+// levé menu a strážce rout na serveru. Menu skládá src/menu.js z tohoto
+// katalogu a sidebar vlastní seznam nemá: nová stránka se přidá jen sem
+// (u Účetnictví do stromu `strom`), nová sekce navíc do pořadí MENU_SEKCE
+// v src/menu.js. Co katalog nezná, matice neukáže a strážce pustí každého.
+//
+// Strom (`strom` místo `items`, dnes jen Účetnictví) dává menu třetí
+// úroveň. List je položka s klíčem a cestou jako jinde. Skupina
+// { skupina, label, items } je jen o jednu úroveň. Odkaz menu
+// { odkaz, label, path, pravo } je adresa v menu bez vlastního práva:
+// řídí ho list `pravo` a strážce zná jeho adresu z extraPaths toho listu.
+// Matice, strážce, hledání i otisk katalogu dál stojí na plochém `items`,
+// které z listů stromu odvodí normalizujKatalog(); odkaz menu v něm není,
+// v matici by neměl co ukládat. Chyby stromu zastaví start (overKatalog).
 //
 // Práva umí jen ubírat, ne přidávat: co je adminOnly, zůstane adminOnly i
 // se zaškrtnutým políčkem. Bez uloženého záznamu platí „vidí“ – jinak by
@@ -50,41 +61,69 @@ export const ACCESS_SECTIONS = [
   {
     key: 'ucetnictvi',
     label: 'Účetnictví',
-    items: [
-      { key: 'ucetnictvi.prehled',         label: 'Finanční přehled', path: '/ucetnictvi/prehled' },
-      // Poptávky nesou osobní údaje zákazníků; výchozí práva převzala z Přijatých objednávek (migrace 058).
-      // Bez Všech systémů vidí jen poptávky systémů, ke kterým je přiřazený, a ty, které vyřizuje (src/poptavky.js).
+    // Každý list nese povinné `finance`: true otevírá Finance na domovské
+    // stránce (tržby, náklady, mzdy, FINANCNI_KLICE). Povinné je proto, aby
+    // nová položka (nabídky, nákup) Finance neotevřela jen tím, že přibyla.
+    // Pořadí listů je pořadí v matici i otisk katalogu, při přesunu ve
+    // stromu se nesmí změnit (test/access.test.js).
+    strom: [
+      { key: 'ucetnictvi.prehled', label: 'Finanční přehled', path: '/ucetnictvi/prehled', finance: true },
       {
-        key: 'ucetnictvi.poptavky', label: 'Poptávky', path: '/ucetnictvi/poptavky',
-        podprava: [
-          // Jednatel (rozhodnutí majitele 5. 12. 2026). Při nasazení dostali současní správci (migrace 061).
-          { key: 'ucetnictvi.poptavky-vse', label: 'Všechny systémy', adminOnly: true, defaultDeny: true,
-            popis: 'vidí poptávky všech systémů i bez e-shopu; push jen u systému bez člověka a u poptávky bez e-shopu' },
-        ],
-      },
-      { key: 'ucetnictvi.objednavky',      label: 'Přijaté objednávky', path: '/ucetnictvi/objednavky', extraPaths: ['/ucetnictvi/migrace'] },
-      // Dřív Fakturační podklady v Lidé & Kultura (klíč lide.podklady, migrace 054).
-      // Částky jsou výdělky konkrétních lidí, proto zůstává jen pro správce.
-      { key: 'ucetnictvi.vydane-objednavky', label: 'Vydané objednávky', path: '/ucetnictvi/vydane-objednavky', adminOnly: true },
-      // Hromadné mazání ze seznamu jen pro jednatele (rozhodnutí majitele 5. 12. 2026),
-      // seed migrace 063. Jednotlivou fakturu na detailu smaže každý, kdo seznam vidí.
-      {
-        key: 'ucetnictvi.prijate-faktury', label: 'Přijaté faktury', path: '/ucetnictvi/prijate-faktury',
-        podprava: [
-          { key: 'ucetnictvi.prijate-faktury-mazani', label: 'Hromadné mazání', adminOnly: true, defaultDeny: true,
-            popis: 'jednatel: smaže v seznamu víc vybraných faktur najednou' },
+        skupina: 'poptavky', label: 'Poptávky',
+        items: [
+          // Poptávky nesou osobní údaje zákazníků; výchozí práva převzala z Přijatých objednávek (migrace 058).
+          // Bez Všech systémů vidí jen poptávky systémů, ke kterým je přiřazený, a ty, které vyřizuje (src/poptavky.js).
+          // Finance ne: koordinátorka poptávek nemá vidět tržby a mzdy.
+          {
+            key: 'ucetnictvi.poptavky', label: 'Poptávky', path: '/ucetnictvi/poptavky', finance: false,
+            podprava: [
+              // Jednatel (rozhodnutí majitele 5. 12. 2026). Při nasazení dostali současní správci (migrace 061).
+              { key: 'ucetnictvi.poptavky-vse', label: 'Všechny systémy', adminOnly: true, defaultDeny: true,
+                popis: 'vidí poptávky všech systémů i bez e-shopu; push jen u systému bez člověka a u poptávky bez e-shopu' },
+            ],
+          },
         ],
       },
       {
-        key: 'ucetnictvi.vydane-faktury', label: 'Vydané faktury', path: '/ucetnictvi/vydane-faktury',
-        podprava: [
-          { key: 'ucetnictvi.vydane-faktury-mazani', label: 'Hromadné mazání', adminOnly: true, defaultDeny: true,
-            popis: 'jednatel: smaže v seznamu víc vybraných faktur najednou' },
+        skupina: 'objednavky', label: 'Objednávky',
+        items: [
+          { key: 'ucetnictvi.objednavky', label: 'Přijaté objednávky', path: '/ucetnictvi/objednavky', extraPaths: ['/ucetnictvi/migrace'], finance: true },
+          // Dřív Fakturační podklady v Lidé & Kultura (klíč lide.podklady, migrace 054).
+          // Částky jsou výdělky konkrétních lidí, proto zůstává jen pro správce.
+          { key: 'ucetnictvi.vydane-objednavky', label: 'Vydané objednávky', path: '/ucetnictvi/vydane-objednavky', adminOnly: true, finance: true },
         ],
       },
-      { key: 'ucetnictvi.upominky',        label: 'Upomínky',         path: '/ucetnictvi/upominky' },
-      { key: 'ucetnictvi.uctenky',         label: 'Účtenky',          path: '/ucetnictvi/uctenky' },
-      { key: 'ucetnictvi.banka',           label: 'Banka',            path: '/ucetnictvi/banka', extraPaths: ['/api/banka'] },
+      {
+        skupina: 'faktury', label: 'Faktury',
+        items: [
+          // Hromadné mazání ze seznamu jen pro jednatele (rozhodnutí majitele 5. 12. 2026),
+          // seed migrace 063. Jednotlivou fakturu na detailu smaže každý, kdo seznam vidí.
+          {
+            key: 'ucetnictvi.prijate-faktury', label: 'Přijaté faktury', path: '/ucetnictvi/prijate-faktury', finance: true,
+            podprava: [
+              { key: 'ucetnictvi.prijate-faktury-mazani', label: 'Hromadné mazání', adminOnly: true, defaultDeny: true,
+                popis: 'jednatel: smaže v seznamu víc vybraných faktur najednou' },
+            ],
+          },
+          {
+            // Zálohové faktury mají vlastní adresu, ale ne vlastní právo (odkaz
+            // menu níž): strážce je přes extraPaths hlídá právem Vydaných faktur.
+            key: 'ucetnictvi.vydane-faktury', label: 'Vydané faktury', path: '/ucetnictvi/vydane-faktury',
+            extraPaths: ['/ucetnictvi/zalohove-faktury'], finance: true,
+            podprava: [
+              { key: 'ucetnictvi.vydane-faktury-mazani', label: 'Hromadné mazání', adminOnly: true, defaultDeny: true,
+                popis: 'jednatel: smaže v seznamu víc vybraných faktur najednou' },
+            ],
+          },
+          // Zálohovky jsou vydané faktury typu proforma: v menu mají vlastní
+          // položku (rozhodnutí majitele), právo i řádek matice sdílejí
+          // s Vydanými fakturami.
+          { odkaz: 'ucetnictvi.zalohove-faktury', label: 'Zálohové faktury', path: '/ucetnictvi/zalohove-faktury', pravo: 'ucetnictvi.vydane-faktury' },
+          { key: 'ucetnictvi.upominky', label: 'Upomínky', path: '/ucetnictvi/upominky', finance: true },
+        ],
+      },
+      { key: 'ucetnictvi.uctenky', label: 'Účtenky', path: '/ucetnictvi/uctenky', finance: true },
+      { key: 'ucetnictvi.banka',   label: 'Banka',   path: '/ucetnictvi/banka', extraPaths: ['/api/banka'], finance: true },
     ],
   },
   {
@@ -146,6 +185,137 @@ export const ACCESS_SECTIONS = [
   },
 ];
 
+// ── Strom katalogu ──────────────────────────────────────────────
+
+/**
+ * Druh uzlu stromu: 'list', 'odkaz' (odkaz menu), 'skupina', jinak null.
+ * List se pozná podle klíče dřív než skupina: po normalizaci nese list
+ * ve skupině vlastnost `skupina` taky, jen jako objekt { klic, label }.
+ */
+export function druhUzlu(uzel) {
+  if (typeof uzel?.key === 'string') return 'list';
+  if (typeof uzel?.odkaz === 'string') return 'odkaz';
+  if (typeof uzel?.skupina === 'string') return 'skupina';
+  return null;
+}
+
+/** Uzly první úrovně sekce: strom, u sekce bez stromu rovnou její položky. */
+function uzlySekce(section) {
+  return section.strom ?? section.items ?? [];
+}
+
+/**
+ * Kontrola katalogu, kterou modul spustí při načtení, takže chyba zastaví
+ * start serveru. Test ji zkouší na kopiích katalogu (parametr `sekce`).
+ * Hlídá to, co by jinak prošlo potichu: isAllowed neznámý klíč pouští, takže
+ * překlep v právu odkazu menu by stránku otevřel všem; ze dvou stejných
+ * adres by strážce i menu vybraly jednu podle pořadí v katalogu; prázdnou
+ * skupinu by menu nemělo kam vést.
+ * @throws {Error} se všemi nalezenými chybami najednou
+ */
+export function overKatalog(sekce = ACCESS_SECTIONS) {
+  const chyby = [];
+  const listy = [];    // [list, sekce] celého katalogu
+  const odkazy = [];   // [odkaz menu, sekce]
+
+  for (const section of sekce) {
+    const zarad = (uzel, skupina) => {
+      const druh = druhUzlu(uzel);
+      if (druh === 'list') listy.push([uzel, section]);
+      else if (druh === 'odkaz') odkazy.push([uzel, section]);
+      else if (druh === 'skupina') {
+        if (skupina) {
+          chyby.push(`${section.key}: skupina ${uzel.skupina} je vnořená ve skupině ${skupina}, menu má nejvýš tři úrovně`);
+          return;
+        }
+        const vnitrek = Array.isArray(uzel.items) ? uzel.items : [];
+        if (!vnitrek.length) chyby.push(`${section.key}: skupina ${uzel.skupina} je prázdná`);
+        for (const v of vnitrek) zarad(v, uzel.skupina);
+      } else {
+        chyby.push(`${section.key}: uzel bez key, odkaz i skupina: ${JSON.stringify(uzel)}`);
+      }
+      // Mimo strom se nic nenormalizuje: skupina nebo odkaz v `items` by se
+      // dostaly do matice jako položka bez klíče.
+      if (druh && druh !== 'list' && !section.strom) {
+        chyby.push(`${section.key}: skupina nebo odkaz menu patří do stromu (strom), ne do items`);
+      }
+    };
+    for (const uzel of uzlySekce(section)) zarad(uzel, null);
+  }
+
+  // Adresy. Cesta, která není řetězec od lomítka, by strážce shodila na
+  // každém požadavku; extraPaths jako řetězec by se rozpadl na znaky a „/“
+  // by chytilo všechno.
+  const adresy = new Map();   // adresa → [{ druh, klic, pravo }]
+  const zapis = (adresa, puvod) => {
+    if (typeof adresa !== 'string' || !adresa.startsWith('/')) {
+      chyby.push(`${puvod.klic}: adresa ${JSON.stringify(adresa)} musí být řetězec začínající /`);
+      return;
+    }
+    adresy.set(adresa, [...(adresy.get(adresa) ?? []), puvod]);
+  };
+  for (const [list, section] of listy) {
+    zapis(list.path, { druh: 'path', klic: list.key });
+    if (list.extraPaths !== undefined && !Array.isArray(list.extraPaths)) {
+      chyby.push(`${list.key}: extraPaths musí být pole adres`);
+    } else {
+      for (const extra of list.extraPaths ?? []) zapis(extra, { druh: 'extraPaths', klic: list.key });
+    }
+    if (section.key === 'ucetnictvi' && typeof list.finance !== 'boolean') {
+      chyby.push(`${list.key}: chybí finance: true/false (otevírá položka Finance na domovské stránce?)`);
+    }
+  }
+  for (const [odkaz] of odkazy) zapis(odkaz.path, { druh: 'odkaz', klic: odkaz.odkaz, pravo: odkaz.pravo });
+
+  for (const [adresa, puvody] of adresy) {
+    if (puvody.length < 2) continue;
+    // Jediný dovolený překryv: odkaz menu a extraPaths listu, jehož právem se řídí.
+    const odkaz = puvody.find(p => p.druh === 'odkaz');
+    const povoleny = puvody.length === 2 && odkaz
+      && puvody.some(p => p.druh === 'extraPaths' && p.klic === odkaz.pravo);
+    if (!povoleny) {
+      chyby.push(`adresa ${adresa} je v katalogu víckrát: ${puvody.map(p => `${p.klic} (${p.druh})`).join(', ')}`);
+    }
+  }
+
+  // Odkaz menu ukazuje a strážce hlídá týmž listem `pravo`.
+  const vsechnyListy = listy.map(([list]) => list);
+  for (const [odkaz, section] of odkazy) {
+    if (!listy.some(([list, s]) => s === section && list.key === odkaz.pravo)) {
+      chyby.push(`odkaz menu ${odkaz.odkaz}: právo ${odkaz.pravo} není list sekce ${section.key}`);
+    } else if (najdiPolozku(vsechnyListy, odkaz.path)?.key !== odkaz.pravo) {
+      chyby.push(`odkaz menu ${odkaz.odkaz}: strážce mapuje ${odkaz.path} jinam než na ${odkaz.pravo} (patří do jeho extraPaths)`);
+    }
+  }
+
+  if (chyby.length) throw new Error(`Katalog přístupů (src/access.js):\n- ${chyby.join('\n- ')}`);
+}
+
+/**
+ * Z listů stromu odvodí ploché `items` v pořadí stromu, bez odkazů menu.
+ * List ve skupině dostane jen popis skupiny `skupina: { klic, label }`,
+ * ne odkaz na ni: surové objekty katalogu nenesou zpětné odkazy (isAllowed
+ * je dohledává podle klíče, viz test/access.test.js).
+ */
+function normalizujKatalog(sekce) {
+  for (const section of sekce) {
+    if (!section.strom) continue;
+    section.items = [];
+    for (const uzel of section.strom) {
+      const druh = druhUzlu(uzel);
+      if (druh === 'list') section.items.push(uzel);
+      if (druh !== 'skupina') continue;
+      for (const list of uzel.items.filter(v => druhUzlu(v) === 'list')) {
+        list.skupina = { klic: uzel.skupina, label: uzel.label };
+        section.items.push(list);
+      }
+    }
+  }
+}
+
+overKatalog();
+normalizujKatalog(ACCESS_SECTIONS);
+
 // Plochý seznam všech položek i s odkazem na nadřazenou sekci.
 export const ACCESS_ITEMS = ACCESS_SECTIONS.flatMap(
   section => section.items.map(item => ({ ...item, section }))
@@ -169,6 +339,14 @@ export const ACCESS_KEYS = [...ACCESS_ITEMS, ...ACCESS_SUBITEMS].map(i => i.key)
  * z migrace 061. Formulář s jiným otiskem se neuloží (src/routes/people.js).
  */
 export const VERZE_KATALOGU = createHash('sha256').update(ACCESS_KEYS.join('\n')).digest('hex').slice(0, 12);
+
+/**
+ * Klíče položek, se kterými jsou vidět Finance na domovské stránce (tržby,
+ * náklady, mzdy), v pořadí katalogu. Rozhoduje výslovné `finance: true`
+ * u položky, ne výčet výjimek: nová položka Finance neotevře, dokud ji
+ * někdo vědomě neoznačí (u Účetnictví je příznak povinný, overKatalog).
+ */
+export const FINANCNI_KLICE = ACCESS_ITEMS.filter(i => i.finance === true).map(i => i.key);
 
 const ITEMS_BY_KEY = new Map([...ACCESS_ITEMS, ...ACCESS_SUBITEMS].map(i => [i.key, i]));
 
@@ -216,8 +394,9 @@ export function visibleItems(user, section) {
 }
 
 /**
- * Strom katalogu ořezaný na to, co uživatel vidí – pro sidebar.
- * Prázdné sekce vypadnou.
+ * Sekce s plochými položkami, které uživatel vidí – pro hledání stránek
+ * (src/hledani.js). Prázdné sekce vypadnou. Menu se skupinami a odkazy
+ * menu skládá src/menu.js.
  */
 export function visibleSections(user) {
   return ACCESS_SECTIONS
@@ -227,11 +406,34 @@ export function visibleSections(user) {
 
 // ── Mapování URL → položka katalogu ─────────────────────────────
 
-/** Sedí cesta `pathname` na `base` (přesně, nebo jako podstrom)? */
-function matchesPath(pathname, base, exact) {
+/**
+ * Sedí cesta `pathname` na `base` (přesně, nebo jako podstrom)? Po
+ * segmentech: /ucetnictvi/objednavkyX pod /ucetnictvi/objednavky nespadá.
+ * Totéž pravidlo používá zvýraznění v menu (src/menu.js).
+ */
+export function matchesPath(pathname, base, exact) {
   if (pathname === base) return true;
   if (exact) return false;
   return pathname.startsWith(base.endsWith('/') ? base : base + '/');
+}
+
+/** Nejdelší shoda URL mezi `polozky` (cesty i extraPaths), jinak null. */
+function najdiPolozku(polozky, url) {
+  const pathname = String(url || '').split('?')[0].split('#')[0] || '/';
+  let best = null;
+  let bestLen = -1;
+
+  for (const item of polozky) {
+    for (const base of [item.path, ...(item.extraPaths || [])]) {
+      // Vadnou adresu ohlásí overKatalog; tady by jen shodila hledání.
+      if (typeof base !== 'string') continue;
+      if (matchesPath(pathname, base, item.exact) && base.length > bestLen) {
+        best = item;
+        bestLen = base.length;
+      }
+    }
+  }
+  return best;
 }
 
 /**
@@ -240,19 +442,7 @@ function matchesPath(pathname, base, exact) {
  * Při překryvu vyhrává nejdelší shoda (/nastaveni/eshopy před /nastaveni).
  */
 export function matchAccessItem(url) {
-  const pathname = String(url || '').split('?')[0].split('#')[0] || '/';
-  let best = null;
-  let bestLen = -1;
-
-  for (const item of ACCESS_ITEMS) {
-    for (const base of [item.path, ...(item.extraPaths || [])]) {
-      if (matchesPath(pathname, base, item.exact) && base.length > bestLen) {
-        best = item;
-        bestLen = base.length;
-      }
-    }
-  }
-  return best;
+  return najdiPolozku(ACCESS_ITEMS, url);
 }
 
 // ── Načtení z DB ────────────────────────────────────────────────
