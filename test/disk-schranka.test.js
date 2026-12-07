@@ -14,6 +14,7 @@
 import { test, describe, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
+import { readFileSync } from 'node:fs';
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, BASE, prihlas, pozadavky } from './pomocnici/server.js';
@@ -21,6 +22,16 @@ import { nazevMesice, nazevRoku, nazevSouboru, popisChybyZapisu } from '../src/g
 import { prilohyZpravy } from '../src/schranka-dokladu.js';
 
 const FOLDER = 'application/vnd.google-apps.folder';
+
+test('migrace 064: lock_timeout nejvýš 2 s jako první příkaz', () => {
+  const obsah = readFileSync(new URL('../migrations/064_disk_zapis_a_schranka.sql', import.meta.url), 'utf8');
+  const [prvni] = obsah.split('\n').map(r => r.replace(/--.*$/, '')).join('\n')
+    .split(';').map(p => p.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const shoda = prvni.match(/^SET LOCAL lock_timeout = '(\d+)\s*(ms|s)?'$/i);
+  assert.ok(shoda, `první příkaz nastavuje lock_timeout, ne: ${prvni.slice(0, 80)}`);
+  const ms = Number(shoda[1]) * ((shoda[2] || 'ms').toLowerCase() === 's' ? 1000 : 1);
+  assert.ok(ms > 0 && ms <= 2000, `lock_timeout ${ms} ms`);
+});
 
 describe('názvy na Disku', () => {
   test('měsíc ve tvaru sousedních složek, bez háčků jako na Disku SEIL', () => {

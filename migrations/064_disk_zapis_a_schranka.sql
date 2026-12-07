@@ -3,6 +3,14 @@
 -- Zápis na Disk jde jménem Google účtu majitele složky (OAuth), ne přes účet služby:
 -- ten nemá vlastní úložiště a do složky v „Můj disk“ soubor nenahraje. Obnovovací
 -- token je zašifrovaný klíčem MARKETING_SECRETS_KEY (src/marketing/tajemstvi.js).
+--
+-- Bere zámek ACCESS EXCLUSIVE na company_settings a accounting_invoices (nový CHECK
+-- projde celou tabulku). lock_timeout jako v 058 a 067: za zálohou nebo dlouhým
+-- dotazem radši ať start spadne, starý kontejner slouží dál a migrace se zkusí
+-- znovu, než aby se za ní řadilo čtení nastavení firmy a faktur.
+
+SET LOCAL lock_timeout = '2s';
+
 ALTER TABLE company_settings
   ADD COLUMN IF NOT EXISTS gdrive_oauth_token_enc     TEXT NOT NULL DEFAULT '',
   ADD COLUMN IF NOT EXISTS gdrive_oauth_email         TEXT NOT NULL DEFAULT '',
