@@ -172,7 +172,7 @@ Registrované e-shopy.
 | `warehouse_dispatch_since` | DATE | Objednávky přijaté dřív se do skladu neposílají |
 | `warehouse_dispatch_days` | SMALLINT[] | Dny automatické expedice, ISO (1 = pondělí … 7 = neděle); výchozí `{1,2,3,4,5}`, prázdné = jen ručně (migrace 056) |
 | `warehouse_dispatch_time` | TIME | Pražský čas, od kterého v den expedice odejde e-mail; výchozí 06:00 (migrace 056) |
-| `webhook_secret` | TEXT | `x-webhook-secret` pro volání e-shopu (podání balíku); prázdné = balík se nepodá. Toneráček ho nepoužívá, jede na `SHOP_WEBHOOK_SECRET` z prostředí (migrace 040) |
+| `webhook_secret` | TEXT | `x-webhook-secret` pro volání e-shopu (podání balíku, pozvánky pletařek k heslu); prázdné = balík se nepodá a pozvánka neodejde. Toneráček ho nepoužívá, jede na `SHOP_WEBHOOK_SECRET` z prostředí (migrace 040) |
 | `marketing_margin_pct` | NUMERIC(5,2) | Odhad marže v % z ceny bez DPH pro položky bez `cost_price`; `0` = bez odhadu (migrace 042) |
 | `marketing_pno_alert_pct` | NUMERIC(5,2) | Práh PNO v % pro upozornění; `0` = bez upozornění (migrace 042) |
 
@@ -329,7 +329,9 @@ poptávku vyřizuje, `detail` = `{z, na}` s id uživatelů), `text`, `detail` JS
 
 ### `shop_poptavky`
 Nastavení poptávek e-shopu, 1:1 se `shops` (CASCADE). Řádek nemusí existovat,
-pak platí výchozí hodnoty: `vyrobni_kroky` (FALSE; Dílna TRUE ze seedu),
+pak platí výchozí hodnoty: `vyrobni_kroky` (FALSE; Dílna TRUE ze seedu; od
+migrace 065 i brána pletařek: bez něj e-shop nemá `/api/eshop/pletarky`
+a v CRM → Pletařky se k němu pletařka nezaloží),
 `uchovani_mesicu` (12, 1–120), `formular_aktivni`, `formular_klic` (UNIQUE,
 veřejný: stojí v `action` formuláře), `povolene_domeny` TEXT[] (přesné originy
 se schématem), `email_upozorneni` (kam One SEIL pošle poptávku z formuláře),
@@ -533,7 +535,12 @@ kvůli pletařkám nic nepíše. Zakládá ho registrace z e-shopu
 | `created_at`, `modified_at` | TIMESTAMPTZ | |
 
 Ukázky práce jsou v `attachments` (`pletarka_id`, kategorie `ukazka`),
-jméno souboru má náhodnou část (`pletarka-<16 hex>`).
+jméno souboru má náhodnou část (`pletarka-<16 hex>`). Indexy: partial UNIQUE
+`(shop_id, externi_id)`, `(shop_id, registrovana_at DESC, id DESC)`.
+
+Přístup: klíč `crm.pletarky` v `user_access`, seed z `crm.kontakty`
+(`ON CONFLICT DO NOTHING`). Etapa 2 (migrace 066) přidá oslovení pletařek
+poptávkami (`poptavky_pletarky`, `poptavky_rozeslani`); kód etapy 1 je nečte.
 
 ### `crm_contracts`
 Smlouvy firmy (migrace 014), od migrace 055 i u projektu s hlídáním termínů

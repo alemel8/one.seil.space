@@ -18,7 +18,7 @@ balíku, zákaznické účty, adresa skladu.
 | API | `/api/toneracek/*` | `/api/eshop/*` – stejných 11 endpointů, těla i odpovědi |
 | Klíč | `TONERACEK_API_KEY` v prostředí One SEIL | řádek v `eshop_api_keys` (jen SHA-256 otisk), určuje e-shop |
 | Zákaznické účty | `crm_contacts` (`is_registered`, `notes` = záložní hash hesla) | `crm_contact_shops` – po e-shopech |
-| Tajemství pro `podat-balik` | globální `SHOP_WEBHOOK_SECRET`, jen z prostředí (v administraci se nenastavuje) | jen vlastní `shops.webhook_secret`; bez něj se balík nepodá – globální patří Toneráčku a jinam se neposílá |
+| Tajemství pro volání e-shopu (`podat-balik`, pozvánka pletařky) | globální `SHOP_WEBHOOK_SECRET`, jen z prostředí (v administraci se nenastavuje) | jen vlastní `shops.webhook_secret`; bez něj se balík nepodá a pozvánka neodejde – globální patří Toneráčku a jinam se neposílá |
 | Seznam objednávek | `/ucetnictvi/objednavky?eshop=toneracek` | `/ucetnictvi/objednavky?eshop=<slug>`; bez parametru celkový přehled všech e-shopů |
 
 Kontakt v CRM je jeden na e-mail pro všechny e-shopy. Zákazník Toneráčku se
@@ -78,7 +78,8 @@ e-shop nemá vyplněnou identitu, API objednávky odmítá (`503`).
    klíč nejde znovu ukázat – vydejte nový a starý zrušte. Zrušení platí
    okamžitě.
 
-5. **Tajemství pro podání balíku** – tamtéž, **Vygenerovat nové**. Ukáže se
+5. **Tajemství pro volání e-shopu** (podání balíku, u Dílny i pozvánky
+   pletařek k heslu `/api/auth/pozvanka`) – tamtéž, **Vygenerovat nové**. Ukáže se
    jednou; do prostředí e-shopu jako `WEBHOOK_SECRET`. Kontrola shody bez
    ukazování hodnoty: `printf %s "$WEBHOOK_SECRET" | shasum -a 256 | cut -c1-8`
    na straně e-shopu = otisk v administraci. Bez tohohle kroku One SEIL
@@ -120,6 +121,10 @@ je posílá přes `POST /api/eshop/poptavky` se svým klíčem z kroku 4 a v zá
   původního člověka i nepřiřazené.
 - **Výrobní kroky**: přidá stavy Příze odeslaná, Poslat zákazníkovi
   a Odeslaná zákazníkovi (zakázky Dílny; migrace 058 je Dílně zapnula).
+  Od migrace 065 jsou i branou pletařek: jen e-shop s výrobními kroky má
+  `/api/eshop/pletarky` (registrace, seznam pro slevu, profil; jinak `404`)
+  a jen k němu jde v CRM → Pletařky založit pletařku. Vypnutí tedy vypne
+  i registraci, slevu a poptávky pletařek.
 - **Uchovat poptávku bez objednávky**: kolik měsíců od přijetí (výchozí 12),
   potom se poptávka ukáže v záložce Ke smazání.
 
@@ -140,7 +145,7 @@ adresu zneplatní hned, stránku je pak potřeba nahrát znovu.
 |---|---|
 | `SEIL_API_URL` | `https://one.seil.space` (bez lomítka na konci) |
 | `SEIL_API_KEY` | klíč z kroku 4 |
-| `WEBHOOK_SECRET` | tajemství z kroku 5 |
+| `WEBHOOK_SECRET` | tajemství z kroku 5 (podání balíku, u Dílny i pozvánka pletařky) |
 
 V kódu e-shopu se mění jen cesta: všech 12 volání `/api/toneracek/…` (11
 endpointů, `by-number` se volá dvakrát) v `src/app/api/orders/route.ts`,

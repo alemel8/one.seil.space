@@ -533,6 +533,31 @@ Proč takhle:
 - **`200 { "ok": true }`, ne `204`**: e-shop na úspěch volá `res.json()`,
   které na prázdné odpovědi spadne. Totéž platí pro `/overeno`.
 
+#### Opačným směrem: pozvánka k heslu
+
+Obsluha v CRM → Pletařky → detail (`src/pletarky-pozvanka.js`) žádá e-shop
+o pozvánku k nastavení hesla, hlavně pro pletařky převedené z Airtable
+a založené obsluhou, které heslo nemají:
+`POST {shops.url}/api/auth/pozvanka`, tělo `{ "email": "<adresa účtu>" }`,
+hlavička `x-webhook-secret` s tajemstvím e-shopu (`shops.webhook_secret`,
+totéž jako u podání balíku). One SEIL čeká nejvýš 15 s a přesměrování
+nesleduje (hlavička s tajemstvím by odešla jinam). Token, e-mail
+a nastavení hesla vyřídí e-shop, adresa v odpovědi nikdy není. Bez adresy
+nebo tajemství e-shopu One SEIL nic neposílá.
+
+| Stav | Tělo | Hláška v One SEIL |
+|---|---|---|
+| `200` | `{ "ok": true }` | pozvánka odešla |
+| `401` | `{ "error", "kod": "spatne-tajemstvi" }` | tajemství v One SEIL a v e-shopu se liší |
+| `404` | `{ "error", "kod": "nenalezeno" }` | e-shop nenašel registrovaný aktivní účet s profilem pletařky; `404` bez kódu = e-shop pozvánky neumí |
+| `409` | `{ "error", "kod": "ma-heslo" }` | heslo už má, ať použije Zapomenuté heslo |
+| `429` | `{ "error", "kod": "limit" }` | limit pozvánek e-shopu |
+| `502` | `{ "error", "kod": "email-neodesel" \| "seil-nedostupny" }` | e-mail neodešel (dřívější odkazy už neplatí), nebo e-shop si účet v One SEIL neověřil; obojí zkusit za chvíli znovu |
+| `503` | `{ "error", "kod": "bez-tajemstvi" }` | e-shop nemá `WEBHOOK_SECRET`; jiné `5xx` a výpadek = zkusit později |
+
+Před voláním si One SEIL zapíše čas odeslání (druhý klik do minuty nic
+nepošle) a při neúspěchu ho vrátí. Do logu jde jen id pletařky a HTTP stav.
+
 ---
 
 ## Veřejný formulář poptávky (`/api/formular`)
