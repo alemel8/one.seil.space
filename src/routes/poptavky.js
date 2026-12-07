@@ -1,6 +1,6 @@
-// Poptávky v Účetnictví: seznam, ruční založení, detail s úpravami, řádky
-// nabídky a jejich odeslání e-mailem, převod na objednávku e-shopu, přílohy,
-// vazba na kontakt v CRM a smazání.
+// Přijaté poptávky (Účetnictví → Poptávky → Přijaté poptávky): seznam, ruční
+// založení, detail s úpravami, řádky nabídky a jejich odeslání e-mailem, převod
+// na objednávku e-shopu, přílohy, vazba na kontakt v CRM a smazání.
 //
 // Jádro (stavy, založení, dotazy seznamu a detailu) je v src/poptavky.js:
 // sdílí ho API e-shopů, veřejný formulář statických stránek i import
@@ -59,7 +59,7 @@ const CHYBY = {
   eshop: 'Vybraný e-shop už neexistuje.',
   eshopCizi: 'Poptávku jde dát jen do systému, ke kterému jste přiřazení, nebo do SEIL bez e-shopu.',
   stav: 'Neznámý stav poptávky.',
-  vyrizuje: 'Vybraný člověk poptávky vyřizovat nemůže: není aktivní nebo nemá přístup k Poptávkám.',
+  vyrizuje: 'Vybraný člověk poptávky vyřizovat nemůže: není aktivní nebo nemá přístup k Přijatým poptávkám.',
   polozky: 'Řádek nabídky musí mít počet 1 až 100 000 a cenu v celých korunách (nejvýš 10 000 000).',
   polozek: 'Nabídka může mít nejvýš 200 řádků.',
   soucet: 'Součet nabídky nesmí být záporný.',
@@ -312,7 +312,7 @@ export default async function poptavkyRoutes(fastify) {
     const eshopy = shop && !kDlazdicim.includes(shop) ? [...kDlazdicim, shop] : kDlazdicim;
 
     return reply.view('pages/accounting/poptavky.ejs', {
-      pageTitle: 'Poptávky', currentPath: CESTA,
+      pageTitle: 'Přijaté poptávky', currentPath: CESTA,
       user: request.user, poptavky, total: pocty[tab], strany, filtry, tab, pocty,
       STAVY_POPISKY: STAVY_POPTAVEK, ZALOZKY_POPTAVEK, ZDROJE_POPTAVEK, KANALY, JAZYKY,
       shop, eshopy, vsechny, SEIL, souhrny,
@@ -462,7 +462,7 @@ export default async function poptavkyRoutes(fastify) {
       shopId = eshop.shopId;
     }
 
-    // Vyřizovat smí jen ten, koho výběr nabízí (aktivní s právem Poptávky),
+    // Vyřizovat smí jen ten, koho výběr nabízí (aktivní s právem Přijaté poptávky),
     // nebo ten, kdo poptávku vyřizuje teď. Přidělení dává přístup k poptávce.
     //
     // Adresa formuláře nese, kdo vyřizoval při jeho vykreslení (?pred_vyrizuje=,

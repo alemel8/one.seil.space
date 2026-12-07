@@ -1,5 +1,5 @@
 /**
- * Převzetí poptávek Dílny Vlněnky z Airtable do Účetnictví → Poptávky.
+ * Převzetí poptávek Dílny Vlněnky z Airtable do Účetnictví → Poptávky → Přijaté poptávky.
  *
  * KDE: v produkčním kontejneru, ne lokálně přes tunel. Přílohy musí přistát
  * na persistent volume /app/data, jinak by poptávka v One SEIL měla
@@ -23,7 +23,7 @@
  *
  * Opakovaný běh nic nezdvojí (airtable_id), převzatá poptávka nepushuje.
  * Výpis nese jen identifikátory, stavy a počty, ne údaje zákazníků.
- * Postup přechodu Dílny: docs/moduly.md, sekce Poptávky.
+ * Postup přechodu Dílny: docs/moduly.md, sekce Přijaté poptávky.
  */
 
 import './lib/load-env.js';

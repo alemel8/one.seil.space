@@ -30,7 +30,7 @@ Uživatelé systému.
 ### `user_access`
 Přístupová matice – kdo vidí kterou sekci systému. Klíče definuje katalog
 v `src/access.js`; chybějící řádek znamená „vidí“, kromě položek s `defaultDeny`
-(Ekonomika lidí, Mzdy, Poptávky → Všechny systémy), ty bez záznamu neplatí.
+(Ekonomika lidí, Mzdy, Přijaté poptávky → Všechny systémy), ty bez záznamu neplatí.
 
 | Sloupec | Typ | Popis |
 |---|---|---|
@@ -285,10 +285,10 @@ rozběhnutý běh, i kdyby klikli dva operátoři naráz).
 
 ---
 
-## Poptávky
+## Přijaté poptávky
 
-Účetnictví → Poptávky (migrace 058 a 061, `src/poptavky.js`, popis v
-[moduly.md](moduly.md), sekce Poptávky). Do `shops`
+Účetnictví → Poptávky → Přijaté poptávky (migrace 058 a 061, `src/poptavky.js`,
+popis v [moduly.md](moduly.md), sekce Přijaté poptávky). Do `shops`
 ani `shop_orders` se nesahá: nastavení po e-shopech je ve vlastní tabulce 1:1.
 
 ### `poptavky`
@@ -343,7 +343,7 @@ Push: `user_notification_prefs.notify_nova_poptavka` (výchozí TRUE). Přístup
 klíč `ucetnictvi.poptavky` v `user_access`, seed z `ucetnictvi.objednavky`;
 podprávo `ucetnictvi.poptavky-vse` (Všechny systémy, jen správci, bez záznamu
 neplatí), seed migrace 061 pro aktivní správce, kterým nikdo nevypnul
-Poptávky (`ON CONFLICT DO NOTHING`).
+Přijaté poptávky (`ON CONFLICT DO NOTHING`).
 
 ---
 

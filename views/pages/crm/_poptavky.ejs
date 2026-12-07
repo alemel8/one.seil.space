@@ -1,11 +1,12 @@
 <%#
-  Tabulka poptávek (Účetnictví → Poptávky) na záložce detailu firmy a kontaktu.
-  Záložku dostane jen ten, kdo má právo k Poptávkám (src/routes/crm.js).
+  Tabulka poptávek (Účetnictví → Poptávky → Přijaté poptávky) na záložce detailu
+  firmy a kontaktu. Záložku dostane jen ten, kdo má právo k Přijatým poptávkám
+  (src/routes/crm.js).
 
     include('_poptavky', { poptavky, strany, popisky: POPISKY_STAVU_POPTAVEK, sZakaznikem: true, vse: '/ucetnictvi/poptavky?…' })
 
   sZakaznikem  sloupec Zákazník: firma má poptávky od více lidí, kontakt jen své
-  vse          seznam Poptávek s filtrem na tenhle kontakt nebo firmu
+  vse          seznam Přijatých poptávek s filtrem na tenhle kontakt nebo firmu
 %>
 <div class="table-wrapper">
   <table class="data-table">
@@ -37,5 +38,5 @@
 </div>
 <%- include('../../includes/strankovani', { strany }) %>
 <% if (poptavky.length > 0) { %>
-<p style="font-size:13px;margin:10px 0 0;"><a href="<%= vse %>" style="color:var(--link);text-decoration:none;">Otevřít v Poptávkách →</a></p>
+<p style="font-size:13px;margin:10px 0 0;"><a href="<%= vse %>" style="color:var(--link);text-decoration:none;">Otevřít v Přijatých poptávkách →</a></p>
 <% } %>

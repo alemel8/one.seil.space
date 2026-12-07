@@ -1,4 +1,5 @@
-// Poptávky (Účetnictví → Poptávky): jádro src/poptavky.js a sekce v administraci.
+// Přijaté poptávky (Účetnictví → Poptávky → Přijaté poptávky): jádro src/poptavky.js
+// a sekce v administraci.
 //
 // Část A jde bez serveru i databáze: čištění vstupu, stavy, lhůty, řádky
 // nabídky a šablony seznamu a detailu (dva režimy úprav vedle sebe, každý
@@ -315,6 +316,16 @@ describe('šablona detailu', () => {
     assert.ok((await detail()).includes('name="hledatKontakt"'));
     assert.ok(!(await detail({ smiCrm: false })).includes('name="hledatKontakt"'));
   });
+
+  test('seznam se jmenuje Přijaté poptávky: Zpět, poptávky kontaktu i právo ve výběru Vyřizuje', async () => {
+    const html = await detail({ poptavka: { crm_contact_id: 'k1', kontakt_jmeno: 'Jana' } });
+    assert.ok(html.includes(`<a href="${CESTA}" class="btn btn-outline" data-zpet>← Na přijaté poptávky</a>`));
+    assert.ok(html.includes(`<a href="${CESTA}?kontakt=k1&tab=vse" class="btn btn-ghost btn-sm">Přijaté poptávky kontaktu</a>`));
+    // Právo se jmenuje jako položka v matici Přístupů.
+    const bezPrava = await detail({ rezimUprav: true,
+      lide: [{ public_id: 'bez123456789', first_name: 'Eva', last_name: 'Bezprava', is_active: true, muzeVyrizovat: false }] });
+    assert.ok(bezPrava.includes('>Eva Bezprava (bez práva Přijaté poptávky)</option>'));
+  });
 });
 
 describe('šablona seznamu', () => {
@@ -350,6 +361,14 @@ describe('šablona seznamu', () => {
     const html = await vykresliStranku('accounting/poptavky', locals({ tab: 'ke-smazani' }));
     assert.ok(html.includes('<th>Smazat po</th>'));
     assert.ok(html.includes('1. 12. 2026'));
+  });
+
+  test('nadpis a pruh záložek se jmenují Přijaté poptávky, u e-shopu i s jeho jménem', async () => {
+    const html = await vykresliStranku('accounting/poptavky', locals());
+    assert.ok(html.includes('<h1>Přijaté poptávky</h1>'));
+    assert.ok(html.includes('<nav class="tabs" aria-label="Přijaté poptávky podle stavu">'));
+    const dilna = await vykresliStranku('accounting/poptavky', locals({ shop: DILNA }));
+    assert.ok(dilna.includes('<h1>Přijaté poptávky Dílna Vlněnka</h1>'));
   });
 });
 
@@ -456,9 +475,11 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
     ctx.sFotkou = { id, priloha };
   });
 
-  test('bez práva na Poptávky není vidět seznam, detail ani příloha', async () => {
+  test('bez práva na Přijaté poptávky není vidět seznam, detail ani příloha', async () => {
     const { id, priloha } = ctx.sFotkou;
-    assert.equal((await ctx.bezPrava.req.get(CESTA)).status, 403);
+    const seznam = await ctx.bezPrava.req.get(CESTA);
+    assert.equal(seznam.status, 403);
+    assert.ok((await seznam.text()).includes('Účetnictví → Přijaté poptávky'), 'stránka 403 nese popisek z katalogu');
     assert.equal((await ctx.bezPrava.req.get(`${CESTA}/${id}`)).status, 403);
     assert.equal((await ctx.bezPrava.req.get(`/doklady/priloha/${priloha.id}`)).status, 403, 'příloha poptávky jen s právem');
     const s = await ctx.admin.req.get(`/doklady/priloha/${priloha.id}`);
@@ -580,7 +601,7 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
     assert.ok(seznam.includes(p.cislo) && seznam.includes(`Kontakt ${r}`), 'seznam poptávek kontaktu');
   });
 
-  test('CRM: záložka Poptávky u kontaktu a firmy jen s právem, s počtem a odkazem na filtrovaný seznam', async () => {
+  test('CRM: záložka Přijaté poptávky u kontaktu a firmy jen s právem, s počtem a odkazem na filtrovaný seznam', async () => {
     const [firma] = await sql`INSERT INTO crm_companies (id, name) VALUES (${`f2-${r}`}, ${`Záložková firma ${r}`}) RETURNING id`;
     uklid.firmy.push(firma.id);
     const [kontakt] = await sql`
@@ -600,29 +621,31 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
     await sql`UPDATE poptavky SET stav = 'domlouva_se' WHERE id = ${ids[1]}`;
 
     const kontaktHtml = await (await ctx.admin.req.get(`/crm/kontakty/${kontakt.id}?tab=poptavky`)).text();
-    assert.match(kontaktHtml, new RegExp(`href="/crm/kontakty/${kontakt.id}\\?tab=poptavky" class="tab active" aria-current="page">Poptávky <span class="tab-pocet">2</span>`));
+    assert.match(kontaktHtml, new RegExp(`href="/crm/kontakty/${kontakt.id}\\?tab=poptavky" class="tab active" aria-current="page">Přijaté poptávky <span class="tab-pocet">2</span>`));
     for (const [i, id] of ids.entries()) {
       assert.ok(kontaktHtml.includes(`<tr data-href="/ucetnictvi/poptavky/${id}">`) && kontaktHtml.includes(`>${cisla[i]}</a>`), `řádek ${cisla[i]}`);
     }
     assert.ok(kontaktHtml.includes('>Nová</span>') && kontaktHtml.includes('>Domlouvá se</span>'), 'stav popiskem, ne klíčem');
     assert.ok(!kontaktHtml.includes('<th class="hide-mobile">Zákazník</th>'), 'u kontaktu bez sloupce Zákazník');
-    assert.ok(kontaktHtml.includes(`href="/ucetnictvi/poptavky?tab=vse&amp;kontakt=${kontakt.id}"`), 'odkaz na seznam s filtrem kontaktu');
-    assert.match(await (await ctx.admin.req.get(`/crm/kontakty/${kontakt.id}`)).text(), />Poptávky <span class="tab-pocet">2<\/span>/, 'počet i na přehledu');
+    assert.ok(kontaktHtml.includes(`href="/ucetnictvi/poptavky?tab=vse&amp;kontakt=${kontakt.id}" style="color:var(--link);text-decoration:none;">Otevřít v Přijatých poptávkách →</a>`),
+      'odkaz na seznam s filtrem kontaktu');
+    assert.match(await (await ctx.admin.req.get(`/crm/kontakty/${kontakt.id}`)).text(), />Přijaté poptávky <span class="tab-pocet">2<\/span>/, 'počet i na přehledu');
 
     const firmaHtml = await (await ctx.admin.req.get(`/crm/firmy/${firma.id}?tab=poptavky`)).text();
-    assert.match(firmaHtml, new RegExp(`href="/crm/firmy/${firma.id}\\?tab=poptavky" class="tab active" aria-current="page">Poptávky <span class="tab-pocet">2</span>`));
+    assert.match(firmaHtml, new RegExp(`href="/crm/firmy/${firma.id}\\?tab=poptavky" class="tab active" aria-current="page">Přijaté poptávky <span class="tab-pocet">2</span>`));
     assert.ok(cisla.every(c => firmaHtml.includes(`>${c}</a>`)) && firmaHtml.includes(`Záložka A ${r}`), 'řádky se zákazníkem');
     const vse = `/ucetnictvi/poptavky?tab=vse&firma=${firma.id}`;
     assert.ok(firmaHtml.includes(`href="${vse.replace('&', '&amp;')}"`), 'odkaz na seznam s filtrem firmy');
     const seznam = await (await ctx.admin.req.get(vse)).text();
     assert.ok(cisla.every(c => seznam.includes(c)), 'filtr firmy v seznamu najde obě');
 
-    // Bez práva k Poptávkám záložka není a ?tab=poptavky otevře výchozí bez řádků.
+    // Bez práva k Přijatým poptávkám záložka není a ?tab=poptavky otevře výchozí bez řádků.
     for (const [adresa, vychozi] of [[`/crm/kontakty/${kontakt.id}`, 'prehled'], [`/crm/firmy/${firma.id}`, 'zakladni']]) {
       const res = await ctx.bezPrava.req.get(`${adresa}?tab=poptavky`);
       assert.equal(res.status, 200, adresa);
       const html = await res.text();
-      assert.ok(!html.includes('?tab=poptavky') && !html.includes('>Poptávky <'), `${adresa}: bez záložky`);
+      assert.ok(!html.includes('?tab=poptavky') && !html.includes('>Přijaté poptávky <'), `${adresa}: bez záložky`);
+      assert.ok(!html.includes('Otevřít v Přijatých poptávkách'), `${adresa}: bez odkazu na seznam`);
       assert.match(html, new RegExp(`href="${adresa}\\?tab=${vychozi}" class="tab active"`), `${adresa}: výchozí záložka`);
       assert.ok(!cisla.some(c => html.includes(c)) && !html.includes(`Záložka A ${r}`), `${adresa}: žádná poptávka`);
     }
@@ -702,6 +725,10 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
     html = await (await ctx.admin.req.get(`${CESTA}?eshop=pop-vyroba-${r}`)).text();
     assert.ok(html.includes(p.cislo), 'nová je na první záložce');
     assert.match(html, /aria-current="page"[^>]*>|eshop-dlazdice/, 'dlaždice e-shopů');
+    assert.ok(html.includes('<title>Přijaté poptávky – One SEIL</title>'), 'titulek');
+    assert.ok(html.includes(`<h1>Přijaté poptávky Výroba ${r}</h1>`), 'nadpis s e-shopem');
+    assert.match(html, /<a href="\/ucetnictvi\/poptavky" class="nav-sub-link active" aria-current="page">Přijaté poptávky<\/a>/,
+      'v menu svítí Přijaté poptávky');
     assert.equal((await ctx.admin.req.get(`${CESTA}?eshop=neexistuje-${r}`)).status, 404);
 
     html = await (await ctx.admin.req.get(`/hledat?q=${cislice}`)).text();

@@ -148,9 +148,11 @@ test('poptávky: kdo je vyřizuje, výběr s vysvětlením a hláška po výměn
   assert.match(await s(null), /Nikdo: nepřiřazené poptávky systému vidí jen ten, kdo má v Přístupech Všechny systémy/);
   const neaktivni = await s(12, { rezimUprav: true });
   assert.ok(neaktivni.includes('>Petr Neaktivní (neaktivní)</option>'), 'volba ve výběru s vysvětlením');
-  assert.ok(neaktivni.includes('>Eva Bezprava (bez práva Poptávky)</option>'));
+  // Právo se jmenuje jako položka v matici Přístupů (Přijaté poptávky).
+  assert.ok(neaktivni.includes('>Eva Bezprava (bez práva Přijaté poptávky)</option>'));
+  assert.ok(neaktivni.includes('Nabízí se, kdo má v Přístupech Přijaté poptávky.'), 'nápověda výběru');
   assert.match(neaktivni, /Petr Neaktivní \(neaktivní\): nové poptávky nedostane, systém je jako bez člověka/);
-  assert.match(await s(13), /Eva Bezprava \(bez práva Poptávky\): nové poptávky nedostane/);
+  assert.match(await s(13), /Eva Bezprava \(bez práva Přijaté poptávky\): nové poptávky nedostane/);
   assert.doesNotMatch(await s(11), /nové poptávky nedostane|Nikdo:/, 'člověk, který vyřizovat může, bez vysvětlení');
 
   const hlaska = async (vyrizuje, n) => (/<div data-hlaska class="hlaska hlaska-ok jen-zobrazeni"[^>]*>\s*([^<]*?)\s*<\/div>/
@@ -169,6 +171,15 @@ test('poptávky: kdo je vyřizuje, výběr s vysvětlením a hláška po výměn
 test('poptávky: chybová hláška podle kódu a upozornění na nový klíč', async () => {
   const html = await vykresli('poptavky', { error: 'poptavky-formular', rezimUprav: true });
   assert.ok(html.includes('Veřejný formulář jde zapnout jen s aspoň jednou povolenou doménou a e-mailem pro upozornění.'));
+  const vyrizuje = await vykresli('poptavky', { error: 'poptavky-vyrizuje', rezimUprav: true });
+  assert.ok(vyrizuje.includes('Vybraný člověk poptávky vyřizovat nemůže: není aktivní nebo nemá v Přístupech Přijaté poptávky.'));
   const klic = await vykresli('poptavky', { novyKlicFormulare: true });
   assert.ok(klic.includes('Nový klíč formuláře je platný a starý už ne.'));
+});
+
+test('poptávky: záložka nastavení se jmenuje Poptávky, seznam v menu Přijaté poptávky', async () => {
+  const html = await vykresli('poptavky');
+  assert.ok(html.includes('<div class="card-header">Poptávky</div>'), 'nastavení e-shopu, ne seznam');
+  assert.ok(html.includes('chovají v Účetnictví → Poptávky → Přijaté poptávky a jestli'), 'cesta v menu ke seznamu');
+  assert.ok(!/Účetnictví → Poptávky(?! → Přijaté poptávky)/.test(html), 'stará cesta v menu nikde');
 });

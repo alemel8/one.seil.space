@@ -19,7 +19,7 @@ const spravce = (access = {}) => uzivatel({ is_admin: true, access });
 
 const KLICE_UCETNICTVI = ACCESS_ITEMS.filter(i => i.section.key === 'ucetnictvi').map(i => i.key);
 
-// Koordinátorka Dílny: z Účetnictví jen Poptávky, ostatní klíče výslovně zakázané.
+// Koordinátorka Dílny: z Účetnictví jen Přijaté poptávky, ostatní klíče výslovně zakázané.
 const koordinatorka = () => uzivatel({
   access: Object.fromEntries(KLICE_UCETNICTVI.filter(k => k !== 'ucetnictvi.poptavky').map(k => [k, false])),
 });
@@ -76,6 +76,16 @@ describe('skladba menu', () => {
         ['ucetnictvi.prijate-faktury', 'ucetnictvi.vydane-faktury', 'ucetnictvi.zalohove-faktury', 'ucetnictvi.upominky']],
       'ucetnictvi.uctenky',
       'ucetnictvi.banka',
+    ]);
+    // Popisky stránek jsou plné, ne zkrácené podle skupiny: týž popisek ukazuje
+    // matice Přístupů, hledání stránek i stránka 403, kde skupina chybí.
+    assert.deepEqual(ucetnictvi.polozky.map(p => (p.typ === 'skupina' ? [p.label, p.polozky.map(s => s.label)] : p.label)), [
+      'Finanční přehled',
+      ['Poptávky', ['Přijaté poptávky']],
+      ['Objednávky', ['Přijaté objednávky', 'Vydané objednávky']],
+      ['Faktury', ['Přijaté faktury', 'Vydané faktury', 'Zálohové faktury', 'Upomínky']],
+      'Účtenky',
+      'Banka',
     ]);
     for (const s of stranky({ polozky: [ucetnictvi] })) {
       const list = accessItem(s.klic);
@@ -182,15 +192,15 @@ describe('co svítí a co je rozbalené', () => {
 });
 
 describe('práva', () => {
-  test('koordinátorka vidí z Účetnictví jen skupinu Poptávky, sekce vede na Poptávky', () => {
+  test('koordinátorka vidí z Účetnictví jen skupinu Poptávky, sekce vede na Přijaté poptávky', () => {
     const menu = sestavMenu(koordinatorka(), '/');
     const ucetnictvi = sekce(menu, 'ucetnictvi');
     assert.equal(ucetnictvi.odkaz, '/ucetnictvi/poptavky', 'odkaz sekce i záložky ve spodní liště');
-    assert.deepEqual(ucetnictvi.polozky.map(p => [p.typ, p.klic, p.polozky?.map(s => s.klic)]), [
-      ['skupina', 'poptavky', ['ucetnictvi.poptavky']],
+    assert.deepEqual(ucetnictvi.polozky.map(p => [p.typ, p.klic, p.label, p.polozky?.map(s => [s.klic, s.label, s.odkaz])]), [
+      ['skupina', 'poptavky', 'Poptávky', [['ucetnictvi.poptavky', 'Přijaté poptávky', '/ucetnictvi/poptavky']]],
     ]);
     assert.equal(ucetnictvi.aktivni, false);
-    // Na poptávce svítí Poptávky i záložka Účetnictví.
+    // Na poptávce svítí Přijaté poptávky i záložka Účetnictví.
     const naPoptavce = sestavMenu(koordinatorka(), '/ucetnictvi/poptavky/55');
     assert.deepEqual(svitici(naPoptavce), ['ucetnictvi.poptavky']);
     assert.equal(sekce(naPoptavce, 'ucetnictvi').aktivni, true);

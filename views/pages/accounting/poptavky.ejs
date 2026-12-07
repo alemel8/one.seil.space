@@ -50,7 +50,7 @@
 
 <div class="page-header">
   <div class="page-header-left">
-    <h1><%= shop ? 'Poptávky ' + shop.name : 'Poptávky' %></h1>
+    <h1><%= shop ? 'Přijaté poptávky ' + shop.name : 'Přijaté poptávky' %></h1>
     <p><%= total.toLocaleString('cs-CZ') %> <%= tvar(total, 'poptávka', 'poptávky', 'poptávek') %><%= maFiltr ? (total >= 2 && total <= 4 ? ' odpovídají filtru' : ' odpovídá filtru') : '' %> na záložce <%= ZALOZKY_POPTAVEK.find(z => z[0] === tab)[1] %></p>
     <% if (omezeny) { %><p data-rozsah><%= ROZSAH %></p><% } %>
   </div>
@@ -76,7 +76,7 @@
 <%- include('../../includes/eshop-dlazdice', { nazev: 'E-shop', polozky: dlazdice }) %>
 <% } %>
 
-<%- include('../../includes/zalozky', { nazev: 'Poptávky podle stavu', zalozky, tab, adresa: k => odkaz({ tab: k === vychoziZalozka ? '' : k }) }) %>
+<%- include('../../includes/zalozky', { nazev: 'Přijaté poptávky podle stavu', zalozky, tab, adresa: k => odkaz({ tab: k === vychoziZalozka ? '' : k }) }) %>
 
 <form method="get" action="<%= CESTA %>" class="filtr-lista">
   <% if (shop) { %><input type="hidden" name="eshop" value="<%= shop.slug %>"><% } %>

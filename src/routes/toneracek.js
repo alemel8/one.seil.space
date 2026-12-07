@@ -1008,8 +1008,8 @@ export default async function toneracekRoutes(fastify) {
           SELECT * FROM warehouse_dispatches
           WHERE id = ${parseInt(request.query.expedice, 10) || 0} AND order_id = ${order.id}`
       : [];
-    // Poptávka, ze které objednávka vznikla (Účetnictví → Poptávky,
-    // src/poptavky-objednavka.js); odkaz i výsledek převodu jen s právem.
+    // Poptávka, ze které objednávka vznikla (Účetnictví → Poptávky → Přijaté
+    // poptávky, src/poptavky-objednavka.js); odkaz i výsledek převodu jen s právem.
     const smiPoptavky  = request.user.can('ucetnictvi.poptavky');
     const [zPoptavky]  = smiPoptavky
       ? await sql`SELECT p.id, p.cislo FROM poptavky p

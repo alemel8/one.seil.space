@@ -74,8 +74,10 @@ export const ACCESS_SECTIONS = [
           // Poptávky nesou osobní údaje zákazníků; výchozí práva převzala z Přijatých objednávek (migrace 058).
           // Bez Všech systémů vidí jen poptávky systémů, ke kterým je přiřazený, a ty, které vyřizuje (src/poptavky.js).
           // Finance ne: koordinátorka poptávek nemá vidět tržby a mzdy.
+          // Seznam se jmenuje Přijaté poptávky (vedle něj přibudou vydané dodavatelům),
+          // klíč i adresa zůstaly z doby, kdy byl jediný: drží je uložená práva a odkazy.
           {
-            key: 'ucetnictvi.poptavky', label: 'Poptávky', path: '/ucetnictvi/poptavky', finance: false,
+            key: 'ucetnictvi.poptavky', label: 'Přijaté poptávky', path: '/ucetnictvi/poptavky', finance: false,
             podprava: [
               // Jednatel (rozhodnutí majitele 5. 12. 2026). Při nasazení dostali současní správci (migrace 061).
               { key: 'ucetnictvi.poptavky-vse', label: 'Všechny systémy', adminOnly: true, defaultDeny: true,

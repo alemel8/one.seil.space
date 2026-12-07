@@ -122,6 +122,11 @@ describe('stránka náhledu nabídky', () => {
     const seil = await zaklad({ odesilatel: { from: 'SEIL s.r.o. <noreply@seil.cz>', replyTo: 'info@seil.cz', bcc: 'info@seil.cz', jmeno: 'SEIL s.r.o.', duvod: 'e-shop nemá vyplněnou identitu e-mailů' } });
     assert.ok(seil.includes('Odejde jako <strong>SEIL s.r.o.</strong>, protože e-shop nemá vyplněnou identitu e-mailů.'));
   });
+
+  test('drobečky začínají seznamem Přijaté poptávky', async () => {
+    const html = await zaklad();
+    assert.match(html, /<nav aria-label="Drobečková navigace"[^>]*>\s*<a href="\/ucetnictvi\/poptavky"[^>]*>Přijaté poptávky<\/a>/);
+  });
 });
 
 // ── B) s lokální databází, v procesu testu ──────────────────

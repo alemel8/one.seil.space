@@ -316,9 +316,9 @@ Postup napojení nového e-shopu je v [druhy-eshop.md](druhy-eshop.md).
 ### POST /api/eshop/poptavky (navíc proti Toneráčku)
 
 Poptávka z formuláře e-shopu (Dílna: *Upleteme za vás*) do Účetnictví →
-Poptávky (`src/poptavky.js`). E-shop se bere z klíče. Vyplněnou identitu
-e-mailů jako `POST /orders` **nevyžaduje**: poptávka se nesmí ztratit kvůli
-nastavení.
+Poptávky → Přijaté poptávky (`src/poptavky.js`). E-shop se bere z klíče.
+Vyplněnou identitu e-mailů jako `POST /orders` **nevyžaduje**: poptávka se
+nesmí ztratit kvůli nastavení.
 
 ```json
 {
@@ -357,7 +357,7 @@ nastavení.
   z Nastavení → Eshopy → detail → Poptávky a push „Nová poptávka – <e-shop>“
   dostane on, má-li ho zapnutý v Můj profil → Notifikace. Systém bez člověka
   hlídají ti, kdo vidí všechny systémy, a push dostanou oni (`docs/moduly.md`,
-  Poptávky). E-mail do schránky obchodu posílá dál e-shop sám.
+  Přijaté poptávky). E-mail do schránky obchodu posílá dál e-shop sám.
 
 | Stav | Tělo |
 |---|---|
@@ -375,8 +375,9 @@ nastavení.
 ### POST /api/formular/:klic
 
 Poptávka z formuláře na statické stránce bez vlastního serveru (Isvana na
-`isvana.seil.cz`) rovnou z prohlížeče do Účetnictví → Poptávky
-(`src/routes/formular.js`). E-shop se serverem používá `POST /api/eshop/poptavky`.
+`isvana.seil.cz`) rovnou z prohlížeče do Účetnictví → Poptávky → Přijaté
+poptávky (`src/routes/formular.js`). E-shop se serverem používá
+`POST /api/eshop/poptavky`.
 
 Klíč, povolené domény a e-mail pro upozornění se nastavují v Nastavení →
 Eshopy → detail → záložka **Poptávky**. Klíč je veřejný (stojí v `action`
@@ -509,7 +510,7 @@ na ně čekalo.
 | `POST /api/invoice-series/:id/next` | Generování čísla faktury |
 | `GET /api/healthchecks/status` | Poslední výsledky healthchecků |
 | `GET /api/ucetnictvi/prehled` | Finanční přehled: totéž co `/api/prehled/finance` a navíc `rok`, `banka` (příjmy a výdaje na účtech po krocích, pět největších) a `neuhrazeno`; 403 bez `ucetnictvi.prehled` |
-| `GET /api/prehled/finance` | Domovská stránka, sekce Finance: `{ obdobi, predchozi, krok, kroky, zdroje: [{ id, druh, nazev, celkem, rada, predchozi, objednavky? }], upominky }`; 403 bez práv k účetnictví (samotné Poptávky nestačí) |
+| `GET /api/prehled/finance` | Domovská stránka, sekce Finance: `{ obdobi, predchozi, krok, kroky, zdroje: [{ id, druh, nazev, celkem, rada, predchozi, objednavky? }], upominky }`; 403 bez práv k účetnictví (samotné Přijaté poptávky nestačí) |
 | `GET /api/prehled/monitoring?okno=` | Domovská stránka, Monitoring: `{ okno, stav, historie, aplikace: [{ nazev, ok, odezva, dostupnost, pruh }] }`; 403 bez `monitoring.vps` |
 | `GET /api/latest` | VPS stats snapshot (JSON) |
 | `GET /api/history` | VPS stats 72h historie (JSON) |

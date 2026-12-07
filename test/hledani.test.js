@@ -80,6 +80,13 @@ test('stránky menu se hledají bez diakritiky a podle práv', () => {
   assert.equal(bez.length, 0, 'zakázaná stránka se nenabízí');
 });
 
+test('poptávky: skupina výsledků i stránka se jmenují Přijaté poptávky', () => {
+  assert.equal(SKUPINY.find((s) => s.klic === 'poptavky').nazev, 'Přijaté poptávky');
+  // Stránku najde i dosavadní název, ukáže ale popisek z katalogu.
+  const stranky = hledejStranky({ is_admin: true, access: {} }, 'poptavky');
+  assert.deepEqual(stranky.map((p) => [p.titulek, p.popis, p.url]), [['Přijaté poptávky', 'Účetnictví', '/ucetnictvi/poptavky']]);
+});
+
 // ── B) proti serveru a lokální databázi ─────────────────────
 
 const BASE   = process.env.TEST_BASE_URL || 'http://127.0.0.1:3000';

@@ -1,4 +1,4 @@
-// Poptávky (Účetnictví → Poptávky) – jádro bez Fastify.
+// Přijaté poptávky (Účetnictví → Poptávky → Přijaté poptávky) – jádro bez Fastify.
 //
 // Poptávka přichází třemi cestami a všechny končí v zalozPoptavku():
 //   • API e-shopu   POST /api/eshop/poptavky   (src/routes/eshop-api.js)
@@ -132,15 +132,15 @@ export async function nastaveniPoptavek(sql, shopId) {
 //
 // Rozhodnutí majitele 5. 12. 2026: poptávku vyřizuje člověk přiřazený
 // k systému, ze kterého přišla (shop_poptavky.vyrizuje, Nastavení → Eshopy
-// → Poptávky), jeden na systém. S právem Poptávky vidí každý poptávky svých
-// systémů a ty, které vyřizuje; všechny jen s podprávem Všechny systémy
+// → Poptávky), jeden na systém. S právem Přijaté poptávky vidí každý poptávky
+// svých systémů a ty, které vyřizuje; všechny jen s podprávem Všechny systémy
 // (jednatel, src/access.js). Platí všude, kudy poptávka vyjde ven: seznam,
 // detail a jeho akce, hledání, CRM, přílohy, odkaz z objednávky i push.
 
 export const PRAVO_POPTAVKY = 'ucetnictvi.poptavky';
 export const PRAVO_VSECHNY_SYSTEMY = 'ucetnictvi.poptavky-vse';
 
-/** Vidí uživatel poptávky všech systémů? Podpráva platí jen spolu s právem Poptávky. */
+/** Vidí uživatel poptávky všech systémů? Podpráva platí jen spolu s právem Přijaté poptávky. */
 export function vidiVsechnyPoptavky(user) {
   return isAllowed(user, PRAVO_VSECHNY_SYSTEMY);
 }
@@ -164,8 +164,8 @@ export async function poptavkaViditelna(sql, user, id) {
 }
 
 /**
- * Lidé, kterým jde poptávku nebo systém přidělit: aktivní s právem Poptávky
- * a k tomu ten, kdo ji má teď (i neaktivní nebo bez práva, jinak by ho
+ * Lidé, kterým jde poptávku nebo systém přidělit: aktivní s právem Přijaté
+ * poptávky a k tomu ten, kdo ji má teď (i neaktivní nebo bez práva, jinak by ho
  * výběr potichu přepsal; `muzeVyrizovat: false` mu ve výběru přidá
  * vysvětlení). Podle příjmení.
  */
@@ -198,7 +198,7 @@ export const ZAMEK_SYSTEMU_POPTAVEK = 52_003;
 
 /**
  * Kdo vyřizuje poptávky systému: přiřazený člověk, ale jen aktivní a s právem
- * Poptávky (jinak by poptávku dostal někdo, kdo ji neotevře). Null = nikdo,
+ * Přijaté poptávky (jinak by poptávku dostal někdo, kdo ji neotevře). Null = nikdo,
  * poptávky systému pak hlídá ten, kdo vidí všechny systémy.
  *
  * `zamknout` (v transakci založení poptávky) drží sdílený zámek systému do
@@ -814,7 +814,7 @@ export async function zapisUdalost(sql, poptavkaId, druh, textUdalosti, detail =
 
 /**
  * Podmínka seznamu bez záložky (záložky mají vlastní počty nad stejným
- * filtrem). Hledá v týchž sloupcích jako skupina Poptávky v globálním
+ * filtrem). Hledá v týchž sloupcích jako skupina Přijaté poptávky v globálním
  * hledání (src/hledani.js). Čte alias p. `uzivatel` je povinný: seznam
  * ukáže jen poptávky, které smí vidět (rozsahPoptavek).
  */

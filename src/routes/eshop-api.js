@@ -24,7 +24,7 @@
  * Dílna stabilní, jde to sloučit – s regresními testy obou API.
  *
  * Navíc proti Toneráčku je jen POST /api/eshop/poptavky (Účetnictví →
- * Poptávky, src/poptavky.js); Toneráček poptávky neposílá.
+ * Poptávky → Přijaté poptávky, src/poptavky.js); Toneráček poptávky neposílá.
  *
  * Číslo objednávky, CRM a zálohovku odsud bere i převod poptávky na
  * objednávku (src/poptavky-objednavka.js), jediná objednávka e-shopu, která

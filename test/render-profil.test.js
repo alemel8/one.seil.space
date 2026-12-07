@@ -85,10 +85,11 @@ test('záložka Notifikace: přepínač podle předvoleb, stav push a skript jen
   assert.ok(!html.includes('id="prefNewOrder" class="toggle-input" checked'));
 });
 
-test('Nová poptávka: přepínač jen s právem Poptávky, bez řádku předvoleb zapnutý', async () => {
+test('Nová poptávka: přepínač jen s právem Přijaté poptávky, bez řádku předvoleb zapnutý', async () => {
   let html = await vykresli({ tab: 'notifikace' });
   assert.ok(html.includes('id="prefNovaPoptavka" class="toggle-input" checked'));
   assert.ok(html.includes("savePref('nova_poptavka', this.checked)"));
+  assert.ok(html.includes('(e-shop nebo formulář na webu; Účetnictví → Poptávky → Přijaté poptávky)'), 'cesta v menu ke seznamu');
   html = await vykresli({ tab: 'notifikace', prefs: { notify_new_order: true, notify_nova_poptavka: false } });
   assert.ok(html.includes('id="prefNovaPoptavka"'));
   assert.ok(!html.includes('id="prefNovaPoptavka" class="toggle-input" checked'));
@@ -211,7 +212,7 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     const res = await fetch(`${BASE}/api/push/prefs`, { headers: { cookie } });
     assert.deepEqual(await res.json(), { notify_new_order: false, notify_projekty: true, notify_nova_poptavka: false });
     const html = await (await req.get('/profil?tab=notifikace')).text();
-    assert.ok(html.includes('id="prefNovaPoptavka"'), 'bez uloženého omezení smí na Poptávky');
+    assert.ok(html.includes('id="prefNovaPoptavka"'), 'bez uloženého omezení smí na Přijaté poptávky');
     assert.ok(!html.includes('id="prefNovaPoptavka" class="toggle-input" checked'));
 
     assert.equal((await posli({ notify_new_order: true })).status, 200);

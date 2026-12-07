@@ -658,7 +658,7 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
         await tx`SELECT pg_advisory_xact_lock(${ZAMEK_SYSTEMU_POPTAVEK}::int, ${shopId}::int)`;
         const [puvodni] = await tx`SELECT vyrizuje FROM shop_poptavky WHERE shop_id = ${shopId} FOR UPDATE`;
         const z = puvodni?.vyrizuje ?? null;
-        // Vybrat jde jen z nabídky výběru (aktivní s právem Poptávky), nebo nechat toho, kdo je tu teď.
+        // Vybrat jde jen z nabídky výběru (aktivní s právem Přijaté poptávky), nebo nechat toho, kdo je tu teď.
         const kdo = String(b.vyrizuje ?? '').trim();
         let na = null;
         if (kdo) {

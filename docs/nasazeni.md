@@ -249,3 +249,7 @@ a sbaluje jen šipka vedle něj. Šipka sekce zavírá ostatní sekce, šipka
 skupiny ostatní skupiny téže sekce. Podstránky leží v obalu `.nav-obal`,
 který animuje výšku přes `grid-template-rows` bez stropu a zavřený je
 schová i před tabulátorem. Sbalená sekce je jedna ikona se stejným odkazem.
+
+Popisky stránek ve skupině jsou plné (Účetnictví → Poptávky → Přijaté
+poptávky, ne jen „Přijaté“): týž popisek z katalogu ukazuje i matice
+Přístupů, hledání stránek a stránka 403, kde název skupiny chybí.

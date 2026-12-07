@@ -19,7 +19,7 @@ const ZALOZKY_FIRMY = [
   ['projekty', 'Projekty'],
   ['interakce', 'Interakce'],
   ['kontakty', 'Kontakty'],
-  ['poptavky', 'Poptávky'],
+  ['poptavky', 'Přijaté poptávky'],
   ['objednavky', 'Objednávky'],
   ['faktury', 'Faktury'],
   ['smlouvy', 'Smlouvy'],
@@ -28,14 +28,14 @@ const ZALOZKY_FIRMY = [
 
 const ZALOZKY_KONTAKTU = [
   ['prehled', 'Přehled'],
-  ['poptavky', 'Poptávky'],
+  ['poptavky', 'Přijaté poptávky'],
   ['objednavky', 'Objednávky'],
   ['faktury', 'Faktury'],
 ];
 
-// Záložka Poptávky jen s právem k Účetnictví → Poptávky: jsou v nich osobní
-// údaje z formulářů webu, které CRM jinak nevidí. Bez práva záložka není
-// a ?tab=poptavky otevře výchozí.
+// Záložka Přijaté poptávky jen s právem k Účetnictví → Poptávky → Přijaté
+// poptávky: jsou v nich osobní údaje z formulářů webu, které CRM jinak nevidí.
+// Bez práva záložka není a ?tab=poptavky otevře výchozí.
 const zalozkyProUzivatele = (zalozky, user) =>
   user.can('ucetnictvi.poptavky') ? zalozky : zalozky.filter(([klic]) => klic !== 'poptavky');
 const POPISKY_STAVU_POPTAVEK = new Map(STAVY_POPTAVEK);

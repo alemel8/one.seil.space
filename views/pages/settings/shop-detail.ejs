@@ -89,7 +89,7 @@
     'poptavky-domeny':   'Povolené domény: každý řádek musí být adresa webu i se schématem, třeba https://isvana.seil.cz, a nejvýš 20 domén.',
     'poptavky-email':    'E-mail pro upozornění není platná adresa.',
     'poptavky-formular': 'Veřejný formulář jde zapnout jen s aspoň jednou povolenou doménou a e-mailem pro upozornění.',
-    'poptavky-vyrizuje': 'Vybraný člověk poptávky vyřizovat nemůže: není aktivní nebo nemá v Přístupech Poptávky.',
+    'poptavky-vyrizuje': 'Vybraný člověk poptávky vyřizovat nemůže: není aktivní nebo nemá v Přístupech Přijaté poptávky.',
   };
 %>
 <% if (typeof error !== 'undefined' && chybyPoptavek[error]) { %>
@@ -486,8 +486,8 @@
   const lideP = typeof lidePoptavek !== 'undefined' ? lidePoptavek : [];
   const jmenoClena = u => ((u.first_name || '') + ' ' + (u.last_name || '')).trim() || u.email || '';
   const vyrizujiciSystemu = lideP.find(u => u.id === np.vyrizuje) || null;
-  // Kdo je přiřazený, ale vyřizovat nemůže (neaktivní, bez práva Poptávky), platí jako nikdo (vyrizujiciSystemu v src/poptavky.js).
-  const proc = u => !u.is_active ? 'neaktivní' : u.muzeVyrizovat === false ? 'bez práva Poptávky' : '';
+  // Kdo je přiřazený, ale vyřizovat nemůže (neaktivní, bez práva Přijaté poptávky), platí jako nikdo (vyrizujiciSystemu v src/poptavky.js).
+  const proc = u => !u.is_active ? 'neaktivní' : u.muzeVyrizovat === false ? 'bez práva Přijaté poptávky' : '';
   const lidePMoznosti = lideP.map(u => [u.public_id, jmenoClena(u) + (proc(u) ? ` (${proc(u)})` : '')]);
   const zobrazVyrizujici = !vyrizujiciSystemu ? 'Nikdo: nepřiřazené poptávky systému vidí jen ten, kdo má v Přístupech Všechny systémy'
     : proc(vyrizujiciSystemu) ? `${jmenoClena(vyrizujiciSystemu)} (${proc(vyrizujiciSystemu)}): nové poptávky nedostane, systém je jako bez člověka`
@@ -520,7 +520,7 @@
       <div class="card-header">Poptávky</div>
       <div class="card-body">
         <p style="font-size:13px;color:var(--text-muted);margin:0 0 16px;">
-          Jak se poptávky tohoto e-shopu chovají v Účetnictví → Poptávky a jestli je přijímá
+          Jak se poptávky tohoto e-shopu chovají v Účetnictví → Poptávky → Přijaté poptávky a jestli je přijímá
           veřejný formulář na statické stránce bez vlastního serveru. E-shop se serverem posílá
           poptávky přes API se svým klíčem (záložka Napojení e-shopu) a formulář nepotřebuje.
         </p>
@@ -535,7 +535,7 @@
               moznosti: lidePMoznosti, prazdna: '– nikdo –', value: vyrizujiciSystemu ? vyrizujiciSystemu.public_id : '',
               zobraz: zobrazVyrizujici,
               styl: 'grid-column:1 / -1',
-              hint: 'Dostane nové poptávky systému jako Vyřizuje a push o nich, vidí všechny poptávky systému. Když ho vyměníte, jeho poptávky systému i ty, které nikdo nevyřizuje, převezme nový. Nabízí se, kdo má v Přístupech Poptávky.' } }) %>
+              hint: 'Dostane nové poptávky systému jako Vyřizuje a push o nich, vidí všechny poptávky systému. Když ho vyměníte, jeho poptávky systému i ty, které nikdo nevyřizuje, převezme nový. Nabízí se, kdo má v Přístupech Přijaté poptávky.' } }) %>
             <%- include('../../includes/pole', { pole: { label: 'Výrobní kroky', name: 'vyrobni_kroky', typ: 'toggle', value: np.vyrobni_kroky,
               popisek: 'Stavy výroby u poptávek', hint: 'Přidá stavy Příze odeslaná, Poslat zákazníkovi a Odeslaná zákazníkovi (zakázky Dílny).' } }) %>
             <%- include('../../includes/pole', { pole: { label: 'Uchovat poptávku bez objednávky', name: 'uchovani_mesicu', typ: 'number', value: np.uchovani_mesicu,

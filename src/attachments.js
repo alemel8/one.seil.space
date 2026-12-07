@@ -306,7 +306,7 @@ export const PRAVIDLA_STAZENI_PRILOHY = Object.freeze({
   // Přílohy úkolů jsou pracovní materiál, ne osobní údaj.
   task_id:         pravidlo('prihlaseny'),
   // Fotky a podklady od zákazníka nemají vlastníka mezi uživateli, takže je
-  // hlídá právo na Poptávky, i u správce.
+  // hlídá právo na Přijaté poptávky, i u správce.
   poptavka_id:     pravidlo('poptavka', 'ucetnictvi.poptavky'),
 });
 
@@ -319,7 +319,7 @@ const odeprit = (kod, duvod, uroven = 'info') => ({ stav: 'odeprit', kod, duvod,
  * src/routes/documents.js). Vrací jedno z:
  *   { stav: 'povolit' }
  *   { stav: 'odeprit', kod: 401 | 403 | 404, duvod, uroven } – duvod a uroven jsou pro log
- *   { stav: 'rozsah-poptavky', poptavkaId } – právo na Poptávky má, rozsah
+ *   { stav: 'rozsah-poptavky', poptavkaId } – právo na Přijaté poptávky má, rozsah
  *     poptávky potřebuje databázi a ověří ho routa
  */
 export function rozhodniStazeniPrilohy(user, row) {

@@ -21,7 +21,7 @@
   const kc = n => Number(n || 0).toLocaleString('cs-CZ') + ' Kč';
   const jmenoUzivatele = u => ((u.first_name || '') + ' ' + (u.last_name || '')).trim() || u.email || '';
   const lideMoznosti = lide.map(u => [u.public_id, jmenoUzivatele(u)
-    + (!u.is_active ? ' (neaktivní)' : u.muzeVyrizovat === false ? ' (bez práva Poptávky)' : '')]);
+    + (!u.is_active ? ' (neaktivní)' : u.muzeVyrizovat === false ? ' (bez práva Přijaté poptávky)' : '')]);
   const eshopyMoznosti = vsechny.map(s => [String(s.id), s.name + (s.active ? '' : ' (neaktivní)')]);
   const odkudUrl = /^https?:\/\//i.test(p.zdroj_url || '') ? p.zdroj_url : '';
   const kontaktJmeno = [p.kontakt_jmeno, p.kontakt_prijmeni].filter(Boolean).join(' ') || p.kontakt_email || 'kontakt';
@@ -51,7 +51,7 @@
     <p><span class="mono"><%= p.cislo %></span> · <%= e.name %> · <%= zdroj %> · přijato <%= casPraha(p.prijato_at) %></p>
   </div>
   <div class="page-header-akce">
-    <a href="<%= CESTA %>" class="btn btn-outline" data-zpet>← Na poptávky</a>
+    <a href="<%= CESTA %>" class="btn btn-outline" data-zpet>← Na přijaté poptávky</a>
     <% if (!nelzeSmazat) { %>
     <form method="post" action="<%= url %>/smazat" class="jen-zobrazeni" data-potvrdit="<%= potvrzeniSmazani %>" onsubmit="return confirm(this.dataset.potvrdit)">
       <button type="submit" class="btn btn-outline" style="color:var(--danger);">Smazat</button>
@@ -191,7 +191,7 @@
               <% } %>
             </div>
             <div class="pop-crm-akce">
-              <a href="<%= CESTA %>?kontakt=<%= encodeURIComponent(p.crm_contact_id) %>&tab=vse" class="btn btn-ghost btn-sm">Poptávky kontaktu</a>
+              <a href="<%= CESTA %>?kontakt=<%= encodeURIComponent(p.crm_contact_id) %>&tab=vse" class="btn btn-ghost btn-sm">Přijaté poptávky kontaktu</a>
               <% if (smiCrm) { %>
               <form method="post" action="<%= url %>/kontakt">
                 <input type="hidden" name="kontakt" value="">

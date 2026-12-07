@@ -13,7 +13,7 @@ Přístup je chráněn přihlášením; existuje role uživatel a administrátor
 | **Projekty** | obálka klienta z CRM: aplikace na VPS (kontejner, healthcheck, SSL), fakturace a šablony opakovaných faktur, úkoly a čas, interakce s klientem |
 | **Opakované faktury** | šablony u projektu, vystavení podle plánu s údaji odběratele z CRM |
 | **Objednávky** | příjem z Toneráček.cz a dalších e-shopů přes API |
-| **Poptávky** | z API e-shopů, z veřejného formuláře statické stránky a ručně; nabídka e-mailem, převod na objednávku e-shopu, vazba na CRM, push |
+| **Přijaté poptávky** | z API e-shopů, z veřejného formuláře statické stránky a ručně; nabídka e-mailem, převod na objednávku e-shopu, vazba na CRM, push |
 | **CRM** | firmy, kontakty, propojení s objednávkami a fakturami |
 | **Notifikace** | e-mail (Resend) + push notifikace v PWA na telefonu |
 | **VPS monitoring** | RAM, CPU, disk, Docker, SSL, backupy, 72h grafy |
@@ -58,7 +58,7 @@ one.seil.space/
 │   ├── upravy.js           # Režim úprav na detailech (tužka → Uložit): kdy je otevřený (?upravit=1)
 │   ├── prijata-faktura.js  # Kontroly čísla přijaté faktury, které index neumí (stejný název bez IČO, stejné číslo, datum a částka)
 │   ├── prazsky-cas.js      # Pražský čas a kalendářní data nezávislá na TZ procesu (ceskeDatum, jenDatum)
-│   ├── poptavky.js         # Poptávky: stavy, čištění vstupu, založení (API, formulář, ručně, import), seznam a detail
+│   ├── poptavky.js         # Přijaté poptávky: stavy, čištění vstupu, založení (API, formulář, ručně, import), seznam a detail
 │   ├── poptavky-nabidka.js # Nabídka k poptávce e-mailem: odesílatel, náhled, odeslání
 │   ├── poptavky-objednavka.js # Přijatá objednávka e-shopu z poptávky
 │   ├── poptavky-import.js  # Převzetí poptávek Dílny z Airtable (scripts/import-poptavky-airtable.js)

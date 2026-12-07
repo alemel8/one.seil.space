@@ -29,7 +29,7 @@ function clen(access = {}) {
   return user;
 }
 
-// Koordinátorka Dílny: z Účetnictví jen Poptávky, ostatní klíče sekce výslovně zakázané.
+// Koordinátorka Dílny: z Účetnictví jen Přijaté poptávky, ostatní klíče sekce výslovně zakázané.
 const KLICE_UCETNICTVI = ACCESS_ITEMS.filter(i => i.section.key === 'ucetnictvi').map(i => i.key);
 const koordinatorka = () => Object.assign(
   clen(Object.fromEntries(KLICE_UCETNICTVI.filter(k => k !== 'ucetnictvi.poptavky').map(k => [k, false]))),
@@ -218,7 +218,7 @@ describe('levé menu', () => {
     const ucetnictvi = menu.find(p => p.klic === 'ucetnictvi');
     assert.deepEqual(ucetnictvi.polozky.map(p => (p.typ === 'skupina' ? [p.label, p.odkaz, p.polozky.map(s => s.label)] : p.label)), [
       'Finanční přehled',
-      ['Poptávky', '/ucetnictvi/poptavky', ['Poptávky']],
+      ['Poptávky', '/ucetnictvi/poptavky', ['Přijaté poptávky']],
       ['Objednávky', '/ucetnictvi/objednavky', ['Přijaté objednávky', 'Vydané objednávky']],
       ['Faktury', '/ucetnictvi/prijate-faktury', ['Přijaté faktury', 'Vydané faktury', 'Zálohové faktury', 'Upomínky']],
       'Účtenky',
@@ -282,7 +282,7 @@ describe('levé menu', () => {
     const pripady = [
       ['/ucetnictvi/upominky', ['ucetnictvi', 'faktury'], ['Upomínky']],
       ['/ucetnictvi/vydane-faktury/abc123', ['ucetnictvi', 'faktury'], ['Vydané faktury']],
-      ['/ucetnictvi/poptavky', ['ucetnictvi', 'poptavky'], ['Poptávky']],
+      ['/ucetnictvi/poptavky', ['ucetnictvi', 'poptavky'], ['Přijaté poptávky']],
       ['/ucetnictvi/banka', ['ucetnictvi'], ['Banka']],
       ['/crm/kontakty/5', ['crm'], ['Kontakty']],
       ['/', [], ['Domovská stránka']],
@@ -314,12 +314,21 @@ describe('levé menu', () => {
       assert.deepEqual(aktivni(menu), []);
     }
   });
+
+  test('koordinátorka: v Účetnictví jen skupina Poptávky se stránkou Přijaté poptávky, na poptávce svítí', async () => {
+    const html = await vykresli(koordinatorka(), '/ucetnictvi/poptavky/5');
+    const ucetnictvi = menuZHtml(html).find(p => p.klic === 'ucetnictvi');
+    assert.deepEqual(ucetnictvi.polozky.map(p => [p.typ, p.label, p.odkaz, p.otevrena, p.polozky.map(s => [s.label, s.odkaz, s.aktivni])]), [
+      ['skupina', 'Poptávky', '/ucetnictvi/poptavky', true, [['Přijaté poptávky', '/ucetnictvi/poptavky', true]]],
+    ]);
+    assert.match(html, /<a href="\/ucetnictvi\/poptavky" class="nav-sub-link active" aria-current="page">Přijaté poptávky<\/a>/);
+  });
 });
 
 describe('spodní lišta na mobilu', () => {
   const ucetnictvi = lista => lista.find(z => z.label === 'Účetnictví');
 
-  test('koordinátorka s poptávkami vidí Účetnictví, záložka vede na Poptávky a svítí na poptávce', async () => {
+  test('koordinátorka s poptávkami vidí Účetnictví, záložka vede na Přijaté poptávky a svítí na poptávce', async () => {
     const lista = spodniLista(await vykresli(koordinatorka(), '/'));
     assert.deepEqual(lista.map(z => z.label), ['Přehled', 'Účetnictví', 'CRM', 'Marketing', 'Monitoring', 'Profil'], 'ostatní záložky beze změny');
     assert.deepEqual(ucetnictvi(lista), { label: 'Účetnictví', odkaz: '/ucetnictvi/poptavky', aktivni: false });

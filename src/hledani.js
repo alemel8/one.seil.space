@@ -78,7 +78,7 @@ export const SKUPINY = [
     // Hledá v týchž sloupcích jako filtr seznamu (podminkaPoptavek v src/poptavky.js),
     // telefon i bez mezer, a jen v poptávkách, které uživatel smí vidět
     // (rozsahPoptavek). Seznam otevře záložku Vše, ať najde i uzavřené.
-    klic: 'poptavky', nazev: 'Poptávky', pravo: 'ucetnictvi.poptavky',
+    klic: 'poptavky', nazev: 'Přijaté poptávky', pravo: 'ucetnictvi.poptavky',
     odkazSeznam: (q) => `/ucetnictvi/poptavky?q=${encodeURIComponent(q)}&tab=vse`,
     dotaz: (sql, vzor, limit, user) => {
       const cislice = vzor.replace(/\D/g, '');

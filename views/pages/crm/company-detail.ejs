@@ -244,7 +244,7 @@
 <% } else if (currentTab === 'interakce') { %>
 <%- include('../../includes/interakce', { osa, krok, akce: `/crm/firmy/${company.id}/interakce`, contacts, projekty: projects, ukazProjekt: true, DRUHY_INTERAKCI, popisDruhu }) %>
 
-<!-- ══ TAB: POPTÁVKY ══ -->
+<!-- ══ TAB: PŘIJATÉ POPTÁVKY ══ -->
 <% } else if (currentTab === 'poptavky') { %>
 <%- include('_poptavky', { poptavky, strany, popisky: POPISKY_STAVU_POPTAVEK, sZakaznikem: true, vse: `/ucetnictvi/poptavky?tab=vse&firma=${encodeURIComponent(company.id)}` }) %>
 

@@ -1,5 +1,5 @@
 // Detail kontaktu (views/pages/crm/contact-detail.ejs) vykreslený bez serveru
-// a databáze: záložky Přehled, Poptávky, Objednávky a Faktury, stránka jen ke čtení.
+// a databáze: záložky Přehled, Přijaté poptávky, Objednávky a Faktury, stránka jen ke čtení.
 // Seznamy se stránkováním a součty ze SQL proti databázi: test/seznam-crm.test.js.
 //
 //   node --test test/render-kontakt.test.js
@@ -149,7 +149,7 @@ test('poptávky: řádek je odkaz, stav popiskem, název se escapuje, odkaz na s
     { id: 'pop 2', cislo: 'POP26-0008', prijato_at: new Date('2026-03-01T10:00:00Z'), nazev: '', stav: 'nova', jmeno: '', firma: '' },
   ];
   const html = await vykresli('poptavky', {
-    zalozky: [...ZALOZKY, { klic: 'poptavky', popisek: 'Poptávky', pocet: 2 }],
+    zalozky: [...ZALOZKY, { klic: 'poptavky', popisek: 'Přijaté poptávky', pocet: 2 }],
     poptavky, POPISKY_STAVU_POPTAVEK: new Map(STAVY_POPTAVEK),
     strany: strankovani({ cesta: `/crm/kontakty/${contact.id}`, celkem: 2, pevne: { tab: 'poptavky' } }),
   });
@@ -160,7 +160,8 @@ test('poptávky: řádek je odkaz, stav popiskem, název se escapuje, odkaz na s
   assert.ok(html.includes('>Domlouvá se</span>') && html.includes('>Nová</span>'), 'popisek stavu, ne klíč');
   assert.ok(html.includes('Svetr &lt;b&gt;na míru&lt;/b&gt;') && !html.includes('<b>na míru</b>'), 'název se escapuje');
   assert.equal((html.match(/<th\b/g) || []).length, 4, 'kontakt nemá sloupec Zákazník');
-  assert.ok(html.includes('href="/ucetnictvi/poptavky?tab=vse&amp;kontakt=kontakttest01"'), 'odkaz na seznam s filtrem kontaktu');
+  assert.ok(html.includes('href="/ucetnictvi/poptavky?tab=vse&amp;kontakt=kontakttest01" style="color:var(--link);text-decoration:none;">Otevřít v Přijatých poptávkách →</a>'),
+    'odkaz na seznam s filtrem kontaktu');
   assert.match(html, /<div class="strankovani" data-seznam="\/crm\/kontakty\/kontakttest01\?tab=poptavky">/);
 
   const prazdna = await vykresli('poptavky', {
@@ -168,5 +169,5 @@ test('poptávky: řádek je odkaz, stav popiskem, název se escapuje, odkaz na s
     strany: strankovani({ cesta: '/x', celkem: 0, pevne: { tab: 'poptavky' } }),
   });
   assert.ok(prazdna.includes('<td colspan="4"><div class="prazdno"><strong>Žádné poptávky</strong>'));
-  assert.ok(!prazdna.includes('class="strankovani"') && !prazdna.includes('Otevřít v Poptávkách'), 'bez řádků ani patička, ani odkaz');
+  assert.ok(!prazdna.includes('class="strankovani"') && !prazdna.includes('Otevřít v Přijatých poptávkách'), 'bez řádků ani patička, ani odkaz');
 });

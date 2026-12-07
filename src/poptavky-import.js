@@ -1,4 +1,4 @@
-// Převzetí poptávek Dílny Vlněnky z Airtable do Účetnictví → Poptávky.
+// Převzetí poptávek Dílny Vlněnky z Airtable do Účetnictví → Poptávky → Přijaté poptávky.
 //
 // Jádro bez sítě: záznamy dodá `zdroj` (v ostrém běhu Airtable REST API ze
 // scripts/import-poptavky-airtable.js, v testu vymyšlené záznamy). Zápis jde

@@ -112,7 +112,7 @@ describe('strom Účetnictví', () => {
       'bez Vydaných faktur strážce Zálohové nepustí');
   });
 
-  test('každý list Účetnictví říká, jestli otevírá Finance; Poptávky ne', () => {
+  test('každý list Účetnictví říká, jestli otevírá Finance; Přijaté poptávky ne', () => {
     for (const list of ucetnictvi.items) {
       assert.equal(typeof list.finance, 'boolean', `${list.key} nemá finance: true/false`);
     }
@@ -122,6 +122,14 @@ describe('strom Účetnictví', () => {
       'ucetnictvi.uctenky', 'ucetnictvi.banka',
     ]);
     assert.ok(!FINANCNI_KLICE.includes('ucetnictvi.poptavky'));
+  });
+
+  test('seznam poptávek se jmenuje Přijaté poptávky ve skupině Poptávky, klíč i adresa zůstaly', () => {
+    const list = accessItem('ucetnictvi.poptavky');
+    assert.deepEqual([list.label, list.path, list.skupina],
+      ['Přijaté poptávky', '/ucetnictvi/poptavky', { klic: 'poptavky', label: 'Poptávky' }]);
+    // Stránka 403 i matice Přístupů ukazují popisek bez skupiny, musí obstát sám.
+    assert.equal(matchAccessItem('/ucetnictvi/poptavky/abc')?.label, 'Přijaté poptávky');
   });
 
   test('matchesPath porovnává po segmentech a umí exact', () => {
@@ -401,7 +409,7 @@ describe('podpráva', () => {
     }
   });
 
-  test('adresa poptávky dál patří Poptávkám, ne podprávu', () => {
+  test('adresa poptávky dál patří Přijatým poptávkám, ne podprávu', () => {
     assert.equal(matchAccessItem('/ucetnictvi/poptavky/abc')?.key, 'ucetnictvi.poptavky');
   });
 
