@@ -257,7 +257,7 @@ export function markMissingAttachments(rows) {
 
 // ── Přílohy navázané na záznam ────────────────────────────────
 // Tabulka attachments drží vlastníka „výlučným obloukem": vyplněný je právě
-// jeden ze šesti sloupců. Tady je jediné místo, kde se překládá název entity
+// jeden ze sedmi sloupců. Tady je jediné místo, kde se překládá název entity
 // na sloupec – routy ani šablony to vědět nemusí.
 
 export const ATTACHMENT_OWNERS = Object.freeze({
@@ -267,6 +267,9 @@ export const ATTACHMENT_OWNERS = Object.freeze({
   document:     'document_id',
   task:         'task_id',
   poptavka:     'poptavka_id',
+  // Ukázky práce pletařky (migrace 065). Stažení jen s právem crm.pletarky
+  // (src/routes/documents.js), jméno souboru s náhodnou částí (src/pletarky.js).
+  pletarka:     'pletarka_id',
 });
 
 function ownerColumn(owner) {

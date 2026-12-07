@@ -262,7 +262,9 @@ Pro další e-shopy napojené stejně jako Toneráček (první je Dílna Vlněnk
 `/api/toneracek/*` výš – e-shop, který je kopií Toneráčku, mění jen předponu
 cesty a klíč. Shodu hlídá `test/toneracek-kontrakt.test.js` (jeden scénář
 přes obě API, porovnání se vzorem z doby před zásahem). Navíc má jen
-[`POST /api/eshop/poptavky`](#post-apieshoppoptavky-navíc-proti-toneráčku).
+[`POST /api/eshop/poptavky`](#post-apieshoppoptavky-navíc-proti-toneráčku)
+a [pletařky](#pletařky-apieshoppletarky-navíc-proti-toneráčku) (jen e-shop
+s výrobními kroky poptávek, Dílna).
 
 | Metoda a cesta | Jako u Toneráčku |
 |---|---|
@@ -367,6 +369,169 @@ nastavení.
 | `413` | `{ "error" }` tělo nad 8 MB |
 | `415` | `{ "error" }` jiný `Content-Type` než `application/json`, před čtením těla |
 | `500` | `{ "error" }`; zopakovat se stejným `externiId` |
+
+### Pletařky: `/api/eshop/pletarky` (navíc proti Toneráčku)
+
+Registrace pletařky z formuláře e-shopu (Dílna: `/pro-pletarky`), seznam pro
+slevu pro pletařky, potvrzení e-mailu, profil pro administraci a odvolání
+souhlasu. One SEIL je pro pletařky zdroj pravdy (CRM → Pletařky,
+`src/pletarky.js`); hesla, tokeny a potvrzení adres drží e-shop.
+
+Společná pravidla:
+
+- `Authorization: Bearer <klíč e-shopu>` a `Content-Type: application/json`
+  u každého volání, i bez těla. `POST` bez dat posílá tělo `{}`.
+- **Jen e-shop se zapnutými výrobními kroky poptávek**
+  (`shop_poptavky.vyrobni_kroky`, Nastavení → Eshopy → detail → Poptávky).
+  Jiný e-shop dostane na všech cestách `404 { "error", "kod": "nepodporovano" }`
+  dřív, než se čte tělo. Vypnutím výrobních kroků se vypne i registrace,
+  sleva a profil pletařek.
+- Chyby jsou vždy `{ "error": "<česká věta>", "kod": "<kód>" }`.
+- `:userId` = `crm_contacts.id` (`id` z `/api/eshop/users`) registrovaného
+  a aktivního účtu tohoto e-shopu s profilem pletařky (ne záznamem po
+  odvolání), jinak `404 pletarka-nenalezena`. E-shop ho bere jen z ověřené
+  relace, nikdy z adresy nebo těla od uživatele.
+- Odpovědi mají výslovný seznam polí níže. Poznámka obsluhy, ID z Airtable,
+  `externiId`, kdo profil založil nebo změnil ani souhlas v nich nikdy nejsou.
+
+| Metoda a cesta | Úspěch | Chyby (`kod`) |
+|---|---|---|
+| `POST /api/eshop/pletarky` | `201` nový profil, `200` opakování | `400`, `404 ucet-nenalezen`, `409 ucet-existuje \| uz-pletarka \| externi-id-obsazeno`, `413`, `415` |
+| `GET /api/eshop/pletarky/seznam` | `200 { "pletarky": [{ "email", "sleva" }] }` | |
+| `POST /api/eshop/pletarky/:userId/overeno` | `200 { "ok": true }` | `404` |
+| `GET /api/eshop/pletarky/:userId` | `200` profil | `404` |
+| `PATCH /api/eshop/pletarky/:userId` | `200` profil | `400`, `404` |
+| `POST /api/eshop/pletarky/:userId/odvolat` | `200 { "ok": true }` | `404`, `409 aktivni-zakazka` |
+
+#### POST /api/eshop/pletarky
+
+```json
+{
+  "externiId": "0b6f3a52-1c7e-4d0a-9f3b-8e2d6c4a1f90",
+  "varianta": "novy",
+  "ucet": { "email": "pletarka@example.cz", "jmeno": "Jana", "prijmeni": "Nováková", "telefon": "+420 777 000 111", "pwdhash": "$2b$10$…" },
+  "profil": {
+    "dovednosti": ["svetry", "ponozky"], "kapacita": "2-3", "region": "Vysočina", "zkusenost": "10 let",
+    "oSobe": "…", "ico": null, "firmaAres": null, "vydejniMistoId": "1234", "vydejniMisto": "Z-BOX …"
+  },
+  "souhlas": { "text": "udělen 2026-12-07T10:00:00Z přes formulář na webu", "cas": "2026-12-07T10:00:00Z" },
+  "zdrojUrl": "https://www.dilnavlnenka.cz/pro-pletarky",
+  "ukazka": { "nazev": "svetr.jpg", "typ": "image/jpeg", "obsahBase64": "…" }
+}
+```
+
+Přihlášená zákaznice (`"varianta": "ucet"`) místo objektu `ucet` posílá
+`"userId": "<crm_contacts.id>", "telefon": "…", "emailOveren": true`.
+
+- **`externiId`** (`^[A-Za-z0-9_-]{8,100}$`) vzniká v e-shopu jednou na
+  vyplněný formulář a posílá se i při opakování. Opakování se stejným
+  e-mailem (`novy`) nebo `userId` (`ucet`) vrátí `200` s týmž tělem jako
+  napoprvé (i `novyUcet`) bez nového účtu, profilu a souboru; s jiným účtem
+  `409 externi-id-obsazeno`. Platí v rámci e-shopu. Souběžná opakování řadí
+  advisory zámek `52_005`, takže druhé dostane `200`, ne `409`.
+- **Varianta `novy`**: účet vznikne nebo se povýší z hosta (objednávka bez
+  registrace) stejně jako `POST /users`, jen se záložním hashem
+  `password_backup = "PWDHASH:" + pwdhash` v téže transakci jako profil.
+  `pwdhash` je bcrypt (`$2a$`, `$2b$` nebo `$2y$`, 60 znaků). E-mail, který už
+  má registrovaný účet tohoto e-shopu (i bez hesla, i pletařka), dostane vždy
+  `409 ucet-existuje` a účet se nezmění; odpověď tak neprozradí, že adresa
+  patří pletařce. Potvrzení adresy zůstane prázdné do `/overeno`.
+- **Varianta `ucet`**: `userId` musí být registrovaný a aktivní účet tohoto
+  e-shopu, jinak `404 ucet-nenalezen`. Účet, který už má profil nebo záznam
+  vyřazené pletařky, `409 uz-pletarka`. Neprázdný `telefon` přepíše telefon
+  účtu e-shopu (`crm_contact_shops.phone`, nikdy `crm_contacts`),
+  `emailOveren: true` zapíše potvrzení adresy hned. Heslo se nemění.
+- **Profil**: `dovednosti` jsou kódy `svetry`, `cardigany`, `cepice`,
+  `ponozky`, `saly`, `amigurumi`, `detske` (aspoň jeden, bez opakování),
+  `kapacita` je `1`, `2-3` nebo `4+` (číselníky `DOVEDNOSTI` a `KAPACITY`
+  v `src/pletarky.js`, kopie `src/content/formulare.ts` e-shopu; neznámý kód
+  `400`). Nepovinné `region` (100 znaků), `zkusenost` (100), `oSobe` (2000),
+  `ico` (8 číslic s platným kontrolním součtem), `firmaAres` (200),
+  `vydejniMistoId` (jen číslice, 12) a `vydejniMisto` (300) smí být `null`
+  nebo chybět. Jméno a příjmení nejvýš 100 znaků, e-mail 254, telefon 30
+  (číslice, mezery, `+ ( ) / -`, aspoň 9 číslic).
+- **Souhlas**: `text` (nejvýš 2000 znaků) a `cas` (ISO) jsou povinné
+  a ukládají se k profilu. `zdrojUrl` se přijme, ale neukládá.
+- **Ukázka práce** (nepovinná): jeden obrázek JPEG, PNG nebo WebP do 5 MB,
+  typ z těla i podle prvních bajtů. Uloží se beze změny jako příloha profilu
+  (kategorie `ukazka`, jméno souboru s náhodnou částí) a otevře ji jen
+  obsluha s právem Pletařky. Celé tělo nejvýš 8 MB.
+- Nový profil je hned ve stavu `spolupracuje`, lhůta smazání je registrace
+  + 2 roky (aktivitou se neposouvá).
+- `novyUcet` je `true`, když tahle registrace účet v e-shopu založila nebo
+  povýšila z hosta (i pro kontakt, který už v CRM byl, třeba jako zákazník
+  Toneráčku); u varianty `ucet` `false`.
+
+| Stav | Tělo |
+|---|---|
+| `201` nový profil, `200` opakování (`externiId`) | `{ "id", "userId", "novyUcet", "stav": "spolupracuje", "adresa": "/crm/pletarky/<id>" }` |
+| `400` | `neplatna-data`: `error` vyjmenuje vadná pole („Neplatná data registrace pletařky: profil.dovednosti, ucet.telefon“), nebo tělo není platný JSON |
+| `401` | `{ "error": "Unauthorized" }` bez platného klíče, před čtením těla |
+| `404` | `nepodporovano` (e-shop bez výrobních kroků), `ucet-nenalezen` (varianta `ucet`) |
+| `409` | `ucet-existuje`, `uz-pletarka`, `externi-id-obsazeno` |
+| `413` | `prilis-velke`: tělo nad 8 MB (před čtením těla) nebo ukázka nad 5 MB |
+| `415` | `nepodporovany-typ`: jiný `Content-Type` než `application/json` (před čtením těla) nebo ukázka jiného typu |
+| `500` | `chyba-serveru`; zopakovat se stejným `externiId` |
+
+#### GET /api/eshop/pletarky/seznam
+
+`200 { "pletarky": [{ "email": "<malými písmeny>", "sleva": true }] }`.
+Profily s aktivním registrovaným účtem e-shopu, bez záznamů po odvolání
+souhlasu. `sleva` = stav `spolupracuje` a lhůta smazání ještě neprošla.
+Potvrzení e-mailu tu není, to kontroluje e-shop u sebe.
+
+#### POST /api/eshop/pletarky/:userId/overeno
+
+Tělo `{}`. Zapíše potvrzení adresy pletařky (jen poprvé, další volání nic
+nemění) a vrátí `200 { "ok": true }`.
+
+#### GET /api/eshop/pletarky/:userId
+
+```json
+{
+  "id": "…", "stav": "spolupracuje", "emailOveren": true,
+  "registrovana": "2026-12-07T10:00:00.000Z", "smazatPo": "2028-12-07",
+  "profil": {
+    "dovednosti": ["svetry"], "kapacita": "2-3", "region": "", "zkusenost": "", "oSobe": "",
+    "ico": "", "firmaAres": "", "vydejniMistoId": "", "vydejniMisto": ""
+  },
+  "pocty": { "cekaNaOdpoved": 0, "rozpracovane": 0 }
+}
+```
+
+`stav` je `spolupracuje` nebo `nespolupracuje` (vyřazená pletařka profil
+vidí). Prázdná nepovinná pole jsou `""`. `pocty` jsou zakázky k upletení;
+dokud One SEIL poptávky pletařkám nerozesílá (etapa 2, migrace 066), jsou
+vždy 0.
+
+#### PATCH /api/eshop/pletarky/:userId
+
+Tělo `{ "profil": { … } }` s libovolnou podmnožinou polí profilu a stejnou
+kontrolou jako registrace (`dovednosti` aspoň jedna, `kapacita` z číselníku,
+`null` = prázdné nepovinné pole). Jiné klíče (stav, lhůta, poznámka, ukázky)
+se ignorují, ty mění jen obsluha. Odpověď `200` jako `GET`; vadné pole
+`400 neplatna-data` a nic se neuloží.
+
+#### POST /api/eshop/pletarky/:userId/odvolat
+
+Odvolání souhlasu („Zrušit registraci pletařky“), tělo `{}` →
+`200 { "ok": true }`. Zákaznický účet zůstává.
+
+- Profil ve stavu `spolupracuje` zmizí i s ukázkami práce (soubory se smažou
+  až po zápisu); pletařka se pak může z účtu registrovat znovu.
+- Po stavu `nespolupracuje` zůstane záznam jen se stavem a lhůtou, bez
+  osobních údajů profilu. Nová registrace téhož účtu pak skončí
+  `409 uz-pletarka`, dokud záznam po lhůtě nesmaže obsluha.
+- S rozpracovanou zakázkou `409 aktivni-zakazka` (od etapy 2; v etapě 1
+  zakázky nejsou).
+
+Proč takhle:
+
+- **`POST …/odvolat`, ne `DELETE`**: e-shop posílá `Content-Type:
+  application/json` u každého volání a Fastify 5 u `DELETE` s JSON typem
+  a prázdným tělem vrátí `400`.
+- **`200 { "ok": true }`, ne `204`**: e-shop na úspěch volá `res.json()`,
+  které na prázdné odpovědi spadne. Totéž platí pro `/overeno`.
 
 ---
 

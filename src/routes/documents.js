@@ -69,7 +69,7 @@ export default async function documentsRoutes(fastify) {
 
     const [row] = await sql`
       SELECT a.path, a.mime, a.original_name, a.task_id, a.payroll_run_id, a.payroll_item_id, a.work_report_id,
-             a.poptavka_id,
+             a.poptavka_id, a.pletarka_id,
              COALESCE(wr.user_id, pr.user_id, pi.user_id, d.user_id) AS owner_id
         FROM attachments a
         LEFT JOIN hr_work_reports  wr ON wr.id = a.work_report_id
@@ -95,6 +95,14 @@ export default async function documentsRoutes(fastify) {
         request.log.info({ prilohaId: id, userId: request.user.id }, 'příloha poptávky mimo rozsah uživatele');
         return reply.code(404).send('Příloha nenalezena.');
       }
+    }
+
+    // Ukázka práce pletařky (fotka od ní) také nemá vlastníka mezi uživateli
+    // a níž by prošla každému přihlášenému. Platí pro ni právo na Pletařky,
+    // i pro správce, stejně jako u poptávky. Do logu jen id.
+    if (row.pletarka_id && !isAllowed(request.user, 'crm.pletarky')) {
+      request.log.info({ prilohaId: id, userId: request.user.id }, 'pokus o přílohu pletařky bez práva');
+      return reply.code(403).send('K této příloze nemáte přístup.');
     }
 
     // Přílohy úkolů jsou pracovní materiál, ty vidí každý přihlášený.

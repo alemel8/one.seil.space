@@ -312,5 +312,8 @@ vypíše, co by se stalo) maže objednávky a doklady e-shopu a jeho testovací
 zákazníky. Zákazníky Toneráčku nechává být: kontakt s objednávkou, účtem nebo
 vazbou hosta v jiném e-shopu zůstane, odpojí se jen od Dílny. Objednávky
 počítá podle vazby i podle e-mailu (vazba chybí, když zápis do CRM při
-objednávce selhal). Testovat se má na stagingu; na produkci jen s dumpem po
-ruce.
+objednávce selhal). Pletařky (profil i záznam vyřazené pletařky po odvolání,
+migrace 065) nechává být i s účtem Dílny, výpis jen ukáže jejich počet:
+smazání účtu by kaskádou vzalo profil a soubory ukázek by zůstaly na disku.
+Profil pletařky se maže jen v CRM → Pletařky. Testovat se má na stagingu; na
+produkci jen s dumpem po ruce.

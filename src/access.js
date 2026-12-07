@@ -93,6 +93,10 @@ export const ACCESS_SECTIONS = [
     items: [
       { key: 'crm.firmy',    label: 'Firmy',    path: '/crm/firmy', extraPaths: ['/crm/smlouvy'] },
       { key: 'crm.kontakty', label: 'Kontakty', path: '/crm/kontakty' },
+      // Registrované pletařky Dílny (src/pletarky.js). Profil a ukázky práce jsou osobní
+      // údaje: výchozí práva převzala z Kontaktů (migrace 065) a bez práva neotevře
+      // ukázku přes /doklady/priloha ani správce (src/routes/documents.js).
+      { key: 'crm.pletarky', label: 'Pletařky', path: '/crm/pletarky' },
     ],
   },
   {

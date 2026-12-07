@@ -40,7 +40,12 @@
  *     úklid jedné testovací objednávky účet nevezme,
  *   • nesahá na účty jiných e-shopů: příznak crm_contacts.is_registered patří
  *     Toneráčku a při úklidu jiného e-shopu se nemění; maže se jen řádek
- *     crm_contact_shops tohohle e-shopu.
+ *     crm_contact_shops tohohle e-shopu,
+ *   • nesahá na pletařky (migrace 065): kontakt s profilem pletařky nebo se
+ *     záznamem vyřazené pletařky po odvolání se nemaže a jeho účet v e-shopu
+ *     pletařky se neruší. Smazání řádku crm_contact_shops by kaskádou vzalo
+ *     profil i záznam a soubory ukázek práce by zůstaly na disku. Profil maže
+ *     jen CRM → Pletařky (src/pletarky.js, smazatPletarku).
  */
 
 import postgres from 'postgres';
@@ -163,7 +168,9 @@ try {
                WHERE x.contact_id = c.id AND x.shop_id <> ${shop.id} AND x.is_registered = TRUE)
             + ${uctyVKontaktech ? sql`0` : sql`(CASE WHEN c.is_registered THEN 1 ELSE 0 END)`}) AS ucty_jinde,
            (SELECT COUNT(*)::int FROM crm_contact_shops x
-              WHERE x.contact_id = c.id AND x.shop_id <> ${shop.id} AND x.is_registered = FALSE) AS hoste_jinde
+              WHERE x.contact_id = c.id AND x.shop_id <> ${shop.id} AND x.is_registered = FALSE) AS hoste_jinde,
+           (SELECT COUNT(*)::int FROM pletarky x WHERE x.contact_id = c.id AND x.shop_id = ${shop.id}) AS pletarka_tady,
+           (SELECT COUNT(*)::int FROM pletarky x WHERE x.contact_id = c.id AND x.shop_id <> ${shop.id}) AS pletarky_jinde
     FROM crm_contacts c
     LEFT JOIN crm_contact_shops cs ON cs.contact_id = c.id AND cs.shop_id = ${shop.id}
     WHERE ${rozsah}
@@ -172,17 +179,19 @@ try {
 
   // Smazat celý kontakt jde jen tehdy, když po úklidu nezůstane nic jiného:
   // CRM historie, jiná objednávka tady, objednávka, účet nebo vazba hosta
-  // v jiném e-shopu. Smazání kontaktu by kaskádou smazalo i jeho řádky
-  // crm_contact_shops ve všech e-shopech.
+  // v jiném e-shopu, profil pletařky (i záznam po odvolání). Smazání kontaktu
+  // by kaskádou smazalo i jeho řádky crm_contact_shops ve všech e-shopech.
   const jeCista = (c) => !c.smlouvy && !c.projekty && !c.faktury_mimo
-    && !c.objednavky_tady && !c.objednavky_jinde && !c.ucty_jinde && !c.hoste_jinde;
+    && !c.objednavky_tady && !c.objednavky_jinde && !c.ucty_jinde && !c.hoste_jinde
+    && !c.pletarka_tady && !c.pletarky_jinde;
   // Účet v tomhle e-shopu se ruší, jen když tu po úklidu žádná objednávka
   // nezůstane. U --do jen účet založený před tím dnem (Toneráček čas
   // registrace nezná, tam rozhoduje vznik kontaktu, podle kterého se vybíral).
   const uctemPredDnem = (c) => !before || uctyVKontaktech
     || (c.registrovany_od && new Date(c.registrovany_od) < new Date(before));
   const kSmazani = contacts.filter(jeCista);
-  const kOdregistrovani = contacts.filter((c) => !jeCista(c) && !c.objednavky_tady
+  // Účet pletařky se neruší: kaskáda by vzala profil i záznam po odvolání.
+  const kOdregistrovani = contacts.filter((c) => !jeCista(c) && !c.objednavky_tady && !c.pletarka_tady
     && (uctyVKontaktech ? c.registrovany : c.ma_radek_eshopu) && uctemPredDnem(c));
   const kPonechani = contacts.filter((c) => !kSmazani.includes(c) && !kOdregistrovani.includes(c));
 
@@ -193,9 +202,15 @@ try {
     c.objednavky_jinde && `${c.objednavky_jinde}× objednávka v jiném e-shopu`,
     c.ucty_jinde && `${c.ucty_jinde}× účet v jiném e-shopu`,
     c.hoste_jinde && `${c.hoste_jinde}× host v jiném e-shopu`,
+    c.pletarka_tady && 'profil pletařky',
+    c.pletarky_jinde && `${c.pletarky_jinde}× profil pletařky v jiném e-shopu`,
   ].filter(Boolean).join(', ');
 
+  const pletarek = contacts.filter((c) => c.pletarka_tady).length;
   console.log(`\nZákazníci e-shopu (${contacts.length}):`);
+  if (pletarek) {
+    console.log(`   z toho pletařky (profil nebo záznam po odvolání): ${pletarek} – zůstávají i s účtem, maže je jen CRM → Pletařky`);
+  }
   for (const c of kSmazani) {
     console.log(`   smazat        ${den(c.created_at)}  ${(c.registrovany ? 'registrovaný' : 'host').padEnd(12)} ${c.email}`);
   }
@@ -229,8 +244,12 @@ try {
       await tx`DELETE FROM shop_order_items WHERE order_id = ANY(${orderIds})`;
       await tx`DELETE FROM shop_orders      WHERE id = ANY(${orderIds})`;
     }
+    // Pojistka pro pletařku, která mohla přibýt od výpisu výš: její účet
+    // zůstane (kaskáda by vzala profil) a kontakt s ním taky.
+    const bezPletarky = sql`NOT EXISTS (
+      SELECT 1 FROM pletarky p WHERE p.contact_id = crm_contact_shops.contact_id AND p.shop_id = crm_contact_shops.shop_id)`;
     for (const c of kSmazani) {
-      await tx`DELETE FROM crm_contact_shops WHERE contact_id = ${c.id} AND shop_id = ${shop.id}`;
+      await tx`DELETE FROM crm_contact_shops WHERE contact_id = ${c.id} AND shop_id = ${shop.id} AND ${bezPletarky}`;
       // Pojistka v témže příkazu pro to, co mohlo přibýt od výpisu výš:
       // řádek jiného e-shopu (kaskáda by ho smazala) nebo objednávka, která
       // tu zůstává. Takový kontakt zůstane.
@@ -248,7 +267,7 @@ try {
       } else {
         // Účet (nebo jen vazba hosta) i se záložním hashem hesla a souhlasy –
         // jen v tomhle e-shopu; účty jiných e-shopů a Toneráčku zůstávají.
-        await tx`DELETE FROM crm_contact_shops WHERE contact_id = ${c.id} AND shop_id = ${shop.id}`;
+        await tx`DELETE FROM crm_contact_shops WHERE contact_id = ${c.id} AND shop_id = ${shop.id} AND ${bezPletarky}`;
       }
     }
     if (resetSeries) {
@@ -259,7 +278,7 @@ try {
   const smazani = kSmazani.filter((c) => !zustaly.includes(c));
   console.log(`\n✓ Smazáno: ${orders.length} objednávek, ${invoices.length} dokladů, ${smazani.length} zákazníků (z toho ${smazani.filter((c) => !c.registrovany).length} hostů).`);
   if (zustaly.length) {
-    console.log(`  Kontakt zůstal (mezitím přibyla objednávka nebo vazba na jiný e-shop), jen odpojen: ${zustaly.map((c) => c.email).join(', ')}`);
+    console.log(`  Kontakt zůstal (mezitím přibyla objednávka, vazba na jiný e-shop nebo profil pletařky): ${zustaly.map((c) => c.email).join(', ')}`);
   }
   if (kOdregistrovani.length) {
     console.log(`  ${uctyVKontaktech ? 'Odregistrováno' : 'Odpojeno od e-shopu (účet i souhlasy)'} – kontakt zůstal: ${kOdregistrovani.length}`);

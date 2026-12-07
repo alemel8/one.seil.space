@@ -23,8 +23,12 @@
  * v provozu a každá změna v ní je riziko pro e-shop, který jede. Až bude
  * Dílna stabilní, jde to sloučit – s regresními testy obou API.
  *
- * Navíc proti Toneráčku je jen POST /api/eshop/poptavky (Účetnictví →
- * Poptávky, src/poptavky.js); Toneráček poptávky neposílá.
+ * Navíc proti Toneráčku je POST /api/eshop/poptavky (Účetnictví →
+ * Poptávky, src/poptavky.js) a /api/eshop/pletarky… (CRM → Pletařky,
+ * src/pletarky.js): registrace pletařky, seznam pro slevu, potvrzení
+ * e-mailu, profil a odvolání souhlasu. Pletařky má jen e-shop se
+ * zapnutými výrobními kroky poptávek (shop_poptavky.vyrobni_kroky, Dílna),
+ * ostatní dostanou 404. Toneráček poptávky ani pletařky neposílá.
  *
  * Číslo objednávky, CRM a zálohovku odsud bere i převod poptávky na
  * objednávku (src/poptavky-objednavka.js), jediná objednávka e-shopu, která
@@ -40,6 +44,11 @@ import { ceskeDatum } from '../prazsky-cas.js';
 import { eshopPodleKlice, zaznamenejPouziti } from '../eshop-klice.js';
 import { atribuceZTela, nakupniCenaZPolozky } from '../atribuce-objednavky.js';
 import { poptavkaZApi, zalozPoptavku, pushNovaPoptavka } from '../poptavky.js';
+import {
+  PROFIL_UCTU, UzRegistrovan, registrujUcetEshopu, maPletarky, registraceZApi, registrujPletarku,
+  seznamProEshop, pletarkaProEshop, pletarkaProApi, poctyZakazek, potvrdEmail, ulozPletarku,
+  smazatPletarku, sloupceZProfiluApi, polaApi, PRAVIDLA_API,
+} from '../pletarky.js';
 
 // Tytéž popisky, jaké ukládá Toneráček – admin, faktury (danovy-doklad.js),
 // expedice i párování plateb podle nich rozhodují.
@@ -112,11 +121,8 @@ function ucetSql(sql, shopId, kde) {
   `;
 }
 
-/** Pole profilu: klíč v API → sloupec (stejný v crm_contacts i crm_contact_shops). */
-const PROFIL = [
-  ['jmeno', 'first_name'], ['prijmeni', 'last_name'], ['telefon', 'phone'],
-  ['firma', 'company_name'], ['ulice', 'address'], ['mesto', 'city'], ['psc', 'zip'],
-];
+/** Pole profilu: klíč v API → sloupec. Sdílené s registrací pletařky (src/pletarky.js). */
+const PROFIL = PROFIL_UCTU;
 
 /**
  * Doplní prázdné sdílené údaje kontaktu z objednávky. Neprázdné se
@@ -334,6 +340,40 @@ function chybaPoptavkyApi(err, request, reply) {
   return reply.code(500).send({ error: 'Poptávku se nepodařilo uložit' });
 }
 
+// ── Pletařky ───────────────────────────────────────────────────
+
+// Ukázka práce do 5 MB je v base64 asi 6,7 MB; zbytek je rezerva na text.
+const PLETARKA_BODY_LIMIT = 8 * 1024 * 1024;
+
+/** Texty chyb pletařek podle kódu (smlouva s e-shopem v docs/api.md). */
+const CHYBY_PLETAREK = Object.freeze({
+  'nepodporovano':       'E-shop pletařky nemá (shop_poptavky.vyrobni_kroky)',
+  'ucet-existuje':       'Účet s tímto e-mailem v e-shopu už existuje',
+  'uz-pletarka':         'Účet už profil pletařky má',
+  'externi-id-obsazeno': 'Tohle externiId už patří registraci jiného účtu',
+  'ucet-nenalezen':      'Registrovaný a aktivní účet e-shopu nenalezen',
+  'pletarka-nenalezena': 'Pletařka nenalezena',
+  'aktivni-zakazka':     'Pletařka má rozpracovanou zakázku',
+});
+
+/**
+ * Chyby rout pletařek jako `{ error, kod }`. Jen pro tyhle routy (volba
+ * errorHandler) jako chybaPoptavkyApi. Do logu jen název, kód a zpráva
+ * chyby: `detail` chyby Postgresu nese hodnoty řádku, tedy osobní údaje.
+ */
+function chybaPletarkyApi(err, request, reply) {
+  if (err.statusCode === 413) return reply.code(413).send({ error: 'Požadavek je příliš velký (registrace nejvýš 8 MB i s ukázkou v base64)', kod: 'prilis-velke' });
+  if (err.statusCode === 415) return reply.code(415).send({ error: 'Tělo musí být JSON (Content-Type: application/json)', kod: 'nepodporovany-typ' });
+  if (err.statusCode === 400) return reply.code(400).send({ error: 'Tělo požadavku není platný JSON', kod: 'neplatna-data' });
+  request.log.error({
+    chyba: { name: err.name, code: err.code, message: err.message, stack: err.stack },
+    shop: request.eshop?.slug, routa: request.routeOptions?.url,
+  }, 'Požadavek pletařky z API e-shopu selhal');
+  return reply.code(500).send({ error: 'Požadavek se nepodařilo zpracovat', kod: 'chyba-serveru' });
+}
+
+const chybaPletarky = (reply, status, kod) => reply.code(status).send({ error: CHYBY_PLETAREK[kod], kod });
+
 // ── Routy ──────────────────────────────────────────────────────
 
 export default async function eshopApiRoutes(fastify) {
@@ -373,87 +413,13 @@ export default async function eshopApiRoutes(fastify) {
     const b = request.body;
     if (!b?.email) return reply.code(400).send({ error: 'email required' });
 
-    const email = b.email.toLowerCase();
-    const profil = Object.fromEntries(PROFIL.map(([klic, sloupec]) => [sloupec, b[klic] || '']));
-
     /*
-     * Registrace v TOMHLE e-shopu. Kontakt se stejným e-mailem v CRM být
-     * může – zákazník Toneráčku, host z objednávky, obchodní partner – a to
-     * registraci nebrání. 409 znamená jen „už má účet tady“.
-     *
-     * Profil z registrace jde jen do účtu e-shopu (crm_contact_shops), do
-     * existujícího kontaktu ne. E-shop účet zakládá dřív, než zákazník
-     * potvrdí e-mail, takže kdokoli může zkusit registraci s cizí adresou –
-     * a firma či adresa odtud by jinak doplnila účet Toneráčku a jeho pokladna
-     * by je předvyplnila na další objednávku a fakturu.
-     *
-     * V transakci a se zámkem kontaktu: dvě souběžné registrace téhož
-     * e-mailu nesmí obě projít a založit dva účty.
+     * Registrace v TOMHLE e-shopu: účet, ne kontakt. Transakce se zámkem
+     * kontaktu je v registrujUcetEshopu() (src/pletarky.js), kterou sdílí
+     * i registrace pletařky; tam je i popis, proč profil nejde do kontaktu.
+     * 409 znamená jen „už má účet tady“.
      */
-    const vysledek = await sql.begin(async (tx) => {
-      let [contact] = await tx`
-        SELECT id FROM crm_contacts WHERE LOWER(email) = ${email}
-        ORDER BY created_at LIMIT 1 FOR UPDATE
-      `;
-      let novy = false;
-
-      if (!contact) {
-        // Sdílené příznaky (is_registered, marketing_consent, gdpr_consent_at,
-        // notes) zůstávají na výchozích hodnotách – patří účtu Toneráčku.
-        [contact] = await tx`
-          INSERT INTO crm_contacts
-            (id, first_name, last_name, email, phone, company_name, address, city, zip,
-             is_registered, active, source)
-          VALUES (${generateId()}, ${profil.first_name}, ${profil.last_name}, ${email},
-                  ${profil.phone}, ${profil.company_name}, ${profil.address}, ${profil.city},
-                  ${profil.zip}, FALSE, TRUE, ${shop.name})
-          ON CONFLICT (email) DO NOTHING
-          RETURNING id
-        `;
-        if (contact) novy = true;
-        else [contact] = await tx`SELECT id FROM crm_contacts WHERE email = ${email} FOR UPDATE`;
-      } else {
-        // Jen zdroj kontaktu, který ho nemá – a nikdy u účtu Toneráčku.
-        await tx`
-          UPDATE crm_contacts SET source = ${shop.name}
-          WHERE id = ${contact.id} AND source IS NULL AND is_registered = FALSE
-        `;
-      }
-
-      // Upsert, který projde jen u hosta nebo nového řádku. Registrovaný
-      // účet podmínku WHERE nesplní a RETURNING vrátí nic → 409.
-      // Záložní hash se maže: nová registrace = nové heslo a starý hash by
-      // jinak dál otevíral záložní přihlášení v e-shopu.
-      const souhlasGdpr = Boolean(b.souhlasGdpr);
-      const [ucet] = await tx`
-        INSERT INTO crm_contact_shops
-          (contact_id, shop_id, is_registered, registered_at, marketing_consent,
-           notifications_consent, gdpr_consent_at, active, password_backup,
-           first_name, last_name, phone, company_name, address, city, zip, modified_at)
-        VALUES (${contact.id}, ${shop.id}, TRUE, NOW(), ${Boolean(b.souhlasMarketing)},
-                FALSE, ${souhlasGdpr ? tx`NOW()` : null}, TRUE, '',
-                ${profil.first_name}, ${profil.last_name}, ${profil.phone}, ${profil.company_name},
-                ${profil.address}, ${profil.city}, ${profil.zip}, NOW())
-        ON CONFLICT (contact_id, shop_id) DO UPDATE SET
-          is_registered     = TRUE,
-          registered_at     = NOW(),
-          marketing_consent = EXCLUDED.marketing_consent,
-          gdpr_consent_at   = ${souhlasGdpr
-            ? tx`COALESCE(crm_contact_shops.gdpr_consent_at, NOW())`
-            : tx`crm_contact_shops.gdpr_consent_at`},
-          active            = TRUE,
-          password_backup   = '',
-          first_name   = EXCLUDED.first_name,   last_name = EXCLUDED.last_name,
-          phone        = EXCLUDED.phone,        company_name = EXCLUDED.company_name,
-          address      = EXCLUDED.address,      city = EXCLUDED.city,
-          zip          = EXCLUDED.zip,
-          modified_at  = NOW()
-        WHERE crm_contact_shops.is_registered = FALSE
-        RETURNING contact_id
-      `;
-      if (!ucet) throw new UzRegistrovan();
-      return { contactId: contact.id, novy };
-    }).catch((err) => {
+    const vysledek = await sql.begin((tx) => registrujUcetEshopu(tx, shop, b)).catch((err) => {
       if (err instanceof UzRegistrovan) return null;
       throw err;
     });
@@ -728,6 +694,109 @@ export default async function eshopApiRoutes(fastify) {
     });
   });
 
+  // ── Pletařky (jen e-shop s výrobními kroky, Dílna) ───────────
+  //
+  // Smlouva s e-shopem je v docs/api.md (výslovné seznamy polí, kódy chyb).
+  // `:userId` = crm_contacts.id registrovaného a aktivního účtu TOHOTO
+  // e-shopu s profilem (ne záznamem po odvolání), jinak 404. E-shop ho bere
+  // jen z ověřené relace. Do logu jen id, nikdy jméno, e-mail ani telefon.
+
+  // Brána až po ověření klíče (hook pluginu běží dřív) a dřív, než se čte tělo.
+  const branaPletarek = async (request, reply) => {
+    if (!(await maPletarky(sql, request.eshop.id))) return chybaPletarky(reply, 404, 'nepodporovano');
+  };
+  // E-shop posílá Content-Type: application/json u každého volání, i s tělem {}.
+  const jenJson = async (request, reply) => {
+    const typ = String(request.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+    if (typ !== 'application/json') {
+      return reply.code(415).send({ error: 'Tělo musí být JSON (Content-Type: application/json)', kod: 'nepodporovany-typ' });
+    }
+  };
+  const PLETARKY_CTENI = { ...SKRYTO, errorHandler: chybaPletarkyApi, onRequest: [branaPletarek] };
+  const PLETARKY_ZAPIS = { ...SKRYTO, errorHandler: chybaPletarkyApi, onRequest: [branaPletarek, jenJson] };
+
+  /*
+   * Registrace z formuláře /pro-pletarky. Účet (nebo povýšení hosta), hash
+   * hesla, profil i ukázka vzniknou v jedné transakci; opakování se stejným
+   * externiId vrátí 200 s týmž tělem. Pořadí kroků a zámek v registrujPletarku().
+   */
+  fastify.post('/api/eshop/pletarky', { ...PLETARKY_ZAPIS, bodyLimit: PLETARKA_BODY_LIMIT }, async (request, reply) => {
+    const shop = request.eshop;
+    const vstup = registraceZApi(request.body);
+    if (vstup.chyba) return reply.code(vstup.chyba.status).send({ error: vstup.chyba.error, kod: vstup.chyba.kod });
+
+    const vysledek = await registrujPletarku(sql, shop, vstup.data, { log: request.log });
+    if (vysledek.kod) {
+      request.log.info({ shop: shop.slug, kod: vysledek.kod }, 'Registrace pletařky z e-shopu odmítnuta');
+      return chybaPletarky(reply, vysledek.status, vysledek.kod);
+    }
+    request.log.info({
+      pletarka: vysledek.body.id, userId: vysledek.body.userId, shop: shop.slug,
+      nova: vysledek.status === 201, novyUcet: vysledek.body.novyUcet,
+    }, 'Registrace pletařky z e-shopu');
+    return reply.code(vysledek.status).send(vysledek.body);
+  });
+
+  // Komu e-shop dá slevu pro pletařky: [{ email, sleva }]. Potvrzení e-mailu
+  // kontroluje e-shop u sebe.
+  fastify.get('/api/eshop/pletarky/seznam', PLETARKY_CTENI, async (request, reply) => {
+    return reply.send({ pletarky: await seznamProEshop(sql, request.eshop.id) });
+  });
+
+  // Hlášení e-shopu: pletařka potvrdila adresu (odkaz z e-mailu, nastavení
+  // hesla z pozvánky). Zapíše se jen poprvé. 200 { ok }, ne 204: e-shop
+  // na úspěch volá res.json().
+  fastify.post('/api/eshop/pletarky/:userId/overeno', PLETARKY_ZAPIS, async (request, reply) => {
+    const p = await pletarkaProEshop(sql, request.eshop.id, request.params.userId);
+    if (!p) return chybaPletarky(reply, 404, 'pletarka-nenalezena');
+    if (await potvrdEmail(sql, p.id)) {
+      request.log.info({ pletarka: p.id, shop: request.eshop.slug }, 'E-shop potvrdil e-mail pletařky');
+    }
+    return reply.send({ ok: true });
+  });
+
+  fastify.get('/api/eshop/pletarky/:userId', PLETARKY_CTENI, async (request, reply) => {
+    const p = await pletarkaProEshop(sql, request.eshop.id, request.params.userId);
+    if (!p) return chybaPletarky(reply, 404, 'pletarka-nenalezena');
+    return reply.send(pletarkaProApi(p, await poctyZakazek(sql, p.id)));
+  });
+
+  // Úprava profilu z administrace e-shopu: jen pole profilu (dovednosti,
+  // kapacita, region, …) se stejnou kontrolou jako registrace. Stav, lhůtu,
+  // poznámku obsluhy ani ukázky pletařka nemění; jiné klíče se ignorují.
+  fastify.patch('/api/eshop/pletarky/:userId', PLETARKY_ZAPIS, async (request, reply) => {
+    const shopId = request.eshop.id;
+    const p = await pletarkaProEshop(sql, shopId, request.params.userId);
+    if (!p) return chybaPletarky(reply, 404, 'pletarka-nenalezena');
+
+    const zmeny = sloupceZProfiluApi(request.body?.profil, { castecne: true });
+    if (!zmeny) return reply.code(400).send({ error: 'Neplatná data profilu: profil', kod: 'neplatna-data' });
+    const vysledek = await ulozPletarku(sql, p.id, zmeny, PRAVIDLA_API);
+    if (vysledek?.chyby) {
+      return reply.code(400).send({ error: `Neplatná data profilu: ${polaApi(vysledek.chyby).join(', ')}`, kod: 'neplatna-data' });
+    }
+    const po = vysledek?.ok ? await pletarkaProEshop(sql, shopId, request.params.userId) : null;
+    if (!po) return chybaPletarky(reply, 404, 'pletarka-nenalezena');
+    request.log.info({ pletarka: p.id, shop: request.eshop.slug, zmeneno: vysledek.zmeneno }, 'Pletařka upravila profil v e-shopu');
+    return reply.send(pletarkaProApi(po, await poctyZakazek(sql, p.id)));
+  });
+
+  // Odvolání souhlasu („Zrušit registraci pletařky“). Zákaznický účet zůstává;
+  // po stavu Nespolupracuje zůstane záznam bez osobních údajů profilu.
+  // POST s tělem {}, ne DELETE: e-shop posílá Content-Type: application/json
+  // u každého volání a Fastify 5 u DELETE s JSON typem a prázdným tělem vrátí 400.
+  fastify.post('/api/eshop/pletarky/:userId/odvolat', PLETARKY_ZAPIS, async (request, reply) => {
+    const p = await pletarkaProEshop(sql, request.eshop.id, request.params.userId);
+    if (!p) return chybaPletarky(reply, 404, 'pletarka-nenalezena');
+    const vysledek = await smazatPletarku(sql, p.id);
+    if (!vysledek) return chybaPletarky(reply, 404, 'pletarka-nenalezena');
+    if (vysledek.chyba === 'aktivni-zakazka') return chybaPletarky(reply, 409, 'aktivni-zakazka');
+    request.log.info({
+      pletarka: p.id, shop: request.eshop.slug, zachovanZaznam: vysledek.zachovanZaznam, priloh: vysledek.priloh,
+    }, 'Pletařka odvolala souhlas v e-shopu');
+    return reply.send({ ok: true });
+  });
+
   // ── Objednávky: změny ────────────────────────────────────────
 
   fastify.patch('/api/eshop/orders/:id/payment-method', SKRYTO, async (request, reply) => {
@@ -817,6 +886,3 @@ export default async function eshopApiRoutes(fastify) {
     }
   });
 }
-
-/** Registrace narazila na existující účet v tomtéž e-shopu – jen pro rollback transakce. */
-class UzRegistrovan extends Error {}

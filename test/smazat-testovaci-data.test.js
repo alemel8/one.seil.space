@@ -8,7 +8,8 @@
 //
 // Objednávka patří kontaktu i bez vazby crm_contact_id (zápis do CRM při
 // objednávce selhal) – podle e-mailu. A kontakt s vazbou na jiný e-shop se
-// nemaže: kaskáda by smazala i tu vazbu.
+// nemaže: kaskáda by smazala i tu vazbu. Pletařka (profil i záznam po
+// odvolání, migrace 065) zůstává i s účtem: kaskáda by vzala i profil.
 //
 // Potřebuje databázi, běžící server ne. Skript se spouští jako samostatný
 // proces s DATABASE_URL testovací databáze. Na Toneráček sahá jen přes
@@ -136,6 +137,18 @@ before(async () => {
   await ucetEshopu(tretiHost, D, true);
   await ucetEshopu(tretiHost, treti.id, false);
 
+  // Pletařka Dílny bez objednávek a vyřazená pletařka (záznam po odvolání)
+  // s testovací objednávkou: úklid jim nezruší účet ani profil.
+  const pletarka = await kontakt('pletarka', { source: d.name });
+  await ucetEshopu(pletarka, D, true);
+  await sql`INSERT INTO pletarky (id, contact_id, shop_id, smazat_po, zdroj)
+            VALUES (${`TEST-UKL-P-${r}`}, ${pletarka}, ${D}, '2028-12-07', 'obsluha')`;
+  const vyrazena = await kontakt('vyrazena', { source: d.name });
+  await ucetEshopu(vyrazena, D, true);
+  await objednavka('vyrazena', D, vyrazena, `75${n}`);
+  await sql`INSERT INTO pletarky (id, contact_id, shop_id, stav, smazat_po, zdroj, profil_smazan_at)
+            VALUES (${`TEST-UKL-V-${r}`}, ${vyrazena}, ${D}, 'nespolupracuje', '2028-12-07', 'formular-novy', NOW())`;
+
   // Zákazník Toneráčku: testovací objednávka s vazbou, skutečná bez vazby.
   const y = await kontakt('y', { registrovany: true, source: 'Toneráček.cz' });
   await objednavka('y-test', T, y, `87${n}`, mail('y'));
@@ -168,6 +181,9 @@ describe('úklid jiného e-shopu než Toneráčku', () => {
     assert.match(vysledek.stdout, new RegExp(`odpojit .*ukl-oba-${r}@`));
     assert.match(vysledek.stdout, new RegExp(`odpojit .*ukl-nepropojeny-${r}@.*objednávka v jiném e-shopu`));
     assert.match(vysledek.stdout, new RegExp(`odpojit .*ukl-treti-host-${r}@.*host v jiném e-shopu`));
+    assert.match(vysledek.stdout, new RegExp(`ponechat .*ukl-pletarka-${r}@.*profil pletařky`));
+    assert.match(vysledek.stdout, new RegExp(`ponechat .*ukl-vyrazena-${r}@.*profil pletařky`));
+    assert.match(vysledek.stdout, /z toho pletařky \(profil nebo záznam po odvolání\): 2/);
     assert.doesNotMatch(vysledek.stdout, new RegExp(`ukl-t-bez-obj-${r}@`), 'zákazník Toneráčku do výpisu nepatří');
     assert.doesNotMatch(vysledek.stdout, new RegExp(`ukl-t-s-obj-${r}@`));
     assert.ok(await existuje('crm_contacts', ctx.kontakty['d-host']));
@@ -211,6 +227,15 @@ describe('úklid jiného e-shopu než Toneráčku', () => {
     // Vazba na třetí e-shop: kontakt zůstává i s ní, jen účet Dílny je pryč.
     assert.ok(await existuje('crm_contacts', ctx.kontakty['treti-host']));
     assert.deepEqual(await ucty(ctx.kontakty['treti-host']), [{ shop_id: ctx.treti.id, is_registered: false }]);
+
+    // Pletařky: kontakt, účet Dílny i profil (záznam po odvolání) zůstávají.
+    for (const klic of ['pletarka', 'vyrazena']) {
+      assert.ok(await existuje('crm_contacts', ctx.kontakty[klic]), `kontakt ${klic} zůstává`);
+      assert.deepEqual(await ucty(ctx.kontakty[klic]), [{ shop_id: ctx.dilna.id, is_registered: true }], `účet ${klic} zůstává`);
+    }
+    assert.ok(await existuje('pletarky', `TEST-UKL-P-${r}`));
+    assert.ok(await existuje('pletarky', `TEST-UKL-V-${r}`), 'záznam vyřazené pletařky zůstává');
+    assert.equal(await existuje('shop_orders', ctx.objednavky.vyrazena), false, 'testovací objednávka pletařky se smaže');
   });
 });
 

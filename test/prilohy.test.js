@@ -20,7 +20,7 @@ const SECRET = process.env.SESSION_SECRET || 'one-seil-space-secret-change-in-pr
 let sql;
 // Úklid musí být adresný: testy běží souběžně a mazání „všeho, co začíná
 // na test" by odhlásilo jiný test uprostřed běhu.
-const uklid = { users: [], soubory: [], sids: [], tasks: [] };
+const uklid = { users: [], soubory: [], sids: [], tasks: [], shops: [], kontakty: [] };
 const ctx = {};   // { spravce, vlastnik, cizi } → { id, cookie }
 
 function prihlas(userId) {
@@ -95,12 +95,41 @@ before(async () => {
     RETURNING id
   `;
   ctx.ukolId = pu.id;
+
+  // Ukázka práce pletařky (migrace 065): účet e-shopu, profil a příloha.
+  // Správce, kterému někdo vzal Pletařky, ji neotevře.
+  ctx.spravceBezPletarek = await zalozUzivatele(`test-admin-nopl-${r}@example.invalid`, true);
+  await sql`INSERT INTO user_access (user_id, access_key, allowed) VALUES (${ctx.spravceBezPletarek.id}, 'crm.pletarky', FALSE)`;
+  ctx.sPravemPletarek = await zalozUzivatele(`test-pletarky-${r}@example.invalid`, false);
+  await sql`INSERT INTO user_access (user_id, access_key, allowed) VALUES (${ctx.sPravemPletarek.id}, 'crm.pletarky', TRUE)`;
+  const [shop] = await sql`
+    INSERT INTO shops (slug, name, url, active) VALUES (${`test-prilohy-${r}`}, ${`Test přílohy ${r}`}, '', FALSE)
+    RETURNING id`;
+  uklid.shops.push(shop.id);
+  const kontakt = `test_pletarka_${r}`;
+  uklid.kontakty.push(kontakt);
+  await sql`INSERT INTO crm_contacts (id, first_name, email) VALUES (${kontakt}, 'Testovací Pletařka', ${`pletarka-${r}@pletarky-test.cz`})`;
+  await sql`INSERT INTO crm_contact_shops (contact_id, shop_id, is_registered) VALUES (${kontakt}, ${shop.id}, TRUE)`;
+  await sql`
+    INSERT INTO pletarky (id, contact_id, shop_id, smazat_po, zdroj)
+    VALUES (${kontakt}, ${kontakt}, ${shop.id}, DATE '2028-12-07', 'obsluha')`;
+  const nazevP = `pletarka-test${r}.png`;
+  await writeFile(path.join(MEDIA_DIR, nazevP), 'UKAZKA PRACE');
+  uklid.soubory.push(nazevP);
+  const [pp] = await sql`
+    INSERT INTO attachments (path, original_name, mime, size, category, pletarka_id)
+    VALUES (${nazevP}, 'svetr.png', 'image/png', 12, 'ukazka', ${kontakt})
+    RETURNING id`;
+  ctx.ukazkaId = pp.id;
 });
 
 after(async () => {
   if (!sql) return;
   if (uklid.sids.length)  await sql`DELETE FROM session WHERE sid = ANY(${uklid.sids})`;
   if (uklid.tasks.length) await sql`DELETE FROM tasks WHERE id = ANY(${uklid.tasks})`;
+  // Účet e-shopu, profil pletařky i řádek ukázky padají kaskádou s e-shopem.
+  if (uklid.shops.length) await sql`DELETE FROM shops WHERE id = ANY(${uklid.shops})`;
+  if (uklid.kontakty.length) await sql`DELETE FROM crm_contacts WHERE id = ANY(${uklid.kontakty})`;
   if (uklid.users.length) {
     // attachments a hr_payroll_runs padají kaskádou přes vlastníka
     await sql`DELETE FROM hr_payroll_runs WHERE user_id = ANY(${uklid.users})`;
@@ -155,6 +184,18 @@ describe('přístup k přílohám', () => {
     // XML se nabídne ke stažení, ne k zobrazení v prohlížeči
     assert.match(res.headers.get('content-disposition'), /^attachment/);
     assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+  });
+
+  test('ukázka práce pletařky jen s právem Pletařky, bez něj ani pro správce', async () => {
+    const bez = await get(`/doklady/priloha/${ctx.ukazkaId}`, ctx.spravceBezPletarek.cookie);
+    assert.equal(bez.status, 403);
+    assert.ok(!(await bez.text()).includes('UKAZKA'), 'obsah se nesmí prozradit');
+
+    const sPravem = await get(`/doklady/priloha/${ctx.ukazkaId}`, ctx.sPravemPletarek.cookie);
+    assert.equal(sPravem.status, 200);
+    assert.equal(await sPravem.text(), 'UKAZKA PRACE');
+    // Bez uloženého řádku platí výchozí „vidí“ jako u Kontaktů.
+    assert.equal((await get(`/doklady/priloha/${ctx.ukazkaId}`, ctx.spravce.cookie)).status, 200);
   });
 
   test('diakritika v názvu souboru neshodí odpověď', async () => {

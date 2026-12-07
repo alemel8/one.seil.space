@@ -135,10 +135,13 @@ Do migrace 022 uměl systém právě **jednu** přílohu na doklad (sloupce
 `attachment_path`/`_mime`/`_size` přímo na tabulce). Mzdový balíček od účetní
 jich má 4 až 17, proto vlastní tabulka.
 
-Vlastník se drží **výlučným obloukem**: vyplněný je právě jeden z šesti FK
+Vlastník se drží **výlučným obloukem**: vyplněný je právě jeden ze sedmi FK
 sloupců (`work_report_id`, `payroll_run_id`, `payroll_item_id`, `document_id`,
-`task_id`, `poptavka_id` od migrace 058), což hlídá CHECK. Proti dvojici (typ, id) to má skutečné cizí klíče
+`task_id`, `poptavka_id` od migrace 058, `pletarka_id` od migrace 065), což hlídá CHECK. Proti dvojici (typ, id) to má skutečné cizí klíče
 a kaskádu – smazaný mzdový list po sobě nenechá osiřelé soubory.
+Ukázky práce pletařky (`pletarka_id`, kategorie `ukazka`) stáhne přes
+`/doklady/priloha/:id` jen uživatel s právem `crm.pletarky`, i správce
+(`src/routes/documents.js`).
 
 Účtenky a faktury se sem **nepřevádějí** – fungují a mají vlastní UI.
 
@@ -498,6 +501,39 @@ hosta z objednávky (`is_registered = FALSE`). Primární klíč
 | `first_name`, `last_name`, `phone`, `company_name`, `address`, `city`, `zip` | TEXT | Profil v e-shopu; `NULL` = převzít z `crm_contacts` |
 | `external_id` | TEXT | Nepoužívá se |
 | `modified_at` | TIMESTAMPTZ | |
+
+Smazání řádku vezme kaskádou i profil pletařky v tomhle e-shopu (`pletarky`).
+
+### `pletarky`
+Profil pletařky Dílny k registrovanému účtu e-shopu (migrace 065, CRM →
+Pletařky, `src/pletarky.js`), 1:1 k `crm_contact_shops`. Do `crm_contacts` se
+kvůli pletařkám nic nepíše. Zakládá ho registrace z e-shopu
+(`POST /api/eshop/pletarky`), obsluha a import z Airtable.
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `id` | TEXT PK | `generateId()` |
+| `contact_id`, `shop_id` | TEXT, INT | UNIQUE; cizí klíč na `crm_contact_shops (contact_id, shop_id)` (CASCADE) |
+| `stav` | TEXT | `spolupracuje` (výchozí, registrovaná pletařka spolupracuje hned) / `nespolupracuje` (bez slevy a poptávek, účet zůstává) |
+| `email_overen_at` | TIMESTAMPTZ | Potvrzení adresy: hlásí e-shop (`/overeno`), ručně obsluha; vypnout nejde |
+| `dovednosti` | TEXT[] | Kódy číselníku `DOVEDNOSTI` (kopie e-shopu) |
+| `kapacita` | TEXT | Kód `1`, `2-3`, `4+` (`KAPACITY`) |
+| `region`, `zkusenost`, `o_sobe`, `ico`, `firma_ares`, `vydejni_misto_id`, `vydejni_misto` | TEXT | Profil z formuláře e-shopu, `''` = nevyplněno |
+| `souhlas_text`, `souhlas_at` | TEXT, TIMESTAMPTZ | Jak a kdy pletařka dala souhlas |
+| `registrovana_at` | TIMESTAMPTZ | Registrace profilu |
+| `smazat_po` | DATE | Lhůta uchování: registrace + 2 roky, aktivitou se neposouvá |
+| `profil_smazan_at` | TIMESTAMPTZ | Záznam vyřazené pletařky po odvolání souhlasu: zůstane jen stav a lhůta, bez osobních údajů profilu; nová registrace účtu skončí `409 uz-pletarka` |
+| `poznamka_obsluhy` | TEXT | Jen pro obsluhu, do e-shopu nikdy |
+| `pozvanka_odeslana_at` | TIMESTAMPTZ | Poslední pozvánka k nastavení hesla |
+| `zdroj` | TEXT | `formular-novy`, `formular-ucet`, `obsluha`, `import` |
+| `externi_id` | TEXT | Klíč odesílatele registrace (jeden vyplněný formulář), UNIQUE se `shop_id`; opakování vrátí tentýž profil |
+| `airtable_ids` | TEXT[] | Záznamy Airtable sloučené importem |
+| `novy_ucet` | BOOL | Registrace účet v e-shopu založila nebo povýšila z hosta; vrací se i při opakování |
+| `created_by`, `modified_by` | INT → users (SET NULL) | |
+| `created_at`, `modified_at` | TIMESTAMPTZ | |
+
+Ukázky práce jsou v `attachments` (`pletarka_id`, kategorie `ukazka`),
+jméno souboru má náhodnou část (`pletarka-<16 hex>`).
 
 ### `crm_contracts`
 Smlouvy firmy (migrace 014), od migrace 055 i u projektu s hlídáním termínů
