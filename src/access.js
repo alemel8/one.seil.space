@@ -87,6 +87,15 @@ export const ACCESS_SECTIONS = [
         ],
       },
       {
+        skupina: 'nabidky', label: 'Nabídky',
+        items: [
+          // Vyřizuje je ten, kdo vyřizuje poptávky: vidí nabídky poptávek ve svém rozsahu
+          // (Všechny systémy platí i tady), výchozí práva převzala z Přijatých poptávek
+          // (migrace 067). Finance ne, stejně jako poptávky.
+          { key: 'ucetnictvi.vydane-nabidky', label: 'Vydané nabídky', path: '/ucetnictvi/vydane-nabidky', finance: false },
+        ],
+      },
+      {
         skupina: 'objednavky', label: 'Objednávky',
         items: [
           { key: 'ucetnictvi.objednavky', label: 'Přijaté objednávky', path: '/ucetnictvi/objednavky', extraPaths: ['/ucetnictvi/migrace'], finance: true },

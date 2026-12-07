@@ -1,0 +1,91 @@
+<%#
+  Řádky nabídky: tabulka v režimu zobrazení a editor v režimu úprav (data-rezim
+  nejbližšího obalu, docs/moduly.md). Editor vykresluje server: stávající
+  řádky a tři prázdné; skript nic nepřidává, jen přepočítá součet při psaní,
+  takže kontrola při Uložit porovná formulář se stránkou ze serveru.
+
+    include('../../includes/radky-nabidky', { polozky, soucet, form: 'formNabidka' })
+
+  polozky   řádky { nazev, sku, pocet, cena_za_kus, poznamka }
+  soucet    součet v celých korunách s DPH
+  form      id formuláře editoru; bez něj jen tabulka ke čtení (detail poptávky)
+  prazdne   text, když řádky nejsou (výchozí „Bez řádků.“)
+%>
+<%
+  const kcR = n => Number(n || 0).toLocaleString('cs-CZ') + ' Kč';
+  const formR = locals.form || null;
+  const radkyFormulare = formR
+    ? [...polozky, ...Array.from({ length: 3 }, () => ({ nazev: '', sku: '', pocet: 1, cena_za_kus: '', poznamka: '' }))]
+    : [];
+%>
+<div class="radky-nabidky" data-radky-nabidky>
+  <div class="<%= formR ? 'jen-zobrazeni' : '' %>">
+    <% if (!polozky.length) { %>
+      <div class="sekundarni" style="font-size:13.5px;"><%= locals.prazdne || 'Bez řádků.' %></div>
+    <% } else { %>
+    <div class="table-wrapper">
+      <table class="data-table pop-prehled" style="min-width:0;">
+        <thead><tr><th>Položka</th><th class="num">Počet</th><th class="num">Cena za kus</th><th class="num">Celkem</th></tr></thead>
+        <tbody>
+          <% polozky.forEach(function (r) { %>
+          <tr>
+            <td>
+              <%= r.nazev %><% if (r.sku) { %> <span class="mono sekundarni" style="font-size:12px;"><%= r.sku %></span><% } %>
+              <% if (r.poznamka) { %><div class="sekundarni" style="font-size:12.5px;"><%= r.poznamka %></div><% } %>
+            </td>
+            <td class="num"><%= Number(r.pocet).toLocaleString('cs-CZ') %></td>
+            <td class="num"><%= kcR(r.cena_za_kus) %></td>
+            <td class="num"><%= kcR(r.pocet * r.cena_za_kus) %></td>
+          </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+    <div class="pop-soucet">Celkem s DPH <strong><%= kcR(soucet) %></strong></div>
+    <% } %>
+  </div>
+
+  <% if (formR) { %>
+  <div class="jen-upravy">
+    <div class="table-wrapper">
+      <table class="data-table pop-radky" style="min-width:0;">
+        <thead><tr><th>Položka</th><th>SKU</th><th class="num">Počet</th><th class="num">Cena za kus s DPH</th><th>Poznámka</th></tr></thead>
+        <tbody>
+          <% radkyFormulare.forEach(function (r, i) { %>
+          <tr>
+            <td><input type="text" class="form-control" form="<%= formR %>" name="polozka_<%= i %>_nazev" value="<%= r.nazev %>" maxlength="300" aria-label="Řádek <%= i + 1 %>: položka"></td>
+            <td><input type="text" class="form-control pop-sku" form="<%= formR %>" name="polozka_<%= i %>_sku" value="<%= r.sku %>" maxlength="100" aria-label="Řádek <%= i + 1 %>: SKU"></td>
+            <td><input type="number" class="form-control pop-cislo" form="<%= formR %>" name="polozka_<%= i %>_pocet" value="<%= r.pocet %>" min="1" max="100000" step="1" aria-label="Řádek <%= i + 1 %>: počet" data-pocet></td>
+            <td><input type="number" class="form-control pop-cislo" form="<%= formR %>" name="polozka_<%= i %>_cena" value="<%= r.cena_za_kus %>" min="-10000000" max="10000000" step="1" aria-label="Řádek <%= i + 1 %>: cena za kus s DPH" data-cena></td>
+            <td><input type="text" class="form-control" form="<%= formR %>" name="polozka_<%= i %>_poznamka" value="<%= r.poznamka %>" maxlength="500" aria-label="Řádek <%= i + 1 %>: poznámka"></td>
+          </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+    <div class="pop-soucet">Celkem s DPH <strong data-soucet><%= kcR(soucet) %></strong></div>
+    <small class="form-hint">Ceny s DPH v celých korunách. Dopravu zapište jako řádek se SKU DOPRAVA, slevu zápornou cenou. Řádek smažete tak, že vymažete jeho název. Víc řádků přibude po uložení.</small>
+  </div>
+  <script>
+  // Součet řádků při psaní. Jen přepočet: řádky ani pole skript nepřidává.
+  (() => {
+    const obal = document.currentScript.closest('[data-radky-nabidky]');
+    const vystup = obal && obal.querySelector('[data-soucet]');
+    if (!vystup) return;
+    const cislo = (el) => { const n = Number(String(el.value).replace(/\s/g, '')); return Number.isFinite(n) ? n : 0; };
+    const prepocitej = () => {
+      let soucet = 0;
+      obal.querySelectorAll('.pop-radky tbody tr').forEach((tr) => {
+        if (!tr.querySelector('input[name$="_nazev"]').value.trim()) return;
+        const pocet = tr.querySelector('[data-pocet]').value === '' ? 1 : cislo(tr.querySelector('[data-pocet]'));
+        soucet += pocet * cislo(tr.querySelector('[data-cena]'));
+      });
+      vystup.textContent = soucet.toLocaleString('cs-CZ') + ' Kč';
+    };
+    obal.addEventListener('input', prepocitej);
+    const formular = document.getElementById('<%= formR %>');
+    if (formular) formular.addEventListener('reset', () => setTimeout(prepocitej));
+  })();
+  </script>
+  <% } %>
+</div>

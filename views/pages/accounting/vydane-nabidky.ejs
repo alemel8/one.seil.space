@@ -1,0 +1,125 @@
+<%
+  const CESTA = '/ucetnictvi/vydane-nabidky';
+  const tvar = (n, jedna, dve, pet) => n === 1 ? jedna : n >= 2 && n <= 4 ? dve : pet;
+  const kc = n => Number(n || 0).toLocaleString('cs-CZ') + ' Kč';
+  const maFiltr = Boolean(filtry.q);
+  const vychoziZalozka = ZALOZKY_NABIDEK[0][0];
+
+  // Odkazy drží e-shop, hledání a vlastní velikost stránky; záložka a stránka
+  // se mění. Prázdné parametry do adresy nejdou.
+  const zaklad = {
+    eshop: shop ? shop.slug : '', q: filtry.q,
+    tab: tab === vychoziZalozka ? '' : tab, velikost: strany.vlastniVelikost ? String(strany.naStranku) : '',
+  };
+  const odkaz = (zmeny = {}) => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries({ ...zaklad, ...zmeny })) if (v) p.set(k, v);
+    const s = p.toString();
+    return CESTA + (s ? '?' + s : '');
+  };
+
+  const zalozky = ZALOZKY_NABIDEK.map(([klic, popisek]) => ({ klic, popisek, pocet: pocty[klic] }));
+
+  // Dlaždice: počet nabídek a kolik z nich je otevřených (rozpracované a odeslané v platnosti).
+  const hodnotaDlazdice = (x = { celkem: 0, otevrene: 0 }) => ({
+    text: x.celkem.toLocaleString('cs-CZ'), cislo: x.celkem, jednotka: tvar(x.celkem, 'nabídka', 'nabídky', 'nabídek'),
+  });
+  const popisDlazdice = (x = { celkem: 0, otevrene: 0 }) => [x.otevrene
+    ? { text: x.otevrene.toLocaleString('cs-CZ') + ' ' + tvar(x.otevrene, 'otevřená', 'otevřené', 'otevřených'), ton: 'varovani' }
+    : { text: 'žádná otevřená' }];
+  const dlazdice = [
+    { href: odkaz({ eshop: '', q: '', velikost: '' }), aktivni: !shop, eshop: null,
+      nazev: 'Celkový přehled', hodnota: hodnotaDlazdice(souhrny.celkem), popis: popisDlazdice(souhrny.celkem) },
+    ...eshopy.map(e => ({
+      href: odkaz({ eshop: e.slug, q: '', velikost: '' }),
+      aktivni: Boolean(shop && e.id === shop.id), eshop: e, nazev: e.name,
+      hodnota: hodnotaDlazdice(souhrny[e.id]), popis: popisDlazdice(souhrny[e.id]),
+    })),
+  ];
+
+  // Kdo nevidí všechny systémy, má seznam zúžený rozsahem poptávek (rozsahNabidek, src/nabidky.js).
+  const omezeny = !vseVidi;
+  const ROZSAH = 'Vidíte nabídky k poptávkám systémů, ke kterým jste přiřazení, a k poptávkám, které vyřizujete.';
+  const popisZalozky = ZALOZKY_NABIDEK.find(z => z[0] === tab)[1];
+%>
+
+<div class="page-header">
+  <div class="page-header-left">
+    <h1><%= shop ? 'Vydané nabídky ' + shop.name : 'Vydané nabídky' %></h1>
+    <p><%= total.toLocaleString('cs-CZ') %> <%= tvar(total, 'nabídka', 'nabídky', 'nabídek') %><%= maFiltr ? (total >= 2 && total <= 4 ? ' odpovídají hledání' : ' odpovídá hledání') : '' %> na záložce <%= popisZalozky %></p>
+    <% if (omezeny) { %><p data-rozsah><%= ROZSAH %></p><% } %>
+  </div>
+</div>
+
+<% if (eshopy.length) { %>
+<%- include('../../includes/eshop-dlazdice', { nazev: 'E-shop', polozky: dlazdice }) %>
+<% } %>
+
+<%- include('../../includes/zalozky', { nazev: 'Vydané nabídky podle stavu', zalozky, tab, adresa: k => odkaz({ tab: k === vychoziZalozka ? '' : k }) }) %>
+
+<form method="get" action="<%= CESTA %>" class="filtr-lista">
+  <% if (shop) { %><input type="hidden" name="eshop" value="<%= shop.slug %>"><% } %>
+  <% if (tab !== vychoziZalozka) { %><input type="hidden" name="tab" value="<%= tab %>"><% } %>
+  <% if (strany.vlastniVelikost) { %><input type="hidden" name="velikost" value="<%= strany.naStranku %>"><% } %>
+  <input type="text" name="q" value="<%= filtry.q %>" placeholder="Hledat číslo nabídky či poptávky, jméno, e-mail, telefon…" class="form-control" aria-label="Hledat číslo nabídky nebo poptávky, jméno, e-mail, telefon, firmu nebo název">
+  <button type="submit" class="btn btn-outline">Hledat</button>
+  <% if (maFiltr) { %>
+    <a href="<%= odkaz({ q: '' }) %>" class="btn btn-ghost">Zrušit hledání</a>
+  <% } %>
+</form>
+
+<div class="table-wrapper">
+  <table class="data-table" style="min-width:0;">
+    <thead>
+      <tr>
+        <th class="sloupec-logo"><span class="sr-only">E-shop</span></th>
+        <th>Číslo</th>
+        <th class="hide-mobile">Vytvořeno</th>
+        <th>Název</th>
+        <th class="hide-mobile">Zákazník</th>
+        <th class="hide-mobile">Poptávka</th>
+        <th class="num">Součet</th>
+        <th class="hide-mobile">Platí do</th>
+        <th class="mobil">Stav</th>
+      </tr>
+    </thead>
+    <tbody>
+      <% if (!nabidky.length) { %>
+        <tr><td colspan="9">
+          <div class="prazdno">
+            <% if (maFiltr) { %>
+              <strong>Hledání neodpovídá žádná nabídka</strong>
+              <a href="<%= odkaz({ q: '' }) %>" class="btn btn-outline btn-sm">Zrušit hledání</a>
+            <% } else if (tab === 'otevrene') { %>
+              <strong>Žádné otevřené nabídky</strong>
+              Nabídku vytvoříte na detailu přijaté poptávky tlačítkem Vytvořit nabídku.
+            <% } else if (tab === 'po-platnosti') { %>
+              <strong>Žádná nabídka po platnosti</strong>
+              Sem přijde odeslaná nabídka, které uplynulo datum Platí do a zákazník se zatím nerozhodl.
+            <% } else { %>
+              <strong>Tady zatím nic není</strong>
+              <% if (omezeny) { %><%= ROZSAH %><% } %>
+            <% } %>
+          </div>
+        </td></tr>
+      <% } %>
+      <% nabidky.forEach(function (n, i) {
+           const e = eshopPodleId[n.shop_id] || SEIL;
+           const kdo = n.jmeno || n.firma || n.email;
+           const stav = zobrazenyStav(n, dnes); %>
+      <tr data-href="<%= CESTA %>/<%= n.id %>" class="radek-eshopu" style="--i:<%= i %>;--eshop-barva:<%= e.barva %>;">
+        <td class="sloupec-logo"><%- include('../../includes/eshop-logo', { eshop: e, velikost: 'sm' }) %></td>
+        <td class="mono"><a href="<%= CESTA %>/<%= n.id %>" class="radek-odkaz"><%= n.cislo %></a></td>
+        <td class="mono sekundarni hide-mobile"><%= ceskeDatum(prazskeDatum(n.created_at)) %></td>
+        <td><span class="radek-text" title="<%= n.nazev %>"><%= n.nazev || '–' %></span></td>
+        <td class="sekundarni hide-mobile"><span class="radek-text" title="<%= kdo %>"><%= kdo || '–' %><% if (n.jmeno && n.firma) { %> · <%= n.firma %><% } %></span></td>
+        <td class="mono sekundarni hide-mobile"><%= n.poptavka_cislo %></td>
+        <td class="num mono"><%= kc(n.soucet) %></td>
+        <td class="mono sekundarni hide-mobile"><%= n.plati_do ? ceskeDatum(n.plati_do) : '–' %></td>
+        <td class="mobil"><span class="badge badge-<%= tonStavu(stav, 'nabidka') %>"><%= popisStavuNabidky(stav) %></span></td>
+      </tr>
+      <% }) %>
+    </tbody>
+  </table>
+</div>
+<%- include('../../includes/strankovani', { strany }) %>

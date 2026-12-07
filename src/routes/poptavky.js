@@ -1,6 +1,7 @@
 // Přijaté poptávky (Účetnictví → Poptávky → Přijaté poptávky): seznam, ruční
-// založení, detail s úpravami, řádky nabídky a jejich odeslání e-mailem, převod
-// na objednávku e-shopu, přílohy, vazba na kontakt v CRM a smazání.
+// založení, detail s úpravami, přílohy, vazba na kontakt v CRM, založení
+// vydané nabídky a smazání. Nabídky (řádky, odeslání, schválení zákazníkem
+// a objednávka) mají vlastní sekci, src/routes/vydane-nabidky.js.
 //
 // Jádro (stavy, založení, dotazy seznamu a detailu) je v src/poptavky.js:
 // sdílí ho API e-shopů, veřejný formulář statických stránek i import
@@ -11,7 +12,7 @@
 // uživatele (rozsahPoptavek v src/poptavky.js) a každá routa s :id přes
 // preHandler níž, poptávku mimo rozsah ohlásí jako nenalezenou. Navíc:
 // hledání kontaktu v CRM (jména a e-maily kontaktů ukáže jen tomu, kdo smí
-// do CRM) a převod na objednávku (jen s právem k Přijatým objednávkám).
+// do CRM) a založení nabídky (jen s právem Vydané nabídky).
 
 import { randomBytes } from 'node:crypto';
 import { getDb } from '../db.js';
@@ -24,16 +25,15 @@ import { sVzhledem } from '../eshop-vzhled.js';
 import { escapujLike } from '../hledani.js';
 import {
   STAVY_POPTAVEK, ZALOZKY_POPTAVEK, ZDROJE_POPTAVEK, KANALY, KATEGORIE_PRILOH_POPTAVKY, LIMITY,
-  stavyProEshop, jeStav, popisStavu, normalizujPoptavku, zalozPoptavku, zapisRadky, zapisUdalost, pushNovaPoptavka,
+  stavyProEshop, jeStav, popisStavu, normalizujPoptavku, zalozPoptavku, zapisUdalost, pushNovaPoptavka,
   poctyZalozek, poptavkyPrehled, souhrnyEshopu, poptavkaDetail, soucetRadku, kontaktPodleEmailu,
   radek, typSouboru,
   vidiVsechnyPoptavky, rozsahPoptavek, poptavkaViditelna, lideProPoptavky, jmenoVyrizujiciho,
 } from '../poptavky.js';
-import { PREKAZKY_NABIDKY, nahledNabidky, odeslatNabidku, odesilatelNabidky, prekazkaNabidky } from '../poptavky-nabidka.js';
 import {
-  PLATBY_OBJEDNAVKY, PREKAZKY_OBJEDNAVKY, objednavkaZPoptavky, prekazkaObjednavky, udajeObjednavkyZFormulare,
-  vychoziUdajeObjednavky,
-} from '../poptavky-objednavka.js';
+  CESTA_NABIDEK, PREKAZKY_ZALOZENI, maNabidkuPostaru, nabidkyPoptavky, popisStavuNabidky, prekazkaZalozeni,
+  smiNabidky, zalozNabidku, zobrazenyStav,
+} from '../nabidky.js';
 
 export const CESTA = '/ucetnictvi/poptavky';
 
@@ -60,48 +60,32 @@ const CHYBY = {
   eshopCizi: 'Poptávku jde dát jen do systému, ke kterému jste přiřazení, nebo do SEIL bez e-shopu.',
   stav: 'Neznámý stav poptávky.',
   vyrizuje: 'Vybraný člověk poptávky vyřizovat nemůže: není aktivní nebo nemá přístup k Přijatým poptávkám.',
-  polozky: 'Řádek nabídky musí mít počet 1 až 100 000 a cenu v celých korunách (nejvýš 10 000 000).',
-  polozek: 'Nabídka může mít nejvýš 200 řádků.',
-  soucet: 'Součet nabídky nesmí být záporný.',
-  nabidkaZamcena: 'Z nabídky už vznikla objednávka. Změny dělejte v objednávce.',
-  nabidkaEmail: PREKAZKY_NABIDKY.email,
-  nabidkaRadky: PREKAZKY_NABIDKY.radky,
-  nabidkaBrzy: 'Nabídka odešla před chvílí. Jestli ji chcete poslat znovu, zkuste to za minutu.',
-  nabidkaOdeslani: 'Nabídka neodešla, důvod je v historii poptávky. Zkuste to znovu, nebo zákazníkovi napište sami.',
+  eshopNabidka: 'E-shop poptávky jde změnit jen bez odeslané nebo schválené nabídky: zákazník dostal nabídku za dosavadní e-shop.',
   soubor: 'Vyberte aspoň jeden soubor.',
   kontaktCrm: 'Vybraný kontakt v CRM už neexistuje.',
-  // Převod na objednávku: kódy z udajeObjednavkyZFormulare() a překážky (src/poptavky-objednavka.js).
-  ...Object.fromEntries(Object.entries({
-    jmeno: 'Vyplňte jméno i příjmení zákazníka, Zásilkovna bez nich balík nepřijme.',
-    email: 'Vyplňte platný e-mail zákazníka: přijde na něj zálohová faktura a e-shop podle něj podá balík.',
-    ico: 'IČO neprošlo kontrolou (osm číslic s kontrolní číslicí).',
-    misto: 'Vyplňte výdejní místo Zásilkovny: číslo (ID) i název. Na detailu objednávky se už doplnit nedá.',
-    platba: 'Vyberte platbu převodem, nebo dobírkou.',
-    dlouhe: 'Některý údaj objednávky je příliš dlouhý.',
-    ...PREKAZKY_OBJEDNAVKY,
-  }).map(([kod, text]) => [`objednavka-${kod}`, text])),
+  // Stará karta Nabídka a Objednávka (formulář otevřený přes nasazení): nic se nezapsalo.
+  presunuto: 'Nabídky se teď dělají ve Vydaných nabídkách. Nic se neuložilo: vytvořte nabídku tlačítkem v kartě Navázané doklady.',
+  // Založení nabídky: překážky z src/nabidky.js.
+  ...Object.fromEntries(Object.entries(PREKAZKY_ZALOZENI).map(([kod, text]) => [`nabidka-${kod}`, text])),
 };
 
 /**
- * Hláška, ke které stránka skočí na kartu (#nabidka, #objednavka), se ukáže
- * v té kartě, ne nahoře: nahoře by ji po skoku nikdo neviděl.
+ * Hláška, ke které stránka skočí na kartu Navázané doklady, se ukáže v té
+ * kartě, ne nahoře: nahoře by ji po skoku nikdo neviděl.
  */
 function kartaHlasky(query) {
   const kod = parametr(query.error) || parametr(query.saved);
-  if (kod.startsWith('objednavka-')) return 'objednavka';
-  if (['nabidkaEmail', 'nabidkaRadky', 'nabidkaBrzy', 'nabidkaOdeslani', 'odeslano'].includes(kod)) return 'nabidka';
+  if (kod.startsWith('nabidka-') || kod === 'presunuto') return 'navazane';
   return null;
 }
 
 // Pořadí, ve kterém se chyby z normalizujPoptavku() hlásí (ukáže se jedna).
-const PORADI_CHYB = ['jmeno', 'kontakt', 'email', 'ico', 'dlouhe', 'polozky'];
+const PORADI_CHYB = ['jmeno', 'kontakt', 'email', 'ico', 'dlouhe'];
 
 const ULOZENO = {
   __proto__: null,
   1: 'Uloženo',
   zalozeno: 'Poptávka založena',
-  nabidka: 'Nabídka uložena',
-  odeslano: 'Nabídka odeslána zákazníkovi',
   prilohy: 'Přílohy nahrány',
   priloha: 'Příloha smazána',
   kontakt: 'Kontakt v CRM změněn',
@@ -110,18 +94,31 @@ const ULOZENO = {
 const PROC_NELZE_SMAZAT = {
   __proto__: null,
   objednavka: 'Z poptávky vznikla objednávka a poptávka se teď řídí jí. Smazat nejde.',
+  nabidkaSchvalena: 'Zákazník schválil nabídku k této poptávce a poptávka se teď řídí jí. Smazat nejde.',
+  nabidkaOdeslana: 'Poptávka má odeslanou nabídku. Nejdřív ji uzavřete: zrušte ji, nebo zapište, že ji zákazník odmítl.',
 };
+
+/**
+ * Proč poptávku nejde smazat (kód z PROC_NELZE_SMAZAT), nebo null. Schválená
+ * nabídka bez e-shopu je jediný záznam dohodnuté ceny pro ruční fakturu,
+ * kaskáda by ji smazala; odeslanou má zákazník v poště.
+ */
+export function prekazkaSmazani(p, nabidky = []) {
+  if (p.shop_order_id) return 'objednavka';
+  if (nabidky.some(n => n.stav === 'schvalena')) return 'nabidkaSchvalena';
+  if (nabidky.some(n => n.stav === 'odeslana')) return 'nabidkaOdeslana';
+  return null;
+}
+
+/** Poptávka se schválenou nabídkou se řídí jí jako objednávkou: bez lhůty mazání. */
+export function ridiSeNabidkou(p, nabidky = []) {
+  return Boolean(p.shop_order_id) || nabidky.some(n => n.stav === 'schvalena');
+}
 
 /** Kód první chyby z normalizujPoptavku(), nebo null. */
 function prvniChyba(chyby) {
   const kody = Object.values(chyby);
   return PORADI_CHYB.find(k => kody.includes(k)) ?? kody[0] ?? null;
-}
-
-/** Celé číslo z formuláře („1 234“ i „-50“), jinak null. */
-function celeCislo(hodnota) {
-  const s = parametr(hodnota).replace(/\s/g, '');
-  return /^-?\d{1,9}$/.test(s) ? Number(s) : null;
 }
 
 /** Víceřádkový text formuláře: \r\n → \n, bez trim() (Uložit beze změny ho nesmí přepsat). */
@@ -130,43 +127,14 @@ function viceradkovy(hodnota) {
 }
 
 /**
- * Řádky nabídky z formuláře. Pole mají jedinečná jména podle pořadí
- * (polozka_0_nazev, polozka_0_pocet, …), vykresluje je server. Řádek bez
- * názvu se neukládá – tím se i maže.
- */
-export function radkyNabidky(b) {
-  const indexy = [...new Set(Object.keys(b)
-    .map(k => /^polozka_(\d{1,4})_nazev$/.exec(k)?.[1])
-    .filter(Boolean).map(Number))].sort((x, y) => x - y);
-  const polozky = [];
-  for (const i of indexy) {
-    const nazev = radek(b[`polozka_${i}_nazev`]);
-    if (!nazev) continue;
-    const sku = radek(b[`polozka_${i}_sku`]);
-    const poznamka = radek(b[`polozka_${i}_poznamka`]);
-    const pocetText = parametr(b[`polozka_${i}_pocet`]);
-    const cenaText = parametr(b[`polozka_${i}_cena`]);
-    const pocet = pocetText === '' ? 1 : celeCislo(pocetText);
-    const cena = cenaText === '' ? 0 : celeCislo(cenaText);
-    if (pocet === null || pocet < 1 || pocet > LIMITY.pocet || cena === null || Math.abs(cena) > LIMITY.cena) {
-      return { chyba: 'polozky' };
-    }
-    if (nazev.length > LIMITY.polozkaNazev || sku.length > LIMITY.sku || poznamka.length > LIMITY.polozkaPoznamka) {
-      return { chyba: 'dlouhe' };
-    }
-    polozky.push({ sku, nazev, pocet, cenaZaKus: cena, poznamka });
-  }
-  if (polozky.length > LIMITY.polozek) return { chyba: 'polozek' };
-  if (soucetRadku(polozky) < 0) return { chyba: 'soucet' };
-  return { polozky };
-}
-
-/**
  * E-shop jde změnit jen u poptávky zapsané ručně nebo bez e-shopu a jen
- * dokud z ní nevznikla objednávka (ta patří e-shopu poptávky).
+ * dokud z ní nevznikla objednávka (ta patří e-shopu poptávky) a nemá
+ * odeslanou nebo schválenou nabídku (zákazník ji dostal za dosavadní e-shop).
+ * Rozpracované nabídky jdou s poptávkou, e-shop berou vždy z ní.
  */
-export function eshopLzeMenit(p) {
-  return !p.shop_order_id && (p.zdroj === 'rucne' || p.shop_id === null);
+export function eshopLzeMenit(p, nabidky = []) {
+  return !p.shop_order_id && (p.zdroj === 'rucne' || p.shop_id === null)
+    && !nabidky.some(n => n.stav === 'odeslana' || n.stav === 'schvalena');
 }
 
 export default async function poptavkyRoutes(fastify) {
@@ -388,18 +356,17 @@ export default async function poptavkyRoutes(fastify) {
 
     const smiCrm = request.user.can('crm.kontakty');
     const hledatKontakt = smiCrm ? parametr(request.query.hledatKontakt).slice(0, 100) : '';
-    const [lide, vsechny, nalezeneKontakty] = await Promise.all([
+    const [lide, vsechny, nalezeneKontakty, nabidky] = await Promise.all([
       lideKVyberu(p.vyrizuje),
       vsechnyEshopy(request.user),
       hledatKontakt.length >= 2 ? hledejKontakty(hledatKontakt) : [],
+      nabidkyPoptavky(sql, p.id),
     ]);
     const eshop = vsechny.find(e => e.id === p.shop_id) ?? null;
     // Výběr e-shopu: kam smí uživatel poptávku přesunout, a ten její.
     const eshopyKVyberu = eshopyUzivatele(request.user, vsechny);
     if (eshop && !eshopyKVyberu.includes(eshop)) eshopyKVyberu.push(eshop);
-    // Za koho nabídka odejde, ukazuje se u tlačítka (s objednávkou se už neposílá).
-    const odesilatel = p.shop_order_id ? null : await odesilatelNabidky(sql, p);
-    const smiObjednavku = request.user.can('ucetnictvi.objednavky');
+    const proc = prekazkaSmazani(p, nabidky);
 
     return reply.view('pages/accounting/poptavka.ejs', {
       pageTitle: `Poptávka ${p.cislo}`, currentPath: CESTA,
@@ -407,19 +374,20 @@ export default async function poptavkyRoutes(fastify) {
       eshop, vsechny: eshopyKVyberu, SEIL, lide, JAZYKY, KATEGORIE_PRILOH_POPTAVKY, ZDROJE_POPTAVEK, STAVY_POPISKY: STAVY_POPTAVEK,
       stavy: stavyProEshop({ vyrobni_kroky: p.vyrobni_kroky }),
       soucet: soucetRadku(data.polozky),
-      eshopLzeMenit: eshopLzeMenit(p),
+      eshopLzeMenit: eshopLzeMenit(p, nabidky),
       smiCrm, hledatKontakt, nalezeneKontakty,
-      nelzeSmazat: p.shop_order_id ? PROC_NELZE_SMAZAT.objednavka : null,
+      nelzeSmazat: proc ? PROC_NELZE_SMAZAT[proc] : null,
       chybaSmazani: PROC_NELZE_SMAZAT[request.query.smazatError] || null,
       ulozeno: ULOZENO[request.query.saved] || null,
       error: CHYBY[request.query.error] || null,
       rezimUprav: rezimUprav(request.query),
-      rezimNabidky: request.query.upravit === 'nabidka' && !p.shop_order_id,
-      odesilatel, prekazkaNabidky: prekazkaNabidky(p, data.polozky),
       kartaHlasky: kartaHlasky(request.query),
-      smiObjednavku, PREKAZKY_OBJEDNAVKY, PLATBY_OBJEDNAVKY,
-      prekazkaObjednavky: smiObjednavku ? await prekazkaObjednavky(p, data.polozky, eshop) : null,
-      objednavkaVychozi: vychoziUdajeObjednavky(p),
+      // Nabídky k poptávce (karta Navázané doklady) a nabídka odeslaná postaru.
+      nabidky, CESTA_NABIDEK, popisStavuNabidky, zobrazenyStav,
+      ridiSeNabidkou: ridiSeNabidkou(p, nabidky),
+      smiNabidky: smiNabidky(request.user),
+      prekazkaNabidky: prekazkaZalozeni(p), PREKAZKY_ZALOZENI,
+      nabidkaPostaru: maNabidkuPostaru(p, nabidky),
     }, { layout: 'layouts/base.ejs' });
   });
 
@@ -434,6 +402,7 @@ export default async function poptavkyRoutes(fastify) {
         FROM poptavky WHERE id = ${id}
     `;
     if (!puvodni) return reply.code(404).send('Poptávka nenalezena');
+    const nabidkyPred = await sql`SELECT stav FROM nabidky WHERE poptavka_id = ${id}`;
     const b = request.body || {};
     const chyba = (kod) => reply.redirect(adresa(id, `error=${kod}&upravit=1`));
 
@@ -452,7 +421,7 @@ export default async function poptavkyRoutes(fastify) {
     if (!jeStav(stav)) return chyba('stav');
 
     let shopId = puvodni.shop_id;
-    if (eshopLzeMenit(puvodni)) {
+    if (eshopLzeMenit(puvodni, nabidkyPred)) {
       // Kdo nevidí všechny systémy, přesune poptávku jen do svého systému (nebo do SEIL);
       // e-shop, ve kterém už je, smí nechat.
       const povolene = vidiVsechnyPoptavky(request.user) ? null
@@ -492,8 +461,9 @@ export default async function poptavkyRoutes(fastify) {
       vyrizuje, zhotovitel, poznamka_obsluhy: poznamka,
     };
     if (puvodni.zdroj === 'rucne') hodnoty.zprava = data.zprava;
-    // S objednávkou se lhůta řídí objednávkou a pole ve formuláři není.
-    if (!puvodni.shop_order_id) {
+    // S objednávkou (a se schválenou nabídkou) se lhůta řídí objednávkou
+    // a pole ve formuláři není.
+    if (!ridiSeNabidkou(puvodni, nabidkyPred)) {
       const zadano = parametr(b.smazat_po);
       if (!zadano) return chyba('smazatPo');
       const smazatPo = jenDatum(zadano);
@@ -517,21 +487,29 @@ export default async function poptavkyRoutes(fastify) {
     // proběhnout změna člověka systému (prevedPoptavkySystemu přepíše vyřizujícího
     // pod stejným zámkem) nebo převod na objednávku.
     const ZMIZELA = new Error('poptavka-zmizela');
+    const ESHOP_NABIDKA = new Error('eshop-nabidka');
     try {
       await sql.begin(async tx => {
         const [ted] = await tx`
           SELECT stav, vyrizuje, shop_id, shop_order_id FROM poptavky WHERE id = ${id} FOR UPDATE
         `;
         if (!ted) throw ZMIZELA;
+        // Nabídky čte až pod zámkem poptávky: zápisy nabídek ho berou první taky
+        // (zamkniNabidky v src/nabidky.js), takže se mezitím nezmění.
+        const nabidkyTed = await tx`SELECT stav FROM nabidky WHERE poptavka_id = ${id}`;
         const zapsat = { ...hodnoty };
         // Vyřizujícího zapíše jen ten, kdo ho ve formuláři změnil (chceZmenit výš),
         // a jen když se liší od uloženého; historie začíná u hodnoty, kterou přepíše.
         const meniVyrizujiciho = chceZmenit && vyrizuje !== ted.vyrizuje;
         if (!meniVyrizujiciho) delete zapsat.vyrizuje;
-        // Mezitím z ní vznikla objednávka: e-shop a lhůta se už řídí objednávkou.
-        if (ted.shop_order_id) {
+        // Mezitím z ní vznikla objednávka nebo nabídku schválil zákazník:
+        // e-shop a lhůta se už řídí objednávkou či nabídkou.
+        if (ridiSeNabidkou(ted, nabidkyTed)) {
           zapsat.shop_id = ted.shop_id;
           delete zapsat.smazat_po;
+        } else if (zapsat.shop_id !== ted.shop_id && nabidkyTed.some(n => n.stav === 'odeslana')) {
+          // Mezitím odešla nabídka: zákazník ji dostal za dosavadní e-shop.
+          throw ESHOP_NABIDKA;
         }
         await tx`
           UPDATE poptavky SET ${tx({ ...zapsat, modified_by: request.user.id })}, modified_at = NOW()
@@ -555,6 +533,7 @@ export default async function poptavkyRoutes(fastify) {
       });
     } catch (err) {
       if (err === ZMIZELA) return reply.code(404).send('Poptávka nenalezena');
+      if (err === ESHOP_NABIDKA) return chyba('eshopNabidka');
       throw err;
     }
     // Předaná jinému člověku nebo přesunutá do cizího systému: uživatel ji
@@ -566,83 +545,39 @@ export default async function poptavkyRoutes(fastify) {
     return reply.redirect(adresa(id, 'saved=1'));
   });
 
-  // ── Nabídka (řádky, platnost, text) ──────────────────────────
-  // Vlastní karta s vlastním formulářem: řádky vykresluje server (stávající
-  // a tři prázdné), skript nic nepřidává, takže kontrola při Uložit funguje.
-  fastify.post('/ucetnictvi/poptavky/:id/nabidka', async (request, reply) => {
+  // ── Vytvořit nabídku ─────────────────────────────────────────
+  // Rozsah poptávky hlídá preHandler výš, k tomu je potřeba právo Vydané
+  // nabídky. Pod zámkem poptávky odmítne zrušenou poptávku a poptávku
+  // s objednávkou (src/nabidky.js, zalozNabidku). Dvojklik založí dvě
+  // rozpracované nabídky; druhou jde zrušit.
+  fastify.post('/ucetnictvi/poptavky/:id/vytvorit-nabidku', async (request, reply) => {
     const id = request.params.id;
-    const [p] = await sql`SELECT id, shop_order_id FROM poptavky WHERE id = ${id}`;
-    if (!p) return reply.code(404).send('Poptávka nenalezena');
-    const chyba = (kod) => reply.redirect(adresa(id, `error=${kod}&upravit=nabidka`));
-    if (p.shop_order_id) return reply.redirect(adresa(id, 'error=nabidkaZamcena'));
-
-    const b = request.body || {};
-    const radky = radkyNabidky(b);
-    if (radky.chyba) return chyba(radky.chyba);
-    const zadano = parametr(b.nabidka_plati_do);
-    const platiDo = zadano ? jenDatum(zadano) : null;
-    if (zadano && !platiDo) return chyba('datum');
-    const textNabidky = viceradkovy(b.nabidka_text);
-    if (textNabidky.length > MAX_TEXT) return chyba('dlouhe');
-
-    await sql.begin(async tx => {
-      // Zámek řádku: souběžný převod na objednávku čeká, řádky se pod ním nemění.
-      const [zamcena] = await tx`SELECT shop_order_id FROM poptavky WHERE id = ${id} FOR UPDATE`;
-      if (zamcena?.shop_order_id) return;
-      await zapisRadky(tx, id, radky.polozky);
-      await tx`
-        UPDATE poptavky SET nabidka_plati_do = ${platiDo}, nabidka_text = ${textNabidky},
-                            modified_by = ${request.user.id}, modified_at = NOW()
-         WHERE id = ${id}
-      `;
-    });
-    return reply.redirect(adresa(id, 'saved=nabidka'));
+    if (!smiNabidky(request.user)) {
+      return reply.code(403).send('Nabídku vytvoří jen ten, kdo má přístup k Vydaným nabídkám.');
+    }
+    const vysledek = await zalozNabidku(sql, id, { uzivatelId: request.user.id, log: request.log });
+    if (vysledek.nenalezena) return reply.code(404).send('Poptávka nenalezena');
+    if (vysledek.chyba) return reply.redirect(adresa(id, `error=nabidka-${vysledek.chyba}`) + '#navazane');
+    return reply.redirect(`${CESTA_NABIDEK}/${encodeURIComponent(vysledek.id)}?upravit=1&saved=zalozena`, 303);
   });
 
-  // ── Nabídka e-mailem: náhled a odeslání ──────────────────────
-  // Náhled ukáže přesně ten e-mail, který odejde (src/poptavky-nabidka.js),
-  // v sandboxovaném iframe; tlačítko Odeslat je až na něm.
+  // ── Staré adresy karty Nabídka a Objednávka ──────────────────
+  // Záložky a formuláře otevřené přes nasazení: nic nezapíšou, jen vrátí na
+  // poptávku s hláškou. Náhled vede na náhled nejnovější nabídky.
   fastify.get('/ucetnictvi/poptavky/:id/nabidka/nahled', async (request, reply) => {
-    const nahled = await nahledNabidky(sql, request.params.id);
-    if (!nahled) return reply.code(404).send('Poptávka nenalezena');
-    return reply.view('pages/accounting/poptavka-nabidka.ejs', {
-      pageTitle: `Nabídka ${nahled.poptavka.cislo}`, currentPath: CESTA,
-      user: request.user, ...nahled, PREKAZKY_NABIDKY,
-    }, { layout: 'layouts/base.ejs' });
-  });
-
-  fastify.post('/ucetnictvi/poptavky/:id/nabidka/odeslat', async (request, reply) => {
     const id = request.params.id;
-    const vysledek = await odeslatNabidku(sql, id, { uzivatelId: request.user.id, log: request.log });
-    if (vysledek.nenalezena) return reply.code(404).send('Poptávka nenalezena');
-    if (vysledek.chyba) {
-      const kod = {
-        objednavka: 'nabidkaZamcena', email: 'nabidkaEmail', radky: 'nabidkaRadky',
-        brzy: 'nabidkaBrzy', odeslani: 'nabidkaOdeslani',
-      }[vysledek.chyba] || 'nabidkaOdeslani';
-      return reply.redirect(adresa(id, `error=${kod}`) + '#nabidka');
-    }
-    return reply.redirect(adresa(id, 'saved=odeslano') + '#nabidka');
+    const [n] = await sql`
+      SELECT id FROM nabidky WHERE poptavka_id = ${id} ORDER BY created_at DESC, id DESC LIMIT 1
+    `;
+    return reply.redirect(n ? `${CESTA_NABIDEK}/${encodeURIComponent(n.id)}/nahled` : adresa(id), 302);
   });
 
-  // ── Převod na objednávku e-shopu ─────────────────────────────
-  // Po založení rovnou na detail objednávky. Dvojklik: druhý požadavek
-  // počká na zámek poptávky, najde objednávku a přesměruje na ni taky.
-  fastify.post('/ucetnictvi/poptavky/:id/objednavka', async (request, reply) => {
-    const id = request.params.id;
-    if (!request.user.can('ucetnictvi.objednavky')) {
-      return reply.code(403).send('Objednávku z poptávky vytvoří jen ten, kdo má přístup k Přijatým objednávkám.');
-    }
-    const { udaje, chyba } = udajeObjednavkyZFormulare(request.body || {});
-    if (chyba) return reply.redirect(adresa(id, `error=objednavka-${chyba}`) + '#objednavka');
-
-    const vysledek = await objednavkaZPoptavky(sql, id, udaje, { uzivatelId: request.user.id, log: request.log });
-    if (vysledek.nenalezena) return reply.code(404).send('Poptávka nenalezena');
-    if (vysledek.chyba === 'objednavka') return reply.redirect(`/ucetnictvi/objednavky/${encodeURIComponent(vysledek.orderId)}`);
-    if (vysledek.chyba) return reply.redirect(adresa(id, `error=objednavka-${vysledek.chyba}`) + '#objednavka');
-    const prevod = vysledek.upozorneni.length ? vysledek.upozorneni.join(',') : 'ok';
-    return reply.redirect(`/ucetnictvi/objednavky/${encodeURIComponent(vysledek.orderId)}?prevod=${prevod}`);
-  });
+  for (const stara of ['nabidka', 'nabidka/odeslat', 'objednavka']) {
+    fastify.post(`/ucetnictvi/poptavky/:id/${stara}`, async (request, reply) => {
+      request.log.info({ poptavka: request.params.id, adresa: stara, userId: request.user.id }, 'stará adresa nabídky na poptávce, nic se nezapsalo');
+      return reply.redirect(adresa(request.params.id, 'error=presunuto') + '#navazane', 303);
+    });
+  }
 
   // ── Vazba na kontakt v CRM ───────────────────────────────────
   // Přiřadit jde jen existující kontakt; nový kontakt z poptávky nevzniká
@@ -699,16 +634,20 @@ export default async function poptavkyRoutes(fastify) {
   });
 
   // ── Smazání ──────────────────────────────────────────────────
-  // Kontrola a mazání pod zámkem řádku: souběžný převod na objednávku počká
-  // a po smazání už nic nenajde. Soubory příloh až po úspěšném zápisu.
+  // Kontrola a mazání pod zámkem poptávky a jejích nabídek (zamkniNabidky
+  // pořadí): souběžné schválení nebo odeslání počká a po smazání už nic
+  // nenajde. Soubory příloh až po úspěšném zápisu.
   fastify.post('/ucetnictvi/poptavky/:id/smazat', async (request, reply) => {
     const id = request.params.id;
     const vysledek = await sql.begin(async tx => {
       const [p] = await tx`SELECT id, cislo, shop_id, shop_order_id FROM poptavky WHERE id = ${id} FOR UPDATE`;
       if (!p) return null;
-      if (p.shop_order_id) return { prekazka: 'objednavka' };
+      const nabidky = await tx`SELECT id, stav FROM nabidky WHERE poptavka_id = ${id} ORDER BY id FOR UPDATE`;
+      const prekazka = prekazkaSmazani(p, nabidky);
+      if (prekazka) return { prekazka };
       const soubory = (await tx`SELECT path FROM attachments WHERE poptavka_id = ${id}`).map(x => x.path);
-      // Přílohy, řádky nabídky a historie jdou s poptávkou (ON DELETE CASCADE).
+      // Přílohy, řádky košíku, rozpracované a uzavřené nabídky i historie jdou
+      // s poptávkou (ON DELETE CASCADE).
       await tx`DELETE FROM poptavky WHERE id = ${id}`;
       // Soubor, na který ještě něco ukazuje, zůstane.
       const drzene = new Set((await tx`SELECT path FROM attachment_files WHERE path = ANY(${soubory})`).map(x => x.path));

@@ -39,13 +39,14 @@ describe('strom Účetnictví', () => {
   const listyStromu = strom => strom.flatMap(u => (druhUzlu(u) === 'skupina' ? u.items : [u]))
     .filter(u => druhUzlu(u) === 'list');
 
-  test('menu má tři úrovně: Finanční přehled, Poptávky, Objednávky, Faktury, Účtenky, Banka', () => {
+  test('menu má tři úrovně: Finanční přehled, Poptávky, Nabídky, Objednávky, Faktury, Účtenky, Banka', () => {
     const tvar = ucetnictvi.strom.map(u => (druhUzlu(u) === 'skupina'
       ? [u.skupina, u.label, u.items.map(v => v.key ?? v.odkaz)]
       : u.key));
     assert.deepEqual(tvar, [
       'ucetnictvi.prehled',
       ['poptavky', 'Poptávky', ['ucetnictvi.poptavky']],
+      ['nabidky', 'Nabídky', ['ucetnictvi.vydane-nabidky']],
       ['objednavky', 'Objednávky', ['ucetnictvi.objednavky', 'ucetnictvi.vydane-objednavky']],
       ['faktury', 'Faktury', ['ucetnictvi.prijate-faktury', 'ucetnictvi.vydane-faktury', 'ucetnictvi.zalohove-faktury', 'ucetnictvi.upominky']],
       'ucetnictvi.uctenky',
@@ -61,18 +62,18 @@ describe('strom Účetnictví', () => {
     }
     // Pořadí je pořadí řádků v matici i otisk katalogu.
     assert.deepEqual(ucetnictvi.items.map(i => i.key), [
-      'ucetnictvi.prehled', 'ucetnictvi.poptavky', 'ucetnictvi.objednavky', 'ucetnictvi.vydane-objednavky',
+      'ucetnictvi.prehled', 'ucetnictvi.poptavky', 'ucetnictvi.vydane-nabidky', 'ucetnictvi.objednavky', 'ucetnictvi.vydane-objednavky',
       'ucetnictvi.prijate-faktury', 'ucetnictvi.vydane-faktury', 'ucetnictvi.upominky',
       'ucetnictvi.uctenky', 'ucetnictvi.banka',
     ]);
   });
 
-  test('otisk katalogu je stejný jako před stromem', () => {
-    // Hodnota z main 48e8747 (ploché Účetnictví) byla '1cdf3874ba46'. Otevřený
-    // formulář Přístupů s jiným otiskem se neuloží, strom tedy nesmí změnit
-    // klíče ani pořadí. Nový klíč otisk změní záměrně a test se pak přepíše
-    // vědomě: crm.pletarky (migrace 065) ho posunul na dnešní hodnotu.
-    assert.equal(VERZE_KATALOGU, 'df9e3139160a');
+  test('otisk katalogu se mění jen s klíči', () => {
+    // Strom (etapa 1) otisk neměnil: '1cdf3874ba46' jako ploché Účetnictví.
+    // Otevřený formulář Přístupů s jiným otiskem se neuloží. Nový klíč otisk
+    // změní záměrně a test se pak přepíše vědomě: crm.pletarky (migrace 065)
+    // a ucetnictvi.vydane-nabidky (migrace 067).
+    assert.equal(VERZE_KATALOGU, '2b4ff8c856b6');
   });
 
   test('žádné zpětné odkazy: list ve skupině nese jen její klíč a popisek', () => {
@@ -123,6 +124,7 @@ describe('strom Účetnictví', () => {
       'ucetnictvi.uctenky', 'ucetnictvi.banka',
     ]);
     assert.ok(!FINANCNI_KLICE.includes('ucetnictvi.poptavky'));
+    assert.ok(!FINANCNI_KLICE.includes('ucetnictvi.vydane-nabidky'), 'nabídky Finanční přehled neotevřou');
   });
 
   test('seznam poptávek se jmenuje Přijaté poptávky ve skupině Poptávky, klíč i adresa zůstaly', () => {

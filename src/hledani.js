@@ -15,6 +15,7 @@
 import { ACCESS_KEYS, isAllowed, visibleSections } from './access.js';
 import { PODKLAD_STAVY } from './hr.js';
 import { popisStavu, rozsahPoptavek } from './poptavky.js';
+import { popisStavuNabidky, rozsahNabidek, zobrazenyStav } from './nabidky.js';
 
 export const MIN_DELKA = 2;
 export const MAX_DELKA = 100;
@@ -96,6 +97,31 @@ export const SKUPINY = [
       titulek: spoj(r.cislo, r.nazev || r.jmeno || r.firma || r.email),
       popis: spoj(r.eshop || 'SEIL', datum(r.prijato_at), r.jmeno || r.firma || r.email || r.telefon),
       url: `/ucetnictvi/poptavky/${r.id}`, stitek: popisStavu(r.stav),
+    }),
+  },
+  {
+    // Hledá v týchž sloupcích jako filtr seznamu (podminkaNabidek v src/nabidky.js):
+    // číslo nabídky i poptávky, telefon i bez mezer, jen v nabídkách poptávek,
+    // které uživatel smí vidět. Seznam otevře záložku Vše, ať najde i uzavřené.
+    klic: 'vydane-nabidky', nazev: 'Vydané nabídky', pravo: 'ucetnictvi.vydane-nabidky',
+    odkazSeznam: (q) => `/ucetnictvi/vydane-nabidky?q=${encodeURIComponent(q)}&tab=vse`,
+    dotaz: (sql, vzor, limit, user) => {
+      const cislice = vzor.replace(/\D/g, '');
+      const vzorTelefonu = cislice.length >= 3 ? `%${cislice}%` : null;
+      return sql`
+        SELECT n.id, n.cislo, n.nazev, n.stav, n.plati_do, n.jmeno, n.firma, n.email, n.telefon, n.created_at,
+               p.cislo AS poptavka_cislo, s.name AS eshop
+          FROM nabidky n JOIN poptavky p ON p.id = n.poptavka_id LEFT JOIN shops s ON s.id = p.shop_id
+         WHERE (n.cislo ILIKE ${vzor} OR p.cislo ILIKE ${vzor} OR n.jmeno ILIKE ${vzor} OR n.email ILIKE ${vzor}
+            OR n.telefon ILIKE ${vzor} OR n.firma ILIKE ${vzor} OR n.nazev ILIKE ${vzor}
+            OR (${vzorTelefonu}::text IS NOT NULL AND regexp_replace(n.telefon, '\\D', '', 'g') LIKE ${vzorTelefonu}))
+           AND ${rozsahNabidek(sql, user)}
+         ORDER BY n.created_at DESC, n.id DESC LIMIT ${limit}`;
+    },
+    polozka: (r) => ({
+      titulek: spoj(r.cislo, r.nazev || r.jmeno || r.firma || r.email),
+      popis: spoj(r.eshop || 'SEIL', datum(r.created_at), `k poptávce ${r.poptavka_cislo}`),
+      url: `/ucetnictvi/vydane-nabidky/${r.id}`, stitek: popisStavuNabidky(zobrazenyStav(r)),
     }),
   },
   {

@@ -25,8 +25,8 @@ import {
   stavyProEshop, posunStavu, pridejMesice, smazatPoPoZprave, normalizujPoptavku, typSouboru, bezpecnaUrl,
   zalozPoptavku,
 } from '../src/poptavky.js';
-import { radkyNabidky, eshopLzeMenit, JAZYKY } from '../src/routes/poptavky.js';
-import { PLATBY_OBJEDNAVKY, PREKAZKY_OBJEDNAVKY, vychoziUdajeObjednavky } from '../src/poptavky-objednavka.js';
+import { eshopLzeMenit, ridiSeNabidkou, JAZYKY } from '../src/routes/poptavky.js';
+import { CESTA_NABIDEK, PREKAZKY_ZALOZENI, popisStavuNabidky, zobrazenyStav } from '../src/nabidky.js';
 import { MEDIA_DIR, deleteAttachment } from '../src/attachments.js';
 import { sVzhledem } from '../src/eshop-vzhled.js';
 import { strankovani } from '../src/strankovani.js';
@@ -147,35 +147,15 @@ describe('čištění poptávky', () => {
   });
 });
 
-describe('řádky nabídky z formuláře', () => {
-  test('řádek bez názvu se neuloží, počet a cena mají výchozí hodnotu', () => {
-    const r = radkyNabidky({
-      polozka_0_nazev: 'Upletení', polozka_0_pocet: '', polozka_0_cena: '2 500',
-      polozka_1_nazev: '', polozka_1_pocet: '1', polozka_1_cena: '999',
-      polozka_10_nazev: 'Sleva', polozka_10_cena: '-100', polozka_10_sku: 'SLEVA',
-      polozka_2_nazev: 'Doprava', polozka_2_sku: 'DOPRAVA', polozka_2_pocet: '1', polozka_2_cena: '',
-    });
-    assert.deepEqual(r.polozky.map(p => [p.nazev, p.pocet, p.cenaZaKus, p.sku]), [
-      ['Upletení', 1, 2500, ''], ['Doprava', 1, 0, 'DOPRAVA'], ['Sleva', 1, -100, 'SLEVA'],
-    ], 'pořadí podle čísla řádku, ne podle textu');
-  });
-
-  test('desetinná cena, nulový počet, záporný součet a přes limit jsou chyba', () => {
-    assert.equal(radkyNabidky({ polozka_0_nazev: 'A', polozka_0_cena: '12.5' }).chyba, 'polozky');
-    assert.equal(radkyNabidky({ polozka_0_nazev: 'A', polozka_0_pocet: '0' }).chyba, 'polozky');
-    assert.equal(radkyNabidky({ polozka_0_nazev: 'A', polozka_0_cena: '20000000' }).chyba, 'polozky');
-    assert.equal(radkyNabidky({ polozka_0_nazev: 'A', polozka_0_cena: '-1' }).chyba, 'soucet');
-    assert.equal(radkyNabidky({ polozka_0_nazev: 'A'.repeat(LIMITY.polozkaNazev + 1) }).chyba, 'dlouhe');
-    const mnoho = Object.fromEntries(Array.from({ length: LIMITY.polozek + 1 }, (_, i) => [`polozka_${i}_nazev`, `R${i}`]));
-    assert.equal(radkyNabidky(mnoho).chyba, 'polozek');
-    assert.deepEqual(radkyNabidky({}).polozky, []);
-  });
-
+// Parser řádků nabídky je v src/nabidky.js, testuje ho test/nabidky.test.js.
+describe('e-shop poptávky', () => {
   test('e-shop jde změnit jen u ruční poptávky nebo poptávky bez e-shopu, a jen bez objednávky', () => {
     assert.equal(eshopLzeMenit({ zdroj: 'rucne', shop_id: 2, shop_order_id: null }), true);
     assert.equal(eshopLzeMenit({ zdroj: 'eshop', shop_id: 2, shop_order_id: null }), false);
     assert.equal(eshopLzeMenit({ zdroj: 'formular', shop_id: null, shop_order_id: null }), true);
     assert.equal(eshopLzeMenit({ zdroj: 'rucne', shop_id: 2, shop_order_id: 'o1' }), false);
+    assert.equal(eshopLzeMenit({ zdroj: 'rucne', shop_id: 2, shop_order_id: null }, [{ stav: 'odeslana' }]), false,
+      'zákazník dostal nabídku za dosavadní e-shop');
   });
 });
 
@@ -204,7 +184,7 @@ function poptavka(prepis = {}) {
   };
 }
 
-function detail({ poptavka: p = {}, ...prepis } = {}) {
+function detail({ poptavka: p = {}, nabidky = [], ...prepis } = {}) {
   const radek = poptavka(p);
   return vykresliStranku('accounting/poptavka', {
     poptavka: radek,
@@ -214,14 +194,13 @@ function detail({ poptavka: p = {}, ...prepis } = {}) {
     eshop: radek.shop_id ? DILNA : null, vsechny: [DILNA], SEIL,
     lide: [{ public_id: 'eva123456789', first_name: 'Eva', last_name: 'Pletařka', is_active: true }],
     JAZYKY, KATEGORIE_PRILOH_POPTAVKY, ZDROJE_POPTAVEK, STAVY_POPISKY: STAVY_POPTAVEK,
-    stavy: stavyProEshop({ vyrobni_kroky: radek.vyrobni_kroky }), soucet: 378, eshopLzeMenit: eshopLzeMenit(radek),
+    stavy: stavyProEshop({ vyrobni_kroky: radek.vyrobni_kroky }), soucet: 378, eshopLzeMenit: eshopLzeMenit(radek, nabidky),
     smiCrm: true, hledatKontakt: '', nalezeneKontakty: [],
     nelzeSmazat: radek.shop_order_id ? 'objednávka' : null, chybaSmazani: null, ulozeno: null, error: null,
-    rezimUprav: false, rezimNabidky: false,
-    odesilatel: radek.shop_order_id ? null : { jmeno: 'Dílna Vlněnka', from: 'Dílna Vlněnka <noreply@dilna.example.invalid>', duvod: '' },
-    prekazkaNabidky: null, kartaHlasky: null,
-    smiObjednavku: true, PREKAZKY_OBJEDNAVKY, PLATBY_OBJEDNAVKY, prekazkaObjednavky: null,
-    objednavkaVychozi: vychoziUdajeObjednavky(radek),
+    rezimUprav: false, kartaHlasky: null,
+    nabidky, CESTA_NABIDEK, popisStavuNabidky, zobrazenyStav, ridiSeNabidkou: ridiSeNabidkou(radek, nabidky),
+    smiNabidky: true, prekazkaNabidky: radek.shop_order_id ? 'objednavka' : null, PREKAZKY_ZALOZENI,
+    nabidkaPostaru: Boolean(radek.nabidka_odeslana_at) && !nabidky.length,
     ...prepis,
   });
 }
@@ -255,25 +234,40 @@ describe('šablona detailu', () => {
     assert.equal(pole.nazev, 'Svetr: <b>Jana</b>', 'hodnota se po dekódování vrátí, jak byla');
   });
 
-  test('nabídka má vlastní formulář a vlastní režim, obaly se nevnořují', async () => {
-    const html = await detail({ rezimNabidky: true });
-    assert.equal((html.match(/data-rezim="/g) || []).length, 2);
-    const zaznam = html.indexOf('<div class="detail" data-rezim="zobrazeni">');
-    const nabidka = html.indexOf('id="nabidka" data-rezim="upravy"');
-    assert.ok(zaznam >= 0 && nabidka > 0, 'oba obaly jsou na stránce');
-    assert.ok(konecDivu(html, zaznam) < nabidka, 'karta Nabídka leží až za obalem záznamu – vnořené data-rezim by CSS rozbilo');
-    const pole = hodnotyFormulare(html, 'formNabidka');
-    for (const n of ['polozka_0_nazev', 'polozka_0_sku', 'polozka_0_pocet', 'polozka_0_cena', 'polozka_0_poznamka', 'polozka_3_nazev', 'nabidka_plati_do', 'nabidka_text']) {
-      assert.ok(n in pole, `${n} patří formuláři nabídky`);
-    }
-    assert.ok(!('polozka_4_nazev' in pole), 'stávající řádek a tři prázdné');
-    assert.equal(pole.polozka_0_cena, '189');
-    assert.ok(html.includes('form="formNabidka" class="btn btn-primary upravit-ulozit"'));
+  test('jediný obal režimu úprav; nabídky jsou v kartě Navázané doklady, ne ve formuláři', async () => {
+    const html = await detail({ nabidky: [
+      { id: 'n2', cislo: 'Q26-0002', stav: 'odeslana', plati_do: null, created_at: new Date('2026-12-03T10:00:00Z'), soucet: '4589' },
+      { id: 'n1', cislo: 'Q26-0001', stav: 'zrusena', plati_do: null, created_at: new Date('2026-12-02T10:00:00Z'), soucet: '378' },
+    ] });
+    assert.equal((html.match(/data-rezim="/g) || []).length, 1);
+    assert.ok(!html.includes('id="formNabidka"'), 'formulář nabídky na poptávce zanikl');
+    assert.ok(!html.includes('id="objednavka"'), 'karta Objednávka zanikla');
+    assert.ok(html.includes(`<a href="${CESTA_NABIDEK}/n2">Q26-0002</a>`));
+    assert.match(html, /4[\s\u00a0]589 Kč/);
+    assert.ok(html.includes('badge-info">Odeslaná<'));
+    assert.ok(html.includes(`action="${CESTA}/pop1/vytvorit-nabidku"`), 'další nabídku jde vytvořit');
+    // Košík ze webu jen ke čtení v kartě Co poslal zákazník, bez polí formuláře.
+    assert.ok(html.includes('data-kosik'));
+    assert.ok(!html.includes('name="polozka_0_nazev"'));
+    // Bez práva Vydané nabídky jen přehled bez odkazu a bez tlačítka.
+    const bez = await detail({ smiNabidky: false, nabidky: [{ id: 'n2', cislo: 'Q26-0002', stav: 'odeslana', created_at: new Date(), soucet: 1 }] });
+    assert.ok(!bez.includes('vytvorit-nabidku'));
+    assert.ok(!bez.includes(`${CESTA_NABIDEK}/n2`));
+    assert.ok(bez.includes('Q26-0002'));
+  });
+
+  test('schválená nabídka: lhůta se řídí nabídkou, pole Smazat nejpozději není', async () => {
+    const html = await detail({ rezimUprav: true, poptavka: { smazat_po: null, shop_id: null, zdroj: 'rucne' },
+      nabidky: [{ id: 'n1', cislo: 'Q26-0001', stav: 'schvalena', created_at: new Date(), soucet: 378 }] });
+    assert.ok(html.includes('řídí se schválenou nabídkou'));
+    assert.ok(!('smazat_po' in hodnotyFormulare(html, 'formPoptavka')));
+    assert.ok(!('eshop' in hodnotyFormulare(html, 'formPoptavka')), 'e-shop se po schválení nemění');
   });
 
   test('po objednávce nabídku nejde upravit ani smazat poptávku', async () => {
     const html = await detail({ poptavka: { shop_order_id: 'o1', objednavka_cislo: '2026123', objednavka_stav: 'Přijata', smazat_po: null } });
-    assert.ok(!html.includes('?upravit=nabidka'), 'bez tužky nabídky');
+    assert.ok(!html.includes('vytvorit-nabidku'), 'bez nové nabídky');
+    assert.ok(html.includes('Z poptávky už vznikla objednávka.') || html.includes('Poptávka se teď řídí objednávkou'));
     assert.ok(!html.includes(`action="${CESTA}/pop1/smazat"`), 'bez tlačítka Smazat');
     assert.ok(html.includes('/ucetnictvi/objednavky/o1'), 'odkaz na objednávku');
     const pole = hodnotyFormulare(html, 'formPoptavka');
@@ -299,17 +293,15 @@ describe('šablona detailu', () => {
     assert.match(vyrobni, /<option value="prize_odeslana" selected>Příze odeslaná<\/option>/);
   });
 
-  test('nabídka: náhled a odeslání s tím, za koho odejde; po objednávce ne', async () => {
-    const html = await detail();
-    assert.ok(html.includes(`href="${CESTA}/pop1/nabidka/nahled"`));
-    assert.match(html, /Odejde za <strong>Dílna Vlněnka<\/strong> z noreply@dilna\.example\.invalid\./);
-    const seil = await detail({ odesilatel: { jmeno: 'SEIL s.r.o.', from: 'SEIL s.r.o. <noreply@seil.cz>', duvod: 'e-shop nemá vyplněnou identitu e-mailů' } });
-    assert.ok(seil.includes('Odejde za <strong>SEIL s.r.o.</strong> z noreply@seil.cz (e-shop nemá vyplněnou identitu e-mailů).'));
-    const bezEmailu = await detail({ prekazkaNabidky: 'email' });
-    assert.ok(bezEmailu.includes('Odeslat teď nejde: poptávka nemá e-mail zákazníka.'));
-    const poObjednavce = await detail({ poptavka: { shop_order_id: 'o1', objednavka_cislo: '2026123', objednavka_stav: 'Přijata', smazat_po: null } });
-    assert.ok(!poObjednavce.includes('/nabidka/nahled'));
-    assert.ok(!(await detail({ polozky: [] })).includes('/nabidka/nahled'), 'bez řádků není co posílat');
+  test('nabídka odeslaná postaru: karta jen ke čtení s textem a řádky, košík se neopakuje', async () => {
+    const html = await detail({ poptavka: { nabidka_odeslana_at: new Date('2026-11-20T10:00:00Z'), nabidka_plati_do: new Date('2026-12-31T00:00:00Z') } });
+    assert.ok(html.includes('data-nabidka-postaru'));
+    assert.ok(html.includes('platná do 31. 12. 2026'));
+    assert.ok(html.includes('Text &lt;b&gt;nabídky&lt;/b&gt;'));
+    assert.ok(!html.includes('data-kosik'), 'řádky postaru jsou řádky nabídky');
+    const sNovou = await detail({ poptavka: { nabidka_odeslana_at: new Date() },
+      nabidky: [{ id: 'n1', cislo: 'Q26-0001', stav: 'rozpracovana', created_at: new Date(), soucet: 378 }] });
+    assert.ok(!sNovou.includes('data-nabidka-postaru'));
   });
 
   test('hledání kontaktu v CRM jen s právem', async () => {
@@ -651,38 +643,13 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
     }
   });
 
-  test('nabídka: řádky, chyba nechá uložené, po objednávce je zamčená a poptávka nejde smazat', async () => {
-    const id = await rucniPoptavka({ jmeno: `Nabídka ${r}` });
-    let res = await ctx.admin.req.post(`${CESTA}/${id}/nabidka`, {
-      polozka_0_nazev: 'Upletení svetru', polozka_0_sku: '', polozka_0_pocet: '1', polozka_0_cena: '2500', polozka_0_poznamka: 'z merina',
-      polozka_1_nazev: 'Doprava', polozka_1_sku: 'DOPRAVA', polozka_1_pocet: '1', polozka_1_cena: '89', polozka_1_poznamka: '',
-      polozka_2_nazev: '', polozka_2_sku: '', polozka_2_pocet: '1', polozka_2_cena: '', polozka_2_poznamka: '',
-      nabidka_plati_do: '2026-12-31', nabidka_text: 'Dobrý den,\r\nposíláme nabídku.',
-    });
-    assert.equal(res.headers.get('location'), `${CESTA}/${id}?saved=nabidka`);
-    const radky = await sql`SELECT nazev, sku, pocet, cena_za_kus, poznamka FROM poptavky_polozky WHERE poptavka_id = ${id} ORDER BY poradi`;
-    assert.deepEqual(radky.map(x => [x.nazev, x.sku, x.pocet, x.cena_za_kus, x.poznamka]),
-      [['Upletení svetru', '', 1, 2500, 'z merina'], ['Doprava', 'DOPRAVA', 1, 89, '']]);
-    let p = await poptavkaZDb(id);
-    assert.equal(p.nabidka_text, 'Dobrý den,\nposíláme nabídku.');
-
-    // Uložit beze změny vrátí tytéž řádky (formulář vykreslený serverem).
-    const pole = hodnotyFormulare(await (await ctx.admin.req.get(`${CESTA}/${id}?upravit=nabidka`)).text(), 'formNabidka');
-    await ctx.admin.req.post(`${CESTA}/${id}/nabidka`, pole);
-    const znovu = await sql`SELECT nazev, sku, pocet, cena_za_kus, poznamka FROM poptavky_polozky WHERE poptavka_id = ${id} ORDER BY poradi`;
-    assert.deepEqual(znovu, radky);
-
-    res = await ctx.admin.req.post(`${CESTA}/${id}/nabidka`, { ...pole, polozka_0_cena: '12.5' });
-    assert.equal(res.headers.get('location'), `${CESTA}/${id}?error=polozky&upravit=nabidka`);
-    assert.equal((await sql`SELECT COUNT(*)::int AS n FROM poptavky_polozky WHERE poptavka_id = ${id}`)[0].n, 2);
-
+  // Řádky, platnost a text nabídky se upravují ve Vydaných nabídkách (test/vydane-nabidky.test.js).
+  test('po objednávce poptávka nejde smazat a uložení lhůtu nepíše', async () => {
+    const id = await rucniPoptavka({ jmeno: `Objednaná ${r}` });
     const [o] = await sql`INSERT INTO shop_orders (id, shop_id, order_number) VALUES (${`o-${r}`}, ${ctx.vyroba}, ${`T${r}`}) RETURNING id`;
     uklid.objednavky.push(o.id);
     await sql`UPDATE poptavky SET shop_order_id = ${o.id}, smazat_po = NULL WHERE id = ${id}`;
-    res = await ctx.admin.req.post(`${CESTA}/${id}/nabidka`, { ...pole, polozka_0_nazev: 'Jiný' });
-    assert.equal(res.headers.get('location'), `${CESTA}/${id}?error=nabidkaZamcena`);
-    assert.equal((await sql`SELECT nazev FROM poptavky_polozky WHERE poptavka_id = ${id} ORDER BY poradi LIMIT 1`)[0].nazev, 'Upletení svetru');
-    res = await ctx.admin.req.post(`${CESTA}/${id}/smazat`);
+    const res = await ctx.admin.req.post(`${CESTA}/${id}/smazat`);
     assert.equal(res.headers.get('location'), `${CESTA}/${id}?smazatError=objednavka`);
     assert.ok(await poptavkaZDb(id), 'poptávka s objednávkou zůstala');
 
@@ -690,8 +657,7 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
     const zaznam = hodnotyFormulare(await (await ctx.admin.req.get(`${CESTA}/${id}?upravit=1`)).text(), 'formPoptavka');
     assert.ok(!('smazat_po' in zaznam));
     await ctx.admin.req.post(`${CESTA}/${id}`, zaznam);
-    p = await poptavkaZDb(id);
-    assert.equal(p.smazat_po, null);
+    assert.equal((await poptavkaZDb(id)).smazat_po, null);
   });
 
   test('přílohy: nahrání a smazání jen vlastní přílohy', async () => {

@@ -1,0 +1,66 @@
+<%#
+  Společný vzhled detailu poptávky a nabídky (karty, dvojice polí, řádky,
+  formulář schválení, historie). Vkládá se na konec šablony detailu:
+
+    include('../../includes/styl-dokladu')
+%>
+<style>
+.pop-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 24px; align-items: start; }
+@media (max-width: 900px) { .pop-grid { grid-template-columns: minmax(0, 1fr); } }
+.pop-sloupec { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.pop-karta { margin-top: 20px; }
+.pop-odeslani { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 14px; }
+.pop-nadpis { font-size: 15px; font-weight: 600; margin: 0; }
+.pop-hlavicka { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.pop-telo { display: flex; flex-direction: column; gap: 14px; }
+.pop-dvojice { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+@media (max-width: 600px) { .pop-dvojice { grid-template-columns: 1fr; } }
+.pop-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.55; }
+.pop-udaje { display: grid; grid-template-columns: minmax(110px, max-content) minmax(0, 1fr); gap: 8px 16px; font-size: 13.5px; margin: 0; }
+.pop-udaje dt { color: var(--text-muted); }
+.pop-udaje dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pop-udaje-paticka { padding-top: 12px; border-top: 1px solid var(--border); }
+.pop-nahledy { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.pop-nahledy img { width: 96px; height: 96px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); background: var(--gray-50); display: block; }
+.pop-prilohy { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.pop-prilohy li { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 6px; background: var(--gray-50); font-size: 13px; }
+.pop-priloha-nazev { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pop-priloha-druh { font-size: 12px; white-space: nowrap; }
+.pop-prilohy form { margin: 0; }
+@media (max-width: 600px) { .pop-priloha-druh { display: none; } }
+.pop-nahrat { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+.pop-nahrat .form-select { width: auto; flex: 0 0 auto; }
+.pop-nahrat .form-control { flex: 1 1 200px; min-width: 0; }
+.pop-crm { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 13.5px; }
+.pop-crm-akce, .pop-hledat { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.pop-crm-akce form, .pop-nalezene form { margin: 0; }
+.pop-hledat .form-control { flex: 1 1 200px; min-width: 0; }
+.pop-nalezene { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.pop-nalezene li { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.pop-nalezene li > span { min-width: 0; display: flex; flex-direction: column; }
+.pop-prehled td:first-child { min-width: 170px; }
+.pop-hlaska { margin: 0 0 4px; }
+.pop-hlavicka form { margin: 0; }
+.pop-kosik { display: flex; flex-direction: column; gap: 6px; padding-top: 12px; border-top: 1px solid var(--border); }
+.pop-prevod > summary { list-style: none; cursor: pointer; display: inline-flex; }
+.pop-prevod > summary::-webkit-details-marker { display: none; }
+.pop-prevod[open] > summary { margin-bottom: 16px; }
+.pop-prevod-form { display: flex; flex-direction: column; gap: 14px; max-width: 760px; }
+.pop-prevod-form .form-grid { margin: 0; }
+.pop-podnadpis { font-size: 12px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: .05em; margin: 6px 0 0; }
+.pop-platby { display: flex; flex-direction: column; gap: 10px; font-size: 14px; }
+.pop-platby label { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; line-height: 1.45; }
+.pop-platby input { margin-top: 3px; flex: 0 0 auto; }
+.pop-prevod-pozn { margin: 0; padding-left: 18px; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
+.pop-radky .form-control { min-width: 80px; }
+.pop-radky td:first-child .form-control { min-width: 200px; }
+.pop-radky .pop-cislo { width: 110px; text-align: right; }
+.pop-radky .pop-sku { width: 120px; }
+.pop-soucet { text-align: right; font-size: 14.5px; margin-top: 10px; }
+.pop-soucet strong { font-family: var(--font-mono); margin-left: 8px; }
+.pop-historie { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; font-size: 13.5px; }
+.pop-historie li { display: grid; grid-template-columns: 22px max-content minmax(0, 1fr); gap: 10px; align-items: baseline; }
+.pop-historie-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.pop-historie-upozorneni .pop-historie-text { color: var(--ton-varovani-text); }
+@media (max-width: 600px) { .pop-historie li { grid-template-columns: 22px minmax(0, 1fr); } .pop-historie-cas { grid-column: 2; } .pop-historie-text { grid-column: 2; } }
+</style>

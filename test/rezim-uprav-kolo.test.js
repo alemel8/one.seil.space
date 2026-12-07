@@ -106,6 +106,16 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
               ${'O mně 1\nO mně 2'}, '12345679', 'Testovací Pletařka s.r.o.', '1234', 'Z-BOX Testov', 'Souhlas z formuláře', '2026-02-01T10:00:00Z',
               '2026-02-01T10:00:00Z', '2028-02-29', ${'Pozn 1\nPozn 2'}, '2026-02-04T09:00:00Z', 'import', ${`ext-${r}`}, ${['recKolo1', 'recKolo2']}, TRUE)`;
     await sql`INSERT INTO pletarky (id, contact_id, shop_id, zdroj, smazat_po) VALUES (${f.plet2}, ${f.pk2}, ${f.shop.id}, 'formular-novy', '2027-02-01')`;
+    // Vydané nabídky: odeslaná se vším vyplněným (jazyk mimo nabídku, kontakt cizí firmy, sleva
+    // a doprava) a prázdná rozpracovaná jen s e-mailem. Jdou s poptávkou (ON DELETE CASCADE).
+    f.nab = `kolonab${r}`; f.nab2 = `kolonac${r}`;
+    await sql`INSERT INTO nabidky (id, cislo, poptavka_id, stav, nazev, jmeno, email, telefon, firma, ico, jazyk, crm_contact_id, crm_company_id,
+                                   text, plati_do, odeslana_at, poznamka_obsluhy)
+      VALUES (${f.nab}, ${`KQ-${r}`}, ${f.pop}, 'odeslana', 'Nazev', 'Jmeno Prijmeni', 'Pop@Kolo.example.invalid', '+420 777 000 333', 'Firma', '12345679', 'de',
+              ${f.kontakt}, ${f.firma2}, ${'Text 1\nText 2'}, '2026-03-31', '2026-02-02T09:00:00Z', ${'Pozn 1\nPozn 2'})`;
+    await sql`INSERT INTO nabidky_polozky (nabidka_id, poradi, sku, nazev, pocet, cena_za_kus, poznamka)
+      VALUES (${f.nab}, 0, 'SKU-1', 'Polozka', 3, 1250, 'P'), (${f.nab}, 1, 'DOPRAVA', 'Doprava', 1, 89, ''), (${f.nab}, 2, '', 'Sleva', 1, -100, 'S')`;
+    await sql`INSERT INTO nabidky (id, cislo, poptavka_id, email) VALUES (${f.nab2}, ${`KR-${r}`}, ${f.pop2}, 'web@kolo.example.invalid')`;
     [nastaveni] = await sql`SELECT * FROM company_settings ORDER BY id LIMIT 1`;
     if (!nastaveni) [f.novaNastaveni] = await sql`INSERT INTO company_settings (name) VALUES ('kolo') RETURNING id`;
     f.nastaveniId = nastaveni?.id ?? f.novaNastaveni.id;
@@ -183,18 +193,24 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
   });
   test('vydaná objednávka, neaktivní člověk a víc zakázek i lokalit', () => kolo(`/ucetnictvi/vydane-objednavky/${f.vo}?upravit=1`, objednavka(f.vo)));
   test('vydaná objednávka navázaná na fakturu jiného čísla', () => kolo(`/ucetnictvi/vydane-objednavky/${f.vo2}?upravit=1`, objednavka(f.vo2)));
-  // Poptávka má dva formuláře vedle sebe; řádek i řádky nabídky se čtou spolu, aby Uložit jednoho nesáhl na druhý.
+  // Poptávka i řádky košíku: Uložit záznamu na řádky nesahá.
   const poptavka = (id) => async () => ({
     ...(await radek('poptavky', id)()),
     radky: (await sql`SELECT poradi, sku, nazev, pocet, cena_za_kus, poznamka FROM poptavky_polozky WHERE poptavka_id = ${id} ORDER BY poradi, id`)
       .map(x => [x.poradi, x.sku, x.nazev, x.pocet, x.cena_za_kus, x.poznamka].join('|')),
   });
-  const nabidka = { tlacitko: '#nabidka .card-header-akce .upravit-ulozit', ulozeno: 'saved=nabidka' };
+  // Nabídka má jeden formulář pro hlavičku i řádky; čtou se spolu.
+  const nabidka = (id) => async () => ({
+    ...(await radek('nabidky', id)()),
+    radky: (await sql`SELECT poradi, sku, nazev, pocet, cena_za_kus, poznamka FROM nabidky_polozky WHERE nabidka_id = ${id} ORDER BY poradi, id`)
+      .map(x => [x.poradi, x.sku, x.nazev, x.pocet, x.cena_za_kus, x.poznamka].join('|')),
+    udalosti: (await sql`SELECT COUNT(*)::int AS n FROM nabidky_udalosti WHERE nabidka_id = ${id}`)[0].n,
+  });
   test('poptávka ruční: výrobní stav a jazyk mimo nabídku, neaktivní vyřizující', () => kolo(`/ucetnictvi/poptavky/${f.pop}?upravit=1`, poptavka(f.pop)));
   test('poptávka z webu bez jména a bez e-shopu: prázdný název dostane výchozí', () => kolo(`/ucetnictvi/poptavky/${f.pop2}?upravit=1`, poptavka(f.pop2),
     { ocekavane: { nazev: 'Poptávka: web@kolo.example.invalid' } }));
-  test('poptávka, nabídka se slevou a dopravou', () => kolo(`/ucetnictvi/poptavky/${f.pop}?upravit=nabidka`, poptavka(f.pop), nabidka));
-  test('poptávka, prázdná nabídka', () => kolo(`/ucetnictvi/poptavky/${f.pop2}?upravit=nabidka`, poptavka(f.pop2), nabidka));
+  test('vydaná nabídka odeslaná, se slevou, dopravou a jazykem mimo nabídku (bez záznamu úpravy)', () => kolo(`/ucetnictvi/vydane-nabidky/${f.nab}?upravit=1`, nabidka(f.nab)));
+  test('vydaná nabídka prázdná', () => kolo(`/ucetnictvi/vydane-nabidky/${f.nab2}?upravit=1`, nabidka(f.nab2)));
   // Pletařka: formulář zapisuje jen sloupce SLOUPCE_FORMULARE, ostatní jsou jen ke čtení a musí zůstat.
   test('pletařka plná: vyřazená, dovednosti, kapacita a všechny sloupce profilu', () => kolo(`/crm/pletarky/${f.plet}?upravit=1`, radek('pletarky', f.plet)));
   test('pletařka prázdná: bez dovedností a kapacity', () => kolo(`/crm/pletarky/${f.plet2}?upravit=1`, radek('pletarky', f.plet2)));

@@ -34,6 +34,17 @@ test('každá skupina má právo z katalogu matice', () => {
   for (const s of SKUPINY) assert.ok(ACCESS_KEYS.includes(s.pravo), `${s.klic}: ${s.pravo}`);
 });
 
+// Klíč bez skupiny by prošel bez varování a doklady nové agendy by hledání
+// nenašlo. Klíče bez seznamu (přehled, banka, upomínky) skupinu mít nemusí.
+test('nové seznamy dokladů mají skupinu hledání pod svým klíčem', () => {
+  const sKlicem = ['ucetnictvi.vydane-nabidky'].filter((k) => ACCESS_KEYS.includes(k));
+  assert.ok(sKlicem.length, 'Vydané nabídky jsou v katalogu');
+  for (const k of sKlicem) assert.ok(SKUPINY.some((s) => s.pravo === k), `${k} nemá skupinu v src/hledani.js`);
+  const nabidky = SKUPINY.find((s) => s.pravo === 'ucetnictvi.vydane-nabidky');
+  assert.equal(nabidky.klic, 'vydane-nabidky');
+  assert.equal(nabidky.nazev, 'Vydané nabídky');
+});
+
 function falesnySql() {
   const zachyceno = [];
   const sql = (strings) => { zachyceno.push(strings.join('?')); return Promise.resolve([]); };

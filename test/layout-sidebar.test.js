@@ -29,10 +29,12 @@ function clen(access = {}) {
   return user;
 }
 
-// Koordinátorka Dílny: z Účetnictví jen Přijaté poptávky, ostatní klíče sekce výslovně zakázané.
+// Koordinátorka Dílny: z Účetnictví jen Přijaté poptávky a Vydané nabídky
+// (migrace 067 převzala právo poptávek), ostatní klíče sekce výslovně zakázané.
 const KLICE_UCETNICTVI = ACCESS_ITEMS.filter(i => i.section.key === 'ucetnictvi').map(i => i.key);
+const JEJI = ['ucetnictvi.poptavky', 'ucetnictvi.vydane-nabidky'];
 const koordinatorka = () => Object.assign(
-  clen(Object.fromEntries(KLICE_UCETNICTVI.filter(k => k !== 'ucetnictvi.poptavky').map(k => [k, false]))),
+  clen(Object.fromEntries(KLICE_UCETNICTVI.filter(k => !JEJI.includes(k)).map(k => [k, false]))),
   { last_name: 'Koordinátorka' },
 );
 
@@ -219,6 +221,7 @@ describe('levé menu', () => {
     assert.deepEqual(ucetnictvi.polozky.map(p => (p.typ === 'skupina' ? [p.label, p.odkaz, p.polozky.map(s => s.label)] : p.label)), [
       'Finanční přehled',
       ['Poptávky', '/ucetnictvi/poptavky', ['Přijaté poptávky']],
+      ['Nabídky', '/ucetnictvi/vydane-nabidky', ['Vydané nabídky']],
       ['Objednávky', '/ucetnictvi/objednavky', ['Přijaté objednávky', 'Vydané objednávky']],
       ['Faktury', '/ucetnictvi/prijate-faktury', ['Přijaté faktury', 'Vydané faktury', 'Zálohové faktury', 'Upomínky']],
       'Účtenky',
@@ -239,16 +242,16 @@ describe('levé menu', () => {
     assert.equal(menu.find(p => p.klic === 'monitoring').odkaz, '/monitoring/domeny');
   });
 
-  test('rozbaluje jen šipka: u správce 10 šipek, sedm sekcí s podstránkami a tři skupiny Účetnictví', async () => {
+  test('rozbaluje jen šipka: u správce 11 šipek, sedm sekcí s podstránkami a čtyři skupiny Účetnictví', async () => {
     const html = await vykresli(uzivatel(), '/ucetnictvi/objednavky/12');
     assert.doesNotMatch(html, /class="nav-link"[^>]*data-toggle/, 'odkaz sekce nic nerozbaluje');
     assert.doesNotMatch(html, /<button[^>]*class="nav-(?:sub-)?link"/, 'sekce ani skupina není tlačítko');
     // Šipku má každá sekce s podstránkami (Práce, Monitoring, Účetnictví, CRM,
     // Marketing, Nastavení, Lidé & Kultura) a každá skupina Účetnictví
-    // (Poptávky, Objednávky, Faktury); Domovská stránka a Projekty jsou jediná
+    // (Poptávky, Nabídky, Objednávky, Faktury); Domovská stránka a Projekty jsou jediná
     // stránka bez šipky. Skupina s jedinou položkou zůstává skupinou.
     const sipky = html.match(/<button type="button" class="nav-rozbalit" data-toggle="sub"/g) ?? [];
-    assert.equal(sipky.length, 10);
+    assert.equal(sipky.length, 11);
     const menu = menuZHtml(html);
     assert.equal(uzly(menu).filter(u => u.polozky).length, sipky.length, 'šipka patří každé sekci a skupině');
     assert.deepEqual(otevrene(menu), ['ucetnictvi', 'objednavky'], 'rozbalená je cesta k otevřené stránce');
@@ -265,7 +268,7 @@ describe('levé menu', () => {
     const [ucetnictvi] = prvky(navigace(html, 'sidebar-nav')).filter(b => najdi(b, 'nav-obal')?.attrs.id === 'nav-ucetnictvi');
     const seznamSekce = prvky(najdi(ucetnictvi, 'nav-obal'))[0];
     const skupiny = prvky(seznamSekce).filter(li => ma(li, 'nav-podskupina'));
-    assert.deepEqual(skupiny.map(li => najdi(li, 'nav-obal').attrs.id), ['nav-ucetnictvi-poptavky', 'nav-ucetnictvi-objednavky', 'nav-ucetnictvi-faktury']);
+    assert.deepEqual(skupiny.map(li => najdi(li, 'nav-obal').attrs.id), ['nav-ucetnictvi-poptavky', 'nav-ucetnictvi-nabidky', 'nav-ucetnictvi-objednavky', 'nav-ucetnictvi-faktury']);
     for (const li of skupiny) {
       assert.equal(li.tag, 'li');
       assert.ok(ma(li, 'nav-item'), 'skupina je položka s vlastním stavem open');
@@ -315,11 +318,12 @@ describe('levé menu', () => {
     }
   });
 
-  test('koordinátorka: v Účetnictví jen skupina Poptávky se stránkou Přijaté poptávky, na poptávce svítí', async () => {
+  test('koordinátorka: v Účetnictví jen skupiny Poptávky a Nabídky, na poptávce svítí Přijaté poptávky', async () => {
     const html = await vykresli(koordinatorka(), '/ucetnictvi/poptavky/5');
     const ucetnictvi = menuZHtml(html).find(p => p.klic === 'ucetnictvi');
     assert.deepEqual(ucetnictvi.polozky.map(p => [p.typ, p.label, p.odkaz, p.otevrena, p.polozky.map(s => [s.label, s.odkaz, s.aktivni])]), [
       ['skupina', 'Poptávky', '/ucetnictvi/poptavky', true, [['Přijaté poptávky', '/ucetnictvi/poptavky', true]]],
+      ['skupina', 'Nabídky', '/ucetnictvi/vydane-nabidky', false, [['Vydané nabídky', '/ucetnictvi/vydane-nabidky', false]]],
     ]);
     assert.match(html, /<a href="\/ucetnictvi\/poptavky" class="nav-sub-link active" aria-current="page">Přijaté poptávky<\/a>/);
   });

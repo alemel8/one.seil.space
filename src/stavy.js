@@ -23,7 +23,16 @@ const TONY = new Map(Object.entries({
   spolupracuje: 'ok',
 }));
 
-export function tonStavu(stav) {
+// Vydané nabídky (src/nabidky.js) mají vlastní mapu: „odeslana“ je u Upomínek
+// hotová věc (ok), u nabídky čeká na zákazníka (info).
+const TONY_NABIDEK = new Map(Object.entries({
+  rozpracovana: 'varovani', odeslana: 'info', po_platnosti: 'varovani',
+  schvalena: 'ok', odmitnuta: 'chyba', zrusena: 'neutral',
+}));
+
+/** Tón odznaku. `druh` 'nabidka' bere mapu Vydaných nabídek, jinak společnou. */
+export function tonStavu(stav, druh) {
+  if (druh === 'nabidka') return TONY_NABIDEK.get(stav) ?? 'neutral';
   return TONY.get(stav) ?? 'neutral';
 }
 

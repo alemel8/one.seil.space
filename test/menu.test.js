@@ -19,9 +19,11 @@ const spravce = (access = {}) => uzivatel({ is_admin: true, access });
 
 const KLICE_UCETNICTVI = ACCESS_ITEMS.filter(i => i.section.key === 'ucetnictvi').map(i => i.key);
 
-// Koordinátorka Dílny: z Účetnictví jen Přijaté poptávky, ostatní klíče výslovně zakázané.
+// Koordinátorka Dílny: z Účetnictví jen Přijaté poptávky a Vydané nabídky
+// (migrace 067 převzala právo poptávek), ostatní klíče výslovně zakázané.
+const JEJI = ['ucetnictvi.poptavky', 'ucetnictvi.vydane-nabidky'];
 const koordinatorka = () => uzivatel({
-  access: Object.fromEntries(KLICE_UCETNICTVI.filter(k => k !== 'ucetnictvi.poptavky').map(k => [k, false])),
+  access: Object.fromEntries(KLICE_UCETNICTVI.filter(k => !JEJI.includes(k)).map(k => [k, false])),
 });
 
 // Všechny uzly menu do hloubky.
@@ -71,6 +73,7 @@ describe('skladba menu', () => {
     assert.deepEqual(tvar, [
       'ucetnictvi.prehled',
       ['poptavky', 'Poptávky', '/ucetnictvi/poptavky', ['ucetnictvi.poptavky']],
+      ['nabidky', 'Nabídky', '/ucetnictvi/vydane-nabidky', ['ucetnictvi.vydane-nabidky']],
       ['objednavky', 'Objednávky', '/ucetnictvi/objednavky', ['ucetnictvi.objednavky', 'ucetnictvi.vydane-objednavky']],
       ['faktury', 'Faktury', '/ucetnictvi/prijate-faktury',
         ['ucetnictvi.prijate-faktury', 'ucetnictvi.vydane-faktury', 'ucetnictvi.zalohove-faktury', 'ucetnictvi.upominky']],
@@ -82,6 +85,7 @@ describe('skladba menu', () => {
     assert.deepEqual(ucetnictvi.polozky.map(p => (p.typ === 'skupina' ? [p.label, p.polozky.map(s => s.label)] : p.label)), [
       'Finanční přehled',
       ['Poptávky', ['Přijaté poptávky']],
+      ['Nabídky', ['Vydané nabídky']],
       ['Objednávky', ['Přijaté objednávky', 'Vydané objednávky']],
       ['Faktury', ['Přijaté faktury', 'Vydané faktury', 'Zálohové faktury', 'Upomínky']],
       'Účtenky',
@@ -192,12 +196,13 @@ describe('co svítí a co je rozbalené', () => {
 });
 
 describe('práva', () => {
-  test('koordinátorka vidí z Účetnictví jen skupinu Poptávky, sekce vede na Přijaté poptávky', () => {
+  test('koordinátorka vidí z Účetnictví jen skupiny Poptávky a Nabídky, sekce vede na Přijaté poptávky', () => {
     const menu = sestavMenu(koordinatorka(), '/');
     const ucetnictvi = sekce(menu, 'ucetnictvi');
     assert.equal(ucetnictvi.odkaz, '/ucetnictvi/poptavky', 'odkaz sekce i záložky ve spodní liště');
     assert.deepEqual(ucetnictvi.polozky.map(p => [p.typ, p.klic, p.label, p.polozky?.map(s => [s.klic, s.label, s.odkaz])]), [
       ['skupina', 'poptavky', 'Poptávky', [['ucetnictvi.poptavky', 'Přijaté poptávky', '/ucetnictvi/poptavky']]],
+      ['skupina', 'nabidky', 'Nabídky', [['ucetnictvi.vydane-nabidky', 'Vydané nabídky', '/ucetnictvi/vydane-nabidky']]],
     ]);
     assert.equal(ucetnictvi.aktivni, false);
     // Na poptávce svítí Přijaté poptávky i záložka Účetnictví.
@@ -228,7 +233,7 @@ describe('práva', () => {
   });
 
   test('odkaz sekce i skupiny vede na první stránku, kterou uživatel smí', () => {
-    const menu = sestavMenu(spravce({ 'ucetnictvi.prehled': false, 'ucetnictvi.poptavky': false, 'ucetnictvi.prijate-faktury': false }), '/');
+    const menu = sestavMenu(spravce({ 'ucetnictvi.prehled': false, 'ucetnictvi.poptavky': false, 'ucetnictvi.vydane-nabidky': false, 'ucetnictvi.prijate-faktury': false }), '/');
     assert.equal(sekce(menu, 'ucetnictvi').odkaz, '/ucetnictvi/objednavky', 'do hloubky, první stránka první skupiny');
     assert.equal(skupina(menu, 'faktury').odkaz, '/ucetnictvi/vydane-faktury');
     const jenUpominky = sestavMenu(spravce({ 'ucetnictvi.prijate-faktury': false, 'ucetnictvi.vydane-faktury': false }), '/');
