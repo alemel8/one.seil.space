@@ -549,11 +549,12 @@ Soubory chodí dvěma cestami:
 | Cesta | Kdo se dostane | K čemu |
 |---|---|---|
 | `GET /doklady/soubor/:filename` | kdokoli přihlášený | účtenky a faktury |
-| `GET /doklady/priloha/:id` | rozhoduje se podle záznamu v DB | mzdy, dokumenty, přílohy úkolů |
+| `GET /doklady/priloha/:id` | rozhoduje se podle záznamu v DB | mzdy, platby, dokumenty, rozpisy prací, přílohy úkolů a poptávek |
 
 Druhá cesta je nutná proto, že u výplatní pásky nestačí „je přihlášen" – jeden
 zaměstnanec by dosáhl na pásku druhého. Mzdové a osobní přílohy dostane jen
-správce nebo vlastník.
+správce nebo vlastník, přílohu vlastníka, kterého kód nezná, nikdo (404,
+viz Přílohy k záznamům).
 
 `?download=1` vynutí stažení místo náhledu. Inline se otevírá jen PDF a rastrové
 obrázky; XML, ZIP, HTML i SVG jdou vždy ke stažení s `X-Content-Type-Options:
@@ -1495,11 +1496,31 @@ dokladů (tam má být sken). Potřebuje ho import: mzdové balíčky obsahují 
 pro e-podání na ČSSZ.
 
 **Servírování** – `/doklady/soubor/:filename` pro účtenky a faktury (stačí být
-přihlášen) a `/doklady/priloha/:id` pro personální přílohy, kde se autorizuje
-**podle záznamu, ne podle názvu souboru**: mzdy a osobní dokumenty vidí jen
-správce nebo jejich vlastník, přílohy poptávek jen ten, kdo má právo
-`ucetnictvi.poptavky` a poptávku smí vidět (svůj systém, nebo ji vyřizuje;
-jinak 404 jako detail poptávky, aby postupně zkoušená id nic neprozradila).
+přihlášen) a `/doklady/priloha/:id` pro přílohy záznamů, kde se autorizuje
+**podle záznamu, ne podle názvu souboru**. Pravidla drží tabulka
+`PRAVIDLA_STAZENI_PRILOHY` vedle `ATTACHMENT_OWNERS` (sloupec vlastníka → kdo
+smí) a rozhoduje čistá funkce `rozhodniStazeniPrilohy()`; routa
+(`src/routes/documents.js`) k tomu ověří jen rozsah poptávky v databázi.
+
+| Vlastník (sloupec) | Kdo přílohu stáhne |
+|---|---|
+| rozpis práce (`work_report_id`) | vlastník, správce s `ucetnictvi.vydane-objednavky` |
+| mzdový list (`payroll_run_id`) | vlastník, správce s `lide.mzdy` |
+| platba v Ekonomice lidí (`payroll_item_id`) | vlastník, správce s `lide.ekonomika` |
+| osobní dokument (`document_id`) | vlastník, kterýkoli správce |
+| úkol (`task_id`) | každý přihlášený (pracovní materiál) |
+| poptávka (`poptavka_id`) | kdo má `ucetnictvi.poptavky` (i správce jen s ním) a poptávku smí vidět: svůj systém, nebo ji vyřizuje; jinak 404 jako detail poptávky, aby postupně zkoušená id nic neprozradila |
+
+Řádek bez žádného sloupce z tabulky, tedy vlastník, o kterém kód neví,
+dostane 404 a varování v logu („příloha bez známého vlastníka“). Nový vlastník
+v `ATTACHMENT_OWNERS` proto potřebuje i pravidlo a svůj sloupec v SELECTu routy,
+jinak spadne `test/prilohy-vlastnik.test.js`. Pravidla se z `ATTACHMENT_OWNERS`
+záměrně neodvozují: nový vlastník by pak spadl do větve „každý přihlášený“
+a jeho soubory by stáhl kdokoli z týmu.
+
+Ochrana je jen podle záznamu: soubor jde dál stáhnout podle názvu
+(`/doklady/soubor/:filename`, `/media/`), proto nový vlastník ukládá soubory pod
+náhodným jménem jako poptávky.
 
 `data/media` **není veřejná cesta** – `/media` bylo do srpna 2026 v seznamu
 veřejných cest, takže kdo znal název souboru, stáhl si doklad bez přihlášení.

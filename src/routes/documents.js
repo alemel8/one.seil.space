@@ -2,7 +2,7 @@
 // cestu dosažitelný jen přihlášeným, přesto tu zůstávají dvě různé routy:
 //
 //   /doklady/soubor/:filename  – účtenky a faktury, stačí být přihlášen
-//   /doklady/priloha/:id       – personální přílohy, kontroluje se vlastník
+//   /doklady/priloha/:id       – přílohy záznamů (attachments), rozhoduje vlastník
 //
 // Rozdíl je záměrný. U účtenky je jedno, který z týmu si ji otevře. U výplatní
 // pásky ne – a název souboru o vlastníkovi nic neříká, takže se musí rozhodovat
@@ -10,9 +10,8 @@
 
 import path from 'node:path';
 import { createReadStream, existsSync, statSync } from 'node:fs';
-import { MEDIA_DIR, mimeForFile } from '../attachments.js';
+import { MEDIA_DIR, mimeForFile, rozhodniStazeniPrilohy } from '../attachments.js';
 import { getDb } from '../db.js';
-import { isAllowed } from '../access.js';
 import { poptavkaViditelna, vidiVsechnyPoptavky } from '../poptavky.js';
 
 // Co prohlížeč umí bezpečně ukázat. Zbytek se nabídne ke stažení – XML ani
@@ -60,16 +59,21 @@ export default async function documentsRoutes(fastify) {
     });
   });
 
-  // Personální přílohy – mzdy, osobní dokumenty, fakturační podklady.
-  // Kdo není správce, dostane jen svoje.
+  // Přílohy záznamů – mzdy, platby, osobní dokumenty, rozpisy prací, úkoly
+  // a poptávky. Kdo smí co, rozhoduje tabulka pravidel podle sloupce
+  // vlastníka (rozhodniStazeniPrilohy v src/attachments.js); tady zůstává
+  // jen rozsah poptávky, který potřebuje databázi.
   fastify.get('/doklady/priloha/:id', async (request, reply) => {
     if (!request.user) return reply.code(401).send('Unauthorized');
     const id = Number(request.params.id);
     if (!Number.isInteger(id) || id <= 0) return reply.code(400).send('Neplatné ID přílohy.');
 
+    // Všechny sloupce vlastníka z tabulky pravidel: bez svého sloupce by
+    // příloha neměla známého vlastníka a nevydala by se nikomu. owner_id je
+    // uživatel osobního záznamu (rozpis práce, mzda, platba, dokument).
     const [row] = await sql`
-      SELECT a.path, a.mime, a.original_name, a.task_id, a.payroll_run_id, a.payroll_item_id, a.work_report_id,
-             a.poptavka_id,
+      SELECT a.path, a.mime, a.original_name,
+             a.work_report_id, a.payroll_run_id, a.payroll_item_id, a.document_id, a.task_id, a.poptavka_id,
              COALESCE(wr.user_id, pr.user_id, pi.user_id, d.user_id) AS owner_id
         FROM attachments a
         LEFT JOIN hr_work_reports  wr ON wr.id = a.work_report_id
@@ -80,32 +84,20 @@ export default async function documentsRoutes(fastify) {
     `;
     if (!row) return reply.code(404).send('Příloha nenalezena.');
 
-    // Příloha poptávky (fotka nebo podklad od zákazníka) nemá vlastníka mezi
-    // uživateli, takže by ji níž pustilo každému. Platí pro ni právo na
-    // Poptávky, i pro správce: ten se k ní dostane jen s ním. A jen
-    // u poptávky, kterou smí vidět (svůj systém, nebo ji vyřizuje); příloha
-    // cizí poptávky je pro něj nenalezená jako detail poptávky. Id příloh
-    // jdou po sobě a dají se zkoušet, 403 by prozradilo, že tu cizí je.
-    if (row.poptavka_id) {
-      if (!isAllowed(request.user, 'ucetnictvi.poptavky')) {
-        request.log.info({ prilohaId: id, userId: request.user.id }, 'pokus o přílohu poptávky bez práva');
-        return reply.code(403).send('K této příloze nemáte přístup.');
-      }
-      if (!vidiVsechnyPoptavky(request.user) && !(await poptavkaViditelna(sql, request.user, row.poptavka_id))) {
-        request.log.info({ prilohaId: id, userId: request.user.id }, 'příloha poptávky mimo rozsah uživatele');
-        return reply.code(404).send('Příloha nenalezena.');
-      }
-    }
-
-    // Přílohy úkolů jsou pracovní materiál, ty vidí každý přihlášený.
-    // Cokoliv navázaného na člověka je osobní údaj.
-    const osobni = row.owner_id !== null;
-    // Správci navíc platí přístupová matice: výplatní páska se nesmí stáhnout bez práva na Mzdy.
-    const pravo = row.payroll_run_id ? 'lide.mzdy' : row.payroll_item_id ? 'lide.ekonomika' : row.work_report_id ? 'ucetnictvi.vydane-objednavky' : null;
-    const smiCizi = request.user.is_admin && (!pravo || isAllowed(request.user, pravo));
-    if (osobni && request.user.id !== row.owner_id && !smiCizi) {
-      request.log.info({ prilohaId: id, userId: request.user.id }, 'pokus o cizí osobní přílohu');
-      return reply.code(403).send('K této příloze nemáte přístup.');
+    const odepri = (kod, duvod, uroven = 'info') => {
+      request.log[uroven]({ prilohaId: id, userId: request.user.id }, duvod);
+      return reply.code(kod).send(kod === 404 ? 'Příloha nenalezena.' : 'K této příloze nemáte přístup.');
+    };
+    const rozhodnuti = rozhodniStazeniPrilohy(request.user, row);
+    if (rozhodnuti.stav === 'rozsah-poptavky') {
+      // Jen poptávka, kterou smí vidět (svůj systém, nebo ji vyřizuje).
+      // Příloha cizí poptávky je nenalezená jako detail poptávky: id příloh
+      // jdou po sobě a dají se zkoušet, 403 by prozradilo, že tu cizí je.
+      const vidi = vidiVsechnyPoptavky(request.user)
+        || await poptavkaViditelna(sql, request.user, rozhodnuti.poptavkaId);
+      if (!vidi) return odepri(404, 'příloha poptávky mimo rozsah uživatele');
+    } else if (rozhodnuti.stav !== 'povolit') {
+      return odepri(rozhodnuti.kod ?? 404, rozhodnuti.duvod, rozhodnuti.uroven);
     }
 
     const name = path.basename(String(row.path));

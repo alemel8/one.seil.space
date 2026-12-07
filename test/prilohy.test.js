@@ -1,10 +1,13 @@
-// Přístup k přílohám – kdo smí otevřít výplatní pásku a kdo ne.
+// Přístup k přílohám – kdo smí otevřít výplatní pásku, platbu, osobní
+// dokument nebo přílohu úkolu a kdo ne. Tabulku pravidel i řádky, které
+// databáze nedovolí (bez vlastníka), zkouší bez serveru test/prilohy-vlastnik.test.js.
 //
-// Testy jedou proti běžícímu serveru a databázi z .env; přihlášení obchází
-// vložením session přímo do DB, stejně jako test/invoices.test.js.
-// Všechna vytvořená data se na konci mažou.
+// Testy jedou proti běžícímu serveru a lokální testovací databázi
+// (DATABASE_URL, ne produkční .env); přihlášení obchází vložením session
+// přímo do DB, stejně jako test/invoices.test.js. Všechna vytvořená data se
+// na konci mažou.
 //
-//   TEST_BASE_URL=http://127.0.0.1:3999 node --test test/prilohy.test.js
+//   DATABASE_URL=… TEST_BASE_URL=http://127.0.0.1:3999 SESSION_SECRET=… node --test test/prilohy.test.js
 
 import { test, before, after, describe } from 'node:test';
 import assert from 'node:assert/strict';
@@ -21,7 +24,7 @@ let sql;
 // Úklid musí být adresný: testy běží souběžně a mazání „všeho, co začíná
 // na test" by odhlásilo jiný test uprostřed běhu.
 const uklid = { users: [], soubory: [], sids: [], tasks: [] };
-const ctx = {};   // { spravce, vlastnik, cizi } → { id, cookie }
+const ctx = {};   // { spravce, ekonom, vlastnik, cizi } → { id, cookie }
 
 function prihlas(userId) {
   const sid = 'test' + crypto.randomBytes(12).toString('hex');
@@ -95,6 +98,41 @@ before(async () => {
     RETURNING id
   `;
   ctx.ukolId = pu.id;
+
+  // Platby mimo mzdu (Ekonomika lidí): správce výše má Mzdy, ale Ekonomiku
+  // výslovně zakázanou; druhý správce ji má povolenou.
+  await sql`INSERT INTO user_access (user_id, access_key, allowed) VALUES (${ctx.spravce.id}, 'lide.ekonomika', FALSE)`;
+  ctx.ekonom = await zalozUzivatele(`test-ekonom-${r}@example.invalid`, true);
+  await sql`INSERT INTO user_access (user_id, access_key, allowed) VALUES (${ctx.ekonom.id}, 'lide.ekonomika', TRUE)`;
+
+  // Odměna vlastníka s dokladem
+  const platbaId = 'test_platba_' + r;
+  await sql`
+    INSERT INTO hr_payroll_items (id, user_id, kind, paid_on, amount, description)
+    VALUES (${platbaId}, ${ctx.vlastnik.id}, 'odmena', DATE '2026-01-15', 777, 'Testovací odměna')
+  `;
+  const nazevP = `test_platba_${r}.pdf`;
+  await writeFile(path.join(MEDIA_DIR, nazevP), '%PDF-1.4 TAJNA PLATBA');
+  uklid.soubory.push(nazevP);
+  const [pp] = await sql`
+    INSERT INTO attachments (path, original_name, mime, size, category, payroll_item_id)
+    VALUES (${nazevP}, 'doklad_odmena.pdf', 'application/pdf', 21, 'doklad_o_nakupu', ${platbaId})
+    RETURNING id
+  `;
+  ctx.platbaId = pp.id;
+
+  // Smlouva vlastníka mezi osobními dokumenty
+  const dokumentId = 'test_dokument_' + r;
+  await sql`INSERT INTO hr_documents (id, user_id, title) VALUES (${dokumentId}, ${ctx.vlastnik.id}, 'Testovací smlouva')`;
+  const nazevD = `test_dokument_${r}.pdf`;
+  await writeFile(path.join(MEDIA_DIR, nazevD), '%PDF-1.4 TAJNA SMLOUVA');
+  uklid.soubory.push(nazevD);
+  const [pd] = await sql`
+    INSERT INTO attachments (path, original_name, mime, size, category, document_id)
+    VALUES (${nazevD}, 'smlouva.pdf', 'application/pdf', 22, 'smluvni_dokument', ${dokumentId})
+    RETURNING id
+  `;
+  ctx.dokumentId = pd.id;
 });
 
 after(async () => {
@@ -102,8 +140,11 @@ after(async () => {
   if (uklid.sids.length)  await sql`DELETE FROM session WHERE sid = ANY(${uklid.sids})`;
   if (uklid.tasks.length) await sql`DELETE FROM tasks WHERE id = ANY(${uklid.tasks})`;
   if (uklid.users.length) {
-    // attachments a hr_payroll_runs padají kaskádou přes vlastníka
+    // Mzdy, platby a dokumenty brání smazání uživatele (RESTRICT), přílohy
+    // padají kaskádou za nimi, user_access za uživatelem.
     await sql`DELETE FROM hr_payroll_runs WHERE user_id = ANY(${uklid.users})`;
+    await sql`DELETE FROM hr_payroll_items WHERE user_id = ANY(${uklid.users})`;
+    await sql`DELETE FROM hr_documents WHERE user_id = ANY(${uklid.users})`;
     await sql`DELETE FROM users WHERE id = ANY(${uklid.users})`;
   }
   for (const f of uklid.soubory) await unlink(path.join(MEDIA_DIR, f)).catch(() => {});
@@ -147,6 +188,38 @@ describe('přístup k přílohám', () => {
     const res = await get(`/doklady/priloha/${ctx.paskaId}`, ctx.cizi.cookie);
     assert.equal(res.status, 403);
     assert.ok(!(await res.text()).includes('PASKA'), 'obsah se nesmí prozradit');
+  });
+
+  test('platba v Ekonomice lidí: vlastník ano, cizí ne, správce jen s právem na Ekonomiku', async () => {
+    const vlastni = await get(`/doklady/priloha/${ctx.platbaId}`, ctx.vlastnik.cookie);
+    assert.equal(vlastni.status, 200);
+    assert.match(await vlastni.text(), /TAJNA PLATBA/);
+
+    const cizi = await get(`/doklady/priloha/${ctx.platbaId}`, ctx.cizi.cookie);
+    assert.equal(cizi.status, 403);
+    assert.ok(!(await cizi.text()).includes('PLATBA'), 'obsah se nesmí prozradit');
+
+    // Právo na Mzdy nestačí: platby mimo mzdu patří k Ekonomice lidí.
+    const zakaz = await get(`/doklady/priloha/${ctx.platbaId}`, ctx.spravce.cookie);
+    assert.equal(zakaz.status, 403, 'správce s výslovným zákazem lide.ekonomika');
+    assert.ok(!(await zakaz.text()).includes('PLATBA'), 'obsah se nesmí prozradit');
+
+    assert.equal((await get(`/doklady/priloha/${ctx.platbaId}`, ctx.ekonom.cookie)).status, 200);
+  });
+
+  test('osobní dokument: vlastník a správce ano, cizí ne', async () => {
+    const vlastni = await get(`/doklady/priloha/${ctx.dokumentId}`, ctx.vlastnik.cookie);
+    assert.equal(vlastni.status, 200);
+    assert.match(await vlastni.text(), /TAJNA SMLOUVA/);
+
+    const cizi = await get(`/doklady/priloha/${ctx.dokumentId}`, ctx.cizi.cookie);
+    assert.equal(cizi.status, 403);
+    assert.ok(!(await cizi.text()).includes('SMLOUVA'), 'obsah se nesmí prozradit');
+
+    // Dokument žádné právo nechce: správci nevadí ani zákaz Ekonomiky lidí.
+    const spravce = await get(`/doklady/priloha/${ctx.dokumentId}`, ctx.spravce.cookie);
+    assert.equal(spravce.status, 200);
+    assert.match(await spravce.text(), /TAJNA SMLOUVA/);
   });
 
   test('příloha úkolu je pracovní materiál – vidí ji každý přihlášený', async () => {

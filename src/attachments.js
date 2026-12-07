@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { writeFile, mkdir, unlink } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { isAllowed } from './access.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(__dirname, '..');
@@ -259,6 +260,10 @@ export function markMissingAttachments(rows) {
 // Tabulka attachments drží vlastníka „výlučným obloukem": vyplněný je právě
 // jeden ze šesti sloupců. Tady je jediné místo, kde se překládá název entity
 // na sloupec – routy ani šablony to vědět nemusí.
+//
+// Nový vlastník potřebuje i pravidlo v tabulce stažení (PRAVIDLA_STAZENI_PRILOHY
+// hned níž) a svůj sloupec v SELECTu /doklady/priloha/:id (src/routes/documents.js),
+// jinak se jeho příloha nevydá nikomu (404) a test/prilohy-vlastnik.test.js spadne.
 
 export const ATTACHMENT_OWNERS = Object.freeze({
   work_report:  'work_report_id',
@@ -273,6 +278,79 @@ function ownerColumn(owner) {
   const col = ATTACHMENT_OWNERS[owner];
   if (!col) throw new Error(`Neznámý vlastník přílohy: ${owner}`);
   return col;
+}
+
+// ── Kdo smí přílohu stáhnout (/doklady/priloha/:id) ───────────
+// Pravidlo podle sloupce vlastníka. Tabulka má vlastní klíče a z
+// ATTACHMENT_OWNERS je neodvozuje: nový vlastník by jinak spadl do obecné
+// větve „každý přihlášený“ a jeho soubory by stáhl kdokoli z týmu (id příloh
+// jdou po sobě a dají se zkoušet). Bez pravidla dostane 404.
+//
+//   prihlaseny – pracovní materiál, stačí být přihlášen;
+//   osobni     – vlastník (owner_id, uživatel záznamu), jinak jen správce,
+//                a to s právem `pravo`, má-li ho pravidlo;
+//   poptavka   – právo `pravo` i pro správce, pak rozsah poptávky (svůj
+//                systém, nebo ji vyřizuje), který routa ověří v databázi.
+
+const pravidlo = (kdo, pravo = null) => Object.freeze({ kdo, pravo });
+
+export const PRAVIDLA_STAZENI_PRILOHY = Object.freeze({
+  // Rozpis práce technika: částky jsou výdělky konkrétního člověka.
+  work_report_id:  pravidlo('osobni', 'ucetnictvi.vydane-objednavky'),
+  // Výplatní páska ani správci bez práva na Mzdy.
+  payroll_run_id:  pravidlo('osobni', 'lide.mzdy'),
+  // Platba mimo mzdu (záloha, odměna) patří k Ekonomice lidí.
+  payroll_item_id: pravidlo('osobni', 'lide.ekonomika'),
+  // Osobní a smluvní dokumenty: vlastník a kterýkoli správce.
+  document_id:     pravidlo('osobni'),
+  // Přílohy úkolů jsou pracovní materiál, ne osobní údaj.
+  task_id:         pravidlo('prihlaseny'),
+  // Fotky a podklady od zákazníka nemají vlastníka mezi uživateli, takže je
+  // hlídá právo na Poptávky, i u správce.
+  poptavka_id:     pravidlo('poptavka', 'ucetnictvi.poptavky'),
+});
+
+const POVOLIT = Object.freeze({ stav: 'povolit' });
+const odeprit = (kod, duvod, uroven = 'info') => ({ stav: 'odeprit', kod, duvod, uroven });
+
+/**
+ * Smí uživatel přílohu stáhnout? Rozhoduje bez databáze podle řádku
+ * attachments se všemi sloupci vlastníka a s owner_id (SELECT v
+ * src/routes/documents.js). Vrací jedno z:
+ *   { stav: 'povolit' }
+ *   { stav: 'odeprit', kod: 401 | 403 | 404, duvod, uroven } – duvod a uroven jsou pro log
+ *   { stav: 'rozsah-poptavky', poptavkaId } – právo na Poptávky má, rozsah
+ *     poptávky potřebuje databázi a ověří ho routa
+ */
+export function rozhodniStazeniPrilohy(user, row) {
+  if (!user) return odeprit(401, 'příloha bez přihlášení');
+
+  // Databáze dovolí právě jeden vyplněný sloupec. Žádný známý znamená
+  // vlastníka, o kterém tenhle kód neví (sloupec bez pravidla): 404 jako
+  // neexistující příloha a varování, protože chybí pravidlo, ne právo.
+  const vyplnene = Object.keys(PRAVIDLA_STAZENI_PRILOHY).filter(sloupec => row?.[sloupec] != null);
+  if (vyplnene.length !== 1) {
+    return odeprit(404, vyplnene.length ? 'příloha s víc vlastníky' : 'příloha bez známého vlastníka', 'warn');
+  }
+  const [sloupec] = vyplnene;
+  const { kdo, pravo } = PRAVIDLA_STAZENI_PRILOHY[sloupec];
+
+  if (kdo === 'prihlaseny') return POVOLIT;
+
+  if (kdo === 'poptavka') {
+    if (!isAllowed(user, pravo)) return odeprit(403, 'pokus o přílohu poptávky bez práva');
+    return { stav: 'rozsah-poptavky', poptavkaId: row[sloupec] };
+  }
+
+  if (kdo === 'osobni') {
+    // Bez owner_id není vlastníkem nikdo, zbývá jen správce s právem.
+    const vlastni = row.owner_id != null && user.id === row.owner_id;
+    // Správci navíc platí přístupová matice: výplatní páska se nesmí stáhnout bez práva na Mzdy.
+    const smiCizi = Boolean(user.is_admin) && (!pravo || isAllowed(user, pravo));
+    return vlastni || smiCizi ? POVOLIT : odeprit(403, 'pokus o cizí osobní přílohu');
+  }
+
+  return odeprit(404, `příloha s neznámým pravidlem ${kdo}`, 'warn');
 }
 
 /** Přílohy jednoho záznamu, v pořadí, v jakém se mají zobrazit. */

@@ -140,6 +140,11 @@ sloupců (`work_report_id`, `payroll_run_id`, `payroll_item_id`, `document_id`,
 `task_id`, `poptavka_id` od migrace 058), což hlídá CHECK. Proti dvojici (typ, id) to má skutečné cizí klíče
 a kaskádu – smazaný mzdový list po sobě nenechá osiřelé soubory.
 
+Nový sloupec vlastníka potřebuje kromě `ATTACHMENT_OWNERS` i pravidlo stažení
+v `PRAVIDLA_STAZENI_PRILOHY` (`src/attachments.js`) a místo v SELECTu
+`/doklady/priloha/:id`. Bez nich se jeho přílohy nevydají nikomu (404), viz
+Přílohy k záznamům v `docs/moduly.md`.
+
 Účtenky a faktury se sem **nepřevádějí** – fungují a mají vlastní UI.
 
 Pohled **`attachment_files`** sjednocuje všechny zdroje souborů; z něj čte
