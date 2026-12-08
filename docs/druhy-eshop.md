@@ -18,7 +18,7 @@ balíku, zákaznické účty, adresa skladu.
 | API | `/api/toneracek/*` | `/api/eshop/*` – stejných 11 endpointů, těla i odpovědi |
 | Klíč | `TONERACEK_API_KEY` v prostředí One SEIL | řádek v `eshop_api_keys` (jen SHA-256 otisk), určuje e-shop |
 | Zákaznické účty | `crm_contacts` (`is_registered`, `notes` = záložní hash hesla) | `crm_contact_shops` – po e-shopech |
-| Tajemství pro volání e-shopu (`podat-balik`, pozvánka pletařky) | globální `SHOP_WEBHOOK_SECRET`, jen z prostředí (v administraci se nenastavuje) | jen vlastní `shops.webhook_secret`; bez něj se balík nepodá a pozvánka neodejde – globální patří Toneráčku a jinam se neposílá |
+| Tajemství pro volání e-shopu (`podat-balik`, `odepsat-sklad`, pozvánka pletařky) | globální `SHOP_WEBHOOK_SECRET`, jen z prostředí (v administraci se nenastavuje) | jen vlastní `shops.webhook_secret`; bez něj se balík nepodá a pozvánka neodejde – globální patří Toneráčku a jinam se neposílá |
 | Seznam objednávek | `/ucetnictvi/objednavky?eshop=toneracek` | `/ucetnictvi/objednavky?eshop=<slug>`; bez parametru celkový přehled všech e-shopů |
 
 Kontakt v CRM je jeden na e-mail pro všechny e-shopy. Zákazník Toneráčku se

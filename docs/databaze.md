@@ -350,7 +350,11 @@ se schématem), `email_upozorneni` (kam One SEIL pošle poptávku z formuláře)
 poptávky jako Vyřizuje, vidí všechny poptávky systému a dostává o nich push;
 NULL = nikdo, nepřiřazené poptávky systému vidí jen ten, kdo vidí všechny systémy),
 `pletarky_automaticky` (BOOL, FALSE, migrace 066: nová poptávka z API se sama
-rozešle pletařkám od 8 do 20 h; ukládá se jen s `vyrobni_kroky`).
+rozešle pletařkám od 8 do 20 h; ukládá se jen s `vyrobni_kroky`),
+`zakazky_z_nabidky` (BOOL, FALSE, migrace 069: web e-shopu umí balík jinému
+příjemci a odpis skladu po zaplacení, takže schválení nabídky nabídne balík
+pletařce a One SEIL po zaplacení žádá odpis; zapíná se až po nasazení takového
+webu, ukládá se jen s `vyrobni_kroky`).
 
 ### `poptavky_rozeslani`
 Příznaky rozeslání pletařkám, 1:1 k poptávce (migrace 066,
@@ -419,6 +423,10 @@ a e-shop, rozsah práv, lhůta uchování i kdo vyřizuje se řídí poptávkou.
 | `poznamka_obsluhy` | TEXT | Interní |
 | `zaplaceno_at` | TIMESTAMPTZ | Kdy One SEIL přijal platbu zálohovky a vystavil konečnou fakturu (nebo našel fakturu vystavenou ručně). Nastaví se jednou, nemaže se; expedice pošle převod z nabídky do skladu až s ním |
 | `shop_order_id` | TEXT → shop_orders, SET NULL | Objednávka ze schválení; CHECK: má ji jen schválená, partial UNIQUE: jedna objednávka patří jedné nabídce |
+| `doruceni` | TEXT | `zakaznik` (výchozí) nebo `prijemce` (balík pletařce vybrané k poptávce), migrace 069 |
+| `prijemce_pletarka_id` | TEXT → pletarky, SET NULL | Kterou pletařku obsluha poslala |
+| `prijemce_jmeno`, `prijemce_prijmeni`, `prijemce_telefon`, `prijemce_email` | TEXT | Snímek příjemce balíku ze schválení; CHECK: u `prijemce` jsou jméno, příjmení a telefon vyplněné. Zásilka drží údaje, i když se profil pletařky změní nebo smaže. API e-shopu je posílá jako `prijemce` |
+| `sklad_vyzadan_at` | TIMESTAMPTZ | Kdy web e-shopu potvrdil odpis skladu (po zaplacení, u dobírky po schválení) |
 | `created_by`, `modified_by` | INT → users, SET NULL | Audit |
 
 Indexy: `poptavka_id`, `stav`, `(created_at DESC, id DESC)`.
@@ -433,7 +441,8 @@ přepíše celé.
 Historie: `druh` (`zalozena`, `uprava`, `odeslana` se snímkem předmětu, adresy,
 řádků, součtu, textu a platnosti, `rozhodnuti`, `objednavka`, `platba`,
 `upozorneni`; upozornění po zaplacení zálohovky nese `detail.poZaplaceni`
-a `detail.druh` `nizsi`, `email` nebo `chyba`), `text`, `detail` JSONB,
+a `detail.druh` `nizsi`, `storno`, `email`, `chyba` nebo `odpis`; potvrzený
+odpis skladu je `objednavka` s `detail.odpisSkladu`), `text`, `detail` JSONB,
 `created_by`, `created_at`.
 
 Indexy pro řetěz dokladů a fakturu po zaplacení (migrace 067):

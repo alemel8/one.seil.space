@@ -45,7 +45,8 @@
 // v32: pletařky etapa 2 (karta Pletařky v poptávce), nasazeno samostatně
 //      z origin/main; podle verze je zvenku vidět nasazení migrace 066
 // v33: sloučení v30, v31 a v32 (Vydané nabídky, nákupní strana, pletařky)
-const CACHE_NAME = 'one-seil-v33';
+// v34: balík pletařce a práce pletařky (formulář schválení, editor řádků), migrace 069
+const CACHE_NAME = 'one-seil-v34';
 
 // Při instalaci – předcache jen statické assets
 self.addEventListener('install', event => {

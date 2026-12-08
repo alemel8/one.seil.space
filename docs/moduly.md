@@ -1059,8 +1059,27 @@ Upozornění: nabídka neodešla, je po platnosti, nebo se od odeslání změnil
 řádky či součet; poslední případ chce zaškrtnout „Zákazník souhlasí s aktuálními
 položkami a cenou“. Formulář na stránce je předvyplněný ze snímku zákazníka na
 nabídce: fakturační údaje (jméno i příjmení povinné kvůli Zásilkovně), výdejní
-místo Zásilkovny (ID a název povinné), platba převodem nebo dobírkou. Doručení
-jde na fakturační jméno a kontakt. V jedné transakci pod `zamkniNabidky`: číslo
+místo Zásilkovny (ID a název povinné), platba převodem nebo dobírkou. Dobírka
+nejde u nabídky bez řádku zboží (jen `PRACE` a `DOPRAVA`), balík by nebyl.
+
+*Doručení* (etapa 2b): jen u e-shopu s přepínačem Zakázky z nabídky
+(`shop_poptavky.zakazky_z_nabidky`) volba Zákazníkovi / Pletařce. Pletařka je ta,
+kterou obsluha vybrala v kartě Pletařky na poptávce (`poptavky_pletarky` ve
+stavu `vybrana`); bez výběru volba nejde a formulář řekne proč. Jméno a telefon
+z účtu e-shopu (jinak z kontaktu), e-mail z kontaktu, výdejní místo z evidence
+pletařky; jméno, příjmení, telefon a výdejní místo jsou povinné. S právem
+`crm.pletarky` je formulář ukáže a pro tuto zásilku dovolí upravit, bez něj ukáže
+jen jméno a údaje doplní server z evidence (formulář se nebere). Pod zámkem se
+znovu ověří přepínač, výběr, nesmazaný profil (`profil_smazan_at`) a e-shop
+pletařky; stav Nespolupracuje vybranou zakázku nezastaví. S pletařkou jen
+převod a každý řádek se SKU (zboží, nebo `PRACE`). Objednávka pak má
+v `shipping_*` jméno a telefon pletařky bez adresy a v `pickup_point_*` její
+výdejní místo; fakturace, e-mail a doklady zůstávají zákazníkovi. Nabídka drží
+snímek (`doruceni`, `prijemce_*`, `prijemce_pletarka_id`), API e-shopu ho posílá
+jako `prijemce`. Detail objednávky ukáže řádek Příjemce balíku, kdykoli se
+doručovací jméno nebo telefon liší od fakturace.
+
+V jedné transakci pod `zamkniNabidky`: číslo
 z řady e-shopu, `shop_orders` (Přijata, Zásilkovna, poznámka „Z nabídky Q…
 (poptávka POP…).“) a položky z řádků nabídky s kódem dodavatele z poslední
 objednávky téhož e-shopu se stejným SKU, nabídka Schválená s `shop_order_id`,
@@ -1072,7 +1091,14 @@ e-shopu (`issueProformaForOrder` s volbou `poslatVzdy` pod zámkem objednávky
 Nabídka bez e-shopu (SEIL) a nabídka neaktivního e-shopu se jen zaznamená
 („Zaznamenat schválení“): Schválená, sourozenci Zrušení, poptávka Objednaná bez
 lhůty mazání, fakturu obsluha vystaví ručně. E-shop u objednávky z nabídky
-neodepíše sklad a nepošle potvrzení.
+nepošle potvrzení; sklad odepíše jen e-shop s přepínačem Zakázky z nabídky
+(viz Odpis skladu níž).
+
+*Práce pletařky* je řádek se SKU `PRACE` (tlačítko „Přidat práci pletařky“
+v editoru řádků u e-shopu s výrobními kroky). Parser převede `prace`
+a `doprava` na velká písmena. `PRACE` je v `PSEUDO_SKU` (`src/expedice.js`
+i kopie v `src/marketing/kpi.js`): vychystávací seznam ji přeskočí a v Marketingu
+nejde do tržeb za zboží ani marže, celkové tržby ji obsahují.
 
 **Konečná faktura hned po zaplacení zálohovky** (`src/nabidky-po-zaplaceni.js`,
 `vystavFakturuPoZaplaceni` v `src/vyrizeni-objednavky.js`; rozhodnutí majitele
@@ -1110,6 +1136,19 @@ nabídky, jen když se změnil text, a obsluha dostane jeden push na objednávku
 a druh potíže (`notification_log`, `nabidka_po_zaplaceni`). Selže-li jen e-mail,
 faktura zůstane a jde poslat z detailu.
 
+**Odpis skladu po zaplacení** (`vyzadejOdpisSkladu` v `src/nabidky-po-zaplaceni.js`,
+rozhodnutí majitele ze 7. 12. 2026): po faktuře `zpracujZaplaceneNabidky` požádá
+web e-shopu o odpis (`pozadejEshopOOdpisSkladu` v `src/expedice.js`, `POST
+${url}/api/orders/odepsat-sklad` s `x-webhook-secret`, číslem objednávky a
+e-mailem zákazníka jako `podat-balik`). Jen schválená nabídka u e-shopu se
+zapnutým přepínačem, bez `sklad_vyzadan_at`, nestornovaná objednávka se
+`zaplaceno_at` (převod) nebo dobírka a s řádkem se SKU zboží. U dobírky se odpis
+žádá hned po schválení. Web odepíše zboží jako u své objednávky a pošle
+„Objednat u dodavatele“, každou objednávku jen jednou. Úspěch zapíše
+`sklad_vyzadan_at` a událost; chyba jde do historie (jen při změně textu),
+obsluha dostane jeden push („…: odpis skladu“) a další běh (Fio, nejpozději do
+10 minut) to zkusí znovu.
+
 **Zrušené párování** (`POST /ucetnictvi/banka/:id/zrusit-parovani`) u zálohovky
 objednávky z nabídky, která ještě nemá `zaplaceno_at`: když k zálohovce nezůstal
 spárovaný žádný pohyb, `poZruseniParovani` ji pod zámkem objednávky vrátí na
@@ -1123,6 +1162,8 @@ Na to navazuje:
 - **Expedice** pošle převod z nabídky do skladu až se `zaplaceno_at`
   (`podminka` v `src/expedice.js`), nedoplacenou objednávku sloupec Sklad
   ukáže jako nezaplacenou. Marketing ji za zaplacenou počítá dál, peníze přišly.
+  Objednávka z nabídky bez řádku zboží (jen `PRACE` a `DOPRAVA`) do skladu
+  nejde vůbec, Vyřízenou ji označí obsluha (detail objednávky to řekne).
 - **Sledování zásilek** (`src/sledovani-zasilek.js`) jinak objednávku
   s vydanou fakturou vynechá (bere ji jako zásah člověka). Objednávku z nabídky
   sleduje i s fakturou: když Zásilkovna balík od skladu převezme, vyřízení

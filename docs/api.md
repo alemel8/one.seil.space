@@ -272,15 +272,30 @@ s výrobními kroky poptávek, Dílna).
 | `GET /api/eshop/users/:id` | |
 | `POST /api/eshop/users` | registrace; `201` nový kontakt, `200` kontakt už v CRM byl, `409` účet v tomhle e-shopu už je |
 | `PATCH /api/eshop/users/:id` | profil, souhlasy, `posledniPrihlaseni`, `poznamka` |
-| `GET /api/eshop/orders?email=` | posledních 50 objednávek s položkami a číslem vydané faktury |
-| `GET /api/eshop/orders/by-number/:orderNumber[?email=]` | `403` při cizím e-mailu |
+| `GET /api/eshop/orders?email=` | posledních 50 objednávek s položkami, číslem vydané faktury a `prijemce` |
+| `GET /api/eshop/orders/by-number/:orderNumber[?email=]` | `403` při cizím e-mailu; i `prijemce` |
 | `PATCH /api/eshop/orders/:id/payment-status` | první „Zaplaceno“ uloží `paid_at` |
 | `POST /api/eshop/orders` | číslo z řady e-shopu, zálohovka u převodu, CRM, push |
 | `PATCH /api/eshop/orders/:id/payment-method` | `card` \| `transfer` \| `cod`; přepnutí na převod vystaví zálohovku |
 | `PATCH /api/eshop/orders/:id/tracking` | |
 | `GET /api/eshop/orders/:id/payment-details[?pdf=1]` | `409 not-transfer` mimo převod |
 
-Rozdíly proti `/api/toneracek` (žádný nemění tvar odpovědi):
+`prijemce` (`{ jmeno, prijmeni, telefon, email }`, jinak `null`) má jen
+objednávka ze schválené nabídky s balíkem pro pletařku (`nabidky.doruceni =
+'prijemce'`). Web podá balík na tohoto příjemce a e-mail zákazníka Zásilkovně
+nepošle (prázdný e-mail příjemce = jen SMS). Pozná to jen podle `prijemce`,
+nikdy podle `shipping_*`: One SEIL je u běžné objednávky plní z fakturace.
+`/api/toneracek` pole nemá.
+
+**Volání webu e-shopu z One SEIL** (hlavička `x-webhook-secret` s tajemstvím
+e-shopu, tělo `{ orderNumber, email }`):
+
+| Cesta na webu | Kdy | Odpověď |
+|---|---|---|
+| `POST /api/orders/podat-balik` | expedice podává balík | číslo zásilky |
+| `POST /api/orders/odepsat-sklad` | objednávka z nabídky po zaplacení (dobírka po schválení), jen e-shop s přepínačem Zakázky z nabídky | `200 { ok, uzOdepsano }` i u už odepsané; jiný stav One SEIL hlásí a zkusí znovu |
+
+Rozdíly proti `/api/toneracek` (kromě pole `prijemce` výš žádný nemění tvar odpovědi):
 
 - **E-shop se bere z klíče** a každý dotaz je omezený na jeho `shop_id`,
   včetně uživatelů a platebních údajů. Cizí objednávka nebo účet vrací `404`.
