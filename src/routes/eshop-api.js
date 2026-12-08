@@ -73,9 +73,17 @@ const SKRYTO = { schema: { hide: true } };
  * Objednávka tak, jak ji dostane e-shop: `invoice_number` je číslo vydané
  * faktury (`vydana_faktura` z dotazu), jinak prázdné. Kopie
  * objednavkaProEshop() z routes/toneracek.js – viz komentář tam.
+ *
+ * `prijemce` ({ jmeno, prijmeni, telefon, email }, `prijemce_nabidky`
+ * z dotazu) má jen objednávka ze schválené nabídky s balíkem pro pletařku
+ * (nabidky.doruceni = 'prijemce', src/nabidky-objednavka.js), jinak null.
+ * Web podá balík na příjemce a e-mail zákazníka Zásilkovně nepošle; pozná
+ * to jen podle tohoto pole, nikdy podle shipping_* (ty One SEIL plní
+ * i u běžné objednávky). Kopie v routes/toneracek.js pole nemá schválně:
+ * Toneráček balík jinému příjemci neumí a nabídky nemá.
  */
-function objednavkaProEshop({ vydana_faktura, ...objednavka }) {
-  return { ...objednavka, invoice_number: vydana_faktura ?? '' };
+function objednavkaProEshop({ vydana_faktura, prijemce_nabidky, ...objednavka }) {
+  return { ...objednavka, invoice_number: vydana_faktura ?? '', prijemce: prijemce_nabidky ?? null };
 }
 
 // ── Účty po e-shopech ──────────────────────────────────────────
@@ -488,12 +496,21 @@ export default async function eshopApiRoutes(fastify) {
     ORDER BY created_at LIMIT 1
   )`;
 
+  // Příjemce balíku ze schválené nabídky (viz objednavkaProEshop).
+  const prijemceSql = () => sql`(
+    SELECT jsonb_build_object('jmeno', n.prijemce_jmeno, 'prijmeni', n.prijemce_prijmeni,
+                              'telefon', n.prijemce_telefon, 'email', n.prijemce_email)
+      FROM nabidky n
+     WHERE n.shop_order_id = o.id AND n.stav = 'schvalena' AND n.doruceni = 'prijemce'
+     LIMIT 1
+  )`;
+
   fastify.get('/api/eshop/orders', SKRYTO, async (request, reply) => {
     const email = (request.query.email || '').trim().toLowerCase();
     if (!email) return reply.code(400).send({ error: 'email required' });
 
     const orders = await sql`
-      SELECT o.*, ${vydanaFakturaSql()} AS vydana_faktura
+      SELECT o.*, ${vydanaFakturaSql()} AS vydana_faktura, ${prijemceSql()} AS prijemce_nabidky
       FROM shop_orders o
       WHERE o.shop_id = ${request.eshop.id} AND LOWER(o.email) = ${email}
       ORDER BY o.created_at DESC LIMIT 50
@@ -510,7 +527,7 @@ export default async function eshopApiRoutes(fastify) {
     const email = (request.query.email || '').trim().toLowerCase();
 
     const [row] = await sql`
-      SELECT o.*, ${vydanaFakturaSql()} AS vydana_faktura
+      SELECT o.*, ${vydanaFakturaSql()} AS vydana_faktura, ${prijemceSql()} AS prijemce_nabidky
       FROM shop_orders o
       WHERE o.shop_id = ${request.eshop.id} AND o.order_number = ${orderNumber} LIMIT 1
     `;

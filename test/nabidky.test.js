@@ -89,6 +89,11 @@ test('parser řádků nabídky', () => {
   const mnoho = Object.fromEntries(Array.from({ length: LIMITY.polozek + 1 }, (_, i) => [`polozka_${i}_nazev`, `R${i}`]));
   assert.equal(radkyNabidky(mnoho).chyba, 'polozek');
   assert.deepEqual(radkyNabidky({}).polozky, []);
+  assert.deepEqual(radkyNabidky({
+    polozka_0_nazev: 'Práce pletařky', polozka_0_sku: 'prace', polozka_0_cena: '2500',
+    polozka_1_nazev: 'Doprava', polozka_1_sku: ' Doprava ', polozka_1_cena: '89',
+    polozka_2_nazev: 'Příze', polozka_2_sku: 'Prize-1', polozka_2_cena: '300',
+  }).polozky.map((x) => x.sku), ['PRACE', 'DOPRAVA', 'Prize-1'], 'PRACE a DOPRAVA velkými, ostatní SKU beze změny');
   assert.equal(celeCislo('1 234'), 1234);
   assert.equal(celeCislo('-50'), -50);
   assert.equal(celeCislo('1,5'), null);

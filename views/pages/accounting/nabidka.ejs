@@ -68,7 +68,7 @@
         <span class="sekundarni jen-zobrazeni" style="font-size:13px;"><%= polozky.length %> <%= polozky.length === 1 ? 'řádek' : polozky.length >= 2 && polozky.length <= 4 ? 'řádky' : 'řádků' %></span>
       </div>
       <div class="card-body">
-        <%- include('../../includes/radky-nabidky', { polozky, soucet, form: lzeUpravit ? F : null,
+        <%- include('../../includes/radky-nabidky', { polozky, soucet, form: lzeUpravit ? F : null, prace: n.vyrobni_kroky,
           prazdne: lzeUpravit ? 'Nabídka zatím nemá řádky. Doplníte je tužkou.' : 'Bez řádků.' }) %>
       </div>
     </div>
@@ -171,6 +171,11 @@
         <% if (n.shop_order_id) { %>
           Vznikla objednávka
           <% if (user.can('ucetnictvi.objednavky')) { %><a href="/ucetnictvi/objednavky/<%= n.shop_order_id %>" class="mono">#<%= n.objednavka_cislo %></a><% } else { %><span class="mono">#<%= n.objednavka_cislo %></span><% } %>.
+          <% if (n.doruceni === 'prijemce') { %>
+          <span data-doruceni-pletarce>Balík jde pletařce <strong><%= n.prijemce_jmeno %> <%= n.prijemce_prijmeni %></strong>, hotový výrobek pošle zákazníkovi ona.<% if (n.sklad_vyzadan_at) { %> Sklad odepsán <%= casPraha(n.sklad_vyzadan_at) %>.<% } %></span>
+          <% } else if (n.sklad_vyzadan_at) { %>
+          <span>Sklad odepsán <%= casPraha(n.sklad_vyzadan_at) %>.</span>
+          <% } %>
         <% } else if (!n.shop_id) { %>
           Nabídka je bez e-shopu: fakturu vystavte ručně ve Vydaných fakturách.
         <% } %>
@@ -184,7 +189,7 @@
       <div class="hlaska hlaska-chyba pop-hlaska" role="alert" data-hlaska>⚠ <%= chybaSchvaleni %></div>
       <% } %>
       <% if (locals.schvaleni) { %>
-        <%- include('../../includes/schvaleni-nabidky', { schvaleni, n, url, e, kc, soucet, polozky, PLATBY_OBJEDNAVKY, PREKAZKY_SCHVALENI }) %>
+        <%- include('../../includes/schvaleni-nabidky', { schvaleni, n, url, e, kc, soucet, polozky, PLATBY_OBJEDNAVKY, PREKAZKY_SCHVALENI, PREKAZKY_DORUCENI }) %>
       <% } %>
 
       <% if (smiAkci(n.stav, 'odmitnout')) { %>

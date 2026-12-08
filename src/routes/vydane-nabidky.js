@@ -26,8 +26,9 @@ import {
 import { PREKAZKY_ODESLANI, nahledNabidky, odesilatelNabidky, odeslatNabidku, prekazkaOdeslani } from '../nabidky-odeslani.js';
 import { retezDokladu } from '../navazane-doklady.js';
 import {
-  PLATBY_OBJEDNAVKY, PREKAZKY_SCHVALENI, prekazkaSchvaleni, rezimSchvaleni, schvalitNabidku, udajeObjednavkyZFormulare,
-  upozorneniSchvaleni, vychoziUdajeObjednavky, vystavZalohovou, zaznamenatSchvaleni,
+  DORUCENI, PLATBY_OBJEDNAVKY, PREKAZKY_DORUCENI, PREKAZKY_SCHVALENI, doruceniKFormulari, jeRadekZbozi, prekazkaSchvaleni,
+  rezimSchvaleni, schvalitNabidku, udajeObjednavkyZFormulare, upozorneniSchvaleni, vychoziUdajeObjednavky, vystavZalohovou,
+  zaznamenatSchvaleni,
 } from '../nabidky-objednavka.js';
 import {
   CESTA_NABIDEK as CESTA, STAVY_NABIDEK, ZALOZKY_NABIDEK, KONECNE_STAVY,
@@ -83,6 +84,7 @@ const KODY_NAVAZANE = new Set(['nizsi', 'nizsiPravo', 'zalohova', 'zalohovaUz', 
 const CHYBY_SCHVALENI = {
   __proto__: null,
   ...PREKAZKY_SCHVALENI,
+  ...PREKAZKY_DORUCENI,
   jmeno: 'Vyplňte jméno i příjmení (Zásilkovna bez příjmení balík nepřijme).',
   email: 'Vyplňte platný e-mail zákazníka, přijde mu na něj zálohová faktura.',
   ico: 'IČO neprošlo kontrolou (osm číslic s kontrolní číslicí).',
@@ -203,6 +205,14 @@ export default async function vydaneNabidkyRoutes(fastify) {
       udaje: vychoziUdajeObjednavky(n),
       otevrit: Boolean(chybaSchvaleni),
     } : null;
+    // Doručení: zákazníkovi, nebo pletařce vybrané k poptávce (jen e-shop
+    // s přepínačem Zakázky z nabídky). Kontakty pletařky jen s crm.pletarky.
+    if (schvaleni?.rezim === 'objednavka' && !schvaleni.prekazka) {
+      const smiPletarky = request.user.can('crm.pletarky');
+      schvaleni.doruceni = { ...await doruceniKFormulari(sql, n, { smiPletarky }), smiPletarky };
+      schvaleni.maZbozi = data.polozky.some(jeRadekZbozi);
+      schvaleni.bezSku = data.polozky.some(r => !String(r.sku ?? '').trim());
+    }
     const vysledky = parametr(request.query.vysledek).split(',').filter(k => VYSLEDKY_SCHVALENI[k]).slice(0, 3)
       .map(k => VYSLEDKY_SCHVALENI[k]);
     const retez = await retezDokladu(sql, request.user, { nabidkaId: n.id }, { dnes });
@@ -215,7 +225,7 @@ export default async function vydaneNabidkyRoutes(fastify) {
       lzeUpravit, smiAkci, odesilaSe: odesilaSe(n),
       zmenenaPoOdeslani: zmenaOdOdeslani(data.polozky, data.posledniOdeslani),
       odesilatel, prekazkaOdeslani: prekazka ? PREKAZKY_ODESLANI[prekazka] : null,
-      schvaleni, chybaSchvaleni, vysledkySchvaleni: vysledky, PLATBY_OBJEDNAVKY, PREKAZKY_SCHVALENI, retez,
+      schvaleni, chybaSchvaleni, vysledkySchvaleni: vysledky, PLATBY_OBJEDNAVKY, PREKAZKY_SCHVALENI, PREKAZKY_DORUCENI, DORUCENI, retez,
       ulozeno: KODY_NAVAZANE.has(kodUlozeni) ? null : ULOZENO[kodUlozeni] || null,
       error: KODY_NAVAZANE.has(kodChyby) ? null : CHYBY[kodChyby] || null,
       navazaneUlozeno: KODY_NAVAZANE.has(kodUlozeni) ? ULOZENO[kodUlozeni] : null,
@@ -335,7 +345,7 @@ export default async function vydaneNabidkyRoutes(fastify) {
       return reply.redirect(adresa(id, 'saved=zaznamenana') + '#rozhodnuti');
     }
 
-    const { udaje, chyba: chybaFormulare } = udajeObjednavkyZFormulare(b);
+    const { udaje, chyba: chybaFormulare } = udajeObjednavkyZFormulare(b, { smiPletarky: request.user.can('crm.pletarky') });
     if (chybaFormulare) return chyba(chybaFormulare);
     const v = await schvalitNabidku(sql, id, udaje, opts);
     if (v.nenalezena) return reply.code(404).send('Nabídka nenalezena');

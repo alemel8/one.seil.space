@@ -51,6 +51,10 @@
 .pop-platby { display: flex; flex-direction: column; gap: 10px; font-size: 14px; }
 .pop-platby label { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; line-height: 1.45; }
 .pop-platby input { margin-top: 3px; flex: 0 0 auto; }
+.pop-platby label[hidden] { display: none; }
+.pop-platby input:disabled + span { opacity: .55; cursor: not-allowed; }
+.pop-sada { border: 0; padding: 0; margin: 12px 0 0; min-width: 0; }
+.pop-sada[hidden] { display: none; }
 .pop-prevod-pozn { margin: 0; padding-left: 18px; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
 .pop-souhlas { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; font-weight: 600; cursor: pointer; }
 .pop-souhlas input { margin-top: 3px; flex: 0 0 auto; }

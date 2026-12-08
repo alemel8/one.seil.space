@@ -11,9 +11,16 @@
 // Volá se vždy až po commitu párování, nikdy v jeho transakci: e-mail by
 // jinak odešel i při rollbacku.
 //
-// V etapě 2a: konečná faktura (vystavFakturuPoZaplaceni v
-// src/vyrizeni-objednavky.js), datum plnění = den platby. Etapa 2b sem přidá
-// žádost o odpis skladu u e-shopu.
+// Po zaplacení:
+//   1. konečná faktura (vystavFakturuPoZaplaceni v src/vyrizeni-objednavky.js),
+//      datum plnění = den platby;
+//   2. žádost na web e-shopu o odpis skladu (vyzadejOdpisSkladu), jen
+//      u e-shopu se zapnutým přepínačem Zakázky z nabídky
+//      (shop_poptavky.zakazky_z_nabidky). Web odepíše zboží jako u své
+//      objednávky a pošle „Objednat u dodavatele“, každou objednávku jen
+//      jednou, opakovaný požadavek nic nezdvojí. Úspěch zapíše
+//      nabidky.sklad_vyzadan_at. U dobírky se odpis žádá hned po schválení
+//      (src/nabidky-objednavka.js), další běhy tady jsou jen nový pokus.
 //
 // Když platby nepokryjí zálohovku, faktura nevznikne a objednávka nejde do
 // skladu (podminka v src/expedice.js hlídá zaplaceno_at). Obsluha dostane
@@ -24,6 +31,8 @@
 // upozorní i hlídání lhůty daňového dokladu (src/healthcheck-worker.js).
 
 import { sendPushToAll } from './push.js';
+import { brandForShopId } from './brand.js';
+import { PSEUDO_SKU, pozadejEshopOOdpisSkladu } from './expedice.js';
 import { zapisUdalostNabidky } from './nabidky.js';
 import { podZamkemObjednavky, vystavFakturuPoZaplaceni } from './vyrizeni-objednavky.js';
 
@@ -31,6 +40,9 @@ const kc = (n) => `${Number(n || 0).toLocaleString('cs-CZ')} Kč`;
 
 /** Druh záznamu v notification_log: jeden push na objednávku a druh problému. */
 const UDALOST_PUSH = 'nabidka_po_zaplaceni';
+
+/** Čeho se problém týká, do nadpisu push notifikace. */
+const TEMA_PROBLEMU = { __proto__: null, odpis: 'odpis skladu' };
 
 /**
  * Objednávky ze schválených nabídek bez zaplaceno_at, jejichž poslední
@@ -60,9 +72,13 @@ export async function objednavkyKFakturePoZaplaceni(sql, { orderId = null } = {}
  */
 async function ohlasProblem(sql, log, notify, { nabidkaId, orderId, orderNumber, druh, text }) {
   try {
+    // Faktura a odpis skladu mají každý svou poslední hlášku, ať se
+    // střídavé problémy nezapisují při každém běhu znovu.
+    const odpis = druh === 'odpis';
     const [posledni] = await sql`
       SELECT text FROM nabidky_udalosti
        WHERE nabidka_id = ${nabidkaId} AND druh = 'upozorneni' AND detail->>'poZaplaceni' = 'true'
+         AND (detail->>'druh' = 'odpis') = ${odpis}
        ORDER BY created_at DESC, id DESC LIMIT 1`;
     if (posledni?.text !== text) {
       await zapisUdalostNabidky(sql, nabidkaId, 'upozorneni', text, { poZaplaceni: true, druh, orderId });
@@ -71,8 +87,9 @@ async function ohlasProblem(sql, log, notify, { nabidkaId, orderId, orderNumber,
     const [uz] = await sql`SELECT 1 FROM notification_log WHERE event_type = ${UDALOST_PUSH} AND event_key = ${klic} LIMIT 1`;
     if (uz) return;
     await sql`INSERT INTO notification_log (event_type, event_key, message) VALUES (${UDALOST_PUSH}, ${klic}, ${text.slice(0, 500)})`;
+    const tema = TEMA_PROBLEMU[druh] ?? 'faktura po zaplacení';
     await notify({
-      title: orderNumber ? `Objednávka #${orderNumber} z nabídky: faktura po zaplacení` : 'Objednávka z nabídky: faktura po zaplacení',
+      title: orderNumber ? `Objednávka #${orderNumber} z nabídky: ${tema}` : `Objednávka z nabídky: ${tema}`,
       body: text,
       url: `/ucetnictvi/vydane-nabidky/${encodeURIComponent(nabidkaId)}#navazane`,
     }, 'expedice');
@@ -82,13 +99,96 @@ async function ohlasProblem(sql, log, notify, { nabidkaId, orderId, orderNumber,
 }
 
 /**
+ * Objednávky ze schválených nabídek, u kterých se má vyžádat odpis skladu:
+ * e-shop se zapnutým přepínačem Zakázky z nabídky, odpis ještě nepotvrzený
+ * (sklad_vyzadan_at), objednávka nestornovaná, zaplacená (zaplaceno_at:
+ * platby pokryly zálohovku, nebo obsluha přijala nižší platbu) nebo na
+ * dobírku, a aspoň jeden řádek se SKU zboží (práce a doprava se
+ * neodepisují). Nedoplacená objednávka tak neodepíše nic.
+ */
+export async function objednavkyKOdpisuSkladu(sql, { orderId = null } = {}) {
+  return sql`
+    SELECT n.id AS nabidka_id, n.cislo, o.id AS order_id, o.order_number, o.email, o.shop_id
+      FROM nabidky n
+      JOIN shop_orders o ON o.id = n.shop_order_id
+      JOIN shop_poptavky sp ON sp.shop_id = o.shop_id AND sp.zakazky_z_nabidky
+     WHERE n.stav = 'schvalena' AND n.sklad_vyzadan_at IS NULL
+       AND o.status <> 'Stornována'
+       AND (n.zaplaceno_at IS NOT NULL OR o.payment_method = 'Dobírka')
+       AND EXISTS (SELECT 1 FROM shop_order_items i
+                    WHERE i.order_id = o.id AND btrim(i.sku) <> ''
+                      AND upper(btrim(i.sku)) <> ALL(${PSEUDO_SKU}::text[]))
+       ${orderId ? sql`AND o.id = ${String(orderId)}` : sql``}
+     ORDER BY n.rozhodnuto_at NULLS LAST, n.id
+  `;
+}
+
+/**
+ * Požádá web e-shopu o odpis skladu u objednávek z objednavkyKOdpisuSkladu
+ * (s `orderId` jen u té jedné). Úspěch zapíše sklad_vyzadan_at a událost,
+ * chyba jde do historie (jen při změně textu) a obsluha dostane jeden push.
+ * Další běh to zkusí znovu. Volání webu běží mimo transakci; souběžné běhy
+ * nevadí, web odepisuje každou objednávku jen jednou. Sám nikdy nevyhodí.
+ *
+ * `pozadej` a `znacka` jdou podstrčit v testech. Vrací pole
+ * { orderId, nabidkaId, vysledek: 'odepsano' | 'chyba', chyba? }.
+ */
+export async function vyzadejOdpisSkladu(sql, log, {
+  orderId = null, uzivatelId = null, notify = sendPushToAll,
+  pozadej = pozadejEshopOOdpisSkladu, znacka = brandForShopId,
+} = {}) {
+  let kandidati;
+  try {
+    kandidati = await objednavkyKOdpisuSkladu(sql, { orderId });
+  } catch (err) {
+    log?.error?.({ err, orderId }, 'Objednávky k odpisu skladu se nepodařilo načíst');
+    return [];
+  }
+  const vysledky = [];
+  for (const k of kandidati) {
+    const zaklad = { orderId: k.order_id, nabidkaId: k.nabidka_id };
+    let chyba;
+    try {
+      const brand = await znacka(k.shop_id);
+      const r = await pozadej(log, brand, { shop_id: k.shop_id, order_number: k.order_number, email: k.email });
+      if (r.ok) {
+        const [zapsano] = await sql`
+          UPDATE nabidky SET sklad_vyzadan_at = NOW() WHERE id = ${k.nabidka_id} AND sklad_vyzadan_at IS NULL RETURNING id`;
+        if (zapsano) {
+          await zapisUdalostNabidky(sql, k.nabidka_id, 'objednavka',
+            r.uzOdepsano
+              ? `Web e-shopu potvrdil, že sklad k objednávce #${k.order_number} už byl odepsaný.`
+              : `Web e-shopu odepsal sklad k objednávce #${k.order_number} (co ve skladu chybí, hlásí e-mailem „Objednat u dodavatele“).`,
+            { orderId: k.order_id, odpisSkladu: true, uzOdepsano: Boolean(r.uzOdepsano) }, uzivatelId);
+        }
+        log?.info?.({ nabidka: k.nabidka_id, orderId: k.order_id }, 'odpis skladu u e-shopu vyžádán');
+        vysledky.push({ ...zaklad, vysledek: 'odepsano' });
+        continue;
+      }
+      chyba = r.error || 'neznámá chyba';
+    } catch (err) {
+      chyba = err?.message || 'neznámá chyba';
+      log?.error?.({ err, orderId: k.order_id, nabidka: k.nabidka_id }, 'Odpis skladu se nepodařilo vyžádat');
+    }
+    await ohlasProblem(sql, log, notify, {
+      ...zaklad, orderNumber: k.order_number, druh: 'odpis',
+      text: `Žádost o odpis skladu na webu e-shopu se nepovedla: ${chyba}. Další pokus proběhne při příštím stažení z banky.`,
+    });
+    vysledky.push({ ...zaklad, vysledek: 'chyba', chyba });
+  }
+  return vysledky;
+}
+
+/**
  * Projde zaplacené zálohovky objednávek z nabídek (s `orderId` jen tu jednu)
  * a vystaví konečné faktury. `prijmoutNizsi` (tlačítko na nabídce) vystaví
- * fakturu i z nižší platby. Vrací pole { orderId, nabidkaId, vysledek, … }.
+ * fakturu i z nižší platby. Pak vyžádá odpis skladu (vyzadejOdpisSkladu,
+ * volby `pozadejOdpis`, `znacka`). Vrací pole faktur { orderId, nabidkaId,
+ * vysledek, … }.
  */
 export async function zpracujZaplaceneNabidky(sql, log, {
   orderId = null, prijmoutNizsi = false, uzivatelId = null, now = new Date(),
-  notify = sendPushToAll, odesliFakturu,
+  notify = sendPushToAll, odesliFakturu, pozadejOdpis, znacka,
 } = {}) {
   const kandidati = await objednavkyKFakturePoZaplaceni(sql, { orderId });
   const vysledky = [];
@@ -127,6 +227,10 @@ export async function zpracujZaplaceneNabidky(sql, log, {
       vysledky.push({ ...zaklad, vysledek: 'chyba', chyba: err.message });
     }
   }
+  // Odpis skladu až po faktuře: zaplaceno_at z ní je podmínkou odpisu převodu.
+  await vyzadejOdpisSkladu(sql, log, {
+    orderId, uzivatelId, notify, ...(pozadejOdpis ? { pozadej: pozadejOdpis } : {}), ...(znacka ? { znacka } : {}),
+  });
   return vysledky;
 }
 

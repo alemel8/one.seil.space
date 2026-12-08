@@ -335,6 +335,31 @@ describe('objednávky po e-shopech', () => {
     assert.equal((await call(ctx.b.klic, 'GET', `/api/eshop/orders/by-number/${ctx.oA.orderNumber}`)).status, 404);
   });
 
+  test('příjemce balíku: null u běžné objednávky, pletařka jen ze schválené nabídky s doručením příjemci', async () => {
+    const adresa = `/api/eshop/orders/by-number/${ctx.oA.orderNumber}?email=${encodeURIComponent(ctx.mailA)}`;
+    const seznam = async () => (await call(ctx.a.klic, 'GET', `/api/eshop/orders?email=${encodeURIComponent(ctx.mailA)}`)).body.orders;
+    assert.ok((await seznam()).every((o) => o.prijemce === null), 'běžná objednávka (shipping_* jako fakturace) příjemce nemá');
+    assert.equal((await call(ctx.a.klic, 'GET', adresa)).body.order.prijemce, null);
+
+    const pid = `apip${r}`;
+    await sql`INSERT INTO poptavky (id, cislo, shop_id, zdroj, jmeno, email, prijato_at, smazat_po)
+              VALUES (${pid}, ${`APIP${r}`}, ${ctx.a.id}, 'rucne', 'Jana', ${ctx.mailA}, NOW(), CURRENT_DATE + 30)`;
+    try {
+      await sql`
+        INSERT INTO nabidky (id, cislo, poptavka_id, stav, shop_order_id, doruceni, prijemce_jmeno, prijemce_prijmeni, prijemce_telefon, prijemce_email)
+        VALUES (${`apin${r}`}, ${`QAPI${r}`}, ${pid}, 'schvalena', ${ctx.oA.orderId}, 'prijemce', 'Marie', 'Pletařka', '+420 608 000 111', '')`;
+      const ocekavany = { jmeno: 'Marie', prijmeni: 'Pletařka', telefon: '+420 608 000 111', email: '' };
+      assert.deepEqual((await call(ctx.a.klic, 'GET', adresa)).body.order.prijemce, ocekavany);
+      assert.deepEqual((await seznam()).find((o) => o.id === ctx.oA.orderId).prijemce, ocekavany);
+      assert.equal((await seznam()).find((o) => o.id === ctx.oAkarta.orderId).prijemce, null);
+
+      await sql`UPDATE nabidky SET doruceni = 'zakaznik', prijemce_jmeno = '', prijemce_prijmeni = '', prijemce_telefon = '' WHERE poptavka_id = ${pid}`;
+      assert.equal((await call(ctx.a.klic, 'GET', adresa)).body.order.prijemce, null, 'nabídka s doručením zákazníkovi příjemce nemá');
+    } finally {
+      await sql`DELETE FROM poptavky WHERE id = ${pid}`;
+    }
+  });
+
   test('zdroj objednávky a nákupní cena: by-number vrací atribuci, cost_price nikdy neopustí One SEIL', async () => {
     await overZdrojANakupniCenu('/api/eshop', ctx.a.klic, email('atribuce'));
   });

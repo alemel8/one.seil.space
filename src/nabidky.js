@@ -148,6 +148,9 @@ export function celeCislo(hodnota) {
   return /^-?\d{1,9}$/.test(s) ? Number(s) : null;
 }
 
+/** SKU řádků, které nejsou zboží: DOPRAVA (doprava jako řádek) a PRACE (práce pletařky). */
+export const SKU_VELKYMI = Object.freeze(['DOPRAVA', 'PRACE']);
+
 /**
  * Řádky nabídky z formuláře. Pole mají jedinečná jména podle pořadí
  * (polozka_0_nazev, polozka_0_pocet, …), vykresluje je server. Řádek bez
@@ -163,7 +166,10 @@ export function radkyNabidky(b) {
   for (const i of indexy) {
     const nazev = radek(b[`polozka_${i}_nazev`]);
     if (!nazev) continue;
-    const sku = radek(b[`polozka_${i}_sku`]);
+    const skuText = radek(b[`polozka_${i}_sku`]);
+    // Dopočtené řádky (doprava, práce pletařky) jen velkými písmeny: podle nich
+    // je pozná sklad, marketing i web e-shopu (PSEUDO_SKU v src/expedice.js).
+    const sku = SKU_VELKYMI.includes(skuText.toUpperCase()) ? skuText.toUpperCase() : skuText;
     const poznamka = radek(b[`polozka_${i}_poznamka`]);
     const pocetText = parametr(b[`polozka_${i}_pocet`]);
     const cenaText = parametr(b[`polozka_${i}_cena`]);
@@ -410,6 +416,7 @@ export async function nabidkaDetail(sql, id) {
            p.vyrizuje, p.smazat_po AS poptavka_smazat_po, p.shop_order_id AS poptavka_objednavka_id,
            s.name AS eshop_nazev, s.slug AS eshop_slug, s.active AS eshop_aktivni,
            COALESCE(sp.uchovani_mesicu, 12) AS uchovani_mesicu,
+           COALESCE(sp.vyrobni_kroky, FALSE) AS vyrobni_kroky, COALESCE(sp.zakazky_z_nabidky, FALSE) AS zakazky_z_nabidky,
            c.first_name AS kontakt_jmeno, c.last_name AS kontakt_prijmeni, c.email AS kontakt_email,
            f.name AS crm_firma,
            o.order_number AS objednavka_cislo, o.status AS objednavka_stav, o.payment_method AS objednavka_platba,

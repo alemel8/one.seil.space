@@ -42,7 +42,7 @@ describe('číslo zásilky', () => {
 
 describe('položky objednávky', () => {
   test('dopočtené řádky e-shopu se do skladu neposílají', () => {
-    for (const sku of ['SLEVA-REG', 'DOPRAVA', 'DOBIRKA']) {
+    for (const sku of ['SLEVA-REG', 'DOPRAVA', 'DOBIRKA', 'PRACE', ' prace ']) {
       assert.equal(jePseudoPolozka(sku), true, sku);
     }
     assert.equal(jePseudoPolozka('T03065'), false);

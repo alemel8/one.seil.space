@@ -13,13 +13,23 @@
 // Po zaplacení zálohovky vznikne hned konečná faktura (src/nabidky-po-zaplaceni.js,
 // DUZP = den platby) a objednávku vezme expedice podle kadence e-shopu,
 // u dobírky hned. Balík podá e-shop (podat-balik si objednávku načte
-// z One SEIL). E-shop u ní neodepíše sklad a nepošle potvrzení.
+// z One SEIL). Potvrzení objednávky e-shop nepošle.
 //
-// Balík podává e-shop na jméno, e-mail a telefon z fakturace (Dílna:
-// src/lib/orderFulfilment.ts), proto formulář nemá jiného příjemce a jméno
-// i příjmení jsou povinné (Zásilkovna bez příjmení balík nepřijme).
-// Výdejní místo je povinné: na detailu objednávky se doplnit nedá
-// a expedice by objednávku bez něj jen držela.
+// Doručení (etapa 2b): balík jde zákazníkovi, nebo pletařce vybrané
+// v kartě Pletařky na poptávce (poptavky_pletarky ve stavu 'vybrana'). Pletařku
+// nabízí jen e-shop se zapnutým přepínačem Zakázky z nabídky
+// (shop_poptavky.zakazky_z_nabidky): jeho web umí balík jinému příjemci
+// (pole `prijemce` v API objednávek) a odpis skladu po zaplacení
+// (src/nabidky-po-zaplaceni.js). U pletařky dostanou doručovací údaje
+// (shipping_*, pickup_point_*) její jméno, telefon a výdejní místo,
+// fakturace, e-mail a doklady zůstávají zákazníkovi. Nabídka drží snímek
+// příjemce (prijemce_*), web ho pozná jen podle něj, nikdy podle shipping_*.
+// Balík pletařce jde jen převodem (dobírku by platila pletařka) a každý
+// řádek potřebuje SKU (sklad balí zboží, PRACE a DOPRAVA přeskočí).
+//
+// Jméno i příjmení příjemce jsou povinné (Zásilkovna bez příjmení balík
+// nepřijme). Výdejní místo je povinné: na detailu objednávky se doplnit
+// nedá a expedice by objednávku bez něj jen držela.
 //
 // Souběh: vše se zapisuje pod zamkniNabidky (poptávka, pak její nabídky),
 // stejně jako odeslání, uložení, odmítnutí a zrušení. Dvojí schválení,
@@ -37,6 +47,8 @@ import {
   zmenaOdOdeslani,
 } from './nabidky.js';
 import { podZamkemObjednavky } from './vyrizeni-objednavky.js';
+import { PSEUDO_SKU } from './expedice.js';
+import { vyzadejOdpisSkladu } from './nabidky-po-zaplaceni.js';
 
 /** Platby, které schválení nabízí. Kartou ne: platí se v pokladně e-shopu. Popisky jako API e-shopu. */
 export const PLATBY_OBJEDNAVKY = Object.freeze({ transfer: 'Bankovní převod', cod: 'Dobírka' });
@@ -52,11 +64,40 @@ export const PREKAZKY_SCHVALENI = Object.freeze({
   rezim: 'U nabídky se teď schvaluje jinak (e-shop se mezitím změnil). Načtěte stránku znovu.',
 });
 
+/** Kam jde balík objednávky z nabídky. 'prijemce' = pletařka vybraná k poptávce. */
+export const DORUCENI = Object.freeze({ zakaznik: 'Zákazníkovi', prijemce: 'Pletařce' });
+
+/** Proč balík nejde pletařce a proč nejde dobírka; texty pro kartu Rozhodnutí zákazníka. */
+export const PREKAZKY_DORUCENI = Object.freeze({
+  pletarkaEshop: 'Balík pletařce tenhle e-shop zatím neumí (Nastavení → Eshopy → e-shop → Poptávky → Zakázky z nabídky).',
+  pletarkaVyber: 'K poptávce není vybraná pletařka. Vyberte ji v kartě Pletařky na poptávce, nebo pošlete balík zákazníkovi.',
+  pletarkaSmazana: 'Vybraná pletařka má smazaný profil. Vyberte jinou, nebo pošlete balík zákazníkovi.',
+  pletarkaCiziEshop: 'Vybraná pletařka patří jinému e-shopu než poptávka.',
+  pletarkaUdaje: 'Pletařce chybí jméno, příjmení, telefon nebo výdejní místo. Doplňte je v její kartě v CRM.',
+  pletarkaFormular: 'Vyplňte jméno, příjmení a telefon pletařky, číslo výdejního místa (jen číslice) a jeho název. E-mail musí mít platný tvar.',
+  pletarkaDobirka: 'Balík pletařce jde jen bankovním převodem, dobírku by platila pletařka.',
+  pletarkaSku: 'Každý řádek nabídky potřebuje SKU: doplňte SKU zboží, nebo PRACE u práce pletařky.',
+  dobirkaBezZbozi: 'Nabídka nemá žádný řádek zboží (jen práci nebo dopravu). Dobírka potřebuje balík, zvolte převod.',
+  doruceni: 'Vyberte, komu balík půjde.',
+});
+
 /** Délky polí formuláře (sloupce shop_orders jsou TEXT, tohle jsou rozumné meze). */
 const DELKY = Object.freeze({
   jmeno: 100, prijmeni: 100, firma: 200, ico: 20, dic: 20, email: 254, telefon: 50,
   ulice: 200, mesto: 100, psc: 20, stat: 100, vydejni_misto_id: 20, vydejni_misto_nazev: 300,
 });
+
+/** Délky údajů pletařky ve formuláři (jen s právem crm.pletarky). */
+const DELKY_PRIJEMCE = Object.freeze({
+  prijemce_jmeno: 100, prijemce_prijmeni: 100, prijemce_telefon: 50, prijemce_email: 254,
+  prijemce_misto_id: 12, prijemce_misto_nazev: 300,
+});
+
+/** Číslo výdejního místa pletařky: jen číslice, nejvýš 12 (jako evidence pletařek). */
+const MISTO_PLETARKY = /^\d{1,12}$/;
+
+/** Řádek zboží: SKU mimo pseudopoložky (PRACE, DOPRAVA, …), jako podmínka expedice. Řádek bez SKU se počítá jako zboží. */
+export const jeRadekZbozi = (r) => !PSEUDO_SKU.includes(String(r?.sku ?? '').trim().toUpperCase());
 
 const kc = (n) => `${Number(n || 0).toLocaleString('cs-CZ')} Kč`;
 
@@ -118,9 +159,15 @@ export function vychoziUdajeObjednavky(n) {
 
 /**
  * Údaje objednávky z formuláře: { udaje } nebo { chyba: kód }.
- * Kódy: dlouhe, jmeno, email, ico, misto, platba.
+ * Kódy: dlouhe, jmeno, email, ico, misto, platba, doruceni, pletarkaFormular.
+ *
+ * `doruceni` 'prijemce' (pletařka): výdejní místo zákazníka se nebere.
+ * Údaje pletařky (`prijemce`) se z formuláře berou jen od uživatele
+ * s právem crm.pletarky (`smiPletarky`), jinak je `prijemce` null a server
+ * je při schválení doplní z evidence. Zda pletařka vůbec jde, ověří
+ * schvalitNabidku pod zámkem.
  */
-export function udajeObjednavkyZFormulare(b = {}) {
+export function udajeObjednavkyZFormulare(b = {}, { smiPletarky = false } = {}) {
   const u = Object.fromEntries(Object.keys(DELKY).map((k) => [k, radek(b[k])]));
   if (Object.entries(DELKY).some(([k, max]) => u[k].length > max)) return { chyba: 'dlouhe' };
   if (!u.jmeno || !u.prijmeni) return { chyba: 'jmeno' };
@@ -131,11 +178,128 @@ export function udajeObjednavkyZFormulare(b = {}) {
     u.ico = ico;
   }
   u.dic = u.dic.replace(/\s+/g, '').toUpperCase();
-  if (!/^\d{1,10}$/.test(u.vydejni_misto_id) || !u.vydejni_misto_nazev) return { chyba: 'misto' };
+  const doruceni = radek(b.doruceni) || 'zakaznik';
+  if (!Object.hasOwn(DORUCENI, doruceni)) return { chyba: 'doruceni' };
+  let prijemce = null;
+  if (doruceni === 'zakaznik') {
+    if (!/^\d{1,10}$/.test(u.vydejni_misto_id) || !u.vydejni_misto_nazev) return { chyba: 'misto' };
+  } else {
+    u.vydejni_misto_id = '';
+    u.vydejni_misto_nazev = '';
+    if (smiPletarky) {
+      const r = Object.fromEntries(Object.keys(DELKY_PRIJEMCE).map((k) => [k, radek(b[k])]));
+      if (Object.entries(DELKY_PRIJEMCE).some(([k, max]) => r[k].length > max)) return { chyba: 'pletarkaFormular' };
+      if (!r.prijemce_jmeno || !r.prijemce_prijmeni || !r.prijemce_telefon
+        || !MISTO_PLETARKY.test(r.prijemce_misto_id) || !r.prijemce_misto_nazev
+        || (r.prijemce_email && !platnyEmail(r.prijemce_email))) return { chyba: 'pletarkaFormular' };
+      prijemce = {
+        jmeno: r.prijemce_jmeno, prijmeni: r.prijemce_prijmeni, telefon: r.prijemce_telefon, email: r.prijemce_email,
+        misto_id: r.prijemce_misto_id, misto_nazev: r.prijemce_misto_nazev,
+      };
+    }
+  }
   if (!u.stat) u.stat = 'Česká republika';
   const platba = radek(b.platba);
   if (!Object.hasOwn(PLATBY_OBJEDNAVKY, platba)) return { chyba: 'platba' };
-  return { udaje: { ...u, platba } };
+  return { udaje: { ...u, platba, doruceni, prijemce } };
+}
+
+/**
+ * Pletařka vybraná k poptávce (poptavky_pletarky ve stavu 'vybrana', nejvýš
+ * jedna) s údaji pro balík, nebo null. Jméno, příjmení a telefon z účtu
+ * e-shopu, jinak z kontaktu (jako CRM), e-mail z kontaktu, výdejní místo
+ * z evidence pletařky. `zamknout` (v transakci pod zámkem poptávky) zamkne
+ * řádek výběru: souběžné smazání profilu pak počká a vybranou zakázku uvidí
+ * (smazatPletarku zamyká týž řádek), výběr a zrušení výběru zamykají
+ * poptávku, takže stav se pod zámkem nezmění.
+ */
+export async function pletarkaProDoruceni(db, poptavkaId, { zamknout = false } = {}) {
+  const [r] = await db`
+    SELECT p.id, p.shop_id, p.stav, p.profil_smazan_at,
+           btrim(COALESCE(cs.first_name, c.first_name, '')) AS jmeno,
+           btrim(COALESCE(cs.last_name, c.last_name, ''))   AS prijmeni,
+           btrim(COALESCE(cs.phone, c.phone, ''))           AS telefon,
+           btrim(COALESCE(c.email, ''))                     AS email,
+           btrim(p.vydejni_misto_id) AS misto_id, btrim(p.vydejni_misto) AS misto_nazev
+      FROM poptavky_pletarky o
+      JOIN pletarky p ON p.id = o.pletarka_id
+      LEFT JOIN crm_contact_shops cs ON cs.contact_id = p.contact_id AND cs.shop_id = p.shop_id
+      LEFT JOIN crm_contacts c       ON c.id = p.contact_id
+     WHERE o.poptavka_id = ${String(poptavkaId)} AND o.stav = 'vybrana'
+     ORDER BY o.id
+     LIMIT 1
+     ${zamknout ? db`FOR SHARE OF o` : db``}
+  `;
+  return r ?? null;
+}
+
+/** Úplné údaje pro balík (jméno, příjmení, telefon, číslo a název výdejního místa)? E-mail je volitelný. */
+export const udajePletarkyUplne = (r) => Boolean(r?.jmeno && r.prijmeni && r.telefon
+  && MISTO_PLETARKY.test(r.misto_id || '') && r.misto_nazev);
+
+/** Zapnutý přepínač Zakázky z nabídky u e-shopu (balík jinému příjemci a odpis skladu po zaplacení). */
+export async function zakazkyZNabidky(db, shopId) {
+  if (!shopId) return false;
+  const [r] = await db`SELECT zakazky_z_nabidky FROM shop_poptavky WHERE shop_id = ${shopId}`;
+  return Boolean(r?.zakazky_z_nabidky);
+}
+
+/**
+ * Volba doručení pro formulář schválení (server ji při schválení ověří
+ * znovu pod zámkem): { zapnuto, pletarka, duvod, kontakty, vychozi }.
+ *  - zapnuto: e-shop poptávky má přepínač Zakázky z nabídky;
+ *  - pletarka: { id, jmeno } vybrané pletařky, nebo null;
+ *  - duvod: proč balík pletařce teď nejde (kód PREKAZKY_DORUCENI), nebo null.
+ *    Chybějící údaje blokují jen uživatele bez crm.pletarky, kdo právo má,
+ *    doplní je ve formuláři;
+ *  - kontakty: údaje pletařky pro formulář, jen s `smiPletarky`;
+ *  - vychozi: 'prijemce', když pletařka jde, jinak 'zakaznik'.
+ * `n` je řádek nabidkaDetail (shop_id a poptavka_id z poptávky).
+ */
+export async function doruceniKFormulari(db, n, { smiPletarky = false } = {}) {
+  const zapnuto = Boolean(n.shop_id) && await zakazkyZNabidky(db, n.shop_id);
+  if (!zapnuto) return { zapnuto: false, pletarka: null, duvod: null, kontakty: null, vychozi: 'zakaznik' };
+  const pl = await pletarkaProDoruceni(db, n.poptavka_id);
+  let duvod = null;
+  if (!pl) duvod = 'pletarkaVyber';
+  else if (pl.profil_smazan_at) duvod = 'pletarkaSmazana';
+  else if (pl.shop_id !== n.shop_id) duvod = 'pletarkaCiziEshop';
+  else if (!smiPletarky && !udajePletarkyUplne(pl)) duvod = 'pletarkaUdaje';
+  const jmeno = pl ? (`${pl.jmeno} ${pl.prijmeni}`.trim() || 'Pletařka') : '';
+  return {
+    zapnuto,
+    pletarka: pl ? { id: pl.id, jmeno } : null,
+    duvod,
+    kontakty: pl && smiPletarky && !duvod
+      ? { jmeno: pl.jmeno, prijmeni: pl.prijmeni, telefon: pl.telefon, email: pl.email, misto_id: pl.misto_id, misto_nazev: pl.misto_nazev }
+      : null,
+    vychozi: pl && !duvod ? 'prijemce' : 'zakaznik',
+  };
+}
+
+/**
+ * Doručení pod zámkem nabídek: { prijemce } (null = zákazník), nebo { chyba }
+ * (kódy PREKAZKY_DORUCENI). Pletařku ověří znovu: pořád vybraná, profil
+ * nesmazaný, e-shop poptávky. Stav Nespolupracuje se nehlídá, vybranou
+ * zakázku pletařka dokončí. Údaje vezme z formuláře (udaje.prijemce, jen
+ * s crm.pletarky), jinak z evidence.
+ */
+async function doruceniPodZamkem(tx, { p, eshop, udaje, polozky }) {
+  if (udaje.doruceni !== 'prijemce') {
+    if (udaje.platba === 'cod' && !polozky.some(jeRadekZbozi)) return { chyba: 'dobirkaBezZbozi' };
+    return { prijemce: null };
+  }
+  if (!(await zakazkyZNabidky(tx, eshop.id))) return { chyba: 'pletarkaEshop' };
+  if (udaje.platba !== 'transfer') return { chyba: 'pletarkaDobirka' };
+  if (polozky.some((r) => !String(r.sku ?? '').trim())) return { chyba: 'pletarkaSku' };
+  const pl = await pletarkaProDoruceni(tx, p.id, { zamknout: true });
+  if (!pl) return { chyba: 'pletarkaVyber' };
+  if (pl.profil_smazan_at) return { chyba: 'pletarkaSmazana' };
+  if (pl.shop_id !== eshop.id) return { chyba: 'pletarkaCiziEshop' };
+  const udajeBaliku = udaje.prijemce ?? pl;
+  if (!udajePletarkyUplne(udajeBaliku)) return { chyba: udaje.prijemce ? 'pletarkaFormular' : 'pletarkaUdaje' };
+  const { jmeno, prijmeni, telefon, email = '', misto_id, misto_nazev } = udajeBaliku;
+  return { prijemce: { pletarkaId: pl.id, jmeno, prijmeni, telefon, email: email || '', misto_id, misto_nazev } };
 }
 
 /**
@@ -222,8 +386,11 @@ function vetaUpozorneni(u) {
  * Číslo z řady e-shopu se při chybě vrátí s celou transakcí. CRM a zálohovka
  * jdou až po commitu: jejich chyba objednávku nezruší, jen skončí
  * v `upozorneni` (crm, zalohovka, zalohovkaEmail) a v historii nabídky.
+ * U dobírky pak odpis skladu (`odpisSkladu`, v testech podstrčený).
  */
-export async function schvalitNabidku(sql, id, udaje, { uzivatelId = null, potvrzeno = false, log = null } = {}) {
+export async function schvalitNabidku(sql, id, udaje, {
+  uzivatelId = null, potvrzeno = false, log = null, odpisSkladu = vyzadejOdpisSkladu,
+} = {}) {
   const platba = PLATBY_OBJEDNAVKY[udaje.platba];
   const zalozena = await sql.begin(async (tx) => {
     const zamceno = await zamkniNabidky(tx, { nabidkaId: id });
@@ -231,12 +398,22 @@ export async function schvalitNabidku(sql, id, udaje, { uzivatelId = null, potvr
     const k = await kontrolaPodZamkem(tx, zamceno, { potvrzeno, rezim: 'objednavka' });
     if (!k.n) return k;
     const { n, p, eshop, polozky, upozorneni } = k;
+    const d = await doruceniPodZamkem(tx, { p, eshop, udaje, polozky });
+    if (d.chyba) return d;
+    const { prijemce } = d;
 
     const orderNumber = await prideleneCisloObjednavky(tx, eshop.id);
     const orderId = generateId();
     const celkem = soucetRadku(polozky);
     const kody = await kodyDodavatele(tx, eshop.id, polozky);
-    // Doručení = fakturace: balík jde na zákazníka (viz hlavička souboru).
+    // Doručení: zákazníkovi = fakturace, pletařce její jméno, telefon
+    // a výdejní místo bez adresy (viz hlavička souboru).
+    const dor = prijemce
+      ? { jmeno: prijemce.jmeno, prijmeni: prijemce.prijmeni, firma: '', telefon: prijemce.telefon,
+          ulice: '', mesto: '', psc: '', misto_id: prijemce.misto_id, misto_nazev: prijemce.misto_nazev }
+      : { jmeno: udaje.jmeno, prijmeni: udaje.prijmeni, firma: udaje.firma, telefon: udaje.telefon,
+          ulice: udaje.ulice, mesto: udaje.mesto, psc: udaje.psc,
+          misto_id: udaje.vydejni_misto_id, misto_nazev: udaje.vydejni_misto_nazev };
     await tx`
       INSERT INTO shop_orders (
         id, shop_id, order_number, status, payment_method, shipping_method,
@@ -248,9 +425,9 @@ export async function schvalitNabidku(sql, id, udaje, { uzivatelId = null, potvr
         ${orderId}, ${eshop.id}, ${orderNumber}, 'Přijata', ${platba}, 'Zásilkovna',
         ${udaje.jmeno}, ${udaje.prijmeni}, ${udaje.firma}, ${udaje.ico}, ${udaje.dic}, ${udaje.email},
         ${udaje.telefon}, ${udaje.ulice}, ${udaje.mesto}, ${udaje.psc}, ${udaje.stat},
-        ${udaje.jmeno}, ${udaje.prijmeni}, ${udaje.firma}, ${udaje.telefon},
-        ${udaje.ulice}, ${udaje.mesto}, ${udaje.psc},
-        ${udaje.vydejni_misto_id}, ${udaje.vydejni_misto_nazev}, ${celkem}, '',
+        ${dor.jmeno}, ${dor.prijmeni}, ${dor.firma}, ${dor.telefon},
+        ${dor.ulice}, ${dor.mesto}, ${dor.psc},
+        ${dor.misto_id}, ${dor.misto_nazev}, ${celkem}, '',
         ${`Z nabídky ${n.cislo} (poptávka ${p.cislo}).`}, ${uzivatelId}, ${uzivatelId}
       )
     `;
@@ -264,26 +441,31 @@ export async function schvalitNabidku(sql, id, udaje, { uzivatelId = null, potvr
 
     await tx`
       UPDATE nabidky SET stav = 'schvalena', rozhodnuto_at = NOW(), shop_order_id = ${orderId}, odesila_od = NULL,
+             doruceni = ${prijemce ? 'prijemce' : 'zakaznik'}, prijemce_pletarka_id = ${prijemce?.pletarkaId ?? null},
+             prijemce_jmeno = ${prijemce?.jmeno ?? ''}, prijemce_prijmeni = ${prijemce?.prijmeni ?? ''},
+             prijemce_telefon = ${prijemce?.telefon ?? ''}, prijemce_email = ${prijemce?.email ?? ''},
              modified_by = ${uzivatelId}, modified_at = NOW()
        WHERE id = ${n.id}
     `;
+    const komu = prijemce ? `, balík pletařce ${prijemce.jmeno} ${prijemce.prijmeni}` : '';
     await zapisUdalostNabidky(tx, n.id, 'rozhodnuti',
-      `${popisStavuNabidky(n.stav)} → ${popisStavuNabidky('schvalena')}. Zákazník schválil, vytvořena objednávka #${orderNumber} (${platba}, ${kc(celkem)})${vetaUpozorneni(upozorneni)}`,
-      { z: n.stav, na: 'schvalena', orderId, orderNumber, platba, celkem, upozorneni }, uzivatelId);
+      `${popisStavuNabidky(n.stav)} → ${popisStavuNabidky('schvalena')}. Zákazník schválil, vytvořena objednávka #${orderNumber} (${platba}, ${kc(celkem)}${komu})${vetaUpozorneni(upozorneni)}`,
+      { z: n.stav, na: 'schvalena', orderId, orderNumber, platba, celkem, upozorneni,
+        doruceni: prijemce ? 'prijemce' : 'zakaznik', pletarkaId: prijemce?.pletarkaId ?? null }, uzivatelId);
     await zrusSourozence(tx, zamceno, n, uzivatelId);
     await poptavkaPoSchvaleni(tx, p, {
       orderId,
-      text: `Zákazník schválil nabídku ${n.cislo}, vytvořena objednávka #${orderNumber} (${platba}, ${kc(celkem)})`,
+      text: `Zákazník schválil nabídku ${n.cislo}, vytvořena objednávka #${orderNumber} (${platba}, ${kc(celkem)}${komu})`,
       detail: { nabidkaId: n.id, cislo: n.cislo, orderId, orderNumber, platba, celkem, radku: polozky.length },
     }, uzivatelId);
-    return { ok: true, n, p, eshop, orderId, orderNumber };
+    return { ok: true, n, p, eshop, orderId, orderNumber, pletarkaId: prijemce?.pletarkaId ?? null };
   });
   if (!zalozena.ok) return zalozena;
 
-  const { n, p, eshop, orderId, orderNumber } = zalozena;
+  const { n, p, eshop, orderId, orderNumber, pletarkaId } = zalozena;
   const upozorneni = [];
-  // Do logu jen identifikátory, ne údaje zákazníka.
-  log?.info({ nabidka: id, cislo: n.cislo, poptavka: p.id, shopId: eshop.id, orderId, orderNumber, userId: uzivatelId },
+  // Do logu jen identifikátory, ne údaje zákazníka ani pletařky.
+  log?.info({ nabidka: id, cislo: n.cislo, poptavka: p.id, shopId: eshop.id, orderId, orderNumber, pletarkaId, userId: uzivatelId },
     'Nabídka schválena, objednávka vytvořena');
 
   // CRM jako u každé objednávky; kontakt přiřazený k nabídce (převzatý
@@ -332,6 +514,15 @@ export async function schvalitNabidku(sql, id, udaje, { uzivatelId = null, potvr
   if (udaje.platba === 'transfer') {
     const z = await vystavZalohovou(sql, log, { nabidkaId: id, orderId, orderNumber, email: udaje.email, uzivatelId });
     if (z !== 'ok') upozorneni.push(z);
+  } else {
+    // Dobírka: odpis skladu hned po schválení (jen e-shop s přepínačem
+    // Zakázky z nabídky). Převod odepíše až zaplacení. Chybu ohlásí a zkusí
+    // znovu běh po zaplacení (Fio, nejpozději do 10 minut).
+    try {
+      await odpisSkladu(sql, log, { orderId, uzivatelId });
+    } catch (err) {
+      log?.warn({ err, nabidka: id, orderId }, 'odpis skladu po schválení dobírky selhal (zkusí se znovu)');
+    }
   }
 
   return { ok: true, orderId, orderNumber, upozorneni };

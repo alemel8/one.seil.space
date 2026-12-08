@@ -26,7 +26,7 @@
  *   **ROAS** = tržby / náklady. **CPA** = náklady / počet objednávek.
  *   **Průměrná objednávka** = tržby / počet. **Zisk** = marže − náklady.
  *   **ROI** = zisk / náklady × 100. Dělení nulou → `null` (UI ukáže „–“).
- * - **Marže** z položek bez pseudo-řádků (SLEVA-REG, DOPRAVA, DOBIRKA –
+ * - **Marže** z položek bez pseudo-řádků (SLEVA-REG, DOPRAVA, DOBIRKA, PRACE –
  *   `jePseudoPolozka`, místní kopie z expedice.js): s `cost_price` → (price/1,21 − nákupní bez DPH) × qty
  *   (nákupní s DPH se nejdřív dělí 1,21); bez ní → price/1,21 × qty ×
  *   `shops.marketing_margin_pct`/100; bez obojího nic, jen do koše
@@ -65,7 +65,9 @@ export function bezDph(sDph) {
 
 /**
  * Dopočtené řádky e-shopu mezi položkami objednávky (doprava, dobírka,
- * sleva za registraci) – do tržeb za zboží ani do marže nepatří.
+ * sleva za registraci) a práce pletařky u zakázek z vydané nabídky (PRACE)
+ * – do tržeb za zboží ani do marže nepatří. Celkové tržby (total_price)
+ * je obsahují dál.
  *
  * sjednotit s expedice.js: kopie `PSEUDO_SKU` a `jePseudoPolozka`
  * (src/expedice.js). Import odtamtud by do čistého modulu i do
@@ -74,7 +76,7 @@ export function bezDph(sDph) {
  * až bude seznam v samostatném modulu, vzít ho odtamtud. Test hlídá, že se
  * kopie od expedice.js neliší.
  */
-export const PSEUDO_SKU = ['SLEVA-REG', 'DOPRAVA', 'DOBIRKA'];
+export const PSEUDO_SKU = ['SLEVA-REG', 'DOPRAVA', 'DOBIRKA', 'PRACE'];
 
 export function jePseudoPolozka(sku) {
   return PSEUDO_SKU.includes(String(sku ?? '').trim().toUpperCase());

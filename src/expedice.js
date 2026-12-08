@@ -60,8 +60,13 @@ export const VYCHOZI_KADENCE = Object.freeze({ dny: Object.freeze([1, 2, 3, 4, 5
  * Dopočtené řádky, které e-shop ukládá mezi položky objednávky (doprava,
  * dobírka, sleva za registraci). Zrcadlo `ADJUSTMENT_SKUS` v e-shopu –
  * sklad je vychystávat nemá.
+ *
+ * PRACE je práce pletařky na objednávce z vydané nabídky (zakázka Dílny):
+ * není zboží, sklad ji nebalí a do tržeb za zboží nepatří. V e-shopu mezi
+ * ADJUSTMENT_SKUS není, zákazník ji vidí jako běžnou položku. Kopie
+ * seznamu je v src/marketing/kpi.js.
  */
-export const PSEUDO_SKU = ['SLEVA-REG', 'DOPRAVA', 'DOBIRKA'];
+export const PSEUDO_SKU = ['SLEVA-REG', 'DOPRAVA', 'DOBIRKA', 'PRACE'];
 
 /** Běh visící v „probiha“ déle než tohle spadl i s procesem. */
 const ZAMRZLY_BEH_MS = 30 * 60_000;
@@ -409,7 +414,14 @@ function podminkaKExpediciVsech(sql) {
   return podminka(sql, sql`s.id`, sql`COALESCE(s.warehouse_dispatch_since, DATE '1970-01-01')`);
 }
 
-/** Jádro obou podmínek; `shopId` i `od` jsou hodnota, nebo fragment SQL. */
+/**
+ * Jádro obou podmínek; `shopId` i `od` jsou hodnota, nebo fragment SQL.
+ *
+ * Objednávka z nabídky bez řádku zboží (jen práce pletařky, doprava) do
+ * skladu nejde: sklad nemá co balit. Vyřízenou ji označí obsluha, faktura
+ * už existuje. Řádek bez SKU se počítá jako zboží (běžná nabídka
+ * zákazníkovi ho mít smí).
+ */
 function podminka(sql, shopId, od) {
   return sql`
         o.shop_id = ${shopId}
@@ -422,7 +434,10 @@ function podminka(sql, shopId, od) {
       OR  o.payment_method = 'Dobírka'
     )
     AND (o.payment_method <> 'Bankovní převod'
-         OR NOT EXISTS (SELECT 1 FROM nabidky n WHERE n.shop_order_id = o.id AND n.zaplaceno_at IS NULL))`;
+         OR NOT EXISTS (SELECT 1 FROM nabidky n WHERE n.shop_order_id = o.id AND n.zaplaceno_at IS NULL))
+    AND (NOT EXISTS (SELECT 1 FROM nabidky n WHERE n.shop_order_id = o.id)
+         OR EXISTS (SELECT 1 FROM shop_order_items i
+                     WHERE i.order_id = o.id AND upper(btrim(i.sku)) <> ALL(${PSEUDO_SKU}::text[])))`;
 }
 
 /** Stav pro sloupec „Sklad“ v administraci. Staví na téže podmínce jako e-mail. */
@@ -547,6 +562,44 @@ export async function pozadejEshopOPodaniBaliku(log, brand, order) {
     return { ok: true, httpStatus: res.status, tracking: data.tracking || '', uzPodano: Boolean(data.uzPodano) };
   } catch (err) {
     log?.error?.({ err, order: order.order_number }, 'Podání balíku se nepodařilo vyžádat');
+    return { ok: false, error: err.message };
+  }
+}
+
+/**
+ * Požádá web e-shopu o odpis skladu k objednávce z vydané nabídky
+ * (zakázka Dílny): web odepíše zboží jako u své objednávky a pošle e-mail
+ * „Objednat u dodavatele“. Volá ho src/nabidky-po-zaplaceni.js u převodu po
+ * zaplacení zálohovky, u dobírky hned po schválení, jen u e-shopu se
+ * zapnutým přepínačem shop_poptavky.zakazky_z_nabidky.
+ *
+ * Ověření jako podání balíku: tajemství e-shopu v hlavičce, číslo objednávky
+ * a e-mail zákazníka v těle. Web odepisuje každou objednávku jen jednou,
+ * opakovaný požadavek nic nezdvojí (`uzOdepsano`).
+ *
+ * Nikdy nevyhazuje. Vrací { ok, httpStatus, uzOdepsano } nebo { ok: false, error }.
+ */
+export async function pozadejEshopOOdpisSkladu(log, brand, order, { fetchImpl = fetch } = {}) {
+  const secret = await webhookSecretEshopu(order.shop_id ?? brand?.id, log, brand);
+  if (!secret) return { ok: false, error: 'E-shop nemá tajemství pro volání webu (Nastavení → Eshopy)' };
+  if (!brand?.url) return { ok: false, error: 'E-shop nemá vyplněnou adresu' };
+
+  try {
+    const res = await fetchImpl(`${brand.url}/api/orders/odepsat-sklad`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-webhook-secret': secret },
+      body: JSON.stringify({ orderNumber: order.order_number, email: order.email }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      log?.error?.({ order: order.order_number, status: res.status, data }, 'E-shop odmítl odepsat sklad');
+      return { ok: false, httpStatus: res.status, error: data?.error || `HTTP ${res.status}` };
+    }
+    log?.info?.({ order: order.order_number, uzOdepsano: Boolean(data.uzOdepsano) }, 'Sklad odepsán');
+    return { ok: true, httpStatus: res.status, uzOdepsano: Boolean(data.uzOdepsano) };
+  } catch (err) {
+    log?.error?.({ err, order: order.order_number }, 'Odpis skladu se nepodařilo vyžádat');
     return { ok: false, error: err.message };
   }
 }

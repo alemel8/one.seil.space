@@ -48,11 +48,12 @@ describe('DPH a číselníky', () => {
   });
 
   test('pseudo-položky: místní kopie seznamu se shoduje s expedice.js (sjednotit s expedice.js)', () => {
-    assert.deepEqual(PSEUDO_SKU, ['SLEVA-REG', 'DOPRAVA', 'DOBIRKA']);
+    assert.deepEqual(PSEUDO_SKU, ['SLEVA-REG', 'DOPRAVA', 'DOBIRKA', 'PRACE']);
     assert.equal(jePseudoPolozka(' doprava '), true);
+    assert.equal(jePseudoPolozka('prace'), true, 'práce pletařky není zboží');
     assert.equal(jePseudoPolozka('T03065'), false);
     assert.equal(jePseudoPolozka(null), false);
-    assert.ok(EXPEDICE_ZDROJ.includes("PSEUDO_SKU = ['SLEVA-REG', 'DOPRAVA', 'DOBIRKA']"),
+    assert.ok(EXPEDICE_ZDROJ.includes("PSEUDO_SKU = ['SLEVA-REG', 'DOPRAVA', 'DOBIRKA', 'PRACE']"),
       'PSEUDO_SKU se v expedice.js změnil nebo přestěhoval – sjednotit kopii v kpi.js');
   });
 });

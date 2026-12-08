@@ -7,7 +7,7 @@ import { fetchPacketLabelPdf, fetchPacketsLabelsPdf, jePrevzataDopravcem, popisS
 import { SLEDOVAT_DNI } from '../sledovani-zasilek.js';
 import { popisPripominky } from '../pripominka-platby.js';
 import {
-  DUVODY_POZASTAVENI, ExpediceBeziError, kadenceEshopu, najdiObjednavkyKExpedici, normalizujCisloZasilky,
+  DUVODY_POZASTAVENI, ExpediceBeziError, PSEUDO_SKU, kadenceEshopu, najdiObjednavkyKExpedici, normalizujCisloZasilky,
   objednavkySeStavemSkladu, objednavkyVsechEshopuSeStavemSkladu, popisKadence, prazskyCas, pristiExpedice,
   spustExpedici, zalozBeh,
 } from '../expedice.js';
@@ -231,6 +231,9 @@ function navratDoSeznamu(zpet, parametry) {
  * před migrací 039 v něm nesou vymyšlené „FV-<rok>-<objednávka>“ – i ty, ke
  * kterým mezitím vznikla faktura s číslem z řady (2026NNNN), takže e-shop
  * ukazoval jiné číslo, než nese PDF. Data se kvůli tomu nepřepisují.
+ *
+ * Pole `prijemce` (balík pletařce z nabídky) má jen kopie v
+ * routes/eshop-api.js: Toneráček balík jinému příjemci neumí a nabídky nemá.
  */
 export function objednavkaProEshop({ vydana_faktura, ...objednavka }) {
   return { ...objednavka, invoice_number: vydana_faktura ?? '' };
@@ -992,7 +995,7 @@ export default async function toneracekRoutes(fastify) {
     // Objednávka ze schválené nabídky: konečná faktura vzniká po zaplacení
     // zálohovky, ne po vyřízení (src/nabidky-po-zaplaceni.js). Jen příznak,
     // číslo nabídky a odkaz ukazuje karta řetězu podle práv.
-    const [zNabidky]   = await sql`SELECT zaplaceno_at FROM nabidky WHERE shop_order_id = ${order.id} LIMIT 1`;
+    const [zNabidky]   = await sql`SELECT zaplaceno_at, doruceni FROM nabidky WHERE shop_order_id = ${order.id} LIMIT 1`;
     // Připomínka platby převodem (src/pripominka-platby.js): poslední pokus
     // z historie zálohovky, jinak den, kdy odejde sama.
     const [pripominka] = proforma
@@ -1038,6 +1041,9 @@ export default async function toneracekRoutes(fastify) {
       expedice: expedice || null, kadence: kadenceProUi(shop),
       sledovani: sledovaniZasilky(order, { maFakturu: Boolean(invoice), zNabidky: Boolean(zNabidky) }),
       zNabidky: zNabidky || null,
+      // Z nabídky bez řádku zboží (jen práce a doprava): do skladu nejde
+      // (podminka v src/expedice.js), Vyřízenou ji označí obsluha.
+      bezZbozi: Boolean(zNabidky) && !items.some(i => !PSEUDO_SKU.includes(String(i.sku ?? '').trim().toUpperCase())),
       retez, prevod, VYSLEDKY_PREVODU,
     }, { layout: 'layouts/base.ejs' });
   });

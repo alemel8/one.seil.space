@@ -6,15 +6,30 @@
   Upozornění (neodeslaná, po platnosti, změněná po odeslání) ověří server
   znovu; u změny po odeslání chce zaškrtnutý souhlas zákazníka.
 
-  Parametry: schvaleni { rezim, prekazka, upozorneni, udaje, otevrit },
-  n, url, e (e-shop nebo SEIL), kc, soucet, polozky,
-  PLATBY_OBJEDNAVKY, PREKAZKY_SCHVALENI.
+  Doručení (etapa 2b): u e-shopu s přepínačem Zakázky z nabídky volba
+  Zákazníkovi / Pletařce (vybrané v kartě Pletařky na poptávce). S pletařkou
+  jen převod, výdejní místo zákazníka se neposílá. Kontakty pletařky ukáže
+  a dovolí upravit jen s právem crm.pletarky, jinak jen jméno a údaje doplní
+  server z evidence. Skript jen přepíná viditelnost a disabled sad polí;
+  všechno ověří server znovu pod zámkem.
+
+  Parametry: schvaleni { rezim, prekazka, upozorneni, udaje, otevrit,
+  doruceni { zapnuto, pletarka, duvod, kontakty, vychozi, smiPletarky },
+  maZbozi, bezSku }, n, url, e (e-shop nebo SEIL), kc, soucet, polozky,
+  PLATBY_OBJEDNAVKY, PREKAZKY_SCHVALENI, PREKAZKY_DORUCENI.
 %>
 <%
   const s = schvaleni;
   const u = s.upozorneni || {};
   const o = s.udaje || {};
   const souhlas = u.zmena;
+  const d = s.doruceni || { zapnuto: false };
+  const lzePletarce = d.zapnuto && d.pletarka && !d.duvod;
+  const kePletarce = lzePletarce && d.vychozi === 'prijemce';
+  const k = d.kontakty || {};
+  // Bez zboží (jen práce a doprava) dobírka nejde, balík by nebyl.
+  const lzeDobirku = s.maZbozi !== false;
+  const platba = !lzeDobirku || kePletarce ? 'transfer' : o.platba;
 %>
 <% if (s.prekazka) { %>
   <p class="sekundarni" style="margin:0;font-size:13.5px;" data-schvaleni-prekazka>Schválit teď nejde: <%= PREKAZKY_SCHVALENI[s.prekazka] %></p>
@@ -102,6 +117,21 @@
     </div>
 
     <h3 class="pop-podnadpis">Doručení Zásilkovnou</h3>
+    <% if (d.zapnuto) { %>
+    <div class="pop-platby" data-doruceni-volba>
+      <label><input type="radio" name="doruceni" value="zakaznik" <%= kePletarce ? '' : 'checked' %>>
+        <span><strong>Zákazníkovi</strong><span class="sekundarni"> – na výdejní místo, které si zákazník vybral.</span></span></label>
+      <label><input type="radio" name="doruceni" value="prijemce" <%= kePletarce ? 'checked' : '' %> <%= lzePletarce ? '' : 'disabled' %>>
+        <span><strong>Pletařce</strong><% if (d.pletarka) { %> <%= d.pletarka.jmeno %><% } %><span class="sekundarni"> – příze půjde pletařce vybrané k poptávce, hotový výrobek pošle zákazníkovi ona. Jen převodem.</span></span></label>
+    </div>
+    <% if (d.duvod) { %>
+    <p class="sekundarni" style="margin:8px 0 0;font-size:13px;" data-doruceni-duvod>Pletařce teď nejde: <%= PREKAZKY_DORUCENI[d.duvod] %></p>
+    <% } else if (s.bezSku) { %>
+    <p class="sekundarni" style="margin:8px 0 0;font-size:13px;" data-doruceni-sku>Pro balík pletařce potřebuje každý řádek SKU (zboží, nebo PRACE u práce pletařky). Doplňte je tužkou u Položek.</p>
+    <% } %>
+    <% } %>
+
+    <fieldset class="pop-sada" data-doruceni-sada="zakaznik" <%= kePletarce ? 'hidden disabled' : '' %>>
     <div class="form-grid">
       <div class="form-group">
         <label class="form-label required" for="schMistoId">Číslo výdejního místa (ID)</label>
@@ -113,13 +143,54 @@
       </div>
       <small class="form-hint col-span-2">Balík podá e-shop na jméno, e-mail a telefon z fakturace. Výdejní místo, které si zákazník vybral, najdete v mapě výdejních míst na zasilkovna.cz; na detailu objednávky se už měnit nedá.</small>
     </div>
+    </fieldset>
+
+    <% if (lzePletarce) { %>
+    <fieldset class="pop-sada" data-doruceni-sada="prijemce" <%= kePletarce ? '' : 'hidden disabled' %>>
+    <% if (d.smiPletarky) { %>
+    <div class="form-grid">
+      <div class="form-group">
+        <label class="form-label required" for="schPrJmeno">Jméno pletařky</label>
+        <input type="text" name="prijemce_jmeno" id="schPrJmeno" class="form-control" maxlength="100" value="<%= k.jmeno %>" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label required" for="schPrPrijmeni">Příjmení</label>
+        <input type="text" name="prijemce_prijmeni" id="schPrPrijmeni" class="form-control" maxlength="100" value="<%= k.prijmeni %>" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label required" for="schPrTelefon">Telefon</label>
+        <input type="tel" name="prijemce_telefon" id="schPrTelefon" class="form-control" maxlength="50" value="<%= k.telefon %>" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="schPrEmail">E-mail</label>
+        <input type="email" name="prijemce_email" id="schPrEmail" class="form-control" maxlength="254" value="<%= k.email %>">
+      </div>
+      <div class="form-group">
+        <label class="form-label required" for="schPrMistoId">Číslo výdejního místa (ID)</label>
+        <input type="text" name="prijemce_misto_id" id="schPrMistoId" class="form-control mono" maxlength="12" inputmode="numeric" pattern="[0-9]{1,12}" value="<%= k.misto_id %>" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label required" for="schPrMistoNazev">Název výdejního místa</label>
+        <input type="text" name="prijemce_misto_nazev" id="schPrMistoNazev" class="form-control" maxlength="300" value="<%= k.misto_nazev %>" required>
+      </div>
+      <small class="form-hint col-span-2">Údaje jsou z karty pletařky v CRM, změna tady platí jen pro tuto zásilku. Oznámení Zásilkovny dostane pletařka, ne zákazník; bez e-mailu jen SMS.</small>
+    </div>
+    <% } else { %>
+    <p style="margin:0;font-size:13.5px;">Balík půjde pletařce <strong><%= d.pletarka.jmeno %></strong> na jméno, telefon a výdejní místo z její karty v CRM.</p>
+    <% } %>
+    </fieldset>
+    <% } %>
 
     <h3 class="pop-podnadpis">Platba</h3>
     <div class="pop-platby">
-      <label><input type="radio" name="platba" value="transfer" <%= o.platba === 'transfer' ? 'checked' : '' %>>
+      <label><input type="radio" name="platba" value="transfer" <%= platba === 'transfer' ? 'checked' : '' %>>
         <span><strong><%= PLATBY_OBJEDNAVKY.transfer %></strong><span class="sekundarni"> – zákazníkovi hned odejde zálohová faktura na celou částku s QR kódem. Po zaplacení dostane fakturu a objednávka půjde do skladu.</span></span></label>
-      <label><input type="radio" name="platba" value="cod" <%= o.platba === 'cod' ? 'checked' : '' %>>
+      <% if (lzeDobirku) { %>
+      <label data-platba-dobirka <%= kePletarce ? 'hidden' : '' %>><input type="radio" name="platba" value="cod" <%= platba === 'cod' ? 'checked' : '' %> <%= kePletarce ? 'disabled' : '' %>>
         <span><strong><%= PLATBY_OBJEDNAVKY.cod %></strong><span class="sekundarni"> – do skladu půjde při nejbližší expedici e-shopu; zákazník od nás e-mail nedostane, potvrzením byla nabídka.</span></span></label>
+      <% } else { %>
+      <p class="sekundarni" style="margin:0;font-size:13px;" data-platba-bez-zbozi>Dobírka nejde: nabídka nemá řádek zboží (jen práci nebo dopravu), takže se žádný balík nepodá.</p>
+      <% } %>
     </div>
 
     <% if (souhlas) { %>
@@ -128,10 +199,39 @@
 
     <ul class="pop-prevod-pozn sekundarni">
       <li>Vznikne běžná objednávka e-shopu ve stavu Přijata mezi ostatními objednávkami e-shopu.</li>
+      <% if (d.zapnuto) { %>
+      <li>Po zaplacení (u dobírky hned) One SEIL požádá web e-shopu o odpis skladu, vlastní potvrzení e-shop nepošle.</li>
+      <% } else { %>
       <li>E-shop o ní neví, takže neodepíše sklad a nepošle vlastní potvrzení.</li>
+      <% } %>
       <li>Nabídka se zamkne jako Schválená, ostatní otevřené nabídky k poptávce se zruší a poptávka přejde do stavu Objednaná.</li>
     </ul>
     <div><button type="submit" class="btn btn-primary">Vytvořit objednávku</button></div>
+    <% if (lzePletarce) { %>
+    <script>
+    // Doručení: zobrazí a zapne jen sadu polí vybraného příjemce. Skrytá
+    // sada je disabled, takže se neodešle ani nekontroluje. S pletařkou
+    // jen převod. Bez skriptu platí výchozí volba ze serveru.
+    (() => {
+      const form = document.currentScript.closest('form');
+      const sady = form.querySelectorAll('[data-doruceni-sada]');
+      const dobirka = form.querySelector('[data-platba-dobirka]');
+      const prevod = form.querySelector('input[name="platba"][value="transfer"]');
+      const prepni = () => {
+        const komu = (form.querySelector('input[name="doruceni"]:checked') || {}).value || 'zakaznik';
+        sady.forEach((el) => { const jinam = el.dataset.doruceniSada !== komu; el.hidden = jinam; el.disabled = jinam; });
+        if (dobirka) {
+          const radio = dobirka.querySelector('input');
+          dobirka.hidden = komu === 'prijemce';
+          radio.disabled = komu === 'prijemce';
+          if (komu === 'prijemce' && radio.checked) prevod.checked = true;
+        }
+      };
+      form.querySelectorAll('input[name="doruceni"]').forEach((el) => el.addEventListener('change', prepni));
+      prepni();
+    })();
+    </script>
+    <% } %>
   </form>
   <% } %>
 </details>

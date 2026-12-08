@@ -10,6 +10,8 @@
   soucet    součet v celých korunách s DPH
   form      id formuláře editoru; bez něj jen tabulka ke čtení (detail poptávky)
   prazdne   text, když řádky nejsou (výchozí „Bez řádků.“)
+  prace     tlačítko „Přidat práci pletařky“ (e-shop s výrobními kroky): vyplní
+            první prázdný řádek názvem, SKU PRACE a počtem 1, cenu doplní obsluha
 %>
 <%
   const kcR = n => Number(n || 0).toLocaleString('cs-CZ') + ' Kč';
@@ -64,7 +66,10 @@
       </table>
     </div>
     <div class="pop-soucet">Celkem s DPH <strong data-soucet><%= kcR(soucet) %></strong></div>
-    <small class="form-hint">Ceny s DPH v celých korunách. Dopravu zapište jako řádek se SKU DOPRAVA, slevu zápornou cenou. Řádek smažete tak, že vymažete jeho název. Víc řádků přibude po uložení.</small>
+    <% if (locals.prace) { %>
+    <div style="margin:8px 0;"><button type="button" class="btn btn-outline btn-sm" data-pridat-praci>Přidat práci pletařky</button></div>
+    <% } %>
+    <small class="form-hint">Ceny s DPH v celých korunách. Dopravu zapište jako řádek se SKU DOPRAVA<% if (locals.prace) { %>, práci pletařky se SKU PRACE (sklad ji nebalí)<% } %>, slevu zápornou cenou. Řádek smažete tak, že vymažete jeho název. Víc řádků přibude po uložení.</small>
   </div>
   <script>
   // Součet řádků při psaní. Jen přepočet: řádky ani pole skript nepřidává.
@@ -85,6 +90,19 @@
     obal.addEventListener('input', prepocitej);
     const formular = document.getElementById('<%= formR %>');
     if (formular) formular.addEventListener('reset', () => setTimeout(prepocitej));
+    // Práce pletařky: první prázdný řádek dostane název, SKU PRACE a počet 1,
+    // kurzor skočí na cenu. Řádky skript nepřidává; když prázdný chybí,
+    // poradí uložit (víc řádků přibude po uložení).
+    const praci = obal.querySelector('[data-pridat-praci]');
+    if (praci) praci.addEventListener('click', () => {
+      const tr = [...obal.querySelectorAll('.pop-radky tbody tr')].find((r) => !r.querySelector('input[name$="_nazev"]').value.trim());
+      if (!tr) { alert('Prázdný řádek už není. Uložte nabídku, další řádky přibudou.'); return; }
+      tr.querySelector('input[name$="_nazev"]').value = 'Práce pletařky';
+      tr.querySelector('input[name$="_sku"]').value = 'PRACE';
+      tr.querySelector('[data-pocet]').value = '1';
+      tr.querySelector('[data-cena]').focus();
+      prepocitej();
+    });
   })();
   </script>
   <% } %>
