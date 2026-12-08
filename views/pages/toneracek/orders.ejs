@@ -28,6 +28,11 @@
            + (o.tracking_number ? '' : ', zásilka se podá při expedici');
     }
     if (o.status === 'Stornována') return 'Stornováno – do skladu nejde';
+    // Z nabídky jen s prací a dopravou (bezZboziSql v src/expedice.js): sklad nemá co balit.
+    if (o.bez_zbozi) {
+      return 'Bez zboží (jen práce nebo doprava) – do skladu nejde'
+           + (o.status === 'Vyřízena' ? '' : ', Vyřízenou ji označte ručně');
+    }
     if (eshopObjednavky && new Date(o.created_at) < new Date(eshopObjednavky.warehouse_dispatch_since)) {
       return 'Přijata před spuštěním expedice – sklad ji dostal ručně';
     }

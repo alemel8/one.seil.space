@@ -435,9 +435,20 @@ function podminka(sql, shopId, od) {
     )
     AND (o.payment_method <> 'Bankovní převod'
          OR NOT EXISTS (SELECT 1 FROM nabidky n WHERE n.shop_order_id = o.id AND n.zaplaceno_at IS NULL))
-    AND (NOT EXISTS (SELECT 1 FROM nabidky n WHERE n.shop_order_id = o.id)
-         OR EXISTS (SELECT 1 FROM shop_order_items i
-                     WHERE i.order_id = o.id AND upper(btrim(i.sku)) <> ALL(${PSEUDO_SKU}::text[])))`;
+    AND NOT ${bezZboziSql(sql)}`;
+}
+
+/**
+ * Objednávka z nabídky bez řádku zboží (jen práce pletařky, doprava): sklad
+ * nemá co balit, do expedice nejde. Alias `o`. Sdílí ji podmínka expedice
+ * i sloupec `bez_zbozi` seznamů objednávek, ať sloupec Sklad u takové
+ * objednávky nepíše „Nezaplaceno“. Prázdné SKU je zboží (sloupec je
+ * NOT NULL, běžná nabídka zákazníkovi ho mít smí).
+ */
+export function bezZboziSql(sql) {
+  return sql`(EXISTS (SELECT 1 FROM nabidky n WHERE n.shop_order_id = o.id)
+          AND NOT EXISTS (SELECT 1 FROM shop_order_items i
+                           WHERE i.order_id = o.id AND upper(btrim(i.sku)) <> ALL(${PSEUDO_SKU}::text[])))`;
 }
 
 /** Stav pro sloupec „Sklad“ v administraci. Staví na téže podmínce jako e-mail. */
@@ -463,10 +474,10 @@ const posledniZalohova = (sql) => sql`
       LIMIT 1
     ) p ON TRUE`;
 
-/** Poddotaz nad shop_orders obohacený o `sklad_stav`. `where` si dodá volající (aliasy `o` a `p`). */
+/** Poddotaz nad shop_orders obohacený o `sklad_stav` a `bez_zbozi`. `where` si dodá volající (aliasy `o` a `p`). */
 export function objednavkySeStavemSkladu(sql, shop, where) {
   return sql`
-    SELECT o.*, ${skladStavSql(sql, shop)} AS sklad_stav
+    SELECT o.*, ${skladStavSql(sql, shop)} AS sklad_stav, ${bezZboziSql(sql)} AS bez_zbozi
     FROM shop_orders o
     ${posledniZalohova(sql)}
     ${where}`;
@@ -479,7 +490,7 @@ export function objednavkySeStavemSkladu(sql, shop, where) {
  */
 export function objednavkyVsechEshopuSeStavemSkladu(sql, where) {
   return sql`
-    SELECT o.*, ${stavZPodminky(sql, podminkaKExpediciVsech(sql))} AS sklad_stav
+    SELECT o.*, ${stavZPodminky(sql, podminkaKExpediciVsech(sql))} AS sklad_stav, ${bezZboziSql(sql)} AS bez_zbozi
     FROM shop_orders o
     JOIN shops s ON s.id = o.shop_id
     ${posledniZalohova(sql)}

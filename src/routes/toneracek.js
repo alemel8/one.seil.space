@@ -7,7 +7,7 @@ import { fetchPacketLabelPdf, fetchPacketsLabelsPdf, jePrevzataDopravcem, popisS
 import { SLEDOVAT_DNI } from '../sledovani-zasilek.js';
 import { popisPripominky } from '../pripominka-platby.js';
 import {
-  DUVODY_POZASTAVENI, ExpediceBeziError, PSEUDO_SKU, kadenceEshopu, najdiObjednavkyKExpedici, normalizujCisloZasilky,
+  DUVODY_POZASTAVENI, ExpediceBeziError, kadenceEshopu, najdiObjednavkyKExpedici, normalizujCisloZasilky,
   objednavkySeStavemSkladu, objednavkyVsechEshopuSeStavemSkladu, popisKadence, prazskyCas, pristiExpedice,
   spustExpedici, zalozBeh,
 } from '../expedice.js';
@@ -1041,9 +1041,10 @@ export default async function toneracekRoutes(fastify) {
       expedice: expedice || null, kadence: kadenceProUi(shop),
       sledovani: sledovaniZasilky(order, { maFakturu: Boolean(invoice), zNabidky: Boolean(zNabidky) }),
       zNabidky: zNabidky || null,
-      // Z nabídky bez řádku zboží (jen práce a doprava): do skladu nejde
-      // (podminka v src/expedice.js), Vyřízenou ji označí obsluha.
-      bezZbozi: Boolean(zNabidky) && !items.some(i => !PSEUDO_SKU.includes(String(i.sku ?? '').trim().toUpperCase())),
+      // Z nabídky bez řádku zboží (jen práce a doprava): do skladu nejde,
+      // Vyřízenou ji označí obsluha. Táž podmínka jako expedice a seznam
+      // (bezZboziSql v src/expedice.js).
+      bezZbozi: Boolean(order.bez_zbozi),
       retez, prevod, VYSLEDKY_PREVODU,
     }, { layout: 'layouts/base.ejs' });
   });

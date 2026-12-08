@@ -39,7 +39,8 @@
   } else if (order.status === 'Stornována') {
     skladText = 'Stornováno – do skladu nejde';
   } else if (locals.bezZbozi) {
-    skladText = 'Bez zboží (jen práce nebo doprava) – do skladu nejde, Vyřízenou ji označte ručně';
+    skladText = 'Bez zboží (jen práce nebo doprava) – do skladu nejde'
+      + (order.status === 'Vyřízena' ? '' : ', Vyřízenou ji označte ručně');
   } else {
     skladText = 'Nezaplaceno – do skladu nejde';
   }
