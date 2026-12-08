@@ -1163,7 +1163,9 @@ Na to navazuje:
   (`podminka` v `src/expedice.js`), nedoplacenou objednávku sloupec Sklad
   ukáže jako nezaplacenou. Marketing ji za zaplacenou počítá dál, peníze přišly.
   Objednávka z nabídky bez řádku zboží (jen `PRACE` a `DOPRAVA`) do skladu
-  nejde vůbec, Vyřízenou ji označí obsluha (detail objednávky to řekne).
+  nejde vůbec, Vyřízenou ji označí obsluha. Seznam i detail objednávky to
+  ve sloupci Sklad řeknou („Bez zboží“, ne „Nezaplaceno“); podmínku sdílí
+  expedice i sloupec `bez_zbozi` (`bezZboziSql` v `src/expedice.js`).
 - **Sledování zásilek** (`src/sledovani-zasilek.js`) jinak objednávku
   s vydanou fakturou vynechá (bere ji jako zásah člověka). Objednávku z nabídky
   sleduje i s fakturou: když Zásilkovna balík od skladu převezme, vyřízení

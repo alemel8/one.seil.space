@@ -19,7 +19,7 @@ import { PRESKOCIT, lokalniDatabaze } from './pomocnici/server.js';
 import { objednavkyKOdpisuSkladu, vyzadejOdpisSkladu, zpracujZaplaceneNabidky } from '../src/nabidky-po-zaplaceni.js';
 import { zalozNabidku } from '../src/nabidky.js';
 import { zalozPoptavku } from '../src/poptavky.js';
-import { objednavkySeStavemSkladu, pozadejEshopOOdpisSkladu } from '../src/expedice.js';
+import { objednavkySeStavemSkladu, objednavkyVsechEshopuSeStavemSkladu, pozadejEshopOOdpisSkladu } from '../src/expedice.js';
 import { closeAll } from '../src/db.js';
 
 describe('odpis skladu po zaplacení', { skip: PRESKOCIT }, () => {
@@ -224,5 +224,18 @@ describe('odpis skladu po zaplacení', { skip: PRESKOCIT }, () => {
               VALUES (${bezna}, ${zap.id}, ${bezna}, 'Přijata', 'Dobírka', ${email('bezna')}, 89)`;
     await sql`INSERT INTO shop_order_items (order_id, sku, name, quantity, price) VALUES (${bezna}, 'DOPRAVA', 'Doprava', 1, 89)`;
     assert.equal(await stav(bezna), 'ceka', 'objednávka mimo nabídky se nemění');
+
+    // Příznak bez_zbozi pro sloupec Sklad (seznam i detail): seznam objednávek
+    // jinak u zakázky jen s prací psal „Nezaplaceno – do skladu nejde“.
+    const priznak = async (orderId) => {
+      const [jeden] = await sql`SELECT x.bez_zbozi FROM (${objednavkySeStavemSkladu(sql, zap, sql`WHERE o.id = ${orderId}`)}) x`;
+      const [vsechny] = await sql`SELECT x.bez_zbozi FROM (${objednavkyVsechEshopuSeStavemSkladu(sql, sql`WHERE o.id = ${orderId}`)}) x`;
+      assert.equal(jeden.bez_zbozi, vsechny.bez_zbozi, 'seznam e-shopu a celkový přehled se shodnou');
+      return jeden.bez_zbozi;
+    };
+    assert.equal(await priznak(bezZbozi.orderId), true);
+    assert.equal(await priznak(sZbozim.orderId), false);
+    assert.equal(await priznak(bezSku.orderId), false, 'řádek bez SKU je zboží');
+    assert.equal(await priznak(bezna), false, 'objednávka mimo nabídky jen s dopravou není zakázka bez zboží');
   });
 });
