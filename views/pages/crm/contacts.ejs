@@ -1,5 +1,8 @@
 <%
-  const sFiltrem = Boolean(q || companyFilter || sourceFilter);
+  // Filtr Registrovaný v e-shopu: routa posílá e-shopy a platný slug (starší volání bez nich filtr nemají).
+  const eshopy = locals.eshopy || [];
+  const eshopFilter = locals.eshopFilter || '';
+  const sFiltrem = Boolean(q || companyFilter || sourceFilter || eshopFilter);
   const SIRKA_VYBERU = 'max-width:min(100%,260px);'; // dlouhý název firmy by jinak roztáhl select i stránku
 %>
 <div class="page-header">
@@ -27,6 +30,12 @@
     <% sources.forEach(s => { %><option value="<%= s.source %>" <%= sourceFilter === s.source ? 'selected' : '' %>><%= s.source %></option><% }) %>
     <option value="-" <%= sourceFilter === '-' ? 'selected' : '' %>>(bez zdroje)</option>
   </select>
+  <% if (eshopy.length) { %>
+  <select name="eshop" class="form-select" style="<%= SIRKA_VYBERU %>" aria-label="Registrovaný v e-shopu">
+    <option value="">Všechny e-shopy</option>
+    <% eshopy.forEach(e => { %><option value="<%= e.slug %>" <%= eshopFilter === e.slug ? 'selected' : '' %>>Registrovaný v <%= e.name %></option><% }) %>
+  </select>
+  <% } %>
   <button type="submit" class="btn btn-outline">Filtrovat</button>
   <% if (sFiltrem) { %><a href="/crm/kontakty" class="btn btn-ghost">Zrušit filtr</a><% } %>
 </form>

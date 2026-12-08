@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { vykresliStranku } from './pomocnici/render.js';
 import { strankovani } from '../src/strankovani.js';
 import { STAVY_POPTAVEK } from '../src/poptavky.js';
+import { stavUctu } from '../src/ucty-eshopu.js';
 
 const contact = {
   id: 'kontakttest01', first_name: 'Jana', last_name: 'Nováková <b>tučně</b>', title: 'Jednatelka',
@@ -35,9 +36,22 @@ const invoices = [
 ];
 const souhrn = { objednavek: 2, faktur: 3, utraceno: 1333.5, zaplaceno: 1234.5, posledni: new Date('2026-10-10T10:00:00Z') };
 
+// Účty po e-shopech, jak je vrací uctyKontaktu() (src/ucty-eshopu.js).
+const UCET_TONERACEK = {
+  shop_id: 1, eshop: 'Toneráček.cz', slug: 'toneracek', ucet: true, registrovany: true, aktivni: true,
+  od: new Date('2026-03-05T23:30:00Z'), heslo: true, prihlaseni: new Date('2026-10-01T10:00:00Z'),
+  souhlas_gdpr_at: new Date('2026-01-15T10:00:00Z'), newsletter: true, notifikace: false, objednavek: 1,
+};
+const UCET_DILNA = {
+  shop_id: 3, eshop: 'Dílna <i>Vlněnka</i>', slug: 'dilnavlnenka', ucet: true, registrovany: true, aktivni: true,
+  od: new Date('2026-11-01T19:55:00Z'), heslo: false, prihlaseni: null,
+  souhlas_gdpr_at: null, newsletter: false, notifikace: false, objednavek: 0,
+};
+const ucty = [UCET_TONERACEK, UCET_DILNA];
+
 function vykresli(tab, prepis = {}) {
   return vykresliStranku('crm/contact-detail', {
-    pageTitle: 'Jana', currentPath: '/crm/kontakty', contact, souhrn, tab, zalozky: ZALOZKY,
+    pageTitle: 'Jana', currentPath: '/crm/kontakty', contact, souhrn, tab, zalozky: ZALOZKY, ucty, stavUctu,
     orders: tab === 'objednavky' ? orders : [], invoices: tab === 'faktury' ? invoices : [],
     strany: tab === 'prehled' ? null : strankovani({ cesta: `/crm/kontakty/${contact.id}`, celkem: tab === 'faktury' ? 3 : 2, pevne: { tab } }),
     ...prepis,
@@ -62,7 +76,7 @@ for (const tab of ['prehled', 'objednavky', 'faktury']) {
   });
 }
 
-test('přehled: informace, souhlasy, poznámky a čtyři čísla souhrnu, bez řádků dokladů', async () => {
+test('přehled: informace, účty v e-shopech, poznámky a čtyři čísla souhrnu, bez řádků dokladů', async () => {
   const html = await vykresli('prehled');
   for (const popisek of ['Objednávek', 'Objednáno za', 'Zaplaceno na dokladech', 'Poslední objednávka']) {
     assert.ok(html.includes(`<div class="kpi-label">${popisek}</div>`), popisek);
@@ -71,13 +85,15 @@ test('přehled: informace, souhlasy, poznámky a čtyři čísla souhrnu, bez ř
   assert.deepEqual(hodnoty, ['2', '1 334 Kč', '1 235 Kč', '10. 10. 2026'], 'souhrn z routy, zaokrouhlený jako dřív');
 
   assert.match(html, /<strong>Informace<\/strong>/);
-  assert.match(html, /<strong>Souhlasy<\/strong>/);
+  assert.match(html, /<strong>Účty v e-shopech<\/strong>/);
+  assert.ok(!html.includes('<strong>Souhlasy</strong>'), 'souhlasy jsou po e-shopech v kartě účtů');
   assert.match(html, /<strong>Poznámky<\/strong>/);
   assert.ok(html.includes('Volat &lt;i&gt;dopoledne&lt;/i&gt;'), 'poznámka se escapuje');
   assert.ok(!html.includes('<i>dopoledne</i>'));
   assert.ok(html.includes('6. 3. 2026'), 'okamžik těsně před půlnocí UTC je v Praze už další den');
   assert.ok(html.includes('15. 1. 2026'), 'datum souhlasu');
   assert.ok(html.includes('Odebírá') && html.includes('>Ne<'), 'stav souhlasů');
+  assert.ok(html.includes('(kde kontakt vznikl)'), 'zdroj je e-shop vzniku, ne seznam účtů');
   assert.ok(!html.includes('class="data-table"') && !html.includes('class="strankovani"'), 'přehled nemá tabulky ani patičku');
 });
 
@@ -226,4 +242,58 @@ test('odznaky: Registrovaný i podle účtu e-shopu, Pletařka jen s profilem od
 
   html = await vykresli('prehled', { contact: host });
   assert.match(html, /<span class="badge badge-neutral">Host<\/span>/, 'bez sloupce registrovany platí příznak kontaktu');
+});
+
+test('účty v e-shopech: každý e-shop zvlášť, registrace, heslo, přihlášení, souhlasy a objednávky', async () => {
+  const html = await vykresli('prehled');
+  const karta = html.slice(html.indexOf('<strong>Účty v e-shopech</strong>'), html.indexOf('<strong>Poznámky</strong>'));
+  const sekce = karta.split('<section').slice(1);
+  assert.equal(sekce.length, 2, 'Toneráček i Dílna');
+  const [ton, dil] = sekce;
+
+  assert.ok(ton.includes('<strong>Toneráček.cz</strong>') && ton.includes('<span class="badge badge-ok">Registrovaný</span>'));
+  assert.ok(ton.includes('6. 3. 2026'), 'účet od (pražské datum)');
+  assert.ok(ton.includes('Nastavené <span'), 'heslo podle zálohy');
+  assert.ok(ton.includes('1. 10. 2026'), 'poslední přihlášení');
+  assert.ok(ton.includes('Souhlasil') && ton.includes('15. 1. 2026') && ton.includes('Odebírá'));
+  assert.ok(ton.includes('href="/crm/kontakty/kontakttest01?tab=objednavky"') && ton.includes('>1</a>'), 'počet objednávek vede na záložku');
+
+  assert.ok(dil.includes('Dílna &lt;i&gt;Vlněnka&lt;/i&gt;') && !dil.includes('<i>Vlněnka</i>'), 'název e-shopu se escapuje');
+  assert.ok(dil.includes('1. 11. 2026'), 'registrace 19:55 UTC je v Praze 20:55 téhož dne');
+  assert.ok(dil.includes('Nenastavené'), 'Dílna heslo nemá, i když ho má Toneráček');
+  assert.ok(dil.includes('bez záznamu') && dil.includes('Neodebírá'));
+  assert.ok(/Objednávek<\/dt>\s*<dd style="margin:0;">0<\/dd>/.test(dil), 'bez objednávek bez odkazu');
+});
+
+test('účty v e-shopech: host jen s řádkem objednávek, neaktivní účet, bez účtů hláška', async () => {
+  const host = { ...UCET_DILNA, ucet: false, registrovany: false, objednavek: 2, od: null };
+  const neaktivni = { ...UCET_TONERACEK, aktivni: false };
+  let html = await vykresli('prehled', { ucty: [neaktivni, host] });
+  const [ton, dil] = html.slice(html.indexOf('<strong>Účty v e-shopech</strong>')).split('<section').slice(1);
+  assert.ok(ton.includes('<span class="badge badge-varovani">Neaktivní</span>'));
+  assert.ok(dil.includes('<span class="badge badge-neutral">Host</span>'));
+  for (const popisek of ['Účet od', 'Heslo', 'Naposledy přihlášen', 'Zpracování údajů', 'Newsletter']) {
+    assert.ok(!dil.split('</section>')[0].includes(popisek), `host bez účtu nemá ${popisek}`);
+  }
+  assert.ok(dil.includes('>2</a>'));
+
+  html = await vykresli('prehled', { ucty: [] });
+  assert.ok(html.includes('Kontakt nemá účet ani objednávku v žádném e-shopu.'));
+});
+
+test('poznámka s hashem hesla Toneráčku se neukazuje, jiná poznámka ano', async () => {
+  let html = await vykresli('prehled', { contact: { ...contact, notes: 'PWDHASH:$2b$10$abcdefghijklmnopqrstuv' } });
+  assert.ok(!html.includes('PWDHASH') && !html.includes('$2b$10$'), 'hash hesla v CRM není');
+  assert.ok(!html.includes('<strong>Poznámky</strong>'), 'bez jiné poznámky karta není');
+  html = await vykresli('prehled', { contact: { ...contact, notes: 'Heslo PWDHASH: nezná' } });
+  assert.ok(html.includes('Heslo PWDHASH: nezná'), 'skrývá se jen poznámka, která hashem začíná');
+});
+
+test('objednávky: sloupec E-shop, když routa posílá název e-shopu', async () => {
+  const sEshopem = orders.map((o, i) => ({ ...o, eshop: i ? 'DílnaVlněnka.cz' : 'Toneráček.cz' }));
+  const html = await vykresli('objednavky', { orders: sEshopem });
+  assert.ok(html.includes('<th>E-shop</th>'));
+  assert.ok(html.includes('title="Toneráček.cz">Toneráček.cz</span>') && html.includes('title="DílnaVlněnka.cz">DílnaVlněnka.cz</span>'));
+  const bez = await vykresli('objednavky');
+  assert.ok(!bez.includes('<th>E-shop</th>'), 'bez názvu e-shopu sloupec není');
 });

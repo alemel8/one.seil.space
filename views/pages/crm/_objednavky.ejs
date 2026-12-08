@@ -4,13 +4,18 @@
     include('_objednavky', { objednavky: orders, strany, sZakaznikem: true })
 
   sZakaznikem  sloupec Zákazník: firma má objednávky od více lidí, kontakt jen své
+
+  Sloupec E-shop se ukáže, když řádky nesou `eshop` (název e-shopu z routy):
+  kontakt i firma bývají zákazníky víc e-shopů a číslo objednávky to neprozradí.
 %>
+<% const sEshopem = objednavky.some(o => o.eshop !== undefined); %>
 <div class="table-wrapper">
   <table class="data-table">
     <thead>
       <tr>
         <th>Číslo</th>
         <% if (sZakaznikem) { %><th class="hide-mobile">Zákazník</th><% } %>
+        <% if (sEshopem) { %><th>E-shop</th><% } %>
         <th>Datum</th>
         <th class="num">Částka</th>
         <th>Stav</th>
@@ -22,13 +27,14 @@
         <tr data-href="<%= adresa %>">
           <td class="mono"><a href="<%= adresa %>" class="radek-odkaz">#<%= o.order_number %></a></td>
           <% if (sZakaznikem) { %><td class="hide-mobile"><%= [o.first_name, o.last_name].filter(Boolean).join(' ') || '–' %></td><% } %>
+          <% if (sEshopem) { %><td><span class="radek-text" title="<%= o.eshop || '' %>"><%= o.eshop || '–' %></span></td><% } %>
           <td class="mono sekundarni"><%= ceskeDatum(prazskeDatum(o.created_at)) %></td>
           <td class="num"><%= Number(o.total_price).toLocaleString('cs-CZ', { minimumFractionDigits: 2 }) %> <%= o.currency %></td>
           <td><span class="badge badge-<%= tonStavu(o.status) %>"><%= o.status %></span></td>
         </tr>
         <% }) %>
       <% } else { %>
-        <tr><td colspan="<%= sZakaznikem ? 5 : 4 %>"><div class="prazdno"><strong>Žádné objednávky</strong></div></td></tr>
+        <tr><td colspan="<%= 4 + (sZakaznikem ? 1 : 0) + (sEshopem ? 1 : 0) %>"><div class="prazdno"><strong>Žádné objednávky</strong></div></td></tr>
       <% } %>
     </tbody>
   </table>

@@ -611,14 +611,29 @@ pod náhledem.
 | `POST /crm/firmy/doplnit-z-ares` | Hromadně doplní z ARES prázdné údaje firem s IČO (na pozadí, jeden běh naráz) |
 | `GET /crm/firmy/doplnit-z-ares/stav` | Průběh a výsledek hromadného doplnění (JSON pro seznam firem) |
 | `GET /api/ares/:ico` | Údaje firmy z ARES (klíče = sloupce `crm_companies`) a firmy v CRM se stejným IČO (`vCrm`, jen s právem Firmy) |
-| `GET /crm/kontakty` | Seznam kontaktů |
-| `GET /crm/kontakty/:id` | Detail kontaktu |
+| `GET /crm/kontakty` | Seznam kontaktů; `?eshop=<slug>` jen registrovaní v tom e-shopu (neznámý slug se nepoužije) |
+| `GET /crm/kontakty/:id` | Detail kontaktu; na přehledu karta Účty v e-shopech, v záložce Objednávky sloupec E-shop |
 | `POST /crm/kontakty/vytvorit` | Nový kontakt |
 
 | `POST /crm/firmy/:id/interakce` | Zapsat interakci s klientem; projekt jen z projektů téže firmy |
 | `POST /crm/firmy/:id/interakce/:iid/splneno` · `/smazat` | Další krok hotový / smazat interakci (jen v rámci firmy z adresy) |
 
-Typy firem: Zákazník, Dodavatel, Partner, Jiný. Každý kontakt může mít marketing consent per e-shop.
+Typy firem: Zákazník, Dodavatel, Partner, Jiný.
+
+**Účty v e-shopech** (`src/ucty-eshopu.js`): kontakt je jeden na e-mail pro
+všechny e-shopy. Kdo se zaregistruje na Toneráčku a pak na Dílně, zůstane
+jedním kontaktem a objednávky z obou e-shopů jsou pod ním, ale každý e-shop má
+vlastní účet: registraci, heslo, souhlasy a poslední přihlášení (heslo z jednoho
+e-shopu v druhém nefunguje). Karta Účty v e-shopech na přehledu detailu
+kontaktu ukazuje řádek za každý e-shop, kde má kontakt účet (i hosta
+z objednávky) nebo objednávku: stav (Registrovaný, Neaktivní, Host), od kdy,
+heslo podle zálohy, poslední přihlášení, souhlasy a počet objednávek. Účet
+Toneráčku se čte z kontaktu (`crm_contacts`, „od“ = vznik kontaktu, Toneráček
+datum registrace neukládá), ostatní z `crm_contact_shops`. Zdroj kontaktu je
+e-shop, kde kontakt vznikl, další registrace ho nemění. Poznámka kontaktu, do
+které si Toneráček ukládá záložní hash hesla (`PWDHASH:…`), se na detailu
+nevypisuje. Seznam kontaktů filtruje „Registrovaný v e-shopu…“ a tabulka
+objednávek na detailu kontaktu i firmy má sloupec E-shop.
 
 Detail firmy i kontaktu má záložku **Přijaté poptávky** (poptávky přiřazené
 podle e-mailu nebo ručně, s počtem a stránkováním, odkaz „Otevřít v Přijatých

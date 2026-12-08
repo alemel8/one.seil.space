@@ -14,6 +14,7 @@ import { fakturacniEmailZFormulare } from '../fakturacni-email.js';
 import { sparujFakturyFirmy } from '../parovani-faktur.js';
 import { STAVY_POPTAVEK, rozsahPoptavek } from '../poptavky.js';
 import { DOVEDNOSTI, PRAVO_PLETARKY, STAVY_PLETAREK, pletarkaKontaktu } from '../pletarky.js';
+import { eshopyKontaktu, registraceVEshopu, stavUctu, uctyKontaktu } from '../ucty-eshopu.js';
 
 const ZALOZKY_FIRMY = [
   ['zakladni', 'Základní informace'],
@@ -264,9 +265,10 @@ export default async function crmRoutes(fastify) {
     } else if (tab === 'objednavky') {
       strany = strankovani({ cesta, query: request.query, celkem: stats.totalOrders, pevne: { tab } });
       orders = await sql`
-        SELECT id, order_number, status, total_price, currency, created_at, first_name, last_name
-        FROM shop_orders WHERE crm_company_id = ${company.id}
-        ORDER BY created_at DESC, id DESC
+        SELECT o.id, o.order_number, o.status, o.total_price, o.currency, o.created_at, o.first_name, o.last_name, s.name AS eshop
+        FROM shop_orders o LEFT JOIN shops s ON s.id = o.shop_id
+        WHERE o.crm_company_id = ${company.id}
+        ORDER BY o.created_at DESC, o.id DESC
         LIMIT ${strany.naStranku} OFFSET ${strany.offset}
       `;
     } else if (tab === 'faktury') {
@@ -403,6 +405,11 @@ export default async function crmRoutes(fastify) {
     const q             = parametr(request.query.q);
     const companyFilter = parametr(request.query.company);
     const sourceFilter  = parametr(request.query.source);
+    // Registrovaný v e-shopu (slug). Neznámý slug se nepoužije, ať adresa
+    // s překlepem nevrátí prázdný seznam, který vypadá jako „nikdo“.
+    const eshopy = await eshopyKontaktu(sql);
+    const eshopParam  = parametr(request.query.eshop);
+    const eshopFilter = eshopy.some(e => e.slug === eshopParam) ? eshopParam : '';
     const vzor = `%${escapujLike(q)}%`;
 
     const conditions = [];
@@ -410,12 +417,13 @@ export default async function crmRoutes(fastify) {
     if (companyFilter) conditions.push(sql`c.company_id = ${companyFilter}`);
     if (sourceFilter === '-') conditions.push(sql`c.source IS NULL`);
     else if (sourceFilter)    conditions.push(sql`c.source = ${sourceFilter}`);
+    if (eshopFilter)   conditions.push(registraceVEshopu(sql, eshopFilter));
     const where = conditions.length
       ? sql`WHERE ${conditions.reduce((a, b) => sql`${a} AND ${b}`)}`
       : sql``;
 
     const [{ count }] = await sql`SELECT COUNT(*)::int AS count FROM crm_contacts c ${where}`;
-    const strany = strankovani({ cesta: '/crm/kontakty', query: request.query, celkem: count, zachovat: ['q', 'company', 'source'] });
+    const strany = strankovani({ cesta: '/crm/kontakty', query: request.query, celkem: count, zachovat: ['q', 'company', 'source', 'eshop'] });
     // Odznak Pletařka jen s právem k pletařkám; záznam po odvolání souhlasu se nepočítá.
     const stavPletarky = request.user.can(PRAVO_PLETARKY)
       ? sql`(SELECT p.stav FROM pletarky p WHERE p.contact_id = c.id AND p.profil_smazan_at IS NULL
@@ -437,7 +445,7 @@ export default async function crmRoutes(fastify) {
 
     return reply.view('pages/crm/contacts.ejs', {
       pageTitle: 'Kontakty', currentPath: '/crm/kontakty', user: request.user,
-      contacts, q, companyFilter, sourceFilter, sources, total: count, strany, companies,
+      contacts, q, companyFilter, sourceFilter, sources, total: count, strany, companies, eshopy, eshopFilter,
     }, { layout: 'layouts/base.ejs' });
   });
 
@@ -454,6 +462,9 @@ export default async function crmRoutes(fastify) {
     const pletarka = request.user.can(PRAVO_PLETARKY) ? await pletarkaKontaktu(sql, contact.id) : null;
     const zalozkyKontaktu = zalozkyProUzivatele(ZALOZKY_KONTAKTU, request.user, { maPletarku: Boolean(pletarka) });
     const tab = zalozka(zalozkyKontaktu, request.query.tab);
+    // Karta Účty v e-shopech na přehledu: kontakt je jeden na e-mail, účet
+    // (registrace, heslo, souhlasy) má v každém e-shopu zvlášť.
+    const ucty = tab === 'prehled' ? await uctyKontaktu(sql, contact.id) : [];
 
     /*
      * Zákazník e-shopu má v Seilu i doklady, jen se sem dosud netahaly.
@@ -502,9 +513,10 @@ export default async function crmRoutes(fastify) {
     } else if (tab === 'objednavky') {
       strany = strankovani({ cesta, query: request.query, celkem: souhrn.objednavek, pevne: { tab } });
       orders = await sql`
-        SELECT id, order_number, status, total_price, currency, created_at
-        FROM shop_orders WHERE crm_contact_id = ${contact.id}
-        ORDER BY created_at DESC, id DESC
+        SELECT o.id, o.order_number, o.status, o.total_price, o.currency, o.created_at, s.name AS eshop
+        FROM shop_orders o LEFT JOIN shops s ON s.id = o.shop_id
+        WHERE o.crm_contact_id = ${contact.id}
+        ORDER BY o.created_at DESC, o.id DESC
         LIMIT ${strany.naStranku} OFFSET ${strany.offset}
       `;
     } else if (tab === 'faktury') {
@@ -522,7 +534,7 @@ export default async function crmRoutes(fastify) {
       pageTitle: `${contact.first_name} ${contact.last_name}`.trim() || contact.email || 'Kontakt',
       currentPath: '/crm/kontakty', user: request.user,
       contact, orders, invoices, souhrn, strany, tab, poptavky, POPISKY_STAVU_POPTAVEK,
-      pletarka, POPISKY_DOVEDNOSTI, POPISKY_STAVU_PLETARKY,
+      pletarka, POPISKY_DOVEDNOSTI, POPISKY_STAVU_PLETARKY, ucty, stavUctu,
       zalozky: sPocty(zalozkyKontaktu, { poptavky: souhrn.poptavek, objednavky: souhrn.objednavek, faktury: souhrn.faktur }),
     }, { layout: 'layouts/base.ejs' });
   });

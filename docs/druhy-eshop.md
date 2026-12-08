@@ -28,7 +28,8 @@ adresa) z registrace a úprav na Dílně jde jen do účtu Dílny – co zákazn
 upraví na Dílně, vidí jen na Dílně. Kontakt, který je účtem Toneráčku, Dílna
 nemění vůbec (ani prázdné pole: pokladna Toneráčku z něj předvyplňuje firmu
 a adresu). Hostovi nebo obchodnímu partnerovi doplní prázdné jméno a telefon
-jen objednávka z Dílny.
+jen objednávka z Dílny. Účty kontaktu po e-shopech ukazuje karta Účty
+v e-shopech na detailu kontaktu v CRM (docs/moduly.md, CRM).
 
 Detail objednávky, štítek, změna stavu, značka „sklad to má“ i poznámka
 berou e-shop z objednávky samé, takže každý odkaz `/ucetnictvi/objednavky/:id`

@@ -15,6 +15,12 @@
   const zivaPletarka = pletarka && !pletarka.profil_smazan_at ? pletarka : null;
   const popisStavuPletarky = k => (locals.POPISKY_STAVU_PLETARKY && POPISKY_STAVU_PLETARKY.get(k)) || k;
   const popisDovednosti = k => (locals.POPISKY_DOVEDNOSTI && POPISKY_DOVEDNOSTI.get(k)) || k;
+  // Účty po e-shopech (src/ucty-eshopu.js): kontakt je jeden na e-mail, registrace,
+  // heslo, souhlasy a přihlášení má v každém e-shopu zvlášť.
+  const ucty = locals.ucty || [];
+  const odznakUctu = u => (locals.stavUctu ? stavUctu(u) : [u.registrovany ? 'Registrovaný' : 'Host', u.registrovany ? 'ok' : 'neutral']);
+  // Toneráček si do poznámky kontaktu ukládá záložní hash hesla (PWDHASH:…), ten sem nepatří.
+  const poznamky = /^PWDHASH:/.test(contact.notes || '') ? '' : contact.notes;
 %>
 
 <div class="page-header">
@@ -87,56 +93,64 @@
           <% } %>
         </dd>
         <dt style="color:var(--text-secondary);">Zdroj</dt>
-        <dd style="margin:0;"><%= contact.source || 'ruční zadání' %></dd>
-        <% if (contact.is_registered && contact.last_login) { %>
-        <dt style="color:var(--text-secondary);">Naposledy přihlášen</dt>
-        <dd style="margin:0;"><%= new Date(contact.last_login).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague' }) %></dd>
-        <% } %>
+        <dd style="margin:0;"><%= contact.source || 'ruční zadání' %> <span style="color:var(--text-secondary);">(kde kontakt vznikl)</span></dd>
       </dl>
     </div>
   </div>
 
   <div style="display:flex;flex-direction:column;gap:20px;">
     <div class="card">
-      <div class="card-header"><strong>Souhlasy</strong></div>
+      <div class="card-header"><strong>Účty v e-shopech</strong></div>
       <div class="card-body">
-        <dl style="display:grid;grid-template-columns:130px minmax(0,1fr);gap:8px 16px;font-size:13px;margin:0;">
-          <dt style="color:var(--text-secondary);">Zpracování údajů</dt>
-          <dd style="margin:0;">
-            <% if (contact.gdpr_consent_at) { %>
-              <span class="badge badge-ok">Souhlasil</span>
-              <span class="mono" style="color:var(--text-secondary);font-size:12px;margin-left:6px;"><%= ceskeDatum(prazskeDatum(contact.gdpr_consent_at)) %></span>
-            <% } else { %>
-              <%# Prázdno není „nesouhlasil" – u kontaktů z doby, kdy se souhlas %>
-              <%# nikam neukládal, ho prostě neumíme doložit. %>
-              <span style="color:var(--text-secondary);">bez záznamu</span>
+        <% if (!ucty.length) { %>
+          <p style="margin:0;font-size:13px;color:var(--text-secondary);">Kontakt nemá účet ani objednávku v žádném e-shopu.</p>
+        <% } %>
+        <% ucty.forEach((u, i) => { const [stav, ton] = odznakUctu(u); %>
+        <section style="font-size:13px;<%= i ? 'border-top:1px solid var(--border);margin-top:12px;padding-top:12px;' : '' %>">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+            <strong><%= u.eshop %></strong>
+            <span class="badge badge-<%= ton %>"><%= stav %></span>
+          </div>
+          <dl style="display:grid;grid-template-columns:130px minmax(0,1fr);gap:8px 16px;margin:0;">
+            <% if (u.ucet) { %>
+            <dt style="color:var(--text-secondary);">Účet od</dt>
+            <dd style="margin:0;"><%= ceskeDatum(prazskeDatum(u.od)) || '–' %></dd>
             <% } %>
-          </dd>
-          <dt style="color:var(--text-secondary);">Newsletter</dt>
-          <dd style="margin:0;">
-            <% if (contact.marketing_consent) { %>
-              <span class="badge badge-ok">Odebírá</span>
-            <% } else { %>
-              <span class="badge badge-neutral">Neodebírá</span>
+            <% if (u.registrovany) { %>
+            <dt style="color:var(--text-secondary);">Heslo</dt>
+            <dd style="margin:0;"><%= u.heslo ? 'Nastavené' : 'Nenastavené' %> <span style="color:var(--text-secondary);">(podle zálohy)</span></dd>
+            <dt style="color:var(--text-secondary);">Naposledy přihlášen</dt>
+            <dd style="margin:0;"><%= u.prihlaseni ? new Date(u.prihlaseni).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague' }) : '–' %></dd>
             <% } %>
-          </dd>
-          <dt style="color:var(--text-secondary);">Notifikace</dt>
-          <dd style="margin:0;">
-            <% if (contact.notifications_consent) { %>
-              <span class="badge badge-ok">Ano</span>
-            <% } else { %>
-              <span class="badge badge-neutral">Ne</span>
+            <% if (u.ucet) { %>
+            <dt style="color:var(--text-secondary);">Zpracování údajů</dt>
+            <dd style="margin:0;">
+              <% if (u.souhlas_gdpr_at) { %>
+                <span class="badge badge-ok">Souhlasil</span>
+                <span class="mono" style="color:var(--text-secondary);font-size:12px;margin-left:6px;"><%= ceskeDatum(prazskeDatum(u.souhlas_gdpr_at)) %></span>
+              <% } else { %>
+                <%# Prázdno není „nesouhlasil“: u účtů z doby, kdy se souhlas nikam neukládal, ho neumíme doložit. %>
+                <span style="color:var(--text-secondary);">bez záznamu</span>
+              <% } %>
+            </dd>
+            <dt style="color:var(--text-secondary);">Newsletter</dt>
+            <dd style="margin:0;"><% if (u.newsletter) { %><span class="badge badge-ok">Odebírá</span><% } else { %><span class="badge badge-neutral">Neodebírá</span><% } %></dd>
+            <dt style="color:var(--text-secondary);">Notifikace</dt>
+            <dd style="margin:0;"><% if (u.notifikace) { %><span class="badge badge-ok">Ano</span><% } else { %><span class="badge badge-neutral">Ne</span><% } %></dd>
             <% } %>
-          </dd>
-        </dl>
+            <dt style="color:var(--text-secondary);">Objednávek</dt>
+            <dd style="margin:0;"><% if (u.objednavek) { %><a href="/crm/kontakty/<%= contact.id %>?tab=objednavky" style="color:var(--link);"><%= u.objednavek %></a><% } else { %>0<% } %></dd>
+          </dl>
+        </section>
+        <% }) %>
       </div>
     </div>
 
-    <% if (contact.notes) { %>
+    <% if (poznamky) { %>
     <div class="card">
       <div class="card-header"><strong>Poznámky</strong></div>
       <div class="card-body">
-        <p style="margin:0;font-size:13px;color:var(--text-primary);line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;"><%= contact.notes %></p>
+        <p style="margin:0;font-size:13px;color:var(--text-primary);line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;"><%= poznamky %></p>
       </div>
     </div>
     <% } %>
