@@ -545,6 +545,10 @@
               popisek: 'Automaticky rozesílat poptávky pletařkám',
               zobraz: np.pletarky_automaticky ? 'Automaticky, od 8 do 20 h' : 'Jen ručně z karty poptávky',
               hint: 'Nová poptávka z e-shopu odejde pletařkám, které spolupracují a mají potvrzený e-mail: hned, když přijde mezi 8 a 20 h, jinak ráno. Dostanou jen zadání bez jména a kontaktu zákazníka. Z poznámky zákazníka automatika odstraní e-maily, telefony a jeho údaje napsané jako v poptávce, jméno v jiném tvaru (třeba Novákové) ale nepozná a pošle. Předlohu dostanou hned jen u poptávek odeslaných podle nových zásad, jinak až vybraná pletařka. Rozhoduje stav přepínače při přijetí poptávky i ve chvíli rozeslání: poptávku přijatou s vypnutým přepínačem automatika nepošle ani po zapnutí a vypnutí zastaví i ty, které na rozeslání ještě čekají (třeba přijaté v noci). Takové poptávky i starší a ručně zapsané rozešlete tlačítkem na kartě Pletařky.' } }) %>
+            <%- include('../../includes/pole', { pole: { label: 'Zakázky z nabídky', name: 'zakazky_z_nabidky', typ: 'toggle', value: np.zakazky_z_nabidky,
+              popisek: 'Balík pletařce a odpis skladu po zaplacení',
+              zobraz: np.zakazky_z_nabidky ? 'Zapnuto: balík pletařce, odpis skladu' : 'Vypnuto: balík jen zákazníkovi',
+              hint: 'Zapněte až po nasazení webu e-shopu, který umí balík jinému příjemci a odpis skladu. Pak jde při schválení vydané nabídky poslat balík pletařce vybrané u poptávky (jen převodem) a web e-shopu po zaplacení zálohové faktury odepíše sklad a pošle e-mail Objednat u dodavatele, u dobírky hned po schválení. Starší web by balík podal na jméno pletařky s e-mailem zákazníka a sklad by neodepsal.' } }) %>
             <% } %>
             <%- include('../../includes/pole', { pole: { label: 'Uchovat poptávku bez objednávky', name: 'uchovani_mesicu', typ: 'number', value: np.uchovani_mesicu,
               min: 1, max: 120, step: 1, required: true, zobraz: `${np.uchovani_mesicu} ${mesice(np.uchovani_mesicu)}`,

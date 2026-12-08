@@ -728,6 +728,9 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
     // vypne i poptávky pletařek (src/pletarky-rozeslani.js).
     const vyrobniKroky = zapnout(b.vyrobni_kroky);
     const pletarkyAutomaticky = vyrobniKroky && zapnout(b.pletarky_automaticky);
+    // Balík pletařce a odpis skladu taky jen s výrobními kroky (pletařky má
+    // jen e-shop s nimi); vypnutím se doručení pletařce přestane nabízet.
+    const zakazkyZNabidky = vyrobniKroky && zapnout(b.zakazky_z_nabidky);
 
     const novyKlic = crypto.randomBytes(18).toString('base64url');
     const neplatnyClovek = new Error('poptavky-vyrizuje');
@@ -751,13 +754,14 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
         }
 
         await tx`
-          INSERT INTO shop_poptavky (shop_id, vyrobni_kroky, pletarky_automaticky, uchovani_mesicu, formular_aktivni,
-                                     formular_klic, povolene_domeny, email_upozorneni, vyrizuje, modified_at)
-          VALUES (${shopId}, ${vyrobniKroky}, ${pletarkyAutomaticky}, ${mesicu}, ${aktivni},
-                  ${aktivni ? novyKlic : null}, ${domeny}, ${email}, ${na}, NOW())
+          INSERT INTO shop_poptavky (shop_id, vyrobni_kroky, pletarky_automaticky, zakazky_z_nabidky, uchovani_mesicu,
+                                     formular_aktivni, formular_klic, povolene_domeny, email_upozorneni, vyrizuje, modified_at)
+          VALUES (${shopId}, ${vyrobniKroky}, ${pletarkyAutomaticky}, ${zakazkyZNabidky}, ${mesicu},
+                  ${aktivni}, ${aktivni ? novyKlic : null}, ${domeny}, ${email}, ${na}, NOW())
           ON CONFLICT (shop_id) DO UPDATE SET
             vyrobni_kroky    = EXCLUDED.vyrobni_kroky,
             pletarky_automaticky = EXCLUDED.pletarky_automaticky,
+            zakazky_z_nabidky = EXCLUDED.zakazky_z_nabidky,
             uchovani_mesicu  = EXCLUDED.uchovani_mesicu,
             formular_aktivni = EXCLUDED.formular_aktivni,
             formular_klic    = COALESCE(shop_poptavky.formular_klic, EXCLUDED.formular_klic),

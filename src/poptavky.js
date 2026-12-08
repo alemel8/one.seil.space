@@ -115,6 +115,9 @@ export const VYCHOZI_NASTAVENI = Object.freeze({
   vyrizuje: null,
   // Automatické rozeslání nových poptávek pletařkám (migrace 066, src/pletarky-rozeslani.js).
   pletarky_automaticky: false,
+  // Web e-shopu umí balík pletařce a odpis skladu po zaplacení (migrace 069,
+  // src/nabidky-objednavka.js, src/nabidky-po-zaplaceni.js).
+  zakazky_z_nabidky: false,
 });
 
 // Sloupce vyjmenované: připravený dotaz se SELECT * by po přidání sloupce
@@ -124,7 +127,7 @@ export async function nastaveniPoptavek(sql, shopId) {
   if (!shopId) return { ...VYCHOZI_NASTAVENI };
   const [radek] = await sql`
     SELECT shop_id, vyrobni_kroky, uchovani_mesicu, formular_aktivni, formular_klic,
-           povolene_domeny, email_upozorneni, vyrizuje, pletarky_automaticky, modified_at
+           povolene_domeny, email_upozorneni, vyrizuje, pletarky_automaticky, zakazky_z_nabidky, modified_at
       FROM shop_poptavky WHERE shop_id = ${shopId}
   `;
   return radek ? { ...VYCHOZI_NASTAVENI, ...radek } : { ...VYCHOZI_NASTAVENI, shop_id: shopId };
