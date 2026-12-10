@@ -1,0 +1,59 @@
+<%#
+  Obchod → Sklad → doklad (src/routes/obchod-sklad.js): příjemka,
+  inventura, vratka nebo oprava s pohyby a řádky inventury.
+%>
+<%
+  const CESTA = '/obchod/sklad';
+  const kc = n => (n === null || n === undefined) ? '–' : Number(n).toLocaleString('cs-CZ', { maximumFractionDigits: 4 }) + ' Kč';
+  const casPraha = x => x ? new Date(x).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–';
+%>
+
+<div class="page-header">
+  <div class="page-header-left">
+    <a href="<%= CESTA %>?tab=doklady" class="zpet">← Doklady</a>
+    <h1><%= POPISY_DOKLADU[d.druh] %> <span class="mono"><%= d.cislo %></span></h1>
+    <p>
+      <%= casPraha(d.created_at) %><% if (kdo) { %> · <%= [kdo.first_name, kdo.last_name].filter(Boolean).join(' ') %><% } %>
+      <% if (d.dodavatel) { %> · <%= d.dodavatel %><% } %>
+      <% if (objednavka) { %> · objednávka #<%= objednavka.order_number %><% } %>
+      <% if (nabidka) { %> · nabídka <span class="mono"><%= nabidka.cislo %></span><% } %>
+      <% if (Number(d.vedlejsi_naklady) > 0) { %> · vedlejší náklady <%= kc(d.vedlejsi_naklady) %><% } %>
+    </p>
+    <% if (d.poznamka) { %><p class="sekundarni"><%= d.poznamka %></p><% } %>
+  </div>
+</div>
+
+<% if (inventura.length) { %>
+<div class="table-wrapper">
+  <table class="data-table" style="min-width:0;" data-inventura>
+    <thead><tr><th>Karta</th><th class="num">Na skladě předtím</th><th class="num">Odešlo</th><th class="num">Napočítáno</th></tr></thead>
+    <tbody>
+      <% inventura.forEach(function (r) { %>
+      <tr>
+        <td><a href="<%= CESTA %>/karty/<%= r.karta_id %>"><%= r.nazev %></a> <span class="sekundarni mono">(<%= r.kod %>)</span></td>
+        <td class="num"><%= r.na_sklade_pred %></td>
+        <td class="num"><%= r.vydano_odeslane %></td>
+        <td class="num"><%= r.napocitano %></td>
+      </tr>
+      <% }) %>
+    </tbody>
+  </table>
+</div>
+<% } %>
+
+<div class="table-wrapper">
+  <table class="data-table" style="min-width:0;" data-pohyby>
+    <thead><tr><th>Karta</th><th>Pohyb</th><th class="num">Kusů</th><th class="num">Cena za kus</th></tr></thead>
+    <tbody>
+      <% if (!pohyby.length) { %><tr><td colspan="4"><div class="prazdno"><strong>Bez pohybu</strong>Inventura bez rozdílu.</div></td></tr><% } %>
+      <% pohyby.forEach(function (h) { %>
+      <tr>
+        <td><a href="<%= CESTA %>/karty/<%= h.karta_id %>"><%= h.nazev %></a> <span class="sekundarni mono">(<%= h.kod %>)</span><% if (h.order_number) { %> · #<%= h.order_number %><% } %></td>
+        <td><%= POPISY_POHYBU[h.druh] %></td>
+        <td class="num<%= h.mnozstvi < 0 ? ' obchod-zaporne' : '' %>"><%= h.mnozstvi > 0 ? '+' + h.mnozstvi : h.mnozstvi %></td>
+        <td class="num"><%= kc(h.nakupni_cena) %></td>
+      </tr>
+      <% }) %>
+    </tbody>
+  </table>
+</div>

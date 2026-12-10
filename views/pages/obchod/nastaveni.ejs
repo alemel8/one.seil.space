@@ -1,0 +1,149 @@
+<%#
+  Obchod → Nastavení (src/routes/obchod-nastaveni.js), jen pro správce:
+  zapnutí katalogu, nouzové zastavení prodeje, mantinely pokladny a režim
+  skladu s lhůtami držení. E-shop bez katalogu se tu neukazuje; katalog
+  se zakládá v Obchod → Katalog.
+%>
+<%
+  const CESTA = '/obchod/nastaveni';
+  const casPraha = x => x ? new Date(x).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–';
+  const rezim = sklad ? sklad.rezim : 'vypnuto';
+  const lhuty = sklad || { lhuta_karty_min: 120, max_drzeni_karty_h: 24, lhuta_prevodu_dni: 7 };
+%>
+
+<div class="page-header">
+  <div class="page-header-left">
+    <h1>Nastavení obchodu</h1>
+    <% if (shop) { %>
+    <p>
+      <%= shop.name %> ·
+      <% if (katalog.prodej_zastaven) { %><span class="badge badge-chyba">Prodej zastaven</span>
+      <% } else if (katalog.aktivni) { %><span class="badge badge-ok">Katalog zapnutý</span>
+      <% } else { %><span class="badge badge-neutral">Katalog vypnutý</span><% } %>
+      · sklad: <span data-rezim-skladu="<%= rezim %>"><%= REZIMY_SKLADU[rezim] %></span>
+    </p>
+    <% } else { %>
+    <p>Zatím žádný e-shop nemá katalog v One SEILu. Založíte ho v <a href="/obchod/katalog">Obchod → Katalog</a>.</p>
+    <% } %>
+  </div>
+</div>
+
+<% if (ulozeno) { %>
+<div class="hlaska hlaska-ok" role="status" data-hlaska>✓ <%= ulozeno %></div>
+<% } %>
+<% if (error) { %>
+<div class="hlaska hlaska-chyba" role="alert" data-hlaska>⚠ <%= error %></div>
+<% } %>
+
+<%- include('../../includes/eshop-prepinac', { eshopy, shop, basePath: CESTA, qs: '', vychoziEshop: null }) %>
+
+<% if (shop) { %>
+<div class="card obchod-karta" id="katalog">
+  <div class="card-header"><h2 class="obchod-nadpis">Katalog</h2></div>
+  <div class="card-body obchod-formular">
+    <% if (katalog.aktivni) { %>
+    <p class="obchod-text">Katalog je zapnutý<%= katalog.aktivni_od ? ' od ' + casPraha(katalog.aktivni_od) : '' %>. Web si ho načítá a pokladna přijímá objednávky.</p>
+    <form method="post" action="<%= CESTA %>/katalog"
+          data-potvrdit="Vypnout katalog e-shopu <%= shop.name %>? Web přestane dostávat katalog a pokladna odmítne nové objednávky." onsubmit="return confirm(this.dataset.potvrdit)">
+      <input type="hidden" name="eshop" value="<%= shop.id %>">
+      <input type="hidden" name="akce" value="vypnout">
+      <button type="submit" class="btn btn-outline btn-sm" data-katalog-vypnout>Vypnout katalog</button>
+    </form>
+    <% } else { %>
+    <p class="obchod-text">Katalog je vypnutý: web ho nevidí a pokladna objednávky nepřijme. Zapnout jde, až má e-shop vyplněnou identitu a aktivní řadu čísel objednávek.</p>
+    <form method="post" action="<%= CESTA %>/katalog">
+      <input type="hidden" name="eshop" value="<%= shop.id %>">
+      <input type="hidden" name="akce" value="zapnout">
+      <button type="submit" class="btn btn-primary btn-sm" data-katalog-zapnout>Zapnout katalog</button>
+    </form>
+    <% } %>
+  </div>
+</div>
+
+<div class="card obchod-karta" id="prodej">
+  <div class="card-header"><h2 class="obchod-nadpis">Nouzové zastavení prodeje</h2></div>
+  <div class="card-body obchod-formular">
+    <% if (katalog.prodej_zastaven) { %>
+    <p class="obchod-text"><strong>Prodej je zastavený.</strong> Pokladna webu odmítá nové objednávky. Rozpracované objednávky a platby běží dál.</p>
+    <form method="post" action="<%= CESTA %>/prodej">
+      <input type="hidden" name="eshop" value="<%= shop.id %>">
+      <input type="hidden" name="akce" value="obnovit">
+      <button type="submit" class="btn btn-primary btn-sm" data-prodej-obnovit>Obnovit prodej</button>
+    </form>
+    <% } else { %>
+    <p class="obchod-text">Když se něco pokazí (špatné ceny, chybí zboží), zastavíte tím okamžitě nové objednávky. Web dál ukazuje katalog.</p>
+    <form method="post" action="<%= CESTA %>/prodej"
+          data-potvrdit="Zastavit prodej na e-shopu <%= shop.name %>? Pokladna odmítne nové objednávky, dokud prodej neobnovíte." onsubmit="return confirm(this.dataset.potvrdit)">
+      <input type="hidden" name="eshop" value="<%= shop.id %>">
+      <input type="hidden" name="akce" value="zastavit">
+      <button type="submit" class="btn btn-danger btn-sm" data-prodej-zastavit>Zastavit prodej</button>
+    </form>
+    <% } %>
+  </div>
+</div>
+
+<div class="card obchod-karta" id="mantinely">
+  <div class="card-header"><h2 class="obchod-nadpis">Mantinely pokladny</h2></div>
+  <div class="card-body">
+    <p class="obchod-text sekundarni">Pokladna odmítne objednávku, která je překročí. Ceny zboží se ověřují přesně proti katalogu.</p>
+    <form method="post" action="<%= CESTA %>/mantinely" class="obchod-formular" data-mantinely>
+      <input type="hidden" name="eshop" value="<%= shop.id %>">
+      <label class="form-label" for="doprava_max_kc">Doprava nejvýš (Kč s DPH)</label>
+      <input type="text" inputmode="numeric" id="doprava_max_kc" name="doprava_max_kc" value="<%= katalog.doprava_max_kc %>" class="form-control obchod-cislo">
+      <label class="form-label" for="dobirka_max_kc">Příplatek za dobírku nejvýš (Kč s DPH)</label>
+      <input type="text" inputmode="numeric" id="dobirka_max_kc" name="dobirka_max_kc" value="<%= katalog.dobirka_max_kc %>" class="form-control obchod-cislo">
+      <label class="form-label" for="sleva_max_pct">Sleva nejvýš (% ze zboží)</label>
+      <input type="text" inputmode="numeric" id="sleva_max_pct" name="sleva_max_pct" value="<%= Number(katalog.sleva_max_pct) %>" class="form-control obchod-cislo">
+      <label class="form-label" for="max_kusu_polozky">Kusů jednoho produktu v objednávce nejvýš</label>
+      <input type="text" inputmode="numeric" id="max_kusu_polozky" name="max_kusu_polozky" value="<%= katalog.max_kusu_polozky %>" class="form-control obchod-cislo">
+      <label class="form-label" for="max_kusu_objednavky">Kusů v celé objednávce nejvýš</label>
+      <input type="text" inputmode="numeric" id="max_kusu_objednavky" name="max_kusu_objednavky" value="<%= katalog.max_kusu_objednavky %>" class="form-control obchod-cislo">
+      <div><button type="submit" class="btn btn-primary btn-sm">Uložit mantinely</button></div>
+    </form>
+  </div>
+</div>
+
+<div class="card obchod-karta" id="sklad">
+  <div class="card-header"><h2 class="obchod-nadpis">Sklad</h2></div>
+  <div class="card-body">
+    <p class="obchod-text sekundarni">
+      <strong>Vypnuto:</strong> One SEIL zásobu nepočítá. <strong>Souběh:</strong> počítá a rezervuje, ale objednávky neodmítá.
+      <strong>Ostrý:</strong> pokladna odmítne objednávku, na kterou není zboží.
+      <% if (sklad && sklad.sledovat_od) { %>Objednávky se sledují od <%= casPraha(sklad.sledovat_od) %>.<% } %>
+      <% if (sklad && sklad.vypnuto_od && rezim === 'vypnuto') { %>Vypnuto od <%= casPraha(sklad.vypnuto_od) %>; po zapnutí se objednávky z mezidobí dorovnají.<% } %>
+    </p>
+    <ul class="obchod-kontrola" data-predpoklady-skladu>
+      <li class="<%= prehled.vazeb ? 'splneno' : 'chybi' %>"><span aria-hidden="true"><%= prehled.vazeb ? '✓' : '✗' %></span>
+        <span>Produkty vedené skladem: <%= prehled.vazeb %></span></li>
+      <li class="<%= prehled.zverejnenych_bez_vazby ? 'chybi' : 'splneno' %>"><span aria-hidden="true"><%= prehled.zverejnenych_bez_vazby ? '✗' : '✓' %></span>
+        <span>Zveřejněné produkty bez „Vést skladem“: <%= prehled.zverejnenych_bez_vazby %></span></li>
+      <li class="<%= prehled.z_pokladny ? 'splneno' : 'chybi' %>"><span aria-hidden="true"><%= prehled.z_pokladny ? '✓' : '✗' %></span>
+        <span>Objednávky z pokladny One SEILu: <%= prehled.z_pokladny %></span></li>
+    </ul>
+    <form method="post" action="<%= CESTA %>/sklad" class="obchod-formular" data-nastaveni-skladu>
+      <input type="hidden" name="eshop" value="<%= shop.id %>">
+      <label class="form-label" for="rezim">Režim</label>
+      <select id="rezim" name="rezim" class="form-select">
+        <% Object.entries(REZIMY_SKLADU).forEach(([k, popisek]) => { %>
+        <option value="<%= k %>"<%= k === rezim ? ' selected' : '' %>><%= popisek %></option>
+        <% }) %>
+      </select>
+      <label class="form-label" for="lhuta_karty_min">Nezaplacená karta drží zboží (minut)</label>
+      <input type="text" inputmode="numeric" id="lhuta_karty_min" name="lhuta_karty_min" value="<%= lhuty.lhuta_karty_min %>" class="form-control obchod-cislo">
+      <label class="form-label" for="max_drzeni_karty_h">Opakované platby kartou nejdéle (hodin od objednávky)</label>
+      <input type="text" inputmode="numeric" id="max_drzeni_karty_h" name="max_drzeni_karty_h" value="<%= lhuty.max_drzeni_karty_h %>" class="form-control obchod-cislo">
+      <label class="form-label" for="lhuta_prevodu_dni">Nezaplacený převod drží zboží (dní, prázdné = do zaplacení)</label>
+      <input type="text" inputmode="numeric" id="lhuta_prevodu_dni" name="lhuta_prevodu_dni" value="<%= lhuty.lhuta_prevodu_dni ?? '' %>" class="form-control obchod-cislo">
+      <label class="form-label" for="potvrzeni">Potvrzení (pro přepnutí na Ostrý napište OSTRÝ, pro vypnutí VYPNOUT)</label>
+      <input type="text" id="potvrzeni" name="potvrzeni" value="" maxlength="20" class="form-control obchod-potvrzeni" autocomplete="off">
+      <% if (!prehled.z_pokladny) { %>
+      <label class="obchod-zaskrtnuti">
+        <input type="checkbox" name="web" value="1">
+        Web už zakládá objednávky přes pokladnu One SEILu (nutné pro Ostrý, dokud žádná objednávka z pokladny nepřišla)
+      </label>
+      <% } %>
+      <div><button type="submit" class="btn btn-primary btn-sm">Uložit sklad</button></div>
+    </form>
+  </div>
+</div>
+<% } %>

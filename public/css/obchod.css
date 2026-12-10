@@ -1,0 +1,67 @@
+/* Obchod → Katalog (views/pages/obchod/*.ejs). Karty a dvojice polí detailu
+   jsou ze styl-dokladu.ejs, tady jen to, co katalog má navíc. */
+.obchod-karta { margin-top: 20px; }
+.obchod-nadpis { font-size: 15px; font-weight: 600; margin: 0; }
+.obchod-text { margin: 0; font-size: 13.5px; line-height: 1.5; }
+.obchod-pozn { font-size: 12.5px; margin-top: 2px; }
+.obchod-pozn-pole { margin-top: 6px; font-size: 13px; }
+
+/* Editor řádků parametrů a obsahu sady */
+.obchod-radky td { padding: 6px; vertical-align: middle; }
+.obchod-radky .form-control { min-width: 0; }
+.obchod-cislo { width: 84px; }
+.obchod-sipky-sloupec { width: 72px; }
+.obchod-sipky { white-space: nowrap; }
+.obchod-sipky .btn { padding: 2px 6px; min-width: 0; }
+
+/* Kontrolní seznam před zveřejněním */
+.obchod-kontrola { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; }
+.obchod-kontrola li { display: flex; gap: 8px; align-items: baseline; }
+.obchod-kontrola li.splneno > span:first-child { color: var(--success, #2e7d32); font-weight: 700; }
+.obchod-kontrola li.chybi > span:first-child { color: var(--danger); font-weight: 700; }
+
+/* Problémy katalogu */
+.obchod-problemy { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.obchod-problemy li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.obchod-problemy li:last-child { border-bottom: 0; padding-bottom: 0; }
+.obchod-problem-text { font-size: 14px; line-height: 1.5; }
+.obchod-problem-meta { font-size: 12px; grid-column: 1; }
+.obchod-problem-akce { grid-column: 2; grid-row: 1 / span 2; display: flex; gap: 6px; align-items: center; }
+@media (max-width: 600px) {
+  .obchod-problemy li { grid-template-columns: minmax(0, 1fr); }
+  .obchod-problem-akce { grid-column: 1; grid-row: auto; }
+}
+
+/* Kolekce */
+.obchod-akce { white-space: nowrap; text-align: right; }
+.obchod-akce form { display: inline; }
+.obchod-kolekce-uprava td { vertical-align: top; }
+
+/* Fotky produktu */
+.obchod-fotky { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; }
+.obchod-fotka { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.obchod-fotka img { width: 100%; height: auto; aspect-ratio: auto; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-secondary, #f5f5f5); object-fit: cover; }
+.obchod-fotka-chybi { aspect-ratio: 3 / 2; display: grid; place-items: center; border: 1px dashed var(--border); border-radius: 6px; font-size: 12px; color: var(--text-muted); }
+.obchod-fotka-popis { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12.5px; }
+.obchod-fotka-popis form { margin-left: auto; }
+.obchod-fotka-pole { display: flex; flex-direction: column; gap: 6px; }
+.obchod-fotka-radek { display: flex; gap: 6px; }
+.obchod-fotka-radek .form-select { min-width: 0; flex: 1; }
+
+/* Obchod → Sklad (views/pages/obchod/sklad*.ejs) */
+.zpet { display: inline-block; font-size: 13px; color: var(--text-muted); text-decoration: none; margin-bottom: 4px; }
+.zpet:hover { color: var(--text); }
+.obchod-zaporne { color: var(--danger); font-weight: 600; }
+.obchod-seznam { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13.5px; }
+.obchod-cisla { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 12px; margin-top: 16px; }
+.obchod-cisla > div { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; font-size: 12.5px; }
+.obchod-cisla strong { font-size: 20px; font-variant-numeric: tabular-nums; }
+.obchod-formular { display: flex; flex-direction: column; gap: 8px; max-width: 720px; }
+.obchod-formular .form-label { margin-top: 6px; }
+.obchod-zaskrtnuti { display: flex; gap: 6px; align-items: center; font-size: 13.5px; }
+.obchod-dorovnani { margin-top: 24px; padding: 8px 12px; border-radius: 6px; font-size: 13px; border: 1px solid var(--border); }
+.obchod-dorovnani-ok { color: var(--text-muted); }
+.obchod-dorovnani-varovani { background: var(--warning-bg, #fff8e1); border-color: var(--warning, #f9a825); }
+.obchod-dorovnani-chyba { background: var(--danger-bg); border-color: var(--danger); color: var(--danger); font-weight: 600; }
+.obchod-dorovnani-neutral { color: var(--text-muted); }
+.obchod-potvrzeni { max-width: 200px; }

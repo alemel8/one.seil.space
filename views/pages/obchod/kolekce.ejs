@@ -1,0 +1,122 @@
+<%#
+  Obchod → Katalog → Kolekce jednoho e-shopu (src/routes/obchod-katalog.js).
+  Každá kolekce je řádek; úprava se otevře přímo v něm (?upravit=<id>,
+  bez JavaScriptu odkazem). Nová kolekce má formulář pod tabulkou. Smazat
+  jde jen prázdnou kolekci.
+%>
+<%
+  const CESTA = '/obchod/katalog';
+  const zde = shop ? CESTA + '/kolekce?eshop=' + encodeURIComponent(shop.slug) : CESTA + '/kolekce';
+  const tvar = (n, t) => n === 1 ? t[0] : n >= 2 && n <= 4 ? t[1] : t[2];
+%>
+
+<div class="page-header">
+  <div class="page-header-left">
+    <h1>Kolekce</h1>
+    <p><%= shop ? shop.name + ' · ' + kolekce.length + ' ' + tvar(kolekce.length, ['kolekce', 'kolekce', 'kolekcí']) : 'Zatím žádný e-shop nemá katalog v One SEILu.' %></p>
+  </div>
+  <div class="page-header-akce">
+    <a href="<%= shop ? CESTA + '?eshop=' + encodeURIComponent(shop.slug) : CESTA %>" class="btn btn-outline">← Na katalog</a>
+  </div>
+</div>
+
+<% if (ulozeno) { %>
+<div class="hlaska hlaska-ok" role="status" data-hlaska>✓ <%= ulozeno %></div>
+<% } %>
+<% if (error) { %>
+<div class="hlaska hlaska-chyba" role="alert" data-hlaska>⚠ <%= error %></div>
+<% } %>
+
+<%- include('../../includes/eshop-prepinac', { eshopy, shop, basePath: CESTA + '/kolekce', qs: '', vychoziEshop: null }) %>
+
+<% if (shop) { %>
+<div class="table-wrapper">
+  <table class="data-table obchod-kolekce" style="min-width:0;">
+    <thead>
+      <tr>
+        <th class="num">Pořadí</th>
+        <th>Kolekce</th>
+        <th class="hide-mobile">Adresa</th>
+        <th class="num hide-mobile">Produkty</th>
+        <th>Stav</th>
+        <th><span class="sr-only">Akce</span></th>
+      </tr>
+    </thead>
+    <tbody>
+      <% if (!kolekce.length) { %>
+      <tr><td colspan="6"><div class="prazdno"><strong>Zatím žádná kolekce</strong>Kolekce řadí sady na webu (např. Nature, Creative, Iconic). Založíte ji formulářem níž.</div></td></tr>
+      <% } %>
+      <% kolekce.forEach(function (k) { const formId = 'formKolekce' + k.id; %>
+      <% if (upravuje === k.id) { %>
+      <tr class="obchod-kolekce-uprava" id="kolekce-<%= k.id %>">
+        <td><input type="number" step="1" class="form-control obchod-cislo" form="<%= formId %>" name="poradi" value="<%= k.poradi %>" aria-label="Pořadí"></td>
+        <td>
+          <input type="text" class="form-control" form="<%= formId %>" name="nazev" value="<%= k.nazev %>" maxlength="80" required pattern=".*\S.*" aria-label="Název kolekce">
+          <textarea class="form-control obchod-pozn-pole" form="<%= formId %>" name="popis" rows="2" maxlength="2000" placeholder="Popis kolekce na webu" aria-label="Popis kolekce"><%= k.popis %></textarea>
+        </td>
+        <td class="hide-mobile"><input type="text" class="form-control mono" form="<%= formId %>" name="slug" value="<%= k.slug %>" maxlength="60" aria-label="Adresa kolekce"></td>
+        <td class="num hide-mobile"><%= k.produktu %></td>
+        <td>
+          <label class="pole-zaskrtavaci"><input type="checkbox" form="<%= formId %>" name="zverejneno" value="1"<%= k.zverejneno ? ' checked' : '' %>><span>Zveřejněná</span></label>
+        </td>
+        <td class="obchod-akce">
+          <form method="post" action="<%= CESTA %>/kolekce/<%= k.id %>" id="<%= formId %>"></form>
+          <a href="<%= zde %>" class="btn btn-ghost btn-sm">Zrušit</a>
+          <button type="submit" form="<%= formId %>" class="btn btn-primary btn-sm">Uložit</button>
+        </td>
+      </tr>
+      <% } else { %>
+      <tr id="kolekce-<%= k.id %>">
+        <td class="num mono sekundarni"><%= k.poradi %></td>
+        <td><strong><%= k.nazev %></strong><% if (k.popis) { %><div class="sekundarni obchod-pozn"><%= k.popis %></div><% } %></td>
+        <td class="mono sekundarni hide-mobile"><%= k.slug %></td>
+        <td class="num mono hide-mobile"><%= k.zverejnenych %> / <%= k.produktu %></td>
+        <td><span class="badge badge-<%= k.zverejneno ? 'ok' : 'neutral' %>"><%= k.zverejneno ? 'Zveřejněná' : 'Skrytá' %></span></td>
+        <td class="obchod-akce">
+          <a href="<%= zde %>&upravit=<%= k.id %>#kolekce-<%= k.id %>" class="btn btn-ghost btn-sm" aria-label="Upravit kolekci <%= k.nazev %>">Upravit</a>
+          <% if (!k.produktu) { %>
+          <form method="post" action="<%= CESTA %>/kolekce/<%= k.id %>/smazat"
+                data-potvrdit="Smazat kolekci <%= k.nazev %>?" onsubmit="return confirm(this.dataset.potvrdit)">
+            <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);" aria-label="Smazat kolekci <%= k.nazev %>">Smazat</button>
+          </form>
+          <% } %>
+        </td>
+      </tr>
+      <% } %>
+      <% }) %>
+    </tbody>
+  </table>
+</div>
+
+<div class="card obchod-karta" id="nova-kolekce">
+  <div class="card-header"><h2 class="obchod-nadpis">Nová kolekce</h2></div>
+  <div class="card-body">
+    <form method="post" action="<%= CESTA %>/kolekce" autocomplete="off">
+      <input type="hidden" name="eshop" value="<%= shop.id %>">
+      <div class="form-grid">
+        <div class="form-group">
+          <label class="form-label required" for="nkNazev">Název</label>
+          <input type="text" name="nazev" id="nkNazev" class="form-control" maxlength="80" required pattern=".*\S.*" placeholder="např. Nature">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="nkSlug">Adresa</label>
+          <input type="text" name="slug" id="nkSlug" class="form-control mono" maxlength="60" placeholder="navrhne se z názvu">
+        </div>
+        <div class="form-group col-span-2">
+          <label class="form-label" for="nkPopis">Popis</label>
+          <textarea name="popis" id="nkPopis" class="form-control" rows="2" maxlength="2000" placeholder="např. Rukojeti ze dřeva"></textarea>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="nkPoradi">Pořadí</label>
+          <input type="number" step="1" name="poradi" id="nkPoradi" class="form-control" value="<%= (kolekce.length + 1) * 10 %>">
+        </div>
+        <div class="form-group">
+          <span class="form-label">Na webu</span>
+          <label class="pole-zaskrtavaci"><input type="checkbox" name="zverejneno" value="1" checked><span>Zveřejněná</span></label>
+        </div>
+      </div>
+      <div style="margin-top:12px;"><button type="submit" class="btn btn-primary">Založit kolekci</button></div>
+    </form>
+  </div>
+</div>
+<% } %>

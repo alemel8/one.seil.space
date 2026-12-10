@@ -497,6 +497,96 @@ a `ucetnictvi.prijate-nabidky` převzaly uložené hodnoty
 
 ---
 
+## Katalog a sklad e-shopů
+
+Obchod → Katalog, Sklad a Nastavení obchodu (migrace 070 a 071, rozhodnutí
+majitele 9. 12. 2026, první uživatel Osami). Jen nové tabulky: `shops`,
+`shop_orders`, `shop_order_items` ani `attachments` se nemění a na objednávky
+nevede žádný cizí klíč (`order_id` je TEXT; smazanou objednávku pozná
+dorovnání). Na `shops` vedou jen `shop_katalog` a `shop_sklad`, přidané
+posledním příkazem migrace. E-shop bez řádku v `shop_katalog` / `shop_sklad`
+(Toneráček, Dílna) jede beze změny. Ceny jsou v celých Kč s DPH.
+
+### `shop_katalog`
+Brána katalogu, 1:1 se `shops` (CASCADE); chybějící řádek = katalog vypnutý.
+`aktivni` + `aktivni_od` (první zapnutí, neposouvá se), `prodej_zastaven`
+(nouzové zastavení pokladny, API vrací 503), `verze` (ETag katalogu, zvyšuje
+ji každá změna), mantinely pokladny `doprava_max_kc` (200), `dobirka_max_kc`
+(100), `sleva_max_pct` (0), `max_kusu_polozky` (3) ≤ `max_kusu_objednavky` (5).
+
+### `katalog_kolekce`, `katalog_produkty`
+Kolekce: `slug` (UNIQUE v e-shopu), `nazev`, `popis`, `poradi`, `zverejneno`.
+Produkt: `sku` (velká písmena, ne `DOPRAVA`/`DOBIRKA`/`SLEVA-REG`/`PRACE`,
+UNIQUE v e-shopu), `slug`, `nazev`, `nazev_na_doklad`, `kratky_popis`, `popis`
+(prostý text), `cena` (1–10 000 000), `zverejneno` (CHECK: jen s cenou
+a `poprve_zverejneno_at`), `poradi`. Kolekce musí patřit témuž e-shopu
+(složený cizí klíč `(kolekce_id, shop_id)`).
+
+### `katalog_ceny`, `katalog_parametry`, `katalog_obsah`
+Historie cen (jen přibývá; nejnižší cena za 30 dní), parametry název–hodnota,
+obsah sady (`nazev`, `delka_cm`, `pocet`). Parametry a obsah uložení produktu
+přepíše celé.
+
+### `katalog_fotky`, `katalog_fotky_soubory`
+Fotka produktu (`druh`, `popisek` = alt text, `poradi`, `zdroj_sha256` UNIQUE
+v produktu, `master` v `data/katalog/master/`) a její zpracované velikosti
+(`nazev` = 32 hex obsahu + šířka, `typ` WebP/JPEG) v `data/katalog/fotky/`.
+Ne `attachments` ani `data/media`.
+
+### `katalog_udalosti`
+Historie katalogu: `druh` (`zalozen`, `uprava`, `cena`, `zverejneni`, `skryti`,
+`fotka`, `kolekce`, `smazan`, `nastaveni`), `text`, `detail` JSONB, autor.
+
+### `pokladna_objednavky`
+Objednávky z `POST /api/eshop/objednavky`: PK `(shop_id, klic)` =
+idempotenční klíč webu, `otisk` těla, `order_id` (UNIQUE), `celkem` (ověřený
+součet, mění ho jen `…/platba`; CHECK: s `order_id` vždy, ≥ 1),
+`dokoncuje_od` / `dokonceno_at` (kroky po commitu: CRM, zálohovka, push).
+
+### `shop_sklad`
+Přepínač skladu, 1:1 se `shops` (CASCADE); chybějící řádek = vypnuto.
+`rezim` (`vypnuto`, `soubeh`, `ostry`), `sledovat_od` (první zapnutí, nikdy se
+neposouvá; CHECK: zapnutý režim ho má), `vypnuto_od`, lhůty `lhuta_karty_min`
+(120, 90–1440, ≤ strop), `max_drzeni_karty_h` (24), `lhuta_prevodu_dni` (7,
+NULL = bez lhůty).
+
+### `sklad_polozky`, `sklad_vazby`
+Skladová karta = jeden fyzický druh zboží (`kod` UNIQUE, `nazev`, `aktivni`);
+e-shop nezná. Vazba `(shop_id, sku, sklad_polozka_id)` × `pocet`: kterou kartu
+SKU e-shopu prodává (Osami 1:1, multipack více řádků).
+
+### `sklad_doklady`, `sklad_pohyby`, `sklad_inventury_radky`
+Hlavička ručních pohybů: `cislo` (`PR`/`IV`/`VR`/`OP` z `dalsi_interni_cislo`),
+`druh`, `order_id` (jen vratka), `nakupni_doklad_id` (→ nakupni_doklady, SET
+NULL), `dodavatel`, `vedlejsi_naklady`, `idempotentni_klic` (UNIQUE).
+Kniha pohybů je **jediný způsob, jak se mění zásoba**, řádky jen přibývají:
+`druh` (`prijem`, `vratka` kladné; `vydej` záporný; `inventura`, `oprava`),
+`nakupni_cena` NUMERIC(14,4) za kus bez DPH vč. podílu vedlejších nákladů (jen
+příjem, pod 1 000 000), `doklad_id` nebo `rezervace_id`, `idempotentni_klic`
+(UNIQUE, např. `vydej:rez:<id>`). Inventura si ukládá řádky
+`na_sklade_pred`, `vydano_odeslane`, `napocitano`.
+
+### `sklad_objednavky`, `sklad_potreby`, `sklad_rezervace`
+Sledované objednávky (`zdroj` pokladna / dorovnání, `objednavka_at` pro
+pořadí, `videny_stav`, `drzet_do` u nezaplacené karty nebo převodu,
+`uvolneno_lhutou`), potřeba po kartách (zapíše se jednou z položek a vazeb)
+a rezervace v kolech: `stav` `aktivni` (krytý kus), `chybi` (nekrytý),
+`vydana` (výdej zapsaný, `vraceno` ≤ `mnozstvi`), `uvolnena` (`uvolneno_duvod`
+storno / smazána / lhůta). Nejvýš jeden nevydaný řádek na objednávku × kartu
+(částečný UNIQUE). Stav karty se neukládá: na skladě = Σ pohybů, dostupné =
+na skladě − aktivní − chybí.
+
+### `obchod_problemy`, `obchod_dorovnani_beh`
+Nesoulady katalogu a skladu k vyřešení člověkem (`druh`, `predmet`; nejvýš
+jeden otevřený stejného druhu a předmětu), `push` + `push_odeslan_at` =
+outbox upozornění, která odcházejí až po commitu. Puls dorovnání (jediný
+řádek `id = 1`) pro patičku administrace.
+
+Přístup: klíče `obchod.katalog` a `obchod.sklad` (defaultDeny) dostali při
+migraci aktivní správci (`ON CONFLICT DO NOTHING`).
+
+---
+
 ## Marketing
 
 Data pro sekci Marketing (migrace 042): napojení e-shopů na reklamní

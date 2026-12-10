@@ -213,6 +213,7 @@ describe('levé menu', () => {
       ['Monitoring', '/monitoring'],
       ['Účetnictví', '/ucetnictvi/prehled'],
       ['CRM', '/crm/firmy'],
+      ['Obchod', '/obchod/katalog'],
       ['Marketing', '/marketing'],
       ['Nastavení', '/nastaveni/firma'],
       ['Lidé & Kultura', '/lide/tym'],
@@ -242,16 +243,16 @@ describe('levé menu', () => {
     assert.equal(menu.find(p => p.klic === 'monitoring').odkaz, '/monitoring/domeny');
   });
 
-  test('rozbaluje jen šipka: u správce 11 šipek, sedm sekcí s podstránkami a čtyři skupiny Účetnictví', async () => {
+  test('rozbaluje jen šipka: u správce 12 šipek, osm sekcí s podstránkami a čtyři skupiny Účetnictví', async () => {
     const html = await vykresli(uzivatel(), '/ucetnictvi/objednavky/12');
     assert.doesNotMatch(html, /class="nav-link"[^>]*data-toggle/, 'odkaz sekce nic nerozbaluje');
     assert.doesNotMatch(html, /<button[^>]*class="nav-(?:sub-)?link"/, 'sekce ani skupina není tlačítko');
     // Šipku má každá sekce s podstránkami (Práce, Monitoring, Účetnictví, CRM,
-    // Marketing, Nastavení, Lidé & Kultura) a každá skupina Účetnictví
+    // Obchod, Marketing, Nastavení, Lidé & Kultura) a každá skupina Účetnictví
     // (Poptávky, Nabídky, Objednávky, Faktury); Domovská stránka a Projekty jsou jediná
     // stránka bez šipky. Skupina s jedinou položkou zůstává skupinou.
     const sipky = html.match(/<button type="button" class="nav-rozbalit" data-toggle="sub"/g) ?? [];
-    assert.equal(sipky.length, 11);
+    assert.equal(sipky.length, 12);
     const menu = menuZHtml(html);
     assert.equal(uzly(menu).filter(u => u.polozky).length, sipky.length, 'šipka patří každé sekci a skupině');
     assert.deepEqual(otevrene(menu), ['ucetnictvi', 'objednavky'], 'rozbalená je cesta k otevřené stránce');
