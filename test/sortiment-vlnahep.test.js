@@ -1,0 +1,438 @@
+// Import feedu Vlna-Hep do sortimentu Dílny (src/sortiment-vlnahep.js),
+// převzatý z webu Dílny i s jeho testy (src/__tests__/feed-vlnahep.test.ts):
+// čtení XML, rozbor popisu, mapování, ceny a plán. Nejdůležitější je, co
+// import při dalším běhu NESMÍ přepsat. Databázová část: zápis až po
+// přepnutí na One SEIL, ověření, verze a strop.
+//
+//   DATABASE_URL=postgresql://…@127.0.0.1/… node --test test/sortiment-vlnahep.test.js
+
+import { test, describe, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import postgres from 'postgres';
+import { lokalniDatabaze, PRESKOCIT } from './pomocnici/server.js';
+import { cenaDilny } from '../src/sortiment-vypocty.js';
+import { ChybaImportu } from '../src/sortiment-import-airtable.js';
+import {
+  jePlatneSku, materialyZeSlozeni, nactiFeedXml, naplanujVlnaHep, noveIdZaznamu, overVlnaHep, provedPlan,
+  rozeberPopis, sestavKatalogZFeedu, skuZKodu, zapisVlnaHep, sortimentPodleTabulekDilny,
+} from '../src/sortiment-vlnahep.js';
+import { VZOR_ID } from '../src/sortiment.js';
+
+function polozkaXml(kod, nazev, sklad, navic = '') {
+  return `<SHOPITEM>
+    <ITEM_ID>${kod}</ITEM_ID>
+    <PRODUCTNAME>${nazev}</PRODUCTNAME>
+    <DESCRIPTION><![CDATA[Složení: 75% Akryl, 25% Vlna
+Návin: 100g klubko - ca 190m
+Jehlice: 4 - 6
+Balení po 5 klubkách
+Hřejivá příze <b>&amp;</b> měkká.]]></DESCRIPTION>
+    <URL>https://vlna-hep.cz/cs/${kod.toLowerCase()}</URL>
+    <IMGURL>https://vlna-hep.cz/images/product/1/2/${kod}.jpg</IMGURL>
+    <PRICE>30.00</PRICE>
+    <PRICE_VAT>36.30</PRICE_VAT>
+    <CURRENCY>CZK</CURRENCY>
+    <VAT>21%</VAT>
+    <UNIT>KS</UNIT>
+    <STOCK_QUANTITY>${sklad}</STOCK_QUANTITY>
+    <DELIVERY_DATE>3</DELIVERY_DATE>
+    <MANUFACTURER>Vlna-Hep</MANUFACTURER>
+    <CATEGORYTEXT>Příze Vlna-Hep | Nepál</CATEGORYTEXT>
+    ${navic}
+    <ITEMGROUP_ID>305 NEPAL</ITEMGROUP_ID>
+</SHOPITEM>`;
+}
+const feed = (...polozky) => `<?xml version="1.0"?><SHOP>${polozky.join('\n')}</SHOP>`;
+const katalog = (xml) => sestavKatalogZFeedu(nactiFeedXml(xml));
+
+/** Deterministická ID nových záznamů (rec + 14 číslic). */
+function generator(start = 0) {
+  let n = start;
+  return () => `rec${String(++n).padStart(14, '0')}`;
+}
+const KAT_PRIZE = 'recKATPRIZE000000';
+const KAT_GAL = 'recKATGALANTERIE0';
+
+const prazdna = () => ({
+  znacky: [],
+  materialy: [],
+  kategorie: [{ id: KAT_PRIZE, pole: { slug: 'prize' } }, { id: KAT_GAL, pole: { slug: 'galanterie' } }],
+  produkty: [],
+  varianty: [],
+  balicky: [],
+  polozkyBalicku: [],
+});
+const planuj = (xml, tabulky, volby = {}) => naplanujVlnaHep(katalog(xml), tabulky, { noveId: generator(1000), ...volby });
+
+/** Sortiment po prvním importu: založené záznamy i s tím, co v nich změnil člověk. */
+function bazePoImportu(xml) {
+  return provedPlan(prazdna(), naplanujVlnaHep(katalog(xml), prazdna(), { noveId: generator() }));
+}
+const varianta = (baze, kod) => baze.varianty.find((z) => z.pole.kodDodavatele === kod);
+
+describe('čtení XML', () => {
+  test('přečte CDATA, entity a nepovinné značky', () => {
+    const [p] = nactiFeedXml(feed(polozkaXml('NEPAL6002', 'Nepál  6002', 10, '<EAN>8594180817593</EAN>')));
+    assert.deepEqual(
+      { id: p.id, nazev: p.nazev, cena: p.cena, cenaDph: p.cenaDph, dph: p.dph, sklad: p.sklad, dodaciLhuta: p.dodaciLhuta, ean: p.ean },
+      { id: 'NEPAL6002', nazev: 'Nepál 6002', cena: 30, cenaDph: 36.3, dph: 21, sklad: 10, dodaciLhuta: 3, ean: '8594180817593' },
+    );
+    assert.match(p.popis, /<b>&amp;<\/b>/);
+  });
+
+  test('neplatný EAN dodavatele se nečte, ať import nepřepíše ručně opravený', () => {
+    const [kratky, gloria] = nactiFeedXml(feed(
+      polozkaXml('2KRUH40', 'Kruhové jehlice 2 mm 40 cm', 5, '<EAN>89010347601</EAN>'),
+      polozkaXml('GLORIA52070', 'Gloria 52070', 5, '<EAN>8953457120985</EAN>'),
+    ));
+    assert.equal(kratky.ean, undefined);
+    assert.equal(gloria.ean, undefined);
+  });
+
+  test('useknutý feed import zastaví, ne napůl projde', () => {
+    assert.throws(() => nactiFeedXml(`${feed(polozkaXml('A1', 'A 1', 1))}<SHOPITEM><ITEM_ID>A2`), (e) => e instanceof ChybaImportu && /přerušilo/.test(e.message));
+  });
+
+  test('položka bez ITEMGROUP_ID je samostatný produkt pod vlastním jménem, ne pod kategorií', () => {
+    const bezSkupiny = polozkaXml('ME400', 'Merino 400', 5).replace('<ITEMGROUP_ID>305 NEPAL</ITEMGROUP_ID>', '');
+    const polozky = nactiFeedXml(feed(bezSkupiny, polozkaXml('NEPAL6002', 'Nepál 6002', 10)));
+    assert.deepEqual([polozky[0].id, polozky[0].skupina, polozky[0].bezSkupiny], ['ME400', 'ME400', true]);
+    assert.equal(polozky[1].bezSkupiny, undefined);
+    const samostatny = sestavKatalogZFeedu(polozky).find((p) => p.skupina === 'ME400');
+    assert.equal(samostatny.nazev, 'Merino 400');
+    assert.match(samostatny.slug, /merino-400/);
+    assert.deepEqual(samostatny.varianty.map((v) => v.sku), ['VH-ME400']);
+  });
+
+  test('jiná měna nebo nečíselný sklad import zastaví', () => {
+    assert.throws(() => nactiFeedXml(feed(polozkaXml('A1', 'A 1', 1).replace('CZK', 'EUR'))), /EUR/);
+    assert.throws(() => nactiFeedXml(feed(polozkaXml('A1', 'A 1', 1).replace('<STOCK_QUANTITY>1', '<STOCK_QUANTITY>x'))), /STOCK_QUANTITY/);
+  });
+});
+
+describe('rozbor popisu', () => {
+  for (const [radek, baleni] of [
+    ['Balení po 5 klubkách', 5], ['Balení po 1 klubku', 1], ['Balení po 5', 5], ['Balení po 24 ks', 24],
+    ['Balení obsahuje 5 ks', 5], ['Baléní obsahuje 5x2 ks', 5], ['Balení obsahuje 5x5 ks', 5], ['Baleno po 10 ks', 10],
+    ['Krabička obsahuje 5ks.', 5], ['Balení po 10 klubkách.', 10],
+  ]) {
+    test(`balení z „${radek}“ je ${baleni} a v popisu pro zákazníka nezůstane`, () => {
+      const r = rozeberPopis(`Pěkná příze.\n${radek}`);
+      assert.equal(r.baleni, baleni);
+      assert.equal(r.popis, 'Pěkná příze.');
+    });
+  }
+
+  test('věta o klubíčku se za balení nepovažuje', () => {
+    assert.equal(rozeberPopis('Každé klubíčko má rozdílný návin barev.').baleni, undefined);
+  });
+
+  test('zápis Vlna-Hep i Vlnap', () => {
+    const a = rozeberPopis('Složení: 100% Akryl (antipilling )\nNávin: 100g klubko - ca 170m\nJehlice: 4 - 5');
+    assert.deepEqual([a.slozeni, a.hmotnostG, a.navinM, a.jehlice], ['100% Akryl (antipilling)', 100, 170, '4-5 mm']);
+    const b = rozeberPopis('Složení – 100% akryl\nKlubko - 100g – cca 230 m\nJehlice – 4 – 4,5');
+    assert.deepEqual([b.slozeni, b.hmotnostG, b.navinM, b.jehlice], ['100% akryl', 100, 230, '4-4,5 mm']);
+  });
+
+  test('fine yarns: síla, vzorek, tečka v číslech a nezlomitelná mezera', () => {
+    const r = rozeberPopis('Složení:\u00a0100% merino vlna\nNávin: 50g klubko / ca. 115m \nJehlice: 4.5 - 5.5 mm\nKategorie: DK weight\nPletený vzorek: 10 x 10 cm = 20 ok x 28 řad');
+    assert.deepEqual([r.slozeni, r.navinM, r.jehlice, r.sila, r.vzorek], ['100% merino vlna', 115, '4,5-5,5 mm', 'DK', '20 ok × 28 řad']);
+  });
+
+  test('výčet krátkých řádků slepí do jednoho odstavce', () => {
+    assert.equal(
+      rozeberPopis('Oblíbené jehlice\nMateriál:\nvelikost 2 mm hliník\nod velikosti 8 mm plast\n\nDalší věta.').popis,
+      'Oblíbené jehlice\n\nMateriál: velikost 2 mm hliník, od velikosti 8 mm plast\n\nDalší věta.',
+    );
+  });
+});
+
+describe('mapování', () => {
+  test('SKU je vždy platné a stálé', () => {
+    for (const [kod, sku] of [
+      ['DİVA001', 'VH-DIVA001'], ['EASY02,5', 'VH-EASY02.5'], ['DNO KAPESNIK 10X21CM', 'VH-DNO-KAPESNIK-10X21CM'],
+      ['LATACKAMIXHNEDY', 'VH-LATACKAMIXHNEDY-1'], ['142630', 'VH-142630'],
+    ]) {
+      assert.equal(skuZKodu(kod), sku);
+      assert.equal(jePlatneSku(sku), true);
+    }
+  });
+
+  test('vlna se nesplete s bavlnou', () => {
+    assert.deepEqual(materialyZeSlozeni('100% bavlna'), ['bavlna']);
+    assert.deepEqual(materialyZeSlozeni('75% superwash, 25% polyamid'), ['vlna', 'polyamid']);
+    assert.deepEqual(materialyZeSlozeni('84% akryl, 8% vlna, 8%moher'), ['vlna', 'akryl', 'moher']);
+    assert.deepEqual(materialyZeSlozeni(undefined), []);
+  });
+
+  test('skupina je produkt, položka varianta; překlep v názvu název produktu nerozbije', () => {
+    const nazvy = ['Gloria 51022', 'Gloria 51220', 'Gloria 52034', 'Gloria 52070', 'Gloria52124'];
+    const [p] = katalog(feed(...nazvy.map((n, i) => polozkaXml(`G${i}`, n, 5))));
+    assert.deepEqual([p.nazev, p.slug, p.typ, p.znacka, p.kategorie], ['Gloria', 'vlna-hep-gloria', 'Příze', 'Vlna-Hep', 'prize']);
+    assert.deepEqual(p.varianty.map((v) => v.nazev), ['51022', '51220', '52034', '52070', '52124']);
+    assert.deepEqual([p.varianty[0].cisloOdstinu, p.varianty[0].baleni], ['51022', 5]);
+  });
+
+  test('jehlice dostanou velikost v mm a délku', () => {
+    const jehlice = (kod, nazev) => polozkaXml(kod, nazev, 5).replace(/Příze Vlna-Hep \| Nepál/, 'Doplňky | Jehlice | Jehlice kruhové 40cm').replace('305 NEPAL', '480 JKRUH40');
+    const [p] = katalog(feed(jehlice('10KRUH40', 'Pony jehlice kruhová 40cm – 10,00'), jehlice('2,5KRUH40', 'Pony jehlice kruhová 40cm – 2,50')));
+    assert.deepEqual([p.typ, p.kategorie, p.nazev], ['Jehlice', 'kruhove-jehlice', 'Jehlice kruhové 40 cm']);
+    assert.deepEqual(p.varianty.map((v) => [v.nazev, v.velikostMm, v.delkaCm]), [['10 mm', 10, 40], ['2,5 mm', 2.5, 40]]);
+  });
+});
+
+describe('prodejní cena', () => {
+  for (const [nakup, bezDph, sDph] of [[38, 41.8, 51], [41.32, 45.45, 55], [6.86, 7.55, 9], [0.83, 0.91, 1], [189.25, 208.18, 252]]) {
+    test(`nákupní ${nakup} bez DPH → ${bezDph} bez DPH → ${sDph} Kč s DPH`, () => {
+      assert.deepEqual(cenaDilny(nakup, 21), { bezDph, sDph });
+    });
+  }
+});
+
+describe('plán importu', () => {
+  const xml = feed(polozkaXml('NEPAL6002', 'Nepál 6002', 10), polozkaXml('NEPAL6019', 'Nepál 6019', 0));
+
+  test('první běh založí číselníky, skrytý produkt a viditelné varianty s prázdným interním skladem', () => {
+    const plan = planuj(xml, prazdna());
+    assert.deepEqual(plan.blokujici, []);
+    assert.ok(plan.zalozit.every((z) => VZOR_ID.test(z.id)), 'nová ID ve tvaru rec…');
+    const produkt = plan.zalozit.find((z) => z.tabulka === 'produkty');
+    assert.deepEqual([produkt.pole.skupinaDodavatele, produkt.pole.nakupCenaOd, produkt.pole.sazbaDph], ['305 NEPAL', 36.3, 21]);
+    assert.equal('zobrazeno' in produkt.pole, false, 'skrytý: nezaškrtnuté pole chybí jako v Airtable');
+    assert.equal('zakladniCena' in produkt.pole, false);
+    const klicPodleId = new Map(plan.zalozit.map((z) => [z.id, z.klic]));
+    assert.deepEqual(produkt.pole.materialy.map((id) => klicPodleId.get(id)), ['vlna', 'akryl']);
+    assert.deepEqual(produkt.pole.kategorie, [KAT_PRIZE]);
+    const v = plan.zalozit.find((z) => z.klic === 'NEPAL6002');
+    assert.deepEqual(
+      ['sku', 'skladem', 'skladDodavatele', 'baleniDodavatele', 'nakupCena', 'prodejCenaBezDph', 'cena', 'zobrazeno'].map((k) => v.pole[k]),
+      ['VH-NEPAL6002', 0, 10, 5, 30, 33, 40, true],
+    );
+    assert.deepEqual(v.pole.produkt, [produkt.id]);
+  });
+
+  test('opakovaný běh nad stejným feedem nic nezapíše', () => {
+    const plan = planuj(xml, bazePoImportu(xml));
+    assert.deepEqual([plan.zalozit, plan.upravit], [[], []]);
+  });
+
+  test('další běh změní jen pole feedu: zaškrtnutí, interní sklad a prodejní cena zůstanou', () => {
+    const baze = bazePoImportu(xml);
+    const v = varianta(baze, 'NEPAL6002');
+    Object.assign(v.pole, { skladem: 4, cena: 99, nazev: 'Přejmenováno' });
+    delete v.pole.zobrazeno;
+    Object.assign(baze.produkty[0].pole, { zobrazeno: true, zakladniCena: 89, popis: 'Můj popis' });
+    const plan = planuj(feed(polozkaXml('NEPAL6002', 'Nepál 6002', 25), polozkaXml('NEPAL6019', 'Nepál 6019', 0)), baze);
+    assert.deepEqual(plan.zalozit, []);
+    assert.equal(plan.upravit.length, 1);
+    assert.equal(plan.upravit[0].id, v.id);
+    assert.deepEqual(plan.upravit[0].zmeny.map((z) => z.pole), ['skladDodavatele']);
+    assert.deepEqual(plan.upravit[0].pole, { skladDodavatele: 25 });
+  });
+
+  const sCenou = (cena) => polozkaXml('NEPAL6002', 'Nepál 6002', 10).replace('<PRICE>30.00', `<PRICE>${cena}`);
+
+  test('nová nákupní cena přepočítá prodejní', () => {
+    const plan = planuj(feed(sCenou('32.00'), polozkaXml('NEPAL6019', 'Nepál 6019', 0)), bazePoImportu(xml));
+    assert.deepEqual(plan.upravit[0].pole, { nakupCena: 32, prodejCenaBezDph: 35.2, cena: 43 });
+  });
+
+  test('ručně změněnou prodejní cenu nepřepíše ani při nové nákupní', () => {
+    const baze = bazePoImportu(xml);
+    varianta(baze, 'NEPAL6002').pole.cena = 99;
+    const plan = planuj(feed(sCenou('32.00'), polozkaXml('NEPAL6019', 'Nepál 6019', 0)), baze);
+    assert.deepEqual(plan.upravit[0].pole, { nakupCena: 32 });
+  });
+
+  test('podezřelá změna nákupní ceny import zastaví, dokud ji člověk nepovolí', () => {
+    const baze = bazePoImportu(xml);
+    const x = feed(sCenou('3.00'), polozkaXml('NEPAL6019', 'Nepál 6019', 0));
+    assert.match(planuj(x, baze).blokujici.join(), /--ceny/);
+    assert.deepEqual(planuj(x, baze, { cenyJdou: true }).blokujici, []);
+  });
+
+  test('co feed neuvádí, nepřepíše: ručně doplněné balení zůstane', () => {
+    const bezBaleni = (x) => x.replace('Balení po 5 klubkách\n', '');
+    const xmlBez = feed(bezBaleni(polozkaXml('A1', 'Nepál 1', 3)), bezBaleni(polozkaXml('A2', 'Nepál 2', 3)));
+    const baze = bazePoImportu(xmlBez);
+    baze.varianty[0].pole.baleniDodavatele = 10;
+    assert.deepEqual(planuj(xmlBez, baze).upravit, []);
+  });
+
+  test('zmizelá položka se nemaže, jen dostane nulový sklad dodavatele', () => {
+    const plan = planuj(feed(polozkaXml('NEPAL6019', 'Nepál 6019', 0), polozkaXml('NEPAL7000', 'Nepál 7000', 1)), bazePoImportu(xml));
+    assert.deepEqual(plan.vyrazene, ['NEPAL6002']);
+    assert.equal(plan.upravit.length, 1);
+    assert.deepEqual(plan.upravit[0].pole, { skladDodavatele: 0 });
+    assert.deepEqual(plan.blokujici, []);
+  });
+
+  test('když zmizí velká část feedu, import se zastaví', () => {
+    const polozky = Array.from({ length: 40 }, (_, i) => polozkaXml(`N${i}`, `Nepál ${i}`, 1));
+    const baze = bazePoImportu(feed(...polozky));
+    const maly = feed(polozky[0], polozky[1]);
+    assert.match(planuj(maly, baze).blokujici.join(), /--vyradit/);
+    assert.deepEqual(planuj(maly, baze, { vyraditJde: true }).blokujici, []);
+  });
+
+  test('na zboží z jiného zdroje se stejným SKU nesáhne', () => {
+    const baze = prazdna();
+    baze.varianty.push({ id: 'recJINE00000000000'.slice(0, 17), pole: { sku: 'VH-NEPAL6002' } });
+    assert.match(planuj(xml, baze).blokujici.join(), /VH-NEPAL6002/);
+  });
+
+  test('nové ID se nepotká s existujícím', () => {
+    const baze = bazePoImportu(xml);
+    const kolize = [baze.varianty[0].id, baze.varianty[0].id, 'rec00000000009999'];
+    let i = 0;
+    const plan = naplanujVlnaHep(katalog(feed(polozkaXml('NEPAL7000', 'Nepál 7000', 1), polozkaXml('NEPAL6002', 'Nepál 6002', 10), polozkaXml('NEPAL6019', 'Nepál 6019', 0))), baze, { noveId: () => kolize[Math.min(i++, 2)] });
+    assert.deepEqual(plan.zalozit.map((z) => z.id), ['rec00000000009999']);
+  });
+
+  test('noveIdZaznamu: tvar Airtable', () => {
+    for (let i = 0; i < 50; i++) assert.match(noveIdZaznamu(), VZOR_ID);
+  });
+
+  describe('skupina doplněná dodatečně (Molise: 13. 11. bez ITEMGROUP_ID, 14. 11. s ním)', () => {
+    const bezSkupiny = (kod, nazev) => polozkaXml(kod, nazev, 5).replace('<ITEMGROUP_ID>305 NEPAL</ITEMGROUP_ID>', '');
+    const prvniDen = feed(bezSkupiny('162005', 'MOLISE 162005 Black Beauty'), bezSkupiny('162010', 'MOLISE 162010 Bright White'));
+    const druhyDen = feed(polozkaXml('162005', 'MOLISE 162005 Black Beauty', 5), polozkaXml('162010', 'MOLISE 162010 Bright White', 5));
+
+    test('první den vzniknou samostatné produkty s variantou bez názvu', () => {
+      const baze = bazePoImportu(prvniDen);
+      assert.deepEqual(baze.produkty.map((z) => z.pole.skupinaDodavatele), ['162005', '162010']);
+      assert.deepEqual(baze.varianty.map((z) => z.pole.nazev), [undefined, undefined]);
+    });
+
+    test('druhý den import varianty přesune do nového produktu skupiny a doplní název a odstín', () => {
+      const baze = bazePoImportu(prvniDen);
+      const plan = planuj(druhyDen, baze);
+      assert.deepEqual(plan.blokujici, []);
+      assert.deepEqual(plan.zalozit.map((z) => `${z.tabulka}:${z.klic}`), ['produkty:305 NEPAL']);
+      const novyProdukt = plan.zalozit[0].id;
+      const upravy = plan.upravit.filter((u) => u.tabulka === 'varianty');
+      assert.equal(upravy.length, 2);
+      assert.deepEqual(upravy[0].pole.produkt, [novyProdukt]);
+      assert.deepEqual([upravy[0].pole.nazev, upravy[0].pole.cisloOdstinu], ['Black Beauty', '162005']);
+      assert.match(plan.upozorneni.join('\n'), /MOLISE 162005 Black Beauty.*Prázdný produkt smažte/);
+
+      const po = provedPlan(baze, plan);
+      assert.deepEqual(po.varianty.map((z) => z.pole.produkt), [[novyProdukt], [novyProdukt]]);
+      assert.deepEqual(overVlnaHep(plan, po), []);
+      const znovu = planuj(druhyDen, po);
+      assert.deepEqual([znovu.zalozit, znovu.upravit], [[], []], 'třetí den už není co dělat');
+    });
+
+    test('ruční název ani odstín při přesunu nepřepíše', () => {
+      const baze = bazePoImportu(prvniDen);
+      Object.assign(baze.varianty[0].pole, { nazev: 'Černá', cisloOdstinu: '5' });
+      const u = planuj(druhyDen, baze).upravit.find((z) => z.id === baze.varianty[0].id);
+      assert.ok(u.pole.produkt);
+      assert.equal('nazev' in u.pole, false);
+      assert.equal('cisloOdstinu' in u.pole, false);
+    });
+
+    test('varianta ve skupinovém produktu, kterou feed vede jinde, jen upozorní: vazbu import nemění', () => {
+      const baze = bazePoImportu(xml);
+      const jina = polozkaXml('NEPAL6002', 'Nepál 6002', 10).replace('305 NEPAL', '306 JINY').replace('| Nepál', '| Jiný');
+      const plan = planuj(feed(jina, polozkaXml('NEPAL6019', 'Nepál 6019', 0)), baze);
+      assert.equal(plan.upravit.some((u) => 'produkt' in u.pole), false);
+      assert.match(plan.upozorneni.join('\n'), /NEPAL6002 jsou v sortimentu u produktu „Nepál“, ve feedu ve skupině 306 JINY/);
+      assert.deepEqual(plan.blokujici, []);
+    });
+
+    test('ověření pozná, že vazba po přesunu nesedí', () => {
+      const baze = bazePoImportu(prvniDen);
+      const plan = planuj(druhyDen, baze);
+      const po = provedPlan(baze, plan);
+      po.varianty[0].pole.produkt = [plan.zalozit[0].id, baze.produkty[0].id];
+      assert.match(overVlnaHep(plan, po).join('\n'), /produkt/);
+    });
+  });
+
+  test('ověření po zápisu pozná chybějící záznam i špatnou hodnotu', () => {
+    const plan = naplanujVlnaHep(katalog(xml), prazdna(), { noveId: generator() });
+    const po = provedPlan(prazdna(), plan);
+    assert.deepEqual(overVlnaHep(plan, po), []);
+    po.varianty[0].pole.skladDodavatele = 999;
+    po.varianty.pop();
+    const problemy = overVlnaHep(plan, po).join('\n');
+    assert.match(problemy, /skladDodavatele/);
+    assert.match(problemy, /v sortimentu chybí/);
+  });
+});
+
+describe('zápis proti databázi', { skip: PRESKOCIT }, () => {
+  let sql;
+  const shopy = [];
+  const r = crypto.randomBytes(4).toString('hex');
+  const xml = feed(polozkaXml('NEPAL6002', 'Nepál 6002', 10), polozkaXml('NEPAL6019', 'Nepál 6019', 0));
+
+  /** E-shop se sortimentem Dílny a výchozími kategoriemi; `prepnuto` = zdrojem je One SEIL. */
+  async function dilna(prepnuto) {
+    const [s] = await sql`INSERT INTO shops (slug, name, url, active) VALUES (${`vh-${shopy.length}-${r}`}, ${`Vlna-Hep ${r}`}, 'https://vh.example.invalid', FALSE) RETURNING id`;
+    shopy.push(s.id);
+    await sql`INSERT INTO sortiment_eshopu (shop_id, schema_webu, zdroj, prepnuto_at) VALUES (${s.id}, 'dilna', ${prepnuto ? 'one-seil' : 'airtable'}, ${prepnuto ? new Date() : null})`;
+    await sql`INSERT INTO sortiment_zaznamy (shop_id, id, tabulka, pole, poradi) VALUES
+      (${s.id}, ${KAT_PRIZE}, 'kategorie', '{"slug":"prize","nazev":"Příze"}', 1),
+      (${s.id}, ${KAT_GAL}, 'kategorie', '{"slug":"galanterie","nazev":"Galanterie"}', 2)`;
+    return s.id;
+  }
+  const zapis = (shopId, x, volby = {}) => sql.begin((tx) => zapisVlnaHep(tx, shopId, katalog(x), volby));
+  const verze = async (shopId) => Number((await sql`SELECT verze FROM sortiment_eshopu WHERE shop_id = ${shopId}`)[0].verze);
+
+  before(() => { sql = postgres(lokalniDatabaze(), { max: 2, onnotice: () => {} }); });
+  after(async () => {
+    if (!sql) return;
+    if (shopy.length) await sql`DELETE FROM shops WHERE id = ANY(${shopy})`;
+    await sql.end();
+  });
+
+  test('do přepnutí na One SEIL nezapíše nic', async () => {
+    const shopId = await dilna(false);
+    await assert.rejects(zapis(shopId, xml), (e) => e instanceof ChybaImportu && /Do přepnutí/.test(e.message));
+    const [{ n }] = await sql`SELECT COUNT(*)::int AS n FROM sortiment_zaznamy WHERE shop_id = ${shopId}`;
+    assert.equal(n, 2);
+  });
+
+  test('po přepnutí založí, ověří a zvýší verzi; opakovaný běh nic nezmění', async () => {
+    const shopId = await dilna(true);
+    const plan = await zapis(shopId, xml);
+    assert.equal(plan.zalozit.length, 6, 'značka, 2 materiály, produkt a 2 varianty');
+    assert.equal(await verze(shopId), 2);
+    const tabulky = await sortimentPodleTabulekDilny(sql, shopId);
+    const v = tabulky.varianty.find((z) => z.pole.kodDodavatele === 'NEPAL6002');
+    assert.deepEqual([v.pole.sku, v.pole.cena, v.pole.skladDodavatele, v.pole.produkt], ['VH-NEPAL6002', 40, 10, [tabulky.produkty[0].id]]);
+    assert.deepEqual(tabulky.kategorie.map((z) => z.poradi), [1, 2], 'existující pořadí zůstane');
+    assert.deepEqual(tabulky.varianty.map((z) => z.poradi), [1, 2], 'nové na konec tabulky');
+
+    const znovu = await zapis(shopId, xml);
+    assert.equal(znovu.zalozit.length + znovu.upravit.length, 0);
+    assert.equal(await verze(shopId), 2, 'beze změny verze stojí');
+    const udalosti = await sql`SELECT text FROM sortiment_udalosti WHERE shop_id = ${shopId} ORDER BY id`;
+    assert.deepEqual(udalosti.map((u) => u.text), ['Import Vlna-Hep: založeno 6, upraveno 0, vyřazeno 0', 'Import Vlna-Hep: založeno 0, upraveno 0, vyřazeno 0']);
+  });
+
+  test('změna feedu přepíše jen pole feedu, ruční údaje v záznamu zůstanou', async () => {
+    const shopId = await dilna(true);
+    await zapis(shopId, xml);
+    await sql`UPDATE sortiment_zaznamy SET pole = pole || '{"skladem": 4, "nazev": "Ruční"}'::jsonb WHERE shop_id = ${shopId} AND pole->>'kodDodavatele' = 'NEPAL6002'`;
+    const plan = await zapis(shopId, feed(polozkaXml('NEPAL6002', 'Nepál 6002', 25), polozkaXml('NEPAL6019', 'Nepál 6019', 0)));
+    assert.deepEqual(plan.upravit.map((u) => u.pole), [{ skladDodavatele: 25 }]);
+    const [v] = await sql`SELECT pole FROM sortiment_zaznamy WHERE shop_id = ${shopId} AND pole->>'kodDodavatele' = 'NEPAL6002'`;
+    assert.deepEqual([v.pole.skladDodavatele, v.pole.skladem, v.pole.nazev, v.pole.cena], [25, 4, 'Ruční', 40]);
+    assert.equal(await verze(shopId), 3);
+  });
+
+  test('nad stropem a s blokující chybou se nezapíše nic', async () => {
+    const shopId = await dilna(true);
+    await assert.rejects(zapis(shopId, xml, { strop: 3 }), /strop je 3/);
+    const jinySku = await dilna(true);
+    await sql`INSERT INTO sortiment_zaznamy (shop_id, id, tabulka, pole) VALUES (${jinySku}, 'recJINEZBOZI00000', 'varianty', '{"sku":"VH-NEPAL6002"}')`;
+    await assert.rejects(zapis(jinySku, xml), /VH-NEPAL6002/);
+    const [{ n }] = await sql`SELECT COUNT(*)::int AS n FROM sortiment_zaznamy WHERE shop_id = ANY(${[shopId, jinySku]})`;
+    assert.equal(n, 5, 'jen výchozí kategorie a cizí varianta');
+    assert.equal(await verze(shopId), 1);
+  });
+});

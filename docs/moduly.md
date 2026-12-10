@@ -2221,11 +2221,46 @@ vydává přesně tohle se stejnými ID záznamů (GET `/api/eshop/sortiment`,
   lokální databází: Toneráček 9 775 záznamů (~24 s stažení), Dílna 2 918
   (~10 s), 0 duplicitních SKU, 0 chybějících vazeb, druhý běh beze změny.
 - API je pro e-shop vypnuté (`sortiment_eshopu.api`), dokud se na něj web
-  nepřepne. Administrace sortimentu, ceny podle pravidel a import od
-  dodavatelů přijdou v dalších etapách.
+  nepřepne. Administrace sortimentu přijde v další etapě.
+
+**Ceny a vypočtená pole** (`src/sortiment-vypocty.js`; cenotvorba je v One
+SEIL, rozhodnutí majitele 10. 12. 2026):
+
+- Toneráček: vzorce, vyhledávání a souhrny přečtené ze schématu Airtable
+  (cena = nákupní TOP × 1,8 surově, web zaokrouhlí; cena za stránku jen
+  u kategorie „Tonery“; upsell; multipack 0,9 × součet cen náplní, nejmenší
+  sklad náplní se skladem, součet hmotností, barvy a tiskárny náplní; název
+  tiskárny). `scripts/kontrola-vypoctu-sortimentu.js --eshop=toneracek` je
+  srovná s hodnotami z Airtable v zrcadle (jen čte). Zkouška 10. 12. 2026:
+  shoda u všech 9 775 záznamů kromě čtyř záměrných odchylek
+  (`zamernaOdchylka`): T02118 bez kapacity (Airtable píše „Infinity Kč /
+  1 x A4“, One SEIL nic) a upsell tří náplní ve dvou multipackách (Airtable
+  slepí „MC0109MC0110“, One SEIL odděluje čárkou).
+- `prepocetToneracku(pred, po)`: po změně vstupů (cena a sklad TOP, vazby)
+  vrátí záznamy s novými vypočtenými poli. Ruční cena má přednost: cena
+  produktu nebo multipacku, která už před změnou neseděla na vzorec, zůstane
+  (stejně jako u Dílny). Ostatní vypočtená pole se přepočítají vždy.
+- Dílna: `cenaDilny` = nákupní bez DPH × 1,1 na haléře, + DPH, celé Kč.
+  Zkouška 10. 12. 2026: sedí na všech 2 248 variantách Vlna-Hep.
+
+**Import feedu Vlna-Hep** (`src/sortiment-vlnahep.js`,
+`scripts/import-vlnahep.js`): převzatý z webu Dílny i s testy
+(`feed-vlnahep.ts`, denní import do Airtable ve 4:07 z GitHub Actions).
+Feed = skupiny (produkty) a položky (varianty); u existujících záznamů mění
+jen pole feedu (sklad dodavatele, balení, nákupní a z nich prodejní ceny,
+lhůta, odkaz, fotky, EAN), ruční prodejní cenu, náš sklad, zaškrtnutí ani
+texty ne; nové záznamy dostanou ID tvaru `rec…`; co z feedu zmizí, dostane
+nulový sklad dodavatele. Zastaví ho úbytek víc než 5 % položek (`--vyradit`),
+změna nákupní ceny o víc než 50 % (`--ceny`) a strop zápisů (`--strop`,
+výchozí 300). Do přepnutí jen porovnává (zrcadlo Airtable: plán má být
+prázdný), zápis (`zapisVlnaHep`) jde až se `zdroj = 'one-seil'`: zamkne
+sortiment, naplánuje po zámku, zapíše, ověří čtením a zvýší verzi. Adresa
+feedu nese přístupový token dodavatele: skript ji bere jen ze souboru
+(`--url-soubor`) a nevypisuje ji.
 
 Testy: `test/migrace-075.test.js`, `test/sortiment-import-airtable.test.js`,
-`test/sortiment-api.test.js`.
+`test/sortiment-api.test.js`, `test/sortiment-vypocty.test.js`,
+`test/sortiment-vlnahep.test.js`.
 
 ## API e-shopů
 
