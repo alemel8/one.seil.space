@@ -156,6 +156,21 @@ export const ACCESS_SECTIONS = [
     ],
   },
   {
+    // Katalog a sklad e-shopů v One SEILu (migrace 070 a 071), první je Osami.
+    // Bez uloženého práva ji nevidí nikdo (defaultDeny); při nasazení právo
+    // dostanou současní aktivní správci, další lidi přidá majitel v Přístupech.
+    key: 'obchod',
+    label: 'Obchod',
+    items: [
+      { key: 'obchod.katalog', label: 'Katalog', path: '/obchod/katalog', defaultDeny: true },
+      // Nákupní ceny a zásoba: bez uloženého práva ani správce (migrace 071 ho vložila aktivním správcům).
+      { key: 'obchod.sklad', label: 'Sklad', path: '/obchod/sklad', defaultDeny: true },
+      // Zapnutí katalogu, zastavení prodeje, mantinely pokladny a režim skladu:
+      // jen správce a jen s uloženým právem (migrace 071 ho vložila aktivním správcům).
+      { key: 'obchod.nastaveni', label: 'Nastavení obchodu', path: '/obchod/nastaveni', adminOnly: true, defaultDeny: true },
+    ],
+  },
+  {
     key: 'marketing',
     label: 'Marketing',
     items: [

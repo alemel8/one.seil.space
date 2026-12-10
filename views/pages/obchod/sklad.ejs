@@ -1,0 +1,206 @@
+<%#
+  Obchod → Sklad (src/routes/obchod-sklad.js): záložky Stav | Rezervace |
+  Problémy | Pohyby | Doklady, tlačítka Příjem, Inventura, Oprava, Vratka
+  a patička se stavem dorovnání.
+%>
+<%
+  const CESTA = '/obchod/sklad';
+  const kc = n => (n === null || n === undefined) ? '–' : Number(n).toLocaleString('cs-CZ', { maximumFractionDigits: 4 }) + ' Kč';
+  const ks = n => Number(n).toLocaleString('cs-CZ') + ' ks';
+  const casPraha = x => x ? new Date(x).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–';
+  const kdo = r => [r.first_name, r.last_name].filter(Boolean).join(' ') || '–';
+  const muzeObjednavky = user.can('ucetnictvi.objednavky');
+  const odkazObjednavky = id => '/ucetnictvi/objednavky/' + encodeURIComponent(id);
+  const cislo = r => r.order_number ? '#' + r.order_number : (r.order_id ? r.order_id : '–');
+%>
+
+<div class="page-header">
+  <div class="page-header-left">
+    <h1>Sklad</h1>
+    <p>Zásoba po skladových kartách. Kusy rezervují objednávky e-shopů, odepíše je odeslání.</p>
+  </div>
+  <div class="page-header-akce">
+    <a href="<%= CESTA %>/prijem" class="btn btn-primary">Příjem zboží</a>
+    <a href="<%= CESTA %>/inventura" class="btn btn-outline">Inventura</a>
+    <a href="<%= CESTA %>/oprava" class="btn btn-outline">Oprava stavu</a>
+    <a href="<%= CESTA %>/vratka" class="btn btn-outline">Vratka</a>
+  </div>
+</div>
+
+<% if (ulozeno) { %>
+<div class="hlaska hlaska-ok" role="status" data-hlaska>✓ <%= ulozeno %></div>
+<% } %>
+<% if (error) { %>
+<div class="hlaska hlaska-chyba" role="alert" data-hlaska>⚠ <%= error %></div>
+<% } %>
+
+<%- include('../../includes/zalozky', { nazev: 'Sklad', zalozky, tab, adresa: k => CESTA + (k === 'stav' ? '' : '?tab=' + k) }) %>
+
+<% if (tab === 'stav') { %>
+<div class="table-wrapper">
+  <table class="data-table" style="min-width:0;" data-stav-skladu>
+    <thead>
+      <tr>
+        <th>Karta</th>
+        <th class="hide-mobile">Kód</th>
+        <th class="num">Na skladě</th>
+        <th class="num">Rezervováno</th>
+        <th class="num">Chybí</th>
+        <th class="num">Dostupné</th>
+        <th class="hide-mobile num">Poslední cena</th>
+      </tr>
+    </thead>
+    <tbody>
+      <% if (!karty.length) { %>
+      <tr><td colspan="7"><div class="prazdno"><strong>Zatím žádné skladové karty</strong>Kartu založí zaškrtnutí „Vést skladem“ u produktu v katalogu.</div></td></tr>
+      <% } %>
+      <% karty.forEach(function (k) {
+        const dostupne = Math.max(0, k.na_sklade - k.aktivni_rez - k.chybi);
+      %>
+      <tr data-karta="<%= k.id %>"<%- k.aktivni ? '' : ' class="sekundarni"' %>>
+        <td>
+          <a href="<%= CESTA %>/karty/<%= k.id %>"><%= k.nazev %></a>
+          <% if (!k.aktivni) { %><span class="badge badge-neutral">Neaktivní</span><% } %>
+          <% if (k.vazby) { %><div class="sekundarni" style="font-size:12.5px;"><%= k.vazby %></div><% } %>
+        </td>
+        <td class="hide-mobile mono"><%= k.kod %></td>
+        <td class="num<%= k.na_sklade < 0 ? ' obchod-zaporne' : '' %>"><%= k.na_sklade %></td>
+        <td class="num"><%= k.aktivni_rez %></td>
+        <td class="num<%= k.chybi > 0 ? ' obchod-zaporne' : '' %>"><%= k.chybi %></td>
+        <td class="num"><strong><%= dostupne %></strong></td>
+        <td class="hide-mobile num"><%= kc(k.posledni_cena) %></td>
+      </tr>
+      <% }) %>
+    </tbody>
+  </table>
+</div>
+
+<% } else if (tab === 'rezervace') {
+  const objednavky = [];
+  rezervace.forEach(function (r) {
+    let o = objednavky.find(x => x.order_id === r.order_id);
+    if (!o) { o = { ...r, radky: [] }; objednavky.push(o); }
+    o.radky.push(r);
+  });
+%>
+<div class="card obchod-karta">
+  <div class="card-body">
+    <% if (!objednavky.length) { %>
+    <div class="prazdno"><strong>Žádná objednávka nedrží zboží</strong>Rezervace vzniká při objednávce a končí odesláním, stornem nebo lhůtou nezaplacené objednávky.</div>
+    <% } %>
+    <ul class="obchod-problemy" data-rezervace>
+      <% objednavky.forEach(function (o) { %>
+      <li data-objednavka="<%= o.order_id %>">
+        <div class="obchod-problem-text">
+          <strong><%= cislo(o) %></strong> · <%= o.eshop %> · <%= o.status || '(smazaná)' %> · <%= o.payment_method || '' %><% if (o.paid_at) { %> · zaplaceno<% } %>
+          <% if (o.drzet_do) { %><span class="sekundarni"> · drží do <%= casPraha(o.drzet_do) %></span><% } %>
+          <ul class="obchod-seznam">
+            <% o.radky.forEach(function (r) { %>
+            <li><%= r.karta %> · <%= ks(r.mnozstvi) %> · <span class="badge <%= r.stav === 'aktivni' ? 'badge-ok' : 'badge-chyba' %>"><%= POPISY_REZERVACE[r.stav] %></span><% if (r.kolo > 1) { %><span class="sekundarni"> · kolo <%= r.kolo %></span><% } %></li>
+            <% }) %>
+          </ul>
+        </div>
+        <div class="obchod-problem-akce">
+          <form method="post" action="<%= CESTA %>/objednavky/<%= encodeURIComponent(o.order_id) %>/odeslano"
+                data-potvrdit="Balík objednávky <%= cislo(o) %> odešel? Kusy se hned odepíšou ze skladu." onsubmit="return confirm(this.dataset.potvrdit)">
+            <button type="submit" class="btn btn-primary btn-sm">Odesláno – vydat ze skladu</button>
+          </form>
+          <% if (muzeObjednavky && o.order_number) { %>
+          <a href="<%= odkazObjednavky(o.order_id) %>" class="btn btn-outline btn-sm">Otevřít objednávku</a>
+          <% } %>
+        </div>
+      </li>
+      <% }) %>
+    </ul>
+  </div>
+</div>
+
+<% } else if (tab === 'problemy') { %>
+<div class="card obchod-karta">
+  <div class="card-body">
+    <% if (!problemy.length) { %>
+    <div class="prazdno"><strong>Žádné problémy</strong>Sem One SEIL zapíše objednávku bez zboží, storno po odeslání, záporný stav a podobně, i s návodem, co udělat.</div>
+    <% } %>
+    <ul class="obchod-problemy" data-problemy>
+      <% problemy.forEach(function (pr) { %>
+      <li data-problem="<%= pr.druh %>">
+        <div class="obchod-problem-text"><%= pr.text %></div>
+        <div class="obchod-problem-meta sekundarni mono"><%= casPraha(pr.vznikl_at) %></div>
+        <div class="obchod-problem-akce">
+          <% if (['nekryta-rezervace', 'zaplaceno-bez-zbozi'].includes(pr.druh)) { %>
+          <a href="<%= CESTA %>/prijem<%= pr.sklad_polozka_id ? '?karta=' + pr.sklad_polozka_id : '' %>" class="btn btn-primary btn-sm">Příjem zboží</a>
+          <% } %>
+          <% if (['storno-po-vydeji', 'vracena-z-vyrizene'].includes(pr.druh) && pr.order_id) { %>
+          <a href="<%= CESTA %>/vratka?order=<%= encodeURIComponent(pr.order_id) %>" class="btn btn-primary btn-sm">Vratka</a>
+          <% } %>
+          <% if (pr.druh === 'zaporny-stav') { %>
+          <a href="<%= CESTA %>/inventura" class="btn btn-primary btn-sm">Inventura</a>
+          <% } %>
+          <% if (pr.druh === 'neznamy-sku' && user.can('obchod.katalog')) { %>
+          <a href="/obchod/katalog" class="btn btn-outline btn-sm">Katalog</a>
+          <% } %>
+          <% if (pr.order_id && pr.order_number && muzeObjednavky) { %>
+          <a href="<%= odkazObjednavky(pr.order_id) %>" class="btn btn-outline btn-sm">Otevřít objednávku</a>
+          <% } %>
+          <form method="post" action="<%= CESTA %>/problemy/<%= pr.id %>/vyresit"
+                data-potvrdit="<%= pr.druh === 'storno-po-vydeji' ? 'Balík se nevrátí? Problém se uzavře bez vratky.' : 'Označit problém jako vyřešený?' %>" onsubmit="return confirm(this.dataset.potvrdit)">
+            <button type="submit" class="btn btn-ghost btn-sm"><%= pr.druh === 'storno-po-vydeji' ? 'Balík se nevrátí' : 'Vyřešeno' %></button>
+          </form>
+        </div>
+      </li>
+      <% }) %>
+    </ul>
+  </div>
+</div>
+
+<% } else if (tab === 'pohyby') { %>
+<div class="table-wrapper">
+  <table class="data-table" style="min-width:0;" data-pohyby>
+    <thead>
+      <tr><th>Kdy</th><th>Karta</th><th>Pohyb</th><th class="num">Kusů</th><th class="hide-mobile">Doklad / objednávka</th><th class="hide-mobile num">Cena za kus</th><th class="hide-mobile">Kdo</th></tr>
+    </thead>
+    <tbody>
+      <% if (!pohyby.length) { %><tr><td colspan="7"><div class="prazdno"><strong>Zatím žádné pohyby</strong></div></td></tr><% } %>
+      <% pohyby.forEach(function (h) { %>
+      <tr>
+        <td class="mono"><%= casPraha(h.created_at) %></td>
+        <td><a href="<%= CESTA %>/karty/<%= h.karta_id %>"><%= h.karta %></a></td>
+        <td><%= POPISY_POHYBU[h.druh] %></td>
+        <td class="num<%= h.mnozstvi < 0 ? ' obchod-zaporne' : '' %>"><%= h.mnozstvi > 0 ? '+' + h.mnozstvi : h.mnozstvi %></td>
+        <td class="hide-mobile">
+          <% if (h.doklad) { %><a href="<%= CESTA %>/doklady/<%= h.doklad_id %>" class="mono"><%= h.doklad %></a><% } %>
+          <% if (h.order_id) { %><%= h.doklad ? ' · ' : '' %><%= cislo(h) %><% } %>
+        </td>
+        <td class="hide-mobile num"><%= kc(h.nakupni_cena) %></td>
+        <td class="hide-mobile"><%= kdo(h) %></td>
+      </tr>
+      <% }) %>
+    </tbody>
+  </table>
+</div>
+<p class="sekundarni" style="font-size:12.5px;">Posledních 200 pohybů. Starší najdete na kartě zboží.</p>
+
+<% } else if (tab === 'doklady') { %>
+<div class="table-wrapper">
+  <table class="data-table" style="min-width:0;" data-doklady>
+    <thead>
+      <tr><th>Doklad</th><th>Druh</th><th>Kdy</th><th class="hide-mobile">Dodavatel / objednávka</th><th class="num">Řádků</th><th class="num">Kusů</th></tr>
+    </thead>
+    <tbody>
+      <% if (!doklady.length) { %><tr><td colspan="6"><div class="prazdno"><strong>Zatím žádné doklady</strong></div></td></tr><% } %>
+      <% doklady.forEach(function (d) { %>
+      <tr>
+        <td><a href="<%= CESTA %>/doklady/<%= d.id %>" class="mono"><%= d.cislo %></a></td>
+        <td><%= POPISY_DOKLADU[d.druh] %></td>
+        <td class="mono"><%= casPraha(d.created_at) %></td>
+        <td class="hide-mobile"><%= d.dodavatel || (d.order_id ? cislo(d) : '') %></td>
+        <td class="num"><%= d.radku %></td>
+        <td class="num"><%= d.kusu > 0 ? '+' + d.kusu : d.kusu %></td>
+      </tr>
+      <% }) %>
+    </tbody>
+  </table>
+</div>
+<% } %>
+
+<p class="obchod-dorovnani obchod-dorovnani-<%= dorovnani.ton %>" data-dorovnani="<%= dorovnani.ton %>"><%= dorovnani.text %></p>

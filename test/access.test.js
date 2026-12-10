@@ -74,8 +74,9 @@ describe('strom Účetnictví', () => {
     // Otevřený formulář Přístupů s jiným otiskem se neuloží. Nový klíč otisk
     // změní záměrně a test se pak přepíše vědomě: crm.pletarky (migrace 065)
     // a ucetnictvi.vydane-nabidky (migrace 067), ucetnictvi.vydane-poptavky
-    // a ucetnictvi.prijate-nabidky (migrace 068).
-    assert.equal(VERZE_KATALOGU, '9b795be434a8');
+    // a ucetnictvi.prijate-nabidky (migrace 068), obchod.katalog (migrace 070),
+    // obchod.sklad (migrace 071), obchod.nastaveni (jen správce, bez migrace).
+    assert.equal(VERZE_KATALOGU, 'cd7abeedfe52');
   });
 
   test('žádné zpětné odkazy: list ve skupině nese jen její klíč a popisek', () => {

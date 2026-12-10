@@ -1,0 +1,371 @@
+// Obchod → Sklad (src/routes/obchod-sklad.js) a „Vést skladem“ v katalogu
+// (src/routes/obchod-katalog.js): pomocné funkce bez databáze, pak proti
+// serveru práva, přehled, karta, příjem s opakovaným odesláním a chybami,
+// inventura se zastaralou a čerstvou značkou, oprava bez důvodu, rezervace
+// s „Odesláno“, vratka, ruční vyřešení problému, doklad a vazba produktu
+// na skladovou kartu.
+//
+// Postavy: A správce s obchod.sklad i obchod.katalog, B správce bez
+// obchod.sklad (defaultDeny), K člen týmu jen s obchod.katalog.
+//
+//   DATABASE_URL=postgresql://…@127.0.0.1/… TEST_BASE_URL=http://127.0.0.1:3999 \
+//   SESSION_SECRET=<stejný jako server> node --test test/obchod-sklad.test.js
+
+import { test, describe, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import postgres from 'postgres';
+import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
+import * as S from '../src/sklad.js';
+import { stavDorovnani, castkaZFormulare } from '../src/routes/obchod-sklad.js';
+
+const C = '/obchod/sklad';
+const KAT = '/obchod/katalog';
+
+describe('pomocné funkce skladu', () => {
+  test('stav dorovnání v patičce', () => {
+    const ted = new Date('2026-12-10T12:00:00Z');
+    const pred = (s) => new Date(ted - s * 1000);
+    assert.equal(stavDorovnani({ beh: null, sledovanychEshopu: 0, ted }).ton, 'neutral', 'nic se nesleduje');
+    assert.equal(stavDorovnani({ beh: null, sledovanychEshopu: 1, ted }).ton, 'chyba', 'nikdy neběželo');
+    assert.equal(stavDorovnani({ beh: { posledni_at: pred(301) }, sledovanychEshopu: 1, ted }).ton, 'chyba', 'stojí přes 5 minut');
+    assert.deepEqual(stavDorovnani({ beh: { posledni_at: pred(42), posledni_ok_at: pred(42) }, sledovanychEshopu: 2, ted }),
+      { ton: 'ok', text: 'Dorovnání naposledy před 42 s.' });
+    const chyba = stavDorovnani({ beh: { posledni_at: pred(10), posledni_ok_at: pred(70), posledni_chyba: 'timeout' }, sledovanychEshopu: 1, ted });
+    assert.equal(chyba.ton, 'varovani');
+    assert.match(chyba.text, /timeout/);
+    assert.equal(stavDorovnani({ beh: { posledni_at: pred(10), posledni_ok_at: pred(10), posledni_chyba: 'stará' }, sledovanychEshopu: 1, ted }).ton,
+      'ok', 'chyba před posledním úspěchem už neplatí');
+  });
+
+  test('částka z formuláře', () => {
+    assert.equal(castkaZFormulare(''), null);
+    assert.equal(castkaZFormulare('1 250,50 Kč'), 1250.5);
+    assert.equal(castkaZFormulare('0,1234'), 0.1234);
+    for (const spatne of ['abc', '-5', '1,12345', '1e3', '12345678']) assert.ok(Number.isNaN(castkaZFormulare(spatne)), spatne);
+  });
+});
+
+describe('Obchod → Sklad proti serveru', { skip: PRESKOCIT }, () => {
+  const r = crypto.randomBytes(3).toString('hex');
+  const R = r.toUpperCase();
+  const uklid = { users: [], sids: [], shops: [], karty: [], problemy: [] };
+  const u = {};
+  const f = {};
+  let sql;
+  let n = 0;
+
+  const misto = (res) => res.headers.get('location') || '';
+  const stav = async (k) => (await S.stavKaret(sql, [k])).get(k);
+  const dokladZ = (res) => new URL(misto(res), 'http://x').searchParams.get('doklad');
+
+  async function uzivatel(klic, { admin = false, povolit = [] } = {}) {
+    const [x] = await sql`
+      INSERT INTO users (email, password_hash, first_name, last_name, is_admin, is_active)
+      VALUES (${`sk-${klic}-${r}@example.invalid`}, 'x', 'Sk', ${`${klic} ${r}`}, ${admin}, TRUE)
+      RETURNING id`;
+    uklid.users.push(x.id);
+    for (const k of povolit) await sql`INSERT INTO user_access (user_id, access_key, allowed) VALUES (${x.id}, ${k}, TRUE)`;
+    const { sid, cookie } = await prihlas(sql, x.id);
+    uklid.sids.push(sid);
+    return { ...x, req: pozadavky(cookie) };
+  }
+
+  async function karta(nazev) {
+    const [k] = await sql`INSERT INTO sklad_polozky (kod, nazev) VALUES (${`W${R}-${++n}`}, ${`${nazev} ${r}`}) RETURNING id, kod`;
+    uklid.karty.push(k.id);
+    return k;
+  }
+
+  /** Klíč formuláře z vykreslené stránky. */
+  const klicZ = (html) => /name="klic" value="([0-9a-f-]{36})"/.exec(html)?.[1];
+  const znackaZ = (html, id) => new RegExp(`name="znacka_${id}" value="([^"]*)"`).exec(html)?.[1];
+
+  before(async () => {
+    sql = postgres(lokalniDatabaze(), { max: 3, onnotice: () => {} });
+    await serverBezi();
+    u.A = await uzivatel('A', { admin: true, povolit: ['obchod.sklad', 'obchod.katalog'] });
+    u.B = await uzivatel('B', { admin: true, povolit: ['obchod.katalog'] });
+    u.K = await uzivatel('K', { povolit: ['obchod.katalog'] });
+    const [s] = await sql`INSERT INTO shops (slug, name, url, active) VALUES (${`skw-${r}`}, ${`Sklad web ${r}`}, 'https://skw.example.invalid', TRUE) RETURNING id`;
+    uklid.shops.push(s.id);
+    f.shop = s.id;
+    await sql`INSERT INTO shop_sklad (shop_id, rezim, sledovat_od) VALUES (${s.id}, 'ostry', now() - interval '1 day')`;
+    f.karta = await karta('Sada Aka');
+    f.sku = `SKW-${R}-AKA`;
+    await sql`INSERT INTO sklad_vazby (shop_id, sku, sklad_polozka_id) VALUES (${s.id}, ${f.sku}, ${f.karta.id})`;
+  });
+
+  after(async () => {
+    if (!sql) return;
+    const prefix = `TEST-SKW-${r}-%`;
+    await sql`DELETE FROM obchod_problemy WHERE order_id LIKE ${prefix} OR shop_id = ANY(${uklid.shops}) OR sklad_polozka_id = ANY(${uklid.karty}) OR id = ANY(${uklid.problemy})`;
+    await sql`DELETE FROM accounting_invoices WHERE order_id LIKE ${prefix}`;
+    await sql`DELETE FROM sklad_objednavky WHERE shop_id = ANY(${uklid.shops})`;
+    await sql`DELETE FROM shop_orders WHERE id LIKE ${prefix}`;
+    const karty = [...uklid.karty, ...(await sql`SELECT id FROM sklad_polozky WHERE kod LIKE ${`OSW${R}%`}`).map((x) => x.id)];
+    const doklady = (await sql`SELECT DISTINCT doklad_id FROM sklad_pohyby WHERE sklad_polozka_id = ANY(${karty}) AND doklad_id IS NOT NULL`).map((x) => x.doklad_id);
+    const inventury = (await sql`SELECT DISTINCT doklad_id FROM sklad_inventury_radky WHERE sklad_polozka_id = ANY(${karty})`).map((x) => x.doklad_id);
+    await sql`DELETE FROM sklad_inventury_radky WHERE sklad_polozka_id = ANY(${karty})`;
+    await sql`DELETE FROM sklad_pohyby WHERE sklad_polozka_id = ANY(${karty})`;
+    await sql`DELETE FROM sklad_doklady WHERE id = ANY(${[...new Set([...doklady, ...inventury])]})`;
+    await sql`DELETE FROM shop_sklad WHERE shop_id = ANY(${uklid.shops})`;
+    await sql`DELETE FROM shop_katalog WHERE shop_id = ANY(${uklid.shops})`;
+    await sql`DELETE FROM sklad_polozky WHERE id = ANY(${karty})`;
+    await sql`DELETE FROM session WHERE sid = ANY(${uklid.sids})`;
+    await sql`DELETE FROM shops WHERE id = ANY(${uklid.shops})`;
+    await sql`DELETE FROM user_access WHERE user_id = ANY(${uklid.users})`;
+    await sql`DELETE FROM users WHERE id = ANY(${uklid.users})`;
+    await sql.end();
+  });
+
+  test('práva: bez obchod.sklad 403 i správce, i u neexistující karty a dokladu', async () => {
+    for (const cesta of [C, `${C}?tab=pohyby`, `${C}/karty/${f.karta.id}`, `${C}/karty/999999999`, `${C}/doklady/999999999`, `${C}/prijem`, `${C}/inventura`]) {
+      assert.equal((await u.B.req.get(cesta)).status, 403, cesta);
+      assert.equal((await u.K.req.get(cesta)).status, 403, cesta);
+    }
+    const pred = await stav(f.karta.id);
+    assert.equal((await u.B.req.post(`${C}/prijem`, { karta_0: String(f.karta.id), pocet_0: '5' })).status, 403);
+    assert.equal((await u.B.req.post(`${C}/oprava`, { karta: String(f.karta.id), mnozstvi: '5', duvod: 'Nalezeno' })).status, 403);
+    assert.deepEqual(await stav(f.karta.id), pred, 'bez práva se nic nezapsalo');
+    assert.equal((await u.A.req.get(`${C}/karty/999999999`)).status, 404);
+    assert.equal((await u.A.req.get(`${C}/karty/abc`)).status, 404);
+    assert.equal((await u.A.req.get(`${C}/doklady/999999999`)).status, 404);
+  });
+
+  test('přehled: všechny záložky, karta s vazbou, patička dorovnání', async () => {
+    for (const tab of ['stav', 'rezervace', 'problemy', 'pohyby', 'doklady', 'nesmysl']) {
+      const res = await u.A.req.get(`${C}?tab=${tab}`);
+      assert.equal(res.status, 200, tab);
+      const html = await res.text();
+      assert.match(html, /data-dorovnani/, tab);
+    }
+    const html = await (await u.A.req.get(C)).text();
+    assert.ok(html.includes(`Sada Aka ${r}`), 'karta je v přehledu');
+    assert.ok(html.includes(f.sku), 'u karty je vazba na SKU e-shopu');
+  });
+
+  test('příjem: zaúčtování, druhé odeslání nic nepřidá, chyby vrátí vyplněný formulář', async () => {
+    const formular = await u.A.req.get(`${C}/prijem?karta=${f.karta.id}`);
+    assert.equal(formular.status, 200);
+    const html = await formular.text();
+    const klic = klicZ(html);
+    assert.ok(klic, 'formulář nese klíč');
+    assert.match(html, new RegExp(`<option value="${f.karta.id}" selected`), 'karta z adresy je předvybraná');
+
+    const telo = { klic, karta_0: String(f.karta.id), pocet_0: '5', cena_0: '1 000', vedlejsi: '50', dodavatel: 'Kovárna' };
+    const res = await u.A.req.post(`${C}/prijem`, telo);
+    assert.equal(res.status, 302);
+    assert.match(misto(res), /^\/obchod\/sklad\?saved=prijem&doklad=PR\d{2}-\d{4,}$/);
+    const cislo = dokladZ(res);
+    assert.equal((await stav(f.karta.id)).naSklade, 5);
+    const [h] = await sql`SELECT nakupni_cena FROM sklad_pohyby WHERE sklad_polozka_id = ${f.karta.id} AND druh = 'prijem'`;
+    assert.equal(Number(h.nakupni_cena), 1010, 'vedlejší náklady 50 Kč na 5 kusů = +10 Kč za kus');
+
+    const znovu = await u.A.req.post(`${C}/prijem`, telo);
+    assert.equal(misto(znovu), `${C}?saved=opakovani&doklad=${cislo}`);
+    assert.equal((await stav(f.karta.id)).naSklade, 5, 'druhé odeslání téhož formuláře nic nepřidalo');
+    const prehled = await (await u.A.req.get(misto(znovu))).text();
+    assert.ok(prehled.includes(`Doklad ${cislo}`), 'hláška nese číslo dokladu');
+
+    const spatnaCena = await u.A.req.post(`${C}/prijem`, { ...telo, klic: crypto.randomUUID(), cena_0: 'abc', dodavatel: 'Zůstane' });
+    assert.equal(spatnaCena.status, 200);
+    const chybaHtml = await spatnaCena.text();
+    assert.match(chybaHtml, /Cena za kus musí být číslo/);
+    assert.ok(chybaHtml.includes('value="Zůstane"'), 'vyplněné hodnoty zůstaly');
+    const bezCen = await u.A.req.post(`${C}/prijem`, { klic: crypto.randomUUID(), karta_0: String(f.karta.id), pocet_0: '1', vedlejsi: '20' });
+    assert.match(await bezCen.text(), /Vedlejší náklady jde rozpočítat jen na řádky s cenou/);
+    const prazdny = await u.A.req.post(`${C}/prijem`, { klic: crypto.randomUUID() });
+    assert.match(await prazdny.text(), /Vyplňte aspoň jeden řádek/);
+    const nula = await u.A.req.post(`${C}/prijem`, { klic: crypto.randomUUID(), karta_0: String(f.karta.id), pocet_0: '0' });
+    assert.match(await nula.text(), /Počet musí být celé číslo/);
+    assert.equal((await stav(f.karta.id)).naSklade, 5, 'chybné formuláře nic nezapsaly');
+
+    const doklad = await u.A.req.get(`${C}/doklady/${(await sql`SELECT id FROM sklad_doklady WHERE cislo = ${cislo}`)[0].id}`);
+    assert.equal(doklad.status, 200);
+    const dHtml = await doklad.text();
+    assert.ok(dHtml.includes(cislo) && dHtml.includes('Kovárna'), 'doklad ukazuje číslo i dodavatele');
+  });
+
+  test('karta: stav, úprava názvu, prázdný název neprojde', async () => {
+    const res = await u.A.req.get(`${C}/karty/${f.karta.id}`);
+    assert.equal(res.status, 200);
+    assert.match(await res.text(), /data-stav-karty/);
+    assert.equal(misto(await u.A.req.post(`${C}/karty/${f.karta.id}`, { nazev: '  ', aktivni: '1' })), `${C}/karty/${f.karta.id}?error=nazev`);
+    assert.equal(misto(await u.A.req.post(`${C}/karty/${f.karta.id}`, { nazev: `Sada Aka ${r}`, poznamka: 'Police 3', aktivni: '1' })),
+      `${C}/karty/${f.karta.id}?saved=karta`);
+    assert.equal((await sql`SELECT poznamka FROM sklad_polozky WHERE id = ${f.karta.id}`)[0].poznamka, 'Police 3');
+  });
+
+  test('oprava: bez důvodu neprojde, s důvodem zaúčtuje', async () => {
+    const klic = klicZ(await (await u.A.req.get(`${C}/oprava?karta=${f.karta.id}`)).text());
+    const bez = await u.A.req.post(`${C}/oprava`, { klic, karta: String(f.karta.id), mnozstvi: '-1', duvod: '', poznamka: '' });
+    assert.equal(bez.status, 200);
+    assert.match(await bez.text(), /Napište důvod opravy/);
+    assert.match(await (await u.A.req.post(`${C}/oprava`, { klic, karta: String(f.karta.id), mnozstvi: '0', duvod: 'Poškozeno' })).text(),
+      /Počet musí být celé číslo/);
+    const res = await u.A.req.post(`${C}/oprava`, { klic, karta: String(f.karta.id), mnozstvi: '-1', duvod: 'Poškozeno', poznamka: 'ulomená špička' });
+    assert.match(misto(res), /^\/obchod\/sklad\?saved=oprava&doklad=OP/);
+    assert.equal((await stav(f.karta.id)).naSklade, 4);
+    const [h] = await sql`SELECT poznamka FROM sklad_pohyby WHERE sklad_polozka_id = ${f.karta.id} AND druh = 'oprava'`;
+    assert.equal(h.poznamka, 'Poškozeno: ulomená špička');
+  });
+
+  test('inventura: zastaralá značka ukáže nový náhled, čerstvá zaúčtuje', async () => {
+    const k = f.karta.id;
+    const html = await (await u.A.req.get(`${C}/inventura`)).text();
+    const klic = klicZ(html);
+    const znacka = znackaZ(html, k);
+    assert.ok(klic && znacka, 'formulář nese klíč a značku karty');
+
+    // Mezitím se karta změní: objednávka si vezme kus.
+    const o = await objednavka([[f.sku, 1]]);
+    await sleduj(o);
+    f.objednavka = o;
+
+    const stara = await u.A.req.post(`${C}/inventura`, { klic, karty: String(k), [`znacka_${k}`]: znacka, [`napocitano_${k}`]: '6' });
+    assert.equal(stara.status, 200);
+    const novy = await stara.text();
+    assert.match(novy, /Mezitím se na některé kartě změnil stav/);
+    const znacka2 = znackaZ(novy, k);
+    assert.notEqual(znacka2, znacka, 'nový náhled má novou značku');
+    assert.notEqual(klicZ(novy), klic, 'a nový klíč');
+    assert.equal((await stav(k)).naSklade, 4, 'nic se nezaúčtovalo');
+
+    const res = await u.A.req.post(`${C}/inventura`, { klic: klicZ(novy), karty: String(k), [`znacka_${k}`]: znacka2, [`napocitano_${k}`]: '6' });
+    assert.match(misto(res), /^\/obchod\/sklad\?saved=inventura&doklad=IV/);
+    assert.equal((await stav(k)).naSklade, 6);
+    assert.equal((await stav(k)).aktivni, 1, 'rezervace objednávky zůstala');
+    const [d] = await sql`SELECT id FROM sklad_doklady WHERE cislo = ${dokladZ(res)}`;
+    assert.match(await (await u.A.req.get(`${C}/doklady/${d.id}`)).text(), /Napočítáno|napočítáno/);
+  });
+
+  test('rezervace: Odesláno vydá kus, nesledovaná objednávka hlásí chybu', async () => {
+    const o = f.objednavka;
+    const html = await (await u.A.req.get(`${C}?tab=rezervace`)).text();
+    assert.ok(html.includes(o.order_number), 'rezervace objednávky je v přehledu');
+
+    const res = await u.A.req.post(`${C}/objednavky/${encodeURIComponent(o.id)}/odeslano`);
+    assert.equal(misto(res), `${C}?tab=rezervace&saved=odeslano`);
+    const [x] = await sql`SELECT stav FROM sklad_rezervace WHERE order_id = ${o.id}`;
+    assert.equal(x.stav, 'vydana');
+    assert.equal((await stav(f.karta.id)).naSklade, 5);
+
+    assert.equal(misto(await u.A.req.post(`${C}/objednavky/NESLEDOVANA-${r}/odeslano`)), `${C}?tab=rezervace&error=nesledovana`);
+    assert.equal((await u.A.req.post(`${C}/objednavky/${encodeURIComponent('a b')}/odeslano`)).status, 404);
+  });
+
+  test('vratka: seznam kandidátů, víc než odešlo neprojde, vrácení přičte kus', async () => {
+    const o = f.objednavka;
+    const seznam = await (await u.A.req.get(`${C}/vratka`)).text();
+    assert.ok(seznam.includes(`order=${encodeURIComponent(o.id)}`), 'odeslaná objednávka je mezi kandidáty');
+    const formular = await (await u.A.req.get(`${C}/vratka?order=${encodeURIComponent(o.id)}`)).text();
+    const klic = klicZ(formular);
+    assert.ok(formular.includes(`name="pocet_${f.karta.id}"`));
+    assert.match(await (await u.A.req.get(`${C}/vratka?order=NESLEDOVANA-${r}`)).text(), /Sklad tuhle objednávku nesleduje/);
+
+    const vic = await u.A.req.post(`${C}/vratka`, { klic, order: o.id, [`pocet_${f.karta.id}`]: '2' });
+    assert.equal(vic.status, 200);
+    assert.match(await vic.text(), /Nejde vrátit víc kusů/);
+    const res = await u.A.req.post(`${C}/vratka`, { klic, order: o.id, [`pocet_${f.karta.id}`]: '1', poznamka: 'nevyzvednuto' });
+    assert.match(misto(res), /^\/obchod\/sklad\?saved=vratka&doklad=VR/);
+    assert.equal((await stav(f.karta.id)).naSklade, 6);
+    const znovu = await u.A.req.post(`${C}/vratka`, { klic, order: o.id, [`pocet_${f.karta.id}`]: '1' });
+    assert.match(misto(znovu), /saved=opakovani/, 'druhé odeslání vratky nic nepřidá');
+    assert.equal((await stav(f.karta.id)).naSklade, 6);
+  });
+
+  test('problémy: ruční vyřešení jen u otevřeného problému skladu', async () => {
+    const [p] = await sql`
+      INSERT INTO obchod_problemy (druh, predmet, shop_id, sklad_polozka_id, text)
+      VALUES ('zaporny-stav', ${`karta:${f.karta.id}:${r}`}, ${f.shop}, ${f.karta.id}, ${`Záporný stav ${r}`}) RETURNING id`;
+    const [pk] = await sql`
+      INSERT INTO obchod_problemy (druh, predmet, shop_id, text)
+      VALUES ('soucet-nesouhlasi', ${`obj:x-${r}`}, ${f.shop}, ${`Součet katalogu ${r}`}) RETURNING id`;
+    uklid.problemy.push(p.id, pk.id);
+    const html = await (await u.A.req.get(`${C}?tab=problemy`)).text();
+    assert.ok(html.includes(`Záporný stav ${r}`));
+    assert.ok(!html.includes(`Součet katalogu ${r}`), 'problém katalogu sklad neukazuje');
+
+    assert.equal(misto(await u.A.req.post(`${C}/problemy/${p.id}/vyresit`)), `${C}?tab=problemy&saved=problem`);
+    const [x] = await sql`SELECT vyresen_at, vyresil, jak_vyreseno FROM obchod_problemy WHERE id = ${p.id}`;
+    assert.ok(x.vyresen_at);
+    assert.equal(x.vyresil, u.A.id);
+    assert.equal(x.jak_vyreseno, 'rucne');
+    assert.equal(misto(await u.A.req.post(`${C}/problemy/${p.id}/vyresit`)), `${C}?tab=problemy&error=problem`, 'podruhé ne');
+    assert.equal(misto(await u.A.req.post(`${C}/problemy/${pk.id}/vyresit`)), `${C}?tab=problemy&error=problem`, 'problém katalogu ne');
+    assert.equal((await sql`SELECT vyresen_at FROM obchod_problemy WHERE id = ${pk.id}`)[0].vyresen_at, null);
+  });
+
+  test('Vést skladem: právo, založení karty, zrušení, převzetí karty, pojistky', async () => {
+    await sql`INSERT INTO shop_katalog (shop_id) VALUES (${f.shop})`;
+    const verze = async () => Number((await sql`SELECT verze FROM shop_katalog WHERE shop_id = ${f.shop}`)[0].verze);
+    const sku = `OSW${R}-MIDORI`;
+    const [p] = await sql`
+      INSERT INTO katalog_produkty (shop_id, sku, slug, nazev, cena)
+      VALUES (${f.shop}, ${sku}, ${`midori-${r}`}, 'Sada Midori', 9990) RETURNING id`;
+    const url = `${KAT}/${p.id}`;
+    const vazba = async () => sql`SELECT sklad_polozka_id, pocet FROM sklad_vazby WHERE shop_id = ${f.shop} AND sku = ${sku}`;
+
+    // Bez práva skladu ani tlačítko, ani zápis.
+    assert.doesNotMatch(await (await u.K.req.get(url)).text(), /data-vest-skladem/);
+    assert.equal(misto(await u.K.req.post(`${url}/sklad`, { vest: '1' })), `${url}?error=skladPravo#sklad`);
+    assert.equal((await vazba()).length, 0);
+    assert.match(await (await u.A.req.get(url)).text(), /data-vest-skladem/);
+
+    const v0 = await verze();
+    assert.equal(misto(await u.A.req.post(`${url}/sklad`, { vest: '1' })), `${url}?saved=skladem#sklad`);
+    const [v] = await vazba();
+    assert.equal(v.pocet, 1);
+    const [k] = await sql`SELECT kod, nazev FROM sklad_polozky WHERE id = ${v.sklad_polozka_id}`;
+    assert.deepEqual({ ...k }, { kod: sku, nazev: 'Sada Midori' });
+    assert.equal(await verze(), v0 + 1, 'změna zvedla verzi katalogu');
+    assert.equal((await sql`SELECT count(*)::int AS n FROM katalog_udalosti WHERE produkt_id = ${p.id} AND druh = 'sklad'`)[0].n, 1);
+    const detail = await (await u.A.req.get(url)).text();
+    assert.match(detail, /data-sklad-produktu/);
+    assert.ok(detail.includes(`/obchod/sklad/karty/${v.sklad_polozka_id}`), 'odkaz na kartu');
+    assert.doesNotMatch(await (await u.K.req.get(url)).text(), /data-sklad-produktu/, 'zásobu bez práva skladu nevidí');
+
+    assert.equal(misto(await u.A.req.post(`${url}/sklad`, { vest: '1' })), `${url}?saved=skladem#sklad`, 'podruhé nic');
+    assert.equal(await verze(), v0 + 1);
+
+    assert.equal(misto(await u.A.req.post(`${url}/sklad`, { vest: '0' })), `${url}?saved=bezSkladu#sklad`);
+    assert.equal((await vazba()).length, 0);
+    assert.equal((await sql`SELECT count(*)::int AS n FROM sklad_polozky WHERE id = ${v.sklad_polozka_id}`)[0].n, 1, 'karta zůstala');
+
+    assert.equal(misto(await u.A.req.post(`${url}/sklad`, { vest: '1' })), `${url}?saved=sklademExistujici#sklad`);
+    assert.equal((await vazba())[0].sklad_polozka_id, v.sklad_polozka_id, 'převzala stejnou kartu');
+
+    // Zveřejněný produkt v ostrém skladu vazbu neztratí.
+    await sql`UPDATE katalog_produkty SET zverejneno = TRUE, poprve_zverejneno_at = now() WHERE id = ${p.id}`;
+    assert.equal(misto(await u.A.req.post(`${url}/sklad`, { vest: '0' })), `${url}?error=skladOstry#sklad`);
+    // Zpět na koncept (jen v testu: poprvé zveřejněný produkt by nešel smazat z jiného důvodu).
+    await sql`UPDATE katalog_produkty SET zverejneno = FALSE, poprve_zverejneno_at = NULL WHERE id = ${p.id}`;
+
+    // Karta s pohybem vazbu neztratí.
+    await S.transakceSkladu(sql, (tx) => S.prijem(tx, { radky: [{ kartaId: v.sklad_polozka_id, pocet: 1, cena: null }] }));
+    assert.equal(misto(await u.A.req.post(`${url}/sklad`, { vest: '0' })), `${url}?error=skladPohyby#sklad`);
+    assert.equal((await vazba()).length, 1);
+    assert.equal(misto(await u.A.req.post(`${url}/smazat`)), `${url}?error=vazbaNelzeSmazat#smazani`, 'produkt se skladem nejde smazat');
+  });
+
+  async function objednavka(polozky) {
+    const id = `TEST-SKW-${r}-${++n}`;
+    const [o] = await sql`
+      INSERT INTO shop_orders (id, shop_id, order_number, status, payment_method, email, total_price, paid_at, created_at)
+      VALUES (${id}, ${f.shop}, ${`${R}${n}`}, 'Přijata', ${S.PLATBA_PREVODEM}, ${`skw-${r}@example.invalid`}, 1000, now(), now())
+      RETURNING id, shop_id, created_at, order_number`;
+    for (const [sku, quantity] of polozky) {
+      await sql`INSERT INTO shop_order_items (order_id, sku, name, quantity, price) VALUES (${id}, ${sku}, 'Zboží', ${quantity}, 1000)`;
+    }
+    return o;
+  }
+
+  function sleduj(o) {
+    return S.transakceSkladu(sql, async (t) => {
+      await S.zamkniObjednavku(t, o.id);
+      await S.zacniSledovat(t, o, 'dorovnani');
+      return S.srovnejObjednavku(t, o.id);
+    });
+  }
+});

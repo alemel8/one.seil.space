@@ -1860,6 +1860,256 @@ a jeho data testují `test/marketing-route.test.js` (čísla, faktury)
 a `test/seznam-marketing.test.js` (stránky, výběr e-shopu, práva), nastavení
 `test/marketing-nastaveni.test.js` – vše proti lokální databázi.
 
+## Obchod → Katalog (`src/routes/obchod-katalog.js`, `src/katalog.js`)
+
+Katalog e-shopů v One SEILu (rozhodnutí majitele 9. 12. 2026, migrace 070):
+kolekce, produkty, ceny, parametry, obsah sady a fotky, které si e-shop načte
+přes `GET /api/eshop/katalog` (docs/api.md). Prvním e-shopem je Osami.
+Toneráček katalog nedostane (má vlastní `/api/toneracek`) a e-shop bez
+zapnutého katalogu (Dílna) od One SEILu katalog nedostává, jeho web se nemění.
+
+**Práva.** Sekce Obchod v menu (za CRM), položka `obchod.katalog` s
+`defaultDeny`: bez uloženého práva ji neuvidí ani správce. Migrace 070 právo
+vložila aktivním správcům, další lidi přidá majitel v Přístupech. Založit
+katalog pro e-shop smí jen správce. `/obchod` přesměruje na první stránku
+sekce, kterou uživatel smí.
+
+**Zápis.** Každý POST je jedna transakce s `limityTransakce()` (lock 5 s,
+příkaz 15 s, nečinnost 10 s). Pořadí zámků je vždy řádek `shop_katalog`
+(`zamkniKatalog`) → produkt nebo kolekce → jejich řádky, takže dvě založení
+nedostanou stejné SKU a dva zápisy se nezablokují navzájem. Každá změna ve
+stejné transakci zvýší `shop_katalog.verze`, ze které je ETag katalogu pro web.
+
+| Route | Popis |
+|---|---|
+| `GET /obchod/katalog` | Seznam produktů e-shopu (`?eshop=<slug>`, přepínač při víc katalozích): záložky Všechny / Zveřejněné / Koncepty / Problémy s počty, hledání `?q=` v názvu a SKU. Správce dole založí katalog dalšímu e-shopu |
+| `POST /obchod/katalog/zalozit` | Jen správce: řádek `shop_katalog` vypnutý (`aktivni = false`), Toneráček odmítnut |
+| `POST /obchod/katalog/vytvorit` | Modál Nový produkt: název, kolekce, cena. SKU (`OS-AKA`, předpona ze slugu e-shopu, bez slova „Sada“) a adresa (`sada-aka`) se navrhnou, obsazené dostanou příponu `-2`. Karta se otevře v úpravách |
+| `GET /obchod/katalog/:id` | Karta: Popis, Parametry, Obsah sady, Prodej (cena, kolekce, pořadí, název na doklad), Kód a adresa, Zveřejnění s kontrolním seznamem, Sklad, Fotky, Historie, Historie cen, Smazání |
+| `POST /obchod/katalog/:id` | Uložení celé karty jedním režimem úprav. Parametr bez hodnoty se neuloží (nový produkt má předvyplněné názvy parametrů z ostatních produktů e-shopu, jinak Čepel, Počet vrstev, Tvrdost HRC, Rukojeť, Délky čepelí). Nová cena jde do `katalog_ceny` |
+| `POST /obchod/katalog/:id/zverejnit` | Kontrolní seznam se počítá znovu pod zámkem: cena, aspoň jedna fotka, každá fotka s popiskem, zveřejněná kolekce (nebo žádná), v ostrém skladu vazba na kartu |
+| `POST /obchod/katalog/:id/skryt` | Produkt zmizí z katalogu pro web, SKU a adresa zůstanou zamčené |
+| `POST /obchod/katalog/:id/smazat` | Jen koncept, který nikdy nebyl zveřejněný a nevede se skladem; historie zůstane u e-shopu bez odkazu na produkt |
+| `GET /obchod/katalog/kolekce`, `POST …/kolekce`, `POST …/kolekce/:kid`, `POST …/kolekce/:kid/smazat` | Kolekce e-shopu: název, adresa (prázdná = z názvu), popis, pořadí, zveřejněná. Smazat jde jen prázdnou |
+| `POST /obchod/katalog/:id/fotky` | Nahrání víc fotek najednou (multipart, pole `fotky`): JPEG, PNG nebo WebP do 20 MB, kratší strana aspoň 800 px, nejvýš 40 Mpx, nejvýš 12 fotek na produkt. Soubory se zpracují po jednom (`src/katalog-fotky.js`), hláška řekne, kolik se nahrálo a proč zbytek ne. Stejná fotka u produktu podruhé ne |
+| `POST /obchod/katalog/:id/fotky/:fid/smazat` | Smazání fotky; web ji může ze své mezipaměti ukazovat ještě do 24 hodin |
+| `GET /obchod/katalog/fotky/:nazev` | Náhled souboru fotky pro kartu (právo `obchod.katalog`) |
+| `POST /obchod/katalog/problemy/:pid/vyresit` | Ruční vyřešení problému katalogu (`objednavka-mimo-pokladnu`, `soucet-nesouhlasi`), zapíše `vyresil` a `jak_vyreseno = 'rucne'` |
+| `POST /obchod/katalog/:id/sklad` | „Vést skladem“ (jen s právem `obchod.sklad`): `vest=1` připraví `shop_sklad` (režim Vypnuto), založí kartu s kódem = SKU (nebo převezme existující se stejným kódem) a vazbu 1:1. `vest=0` smaže vazbu, jen když karta nemá pohyby, potřeby ani rezervace a nejde o zveřejněný produkt v ostrém skladu; karta zůstane. Obojí zvýší verzi katalogu a zapíše událost `sklad` |
+
+**Stavy produktu.** Koncept (nikdy nezveřejněný), Zveřejněno, Skryto (byl
+zveřejněný). Po prvním zveřejnění se SKU a adresa nemění (odkazují se na ně
+objednávky, sklad i vyhledávače) a produkt nejde smazat, jen skrýt.
+Zveřejněný produkt musí mít cenu. Web ho ukáže, jen když je katalog e-shopu
+zapnutý a kolekce zveřejněná; karta jinak varuje.
+
+**Šipky pořadí** v editoru parametrů a obsahu (`public/js/obchod.js`)
+prohazují hodnoty polí, ne řádky: pořadí určuje index v názvu pole.
+
+**Fotky** (`src/katalog-fotky.js`). Popisek, druh (sada, čepel, rukojeť,
+balení, detail, jiná) a pořadí se ukládají s kartou (pole
+`fotka_<id>_popisek`, `_druh`, `_poradi`); popisek je alt text pro nevidomé
+a vyhledávače a bez něj produkt nejde zveřejnit. Při nahrání se fotka otočí
+podle fotoaparátu, převede do sRGB a zahodí se EXIF i GPS. Uloží se master
+JPEG (delší strana nejvýš 2400 px) v `data/katalog/master/` a z něj velikosti
+pro web v `data/katalog/fotky/`: WebP 400, 800, 1600 a JPEG 1200 px na šířku.
+Jména souborů jsou z SHA-256 obsahu, takže stejná fotka u dvou produktů je na
+disku jednou. Soubory se zapisují před transakcí (dočasný soubor a
+přejmenování) a mažou až po commitu, a jen když na ně neukazuje žádný řádek.
+Práce se soubory běží v procesu po jedné (`podZamkemFotek`, sharp s jedním
+vláknem a bez cache), aby nahrání nevzalo serveru paměť. Po startu se
+zkontroluje, že soubory z databáze jsou na disku (chybějící jen do logu);
+`uklidSirotku()` smaže soubory starší 24 hodin, na které nic neukazuje
+(zavolá ho denní kontrola). Adresář `data/` je na VPS trvalý svazek
+(docs/nasazeni.md), ze zálohy databáze se fotky neobnoví.
+
+## Obchod → Sklad: jádro (`src/sklad.js`, `src/obchod-upozorneni.js`)
+
+Sklad e-shopů v One SEILu (migrace 071). Karta (`sklad_polozky`) je to, co se
+fyzicky počítá; e-shop se na ni váže svým SKU přes `sklad_vazby` (SKU → karta
+× počet, Osami 1:1, multipack víc kusů). Zásoba se neukládá: na skladě =
+Σ `sklad_pohyby`, aktivní a chybí = Σ rezervací v tom stavu, dostupné =
+max(0, na skladě − aktivní − chybí). Přepínač po e-shopech je `shop_sklad.rezim`
+(vypnuto / souběh / ostrý, bez řádku vypnuto); Toneráček a Dílna řádek nemají.
+Jádro nemá routy ani plánovač: volá ho pokladna, administrace skladu a
+dorovnání.
+
+**Zámky.** Jedno pořadí v celém kódu: poradní zámek objednávky
+`pg_advisory_xact_lock(52006, hashtext(order_id))` → karty `ORDER BY id FOR NO
+KEY UPDATE` → teprve pak čtení a změny `sklad_rezervace`. Řádek rezervace se
+mění jen pod zámkem své karty; FOR UPDATE na rezervacích ani objednávkách se
+nebere. Příjem, inventura a oprava berou jen karty. Zámky jsou jen transakční.
+Obsazená id: 52006 objednávka, 52007 nastavení obchodu, 52008 denní kontrola,
+52009 doklad se stejným klíčem (opakované odeslání formuláře). Transakce jdou
+přes `transakceSkladu()` (limity, uváznutí a serializace až třikrát znovu).
+
+**Srovnání objednávky** (`srovnejObjednavku`) podle *současného* stavu, ne
+podle přechodu; `videny_stav` jen vybírá kandidáty a hlídá, aby informační
+problém vznikl jednou:
+
+| Stav objednávky | Cíl | Co se stane |
+|---|---|---|
+| smazaná, Stornována | ZAVRIT | otevřené řádky `uvolnena` (storno / smazana); při přechodu s nevrácenými vydanými kusy problém `storno-po-vydeji` |
+| Vyřízena | VYDAT | otevřené řádky se vydají (pohyb `vydej`, klíč `vydej:rez:<id>`); jen při přechodu se dorovná novým kolem, vratka u vyřízené se znovu nevydává |
+| otevřená, nezaplacená karta / převod po `drzet_do` | LHUTA | otevřené řádky `uvolnena` (lhuta), `uvolneno_lhutou` |
+| otevřená, uvolněná lhůtou a pořád nezaplacená | LHUTA_TRVA | nic (`obnovit` z endpointu rezervace ji obnoví) |
+| jinak otevřená | DRZET | drženo = potřeba: otevře uvolněný řádek, nebo založí nové kolo jako `chybi`; návrat z Vyřízena dá informační `vracena-z-vyrizene` |
+
+Lhůta karty: pokladna a endpoint rezervace nastaví `drzet_do`; karta mimo
+pokladnu dostane při první kontrole vznik + `lhuta_karty_min`. Převod drží
+`lhuta_prevodu_dni` od vzniku. Zaplaceno = `paid_at`, stav `Zaplaceno`, nebo
+u převodu zaplacená zálohovka.
+
+**Krytí** (`srovnejKryti`) na zamčených kartách: dokud je Σ aktivních >
+max(0, na skladě), přijde o kus aktivní řádek s nejnižší prioritou (třída 0
+nezaplacená karta nebo převod, 1 dobírka, 2 zaplaceno; v třídě novější).
+Volné kusy dostanou nekryté řádky srovnaných otevřených objednávek od
+nejvyšší třídy a nejstarší, first-fit. Každý nekrytý řádek má otevřený
+problém `nekryta-rezervace` (u zaplacené `zaplaceno-bez-zbozi`), krytý ho
+vyřeší; záporná zásoba dá `zaporny-stav`. `overKryti()` je poslední příkaz
+každé transakce, která mění zásobu nebo rezervace: Σ aktivních > max(0, na
+skladě) transakci vrátí.
+
+**Doklady** (číslo z `dalsi_interni_cislo`, pražské datum): příjemka PR
+(cena za kus bez DPH se 4 místy včetně podílu vedlejších nákladů, rozpočet
+podle hodnoty řádků s cenou na haléř přesně), inventura IV (značka karty
+z náhledu; když se mezitím změnil pohyb nebo otevřená rezervace, zaúčtování
+se odmítne `inventura-zmena`; zaškrtnuté odeslané balíky se vydají a rozdíl
+se počítá až po nich), vratka VR (po kartách od nejnovějšího kola, i
+částečná, i u vyřízené; `storno-po-vydeji` vyřeší až vrácení všeho), oprava
+OP (povinný důvod). Doklad se stejným `idempotentni_klic` se vrátí jako
+opakování. „Odesláno“ (`vydejObjednavky`) vydá otevřené řádky hned.
+
+**Upozornění** (outbox). V transakci vznikne jen řádek `obchod_problemy`
+s `push = TRUE` (v ostrém režimu); při ROLLBACKu zmizí. `odesliUpozorneni()`
+se volá po commitu bez čekání (a z tiku): v krátké transakci si vezme dávku
+`FOR UPDATE SKIP LOCKED` a označí ji, pak mimo transakci pošle
+`sendPushToUser` (nejvýš 10 s na volání) aktivním lidem se zařízením a
+výslovně povoleným právem `obchod.sklad`, u problémů katalogu
+`obchod.katalog`. Každý problém odejde nejvýš jednou. Text nese číslo
+objednávky a název zboží, nikdy jméno zákazníka. `src/sklad.js` ani
+`src/katalog.js` neimportují `src/push.js` a uvnitř transakcí nových souborů
+není push, síť, e-mail, sharp ani `getDb()` (statické testy v
+`test/sklad-jadro.test.js`).
+
+## Obchod → Sklad: administrace (`src/routes/obchod-sklad.js`)
+
+Stránky skladu pro lidi s právem `obchod.sklad` (`defaultDeny`, nákupní
+ceny; migrace 071 ho vložila aktivním správcům). Zápisy jdou jen přes jádro
+(`transakceSkladu` + funkce dokladů); po commitu se bez čekání zavolá
+`odesliUpozorneni()`. Formuláře dokladů nesou skrytý `klic` (UUID): druhé
+odeslání téhož formuláře vrátí hlášku „Doklad už byl zaúčtovaný“ a nic
+nepřidá. Chyba formuláře ho vykreslí znovu s vyplněnými hodnotami (200),
+hlášky se do adresy dávají jen jako kód.
+
+| Route | Popis |
+|---|---|
+| `GET /obchod/sklad` | Záložky Stav (karty: na skladě, rezervováno, chybí, k prodeji, poslední nákupní cena, vazby na e-shopy), Rezervace (otevřené řádky po objednávkách s tlačítkem Odesláno), Problémy (problémy skladu s návodem a Vyřešeno), Pohyby, Doklady. Patička ukazuje stav dorovnání (`obchod_dorovnani_beh`): stojí přes 5 minut = červeně |
+| `GET`/`POST /obchod/sklad/karty/:id` | Karta: stav, otevřené rezervace, vazby, pohyby; úprava názvu, poznámky a „aktivní“ (neaktivní se nenabízí v příjmu a opravě) |
+| `GET`/`POST /obchod/sklad/prijem` | Příjemka: řádky karta / počet / cena za kus bez DPH (8 řádků, nejvýš 50), vedlejší náklady, dodavatel, číslo přijaté nabídky z Účetnictví (`nakupni_doklady`, druh `prijata_nabidka`), poznámka. `?karta=` předvybere kartu |
+| `GET`/`POST /obchod/sklad/inventura` | Náhled všech aktivních karet a karet s pohyby: na skladě, pole Napočítáno, otevřené rezervace k zaškrtnutí „už fyzicky odešlo“. Každá karta nese značku stavu; když se mezitím změnila, ukáže se nový náhled s novým klíčem a nic se nezaúčtuje. Prázdné pole = karta se nepočítala |
+| `GET`/`POST /obchod/sklad/oprava` | Změna o ±n kusů s důvodem (výběr nebo text, povinný) |
+| `GET`/`POST /obchod/sklad/vratka` | Bez `?order=` seznam objednávek s odeslaným a nevráceným zbožím; s ním počty k vrácení po kartách. Víc, než odešlo, neprojde |
+| `POST /obchod/sklad/objednavky/:oid/odeslano` | Výdej otevřených řádků objednávky hned (nečeká se na Vyřízena) |
+| `POST /obchod/sklad/problemy/:pid/vyresit` | Ruční vyřešení otevřeného problému skladu (`jak_vyreseno = 'rucne'`); problémy katalogu tudy ne |
+| `GET /obchod/sklad/doklady/:did` | Doklad: hlavička, pohyby, u inventury řádky (na skladě předtím, odešlo, napočítáno) |
+
+Žádná routa skladu není pod `/api`; cesty jsou zapsané doslova kvůli strážci
+a testu katalogu přístupů. Testy: `test/obchod-sklad.test.js`.
+
+## Obchod → Nastavení (`src/routes/obchod-nastaveni.js`)
+
+Jen správce s uloženým právem `obchod.nastaveni` (`adminOnly`,
+`defaultDeny`; migrace 071 ho dala aktivním správcům). Přepínač e-shopů
+ukazuje jen e-shopy s katalogem v One SEILu (Toneráček ne). Každý zápis je
+transakce pod zámkem nastavení e-shopu (52007), zvýší verzi katalogu a
+zapíše událost `nastaveni`.
+
+- **Katalog**: zapnout jde jen s vyplněnou identitou e-shopu a aktivní řadou
+  čísel objednávek; první zapnutí zapíše `aktivni_od`, které se už neposouvá.
+  Vypnutý katalog: web ho nedostane a pokladna vrací `404`.
+- **Zastavit prodej**: pokladna odmítá nové objednávky (`503
+  prodej-zastaven`), web dál ukazuje katalog; rozpracované platby běží.
+- **Mantinely pokladny**: doprava a dobírka nejvýš (Kč), sleva nejvýš (%),
+  kusů jednoho produktu a celé objednávky.
+- **Sklad**: režim Vypnuto / Souběh / Ostrý a lhůty držení (karta 90–1440
+  minut, strop 2–72 h od vzniku, převod 3–60 dní nebo do zaplacení).
+  - Souběh i Ostrý chtějí aspoň jednu vazbu a vazbu u každého zveřejněného
+    produktu (zapíná se na kartě produktu „Vést skladem“).
+  - Ostrý navíc identitu, aktivní řady objednávek, zálohových faktur i
+    faktur, doklad (příjem nebo inventuru, i s nulou) u každé karty s vazbou,
+    napsané `OSTRÝ` a potvrzení, že web zakládá objednávky přes pokladnu
+    (nebo už nějakou pokladna přijala).
+  - Vypnutí po zapnutí chce napsané `VYPNOUT` a zapíše `vypnuto_od`.
+    `sledovat_od` se nastaví při prvním zapnutí a nikdy se neposouvá: po
+    opětovném zapnutí tik dorovná i objednávky z mezidobí.
+  - Sklad jde zatím zapnout jen e-shopu s katalogem.
+
+## Obchod: pokladna (`src/obchod-objednavka.js`)
+
+`POST /api/eshop/objednavky` (popis v `docs/api.md`) zakládá objednávku v
+jedné transakci (`transakceSkladu`, při kolizi čísla objednávky celá znovu):
+
+1. řádek `pokladna_objednavky` s klíčem a otiskem obsahu (souběžný
+   požadavek se stejným klíčem počká na commit prvního);
+2. produkty `FOR SHARE` (změna ceny bere `FOR UPDATE`): zveřejnění, přesná
+   cena, limity kusů, součet;
+3. sklad (Souběh / Ostrý): uvolnění propadlých rezervací, zámky karet
+   `ORDER BY id`, dostupnost; v ostrém režimu nedostatek = `409`;
+4. číslo z aktivní řady (bez řady `503`, nikdy „poslední + 1“);
+5. `shop_orders` se stejnými sloupci jako staré API a položky s názvem
+   z katalogu, `product_id`, kódem karty a nákupní cenou ze skladu;
+6. rezervace (`zacniSledovat` se zdrojem `pokladna` + srovnání) a ověřený
+   součet ke klíči.
+
+Po commitu `dokonciKroky`: CRM, zálohovka u převodu, push o nové objednávce
+jednou (`dokonceno_at`) a outbox problémů. Výpůjčka kroků platí 2 minuty;
+co nikdo nedokončí, doběhne v tiku (`dokonciNedokoncene`, starší než 5
+minut). Pořadí zámků a seznam chyb jsou v hlavičce souboru. Testy:
+`test/obchod-objednavka.test.js` (mimo jiné 20 souběžných objednávek o
+poslední kus) a `test/obchod-nastaveni.test.js`.
+
+## Obchod: dorovnání (`src/obchod-dorovnani.js`)
+
+Tik každou minutu (`startObchodDorovnani` ze `src/server.js`, první po 30 s;
+`OBCHOD_DOROVNANI=0` ho vypne). Prvním dotazem zjistí e-shopy s aktivním
+katalogem nebo skladem v jiném režimu než Vypnuto; bez nich končí a nic
+nezapisuje (Toneráček a Dílna). Jinak:
+
+1. **Sklad – kandidáti** (nejvýš 200): sledované objednávky mladší 180 dní
+   nebo s otevřeným řádkem, u kterých se změnil stav, zmizela objednávka,
+   uplynula `drzet_do`, nebo je zaplacená objednávka uvolněná lhůtou.
+   `srovnejObjednavku` je po srovnání sama vyřadí.
+2. **Sklad – nesledované** (nejvýš 100): objednávky e-shopu od
+   `sledovat_od`, starší než 2 minuty (staré API vkládá položky po jedné),
+   bez řádku `sklad_objednavky` → `zacniSledovat` + srovnání.
+3. **Katalog**: objednávka za posledních 7 dní bez řádku
+   `pokladna_objednavky` → problém `objednavka-mimo-pokladnu` (jednou na
+   objednávku; ze schválené nabídky bez pushe); `shop_orders.total_price`
+   ≠ ověřený `pokladna_objednavky.celkem` u otevřené objednávky → problém
+   `soucet-nesouhlasi`, který se po srovnání součtu vyřeší sám. Pak
+   `dokonciNedokoncene`: kroky po commitu pokladny (CRM, zálohovka, push),
+   které se nedokončily do 5 minut (nejvýš 20 za tik).
+4. **Denně od 3:30** pražského času jeden proces (zámek 52008 a
+   `obchod_dorovnani_beh.denni_kontrola_den`): srovnání všech sledovaných
+   objednávek (nejvýš 5000), kontrola invariantů (`invarianty()`: rezervováno
+   nad zásobu, odeslaný řádek bez výdeje, vratky ≠ `vraceno`, otevřená
+   objednávka drží jiný počet než potřebuje, uzavřená s rezervací, objednávka
+   z pokladny se součtem položek ≠ `total_price`) → problém
+   `invarianty` (`den:<datum>`) s pushem; úklid fotek katalogu bez řádku
+   (`uklidSirotku`).
+5. **Od 9:00** jednou za den (`souhrn_den`) push lidem s právem
+   `obchod.sklad`: převody nezaplacené přes 3 dny, karty přes 6 hodin a
+   dobírky neodeslané přes 5 dní, které drží kusy (jen ostrý režim, jen když
+   je co hlásit).
+6. Puls do `obchod_dorovnani_beh` (patička Obchod → Sklad) a odeslání outboxu.
+
+Každá objednávka jde ve vlastní transakci (`transakceSkladu`); chyba jedné
+tik nezastaví. Po třetím neúspěchu za sebou (počítá se v paměti procesu)
+vznikne problém `dorovnani-selhalo`, po prvním úspěchu se vyřeší. Testy volají
+`tikObchodu(sql, log, { jenEshopy, odeslat: false, ted })` přímo
+(`test/obchod-dorovnani.test.js`).
+
 ## API e-shopů
 
 `/api/toneracek/*` (`src/routes/toneracek.js`, klíč `TONERACEK_API_KEY`)
@@ -1931,7 +2181,8 @@ Pravidla vyhodnocení:
 
 - Bez uloženého záznamu platí „vidí“ – nasazení migrace nikomu nic neodebere.
   Výjimkou jsou položky s `defaultDeny` (Ekonomika lidí, Mzdy, Přijaté poptávky →
-  Všechny systémy): ty bez záznamu neplatí a otevře je až zaškrtnutí v matici.
+  Všechny systémy, Obchod → Katalog): ty bez záznamu neplatí a otevře je až
+  zaškrtnutí v matici.
 - Matice umí jen ubírat: `adminOnly` sekce zůstane nedostupná i zaškrtnutá.
 - Správce nikdy nepřijde o `GET /lide/pristupy`, jinak by se zamkl.
 - Podprávo (`podprava` u položky katalogu, dnes jen Přijaté poptávky → Všechny systémy)

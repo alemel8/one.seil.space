@@ -1,0 +1,154 @@
+<%#
+  Obchod → Sklad: formuláře dokladů (src/routes/obchod-sklad.js) podle
+  `druh`: prijem | inventura | oprava | vratka. Po chybě se vykreslí znovu
+  s vyplněnými hodnotami (`hodnoty`). Skrytý `klic` zaručí, že druhé
+  odeslání téhož formuláře doklad nezdvojí.
+%>
+<%
+  const CESTA = '/obchod/sklad';
+  const h = (k) => (hodnoty && hodnoty[k] !== undefined && hodnoty[k] !== null) ? String(Array.isArray(hodnoty[k]) ? hodnoty[k][0] : hodnoty[k]) : '';
+  const vybrano = (k, v) => h(k) === String(v) ? ' selected' : '';
+  const NADPIS = { prijem: 'Příjem zboží', inventura: 'Inventura', oprava: 'Oprava stavu', vratka: 'Vratka' };
+  const POPIS = {
+    prijem: 'Naskladnění od dodavatele. Cena za kus je bez DPH; vedlejší náklady (doprava, clo) se rozpočítají podle hodnoty řádků.',
+    inventura: 'Vyplňte napočítané kusy jen u karet, které jste počítali. Prázdné pole kartu nechá být. Zaškrtněte balíky, které už fyzicky odešly: odepíšou se dřív, než se spočítá rozdíl.',
+    oprava: 'Ruční pohyb mimo příjem a inventuru, s důvodem: rozbitý kus, vzorek, nalezený kus, překlep v příjmu.',
+    vratka: 'Kusy, které se vrátily od zákazníka (storno po odeslání, odstoupení). Zboží se vrátí na sklad a případně ho dostane čekající objednávka.',
+  };
+  const cislo = r => r.order_number ? '#' + r.order_number : (r.order_id || '–');
+%>
+
+<div class="page-header">
+  <div class="page-header-left">
+    <a href="<%= CESTA %>" class="zpet">← Sklad</a>
+    <h1><%= NADPIS[druh] %></h1>
+    <p><%= POPIS[druh] %></p>
+  </div>
+</div>
+
+<% if (error) { %>
+<div class="hlaska hlaska-chyba" role="alert" data-hlaska>⚠ <%= error %></div>
+<% } %>
+
+<% if (druh === 'prijem') { %>
+<form method="post" action="<%= CESTA %>/prijem" class="card obchod-karta" data-formular="prijem">
+  <input type="hidden" name="klic" value="<%= klic %>">
+  <div class="card-body obchod-formular">
+    <table class="data-table obchod-radky" style="min-width:0;">
+      <thead><tr><th>Karta</th><th class="num">Kusů</th><th class="num">Cena za kus bez DPH</th></tr></thead>
+      <tbody>
+        <% for (let i = 0; i < radku; i++) { %>
+        <tr>
+          <td>
+            <select name="karta_<%= i %>" class="form-control" aria-label="Karta, řádek <%= i + 1 %>">
+              <option value="">–</option>
+              <% karty.forEach(function (k) { %><option value="<%= k.id %>"<%= vybrano('karta_' + i, k.id) %>><%= k.nazev %> (<%= k.kod %>)</option><% }) %>
+            </select>
+          </td>
+          <td class="num"><input type="text" inputmode="numeric" name="pocet_<%= i %>" value="<%= h('pocet_' + i) %>" class="form-control obchod-cislo" aria-label="Kusů, řádek <%= i + 1 %>"></td>
+          <td class="num"><input type="text" inputmode="decimal" name="cena_<%= i %>" value="<%= h('cena_' + i) %>" class="form-control obchod-cislo" placeholder="Kč" aria-label="Cena za kus, řádek <%= i + 1 %>"></td>
+        </tr>
+        <% } %>
+      </tbody>
+    </table>
+    <% if (!karty.length) { %><p class="sekundarni">Zatím žádná aktivní karta. Kartu založí „Vést skladem“ u produktu v katalogu.</p><% } %>
+    <label class="form-label" for="vedlejsi">Vedlejší náklady za doklad (Kč bez DPH)</label>
+    <input type="text" inputmode="decimal" id="vedlejsi" name="vedlejsi" value="<%= h('vedlejsi') %>" class="form-control obchod-cislo">
+    <label class="form-label" for="dodavatel">Dodavatel</label>
+    <input type="text" id="dodavatel" name="dodavatel" value="<%= h('dodavatel') %>" maxlength="200" class="form-control">
+    <label class="form-label" for="nabidka">Přijatá nabídka (číslo, nepovinné)</label>
+    <input type="text" id="nabidka" name="nabidka" value="<%= h('nabidka') %>" maxlength="50" class="form-control mono" placeholder="PN26-0001">
+    <label class="form-label" for="poznamka">Poznámka</label>
+    <textarea id="poznamka" name="poznamka" rows="2" maxlength="2000" class="form-control"><%= h('poznamka') %></textarea>
+    <div><button type="submit" class="btn btn-primary">Zaúčtovat příjem</button></div>
+  </div>
+</form>
+
+<% } else if (druh === 'inventura') { %>
+<form method="post" action="<%= CESTA %>/inventura" class="card obchod-karta" data-formular="inventura">
+  <input type="hidden" name="klic" value="<%= klic %>">
+  <div class="card-body obchod-formular">
+    <table class="data-table" style="min-width:0;">
+      <thead><tr><th>Karta</th><th class="num">Na skladě</th><th class="num">Napočítáno</th><th>Už fyzicky odešlo</th></tr></thead>
+      <tbody>
+        <% if (!karty.length) { %><tr><td colspan="4"><div class="prazdno"><strong>Žádné karty k inventuře</strong></div></td></tr><% } %>
+        <% karty.forEach(function (k) {
+          const odeslane = [].concat((hodnoty && hodnoty['odeslane_' + k.id]) || []).map(String);
+        %>
+        <tr data-karta="<%= k.id %>">
+          <td>
+            <input type="hidden" name="karty" value="<%= k.id %>">
+            <input type="hidden" name="znacka_<%= k.id %>" value="<%= k.znacka %>">
+            <%= k.nazev %> <span class="sekundarni mono">(<%= k.kod %>)</span>
+          </td>
+          <td class="num"><%= k.naSklade %></td>
+          <td class="num"><input type="text" inputmode="numeric" name="napocitano_<%= k.id %>" value="<%= h('napocitano_' + k.id) %>" class="form-control obchod-cislo" aria-label="Napočítáno: <%= k.nazev %>"></td>
+          <td>
+            <% if (!k.otevrene.length) { %><span class="sekundarni">–</span><% } %>
+            <% k.otevrene.forEach(function (r) { %>
+            <label class="obchod-zaskrtnuti"><input type="checkbox" name="odeslane_<%= k.id %>" value="<%= r.id %>"<%= odeslane.includes(String(r.id)) ? ' checked' : '' %>> <%= cislo(r) %> · <%= r.mnozstvi %> ks<%= r.stav === 'chybi' ? ' (nekrytá)' : '' %></label>
+            <% }) %>
+          </td>
+        </tr>
+        <% }) %>
+      </tbody>
+    </table>
+    <label class="form-label" for="poznamka">Poznámka</label>
+    <textarea id="poznamka" name="poznamka" rows="2" maxlength="2000" class="form-control"><%= h('poznamka') %></textarea>
+    <p class="sekundarni" style="font-size:13px;">Když napočítáte méně, než drží rezervace, o kus přijde nejdřív nezaplacená objednávka a sklad pošle upozornění.</p>
+    <div><button type="submit" class="btn btn-primary">Zaúčtovat inventuru</button></div>
+  </div>
+</form>
+
+<% } else if (druh === 'oprava') { %>
+<form method="post" action="<%= CESTA %>/oprava" class="card obchod-karta" data-formular="oprava">
+  <input type="hidden" name="klic" value="<%= klic %>">
+  <div class="card-body obchod-formular">
+    <label class="form-label" for="karta">Karta</label>
+    <select id="karta" name="karta" class="form-control" required>
+      <option value="">–</option>
+      <% karty.forEach(function (k) { %><option value="<%= k.id %>"<%= vybrano('karta', k.id) %>><%= k.nazev %> (<%= k.kod %>)</option><% }) %>
+    </select>
+    <label class="form-label" for="mnozstvi">Změna počtu kusů (např. −1 nebo +2)</label>
+    <input type="text" inputmode="numeric" id="mnozstvi" name="mnozstvi" value="<%= h('mnozstvi') %>" class="form-control obchod-cislo" required>
+    <label class="form-label" for="duvod">Důvod</label>
+    <select id="duvod" name="duvod" class="form-control">
+      <% ['Poškozeno', 'Vzorek', 'Nalezeno', 'Překlep v příjmu', ''].forEach(function (d) { %><option value="<%= d %>"<%= vybrano('duvod', d) %>><%= d || 'Jiný (napište níž)' %></option><% }) %>
+    </select>
+    <label class="form-label" for="poznamka">Upřesnění</label>
+    <input type="text" id="poznamka" name="poznamka" value="<%= h('poznamka') %>" maxlength="400" class="form-control">
+    <div><button type="submit" class="btn btn-primary">Zaúčtovat opravu</button></div>
+  </div>
+</form>
+
+<% } else if (druh === 'vratka') { %>
+<% if (!objednavka) { %>
+<div class="card obchod-karta">
+  <div class="card-header"><h2 class="pop-nadpis">Objednávky s odeslaným zbožím</h2></div>
+  <div class="card-body">
+    <% if (!kandidati.length) { %><div class="sekundarni">Žádná objednávka nemá odeslané a nevrácené zboží.</div><% } %>
+    <ul class="obchod-seznam" data-kandidati>
+      <% kandidati.forEach(function (o) { %>
+      <li><a href="<%= CESTA %>/vratka?order=<%= encodeURIComponent(o.order_id) %>"><%= cislo(o) %></a> · <%= o.status || '(smazaná)' %> · <%= o.lze %> ks k vrácení</li>
+      <% }) %>
+    </ul>
+  </div>
+</div>
+<% } else { %>
+<form method="post" action="<%= CESTA %>/vratka" class="card obchod-karta" data-formular="vratka">
+  <input type="hidden" name="klic" value="<%= klic %>">
+  <input type="hidden" name="order" value="<%= objednavka.order_id %>">
+  <div class="card-header"><h2 class="pop-nadpis">Objednávka <%= cislo(objednavka) %> · <%= objednavka.eshop %> · <%= objednavka.status || '(smazaná)' %></h2></div>
+  <div class="card-body obchod-formular">
+    <% if (!karty.length) { %><p class="sekundarni">Objednávka nemá odeslané zboží, není co vracet.</p><% } %>
+    <% karty.forEach(function (k) { %>
+    <label class="form-label" for="pocet_<%= k.id %>"><%= k.nazev %> <span class="sekundarni">(odesláno a nevráceno <%= k.lze %> ks)</span></label>
+    <input type="text" inputmode="numeric" id="pocet_<%= k.id %>" name="pocet_<%= k.id %>" value="<%= h('pocet_' + k.id) %>" class="form-control obchod-cislo">
+    <% }) %>
+    <label class="form-label" for="poznamka">Poznámka</label>
+    <input type="text" id="poznamka" name="poznamka" value="<%= h('poznamka') %>" maxlength="400" class="form-control">
+    <% if (karty.length) { %><div><button type="submit" class="btn btn-primary">Zaúčtovat vratku</button></div><% } %>
+  </div>
+</form>
+<% } %>
+<% } %>

@@ -27,6 +27,7 @@ export const MENU_SEKCE = [
   { sekce: 'monitoring', cesta: null },
   { sekce: 'ucetnictvi', cesta: '/ucetnictvi' },
   { sekce: 'crm',        cesta: '/crm' },
+  { sekce: 'obchod',     cesta: '/obchod' },
   { sekce: 'marketing',  cesta: '/marketing' },
   { sekce: 'nastaveni',  cesta: '/nastaveni', jenSpravce: true },
   { sekce: 'lide',       cesta: '/lide',      jenSpravce: true },

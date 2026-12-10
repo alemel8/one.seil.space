@@ -37,6 +37,7 @@ Viz `.env.example` pro kompletní přehled. Klíčové proměnné:
 | `INVOICE_BCC` | Skrytá kopie každé firemní faktury a upomínky (ruční i ze šablony, ne e-shopové). Bez proměnné `obchod@seil.cz`, prázdná hodnota kopii vypne. `invoice@seil.cz` nepoužívat, ta schránka je jen pro přijaté faktury. Víc adres oddělit čárkou. |
 | `MAIL_REPLY_TO` | Kam chodí odpovědi klientů (`obchod@seil.cz`) |
 | `APP_URL` | Adresa One SEIL pro odkazy v e-mailech (tlačítko „Otevřít v One SEIL“ u poptávky z webu) a pro `action` veřejného formuláře v nastavení e-shopu. Výchozí `https://one.seil.space`, bez lomítka na konci |
+| `OBCHOD_DOROVNANI` | `0` vypne minutový tik dorovnání katalogu a skladu e-shopů (`src/obchod-dorovnani.js`). V produkci nenastavovat: bez e-shopu s aktivním katalogem nebo skladem je tik jeden dotaz za minutu. Testovací server ho má vypnutý, testy volají tik přímo. |
 | `SHOP_SENDS_PAYMENT_EMAIL` | Přechodový přepínač: `1` = zálohovou fakturu už neposílá Seil, ale e-shop v potvrzení objednávky. Zapnout až po nasazení e-shopu. |
 | `ANTHROPIC_API_KEY` | Claude API pro AI analýzu účtenek |
 | `VAPID_PUBLIC_KEY` | Web Push public key |
@@ -110,6 +111,7 @@ deploy zahodí i s obsahem. Týká se to:
 |---|---|---|
 | `/app/data/media` | doklady účtenek a přijatých faktur, profilové fotky | `receipts.attachment_path`, `accounting_invoices.attachment_path`, `users.photo` |
 | `/app/data/pdfs` | archiv odeslaných faktur v PDF | `accounting_invoices.pdf_path` |
+| `/app/data/katalog` | fotky katalogu e-shopů: `master/` (zmenšený originál) a `fotky/` (velikosti pro web) | `katalog_fotky.master`, `katalog_fotky_soubory.nazev` |
 
 Záznamy v databázi deploy přežijí, soubory ne – v systému pak zůstane doklad,
 který nejde otevřít. Proto se mountuje celý `/app/data`, ne jen `media`.

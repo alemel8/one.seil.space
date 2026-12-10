@@ -214,11 +214,15 @@ const { default: vydaneObjednavkyRoutes } = await import('./routes/vydane-objedn
 const { default: poptavkyRoutes }   = await import('./routes/poptavky.js');
 const { default: vydaneNabidkyRoutes } = await import('./routes/vydane-nabidky.js');
 const { default: nakupniDokladyRoutes } = await import('./routes/nakupni-doklady.js');
+const { default: obchodKatalogRoutes } = await import('./routes/obchod-katalog.js');
+const { default: obchodSkladRoutes } = await import('./routes/obchod-sklad.js');
+const { default: obchodNastaveniRoutes } = await import('./routes/obchod-nastaveni.js');
 const { default: invoicesRoutes }   = await import('./routes/invoices.js');
 const { default: receiptsRoutes }   = await import('./routes/receipts.js');
 const { default: documentsRoutes }  = await import('./routes/documents.js');
 const { default: toneracekRoutes }  = await import('./routes/toneracek.js');
 const { default: eshopApiRoutes }   = await import('./routes/eshop-api.js');
+const { default: eshopObchodApiRoutes } = await import('./routes/eshop-obchod-api.js');
 const { default: formularRoutes }   = await import('./routes/formular.js');
 const { default: settingsRoutes }   = await import('./routes/settings.js');
 const { default: monitoringRoutes } = await import('./routes/monitoring.js');
@@ -242,12 +246,16 @@ await fastify.register(vydaneObjednavkyRoutes);
 await fastify.register(poptavkyRoutes);
 await fastify.register(vydaneNabidkyRoutes);
 await fastify.register(nakupniDokladyRoutes);
+await fastify.register(obchodKatalogRoutes); // Obchod → Katalog (migrace 070)
+await fastify.register(obchodSkladRoutes); // Obchod → Sklad (migrace 071)
+await fastify.register(obchodNastaveniRoutes); // Obchod → Nastavení (jen správce)
 await fastify.register(invoicesRoutes);
 await fastify.register(schrankaRoutes);
 await fastify.register(receiptsRoutes);
 await fastify.register(documentsRoutes);
 await fastify.register(toneracekRoutes);
 await fastify.register(eshopApiRoutes);
+await fastify.register(eshopObchodApiRoutes); // katalog a sklad (migrace 070/071), vlastní ověření klíče
 await fastify.register(formularRoutes);
 await fastify.register(settingsRoutes);
 await fastify.register(monitoringRoutes);
@@ -279,6 +287,15 @@ try {
 } catch (err) {
   fastify.log.error(err);
   process.exit(1);
+}
+
+// ── Kontrola souborů fotek katalogu ───────────────────────────
+// Za blokem startu: chybějící soubory nebo adresář se jen zalogují, proces
+// kvůli nim nikdy neskončí (src/katalog-fotky.js).
+{
+  const { kontrolaSouboruKatalogu } = await import('./katalog-fotky.js');
+  void kontrolaSouboruKatalogu(sql, fastify.log).catch(err =>
+    fastify.log.warn({ err: { code: err.code, message: err.message } }, 'Kontrolu fotek katalogu se nepodařilo provést'));
 }
 
 // ── Background: opakující se faktury ─────────────────────────
@@ -326,6 +343,16 @@ try {
 {
   const { startExpediceScheduler } = await import('./expedice.js');
   startExpediceScheduler(fastify.log);
+}
+
+// ── Background: dorovnání obchodu (katalog a sklad e-shopů) ──
+//
+// Každou minutu srovná sklad s objednávkami a hlídá katalog; bez e-shopu
+// s aktivním katalogem nebo skladem je to jeden dotaz. Ve 3:30 denní
+// kontrola, v 9:00 souhrn. OBCHOD_DOROVNANI=0 vypne. Viz src/obchod-dorovnani.js.
+{
+  const { startObchodDorovnani } = await import('./obchod-dorovnani.js');
+  startObchodDorovnani(fastify.log);
 }
 
 // ── Background: sledování zásilek odeslaných do skladu ───────

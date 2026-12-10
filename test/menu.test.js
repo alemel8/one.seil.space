@@ -51,6 +51,17 @@ describe('skladba menu', () => {
     ]);
   });
 
+  test('Obchod: bez uloženého práva ho nevidí ani správce, s právem je za CRM a vede na Katalog', () => {
+    assert.ok(!sestavMenu(spravce(), '/').polozky.some(p => p.klic === 'obchod'), 'defaultDeny: bez záznamu v matici není');
+    const menu = sestavMenu(spravce({ 'obchod.katalog': true }), '/obchod/katalog/12');
+    const klice = menu.polozky.map(p => p.klic);
+    assert.equal(klice.indexOf('obchod'), klice.indexOf('crm') + 1);
+    const obchod = sekce(menu, 'obchod');
+    assert.deepEqual([obchod.label, obchod.odkaz, obchod.otevrena], ['Obchod', '/obchod/katalog', true]);
+    assert.deepEqual(svitici(menu), ['obchod.katalog']);
+    assert.ok(!sestavMenu(uzivatel({ access: { 'obchod.katalog': false } }), '/').polozky.some(p => p.klic === 'obchod'));
+  });
+
   test('menu zná každou sekci katalogu kromě Trade, každou jednou', () => {
     const vMenu = MENU_SEKCE.map(m => m.sekce);
     assert.equal(new Set(vMenu).size, vMenu.length);
@@ -280,7 +291,7 @@ describe('nikdy nespadne', () => {
   test('currentPath undefined, číslo i jiný typ: nic nesvítí ani není rozbalené', () => {
     for (const cesta of [undefined, null, 42, NaN, {}, ['/'], '', '?q=1', '#x']) {
       let menu;
-      assert.doesNotThrow(() => { menu = sestavMenu(spravce(), cesta); }, String(cesta));
+      assert.doesNotThrow(() => { menu = sestavMenu(spravce({ 'obchod.katalog': true }), cesta); }, String(cesta));
       assert.deepEqual(svitici(menu), [], String(cesta));
       assert.deepEqual(otevrene(menu), [], String(cesta));
       assert.equal(menu.polozky.length, MENU_SEKCE.length, `${String(cesta)}: menu je celé`);

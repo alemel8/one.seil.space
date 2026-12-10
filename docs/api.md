@@ -720,6 +720,182 @@ nepošle) a při neúspěchu ho vrátí. Do logu jde jen id pletařky a HTTP sta
 
 ---
 
+## Katalog a sklad e-shopu (`/api/eshop`, migrace 070 a 071)
+
+Vlastní plugin `src/routes/eshop-obchod-api.js`, ne rozšíření `eshop-api.js`:
+kód, přes který jdou Toneráček a Dílna, se nemění. Klíč stejný jako u ostatních
+`/api/eshop` volání (`Authorization: Bearer <klíč e-shopu>`), ověřuje ho první
+hook pluginu; bez klíče, se špatným nebo zrušeným klíčem `401 { "error": "Unauthorized" }`.
+Klíč Toneráčku (`TONERACEK_API_KEY`) tu neplatí.
+
+Chyby mají tvar `{ "error": "<text>", "kod": "<kód>", …detail }`. E-shop bez
+aktivního katalogu (řádek `shop_katalog` s `aktivni`) dostane `404 { "kod":
+"nepodporovano" }` – Toneráček a Dílna dnes. Zaseknutý zámek nebo dlouhý dotaz
+vrací `503 { "kod": "zaneprazdneno" }` (zkusit znovu).
+
+Dostupnost, pokladna s rezervací a změna platby jsou popsané níže, za fotkami.
+
+### GET /api/eshop/katalog
+
+Zveřejněný katalog e-shopu: jen produkty se `zverejneno` a cenou, v kolekci,
+která je zveřejněná (nebo bez kolekce). Verze i data jsou z jednoho snímku
+databáze (REPEATABLE READ), takže ETag nikdy neoznačí stará data novou verzí.
+
+```json
+{
+  "verze": 14,
+  "vygenerovano": "2026-12-10T18:00:00.000Z",
+  "kolekce": [{ "slug": "nature", "nazev": "Nature", "popis": "…", "poradi": 1 }],
+  "produkty": [{
+    "sku": "OS-AKA", "slug": "aka", "nazev": "Aka", "kolekce": "nature",
+    "kratkyPopis": "5 nožů · …", "popis": "prostý text s odstavci",
+    "cena": 12990, "mena": "CZK", "dph": 21, "maxKusu": 3, "maxKusuObjednavky": 5,
+    "vestSkladem": true, "poradi": 1,
+    "parametry": [{ "nazev": "Tvrdost HRC", "hodnota": "60±2" }],
+    "obsah": [{ "nazev": "Gyuto", "delkaCm": 21, "pocet": 1 }],
+    "fotky": [{ "id": 5, "druh": "sada", "popisek": "Sada Aka", "sirka": 2400, "vyska": 1600,
+      "soubory": [{ "nazev": "<32hex>-400.webp", "sirka": 400, "vyska": 267, "typ": "image/webp", "bajtu": 18234 }] }]
+  }]
+}
+```
+
+- `cena` v celých Kč s DPH; `kolekce` je slug, nebo `null`.
+- `popis` je prostý text (odstavce oddělené prázdným řádkem), ne HTML.
+- `vestSkladem`: SKU má vazbu na skladovou kartu; dostupnost v katalogu není
+  (verze se nemá měnit s každým prodejem).
+- Pořadí: kolekce podle `poradi`, v ní produkty podle `poradi`; bez kolekce na konci.
+- **Cache:** `ETag: "k<shop_id>-<verze>"`, `Cache-Control: private, no-cache`.
+  Se shodným `If-None-Match` (i seznam a slabá podoba `W/`) `304` bez těla.
+  Web se ptá každých 5 minut s `If-None-Match` a jednou za hodinu bez něj.
+
+### GET /api/eshop/katalog/fotky/:nazev
+
+Jeden soubor fotky z `fotky[].soubory[].nazev` katalogu (`<32hex>-<šířka>.webp`
+nebo `.jpg`). Web si ho stáhne na svůj server a zákazníkům ho nabízí ze své
+domény přes Cloudflare: One SEIL zůstane pro veřejnost zavřený a fotky
+vydrží i jeho výpadek.
+
+- Vydá se jen soubor, který patří ke **zveřejněnému** produktu e-shopu
+  s klíčem v zapnutém katalogu. Jinak `404 { "kod": "nenalezeno" }`, stejně
+  jako pro neplatné jméno: fotky konceptů a cizích e-shopů nejdou poznat.
+  Stejná fotka u dvou produktů má stejné jméno (jména jsou podle obsahu),
+  takže soubor zveřejněného produktu se vydá, i když ho má i koncept.
+- Odpověď: `Content-Type` `image/webp` nebo `image/jpeg`, `Content-Length`,
+  `X-Content-Type-Options: nosniff`, `ETag: "<nazev>"` a
+  `Cache-Control: private, max-age=31536000, immutable`: obsah pod jménem se
+  nikdy nezmění, web ho stáhne jednou. Se shodným `If-None-Match` `304`.
+- Nejvýš 4 soubory se posílají naráz, další požadavek dostane
+  `503 { "kod": "zaneprazdneno" }` s `Retry-After: 5`.
+- Fotky bez EXIF a GPS, v sRGB, s otočením podle fotoaparátu; velikosti WebP
+  400, 800 a 1600 px a JPEG 1200 px na šířku (menší fotka se nezvětšuje).
+
+Chyby sklad a pokladny mají tvar `{ "error": "<text>", "kod": "<kód>", …detail }`.
+Logika je v `src/obchod-objednavka.js`. Starý `POST /api/eshop/orders` (Dílna)
+zůstává beze změny; INSERT objednávky má stejné sloupce (hlídá test).
+
+### GET /api/eshop/sklad[?sku=A,B]
+
+Dostupnost zboží s vazbou na skladovou kartu (u multipacku nejmenší
+⌊volné / počet⌋ přes vazby). Jen e-shop se skladem v režimu Souběh nebo
+Ostrý, jinak `404 nepodporovano`. Nejvýš 200 SKU, `Cache-Control: private,
+no-store`; web se ptá nejvýš jednou za minutu.
+
+```json
+{ "rezim": "ostry", "cas": "2026-12-10T12:00:00.000Z",
+  "polozky": [{ "sku": "OS-AKA", "dostupne": 7 }] }
+```
+
+### POST /api/eshop/objednavky
+
+Pokladna: objednávka s cenami ověřenými proti katalogu, rezervací skladu a
+klíčem opakování, celé v jedné transakci. Jen s **aktivním katalogem**
+(jinak `404 nepodporovano`); „Zastavit prodej“ v Obchod → Nastavení vrací
+`503 prodej-zastaven`. `Content-Type: application/json`, jinak `415`.
+
+```json
+{
+  "idempotencyKey": "c0ffee-1234-abcd",
+  "paymentMethod": "card",
+  "status": "Čeká na platbu",
+  "customer": { "email": "…", "firstName": "…", "lastName": "…", "phone": "…",
+                "address": "…", "city": "…", "zip": "…" },
+  "shipping": { "method": "Zásilkovna", "pickupPointId": "123", "pickupPointName": "…" },
+  "items": [
+    { "sku": "OS-AKA", "quantity": 1, "price": 4990, "name": "Aka" },
+    { "sku": "DOPRAVA", "quantity": 1, "price": 79, "name": "Zásilkovna" }
+  ],
+  "totalPrice": 5069,
+  "marketing": { … }
+}
+```
+
+- `idempotencyKey` 8–100 znaků `[A-Za-z0-9_-]`. Stejný klíč se stejným
+  obsahem (položky, platba, doprava, výdejní místo, e-mail, součet) vrátí
+  tutéž objednávku s `"opakovani": true`; s jiným obsahem
+  `409 klic-pouzit`. Odmítnutá objednávka klíč nespotřebuje.
+- `paymentMethod` `card` | `transfer` | `cod`. Karta musí mít `status`
+  `Čeká na platbu`, ostatní žádný nebo `Přijata`.
+- Ceny v celých Kč s DPH. Cena zboží se musí přesně rovnat katalogu, jinak
+  `409 cena-zmenena { polozky: [{ sku, cena }] }` (web ceny obnoví a ukáže
+  zákazníkovi). `totalPrice` = Σ cena × kusy, jinak `409 soucet-nesedi
+  { ocekavano }`.
+- Pomocné řádky s množstvím 1: právě jedna `DOPRAVA` (0 až mantinel),
+  `DOBIRKA` jen u dobírky (0 až mantinel), `SLEVA-REG` ≤ 0 a nejvýš
+  procento ze zboží; jinak `400 pomocny-radek { sku, duvod }`. `PRACE` nejde.
+- Další chyby: `400 neplatna-data { pole }`, `400 neznama-polozka { sku }`,
+  `400 duplicitni-polozka`, `409 nezverejneno { sku }` (koncept nebo skrytá
+  kolekce), `409 prilis-kusu { sku, max }`, `409 prilis-kusu-objednavky
+  { max }`, `409 nedostatek { chybi: [{ sku, dostupne, pozadovano }] }` (jen
+  ostrý sklad), `409 bez-skladu { sku }` (ostrý sklad, zboží bez vazby),
+  `503 identita`, `503 rada-chybi` (bez aktivní řady čísel objednávek
+  objednávka nevznikne, ani s „poslední + 1“).
+
+Odpověď `200`:
+
+```json
+{ "orderId": "…", "orderNumber": "26120042", "invoiceNumber": "",
+  "drzetDo": "2026-12-10T14:00:00.000Z", "platitDo": "2026-12-10T13:00:00.000Z",
+  "opakovani": false }
+```
+
+`drzetDo` je konec držení kusů (karta: `lhuta_karty_min`, výchozí 120
+minut), `platitDo` o hodinu dřív: na tuto dobu web otevírá relaci Stripe.
+Bez skladu jsou obě `null`. CRM, zálohovka u převodu a push běží po commitu;
+když se nedokončí, doběhnou při opakování se stejným klíčem nebo v tiku
+dorovnání.
+
+### POST /api/eshop/objednavky/:id/rezervace
+
+Držení kusů nezaplacené karty. Před každou novou relací Stripe tělo `{}`:
+držení se prodlouží o lhůtu karty, nejdéle `max_drzeni_karty_h` (výchozí
+24 h) od vzniku objednávky. Zbývá-li méně než 90 minut, `409
+drzeni-vycerpano` a objednávku je potřeba založit znovu. Z webhooku po
+zaplacení `{ "platbaPrijata": true }`: kusy se podrží (i uvolněné lhůtou),
+a když už zboží není, vznikne problém `zaplaceno-bez-zbozi` místo chyby.
+
+Odpověď `{ "ok": true, "drzetDo", "platitDo", "rezervace": [{ "sku",
+"mnozstvi", "stav" }] }`. Chyby: `404 nenalezeno`, `409 objednavka-uzavrena`,
+`409 jina-platba`, `409 bez-skladu`, `409 nedostatek`,
+`409 objednavka-se-zaklada`. Jen se skladem v režimu Souběh nebo Ostrý.
+
+### POST /api/eshop/objednavky/:id/platba
+
+Nezaplacená karta (`Čeká na platbu` nebo `Platba se nezdařila`) → převod
+nebo dobírka: `{ "paymentMethod": "transfer" }` nebo `{ "paymentMethod":
+"cod", "dobirkaKc": 49 }` (0 až mantinel dobírky). One SEIL sám přidá nebo
+odebere řádek `DOBIRKA`, přepočte `total_price` ze součtu položek, nastaví
+`Přijata` a srovná sklad (převod drží `lhuta_prevodu_dni` od vzniku,
+dobírka do odeslání). U převodu vystaví zálohovku. Nahrazuje pro Osami
+`PATCH /api/eshop/orders/:id/payment-method`, který přebírá součet z těla.
+
+Odpověď `{ "ok": true, "totalPrice": 5118, "status": "Přijata",
+"uzPrepnuto": false }`; opakování se stejnou platbou `"uzPrepnuto": true`.
+Chyby: `400 neplatna-data`, `404 nenalezeno`, `409 mimo-pokladnu`
+(objednávka nevznikla přes pokladnu), `409 objednavka-uzavrena`,
+`409 nedostatek`.
+
+---
+
 ## Veřejný formulář poptávky (`/api/formular`)
 
 ### POST /api/formular/:klic

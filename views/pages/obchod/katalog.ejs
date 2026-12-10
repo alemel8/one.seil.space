@@ -1,0 +1,206 @@
+<%#
+  Obchod → Katalog: produkty jednoho e-shopu (src/routes/obchod-katalog.js).
+  Přepínač e-shopů s katalogem, záložky Všechny / Zveřejněné / Koncepty /
+  Problémy, hledání podle názvu a SKU, modál nového produktu. E-shop bez
+  katalogu založí správce formulářem dole.
+%>
+<%
+  const CESTA = '/obchod/katalog';
+  const TON = { zverejneno: 'ok', skryto: 'varovani', koncept: 'neutral' };
+  const kc = n => (n === null || n === undefined) ? '–' : Number(n).toLocaleString('cs-CZ') + ' Kč';
+  const casPraha = x => x ? new Date(x).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–';
+  const odkaz = (zmeny = {}) => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries({ eshop: shop ? shop.slug : '', q, tab: tab === 'vse' ? '' : tab, ...zmeny })) if (v) p.set(k, v);
+    const s = p.toString();
+    return CESTA + (s ? '?' + s : '');
+  };
+  const tvar = (n, t) => n === 1 ? t[0] : n >= 2 && n <= 4 ? t[1] : t[2];
+  const zalozkySPocty = zalozky.map(([klic, popisek]) => ({ klic, popisek, pocet: pocty[klic] }));
+%>
+
+<div class="page-header">
+  <div class="page-header-left">
+    <h1>Katalog</h1>
+    <% if (shop) { %>
+    <p>
+      <%= shop.name %> ·
+      <% if (shop.prodej_zastaven) { %><span class="badge badge-chyba">Prodej zastaven</span>
+      <% } else if (shop.aktivni) { %><span class="badge badge-ok">Katalog zapnutý</span>
+      <% } else { %><span class="badge badge-neutral">Katalog vypnutý, web ho nevidí</span><% } %>
+      · <%= pocty.vse %> <%= tvar(pocty.vse, ['produkt', 'produkty', 'produktů']) %>
+    </p>
+    <% } else { %>
+    <p>Zatím žádný e-shop nemá katalog v One SEILu.</p>
+    <% } %>
+  </div>
+  <% if (shop) { %>
+  <div class="page-header-akce">
+    <a href="<%= CESTA %>/kolekce?eshop=<%= encodeURIComponent(shop.slug) %>" class="btn btn-outline">Kolekce</a>
+    <button type="button" class="btn btn-primary" data-modal-open="modalNovyProdukt">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      Nový produkt
+    </button>
+  </div>
+  <% } %>
+</div>
+
+<% if (ulozeno) { %>
+<div class="hlaska hlaska-ok" role="status" data-hlaska>✓ <%= ulozeno %></div>
+<% } %>
+<% if (error) { %>
+<div class="hlaska hlaska-chyba" role="alert" data-hlaska>⚠ <%= error %></div>
+<% } %>
+
+<%- include('../../includes/eshop-prepinac', { eshopy, shop, basePath: CESTA, qs: '', vychoziEshop: null }) %>
+
+<% if (shop) { %>
+<%- include('../../includes/zalozky', { nazev: 'Produkty podle stavu', zalozky: zalozkySPocty, tab, adresa: k => odkaz({ tab: k === 'vse' ? '' : k }) }) %>
+
+<% if (tab === 'problemy') { %>
+<div class="card obchod-karta">
+  <div class="card-body">
+    <% if (!problemy.length) { %>
+    <div class="prazdno"><strong>Žádné problémy</strong>Sem One SEIL zapíše objednávku, která do e-shopu s katalogem přišla mimo pokladnu, nebo jejíž částka nesouhlasí s pokladnou.</div>
+    <% } %>
+    <ul class="obchod-problemy">
+      <% problemy.forEach(function (pr) { %>
+      <li data-problem="<%= pr.druh %>">
+        <div class="obchod-problem-text"><%= pr.text %></div>
+        <div class="obchod-problem-meta sekundarni mono"><%= casPraha(pr.vznikl_at) %></div>
+        <div class="obchod-problem-akce">
+          <% if (pr.order_id && user.can('ucetnictvi.objednavky')) { %>
+          <a href="/ucetnictvi/objednavky/<%= encodeURIComponent(pr.order_id) %>" class="btn btn-outline btn-sm">Otevřít objednávku</a>
+          <% } %>
+          <form method="post" action="<%= CESTA %>/problemy/<%= pr.id %>/vyresit"
+                data-potvrdit="Označit problém jako vyřešený? Udělejte to, až objednávku ověříte." onsubmit="return confirm(this.dataset.potvrdit)">
+            <input type="hidden" name="eshop" value="<%= shop.slug %>">
+            <button type="submit" class="btn btn-ghost btn-sm">Vyřešeno</button>
+          </form>
+        </div>
+      </li>
+      <% }) %>
+    </ul>
+  </div>
+</div>
+<% } else { %>
+<form method="get" action="<%= CESTA %>" class="filtr-lista">
+  <input type="hidden" name="eshop" value="<%= shop.slug %>">
+  <% if (tab !== 'vse') { %><input type="hidden" name="tab" value="<%= tab %>"><% } %>
+  <input type="text" name="q" value="<%= q %>" placeholder="Hledat název nebo SKU…" class="form-control" aria-label="Hledat název nebo SKU produktu">
+  <button type="submit" class="btn btn-outline">Hledat</button>
+  <% if (q) { %><a href="<%= odkaz({ q: '' }) %>" class="btn btn-ghost">Zrušit filtr</a><% } %>
+</form>
+
+<div class="table-wrapper">
+  <table class="data-table" style="min-width:0;">
+    <thead>
+      <tr>
+        <th>Produkt</th>
+        <th class="hide-mobile">SKU</th>
+        <th class="hide-mobile">Kolekce</th>
+        <th class="num">Cena</th>
+        <th class="hide-mobile num">Fotky</th>
+        <th class="mobil">Stav</th>
+      </tr>
+    </thead>
+    <tbody>
+      <% if (!produkty.length) { %>
+      <tr><td colspan="6">
+        <div class="prazdno">
+          <% if (q) { %>
+          <strong>Hledání neodpovídá žádný produkt</strong>
+          <a href="<%= odkaz({ q: '' }) %>" class="btn btn-outline btn-sm">Zrušit filtr</a>
+          <% } else if (pocty.vse === 0) { %>
+          <strong>Katalog je prázdný</strong>
+          Nejdřív si v Kolekcích založte kolekce (např. Nature, Creative, Iconic), pak přidejte produkty tlačítkem Nový produkt.
+          <% } else { %>
+          <strong>Na téhle záložce nic není</strong>
+          <% } %>
+        </div>
+      </td></tr>
+      <% } %>
+      <% produkty.forEach(function (p, i) { const s = stavProduktu(p); %>
+      <tr data-href="<%= CESTA %>/<%= p.id %>" style="--i:<%= i %>;">
+        <td>
+          <a href="<%= CESTA %>/<%= p.id %>" class="radek-odkaz"><%= p.nazev %></a>
+          <% if (p.zverejneno && p.kolekce_id && !p.kolekce_zverejnena) { %>
+          <div class="pole-varovani obchod-pozn">Kolekce je skrytá, na webu produkt není.</div>
+          <% } %>
+        </td>
+        <td class="mono sekundarni hide-mobile"><%= p.sku %></td>
+        <td class="sekundarni hide-mobile"><%= p.kolekce || '–' %></td>
+        <td class="num mono"><%= kc(p.cena) %></td>
+        <td class="num mono sekundarni hide-mobile"><%= p.fotek %></td>
+        <td class="mobil"><span class="badge badge-<%= TON[s] %>"><%= POPISY_STAVU_PRODUKTU[s] %></span></td>
+      </tr>
+      <% }) %>
+    </tbody>
+  </table>
+</div>
+<% } %>
+
+<!-- Modál: nový produkt. SKU a adresa se navrhnou z názvu, ostatní se
+     doplní na kartě, která se po založení otevře v úpravách. -->
+<div class="modal-backdrop" id="modalNovyProdukt">
+  <div class="modal">
+    <div class="modal-header">
+      <h2 class="modal-title">Nový produkt</h2>
+      <button type="button" class="modal-close" data-modal-close="modalNovyProdukt" aria-label="Zavřít">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <form method="post" action="<%= CESTA %>/vytvorit" autocomplete="off">
+      <input type="hidden" name="eshop" value="<%= shop.id %>">
+      <div class="modal-body">
+        <div class="form-grid">
+          <div class="form-group col-span-2">
+            <label class="form-label required" for="npNazev">Název</label>
+            <input type="text" name="nazev" id="npNazev" class="form-control" maxlength="120" required pattern=".*\S.*" placeholder="např. Sada Aka">
+            <small class="form-hint">Kód produktu (SKU) a adresu na webu navrhneme z názvu. Do prvního zveřejnění je můžete změnit.</small>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="npKolekce">Kolekce</label>
+            <select name="kolekce" id="npKolekce" class="form-select">
+              <option value="">Bez kolekce</option>
+              <% kolekce.forEach(function (k) { %>
+              <option value="<%= k.id %>"><%= k.nazev %><%= k.zverejneno ? '' : ' (skrytá)' %></option>
+              <% }) %>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="npCena">Cena s DPH (Kč)</label>
+            <input type="text" inputmode="numeric" name="cena" id="npCena" class="form-control" maxlength="14" placeholder="např. 12 990">
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline" data-modal-close="modalNovyProdukt">Zrušit</button>
+        <button type="submit" class="btn btn-primary">Založit</button>
+      </div>
+    </form>
+  </div>
+</div>
+<% } %>
+
+<% if (kZalozeni.length) { %>
+<div class="card obchod-karta" id="zalozit-katalog">
+  <div class="card-header"><h2 class="obchod-nadpis">Založit katalog pro e-shop</h2></div>
+  <div class="card-body">
+    <p class="sekundarni obchod-text">
+      Katalog vznikne vypnutý: můžete ho naplnit a web ho uvidí až po zapnutí v Obchod → Nastavení.
+      E-shopu, který má katalog jinde, se tím nic nezmění, dokud katalog v One SEILu nezapnete.
+    </p>
+    <form method="post" action="<%= CESTA %>/zalozit" class="filtr-lista"
+          data-potvrdit="Založit katalog v One SEILu pro vybraný e-shop?" onsubmit="return confirm(this.dataset.potvrdit)">
+      <select name="eshop" class="form-select" aria-label="E-shop" required>
+        <option value="">Vyberte e-shop…</option>
+        <% kZalozeni.forEach(function (e) { %>
+        <option value="<%= e.id %>"><%= e.name %><%= e.active ? '' : ' (neaktivní)' %></option>
+        <% }) %>
+      </select>
+      <button type="submit" class="btn btn-outline">Založit katalog</button>
+    </form>
+  </div>
+</div>
+<% } %>
