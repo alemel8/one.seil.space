@@ -2004,15 +2004,17 @@ hlášky se do adresy dávají jen jako kód.
 
 | Route | Popis |
 |---|---|
-| `GET /obchod/sklad` | Záložky Stav (karty: na skladě, rezervováno, chybí, k prodeji, poslední nákupní cena, vazby na e-shopy), Rezervace (otevřené řádky po objednávkách s tlačítkem Odesláno), Problémy (problémy skladu s návodem a Vyřešeno), Pohyby, Doklady. Patička ukazuje stav dorovnání (`obchod_dorovnani_beh`): stojí přes 5 minut = červeně |
+| `GET /obchod/sklad` | Záložky Stav (karty: na skladě, rezervováno, chybí, k prodeji, poslední nákupní cena, vazby na e-shopy; hledání `?q=` v kódu, názvu, kódu dodavatele a SKU vazeb, `?eshop=`, `?zasoba=1` jen se zásobou nebo rezervací, stránkování po 100 přes `src/strankovani.js`), Rezervace (otevřené řádky po objednávkách s tlačítkem Odesláno), Problémy (problémy skladu s návodem a Vyřešeno), Pohyby, Doklady. Patička ukazuje stav dorovnání (`obchod_dorovnani_beh`): stojí přes 5 minut = červeně |
+| `GET /obchod/sklad/karty/hledat` | Návrhy karet k psaní do pole Karta (`?q=`, JSON `{ karty: [{ kod, nazev, kodDodavatele }] }`, nejvýš 20 aktivních, přesný kód nebo kód dodavatele první; `S.hledejKarty`). Plní `<datalist>` přes `public/js/sklad-karty.js` |
 | `GET`/`POST /obchod/sklad/karty/:id` | Karta: stav, otevřené rezervace, vazby, pohyby; úprava názvu, kódu dodavatele, poznámky a „aktivní“ (neaktivní se nenabízí v příjmu a opravě) |
 | `POST /obchod/sklad/karty/:id/vazby` | Vazba SKU e-shopu na kartu × kusů karty v jednom kusu SKU (`pridejVazbu`: bez pomocných řádků, vyřeší otevřený `neznamy-sku`, e-shopu bez řádku `shop_sklad` založí Vypnuto) |
 | `POST /obchod/sklad/karty/:id/vazby/odebrat` | Zruší vazbu; pohyby ani rezervace se nemění |
 | `GET`/`POST /obchod/sklad/karty/nova` | Nová karta bez katalogu: název, kód dodavatele, kód karty (jinak z kódu dodavatele, SKU nebo názvu), nepovinně e-shop + SKU + počet |
 | `GET`/`POST /obchod/sklad/z-prodeje` | Karty z prodaného zboží (start Evidence): SKU z objednávek e-shopu bez vazby (bez pomocných řádků, nejvýš 500), návrh karty s kódem ze SKU, názvem z poslední objednávky a kódem dodavatele z položky; existuje-li karta s tím kódem, SKU se k ní připojí. Server bere data z databáze, z formuláře jen vybraná SKU |
-| `GET`/`POST /obchod/sklad/prijem` | Příjemka: řádky karta / počet / cena za kus bez DPH (8 řádků, nejvýš 50), vedlejší náklady, dodavatel, číslo přijaté nabídky z Účetnictví (`nakupni_doklady`, druh `prijata_nabidka`), poznámka. `?karta=` předvybere kartu. `?faktura=<id>` příjemka k přijaté faktuře: hlavička faktury, dřívější příjemky k ní, dodavatel a poznámka předvyplněné; po zaúčtování detail dokladu se srovnáním součtu všech příjemek faktury se základem bez DPH (rozdíl pod 1 Kč = sedí). Karta v nabídce ukazuje i kód dodavatele |
-| `GET`/`POST /obchod/sklad/inventura` | Náhled všech aktivních karet a karet s pohyby (`?eshop=` jen karty s vazbou na e-shop): na skladě, pole Napočítáno, otevřené rezervace k zaškrtnutí „už fyzicky odešlo“. Každá karta nese značku stavu; když se mezitím změnila, ukáže se nový náhled s novým klíčem a nic se nezaúčtuje. Prázdné pole = karta se nepočítala |
-| `GET`/`POST /obchod/sklad/oprava` | Změna o ±n kusů s důvodem (výběr nebo text, povinný) |
+| `GET`/`POST /obchod/sklad/prijem` | Příjemka: řádky karta / počet / cena za kus bez DPH (8 řádků, nejvýš 50), vedlejší náklady, dodavatel, číslo přijaté nabídky z Účetnictví (`nakupni_doklady`, druh `prijata_nabidka`), poznámka. Karta se píše textem (kód karty, nebo kód dodavatele z faktury, když ho má jediná karta; `S.najdiKartu`), návrhy podle psaní; formulář nenese seznam karet (jsou jich tisíce). `?karta=<id>` předvyplní kód karty. `?faktura=<id>` příjemka k přijaté faktuře: hlavička faktury, dřívější příjemky k ní, dodavatel a poznámka předvyplněné; po zaúčtování detail dokladu se srovnáním součtu všech příjemek faktury se základem bez DPH (rozdíl pod 1 Kč = sedí) |
+| `GET`/`POST /obchod/sklad/inventura` | Náhled aktivních karet a karet s pohyby, nejvýš 300 (`?q=`, `?eshop=`, `?zasoba=1` jako v přehledu; víc karet = výzva zúžit výběr): na skladě, pole Napočítáno, otevřené rezervace k zaškrtnutí „už fyzicky odešlo“. Každá karta nese značku stavu; když se mezitím změnila, ukáže se nový náhled s novým klíčem a nic se nezaúčtuje. Prázdné pole = karta se nepočítala |
+| `POST /obchod/sklad/inventura/seznam` | Seznam „kód;počet“ (středník, tabulátor nebo mezera; kód karty nebo kód dodavatele; nejvýš 500 řádků) předvyplní formulář inventury přesně těmi kartami. Opakovaná karta se sečte, nenalezené řádky se vypíšou. Nic nezaúčtuje: to až tlačítko formuláře po kontrole |
+| `GET`/`POST /obchod/sklad/oprava` | Změna o ±n kusů s důvodem (výběr nebo text, povinný); karta textem jako v příjmu |
 | `GET`/`POST /obchod/sklad/vratka` | Bez `?order=` seznam objednávek s odeslaným a nevráceným zbožím (rezervace i výdejky Evidence); s ním počty k vrácení po kartách. Víc, než odešlo, neprojde |
 | `POST /obchod/sklad/objednavky/:oid/odeslano` | Výdej otevřených řádků objednávky hned (nečeká se na Vyřízena) |
 | `POST /obchod/sklad/problemy/:pid/vyresit` | Ruční vyřešení otevřeného problému skladu (`jak_vyreseno = 'rucne'`); problémy katalogu tudy ne |
@@ -2037,8 +2039,34 @@ hlášky se do adresy dávají jen jako kód.
   s datem „faktury od“ = den inventury → Inventura (`?eshop=`) → Naskladnit
   z faktur dodavatele od toho dne.
 
+**Převod karet z Airtable** (`src/sklad-import-airtable.js`,
+`scripts/import-skladove-karty-airtable.js`; rozhodnutí majitele 10. 12. 2026,
+Airtable se na konci roku vypíná):
+
+- Karta je fyzické zboží. Dílna: karta na variantu (SKU, kód dodavatele
+  varianty, název „produkt – varianta“). Toneráček: karta na položku
+  dodavatele (ID Dodavatele = kód TOP, náhradně z odkazu na tabulku
+  Dodavatelé); víc SKU se stejným kódem = jedna karta a víc vazeb, kód karty
+  dá viditelné a nejstarší SKU. Multipack (MC/MT) = vazby na karty náplní.
+  Kupony, ukázková data a zdvojená SKU se vynechají. Balíčky Dílny jen na
+  vyžádání (`--balicky`) a jen s pevnými položkami.
+- Kód karty = SKU, takže katalog One SEIL při „Vést skladem“ kartu převezme
+  a pozdější převod katalogů nic nezdvojí.
+- Zápis je idempotentní: existující karta se převezme (vazbou SKU nebo
+  kódem), dostane jen chybějící kód dodavatele; SKU svázané jinak, karta
+  jiného e-shopu nebo víc kandidátů je konflikt a nezapíše se. Nové vazby
+  vyřeší otevřené `neznamy-sku`. Zápis zamkne `sklad_polozky` a
+  `sklad_vazby` (SHARE ROW EXCLUSIVE, čtení běží dál).
+- Stav zásoby se nepřevádí. Dílna: `--inventura-soubor` zapíše „kód;počet“
+  z pole Skladem pro Inventura → Načíst počty ze seznamu. Toneráček: Stav
+  skladu v Airtable je sklad dodavatele.
+- Skript nenačítá `.env`; bez `--zapsat` jen vypíše plán a porovnání (transakce
+  jen pro čtení), zápis chce `--cil=<název databáze>`. Token Airtable jen pro
+  čtení z `--token-soubor`.
+
 Žádná routa skladu není pod `/api`; cesty jsou zapsané doslova kvůli strážci
-a testu katalogu přístupů. Testy: `test/obchod-sklad.test.js`.
+a testu katalogu přístupů. Testy: `test/obchod-sklad.test.js`,
+`test/sklad-import-airtable.test.js`.
 
 ## Obchod → Nastavení (`src/routes/obchod-nastaveni.js`)
 

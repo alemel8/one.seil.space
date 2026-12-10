@@ -130,8 +130,10 @@ describe('Obchod → Sklad proti serveru', { skip: PRESKOCIT }, () => {
       assert.equal((await u.K.req.get(cesta)).status, 403, cesta);
     }
     const pred = await stav(f.karta.id);
-    assert.equal((await u.B.req.post(`${C}/prijem`, { karta_0: String(f.karta.id), pocet_0: '5' })).status, 403);
-    assert.equal((await u.B.req.post(`${C}/oprava`, { karta: String(f.karta.id), mnozstvi: '5', duvod: 'Nalezeno' })).status, 403);
+    assert.equal((await u.B.req.post(`${C}/prijem`, { karta_0: f.karta.kod, pocet_0: '5' })).status, 403);
+    assert.equal((await u.B.req.post(`${C}/oprava`, { karta: f.karta.kod, mnozstvi: '5', duvod: 'Nalezeno' })).status, 403);
+    assert.equal((await u.B.req.post(`${C}/inventura/seznam`, { seznam: `${f.karta.kod};5` })).status, 403);
+    assert.equal((await u.B.req.get(`${C}/karty/hledat?q=${f.karta.kod}`)).status, 403);
     assert.deepEqual(await stav(f.karta.id), pred, 'bez práva se nic nezapsalo');
     assert.equal((await u.A.req.get(`${C}/karty/999999999`)).status, 404);
     assert.equal((await u.A.req.get(`${C}/karty/abc`)).status, 404);
@@ -145,9 +147,25 @@ describe('Obchod → Sklad proti serveru', { skip: PRESKOCIT }, () => {
       const html = await res.text();
       assert.match(html, /data-dorovnani/, tab);
     }
-    const html = await (await u.A.req.get(C)).text();
-    assert.ok(html.includes(`Sada Aka ${r}`), 'karta je v přehledu');
-    assert.ok(html.includes(f.sku), 'u karty je vazba na SKU e-shopu');
+    // Karet jsou tisíce: přehled hledá a stránkuje (kód, název, kód dodavatele, SKU vazby).
+    for (const q of [`Sada Aka ${r}`, f.karta.kod.toLowerCase(), f.sku]) {
+      const html = await (await u.A.req.get(`${C}?q=${encodeURIComponent(q)}`)).text();
+      assert.ok(html.includes(`Sada Aka ${r}`), `karta je v přehledu (${q})`);
+      assert.ok(html.includes(f.sku), 'u karty je vazba na SKU e-shopu');
+      assert.match(html, /data-filtr-karet/);
+    }
+    const jinde = await (await u.A.req.get(`${C}?q=${encodeURIComponent(`Sada Aka ${r}`)}&eshop=999999999`)).text();
+    assert.ok(!jinde.includes(`data-karta="${f.karta.id}"`) && jinde.includes('Žádná karta neodpovídá filtru'), 'filtr e-shopu');
+    const sZasobou = await (await u.A.req.get(`${C}?q=${encodeURIComponent(`Sada Aka ${r}`)}&zasoba=1`)).text();
+    assert.ok(!sZasobou.includes(`data-karta="${f.karta.id}"`), 'bez zásoby a rezervací se s filtrem „jen se zásobou“ neukáže');
+    const procento = await (await u.A.req.get(`${C}?q=${encodeURIComponent('%')}`)).text();
+    assert.equal((await u.A.req.get(`${C}?q=${encodeURIComponent('%')}`)).status, 200);
+    assert.ok(!procento.includes(`data-karta="${f.karta.id}"`), '% se hledá doslova');
+
+    // Návrhy k psaní do pole Karta.
+    const navrhy = await (await u.A.req.get(`${C}/karty/hledat?q=${encodeURIComponent(`Aka ${r}`)}`)).json();
+    assert.deepEqual(navrhy.karty.map((k) => k.kod), [f.karta.kod]);
+    assert.deepEqual((await (await u.A.req.get(`${C}/karty/hledat?q=`)).json()).karty, []);
   });
 
   test('příjem: zaúčtování, druhé odeslání nic nepřidá, chyby vrátí vyplněný formulář', async () => {
@@ -156,9 +174,10 @@ describe('Obchod → Sklad proti serveru', { skip: PRESKOCIT }, () => {
     const html = await formular.text();
     const klic = klicZ(html);
     assert.ok(klic, 'formulář nese klíč');
-    assert.match(html, new RegExp(`<option value="${f.karta.id}" selected`), 'karta z adresy je předvybraná');
+    assert.ok(html.includes(`name="karta_0" value="${f.karta.kod}"`), 'karta z adresy je předvyplněná kódem');
+    assert.ok(!html.includes('<option value="'.concat(f.karta.id)), 'formulář nenese seznam karet');
 
-    const telo = { klic, karta_0: String(f.karta.id), pocet_0: '5', cena_0: '1 000', vedlejsi: '50', dodavatel: 'Kovárna' };
+    const telo = { klic, karta_0: f.karta.kod.toLowerCase(), pocet_0: '5', cena_0: '1 000', vedlejsi: '50', dodavatel: 'Kovárna' };
     const res = await u.A.req.post(`${C}/prijem`, telo);
     assert.equal(res.status, 302);
     assert.match(misto(res), /^\/obchod\/sklad\?saved=prijem&doklad=PR\d{2}-\d{4,}$/);
@@ -178,12 +197,18 @@ describe('Obchod → Sklad proti serveru', { skip: PRESKOCIT }, () => {
     const chybaHtml = await spatnaCena.text();
     assert.match(chybaHtml, /Cena za kus musí být číslo/);
     assert.ok(chybaHtml.includes('value="Zůstane"'), 'vyplněné hodnoty zůstaly');
-    const bezCen = await u.A.req.post(`${C}/prijem`, { klic: crypto.randomUUID(), karta_0: String(f.karta.id), pocet_0: '1', vedlejsi: '20' });
+    const bezCen = await u.A.req.post(`${C}/prijem`, { klic: crypto.randomUUID(), karta_0: f.karta.kod, pocet_0: '1', vedlejsi: '20' });
     assert.match(await bezCen.text(), /Vedlejší náklady jde rozpočítat jen na řádky s cenou/);
     const prazdny = await u.A.req.post(`${C}/prijem`, { klic: crypto.randomUUID() });
     assert.match(await prazdny.text(), /Vyplňte aspoň jeden řádek/);
-    const nula = await u.A.req.post(`${C}/prijem`, { klic: crypto.randomUUID(), karta_0: String(f.karta.id), pocet_0: '0' });
+    const nula = await u.A.req.post(`${C}/prijem`, { klic: crypto.randomUUID(), karta_0: f.karta.kod, pocet_0: '0' });
     assert.match(await nula.text(), /Počet musí být celé číslo/);
+    const neznama = await u.A.req.post(`${C}/prijem`, { klic: crypto.randomUUID(), karta_0: `NENI-${R}`, pocet_0: '1', dodavatel: 'Zůstane' });
+    const neznamaHtml = await neznama.text();
+    assert.ok(neznamaHtml.includes(`Karta „NENI-${R}“ neexistuje`), 'neznámý kód karty');
+    assert.ok(neznamaHtml.includes(`value="NENI-${R}"`), 'napsaný kód zůstal v poli');
+    const podleId = await u.A.req.post(`${C}/prijem`, { klic: crypto.randomUUID(), karta_0: String(f.karta.id), pocet_0: '1' });
+    assert.match(await podleId.text(), /neexistuje/, 'číslo karty (ID) se jako kód nebere');
     assert.equal((await stav(f.karta.id)).naSklade, 5, 'chybné formuláře nic nezapsaly');
 
     const doklad = await u.A.req.get(`${C}/doklady/${(await sql`SELECT id FROM sklad_doklady WHERE cislo = ${cislo}`)[0].id}`);
@@ -204,12 +229,12 @@ describe('Obchod → Sklad proti serveru', { skip: PRESKOCIT }, () => {
 
   test('oprava: bez důvodu neprojde, s důvodem zaúčtuje', async () => {
     const klic = klicZ(await (await u.A.req.get(`${C}/oprava?karta=${f.karta.id}`)).text());
-    const bez = await u.A.req.post(`${C}/oprava`, { klic, karta: String(f.karta.id), mnozstvi: '-1', duvod: '', poznamka: '' });
+    const bez = await u.A.req.post(`${C}/oprava`, { klic, karta: f.karta.kod, mnozstvi: '-1', duvod: '', poznamka: '' });
     assert.equal(bez.status, 200);
     assert.match(await bez.text(), /Napište důvod opravy/);
-    assert.match(await (await u.A.req.post(`${C}/oprava`, { klic, karta: String(f.karta.id), mnozstvi: '0', duvod: 'Poškozeno' })).text(),
+    assert.match(await (await u.A.req.post(`${C}/oprava`, { klic, karta: f.karta.kod, mnozstvi: '0', duvod: 'Poškozeno' })).text(),
       /Počet musí být celé číslo/);
-    const res = await u.A.req.post(`${C}/oprava`, { klic, karta: String(f.karta.id), mnozstvi: '-1', duvod: 'Poškozeno', poznamka: 'ulomená špička' });
+    const res = await u.A.req.post(`${C}/oprava`, { klic, karta: f.karta.kod, mnozstvi: '-1', duvod: 'Poškozeno', poznamka: 'ulomená špička' });
     assert.match(misto(res), /^\/obchod\/sklad\?saved=oprava&doklad=OP/);
     assert.equal((await stav(f.karta.id)).naSklade, 4);
     const [h] = await sql`SELECT poznamka FROM sklad_pohyby WHERE sklad_polozka_id = ${f.karta.id} AND druh = 'oprava'`;
@@ -218,7 +243,7 @@ describe('Obchod → Sklad proti serveru', { skip: PRESKOCIT }, () => {
 
   test('inventura: zastaralá značka ukáže nový náhled, čerstvá zaúčtuje', async () => {
     const k = f.karta.id;
-    const html = await (await u.A.req.get(`${C}/inventura`)).text();
+    const html = await (await u.A.req.get(`${C}/inventura?q=${encodeURIComponent(f.karta.kod)}`)).text();
     const klic = klicZ(html);
     const znacka = znackaZ(html, k);
     assert.ok(klic && znacka, 'formulář nese klíč a značku karty');
@@ -243,6 +268,47 @@ describe('Obchod → Sklad proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal((await stav(k)).aktivni, 1, 'rezervace objednávky zůstala');
     const [d] = await sql`SELECT id FROM sklad_doklady WHERE cislo = ${dokladZ(res)}`;
     assert.match(await (await u.A.req.get(`${C}/doklady/${d.id}`)).text(), /Napočítáno|napočítáno/);
+  });
+
+  test('karta podle kódu dodavatele a inventura ze seznamu „kód;počet“', async () => {
+    const a = await karta('Seznam A');
+    const b = await karta('Seznam B');
+    const c = await karta('Seznam C');
+    await sql`UPDATE sklad_polozky SET kod_dodavatele = ${`dod-${r}-y`} WHERE id = ${a.id}`;
+    await sql`UPDATE sklad_polozky SET kod_dodavatele = ${`DOD-${R}-X`} WHERE id = ANY(${[b.id, c.id]})`;
+    assert.equal((await S.najdiKartu(sql, `DOD-${R}-Y`)).id, a.id, 'kód dodavatele bez ohledu na velikost písmen');
+    const d = await karta('Seznam D');
+    await sql`UPDATE sklad_polozky SET kod_dodavatele = ${`DİVA${R}`} WHERE id = ${d.id}`;
+    assert.equal((await S.najdiKartu(sql, `diva${r}`)).id, d.id, 'i bez diakritiky (DİVA s tureckým İ z feedu Vlna-Hep)');
+    assert.equal((await S.najdiKartu(sql, `${a.kod.toLowerCase()} · Seznam A`)).id, a.id, 'popisek návrhu za „ · “ nevadí');
+    await assert.rejects(S.najdiKartu(sql, `dod-${r}-x`), (e) => e.kod === 'karta-vice');
+    await assert.rejects(S.najdiKartu(sql, `NIC-${R}`), (e) => e.kod === 'karta' && e.detail.text === `NIC-${R}`);
+    assert.equal(await S.najdiKartu(sql, '  '), null);
+    const vice = await u.A.req.post(`${C}/oprava`, { klic: crypto.randomUUID(), karta: `DOD-${R}-X`, mnozstvi: '1', duvod: 'Nalezeno' });
+    assert.ok((await vice.text()).includes(`Kód dodavatele „DOD-${R}-X“ má víc karet`));
+
+    const seznam = [`${a.kod};3`, `${b.kod.toLowerCase()}\t2`, `${b.kod} 1`, `DOD-${R}-X;4`, `NIC-${R};1`, 'bez počtu', ''].join('\n');
+    const res = await u.A.req.post(`${C}/inventura/seznam`, { seznam });
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.match(html, /data-inventura-vybrane/);
+    assert.ok(html.includes(`name="napocitano_${a.id}" value="3"`));
+    assert.ok(html.includes(`name="napocitano_${b.id}" value="3"`), 'dva řádky téže karty se sečetly');
+    assert.ok(!html.includes(`name="napocitano_${c.id}"`), 'nejednoznačný kód dodavatele nic nevybral');
+    assert.match(html, /data-upozorneni-seznamu/);
+    for (const t of [`NIC-${R}`, 'kód dodavatele má víc karet', 'chybí počet kusů', 'počty se sečetly']) assert.ok(html.includes(t), t);
+    assert.equal((await stav(a.id)).naSklade, 0, 'seznam jen předvyplnil, nic nezaúčtoval');
+
+    const telo = [['klic', klicZ(html)], ...[a.id, b.id].flatMap((id) => [['karty', String(id)], [`znacka_${id}`, znackaZ(html, id)], [`napocitano_${id}`, '3']])];
+    assert.match(misto(await u.A.req.post(`${C}/inventura`, telo)), /saved=inventura/);
+    assert.deepEqual([(await stav(a.id)).naSklade, (await stav(b.id)).naSklade, (await stav(c.id)).naSklade], [3, 3, 0]);
+
+    assert.match(await (await u.A.req.post(`${C}/inventura/seznam`, { seznam: ' ' })).text(), /Seznam pro inventuru/);
+    const dlouhy = Array.from({ length: 501 }, (_, i) => `X${i};1`).join('\n');
+    assert.match(await (await u.A.req.post(`${C}/inventura/seznam`, { seznam: dlouhy })).text(), /nejvýš 500 řádků/);
+    // Filtr inventury: jen se zásobou (karta C nemá pohyb ani rezervaci).
+    const filtr = await (await u.A.req.get(`${C}/inventura?q=${encodeURIComponent(`Seznam`)}+${r}&zasoba=1`)).text();
+    assert.ok(filtr.includes(`name="napocitano_${a.id}"`) && !filtr.includes(`name="napocitano_${c.id}"`));
   });
 
   test('rezervace: Odesláno vydá kus, nesledovaná objednávka hlásí chybu', async () => {
@@ -435,9 +501,11 @@ describe('Obchod → Sklad proti serveru', { skip: PRESKOCIT }, () => {
       html = await (await u.A.req.get(`${C}/prijem?faktura=${P}`)).text();
       assert.ok(html.includes(`data-faktura-prijmu="${P}"`) && html.includes(`name="faktura" value="${P}"`));
       assert.ok(html.includes('value="VLNA - HEP s.r.o."'), 'dodavatel z faktury');
-      assert.ok(html.includes(`EVW-${R}-A · A100`), 'karta v příjmu ukazuje kód dodavatele');
+      assert.ok(html.includes('list="karty-navrhy"'), 'karta se v příjmu píše s návrhy');
+      const navrhy = await (await u.A.req.get(`${C}/karty/hledat?q=${encodeURIComponent(`EVW-${R}-A`)}`)).json();
+      assert.deepEqual(navrhy.karty.map((k) => [k.kod, k.kodDodavatele]), [[`EVW-${R}-A`, 'A100']], 'návrh ukazuje kód dodavatele');
       assert.match(await (await u.A.req.get(`${C}/prijem?faktura=NENI-${r}`)).text(), /Přijatá faktura nenalezena/);
-      const pr = await u.A.req.post(`${C}/prijem`, { klic: klicZ(html), faktura: P, karta_0: String(ka), pocet_0: '10', cena_0: '40' });
+      const pr = await u.A.req.post(`${C}/prijem`, { klic: klicZ(html), faktura: P, karta_0: `EVW-${R}-A`, pocet_0: '10', cena_0: '40' });
       assert.match(misto(pr), /^\/obchod\/sklad\/doklady\/\d+\?saved=prijem$/);
       let detail = await (await u.A.req.get(misto(pr))).text();
       assert.match(detail, /data-srovnani-faktury="nesedi"/);
@@ -445,7 +513,7 @@ describe('Obchod → Sklad proti serveru', { skip: PRESKOCIT }, () => {
       assert.ok(detail.includes(`/ucetnictvi/prijate-faktury/${P}`));
       const html2 = await (await u.A.req.get(`${C}/prijem?faktura=${P}`)).text();
       assert.match(html2, /Už naskladněno/);
-      const pr2 = await u.A.req.post(`${C}/prijem`, { klic: klicZ(html2), faktura: P, karta_0: String(kb), pocet_0: '2', cena_0: '50' });
+      const pr2 = await u.A.req.post(`${C}/prijem`, { klic: klicZ(html2), faktura: P, karta_0: `EVW-${R}-B`, pocet_0: '2', cena_0: '50' });
       detail = await (await u.A.req.get(misto(pr2))).text();
       assert.match(detail, /data-srovnani-faktury="sedi"/);
       const fa = await (await u.A.req.get(`/ucetnictvi/prijate-faktury/${P}`)).text();

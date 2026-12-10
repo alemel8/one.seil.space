@@ -47,7 +47,8 @@
 // v33: sloučení v30, v31 a v32 (Vydané nabídky, nákupní strana, pletařky)
 // v34: balík pletařce a práce pletařky (formulář schválení, editor řádků), migrace 069
 // v35: Obchod → Katalog (obchod.css, obchod.js); podle verze je zvenku vidět nasazení migrací 070 a 071
-const CACHE_NAME = 'one-seil-v35';
+// v36: Sklad pro tisíce karet – hledání a stránkování, návrhy karet (obchod.css, sklad-karty.js)
+const CACHE_NAME = 'one-seil-v36';
 
 // Při instalaci – předcache jen statické assets
 self.addEventListener('install', event => {

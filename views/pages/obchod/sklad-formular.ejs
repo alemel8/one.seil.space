@@ -14,7 +14,7 @@
   const datum = x => x ? new Date(x).toLocaleDateString('cs-CZ', { timeZone: 'Europe/Prague' }) : '–';
   const POPIS = {
     prijem: faktura
-      ? 'Řádky přepište z faktury. Kartu najdete i podle kódu dodavatele. Součet příjemek se porovná se základem faktury bez DPH.'
+      ? 'Řádky přepište z faktury: do pole Karta stačí napsat kód dodavatele z faktury. Součet příjemek se porovná se základem faktury bez DPH.'
       : 'Naskladnění od dodavatele. Cena za kus je bez DPH; vedlejší náklady (doprava, clo) se rozpočítají podle hodnoty řádků.',
     karta: 'Karta je to, co fyzicky počítáte. SKU z e-shopu ji spojí s objednávkami: faktura objednávky pak kusy odepíše výdejkou.',
     'z-prodeje': 'Zboží, které se v e-shopu prodalo a ještě nemá skladovou kartu. Zaškrtnuté dostane kartu (kód ze SKU, název z poslední objednávky, kód dodavatele) a vazbu SKU.',
@@ -23,6 +23,8 @@
     vratka: 'Kusy, které se vrátily od zákazníka (storno po odeslání, odstoupení). Zboží se vrátí na sklad a případně ho dostane čekající objednávka.',
   };
   const cislo = r => r.order_number ? '#' + r.order_number : (r.order_id || '–');
+  // Pole karty: kód karty nebo kód dodavatele, návrhy podle psaní (public/js/sklad-karty.js).
+  const POPIS_POLE_KARTY = 'kód karty, kód dodavatele nebo část názvu';
 %>
 
 <div class="page-header">
@@ -63,10 +65,8 @@
         <% for (let i = 0; i < radku; i++) { %>
         <tr>
           <td>
-            <select name="karta_<%= i %>" class="form-control" aria-label="Karta, řádek <%= i + 1 %>">
-              <option value="">–</option>
-              <% karty.forEach(function (k) { %><option value="<%= k.id %>"<%= vybrano('karta_' + i, k.id) %>><%= k.nazev %> (<%= k.kod %><%= k.kod_dodavatele && k.kod_dodavatele !== k.kod ? ' · ' + k.kod_dodavatele : '' %>)</option><% }) %>
-            </select>
+            <input type="text" name="karta_<%= i %>" value="<%= h('karta_' + i) %>" list="karty-navrhy" data-karta-hledat autocomplete="off" maxlength="100"
+                   class="form-control mono" placeholder="<%= POPIS_POLE_KARTY %>" aria-label="Karta, řádek <%= i + 1 %>">
           </td>
           <td class="num"><input type="text" inputmode="numeric" name="pocet_<%= i %>" value="<%= h('pocet_' + i) %>" class="form-control obchod-cislo" aria-label="Kusů, řádek <%= i + 1 %>"></td>
           <td class="num"><input type="text" inputmode="decimal" name="cena_<%= i %>" value="<%= h('cena_' + i) %>" class="form-control obchod-cislo" placeholder="Kč" aria-label="Cena za kus, řádek <%= i + 1 %>"></td>
@@ -74,7 +74,7 @@
         <% } %>
       </tbody>
     </table>
-    <% if (!karty.length) { %><p class="sekundarni">Zatím žádná aktivní karta. Založte ji v Sklad → Nová karta nebo „Vést skladem“ u produktu v katalogu.</p><% } %>
+    <datalist id="karty-navrhy"></datalist>
     <p class="sekundarni" style="font-size:13px;">Karta chybí? <a href="<%= CESTA %>/karty/nova" target="_blank" rel="noopener">Založit novou kartu</a> (v novém okně), pak stránku načtěte znovu.</p>
     <label class="form-label" for="vedlejsi">Vedlejší náklady za doklad (Kč bez DPH)</label>
     <input type="text" inputmode="decimal" id="vedlejsi" name="vedlejsi" value="<%= h('vedlejsi') %>" class="form-control obchod-cislo">
@@ -89,17 +89,40 @@
 </form>
 
 <% } else if (druh === 'inventura') { %>
-<form method="get" action="<%= CESTA %>/inventura" class="obchod-filtr" data-filtr-inventury>
+<form method="get" action="<%= CESTA %>/inventura" class="obchod-filtr obchod-filtr-karet" data-filtr-inventury role="search">
+  <label class="form-label" for="q-inventury">Hledat kartu</label>
+  <input type="search" id="q-inventury" name="q" value="<%= filtr.q %>" maxlength="200" class="form-control" placeholder="kód, kód dodavatele, název nebo SKU">
   <label class="form-label" for="eshop-filtr">Karty e-shopu</label>
-  <select id="eshop-filtr" name="eshop" class="form-control" onchange="this.form.submit()">
+  <select id="eshop-filtr" name="eshop" class="form-control">
     <option value="">Všechny karty</option>
     <% eshopy.forEach(function (e) { %><option value="<%= e.id %>"<%= eshop === e.id ? ' selected' : '' %>><%= e.name %></option><% }) %>
   </select>
-  <noscript><button type="submit" class="btn btn-outline btn-sm">Zobrazit</button></noscript>
+  <label class="obchod-zaskrtnuti"><input type="checkbox" name="zasoba" value="1"<%= filtr.zasoba ? ' checked' : '' %>> Jen se zásobou nebo rezervací</label>
+  <div><button type="submit" class="btn btn-outline btn-sm">Zobrazit</button></div>
 </form>
+<details class="card obchod-karta" data-seznam-inventury<%= vybrane && !karty.length ? ' open' : '' %>>
+  <summary class="card-body"><strong>Načíst počty ze seznamu</strong> <span class="sekundarni">(tabulka, export, převod z Airtable)</span></summary>
+  <form method="post" action="<%= CESTA %>/inventura/seznam" class="card-body obchod-formular">
+    <label class="form-label" for="seznam">Na každý řádek kód karty (nebo kód dodavatele), středník a napočítané kusy, např. <span class="mono">VH-LOFOTY7817;4</span>. Nejvýš 500 řádků.</label>
+    <textarea id="seznam" name="seznam" rows="6" class="form-control mono"><%= h('seznam') %></textarea>
+    <p class="sekundarni" style="font-size:13px;">Seznam jen předvyplní formulář. Zaúčtuje se až tlačítkem „Zaúčtovat inventuru“ po kontrole.</p>
+    <div><button type="submit" class="btn btn-outline btn-sm">Předvyplnit inventuru</button></div>
+  </form>
+</details>
+<% if (upozorneni.length) { %>
+<div class="hlaska hlaska-varovani" role="status" data-upozorneni-seznamu>
+  <strong>Některé řádky seznamu se nepoužily:</strong>
+  <ul class="obchod-seznam"><% upozorneni.slice(0, 50).forEach(function (u) { %><li><%= u %></li><% }) %></ul>
+  <% if (upozorneni.length > 50) { %><div>a dalších <%= upozorneni.length - 50 %>.</div><% } %>
+</div>
+<% } %>
+<% if (vybrane) { %>
+<p class="sekundarni" data-inventura-vybrane>Formulář obsahuje <%= karty.length %> karet ze seznamu. <a href="<%= CESTA %>/inventura">Zpět na všechny karty</a></p>
+<% } else if (celkem > karty.length) { %>
+<p class="sekundarni" data-inventura-omezeno>Zobrazeno prvních <%= karty.length %> z <%= celkem %> karet. Zužte výběr hledáním nebo e-shopem, nebo načtěte počty ze seznamu.</p>
+<% } %>
 <form method="post" action="<%= CESTA %>/inventura" class="card obchod-karta" data-formular="inventura">
   <input type="hidden" name="klic" value="<%= klic %>">
-  <% if (eshop) { %><input type="hidden" name="eshop" value="<%= eshop %>"><% } %>
   <div class="card-body obchod-formular">
     <table class="data-table" style="min-width:0;">
       <thead><tr><th>Karta</th><th class="num">Na skladě</th><th class="num">Napočítáno</th><th>Už fyzicky odešlo</th></tr></thead>
@@ -138,10 +161,9 @@
   <input type="hidden" name="klic" value="<%= klic %>">
   <div class="card-body obchod-formular">
     <label class="form-label" for="karta">Karta</label>
-    <select id="karta" name="karta" class="form-control" required>
-      <option value="">–</option>
-      <% karty.forEach(function (k) { %><option value="<%= k.id %>"<%= vybrano('karta', k.id) %>><%= k.nazev %> (<%= k.kod %>)</option><% }) %>
-    </select>
+    <input type="text" id="karta" name="karta" value="<%= h('karta') %>" list="karty-navrhy" data-karta-hledat autocomplete="off" maxlength="100"
+           class="form-control mono" placeholder="<%= POPIS_POLE_KARTY %>" required>
+    <datalist id="karty-navrhy"></datalist>
     <label class="form-label" for="mnozstvi">Změna počtu kusů (např. −1 nebo +2)</label>
     <input type="text" inputmode="numeric" id="mnozstvi" name="mnozstvi" value="<%= h('mnozstvi') %>" class="form-control obchod-cislo" required>
     <label class="form-label" for="duvod">Důvod</label>
@@ -249,4 +271,8 @@
   </div>
 </form>
 <% } %>
+<% } %>
+
+<% if (druh === 'prijem' || druh === 'oprava') { %>
+<script src="/static/js/sklad-karty.js" defer></script>
 <% } %>

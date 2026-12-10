@@ -38,7 +38,22 @@
 
 <%- include('../../includes/zalozky', { nazev: 'Sklad', zalozky, tab, adresa: k => CESTA + (k === 'stav' ? '' : '?tab=' + k) }) %>
 
-<% if (tab === 'stav') { %>
+<% if (tab === 'stav') {
+  const filtrovano = Boolean(filtr.q || filtr.eshop || filtr.zasoba);
+%>
+<form method="get" action="<%= CESTA %>" class="obchod-filtr obchod-filtr-karet" data-filtr-karet role="search">
+  <label class="form-label" for="q">Hledat kartu</label>
+  <input type="search" id="q" name="q" value="<%= filtr.q %>" maxlength="200" class="form-control" placeholder="kód, kód dodavatele, název nebo SKU">
+  <label class="form-label" for="eshop-karet">E-shop</label>
+  <select id="eshop-karet" name="eshop" class="form-control">
+    <option value="">Všechny e-shopy</option>
+    <% eshopy.forEach(function (e) { %><option value="<%= e.id %>"<%= filtr.eshop === e.id ? ' selected' : '' %>><%= e.name %></option><% }) %>
+  </select>
+  <label class="obchod-zaskrtnuti"><input type="checkbox" name="zasoba" value="1"<%= filtr.zasoba ? ' checked' : '' %>> Jen se zásobou nebo rezervací</label>
+  <% if (strany.vlastniVelikost) { %><input type="hidden" name="velikost" value="<%= strany.naStranku %>"><% } %>
+  <div><button type="submit" class="btn btn-outline btn-sm">Hledat</button>
+  <% if (filtrovano) { %><a href="<%= CESTA %>" class="btn btn-outline btn-sm">Zrušit filtr</a><% } %></div>
+</form>
 <div class="table-wrapper">
   <table class="data-table" style="min-width:0;" data-stav-skladu>
     <thead>
@@ -53,7 +68,9 @@
       </tr>
     </thead>
     <tbody>
-      <% if (!karty.length) { %>
+      <% if (!karty.length && filtrovano) { %>
+      <tr><td colspan="7"><div class="prazdno"><strong>Žádná karta neodpovídá filtru</strong>Zkuste jiný kód nebo část názvu.</div></td></tr>
+      <% } else if (!karty.length) { %>
       <tr><td colspan="7"><div class="prazdno"><strong>Zatím žádné skladové karty</strong>Založte je tlačítkem „Karty z prodaného zboží“ nebo „Nová karta“, u Osami zaškrtnutím „Vést skladem“ u produktu v katalogu.</div></td></tr>
       <% } %>
       <% karty.forEach(function (k) {
@@ -65,7 +82,7 @@
           <% if (!k.aktivni) { %><span class="badge badge-neutral">Neaktivní</span><% } %>
           <% if (k.vazby) { %><div class="sekundarni" style="font-size:12.5px;"><%= k.vazby %></div><% } %>
         </td>
-        <td class="hide-mobile mono"><%= k.kod %></td>
+        <td class="hide-mobile mono"><%= k.kod %><% if (k.kod_dodavatele && k.kod_dodavatele !== k.kod) { %><div class="sekundarni" style="font-size:12.5px;"><%= k.kod_dodavatele %></div><% } %></td>
         <td class="num<%= k.na_sklade < 0 ? ' obchod-zaporne' : '' %>"><%= k.na_sklade %></td>
         <td class="num"><%= k.aktivni_rez %></td>
         <td class="num<%= k.chybi > 0 ? ' obchod-zaporne' : '' %>"><%= k.chybi %></td>
@@ -76,6 +93,7 @@
     </tbody>
   </table>
 </div>
+<%- include('../../includes/strankovani', { strany }) %>
 
 <% } else if (tab === 'rezervace') {
   const objednavky = [];

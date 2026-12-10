@@ -65,3 +65,13 @@
 .obchod-dorovnani-chyba { background: var(--danger-bg); border-color: var(--danger); color: var(--danger); font-weight: 600; }
 .obchod-dorovnani-neutral { color: var(--text-muted); }
 .obchod-potvrzeni { max-width: 200px; }
+
+/* Sklad: hledání karet (přehled, inventura) */
+.obchod-filtr-karet { display: grid; grid-template-columns: auto minmax(0, 340px); gap: 6px 12px; align-items: center; max-width: 600px; margin-top: 16px; }
+.obchod-filtr-karet .form-label { margin: 0; }
+.obchod-filtr-karet > .obchod-zaskrtnuti, .obchod-filtr-karet > div { grid-column: 1 / -1; }
+.obchod-filtr-karet > div { display: flex; gap: 8px; }
+[data-seznam-inventury] > summary { cursor: pointer; }
+@media (max-width: 768px) {
+  .obchod-filtr-karet { grid-template-columns: minmax(0, 1fr); }
+}

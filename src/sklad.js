@@ -972,3 +972,74 @@ export async function odeberVazbu(tx, { shopId, sku, kartaId }) {
     RETURNING sku`;
   return r.length > 0;
 }
+
+// ── Hledání karet (tisíce karet: formuláře, přehled, inventura) ──
+
+/** Velká písmena s diakritikou → bez ní (translate v SQL; stejné délky). */
+const DIAKRITIKA_Z = 'İÁÄČĎÉĚËÍĹĽŇÓÔÖŔŘŠŤÚŮÜÝŽ';
+const DIAKRITIKA_NA = 'IAACDEEEILLNOOORRSTUUUYZ';
+const bezDiakritiky = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+
+/** Text pro ILIKE: % a _ doslova. */
+const proLike = (s) => `%${s.replace(/[\\%_]/g, (z) => `\\${z}`)}%`;
+
+/** Slova hledání (nejvýš 5, každé 1–60 znaků). */
+export function slovaHledani(q) {
+  return String(q ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 5).map((w) => w.slice(0, 60));
+}
+
+/**
+ * Podmínka WHERE nad `sklad_polozky p`: každé slovo musí být v kódu,
+ * názvu, kódu dodavatele nebo v SKU některé vazby. Bez slov = true.
+ */
+export function podminkaHledani(db, q) {
+  return slovaHledani(q).reduce((acc, w) => {
+    const l = proLike(w);
+    return db`${acc} AND (p.kod ILIKE ${l} OR p.nazev ILIKE ${l} OR p.kod_dodavatele ILIKE ${l}
+      OR EXISTS (SELECT 1 FROM sklad_vazby v WHERE v.sklad_polozka_id = p.id AND v.sku ILIKE ${l}))`;
+  }, db`TRUE`);
+}
+
+/**
+ * Návrhy karet k psaní do pole (nejvýš `limit`): přesný kód nebo kód
+ * dodavatele první, pak začátek kódu, pak podle názvu. Jen aktivní karty.
+ */
+export async function hledejKarty(db, q, { limit = 20 } = {}) {
+  const slova = slovaHledani(q);
+  if (!slova.length) return [];
+  const cely = slova.join(' ').toUpperCase();
+  return db`
+    SELECT p.id, p.kod, p.nazev, p.kod_dodavatele
+      FROM sklad_polozky p
+     WHERE p.aktivni AND ${podminkaHledani(db, q)}
+     ORDER BY (p.kod = ${cely} OR upper(p.kod_dodavatele) = ${cely}) DESC,
+              (p.kod LIKE ${`${cely.replace(/[\\%_]/g, (z) => `\\${z}`)}%`}) DESC,
+              p.nazev, p.id
+     LIMIT ${Math.min(Math.max(1, limit), 50)}`;
+}
+
+/**
+ * Karta z textu formuláře: přesný kód karty, jinak kód dodavatele (jen
+ * když ho má jediná karta). Text za „ · “ se ignoruje (popisek návrhu).
+ * Prázdné = null. Nenalezená `karta`, víc karet s kódem dodavatele
+ * `karta-vice` (detail.text).
+ */
+export async function najdiKartu(db, text) {
+  const t = String(text ?? '').split(' · ')[0].trim();
+  if (!t) return null;
+  if (t.length > 100) throw new ChybaSkladu('karta', { text: t.slice(0, 100) });
+  const kod = t.toUpperCase();
+  const [k] = await db`SELECT id, kod, nazev FROM sklad_polozky WHERE kod = ${kod} OR kod = ${kodKarty(t)}
+                        ORDER BY (kod = ${kod}) DESC LIMIT 1`;
+  if (k) return k;
+  // Kód dodavatele bez ohledu na velikost písmen a diakritiku: feed Vlna-Hep
+  // píše DİVA376 s tureckým İ, faktura a člověk napíšou DIVA376.
+  const podleDodavatele = await db`
+    SELECT id, kod, nazev FROM sklad_polozky
+     WHERE kod_dodavatele <> ''
+       AND translate(upper(kod_dodavatele), ${DIAKRITIKA_Z}, ${DIAKRITIKA_NA}) = ${bezDiakritiky(t)}
+     ORDER BY aktivni DESC, id LIMIT 3`;
+  if (podleDodavatele.length === 1) return podleDodavatele[0];
+  if (podleDodavatele.length > 1) throw new ChybaSkladu('karta-vice', { text: t });
+  throw new ChybaSkladu('karta', { text: t });
+}
