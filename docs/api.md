@@ -915,6 +915,54 @@ Chyby: `400 neplatna-data`, `404 nenalezeno`, `409 mimo-pokladnu`
 (objednávka nevznikla přes pokladnu), `409 objednavka-uzavrena`,
 `409 nedostatek`.
 
+## Sortiment převzatý z Airtable (`/api/eshop/sortiment`, migrace 075)
+
+Katalogy Dílny a Toneráčku ve tvaru, který weby znají ze svého schématu
+(„surové tabulky“, popis v [moduly.md](moduly.md)): záznam `{ id, pole }`
+s ID záznamu z Airtable (`rec…`) a poli podle klíčů schématu, hodnoty jako
+REST API Airtable (vazba = pole ID, příloha = pole objektů `{ url, filename,
+… }`). Prázdná pole se neposílají. Stejný plugin a klíč jako katalog výš;
+Toneráček proto bude potřebovat klíč e-shopu, `TONERACEK_API_KEY` tu neplatí.
+E-shop bez řádku `sortiment_eshopu` nebo s vypnutým `api` dostane
+`404 { "kod": "nepodporovano" }`.
+
+### GET /api/eshop/sortiment[?tabulka=…][&sku=A,B | &id=rec…,rec…]
+
+```json
+{
+  "verze": 12,
+  "vygenerovano": "2026-12-10T21:00:00.000Z",
+  "schema": "dilna",
+  "zdroj": "airtable",
+  "tabulky": {
+    "znacky": [],
+    "varianty": [{ "id": "recAbCdEfGhIjKlMn", "pole": { "sku": "VH-LOFOTY7817", "produkt": ["rec…"], "skladem": 4 } }]
+  }
+}
+```
+
+- Bez filtru všechny tabulky schématu v jeho pořadí, i prázdné (Dílna:
+  `znacky`, `materialy`, `kategorie`, `produkty`, `varianty`, `balicky`,
+  `polozkyBalicku`; Toneráček: `produkty`, `multipacky`, `tiskarny`);
+  s `tabulka=<klíč>` jen ta jedna. Záznamy v pořadí, v jakém je vrací
+  Airtable.
+- `zdroj`: `airtable` do přepnutí (data plní import), pak `one-seil`.
+- **Výsek pro objednávku**: `sku=A,B` (velikost písmen a mezery okolo
+  nerozhodují, záznamy všech tabulek s polem `sku`) nebo `id=rec…,rec…`,
+  ne obojí, nejvýš 100 hodnot; lze spojit s `tabulka`. Nenalezené se
+  vynechají.
+- **Cache**: bez `sku`/`id` `ETag: "s<shop_id>-<verze>"` (s `tabulka`
+  `"s<shop_id>-<verze>-<tabulka>"`) a `Cache-Control: private, no-cache`;
+  se shodným `If-None-Match` `304` bez těla. Výsek `Cache-Control: no-store`
+  bez ETagu. Verze i data jsou z jednoho snímku (REPEATABLE READ).
+- Chyby: `400 { "kod": "neplatna-data", "pole": "tabulka" | "sku" | "id" }`
+  (neznámá tabulka, SKU mimo `A-Z0-9._-` nebo delší než 40 znaků, ID jiného
+  tvaru, prázdný nebo opakovaný parametr, víc než 100 hodnot, `sku` spolu
+  s `id`).
+- Velikost (lokální měření 10. 12. 2026, server odpověď nekomprimuje):
+  Toneráček celý 4,7 MB (gzip 1,1 MB), ~0,1 s; Dílna 1,6 MB (gzip 0,24 MB),
+  ~0,05 s; `304` ~2 ms; výsek 20 SKU ~5 ms.
+
 ---
 
 ## Veřejný formulář poptávky (`/api/formular`)

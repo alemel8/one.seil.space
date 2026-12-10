@@ -2187,6 +2187,46 @@ vznikne problém `dorovnani-selhalo`, po prvním úspěchu se vyřeší. Testy v
 `tikObchodu(sql, log, { jenEshopy, odeslat: false, ted })` přímo
 (`test/obchod-dorovnani.test.js`).
 
+## Obchod: sortiment převzatý z Airtable (`src/sortiment.js`)
+
+Krok 2 vypnutí Airtable (rozhodnutí majitele 10. 12. 2026): katalogy Dílny
+a Toneráčku se stěhují do One SEIL (migrace 075). Oba weby si katalog drží
+ve snímku v paměti a skládají ho ze „surových tabulek“ (záznam `{ id, pole }`,
+pole podle klíčů jejich schématu, hodnoty jako REST API Airtable). One SEIL
+vydává přesně tohle se stejnými ID záznamů (GET `/api/eshop/sortiment`,
+[api.md](api.md)), takže se na webech mění jen zdroj snímku.
+
+- **Schémata v kódu**: `src/sortiment-schema-dilna.js` (vygenerované ze
+  `schema.ts` a `schema.generated.ts` webu Dílny: 7 tabulek, klíče, typy,
+  ID polí v Airtable, vazby, volby) a `src/sortiment-schema-toneracek.js`
+  (ručně podle `PRODUCT_FIELDS`, `MULTIPACK_FIELDS` a `PRINTER_FIELDS` webu
+  Toneráčku: produkty, multipacky, tiskárny). Pole `typ: 'vypocet'` jsou
+  v Airtable vzorce a souhrny (cena ×1,8, cena multipacku, upsell, název
+  tiskárny); do přepnutí se přebírají hotové hodnoty, po něm je bude počítat
+  One SEIL (`vzorec` popisuje pravidlo).
+- **Import** (`src/sortiment-import-airtable.js`,
+  `scripts/import-sortiment-airtable.js --eshop=dilna|toneracek`): do
+  přepnutí zrcadlí Airtable celý: nové založí, změněné přepíše (porovnání
+  kanonického JSON, nezávisí na pořadí klíčů z jsonb), v Airtable smazané
+  smaže. Opakovaný běh beze změn nic nezapíše ani nezvýší verzi. Zápis
+  zamkne řádek `sortiment_eshopu`, rozdíl počítá až po zámku. Pojistky:
+  tabulka, ze které Airtable nevrátil nic, a smazání víc než max(20, 5 %)
+  záznamů tabulky zastaví celý zápis (pustí `--povolit-mazani`); po
+  přepnutí (`zdroj = 'one-seil'`) a s jiným schématem import odmítne.
+  Kontroly (duplicitní SKU bez ohledu na velikost písmen, vazby na chybějící
+  záznamy) zápis nezastaví, jen se vypíšou.
+- Skript nenačítá `.env`; bez `--zapsat` jen vypíše porovnání (spojení
+  i transakce jen pro čtení), zápis chce `--cil=<název databáze>`. Token
+  Airtable jen pro čtení z `--token-soubor`. Zkouška 10. 12. 2026 nad
+  lokální databází: Toneráček 9 775 záznamů (~24 s stažení), Dílna 2 918
+  (~10 s), 0 duplicitních SKU, 0 chybějících vazeb, druhý běh beze změny.
+- API je pro e-shop vypnuté (`sortiment_eshopu.api`), dokud se na něj web
+  nepřepne. Administrace sortimentu, ceny podle pravidel a import od
+  dodavatelů přijdou v dalších etapách.
+
+Testy: `test/migrace-075.test.js`, `test/sortiment-import-airtable.test.js`,
+`test/sortiment-api.test.js`.
+
 ## API e-shopů
 
 `/api/toneracek/*` (`src/routes/toneracek.js`, klíč `TONERACEK_API_KEY`)

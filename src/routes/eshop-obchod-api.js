@@ -4,6 +4,7 @@
  *
  *   GET  /api/eshop/katalog                       zveřejněný katalog s ETagem
  *   GET  /api/eshop/katalog/fotky/:nazev          soubor fotky zveřejněného produktu
+ *   GET  /api/eshop/sortiment[?tabulka&sku|id]    sortiment převzatý z Airtable (075, Dílna a Toneráček)
  *   GET  /api/eshop/sklad[?sku=A,B]               dostupnost zboží
  *   POST /api/eshop/objednavky                    pokladna: objednávka s ověřenými cenami a rezervací
  *   POST /api/eshop/objednavky/:id/rezervace      držení kusů pro platbu kartou
@@ -28,6 +29,7 @@ import { getDb } from '../db.js';
 import { eshopPodleKlice, zaznamenejPouziti } from '../eshop-klice.js';
 import { branaKataloguEshopu, etagKatalogu, katalogProApi, shodaEtagu, VZOR_SOUBORU_FOTKY } from '../katalog.js';
 import { posliFotku } from '../katalog-fotky.js';
+import { dotazSortimentu, etagSortimentu, nastaveniSortimentu, schemaWebu, sortimentProApi } from '../sortiment.js';
 import { dostupnostSku, nastaveniSkladu, rezervuje } from '../sklad.js';
 import { ChybaPokladny, zalozObjednavku, obnovRezervaci, zmenPlatbu } from '../obchod-objednavka.js';
 
@@ -130,6 +132,37 @@ export default async function eshopObchodApiRoutes(fastify) {
     if (!katalog) return chybaObchodu(reply, 404, 'nepodporovano');
     reply.header('ETag', etagKatalogu(shopId, katalog.verze));
     return katalog;
+  });
+
+  // ── Sortiment převzatý z Airtable (migrace 075) ────────────────
+
+  /*
+   * Surové tabulky sortimentu ve tvaru, který web zná ze svého schématu
+   * (src/sortiment.js). Bez filtru všechny tabulky, nebo jedna (`tabulka`),
+   * s ETagem: web se ptá s If-None-Match a beze změny dostane 304. Se `sku`
+   * nebo `id` živý výsek pro objednávku, bez cache. E-shop bez sortimentu
+   * nebo s vypnutým API dostane 404 nepodporovano.
+   */
+  fastify.get('/api/eshop/sortiment', { ...SKRYTO, errorHandler: chybaObchoduApi }, async (request, reply) => {
+    const shopId = request.eshop.id;
+    const s = await nastaveniSortimentu(sql, shopId);
+    if (!s?.api) return chybaObchodu(reply, 404, 'nepodporovano');
+    const dotaz = dotazSortimentu(schemaWebu(s.schema_webu), request.query);
+    if (dotaz.chyba) return chybaObchodu(reply, 400, 'neplatna-data', { pole: dotaz.chyba });
+    if (dotaz.filtr) {
+      reply.header('Cache-Control', 'no-store');
+    } else {
+      reply.header('Cache-Control', 'private, no-cache');
+      const etag = etagSortimentu(shopId, s.verze, dotaz.tabulka);
+      if (shodaEtagu(request.headers['if-none-match'], etag)) {
+        reply.header('ETag', etag);
+        return reply.code(304).send();
+      }
+    }
+    const data = await sortimentProApi(sql, shopId, dotaz);
+    if (!data) return chybaObchodu(reply, 404, 'nepodporovano');
+    if (!dotaz.filtr) reply.header('ETag', etagSortimentu(shopId, data.verze, dotaz.tabulka));
+    return reply.type('application/json; charset=utf-8').send(data.text);
   });
 
   /*

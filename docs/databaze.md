@@ -628,6 +628,32 @@ z 071, bez cizích klíčů:
 - `obchod_problemy.druh` navíc `faktura-smazana` (doklad, jehož faktura
   zmizela a výdejka se nemá na co přepojit).
 
+### Sortiment převzatý z Airtable (migrace 075)
+Krok 2 vypnutí Airtable (rozhodnutí majitele 10. 12. 2026): katalogy Dílny
+a Toneráčku v One SEIL ve tvaru, který weby znají ze svého schématu
+(`src/sortiment.js`). Jen nové tabulky, cizí klíče jen na `shops`, `users`
+a mezi nimi; smazání e-shopu vezme sortiment i historii.
+
+- **`sortiment_eshopu`** (PK `shop_id` → shops, CASCADE): `schema_webu`
+  `dilna` / `toneracek`; `zdroj` `airtable` (do přepnutí: import přepisuje
+  vše, v One SEIL se needituje) / `one-seil` (zdrojem pravdy je One SEIL,
+  import odmítne zapisovat; CHECK: jen s `prepnuto_at`); `api` (GET
+  `/api/eshop/sortiment` vydává data); `verze` (ETag, roste s každou změnou
+  dat, ne s importem beze změny); `import_at` (poslední import, i beze
+  změny), `modified_by`, `modified_at`.
+- **`sortiment_zaznamy`** (PK `(shop_id, id)`, `shop_id` → sortiment_eshopu,
+  CASCADE): `id` ID záznamu z Airtable (CHECK `rec` + 14 znaků; nové
+  záznamy v One SEIL dostanou stejný tvar), `tabulka` klíč tabulky schématu,
+  `pole` JSON objekt podle klíčů schématu s hodnotami jako REST API Airtable
+  (CHECK objekt, nejvýš 100 000 znaků), `poradi` pořadí v Airtable (hledání
+  na webu Toneráčku na něm závisí), `vytvoreno` (`createdTime` z Airtable),
+  `zmeneno`. Indexy `(shop_id, tabulka, poradi, id)` a `(shop_id,
+  upper(btrim(pole->>'sku')))` pro živé dotazy podle SKU.
+- **`sortiment_udalosti`**: `druh` `import` / `zalozeni` / `uprava` /
+  `smazani` / `nastaveni`, `zaznam_id` bez FK (přežije smazání záznamu),
+  `text` (≤ 500), `detail` JSONB (u importu počty a nejčastěji měněná pole),
+  `created_by` → users (SET NULL).
+
 ---
 
 ## Marketing
