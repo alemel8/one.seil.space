@@ -21,6 +21,8 @@
  * --balicky           převede i balíčky Dílny s pevnými položkami na vazby
  *                     (jen když web posílá v objednávce SKU balíčku, ne kusy).
  * --vypis             celý plán a porovnání do JSON souboru (kontrola).
+ * --vynechat=A,B      SKU se známou chybou v Airtable se nepřevedou (zůstanou
+ *                     bez vazby; po opravě v Airtable je doplní nové spuštění).
  */
 
 import fs from 'node:fs';
@@ -35,7 +37,7 @@ const argumenty = Object.fromEntries(process.argv.slice(2).map((a) => {
   if (!m) throw new Error(`Neznámý argument: ${a}`);
   return [m[1], m[2] ?? true];
 }));
-const ZNAME = new Set(['token-soubor', 'eshop', 'inventura-soubor', 'balicky', 'vypis', 'zapsat', 'cil']);
+const ZNAME = new Set(['token-soubor', 'eshop', 'inventura-soubor', 'balicky', 'vypis', 'zapsat', 'cil', 'vynechat']);
 for (const k of Object.keys(argumenty)) if (!ZNAME.has(k)) throw new Error(`Neznámý přepínač --${k}`);
 
 const ZAPSAT = argumenty.zapsat === true;
@@ -49,6 +51,21 @@ if (argumenty['token-soubor']) {
 }
 if (!process.env.AIRTABLE_API_KEY) throw new Error('Chybí token: --token-soubor=… nebo AIRTABLE_API_KEY.');
 if (!process.env.DATABASE_URL) throw new Error('Chybí DATABASE_URL (skript .env nenačítá).');
+
+const VYNECHAT = new Set(String(argumenty.vynechat === true ? '' : argumenty.vynechat ?? '')
+  .split(',').map((x) => x.trim().toUpperCase()).filter(Boolean));
+
+/** Bez SKU z --vynechat: složené pryč celé, u karty jen to SKU (karta bez SKU pryč). */
+function bezVynechanych(plan) {
+  if (!VYNECHAT.size) return plan;
+  const vynechano = [...plan.vynechano];
+  const slozene = plan.slozene.filter((z) => !VYNECHAT.has(z.sku) || !vynechano.push({ sku: z.sku, nazev: z.nazev, duvod: 'vynecháno na příkaz (--vynechat)' }));
+  const skupiny = plan.skupiny.map((x) => {
+    const skus = x.skus.filter((sku) => !VYNECHAT.has(sku) || !vynechano.push({ sku, nazev: x.nazev, duvod: 'vynecháno na příkaz (--vynechat)' }));
+    return { ...x, skus };
+  }).filter((x) => x.skus.length);
+  return { ...plan, skupiny, slozene, vynechano };
+}
 
 async function vse(base, tabulka, pole) {
   const out = [];
@@ -98,7 +115,7 @@ try {
     console.log(`\n== ${A.nazev}`);
     const [shop] = await db`SELECT id FROM shops WHERE slug = ${A.slug}`;
     if (!shop) throw new Error(`E-shop ${A.slug} v databázi není.`);
-    const plan = await stahni(eshop);
+    const plan = bezVynechanych(await stahni(eshop));
     const vazebSlozenych = plan.slozene.reduce((a, z) => a + z.slozky.length, 0);
     console.log(`  Plán: ${plan.skupiny.length} karet, ${plan.skupiny.reduce((a, s) => a + s.skus.length, 0)} SKU, ${plan.slozene.length} složených SKU (${vazebSlozenych} vazeb)`);
     console.log(`  Vynecháno: ${souhrnVynechanych(plan.vynechano)}`);
