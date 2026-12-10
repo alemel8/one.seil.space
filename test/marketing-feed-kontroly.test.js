@@ -37,6 +37,12 @@ test('úplná položka nemá nález', () => {
   assert.deepEqual(v.get('google').souhrn, { polozek: 1, bezId: 0, chyb: 0, varovani: 0, problemy: {}, merchantMimoFeed: null });
 });
 
+test('skupina variant (item_group_id) jde do detailu snímku, prázdná ne', () => {
+  const v = zkontrolujFeedy({ feedy: [{ kanal: 'google', polozky: [polozka('A', { skupina: ' molise ' }), polozka('B')] }] });
+  assert.equal(radek(v, 'google', 'A').detail.skupina, 'molise');
+  assert.equal('skupina' in radek(v, 'google', 'B').detail, false);
+});
+
 test('chybějící název, odkaz, obrázek a cena jsou chyby; popis varování; není skladem informace', () => {
   const v = zkontrolujFeedy({ feedy: [{ kanal: 'heureka', polozky: [
     polozka('A', { nazev: ' ', odkaz: '', obrazek: '', cena: 0, popis: '' }),

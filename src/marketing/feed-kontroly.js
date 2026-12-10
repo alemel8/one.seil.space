@@ -205,6 +205,8 @@ export function zkontrolujFeedy({ feedy, prodane = [], merchant = null, vsechnyP
         detail.referencniKanal = ref.kanal;
       }
       if (p.mena && p.mena !== 'CZK') detail.mena = p.mena;
+      // Skupina variant (item_group_id): stránka Produkty podle ní sčítá barvy jedné příze.
+      if (String(p.skupina ?? '').trim()) detail.skupina = String(p.skupina).trim().slice(0, 200);
 
       let merchantStav = '';
       let merchantProblemy = [];

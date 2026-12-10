@@ -9,14 +9,25 @@
  * `adwords`; e-mail účtu musí být v Google Ads přidaný jako uživatel
  * s právem jen pro čtení (Správce → Přístup a zabezpečení).
  *
- * ## Dotaz
+ * ## Dotazy
  *
- * Jeden GAQL na okno: `campaign` segmentovaný `segments.date` s metrikami
- * impressions, clicks, cost_micros, conversions, conversions_value,
- * all_conversions. Dny bez útraty v odpovědi nejsou (= 0, ne chyba), takže
- * víkend bez kampaní nedá žádný řádek. Řádky jsou `segment_kind =
- * 'campaign'` (segment = název kampaně; dvě kampaně se stejným názvem se
- * sečtou, UNIQUE index je per segment) a denní součet.
+ * Dva GAQL na okno. První: `campaign` segmentovaný `segments.date`
+ * s metrikami impressions, clicks, cost_micros, conversions,
+ * conversions_value, all_conversions. Dny bez útraty v odpovědi nejsou
+ * (= 0, ne chyba), takže víkend bez kampaní nedá žádný řádek. Řádky jsou
+ * `segment_kind = 'campaign'` (segment = název kampaně; dvě kampaně se
+ * stejným názvem se sečtou, UNIQUE index je per segment) a denní součet.
+ *
+ * Druhý: `shopping_performance_view` po dnech a položkách feedu
+ * (`segments.product_item_id`) pro stránku Marketing → Produkty. Obsahuje
+ * Nákupy i Performance Max. Jen řádky s klikem (`metrics.clicks > 0`):
+ * náklad je za klik a konverze se připisuje ke dni kliku, takže řádky bez
+ * kliku nesou jen zobrazení a těch by byly desetitisíce. Žádný ořez na
+ * top N – stránka Produkty potřebuje náklady celé. ID položky Google vrací
+ * malými písmeny („t02007“ pro SKU „T02007“, ověřeno 10. 12. 2026), ukládá
+ * se tak, jak přišlo, a páruje se bez ohledu na velikost. Řádky
+ * `segment_kind = 'product'` do denního součtu nevstupují: ten je jen
+ * z kampaní, jinak by se náklad Nákupů započítal dvakrát.
  *
  * ## Jednotky a pásmo
  *
@@ -54,6 +65,13 @@ export function gaql(from, to) {
   return 'SELECT segments.date, campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type, '
     + 'metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions, metrics.conversions_value, metrics.all_conversions '
     + `FROM campaign WHERE segments.date BETWEEN '${from}' AND '${to}'`;
+}
+
+/** GAQL produktů za okno: Nákupy a Performance Max po položkách feedu, jen řádky s klikem. */
+export function gaqlProduktu(from, to) {
+  return 'SELECT segments.date, segments.product_item_id, '
+    + 'metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions, metrics.conversions_value '
+    + `FROM shopping_performance_view WHERE segments.date BETWEEN '${from}' AND '${to}' AND metrics.clicks > 0`;
 }
 
 export const GAQL_UCET = 'SELECT customer.id, customer.descriptive_name, customer.currency_code, customer.time_zone FROM customer';
@@ -108,6 +126,31 @@ export function parsuj(odpoved, ctx = {}) {
   return [...souctyPoDnech(kampane, ctx), ...sectiSVarovanim(kampane, ctx)];
 }
 
+/**
+ * Odpověď searchStream nad `shopping_performance_view` → řádky
+ * `segment_kind = 'product'` (segment = ID položky, jak ho poslal Google).
+ * Stejné ID téhož dne se sečte. Bez denního součtu – ten dělá `parsuj()`
+ * z kampaní. Čistá funkce.
+ */
+export function parsujProdukty(odpoved, ctx = {}) {
+  const produkty = [];
+  for (const r of vysledky(odpoved)) {
+    const date = datumZOdpovedi(r?.segments?.date);
+    const id = String(r?.segments?.productItemId ?? '').trim();
+    if (!date || !id) continue;
+    const m = r?.metrics ?? {};
+    produkty.push({
+      platform, date, segment_kind: 'product', segment: id,
+      impressions: cislo(m.impressions),
+      clicks: cislo(m.clicks),
+      cost: cislo(m.costMicros) / 1e6,
+      conversions: cislo(m.conversions),
+      conversion_value: cislo(m.conversionsValue),
+    });
+  }
+  return sectiSVarovanim(produkty, ctx);
+}
+
 async function searchStream(source, query, { log, sleep, googleJsonImpl, nazev }) {
   const cid = customerId(source);
   return googleVolani(`${API}/customers/${cid}/googleAds:searchStream`, {
@@ -115,11 +158,17 @@ async function searchStream(source, query, { log, sleep, googleJsonImpl, nazev }
   });
 }
 
-/** Normalizované řádky Google Ads za okno [from, to]. */
+/**
+ * Normalizované řádky Google Ads za okno [from, to]: kampaně s denními
+ * součty a produkty. Dotazy jdou po sobě; když produktový selže, selže celý
+ * běh a zopakuje se – zapsat jen kampaně by smazalo produkty okna.
+ */
 export async function fetchDaily({ source, from, to, log, sleep, googleJsonImpl } = {}) {
   const odpoved = await searchStream(source, gaql(from, to), { log, sleep, googleJsonImpl, nazev: 'Google Ads searchStream' });
+  const produkty = await searchStream(source, gaqlProduktu(from, to), { log, sleep, googleJsonImpl, nazev: 'Google Ads produkty' });
   const varovani = [];
-  const radky = parsuj(odpoved, { from, to, varovani });
+  const ctx = { from, to, varovani };
+  const radky = [...parsuj(odpoved, ctx), ...parsujProdukty(produkty, ctx)];
   return normalizujRadky(radky, { from, to, platform, log, nazev: `Google Ads ${from}–${to}`, varovani });
 }
 

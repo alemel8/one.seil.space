@@ -545,6 +545,13 @@ describe('ga4', () => {
 
 describe('google_ads', () => {
   const source = { external_id: '882-718-1396', parent_external_id: '' };
+  // Tvar podle živé odpovědi 10. 12. 2026: ID položky malými písmeny, bez řádku bez ID.
+  const PRODUKTY_ADS = [{ results: [
+    { segments: { date: '2026-10-05', productItemId: 't02007' }, metrics: { impressions: '15', clicks: '1', costMicros: '46910000' } },
+    { segments: { date: '2026-10-05', productItemId: 't02007' }, metrics: { impressions: '15', clicks: '1', costMicros: '46910000' } },
+    { segments: { date: '2026-10-06', productItemId: 'vh-162005' }, metrics: { impressions: '4', clicks: '1', costMicros: '12000000', conversions: 1, conversionsValue: 289 } },
+    { segments: { date: '2026-10-06' }, metrics: { clicks: '3', costMicros: '1000000' } },
+  ] }];
 
   test('parsuj: mikro-koruny → Kč, kampaně po dnech a denní součet; den bez útraty nemá řádek', () => {
     const ctx = { ...OKNO, varovani: [] };
@@ -575,6 +582,28 @@ describe('google_ads', () => {
     assert.equal(googleAds.parsuj(fixture('google_ads-search-stream')[0]).length, 3 + 2, 'jedna dávka bez pole funguje');
   });
 
+  test('parsujProdukty: ID položky jak přišlo, stejné ID téhož dne sečtené, bez denního součtu', () => {
+    const ctx = { ...OKNO, varovani: [] };
+    const radky = googleAds.parsujProdukty(PRODUKTY_ADS, ctx);
+    assert.deepEqual(radky.map(r => [r.date, r.segment_kind, r.segment]), [
+      ['2026-10-05', 'product', 't02007'], ['2026-10-06', 'product', 'vh-162005'],
+    ]);
+    const t = radky[0];
+    assert.equal(t.cost, 93.82, '46,91 + 46,91 ze dvou kampaní');
+    assert.equal(t.clicks, 2);
+    assert.equal(t.impressions, 30);
+    assert.equal(radky[1].conversions, 1);
+    assert.equal(radky[1].conversion_value, 289);
+    assert.ok(!radky.some(r => r.segment_kind === ''), 'denní součet dělá jen parsuj() z kampaní');
+    assert.deepEqual(ctx.varovani, []);
+    assert.deepEqual(googleAds.parsujProdukty([]), []);
+  });
+
+  test('GAQL produktů: shopping_performance_view po dnech a položkách, jen s klikem', () => {
+    assert.equal(googleAds.gaqlProduktu('2026-10-05', '2026-10-06'),
+      'SELECT segments.date, segments.product_item_id, metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions, metrics.conversions_value FROM shopping_performance_view WHERE segments.date BETWEEN \'2026-10-05\' AND \'2026-10-06\' AND metrics.clicks > 0');
+  });
+
   test('GAQL, zákaznické číslo a hlavička MCC', () => {
     assert.equal(googleAds.gaql('2026-10-05', '2026-10-06'),
       'SELECT segments.date, campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type, metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions, metrics.conversions_value, metrics.all_conversions FROM campaign WHERE segments.date BETWEEN \'2026-10-05\' AND \'2026-10-06\'');
@@ -587,22 +616,26 @@ describe('google_ads', () => {
   });
 
   test('fetchDaily: searchStream s GAQL, scope adwords, bez developer-token; MCC jen s nadřazeným ID', async () => {
-    const g = falesnyGoogle(() => fixture('google_ads-search-stream'));
+    const g = falesnyGoogle((url, opts) => (opts.body.query.includes('shopping_performance_view') ? PRODUKTY_ADS : fixture('google_ads-search-stream')));
     const radky = await googleAds.fetchDaily({ source, ...OKNO, googleJsonImpl: g.googleJsonImpl });
-    assert.equal(g.volani.length, 1);
+    assert.equal(g.volani.length, 2, 'kampaně a produkty');
     const v = g.volani[0];
     assert.equal(v.url, 'https://googleads.googleapis.com/v26/customers/8827181396/googleAds:searchStream');
     assert.equal(v.method, 'POST');
     assert.deepEqual(v.body, { query: googleAds.gaql('2026-10-05', '2026-10-06') });
     assert.deepEqual(v.scopes, ['https://www.googleapis.com/auth/adwords']);
     assert.deepEqual(v.headers, {});
-    assert.equal(radky.length, 6);
+    assert.deepEqual(g.volani[1].body, { query: googleAds.gaqlProduktu('2026-10-05', '2026-10-06') });
+    assert.equal(g.volani[1].url, v.url);
+    assert.equal(radky.length, 6 + 2);
+    assert.equal(najdi(radky, '2026-10-05', 't02007').cost, 93.82, 'produkty jsou v normalizovaných řádcích');
     for (const r of radky) assert.deepEqual(Object.keys(r), TVAR_RADKU);
     assert.equal(najdi(radky, '2026-10-05').cost, 1099.47);
 
     const mcc = falesnyGoogle(() => []);
     const nic = await googleAds.fetchDaily({ source: { ...source, parent_external_id: '1112223334' }, ...OKNO, googleJsonImpl: mcc.googleJsonImpl });
     assert.deepEqual(mcc.volani[0].headers, { 'login-customer-id': '1112223334' });
+    assert.deepEqual(mcc.volani[1].headers, { 'login-customer-id': '1112223334' }, 'i produktový dotaz jde přes MCC');
     assert.deepEqual(nic, [], 'bez útraty prázdno, ne chyba');
   });
 

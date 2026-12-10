@@ -2891,6 +2891,31 @@ feed nejde stáhnout (z automatu po trvalé chybě nebo posledním pokusu), ubyl
 víc než 10 % položek, feed je podle `X-Feed-Age` starší než 26 h, v Merchant
 Center přibylo aspoň 5 zamítnutých položek. Nic se nikam nezapisuje.
 
+### Marketing – produkty a kategorie (`src/marketing/produkty.js`)
+Etapa B téhož plánu. Stránka `/marketing/produkty` (právo `marketing.produkty`,
+převzaté z Přehledu migrací 076) ukazuje za období jednoho e-shopu výkon po
+produktech, kategoriích a skupinách variant. **Prodeje** jsou z objednávek
+One SEIL (bez storen a neúspěšných plateb): kusy, tržby bez DPH, marže
+(nákupní cena položky, jinak odhad z marže e-shopu; „≈“), počet objednávek
+a tržby podle kanálu posledního dotyku („placené“ = placené kanály).
+**Náklady** jsou řádky `segment_kind = 'product'` z `marketing_daily_stats`:
+Google Ads (`shopping_performance_view`, Nákupy a Performance Max, každý
+produkt s klikem) a Heureka (50 nejdražších produktů na den, segment „ID
+název“). Páruje se podle SKU bez ohledu na velikost písmen. **Název,
+kategorie a skupina** jsou ze snímku feedu (etapa A, přednost Google feed;
+skupina = `item_group_id` uložené v `detail.skupina`); produkt mimo feed má
+kategorii „Mimo feed“. Pod dlaždicemi stojí, kolik z nákladů platformy je
+rozepsáno po produktech (zbytek jsou kampaně ve vyhledávání).
+
+Štítky: **Utrácí bez prodeje** (aspoň 100 Kč nákladů a žádná objednávka),
+**Ztrátový** (náklady vyšší než marže; jen se známou marží), **Prodává bez
+reklamy** (objednávky bez nákladu, jen když e-shop má náklady po produktech),
+**Zamítnutý ve feedu** (Merchant Center). Filtr štítku, hledání bez diakritiky,
+řazení a stránkování jsou nad seznamem sečteným v paměti; export
+`/marketing/produkty/export.csv` vezme celý seznam se stejným filtrem.
+Náklady po produktech ukládá Google Ads od nasazení etapy B: noční přepis
+doplní posledních 30 dní, starší období ruční synchronizace. Jen čte.
+
 ### VPS kolektor (`src/collector.js`)
 Běží jako cron přímo na VPS hostu (ne v Dockeru). Sbírá: RAM, CPU, disk, swap, uptime, PostgreSQL stats, Docker kontejnery, SSL certifikáty, stáří záloh. Výstup: `latest.json` + append do `history.sqlite`.
 

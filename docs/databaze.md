@@ -686,7 +686,7 @@ každá platforma vyplní svou část, zbytek nechá `0`. Sync přepisuje okno
 | `platform` | TEXT | `ga4` / `google_ads` / `search_console` / `merchant` / `sklik` / `zbozi` / `heureka` / `meta` / `eshop` (CHECK) |
 | `date` | DATE | Den v pásmu účtu platformy, u e-shopu a objednávek pražský |
 | `segment_kind` | TEXT | `''` / `campaign` / `channel` / `query` / `page` / `country` / `product` (CHECK) |
-| `segment` | TEXT | Hodnota segmentu (název kampaně, kanál, dotaz, cesta, země, SKU); u součtu prázdné |
+| `segment` | TEXT | Hodnota segmentu (název kampaně, kanál, dotaz, cesta, země, produkt); u součtu prázdné. Produkt: Google Ads ID položky malými písmeny, Heureka „ID název“ (stránka Marketing → Produkty páruje bez ohledu na velikost) |
 | `cost`, `cost_with_vat` | NUMERIC(12,2) | Náklady v CZK **bez DPH**; s DPH jen tam, kde je platforma posílá (Heureka) |
 | `impressions`, `clicks` | INT | Zobrazení (Heureka je neposílá) a kliknutí |
 | `conversions`, `conversion_value` | NUMERIC(12,2) | Konverze a jejich hodnota podle platformy – jen pro porovnání, zdroj pravdy jsou objednávky |
@@ -776,7 +776,7 @@ nahradí v jedné transakci, neúspěšné je nechá. PK `(feed_id, sku)`, index
 | `ean`, `obrazek`, `odkaz` | TEXT | |
 | `problemy` | TEXT[] | Kódy nálezů (`PROBLEMY` v `src/marketing/feed-kontroly.js`) |
 | `zavaznost` | SMALLINT | Nejvyšší závažnost nálezů: 0 nic nebo informace, 1 varování, 2 chyba (CHECK 0–2) |
-| `detail` | JSONB | Doplňky nálezů: `referencniCena` a `referencniKanal`, `vyskytu`, `prodano { kusu, objednavek, posledni }`, `mena` |
+| `detail` | JSONB | Doplňky nálezů: `referencniCena` a `referencniKanal`, `vyskytu`, `prodano { kusu, objednavek, posledni }`, `mena`; `skupina` = `item_group_id` (skupina variant pro stránku Produkty) |
 | `merchant_stav`, `merchant_problemy` | TEXT, JSONB | Jen Google: `schvaleno` / `zamitnuto` / `omezeno` / `ceka` / `nezname` a problémy z Merchant Center `[{ kod, popis, detail, atribut, zavaznost, kontext, odkaz }]` |
 
 ---

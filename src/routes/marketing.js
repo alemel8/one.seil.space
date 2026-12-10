@@ -1,7 +1,8 @@
 /**
  * Sekce Marketing: přehled výkonu, kampaní, návštěvnosti a nákladů ve
  * stejném rámci jako domovská stránka, ruční náklady, stav noční
- * synchronizace (plán D3) a kontrola produktových feedů (src/marketing/feedy.js). Data přehledu skládá src/marketing/stranka.js
+ * synchronizace (plán D3), kontrola produktových feedů (src/marketing/feedy.js)
+ * a výkon po produktech (src/marketing/produkty.js). Data přehledu skládá src/marketing/stranka.js
  * (náklady z přijatých faktur src/marketing/faktury.js), čísla a grafy kreslí
  * public/js/domov.js; tady je jen načtení, formuláře a vykreslení.
  *
@@ -20,7 +21,7 @@ import { prazskyCas, jenDatum } from '../prazsky-cas.js';
 import { rozsahCesky } from '../marketing/obdobi.js';
 import { PLATFORMA_POPIS } from '../marketing/prehled.js';
 import { dataMarketingu } from '../marketing/stranka.js';
-import { PRESETY_PREHLEDU } from '../prehled-domu.js';
+import { PRESETY_PREHLEDU, obdobiPrehledu } from '../prehled-domu.js';
 import { behySyncu, nactiZdroje, pocetBehuSyncu } from '../marketing/zdroje.js';
 import { maKlic } from '../marketing/tajemstvi.js';
 import { isConfigured as maGoogleServiceAccount } from '../google-auth.js';
@@ -31,6 +32,11 @@ import {
   KANALY_FEEDU, KANAL_POPIS, KontrolaBeziError, behyKontrol, nactiFeedy, pocetPolozek, poctyNalezu, polozkyFeedu, spustKontroluRucne,
 } from '../marketing/feedy.js';
 import { PROBLEMY } from '../marketing/feed-kontroly.js';
+import {
+  PLATFORMA_POPIS as PLATFORMA_PRODUKTU, POHLEDY, PRAH_UTRATY, RAZENI, STITKY, dataProduktu, filtrujARad,
+} from '../marketing/produkty.js';
+import { KANAL_POPIS as KANAL_OBJEDNAVKY } from '../marketing/kpi.js';
+import { bezVzorce, radekCsv } from '../csv.js';
 
 const VYCHOZI_ESHOP = 'toneracek';
 
@@ -249,6 +255,86 @@ export default async function marketingRoutes(fastify) {
       request.log.error({ err, shop: shop.slug }, 'Ruční kontrola feedů selhala');
       return zpet({ error: 'feedy-chyba' });
     }
+  });
+
+  // ── Produkty ────────────────────────────────────────────────
+  //
+  // Výkon po produktech, kategoriích a skupinách za období (etapa B). Všechno
+  // se sečte v paměti (desítky až tisíce produktů), filtr, řazení
+  // i stránkování jsou nad hotovým seznamem; export CSV vezme celý seznam
+  // pohledu se stejným filtrem a řazením.
+
+  /**
+   * Pohled, filtr, řazení a období z adresy; neplatné hodnoty = výchozí.
+   * Bez období posledních 30 dní, ne tento měsíc jako přehled: na začátku
+   * měsíce by po produktech bylo vidět jen pár dní.
+   */
+  function volbyProduktu(q) {
+    const zadane = typeof q.obdobi === 'string' && q.obdobi !== '';
+    const obdobi = obdobiPrehledu(zadane ? q : { ...q, obdobi: '30-dni' }, prazskyCas().datum);
+    return {
+      obdobi,
+      pohled: POHLEDY.includes(parametr(q.pohled)) ? parametr(q.pohled) : POHLEDY[0],
+      stitek: Object.hasOwn(STITKY, parametr(q.stitek)) ? parametr(q.stitek) : '',
+      razeni: RAZENI.has(parametr(q.razeni)) ? parametr(q.razeni) : 'naklady',
+      hledat: parametr(q.hledat).slice(0, 100),
+    };
+  }
+
+  /** Parametry období do odkazů: předvolba, u vlastního i meze. */
+  const parametryObdobi = (o) => (o.obdobi === 'vlastni' ? { obdobi: 'vlastni', od: o.od, do: o.do } : { obdobi: o.obdobi });
+
+  fastify.get('/marketing/produkty', async (request, reply) => {
+    const { eshopy, shop } = await eshopZDotazu(request.query);
+    const q = request.query;
+    const volby = volbyProduktu(q);
+    let data = null;
+    let radky = [];
+    let strany = null;
+    if (shop) {
+      data = await dataProduktu(sql, { shop, od: volby.obdobi.od, do: volby.obdobi.do });
+      if (volby.pohled === 'skupiny' && !data.souhrn.maSkupiny) volby.pohled = 'produkty';
+      const vse = filtrujARad(data[volby.pohled], volby);
+      strany = strankovani({
+        cesta: '/marketing/produkty', query: q, celkem: vse.length, naStranku: 50,
+        zachovat: ['obdobi', 'od', 'do', 'pohled', 'stitek', 'razeni', 'hledat'], pevne: eshopSeznamu(shop),
+      });
+      radky = vse.slice(strany.offset, strany.offset + strany.naStranku);
+    }
+    return reply.view('pages/marketing/produkty.ejs', {
+      pageTitle: 'Produkty', ...spolecne(request, '/marketing/produkty', eshopy, shop),
+      data, radky, strany, volby, dotaz, presety: PRESETY_PREHLEDU,
+      parametryObdobi: parametryObdobi(volby.obdobi),
+      stitky: STITKY, prahUtraty: PRAH_UTRATY, platformaPopis: PLATFORMA_PRODUKTU, kanalPopis: KANAL_OBJEDNAVKY,
+    }, { layout: 'layouts/base.ejs' });
+  });
+
+  // Pod /marketing/produkty, ať ji strážce matice hlídá stejným právem.
+  fastify.get('/marketing/produkty/export.csv', async (request, reply) => {
+    const { shop } = await eshopZDotazu(request.query);
+    if (!shop) return reply.code(404).send('E-shop nenalezen');
+    const volby = volbyProduktu(request.query);
+    const data = await dataProduktu(sql, { shop, od: volby.obdobi.od, do: volby.obdobi.do });
+    if (volby.pohled === 'skupiny' && !data.souhrn.maSkupiny) volby.pohled = 'produkty';
+    const radky = filtrujARad(data[volby.pohled], volby);
+    const cislo = (n) => (n == null ? '' : String(n).replace('.', ','));
+    const produkty = volby.pohled === 'produkty';
+    const hlavicka = [
+      ...(produkty ? ['Kód', 'Název', 'Kategorie', 'Skupina'] : [volby.pohled === 'kategorie' ? 'Kategorie' : 'Skupina', 'Produktů']),
+      'Kusy', 'Objednávky', 'Tržby bez DPH', 'Z placených kanálů', 'Marže', 'Marže odhadem', 'Náklady bez DPH',
+      'Google Ads', 'Heureka', 'PNO %', 'Kliky', 'Štítky',
+    ];
+    const telo = radky.map(r => radekCsv([
+      ...(produkty ? [r.sku, r.nazev, r.kategorie, r.skupina].map(bezVzorce) : [bezVzorce(r.nazev), String(r.produktu)]),
+      cislo(r.kusy), String(r.objednavky), cislo(r.trzby), cislo(r.trzbyPlacene),
+      r.marzeZnama ? cislo(r.marze) : '', r.odhadMarze ? 'ano' : '',
+      cislo(r.naklady), cislo(r.nakladyPlatforem.google_ads ?? 0), cislo(r.nakladyPlatforem.heureka ?? 0),
+      cislo(r.pno), String(r.kliky), r.stitky.map(k => STITKY[k].popis).join(', '),
+    ]));
+    const nazev = `produkty-${shop.slug}-${volby.pohled}-${volby.obdobi.od}-${volby.obdobi.do}.csv`;
+    reply.header('Content-Type', 'text/csv; charset=utf-8');
+    reply.header('Content-Disposition', `attachment; filename="${nazev}"`);
+    return reply.send('\ufeff' + radekCsv(hlavicka) + '\n' + telo.join('\n'));
   });
 
   // ── Synchronizace ───────────────────────────────────────────

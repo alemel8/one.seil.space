@@ -76,9 +76,10 @@ describe('strom Účetnictví', () => {
     // a ucetnictvi.vydane-nabidky (migrace 067), ucetnictvi.vydane-poptavky
     // a ucetnictvi.prijate-nabidky (migrace 068), obchod.katalog (migrace 070),
     // obchod.sklad (migrace 071), obchod.nastaveni (jen správce, bez migrace),
-    // marketing.feedy (vidí ho každý, kdo vidí marketing, bez migrace),
-    // obchod.slevy (migrace 074 ho zkopírovala z obchod.nastaveni).
-    assert.equal(VERZE_KATALOGU, '70f67e4a4fb5');
+    // marketing.feedy (práva ze Synchronizace, migrace 073), obchod.slevy
+    // (migrace 074 ho zkopírovala z obchod.nastaveni), marketing.produkty
+    // (práva z Přehledu, migrace 076).
+    assert.equal(VERZE_KATALOGU, '83264154b117');
   });
 
   test('žádné zpětné odkazy: list ve skupině nese jen její klíč a popisek', () => {

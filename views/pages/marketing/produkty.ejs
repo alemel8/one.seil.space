@@ -1,0 +1,177 @@
+<%
+  // Výkon po produktech, kategoriích a skupinách (src/marketing/produkty.js):
+  // prodeje z objednávek, náklady z Google Ads a Heureky, názvy a kategorie
+  // ze snímku feedu. Všechny částky bez DPH.
+  const cislo = n => n == null ? '–' : Number(n).toLocaleString('cs-CZ', { maximumFractionDigits: 2 });
+  const kc = n => n == null ? '–' : Number(n).toLocaleString('cs-CZ', { maximumFractionDigits: 0 }) + ' Kč';
+  const procenta = n => n == null ? '–' : Number(n).toLocaleString('cs-CZ', { maximumFractionDigits: 1 }) + ' %';
+  const can = k => (user && typeof user.can === 'function') ? user.can(k) : true;
+  const souhrn = data ? data.souhrn : null;
+  // Odkaz se zachováním e-shopu, období, pohledu, filtru a řazení; `zmena` přepíše.
+  const odkaz = (zmena, cesta = '/marketing/produkty') => {
+    const p = new URLSearchParams();
+    if (shop) p.set('eshop', shop.slug);
+    const f = { ...parametryObdobi, pohled: volby.pohled === 'produkty' ? '' : volby.pohled, stitek: volby.stitek,
+      razeni: volby.razeni === 'naklady' ? '' : volby.razeni, hledat: volby.hledat, ...zmena };
+    for (const [k, v] of Object.entries(f)) if (v) p.set(k, v);
+    return cesta + '?' + p.toString();
+  };
+  const maFiltr = Boolean(volby.stitek || volby.hledat);
+  const produktovy = volby.pohled === 'produkty';
+  const posledniUroven = k => String(k || '').split(/\s+[|>]\s+/).filter(Boolean).pop() || '';
+  const tonStitku = k => stitky[k].zavazny ? 'chyba' : 'info';
+  const popisRazeni = { naklady: 'Náklady', trzby: 'Tržby', marze: 'Marže', pno: 'PNO', kusy: 'Kusy', objednavky: 'Objednávky', kliky: 'Kliky', nazev: 'Název' };
+  // Bublina u tržeb: rozpad podle kanálu posledního dotyku objednávky.
+  const rozpadKanalu = r => Object.entries(r.kanaly).filter(([, v]) => v > 0).map(([k, v]) => `${kanalPopis[k] || k}: ${kc(v)}`).join('\n');
+  const rozpadNakladu = r => Object.entries(r.nakladyPlatforem).filter(([, v]) => v > 0).map(([k, v]) => `${platformaPopis[k] || k}: ${kc(v)}`).join('\n');
+  const zalozky = [['produkty', 'Produkty'], ['kategorie', 'Kategorie']];
+  if (souhrn && souhrn.maSkupiny) zalozky.push(['skupiny', 'Skupiny']);
+%>
+<style>
+  .produkt-radek { font-size: 12px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 360px; }
+  .produkt-stitky { display: flex; flex-wrap: wrap; gap: 4px; }
+  .produkty-obdobi { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 0 16px; }
+  .produkty-pokryti { font-size: 13px; color: var(--text-muted); margin: -8px 0 16px; }
+  .produkty-pokryti li { margin: 2px 0; }
+  @media (max-width: 768px) {
+    .produkt-nazev, .produkt-radek { max-width: 170px; min-width: 120px; }
+    .produkt-stitky { flex-direction: column; align-items: flex-start; }
+  }
+</style>
+<div class="page-header">
+  <div class="page-header-left">
+    <h1><% if (can('marketing.prehled')) { %><a href="/marketing<%- dotaz(shop) %>" style="color:var(--text-muted);text-decoration:none;">Marketing</a><% } else { %><span style="color:var(--text-muted);">Marketing</span><% } %> / Produkty</h1>
+    <p><%= shop ? shop.name + ' · ' : '' %>prodeje z objednávek, náklady Google Ads a Heureky po produktech · <%= volby.obdobi.rozsah %> · částky bez DPH</p>
+  </div>
+</div>
+
+<%- include('../../includes/eshop-prepinac', { eshopy, shop, basePath: '/marketing/produkty', qs: new URLSearchParams(parametryObdobi).toString(), vychoziEshop }) %>
+
+<% if (shop) { %>
+<form method="get" action="/marketing/produkty" class="produkty-obdobi">
+  <input type="hidden" name="eshop" value="<%= shop.slug %>">
+  <% if (volby.pohled !== 'produkty') { %><input type="hidden" name="pohled" value="<%= volby.pohled %>"><% } %>
+  <select name="obdobi" class="form-select" aria-label="Období" style="width:auto;">
+    <% presety.forEach(([k, popis]) => { %><option value="<%= k %>" <%= volby.obdobi.obdobi === k ? 'selected' : '' %>><%= popis %></option><% }) %>
+    <option value="vlastni" <%= volby.obdobi.obdobi === 'vlastni' ? 'selected' : '' %>>Vlastní období</option>
+  </select>
+  <input type="date" name="od" value="<%= volby.obdobi.od %>" class="form-control" aria-label="Od" style="width:auto;" title="Platí pro vlastní období">
+  <input type="date" name="do" value="<%= volby.obdobi.do %>" class="form-control" aria-label="Do" style="width:auto;" title="Platí pro vlastní období">
+  <button type="submit" class="btn btn-outline">Zobrazit</button>
+</form>
+
+<div class="kpi-grid" style="margin-bottom:24px;">
+  <div class="kpi-card">
+    <div class="kpi-label">Tržby za zboží</div>
+    <div class="kpi-value"><%= kc(souhrn.trzby) %></div>
+    <div class="kpi-formula"><%= cislo(souhrn.kusy) %> ks v <%= cislo(souhrn.objednavky) %> obj. · <%= cislo(souhrn.produktu) %> produktů</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Marže</div>
+    <div class="kpi-value"><%= kc(souhrn.marze) %></div>
+    <div class="kpi-formula">z nákupních cen, jinak odhad z marže e-shopu</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Náklady po produktech</div>
+    <div class="kpi-value"><%= kc(souhrn.naklady) %></div>
+    <div class="kpi-formula">Google Ads (Nákupy, Performance Max) a Heureka</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">PNO produktů</div>
+    <div class="kpi-value"><%= procenta(souhrn.pno) %></div>
+    <div class="kpi-formula">náklady po produktech / tržby za zboží</div>
+  </div>
+</div>
+
+<% if (souhrn.pokryti.length) { %>
+<ul class="produkty-pokryti" style="list-style:none;padding:0;">
+  <% souhrn.pokryti.forEach(p => { %>
+  <li><strong><%= platformaPopis[p.platform] %>:</strong> po produktech <%= kc(p.poProduktech) %> z <%= kc(p.celkem) %> nákladů platformy<%
+    if (p.platform === 'google_ads' && p.celkem > p.poProduktech + 1) { %> – zbytek jsou kampaně bez produktů (vyhledávání, obsah) nebo dny před ukládáním produktů<% }
+    if (p.platform === 'heureka') { %> – Heureka se ukládá jen po 50 nejdražších produktech na den<% }
+    if (p.bezProduktu > 0) { %>, <%= kc(p.bezProduktu) %> bez kódu položky<% } %>.</li>
+  <% }) %>
+</ul>
+<% } %>
+<% if (!souhrn.maReklamuPoProduktech) { %>
+<div class="hlaska hlaska-info">Za období nejsou náklady po produktech. Google Ads je ukládá od nasazení této stránky: posledních 30 dní doplní noční synchronizace, starší období ruční synchronizace<% if (can('marketing.sync')) { %> v <a href="/marketing/sync<%- dotaz(shop) %>">Marketing → Synchronizace</a><% } %>.</div>
+<% } %>
+<% if (!souhrn.maFeed) { %>
+<div class="hlaska hlaska-info">Názvy, kategorie a skupiny se berou ze snímku produktových feedů. Zapněte kontrolu feedů v Nastavení → Eshopy → <%= shop.name %> → Marketing, do té doby jsou všechny produkty „Mimo feed“.</div>
+<% } %>
+
+<%- include('../../includes/zalozky', { nazev: 'Pohled', zalozky, tab: volby.pohled, adresa: k => odkaz({ pohled: k === 'produkty' ? '' : k, stitek: '', hledat: '' }) }) %>
+
+<div class="card" style="margin-bottom:24px;">
+  <form method="get" action="/marketing/produkty" class="filtr-lista" style="padding:12px 16px;margin:0;flex-wrap:wrap;">
+    <input type="hidden" name="eshop" value="<%= shop.slug %>">
+    <% Object.entries(parametryObdobi).forEach(([k, v]) => { %><input type="hidden" name="<%= k %>" value="<%= v %>"><% }) %>
+    <% if (volby.pohled !== 'produkty') { %><input type="hidden" name="pohled" value="<%= volby.pohled %>"><% } %>
+    <% if (strany.vlastniVelikost) { %><input type="hidden" name="velikost" value="<%= strany.naStranku %>"><% } %>
+    <select name="stitek" class="form-select" aria-label="Štítek" style="width:auto;">
+      <option value="">Všechny <%= produktovy ? 'produkty' : volby.pohled %></option>
+      <% Object.entries(stitky).forEach(([k, s]) => { if (!produktovy && k === 'zamitnuty') return; %><option value="<%= k %>" <%= volby.stitek === k ? 'selected' : '' %>><%= s.popis %><%= produktovy ? ' (' + cislo(souhrn.stitky[k] || 0) + ')' : '' %></option><% }) %>
+    </select>
+    <select name="razeni" class="form-select" aria-label="Řazení" style="width:auto;">
+      <% Object.entries(popisRazeni).forEach(([k, popis]) => { %><option value="<%= k %>" <%= volby.razeni === k ? 'selected' : '' %>>Řadit: <%= popis %></option><% }) %>
+    </select>
+    <input type="text" name="hledat" value="<%= volby.hledat %>" placeholder="<%= produktovy ? 'Hledat kód, název nebo kategorii…' : 'Hledat…' %>" class="form-control" aria-label="Hledat" style="flex:1;min-width:180px;">
+    <button type="submit" class="btn btn-outline">Filtrovat</button>
+    <% if (maFiltr) { %><a href="<%= odkaz({ stitek: '', hledat: '' }) %>" class="btn btn-ghost">Zrušit filtr</a><% } %>
+    <a href="<%= odkaz({}, '/marketing/produkty/export.csv') %>" class="btn btn-ghost" title="Celý seznam se stejným filtrem a řazením">↓ CSV</a>
+  </form>
+  <div class="table-wrapper" style="border:none;border-radius:0;">
+    <table class="data-table">
+      <thead><tr>
+        <th><%= produktovy ? 'Produkt' : volby.pohled === 'kategorie' ? 'Kategorie' : 'Skupina' %></th>
+        <th>Štítky</th>
+        <th class="num hide-mobile">Kusy</th>
+        <th class="num hide-mobile">Obj.</th>
+        <th class="num">Tržby</th>
+        <th class="num hide-mobile">Marže</th>
+        <th class="num">Náklady</th>
+        <th class="num">PNO</th>
+        <th class="num hide-mobile">Kliky</th>
+      </tr></thead>
+      <tbody>
+        <% if (!radky.length) { %>
+        <tr><td colspan="9"><div class="prazdno">
+          <% if (maFiltr) { %><strong>Filtru nic neodpovídá</strong><a href="<%= odkaz({ stitek: '', hledat: '' }) %>" class="btn btn-outline btn-sm">Zrušit filtr</a>
+          <% } else { %><strong>Za období žádné prodeje ani náklady po produktech</strong>Zkuste delší období.<% } %>
+        </div></td></tr>
+        <% } %>
+        <% radky.forEach(r => { %>
+        <tr>
+          <td>
+            <span class="radek-text produkt-nazev" title="<%= r.nazev %>"><%= r.nazev || '–' %></span>
+            <% if (produktovy) { %>
+            <span class="sekundarni produkt-radek" title="<%= r.kategorie %><%= r.skupina ? ' · skupina ' + r.skupina : '' %>"><span class="mono"><%= r.sku %></span> · <%= posledniUroven(r.kategorie) %></span>
+            <% } else { %>
+            <span class="sekundarni produkt-radek"><%= cislo(r.produktu) %> produktů<%= r.zamitnutych ? ' · ' + cislo(r.zamitnutych) + ' zamítnuto ve feedu' : '' %></span>
+            <% } %>
+          </td>
+          <td><div class="produkt-stitky">
+            <% r.stitky.forEach(k => { %><span class="badge badge-<%= tonStitku(k) %>" title="<%= stitky[k].vysvetleni %>"><%= stitky[k].popis %></span><% }) %>
+          </div></td>
+          <td class="num hide-mobile"><%= r.kusy ? cislo(r.kusy) : '–' %></td>
+          <td class="num hide-mobile"><%= r.objednavky ? cislo(r.objednavky) : '–' %></td>
+          <td class="num" title="<%= rozpadKanalu(r) %>"><%= r.trzby ? kc(r.trzby) : '–' %><% if (r.trzbyPlacene > 0 && r.trzbyPlacene < r.trzby) { %><span class="sekundarni" style="display:block;font-size:12px;">placené <%= kc(r.trzbyPlacene) %></span><% } %></td>
+          <td class="num hide-mobile"<%- r.odhadMarze ? ' title="Část marže je odhad z marže e-shopu (položka bez nákupní ceny)"' : '' %>><%= r.trzby <= 0 || !r.marzeZnama ? '–' : (r.odhadMarze ? '≈ ' : '') + kc(r.marze) %></td>
+          <td class="num" title="<%= rozpadNakladu(r) %>"><%= r.naklady > 0 ? kc(r.naklady) : '–' %></td>
+          <td class="num"><%= procenta(r.pno) %></td>
+          <td class="num hide-mobile"><%= r.kliky ? cislo(r.kliky) : '–' %></td>
+        </tr>
+        <% }) %>
+      </tbody>
+    </table>
+  </div>
+  <%- include('../../includes/strankovani', { strany }) %>
+</div>
+<p style="font-size:12px;color:var(--text-muted);">
+  Tržby a marže jsou z objednávek One SEIL (bez storen a neúspěšných plateb), kanál podle posledního dotyku před objednávkou.
+  Náklady jsou z Google Ads a Heureky po produktech, párované podle kódu bez ohledu na velikost písmen.
+  „Utrácí bez prodeje“ = aspoň <%= kc(prahUtraty) %> nákladů bez objednávky; „Ztrátový“ = náklady vyšší než marže.
+</p>
+<% } else { %>
+<div class="card" style="margin-bottom:24px;"><div class="prazdno"><strong>Žádný aktivní e-shop</strong></div></div>
+<% } %>
