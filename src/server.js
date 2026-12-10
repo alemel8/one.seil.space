@@ -374,6 +374,15 @@ try {
   startMarketingScheduler(fastify.log);
 }
 
+// ── Background: kontrola produktových feedů ──────────────────
+//
+// Po šesté pražského času jeden běh na e-shop se zapnutým feedem: stáhne
+// feedy, zkontroluje položky a uloží snímek. Podrobnosti v src/marketing/feedy.js.
+{
+  const { startFeedyScheduler } = await import('./marketing/feedy.js');
+  startFeedyScheduler(fastify.log);
+}
+
 // ── Background: kurzy ČNB ────────────────────────────────────
 //
 // Každých 30 minut zjistí, jestli už ČNB mohla vyhlásit kurz, který chybí,

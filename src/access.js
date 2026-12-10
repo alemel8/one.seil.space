@@ -176,6 +176,7 @@ export const ACCESS_SECTIONS = [
     items: [
       { key: 'marketing.prehled', label: 'Přehled',       path: '/marketing' },
       { key: 'marketing.naklady', label: 'Ruční náklady', path: '/marketing/naklady' },
+      { key: 'marketing.feedy',   label: 'Feedy',         path: '/marketing/feedy' },
       { key: 'marketing.sync',    label: 'Synchronizace', path: '/marketing/sync' },
     ],
   },

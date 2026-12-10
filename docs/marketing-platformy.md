@@ -123,6 +123,7 @@ s tímhle návodem.
 | Přepis | 14 dní. |
 | Limity | kvóty `GET …/quota/v1/accounts/{id}/quotas`; Content API skončilo 18. 8. 2026, používá se Merchant API v1. |
 | Ověření | `GET https://merchantapi.googleapis.com/accounts/v1/accounts/{id}` → „Účet 123456789 (Toneráček), pásmo Europe/Prague“. |
+| Stav po položkách | Kontrola feedů (`src/marketing/feedy.js`, ne noční sync) čte `GET https://merchantapi.googleapis.com/products/v1/accounts/{id}/products?pageSize=1000&pageToken=…` a z každého produktu bere `offerId` a `productStatus` (`destinationStatuses[].disapprovedCountries/pendingCountries/approvedCountries`, `itemLevelIssues[]` se `severity` DISAPPROVED nebo DEMOTED). Páruje se s `g:id` Google feedu bez ohledu na velikost písmen. Stačí stejná práva jako výš. **Ověřeno jen proti dokumentaci**, první ostrý běh porovnat s Merchant Center → Produkty. |
 
 ---
 

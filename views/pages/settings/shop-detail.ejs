@@ -147,6 +147,16 @@
   Marže i práh PNO musí být procenta 0–100.
 </div>
 <% } %>
+<% if (typeof error !== 'undefined' && error === 'feed-url') { %>
+<div data-hlaska style="background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;padding:12px 16px;border-radius:8px;margin-bottom:20px;">
+  Adresa feedu musí být celá URL začínající https:// (nebo prázdná – pak se použije adresa e-shopu a /api/feed/…).
+</div>
+<% } %>
+<% if (typeof error !== 'undefined' && error === 'feed-kanal') { %>
+<div data-hlaska style="background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;padding:12px 16px;border-radius:8px;margin-bottom:20px;">
+  Neznámý druh feedu.
+</div>
+<% } %>
 <% if (typeof error !== 'undefined' && error === 'zakladni-nazev') { %>
 <div data-hlaska style="background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;padding:12px 16px;border-radius:8px;margin-bottom:20px;">
   Název e-shopu nesmí být prázdný.
@@ -730,6 +740,40 @@
         <% } %>
       </div>
     </div>
+
+    <% if (typeof marketingFeedy !== 'undefined' && marketingFeedy) { %>
+    <div class="card" style="margin-top:20px;">
+      <div class="card-header">Produktové feedy</div>
+      <div class="card-body">
+        <p style="font-size:13px;color:var(--text-muted);margin:0 0 16px;">
+          Feedy, které e-shop posílá Googlu, Metě, Heurece a Zboží.cz. One SEIL je každý den
+          po šesté stáhne a zkontroluje (chybějící obrázky, ceny, EAN, rozdíly cen mezi feedy,
+          zamítnuté položky v Merchant Center); výsledek je v <a href="/marketing/feedy?eshop=<%= encodeURIComponent(shop.slug) %>">Marketing → Feedy</a>.
+          Prázdná adresa = adresa e-shopu + <code>/api/feed/…</code>. Každý feed se ukládá zvlášť.
+        </p>
+        <div style="display:flex;flex-direction:column;gap:12px;">
+          <% marketingFeedy.forEach(f => { const r = f.feed; %>
+          <form method="post" action="/nastaveni/eshopy/<%= shop.id %>/marketing/feed" style="border:1px solid var(--border);border-radius:8px;padding:12px 14px;display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin:0;">
+            <input type="hidden" name="kanal" value="<%= f.kanal %>">
+            <div style="flex:0 0 270px;">
+              <strong><%= f.popis %></strong>
+              <% if (!r) { %><span class="badge" style="background:var(--gray-100);color:var(--gray-500);margin-left:6px;">nenastaveno</span>
+              <% } else if (r.active) { %><span class="badge" style="background:#dcfce7;color:#166534;margin-left:6px;">kontroluje se</span>
+              <% } else { %><span class="badge" style="background:var(--gray-100);color:var(--gray-500);margin-left:6px;">vypnuto</span><% } %>
+              <% if (r && r.active && r.last_error) { %><div style="font-size:12px;color:#b91c1c;margin-top:4px;" title="<%= r.last_error %>">chyba: <%= String(r.last_error).slice(0, 80) %></div><% } %>
+              <label style="display:flex;align-items:center;gap:6px;font-size:13px;margin-top:8px;"><input type="checkbox" name="active" value="1" <%= r && r.active ? 'checked' : '' %>> kontrolovat</label>
+            </div>
+            <div class="form-group" style="margin:0;min-width:260px;flex:1;">
+              <label class="form-label" style="font-size:12px;">Vlastní adresa feedu (nepovinné)</label>
+              <input type="url" name="url" class="form-control" value="<%= r ? r.url : '' %>" maxlength="500" autocomplete="off" placeholder="<%= f.vychoziAdresa || 'e-shop nemá vyplněnou adresu' %>">
+            </div>
+            <button type="submit" class="btn btn-outline btn-sm">Uložit</button>
+          </form>
+          <% }) %>
+        </div>
+      </div>
+    </div>
+    <% } %>
 <% } %>
 
 <% if (tab === 'healthchecky') { %>

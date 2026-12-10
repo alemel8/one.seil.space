@@ -7,6 +7,7 @@ import { invalidateBrandCache, shopBrand } from '../brand.js';
 import { hashKlice, otiskKlice, vygenerujKlic } from '../eshop-klice.js';
 import { behySyncu, nactiZdroje, nastavMarketingEshopu, tajemstviZdroje, ulozZdroj, ZdrojError } from '../marketing/zdroje.js';
 import { maKlic } from '../marketing/tajemstvi.js';
+import { FeedNastaveniError, nactiFeedy, ulozFeed } from '../marketing/feedy.js';
 import { isConfigured as maGoogleServiceAccount, serviceAccountEmail } from '../google-auth.js';
 import { citelnaChyba, idSlozky } from '../gdrive.js';
 import { adresaNavratu, adresaPrihlaseni, maKlienta, novyStav, odvolej, vymenKod, zahodToken } from '../gdrive-zapis.js';
@@ -394,7 +395,7 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
     // nedefinované proměnné. `extra.tab` dávají přímo renderující POSTy
     // (nový klíč, tajemství, ověření), které nemají query string.
     const tab = zalozka(ZALOZKY_ESHOPU, extra.tab ?? request.query.tab);
-    const data = { checks: [], channels: [], rules: [], eshopKlice: [], expedice: [], kadence: null, marketingZdroje: [], marketingBehy: [], rady: [],
+    const data = { checks: [], channels: [], rules: [], eshopKlice: [], expedice: [], kadence: null, marketingZdroje: [], marketingBehy: [], marketingFeedy: [], rady: [],
       poptavkyNastaveni: null, adresaFormulare: '' };
 
     if (tab === 'healthchecky') {
@@ -447,7 +448,9 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
     if (tab === 'marketing') {
       // Napojení platforem a poslední běhy nočního stahování
       // (src/marketing/zdroje.js). Tokeny se neukazují, jen otisk.
-      [data.marketingZdroje, data.marketingBehy] = await Promise.all([nactiZdroje(sql, shop.id), behySyncu(sql, shop.id, 5)]);
+      [data.marketingZdroje, data.marketingBehy, data.marketingFeedy] = await Promise.all([
+        nactiZdroje(sql, shop.id), behySyncu(sql, shop.id, 5), nactiFeedy(sql, shop),
+      ]);
     }
 
     if (extra.novyEshopKlic || extra.novyWebhookSecret) {
@@ -837,6 +840,24 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
       throw err;
     }
     request.log.info({ shopId, platform: b.platform }, 'Uloženo napojení marketingové platformy');
+    return reply.redirect(`/nastaveni/eshopy/${shopId}?tab=marketing&saved=1`);
+  });
+
+  // Produktový feed: zapnutí kontroly a vlastní adresa (prázdná = podle
+  // konvence {url e-shopu}/api/feed/{kanál}). Kontrolu dělá src/marketing/feedy.js.
+  fastify.post('/nastaveni/eshopy/:id/marketing/feed', async (request, reply) => {
+    const shopId = parseInt(request.params.id, 10);
+    if (!shopId) return reply.code(400).send('Neplatný eshop');
+    const [shop] = await sql`SELECT id FROM shops WHERE id = ${shopId}`;
+    if (!shop) return reply.code(404).send('Eshop nenalezen');
+    const b = request.body || {};
+    try {
+      await ulozFeed(sql, { shopId, kanal: String(b.kanal || ''), active: b.active, url: b.url });
+    } catch (err) {
+      if (err instanceof FeedNastaveniError) return reply.redirect(`/nastaveni/eshopy/${shopId}?tab=marketing&error=${err.kod}`);
+      throw err;
+    }
+    request.log.info({ shopId, kanal: b.kanal, active: Boolean(b.active) }, 'Uloženo nastavení produktového feedu');
     return reply.redirect(`/nastaveni/eshopy/${shopId}?tab=marketing&saved=1`);
   });
 

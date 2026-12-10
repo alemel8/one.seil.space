@@ -2806,11 +2806,45 @@ klíčem v env) dostane každý dnešní neúspěšný běh jeden pokus navíc a
 „Ověřit připojení" v nastavení e-shopu rovnou spustí ruční běh té platformy. Po smyčce se mažou click-id objednávek starších 90 dní a po sedmé
 hodině se jednou za den hlásí PNO měsíce nad prahem e-shopu
 (`shops.marketing_pno_alert_pct`). Upozornění (`src/marketing/alerty.js`) jdou přes
-pravidla notifikací (typy `marketing_sync_failed`, `marketing_pno_high`), bez
+pravidla notifikací (typy `marketing_sync_failed`, `marketing_pno_high`; feedy mají `marketing_feed_problem`), bez
 pravidla pushem všem; dedupe v `notification_log`. Ruční běh z /marketing/sync je
 jen pro správce (čerpá kvóty API). Adaptéry platforem leží v
 `src/marketing/adapters/` (rozhraní `fetchDaily`, `parsuj`, `overit`) a načítají se
 líně – server startuje i bez nich.
+
+### Marketing – kontrola produktových feedů (`src/marketing/feedy.js`)
+Etapa A plánu „feedy, produkty, rozpočet“ (10. 12. 2026). E-shopy si feedy pro
+Google, Metu, Heureku a Zboží.cz generují samy na `{shops.url}/api/feed/{kanal}`;
+One SEIL je jen čte. Který feed se kontroluje (a případně z jiné adresy), se
+zapíná v Nastavení → Eshopy → e-shop → Marketing, karta **Produktové feedy**
+(`marketing_feedy`, nic se nezakládá samo). Tik plánovače (10 min, start
+v `src/server.js`) po šesté pražského času zajistí jeden automatický běh na
+e-shop a den; řádek `marketing_feed_behy` je zámek jako u stahování statistik
+a opakování po chybě rozhoduje tentýž `rozhodniBehSyncu()` (backoff, šest
+pokusů, pokus navíc po restartu). Běh vezme všechny zapnuté feedy e-shopu
+najednou: stáhne je (timeout 60 s, strop 50 MB, tři pokusy při 5xx/síti,
+blokaci Cloudflarem pozná podle `cf-mitigated: challenge`), přečte
+(`src/marketing/feed-xml.js` – vlastní čtení ploché stavby RSS a SHOPITEM,
+odmítne poškozené XML), u Google feedu přidá stav položek z Merchant Center
+(Merchant API `products/v1/…/products`, když je Merchant u e-shopu napojený;
+jeho chyba běh neshodí) a prodávané zboží z objednávek za 90 dní, zkontroluje
+(`src/marketing/feed-kontroly.js`) a nahradí snímek `marketing_feed_polozky`
+v jedné transakci. Feed, který se nestáhl nebo nepřečetl, nechá předchozí
+snímek; běh pak skončí `chyba` (trvalá u 404, 401/403 a Cloudflaru).
+
+Nálezy mají závažnost: **chyba** (bez názvu, odkazu, obrázku nebo ceny, zdvojené
+ID, zamítnuto v Merchant Center), **varování** (chybí EAN u Googlu bez
+`identifier_exists=no`, chybí popis, dlouhý název – Google nad 150, Meta nad
+200 znaků, jiná cena než v referenčním feedu – pořadí Google, Meta, Heureka,
+Zboží, omezeno v Merchant Center, prodávané zboží, které není v žádném feedu)
+a **informace** (není skladem, chybí EAN u srovnávače, prodávané zboží chybí
+jen v tomhle feedu). Stránka `/marketing/feedy` (právo `marketing.feedy`) ukazuje
+stav feedů, položky s nálezy (výchozí chyby a varování, filtr feedu, nálezu,
+závažnosti a hledání) a poslední běhy; ruční „Zkontrolovat teď“ je jen pro
+správce. Upozornění (`marketing_feed_problem`, jednou za den, feed a druh):
+feed nejde stáhnout (z automatu po trvalé chybě nebo posledním pokusu), ubylo
+víc než 10 % položek, feed je podle `X-Feed-Age` starší než 26 h, v Merchant
+Center přibylo aspoň 5 zamítnutých položek. Nic se nikam nezapisuje.
 
 ### VPS kolektor (`src/collector.js`)
 Běží jako cron přímo na VPS hostu (ne v Dockeru). Sbírá: RAM, CPU, disk, swap, uptime, PostgreSQL stats, Docker kontejnery, SSL certifikáty, stáří záloh. Výstup: `latest.json` + append do `history.sqlite`.

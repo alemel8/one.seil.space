@@ -709,6 +709,65 @@ jeho napojení nebo při výpadku a při překryvu s API platí totéž varován
 | `created_by` | INT → users | |
 | `created_at` | TIMESTAMPTZ | |
 
+### `marketing_feedy`
+Produktové feedy e-shopu, které One SEIL kontroluje (migrace 073,
+`src/marketing/feedy.js`), a stav posledního stažení. Jeden řádek na
+`(shop_id, kanal)` (UNIQUE). Nic se nezakládá samo – feed zapíná obsluha
+v nastavení e-shopu.
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `id` | SERIAL PK | |
+| `shop_id` | INT → shops (CASCADE) | |
+| `kanal` | TEXT | `google` / `meta` / `heureka` / `zbozi` (CHECK) |
+| `active` | BOOL | Vypnutý feed se nestahuje ani neukazuje ve výpisu položek |
+| `url` | TEXT | Vlastní adresa; `''` = `{shops.url}/api/feed/{kanal}` |
+| `last_run_at`, `last_ok_at`, `last_error` | TIMESTAMPTZ, TIMESTAMPTZ, TEXT | Poslední pokus, poslední úspěšné stažení a přečtení, text poslední chyby (`''` po úspěchu) |
+| `polozek` | INT | Počet položek (unikátních ID) při posledním úspěchu; NULL = ještě nikdy |
+| `chyb`, `varovani` | INT | Počet položek se závažností 2 a 1 v posledním snímku |
+| `velikost`, `trvani_ms`, `stari_s` | INT | Bajty, doba stažení a stáří feedu podle hlavičky `X-Feed-Age` (NULL, když ji e-shop neposílá) |
+| `merchant_zamitnuto`, `merchant_omezeno`, `merchant_at` | INT, INT, TIMESTAMPTZ | Jen Google: položky zamítnuté a omezené v Merchant Center a kdy se stav naposledy načetl; NULL = Merchant nenapojený |
+| `created_at`, `modified_at` | TIMESTAMPTZ | `modified_at` mění jen uložení nastavení |
+
+### `marketing_feed_behy`
+Jeden běh kontroly feedů e-shopu (všechny zapnuté feedy najednou). Zároveň
+zámek jako `marketing_sync_runs`: částečné unikátní indexy `(shop_id,
+run_date) WHERE kind = 'auto'` a `(shop_id) WHERE status = 'probiha'`.
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `id` | SERIAL PK | |
+| `shop_id` | INT → shops (CASCADE) | |
+| `kind` | TEXT | `auto` / `rucni` (CHECK) |
+| `run_date` | DATE | Pražské datum běhu |
+| `status` | TEXT | `probiha` / `hotovo` / `chyba` (CHECK) |
+| `attempt`, `permanent` | INT, BOOL | Kolikátý pokus; chyba, kterou opakování nespraví (404, 401/403, blokace Cloudflarem) |
+| `error` | TEXT | Chyby feedů, které se nepovedly (do 500 znaků) |
+| `souhrn` | JSONB | `{ kanaly: { google: { stav, polozek, predtim, chyb, varovani, problemy: { kód: počet }, … } }, merchant: { polozek } nebo { chyba } }` |
+| `started_by` | INT → users (SET NULL) | U ručního spuštění |
+| `started_at`, `finished_at` | TIMESTAMPTZ | |
+
+### `marketing_feed_polozky`
+Poslední snímek každého feedu s nálezy kontroly; úspěšné stažení řádky feedu
+nahradí v jedné transakci, neúspěšné je nechá. PK `(feed_id, sku)`, index
+`(shop_id, lower(sku))` pro párování s objednávkami a reklamními daty.
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `feed_id` | INT → marketing_feedy (CASCADE) | |
+| `shop_id` | INT → shops (CASCADE) | |
+| `kanal` | TEXT | Kopie z feedu (CHECK jako výš) |
+| `sku` | TEXT | ID položky ve feedu (`g:id`, `ITEM_ID`) = SKU varianty v objednávkách |
+| `ve_feedu` | BOOL | `FALSE` = zboží prodané za posledních 90 dní, které ve feedu chybí (název z objednávky) |
+| `nazev`, `kategorie` | TEXT | Název a kategorie z feedu (Google `product_type`, srovnávače `CATEGORYTEXT`) |
+| `cena` | NUMERIC(12,2) | Cena s DPH (u Googlu platná akční); NULL = chybí nebo nečitelná |
+| `dostupnost` | TEXT | `skladem` / `na_objednavku` / `predprodej` / `nedostupne` / `nezname` / `''` |
+| `ean`, `obrazek`, `odkaz` | TEXT | |
+| `problemy` | TEXT[] | Kódy nálezů (`PROBLEMY` v `src/marketing/feed-kontroly.js`) |
+| `zavaznost` | SMALLINT | Nejvyšší závažnost nálezů: 0 nic nebo informace, 1 varování, 2 chyba (CHECK 0–2) |
+| `detail` | JSONB | Doplňky nálezů: `referencniCena` a `referencniKanal`, `vyskytu`, `prodano { kusu, objednavek, posledni }`, `mena` |
+| `merchant_stav`, `merchant_problemy` | TEXT, JSONB | Jen Google: `schvaleno` / `zamitnuto` / `omezeno` / `ceka` / `nezname` a problémy z Merchant Center `[{ kod, popis, detail, atribut, zavaznost, kontext, odkaz }]` |
+
 ---
 
 ## CRM

@@ -1,0 +1,212 @@
+<%
+  // Kontrola produktových feedů (src/marketing/feedy.js): stav feedů,
+  // položky s nálezy z poslední kontroly a poslední běhy.
+  // Okamžik v pražském čase: kontejner může běžet v UTC (src/prazsky-cas.js).
+  const kdy = d => d ? new Date(d).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–';
+  const cislo = n => n == null ? '–' : Number(n).toLocaleString('cs-CZ');
+  const kc = n => n == null ? '–' : Number(n).toLocaleString('cs-CZ', { maximumFractionDigits: 2 }) + ' Kč';
+  const mb = b => b == null ? '' : (b / 1048576).toLocaleString('cs-CZ', { maximumFractionDigits: 1 }) + ' MB';
+  const stari = s => s == null ? '' : s < 3600 ? Math.max(1, Math.round(s / 60)) + ' min' : Math.round(s / 3600) + ' h';
+  const tonNalezu = { 2: 'chyba', 1: 'varovani', 0: 'neutral' };
+  const dostupnostText = { skladem: 'skladem', na_objednavku: 'na objednávku', predprodej: 'předprodej', nedostupne: 'není skladem', nezname: 'neznámá' };
+  const stavBehu = { hotovo: ['ok', 'hotovo'], chyba: ['chyba', 'chyba'], probiha: ['info', 'běží…'] };
+  const can = k => (user && typeof user.can === 'function') ? user.can(k) : true;
+  const aktivni = feedy.filter(f => f.feed && f.feed.active);
+  const odkazFiltru = (zmena) => {
+    const p = new URLSearchParams();
+    if (shop) p.set('eshop', shop.slug);
+    const f = { kanal: filtr.kanal, nalez: filtr.nalez, zavaznost: filtr.zavaznostKlic, hledat: filtr.hledat, ...zmena };
+    for (const [k, v] of Object.entries(f)) if (v) p.set(k, v);
+    return '/marketing/feedy?' + p.toString();
+  };
+  const maFiltr = Boolean(filtr.kanal || filtr.nalez || filtr.zavaznostKlic || filtr.hledat);
+  // Krátké názvy do výpisu položek; plné jsou v tabulce feedů.
+  const kratce = { google: 'Google', meta: 'Meta', heureka: 'Heureka', zbozi: 'Zboží.cz' };
+  // Kategorie srovnávačů je celá cesta („Heureka.cz | Hobby | … | Pletací jehlice“):
+  // do řádku jen poslední úroveň, celá cesta v bublině.
+  const posledniUroven = k => String(k || '').split(/\s+[|>]\s+/).filter(Boolean).pop() || '';
+  // Doplněk k nálezu: s čím se cena liší, kolikrát je ID ve feedu, kolik se prodalo.
+  const doplnek = (kod, d) => {
+    d = d || {};
+    if (kod === 'cena_rozdil' && d.referencniCena != null) return `${kanalPopis[d.referencniKanal] || d.referencniKanal}: ${kc(d.referencniCena)}`;
+    if (kod === 'duplicita' && d.vyskytu) return `${d.vyskytu}×`;
+    if ((kod === 'chybi' || kod === 'chybi_zde') && d.prodano) return `${cislo(d.prodano.kusu)} ks v ${cislo(d.prodano.objednavek)} obj. za 90 dní`;
+    return '';
+  };
+%>
+<style>
+  /* Druhý řádek produktu (kód · feed · kategorie) se nezalamuje; na telefonu
+     užší, ať se vedle vejdou nálezy. */
+  .feed-produkt-radek { font-size: 12px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 340px; }
+  .feed-nalezy { display: flex; flex-wrap: wrap; gap: 4px; }
+  @media (max-width: 768px) {
+    .feed-produkt, .feed-produkt-radek { max-width: 170px; min-width: 120px; }
+    .feed-nalezy { flex-direction: column; align-items: flex-start; }
+  }
+</style>
+<div class="page-header">
+  <div class="page-header-left">
+    <h1><% if (can('marketing.prehled')) { %><a href="/marketing<%- dotaz(shop) %>" style="color:var(--text-muted);text-decoration:none;">Marketing</a><% } else { %><span style="color:var(--text-muted);">Marketing</span><% } %> / Feedy</h1>
+    <p><%= shop ? shop.name + ' · ' : '' %>kontrola produktových feedů pro Google, Metu, Heureku a Zboží.cz (každý den po 6:00 pražského času)</p>
+  </div>
+</div>
+
+<%- include('../../includes/eshop-prepinac', { eshopy, shop, basePath: '/marketing/feedy', qs: '', vychoziEshop }) %>
+
+<% if (saved && chybFeedu) { %><div class="hlaska hlaska-varovani">Kontrola doběhla, ale některý feed se nepodařilo stáhnout nebo přečíst – důvod je u feedu v tabulce.</div>
+<% } else if (saved) { %><div class="hlaska hlaska-ok">✓ Kontrola proběhla – výsledky jsou níž.</div><% } %>
+<% if (error === 'zadny-feed') { %><div class="hlaska hlaska-varovani">E-shop nemá zapnutý žádný feed – zapněte ho v nastavení e-shopu.</div><% } %>
+<% if (error === 'feedy-bezi') { %><div class="hlaska hlaska-varovani">Kontrola tohoto e-shopu právě běží – počkejte, až skončí.</div><% } %>
+<% if (error === 'feedy-chyba') { %><div class="hlaska hlaska-chyba">Kontrola selhala – podrobnosti jsou v logu serveru.</div><% } %>
+
+<% if (!shop) { %>
+<div class="card"><div class="prazdno"><strong>Žádný aktivní e-shop</strong><% if (can('nastaveni.eshopy')) { %>Založte ho v Nastavení → Eshopy.<% } %></div></div>
+<% } else { %>
+
+<div class="card" style="margin-bottom:24px;">
+  <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+    <span>Feedy</span>
+    <% if (jeAdmin && aktivni.length) { %>
+    <form method="post" action="/marketing/feedy/spustit" style="margin:0;">
+      <input type="hidden" name="eshop" value="<%= shop.slug %>">
+      <button type="submit" class="btn btn-outline btn-sm">Zkontrolovat teď</button>
+    </form>
+    <% } %>
+  </div>
+  <div class="table-wrapper" style="border:none;border-radius:0;">
+    <table class="data-table">
+      <thead><tr>
+        <th>Feed</th><th>Stav</th><th class="num">Položek</th><th class="num">Chyby</th><th class="num">Varování</th>
+        <% if (maMerchant) { %><th class="num hide-mobile" title="Stav položek Google feedu v Merchant Center">Merchant: zamítnuto / omezeno</th><% } %>
+        <th class="mobil">Poslední kontrola</th><th class="hide-mobile">Adresa</th>
+      </tr></thead>
+      <tbody>
+        <% feedy.forEach(f => { const r = f.feed; %>
+        <tr>
+          <td style="font-weight:600;white-space:nowrap;"><%= f.popis %></td>
+          <td>
+            <% if (!r) { %><span class="badge badge-neutral">nenastaveno</span>
+            <% } else if (!r.active) { %><span class="badge badge-neutral">vypnuto</span>
+            <% } else if (r.last_error) { %><span class="badge badge-chyba" title="<%= r.last_error %>">chyba</span>
+            <% } else if (r.last_ok_at) { %><span class="badge badge-ok" title="Feed se stáhl a přečetl; nálezy v položkách jsou ve sloupcích Chyby a Varování">staženo</span>
+            <% } else { %><span class="badge badge-info">čeká na kontrolu</span><% } %>
+          </td>
+          <td class="num"><%= r && r.active ? cislo(r.polozek) : '' %></td>
+          <td class="num"><% if (r && r.active && r.last_ok_at) { %><% if (r.chyb) { %><a href="<%= odkazFiltru({ kanal: f.kanal, zavaznost: 'chyby', nalez: '' }) %>" class="pole-varovani"><%= cislo(r.chyb) %></a><% } else { %>0<% } %><% } %></td>
+          <td class="num"><% if (r && r.active && r.last_ok_at) { %><% if (r.varovani) { %><a href="<%= odkazFiltru({ kanal: f.kanal, zavaznost: '', nalez: '' }) %>" style="color:var(--link);"><%= cislo(r.varovani) %></a><% } else { %>0<% } %><% } %></td>
+          <% if (maMerchant) { %><td class="num hide-mobile"><% if (f.kanal === 'google' && r && r.merchant_at) { %><%= cislo(r.merchant_zamitnuto) %> / <%= cislo(r.merchant_omezeno) %><% } else if (f.kanal === 'google' && r && r.active) { %>–<% } %></td><% } %>
+          <td class="sekundarni mobil">
+            <% if (r && r.active) { %>
+              <span class="mono"><%= kdy(r.last_ok_at) %></span>
+              <% if (r.last_ok_at && (r.velikost || r.stari_s != null)) { %><br><span style="font-size:12px;white-space:nowrap;" title="Velikost feedu a kdy ho e-shop vygeneroval (hlavička X-Feed-Age)"><%= mb(r.velikost) %><%= r.stari_s != null ? ' · stáří ' + stari(r.stari_s) : '' %></span><% } %>
+              <% if (r.last_error) { %><br><span class="radek-text pole-varovani" title="<%= r.last_error %>"><%= r.last_error %></span><% } %>
+            <% } %>
+          </td>
+          <td class="sekundarni hide-mobile" style="max-width:280px;"><% if (f.adresa) { %><a href="<%= f.adresa %>" target="_blank" rel="noopener noreferrer" class="radek-text mono" style="font-size:12px;color:var(--link);"><%= f.adresa %></a><% } %></td>
+        </tr>
+        <% }) %>
+      </tbody>
+    </table>
+  </div>
+  <div class="card-body form-hint">
+    Které feedy se kontrolují a z jaké adresy, se nastavuje v <% if (can('nastaveni.eshopy')) { %><a href="/nastaveni/eshopy/<%= shop.id %>?tab=marketing" style="color:var(--link);">Nastavení → Eshopy → <%= shop.name %> → Marketing</a><% } else { %>Nastavení → Eshopy (správce)<% } %>.
+    <% if (!maMerchant) { %>Stav položek v Merchant Center se ukáže, až bude Merchant Center u e-shopu napojený.<% } %>
+  </div>
+</div>
+
+<% if (aktivni.length) { %>
+<div class="card" style="margin-bottom:24px;overflow:clip;">
+  <div class="card-header">Položky s nálezy</div>
+  <form method="get" action="/marketing/feedy" class="filtr-lista" style="padding:12px 16px;margin:0;flex-wrap:wrap;">
+    <input type="hidden" name="eshop" value="<%= shop.slug %>">
+    <% if (strany.vlastniVelikost) { %><input type="hidden" name="velikost" value="<%= strany.naStranku %>"><% } %>
+    <select name="kanal" class="form-select" aria-label="Feed" style="width:auto;">
+      <option value="">Všechny feedy</option>
+      <% kanaly.forEach(k => { %><option value="<%= k %>" <%= filtr.kanal === k ? 'selected' : '' %>><%= kanalPopis[k] %></option><% }) %>
+    </select>
+    <select name="nalez" class="form-select" aria-label="Nález" style="width:auto;">
+      <option value="">Všechny nálezy</option>
+      <% Object.entries(problemy).forEach(([kod, p]) => { if (!pocty[kod] && filtr.nalez !== kod) return; %><option value="<%= kod %>" <%= filtr.nalez === kod ? 'selected' : '' %>><%= p.popis %> (<%= cislo(pocty[kod] || 0) %>)</option><% }) %>
+    </select>
+    <select name="zavaznost" class="form-select" aria-label="Závažnost" style="width:auto;" <%= filtr.nalez ? 'disabled' : '' %> title="<%= filtr.nalez ? 'Při výběru nálezu se ukazují všechny jeho položky' : '' %>">
+      <option value="">Chyby a varování</option>
+      <option value="chyby" <%= filtr.zavaznostKlic === 'chyby' ? 'selected' : '' %>>Jen chyby</option>
+      <option value="vse" <%= filtr.zavaznostKlic === 'vse' ? 'selected' : '' %>>Vše včetně informací</option>
+    </select>
+    <input type="text" name="hledat" value="<%= filtr.hledat %>" placeholder="Hledat kód nebo název…" class="form-control" aria-label="Hledat kód nebo název" style="flex:1;min-width:180px;">
+    <button type="submit" class="btn btn-outline">Filtrovat</button>
+    <% if (maFiltr) { %><a href="/marketing/feedy<%- dotaz(shop) %>" class="btn btn-ghost">Zrušit filtr</a><% } %>
+  </form>
+  <div class="table-wrapper" style="border:none;border-radius:0;">
+    <table class="data-table">
+      <thead><tr><th>Produkt</th><th>Nálezy</th><th class="num hide-mobile">Cena</th><th class="hide-mobile">Dostupnost</th><th aria-label="Odkaz"></th></tr></thead>
+      <tbody>
+        <% if (!polozky.length) { %>
+        <tr><td colspan="5"><div class="prazdno">
+          <% if (maFiltr) { %><strong>Filtru neodpovídá žádná položka</strong><a href="/marketing/feedy<%- dotaz(shop) %>" class="btn btn-outline btn-sm">Zrušit filtr</a>
+          <% } else if (!aktivni.some(f => f.feed.last_ok_at)) { %><strong>Zatím žádná kontrola</strong>Feedy se zkontrolují dnes po šesté hodině<%= jeAdmin ? ' nebo tlačítkem Zkontrolovat teď' : '' %>.
+          <% } else { %><strong>Bez chyb a varování</strong>Informace (není skladem, EAN u srovnávačů) ukáže filtr „Vše včetně informací“.<% } %>
+        </div></td></tr>
+        <% } %>
+        <% polozky.forEach(p => { %>
+        <tr>
+          <td>
+            <span class="radek-text feed-produkt" title="<%= p.nazev %>"><%= p.nazev || '–' %></span>
+            <span class="sekundarni feed-produkt-radek"<% if (p.kategorie) { %> title="<%= p.kategorie %>"<% } %>><span class="mono"><%= p.sku %></span> · <%= kratce[p.kanal] || p.kanal %><%= p.kategorie ? ' · ' + posledniUroven(p.kategorie) : '' %></span>
+          </td>
+          <td>
+            <div class="feed-nalezy">
+            <% p.problemy.forEach(kod => { const def = problemy[kod] || { zavaznost: 0, popis: kod }; const dalsi = doplnek(kod, p.detail); %>
+              <span class="badge badge-<%= tonNalezu[def.zavaznost] %>"><%= def.popis %><%= dalsi ? ' · ' + dalsi : '' %></span>
+            <% }) %>
+            </div>
+            <% if (p.merchant_problemy && p.merchant_problemy.length) { %>
+            <ul style="margin:6px 0 0;padding-left:18px;font-size:12px;color:var(--text-muted);">
+              <% p.merchant_problemy.slice(0, 4).forEach(m => { %><li><%= m.popis %><%= m.atribut ? ' (' + m.atribut + ')' : '' %><%= m.detail ? ' – ' + m.detail : '' %></li><% }) %>
+            </ul>
+            <% } %>
+          </td>
+          <td class="num hide-mobile"><%= kc(p.cena) %></td>
+          <td class="sekundarni hide-mobile"><%= dostupnostText[p.dostupnost] || '' %></td>
+          <td style="text-align:right;"><% if (p.odkaz && /^https?:\/\//i.test(p.odkaz)) { %><a href="<%= p.odkaz %>" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm" aria-label="Otevřít produkt na webu">↗</a><% } %></td>
+        </tr>
+        <% }) %>
+      </tbody>
+    </table>
+  </div>
+  <%- include('../../includes/strankovani', { strany }) %>
+</div>
+<% } else { %>
+<div class="card" style="margin-bottom:24px;"><div class="prazdno">
+  <strong>Žádný feed se nekontroluje</strong>
+  <% if (can('nastaveni.eshopy')) { %>Zapněte feedy e-shopu v <a href="/nastaveni/eshopy/<%= shop.id %>?tab=marketing">Nastavení → Eshopy → <%= shop.name %> → Marketing</a>.<% } else { %>Feedy zapíná správce v nastavení e-shopu.<% } %>
+</div></div>
+<% } %>
+
+<div class="card" style="overflow:clip;">
+  <div class="card-header">Poslední kontroly</div>
+  <div class="table-wrapper" style="border:none;border-radius:0;">
+    <table class="data-table">
+      <thead><tr><th>Kdy</th><th class="hide-mobile">Spuštění</th><th>Stav</th><th class="mobil">Feedy</th><th class="num hide-mobile">Pokus</th><th>Chyba</th></tr></thead>
+      <tbody>
+        <% if (!behy.length) { %><tr><td colspan="6"><div class="prazdno"><strong>Zatím žádná kontrola</strong>Feedy se kontrolují každý den po šesté hodině.</div></td></tr><% } %>
+        <% behy.forEach(b => { const [ton, text] = stavBehu[b.status] || ['neutral', b.status]; const k = (b.souhrn && b.souhrn.kanaly) || {}; %>
+        <tr>
+          <td class="mono sekundarni"><%= kdy(b.started_at) %></td>
+          <td class="sekundarni hide-mobile"><%= b.kind === 'auto' ? 'automat' : 'ručně' + (b.spustil ? ' · ' + b.spustil : '') %></td>
+          <td><span class="badge badge-<%= ton %>"><%= text %><%= b.permanent ? ' (trvalá)' : '' %></span></td>
+          <td class="sekundarni mobil" style="font-size:12px;">
+            <% Object.entries(k).forEach(([kanal, s]) => { %>
+              <span style="white-space:nowrap;"><%= kanalPopis[kanal] || kanal %>: <%= s.stav === 'ok' ? cislo(s.polozek) + ' položek' + (s.chyb ? ', ' + cislo(s.chyb) + ' chyb' : '') : 'chyba' %></span><br>
+            <% }) %>
+            <% if (b.souhrn && b.souhrn.merchant && b.souhrn.merchant.chyba) { %><span class="pole-varovani" title="<%= b.souhrn.merchant.chyba %>">Merchant Center nedostupný</span><% } %>
+          </td>
+          <td class="num sekundarni hide-mobile"><%= b.attempt %></td>
+          <td class="sekundarni"><% if (b.error) { %><span class="radek-text pole-varovani" title="<%= b.error %>"><%= b.error %></span><% } %></td>
+        </tr>
+        <% }) %>
+      </tbody>
+    </table>
+  </div>
+</div>
+<% } %>

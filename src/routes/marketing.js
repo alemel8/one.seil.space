@@ -1,13 +1,13 @@
 /**
  * Sekce Marketing: přehled výkonu, kampaní, návštěvnosti a nákladů ve
- * stejném rámci jako domovská stránka, ruční náklady a stav noční
- * synchronizace (plán D3). Data přehledu skládá src/marketing/stranka.js
+ * stejném rámci jako domovská stránka, ruční náklady, stav noční
+ * synchronizace (plán D3) a kontrola produktových feedů (src/marketing/feedy.js). Data přehledu skládá src/marketing/stranka.js
  * (náklady z přijatých faktur src/marketing/faktury.js), čísla a grafy kreslí
  * public/js/domov.js; tady je jen načtení, formuláře a vykreslení.
  *
  * Přístup hlídá přístupová matice přes katalog v src/access.js (sekce
- * `marketing`); ruční spuštění syncu je navíc jen pro správce, protože
- * spotřebovává kvóty API platforem.
+ * `marketing`); ruční spuštění syncu a kontroly feedů je navíc jen pro
+ * správce, protože spotřebovává kvóty API platforem (Merchant Center).
  *
  * E-shop se volí `?eshop=<slug>` jako u objednávek (toneracek.js). Přehled
  * bez parametru je celkový přes všechny aktivní e-shopy (součty v SQL přes
@@ -27,6 +27,10 @@ import { isConfigured as maGoogleServiceAccount } from '../google-auth.js';
 import { parametr, strankovani } from '../strankovani.js';
 import { bezpecnyNavrat } from '../navrat.js';
 import { sVzhledem } from '../eshop-vzhled.js';
+import {
+  KANALY_FEEDU, KANAL_POPIS, KontrolaBeziError, behyKontrol, nactiFeedy, pocetPolozek, poctyNalezu, polozkyFeedu, spustKontroluRucne,
+} from '../marketing/feedy.js';
+import { PROBLEMY } from '../marketing/feed-kontroly.js';
 
 const VYCHOZI_ESHOP = 'toneracek';
 
@@ -44,6 +48,12 @@ const STARE_ZALOZKY = new Map([['prehled', 'vykon'], ['kanaly', 'kampane'], ['vy
 
 /** Platformy ručních nákladů – stejný seznam jako CHECK v migraci 042. */
 export const RUCNI_PLATFORMY = ['google_ads', 'sklik', 'zbozi', 'heureka', 'meta', 'ostatni'];
+
+/**
+ * Filtr závažnosti na stránce Feedy: výchozí chyby a varování; informace
+ * (není skladem, EAN u srovnávače) jen na požádání, jinak by zaplavily výpis.
+ */
+export const ZAVAZNOST_FILTRU = new Map([['', 1], ['chyby', 2], ['vse', 0]]);
 
 /** Nejvyšší ruční náklad za jedno období; víc je skoro jistě překlep (haléře, částka za rok). */
 const MAX_RUCNI_CASTKA = 10_000_000;
@@ -175,6 +185,70 @@ export default async function marketingRoutes(fastify) {
     const { count } = await sql`DELETE FROM marketing_manual_costs WHERE id = ${id} AND shop_id = ${shop.id}`;
     const navrat = bezpecnyNavrat(request.body?.redirect_to, `/marketing/naklady${dotaz(shop)}`);
     return reply.redirect(count ? `${navrat}${navrat.includes('?') ? '&' : '?'}smazano=1` : navrat);
+  });
+
+  // ── Feedy ───────────────────────────────────────────────────
+  //
+  // Stav produktových feedů e-shopu a položky s nálezy z poslední kontroly
+  // (src/marketing/feedy.js). Feed nemá období, proto je to samostatná
+  // stránka jako Synchronizace, ne stránka přehledu.
+
+  fastify.get('/marketing/feedy', async (request, reply) => {
+    const { eshopy, shop } = await eshopZDotazu(request.query);
+    const q = request.query;
+    const filtr = {
+      kanal: KANALY_FEEDU.includes(parametr(q.kanal)) ? parametr(q.kanal) : '',
+      nalez: Object.hasOwn(PROBLEMY, parametr(q.nalez)) ? parametr(q.nalez) : '',
+      zavaznostKlic: ZAVAZNOST_FILTRU.has(parametr(q.zavaznost)) ? parametr(q.zavaznost) : '',
+      hledat: parametr(q.hledat).slice(0, 100),
+    };
+    let feedy = [];
+    let behy = [];
+    let pocty = {};
+    let polozky = [];
+    let strany = null;
+    let maMerchant = false;
+    if (shop) {
+      const dotazFiltru = { shopId: shop.id, kanal: filtr.kanal, nalez: filtr.nalez, zavaznost: ZAVAZNOST_FILTRU.get(filtr.zavaznostKlic), hledat: filtr.hledat };
+      const [celkem, nactene, posledni, nalezy, [merchant]] = await Promise.all([
+        pocetPolozek(sql, dotazFiltru), nactiFeedy(sql, shop), behyKontrol(sql, shop.id, 8), poctyNalezu(sql, shop.id),
+        sql`SELECT 1 FROM marketing_sources WHERE shop_id = ${shop.id} AND platform = 'merchant' AND active = TRUE`,
+      ]);
+      feedy = nactene;
+      behy = posledni;
+      pocty = nalezy;
+      maMerchant = Boolean(merchant);
+      strany = strankovani({
+        cesta: '/marketing/feedy', query: q, celkem, naStranku: 50,
+        zachovat: ['kanal', 'nalez', 'zavaznost', 'hledat'], pevne: eshopSeznamu(shop),
+      });
+      polozky = await polozkyFeedu(sql, dotazFiltru, { limit: strany.naStranku, offset: strany.offset });
+    }
+    return reply.view('pages/marketing/feedy.ejs', {
+      pageTitle: 'Feedy', ...spolecne(request, '/marketing/feedy', eshopy, shop),
+      feedy, behy, pocty, polozky, strany, filtr, maMerchant, dotaz,
+      kanaly: KANALY_FEEDU, kanalPopis: KANAL_POPIS, problemy: PROBLEMY,
+      jeAdmin: Boolean(request.user?.is_admin),
+      chybFeedu: Number(parametr(q.chyb)) > 0,
+    }, { layout: 'layouts/base.ejs' });
+  });
+
+  /** Kontrola na tlačítko (jen správce – čte i Merchant Center). Běží synchronně, feedy mají jednotky MB. */
+  fastify.post('/marketing/feedy/spustit', async (request, reply) => {
+    if (!request.user?.is_admin) return reply.code(403).send('Přístup odepřen – pouze administrátor');
+    const { shop } = await eshopZDotazu({ eshop: request.body?.eshop });
+    if (!shop) return reply.code(400).send('Neznámý e-shop');
+    const zpet = (dalsi) => reply.redirect(`/marketing/feedy${dotaz(shop, dalsi)}`);
+    const [aktivni] = await sql`SELECT 1 FROM marketing_feedy WHERE shop_id = ${shop.id} AND active = TRUE LIMIT 1`;
+    if (!aktivni) return zpet({ error: 'zadny-feed' });
+    try {
+      const beh = await spustKontroluRucne({ sql, log: request.log, shop, userId: request.user.id });
+      return zpet(beh?.status === 'chyba' ? { saved: 1, chyb: 1 } : { saved: 1 });
+    } catch (err) {
+      if (err instanceof KontrolaBeziError) return zpet({ error: 'feedy-bezi' });
+      request.log.error({ err, shop: shop.slug }, 'Ruční kontrola feedů selhala');
+      return zpet({ error: 'feedy-chyba' });
+    }
   });
 
   // ── Synchronizace ───────────────────────────────────────────

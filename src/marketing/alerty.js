@@ -1,15 +1,17 @@
 /**
- * Upozornění sekce Marketing: selhání nočního stahování a PNO nad prahem
- * e-shopu. Jedou stejnou cestou jako výpadky a faktury po splatnosti –
- * pravidla v Nastavení → Healthchecky (`notification_rules`, event_type
- * `marketing_sync_failed` / `marketing_pno_high`) přes dispatchAlert
+ * Upozornění sekce Marketing: selhání nočního stahování, PNO nad prahem
+ * e-shopu a problém s produktovým feedem. Jedou stejnou cestou jako výpadky
+ * a faktury po splatnosti – pravidla v Nastavení → Healthchecky
+ * (`notification_rules`, event_type `marketing_sync_failed` /
+ * `marketing_pno_high` / `marketing_feed_problem`) přes dispatchAlert
  * z healthcheck-worker.js; bez pravidla aspoň push všem registrovaným
  * zařízením (sendPushToAll), ať se o chybě někdo dozví.
  *
  * Dedupe přes `notification_log`: řádek se zapíše PŘED odesláním (důvod v
  * healthcheck-worker.js checkUninvoicedPaidOrders – bez VAPID klíčů by se
  * push jinak zkoušel každý tik). Selhání jednoho zdroje se hlásí jednou za
- * den běhu, PNO jednou za pražský den a e-shop.
+ * den běhu, PNO jednou za pražský den a e-shop, problém feedu jednou za
+ * pražský den, feed a druh problému.
  */
 
 import { dispatchAlert } from '../healthcheck-worker.js';
@@ -17,6 +19,7 @@ import { sendPushToAll } from '../push.js';
 
 export const UDALOST_SYNC = 'marketing_sync_failed';
 export const UDALOST_PNO = 'marketing_pno_high';
+export const UDALOST_FEED = 'marketing_feed_problem';
 
 const kc = (v) => Number(v || 0).toLocaleString('cs-CZ', { minimumFractionDigits: 0, maximumFractionDigits: 0 }) + ' Kč';
 
@@ -63,6 +66,22 @@ export async function oznamPno(sql, log, { shop, datum, pno, prah, naklady, trzb
     title: `Marketing: PNO ${shop.name} nad prahem`,
     // E-shop vždy v adrese: /marketing bez parametru je celkový přehled.
     url: `/marketing${shop.slug ? `?eshop=${encodeURIComponent(shop.slug)}` : ''}`,
+  });
+  return true;
+}
+
+/**
+ * Problém produktového feedu (src/marketing/feedy.js) – jednou za pražský
+ * den, feed a druh (`chyba`, `pokles`, `stary`, `zamitnute`).
+ */
+export async function oznamProblemFeedu(sql, log, { shop, feed, druh, datum, zprava, nadpis }) {
+  const eventKey = `${feed.id}:${datum}:${druh}`;
+  if (await uzHlaseno(sql, UDALOST_FEED, eventKey)) return false;
+  await posli(sql, log, {
+    eventType: UDALOST_FEED, eventKey,
+    message: `${shop.name}: ${zprava}`.slice(0, 500),
+    title: `Feedy: ${nadpis}`,
+    url: `/marketing/feedy${shop.slug ? `?eshop=${encodeURIComponent(shop.slug)}` : ''}`,
   });
   return true;
 }
