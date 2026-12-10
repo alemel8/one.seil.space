@@ -22,7 +22,7 @@ import { limityTransakce, zvysVerziKatalogu } from '../katalog.js';
 import { ZAMEK_NASTAVENI } from '../sklad.js';
 
 const CESTA = '/obchod/nastaveni';
-/** Toneráček má vlastní API (`/api/toneracek`), katalog ani sklad se mu tu nenastavují. */
+/** Toneráček má vlastní API (routy toneracek.js), katalog ani sklad se mu tu nenastavují. */
 const ESHOP_S_VLASTNIM_API = 'toneracek';
 const OBCHOD_CSS = '<link rel="stylesheet" href="/static/css/obchod.css">';
 
