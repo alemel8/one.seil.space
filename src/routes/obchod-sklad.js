@@ -1,6 +1,7 @@
 // Obchod → Sklad (právo obchod.sklad): stav skladových karet, rezervace
 // objednávek s „Odesláno“, problémy s návodem, pohyby a doklady; příjem
-// zboží, inventura, oprava stavu a vratka. Zápis jde přes jádro skladu
+// zboží (i k přijaté faktuře), inventura, oprava stavu a vratka; karty
+// a vazby SKU bez katalogu (Evidence: Dílna, Toneráček, migrace 072). Zápis jde přes jádro skladu
 // (src/sklad.js): jedna transakce s limity, pořadí zámků objednávka →
 // karty → rezervace, na konci overKryti(). Po commitu se bez čekání
 // pošlou upozornění (src/obchod-upozorneni.js); v transakci nic mimo `tx`.
@@ -16,6 +17,7 @@ import { getDb } from '../db.js';
 import { parametr } from '../strankovani.js';
 import { zalozka } from '../zalozky.js';
 import * as S from '../sklad.js';
+import { POMOCNE_SKU } from '../katalog.js';
 import { odesliUpozorneni } from '../obchod-upozorneni.js';
 
 const CESTA = '/obchod/sklad';
@@ -26,19 +28,23 @@ const ZALOZKY = Object.freeze([['stav', 'Stav'], ['rezervace', 'Rezervace'], ['p
 /** Problémy skladu (katalog má objednavka-mimo-pokladnu a soucet-nesouhlasi). */
 export const DRUHY_PROBLEMU_SKLADU = Object.freeze([
   'nekryta-rezervace', 'zaplaceno-bez-zbozi', 'storno-po-vydeji', 'vracena-z-vyrizene',
-  'neznamy-sku', 'zaporny-stav', 'invarianty', 'dorovnani-selhalo',
+  'neznamy-sku', 'zaporny-stav', 'invarianty', 'dorovnani-selhalo', 'faktura-smazana',
 ]);
 
-export const POPISY_DOKLADU = Object.freeze({ prijem: 'Příjemka', inventura: 'Inventura', vratka: 'Vratka', oprava: 'Oprava' });
+export const POPISY_DOKLADU = Object.freeze({ prijem: 'Příjemka', vydej: 'Výdejka', inventura: 'Inventura', vratka: 'Vratka', oprava: 'Oprava' });
 export const POPISY_POHYBU = Object.freeze({ prijem: 'Příjem', vydej: 'Výdej', vratka: 'Vratka', inventura: 'Inventura', oprava: 'Oprava' });
 export const POPISY_REZERVACE = Object.freeze({ aktivni: 'Drží kus', chybi: 'Chybí kus', vydana: 'Odesláno', uvolnena: 'Uvolněno' });
 
 const RADKU_PRIJMU = 8;
+const POMOCNE = Object.freeze([...POMOCNE_SKU]);
 const MAX_RADKU = 50;
 /** Po kolika sekundách bez běhu je dorovnání „stojí“. */
 const DOROVNANI_STOJI_S = 300;
-const VZOR_DOKLADU = /^(PR|IV|VR|OP)\d{2}-\d{4,}$/;
+const VZOR_DOKLADU = /^(PR|VY|IV|VR|OP)\d{2}-\d{4,}$/;
 const VZOR_OBJEDNAVKY = /^[A-Za-z0-9_.:-]{1,100}$/;
+const VZOR_FAKTURY = /^[A-Za-z0-9_.:-]{1,100}$/;
+/** Nejvýš řádků v náhledu „Karty z prodaného zboží“. */
+const MAX_Z_PRODEJE = 500;
 
 // Text hlášky nikdy nejde z adresy, jen kód.
 const CHYBY = Object.freeze({
@@ -62,6 +68,14 @@ const CHYBY = Object.freeze({
   poznamka: 'Poznámka je příliš dlouhá.',
   nabidka: 'Přijatá nabídka s tímto číslem neexistuje.',
   kryti: 'Zápis by porušil krytí rezervací, nic se neuložilo. Zkuste to znovu.',
+  faktura: 'Přijatá faktura nenalezena.',
+  kod: 'Kód karty: písmena bez diakritiky, číslice, tečka, pomlčka nebo podtržítko, nejvýš 40 znaků.',
+  'kod-obsazeny': 'Karta s tímto kódem už existuje. Zvolte jiný kód, nebo připojte SKU k existující kartě.',
+  'kod-dodavatele': 'Kód dodavatele má nejvýš 60 znaků.',
+  sku: 'Vyplňte SKU z e-shopu (nejvýš 100 znaků, ne doprava, dobírka ani sleva).',
+  eshop: 'Vyberte e-shop.',
+  vazba: 'Vazba nenalezena.',
+  vyber: 'Vyberte aspoň jedno zboží.',
 });
 
 const ULOZENO = Object.freeze({
@@ -74,6 +88,10 @@ const ULOZENO = Object.freeze({
   odeslano: 'Vydáno ze skladu.',
   problem: 'Problém označen jako vyřešený.',
   karta: 'Karta uložena.',
+  'karta-nova': 'Karta založena.',
+  vazba: 'Vazba SKU uložena.',
+  'vazba-odebrana': 'Vazba SKU odebrána.',
+  'z-prodeje': 'Karty z prodaného zboží založeny a SKU připojena.',
 });
 
 /** Celé kladné číslo z adresy nebo formuláře, jinak null. */
@@ -136,10 +154,34 @@ export default async function obchodSkladRoutes(fastify) {
   const hlaskaUlozeno = (query) => {
     const text = ULOZENO[parametr(query.saved)];
     const doklad = parametr(query.doklad);
-    return text ? `${text}${VZOR_DOKLADU.test(doklad) ? ` Doklad ${doklad}.` : ''}` : null;
+    const pocet = parametr(query.pocet);
+    return text
+      ? `${text}${VZOR_DOKLADU.test(doklad) ? ` Doklad ${doklad}.` : ''}${/^\d{1,4}$/.test(pocet) ? ` Počet: ${pocet}.` : ''}`
+      : null;
   };
 
-  const kartyProFormular = () => sql`SELECT id, kod, nazev FROM sklad_polozky WHERE aktivni ORDER BY nazev, id`;
+  const kartyProFormular = () => sql`SELECT id, kod, nazev, kod_dodavatele FROM sklad_polozky WHERE aktivni ORDER BY nazev, id`;
+  const eshopy = () => sql`SELECT id, name FROM shops ORDER BY active DESC, name, id`;
+
+  /** Přijatá faktura pro příjemku: hlavička, PDF a příjemky, které k ní už jsou. */
+  const fakturaProPrijem = async (id) => {
+    if (!VZOR_FAKTURY.test(id)) return null;
+    const [f] = await sql`
+      SELECT id, number, supplier_number, supplier, supplier_ico, issue_date, amount, vat_amount, total_amount, currency,
+             (attachment_path IS NOT NULL OR pdf_path IS NOT NULL) AS ma_pdf
+        FROM accounting_invoices WHERE id = ${id} AND type = 'received'`;
+    if (!f) return null;
+    f.prijemky = await sql`
+      SELECT d.id, d.cislo, d.created_at,
+             COALESCE(SUM(h.mnozstvi * h.nakupni_cena), 0)::numeric(14,2) AS castka,
+             COALESCE(SUM(h.mnozstvi), 0)::int AS kusu,
+             count(*) FILTER (WHERE h.nakupni_cena IS NULL)::int AS bez_ceny
+        FROM sklad_doklady d LEFT JOIN sklad_pohyby h ON h.doklad_id = d.id
+       WHERE d.faktura_id = ${id} AND d.druh = 'prijem'
+       GROUP BY d.id ORDER BY d.created_at, d.id`;
+    f.naskladneno = f.prijemky.reduce((a, d) => a + Number(d.castka), 0);
+    return f;
+  };
 
   // Karta a doklad z adresy. Strážce matice běží dřív (src/server.js).
   fastify.addHook('preHandler', async (request, reply) => {
@@ -202,7 +244,7 @@ export default async function obchodSkladRoutes(fastify) {
          LIMIT 500`;
     } else if (tab === 'problemy') {
       problemy = await sql`
-        SELECT pr.id, pr.druh, pr.text, pr.order_id, pr.sklad_polozka_id, pr.vznikl_at, o.order_number
+        SELECT pr.id, pr.druh, pr.text, pr.order_id, pr.shop_id, pr.sklad_polozka_id, pr.vznikl_at, o.order_number
           FROM obchod_problemy pr LEFT JOIN shop_orders o ON o.id = pr.order_id
          WHERE pr.vyresen_at IS NULL AND pr.druh = ANY(${DRUHY_PROBLEMU_SKLADU})
          ORDER BY pr.vznikl_at DESC, pr.id DESC LIMIT 200`;
@@ -256,12 +298,12 @@ export default async function obchodSkladRoutes(fastify) {
          WHERE r.sklad_polozka_id = ${k.id} AND r.stav IN ('aktivni','chybi')
          ORDER BY r.created_at, r.id`,
       sql`
-        SELECT v.sku, v.pocet, s.name AS eshop
+        SELECT v.shop_id, v.sku, v.pocet, s.name AS eshop
           FROM sklad_vazby v JOIN shops s ON s.id = v.shop_id
          WHERE v.sklad_polozka_id = ${k.id} ORDER BY s.name, v.sku`,
     ]);
     return vykresli(reply, request, 'sklad-karta', {
-      pageTitle: k.nazev, k, stav: stav.get(k.id), pohyby, rezervace, vazby,
+      pageTitle: k.nazev, k, stav: stav.get(k.id), pohyby, rezervace, vazby, eshopy: await eshopy(),
       posledniCena: await S.posledniNakupniCena(sql, k.id),
       ulozeno: hlaskaUlozeno(request.query),
       error: CHYBY[parametr(request.query.error)] || null,
@@ -273,30 +315,173 @@ export default async function obchodSkladRoutes(fastify) {
     const b = request.body ?? {};
     const nazev = parametr(b.nazev);
     const poznamka = String(b.poznamka ?? '').replace(/\0/g, '').trim();
+    const kodDodavatele = parametr(b.kod_dodavatele);
     const url = `${CESTA}/karty/${k.id}`;
     if (!nazev || nazev.length > 200) return reply.redirect(`${url}?error=nazev`);
     if (poznamka.length > 2000) return reply.redirect(`${url}?error=poznamka`);
+    if (kodDodavatele.length > 60) return reply.redirect(`${url}?error=kod-dodavatele`);
     await sql`
-      UPDATE sklad_polozky SET nazev = ${nazev}, poznamka = ${poznamka}, aktivni = ${parametr(b.aktivni) === '1'}, modified_at = NOW()
+      UPDATE sklad_polozky SET nazev = ${nazev}, poznamka = ${poznamka}, kod_dodavatele = ${kodDodavatele},
+             aktivni = ${parametr(b.aktivni) === '1'}, modified_at = NOW()
        WHERE id = ${k.id}`;
     return reply.redirect(`${url}?saved=karta`);
   });
 
+  // Vazba SKU e-shopu na kartu (× kusů karty v jednom kusu SKU).
+  fastify.post('/obchod/sklad/karty/:id/vazby', async (request, reply) => {
+    const k = request.kartaSkladu;
+    const b = request.body ?? {};
+    const url = `${CESTA}/karty/${k.id}`;
+    const shopId = celeCislo(b.eshop);
+    if (!shopId) return reply.redirect(`${url}?error=eshop#vazby`);
+    const pocet = pocetZFormulare(b.pocet) ?? 1;
+    try {
+      const v = await S.transakceSkladu(sql, (tx) => S.pridejVazbu(tx, { shopId, sku: b.sku, kartaId: k.id, pocet, uzivatelId: request.user.id }));
+      request.log.info({ karta: k.id, eshop: shopId, sku: v.sku, pocet, userId: request.user.id }, 'sklad: vazba SKU');
+      return reply.redirect(`${url}?saved=vazba#vazby`);
+    } catch (err) {
+      if (err instanceof S.ChybaSkladu) return reply.redirect(`${url}?error=${encodeURIComponent(err.kod)}#vazby`);
+      throw err;
+    }
+  });
+
+  fastify.post('/obchod/sklad/karty/:id/vazby/odebrat', async (request, reply) => {
+    const k = request.kartaSkladu;
+    const b = request.body ?? {};
+    const url = `${CESTA}/karty/${k.id}`;
+    const shopId = celeCislo(b.eshop);
+    const ok = shopId ? await S.transakceSkladu(sql, (tx) => S.odeberVazbu(tx, { shopId, sku: b.sku, kartaId: k.id })) : false;
+    if (!ok) return reply.redirect(`${url}?error=vazba#vazby`);
+    request.log.info({ karta: k.id, eshop: shopId, sku: parametr(b.sku), userId: request.user.id }, 'sklad: vazba SKU odebrána');
+    return reply.redirect(`${url}?saved=vazba-odebrana#vazby`);
+  });
+
+  // ── Nová karta (bez katalogu) ────────────────────────────────
+  const formularKarty = async (reply, request, { hodnoty = {}, error = null } = {}) => vykresli(reply, request, 'sklad-formular', {
+    pageTitle: 'Nová skladová karta', druh: 'karta', eshopy: await eshopy(), hodnoty, error,
+  });
+
+  fastify.get('/obchod/sklad/karty/nova', async (request, reply) => formularKarty(reply, request, {
+    hodnoty: { eshop: String(celeCislo(request.query.eshop) ?? ''), sku: parametr(request.query.sku).slice(0, 100) },
+  }));
+
+  fastify.post('/obchod/sklad/karty/nova', async (request, reply) => {
+    const b = request.body ?? {};
+    const hodnoty = { ...b };
+    const nazev = parametr(b.nazev);
+    const kodDodavatele = parametr(b.kod_dodavatele);
+    const sku = parametr(b.sku);
+    const shopId = celeCislo(b.eshop);
+    const kod = parametr(b.kod) || kodDodavatele || sku || nazev;
+    if (!nazev || nazev.length > 200) return formularKarty(reply, request, { hodnoty, error: CHYBY.nazev });
+    if (sku && !shopId) return formularKarty(reply, request, { hodnoty, error: CHYBY.eshop });
+    const pocet = pocetZFormulare(b.pocet) ?? 1;
+    try {
+      const karta = await S.transakceSkladu(sql, async (tx) => {
+        const r = await S.zalozKartu(tx, {
+          kod, nazev, kodDodavatele, poznamka: String(b.poznamka ?? '').trim(), uzivatelId: request.user.id,
+        });
+        if (sku) await S.pridejVazbu(tx, { shopId, sku, kartaId: r.id, pocet, uzivatelId: request.user.id });
+        return r;
+      });
+      request.log.info({ karta: karta.id, kod: karta.kod, userId: request.user.id }, 'sklad: nová karta');
+      return reply.redirect(`${CESTA}/karty/${karta.id}?saved=karta-nova`);
+    } catch (err) {
+      if (err instanceof S.ChybaSkladu) return formularKarty(reply, request, { hodnoty, error: CHYBY[err.kod] ?? CHYBY.nazev });
+      throw err;
+    }
+  });
+
+  // ── Karty z prodaného zboží (start Evidence) ─────────────────
+  // SKU z objednávek e-shopu, která ještě nemají vazbu: návrh karty
+  // (kód ze SKU, název z poslední objednávky, kód dodavatele z exportu
+  // do skladu). Existuje-li karta s navrženým kódem, SKU se k ní připojí.
+  const neprirazenaSku = async (shopId) => {
+    const radky = await sql`
+        SELECT upper(btrim(i.sku)) AS sku,
+               (array_agg(i.name ORDER BY o.created_at DESC, i.id DESC))[1] AS nazev,
+               COALESCE((array_agg(NULLIF(btrim(i.supplier_code), '') ORDER BY o.created_at DESC, i.id DESC)
+                          FILTER (WHERE btrim(i.supplier_code) <> ''))[1], '') AS kod_dodavatele,
+               SUM(i.quantity)::int AS prodano, count(DISTINCT i.order_id)::int AS objednavek, max(o.created_at) AS naposledy
+          FROM shop_order_items i JOIN shop_orders o ON o.id = i.order_id
+         WHERE o.shop_id = ${shopId} AND btrim(i.sku) <> ''
+           AND upper(btrim(i.sku)) <> ALL(${[...POMOCNE]}::text[])
+           AND NOT EXISTS (SELECT 1 FROM sklad_vazby v WHERE v.shop_id = ${shopId} AND v.sku = upper(btrim(i.sku)))
+         GROUP BY upper(btrim(i.sku))
+         ORDER BY max(o.created_at) DESC, upper(btrim(i.sku))
+         LIMIT ${MAX_Z_PRODEJE}`;
+    const kody = radky.map((r) => S.kodKarty(r.sku));
+    const existujici = new Map((kody.length
+      ? await sql`SELECT id, kod, nazev FROM sklad_polozky WHERE kod = ANY(${kody}::text[])` : []).map((k) => [k.kod, k]));
+    return radky.map((r, i) => ({
+      ...r, kod: kody[i], kodOk: /^[A-Z0-9][A-Z0-9._-]{0,39}$/.test(kody[i]), karta: existujici.get(kody[i]) ?? null,
+    }));
+  };
+
+  fastify.get('/obchod/sklad/z-prodeje', async (request, reply) => {
+    const seznam = await eshopy();
+    const shopId = celeCislo(request.query.eshop);
+    const eshop = seznam.find((e) => e.id === shopId) ?? null;
+    const sku = eshop ? await neprirazenaSku(eshop.id) : [];
+    return vykresli(reply, request, 'sklad-formular', {
+      pageTitle: 'Karty z prodaného zboží', druh: 'z-prodeje', eshopy: seznam, eshop, sku,
+      error: CHYBY[parametr(request.query.error)] || null,
+    });
+  });
+
+  fastify.post('/obchod/sklad/z-prodeje', async (request, reply) => {
+    const b = request.body ?? {};
+    const shopId = celeCislo(b.eshop);
+    if (!shopId) return reply.redirect(`${CESTA}/z-prodeje?error=eshop`);
+    const vybrane = new Set([].concat(b.sku ?? []).map((x) => S.skuVazby(x)).filter(Boolean).slice(0, MAX_Z_PRODEJE));
+    if (!vybrane.size) return reply.redirect(`${CESTA}/z-prodeje?eshop=${shopId}&error=vyber`);
+    // Název, kód dodavatele i existující kartu bere server z databáze, ne z formuláře.
+    const radky = (await neprirazenaSku(shopId)).filter((r) => vybrane.has(r.sku) && r.kodOk);
+    if (!radky.length) return reply.redirect(`${CESTA}/z-prodeje?eshop=${shopId}&error=vyber`);
+    const pocet = await S.transakceSkladu(sql, async (tx) => {
+      let n = 0;
+      for (const r of radky) {
+        const [stejna] = await tx`SELECT id FROM sklad_polozky WHERE kod = ${r.kod}`;
+        const kartaId = stejna?.id ?? (await S.zalozKartu(tx, {
+          kod: r.kod, nazev: String(r.nazev || r.sku).trim().slice(0, 200), kodDodavatele: r.kod_dodavatele.slice(0, 60),
+          uzivatelId: request.user.id,
+        })).id;
+        await S.pridejVazbu(tx, { shopId, sku: r.sku, kartaId, uzivatelId: request.user.id });
+        n += 1;
+      }
+      return n;
+    });
+    request.log.info({ eshop: shopId, pocet, userId: request.user.id }, 'sklad: karty z prodaného zboží');
+    return reply.redirect(`${CESTA}?saved=z-prodeje&pocet=${pocet}`);
+  });
+
   // ── Příjem ───────────────────────────────────────────────────
-  const formularPrijmu = async (reply, request, { hodnoty = {}, error = null } = {}) => vykresli(reply, request, 'sklad-formular', {
-    pageTitle: 'Příjem zboží', druh: 'prijem', karty: await kartyProFormular(),
+  const formularPrijmu = async (reply, request, { hodnoty = {}, faktura = null, error = null } = {}) => vykresli(reply, request, 'sklad-formular', {
+    pageTitle: faktura ? `Příjem k faktuře ${faktura.supplier_number || faktura.number}` : 'Příjem zboží', druh: 'prijem',
+    karty: await kartyProFormular(), faktura,
     radku: Math.max(RADKU_PRIJMU, Number(hodnoty.radku) || 0), hodnoty, klic: hodnoty.klic || novyKlic(), error,
   });
 
   fastify.get('/obchod/sklad/prijem', async (request, reply) => {
     const karta = celeCislo(request.query.karta);
-    return formularPrijmu(reply, request, { hodnoty: karta ? { karta_0: String(karta) } : {} });
+    const hodnoty = karta ? { karta_0: String(karta) } : {};
+    const idFaktury = parametr(request.query.faktura);
+    if (!idFaktury) return formularPrijmu(reply, request, { hodnoty });
+    const faktura = await fakturaProPrijem(idFaktury);
+    if (!faktura) return formularPrijmu(reply, request, { hodnoty, error: CHYBY.faktura });
+    return formularPrijmu(reply, request, {
+      faktura,
+      hodnoty: { ...hodnoty, dodavatel: faktura.supplier ?? '', poznamka: `Faktura ${faktura.supplier_number || faktura.number}` },
+    });
   });
 
   fastify.post('/obchod/sklad/prijem', async (request, reply) => {
     const b = request.body ?? {};
     const hodnoty = { ...b, klic: parametr(b.klic) };
-    const chyba = (kod) => formularPrijmu(reply, request, { hodnoty, error: CHYBY[kod] ?? CHYBY.prazdny });
+    const idFaktury = parametr(b.faktura);
+    const faktura = idFaktury ? await fakturaProPrijem(idFaktury) : null;
+    const chyba = (kod) => formularPrijmu(reply, request, { hodnoty, faktura, error: CHYBY[kod] ?? CHYBY.prazdny });
+    if (idFaktury && !faktura) return chyba('faktura');
     const radky = [];
     for (let i = 0; i < MAX_RADKU; i++) {
       const karta = parametr(b[`karta_${i}`]);
@@ -325,10 +510,13 @@ export default async function obchodSkladRoutes(fastify) {
     try {
       const d = await S.transakceSkladu(sql, (tx) => S.prijem(tx, {
         radky, vedlejsiNaklady: vedlejsi, dodavatel: parametr(b.dodavatel).slice(0, 200), nakupniDokladId,
+        fakturaId: faktura?.id ?? null,
         poznamka: String(b.poznamka ?? '').trim().slice(0, 2000), klic, uzivatelId: request.user.id,
       }));
       poZapisu(request);
-      request.log.info({ doklad: d.cislo, radku: radky.length, userId: request.user.id }, 'sklad: příjem');
+      request.log.info({ doklad: d.cislo, radku: radky.length, faktura: faktura?.id ?? null, userId: request.user.id }, 'sklad: příjem');
+      // K faktuře rovnou na doklad: tam je srovnání s částkou faktury.
+      if (faktura) return reply.redirect(`${CESTA}/doklady/${d.id}?saved=${d.opakovani ? 'opakovani' : 'prijem'}`);
       return reply.redirect(`${CESTA}?saved=${d.opakovani ? 'opakovani' : 'prijem'}&doklad=${encodeURIComponent(d.cislo)}`);
     } catch (err) {
       if (err instanceof S.ChybaSkladu) return chyba(err.kod);
@@ -337,10 +525,11 @@ export default async function obchodSkladRoutes(fastify) {
   });
 
   // ── Inventura ────────────────────────────────────────────────
-  const formularInventury = async (reply, request, { hodnoty = {}, error = null } = {}) => {
+  const formularInventury = async (reply, request, { hodnoty = {}, eshop = null, error = null } = {}) => {
     const karty = await sql`
-      SELECT p.id, p.kod, p.nazev FROM sklad_polozky p
-       WHERE p.aktivni OR EXISTS (SELECT 1 FROM sklad_pohyby h WHERE h.sklad_polozka_id = p.id)
+      SELECT p.id, p.kod, p.nazev, p.kod_dodavatele FROM sklad_polozky p
+       WHERE (p.aktivni OR EXISTS (SELECT 1 FROM sklad_pohyby h WHERE h.sklad_polozka_id = p.id))
+         ${eshop ? sql`AND EXISTS (SELECT 1 FROM sklad_vazby v WHERE v.sklad_polozka_id = p.id AND v.shop_id = ${eshop})` : sql``}
        ORDER BY p.nazev, p.id LIMIT 500`;
     const ids = karty.map((k) => k.id);
     const [stav, znacky, otevrene] = await Promise.all([
@@ -353,19 +542,19 @@ export default async function obchodSkladRoutes(fastify) {
          ORDER BY r.id` : [],
     ]);
     return vykresli(reply, request, 'sklad-formular', {
-      pageTitle: 'Inventura', druh: 'inventura',
+      pageTitle: 'Inventura', druh: 'inventura', eshopy: await eshopy(), eshop,
       karty: karty.map((k) => ({ ...k, ...stav.get(k.id), znacka: znacky.get(k.id), otevrene: otevrene.filter((r) => r.sklad_polozka_id === k.id) })),
       hodnoty, klic: hodnoty.klic || novyKlic(), error,
     });
   };
 
-  fastify.get('/obchod/sklad/inventura', async (request, reply) => formularInventury(reply, request));
+  fastify.get('/obchod/sklad/inventura', async (request, reply) => formularInventury(reply, request, { eshop: celeCislo(request.query.eshop) }));
 
   fastify.post('/obchod/sklad/inventura', async (request, reply) => {
     const b = request.body ?? {};
     const klic = /^[0-9a-f-]{36}$/.test(parametr(b.klic)) ? parametr(b.klic) : null;
     const chyba = (kod, sKlicem = true) => formularInventury(reply, request, {
-      hodnoty: { ...b, klic: sKlicem ? klic : null }, error: CHYBY[kod] ?? CHYBY.prazdna,
+      hodnoty: { ...b, klic: sKlicem ? klic : null }, eshop: celeCislo(b.eshop), error: CHYBY[kod] ?? CHYBY.prazdna,
     });
     const ids = [].concat(b.karty ?? []).map(celeCislo).filter(Boolean).slice(0, 500);
     const radky = [];
@@ -431,24 +620,46 @@ export default async function obchodSkladRoutes(fastify) {
     let kandidati = [];
     if (orderId) {
       [objednavka] = await sql`
-        SELECT so.order_id, o.order_number, o.status, s.name AS eshop
+        SELECT so.order_id, o.order_number, o.status, s.name AS eshop, true AS sledovana
           FROM sklad_objednavky so JOIN shops s ON s.id = so.shop_id
           LEFT JOIN shop_orders o ON o.id = so.order_id
-         WHERE so.order_id = ${orderId}`;
-      if (objednavka) {
+         WHERE so.order_id = ${orderId}
+        UNION ALL
+        SELECT d.order_id, o.order_number, o.status, s.name AS eshop, false AS sledovana
+          FROM sklad_doklady d LEFT JOIN shop_orders o ON o.id = d.order_id LEFT JOIN shops s ON s.id = o.shop_id
+         WHERE d.druh = 'vydej' AND d.order_id = ${orderId}
+           AND NOT EXISTS (SELECT 1 FROM sklad_objednavky so WHERE so.order_id = d.order_id)
+        LIMIT 1`;
+      if (objednavka?.sledovana) {
         karty = await sql`
           SELECT p.id, p.kod, p.nazev, SUM(r.mnozstvi - r.vraceno)::int AS lze
             FROM sklad_rezervace r JOIN sklad_polozky p ON p.id = r.sklad_polozka_id
            WHERE r.order_id = ${orderId} AND r.stav = 'vydana'
            GROUP BY p.id ORDER BY p.nazev, p.id`;
+      } else if (objednavka) {
+        // Evidence: kolik výdejky odepsaly, minus dřívější vratky.
+        karty = await sql`
+          SELECT p.id, p.kod, p.nazev, (-SUM(h.mnozstvi))::int AS lze
+            FROM sklad_pohyby h JOIN sklad_polozky p ON p.id = h.sklad_polozka_id
+           WHERE h.order_id = ${orderId} AND h.druh IN ('vydej','vratka')
+           GROUP BY p.id HAVING -SUM(h.mnozstvi) > 0 ORDER BY p.nazev, p.id`;
       }
     } else {
       kandidati = await sql`
-        SELECT r.order_id, o.order_number, o.status, SUM(r.mnozstvi - r.vraceno)::int AS lze, max(r.zmeneno_at) AS kdy
-          FROM sklad_rezervace r LEFT JOIN shop_orders o ON o.id = r.order_id
-         WHERE r.stav = 'vydana' AND r.vraceno < r.mnozstvi
-         GROUP BY r.order_id, o.order_number, o.status
-         ORDER BY max(r.zmeneno_at) DESC LIMIT 50`;
+        SELECT x.order_id, o.order_number, o.status, x.lze, x.kdy
+          FROM (
+            SELECT r.order_id, SUM(r.mnozstvi - r.vraceno)::int AS lze, max(r.zmeneno_at) AS kdy
+              FROM sklad_rezervace r
+             WHERE r.stav = 'vydana' AND r.vraceno < r.mnozstvi
+             GROUP BY r.order_id
+            UNION ALL
+            SELECT h.order_id, (-SUM(h.mnozstvi))::int AS lze, max(h.created_at) AS kdy
+              FROM sklad_pohyby h
+             WHERE h.order_id IS NOT NULL AND h.druh IN ('vydej','vratka') AND h.rezervace_id IS NULL
+               AND NOT EXISTS (SELECT 1 FROM sklad_objednavky so WHERE so.order_id = h.order_id)
+             GROUP BY h.order_id HAVING -SUM(h.mnozstvi) > 0
+          ) x LEFT JOIN shop_orders o ON o.id = x.order_id
+         ORDER BY x.kdy DESC LIMIT 50`;
     }
     return vykresli(reply, request, 'sklad-formular', {
       pageTitle: 'Vratka', druh: 'vratka', objednavka, karty, kandidati, hodnoty, klic: hodnoty.klic || novyKlic(),
@@ -521,7 +732,7 @@ export default async function obchodSkladRoutes(fastify) {
   // ── Doklad ───────────────────────────────────────────────────
   fastify.get('/obchod/sklad/doklady/:did', async (request, reply) => {
     const d = request.dokladSkladu;
-    const [pohyby, inventura, [obj], [nabidka], [kdo]] = await Promise.all([
+    const [pohyby, inventura, [obj], [nabidka], [kdo], [faktura]] = await Promise.all([
       sql`
         SELECT h.druh, h.mnozstvi, h.nakupni_cena, h.order_id, p.id AS karta_id, p.kod, p.nazev, o.order_number
           FROM sklad_pohyby h JOIN sklad_polozky p ON p.id = h.sklad_polozka_id
@@ -534,10 +745,15 @@ export default async function obchodSkladRoutes(fastify) {
       d.order_id ? sql`SELECT order_number FROM shop_orders WHERE id = ${d.order_id}` : [],
       d.nakupni_doklad_id ? sql`SELECT id, cislo FROM nakupni_doklady WHERE id = ${d.nakupni_doklad_id}` : [],
       d.created_by ? sql`SELECT first_name, last_name FROM users WHERE id = ${d.created_by}` : [],
+      d.faktura_id ? sql`SELECT id, type, number, supplier_number, amount, currency FROM accounting_invoices WHERE id = ${d.faktura_id}` : [],
     ]);
+    // Příjemka k faktuře: součet všech příjemek k ní proti základu faktury.
+    const srovnani = d.druh === 'prijem' && faktura ? await fakturaProPrijem(faktura.id) : null;
     return vykresli(reply, request, 'sklad-doklad', {
       pageTitle: `${POPISY_DOKLADU[d.druh]} ${d.cislo}`, d, pohyby, inventura,
       objednavka: obj ?? null, nabidka: nabidka ?? null, kdo: kdo ?? null,
+      faktura: faktura ?? null, srovnani, fakturaSmazana: Boolean(d.faktura_id && !faktura),
+      ulozeno: hlaskaUlozeno(request.query),
     });
   });
 }

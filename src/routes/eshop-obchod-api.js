@@ -28,7 +28,7 @@ import { getDb } from '../db.js';
 import { eshopPodleKlice, zaznamenejPouziti } from '../eshop-klice.js';
 import { branaKataloguEshopu, etagKatalogu, katalogProApi, shodaEtagu, VZOR_SOUBORU_FOTKY } from '../katalog.js';
 import { posliFotku } from '../katalog-fotky.js';
-import { dostupnostSku, nastaveniSkladu } from '../sklad.js';
+import { dostupnostSku, nastaveniSkladu, rezervuje } from '../sklad.js';
 import { ChybaPokladny, zalozObjednavku, obnovRezervaci, zmenPlatbu } from '../obchod-objednavka.js';
 
 /** Nejvýš tolik souborů fotek se v procesu posílá najednou, další dostanou 503. */
@@ -163,7 +163,7 @@ export default async function eshopObchodApiRoutes(fastify) {
 
   const branaSkladu = async (request, reply) => {
     const nast = await nastaveniSkladu(sql, request.eshop.id);
-    if (nast.rezim === 'vypnuto') return chybaObchodu(reply, 404, 'nepodporovano');
+    if (!rezervuje(nast.rezim)) return chybaObchodu(reply, 404, 'nepodporovano'); // Evidence: weby beze změny
     request.sklad = nast;
   };
 

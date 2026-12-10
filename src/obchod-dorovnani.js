@@ -82,10 +82,13 @@ async function tik(sql, log, volby) {
       UNION SELECT shop_id FROM shop_sklad WHERE rezim <> 'vypnuto' ${omez(sql, 'shop_id', jenEshopy)}) x`;
   if (!n) return { eshopu: 0 };
 
-  const v = { eshopu: n, srovnano: 0, sledovano: 0, selhalo: [], katalog: 0, dokonceno: 0, denni: null, souhrn: null, upozorneni: null };
+  const v = { eshopu: n, srovnano: 0, sledovano: 0, vydejek: 0, smazanychFaktur: 0, selhalo: [], katalog: 0, dokonceno: 0, denni: null, souhrn: null, upozorneni: null };
   let chyba = '';
   try {
+    // Výdejky před srovnáním: faktura vystavená s Vyřízena vydá s dokladem.
+    await vydejkyPodleFaktur(sql, log, v, volby);
     await dorovnejSklad(sql, log, v, volby);
+    await kontrolaSmazanychFaktur(sql, log, v, volby);
     await kontrolaKatalogu(sql, log, v, volby);
     v.dokonceno = await dokonciNedokoncene(sql, log, { jenEshopy: volby.jenEshopy ?? null });
     v.denni = await denniKontrola(sql, log, volby);
@@ -157,7 +160,7 @@ async function dorovnejSklad(sql, log, v, { jenEshopy = null } = {}) {
   const kandidati = await sql`
     SELECT so.order_id, so.shop_id, s.rezim, o.order_number
       FROM sklad_objednavky so
-      JOIN shop_sklad s ON s.shop_id = so.shop_id AND s.rezim <> 'vypnuto'
+      JOIN shop_sklad s ON s.shop_id = so.shop_id AND s.rezim = ANY(${S.REZIMY_S_REZERVACI}::text[])
       LEFT JOIN shop_orders o ON o.id = so.order_id
      WHERE (so.objednavka_at > now() - interval '180 days'
             OR EXISTS (SELECT 1 FROM sklad_rezervace r WHERE r.order_id = so.order_id AND r.stav IN ('aktivni','chybi')))
@@ -178,14 +181,16 @@ async function dorovnejSklad(sql, log, v, { jenEshopy = null } = {}) {
 
   // Objednávky, které sklad ještě nesleduje (staré API, schválená nabídka,
   // pokladna při Vypnuto). Starší než 2 minuty: staré API vkládá položky
-  // po jedné. Od `sledovat_od`, které se nikdy neposouvá.
+  // po jedné. Od `sledovat_od` (posune ho jen přechod z Evidence); objednávku
+  // s výdejkou ne, ta už zboží odepsala (migrace 072).
   const nove = await sql`
     SELECT o.id AS order_id, o.id, o.shop_id, o.created_at, o.order_number, s.rezim
       FROM shop_sklad s
       JOIN shop_orders o ON o.shop_id = s.shop_id
-     WHERE s.rezim <> 'vypnuto' AND o.created_at >= s.sledovat_od
+     WHERE s.rezim = ANY(${S.REZIMY_S_REZERVACI}::text[]) AND o.created_at >= s.sledovat_od
        AND o.created_at < now() - interval '2 minutes'
        AND NOT EXISTS (SELECT 1 FROM sklad_objednavky so WHERE so.order_id = o.id)
+       AND NOT EXISTS (SELECT 1 FROM sklad_doklady d WHERE d.druh = 'vydej' AND d.order_id = o.id)
        ${omez(sql, 's.shop_id', jenEshopy)}
      ORDER BY o.created_at
      LIMIT ${NESLEDOVANYCH_NA_TIK}`;
@@ -197,6 +202,72 @@ async function dorovnejSklad(sql, log, v, { jenEshopy = null } = {}) {
     });
     if (hotovo) v.sledovano += 1;
   }
+}
+
+// ── Výdejky podle faktur (migrace 072) ─────────────────────────
+
+/**
+ * Vystavené faktury k objednávkám e-shopů se skladem (i Evidence) od
+ * `faktury_od`, jejichž objednávka ještě nemá výdejku. Každá ve vlastní
+ * transakci pod zámkem objednávky (S.vydejka).
+ */
+async function vydejkyPodleFaktur(sql, log, v, { jenEshopy = null } = {}) {
+  const faktury = await sql`
+    SELECT i.id AS faktura_id, i.order_id, o.shop_id, o.order_number, s.rezim
+      FROM accounting_invoices i
+      JOIN shop_orders o ON o.id = i.order_id
+      JOIN shop_sklad s ON s.shop_id = o.shop_id AND s.rezim <> 'vypnuto' AND s.faktury_od IS NOT NULL
+     WHERE i.type = 'issued' AND i.issue_date >= s.faktury_od
+       AND NOT EXISTS (SELECT 1 FROM sklad_doklady d WHERE d.druh = 'vydej' AND d.order_id = i.order_id)
+       ${omez(sql, 'o.shop_id', jenEshopy)}
+     ORDER BY i.issue_date, i.created_at, i.id
+     LIMIT ${KANDIDATU_NA_TIK}`;
+  for (const f of faktury) {
+    const d = await poObjednavce(sql, log, v, f, (tx) => S.vydejka(tx, f.faktura_id));
+    if (d && !d.opakovani) v.vydejek += 1;
+  }
+}
+
+/**
+ * Doklady skladu, jejichž faktura zmizela. Výdejka se přepojí na jinou
+ * vystavenou fakturu téže objednávky (opravná faktura), jinak vznikne
+ * problém `faktura-smazana` pro člověka (vratka, oprava).
+ */
+async function kontrolaSmazanychFaktur(sql, log, v, { jenEshopy = null } = {}) {
+  const omezDoklady = jenEshopy
+    ? sql`AND (d.order_id IN (SELECT id FROM shop_orders WHERE shop_id = ANY(${jenEshopy}::int[]))
+               OR (d.druh = 'prijem' AND EXISTS (SELECT 1 FROM sklad_pohyby h JOIN sklad_vazby z ON z.sklad_polozka_id = h.sklad_polozka_id
+                                                  WHERE h.doklad_id = d.id AND z.shop_id = ANY(${jenEshopy}::int[]))))`
+    : sql``;
+  const doklady = await sql`
+    SELECT d.id, d.cislo, d.druh, d.order_id, d.faktura_id, o.shop_id, o.order_number,
+           (SELECT i.id FROM accounting_invoices i
+             WHERE d.druh = 'vydej' AND i.order_id = d.order_id AND i.type = 'issued'
+             ORDER BY i.created_at DESC, i.id DESC LIMIT 1) AS nova_faktura
+      FROM sklad_doklady d
+      LEFT JOIN shop_orders o ON o.id = d.order_id
+     WHERE d.faktura_id IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM accounting_invoices i WHERE i.id = d.faktura_id)
+       AND NOT EXISTS (SELECT 1 FROM obchod_problemy p WHERE p.druh = 'faktura-smazana' AND p.predmet = 'doklad:' || d.id)
+       ${omezDoklady}
+     LIMIT ${KANDIDATU_NA_TIK}`;
+  if (!doklady.length) return;
+  await S.transakceSkladu(sql, async (tx) => {
+    for (const d of doklady) {
+      if (d.nova_faktura) {
+        await tx`UPDATE sklad_doklady SET faktura_id = ${d.nova_faktura} WHERE id = ${d.id} AND druh = 'vydej'`;
+        continue;
+      }
+      const id = await S.zapisProblem(tx, {
+        druh: 'faktura-smazana', predmet: `doklad:${d.id}`, shopId: d.shop_id ?? null, orderId: d.order_id ?? null,
+        text: d.druh === 'vydej'
+          ? `Faktura k výdejce ${d.cislo} (objednávka ${cislo(d)}) byla smazaná. Pokud zboží neodešlo, vraťte ho vratkou nebo opravou.`
+          : `Přijatá faktura k příjemce ${d.cislo} byla smazaná. Zkontrolujte, jestli příjem platí; jinak ho opravte.`,
+        detail: { doklad: d.cislo },
+      });
+      if (id) v.smazanychFaktur += 1;
+    }
+  }).catch((err) => log?.warn?.({ err }, 'obchod: kontrola smazaných faktur selhala'));
 }
 
 // ── Katalog ────────────────────────────────────────────────────
@@ -297,7 +368,7 @@ export async function denniKontrola(sql, log, { ted = new Date(), jenEshopy = nu
   const vse = await sql`
     SELECT so.order_id, so.shop_id, s.rezim, o.order_number
       FROM sklad_objednavky so
-      JOIN shop_sklad s ON s.shop_id = so.shop_id AND s.rezim <> 'vypnuto'
+      JOIN shop_sklad s ON s.shop_id = so.shop_id AND s.rezim = ANY(${S.REZIMY_S_REZERVACI}::text[])
       LEFT JOIN shop_orders o ON o.id = so.order_id
      WHERE (so.objednavka_at > now() - interval '180 days'
             OR EXISTS (SELECT 1 FROM sklad_rezervace r WHERE r.order_id = so.order_id AND r.stav IN ('aktivni','chybi')))

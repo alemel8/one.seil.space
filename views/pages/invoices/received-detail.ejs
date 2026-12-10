@@ -324,11 +324,32 @@
       </div>
     </div>
 
+    <% if (locals.prijemky && prijemky.length) {
+      const naskladneno = prijemky.reduce((a, d) => a + Number(d.castka), 0);
+      const rozdil = Math.round((Number(invoice.amount) - naskladneno) * 100) / 100;
+    %>
+    <!-- Sklad: příjemky k faktuře (Obchod → Sklad) -->
+    <div class="card" data-sklad-faktury>
+      <div class="card-header"><strong>Sklad</strong></div>
+      <div class="card-body" style="display:flex;flex-direction:column;gap:6px;font-size:13px;">
+        <% prijemky.forEach(function (d) { %>
+        <div style="display:flex;justify-content:space-between;"><a href="/obchod/sklad/doklady/<%= d.id %>" class="mono"><%= d.cislo %></a><span><%= fmt(d.castka) %> Kč</span></div>
+        <% }) %>
+        <% if (!invoice.currency || invoice.currency === 'CZK') { %>
+        <div style="color:var(--text-muted);"><%= Math.abs(rozdil) < 1 ? 'Součet příjemek sedí se základem faktury.' : 'Proti základu faktury chybí ' + fmt(rozdil) + ' Kč (doprava nebo zboží mimo sklad?).' %></div>
+        <% } %>
+      </div>
+    </div>
+    <% } %>
+
     <!-- Akce -->
     <div class="card">
       <div class="card-header"><strong>Akce</strong></div>
       <div class="card-body" style="display:flex;flex-direction:column;gap:8px;">
         <a href="?upravit=1" class="btn btn-outline jen-zobrazeni" data-upravit-otevrit style="width:100%;">✏️ Upravit fakturu</a>
+        <% if (locals.prijemky) { %>
+        <a href="/obchod/sklad/prijem?faktura=<%= encodeURIComponent(invoice.id) %>" class="btn btn-ghost jen-zobrazeni" data-naskladnit style="width:100%;text-align:center;">📦 Naskladnit<%= prijemky.length ? ' další' : '' %></a>
+        <% } %>
         <button class="btn btn-ghost" data-modal-open="modalStatus" style="width:100%;">🔄 Změnit stav</button>
         <% if (!bankTx && invoice.status !== 'Zaplacena') { %>
         <a href="/ucetnictvi/banka?parovat=<%= invoice.id %>" class="btn btn-ghost" style="width:100%;text-align:center;">🔗 Spárovat s bankou</a>

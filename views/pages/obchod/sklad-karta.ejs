@@ -1,6 +1,7 @@
 <%#
   Obchod → Sklad → karta (src/routes/obchod-sklad.js): stav, otevřené
-  rezervace, vazby na SKU e-shopů, pohyby a úprava názvu a poznámky.
+  rezervace, vazby na SKU e-shopů (přidat, odebrat), pohyby a úprava
+  názvu, kódu dodavatele a poznámky.
 %>
 <%
   const CESTA = '/obchod/sklad';
@@ -13,7 +14,7 @@
   <div class="page-header-left">
     <a href="<%= CESTA %>" class="zpet">← Sklad</a>
     <h1><%= k.nazev %></h1>
-    <p><span class="mono"><%= k.kod %></span><% if (!k.aktivni) { %> · <span class="badge badge-neutral">Neaktivní</span><% } %></p>
+    <p><span class="mono"><%= k.kod %></span><% if (k.kod_dodavatele) { %> · dodavatel <span class="mono"><%= k.kod_dodavatele %></span><% } %><% if (!k.aktivni) { %> · <span class="badge badge-neutral">Neaktivní</span><% } %></p>
   </div>
   <div class="page-header-akce">
     <a href="<%= CESTA %>/prijem?karta=<%= k.id %>" class="btn btn-primary">Příjem</a>
@@ -48,13 +49,35 @@
   </div>
 </div>
 
-<div class="card obchod-karta">
+<div class="card obchod-karta" id="vazby">
   <div class="card-header"><h2 class="pop-nadpis">Prodává se jako</h2></div>
   <div class="card-body">
     <% if (!vazby.length) { %><div class="sekundarni">Žádný e-shop tuhle kartu neprodává.</div><% } %>
-    <ul class="obchod-seznam">
-      <% vazby.forEach(function (v) { %><li><%= v.eshop %> · <span class="mono"><%= v.sku %></span><%= v.pocet > 1 ? ' (' + v.pocet + ' ks v balení)' : '' %></li><% }) %>
+    <ul class="obchod-seznam" data-vazby>
+      <% vazby.forEach(function (v) { %>
+      <li>
+        <%= v.eshop %> · <span class="mono"><%= v.sku %></span><%= v.pocet > 1 ? ' (' + v.pocet + ' ks karty v jednom kusu)' : '' %>
+        <form method="post" action="<%= CESTA %>/karty/<%= k.id %>/vazby/odebrat" style="display:inline;"
+              data-potvrdit="Odebrat vazbu <%= v.sku %>? Další objednávky s tímto SKU už kartu neodepíšou." onsubmit="return confirm(this.dataset.potvrdit)">
+          <input type="hidden" name="eshop" value="<%= v.shop_id %>">
+          <input type="hidden" name="sku" value="<%= v.sku %>">
+          <button type="submit" class="btn btn-ghost btn-sm">Odebrat</button>
+        </form>
+      </li>
+      <% }) %>
     </ul>
+    <form method="post" action="<%= CESTA %>/karty/<%= k.id %>/vazby" class="obchod-formular" data-formular="vazba">
+      <label class="form-label" for="vazba-eshop">E-shop</label>
+      <select id="vazba-eshop" name="eshop" class="form-control" required>
+        <option value="">–</option>
+        <% eshopy.forEach(function (e) { %><option value="<%= e.id %>"><%= e.name %></option><% }) %>
+      </select>
+      <label class="form-label" for="vazba-sku">SKU v e-shopu</label>
+      <input type="text" id="vazba-sku" name="sku" maxlength="100" class="form-control mono" required>
+      <label class="form-label" for="vazba-pocet">Kusů karty v jednom kusu SKU</label>
+      <input type="text" inputmode="numeric" id="vazba-pocet" name="pocet" value="1" class="form-control obchod-cislo">
+      <div><button type="submit" class="btn btn-outline">Přidat SKU</button></div>
+    </form>
   </div>
 </div>
 
@@ -64,6 +87,8 @@
     <form method="post" action="<%= CESTA %>/karty/<%= k.id %>" class="obchod-formular">
       <label class="form-label" for="nazev">Název</label>
       <input type="text" id="nazev" name="nazev" value="<%= k.nazev %>" maxlength="200" required class="form-control">
+      <label class="form-label" for="kod_dodavatele">Kód dodavatele (podle faktury dodavatele)</label>
+      <input type="text" id="kod_dodavatele" name="kod_dodavatele" value="<%= k.kod_dodavatele %>" maxlength="60" class="form-control mono">
       <label class="form-label" for="poznamka">Poznámka</label>
       <textarea id="poznamka" name="poznamka" rows="3" maxlength="2000" class="form-control"><%= k.poznamka %></textarea>
       <label class="obchod-zaskrtnuti"><input type="checkbox" name="aktivni" value="1"<%= k.aktivni ? ' checked' : '' %>> Aktivní (nabízí se v příjmu a opravě)</label>

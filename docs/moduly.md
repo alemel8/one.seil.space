@@ -2005,14 +2005,37 @@ hlášky se do adresy dávají jen jako kód.
 | Route | Popis |
 |---|---|
 | `GET /obchod/sklad` | Záložky Stav (karty: na skladě, rezervováno, chybí, k prodeji, poslední nákupní cena, vazby na e-shopy), Rezervace (otevřené řádky po objednávkách s tlačítkem Odesláno), Problémy (problémy skladu s návodem a Vyřešeno), Pohyby, Doklady. Patička ukazuje stav dorovnání (`obchod_dorovnani_beh`): stojí přes 5 minut = červeně |
-| `GET`/`POST /obchod/sklad/karty/:id` | Karta: stav, otevřené rezervace, vazby, pohyby; úprava názvu, poznámky a „aktivní“ (neaktivní se nenabízí v příjmu a opravě) |
-| `GET`/`POST /obchod/sklad/prijem` | Příjemka: řádky karta / počet / cena za kus bez DPH (8 řádků, nejvýš 50), vedlejší náklady, dodavatel, číslo přijaté nabídky z Účetnictví (`nakupni_doklady`, druh `prijata_nabidka`), poznámka. `?karta=` předvybere kartu |
-| `GET`/`POST /obchod/sklad/inventura` | Náhled všech aktivních karet a karet s pohyby: na skladě, pole Napočítáno, otevřené rezervace k zaškrtnutí „už fyzicky odešlo“. Každá karta nese značku stavu; když se mezitím změnila, ukáže se nový náhled s novým klíčem a nic se nezaúčtuje. Prázdné pole = karta se nepočítala |
+| `GET`/`POST /obchod/sklad/karty/:id` | Karta: stav, otevřené rezervace, vazby, pohyby; úprava názvu, kódu dodavatele, poznámky a „aktivní“ (neaktivní se nenabízí v příjmu a opravě) |
+| `POST /obchod/sklad/karty/:id/vazby` | Vazba SKU e-shopu na kartu × kusů karty v jednom kusu SKU (`pridejVazbu`: bez pomocných řádků, vyřeší otevřený `neznamy-sku`, e-shopu bez řádku `shop_sklad` založí Vypnuto) |
+| `POST /obchod/sklad/karty/:id/vazby/odebrat` | Zruší vazbu; pohyby ani rezervace se nemění |
+| `GET`/`POST /obchod/sklad/karty/nova` | Nová karta bez katalogu: název, kód dodavatele, kód karty (jinak z kódu dodavatele, SKU nebo názvu), nepovinně e-shop + SKU + počet |
+| `GET`/`POST /obchod/sklad/z-prodeje` | Karty z prodaného zboží (start Evidence): SKU z objednávek e-shopu bez vazby (bez pomocných řádků, nejvýš 500), návrh karty s kódem ze SKU, názvem z poslední objednávky a kódem dodavatele z položky; existuje-li karta s tím kódem, SKU se k ní připojí. Server bere data z databáze, z formuláře jen vybraná SKU |
+| `GET`/`POST /obchod/sklad/prijem` | Příjemka: řádky karta / počet / cena za kus bez DPH (8 řádků, nejvýš 50), vedlejší náklady, dodavatel, číslo přijaté nabídky z Účetnictví (`nakupni_doklady`, druh `prijata_nabidka`), poznámka. `?karta=` předvybere kartu. `?faktura=<id>` příjemka k přijaté faktuře: hlavička faktury, dřívější příjemky k ní, dodavatel a poznámka předvyplněné; po zaúčtování detail dokladu se srovnáním součtu všech příjemek faktury se základem bez DPH (rozdíl pod 1 Kč = sedí). Karta v nabídce ukazuje i kód dodavatele |
+| `GET`/`POST /obchod/sklad/inventura` | Náhled všech aktivních karet a karet s pohyby (`?eshop=` jen karty s vazbou na e-shop): na skladě, pole Napočítáno, otevřené rezervace k zaškrtnutí „už fyzicky odešlo“. Každá karta nese značku stavu; když se mezitím změnila, ukáže se nový náhled s novým klíčem a nic se nezaúčtuje. Prázdné pole = karta se nepočítala |
 | `GET`/`POST /obchod/sklad/oprava` | Změna o ±n kusů s důvodem (výběr nebo text, povinný) |
-| `GET`/`POST /obchod/sklad/vratka` | Bez `?order=` seznam objednávek s odeslaným a nevráceným zbožím; s ním počty k vrácení po kartách. Víc, než odešlo, neprojde |
+| `GET`/`POST /obchod/sklad/vratka` | Bez `?order=` seznam objednávek s odeslaným a nevráceným zbožím (rezervace i výdejky Evidence); s ním počty k vrácení po kartách. Víc, než odešlo, neprojde |
 | `POST /obchod/sklad/objednavky/:oid/odeslano` | Výdej otevřených řádků objednávky hned (nečeká se na Vyřízena) |
 | `POST /obchod/sklad/problemy/:pid/vyresit` | Ruční vyřešení otevřeného problému skladu (`jak_vyreseno = 'rucne'`); problémy katalogu tudy ne |
-| `GET /obchod/sklad/doklady/:did` | Doklad: hlavička, pohyby, u inventury řádky (na skladě předtím, odešlo, napočítáno) |
+| `GET /obchod/sklad/doklady/:did` | Doklad: hlavička (i odkaz na fakturu, „faktura smazaná“), pohyby, u inventury řádky (na skladě předtím, odešlo, napočítáno), u příjemky k faktuře srovnání se základem faktury |
+
+**Sklad podle faktur** (migrace 072, rozhodnutí majitele 10. 12. 2026):
+
+- **Příjem** podle přijatých faktur: detail přijaté faktury má pro lidi
+  s `obchod.sklad` tlačítko Naskladnit (`/obchod/sklad/prijem?faktura=`)
+  a kartu Sklad s příjemkami k faktuře a rozdílem proti základu. Řádky se
+  přepisují ručně; karta nese kód dodavatele.
+- **Výdej** výdejkou `VY` podle vystavené faktury k objednávce e-shopu se
+  skladem (i Evidence), vystavené od `faktury_od`: tik dorovnání
+  (`vydejkyPodleFaktur`) volá `S.vydejka()`. Jedna výdejka na objednávku.
+  Evidence odepíše položky × vazby bez rezervací (záporný stav = problém),
+  Souběh a Ostrý vydají rezervace objednávky jako Vyřízena. SKU bez vazby dá
+  `neznamy-sku` s odkazem na Karty z prodaného zboží; kus pak odepíše oprava.
+- **Smazaná faktura** (`kontrolaSmazanychFaktur`): výdejka se přepojí na jinou
+  vystavenou fakturu objednávky, jinak problém `faktura-smazana` (vratka nebo
+  oprava); u příjemky problém. Vyřešený se nevrací.
+- **Start Evidence**: Karty z prodaného zboží → Nastavení obchodu: Evidence
+  s datem „faktury od“ = den inventury → Inventura (`?eshop=`) → Naskladnit
+  z faktur dodavatele od toho dne.
 
 Žádná routa skladu není pod `/api`; cesty jsou zapsané doslova kvůli strážci
 a testu katalogu přístupů. Testy: `test/obchod-sklad.test.js`.
@@ -2021,9 +2044,10 @@ a testu katalogu přístupů. Testy: `test/obchod-sklad.test.js`.
 
 Jen správce s uloženým právem `obchod.nastaveni` (`adminOnly`,
 `defaultDeny`; migrace 071 ho dala aktivním správcům). Přepínač e-shopů
-ukazuje jen e-shopy s katalogem v One SEILu (Toneráček ne). Každý zápis je
-transakce pod zámkem nastavení e-shopu (52007), zvýší verzi katalogu a
-zapíše událost `nastaveni`.
+ukazuje všechny e-shopy; karty katalogu, prodeje a mantinelů jen e-shopy
+s katalogem v One SEILu (Toneráček ne). Každý zápis je transakce pod zámkem
+nastavení e-shopu (52007); u e-shopu s katalogem zvýší verzi katalogu
+a zapíše událost `nastaveni` (bez katalogu jen log).
 
 - **Katalog**: zapnout jde jen s vyplněnou identitou e-shopu a aktivní řadou
   čísel objednávek; první zapnutí zapíše `aktivni_od`, které se už neposouvá.
@@ -2032,8 +2056,15 @@ zapíše událost `nastaveni`.
   prodej-zastaven`), web dál ukazuje katalog; rozpracované platby běží.
 - **Mantinely pokladny**: doprava a dobírka nejvýš (Kč), sleva nejvýš (%),
   kusů jednoho produktu a celé objednávky.
-- **Sklad**: režim Vypnuto / Souběh / Ostrý a lhůty držení (karta 90–1440
-  minut, strop 2–72 h od vzniku, převod 3–60 dní nebo do zaplacení).
+- **Sklad**: režim Vypnuto / Evidence / Souběh / Ostrý, „faktury od“ (den
+  inventury, 2020 až měsíc dopředu) a lhůty držení (karta 90–1440 minut,
+  strop 2–72 h od vzniku, převod 3–60 dní nebo do zaplacení).
+  - Evidence jde i bez katalogu (Dílna, Toneráček), chce datum a aspoň jednu
+    vazbu; nerezervuje, pokladna ani `/api/eshop/sklad` ji nevidí
+    (`S.rezervuje`). Ze Souběhu či Ostrého do ní nejde přímo (rezervace by
+    visely), z ní do Souběhu se `sledovat_od` posune na teď a dorovnání
+    přeskočí objednávky s výdejkou.
+  - Souběh a Ostrý jen s katalogem.
   - Souběh i Ostrý chtějí aspoň jednu vazbu a vazbu u každého zveřejněného
     produktu (zapíná se na kartě produktu „Vést skladem“).
   - Ostrý navíc identitu, aktivní řady objednávek, zálohových faktur i

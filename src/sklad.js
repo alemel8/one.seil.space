@@ -30,6 +30,14 @@ export const PLATBA_KARTOU = 'Platba kartou';
 export const PLATBA_PREVODEM = 'Bankovní převod';
 export const PLATBA_DOBIRKOU = 'Dobírka';
 
+/**
+ * Režimy, ve kterých sklad rezervuje kusy objednávkám (pokladna, tik,
+ * API). Evidence (migrace 072) jen počítá doklady: příjem z přijatých
+ * faktur, výdejky z vystavených; objednávky se nemění a nic se neodmítá.
+ */
+export const REZIMY_S_REZERVACI = Object.freeze(['soubeh', 'ostry']);
+export const rezervuje = (rezim) => REZIMY_S_REZERVACI.includes(rezim);
+
 const UZAVRENE = [STAV_VYRIZENA, STAV_STORNOVANA];
 const KRYTI = ['nekryta-rezervace', 'zaplaceno-bez-zbozi'];
 const MAX_KUSU = 100_000;
@@ -137,9 +145,9 @@ export async function posledniNakupniCena(db, kartaId) {
 /** Nastavení skladu e-shopu; bez řádku je sklad vypnutý. */
 export async function nastaveniSkladu(db, shopId) {
   const [r] = await db`
-    SELECT rezim, sledovat_od, lhuta_karty_min, max_drzeni_karty_h, lhuta_prevodu_dni
+    SELECT rezim, sledovat_od, faktury_od, lhuta_karty_min, max_drzeni_karty_h, lhuta_prevodu_dni
       FROM shop_sklad WHERE shop_id = ${shopId}`;
-  return r ?? { rezim: 'vypnuto', sledovat_od: null, lhuta_karty_min: 120, max_drzeni_karty_h: 24, lhuta_prevodu_dni: 7 };
+  return r ?? { rezim: 'vypnuto', sledovat_od: null, faktury_od: null, lhuta_karty_min: 120, max_drzeni_karty_h: 24, lhuta_prevodu_dni: 7 };
 }
 
 /**
@@ -204,6 +212,19 @@ export async function zacniSledovat(tx, objednavka, zdroj) {
     ON CONFLICT (order_id) DO NOTHING RETURNING order_id`;
   if (!novy) return { novy: false };
 
+  const { potreby, nezname } = await potrebyZPolozek(tx, shopId, orderId);
+  if (potreby.size) {
+    await tx`INSERT INTO sklad_potreby ${tx([...potreby].map(([k, pocet]) => ({ order_id: orderId, sklad_polozka_id: k, pocet })), 'order_id', 'sklad_polozka_id', 'pocet')}`;
+  }
+  await problemyNeznamychSku(tx, shopId, orderId, nezname);
+  return { novy: true, potreby, nezname };
+}
+
+/**
+ * Kusy po kartách z položek objednávky × vazeb e-shopu (pomocné řádky
+ * DOPRAVA, DOBIRKA, SLEVA-REG, PRACE se přeskočí). `nezname` = SKU bez vazby.
+ */
+async function potrebyZPolozek(tx, shopId, orderId) {
   const polozky = await tx`SELECT upper(btrim(sku)) AS sku, quantity FROM shop_order_items WHERE order_id = ${orderId}`;
   const kusu = new Map();
   for (const p of polozky) {
@@ -220,22 +241,23 @@ export async function zacniSledovat(tx, objednavka, zdroj) {
     sVazbou.add(v.sku);
     potreby.set(v.sklad_polozka_id, (potreby.get(v.sklad_polozka_id) ?? 0) + kusu.get(v.sku) * v.pocet);
   }
-  if (potreby.size) {
-    await tx`INSERT INTO sklad_potreby ${tx([...potreby].map(([k, pocet]) => ({ order_id: orderId, sklad_polozka_id: k, pocet })), 'order_id', 'sklad_polozka_id', 'pocet')}`;
+  return { potreby, nezname: skus.filter((s) => !sVazbou.has(s)) };
+}
+
+async function problemyNeznamychSku(tx, shopId, orderId, nezname, { doklad = null } = {}) {
+  if (!nezname.length) return;
+  const { rezim } = await nastaveniSkladu(tx, shopId);
+  const [o] = await tx`SELECT order_number FROM shop_orders WHERE id = ${orderId}`;
+  const cislo = cisloObjednavky({ ...o, order_id: orderId });
+  for (const sku of nezname) {
+    await zapisProblem(tx, {
+      druh: 'neznamy-sku', predmet: `sku:${shopId}:${sku}`, shopId, orderId,
+      text: doklad
+        ? `SKU ${sku} (objednávka ${cislo}) se nevede skladem, výdejka ${doklad} ho neodepsala: založte kartu s vazbou a kus odepište opravou`
+        : `SKU ${sku} (objednávka ${cislo}) se nevede skladem: chybí vazba na skladovou kartu`,
+      detail: { sku }, push: rezim === 'ostry',
+    });
   }
-  const nezname = skus.filter((s) => !sVazbou.has(s));
-  if (nezname.length) {
-    const { rezim } = await nastaveniSkladu(tx, shopId);
-    const [o] = await tx`SELECT order_number FROM shop_orders WHERE id = ${orderId}`;
-    for (const sku of nezname) {
-      await zapisProblem(tx, {
-        druh: 'neznamy-sku', predmet: `sku:${shopId}:${sku}`, shopId, orderId,
-        text: `SKU ${sku} (objednávka ${cisloObjednavky({ ...o, order_id: orderId })}) se nevede skladem: chybí vazba na skladovou kartu`,
-        detail: { sku }, push: rezim === 'ostry',
-      });
-    }
-  }
-  return { novy: true, potreby, nezname };
 }
 
 // ── Srovnání objednávky ────────────────────────────────────────
@@ -527,7 +549,7 @@ export async function overKryti(tx, karty) {
 
 // ── Doklady ────────────────────────────────────────────────────
 
-const PREDPONY = { prijem: 'PR', inventura: 'IV', vratka: 'VR', oprava: 'OP' };
+const PREDPONY = { prijem: 'PR', vydej: 'VY', inventura: 'IV', vratka: 'VR', oprava: 'OP' };
 
 async function existujiciDoklad(tx, klic) {
   if (!klic) return null;
@@ -536,11 +558,11 @@ async function existujiciDoklad(tx, klic) {
   return d ? { ...d, opakovani: true } : null;
 }
 
-async function zalozDoklad(tx, druh, { orderId = null, nakupniDokladId = null, dodavatel = '', vedlejsiNaklady = 0, poznamka = '', klic = null, uzivatelId = null } = {}) {
+async function zalozDoklad(tx, druh, { orderId = null, nakupniDokladId = null, fakturaId = null, dodavatel = '', vedlejsiNaklady = 0, poznamka = '', klic = null, uzivatelId = null } = {}) {
   const [d] = await tx`
-    INSERT INTO sklad_doklady (cislo, druh, order_id, nakupni_doklad_id, dodavatel, vedlejsi_naklady, poznamka, idempotentni_klic, created_by)
+    INSERT INTO sklad_doklady (cislo, druh, order_id, nakupni_doklad_id, faktura_id, dodavatel, vedlejsi_naklady, poznamka, idempotentni_klic, created_by)
     VALUES (dalsi_interni_cislo(${PREDPONY[druh]}, (now() AT TIME ZONE 'Europe/Prague')::date), ${druh}, ${orderId},
-            ${nakupniDokladId}, ${String(dodavatel).slice(0, 200)}, ${vedlejsiNaklady}, ${String(poznamka).slice(0, 2000)}, ${klic}, ${uzivatelId})
+            ${nakupniDokladId}, ${fakturaId}, ${String(dodavatel).slice(0, 200)}, ${vedlejsiNaklady}, ${String(poznamka).slice(0, 2000)}, ${klic}, ${uzivatelId})
     RETURNING id, cislo, druh`;
   return d;
 }
@@ -569,6 +591,91 @@ export async function vydejObjednavky(tx, orderId, { uzivatelId = null } = {}) {
   return { vydano: radky.reduce((s, r) => s + r.mnozstvi, 0), nekrytych: radky.filter((r) => r.stav === 'chybi').length };
 }
 
+// ── Výdejka podle vystavené faktury ────────────────────────────
+
+/**
+ * Výdejka VY k vystavené faktuře objednávky e-shopu se skladem (rozhodnutí
+ * majitele 10. 12. 2026: výdej všude podle faktury). Jedna na objednávku,
+ * proto opravná faktura nic nevydá podruhé. Bere jen fakturu vystavenou
+ * od `faktury_od` e-shopu.
+ *  - Sledovaná objednávka (Souběh, Ostrý): vydají se její otevřené řádky
+ *    rezervací a chybějící kusy do potřeby novým kolem, jako u Vyřízena.
+ *    Pozdější Vyřízena už nic nevydá (drženo = potřeba).
+ *  - Jinak (Evidence): pohyby `vydej` podle položek objednávky × vazeb,
+ *    bez rezervací. Záporný stav hlásí srovnejKryti jako problém.
+ * SKU bez vazby dá problém `neznamy-sku`. Výdejka vznikne i prázdná, ať se
+ * faktura nezpracovává znovu. Vrací null, když faktura výdej nespouští.
+ */
+export async function vydejka(tx, fakturaId, { uzivatelId = null } = {}) {
+  const [f] = await tx`
+    SELECT i.id, i.number, i.order_id, o.shop_id, s.rezim
+      FROM accounting_invoices i
+      JOIN shop_orders o ON o.id = i.order_id
+      JOIN shop_sklad s ON s.shop_id = o.shop_id
+     WHERE i.id = ${fakturaId} AND i.type = 'issued'
+       AND s.rezim <> 'vypnuto' AND s.faktury_od IS NOT NULL AND i.issue_date >= s.faktury_od`;
+  if (!f) return null;
+  await zamkniObjednavku(tx, f.order_id);
+  const [hotova] = await tx`SELECT id, cislo, druh FROM sklad_doklady WHERE druh = 'vydej' AND order_id = ${f.order_id}`;
+  if (hotova) return { ...hotova, opakovani: true };
+
+  const [so] = await tx`SELECT order_id FROM sklad_objednavky WHERE order_id = ${f.order_id}`;
+  let potreby;
+  let nezname = [];
+  if (so) {
+    potreby = new Map((await tx`SELECT sklad_polozka_id, pocet FROM sklad_potreby WHERE order_id = ${f.order_id}`)
+      .map((r) => [r.sklad_polozka_id, r.pocet]));
+  } else {
+    ({ potreby, nezname } = await potrebyZPolozek(tx, f.shop_id, f.order_id));
+  }
+  const kartyRez = so
+    ? (await tx`SELECT DISTINCT sklad_polozka_id FROM sklad_rezervace WHERE order_id = ${f.order_id}`).map((r) => r.sklad_polozka_id)
+    : [];
+  const karty = await zamkniKarty(tx, [...potreby.keys(), ...kartyRez]);
+  const poznamka = `Faktura ${f.number}`.slice(0, 500);
+  const doklad = await zalozDoklad(tx, 'vydej', { orderId: f.order_id, fakturaId: f.id, poznamka, uzivatelId });
+
+  let vydano = 0;
+  if (so) {
+    const rezervace = await tx`
+      SELECT id, order_id, sklad_polozka_id, kolo, mnozstvi, vraceno, stav FROM sklad_rezervace
+       WHERE order_id = ${f.order_id} ORDER BY sklad_polozka_id, kolo`;
+    for (const k of karty) {
+      const radky = rezervace.filter((r) => r.sklad_polozka_id === k);
+      const otevreny = radky.find((r) => r.stav !== 'vydana') ?? null;
+      const vydanoCiste = radky.filter((r) => r.stav === 'vydana').reduce((s, r) => s + r.mnozstvi - r.vraceno, 0);
+      const maxKolo = radky.reduce((m, r) => Math.max(m, r.kolo), 0);
+      let zbyva = (potreby.get(k) ?? 0) - vydanoCiste;
+      if (otevreny) {
+        if (zbyva > 0) {
+          await vydejRadku(tx, otevreny, zbyva, { uzivatelId, dokladId: doklad.id, poznamka });
+          vydano += zbyva;
+          zbyva = 0;
+        } else if (otevreny.stav !== 'uvolnena') {
+          await uvolni(tx, otevreny, 'storno');
+        }
+      }
+      if (zbyva > 0) {
+        const r = await noveKolo(tx, f.order_id, k, maxKolo + 1, zbyva);
+        await vydejRadku(tx, r, zbyva, { uzivatelId, dokladId: doklad.id, poznamka });
+        vydano += zbyva;
+      }
+    }
+  } else {
+    for (const [k, pocet] of potreby) {
+      await tx`
+        INSERT INTO sklad_pohyby (sklad_polozka_id, druh, mnozstvi, doklad_id, order_id, idempotentni_klic, poznamka, created_by)
+        VALUES (${k}, 'vydej', ${-pocet}, ${doklad.id}, ${f.order_id}, ${`vydej:vy:${doklad.id}:${k}`}, ${poznamka}, ${uzivatelId})`;
+      vydano += pocet;
+    }
+  }
+  await problemyNeznamychSku(tx, f.shop_id, f.order_id, nezname, { doklad: doklad.cislo });
+  await srovnejKryti(tx, karty);
+  if (so) await overObjednavku(tx, f.order_id);
+  await overKryti(tx, karty);
+  return { ...doklad, opakovani: false, vydano, nezname };
+}
+
 // ── Vratka ─────────────────────────────────────────────────────
 
 /**
@@ -590,7 +697,7 @@ export async function vratka(tx, { orderId, polozky, uzivatelId = null, klic = n
 
   await zamkniObjednavku(tx, orderId);
   const [so] = await tx`SELECT order_id FROM sklad_objednavky WHERE order_id = ${orderId}`;
-  if (!so) throw new ChybaSkladu('nesledovana', { orderId });
+  if (!so) return vratkaBezRezervaci(tx, { orderId, pozadavek, uzivatelId, klic, poznamka });
   await zamkniKarty(tx, [...pozadavek.keys()]);
   const vydane = await tx`
     SELECT id, sklad_polozka_id, kolo, mnozstvi, vraceno FROM sklad_rezervace
@@ -625,6 +732,34 @@ export async function vratka(tx, { orderId, polozky, uzivatelId = null, klic = n
   return { ...doklad, opakovani: false };
 }
 
+/**
+ * Vratka nesledované objednávky (Evidence): vrátit jde nejvýš to, co
+ * výdejky objednávky odepsaly, po odečtení dřívějších vratek.
+ */
+async function vratkaBezRezervaci(tx, { orderId, pozadavek, uzivatelId, klic, poznamka }) {
+  const karty = await zamkniKarty(tx, [...pozadavek.keys()]);
+  const bilance = new Map((await tx`
+    SELECT sklad_polozka_id,
+           (-COALESCE(SUM(mnozstvi) FILTER (WHERE druh = 'vydej'), 0)
+            - COALESCE(SUM(mnozstvi) FILTER (WHERE druh = 'vratka'), 0))::int AS lze
+      FROM sklad_pohyby WHERE order_id = ${orderId} AND druh IN ('vydej','vratka')
+     GROUP BY sklad_polozka_id`).map((r) => [r.sklad_polozka_id, r.lze]));
+  if (!bilance.size) throw new ChybaSkladu('nesledovana', { orderId });
+  for (const [k, pocet] of pozadavek) {
+    const lze = bilance.get(k) ?? 0;
+    if (pocet > lze) throw new ChybaSkladu('vratka-vic', { karta: k, lze });
+  }
+  const doklad = await zalozDoklad(tx, 'vratka', { orderId, poznamka, klic, uzivatelId });
+  for (const [k, pocet] of pozadavek) {
+    await tx`
+      INSERT INTO sklad_pohyby (sklad_polozka_id, druh, mnozstvi, doklad_id, order_id, idempotentni_klic, created_by)
+      VALUES (${k}, 'vratka', ${pocet}, ${doklad.id}, ${orderId}, ${`vratka:${doklad.id}:karta:${k}`}, ${uzivatelId})`;
+  }
+  await srovnejKryti(tx, karty);
+  await overKryti(tx, karty);
+  return { ...doklad, opakovani: false };
+}
+
 // ── Příjem ─────────────────────────────────────────────────────
 
 /**
@@ -651,7 +786,7 @@ const ctyriMista = (x) => Math.round(x * 10_000) / 10_000;
  * bez ceny podíl nedostane). Pak přidělení `chybi` podle priority.
  * `radky`: [{ kartaId, pocet, cena (Kč bez DPH za kus, nebo null) }].
  */
-export async function prijem(tx, { radky, vedlejsiNaklady = 0, dodavatel = '', nakupniDokladId = null, poznamka = '', klic = null, uzivatelId = null }) {
+export async function prijem(tx, { radky, vedlejsiNaklady = 0, dodavatel = '', nakupniDokladId = null, fakturaId = null, poznamka = '', klic = null, uzivatelId = null }) {
   if (!Array.isArray(radky) || !radky.length || radky.length > 200) throw new ChybaSkladu('prazdny');
   for (const r of radky) {
     if (!Number.isInteger(r.kartaId) || !kladneCele(r.pocet)) throw new ChybaSkladu('pocet');
@@ -671,7 +806,11 @@ export async function prijem(tx, { radky, vedlejsiNaklady = 0, dodavatel = '', n
   const zaklady = hodnoty.some((h) => h > 0) ? hodnoty : radky.map((r, i) => (sCenou[i] ? r.pocet : 0));
   const podily = rozpocitejNaklady(vedlejsi, zaklady);
 
-  const doklad = await zalozDoklad(tx, 'prijem', { nakupniDokladId, dodavatel, vedlejsiNaklady: vedlejsi, poznamka, klic, uzivatelId });
+  if (fakturaId) {
+    const [f] = await tx`SELECT 1 FROM accounting_invoices WHERE id = ${fakturaId} AND type = 'received'`;
+    if (!f) throw new ChybaSkladu('faktura');
+  }
+  const doklad = await zalozDoklad(tx, 'prijem', { nakupniDokladId, fakturaId, dodavatel, vedlejsiNaklady: vedlejsi, poznamka, klic, uzivatelId });
   const ceny = [];
   for (const [i, r] of radky.entries()) {
     const cena = sCenou[i] ? ctyriMista(r.cena + podily[i] / 100 / r.pocet) : null;
@@ -761,4 +900,75 @@ export async function oprava(tx, { kartaId, mnozstvi, poznamka, uzivatelId = nul
   await srovnejKryti(tx, karty);
   await overKryti(tx, karty);
   return { ...doklad, opakovani: false };
+}
+
+// ── Karty a vazby bez katalogu (Evidence: Toneráček, Dílna) ────
+
+/**
+ * Kód karty z textu (SKU e-shopu, kód dodavatele): bez diakritiky, velká
+ * písmena, jiné znaky než A–Z, 0–9, tečka, podtržítko a pomlčka → pomlčka,
+ * nejvýš 40 znaků (CHECK sklad_polozky_kod_check). Prázdný výsledek = ''.
+ */
+export function kodKarty(text) {
+  return String(text ?? '')
+    .normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .toUpperCase().trim()
+    .replace(/[^A-Z0-9._-]+/g, '-')
+    .replace(/^[._-]+/, '')
+    .slice(0, 40)
+    .replace(/-+$/, '');
+}
+
+/** SKU vazby: jako v objednávkách (upper + trim), bez pomocných řádků. */
+export function skuVazby(text) {
+  const sku = String(text ?? '').trim().toUpperCase();
+  return sku && sku.length <= 100 && !POMOCNE_SKU.includes(sku) ? sku : '';
+}
+
+/**
+ * Nová skladová karta. Kód je unikátní; obsazený dá `kod-obsazeny`.
+ * Vrací { id, kod }.
+ */
+export async function zalozKartu(tx, { kod, nazev, kodDodavatele = '', poznamka = '', uzivatelId = null }) {
+  const k = kodKarty(kod);
+  if (!/^[A-Z0-9][A-Z0-9._-]{0,39}$/.test(k)) throw new ChybaSkladu('kod');
+  const n = String(nazev ?? '').trim();
+  if (!n || n.length > 200) throw new ChybaSkladu('nazev');
+  const kd = String(kodDodavatele ?? '').trim();
+  if (kd.length > 60) throw new ChybaSkladu('kod-dodavatele');
+  const [r] = await tx`
+    INSERT INTO sklad_polozky (kod, nazev, kod_dodavatele, poznamka, created_by)
+    VALUES (${k}, ${n}, ${kd}, ${String(poznamka ?? '').slice(0, 2000)}, ${uzivatelId})
+    ON CONFLICT (kod) DO NOTHING RETURNING id, kod`;
+  if (!r) throw new ChybaSkladu('kod-obsazeny', { kod: k });
+  return r;
+}
+
+/**
+ * Vazba SKU e-shopu na kartu (× počet kusů karty v jednom kusu SKU).
+ * Založí e-shopu řádek shop_sklad (Vypnuto), pokud ještě nemá: vazba
+ * sama nic nesleduje, dokud se sklad e-shopu nezapne.
+ */
+export async function pridejVazbu(tx, { shopId, sku, kartaId, pocet = 1, uzivatelId = null }) {
+  const s = skuVazby(sku);
+  if (!s) throw new ChybaSkladu('sku');
+  if (!Number.isInteger(pocet) || pocet < 1 || pocet > 1000) throw new ChybaSkladu('pocet');
+  const [shop] = await tx`SELECT id FROM shops WHERE id = ${shopId}`;
+  if (!shop) throw new ChybaSkladu('eshop');
+  const [k] = await tx`SELECT id FROM sklad_polozky WHERE id = ${kartaId}`;
+  if (!k) throw new ChybaSkladu('karta');
+  await tx`INSERT INTO shop_sklad (shop_id, modified_by) VALUES (${shopId}, ${uzivatelId}) ON CONFLICT (shop_id) DO NOTHING`;
+  await tx`
+    INSERT INTO sklad_vazby (shop_id, sku, sklad_polozka_id, pocet) VALUES (${shopId}, ${s}, ${kartaId}, ${pocet})
+    ON CONFLICT (shop_id, sku, sklad_polozka_id) DO UPDATE SET pocet = EXCLUDED.pocet`;
+  await vyresProblemy(tx, { druhy: ['neznamy-sku'], predmety: [`sku:${shopId}:${s}`], jak: 'rucne', uzivatelId });
+  return { sku: s };
+}
+
+/** Zruší vazbu SKU na kartu. Pohyby ani rezervace se nemění. */
+export async function odeberVazbu(tx, { shopId, sku, kartaId }) {
+  const r = await tx`
+    DELETE FROM sklad_vazby WHERE shop_id = ${shopId} AND sku = ${skuVazby(sku)} AND sklad_polozka_id = ${kartaId}
+    RETURNING sku`;
+  return r.length > 0;
 }

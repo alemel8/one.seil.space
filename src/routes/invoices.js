@@ -1327,9 +1327,15 @@ export default async function invoicesRoutes(fastify) {
       SELECT p.id, p.name, c.name AS company_name FROM projects p JOIN crm_companies c ON c.id = p.company_id
        WHERE p.status <> 'Archivováno' OR p.id = ${invoice.project_id}
        ORDER BY c.name, p.name, p.id`;
+    // Sklad (migrace 072): příjemky k faktuře a Naskladnit, jen s právem obchod.sklad.
+    const prijemky = request.user.can('obchod.sklad') ? await sql`
+      SELECT d.id, d.cislo, d.created_at, COALESCE(SUM(h.mnozstvi * h.nakupni_cena), 0)::numeric(14,2) AS castka
+        FROM sklad_doklady d LEFT JOIN sklad_pohyby h ON h.doklad_id = d.id
+       WHERE d.faktura_id = ${invoice.id} AND d.druh = 'prijem'
+       GROUP BY d.id ORDER BY d.created_at, d.id` : null;
     return reply.view('pages/invoices/received-detail.ejs', {
       pageTitle: `Přijatá ${invoice.internal_number || invoice.number}`, currentPath: '/ucetnictvi/prijate-faktury',
-      user: request.user, invoice, bankTx, STATUSES_RECEIVED, vzorPohody, projekty,
+      user: request.user, invoice, bankTx, STATUSES_RECEIVED, vzorPohody, projekty, prijemky,
       saved: request.query.saved === '1',
       error: CHYBY_PRIJATE[request.query.error] || null,
       nelzeSmazat: PROC_NELZE_SMAZAT[await prekazkaSmazani(sql, invoice)] || null,

@@ -17,13 +17,15 @@
 <div class="page-header">
   <div class="page-header-left">
     <h1>Sklad</h1>
-    <p>Zásoba po skladových kartách. Kusy rezervují objednávky e-shopů, odepíše je odeslání.</p>
+    <p>Zásoba po skladových kartách. Příjem podle přijatých faktur, výdej výdejkou podle vystavené faktury objednávky.</p>
   </div>
   <div class="page-header-akce">
     <a href="<%= CESTA %>/prijem" class="btn btn-primary">Příjem zboží</a>
     <a href="<%= CESTA %>/inventura" class="btn btn-outline">Inventura</a>
     <a href="<%= CESTA %>/oprava" class="btn btn-outline">Oprava stavu</a>
     <a href="<%= CESTA %>/vratka" class="btn btn-outline">Vratka</a>
+    <a href="<%= CESTA %>/karty/nova" class="btn btn-outline">Nová karta</a>
+    <a href="<%= CESTA %>/z-prodeje" class="btn btn-outline">Karty z prodaného zboží</a>
   </div>
 </div>
 
@@ -52,7 +54,7 @@
     </thead>
     <tbody>
       <% if (!karty.length) { %>
-      <tr><td colspan="7"><div class="prazdno"><strong>Zatím žádné skladové karty</strong>Kartu založí zaškrtnutí „Vést skladem“ u produktu v katalogu.</div></td></tr>
+      <tr><td colspan="7"><div class="prazdno"><strong>Zatím žádné skladové karty</strong>Založte je tlačítkem „Karty z prodaného zboží“ nebo „Nová karta“, u Osami zaškrtnutím „Vést skladem“ u produktu v katalogu.</div></td></tr>
       <% } %>
       <% karty.forEach(function (k) {
         const dostupne = Math.max(0, k.na_sklade - k.aktivni_rez - k.chybi);
@@ -136,8 +138,14 @@
           <% if (pr.druh === 'zaporny-stav') { %>
           <a href="<%= CESTA %>/inventura" class="btn btn-primary btn-sm">Inventura</a>
           <% } %>
+          <% if (pr.druh === 'neznamy-sku') { %>
+          <a href="<%= CESTA %>/z-prodeje<%= pr.shop_id ? '?eshop=' + pr.shop_id : '' %>" class="btn btn-primary btn-sm">Založit kartu</a>
+          <% } %>
           <% if (pr.druh === 'neznamy-sku' && user.can('obchod.katalog')) { %>
           <a href="/obchod/katalog" class="btn btn-outline btn-sm">Katalog</a>
+          <% } %>
+          <% if (pr.druh === 'faktura-smazana' && pr.order_id) { %>
+          <a href="<%= CESTA %>/vratka?order=<%= encodeURIComponent(pr.order_id) %>" class="btn btn-primary btn-sm">Vratka</a>
           <% } %>
           <% if (pr.order_id && pr.order_number && muzeObjednavky) { %>
           <a href="<%= odkazObjednavky(pr.order_id) %>" class="btn btn-outline btn-sm">Otevřít objednávku</a>

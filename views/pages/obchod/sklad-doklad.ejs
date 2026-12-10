@@ -1,11 +1,14 @@
 <%#
-  Obchod → Sklad → doklad (src/routes/obchod-sklad.js): příjemka,
+  Obchod → Sklad → doklad (src/routes/obchod-sklad.js): příjemka (i se
+  srovnáním s přijatou fakturou), výdejka podle vystavené faktury,
   inventura, vratka nebo oprava s pohyby a řádky inventury.
 %>
 <%
   const CESTA = '/obchod/sklad';
   const kc = n => (n === null || n === undefined) ? '–' : Number(n).toLocaleString('cs-CZ', { maximumFractionDigits: 4 }) + ' Kč';
   const casPraha = x => x ? new Date(x).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–';
+  const kc2 = (n, mena) => Number(n).toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ' + (mena && mena !== 'CZK' ? mena : 'Kč');
+  const odkazFaktury = f => (f.type === 'received' ? '/ucetnictvi/prijate-faktury/' : '/ucetnictvi/vydane-faktury/') + encodeURIComponent(f.id);
 %>
 
 <div class="page-header">
@@ -17,11 +20,40 @@
       <% if (d.dodavatel) { %> · <%= d.dodavatel %><% } %>
       <% if (objednavka) { %> · objednávka #<%= objednavka.order_number %><% } %>
       <% if (nabidka) { %> · nabídka <span class="mono"><%= nabidka.cislo %></span><% } %>
+      <% if (faktura) { %> · faktura <a href="<%= odkazFaktury(faktura) %>" class="mono" data-faktura-dokladu><%= faktura.supplier_number || faktura.number %></a><% } %>
+      <% if (fakturaSmazana) { %> · <span class="badge badge-chyba">faktura smazaná</span><% } %>
       <% if (Number(d.vedlejsi_naklady) > 0) { %> · vedlejší náklady <%= kc(d.vedlejsi_naklady) %><% } %>
     </p>
     <% if (d.poznamka) { %><p class="sekundarni"><%= d.poznamka %></p><% } %>
   </div>
 </div>
+
+<% if (ulozeno) { %>
+<div class="hlaska hlaska-ok" role="status" data-hlaska>✓ <%= ulozeno %></div>
+<% } %>
+
+<% if (srovnani) {
+  const rozdil = Math.round((Number(srovnani.amount) - srovnani.naskladneno) * 100) / 100;
+  const vCzk = !srovnani.currency || srovnani.currency === 'CZK';
+  const bezCeny = srovnani.prijemky.reduce((a, x) => a + x.bez_ceny, 0);
+%>
+<div class="card obchod-karta" data-srovnani-faktury="<%= vCzk && Math.abs(rozdil) < 1 && !bezCeny ? 'sedi' : 'nesedi' %>">
+  <div class="card-body">
+    Základ faktury bez DPH <strong><%= kc2(srovnani.amount, srovnani.currency) %></strong>
+    · naskladněno k faktuře <strong><%= kc2(srovnani.naskladneno) %></strong>
+    (<%= srovnani.prijemky.length %> <%= srovnani.prijemky.length === 1 ? 'příjemka' : 'příjemky' %>)
+    <% if (!vCzk) { %>
+    <div class="sekundarni">Faktura je v <%= srovnani.currency %>, součet se neporovnává.</div>
+    <% } else if (Math.abs(rozdil) < 1 && !bezCeny) { %>
+    <div><span class="badge badge-ok">Sedí</span></div>
+    <% } else { %>
+    <div><span class="badge badge-chyba">Rozdíl <%= kc2(rozdil) %></span>
+      <span class="sekundarni"><%= bezCeny ? ' Některé řádky nemají cenu.' : '' %> Rozdíl může být doprava nebo zboží, které se nevede skladem; jinak doplňte další příjemku nebo opravu.</span></div>
+    <% if (rozdil > 0) { %><a href="<%= CESTA %>/prijem?faktura=<%= encodeURIComponent(srovnani.id) %>" class="btn btn-outline btn-sm">Další příjemka k faktuře</a><% } %>
+    <% } %>
+  </div>
+</div>
+<% } %>
 
 <% if (inventura.length) { %>
 <div class="table-wrapper">

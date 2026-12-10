@@ -15,7 +15,7 @@ import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
 import * as S from '../src/sklad.js';
-import { formularMantinelu, formularSkladu } from '../src/routes/obchod-nastaveni.js';
+import { datumFaktur, formularMantinelu, formularSkladu } from '../src/routes/obchod-nastaveni.js';
 
 const C = '/obchod/nastaveni';
 
@@ -34,7 +34,7 @@ describe('formuláře nastavení bez databáze', () => {
   test('sklad', () => {
     const ok = { rezim: 'soubeh', lhuta_karty_min: '120', max_drzeni_karty_h: '24', lhuta_prevodu_dni: '7' };
     assert.deepEqual(formularSkladu(ok), {
-      rezim: 'soubeh', lhuta_karty_min: 120, max_drzeni_karty_h: 24, lhuta_prevodu_dni: 7, potvrzeni: '', webPotvrzen: false,
+      rezim: 'soubeh', lhuta_karty_min: 120, max_drzeni_karty_h: 24, lhuta_prevodu_dni: 7, faktury_od: null, potvrzeni: '', webPotvrzen: false,
     });
     assert.equal(formularSkladu({ ...ok, lhuta_prevodu_dni: '' }).lhuta_prevodu_dni, null, 'prázdná = do zaplacení');
     assert.equal(formularSkladu({ ...ok, potvrzeni: ' ostrý ' }).potvrzeni, 'OSTRÝ');
@@ -44,6 +44,21 @@ describe('formuláře nastavení bez databáze', () => {
       assert.deepEqual(formularSkladu({ ...ok, [k]: v }), { chyba: 'sklad-lhuty' }, `${k}=${v}`);
     }
     assert.deepEqual(formularSkladu({ ...ok, lhuta_karty_min: '180', max_drzeni_karty_h: '2' }), { chyba: 'sklad-lhuty' }, 'lhůta nad strop');
+    assert.equal(formularSkladu({ ...ok, faktury_od: '2026-12-01' }).faktury_od, '2026-12-01', 'Souběh smí mít datum faktur');
+  });
+
+  test('sklad: Evidence chce datum faktur, lhůty nechce', () => {
+    const dnes = new Date('2026-12-10T12:00:00Z');
+    const ev = { rezim: 'evidence', faktury_od: '2026-12-10' };
+    assert.deepEqual(formularSkladu(ev, { dnes }), {
+      rezim: 'evidence', lhuta_karty_min: 120, max_drzeni_karty_h: 24, lhuta_prevodu_dni: 7, faktury_od: '2026-12-10', potvrzeni: '', webPotvrzen: false,
+    });
+    assert.deepEqual(formularSkladu({ rezim: 'evidence' }, { dnes }), { chyba: 'sklad-faktury-od' });
+    for (const d of ['2026-02-30', '2019-12-31', '2027-02-01', '10.12.2026', 'x']) {
+      assert.deepEqual(formularSkladu({ ...ev, faktury_od: d }, { dnes }), { chyba: 'sklad-faktury-od' }, d);
+    }
+    assert.equal(datumFaktur('2027-01-10', dnes), '2027-01-10', 'měsíc dopředu ještě jde');
+    assert.equal(datumFaktur('2020-01-01', dnes), '2020-01-01');
   });
 });
 
@@ -240,5 +255,43 @@ describe('Obchod → Nastavení proti serveru', { skip: PRESKOCIT }, () => {
     assert.match(html, /Vypnuto od/);
     const [ud] = await sql`SELECT text FROM katalog_udalosti WHERE shop_id = ${f.shop} AND druh = 'nastaveni' ORDER BY id DESC LIMIT 1`;
     assert.equal(ud.text, 'Sklad: Ostrý → Vypnuto');
+  });
+
+  test('sklad: Evidence i bez katalogu, chce vazby a datum; ze Souběhu ne přímo', async () => {
+    const [b] = await sql`SELECT slug FROM shops WHERE id = ${f.bez}`;
+    const ev = (zmeny = {}) => u.A.req.post(`${C}/sklad`, {
+      eshop: String(f.bez), rezim: 'evidence', faktury_od: '2026-12-01',
+      lhuta_karty_min: '120', max_drzeni_karty_h: '24', lhuta_prevodu_dni: '7', ...zmeny,
+    });
+    let html = await (await u.A.req.get(`${C}?eshop=${b.slug}`)).text();
+    assert.match(html, /<option value="evidence"/);
+    assert.doesNotMatch(html, /<option value="soubeh"/, 'bez katalogu jen Vypnuto a Evidence');
+    assert.doesNotMatch(html, /data-katalog-zapnout|data-mantinely/, 'karty katalogu jen s katalogem');
+    assert.match(html, /name="faktury_od"/);
+
+    assert.equal(chyba(await ev({ faktury_od: '' })), 'sklad-faktury-od');
+    assert.equal(chyba(await ev()), 'evidence-bez-vazeb');
+    assert.equal(chyba(await ev({ rezim: 'soubeh' })), 'sklad-jen-s-katalogem');
+
+    const karta = await S.transakceSkladu(sql, async (tx) => {
+      const k = await S.zalozKartu(tx, { kod: `EV-${R}`, nazev: `Evidence ${r}`, kodDodavatele: `D-${R}` });
+      await S.pridejVazbu(tx, { shopId: f.bez, sku: ` ev-${r} `, kartaId: k.id });
+      return k;
+    });
+    uklid.karty.push(karta.id);
+    assert.equal(ulozeno(await ev()), 'sklad');
+    const [s] = await sql`SELECT rezim, to_char(faktury_od, 'YYYY-MM-DD') AS od, sledovat_od FROM shop_sklad WHERE shop_id = ${f.bez}`;
+    assert.equal(s.rezim, 'evidence');
+    assert.equal(s.od, '2026-12-01');
+    assert.ok(s.sledovat_od);
+    html = await (await u.A.req.get(`${C}?eshop=${b.slug}`)).text();
+    assert.match(html, /data-rezim-skladu="evidence"/);
+    assert.match(html, /Faktury se počítají od 1\.\s12\.\s2026/);
+    assert.equal(chyba(await ev({ rezim: 'vypnuto' })), 'sklad-potvrzeni-vypnout');
+
+    // Ze Souběhu do Evidence ne přímo (rezervace by visely).
+    await sql`UPDATE shop_sklad SET rezim = 'soubeh' WHERE shop_id = ${f.shop}`;
+    assert.equal(chyba(await u.A.req.post(`${C}/sklad`, skladForm({ rezim: 'evidence', faktury_od: '2026-12-01' }))), 'evidence-z-rezervaci');
+    await sql`UPDATE shop_sklad SET rezim = 'vypnuto' WHERE shop_id = ${f.shop}`;
   });
 });

@@ -1,14 +1,17 @@
 <%#
   Obchod → Nastavení (src/routes/obchod-nastaveni.js), jen pro správce:
-  zapnutí katalogu, nouzové zastavení prodeje, mantinely pokladny a režim
-  skladu s lhůtami držení. E-shop bez katalogu se tu neukazuje; katalog
-  se zakládá v Obchod → Katalog.
+  zapnutí katalogu, nouzové zastavení prodeje a mantinely pokladny (jen
+  e-shop s katalogem, ten se zakládá v Obchod → Katalog) a režim skladu
+  s datem „faktury od“ a lhůtami držení (každý e-shop; bez katalogu jen
+  Vypnuto a Evidence).
 %>
 <%
   const CESTA = '/obchod/nastaveni';
   const casPraha = x => x ? new Date(x).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–';
   const rezim = sklad ? sklad.rezim : 'vypnuto';
   const lhuty = sklad || { lhuta_karty_min: 120, max_drzeni_karty_h: 24, lhuta_prevodu_dni: 7 };
+  const sKatalogem = Boolean(shop && shop.katalog && katalog);
+  const rezimy = Object.entries(REZIMY_SKLADU).filter(([k]) => sKatalogem || REZIMY_BEZ_KATALOGU.includes(k) || k === rezim);
 %>
 
 <div class="page-header">
@@ -17,13 +20,14 @@
     <% if (shop) { %>
     <p>
       <%= shop.name %> ·
-      <% if (katalog.prodej_zastaven) { %><span class="badge badge-chyba">Prodej zastaven</span>
+      <% if (!sKatalogem) { %><span class="badge badge-neutral">Bez katalogu v One SEILu</span>
+      <% } else if (katalog.prodej_zastaven) { %><span class="badge badge-chyba">Prodej zastaven</span>
       <% } else if (katalog.aktivni) { %><span class="badge badge-ok">Katalog zapnutý</span>
       <% } else { %><span class="badge badge-neutral">Katalog vypnutý</span><% } %>
       · sklad: <span data-rezim-skladu="<%= rezim %>"><%= REZIMY_SKLADU[rezim] %></span>
     </p>
     <% } else { %>
-    <p>Zatím žádný e-shop nemá katalog v One SEILu. Založíte ho v <a href="/obchod/katalog">Obchod → Katalog</a>.</p>
+    <p>Zatím žádný e-shop. Založíte ho v Nastavení → Eshopy.</p>
     <% } %>
   </div>
 </div>
@@ -37,7 +41,7 @@
 
 <%- include('../../includes/eshop-prepinac', { eshopy, shop, basePath: CESTA, qs: '', vychoziEshop: null }) %>
 
-<% if (shop) { %>
+<% if (shop && sKatalogem) { %>
 <div class="card obchod-karta" id="katalog">
   <div class="card-header"><h2 class="obchod-nadpis">Katalog</h2></div>
   <div class="card-body obchod-formular">
@@ -102,41 +106,57 @@
     </form>
   </div>
 </div>
+<% } %>
 
+<% if (shop) { %>
 <div class="card obchod-karta" id="sklad">
   <div class="card-header"><h2 class="obchod-nadpis">Sklad</h2></div>
   <div class="card-body">
     <p class="obchod-text sekundarni">
-      <strong>Vypnuto:</strong> One SEIL zásobu nepočítá. <strong>Souběh:</strong> počítá a rezervuje, ale objednávky neodmítá.
-      <strong>Ostrý:</strong> pokladna odmítne objednávku, na kterou není zboží.
-      <% if (sklad && sklad.sledovat_od) { %>Objednávky se sledují od <%= casPraha(sklad.sledovat_od) %>.<% } %>
+      <strong>Vypnuto:</strong> One SEIL zásobu nepočítá. <strong>Evidence:</strong> příjem podle přijatých faktur, výdejka podle vystavené faktury objednávky; nic nerezervuje ani neodmítá, web se nemění.
+      <% if (sKatalogem) { %><strong>Souběh:</strong> navíc rezervuje, ale objednávky neodmítá.
+      <strong>Ostrý:</strong> pokladna odmítne objednávku, na kterou není zboží.<% } %>
+      <% if (sklad && sklad.faktury_od_text) { %>Faktury se počítají od <%= new Date(sklad.faktury_od_text + 'T12:00:00Z').toLocaleDateString('cs-CZ') %>.<% } %>
+      <% if (sklad && sklad.sledovat_od && !['vypnuto', 'evidence'].includes(rezim)) { %>Objednávky se sledují od <%= casPraha(sklad.sledovat_od) %>.<% } %>
       <% if (sklad && sklad.vypnuto_od && rezim === 'vypnuto') { %>Vypnuto od <%= casPraha(sklad.vypnuto_od) %>; po zapnutí se objednávky z mezidobí dorovnají.<% } %>
     </p>
     <ul class="obchod-kontrola" data-predpoklady-skladu>
       <li class="<%= prehled.vazeb ? 'splneno' : 'chybi' %>"><span aria-hidden="true"><%= prehled.vazeb ? '✓' : '✗' %></span>
-        <span>Produkty vedené skladem: <%= prehled.vazeb %></span></li>
+        <span>SKU se skladovou kartou: <%= prehled.vazeb %></span></li>
+      <li class="<%= prehled.prodanych_bez_vazby ? 'chybi' : 'splneno' %>"><span aria-hidden="true"><%= prehled.prodanych_bez_vazby ? '✗' : '✓' %></span>
+        <span>Prodaná SKU bez karty: <%= prehled.prodanych_bez_vazby %><% if (prehled.prodanych_bez_vazby) { %> · <a href="/obchod/sklad/z-prodeje?eshop=<%= shop.id %>">založit karty</a><% } %></span></li>
+      <% if (sKatalogem) { %>
       <li class="<%= prehled.zverejnenych_bez_vazby ? 'chybi' : 'splneno' %>"><span aria-hidden="true"><%= prehled.zverejnenych_bez_vazby ? '✗' : '✓' %></span>
         <span>Zveřejněné produkty bez „Vést skladem“: <%= prehled.zverejnenych_bez_vazby %></span></li>
       <li class="<%= prehled.z_pokladny ? 'splneno' : 'chybi' %>"><span aria-hidden="true"><%= prehled.z_pokladny ? '✓' : '✗' %></span>
         <span>Objednávky z pokladny One SEILu: <%= prehled.z_pokladny %></span></li>
+      <% } %>
     </ul>
     <form method="post" action="<%= CESTA %>/sklad" class="obchod-formular" data-nastaveni-skladu>
       <input type="hidden" name="eshop" value="<%= shop.id %>">
       <label class="form-label" for="rezim">Režim</label>
       <select id="rezim" name="rezim" class="form-select">
-        <% Object.entries(REZIMY_SKLADU).forEach(([k, popisek]) => { %>
+        <% rezimy.forEach(([k, popisek]) => { %>
         <option value="<%= k %>"<%= k === rezim ? ' selected' : '' %>><%= popisek %></option>
         <% }) %>
       </select>
+      <label class="form-label" for="faktury_od">Faktury od (den inventury: příjem i výdej se počítají z faktur od tohoto dne)</label>
+      <input type="date" id="faktury_od" name="faktury_od" value="<%= (sklad && sklad.faktury_od_text) || dnes %>" class="form-control obchod-cislo">
+      <% if (!sKatalogem) { %>
+      <input type="hidden" name="lhuta_karty_min" value="<%= lhuty.lhuta_karty_min %>">
+      <input type="hidden" name="max_drzeni_karty_h" value="<%= lhuty.max_drzeni_karty_h %>">
+      <input type="hidden" name="lhuta_prevodu_dni" value="<%= lhuty.lhuta_prevodu_dni ?? '' %>">
+      <% } else { %>
       <label class="form-label" for="lhuta_karty_min">Nezaplacená karta drží zboží (minut)</label>
       <input type="text" inputmode="numeric" id="lhuta_karty_min" name="lhuta_karty_min" value="<%= lhuty.lhuta_karty_min %>" class="form-control obchod-cislo">
       <label class="form-label" for="max_drzeni_karty_h">Opakované platby kartou nejdéle (hodin od objednávky)</label>
       <input type="text" inputmode="numeric" id="max_drzeni_karty_h" name="max_drzeni_karty_h" value="<%= lhuty.max_drzeni_karty_h %>" class="form-control obchod-cislo">
       <label class="form-label" for="lhuta_prevodu_dni">Nezaplacený převod drží zboží (dní, prázdné = do zaplacení)</label>
       <input type="text" inputmode="numeric" id="lhuta_prevodu_dni" name="lhuta_prevodu_dni" value="<%= lhuty.lhuta_prevodu_dni ?? '' %>" class="form-control obchod-cislo">
+      <% } %>
       <label class="form-label" for="potvrzeni">Potvrzení (pro přepnutí na Ostrý napište OSTRÝ, pro vypnutí VYPNOUT)</label>
       <input type="text" id="potvrzeni" name="potvrzeni" value="" maxlength="20" class="form-control obchod-potvrzeni" autocomplete="off">
-      <% if (!prehled.z_pokladny) { %>
+      <% if (sKatalogem && !prehled.z_pokladny) { %>
       <label class="obchod-zaskrtnuti">
         <input type="checkbox" name="web" value="1">
         Web už zakládá objednávky přes pokladnu One SEILu (nutné pro Ostrý, dokud žádná objednávka z pokladny nepřišla)

@@ -277,7 +277,7 @@ export async function zalozObjednavku(sql, log, shop, katalog, telo) {
 
     // c) Sklad: uvolnit propadlé, zamknout karty, ověřit dostupnost.
     const nast = await S.nastaveniSkladu(tx, shop.id);
-    const vedeSklad = nast.rezim !== 'vypnuto';
+    const vedeSklad = S.rezervuje(nast.rezim); // Evidence nerezervuje (migrace 072)
     const ostry = nast.rezim === 'ostry';
     let vazby = [];
     let karty = [];
@@ -575,7 +575,7 @@ export async function zmenPlatbu(sql, log, shop, katalog, orderId, b) {
     if (!o0) throw chyba(404, 'nenalezeno');
     if (!p) throw chyba(409, 'mimo-pokladnu');
     const nast = await S.nastaveniSkladu(tx, shop.id);
-    const vedeSklad = nast.rezim !== 'vypnuto';
+    const vedeSklad = S.rezervuje(nast.rezim); // Evidence nerezervuje (migrace 072)
     const karty = vedeSklad ? await S.zamkniKarty(tx, await kartyObjednavek(tx, [orderId])) : [];
     const [o] = await tx`SELECT * FROM shop_orders WHERE id = ${orderId} AND shop_id = ${shop.id} FOR UPDATE`;
 

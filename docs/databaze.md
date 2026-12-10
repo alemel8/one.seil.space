@@ -585,6 +585,25 @@ outbox upozornění, která odcházejí až po commitu. Puls dorovnání (jedin�
 Přístup: klíče `obchod.katalog` a `obchod.sklad` (defaultDeny) dostali při
 migraci aktivní správci (`ON CONFLICT DO NOTHING`).
 
+### Sklad podle faktur (migrace 072)
+Rozhodnutí majitele 10. 12. 2026: příjem podle přijatých faktur, výdej
+výdejkou podle vystavené faktury objednávky, všude. Migrace mění jen tabulky
+z 071, bez cizích klíčů:
+
+- `shop_sklad.rezim` navíc `evidence` (Dílna, Toneráček: nic nerezervuje ani
+  neodmítá, web se nemění) a `faktury_od` DATE = den inventury, od kterého se
+  počítají faktury (CHECK: Evidence ho má; dřív zapnutý sklad dostal den
+  `sledovat_od`).
+- `sklad_polozky.kod_dodavatele` (≤ 60, index na `upper()`): kód zboží
+  u dodavatele pro párování řádků přijaté faktury.
+- `sklad_doklady.druh` navíc `vydej` (výdejka `VY`), `faktura_id` TEXT bez FK
+  (příjemka → přijatá faktura, výdejka → vystavená). CHECKy: výdejka má
+  objednávku i fakturu, faktura jen u příjemky a výdejky, objednávka jen
+  u vratky a výdejky; nejvýš jedna výdejka na objednávku (částečný UNIQUE),
+  takže opravná faktura nic nevydá podruhé.
+- `obchod_problemy.druh` navíc `faktura-smazana` (doklad, jehož faktura
+  zmizela a výdejka se nemá na co přepojit).
+
 ---
 
 ## Marketing
