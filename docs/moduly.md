@@ -2054,7 +2054,8 @@ Airtable se na konci roku vypíná):
   a pozdější převod katalogů nic nezdvojí.
 - Zápis je idempotentní: existující karta se převezme (vazbou SKU nebo
   kódem), dostane jen chybějící kód dodavatele; SKU svázané jinak, karta
-  jiného e-shopu nebo víc kandidátů je konflikt a nezapíše se. Nové vazby
+  jiného e-shopu nebo víc kandidátů je konflikt. S konfliktem se zápis
+  e-shopu vrátí celý (nezapíše se nic), vypíše se a řeší ručně. Nové vazby
   vyřeší otevřené `neznamy-sku`. Zápis zamkne `sklad_polozky` a
   `sklad_vazby` (SHARE ROW EXCLUSIVE, čtení běží dál).
 - Stav zásoby se nepřevádí. Dílna: `--inventura-soubor` zapíše „kód;počet“

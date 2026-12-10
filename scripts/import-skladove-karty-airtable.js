@@ -11,6 +11,7 @@
  * Bez --zapsat jen vypíše plán a porovnání s databází (transakce jen pro
  * čtení). Zápis chce --cil se jménem databáze, do které se má psát: chrání
  * před omylem v DATABASE_URL. Skript nenačítá .env (tam je produkce).
+ * Zápis proběhne jen bez konfliktu; s ním se vrátí a nezapíše nic.
  *
  * Token: Airtable Personal Access Token jen pro čtení (data.records:read)
  * na obě základny. Z --token-soubor, nebo z AIRTABLE_API_KEY. Nikam se
@@ -130,6 +131,11 @@ try {
       // Nikdo mezitím nezaloží kartu ani vazbu; čtení (dorovnání, objednávky) běží dál.
       if (ZAPSAT) await tx`LOCK TABLE sklad_polozky, sklad_vazby IN SHARE ROW EXCLUSIVE MODE`;
       const r = await porovnej(tx, shop.id, plan);
+      // Zápis jen bez konfliktu: jinak se vrátí celá transakce a nezapíše se nic.
+      if (ZAPSAT && r.konflikty.length) {
+        for (const k of r.konflikty.slice(0, 20)) console.log(`    – ${k.text}`);
+        throw new Error(`${A.nazev}: ${r.konflikty.length} konfliktů, nic se nezapsalo (transakce vrácena).`);
+      }
       const zapsano = ZAPSAT ? await zapis(tx, shop.id, r, { poznamka: `Převzato z Airtable (${A.nazev}) ${new Date().toISOString().slice(0, 10)}` }) : null;
       return { r, zapsano, prodana: await prodanaBezKarty(tx, shop.id, plan) };
     });
