@@ -30,6 +30,15 @@
  * dnešní neúspěšný běh jeden pokus navíc, a úspěšné „Ověřit připojení"
  * v nastavení e-shopu spustí ruční běh té platformy (routes/settings.js).
  *
+ * ## Stav kampaní
+ *
+ * Po úspěšném běhu zavolá `obnovKampane()` nepovinné `fetchKampane()`
+ * adaptéru (Google Ads, Sklik, Meta) a nahradí řádky jeho platforem
+ * v `marketing_kampane` (stav, denní rozpočet, ztráta rozpočtem za
+ * posledních 28 dní) – podklad pro návrh rozpočtu (rozpocet.js). Selhání
+ * se jen zapíše do logu: statistiky jsou uložené a návrh ukáže, z kdy je
+ * stav kampaní.
+ *
  * Adaptéry se načítají líně z ./adapters/index.js: server musí nastartovat
  * i bez nich (jen pak nic nestahuje a ruční běh to řekne).
  */
@@ -47,6 +56,15 @@ import * as kpi from './kpi.js';
 export class SyncBeziError extends Error {
   constructor() { super('Pro tenhle zdroj právě běží stahování'); this.name = 'SyncBeziError'; }
 }
+
+/** Platformy s tabulkou marketing_kampane (CHECK v migraci 077). */
+export const PLATFORMY_KAMPANI = ['google_ads', 'sklik', 'zbozi', 'meta'];
+
+/** Za kolik posledních dní (do včerejška) se čte ztráta rozpočtem kampaní – stejné okno jako návrh rozpočtu. */
+export const OKNO_KAMPANI_DNI = 28;
+
+const SLOUPCE_KAMPANE = ['shop_id', 'platform', 'kampan_id', 'nazev', 'typ', 'stav', 'stav_platformy',
+  'denni_rozpocet', 'sdileny_rozpocet', 'ztrata_rozpoctem', 'statistiky_od', 'statistiky_do'];
 
 /** Sloupce INSERTu do marketing_daily_stats – tvar řádku z normalizace.js + shop_id a run_id. */
 export const SLOUPCE_RADKU = ['shop_id', 'platform', 'date', 'segment_kind', 'segment', ...METRIKY, 'run_id'];
@@ -206,6 +224,59 @@ export async function stahniZdroj(sql, log, { zdroj, adapter, od, do: do_, beh, 
   return ulozOkno(sql, { shopId: zdroj.shop_id, platformy, od, do: do_, radky, runId: beh?.id ?? null });
 }
 
+// ── Stav kampaní ───────────────────────────────────────────────
+
+/**
+ * Nahradí kampaně platforem e-shopu novým stavem (jedna transakce). Cizí
+ * platformy a kampaně bez ID se nezapíší; stejné ID dvakrát → poslední.
+ */
+export async function ulozKampane(sql, { shopId, platformy, od, do: do_, kampane }) {
+  const povolene = platformy.filter(p => PLATFORMY_KAMPANI.includes(p));
+  if (!povolene.length) return 0;
+  const podleId = new Map();
+  for (const k of kampane ?? []) {
+    if (!k?.kampan_id || !povolene.includes(k.platform)) continue;
+    podleId.set(`${k.platform}\u0000${k.kampan_id}`, k);
+  }
+  const hodnoty = [...podleId.values()].map(k => ({
+    shop_id: shopId, platform: k.platform, kampan_id: k.kampan_id, nazev: k.nazev ?? '', typ: k.typ ?? '',
+    stav: k.stav, stav_platformy: k.stav_platformy ?? '', denni_rozpocet: k.denni_rozpocet ?? null,
+    sdileny_rozpocet: Boolean(k.sdileny_rozpocet), ztrata_rozpoctem: k.ztrata_rozpoctem ?? null,
+    statistiky_od: od, statistiky_do: do_,
+  }));
+  await sql.begin(async (tx) => {
+    await tx`DELETE FROM marketing_kampane WHERE shop_id = ${shopId} AND platform = ANY(${povolene})`;
+    for (let i = 0; i < hodnoty.length; i += DAVKA_INSERTU) {
+      await tx`INSERT INTO marketing_kampane ${tx(hodnoty.slice(i, i + DAVKA_INSERTU), ...SLOUPCE_KAMPANE)}`;
+    }
+  });
+  return hodnoty.length;
+}
+
+/**
+ * Stáhne a uloží stav kampaní zdroje, když to adaptér umí. Vrací počet
+ * kampaní, nebo null (adaptér to neumí, nebo selhání – to jen do logu).
+ */
+export async function obnovKampane(sql, log, { zdroj, adapter, fetchImpl, now = new Date() }) {
+  if (typeof adapter?.fetchKampane !== 'function') return null;
+  try {
+    const dnes = prazskyCas(now).datum;
+    const od = pridejDny(dnes, -OKNO_KAMPANI_DNI);
+    const do_ = pridejDny(dnes, -1);
+    const shop = shopZeZdroje(zdroj);
+    const tajemstvi = tajemstviZdroje(zdroj, shop);
+    const kampane = await adapter.fetchKampane({ shop, source: zdroj, from: od, to: do_, tajemstvi, log, fetchImpl });
+    const pocet = await ulozKampane(sql, {
+      shopId: zdroj.shop_id, platformy: adapter.zapisujePlatformy ?? [zdroj.platform], od, do: do_, kampane,
+    });
+    log?.info?.({ platform: zdroj.platform, shop: zdroj.slug, pocet }, 'Marketing: stav kampaní uložen');
+    return pocet;
+  } catch (err) {
+    log?.warn?.({ err, platform: zdroj.platform, shop: zdroj.slug }, 'Marketing: stav kampaní se nepodařilo stáhnout');
+    return null;
+  }
+}
+
 /** Provede běh (už založený): stáhne, zapíše výsledek do běhu i zdroje, pošle upozornění při chybě. */
 async function provedBeh(sql, log, { zdroj, adapter, beh, od, do: do_, fetchImpl }) {
   await sql`UPDATE marketing_sources SET last_run_at = NOW() WHERE id = ${zdroj.id}`;
@@ -214,6 +285,7 @@ async function provedBeh(sql, log, { zdroj, adapter, beh, od, do: do_, fetchImpl
     await dokonciBehSyncu(sql, beh, pocet);
     await sql`UPDATE marketing_sources SET last_ok_at = NOW(), last_error = '' WHERE id = ${zdroj.id}`;
     log?.info?.({ platform: zdroj.platform, shop: zdroj.slug, od, do: do_, pocet }, 'Marketing sync hotov');
+    await obnovKampane(sql, log, { zdroj, adapter, fetchImpl });
     return { ...beh, status: 'hotovo', rows_saved: pocet };
   } catch (err) {
     const permanent = jeTrvalaChyba(err);

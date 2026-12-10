@@ -26,7 +26,7 @@ const shop = {
   email_from_name: 'Dílna', email_from_address: 'noreply@dilna.example.invalid', email_reply_to: '', support_email: '', support_phone: '', support_phone_link: '',
   tagline: '', claim: '', logo_mark_url: '', logo_wordmark_url: '', color_primary: '#0891b2', color_primary_dark: 'modrá', color_primary_light: '', color_on_primary_soft: '',
   warehouse_email: '', warehouse_email_bcc: '', warehouse_dispatch_since: new Date('2026-03-05T00:00:00Z'),
-  marketing_margin_pct: '33.00', marketing_pno_alert_pct: '0', webhook_secret: null,
+  marketing_margin_pct: '33.00', marketing_pno_alert_pct: '0', marketing_target_pno_pct: '20.00', marketing_monthly_budget: '15000.00', webhook_secret: null,
 };
 
 const nastaveniPoptavek = { vyrobni_kroky: true, pletarky_automaticky: false, uchovani_mesicu: 3, formular_aktivni: true, formular_klic: 'Klic_formulare-0123456789',
@@ -54,7 +54,7 @@ const SLOUPCE = {
               'tagline', 'claim', 'logo_mark_url', 'logo_wordmark_url', 'color_primary', 'color_primary_dark', 'color_primary_light', 'color_on_primary_soft'],
   expedice:  ['warehouse_email', 'warehouse_email_bcc', 'warehouse_dispatch_since', 'warehouse_dispatch_days', 'warehouse_dispatch_time'],
   poptavky:  ['vyrizuje', 'vyrobni_kroky', 'pletarky_automaticky', 'uchovani_mesicu', 'formular_aktivni', 'povolene_domeny', 'email_upozorneni'],
-  marketing: ['marketing_margin_pct', 'marketing_pno_alert_pct'],
+  marketing: ['marketing_margin_pct', 'marketing_pno_alert_pct', 'marketing_target_pno_pct', 'marketing_monthly_budget'],
   rady:      ['name_3', 'format_3', 'dalsi_3'],
 };
 

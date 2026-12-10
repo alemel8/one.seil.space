@@ -815,7 +815,10 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
     if (!shopId) return reply.code(400).send('Neplatný eshop');
     const b = request.body || {};
     try {
-      await nastavMarketingEshopu(sql, shopId, { marzePct: b.marketing_margin_pct, pnoAlertPct: b.marketing_pno_alert_pct });
+      await nastavMarketingEshopu(sql, shopId, {
+        marzePct: b.marketing_margin_pct, pnoAlertPct: b.marketing_pno_alert_pct,
+        cilPnoPct: b.marketing_target_pno_pct, mesicniStrop: b.marketing_monthly_budget,
+      });
     } catch (err) {
       if (err instanceof ZdrojError) return reply.redirect(`/nastaveni/eshopy/${shopId}?tab=marketing&error=${err.kod}&upravit=1`);
       throw err;

@@ -19,6 +19,18 @@
  * konverzí je v měně účtu. Atribuční okno účtu (7d_click/1d_view) Meta
  * dopočítává zpětně → `prepisDni = 30`.
  *
+ * ## Stav kampaní
+ *
+ * `fetchKampane()` (návrh rozpočtu): `GET /act_{id}/campaigns` s poli
+ * POLE_KAMPANI. `daily_budget` je v nejmenší jednotce měny účtu (u CZK
+ * haléře → dělí se 100). Kampaň s rozpočtem na sestavách (bez CBO) denní
+ * rozpočet nemá – pak se doptá `GET /act_{id}/adsets` a sečtou se denní
+ * rozpočty jejích aktivních sestav; bez nich (rozpočet na celé období)
+ * zůstane null. `effective_status` ACTIVE → aktivní, PAUSED → pozastavená,
+ * DELETED a ARCHIVED se vynechají, ostatní (v kontrole, s problémem) jsou
+ * „jiný“. Ztrátu kvůli rozpočtu Meta nehlásí → null. Tvar podle dokumentace
+ * Marketing API, ne ověřený proti živému účtu.
+ *
  * ## Stránkování a chyby
  *
  * Odpověď má `paging.next` s absolutní adresou včetně tokenu – volá se tak,
@@ -31,7 +43,7 @@
 
 import { fetchJson } from '../http.js';
 import { AdapterError, sPrevodemChyb, zpravaOvereni } from './chyby.js';
-import { cislo, datumZOdpovedi, jenCislice, normalizujRadky, sectiSVarovanim, souctyPoDnech } from './spolecne.js';
+import { cislo, datumZOdpovedi, jenCislice, kampan, normalizujRadky, sectiSVarovanim, souctyPoDnech } from './spolecne.js';
 
 export const platform = 'meta';
 export const popis = 'Meta (Facebook, Instagram)';
@@ -46,6 +58,11 @@ export const VERZE = 'v26.0';
 export const API = `https://graph.facebook.com/${VERZE}`;
 export const POLE = 'campaign_id,campaign_name,spend,impressions,clicks,inline_link_clicks,actions,action_values,purchase_roas';
 export const LIMIT = 500;
+/** Pole kampaní a sestav pro stav kampaní (návrh rozpočtu). */
+export const POLE_KAMPANI = 'id,name,objective,effective_status,daily_budget,lifetime_budget';
+export const POLE_SESTAV = 'campaign_id,effective_status,daily_budget';
+/** Stavy kampaní, které se do marketing_kampane nezapisují. */
+const VYNECHANE_STAVY = ['DELETED', 'ARCHIVED'];
 /** Typy akcí nákupu v pořadí priority. */
 export const TYPY_NAKUPU = ['omni_purchase', 'offsite_conversion.fb_pixel_purchase'];
 /**
@@ -137,6 +154,54 @@ export function parsuj(odpoved, ctx = {}) {
   return [...souctyPoDnech(kampane, ctx), ...sectiSVarovanim(kampane, ctx)];
 }
 
+/** Adresa první stránky kampaní nebo sestav účtu. Token je v query stringu, do logu nikdy nejde. */
+export function urlSeznamu(id, hrana, pole, accessToken) {
+  const u = new URL(`${API}/act_${id}/${hrana}`);
+  u.searchParams.set('fields', pole);
+  u.searchParams.set('limit', String(LIMIT));
+  u.searchParams.set('access_token', accessToken);
+  return u.toString();
+}
+
+/** Řádky `data` ze stránky nebo pole stránek. */
+function radkyStranek(odpoved) {
+  const stranky = Array.isArray(odpoved) ? odpoved : odpoved ? [odpoved] : [];
+  return stranky.flatMap(s => (Array.isArray(s?.data) ? s.data : []));
+}
+
+/** Kampaně bez denního rozpočtu kampaně – pro ně se čtou sestavy. */
+export function kampaneBezRozpoctu(odpoved) {
+  return radkyStranek(odpoved).filter(r => !VYNECHANE_STAVY.includes(r?.effective_status) && (r?.daily_budget == null || r.daily_budget === ''));
+}
+
+/**
+ * Stránky kampaní (a sestav) → kampaně ve tvaru `kampan()`. Rozpočet
+ * kampaně v haléřích, jinak součet denních rozpočtů aktivních sestav,
+ * jinak null. Smazané a archivované se vynechají. Čistá funkce.
+ */
+export function parsujKampane(kampaneOdpoved, sestavyOdpoved = []) {
+  const zeSestav = new Map();
+  for (const a of radkyStranek(sestavyOdpoved)) {
+    if (a?.effective_status !== 'ACTIVE' || a?.daily_budget == null || a.daily_budget === '') continue;
+    const id = String(a.campaign_id ?? '');
+    zeSestav.set(id, (zeSestav.get(id) ?? 0) + cislo(a.daily_budget));
+  }
+  const kampane = [];
+  for (const r of radkyStranek(kampaneOdpoved)) {
+    const status = String(r?.effective_status ?? '');
+    if (VYNECHANE_STAVY.includes(status)) continue;
+    const vlastni = r?.daily_budget != null && r.daily_budget !== '' ? cislo(r.daily_budget) : null;
+    const haleru = vlastni ?? zeSestav.get(String(r?.id ?? '')) ?? null;
+    const k = kampan({
+      platform, id: r?.id, nazev: r?.name, typ: r?.objective,
+      stav: status === 'ACTIVE' ? 'aktivni' : status === 'PAUSED' ? 'pozastavena' : 'jiny', stavPlatformy: status,
+      denniRozpocet: haleru == null ? null : haleru / 100,
+    });
+    if (k) kampane.push(k);
+  }
+  return kampane;
+}
+
 async function volejMeta(url, { fetchImpl, log, sleep, nazev }) {
   return sPrevodemChyb(async () => {
     try {
@@ -160,6 +225,28 @@ export async function fetchDaily({ source, from, to, tajemstvi, log, fetchImpl, 
   const varovani = [];
   const radky = parsuj(stranky, { from, to, varovani });
   return normalizujRadky(radky, { from, to, platform, log, nazev: `Meta ${from}–${to}`, varovani });
+}
+
+/** Všechny stránky seznamu (sleduje `paging.next`, nejvýš MAX_STRANEK). */
+async function vsechnyStranky(url, { fetchImpl, log, sleep, nazev }) {
+  const stranky = [];
+  for (let i = 0; i < MAX_STRANEK && url; i++) {
+    const stranka = await volejMeta(url, { fetchImpl, log, sleep, nazev: `${nazev} (strana ${i + 1})` });
+    stranky.push(stranka);
+    url = typeof stranka?.paging?.next === 'string' ? stranka.paging.next : null;
+  }
+  return stranky;
+}
+
+/** Stav kampaní pro návrh rozpočtu (hlavička, „Stav kampaní“). Sestavy jen když některá kampaň nemá vlastní denní rozpočet. */
+export async function fetchKampane({ source, tajemstvi, log, fetchImpl, sleep } = {}) {
+  const id = accountId(source);
+  const t = token(tajemstvi);
+  const kampane = await vsechnyStranky(urlSeznamu(id, 'campaigns', POLE_KAMPANI, t), { fetchImpl, log, sleep, nazev: 'Meta kampaně' });
+  const sestavy = kampaneBezRozpoctu(kampane).length
+    ? await vsechnyStranky(urlSeznamu(id, 'adsets', POLE_SESTAV, t), { fetchImpl, log, sleep, nazev: 'Meta sestavy' })
+    : [];
+  return parsujKampane(kampane, sestavy);
 }
 
 /** Reklamní účet: název, měna, pásmo. Nikdy nevyhodí. */

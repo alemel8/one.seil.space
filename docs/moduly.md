@@ -2916,6 +2916,38 @@ reklamy** (objednávky bez nákladu, jen když e-shop má náklady po produktech
 Náklady po produktech ukládá Google Ads od nasazení etapy B: noční přepis
 doplní posledních 30 dní, starší období ruční synchronizace. Jen čte.
 
+### Marketing – návrh rozpočtu (`src/marketing/rozpocet.js`)
+Etapa C téhož plánu. Stránka `/marketing/rozpocet` (právo `marketing.rozpocet`,
+převzaté z Přehledu migrací 077) porovná PNO kampaní Google Ads, Skliku, Zboží
+a Mety za posledních 28 dní do včerejška s **cílovým PNO** e-shopu a navrhne
+denní rozpočty. Jen radí: do reklamních účtů se nic nezapisuje, rozpočet mění
+člověk v platformě. Cíl a volitelný **měsíční strop** se nastavují v Nastavení →
+Eshopy → e-shop → Marketing (0 = návrh se nepočítá / bez stropu); PNO na hranici
+zisku je marže.
+
+**Stav kampaní** (stav, denní rozpočet, sdílený rozpočet, ztráta kvůli
+rozpočtu) je v `marketing_kampane` – ukládá ho synchronizace po úspěšném běhu
+platformy (`fetchKampane()` adaptérů, `obnovKampane` v `sync.js`); selhání jde
+jen do logu. **Statistiky** kampaní jsou řádky `segment_kind = 'campaign'`,
+párují se podle platformy a názvu. **Tržby** jsou objednávky One SEIL podle
+kanálu posledního dotyku; na kampaně kanálu se dělí podle hodnoty konverzí
+z platformy (objednávka kampaň nezná). Bez hodnoty konverzí dostane vše jediná
+kampaň s útratou, při víc kampaních se použije PNO celé platformy.
+
+Pravidla v pořadí: bez stavu, stejné jméno, neaktivní, bez denního rozpočtu,
+sdílený → bez návrhu; útrata ≥ práh (2 průměrné objednávky × cíl, nejméně
+300 Kč, bez objednávek 500 Kč) bez objednávky i konverze → **zvážit
+pozastavení**; méně než 30 kliků nebo 7 dní s útratou → **málo dat**; konverze
+platformy bez objednávek One SEIL → bez návrhu (chybí click-id); PNO nad cílem
+o víc než 10 % cíle → **snížit o 20 %**; pod cílem a rozpočet omezuje (Google
+≥ 10 % zobrazení ztraceno kvůli rozpočtu, Sklik ≥ 25 % dní vyčerpáno, nebo
+útrata posledních 7 dní ≥ 90 % rozpočtu) → **zvýšit o 20 %**; jinak ponechat.
+Strop: součet denních rozpočtů aktivních kampaní × 30,4 nepřekročí měsíční
+strop – nejdřív se krátí (a případně ruší) navýšení, pak kampaně s PNO v cíli,
+nad ním nebo neznámým (nejvýš na polovinu), teprve potom všechny poměrně;
+kampaň s PNO pod cílem přijde o peníze poslední.
+Pozastavené kampaně bez útraty se jen spočítají pod tabulkou.
+
 ### VPS kolektor (`src/collector.js`)
 Běží jako cron přímo na VPS hostu (ne v Dockeru). Sbírá: RAM, CPU, disk, swap, uptime, PostgreSQL stats, Docker kontejnery, SSL certifikáty, stáří záloh. Výstup: `latest.json` + append do `history.sqlite`.
 

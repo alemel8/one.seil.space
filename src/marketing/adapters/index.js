@@ -25,6 +25,12 @@
  *                          čistá funkce odpověď → řádky (testy s fixturami)
  *  - `overit({ shop, source, tajemstvi, fetchImpl })`
  *                          → { ok, zprava, radku? }, nikdy nevyhodí
+ *  - `fetchKampane({ shop, source, from, to, tajemstvi, log, fetchImpl })`
+ *                          nepovinné (Google Ads, Sklik, Meta): poslední stav
+ *                          kampaní pro návrh rozpočtu – stav, denní rozpočet,
+ *                          ztráta rozpočtem za [from, to] – ve tvaru
+ *                          `kampan()` ze ./spolecne.js. Sync ho volá po
+ *                          úspěšném běhu; selhání běh nepokazí.
  *
  * `tajemstvi` je dešifrovaný token zdroje (../tajemstvi.js); u platformy
  * eshop tajemství pro `x-webhook-secret` podle `webhookSecretEshopu()`.

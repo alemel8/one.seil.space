@@ -108,6 +108,30 @@ describe('nastavení: záložka Marketing', { skip: !DATABASE_URL && 'bez DATABA
     assert.equal(s.m, 33, 'neplatná hodnota nic nepřepsala');
   });
 
+  test('cílové PNO a měsíční strop návrhu rozpočtu: uložení, odmítnutí nesmyslu, starší formulář je nepřepíše', async () => {
+    const hodnoty = async () => (await sql`SELECT marketing_target_pno_pct::float8 AS cil, marketing_monthly_budget::float8 AS strop FROM shops WHERE id = ${ctx.shop.id}`)[0];
+    let res = await post(`/nastaveni/eshopy/${ctx.shop.id}/marketing`, { marketing_margin_pct: '33', marketing_pno_alert_pct: '28', marketing_target_pno_pct: '18,5', marketing_monthly_budget: '15 000' });
+    assert.equal(res.headers.get('location'), `/nastaveni/eshopy/${ctx.shop.id}?tab=marketing&saved=1`);
+    assert.deepEqual(await hodnoty(), { cil: 18.5, strop: 15000 });
+
+    res = await post(`/nastaveni/eshopy/${ctx.shop.id}/marketing`, { marketing_margin_pct: '33', marketing_pno_alert_pct: '28' });
+    assert.equal(res.headers.get('location'), `/nastaveni/eshopy/${ctx.shop.id}?tab=marketing&saved=1`);
+    assert.deepEqual(await hodnoty(), { cil: 18.5, strop: 15000 }, 'bez polí se cíl ani strop nemění');
+
+    res = await post(`/nastaveni/eshopy/${ctx.shop.id}/marketing`, { marketing_margin_pct: '33', marketing_pno_alert_pct: '28', marketing_target_pno_pct: '120', marketing_monthly_budget: '0' });
+    assert.equal(res.headers.get('location'), `/nastaveni/eshopy/${ctx.shop.id}?tab=marketing&error=marketing-procenta&upravit=1`);
+    res = await post(`/nastaveni/eshopy/${ctx.shop.id}/marketing`, { marketing_margin_pct: '33', marketing_pno_alert_pct: '28', marketing_target_pno_pct: '20', marketing_monthly_budget: '-1' });
+    assert.equal(res.headers.get('location'), `/nastaveni/eshopy/${ctx.shop.id}?tab=marketing&error=marketing-strop&upravit=1`);
+    assert.deepEqual(await hodnoty(), { cil: 18.5, strop: 15000 }, 'neplatná hodnota nic nepřepsala');
+
+    const html = await (await get(`/nastaveni/eshopy/${ctx.shop.id}?tab=marketing&error=marketing-strop`)).text();
+    assert.ok(html.includes('name="marketing_target_pno_pct"') && html.includes('name="marketing_monthly_budget"'));
+    assert.ok(html.includes('Měsíční strop rozpočtu musí být'), 'hláška chyby stropu');
+
+    await post(`/nastaveni/eshopy/${ctx.shop.id}/marketing`, { marketing_margin_pct: '33', marketing_pno_alert_pct: '28', marketing_target_pno_pct: '0', marketing_monthly_budget: '0' });
+    assert.deepEqual(await hodnoty(), { cil: 0, strop: 0 });
+  });
+
   test('napojení bez tokenu (GA4): uložení, aktivní, od kdy; neznámá platforma a špatné datum se odmítnou', async () => {
     let res = await post(`/nastaveni/eshopy/${ctx.shop.id}/marketing/zdroj`, { platform: 'ga4', active: '1', external_id: ' 318467224 ', since: '2026-10-01', akce: 'ulozit' });
     assert.equal(res.headers.get('location'), `/nastaveni/eshopy/${ctx.shop.id}?tab=marketing&saved=1`);

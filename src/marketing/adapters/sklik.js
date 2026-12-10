@@ -43,6 +43,19 @@
  * stránce. Nejvýš 60 bucketů na kampaň, denně „do 1 měsíce“ →
  * `maxDniNaDotaz = 30`. Mezi voláními 250 ms (limit 5 požadavků za sekundu).
  *
+ * ## Stav kampaní
+ *
+ * `fetchKampane()` (návrh rozpočtu): tentýž seznam kampaní bez
+ * granularity (výchozí `total` = jeden řádek na kampaň se součtem za
+ * rozsah), jen nesmazané (`isDeleted=false`), atributy `ATRIBUTY_STAVU`.
+ * Stav `active…` (i `active-exhausted_day_budget`) → aktivní, `suspend…`
+ * → pozastavená. Denní rozpočet je `budget.dayBudget` v haléřích (tak ho
+ * popisuje BudgetResponse ve specifikaci; Budget-Output u detailu kampaně
+ * píše „CZK“, proto první ostrý běh porovnat s UI Skliku). Ztráta rozpočtem
+ * je `exhaustedBudgetShare` = podíl dní, kdy se denní rozpočet vyčerpal;
+ * specifikace neříká, jestli 0–1, nebo procenta, hodnota nad 1 se proto
+ * bere jako procenta. Ověřeno jen proti specifikaci z 10. 12. 2026.
+ *
  * ## Jednotky a pásmo
  *
  * Peníze (`totalMoney`, `conversionValue`, `clickMoney`…) jsou v HALÉŘÍCH
@@ -55,7 +68,7 @@
 import { fetchJson } from '../http.js';
 import { otiskTajemstvi } from '../tajemstvi.js';
 import { AdapterError, sPrevodemChyb, zpravaOvereni } from './chyby.js';
-import { cislo, datumZOdpovedi, jenCislice, kc, normalizujRadky, sectiSVarovanim, souctyPoDnech } from './spolecne.js';
+import { cislo, datumZOdpovedi, jenCislice, kampan, kc, normalizujRadky, sectiSVarovanim, souctyPoDnech } from './spolecne.js';
 
 export const platform = 'sklik';
 export const popis = 'Sklik (včetně kampaní Zboží.cz)';
@@ -74,6 +87,8 @@ export const PRODLEVA_MS = 250;
 export const PLATNOST_TOKENU_MS = 55 * 60_000;
 /** Atributy žádané u kampaní: identifikace a statistiky (hodnoty enumů CampaignAttribute a StatisticAttribute). */
 export const ATRIBUTY = ['id', 'name', 'type', 'clicks', 'impressions', 'totalMoney', 'conversions', 'conversionValue'];
+/** Atributy pro stav kampaní (návrh rozpočtu): identifikace, stav, denní rozpočet a podíl dní s vyčerpaným rozpočtem. */
+export const ATRIBUTY_STAVU = ['id', 'name', 'type', 'status', 'budget.dayBudget', 'exhaustedBudgetShare'];
 /** Scope, který `/sklik/campaigns/` vyžaduje; klíč bez něj by padal na 403. */
 export const SCOPE_KAMPANI = 'campaign';
 const MAX_STRANEK = 500;
@@ -148,6 +163,18 @@ export function urlKampani(from, to, { limit = LIMIT, offset = 0 } = {}) {
   return u.toString();
 }
 
+/** Adresa stavu kampaní: nesmazané, součty za [from, to] (bez granularity), atributy ATRIBUTY_STAVU. */
+export function urlStavuKampani(from, to, { limit = LIMIT, offset = 0 } = {}) {
+  const u = new URL(`${API}/sklik/campaigns/`);
+  u.searchParams.set('statisticsDateFrom', from);
+  u.searchParams.set('statisticsDateTo', to);
+  u.searchParams.set('isDeleted', 'false');
+  for (const a of ATRIBUTY_STAVU) u.searchParams.append('a', a);
+  u.searchParams.set('limit', String(limit));
+  u.searchParams.set('offset', String(offset));
+  return u.toString();
+}
+
 /** Řádky (kampaň × den) ze stránky odpovědi: `items`, nebo holé pole řádků. */
 export function radkyZeStranky(stranka) {
   if (Array.isArray(stranka)) return stranka;
@@ -198,16 +225,45 @@ export function parsuj(odpoved, ctx = {}) {
   return [...souctyPoDnech(kampane, ctx), ...sectiSVarovanim(kampane, ctx)];
 }
 
-/**
- * Normalizované řádky Skliku a Zboží za okno [from, to]. `tajemstvi` je
- * klíč API Fénix; `fetchImpl`, `sleep`, `now` a `limit` jsou pro testy.
- */
-export async function fetchDaily({ source, from, to, tajemstvi, log, fetchImpl, sleep = spi, now = () => new Date(), limit = LIMIT } = {}) {
-  const klic = klicApi(tajemstvi);
-  const userId = jenCislice(source?.external_id);
-  const ctx = { fetchImpl, log, sleep, now };
-  let token = await pristupovyToken(klic, userId, ctx);
+/** Sklik `status` kampaně → stav v marketing_kampane. */
+export function stavKampane(status) {
+  const s = String(status ?? '').trim().toLowerCase();
+  if (s.startsWith('active')) return 'aktivni';
+  if (s.startsWith('suspend')) return 'pozastavena';
+  return 'jiny';
+}
 
+/**
+ * Stránky `/sklik/campaigns/` bez granularity → kampaně ve tvaru `kampan()`
+ * (platforma podle typu: zbozi, nebo sklik). Rozpočet haléře → Kč, podíl
+ * dní s vyčerpaným rozpočtem nad 1 → procenta → 0–1. Čistá funkce.
+ */
+export function parsujKampane(odpoved) {
+  const kampane = [];
+  for (const stranka of stranky(odpoved)) {
+    for (const r of radkyZeStranky(stranka)) {
+      const denni = r?.budget?.dayBudget;
+      const podil = r?.exhaustedBudgetShare == null || r.exhaustedBudgetShare === '' ? null : cislo(r.exhaustedBudgetShare);
+      const k = kampan({
+        platform: platformaKampane(r), id: r?.id, nazev: r?.name, typ: r?.type,
+        stav: stavKampane(r?.status), stavPlatformy: r?.status,
+        denniRozpocet: denni == null || denni === '' ? null : cislo(denni) / 100,
+        ztrata: podil == null ? null : podil > 1 ? podil / 100 : podil,
+      });
+      if (k) kampane.push(k);
+    }
+  }
+  return kampane;
+}
+
+/**
+ * Všechny stránky seznamu kampaní: `urlStranky({ limit, offset })` dává
+ * adresu, stránkuje se, dokud stránka vrací plný `limit`. Při 401 se token
+ * jednou obnoví; stránka shodná s předchozí (API by ignorovalo offset)
+ * se nepřidá a končí se.
+ */
+async function vsechnyStranky(urlStranky, { klic, userId, ctx, limit, nazev }) {
+  let token = await pristupovyToken(klic, userId, ctx);
   const stranky = [];
   let offset = 0;
   let obnoveno = false;
@@ -215,7 +271,7 @@ export async function fetchDaily({ source, from, to, tajemstvi, log, fetchImpl, 
   while (stranky.length < MAX_STRANEK) {
     let stranka;
     try {
-      stranka = await volejSklik(urlKampani(from, to, { limit, offset }), token, { ...ctx, nazev: 'Sklik kampaně' });
+      stranka = await volejSklik(urlStranky({ limit, offset }), token, { ...ctx, nazev });
     } catch (err) {
       if (err?.status === 401 && !obnoveno) {
         obnoveno = true;
@@ -229,19 +285,39 @@ export async function fetchDaily({ source, from, to, tajemstvi, log, fetchImpl, 
     const otisk = JSON.stringify(stranka);
     // Pojistka: kdyby API offset ignorovalo, stejná stránka by se sečetla dvakrát – nepřidá se a končí se.
     if (n > 0 && otisk === predchozi) {
-      log?.warn?.({ offset, radku: n }, `Sklik: stránka s offsetem ${offset} je stejná jako předchozí, stránkování končí`);
+      ctx.log?.warn?.({ offset, radku: n }, `Sklik: stránka s offsetem ${offset} je stejná jako předchozí, stránkování končí`);
       break;
     }
     stranky.push(stranka);
     if (n < limit) break;
     offset += n;
     predchozi = otisk;
-    await sleep(PRODLEVA_MS);
+    await ctx.sleep(PRODLEVA_MS);
   }
+  return stranky;
+}
 
+/**
+ * Normalizované řádky Skliku a Zboží za okno [from, to]. `tajemstvi` je
+ * klíč API Fénix; `fetchImpl`, `sleep`, `now` a `limit` jsou pro testy.
+ */
+export async function fetchDaily({ source, from, to, tajemstvi, log, fetchImpl, sleep = spi, now = () => new Date(), limit = LIMIT } = {}) {
+  const klic = klicApi(tajemstvi);
+  const userId = jenCislice(source?.external_id);
+  const ctx = { fetchImpl, log, sleep, now };
+  const stranky = await vsechnyStranky((s) => urlKampani(from, to, s), { klic, userId, ctx, limit, nazev: 'Sklik kampaně' });
   const varovani = [];
   const radky = parsuj(stranky, { from, to, varovani });
   return normalizujRadky(radky, { from, to, platform, log, nazev: `Sklik ${from}–${to}`, varovani });
+}
+
+/** Stav kampaní Skliku a Zboží za [from, to] pro návrh rozpočtu (hlavička, „Stav kampaní“). */
+export async function fetchKampane({ source, from, to, tajemstvi, log, fetchImpl, sleep = spi, now = () => new Date(), limit = LIMIT } = {}) {
+  const klic = klicApi(tajemstvi);
+  const userId = jenCislice(source?.external_id);
+  const ctx = { fetchImpl, log, sleep, now };
+  const stranky = await vsechnyStranky((s) => urlStavuKampani(from, to, s), { klic, userId, ctx, limit, nazev: 'Sklik stav kampaní' });
+  return parsujKampane(stranky);
 }
 
 /**

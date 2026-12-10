@@ -1,0 +1,147 @@
+<%
+  // Návrh denních rozpočtů kampaní podle cílového PNO (src/marketing/rozpocet.js):
+  // posledních 28 dní do včerejška, stav kampaní z poslední synchronizace.
+  // Jen radí – rozpočty se mění v platformě. Všechny částky bez DPH.
+  const cislo = n => n == null ? '–' : Number(n).toLocaleString('cs-CZ', { maximumFractionDigits: 1 });
+  const kc = n => n == null ? '–' : Number(n).toLocaleString('cs-CZ', { maximumFractionDigits: 0 }) + ' Kč';
+  const procenta = n => n == null ? '–' : Number(n).toLocaleString('cs-CZ', { maximumFractionDigits: 1 }) + ' %';
+  const zmenaKc = n => n == null || n === 0 ? '' : (n > 0 ? '+' : '−') + Math.abs(Math.round(n)).toLocaleString('cs-CZ') + ' Kč';
+  const can = k => (user && typeof user.can === 'function') ? user.can(k) : true;
+  const souhrn = data ? data.souhrn : null;
+  const maCil = Boolean(souhrn && souhrn.cilPno);
+  // Stav jen u kampaní, které neběží (aktivní jsou skoro všechny); krátké názvy platforem, ať se tabulka vejde.
+  const STAV = { pozastavena: ['pozastavená', 'neutral'], jiny: ['jiný stav', 'varovani'] };
+  const PLATFORMA = { google_ads: 'Google Ads', sklik: 'Sklik', zbozi: 'Zboží.cz', meta: 'Meta' };
+  const aktualizovano = data && data.aktualizovano ? new Date(data.aktualizovano).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : null;
+  const pnoTon = (pno) => !maCil || pno == null ? '' : pno > souhrn.cilPno * (1 + pravidla.tolerance) ? 'negative' : pno < souhrn.cilPno * (1 - pravidla.tolerance) ? 'positive' : '';
+%>
+<style>
+  .rozpocet-platformy { font-size: 13px; color: var(--text-muted); margin: -8px 0 16px; list-style: none; padding: 0; }
+  .rozpocet-platformy li { margin: 2px 0; }
+  .rozpocet-navrh { min-width: 240px; max-width: 360px; }
+  .rozpocet-castka { font-size: 13px; white-space: nowrap; }
+  .rozpocet-stav { margin-top: 4px; }
+  .rozpocet-duvod { font-size: 12.5px; color: var(--text-secondary); margin-top: 4px; white-space: normal; line-height: 1.4; }
+  .rozpocet-kampan { max-width: 260px; }
+  .rozpocet-pno-negative { color: var(--ton-chyba-text); font-weight: 600; }
+  .rozpocet-pno-positive { color: var(--ton-ok-text); font-weight: 600; }
+  @media (max-width: 768px) {
+    /* Na telefonu jen Kampaň, PNO a Návrh: tabulka se vejde bez posunu (jinak min. 560 px). */
+    .data-table.rozpocet-tabulka { min-width: 0; }
+    .rozpocet-kampan { max-width: 120px; min-width: 96px; }
+    .rozpocet-navrh { min-width: 160px; }
+    .rozpocet-pno-platforma { display: none !important; }
+  }
+</style>
+<div class="page-header">
+  <div class="page-header-left">
+    <h1><% if (can('marketing.prehled')) { %><a href="/marketing<%- dotaz(shop) %>" style="color:var(--text-muted);text-decoration:none;">Marketing</a><% } else { %><span style="color:var(--text-muted);">Marketing</span><% } %> / Návrh rozpočtu</h1>
+    <p><%= shop ? shop.name + ' · ' : '' %>posledních <%= pravidla.oknoDni %> dní<%= rozsah ? ' (' + rozsah + ')' : '' %> · částky bez DPH · jen návrh, rozpočty se mění v platformě</p>
+  </div>
+</div>
+
+<%- include('../../includes/eshop-prepinac', { eshopy, shop, basePath: '/marketing/rozpocet', qs: '', vychoziEshop }) %>
+
+<% if (shop && data) { %>
+<% if (!maCil) { %>
+<div class="hlaska hlaska-info">Návrh se nepočítá: e-shop nemá nastavené cílové PNO.
+  <% if (jeAdmin) { %>Nastavte ho v <a href="/nastaveni/eshopy/<%= shop.id %>?tab=marketing">Nastavení → Eshopy → <%= shop.name %> → Marketing</a><% } else { %>Nastavuje ho správce v Nastavení → Eshopy → <%= shop.name %> → Marketing<% } %>
+  (PNO na hranici zisku = marže, cíl se volí pod ní). Do té doby je níž jen PNO a rozpočty kampaní.</div>
+<% } %>
+<% if (!data.napojene.length) { %>
+<div class="hlaska hlaska-info">E-shop nemá napojenou žádnou platformu s rozpočty kampaní (Google Ads, Sklik, Meta). Napojení je v Nastavení → Eshopy → <%= shop.name %> → Marketing.</div>
+<% } else if (!data.maStav) { %>
+<div class="hlaska hlaska-info">Denní rozpočty a stav kampaní se načtou při nejbližší noční synchronizaci (po 5:00)<% if (can('marketing.sync')) { %>, nebo hned ruční v <a href="/marketing/sync<%- dotaz(shop) %>">Marketing → Synchronizace</a><% } %>. Do té doby jsou u kampaní jen náklady.</div>
+<% } %>
+<% if (souhrn.krateno) { %>
+<div class="hlaska hlaska-varovani">Návrhy jsou krácené, aby součet denních rozpočtů × <%= cislo(pravidla.dniVMesici) %> nepřekročil měsíční strop <%= kc(souhrn.strop) %>.</div>
+<% } %>
+
+<div class="kpi-grid" style="margin-bottom:24px;">
+  <div class="kpi-card">
+    <div class="kpi-label">Denní rozpočty teď</div>
+    <div class="kpi-value"><%= kc(souhrn.rozpocetDnes) %></div>
+    <div class="kpi-formula">≈ <%= kc(souhrn.mesicneDnes) %> měsíčně · aktivní kampaně</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Navržené denní rozpočty</div>
+    <div class="kpi-value<%= maCil && souhrn.rozpocetNavrh !== souhrn.rozpocetDnes ? ' primary-color' : '' %>"><%= maCil ? kc(souhrn.rozpocetNavrh) : '–' %></div>
+    <div class="kpi-formula"><%= maCil ? '≈ ' + kc(souhrn.mesicneNavrh) + ' měsíčně' : 'bez cílového PNO' %><%= souhrn.strop ? ' · strop ' + kc(souhrn.strop) : '' %></div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">PNO kampaní</div>
+    <div class="kpi-value <%= pnoTon(souhrn.pno) %>"><%= procenta(souhrn.pno) %></div>
+    <div class="kpi-formula"><%= maCil ? 'cíl ' + procenta(souhrn.cilPno) : 'cíl nenastaven' %> · náklady / tržby z kanálů</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">K zásahu</div>
+    <div class="kpi-value"><%= maCil ? cislo(souhrn.kZasahu) : '–' %></div>
+    <div class="kpi-formula"><%= cislo(souhrn.pocty.zvysit) %> zvýšit · <%= cislo(souhrn.pocty.snizit) %> snížit · <%= cislo(souhrn.pocty.pozastavit) %> pozastavit</div>
+  </div>
+</div>
+
+<% const platformySNaklady = Object.entries(data.platformy).filter(([, p]) => p.kampani > 0); %>
+<% if (platformySNaklady.length) { %>
+<ul class="rozpocet-platformy">
+  <% platformySNaklady.forEach(([k, p]) => { %>
+  <li><strong><%= platformaPopis[k] || k %>:</strong> náklady <%= kc(p.naklady) %>, tržby z kanálu <%= kc(p.trzby) %> (<%= cislo(p.objednavky) %> obj.), PNO <%= procenta(p.pno) %> · <%= cislo(p.kampani) %> kampaní</li>
+  <% }) %>
+</ul>
+<% } %>
+
+<div class="card" style="margin-bottom:24px;">
+  <div class="table-wrapper" style="border:none;border-radius:0;">
+    <table class="data-table rozpocet-tabulka">
+      <thead><tr>
+        <th>Kampaň</th>
+        <th class="num hide-mobile">Rozpočet / den</th>
+        <th class="num hide-mobile">Náklady</th>
+        <th class="num hide-mobile">Tržby (odhad)</th>
+        <th class="num mobil">PNO</th>
+        <% if (maCil) { %><th>Návrh a důvod</th><% } %>
+      </tr></thead>
+      <tbody>
+        <% if (!data.radky.length) { %>
+        <tr><td colspan="<%= maCil ? 6 : 5 %>"><div class="prazdno"><strong>Žádná aktivní kampaň ani útrata za posledních <%= pravidla.oknoDni %> dní</strong></div></td></tr>
+        <% } %>
+        <% data.radky.forEach(r => { const a = akce.get(r.akce); const st = r.stav ? STAV[r.stav] : null; %>
+        <tr>
+          <td>
+            <span class="radek-text rozpocet-kampan" title="<%= r.nazev %>"><%= r.nazev %></span>
+            <span class="sekundarni" style="display:block;"><%= PLATFORMA[r.platform] || r.platform %><%= r.typ ? ' · ' + r.typ.toLowerCase().replace(/_/g, ' ') : '' %></span>
+            <% if (st) { %><span class="badge badge-<%= st[1] %> rozpocet-stav" title="<%= r.stavPlatformy %>"><%= st[0] %></span><% } else if (!r.stav) { %><span class="badge badge-neutral rozpocet-stav" title="Stav kampaně se ještě nestáhl">stav nestažen</span><% } %>
+          </td>
+          <td class="num hide-mobile"><%= kc(r.rozpocet) %><% if (r.sdileny) { %><span class="sekundarni" style="display:block;">sdílený</span><% } %></td>
+          <td class="num hide-mobile"><%= r.naklady > 0 ? kc(r.naklady) : '–' %>
+            <% if (r.ztrata != null && r.ztrata > 0) { %><span class="sekundarni" style="display:block;" title="<%= r.platform === 'google_ads' ? 'Podíl zobrazení ztracený kvůli rozpočtu (Google)' : 'Podíl dní s vyčerpaným denním rozpočtem (Sklik)' %>"><%= r.platform === 'google_ads' ? 'ztráta rozpočtem' : 'vyčerpáno' %> <%= procenta(r.ztrata * 100) %></span>
+            <% } else if (r.vyuziti != null && r.naklady7 > 0) { %><span class="sekundarni" style="display:block;" title="Útrata za posledních <%= pravidla.posledniDni %> dní proti dennímu rozpočtu">využito <%= procenta(r.vyuziti * 100) %></span><% } %>
+          </td>
+          <td class="num hide-mobile" title="<%= r.podil != null ? 'Podíl ' + procenta(r.podil * 100) + ' z tržeb kanálu podle hodnoty konverzí platformy' : '' %>"><%= r.trzby ? kc(r.trzby) : '–' %><% if (r.objednavky) { %><span class="sekundarni" style="display:block;"><%= cislo(r.objednavky) %> obj.</span><% } %></td>
+          <td class="num mobil"><span class="rozpocet-pno-<%= pnoTon(r.pno) || 'neutral' %>"><%= procenta(r.pno) %></span>
+            <% if (r.pnoZdroj === 'platforma') { %><span class="sekundarni" style="display:block;" title="Kampaně platformy nejdou rozlišit, PNO je za celou platformu">celá platforma</span>
+            <% } else if (r.pnoPlatformy != null) { %><span class="sekundarni rozpocet-pno-platforma" style="display:block;" title="PNO podle hodnoty konverzí, kterou hlásí platforma">platforma <%= procenta(r.pnoPlatformy) %></span><% } %>
+          </td>
+          <% if (maCil) { %>
+          <td class="rozpocet-navrh">
+            <span class="badge badge-<%= a.ton %>"><%= a.popis %></span><% if (r.navrh != null && r.zmena) { %> <strong class="rozpocet-castka"><%= kc(r.navrh) %> / den (<%= zmenaKc(r.zmena) %>)</strong><% } %>
+            <div class="rozpocet-duvod"><%= r.duvod %></div>
+          </td>
+          <% } %>
+        </tr>
+        <% }) %>
+      </tbody>
+    </table>
+  </div>
+</div>
+<p style="font-size:12px;color:var(--text-muted);">
+  <% if (souhrn.skryto === 1) { %>1 pozastavená kampaň bez útraty není v tabulce. <% } else if (souhrn.skryto > 1 && souhrn.skryto < 5) { %><%= souhrn.skryto %> pozastavené kampaně bez útraty nejsou v tabulce. <% } else if (souhrn.skryto) { %><%= cislo(souhrn.skryto) %> pozastavených kampaní bez útraty není v tabulce. <% } %>
+  Tržby jsou z objednávek One SEIL podle kanálu posledního dotyku, na kampaně se dělí podle hodnoty konverzí z platformy.
+  Snížit: PNO nad cílem o víc než <%= cislo(pravidla.tolerance * 100) %> % cíle (−<%= cislo(pravidla.krok * 100) %> %).
+  Zvýšit: PNO pod cílem a rozpočet kampaň omezuje (+<%= cislo(pravidla.krok * 100) %> %).
+  Zvážit pozastavení: útrata aspoň <%= kc(souhrn.prah) %> bez objednávky i konverze.
+  Málo dat: méně než <%= pravidla.minKliku %> kliků nebo <%= pravidla.minDni %> dní s útratou.
+  <% if (aktualizovano) { %>Stav kampaní z <%= aktualizovano %>.<% } %>
+</p>
+<% } else { %>
+<div class="card" style="margin-bottom:24px;"><div class="prazdno"><strong>Žádný aktivní e-shop</strong></div></div>
+<% } %>

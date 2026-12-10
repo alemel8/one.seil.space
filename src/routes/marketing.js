@@ -36,6 +36,7 @@ import {
   PLATFORMA_POPIS as PLATFORMA_PRODUKTU, POHLEDY, PRAH_UTRATY, RAZENI, STITKY, dataProduktu, filtrujARad,
 } from '../marketing/produkty.js';
 import { KANAL_POPIS as KANAL_OBJEDNAVKY } from '../marketing/kpi.js';
+import { AKCE as AKCE_ROZPOCTU, PRAVIDLA as PRAVIDLA_ROZPOCTU, dataRozpoctu } from '../marketing/rozpocet.js';
 import { bezVzorce, radekCsv } from '../csv.js';
 
 const VYCHOZI_ESHOP = 'toneracek';
@@ -72,7 +73,9 @@ export default async function marketingRoutes(fastify) {
     const eshopy = (await sql`
       SELECT id, slug, name, url, active, logo_mark_url, color_primary,
              marketing_margin_pct::float8 AS marketing_margin_pct,
-             marketing_pno_alert_pct::float8 AS marketing_pno_alert_pct
+             marketing_pno_alert_pct::float8 AS marketing_pno_alert_pct,
+             marketing_target_pno_pct::float8 AS marketing_target_pno_pct,
+             marketing_monthly_budget::float8 AS marketing_monthly_budget
       FROM shops WHERE active = TRUE
       ORDER BY (slug = ${VYCHOZI_ESHOP}) DESC, name`).map(sVzhledem);
     const slug = parametr(query?.eshop).toLowerCase();
@@ -335,6 +338,23 @@ export default async function marketingRoutes(fastify) {
     reply.header('Content-Type', 'text/csv; charset=utf-8');
     reply.header('Content-Disposition', `attachment; filename="${nazev}"`);
     return reply.send('\ufeff' + radekCsv(hlavicka) + '\n' + telo.join('\n'));
+  });
+
+  // ── Návrh rozpočtu ──────────────────────────────────────────
+  //
+  // Návrh denních rozpočtů kampaní podle cílového PNO e-shopu za posledních
+  // 28 dní (etapa C, src/marketing/rozpocet.js). Okno je pevné, proto bez
+  // volby období. Jen čte; rozpočet mění člověk v platformě.
+
+  fastify.get('/marketing/rozpocet', async (request, reply) => {
+    const { eshopy, shop } = await eshopZDotazu(request.query);
+    const data = shop ? await dataRozpoctu(sql, { shop, dnes: prazskyCas().datum }) : null;
+    return reply.view('pages/marketing/rozpocet.ejs', {
+      pageTitle: 'Návrh rozpočtu', ...spolecne(request, '/marketing/rozpocet', eshopy, shop),
+      data, dotaz, akce: AKCE_ROZPOCTU, pravidla: PRAVIDLA_ROZPOCTU, platformaPopis: PLATFORMA_POPIS,
+      rozsah: data ? rozsahCesky(data.od, data.do) : '',
+      jeAdmin: Boolean(request.user?.is_admin),
+    }, { layout: 'layouts/base.ejs' });
   });
 
   // ── Synchronizace ───────────────────────────────────────────

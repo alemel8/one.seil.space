@@ -182,6 +182,8 @@ Registrované e-shopy.
 | `webhook_secret` | TEXT | `x-webhook-secret` pro volání e-shopu (podání balíku, pozvánky pletařek k heslu); prázdné = balík se nepodá a pozvánka neodejde. Toneráček ho nepoužívá, jede na `SHOP_WEBHOOK_SECRET` z prostředí (migrace 040) |
 | `marketing_margin_pct` | NUMERIC(5,2) | Odhad marže v % z ceny bez DPH pro položky bez `cost_price`; `0` = bez odhadu (migrace 042) |
 | `marketing_pno_alert_pct` | NUMERIC(5,2) | Práh PNO v % pro upozornění; `0` = bez upozornění (migrace 042) |
+| `marketing_target_pno_pct` | NUMERIC(5,2) | Cílové PNO v % pro Marketing → Návrh rozpočtu; `0` = návrh se nepočítá (migrace 077) |
+| `marketing_monthly_budget` | NUMERIC(12,2) | Měsíční strop součtu denních rozpočtů kampaní v Kč bez DPH pro návrh; `0` = bez stropu (migrace 077) |
 
 ### `eshop_api_keys`
 Klíče pro `/api/eshop/*` (migrace 040). Klíč určuje e-shop; ukládá se jen
@@ -778,6 +780,28 @@ nahradí v jedné transakci, neúspěšné je nechá. PK `(feed_id, sku)`, index
 | `zavaznost` | SMALLINT | Nejvyšší závažnost nálezů: 0 nic nebo informace, 1 varování, 2 chyba (CHECK 0–2) |
 | `detail` | JSONB | Doplňky nálezů: `referencniCena` a `referencniKanal`, `vyskytu`, `prodano { kusu, objednavek, posledni }`, `mena`; `skupina` = `item_group_id` (skupina variant pro stránku Produkty) |
 | `merchant_stav`, `merchant_problemy` | TEXT, JSONB | Jen Google: `schvaleno` / `zamitnuto` / `omezeno` / `ceka` / `nezname` a problémy z Merchant Center `[{ kod, popis, detail, atribut, zavaznost, kontext, odkaz }]` |
+
+### `marketing_kampane`
+Poslední stav kampaní Google Ads, Skliku (i kampaní Zboží) a Mety pro stránku
+Marketing → Návrh rozpočtu (migrace 077). Plní ho úspěšný běh synchronizace
+platformy (`obnovKampane` v `src/marketing/sync.js`), který řádky platforem
+adaptéru nahradí celé v jedné transakci; selhání stavu běh nepokazí a nechá
+předchozí stav. Statistiky po dnech zůstávají v `marketing_daily_stats`
+a s kampaní se párují podle platformy a názvu (`segment`). UNIQUE
+`(shop_id, platform, kampan_id)`, kaskáda se smazáním e-shopu.
+
+| Sloupec | Typ | Popis |
+|---------|-----|-------|
+| `shop_id` | INT FK → shops | |
+| `platform` | TEXT | `google_ads` / `sklik` / `zbozi` / `meta` (CHECK) |
+| `kampan_id` | TEXT | ID kampaně v platformě |
+| `nazev`, `typ` | TEXT | Název (jako segment statistik, prázdný → „Kampaň {id}“) a typ kampaně malými písmeny (Google kanál, Sklik typ, Meta cíl) |
+| `stav`, `stav_platformy` | TEXT | `aktivni` / `pozastavena` / `jiny` (CHECK) a původní hodnota platformy |
+| `denni_rozpocet` | NUMERIC(12,2) | Denní rozpočet v Kč bez DPH; NULL = platforma ho na kampani nemá (rozpočet na období, Meta bez CBO a bez denních rozpočtů sestav) |
+| `sdileny_rozpocet` | BOOLEAN | Google sdílený rozpočet víc kampaní – návrh ho nemění ani nesčítá |
+| `ztrata_rozpoctem` | NUMERIC(6,4) | 0–1 za `statistiky_od`–`statistiky_do`: Google `search_budget_lost_impression_share`, Sklik `exhaustedBudgetShare` (podíl dní s vyčerpaným rozpočtem); NULL = nehlásí (Meta, Performance Max) |
+| `statistiky_od`, `statistiky_do` | DATE | Rozsah, za který je ztráta (posledních 28 dní do včerejška) |
+| `aktualizovano` | TIMESTAMPTZ | Kdy stav uložil běh synchronizace |
 
 ---
 

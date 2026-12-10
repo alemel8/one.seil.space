@@ -188,19 +188,37 @@ export async function ulozZdroj(sql, { shopId, platform, active, externalId, par
   return radek;
 }
 
-/** Marže a práh PNO e-shopu (0–100 %, 2 desetinná místa); vrací ZdrojError('marketing-procenta'). */
-export async function nastavMarketingEshopu(sql, shopId, { marzePct, pnoAlertPct }) {
+/** Nejvyšší měsíční strop rozpočtu; víc je skoro jistě překlep (haléře, roční částka). */
+export const MAX_MESICNI_STROP = 10_000_000;
+
+/**
+ * Marže, práh PNO a cílové PNO e-shopu (0–100 %, 2 desetinná místa) a
+ * měsíční strop rozpočtu (0–10 mil. Kč); vrací ZdrojError
+ * ('marketing-procenta', 'marketing-strop'). Cílové PNO a strop se mění,
+ * jen když přišly (`undefined` = beze změny), ať je nepřepíše starší formulář.
+ */
+export async function nastavMarketingEshopu(sql, shopId, { marzePct, pnoAlertPct, cilPnoPct, mesicniStrop }) {
+  const cislo = (hodnota) => Number(String(hodnota ?? '').replace(/\s/g, '').replace(',', '.') || 0);
   const procenta = (hodnota) => {
-    const n = Number(String(hodnota ?? '').replace(',', '.').trim() || 0);
+    const n = cislo(hodnota);
     if (!Number.isFinite(n) || n < 0 || n > 100) throw new ZdrojError('marketing-procenta', 'Procenta musí být 0–100');
     return Math.round(n * 100) / 100;
   };
   const marze = procenta(marzePct);
   const prah = procenta(pnoAlertPct);
+  const cil = cilPnoPct === undefined ? null : procenta(cilPnoPct);
+  let strop = null;
+  if (mesicniStrop !== undefined) {
+    strop = cislo(mesicniStrop);
+    if (!Number.isFinite(strop) || strop < 0 || strop > MAX_MESICNI_STROP) throw new ZdrojError('marketing-strop', 'Strop musí být 0–10 000 000 Kč');
+    strop = Math.round(strop * 100) / 100;
+  }
   await sql`
-    UPDATE shops SET marketing_margin_pct = ${marze}, marketing_pno_alert_pct = ${prah}
+    UPDATE shops SET marketing_margin_pct = ${marze}, marketing_pno_alert_pct = ${prah},
+      marketing_target_pno_pct = COALESCE(${cil}::numeric, marketing_target_pno_pct),
+      marketing_monthly_budget = COALESCE(${strop}::numeric, marketing_monthly_budget)
     WHERE id = ${shopId}`;
-  return { marze, prah };
+  return { marze, prah, cil, strop };
 }
 
 /**

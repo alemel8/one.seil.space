@@ -29,6 +29,18 @@
  * `segment_kind = 'product'` do denního součtu nevstupují: ten je jen
  * z kampaní, jinak by se náklad Nákupů započítal dvakrát.
  *
+ * ## Stav kampaní
+ *
+ * `fetchKampane()` (návrh rozpočtu, src/marketing/rozpocet.js): jeden GAQL
+ * `FROM campaign` bez `segments.date` v SELECT, s rozsahem dní ve WHERE –
+ * metriky jsou pak součtem za rozsah a kampaň je jeden řádek, i když za
+ * rozsah nic neutratila (ověřeno na účtu Toneráčku 10. 12. 2026: Nákupy
+ * 300 Kč denně, 7,6 % zobrazení ztraceno kvůli rozpočtu, pozastavené
+ * vyhledávací kampaně s nulami). Rozpočet je `campaign_budget.amount_micros`
+ * jen s `period = DAILY`; sdílený rozpočet (`explicitly_shared`) se značí,
+ * návrh ho nemění. Ztráta je `metrics.search_budget_lost_impression_share`
+ * (0–1; Performance Max ji nemá → null). Odstraněné kampaně se nečtou.
+ *
  * ## Jednotky a pásmo
  *
  * `cost_micros` jsou mikro-koruny: 412 350 000 = 412,35 Kč bez DPH (účet
@@ -45,7 +57,7 @@
 
 import { AdapterError, zpravaOvereni } from './chyby.js';
 import { googleVolani } from './google.js';
-import { cislo, datumZOdpovedi, jenCislice, normalizujRadky, sectiSVarovanim, souctyPoDnech } from './spolecne.js';
+import { cislo, datumZOdpovedi, jenCislice, kampan, normalizujRadky, sectiSVarovanim, souctyPoDnech } from './spolecne.js';
 
 export const platform = 'google_ads';
 export const popis = 'Google Ads';
@@ -73,6 +85,17 @@ export function gaqlProduktu(from, to) {
     + 'metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions, metrics.conversions_value '
     + `FROM shopping_performance_view WHERE segments.date BETWEEN '${from}' AND '${to}' AND metrics.clicks > 0`;
 }
+
+/** GAQL stavu kampaní: stav, denní rozpočet a ztráta zobrazení kvůli rozpočtu za [from, to]; bez odstraněných. */
+export function gaqlKampani(from, to) {
+  return 'SELECT campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type, '
+    + 'campaign_budget.amount_micros, campaign_budget.period, campaign_budget.explicitly_shared, '
+    + 'metrics.search_budget_lost_impression_share '
+    + `FROM campaign WHERE segments.date BETWEEN '${from}' AND '${to}' AND campaign.status != 'REMOVED'`;
+}
+
+/** Stav kampaně Google → stav v marketing_kampane. */
+const STAV_KAMPANE = { ENABLED: 'aktivni', PAUSED: 'pozastavena' };
 
 export const GAQL_UCET = 'SELECT customer.id, customer.descriptive_name, customer.currency_code, customer.time_zone FROM customer';
 
@@ -151,6 +174,24 @@ export function parsujProdukty(odpoved, ctx = {}) {
   return sectiSVarovanim(produkty, ctx);
 }
 
+/**
+ * Odpověď searchStream na `gaqlKampani()` → kampaně ve tvaru `kampan()`.
+ * Rozpočet jen denní (jiné období → null), mikro-koruny → Kč. Čistá funkce.
+ */
+export function parsujKampane(odpoved) {
+  return vysledky(odpoved).map((r) => {
+    const c = r?.campaign ?? {};
+    const b = r?.campaignBudget ?? {};
+    const denni = b.amountMicros != null && (b.period ?? 'DAILY') === 'DAILY' ? cislo(b.amountMicros) / 1e6 : null;
+    return kampan({
+      platform, id: c.id, nazev: c.name, typ: c.advertisingChannelType,
+      stav: STAV_KAMPANE[c.status] ?? 'jiny', stavPlatformy: c.status,
+      denniRozpocet: denni, sdileny: b.explicitlyShared === true,
+      ztrata: r?.metrics?.searchBudgetLostImpressionShare ?? null,
+    });
+  }).filter(Boolean);
+}
+
 async function searchStream(source, query, { log, sleep, googleJsonImpl, nazev }) {
   const cid = customerId(source);
   return googleVolani(`${API}/customers/${cid}/googleAds:searchStream`, {
@@ -170,6 +211,12 @@ export async function fetchDaily({ source, from, to, log, sleep, googleJsonImpl 
   const ctx = { from, to, varovani };
   const radky = [...parsuj(odpoved, ctx), ...parsujProdukty(produkty, ctx)];
   return normalizujRadky(radky, { from, to, platform, log, nazev: `Google Ads ${from}–${to}`, varovani });
+}
+
+/** Stav kampaní za [from, to] pro návrh rozpočtu (hlavička, „Stav kampaní“). */
+export async function fetchKampane({ source, from, to, log, sleep, googleJsonImpl } = {}) {
+  const odpoved = await searchStream(source, gaqlKampani(from, to), { log, sleep, googleJsonImpl, nazev: 'Google Ads kampaně' });
+  return parsujKampane(odpoved);
 }
 
 /** Účet přes GAQL `FROM customer`: název, měna, pásmo. Nikdy nevyhodí. */

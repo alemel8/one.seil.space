@@ -78,8 +78,9 @@ describe('strom Účetnictví', () => {
     // obchod.sklad (migrace 071), obchod.nastaveni (jen správce, bez migrace),
     // marketing.feedy (práva ze Synchronizace, migrace 073), obchod.slevy
     // (migrace 074 ho zkopírovala z obchod.nastaveni), marketing.produkty
-    // (práva z Přehledu, migrace 076).
-    assert.equal(VERZE_KATALOGU, '83264154b117');
+    // (práva z Přehledu, migrace 076), marketing.rozpocet (práva z Přehledu,
+    // migrace 077).
+    assert.equal(VERZE_KATALOGU, 'c7e250c323fd');
   });
 
   test('žádné zpětné odkazy: list ve skupině nese jen její klíč a popisek', () => {

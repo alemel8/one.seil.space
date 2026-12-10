@@ -34,7 +34,7 @@
  */
 
 import { prazskeDatum } from '../../prazsky-cas.js';
-import { normalizujRadek, sectiRadky } from '../normalizace.js';
+import { MAX_DELKA_SEGMENTU, normalizujRadek, sectiRadky } from '../normalizace.js';
 
 /** Kolik řádků rozpadu na den se nejvýš ukládá (dotazy Search Console, produkty Heureky). */
 export const TOP_SEGMENTU = 50;
@@ -166,4 +166,34 @@ export function soucet(radky, metrika) {
 /** Kč pro hlášky: „12 500 Kč“. */
 export function kc(castka) {
   return `${new Intl.NumberFormat('cs-CZ', { maximumFractionDigits: 2 }).format(Number(castka) || 0)} Kč`;
+}
+
+// ── Stav kampaní (návrh rozpočtu) ─────────────────────────────
+
+/** Stavy kampaně v marketing_kampane (CHECK v migraci 077). */
+export const STAVY_KAMPANE = ['aktivni', 'pozastavena', 'jiny'];
+
+/**
+ * Jedna kampaň pro `marketing_kampane` ve společném tvaru adaptérů
+ * (`fetchKampane()`): ID jako text, název jako segment statistik (prázdný →
+ * „Kampaň {id}“, stejně jako `parsuj()` adaptérů, ať se stav se
+ * statistikami spáruje), denní rozpočet v Kč bez DPH na haléře nebo null,
+ * ztráta rozpočtem 0–1 nebo null. Bez ID → null.
+ */
+export function kampan({ platform, id, nazev, typ = '', stav, stavPlatformy = '', denniRozpocet = null, sdileny = false, ztrata = null }) {
+  const kampanId = String(id ?? '').trim();
+  if (!kampanId) return null;
+  const rozpocet = denniRozpocet == null || denniRozpocet === '' ? NaN : Number(denniRozpocet);
+  const z = ztrata == null || ztrata === '' ? NaN : Number(ztrata);
+  return {
+    platform,
+    kampan_id: kampanId.slice(0, 100),
+    nazev: (String(nazev ?? '').trim() || `Kampaň ${kampanId}`).slice(0, MAX_DELKA_SEGMENTU),
+    typ: String(typ ?? '').trim().toLowerCase().slice(0, 60),
+    stav: STAVY_KAMPANE.includes(stav) ? stav : 'jiny',
+    stav_platformy: String(stavPlatformy ?? '').trim().slice(0, 60),
+    denni_rozpocet: Number.isFinite(rozpocet) && rozpocet >= 0 ? Math.round(rozpocet * 100) / 100 : null,
+    sdileny_rozpocet: sdileny === true,
+    ztrata_rozpoctem: Number.isFinite(z) ? Math.min(1, Math.max(0, z)) : null,
+  };
 }
