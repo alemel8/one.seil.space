@@ -75,3 +75,7 @@
 @media (max-width: 768px) {
   .obchod-filtr-karet { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Slevové kódy (views/pages/obchod/slevove-kody.ejs) */
+.obchod-datum { width: 170px; }
+.obchod-kod { max-width: 280px; text-transform: uppercase; font-family: var(--font-mono, ui-monospace, monospace); }

@@ -264,7 +264,7 @@ cesty a klíč. Shodu hlídá `test/toneracek-kontrakt.test.js` (jeden scénář
 přes obě API, porovnání se vzorem z doby před zásahem). Navíc má jen
 [`POST /api/eshop/poptavky`](#post-apieshoppoptavky-navíc-proti-toneráčku)
 a [pletařky](#pletařky-apieshoppletarky-navíc-proti-toneráčku) (jen e-shop
-s výrobními kroky poptávek, Dílna).
+s výrobními kroky poptávek, Dílna) a [slevové kódy](#get-apieshopslevove-kodykod-navíc-proti-toneráčku).
 
 | Metoda a cesta | Jako u Toneráčku |
 |---|---|
@@ -318,6 +318,10 @@ Rozdíly proti `/api/toneracek` (kromě pole `prijemce` výš žádný nemění 
 - Objednávka účet nezakládá ani nezvedá: `isRegistered` v těle se ignoruje,
   zákazník se k e-shopu jen přihlásí jako host. CRM zdroj = název e-shopu,
   titulek push notifikace „Nová objednávka – <název e-shopu>“.
+- `POST /orders` přijímá navíc nepovinné `slevovyKod` (kód, který
+  objednávka uplatnila). Kód, který e-shop má, se zapíše do
+  `slevove_kody_objednavky` pro počty v Obchod → Slevové kódy; neznámý se
+  ignoruje a objednávku nic z toho nezastaví. Odpověď se nemění.
 - `POST /orders` vrátí `503`, dokud e-shop nemá vyplněnou identitu e-mailů
   (Nastavení → Eshopy) – jinak by nešla vyrenderovat zálohovka a zákazník by
   dostal potvrzení bez variabilního symbolu.
@@ -393,6 +397,23 @@ nesmí ztratit kvůli nastavení.
 | `413` | `{ "error" }` tělo nad 8 MB |
 | `415` | `{ "error" }` jiný `Content-Type` než `application/json`, před čtením těla |
 | `500` | `{ "error" }`; zopakovat se stejným `externiId` |
+
+### GET /api/eshop/slevove-kody/:kod (navíc proti Toneráčku)
+
+Pokladna webu ověří slevový kód, který zákazník napsal (Obchod → Slevové
+kódy, migrace 074). Kód se porovnává bez mezer, velkými písmeny a bez
+diakritiky („vlněnka 5“ = `VLNENKA5`), jen mezi kódy e-shopu klíče.
+
+| Stav | Tělo |
+|---|---|
+| `200` | `{ "slevovyKod": "VLNENKA5", "procent": 5, "platnostDo": "2027-01-31" }` |
+| `404` | `{ "error": "Slevový kód neplatí", "kod": "kod-neplatny" }`: neznámý, ukončený, vypršelý i teprve budoucí kód |
+
+Platí neukončený kód, jehož „od“ a „do“ (včetně) obsahují dnešní pražský
+den. Odpověď má `Cache-Control: private, no-store`. Slevu počítá web sám:
+procento jen ze zboží (ne z dopravy a dobírky), se slevou účtu se nesčítá,
+platí vyšší. V objednávce ji pošle řádkem `SLEVA-REG` (název třeba
+„Sleva s kódem VLNENKA5 (5 %)“) a kód v poli `slevovyKod` `POST /orders`.
 
 ### Pletařky: `/api/eshop/pletarky` (navíc proti Toneráčku)
 

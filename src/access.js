@@ -165,6 +165,9 @@ export const ACCESS_SECTIONS = [
       { key: 'obchod.katalog', label: 'Katalog', path: '/obchod/katalog', defaultDeny: true },
       // Nákupní ceny a zásoba: bez uloženého práva ani správce (migrace 071 ho vložila aktivním správcům).
       { key: 'obchod.sklad', label: 'Sklad', path: '/obchod/sklad', defaultDeny: true },
+      // Slevové kódy e-shopů (migrace 074, src/slevove-kody.js): bez uloženého
+      // práva ji nevidí nikdo, migrace ho zkopírovala z Nastavení obchodu.
+      { key: 'obchod.slevy', label: 'Slevové kódy', path: '/obchod/slevove-kody', defaultDeny: true },
       // Zapnutí katalogu, zastavení prodeje, mantinely pokladny a režim skladu:
       // jen správce a jen s uloženým právem (migrace 071 ho vložila aktivním správcům).
       { key: 'obchod.nastaveni', label: 'Nastavení obchodu', path: '/obchod/nastaveni', adminOnly: true, defaultDeny: true },

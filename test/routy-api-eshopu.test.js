@@ -59,7 +59,7 @@ test('první příkaz pluginu obchodu je hook onRequest s ověřením klíče', 
 });
 
 test('administrace obchodu nemá routy pod /api', () => {
-  for (const soubor of souboryJs(path.join(KOREN, 'src/routes')).filter((s) => /obchod-(katalog|sklad|nastaveni)\.js$/.test(s))) {
+  for (const soubor of souboryJs(path.join(KOREN, 'src/routes')).filter((s) => /obchod-(katalog|sklad|nastaveni|slevy)\.js$/.test(s))) {
     assert.doesNotMatch(readFileSync(soubor, 'utf8'), /['"`]\/api\//, `${soubor}: administrace jen pod /obchod/*`);
   }
 });

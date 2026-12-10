@@ -585,6 +585,17 @@ outbox upozornění, která odcházejí až po commitu. Puls dorovnání (jedin�
 Přístup: klíče `obchod.katalog` a `obchod.sklad` (defaultDeny) dostali při
 migraci aktivní správci (`ON CONFLICT DO NOTHING`).
 
+### `slevove_kody`, `slevove_kody_objednavky` (migrace 074)
+Slevové kódy e-shopů (Obchod → Slevové kódy, `src/slevove-kody.js`). Kód
+(4–30 znaků `A–Z 0–9 -`, CHECK) je unikátní v e-shopu navždy, i po ukončení
+a vypršení. `procent` 1–50, `platnost_od` ≤ `platnost_do` (DATE, pražské
+dny včetně), `ukonceno_at`/`ukoncil` = ukončen ručně dřív; nic se nemaže.
+`slevove_kody_objednavky` (`order_id` PK = `shop_orders.id` bez cizího
+klíče, `slevovy_kod_id`) zapisuje `POST /api/eshop/orders` s polem
+`slevovyKod`. Schválně ne sloupec v `shop_orders`: `/api/toneracek` vrací
+objednávky jako `SELECT o.*`. Právo `obchod.slevy` (defaultDeny) migrace
+zkopírovala z `obchod.nastaveni`.
+
 ### Sklad podle faktur (migrace 072)
 Rozhodnutí majitele 10. 12. 2026: příjem podle přijatých faktur, výdej
 výdejkou podle vystavené faktury objednávky, všude. Migrace mění jen tabulky

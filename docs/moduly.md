@@ -2104,6 +2104,23 @@ a zapíše událost `nastaveni` (bez katalogu jen log).
     opětovném zapnutí tik dorovná i objednávky z mezidobí.
   - Sklad jde zatím zapnout jen e-shopu s katalogem.
 
+## Obchod → Slevové kódy (`src/routes/obchod-slevy.js`, `src/slevove-kody.js`)
+
+Položka `obchod.slevy` (`defaultDeny`, ne jen pro správce; migrace 074 ji
+zkopírovala z Nastavení obchodu). Přepínač ukazuje všechny e-shopy; u
+Toneráčku upozornění, že jeho web kódy neumí.
+
+| Routa | Co dělá |
+|---|---|
+| `GET /obchod/slevove-kody` | Formulář nového kódu a seznam kódů e-shopu (`?eshop=<slug>`) se stavem (Platí, Teprve bude platit, Vypršel, Ukončen) a použitím: objednávky bez stornovaných a nezaplacených karet, sleva celkem (řádky `SLEVA-REG`) a tržba |
+| `POST /obchod/slevove-kody` | Nový kód: procento 1–50, platí od (prázdné = dnes) do (dnes až dva roky dopředu), kód (prázdný = vygeneruje se 8 znaků bez 0/O/1/I/L), poznámka do 200 znaků. Obsazený kód `error=kod-obsazen` |
+| `POST /obchod/slevove-kody/:id/ukoncit` | Ukončí platný nebo budoucí kód e-shopu z formuláře, web ho hned odmítne |
+
+Kód nejde upravit ani smazat: objednávky na něj odkazují a jiné procento by
+z jednoho kódu udělalo dvě akce. Web se ptá přes
+[`GET /api/eshop/slevove-kody/:kod`](api.md) a slevu počítá sám (jen ze
+zboží, se slevou účtu se nesčítá, platí vyšší).
+
 ## Obchod: pokladna (`src/obchod-objednavka.js`)
 
 `POST /api/eshop/objednavky` (popis v `docs/api.md`) zakládá objednávku v

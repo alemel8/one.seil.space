@@ -1,0 +1,118 @@
+<%#
+  Obchod → Slevové kódy (src/routes/obchod-slevy.js): přepínač e-shopů,
+  formulář nového kódu (prázdný kód = vygeneruje se) a seznam kódů
+  e-shopu se stavem a použitím. Kód nejde upravit ani smazat, jen ukončit.
+%>
+<%
+  const CESTA = '/obchod/slevove-kody';
+  const kc = (n) => Number(n || 0).toLocaleString('cs-CZ') + ' Kč';
+  const STAVY = {
+    plati: ['badge-ok', 'Platí'],
+    budouci: ['badge-info', 'Teprve bude platit'],
+    vyprsel: ['badge-neutral', 'Vypršel'],
+    ukoncen: ['badge-neutral', 'Ukončen'],
+  };
+%>
+
+<div class="page-header">
+  <div class="page-header-left">
+    <h1>Slevové kódy</h1>
+    <p>
+      <% if (shop) { %><%= shop.name %> · <% } %>
+      Jeden kód pro všechny zákazníky. Sleva je jen ze zboží, se slevou účtu (registrovaní, pletařky) se nesčítá, platí vyšší.
+    </p>
+  </div>
+</div>
+
+<% if (ulozeno && ulozeno.kod) { %>
+<div class="hlaska hlaska-ok" role="status" data-hlaska data-novy-kod="<%= ulozeno.kod %>">✓ Kód <strong class="mono"><%= ulozeno.kod %></strong> je založený. Web ho přijme hned.</div>
+<% } else if (ulozeno && ulozeno.ukoncen) { %>
+<div class="hlaska hlaska-ok" role="status" data-hlaska>✓ Kód je ukončený. Web ho od teď odmítne.</div>
+<% } %>
+<% if (error) { %>
+<div class="hlaska hlaska-chyba" role="alert" data-hlaska>⚠ <%= error %></div>
+<% } %>
+
+<%- include('../../includes/eshop-prepinac', { eshopy, shop, basePath: CESTA, qs: '', vychoziEshop: null }) %>
+
+<% if (!shop) { %>
+<p class="obchod-text">Zatím žádný e-shop. Založíte ho v Nastavení → Eshopy.</p>
+<% } else { %>
+
+<% if (bezPodpory) { %>
+<div class="hlaska hlaska-chyba" role="note">⚠ Web Toneráčku slevové kódy neumí. Kód tu založit jde, ale v pokladně ho nikdo neuplatní.</div>
+<% } %>
+
+<div class="card obchod-karta" id="novy">
+  <div class="card-header"><h2 class="obchod-nadpis">Nový slevový kód</h2></div>
+  <div class="card-body">
+    <p class="obchod-text sekundarni">Kód platí od prvního do posledního dne včetně (český čas). Necháte-li pole Kód prázdné, vygeneruje se náhodný, třeba K7MQ2PXA. Kód pak nejde upravit, jen ukončit; jiné procento nebo platnost je nový kód.</p>
+    <form method="post" action="<%= CESTA %>" class="obchod-formular" data-novy-slevovy-kod>
+      <input type="hidden" name="eshop" value="<%= shop.id %>">
+      <label class="form-label" for="procent">Sleva (% ze zboží, 1 až <%= MAX_PROCENT %>)</label>
+      <input type="text" inputmode="numeric" id="procent" name="procent" value="" required class="form-control obchod-cislo">
+      <label class="form-label" for="platnost_od">Platí od</label>
+      <input type="date" id="platnost_od" name="platnost_od" value="<%= dnes %>" max="<%= maxDo %>" class="form-control obchod-datum">
+      <label class="form-label" for="platnost_do">Platí do (včetně)</label>
+      <input type="date" id="platnost_do" name="platnost_do" value="" min="<%= dnes %>" max="<%= maxDo %>" required class="form-control obchod-datum">
+      <label class="form-label" for="kod">Kód (nepovinné, 4 až 30 znaků: písmena, číslice, pomlčky)</label>
+      <input type="text" id="kod" name="kod" value="" maxlength="30" autocomplete="off" spellcheck="false" placeholder="vygeneruje se" class="form-control obchod-kod">
+      <label class="form-label" for="poznamka">Poznámka (nepovinné, třeba kde se kód rozdává)</label>
+      <input type="text" id="poznamka" name="poznamka" value="" maxlength="200" class="form-control">
+      <div><button type="submit" class="btn btn-primary btn-sm">Vygenerovat kód</button></div>
+    </form>
+  </div>
+</div>
+
+<div class="card obchod-karta" id="kody">
+  <div class="card-header"><h2 class="obchod-nadpis">Kódy e-shopu</h2></div>
+  <div class="table-wrapper">
+    <table class="data-table" style="min-width:0;" data-slevove-kody>
+      <thead>
+        <tr>
+          <th>Kód</th>
+          <th class="num">Sleva</th>
+          <th>Platnost</th>
+          <th>Stav</th>
+          <th class="num" title="Objednávky s kódem bez stornovaných a nezaplacených karet">Objednávek</th>
+          <th class="num hide-mobile">Sleva celkem</th>
+          <th class="num hide-mobile">Tržba</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        <% if (!kody.length) { %>
+        <tr><td colspan="8"><div class="prazdno"><strong>Zatím žádný kód</strong>Nový založíte formulářem výše.</div></td></tr>
+        <% } %>
+        <% kody.forEach(function (k) { const [ton, popisek] = STAVY[k.stav]; %>
+        <tr data-kod="<%= k.kod %>" data-stav="<%= k.stav %>"<%- ['plati', 'budouci'].includes(k.stav) ? '' : ' class="sekundarni"' %>>
+          <td>
+            <strong class="mono"><%= k.kod %></strong>
+            <% if (k.poznamka) { %><div class="sekundarni" style="font-size:12.5px;"><%= k.poznamka %></div><% } %>
+            <div class="sekundarni" style="font-size:12px;">Založeno <%= ceskyDen(k.created_at) %><%= k.vytvoril ? ', ' + k.vytvoril : '' %></div>
+          </td>
+          <td class="num"><%= k.procent %> %</td>
+          <td><%= ceskeDatum(k.platnost_od_text) %> až <%= ceskeDatum(k.platnost_do_text) %></td>
+          <td>
+            <span class="badge <%= ton %>"><%= popisek %></span>
+            <% if (k.ukonceno_at) { %><div class="sekundarni" style="font-size:12px;"><%= ceskyDen(k.ukonceno_at) %><%= k.ukoncil_jmeno ? ', ' + k.ukoncil_jmeno : '' %></div><% } %>
+          </td>
+          <td class="num"><%= k.objednavek %></td>
+          <td class="num hide-mobile"><%= kc(k.sleva_kc) %></td>
+          <td class="num hide-mobile"><%= kc(k.trzba_kc) %></td>
+          <td class="obchod-akce">
+            <% if (['plati', 'budouci'].includes(k.stav)) { %>
+            <form method="post" action="<%= CESTA %>/<%= k.id %>/ukoncit"
+                  data-potvrdit="Ukončit kód <%= k.kod %>? Web ho od teď odmítne a znovu ho zapnout nejde." onsubmit="return confirm(this.dataset.potvrdit)">
+              <input type="hidden" name="eshop" value="<%= shop.id %>">
+              <button type="submit" class="btn btn-outline btn-sm" data-ukoncit-kod>Ukončit</button>
+            </form>
+            <% } %>
+          </td>
+        </tr>
+        <% }) %>
+      </tbody>
+    </table>
+  </div>
+</div>
+<% } %>

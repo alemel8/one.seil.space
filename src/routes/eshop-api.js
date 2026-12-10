@@ -32,6 +32,11 @@
  * výrobními kroky poptávek (shop_poptavky.vyrobni_kroky, Dílna), ostatní
  * dostanou 404. Toneráček poptávky ani pletařky neposílá.
  *
+ * Navíc je tu GET /api/eshop/slevove-kody/:kod (Obchod → Slevové kódy,
+ * src/slevove-kody.js): pokladna webu si ověří kód, který zákazník napsal.
+ * Kód, který objednávka uplatnila, posílá web v POST /orders jako
+ * `slevovyKod` a objednávka se zapíše do slevove_kody_objednavky (migrace 074).
+ *
  * Číslo objednávky, CRM a zálohovku odsud bere i schválení vydané nabídky
  * (src/nabidky-objednavka.js), jediná objednávka e-shopu, která vzniká
  * v administraci. Proto jsou ty tři funkce exportované.
@@ -56,6 +61,7 @@ import {
   zakazkyProApi, zakazkaDetailProApi, predlohaZakazkyProApi, odpovedZApi,
 } from '../pletarky-zakazky.js';
 import { posliSoubor } from './documents.js';
+import { kodProApi, platnyKod, zapisPouziti } from '../slevove-kody.js';
 
 // Tytéž popisky, jaké ukládá Toneráček – admin, faktury (danovy-doklad.js),
 // expedice i párování plateb podle nich rozhodují.
@@ -672,6 +678,16 @@ export default async function eshopApiRoutes(fastify) {
       request.log.warn({ err }, 'CRM upsert selhal (nekritické)');
     }
 
+    // Použití slevového kódu jen pro přehled v Obchod → Slevové kódy:
+    // chyba objednávku nezastaví (vzor CRM výše).
+    if (b.slevovyKod) {
+      try {
+        await zapisPouziti(sql, shop.id, orderId, b.slevovyKod);
+      } catch (err) {
+        request.log.warn({ chyba: { name: err.name, code: err.code, message: err.message }, orderId }, 'Použití slevového kódu se nezapsalo (nekritické)');
+      }
+    }
+
     if (PAYMENT_LABELS[paymentMethod] === 'Bankovní převod') {
       await issueProformaForOrder(sql, request.log, orderId);
     }
@@ -687,6 +703,21 @@ export default async function eshopApiRoutes(fastify) {
       .catch(err => request.log.error({ err, orderNumber }, 'Push o nové objednávce selhal'));
 
     return reply.send({ orderId, orderNumber, invoiceNumber });
+  });
+
+  // ── Slevové kódy ─────────────────────────────────────────────
+
+  /*
+   * Platí kód v e-shopu klíče dnes (pražský den)? 200 { slevovyKod, procent,
+   * platnostDo }, jinak 404 { error, kod: 'kod-neplatny' } – neznámý,
+   * ukončený, vypršelý i teprve budoucí kód vypadá stejně. Slevu počítá
+   * web sám (jen ze zboží, se slevou účtu se nesčítá). docs/api.md.
+   */
+  fastify.get('/api/eshop/slevove-kody/:kod', SKRYTO, async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    const k = await platnyKod(sql, request.eshop.id, String(request.params.kod ?? '').slice(0, 64));
+    if (!k) return reply.code(404).send({ error: 'Slevový kód neplatí', kod: 'kod-neplatny' });
+    return reply.send(kodProApi(k));
   });
 
   // ── Poptávky ─────────────────────────────────────────────────
