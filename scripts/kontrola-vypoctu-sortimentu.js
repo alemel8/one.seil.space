@@ -4,7 +4,7 @@
  * které spočítal Airtable a import je zrcadlí do One SEIL. Jen čte.
  * Před přepnutím zdroje musí výpočet One SEIL dávat totéž co Airtable.
  *
- *   DATABASE_URL=… node scripts/kontrola-vypoctu-sortimentu.js --eshop=toneracek [--vypis=cesta.json]
+ *   DATABASE_URL=… node scripts/kontrola-vypoctu-sortimentu.js --eshop=toneracek|dilna [--vypis=cesta.json]
  *
  * Skript nenačítá .env (tam je produkce); spojení je jen pro čtení.
  */
@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import process from 'node:process';
 import postgres from 'postgres';
 import { schemaWebu } from '../src/sortiment.js';
-import { porovnejVypocty, vypoctiToneracek } from '../src/sortiment-vypocty.js';
+import { porovnejVypocty, VYPOCTY } from '../src/sortiment-vypocty.js';
 
 const argumenty = Object.fromEntries(process.argv.slice(2).map((a) => {
   const m = /^--([a-z-]+)(?:=(.*))?$/.exec(a);
@@ -22,9 +22,10 @@ const argumenty = Object.fromEntries(process.argv.slice(2).map((a) => {
 }));
 for (const k of Object.keys(argumenty)) if (!['eshop', 'vypis'].includes(k)) throw new Error(`Neznámý přepínač --${k}`);
 
-const VYPOCTY = { toneracek: { slug: 'toneracek', vypocet: vypoctiToneracek } };
-const ESHOP = VYPOCTY[argumenty.eshop];
-if (!ESHOP) throw new Error('--eshop=toneracek (Dílna vzorce v Airtable nemá, ceny počítá import feedu)');
+const SLUGY = { toneracek: 'toneracek', dilna: 'dilnavlnenka' };
+const slug = SLUGY[argumenty.eshop];
+if (!slug) throw new Error('--eshop=toneracek|dilna');
+const ESHOP = { slug, vypocet: VYPOCTY[slug] };
 if (!process.env.DATABASE_URL) throw new Error('Chybí DATABASE_URL (skript .env nenačítá).');
 
 const db = postgres(process.env.DATABASE_URL, { max: 1, onnotice: () => {}, connection: { default_transaction_read_only: 'on' } });

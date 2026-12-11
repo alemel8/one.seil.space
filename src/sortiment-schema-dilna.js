@@ -11,6 +11,9 @@
  * Vygenerováno 10. 12. 2026 ze schématu webu (schema.ts + schema.generated.ts).
  * Po přepnutí je zdrojem pravdy tento soubor; nové pole přidat sem i do webu.
  * Bez dlouhé pomlčky: popisy jsou převzaté a U+2014 v nich nahrazena.
+ * `typ: 'vypocet'` (od 12. 12. 2026 ceny bez DPH) počítá do přepnutí vzorec
+ * v Airtable a import přebírá jeho výsledek; po přepnutí je počítá One SEIL
+ * (src/sortiment-vypocty.js, vypoctiDilnu).
  */
 
 export const SCHEMA_DILNA = Object.freeze({
@@ -119,12 +122,12 @@ export const SCHEMA_DILNA = Object.freeze({
         { klic: "hex", nazev: "Hex", typ: "text", airtable: "fld5WY8j6iwof4PfP", popis: "Barva vzorníku na webu, např. #EFE4D2." },
         { klic: "barevnaRodina", nazev: "Barevná rodina", typ: "volba", airtable: "flddiEr9hAeXcpi19", volby: ["Bílá a smetanová", "Béžová a písková", "Hnědá", "Růžová a pudrová", "Červená a cihlová", "Oranžová", "Žlutá a hořčicová", "Zelená a šalvějová", "Modrá", "Fialová a lila", "Šedá", "Černá a antracitová", "Vícebarevná"], popis: "Pro filtr Barva. Bez ní se odstín ve filtru neobjeví." },
         { klic: "fotkaUrl", nazev: "Fotka (URL)", typ: "url", airtable: "fldKJjjss4rdoPKga", popis: "Fotka odstínu z Cloudflare R2 nebo z feedu dodavatele (https://…), ne příloha Airtable." },
-        { klic: "cena", nazev: "Prodejní cena s DPH", typ: "cena", airtable: "fldJSHSVWrgXu8JXW", povinne: true, popis: "Cena na webu v celých korunách. U zboží z feedu ji počítá import (nákupní cena + 10 %, + DPH); ručně změněnou cenu nepřepíše. Prázdné = základní cena produktu. Cena 0 znamená „neprodává se“." },
-        { klic: "prodejCenaBezDph", nazev: "Prodejní cena bez DPH", typ: "cislo", airtable: "fldyf04YyUeUUxL9f", desetinnych: 2, popis: "U zboží z feedu nákupní cena bez DPH + 10 %, počítá import. Web čte Prodejní cenu s DPH." },
+        { klic: "cena", nazev: "Prodejní cena s DPH", typ: "cena", airtable: "fldJSHSVWrgXu8JXW", povinne: true, popis: "Cena na webu v celých korunách. Nastavuje ji člověk, import feedu ji nemění; novou variantu ocení cenou variant téhož produktu se stejnou nákupní cenou, jinak ji nechá skrytou bez ceny. Prázdné = základní cena produktu. Cena 0 znamená „neprodává se“." },
+        { klic: "prodejCenaBezDph", nazev: "Prodejní cena bez DPH", typ: "vypocet", vysledek: "cislo", airtable: "fldyf04YyUeUUxL9f", vzorec: "prodejní cena s DPH / 1,21 (prázdná = 0)", popis: "Web čte Prodejní cenu s DPH." },
         { klic: "skladem", nazev: "Skladem (ks)", typ: "cislo", airtable: "fldiaLrRVvGG48u0i", desetinnych: 0, povinne: true, popis: "Interní sklad: kolik kusů je fyzicky u nás. Web po zaplacení objednávky odepisuje sám, import feedu na něj nesahá." },
         { klic: "skladDodavatele", nazev: "Sklad dodavatele (ks)", typ: "cislo", airtable: "fldWZ3Wpq9UcRez2m", desetinnych: 0, popis: "Kolik kusů má podle feedu dodavatel. Když interní sklad nestačí, web prodá i tyhle kusy jako „Skladem u dodavatele“. Přepisuje ho import feedu." },
         { klic: "baleniDodavatele", nazev: "Balení u dodavatele (ks)", typ: "cislo", airtable: "fld8LsxBKRzdGezHy", desetinnych: 0, popis: "Po kolika kusech dodavatel prodává: nejmenší množství, které jde objednat. Zákazník kupuje po jednom kuse." },
-        { klic: "nakupCena", nazev: "Nákupní cena bez DPH", typ: "cislo", airtable: "fldBqPXlguhj46EW6", desetinnych: 2, popis: "Cena od dodavatele za kus podle feedu. Na web se nikdy nedostane." },
+        { klic: "nakupCena", nazev: "Nákupní cena bez DPH", typ: "vypocet", vysledek: "cislo", airtable: "fldBqPXlguhj46EW6", vzorec: "nákupní cena s DPH / 1,21 (prázdná = 0)", popis: "Na web se nikdy nedostane." },
         { klic: "nakupCenaDph", nazev: "Nákupní cena s DPH", typ: "cislo", airtable: "fldaYG0kgsgJDHzpq", desetinnych: 2, popis: "Cena od dodavatele za kus s DPH podle feedu. Na web se nikdy nedostane." },
         { klic: "dodaciLhuta", nazev: "Dodací lhůta dodavatele (dny)", typ: "cislo", airtable: "fldlol28xw2ICYQcz", desetinnych: 0, popis: "DELIVERY_DATE z feedu. Jen pro přehled, web ji nečte." },
         { klic: "odkazDodavatele", nazev: "Odkaz u dodavatele", typ: "url", airtable: "fldz6fqbVBiTVSE7Z", popis: "Stránka zboží u dodavatele (kam jít objednat). Na web se nikdy nedostane." },

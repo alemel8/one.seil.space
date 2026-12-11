@@ -19,18 +19,22 @@
  *   tiskarny.name         = značka & " " & model
  * Vstupy costPrice a stock (cena a sklad TOP) dodá import dodavatele.
  *
- * Dílna vzorce v Airtable nemá: prodejní cenu varianty počítá import feedu
- * Vlna-Hep (cenaDilny), ruční cenu nepřepíše.
+ * Dílna (vzorce v Airtable od 11. 12. 2026):
+ *   varianty.nakupCena        = nakupCenaDph / 1,21
+ *   varianty.prodejCenaBezDph = cena / 1,21
+ * Prázdný vstup dává 0 jako v Airtable. Prodejní cenu s DPH (cena) nastavuje
+ * člověk, ceny Dílny jsou individuální (rozhodnutí majitele 12. 12. 2026);
+ * pravidlo „nákup + 10 % + DPH“ skončilo. Nákupní cenu s DPH zapisuje
+ * import feedu Vlna-Hep.
  */
 
 export const PRIRAZKA_TONERACEK = 1.8;
 export const KOEFICIENT_MULTIPACKU = 0.9;
-/** Dílna: přirážka k nákupní ceně bez DPH (rozhodnutí majitele 1. 11. 2026). */
-export const PRIRAZKA_DILNA = 1.1;
+/** Dílna: ceny bez DPH ze vzorce v Airtable (dělí 1,21 bez ohledu na sazbu varianty). */
+export const DELITEL_DPH_DILNA = 1.21;
 
 /** Číslo bez šumu plovoucí čárky (0,15 × 4 = 0,6, ne 0,6000000000000001). */
 export const ciste = (n) => (Number.isFinite(n) ? Number(n.toPrecision(12)) : n);
-const naHalere = (n) => Math.round(ciste(n) * 100) / 100;
 
 /** Hodnota vyhledávání (pole čísel) v aritmetice vzorce: jedna hodnota, nic = 0, víc = nelze. */
 function cisloVyhledani(v) {
@@ -51,10 +55,10 @@ function zaokrouhli2(x) {
   return String(Object.is(n, -0) ? 0 : n);
 }
 
-/** Prodejní ceny Dílny z nákupní bez DPH: 38,00 → 41,80 bez DPH → 51 Kč s DPH. */
-export function cenaDilny(nakupBezDph, dph) {
-  const bezDph = naHalere(nakupBezDph * PRIRAZKA_DILNA);
-  return { bezDph, sDph: Math.round(naHalere(bezDph * (1 + dph / 100))) };
+/** Číselné pole v aritmetice vzorce: prázdné = 0 (Airtable), nečíselné = NaN. */
+function cisloVzorce(v) {
+  if (v === undefined || v === null || v === '') return 0;
+  return Number(v);
 }
 
 const odkazy = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
@@ -114,22 +118,33 @@ export function vypoctiToneracek(tabulky) {
   return vysledek;
 }
 
+/** Vypočtená pole jedné varianty Dílny z jejích vstupů (`pole` záznamu). */
+export function vypocetVariantyDilny(pole) {
+  const nakupCena = cisloVzorce(pole.nakupCenaDph) / DELITEL_DPH_DILNA;
+  const prodejCenaBezDph = cisloVzorce(pole.cena) / DELITEL_DPH_DILNA;
+  return {
+    nakupCena: Number.isFinite(nakupCena) ? nakupCena : undefined,
+    prodejCenaBezDph: Number.isFinite(prodejCenaBezDph) ? prodejCenaBezDph : undefined,
+  };
+}
+
+/** Vypočtená pole Dílny (jen varianty), tvar jako u vypoctiToneracek. */
+export function vypoctiDilnu(tabulky) {
+  return new Map((tabulky.varianty ?? []).map((z) => [z.id, vypocetVariantyDilny(z.pole)]));
+}
+
 /** Ceny, které může člověk přepsat; ostatní vypočtená pole se přepočítají vždy. */
-const CENY = { produkty: ['price'], multipacky: ['price'] };
+const CENY_TONERACKU = { produkty: ['price'], multipacky: ['price'] };
 
 /**
- * Přepočet Toneráčku po změně vstupů (cena a sklad TOP, vazby, hmotnosti):
- * `pred` = tabulky před změnou, `po` = po ní (stejný tvar jako u
- * vypoctiToneracek). Vrací [{ id, tabulka, pole, zmeny }] se záznamy, jejichž
- * vypočtená pole se mění; `pole` je celé nové pole záznamu.
- *
- * Ruční cena má přednost (rozhodnutí majitele 10. 12. 2026), stejně jako
- * u Dílny ji pozná to, že už před změnou neseděla na vzorec: taková cena
- * zůstane. Nový záznam a cena, která na vzorec seděla, se přepočítají.
+ * Přepočet po změně vstupů: `pred` = tabulky před změnou, `po` = po ní
+ * (stejný tvar jako u vypocti…). Vrací [{ id, tabulka, pole, zmeny }] se
+ * záznamy, jejichž vypočtená pole se mění; `pole` je celé nové pole záznamu.
+ * `ceny` = vypočtené ceny, které smí přepsat člověk (viz prepocetToneracku).
  */
-export function prepocetToneracku(pred, po) {
-  const vypocetPred = vypoctiToneracek(pred);
-  const vypocetPo = vypoctiToneracek(po);
+function prepocet(vypocti, ceny, pred, po) {
+  const vypocetPred = vypocti(pred);
+  const vypocetPo = vypocti(po);
   const puvodni = new Map(Object.values(pred).flat().map((z) => [z.id, z]));
   const zmeny = [];
   for (const [tabulka, zaznamy] of Object.entries(po)) {
@@ -140,7 +155,7 @@ export function prepocetToneracku(pred, po) {
       const pole = { ...z.pole };
       const zmenene = [];
       for (const [klic, hodnota] of Object.entries(novy)) {
-        const rucni = (CENY[tabulka] ?? []).includes(klic) && stary
+        const rucni = (ceny[tabulka] ?? []).includes(klic) && stary
           && !stejneVypocty(stary.pole[klic], vypocetPred.get(z.id)?.[klic]);
         if (rucni || stejneVypocty(pole[klic], hodnota)) continue;
         if (hodnota === undefined) delete pole[klic];
@@ -152,6 +167,20 @@ export function prepocetToneracku(pred, po) {
   }
   return zmeny;
 }
+
+/**
+ * Přepočet Toneráčku po změně vstupů (cena a sklad TOP, vazby, hmotnosti).
+ * Ruční cena má přednost (rozhodnutí majitele 10. 12. 2026): pozná ji to,
+ * že už před změnou neseděla na vzorec, a taková cena zůstane. Nový záznam
+ * a cena, která na vzorec seděla, se přepočítají.
+ */
+export const prepocetToneracku = (pred, po) => prepocet(vypoctiToneracek, CENY_TONERACKU, pred, po);
+
+/** Přepočet Dílny: ceny bez DPH jdou vždy za vstupy, prodejní cenu (vstup) nastavuje člověk. */
+export const prepocetDilny = (pred, po) => prepocet(vypoctiDilnu, {}, pred, po);
+
+/** Výpočty podle slugu e-shopu (kontrola proti Airtable, přepočet po importu). */
+export const VYPOCTY = { toneracek: vypoctiToneracek, dilnavlnenka: vypoctiDilnu };
 
 /** Shoda hodnot: čísla s tolerancí plovoucí čárky, pole a texty přesně. */
 export function stejneVypocty(a, b) {

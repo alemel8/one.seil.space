@@ -1,5 +1,5 @@
 // Výpočty sortimentu (src/sortiment-vypocty.js): pole, která v Airtable
-// Toneráčku počítají vzorce a souhrny, a cena Dílny. Na skutečných datech
+// Toneráčku počítají vzorce a souhrny, a ceny bez DPH Dílny. Na skutečných datech
 // je ověřuje scripts/kontrola-vypoctu-sortimentu.js; tady jsou pravidla
 // a okrajové případy, na kterých Airtable stojí.
 //
@@ -7,7 +7,9 @@
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { cenaDilny, ciste, porovnejVypocty, prepocetToneracku, vypoctiToneracek, zamernaOdchylka } from '../src/sortiment-vypocty.js';
+import {
+  ciste, porovnejVypocty, prepocetDilny, prepocetToneracku, vypocetVariantyDilny, vypoctiDilnu, vypoctiToneracek, VYPOCTY, zamernaOdchylka,
+} from '../src/sortiment-vypocty.js';
 
 const produkt = (id, pole) => ({ id, pole });
 
@@ -166,9 +168,39 @@ describe('srovnání s Airtable', () => {
 });
 
 describe('Dílna', () => {
-  test('cena z nákupní: × 1,1 na haléře, + DPH na celé Kč', () => {
-    assert.deepEqual(cenaDilny(38, 21), { bezDph: 41.8, sDph: 51 });
-    assert.deepEqual(cenaDilny(30, 21), { bezDph: 33, sDph: 40 });
-    assert.deepEqual(cenaDilny(0.83, 21), { bezDph: 0.91, sDph: 1 });
+  test('ceny bez DPH jako vzorec Airtable: ÷ 1,21 surově, prázdné = 0', () => {
+    // Hodnoty, které vrátil Airtable 12. 12. 2026 (VH-START41266).
+    assert.deepEqual(vypocetVariantyDilny({ nakupCenaDph: 19.6, cena: 26 }), { nakupCena: 16.198347107438018, prodejCenaBezDph: 21.487603305785125 });
+    assert.deepEqual(vypocetVariantyDilny({}), { nakupCena: 0, prodejCenaBezDph: 0 });
+    assert.deepEqual(vypocetVariantyDilny({ nakupCenaDph: 'x', cena: 0 }), { nakupCena: undefined, prodejCenaBezDph: 0 });
+  });
+
+  test('počítá jen varianty a prodejní cenu nechává člověku', () => {
+    const d = { produkty: [produkt('recPR', { nazev: 'Nepál' })], varianty: [produkt('recV1', { nakupCenaDph: 36.3, cena: 55 })] };
+    const v = vypoctiDilnu(d);
+    assert.deepEqual([...v.keys()], ['recV1']);
+    assert.equal('cena' in v.get('recV1'), false);
+    assert.equal(VYPOCTY.dilnavlnenka, vypoctiDilnu);
+  });
+
+  test('přepočet: nová nákupní cena změní nákupní bez DPH, prodejní cenu ne', () => {
+    const pole = { nakupCenaDph: 36.3, cena: 55 };
+    const pred = { varianty: [produkt('recV1', { ...pole, ...vypocetVariantyDilny(pole) })] };
+    assert.deepEqual(prepocetDilny(pred, structuredClone(pred)), []);
+    const po = structuredClone(pred);
+    po.varianty[0].pole.nakupCenaDph = 40;
+    const [z] = prepocetDilny(pred, po);
+    assert.deepEqual(z.zmeny.map((x) => x.pole), ['nakupCena']);
+    assert.equal(z.pole.cena, 55);
+    assert.ok(Math.abs(z.pole.nakupCena - 40 / 1.21) < 1e-12);
+  });
+
+  test('ručně změněná prodejní cena přepočítá prodejní bez DPH', () => {
+    const pole = { nakupCenaDph: 36.3, cena: 55 };
+    const pred = { varianty: [produkt('recV1', { ...pole, ...vypocetVariantyDilny(pole) })] };
+    const po = structuredClone(pred);
+    po.varianty[0].pole.cena = 60;
+    const [z] = prepocetDilny(pred, po);
+    assert.deepEqual(z.zmeny.map((x) => x.pole), ['prodejCenaBezDph']);
   });
 });

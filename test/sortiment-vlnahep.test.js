@@ -1,7 +1,8 @@
 // Import feedu Vlna-Hep do sortimentu Dílny (src/sortiment-vlnahep.js),
 // převzatý z webu Dílny i s jeho testy (src/__tests__/feed-vlnahep.test.ts):
 // čtení XML, rozbor popisu, mapování, ceny a plán. Nejdůležitější je, co
-// import při dalším běhu NESMÍ přepsat. Databázová část: zápis až po
+// import při dalším běhu NESMÍ přepsat (od 12. 12. 2026 i prodejní cenu:
+// ceny Dílny jsou individuální). Databázová část: zápis až po
 // přepnutí na One SEIL, ověření, verze a strop.
 //
 //   DATABASE_URL=postgresql://…@127.0.0.1/… node --test test/sortiment-vlnahep.test.js
@@ -11,7 +12,6 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { lokalniDatabaze, PRESKOCIT } from './pomocnici/server.js';
-import { cenaDilny } from '../src/sortiment-vypocty.js';
 import { ChybaImportu } from '../src/sortiment-import-airtable.js';
 import {
   jePlatneSku, materialyZeSlozeni, nactiFeedXml, naplanujVlnaHep, noveIdZaznamu, overVlnaHep, provedPlan,
@@ -182,18 +182,10 @@ describe('mapování', () => {
   });
 });
 
-describe('prodejní cena', () => {
-  for (const [nakup, bezDph, sDph] of [[38, 41.8, 51], [41.32, 45.45, 55], [6.86, 7.55, 9], [0.83, 0.91, 1], [189.25, 208.18, 252]]) {
-    test(`nákupní ${nakup} bez DPH → ${bezDph} bez DPH → ${sDph} Kč s DPH`, () => {
-      assert.deepEqual(cenaDilny(nakup, 21), { bezDph, sDph });
-    });
-  }
-});
-
 describe('plán importu', () => {
   const xml = feed(polozkaXml('NEPAL6002', 'Nepál 6002', 10), polozkaXml('NEPAL6019', 'Nepál 6019', 0));
 
-  test('první běh založí číselníky, skrytý produkt a viditelné varianty s prázdným interním skladem', () => {
+  test('první běh založí číselníky, skrytý produkt a viditelné varianty bez ceny s prázdným interním skladem', () => {
     const plan = planuj(xml, prazdna());
     assert.deepEqual(plan.blokujici, []);
     assert.ok(plan.zalozit.every((z) => VZOR_ID.test(z.id)), 'nová ID ve tvaru rec…');
@@ -205,10 +197,12 @@ describe('plán importu', () => {
     assert.deepEqual(produkt.pole.materialy.map((id) => klicPodleId.get(id)), ['vlna', 'akryl']);
     assert.deepEqual(produkt.pole.kategorie, [KAT_PRIZE]);
     const v = plan.zalozit.find((z) => z.klic === 'NEPAL6002');
+    // Cenu nového produktu doplní člověk jako základní cenu produktu (je skrytý, dokud ji nemá).
     assert.deepEqual(
-      ['sku', 'skladem', 'skladDodavatele', 'baleniDodavatele', 'nakupCena', 'prodejCenaBezDph', 'cena', 'zobrazeno'].map((k) => v.pole[k]),
-      ['VH-NEPAL6002', 0, 10, 5, 30, 33, 40, true],
+      ['sku', 'skladem', 'skladDodavatele', 'baleniDodavatele', 'nakupCenaDph', 'nakupCena', 'prodejCenaBezDph', 'cena', 'zobrazeno'].map((k) => v.pole[k]),
+      ['VH-NEPAL6002', 0, 10, 5, 36.3, 30, 0, undefined, true],
     );
+    assert.deepEqual(plan.upozorneni, []);
     assert.deepEqual(v.pole.produkt, [produkt.id]);
   });
 
@@ -220,7 +214,7 @@ describe('plán importu', () => {
   test('další běh změní jen pole feedu: zaškrtnutí, interní sklad a prodejní cena zůstanou', () => {
     const baze = bazePoImportu(xml);
     const v = varianta(baze, 'NEPAL6002');
-    Object.assign(v.pole, { skladem: 4, cena: 99, nazev: 'Přejmenováno' });
+    Object.assign(v.pole, { skladem: 4, cena: 99, prodejCenaBezDph: 99 / 1.21, nazev: 'Přejmenováno' });
     delete v.pole.zobrazeno;
     Object.assign(baze.produkty[0].pole, { zobrazeno: true, zakladniCena: 89, popis: 'Můj popis' });
     const plan = planuj(feed(polozkaXml('NEPAL6002', 'Nepál 6002', 25), polozkaXml('NEPAL6019', 'Nepál 6019', 0)), baze);
@@ -231,25 +225,63 @@ describe('plán importu', () => {
     assert.deepEqual(plan.upravit[0].pole, { skladDodavatele: 25 });
   });
 
-  const sCenou = (cena) => polozkaXml('NEPAL6002', 'Nepál 6002', 10).replace('<PRICE>30.00', `<PRICE>${cena}`);
+  const sCenou = (cenaDph) => polozkaXml('NEPAL6002', 'Nepál 6002', 10).replace('<PRICE_VAT>36.30', `<PRICE_VAT>${cenaDph}`);
+  /** Sortiment po prvním importu, kde člověk nastavil ceny variant (a vzorec Airtable cenu bez DPH). */
+  function bazeSCenami(x = xml, cena = 55) {
+    const baze = bazePoImportu(x);
+    for (const v of baze.varianty) Object.assign(v.pole, { cena, prodejCenaBezDph: cena / 1.21 });
+    return baze;
+  }
 
-  test('nová nákupní cena přepočítá prodejní', () => {
-    const plan = planuj(feed(sCenou('32.00'), polozkaXml('NEPAL6019', 'Nepál 6019', 0)), bazePoImportu(xml));
-    assert.deepEqual(plan.upravit[0].pole, { nakupCena: 32, prodejCenaBezDph: 35.2, cena: 43 });
+  test('nová nákupní cena přepočítá nákupní bez DPH, prodejní cenu nechá', () => {
+    const plan = planuj(feed(sCenou('38.72'), polozkaXml('NEPAL6019', 'Nepál 6019', 0)), bazeSCenami());
+    assert.equal(plan.upravit.length, 1);
+    assert.deepEqual(plan.upravit[0].pole, { nakupCenaDph: 38.72, nakupCena: 32 });
   });
 
-  test('ručně změněnou prodejní cenu nepřepíše ani při nové nákupní', () => {
-    const baze = bazePoImportu(xml);
-    varianta(baze, 'NEPAL6002').pole.cena = 99;
-    const plan = planuj(feed(sCenou('32.00'), polozkaXml('NEPAL6019', 'Nepál 6019', 0)), baze);
-    assert.deepEqual(plan.upravit[0].pole, { nakupCena: 32 });
+  test('ceny bez DPH, které nesedí na vzorec, srovná', () => {
+    const baze = bazeSCenami();
+    varianta(baze, 'NEPAL6002').pole.prodejCenaBezDph = 33;
+    const plan = planuj(xml, baze);
+    assert.deepEqual(plan.upravit.map((u) => u.pole), [{ prodejCenaBezDph: 55 / 1.21 }]);
   });
 
   test('podezřelá změna nákupní ceny import zastaví, dokud ji člověk nepovolí', () => {
     const baze = bazePoImportu(xml);
     const x = feed(sCenou('3.00'), polozkaXml('NEPAL6019', 'Nepál 6019', 0));
-    assert.match(planuj(x, baze).blokujici.join(), /--ceny/);
+    assert.match(planuj(x, baze).blokujici.join(), /nákupní cena s DPH 36\.3 → 3 Kč.*--ceny/);
     assert.deepEqual(planuj(x, baze, { cenyJdou: true }).blokujici, []);
+  });
+
+  describe('cena nové varianty', () => {
+    const sNovou = (cenaDph) => feed(
+      polozkaXml('NEPAL6002', 'Nepál 6002', 10), polozkaXml('NEPAL6019', 'Nepál 6019', 0),
+      polozkaXml('NEPAL7000', 'Nepál 7000', 3).replace('<PRICE_VAT>36.30', `<PRICE_VAT>${cenaDph}`),
+    );
+    const nova = (plan) => plan.zalozit.find((z) => z.klic === 'NEPAL7000');
+
+    test('převezme cenu variant téhož produktu se stejnou nákupní cenou a je vidět', () => {
+      const plan = planuj(sNovou('36.30'), bazeSCenami());
+      const v = nova(plan);
+      assert.deepEqual([v.pole.cena, v.pole.prodejCenaBezDph, v.pole.zobrazeno, v.pole.nakupCena], [55, 55 / 1.21, true, 30]);
+      assert.deepEqual(plan.upozorneni, []);
+    });
+
+    test('s jinou nákupní cenou zůstane skrytá bez ceny a import upozorní', () => {
+      const plan = planuj(sNovou('48.40'), bazeSCenami());
+      const v = nova(plan);
+      assert.equal('cena' in v.pole, false);
+      assert.equal('zobrazeno' in v.pole, false, 'skrytá: nezaškrtnuté pole chybí jako v Airtable');
+      assert.equal(v.pole.prodejCenaBezDph, 0);
+      assert.match(plan.upozorneni.join(), /Nepál.*NEPAL7000.*Zobrazeno/);
+    });
+
+    test('cena 0 (neprodává se) a nejednotné ceny se nedědí', () => {
+      assert.equal('cena' in nova(planuj(sNovou('36.30'), bazeSCenami(xml, 0))).pole, false);
+      const baze = bazeSCenami();
+      Object.assign(varianta(baze, 'NEPAL6019').pole, { cena: 60 });
+      assert.equal('cena' in nova(planuj(sNovou('36.30'), baze)).pole, false);
+    });
   });
 
   test('co feed neuvádí, nepřepíše: ručně doplněné balení zůstane', () => {
@@ -403,7 +435,7 @@ describe('zápis proti databázi', { skip: PRESKOCIT }, () => {
     assert.equal(await verze(shopId), 2);
     const tabulky = await sortimentPodleTabulekDilny(sql, shopId);
     const v = tabulky.varianty.find((z) => z.pole.kodDodavatele === 'NEPAL6002');
-    assert.deepEqual([v.pole.sku, v.pole.cena, v.pole.skladDodavatele, v.pole.produkt], ['VH-NEPAL6002', 40, 10, [tabulky.produkty[0].id]]);
+    assert.deepEqual([v.pole.sku, v.pole.cena, v.pole.skladDodavatele, v.pole.produkt], ['VH-NEPAL6002', undefined, 10, [tabulky.produkty[0].id]]);
     assert.deepEqual(tabulky.kategorie.map((z) => z.poradi), [1, 2], 'existující pořadí zůstane');
     assert.deepEqual(tabulky.varianty.map((z) => z.poradi), [1, 2], 'nové na konec tabulky');
 
@@ -417,11 +449,11 @@ describe('zápis proti databázi', { skip: PRESKOCIT }, () => {
   test('změna feedu přepíše jen pole feedu, ruční údaje v záznamu zůstanou', async () => {
     const shopId = await dilna(true);
     await zapis(shopId, xml);
-    await sql`UPDATE sortiment_zaznamy SET pole = pole || '{"skladem": 4, "nazev": "Ruční"}'::jsonb WHERE shop_id = ${shopId} AND pole->>'kodDodavatele' = 'NEPAL6002'`;
+    await sql`UPDATE sortiment_zaznamy SET pole = pole || '{"skladem": 4, "nazev": "Ruční", "cena": 55}'::jsonb || jsonb_build_object('prodejCenaBezDph', 55 / 1.21::float8) WHERE shop_id = ${shopId} AND pole->>'kodDodavatele' = 'NEPAL6002'`;
     const plan = await zapis(shopId, feed(polozkaXml('NEPAL6002', 'Nepál 6002', 25), polozkaXml('NEPAL6019', 'Nepál 6019', 0)));
     assert.deepEqual(plan.upravit.map((u) => u.pole), [{ skladDodavatele: 25 }]);
     const [v] = await sql`SELECT pole FROM sortiment_zaznamy WHERE shop_id = ${shopId} AND pole->>'kodDodavatele' = 'NEPAL6002'`;
-    assert.deepEqual([v.pole.skladDodavatele, v.pole.skladem, v.pole.nazev, v.pole.cena], [25, 4, 'Ruční', 40]);
+    assert.deepEqual([v.pole.skladDodavatele, v.pole.skladem, v.pole.nazev, v.pole.cena], [25, 4, 'Ruční', 55]);
     assert.equal(await verze(shopId), 3);
   });
 

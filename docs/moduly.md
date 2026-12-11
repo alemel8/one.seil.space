@@ -2230,8 +2230,8 @@ SEIL, rozhodnutí majitele 10. 12. 2026):
   (cena = nákupní TOP × 1,8 surově, web zaokrouhlí; cena za stránku jen
   u kategorie „Tonery“; upsell; multipack 0,9 × součet cen náplní, nejmenší
   sklad náplní se skladem, součet hmotností, barvy a tiskárny náplní; název
-  tiskárny). `scripts/kontrola-vypoctu-sortimentu.js --eshop=toneracek` je
-  srovná s hodnotami z Airtable v zrcadle (jen čte). Zkouška 10. 12. 2026:
+  tiskárny). `scripts/kontrola-vypoctu-sortimentu.js --eshop=toneracek|dilna`
+  je srovná s hodnotami z Airtable v zrcadle (jen čte). Zkouška 10. 12. 2026:
   shoda u všech 9 775 záznamů kromě čtyř záměrných odchylek
   (`zamernaOdchylka`): T02118 bez kapacity (Airtable píše „Infinity Kč /
   1 x A4“, One SEIL nic) a upsell tří náplní ve dvou multipackách (Airtable
@@ -2240,18 +2240,27 @@ SEIL, rozhodnutí majitele 10. 12. 2026):
   vrátí záznamy s novými vypočtenými poli. Ruční cena má přednost: cena
   produktu nebo multipacku, která už před změnou neseděla na vzorec, zůstane
   (stejně jako u Dílny). Ostatní vypočtená pole se přepočítají vždy.
-- Dílna: `cenaDilny` = nákupní bez DPH × 1,1 na haléře, + DPH, celé Kč.
-  Zkouška 10. 12. 2026: sedí na všech 2 248 variantách Vlna-Hep.
+- Dílna: ceny jsou individuální (rozhodnutí majitele 12. 12. 2026),
+  prodejní cenu s DPH nastavuje člověk; pravidlo „nákup + 10 % + DPH“
+  skončilo 11. 12. 2026. Vypočtená jsou jen pole bez DPH jako vzorce
+  v Airtable (`vypoctiDilnu`): nákupní bez DPH = nákupní s DPH / 1,21,
+  prodejní bez DPH = prodejní s DPH / 1,21, prázdné = 0. Zkouška
+  12. 12. 2026: shoda u všech 2 522 variant. `prepocetDilny` je přepočítá
+  vždy, ruční je jen vstup (cena).
 
 **Import feedu Vlna-Hep** (`src/sortiment-vlnahep.js`,
 `scripts/import-vlnahep.js`): převzatý z webu Dílny i s testy
 (`feed-vlnahep.ts`, denní import do Airtable ve 4:07 z GitHub Actions).
 Feed = skupiny (produkty) a položky (varianty); u existujících záznamů mění
-jen pole feedu (sklad dodavatele, balení, nákupní a z nich prodejní ceny,
-lhůta, odkaz, fotky, EAN), ruční prodejní cenu, náš sklad, zaškrtnutí ani
+jen pole feedu (sklad dodavatele, balení, nákupní cena s DPH a z ní nákupní
+bez DPH, lhůta, odkaz, fotky, EAN), prodejní cenu, náš sklad, zaškrtnutí ani
 texty ne; nové záznamy dostanou ID tvaru `rec…`; co z feedu zmizí, dostane
-nulový sklad dodavatele. Zastaví ho úbytek víc než 5 % položek (`--vyradit`),
-změna nákupní ceny o víc než 50 % (`--ceny`) a strop zápisů (`--strop`,
+nulový sklad dodavatele. Nová varianta existujícího produktu převezme cenu
+variant téhož produktu se stejnou nákupní cenou s DPH (cena 0 ani
+nejednotné ceny se nedědí); když taková není, zůstane skrytá bez ceny
+a import upozorní. Nový produkt je skrytý a cenu mu člověk doplní jako
+základní. Zastaví ho úbytek víc než 5 % položek (`--vyradit`),
+změna nákupní ceny s DPH o víc než 50 % (`--ceny`) a strop zápisů (`--strop`,
 výchozí 300). Do přepnutí jen porovnává (zrcadlo Airtable: plán má být
 prázdný), zápis (`zapisVlnaHep`) jde až se `zdroj = 'one-seil'`: zamkne
 sortiment, naplánuje po zámku, zapíše, ověří čtením a zvýší verzi. Adresa
