@@ -199,6 +199,23 @@ describe('zápis proti databázi', { skip: PRESKOCIT }, () => {
     assert.equal(Number((await nastaveni(shopId)).verze), 3);
   });
 
+  test('pole, která vede jen One SEIL (partnerská sleva), zrcadlení nesmaže ani nebere jako změnu', async () => {
+    assert.deepEqual(plan(1).jenOneSeil, { produkty: ['slevaDodavatele'] });
+    const shopId = await novyShop('s');
+    await zapis(shopId, plan(30));
+    await sql`UPDATE sortiment_zaznamy SET pole = pole || '{"slevaDodavatele": 20}'::jsonb WHERE shop_id = ${shopId} AND id = ${rid('P', 1)}`;
+    const beze = await zapis(shopId, plan(30));
+    assert.deepEqual(beze.souhrn, { nove: 0, zmenene: 0, smazane: 0, bezeZmeny: 33 });
+    const prejmenovany = plan(30, (d) => {
+      d.produkty[0].fields[tab('produkty').pole.find((p) => p.klic === 'nazev').airtable] = 'Lofoty nové';
+      return d;
+    });
+    const zmena = await zapis(shopId, prejmenovany);
+    assert.deepEqual(zmena.rozdil.zmenene.map((z) => z.pole), [['nazev']]);
+    const p1 = (await ulozene(shopId)).find((x) => x.id === rid('P', 1));
+    assert.deepEqual([p1.pole.nazev, p1.pole.slevaDodavatele], ['Lofoty nové', 20]);
+  });
+
   test('pojistky: prázdná tabulka a hromadné mazání nezapíšou nic, s povolením projdou', async () => {
     const shopId = await novyShop('c');
     await zapis(shopId, plan(30));

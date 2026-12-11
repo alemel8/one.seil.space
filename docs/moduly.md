@@ -2208,7 +2208,9 @@ vydává přesně tohle se stejnými ID záznamů (GET `/api/eshop/sortiment`,
   `scripts/import-sortiment-airtable.js --eshop=dilna|toneracek`): do
   přepnutí zrcadlí Airtable celý: nové založí, změněné přepíše (porovnání
   kanonického JSON, nezávisí na pořadí klíčů z jsonb), v Airtable smazané
-  smaže. Opakovaný běh beze změn nic nezapíše ani nezvýší verzi. Zápis
+  smaže. Opakovaný běh beze změn nic nezapíše ani nezvýší verzi. Pole bez
+  `airtable` ve schématu vede jen One SEIL (partnerská sleva produktu
+  Dílny) a import je u existujícího záznamu nechá. Zápis
   zamkne řádek `sortiment_eshopu`, rozdíl počítá až po zámku. Pojistky:
   tabulka, ze které Airtable nevrátil nic, a smazání víc než max(20, 5 %)
   záznamů tabulky zastaví celý zápis (pustí `--povolit-mazani`); po
@@ -2254,7 +2256,11 @@ SEIL, rozhodnutí majitele 10. 12. 2026):
 Feed = skupiny (produkty) a položky (varianty); u existujících záznamů mění
 jen pole feedu (sklad dodavatele, balení, nákupní cena s DPH a z ní nákupní
 bez DPH, lhůta, odkaz, fotky, EAN), prodejní cenu, náš sklad, zaškrtnutí ani
-texty ne; nové záznamy dostanou ID tvaru `rec…`; co z feedu zmizí, dostane
+texty ne. Feed dává ceník: nákupní cena s DPH = ceník × (1 − partnerská
+sleva produktu `slevaDodavatele`) na haléře (slevy u Vlna-Hep 0, 20 a 30 %
+podle řady, potvrdil majitel 12. 12. 2026). Produkt bez vyplněné slevy
+nákupní ceny existujících variant nemění, nové dostanou ceníkovou a import
+upozorní; nové záznamy dostanou ID tvaru `rec…`; co z feedu zmizí, dostane
 nulový sklad dodavatele. Nová varianta existujícího produktu převezme cenu
 variant téhož produktu se stejnou nákupní cenou s DPH (cena 0 ani
 nejednotné ceny se nedědí); když taková není, zůstane skrytá bez ceny

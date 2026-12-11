@@ -6,7 +6,9 @@
  * Do přepnutí je Airtable zdroj pravdy a import ho zrcadlí celý: nové
  * záznamy založí, změněné přepíše, v Airtable smazané smaže. Opakovaný
  * běh beze změn v Airtable nic nezapíše ani nezvýší verzi. Po přepnutí
- * (sortiment_eshopu.zdroj = 'one-seil') zápis odmítne.
+ * (sortiment_eshopu.zdroj = 'one-seil') zápis odmítne. Pole, která ve
+ * schématu nemají `airtable` (vede je jen One SEIL, např. partnerská sleva
+ * Dílny), import u existujícího záznamu nechá, jak jsou.
  *
  * Pojistky: ID záznamu musí mít tvar rec…; tabulka, ze které Airtable
  * nevrátil nic, a hromadné mazání (víc než MAX_SMAZANYCH_PODIL záznamů
@@ -85,7 +87,10 @@ export function planImportu(schema, zaznamyPodleTabulky) {
       }
     }
   }
-  return { zaznamy, pocty, kontroly: { duplicitniSku, chybejiciOdkazy } };
+  const jenOneSeil = Object.fromEntries(schema.tabulky
+    .map((t) => [t.klic, t.pole.filter((p) => !p.airtable).map((p) => p.klic)])
+    .filter(([, klice]) => klice.length));
+  return { zaznamy, pocty, jenOneSeil, kontroly: { duplicitniSku, chybejiciOdkazy } };
 }
 
 /** JSON se seřazenými klíči objektů: porovnání nezávisí na pořadí klíčů z jsonb. */
@@ -110,9 +115,14 @@ export async function porovnej(db, shopId, plan) {
   const nove = [];
   const zmenene = [];
   let bezeZmeny = 0;
-  for (const z of plan.zaznamy) {
-    const r = vDb.get(z.id);
-    if (!r) { nove.push(z); continue; }
+  for (const zAirtable of plan.zaznamy) {
+    const r = vDb.get(zAirtable.id);
+    if (!r) { nove.push(zAirtable); continue; }
+    // Pole, která vede jen One SEIL, Airtable nezná: zůstanou z databáze.
+    const ponechat = (plan.jenOneSeil?.[zAirtable.tabulka] ?? []).filter((k) => r.pole?.[k] !== undefined);
+    const z = ponechat.length
+      ? { ...zAirtable, pole: { ...zAirtable.pole, ...Object.fromEntries(ponechat.map((k) => [k, r.pole[k]])) } }
+      : zAirtable;
     const pole = [...new Set([...Object.keys(z.pole), ...Object.keys(r.pole ?? {})])]
       .filter((k) => kanonicky(z.pole[k]) !== kanonicky(r.pole?.[k]));
     const jine = [];

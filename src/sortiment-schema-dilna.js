@@ -11,6 +11,8 @@
  * Vygenerováno 10. 12. 2026 ze schématu webu (schema.ts + schema.generated.ts).
  * Po přepnutí je zdrojem pravdy tento soubor; nové pole přidat sem i do webu.
  * Bez dlouhé pomlčky: popisy jsou převzaté a U+2014 v nich nahrazena.
+ * Pole bez `airtable` (partnerská sleva) vede jen One SEIL: import
+ * z Airtable je nechá, jak jsou.
  * `typ: 'vypocet'` (od 12. 12. 2026 ceny bez DPH) počítá do přepnutí vzorec
  * v Airtable a import přebírá jeho výsledek; po přepnutí je počítá One SEIL
  * (src/sortiment-vypocty.js, vypoctiDilnu).
@@ -104,6 +106,7 @@ export const SCHEMA_DILNA = Object.freeze({
         { klic: "kategorieDodavatele", nazev: "Kategorie dodavatele", typ: "text", airtable: "flddNQcFTLevcd5nU", popis: "CATEGORYTEXT z feedu dodavatele. Jen pro přehled, web ho nečte." },
         { klic: "popisDodavatele", nazev: "Popis dodavatele", typ: "dlouhyText", airtable: "fld2ViBaNzLwzGFqQ", popis: "Původní DESCRIPTION z feedu, i s údajem o balení. Web ho nečte, zákazník vidí pole Popis." },
         { klic: "nakupCenaOd", nazev: "Nákupní cena s DPH od", typ: "cislo", airtable: "fld09bofJpjVSapHJ", desetinnych: 2, popis: "Nejnižší nákupní cena varianty podle feedu. Jen pro přehled, web ji nečte." },
+        { klic: "slevaDodavatele", nazev: "Partnerská sleva (%)", typ: "cislo", desetinnych: 2, popis: "Sleva u dodavatele proti ceně ve feedu. Import z ní počítá nákupní cenu s DPH variant; prázdná = nákupní ceny import nemění. Vede ji jen One SEIL (v Airtable není), web ji nečte." },
         { klic: "vyrezMiniatury", nazev: "Výřez miniatury", typ: "text", airtable: "fldYgutaiIaNEvL9I", popis: "Který čtverec fotky ukazuje miniatura odstínu ve vzorníku: x,y,strana jako zlomky šířky fotky, např. 0.12,0.1,0.5. Vyplňuje scripts/airtable-vyrezy-miniatur.mjs, jde upravit ručně. Prázdné = celá fotka." },
         { klic: "zobrazeno", nazev: "Zobrazeno na webu", typ: "zaskrtavaci", airtable: "fld1XW837S2wEng86", povinne: true, popis: "Zaškrtnuté = je na webu a jde koupit. Nezaškrtnuté zboží web neukáže a objednávka ho odmítne." },
         { klic: "ukazka", nazev: "Ukázková data", typ: "zaskrtavaci", airtable: "fldOFSFkkqOsVXpxm", popis: "Zaškrtnuté = záznam z ukázkových dat (scripts/airtable-nahrat-ukazku.mjs). Před spuštěním webu je smažte; v produkci je web stejně nezobrazí." },

@@ -6,8 +6,11 @@
  * záznamy sortiment_zaznamy se stejnými ID a klíči polí.
  *
  *   - ITEMGROUP_ID = produkt (řada příze, model jehlic), SHOPITEM = varianta;
- *   - PRICE_VAT je nákupní cena s DPH (nakupCenaDph), ceny bez DPH dopočítá
- *     vypocetVariantyDilny (÷ 1,21, vzorce v Airtable od 11. 12. 2026);
+ *   - PRICE_VAT je ceníková cena s DPH; nákupní cena s DPH (nakupCenaDph) je
+ *     z ní po partnerské slevě produktu (slevaDodavatele, potvrzeno majitelem
+ *     12. 12. 2026); produkt bez slevy nákupní ceny existujících variant
+ *     nemění. Ceny bez DPH dopočítá vypocetVariantyDilny (÷ 1,21, vzorce
+ *     v Airtable od 11. 12. 2026);
  *   - prodejní cenu (cena) nastavuje člověk, ceny Dílny jsou individuální
  *     (rozhodnutí majitele 12. 12. 2026): import ji u existující varianty
  *     nemění; novou variantu ocení cenou variant téhož produktu se stejnou
@@ -25,7 +28,7 @@
  */
 
 import crypto from 'node:crypto';
-import { stejneVypocty, vypocetVariantyDilny } from './sortiment-vypocty.js';
+import { ciste, stejneVypocty, vypocetVariantyDilny } from './sortiment-vypocty.js';
 import { SCHEMA_DILNA } from './sortiment-schema-dilna.js';
 import { VZOR_ID, tabulkaSchematu } from './sortiment.js';
 import { ChybaImportu } from './sortiment-import-airtable.js';
@@ -400,6 +403,19 @@ export const POLE_FEEDU = {
   varianty: ['skladDodavatele', 'baleniDodavatele', 'nakupCenaDph', 'dodaciLhuta', 'odkazDodavatele', 'fotkaUrl', 'fotkaDalsi', 'ean'],
 };
 const VYPOCTENA_POLE_VARIANT = ['nakupCena', 'prodejCenaBezDph'];
+
+/** Partnerská sleva produktu v %, nebo undefined, když ji člověk nevyplnil. */
+function slevaProduktu(produkt) {
+  const v = produkt?.pole.slevaDodavatele;
+  if (v === undefined || v === null || v === '') return undefined;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 && n < 100 ? n : undefined;
+}
+
+/** Nákupní cena s DPH: ceníková z feedu po partnerské slevě, na haléře. */
+export function nakupSeSlevou(cenaDph, sleva) {
+  return Math.round(ciste(cenaDph * (1 - sleva / 100)) * 100) / 100;
+}
 export const PORADI_IMPORTU = ['znacky', 'materialy', 'kategorie', 'produkty', 'varianty'];
 
 const ZNAKY_ID = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
@@ -580,6 +596,17 @@ export function naplanujVlnaHep(katalog, tabulky, { vyraditJde = false, cenyJdou
     }
   }
   const bezCeny = new Map();
+  const bezSlevy = new Map();
+  /** Nákupní cena s DPH varianty podle slevy produktu; bez slevy jen pro novou variantu (ceník). */
+  const nakupniCena = (produkt, v, nova) => {
+    const sleva = slevaProduktu(produkt);
+    if (sleva === undefined) {
+      const nazev = textPole(produkt?.pole.nazev) || v.produkt;
+      bezSlevy.set(nazev, (bezSlevy.get(nazev) ?? 0) + 1);
+      return nova ? v.polozka.cenaDph : undefined;
+    }
+    return nakupSeSlevou(v.polozka.cenaDph, sleva);
+  };
   const jinaSkupina = new Map();
   const skuVPlanu = new Set();
   const kodyVeFeedu = new Set();
@@ -608,10 +635,13 @@ export function naplanujVlnaHep(katalog, tabulky, { vyraditJde = false, cenyJdou
           plan.upozorneni.push(`Produkt „${nazevPuvodniho}“ (${puvodni.id}) přijde o jedinou variantu ${kod}, ta jde do skupiny ${p.skupina}. Prázdný produkt smažte.`);
         }
         const hodnoty = poleVariantyZFeedu(v);
+        const nakup = nakupniCena(produktPodleSkupiny.get(p.skupina) ?? puvodni, { ...v, produkt: p.nazev }, false);
+        if (nakup === undefined) delete hodnoty.nakupCenaDph;
+        else hodnoty.nakupCenaDph = nakup;
         Object.assign(hodnoty, vypocetVariantyDilny({ ...z.pole, ...hodnoty }));
         const staraNakupni = Number(z.pole.nakupCenaDph);
-        if (staraNakupni > 0 && Math.abs(v.polozka.cenaDph - staraNakupni) / staraNakupni > PODEZRELA_ZMENA_CENY && !cenyJdou) {
-          plan.blokujici.push(`Varianta ${kod}: nákupní cena s DPH ${staraNakupni} → ${v.polozka.cenaDph} Kč. Je-li to v pořádku, spusťte import s --ceny.`);
+        if (nakup !== undefined && staraNakupni > 0 && Math.abs(nakup - staraNakupni) / staraNakupni > PODEZRELA_ZMENA_CENY && !cenyJdou) {
+          plan.blokujici.push(`Varianta ${kod}: nákupní cena s DPH ${staraNakupni} → ${nakup} Kč. Je-li to v pořádku, spusťte import s --ceny.`);
         }
         const u = zmenyPoli('varianty', z, [...POLE_FEEDU.varianty, ...VYPOCTENA_POLE_VARIANT], hodnoty);
         if (presun) {
@@ -633,7 +663,8 @@ export function naplanujVlnaHep(katalog, tabulky, { vyraditJde = false, cenyJdou
       // U nového produktu (skrytého) cenu doplní člověk jako základní cenu produktu.
       // U existujícího bez ceny sourozence zůstane varianta skrytá, ať se neprodá za základní.
       const produktVBazi = produktPodleSkupiny.get(p.skupina);
-      const ceny = produktVBazi ? cenySourozencu.get(`${produktVBazi.id}|${v.polozka.cenaDph}`) : undefined;
+      const nakup = nakupniCena(produktVBazi, { ...v, produkt: p.nazev }, true);
+      const ceny = produktVBazi ? cenySourozencu.get(`${produktVBazi.id}|${nakup}`) : undefined;
       const cena = ceny?.size === 1 ? [...ceny][0] : undefined;
       const skryta = produktVBazi !== undefined && cena === undefined;
       if (skryta) {
@@ -649,6 +680,7 @@ export function naplanujVlnaHep(katalog, tabulky, { vyraditJde = false, cenyJdou
         delkaCm: v.delkaCm,
         kodDodavatele: kod,
         ...poleVariantyZFeedu(v),
+        nakupCenaDph: nakup,
         cena,
         // Náš sklad je prázdný, dokud něco nenaskladníte. Viditelnost řídí zaškrtnutí u produktu.
         skladem: 0,
@@ -659,6 +691,10 @@ export function naplanujVlnaHep(katalog, tabulky, { vyraditJde = false, cenyJdou
   }
 
   const vypisKodu = (kody) => (kody.length > 5 ? `${kody.slice(0, 5).join(', ')} a dalších ${kody.length - 5}` : kody.join(', '));
+  if (bezSlevy.size) {
+    const nazvy = [...bezSlevy.keys()];
+    plan.upozorneni.push(`Bez partnerské slevy ${nazvy.length} ${nazvy.length === 1 ? 'produkt' : nazvy.length < 5 ? 'produkty' : 'produktů'} (${vypisKodu(nazvy)}): nákupní ceny existujících variant import nezměnil, nové dostaly ceníkovou. Doplňte slevu u produktu.`);
+  }
   for (const r of bezCeny.values()) {
     plan.upozorneni.push(`Produkt „${r.nazev}“: nové varianty ${vypisKodu(r.kody)} nemají cenu (žádná varianta se stejnou nákupní cenou), zůstanou skryté. Doplňte prodejní cenu a zaškrtněte Zobrazeno.`);
   }
