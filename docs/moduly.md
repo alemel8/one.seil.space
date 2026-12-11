@@ -2260,7 +2260,10 @@ texty ne. Feed dává ceník: nákupní cena s DPH = ceník × (1 − partnersk�
 sleva produktu `slevaDodavatele`) na haléře (slevy u Vlna-Hep 0, 20 a 30 %
 podle řady, potvrdil majitel 12. 12. 2026). Produkt bez vyplněné slevy
 nákupní ceny existujících variant nemění, nové dostanou ceníkovou a import
-upozorní; nové záznamy dostanou ID tvaru `rec…`; co z feedu zmizí, dostane
+upozorní. Slevy předvyplní `scripts/import-vlnahep.js --slevy`: z dnešních
+nákupních cen a ceníku odvodí nejčastější slevu produktu v celých %,
+vypíše varianty, které na ni nesedí (víc než 0,05 Kč), a s `--zapsat`
+vyplní jen produkty, kde sedí všechny a slevu ještě nikdo nevyplnil; nové záznamy dostanou ID tvaru `rec…`; co z feedu zmizí, dostane
 nulový sklad dodavatele. Nová varianta existujícího produktu převezme cenu
 variant téhož produktu se stejnou nákupní cenou s DPH (cena 0 ani
 nejednotné ceny se nedědí); když taková není, zůstane skrytá bez ceny

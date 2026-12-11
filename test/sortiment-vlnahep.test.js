@@ -14,8 +14,8 @@ import postgres from 'postgres';
 import { lokalniDatabaze, PRESKOCIT } from './pomocnici/server.js';
 import { ChybaImportu } from '../src/sortiment-import-airtable.js';
 import {
-  jePlatneSku, materialyZeSlozeni, nactiFeedXml, nakupSeSlevou, naplanujVlnaHep, noveIdZaznamu, overVlnaHep, provedPlan,
-  rozeberPopis, sestavKatalogZFeedu, skuZKodu, zapisVlnaHep, sortimentPodleTabulekDilny,
+  jePlatneSku, materialyZeSlozeni, nactiFeedXml, nakupSeSlevou, naplanujVlnaHep, noveIdZaznamu, odvodSlevy, overVlnaHep, provedPlan,
+  rozeberPopis, sestavKatalogZFeedu, skuZKodu, slevyKZapisu, zapisSlevy, zapisVlnaHep, sortimentPodleTabulekDilny,
 } from '../src/sortiment-vlnahep.js';
 import { VZOR_ID } from '../src/sortiment.js';
 
@@ -321,6 +321,36 @@ describe('plán importu', () => {
     });
   });
 
+  describe('odvození partnerských slev z dnešních nákupních cen', () => {
+    const bezSlevy = (sleva, x = xml) => {
+      const baze = bazeSCenami(x, 55, sleva);
+      delete baze.produkty[0].pole.slevaDodavatele;
+      return baze;
+    };
+
+    test('sleva, na kterou sedí všechny varianty, jde k vyplnění', () => {
+      const [s] = odvodSlevy(katalog(xml), bezSlevy(20));
+      assert.deepEqual([s.nazev, s.sleva, s.stavajici, s.variant, s.sedi, s.nesedi], ['Nepál', 20, undefined, 2, 2, []]);
+      assert.equal(slevyKZapisu([s]).length, 1);
+    });
+
+    test('varianta mimo slevu se vypíše a produkt se nevyplní', () => {
+      const tri = feed(polozkaXml('NEPAL6002', 'Nepál 6002', 10), polozkaXml('NEPAL6019', 'Nepál 6019', 0), polozkaXml('NEPAL7000', 'Nepál 7000', 3));
+      const baze = bezSlevy(30, tri);
+      varianta(baze, 'NEPAL6019').pole.nakupCenaDph = 30;
+      const [s] = odvodSlevy(katalog(tri), baze);
+      assert.deepEqual([s.sleva, s.sedi, s.variant], [30, 2, 3]);
+      assert.deepEqual(s.nesedi.map((n) => [n.kod, n.nakup, n.poSleve]), [['NEPAL6019', 30, 25.41]]);
+      assert.deepEqual(slevyKZapisu([s]), []);
+    });
+
+    test('vyplněnou slevu nepřepíše a 0 % je taky sleva', () => {
+      assert.deepEqual(slevyKZapisu(odvodSlevy(katalog(xml), bazeSCenami(xml, 55, 20))), [], 'už vyplněná');
+      const [s] = odvodSlevy(katalog(xml), bezSlevy(0));
+      assert.deepEqual([s.sleva, slevyKZapisu([s]).length], [0, 1]);
+    });
+  });
+
   test('co feed neuvádí, nepřepíše: ručně doplněné balení zůstane', () => {
     const bezBaleni = (x) => x.replace('Balení po 5 klubkách\n', '');
     const xmlBez = feed(bezBaleni(polozkaXml('A1', 'Nepál 1', 3)), bezBaleni(polozkaXml('A2', 'Nepál 2', 3)));
@@ -492,6 +522,24 @@ describe('zápis proti databázi', { skip: PRESKOCIT }, () => {
     const [v] = await sql`SELECT pole FROM sortiment_zaznamy WHERE shop_id = ${shopId} AND pole->>'kodDodavatele' = 'NEPAL6002'`;
     assert.deepEqual([v.pole.skladDodavatele, v.pole.skladem, v.pole.nazev, v.pole.cena], [25, 4, 'Ruční', 55]);
     assert.equal(await verze(shopId), 3);
+  });
+
+  test('partnerské slevy jdou vyplnit i do přepnutí, jednou a bez přepsání vyplněné', async () => {
+    const shopId = await dilna(false);
+    const P = 'recPRODUKTNEPAL01';
+    await sql`INSERT INTO sortiment_zaznamy (shop_id, id, tabulka, pole, poradi) VALUES
+      (${shopId}, ${P}, 'produkty', ${JSON.stringify({ nazev: 'Nepál', skupinaDodavatele: '305 NEPAL' })}::text::jsonb, 1),
+      (${shopId}, 'recVARIANTA000001', 'varianty', ${JSON.stringify({ sku: 'VH-NEPAL6002', kodDodavatele: 'NEPAL6002', nakupCenaDph: 29.04, produkt: [P] })}::text::jsonb, 1),
+      (${shopId}, 'recVARIANTA000002', 'varianty', ${JSON.stringify({ sku: 'VH-NEPAL6019', kodDodavatele: 'NEPAL6019', nakupCenaDph: 29.04, produkt: [P] })}::text::jsonb, 2)`;
+    const vyplnit = () => sql.begin(async (tx) => zapisSlevy(tx, shopId, odvodSlevy(katalog(xml), await sortimentPodleTabulekDilny(tx, shopId))));
+    assert.equal(await vyplnit(), 1);
+    const [p] = await sql`SELECT pole FROM sortiment_zaznamy WHERE shop_id = ${shopId} AND id = ${P}`;
+    assert.deepEqual([p.pole.slevaDodavatele, p.pole.nazev], [20, 'Nepál']);
+    assert.equal(await verze(shopId), 2);
+    assert.equal(await vyplnit(), 0, 'vyplněnou nepřepíše');
+    assert.equal(await verze(shopId), 2);
+    const udalosti = await sql`SELECT druh, text FROM sortiment_udalosti WHERE shop_id = ${shopId}`;
+    assert.deepEqual(udalosti.map((u) => [u.druh, u.text]), [['uprava', 'Partnerské slevy z ceníku Vlna-Hep: vyplněno 1 produktů']]);
   });
 
   test('nad stropem a s blokující chybou se nezapíše nic', async () => {

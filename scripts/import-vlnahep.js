@@ -18,6 +18,10 @@
  *   --vyradit     povolí, aby z feedu zmizelo víc než 5 % položek
  *   --ceny        povolí změnu nákupní ceny o víc než 50 %
  *   --strop       nejvýš tolik zápisů (výchozí 300, denní běh 3000)
+ *   --slevy       místo importu odvodí partnerské slevy produktů z dnešních
+ *                 nákupních cen a ceníku ve feedu a vypíše je; s --zapsat
+ *                 vyplní ty, kde sedí všechny varianty a slevu ještě nikdo
+ *                 nevyplnil (pole vede jen One SEIL, jde i do přepnutí)
  *
  * Skript nenačítá .env (tam je produkce).
  */
@@ -27,7 +31,8 @@ import process from 'node:process';
 import postgres from 'postgres';
 import { ChybaImportu } from '../src/sortiment-import-airtable.js';
 import {
-  PORADI_IMPORTU, nactiFeedXml, naplanujVlnaHep, pocetZapisu, sestavKatalogZFeedu, sortimentPodleTabulekDilny, zapisVlnaHep,
+  PORADI_IMPORTU, nactiFeedXml, naplanujVlnaHep, odvodSlevy, pocetZapisu, sestavKatalogZFeedu, slevyKZapisu,
+  sortimentPodleTabulekDilny, zapisSlevy, zapisVlnaHep,
 } from '../src/sortiment-vlnahep.js';
 
 const argumenty = Object.fromEntries(process.argv.slice(2).map((a) => {
@@ -35,7 +40,7 @@ const argumenty = Object.fromEntries(process.argv.slice(2).map((a) => {
   if (!m) throw new Error(`Neznámý argument: ${a}`);
   return [m[1], m[2] ?? true];
 }));
-const ZNAME = new Set(['url-soubor', 'soubor', 'zapsat', 'cil', 'strop', 'vyradit', 'ceny', 'vypis']);
+const ZNAME = new Set(['url-soubor', 'soubor', 'zapsat', 'cil', 'strop', 'vyradit', 'ceny', 'vypis', 'slevy']);
 for (const k of Object.keys(argumenty)) if (!ZNAME.has(k)) throw new Error(`Neznámý přepínač --${k}`);
 const ZAPSAT = argumenty.zapsat === true;
 const STROP = Number(argumenty.strop ?? 300);
@@ -80,21 +85,27 @@ function vypisPlan(plan) {
   for (const b of plan.blokujici) console.log(`  ✗ ${b}`);
 }
 
-const db = postgres(process.env.DATABASE_URL, {
-  max: 1, onnotice: () => {}, connection: ZAPSAT ? {} : { default_transaction_read_only: 'on' },
-});
-try {
-  const [{ databaze }] = await db`SELECT current_database() AS databaze`;
-  console.log(`Databáze: ${databaze}${ZAPSAT ? ' – ZÁPIS' : ' – jen čtení'}`);
-  if (ZAPSAT && argumenty.cil !== databaze) throw new Error(`Zápis chce --cil=${databaze} (zadáno: ${argumenty.cil ?? 'nic'}).`);
-  const [shop] = await db`SELECT id FROM shops WHERE slug = 'dilnavlnenka'`;
-  if (!shop) throw new Error('E-shop dilnavlnenka v databázi není.');
+async function rezimSlev(shop, katalog) {
+  const slevy = await db.begin(async (tx) => {
+    if (!ZAPSAT) await tx`SET TRANSACTION READ ONLY`;
+    const vysledek = odvodSlevy(katalog, await sortimentPodleTabulekDilny(tx, shop.id));
+    if (ZAPSAT) vysledek.zapsano = await zapisSlevy(tx, shop.id, vysledek);
+    return vysledek;
+  });
+  const rozlozeni = {};
+  for (const x of slevy) rozlozeni[x.sleva] = (rozlozeni[x.sleva] ?? 0) + 1;
+  console.log(`Produktů s cenami ve feedu i v sortimentu: ${slevy.length}; slevy: ${Object.entries(rozlozeni).map(([k, n]) => `${k} % ${n}×`).join(', ')}`);
+  for (const x of slevy) {
+    const stav = x.stavajici !== undefined ? ` (vyplněno ${x.stavajici} %)` : '';
+    console.log(`  ${x.nesedi.length ? '✗' : '✓'} ${x.nazev}: ${x.sleva} %${stav}, sedí ${x.sedi}/${x.variant}`);
+    for (const n of x.nesedi.slice(0, 5)) console.log(`      ${n.kod}: nákup ${n.nakup}, ceník ${n.cenik}, po slevě ${n.poSleve}`);
+    if (x.nesedi.length > 5) console.log(`      … a dalších ${x.nesedi.length - 5}`);
+  }
+  console.log(`\nK vyplnění: ${slevyKZapisu(slevy).length} produktů${ZAPSAT ? `, zapsáno ${slevy.zapsano}` : ' (bez --zapsat jen výpis)'}.`);
+  if (argumenty.vypis) fs.writeFileSync(argumenty.vypis, JSON.stringify(slevy, null, 2));
+}
 
-  const polozky = nactiFeedXml(await nactiXml());
-  if (!polozky.length) throw new ChybaImportu('Feed je prázdný.');
-  const katalog = sestavKatalogZFeedu(polozky);
-  console.log(`Feed: ${polozky.length} položek ve ${katalog.length} skupinách.\n`);
-
+async function rezimImportu(shop, katalog) {
   const plan = await db.begin(async (tx) => {
     if (!ZAPSAT) {
       await tx`SET TRANSACTION READ ONLY`;
@@ -117,6 +128,25 @@ try {
     console.log(`Výpis: ${argumenty.vypis}`);
   }
   if (plan.blokujici.length) process.exitCode = 1;
+}
+
+const db = postgres(process.env.DATABASE_URL, {
+  max: 1, onnotice: () => {}, connection: ZAPSAT ? {} : { default_transaction_read_only: 'on' },
+});
+try {
+  const [{ databaze }] = await db`SELECT current_database() AS databaze`;
+  console.log(`Databáze: ${databaze}${ZAPSAT ? ' – ZÁPIS' : ' – jen čtení'}`);
+  if (ZAPSAT && argumenty.cil !== databaze) throw new Error(`Zápis chce --cil=${databaze} (zadáno: ${argumenty.cil ?? 'nic'}).`);
+  const [shop] = await db`SELECT id FROM shops WHERE slug = 'dilnavlnenka'`;
+  if (!shop) throw new Error('E-shop dilnavlnenka v databázi není.');
+
+  const polozky = nactiFeedXml(await nactiXml());
+  if (!polozky.length) throw new ChybaImportu('Feed je prázdný.');
+  const katalog = sestavKatalogZFeedu(polozky);
+  console.log(`Feed: ${polozky.length} položek ve ${katalog.length} skupinách.\n`);
+
+  if (argumenty.slevy) await rezimSlev(shop, katalog);
+  else await rezimImportu(shop, katalog);
 } catch (err) {
   if (err instanceof ChybaImportu) { console.error(`\n${err.message}`); process.exitCode = 1; } else throw err;
 } finally {

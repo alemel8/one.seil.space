@@ -813,6 +813,80 @@ export async function zapisVlnaHep(tx, shopId, katalog, { vyraditJde = false, ce
   return plan;
 }
 
+/* ── Partnerské slevy z dnešních nákupních cen ─────────────────────────── */
+
+/** Odchylka nákupní ceny od ceníku po slevě, která ještě „sedí“ (zaokrouhlení). */
+export const TOLERANCE_SLEVY = 0.05;
+
+/**
+ * Partnerská sleva každého produktu odvozená z nákupních cen variant
+ * v sortimentu a ceníku ve feedu: nejčastější sleva v celých % a které
+ * varianty na ni nesedí. Jen produkty, kde aspoň jedna varianta má obě ceny.
+ * Vrací [{ id, nazev, sleva, stavajici, variant, sedi, nesedi: [{ kod, nakup, cenik, poSleve }] }].
+ */
+export function odvodSlevy(katalog, tabulky) {
+  const cenik = new Map(katalog.flatMap((p) => p.varianty.map((v) => [v.polozka.id, v.polozka.cenaDph])));
+  const produkty = new Map((tabulky.produkty ?? []).map((z) => [z.id, z]));
+  const podleProduktu = new Map();
+  for (const z of tabulky.varianty ?? []) {
+    const kod = textPole(z.pole.kodDodavatele);
+    const [pid] = retezce(z.pole.produkt);
+    const c = cenik.get(kod);
+    const nakup = Number(z.pole.nakupCenaDph);
+    if (!kod || !pid || !(c > 0) || !(nakup > 0)) continue;
+    if (!podleProduktu.has(pid)) podleProduktu.set(pid, []);
+    podleProduktu.get(pid).push({ kod, nakup, cenik: c });
+  }
+  const vysledek = [];
+  for (const [pid, rady] of podleProduktu) {
+    const pocty = new Map();
+    for (const r of rady) {
+      const s = Math.round(ciste((1 - r.nakup / r.cenik) * 100));
+      pocty.set(s, (pocty.get(s) ?? 0) + 1);
+    }
+    const [sleva] = [...pocty].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0];
+    const nesedi = rady
+      .map((r) => ({ ...r, poSleve: nakupSeSlevou(r.cenik, sleva) }))
+      .filter((r) => Math.abs(r.poSleve - r.nakup) > TOLERANCE_SLEVY);
+    const produkt = produkty.get(pid);
+    vysledek.push({
+      id: pid, nazev: textPole(produkt?.pole.nazev) || pid, sleva, stavajici: slevaProduktu(produkt),
+      variant: rady.length, sedi: rady.length - nesedi.length, nesedi,
+    });
+  }
+  return vysledek.sort((a, b) => a.nazev.localeCompare(b.nazev, 'cs'));
+}
+
+/** Slevy k zápisu: jen kde sedí všechny varianty, sleva je v rozsahu a člověk ji ještě nevyplnil. */
+export const slevyKZapisu = (slevy) => slevy.filter((s) => s.stavajici === undefined && s.nesedi.length === 0 && s.sleva >= 0 && s.sleva < 100);
+
+/**
+ * Vyplní partnerské slevy produktů (slevyKZapisu z odvodSlevy). Pole vede jen
+ * One SEIL, takže zápis jde i do přepnutí; vyplněnou slevu nepřepíše.
+ * Vrací počet vyplněných produktů.
+ */
+export async function zapisSlevy(tx, shopId, slevy, { kdo = null } = {}) {
+  const [s] = await tx`SELECT schema_webu FROM sortiment_eshopu WHERE shop_id = ${shopId} FOR UPDATE`;
+  if (!s || s.schema_webu !== 'dilna') throw new ChybaImportu('E-shop nevede sortiment Dílny.');
+  const d = slevyKZapisu(slevy);
+  if (!d.length) return 0;
+  const zapsane = await tx`
+    UPDATE sortiment_zaznamy AS z SET pole = z.pole || jsonb_build_object('slevaDodavatele', x.sleva), zmeneno = NOW()
+      FROM unnest(${d.map((x) => x.id)}::text[], ${d.map((x) => x.sleva)}::float8[]) AS x(id, sleva)
+     WHERE z.shop_id = ${shopId} AND z.id = x.id AND z.tabulka = 'produkty' AND NOT (z.pole ? 'slevaDodavatele')
+    RETURNING z.id`;
+  if (zapsane.length) {
+    await tx`UPDATE sortiment_eshopu SET verze = verze + 1, modified_at = NOW() WHERE shop_id = ${shopId}`;
+    const rozlozeni = {};
+    for (const x of d) rozlozeni[x.sleva] = (rozlozeni[x.sleva] ?? 0) + 1;
+    await tx`
+      INSERT INTO sortiment_udalosti (shop_id, druh, text, detail, created_by)
+      VALUES (${shopId}, 'uprava', ${`Partnerské slevy z ceníku Vlna-Hep: vyplněno ${zapsane.length} produktů`},
+              ${tx.json({ zdroj: 'vlnahep-slevy', vyplneno: zapsane.length, rozlozeni })}, ${kdo})`;
+  }
+  return zapsane.length;
+}
+
 /** Záznamy sortimentu Dílny po tabulkách: { <klíč>: [{ id, pole, poradi }] }. */
 export async function sortimentPodleTabulekDilny(db, shopId) {
   const tabulky = Object.fromEntries(SCHEMA_DILNA.tabulky.map((t) => [t.klic, []]));
