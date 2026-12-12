@@ -14,7 +14,7 @@ import postgres from 'postgres';
 import { lokalniDatabaze, PRESKOCIT } from './pomocnici/server.js';
 import { ChybaImportu } from '../src/sortiment-import-airtable.js';
 import {
-  jePlatneSku, materialyZeSlozeni, nactiFeedXml, nakupSeSlevou, naplanujVlnaHep, noveIdZaznamu, odvodSlevy, overVlnaHep, provedPlan,
+  jePlatneSku, materialyZeSlozeni, nactiFeedXml, nakupSeSlevou, naplanujVlnaHep, noveIdZaznamu, odvodSlevy, overVlnaHep, provedPlan, sediNaSlevu,
   rozeberPopis, sestavKatalogZFeedu, skuZKodu, slevyKZapisu, zapisSlevy, zapisVlnaHep, sortimentPodleTabulekDilny,
 } from '../src/sortiment-vlnahep.js';
 import { VZOR_ID } from '../src/sortiment.js';
@@ -242,11 +242,36 @@ describe('plán importu', () => {
     return baze;
   }
 
-  test('nákupní cena se slevou: ceník × (1 − sleva) na haléře', () => {
+  test('nákupní cena se slevou: ceník × (1 − sleva) na desetníky, bez slevy ceník na haléře', () => {
     assert.equal(nakupSeSlevou(36.3, 0), 36.3);
-    assert.equal(nakupSeSlevou(36.3, 20), 29.04);
-    assert.equal(nakupSeSlevou(8.3, 30), 5.81);
-    assert.equal(nakupSeSlevou(42.5, 30), 29.75, 'bez šumu plovoucí čárky (42,5 × 0,7 = 29,749999…)');
+    assert.equal(nakupSeSlevou(54.99, 0), 54.99);
+    assert.equal(nakupSeSlevou(36.3, 20), 29);
+    assert.equal(nakupSeSlevou(45.98, 20), 36.8);
+    assert.equal(nakupSeSlevou(8.3, 30), 5.8);
+    assert.equal(nakupSeSlevou(8.4, 30), 5.9);
+    assert.equal(nakupSeSlevou(28.5, 30), 20, 'hranice nahoru (28,5 × 0,7 = 19,949999…)');
+    assert.equal(nakupSeSlevou(42.5, 30), 29.8, 'hranice nahoru (42,5 × 0,7 = 29,749999…)');
+  });
+
+  test('zaokrouhlení na hranici x,x5 Kč sedí oběma směry, víc ne', () => {
+    assert.equal(sediNaSlevu(29.7, 42.5, 30), true);
+    assert.equal(sediNaSlevu(29.8, 42.5, 30), true);
+    assert.equal(sediNaSlevu(20, 28.5, 30), true);
+    assert.equal(sediNaSlevu(19.9, 28.5, 30), true);
+    assert.equal(sediNaSlevu(29.6, 42.5, 30), false);
+    assert.equal(sediNaSlevu(36.7, 45.98, 20), false);
+    assert.equal(sediNaSlevu(54.99, 54.99, 0), true);
+    assert.equal(sediNaSlevu(55, 54.99, 0), false, 'bez slevy na haléř');
+  });
+
+  test('platnou hranici zaokrouhlenou dolů import nepřepíše, jinou opraví', () => {
+    const baze = bazeSCenami(xml, 55, 30);
+    const v = varianta(baze, 'NEPAL6002');
+    const x = feed(sCenou('42.50'), polozkaXml('NEPAL6019', 'Nepál 6019', 0));
+    Object.assign(v.pole, { nakupCenaDph: 29.7, nakupCena: 29.7 / 1.21 });
+    assert.deepEqual(planuj(x, baze).upravit, [], '42,5 × 0,7 = 29,75: 29,7 sedí');
+    Object.assign(v.pole, { nakupCenaDph: 29.6, nakupCena: 29.6 / 1.21 });
+    assert.deepEqual(planuj(x, baze).upravit.map((u) => u.pole.nakupCenaDph), [29.8]);
   });
 
   test('nová nákupní cena přepočítá nákupní bez DPH, prodejní cenu nechá', () => {
@@ -260,7 +285,7 @@ describe('plán importu', () => {
     const baze = bazeSCenami(xml, 55, 20);
     assert.deepEqual(planuj(xml, baze).upravit, []);
     const plan = planuj(feed(sCenou('38.72'), polozkaXml('NEPAL6019', 'Nepál 6019', 0)), baze);
-    assert.deepEqual(plan.upravit.map((u) => u.pole.nakupCenaDph), [30.98]);
+    assert.deepEqual(plan.upravit.map((u) => u.pole.nakupCenaDph), [31]);
   });
 
   test('produkt bez partnerské slevy: nákupní ceny nemění a upozorní', () => {
@@ -301,7 +326,7 @@ describe('plán importu', () => {
 
     test('se slevou porovná nákupní cenu po slevě', () => {
       const v = nova(planuj(sNovou('36.30'), bazeSCenami(xml, 55, 20)));
-      assert.deepEqual([v.pole.nakupCenaDph, v.pole.cena, v.pole.zobrazeno], [29.04, 55, true]);
+      assert.deepEqual([v.pole.nakupCenaDph, v.pole.cena, v.pole.zobrazeno], [29, 55, true]);
     });
 
     test('s jinou nákupní cenou zůstane skrytá bez ceny a import upozorní', () => {
@@ -340,7 +365,7 @@ describe('plán importu', () => {
       varianta(baze, 'NEPAL6019').pole.nakupCenaDph = 30;
       const [s] = odvodSlevy(katalog(tri), baze);
       assert.deepEqual([s.sleva, s.sedi, s.variant], [30, 2, 3]);
-      assert.deepEqual(s.nesedi.map((n) => [n.kod, n.nakup, n.poSleve]), [['NEPAL6019', 30, 25.41]]);
+      assert.deepEqual(s.nesedi.map((n) => [n.kod, n.nakup, n.poSleve]), [['NEPAL6019', 30, 25.4]]);
       assert.deepEqual(slevyKZapisu([s]), []);
     });
 

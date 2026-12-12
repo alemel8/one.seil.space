@@ -2257,12 +2257,16 @@ Feed = skupiny (produkty) a položky (varianty); u existujících záznamů měn
 jen pole feedu (sklad dodavatele, balení, nákupní cena s DPH a z ní nákupní
 bez DPH, lhůta, odkaz, fotky, EAN), prodejní cenu, náš sklad, zaškrtnutí ani
 texty ne. Feed dává ceník: nákupní cena s DPH = ceník × (1 − partnerská
-sleva produktu `slevaDodavatele`) na haléře (slevy u Vlna-Hep 0, 20 a 30 %
-podle řady, potvrdil majitel 12. 12. 2026). Produkt bez vyplněné slevy
+sleva produktu `slevaDodavatele`) na desetníky, bez slevy ceník na haléře
+(tak je vede Airtable; slevy u Vlna-Hep 0, 20 a 30 % podle řady, potvrdil
+majitel 12. 12. 2026). Hranici x,x5 Kč vede Airtable oběma směry (Perlovka
+19,95 → 20, Školní příze 29,75 → 29,7): platné zaokrouhlení import
+nepřepisuje. Produkt bez vyplněné slevy
 nákupní ceny existujících variant nemění, nové dostanou ceníkovou a import
 upozorní. Slevy předvyplní `scripts/import-vlnahep.js --slevy`: z dnešních
 nákupních cen a ceníku odvodí nejčastější slevu produktu v celých %,
-vypíše varianty, které na ni nesedí (víc než 0,05 Kč), a s `--zapsat`
+vypíše varianty, které na ni nesedí (víc než 0,05 Kč od přesné hodnoty,
+bez slevy na haléř), a s `--zapsat`
 vyplní jen produkty, kde sedí všechny a slevu ještě nikdo nevyplnil; nové záznamy dostanou ID tvaru `rec…`; co z feedu zmizí, dostane
 nulový sklad dodavatele. Nová varianta existujícího produktu převezme cenu
 variant téhož produktu se stejnou nákupní cenou s DPH (cena 0 ani

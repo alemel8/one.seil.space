@@ -412,9 +412,27 @@ function slevaProduktu(produkt) {
   return Number.isFinite(n) && n >= 0 && n < 100 ? n : undefined;
 }
 
-/** Nákupní cena s DPH: ceníková z feedu po partnerské slevě, na haléře. */
+/**
+ * Nákupní cena s DPH: ceníková z feedu po partnerské slevě, na desetníky;
+ * bez slevy ceník na haléře. Tak je vede Airtable Dílny (12. 12. 2026:
+ * 1 454 z 1 460 zlevněných variant, všech 683 nezlevněných).
+ */
 export function nakupSeSlevou(cenaDph, sleva) {
-  return Math.round(ciste(cenaDph * (1 - sleva / 100)) * 100) / 100;
+  const presne = ciste(cenaDph * (1 - sleva / 100));
+  return sleva > 0 ? Math.round(presne * 10) / 10 : Math.round(presne * 100) / 100;
+}
+
+/** Odchylka nákupní ceny od přesného ceníku po slevě, která ještě „sedí“ (zaokrouhlení na desetníky). Bez slevy haléř. */
+export const TOLERANCE_SLEVY = 0.05;
+
+/**
+ * Je nákupní cena ceník po slevě zaokrouhlený jako v nakupSeSlevou? Hranici
+ * x,x5 Kč vede Airtable oběma směry (Perlovka 19,95 → 20, Školní příze
+ * 29,75 → 29,7), obojí sedí. Bez slevy musí sedět na haléř.
+ */
+export function sediNaSlevu(nakup, cenaDph, sleva) {
+  const odchylka = Math.abs(nakup - cenaDph * (1 - sleva / 100));
+  return sleva > 0 ? odchylka <= TOLERANCE_SLEVY + 1e-9 : odchylka < 0.005;
 }
 export const PORADI_IMPORTU = ['znacky', 'materialy', 'kategorie', 'produkty', 'varianty'];
 
@@ -635,11 +653,14 @@ export function naplanujVlnaHep(katalog, tabulky, { vyraditJde = false, cenyJdou
           plan.upozorneni.push(`Produkt „${nazevPuvodniho}“ (${puvodni.id}) přijde o jedinou variantu ${kod}, ta jde do skupiny ${p.skupina}. Prázdný produkt smažte.`);
         }
         const hodnoty = poleVariantyZFeedu(v);
-        const nakup = nakupniCena(produktPodleSkupiny.get(p.skupina) ?? puvodni, { ...v, produkt: p.nazev }, false);
+        const produkt = produktPodleSkupiny.get(p.skupina) ?? puvodni;
+        const staraNakupni = Number(z.pole.nakupCenaDph);
+        let nakup = nakupniCena(produkt, { ...v, produkt: p.nazev }, false);
+        // Platné zaokrouhlení (i hranici x,x5 Kč opačným směrem) import nepřepisuje.
+        if (nakup !== undefined && staraNakupni > 0 && sediNaSlevu(staraNakupni, v.polozka.cenaDph, slevaProduktu(produkt))) nakup = undefined;
         if (nakup === undefined) delete hodnoty.nakupCenaDph;
         else hodnoty.nakupCenaDph = nakup;
         Object.assign(hodnoty, vypocetVariantyDilny({ ...z.pole, ...hodnoty }));
-        const staraNakupni = Number(z.pole.nakupCenaDph);
         if (nakup !== undefined && staraNakupni > 0 && Math.abs(nakup - staraNakupni) / staraNakupni > PODEZRELA_ZMENA_CENY && !cenyJdou) {
           plan.blokujici.push(`Varianta ${kod}: nákupní cena s DPH ${staraNakupni} → ${nakup} Kč. Je-li to v pořádku, spusťte import s --ceny.`);
         }
@@ -815,9 +836,6 @@ export async function zapisVlnaHep(tx, shopId, katalog, { vyraditJde = false, ce
 
 /* ── Partnerské slevy z dnešních nákupních cen ─────────────────────────── */
 
-/** Odchylka nákupní ceny od ceníku po slevě, která ještě „sedí“ (zaokrouhlení). */
-export const TOLERANCE_SLEVY = 0.05;
-
 /**
  * Partnerská sleva každého produktu odvozená z nákupních cen variant
  * v sortimentu a ceníku ve feedu: nejčastější sleva v celých % a které
@@ -847,7 +865,7 @@ export function odvodSlevy(katalog, tabulky) {
     const [sleva] = [...pocty].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0];
     const nesedi = rady
       .map((r) => ({ ...r, poSleve: nakupSeSlevou(r.cenik, sleva) }))
-      .filter((r) => Math.abs(r.poSleve - r.nakup) > TOLERANCE_SLEVY);
+      .filter((r) => !sediNaSlevu(r.nakup, r.cenik, sleva));
     const produkt = produkty.get(pid);
     vysledek.push({
       id: pid, nazev: textPole(produkt?.pole.nazev) || pid, sleva, stavajici: slevaProduktu(produkt),
