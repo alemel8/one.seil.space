@@ -29,12 +29,13 @@ import { parametr, strankovani } from '../strankovani.js';
 import { zalozka } from '../zalozky.js';
 import { sVzhledem } from '../eshop-vzhled.js';
 import { escapujLike } from '../hledani.js';
+import { jeOmezeny, vidiEshop } from '../rozsah-eshopu.js';
 import {
   STAVY_POPTAVEK, ZALOZKY_POPTAVEK, ZDROJE_POPTAVEK, KANALY, KATEGORIE_PRILOH_POPTAVKY, LIMITY,
   stavyProEshop, jeStav, popisStavu, normalizujPoptavku, zalozPoptavku, zapisUdalost, pushNovaPoptavka,
   poctyZalozek, poptavkyPrehled, souhrnyEshopu, poptavkaDetail, soucetRadku, kontaktPodleEmailu,
   radek, typSouboru,
-  vidiVsechnyPoptavky, rozsahPoptavek, poptavkaViditelna, lideProPoptavky, jmenoVyrizujiciho,
+  vidiVsechnyPoptavky, vidiPoptavkyBezOmezeni, rozsahPoptavek, poptavkaViditelna, lideProPoptavky, jmenoVyrizujiciho,
 } from '../poptavky.js';
 import {
   CESTA_NABIDEK, PREKAZKY_ZALOZENI, maNabidkuPostaru, nabidkyPoptavky, odesilaSe, prekazkaZalozeni, smiNabidky,
@@ -194,9 +195,17 @@ export default async function poptavkyRoutes(fastify) {
     return radky.map(sVzhledem);
   }
 
-  /** Do kterých systémů smí uživatel poptávku zapsat nebo přesunout: všechny, nebo ty svoje. */
+  /**
+   * Do kterých systémů smí uživatel poptávku zapsat nebo přesunout: všechny,
+   * nebo ty svoje; omezený na e-shopy (src/rozsah-eshopu.js) jen v rozsahu.
+   */
   const eshopyUzivatele = (user, vsechny) =>
-    vidiVsechnyPoptavky(user) ? vsechny : vsechny.filter(e => e.vyrizuje_systemu === user.id);
+    (vidiVsechnyPoptavky(user) ? vsechny : vsechny.filter(e => e.vyrizuje_systemu === user.id))
+      .filter(e => vidiEshop(user, e.id));
+
+  /** Systémy, kam smí zapsat nebo přesunout; null = všechny. Omezený vždy seznam. */
+  const povoleneSystemy = async (user) => (vidiVsechnyPoptavky(user) && !jeOmezeny(user) ? null
+    : eshopyUzivatele(user, await vsechnyEshopy(user)).map(e => e.id));
 
   // Kdo může poptávku vyřizovat (src/poptavky.js, stejný výběr jako člověk systému v nastavení e-shopu).
   const lideKVyberu = (vyrizujeId = null) => lideProPoptavky(sql, vyrizujeId);
@@ -221,9 +230,10 @@ export default async function poptavkyRoutes(fastify) {
    * do kterých smí uživatel poptávku dát (null = všechny). Vrací { shopId }
    * nebo { chyba }.
    */
-  async function eshopZFormulare(hodnota, povolene = null) {
+  async function eshopZFormulare(hodnota, povolene = null, { bezEshopu = true } = {}) {
     const v = parametr(hodnota);
-    if (!v) return { shopId: null };
+    // Omezený na e-shopy poptávku bez e-shopu nezapíše: neviděl by ji.
+    if (!v) return bezEshopu ? { shopId: null } : { chyba: 'eshop' };
     if (!/^\d{1,9}$/.test(v)) return { chyba: 'eshop' };
     const [s] = await sql`SELECT id, name FROM shops WHERE id = ${Number(v)}`;
     if (!s) return { chyba: 'eshop' };
@@ -236,7 +246,7 @@ export default async function poptavkyRoutes(fastify) {
   // objednávka, přílohy, smazat). Kdo vidí všechny systémy, dotaz nedělá.
   fastify.addHook('preHandler', async (request, reply) => {
     const id = request.params?.id;
-    if (id === undefined || vidiVsechnyPoptavky(request.user)) return;
+    if (id === undefined || vidiPoptavkyBezOmezeni(request.user)) return;
     if (!(await poptavkaViditelna(sql, request.user, id))) {
       return reply.code(404).send('Poptávka nenalezena');
     }
@@ -333,7 +343,8 @@ export default async function poptavkyRoutes(fastify) {
   // ── Seznam ───────────────────────────────────────────────────
   fastify.get('/ucetnictvi/poptavky', async (request, reply) => {
     const user = request.user;
-    const vsechny = await vsechnyEshopy(user);
+    // Omezený na e-shopy jen e-shopy svého rozsahu (dlaždice, filtr, výběr).
+    const vsechny = (await vsechnyEshopy(user)).filter(e => vidiEshop(user, e.id));
     const vseVidi = vidiVsechnyPoptavky(user);
     // Dlaždice: e-shopy, které poptávky mají nebo je přijímají (záložka Poptávky
     // v nastavení e-shopu). Toneráček bez poptávek tu nemá co dělat. Kdo nevidí
@@ -377,7 +388,7 @@ export default async function poptavkyRoutes(fastify) {
       STAVY_POPISKY: STAVY_POPTAVEK, ZALOZKY_POPTAVEK, ZDROJE_POPTAVEK, KANALY, JAZYKY,
       shop, eshopy, vsechny, SEIL, souhrny,
       // Nová poptávka: jen systémy, kam ji uživatel smí dát (a SEIL bez e-shopu).
-      eshopyKVyberu: eshopyUzivatele(user, vsechny), vseVidi,
+      eshopyKVyberu: eshopyUzivatele(user, vsechny), vseVidi, bezEshopuLze: !jeOmezeny(user),
       eshopPodleId: Object.fromEntries(vsechny.map(e => [e.id, e])),
       kontaktFiltr: kontaktFiltr[0] ?? null, firmaFiltr: firmaFiltr[0] ?? null,
       typy: typy.map(t => t.typ), dnes,
@@ -396,9 +407,8 @@ export default async function poptavkyRoutes(fastify) {
     const zpet = parametr(fields.zpet).startsWith(CESTA) ? parametr(fields.zpet) : CESTA;
     const chyba = (kod) => reply.redirect(`${zpet}${zpet.includes('?') ? '&' : '?'}error=${kod}`);
 
-    const povolene = vidiVsechnyPoptavky(request.user) ? null
-      : eshopyUzivatele(request.user, await vsechnyEshopy(request.user)).map(e => e.id);
-    const eshop = await eshopZFormulare(fields.eshop, povolene);
+    const povolene = await povoleneSystemy(request.user);
+    const eshop = await eshopZFormulare(fields.eshop, povolene, { bezEshopu: !jeOmezeny(request.user) });
     if (eshop.chyba) return chyba(eshop.chyba);
 
     const dnes = prazskeDatum(new Date());
@@ -481,7 +491,7 @@ export default async function poptavkyRoutes(fastify) {
       eshop, vsechny: eshopyKVyberu, SEIL, lide, JAZYKY, KATEGORIE_PRILOH_POPTAVKY, ZDROJE_POPTAVEK, STAVY_POPISKY: STAVY_POPTAVEK,
       stavy: stavyProEshop({ vyrobni_kroky: p.vyrobni_kroky }),
       soucet: soucetRadku(data.polozky),
-      eshopLzeMenit: eshopLzeMenit(p, nabidky),
+      eshopLzeMenit: eshopLzeMenit(p, nabidky), bezEshopuLze: !jeOmezeny(request.user),
       smiCrm, hledatKontakt, nalezeneKontakty,
       nelzeSmazat: proc ? PROC_NELZE_SMAZAT[proc] : null,
       chybaSmazani: PROC_NELZE_SMAZAT[request.query.smazatError] || null,
@@ -532,9 +542,9 @@ export default async function poptavkyRoutes(fastify) {
     if (eshopLzeMenit(puvodni, nabidkyPred)) {
       // Kdo nevidí všechny systémy, přesune poptávku jen do svého systému (nebo do SEIL);
       // e-shop, ve kterém už je, smí nechat.
-      const povolene = vidiVsechnyPoptavky(request.user) ? null
-        : [...eshopyUzivatele(request.user, await vsechnyEshopy(request.user)).map(e => e.id), puvodni.shop_id].filter(Boolean);
-      const eshop = await eshopZFormulare(b.eshop, povolene);
+      const vlastni = await povoleneSystemy(request.user);
+      const povolene = vlastni === null ? null : [...vlastni, puvodni.shop_id].filter(Boolean);
+      const eshop = await eshopZFormulare(b.eshop, povolene, { bezEshopu: !jeOmezeny(request.user) });
       if (eshop.chyba) return chyba(eshop.chyba);
       shopId = eshop.shopId;
     }
@@ -665,7 +675,7 @@ export default async function poptavkyRoutes(fastify) {
     if (zrusene.length) await poZruseniPoptavky(sql, id, zrusene, { log: request.log, uzivatelId: request.user.id });
     // Předaná jinému člověku nebo přesunutá do cizího systému: uživatel ji
     // už nevidí, detail by mu ukázal „nenalezena“.
-    if (!vidiVsechnyPoptavky(request.user) && !(await poptavkaViditelna(sql, request.user, id))) {
+    if (!vidiPoptavkyBezOmezeni(request.user) && !(await poptavkaViditelna(sql, request.user, id))) {
       request.log.info({ poptavka: id, userId: request.user.id }, 'poptávka předána mimo rozsah uživatele');
       return reply.redirect(`${CESTA}?presunuto=1`);
     }

@@ -451,7 +451,7 @@ export async function dokonciKroky(sql, log, shop, klic, orderId) {
       title: `Nová objednávka – ${shop.name}`,
       body: `#${o.order_number} · ${o.first_name} ${o.last_name} · ${Number(o.total_price)} CZK`,
       url: `/ucetnictvi/objednavky/${orderId}`,
-    })
+    }, 'new_order', { shopId: shop.id })
       .then(({ odeslano, selhalo, duvod }) => {
         if (!odeslano) log?.warn?.({ orderNumber: o.order_number, selhalo, duvod }, 'Push o nové objednávce neodešel');
       })

@@ -13,6 +13,7 @@ import { getDb, closeAll } from './db.js';
 import { runMigrations } from './migrate.js';
 import { PgSessionStore } from './session-store.js';
 import { matchAccessItem, isAllowed } from './access.js';
+import { strazRozsahu, overPokrytiAdres } from './rozsah-eshopu.js';
 import { sestavMenu } from './menu.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -35,6 +36,11 @@ await runMigrations(sql);
 // ── Fastify ───────────────────────────────────────────────────
 
 const fastify = Fastify({ logger: { level: process.env.LOG_LEVEL || 'info' } });
+
+// Vzory všech rout pro kontrolu rozsahu e-shopů před startem (overPokrytiAdres).
+// Hook musí stát před první registrací, routy registrované dřív by neviděl.
+const vzoryRout = [];
+fastify.addHook('onRoute', (route) => { vzoryRout.push(route.url); });
 
 await fastify.register(formbody);
 await fastify.register(cookie);
@@ -122,13 +128,18 @@ fastify.addHook('preHandler', async (request, reply) => {
   if (request.session.userId) {
     // Přístupová matice se veze s uživatelem – sidebar i strážce rout ji
     // potřebují na každý požadavek, druhý dotaz by byl zbytečný.
+    // Rozsah e-shopů (migrace 078) taky: hlídá ho isAllowed i strážce záznamů.
     const rows = await sql`
       SELECT u.id, u.public_id, u.email, u.first_name, u.last_name,
-             u.is_admin, u.is_active, u.photo,
+             u.is_admin, u.is_active, u.photo, u.jen_vybrane_eshopy,
              COALESCE((
                SELECT jsonb_object_agg(a.access_key, a.allowed)
                  FROM user_access a WHERE a.user_id = u.id
-             ), '{}'::jsonb) AS access
+             ), '{}'::jsonb) AS access,
+             COALESCE((
+               SELECT array_agg(e.shop_id ORDER BY e.shop_id)
+                 FROM user_eshopy e WHERE e.user_id = u.id
+             ), '{}'::int[]) AS eshopy
         FROM users u
        WHERE u.id = ${request.session.userId} AND u.is_active = TRUE
     `;
@@ -177,6 +188,13 @@ fastify.addHook('preHandler', async (request, reply) => {
     user: request.user, section: item.section.label, item: item.label,
   }, { layout: 'layouts/base.ejs' });
 });
+
+// ── Strážce rozsahu e-shopů ──────────────────────────────────
+// Člověku omezenému na vybrané e-shopy odepře záznam cizího e-shopu (404)
+// a adresy s daty bez e-shopu (403). Seznamy a součty filtrují routy samy
+// (src/rozsah-eshopu.js). Ostatních lidí se netýká.
+
+fastify.addHook('preHandler', strazRozsahu(sql));
 
 // ── Healthcheck ───────────────────────────────────────────────
 
@@ -265,6 +283,10 @@ await fastify.register(pushRoutes);
 await fastify.register(userSettingsRoutes);
 await fastify.register(tradeRoutes);
 await fastify.register(marketingRoutes);
+
+// Každá adresa s daty e-shopů musí mít pravidlo rozsahu, jinak by ji omezený
+// člověk otevřel celou. Chyba zastaví start jako chyba katalogu přístupů.
+overPokrytiAdres(vzoryRout);
 
 // ── Stránka nenalezena ────────────────────────────────────────
 

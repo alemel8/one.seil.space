@@ -26,6 +26,17 @@ Uživatelé systému.
 | `title`, `phone`, `position`, `bio` | TEXT | HR údaje (migrace 012) |
 | `address`, `city`, `zip`, `country` | TEXT | Adresa |
 | `bank_account`, `bank_name`, `iban` | TEXT | Bankovní spojení |
+| `jen_vybrane_eshopy` | BOOL NOT NULL DEFAULT FALSE | Vidí jen data e-shopů z `user_eshopy`, žádné záznamy bez e-shopu (migrace 078, `src/rozsah-eshopu.js`) |
+
+### `user_eshopy`
+Rozsah e-shopů člověka (migrace 078): které e-shopy vidí, když má
+`users.jen_vybrane_eshopy`. Řádky se drží i bez vlajky, platí až s ní.
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `user_id` | INT → users | ON DELETE CASCADE (PK spolu s `shop_id`) |
+| `shop_id` | INT → shops | ON DELETE CASCADE |
+| `created_at` | TIMESTAMPTZ | |
 
 ### `user_access`
 Přístupová matice – kdo vidí kterou sekci systému. Klíče definuje katalog
@@ -1002,6 +1013,7 @@ IČO index nezná, hlídá ji aplikace, viz `docs/moduly.md`.
 | `payment_method` | TEXT | |
 | `series_id` | INT → invoice_number_series | |
 | `shop_order_id` | TEXT → shop_orders | Propojení s objednávkou |
+| `shop_id` | INT → shops | E-shop dokladu: vydané z objednávky nebo řady e-shopu, přijaté pole E-shop na detailu (od migrace 078). NULL = doklad SEILu, omezený rozsahem e-shopů ho nevidí |
 | `account_debit`, `account_credit` | TEXT | Předkontace (MD/D) |
 | `vat_deductible` | BOOL | Nárok na odpočet DPH (§ 72 odst. 4 ZDPH u reprezentace `FALSE`) |
 | `pohoda_exported_at` | TIMESTAMPTZ | Poslední export do POHODY (ochrana před duplicitou) |

@@ -15,6 +15,7 @@ import { sparujFakturyFirmy } from '../parovani-faktur.js';
 import { STAVY_POPTAVEK, rozsahPoptavek } from '../poptavky.js';
 import { DOVEDNOSTI, PRAVO_PLETARKY, STAVY_PLETAREK, pletarkaKontaktu } from '../pletarky.js';
 import { eshopyKontaktu, registraceVEshopu, stavUctu, uctyKontaktu } from '../ucty-eshopu.js';
+import { firmaVRozsahu, jeOmezeny, kontaktVRozsahu, vRozsahu, vidiEshop } from '../rozsah-eshopu.js';
 
 const ZALOZKY_FIRMY = [
   ['zakladni', 'Základní informace'],
@@ -40,9 +41,13 @@ const ZALOZKY_KONTAKTU = [
 // poptávky: jsou v nich osobní údaje z formulářů webu, které CRM jinak nevidí.
 // Záložka Pletařka jen s právem CRM → Pletařky a jen u kontaktu, který profil
 // pletařky má (`maPletarku`). Bez nich záložka není a ?tab= otevře výchozí.
+// Omezený na e-shopy (src/rozsah-eshopu.js) nevidí záložky bez dat e-shopů:
+// projekty, interakce (časová osa skládá doklady všech e-shopů) a smlouvy SEILu.
+const BEZ_ESHOPU = ['projekty', 'interakce', 'smlouvy'];
 const zalozkyProUzivatele = (zalozky, user, { maPletarku = false } = {}) => zalozky.filter(([klic]) =>
   (klic !== 'poptavky' || user.can('ucetnictvi.poptavky'))
-  && (klic !== 'pletarka' || (maPletarku && user.can(PRAVO_PLETARKY))));
+  && (klic !== 'pletarka' || (maPletarku && user.can(PRAVO_PLETARKY)))
+  && !(jeOmezeny(user) && BEZ_ESHOPU.includes(klic)));
 const POPISKY_STAVU_POPTAVEK = new Map(STAVY_POPTAVEK);
 const POPISKY_DOVEDNOSTI = new Map(DOVEDNOSTI);
 const POPISKY_STAVU_PLETARKY = new Map(STAVY_PLETAREK);
@@ -90,7 +95,8 @@ export default async function crmRoutes(fastify) {
     const sourceFilter = parametr(request.query.source);
     const vzor = `%${escapujLike(q)}%`;
 
-    const conditions = [];
+    // Omezený na e-shopy jen firmy s doklady svých e-shopů (src/rozsah-eshopu.js).
+    const conditions = [firmaVRozsahu(sql, request.user, sql`crm_companies.id`)];
     if (q)          conditions.push(sql`(name ILIKE ${vzor} OR city ILIKE ${vzor} OR country ILIKE ${vzor} OR ico ILIKE ${vzor})`);
     if (typeFilter) conditions.push(sql`company_type = ${typeFilter}`);
     // „(bez zdroje)" je vlastní volba, aby šlo najít ručně založené záznamy –
@@ -110,11 +116,15 @@ export default async function crmRoutes(fastify) {
       LIMIT ${strany.naStranku} OFFSET ${strany.offset}
     `;
     const sources     = await sql`
-      SELECT DISTINCT source FROM crm_companies WHERE source IS NOT NULL ORDER BY source
+      SELECT DISTINCT source FROM crm_companies WHERE source IS NOT NULL
+         AND ${firmaVRozsahu(sql, request.user, sql`crm_companies.id`)} ORDER BY source
     `;
     // Hromadné doplnění z ARES: běžící ukáže každému, výsledek jen po ?doplneni=1
     // (přesměrování po spuštění nebo odkaz v hlavičce), ať nevisí v seznamu napořád.
-    const doplneni = await stavDoplneni(sql);
+    // Kdo vidí jen vybrané e-shopy, hromadné doplnění ani založení firmy nemá
+    // (adresy jsou v src/rozsah-eshopu.js odepřené), tak se mu ani neukáže.
+    const omezeny = jeOmezeny(request.user);
+    const doplneni = omezeny ? null : await stavDoplneni(sql);
     const ukazatDoplneni = Boolean(doplneni && (doplneni.bezi || request.query.doplneni === '1'));
 
     return reply.view('pages/crm/companies.ejs', {
@@ -123,8 +133,8 @@ export default async function crmRoutes(fastify) {
       chyba: CHYBY_SEZNAMU[request.query.error] ?? null,
       doplneni: ukazatDoplneni ? doplneni : null,
       posledniDoplneni: doplneni && !ukazatDoplneni ? (doplneni.konec || doplneni.zacatek) : null,
-      kandidatuAres: doplneni?.bezi ? 0 : await pocetKandidatu(sql),
-      POPISKY_POLI,
+      kandidatuAres: omezeny || doplneni?.bezi ? 0 : await pocetKandidatu(sql),
+      POPISKY_POLI, lzeZalozit: !omezeny,
     }, { layout: 'layouts/base.ejs' });
   });
 
@@ -201,24 +211,28 @@ export default async function crmRoutes(fastify) {
     // Počty v záložkách a KPI ze SQL: řádky se načítají jen pro otevřenou záložku
     // a po stránkách, z nich by to vyšlo špatně. Fakturováno sčítá všechny typy
     // dokladů i měny tak, jak to stránka ukazovala vždy.
+    // Omezený na e-shopy: kontakty, objednávky a doklady jen svých e-shopů,
+    // projekty, smlouvy a interakce vůbec (záložky BEZ_ESHOPU).
+    const omezeny = jeOmezeny(request.user);
+    const vidiDoklad = vRozsahu(sql, request.user, sql`shop_id`);
     const [souhrn] = await sql`
       SELECT
-        (SELECT COUNT(*)::int FROM crm_contacts  WHERE company_id = ${company.id}) AS kontaktu,
-        (SELECT COUNT(*)::int FROM crm_contracts WHERE company_id = ${company.id}) AS smluv,
-        (SELECT COUNT(*)::int FROM projects WHERE company_id = ${company.id}) AS projektu,
-        (SELECT COUNT(*)::int FROM crm_interactions WHERE company_id = ${company.id}) AS interakci,
+        (SELECT COUNT(*)::int FROM crm_contacts c WHERE c.company_id = ${company.id} AND ${kontaktVRozsahu(sql, request.user)}) AS kontaktu,
+        ${omezeny ? sql`0` : sql`(SELECT COUNT(*)::int FROM crm_contracts WHERE company_id = ${company.id})`} AS smluv,
+        ${omezeny ? sql`0` : sql`(SELECT COUNT(*)::int FROM projects WHERE company_id = ${company.id})`} AS projektu,
+        ${omezeny ? sql`0` : sql`(SELECT COUNT(*)::int FROM crm_interactions WHERE company_id = ${company.id})`} AS interakci,
         (SELECT COUNT(*)::int FROM poptavky p
           WHERE p.crm_company_id = ${company.id} AND ${rozsahPoptavek(sql, request.user)}) AS poptavek,
         o.objednavek, o.otevrenych, f.faktur, f.zaplacenych, f.fakturovano
       FROM (
         SELECT COUNT(*)::int AS objednavek,
                (COUNT(*) FILTER (WHERE status NOT IN ('Vyřízena', 'Stornována')))::int AS otevrenych
-        FROM shop_orders WHERE crm_company_id = ${company.id}
+        FROM shop_orders WHERE crm_company_id = ${company.id} AND ${vidiDoklad}
       ) o CROSS JOIN (
         SELECT COUNT(*)::int AS faktur,
                (COUNT(*) FILTER (WHERE status = 'Zaplacena'))::int AS zaplacenych,
                COALESCE(SUM(total_amount), 0) AS fakturovano
-        FROM accounting_invoices WHERE crm_company_id = ${company.id}
+        FROM accounting_invoices WHERE crm_company_id = ${company.id} AND ${vidiDoklad}
       ) f
     `;
     const stats = {
@@ -252,7 +266,7 @@ export default async function crmRoutes(fastify) {
         dalsiKrok(sql, { firmaId: company.id }),
       ]);
     } else if (tab === 'kontakty') {
-      contacts = await sql`SELECT * FROM crm_contacts WHERE company_id = ${company.id} ORDER BY last_name, first_name, id`;
+      contacts = await sql`SELECT * FROM crm_contacts c WHERE c.company_id = ${company.id} AND ${kontaktVRozsahu(sql, request.user)} ORDER BY c.last_name, c.first_name, c.id`;
     } else if (tab === 'poptavky') {
       strany = strankovani({ cesta, query: request.query, celkem: stats.totalInquiries, pevne: { tab } });
       // Jen poptávky, které uživatel smí vidět (jeho systémy), stejně jako počet v záložce.
@@ -267,7 +281,7 @@ export default async function crmRoutes(fastify) {
       orders = await sql`
         SELECT o.id, o.order_number, o.status, o.total_price, o.currency, o.created_at, o.first_name, o.last_name, s.name AS eshop
         FROM shop_orders o LEFT JOIN shops s ON s.id = o.shop_id
-        WHERE o.crm_company_id = ${company.id}
+        WHERE o.crm_company_id = ${company.id} AND ${vRozsahu(sql, request.user, sql`o.shop_id`)}
         ORDER BY o.created_at DESC, o.id DESC
         LIMIT ${strany.naStranku} OFFSET ${strany.offset}
       `;
@@ -275,7 +289,7 @@ export default async function crmRoutes(fastify) {
       strany = strankovani({ cesta, query: request.query, celkem: stats.totalInvoices, pevne: { tab } });
       invoices = await sql`
         SELECT id, type, number, status, issue_date, due_date, total_amount, currency
-        FROM accounting_invoices WHERE crm_company_id = ${company.id}
+        FROM accounting_invoices WHERE crm_company_id = ${company.id} AND ${vidiDoklad}
         ORDER BY issue_date DESC, id DESC
         LIMIT ${strany.naStranku} OFFSET ${strany.offset}
       `;
@@ -407,20 +421,18 @@ export default async function crmRoutes(fastify) {
     const sourceFilter  = parametr(request.query.source);
     // Registrovaný v e-shopu (slug). Neznámý slug se nepoužije, ať adresa
     // s překlepem nevrátí prázdný seznam, který vypadá jako „nikdo“.
-    const eshopy = await eshopyKontaktu(sql);
+    const eshopy = (await eshopyKontaktu(sql)).filter(e => vidiEshop(request.user, e.id));
     const eshopParam  = parametr(request.query.eshop);
     const eshopFilter = eshopy.some(e => e.slug === eshopParam) ? eshopParam : '';
     const vzor = `%${escapujLike(q)}%`;
 
-    const conditions = [];
+    const conditions = [kontaktVRozsahu(sql, request.user)];
     if (q)             conditions.push(sql`(c.first_name ILIKE ${vzor} OR c.last_name ILIKE ${vzor} OR c.email ILIKE ${vzor} OR c.phone ILIKE ${vzor})`);
     if (companyFilter) conditions.push(sql`c.company_id = ${companyFilter}`);
     if (sourceFilter === '-') conditions.push(sql`c.source IS NULL`);
     else if (sourceFilter)    conditions.push(sql`c.source = ${sourceFilter}`);
     if (eshopFilter)   conditions.push(registraceVEshopu(sql, eshopFilter));
-    const where = conditions.length
-      ? sql`WHERE ${conditions.reduce((a, b) => sql`${a} AND ${b}`)}`
-      : sql``;
+    const where = sql`WHERE ${conditions.reduce((a, b) => sql`${a} AND ${b}`)}`;
 
     const [{ count }] = await sql`SELECT COUNT(*)::int AS count FROM crm_contacts c ${where}`;
     const strany = strankovani({ cesta: '/crm/kontakty', query: request.query, celkem: count, zachovat: ['q', 'company', 'source', 'eshop'] });
@@ -438,14 +450,16 @@ export default async function crmRoutes(fastify) {
       ORDER BY c.last_name, c.first_name, c.id
       LIMIT ${strany.naStranku} OFFSET ${strany.offset}
     `;
-    const companies = await sql`SELECT id, name FROM crm_companies ORDER BY name, id`;
+    const companies = await sql`SELECT co.id, co.name FROM crm_companies co WHERE ${firmaVRozsahu(sql, request.user)} ORDER BY co.name, co.id`;
     const sources   = await sql`
-      SELECT DISTINCT source FROM crm_contacts WHERE source IS NOT NULL ORDER BY source
+      SELECT DISTINCT c.source FROM crm_contacts c
+       WHERE c.source IS NOT NULL AND ${kontaktVRozsahu(sql, request.user)} ORDER BY c.source
     `;
 
     return reply.view('pages/crm/contacts.ejs', {
       pageTitle: 'Kontakty', currentPath: '/crm/kontakty', user: request.user,
       contacts, q, companyFilter, sourceFilter, sources, total: count, strany, companies, eshopy, eshopFilter,
+      lzeZalozit: !jeOmezeny(request.user),
     }, { layout: 'layouts/base.ejs' });
   });
 
@@ -459,12 +473,15 @@ export default async function crmRoutes(fastify) {
     if (!contact) return reply.code(404).send('Kontakt nenalezen');
 
     // Profil pletařky (jen s právem) rozhoduje o záložce Pletařka i odznaku.
-    const pletarka = request.user.can(PRAVO_PLETARKY) ? await pletarkaKontaktu(sql, contact.id) : null;
+    const profil = request.user.can(PRAVO_PLETARKY) ? await pletarkaKontaktu(sql, contact.id) : null;
+    const pletarka = profil && vidiEshop(request.user, profil.shop_id) ? profil : null;
     const zalozkyKontaktu = zalozkyProUzivatele(ZALOZKY_KONTAKTU, request.user, { maPletarku: Boolean(pletarka) });
     const tab = zalozka(zalozkyKontaktu, request.query.tab);
     // Karta Účty v e-shopech na přehledu: kontakt je jeden na e-mail, účet
     // (registrace, heslo, souhlasy) má v každém e-shopu zvlášť.
-    const ucty = tab === 'prehled' ? await uctyKontaktu(sql, contact.id) : [];
+    const ucty = tab === 'prehled'
+      ? (await uctyKontaktu(sql, contact.id)).filter(u => vidiEshop(request.user, u.shop_id))
+      : [];
 
     /*
      * Zákazník e-shopu má v Seilu i doklady, jen se sem dosud netahaly.
@@ -478,7 +495,9 @@ export default async function crmRoutes(fastify) {
     const dokladyKontaktu = sql`
       (i.crm_contact_id = ${contact.id}
        OR i.order_id IN (SELECT id FROM shop_orders WHERE crm_contact_id = ${contact.id}))
+      AND ${vRozsahu(sql, request.user, sql`i.shop_id`)}
     `;
+    const objednavkyVRozsahu = vRozsahu(sql, request.user, sql`shop_id`);
 
     // „Zaplaceno" se počítá z dokladů, ne z objednávek – objednávka může být
     // přijatá a nezaplacená a sečíst ji jako tržbu by bylo zavádějící.
@@ -488,7 +507,7 @@ export default async function crmRoutes(fastify) {
                WHERE p.crm_contact_id = ${contact.id} AND ${rozsahPoptavek(sql, request.user)}) AS poptavek
       FROM (
         SELECT COUNT(*)::int AS objednavek, COALESCE(SUM(total_price), 0) AS utraceno, MAX(created_at) AS posledni
-        FROM shop_orders WHERE crm_contact_id = ${contact.id}
+        FROM shop_orders WHERE crm_contact_id = ${contact.id} AND ${objednavkyVRozsahu}
       ) o CROSS JOIN (
         SELECT COUNT(*)::int AS faktur,
                COALESCE(SUM(i.total_amount) FILTER (WHERE i.status = 'Zaplacena'), 0) AS zaplaceno
@@ -515,7 +534,7 @@ export default async function crmRoutes(fastify) {
       orders = await sql`
         SELECT o.id, o.order_number, o.status, o.total_price, o.currency, o.created_at, s.name AS eshop
         FROM shop_orders o LEFT JOIN shops s ON s.id = o.shop_id
-        WHERE o.crm_contact_id = ${contact.id}
+        WHERE o.crm_contact_id = ${contact.id} AND ${vRozsahu(sql, request.user, sql`o.shop_id`)}
         ORDER BY o.created_at DESC, o.id DESC
         LIMIT ${strany.naStranku} OFFSET ${strany.offset}
       `;

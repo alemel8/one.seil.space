@@ -269,14 +269,17 @@ function prazdnySouhrn() {
  * Všechno pro stránku Marketing. `query`: obdobi (jako domovská stránka),
  * od, do, eshop (slug; jiný nebo prázdný = všechny aktivní e-shopy).
  */
-export async function dataMarketingu(sql, query = {}, ted = new Date()) {
+export async function dataMarketingu(sql, query = {}, ted = new Date(), { rozsah = null } = {}) {
   const dnes = prazskyCas(ted).datum;
   const obdobi = obdobiPrehledu(query, dnes);
   const predchozi = predchoziObdobi(obdobi.od, obdobi.do, dnes);
   const { krok, kroky } = krokyObdobi(obdobi.od, obdobi.do, dnes);
   const { od, do: do_ } = obdobi;
 
-  const vsechny = await nactiEshopy(sql);
+  // Rozsah e-shopů uživatele (src/rozsah-eshopu.js): „všechny“ jsou jen ty
+  // jeho. Komu faktura patří, se ale určuje přes všechny e-shopy.
+  const aktivni = await nactiEshopy(sql);
+  const vsechny = rozsah ? aktivni.filter(e => rozsah.includes(e.id)) : aktivni;
   const slug = typeof query.eshop === 'string' ? query.eshop.trim().toLowerCase() : '';
   const zvoleny = vsechny.find(e => e.slug === slug) ?? null;
   const eshopy = zvoleny ? [zvoleny] : vsechny;
@@ -363,8 +366,8 @@ export async function dataMarketingu(sql, query = {}, ted = new Date()) {
   // ── Faktury: komu patří a co se počítá ──
   // Ve výběru všech e-shopů celé, u jednoho e-shopu jeho podíl (faktura víc
   // e-shopů se rozpočítá podle nákladů z API, src/marketing/faktury.js).
-  const vyhodnocene = vyhodnotFaktury(fakturyRows, pokryti, vsechny.map(e => e.id));
-  const vsechnyEshopy = !zvoleny;
+  const vyhodnocene = vyhodnotFaktury(fakturyRows, pokryti, aktivni.map(e => e.id));
+  const vsechnyEshopy = !zvoleny && !rozsah;
   const fakturyVyberu = vyhodnocene.map(f => fakturaProVyber(f, ids, vsechnyEshopy)).filter(Boolean);
   const mimoApi = nakladyMimoApi(rucni, fakturyVyberu, od, do_);
   const mimoApiPred = nakladyMimoApi(rucniPred, fakturyVyberu, predchozi.od, predchozi.do);

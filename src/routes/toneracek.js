@@ -19,6 +19,7 @@ import { atribuceZTela, nakupniCenaZPolozky } from '../atribuce-objednavky.js';
 import { parametr, strankovani } from '../strankovani.js';
 import { sVzhledem } from '../eshop-vzhled.js';
 import { retezKObjednavce } from '../navazane-doklady.js';
+import { vidiEshop, vRozsahu, eshopyVRozsahu } from '../rozsah-eshopu.js';
 
 const PRAZSKY_CAS = new Intl.DateTimeFormat('cs-CZ', {
   timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -721,7 +722,7 @@ export default async function toneracekRoutes(fastify) {
       title: 'Nová objednávka – Toneráček',
       body: `#${orderNumber} · ${customer.firstName} ${customer.lastName} · ${totalPrice} CZK`,
       url: `/ucetnictvi/objednavky/${orderId}`,
-    })
+    }, 'new_order', { shopId })
       .then(({ odeslano, selhalo, duvod }) => {
         if (!odeslano) fastify.log.warn({ orderNumber, selhalo, duvod }, 'Push o nové objednávce neodešel');
       })
@@ -864,11 +865,13 @@ export default async function toneracekRoutes(fastify) {
     // Bez ?eshop= celkový přehled (shop = null), jinak jeden e-shop.
     const slug = parametr(request.query.eshop).toLowerCase();
     const shop = slug ? await shopPodleSlugu(sql, slug) : null;
-    if (slug && !shop) return reply.code(404).send('E-shop nenalezen');
+    // E-shop mimo rozsah člověka (src/rozsah-eshopu.js) jako neexistující.
+    if (slug && (!shop || !vidiEshop(request.user, shop.id))) return reply.code(404).send('E-shop nenalezen');
 
     // Všechny e-shopy kvůli logu u objednávky; dlaždice jen aktivní a zvolený.
+    // Omezený člověk jen e-shopy svého rozsahu: dlaždice i celkové součty.
     const ted = new Date();
-    const vsechnyEshopy = (await sql`
+    const vsechnyEshopy = eshopyVRozsahu(request.user, await sql`
       SELECT id, slug, name, url, active, logo_mark_url, color_primary, warehouse_dispatch_since,
              warehouse_email, warehouse_dispatch_days, warehouse_dispatch_time
       FROM shops ORDER BY (slug = ${VYCHOZI_ESHOP}) DESC, id
@@ -880,7 +883,7 @@ export default async function toneracekRoutes(fastify) {
     const nadpis = !shop ? 'Přijaté objednávky'
       : shop.slug === VYCHOZI_ESHOP ? 'Objednávky Toneráček' : `Objednávky ${shop.name}`;
 
-    const conditions = [];
+    const conditions = [vRozsahu(sql, request.user, sql`o.shop_id`)];
     if (shop) conditions.push(sql`o.shop_id = ${shop.id}`);
     if (q) conditions.push(sql`(
       o.order_number ILIKE ${'%'+q+'%'} OR
@@ -930,7 +933,7 @@ export default async function toneracekRoutes(fastify) {
         FROM (${objednavkyVsechEshopuSeStavemSkladu(sql, sql``)}) x
         GROUP BY x.shop_id, x.sklad_stav`,
     ]);
-    const vVyberu = (r) => !shop || r.shop_id === shop.id;
+    const vVyberu = (r) => vidiEshop(request.user, r.shop_id) && (!shop || r.shop_id === shop.id);
     const statusMapa = new Map();
     for (const r of poStavu.filter(vVyberu)) statusMapa.set(r.status, (statusMapa.get(r.status) ?? 0) + r.n);
     const poradi = (s) => { const i = ORDER_STATUSES.indexOf(s); return i < 0 ? ORDER_STATUSES.length : i; };
@@ -940,11 +943,12 @@ export default async function toneracekRoutes(fastify) {
     for (const r of poSkladu.filter(vVyberu)) skladCounts[r.sklad_stav] = (skladCounts[r.sklad_stav] ?? 0) + r.n;
 
     // Dlaždice: počet objednávek, dnešní a čekající na sklad po e-shopech.
+    const vRozsahuRadek = (r) => vidiEshop(request.user, r.shop_id);
     const souhrnEshopu = (id) => ({
-      celkem: poStavu.filter(r => id == null || r.shop_id === id).reduce((s, r) => s + r.n, 0),
-      dnes: poStavu.filter(r => id == null || r.shop_id === id).reduce((s, r) => s + r.dnes, 0),
-      ceka: poSkladu.filter(r => (id == null || r.shop_id === id) && r.sklad_stav === 'ceka').reduce((s, r) => s + r.n, 0),
-      blokovano: poSkladu.filter(r => (id == null || r.shop_id === id) && r.sklad_stav === 'blokovano').reduce((s, r) => s + r.n, 0),
+      celkem: poStavu.filter(r => vRozsahuRadek(r) && (id == null || r.shop_id === id)).reduce((s, r) => s + r.n, 0),
+      dnes: poStavu.filter(r => vRozsahuRadek(r) && (id == null || r.shop_id === id)).reduce((s, r) => s + r.dnes, 0),
+      ceka: poSkladu.filter(r => vRozsahuRadek(r) && (id == null || r.shop_id === id) && r.sklad_stav === 'ceka').reduce((s, r) => s + r.n, 0),
+      blokovano: poSkladu.filter(r => vRozsahuRadek(r) && (id == null || r.shop_id === id) && r.sklad_stav === 'blokovano').reduce((s, r) => s + r.n, 0),
     });
     const souhrny = { celkem: souhrnEshopu(null), ...Object.fromEntries(eshopy.map(e => [e.id, souhrnEshopu(e.id)])) };
 
@@ -958,6 +962,7 @@ export default async function toneracekRoutes(fastify) {
           SELECT d.*, s.name AS shop_name, s.slug AS shop_slug
           FROM warehouse_dispatches d JOIN shops s ON s.id = d.shop_id
           WHERE d.id = ANY(${idBehu}::int[]) ${shop ? sql`AND d.shop_id = ${shop.id}` : sql``}
+            AND ${vRozsahu(sql, request.user, sql`d.shop_id`)}
           ORDER BY d.id`
       : [];
     const preskoceno = parseInt(parametr(request.query.preskoceno), 10) || 0;
@@ -1144,6 +1149,8 @@ export default async function toneracekRoutes(fastify) {
         ? reply.code(404).send('E-shop nenalezen')
         : reply.code(500).send('Toneráček shop není nakonfigurován');
     }
+    // E-shop mimo rozsah člověka jako neexistující (src/rozsah-eshopu.js).
+    if (!vidiEshop(request.user, shop.id)) return reply.code(404).send('E-shop nenalezen');
     if (!shop.warehouse_email) return reply.redirect(seznamObjednavek(shop, 'error=sklad-email'));
 
     let beh;
@@ -1212,7 +1219,9 @@ export default async function toneracekRoutes(fastify) {
     const ids = vybraneObjednavky(request.body);
     if (!ids.length) return reply.redirect(navratDoSeznamu(zpet, { error: 'vyber-prazdny' }));
 
-    const radky = await sql`SELECT id, shop_id FROM shop_orders WHERE id = ANY(${ids}::text[])`;
+    // Objednávky cizích e-shopů se přeskočí jako neexistující (src/rozsah-eshopu.js).
+    const radky = await sql`SELECT id, shop_id FROM shop_orders
+                             WHERE id = ANY(${ids}::text[]) AND ${vRozsahu(sql, request.user, sql`shop_id`)}`;
     const shopIds = [...new Set(radky.map(r => r.shop_id))];
     const shopy = shopIds.length
       ? await sql`SELECT * FROM shops WHERE id = ANY(${shopIds}::int[]) ORDER BY (slug = ${VYCHOZI_ESHOP}) DESC, id`
@@ -1272,7 +1281,8 @@ export default async function toneracekRoutes(fastify) {
 
     const poradi = new Map(ids.map((id, i) => [id, i]));
     const radky = (await sql`
-      SELECT id, order_number, tracking_number FROM shop_orders WHERE id = ANY(${ids}::text[])
+      SELECT id, order_number, tracking_number FROM shop_orders
+       WHERE id = ANY(${ids}::text[]) AND ${vRozsahu(sql, request.user, sql`shop_id`)}
     `).sort((a, b) => poradi.get(a.id) - poradi.get(b.id));
 
     const zasilky = new Map();   // číslo zásilky (jen číslice) → čísla objednávek

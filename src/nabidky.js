@@ -23,7 +23,7 @@ import { isAllowed } from './access.js';
 import { prazskeDatum, jenDatum } from './prazsky-cas.js';
 import { parametr } from './strankovani.js';
 import {
-  LIMITY, radek, rozsahPoptavek, soucetRadku, vidiVsechnyPoptavky, zapisUdalost,
+  LIMITY, radek, rozsahPoptavek, soucetRadku, vidiPoptavkyBezOmezeni, zapisUdalost,
 } from './poptavky.js';
 
 export const PRAVO_NABIDKY = 'ucetnictvi.vydane-nabidky';
@@ -107,7 +107,8 @@ export function rozsahNabidek(sql, user) {
 
 /** Smí uživatel nabídku vidět? Neexistující nabídka = false. */
 export async function nabidkaViditelna(sql, user, id) {
-  if (vidiVsechnyPoptavky(user)) {
+  // Omezený na e-shopy jde přes rozsahNabidek i se Všemi systémy (src/rozsah-eshopu.js).
+  if (vidiPoptavkyBezOmezeni(user)) {
     const [n] = await sql`SELECT 1 FROM nabidky WHERE id = ${String(id)}`;
     return Boolean(n);
   }

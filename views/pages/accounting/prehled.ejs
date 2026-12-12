@@ -29,7 +29,8 @@
     { id: 'prehled', nazev: 'Přehled', ikona: '<path d="M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z"/>' },
     { id: 'cashflow', nazev: 'Cash flow', ikona: '<rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/><line x1="6" y1="15" x2="10" y2="15"/>' },
     { id: 'splatnost', nazev: 'Po splatnosti', ikona: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>' },
-  ];
+  // Omezený na e-shopy banku nevidí, Cash flow je jen z ní (src/rozsah-eshopu.js).
+  ].filter(s => !(typeof bezBanky !== 'undefined' && bezBanky && s.id === 'cashflow'));
   const poSplatnostiCelkem = nu.pohledavky.poSplatnosti.pocet + nu.zavazky.poSplatnosti.pocet;
   let i = 0;
   const poradi = () => `--i:${i++};`;
@@ -93,6 +94,7 @@
     </section>
 
     <!-- ══ STRANA 2: CASH FLOW ════════════════════════════════════ -->
+    <% if (!(typeof bezBanky !== 'undefined' && bezBanky)) { %>
     <section class="domov-strana fp-cashflow" id="strana-cashflow" role="tabpanel" aria-labelledby="tab-cashflow"<%= strana === 'cashflow' ? '' : ' hidden' %>>
       <div class="domov-sekce" style="grid-area:bh;<%= poradi() %>">
         <span class="domov-sekce-nazev">Bankovní účty</span>
@@ -150,6 +152,7 @@
         </div>
       </div>
     </section>
+    <% } %>
 
     <!-- ══ STRANA 3: PO SPLATNOSTI ════════════════════════════════ -->
     <section class="domov-strana fp-splatnost" id="strana-splatnost" role="tabpanel" aria-labelledby="tab-splatnost"<%= strana === 'splatnost' ? '' : ' hidden' %>>

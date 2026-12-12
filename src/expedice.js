@@ -775,7 +775,7 @@ async function oznamPozastavene(sql, pozastavene, log, shop) {
     // E-shop jde do adresy vždy: seznam bez parametru je celkový přehled.
     url: '/ucetnictvi/objednavky?sklad=blokovano'
       + (shop ? `&eshop=${encodeURIComponent(shop.slug)}` : ''),
-  }, 'expedice').catch(err => log?.warn?.({ err }, 'Push o zadržených objednávkách neodešel'));
+  }, 'expedice', { shopId: shop?.id ?? null }).catch(err => log?.warn?.({ err }, 'Push o zadržených objednávkách neodešel'));
 }
 
 /**

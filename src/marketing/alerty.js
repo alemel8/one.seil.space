@@ -29,7 +29,8 @@ async function uzHlaseno(sql, eventType, eventKey) {
   return Boolean(row);
 }
 
-async function posli(sql, log, { eventType, eventKey, title, message, url }) {
+// shopId: notifikace pro všechny jde omezeným na e-shopy jen s jejich e-shopem (src/push.js).
+async function posli(sql, log, { eventType, eventKey, title, message, url, shopId = null }) {
   await sql`INSERT INTO notification_log (event_type, event_key, message) VALUES (${eventType}, ${eventKey}, ${message})`;
   let kanaly = 0;
   try {
@@ -38,7 +39,7 @@ async function posli(sql, log, { eventType, eventKey, title, message, url }) {
     log?.error?.({ err, eventType }, 'Marketing: odeslání upozornění přes pravidla selhalo');
   }
   if (!kanaly) {
-    const { odeslano, duvod } = await sendPushToAll({ title, body: message, url }, eventType);
+    const { odeslano, duvod } = await sendPushToAll({ title, body: message, url }, eventType, { shopId });
     if (!odeslano) log?.warn?.({ eventType, duvod }, 'Marketing: upozornění nikam neodešlo');
   }
 }
@@ -52,6 +53,7 @@ export async function oznamSelhaniSyncu(sql, log, { zdroj, beh, shopName, shopSl
     eventType: UDALOST_SYNC, eventKey, message,
     title: `Marketing: stažení ${zdroj.platform} selhalo`,
     url: `/marketing/sync${shopSlug ? `?eshop=${encodeURIComponent(shopSlug)}` : ''}`,
+    shopId: zdroj.shop_id ?? null,
   });
   return true;
 }
@@ -66,6 +68,7 @@ export async function oznamPno(sql, log, { shop, datum, pno, prah, naklady, trzb
     title: `Marketing: PNO ${shop.name} nad prahem`,
     // E-shop vždy v adrese: /marketing bez parametru je celkový přehled.
     url: `/marketing${shop.slug ? `?eshop=${encodeURIComponent(shop.slug)}` : ''}`,
+    shopId: shop.id,
   });
   return true;
 }
@@ -82,6 +85,7 @@ export async function oznamProblemFeedu(sql, log, { shop, feed, druh, datum, zpr
     message: `${shop.name}: ${zprava}`.slice(0, 500),
     title: `Feedy: ${nadpis}`,
     url: `/marketing/feedy${shop.slug ? `?eshop=${encodeURIComponent(shop.slug)}` : ''}`,
+    shopId: shop.id ?? null,
   });
   return true;
 }

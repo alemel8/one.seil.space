@@ -26,6 +26,7 @@ import { prazskeDatum, jenDatum } from './prazsky-cas.js';
 import { parametr } from './strankovani.js';
 import { radek } from './poptavky.js';
 import { markMissingFiles } from './attachments.js';
+import { vRozsahu } from './rozsah-eshopu.js';
 
 const tvary = (jedna, dve, pet) => Object.freeze({ jedna, dve, pet });
 
@@ -259,9 +260,10 @@ export function hlavickaNakupu(b, druh, { puvodniMena = null } = {}) {
  * názvu a IČO firmy. `system` '' = všechny, 'seil' = bez systému, jinak
  * id e-shopu. Tytéž sloupce prohledává skupina v src/hledani.js.
  */
-export function podminkaNakupu(sql, druh, { q = '', system = '' } = {}) {
+export function podminkaNakupu(sql, druh, { q = '', system = '', uzivatel = null } = {}) {
   konfiguraceNakupu(druh);
-  const kde = [sql`d.druh = ${druh}`];
+  // Rozsah e-shopů uživatele (src/rozsah-eshopu.js); bez uživatele nebo omezení TRUE.
+  const kde = [sql`d.druh = ${druh}`, vRozsahu(sql, uzivatel, sql`d.shop_id`)];
   if (q) kde.push(hledaniNakupu(sql, `%${q}%`));
   if (system === 'seil') kde.push(sql`d.shop_id IS NULL`);
   else if (/^\d{1,9}$/.test(system)) kde.push(sql`d.shop_id = ${Number(system)}`);

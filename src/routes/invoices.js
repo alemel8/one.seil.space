@@ -24,6 +24,7 @@ import { nactiPodklady, vyberFakturacniEmail } from '../fakturacni-email.js';
 import { firmaPodleDic } from '../parovani-faktur.js';
 import { retezKObjednavce } from '../navazane-doklady.js';
 import { bezVzorce, radekCsv } from '../csv.js';
+import { eshopyVRozsahu, jeOmezeny, rozsahEshopu, vidiEshop, vRozsahu } from '../rozsah-eshopu.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(__dirname, '../..');
@@ -78,6 +79,7 @@ const CHYBY_PRIJATE = {
   __proto__: null,
   duplicita: 'Faktura s tímto číslem už v systému je, a to od stejného dodavatele. Zkontrolujte číslo a IČO nebo název dodavatele.',
   datum: 'Vyplňte platné datum přijetí a splatnosti.',
+  eshop: 'Vyberte e-shop, ke kterému faktura patří (jen z vašich e-shopů).',
 };
 
 const FORM_ERRORS = {
@@ -768,6 +770,20 @@ export function predlohaDuplikatu(zdroj, polozky, dnes = prazskeDatum(new Date()
 export default async function invoicesRoutes(fastify) {
   const sql = getDb();
 
+  /**
+   * E-shop přijaté faktury z formuláře (migrace 078): undefined = formulář ho
+   * neposílá (beze změny), null = SEIL bez e-shopu, číslo = e-shop, false =
+   * nepovolený (neexistuje, mimo rozsah, nebo omezený bez e-shopu).
+   */
+  async function eshopPrijateZFormulare(hodnota, user) {
+    if (hodnota === undefined) return undefined;
+    const v = parametr(hodnota);
+    if (!v) return jeOmezeny(user) ? false : null;
+    if (!/^\d{1,9}$/.test(v)) return false;
+    const [shop] = await sql`SELECT id FROM shops WHERE id = ${Number(v)}`;
+    return shop && vidiEshop(user, shop.id) ? shop.id : false;
+  }
+
   // ══════════════════════════════════════════════════════════
   // VYDANÉ FAKTURY
   // ══════════════════════════════════════════════════════════
@@ -782,7 +798,9 @@ export default async function invoicesRoutes(fastify) {
 
     // Filtr platí pro obě záložky: odznak řekne, kolik shod je na té druhé,
     // a přechod na ni ho drží (hledání v liště vede i na zálohové faktury).
-    const conditions = [sql`type IN ('issued', 'proforma')`, ...podminkyFiltru(sql, filtr, {
+    // Omezený na e-shopy jen doklady svých e-shopů (src/rozsah-eshopu.js).
+    const vidi = vRozsahu(sql, request.user, sql`shop_id`);
+    const conditions = [sql`type IN ('issued', 'proforma')`, vidi, ...podminkyFiltru(sql, filtr, {
       datum: 'issue_date', dodavatel: 'client_name', hledat: ['number', 'client_name', 'client_ico', 'notes'],
     })];
     if (statusFilter) conditions.push(sql`status = ${statusFilter}`);
@@ -803,9 +821,10 @@ export default async function invoicesRoutes(fastify) {
     `;
     // Modal Nová faktura zakládá jen vydanou fakturu, na záložce Zálohové není.
     // Řady SEIL první: podle pořadí se volí výchozí řada i shoda čísla duplikátu.
+    // Omezený na e-shopy jen řady svých e-shopů: faktura bez e-shopu by mu zmizela.
     const series = zalohove ? [] : (await sql`
       SELECT * FROM invoice_number_series
-      WHERE active = TRUE AND entity_type = 'faktura'
+      WHERE active = TRUE AND entity_type = 'faktura' AND ${vidi}
       ORDER BY shop_id NULLS FIRST, name, id
     `).map(s => ({ ...s, ...nahledRady(s) }));
 
@@ -814,7 +833,7 @@ export default async function invoicesRoutes(fastify) {
     let predloha = null;
     if (!zalohove && parametr(request.query.duplikovat)) {
       const [zdroj] = await sql`
-        SELECT * FROM accounting_invoices WHERE id = ${parametr(request.query.duplikovat)} AND type = 'issued'
+        SELECT * FROM accounting_invoices WHERE id = ${parametr(request.query.duplikovat)} AND type = 'issued' AND ${vidi}
       `;
       if (zdroj) {
         const polozky = await sql`SELECT * FROM accounting_invoice_items WHERE invoice_id = ${zdroj.id} ORDER BY id`;
@@ -822,7 +841,7 @@ export default async function invoicesRoutes(fastify) {
       }
     }
     const radaDuplikatu = predloha && (series.find(s => s.id === predloha.series_id) || radaPodleCisla(predloha.number, series));
-    const vychoziRada = (radaDuplikatu || series.find(s => !s.shop_id))?.id ?? null;
+    const vychoziRada = (radaDuplikatu || series.find(s => !s.shop_id) || (jeOmezeny(request.user) ? series[0] : null))?.id ?? null;
 
     // Záložka vede na adresu svého seznamu s týmž filtrem a stavem, od první stránky.
     const adresaZalozky = (klic) => {
@@ -840,9 +859,10 @@ export default async function invoicesRoutes(fastify) {
       filtr, statusFilter, STATUSES_ISSUED, series, vychoziRada, predloha, dnes: prazskeDatum(new Date()),
       ...vysledekMazani(request),
       klienti: (await sql`
-        SELECT client_name FROM accounting_invoices WHERE type IN ('issued', 'proforma') AND client_name <> ''
+        SELECT client_name FROM accounting_invoices WHERE type IN ('issued', 'proforma') AND client_name <> '' AND ${vidi}
         GROUP BY client_name ORDER BY MAX(issue_date) DESC LIMIT 500
       `).map(r => r.client_name),
+      bezRadyLze: !jeOmezeny(request.user),
       formError: zalohove ? '' : FORM_ERRORS[request.query.formError] || '',
     }, { layout: 'layouts/base.ejs' });
   }
@@ -932,6 +952,8 @@ export default async function invoicesRoutes(fastify) {
       `;
       if (!rada) return fail('rada');
     }
+    // Omezený na e-shopy jen řadou svého e-shopu: faktura bez e-shopu by mu zmizela.
+    if (jeOmezeny(request.user) && !vidiEshop(request.user, rada?.shop_id ?? null)) return fail('rada');
 
     // Ruční číslo se bere jen bez řady a nesmí kolidovat
     const manualNumber = rada ? '' : (b.number || '').trim();
@@ -1121,7 +1143,8 @@ export default async function invoicesRoutes(fastify) {
     if (!request.user?.can(PRAVO_MAZANI_VYDANYCH)) return reply.code(403).send('Hromadně mazat faktury smí jen jednatel.');
     const ids = vybranaId(request.body);
     const doklady = ids.length
-      ? await sql`SELECT id, number FROM accounting_invoices WHERE id = ANY(${ids}) AND type IN ('issued', 'proforma')`
+      ? await sql`SELECT id, number FROM accounting_invoices WHERE id = ANY(${ids}) AND type IN ('issued', 'proforma')
+                     AND ${vRozsahu(sql, request.user, sql`shop_id`)}`
       : [];
     doklady.sort((a, b) => String(b.number).localeCompare(String(a.number), 'cs', { numeric: true }));
     const pocty = { smazano: 0, nesmazano: 0 };
@@ -1219,10 +1242,13 @@ export default async function invoicesRoutes(fastify) {
     const zDotazu = parametr(request.query.status);
     const tab = request.query.status !== undefined && !zDotazu ? 'vse' : zalozka(ZALOZKY_UPOMINEK, zDotazu);
 
+    // Omezený na e-shopy jen upomínky faktur svých e-shopů (src/rozsah-eshopu.js).
+    const vidi = vRozsahu(sql, request.user, sql`i.shop_id`);
     const skupiny = await sql`
       SELECT r.status, COUNT(*)::int AS n
       FROM invoice_reminders r
       JOIN accounting_invoices i ON i.id = r.invoice_id
+      WHERE ${vidi}
       GROUP BY r.status
     `;
     const pocty = Object.fromEntries(skupiny.map(c => [c.status, c.n]));
@@ -1238,7 +1264,7 @@ export default async function invoicesRoutes(fastify) {
              i.crm_company_id, i.crm_contact_id
       FROM invoice_reminders r
       JOIN accounting_invoices i ON i.id = r.invoice_id
-      ${tab === 'vse' ? sql`` : sql`WHERE r.status = ${tab}`}
+      WHERE ${vidi} ${tab === 'vse' ? sql`` : sql`AND r.status = ${tab}`}
       ORDER BY r.level DESC, r.days_overdue DESC, r.id DESC
       LIMIT ${strany.naStranku} OFFSET ${strany.offset}
     `;
@@ -1323,10 +1349,13 @@ export default async function invoicesRoutes(fastify) {
       : [null];
     const vzorPohody = invoice.pohoda_predkontace ? null : najdiVzor(invoice, await historiePredkontaci(sql, 'received'));
     // Náklad projektu: výběr projektu do ziskovosti (src/ziskovost.js).
-    const projekty = await sql`
+    // Omezený na e-shopy projekty SEILu nevidí (src/rozsah-eshopu.js).
+    const projekty = jeOmezeny(request.user) ? [] : await sql`
       SELECT p.id, p.name, c.name AS company_name FROM projects p JOIN crm_companies c ON c.id = p.company_id
        WHERE p.status <> 'Archivováno' OR p.id = ${invoice.project_id}
        ORDER BY c.name, p.name, p.id`;
+    // E-shop faktury (migrace 078): výběr jen z e-shopů v rozsahu, zobrazení i cizího.
+    const vsechnyEshopy = await sql`SELECT id, name, active FROM shops ORDER BY active DESC, id`;
     // Sklad (migrace 072): příjemky k faktuře a Naskladnit, jen s právem obchod.sklad.
     const prijemky = request.user.can('obchod.sklad') ? await sql`
       SELECT d.id, d.cislo, d.created_at, COALESCE(SUM(h.mnozstvi * h.nakupni_cena), 0)::numeric(14,2) AS castka
@@ -1336,6 +1365,7 @@ export default async function invoicesRoutes(fastify) {
     return reply.view('pages/invoices/received-detail.ejs', {
       pageTitle: `Přijatá ${invoice.internal_number || invoice.number}`, currentPath: '/ucetnictvi/prijate-faktury',
       user: request.user, invoice, bankTx, STATUSES_RECEIVED, vzorPohody, projekty, prijemky,
+      vsechnyEshopy, eshopy: eshopyVRozsahu(request.user, vsechnyEshopy), bezEshopuLze: !jeOmezeny(request.user),
       saved: request.query.saved === '1',
       error: CHYBY_PRIJATE[request.query.error] || null,
       nelzeSmazat: PROC_NELZE_SMAZAT[await prekazkaSmazani(sql, invoice)] || null,
@@ -1364,8 +1394,13 @@ export default async function invoicesRoutes(fastify) {
     const stejnyKlic = pred && pred.number === cislo && pred.supplier.trim() === dodavatel && (pred.supplier_ico || '').trim() === ico;
     if (!stejnyKlic && await shodaBezIco(sql, { number: cislo, supplier: dodavatel, ico, krome: request.params.id })) return zpetSChybou('duplicita');
     // Projekt (náklad projektu) jen když ho formulář posílá – starší formulář ho nesmí smazat.
-    const projekt = b.project_id === undefined ? undefined
+    // Omezený na e-shopy projekty nevidí, takže je ani nemění.
+    const projekt = b.project_id === undefined || jeOmezeny(request.user) ? undefined
       : b.project_id ? (await sql`SELECT id FROM projects WHERE id = ${b.project_id}`)[0]?.id ?? null : null;
+    // E-shop faktury (migrace 078) jen když ho formulář posílá. Omezený jen do
+    // svého rozsahu a ne bez e-shopu: faktura by mu zmizela.
+    const eshop = await eshopPrijateZFormulare(b.shop_id, request.user);
+    if (eshop === false) return zpetSChybou('eshop');
     try {
       await sql`
         UPDATE accounting_invoices SET
@@ -1390,6 +1425,7 @@ export default async function invoicesRoutes(fastify) {
           ${b.pohoda_cleneni_dph !== undefined ? sql`pohoda_cleneni_dph = ${zkratkaPohody(b.pohoda_cleneni_dph)},` : sql``}
           vat_deductible   = ${vatDeductibleFrom(b)},
           ${projekt !== undefined ? sql`project_id = ${projekt},` : sql``}
+          ${eshop !== undefined ? sql`shop_id = ${eshop},` : sql``}
           modified_at      = NOW()
         WHERE id = ${request.params.id} AND type = 'received'
       `;
@@ -1415,7 +1451,8 @@ export default async function invoicesRoutes(fastify) {
     if (!request.user?.can(PRAVO_MAZANI_PRIJATYCH)) return reply.code(403).send('Hromadně mazat faktury smí jen jednatel.');
     const ids = vybranaId(request.body);
     const faktury = ids.length
-      ? await sql`SELECT id, internal_number FROM accounting_invoices WHERE id = ANY(${ids}) AND type = 'received'`
+      ? await sql`SELECT id, internal_number FROM accounting_invoices WHERE id = ANY(${ids}) AND type = 'received'
+                     AND ${vRozsahu(sql, request.user, sql`shop_id`)}`
       : [];
     faktury.sort((a, b) => String(b.internal_number ?? '').localeCompare(String(a.internal_number ?? ''), 'cs', { numeric: true }));
     const pocty = { smazano: 0, nesmazano: 0 };
@@ -1430,7 +1467,9 @@ export default async function invoicesRoutes(fastify) {
     const filtr        = filtrDokladu(request.query);
     const statusFilter = parametr(request.query.status);
 
-    const conditions = [sql`type = 'received'`, ...podminkyFiltru(sql, filtr, {
+    // Omezený na e-shopy jen faktury svých e-shopů (src/rozsah-eshopu.js).
+    const vidi = vRozsahu(sql, request.user, sql`shop_id`);
+    const conditions = [sql`type = 'received'`, vidi, ...podminkyFiltru(sql, filtr, {
       datum: 'issue_date', dodavatel: 'supplier',
       hledat: ['internal_number', 'number', 'supplier_number', 'supplier', 'supplier_ico', 'notes'],
     })];
@@ -1452,9 +1491,12 @@ export default async function invoicesRoutes(fastify) {
       filtr, statusFilter, STATUSES_RECEIVED,
       ...vysledekMazani(request),
       dodavatele: (await sql`
-        SELECT supplier FROM accounting_invoices WHERE type = 'received' AND supplier <> ''
+        SELECT supplier FROM accounting_invoices WHERE type = 'received' AND supplier <> '' AND ${vidi}
         GROUP BY supplier ORDER BY supplier LIMIT 500
       `).map(r => r.supplier),
+      // Nová faktura: e-shop jen z rozsahu, omezený bez volby SEIL (migrace 078).
+      eshopy: eshopyVRozsahu(request.user, await sql`SELECT id, name, active FROM shops WHERE active ORDER BY id`),
+      bezEshopuLze: !jeOmezeny(request.user),
     }, { layout: 'layouts/base.ejs' });
   });
 
@@ -1501,16 +1543,28 @@ export default async function invoicesRoutes(fastify) {
     };
     if (await shodaBezIco(sql, { number: cislo, supplier: dodavatel, ico })) return duplicita();
 
+    // E-shop faktury (migrace 078). Omezený na e-shopy ho musí mít v rozsahu;
+    // s jediným e-shopem se doplní sám, ať faktura po uložení nezmizí.
+    let eshop = await eshopPrijateZFormulare(b.shop_id, request.user);
+    if (eshop === undefined) {
+      const rozsah = rozsahEshopu(request.user);
+      eshop = !rozsah ? null : rozsah.length === 1 ? rozsah[0] : false;
+    }
+    if (eshop === false) {
+      if (attachmentPath) await deleteAttachment(attachmentPath);
+      return reply.code(400).send({ error: CHYBY_PRIJATE.eshop });
+    }
+
     try {
       await sql`
         INSERT INTO accounting_invoices
-          (id, type, number, supplier, supplier_ico, supplier_dic,
+          (id, type, shop_id, number, supplier, supplier_ico, supplier_dic,
            supplier_address, supplier_city, supplier_zip, supplier_country,
            amount, vat_amount, total_amount, currency,
            status, issue_date, due_date, notes, account_debit, account_credit,
            vat_deductible, attachment_path, attachment_mime, attachment_size)
         VALUES (
-          ${newId}, 'received',
+          ${newId}, 'received', ${eshop},
           ${cislo}, ${dodavatel},
           ${ico || null},
           ${(b.supplier_dic||'').trim()},
@@ -1708,7 +1762,7 @@ export default async function invoicesRoutes(fastify) {
   // z Google Disku a „=…“ by tabulka vzala jako vzorec. Částky a data ne,
   // záporná částka má zůstat číslem.
   fastify.get('/ucetnictvi/vydane-faktury/export.csv', async (request, reply) => {
-    const invoices = await sql`SELECT * FROM accounting_invoices WHERE type='issued' ORDER BY issue_date DESC`;
+    const invoices = await sql`SELECT * FROM accounting_invoices WHERE type='issued' AND ${vRozsahu(sql, request.user, sql`shop_id`)} ORDER BY issue_date DESC`;
     // DUZP až na konci – kdo si export načítá podle pořadí sloupců, o nic nepřijde.
     // Bez taxable_date je to datum vystavení, stejně jako v PDF a v POHODĚ.
     const header = 'Číslo;Klient;IČO;Vystavení;Splatnost;Zaplaceno;Základ;DPH;Celkem;Měna;Stav;DUZP';
@@ -1729,7 +1783,7 @@ export default async function invoicesRoutes(fastify) {
   });
 
   fastify.get('/ucetnictvi/prijate-faktury/export.csv', async (request, reply) => {
-    const invoices = await sql`SELECT * FROM accounting_invoices WHERE type='received' ORDER BY issue_date DESC`;
+    const invoices = await sql`SELECT * FROM accounting_invoices WHERE type='received' AND ${vRozsahu(sql, request.user, sql`shop_id`)} ORDER BY issue_date DESC`;
     const header = 'Číslo;Dodavatel;IČO;Přijato;Splatnost;Zaplaceno;Základ;DPH;Celkem;Měna;Stav;Interní číslo';
     const rows = invoices.map(i => radekCsv([
       ...[i.number, i.supplier, i.supplier_ico].map(bezVzorce),
@@ -1763,9 +1817,11 @@ export default async function invoicesRoutes(fastify) {
   // proto se do balíčku nedostanou ani při exportu „všeho“.
   async function exportPohodaInvoices(request, reply, { type, filename, note }) {
     const ids = [].concat(request.body?.ids || []).map(String).filter(Boolean);
+    // Omezený na e-shopy exportuje jen doklady svých e-shopů (src/rozsah-eshopu.js).
+    const vidi = vRozsahu(sql, request.user, sql`shop_id`);
     const invoices = ids.length > 0
-      ? await sql`SELECT * FROM accounting_invoices WHERE type = ${type} AND id = ANY(${ids}) AND status <> 'Storno' ORDER BY issue_date DESC`
-      : await sql`SELECT * FROM accounting_invoices WHERE type = ${type} AND status <> 'Storno' ORDER BY issue_date DESC`;
+      ? await sql`SELECT * FROM accounting_invoices WHERE type = ${type} AND id = ANY(${ids}) AND status <> 'Storno' AND ${vidi} ORDER BY issue_date DESC`
+      : await sql`SELECT * FROM accounting_invoices WHERE type = ${type} AND status <> 'Storno' AND ${vidi} ORDER BY issue_date DESC`;
 
     const plain = txt => reply.code(400).type('text/plain; charset=utf-8').send(txt);
 

@@ -19,6 +19,7 @@ import { jenDatum, prazskeDatum } from '../prazsky-cas.js';
 import { parametr, strankovani } from '../strankovani.js';
 import { zalozka } from '../zalozky.js';
 import { sVzhledem } from '../eshop-vzhled.js';
+import { vidiEshop } from '../rozsah-eshopu.js';
 import {
   LIMITY, normalizujPoptavku, radek, smazatPoPoZprave, soucetRadku, vidiVsechnyPoptavky,
   zapisUdalost,
@@ -151,7 +152,8 @@ export default async function vydaneNabidkyRoutes(fastify) {
   fastify.get('/ucetnictvi/vydane-nabidky', async (request, reply) => {
     const user = request.user;
     const dnes = prazskeDatum(new Date());
-    const vsechny = await vsechnyEshopy();
+    // Omezený na e-shopy jen e-shopy svého rozsahu (src/rozsah-eshopu.js).
+    const vsechny = (await vsechnyEshopy()).filter(e => vidiEshop(user, e.id));
     const souhrny = await souhrnyEshopuNabidek(sql, user, dnes);
     // Dlaždice: e-shopy, ve kterých má uživatel nějakou nabídku.
     const kDlazdicim = vsechny.filter(e => souhrny[e.id]);

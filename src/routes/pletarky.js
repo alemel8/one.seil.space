@@ -30,6 +30,7 @@ import {
   pridejUkazku, smazatUkazku, eshopyPletarek, zalozeniZFormulare, zalozPletarkuObsluhou, poctyZakazek,
 } from '../pletarky.js';
 import { poslatPozvanku, prekazkaPozvanky } from '../pletarky-pozvanka.js';
+import { rozsahEshopu, vidiEshop } from '../rozsah-eshopu.js';
 
 export const CESTA = '/crm/pletarky';
 
@@ -159,9 +160,11 @@ export default async function pletarkyRoutes(fastify) {
       region: parametr(q.region).slice(0, LIMITY_PLETARKY.region),
       nakupy: parametr(q.nakupy) === '1',
       hledani: parametr(q.q).slice(0, 200),
+      eshopy: rozsahEshopu(request.user),
     };
     const tab = zalozka(ZALOZKY_PLETAREK, parametr(q.tab));
-    const [pocty, eshopy] = await Promise.all([poctyPletarek(sql, filtry, dnes), eshopyPletarek(sql)]);
+    const [pocty, vsechnyEshopy] = await Promise.all([poctyPletarek(sql, filtry, dnes), eshopyPletarek(sql)]);
+    const eshopy = vsechnyEshopy.filter((s) => vidiEshop(request.user, s.id));
     const strany = strankovani({
       cesta: CESTA, query: q, celkem: pocty[tab],
       zachovat: ['q', 'dovednost', 'kapacita', 'region', 'nakupy', 'tab'],
@@ -191,7 +194,7 @@ export default async function pletarkyRoutes(fastify) {
     hodnoty.dovednosti = (Array.isArray(b.dovednosti) ? b.dovednosti : [b.dovednosti]).filter((k) => typeof k === 'string' && k);
     const chyba = (kod) => vykresliSeznam(request, reply, { novaPletarka: { hodnoty, chyba: CHYBY_ZALOZENI[kod] } });
 
-    const eshopy = await eshopyPletarek(sql);
+    const eshopy = (await eshopyPletarek(sql)).filter((s) => vidiEshop(request.user, s.id));
     const eshopId = parametr(b.eshop) || (eshopy.length === 1 ? String(eshopy[0].id) : '');
     const shop = eshopy.find((s) => String(s.id) === eshopId);
     if (!shop) return chyba('eshop');

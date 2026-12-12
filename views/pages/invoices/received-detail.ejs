@@ -141,6 +141,24 @@
       </div>
     </div>
 
+    <!-- E-shop faktury: kdo je omezený na e-shopy, vidí jen faktury svých (src/rozsah-eshopu.js) -->
+    <% if (locals.eshopy) { %>
+    <div class="card">
+      <div class="card-header"><strong>E-shop</strong></div>
+      <div class="card-body">
+        <%
+          const eshopFaktury = (locals.vsechnyEshopy || locals.eshopy).find(e => e.id === invoice.shop_id);
+        %>
+        <%- include('../../includes/pole', { pole: { label: 'E-shop', name: 'shop_id', typ: 'select', value: invoice.shop_id == null ? '' : String(invoice.shop_id), form: formular, skrytyPopisek: true,
+          moznosti: locals.eshopy.map(e => [String(e.id), e.name + (e.active ? '' : ' (neaktivní)')]),
+          prazdna: locals.bezEshopuLze ? 'SEIL (bez e-shopu)' : null,
+          zobraz: eshopFaktury ? eshopFaktury.name : 'SEIL (bez e-shopu)',
+          hint: 'Faktura dodavatele pro e-shop. Lidé omezení na e-shopy vidí jen faktury svých e-shopů.' } }) %>
+      </div>
+    </div>
+    <% } %>
+
+    <% if (!(user && user.jen_vybrane_eshopy)) { %>
     <!-- Náklad projektu -->
     <div class="card">
       <div class="card-header"><strong>Náklad projektu</strong></div>
@@ -155,6 +173,7 @@
         <% if (projektFaktury) { %><a href="/projekty/<%= projektFaktury.id %>?tab=fakturace" class="jen-zobrazeni" style="font-size:12px;color:var(--link);">Ziskovost projektu →</a><% } %>
       </div>
     </div>
+    <% } %>
 
     <!-- Poznámka -->
     <div class="card">

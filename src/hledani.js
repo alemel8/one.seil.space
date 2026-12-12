@@ -15,6 +15,7 @@
 import { ACCESS_KEYS, isAllowed, visibleSections } from './access.js';
 import { PODKLAD_STAVY } from './hr.js';
 import { popisStavu, rozsahPoptavek } from './poptavky.js';
+import { firmaVRozsahu, kontaktVRozsahu, vRozsahu } from './rozsah-eshopu.js';
 import { popisStavuNabidky, rozsahNabidek, zobrazenyStav } from './nabidky.js';
 import { DRUHY_NAKUPU, hledaniNakupu, popisStavuNakupu } from './nakupni-doklady.js';
 
@@ -60,12 +61,12 @@ function skupinaNakupu(klic, druh) {
   return {
     klic, nazev: cfg.seznam, pravo: cfg.pravo,
     odkazSeznam: (q) => `${cfg.cesta}?q=${encodeURIComponent(q)}&tab=vse`,
-    dotaz: (sql, vzor, limit) => sql`
+    dotaz: (sql, vzor, limit, user) => sql`
       SELECT d.id, d.cislo, d.nazev, d.stav, d.datum, d.shop_id, f.name AS firma, s.name AS eshop
         FROM nakupni_doklady d
         LEFT JOIN crm_companies f ON f.id = d.crm_company_id
         LEFT JOIN shops s ON s.id = d.shop_id
-       WHERE d.druh = ${druh} AND ${hledaniNakupu(sql, vzor)}
+       WHERE d.druh = ${druh} AND ${hledaniNakupu(sql, vzor)} AND ${vRozsahu(sql, user, sql`d.shop_id`)}
        ORDER BY d.created_at DESC, d.id DESC LIMIT ${limit}`,
     polozka: (r) => ({
       titulek: spoj(r.cislo, r.nazev || r.firma),
@@ -86,20 +87,22 @@ export const SKUPINY = [
   {
     klic: 'firmy', nazev: 'Firmy', pravo: 'crm.firmy',
     odkazSeznam: (q) => `/crm/firmy?q=${encodeURIComponent(q)}`,
-    dotaz: (sql, vzor, limit) => sql`
-      SELECT id, name, company_type, ico, city
-        FROM crm_companies
-       WHERE name ILIKE ${vzor} OR city ILIKE ${vzor} OR country ILIKE ${vzor} OR ico ILIKE ${vzor}
-       ORDER BY name LIMIT ${limit}`,
+    dotaz: (sql, vzor, limit, user) => sql`
+      SELECT co.id, co.name, co.company_type, co.ico, co.city
+        FROM crm_companies co
+       WHERE (co.name ILIKE ${vzor} OR co.city ILIKE ${vzor} OR co.country ILIKE ${vzor} OR co.ico ILIKE ${vzor})
+         AND ${firmaVRozsahu(sql, user)}
+       ORDER BY co.name LIMIT ${limit}`,
     polozka: (r) => ({ titulek: r.name, popis: spoj(r.ico && `IČO ${r.ico}`, r.city), url: `/crm/firmy/${r.id}`, stitek: r.company_type || '' }),
   },
   {
     klic: 'kontakty', nazev: 'Kontakty', pravo: 'crm.kontakty',
     odkazSeznam: (q) => `/crm/kontakty?q=${encodeURIComponent(q)}`,
-    dotaz: (sql, vzor, limit) => sql`
+    dotaz: (sql, vzor, limit, user) => sql`
       SELECT c.id, c.first_name, c.last_name, c.email, c.phone, co.name AS firma
         FROM crm_contacts c LEFT JOIN crm_companies co ON co.id = c.company_id
-       WHERE c.first_name ILIKE ${vzor} OR c.last_name ILIKE ${vzor} OR c.email ILIKE ${vzor} OR c.phone ILIKE ${vzor}
+       WHERE (c.first_name ILIKE ${vzor} OR c.last_name ILIKE ${vzor} OR c.email ILIKE ${vzor} OR c.phone ILIKE ${vzor})
+         AND ${kontaktVRozsahu(sql, user)}
        ORDER BY c.last_name, c.first_name LIMIT ${limit}`,
     polozka: (r) => ({ titulek: jmeno(r) || r.email || '–', popis: spoj(r.email, r.firma), url: `/crm/kontakty/${r.id}`, stitek: '' }),
   },
@@ -166,12 +169,13 @@ export const SKUPINY = [
       if (slug) p.push(`eshop=${encodeURIComponent(slug)}`);
       return `/ucetnictvi/objednavky?${p.join('&')}`;
     },
-    dotaz: (sql, vzor, limit) => sql`
+    dotaz: (sql, vzor, limit, user) => sql`
       SELECT o.id, o.order_number, o.status, o.first_name, o.last_name, o.company, o.email,
              o.total_price, o.created_at, s.name AS eshop, s.slug AS eshop_slug
         FROM shop_orders o JOIN shops s ON s.id = o.shop_id
-       WHERE o.order_number ILIKE ${vzor} OR o.first_name ILIKE ${vzor} OR o.last_name ILIKE ${vzor}
-          OR o.email ILIKE ${vzor} OR o.phone ILIKE ${vzor} OR o.invoice_number ILIKE ${vzor} OR o.company ILIKE ${vzor}
+       WHERE (o.order_number ILIKE ${vzor} OR o.first_name ILIKE ${vzor} OR o.last_name ILIKE ${vzor}
+          OR o.email ILIKE ${vzor} OR o.phone ILIKE ${vzor} OR o.invoice_number ILIKE ${vzor} OR o.company ILIKE ${vzor})
+         AND ${vRozsahu(sql, user, sql`o.shop_id`)}
        ORDER BY o.created_at DESC LIMIT ${limit}`,
     polozka: (r) => ({
       titulek: spoj(`#${r.order_number}`, r.company || jmeno(r) || r.email),
@@ -208,10 +212,11 @@ export const SKUPINY = [
     // Zálohové faktury, jinak Vydané: odznak záložky Zálohové tam řekne, kolik shod je u nich.
     odkazSeznam: (q, radky = []) => `${radky.length && radky.every(r => r.type === 'proforma')
       ? '/ucetnictvi/zalohove-faktury' : '/ucetnictvi/vydane-faktury'}?q=${encodeURIComponent(q)}`,
-    dotaz: (sql, vzor, limit) => sql`
+    dotaz: (sql, vzor, limit, user) => sql`
       SELECT id, number, type, status, client_name, issue_date, total_amount
         FROM accounting_invoices
        WHERE type IN ('issued', 'proforma') AND (number ILIKE ${vzor} OR client_name ILIKE ${vzor} OR client_ico ILIKE ${vzor} OR notes ILIKE ${vzor})
+         AND ${vRozsahu(sql, user, sql`shop_id`)}
        ORDER BY issue_date DESC, number DESC LIMIT ${limit}`,
     polozka: (r) => ({
       titulek: r.number, popis: spoj(r.client_name, datum(r.issue_date), castka(r.total_amount)),
@@ -221,10 +226,11 @@ export const SKUPINY = [
   {
     klic: 'prijate-faktury', nazev: 'Přijaté faktury', pravo: 'ucetnictvi.prijate-faktury',
     odkazSeznam: (q) => `/ucetnictvi/prijate-faktury?q=${encodeURIComponent(q)}`,
-    dotaz: (sql, vzor, limit) => sql`
+    dotaz: (sql, vzor, limit, user) => sql`
       SELECT id, internal_number, number, status, supplier, issue_date, total_amount
         FROM accounting_invoices
        WHERE type = 'received' AND (internal_number ILIKE ${vzor} OR number ILIKE ${vzor} OR supplier_number ILIKE ${vzor} OR supplier ILIKE ${vzor} OR supplier_ico ILIKE ${vzor} OR notes ILIKE ${vzor})
+         AND ${vRozsahu(sql, user, sql`shop_id`)}
        ORDER BY issue_date DESC LIMIT ${limit}`,
     polozka: (r) => ({
       titulek: r.internal_number || r.number, popis: spoj(r.supplier, datum(r.issue_date), castka(r.total_amount)),

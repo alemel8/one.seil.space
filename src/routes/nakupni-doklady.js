@@ -20,6 +20,7 @@ import { parametr, strankovani } from '../strankovani.js';
 import { zalozka } from '../zalozky.js';
 import { radek, typSouboru } from '../poptavky.js';
 import { addAttachment, removeAttachment, deleteAttachment } from '../attachments.js';
+import { firmaVRozsahu, jeOmezeny, vidiEshop, vRozsahu } from '../rozsah-eshopu.js';
 import {
   DRUHY_NAKUPU, MENY, LIMITY_NAKUPU, PREKAZKY_NABIDKY_Z_POPTAVKY, PROC_NELZE_SMAZAT_NAKUP,
   konfiguraceNakupu, smiNakup, popisStavuNakupu, jePoPlatnostiNakupu, penize, mnozstvi,
@@ -88,8 +89,10 @@ export default async function nakupniDokladyRoutes(fastify) {
   const adresa = (druh, id, dotaz = '') =>
     `${konfiguraceNakupu(druh).cesta}/${encodeURIComponent(id)}${dotaz ? '?' + dotaz : ''}`;
 
-  const systemy = () => sql`SELECT id, name, active FROM shops ORDER BY id`;
-  const firmyKVyberu = () => sql`SELECT id, name, ico FROM crm_companies ORDER BY name, id`;
+  // Omezený na e-shopy (src/rozsah-eshopu.js) vybírá jen ze svých e-shopů
+  // a firem, které k nim patří; doklad bez e-shopu nezaloží.
+  const systemy = (user) => sql`SELECT id, name, active FROM shops WHERE ${vRozsahu(sql, user, sql`id`)} ORDER BY id`;
+  const firmyKVyberu = (user) => sql`SELECT co.id, co.name, co.ico FROM crm_companies co WHERE ${firmaVRozsahu(sql, user)} ORDER BY co.name, co.id`;
 
   async function nactiFormular(request) {
     if (!request.isMultipart()) return { fields: request.body || {}, soubory: [] };
@@ -107,14 +110,16 @@ export default async function nakupniDokladyRoutes(fastify) {
   }
 
   /** Firma a systém z formuláře existují? Vrací null, nebo kód chyby. */
-  async function overVyber(firmaId, systemId) {
+  async function overVyber(firmaId, systemId, user) {
     if (firmaId) {
-      const [f] = await sql`SELECT 1 FROM crm_companies WHERE id = ${firmaId}`;
+      const [f] = await sql`SELECT 1 FROM crm_companies co WHERE co.id = ${firmaId} AND ${firmaVRozsahu(sql, user)}`;
       if (!f) return 'firma';
     }
     if (systemId) {
       const [s] = await sql`SELECT 1 FROM shops WHERE id = ${systemId}`;
-      if (!s) return 'system';
+      if (!s || !vidiEshop(user, systemId)) return 'system';
+    } else if (jeOmezeny(user)) {
+      return 'system';
     }
     return null;
   }
@@ -123,10 +128,10 @@ export default async function nakupniDokladyRoutes(fastify) {
   async function seznam(druh, request, reply) {
     const cfg = konfiguraceNakupu(druh);
     const vychozi = cfg.zalozky[0][0];
-    const vsechnySystemy = await systemy();
+    const vsechnySystemy = await systemy(request.user);
     const systemText = parametr(request.query.system);
     const system = systemText === 'seil' || vsechnySystemy.some(s => String(s.id) === systemText) ? systemText : '';
-    const filtry = { q: parametr(request.query.q).slice(0, 200), system };
+    const filtry = { q: parametr(request.query.q).slice(0, 200), system, uzivatel: request.user };
     const tab = zalozka(cfg.zalozky, parametr(request.query.tab));
     const pocty = await poctyZalozekNakupu(sql, druh, filtry);
     const strany = strankovani({
@@ -134,7 +139,7 @@ export default async function nakupniDokladyRoutes(fastify) {
     });
     const [doklady, firmy] = await Promise.all([
       nakupPrehled(sql, druh, filtry, { zalozka: tab, limit: strany.naStranku, offset: strany.offset }),
-      firmyKVyberu(),
+      firmyKVyberu(request.user),
     ]);
     const kodChyby = parametr(request.query.error);
     return reply.view('pages/accounting/nakup.ejs', {
@@ -168,7 +173,7 @@ export default async function nakupniDokladyRoutes(fastify) {
     if (terminText && !termin) return chyba('datum');
     const mena = parametr(b.mena).toUpperCase() || 'CZK';
     if (!MENY.includes(mena)) return chyba('mena');
-    const kodVyberu = await overVyber(firmaId, shopId);
+    const kodVyberu = await overVyber(firmaId, shopId, request.user);
     if (kodVyberu) return chyba(kodVyberu);
 
     const { id, cislo } = await zalozNakup(sql, druh, { nazev, firmaId: firmaId || null, shopId, termin, mena }, { uzivatelId: request.user.id });
@@ -186,8 +191,8 @@ export default async function nakupniDokladyRoutes(fastify) {
     if (!data) return reply.code(404).send(`${cfg.nazev} nenalezena`);
     const d = data.doklad;
     const [vsechnySystemy, firmy, kontakty] = await Promise.all([
-      systemy(),
-      firmyKVyberu(),
+      systemy(request.user),
+      firmyKVyberu(request.user),
       d.crm_company_id
         ? sql`SELECT id, first_name, last_name, email FROM crm_contacts WHERE company_id = ${d.crm_company_id} ORDER BY last_name, first_name, id`
         : [],
@@ -257,13 +262,15 @@ export default async function nakupniDokladyRoutes(fastify) {
       else if (stav !== d.stav && !cfg.rucne.includes(stav)) return { chyba: 'stav' };
 
       if (h.firma && h.firma !== d.crm_company_id) {
-        const [f] = await tx`SELECT 1 FROM crm_companies WHERE id = ${h.firma}`;
+        const [f] = await tx`SELECT 1 FROM crm_companies co WHERE co.id = ${h.firma} AND ${firmaVRozsahu(tx, request.user)}`;
         if (!f) return { chyba: 'firma' };
       }
       if (h.system !== null && h.system !== d.shop_id) {
         const [s] = await tx`SELECT 1 FROM shops WHERE id = ${h.system}`;
-        if (!s) return { chyba: 'system' };
+        if (!s || !vidiEshop(request.user, h.system)) return { chyba: 'system' };
       }
+      // Omezený doklad nepřesune mimo svůj rozsah ani do SEIL bez e-shopu.
+      if (!vidiEshop(request.user, h.system)) return { chyba: 'system' };
       // Kontakt beze změny zůstane i z jiné firmy (starší vazba), pokud se
       // nezměnila firma. Nový kontakt musí patřit vybrané firmě. Bez firmy
       // není ani kontakt.

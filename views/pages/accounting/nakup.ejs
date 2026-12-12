@@ -57,7 +57,7 @@
          aria-label="Hledat číslo dokladu, předmět, číslo dodavatele, název nebo IČO dodavatele">
   <select name="system" class="form-select" aria-label="Systém">
     <option value="">Všechny systémy</option>
-    <option value="seil" <%= filtry.system === 'seil' ? 'selected' : '' %>>SEIL (bez systému)</option>
+    <% if (!(user && user.jen_vybrane_eshopy)) { %><option value="seil" <%= filtry.system === 'seil' ? 'selected' : '' %>>SEIL (bez systému)</option><% } %>
     <% systemy.forEach(function (s) { %>
     <option value="<%= s.id %>" <%= filtry.system === String(s.id) ? 'selected' : '' %>><%= s.name %><%= s.active ? '' : ' (neaktivní)' %></option>
     <% }) %>
@@ -151,7 +151,8 @@
           <div class="form-group">
             <label class="form-label" for="nnSystem">Pro systém</label>
             <select name="system" id="nnSystem" class="form-select">
-              <option value="">SEIL (bez systému)</option>
+              <%# Omezený na e-shopy doklad bez e-shopu nezaloží (src/rozsah-eshopu.js). %>
+              <% if (!(user && user.jen_vybrane_eshopy)) { %><option value="">SEIL (bez systému)</option><% } %>
               <% systemy.forEach(function (s) { %>
               <option value="<%= s.id %>" <%= filtry.system === String(s.id) ? 'selected' : '' %>><%= s.name %><%= s.active ? '' : ' (neaktivní)' %></option>
               <% }) %>

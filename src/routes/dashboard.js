@@ -1,6 +1,7 @@
 import { getHistoryDb } from '../db.js';
 import { stavVps } from '../aplikace.js';
 import { FINANCNI_KLICE } from '../access.js';
+import { rozsahEshopu } from '../rozsah-eshopu.js';
 import {
   OKNA_MONITORINGU, PRESETY_PREHLEDU, aplikaceVOkne, dataFinanci, historieServeru,
   oknoMonitoringu, stavServeru,
@@ -60,7 +61,8 @@ export default async function dashboardRoutes(fastify) {
     const user = request.user;
     const okno = oknoMonitoringu(request.query.okno);
     const [finance, monitoring] = await Promise.all([
-      smiFinance(user) ? dataFinanci(sql, request.query) : null,
+      // Omezený na e-shopy vidí Finance jen svých e-shopů (src/rozsah-eshopu.js).
+      smiFinance(user) ? dataFinanci(sql, request.query, undefined, { rozsah: rozsahEshopu(user) }) : null,
       smiMonitoring(user) ? dataMonitoringu(sql, 24) : null,
     ]);
     const monitoringOkno = monitoring && okno !== 24 ? await dataMonitoringu(sql, okno) : null;
@@ -78,7 +80,7 @@ export default async function dashboardRoutes(fastify) {
 
   fastify.get('/api/prehled/finance', async (request, reply) => {
     if (!smiPrehled(request.user) || !smiFinance(request.user)) return reply.code(403).send({ error: 'Přístup odepřen' });
-    return dataFinanci(sql, request.query);
+    return dataFinanci(sql, request.query, undefined, { rozsah: rozsahEshopu(request.user) });
   });
 
   fastify.get('/api/prehled/monitoring', async (request, reply) => {

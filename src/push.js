@@ -35,7 +35,7 @@ export function getVapidPublicKey() {
  *
  * `duvod` je prázdný, když aspoň jedna notifikace odešla.
  */
-export async function sendPushToAll(payload, type = 'new_order') {
+export async function sendPushToAll(payload, type = 'new_order', { shopId = null } = {}) {
   ensureConfigured();
   if (!configured) return { odeslano: 0, selhalo: 0, duvod: 'nejsou nastavené VAPID klíče' };
 
@@ -43,15 +43,20 @@ export async function sendPushToAll(payload, type = 'new_order') {
 
   // Načti subscriptions uživatelů, kteří mají daný typ notifikace povolený.
   // Uživatelé bez záznamu v prefs mají výchozí hodnotu TRUE.
+  // Člověk omezený na vybrané e-shopy (migrace 078) dostane jen notifikaci
+  // e-shopu svého rozsahu (`shopId`); bez e-shopu (VPS, lhůty faktur) žádnou.
   const subs = await sql`
     SELECT ps.endpoint, ps.p256dh, ps.auth
     FROM push_subscriptions ps
+    JOIN users u ON u.id = ps.user_id
     LEFT JOIN user_notification_prefs p ON p.user_id = ps.user_id
     WHERE
       CASE ${type}
         WHEN 'new_order' THEN COALESCE(p.notify_new_order, TRUE)
         ELSE TRUE
       END
+      AND (NOT u.jen_vybrane_eshopy
+           OR EXISTS (SELECT 1 FROM user_eshopy e WHERE e.user_id = u.id AND e.shop_id = ${shopId}::int))
   `;
 
   if (!subs.length) {
@@ -92,10 +97,13 @@ export async function sendPushOpravnenym({ pravo, pref, krome = null, vyber = nu
 export async function prijemciPushe(sql, { pravo, pref, krome = null, vyber = null }) {
   const sloupec = PREFERENCE[pref];
   if (!sloupec) throw new Error(`Neznámá preference notifikace: ${pref}`);
+  // Rozsah e-shopů se veze s uživatelem jako v src/server.js: isAllowed
+  // i `vyber` (poptávka jen lidem jejího e-shopu) ho potřebují.
   const lide = await sql`
-    SELECT u.id, u.is_admin,
+    SELECT u.id, u.is_admin, u.jen_vybrane_eshopy,
            COALESCE((SELECT jsonb_object_agg(a.access_key, a.allowed)
-                       FROM user_access a WHERE a.user_id = u.id), '{}'::jsonb) AS access
+                       FROM user_access a WHERE a.user_id = u.id), '{}'::jsonb) AS access,
+           COALESCE((SELECT array_agg(e.shop_id) FROM user_eshopy e WHERE e.user_id = u.id), '{}'::int[]) AS eshopy
       FROM users u
       LEFT JOIN user_notification_prefs p ON p.user_id = u.id
      WHERE u.is_active

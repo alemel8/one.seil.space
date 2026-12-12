@@ -184,7 +184,8 @@
           <div class="form-group">
             <label class="form-label" for="npEshop">E-shop</label>
             <select name="eshop" id="npEshop" class="form-select">
-              <option value="">SEIL (bez e-shopu)</option>
+              <%# Omezený na e-shopy poptávku bez e-shopu nezapíše (src/rozsah-eshopu.js). %>
+              <% if (typeof bezEshopuLze === 'undefined' || bezEshopuLze) { %><option value="">SEIL (bez e-shopu)</option><% } %>
               <%# Jen systémy, kam ji uživatel smí zapsat (kdo nevidí všechny, má svoje). %>
               <% kVyberu.forEach(function (e) { %>
               <option value="<%= e.id %>" <%= shop && shop.id === e.id ? 'selected' : '' %>><%= e.name %><%= e.active ? '' : ' (neaktivní)' %></option>

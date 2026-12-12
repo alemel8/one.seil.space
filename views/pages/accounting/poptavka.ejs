@@ -254,7 +254,7 @@
         <div class="pop-dvojice">
           <% if (eshopLzeMenit) { %>
             <%- include('../../includes/pole', { pole: { label: 'E-shop', name: 'eshop', typ: 'select', form: F,
-              moznosti: eshopyMoznosti, prazdna: 'SEIL (bez e-shopu)', value: p.shop_id === null ? '' : String(p.shop_id),
+              moznosti: eshopyMoznosti, prazdna: (typeof bezEshopuLze === 'undefined' || bezEshopuLze) ? 'SEIL (bez e-shopu)' : null, value: p.shop_id === null ? '' : String(p.shop_id),
               zobraz: e.name, hint: 'Objednávka ze schválené nabídky vznikne jen v e-shopu. Nabídky poptávky berou e-shop z ní.' } }) %>
           <% } else { %>
             <%- include('../../includes/pole', { pole: { label: 'E-shop', name: 'eshop_zobrazeni', stale: true, value: e.name } }) %>

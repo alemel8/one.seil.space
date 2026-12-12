@@ -28,6 +28,7 @@ import { isConfigured as maGoogleServiceAccount } from '../google-auth.js';
 import { parametr, strankovani } from '../strankovani.js';
 import { bezpecnyNavrat } from '../navrat.js';
 import { sVzhledem } from '../eshop-vzhled.js';
+import { rozsahEshopu, vidiEshop } from '../rozsah-eshopu.js';
 import {
   KANALY_FEEDU, KANAL_POPIS, KontrolaBeziError, behyKontrol, nactiFeedy, pocetPolozek, poctyNalezu, polozkyFeedu, spustKontroluRucne,
 } from '../marketing/feedy.js';
@@ -68,8 +69,12 @@ const MAX_RUCNI_CASTKA = 10_000_000;
 export default async function marketingRoutes(fastify) {
   const sql = getDb();
 
-  /** Aktivní e-shopy a ten z `?eshop=`; bez parametru (nebo s neznámým) Toneráček. */
-  async function eshopZDotazu(query) {
+  /**
+   * Aktivní e-shopy a ten z `?eshop=`; bez parametru (nebo s neznámým) Toneráček.
+   * Kdo vidí jen vybrané e-shopy, má v nabídce jen ty a výchozí je první z nich
+   * (e-shop mimo rozsah v adrese odmítne už strážce v src/rozsah-eshopu.js).
+   */
+  async function eshopZDotazu(query, user) {
     const eshopy = (await sql`
       SELECT id, slug, name, url, active, logo_mark_url, color_primary,
              marketing_margin_pct::float8 AS marketing_margin_pct,
@@ -77,7 +82,7 @@ export default async function marketingRoutes(fastify) {
              marketing_target_pno_pct::float8 AS marketing_target_pno_pct,
              marketing_monthly_budget::float8 AS marketing_monthly_budget
       FROM shops WHERE active = TRUE
-      ORDER BY (slug = ${VYCHOZI_ESHOP}) DESC, name`).map(sVzhledem);
+      ORDER BY (slug = ${VYCHOZI_ESHOP}) DESC, name`).map(sVzhledem).filter(e => vidiEshop(user, e.id));
     const slug = parametr(query?.eshop).toLowerCase();
     const zvoleny = eshopy.find(e => e.slug === slug);
     const shop = zvoleny ?? eshopy.find(e => e.slug === VYCHOZI_ESHOP) ?? eshopy[0] ?? null;
@@ -118,7 +123,7 @@ export default async function marketingRoutes(fastify) {
     const q = request.query;
     const stara = STARE_ZALOZKY.get(parametr(q.tab));
     const strana = STRANY_PREHLEDU.includes(q.strana) ? q.strana : stara ?? STRANY_PREHLEDU[0];
-    const marketing = await dataMarketingu(sql, q);
+    const marketing = await dataMarketingu(sql, q, undefined, { rozsah: rozsahEshopu(request.user) });
     return reply.view('pages/marketing/prehled.ejs', {
       pageTitle: 'Marketing', currentPath: '/marketing',
       user: request.user, strana, presety: PRESETY_PREHLEDU,
@@ -131,7 +136,7 @@ export default async function marketingRoutes(fastify) {
   // Strážce matice zná jen /marketing, ne tuhle adresu – hlídá si ji sama.
   fastify.get('/api/marketing/prehled', async (request, reply) => {
     if (!smiPrehled(request.user)) return reply.code(403).send({ error: 'Přístup odepřen' });
-    return dataMarketingu(sql, request.query);
+    return dataMarketingu(sql, request.query, undefined, { rozsah: rozsahEshopu(request.user) });
   });
 
   // ── Ruční náklady ───────────────────────────────────────────
@@ -141,7 +146,7 @@ export default async function marketingRoutes(fastify) {
   // (kpi.rozpoctiManualniNaklad); překryv s daty z API přehled hlásí.
 
   fastify.get('/marketing/naklady', async (request, reply) => {
-    const { eshopy, shop } = await eshopZDotazu(request.query);
+    const { eshopy, shop } = await eshopZDotazu(request.query, request.user);
     let naklady = [];
     let strany = null;
     if (shop) {
@@ -166,7 +171,7 @@ export default async function marketingRoutes(fastify) {
 
   fastify.post('/marketing/naklady/vytvorit', async (request, reply) => {
     const b = request.body || {};
-    const { shop } = await eshopZDotazu({ eshop: b.eshop });
+    const { shop } = await eshopZDotazu({ eshop: b.eshop }, request.user);
     if (!shop) return reply.code(400).send('Neznámý e-shop');
     const zpet = (chyba) => reply.redirect(`/marketing/naklady${dotaz(shop, chyba ? { error: chyba } : { saved: 1 })}`);
 
@@ -186,7 +191,7 @@ export default async function marketingRoutes(fastify) {
   });
 
   fastify.post('/marketing/naklady/:id/smazat', async (request, reply) => {
-    const { shop } = await eshopZDotazu({ eshop: request.body?.eshop ?? request.query.eshop });
+    const { shop } = await eshopZDotazu({ eshop: request.body?.eshop ?? request.query.eshop }, request.user);
     if (!shop) return reply.code(400).send('Neznámý e-shop');
     // Číslo nad rozsah sloupce by Postgres odmítl a stránka by spadla na 500; devět číslic ruční náklady nepřekročí.
     const id = /^\d{1,9}$/.test(request.params.id) ? Number(request.params.id) : 0;
@@ -203,7 +208,7 @@ export default async function marketingRoutes(fastify) {
   // stránka jako Synchronizace, ne stránka přehledu.
 
   fastify.get('/marketing/feedy', async (request, reply) => {
-    const { eshopy, shop } = await eshopZDotazu(request.query);
+    const { eshopy, shop } = await eshopZDotazu(request.query, request.user);
     const q = request.query;
     const filtr = {
       kanal: KANALY_FEEDU.includes(parametr(q.kanal)) ? parametr(q.kanal) : '',
@@ -245,7 +250,7 @@ export default async function marketingRoutes(fastify) {
   /** Kontrola na tlačítko (jen správce – čte i Merchant Center). Běží synchronně, feedy mají jednotky MB. */
   fastify.post('/marketing/feedy/spustit', async (request, reply) => {
     if (!request.user?.is_admin) return reply.code(403).send('Přístup odepřen – pouze administrátor');
-    const { shop } = await eshopZDotazu({ eshop: request.body?.eshop });
+    const { shop } = await eshopZDotazu({ eshop: request.body?.eshop }, request.user);
     if (!shop) return reply.code(400).send('Neznámý e-shop');
     const zpet = (dalsi) => reply.redirect(`/marketing/feedy${dotaz(shop, dalsi)}`);
     const [aktivni] = await sql`SELECT 1 FROM marketing_feedy WHERE shop_id = ${shop.id} AND active = TRUE LIMIT 1`;
@@ -288,7 +293,7 @@ export default async function marketingRoutes(fastify) {
   const parametryObdobi = (o) => (o.obdobi === 'vlastni' ? { obdobi: 'vlastni', od: o.od, do: o.do } : { obdobi: o.obdobi });
 
   fastify.get('/marketing/produkty', async (request, reply) => {
-    const { eshopy, shop } = await eshopZDotazu(request.query);
+    const { eshopy, shop } = await eshopZDotazu(request.query, request.user);
     const q = request.query;
     const volby = volbyProduktu(q);
     let data = null;
@@ -314,7 +319,7 @@ export default async function marketingRoutes(fastify) {
 
   // Pod /marketing/produkty, ať ji strážce matice hlídá stejným právem.
   fastify.get('/marketing/produkty/export.csv', async (request, reply) => {
-    const { shop } = await eshopZDotazu(request.query);
+    const { shop } = await eshopZDotazu(request.query, request.user);
     if (!shop) return reply.code(404).send('E-shop nenalezen');
     const volby = volbyProduktu(request.query);
     const data = await dataProduktu(sql, { shop, od: volby.obdobi.od, do: volby.obdobi.do });
@@ -347,7 +352,7 @@ export default async function marketingRoutes(fastify) {
   // volby období. Jen čte; rozpočet mění člověk v platformě.
 
   fastify.get('/marketing/rozpocet', async (request, reply) => {
-    const { eshopy, shop } = await eshopZDotazu(request.query);
+    const { eshopy, shop } = await eshopZDotazu(request.query, request.user);
     const data = shop ? await dataRozpoctu(sql, { shop, dnes: prazskyCas().datum }) : null;
     return reply.view('pages/marketing/rozpocet.ejs', {
       pageTitle: 'Návrh rozpočtu', ...spolecne(request, '/marketing/rozpocet', eshopy, shop),
@@ -360,7 +365,7 @@ export default async function marketingRoutes(fastify) {
   // ── Synchronizace ───────────────────────────────────────────
 
   fastify.get('/marketing/sync', async (request, reply) => {
-    const { eshopy, shop } = await eshopZDotazu(request.query);
+    const { eshopy, shop } = await eshopZDotazu(request.query, request.user);
     let zdroje = [];
     let behy = [];
     let strany = null;
@@ -387,7 +392,7 @@ export default async function marketingRoutes(fastify) {
   fastify.post('/marketing/sync/spustit', async (request, reply) => {
     if (!request.user?.is_admin) return reply.code(403).send('Přístup odepřen – pouze administrátor');
     const b = request.body || {};
-    const { shop } = await eshopZDotazu({ eshop: b.eshop });
+    const { shop } = await eshopZDotazu({ eshop: b.eshop }, request.user);
     if (!shop) return reply.code(400).send('Neznámý e-shop');
     const zpet = (chyba, dalsi = {}) => reply.redirect(`/marketing/sync${dotaz(shop, chyba ? { error: chyba, ...dalsi } : { saved: 1, ...dalsi })}`);
 

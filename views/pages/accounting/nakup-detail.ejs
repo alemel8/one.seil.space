@@ -119,7 +119,7 @@
           <%- include('../../includes/pole', { pole: { label: 'Stav', name: 'stav', typ: 'select', form: F, moznosti: stavyKVyberu, value: d.stav,
             hint: jePoptavka ? 'Zodpovězená se nastaví sama, když k poptávce vytvoříte přijatou nabídku.' : undefined } }) %>
           <% } %>
-          <%- include('../../includes/pole', { pole: { label: 'Systém', name: 'system', typ: 'select', form: F, prazdna: 'SEIL (bez systému)',
+          <%- include('../../includes/pole', { pole: { label: 'Systém', name: 'system', typ: 'select', form: F, prazdna: (user && user.jen_vybrane_eshopy) ? null : 'SEIL (bez systému)',
             moznosti: systemy.map(s => [s.id, s.name + (s.active ? '' : ' (neaktivní)')]), value: d.shop_id, zobraz: systemNazev,
             hint: 'Pro který systém nakupujete. Jen pro filtr seznamu.' } }) %>
         </div>

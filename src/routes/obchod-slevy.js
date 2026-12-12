@@ -10,6 +10,7 @@
 import { getDb } from '../db.js';
 import { parametr } from '../strankovani.js';
 import { sVzhledem } from '../eshop-vzhled.js';
+import { vidiEshop } from '../rozsah-eshopu.js';
 import { ceskeDatum, prazskeDatum, pridejDny } from '../prazsky-cas.js';
 import {
   MAX_PLATNOST_DNI, MAX_PROCENT, dnesPraha, formularKodu, kodyEshopu, stavKodu, ukonciKod, zalozKod,
@@ -50,7 +51,7 @@ export default async function obchodSlevyRoutes(fastify) {
 
   // ── Stránka ──────────────────────────────────────────────────
   fastify.get('/obchod/slevove-kody', async (request, reply) => {
-    const eshopy = await vsechnyEshopy();
+    const eshopy = (await vsechnyEshopy()).filter((e) => vidiEshop(request.user, e.id));
     const slug = parametr(request.query.eshop).toLowerCase();
     const shop = eshopy.find((e) => e.slug === slug) ?? eshopy.find((e) => e.active && e.slug !== ESHOP_S_VLASTNIM_API) ?? eshopy[0] ?? null;
     const dnes = dnesPraha();

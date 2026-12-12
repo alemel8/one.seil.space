@@ -2274,6 +2274,37 @@ Pravidla vyhodnocení:
 
 Přehled toho, co konkrétní člověk vidí, je na `/lide/tym/:id?tab=pristupy`.
 
+### Rozsah e-shopů (migrace 078)
+
+Matice říká, který modul kdo vidí; rozsah e-shopů říká, data kterých e-shopů
+v nich uvidí (rozhodnutí majitele 12. 12. 2026, první případ: člověk jen pro
+Osami). Je to jedno nastavení na člověka, v matici první řádky „Jen vybrané
+e-shopy“ a pod ním jednotlivé e-shopy (`esh__<id>__omezit`, `esh__<id>__<shop>`).
+Ukládá se v `users.jen_vybrane_eshopy` a `user_eshopy`; výběr bez vlajky se
+nepoužije, vlajka bez výběru znamená žádná data.
+
+Omezený člověk:
+
+- vidí jen záznamy svých e-shopů: objednávky, vydané i přijaté faktury
+  (přijatá má nově pole E-shop), poptávky, nabídky, nákupní doklady,
+  pletařky, upomínky, katalog, slevové kódy, marketing a domovskou stránku;
+- záznamy bez e-shopu nevidí (doklady SEILu, přijaté bez e-shopu);
+- kontakt a firmu vidí, jen když mají objednávku, fakturu, poptávku nebo
+  nákupní doklad jeho e-shopu (kontakt i účet v e-shopu); ručně je nezakládá;
+- sekce bez dat e-shopů nemá ani se zaškrtnutím (`bezEshopu` v katalogu):
+  Banka, Účtenky, Vydané objednávky, Sklad, Lidé & Kultura, Nastavení;
+  Projekty, Práce a Monitoring řídí jen matice.
+
+Hlídání je dvojí. Seznamy a součty filtruje kód modulu (`vRozsahu`,
+`kontaktVRozsahu`, `firmaVRozsahu` v `src/rozsah-eshopu.js`). Adresy hlídá
+`strazRozsahu` (preHandler za strážcem matice) podle vzoru routy: záznam mimo
+rozsah je 404, odepřená adresa 403 a `?eshop=` nebo pole `eshop` s cizím
+e-shopem 404. Každá adresa pod `/ucetnictvi`, `/crm`, `/marketing`, `/obchod`,
+`/doklady`, `/media`, `/hledat` a datovými `/api/…` musí mít pravidlo
+v `PRAVIDLA_ADRES`, jinak se server nespustí (`overPokrytiAdres`): nová stránka
+tak nemůže omezenému potichu ukázat všechno. Push o nové objednávce a upozornění
+marketingu dostane omezený jen za svůj e-shop.
+
 ### Detail člena – serverové záložky
 
 Záložky podléhají přístupové matici, strážce vidí jen cestu, ne `?tab=`: Mzdy a Hodiny chtějí `lide.mzdy`, Ekonomika a Platby `lide.ekonomika`, Objednávky (`?tab=podklady`) `ucetnictvi.vydane-objednavky`. Bez práva není záložka v pruhu a `?tab=` otevře Detail. Totéž platí pro cizí osobní přílohy na `/doklady/priloha/:id`.

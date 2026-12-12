@@ -43,6 +43,14 @@ test('rozsah: kdo vidí všechny systémy, má TRUE; ostatní svoje a co vyřizu
   assert.deepEqual(omezeny.hodnoty, [7, 7]);
   rozsahPoptavek(sql, null);
   assert.deepEqual(zachyceno.pop().hodnoty, [null, null], 'bez uživatele nic');
+  // Rozsah e-shopů (migrace 078): omezený i se Všemi systémy jen své e-shopy.
+  rozsahPoptavek(sql, { id: 7, is_admin: true, jen_vybrane_eshopy: true, eshopy: [3], access: { 'ucetnictvi.poptavky-vse': true } });
+  const sVsemi = zachyceno.pop();
+  assert.match(sVsemi.text, /^\(\? = ANY\(\?::int\[\]\)\)$/);
+  assert.deepEqual(sVsemi.hodnoty.at(-1), [3]);
+  zachyceno.length = 0;
+  rozsahPoptavek(sql, { id: 7, is_admin: true, jen_vybrane_eshopy: true, eshopy: [3], access: {} });
+  assert.match(zachyceno.at(-1).text, /^\(\? AND \?\)$/, 'svoje poptávky a k tomu jen své e-shopy');
   assert.equal(vidiVsechnyPoptavky({ id: 1, is_admin: false, access: { 'ucetnictvi.poptavky-vse': true } }), false);
 });
 

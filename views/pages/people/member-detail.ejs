@@ -186,6 +186,16 @@
           Sekce označené zámkem vyžadují roli Správce.
         <% } %>
       </div>
+      <div style="font-size:13px;color:var(--text-muted);margin:-8px 0 18px;">
+        E-shopy:
+        <% if (!member.jen_vybrane_eshopy) { %>
+          <strong style="color:var(--text-primary);">všechny</strong>, včetně dokladů bez e-shopu.
+        <% } else if (!eshopyClena.length) { %>
+          <strong style="color:var(--danger);">žádný</strong>: nevidí data žádného e-shopu ani doklady bez e-shopu.
+        <% } else { %>
+          jen <strong style="color:var(--text-primary);"><%= eshopyClena.map(e => e.name).join(', ') %></strong>, doklady bez e-shopu nevidí.
+        <% } %>
+      </div>
 
       <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:18px;">
         <% sections.forEach(section => { %>

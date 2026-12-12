@@ -12,7 +12,7 @@ import path from 'node:path';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { MEDIA_DIR, mimeForFile, rozhodniStazeniPrilohy } from '../attachments.js';
 import { getDb } from '../db.js';
-import { poptavkaViditelna, vidiVsechnyPoptavky } from '../poptavky.js';
+import { poptavkaViditelna, vidiPoptavkyBezOmezeni } from '../poptavky.js';
 
 // Co prohlížeč umí bezpečně ukázat. Zbytek se nabídne ke stažení – XML ani
 // ZIP nemá smysl otevírat inline a u HTML/SVG by to byl zbytečný risk.
@@ -102,7 +102,7 @@ export default async function documentsRoutes(fastify) {
       // Jen poptávka, kterou smí vidět (svůj systém, nebo ji vyřizuje).
       // Příloha cizí poptávky je nenalezená jako detail poptávky: id příloh
       // jdou po sobě a dají se zkoušet, 403 by prozradilo, že tu cizí je.
-      const vidi = vidiVsechnyPoptavky(request.user)
+      const vidi = vidiPoptavkyBezOmezeni(request.user)
         || await poptavkaViditelna(sql, request.user, rozhodnuti.poptavkaId);
       if (!vidi) return odepri(404, 'příloha poptávky mimo rozsah uživatele');
     } else if (rozhodnuti.stav !== 'povolit') {

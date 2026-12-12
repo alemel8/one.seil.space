@@ -27,6 +27,11 @@
 // Podpráva (`podprava` u položky) nerozhoduje o adrese, ale o rozsahu dat
 // na ní: nemá cestu, strážce rout ani menu ji neznají a platí jen spolu se
 // svou položkou. Má vlastní řádek v matici i v user_access.
+//
+// Rozsah e-shopů (migrace 078, src/rozsah-eshopu.js) je druhá osa: člověk
+// omezený na vybrané e-shopy vidí v modulech jen jejich data. Položka nebo
+// sekce s `bezEshopu` nemá data e-shopů vůbec (banka, účtenky, mzdy…), takže
+// ji omezenému isAllowed() zavře i se zaškrtnutím, stejně tvrdě jako role.
 
 import { createHash } from 'node:crypto';
 
@@ -107,7 +112,7 @@ export const ACCESS_SECTIONS = [
           { key: 'ucetnictvi.objednavky', label: 'Přijaté objednávky', path: '/ucetnictvi/objednavky', extraPaths: ['/ucetnictvi/migrace'], finance: true },
           // Dřív Fakturační podklady v Lidé & Kultura (klíč lide.podklady, migrace 054).
           // Částky jsou výdělky konkrétních lidí, proto zůstává jen pro správce.
-          { key: 'ucetnictvi.vydane-objednavky', label: 'Vydané objednávky', path: '/ucetnictvi/vydane-objednavky', adminOnly: true, finance: true },
+          { key: 'ucetnictvi.vydane-objednavky', label: 'Vydané objednávky', path: '/ucetnictvi/vydane-objednavky', adminOnly: true, bezEshopu: true, finance: true },
         ],
       },
       {
@@ -139,8 +144,9 @@ export const ACCESS_SECTIONS = [
           { key: 'ucetnictvi.upominky', label: 'Upomínky', path: '/ucetnictvi/upominky', finance: true },
         ],
       },
-      { key: 'ucetnictvi.uctenky', label: 'Účtenky', path: '/ucetnictvi/uctenky', finance: true },
-      { key: 'ucetnictvi.banka',   label: 'Banka',   path: '/ucetnictvi/banka', extraPaths: ['/api/banka'], finance: true },
+      // Účtenky a banka k e-shopu nepatří: omezený na e-shopy je nevidí (bezEshopu).
+      { key: 'ucetnictvi.uctenky', label: 'Účtenky', path: '/ucetnictvi/uctenky', bezEshopu: true, finance: true },
+      { key: 'ucetnictvi.banka',   label: 'Banka',   path: '/ucetnictvi/banka', extraPaths: ['/api/banka'], bezEshopu: true, finance: true },
     ],
   },
   {
@@ -164,7 +170,8 @@ export const ACCESS_SECTIONS = [
     items: [
       { key: 'obchod.katalog', label: 'Katalog', path: '/obchod/katalog', defaultDeny: true },
       // Nákupní ceny a zásoba: bez uloženého práva ani správce (migrace 071 ho vložila aktivním správcům).
-      { key: 'obchod.sklad', label: 'Sklad', path: '/obchod/sklad', defaultDeny: true },
+      // Sklad je společný všem e-shopům (karta může patřit víc e-shopům), omezený ho nevidí.
+      { key: 'obchod.sklad', label: 'Sklad', path: '/obchod/sklad', defaultDeny: true, bezEshopu: true },
       // Slevové kódy e-shopů (migrace 074, src/slevove-kody.js): bez uloženého
       // práva ji nevidí nikdo, migrace ho zkopírovala z Nastavení obchodu.
       { key: 'obchod.slevy', label: 'Slevové kódy', path: '/obchod/slevove-kody', defaultDeny: true },
@@ -207,6 +214,8 @@ export const ACCESS_SECTIONS = [
     key: 'nastaveni',
     label: 'Nastavení',
     adminOnly: true,
+    // Nastavení firmy a všech e-shopů včetně klíčů API: omezený ho nevidí.
+    bezEshopu: true,
     items: [
       { key: 'nastaveni.firma',         label: 'Nastavení firmy',   path: '/nastaveni/firma' },
       { key: 'nastaveni.ucetni-osnova', label: 'Účetní osnova',     path: '/nastaveni/ucetni-osnova' },
@@ -217,6 +226,9 @@ export const ACCESS_SECTIONS = [
     key: 'lide',
     label: 'Lidé & Kultura',
     adminOnly: true,
+    // Mzdy a ekonomika lidí nepatří e-shopu. Přístupy zůstanou správci
+    // i s omezením (locked), jinak by se mohl zamknout.
+    bezEshopu: true,
     items: [
       { key: 'lide.tym',       label: 'Tým',                 path: '/lide/tym' },
       { key: 'lide.ekonomika', label: 'Ekonomika lidí',      path: '/lide/ekonomika', defaultDeny: true },
@@ -387,7 +399,9 @@ export const ACCESS_KEYS = [...ACCESS_ITEMS, ...ACCESS_SUBITEMS].map(i => i.key)
  * nové položky by ji po nasazení všem vypnula, třeba seed „Všechny systémy“
  * z migrace 061. Formulář s jiným otiskem se neuloží (src/routes/people.js).
  */
-export const VERZE_KATALOGU = createHash('sha256').update(ACCESS_KEYS.join('\n')).digest('hex').slice(0, 12);
+// „rozsah-eshopu“ v otisku: formulář ze stránky otevřené před nasazením
+// migrace 078 nemá řádky e-shopů a uložení by lidem omezení neslo.
+export const VERZE_KATALOGU = createHash('sha256').update([...ACCESS_KEYS, 'rozsah-eshopu'].join('\n')).digest('hex').slice(0, 12);
 
 /**
  * Klíče položek, se kterými jsou vidět Finance na domovské stránce (tržby,
@@ -426,6 +440,10 @@ export function isAllowed(user, item) {
 
   // Pojistka proti zamčení: správce vždy dosáhne na editor přístupů.
   if (it.locked && user.is_admin) return true;
+
+  // Omezený na vybrané e-shopy nevidí stránky bez dat e-shopů, ani se
+  // zaškrtnutím (src/rozsah-eshopu.js). Podpráva dědí položku nad sebou.
+  if (user.jen_vybrane_eshopy && (it.bezEshopu || it.section?.bezEshopu || it.parent?.bezEshopu)) return false;
 
   const saved = user.access?.[it.key];
   if (saved !== undefined && saved !== null) return Boolean(saved);

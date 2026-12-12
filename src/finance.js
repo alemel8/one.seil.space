@@ -110,28 +110,37 @@ const krokSql = (sql, krok, sloupec) =>
  * a vzhled doplní volající). DPH mají jen faktury (vydané = výstup, přijaté
  * = vstup), ve stejném přepočtu kurzem jako dosud Finanční přehled.
  */
-export async function financePoZdrojich(sql, from, to, krok = 'month') {
+export async function financePoZdrojich(sql, from, to, krok = 'month', rozsah = null) {
   if (!KROKY_GRAFU.includes(krok)) throw new Error(`financePoZdrojich: neznámý krok ${krok}`);
+  // Rozsah e-shopů (pole id, src/rozsah-eshopu.js): jen doklady těch e-shopů.
+  // Vydaná faktura patří e-shopu objednávky, bez objednávky e-shopu své řady
+  // (f.shop_id); přijatá jen s vyplněným e-shopem. Účtenky a mzdy e-shop
+  // nemají, omezený je nevidí. Bez rozsahu (null) beze změny.
+  const omezeny = Array.isArray(rozsah);
+  const eshopPrijmu = omezeny ? sql`COALESCE(o.shop_id, f.shop_id)` : sql`o.shop_id`;
+  const zadne = Promise.resolve([]);
   const [prijmy, faktury, uctenky, mzdy, platby] = await Promise.all([
     sql`SELECT ${krokSql(sql, krok, 'f.issue_date')} AS b, COALESCE(s.slug, '') AS eshop, ${souhrn(sql)}, ${dphFaktur(sql)}
           FROM accounting_invoices f
           LEFT JOIN shop_orders o ON o.id = f.order_id
-          LEFT JOIN shops s ON s.id = o.shop_id
+          LEFT JOIN shops s ON s.id = ${eshopPrijmu}
           ${vKorunach.faktura(sql)}
          WHERE f.type = 'issued' AND f.issue_date BETWEEN ${from} AND ${to}
+           ${omezeny ? sql`AND ${eshopPrijmu} = ANY(${rozsah}::int[])` : sql``}
          GROUP BY 1, 2`,
     sql`SELECT ${krokSql(sql, krok, 'f.issue_date')} AS b, ${souhrn(sql)}, ${dphFaktur(sql)}
           FROM accounting_invoices f ${vKorunach.faktura(sql)}
          WHERE f.type = 'received' AND f.issue_date BETWEEN ${from} AND ${to}
+           ${omezeny ? sql`AND f.shop_id = ANY(${rozsah}::int[])` : sql``}
          GROUP BY 1`,
-    sql`SELECT ${krokSql(sql, krok, 'r.receipt_date')} AS b, ${souhrn(sql)}
+    omezeny ? zadne : sql`SELECT ${krokSql(sql, krok, 'r.receipt_date')} AS b, ${souhrn(sql)}
           FROM receipts r ${vKorunach.uctenka(sql)}
          WHERE r.receipt_date BETWEEN ${from} AND ${to}
          GROUP BY 1`,
-    sql`SELECT ${krokSql(sql, krok, 'period')} AS b, COALESCE(SUM(company_cost),0)::float8 AS v, COUNT(*)::int AS n
+    omezeny ? zadne : sql`SELECT ${krokSql(sql, krok, 'period')} AS b, COALESCE(SUM(company_cost),0)::float8 AS v, COUNT(*)::int AS n
           FROM hr_payroll_runs WHERE period BETWEEN ${from} AND ${to}
          GROUP BY 1`,
-    sql`SELECT ${krokSql(sql, krok, 'p.paid_on')} AS b, ${souhrn(sql)}
+    omezeny ? zadne : sql`SELECT ${krokSql(sql, krok, 'p.paid_on')} AS b, ${souhrn(sql)}
           FROM hr_payroll_items p ${vKorunach.platba(sql)}
          WHERE p.kind <> 'zaloha' AND p.paid_on BETWEEN ${from} AND ${to}
          GROUP BY 1`,
@@ -156,8 +165,11 @@ export async function financePoZdrojich(sql, from, to, krok = 'month') {
     }
   };
 
-  for (const [id, druh] of [['fakturace', 'prijem'], ['faktury', 'naklad'], ['uctenky', 'naklad'], ['mzdy', 'naklad']]) zdroj(id, druh);
-  for (const r of prijmy) pricti(r.eshop ? zdroj(`eshop:${r.eshop}`, 'prijem', r.eshop) : zdroje.get('fakturace'), r);
+  // Omezený má z pevných zdrojů jen přijaté faktury svých e-shopů.
+  const pevne = omezeny ? [['faktury', 'naklad']]
+    : [['fakturace', 'prijem'], ['faktury', 'naklad'], ['uctenky', 'naklad'], ['mzdy', 'naklad']];
+  for (const [id, druh] of pevne) zdroj(id, druh);
+  for (const r of prijmy) pricti(r.eshop ? zdroj(`eshop:${r.eshop}`, 'prijem', r.eshop) : zdroj('fakturace', 'prijem'), r);
   for (const r of faktury) pricti(zdroje.get('faktury'), r);
   for (const r of uctenky) pricti(zdroje.get('uctenky'), r);
   for (const r of [...mzdy, ...platby]) pricti(zdroje.get('mzdy'), r);

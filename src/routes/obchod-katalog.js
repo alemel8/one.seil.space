@@ -25,6 +25,7 @@ import { parametr } from '../strankovani.js';
 import { zalozka } from '../zalozky.js';
 import { radek, text as viceRadku } from '../poptavky.js';
 import { sVzhledem } from '../eshop-vzhled.js';
+import { vidiEshop } from '../rozsah-eshopu.js';
 import {
   jeSku, jeSlug, limityTransakce, zamkniKatalog, zvysVerziKatalogu,
   navrhSku, navrhSlug, predponaSku, volnaVarianta, cenaZFormulare,
@@ -322,7 +323,7 @@ export default async function obchodKatalogRoutes(fastify) {
 
   // ── Seznam produktů ──────────────────────────────────────────
   fastify.get('/obchod/katalog', async (request, reply) => {
-    const eshopy = await katalogyEshopu();
+    const eshopy = (await katalogyEshopu()).filter((e) => vidiEshop(request.user, e.id));
     const shop = vyberEshop(eshopy, request.query);
     const kZalozeni = request.user.is_admin ? await sql`
       SELECT id, slug, name, active FROM shops
@@ -446,7 +447,7 @@ export default async function obchodKatalogRoutes(fastify) {
 
   // ── Kolekce ──────────────────────────────────────────────────
   fastify.get('/obchod/katalog/kolekce', async (request, reply) => {
-    const eshopy = await katalogyEshopu();
+    const eshopy = (await katalogyEshopu()).filter((e) => vidiEshop(request.user, e.id));
     const shop = vyberEshop(eshopy, request.query);
     const kolekce = shop ? await sql`
       SELECT k.id, k.slug, k.nazev, k.popis, k.poradi, k.zverejneno,

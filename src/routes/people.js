@@ -15,6 +15,7 @@ import { addAttachment, isArchivableMime } from '../attachments.js';
 import { rezimUprav } from '../upravy.js';
 import { parametr, strankovani } from '../strankovani.js';
 import { bezpecnyNavrat } from '../navrat.js';
+import { nactiRozsahy, ulozRozsah } from '../rozsah-eshopu.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MEDIA_DIR = path.resolve(__dirname, '../../data/media');
@@ -111,11 +112,16 @@ export default async function peopleRoutes(fastify) {
   // do systému přibyli (Aleš, Nikola, Lukáš H., Lukáš T., …).
   fastify.get('/lide/pristupy', async (request, reply) => {
     const members = await sql`SELECT * FROM users ORDER BY id`;
-    const matrix = await loadAccessMatrix(sql, members.map(m => m.id));
+    const [matrix, rozsahy, eshopy] = await Promise.all([
+      loadAccessMatrix(sql, members.map(m => m.id)),
+      nactiRozsahy(sql, members.map(m => m.id)),
+      // Neaktivní e-shopy taky: omezení na ně platí dál a jejich data v systému zůstávají.
+      sql`SELECT id, name, slug, active FROM shops ORDER BY active DESC, id`,
+    ]);
 
     return reply.view('pages/people/access.ejs', {
       pageTitle: 'Přístupy', currentPath: '/lide/pristupy', user: request.user,
-      members, matrix, sections: ACCESS_SECTIONS, isAllowed, verzeKatalogu: VERZE_KATALOGU,
+      members, matrix, rozsahy, eshopy, sections: ACCESS_SECTIONS, isAllowed, verzeKatalogu: VERZE_KATALOGU,
       saved: request.query.saved === '1', zastarale: request.query.error === 'zastarale',
     }, { layout: 'layouts/base.ejs' });
   });
@@ -162,8 +168,20 @@ export default async function peopleRoutes(fastify) {
       }));
     }
 
+    // Rozsah e-shopů (migrace 078): esh__<id>__omezit a esh__<id>__<shop>.
+    // Ukládá se se stejnými sloupci jako matice; neznámý e-shop ulozRozsah zahodí.
+    const rozsahy = new Map([...perUser.keys()].map(id => [id, { omezeny: false, eshopy: [] }]));
+    for (const field of Object.keys(b)) {
+      const match = /^esh__(\d+)__(omezit|\d+)$/.exec(field);
+      if (!match || !rozsahy.has(Number(match[1]))) continue;
+      const r = rozsahy.get(Number(match[1]));
+      if (match[2] === 'omezit') r.omezeny = true;
+      else r.eshopy.push(Number(match[2]));
+    }
+
     await sql.begin(async tx => {
       for (const [userId, keys] of perUser) await saveUserAccess(tx, userId, keys);
+      for (const [userId, rozsah] of rozsahy) await ulozRozsah(tx, userId, rozsah);
     });
 
     return reply.redirect('/lide/pristupy?saved=1');
@@ -187,6 +205,10 @@ export default async function peopleRoutes(fastify) {
 
     const matrix = await loadAccessMatrix(sql, [member.id]);
     member.access = matrix[member.id] ?? {};
+    // Rozsah e-shopů do přehledu přístupů (isAllowed čte jen vlajku z řádku users).
+    const eshopyClena = member.jen_vybrane_eshopy
+      ? await sql`SELECT s.name FROM user_eshopy e JOIN shops s ON s.id = e.shop_id WHERE e.user_id = ${member.id} ORDER BY s.name`
+      : [];
 
     // Počty do popisků záložek se musí spočítat vždy, obsah jen pro tu
     // otevřenou – načítat všech pět seznamů při každém otevření profilu
@@ -220,7 +242,7 @@ export default async function peopleRoutes(fastify) {
       pageTitle: (`${member.first_name} ${member.last_name}`.trim() || member.email),
       currentPath: '/lide/tym', user: request.user, member,
       sections: ACCESS_SECTIONS, isAllowed,
-      currentTab, pocty, ucet, strany, ...data,
+      currentTab, pocty, ucet, strany, ...data, eshopyClena,
       maData: pocty.podklady + pocty.mzdy + pocty.platby > 0,
       zalozkyPovolene,
       PLATBA_DRUHY, PODKLAD_STAVY,

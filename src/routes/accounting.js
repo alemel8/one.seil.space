@@ -4,6 +4,7 @@ import { prazskeDatum } from '../prazsky-cas.js';
 import { bezVzorce, radekCsv } from '../csv.js';
 import { parametr, strankovani } from '../strankovani.js';
 import { bezpecnyNavrat } from '../navrat.js';
+import { rozsahEshopu, vidiEshop, vRozsahu } from '../rozsah-eshopu.js';
 import { pripojPohybKZaplaceneFakture, ulozPohyby, vyberDokladKPlatbe, zaplatDokladPohybem } from '../banka.js';
 import { stahniZFio, stavFio, tokenyFio } from '../fio-banka.js';
 
@@ -351,19 +352,24 @@ export default async function accountingRoutes(fastify) {
   };
 
   fastify.get('/ucetnictvi/prehled', async (request, reply) => {
-    const strana = ['cashflow', 'splatnost'].includes(request.query.strana) ? request.query.strana : 'prehled';
+    // Omezený na e-shopy (src/rozsah-eshopu.js): jen doklady svých e-shopů,
+    // bez banky, takže ani stránka Cash flow.
+    const rozsah = rozsahEshopu(request.user);
+    const strany = rozsah ? ['splatnost'] : ['cashflow', 'splatnost'];
+    const strana = strany.includes(request.query.strana) ? request.query.strana : 'prehled';
+    const vidi = vRozsahu(sql, request.user, sql`shop_id`);
     const [finance, overdueIssued, overdueReceived, [overdueCount]] = await Promise.all([
-      dataFinancnihoPrehledu(sql, obdobiZAdresy(request.query)),
+      dataFinancnihoPrehledu(sql, obdobiZAdresy(request.query), undefined, { rozsah }),
       // Nejstarší po splatnosti; celý seznam je na stránce faktur, proto počet zvlášť z COUNT.
-      sql`SELECT id, number, client_name, total_amount, currency, due_date FROM accounting_invoices WHERE type='issued'   AND status='Po splatnosti' ORDER BY due_date, id LIMIT ${PO_SPLATNOSTI_NA_PREHLEDU}`,
-      sql`SELECT id, number, supplier,    total_amount, currency, due_date FROM accounting_invoices WHERE type='received' AND status='Po splatnosti' ORDER BY due_date, id LIMIT ${PO_SPLATNOSTI_NA_PREHLEDU}`,
+      sql`SELECT id, number, client_name, total_amount, currency, due_date FROM accounting_invoices WHERE type='issued'   AND ${vidi} AND status='Po splatnosti' ORDER BY due_date, id LIMIT ${PO_SPLATNOSTI_NA_PREHLEDU}`,
+      sql`SELECT id, number, supplier,    total_amount, currency, due_date FROM accounting_invoices WHERE type='received' AND ${vidi} AND status='Po splatnosti' ORDER BY due_date, id LIMIT ${PO_SPLATNOSTI_NA_PREHLEDU}`,
       sql`SELECT COUNT(*) FILTER (WHERE type='issued')::int AS issued, COUNT(*) FILTER (WHERE type='received')::int AS received
-            FROM accounting_invoices WHERE status='Po splatnosti'`,
+            FROM accounting_invoices WHERE status='Po splatnosti' AND ${vidi}`,
     ]);
 
     return reply.view('pages/accounting/prehled.ejs', {
       pageTitle: 'Finanční přehled', currentPath: '/ucetnictvi/prehled',
-      user: request.user, strana, presety: PRESETY_PREHLEDU,
+      user: request.user, strana, presety: PRESETY_PREHLEDU, bezBanky: Boolean(rozsah),
       data: { finance },
       overdue: { issued: overdueIssued, received: overdueReceived },
       overdueCount,
@@ -377,7 +383,7 @@ export default async function accountingRoutes(fastify) {
     if (!request.user || (typeof request.user.can === 'function' && !request.user.can('ucetnictvi.prehled'))) {
       return reply.code(403).send({ error: 'Přístup odepřen' });
     }
-    return dataFinancnihoPrehledu(sql, obdobiZAdresy(request.query));
+    return dataFinancnihoPrehledu(sql, obdobiZAdresy(request.query), undefined, { rozsah: rozsahEshopu(request.user) });
   });
 
   // ── Export objednávek CSV ─────────────────────────────────
@@ -392,14 +398,16 @@ export default async function accountingRoutes(fastify) {
     let shopId = null;
     if (slug) {
       const [shop] = await sql`SELECT id FROM shops WHERE slug = ${slug}`;
-      if (!shop) return reply.code(404).send('E-shop nenalezen');
+      // E-shop mimo rozsah člověka jako neexistující (src/rozsah-eshopu.js).
+      if (!shop || !vidiEshop(request.user, shop.id)) return reply.code(404).send('E-shop nenalezen');
       shopId = shop.id;
     }
     const orders = await sql`
       SELECT o.order_number, o.first_name, o.last_name, o.company, o.email, o.phone,
              o.total_price, o.currency, o.status, o.created_at, s.name AS shop_name
       FROM shop_orders o LEFT JOIN shops s ON o.shop_id = s.id
-      ${shopId ? sql`WHERE o.shop_id = ${shopId}` : sql``}
+      WHERE ${vRozsahu(sql, request.user, sql`o.shop_id`)}
+      ${shopId ? sql`AND o.shop_id = ${shopId}` : sql``}
       ORDER BY o.created_at DESC, o.id DESC
     `;
     const zakaznik = (o) => [o.first_name, o.last_name].map(x => (x ?? '').trim()).filter(Boolean).join(' ')

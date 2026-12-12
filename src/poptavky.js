@@ -21,6 +21,7 @@ import { prazskeDatum, jenDatum } from './prazsky-cas.js';
 import { normalizujIco } from './ares.js';
 import { sendPushOpravnenym } from './push.js';
 import { isAllowed } from './access.js';
+import { jeOmezeny, vRozsahu, vidiEshop } from './rozsah-eshopu.js';
 
 // ── Stavy ──────────────────────────────────────────────────────
 
@@ -151,15 +152,28 @@ export function vidiVsechnyPoptavky(user) {
 }
 
 /**
+ * Vidí všechny poptávky bez jakéhokoli omezení: Všechny systémy a zároveň
+ * ne jen vybrané e-shopy (src/rozsah-eshopu.js). Jen pro zkratky, které
+ * kontrolu jednotlivé poptávky přeskakují.
+ */
+export function vidiPoptavkyBezOmezeni(user) {
+  return vidiVsechnyPoptavky(user) && !jeOmezeny(user);
+}
+
+/**
  * Podmínka viditelnosti nad aliasem p. Kdo vidí všechny systémy, dostane
  * TRUE; ostatní poptávky, které vyřizují, a poptávky systémů, ke kterým
  * jsou přiřazení. Poptávka bez e-shopu a bez vyřizujícího se nerovná ničemu.
  */
 export function rozsahPoptavek(sql, user) {
-  if (vidiVsechnyPoptavky(user)) return sql`TRUE`;
+  // Rozsah e-shopů (src/rozsah-eshopu.js) platí navíc v obou větvích: omezený
+  // s Všemi systémy vidí všechny poptávky svých e-shopů, ne cizích, a nikdy
+  // poptávku bez e-shopu. Bez omezení je to TRUE.
+  if (vidiVsechnyPoptavky(user)) return vRozsahu(sql, user, sql`p.shop_id`);
   const uid = Number.isInteger(user?.id) ? user.id : null;
-  return sql`(p.vyrizuje = ${uid}::int
+  const svoje = sql`(p.vyrizuje = ${uid}::int
               OR p.shop_id IN (SELECT sp.shop_id FROM shop_poptavky sp WHERE sp.vyrizuje = ${uid}::int))`;
+  return jeOmezeny(user) ? sql`(${vRozsahu(sql, user, sql`p.shop_id`)} AND ${svoje})` : svoje;
 }
 
 /** Smí uživatel poptávku vidět? Neexistující poptávka = false. */
@@ -631,7 +645,10 @@ export function poptavkaZFormulare(telo) {
  */
 export async function vyberPrijemcuPoptavky(sql, shopId) {
   const vyrizujici = await vyrizujiciSystemu(sql, shopId);
-  return { vyrizujici, vyber: vyrizujici ? (u => u.id === vyrizujici) : vidiVsechnyPoptavky };
+  // Kdo vidí všechny systémy, ale je omezený na e-shopy, dostane jen poptávku
+  // svého e-shopu (src/rozsah-eshopu.js); člověk systému ji vidí vždy.
+  const zalozni = u => vidiVsechnyPoptavky(u) && vidiEshop(u, shopId);
+  return { vyrizujici, vyber: vyrizujici ? (u => u.id === vyrizujici) : zalozni };
 }
 
 /**

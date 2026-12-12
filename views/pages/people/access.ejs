@@ -84,12 +84,58 @@
         </thead>
 
         <tbody>
+          <%# Rozsah e-shopů (migrace 078): druhá osa vedle stránek. Omezený
+              člověk vidí ve všech modulech jen data vybraných e-shopů a nic
+              bez e-shopu (src/rozsah-eshopu.js). %>
+          <% const rozsahOf = m => (typeof rozsahy !== 'undefined' && rozsahy[m.id]) || { omezeny: false, eshopy: new Set() }; %>
+          <tr class="access-section-row">
+            <td>
+              <span class="access-section-label">E-shopy</span>
+              <span class="access-item-path access-sub-popis" style="padding-left:0;">data kterých e-shopů člověk v modulech uvidí</span>
+            </td>
+            <% members.forEach(m => { %><td></td><% }); %>
+          </tr>
+          <tr class="access-item-row">
+            <td>
+              <span class="access-item-label">Jen vybrané e-shopy</span>
+              <span class="access-item-path access-sub-popis">nezaškrtnuté = všechny e-shopy i doklady bez e-shopu; zaškrtnuté = jen e-shopy níž, nic bez e-shopu (faktury SEILu, banka, účtenky)</span>
+            </td>
+            <% members.forEach(m => { %>
+            <td style="text-align:center;">
+              <span class="access-cell" title="<%= jmeno(m) %> – omezit na vybrané e-shopy">
+                <input type="checkbox" class="access-check access-esh-omezit" data-user="<%= m.id %>"
+                       name="esh__<%= m.id %>__omezit" <%= rozsahOf(m).omezeny ? 'checked' : '' %>>
+              </span>
+            </td>
+            <% }); %>
+          </tr>
+          <% (typeof eshopy !== 'undefined' ? eshopy : []).forEach(e => { %>
+          <tr class="access-item-row access-sub-row">
+            <td>
+              <span class="access-item-label access-sub-label"><%= e.name %></span>
+              <% if (!e.active) { %><span class="badge access-item-citlive" style="background:var(--gray-100);color:var(--text-muted);">neaktivní</span><% } %>
+              <span class="access-item-path access-sub-popis"><%= e.slug %></span>
+            </td>
+            <% members.forEach(m => { %>
+            <td style="text-align:center;">
+              <span class="access-cell access-esh-cell" data-user="<%= m.id %>" title="<%= jmeno(m) %> – vidí data e-shopu <%= e.name %> (platí se zaškrtnutým Jen vybrané e-shopy)">
+                <input type="checkbox" class="access-check access-esh" data-user="<%= m.id %>"
+                       name="esh__<%= m.id %>__<%= e.id %>" <%= rozsahOf(m).eshopy.has(e.id) ? 'checked' : '' %>>
+              </span>
+            </td>
+            <% }); %>
+          </tr>
+          <% }); %>
+
           <% sections.forEach(section => { %>
           <tr class="access-section-row" data-section="<%= section.key %>">
             <td>
               <span class="access-section-label"><%= section.label %></span>
               <% if (section.adminOnly) { %>
               <span class="badge" style="background:#fef9c3;color:#854d0e;margin-left:8px;">Jen správce</span>
+              <% } %>
+              <% if (section.bezEshopu) { %>
+              <span class="badge access-bez-eshopu" title="Nemá data e-shopů: člověk omezený na vybrané e-shopy ji neuvidí ani se zaškrtnutím">bez e-shopu</span>
               <% } %>
             </td>
             <% members.forEach(m => { %>
@@ -108,6 +154,9 @@
               <% if (item.defaultDeny) { %>
                 <span class="badge access-item-citlive" title="Bez zaškrtnutí nevidí ani správce">citlivé</span>
               <% } %>
+              <% if (item.bezEshopu && !section.bezEshopu) { %>
+                <span class="badge access-bez-eshopu" title="Nemá data e-shopů: člověk omezený na vybrané e-shopy ji neuvidí ani se zaškrtnutím">bez e-shopu</span>
+              <% } %>
               <span class="access-item-path"><%= item.path %></span>
             </td>
             <% members.forEach(m => {
@@ -118,7 +167,7 @@
                              : jmeno(m) + ' – ' + section.label + ' → ' + item.label;
             %>
             <td style="text-align:center;">
-              <span class="access-cell" title="<%= popis %>">
+              <span class="access-cell<%= (item.bezEshopu || section.bezEshopu) && !item.locked ? ' access-cell-bez-eshopu' : '' %>" data-user="<%= m.id %>" title="<%= popis %>">
                 <input type="checkbox" class="access-check"
                        data-section="<%= section.key %>" data-user="<%= m.id %>"
                        name="acc__<%= m.id %>__<%= item.key %>"
@@ -234,6 +283,13 @@
 .access-check-all { opacity: 0.75; }
 
 .access-cell { position: relative; display: inline-flex; align-items: center; }
+.access-bez-eshopu {
+  background: var(--gray-100); color: var(--text-muted);
+  margin-left: 8px; font-size: 10.5px; letter-spacing: 0.2px;
+}
+/* Omezený na e-shopy stránku bez e-shopu neuvidí: políčko zůstává (hodnota se
+   uloží pro případ zrušení omezení), jen je zřetelně mimo hru. */
+.access-dim { opacity: 0.3; }
 .access-lock {
   position: absolute; right: -11px; top: -5px;
   color: var(--text-muted); line-height: 0;
@@ -278,5 +334,18 @@
       });
     });
   });
+
+  // Rozsah e-shopů: bez „Jen vybrané“ výběr e-shopů neplatí, s ním neplatí
+  // stránky bez e-shopu. Obojí jen ztlumí, hodnoty se uloží beze změny.
+  var omezit = Array.prototype.slice.call(document.querySelectorAll('.access-esh-omezit'));
+  function ztlum(o) {
+    document.querySelectorAll('.access-esh-cell[data-user="' + o.dataset.user + '"]').forEach(function (c) {
+      c.classList.toggle('access-dim', !o.checked);
+    });
+    document.querySelectorAll('.access-cell-bez-eshopu[data-user="' + o.dataset.user + '"]').forEach(function (c) {
+      c.classList.toggle('access-dim', o.checked);
+    });
+  }
+  omezit.forEach(function (o) { ztlum(o); o.addEventListener('change', function () { ztlum(o); }); });
 })();
 </script>

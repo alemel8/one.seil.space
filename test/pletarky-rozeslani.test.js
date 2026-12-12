@@ -1055,7 +1055,11 @@ describe('rozeslání nad databází', { skip: PRESKOCIT }, () => {
     }
     x = await vyberPrijemcePushe(sql, { ...q, vyrizuje: null });
     assert.equal(x.kdo, 'vsichni');
-    assert.equal(x.vyber, vidiVsechnyPoptavky);
+    // Kdo vidí všechny systémy; omezený na jiné e-shopy ne (src/rozsah-eshopu.js).
+    const sVsemi = { id: 1, is_admin: true, access: { 'ucetnictvi.poptavky-vse': true } };
+    assert.equal(x.vyber(sVsemi), vidiVsechnyPoptavky(sVsemi));
+    assert.equal(x.vyber({ id: 2, is_admin: true, access: {} }), false);
+    assert.equal(x.vyber({ ...sVsemi, jen_vybrane_eshopy: true, eshopy: [] }), false);
 
     const odeslane = [];
     const vysledek = await pushObsluze(sql, { ...q, vyrizuje: vyrizujici }, { body: 'Pletařka odpověděla.' }, {

@@ -344,6 +344,16 @@ window.addEventListener('pageshow', bulkUpdate);
                 </label>
                 <small style="color:var(--text-muted);">Vypněte u reprezentace a pohoštění – § 72 odst. 4 ZDPH.</small>
               </div>
+              <%# E-shop faktury (migrace 078): omezený na e-shopy vybírá jen ze svých, bez volby SEIL. %>
+              <% if (typeof eshopy !== 'undefined' && (eshopy.length > 1 || (eshopy.length && bezEshopuLze))) { %>
+              <div class="form-group">
+                <label class="form-label" for="rfEshop">E-shop</label>
+                <select name="shop_id" id="rfEshop" class="form-select">
+                  <% if (bezEshopuLze) { %><option value="">SEIL (bez e-shopu)</option><% } %>
+                  <% eshopy.forEach(function (e) { %><option value="<%= e.id %>"><%= e.name %></option><% }) %>
+                </select>
+              </div>
+              <% } %>
               <div class="form-group">
                 <label class="form-label">Poznámka / předmět plnění</label>
                 <textarea name="notes" id="rfNotes" class="form-control" rows="2"></textarea>

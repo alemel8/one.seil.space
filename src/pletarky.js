@@ -642,9 +642,11 @@ function podminkaZalozky(sql, zalozka, dnes) {
  * (true = „Nové (30 dní) s nákupem“ se slevou pro pletařky), hledani
  * (jméno, e-mail, telefon i bez mezer, region), shopId.
  */
-function podminkaPletarek(sql, { dovednost = '', kapacita = '', region = '', nakupy = false, hledani = '', shopId = null } = {}) {
+function podminkaPletarek(sql, { dovednost = '', kapacita = '', region = '', nakupy = false, hledani = '', shopId = null, eshopy = null } = {}) {
   const kde = [];
   if (shopId) kde.push(sql`p.shop_id = ${shopId}`);
+  // Rozsah e-shopů uživatele (src/rozsah-eshopu.js): pole id, null = všechny.
+  if (Array.isArray(eshopy)) kde.push(sql`p.shop_id = ANY(${eshopy}::int[])`);
   if (KODY_DOVEDNOSTI.has(dovednost)) kde.push(sql`${dovednost} = ANY(p.dovednosti)`);
   if (KODY_KAPACITY.has(kapacita)) kde.push(sql`p.kapacita = ${kapacita}`);
   const reg = normalizujDotaz(region);

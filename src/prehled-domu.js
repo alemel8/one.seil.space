@@ -160,7 +160,7 @@ const vObdobi = (sql, sloupec, od, doDne) => sql`
  * stornovaných a nezaplacených kartou (STAVY_MIMO_TRZBY). Navíc kolik jich
  * čeká na vyřízení (stav Přijata).
  */
-export async function objednavkyPoEshopech(sql, od, doDne, krok) {
+export async function objednavkyPoEshopech(sql, od, doDne, krok, rozsah = null) {
   const rows = await sql`
     SELECT to_char(date_trunc(${krok}, o.created_at AT TIME ZONE 'Europe/Prague'), 'YYYY-MM-DD') AS b,
            s.slug AS eshop,
@@ -170,6 +170,7 @@ export async function objednavkyPoEshopech(sql, od, doDne, krok) {
            COUNT(*) FILTER (WHERE o.status = 'Přijata')::int AS ceka
       FROM shop_orders o JOIN shops s ON s.id = o.shop_id
      WHERE ${vObdobi(sql, 'o.created_at', od, doDne)}
+       ${Array.isArray(rozsah) ? sql`AND o.shop_id = ANY(${rozsah}::int[])` : sql``}
      GROUP BY 1, 2
   `;
   const podleEshopu = {};
@@ -185,13 +186,18 @@ export async function objednavkyPoEshopech(sql, od, doDne, krok) {
 }
 
 /** Vydané faktury po splatnosti z období podle zdroje příjmu (fakturace / e-shop). */
-export async function poSplatnostiPodleZdroje(sql, od, doDne) {
+export async function poSplatnostiPodleZdroje(sql, od, doDne, rozsah = null) {
+  // S rozsahem e-shopů jako příjmy ve financePoZdrojich: e-shop objednávky,
+  // jinak e-shop dokladu, a jen vydané (přijatá faktura není zdroj příjmu).
+  const omezeny = Array.isArray(rozsah);
+  const eshop = omezeny ? sql`COALESCE(o.shop_id, f.shop_id)` : sql`o.shop_id`;
   const rows = await sql`
     SELECT COALESCE(s.slug, '') AS eshop, COUNT(*)::int AS n
       FROM accounting_invoices f
       LEFT JOIN shop_orders o ON o.id = f.order_id
-      LEFT JOIN shops s ON s.id = o.shop_id
+      LEFT JOIN shops s ON s.id = ${eshop}
      WHERE f.status = 'Po splatnosti' AND f.issue_date BETWEEN ${od} AND ${doDne}
+       ${omezeny ? sql`AND f.type = 'issued' AND ${eshop} = ANY(${rozsah}::int[])` : sql``}
      GROUP BY 1
   `;
   return Object.fromEntries(rows.map(r => [r.eshop ? `eshop:${r.eshop}` : 'fakturace', r.n]));
@@ -348,22 +354,29 @@ const radaZdroje = (z, kroky, klic = 'rada') => radaPodleKroku(z?.[klic] || {}, 
  * s řadou do grafu, DPH a součtem předchozího období, objednávky po
  * e-shopech a co čeká na vyřízení. Zdroje filtruje až prohlížeč.
  */
-export async function dataFinanci(sql, query, ted = new Date()) {
+export async function dataFinanci(sql, query, ted = new Date(), { rozsah = null } = {}) {
   const dnes = prazskyCas(ted).datum;
   const obdobi = obdobiPrehledu(query, dnes);
   const predchozi = predchoziObdobi(obdobi.od, obdobi.do, dnes);
   const { krok, kroky } = krokyObdobi(obdobi.od, obdobi.do, dnes);
+  // Rozsah e-shopů (pole id, src/rozsah-eshopu.js): zdroje, objednávky,
+  // upomínky i seznam e-shopů jen z něj. null = všechno.
+  const omezeny = Array.isArray(rozsah);
 
-  const [zdroje, predZdroje, objednavky, predObjednavky, poSplatnosti, [upominky], eshopy] = await Promise.all([
-    financePoZdrojich(sql, obdobi.od, obdobi.do, krok),
-    financePoZdrojich(sql, predchozi.od, predchozi.do, 'month'),
-    objednavkyPoEshopech(sql, obdobi.od, obdobi.do, krok),
-    objednavkyPoEshopech(sql, predchozi.od, predchozi.do, 'month'),
-    poSplatnostiPodleZdroje(sql, obdobi.od, obdobi.do),
+  const [zdroje, predZdroje, objednavky, predObjednavky, poSplatnosti, [upominky], vsechnyEshopy] = await Promise.all([
+    financePoZdrojich(sql, obdobi.od, obdobi.do, krok, rozsah),
+    financePoZdrojich(sql, predchozi.od, predchozi.do, 'month', rozsah),
+    objednavkyPoEshopech(sql, obdobi.od, obdobi.do, krok, rozsah),
+    objednavkyPoEshopech(sql, predchozi.od, predchozi.do, 'month', rozsah),
+    poSplatnostiPodleZdroje(sql, obdobi.od, obdobi.do, rozsah),
     // Upomínky se neváží na období – je to fronta k vyřízení teď
-    sql`SELECT COUNT(*)::int AS n FROM invoice_reminders WHERE status = 'ceka'`,
+    omezeny
+      ? sql`SELECT COUNT(*)::int AS n FROM invoice_reminders r JOIN accounting_invoices f ON f.id = r.invoice_id
+             WHERE r.status = 'ceka' AND f.shop_id = ANY(${rozsah}::int[])`
+      : sql`SELECT COUNT(*)::int AS n FROM invoice_reminders WHERE status = 'ceka'`,
     nactiEshopy(sql),
   ]);
+  const eshopy = omezeny ? vsechnyEshopy.filter(e => rozsah.includes(e.id)) : vsechnyEshopy;
 
   const predPodleId = Object.fromEntries(predZdroje.map(z => [z.id, z]));
   const podleId = new Map(zdroje.map(z => [z.id, z]));
@@ -420,15 +433,15 @@ function seradZdroje(zdroje, eshopy) {
  * Rok, do kterého patří konec období (budoucí rok se nebere), po měsících
  * a zdrojích. Srovnává se s předchozím rokem; letošek jen do stejného dne.
  */
-export async function rokFinanci(sql, obdobi, dnes) {
+export async function rokFinanci(sql, obdobi, dnes, rozsah = null) {
   const rok = Math.min(Number(obdobi.do.slice(0, 4)), Number(dnes.slice(0, 4)));
   const od = `${rok}-01-01`;
   const doDne = `${rok}-12-31`;
   const predchozi = predchoziObdobi(od, doDne, dnes);
   const { kroky } = krokyObdobi(od, doDne, dnes);
   const [zdroje, predZdroje] = await Promise.all([
-    financePoZdrojich(sql, od, doDne, 'month'),
-    financePoZdrojich(sql, predchozi.od, predchozi.do, 'month'),
+    financePoZdrojich(sql, od, doDne, 'month', rozsah),
+    financePoZdrojich(sql, predchozi.od, predchozi.do, 'month', rozsah),
   ]);
   const ids = new Set([...zdroje, ...predZdroje].map(z => z.id));
   const podle = (pole) => Object.fromEntries(pole.map(z => [z.id, z]));
@@ -507,7 +520,7 @@ export async function bankaVObdobi(sql, od, doDne, krok, kroky, predchozi) {
  * Neuhrazené faktury teď (bez ohledu na období): pohledávky = vydané,
  * závazky = přijaté; každé celkem a z toho po splatnosti.
  */
-export async function neuhrazeneFaktury(sql) {
+export async function neuhrazeneFaktury(sql, rozsah = null) {
   const rows = await sql`
     SELECT f.type,
            COUNT(*)::int AS n,
@@ -517,6 +530,7 @@ export async function neuhrazeneFaktury(sql) {
              FILTER (WHERE f.status = 'Po splatnosti'), 0)::float8 AS v_po
       FROM accounting_invoices f
      WHERE f.type IN ('issued', 'received') AND f.status IN ('Nezaplacena', 'Po splatnosti')
+       ${Array.isArray(rozsah) ? sql`AND f.shop_id = ANY(${rozsah}::int[])` : sql``}
      GROUP BY f.type`;
   const typ = (t) => {
     const r = rows.find(x => x.type === t);
@@ -526,16 +540,18 @@ export async function neuhrazeneFaktury(sql) {
 }
 
 /** Všechno pro Finanční přehled: data Finance + rok, banka a neuhrazené faktury. */
-export async function dataFinancnihoPrehledu(sql, query, ted = new Date()) {
+export async function dataFinancnihoPrehledu(sql, query, ted = new Date(), { rozsah = null } = {}) {
   const dnes = prazskyCas(ted).datum;
   const obdobi = obdobiPrehledu(query, dnes);
   const predchozi = predchoziObdobi(obdobi.od, obdobi.do, dnes);
   const { krok, kroky } = krokyObdobi(obdobi.od, obdobi.do, dnes);
+  // Omezený na e-shopy banku nevidí (pohyby účtu k e-shopu nepatří): banka null
+  // a stránka Cash flow v přehledu chybí (src/routes/accounting.js).
   const [finance, rok, banka, neuhrazeno] = await Promise.all([
-    dataFinanci(sql, query, ted),
-    rokFinanci(sql, obdobi, dnes),
-    bankaVObdobi(sql, obdobi.od, obdobi.do, krok, kroky, predchozi),
-    neuhrazeneFaktury(sql),
+    dataFinanci(sql, query, ted, { rozsah }),
+    rokFinanci(sql, obdobi, dnes, rozsah),
+    Array.isArray(rozsah) ? null : bankaVObdobi(sql, obdobi.od, obdobi.do, krok, kroky, predchozi),
+    neuhrazeneFaktury(sql, rozsah),
   ]);
   return { ...finance, rok, banka, neuhrazeno };
 }

@@ -696,7 +696,7 @@ export default async function eshopApiRoutes(fastify) {
       title: `Nová objednávka – ${shop.name}`,
       body: `#${orderNumber} · ${customer.firstName} ${customer.lastName} · ${totalPrice} CZK`,
       url: `/ucetnictvi/objednavky/${orderId}`,
-    })
+    }, 'new_order', { shopId: shop.id })
       .then(({ odeslano, selhalo, duvod }) => {
         if (!odeslano) request.log.warn({ orderNumber, selhalo, duvod }, 'Push o nové objednávce neodešel');
       })
