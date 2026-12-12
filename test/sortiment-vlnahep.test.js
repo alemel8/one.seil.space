@@ -466,6 +466,38 @@ describe('plán importu', () => {
       assert.deepEqual(plan.blokujici, []);
     });
 
+    test('položka bez skupiny, jejíž varianta je u jiného produktu, prázdný produkt nezaloží (ponožky 36-37, 12. 12. 2026)', () => {
+      // Varianta vznikla ručně u skupinového produktu, feed ji vede bez ITEMGROUP_ID.
+      const tri = feed(polozkaXml('NEPAL6002', 'Nepál 6002', 10), polozkaXml('NEPAL6019', 'Nepál 6019', 0), polozkaXml('NEPAL6050', 'Nepál 6050', 0));
+      const baze = bazeSCenami(tri, 55, 20);
+      const nepal = baze.produkty[0].id;
+      const sam = bezSkupiny('NEPAL6050', 'Nepál 6050').replace('<STOCK_QUANTITY>5', '<STOCK_QUANTITY>7').replace('<PRICE_VAT>36.30', '<PRICE_VAT>40');
+      const dnes = feed(polozkaXml('NEPAL6002', 'Nepál 6002', 10), polozkaXml('NEPAL6019', 'Nepál 6019', 0), sam);
+      const plan = planuj(dnes, baze);
+      assert.deepEqual(plan.blokujici, []);
+      assert.deepEqual(plan.zalozit, [], 'žádný nový produkt ani číselník');
+      assert.deepEqual(plan.upozorneni, [], 'vazba varianty není ve sporu s feedem');
+      const u = plan.upravit.find((z) => z.klic === 'NEPAL6050');
+      // Sklad i nákupní cena po slevě produktu, u kterého varianta je; vazba zůstane.
+      assert.deepEqual([u.pole.skladDodavatele, u.pole.nakupCenaDph, 'produkt' in u.pole], [7, 32, false]);
+      assert.equal(plan.upravit.some((z) => z.tabulka === 'produkty'), false, 'samotná položka produkt nepřepisuje');
+
+      const po = provedPlan(baze, plan);
+      assert.deepEqual(po.produkty.map((z) => z.id), [nepal]);
+      assert.deepEqual(varianta(po, 'NEPAL6050').pole.produkt, [nepal]);
+      assert.deepEqual(overVlnaHep(plan, po), []);
+      const znovu = planuj(dnes, po);
+      assert.deepEqual([znovu.zalozit, znovu.upravit], [[], []]);
+    });
+
+    test('samostatný produkt položky bez skupiny zůstane jejím produktem', () => {
+      const baze = bazePoImportu(prvniDen);
+      baze.varianty[0].pole.skladDodavatele = 1;
+      const plan = planuj(prvniDen, baze);
+      assert.deepEqual(plan.zalozit, []);
+      assert.deepEqual(plan.upravit.map((z) => `${z.tabulka}:${z.klic}`), ['varianty:162005']);
+    });
+
     test('ověření pozná, že vazba po přesunu nesedí', () => {
       const baze = bazePoImportu(prvniDen);
       const plan = planuj(druhyDen, baze);

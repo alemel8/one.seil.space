@@ -2272,7 +2272,11 @@ nulový sklad dodavatele. Nová varianta existujícího produktu převezme cenu
 variant téhož produktu se stejnou nákupní cenou s DPH (cena 0 ani
 nejednotné ceny se nedědí); když taková není, zůstane skrytá bez ceny
 a import upozorní. Nový produkt je skrytý a cenu mu člověk doplní jako
-základní. Zastaví ho úbytek víc než 5 % položek (`--vyradit`),
+základní. Položka bez ITEMGROUP_ID dostane vlastní produkt (když skupinu
+dodavatel doplní později, import variantu do skupiny přesune); je-li ale
+její varianta už u jiného produktu (ponožky 36-37 přidané ručně
+k Pleteným ponožkám 12. 12. 2026), patří k němu a import mění jen
+variantu. Zastaví ho úbytek víc než 5 % položek (`--vyradit`),
 změna nákupní ceny s DPH o víc než 50 % (`--ceny`) a strop zápisů (`--strop`,
 výchozí 300). Do přepnutí jen porovnává (zrcadlo Airtable: plán má být
 prázdný), zápis (`zapisVlnaHep`) jde až se `zdroj = 'one-seil'`: zamkne

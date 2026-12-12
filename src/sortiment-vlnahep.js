@@ -509,6 +509,26 @@ export function naplanujVlnaHep(katalog, tabulky, { vyraditJde = false, cenyJdou
     return mapa;
   };
 
+  const produktPodleSkupiny = index('produkty', 'skupinaDodavatele');
+  const variantaPodleKodu = index('varianty', 'kodDodavatele');
+  const produktPodleId = new Map((tabulky.produkty ?? []).map((z) => [z.id, z]));
+
+  /*
+   * Položka bez ITEMGROUP_ID, jejíž varianta už je u produktu v sortimentu
+   * (ponožky 36-37 přidané ručně k Pleteným ponožkám 12. 12. 2026), k němu
+   * patří: vlastní produkt by zůstal prázdný. Import u ní mění jen variantu,
+   * produkt ani číselníky podle samotné položky nezakládá a nepřepisuje.
+   * Samostatný produkt téže položky (Molise první den) najde podle skupiny.
+   */
+  const produktJinde = new Map();
+  for (const p of katalog) {
+    if (p.varianty.length !== 1 || !p.varianty[0].polozka.bezSkupiny || produktPodleSkupiny.has(p.skupina)) continue;
+    const vazba = retezce(variantaPodleKodu.get(p.varianty[0].polozka.id)?.pole.produkt);
+    const produkt = vazba.length === 1 ? produktPodleId.get(vazba[0]) : undefined;
+    if (produkt) produktJinde.set(p.skupina, produkt);
+  }
+  const katalogProduktu = katalog.filter((p) => !produktJinde.has(p.skupina));
+
   /* Číselníky: chybějící se založí, existující se nemění. */
   const ciselnik = (t, radky) => {
     const podleSlugu = index(t, 'slug');
@@ -518,18 +538,18 @@ export function naplanujVlnaHep(katalog, tabulky, { vyraditJde = false, cenyJdou
       else zalozit(t, r.slug, { slug: r.slug, ...r.pole }, r.vazby ?? {});
     }
   };
-  ciselnik('znacky', [...new Set(katalog.map((p) => p.znacka).filter(Boolean))].map((nazev) => ({ slug: slugify(nazev), pole: { nazev } })));
-  const pouziteMaterialy = new Set(katalog.flatMap((p) => materialyZeSlozeni(p.rozbor.slozeni)));
+  ciselnik('znacky', [...new Set(katalogProduktu.map((p) => p.znacka).filter(Boolean))].map((nazev) => ({ slug: slugify(nazev), pole: { nazev } })));
+  const pouziteMaterialy = new Set(katalogProduktu.flatMap((p) => materialyZeSlozeni(p.rozbor.slozeni)));
   ciselnik('materialy', MATERIALY_FEEDU.filter(([slug]) => pouziteMaterialy.has(slug)).map(([slug, nazev], i) => ({ slug, pole: { nazev, poradi: i + 1 } })));
   // Nadřazené kategorie musí v sortimentu být: výchozí strom založil první import.
   const kategorieVBazi = index('kategorie', 'slug');
-  for (const slug of new Set(katalog.map((p) => p.kategorie))) {
+  for (const slug of new Set(katalogProduktu.map((p) => p.kategorie))) {
     if (kategorieVBazi.has(slug)) idPodleKlice.set(klicMapy('kategorie', slug), kategorieVBazi.get(slug).id);
     else if (!NOVE_KATEGORIE.some(([s]) => s === slug)) plan.blokujici.push(`Kategorie „${slug}“ v sortimentu chybí.`);
   }
   if (!kategorieVBazi.has('galanterie')) plan.blokujici.push('Hlavní kategorie „galanterie“ v sortimentu chybí.');
   else idPodleKlice.set(klicMapy('kategorie', 'galanterie'), kategorieVBazi.get('galanterie').id);
-  ciselnik('kategorie', NOVE_KATEGORIE.filter(([slug]) => katalog.some((p) => p.kategorie === slug)).map(([slug, nazev, poradi]) => ({
+  ciselnik('kategorie', NOVE_KATEGORIE.filter(([slug]) => katalogProduktu.some((p) => p.kategorie === slug)).map(([slug, nazev, poradi]) => ({
     slug, pole: { nazev, poradi }, vazby: { nadrazena: { tabulka: 'kategorie', klice: ['galanterie'] } },
   })));
 
@@ -549,10 +569,9 @@ export function naplanujVlnaHep(katalog, tabulky, { vyraditJde = false, cenyJdou
   };
 
   /* Produkty */
-  const produktPodleSkupiny = index('produkty', 'skupinaDodavatele');
   const produktPodleSlugu = index('produkty', 'slug');
   const slugyVPlanu = new Set();
-  for (const p of katalog) {
+  for (const p of katalogProduktu) {
     if (!p.slug) plan.blokujici.push(`Skupina ${p.skupina}: z názvu nejde udělat slug.`);
     const z = produktPodleSkupiny.get(p.skupina);
     if (z) {
@@ -593,9 +612,7 @@ export function naplanujVlnaHep(katalog, tabulky, { vyraditJde = false, cenyJdou
   }
 
   /* Varianty */
-  const variantaPodleKodu = index('varianty', 'kodDodavatele');
   const variantaPodleSku = index('varianty', 'sku');
-  const produktPodleId = new Map((tabulky.produkty ?? []).map((z) => [z.id, z]));
   const pocetVariantProduktu = new Map();
   for (const z of tabulky.varianty ?? []) {
     for (const id of retezce(z.pole.produkt)) pocetVariantProduktu.set(id, (pocetVariantProduktu.get(id) ?? 0) + 1);
@@ -643,7 +660,7 @@ export function naplanujVlnaHep(katalog, tabulky, { vyraditJde = false, cenyJdou
         // Dodavatel novou řadu nejdřív vydá bez ITEMGROUP_ID a skupinu doplní později
         // (Molise 13. a 14. 11. 2026): variantu ze samostatného produktu přesune do skupiny.
         const presun = puvodni !== undefined && puvodniSkupina !== p.skupina && puvodniSkupina === kod;
-        if (puvodni && puvodniSkupina !== p.skupina && !presun) {
+        if (puvodni && puvodniSkupina !== p.skupina && !presun && !produktJinde.has(p.skupina)) {
           const k = `${puvodni.id}→${p.skupina}`;
           const zaznam = jinaSkupina.get(k) ?? { nazev: nazevPuvodniho, skupina: p.skupina, kody: [] };
           zaznam.kody.push(kod);
