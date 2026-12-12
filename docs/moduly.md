@@ -2407,6 +2407,26 @@ v `PRAVIDLA_ADRES`, jinak se server nespustí (`overPokrytiAdres`): nová strán
 tak nemůže omezenému potichu ukázat všechno. Push o nové objednávce a upozornění
 marketingu dostane omezený jen za svůj e-shop.
 
+#### Cíl přijaté faktury podle dodavatele
+
+Nová přijatá faktura dostane e-shop (`accounting_invoices.shop_id`) podle
+dodavatele, `src/cil-prijate-faktury.js` (rozhodnutí majitele 12. 12. 2026):
+
+| Dodavatel | IČO | Cíl |
+|---|---|---|
+| VLNA - HEP s.r.o. | 18383254 | DílnaVlněnka.cz |
+| TOP Distribution s.r.o. | 01546449 | Toneráček.cz, kromě operativního leasingu auta (předmět plnění s „leasing“ nebo „vozidl…“) |
+| ostatní | | SEIL (bez e-shopu) |
+
+Shoda podle IČO, bez IČO podle DIČ CZ+IČO, bez obojího podle názvu. Pravidlo
+platí jen při vzniku faktury: import z Google Disku, schránka invoice@ a ruční
+formulář s výchozí volbou „Podle dodavatele“ (ruční výběr SEIL nebo e-shopu ho
+přebije; omezený na e-shopy volbu nemá a s jediným e-shopem dostane faktura ten).
+Připojení souboru k faktuře, která v systému už je, ani úprava cíl nemění,
+změnit ho jde polem E-shop na detailu faktury. Dodavatele dalších e-shopů
+(osami.cz, iSvana) doplní majitel; nové pravidlo je řádek v `PRAVIDLA_CILE`.
+Přehledy lidí bez omezení cíl přijaté faktury nemění.
+
 ### Detail člena – serverové záložky
 
 Záložky podléhají přístupové matici, strážce vidí jen cestu, ne `?tab=`: Mzdy a Hodiny chtějí `lide.mzdy`, Ekonomika a Platby `lide.ekonomika`, Objednávky (`?tab=podklady`) `ucetnictvi.vydane-objednavky`. Bez práva není záložka v pruhu a `?tab=` otevře Detail. Totéž platí pro cizí osobní přílohy na `/doklady/priloha/:id`.

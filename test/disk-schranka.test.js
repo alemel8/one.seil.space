@@ -369,6 +369,19 @@ describe('nahrávání na Disk a schránka', { skip: PRESKOCIT }, () => {
     assert.equal(radek.invoice_id, f.id);
   });
 
+  test('faktura ze schránky dostane cíl podle dodavatele (src/cil-prijate-faktury.js)', async () => {
+    const [toneracek] = await sql`SELECT id FROM shops WHERE slug = 'toneracek'`;
+    const zbozi = { ...VYTEZENO, number: 'DT-110', supplier: 'TOP Distribution s.r.o.', supplier_ico: null,
+      supplier_dic: 'CZ01546449', notes: 'toner alternativní pro BROTHER' };
+    const r1 = await radekSchranky('3', 'top.pdf');
+    assert.equal(await m.schranka.zpracujPrilohu(sql, null, r1, Buffer.from('%PDF-1.4 top-zbozi'), { extract: async () => zbozi }), 'naimportovano');
+    const leasing = { ...zbozi, number: 'DT-111', total_amount: 21175, notes: 'Operativní leasing osobního vozidla Audi Q7' };
+    const r2 = await radekSchranky('4', 'leasing.pdf');
+    assert.equal(await m.schranka.zpracujPrilohu(sql, null, r2, Buffer.from('%PDF-1.4 top-leasing'), { extract: async () => leasing }), 'naimportovano');
+    const cile = Object.fromEntries((await sql`SELECT number, shop_id FROM accounting_invoices WHERE number IN ('DT-110', 'DT-111')`).map(f => [f.number, f.shop_id]));
+    assert.deepEqual(cile, { 'DT-110': toneracek.id, 'DT-111': null });
+  });
+
   test('doklad, který v One SEIL už je, odkáže na fakturu a doplní jí přílohu', async () => {
     const id = await zalozFakturu({ cislo: 'DT-200', priloha: false });
     const r = await radekSchranky();

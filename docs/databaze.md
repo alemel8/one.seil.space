@@ -1039,7 +1039,7 @@ IČO index nezná, hlídá ji aplikace, viz `docs/moduly.md`.
 | `payment_method` | TEXT | |
 | `series_id` | INT → invoice_number_series | |
 | `shop_order_id` | TEXT → shop_orders | Propojení s objednávkou |
-| `shop_id` | INT → shops | E-shop dokladu: vydané z objednávky nebo řady e-shopu, přijaté pole E-shop na detailu (od migrace 078). NULL = doklad SEILu, omezený rozsahem e-shopů ho nevidí |
+| `shop_id` | INT → shops | E-shop dokladu: vydané z objednávky nebo řady e-shopu, přijaté pole E-shop na detailu (od migrace 078), nová přijatá podle dodavatele (`src/cil-prijate-faktury.js`). NULL = doklad SEILu, omezený rozsahem e-shopů ho nevidí |
 | `account_debit`, `account_credit` | TEXT | Předkontace (MD/D) |
 | `vat_deductible` | BOOL | Nárok na odpočet DPH (§ 72 odst. 4 ZDPH u reprezentace `FALSE`) |
 | `pohoda_exported_at` | TIMESTAMPTZ | Poslední export do POHODY (ochrana před duplicitou) |

@@ -192,6 +192,28 @@ describe('automatický import', { skip: PRESKOCIT }, () => {
     assert.equal(n, 2);
   });
 
+  test('nová faktura dostane cíl podle dodavatele, připojení k existující cíl nemění', async () => {
+    const [toneracek] = await sql`SELECT id FROM shops WHERE slug = 'toneracek'`;
+    const top = { ...VYTEZENO, supplier: 'TOP Distribution s.r.o.', supplier_ico: '01546449' };
+    const zbozi = async () => ({ ...top, number: 'FA-T1', notes: 'Kazety alternativní pro HP: 655 BK' });
+    const leasing = async () => ({ ...top, number: 'FA-T2', total_amount: 21175, notes: 'Operativní leasing osobního vozidla Audi Q7' });
+    assert.equal((await importujSoubor(sql, null, 'cil-zbozi', { extract: zbozi })).vysledek, 'imported');
+    assert.equal((await importujSoubor(sql, null, 'cil-leasing', { extract: leasing })).vysledek, 'imported');
+    assert.equal((await importujSoubor(sql, null, 'cil-ostatni', { extract })).vysledek, 'imported');
+    assert.equal((await faktura('cil-zbozi')).shop_id, toneracek.id);
+    assert.equal((await faktura('cil-leasing')).shop_id, null, 'leasing auta SEIL');
+    assert.equal((await faktura('cil-ostatni')).shop_id, null, 'ostatní SEIL');
+
+    await sql`
+      INSERT INTO accounting_invoices (id, type, number, supplier, supplier_ico, amount, vat_amount, total_amount, status, issue_date)
+      VALUES ('inv_top_seil', 'received', 'FA-T3', 'TOP Distribution s.r.o.', '01546449', 100, 21, 121, 'Zaplacena', '2026-11-01')
+    `;
+    const stejna = async () => ({ ...top, number: 'FA-T3', notes: 'zboží' });
+    assert.equal((await importujSoubor(sql, null, 'cil-pripojeni', { extract: stejna })).vysledek, 'merged');
+    const [f] = await sql`SELECT shop_id FROM accounting_invoices WHERE id = 'inv_top_seil'`;
+    assert.equal(f.shop_id, null, 'existující faktura si cíl nechá');
+  });
+
   test('faktura bez IČO a IČO v jiném zápisu se připojí k té z ručního zadání', async () => {
     await sql`
       INSERT INTO accounting_invoices (id, type, number, supplier, supplier_ico, amount, vat_amount, total_amount, status, issue_date)

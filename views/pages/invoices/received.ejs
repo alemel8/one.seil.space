@@ -349,9 +349,14 @@ window.addEventListener('pageshow', bulkUpdate);
               <div class="form-group">
                 <label class="form-label" for="rfEshop">E-shop</label>
                 <select name="shop_id" id="rfEshop" class="form-select">
-                  <% if (bezEshopuLze) { %><option value="">SEIL (bez e-shopu)</option><% } %>
+                  <%# Výchozí: cíl podle dodavatele (src/cil-prijate-faktury.js), jinak SEIL. %>
+                  <% if (bezEshopuLze) { %><option value="auto" selected>Podle dodavatele</option><option value="">SEIL (bez e-shopu)</option><% } %>
                   <% eshopy.forEach(function (e) { %><option value="<%= e.id %>"><%= e.name %></option><% }) %>
                 </select>
+                <% if (bezEshopuLze && locals.pravidlaCile && pravidlaCile.length) { %>
+                <small style="color:var(--text-muted);">Podle dodavatele:
+                  <% pravidlaCile.forEach(function (p) { %><%= p.dodavatel %> → <%= p.eshop %><%= p.poznamka ? ' (' + p.poznamka + ')' : '' %>; <% }) %>ostatní SEIL.</small>
+                <% } %>
               </div>
               <% } %>
               <div class="form-group">

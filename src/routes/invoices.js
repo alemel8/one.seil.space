@@ -25,6 +25,7 @@ import { firmaPodleDic } from '../parovani-faktur.js';
 import { retezKObjednavce } from '../navazane-doklady.js';
 import { bezVzorce, radekCsv } from '../csv.js';
 import { eshopyVRozsahu, jeOmezeny, rozsahEshopu, vidiEshop, vRozsahu } from '../rozsah-eshopu.js';
+import { cilPrijateFaktury, popisPravidel } from '../cil-prijate-faktury.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(__dirname, '../..');
@@ -1484,6 +1485,7 @@ export default async function invoicesRoutes(fastify) {
       LIMIT ${strany.naStranku} OFFSET ${strany.offset}
     `;
     markMissingAttachments(invoices);
+    const aktivniEshopy = await sql`SELECT id, name, slug, active FROM shops WHERE active ORDER BY id`;
 
     return reply.view('pages/invoices/received.ejs', {
       pageTitle: 'Přijaté faktury', currentPath: '/ucetnictvi/prijate-faktury',
@@ -1495,8 +1497,10 @@ export default async function invoicesRoutes(fastify) {
         GROUP BY supplier ORDER BY supplier LIMIT 500
       `).map(r => r.supplier),
       // Nová faktura: e-shop jen z rozsahu, omezený bez volby SEIL (migrace 078).
-      eshopy: eshopyVRozsahu(request.user, await sql`SELECT id, name, active FROM shops WHERE active ORDER BY id`),
+      // Výchozí je cíl podle dodavatele (src/cil-prijate-faktury.js).
+      eshopy: eshopyVRozsahu(request.user, aktivniEshopy),
       bezEshopuLze: !jeOmezeny(request.user),
+      pravidlaCile: jeOmezeny(request.user) ? [] : popisPravidel(aktivniEshopy),
     }, { layout: 'layouts/base.ejs' });
   });
 
@@ -1543,12 +1547,17 @@ export default async function invoicesRoutes(fastify) {
     };
     if (await shodaBezIco(sql, { number: cislo, supplier: dodavatel, ico })) return duplicita();
 
-    // E-shop faktury (migrace 078). Omezený na e-shopy ho musí mít v rozsahu;
-    // s jediným e-shopem se doplní sám, ať faktura po uložení nezmizí.
-    let eshop = await eshopPrijateZFormulare(b.shop_id, request.user);
-    if (eshop === undefined) {
+    // E-shop faktury (migrace 078). Volba „Podle dodavatele“ (i bez pole) dá
+    // cíl podle pravidel dodavatelů (src/cil-prijate-faktury.js), jinak SEIL.
+    // Omezený na e-shopy ho musí mít v rozsahu; když pravidlo ukáže mimo jeho
+    // rozsah, s jediným e-shopem se doplní ten, ať faktura po uložení nezmizí.
+    const podleDodavatele = b.shop_id === undefined || parametr(b.shop_id) === 'auto';
+    let eshop = podleDodavatele
+      ? await cilPrijateFaktury(sql, { ico, dic: b.supplier_dic, dodavatel, text: b.notes })
+      : await eshopPrijateZFormulare(b.shop_id, request.user);
+    if (podleDodavatele && jeOmezeny(request.user) && !(eshop && vidiEshop(request.user, eshop))) {
       const rozsah = rozsahEshopu(request.user);
-      eshop = !rozsah ? null : rozsah.length === 1 ? rozsah[0] : false;
+      eshop = rozsah.length === 1 ? rozsah[0] : false;
     }
     if (eshop === false) {
       if (attachmentPath) await deleteAttachment(attachmentPath);

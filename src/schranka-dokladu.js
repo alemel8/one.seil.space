@@ -29,6 +29,7 @@ import { saveAttachment, deleteAttachment, attachmentMissing, isSupportedMime } 
 import { sendPushToAll } from './push.js';
 import { jenDatum } from './prazsky-cas.js';
 import { nahratBrzy } from './gdrive-nahravani.js';
+import { cilPrijateFaktury } from './cil-prijate-faktury.js';
 
 /** Po tolika neúspěšných pokusech se příloha nechá být, dál jen tlačítkem na stránce. */
 export const MAX_POKUSU = 5;
@@ -270,15 +271,18 @@ export async function zpracujPrilohu(sql, log, radek, buf, { extract = vytezDokl
 
   const saved = await saveAttachment(buf, mime, 'inv_recv_mail', { log });
   const id = generateId();
+  const dic = String(d.supplier_dic || '').replace(/\s+/g, '').slice(0, 20);
+  // Cíl podle dodavatele (src/cil-prijate-faktury.js), jinak SEIL.
+  const eshop = await cilPrijateFaktury(sql, { ico, dic, dodavatel: supplier, text: d.notes });
   try {
     await sql`
       INSERT INTO accounting_invoices
-        (id, type, number, supplier, supplier_ico, supplier_dic, amount, vat_amount, total_amount,
+        (id, type, shop_id, number, supplier, supplier_ico, supplier_dic, amount, vat_amount, total_amount,
          currency, status, issue_date, taxable_date, due_date, notes,
          attachment_path, attachment_mime, attachment_size, source)
       VALUES (
-        ${id}, 'received', ${cisloDokladu || String(radek.nazev || '').slice(0, 60)}, ${supplier},
-        ${ico || null}, ${String(d.supplier_dic || '').replace(/\s+/g, '').slice(0, 20)},
+        ${id}, 'received', ${eshop}, ${cisloDokladu || String(radek.nazev || '').slice(0, 60)}, ${supplier},
+        ${ico || null}, ${dic},
         ${amount}, ${vatAmount}, ${totalAmount}, ${mena}, 'Nezaplacena',
         ${datum}, ${duzp}, ${jenDatum(d.due_date)},
         ${String(d.notes || '').trim().slice(0, 500) || `E-mail: ${radek.predmet}`.slice(0, 500)},

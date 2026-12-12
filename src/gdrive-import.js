@@ -31,6 +31,7 @@ import { sendPushToAll } from './push.js';
 import { jenDatum, prazskeDatum } from './prazsky-cas.js';
 import { downloadFile, findReceivedInvoices, getFile, isConfigured, ROK_CHYBI } from './gdrive.js';
 import { shodaBezCisla, shodaBezIco, shodaCislaDataCastky, shodaCislaDodavatele } from './prijata-faktura.js';
+import { cilPrijateFaktury } from './cil-prijate-faktury.js';
 
 /** Po tolika neúspěšných pokusech se soubor nechá být, dál jen ručně ze stránky. */
 export const MAX_POKUSU = 5;
@@ -198,13 +199,16 @@ export async function importujSoubor(sql, log, fileId, { extract = extractInvoic
       }
 
       const id = generateId();
+      const poznamka = (d.notes || '').trim() || meta.name;
+      // Cíl podle dodavatele (src/cil-prijate-faktury.js), jinak SEIL.
+      const eshop = await cilPrijateFaktury(sql, { ico, dodavatel: supplier, text: d.notes });
       await sql`
         INSERT INTO accounting_invoices
-          (id, type, number, supplier, supplier_ico, amount, vat_amount, total_amount,
+          (id, type, shop_id, number, supplier, supplier_ico, amount, vat_amount, total_amount,
            currency, status, issue_date, due_date, notes,
            attachment_path, attachment_mime, attachment_size, gdrive_file_id, source)
         VALUES (
-          ${id}, 'received',
+          ${id}, 'received', ${eshop},
           ${cisloFaktury},
           ${supplier},
           ${ico || null},
@@ -212,7 +216,7 @@ export async function importujSoubor(sql, log, fileId, { extract = extractInvoic
           ${d.currency || 'CZK'}, 'Nezaplacena',
           ${datum || new Date().toISOString().split('T')[0]},
           ${jenDatum(d.due_date)},
-          ${(d.notes || '').trim() || meta.name},
+          ${poznamka},
           ${saved.filename}, ${saved.mime}, ${saved.size}, ${fileId}, 'gdrive'
         )
       `;
