@@ -32,6 +32,11 @@
     </p>
     <% } else { %>
     <p>Zatím žádný e-shop nemá katalog v One SEILu.</p>
+    <% const sortimenty = (locals.prepinac || []).filter(e => e.href); if (sortimenty.length) { %>
+    <p data-odkazy-sortimentu>Sortiment převzatý z Airtable:
+      <% sortimenty.forEach(function (e, i) { %><%= i ? ', ' : '' %><a href="<%= e.href %>"><%= e.name %></a><% }) %></p>
+    <style>[data-odkazy-sortimentu] a { color: var(--primary-dark); } [data-theme="dark"] [data-odkazy-sortimentu] a { color: var(--primary); }</style>
+    <% } %>
     <% } %>
   </div>
   <% if (shop) { %>
@@ -52,7 +57,7 @@
 <div class="hlaska hlaska-chyba" role="alert" data-hlaska>⚠ <%= error %></div>
 <% } %>
 
-<%- include('../../includes/eshop-prepinac', { eshopy, shop, basePath: CESTA, qs: '', vychoziEshop: null }) %>
+<%- include('../../includes/eshop-prepinac', { eshopy: locals.prepinac || eshopy, shop, basePath: CESTA, qs: '', vychoziEshop: null }) %>
 
 <% if (shop) { %>
 <%- include('../../includes/zalozky', { nazev: 'Produkty podle stavu', zalozky: zalozkySPocty, tab, adresa: k => odkaz({ tab: k === 'vse' ? '' : k }) }) %>

@@ -36,6 +36,7 @@ import {
   souboryProduktu, uklidSouboryPoSmazani,
 } from '../katalog-fotky.js';
 import { stavKaret } from '../sklad.js';
+import { eshopySortimentu } from '../sortiment-sprava.js';
 
 const CESTA = '/obchod/katalog';
 const OBCHOD_CSS = '<link rel="stylesheet" href="/static/css/obchod.css">';
@@ -80,6 +81,7 @@ const CHYBY = Object.freeze({
   kolekceNeprazdna: 'Kolekci s produkty nejde smazat. Produkty nejdřív přesuňte do jiné kolekce.',
   spravce: 'Katalog pro e-shop zakládá jen správce.',
   toneracek: 'Toneráček má vlastní napojení, katalog v One SEILu nedostane.',
+  sortiment: 'E-shop má sortiment převzatý z Airtable, spravuje se na vlastní stránce katalogu.',
   problem: 'Problém už je vyřešený, nebo neexistuje.',
   fotka: 'Popisek fotky může mít nejvýš 200 znaků, druh vyberte ze seznamu a pořadí je celé číslo.',
   // Nahrání fotek (src/katalog-fotky.js)
@@ -324,11 +326,25 @@ export default async function obchodKatalogRoutes(fastify) {
   // ── Seznam produktů ──────────────────────────────────────────
   fastify.get('/obchod/katalog', async (request, reply) => {
     const eshopy = (await katalogyEshopu()).filter((e) => vidiEshop(request.user, e.id));
+    // E-shopy se sortimentem převzatým z Airtable (Dílna, Toneráček) mají
+    // vlastní stránku katalogu (src/routes/obchod-sortiment.js, etapa P3).
+    const sortimenty = (await eshopySortimentu(sql)).map(sVzhledem).filter((e) => vidiEshop(request.user, e.id));
+    const slugEshopu = parametr(request.query.eshop).toLowerCase();
+    const sortimentEshopu = sortimenty.find((e) => e.slug === slugEshopu && !eshopy.some((k) => k.id === e.id));
+    // Bez katalogu jde rovnou na sortiment; správce zůstane, může katalog založit.
+    if (sortimentEshopu || (!eshopy.length && sortimenty.length && !request.user.is_admin)) {
+      return reply.redirect(`${CESTA}/sortiment?eshop=${encodeURIComponent((sortimentEshopu ?? sortimenty[0]).slug)}`);
+    }
+    const prepinac = [
+      ...eshopy,
+      ...sortimenty.filter((e) => !eshopy.some((k) => k.id === e.id)).map((e) => ({ ...e, href: `${CESTA}/sortiment?eshop=${encodeURIComponent(e.slug)}` })),
+    ].sort((a, b) => a.name.localeCompare(b.name, 'cs'));
     const shop = vyberEshop(eshopy, request.query);
     const kZalozeni = request.user.is_admin ? await sql`
       SELECT id, slug, name, active FROM shops
        WHERE slug <> ${ESHOP_S_VLASTNIM_API}
          AND NOT EXISTS (SELECT 1 FROM shop_katalog k WHERE k.shop_id = shops.id)
+         AND NOT EXISTS (SELECT 1 FROM sortiment_eshopu se WHERE se.shop_id = shops.id)
        ORDER BY name, id` : [];
     const tab = zalozka(ZALOZKY, parametr(request.query.tab));
     const q = parametr(request.query.q).slice(0, 100);
@@ -369,7 +385,7 @@ export default async function obchodKatalogRoutes(fastify) {
 
     return reply.view('pages/obchod/katalog.ejs', {
       pageTitle: 'Katalog', currentPath: CESTA, user: request.user,
-      eshopy, shop, kZalozeni, tab, zalozky: ZALOZKY, pocty, q, produkty, problemy, kolekce,
+      eshopy, prepinac, shop, kZalozeni, tab, zalozky: ZALOZKY, pocty, q, produkty, problemy, kolekce,
       stavProduktu, POPISY_STAVU_PRODUKTU,
       ulozeno: ULOZENO[parametr(request.query.saved)] || null,
       error: CHYBY[parametr(request.query.error)] || null,
@@ -385,6 +401,8 @@ export default async function obchodKatalogRoutes(fastify) {
     const [shop] = shopId ? await sql`SELECT id, slug FROM shops WHERE id = ${shopId}` : [];
     if (!shop) return reply.redirect(`${CESTA}?error=eshop`);
     if (shop.slug === ESHOP_S_VLASTNIM_API) return reply.redirect(`${CESTA}?error=toneracek`);
+    const [sortiment] = await sql`SELECT 1 FROM sortiment_eshopu WHERE shop_id = ${shop.id}`;
+    if (sortiment) return reply.redirect(`${CESTA}?error=sortiment`);
     await sql.begin(async (tx) => {
       await limityTransakce(tx);
       const [k] = await tx`

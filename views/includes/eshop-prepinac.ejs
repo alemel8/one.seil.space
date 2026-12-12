@@ -4,6 +4,7 @@
   // (eshop-dlazdice.ejs), jen bez celkového přehledu a bez čísel. Ukazuje
   // se jen při dvou a víc e-shopech; e-shop jde do adresy vždy (?eshop=<slug>).
   // Parametry: eshopy (prošlé sVzhledem), shop, basePath, qs (ostatní parametry dotazu).
+  // E-shop s vlastním `href` vede jinam (Katalog: e-shop se sortimentem z Airtable má vlastní stránku).
   const dalsiParametry = typeof qs === 'string' ? qs : '';
   const domena = (url) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; } };
 %>
@@ -12,7 +13,7 @@
   const params = new URLSearchParams(dalsiParametry);
   params.set('eshop', e.slug);
   return {
-    href: basePath + '?' + params.toString(),
+    href: e.href || basePath + '?' + params.toString(),
     aktivni: Boolean(shop && e.id === shop.id),
     eshop: e, nazev: e.name,
     popis: domena(e.url) ? [{ text: domena(e.url) }] : [],

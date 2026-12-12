@@ -1,0 +1,174 @@
+<%#
+  Obchod → Katalog pro e-shop se sortimentem v One SEIL (src/routes/obchod-sortiment.js,
+  src/sortiment-sprava.js): přepínač e-shopů (i těch s katalogem One SEIL), záložky
+  tabulek, hledání, filtr zobrazení a vazby, stránkování a hromadné zobrazení a skrytí.
+  Zaškrtávátka řádků patří formuláři hromadné akce přes form=, takže výběr se odešle
+  i bez JavaScriptu; skript dole jen přidá „vybrat vše“ a počet.
+%>
+<%
+  const CESTA = '/obchod/katalog/sortiment';
+  const casPraha = x => x ? new Date(x).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–';
+  const domena = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
+  const d = data;
+  const odkaz = (zmeny = {}) => {
+    const p = new URLSearchParams();
+    const zaklad = d ? { eshop: shop.slug, t: d.tabulka.klic, q: d.q, zobrazeno: d.zobrazeno, vazba: d.vazba ? d.vazba.pole + ':' + d.vazba.id : '' } : {};
+    for (const [k, v] of Object.entries({ ...zaklad, ...zmeny })) if (v) p.set(k, v);
+    return CESTA + '?' + p.toString();
+  };
+  const detail = (id) => CESTA + '/' + id + '?eshop=' + encodeURIComponent(shop.slug);
+%>
+
+<div class="page-header">
+  <div class="page-header-left">
+    <h1>Katalog</h1>
+    <% if (shop) { %>
+    <p>
+      <%= shop.name %> ·
+      <% if (shop.zdroj === 'one-seil') { %><span class="badge badge-ok">Upravuje se v One SEIL</span>
+      <% } else { %><span class="badge badge-neutral">Kopie z Airtable</span><% } %>
+      · <%= shop.api ? 'web čte sortiment z One SEIL' : 'web zatím čte Airtable' %>
+    </p>
+    <% } else { %>
+    <p>Žádný e-shop, ke kterému máte přístup, nemá sortiment v One SEIL.</p>
+    <% } %>
+  </div>
+</div>
+
+<% if (ulozeno) { %>
+<div class="hlaska hlaska-ok" role="status" data-hlaska>✓ <%= ulozeno %></div>
+<% } %>
+<% if (error) { %>
+<div class="hlaska hlaska-chyba" role="alert" data-hlaska>⚠ <%= error %></div>
+<% } %>
+
+<% if (prepinac.length > 1) { %>
+<%- include('../../includes/eshop-dlazdice', { nazev: 'E-shop', polozky: prepinac.map(e => ({
+  href: e.href, aktivni: Boolean(shop && e.id === shop.id), eshop: e, nazev: e.name,
+  popis: domena(e.url) ? [{ text: domena(e.url) }] : [],
+})) }) %>
+<% } %>
+
+<% if (d) { %>
+<% if (shop.zdroj !== 'one-seil') { %>
+<div class="hlaska hlaska-varovani" data-zdroj-airtable>
+  Do přepnutí na One SEIL se sortiment upravuje v Airtable a sem ho přenáší import<%= shop.import_at ? ' (naposledy ' + casPraha(shop.import_at) + ')' : '' %>.
+  Tady jdou upravit jen pole, která vede jen One SEIL, například partnerská sleva produktu.
+</div>
+<% } %>
+
+<%- include('../../includes/zalozky', {
+  nazev: 'Tabulky sortimentu',
+  zalozky: d.schema.tabulky.map(t => ({ klic: t.klic, popisek: t.nazev, pocet: d.pocty[t.klic] ?? 0 })),
+  tab: d.tabulka.klic,
+  adresa: k => CESTA + '?eshop=' + encodeURIComponent(shop.slug) + '&t=' + encodeURIComponent(k),
+}) %>
+
+<form method="get" action="<%= CESTA %>" class="filtr-lista">
+  <input type="hidden" name="eshop" value="<%= shop.slug %>">
+  <input type="hidden" name="t" value="<%= d.tabulka.klic %>">
+  <% if (d.vazba) { %><input type="hidden" name="vazba" value="<%= d.vazba.pole %>:<%= d.vazba.id %>"><% } %>
+  <% if (d.strany.vlastniVelikost) { %><input type="hidden" name="velikost" value="<%= d.strany.naStranku %>"><% } %>
+  <input type="text" name="q" value="<%= d.q %>" placeholder="Hledat název, SKU, adresu nebo ID…" class="form-control" aria-label="Hledat v tabulce <%= d.tabulka.nazev %>">
+  <% if (d.hromadne) { %>
+  <select name="zobrazeno" class="form-select" aria-label="Zobrazení na webu" style="max-width:190px;">
+    <option value=""<%= !d.zobrazeno ? ' selected' : '' %>>Na webu i skryté</option>
+    <option value="ano"<%= d.zobrazeno === 'ano' ? ' selected' : '' %>>Jen zobrazené</option>
+    <option value="ne"<%= d.zobrazeno === 'ne' ? ' selected' : '' %>>Jen skryté</option>
+  </select>
+  <% } %>
+  <button type="submit" class="btn btn-outline">Hledat</button>
+  <% if (d.q || d.zobrazeno || d.vazba) { %><a href="<%= odkaz({ q: '', zobrazeno: '', vazba: '' }) %>" class="btn btn-ghost">Zrušit filtr</a><% } %>
+</form>
+<% if (d.vazba) { %>
+<p class="sekundarni" style="margin:-4px 0 12px;font-size:13.5px;" data-filtr-vazby>Jen záznamy, kde <%= d.vazbaPopis %>.</p>
+<% } %>
+
+<% if (d.hromadne) { %>
+<form method="post" action="<%= CESTA %>/hromadne" id="formHromadne" class="hromadna-lista" style="display:none;" aria-live="polite" data-hromadne>
+  <input type="hidden" name="eshop" value="<%= shop.slug %>">
+  <input type="hidden" name="t" value="<%= d.tabulka.klic %>">
+  <input type="hidden" name="zpet" value="<%= d.strany.aktualni %>">
+  <strong data-hromadne-pocet>Vybrané záznamy</strong>
+  <span class="sekundarni" style="margin-right:auto;">Výběr platí jen pro tuto stránku<%= d.hromadneJde ? '' : '. Hromadně měnit jde až po přepnutí na One SEIL' %>.</span>
+  <% const zamceno = !d.hromadneJde; const titul = zamceno ? 'Až po přepnutí sortimentu na One SEIL' : ''; %>
+  <button type="submit" name="akce" value="zobrazit" class="btn btn-outline btn-sm"<%= zamceno ? ' disabled' : '' %> title="<%= titul %>">Zobrazit na webu</button>
+  <button type="submit" name="akce" value="skryt" class="btn btn-outline btn-sm"<%= zamceno ? ' disabled' : '' %> title="<%= titul %>"
+          data-potvrdit="Skrýt vybrané záznamy na webu? Zákazníci je přestanou vidět." onclick="return confirm(this.dataset.potvrdit)">Skrýt na webu</button>
+</form>
+<% } %>
+
+<div class="table-wrapper">
+  <table class="data-table sortiment-tabulka" style="min-width:0;">
+    <thead>
+      <tr>
+        <% if (d.hromadne) { %><th style="width:36px;"><input type="checkbox" data-vybrat-vse aria-label="Vybrat všechny záznamy na této stránce" title="Vybrat všechny na této stránce"></th><% } %>
+        <th><%= d.tabulka.pole.find(p => p.klic === d.klicTitulku)?.nazev ?? 'Záznam' %></th>
+        <% d.sloupce.forEach(function (p) { %>
+        <th class="<%= ['cislo', 'cena', 'vypocet'].includes(p.typ) ? 'num ' : '' %>hide-mobile"><%= p.nazev %></th>
+        <% }) %>
+        <% if (d.hromadne) { %><th class="mobil">Na webu</th><% } %>
+      </tr>
+    </thead>
+    <tbody>
+      <% if (!d.zaznamy.length) { %>
+      <tr><td colspan="<%= d.sloupce.length + (d.hromadne ? 3 : 1) %>">
+        <div class="prazdno">
+          <% if (d.q || d.zobrazeno || d.vazba) { %>
+          <strong>Filtru neodpovídá žádný záznam</strong>
+          <a href="<%= odkaz({ q: '', zobrazeno: '', vazba: '' }) %>" class="btn btn-outline btn-sm">Zrušit filtr</a>
+          <% } else { %>
+          <strong>Tabulka je prázdná</strong>
+          <% } %>
+        </div>
+      </td></tr>
+      <% } %>
+      <% d.zaznamy.forEach(function (z, i) { %>
+      <tr style="--i:<%= i %>;">
+        <% if (d.hromadne) { %><td><input type="checkbox" name="ids" value="<%= z.id %>" form="formHromadne" data-vyber-zaznamu aria-label="Vybrat <%= z.titulek %>"></td><% } %>
+        <td><a href="<%= detail(z.id) %>" class="radek-odkaz"><%= z.titulek %></a></td>
+        <% d.sloupce.forEach(function (p) { const h = z.pole[p.klic]; %>
+        <% if (p.typ === 'odkaz') { %>
+        <td class="sekundarni hide-mobile">
+          <% (Array.isArray(h) ? h : []).forEach(function (id, j) { const t = d.tituly.get(id); %><%= j ? ', ' : '' %><% if (t) { %><a href="<%= detail(id) %>"><%= t.titulek %></a><% } else { %><span class="mono"><%= id %></span><% } %><% }) %>
+          <% if (!Array.isArray(h) || !h.length) { %>–<% } %>
+        </td>
+        <% } else { const text = textHodnoty(p, h); %>
+        <td class="<%= ['cislo', 'cena', 'vypocet'].includes(p.typ) ? 'num mono ' : p.klic === 'sku' || p.klic === 'slug' ? 'mono ' : '' %>sekundarni hide-mobile"><%= text || '–' %></td>
+        <% } %>
+        <% }) %>
+        <% if (d.hromadne) { %>
+        <td class="mobil"><% if (z.pole.zobrazeno === true) { %><span class="badge badge-ok">Zobrazeno</span><% } else { %><span class="badge badge-neutral">Skryto</span><% } %></td>
+        <% } %>
+      </tr>
+      <% }) %>
+    </tbody>
+  </table>
+</div>
+<%- include('../../includes/strankovani', { strany: d.strany }) %>
+<style>
+.sortiment-tabulka td a:not(.radek-odkaz) { color: var(--primary-dark); }
+[data-theme="dark"] .sortiment-tabulka td a:not(.radek-odkaz) { color: var(--primary); }
+</style>
+
+<% if (d.hromadne) { %>
+<script>
+(() => {
+  const vse = document.querySelector('[data-vybrat-vse]');
+  const pocet = document.querySelector('[data-hromadne-pocet]');
+  const radky = () => [...document.querySelectorAll('[data-vyber-zaznamu]')];
+  const lista = document.querySelector('[data-hromadne]');
+  const obnov = () => {
+    const n = radky().filter((c) => c.checked).length;
+    pocet.textContent = n + ' vybráno';
+    lista.style.display = n ? 'flex' : 'none';
+    vse.checked = n > 0 && n === radky().length;
+    vse.indeterminate = n > 0 && n < radky().length;
+  };
+  vse.addEventListener('change', () => { for (const c of radky()) c.checked = vse.checked; obnov(); });
+  for (const c of radky()) c.addEventListener('change', obnov);
+  obnov();
+})();
+</script>
+<% } %>
+<% } %>

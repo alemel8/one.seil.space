@@ -152,6 +152,7 @@ const upominka = zaznam((sql, ids) => sql`
 const produktKatalogu = zaznam((sql, ids) => sql`SELECT shop_id FROM katalog_produkty WHERE id = ANY(${ids}::int[])`, { cislo: true });
 const kolekce = zaznam((sql, ids) => sql`SELECT shop_id FROM katalog_kolekce WHERE id = ANY(${ids}::int[])`, { cislo: true, param: 'kid' });
 const problemObchodu = zaznam((sql, ids) => sql`SELECT shop_id FROM obchod_problemy WHERE id = ANY(${ids}::bigint[])`, { cislo: true, param: 'pid' });
+const zaznamSortimentu = zaznam((sql, ids) => sql`SELECT shop_id FROM sortiment_zaznamy WHERE id = ANY(${ids})`, { param: 'zid' });
 const slevovyKod = zaznam((sql, ids) => sql`SELECT shop_id FROM slevove_kody WHERE id = ANY(${ids}::int[])`, { cislo: true });
 const rucniNaklad = zaznam((sql, ids) => sql`SELECT shop_id FROM marketing_manual_costs WHERE id = ANY(${ids}::int[])`, { cislo: true });
 
@@ -350,6 +351,9 @@ export const PRAVIDLA_ADRES = Object.freeze({
   '/obchod/katalog/kolekce/:kid/smazat': kolekce,
   '/obchod/katalog/problemy/:pid/vyresit': problemObchodu,
   '/obchod/katalog/fotky/:nazev': fotkaKatalogu,
+  '/obchod/katalog/sortiment': KOD('e-shop jen v rozsahu'),
+  '/obchod/katalog/sortiment/hromadne': KOD('e-shop jen v rozsahu'),
+  '/obchod/katalog/sortiment/:zid': zaznamSortimentu,
   '/obchod/katalog/:id': produktKatalogu,
   '/obchod/katalog/:id/*': produktKatalogu,
   '/obchod/slevove-kody': KOD('e-shop jen v rozsahu'),

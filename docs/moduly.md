@@ -2223,7 +2223,7 @@ vydává přesně tohle se stejnými ID záznamů (GET `/api/eshop/sortiment`,
   lokální databází: Toneráček 9 775 záznamů (~24 s stažení), Dílna 2 918
   (~10 s), 0 duplicitních SKU, 0 chybějících vazeb, druhý běh beze změny.
 - API je pro e-shop vypnuté (`sortiment_eshopu.api`), dokud se na něj web
-  nepřepne. Administrace sortimentu přijde v další etapě.
+  nepřepne. Správu sortimentu popisuje odstavec níž.
 
 **Ceny a vypočtená pole** (`src/sortiment-vypocty.js`; cenotvorba je v One
 SEIL, rozhodnutí majitele 10. 12. 2026):
@@ -2284,9 +2284,38 @@ sortiment, naplánuje po zámku, zapíše, ověří čtením a zvýší verzi. A
 feedu nese přístupový token dodavatele: skript ji bere jen ze souboru
 (`--url-soubor`) a nevypisuje ji.
 
+**Správa sortimentu** (`src/routes/obchod-sortiment.js`,
+`src/sortiment-sprava.js`, stránky `/obchod/katalog/sortiment`, právo
+`obchod.katalog`, data jen e-shopů v rozsahu člověka): seznam záznamů
+po tabulkách schématu (záložky s počty, hledání v názvu a textových polích
+nebo podle ID `rec…`, filtr Na webu / Skryté, filtr podle vazby z detailu,
+stránkování) a detail záznamu s úpravami přímo na stránce (tužka → pole →
+Uložit). Stránka Katalog posílá na sortiment e-shopy, které katalog
+v One SEIL nemají, a sortimentnímu e-shopu katalog založit nedovolí.
+
+- Co jde upravit (`procNeupravit`): do přepnutí (`zdroj = 'airtable'`) jen
+  pole, která vede jen One SEIL (partnerská sleva produktu Dílny), zbytek
+  by další import přepsal. Po přepnutí všechno kromě systémových polí,
+  vypočtených polí (výjimka: cena produktu a multipacku Toneráčku jde
+  přepsat ručně), SKU a polí s „Neměnit“ v popisu (slug, skupina
+  dodavatele) a vazeb, které mají protějšek v druhé tabulce (produkty,
+  multipacky a tiskárny Toneráčku); ty se v této etapě mění jen v Airtable.
+  Vazby Dílny protějšek nemají a jdou upravit všechny. Vazba na tabulku nad 3 000 záznamů
+  zůstane jen ke čtení, nad 40 možností se vybírá v seznamu místo
+  zaškrtávání.
+- Uložení (`ulozZaznam`) zamkne sortiment e-shopu i záznam a odmítne
+  souběh (verze = čas poslední změny, kterou formulář četl). Přepočítá
+  vypočtená pole celé tabulky (`prepocetDilny`, `prepocetToneracku`), pole,
+  které člověk právě změnil, přepočet nepřepíše. Po přepnutí vyplní
+  i pole poslední změny (typ `zmeneno`), které do té doby píše Airtable. Každý zapsaný záznam (i přepočtený)
+  dostane událost v `sortiment_udalosti` se změnami bylo → bude; detail
+  ukazuje posledních 30.
+- Hromadně (zaškrtnuté řádky, nejvýš 500) jde jen zobrazit a skrýt na webu,
+  a to až po přepnutí.
+
 Testy: `test/migrace-075.test.js`, `test/sortiment-import-airtable.test.js`,
 `test/sortiment-api.test.js`, `test/sortiment-vypocty.test.js`,
-`test/sortiment-vlnahep.test.js`.
+`test/sortiment-vlnahep.test.js`, `test/sortiment-sprava.test.js`.
 
 ## API e-shopů
 

@@ -236,6 +236,7 @@ const { default: obchodKatalogRoutes } = await import('./routes/obchod-katalog.j
 const { default: obchodSkladRoutes } = await import('./routes/obchod-sklad.js');
 const { default: obchodNastaveniRoutes } = await import('./routes/obchod-nastaveni.js');
 const { default: obchodSlevyRoutes } = await import('./routes/obchod-slevy.js');
+const { default: obchodSortimentRoutes } = await import('./routes/obchod-sortiment.js');
 const { default: invoicesRoutes }   = await import('./routes/invoices.js');
 const { default: receiptsRoutes }   = await import('./routes/receipts.js');
 const { default: documentsRoutes }  = await import('./routes/documents.js');
@@ -269,6 +270,7 @@ await fastify.register(obchodKatalogRoutes); // Obchod → Katalog (migrace 070)
 await fastify.register(obchodSkladRoutes); // Obchod → Sklad (migrace 071)
 await fastify.register(obchodNastaveniRoutes); // Obchod → Nastavení (jen správce)
 await fastify.register(obchodSlevyRoutes); // Obchod → Slevové kódy (migrace 074)
+await fastify.register(obchodSortimentRoutes); // Obchod → Katalog: sortiment Dílny a Toneráčku (migrace 075, P3)
 await fastify.register(invoicesRoutes);
 await fastify.register(schrankaRoutes);
 await fastify.register(receiptsRoutes);
