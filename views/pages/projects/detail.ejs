@@ -31,12 +31,18 @@
       <span class="badge badge-<%= tonStavu(project.status) %>"><%= project.status %></span>
       <a href="?tab=podprojekty" class="badge badge-<%= souhrn.ton %>" style="text-decoration:none;" title="Stav aplikací na VPS"><%= souhrn.text %></a>
     </div>
+    <% if (locals.omezeny) { %>
+    <p>Klient: <%= project.company_name %> · vidíte jen podprojekty, ke kterým máte přístup</p>
+    <% } else { %>
     <p>Klient: <a href="/crm/firmy/<%= project.company_id %>" style="color:var(--link);"><%= project.company_name %></a></p>
+    <% } %>
   </div>
   <div class="page-header-akce">
+    <% if (!locals.omezeny) { %>
     <form method="post" action="/projekty/<%= project.id %>/smazat" onsubmit="return confirm('Smazat projekt včetně všech podprojektů? Šablony faktur a faktury zůstanou, jen bez projektu.');" style="display:inline;">
       <button type="submit" class="btn btn-outline" style="color:var(--danger);">Smazat</button>
     </form>
+    <% } %>
     <% if (formular) { %>
     <%- include('../../includes/upravit', { formular, urlUpravit: `${urlZalozky}&upravit=1`, urlZpet: urlZalozky }) %>
     <% } %>
@@ -254,10 +260,12 @@
     <% } else if (vps.stale) { %>Data z VPS jsou stará (<%= Math.round((vps.age_minutes || 0) / 60) %> h), stav kontejnerů nemusí odpovídat.
     <% } else { %>Stav kontejnerů z VPS <%= vps.hostname ? `(${vps.hostname}) ` : '' %>před <%= vps.age_minutes %> min<%= vps.last_backup ? ` · poslední záloha databází před ${vps.last_backup.age_hours} h` : '' %>.<% } %>
   </div>
+  <% if (!locals.omezeny) { %>
   <div style="display:flex;gap:8px;">
     <a href="/monitoring" class="btn btn-ghost btn-sm">Monitoring VPS</a>
     <button class="btn btn-primary btn-sm" data-modal-open="modalAddItem">+ Přidat podprojekt</button>
   </div>
+  <% } %>
 </div>
 
 <% if (items.length) { %>
@@ -360,8 +368,12 @@
 <div class="card">
   <div class="prazdno">
     <strong>Zatím žádné podprojekty</strong>
+    <% if (locals.omezeny) { %>
+    K žádnému podprojektu tohoto projektu nemáte přístup.
+    <% } else { %>
     Přidejte web, e-shop, ERP nebo třeba konzultace. Když podprojekt dostane kontejner na VPS, produkční adresu nebo healthcheck, ukáže se u něj stav aplikace a projekt ho bude hlídat.
     <div><button class="btn btn-primary btn-sm" data-modal-open="modalAddItem">+ Přidat podprojekt</button></div>
+    <% } %>
   </div>
 </div>
 <% } %>
@@ -369,7 +381,7 @@
 <div class="card" style="margin-top:16px;">
   <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
     <strong>Domény</strong>
-    <a href="/monitoring/domeny" style="font-size:12px;color:var(--link);">Všechny domény →</a>
+    <% if (!locals.omezeny) { %><a href="/monitoring/domeny" style="font-size:12px;color:var(--link);">Všechny domény →</a><% } %>
   </div>
   <% if (domeny.length) { %>
   <div class="table-wrapper" style="border:none;border-radius:0;">
@@ -388,13 +400,15 @@
     </table>
   </div>
   <% } else { %>
-  <div class="card-body" style="font-size:13px;color:var(--text-muted);padding-bottom:0;"><%= wedos ? 'Projekt nepoužívá žádnou doménu z WEDOS. Jinou přidejte níž.' : 'Domény z WEDOS se zatím nenačítají (chybí přístup k WEDOS WAPI). Doménu přidejte ručně.' %></div>
+  <div class="card-body" style="font-size:13px;color:var(--text-muted);<%= locals.omezeny ? '' : 'padding-bottom:0;' %>"><%= locals.omezeny ? 'Adresy vašich podprojektů nemají žádnou evidovanou doménu.' : wedos ? 'Projekt nepoužívá žádnou doménu z WEDOS. Jinou přidejte níž.' : 'Domény z WEDOS se zatím nenačítají (chybí přístup k WEDOS WAPI). Doménu přidejte ručně.' %></div>
   <% } %>
+  <% if (!locals.omezeny) { %>
   <form method="post" action="/projekty/<%= project.id %>/domeny/pridat" class="card-body" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
     <div class="form-group" style="flex:1;min-width:180px;"><label class="form-label" for="domena-nova">Přidat doménu</label><input type="text" id="domena-nova" name="name" class="form-control" placeholder="firma.cz" required></div>
     <div class="form-group"><label class="form-label" for="domena-expirace">Expirace</label><input type="date" id="domena-expirace" name="expires_on" class="form-control"></div>
     <button type="submit" class="btn btn-outline btn-sm">Přidat</button>
   </form>
+  <% } %>
 </div>
 
 <% } else if (currentTab === 'podprojekty') { %>
@@ -789,9 +803,9 @@
 <%- include('../../includes/interakce', { osa, krok, akce: `/projekty/${project.id}/interakce`, contacts, DRUHY_INTERAKCI, popisDruhu }) %>
 <% } %>
 
-<!-- ═══ Modály ═══ -->
+<!-- ═══ Modály ═══ (omezený na podprojekty nic nezakládá) -->
 
-<% if (currentTab === 'podprojekty') { %>
+<% if (currentTab === 'podprojekty' && !locals.omezeny) { %>
 <!-- Přidat podprojekt -->
 <div class="modal-backdrop" id="modalAddItem">
   <div class="modal modal-lg">

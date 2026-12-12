@@ -15,7 +15,7 @@
 import { ACCESS_KEYS, isAllowed, visibleSections } from './access.js';
 import { PODKLAD_STAVY } from './hr.js';
 import { popisStavu, rozsahPoptavek } from './poptavky.js';
-import { firmaVRozsahu, kontaktVRozsahu, vRozsahu } from './rozsah-eshopu.js';
+import { firmaVRozsahu, kontaktVRozsahu, projektVRozsahu, vRozsahu } from './rozsah-eshopu.js';
 import { popisStavuNabidky, rozsahNabidek, zobrazenyStav } from './nabidky.js';
 import { DRUHY_NAKUPU, hledaniNakupu, popisStavuNakupu } from './nakupni-doklady.js';
 
@@ -253,10 +253,12 @@ export const SKUPINY = [
   {
     klic: 'projekty', nazev: 'Projekty', pravo: 'projekty.seznam',
     odkazSeznam: (q) => `/projekty?q=${encodeURIComponent(q)}`,
-    dotaz: (sql, vzor, limit) => sql`
+    // Omezený na podprojekty jen projekty se svým podprojektem (src/rozsah-eshopu.js).
+    dotaz: (sql, vzor, limit, user) => sql`
       SELECT p.id, p.name, p.status, c.name AS firma
         FROM projects p JOIN crm_companies c ON c.id = p.company_id
-       WHERE p.name ILIKE ${vzor} OR c.name ILIKE ${vzor}
+       WHERE (p.name ILIKE ${vzor} OR c.name ILIKE ${vzor})
+         AND ${projektVRozsahu(sql, user)}
        ORDER BY p.modified_at DESC LIMIT ${limit}`,
     polozka: (r) => ({ titulek: r.name, popis: r.firma || '', url: `/projekty/${r.id}`, stitek: r.status || '' }),
   },

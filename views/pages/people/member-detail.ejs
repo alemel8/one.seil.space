@@ -187,13 +187,16 @@
         <% } %>
       </div>
       <div style="font-size:13px;color:var(--text-muted);margin:-8px 0 18px;">
-        E-shopy:
-        <% if (!member.jen_vybrane_eshopy) { %>
+        Podprojekty:
+        <% if (member.is_admin) { %>
+          <strong style="color:var(--text-primary);">všechny</strong>, správce omezený být nemůže.
+        <% } else if (!member.jen_vybrane_eshopy) { %>
           <strong style="color:var(--text-primary);">všechny</strong>, včetně dokladů bez e-shopu.
-        <% } else if (!eshopyClena.length) { %>
-          <strong style="color:var(--danger);">žádný</strong>: nevidí data žádného e-shopu ani doklady bez e-shopu.
-        <% } else { %>
-          jen <strong style="color:var(--text-primary);"><%= eshopyClena.map(e => e.name).join(', ') %></strong>, doklady bez e-shopu nevidí.
+        <% } else if (!podprojektyClena.length) { %>
+          <strong style="color:var(--danger);">žádný</strong>: v Projektech nevidí nic, v modulech nevidí data žádného e-shopu ani doklady bez e-shopu.
+        <% } else { const eshopyZPodprojektu = [...new Set(podprojektyClena.map(p => p.shop_name).filter(Boolean))]; %>
+          jen <strong style="color:var(--text-primary);"><%= podprojektyClena.map(p => `${p.name} (${p.project_name})`).join(', ') %></strong>.
+          <% if (eshopyZPodprojektu.length) { %>V modulech vidí data e-shopů <%= eshopyZPodprojektu.join(', ') %>, doklady bez e-shopu ne.<% } else { %>Žádný z nich nemá e-shop, v modulech nevidí data žádného e-shopu.<% } %>
         <% } %>
       </div>
 

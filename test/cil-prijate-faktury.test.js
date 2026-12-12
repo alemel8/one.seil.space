@@ -14,6 +14,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas } from './pomocnici/server.js';
+import { dejPodprojekty, projektSEshopy } from './pomocnici/podprojekty.js';
 import { PRAVIDLA_CILE, pravidloCile, popisPravidel } from '../src/cil-prijate-faktury.js';
 
 const TOP = '01546449';
@@ -61,13 +62,14 @@ test('pravidla: popis pro nápovědu formuláře s názvy e-shopů', () => {
 describe('proti serveru', { skip: PRESKOCIT }, () => {
   const r = crypto.randomBytes(4).toString('hex');
   const uklid = { users: [], sids: [], shops: [], faktury: [] };
-  let sql, spravce, jenDilna, jenToneracek, toneracek, dilna;
+  let sql, spravce, jenDilna, jenToneracek, toneracek, dilna, podprojekt;
+  const firmaProjektu = `tst-cil-pf-${r}`;
 
   async function uzivatel(prefix, { admin = false, eshopy = null } = {}) {
     const [u] = await sql`INSERT INTO users (email, password_hash, first_name, last_name, is_admin, is_active, jen_vybrane_eshopy)
       VALUES (${`${prefix}-${r}@example.invalid`}, 'x', 'Test', ${prefix}, ${admin}, TRUE, ${eshopy !== null}) RETURNING id`;
     uklid.users.push(u.id);
-    for (const s of eshopy ?? []) await sql`INSERT INTO user_eshopy (user_id, shop_id) VALUES (${u.id}, ${s})`;
+    await dejPodprojekty(sql, u.id, (eshopy ?? []).map((s) => podprojekt.get(s)));
     const { sid, cookie } = await prihlas(sql, u.id);
     uklid.sids.push(sid);
     return { id: u.id, cookie };
@@ -98,6 +100,7 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     await serverBezi();
     toneracek = await eshop('toneracek', 'Toneráček.cz');
     dilna = await eshop('dilnavlnenka', 'DílnaVlněnka.cz');
+    ({ podprojekt } = await projektSEshopy(sql, { firmaId: firmaProjektu, nazev: `Projekt cíle ${r}`, eshopy: [toneracek, dilna] }));
     spravce = await uzivatel('cil-spravce', { admin: true });
     jenDilna = await uzivatel('cil-dilna', { eshopy: [dilna] });
     jenToneracek = await uzivatel('cil-toner', { eshopy: [toneracek] });
@@ -108,6 +111,7 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     if (uklid.faktury.length) await sql`DELETE FROM accounting_invoices WHERE id = ANY(${uklid.faktury})`;
     if (uklid.sids.length) await sql`DELETE FROM session WHERE sid = ANY(${uklid.sids})`;
     if (uklid.users.length) await sql`DELETE FROM users WHERE id = ANY(${uklid.users})`;
+    await sql`DELETE FROM crm_companies WHERE id = ${firmaProjektu}`;
     if (uklid.shops.length) await sql`DELETE FROM shops WHERE id = ANY(${uklid.shops})`;
     await sql.end();
   });

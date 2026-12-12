@@ -13,7 +13,7 @@ import { getDb, closeAll } from './db.js';
 import { runMigrations } from './migrate.js';
 import { PgSessionStore } from './session-store.js';
 import { matchAccessItem, isAllowed } from './access.js';
-import { strazRozsahu, overPokrytiAdres } from './rozsah-eshopu.js';
+import { strazRozsahu, overPokrytiAdres, sloupceRozsahu } from './rozsah-eshopu.js';
 import { sestavMenu } from './menu.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -128,18 +128,16 @@ fastify.addHook('preHandler', async (request, reply) => {
   if (request.session.userId) {
     // Přístupová matice se veze s uživatelem – sidebar i strážce rout ji
     // potřebují na každý požadavek, druhý dotaz by byl zbytečný.
-    // Rozsah e-shopů (migrace 078) taky: hlídá ho isAllowed i strážce záznamů.
+    // Rozsah podprojektů (migrace 078 a 079) taky: hlídá ho isAllowed
+    // i strážce záznamů, e-shopy plynou z vybraných podprojektů.
     const rows = await sql`
       SELECT u.id, u.public_id, u.email, u.first_name, u.last_name,
-             u.is_admin, u.is_active, u.photo, u.jen_vybrane_eshopy,
+             u.is_admin, u.is_active, u.photo,
              COALESCE((
                SELECT jsonb_object_agg(a.access_key, a.allowed)
                  FROM user_access a WHERE a.user_id = u.id
              ), '{}'::jsonb) AS access,
-             COALESCE((
-               SELECT array_agg(e.shop_id ORDER BY e.shop_id)
-                 FROM user_eshopy e WHERE e.user_id = u.id
-             ), '{}'::int[]) AS eshopy
+             ${sloupceRozsahu(sql)}
         FROM users u
        WHERE u.id = ${request.session.userId} AND u.is_active = TRUE
     `;
@@ -189,10 +187,10 @@ fastify.addHook('preHandler', async (request, reply) => {
   }, { layout: 'layouts/base.ejs' });
 });
 
-// ── Strážce rozsahu e-shopů ──────────────────────────────────
-// Člověku omezenému na vybrané e-shopy odepře záznam cizího e-shopu (404)
-// a adresy s daty bez e-shopu (403). Seznamy a součty filtrují routy samy
-// (src/rozsah-eshopu.js). Ostatních lidí se netýká.
+// ── Strážce rozsahu podprojektů ──────────────────────────────
+// Člověku omezenému na vybrané podprojekty odepře záznam mimo rozsah (404),
+// adresy s daty bez e-shopu (403) a úpravy projektů (403). Seznamy a součty
+// filtrují routy samy (src/rozsah-eshopu.js). Ostatních lidí se netýká.
 
 fastify.addHook('preHandler', strazRozsahu(sql));
 

@@ -4,7 +4,7 @@
   const meta = PROJECT_TYPES[item.type] || { label: item.type, icon: 'web.svg', color: 'var(--text-muted)' };
   // Režim úprav (src/upravy.js): jeden formulář záznamu, bez JS otevře úpravy ?upravit=1.
   const formular = 'formPodprojekt';
-  const rezim = rezimUprav ? 'upravy' : 'zobrazeni';
+  const rezim = rezimUprav && !locals.omezeny ? 'upravy' : 'zobrazeni'; // omezený jen čte
   const urlZpet = `/projekty/podprojekty/${item.id}`;
 %>
 
@@ -19,14 +19,21 @@
       <h1 style="margin:0;"><%= item.name %></h1>
       <span class="badge badge-<%= tonStavu(item.status) %>"><%= item.status %></span>
     </div>
+    <% if (locals.omezeny) { %>
+    <p><%= meta.label %> · Klient: <%= item.company_name %> · jen ke čtení</p>
+    <% } else { %>
     <p><%= meta.label %> · Klient: <a href="/crm/firmy/<%= item.company_id %>" style="color:var(--link);"><%= item.company_name %></a></p>
+    <% } %>
   </div>
+  <%# Omezený na podprojekty podprojekt jen prohlíží (strážce, src/rozsah-eshopu.js). %>
+  <% if (!locals.omezeny) { %>
   <div class="page-header-akce">
     <form method="post" action="/projekty/podprojekty/<%= item.id %>/smazat" onsubmit="return confirm('Smazat tento podprojekt?');" style="display:inline;">
       <button type="submit" class="btn btn-outline" style="color:var(--danger);">Smazat</button>
     </form>
     <%- include('../../includes/upravit', { formular, urlUpravit: '?upravit=1', urlZpet }) %>
   </div>
+  <% } %>
 </div>
 
 <% if (saved) { %>
@@ -80,7 +87,7 @@
     <div class="card jen-zobrazeni" id="nasazeni">
       <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
         <strong>Nasazení</strong>
-        <% if (coolifyApi && item.vps_container) { %>
+        <% if (coolifyApi && item.vps_container && !locals.omezeny) { %>
         <button type="submit" form="formNasazeni" class="btn btn-outline btn-sm">Stáhnout z Coolify</button>
         <% } %>
       </div>
@@ -150,7 +157,7 @@
               <% if (health.error) { %><div style="color:var(--danger);"><%= health.error %></div><% } %>
             </div>
           <% } else { %>
-            <div style="color:var(--text-muted);">Bez napojeného healthchecku. Přidejte ho tužkou nahoře.</div>
+            <div style="color:var(--text-muted);">Bez napojeného healthchecku.<%= locals.omezeny ? '' : ' Přidejte ho tužkou nahoře.' %></div>
             <% if (isAdmin && /^https?:\/\//i.test(item.production_url || '')) { %>
             <button type="submit" form="formHealthcheck" class="btn btn-outline btn-sm jen-zobrazeni" style="margin-top:8px;align-self:flex-start;">Hlídat produkční URL</button>
             <% } %>
@@ -163,7 +170,7 @@
           <% } else { %><div><%= ssl.days_left < 0 ? 'vypršel' : `platí ještě ${ssl.days_left} dní` %> (do <%= fmtD(ssl.expires) %>)<%= ssl.issuer ? `, ${ssl.issuer}` : '' %></div><% } %>
         </div>
         <% } %>
-        <a href="/monitoring" style="font-size:12px;color:var(--link);">Zobrazit monitoring VPS →</a>
+        <% if (!locals.omezeny) { %><a href="/monitoring" style="font-size:12px;color:var(--link);">Zobrazit monitoring VPS →</a><% } %>
       </div>
     </div>
 
@@ -173,6 +180,26 @@
       <div class="card-body" style="font-size:13px;">
         <div style="font-weight:600;margin-bottom:4px;"><%= shop.name %></div>
         <% if (/^https?:\/\//i.test(shop.url || '')) { %><a href="<%= shop.url %>" target="_blank" rel="noopener noreferrer" style="color:var(--link);"><%= shop.url %></a><% } else if (shop.url) { %><%= shop.url %><% } %>
+      </div>
+    </div>
+    <% } %>
+
+    <% if (locals.smiPristupy) { %>
+    <div class="card">
+      <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <strong>Přístup</strong>
+        <a href="/lide/pristupy" style="font-size:12px;color:var(--link);">Přístupy →</a>
+      </div>
+      <div class="card-body" style="font-size:13px;display:flex;flex-direction:column;gap:6px;">
+        <% if (lideSPristupem.length) { %>
+          <div>Z omezených lidí ho vidí:</div>
+          <ul style="margin:0;padding-left:18px;">
+            <% lideSPristupem.forEach(u => { %><li><a href="/lide/tym/<%= u.public_id %>?tab=pristupy" style="color:var(--link);"><%= [u.first_name, u.last_name].filter(Boolean).join(' ') || u.email %></a><%= u.is_active ? '' : ' (neaktivní)' %></li><% }) %>
+          </ul>
+        <% } else { %>
+          <div>Nikdo z omezených lidí.</div>
+        <% } %>
+        <div style="color:var(--text-muted);">Lidé bez omezení a správci vidí všechny podprojekty<%= shop ? `, omezení s tímto podprojektem i data e-shopu ${shop.name}` : '' %>.</div>
       </div>
     </div>
     <% } %>

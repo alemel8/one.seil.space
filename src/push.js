@@ -1,6 +1,7 @@
 import webpush from 'web-push';
 import { getDb } from './db.js';
 import { isAllowed } from './access.js';
+import { clovekVidiEshop, sloupceRozsahu } from './rozsah-eshopu.js';
 
 const VAPID_PUBLIC  = process.env.VAPID_PUBLIC_KEY;
 const VAPID_PRIVATE = process.env.VAPID_PRIVATE_KEY;
@@ -43,8 +44,8 @@ export async function sendPushToAll(payload, type = 'new_order', { shopId = null
 
   // Načti subscriptions uživatelů, kteří mají daný typ notifikace povolený.
   // Uživatelé bez záznamu v prefs mají výchozí hodnotu TRUE.
-  // Člověk omezený na vybrané e-shopy (migrace 078) dostane jen notifikaci
-  // e-shopu svého rozsahu (`shopId`); bez e-shopu (VPS, lhůty faktur) žádnou.
+  // Člověk omezený na vybrané podprojekty (migrace 079) dostane jen notifikaci
+  // e-shopu svého podprojektu (`shopId`); bez e-shopu (VPS, lhůty faktur) žádnou.
   const subs = await sql`
     SELECT ps.endpoint, ps.p256dh, ps.auth
     FROM push_subscriptions ps
@@ -55,8 +56,7 @@ export async function sendPushToAll(payload, type = 'new_order', { shopId = null
         WHEN 'new_order' THEN COALESCE(p.notify_new_order, TRUE)
         ELSE TRUE
       END
-      AND (NOT u.jen_vybrane_eshopy
-           OR EXISTS (SELECT 1 FROM user_eshopy e WHERE e.user_id = u.id AND e.shop_id = ${shopId}::int))
+      AND ${clovekVidiEshop(sql, shopId)}
   `;
 
   if (!subs.length) {
@@ -97,13 +97,13 @@ export async function sendPushOpravnenym({ pravo, pref, krome = null, vyber = nu
 export async function prijemciPushe(sql, { pravo, pref, krome = null, vyber = null }) {
   const sloupec = PREFERENCE[pref];
   if (!sloupec) throw new Error(`Neznámá preference notifikace: ${pref}`);
-  // Rozsah e-shopů se veze s uživatelem jako v src/server.js: isAllowed
+  // Rozsah podprojektů se veze s uživatelem jako v src/server.js: isAllowed
   // i `vyber` (poptávka jen lidem jejího e-shopu) ho potřebují.
   const lide = await sql`
-    SELECT u.id, u.is_admin, u.jen_vybrane_eshopy,
+    SELECT u.id, u.is_admin,
            COALESCE((SELECT jsonb_object_agg(a.access_key, a.allowed)
                        FROM user_access a WHERE a.user_id = u.id), '{}'::jsonb) AS access,
-           COALESCE((SELECT array_agg(e.shop_id) FROM user_eshopy e WHERE e.user_id = u.id), '{}'::int[]) AS eshopy
+           ${sloupceRozsahu(sql)}
       FROM users u
       LEFT JOIN user_notification_prefs p ON p.user_id = u.id
      WHERE u.is_active

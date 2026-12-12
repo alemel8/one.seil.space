@@ -112,16 +112,38 @@ export default async function peopleRoutes(fastify) {
   // do systému přibyli (Aleš, Nikola, Lukáš H., Lukáš T., …).
   fastify.get('/lide/pristupy', async (request, reply) => {
     const members = await sql`SELECT * FROM users ORDER BY id`;
-    const [matrix, rozsahy, eshopy] = await Promise.all([
+    const [matrix, rozsahy, podprojekty, eshopyBezPodprojektu] = await Promise.all([
       loadAccessMatrix(sql, members.map(m => m.id)),
       nactiRozsahy(sql, members.map(m => m.id)),
-      // Neaktivní e-shopy taky: omezení na ně platí dál a jejich data v systému zůstávají.
-      sql`SELECT id, name, slug, active FROM shops ORDER BY active DESC, id`,
+      // Všechny podprojekty po projektech, i pozastavené a dokončené: omezení
+      // na ně platí dál a data jejich e-shopů v systému zůstávají.
+      sql`
+        SELECT pi.id, pi.name, pi.type, pi.status, pi.shop_id, s.name AS shop_name,
+               p.id AS project_id, p.name AS project_name, p.status AS project_status
+          FROM project_items pi
+          JOIN projects p ON p.id = pi.project_id
+          LEFT JOIN shops s ON s.id = pi.shop_id
+         ORDER BY p.status = 'Archivováno', p.name, p.id, pi.name, pi.id`,
+      // E-shop bez podprojektu omezený neuvidí nikdy; matice na to upozorní.
+      sql`SELECT s.id, s.name FROM shops s
+           WHERE NOT EXISTS (SELECT 1 FROM project_items pi WHERE pi.shop_id = s.id)
+           ORDER BY s.active DESC, s.name`,
     ]);
+    // Skupiny po projektech v pořadí dotazu.
+    const projektyPodprojektu = [];
+    for (const it of podprojekty) {
+      let skupina = projektyPodprojektu.at(-1);
+      if (skupina?.id !== it.project_id) {
+        skupina = { id: it.project_id, name: it.project_name, status: it.project_status, items: [] };
+        projektyPodprojektu.push(skupina);
+      }
+      skupina.items.push(it);
+    }
 
     return reply.view('pages/people/access.ejs', {
       pageTitle: 'Přístupy', currentPath: '/lide/pristupy', user: request.user,
-      members, matrix, rozsahy, eshopy, sections: ACCESS_SECTIONS, isAllowed, verzeKatalogu: VERZE_KATALOGU,
+      members, matrix, rozsahy, projektyPodprojektu, eshopyBezPodprojektu,
+      sections: ACCESS_SECTIONS, isAllowed, verzeKatalogu: VERZE_KATALOGU,
       saved: request.query.saved === '1', zastarale: request.query.error === 'zastarale',
     }, { layout: 'layouts/base.ejs' });
   });
@@ -168,15 +190,16 @@ export default async function peopleRoutes(fastify) {
       }));
     }
 
-    // Rozsah e-shopů (migrace 078): esh__<id>__omezit a esh__<id>__<shop>.
-    // Ukládá se se stejnými sloupci jako matice; neznámý e-shop ulozRozsah zahodí.
-    const rozsahy = new Map([...perUser.keys()].map(id => [id, { omezeny: false, eshopy: [] }]));
+    // Rozsah podprojektů (migrace 079): pp__<id>__omezit a pp__<id>__p_<podprojekt>.
+    // Ukládá se se stejnými sloupci jako matice; neznámý podprojekt ulozRozsah
+    // zahodí, správci uloží vlajku vypnutou.
+    const rozsahy = new Map([...perUser.keys()].map(id => [id, { omezeny: false, podprojekty: [] }]));
     for (const field of Object.keys(b)) {
-      const match = /^esh__(\d+)__(omezit|\d+)$/.exec(field);
+      const match = /^pp__(\d+)__(?:(omezit)|p_([A-Za-z0-9_-]{1,64}))$/.exec(field);
       if (!match || !rozsahy.has(Number(match[1]))) continue;
       const r = rozsahy.get(Number(match[1]));
-      if (match[2] === 'omezit') r.omezeny = true;
-      else r.eshopy.push(Number(match[2]));
+      if (match[2]) r.omezeny = true;
+      else r.podprojekty.push(match[3]);
     }
 
     await sql.begin(async tx => {
@@ -205,9 +228,18 @@ export default async function peopleRoutes(fastify) {
 
     const matrix = await loadAccessMatrix(sql, [member.id]);
     member.access = matrix[member.id] ?? {};
-    // Rozsah e-shopů do přehledu přístupů (isAllowed čte jen vlajku z řádku users).
-    const eshopyClena = member.jen_vybrane_eshopy
-      ? await sql`SELECT s.name FROM user_eshopy e JOIN shops s ON s.id = e.shop_id WHERE e.user_id = ${member.id} ORDER BY s.name`
+    // Rozsah podprojektů do přehledu přístupů (isAllowed čte jen vlajku z řádku
+    // users). Správce omezený není, ani s vlajkou v databázi.
+    member.jen_vybrane_eshopy = Boolean(member.jen_vybrane_eshopy && !member.is_admin);
+    const podprojektyClena = member.jen_vybrane_eshopy
+      ? await sql`
+          SELECT pi.name, p.name AS project_name, s.name AS shop_name
+            FROM user_podprojekty up
+            JOIN project_items pi ON pi.id = up.project_item_id
+            JOIN projects p ON p.id = pi.project_id
+            LEFT JOIN shops s ON s.id = pi.shop_id
+           WHERE up.user_id = ${member.id}
+           ORDER BY p.name, pi.name`
       : [];
 
     // Počty do popisků záložek se musí spočítat vždy, obsah jen pro tu
@@ -242,7 +274,7 @@ export default async function peopleRoutes(fastify) {
       pageTitle: (`${member.first_name} ${member.last_name}`.trim() || member.email),
       currentPath: '/lide/tym', user: request.user, member,
       sections: ACCESS_SECTIONS, isAllowed,
-      currentTab, pocty, ucet, strany, ...data, eshopyClena,
+      currentTab, pocty, ucet, strany, ...data, podprojektyClena,
       maData: pocty.podklady + pocty.mzdy + pocty.platby > 0,
       zalozkyPovolene,
       PLATBA_DRUHY, PODKLAD_STAVY,

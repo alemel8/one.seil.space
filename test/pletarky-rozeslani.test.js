@@ -1059,7 +1059,8 @@ describe('rozeslání nad databází', { skip: PRESKOCIT }, () => {
     const sVsemi = { id: 1, is_admin: true, access: { 'ucetnictvi.poptavky-vse': true } };
     assert.equal(x.vyber(sVsemi), vidiVsechnyPoptavky(sVsemi));
     assert.equal(x.vyber({ id: 2, is_admin: true, access: {} }), false);
-    assert.equal(x.vyber({ ...sVsemi, jen_vybrane_eshopy: true, eshopy: [] }), false);
+    assert.equal(x.vyber({ ...sVsemi, jen_vybrane_eshopy: true, eshopy: [] }), true, 'správce omezený není ani s vlajkou');
+    assert.equal(x.vyber({ ...sVsemi, is_admin: false, jen_vybrane_eshopy: true, eshopy: [] }), false, 'omezený Všechny systémy nemá');
 
     const odeslane = [];
     const vysledek = await pushObsluze(sql, { ...q, vyrizuje: vyrizujici }, { body: 'Pletařka odpověděla.' }, {

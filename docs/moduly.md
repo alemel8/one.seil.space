@@ -826,6 +826,12 @@ všechno, co se klienta týká. Detail `/projekty/:id` má záložky (`?tab=`):
 Hlavička projektu ukazuje souhrnný stav aplikací (`souhrnAplikaci()`): projekt
 bez aplikace má odznak *Bez aplikace na VPS*, seznam projektů *bez aplikace*.
 
+Člověk omezený na vybrané podprojekty (Přístupy, viz *Rozsah podprojektů*
+u Lidé & tým) vidí jen projekty se svým podprojektem, na detailu jen záložku
+Podprojekty se svými podprojekty a vše jen ke čtení. Detail podprojektu
+ukazuje tomu, kdo smí na Přístupy, kartu *Přístup*: kdo z omezených lidí
+podprojekt má.
+
 | Route | Popis |
 |---|---|
 | `GET /projekty` | Seznam projektů; odkaz na Šablony faktur s počtem šablon bez projektu |
@@ -2405,32 +2411,47 @@ Pravidla vyhodnocení:
 
 Přehled toho, co konkrétní člověk vidí, je na `/lide/tym/:id?tab=pristupy`.
 
-### Rozsah e-shopů (migrace 078)
+### Rozsah podprojektů (migrace 078 a 079)
 
-Matice říká, který modul kdo vidí; rozsah e-shopů říká, data kterých e-shopů
-v nich uvidí (rozhodnutí majitele 12. 12. 2026, první případ: člověk jen pro
-Osami). Je to jedno nastavení na člověka, v matici první řádky „Jen vybrané
-e-shopy“ a pod ním jednotlivé e-shopy (`esh__<id>__omezit`, `esh__<id>__<shop>`).
-Ukládá se v `users.jen_vybrane_eshopy` a `user_eshopy`; výběr bez vlajky se
-nepoužije, vlajka bez výběru znamená žádná data.
+Matice říká, který modul kdo vidí; rozsah říká, které podprojekty a data
+kterých e-shopů v nich uvidí (rozhodnutí majitele 12. 12. 2026, první případ:
+člověk jen pro Osami a Isvanu). Přiděluje se po podprojektech z Projektů, ne po
+e-shopech: v matici je oddíl Podprojekty s řádkem „Jen vybrané podprojekty“
+(`pp__<id>__omezit`) a pod ním podprojekty seskupené po projektech, u každého
+jeho e-shop (`pp__<id>__p_<podprojekt>`). Ukládá se v `users.jen_vybrane_eshopy`
+a `user_podprojekty`; výběr bez vlajky se nepoužije, vlajka bez výběru znamená
+žádná data. E-shopy člověka plynou z `project_items.shop_id` vybraných
+podprojektů (`sloupceRozsahu` při načtení uživatele); e-shop bez podprojektu
+omezenému přidělit nejde, matice na takový e-shop upozorní. Správce
+(`is_admin`) omezený není nikdy, vlajka se mu neuloží a v databázi se
+nepoužije. Tabulka `user_eshopy` z migrace 078 zůstává jen kvůli návratu na
+starší kód; migrace 079 její výběr převedla na podprojekty s tím e-shopem.
 
 Omezený člověk:
 
-- vidí jen záznamy svých e-shopů: objednávky, vydané i přijaté faktury
+- v Projektech vidí jen projekty se svým podprojektem a v nich jen svoje
+  podprojekty (záložka Podprojekty, stav aplikace, nasazení, domény jejich
+  adres), vše jen ke čtení: zakládat, upravovat a mazat projekty ani
+  podprojekty nemůže (jinak by si připojil cizí e-shop). Přehled, fakturaci,
+  smlouvy, práci, interakce a šablony faktur nevidí;
+- vidí jen záznamy e-shopů svých podprojektů: objednávky, vydané i přijaté faktury
   (přijatá má nově pole E-shop), poptávky, nabídky, nákupní doklady,
   pletařky, upomínky, katalog, slevové kódy, marketing a domovskou stránku;
 - záznamy bez e-shopu nevidí (doklady SEILu, přijaté bez e-shopu);
 - kontakt a firmu vidí, jen když mají objednávku, fakturu, poptávku nebo
   nákupní doklad jeho e-shopu (kontakt i účet v e-shopu); ručně je nezakládá;
 - sekce bez dat e-shopů nemá ani se zaškrtnutím (`bezEshopu` v katalogu):
-  Banka, Účtenky, Vydané objednávky, Sklad, Lidé & Kultura, Nastavení;
-  Projekty, Práce a Monitoring řídí jen matice.
+  Banka, Účtenky, Vydané objednávky, Sklad, Monitoring (VPS a domény celé
+  firmy), Lidé & Kultura, Nastavení; Projekty a Práce řídí matice (Práce bez
+  dalšího omezení).
 
 Hlídání je dvojí. Seznamy a součty filtruje kód modulu (`vRozsahu`,
-`kontaktVRozsahu`, `firmaVRozsahu` v `src/rozsah-eshopu.js`). Adresy hlídá
-`strazRozsahu` (preHandler za strážcem matice) podle vzoru routy: záznam mimo
-rozsah je 404, odepřená adresa 403 a `?eshop=` nebo pole `eshop` s cizím
-e-shopem 404. Každá adresa pod `/ucetnictvi`, `/crm`, `/marketing`, `/obchod`,
+`kontaktVRozsahu`, `firmaVRozsahu`, `projektVRozsahu`, `podprojektVRozsahu`
+v `src/rozsah-eshopu.js`). Adresy hlídá `strazRozsahu` (preHandler za strážcem
+matice) podle vzoru routy: záznam mimo rozsah je 404, odepřená adresa 403,
+jiná metoda než GET u záznamu jen ke čtení (projekt, podprojekt) 403
+a `?eshop=` nebo pole `eshop` s cizím e-shopem 404. Každá adresa pod
+`/projekty`, `/ucetnictvi`, `/crm`, `/marketing`, `/obchod`,
 `/doklady`, `/media`, `/hledat` a datovými `/api/…` musí mít pravidlo
 v `PRAVIDLA_ADRES`, jinak se server nespustí (`overPokrytiAdres`): nová stránka
 tak nemůže omezenému potichu ukázat všechno. Push o nové objednávce a upozornění

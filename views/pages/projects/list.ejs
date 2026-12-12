@@ -9,6 +9,8 @@
     <h1>Projekty</h1>
     <p><%= total.toLocaleString('cs-CZ') %> <%= nazev %><%= maFiltr ? (malo ? ' odpovídají filtru' : ' odpovídá filtru') : ' celkem' %></p>
   </div>
+  <%# Omezený na podprojekty (src/rozsah-eshopu.js) projekty jen prohlíží. %>
+  <% if (!locals.omezeny) { %>
   <div class="page-header-akce">
     <a href="/projekty/sablony" class="btn btn-outline">Šablony faktur<% if (sablonBezProjektu) { %> <span class="badge badge-varovani" title="Šablony bez projektu"><%= sablonBezProjektu %> bez projektu</span><% } %></a>
     <button class="btn btn-primary" data-modal-open="modalCreateProject">
@@ -16,6 +18,7 @@
       Nový projekt
     </button>
   </div>
+  <% } %>
 </div>
 
 <!-- Hledání + filtr -->
@@ -72,13 +75,19 @@
       <strong>Filtru neodpovídá žádný projekt</strong>
       <a href="/projekty" class="btn btn-outline btn-sm">Zrušit filtr</a>
     <% } else { %>
+      <% if (locals.omezeny) { %>
+      <strong>Žádný projekt</strong>
+      Zatím nemáte přístup k žádnému podprojektu. Přidělí ho správce v Lidé &amp; Kultura → Přístupy.
+      <% } else { %>
       <strong>Zatím žádné projekty</strong>
       První založte tlačítkem Nový projekt.
+      <% } %>
     <% } %>
   </div>
 </div>
 <% } %>
 
+<% if (!locals.omezeny) { %>
 <!-- Modal: Nový projekt -->
 <div class="modal-backdrop" id="modalCreateProject">
   <div class="modal modal-sm">
@@ -124,3 +133,4 @@
     </form>
   </div>
 </div>
+<% } %>

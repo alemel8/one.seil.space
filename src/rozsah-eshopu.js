@@ -1,22 +1,27 @@
-// Rozsah e-shopů: data kterých e-shopů člověk vidí (migrace 078).
+// Rozsah: které podprojekty a data kterých e-shopů člověk vidí (migrace 078
+// a 079).
 //
 // Přístupová matice (src/access.js) rozhoduje, které stránky člověk vidí.
-// Tenhle modul rozhoduje, které záznamy na nich: člověk s vlajkou
-// users.jen_vybrane_eshopy vidí jen data e-shopů z user_eshopy a nic, co
-// k e-shopu nepatří (faktury SEILu, banku, účtenky, firmy bez objednávky nebo
-// faktury jeho e-shopu). Kdo vlajku nemá, tomu se nic nemění: všechny funkce
-// tu pro něj vrací „bez omezení“ a strážce adres se ho netýká.
+// Tenhle modul rozhoduje, které záznamy na nich. Člověk s vlajkou
+// users.jen_vybrane_eshopy vidí jen podprojekty z user_podprojekty
+// (Projekty) a data e-shopů, které jsou k nim připojené
+// (project_items.shop_id): objednávky, doklady, CRM, Marketing, Obchod.
+// Nic, co k e-shopu nepatří (faktury SEILu, banku, účtenky, firmy bez
+// objednávky nebo faktury jeho e-shopu), nevidí. Kdo vlajku nemá, a správce
+// vždy, tomu se nic nemění: všechny funkce tu pro něj vrací „bez omezení“
+// a strážce adres se ho netýká.
 //
 // Omezení se vynucuje na třech místech:
 //
-//  1. Stránky bez e-shopu (Banka, Účtenky, Vydané objednávky, Sklad,
-//     Nastavení, Lidé & Kultura) mají v katalogu přístupů `bezEshopu` a
-//     isAllowed() je omezenému člověku zavře i se zaškrtnutím v matici.
-//  2. Adresy jednoho záznamu (detail faktury, objednávky, kontaktu, příloha…)
-//     hlídá centrálně strážce `strazRozsahu` podle PRAVIDLA_ADRES: záznam
-//     cizího e-shopu vrátí 404, jako by neexistoval (id jdou po sobě).
+//  1. Stránky bez dat podprojektu (Banka, Účtenky, Vydané objednávky, Sklad,
+//     Monitoring, Nastavení, Lidé & Kultura) mají v katalogu přístupů
+//     `bezEshopu` a isAllowed() je omezenému člověku zavře i se zaškrtnutím.
+//  2. Adresy jednoho záznamu (detail faktury, objednávky, kontaktu,
+//     podprojektu, příloha…) hlídá centrálně strážce `strazRozsahu` podle
+//     PRAVIDLA_ADRES: záznam mimo rozsah vrátí 404, jako by neexistoval.
 //  3. Seznamy, součty, exporty a hromadné akce filtrují samy routy přes
-//     vRozsahu() / vidiEshop(); v PRAVIDLA_ADRES mají druh 'kod'.
+//     vRozsahu() / vidiEshop() / podprojektVRozsahu(); v PRAVIDLA_ADRES mají
+//     druh 'kod'.
 //
 // Aby nová adresa neobešla omezení potichu, overPokrytiAdres() při startu
 // serveru projde všechny routy pod PREFIXY_S_DATY a každá musí mít pravidlo,
@@ -26,9 +31,12 @@ import { matchAccessItem } from './access.js';
 
 // ── Rozsah uživatele ────────────────────────────────────────────
 
-/** Omezený na vybrané e-shopy? Uživatele načítá strážce v src/server.js. */
+/**
+ * Omezený na vybrané podprojekty? Uživatele načítá strážce v src/server.js
+ * (sloupceRozsahu). Správce omezený není nikdy, ani s vlajkou v databázi.
+ */
 export function jeOmezeny(user) {
-  return Boolean(user?.jen_vybrane_eshopy);
+  return Boolean(user?.jen_vybrane_eshopy) && !user?.is_admin;
 }
 
 /** Id e-shopů, které omezený člověk vidí; null = bez omezení. */
@@ -59,6 +67,68 @@ export function vRozsahu(sql, user, sloupec) {
 /** E-shopy (objekty s `id`) z výběru, které člověk vidí. */
 export function eshopyVRozsahu(user, eshopy) {
   return (eshopy ?? []).filter(e => vidiEshop(user, e.id));
+}
+
+// ── Podprojekty ─────────────────────────────────────────────────
+
+/** Id podprojektů (project_items.id), které omezený člověk vidí; null = bez omezení. */
+export function rozsahPodprojektu(user) {
+  if (!jeOmezeny(user)) return null;
+  return (user.podprojekty ?? []).map(String).filter(Boolean);
+}
+
+/** Vidí podprojekt `id`? */
+export function vidiPodprojekt(user, id) {
+  const rozsah = rozsahPodprojektu(user);
+  return !rozsah || rozsah.includes(String(id ?? ''));
+}
+
+/**
+ * Podmínka do WHERE: podprojekt `sloupec` (fragment, např. sql`pi.id`) je
+ * v rozsahu. Bez omezení TRUE, s prázdným výběrem FALSE.
+ */
+export function podprojektVRozsahu(sql, user, sloupec) {
+  const rozsah = rozsahPodprojektu(user);
+  if (!rozsah) return sql`TRUE`;
+  if (!rozsah.length) return sql`FALSE`;
+  return sql`(${sloupec} = ANY(${rozsah}::text[]))`;
+}
+
+/** Podmínka do WHERE: projekt `sloupec` má aspoň jeden podprojekt v rozsahu. */
+export function projektVRozsahu(sql, user, sloupec = sql`p.id`) {
+  if (!jeOmezeny(user)) return sql`TRUE`;
+  return sql`EXISTS (SELECT 1 FROM project_items pi_r WHERE pi_r.project_id = ${sloupec} AND ${podprojektVRozsahu(sql, user, sql`pi_r.id`)})`;
+}
+
+/**
+ * Sloupce rozsahu k řádku `u` (users) pro každého, na koho se volá
+ * isAllowed() nebo vRozsahu(): strážce v src/server.js, příjemci pushe.
+ * Vlajka je už bez správců, e-shopy plynou z vybraných podprojektů.
+ */
+export function sloupceRozsahu(sql) {
+  return sql`
+    (u.jen_vybrane_eshopy AND NOT u.is_admin) AS jen_vybrane_eshopy,
+    COALESCE((
+      SELECT array_agg(DISTINCT pi.shop_id ORDER BY pi.shop_id)
+        FROM user_podprojekty up JOIN project_items pi ON pi.id = up.project_item_id
+       WHERE up.user_id = u.id AND pi.shop_id IS NOT NULL
+    ), '{}'::int[]) AS eshopy,
+    COALESCE((
+      SELECT array_agg(up.project_item_id ORDER BY up.project_item_id)
+        FROM user_podprojekty up WHERE up.user_id = u.id
+    ), '{}'::text[]) AS podprojekty`;
+}
+
+/**
+ * Podmínka nad `u` (users): člověk vidí data e-shopu `shopId` (push
+ * o nové objednávce). Fragment pro WHERE, shopId může být null.
+ */
+export function clovekVidiEshop(sql, shopId) {
+  return sql`(
+       NOT u.jen_vybrane_eshopy OR u.is_admin
+    OR EXISTS (SELECT 1 FROM user_podprojekty up JOIN project_items pi ON pi.id = up.project_item_id
+                WHERE up.user_id = u.id AND pi.shop_id = ${shopId}::int)
+  )`;
 }
 
 // ── Viditelnost záznamů bez vlastního e-shopu ───────────────────
@@ -130,9 +200,13 @@ function zaznam(dotaz, { cislo = false, param = 'id' } = {}) {
   };
 }
 
-/** Pravidlo s vlastním dotazem na viditelnost: vrací true/false, nebo null (nenalezeno). */
-function viditelnost(fn) {
-  return { druh: 'zaznam', over: fn };
+/**
+ * Pravidlo s vlastním dotazem na viditelnost: vrací true/false, nebo null
+ * (nenalezeno). `jenCteni`: omezený smí záznam jen otevřít, každá jiná
+ * metoda než GET a HEAD dostane 403.
+ */
+function viditelnost(fn, { jenCteni = false } = {}) {
+  return { druh: 'zaznam', over: fn, jenCteni };
 }
 
 const ODEPRIT = (duvod) => ({ druh: 'odeprit', duvod });
@@ -208,6 +282,20 @@ const mediaSoubor = viditelnost(async (sql, params) => {
   return Boolean(u);
 });
 
+// Projekt je vidět, když má aspoň jeden podprojekt v rozsahu; podprojekt,
+// když je ve výběru. Obojí jen ke čtení: úpravy projektu i podprojektu
+// (napojený e-shop, smazání) dělá člověk bez omezení, jinak by si omezený
+// mohl připojit cizí e-shop a rozšířit si rozsah.
+const projekt = viditelnost(async (sql, params, rozsah, user) => {
+  const [p] = await sql`SELECT p.id, ${projektVRozsahu(sql, user)} AS vidi FROM projects p WHERE p.id = ${String(params.id ?? '')}`;
+  return p ? p.vidi : null;
+}, { jenCteni: true });
+
+const podprojekt = viditelnost(async (sql, params, rozsah, user) => {
+  const [i] = await sql`SELECT id FROM project_items WHERE id = ${String(params.id ?? '')}`;
+  return i ? vidiPodprojekt(user, i.id) : null;
+}, { jenCteni: true });
+
 const fotkaKatalogu = viditelnost(async (sql, params, rozsah) => {
   const [f] = await sql`
     SELECT bool_and(p.shop_id = ANY(${rozsah}::int[])) AS vidi, count(*)::int AS n
@@ -234,6 +322,19 @@ export const PRAVIDLA_ADRES = Object.freeze({
   '/api/prehled/monitoring': NEUTRALNI('stav VPS a domén, řídí ho matice'),
   '/hledat': KOD('výsledky hledání v rozsahu'),
   '/api/hledat': KOD('výsledky hledání v rozsahu'),
+
+  // Projekty: jen projekty se svým podprojektem a v nich jen svoje
+  // podprojekty, ke čtení. Šablony faktur, fakturace, smlouvy, práce
+  // a interakce patří projektu klienta celému, omezený je nevidí.
+  '/projekty': KOD('jen projekty s podprojektem v rozsahu'),
+  '/projekty/vytvorit': ODEPRIT('projekt zakládá člověk bez omezení'),
+  '/projekty/sablony': ODEPRIT('šablony pravidelných faktur'),
+  '/projekty/sablony/:sid': ODEPRIT('šablony pravidelných faktur'),
+  '/projekty/sablony/:sid/*': ODEPRIT('šablony pravidelných faktur'),
+  '/projekty/podprojekty/:id': podprojekt,
+  '/projekty/podprojekty/:id/*': ODEPRIT('úpravy podprojektu dělá člověk bez omezení'),
+  '/projekty/:id': projekt,
+  '/projekty/:id/*': ODEPRIT('fakturace, smlouvy, interakce a úpravy projektu'),
 
   // Soubory
   '/doklady/soubor/:filename': souborDokladu,
@@ -367,7 +468,7 @@ export const PRAVIDLA_ADRES = Object.freeze({
  * nimi musí mít pravidlo, nebo ji musí zavírat katalog (overPokrytiAdres).
  */
 export const PREFIXY_S_DATY = Object.freeze([
-  '/ucetnictvi', '/crm', '/marketing', '/obchod', '/doklady', '/media', '/hledat',
+  '/projekty', '/ucetnictvi', '/crm', '/marketing', '/obchod', '/doklady', '/media', '/hledat',
   '/api/banka', '/api/cashflow', '/api/ucetnictvi', '/api/marketing', '/api/prehled', '/api/hledat', '/api/ares',
 ]);
 
@@ -411,10 +512,6 @@ export function overPokrytiAdres(routy) {
   }
 }
 
-/**
- * preHandler strážce: omezenému člověku odepře záznam cizího e-shopu (404)
- * a adresy s daty bez e-shopu (403). Ostatních se netýká.
- */
 /** Hodnoty parametru eshop z dotazu i těla (i opakované), neprázdné. */
 function hodnotyEshopu(request) {
   const out = [];
@@ -434,6 +531,11 @@ async function eshopParametruVRozsahu(sql, request, user) {
   return radky.every(r => vidiEshop(user, r.id));
 }
 
+/**
+ * preHandler strážce: omezenému člověku odepře záznam mimo rozsah (404),
+ * adresy s daty bez e-shopu (403) a úpravy záznamu jen ke čtení (403).
+ * Ostatních se netýká.
+ */
 export function strazRozsahu(sql) {
   return async function strazRozsahuEshopu(request, reply) {
     const user = request.user;
@@ -444,8 +546,8 @@ export function strazRozsahu(sql) {
     if (!pravidlo) return;
 
     if (pravidlo.druh === 'odeprit') {
-      request.log.info({ url: request.url, userId: user.id }, `rozsah e-shopů: ${pravidlo.duvod}`);
-      return reply.code(403).send('K těmto datům nemáte přístup: patří k jinému e-shopu nebo k žádnému.');
+      request.log.info({ url: request.url, userId: user.id }, `rozsah: ${pravidlo.duvod}`);
+      return reply.code(403).send('K těmto datům nemáte přístup: patří k jinému podprojektu nebo k žádnému.');
     }
     if (pravidlo.druh === 'neutralni') return;
 
@@ -458,6 +560,11 @@ export function strazRozsahu(sql) {
     }
     if (pravidlo.druh !== 'zaznam') return;
 
+    if (pravidlo.jenCteni && request.method !== 'GET' && request.method !== 'HEAD') {
+      request.log.info({ url: request.url, userId: user.id }, 'rozsah: záznam jen ke čtení');
+      return reply.code(403).send('Tento záznam můžete jen prohlížet. Upravit ho může člověk bez omezení.');
+    }
+
     const vidi = await pravidlo.over(sql, request.params ?? {}, rozsahEshopu(user), user);
     if (vidi === false) {
       request.log.info({ url: request.url, userId: user.id }, 'rozsah e-shopů: záznam mimo rozsah');
@@ -468,28 +575,43 @@ export function strazRozsahu(sql) {
 
 // ── Načtení a uložení ───────────────────────────────────────────
 
-/** Rozsah více lidí: { [user_id]: { omezeny, eshopy: Set } } pro matici. */
+/** Rozsah více lidí: { [user_id]: { omezeny, podprojekty: Set } } pro matici. */
 export async function nactiRozsahy(sql, userIds) {
   if (!userIds.length) return {};
   const [lide, vyber] = await Promise.all([
     sql`SELECT id, jen_vybrane_eshopy FROM users WHERE id = ANY(${userIds})`,
-    sql`SELECT user_id, shop_id FROM user_eshopy WHERE user_id = ANY(${userIds})`,
+    sql`SELECT user_id, project_item_id FROM user_podprojekty WHERE user_id = ANY(${userIds})`,
   ]);
   const out = {};
-  for (const u of lide) out[u.id] = { omezeny: u.jen_vybrane_eshopy, eshopy: new Set() };
-  for (const r of vyber) out[r.user_id]?.eshopy.add(r.shop_id);
+  for (const u of lide) out[u.id] = { omezeny: u.jen_vybrane_eshopy, podprojekty: new Set() };
+  for (const r of vyber) out[r.user_id]?.podprojekty.add(r.project_item_id);
   return out;
 }
 
-/** Uloží rozsah jednoho člověka: vlajku a celý výběr e-shopů. */
-export async function ulozRozsah(sql, userId, { omezeny, eshopy }) {
-  await sql`UPDATE users SET jen_vybrane_eshopy = ${Boolean(omezeny)}, updated_at = NOW() WHERE id = ${userId}`;
-  const ids = [...new Set(eshopy)].map(Number).filter(Number.isInteger);
-  await sql`DELETE FROM user_eshopy WHERE user_id = ${userId} AND NOT (shop_id = ANY(${ids}::int[]))`;
+/**
+ * Uloží rozsah jednoho člověka: vlajku a celý výběr podprojektů. Správce
+ * omezený být nemůže, vlajka se mu uloží vypnutá. Neznámý podprojekt se
+ * zahodí.
+ */
+export async function ulozRozsah(sql, userId, { omezeny, podprojekty }) {
+  await sql`
+    UPDATE users SET jen_vybrane_eshopy = ${Boolean(omezeny)} AND NOT is_admin, updated_at = NOW()
+     WHERE id = ${userId}`;
+  const ids = [...new Set(podprojekty ?? [])].map(String).filter(Boolean);
+  await sql`DELETE FROM user_podprojekty WHERE user_id = ${userId} AND NOT (project_item_id = ANY(${ids}::text[]))`;
   if (ids.length) {
     await sql`
-      INSERT INTO user_eshopy (user_id, shop_id)
-      SELECT ${userId}, s.id FROM shops s WHERE s.id = ANY(${ids}::int[])
+      INSERT INTO user_podprojekty (user_id, project_item_id)
+      SELECT ${userId}, pi.id FROM project_items pi WHERE pi.id = ANY(${ids}::text[])
       ON CONFLICT DO NOTHING`;
   }
+}
+
+/** Omezení lidé, kteří vidí podprojekt (detail podprojektu), podle jména. */
+export async function omezeniSPodprojektem(sql, itemId) {
+  return sql`
+    SELECT u.id, u.public_id, u.first_name, u.last_name, u.email, u.is_active
+      FROM user_podprojekty up JOIN users u ON u.id = up.user_id
+     WHERE up.project_item_id = ${itemId} AND u.jen_vybrane_eshopy AND NOT u.is_admin
+     ORDER BY u.first_name, u.last_name, u.id`;
 }

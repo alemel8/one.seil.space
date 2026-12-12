@@ -20,6 +20,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
+import { dejPodprojekty, projektSEshopy } from './pomocnici/podprojekty.js';
 import { SCHEMATA, tabulkaSchematu } from '../src/sortiment.js';
 import { planImportu, zapisImport } from '../src/sortiment-import-airtable.js';
 import { vypoctiToneracek } from '../src/sortiment-vypocty.js';
@@ -198,7 +199,11 @@ describe('zápis a stránky proti databázi a serveru', { skip: PRESKOCIT }, () 
       RETURNING id`;
     lide.push(u.id);
     for (const k of povolit) await sql`INSERT INTO user_access (user_id, access_key, allowed) VALUES (${u.id}, ${k}, TRUE)`;
-    for (const s of eshopy ?? []) await sql`INSERT INTO user_eshopy (user_id, shop_id) VALUES (${u.id}, ${s})`;
+    // Rozsah po podprojektech (migrace 079): e-shop přes podprojekt testovací firmy.
+    if (eshopy?.length) {
+      const { podprojekt } = await projektSEshopy(sql, { firmaId: `tst-sprava-pf-${r}`, nazev: `Projekt správy ${r}`, eshopy });
+      await dejPodprojekty(sql, u.id, eshopy.map((s) => podprojekt.get(s)));
+    }
     const { sid, cookie } = await prihlas(sql, u.id);
     sessions.push(sid);
     return { id: u.id, req: pozadavky(cookie) };
@@ -219,9 +224,9 @@ describe('zápis a stránky proti databázi a serveru', { skip: PRESKOCIT }, () 
     if (sessions.length) await sql`DELETE FROM session WHERE sid = ANY(${sessions})`;
     if (lide.length) {
       await sql`DELETE FROM user_access WHERE user_id = ANY(${lide})`;
-      await sql`DELETE FROM user_eshopy WHERE user_id = ANY(${lide})`;
       await sql`DELETE FROM users WHERE id = ANY(${lide})`;
     }
+    await sql`DELETE FROM crm_companies WHERE id = ${`tst-sprava-pf-${r}`}`;
     if (shopy.length) await sql`DELETE FROM shops WHERE id = ANY(${shopy})`;
     await sql.end();
   });

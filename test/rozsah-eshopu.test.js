@@ -1,7 +1,8 @@
-// Rozsah e-shopů (src/rozsah-eshopu.js, migrace 078): kdo má v Přístupech
-// zaškrtnuté „Jen vybrané e-shopy“, vidí v Účetnictví, CRM, Marketingu
-// a hledání jen záznamy svých e-shopů. Záznam bez e-shopu nevidí, sekce
-// bez e-shopu (banka, účtenky, Lidé) nemá vůbec.
+// Rozsah e-shopů (src/rozsah-eshopu.js, migrace 078 a 079): kdo má
+// v Přístupech zaškrtnuté „Jen vybrané podprojekty“, vidí v Účetnictví, CRM,
+// Marketingu a hledání jen záznamy e-shopů svých podprojektů. Záznam bez
+// e-shopu nevidí, sekce bez e-shopu (banka, účtenky, Lidé) nemá vůbec.
+// Projekty samotné hlídá test/rozsah-podprojektu.test.js.
 //
 // Čistá část běží bez databáze. Serverová proti běžícímu serveru a lokální
 // databázi:
@@ -14,6 +15,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
+import { dejPodprojekty, projektSEshopy } from './pomocnici/podprojekty.js';
 import { isAllowed, VERZE_KATALOGU } from '../src/access.js';
 import {
   PRAVIDLA_ADRES, jeOmezeny, overPokrytiAdres, pravidloAdresy, rozsahEshopu, vidiEshop,
@@ -69,13 +71,13 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
   const uklid = { users: [], sids: [], shops: [] };
   const id = (k) => `tst-rz-${k}-${r}`;
   let sql, osami, cizi, prazdny, spravce, novacek;
-  let shopA, shopB;
+  let shopA, shopB, podprojekt;
 
   async function uzivatel(prefix, { admin = false, eshopy = null } = {}) {
     const [u] = await sql`INSERT INTO users (email, password_hash, first_name, last_name, is_admin, is_active, jen_vybrane_eshopy)
       VALUES (${`${prefix}-${r}@example.invalid`}, 'x', 'Test', ${prefix}, ${admin}, TRUE, ${eshopy !== null}) RETURNING id`;
     uklid.users.push(u.id);
-    for (const s of eshopy ?? []) await sql`INSERT INTO user_eshopy (user_id, shop_id) VALUES (${u.id}, ${s})`;
+    await dejPodprojekty(sql, u.id, (eshopy ?? []).map((s) => podprojekt.get(s)));
     const { sid, cookie } = await prihlas(sql, u.id);
     uklid.sids.push(sid);
     return { id: u.id, http: pozadavky(cookie) };
@@ -89,6 +91,7 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     [shopA] = await sql`INSERT INTO shops (slug, name, url, active) VALUES (${`rz-a-${r}`}, ${`Rozsah A ${r}`}, 'https://a.example.invalid', TRUE) RETURNING id, slug`;
     [shopB] = await sql`INSERT INTO shops (slug, name, url, active) VALUES (${`rz-b-${r}`}, ${`Rozsah B ${r}`}, 'https://b.example.invalid', TRUE) RETURNING id, slug`;
     uklid.shops.push(shopA.id, shopB.id);
+    ({ podprojekt } = await projektSEshopy(sql, { firmaId: id('pf'), nazev: `Projekt rozsahu ${r}`, eshopy: [shopA.id, shopB.id] }));
 
     osami = await uzivatel('osami', { eshopy: [shopA.id] });
     cizi = await uzivatel('cizi', { eshopy: [shopB.id] });
@@ -195,14 +198,14 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     const res = await spravce.http.post('/lide/pristupy', {
       acc_verze: VERZE_KATALOGU, acc_user: String(novacek.id),
       [`acc__${novacek.id}__ucetnictvi.objednavky`]: 'on',
-      [`esh__${novacek.id}__omezit`]: 'on', [`esh__${novacek.id}__${shopA.id}`]: 'on',
+      [`pp__${novacek.id}__omezit`]: 'on', [`pp__${novacek.id}__p_${podprojekt.get(shopA.id)}`]: 'on',
     });
     assert.equal(res.status, 302);
     assert.match(res.headers.get('location'), /saved=1/);
     const [u] = await sql`SELECT jen_vybrane_eshopy FROM users WHERE id = ${novacek.id}`;
     assert.equal(u.jen_vybrane_eshopy, true);
-    const vyber = await sql`SELECT shop_id FROM user_eshopy WHERE user_id = ${novacek.id}`;
-    assert.deepEqual(vyber.map((v) => v.shop_id), [shopA.id]);
+    const vyber = await sql`SELECT project_item_id FROM user_podprojekty WHERE user_id = ${novacek.id}`;
+    assert.deepEqual(vyber.map((v) => v.project_item_id), [podprojekt.get(shopA.id)]);
     assert.equal((await novacek.http.get(`/ucetnictvi/objednavky/${id('oB')}`)).status, 404);
     assert.equal((await novacek.http.get(`/ucetnictvi/objednavky/${id('oA')}`)).status, 200);
 
@@ -216,11 +219,13 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal((await novacek.http.get(`/ucetnictvi/objednavky/${id('oB')}`)).status, 200);
   });
 
-  test('stránka Přístupů ukáže řádek e-shopů', async () => {
+  test('stránka Přístupů ukáže podprojekty s e-shopem', async () => {
     const { status, body } = await text(await spravce.http.get('/lide/pristupy'));
     assert.equal(status, 200);
-    assert.ok(body.includes('Jen vybrané e-shopy'));
-    assert.ok(body.includes(`esh__${osami.id}__${shopA.id}`));
+    assert.ok(body.includes('Jen vybrané podprojekty'));
+    assert.ok(body.includes(`pp__${osami.id}__p_${podprojekt.get(shopA.id)}`));
+    assert.ok(body.includes(`e-shop Rozsah A ${r}`));
+    assert.ok(!body.includes(`pp__${spravce.id}__omezit`), 'správce omezit nejde');
   });
 
   test('domovská stránka a Finance pro omezeného bez banky', async () => {

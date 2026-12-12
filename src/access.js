@@ -28,10 +28,12 @@
 // na ní: nemá cestu, strážce rout ani menu ji neznají a platí jen spolu se
 // svou položkou. Má vlastní řádek v matici i v user_access.
 //
-// Rozsah e-shopů (migrace 078, src/rozsah-eshopu.js) je druhá osa: člověk
-// omezený na vybrané e-shopy vidí v modulech jen jejich data. Položka nebo
-// sekce s `bezEshopu` nemá data e-shopů vůbec (banka, účtenky, mzdy…), takže
-// ji omezenému isAllowed() zavře i se zaškrtnutím, stejně tvrdě jako role.
+// Rozsah podprojektů (migrace 078 a 079, src/rozsah-eshopu.js) je druhá osa:
+// člověk omezený na vybrané podprojekty vidí v Projektech jen je a v modulech
+// jen data jejich e-shopů. Položka nebo sekce s `bezEshopu` nemá data
+// podprojektu vůbec (banka, účtenky, mzdy, Monitoring celého VPS…), takže ji
+// omezenému isAllowed() zavře i se zaškrtnutím, stejně tvrdě jako role.
+// Správce omezený není nikdy.
 
 import { createHash } from 'node:crypto';
 
@@ -53,6 +55,9 @@ export const ACCESS_SECTIONS = [
   {
     key: 'monitoring',
     label: 'Monitoring',
+    // VPS, domény a healthchecky celé firmy. Omezený na podprojekty vidí
+    // stav své aplikace na detailu podprojektu (Projekty).
+    bezEshopu: true,
     items: [
       { key: 'monitoring.vps', label: 'Aktuální stav VPS', path: '/monitoring' },
       { key: 'monitoring.domeny', label: 'Domény', path: '/monitoring/domeny' },
@@ -399,9 +404,9 @@ export const ACCESS_KEYS = [...ACCESS_ITEMS, ...ACCESS_SUBITEMS].map(i => i.key)
  * nové položky by ji po nasazení všem vypnula, třeba seed „Všechny systémy“
  * z migrace 061. Formulář s jiným otiskem se neuloží (src/routes/people.js).
  */
-// „rozsah-eshopu“ v otisku: formulář ze stránky otevřené před nasazením
-// migrace 078 nemá řádky e-shopů a uložení by lidem omezení neslo.
-export const VERZE_KATALOGU = createHash('sha256').update([...ACCESS_KEYS, 'rozsah-eshopu'].join('\n')).digest('hex').slice(0, 12);
+// „rozsah-podprojektu“ v otisku: formulář ze stránky otevřené před nasazením
+// migrace 079 nese e-shopy místo podprojektů a uložení by lidem výběr smazalo.
+export const VERZE_KATALOGU = createHash('sha256').update([...ACCESS_KEYS, 'rozsah-podprojektu'].join('\n')).digest('hex').slice(0, 12);
 
 /**
  * Klíče položek, se kterými jsou vidět Finance na domovské stránce (tržby,
@@ -441,9 +446,10 @@ export function isAllowed(user, item) {
   // Pojistka proti zamčení: správce vždy dosáhne na editor přístupů.
   if (it.locked && user.is_admin) return true;
 
-  // Omezený na vybrané e-shopy nevidí stránky bez dat e-shopů, ani se
+  // Omezený na vybrané podprojekty nevidí stránky bez jejich dat, ani se
   // zaškrtnutím (src/rozsah-eshopu.js). Podpráva dědí položku nad sebou.
-  if (user.jen_vybrane_eshopy && (it.bezEshopu || it.section?.bezEshopu || it.parent?.bezEshopu)) return false;
+  // Správce omezený není (jeOmezeny), i kdyby vlajku v databázi měl.
+  if (user.jen_vybrane_eshopy && !user.is_admin && (it.bezEshopu || it.section?.bezEshopu || it.parent?.bezEshopu)) return false;
 
   const saved = user.access?.[it.key];
   if (saved !== undefined && saved !== null) return Boolean(saved);

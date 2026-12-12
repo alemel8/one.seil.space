@@ -18,11 +18,12 @@ import { DRUHY_INTERAKCI, casovaOsa, dalsiKrok, interakceZFormulare, popisDruhu,
 import { TASK_STAVY, hodinyMinuty } from '../prace.js';
 import { ziskovostProjektu, letos } from '../ziskovost.js';
 import { STAVY_SMLUV, TYPY_SMLUV, smlouvaZFormulare, stavSmlouvy } from '../smlouvy.js';
-import { domenyProjektu, nazevDomeny, stavDomeny, wedosNastaven } from '../domeny.js';
+import { domenyProjektu, hostPodDomenou, nazevDomeny, stavDomeny, wedosNastaven } from '../domeny.js';
 import { POPIS_STAVU, TON_STAVU, coolifyApiNastaveno, nasazeniPodprojektu, stahnoutHistorii } from '../nasazeni.js';
 import { hostitel } from '../aplikace.js';
 import { ZDROJE_FAKTURACNIHO_EMAILU, fakturacniEmailZFormulare, nactiPodklady, vyberFakturacniEmail } from '../fakturacni-email.js';
 import { skrytaKopieFaktur } from '../email.js';
+import { jeOmezeny, omezeniSPodprojektem, podprojektVRozsahu, projektVRozsahu } from '../rozsah-eshopu.js';
 
 // Typy podprojektů – jediné místo pravdy pro label/ikonu/barvu, sdílené routami i views.
 export const PROJECT_TYPES = {
@@ -179,7 +180,11 @@ export default async function projectsRoutes(fastify) {
     const q            = parametr(request.query.q);
     const statusFilter = parametr(request.query.status);
 
-    const conditions = [];
+    // Omezený na podprojekty (src/rozsah-eshopu.js) vidí jen projekty se svým
+    // podprojektem a v počtech jen svoje podprojekty; šablony faktur ne.
+    const omezeny = jeOmezeny(request.user);
+    const mujPodprojekt = podprojektVRozsahu(sql, request.user, sql`pi.id`);
+    const conditions = [projektVRozsahu(sql, request.user)];
     if (q)            conditions.push(sql`(p.name ILIKE ${'%' + q + '%'} OR c.name ILIKE ${'%' + q + '%'})`);
     if (statusFilter) conditions.push(sql`p.status = ${statusFilter}`);
     const where = conditions.length
@@ -195,23 +200,25 @@ export default async function projectsRoutes(fastify) {
     const strany = strankovani({ cesta: '/projekty', query: request.query, celkem: count, zachovat: ['q', 'status'] });
     const projects = await sql`
       SELECT p.*, c.name AS company_name,
-             (SELECT COUNT(*)::int FROM project_items pi WHERE pi.project_id = p.id) AS item_count,
-             (SELECT array_agg(DISTINCT pi.type) FROM project_items pi WHERE pi.project_id = p.id) AS item_types,
-             (SELECT COUNT(*)::int FROM project_items pi WHERE pi.project_id = p.id
+             (SELECT COUNT(*)::int FROM project_items pi WHERE pi.project_id = p.id AND ${mujPodprojekt}) AS item_count,
+             (SELECT array_agg(DISTINCT pi.type) FROM project_items pi WHERE pi.project_id = p.id AND ${mujPodprojekt}) AS item_types,
+             (SELECT COUNT(*)::int FROM project_items pi WHERE pi.project_id = p.id AND ${mujPodprojekt}
                  AND (pi.vps_container <> '' OR pi.healthcheck_id IS NOT NULL OR pi.production_url <> '')) AS app_count,
-             (SELECT COUNT(*)::int FROM recurring_invoices r WHERE r.project_id = p.id AND r.active) AS sablon_aktivnich
+             ${omezeny ? sql`0` : sql`(SELECT COUNT(*)::int FROM recurring_invoices r WHERE r.project_id = p.id AND r.active)`} AS sablon_aktivnich
       FROM projects p
       JOIN crm_companies c ON c.id = p.company_id
       ${where}
       ORDER BY p.modified_at DESC, p.id DESC
       LIMIT ${strany.naStranku} OFFSET ${strany.offset}
     `;
-    const companies = await sql`SELECT id, name FROM crm_companies ORDER BY name`;
-    const [{ bez_projektu: sablonBezProjektu }] = await sql`SELECT COUNT(*)::int AS bez_projektu FROM recurring_invoices WHERE project_id IS NULL`;
+    const companies = omezeny ? [] : await sql`SELECT id, name FROM crm_companies ORDER BY name`;
+    const [{ bez_projektu: sablonBezProjektu }] = omezeny
+      ? [{ bez_projektu: 0 }]
+      : await sql`SELECT COUNT(*)::int AS bez_projektu FROM recurring_invoices WHERE project_id IS NULL`;
 
     return reply.view('pages/projects/list.ejs', {
       pageTitle: 'Projekty', currentPath: '/projekty', user: request.user,
-      projects, total: count, strany, companies, q, statusFilter, sablonBezProjektu,
+      projects, total: count, strany, companies, q, statusFilter, sablonBezProjektu, omezeny,
       PROJECT_TYPES, PROJECT_STATUSES,
     }, { layout: 'layouts/base.ejs' });
   });
@@ -356,12 +363,19 @@ export default async function projectsRoutes(fastify) {
   fastify.get('/projekty/:id', async (request, reply) => {
     const project = await nactiProjekt(request.params.id);
     if (!project) return reply.code(404).send('Projekt nenalezen');
-    const tab = zalozka(ZALOZKY_PROJEKTU, STARE_ZALOZKY[request.query.tab] ?? request.query.tab);
+    // Omezený na podprojekty (projekt mu pustil strážce, src/rozsah-eshopu.js)
+    // vidí jen záložku Podprojekty se svými podprojekty a jejich doménami.
+    // Přehled, fakturace, smlouvy, práce a interakce patří projektu celému.
+    const omezeny = jeOmezeny(request.user);
+    const zalozkyProjektu = omezeny ? ZALOZKY_PROJEKTU.filter(([k]) => k === 'podprojekty') : ZALOZKY_PROJEKTU;
+    const tab = omezeny ? 'podprojekty' : zalozka(ZALOZKY_PROJEKTU, STARE_ZALOZKY[request.query.tab] ?? request.query.tab);
     const vps = stavVps();
 
     const [[firma], items, [pocty], healthcheckySeznam, shops] = await Promise.all([
       sql`SELECT * FROM crm_companies WHERE id = ${project.company_id}`,
-      sql`SELECT * FROM project_items WHERE project_id = ${project.id} ORDER BY created_at DESC, id`,
+      sql`SELECT * FROM project_items
+           WHERE project_id = ${project.id} AND ${podprojektVRozsahu(sql, request.user, sql`id`)}
+           ORDER BY created_at DESC, id`,
       sql`SELECT
             (SELECT COUNT(*)::int FROM accounting_invoices WHERE project_id = ${project.id} AND type IN ('issued', 'proforma')) AS faktur,
             (SELECT COUNT(*)::int FROM recurring_invoices WHERE project_id = ${project.id}) AS sablon,
@@ -375,12 +389,12 @@ export default async function projectsRoutes(fastify) {
     const aplikace = await aplikaceProjektu(sql, items, vps);
     const stavPodprojektu = new Map(aplikace.map(a => [a.item.id, a.stav]));
 
-    const contacts = await sql`
+    const contacts = omezeny ? [] : await sql`
       SELECT id, first_name, last_name, email, phone, title FROM crm_contacts
        WHERE company_id = ${project.company_id} ORDER BY last_name, first_name, id`;
     // Kontakt mohl přejít k jiné firmě (POST /crm/kontakty/:id mění company_id).
     // Výběr ho musí nabídnout se jménem, jinak by ukazoval interní ID.
-    if (project.primary_contact_id && !contacts.some(c => c.id === project.primary_contact_id)) {
+    if (!omezeny && project.primary_contact_id && !contacts.some(c => c.id === project.primary_contact_id)) {
       const [cizi] = await sql`SELECT id, first_name, last_name, email, phone, title FROM crm_contacts WHERE id = ${project.primary_contact_id}`;
       if (cizi) contacts.push({ ...cizi, last_name: `${cizi.last_name || ''} (jiná firma)`.trim() });
     }
@@ -393,7 +407,7 @@ export default async function projectsRoutes(fastify) {
       smlouvy: [], smlouvyFirmy: [], ziskovost: null, ziskovostCelkem: null, naklady: [], prijateKPrirazeni: [],
       domeny: [], nasazeni: new Map(), tym: [], kontaktTym: null,
     };
-    const [odpovedny] = project.owner_id || project.created_by
+    const [odpovedny] = !omezeny && (project.owner_id || project.created_by)
       ? await sql`SELECT id, first_name, last_name, email FROM users WHERE id = ${project.owner_id || project.created_by}`
       : [null];
     const zakladHodin = sql`
@@ -482,10 +496,12 @@ export default async function projectsRoutes(fastify) {
       });
     } else if (tab === 'podprojekty') {
       const hosts = items.flatMap(i => [hostitel(i.production_url), hostitel(i.staging_url)]).filter(Boolean);
-      const [domeny, nasazeni] = await Promise.all([
+      const [vsechnyDomeny, nasazeni] = await Promise.all([
         domenyProjektu(sql, project.id, hosts),
         nasazeniPodprojektu(sql, aplikace.map(a => a.item), 5),
       ]);
+      // Omezený jen domény adres svých podprojektů, ne všechny domény klienta.
+      const domeny = omezeny ? vsechnyDomeny.filter(d => hosts.some(h => hostPodDomenou(h, d.name))) : vsechnyDomeny;
       Object.assign(data, { domeny: domeny.map(d => ({ ...d, stav: stavDomeny(d, dnes) })), nasazeni });
     } else if (tab === 'prace') {
       const [[hodiny], ukoly, mesice, lide, uzivatele] = await Promise.all([
@@ -533,8 +549,8 @@ export default async function projectsRoutes(fastify) {
       popisFrekvence, popisDruhu, hodinyMinuty, procenta, adresaFirmy,
       odpovedny: odpovedny ?? null, dnes, STAVY_SMLUV, TYPY_SMLUV, POPIS_STAVU, TON_STAVU,
       wedos: wedosNastaven(), coolifyApi: coolifyApiNastaveno(),
-      tab,
-      zalozky: ZALOZKY_PROJEKTU.map(([klic, popisek]) => ({
+      tab, omezeny,
+      zalozky: zalozkyProjektu.map(([klic, popisek]) => ({
         klic, popisek,
         pocet: { podprojekty: items.length, fakturace: pocty.faktur, smlouvy: pocty.smluv, prace: pocty.ukolu, interakce: pocty.interakci }[klic],
       })),
@@ -791,10 +807,15 @@ export default async function projectsRoutes(fastify) {
     ]);
 
     const nasazeni = (await nasazeniPodprojektu(sql, [item], 20)).get(item.id) ?? [];
+    // Omezený (podprojekt mu pustil strážce) ho jen prohlíží. Kdo smí na
+    // Přístupy, vidí, kdo z omezených lidí podprojekt má.
+    const omezeny = jeOmezeny(request.user);
+    const smiPristupy = request.user.can('lide.pristupy');
+    const lideSPristupem = smiPristupy ? await omezeniSPodprojektem(sql, item.id) : [];
 
     return reply.view('pages/projects/item-detail.ejs', {
       pageTitle: item.name, currentPath: '/projekty', user: request.user,
-      item, health, shop, healthchecks, shops, kontejner, ssl, vps,
+      item, health, shop, healthchecks, shops, kontejner, ssl, vps, omezeny, smiPristupy, lideSPristupem,
       nasazeni, POPIS_STAVU, TON_STAVU, coolifyApi: coolifyApiNastaveno(),
       stav: stavAplikace({ item, kontejner, health, ssl, vps }), procenta,
       kontejnery: vps.docker?.containers ?? [],
