@@ -1,0 +1,92 @@
+<%#
+  Nový záznam sortimentu (src/routes/obchod-sortiment.js → stranaNoveho, zápis
+  src/sortiment-sprava.js → zalozZaznam): jen po přepnutí sortimentu na One SEIL.
+  Pole, která jdou při založení vyplnit (i povinná neměnná: SKU, adresa), kreslí
+  includes/sortiment-pole. Vypočtená pole (cena ze vzorce, sklad, cena za
+  stránku) se dopočtou při uložení.
+
+  Obal má data-rezim="novy": CSS ukáže vstupy jako v úpravách, ale upravy.js
+  ho za úpravy nepovažuje (Esc ani Zrušit stránku nepřepnou do prázdného
+  zobrazení). Formulář proto není .upravitelne a odchod s rozepsaným hlídá
+  vlastní skript dole.
+%>
+<% const F = 'formNovy'; %>
+
+<form method="post" action="/obchod/katalog/sortiment/novy" id="<%= F %>" autocomplete="off" data-novy-formular>
+  <input type="hidden" name="eshop" value="<%= shop.slug %>">
+  <input type="hidden" name="t" value="<%= tabulka.klic %>">
+</form>
+
+<div class="detail" data-rezim="novy">
+<div class="page-header">
+  <div class="page-header-left">
+    <h1>Nový záznam</h1>
+    <p><%= tabulka.nazev %> · <%= shop.name %></p>
+  </div>
+  <div class="page-header-akce">
+    <a href="<%= seznam %>" class="btn btn-outline" data-zpet>← Na seznam</a>
+  </div>
+</div>
+
+<% if (error) { %>
+<div class="hlaska hlaska-chyba" role="alert" data-hlaska>⚠ <%= error %></div>
+<% } %>
+
+<% const vypoctene = tabulka.pole.filter(p => p.typ === 'vypocet' && !pole.some(x => x.def.klic === p.klic)); %>
+<div class="pop-grid">
+  <div class="pop-sloupec">
+    <div class="card">
+      <div class="card-header"><h2 class="pop-nadpis">Údaje</h2></div>
+      <div class="card-body pop-telo">
+        <% pole.forEach(function (p) { %>
+        <%- include('../../includes/sortiment-pole', { p, F, shop, tituly, textHodnoty, pridat }) %>
+        <% }) %>
+      </div>
+    </div>
+  </div>
+  <div class="pop-sloupec">
+    <div class="card">
+      <div class="card-header"><h2 class="pop-nadpis">Po založení</h2></div>
+      <div class="card-body" style="font-size:13.5px;">
+        <% if (tabulka.pole.some(p => p.klic === 'zobrazeno')) { %>
+        <p style="margin:0 0 10px;">Na webu bude záznam, až zaškrtnete <strong>Zobrazeno na webu</strong>.</p>
+        <% } %>
+        <% if (vypoctene.length) { %>
+        <p style="margin:0 0 8px;">Tato pole se dopočtou sama:</p>
+        <dl class="pop-udaje">
+          <% vypoctene.forEach(function (p) { %><dt><%= p.nazev %></dt><dd><%= p.vzorec || '–' %></dd><% }) %>
+        </dl>
+        <% } %>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="upravit-paticka">
+  <a href="<%= seznam %>" class="btn btn-ghost">Zrušit</a>
+  <button type="submit" form="<%= F %>" class="btn btn-primary">Založit</button>
+</div>
+</div>
+
+<%- include('../../includes/styl-dokladu') %>
+<%- include('../../includes/sortiment-vazby-skript', { shop }) %>
+<script>
+(() => {
+  // Odchod s rozepsaným formulářem se zeptá (upravy.js tuhle stránku nehlídá).
+  const form = document.querySelector('[data-novy-formular]');
+  const stav = () => new URLSearchParams(new FormData(form)).toString();
+  const vychozi = stav();
+  let odesilam = false;
+  form.addEventListener('submit', () => { odesilam = true; });
+  window.addEventListener('beforeunload', (e) => {
+    if (odesilam || stav() === vychozi) return;
+    e.preventDefault();
+    e.returnValue = '';
+  });
+})();
+</script>
+<style>
+[data-rezim="novy"] .pole:not(.pole-stale) .pole-hodnota,
+[data-rezim="novy"] .jen-zobrazeni { display: none; }
+.sortiment-volby { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+</style>

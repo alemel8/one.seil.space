@@ -2,6 +2,8 @@
   Obchod → Katalog pro e-shop se sortimentem v One SEIL (src/routes/obchod-sortiment.js,
   src/sortiment-sprava.js): přepínač e-shopů (i těch s katalogem One SEIL), záložky
   tabulek, hledání, filtr zobrazení a vazby, stránkování a hromadné zobrazení a skrytí.
+  Po přepnutí na One SEIL tlačítko Nový záznam. Správce vidí kartu Napojení webu
+  (API pro web, přepnutí zdroje pravdy a návrat, posledních pět akcí).
   Zaškrtávátka řádků patří formuláři hromadné akce přes form=, takže výběr se odešle
   i bez JavaScriptu; skript dole jen přidá „vybrat vše“ a počet.
 %>
@@ -27,12 +29,17 @@
       <%= shop.name %> ·
       <% if (shop.zdroj === 'one-seil') { %><span class="badge badge-ok">Upravuje se v One SEIL</span>
       <% } else { %><span class="badge badge-neutral">Kopie z Airtable</span><% } %>
-      · <%= shop.api ? 'web čte sortiment z One SEIL' : 'web zatím čte Airtable' %>
+      · API pro web <%= shop.api ? 'zapnuté' : 'vypnuté' %>
     </p>
     <% } else { %>
     <p>Žádný e-shop, ke kterému máte přístup, nemá sortiment v One SEIL.</p>
     <% } %>
   </div>
+  <% if (d && d.novy) { %>
+  <div class="page-header-akce">
+    <a href="<%= d.novy %>" class="btn btn-primary" data-novy-zaznam>+ Nový záznam</a>
+  </div>
+  <% } %>
 </div>
 
 <% if (ulozeno) { %>
@@ -48,6 +55,59 @@
   popis: domena(e.url) ? [{ text: domena(e.url) }] : [],
 })) }) %>
 <% } %>
+
+<% if (napojeni) { const n = napojeni; const jmeno = (a, b) => [a, b].filter(Boolean).join(' '); %>
+<details class="card sortiment-napojeni" data-napojeni<%= shop.zdroj !== 'one-seil' ? ' open' : '' %>>
+  <summary class="card-header">
+    <h2 class="pop-nadpis">Napojení webu</h2>
+    <span class="sekundarni" style="font-size:13px;">Jen správce</span>
+  </summary>
+  <div class="card-body">
+    <dl class="pop-udaje">
+      <dt>Zdroj pravdy</dt>
+      <dd><% if (shop.zdroj === 'one-seil') { %>One SEIL od <%= casPraha(shop.prepnuto_at) %><% } else { %>Airtable · poslední import <%= casPraha(shop.import_at) %><% } %></dd>
+      <dt>API pro web</dt>
+      <dd><%= shop.api ? 'Zapnuté' : 'Vypnuté' %> · verze dat <%= shop.verze %></dd>
+      <dt>Klíč e-shopu</dt>
+      <dd><% if (n.klice.aktivni) { %>Aktivní: <%= n.klice.aktivni %> · e-shop se naposledy ptal <%= casPraha(n.klice.pouzito) %><% } else { %>Žádný aktivní: založte ho v <a href="/nastaveni/eshopy/<%= shop.id %>">Nastavení → Eshopy</a> a dejte ho webu.<% } %></dd>
+    </dl>
+    <div class="napojeni-akce">
+      <% const akce = (hodnota, popisek, trida, potvrdit) => ({ hodnota, popisek, trida, potvrdit }); %>
+      <% const tlacitka = [];
+         if (!shop.api) tlacitka.push(akce('api-zapnout', 'Zapnout API', 'btn-outline', 'Zapnout API sortimentu? Web s klíčem e-shopu si bude moct sortiment z One SEIL číst a srovnat ho s Airtable.'));
+         if (shop.api && shop.zdroj !== 'one-seil') tlacitka.push(akce('api-vypnout', 'Vypnout API', 'btn-ghost', 'Vypnout API sortimentu? Web, který čte One SEIL, přijde o katalog a použije poslední kopii.'));
+         if (shop.zdroj !== 'one-seil') tlacitka.push(akce('prepnout', 'Přepnout na One SEIL', 'btn-primary',
+           'Přepnout zdroj pravdy na One SEIL?\n\nPoslední import z Airtable: ' + casPraha(shop.import_at) + '. Co se v Airtable změnilo po něm, se do One SEIL už nedostane.\n\nImport z Airtable pak nic nezapíše a sortiment se bude upravovat tady. Web musí číst One SEIL (u Toneráčku KATALOG_ZDROJ=one-seil).'));
+         if (shop.zdroj === 'one-seil') tlacitka.push(akce('vratit', 'Vrátit na Airtable', 'btn-ghost',
+           'Vrátit zdroj pravdy na Airtable?\n\nOd přepnutí se v One SEIL změnilo ' + n.zmen + ' záznamů. Další import z Airtable je přepíše a záznamy založené tady smaže.\n\nWeb přepněte zpátky na Airtable.')); %>
+      <% tlacitka.forEach(function (t) { %>
+      <form method="post" action="<%= CESTA %>/nastaveni">
+        <input type="hidden" name="eshop" value="<%= shop.slug %>">
+        <button type="submit" name="akce" value="<%= t.hodnota %>" class="btn <%= t.trida %> btn-sm" data-potvrdit="<%= t.potvrdit %>" onclick="return confirm(this.dataset.potvrdit)"><%= t.popisek %></button>
+      </form>
+      <% }) %>
+    </div>
+    <% if (shop.zdroj !== 'one-seil') { %>
+    <p class="sekundarni" style="font-size:13px;margin:10px 0 0;">
+      Postup: klíč e-shopu dát webu → Zapnout API → na webu srovnat zdroje (0 rozdílů) → těsně před přepnutím import z Airtable → Přepnout na One SEIL tady a pak na webu.
+    </p>
+    <% } %>
+    <% if (n.udalosti.length) { %>
+    <ul class="pop-historie" style="margin-top:12px;">
+      <% n.udalosti.forEach(function (u) { const kdo = jmeno(u.first_name, u.last_name); %>
+      <li>
+        <span class="pop-historie-ikona" aria-hidden="true">⚙</span>
+        <span class="mono sekundarni pop-historie-cas"><%= casPraha(u.created_at) %></span>
+        <span class="pop-historie-text"><%= u.text %><% if (kdo) { %> <span class="sekundarni">· <%= kdo %></span><% } %></span>
+      </li>
+      <% }) %>
+    </ul>
+    <% } %>
+  </div>
+</details>
+<% } %>
+
+<% if (napojeni) { %><%- include('../../includes/styl-dokladu') %><% } %>
 
 <% if (d) { %>
 <% if (shop.zdroj !== 'one-seil') { %>
@@ -148,6 +208,15 @@
 <%- include('../../includes/strankovani', { strany: d.strany }) %>
 <style>
 .sortiment-tabulka td a:not(.radek-odkaz) { color: var(--primary-dark); }
+.sortiment-napojeni { margin-bottom: 16px; }
+.sortiment-napojeni > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 12px; }
+.sortiment-napojeni > summary .sekundarni { margin-left: auto; }
+.sortiment-napojeni > summary::-webkit-details-marker { display: none; }
+.sortiment-napojeni > summary::after { content: '▾'; color: var(--text-muted); margin-left: 8px; }
+.sortiment-napojeni:not([open]) > summary::after { content: '▸'; }
+.sortiment-napojeni a { color: var(--primary-dark); }
+[data-theme="dark"] .sortiment-napojeni a { color: var(--primary); }
+.napojeni-akce { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 [data-theme="dark"] .sortiment-tabulka td a:not(.radek-odkaz) { color: var(--primary); }
 </style>
 

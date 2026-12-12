@@ -1,0 +1,100 @@
+<%#
+  Výběr vazby psaním (views/includes/sortiment-pole.ejs, p.hledani): pole
+  „Přidat“ se při psaní plní návrhy z /obchod/katalog/sortiment/hledat do
+  <datalist>; výběr návrhu (nebo Enter na jediném návrhu) přidá záznam jako
+  zaškrtnutý řádek a pole vyprázdní, takže jde přidat víc záznamů naráz.
+  Přidaný řádek má zaškrtnutí jen jako vlastnost, ne atribut: kontrola při
+  Uložit (upravy.js) porovnává výchozí stav formuláře se serverem a nově
+  přidané řádky by jinak hlásila jako změnu od někoho jiného.
+
+    include('../../includes/sortiment-vazby-skript', { shop })
+%>
+<style>
+.sortiment-vyber { display: flex; flex-direction: column; gap: 8px; }
+/* Vazeb bývá hodně (náplň až ~300 tiskáren): hustší řádky a vlastní posuvník. */
+.sortiment-vybrane { list-style: none; margin: 0; padding: 0; max-height: 320px; overflow: auto; }
+.sortiment-vybrane:empty { display: none; }
+.sortiment-vybrane .pole-zaskrtavaci { padding: 4px 0; }
+</style>
+<script>
+(() => {
+  const ESHOP = <%- JSON.stringify(String(shop.slug)).replace(/</g, '\\u003c') %>;
+  const PRODLEVA_MS = 200;
+  for (const obal of document.querySelectorAll('[data-vazba-vyber]')) {
+    const pole = obal.querySelector('[data-vazba-hledat]');
+    const navrhy = document.getElementById(pole.getAttribute('list'));
+    const vybrane = obal.querySelector('[data-vybrane]');
+    let casovac = null;
+    let posledni = '';
+    let rizeni = null;
+
+    const vyprazdni = () => { while (navrhy.firstChild) navrhy.removeChild(navrhy.firstChild); };
+    function pridej(id, titulek) {
+      const radky = [...vybrane.querySelectorAll('input[type="checkbox"]')];
+      const existujici = radky.find((i) => i.value === id);
+      if (obal.hasAttribute('data-jeden')) for (const i of radky) if (i !== existujici) i.checked = false;
+      if (existujici) existujici.checked = true;
+      else {
+        const li = document.createElement('li');
+        const label = document.createElement('label');
+        label.className = 'pole-zaskrtavaci';
+        const vstup = document.createElement('input');
+        vstup.type = 'checkbox';
+        vstup.name = obal.dataset.nazev;
+        vstup.value = id;
+        vstup.setAttribute('form', obal.dataset.form);
+        vstup.checked = true;
+        const text = document.createElement('span');
+        text.textContent = titulek;
+        label.append(vstup, ' ', text);
+        li.append(label);
+        vybrane.append(li);
+      }
+      pole.value = '';
+      posledni = '';
+      vyprazdni();
+    }
+    const volbaPodleTextu = (text) => [...navrhy.options].find((o) => o.value.toLowerCase() === text.trim().toLowerCase());
+
+    function hledej() {
+      const q = pole.value.trim();
+      if (q.length < 2 || q === posledni) return;
+      posledni = q;
+      if (rizeni) rizeni.abort();
+      rizeni = new AbortController();
+      const adresa = '/obchod/katalog/sortiment/hledat?' + new URLSearchParams({ eshop: ESHOP, t: obal.dataset.tabulka, q });
+      fetch(adresa, { credentials: 'same-origin', signal: rizeni.signal, headers: { Accept: 'application/json' } })
+        .then((r) => (r.ok ? r.json() : { zaznamy: [] }))
+        .then((data) => {
+          vyprazdni();
+          for (const z of data.zaznamy || []) {
+            const o = document.createElement('option');
+            o.value = z.sku || z.titulek;
+            if (z.sku && z.sku !== z.titulek) o.label = z.titulek;
+            o.dataset.id = z.id;
+            o.dataset.titulek = z.titulek;
+            navrhy.appendChild(o);
+          }
+        })
+        .catch(() => { /* přerušeno dalším psaním nebo bez spojení: text pole dohledá server */ });
+    }
+
+    pole.addEventListener('input', (e) => {
+      // Výběr z nabídky (ne psaní) přidá záznam hned.
+      if (!e.inputType || e.inputType === 'insertReplacementText') {
+        const volba = volbaPodleTextu(pole.value);
+        if (volba) return pridej(volba.dataset.id, volba.dataset.titulek);
+      }
+      clearTimeout(casovac);
+      casovac = setTimeout(hledej, PRODLEVA_MS);
+    });
+    // Enter formulář neodešle: přidá shodný nebo jediný návrh.
+    pole.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      const volba = volbaPodleTextu(pole.value) || (navrhy.options.length === 1 ? navrhy.options[0] : null);
+      if (volba) pridej(volba.dataset.id, volba.dataset.titulek);
+    });
+  }
+})();
+</script>

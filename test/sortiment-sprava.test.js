@@ -3,8 +3,8 @@
 //
 //  - co jde u pole upravit: do přepnutí jen pole, která vede jen One SEIL
 //    (partnerská sleva), po přepnutí vše kromě systémových a vypočtených
-//    polí (ruční cena Toneráčku ano), SKU, polí „neměnit“ a vazeb
-//    s protějškem v druhé tabulce;
+//    polí (ruční cena Toneráčku ano), SKU a polí „neměnit“ (vazby
+//    s protějškem, zakládání a napojení webu hlídá test/sortiment-p4b.test.js);
 //  - převod hodnot z formuláře do tvaru Airtable a jejich kontrolu;
 //  - přepočet po úpravě: ceny bez DPH Dílny se dopočtou, ruční cena
 //    Toneráčku zůstane, multipack se přepočte;
@@ -55,9 +55,10 @@ describe('co jde upravit', () => {
     for (const k of ['sku', 'slug', 'stock', 'costPrice', 'pricePerPage']) assert.ok(!t.includes(k), k);
   });
 
-  test('vazba s protějškem jen ke čtení, vazba na tutéž tabulku a bez protějšku ano', () => {
-    assert.match(procNeupravit(T, tabulkaSchematu(T, 'produkty'), def(T, 'produkty', 'printerLinks'), 'one-seil'), /protějšek/);
-    assert.match(procNeupravit(T, tabulkaSchematu(T, 'multipacky'), def(T, 'multipacky', 'productLinks'), 'one-seil'), /protějšek/);
+  test('vazba s protějškem po přepnutí ano (mění se obě strany, test/sortiment-p4b.test.js), vazba na tutéž tabulku a bez protějšku ano', () => {
+    assert.equal(procNeupravit(T, tabulkaSchematu(T, 'produkty'), def(T, 'produkty', 'printerLinks'), 'one-seil'), null);
+    assert.equal(procNeupravit(T, tabulkaSchematu(T, 'multipacky'), def(T, 'multipacky', 'productLinks'), 'one-seil'), null);
+    assert.match(procNeupravit(T, tabulkaSchematu(T, 'tiskarny'), def(T, 'tiskarny', 'productLinks'), 'airtable'), /Airtable/);
     assert.ok(klice(D, 'kategorie', 'one-seil').includes('nadrazena'));
     assert.ok(klice(D, 'produkty', 'one-seil').includes('souvisejici'));
     assert.ok(klice(D, 'produkty', 'one-seil').includes('kategorie'));
@@ -253,7 +254,7 @@ describe('zápis a stránky proti databázi a serveru', { skip: PRESKOCIT }, () 
     const pred = await zaznam(ctx.a.id, rid('P', 1));
     const v = await verze(ctx.a.id);
     const stejne = await sql.begin((tx) => ulozZaznam(tx, ctx.a.id, rid('P', 1), { pole: ['slevaDodavatele'], p_slevaDodavatele: '20,0', verze: pred.verze }, {}));
-    assert.deepEqual(stejne, { ok: true, zmeny: [], prepocteno: 0 });
+    assert.deepEqual(stejne, { ok: true, zmeny: [], prepocteno: 0, protejsku: 0 });
     assert.equal(await verze(ctx.a.id), v, 'verze beze změny');
   });
 

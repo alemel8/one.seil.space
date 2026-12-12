@@ -1,8 +1,9 @@
 // Obchod → Katalog pro e-shopy se sortimentem v One SEIL (Dílna Vlněnka,
-// Toneráček; migrace 075, etapa P3 vypnutí Airtable): seznam záznamů po
-// tabulkách s hledáním, filtry a stránkováním, detail záznamu v režimu úprav
-// („tužka → Uložit“) a hromadné zobrazení a skrytí na webu. Co jde upravit
-// a jak se zapisuje, řeší src/sortiment-sprava.js.
+// Toneráček; migrace 075, etapy P3 a P4b vypnutí Airtable): seznam záznamů
+// po tabulkách s hledáním, filtry a stránkováním, detail záznamu v režimu
+// úprav („tužka → Uložit“), založení záznamu, hromadné zobrazení a skrytí na
+// webu a pro správce napojení webu (API, přepnutí zdroje pravdy). Co jde
+// upravit a jak se zapisuje, řeší src/sortiment-sprava.js.
 //
 // Strážce rout (src/server.js) pustí /obchod/katalog* jen s právem
 // obchod.katalog. Rozsah e-shopů hlídá strážce rozsahu (záznam podle :zid,
@@ -17,9 +18,9 @@ import { sVzhledem } from '../eshop-vzhled.js';
 import { vidiEshop } from '../rozsah-eshopu.js';
 import { VZOR_ID, schemaWebu, tabulkaSchematu } from '../sortiment.js';
 import {
-  MAX_ZASKRTNUTI_VAZBY, PROC_AIRTABLE, eshopySortimentu, hromadneZobrazeni, klicTitulku, maZobrazeni, moznostiVazby,
-  poctyTabulek, procNeupravit, seznamZaznamu, sloupceTabulky, textHodnoty, titulekZaznamu, titulkyZaznamu,
-  ulozZaznam, zpetneVazby,
+  AKCE_NASTAVENI, MAX_VOLEB_VAZBY, MAX_ZASKRTNUTI_VAZBY, PROC_AIRTABLE, eshopySortimentu, hromadneZobrazeni, klicTitulku,
+  maZobrazeni, moznostiVazby, napojeniWebu, nastavSortiment, navrhyZaznamu, poctyTabulek, procNeupravit, protejsekVazby,
+  seznamZaznamu, sloupceTabulky, textHodnoty, titulekZaznamu, titulkyZaznamu, ulozZaznam, zalozZaznam, zpetneVazby,
 } from '../sortiment-sprava.js';
 
 const CESTA = '/obchod/katalog/sortiment';
@@ -36,7 +37,13 @@ const CHYBY = Object.freeze({
   vyber: 'Vyberte aspoň jeden záznam (nejvýš 500).',
   airtable: 'Hromadně zobrazit a skrýt jde až po přepnutí sortimentu na One SEIL. Do té doby by změnu vrátil import z Airtable.',
   tabulka: 'Tahle tabulka nemá pole Zobrazeno na webu.',
-  akce: 'Neznámá hromadná akce.',
+  akce: 'Neznámá akce.',
+  'airtable-zalozeni': 'Zakládat záznamy jde až po přepnutí sortimentu na One SEIL. Do té doby by nový záznam smazal import z Airtable.',
+  'bez-nazvu': 'Nový záznam potřebuje název (u tiskárny ho složí značka a model).',
+  spravce: 'Napojení webu mění jen správce.',
+  'api-po-prepnuti': 'Po přepnutí na One SEIL čte web katalog jen odsud, API proto nejde vypnout. Nejdřív vraťte zdroj pravdy na Airtable.',
+  'prepnuti-bez-api': 'Nejdřív zapněte API sortimentu a ověřte, že web čte One SEIL.',
+  'prepnuti-bez-importu': 'Sortiment ještě nemá žádný import z Airtable.',
 });
 
 /** Chyba hodnoty pole: „Pole „Název“ je povinné.“ */
@@ -50,6 +57,12 @@ const CHYBY_POLE = Object.freeze({
   datum: 'musí být platné datum.',
   vazba: 'odkazuje na záznam, který v sortimentu není, nebo jich má víc, než smí.',
   typ: 'One SEIL zatím neumí uložit.',
+  'vazba-nenalezena': 'nemá záznam s takovým SKU, názvem ani ID. Vyberte ho z nabídky při psaní.',
+  'vazba-nejednoznacna': 'má víc záznamů s takovým názvem. Vyberte ten správný z nabídky při psaní.',
+  'sku-tvar': 'smí mít jen písmena bez diakritiky, číslice, tečku, podtržítko a pomlčku (nejvýš 40 znaků).',
+  'sku-obsazene': 'už má jiný záznam sortimentu.',
+  'slug-tvar': 'smí mít jen malá písmena bez diakritiky, číslice a pomlčky (drops-daisy).',
+  'slug-obsazene': 'už má jiný záznam téže tabulky.',
 });
 
 const tvar = (n, t) => (n === 1 ? t[0] : n >= 2 && n <= 4 ? t[1] : t[2]);
@@ -59,12 +72,27 @@ function hlaskaUlozeni(query) {
   const kod = parametr(query.saved);
   const n = Number.parseInt(parametr(query.n), 10) || 0;
   const prepocteno = Number.parseInt(parametr(query.prepocteno), 10) || 0;
-  const dovetek = prepocteno ? ` Přepočteno navázaných záznamů: ${prepocteno}.` : '';
+  const protejsku = Number.parseInt(parametr(query.protejsku), 10) || 0;
+  const dovetek = (protejsku ? ` Vazba upravena i na druhé straně: ${protejsku} ${tvar(protejsku, ZAZNAMU)}.` : '')
+    + (prepocteno ? ` Přepočteno navázaných záznamů: ${prepocteno}.` : '');
   if (kod === 'ulozeno') return `Uloženo.${dovetek}`;
+  if (kod === 'zalozeno') return `Založeno.${dovetek}`;
+  if (kod === 'api-zapnuto') return 'API sortimentu je zapnuté: web s klíčem e-shopu si ho může číst.';
+  if (kod === 'api-vypnuto') return 'API sortimentu je vypnuté.';
+  if (kod === 'prepnuto') return `Zdrojem pravdy je One SEIL: import z Airtable už nic nezapíše a sortiment se upravuje tady.${dovetek} Teď přepněte web, ať čte One SEIL.`;
+  if (kod === 'vraceno') return 'Zdrojem pravdy je zase Airtable. Další import přepíše, co se mezitím změnilo v One SEIL.';
   if (kod === 'beze-zmen') return 'Beze změny, nic se neuložilo.';
   if (kod === 'zobrazeno') return `Zobrazeno na webu: ${n} ${tvar(n, ZAZNAMU)}.${dovetek}`;
   if (kod === 'skryto') return `Skryto na webu: ${n} ${tvar(n, ZAZNAMU)}.${dovetek}`;
   return null;
+}
+
+/** Parametry hlášky po uložení: počty přepočtených záznamů a protějšků. */
+function parametryPoctu(vysledek) {
+  const dotaz = {};
+  if (vysledek.prepocteno) dotaz.prepocteno = String(vysledek.prepocteno);
+  if (vysledek.protejsku) dotaz.protejsku = String(vysledek.protejsku);
+  return dotaz;
 }
 
 /** Výchozí tabulka seznamu: produkty, když je schéma má. */
@@ -99,6 +127,29 @@ export default async function obchodSortimentRoutes(fastify) {
     if (!z) return null;
     const shop = seznamEshopu.find((e) => e.id === z.shop_id);
     return shop ? { z, shop } : null;
+  }
+
+  /**
+   * Pole záznamu pro šablonu: definice, hodnota, důvod zámku a u vazby, jak
+   * se vybírá. Jednoduchá vazba nabídkou s hledáním (vyber.js) do
+   * MAX_VOLEB_VAZBY záznamů, vazba na víc záznamů zaškrtávátky do
+   * MAX_ZASKRTNUTI_VAZBY; jinak výběrem psaním (dnešní vazby zaškrtnuté,
+   * další záznam podle SKU, názvu nebo ID, návrhy z /hledat).
+   */
+  async function poleProSablonu(shop, schema, tabulka, hodnoty, { novy = false } = {}) {
+    const pocet = await poctyTabulek(sql, shop.id);
+    const pole = tabulka.pole.map((p) => ({ def: p, hodnota: hodnoty[p.klic], proc: procNeupravit(schema, tabulka, p, shop.zdroj, { novy }) }));
+    for (const p of pole) {
+      if (p.def.typ !== 'odkaz' || p.proc) continue;
+      const cil = pocet[p.def.tabulka] ?? 0;
+      if (p.def.jeden ? cil <= MAX_VOLEB_VAZBY : cil <= MAX_ZASKRTNUTI_VAZBY) p.moznosti = await moznostiVazby(sql, shop.id, schema, p.def.tabulka);
+      if (!p.moznosti) p.hledani = true;
+      const prot = protejsekVazby(schema, tabulka, p.def);
+      if (prot && !prot.nejasny) p.protejsek = `${prot.tabulka.nazev} → ${prot.pole.nazev}`;
+    }
+    // Důvod u pole jen tam, kde se liší od hlášky nahoře (do přepnutí platí pro skoro všechna).
+    for (const p of pole) p.hint = p.proc && p.proc !== PROC_AIRTABLE ? p.proc : null;
+    return pole;
   }
 
   // ── Seznam záznamů jedné tabulky ─────────────────────────────
@@ -139,6 +190,7 @@ export default async function obchodSortimentRoutes(fastify) {
       const tituly = await titulkyZaznamu(sql, shop.id, schema, odkazy);
       data = {
         schema, tabulka, q, zobrazeno, vazba, strany, pocty, sloupce, tituly,
+        novy: shop.zdroj === 'one-seil' ? `${CESTA}/novy?eshop=${encodeURIComponent(shop.slug)}&t=${encodeURIComponent(tabulka.klic)}` : null,
         vazbaPopis: vazba ? `${poleVazby.nazev}: ${vazbaNazev.get(vazba.id)?.titulek ?? vazba.id}` : null,
         zaznamy: zaznamy.map((z) => ({ ...z, titulek: titulekZaznamu(tabulka, z) })),
         klicTitulku: klicTitulku(tabulka),
@@ -147,9 +199,12 @@ export default async function obchodSortimentRoutes(fastify) {
       };
     }
 
+    // Napojení webu vidí a mění jen správce.
+    const napojeni = shop && request.user.is_admin ? await napojeniWebu(sql, shop) : null;
+
     return reply.view('pages/obchod/sortiment.ejs', {
       pageTitle: 'Katalog', currentPath: KATALOG, user: request.user,
-      shop, prepinac, data, textHodnoty,
+      shop, prepinac, data, textHodnoty, napojeni,
       ulozeno: hlaskaUlozeni(request.query),
       error: CHYBY[parametr(request.query.error)] || null,
       extraCss: OBCHOD_CSS,
@@ -179,6 +234,90 @@ export default async function obchodSortimentRoutes(fastify) {
     return reply.redirect(sDotazem({ saved: akce === 'zobrazit' ? 'zobrazeno' : 'skryto', n: vysledek.zmeneno, prepocteno: vysledek.prepocteno }));
   });
 
+  // ── Napojení webu (jen správce) ──────────────────────────────
+  fastify.post('/obchod/katalog/sortiment/nastaveni', async (request, reply) => {
+    if (!request.user.is_admin) return reply.code(403).send(CHYBY.spravce);
+    const b = request.body ?? {};
+    const slug = parametr(b.eshop).toLowerCase();
+    const shop = (await eshopy(request.user)).find((e) => e.slug === slug);
+    if (!shop) return reply.code(404).send('E-shop nemá sortiment v One SEIL');
+    const zpet = (dotaz) => reply.redirect(`${CESTA}?${new URLSearchParams({ eshop: shop.slug, ...dotaz })}`);
+    const akce = parametr(b.akce);
+    if (!AKCE_NASTAVENI.includes(akce)) return zpet({ error: 'akce' });
+    const vysledek = await sql.begin((tx) => nastavSortiment(tx, shop.id, akce, { kdo: request.user.id }));
+    if (vysledek.chyba) return zpet({ error: vysledek.chyba });
+    if (vysledek.beze) return zpet({ saved: 'beze-zmen' });
+    const KODY = { 'api-zapnout': 'api-zapnuto', 'api-vypnout': 'api-vypnuto', prepnout: 'prepnuto', vratit: 'vraceno' };
+    return zpet({ saved: KODY[akce], ...parametryPoctu(vysledek) });
+  });
+
+  // ── Návrhy záznamů pro výběr vazby psaním ────────────────────
+  fastify.get('/obchod/katalog/sortiment/hledat', async (request, reply) => {
+    const slug = parametr(request.query.eshop).toLowerCase();
+    const shop = (await eshopy(request.user)).find((e) => e.slug === slug);
+    if (!shop) return reply.code(404).send({ zaznamy: [] });
+    const tabulka = tabulkaSchematu(schemaWebu(shop.schema_webu), parametr(request.query.t));
+    const q = parametr(request.query.q).trim().slice(0, 100);
+    reply.header('Cache-Control', 'no-store');
+    if (!tabulka || q.length < 2) return { zaznamy: [] };
+    return { zaznamy: await navrhyZaznamu(sql, shop.id, tabulka, q) };
+  });
+
+  // ── Nový záznam ──────────────────────────────────────────────
+  /** Stránka nového záznamu; po chybě s hodnotami, které člověk vyplnil (`telo`). */
+  async function stranaNoveho(request, reply, shop, tabulka, { telo = null, error = null } = {}) {
+    const schema = schemaWebu(shop.schema_webu);
+    // Hodnoty z odeslaného formuláře zpátky do polí (vazby jen platná ID, čísla jako text).
+    const hodnoty = {};
+    const pridat = {};
+    if (telo) {
+      for (const p of tabulka.pole) {
+        const v = telo[`p_${p.klic}`];
+        if (v === undefined) continue;
+        if (p.typ === 'odkaz' || p.typ === 'viceVoleb') hodnoty[p.klic] = [].concat(v).map(String).filter((x) => p.typ !== 'odkaz' || VZOR_ID.test(x));
+        else if (p.typ === 'zaskrtavaci') hodnoty[p.klic] = ['1', 'on', 'true'].includes(String([].concat(v).pop()));
+        else hodnoty[p.klic] = String([].concat(v).pop());
+        if (p.typ === 'odkaz') pridat[p.klic] = parametr(telo[`pridat_${p.klic}`]).slice(0, 300);
+      }
+    }
+    const pole = (await poleProSablonu(shop, schema, tabulka, hodnoty, { novy: true })).filter((p) => !p.proc);
+    const tituly = await titulkyZaznamu(sql, shop.id, schema, pole.filter((p) => p.def.typ === 'odkaz').flatMap((p) => p.hodnota ?? []));
+    return reply.code(error ? 422 : 200).view('pages/obchod/sortiment-novy.ejs', {
+      pageTitle: `Nový záznam: ${tabulka.nazev}`, currentPath: KATALOG, user: request.user,
+      shop, schema, tabulka, pole, tituly, pridat, textHodnoty, error,
+      seznam: `${CESTA}?eshop=${encodeURIComponent(shop.slug)}&t=${encodeURIComponent(tabulka.klic)}`,
+      extraCss: OBCHOD_CSS,
+    }, { layout: 'layouts/base.ejs' });
+  }
+
+  fastify.get('/obchod/katalog/sortiment/novy', async (request, reply) => {
+    const slug = parametr(request.query.eshop).toLowerCase();
+    const shop = (await eshopy(request.user)).find((e) => e.slug === slug);
+    if (!shop) return reply.code(404).send('E-shop nemá sortiment v One SEIL');
+    const tabulka = tabulkaSchematu(schemaWebu(shop.schema_webu), parametr(request.query.t));
+    if (!tabulka) return reply.code(404).send('Tabulka v sortimentu není');
+    if (shop.zdroj !== 'one-seil') return reply.redirect(`${CESTA}?${new URLSearchParams({ eshop: shop.slug, t: tabulka.klic, error: 'airtable-zalozeni' })}`);
+    return stranaNoveho(request, reply, shop, tabulka);
+  });
+
+  fastify.post('/obchod/katalog/sortiment/novy', async (request, reply) => {
+    const b = request.body ?? {};
+    const slug = parametr(b.eshop).toLowerCase();
+    const shop = (await eshopy(request.user)).find((e) => e.slug === slug);
+    if (!shop) return reply.code(404).send('E-shop nemá sortiment v One SEIL');
+    const schema = schemaWebu(shop.schema_webu);
+    const tabulka = tabulkaSchematu(schema, parametr(b.t));
+    if (!tabulka) return reply.code(404).send('Tabulka v sortimentu není');
+    const vysledek = await sql.begin((tx) => zalozZaznam(tx, shop.id, tabulka.klic, b, { kdo: request.user.id }));
+    if (vysledek.chyba) {
+      if (vysledek.chyba === 'airtable-zalozeni') return reply.redirect(`${CESTA}?${new URLSearchParams({ eshop: shop.slug, t: tabulka.klic, error: vysledek.chyba })}`);
+      const chybnePole = tabulka.pole.find((p) => p.klic === vysledek.pole);
+      const error = CHYBY_POLE[vysledek.chyba] && chybnePole ? `Pole „${chybnePole.nazev}“ ${CHYBY_POLE[vysledek.chyba]}` : CHYBY[vysledek.chyba] || 'Záznam se nepodařilo založit.';
+      return stranaNoveho(request, reply, shop, tabulka, { telo: b, error });
+    }
+    return reply.redirect(adresaZaznamu(shop.slug, vysledek.id, new URLSearchParams({ saved: 'zalozeno', ...parametryPoctu(vysledek) }).toString()));
+  });
+
   // ── Detail záznamu ───────────────────────────────────────────
   fastify.get('/obchod/katalog/sortiment/:zid', async (request, reply) => {
     const nalez = await zaznamZAdresy(request, parametr(request.query.eshop).toLowerCase());
@@ -188,16 +327,7 @@ export default async function obchodSortimentRoutes(fastify) {
     const tabulka = tabulkaSchematu(schema, z.tabulka);
     if (!tabulka) return reply.code(404).send('Záznam nenalezen');
 
-    const pole = tabulka.pole.map((p) => ({ def: p, hodnota: z.pole[p.klic], proc: procNeupravit(schema, tabulka, p, shop.zdroj) }));
-    // Možnosti vazeb, které jdou upravit; nad MAX_VOLEB_VAZBY zůstane vazba jen ke čtení.
-    for (const p of pole) {
-      if (p.def.typ !== 'odkaz' || p.proc) continue;
-      p.moznosti = await moznostiVazby(sql, shop.id, schema, p.def.tabulka);
-      if (!p.moznosti) p.proc = 'Cílová tabulka má příliš mnoho záznamů na výběr.';
-      else if (!p.def.jeden && p.moznosti.length > MAX_ZASKRTNUTI_VAZBY) p.vyberVice = true;
-    }
-    // Důvod u pole jen tam, kde se liší od hlášky nahoře (do přepnutí platí pro skoro všechna).
-    for (const p of pole) p.hint = p.proc && p.proc !== PROC_AIRTABLE ? p.proc : null;
+    const pole = await poleProSablonu(shop, schema, tabulka, z.pole);
     const odkazy = pole.filter((p) => p.def.typ === 'odkaz').flatMap((p) => p.hodnota ?? []);
     const [tituly, zpetne, historie] = await Promise.all([
       titulkyZaznamu(sql, shop.id, schema, odkazy),
@@ -239,8 +369,7 @@ export default async function obchodSortimentRoutes(fastify) {
       if (vysledek.chyba !== 'soubeh') dotaz.set('upravit', '1');
       return reply.redirect(adresaZaznamu(shop.slug, z.id, dotaz.toString()));
     }
-    const dotaz = new URLSearchParams({ saved: vysledek.zmeny.length ? 'ulozeno' : 'beze-zmen' });
-    if (vysledek.prepocteno) dotaz.set('prepocteno', String(vysledek.prepocteno));
+    const dotaz = new URLSearchParams({ saved: vysledek.zmeny.length ? 'ulozeno' : 'beze-zmen', ...parametryPoctu(vysledek) });
     return reply.redirect(adresaZaznamu(shop.slug, z.id, dotaz.toString()));
   });
 }

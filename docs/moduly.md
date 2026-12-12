@@ -2228,8 +2228,8 @@ vydává přesně tohle se stejnými ID záznamů (GET `/api/eshop/sortiment`,
   Airtable jen pro čtení z `--token-soubor`. Zkouška 10. 12. 2026 nad
   lokální databází: Toneráček 9 775 záznamů (~24 s stažení), Dílna 2 918
   (~10 s), 0 duplicitních SKU, 0 chybějících vazeb, druhý běh beze změny.
-- API je pro e-shop vypnuté (`sortiment_eshopu.api`), dokud se na něj web
-  nepřepne. Správu sortimentu popisuje odstavec níž.
+- API je pro e-shop vypnuté (`sortiment_eshopu.api`), dokud ho správce
+  nezapne v kartě *Napojení webu* (odstavec Správa sortimentu níž).
 
 **Ceny a vypočtená pole** (`src/sortiment-vypocty.js`; cenotvorba je v One
 SEIL, rozhodnutí majitele 10. 12. 2026):
@@ -2303,25 +2303,53 @@ v One SEIL nemají, a sortimentnímu e-shopu katalog založit nedovolí.
   pole, která vede jen One SEIL (partnerská sleva produktu Dílny), zbytek
   by další import přepsal. Po přepnutí všechno kromě systémových polí,
   vypočtených polí (výjimka: cena produktu a multipacku Toneráčku jde
-  přepsat ručně), SKU a polí s „Neměnit“ v popisu (slug, skupina
-  dodavatele) a vazeb, které mají protějšek v druhé tabulce (produkty,
-  multipacky a tiskárny Toneráčku); ty se v této etapě mění jen v Airtable.
-  Vazby Dílny protějšek nemají a jdou upravit všechny. Vazba na tabulku nad 3 000 záznamů
-  zůstane jen ke čtení, nad 40 možností se vybírá v seznamu místo
-  zaškrtávání.
+  přepsat ručně; prázdné pole ceny = zpátky podle vzorce) a SKU a polí
+  s „Neměnit“ v popisu (slug, skupina dodavatele).
+- Vazby s protějškem v druhé tabulce (Toneráček: produkt ↔ multipack,
+  produkt ↔ tiskárna; `protejsekVazby`, `upravyProtejsku`) se mění na obou
+  stranách naráz jako v Airtable: přidaný záznam se připíše na konec
+  protějšku (u tiskárny pořadí rozhoduje, které náplně web ukáže první),
+  odebraný z něj zmizí; protějšek dostane událost „Změna vazby u …“.
+  Vazby Dílny protějšek nemají. Výběr vazby podle velikosti cílové tabulky:
+  jednoduchá nabídkou s hledáním do 3 000 záznamů, na víc záznamů
+  zaškrtávátky do 40, jinak psaním: dnešní vazby jsou zaškrtnuté řádky,
+  pole *Přidat* nabízí záznamy z `/obchod/katalog/sortiment/hledat` (JSON,
+  SKU, název nebo ID) a bez JavaScriptu text dohledá server (`najdiZaznam`).
 - Uložení (`ulozZaznam`) zamkne sortiment e-shopu i záznam a odmítne
   souběh (verze = čas poslední změny, kterou formulář četl). Přepočítá
   vypočtená pole celé tabulky (`prepocetDilny`, `prepocetToneracku`), pole,
-  které člověk právě změnil, přepočet nepřepíše. Po přepnutí vyplní
-  i pole poslední změny (typ `zmeneno`), které do té doby píše Airtable. Každý zapsaný záznam (i přepočtený)
-  dostane událost v `sortiment_udalosti` se změnami bylo → bude; detail
-  ukazuje posledních 30.
+  které člověk právě změnil, přepočet nepřepíše. Číslo se porovnává na
+  tolik míst, kolik formulář ukládá (`stejneNaMista`): cena ze vzorce
+  134,982 se uložením jiného pole nezmění na ruční 134,98. Po přepnutí
+  vyplní i pole poslední změny (typ `zmeneno`), které do té doby píše
+  Airtable. Každý zapsaný záznam (i přepočtený a protějšek) dostane událost
+  v `sortiment_udalosti` se změnami bylo → bude; detail ukazuje posledních 30.
+- Nový záznam (`/obchod/katalog/sortiment/novy`, `zalozZaznam`) jen po
+  přepnutí, jinak by ho další import smazal. Vyplnit jde i neměnná pole,
+  která jsou povinná (SKU, adresa Dílny). SKU se uloží velkými písmeny
+  a musí být volné v celém sortimentu, slug malými písmeny a volný
+  v tabulce; záznam bez názvu (tiskárna bez značky a modelu) neprojde.
+  Nové ID má tvar `rec…` jako z Airtable, záznam jde na konec tabulky,
+  protějšky a vypočtená pole se zapíšou hned, událost `zalozeni`. Po
+  chybě se formulář vrátí s vyplněnými hodnotami (422). Mazat záznamy One
+  SEIL neumí, záznam se skryje na webu.
 - Hromadně (zaškrtnuté řádky, nejvýš 500) jde jen zobrazit a skrýt na webu,
   a to až po přepnutí.
+- **Napojení webu** (karta nad seznamem, jen správce; `nastavSortiment`,
+  `POST /obchod/katalog/sortiment/nastaveni`, události `nastaveni`):
+  zdroj pravdy a poslední import, API a verze dat, aktivní klíče e-shopu
+  a kdy se e-shop naposledy ptal. *Zapnout API* a *Vypnout API* (po
+  přepnutí vypnout nejde, web by přišel o katalog). *Přepnout na One SEIL*
+  chce zapnuté API a aspoň jeden import; vypočtená pole hned přepočte
+  podle vzorců One SEIL (záměrné odchylky od Airtable, ruční ceny zůstanou)
+  a zvýší verzi. *Vrátit na Airtable* předem řekne, kolik záznamů se od
+  přepnutí změnilo: další import je přepíše a založené smaže. Postup
+  přepnutí Toneráčku popisuje `docs/environment.md` webu Toneráčku.
 
 Testy: `test/migrace-075.test.js`, `test/sortiment-import-airtable.test.js`,
 `test/sortiment-api.test.js`, `test/sortiment-vypocty.test.js`,
-`test/sortiment-vlnahep.test.js`, `test/sortiment-sprava.test.js`.
+`test/sortiment-vlnahep.test.js`, `test/sortiment-sprava.test.js`,
+`test/sortiment-p4b.test.js`.
 
 ## API e-shopů
 

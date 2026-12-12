@@ -1,7 +1,8 @@
 <%#
   Detail záznamu sortimentu (src/routes/obchod-sortiment.js): všechna pole tabulky
-  podle schématu webu v režimu úprav („tužka → Uložit“), vazby na jiné záznamy
-  a zpětné vazby (varianty produktu, položky balíčku), historie úprav.
+  podle schématu webu v režimu úprav („tužka → Uložit“, pole kreslí
+  includes/sortiment-pole), vazby na jiné záznamy a zpětné vazby (varianty
+  produktu, položky balíčku), historie úprav.
   Pole, které nejde upravit, zůstane i v úpravách jen jako hodnota a pod ní je
   důvod (src/sortiment-sprava.js, procNeupravit). Formulář nese seznam polí,
   která vykreslil ke vstupu (skrytá „pole“): routa ukládá jen ta, nezaškrtnuté
@@ -20,22 +21,6 @@
   const vypoctene = pole.filter(p => SYSTEMOVE.includes(p.def.typ) || (p.def.typ === 'vypocet' && p.proc));
   const vstupni = udaje.filter(p => !p.proc);
   const zobrazeno = tabulka.pole.some(p => p.klic === 'zobrazeno' && p.typ === 'zaskrtavaci') ? z.pole.zobrazeno === true : null;
-  // Typ vstupu pole.ejs podle typu pole schématu.
-  const krok = (def) => def.desetinnych === 0 ? 1 : (def.desetinnych ? Math.pow(10, -def.desetinnych) : 'any');
-  const vstup = (p) => {
-    const def = p.def;
-    const zaklad = { label: def.nazev, name: 'p_' + def.klic, id: 'pole-' + def.klic, form: F, value: p.hodnota, required: Boolean(def.povinne) && def.typ !== 'zaskrtavaci', hint: def.popis || undefined };
-    switch (def.typ) {
-      case 'text': return { ...zaklad, maxlength: 1000, tridaHodnoty: ['sku', 'slug', 'kodDodavatele', 'ean', 'hex'].includes(def.klic) ? 'pole-mono' : undefined };
-      case 'dlouhyText': return { ...zaklad, typ: 'textarea', rows: /popis|fotky/i.test(def.klic) ? 6 : 3, maxlength: 20000 };
-      case 'cislo': case 'cena': case 'vypocet': return { ...zaklad, typ: 'number', step: krok(def), min: def.typ === 'cislo' ? undefined : 0, zobraz: textHodnoty(def, p.hodnota) };
-      case 'url': return { ...zaklad, typ: 'url', maxlength: 2000 };
-      case 'zaskrtavaci': return { ...zaklad, typ: 'checkbox', popisek: def.nazev };
-      case 'volba': return { ...zaklad, typ: 'select', moznosti: def.volby || [], prazdna: '–' };
-      case 'datum': return { ...zaklad, typ: 'date' };
-      default: return null;
-    }
-  };
 %>
 
 <form method="post" action="<%= url %>" id="<%= F %>" class="upravitelne" autocomplete="off">
@@ -79,58 +64,8 @@
     <div class="card">
       <div class="card-header"><h2 class="pop-nadpis">Údaje</h2></div>
       <div class="card-body pop-telo">
-        <% udaje.forEach(function (p) { const def = p.def; %>
-        <% if (def.typ === 'odkaz') { const ids = Array.isArray(p.hodnota) ? p.hodnota : []; %>
-        <div class="form-group pole<%= p.proc ? ' pole-stale' : '' %>" data-pole="<%= def.klic %>">
-          <span class="form-label<%= def.povinne && !p.proc ? ' required' : '' %>"><%= def.nazev %></span>
-          <div class="pole-hodnota">
-            <% if (!ids.length) { %><span class="pole-prazdne">–<span class="sr-only"> nevyplněno</span></span><% } %>
-            <% ids.forEach(function (id, j) { const t = tituly.get(id); %><%= j ? ', ' : '' %><% if (t) { %><a href="<%= detail(id) %>"><%= t.titulek %></a><% } else { %><span class="mono"><%= id %></span><% } %><% }) %>
-          </div>
-          <% if (!p.proc) { %>
-            <% if (def.jeden) { %>
-          <select class="form-select" name="p_<%= def.klic %>" id="pole-<%= def.klic %>" form="<%= F %>" aria-label="<%= def.nazev %>"<%= def.povinne ? ' required' : '' %>>
-            <% if (!def.povinne || !ids.length) { %><option value=""<%= !ids.length ? ' selected' : '' %>>–</option><% } %>
-            <% p.moznosti.forEach(function ([id, nazev]) { %><option value="<%= id %>"<%= ids.includes(id) ? ' selected' : '' %>><%= nazev %></option><% }) %>
-          </select>
-            <% } else if (p.vyberVice) { %>
-          <select class="form-select" name="p_<%= def.klic %>" id="pole-<%= def.klic %>" form="<%= F %>" multiple size="8" data-nativni aria-label="<%= def.nazev %>">
-            <% p.moznosti.forEach(function ([id, nazev]) { %><option value="<%= id %>"<%= ids.includes(id) ? ' selected' : '' %>><%= nazev %></option><% }) %>
-          </select>
-          <small class="form-hint jen-upravy">Víc záznamů vyberete s klávesou Ctrl (na Macu Cmd).</small>
-            <% } else { %>
-          <div class="jen-upravy sortiment-volby">
-            <% p.moznosti.forEach(function ([id, nazev]) { %>
-            <label class="pole-zaskrtavaci"><input type="checkbox" name="p_<%= def.klic %>" value="<%= id %>" form="<%= F %>"<%= ids.includes(id) ? ' checked' : '' %>> <span><%= nazev %></span></label>
-            <% }) %>
-          </div>
-            <% } %>
-          <% } %>
-          <% if (p.hint) { %><small class="form-hint jen-upravy">🔒 <%= p.hint %></small><% } else if (!p.proc && def.popis) { %><small class="form-hint jen-upravy"><%= def.popis %></small><% } %>
-        </div>
-        <% } else if (def.typ === 'viceVoleb') { const vybrane = Array.isArray(p.hodnota) ? p.hodnota : []; const volby = [...new Set([...(def.volby || []), ...vybrane])]; %>
-        <div class="form-group pole<%= p.proc ? ' pole-stale' : '' %>" data-pole="<%= def.klic %>">
-          <span class="form-label"><%= def.nazev %></span>
-          <div class="pole-hodnota"><% if (!vybrane.length) { %><span class="pole-prazdne">–<span class="sr-only"> nevyplněno</span></span><% } else { %><%= vybrane.join(', ') %><% } %></div>
-          <% if (!p.proc) { %>
-          <div class="jen-upravy sortiment-volby">
-            <% volby.forEach(function (v) { %>
-            <label class="pole-zaskrtavaci"><input type="checkbox" name="p_<%= def.klic %>" value="<%= v %>" form="<%= F %>"<%= vybrane.includes(v) ? ' checked' : '' %>> <span><%= v %></span></label>
-            <% }) %>
-          </div>
-          <% } %>
-          <% if (p.hint) { %><small class="form-hint jen-upravy">🔒 <%= p.hint %></small><% } else if (!p.proc && def.popis) { %><small class="form-hint jen-upravy"><%= def.popis %></small><% } %>
-        </div>
-        <% } else if (p.proc) { %>
-        <%- include('../../includes/pole', { pole: {
-          label: def.nazev, name: 'p_' + def.klic, stale: true, value: p.hodnota, zobraz: textHodnoty(def, p.hodnota),
-          typ: def.typ === 'url' ? 'url' : def.typ === 'dlouhyText' ? 'textarea' : 'text',
-          tridaHodnoty: ['sku', 'slug', 'skupinaDodavatele'].includes(def.klic) ? 'pole-mono' : undefined,
-          hint: p.hint ? '🔒 ' + p.hint : undefined,
-        } }) %>
-        <% } else { const v = vstup(p); if (v) { %>
-        <%- include('../../includes/pole', { pole: v }) %>
-        <% } } %>
+        <% udaje.forEach(function (p) { %>
+        <%- include('../../includes/sortiment-pole', { p, F, shop, tituly, textHodnoty }) %>
         <% }) %>
       </div>
     </div>
@@ -175,7 +110,7 @@
         <ul class="pop-historie">
           <% historie.forEach(function (u) { const kdo = jmeno(u.first_name, u.last_name); %>
           <li>
-            <span class="pop-historie-ikona" aria-hidden="true"><%= u.druh === 'import' ? '⇣' : '✎' %></span>
+            <span class="pop-historie-ikona" aria-hidden="true"><%= u.druh === 'import' ? '⇣' : u.druh === 'zalozeni' ? '+' : '✎' %></span>
             <span class="mono sekundarni pop-historie-cas"><%= casPraha(u.created_at) %></span>
             <span class="pop-historie-text"><%= u.text %><% if (kdo) { %> <span class="sekundarni">· <%= kdo %></span><% } %></span>
           </li>
@@ -192,6 +127,7 @@
 </div>
 
 <%- include('../../includes/styl-dokladu') %>
+<%- include('../../includes/sortiment-vazby-skript', { shop }) %>
 <style>
 .sortiment-volby { display: flex; flex-wrap: wrap; gap: 6px 16px; }
 .sortiment-vazby { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13.5px; }
