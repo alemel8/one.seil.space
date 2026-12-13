@@ -1782,7 +1782,10 @@ konverzní míra, graf tržeb a nákladů a odkud chodí objednávky (kanály
 s podílem a PNO). **Kampaně** – platformy (zobrazení, kliky, CTR, CPC,
 náklady, konverze, objednávky a tržby podle atribuce Seilu, PNO), kampaně
 s ROAS a náklady po platformách nad sebou (jen placené platformy; kampaně
-z GA4 sem nepatří). **Návštěvnost** – GA4 (návštěvy, uživatelé s podílem
+z GA4 sem nepatří). **Návštěvnost** – nahoře karta Teď na webu (GA4 Realtime:
+lidé za posledních 30 minut, podle zařízení nebo u všech e-shopů podle
+e-shopu, nejčtenější stránky; obnovuje se každou minutu, jen když je
+záložka vidět; jen v Marketingu, ne na domovské stránce), dál GA4 (návštěvy, uživatelé s podílem
 nových, míra zapojení s průměrnou dobou, cesta zákazníka, kanály, kampaně
 podle UTM a Google Ads, vstupní stránky, země, zařízení; zapojení i podíl
 nových jen ze dnů, kde už je měření z migrace 084, jinak by je starší data
@@ -1832,6 +1835,7 @@ v nákladech celá; přesně to řeší napojení Skliku nebo ruční náklad.
 |---|---|
 | `GET /marketing` | Přehled (`?strana=`, `?eshop=`, `?obdobi=` jako na domovské stránce, `vlastni&od=&do=`) |
 | `GET /api/marketing/prehled` | Data přehledu v JSON pro `domov.js` (stejné parametry; právo `marketing.prehled`) |
+| `GET /api/marketing/ted-na-webu` | Teď na webu v JSON (`?eshop=`, bez něj všechny e-shopy v rozsahu; právo `marketing.prehled`). Výpadek GA4 vrací `{ ma: false, duvod }`, nikdy 500; výsledek e-shopu je minutu v paměti (`src/marketing/ted-na-webu.js`) |
 | `GET /marketing/naklady` | Ruční náklady e-shopu (platformy bez API, období před napojením) |
 | `POST /marketing/naklady/vytvorit` | Založí ruční náklad (bez DPH, rozpočítá se po dnech) |
 | `POST /marketing/naklady/:id/smazat` | Smaže ruční náklad – jen vlastního e-shopu |

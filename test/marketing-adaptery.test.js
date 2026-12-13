@@ -640,6 +640,65 @@ describe('ga4', () => {
 
     assert.equal((await ga4.overit({ source: { external_id: '' }, googleJsonImpl: g.googleJsonImpl })).ok, false);
   });
+
+  test('realtime: dvě volání runRealtimeReport, součet z TOTAL, zařízení a stránky seřazené', async () => {
+    const g = falesnyGoogle((url, opts) => {
+      if (opts.body.dimensions[0].name === 'deviceCategory') {
+        return {
+          rows: [
+            { dimensionValues: [{ value: 'desktop' }], metricValues: [{ value: '3' }] },
+            { dimensionValues: [{ value: 'mobile' }], metricValues: [{ value: '5' }] },
+            { dimensionValues: [{ value: 'tablet' }], metricValues: [{ value: '0' }] },
+          ],
+          // uživatel, který přešel z mobilu na počítač, je v součtu jednou
+          totals: [{ dimensionValues: [{ value: 'RESERVED_TOTAL' }], metricValues: [{ value: '7' }] }],
+        };
+      }
+      return {
+        rows: [
+          { dimensionValues: [{ value: 'Košík' }], metricValues: [{ value: '1' }] },
+          { dimensionValues: [{ value: 'Toner HP 85A | Toneráček' }], metricValues: [{ value: '4' }] },
+          { dimensionValues: [{ value: '' }], metricValues: [{ value: '2' }] },
+        ],
+      };
+    });
+    const r = await ga4.realtime({ source, googleJsonImpl: g.googleJsonImpl });
+    assert.equal(g.volani.length, 2);
+    for (const v of g.volani) {
+      assert.equal(v.url, 'https://analyticsdata.googleapis.com/v1beta/properties/318467224:runRealtimeReport');
+      assert.equal(v.method, 'POST');
+      assert.deepEqual(v.scopes, [ga4.SCOPE]);
+      assert.ok(v.timeoutMs <= 10_000, 'na obrazovku se nečeká minutu');
+    }
+    assert.deepEqual(g.volani.map(v => v.body), [ga4.dotazyRealtime().zarizeni, ga4.dotazyRealtime().stranky]);
+    assert.deepEqual(ga4.dotazyRealtime().zarizeni.metricAggregations, ['TOTAL']);
+    assert.equal(ga4.dotazyRealtime().stranky.limit, ga4.TOP_REALTIME_STRANEK);
+    assert.deepEqual(r, {
+      celkem: 7,
+      zarizeni: [{ kod: 'mobile', uzivatele: 5 }, { kod: 'desktop', uzivatele: 3 }],
+      stranky: [
+        { nazev: 'Toner HP 85A | Toneráček', uzivatele: 4 },
+        { nazev: '(bez titulku)', uzivatele: 2 },
+        { nazev: 'Košík', uzivatele: 1 },
+      ],
+    });
+  });
+
+  test('realtime: prázdná odpověď (nikdo na webu) a součet bez TOTAL', () => {
+    assert.deepEqual(ga4.parsujRealtime({ zarizeni: { rows: [], totals: [] }, stranky: {} }), { celkem: 0, zarizeni: [], stranky: [] });
+    assert.deepEqual(ga4.parsujRealtime({}), { celkem: 0, zarizeni: [], stranky: [] });
+    const bezSouctu = ga4.parsujRealtime({ zarizeni: { rows: [{ dimensionValues: [{ value: 'Mobile' }], metricValues: [{ value: '2' }] }, { dimensionValues: [{ value: 'desktop' }], metricValues: [{ value: '1' }] }] } });
+    assert.equal(bezSouctu.celkem, 3, 'bez TOTAL součet řádků');
+    assert.deepEqual(bezSouctu.zarizeni[0], { kod: 'mobile', uzivatele: 2 });
+  });
+
+  test('realtime: chyba Googlu se neopakuje (obrazovka čeká, noční sync ne)', async () => {
+    const g = falesnyGoogle(() => { throw googleChyba(503); });
+    const err = await ga4.realtime({ source, googleJsonImpl: g.googleJsonImpl }).catch(e => e);
+    assert.ok(err instanceof AdapterError);
+    assert.equal(g.volani.length, 2, 'každý ze dvou dotazů jen jednou');
+    await assert.rejects(ga4.realtime({ source: { external_id: 'G-ABC123' }, googleJsonImpl: g.googleJsonImpl }));
+  });
 });
 
 // ── Google Ads ─────────────────────────────────────────────────

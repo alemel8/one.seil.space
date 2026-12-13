@@ -446,6 +446,7 @@ export const PRAVIDLA_ADRES = Object.freeze({
   // Marketing
   '/marketing': KOD('přehled jen e-shopů v rozsahu'),
   '/api/marketing/prehled': KOD('přehled jen e-shopů v rozsahu'),
+  '/api/marketing/ted-na-webu': KOD('Teď na webu jen e-shopů v rozsahu'),
   '/marketing/naklady': KOD('e-shop jen v rozsahu'),
   '/marketing/naklady/vytvorit': KOD('e-shop jen v rozsahu'),
   '/marketing/naklady/:id/smazat': rucniNaklad,

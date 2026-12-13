@@ -145,7 +145,8 @@ const pricti = (mapa, klic, v) => { mapa[klic] = (mapa[klic] || 0) + v; };
 
 // ── SQL ────────────────────────────────────────────────────────
 
-async function nactiEshopy(sql) {
+/** Aktivní e-shopy s barvou a logem, Toneráček první (i pro Teď na webu, ./ted-na-webu.js). */
+export async function nactiEshopy(sql) {
   const rows = await sql`
     SELECT id, slug, name, url, logo_mark_url, color_primary,
            marketing_margin_pct::float8 AS marketing_margin_pct,

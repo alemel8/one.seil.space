@@ -343,6 +343,7 @@
     for (const f of $$('[data-filtry]')) f.hidden = !f.dataset.filtry.split(' ').includes(nova);
     zavriPanely();
     posunUkazatel();
+    if (nova === 'navstevnost') obnovTedNaWebu();
     zapisAdresu();
     if (nova === 'monitoring') kresliMonitoringDetail();
     // Grafy na stránce, která byla skrytá (display: none na úzkém okně), neznají velikost.
@@ -1768,6 +1769,96 @@
     renderEshop(M);
     for (const info of $$('[data-mk-info]')) info.textContent = `${M.obdobi.rozsah} · srovnání s ${M.predchozi.rozsah}`;
     renderObdobi();
+    obnovTedNaWebu();
+  }
+
+  // ── Teď na webu (GA4 Realtime, src/marketing/ted-na-webu.js) ──
+  // Jen na Návštěvnosti a při viditelném okně: realtime kvóta GA4 je drahá.
+  // Server drží výsledek e-shopu minutu, tady se ptá nejvýš jednou za minutu
+  // a hned po změně e-shopu.
+  const tedKarta = $('[data-mk-ted]');
+  let tedEshop = null;
+  let tedCas = 0;
+  async function obnovTedNaWebu() {
+    if (!tedKarta || !data.marketing || document.hidden || strana !== 'navstevnost') return;
+    const eshop = data.marketing.eshop || '';
+    if (eshop === tedEshop && Date.now() - tedCas < 55_000) return;
+    tedEshop = eshop;
+    tedCas = Date.now();
+    let T;
+    try {
+      const r = await fetch(`/api/marketing/ted-na-webu${eshop ? `?eshop=${encodeURIComponent(eshop)}` : ''}`, { headers: { accept: 'application/json' } });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      T = await r.json();
+    } catch (e) {
+      T = { ma: false, duvod: 'Bez spojení se serverem' };
+    }
+    if ((data.marketing.eshop || '') === eshop) renderTedNaWebu(T);
+  }
+  function renderTedNaWebu(T) {
+    const ma = T.ma === true;
+    tedKarta.classList.toggle('zive', ma && T.celkem > 0);
+    tedKarta.classList.toggle('bez-dat', !ma);
+    const celkem = $('[data-mk-ted-celkem]', tedKarta);
+    if (celkem) celkem.textContent = ma ? cele(T.celkem) : '–';
+    const popis = $('[data-mk-ted-popis]', tedKarta);
+    if (popis) popis.textContent = ma ? `${tvar(T.celkem, 'člověk', 'lidé', 'lidí')} na webu` : T.duvod || 'Bez dat z GA4';
+    const pozn = $('[data-mk-ted-pozn]', tedKarta);
+    if (pozn) {
+      const cas = ma && T.cas ? ` · ${new Date(T.cas).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' })}` : '';
+      const chyby = ma && T.chyby && T.chyby.length ? ` · bez ${T.chyby.join(', ')}` : '';
+      pozn.textContent = `GA4, posledních 30 minut${cas}${chyby}`;
+    }
+
+    // Zařízení (a e-shopy, když jich je víc) jako řádky s pruhem.
+    const radkyPodilu = (ul, polozky, prazdne) => {
+      if (!ul) return;
+      ul.replaceChildren();
+      if (!polozky.length) { ul.appendChild(el('li', 'mk-prazdne-radek', prazdne)); return; }
+      const soucet = polozky.reduce((a, p) => a + p.uzivatele, 0);
+      for (const p of polozky) {
+        const li = el('li', 'mk-ted-radek');
+        const hlava = el('div', 'mk-ted-hlava');
+        const nazev = el('span', 'mk-nazev');
+        if (p.barva) nazev.appendChild(znacka(p.barva));
+        nazev.appendChild(el('span', 'mk-nazev-text', p.nazev));
+        hlava.append(nazev, el('b', null, cele(p.uzivatele)));
+        const pruh = el('span', 'mk-krok-pruh');
+        const vypln = el('span');
+        vypln.style.width = `${soucet > 0 ? Math.max((p.uzivatele / soucet) * 100, 2) : 0}%`;
+        if (p.barva) vypln.style.background = p.barva;
+        pruh.appendChild(vypln);
+        li.append(hlava, pruh);
+        li.title = `${p.nazev}: ${cele(p.uzivatele)}`;
+        ul.appendChild(li);
+      }
+    };
+    const viceEshopu = ma && T.eshopy && T.eshopy.length > 1;
+    radkyPodilu($('[data-mk-ted-zarizeni]', tedKarta),
+      ma ? (viceEshopu ? T.eshopy : T.zarizeni) : [],
+      ma ? 'Nikdo' : '–');
+    const nadpisZarizeni = $('[data-mk-ted-zarizeni-nadpis]', tedKarta);
+    if (nadpisZarizeni) nadpisZarizeni.textContent = viceEshopu ? 'Podle e-shopu' : 'Podle zařízení';
+
+    const ol = $('[data-mk-ted-stranky]', tedKarta);
+    if (ol) {
+      ol.replaceChildren();
+      const stranky = ma ? T.stranky : [];
+      if (!stranky.length) ol.appendChild(el('li', 'mk-prazdne-radek', ma ? 'Teď nikdo nic nečte.' : '–'));
+      for (const st of stranky) {
+        const li = el('li', 'mk-ted-stranka');
+        const nazev = el('span', 'mk-nazev');
+        if (st.barva) nazev.appendChild(znacka(st.barva));
+        nazev.appendChild(el('span', 'mk-nazev-text', st.nazev));
+        li.append(nazev, el('b', null, cele(st.uzivatele)));
+        li.title = st.nazev;
+        ol.appendChild(li);
+      }
+    }
+  }
+  if (tedKarta) {
+    setInterval(obnovTedNaWebu, 60_000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) obnovTedNaWebu(); });
   }
 
   // ════════════════════════════════════════════════════════════

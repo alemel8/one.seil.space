@@ -287,6 +287,19 @@ describe('sekce Marketing', { skip: !DATABASE_URL && 'bez DATABASE_URL' }, () =>
     }
   });
 
+  // Volání Googlu (chyba, mezipaměť, sloučení e-shopů) hlídá test/marketing-ted-na-webu.test.js;
+  // tady jen adresa, aby testovací server nikdy nevolal skutečné GA4.
+  test('Teď na webu: e-shop bez GA4 je šedá karta, ne chyba; karta je jen na Návštěvnosti', async () => {
+    const res = await get(`/api/marketing/ted-na-webu?eshop=${encodeURIComponent(ctx.shop.slug)}`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await res.json(), { ma: false, duvod: 'GA4 není u e-shopu napojené' });
+    const html = await text(await get(`${cestaPrehledu()}&strana=navstevnost`));
+    assert.ok(html.includes('data-mk-ted'), 'karta na Návštěvnosti');
+    assert.ok(html.indexOf('data-mk-ted') < html.indexOf('data-kpi="mk-ga-navstevy"'), 'karta nahoře, nad dlaždicemi');
+    assert.ok(!(await text(await get('/'))).includes('data-mk-ted'), 'domovská stránka kartu nemá');
+  });
+
   test('stará záložka vede na nejbližší stránku, neznámá strana na Výkon', async () => {
     assert.ok((await text(await get(`${cestaPrehledu()}&tab=kanaly`))).includes('id="domov" data-strana="kampane"'));
     assert.ok((await text(await get(`${cestaPrehledu()}&tab=vyhledavani`))).includes('id="domov" data-strana="navstevnost"'));
@@ -329,6 +342,7 @@ describe('sekce Marketing', { skip: !DATABASE_URL && 'bez DATABASE_URL' }, () =>
     await sql`INSERT INTO user_access (user_id, access_key, allowed) VALUES (${ctx.beznyId}, 'marketing.prehled', FALSE)`;
     try {
       assert.equal((await get('/api/marketing/prehled', ctx.beznyCookie)).status, 403);
+      assert.equal((await get('/api/marketing/ted-na-webu', ctx.beznyCookie)).status, 403);
       assert.equal((await get('/marketing', ctx.beznyCookie)).status, 403);
     } finally {
       await sql`DELETE FROM user_access WHERE user_id = ${ctx.beznyId} AND access_key = 'marketing.prehled'`;

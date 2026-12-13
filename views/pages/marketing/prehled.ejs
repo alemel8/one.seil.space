@@ -175,6 +175,24 @@
 
     <!-- ══ STRANA 3: NÁVŠTĚVNOST ══════════════════════════════════ -->
     <section class="domov-strana mk-navstevnost" id="strana-navstevnost" role="tabpanel" aria-labelledby="tab-navstevnost"<%= strana === 'navstevnost' ? '' : ' hidden' %>>
+      <div class="dc mk-ted" data-mk-ted style="grid-area:tn;<%= poradi() %>">
+        <div class="dc-hlava">
+          <h2 class="dc-titulek"><span class="mk-ted-tecka" aria-hidden="true"></span>Teď na webu</h2>
+          <span class="dc-pozn" data-mk-ted-pozn>GA4, posledních 30 minut</span>
+        </div>
+        <div class="mk-ted-telo">
+          <div class="mk-ted-cislo" aria-live="polite"><b data-mk-ted-celkem>–</b><small data-mk-ted-popis>načítám…</small></div>
+          <div class="mk-ted-sloupec">
+            <h3 class="mk-ted-nadpis" data-mk-ted-zarizeni-nadpis>Podle zařízení</h3>
+            <ul class="mk-ted-seznam" data-mk-ted-zarizeni></ul>
+          </div>
+          <div class="mk-ted-sloupec">
+            <h3 class="mk-ted-nadpis">Nejčtenější stránky</h3>
+            <ol class="mk-ted-seznam" data-mk-ted-stranky></ol>
+          </div>
+        </div>
+      </div>
+
       <%- kpiKarta('mk-ga-navstevy', 'Návštěvy', 'var(--g-prijmy)', 'k1', { titulek: 'Relace podle Google Analytics 4' }) %>
       <%- kpiKarta('mk-ga-uzivatele', 'Uživatelé', 'var(--g-prijmy)', 'k2', { titulek: 'Uživatelé podle Google Analytics 4' }) %>
       <%- kpiKarta('mk-ga-zapojeni', 'Míra zapojení', 'var(--g-prijmy)', 'kz', { titulek: 'Zapojené návštěvy / návštěvy (GA4: aspoň 10 s, dvě stránky nebo konverze)' }) %>

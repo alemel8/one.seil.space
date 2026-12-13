@@ -85,6 +85,7 @@ s tímhle návodem.
 | Přepis | 14 dní (data definitivní po 24–48 h, atribuce klíčových událostí se mění 12 dní). |
 | Limity | kvóta 200 000 tokenů/den a 40 000/h na property, 10 souběžných požadavků – adaptér volá reporty za sebou; den bez návštěv v reportu A chybí, součet se dopočítá z kanálů (bez trychtýře) a běh to ohlásí. |
 | Ověření | `GET https://analyticsadmin.googleapis.com/v1beta/properties/{id}` → „Property 318467224 (Toneráček), pásmo Europe/Prague“, varování při jiné měně než CZK. 403 = e-mail není Čtenář property nebo není zapnuté Analytics Data/Admin API. |
+| Teď na webu | `realtime()`: dvě volání `POST …/properties/{id}:runRealtimeReport` – `activeUsers` podle `deviceCategory` s `metricAggregations: ['TOTAL']` (uživatel na dvou zařízeních je v součtu jednou) a podle `unifiedScreenName` (titulek stránky; cestu Realtime API nezná), nejvýš 10. Posledních 30 minut, nic se neukládá. Realtime má vlastní kvótu (200 000 tokenů na property a den, 14 000 na projekt a hodinu) a jedno volání stojí kolem 50 tokenů i bez řádků (ověřeno 13. 12. 2026) – proto `src/marketing/ted-na-webu.js` drží výsledek e-shopu minutu pro všechny a karta se ptá jen na viditelné Návštěvnosti; stránka otevřená 10 hodin je kolem 60 000 tokenů (6 000 za hodinu). Timeout 10 s, bez opakování. |
 
 ### Google Ads (`google_ads`)
 

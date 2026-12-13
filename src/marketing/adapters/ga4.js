@@ -35,6 +35,12 @@
  *     `'device'` (druh z migrace 084) se zapojením a dobou zapojení – tady
  *     je vidět provoz robotů z počítačů s nulovým zapojením.
  *
+ * Mimo noční sync je tu `realtime()` pro kartu Teď na webu (Realtime API,
+ * posledních 30 minut, nic se neukládá). Realtime má vlastní kvótu
+ * (200 000 tokenů na property a den, 14 000 na projekt a hodinu) a jedno
+ * volání stojí kolem 50 tokenů i bez řádků – proto jen dvě volání na
+ * obnovení a mezipaměť v ../ted-na-webu.js.
+ *
  * Kanály, kampaně a vstupní stránky nesou i zapojené relace, ať jde míra
  * zapojení porovnat po zdrojích.
  *
@@ -349,4 +355,59 @@ export async function overit({ source, log, googleJsonImpl } = {}) {
   } catch (err) {
     return { ok: false, zprava: zpravaOvereni(err, { platform }) };
   }
+}
+
+// ── Teď na webu (Realtime API) ─────────────────────────────────
+
+export const TOP_REALTIME_STRANEK = 10;
+/** Realtime je pro obrazovku, ne pro noční běh: krátký čas a bez opakování. */
+const REALTIME_TIMEOUT_MS = 10_000;
+
+/**
+ * Těla dvou dotazů runRealtimeReport: aktivní uživatelé podle zařízení se
+ * součtem (TOTAL počítá uživatele jednou, i když přešel z mobilu na počítač)
+ * a nejčtenější stránky. Realtime nezná cestu stránky, jen titulek
+ * (`unifiedScreenName`).
+ */
+export function dotazyRealtime() {
+  return {
+    zarizeni: {
+      dimensions: [{ name: 'deviceCategory' }], metrics: [{ name: 'activeUsers' }],
+      metricAggregations: ['TOTAL'],
+    },
+    stranky: {
+      dimensions: [{ name: 'unifiedScreenName' }], metrics: [{ name: 'activeUsers' }],
+      orderBys: [{ metric: { metricName: 'activeUsers' }, desc: true }], limit: TOP_REALTIME_STRANEK,
+    },
+  };
+}
+
+/** Odpovědi realtime → `{ celkem, zarizeni: [{ kod, uzivatele }], stranky: [{ nazev, uzivatele }] }`. */
+export function parsujRealtime({ zarizeni, stranky } = {}) {
+  const radky = (o) => (o?.rows ?? [])
+    .map(r => ({ klic: String(r?.dimensionValues?.[0]?.value ?? '').trim(), uzivatele: Math.round(Number(r?.metricValues?.[0]?.value) || 0) }))
+    .filter(r => r.uzivatele > 0)
+    .sort((a, b) => b.uzivatele - a.uzivatele);
+  const podleZarizeni = radky(zarizeni);
+  const soucet = Number(zarizeni?.totals?.[0]?.metricValues?.[0]?.value);
+  return {
+    celkem: Number.isFinite(soucet) ? Math.round(soucet) : podleZarizeni.reduce((s, r) => s + r.uzivatele, 0),
+    zarizeni: podleZarizeni.map(r => ({ kod: r.klic.toLowerCase(), uzivatele: r.uzivatele })),
+    stranky: radky(stranky).slice(0, TOP_REALTIME_STRANEK).map(r => ({ nazev: r.klic || '(bez titulku)', uzivatele: r.uzivatele })),
+  };
+}
+
+/** Kdo je na webu posledních 30 minut. Chyba = AdapterError, volající ji ukáže jako „GA4 neodpovídá“. */
+export async function realtime({ source, log, googleJsonImpl } = {}) {
+  const id = propertyId(source);
+  const dotazy = dotazyRealtime();
+  const volani = (body, nazev) => googleVolani(`${DATA_API}/properties/${id}:runRealtimeReport`, {
+    method: 'POST', body, scopes: [SCOPE], platform, nazev, log, googleJsonImpl,
+    timeoutMs: REALTIME_TIMEOUT_MS, pokusy: 1,
+  });
+  const [zarizeni, stranky] = await Promise.all([
+    volani(dotazy.zarizeni, 'GA4 realtime (zařízení)'),
+    volani(dotazy.stranky, 'GA4 realtime (stránky)'),
+  ]);
+  return parsujRealtime({ zarizeni, stranky });
 }

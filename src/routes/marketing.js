@@ -29,6 +29,7 @@ import { parametr, strankovani } from '../strankovani.js';
 import { bezpecnyNavrat } from '../navrat.js';
 import { sVzhledem } from '../eshop-vzhled.js';
 import { rozsahEshopu, vidiEshop } from '../rozsah-eshopu.js';
+import { tedNaWebu } from '../marketing/ted-na-webu.js';
 import {
   KANALY_FEEDU, KANAL_POPIS, KontrolaBeziError, behyKontrol, nactiFeedy, pocetPolozek, poctyNalezu, polozkyFeedu, spustKontroluRucne,
 } from '../marketing/feedy.js';
@@ -137,6 +138,20 @@ export default async function marketingRoutes(fastify) {
   fastify.get('/api/marketing/prehled', async (request, reply) => {
     if (!smiPrehled(request.user)) return reply.code(403).send({ error: 'Přístup odepřen' });
     return dataMarketingu(sql, request.query, undefined, { rozsah: rozsahEshopu(request.user) });
+  });
+
+  // Teď na webu (GA4 Realtime, src/marketing/ted-na-webu.js): karta na
+  // Návštěvnosti si ji stahuje každou minutu. Nikdy 500 – výpadek Googlu
+  // je jen šedá karta, ne chyba stránky.
+  fastify.get('/api/marketing/ted-na-webu', async (request, reply) => {
+    if (!smiPrehled(request.user)) return reply.code(403).send({ error: 'Přístup odepřen' });
+    reply.header('Cache-Control', 'no-store');
+    try {
+      return await tedNaWebu(sql, { eshop: parametr(request.query.eshop), rozsah: rozsahEshopu(request.user) }, { log: request.log });
+    } catch (err) {
+      request.log.warn({ err }, 'Teď na webu: načtení selhalo');
+      return { ma: false, duvod: 'Teď na webu se nepodařilo načíst' };
+    }
   });
 
   // ── Ruční náklady ───────────────────────────────────────────

@@ -529,9 +529,16 @@
 .mk-navstevnost {
   grid-template-columns: repeat(6, minmax(0, 1fr));
   grid-template-rows: none;
+  /* Řádky podle obsahu: karty mají min-height: 0 a sekce na velkém okně
+     pevnou výšku – s auto řádky by se o ni dělily a obsah by přetékal. */
+  grid-auto-rows: max-content;
   align-content: start;
+  /* Šest dlaždic po třech: v jedné řadě by se popisky se změnou proti
+     minulému období zkracovaly; vedle sebe až na širokém okně (níž). */
   grid-template-areas:
-    "k1 k2 kz k3 k4 k5"
+    "tn tn tn tn tn tn"
+    "k1 k1 k2 k2 kz kz"
+    "k3 k3 k4 k4 k5 k5"
     "fu fu fu fu fu fu"
     "ka ka ka ka ka ka"
     "gk gk gk gk gk gk"
@@ -541,6 +548,22 @@
     "sc sc sc sc sc sc"
     "mc mc mc mc mc mc"
     "es es es es es es";
+}
+@media (min-width: 1700px) {
+  .mk-navstevnost {
+    grid-template-areas:
+      "tn tn tn tn tn tn"
+      "k1 k2 kz k3 k4 k5"
+      "fu fu fu fu fu fu"
+      "ka ka ka ka ka ka"
+      "gk gk gk gk gk gk"
+      "vs vs vs vs vs vs"
+      "ze ze ze ze ze ze"
+      "za za za za za za"
+      "sc sc sc sc sc sc"
+      "mc mc mc mc mc mc"
+      "es es es es es es";
+  }
 }
 /* Návštěvnost má karty pod sebou přes celou šířku: na jednu obrazovku se
    nevejde, proto se na velkém okně posouvá sama a tabulky mají strop. */
@@ -1240,6 +1263,52 @@ a.mk-nazev-text:hover { text-decoration: underline; }
   transition: width 600ms cubic-bezier(.2, .8, .2, 1);
 }
 .mk-krok.posledni .mk-krok-pruh > span { background: var(--g-zisk); }
+
+/* Teď na webu (GA4 Realtime): číslo, zařízení nebo e-shopy, nejčtenější stránky. */
+.mk-ted-tecka {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--gray-300, #cbd5e1);
+  vertical-align: 2px;
+}
+.mk-ted.zive .mk-ted-tecka { background: var(--ok); animation: domov-puls 2s ease-out infinite; }
+.mk-ted-telo {
+  display: grid;
+  grid-template-columns: minmax(150px, .6fr) minmax(0, 1fr) minmax(0, 1.6fr);
+  gap: 24px;
+  align-items: start;
+}
+.mk-ted-cislo { display: flex; flex-direction: column; gap: 2px; }
+.mk-ted-cislo b {
+  font-size: 40px;
+  line-height: 1.05;
+  font-weight: 700;
+  letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+.mk-ted.bez-dat .mk-ted-cislo b { color: var(--text-muted); }
+.mk-ted-cislo small { font-size: 12.5px; color: var(--text-muted); }
+.mk-ted-sloupec { min-width: 0; }
+.mk-ted-nadpis {
+  margin: 0 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.mk-ted-seznam { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.mk-ted-seznam .mk-prazdne-radek { padding: 0; }
+.mk-ted-hlava { display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; margin-bottom: 4px; }
+.mk-ted-hlava b, .mk-ted-stranka b { margin-left: auto; font-weight: 700; font-variant-numeric: tabular-nums; }
+.mk-ted-radek .mk-krok-pruh { height: 6px; }
+.mk-ted-stranka { display: flex; align-items: baseline; gap: 12px; font-size: 12.5px; min-width: 0; }
+.mk-ted-stranka .mk-nazev { max-width: none; flex: 1; }
+.mk-ted-stranka .mk-nazev-text { font-weight: 500; }
 .mk-krok-pozn { margin-top: auto; font-size: 11.5px; color: var(--text-muted); }
 
 /* Merchant Center a e-shop: dvě karty pod sebou, čísla 2 × 2. */
@@ -1344,8 +1413,10 @@ a.mk-nazev-text:hover { text-decoration: underline; }
   .mk-navstevnost {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-template-rows: none;
-    grid-template-areas: "k1 k2" "kz k3" "k4 k5" "fu fu" "ka ka" "gk gk" "vs vs" "ze ze" "za za" "sc sc" "mc mc" "es es";
+    grid-template-areas: "tn tn" "k1 k2" "kz k3" "k4 k5" "fu fu" "ka ka" "gk gk" "vs vs" "ze ze" "za za" "sc sc" "mc mc" "es es";
   }
+  .mk-ted-telo { grid-template-columns: minmax(0, .8fr) minmax(0, 1fr); }
+  .mk-ted-telo > :last-child { grid-column: 1 / -1; }
   .mk-naklady {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-template-rows: none;
@@ -1363,6 +1434,7 @@ a.mk-nazev-text:hover { text-decoration: underline; }
   .domov-taby::-webkit-scrollbar { display: none; }
   .domov-tab { white-space: nowrap; padding: 7px 12px; }
   .domov-tab-cislo { display: none; }
+  .mk-ted-telo { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .domov-filtry { margin-left: 0; width: 100%; flex-wrap: wrap; }
   .domov-obdobi { flex: 1; }
   .domov-obdobi .domov-tlacitko { flex: 1; justify-content: center; }

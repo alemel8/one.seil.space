@@ -51,7 +51,7 @@
 // v37: Obchod → Slevové kódy (obchod.css); podle verze je zvenku vidět nasazení migrace 074
 // v38: UUID v adresách Katalogu a Sortimentu, záložky detailu, náhledy fotek (obchod.css, obchod.js); podle verze je zvenku vidět nasazení migrace 081
 // v39: karty detailu Katalogu a Sortimentu pod sebou přes celou šířku (obchod.css); UUID v adresách Účetnictví
-const CACHE_NAME = 'one-seil-v39';
+const CACHE_NAME = 'one-seil-v41';
 
 // Při instalaci – předcache jen statické assets
 self.addEventListener('install', event => {
