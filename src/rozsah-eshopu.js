@@ -244,6 +244,9 @@ const zaznamSortimentu = zaznam((sql, ids) => sql`SELECT shop_id FROM sortiment_
 });
 const slevovyKod = zaznam((sql, ids) => sql`SELECT shop_id FROM slevove_kody WHERE id = ANY(${ids}::int[])`, { cislo: true });
 const rucniNaklad = zaznam((sql, ids) => sql`SELECT shop_id FROM marketing_manual_costs WHERE id = ANY(${ids}::int[])`, { cislo: true });
+const rozesilka = zaznam((sql, ids) => sql`SELECT shop_id FROM rozesilky WHERE id = ANY(${ids}::int[])`, {
+  cislo: true, verejne: (sql, x) => sql`SELECT shop_id FROM rozesilky WHERE public_id = ${x}`,
+});
 
 const kontakt = viditelnost(async (sql, params, rozsah, user) => {
   const id = String(params.id ?? '');
@@ -457,6 +460,16 @@ export const PRAVIDLA_ADRES = Object.freeze({
   '/marketing/rozpocet': KOD('e-shop jen v rozsahu'),
   '/marketing/sync': KOD('e-shop jen v rozsahu'),
   '/marketing/sync/spustit': KOD('e-shop jen v rozsahu'),
+  '/marketing/rozesilky': KOD('e-shop jen v rozsahu'),
+  '/marketing/rozesilky/vytvorit': KOD('e-shop jen v rozsahu'),
+  '/marketing/rozesilky/nahled': KOD('e-shop jen v rozsahu'),
+  '/marketing/rozesilky/po-objednavce': KOD('e-shop jen v rozsahu'),
+  '/marketing/rozesilky/po-objednavce/test': KOD('e-shop jen v rozsahu'),
+  '/marketing/rozesilky/odhlasene': KOD('e-shop jen v rozsahu'),
+  '/marketing/rozesilky/odhlasene/pridat': KOD('e-shop jen v rozsahu'),
+  '/marketing/rozesilky/odhlasene/odebrat': KOD('e-shop jen v rozsahu'),
+  '/marketing/rozesilky/:id': rozesilka,
+  '/marketing/rozesilky/:id/*': rozesilka,
 
   // Obchod (Sklad zavírá katalog přístupů)
   '/obchod': KOD('rozcestník obchodu'),

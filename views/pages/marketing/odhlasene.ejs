@@ -1,0 +1,71 @@
+<%
+  // Odhlášené adresy e-shopu: odkaz v e-mailu, pokladna, nebo ručně obsluha
+  // (když člověk odpoví „odhlásit“). Zrušit odhlášení jde jen ručně.
+  const can = k => (user && typeof user.can === 'function') ? user.can(k) : true;
+  const datum = d => d ? new Date(d).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–';
+  const ZDROJE = { odkaz: 'Odkaz v e-mailu', pokladna: 'Pokladna', rucne: 'Ručně' };
+%>
+<div class="page-header">
+  <div class="page-header-left">
+    <h1><% if (can('marketing.prehled')) { %><a href="/marketing<%- shop ? dotaz(shop) : '' %>" style="color:var(--text-muted);text-decoration:none;">Marketing</a><% } else { %><span style="color:var(--text-muted);">Marketing</span><% } %> / <a href="/marketing/rozesilky<%- shop ? dotaz(shop) : '' %>" style="color:var(--text-muted);text-decoration:none;">Rozesílky</a> / Odhlášené adresy</h1>
+    <p><%= shop ? shop.name + ' · ' : '' %><%= strany ? strany.celkem.toLocaleString('cs-CZ') : 0 %> adres bez rozesílek a e-mailu po objednávce</p>
+  </div>
+</div>
+
+<%- include('../../includes/eshop-prepinac', { eshopy, shop, basePath: '/marketing/rozesilky/odhlasene', qs: '', vychoziEshop }) %>
+
+<% if (saved) { %><div class="hlaska hlaska-ok">✓ Adresa odhlášena</div><% } %>
+<% if (prihlaseno) { %><div class="hlaska hlaska-ok">✓ Odhlášení zrušeno</div><% } %>
+<% if (error) { %><div class="hlaska hlaska-chyba"><%= error %></div><% } %>
+
+<% if (shop) { %>
+<div class="card" style="margin-bottom:24px;">
+  <div class="card-header">Odhlásit adresu ručně</div>
+  <div class="card-body">
+    <form method="post" action="/marketing/rozesilky/odhlasene/pridat" style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;">
+      <input type="hidden" name="eshop" value="<%= shop.slug %>">
+      <div class="form-group" style="margin:0;flex:1 1 260px;">
+        <label class="form-label required" for="odhlEmail">E-mail</label>
+        <input id="odhlEmail" type="email" name="email" class="form-control" required placeholder="jana@example.cz">
+      </div>
+      <button type="submit" class="btn btn-primary">Odhlásit</button>
+    </form>
+    <p class="form-hint" style="margin:10px 0 0;">Pro odpovědi „odhlásit“ a žádosti e-mailem nebo telefonem. Transakční e-maily (objednávky, faktury, poptávky pletařkám) chodí dál.</p>
+  </div>
+</div>
+
+<div class="card" style="overflow:clip;">
+  <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+    <span>Odhlášené</span>
+    <form method="get" action="/marketing/rozesilky/odhlasene" style="margin:0;display:flex;gap:8px;">
+      <input type="hidden" name="eshop" value="<%= shop.slug %>">
+      <input type="search" name="hledat" class="form-control" value="<%= hledat %>" placeholder="Hledat e-mail" aria-label="Hledat e-mail" style="width:220px;">
+    </form>
+  </div>
+  <div class="table-wrapper" style="border:none;border-radius:0;">
+    <table class="data-table">
+      <thead><tr><th>E-mail</th><th>Odkud</th><th class="hide-mobile">Kdy</th><th aria-label="Akce"></th></tr></thead>
+      <tbody>
+        <% if (!adresy.length) { %>
+        <tr><td colspan="4"><div class="prazdno"><strong><%= hledat ? 'Nic nenalezeno' : 'Nikdo se zatím neodhlásil' %></strong></div></td></tr>
+        <% } %>
+        <% adresy.forEach(a => { %>
+        <tr>
+          <td><%= a.email %></td>
+          <td class="sekundarni"><%= ZDROJE[a.zdroj] || '–' %></td>
+          <td class="mono sekundarni hide-mobile"><%= datum(a.odhlaseno_at) %></td>
+          <td style="text-align:right;">
+            <form method="post" action="/marketing/rozesilky/odhlasene/odebrat" style="display:inline;" onsubmit="return confirm('Zrušit odhlášení? Adresa zase začne dostávat rozesílky a e-mail po objednávce. Udělejte to jen na její výslovnou žádost.')">
+              <input type="hidden" name="eshop" value="<%= shop.slug %>">
+              <input type="hidden" name="email" value="<%= a.email %>">
+              <button type="submit" class="btn btn-ghost btn-sm">Zrušit odhlášení</button>
+            </form>
+          </td>
+        </tr>
+        <% }) %>
+      </tbody>
+    </table>
+  </div>
+  <%- include('../../includes/strankovani', { strany }) %>
+</div>
+<% } %>

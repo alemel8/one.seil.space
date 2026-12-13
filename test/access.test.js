@@ -84,8 +84,9 @@ describe('strom Účetnictví', () => {
     // podprojektů místo e-shopů (migrace 079, bez nového klíče: starý
     // formulář by výběr e-shopů neuložil a omezení by potichu vypnul),
     // Přehled jako první stránka Práce, Monitoringu, CRM a Obchodu
-    // (prace.prehled, monitoring.prehled, crm.prehled, obchod.prehled, bez migrace).
-    assert.equal(VERZE_KATALOGU, '3037d99aab43');
+    // (prace.prehled, monitoring.prehled, crm.prehled, obchod.prehled, bez migrace),
+    // marketing.rozesilky (práva z Přehledu, migrace 088).
+    assert.equal(VERZE_KATALOGU, '8dcc4b80d274');
   });
 
   test('žádné zpětné odkazy: list ve skupině nese jen její klíč a popisek', () => {

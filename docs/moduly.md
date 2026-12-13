@@ -1909,6 +1909,80 @@ a jeho data testují `test/marketing-route.test.js` (čísla, faktury)
 a `test/seznam-marketing.test.js` (stránky, výběr e-shopu, práva), nastavení
 `test/marketing-nastaveni.test.js` – vše proti lokální databázi.
 
+## Marketing → Rozesílky (`src/routes/marketing-rozesilky.js`, `src/rozesilky.js`, `src/email-po-objednavce.js`)
+
+Marketingové e-maily e-shopu (migrace 088): hromadné **rozesílky** skupině
+lidí a automatický **e-mail po objednávce**. Obojí jde přes Resend z adresy
+e-shopu (Nastavení → Eshopy, `brandSender`) s odpovědí na jeho reply-to,
+vždy jednomu příjemci, bez skryté kopie `EMAIL_BCC` a s odkazem na
+odhlášení. Na adresy ve vyhrazených doménách (`example.invalid` apod.)
+neodejde nic (`src/email.js`). E-shop se volí `?eshop=` (výchozí Dílna).
+Právo `marketing.rozesilky` (migrace ho zkopírovala z Přehledu marketingu),
+omezený člověk vidí jen e-shopy svého rozsahu, cizí rozesílku i podle id
+dostane 404 (`src/rozsah-eshopu.js`).
+
+**Text** se píše ve zjednodušeném formátu, ne v HTML (`textNaHtml()`):
+prázdný řádek = odstavec, `**tučně**`, `[text](https://…)` (jen https, http
+a mailto, jiné adresy zůstanou textem), řádky `- ` a `1. ` = seznam,
+`> ` = tlumený box, `!> ` = zvýrazněný box, `[[Text|adresa]]` = tlačítko
+a zástupné značky `{web}`, `{email}` (adresa pro odpovědi) a `{eshop}`.
+Všechno se escapuje, barvy akcentu a logo jsou ze značky e-shopu. Obálka
+(`obalkaRozesilky()`) vypadá jako e-maily webu Dílny: logo na teplém
+podkladu, bílá karta s nadtitulkem a nadpisem, věta „proč vám to přišlo“
+s odkazem **Odhlásit se z těchto e-mailů** a patička s kontakty a řádkou
+odesílatele (e-shop, firma, IČO, sídlo z `company_settings`). K HTML jde
+i textová verze. Editor ukazuje náhled vedle formuláře
+(`public/js/rozesilky.js` → `POST /marketing/rozesilky/nahled`, HTML do
+`iframe sandbox` s CSP `sandbox`).
+
+**Rozesílka** (`rozesilky`): koncept → test → rozeslat. Segment je zatím
+jeden, `pletarky`: pletařky e-shopu ve stavu Spolupracuje s aktivním účtem
+(`crm_contact_shops.is_registered AND active`), bez smazaného profilu a bez
+profilů po lhůtě `smazat_po`, každá adresa jednou (ověřená vyhrává,
+neověřené jdou taky, stránka je spočítá). Rozeslat jde jen se zaškrtnutým
+potvrzením s počtem příjemců a po **testu uložené verze**: každé uložení
+po testu chce nový test (`posledni_test_at >= upraveno_at`, hlídá se pod
+zámkem řádku v `spustRozeslani()`). Spuštění zapíše příjemce najednou
+(segment bez odhlášených) do `rozesilky_prijemci` a přepne stav na
+`odesila_se`; odesílá `dorucCekajici()` hned a plánovač každou minutu
+dožene, co nedoběhlo. Jeden příjemce = jedna transakce s
+`FOR UPDATE SKIP LOCKED`, takže dva kontejnery při nasazení nikomu nepošlou
+dvakrát; pauza 600 ms mezi e-maily (limit Resendu). Adresa odhlášená mezi
+spuštěním a odesláním je `vynechano`. Chyba se zapíše u příjemce a tlačítko
+**Zkusit znovu** vrátí chybné do fronty. Rozeslanou nejde upravit ani
+smazat, jen zkopírovat do nového konceptu.
+
+**E-mail po objednávce** (`automaticke_emaily`, druh `po_objednavce`):
+rozhodnutí majitele Dílny z 13. 12. 2026, všem zákazníkům, kteří to
+v pokladně neodmítli (§ 7 odst. 3 zákona 480/2004 Sb.). Výchozí text
+(`VYCHOZI`) prosí o fotku výtvoru odpovědí na e-mail; bez uloženého řádku je
+vypnutý. Jde k objednávce, která vznikla po posledním zapnutí
+(`zapnuto_od`, zapnutí nerozešle e-maily ke starým objednávkám, kde
+zákazník nemohl odmítnout), je stará `dni` (výchozí 30) až `dni + 14` dní,
+je Vyřízená, zásilka se nevrátila ani nezrušila, není ze schválené nabídky
+(zakázka na míru) a adresa se neodhlásila ani tenhle e-mail nedostala za
+posledních 60 dní. Tik každých 15 minut, posílá se 9 až 20 h pražského
+času, nejvýš 20 za tik. Odeslání drží advisory lock na e-shop a adresu
+a podmínky ověří znovu pod ním; výsledek (i chyba, ta se znovu nezkouší)
+jde do `emaily_po_objednavce`. Stránka ukazuje náhled, posledních 20
+odeslání a test na zadanou adresu (posílá uložený text).
+
+**Odhlášení** (`rozesilky_adresy`): jeden řádek na e-shop a adresu
+s náhodným tokenem do odkazu, platí napořád. Odhlásit se jde odkazem
+v e-mailu (stránka e-shopu `/odhlaseni`, API
+[`/api/eshop/odhlaseni`](api.md#odhlášení-z-marketingových-e-mailů-apieshopodhlaseni-navíc-proti-toneráčku)),
+jednoklikem z poštovního klienta (`List-Unsubscribe-Post`), zaškrtnutím
+v pokladně (`odmitaObchodniSdeleni` u `POST /api/eshop/orders`) nebo ručně
+obsluhou na stránce **Odhlášené adresy**, kde jde odhlášení i zrušit.
+Transakční pošty (potvrzení, faktury, poptávky pletařkám) se odhlášení
+netýká.
+
+Testy: `test/rozesilky-format.test.js` (formát, escapování, obálka,
+hlavičky, bez databáze), `test/rozesilky-db.test.js` a
+`test/email-po-objednavce-db.test.js` (výběr příjemců, odeslání, souběh,
+odhlášení), `test/marketing-rozesilky-route.test.js` (stránky, práva,
+rozsah, API) a `test/migrace-088.test.js`.
+
 ## Obchod → Katalog (`src/routes/obchod-katalog.js`, `src/katalog.js`)
 
 Katalog e-shopů v One SEILu (rozhodnutí majitele 9. 12. 2026, migrace 070):
@@ -3186,6 +3260,13 @@ Tiká každých 5 minut (poprvé 2 min po startu), posílá 9–20 h pražského
 Pravidla viz *Faktury → Hlídání splatnosti a upomínky*. Odeslání drží advisory
 lock na id zálohovky a pod ním znovu ověří, že připomínka ještě neodešla, takže
 dva kontejnery při nasazení nepošlou dvě.
+
+### Rozesílky a e-mail po objednávce (`src/rozesilky.js`, `src/email-po-objednavce.js`)
+Rozesílky: tik každou minutu (poprvé minutu po startu) dožene příjemce ve
+stavu `ceka`, hlavní odeslání spouští tlačítko Rozeslat. E-mail po
+objednávce: tik každých 15 minut (poprvé 3 min po startu), posílá 9–20 h
+pražského času, advisory lock 52 003 na e-shop a adresu. Pravidla viz
+*Marketing → Rozesílky*.
 
 ### Expedice do skladu (`src/expedice.js`)
 Tiká každých 5 minut (poprvé 20 s po startu). V den expedice e-shopu od jeho

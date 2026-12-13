@@ -1,0 +1,93 @@
+<%
+  // Automatický e-mail po objednávce: zapnutí, počet dní, text, náhled,
+  // test a posledních 20 odeslaných (src/email-po-objednavce.js).
+  const can = k => (user && typeof user.can === 'function') ? user.can(k) : true;
+  const datum = d => d ? new Date(d).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–';
+%>
+<div class="page-header">
+  <div class="page-header-left">
+    <h1><% if (can('marketing.prehled')) { %><a href="/marketing<%- shop ? dotaz(shop) : '' %>" style="color:var(--text-muted);text-decoration:none;">Marketing</a><% } else { %><span style="color:var(--text-muted);">Marketing</span><% } %> / <a href="/marketing/rozesilky<%- shop ? dotaz(shop) : '' %>" style="color:var(--text-muted);text-decoration:none;">Rozesílky</a> / E-mail po objednávce</h1>
+    <p><%= shop ? shop.name + ' · ' : '' %>pozvání zákazníkům, ať se pochlubí, co ze zboží vytvořili</p>
+  </div>
+</div>
+
+<%- include('../../includes/eshop-prepinac', { eshopy, shop, basePath: '/marketing/rozesilky/po-objednavce', qs: '', vychoziEshop }) %>
+
+<% if (saved) { %><div class="hlaska hlaska-ok">✓ Uloženo</div><% } %>
+<% if (testOdeslan) { %><div class="hlaska hlaska-ok">✓ Test odeslán na <%= testOdeslan %>.</div><% } %>
+<% if (error) { %><div class="hlaska hlaska-chyba"><%= error %></div><% } %>
+
+<% if (!shop) { %>
+<div class="card"><div class="prazdno"><strong>Žádný aktivní e-shop</strong></div></div>
+<% } else { %>
+<% if (!maZnacku) { %><div class="hlaska hlaska-varovani">E-shop nemá v Nastavení → Eshopy vyplněnou identitu e-mailů, e-mail neodejde.</div><% } %>
+
+<div class="card" style="margin-bottom:24px;">
+  <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+    <span>Jak to funguje</span>
+    <% if (nastaveni.zapnuto) { %><span class="badge badge-ok">Zapnuto od <%= datum(nastaveni.zapnuto_od) %></span><% } else { %><span class="badge badge-neutral">Vypnuto</span><% } %>
+  </div>
+  <div class="card-body">
+    <ul style="margin:0;padding-left:18px;font-size:14px;line-height:1.6;">
+      <li>E-mail odejde <strong><%= nastaveni.dni %> dní po objednávce</strong>, mezi <%= okno.od %> a <%= okno.do %> h, jen k <strong>vyřízeným</strong> objednávkám, jejichž zásilka se nevrátila.</li>
+      <li>Jen k objednávkám vytvořeným <strong>po zapnutí</strong>. Starší objednávky se nedoženou, ať e-mail nedostane nikdo, kdo ho v pokladně nemohl odmítnout.</li>
+      <li>Neodejde na odhlášené adresy, k zakázkám na míru (objednávka ze schválené nabídky) ani na adresu, která ho dostala za posledních <%= okno.rozestup %> dní.</li>
+      <li>Objednávka, která se do <%= okno.dni %> dní po termínu nedostala na řadu, už e-mail nedostane.</li>
+    </ul>
+    <p class="hlaska hlaska-varovani" style="margin:14px 0 0;">Zapněte až ve chvíli, kdy je na webu pokladna s políčkem „Nechci e-maily s inspirací a novinkami“ a nové zásady ochrany osobních údajů, ideálně po kontrole textu právníkem.</p>
+    <div style="display:flex;gap:24px;flex-wrap:wrap;margin-top:14px;">
+      <div><div class="sekundarni" style="font-size:12px;">Odesláno za 30 dní</div><div style="font-size:22px;font-weight:700;"><%= prehled.odeslano %></div></div>
+      <div><div class="sekundarni" style="font-size:12px;">Chyb za 30 dní</div><div style="font-size:22px;font-weight:700;"><%= prehled.chyb %></div></div>
+    </div>
+  </div>
+</div>
+
+<%- include('../../includes/rozesilka-editor', {
+  action: '/marketing/rozesilky/po-objednavce', obsah: nastaveni, eshop: shop.slug, druh: 'po_objednavce',
+  limity, nahledHtml, tlacitko: 'Uložit nastavení',
+  pred: `<div style="display:flex;gap:18px;flex-wrap:wrap;align-items:flex-end;margin-bottom:16px;">
+      <label style="display:flex;gap:8px;align-items:center;font-weight:600;"><input type="checkbox" name="zapnuto" value="1" ${nastaveni.zapnuto ? 'checked' : ''}> Zapnuto</label>
+      <div class="form-group" style="margin:0;width:180px;"><label class="form-label required" for="rzDni">Dní po objednávce</label>
+        <input id="rzDni" type="number" name="dni" class="form-control" min="7" max="120" step="1" required value="${Number(nastaveni.dni)}"></div>
+    </div>`,
+}) %>
+
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr));gap:24px;margin-bottom:24px;">
+  <div class="card">
+    <div class="card-header">Test</div>
+    <div class="card-body">
+      <form method="post" action="/marketing/rozesilky/po-objednavce/test" style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;">
+        <input type="hidden" name="eshop" value="<%= shop.slug %>">
+        <div class="form-group" style="margin:0;flex:1 1 240px;">
+          <label class="form-label" for="rzTestPo">Poslat test na</label>
+          <input id="rzTestPo" type="email" name="adresa" class="form-control" required value="<%= adresaTestu %>">
+        </div>
+        <button type="submit" class="btn btn-outline" <%= maZnacku ? '' : 'disabled' %>>Poslat test</button>
+      </form>
+      <p class="form-hint" style="margin:10px 0 0;">Test posílá uložený text<%= nastaveni.ulozeno ? '' : ' (zatím výchozí, ještě neuložený)' %>, v předmětu má „[Test]“.</p>
+    </div>
+  </div>
+
+  <div class="card" style="overflow:clip;">
+    <div class="card-header">Posledních 20 e-mailů</div>
+    <div class="table-wrapper" style="border:none;border-radius:0;">
+      <table class="data-table">
+        <thead><tr><th>Objednávka</th><th class="hide-mobile">E-mail</th><th>Stav</th><th class="hide-mobile">Kdy</th></tr></thead>
+        <tbody>
+          <% if (!prehled.posledni.length) { %>
+          <tr><td colspan="4"><div class="prazdno"><strong>Zatím nic</strong>Po zapnutí se tu ukážou odeslané e-maily.</div></td></tr>
+          <% } %>
+          <% prehled.posledni.forEach(e => { %>
+          <tr>
+            <td><% if (can('ucetnictvi.objednavky')) { %><a href="/ucetnictvi/objednavky/<%= encodeURIComponent(e.order_id) %>">#<%= e.order_number || e.order_id %></a><% } else { %>#<%= e.order_number || e.order_id %><% } %></td>
+            <td class="sekundarni hide-mobile"><%= e.email %></td>
+            <td><span class="badge badge-<%= e.stav === 'odeslano' ? 'ok' : 'chyba' %>"><%= e.stav === 'odeslano' ? 'Odesláno' : 'Chyba' %></span><% if (e.chyba) { %><div class="sekundarni" style="font-size:12px;"><%= e.chyba %></div><% } %></td>
+            <td class="mono sekundarni hide-mobile"><%= datum(e.created_at) %></td>
+          </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<% } %>

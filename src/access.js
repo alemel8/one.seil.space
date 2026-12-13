@@ -206,6 +206,8 @@ export const ACCESS_SECTIONS = [
       { key: 'marketing.rozpocet', label: 'Návrh rozpočtu', path: '/marketing/rozpocet' },
       { key: 'marketing.naklady', label: 'Ruční náklady', path: '/marketing/naklady' },
       { key: 'marketing.feedy',   label: 'Feedy',         path: '/marketing/feedy' },
+      // Rozesílky a automatický e-mail po objednávce (migrace 088 zkopírovala práva z Přehledu).
+      { key: 'marketing.rozesilky', label: 'Rozesílky',   path: '/marketing/rozesilky' },
       { key: 'marketing.sync',    label: 'Synchronizace', path: '/marketing/sync' },
     ],
   },

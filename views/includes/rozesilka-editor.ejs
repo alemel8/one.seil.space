@@ -1,0 +1,73 @@
+<%
+  // Editor rozesílky a e-mailu po objednávce: pole obsahu, nápověda
+  // k formátu a živý náhled (public/js/rozesilky.js posílá formulář na
+  // /marketing/rozesilky/nahled a výsledek dává do iframe srcdoc).
+  // Parametry: action, obsah { predmet, nadtitulek, nadpis, text }, eshop (slug),
+  // druh ('rozesilka' | 'po_objednavce'), segmenty (jen u rozesílky), segment,
+  // limity, nahledHtml (první náhled ze serveru), pred (HTML nad poli),
+  // tlacitko (popisek uložení).
+%>
+<div class="rozesilka-mrizka" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr));gap:24px;align-items:start;margin-bottom:24px;">
+  <div class="card">
+    <div class="card-header">Obsah e-mailu</div>
+    <div class="card-body">
+      <form method="post" action="<%= action %>" data-rozesilka-editor>
+        <input type="hidden" name="eshop" value="<%= eshop %>">
+        <input type="hidden" name="druh" value="<%= druh %>">
+        <% if (typeof pred !== 'undefined' && pred) { %><%- pred %><% } %>
+        <% if (druh === 'rozesilka') { %>
+        <div class="form-group">
+          <label class="form-label required" for="rzSegment">Komu</label>
+          <select id="rzSegment" name="segment" class="form-select">
+            <% Object.entries(segmenty).forEach(([klic, s]) => { %><option value="<%= klic %>" <%= klic === segment ? 'selected' : '' %>><%= s.popis %></option><% }) %>
+          </select>
+          <p class="form-hint"><%= segmenty[segment] ? segmenty[segment].napoveda : '' %></p>
+        </div>
+        <% } %>
+        <div class="form-group">
+          <label class="form-label required" for="rzPredmet">Předmět</label>
+          <input id="rzPredmet" name="predmet" class="form-control" maxlength="<%= limity.predmet %>" value="<%= obsah.predmet %>" placeholder="Chcete u nás prodávat své upletené výrobky?">
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:14px;">
+          <div class="form-group">
+            <label class="form-label" for="rzNadtitulek">Nadtitulek</label>
+            <input id="rzNadtitulek" name="nadtitulek" class="form-control" maxlength="<%= limity.nadtitulek %>" value="<%= obsah.nadtitulek %>" placeholder="Pro naše pletařky">
+          </div>
+          <div class="form-group">
+            <label class="form-label required" for="rzNadpis">Nadpis</label>
+            <input id="rzNadpis" name="nadpis" class="form-control" maxlength="<%= limity.nadpis %>" value="<%= obsah.nadpis %>" placeholder="Chystáme sekci Z naší dílny">
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label required" for="rzText">Text</label>
+          <textarea id="rzText" name="text" class="form-control" rows="22" maxlength="<%= limity.text %>" style="font-family:var(--font-mono, ui-monospace, monospace);font-size:13px;line-height:1.5;"><%= obsah.text %></textarea>
+          <details style="margin-top:8px;">
+            <summary class="form-hint" style="cursor:pointer;">Jak text formátovat</summary>
+            <table class="data-table" style="margin-top:8px;font-size:13px;">
+              <tbody>
+                <tr><td class="mono">prázdný řádek</td><td>nový odstavec (Enter uvnitř odstavce = nový řádek)</td></tr>
+                <tr><td class="mono">**tučně**</td><td><strong>tučně</strong></td></tr>
+                <tr><td class="mono">[text](https://…)</td><td>odkaz (jen https://, http:// a mailto:)</td></tr>
+                <tr><td class="mono">- položka</td><td>odrážky; <span class="mono">1. položka</span> číslovaný seznam</td></tr>
+                <tr><td class="mono">&gt; text</td><td>šedozelený box s informací (víc řádků za sebou s &gt;)</td></tr>
+                <tr><td class="mono">!&gt; text</td><td>zvýrazněný box v barvě e-shopu</td></tr>
+                <tr><td class="mono">[[Text tlačítka|https://…]]</td><td>tlačítko, samostatný řádek</td></tr>
+                <tr><td class="mono">{web} {email} {eshop}</td><td>adresa webu, adresa pro odpovědi a název e-shopu</td></tr>
+              </tbody>
+            </table>
+            <p class="form-hint">Patičku s větou, proč e-mail přišel, odkazem na odhlášení a údaji o odesílateli doplní systém sám. Do textu nepište dlouhou ani krátkou pomlčku (web Dílny je nepoužívá).</p>
+          </details>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+          <button type="submit" class="btn btn-primary"><%= typeof tlacitko !== 'undefined' ? tlacitko : 'Uložit' %></button>
+          <span class="form-hint" data-neulozeno hidden>Máte neuložené změny. Test i rozeslání berou uloženou verzi.</span>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="card" style="overflow:clip;">
+    <div class="card-header">Náhled</div>
+    <iframe title="Náhled e-mailu" data-rozesilka-nahled sandbox="" srcdoc="<%= nahledHtml %>" style="display:block;width:100%;height:960px;border:0;background:#F7F2EA;"></iframe>
+  </div>
+</div>

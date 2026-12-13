@@ -254,6 +254,7 @@ const { default: pushRoutes }       = await import('./routes/push.js');
 const { default: userSettingsRoutes } = await import('./routes/user-settings.js');
 const { default: tradeRoutes }      = await import('./routes/trade.js');
 const { default: marketingRoutes }  = await import('./routes/marketing.js');
+const { default: rozesilkyRoutes }  = await import('./routes/marketing-rozesilky.js');
 const { default: prehledySekciRoutes } = await import('./routes/prehledy-sekci.js');
 const { default: hledaniRoutes }    = await import('./routes/hledani.js');
 const { default: schrankaRoutes }   = await import('./routes/schranka.js');
@@ -290,6 +291,7 @@ await fastify.register(pushRoutes);
 await fastify.register(userSettingsRoutes);
 await fastify.register(tradeRoutes);
 await fastify.register(marketingRoutes);
+await fastify.register(rozesilkyRoutes); // Marketing → Rozesílky (migrace 088)
 await fastify.register(prehledySekciRoutes); // Přehled jako první záložka Práce, Monitoringu, CRM a Obchodu
 
 // Každá adresa s daty e-shopů musí mít pravidlo rozsahu, jinak by ji omezený
@@ -492,6 +494,19 @@ try {
 {
   const { startRozeslaniScheduler } = await import('./pletarky-rozeslani.js');
   startRozeslaniScheduler(fastify.log);
+}
+
+// ── Background: rozesílky a e-mail po objednávce ─────────────
+//
+// Rozesílky posílá hned tlačítko Rozeslat, plánovač každou minutu dožene,
+// co nedoběhlo (restart, nasazení). E-mail po objednávce jde 9–20 h
+// pražského času jen e-shopům, které ho zapnuly. Podrobnosti
+// v src/rozesilky.js a src/email-po-objednavce.js.
+{
+  const { startRozesilkyScheduler } = await import('./rozesilky.js');
+  startRozesilkyScheduler(fastify.log);
+  const { startPoObjednavceScheduler } = await import('./email-po-objednavce.js');
+  startPoObjednavceScheduler(fastify.log);
 }
 
 // ── Graceful shutdown ─────────────────────────────────────────

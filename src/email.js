@@ -106,7 +106,7 @@ function holaAdresa(adresa) {
   return (String(adresa).match(/<([^>]*)>/)?.[1] ?? String(adresa)).trim().toLowerCase();
 }
 
-async function deliver({ audience, from, replyTo, to, bcc: skrytaKopie, subject, html, attachments }) {
+async function deliver({ audience, from, replyTo, to, bcc: skrytaKopie, subject, html, text, headers, attachments }) {
   if (audience === 'customer' && /@seil\.cz>?\s*$/i.test(from)) {
     throw new Error(`Zákaznický e-mail se pokusil odejít z firemní adresy: ${from}`);
   }
@@ -131,6 +131,8 @@ async function deliver({ audience, from, replyTo, to, bcc: skrytaKopie, subject,
     ...(replyTo ? { replyTo } : {}),
     ...(bcc ? { bcc } : {}),
     ...(attachments ? { attachments } : {}),
+    ...(text ? { text } : {}),
+    ...(headers ? { headers } : {}),
   });
 
   if (error) throw new Error(`Resend error: ${error.message}`);
@@ -909,6 +911,41 @@ export function zpravaPletarce({ brand, to, subject, html, attachments }) {
  */
 export async function sendEmailPletarce(zprava) {
   const parametry = zpravaPletarce(zprava);
+  const id = await deliver(parametry);
+  return { id: id || '', subject: parametry.subject };
+}
+
+/**
+ * Parametry pro deliver() u marketingového e-mailu (rozesílka, e-mail po
+ * objednávce, src/rozesilky.js). Čistá funkce kvůli testům.
+ *
+ * Jako e-mail pletařce: za značku e-shopu (audience customer), na jedinou
+ * adresu a bez EMAIL_BCC (bcc ''), jinak by se rozesílka stovkám lidí
+ * zkopírovala do schránky obchodu stokrát. Navíc textová verze a hlavičky
+ * List-Unsubscribe (RFC 8058), bez nich Gmail i Seznam řadí hromadnou poštu
+ * přísněji a odhlášení lidé nahradí tlačítkem „spam“.
+ */
+export function zpravaRozesilky({ brand, to, subject, html, text, odhlasitUrl, odhlasitPost }) {
+  if (!brand?.email_from_address) throw new Error('Rozesílka: chybí značka e-shopu');
+  const replyTo = brandReplyTo(brand);
+  if (!replyTo) throw new Error('Rozesílka: e-shop nemá adresu pro odpovědi');
+  const prijemci = rozdelAdresy(to);
+  if (prijemci.length !== 1) throw new Error('Rozesílka jde vždy na jedinou adresu');
+  if (!odhlasitUrl || !odhlasitPost) throw new Error('Rozesílka bez odkazu na odhlášení neodejde');
+  const hola = holaAdresa(replyTo);
+  return {
+    audience: 'customer', from: brandSender(brand), replyTo,
+    to: prijemci[0], bcc: '', subject, html, text,
+    headers: {
+      'List-Unsubscribe': `<${odhlasitPost}>, <mailto:${hola}?subject=Odhlasit>`,
+      'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+    },
+  };
+}
+
+/** Pošle marketingový e-mail (zpravaRozesilky). Vrací { id, subject }. */
+export async function sendEmailRozesilky(zprava) {
+  const parametry = zpravaRozesilky(zprava);
   const id = await deliver(parametry);
   return { id: id || '', subject: parametry.subject };
 }

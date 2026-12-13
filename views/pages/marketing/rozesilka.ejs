@@ -1,0 +1,129 @@
+<%
+  // Detail rozesílky: v konceptu editor, test a rozeslání, po spuštění
+  // náhled odeslané verze a stav příjemců (src/routes/marketing-rozesilky.js).
+  const can = k => (user && typeof user.can === 'function') ? user.can(k) : true;
+  const datum = d => d ? new Date(d).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–';
+  const STAVY = { koncept: ['Koncept', 'neutral'], odesila_se: ['Odesílá se', 'info'], odeslana: ['Odeslaná', 'ok'] };
+  const STAVY_PRIJEMCE = { ceka: ['Čeká', 'varovani'], odeslano: ['Odesláno', 'ok'], chyba: ['Chyba', 'chyba'], vynechano: ['Vynecháno', 'neutral'] };
+  const [popisStavu, tonStavu] = STAVY[r.stav] || [r.stav, 'neutral'];
+  const zpetNaSeznam = '/marketing/rozesilky?eshop=' + encodeURIComponent(r.shop_slug);
+  const pocet = (n, tvary) => n + ' ' + (n === 1 ? tvary[0] : n >= 2 && n <= 4 ? tvary[1] : tvary[2]);
+%>
+<div class="page-header">
+  <div class="page-header-left">
+    <h1><% if (can('marketing.prehled')) { %><a href="/marketing?eshop=<%= r.shop_slug %>" style="color:var(--text-muted);text-decoration:none;">Marketing</a><% } else { %><span style="color:var(--text-muted);">Marketing</span><% } %> / <a href="<%= zpetNaSeznam %>" style="color:var(--text-muted);text-decoration:none;">Rozesílky</a> / <%= r.predmet || 'Nová rozesílka' %></h1>
+    <p><%= r.shop_name %> · <span class="badge badge-<%= tonStavu %>"><%= popisStavu %></span><% if (r.rozeslano_at) { %> · spuštěno <%= datum(r.rozeslano_at) %><%= r.rozeslal_jmeno ? ' (' + r.rozeslal_jmeno + ')' : '' %><% } %><% if (r.dokonceno_at) { %> · dokončeno <%= datum(r.dokonceno_at) %><% } %></p>
+  </div>
+</div>
+
+<% if (saved) { %><div class="hlaska hlaska-ok">✓ Uloženo. Před rozesláním si pošlete test.</div><% } %>
+<% if (testOdeslan) { %><div class="hlaska hlaska-ok">✓ Test odeslán na <%= testOdeslan %>. Zkontrolujte ho i na mobilu.</div><% } %>
+<% if (spusteno) { %><div class="hlaska hlaska-ok">✓ Rozesílka spuštěna pro <%= pocet(Number(spusteno), ['příjemce', 'příjemce', 'příjemců']) %>. E-maily odcházejí postupně, stránka se sama obnovuje.</div><% } %>
+<% if (znovu !== '') { %><div class="hlaska hlaska-info"><%= Number(znovu) ? 'Znovu se pošle ' + pocet(Number(znovu), ['e-mail', 'e-maily', 'e-mailů']) + '.' : 'Žádný e-mail s chybou nebyl.' %></div><% } %>
+<% if (error) { %><div class="hlaska hlaska-chyba"><%= error %></div><% } %>
+<% if (!maZnacku) { %><div class="hlaska hlaska-varovani">E-shop nemá v Nastavení → Eshopy vyplněnou identitu e-mailů, test ani rozeslání neodejdou.</div><% } %>
+
+<% if (koncept) { %>
+
+<%- include('../../includes/rozesilka-editor', {
+  action: '/marketing/rozesilky/' + r.public_id, obsah: r, eshop: r.shop_slug, druh: 'rozesilka',
+  segmenty, segment: r.segment, limity, nahledHtml, tlacitko: 'Uložit',
+}) %>
+
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr));gap:24px;margin-bottom:24px;">
+  <div class="card">
+    <div class="card-header">1. Test</div>
+    <div class="card-body">
+      <form method="post" action="/marketing/rozesilky/<%= r.public_id %>/test" style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;">
+        <div class="form-group" style="margin:0;flex:1 1 240px;">
+          <label class="form-label" for="rzTest">Poslat test na</label>
+          <input id="rzTest" type="email" name="adresa" class="form-control" required value="<%= adresaTestu %>">
+        </div>
+        <button type="submit" class="btn btn-outline" <%= maZnacku ? '' : 'disabled' %>>Poslat test</button>
+      </form>
+      <p class="form-hint" style="margin:10px 0 0;">Test má v předmětu „[Test]“ a posílá uloženou verzi.
+        <% if (r.posledni_test_at) { %>Poslední test <%= datum(r.posledni_test_at) %> na <%= r.posledni_test_na %><%= testAktualni ? '.' : ', od té doby jste rozesílku upravili.' %><% } %></p>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">2. Rozeslat</div>
+    <div class="card-body">
+      <p style="margin:0 0 6px;"><strong><%= pocet(prehled.budou, ['příjemce', 'příjemci', 'příjemců']) %></strong> <span class="sekundarni">(<%= segmenty[r.segment] ? segmenty[r.segment].popis.toLowerCase() : r.segment %>)</span></p>
+      <ul class="sekundarni" style="margin:0 0 14px;padding-left:18px;font-size:13px;">
+        <% if (prehled.odhlaseno) { %><li><%= pocet(prehled.odhlaseno, ['odhlášená adresa se vynechá', 'odhlášené adresy se vynechají', 'odhlášených adres se vynechá']) %></li><% } %>
+        <% if (prehled.neovereno) { %><li><%= prehled.neovereno %> z nich nemá potvrzený e-mail (dostanou ho také)</li><% } %>
+        <li>každý dostane e-mail jen jednou, s odkazem na odhlášení</li>
+      </ul>
+      <% if (!testAktualni) { %>
+      <p class="hlaska hlaska-varovani" style="margin:0;">Nejdřív si pošlete test uložené verze.</p>
+      <% } else if (!prehled.budou) { %>
+      <p class="hlaska hlaska-varovani" style="margin:0;">Segment nemá žádného příjemce.</p>
+      <% } else { %>
+      <form method="post" action="/marketing/rozesilky/<%= r.public_id %>/rozeslat" onsubmit="return confirm('Rozeslat e-mail <%= prehled.budou %> příjemcům? Vzít zpět to nepůjde.')">
+        <label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:12px;font-size:14px;">
+          <input type="checkbox" name="potvrzeno" value="1" required style="margin-top:3px;">
+          <span>Test jsem zkontroloval(a), rozeslat <%= pocet(prehled.budou, ['příjemci', 'příjemcům', 'příjemcům']) %>.</span>
+        </label>
+        <button type="submit" class="btn btn-primary" <%= maZnacku ? '' : 'disabled' %>>Rozeslat</button>
+      </form>
+      <% } %>
+    </div>
+  </div>
+</div>
+
+<form method="post" action="/marketing/rozesilky/<%= r.public_id %>/smazat" onsubmit="return confirm('Smazat koncept?')" style="margin-bottom:24px;">
+  <button type="submit" class="btn btn-ghost btn-sm pole-varovani">Smazat koncept</button>
+</form>
+
+<% } else { %>
+
+<% if (r.stav === 'odesila_se') { %><span data-obnovit-stranku hidden></span><% } %>
+
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr));gap:24px;align-items:start;margin-bottom:24px;">
+  <div>
+    <div class="card" style="margin-bottom:24px;">
+      <div class="card-header">Stav</div>
+      <div class="card-body">
+        <div style="display:flex;gap:18px;flex-wrap:wrap;">
+          <div><div class="sekundarni" style="font-size:12px;">Příjemců</div><div style="font-size:22px;font-weight:700;"><%= pocty.celkem %></div></div>
+          <div><div class="sekundarni" style="font-size:12px;">Odesláno</div><div style="font-size:22px;font-weight:700;color:var(--ok, inherit);"><%= pocty.odeslano %></div></div>
+          <div><div class="sekundarni" style="font-size:12px;">Čeká</div><div style="font-size:22px;font-weight:700;"><%= pocty.ceka %></div></div>
+          <div><div class="sekundarni" style="font-size:12px;">Chyba</div><div style="font-size:22px;font-weight:700;"><%= pocty.chyba %></div></div>
+          <div><div class="sekundarni" style="font-size:12px;">Vynecháno</div><div style="font-size:22px;font-weight:700;"><%= pocty.vynechano %></div></div>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px;">
+          <% if (pocty.chyba) { %>
+          <form method="post" action="/marketing/rozesilky/<%= r.public_id %>/znovu" style="margin:0;"><button type="submit" class="btn btn-outline btn-sm">Zkusit znovu chybné</button></form>
+          <% } %>
+          <form method="post" action="/marketing/rozesilky/<%= r.public_id %>/kopie" style="margin:0;"><button type="submit" class="btn btn-ghost btn-sm">Kopírovat jako novou</button></form>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="overflow:clip;">
+      <div class="card-header">Příjemci</div>
+      <div class="table-wrapper" style="border:none;border-radius:0;">
+        <table class="data-table">
+          <thead><tr><th>E-mail</th><th>Stav</th><th class="hide-mobile">Odesláno</th></tr></thead>
+          <tbody>
+            <% prijemci.forEach(p => { const [popis, ton] = STAVY_PRIJEMCE[p.stav] || [p.stav, 'neutral']; %>
+            <tr>
+              <td><%= p.email %><% if (p.chyba) { %><div class="sekundarni" style="font-size:12px;"><%= p.chyba %></div><% } %></td>
+              <td><span class="badge badge-<%= ton %>"><%= popis %></span></td>
+              <td class="mono sekundarni hide-mobile"><%= datum(p.odeslano_at) %></td>
+            </tr>
+            <% }) %>
+          </tbody>
+        </table>
+      </div>
+      <%- include('../../includes/strankovani', { strany }) %>
+    </div>
+  </div>
+
+  <div class="card" style="overflow:clip;">
+    <div class="card-header">Odeslaný e-mail · <%= r.predmet %></div>
+    <iframe title="Náhled e-mailu" sandbox="" srcdoc="<%= nahledHtml %>" style="display:block;width:100%;height:960px;border:0;background:#F7F2EA;"></iframe>
+  </div>
+</div>
+<% } %>

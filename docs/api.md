@@ -264,7 +264,8 @@ cesty a klíč. Shodu hlídá `test/toneracek-kontrakt.test.js` (jeden scénář
 přes obě API, porovnání se vzorem z doby před zásahem). Navíc má jen
 [`POST /api/eshop/poptavky`](#post-apieshoppoptavky-navíc-proti-toneráčku)
 a [pletařky](#pletařky-apieshoppletarky-navíc-proti-toneráčku) (jen e-shop
-s výrobními kroky poptávek, Dílna) a [slevové kódy](#get-apieshopslevove-kodykod-navíc-proti-toneráčku).
+s výrobními kroky poptávek, Dílna), [slevové kódy](#get-apieshopslevove-kodykod-navíc-proti-toneráčku)
+a [odhlášení z marketingových e-mailů](#odhlášení-z-marketingových-e-mailů-apieshopodhlaseni-navíc-proti-toneráčku).
 
 | Metoda a cesta | Jako u Toneráčku |
 |---|---|
@@ -322,6 +323,13 @@ Rozdíly proti `/api/toneracek` (kromě pole `prijemce` výš žádný nemění 
   objednávka uplatnila). Kód, který e-shop má, se zapíše do
   `slevove_kody_objednavky` pro počty v Obchod → Slevové kódy; neznámý se
   ignoruje a objednávku nic z toho nezastaví. Odpověď se nemění.
+- `POST /orders` přijímá navíc nepovinné `odmitaObchodniSdeleni`: `true`
+  (jen boolean), když zákazník v pokladně zaškrtl, že nechce obchodní
+  sdělení. Adresa se zapíše jako odhlášená (`rozesilky_adresy`, zdroj
+  `pokladna`) a nedostane e-mail po objednávce ani rozesílky
+  (Marketing → Rozesílky). Bez pole, s `false` nebo s řetězcem se nic
+  nezapíše. Chyba zápisu objednávku nezastaví, jen se zaloguje.
+  Odpověď se nemění.
 - `POST /orders` vrátí `503`, dokud e-shop nemá vyplněnou identitu e-mailů
   (Nastavení → Eshopy) – jinak by nešla vyrenderovat zálohovka a zákazník by
   dostal potvrzení bez variabilního symbolu.
@@ -414,6 +422,31 @@ den. Odpověď má `Cache-Control: private, no-store`. Slevu počítá web sám:
 procento jen ze zboží (ne z dopravy a dobírky), se slevou účtu se nesčítá,
 platí vyšší. V objednávce ji pošle řádkem `SLEVA-REG` (název třeba
 „Sleva s kódem VLNENKA5 (5 %)“) a kód v poli `slevovyKod` `POST /orders`.
+
+### Odhlášení z marketingových e-mailů: `/api/eshop/odhlaseni` (navíc proti Toneráčku)
+
+Každý marketingový e-mail (rozesílka, e-mail po objednávce) má odkaz
+`{web}/odhlaseni?t=<token>` a hlavičky `List-Unsubscribe` s
+`List-Unsubscribe-Post: List-Unsubscribe=One-Click` (RFC 8058), které míří
+na `{web}/api/odhlaseni?t=<token>`. Web e-shopu obojí převede na tyhle dva
+endpointy. Token je náhodný (32 znaků base64url), jeden na e-shop a adresu,
+nikdy nevyprší, takže odkaz ze starého e-mailu funguje pořád. Token
+jiného e-shopu vypadá jako neznámý. Celá adresa ven nejde nikdy, jen
+maskovaná (`j***@gmail.com`). Obě odpovědi mají `Cache-Control: private, no-store`.
+
+| Metoda a cesta | Stav | Tělo |
+|---|---|---|
+| `GET /api/eshop/odhlaseni/:token` | `200` | `{ "email": "j***@gmail.com", "odhlaseno": false }` |
+| | `404` | `{ "error": "Odkaz na odhlášení neplatí", "kod": "token-neplatny" }` |
+| `POST /api/eshop/odhlaseni` `{ "token": "…" }` | `200` | `{ "ok": true, "email": "j***@gmail.com", "uzOdhlaseno": false }`; opakované odhlášení `uzOdhlaseno: true` |
+| | `400` | `{ "error": "Chybí token", "kod": "neplatna-data" }` |
+| | `404` | `{ "error": "Odkaz na odhlášení neplatí", "kod": "token-neplatny" }` |
+
+GET nic nemění (poštovní klienti a skenery odkazy otevírají sami), odhlašuje
+jen POST: tlačítko na stránce `/odhlaseni` nebo jednoklikové odhlášení
+z poštovního klienta. Odhlášení se týká jen marketingových e-mailů e-shopu;
+potvrzení objednávek, faktury a poptávky pletařkám chodí dál. Zpátky
+přihlásit adresu může obsluha v Marketing → Rozesílky → Odhlášené adresy.
 
 ### Pletařky: `/api/eshop/pletarky` (navíc proti Toneráčku)
 

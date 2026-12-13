@@ -62,6 +62,7 @@ import {
 } from '../pletarky-zakazky.js';
 import { posliSoubor } from './documents.js';
 import { kodProApi, platnyKod, zapisPouziti } from '../slevove-kody.js';
+import { odhlasitAdresu, odhlasitTokenem, stavTokenu } from '../rozesilky.js';
 
 // Tytéž popisky, jaké ukládá Toneráček – admin, faktury (danovy-doklad.js),
 // expedice i párování plateb podle nich rozhodují.
@@ -688,6 +689,17 @@ export default async function eshopApiRoutes(fastify) {
       }
     }
 
+    // Zákazník v pokladně odmítl obchodní sdělení (e-mail po objednávce,
+    // rozesílky, src/rozesilky.js). Chyba objednávku nezastaví, ale zaloguje
+    // se: bez zápisu by e-mail po objednávce mohl odejít.
+    if (b.odmitaObchodniSdeleni === true && customer.email) {
+      try {
+        await odhlasitAdresu(sql, shop.id, customer.email, 'pokladna');
+      } catch (err) {
+        request.log.error({ chyba: { name: err.name, code: err.code, message: err.message }, orderId }, 'Odmítnutí obchodních sdělení se nezapsalo');
+      }
+    }
+
     if (PAYMENT_LABELS[paymentMethod] === 'Bankovní převod') {
       await issueProformaForOrder(sql, request.log, orderId);
     }
@@ -703,6 +715,29 @@ export default async function eshopApiRoutes(fastify) {
       .catch(err => request.log.error({ err, orderNumber }, 'Push o nové objednávce selhal'));
 
     return reply.send({ orderId, orderNumber, invoiceNumber });
+  });
+
+  // ── Odhlášení z marketingových e-mailů ───────────────────────
+  //
+  // Stránka e-shopu /odhlaseni?t=<token> se zeptá na stav (maskovaná adresa)
+  // a tlačítkem odhlásí; jednoklikové odhlášení z poštovního klienta
+  // (List-Unsubscribe-Post) jde přes routu e-shopu sem. Token cizího
+  // e-shopu vypadá jako neznámý. Celá adresa ven nejde nikdy.
+
+  fastify.get('/api/eshop/odhlaseni/:token', SKRYTO, async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    const stav = await stavTokenu(sql, request.eshop.id, String(request.params.token ?? ''));
+    if (!stav) return reply.code(404).send({ error: 'Odkaz na odhlášení neplatí', kod: 'token-neplatny' });
+    return reply.send(stav);
+  });
+
+  fastify.post('/api/eshop/odhlaseni', SKRYTO, async (request, reply) => {
+    const token = request.body?.token;
+    if (typeof token !== 'string' || !token) return reply.code(400).send({ error: 'Chybí token', kod: 'neplatna-data' });
+    const v = await odhlasitTokenem(sql, request.eshop.id, token);
+    if (!v) return reply.code(404).send({ error: 'Odkaz na odhlášení neplatí', kod: 'token-neplatny' });
+    if (!v.uzOdhlaseno) request.log.info({ shop: request.eshop.slug }, 'Adresa se odhlásila z marketingových e-mailů');
+    return reply.send({ ok: true, ...v });
   });
 
   // ── Slevové kódy ─────────────────────────────────────────────
