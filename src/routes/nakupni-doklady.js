@@ -72,6 +72,7 @@ const ULOZENO = {
   nabidkaUz: 'K poptávce už přijatá nabídka je, otevřeli jsme ji.',
   objednavka: 'Vydaná objednávka založena z nabídky. Zkontrolujte počty a ceny, objednejte u dodavatele a přepněte stav na Objednaná.',
   objednavkaUz: 'K nabídce už vydaná objednávka je, otevřeli jsme ji.',
+  zObjednavek: 'Vydaná objednávka založena z vybraných přijatých objednávek. Zkontrolujte počty a poznámku, objednejte u dodavatele a přepněte stav na Objednaná.',
   prilohy: 'Přílohy nahrány',
   priloha: 'Příloha smazána',
   faktura: 'Přijatá faktura přiřazena.',

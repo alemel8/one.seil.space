@@ -535,7 +535,8 @@ objednávek a příjemka se z nich předvyplní.
 Přijaté objednávky e-shopu, které vydaná objednávka kryje (migrace 082):
 `doklad_id` (→ nakupni_doklady, CASCADE), `order_id` (→ shop_orders, CASCADE),
 `created_at`, PK `(doklad_id, order_id)`, index `order_id`. Vazební tabulka bez
-`id`. Plní ji vydaná objednávka z expedice; detail objednávky z ní ukazuje
+`id`. Plní ji vydaná objednávka z expedice a hromadná akce Objednat
+u dodavatele (E2, `src/objednat-u-dodavatele.js`); detail objednávky z ní ukazuje
 „U dodavatele“, hledání nákupu hledá i podle čísla přijaté objednávky.
 
 Přílohy: `attachments.nakupni_doklad_id` (CASCADE) s indexem

@@ -1588,8 +1588,9 @@ Objednaná. E-mail webu Dílny „Objednat u dodavatele“ je od 13. 12. 2026
 vypnutý. Výjimkou je objednávka z expedice do skladu (migrace 082, níže):
 e-mail skladu je zároveň objednávka u dodavatele, a tak vzniká rovnou jako
 Objednaná. Faktury dodavatele se k objednávkám přiřazují od migrace 083
-(níže). Hromadnou objednávku z Přijatých objednávek (E2) a Dílnu ze skladu
-One SEIL (E5) popisuje `.claude/plany/vydane-objednavky-dodavatelum.md`.
+(níže), hromadná akce Objednat u dodavatele v Přijatých objednávkách od
+etapy E2 (níže). Dílnu ze skladu One SEIL (E5) popisuje
+`.claude/plany/vydane-objednavky-dodavatelum.md`.
 
 Data jsou ve vlastní tabulce `nakupni_doklady` s druhem, oddělená od poptávek
 a nabídek zákazníků (API e-shopů, souhlasy, lhůty mazání, rozsah po systémech).
@@ -1665,6 +1666,42 @@ jsou ve vazební tabulce `nakupni_doklady_objednavky`: detail objednávky
 e-shopu je ukazuje v řádku „U dodavatele“, detail vydané objednávky kartou
 Přijaté objednávky (odkaz jen s právem `ucetnictvi.objednavky` a e-shopem
 v rozsahu).
+
+**Objednat u dodavatele** (etapa E2, `src/objednat-u-dodavatele.js`, bez
+migrace): hromadná akce v liště Přijatých objednávek, jen s právem
+`ucetnictvi.vydane-objednavky-zbozi`. Z vybraných objednávek vznikne za každý
+e-shop jedna vydaná objednávka ve stavu Rozpracovaná pro dodavatele zboží
+e-shopu (`shops.dodavatel_crm_company_id`), předmět „Z přijatých objednávek
+<datum>“, přes `zalozObjednavkuDodavateli`. Jedna objednávka bez chyby otevře
+rovnou svůj detail (`?saved=zObjednavek`), jinak se akce vrací do seznamu
+s hláškou (`objednano`, `vynechano`, `chyba` v adrese, texty jen
+z `DUVODY_VYNECHANI` a `CHYBY_OBJEDNANI`). Počty:
+
+- E-shop se schématem sortimentu Dílny (`sortiment_eshopu.schema_webu =
+  'dilna'`) bere do přepnutí skladu Dílny do One SEILu (E5) plán balení
+  z webu: `POST ${url}/api/orders/plan-objednavky` s `x-webhook-secret`
+  (`shops.webhook_secret`) a `{ orderNumbers }`, jen čtení (web Dílny
+  `src/app/api/orders/plan-objednavky/route.ts`, commit 617cc30, nasazeno
+  13. 12. 2026; v Cloudflare ve výjimce Skip vedle `odepsat-sklad`). Řádky `objednat` (celá balení) se sečtou po kódu
+  dodavatele, odstíny bez známého balení (`bezBaleni`) jdou zvlášť
+  s poznámkou „neznámé balení, doplňte počet“. Cena je `cost_price` položky
+  se stejným SKU. Objednávka, jejíž plán bere zbytek balení z objednávky,
+  která v žádné nezrušené vydané objednávce není, dá upozornění do poznámky.
+  Plán s chybou odpisu se vezme s upozorněním (web podle něj počítá zbytky).
+  Když web neodpoví nebo odmítne tajemství, objednávka e-shopu nevznikne.
+- Ostatní e-shopy berou položky, jak byly objednané (`radkyObjednavkyDodavateli`
+  jako objednávka z expedice). Volnou zásobu skladu One SEIL akce zatím
+  neodečítá (rozhodnutí 2 platí s E5).
+
+Vynechá se stornovaná objednávka, objednávka už navázaná na nezrušenou
+vydanou objednávku (zrušená ji uvolní), u plánu webu objednávka bez plánu
+(nezaplacená, před 29. 11. 2026), s běžícím odpisem, s chybou bez plánu a ta,
+která nic objednat nepotřebuje. Vynechaná se nenaváže a jde vybrat znovu;
+poznámka objednávky vypíše zahrnuté i vynechané s důvodem. Web se ptá mimo
+transakci, transakce pak zamkne vybrané objednávky a znovu ověří, že je
+mezitím nikdo neobjednal (jinak chyba „souběh“ a nic nevznikne). Seznam
+ukazuje ve sloupci Sklad číslo vydané objednávky (`data-u-dodavatele`)
+a zaškrtnutí podle `data-objednat` počítá jen objednávky, které jde objednat.
 
 **Přijaté faktury k objednávkám** (migrace 083, rozhodnutí majitele 13. 12.
 2026): přijaté faktury nemají položky, jen hlavičku a PDF. Přiřazením
@@ -1802,6 +1839,7 @@ má týž nadpis), na rozdíl od Vydaných objednávek výše.
 | `POST /ucetnictvi/objednavky/expedice` | Ruční spuštění expedice do skladu |
 | `POST /ucetnictvi/objednavky/vybrane/expedice` | Hromadná akce: vybrané objednávky do skladu, jeden běh (a e-mail) na e-shop; `zpet` = adresa seznamu, kam se vrátit |
 | `POST /ucetnictvi/objednavky/vybrane/stitky` | Hromadná akce: štítky vybraných objednávek v jednom PDF (volá se fetchem, `X-Bez-Stitku` = objednávky bez štítku) |
+| `POST /ucetnictvi/objednavky/vybrane/objednat` | Hromadná akce Objednat u dodavatele (E2): rozpracovaná vydaná objednávka zboží za každý e-shop, Dílna podle plánu balení webu; potřebuje i `ucetnictvi.vydane-objednavky-zbozi` (jinak 403) |
 | `POST /ucetnictvi/objednavky/:id/sklad` | Označit / odznačit odeslání do skladu |
 | `GET /ucetnictvi/migrace` | Migrace dat z Airtable (jednorázové) |
 

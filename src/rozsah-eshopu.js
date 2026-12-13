@@ -379,6 +379,7 @@ export const PRAVIDLA_ADRES = Object.freeze({
   '/ucetnictvi/objednavky/expedice': KOD('hromadné odeslání do skladu jen objednávek v rozsahu'),
   '/ucetnictvi/objednavky/vybrane/expedice': KOD('vybrané objednávky jen v rozsahu'),
   '/ucetnictvi/objednavky/vybrane/stitky': KOD('vybrané objednávky jen v rozsahu'),
+  '/ucetnictvi/objednavky/vybrane/objednat': KOD('vybrané objednávky jen v rozsahu (objednatUDodavatele)'),
   '/ucetnictvi/migrace': ODEPRIT('převod objednávek z Airtable'),
 
   // Poptávky a nabídky

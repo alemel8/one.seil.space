@@ -124,6 +124,13 @@
   // Tvar podle počtu: [1, 2–4, 5 a víc].
   const tvar = (n, jedna, dve, pet) => n === 1 ? jedna : n >= 2 && n <= 4 ? dve : pet;
   const objednavek = (n) => n + ' ' + tvar(n, 'objednávka', 'objednávky', 'objednávek');
+  // Objednat u dodavatele (src/objednat-u-dodavatele.js): číslo vydané
+  // objednávky u objednávek stránky a výsledek hromadné akce.
+  const uDodavatele = locals.uDodavatele || {};
+  const objednanoVo = locals.objednano || [];
+  const vynechano = locals.vynechano || [];
+  const chybyObjednani = locals.chybyObjednani || [];
+  const cestaZbozi = locals.cestaObjednavekZbozi || null;
   // Odkaz na zadržené vede do e-shopu běhu; v seznamu e-shopu zůstává jeho filtr.
   const zadrzene = (beh) => shop ? odkaz('sklad=blokovano')
     : '/ucetnictvi/objednavky?sklad=blokovano&eshop=' + encodeURIComponent(beh.shop_slug);
@@ -187,6 +194,26 @@
 <div class="hlaska hlaska-chyba">Nejsou vybrané žádné objednávky.</div>
 <% } %>
 
+<%# Výsledek „Objednat u dodavatele“ (src/objednat-u-dodavatele.js) %>
+<% objednanoVo.forEach((vo) => { %>
+<div class="hlaska hlaska-ok" data-objednano>
+  ✓ <% if (shop === null && vo.shop_name) { %><strong><%= vo.shop_name %></strong> – <% } %>Vznikla vydaná objednávka
+  <% if (cestaZbozi) { %><a href="<%= cestaZbozi %>/<%= vo.id %>"><%= vo.cislo %></a><% } else { %><%= vo.cislo %><% } %>
+  (<%= objednavek(vo.objednavek) %>). Zkontrolujte počty, objednejte u dodavatele a přepněte ji na Objednaná.
+</div>
+<% }) %>
+<% chybyObjednani.forEach((c) => { %>
+<div class="hlaska hlaska-chyba" data-chyba-objednani><strong><%= c.eshop %></strong> – vydaná objednávka nevznikla: <%= c.text %></div>
+<% }) %>
+<% if (error === 'objednat-nic') { %>
+<div class="hlaska hlaska-chyba" data-chyba-objednani>Z vybraných objednávek nevznikla žádná vydaná objednávka, není co objednat.</div>
+<% } %>
+<% if (vynechano.length) { %>
+<div class="hlaska hlaska-info" data-vynechano>
+  Do vydané objednávky nešly: <%= vynechano.map((v) => `${v.duvod} (${v.n})`).join(', ') %>.
+</div>
+<% } %>
+
 <!-- Hromadné akce nad vybranými objednávkami (skript dole) -->
 <div id="vyberLista" class="hromadna-lista" style="display:none;" aria-live="polite">
   <strong id="vyberPocet"></strong>
@@ -196,6 +223,13 @@
     <div data-vyber-ids></div>
     <button type="submit" class="btn btn-primary btn-sm" id="vyberSklad">Odeslat do skladu</button>
   </form>
+  <% if (cestaZbozi) { %>
+  <form id="vyberObjednatForm" method="post" action="/ucetnictvi/objednavky/vybrane/objednat" style="display:inline;">
+    <input type="hidden" name="zpet" value="<%= aktualniAdresa %>">
+    <div data-vyber-ids></div>
+    <button type="submit" class="btn btn-outline btn-sm" id="vyberObjednat">Objednat u dodavatele</button>
+  </form>
+  <% } %>
   <button type="button" class="btn btn-outline btn-sm" id="vyberStitky">↓ Štítky PDF</button>
   <button type="button" class="btn btn-ghost btn-sm" id="vyberZrusit">Zrušit výběr</button>
   <span id="vyberZprava" class="sekundarni" style="flex-basis:100%;display:none;"></span>
@@ -274,7 +308,8 @@
           <td data-bez-prokliku>
             <input type="checkbox" class="vyber-cb" value="<%= o.id %>" aria-label="Vybrat objednávku <%= o.order_number %>"
                    data-sklad="<%= ['ceka', 'blokovano'].includes(o.sklad_stav) ? '1' : '' %>"
-                   data-stitek="<%= normalizujCisloZasilky(o.tracking_number) ? '1' : '' %>">
+                   data-stitek="<%= normalizujCisloZasilky(o.tracking_number) ? '1' : '' %>"
+                   data-objednat="<%= !uDodavatele[o.id] && o.status !== 'Stornována' ? '1' : '' %>">
           </td>
           <td class="sloupec-logo"><% if (e) { %><%- include('../../includes/eshop-logo', { eshop: e, velikost: 'sm' }) %><% } %></td>
           <td class="mono"><a href="/ucetnictvi/objednavky/<%= o.id %>" class="radek-odkaz"><%= o.order_number %></a></td>
@@ -283,7 +318,7 @@
           <td class="num mobil"><%= Number(o.total_price).toLocaleString('cs-CZ',{minimumFractionDigits:2}) %> Kč</td>
           <td class="sekundarni"><%= o.payment_method %></td>
           <td class="mobil"><span class="badge badge-<%= tonStavu(o.status) %>"><%= o.status %></span></td>
-          <td><%- skladIkona(o) %></td>
+          <td><%- skladIkona(o) %><% if (uDodavatele[o.id]) { %> <span class="badge badge-neutral" data-u-dodavatele title="U dodavatele: vydaná objednávka <%= uDodavatele[o.id] %>"><%= uDodavatele[o.id] %></span><% } %></td>
           <td class="mono sekundarni"><%= ceskeDatum(prazskeDatum(o.created_at)) %></td>
         </tr>
         <% }); %>
@@ -313,7 +348,8 @@
   const skladTl = document.getElementById('vyberSklad');
   const stitkyTl = document.getElementById('vyberStitky');
   const zprava = document.getElementById('vyberZprava');
-  const vstupy = lista.querySelector('[data-vyber-ids]');
+  const vstupy = [...lista.querySelectorAll('[data-vyber-ids]')];
+  const objednatTl = document.getElementById('vyberObjednat');
   const vsechny = () => [...document.querySelectorAll('.vyber-cb')];
   const vybrane = () => vsechny().filter(c => c.checked);
 
@@ -328,11 +364,19 @@
     const doSkladu = v.filter(c => c.dataset.sklad).length;
     const seStitkem = v.filter(c => c.dataset.stitek).length;
     pocet.textContent = v.length + ' vybráno';
-    vstupy.innerHTML = '';
-    for (const c of v) {
-      const i = document.createElement('input');
-      i.type = 'hidden'; i.name = 'ids'; i.value = c.value;
-      vstupy.appendChild(i);
+    for (const obal of vstupy) {
+      obal.innerHTML = '';
+      for (const c of v) {
+        const i = document.createElement('input');
+        i.type = 'hidden'; i.name = 'ids'; i.value = c.value;
+        obal.appendChild(i);
+      }
+    }
+    if (objednatTl) {
+      const kObjednani = v.filter(c => c.dataset.objednat).length;
+      objednatTl.textContent = 'Objednat u dodavatele (' + kObjednani + ')';
+      objednatTl.disabled = kObjednani === 0;
+      objednatTl.title = kObjednani === v.length ? '' : (v.length - kObjednani) + ' z výběru je už u dodavatele objednaná, nebo stornovaná';
     }
     skladTl.textContent = 'Odeslat do skladu (' + doSkladu + ')';
     skladTl.disabled = doSkladu === 0;
@@ -360,6 +404,11 @@
       + ' a štítky Zásilkovny (jeden e-mail na e-shop). Pokračovat?')) { e.preventDefault(); return; }
     skladTl.disabled = true;
     skladTl.textContent = 'Odesílám…';
+  });
+
+  document.getElementById('vyberObjednatForm')?.addEventListener('submit', () => {
+    objednatTl.disabled = true;
+    objednatTl.textContent = 'Zakládám objednávku…';
   });
 
   // Štítky jdou fetchem: soubor se stáhne a lišta řekne, ke kterým

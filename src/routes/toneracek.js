@@ -21,6 +21,7 @@ import { sVzhledem } from '../eshop-vzhled.js';
 import { retezKObjednavce } from '../navazane-doklady.js';
 import { vidiEshop, vRozsahu, eshopyVRozsahu } from '../rozsah-eshopu.js';
 import { DRUHY_NAKUPU, smiNakup, nakupyKObjednavce } from '../nakupni-doklady.js';
+import { CHYBY_OBJEDNANI, DUVODY_VYNECHANI, objednatUDodavatele, uzObjednane } from '../objednat-u-dodavatele.js';
 
 const PRAZSKY_CAS = new Intl.DateTimeFormat('cs-CZ', {
   timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -218,7 +219,7 @@ function navratDoSeznamu(zpet, parametry) {
   const SEZNAM = '/ucetnictvi/objednavky';
   const url = new URL(bezpecnyNavrat(zpet, SEZNAM), 'http://seil.invalid');
   if (url.pathname !== SEZNAM) return SEZNAM + '?' + new URLSearchParams(parametry);
-  for (const klic of ['expedice', 'preskoceno', 'error']) url.searchParams.delete(klic);
+  for (const klic of ['expedice', 'preskoceno', 'error', 'objednano', 'vynechano', 'chyba']) url.searchParams.delete(klic);
   for (const [klic, hodnota] of Object.entries(parametry)) {
     if (hodnota !== '' && hodnota != null) url.searchParams.set(klic, String(hodnota));
   }
@@ -970,6 +971,27 @@ export default async function toneracekRoutes(fastify) {
       : [];
     const preskoceno = parseInt(parametr(request.query.preskoceno), 10) || 0;
 
+    // Objednat u dodavatele (src/objednat-u-dodavatele.js): číslo vydané
+    // objednávky u každé objednávky stránky a výsledek hromadné akce
+    // („?objednano=<id VO>&vynechano=uz:2,nic:1&chyba=<e-shop>:<kód>“).
+    const uDodavatele = Object.fromEntries(await uzObjednane(sql, orders.map(o => o.id)));
+    const objednanoIds = [...new Set(parametr(request.query.objednano).split(',').map(v => v.trim()).filter(Boolean))].slice(0, 10);
+    const objednano = objednanoIds.length
+      ? await sql`
+          SELECT d.id, d.cislo, s.name AS shop_name,
+                 (SELECT COUNT(*)::int FROM nakupni_doklady_objednavky v WHERE v.doklad_id = d.id) AS objednavek
+            FROM nakupni_doklady d LEFT JOIN shops s ON s.id = d.shop_id
+           WHERE d.id = ANY(${objednanoIds}::text[]) AND d.druh = 'vydana_objednavka'
+             AND ${vRozsahu(sql, request.user, sql`d.shop_id`)}
+           ORDER BY d.cislo`
+      : [];
+    const vynechano = parametr(request.query.vynechano).split(',').map(x => x.split(':'))
+      .filter(([k, n]) => Object.hasOwn(DUVODY_VYNECHANI, k) && parseInt(n, 10) > 0)
+      .map(([k, n]) => ({ duvod: DUVODY_VYNECHANI[k], n: parseInt(n, 10) }));
+    const chybyObjednani = parametr(request.query.chyba).split(',').map(x => x.split(':'))
+      .filter(([id, k]) => Object.hasOwn(CHYBY_OBJEDNANI, k) && eshopPodleId[parseInt(id, 10)])
+      .map(([id, k]) => ({ eshop: eshopPodleId[parseInt(id, 10)].name, text: CHYBY_OBJEDNANI[k] }));
+
     return reply.view('pages/toneracek/orders.ejs', {
       pageTitle: nadpis, currentPath: '/ucetnictvi/objednavky',
       user: request.user, orders, total: count, shop: shop ? sVzhledem(shop) : null, eshopy, nadpis,
@@ -978,6 +1000,7 @@ export default async function toneracekRoutes(fastify) {
       q, statusFilter, skladFilter, statusCounts, ORDER_STATUSES, skladCounts,
       duvody: DUVODY_POZASTAVENI,
       expedice, preskoceno, error: request.query.error || null, normalizujCisloZasilky,
+      uDodavatele, objednano, vynechano, chybyObjednani,
       cestaObjednavekZbozi: smiNakup(request.user, 'vydana_objednavka') ? DRUHY_NAKUPU.vydana_objednavka.cesta : null,
       kadence: shop ? kadenceProUi(shop, ted) : null,
       aktualniAdresa: request.url,
@@ -1273,6 +1296,35 @@ export default async function toneracekRoutes(fastify) {
       expedice: behy.join(','),
       preskoceno: preskoceno || '',
       error: chyba || (!behy.length ? 'vyber-nelze' : ''),
+    }));
+  });
+
+  // ── Admin: Objednat u dodavatele (etapa E2) ────────────────
+  //
+  // Hromadná akce v seznamu: z vybraných objednávek vznikne za každý e-shop
+  // rozpracovaná vydaná objednávka zboží (src/objednat-u-dodavatele.js).
+  // Jedna objednávka bez chyb otevře rovnou její detail k úpravě počtů,
+  // jinak se vrací do seznamu s hláškou. Potřebuje i právo na objednávky
+  // zboží (Přijaté objednávky hlídá pravidlo adresy).
+
+  fastify.post('/ucetnictvi/objednavky/vybrane/objednat', async (request, reply) => {
+    if (!request.user) return reply.redirect('/prihlasit');
+    if (!smiNakup(request.user, 'vydana_objednavka')) return reply.code(403).send('Nemáte oprávnění k vydaným objednávkám zboží');
+    const zpet = request.body?.zpet;
+    const ids = vybraneObjednavky(request.body);
+    if (!ids.length) return reply.redirect(navratDoSeznamu(zpet, { error: 'vyber-prazdny' }));
+
+    const v = await objednatUDodavatele(sql, { user: request.user, ids, log: fastify.log });
+    if (v.zalozene.length === 1 && !v.chyby.length) {
+      return reply.redirect(`${DRUHY_NAKUPU.vydana_objednavka.cesta}/${encodeURIComponent(v.zalozene[0].id)}?saved=zObjednavek`);
+    }
+    const pocty = {};
+    for (const x of v.vynechane) pocty[x.duvod] = (pocty[x.duvod] ?? 0) + 1;
+    return reply.redirect(navratDoSeznamu(zpet, {
+      objednano: v.zalozene.map(z => z.id).join(','),
+      vynechano: Object.entries(pocty).map(([k, n]) => `${k}:${n}`).join(','),
+      chyba: v.chyby.map(c => `${c.shopId}:${c.kod}`).join(','),
+      error: !v.zalozene.length && !v.chyby.length ? 'objednat-nic' : '',
     }));
   });
 
