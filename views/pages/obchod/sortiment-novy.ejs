@@ -33,11 +33,11 @@
 <% } %>
 
 <% const vypoctene = tabulka.pole.filter(p => p.typ === 'vypocet' && !pole.some(x => x.def.klic === p.klic)); %>
-<div class="pop-grid">
+<div class="pop-sloupec">
   <div class="pop-sloupec">
     <div class="card">
       <div class="card-header"><h2 class="pop-nadpis">Údaje</h2></div>
-      <div class="card-body pop-telo">
+      <div class="card-body pop-telo obchod-pole-mrizka">
         <% pole.forEach(function (p) { %>
         <%- include('../../includes/sortiment-pole', { p, F, shop, tituly, textHodnoty, pridat }) %>
         <% }) %>

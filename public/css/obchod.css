@@ -105,3 +105,9 @@ dialog.zvetseni img { display: block; max-width: min(94vw, 1600px); max-height: 
   .nahled-hlavicka { width: 44px; height: 44px; }
   .zvetseni-zavrit { top: 6px; right: 6px; }
 }
+
+/* Karty na záložce jsou vždy pod sebou přes celou šířku; krátká pole uvnitř
+   karty jdou do mřížky, dlouhé (text na víc řádků, vazby, volby) přes celý řádek. */
+.pop-telo.obchod-pole-mrizka { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px 28px; align-items: start; }
+.obchod-pole-mrizka > p,
+.obchod-pole-mrizka > .form-group:has(.pole-hodnota-blok, textarea, .sortiment-vyber, .sortiment-volby) { grid-column: 1 / -1; }

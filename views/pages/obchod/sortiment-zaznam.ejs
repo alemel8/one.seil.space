@@ -35,11 +35,12 @@
     if (p.def.typ === 'dlouhyText' || OBRAZKY.includes(p.def.klic)) return 'popis';
     return 'zaklad';
   };
+  // Karty jsou pod sebou přes celou šířku, pole uvnitř karty v mřížce.
   const karty = [
-    { klic: 'zaklad', nazev: 'Základní údaje', sloupec: 0 },
-    { klic: 'popis', nazev: 'Popis a obrázky', sloupec: 0 },
-    { klic: 'ceny', nazev: 'Ceny a čísla', sloupec: 1 },
-    { klic: 'napojeni', nazev: 'Napojení na další záznamy', sloupec: 1 },
+    { klic: 'zaklad', nazev: 'Základní údaje' },
+    { klic: 'ceny', nazev: 'Ceny a čísla' },
+    { klic: 'popis', nazev: 'Popis a obrázky' },
+    { klic: 'napojeni', nazev: 'Napojení na další záznamy' },
   ].map(k => ({ ...k, pole: udaje.filter(p => druhKarty(p) === k.klic) })).filter(k => k.pole.length);
 %>
 
@@ -98,19 +99,15 @@
 }) %>
 
 <% if (tab === 'udaje') { %>
-<div class="pop-grid" data-zalozka-obsah="udaje">
-  <% [0, 1].forEach(function (sloupec) { const vSloupci = karty.filter(k => k.sloupec === sloupec); if (!vSloupci.length) return; %>
-  <div class="pop-sloupec">
-    <% vSloupci.forEach(function (k) { %>
-    <div class="card" data-karta="<%= k.klic %>">
-      <div class="card-header"><h2 class="pop-nadpis"><%= k.nazev %></h2></div>
-      <div class="card-body pop-telo">
-        <% k.pole.forEach(function (p) { %>
-        <%- include('../../includes/sortiment-pole', { p, F, shop, tituly, textHodnoty }) %>
-        <% }) %>
-      </div>
+<div class="pop-sloupec" data-zalozka-obsah="udaje">
+  <% karty.forEach(function (k) { %>
+  <div class="card" data-karta="<%= k.klic %>">
+    <div class="card-header"><h2 class="pop-nadpis"><%= k.nazev %></h2></div>
+    <div class="card-body pop-telo obchod-pole-mrizka">
+      <% k.pole.forEach(function (p) { %>
+      <%- include('../../includes/sortiment-pole', { p, F, shop, tituly, textHodnoty }) %>
+      <% }) %>
     </div>
-    <% }) %>
   </div>
   <% }) %>
 </div>
@@ -142,10 +139,8 @@
 </div>
 
 <% } else if (tab === 'vazby') { %>
-<div class="pop-grid" data-zalozka-obsah="vazby">
-  <% [0, 1].forEach(function (sloupec) { const vSloupci = zpetne.filter((v, i) => i % 2 === sloupec); if (!vSloupci.length) return; %>
-  <div class="pop-sloupec">
-    <% vSloupci.forEach(function (v) { %>
+<div class="pop-sloupec" data-zalozka-obsah="vazby">
+    <% zpetne.forEach(function (v) { %>
     <div class="card" data-zpetna-vazba="<%= v.tabulka.klic %>">
       <div class="card-header pop-hlavicka">
         <h2 class="pop-nadpis"><%= v.tabulka.nazev %></h2>
@@ -161,8 +156,6 @@
       </div>
     </div>
     <% }) %>
-  </div>
-  <% }) %>
 </div>
 
 <% } else if (tab === 'vypoctene') { %>

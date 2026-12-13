@@ -85,7 +85,7 @@
 <%- include('../../includes/zalozky', { nazev: 'Sekce produktu', zalozky, tab, adresa: k => naZalozku(k) }) %>
 
 <% if (tab === 'zaklad') { %>
-<div class="pop-grid" data-zalozka-obsah="zaklad">
+<div class="pop-sloupec" data-zalozka-obsah="zaklad">
   <div class="pop-sloupec">
     <div class="card">
       <div class="card-header"><h2 class="pop-nadpis">Popis</h2></div>
@@ -102,16 +102,14 @@
   <div class="pop-sloupec">
     <div class="card">
       <div class="card-header"><h2 class="pop-nadpis">Prodej</h2></div>
-      <div class="card-body pop-telo">
+      <div class="card-body pop-telo obchod-pole-mrizka">
         <%- include('../../includes/pole', { pole: { label: 'Cena s DPH', name: 'cena', form: F, value: p.cena, maxlength: 14,
           zobraz: p.cena !== null ? kc(p.cena) : 'bez ceny', tridaHodnoty: p.cena === null ? 'pole-varovani' : '',
           hint: 'Celé koruny včetně 21 % DPH. Změna ceny se zapíše do historie cen.' } }) %>
-        <div class="pop-dvojice">
-          <%- include('../../includes/pole', { pole: { label: 'Kolekce', name: 'kolekce', typ: 'select', form: F, moznosti: kolekceMoznosti, prazdna: 'Bez kolekce',
-            value: p.kolekce_id, zobraz: kolekceProduktu ? kolekceProduktu.nazev + (kolekceProduktu.zverejneno ? '' : ' (skrytá)') : 'bez kolekce' } }) %>
-          <%- include('../../includes/pole', { pole: { label: 'Pořadí', name: 'poradi', typ: 'number', form: F, value: p.poradi, step: 1,
-            hint: 'Menší číslo je v kolekci dřív.' } }) %>
-        </div>
+        <%- include('../../includes/pole', { pole: { label: 'Kolekce', name: 'kolekce', typ: 'select', form: F, moznosti: kolekceMoznosti, prazdna: 'Bez kolekce',
+          value: p.kolekce_id, zobraz: kolekceProduktu ? kolekceProduktu.nazev + (kolekceProduktu.zverejneno ? '' : ' (skrytá)') : 'bez kolekce' } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Pořadí', name: 'poradi', typ: 'number', form: F, value: p.poradi, step: 1,
+          hint: 'Menší číslo je v kolekci dřív.' } }) %>
         <%- include('../../includes/pole', { pole: { label: 'Název na doklad', name: 'nazev_na_doklad', form: F, value: p.nazev_na_doklad, maxlength: 200,
           zobraz: p.nazev_na_doklad || 'stejný jako název',
           hint: 'Text řádku objednávky a faktury. Prázdné = název produktu.' } }) %>
@@ -120,7 +118,7 @@
 
     <div class="card">
       <div class="card-header"><h2 class="pop-nadpis">Kód a adresa</h2></div>
-      <div class="card-body pop-telo">
+      <div class="card-body pop-telo obchod-pole-mrizka">
         <% if (zamceno) { %>
         <%- include('../../includes/pole', { pole: { label: 'Kód produktu (SKU)', name: 'sku_zobrazeni', stale: true, value: p.sku, tridaHodnoty: 'pole-mono' } }) %>
         <%- include('../../includes/pole', { pole: { label: 'Adresa na webu', name: 'slug_zobrazeni', stale: true, value: p.slug, tridaHodnoty: 'pole-mono' } }) %>
@@ -270,94 +268,90 @@
 </div>
 
 <% } else if (tab === 'zverejneni') { %>
-<div class="pop-grid" data-zalozka-obsah="zverejneni">
-  <div class="pop-sloupec">
-    <div class="card" id="zverejneni">
-      <div class="card-header"><h2 class="pop-nadpis">Zveřejnění</h2></div>
-      <div class="card-body pop-telo">
-        <% if (p.zverejneno) { %>
-        <p class="obchod-text">Produkt je zveřejněný<%= naWebu ? ' a web ho ukazuje.' : ', web ho ale zatím neukazuje (viz hláška nahoře).' %></p>
-        <form method="post" action="<%= url %>/skryt"
-              data-potvrdit="Skrýt produkt <%= p.nazev %>? Web ho přestane ukazovat, až si příště načte katalog. Fotky zůstanou dostupné ještě 24 hodin." onsubmit="return confirm(this.dataset.potvrdit)">
-          <button type="submit" class="btn btn-outline btn-sm" data-skryt>Skrýt z webu</button>
-        </form>
-        <% } else { %>
-        <ul class="obchod-kontrola" data-kontrolni-seznam>
-          <% seznam.forEach(function (b) { %>
-          <li class="<%= b.splneno ? 'splneno' : 'chybi' %>" data-bod="<%= b.klic %>">
-            <span aria-hidden="true"><%= b.splneno ? '✓' : '✗' %></span>
-            <span><%= b.text %><span class="sr-only"><%= b.splneno ? ' (splněno)' : ' (chybí)' %></span></span>
-          </li>
-          <% }) %>
-        </ul>
-        <form method="post" action="<%= url %>/zverejnit">
-          <button type="submit" class="btn btn-primary btn-sm" data-zverejnit<%= lzeZverejnit ? '' : ' disabled' %>>
-            <%= p.poprve_zverejneno_at ? 'Znovu zveřejnit' : 'Zveřejnit' %>
-          </button>
-        </form>
-        <% if (!katalog || !katalog.aktivni) { %>
-        <p class="sekundarni obchod-text">Katalog e-shopu je vypnutý: zveřejněné produkty web ukáže až po jeho zapnutí.</p>
-        <% } %>
-        <% } %>
-      </div>
-    </div>
-
-    <div class="card" id="smazani">
-      <div class="card-header"><h2 class="pop-nadpis">Smazání</h2></div>
-      <div class="card-body pop-telo">
-        <% if (zamceno) { %>
-        <p class="sekundarni obchod-text" data-nelze-smazat>Produkt už byl zveřejněný, proto ho nejde smazat: mohou na něj odkazovat objednávky a vyhledávače. Když ho nechcete prodávat, skryjte ho.</p>
-        <% } else if (veSkladu) { %>
-        <p class="sekundarni obchod-text" data-nelze-smazat>Produkt se vede skladem. Smazat ho půjde, až zrušíte „Vést skladem“.</p>
-        <% } else { %>
-        <p class="sekundarni obchod-text">Koncept, který nikdy nebyl zveřejněný, jde smazat i s cenami, parametry a obsahem.</p>
-        <form method="post" action="<%= url %>/smazat" data-potvrdit="Smazat koncept <%= p.nazev %>? Akce nejde vrátit." onsubmit="return confirm(this.dataset.potvrdit)">
-          <button type="submit" class="btn btn-outline btn-sm" style="color:var(--danger);" data-smazat>Smazat koncept</button>
-        </form>
-        <% } %>
-      </div>
+<div class="pop-sloupec" data-zalozka-obsah="zverejneni">
+  <div class="card" id="zverejneni">
+    <div class="card-header"><h2 class="pop-nadpis">Zveřejnění</h2></div>
+    <div class="card-body pop-telo">
+      <% if (p.zverejneno) { %>
+      <p class="obchod-text">Produkt je zveřejněný<%= naWebu ? ' a web ho ukazuje.' : ', web ho ale zatím neukazuje (viz hláška nahoře).' %></p>
+      <form method="post" action="<%= url %>/skryt"
+            data-potvrdit="Skrýt produkt <%= p.nazev %>? Web ho přestane ukazovat, až si příště načte katalog. Fotky zůstanou dostupné ještě 24 hodin." onsubmit="return confirm(this.dataset.potvrdit)">
+        <button type="submit" class="btn btn-outline btn-sm" data-skryt>Skrýt z webu</button>
+      </form>
+      <% } else { %>
+      <ul class="obchod-kontrola" data-kontrolni-seznam>
+        <% seznam.forEach(function (b) { %>
+        <li class="<%= b.splneno ? 'splneno' : 'chybi' %>" data-bod="<%= b.klic %>">
+          <span aria-hidden="true"><%= b.splneno ? '✓' : '✗' %></span>
+          <span><%= b.text %><span class="sr-only"><%= b.splneno ? ' (splněno)' : ' (chybí)' %></span></span>
+        </li>
+        <% }) %>
+      </ul>
+      <form method="post" action="<%= url %>/zverejnit">
+        <button type="submit" class="btn btn-primary btn-sm" data-zverejnit<%= lzeZverejnit ? '' : ' disabled' %>>
+          <%= p.poprve_zverejneno_at ? 'Znovu zveřejnit' : 'Zveřejnit' %>
+        </button>
+      </form>
+      <% if (!katalog || !katalog.aktivni) { %>
+      <p class="sekundarni obchod-text">Katalog e-shopu je vypnutý: zveřejněné produkty web ukáže až po jeho zapnutí.</p>
+      <% } %>
+      <% } %>
     </div>
   </div>
 
-  <div class="pop-sloupec">
-    <div class="card" id="sklad">
-      <div class="card-header"><h2 class="pop-nadpis">Sklad</h2></div>
-      <div class="card-body pop-telo">
-        <p class="obchod-text">
-          <% if (veSkladu) { %>Produkt se vede skladem pod kódem <span class="mono"><%= p.sku %></span>.
-          <% } else if (rezimSkladu === 'ostry') { %>Produkt se skladem nevede a sklad e-shopu je v ostrém provozu: zveřejnit půjde, až se povede skladem.
-          <% } else { %>Produkt se skladem nevede.<% } %>
-        </p>
-        <% if (veSkladu && vidiSklad) { %>
-        <ul class="obchod-seznam" data-sklad-produktu>
-          <% vazby.forEach(function (v) { const s = stavSkladu.get(v.id) || { naSklade: 0, aktivni: 0, chybi: 0, dostupne: 0 }; %>
-          <li>
-            <a href="/obchod/sklad/karty/<%= v.id %>"><span class="mono"><%= v.kod %></span> <%= v.nazev %></a><%= v.pocet > 1 ? ' (' + v.pocet + ' ks na 1 produkt)' : '' %>:
-            na skladě <strong class="<%= s.naSklade < 0 ? 'obchod-zaporne' : '' %>"><%= s.naSklade %></strong>,
-            rezervováno <%= s.aktivni %>, k prodeji <strong><%= s.dostupne %></strong><% if (s.chybi > 0) { %>, <span class="obchod-zaporne">chybí <%= s.chybi %></span><% } %><%= v.aktivni ? '' : ' · karta je neaktivní' %>
-          </li>
-          <% }) %>
-        </ul>
+  <div class="card" id="sklad">
+    <div class="card-header"><h2 class="pop-nadpis">Sklad</h2></div>
+    <div class="card-body pop-telo">
+      <p class="obchod-text">
+        <% if (veSkladu) { %>Produkt se vede skladem pod kódem <span class="mono"><%= p.sku %></span>.
+        <% } else if (rezimSkladu === 'ostry') { %>Produkt se skladem nevede a sklad e-shopu je v ostrém provozu: zveřejnit půjde, až se povede skladem.
+        <% } else { %>Produkt se skladem nevede.<% } %>
+      </p>
+      <% if (veSkladu && vidiSklad) { %>
+      <ul class="obchod-seznam" data-sklad-produktu>
+        <% vazby.forEach(function (v) { const s = stavSkladu.get(v.id) || { naSklade: 0, aktivni: 0, chybi: 0, dostupne: 0 }; %>
+        <li>
+          <a href="/obchod/sklad/karty/<%= v.id %>"><span class="mono"><%= v.kod %></span> <%= v.nazev %></a><%= v.pocet > 1 ? ' (' + v.pocet + ' ks na 1 produkt)' : '' %>:
+          na skladě <strong class="<%= s.naSklade < 0 ? 'obchod-zaporne' : '' %>"><%= s.naSklade %></strong>,
+          rezervováno <%= s.aktivni %>, k prodeji <strong><%= s.dostupne %></strong><% if (s.chybi > 0) { %>, <span class="obchod-zaporne">chybí <%= s.chybi %></span><% } %><%= v.aktivni ? '' : ' · karta je neaktivní' %>
+        </li>
+        <% }) %>
+      </ul>
+      <% } %>
+      <% if (vidiSklad) { %>
+      <form method="post" action="<%= url %>/sklad" data-vest-skladem style="margin-top:10px;">
+        <input type="hidden" name="vest" value="<%= veSkladu ? '0' : '1' %>">
+        <% if (veSkladu) { %>
+        <button type="submit" class="btn btn-outline btn-sm">Zrušit „Vést skladem“</button>
+        <span class="sekundarni" style="font-size:12.5px;">Jde jen u karty bez pohybů a objednávek.</span>
+        <% } else { %>
+        <button type="submit" class="btn btn-primary btn-sm">Vést skladem</button>
+        <span class="sekundarni" style="font-size:12.5px;">Založí skladovou kartu <span class="mono"><%= p.sku %></span> (1 produkt = 1 kus).</span>
         <% } %>
-        <% if (vidiSklad) { %>
-        <form method="post" action="<%= url %>/sklad" data-vest-skladem style="margin-top:10px;">
-          <input type="hidden" name="vest" value="<%= veSkladu ? '0' : '1' %>">
-          <% if (veSkladu) { %>
-          <button type="submit" class="btn btn-outline btn-sm">Zrušit „Vést skladem“</button>
-          <span class="sekundarni" style="font-size:12.5px;">Jde jen u karty bez pohybů a objednávek.</span>
-          <% } else { %>
-          <button type="submit" class="btn btn-primary btn-sm">Vést skladem</button>
-          <span class="sekundarni" style="font-size:12.5px;">Založí skladovou kartu <span class="mono"><%= p.sku %></span> (1 produkt = 1 kus).</span>
-          <% } %>
-        </form>
-        <% } %>
-      </div>
+      </form>
+      <% } %>
+    </div>
+  </div>
+
+  <div class="card" id="smazani">
+    <div class="card-header"><h2 class="pop-nadpis">Smazání</h2></div>
+    <div class="card-body pop-telo">
+      <% if (zamceno) { %>
+      <p class="sekundarni obchod-text" data-nelze-smazat>Produkt už byl zveřejněný, proto ho nejde smazat: mohou na něj odkazovat objednávky a vyhledávače. Když ho nechcete prodávat, skryjte ho.</p>
+      <% } else if (veSkladu) { %>
+      <p class="sekundarni obchod-text" data-nelze-smazat>Produkt se vede skladem. Smazat ho půjde, až zrušíte „Vést skladem“.</p>
+      <% } else { %>
+      <p class="sekundarni obchod-text">Koncept, který nikdy nebyl zveřejněný, jde smazat i s cenami, parametry a obsahem.</p>
+      <form method="post" action="<%= url %>/smazat" data-potvrdit="Smazat koncept <%= p.nazev %>? Akce nejde vrátit." onsubmit="return confirm(this.dataset.potvrdit)">
+        <button type="submit" class="btn btn-outline btn-sm" style="color:var(--danger);" data-smazat>Smazat koncept</button>
+      </form>
+      <% } %>
     </div>
   </div>
 </div>
 
 <% } else { %>
-<div class="pop-grid" data-zalozka-obsah="historie">
+<div class="pop-sloupec" data-zalozka-obsah="historie">
   <div class="card">
     <div class="card-header"><h2 class="pop-nadpis">Historie</h2></div>
     <div class="card-body">
