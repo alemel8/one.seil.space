@@ -236,6 +236,8 @@ schovaná v jeho uzávěru, a nic neotevřelo; okno teď otevírá skript strán
 | `POST /ucetnictvi/prijate-faktury/:id/stav` | Změnit stav faktury |
 | `POST /ucetnictvi/prijate-faktury/:id/priloha` | Nahrát nebo nahradit přílohu |
 | `POST /ucetnictvi/prijate-faktury/:id/smazat` | Smazat fakturu bez spárované platby (*Smazání přijaté faktury* níž) |
+| `POST /ucetnictvi/prijate-faktury/:id/objednavky` | Přiřadit vybrané vydané objednávky zboží (`doklad`, víc hodnot) k faktuře (migrace 083, sekce Nákup); právo `ucetnictvi.vydane-objednavky-zbozi` (jinak 403) a objednávky v rozsahu, chyba → `?error=` |
+| `POST /ucetnictvi/prijate-faktury/:id/objednavky/:did/odebrat` | Odebrat vydanou objednávku z faktury (právo zboží, objednávka v rozsahu, jinak 404) |
 | `POST /ucetnictvi/prijate-faktury/smazat-vybrane` | Hromadně smazat vybrané faktury, jen s právem jednatele (*Hromadné mazání faktur* níž) |
 | `POST /ucetnictvi/vydane-faktury/pohoda-xml` | POHODA XML – agenda Vydané faktury |
 | `POST /ucetnictvi/prijate-faktury/pohoda-xml` | POHODA XML – agenda Přijaté faktury |
@@ -1579,8 +1581,9 @@ dodavateli nic neposílá, objednávku odešle majitel sám a přepne ji na
 Objednaná. E-mail webu Dílny „Objednat u dodavatele“ je od 13. 12. 2026
 vypnutý. Výjimkou je objednávka z expedice do skladu (migrace 082, níže):
 e-mail skladu je zároveň objednávka u dodavatele, a tak vzniká rovnou jako
-Objednaná. Další etapy (hromadná objednávka z Přijatých objednávek, faktury
-k objednávkám) popisuje `.claude/plany/vydane-objednavky-dodavatelum.md`.
+Objednaná. Faktury dodavatele se k objednávkám přiřazují od migrace 083
+(níže). Hromadnou objednávku z Přijatých objednávek (E2) a Dílnu ze skladu
+One SEIL (E5) popisuje `.claude/plany/vydane-objednavky-dodavatelum.md`.
 
 Data jsou ve vlastní tabulce `nakupni_doklady` s druhem, oddělená od poptávek
 a nabídek zákazníků (API e-shopů, souhlasy, lhůty mazání, rozsah po systémech).
@@ -1606,12 +1609,14 @@ kdo práci nevidí. Kdo vidí obojí, má nad oběma seznamy přepínač Práce 
 |---|---|
 | `GET …` | Seznam: záložky podle stavu (poptávky Otevřené, Zodpovězené, Zrušené, Vše; nabídky Nové, Schválené, Odmítnuté, Vše; objednávky Otevřené, Dodané, Zrušené, Vše), hledání (`?q=` číslo dokladu i navázaného dokladu, u objednávky i číslo vydané nabídky Q a přijaté objednávky e-shopu, předmět, číslo dodavatele, název a IČO dodavatele), filtr systému (`?system=` id, `seil`), stránkování |
 | `POST …/vytvorit` | Modál Nová poptávka / nabídka / objednávka: předmět (povinný), dodavatel z CRM (`vyber.js`), systém, měna, termín. Objednávka bez dodavatele a se systémem převezme dodavatele zboží e-shopu (`shops.dodavatel_crm_company_id`). Číslo z roční řady, 303 na detail v úpravách |
-| `GET …/:id` | Detail: Položky, Co poptáváme / Podmínky nabídky, Dodavatel, Vyřízení, Navázané doklady, Přílohy, Historie, Smazání |
+| `GET …/:id` | Detail: Položky, Co poptáváme / Podmínky nabídky, Dodavatel, Vyřízení, Navázané doklady, u objednávky Přijaté objednávky a Přijaté faktury, Přílohy, Historie, Smazání |
 | `POST …/:id` | Uložení hlavičky i řádků jedním režimem úprav, pod zámkem dokladu |
 | `POST …/:id/prilohy`, `…/:id/prilohy/:pid/smazat` | Přílohy (PDF nabídky, ceník, specifikace), soubor pod náhodným jménem `nakup-<16 hex>` |
 | `POST …/:id/smazat` | Smazání i s řádky, historií a přílohami (soubory z disku až po commitu) |
 | `POST /ucetnictvi/prijate-nabidky/z-poptavky/:id` | „Vytvořit přijatou nabídku“ z vydané poptávky (`:id` je id poptávky) |
 | `POST /ucetnictvi/vydane-objednavky/zbozi/z-nabidky/:id` | „Vytvořit vydanou objednávku“ z přijaté nabídky (`:id` je id nabídky) |
+| `POST /ucetnictvi/vydane-objednavky/zbozi/:id/faktury` | Přiřadit přijatou fakturu (`faktura`) k objednávce (migrace 083); navíc právo `ucetnictvi.prijate-faktury` (jinak 403) a faktura v rozsahu |
+| `POST /ucetnictvi/vydane-objednavky/zbozi/:id/faktury/:fid/odebrat` | Odebrat přijatou fakturu z objednávky |
 
 **Stavy.** Vydaná poptávka: Rozpracovaná, Odeslaná, Zodpovězená, Zrušená.
 Zodpovězenou ručně nastavit nejde, vzniká přijatou nabídkou a dokud nabídka
@@ -1655,6 +1660,33 @@ e-shopu je ukazuje v řádku „U dodavatele“, detail vydané objednávky kart
 Přijaté objednávky (odkaz jen s právem `ucetnictvi.objednavky` a e-shopem
 v rozsahu).
 
+**Přijaté faktury k objednávkám** (migrace 083, rozhodnutí majitele 13. 12.
+2026): přijaté faktury nemají položky, jen hlavičku a PDF. Přiřazením
+k vydané objednávce zboží je faktura dostane. Vazba je M:N
+(`nakupni_doklady_faktury`): jedna faktura TOP bývá za víc dní expedice,
+objednávka může být fakturovaná po částech. Přiřazuje se z obou stran:
+na detailu objednávky karta **Přijaté faktury** s výběrem faktur od
+dodavatele objednávky (stejné IČO přes `ico_klic`, bez IČO stejný název;
+objednávka bez dodavatele nabídne všechny, nejvýš 200 nejnovějších), na
+detailu přijaté faktury karta **Vydané objednávky** se zaškrtávacím seznamem
+objednávek téhož dodavatele (napřed ty bez faktury, zrušené ne) a s rozbalitelnými
+položkami sečtenými po kódu, názvu a ceně. Obě karty srovnají součet
+objednávek se základem faktur (`srovnaniNakupuAFaktur`, objednávky s DPH
+s celkovou částkou; rozdíl pod 1 Kč sedí). Když je některý doklad navázaný
+i jinam, srovnání je jen orientační; při různých měnách nebo dokladech,
+které člověk nevidí, se nesrovnává. Přiřadit a odebrat smí jen ten, kdo má
+obě práva (Přijaté faktury a Vydané objednávky zboží) a oba doklady
+v rozsahu e-shopů; kdo má jen jedno, vidí na kartě druhé strany číslo bez
+odkazu a částky. Zrušená objednávka fakturu nedostane, objednávku s fakturou
+smazat nejde (nejdřív odebrat), smazaná faktura vazbu zruší. Přiřazení
+a odebrání jde do historie objednávky. Zámky: faktura `FOR SHARE`, pak
+objednávky podle id `FOR UPDATE`, stejně jako smazání objednávky. Řetěz
+dokladů pokračuje za objednávkou přijatými fakturami a jejich příjemkami
+a objednávka bez faktury nabídne další krok Přiřadit fakturu. Seznam
+objednávek má značku Vyfakturováno a hledání najde objednávku i podle
+čísla faktury (interní, z POHODY i dodavatele). Příjemka Naskladnit
+k faktuře se z přiřazených objednávek předvyplní (Obchod → Sklad).
+
 **Vydaná nabídka zákazníkovi** (jen objednávka, pole `nabidka`): číslo Q26-…,
 ze kterého zboží vychází, ukládá se jako `nabidka_id`. Nové číslo musí patřit
 nabídce, kterou uživatel smí vidět (`nabidkaPodleCisla` v `src/nabidky.js`),
@@ -1676,7 +1708,7 @@ ani kontakt.
 
 **Mazání.** Doklad s následníkem smazat nejde (`ON DELETE RESTRICT`): poptávku
 s nabídkou ani nabídku s objednávkou. Přijatou nabídku jen ve stavu Nová,
-vydanou objednávku jen Rozpracovanou. Smazání nabídky vrátí poptávku ze
+vydanou objednávku jen Rozpracovanou a bez přijaté faktury. Smazání nabídky vrátí poptávku ze
 Zodpovězené na Odeslanou, smazání objednávky stav nabídky nemění, jen zapíše
 událost. Pořadí zámků je všude předchůdce, pak doklad.
 
@@ -1691,8 +1723,9 @@ a `vydane-objednavky-zbozi` hledají týmiž sloupci jako seznam
 (`hledaniNakupu`) a odkaz „Všechny v seznamu“ otevře záložku Vše.
 
 Mimo rozsah: odeslání vydané poptávky nebo objednávky e-mailem, porovnání
-nabídek víc dodavatelů, DPH po řádcích, záložka Nákup v CRM. Hromadná
-objednávka a faktury k objednávkám jsou další etapy (viz plán výše).
+nabídek víc dodavatelů, DPH po řádcích, záložka Nákup v CRM, zápis položek
+do samotné faktury (POHODA dál dostává jen hlavičku). Hromadná objednávka
+je další etapa (viz plán výše).
 
 ---
 
@@ -2212,7 +2245,7 @@ hlášky se do adresy dávají jen jako kód.
 | `POST /obchod/sklad/karty/:id/vazby/odebrat` | Zruší vazbu; pohyby ani rezervace se nemění |
 | `GET`/`POST /obchod/sklad/karty/nova` | Nová karta bez katalogu: název, kód dodavatele, kód karty (jinak z kódu dodavatele, SKU nebo názvu), nepovinně e-shop + SKU + počet |
 | `GET`/`POST /obchod/sklad/z-prodeje` | Karty z prodaného zboží (start Evidence): SKU z objednávek e-shopu bez vazby (bez pomocných řádků, nejvýš 500), návrh karty s kódem ze SKU, názvem z poslední objednávky a kódem dodavatele z položky; existuje-li karta s tím kódem, SKU se k ní připojí. Server bere data z databáze, z formuláře jen vybraná SKU |
-| `GET`/`POST /obchod/sklad/prijem` | Příjemka: řádky karta / počet / cena za kus bez DPH (8 řádků, nejvýš 50), vedlejší náklady, dodavatel, číslo přijaté nabídky z Účetnictví (`nakupni_doklady`, druh `prijata_nabidka`), poznámka. Karta se píše textem (kód karty, nebo kód dodavatele z faktury, když ho má jediná karta; `S.najdiKartu`), návrhy podle psaní; formulář nenese seznam karet (jsou jich tisíce). `?karta=<id>` předvyplní kód karty. `?faktura=<id>` příjemka k přijaté faktuře: hlavička faktury, dřívější příjemky k ní, dodavatel a poznámka předvyplněné; po zaúčtování detail dokladu se srovnáním součtu všech příjemek faktury se základem bez DPH (rozdíl pod 1 Kč = sedí) |
+| `GET`/`POST /obchod/sklad/prijem` | Příjemka: řádky karta / počet / cena za kus bez DPH (8 řádků, nejvýš 50), vedlejší náklady, dodavatel, číslo přijaté nabídky z Účetnictví (`nakupni_doklady`, druh `prijata_nabidka`), poznámka. Karta se píše textem (kód karty, nebo kód dodavatele z faktury, když ho má jediná karta; `S.najdiKartu`), návrhy podle psaní; formulář nenese seznam karet (jsou jich tisíce). `?karta=<id>` předvyplní kód karty. `?faktura=<id>` příjemka k přijaté faktuře: hlavička faktury, dřívější příjemky k ní, dodavatel a poznámka předvyplněné; má-li faktura vydané objednávky zboží (migrace 083) a ještě žádnou příjemku, řádky se předvyplní z nich (sečtené po kódu dodavatele a ceně, karta přes `S.najdiKartu`, cena jen u objednávek bez DPH v Kč, nejvýš 50 řádků) a hláška řekne, co chybí (karta, řádky bez kódu); po zaúčtování detail dokladu se srovnáním součtu všech příjemek faktury se základem bez DPH (rozdíl pod 1 Kč = sedí) |
 | `GET`/`POST /obchod/sklad/inventura` | Náhled aktivních karet a karet s pohyby, nejvýš 300 (`?q=`, `?eshop=`, `?zasoba=1` jako v přehledu; víc karet = výzva zúžit výběr): na skladě, pole Napočítáno, otevřené rezervace k zaškrtnutí „už fyzicky odešlo“. Každá karta nese značku stavu; když se mezitím změnila, ukáže se nový náhled s novým klíčem a nic se nezaúčtuje. Prázdné pole = karta se nepočítala |
 | `POST /obchod/sklad/inventura/seznam` | Seznam „kód;počet“ (středník, tabulátor nebo mezera; kód karty nebo kód dodavatele; nejvýš 500 řádků) předvyplní formulář inventury přesně těmi kartami. Opakovaná karta se sečte, nenalezené řádky se vypíšou. Nic nezaúčtuje: to až tlačítko formuláře po kontrole |
 | `GET`/`POST /obchod/sklad/oprava` | Změna o ±n kusů s důvodem (výběr nebo text, povinný); karta textem jako v příjmu |
@@ -2226,7 +2259,8 @@ hlášky se do adresy dávají jen jako kód.
 - **Příjem** podle přijatých faktur: detail přijaté faktury má pro lidi
   s `obchod.sklad` tlačítko Naskladnit (`/obchod/sklad/prijem?faktura=`)
   a kartu Sklad s příjemkami k faktuře a rozdílem proti základu. Řádky se
-  přepisují ručně; karta nese kód dodavatele.
+  přepisují ručně, nebo je předvyplní vydané objednávky přiřazené k faktuře
+  (migrace 083); karta nese kód dodavatele.
 - **Výdej** výdejkou `VY` podle vystavené faktury k objednávce e-shopu se
   skladem (i Evidence), vystavené od `faktury_od`: tik dorovnání
   (`vydejkyPodleFaktur`) volá `S.vydejka()`. Jedna výdejka na objednávku.

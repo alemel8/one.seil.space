@@ -55,6 +55,20 @@
   </div>
 </div>
 <% } %>
+<% if (locals.zObjednavek) { const z = zObjednavek; %>
+<%# Řádky z vydaných objednávek zboží přiřazených k faktuře (migrace 083). %>
+<div class="hlaska <%= z.preskoceno ? 'hlaska-info' : (z.nenalezene.length || z.bezKodu.length || z.navic || !z.sCenou ? 'hlaska-varovani' : 'hlaska-ok') %>" data-z-objednavek>
+  <% if (z.preskoceno) { %>
+  K faktuře už je příjemka, řádky z vydaných objednávek <%= z.cisla.join(', ') %> se znovu nepředvyplnily. Doplňte jen to, co v ní chybí.
+  <% } else { %>
+  Řádky jsou předvyplněné z vydaných objednávek <%= z.cisla.join(', ') %>. Zkontrolujte počty a ceny podle faktury, teprve pak zaúčtujte.
+  <% if (!z.sCenou) { %> Ceny se nepředvyplnily: objednávky mají ceny s DPH nebo v cizí měně.<% } %>
+  <% if (z.nenalezene.length) { %> Kartu se nepodařilo jednoznačně najít pro kód <%= z.nenalezene.join(', ') %>: vyberte ji v řádku, nebo ji založte.<% } %>
+  <% if (z.bezKodu.length) { %> Řádky bez kódu dodavatele zůstaly mimo: <%= z.bezKodu.join(', ') %>.<% } %>
+  <% if (z.navic) { %> Do formuláře se vešlo <%= z.radky.length %> řádků, zbylých <%= z.navic %> zaúčtujte další příjemkou.<% } %>
+  <% } %>
+</div>
+<% } %>
 <form method="post" action="<%= CESTA %>/prijem" class="card obchod-karta" data-formular="prijem">
   <input type="hidden" name="klic" value="<%= klic %>">
   <% if (faktura) { %><input type="hidden" name="faktura" value="<%= faktura.id %>"><% } %>

@@ -1,0 +1,15 @@
+<%#
+  Srovnání součtu vydaných objednávek zboží se součtem přijatých faktur
+  (srovnaniNakupuAFaktur v src/nakupni-doklady.js, migrace 083). Na detailu
+  objednávky i faktury. Parametry: s (výsledek srovnání), penize.
+%>
+<% if (s.stav === 'nelze') { %>
+  <% if (s.duvod) { %><p class="sekundarni" data-srovnani="nelze" style="margin:10px 0 0;font-size:13px;"><%= s.duvod %></p><% } %>
+<% } else { %>
+<p data-srovnani="<%= s.stav %>" style="margin:10px 0 0;font-size:13px;line-height:1.5;">
+  Objednáno <strong><%= penize(s.objednavky, s.mena) %></strong>, fakturováno <strong><%= penize(s.faktury, s.mena) %></strong> <%= s.sDph ? 's DPH' : 'bez DPH' %>.
+  <% if (s.stav === 'sedi') { %>Součty sedí.<% } else if (s.rozdil > 0) { %>Faktury jsou o <%= penize(s.rozdil, s.mena) %> vyšší (doprava nebo zboží navíc?).<% } else { %>Faktury jsou o <%= penize(-s.rozdil, s.mena) %> nižší (část ještě nefakturovaná, nebo sleva?).<% } %>
+  <% if (s.bezCeny) { %><span class="sekundarni">Řádků bez ceny: <%= s.bezCeny %>.</span><% } %>
+  <% if (s.orientacni) { %><span class="sekundarni">Faktura nebo objednávka je navázaná i jinam, srovnání je jen orientační.</span><% } %>
+</p>
+<% } %>

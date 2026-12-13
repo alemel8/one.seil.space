@@ -207,6 +207,60 @@
 </div>
 <% } %>
 
+<% if (jeObjednavka) { %>
+<%# Přijaté faktury dodavatele k objednávce (migrace 083, M:N): faktura tím dostane řádky objednávky. %>
+<div class="card pop-karta jen-zobrazeni" id="prijate-faktury">
+  <div class="card-header pop-hlavicka">
+    <h2 class="pop-nadpis">Přijaté faktury</h2>
+    <span class="sekundarni" style="font-size:13px;"><%= faktury.length || '' %></span>
+  </div>
+  <div class="card-body pop-telo">
+    <% if (faktury.length) { %>
+    <table class="data-table" style="font-size:13px;">
+      <thead><tr><th>Faktura</th><th>Číslo dodavatele</th><th>Vystavena</th><th style="text-align:right;">Základ</th><th>Stav</th><% if (smiFaktury) { %><th></th><% } %></tr></thead>
+      <tbody>
+        <% faktury.forEach(f => { %>
+        <tr data-prijata-faktura="<%= f.id %>">
+          <td class="mono"><% if (f.url) { %><a href="<%= f.url %>"><%= f.cislo %></a><% } else { %><%= f.cislo %><% } %><% if (f.sdilena) { %> <span class="sekundarni" title="Faktura je i u jiné vydané objednávky">+ další objednávky</span><% } %></td>
+          <td class="sekundarni"><%= f.cisloDodavatele || '–' %></td>
+          <td class="sekundarni"><%= f.datum || '–' %></td>
+          <td style="text-align:right;"><%= f.zaklad === null ? '–' : penize(f.zaklad, f.mena) %></td>
+          <td><span class="badge badge-<%= f.ton %>"><%= f.stav %></span></td>
+          <% if (smiFaktury) { %>
+          <td style="text-align:right;">
+            <form method="post" action="<%= url %>/faktury/<%= encodeURIComponent(f.id) %>/odebrat" data-potvrdit="Odebrat fakturu <%= f.cislo %> z objednávky <%= d.cislo %>? Faktura zůstane v Přijatých fakturách." onsubmit="return confirm(this.dataset.potvrdit)">
+              <button type="submit" class="btn btn-ghost btn-sm" data-odebrat-fakturu aria-label="Odebrat fakturu <%= f.cislo %>" title="Odebrat">✕</button>
+            </form>
+          </td>
+          <% } %>
+        </tr>
+        <% }) %>
+      </tbody>
+    </table>
+    <%- include('../../includes/srovnani-faktur', { s: srovnaniFaktur, penize }) %>
+    <% } else { %>
+    <p class="sekundarni" style="margin:0;font-size:13px;">Zatím bez faktury. Až dodavatel fakturu pošle, přiřaďte ji: faktura tím dostane řádky objednávky a příjemka se z nich předvyplní.</p>
+    <% } %>
+    <% if (smiFaktury && d.stav !== 'zrusena') { %>
+      <% if (kandidatiFaktur.length) { %>
+      <form method="post" action="<%= url %>/faktury" class="pop-nahrat" data-priradit-fakturu style="margin-top:12px;">
+        <select name="faktura" class="form-select" required aria-label="Přijatá faktura k přiřazení">
+          <option value="">Vyberte přijatou fakturu…</option>
+          <% kandidatiFaktur.forEach(k => { %>
+          <option value="<%= k.id %>"><%= k.cislo %><%= k.cisloDodavatele ? ' · ' + k.cisloDodavatele : '' %> · <%= k.datum || 'bez data' %> · <%= penize(k.zaklad, k.mena) %><%= d.crm_company_id ? '' : ' · ' + (k.dodavatel || 'bez dodavatele') %></option>
+          <% }) %>
+        </select>
+        <button type="submit" class="btn btn-outline">Přiřadit</button>
+      </form>
+      <p class="sekundarni" style="margin:6px 0 0;font-size:12px;"><%= d.crm_company_id ? 'Nabízíme faktury dodavatele objednávky (podle IČO), nejnovější první.' : 'Objednávka nemá dodavatele, nabízíme všechny přijaté faktury, nejnovější první.' %></p>
+      <% } else { %>
+      <p class="sekundarni" style="margin:12px 0 0;font-size:12px;" data-zadna-faktura>Žádná další přijatá faktura<%= d.crm_company_id ? ' od dodavatele objednávky' : '' %> k přiřazení není.</p>
+      <% } %>
+    <% } %>
+  </div>
+</div>
+<% } %>
+
 <div class="card pop-karta jen-zobrazeni" id="prilohy">
   <div class="card-header pop-hlavicka">
     <h2 class="pop-nadpis">Přílohy</h2>

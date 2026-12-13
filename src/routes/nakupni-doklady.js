@@ -32,6 +32,8 @@ import {
   radkyNakupu, zapisRadkyNakupu, zapisUdalostNakupu, hlavickaNakupu,
   poctyZalozekNakupu, nakupPrehled, nakupDetail, nakupExistuje, zalozNakup, retezNakupu, objednavkyKNakupu,
   vytvorPrijatouNabidku, vytvorVydanouObjednavku, prekazkaSmazaniNakupu, smazNakup,
+  PRAVO_PRIJATYCH_FAKTUR, PREKAZKY_FAKTURY_K_NAKUPU, fakturyKNakupu, fakturyKPrirazeni, srovnaniNakupuAFaktur,
+  priradFakturuKNakupum, odeberFakturuZNakupu,
 } from '../nakupni-doklady.js';
 
 const VP = 'vydana_poptavka';
@@ -59,6 +61,7 @@ const CHYBY = {
   nabidka: 'Vydanou nabídku s tímto číslem nenacházíme, nebo k ní nemáte přístup. Číslo má tvar Q26-0001.',
   ...PREKAZKY_NABIDKY_Z_POPTAVKY,
   ...PREKAZKY_OBJEDNAVKY_Z_NABIDKY,
+  ...PREKAZKY_FAKTURY_K_NAKUPU,
 };
 
 const ULOZENO = {
@@ -71,7 +74,15 @@ const ULOZENO = {
   objednavkaUz: 'K nabídce už vydaná objednávka je, otevřeli jsme ji.',
   prilohy: 'Přílohy nahrány',
   priloha: 'Příloha smazána',
+  faktura: 'Přijatá faktura přiřazena.',
+  fakturaUz: 'Faktura už u objednávky je.',
+  fakturaOdebrana: 'Přijatá faktura odebrána.',
 };
+
+/** Fakturu k objednávce přiřadí a odebere jen ten, kdo vidí i Přijaté faktury. */
+const BEZ_PRAVA_FAKTUR = 'Fakturu přiřadí jen ten, kdo má přístup k Přijatým fakturám.';
+/** Id přijaté faktury z formuláře nebo adresy (generateId, starší importy). */
+const VZOR_ID_FAKTURY = /^[A-Za-z0-9_.:-]{1,100}$/;
 
 /** Druh a cesta podle adresy routy (config.druh), pro preHandler. */
 function druhRouty(request) {
@@ -216,7 +227,7 @@ export default async function nakupniDokladyRoutes(fastify) {
    * jen s právem cílové agendy, jinak důvod. Objednávka zatím další krok
    * nemá (přijatá faktura přijde v další etapě).
    */
-  function dalsiKrok(druh, d, user) {
+  function dalsiKrok(druh, d, user, { faktur = 0 } = {}) {
     if (d.naslednik_id) return null;
     if (druh === VP) {
       const zaklad = { krok: PN, druh: DRUHY_NAKUPU[PN].nazev };
@@ -238,6 +249,16 @@ export default async function nakupniDokladyRoutes(fastify) {
         akce: { metoda: 'post', url: `/ucetnictvi/vydane-objednavky/zbozi/z-nabidky/${encodeURIComponent(d.id)}`, klic: 'vytvorit-objednavku', text: 'Vytvořit vydanou objednávku' },
       };
     }
+    // Objednávka: další krok je přijatá faktura dodavatele (migrace 083).
+    if (druh === VO && !faktur && d.stav !== 'zrusena' && d.stav !== 'rozpracovana') {
+      const zaklad = { krok: 'faktura', druh: 'Přijatá faktura' };
+      if (!isAllowed(user, PRAVO_PRIJATYCH_FAKTUR)) return { ...zaklad, duvod: 'Fakturu dodavatele přiřadí ten, kdo má přístup k Přijatým fakturám.' };
+      return {
+        ...zaklad,
+        duvod: 'Až dodavatel pošle fakturu, přiřaďte ji. Faktura tím dostane řádky objednávky a příjemka se z nich předvyplní.',
+        akce: { metoda: 'get', url: '#prijate-faktury', klic: 'priradit-fakturu', text: 'Přiřadit fakturu' },
+      };
+    }
     return null;
   }
 
@@ -257,14 +278,26 @@ export default async function nakupniDokladyRoutes(fastify) {
       // Přijaté objednávky e-shopu, které objednávka pokrývá (expedice do skladu, migrace 082).
       druh === VO ? objednavkyKNakupu(sql, request.user, d.id) : [],
     ]);
-    retez.dalsi = dalsiKrok(druh, d, request.user);
+    // Přijaté faktury k objednávce (migrace 083): přiřazené, srovnání a výběr dalších.
+    const faktury = druh === VO ? await fakturyKNakupu(sql, request.user, d.id) : [];
+    const smiFaktury = druh === VO && isAllowed(request.user, PRAVO_PRIJATYCH_FAKTUR);
+    const kandidatiFaktur = smiFaktury && d.stav !== 'zrusena' ? await fakturyKPrirazeni(sql, request.user, d) : [];
+    const srovnaniFaktur = srovnaniNakupuAFaktur({
+      objednavky: [{
+        vidi: true, soucet: data.soucet ?? 0, mena: d.mena, cenySDph: d.ceny_s_dph,
+        bezCeny: data.polozky.filter(r => r.cena_za_jednotku === null).length,
+        sdilena: false,
+      }],
+      faktury,
+    });
+    retez.dalsi = dalsiKrok(druh, d, request.user, { faktur: faktury.length });
     // Poptávka s nabídkou je Zodpovězená, dokud nabídka existuje: stav se
     // ručně nemění. Jinak stavy z cfg.rucne a ten současný.
     const stavZamceny = druh === VP && Boolean(d.naslednik_id);
     const stavyKVyberu = cfg.stavy.filter(([k]) => cfg.rucne.includes(k) || k === d.stav);
     const kodChyby = parametr(request.query.error);
     const kodSmazani = parametr(request.query.smazatError);
-    const prekazkaSmazani = prekazkaSmazaniNakupu(d, { maNaslednika: Boolean(d.naslednik_id) });
+    const prekazkaSmazani = prekazkaSmazaniNakupu(d, { maNaslednika: Boolean(d.naslednik_id), maFakturu: faktury.length > 0 });
     // Vydaná nabídka zákazníkovi u objednávky: odkaz jen s právem a v rozsahu poptávek.
     const nabidka = d.nabidka_id ? {
       cislo: d.nabidka_cislo, url: nabidkaVidi ? `${CESTA_NABIDEK}/${encodeURIComponent(d.nabidka_id)}` : null,
@@ -273,7 +306,7 @@ export default async function nakupniDokladyRoutes(fastify) {
     return reply.view('pages/accounting/nakup-detail.ejs', {
       pageTitle: `${cfg.nazev} ${d.cislo}`, currentPath: cfg.cesta,
       user: request.user, cfg, ...data, systemy: vsechnySystemy, firmy, kontakty, MENY,
-      stavZamceny, stavyKVyberu, retez, nabidka, objednavky,
+      stavZamceny, stavyKVyberu, retez, nabidka, objednavky, faktury, smiFaktury, kandidatiFaktur, srovnaniFaktur,
       predchozi: d.predchozi_id ? { cislo: d.predchozi_cislo, stav: d.predchozi_stav, druh: d.predchozi_druh } : null,
       prekazkaSmazani: prekazkaSmazani ? PROC_NELZE_SMAZAT_NAKUP[prekazkaSmazani] : null,
       chybaSmazani: PROC_NELZE_SMAZAT_NAKUP[kodSmazani] || null,
@@ -442,6 +475,39 @@ export default async function nakupniDokladyRoutes(fastify) {
   fastify.post('/ucetnictvi/vydane-poptavky/:id/smazat', { config: { druh: VP } }, (request, reply) => smazat(VP, request, reply));
   fastify.post('/ucetnictvi/prijate-nabidky/:id/smazat', { config: { druh: PN } }, (request, reply) => smazat(PN, request, reply));
   fastify.post('/ucetnictvi/vydane-objednavky/zbozi/:id/smazat', { config: { druh: VO } }, (request, reply) => smazat(VO, request, reply));
+
+  // ── Přijaté faktury k objednávce (migrace 083) ───────────────
+  // Strážce hlídá právo zboží a rozsah objednávky (:id). Fakturu routa
+  // ověří sama: právo na Přijaté faktury a její e-shop v rozsahu.
+  async function fakturaKPrirazeni(request, hodnota) {
+    const fid = parametr(hodnota);
+    if (!VZOR_ID_FAKTURY.test(fid)) return null;
+    const [i] = await sql`SELECT id, shop_id FROM accounting_invoices WHERE id = ${fid} AND type = 'received'`;
+    return i && vidiEshop(request.user, i.shop_id) ? i : null;
+  }
+
+  fastify.post('/ucetnictvi/vydane-objednavky/zbozi/:id/faktury', { config: { druh: VO } }, async (request, reply) => {
+    const id = request.params.id;
+    if (!isAllowed(request.user, PRAVO_PRIJATYCH_FAKTUR)) return reply.code(403).send(BEZ_PRAVA_FAKTUR);
+    if (!parametr(request.body?.faktura)) return reply.redirect(adresa(VO, id, 'error=vyberFaktury') + '#prijate-faktury');
+    const faktura = await fakturaKPrirazeni(request, request.body?.faktura);
+    if (!faktura) return reply.redirect(adresa(VO, id, 'error=fakturaNenalezena') + '#prijate-faktury');
+    const v = await priradFakturuKNakupum(sql, { invoiceId: faktura.id, dokladIds: [id], uzivatelId: request.user.id });
+    if (v.chyba) return reply.redirect(adresa(VO, id, `error=${v.chyba}`) + '#prijate-faktury');
+    if (v.prirazeno) request.log.info({ nakup: id, faktura: faktura.id, userId: request.user.id }, 'přijatá faktura přiřazena k vydané objednávce');
+    return reply.redirect(adresa(VO, id, v.prirazeno ? 'saved=faktura' : 'saved=fakturaUz') + '#prijate-faktury');
+  });
+
+  fastify.post('/ucetnictvi/vydane-objednavky/zbozi/:id/faktury/:fid/odebrat', { config: { druh: VO } }, async (request, reply) => {
+    const id = request.params.id;
+    if (!isAllowed(request.user, PRAVO_PRIJATYCH_FAKTUR)) return reply.code(403).send(BEZ_PRAVA_FAKTUR);
+    const faktura = await fakturaKPrirazeni(request, request.params.fid);
+    if (!faktura) return reply.code(404).send('Přijatá faktura nenalezena');
+    const v = await odeberFakturuZNakupu(sql, { invoiceId: faktura.id, dokladId: id, uzivatelId: request.user.id });
+    if (!v) return reply.code(404).send(`${DRUHY_NAKUPU[VO].nazev} nenalezena`);
+    if (v.odebrano) request.log.info({ nakup: id, faktura: faktura.id, userId: request.user.id }, 'přijatá faktura odebrána z vydané objednávky');
+    return reply.redirect(adresa(VO, id, 'saved=fakturaOdebrana') + '#prijate-faktury');
+  });
 
   // ── Vytvořit přijatou nabídku z vydané poptávky ──────────────
   // Pod adresou přijatých nabídek: strážce hlídá právo Přijaté nabídky. Routa

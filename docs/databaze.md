@@ -487,7 +487,8 @@ a druh potíže po zaplacení: `notification_log` s `event_type`
 nabídky (migrace 068) a Účetnictví → Objednávky → Vydané objednávky, záložka
 Zboží (migrace 080); `src/nakupni-doklady.js`, popis v [moduly.md](moduly.md),
 sekce Nákup. Vlastní evidence, se zákaznickými poptávkami a nabídkami nesdílí
-tabulky. Řetěz: vydaná poptávka → přijatá nabídka → vydaná objednávka.
+tabulky. Řetěz: vydaná poptávka → přijatá nabídka → vydaná objednávka →
+přijatá faktura (migrace 083) → příjemka.
 
 ### `nakupni_doklady`
 
@@ -520,6 +521,15 @@ vždy), `poznamka`. Součty se počítají, neukládají. Uložení přepíše �
 ### `nakupni_doklady_udalosti`
 Historie: `druh` (`zalozen`, `uprava`, `stav`, `navazani`, `priloha`), `text`,
 `detail` JSONB, `created_by`, `created_at`.
+
+### `nakupni_doklady_faktury`
+Přijaté faktury k vydaným objednávkám zboží (migrace 083, M:N): `doklad_id`
+(→ nakupni_doklady, CASCADE), `invoice_id` (→ accounting_invoices, CASCADE),
+`created_by` (→ users, SET NULL), `created_at`, PK `(doklad_id, invoice_id)`,
+index `invoice_id`. Vazební tabulka bez `id`. Druhy (jen vydaná objednávka,
+jen přijatá faktura) hlídá aplikace; objednávku s fakturou aplikace smazat
+nedovolí, smazaná faktura vazbu vezme. Faktura z ní dostává položky
+objednávek a příjemka se z nich předvyplní.
 
 ### `nakupni_doklady_objednavky`
 Přijaté objednávky e-shopu, které vydaná objednávka kryje (migrace 082):

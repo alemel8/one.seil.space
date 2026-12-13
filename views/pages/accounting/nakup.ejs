@@ -123,7 +123,7 @@
         <td class="sekundarni hide-mobile"><%= d.shop_id ? (systemPodleId[d.shop_id] || '–') : 'SEIL' %></td>
         <% if (cfg.sCenami) { %><td class="num mono"><%= penize(d.soucet, d.mena) %></td><% } %>
         <td class="mono sekundarni hide-mobile<%= poPlatnosti ? ' pole-varovani' : '' %>"><%= termin ? ceskeDatum(termin) : '–' %></td>
-        <td class="mobil"><span class="badge badge-<%= tonStavu(d.stav, 'nakup') %>"><%= popisStavuNakupu(cfg.druh, d.stav) %></span></td>
+        <td class="mobil"><span class="badge badge-<%= tonStavu(d.stav, 'nakup') %>"><%= popisStavuNakupu(cfg.druh, d.stav) %></span><% if (jeObjednavka && d.faktur) { %> <span class="badge badge-ok" data-vyfakturovano title="Přiřazené přijaté faktury: <%= d.faktur %>">Vyfakturováno</span><% } %></td>
       </tr>
       <% }) %>
     </tbody>

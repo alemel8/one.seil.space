@@ -26,6 +26,10 @@ import { retezKObjednavce } from '../navazane-doklady.js';
 import { bezVzorce, radekCsv } from '../csv.js';
 import { eshopyVRozsahu, jeOmezeny, rozsahEshopu, vidiEshop, vRozsahu } from '../rozsah-eshopu.js';
 import { cilPrijateFaktury, popisPravidel } from '../cil-prijate-faktury.js';
+import {
+  PREKAZKY_FAKTURY_K_NAKUPU, smiNakup, penize, nakupyKFakture, nakupyKPrirazeni, polozkyNakupu, srovnaniNakupuAFaktur,
+  priradFakturuKNakupum, odeberFakturuZNakupu,
+} from '../nakupni-doklady.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(__dirname, '../..');
@@ -81,7 +85,13 @@ const CHYBY_PRIJATE = {
   duplicita: 'Faktura s tímto číslem už v systému je, a to od stejného dodavatele. Zkontrolujte číslo a IČO nebo název dodavatele.',
   datum: 'Vyplňte platné datum přijetí a splatnosti.',
   eshop: 'Vyberte e-shop, ke kterému faktura patří (jen z vašich e-shopů).',
+  // Vydané objednávky zboží k faktuře (migrace 083).
+  ...PREKAZKY_FAKTURY_K_NAKUPU,
 };
+
+/** Vydané objednávky zboží k přijaté faktuře přiřadí jen ten, kdo je vidí. */
+const VO = 'vydana_objednavka';
+const BEZ_PRAVA_NAKUPU = 'Objednávky přiřadí jen ten, kdo má přístup k Vydaným objednávkám zboží.';
 
 const FORM_ERRORS = {
   __proto__: null,
@@ -1363,9 +1373,22 @@ export default async function invoicesRoutes(fastify) {
         FROM sklad_doklady d LEFT JOIN sklad_pohyby h ON h.doklad_id = d.id
        WHERE d.faktura_id = ${invoice.id} AND d.druh = 'prijem'
        GROUP BY d.id ORDER BY d.created_at, d.id` : null;
+    // Vydané objednávky zboží k faktuře (migrace 083): přiřazené, jejich
+    // řádky (položky faktury), srovnání se základem a výběr dalších.
+    const smiObjednavky = smiNakup(request.user, VO);
+    const nakupy = await nakupyKFakture(sql, request.user, invoice.id);
+    const [kandidatiNakupu, polozkyFaktury] = await Promise.all([
+      smiObjednavky ? nakupyKPrirazeni(sql, request.user, invoice.id) : [],
+      polozkyNakupu(sql, nakupy.filter(n => n.vidi).map(n => n.id)),
+    ]);
+    const srovnaniNakupu = srovnaniNakupuAFaktur({
+      objednavky: nakupy,
+      faktury: [{ vidi: true, zaklad: invoice.amount, celkem: invoice.total_amount, mena: invoice.currency, sdilena: false }],
+    });
     return reply.view('pages/invoices/received-detail.ejs', {
       pageTitle: `Přijatá ${invoice.internal_number || invoice.number}`, currentPath: '/ucetnictvi/prijate-faktury',
       user: request.user, invoice, bankTx, STATUSES_RECEIVED, vzorPohody, projekty, prijemky,
+      smiObjednavky, nakupy, kandidatiNakupu, polozkyFaktury, srovnaniNakupu, penize,
       vsechnyEshopy, eshopy: eshopyVRozsahu(request.user, vsechnyEshopy), bezEshopuLze: !jeOmezeny(request.user),
       saved: request.query.saved === '1',
       error: CHYBY_PRIJATE[request.query.error] || null,
@@ -1375,6 +1398,42 @@ export default async function invoicesRoutes(fastify) {
       // Druhý směr synchronizace s Diskem (src/gdrive-nahravani.js).
       naDisk: stavNahrani(invoice, (await sql`SELECT gdrive_nahravat_od FROM company_settings LIMIT 1`)[0]),
     }, { layout: 'layouts/base.ejs' });
+  });
+
+  // ── Vydané objednávky zboží k faktuře (migrace 083) ──────────
+  // Strážce hlídá právo Přijaté faktury a rozsah faktury (:id). Objednávky
+  // routa ověří sama: právo zboží a jejich e-shop v rozsahu.
+  const objednavkyVRozsahu = async (user, ids) => {
+    const vzorek = [...new Set(ids.map(String).filter(x => /^[A-Za-z0-9_.:-]{1,100}$/.test(x)))];
+    if (!vzorek.length || vzorek.length !== new Set(ids.map(String)).size) return null;
+    const radky = await sql`SELECT id, shop_id FROM nakupni_doklady WHERE id = ANY(${vzorek}::text[]) AND druh = ${VO}`;
+    return radky.length === vzorek.length && radky.every(d => vidiEshop(user, d.shop_id)) ? radky.map(d => d.id) : null;
+  };
+  const navratNaObjednavky = (id, dotaz) => `/ucetnictvi/prijate-faktury/${encodeURIComponent(id)}?${dotaz}#vydane-objednavky`;
+
+  fastify.post('/ucetnictvi/prijate-faktury/:id/objednavky', async (request, reply) => {
+    if (!smiNakup(request.user, VO)) return reply.code(403).send(BEZ_PRAVA_NAKUPU);
+    const [invoice] = await sql`SELECT id FROM accounting_invoices WHERE id = ${request.params.id} AND type = 'received'`;
+    if (!invoice) return reply.code(404).send('Faktura nenalezena');
+    const vybrane = [].concat(request.body?.doklad ?? []).slice(0, 200);
+    if (!vybrane.length) return reply.redirect(navratNaObjednavky(invoice.id, 'error=vyberObjednavky'));
+    const ids = await objednavkyVRozsahu(request.user, vybrane);
+    if (!ids) return reply.redirect(navratNaObjednavky(invoice.id, 'error=objednavkaNenalezena'));
+    const v = await priradFakturuKNakupum(sql, { invoiceId: invoice.id, dokladIds: ids, uzivatelId: request.user.id });
+    if (v.chyba) return reply.redirect(navratNaObjednavky(invoice.id, `error=${v.chyba}`));
+    request.log.info({ faktura: invoice.id, objednavek: v.prirazeno, userId: request.user.id }, 'vydané objednávky přiřazeny k přijaté faktuře');
+    return reply.redirect(navratNaObjednavky(invoice.id, 'saved=1'));
+  });
+
+  fastify.post('/ucetnictvi/prijate-faktury/:id/objednavky/:did/odebrat', async (request, reply) => {
+    if (!smiNakup(request.user, VO)) return reply.code(403).send(BEZ_PRAVA_NAKUPU);
+    const [invoice] = await sql`SELECT id FROM accounting_invoices WHERE id = ${request.params.id} AND type = 'received'`;
+    if (!invoice) return reply.code(404).send('Faktura nenalezena');
+    const ids = await objednavkyVRozsahu(request.user, [request.params.did]);
+    if (!ids) return reply.code(404).send('Vydaná objednávka nenalezena');
+    const v = await odeberFakturuZNakupu(sql, { invoiceId: invoice.id, dokladId: ids[0], uzivatelId: request.user.id });
+    if (v?.odebrano) request.log.info({ faktura: invoice.id, nakup: ids[0], userId: request.user.id }, 'vydaná objednávka odebrána z přijaté faktury');
+    return reply.redirect(navratNaObjednavky(invoice.id, 'saved=1'));
   });
 
   fastify.post('/ucetnictvi/prijate-faktury/:id/upravit', async (request, reply) => {

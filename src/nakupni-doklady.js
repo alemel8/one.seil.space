@@ -29,7 +29,10 @@
 //
 // Vydaná objednávka může pokrývat přijaté objednávky e-shopu
 // (nakupni_doklady_objednavky, migrace 082): vzniká z expedice do skladu
-// u e-shopu, jehož sklad je dodavatel zboží (src/expedice.js).
+// u e-shopu, jehož sklad je dodavatel zboží (src/expedice.js). Přijaté
+// faktury dodavatele se k ní přiřazují ručně (nakupni_doklady_faktury,
+// migrace 083, M:N): faktura tím dostane položky a řetěz pokračuje
+// fakturou a příjemkou.
 //
 // Zámky: vytvoření následníka (nabídky z poptávky, objednávky z nabídky)
 // i smazání dokladu s předchůdcem zamykají předchůdce první, pak doklad.
@@ -328,7 +331,8 @@ export function podminkaNakupu(sql, druh, { q = '', system = '', uzivatel = null
 /**
  * Hledání v nákupních dokladech nad aliasy d a f; sdílí ho seznam i
  * src/hledani.js. Navázaný doklad: předchůdce, následník a u objednávky
- * vydaná nabídka zákazníkovi a čísla pokrytých přijatých objednávek e-shopu.
+ * vydaná nabídka zákazníkovi, čísla pokrytých přijatých objednávek e-shopu
+ * a čísla přiřazených přijatých faktur (interní, dodavatele i z POHODY).
  */
 export function hledaniNakupu(sql, vzor) {
   return sql`(d.cislo ILIKE ${vzor} OR d.nazev ILIKE ${vzor} OR d.cislo_dodavatele ILIKE ${vzor}
@@ -337,7 +341,10 @@ export function hledaniNakupu(sql, vzor) {
                           WHERE (x.id = d.predchozi_id OR x.predchozi_id = d.id) AND x.cislo ILIKE ${vzor})
               OR EXISTS (SELECT 1 FROM nabidky q WHERE q.id = d.nabidka_id AND q.cislo ILIKE ${vzor})
               OR EXISTS (SELECT 1 FROM nakupni_doklady_objednavky v JOIN shop_orders o ON o.id = v.order_id
-                          WHERE v.doklad_id = d.id AND o.order_number ILIKE ${vzor}))`;
+                          WHERE v.doklad_id = d.id AND o.order_number ILIKE ${vzor})
+              OR EXISTS (SELECT 1 FROM nakupni_doklady_faktury v JOIN accounting_invoices i ON i.id = v.invoice_id
+                          WHERE v.doklad_id = d.id
+                            AND (i.internal_number ILIKE ${vzor} OR i.number ILIKE ${vzor} OR i.supplier_number ILIKE ${vzor})))`;
 }
 
 function podminkaZalozky(sql, druh, zalozka) {
@@ -387,7 +394,8 @@ export async function nakupPrehled(sql, druh, filtry, { zalozka, limit, offset }
            f.name AS firma, f.ico AS firma_ico,
            p.id AS predchozi_id, p.cislo AS predchozi_cislo, p.stav AS predchozi_stav,
            n.id AS naslednik_id, n.cislo AS naslednik_cislo, n.stav AS naslednik_stav,
-           (SELECT ROUND(SUM(r.pocet * r.cena_za_jednotku), 2) FROM nakupni_doklady_polozky r WHERE r.doklad_id = d.id) AS soucet
+           (SELECT ROUND(SUM(r.pocet * r.cena_za_jednotku), 2) FROM nakupni_doklady_polozky r WHERE r.doklad_id = d.id) AS soucet,
+           (SELECT count(*)::int FROM nakupni_doklady_faktury x WHERE x.doklad_id = d.id) AS faktur
       FROM nakupni_doklady d
       LEFT JOIN crm_companies f ON f.id = d.crm_company_id
       LEFT JOIN nakupni_doklady p ON p.id = d.predchozi_id
@@ -444,8 +452,9 @@ export async function nakupDetail(sql, druh, id) {
 
 /**
  * Karta Navázané doklady pro views/includes/navazane-doklady.ejs: celý
- * řetěz VP → PN → VO, ať je doklad kterýkoli z nich, a před ním vydaná
- * nabídka zákazníkovi, na kterou odkazuje objednávka. Doklad agendy, kterou
+ * řetěz VP → PN → VO, ať je doklad kterýkoli z nich, před ním vydaná
+ * nabídka zákazníkovi, na kterou odkazuje objednávka, a za objednávkou
+ * přiřazené přijaté faktury s příjemkami (migrace 083). Doklad agendy, kterou
  * uživatel nevidí, má číslo bez odkazu a bez součtu. Vydanou nabídku bez
  * práva nebo mimo rozsah poptávek ukáže jen druhem a stavem (omezeny), jako
  * řetěz prodeje (src/navazane-doklady.js). `dalsi` (tlačítko dalšího
@@ -480,6 +489,7 @@ export async function retezNakupu(sql, user, dokladId) {
       castka: smi && cfg.sCenami && r.soucet !== null ? penize(r.soucet, r.mena) : '',
     };
   });
+  doklady.push(...await fakturyARetezu(sql, user, radky.filter(r => r.druh === 'vydana_objednavka').map(r => r.id)));
   const nabidkaId = radky.find(r => r.nabidka_id)?.nabidka_id ?? null;
   if (nabidkaId) {
     const [q] = await sql`SELECT id, cislo, stav, created_at FROM nabidky WHERE id = ${nabidkaId}`;
@@ -494,6 +504,51 @@ export async function retezNakupu(sql, user, dokladId) {
     }
   }
   return { doklady };
+}
+
+/** Právo na Obchod → Sklad: odkaz na příjemku v řetězu. */
+const PRAVO_SKLADU = 'obchod.sklad';
+/** Nejvíc faktur za objednávkou v řetězu; zbytek ukáže karta Přijaté faktury. */
+const MAX_FAKTUR_V_RETEZU = 10;
+
+/**
+ * Kroky řetězu za vydanou objednávkou (migrace 083): přiřazené přijaté
+ * faktury a za každou její příjemky. Faktura bez práva nebo mimo rozsah má
+ * číslo bez odkazu a částky, příjemka bez práva na sklad číslo bez odkazu.
+ */
+async function fakturyARetezu(sql, user, dokladIds) {
+  if (!dokladIds.length) return [];
+  const faktury = await sql`
+    SELECT DISTINCT ON (i.issue_date, i.id) i.id, i.number, i.internal_number, i.supplier_number, i.issue_date,
+           i.amount, i.currency, i.status, i.shop_id
+      FROM nakupni_doklady_faktury v JOIN accounting_invoices i ON i.id = v.invoice_id
+     WHERE v.doklad_id = ANY(${dokladIds.map(String)}::text[])
+     ORDER BY i.issue_date, i.id
+     LIMIT ${MAX_FAKTUR_V_RETEZU}`;
+  if (!faktury.length) return [];
+  const prijemky = await sql`
+    SELECT id, cislo, faktura_id, created_at FROM sklad_doklady
+     WHERE druh = 'prijem' AND faktura_id = ANY(${faktury.map(i => i.id)}::text[])
+     ORDER BY created_at, id`;
+  const skladVidi = isAllowed(user, PRAVO_SKLADU);
+  const kroky = [];
+  for (const i of faktury) {
+    const vidi = vidiPrijatouFakturu(user, i);
+    kroky.push({
+      krok: 'faktura', druh: 'Přijatá faktura', cislo: cisloPrijateFaktury(i), aktualni: false,
+      url: vidi ? `${CESTA_PRIJATYCH_FAKTUR}/${encodeURIComponent(i.id)}` : null,
+      stavText: i.status, ton: tonStavu(i.status), datum: ceskeDatum(i.issue_date),
+      castka: vidi && i.amount !== null ? `${penize(i.amount, i.currency || 'CZK')} bez DPH` : '',
+    });
+    for (const p of prijemky.filter(x => x.faktura_id === i.id)) {
+      kroky.push({
+        krok: 'prijemka', druh: 'Příjemka', cislo: p.cislo, aktualni: false,
+        url: skladVidi ? `/obchod/sklad/doklady/${encodeURIComponent(p.id)}` : null,
+        stavText: 'Naskladněno', ton: 'ok', datum: ceskeDatum(prazskeDatum(p.created_at)), castka: '',
+      });
+    }
+  }
+  return kroky;
 }
 
 /** Existuje doklad toho druhu? (preHandler rout s :id) */
@@ -689,6 +744,275 @@ export async function nakupyKObjednavce(sql, user, orderId) {
   }));
 }
 
+// ── Přijaté faktury k vydaným objednávkám (migrace 083) ────────
+//
+// Vazba M:N v nakupni_doklady_faktury: jedna faktura TOP bývá za víc dní
+// expedice, objednávka může být fakturovaná po částech. Přiřazuje se
+// z obou detailů. Kdo nemá právo na druhou stranu, vidí jen číslo, bez
+// odkazu a částky (jako v řetězu dokladů).
+
+export const PRAVO_PRIJATYCH_FAKTUR = 'ucetnictvi.prijate-faktury';
+export const CESTA_PRIJATYCH_FAKTUR = '/ucetnictvi/prijate-faktury';
+/** Nejvíc nabízených faktur nebo objednávek ve výběru k přiřazení. */
+export const MAX_KANDIDATU = 200;
+/** Rozdíl pod korunu je zaokrouhlení, ne nesoulad (jako karta Sklad na faktuře). */
+const TOLERANCE_ROZDILU = 1;
+
+/** Smí člověk vidět přijatou fakturu (právo a rozsah e-shopů podle `shop_id`)? */
+export function vidiPrijatouFakturu(user, faktura) {
+  return Boolean(user) && isAllowed(user, PRAVO_PRIJATYCH_FAKTUR) && vidiEshop(user, faktura?.shop_id ?? null);
+}
+
+/** Číslo přijaté faktury, jak ho ukazuje její detail. */
+export function cisloPrijateFaktury(i) {
+  return i.internal_number || i.number || i.supplier_number || '–';
+}
+
+/**
+ * Stejný dodavatel faktury `i` (accounting_invoices) a firmy `f`
+ * (crm_companies): stejné IČO přes ico_klic, a když IČO na některé straně
+ * chybí, stejný název. Aliasy `i` a `f` musí dotaz mít.
+ */
+function stejnyDodavatel(sql) {
+  return sql`(
+       (ico_klic(i.supplier_ico) IS NOT NULL AND ico_klic(i.supplier_ico) = ico_klic(f.ico))
+    OR ((ico_klic(i.supplier_ico) IS NULL OR ico_klic(f.ico) IS NULL)
+        AND btrim(COALESCE(i.supplier, '')) <> '' AND lower(btrim(i.supplier)) = lower(btrim(f.name)))
+  )`;
+}
+
+const soucetRadkuSql = (sql) => sql`(SELECT ROUND(SUM(r.pocet * r.cena_za_jednotku), 2) FROM nakupni_doklady_polozky r WHERE r.doklad_id = d.id)`;
+const radkuBezCenySql = (sql) => sql`(SELECT count(*)::int FROM nakupni_doklady_polozky r WHERE r.doklad_id = d.id AND r.cena_za_jednotku IS NULL)`;
+
+/**
+ * Přijaté faktury přiřazené k vydané objednávce (karta Přijaté faktury na
+ * jejím detailu). `sdilena` = faktura je i u jiné objednávky.
+ */
+export async function fakturyKNakupu(sql, user, dokladId) {
+  const id = String(dokladId);
+  const radky = await sql`
+    SELECT i.id, i.number, i.internal_number, i.supplier_number, i.issue_date, i.amount, i.total_amount,
+           i.currency, i.status, i.shop_id,
+           EXISTS (SELECT 1 FROM nakupni_doklady_faktury x WHERE x.invoice_id = i.id AND x.doklad_id <> ${id}) AS sdilena
+      FROM nakupni_doklady_faktury v
+      JOIN accounting_invoices i ON i.id = v.invoice_id
+     WHERE v.doklad_id = ${id}
+     ORDER BY i.issue_date NULLS LAST, i.id`;
+  return radky.map(i => {
+    const vidi = vidiPrijatouFakturu(user, i);
+    return {
+      id: i.id, cislo: cisloPrijateFaktury(i), vidi,
+      cisloDodavatele: vidi ? (i.supplier_number || '') : '',
+      datum: ceskeDatum(i.issue_date), stav: i.status, ton: tonStavu(i.status),
+      zaklad: vidi ? Number(i.amount ?? 0) : null, celkem: vidi ? Number(i.total_amount ?? 0) : null,
+      mena: i.currency || 'CZK', sdilena: i.sdilena,
+      url: vidi ? `${CESTA_PRIJATYCH_FAKTUR}/${encodeURIComponent(i.id)}` : null,
+    };
+  });
+}
+
+/**
+ * Vydané objednávky zboží přiřazené k přijaté faktuře (karta Vydané
+ * objednávky na jejím detailu). `sdilena` = objednávka je i na jiné faktuře.
+ */
+export async function nakupyKFakture(sql, user, invoiceId) {
+  const id = String(invoiceId);
+  const radky = await sql`
+    SELECT d.id, d.cislo, d.stav, d.datum, d.nazev, d.mena, d.ceny_s_dph, d.shop_id,
+           s.name AS eshop, f.name AS firma,
+           ${soucetRadkuSql(sql)} AS soucet, ${radkuBezCenySql(sql)} AS bez_ceny,
+           EXISTS (SELECT 1 FROM nakupni_doklady_faktury x WHERE x.doklad_id = d.id AND x.invoice_id <> ${id}) AS sdilena
+      FROM nakupni_doklady_faktury v
+      JOIN nakupni_doklady d ON d.id = v.doklad_id AND d.druh = 'vydana_objednavka'
+      LEFT JOIN shops s ON s.id = d.shop_id
+      LEFT JOIN crm_companies f ON f.id = d.crm_company_id
+     WHERE v.invoice_id = ${id}
+     ORDER BY d.datum, d.cislo`;
+  const cfg = konfiguraceNakupu('vydana_objednavka');
+  const smi = smiNakup(user, 'vydana_objednavka');
+  return radky.map(d => {
+    const vidi = smi && vidiEshop(user, d.shop_id);
+    return {
+      id: d.id, cislo: d.cislo, vidi, nazev: vidi ? d.nazev : '', eshop: vidi ? (d.eshop || 'SEIL') : '', firma: vidi ? d.firma : '',
+      datum: ceskeDatum(d.datum), stavText: popisStavuNakupu('vydana_objednavka', d.stav), ton: tonStavu(d.stav, 'nakup'),
+      soucet: vidi && d.soucet !== null ? Number(d.soucet) : null, mena: d.mena, cenySDph: d.ceny_s_dph,
+      bezCeny: vidi ? d.bez_ceny : 0, sdilena: d.sdilena,
+      url: vidi ? `${cfg.cesta}/${encodeURIComponent(d.id)}` : null,
+    };
+  });
+}
+
+/**
+ * Řádky přiřazených objednávek sečtené po kódu, názvu, jednotce a ceně:
+ * položky faktury, které hlavička z POHODY nebo Disku nemá. Jen objednávky
+ * z `dokladIds` (ty, které člověk vidí).
+ */
+export async function polozkyNakupu(sql, dokladIds) {
+  const ids = [...new Set((dokladIds ?? []).map(String))];
+  if (!ids.length) return [];
+  const radky = await sql`
+    SELECT r.kod, r.nazev, r.jednotka, r.cena_za_jednotku, SUM(r.pocet) AS pocet,
+           array_agg(DISTINCT d.cislo ORDER BY d.cislo) AS objednavky
+      FROM nakupni_doklady_polozky r
+      JOIN nakupni_doklady d ON d.id = r.doklad_id
+     WHERE r.doklad_id = ANY(${ids}::text[])
+     GROUP BY r.kod, r.nazev, r.jednotka, r.cena_za_jednotku
+     ORDER BY lower(COALESCE(NULLIF(r.kod, ''), r.nazev)), r.nazev, r.cena_za_jednotku NULLS LAST`;
+  return radky.map(r => ({
+    kod: r.kod || '', nazev: r.nazev, jednotka: r.jednotka || '', pocet: Number(r.pocet),
+    cena: r.cena_za_jednotku === null ? null : Number(r.cena_za_jednotku),
+    celkem: r.cena_za_jednotku === null ? null : Math.round(Number(r.pocet) * Number(r.cena_za_jednotku) * 100) / 100,
+    objednavky: r.objednavky,
+  }));
+}
+
+/**
+ * Srovnání součtu objednávek se součtem faktur (obě karty). Objednávky
+ * bez DPH se srovnávají se základem faktur, s DPH s celkovou částkou.
+ * Vrací { stav: 'sedi' | 'rozdil' | 'nelze', objednavky, faktury, rozdil,
+ * sDph, mena, bezCeny, orientacni, duvod }. `orientacni`: některá faktura
+ * nebo objednávka je navázaná i jinam, takže se součty krýt nemusí.
+ */
+export function srovnaniNakupuAFaktur({ objednavky = [], faktury = [] }) {
+  const nelze = duvod => ({ stav: 'nelze', duvod });
+  if (!objednavky.length || !faktury.length) return nelze('');
+  if (objednavky.some(o => !o.vidi) || faktury.some(f => !f.vidi)) {
+    return nelze('Část navázaných dokladů nevidíte, součty se nesrovnávají.');
+  }
+  const meny = new Set([...objednavky.map(o => o.mena || 'CZK'), ...faktury.map(f => f.mena || 'CZK')]);
+  if (meny.size > 1) return nelze('Doklady jsou v různých měnách, součty se nesrovnávají.');
+  const sDph = new Set(objednavky.map(o => Boolean(o.cenySDph)));
+  if (sDph.size > 1) return nelze('Některé objednávky mají ceny s DPH a jiné bez, součty se nesrovnávají.');
+  const jeSDph = [...sDph][0];
+  const halere = n => Math.round(Number(n ?? 0) * 100);
+  const sumaObjednavek = objednavky.reduce((a, o) => a + halere(o.soucet), 0) / 100;
+  const sumaFaktur = faktury.reduce((a, f) => a + halere(jeSDph ? f.celkem : f.zaklad), 0) / 100;
+  const rozdil = Math.round((sumaFaktur - sumaObjednavek) * 100) / 100;
+  return {
+    stav: Math.abs(rozdil) < TOLERANCE_ROZDILU ? 'sedi' : 'rozdil',
+    objednavky: sumaObjednavek, faktury: sumaFaktur, rozdil, sDph: jeSDph, mena: [...meny][0],
+    bezCeny: objednavky.reduce((a, o) => a + (o.bezCeny || 0), 0),
+    orientacni: objednavky.some(o => o.sdilena) || faktury.some(f => f.sdilena),
+    duvod: '',
+  };
+}
+
+/**
+ * Přijaté faktury, které jde k objednávce přiřadit: v rozsahu, ještě
+ * nepřiřazené a od dodavatele objednávky (bez dodavatele všechny).
+ * Nejnovější první, nejvýš MAX_KANDIDATU. Bez práva na faktury prázdné.
+ */
+export async function fakturyKPrirazeni(sql, user, doklad) {
+  if (!isAllowed(user, PRAVO_PRIJATYCH_FAKTUR)) return [];
+  const radky = await sql`
+    SELECT i.id, i.number, i.internal_number, i.supplier_number, i.supplier, i.issue_date, i.amount, i.currency
+      FROM accounting_invoices i
+     WHERE i.type = 'received' AND ${vRozsahu(sql, user, sql`i.shop_id`)}
+       AND NOT EXISTS (SELECT 1 FROM nakupni_doklady_faktury x WHERE x.invoice_id = i.id AND x.doklad_id = ${String(doklad.id)})
+       ${doklad.crm_company_id
+         ? sql`AND EXISTS (SELECT 1 FROM crm_companies f WHERE f.id = ${doklad.crm_company_id} AND ${stejnyDodavatel(sql)})`
+         : sql``}
+     ORDER BY i.issue_date DESC NULLS LAST, i.id DESC
+     LIMIT ${MAX_KANDIDATU}`;
+  return radky.map(i => ({
+    id: i.id, cislo: cisloPrijateFaktury(i), cisloDodavatele: i.supplier_number || '', dodavatel: i.supplier || '',
+    datum: ceskeDatum(i.issue_date), zaklad: Number(i.amount ?? 0), mena: i.currency || 'CZK',
+  }));
+}
+
+/**
+ * Vydané objednávky zboží, které jde k faktuře přiřadit: od jejího
+ * dodavatele, v rozsahu, ne zrušené a ještě ne u této faktury. Napřed ty
+ * bez faktury (`vyfakturovana` false), pak nejnovější. Bez práva prázdné.
+ */
+export async function nakupyKPrirazeni(sql, user, invoiceId) {
+  if (!smiNakup(user, 'vydana_objednavka')) return [];
+  const id = String(invoiceId);
+  const radky = await sql`
+    SELECT d.id, d.cislo, d.stav, d.datum, d.nazev, d.mena, d.ceny_s_dph, s.name AS eshop,
+           ${soucetRadkuSql(sql)} AS soucet,
+           EXISTS (SELECT 1 FROM nakupni_doklady_faktury x WHERE x.doklad_id = d.id) AS vyfakturovana
+      FROM nakupni_doklady d
+      JOIN accounting_invoices i ON i.id = ${id} AND i.type = 'received'
+      JOIN crm_companies f ON f.id = d.crm_company_id
+      LEFT JOIN shops s ON s.id = d.shop_id
+     WHERE d.druh = 'vydana_objednavka' AND d.stav <> 'zrusena'
+       AND ${vRozsahu(sql, user, sql`d.shop_id`)}
+       AND ${stejnyDodavatel(sql)}
+       AND NOT EXISTS (SELECT 1 FROM nakupni_doklady_faktury x WHERE x.doklad_id = d.id AND x.invoice_id = ${id})
+     ORDER BY vyfakturovana, d.datum DESC, d.cislo DESC
+     LIMIT ${MAX_KANDIDATU}`;
+  return radky.map(d => ({
+    id: d.id, cislo: d.cislo, nazev: d.nazev, eshop: d.eshop || 'SEIL', datum: ceskeDatum(d.datum),
+    stavText: popisStavuNakupu('vydana_objednavka', d.stav),
+    soucet: d.soucet === null ? null : Number(d.soucet), mena: d.mena, cenySDph: d.ceny_s_dph, vyfakturovana: d.vyfakturovana,
+  }));
+}
+
+/** Proč přiřazení neprošlo. Sdílí je obě routy (detail objednávky i faktury). */
+export const PREKAZKY_FAKTURY_K_NAKUPU = Object.freeze({
+  fakturaNenalezena: 'Přijatou fakturu nenacházíme, nebo k ní nemáte přístup.',
+  objednavkaNenalezena: 'Vydanou objednávku nenacházíme, nebo k ní nemáte přístup.',
+  objednavkaZrusena: 'Ke zrušené objednávce fakturu přiřadit nejde.',
+  vyberFaktury: 'Vyberte přijatou fakturu.',
+  vyberObjednavky: 'Vyberte aspoň jednu vydanou objednávku.',
+});
+
+/**
+ * Přiřadí přijatou fakturu k vydaným objednávkám v jedné transakci.
+ * Práva a rozsah ověří routa. Zámky: faktura (FOR SHARE), pak objednávky
+ * podle id (FOR UPDATE), jako smazání objednávky, které vazbu kontroluje
+ * pod zámkem objednávky. Existující vazba se přeskočí, nová zapíše
+ * objednávce událost. Vrací { chyba } nebo { prirazeno, faktura }.
+ */
+export async function priradFakturuKNakupum(sql, { invoiceId, dokladIds, uzivatelId = null }) {
+  const ids = [...new Set((dokladIds ?? []).map(String).filter(Boolean))].sort();
+  if (!ids.length) return { chyba: 'vyberObjednavky' };
+  return sql.begin(async tx => {
+    const [i] = await tx`
+      SELECT id, number, internal_number, supplier_number FROM accounting_invoices
+       WHERE id = ${String(invoiceId)} AND type = 'received' FOR SHARE`;
+    if (!i) return { chyba: 'fakturaNenalezena' };
+    const doklady = await tx`
+      SELECT id, cislo, stav FROM nakupni_doklady
+       WHERE id = ANY(${ids}::text[]) AND druh = 'vydana_objednavka'
+       ORDER BY id FOR UPDATE`;
+    if (doklady.length !== ids.length) return { chyba: 'objednavkaNenalezena' };
+    if (doklady.some(d => d.stav === 'zrusena')) return { chyba: 'objednavkaZrusena' };
+    const cislo = cisloPrijateFaktury(i);
+    let prirazeno = 0;
+    for (const d of doklady) {
+      const novy = await tx`
+        INSERT INTO nakupni_doklady_faktury (doklad_id, invoice_id, created_by)
+        VALUES (${d.id}, ${i.id}, ${uzivatelId}) ON CONFLICT DO NOTHING RETURNING doklad_id`;
+      if (!novy.length) continue;
+      prirazeno += 1;
+      await zapisUdalostNakupu(tx, d.id, 'navazani', `Přiřazena přijatá faktura ${cislo}`,
+        { fakturaId: i.id, fakturaCislo: cislo }, uzivatelId);
+    }
+    return { prirazeno, faktura: { id: i.id, cislo } };
+  });
+}
+
+/**
+ * Odebere fakturu z objednávky (pod zámkem objednávky) a zapíše událost.
+ * Vrací { odebrano: boolean }, nebo null, když objednávka neexistuje.
+ */
+export async function odeberFakturuZNakupu(sql, { invoiceId, dokladId, uzivatelId = null }) {
+  return sql.begin(async tx => {
+    const [d] = await tx`SELECT id FROM nakupni_doklady WHERE id = ${String(dokladId)} AND druh = 'vydana_objednavka' FOR UPDATE`;
+    if (!d) return null;
+    const pryc = await tx`
+      DELETE FROM nakupni_doklady_faktury WHERE doklad_id = ${d.id} AND invoice_id = ${String(invoiceId)} RETURNING invoice_id`;
+    if (!pryc.length) return { odebrano: false };
+    const [i] = await tx`SELECT number, internal_number, supplier_number FROM accounting_invoices WHERE id = ${String(invoiceId)}`;
+    const cislo = i ? cisloPrijateFaktury(i) : String(invoiceId);
+    await zapisUdalostNakupu(tx, d.id, 'navazani', `Odebrána přijatá faktura ${cislo}`,
+      { fakturaId: String(invoiceId), fakturaCislo: cislo }, uzivatelId);
+    return { odebrano: true };
+  });
+}
+
 // ── Smazání ────────────────────────────────────────────────────
 
 export const PROC_NELZE_SMAZAT_NAKUP = Object.freeze({
@@ -696,12 +1020,19 @@ export const PROC_NELZE_SMAZAT_NAKUP = Object.freeze({
   stav: 'Smazat jde jen nabídku ve stavu Nová. Schválenou nebo odmítnutou nechte v evidenci.',
   objednavka: 'K nabídce je vydaná objednávka. Nejdřív smažte ji (jde jen rozpracovaná objednávka).',
   stavObjednavky: 'Smazat jde jen rozpracovanou objednávku. Objednanou nebo dodanou nechte v evidenci, neplatnou přepněte na Zrušená.',
+  faktura: 'K objednávce je přiřazená přijatá faktura. Nejdřív ji odeberte v kartě Přijaté faktury.',
 });
 
-/** Proč doklad smazat nejde, nebo null. `maNaslednika`: doklad má navázaný další doklad řetězu. */
-export function prekazkaSmazaniNakupu(d, { maNaslednika = false } = {}) {
+/**
+ * Proč doklad smazat nejde, nebo null. `maNaslednika`: doklad má navázaný
+ * další doklad řetězu; `maFakturu`: objednávka má přijatou fakturu (migrace 083).
+ */
+export function prekazkaSmazaniNakupu(d, { maNaslednika = false, maFakturu = false } = {}) {
   if (d.druh === 'vydana_poptavka') return maNaslednika ? 'nabidka' : null;
-  if (d.druh === 'vydana_objednavka') return d.stav === 'rozpracovana' ? null : 'stavObjednavky';
+  if (d.druh === 'vydana_objednavka') {
+    if (d.stav !== 'rozpracovana') return 'stavObjednavky';
+    return maFakturu ? 'faktura' : null;
+  }
   if (maNaslednika) return 'objednavka';
   return d.stav === 'nova' ? null : 'stav';
 }
@@ -727,7 +1058,9 @@ export async function smazNakup(sql, druh, id, { uzivatelId = null } = {}) {
     if (!d) return null;
     // Následník vzniká jen pod zámkem dokladu (výš), takže tahle odpověď platí do commitu.
     const [naslednik] = await tx`SELECT 1 FROM nakupni_doklady WHERE predchozi_id = ${d.id}`;
-    const prekazka = prekazkaSmazaniNakupu(d, { maNaslednika: Boolean(naslednik) });
+    // Fakturu přiřazuje priradFakturuKNakupum také pod zámkem objednávky.
+    const [faktura] = await tx`SELECT 1 FROM nakupni_doklady_faktury WHERE doklad_id = ${d.id}`;
+    const prekazka = prekazkaSmazaniNakupu(d, { maNaslednika: Boolean(naslednik), maFakturu: Boolean(faktura) });
     if (prekazka) return { prekazka };
 
     const soubory = (await tx`SELECT path FROM attachments WHERE nakupni_doklad_id = ${d.id}`).map(x => x.path);

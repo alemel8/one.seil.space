@@ -1,6 +1,7 @@
 // Obchod → Sklad (právo obchod.sklad): stav skladových karet, rezervace
 // objednávek s „Odesláno“, problémy s návodem, pohyby a doklady; příjem
-// zboží (i k přijaté faktuře), inventura, oprava stavu a vratka; karty
+// zboží (i k přijaté faktuře, předvyplněný z vydaných objednávek k ní,
+// migrace 083), inventura, oprava stavu a vratka; karty
 // a vazby SKU bez katalogu (Evidence: Dílna, Toneráček, migrace 072). Zápis jde přes jádro skladu
 // (src/sklad.js): jedna transakce s limity, pořadí zámků objednávka →
 // karty → rezervace, na konci overKryti(). Po commitu se bez čekání
@@ -19,6 +20,7 @@ import { zalozka } from '../zalozky.js';
 import * as S from '../sklad.js';
 import { POMOCNE_SKU } from '../katalog.js';
 import { odesliUpozorneni } from '../obchod-upozorneni.js';
+import { polozkyNakupu } from '../nakupni-doklady.js';
 
 const CESTA = '/obchod/sklad';
 const OBCHOD_CSS = '<link rel="stylesheet" href="/static/css/obchod.css">';
@@ -505,11 +507,61 @@ export default async function obchodSkladRoutes(fastify) {
   });
 
   // ── Příjem ───────────────────────────────────────────────────
-  const formularPrijmu = async (reply, request, { hodnoty = {}, faktura = null, error = null } = {}) => vykresli(reply, request, 'sklad-formular', {
+  const formularPrijmu = async (reply, request, { hodnoty = {}, faktura = null, zObjednavek = null, error = null } = {}) => vykresli(reply, request, 'sklad-formular', {
     pageTitle: faktura ? `Příjem k faktuře ${faktura.supplier_number || faktura.number}` : 'Příjem zboží', druh: 'prijem',
-    faktura,
-    radku: Math.max(RADKU_PRIJMU, Number(hodnoty.radku) || 0), hodnoty, klic: hodnoty.klic || novyKlic(), error,
+    faktura, zObjednavek,
+    radku: Math.min(MAX_RADKU, Math.max(RADKU_PRIJMU, Number(hodnoty.radku) || 0)), hodnoty, klic: hodnoty.klic || novyKlic(), error,
   });
+
+  /**
+   * Řádky příjemky z vydaných objednávek zboží přiřazených k faktuře
+   * (migrace 083): sečtené po kódu dodavatele a ceně, karta podle kódu jako
+   * při ručním psaní (S.najdiKartu), cena jen když jsou všechny objednávky
+   * bez DPH v korunách. Null, když faktura objednávky nemá. Nic nezapisuje:
+   * člověk řádky zkontroluje podle faktury a zaúčtuje sám.
+   */
+  const radkyZObjednavek = async (faktura) => {
+    const objednavky = await sql`
+      SELECT d.id, d.cislo, d.mena, d.ceny_s_dph
+        FROM nakupni_doklady_faktury v
+        JOIN nakupni_doklady d ON d.id = v.doklad_id AND d.druh = 'vydana_objednavka'
+       WHERE v.invoice_id = ${faktura.id}
+       ORDER BY d.datum, d.cislo`;
+    if (!objednavky.length) return null;
+    const sCenou = objednavky.every((o) => !o.ceny_s_dph && (o.mena || 'CZK') === 'CZK');
+    const souhrn = new Map();
+    const bezKodu = [];
+    for (const p of await polozkyNakupu(sql, objednavky.map((o) => o.id))) {
+      if (!p.kod) { bezKodu.push(p.nazev); continue; }
+      const cena = sCenou ? p.cena : null;
+      const klic = `${p.kod.toUpperCase()}|${cena ?? ''}`;
+      const r = souhrn.get(klic) ?? { kod: p.kod, pocet: 0, cena };
+      r.pocet += p.pocet;
+      souhrn.set(klic, r);
+    }
+    const radky = [];
+    const nenalezene = [];
+    for (const r of [...souhrn.values()].slice(0, MAX_RADKU)) {
+      let karta = null;
+      try {
+        karta = await S.najdiKartu(sql, r.kod);
+      } catch (err) {
+        if (!(err instanceof S.ChybaSkladu)) throw err;
+      }
+      if (!karta) nenalezene.push(r.kod);
+      radky.push({
+        karta: karta ? `${karta.kod} · ${karta.nazev}`.slice(0, 100) : r.kod.slice(0, 100),
+        pocet: String(Math.round(r.pocet * 1000) / 1000),
+        cena: r.cena === null ? '' : String(r.cena).replace('.', ','),
+      });
+    }
+    return {
+      cisla: objednavky.map((o) => o.cislo), radky, sCenou, bezKodu, nenalezene,
+      navic: Math.max(0, souhrn.size - MAX_RADKU),
+      // Příjemka k faktuře už je: řádky se znovu nepředvyplní, aby se zboží nenaskladnilo dvakrát.
+      preskoceno: faktura.prijemky.length > 0,
+    };
+  };
 
   fastify.get('/obchod/sklad/prijem', async (request, reply) => {
     const kod = await kodKartyPodleId(celeCislo(request.query.karta));
@@ -518,9 +570,22 @@ export default async function obchodSkladRoutes(fastify) {
     if (!idFaktury) return formularPrijmu(reply, request, { hodnoty });
     const faktura = await fakturaProPrijem(idFaktury);
     if (!faktura) return formularPrijmu(reply, request, { hodnoty, error: CHYBY.faktura });
+    const zObjednavek = await radkyZObjednavek(faktura);
+    const predvyplnit = zObjednavek && !zObjednavek.preskoceno ? zObjednavek.radky : [];
+    const radkyFormulare = {};
+    predvyplnit.forEach((r, i) => {
+      radkyFormulare[`karta_${i}`] = r.karta;
+      radkyFormulare[`pocet_${i}`] = r.pocet;
+      radkyFormulare[`cena_${i}`] = r.cena;
+    });
+    const poznamka = `Faktura ${faktura.supplier_number || faktura.number}`
+      + (predvyplnit.length ? `, objednávky ${zObjednavek.cisla.join(', ')}` : '');
     return formularPrijmu(reply, request, {
-      faktura,
-      hodnoty: { ...hodnoty, dodavatel: faktura.supplier ?? '', poznamka: `Faktura ${faktura.supplier_number || faktura.number}` },
+      faktura, zObjednavek,
+      hodnoty: {
+        ...hodnoty, ...radkyFormulare, radku: predvyplnit.length ? predvyplnit.length + 2 : undefined,
+        dodavatel: faktura.supplier ?? '', poznamka: poznamka.slice(0, 2000),
+      },
     });
   });
 

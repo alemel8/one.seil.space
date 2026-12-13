@@ -308,6 +308,84 @@
     </div>
     <% } %>
 
+    <% if (locals.smiObjednavky || (locals.nakupy && nakupy.length)) { %>
+    <!-- Vydané objednávky zboží k faktuře (migrace 083): faktura tím dostane jejich řádky -->
+    <div class="card jen-zobrazeni" id="vydane-objednavky" data-vydane-objednavky>
+      <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;">
+        <strong>Vydané objednávky</strong>
+        <span style="color:var(--text-muted);font-size:13px;"><%= nakupy.length || '' %></span>
+      </div>
+      <div class="card-body" style="font-size:13px;">
+        <% if (nakupy.length) { %>
+        <table class="data-table" style="font-size:13px;">
+          <thead><tr><th>Objednávka</th><th>Datum</th><th>E-shop</th><th>Stav</th><th style="text-align:right;">Součet</th><% if (smiObjednavky) { %><th></th><% } %></tr></thead>
+          <tbody>
+            <% nakupy.forEach(function (n) { %>
+            <tr data-vydana-objednavka="<%= n.id %>">
+              <td class="mono"><% if (n.url) { %><a href="<%= n.url %>"><%= n.cislo %></a><% } else { %><%= n.cislo %><% } %><% if (n.sdilena) { %> <span style="color:var(--text-muted);" title="Objednávka je i na jiné faktuře">+ další faktury</span><% } %></td>
+              <td style="color:var(--text-muted);"><%= n.datum || '–' %></td>
+              <td style="color:var(--text-muted);"><%= n.eshop || '–' %></td>
+              <td><span class="badge badge-<%= n.ton %>"><%= n.stavText %></span></td>
+              <td style="text-align:right;white-space:nowrap;"><%= n.soucet === null ? '–' : penize(n.soucet, n.mena) + (n.cenySDph ? ' s DPH' : '') %></td>
+              <% if (smiObjednavky) { %>
+              <td style="text-align:right;">
+                <% if (n.vidi) { %>
+                <form method="post" action="/ucetnictvi/prijate-faktury/<%= invoice.id %>/objednavky/<%= encodeURIComponent(n.id) %>/odebrat" data-potvrdit="Odebrat objednávku <%= n.cislo %> z faktury? Objednávka zůstane ve Vydaných objednávkách." onsubmit="return confirm(this.dataset.potvrdit)">
+                  <button type="submit" class="btn btn-ghost btn-sm" data-odebrat-objednavku aria-label="Odebrat objednávku <%= n.cislo %>" title="Odebrat">✕</button>
+                </form>
+                <% } %>
+              </td>
+              <% } %>
+            </tr>
+            <% }) %>
+          </tbody>
+        </table>
+        <%- include('../../includes/srovnani-faktur', { s: srovnaniNakupu, penize }) %>
+        <% if (polozkyFaktury.length) { %>
+        <details style="margin-top:10px;" data-polozky-faktury>
+          <summary style="cursor:pointer;">Položky z objednávek (<%= polozkyFaktury.length %>)</summary>
+          <table class="data-table" style="font-size:13px;margin-top:8px;">
+            <thead><tr><th>Kód</th><th>Název</th><th style="text-align:right;">Počet</th><th style="text-align:right;">Cena</th><th style="text-align:right;">Celkem</th></tr></thead>
+            <tbody>
+              <% polozkyFaktury.forEach(function (r) { %>
+              <tr data-polozka-faktury>
+                <td class="mono"><%= r.kod || '–' %></td>
+                <td><%= r.nazev %><% if (r.objednavky.length > 1) { %> <span style="color:var(--text-muted);">(<%= r.objednavky.join(', ') %>)</span><% } %></td>
+                <td style="text-align:right;white-space:nowrap;"><%= r.pocet.toLocaleString('cs-CZ') %> <%= r.jednotka %></td>
+                <td style="text-align:right;white-space:nowrap;"><%= r.cena === null ? '–' : fmt(r.cena) %></td>
+                <td style="text-align:right;white-space:nowrap;"><%= r.celkem === null ? '–' : fmt(r.celkem) %></td>
+              </tr>
+              <% }) %>
+            </tbody>
+          </table>
+        </details>
+        <% } %>
+        <% } else { %>
+        <p style="margin:0;color:var(--text-muted);">Faktura zatím není u žádné vydané objednávky. Přiřazením dostane jejich řádky a příjemka „Naskladnit“ se z nich předvyplní.</p>
+        <% } %>
+        <% if (smiObjednavky) { %>
+          <% if (kandidatiNakupu.length) { %>
+          <form method="post" action="/ucetnictvi/prijate-faktury/<%= invoice.id %>/objednavky" data-priradit-objednavky style="margin-top:12px;">
+            <div style="color:var(--text-muted);font-size:12px;margin-bottom:6px;">Objednávky dodavatele <%= invoice.supplier || '' %> (podle IČO), napřed ty bez faktury:</div>
+            <div style="max-height:260px;overflow:auto;border:1px solid var(--border);border-radius:8px;padding:6px 10px;">
+              <% kandidatiNakupu.forEach(function (k) { %>
+              <label style="display:flex;gap:8px;align-items:baseline;padding:3px 0;cursor:pointer;" data-kandidat="<%= k.id %>">
+                <input type="checkbox" name="doklad" value="<%= k.id %>">
+                <span class="mono"><%= k.cislo %></span>
+                <span style="color:var(--text-muted);"><%= k.datum %> · <%= k.eshop %> · <%= k.stavText %><%= k.soucet === null ? '' : ' · ' + penize(k.soucet, k.mena) %><%= k.vyfakturovana ? ' · už má fakturu' : '' %></span>
+              </label>
+              <% }) %>
+            </div>
+            <button type="submit" class="btn btn-outline btn-sm" style="margin-top:8px;">Přiřadit vybrané</button>
+          </form>
+          <% } else { %>
+          <p style="margin:12px 0 0;color:var(--text-muted);font-size:12px;" data-zadna-objednavka>Žádná další vydaná objednávka od tohoto dodavatele k přiřazení není. Objednávky se nabízejí podle IČO dodavatele v CRM.</p>
+          <% } %>
+        <% } %>
+      </div>
+    </div>
+    <% } %>
+
     <%- include('../../includes/upravit', { paticka: true, formular, urlZpet }) %>
 
   </div>
