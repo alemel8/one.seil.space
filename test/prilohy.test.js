@@ -197,6 +197,36 @@ describe('přístup k přílohám', () => {
     assert.ok(!(await chranena.text()).includes('PASKA'));
   });
 
+  test('/media/ vydá přihlášenému jen profilovou fotku, pásku ani jiný soubor podle jména ne', async () => {
+    const foto = `test_foto_${crypto.randomBytes(3).toString('hex')}.png`;
+    await writeFile(path.join(MEDIA_DIR, foto), 'PNG-FOTKA');
+    uklid.soubory.push(foto);
+    await sql`UPDATE users SET photo = ${foto} WHERE id = ${ctx.vlastnik.id}`;
+
+    // Fotku vidí každý z týmu (topbar, Tým), s ETag a revalidací.
+    let res = await get(`/media/${foto}`, ctx.cizi.cookie);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('content-type'), 'image/png');
+    assert.equal(res.headers.get('cache-control'), 'private, no-cache');
+    assert.equal(await res.text(), 'PNG-FOTKA');
+    const etag = res.headers.get('etag');
+    res = await fetch(`${BASE}/media/${foto}`, { headers: { cookie: ctx.cizi.cookie, 'if-none-match': etag }, redirect: 'manual' });
+    assert.equal(res.status, 304);
+
+    // Výplatní páska ani příloha úkolu podle jména ne – ani pro správce.
+    for (const soubor of uklid.soubory.filter((f) => f !== foto)) {
+      res = await get(`/media/${soubor}`, ctx.spravce.cookie);
+      assert.equal(res.status, 404, soubor);
+      assert.ok(!(await res.text()).includes('PASKA'), soubor);
+    }
+    assert.equal((await get('/media/neexistuje.png', ctx.spravce.cookie)).status, 404);
+    assert.equal((await get('/media/..%2F.env', ctx.spravce.cookie)).status, 404);
+
+    // Smazaná fotka (photo = NULL) se už nevydá, i když soubor na disku zůstal.
+    await sql`UPDATE users SET photo = NULL WHERE id = ${ctx.vlastnik.id}`;
+    assert.equal((await get(`/media/${foto}`, ctx.cizi.cookie)).status, 404);
+  });
+
   test('vlastník svoji výplatní pásku otevře', async () => {
     const res = await get(await pr(ctx.paskaId), ctx.vlastnik.cookie);
     assert.equal(res.status, 200);

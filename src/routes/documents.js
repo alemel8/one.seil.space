@@ -5,6 +5,7 @@
 //   /ucetnictvi/prijate-faktury/:id/soubor – doklad účtenky a faktury podle
 //                                záznamu, právo na Účtenky / Přijaté faktury
 //   /doklady/priloha/:id       – přílohy záznamů (attachments), rozhoduje vlastník
+//   /media/:nazev              – jen profilové fotky (users.photo), kdokoli přihlášený
 //
 // V adrese je veřejné ID záznamu (src/verejne-adresy.js), ne jméno souboru
 // ani pořadové číslo. Stará adresa /doklady/soubor/:filename jen přesměruje
@@ -76,6 +77,15 @@ async function posliDoklad(sql, druh, request, reply) {
   const full = path.join(MEDIA_DIR, name);
   if (!existsSync(full)) return reply.code(404).send('Soubor nenalezen.');
 
+  return posliSeZnackou(request, reply, full, name);
+}
+
+/**
+ * Soubor pod adresou, která se při výměně souboru nemění (doklad záznamu,
+ * profilová fotka): ETag podle jména, velikosti a času souboru a no-cache,
+ * nezměněný soubor dostane prohlížeč jako 304.
+ */
+function posliSeZnackou(request, reply, full, name) {
   const st = statSync(full);
   const etag = `"${createHash('sha1').update(`${name}:${st.size}:${st.mtimeMs}`).digest('base64url').slice(0, 22)}"`;
   reply.header('ETag', etag);
@@ -89,6 +99,19 @@ async function posliDoklad(sql, druh, request, reply) {
 
 export default async function documentsRoutes(fastify) {
   const sql = getDb();
+
+  // Profilové fotky (topbar, menu, Tým, Přístupy). Dřív tu byl statický
+  // adresář data/media celý, takže kdo znal jméno souboru, stáhl i cizí
+  // výplatní pásku nebo doklad; teď jen soubor, který je fotkou uživatele.
+  fastify.get('/media/:nazev', async (request, reply) => {
+    if (!request.user) return reply.code(401).send('Unauthorized');
+    const name = String(request.params.nazev ?? '');
+    if (!/^[A-Za-z0-9._-]+$/.test(name)) return reply.code(404).send('Soubor nenalezen.');
+    const [u] = await sql`SELECT 1 AS ok FROM users WHERE photo = ${name} LIMIT 1`;
+    const full = path.join(MEDIA_DIR, name);
+    if (!u || !existsSync(full)) return reply.code(404).send('Soubor nenalezen.');
+    return posliSeZnackou(request, reply, full, name);
+  });
 
   fastify.get('/ucetnictvi/uctenky/:id/soubor', (request, reply) => posliDoklad(sql, 'uctenka', request, reply));
   fastify.get('/ucetnictvi/prijate-faktury/:id/soubor', (request, reply) => posliDoklad(sql, 'faktura', request, reply));

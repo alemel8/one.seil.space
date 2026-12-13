@@ -75,12 +75,6 @@ await fastify.register(view, {
 });
 
 await fastify.register(staticPlugin, {
-  root: path.join(projectRoot, 'data/media'),
-  prefix: '/media/',
-  decorateReply: false,
-});
-
-await fastify.register(staticPlugin, {
   root: path.join(projectRoot, 'public'),
   prefix: '/static/',
   decorateReply: false,
@@ -112,10 +106,9 @@ fastify.setErrorHandler(async (err, request, reply) => {
 // (/api/toneracek, /api/eshop) je popsané v docs/api.md.
 
 // ── Veřejné cesty ─────────────────────────────────────────────
-// '/media' tu záměrně není: míří do stejného adresáře jako doklady
-// (data/media), takže veřejná cesta by dávala účtenky, faktury a nově
-// i výplatní pásky komukoli, kdo uhodne název souboru. Profilové fotky
-// se z něj berou jen na stránkách za přihlášením.
+// '/media' tu záměrně není: profilové fotky jsou ve stejném adresáři jako
+// doklady a přílohy (data/media) a vydává je jen routa v src/routes/documents.js,
+// přihlášenému a jen soubor, který je fotkou uživatele.
 // '/api/eshop' si klíč ověřuje sám (src/eshop-klice.js) – bez session.
 // '/api/formular' je veřejný formulář poptávky statických stránek; klíč,
 // origin, typ těla a limity hlídá src/routes/formular.js.

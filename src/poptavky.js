@@ -748,9 +748,8 @@ export async function zalozPoptavku(sql, data, { prilohy = [], uzivatelId = null
   const drive = await existujici(sql, data);
   if (drive) return { ...drive, nova: false };
 
-  // 2) Soubory na disk. Jméno má náhodnou část: /media/ servíruje soubory
-  //    každému přihlášenému bez kontroly práv (src/server.js), časové razítko
-  //    samo by šlo uhodnout.
+  // 2) Soubory na disk. Jméno má náhodnou část: časové razítko samo by šlo
+  //    uhodnout, i když soubor vydává jen /doklady/priloha s kontrolou práva.
   const ulozene = [];
   try {
     for (const p of prilohy) {

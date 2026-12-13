@@ -934,8 +934,9 @@ export async function smazatPletarku(sql, id, { uplne = false, uzivatelId = null
 
 /**
  * Základ jména souboru ukázky: vždy s náhodnou částí, ať přijde z registrace,
- * importu nebo od obsluhy. /media/ vydá soubor podle jména každému
- * přihlášenému a výchozí jméno z addAttachment jde uhodnout.
+ * importu nebo od obsluhy. Vydává se jen přes /doklady/priloha s právem,
+ * ale výchozí jméno z addAttachment jde uhodnout a do 13. 12. 2026 ho
+ * podle jména vydávalo i /media/.
  */
 export const nazevSouboruUkazky = () => `pletarka-${randomBytes(8).toString('hex')}`;
 

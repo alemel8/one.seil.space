@@ -576,11 +576,11 @@ JPEGu by u drobného písma jen přidal artefakty.
 PDF se nepřepočítává (je to už komprimovaný formát) a projde do stropu uploadu
 20 MB – vícestránkový sken od účetní přes 5 MB radši uložíme, než odmítneme.
 
-**Servírování.** `/media/` je za přihlášením – dřív veřejné nebylo záměrem, ale
-skutečností: mířilo do stejného adresáře jako doklady, takže kdo znal název
-souboru, stáhl cizí paragon bez přihlášení. Profilové fotky, kvůli kterým to
-veřejné bylo, se zobrazují jen na stránkách za přihlášením, takže uzavření nic
-nerozbilo.
+**Servírování.** `/media/:nazev` vydá přihlášenému jen profilovou fotku
+(soubor, který je v `users.photo`), s `ETag` a `no-cache`. Dřív to byl statický
+adresář `data/media` celý: do srpna 2026 dokonce veřejný a pak až do 13. 12. 2026
+pro každého přihlášeného, takže kdo znal název souboru, stáhl i cizí doklad nebo
+výplatní pásku. Jiný soubor z `data/media` podle jména už nevydá žádná cesta.
 
 Soubory chodí dvěma cestami:
 
@@ -784,7 +784,7 @@ z importu s pozdějším datem z Airtable jde dál ukládat.
 e-mailu, registrace, zdroj, pozvánka, externí ID a ID z Airtable jsou jen ke
 čtení a routa je nečte. **Ukázky práce** jsou přílohy s kategorií `ukazka`
 (`attachments.pletarka_id`); soubor má vždy jméno s náhodnou částí
-(`pletarka-<16 hex>`), protože `/media/` vydá soubor podle jména. Otevřou se jen přes `/doklady/priloha/:id` s právem
+(`pletarka-<16 hex>`), aby nešel uhodnout. Otevřou se jen přes `/doklady/priloha/:id` s právem
 `crm.pletarky` (jinak 403, i pro správce). Vždy jen JPEG, PNG a WebP (typ
 podle prvních bajtů); z registrace a importu se ukládají beze změny, od
 obsluhy (do 20 MB na soubor) zmenšené jako doklady.
@@ -3007,9 +3007,9 @@ jinak spadne `test/prilohy-vlastnik.test.js`. Pravidla se z `ATTACHMENT_OWNERS`
 záměrně neodvozují: nový vlastník by pak spadl do větve „každý přihlášený“
 a jeho soubory by stáhl kdokoli z týmu.
 
-Ochrana je jen podle záznamu: soubor jde dál stáhnout podle názvu
-(`/doklady/soubor/:filename`, `/media/`), proto nový vlastník ukládá soubory pod
-náhodným jménem jako poptávky.
+Podle názvu souboru už přílohu nevydá žádná cesta (`/doklady/soubor/` jen
+přesměruje na doklad účtenky nebo faktury, `/media/` vydá jen profilové fotky);
+nový vlastník přesto ukládá soubory pod náhodným jménem jako poptávky.
 
 `data/media` **není veřejná cesta** – `/media` bylo do srpna 2026 v seznamu
 veřejných cest, takže kdo znal název souboru, stáhl si doklad bez přihlášení.

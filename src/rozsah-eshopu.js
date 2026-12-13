@@ -292,15 +292,6 @@ const souborDokladu = viditelnost(async (sql, params, rozsah) => {
   return f?.vidi === true ? true : false;
 });
 
-// /media/ vydává soubory dokladů podle jména stejně jako /doklady/soubor/.
-// Stránky z něj berou jen profilové fotky; omezený dostane jen ty.
-const mediaSoubor = viditelnost(async (sql, params) => {
-  const nazev = String(params['*'] ?? '');
-  if (!nazev || nazev.includes('/')) return false;
-  const [u] = await sql`SELECT 1 AS ok FROM users WHERE photo = ${nazev} LIMIT 1`;
-  return Boolean(u);
-});
-
 // Projekt je vidět, když má aspoň jeden podprojekt v rozsahu; podprojekt,
 // když je ve výběru. Obojí jen ke čtení: úpravy projektu i podprojektu
 // (napojený e-shop, smazání) dělá člověk bez omezení, jinak by si omezený
@@ -358,7 +349,7 @@ export const PRAVIDLA_ADRES = Object.freeze({
   // Soubory
   '/doklady/soubor/:filename': souborDokladu,
   '/doklady/priloha/:id': priloha,
-  '/media/*': mediaSoubor,
+  '/media/:nazev': NEUTRALNI('jen profilové fotky, nic jiného routa nevydá (src/routes/documents.js)'),
 
   // Účetnictví: přehled
   '/ucetnictvi/prehled': KOD('Finanční přehled v rozsahu'),
@@ -521,7 +512,7 @@ export function pravidloAdresy(vzor) {
   let best = null;
   let bestLen = -1;
   for (const [klic, pravidlo] of Object.entries(PRAVIDLA_ADRES)) {
-    if (!klic.endsWith('/*') || klic === '/media/*') continue;
+    if (!klic.endsWith('/*')) continue;
     const zaklad = klic.slice(0, -1);   // včetně koncového lomítka
     if (vzor.startsWith(zaklad) && zaklad.length > bestLen) {
       best = pravidlo;

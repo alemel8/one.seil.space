@@ -414,8 +414,8 @@ export default async function nakupniDokladyRoutes(fastify) {
   fastify.post('/ucetnictvi/vydane-objednavky/zbozi/:id', { config: { druh: VO } }, (request, reply) => ulozit(VO, request, reply));
 
   // ── Přílohy ──────────────────────────────────────────────────
-  // Soubor pod náhodným jménem: /media/ ho vydá podle jména každému
-  // přihlášenému, ceník dodavatele se nesmí dát uhodnout.
+  // Soubor pod náhodným jménem: ceník dodavatele se nesmí dát uhodnout,
+  // i když ho vydává jen /doklady/priloha s kontrolou práva.
   async function nahratPrilohy(druh, request, reply) {
     const id = request.params.id;
     const { soubory } = await nactiFormular(request);
