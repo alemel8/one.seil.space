@@ -16,6 +16,7 @@ import postgres from 'postgres';
 import { writeFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { MEDIA_DIR } from '../src/attachments.js';
+import { verejna } from './pomocnici/verejne.js';
 
 const BASE   = process.env.TEST_BASE_URL || 'http://127.0.0.1:3000';
 const SECRET = process.env.SESSION_SECRET || 'one-seil-space-secret-change-in-production-32chars';
@@ -56,6 +57,8 @@ async function zalozUzivatele(email, isAdmin) {
 }
 
 const get = (p, cookie) => fetch(BASE + p, { headers: cookie ? { cookie } : {}, redirect: 'manual' });
+// Příloha na veřejné adrese, jak ji stránky odkazují (src/verejne-adresy.js).
+const pr = (id) => verejna(sql, `/doklady/priloha/${id}`);
 
 before(async () => {
   sql = postgres(process.env.DATABASE_URL, { ssl: process.env.DATABASE_SSL === 'true', max: 3 });
@@ -189,13 +192,13 @@ describe('přístup k přílohám', () => {
     assert.equal(primo.status, 302, '/media musí přesměrovat na přihlášení');
     assert.ok(!(await primo.text()).includes('PASKA'), 'obsah se nesmí prozradit');
 
-    const chranena = await get(`/doklady/priloha/${ctx.paskaId}`, null);
+    const chranena = await get(await pr(ctx.paskaId), null);
     assert.equal(chranena.status, 302);
     assert.ok(!(await chranena.text()).includes('PASKA'));
   });
 
   test('vlastník svoji výplatní pásku otevře', async () => {
-    const res = await get(`/doklady/priloha/${ctx.paskaId}`, ctx.vlastnik.cookie);
+    const res = await get(await pr(ctx.paskaId), ctx.vlastnik.cookie);
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('content-type'), 'application/pdf');
     // stahuje se pod původním názvem, ne pod tím na disku; diakritika je
@@ -209,50 +212,50 @@ describe('přístup k přílohám', () => {
   });
 
   test('správce vidí i cizí výplatní pásku', async () => {
-    const res = await get(`/doklady/priloha/${ctx.paskaId}`, ctx.spravce.cookie);
+    const res = await get(await pr(ctx.paskaId), ctx.spravce.cookie);
     assert.equal(res.status, 200);
   });
 
   test('cizí zaměstnanec na výplatní pásku nedosáhne', async () => {
-    const res = await get(`/doklady/priloha/${ctx.paskaId}`, ctx.cizi.cookie);
+    const res = await get(await pr(ctx.paskaId), ctx.cizi.cookie);
     assert.equal(res.status, 403);
     assert.ok(!(await res.text()).includes('PASKA'), 'obsah se nesmí prozradit');
   });
 
   test('platba v Ekonomice lidí: vlastník ano, cizí ne, správce jen s právem na Ekonomiku', async () => {
-    const vlastni = await get(`/doklady/priloha/${ctx.platbaId}`, ctx.vlastnik.cookie);
+    const vlastni = await get(await pr(ctx.platbaId), ctx.vlastnik.cookie);
     assert.equal(vlastni.status, 200);
     assert.match(await vlastni.text(), /TAJNA PLATBA/);
 
-    const cizi = await get(`/doklady/priloha/${ctx.platbaId}`, ctx.cizi.cookie);
+    const cizi = await get(await pr(ctx.platbaId), ctx.cizi.cookie);
     assert.equal(cizi.status, 403);
     assert.ok(!(await cizi.text()).includes('PLATBA'), 'obsah se nesmí prozradit');
 
     // Právo na Mzdy nestačí: platby mimo mzdu patří k Ekonomice lidí.
-    const zakaz = await get(`/doklady/priloha/${ctx.platbaId}`, ctx.spravce.cookie);
+    const zakaz = await get(await pr(ctx.platbaId), ctx.spravce.cookie);
     assert.equal(zakaz.status, 403, 'správce s výslovným zákazem lide.ekonomika');
     assert.ok(!(await zakaz.text()).includes('PLATBA'), 'obsah se nesmí prozradit');
 
-    assert.equal((await get(`/doklady/priloha/${ctx.platbaId}`, ctx.ekonom.cookie)).status, 200);
+    assert.equal((await get(await pr(ctx.platbaId), ctx.ekonom.cookie)).status, 200);
   });
 
   test('osobní dokument: vlastník a správce ano, cizí ne', async () => {
-    const vlastni = await get(`/doklady/priloha/${ctx.dokumentId}`, ctx.vlastnik.cookie);
+    const vlastni = await get(await pr(ctx.dokumentId), ctx.vlastnik.cookie);
     assert.equal(vlastni.status, 200);
     assert.match(await vlastni.text(), /TAJNA SMLOUVA/);
 
-    const cizi = await get(`/doklady/priloha/${ctx.dokumentId}`, ctx.cizi.cookie);
+    const cizi = await get(await pr(ctx.dokumentId), ctx.cizi.cookie);
     assert.equal(cizi.status, 403);
     assert.ok(!(await cizi.text()).includes('SMLOUVA'), 'obsah se nesmí prozradit');
 
     // Dokument žádné právo nechce: správci nevadí ani zákaz Ekonomiky lidí.
-    const spravce = await get(`/doklady/priloha/${ctx.dokumentId}`, ctx.spravce.cookie);
+    const spravce = await get(await pr(ctx.dokumentId), ctx.spravce.cookie);
     assert.equal(spravce.status, 200);
     assert.match(await spravce.text(), /TAJNA SMLOUVA/);
   });
 
   test('příloha úkolu je pracovní materiál – vidí ji každý přihlášený', async () => {
-    const res = await get(`/doklady/priloha/${ctx.ukolId}`, ctx.cizi.cookie);
+    const res = await get(await pr(ctx.ukolId), ctx.cizi.cookie);
     assert.equal(res.status, 200);
     // XML se nabídne ke stažení, ne k zobrazení v prohlížeči
     assert.match(res.headers.get('content-disposition'), /^attachment/);
@@ -260,15 +263,15 @@ describe('přístup k přílohám', () => {
   });
 
   test('ukázka práce pletařky jen s právem Pletařky, bez něj ani pro správce', async () => {
-    const bez = await get(`/doklady/priloha/${ctx.ukazkaId}`, ctx.spravceBezPletarek.cookie);
+    const bez = await get(await pr(ctx.ukazkaId), ctx.spravceBezPletarek.cookie);
     assert.equal(bez.status, 403);
     assert.ok(!(await bez.text()).includes('UKAZKA'), 'obsah se nesmí prozradit');
 
-    const sPravem = await get(`/doklady/priloha/${ctx.ukazkaId}`, ctx.sPravemPletarek.cookie);
+    const sPravem = await get(await pr(ctx.ukazkaId), ctx.sPravemPletarek.cookie);
     assert.equal(sPravem.status, 200);
     assert.equal(await sPravem.text(), 'UKAZKA PRACE');
     // Bez uloženého řádku platí výchozí „vidí“ jako u Kontaktů.
-    assert.equal((await get(`/doklady/priloha/${ctx.ukazkaId}`, ctx.spravce.cookie)).status, 200);
+    assert.equal((await get(await pr(ctx.ukazkaId), ctx.spravce.cookie)).status, 200);
   });
 
   test('diakritika v názvu souboru neshodí odpověď', async () => {
@@ -283,7 +286,7 @@ describe('přístup k přílohám', () => {
               'vyplatni_paska', (SELECT id FROM hr_payroll_runs LIMIT 1))
       RETURNING id
     `;
-    const res = await get(`/doklady/priloha/${a.id}`, ctx.spravce.cookie);
+    const res = await get(await pr(a.id), ctx.spravce.cookie);
     assert.equal(res.status, 200);
     const cd = res.headers.get('content-disposition');
     assert.match(cd, /filename\*=UTF-8''/, 'původní název musí projít v filename*');
@@ -295,5 +298,19 @@ describe('přístup k přílohám', () => {
     assert.equal((await get('/doklady/priloha/99999999', ctx.spravce.cookie)).status, 404);
     assert.equal((await get('/doklady/priloha/abc', ctx.spravce.cookie)).status, 400);
     assert.equal((await get('/doklady/priloha/-1', ctx.spravce.cookie)).status, 400);
+    assert.equal((await get(`/doklady/priloha/${'0'.repeat(32)}`, ctx.spravce.cookie)).status, 404, 'neznámé veřejné ID');
+  });
+
+  test('stará adresa přílohy přesměruje na veřejnou i s ?download=1', async () => {
+    const res = await get(`/doklady/priloha/${ctx.paskaId}?download=1`, ctx.vlastnik.cookie);
+    assert.equal(res.status, 302);
+    assert.equal(res.headers.get('location'), `${await pr(ctx.paskaId)}?download=1`);
+    assert.match(res.headers.get('location'), /^\/doklady\/priloha\/[0-9a-f]{32}\?download=1$/);
+    assert.ok(!(await res.text()).includes('PASKA'), 'přesměrování bez obsahu souboru');
+    assert.equal(res.headers.get('content-disposition'), null);
+    // Cizí přílohu stará adresa nepřesměruje: veřejné ID se nikdo nedozví.
+    const cizi = await get(`/doklady/priloha/${ctx.paskaId}`, ctx.cizi.cookie);
+    assert.equal(cizi.headers.get('location'), null);
+    assert.notEqual(cizi.status, 200);
   });
 });

@@ -695,7 +695,7 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
 
     const html = await (await ctx.admin.req.get(await verejna(sql, `${CESTA}/${id}?saved=zalozeno`))).text();
     assert.ok(html.includes(p.cislo) && html.includes('Poptávka založena'));
-    assert.ok(html.includes(`/doklady/priloha/${priloha.id}`));
+    assert.ok(html.includes(await verejna(sql, `/doklady/priloha/${priloha.id}`)));
     ctx.sFotkou = { id, priloha };
   });
 
@@ -706,7 +706,7 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
     assert.ok((await seznam.text()).includes('Účetnictví → Přijaté poptávky'), 'stránka 403 nese popisek z katalogu');
     assert.equal((await ctx.bezPrava.req.get(`${CESTA}/${id}`)).status, 403);
     assert.equal((await ctx.bezPrava.req.get(`/doklady/priloha/${priloha.id}`)).status, 403, 'příloha poptávky jen s právem');
-    const s = await ctx.admin.req.get(`/doklady/priloha/${priloha.id}`);
+    const s = await ctx.admin.req.get(await verejna(sql, `/doklady/priloha/${priloha.id}`));
     assert.equal(s.status, 200);
     assert.equal(s.headers.get('content-type'), 'image/png');
   });

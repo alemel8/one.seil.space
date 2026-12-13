@@ -55,7 +55,8 @@
 // v42: Přehled jako první záložka Práce, Monitoringu, CRM a Obchodu (domov.css, domov.js)
 // v43: UUID v adresách CRM; odkaz na firmu se stejným IČO z ARES (ares.js) a na fakturu v nákladech Marketingu (domov.js) z url serveru
 // v44: UUID v adresách Projektů, Práce, Lidí, Skladu a nastavení e-shopu (bez změny statických souborů; podle verze je zvenku vidět nasazení)
-const CACHE_NAME = 'one-seil-v44';
+// v45: přílohy a doklady účtenek a přijatých faktur na veřejných adresách (doklad-nahled.js jen komentář)
+const CACHE_NAME = 'one-seil-v45';
 
 // Při instalaci – předcache jen statické assets
 self.addEventListener('install', event => {

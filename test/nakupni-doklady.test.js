@@ -305,8 +305,8 @@ describe('nákupní doklady proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal(a.original_name, `cenik-${r}.pdf`);
     assert.equal(a.mime, 'application/pdf');
 
-    assert.equal((await u.A.req.get(`/doklady/priloha/${a.id}`)).status, 200);
-    assert.equal((await u.U.req.get(`/doklady/priloha/${a.id}`)).status, 200, 'člen s výchozím právem');
+    assert.equal((await u.A.req.get(await verejna(sql, `/doklady/priloha/${a.id}`))).status, 200);
+    assert.equal((await u.U.req.get(await verejna(sql, `/doklady/priloha/${a.id}`))).status, 200, 'člen s výchozím právem');
     assert.equal((await u.N.req.get(`/doklady/priloha/${a.id}`)).status, 403, 'správce bez Vydaných poptávek');
 
     // Nabídka: právo Přijaté nabídky, ne Vydané poptávky.
@@ -314,7 +314,7 @@ describe('nákupní doklady proti serveru', { skip: PRESKOCIT }, () => {
     fd2.append('soubory', new Blob([PDF], { type: 'application/pdf' }), 'nabidka.pdf');
     await fetch(`${BASE}${PN}/${f.pnSama}/prilohy`, { method: 'POST', body: fd2, headers: { cookie: u.A.cookie }, redirect: 'manual' });
     const [b] = await sql`SELECT id FROM attachments WHERE nakupni_doklad_id = ${f.pnSama}`;
-    assert.equal((await u.N.req.get(`/doklady/priloha/${b.id}`)).status, 200);
+    assert.equal((await u.N.req.get(await verejna(sql, `/doklady/priloha/${b.id}`))).status, 200);
     assert.equal((await u.M.req.get(`/doklady/priloha/${b.id}`)).status, 403);
 
     const bezSouboru = await fetch(`${BASE}${VP}/${id}/prilohy`, { method: 'POST', body: new FormData(), headers: { cookie: u.A.cookie }, redirect: 'manual' });

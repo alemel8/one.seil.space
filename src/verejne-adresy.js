@@ -25,6 +25,9 @@
 // a upozornění uložená dřív). Adresa poskládaná až v prohlížeči nebo poslaná
 // mimo stránku (e-mail, push) má staré id a vyřeší ji přesměrování (2a).
 // Katalog a Sortiment mají veřejné adresy vyřešené ve svých routách.
+// Soubor účtenky a přijaté faktury má adresu podle záznamu
+// (…/<veřejné ID>/soubor, src/routes/documents.js), příloha záznamu je tu
+// jako /doklady/priloha/:id.
 
 import { jeVerejneId } from './verejne-id.js';
 
@@ -58,6 +61,7 @@ export const VEREJNE_ADRESY = Object.freeze([
   { vzor: '/obchod/sklad/karty/:id', tabulka: 'sklad_polozky', cislo: true },
   { vzor: '/obchod/sklad/doklady/:did', tabulka: 'sklad_doklady', cislo: true },
   { vzor: '/nastaveni/eshopy/:id', tabulka: 'shops', cislo: true },
+  { vzor: '/doklady/priloha/:id', tabulka: 'attachments', cislo: true },
 ].map((a) => {
   const i = a.vzor.lastIndexOf('/:');
   return Object.freeze({

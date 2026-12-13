@@ -280,9 +280,10 @@ const priloha = viditelnost(async (sql, params, rozsah) => {
   });
 });
 
-// Soubor dokladu podle jména (/doklady/soubor/): omezený dostane jen
-// soubor faktury svého e-shopu. Účtenky a cokoli jiného ne, ani když
-// soubor existuje: jména jsou časová razítka a dají se zkoušet.
+// Stará adresa dokladu podle jména (/doklady/soubor/, přesměruje na doklad
+// záznamu): omezený dostane jen soubor faktury svého e-shopu. Účtenky
+// a cokoli jiného ne, ani když soubor existuje: jména jsou časová razítka
+// a dají se zkoušet.
 const souborDokladu = viditelnost(async (sql, params, rozsah) => {
   const nazev = String(params.filename ?? '').split('/').pop();
   const [f] = await sql`

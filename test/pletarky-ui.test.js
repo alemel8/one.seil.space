@@ -530,9 +530,11 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
     assert.ok(existsSync(path.join(MEDIA_DIR, a.path)));
 
     let html = await (await get(detail(p.id))).text();
-    assert.ok(html.includes(`/doklady/priloha/${a.id}`));
+    const prilohaUrl = await verejna(sql, `/doklady/priloha/${a.id}`);
+    assert.match(prilohaUrl, /^\/doklady\/priloha\/[0-9a-f]{32}$/);
+    assert.ok(html.includes(prilohaUrl));
     assert.ok(!html.includes(`/media/${a.path}`), 'náhled jen přes /doklady/priloha');
-    res = await get(`/doklady/priloha/${a.id}`);
+    res = await get(prilohaUrl);
     assert.equal(res.status, 200);
     assert.match(res.headers.get('content-type') || '', /^image\/png/);
     assert.equal((await bezPrava.req.get(`/doklady/priloha/${a.id}`)).status, 403);

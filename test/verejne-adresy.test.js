@@ -9,13 +9,18 @@
 //  - každá stránka ze seznamu níž nemá odkaz se starým id;
 //  - objednávky zboží (nakupni_doklady) mají vlastní adresu pod adresou
 //    práce (hr_work_reports): seznam ani statické adresy se nečtou jako
-//    práce s id „zbozi“, faktury k objednávce jdou přes veřejné i staré id.
+//    práce s id „zbozi“, faktury k objednávce jdou přes veřejné i staré id;
+//  - doklad účtenky a přijaté faktury má adresu podle záznamu, stará adresa
+//    podle jména souboru jen přesměruje (a jen tomu, kdo na doklad smí).
 
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import path from 'node:path';
+import { writeFile, unlink } from 'node:fs/promises';
 import postgres from 'postgres';
-import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
+import { MEDIA_DIR } from '../src/attachments.js';
+import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
 import { dejPodprojekty, projektSEshopy } from './pomocnici/podprojekty.js';
 import { VEREJNE_ADRESY, adresaVzoru } from '../src/verejne-adresy.js';
 
@@ -50,6 +55,10 @@ describe('vzory adres', () => {
     assert.equal(adresaVzoru('/obchod/sklad/karty/:id/vazby')?.tabulka, 'sklad_polozky');
     assert.equal(adresaVzoru('/obchod/sklad/karty/hledat'), null);
     assert.equal(adresaVzoru('/nastaveni/eshopy/:id/marketing/zdroj/:platform/overit')?.tabulka, 'shops');
+    assert.equal(adresaVzoru('/doklady/priloha/:id')?.tabulka, 'attachments');
+    assert.equal(adresaVzoru('/ucetnictvi/uctenky/:id/soubor')?.tabulka, 'receipts');
+    assert.equal(adresaVzoru('/ucetnictvi/prijate-faktury/:id/soubor')?.tabulka, 'accounting_invoices');
+    assert.equal(adresaVzoru('/doklady/soubor/:filename'), null, 'stará adresa podle jména jen přesměruje');
   });
   test('každá položka má prefix končící lomítkem a index segmentu s parametrem', () => {
     for (const a of VEREJNE_ADRESY) {
@@ -74,6 +83,7 @@ describe('veřejné adresy detailů proti serveru', { skip: PRESKOCIT }, () => {
   const lide = [];
   const sessions = [];
   const shopy = [];
+  const soubory = [];
   let sql;
   let admin;
   let omezeny;
@@ -93,7 +103,7 @@ describe('veřejné adresy detailů proti serveru', { skip: PRESKOCIT }, () => {
     }
     const { sid, cookie } = await prihlas(sql, u.id);
     sessions.push(sid);
-    return { id: u.id, req: pozadavky(cookie) };
+    return { id: u.id, cookie, req: pozadavky(cookie) };
   }
 
   before(async () => {
@@ -163,10 +173,25 @@ describe('veřejné adresy detailů proti serveru', { skip: PRESKOCIT }, () => {
     f.karta = karta.id;
     const [doklad] = await sql`INSERT INTO sklad_doklady (cislo, druh) VALUES (${`VAD${r}`}, 'oprava') RETURNING id`;
     f.doklad = doklad.id;
+    // Soubory: příloha úkolu (smí každý přihlášený), doklad účtenky a přijaté faktury.
+    for (const [klic, nazev] of [['priloha', `va-priloha-${r}.pdf`], ['dokladU', `va-uctenka-${r}.pdf`],
+      ['dokladU2', `va-uctenka2-${r}.pdf`], ['dokladF', `va-faktura-${r}.pdf`]]) {
+      await writeFile(path.join(MEDIA_DIR, nazev), `%PDF-1.4 ${klic} ${r}`);
+      soubory.push(nazev);
+      f[`soubor_${klic}`] = nazev;
+    }
+    const [priloha] = await sql`
+      INSERT INTO attachments (path, original_name, mime, size, category, task_id)
+      VALUES (${f.soubor_priloha}, 'zadani.pdf', 'application/pdf', 20, 'priloha_ukolu', ${f.ukol}) RETURNING id`;
+    f.priloha = priloha.id;
+    await sql`UPDATE receipts SET attachment_path = ${f.soubor_dokladU}, attachment_mime = 'application/pdf' WHERE id = ${f.uctenka}`;
+    await sql`UPDATE accounting_invoices SET attachment_path = ${f.soubor_dokladF} WHERE id = ${f.prijata}`;
   });
 
   after(async () => {
     if (!sql) return;
+    for (const s of soubory) await unlink(path.join(MEDIA_DIR, s)).catch(() => {});
+    if (f.priloha) await sql`DELETE FROM attachments WHERE id = ${f.priloha}`;
     if (f.doklad) await sql`DELETE FROM sklad_doklady WHERE id = ${f.doklad}`;
     if (f.karta) await sql`DELETE FROM sklad_polozky WHERE id = ${f.karta}`;
     await sql`DELETE FROM hr_payroll_runs WHERE id = ${f.mzda ?? ''}`;
@@ -229,6 +254,7 @@ describe('veřejné adresy detailů proti serveru', { skip: PRESKOCIT }, () => {
     '/obchod/sklad/karty/:id': f.karta,
     '/obchod/sklad/doklady/:did': f.doklad,
     '/nastaveni/eshopy/:id': f.a,
+    '/doklady/priloha/:id': f.priloha,
   });
 
   test('každá adresa ze seznamu: stará přesměruje na veřejnou a ta otevře detail', async () => {
@@ -349,7 +375,7 @@ describe('veřejné adresy detailů proti serveru', { skip: PRESKOCIT }, () => {
     const nalezy = [];
     for (const s of stranky) {
       const res = await admin.req.get(s);
-      if (res.status !== 200) continue;
+      if (res.status !== 200 || !/^text\/html/.test(res.headers.get('content-type') ?? '')) continue;
       const html = await res.text();
       for (const m of html.matchAll(vzor)) {
         const a = VEREJNE_ADRESY.find((x) => x.prefix === m[1]);
@@ -361,5 +387,90 @@ describe('veřejné adresy detailů proti serveru', { skip: PRESKOCIT }, () => {
       }
     }
     assert.deepEqual(nalezy, []);
+  });
+  describe('soubory dokladů', () => {
+    const PF = '/ucetnictvi/prijate-faktury';
+    const sHlavickou = (cookie, p, hlavicky = {}) => fetch(BASE + p, { headers: { cookie, ...hlavicky }, redirect: 'manual' });
+
+    test('doklad účtenky: stará adresa přesměruje i s dotazem, veřejná pošle soubor s ETag, nezměněný 304', async () => {
+      const vu = await verejne('receipts', f.uctenka);
+      let res = await admin.req.get(`${UC}/${f.uctenka}/soubor?download=1`);
+      assert.equal(res.status, 302);
+      assert.equal(misto(res), `${UC}/${vu}/soubor?download=1`);
+      assert.equal(res.headers.get('content-disposition'), null);
+
+      res = await admin.req.get(`${UC}/${vu}/soubor`);
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get('content-type'), 'application/pdf');
+      assert.match(res.headers.get('content-disposition'), /^inline/);
+      assert.equal(res.headers.get('cache-control'), 'private, no-cache');
+      assert.equal(await res.text(), `%PDF-1.4 dokladU ${r}`);
+      const etag = res.headers.get('etag');
+      assert.match(etag, /^"[A-Za-z0-9_-]{22}"$/);
+      assert.ok(!etag.includes(f.soubor_dokladU), 'jméno souboru ani v ETagu');
+      assert.match((await admin.req.get(`${UC}/${vu}/soubor?download=1`)).headers.get('content-disposition'), /^attachment/);
+
+      res = await sHlavickou(admin.cookie, `${UC}/${vu}/soubor`, { 'if-none-match': etag });
+      assert.equal(res.status, 304);
+      // Nový doklad má stejnou adresu: ETag se změní, prohlížeč nedostane starý.
+      await sql`UPDATE receipts SET attachment_path = ${f.soubor_dokladU2} WHERE id = ${f.uctenka}`;
+      try {
+        res = await sHlavickou(admin.cookie, `${UC}/${vu}/soubor`, { 'if-none-match': etag });
+        assert.equal(res.status, 200);
+        assert.notEqual(res.headers.get('etag'), etag);
+        assert.equal(await res.text(), `%PDF-1.4 dokladU2 ${r}`);
+      } finally {
+        await sql`UPDATE receipts SET attachment_path = ${f.soubor_dokladU} WHERE id = ${f.uctenka}`;
+      }
+    });
+
+    test('doklad přijaté faktury na veřejné adrese, účtenka bez dokladu 404', async () => {
+      const vp = await verejne('accounting_invoices', f.prijata);
+      assert.equal(misto(await admin.req.get(`${PF}/${f.prijata}/soubor`)), `${PF}/${vp}/soubor`);
+      const res = await admin.req.get(`${PF}/${vp}/soubor`);
+      assert.equal(res.status, 200);
+      assert.equal(await res.text(), `%PDF-1.4 dokladF ${r}`);
+      // Vydaná faktura pod adresou přijaté nic nevydá.
+      assert.equal((await admin.req.get(`${PF}/${await verejne('accounting_invoices', f.faktura)}/soubor`)).status, 404);
+      assert.equal((await admin.req.get(`${UC}/${'0'.repeat(32)}/soubor`)).status, 404);
+    });
+
+    test('stará adresa podle jména přesměruje na doklad záznamu, jiný soubor nevydá', async () => {
+      const vu = await verejne('receipts', f.uctenka);
+      let res = await admin.req.get(`/doklady/soubor/${f.soubor_dokladU}?download=1`);
+      assert.equal(res.status, 302);
+      assert.equal(misto(res), `${UC}/${vu}/soubor?download=1`);
+      res = await admin.req.get(`/doklady/soubor/${f.soubor_dokladF}`);
+      assert.equal(misto(res), `${PF}/${await verejne('accounting_invoices', f.prijata)}/soubor`);
+      // Soubor přílohy úkolu ani neexistující jméno se podle jména nevydá.
+      res = await admin.req.get(`/doklady/soubor/${f.soubor_priloha}`);
+      assert.equal(res.status, 404);
+      assert.ok(!(await res.text()).includes('PDF'));
+      assert.equal((await admin.req.get(`/doklady/soubor/va-neni-${r}.pdf`)).status, 404);
+    });
+
+    test('bez práva na doklad stará adresa nepřesměruje a veřejné ID neprozradí', async () => {
+      const bez = await clovek('BezUctenek', { admin: true });
+      await sql`INSERT INTO user_access (user_id, access_key, allowed) VALUES (${bez.id}, 'ucetnictvi.uctenky', FALSE)`;
+      let res = await bez.req.get(`/doklady/soubor/${f.soubor_dokladU}`);
+      assert.equal(res.status, 404);
+      assert.equal(misto(res), null);
+      assert.equal((await bez.req.get(`${UC}/${await verejne('receipts', f.uctenka)}/soubor`)).status, 403);
+      // Omezený na e-shop: účtenky nevidí vůbec.
+      res = await omezeny.req.get(`/doklady/soubor/${f.soubor_dokladU}`);
+      assert.notEqual(res.status, 302);
+      assert.equal(misto(res), null);
+    });
+
+    test('odkazy na doklady v seznamech a detailech jsou podle veřejného ID, jméno souboru v adrese není', async () => {
+      const vu = await verejne('receipts', f.uctenka);
+      const vp = await verejne('accounting_invoices', f.prijata);
+      for (const [stranka, odkaz] of [[`${UC}?q=${encodeURIComponent(`VAU${r}`)}`, `${UC}/${vu}/soubor`], [`${UC}/${vu}`, `${UC}/${vu}/soubor`],
+        [`${PF}?q=${encodeURIComponent(`VAP${r}`)}`, `${PF}/${vp}/soubor`], [`${PF}/${vp}`, `${PF}/${vp}/soubor`]]) {
+        const html = await (await admin.req.get(stranka)).text();
+        assert.ok(html.includes(`href="${odkaz}"`), `${stranka}: ${odkaz}`);
+        assert.ok(!html.includes('/doklady/soubor/'), `${stranka}: stará adresa podle jména`);
+      }
+    });
   });
 });

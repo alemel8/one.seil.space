@@ -1,17 +1,25 @@
 // Servírování příloh dokladů. Adresář data/media je od migrace na neveřejnou
-// cestu dosažitelný jen přihlášeným, přesto tu zůstávají dvě různé routy:
+// cestu dosažitelný jen přihlášeným, přesto tu zůstávají dvě různé cesty:
 //
-//   /doklady/soubor/:filename  – účtenky a faktury, stačí být přihlášen
+//   /ucetnictvi/uctenky/:id/soubor,
+//   /ucetnictvi/prijate-faktury/:id/soubor – doklad účtenky a faktury podle
+//                                záznamu, právo na Účtenky / Přijaté faktury
 //   /doklady/priloha/:id       – přílohy záznamů (attachments), rozhoduje vlastník
 //
-// Rozdíl je záměrný. U účtenky je jedno, který z týmu si ji otevře. U výplatní
-// pásky ne – a název souboru o vlastníkovi nic neříká, takže se musí rozhodovat
-// podle záznamu v databázi.
+// V adrese je veřejné ID záznamu (src/verejne-adresy.js), ne jméno souboru
+// ani pořadové číslo. Stará adresa /doklady/soubor/:filename jen přesměruje
+// na doklad záznamu; soubor, který k účtence ani faktuře nepatří, nevydá.
+//
+// Rozdíl mezi doklady a přílohami je záměrný. U účtenky je jedno, který
+// z účetních si ji otevře. U výplatní pásky ne – rozhoduje se podle záznamu
+// v databázi.
 
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { MEDIA_DIR, mimeForFile, rozhodniStazeniPrilohy } from '../attachments.js';
 import { getDb } from '../db.js';
+import { isAllowed, matchAccessItem } from '../access.js';
 import { poptavkaViditelna, vidiPoptavkyBezOmezeni } from '../poptavky.js';
 
 // Co prohlížeč umí bezpečně ukázat. Zbytek se nabídne ke stažení – XML ani
@@ -37,31 +45,76 @@ function disposition(typ, name) {
  * pro API pletařek, src/routes/eshop-api.js) se stejnými hlavičkami: typ,
  * délka, jméno (inline jen typy z NAHLED_MIME), nosniff a soukromá cache.
  */
-export function posliSoubor(reply, { full, buf = null, name, mime, download }) {
+export function posliSoubor(reply, { full, buf = null, name, mime, download, cache = 'private, max-age=3600' }) {
   const inline = !download && NAHLED_MIME.has(mime);
   reply.header('Content-Type', mime);
   reply.header('Content-Length', buf ? buf.length : statSync(full).size);
   reply.header('Content-Disposition', disposition(inline ? 'inline' : 'attachment', name));
   reply.header('X-Content-Type-Options', 'nosniff');
-  reply.header('Cache-Control', 'private, max-age=3600');
+  reply.header('Cache-Control', cache);
   return reply.send(buf ?? createReadStream(full));
+}
+
+// Adresa detailu záznamu, pod kterou je jeho doklad (…/:id/soubor).
+const DOKLADY = Object.freeze({
+  uctenka: '/ucetnictvi/uctenky',
+  faktura: '/ucetnictvi/prijate-faktury',
+});
+
+/**
+ * Pošle doklad záznamu. Adresa po nahrání nového dokladu zůstává stejná
+ * (jméno souboru v ní není), proto místo hodinové cache ETag podle souboru
+ * a no-cache: prohlížeč se zeptá a nezměněný doklad dostane jako 304.
+ */
+async function posliDoklad(sql, druh, request, reply) {
+  const [r] = druh === 'faktura'
+    ? await sql`SELECT attachment_path FROM accounting_invoices WHERE id = ${String(request.params.id)} AND type = 'received'`
+    : await sql`SELECT attachment_path FROM receipts WHERE id = ${/^\d{1,10}$/.test(request.params.id) ? Number(request.params.id) : 0}`;
+  if (!r?.attachment_path) return reply.code(404).send('Soubor nenalezen.');
+
+  const name = path.basename(String(r.attachment_path));
+  const full = path.join(MEDIA_DIR, name);
+  if (!existsSync(full)) return reply.code(404).send('Soubor nenalezen.');
+
+  const st = statSync(full);
+  const etag = `"${createHash('sha1').update(`${name}:${st.size}:${st.mtimeMs}`).digest('base64url').slice(0, 22)}"`;
+  reply.header('ETag', etag);
+  if (request.headers['if-none-match'] === etag) {
+    return reply.code(304).header('Cache-Control', 'private, no-cache').send();
+  }
+  return posliSoubor(reply, {
+    full, name, mime: mimeForFile(name), download: request.query.download === '1', cache: 'private, no-cache',
+  });
 }
 
 export default async function documentsRoutes(fastify) {
   const sql = getDb();
 
+  fastify.get('/ucetnictvi/uctenky/:id/soubor', (request, reply) => posliDoklad(sql, 'uctenka', request, reply));
+  fastify.get('/ucetnictvi/prijate-faktury/:id/soubor', (request, reply) => posliDoklad(sql, 'faktura', request, reply));
+
+  // Stará adresa podle jména souboru (záložky, otevřené stránky): přesměruje
+  // na doklad záznamu, jen když na něj má člověk právo – jinak by z adresy
+  // vyčetl veřejné ID záznamu, který nevidí. Omezenému na e-shopy hlídá
+  // strážce rozsahu (souborDokladu v src/rozsah-eshopu.js) ještě před tím.
   fastify.get('/doklady/soubor/:filename', async (request, reply) => {
     if (!request.user) return reply.code(401).send('Unauthorized');
 
     const name = path.basename(request.params.filename || '');
     if (!/^[A-Za-z0-9._-]+$/.test(name)) return reply.code(400).send('Neplatný název souboru.');
 
-    const full = path.join(MEDIA_DIR, name);
-    if (!existsSync(full)) return reply.code(404).send('Soubor nenalezen.');
+    const [r] = await sql`
+      SELECT * FROM (
+        SELECT 1 AS poradi, 'uctenka' AS druh, id::text AS id FROM receipts WHERE attachment_path = ${name}
+        UNION ALL
+        SELECT 2, 'faktura', id FROM accounting_invoices WHERE type = 'received' AND attachment_path = ${name}
+      ) x ORDER BY poradi LIMIT 1`;
+    const cil = r && `${DOKLADY[r.druh]}/${r.id}/soubor`;
+    if (!cil || !isAllowed(request.user, matchAccessItem(cil))) return reply.code(404).send('Soubor nenalezen.');
 
-    return posliSoubor(reply, {
-      full, name, mime: mimeForFile(name), download: request.query.download === '1',
-    });
+    // Staré id v adrese přepíše na veřejné ID onSend (src/verejne-adresy.js).
+    const i = request.url.indexOf('?');
+    return reply.redirect(cil + (i === -1 ? '' : request.url.slice(i)), 302);
   });
 
   // Přílohy záznamů – mzdy, platby, osobní dokumenty, rozpisy prací, úkoly,

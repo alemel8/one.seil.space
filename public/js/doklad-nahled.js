@@ -7,7 +7,7 @@
    Použití deklarativně – stačí atributy, obsluha je delegovaná, takže
    funguje i na řádcích vykreslených dodatečně:
 
-     <a href="/doklady/soubor/x.jpg"
+     <a href="/ucetnictvi/uctenky/<veřejné ID>/soubor"
         data-nahled data-nahled-nazev="x.jpg" data-nahled-typ="image/jpeg"
         data-nahled-velikost="384000">…</a>
 

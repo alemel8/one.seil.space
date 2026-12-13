@@ -7,7 +7,7 @@
   const agenda  = hotove ? 'Pokladna' : 'Ostatní závazky';
   const bezDph  = receipt.vat_deductible === false;
   const chybi   = receipt.attachment_path && receipt.attachment_missing;
-  const fileUrl = receipt.attachment_path && !chybi ? '/doklady/soubor/' + receipt.attachment_path : null;
+  const fileUrl = receipt.attachment_path && !chybi ? '/ucetnictvi/uctenky/' + receipt.id + '/soubor' : null;
   // Režim úprav (src/upravy.js): jediný formulář záznamu, tužka v hlavičce
   // vždy; bez JS otevře úpravy ?upravit=1, Zrušit vede na čistou adresu.
   const rezim   = rezimUprav ? 'upravy' : 'zobrazeni';

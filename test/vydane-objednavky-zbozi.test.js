@@ -314,10 +314,10 @@ describe('vydané objednávky zboží proti serveru', { skip: PRESKOCIT }, () =>
     };
     const svoje = await nahraj(f.vo, `potvrzeni-${r}.pdf`);
     const cizi = await nahraj(f.voBezSystemu, `seil-${r}.pdf`);
-    assert.equal((await u.A.req.get(`/doklady/priloha/${svoje}`)).status, 200);
-    assert.equal((await u.U.req.get(`/doklady/priloha/${svoje}`)).status, 200, 'člen s výchozím právem');
+    assert.equal((await u.A.req.get(await verejna(sql, `/doklady/priloha/${svoje}`))).status, 200);
+    assert.equal((await u.U.req.get(await verejna(sql, `/doklady/priloha/${svoje}`))).status, 200, 'člen s výchozím právem');
     assert.equal((await u.Z.req.get(`/doklady/priloha/${svoje}`)).status, 403, 'správce bez zboží');
-    assert.equal((await u.O.req.get(`/doklady/priloha/${svoje}`)).status, 200, 'omezený, svůj e-shop');
+    assert.equal((await u.O.req.get(await verejna(sql, `/doklady/priloha/${svoje}`))).status, 200, 'omezený, svůj e-shop');
     // Rozsah hlídá strážce (src/rozsah-eshopu.js, pravidlo /doklady/priloha/:id).
     assert.equal((await u.O.req.get(`/doklady/priloha/${cizi}`)).status, 404, 'omezený, SEIL bez e-shopu');
     const html = await (await u.A.req.get(await adr(`${VO}/${f.vo}`))).text();

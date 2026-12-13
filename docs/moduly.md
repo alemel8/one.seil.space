@@ -586,8 +586,15 @@ Soubory chodí dvěma cestami:
 
 | Cesta | Kdo se dostane | K čemu |
 |---|---|---|
-| `GET /doklady/soubor/:filename` | kdokoli přihlášený | účtenky a faktury |
+| `GET /ucetnictvi/uctenky/:id/soubor`, `GET /ucetnictvi/prijate-faktury/:id/soubor` | kdo má právo na Účtenky / Přijaté faktury | doklad účtenky a přijaté faktury |
 | `GET /doklady/priloha/:id` | rozhoduje se podle záznamu v DB | mzdy, platby, dokumenty, rozpisy prací, přílohy úkolů a poptávek, ukázky práce pletařek |
+
+V adrese je veřejné ID záznamu nebo přílohy (`src/verejne-adresy.js`), ne jméno
+souboru ani pořadové číslo. Doklad má adresu stejnou i po nahrání nového
+souboru, proto jde s `ETag` a `Cache-Control: private, no-cache` (nezměněný
+doklad prohlížeč dostane jako 304). Stará adresa `/doklady/soubor/:filename`
+jen přesměruje na doklad účtenky nebo přijaté faktury, a to jen člověku
+s právem na ni; jiný soubor podle jména nevydá (404).
 
 Druhá cesta je nutná proto, že u výplatní pásky nestačí „je přihlášen" – jeden
 zaměstnanec by dosáhl na pásku druhého. Mzdové a osobní přílohy dostane jen
@@ -610,7 +617,7 @@ PDF v iframu, plus stažení a otevření v novém panelu. Napojuje se deklarati
 obsluha je delegovaná, takže funguje i na dodatečně vykreslených řádcích:
 
 ```html
-<a href="/doklady/soubor/x.jpg" data-nahled
+<a href="/ucetnictvi/uctenky/<veřejné ID>/soubor" data-nahled
    data-nahled-nazev="x.jpg" data-nahled-typ="image/jpeg" data-nahled-velikost="384000">…</a>
 ```
 
@@ -777,8 +784,7 @@ z importu s pozdějším datem z Airtable jde dál ukládat.
 e-mailu, registrace, zdroj, pozvánka, externí ID a ID z Airtable jsou jen ke
 čtení a routa je nečte. **Ukázky práce** jsou přílohy s kategorií `ukazka`
 (`attachments.pletarka_id`); soubor má vždy jméno s náhodnou částí
-(`pletarka-<16 hex>`), protože `/media/` a `/doklady/soubor/` vydají soubor
-podle jména. Otevřou se jen přes `/doklady/priloha/:id` s právem
+(`pletarka-<16 hex>`), protože `/media/` vydá soubor podle jména. Otevřou se jen přes `/doklady/priloha/:id` s právem
 `crm.pletarky` (jinak 403, i pro správce). Vždy jen JPEG, PNG a WebP (typ
 podle prvních bajtů); z registrace a importu se ukládají beze změny, od
 obsluhy (do 20 MB na soubor) zmenšené jako doklady.

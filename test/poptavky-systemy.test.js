@@ -326,8 +326,8 @@ describe('poptávky po systémech proti serveru', { skip: PRESKOCIT }, () => {
 
   test('přílohy: cizí poptávka nenalezená jako její detail, vlastní systém 200, bez práva 403', async () => {
     assert.equal((await u.R.req.get(`/doklady/priloha/${pop.b.priloha}`)).status, 404, 'id příloh jdou po sobě, 403 by cizí prozradilo');
-    assert.equal((await u.R.req.get(`/doklady/priloha/${pop.a.priloha}`)).status, 200);
-    assert.equal((await u.P.req.get(`/doklady/priloha/${pop.b.priloha}`)).status, 200);
+    assert.equal((await u.R.req.get(await verejna(sql, `/doklady/priloha/${pop.a.priloha}`))).status, 200);
+    assert.equal((await u.P.req.get(await verejna(sql, `/doklady/priloha/${pop.b.priloha}`))).status, 200);
     assert.equal((await u.N.req.get(`/doklady/priloha/${pop.a.priloha}`)).status, 403, 'bez práva na Přijaté poptávky nic');
   });
 

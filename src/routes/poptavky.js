@@ -258,8 +258,8 @@ export default async function poptavkyRoutes(fastify) {
       try {
         await addAttachment(sql, 'poptavka', id, {
           ...s, category: kategorie,
-          // Náhodná část jména: /media/ i /doklady/soubor/ servírují soubor podle
-          // jména každému přihlášenému, osobní fotka zákazníka se nesmí dát uhodnout.
+          // Náhodná část jména: /media/ servíruje soubor podle jména každému
+          // přihlášenému, osobní fotka zákazníka se nesmí dát uhodnout.
           baseName: `poptavka-${randomBytes(8).toString('hex')}`,
           uploadedBy: request.user.id, archive: false, log: request.log,
         });
