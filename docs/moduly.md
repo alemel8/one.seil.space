@@ -1567,14 +1567,19 @@ návratový kód 1 nezpůsobí); pak se token zruší.
 
 ---
 
-## Nákup: Vydané poptávky a Přijaté nabídky (`src/routes/nakupni-doklady.js`, `src/nakupni-doklady.js`)
+## Nákup: Vydané poptávky, Přijaté nabídky a Vydané objednávky zboží (`src/routes/nakupni-doklady.js`, `src/nakupni-doklady.js`)
 
 Nákupní strana (rozhodnutí majitele 6. 12. 2026, migrace 068): Účetnictví →
 Poptávky → **Vydané poptávky** (dodavatelům, `VP26-0001`) a Účetnictví →
-Nabídky → **Přijaté nabídky** (od dodavatelů, `PN26-0001`). Je to evidence
-s navázáním: One SEIL poptávku dodavateli neposílá a z nabídky nevzniká
-objednávka. Přízi pro Dílnu dál objednává admin podle e-mailu „Objednat
-u dodavatele“.
+Nabídky → **Přijaté nabídky** (od dodavatelů, `PN26-0001`). Od migrace 080
+(rozhodnutí majitele 13. 12. 2026) i Účetnictví → Objednávky → **Vydané
+objednávky**, záložka Zboží (`VO26-0001`, `/ucetnictvi/vydane-objednavky/zbozi`):
+„buď objednám práci, nebo zboží“. Je to evidence s navázáním: One SEIL
+dodavateli nic neposílá, objednávku odešle majitel sám a přepne ji na
+Objednaná. E-mail webu Dílny „Objednat u dodavatele“ je od 13. 12. 2026
+vypnutý. Další etapy (hromadná objednávka z Přijatých objednávek, objednávka
+TOP při expedici Toneráčku, faktury k objednávkám) popisuje
+`.claude/plany/vydane-objednavky-dodavatelum.md`.
 
 Data jsou ve vlastní tabulce `nakupni_doklady` s druhem, oddělená od poptávek
 a nabídek zákazníků (API e-shopů, souhlasy, lhůty mazání, rozsah po systémech).
@@ -1583,26 +1588,37 @@ e-shopu. Každý dotaz podle id filtruje druh a routa s `:id` nese druh v
 `config`; preHandler pluginu ověří, že doklad toho druhu existuje, jinak 404.
 Routa bez druhu v `config` skončí chybou 500, ne dokladem bez kontroly.
 
-**Práva.** `ucetnictvi.vydane-poptavky` a `ucetnictvi.prijate-nabidky`
-(`finance: false`) převzaly v migraci uložené hodnoty `ucetnictvi.prijate-faktury`:
-kdo vidí faktury dodavatelů, vidí i jejich nabídky. Rozsah po systémech není,
-systém (`shop_id`, prázdný = SEIL) je jen filtr seznamu.
+**Práva.** `ucetnictvi.vydane-poptavky`, `ucetnictvi.prijate-nabidky` (migrace
+068) a `ucetnictvi.vydane-objednavky-zbozi` (migrace 080), všechny `finance: false`,
+převzaly uložené hodnoty `ucetnictvi.prijate-faktury`: kdo vidí faktury
+dodavatelů, vidí i jejich nabídky a objednávky. Systém (`shop_id`, prázdný =
+SEIL) je filtr seznamu a řídí se jím rozsah e-shopů (`src/rozsah-eshopu.js`):
+omezený člověk vidí jen doklady svých e-shopů a bez e-shopu nezaloží nic.
+Objednávky zboží leží pod adresou objednávek práce (ta je `adminOnly`
+a `bezEshopu`); strážce bere nejdelší shodu cesty, takže `/zbozi` hlídá vlastní
+klíč. V menu je jediná položka Vydané objednávky: položka zboží má v katalogu
+`menuPod` a do menu jde pod svým názvem „Vydané objednávky – zboží“ jen tomu,
+kdo práci nevidí. Kdo vidí obojí, má nad oběma seznamy přepínač Práce / Zboží
+(`views/includes/vydane-objednavky-druh.ejs`).
 
-| Route (obě agendy, `/ucetnictvi/vydane-poptavky` a `/ucetnictvi/prijate-nabidky`) | Popis |
+| Route (tři agendy, `/ucetnictvi/vydane-poptavky`, `/ucetnictvi/prijate-nabidky` a `/ucetnictvi/vydane-objednavky/zbozi`) | Popis |
 |---|---|
-| `GET …` | Seznam: záložky podle stavu (poptávky Otevřené, Zodpovězené, Zrušené, Vše; nabídky Nové, Schválené, Odmítnuté, Vše), hledání (`?q=` číslo dokladu i navázaného dokladu, předmět, číslo nabídky dodavatele, název a IČO dodavatele), filtr systému (`?system=` id, `seil`), stránkování |
-| `POST …/vytvorit` | Modál Nová poptávka / Nová nabídka: předmět (povinný), dodavatel z CRM (`vyber.js`), systém, měna, termín. Číslo z roční řady, 303 na detail v úpravách |
+| `GET …` | Seznam: záložky podle stavu (poptávky Otevřené, Zodpovězené, Zrušené, Vše; nabídky Nové, Schválené, Odmítnuté, Vše; objednávky Otevřené, Dodané, Zrušené, Vše), hledání (`?q=` číslo dokladu i navázaného dokladu, u objednávky i číslo vydané nabídky Q, předmět, číslo dodavatele, název a IČO dodavatele), filtr systému (`?system=` id, `seil`), stránkování |
+| `POST …/vytvorit` | Modál Nová poptávka / nabídka / objednávka: předmět (povinný), dodavatel z CRM (`vyber.js`), systém, měna, termín. Objednávka bez dodavatele a se systémem převezme dodavatele zboží e-shopu (`shops.dodavatel_crm_company_id`). Číslo z roční řady, 303 na detail v úpravách |
 | `GET …/:id` | Detail: Položky, Co poptáváme / Podmínky nabídky, Dodavatel, Vyřízení, Navázané doklady, Přílohy, Historie, Smazání |
 | `POST …/:id` | Uložení hlavičky i řádků jedním režimem úprav, pod zámkem dokladu |
 | `POST …/:id/prilohy`, `…/:id/prilohy/:pid/smazat` | Přílohy (PDF nabídky, ceník, specifikace), soubor pod náhodným jménem `nakup-<16 hex>` |
 | `POST …/:id/smazat` | Smazání i s řádky, historií a přílohami (soubory z disku až po commitu) |
 | `POST /ucetnictvi/prijate-nabidky/z-poptavky/:id` | „Vytvořit přijatou nabídku“ z vydané poptávky (`:id` je id poptávky) |
+| `POST /ucetnictvi/vydane-objednavky/zbozi/z-nabidky/:id` | „Vytvořit vydanou objednávku“ z přijaté nabídky (`:id` je id nabídky) |
 
 **Stavy.** Vydaná poptávka: Rozpracovaná, Odeslaná, Zodpovězená, Zrušená.
 Zodpovězenou ručně nastavit nejde, vzniká přijatou nabídkou a dokud nabídka
 existuje, stav poptávky je zamčený. Přijatá nabídka: Nová, Schválená,
-Odmítnutá. Platnost (`plati_do`) je jen upozornění u Nové nabídky. Doklad jde
-upravit v každém stavu, změna stavu jde do historie.
+Odmítnutá. Platnost (`plati_do`) je jen upozornění u Nové nabídky. Vydaná
+objednávka: Rozpracovaná, Objednaná, Dodaná, Zrušená, všechny ručně; termín
+dodání `dodat_do`. Doklad jde upravit v každém stavu, změna stavu jde do
+historie.
 
 **Vytvořit přijatou nabídku** (`vytvorPrijatouNabidku`): POST je pod adresou
 přijatých nabídek, strážce hlídá Přijaté nabídky a routa navíc chce Vydané
@@ -1613,8 +1629,21 @@ zkopíruje předmět, dodavatele, kontakt, systém, měnu, přepínač DPH a ř�
 cen, poptávku přepne na Zodpovězená a zapíše událost na obou. Nabídka jde
 založit i bez poptávky (dodavatel ji poslal sám).
 
+**Vytvořit vydanou objednávku** (`vytvorVydanouObjednavku`): totéž o krok dál.
+POST je pod adresou objednávek zboží (strážce hlídá zboží), preHandler chce
+právo Přijaté nabídky. Zamkne nabídku, existující objednávku vrátí, odmítnutá
+nabídka objednávku nevytvoří. Zkopíruje dodavatele, kontakt, systém, měnu,
+přepínač DPH, předmět a řádky **i s cenami**, nabídku Nová přepne na Schválená
+a zapíše událost na obou. Objednávka jde založit i bez nabídky.
+
+**Vydaná nabídka zákazníkovi** (jen objednávka, pole `nabidka`): číslo Q26-…,
+ze kterého zboží vychází, ukládá se jako `nabidka_id`. Nové číslo musí patřit
+nabídce, kterou uživatel smí vidět (`nabidkaPodleCisla` v `src/nabidky.js`),
+jinak chyba a nic se neuloží. Číslo beze změny vazbu nechá, prázdné ji zruší.
+Totéž pole má i objednávka práce.
+
 **Řádky** (`radkyNakupu`): název, kód, počet (desetinný, nejvýš tři místa,
-prázdný = 1), jednotka, cena za jednotku (jen nabídka, nejvýš dvě místa,
+prázdný = 1), jednotka, cena za jednotku (nabídka a objednávka, nejvýš dvě místa,
 prázdná = bez ceny), poznámka. Desetinná čárka i tečka, mezery se zahodí.
 Řádek bez názvu se neuloží, tím se maže. Součet se počítá v haléřích a ukládá
 se jen řádek, ne součet. Ceny dodavatele jsou výchozí bez DPH, přepínač
@@ -1626,19 +1655,26 @@ osoba jen z kontaktů vybrané firmy. Nový kontakt jiné firmy se neuloží (z�
 prázdný), kontakt beze změny zůstane, pokud se nezměnila firma. Bez firmy není
 ani kontakt.
 
-**Mazání.** Vydanou poptávku jde smazat jen bez přijaté nabídky (`ON DELETE
-RESTRICT`), přijatou nabídku jen ve stavu Nová. Smazání nabídky vrátí poptávku
-ze Zodpovězené na Odeslanou. Pořadí zámků je všude poptávka, pak nabídka.
+**Mazání.** Doklad s následníkem smazat nejde (`ON DELETE RESTRICT`): poptávku
+s nabídkou ani nabídku s objednávkou. Přijatou nabídku jen ve stavu Nová,
+vydanou objednávku jen Rozpracovanou. Smazání nabídky vrátí poptávku ze
+Zodpovězené na Odeslanou, smazání objednávky stav nabídky nemění, jen zapíše
+událost. Pořadí zámků je všude předchůdce, pak doklad.
 
-**Navázané doklady** na obou detailech: poptávka → nabídka. Navázaný doklad
-druhé agendy má odkaz jen s jejím právem, jinak jen číslo a stav textem.
+**Navázané doklady** na všech detailech sdílenou kartou
+(`views/includes/navazane-doklady.ejs`, `retezNakupu`): celý řetěz poptávka →
+nabídka → objednávka, u objednávky před ním vydaná nabídka zákazníkovi.
+Doklad agendy, kterou uživatel nevidí, má jen číslo bez odkazu. Pod posledním
+dokladem je další krok: tlačítko jen s právem cílové agendy, jinak důvod.
 
-**Hledání** (`src/hledani.js`): skupiny `vydane-poptavky` a `prijate-nabidky`
-hledají týmiž sloupci jako seznam (`hledaniNakupu`) a odkaz „Všechny
-v seznamu“ otevře záložku Vše.
+**Hledání** (`src/hledani.js`): skupiny `vydane-poptavky`, `prijate-nabidky`
+a `vydane-objednavky-zbozi` hledají týmiž sloupci jako seznam
+(`hledaniNakupu`) a odkaz „Všechny v seznamu“ otevře záložku Vše.
 
-Mimo rozsah: odeslání vydané poptávky e-mailem, nákupní objednávka z přijaté
-nabídky, porovnání nabídek víc dodavatelů, DPH po řádcích, záložka Nákup v CRM.
+Mimo rozsah: odeslání vydané poptávky nebo objednávky e-mailem, porovnání
+nabídek víc dodavatelů, DPH po řádcích, záložka Nákup v CRM. Hromadná
+objednávka, objednávka TOP při expedici a faktury k objednávkám jsou další
+etapy (viz plán výše).
 
 ---
 
@@ -1677,8 +1713,13 @@ výdělky konkrétních lidí. Migrace 054 na ni převedla uložená práva z `l
   Tlačítko je jen bez překážky, jinak karta K fakturaci řekne proč; totéž hlídá
   `prekazkaSmazani()` pod zámkem řádku. Soubory příloh se mažou až po zápisu a jen ty,
   na které neukazuje nic dalšího (`attachment_files`). Smazání jde do logu.
-- Globální hledání má skupinu Vydané objednávky (jen správce), hledá v týchž sloupcích
+- Globální hledání má skupinu Vydané objednávky – práce (jen správce), hledá v týchž sloupcích
   jako filtr seznamu (`podminkaPodkladu()` v `src/hr.js`).
+- Vydaná nabídka zákazníkovi (pole `nabidka`, migrace 080): číslo Q26-…, ze kterého
+  práce vychází, jako předchozí krok řetězu; ověření stejně jako u objednávky zboží.
+  Detail má odkaz na nabídku, když ji uživatel smí vidět.
+- Od migrace 080 je to záložka Práce stránky Vydané objednávky. Kdo vidí i zboží,
+  má nad seznamem přepínač Práce / Zboží (sekce Nákup výše).
 
 ---
 
@@ -2845,7 +2886,7 @@ smí) a rozhoduje čistá funkce `rozhodniStazeniPrilohy()`; routa
 | úkol (`task_id`) | každý přihlášený (pracovní materiál) |
 | poptávka (`poptavka_id`) | kdo má `ucetnictvi.poptavky` (i správce jen s ním) a poptávku smí vidět: svůj systém, nebo ji vyřizuje; jinak 404 jako detail poptávky, aby postupně zkoušená id nic neprozradila |
 | ukázka práce pletařky (`pletarka_id`) | kdo má `crm.pletarky` (i správce jen s ním), bez dalšího rozsahu; jinak 403 |
-| nákupní doklad (`nakupni_doklad_id`) | podle druhu dokladu (`PRAVA_PRILOH_NAKUPU`): vydaná poptávka s `ucetnictvi.vydane-poptavky`, přijatá nabídka s `ucetnictvi.prijate-nabidky`, i správce jen s ním; jinak 403. Druh bere SELECT z `nakupni_doklady`, neznámý druh 404 |
+| nákupní doklad (`nakupni_doklad_id`) | podle druhu dokladu (`PRAVA_PRILOH_NAKUPU`): vydaná poptávka s `ucetnictvi.vydane-poptavky`, přijatá nabídka s `ucetnictvi.prijate-nabidky`, vydaná objednávka s `ucetnictvi.vydane-objednavky-zbozi`, i správce jen s ním; jinak 403. Druh bere SELECT z `nakupni_doklady`, neznámý druh 404 |
 
 Řádek bez žádného sloupce z tabulky, tedy vlastník, o kterém kód neví,
 dostane 404 a varování v logu („příloha bez známého vlastníka“). Nový vlastník
@@ -2920,7 +2961,7 @@ Vše admin-only.
 | `POST /nastaveni/eshopy/:id/rady/vytvorit\|ulozit`, `POST …/rady/:radaId/aktivni` | Číselné řady e-shopu. Adresa určuje okruh, cizí řady se POST nedotkne. `GET /nastaveni/ciselne-rady` přesměruje na Nastavení firmy |
 | `GET /nastaveni/eshopy`, `POST /nastaveni/eshopy/vytvorit` | Seznam e-shopů, založení nového (slug jen malá písmena, číslice a pomlčky) |
 | `GET /nastaveni/eshopy/:id` | Detail e-shopu po záložkách (`?tab=zakladni\|identita\|rady\|napojeni\|expedice\|marketing\|healthchecky`) |
-| `POST /nastaveni/eshopy/:id/zakladni` | Název, URL a stav e-shopu; slug je neměnný |
+| `POST /nastaveni/eshopy/:id/zakladni` | Název, URL a stav e-shopu, dodavatel zboží (firma z CRM, jen když pole přišlo); slug je neměnný |
 | `POST /nastaveni/eshopy/:id/identita` | Identita e-shopu v e-mailech |
 | `POST /nastaveni/eshopy/:id/eshop-klic/vytvorit`, `…/eshop-klic/:keyId/zrusit` | Klíče pro `/api/eshop` (ne pro Toneráček) |
 | `POST /nastaveni/eshopy/:id/webhook-secret` | Tajemství pro volání e-shopu: podání balíku a pozvánky pletařek (`akce=vygenerovat\|nastavit\|vymazat`; ne pro Toneráček) |
@@ -2934,7 +2975,7 @@ Vše admin-only.
 
 Detail běží na `?tab=` se serverovým renderem (stejně jako detail člena
 a projektu) a načítá jen data otevřené záložky; ostatní dostává šablona
-prázdná. Záložky: `zakladni` (název, URL, stav; slug jen pro čtení),
+prázdná. Záložky: `zakladni` (název, URL, stav, dodavatel zboží pro vydané objednávky; slug jen pro čtení),
 `identita`, `napojeni` (klíče `/api/eshop`, tajemství pro volání e-shopu),
 `expedice` (adresa skladu, dny a čas expedice, poslední běhy), `marketing` (marže, práh PNO,
 platformy, poslední stažení), `poptavky` (výrobní kroky, lhůta uchování,

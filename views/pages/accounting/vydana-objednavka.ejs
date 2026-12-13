@@ -77,6 +77,12 @@
         <%- include('../../includes/pole', { pole: { label: 'Firma (klient)', name: 'firma', typ: 'select', form: F,
           moznosti: firmyMoznosti, prazdna: '– bez firmy –', value: podklad.crm_company_id || '',
           zobraz: podklad.firma || '' } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Vydaná nabídka zákazníkovi', name: 'nabidka', form: F, tridaHodnoty: 'pole-mono',
+          value: podklad.nabidka_cislo || '', zobraz: podklad.nabidka_cislo || 'bez nabídky', placeholder: 'Q26-0001', maxlength: 40,
+          hint: 'Číslo vydané nabídky, ze které práce vychází. Prázdné = bez vazby.' } }) %>
+        <% if (nabidkaUrl) { %>
+        <a href="<%= nabidkaUrl %>" class="jen-zobrazeni" style="font-size:13px;color:var(--link);text-decoration:none;margin-top:-8px;" data-nabidka>Otevřít nabídku <%= podklad.nabidka_cislo %> →</a>
+        <% } %>
         <%- include('../../includes/pole', { pole: { label: 'Čísla zakázek', name: 'kody', form: F, tridaHodnoty: 'pole-mono',
           value: (podklad.kody || []).join(', '), hint: 'Víc čísel oddělte čárkou.' } }) %>
         <%- include('../../includes/pole', { pole: { label: 'Lokalita', name: 'lokality', typ: 'textarea', rows: 2, form: F,

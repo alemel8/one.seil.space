@@ -158,6 +158,13 @@ describe('přílohy nákupních dokladů', () => {
       undefined, 'Přijaté faktury nestačí, práva převzala jen migrace');
     povoleno(clen(CIZI), poptavka, 'člen bez uloženého záznamu (výchozí „vidí“)');
     povoleno(spravce(SPRAVCE), nabidka);
+    // Objednávka zboží (migrace 080): vlastní právo, právo práce nestačí.
+    const objednavka = radek({ nakupni_doklad_id: 'nd4', nakupni_druh: 'vydana_objednavka' });
+    odepreno(spravce(SPRAVCE, { 'ucetnictvi.vydane-objednavky-zbozi': false }), objednavka, 403,
+      'pokus o přílohu nákupního dokladu bez práva ucetnictvi.vydane-objednavky-zbozi', 'správce bez zboží');
+    odepreno(clen(CIZI, { 'ucetnictvi.vydane-objednavky-zbozi': false, 'ucetnictvi.prijate-nabidky': true }), objednavka, 403,
+      undefined, 'Přijaté nabídky nestačí');
+    povoleno(clen(CIZI), objednavka, 'člen bez uloženého záznamu (výchozí „vidí“)');
   });
 
   test('nákupní doklad neznámého druhu (chybí JOIN): 404 a varování', () => {

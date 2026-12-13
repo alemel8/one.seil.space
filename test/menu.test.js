@@ -234,7 +234,9 @@ describe('práva', () => {
   });
 
   test('prázdná skupina ani prázdná sekce se nezobrazí', () => {
-    const bezObjednavek = sestavMenu(spravce({ 'ucetnictvi.objednavky': false, 'ucetnictvi.vydane-objednavky': false }), '/');
+    const bezObjednavek = sestavMenu(spravce({
+      'ucetnictvi.objednavky': false, 'ucetnictvi.vydane-objednavky': false, 'ucetnictvi.vydane-objednavky-zbozi': false,
+    }), '/');
     assert.equal(skupina(bezObjednavek, 'objednavky'), undefined);
     assert.ok(skupina(bezObjednavek, 'faktury'));
     assert.ok(uzly(bezObjednavek).every(u => !u.polozky || u.polozky.length > 0), 'žádný prázdný seznam');
@@ -256,6 +258,26 @@ describe('práva', () => {
     assert.equal(sekce(sestavMenu(spravce({ 'monitoring.vps': false }), '/'), 'monitoring').odkaz, '/monitoring/prehled');
     const bezPrehledu = sestavMenu(spravce({ 'monitoring.prehled': false, 'monitoring.vps': false }), '/');
     assert.equal(sekce(bezPrehledu, 'monitoring').odkaz, '/monitoring/domeny');
+  });
+
+  test('Vydané objednávky jednou: zboží (menuPod) pod prací, kdo práci nevidí, má zboží na jejím místě', () => {
+    const ZBOZI = 'ucetnictvi.vydane-objednavky-zbozi';
+    // Správce vidí obojí: v menu jen práce, na adresách zboží svítí ona.
+    const naZbozi = sestavMenu(spravce(), '/ucetnictvi/vydane-objednavky/zbozi/abc');
+    assert.deepEqual(skupina(naZbozi, 'objednavky').polozky.map(s => s.klic), ['ucetnictvi.objednavky', 'ucetnictvi.vydane-objednavky']);
+    assert.deepEqual(svitici(naZbozi), ['ucetnictvi.vydane-objednavky']);
+    assert.equal(naZbozi.aktivniKlic, 'ucetnictvi.vydane-objednavky');
+    assert.ok(skupina(naZbozi, 'objednavky').otevrena);
+    // Člen týmu (práce je adminOnly) má zboží s jeho popiskem a adresou.
+    const clen = sestavMenu(uzivatel(), '/ucetnictvi/vydane-objednavky/zbozi');
+    const zbozi = skupina(clen, 'objednavky').polozky.find(s => s.klic === ZBOZI);
+    assert.deepEqual([zbozi.label, zbozi.odkaz, zbozi.aktivni], ['Vydané objednávky – zboží', '/ucetnictvi/vydane-objednavky/zbozi', true]);
+    assert.deepEqual(svitici(clen), [ZBOZI]);
+    // Bez práva na zboží nic; správce bez zboží má práci jako dřív.
+    assert.ok(!stranky(sestavMenu(uzivatel({ access: { [ZBOZI]: false } }), '/')).some(s => s.klic === ZBOZI));
+    const spravceBezZbozi = sestavMenu(spravce({ [ZBOZI]: false }), '/ucetnictvi/vydane-objednavky/zbozi');
+    assert.deepEqual(skupina(spravceBezZbozi, 'objednavky').polozky.map(s => s.klic), ['ucetnictvi.objednavky', 'ucetnictvi.vydane-objednavky']);
+    assert.deepEqual(svitici(spravceBezZbozi), [], 'na stránce 403 zboží nesvítí ani práce');
   });
 
   test('člen týmu bez role správce: nic adminOnly', () => {

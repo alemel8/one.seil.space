@@ -33,7 +33,10 @@ export const MENU_SEKCE = [
   { sekce: 'lide',       cesta: '/lide',      jenSpravce: true },
 ];
 
-/** Stránka menu: list katalogu, nebo odkaz menu, který řídí list `pravo`. */
+/**
+ * Stránka menu: list katalogu, nebo odkaz menu, který řídí list `pravo`.
+ * `menuPod` je klíč listu, pod kterým se stránka v menu schová (src/access.js).
+ */
 function stranka(uzel) {
   const odkazMenu = druhUzlu(uzel) === 'odkaz';
   return {
@@ -42,6 +45,7 @@ function stranka(uzel) {
     label: uzel.label,
     path: uzel.path,
     exact: Boolean(uzel.exact),
+    menuPod: odkazMenu ? null : (uzel.menuPod ?? null),
   };
 }
 
@@ -65,6 +69,7 @@ const KOSTRA = MENU_SEKCE.map(({ sekce, samostatna = false, cesta = null, jenSpr
 });
 
 const STRANKY = KOSTRA.flatMap(m => m.uzly.flatMap(u => u.stranky ?? [u]));
+const STRANKA_PODLE_KLICE = new Map(STRANKY.map(s => [s.klic, s]));
 
 // Bez uživatele (stránka 404 nepřihlášeného) platí práva nového člena týmu
 // bez role správce a bez uložených práv: nic adminOnly ani defaultDeny.
@@ -175,7 +180,14 @@ export function sestavMenu(user, currentPath) {
   const cesta = cistaCesta(currentPath);
   const smi = opravneni(user);
   const spravce = Boolean(user?.is_admin);
-  const svitici = aktivniStranka(cesta);
+  // Stránka pod jinou (menuPod) má v menu vlastní řádek, jen když tu druhou
+  // člověk nevidí. Jinak svítí ta druhá i na jejích adresách, ale jen když
+  // člověk smí i tu schovanou: na stránce 403 nesvítí nic (viz aktivniStranka).
+  const schovana = (s) => Boolean(s.menuPod) && smi(STRANKA_PODLE_KLICE.get(s.menuPod).pravo);
+  const vMenu = (s) => smi(s.pravo) && !schovana(s);
+  let svitici = aktivniStranka(cesta);
+  const sviticiStranka = STRANKA_PODLE_KLICE.get(svitici);
+  if (sviticiStranka && schovana(sviticiStranka) && smi(sviticiStranka.pravo)) svitici = sviticiStranka.menuPod;
   let aktivniKlic = null;
 
   const uzelStranky = (s) => {
@@ -190,7 +202,7 @@ export function sestavMenu(user, currentPath) {
 
     if (m.samostatna) {
       const [s] = m.uzly;
-      if (!smi(s.pravo)) continue;
+      if (!vMenu(s)) continue;
       const { pravo, odkaz, aktivni } = uzelStranky(s);
       polozky.push({ typ: 'samostatna', klic: m.klic, pravo, label: m.label, odkaz, aktivni });
       continue;
@@ -199,10 +211,10 @@ export function sestavMenu(user, currentPath) {
     const uzly = [];
     for (const u of m.uzly) {
       if (!u.stranky) {
-        if (smi(u.pravo)) uzly.push(uzelStranky(u));
+        if (vMenu(u)) uzly.push(uzelStranky(u));
         continue;
       }
-      const stranky = u.stranky.filter(s => smi(s.pravo)).map(uzelStranky);
+      const stranky = u.stranky.filter(vMenu).map(uzelStranky);
       if (!stranky.length) continue;
       const aktivni = stranky.some(s => s.aktivni);
       uzly.push({

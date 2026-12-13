@@ -21,6 +21,8 @@
   </div>
 </div>
 
+<% if (pravoZbozi) { %><%- include('../../includes/vydane-objednavky-druh', { aktivni: 'prace' }) %><% } %>
+
 <% if (smazano) { %>
 <div class="hlaska hlaska-ok" role="status" data-hlaska>Objednávka byla smazána.</div>
 <% } %>

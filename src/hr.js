@@ -260,13 +260,14 @@ export async function podkladDetail(sql, id) {
            u.public_id, u.first_name, u.last_name,
            i.number AS faktura_cislo, i.status AS faktura_stav,
            i.total_amount::float8 AS faktura_castka, i.issue_date AS faktura_datum,
-           c.name AS firma,
+           c.name AS firma, q.cislo AS nabidka_cislo,
            COALESCE(ARRAY(SELECT DISTINCT project_code FROM hr_work_report_projects
                            WHERE report_id = w.id ORDER BY project_code), '{}') AS kody
       FROM hr_work_reports w
       JOIN users u ON u.id = w.user_id
       LEFT JOIN accounting_invoices i ON i.id = w.invoice_id
       LEFT JOIN crm_companies c ON c.id = w.crm_company_id
+      LEFT JOIN nabidky q ON q.id = w.nabidka_id
      WHERE w.id = ${id}
   `;
   if (!podklad) return null;

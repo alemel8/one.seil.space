@@ -98,6 +98,7 @@ nebo zakázka, ze které vznikla vydaná faktura. Zakládá a upravuje se v Úč
 | `status` | TEXT | `rozpracovano` \| `k_fakturaci` \| `odeslano` \| `fakturovano` \| `storno` |
 | `invoice_id` | TEXT → accounting_invoices | vydaná faktura se odkazuje, nekopíruje |
 | `invoice_number` | TEXT | zůstává i bez vazby, aby šlo spárovat později |
+| `nabidka_id` | TEXT → nabidky, SET NULL | Vydaná nabídka zákazníkovi (Q), ze které práce vychází; předchozí krok řetězu (migrace 080) |
 | `airtable_id` | TEXT | partial UNIQUE – idempotence importu |
 
 `hr_work_report_projects` a `hr_work_report_locations` drží vícehodnotová
@@ -205,6 +206,7 @@ Registrované e-shopy.
 | `marketing_pno_alert_pct` | NUMERIC(5,2) | Práh PNO v % pro upozornění; `0` = bez upozornění (migrace 042) |
 | `marketing_target_pno_pct` | NUMERIC(5,2) | Cílové PNO v % pro Marketing → Návrh rozpočtu; `0` = návrh se nepočítá (migrace 077) |
 | `marketing_monthly_budget` | NUMERIC(12,2) | Měsíční strop součtu denních rozpočtů kampaní v Kč bez DPH pro návrh; `0` = bez stropu (migrace 077) |
+| `dodavatel_crm_company_id` | TEXT → crm_companies, SET NULL | Dodavatel zboží: nová vydaná objednávka zboží pro e-shop ho převezme (Nastavení → Eshopy → Základní). Migrace 080 vyplnila Dílně firmu s IČO 18383254 (VLNA - HEP) a Toneráčku 01546449 (TOP Distribution), pokud v CRM byla |
 
 ### `eshop_api_keys`
 Klíče pro `/api/eshop/*` (migrace 040). Klíč určuje e-shop; ukládá se jen
@@ -479,30 +481,32 @@ a druh potíže po zaplacení: `notification_log` s `event_type`
 
 ## Nákupní doklady
 
-Účetnictví → Poptávky → Vydané poptávky a Účetnictví → Nabídky → Přijaté
-nabídky (migrace 068, `src/nakupni-doklady.js`, popis v [moduly.md](moduly.md),
-sekce Nákup). Vlastní evidence, se zákaznickými poptávkami a nabídkami nesdílí
-tabulky.
+Účetnictví → Poptávky → Vydané poptávky, Účetnictví → Nabídky → Přijaté
+nabídky (migrace 068) a Účetnictví → Objednávky → Vydané objednávky, záložka
+Zboží (migrace 080); `src/nakupni-doklady.js`, popis v [moduly.md](moduly.md),
+sekce Nákup. Vlastní evidence, se zákaznickými poptávkami a nabídkami nesdílí
+tabulky. Řetěz: vydaná poptávka → přijatá nabídka → vydaná objednávka.
 
 ### `nakupni_doklady`
 
 | Sloupec | Typ | Popis |
 |---|---|---|
 | `id` | TEXT PK | `generateId()` |
-| `druh` | TEXT | `vydana_poptavka` nebo `prijata_nabidka`; každý dotaz podle id ho filtruje |
-| `cislo` | TEXT UNIQUE | `VP26-0001` nebo `PN26-0001` z `dalsi_interni_cislo('VP' / 'PN', den)` |
-| `predchozi_id` | TEXT → nakupni_doklady, RESTRICT | Jen u nabídky: vydaná poptávka (CHECK); částečný UNIQUE = nejvýš jedna nabídka na poptávku. Poptávku s nabídkou smazat nejde |
-| `shop_id` | INT → shops, SET NULL | Pro který systém se nakupuje (prázdné = SEIL), jen filtr |
+| `druh` | TEXT | `vydana_poptavka`, `prijata_nabidka` nebo `vydana_objednavka` (zboží dodavateli, migrace 080); každý dotaz podle id ho filtruje |
+| `cislo` | TEXT UNIQUE | `VP26-0001`, `PN26-0001` nebo `VO26-0001` z `dalsi_interni_cislo('VP' / 'PN' / 'VO', den)` |
+| `predchozi_id` | TEXT → nakupni_doklady, RESTRICT | Nabídka: vydaná poptávka; objednávka: přijatá nabídka. Poptávka předchůdce nemá (CHECK `nakupni_doklady_predchozi_druh`), druh předchůdce hlídá kód. Částečný UNIQUE = nejvýš jeden následník. Doklad s následníkem smazat nejde |
+| `shop_id` | INT → shops, SET NULL | Pro který systém se nakupuje (prázdné = SEIL); filtr seznamu a rozsah e-shopů |
 | `crm_company_id`, `crm_contact_id` | TEXT → CRM, SET NULL | Dodavatel a kontaktní osoba |
-| `stav` | TEXT | CHECK podle druhu: poptávka `rozpracovana`, `odeslana`, `zodpovezena`, `zrusena`; nabídka `nova`, `schvalena`, `odmitnuta` |
+| `stav` | TEXT | CHECK podle druhu: poptávka `rozpracovana`, `odeslana`, `zodpovezena`, `zrusena`; nabídka `nova`, `schvalena`, `odmitnuta`; objednávka `rozpracovana`, `objednana`, `dodana`, `zrusena` |
 | `nazev`, `datum` | TEXT, DATE | Předmět a datum dokladu |
-| `odpoved_do`, `plati_do` | DATE | Termín odpovědi (poptávka), platnost (nabídka, jen upozornění) |
-| `cislo_dodavatele` | TEXT | Číslo nabídky u dodavatele |
+| `odpoved_do`, `plati_do`, `dodat_do` | DATE | Termín odpovědi (poptávka), platnost (nabídka, jen upozornění), termín dodání (jen objednávka, CHECK `nakupni_doklady_jen_objednavka`) |
+| `cislo_dodavatele` | TEXT | Číslo nabídky, nebo objednávky u dodavatele |
+| `nabidka_id` | TEXT → nabidky, SET NULL | Jen objednávka: vydaná nabídka zákazníkovi (Q), ze které zboží vychází (CHECK `nakupni_doklady_jen_objednavka`) |
 | `mena`, `ceny_s_dph` | TEXT, BOOL | Měna (CHECK tři velká písmena, aplikace nabízí CZK, EUR, USD), ceny řádků s DPH (výchozí ne) |
 | `text`, `poznamka` | TEXT | Co poptáváme / podmínky nabídky, interní poznámka |
 | `created_by`, `modified_by` | INT → users, SET NULL | Audit |
 
-Indexy: `(druh, created_at DESC, id DESC)`, `crm_company_id` (částečný).
+Indexy: `(druh, created_at DESC, id DESC)`, `crm_company_id` a `nabidka_id` (částečné).
 
 ### `nakupni_doklady_polozky`
 `doklad_id` (CASCADE), `poradi`, `nazev`, `kod`, `pocet` NUMERIC(12,3) > 0,
@@ -514,9 +518,10 @@ Historie: `druh` (`zalozen`, `uprava`, `stav`, `navazani`, `priloha`), `text`,
 `detail` JSONB, `created_by`, `created_at`.
 
 Přílohy: `attachments.nakupni_doklad_id` (CASCADE) s indexem
-`(nakupni_doklad_id, sort_order)`. Přístup: klíče `ucetnictvi.vydane-poptavky`
-a `ucetnictvi.prijate-nabidky` převzaly uložené hodnoty
-`ucetnictvi.prijate-faktury` (`ON CONFLICT DO NOTHING`).
+`(nakupni_doklad_id, sort_order)`. Přístup: klíče `ucetnictvi.vydane-poptavky`,
+`ucetnictvi.prijate-nabidky` (migrace 068) a `ucetnictvi.vydane-objednavky-zbozi`
+(migrace 080) převzaly uložené hodnoty `ucetnictvi.prijate-faktury`
+(`ON CONFLICT DO NOTHING`).
 
 ---
 

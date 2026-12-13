@@ -15,8 +15,8 @@ import { accessItem, FINANCNI_KLICE } from '../src/access.js';
 import { tonStavu } from '../src/stavy.js';
 
 describe('konfigurace druhů', () => {
-  test('dva druhy, cesta a právo z katalogu, předpony VP a PN', () => {
-    assert.deepEqual(Object.keys(DRUHY_NAKUPU), ['vydana_poptavka', 'prijata_nabidka']);
+  test('tři druhy, cesta a právo z katalogu, předpony VP, PN a VO, řetěz předchůdců', () => {
+    assert.deepEqual(Object.keys(DRUHY_NAKUPU), ['vydana_poptavka', 'prijata_nabidka', 'vydana_objednavka']);
     for (const cfg of Object.values(DRUHY_NAKUPU)) {
       const polozka = accessItem(cfg.pravo);
       assert.ok(polozka, `${cfg.pravo} je v katalogu`);
@@ -29,7 +29,17 @@ describe('konfigurace druhů', () => {
     }
     assert.equal(DRUHY_NAKUPU.vydana_poptavka.predpona, 'VP');
     assert.equal(DRUHY_NAKUPU.prijata_nabidka.predpona, 'PN');
+    assert.equal(DRUHY_NAKUPU.vydana_objednavka.predpona, 'VO');
     assert.ok(!DRUHY_NAKUPU.vydana_poptavka.rucne.includes('zodpovezena'), 'Zodpovězenou dělá jen nabídka');
+    // Řetěz VP → PN → VO: následník jednoho je předchůdce druhého.
+    for (const cfg of Object.values(DRUHY_NAKUPU)) {
+      if (cfg.naslednik) assert.equal(DRUHY_NAKUPU[cfg.naslednik].predchozi, cfg.druh, `${cfg.druh} → ${cfg.naslednik}`);
+      if (cfg.predchozi) assert.equal(DRUHY_NAKUPU[cfg.predchozi].naslednik, cfg.druh, `${cfg.predchozi} → ${cfg.druh}`);
+      if (cfg.sCenami) assert.ok(cfg.cisloDodavatelePopisek, `${cfg.druh}: popisek čísla dodavatele`);
+    }
+    // Objednávka zboží je záložka Vydaných objednávek a v menu pod nimi.
+    assert.equal(accessItem('ucetnictvi.vydane-objednavky-zbozi').menuPod, 'ucetnictvi.vydane-objednavky');
+    assert.ok(DRUHY_NAKUPU.vydana_objednavka.cesta.startsWith('/ucetnictvi/vydane-objednavky/'));
     assert.deepEqual(MENY, ['CZK', 'EUR', 'USD']);
   });
 
@@ -163,12 +173,18 @@ describe('hlavička z formuláře', () => {
 });
 
 describe('mazání', () => {
-  test('poptávka jen bez nabídky, nabídka jen Nová', () => {
-    assert.equal(prekazkaSmazaniNakupu({ druh: 'vydana_poptavka', stav: 'zodpovezena' }, { maNabidku: true }), 'nabidka');
+  test('poptávka jen bez nabídky, nabídka jen Nová a bez objednávky, objednávka jen rozpracovaná', () => {
+    assert.equal(prekazkaSmazaniNakupu({ druh: 'vydana_poptavka', stav: 'zodpovezena' }, { maNaslednika: true }), 'nabidka');
     assert.equal(prekazkaSmazaniNakupu({ druh: 'vydana_poptavka', stav: 'zrusena' }), null);
     assert.equal(prekazkaSmazaniNakupu({ druh: 'prijata_nabidka', stav: 'nova' }), null);
     assert.equal(prekazkaSmazaniNakupu({ druh: 'prijata_nabidka', stav: 'schvalena' }), 'stav');
     assert.equal(prekazkaSmazaniNakupu({ druh: 'prijata_nabidka', stav: 'odmitnuta' }), 'stav');
-    for (const kod of ['nabidka', 'stav']) assert.ok(PROC_NELZE_SMAZAT_NAKUP[kod], kod);
+    assert.equal(prekazkaSmazaniNakupu({ druh: 'prijata_nabidka', stav: 'nova' }, { maNaslednika: true }), 'objednavka');
+    assert.equal(prekazkaSmazaniNakupu({ druh: 'prijata_nabidka', stav: 'schvalena' }, { maNaslednika: true }), 'objednavka');
+    assert.equal(prekazkaSmazaniNakupu({ druh: 'vydana_objednavka', stav: 'rozpracovana' }), null);
+    for (const stav of ['objednana', 'dodana', 'zrusena']) {
+      assert.equal(prekazkaSmazaniNakupu({ druh: 'vydana_objednavka', stav }), 'stavObjednavky', stav);
+    }
+    for (const kod of ['nabidka', 'stav', 'objednavka', 'stavObjednavky']) assert.ok(PROC_NELZE_SMAZAT_NAKUP[kod], kod);
   });
 });

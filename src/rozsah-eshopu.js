@@ -13,7 +13,7 @@
 //
 // Omezení se vynucuje na třech místech:
 //
-//  1. Stránky bez dat podprojektu (Banka, Účtenky, Vydané objednávky, Sklad,
+//  1. Stránky bez dat podprojektu (Banka, Účtenky, Vydané objednávky práce, Sklad,
 //     Monitoring, Nastavení, Lidé & Kultura) mají v katalogu přístupů
 //     `bezEshopu` a isAllowed() je omezenému člověku zavře i se zaškrtnutím.
 //  2. Adresy jednoho záznamu (detail faktury, objednávky, kontaktu,
@@ -397,6 +397,13 @@ export const PRAVIDLA_ADRES = Object.freeze({
   '/ucetnictvi/prijate-nabidky/:id': nakupniDoklad,
   '/ucetnictvi/prijate-nabidky/:id/*': nakupniDoklad,
   '/ucetnictvi/prijate-nabidky/z-poptavky/:id': nakupniDoklad,
+  // Vydané objednávky zboží (migrace 080). Záložka Práce (/ucetnictvi/vydane-objednavky)
+  // je bezEshopu, zavírá ji katalog.
+  '/ucetnictvi/vydane-objednavky/zbozi': KOD('seznam v rozsahu'),
+  '/ucetnictvi/vydane-objednavky/zbozi/vytvorit': KOD('jen pro e-shop v rozsahu'),
+  '/ucetnictvi/vydane-objednavky/zbozi/:id': nakupniDoklad,
+  '/ucetnictvi/vydane-objednavky/zbozi/:id/*': nakupniDoklad,
+  '/ucetnictvi/vydane-objednavky/zbozi/z-nabidky/:id': nakupniDoklad,
 
   // Vydané faktury a upomínky
   '/ucetnictvi/vydane-faktury': KOD('seznam v rozsahu'),

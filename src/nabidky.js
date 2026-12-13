@@ -118,6 +118,18 @@ export async function nabidkaViditelna(sql, user, id) {
   return Boolean(n);
 }
 
+/**
+ * Vydaná nabídka podle čísla (Q26-0001) pro vazbu z vydané objednávky
+ * zboží i práce (migrace 080). Najde jen nabídku, kterou uživatel vidí
+ * (právo a rozsah poptávek), velikost písmen nerozhoduje. Vrací id, nebo null.
+ */
+export async function nabidkaPodleCisla(sql, user, cislo) {
+  if (!cislo || !smiNabidky(user)) return null;
+  const [q] = await sql`SELECT id FROM nabidky WHERE upper(cislo) = ${String(cislo).toUpperCase()}`;
+  if (!q || !(await nabidkaViditelna(sql, user, q.id))) return null;
+  return q.id;
+}
+
 // ── Zámky ──────────────────────────────────────────────────────
 
 /**

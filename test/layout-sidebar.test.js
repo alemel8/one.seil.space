@@ -258,10 +258,14 @@ describe('levé menu', () => {
     assert.deepEqual(otevrene(menu), ['ucetnictvi', 'objednavky'], 'rozbalená je cesta k otevřené stránce');
     assert.deepEqual(aktivni(menu), ['Přijaté objednávky']);
     assert.match(html, /<a href="\/ucetnictvi\/objednavky" class="nav-sub-link active" aria-current="page">Přijaté objednávky<\/a>/);
-    // Člen týmu nevidí Vydané objednávky (jen pro správce): Objednávky mu
-    // zůstanou skupinou se šipkou a jedinou položkou.
+    // Člen týmu nevidí Vydané objednávky práce (jen pro správce), zboží ano
+    // (vlastní právo, výchozí „vidí“): v menu je pod svým názvem.
     const objednavky = uzly(menuZHtml(await vykresli(clen(), '/'))).find(u => u.klic === 'objednavky');
-    assert.deepEqual([objednavky.typ, objednavky.polozky.map(s => s.label)], ['skupina', ['Přijaté objednávky']]);
+    assert.deepEqual([objednavky.typ, objednavky.polozky.map(s => s.label)], ['skupina', ['Přijaté objednávky', 'Vydané objednávky – zboží']]);
+    // Bez práva na zboží mu zůstane skupina se šipkou a jedinou položkou.
+    const bezZbozi = clen({ 'ucetnictvi.vydane-objednavky-zbozi': false });
+    const jedina = uzly(menuZHtml(await vykresli(bezZbozi, '/'))).find(u => u.klic === 'objednavky');
+    assert.deepEqual([jedina.typ, jedina.polozky.map(s => s.label)], ['skupina', ['Přijaté objednávky']]);
   });
 
   test('vnořené seznamy: skupina je <li> seznamu sekce a nese vlastní obal se seznamem', async () => {

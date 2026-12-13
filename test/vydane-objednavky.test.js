@@ -26,7 +26,7 @@ import { strankovani } from '../src/strankovani.js';
 import { idZAdresy, verejna } from './pomocnici/verejne.js';
 
 // name= polí, která POST /ucetnictvi/vydane-objednavky/:id čte z těla
-const SLOUPCE = ['osoba', 'report_date', 'title', 'firma', 'kody', 'lokality', 'breakdown',
+const SLOUPCE = ['osoba', 'report_date', 'title', 'firma', 'nabidka', 'kody', 'lokality', 'breakdown',
   'total_amount', 'currency', 'status', 'invoice_number', 'notes'];
 
 describe('čtení polí formuláře', () => {
@@ -52,7 +52,7 @@ describe('šablony bez serveru', () => {
     total_amount: 3000, currency: 'EUR', status: 'k_fakturaci', notes: 'Pozn <i>1</i>',
     invoice_id: 'f1', invoice_number: '2026001', faktura_cislo: '2026001-A', faktura_stav: 'Zaplacena',
     faktura_castka: 3500, faktura_datum: new Date('2026-03-20T00:00:00Z'), kody: ['24-1031', '24-1032'], airtable_id: null,
-    crm_company_id: 'firma2', firma: 'Beta <s.r.o.>',
+    crm_company_id: 'firma2', firma: 'Beta <s.r.o.>', nabidka_id: 'q1', nabidka_cislo: 'Q26-0007',
   };
   const firmy = [{ id: 'firma1', name: 'Alfa a.s.' }, { id: 'firma2', name: 'Beta <s.r.o.>' }];
   const lokality = [{ city: 'Hamburg', country: 'Německo' }, { city: 'Brno', country: '' }];
@@ -64,7 +64,7 @@ describe('šablony bez serveru', () => {
     pageTitle: 'Vydaná objednávka', currentPath: '/ucetnictvi/vydane-objednavky',
     podklad, lokality, soubory: [], kVyberu, firmy, MENY, KATEGORIE_PRILOH, KATEGORIE_OBJEDNAVKY, PODKLAD_STAVY,
     lokalityPole: lokalityDoPole(lokality), saved: false, error: null, rezimUprav: false,
-    nelzeSmazat: null, chybaSmazani: null, ...prepis,
+    nelzeSmazat: null, chybaSmazani: null, nabidkaUrl: '/ucetnictvi/vydane-nabidky/q1', ...prepis,
   });
 
   test('detail: zobrazení i úpravy nad jedním formulářem záznamu se všemi sloupci', async () => {
@@ -75,7 +75,7 @@ describe('šablony bez serveru', () => {
   test('detail: formulář odešle ke každému sloupci jeho hodnotu', async () => {
     const h = hodnotyFormulare(await detail({ rezimUprav: true }), 'formObjednavka');
     assert.deepEqual(h, {
-      breakdown: podklad.breakdown, notes: podklad.notes, osoba: 'jana12345678', title: podklad.title, firma: 'firma2',
+      breakdown: podklad.breakdown, notes: podklad.notes, osoba: 'jana12345678', title: podklad.title, firma: 'firma2', nabidka: 'Q26-0007',
       kody: '24-1031, 24-1032', lokality: 'Hamburg, Německo\nBrno', report_date: '2026-03-15', status: 'k_fakturaci',
       total_amount: '3000', currency: 'EUR',
       // navázaná faktura se ukazuje svým číslem, routa podle shody pozná, že se vazba nemění
@@ -93,6 +93,9 @@ describe('šablony bez serveru', () => {
     for (const k of KATEGORIE_OBJEDNAVKY) assert.ok(html.includes(`<option value="${k}"`), k);
     assert.ok(!html.includes('value="vyplatni_paska"'), 'mzdové kategorie pod objednávku nepatří');
     assert.ok(html.includes('<a href="/crm/firmy/firma2" style="color:var(--link);text-decoration:none;">Beta &lt;s.r.o.&gt;</a>'), 'firma v hlavičce odkazuje do CRM');
+    assert.ok(html.includes('href="/ucetnictvi/vydane-nabidky/q1"') && html.includes('data-nabidka'), 'odkaz na vydanou nabídku');
+    const bezPrava = await detail({ nabidkaUrl: null });
+    assert.ok(bezPrava.includes('Q26-0007') && !bezPrava.includes('data-nabidka'), 'bez práva na nabídky jen číslo');
   });
 
   test('detail: Smazat jen bez překážky, jinak důvod; v úpravách se tlačítko schová', async () => {
@@ -112,9 +115,10 @@ describe('šablony bez serveru', () => {
       pageTitle: 'Vydané objednávky', currentPath: '/ucetnictvi/vydane-objednavky',
       podklady: [], total: 0, celkem: 0, lide: [], firmyFiltru: [], filtry: { q: '', stav: '', osoba: '', firma: '' }, PODKLAD_STAVY,
       strany: strankovani({ cesta: '/ucetnictvi/vydane-objednavky', celkem: 0 }),
-      kVyberu, firmy, MENY, dnes: '2026-11-29', error: null, smazano: false,
+      kVyberu, firmy, MENY, dnes: '2026-11-29', error: null, smazano: false, pravoZbozi: false,
     });
     assert.ok(html.includes('<h1>Vydané objednávky</h1>'));
+    assert.ok(!html.includes('data-druh-objednavek'), 'bez práva na zboží bez přepínače');
     assert.ok(html.includes('data-modal-open="modalNovaObjednavka"'));
     assert.match(html, /<form method="post" action="\/ucetnictvi\/vydane-objednavky\/vytvorit" enctype="multipart\/form-data"/);
     for (const name of ['osoba', 'report_date', 'title', 'firma', 'kody', 'lokality', 'total_amount', 'currency', 'status', 'breakdown', 'rozpis', 'doklady']) {
@@ -124,6 +128,18 @@ describe('šablony bez serveru', () => {
     assert.ok(html.includes('Zatím žádné vydané objednávky'));
     assert.ok(html.includes('<option value="firma2">Beta &lt;s.r.o.&gt;</option>'), 'firmy z CRM ve výběru');
     assert.ok(!html.includes('aria-label="Firma"'), 'bez objednávek s firmou není filtr firem');
+  });
+
+  test('seznam: kdo vidí i zboží, má přepínač Práce / Zboží s Prací vybranou', async () => {
+    const html = await vykresliStranku('accounting/vydane-objednavky', {
+      pageTitle: 'Vydané objednávky', currentPath: '/ucetnictvi/vydane-objednavky',
+      podklady: [], total: 0, celkem: 0, lide: [], firmyFiltru: [], filtry: { q: '', stav: '', osoba: '', firma: '' }, PODKLAD_STAVY,
+      strany: strankovani({ cesta: '/ucetnictvi/vydane-objednavky', celkem: 0 }),
+      kVyberu, firmy, MENY, dnes: '2026-11-29', error: null, smazano: false, pravoZbozi: true,
+    });
+    assert.ok(html.includes('data-druh-objednavek'));
+    assert.ok(html.includes('<a href="/ucetnictvi/vydane-objednavky" class="aktivni" aria-current="page">Práce</a>'));
+    assert.ok(html.includes('<a href="/ucetnictvi/vydane-objednavky/zbozi">Zboží</a>'));
   });
 });
 

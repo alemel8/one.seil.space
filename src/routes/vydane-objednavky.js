@@ -7,6 +7,11 @@
 //
 // Jen pro správce: částky jsou výdělky konkrétních lidí. Položka katalogu je
 // adminOnly a tenhle hook to drží i pro staré adresy /lide/podklady.
+//
+// Od migrace 080 je to záložka Práce; záložka Zboží (objednávky zboží
+// dodavatelům) je pod /ucetnictvi/vydane-objednavky/zbozi s vlastním právem
+// (src/routes/nakupni-doklady.js). Předchozí krok práce je vydaná nabídka
+// zákazníkovi (nabidka_id), další vydaná faktura (invoice_id).
 
 import { getDb, generateId } from '../db.js';
 import {
@@ -17,6 +22,8 @@ import { rozdelLokalitu } from '../airtable-map.js';
 import { rezimUprav } from '../upravy.js';
 import { jenDatum, prazskeDatum } from '../prazsky-cas.js';
 import { parametr, strankovani } from '../strankovani.js';
+import { isAllowed } from '../access.js';
+import { CESTA_NABIDEK, nabidkaPodleCisla, nabidkaViditelna, smiNabidky } from '../nabidky.js';
 
 export const CESTA = '/ucetnictvi/vydane-objednavky';
 export const MENY = ['CZK', 'EUR', 'USD'];
@@ -33,7 +40,11 @@ const CHYBY = {
   castka: 'Částka musí být číslo, nesmí být záporná ani větší než 9 999 999 999,99.',
   soubor: 'Vyberte aspoň jeden soubor.',
   firma: 'Vybraná firma v CRM už není. Vyberte jinou, nebo nechte bez firmy.',
+  nabidka: 'Vydanou nabídku s tímto číslem nenacházíme, nebo k ní nemáte přístup. Číslo má tvar Q26-0001.',
 };
+
+/** Záložka Zboží téže stránky (src/routes/nakupni-doklady.js). */
+const PRAVO_ZBOZI = 'ucetnictvi.vydane-objednavky-zbozi';
 
 // Proč objednávku nejde smazat. Kód jde adresou, text jen odsud.
 const PROC_NELZE_SMAZAT = {
@@ -152,7 +163,20 @@ export default async function vydaneObjednavkyRoutes(fastify) {
       kody: rozdelKody(b.kody),
       lokality: rozdelLokality(b.lokality),
       cisloFaktury: parametr(b.invoice_number).trim(),
+      cisloNabidky: parametr(b.nabidka).trim().toUpperCase().slice(0, 40),
     };
+  }
+
+  /**
+   * Vazba na vydanou nabídku z pole formuláře. Prázdné = bez vazby; číslo
+   * navázané nabídky beze změny vazbu nechá (i kdyby ji uživatel neviděl);
+   * jinak jen nabídka, kterou uživatel vidí. Vrací { nabidka_id } nebo { chyba }.
+   */
+  async function nabidkaZPole(user, cislo, puvodni = null) {
+    if (!cislo) return { nabidka_id: null };
+    if (puvodni?.nabidka_id && cislo === String(puvodni.nabidka_cislo ?? '').toUpperCase()) return { nabidka_id: puvodni.nabidka_id };
+    const id = await nabidkaPodleCisla(sql, user, cislo);
+    return id ? { nabidka_id: id } : { chyba: 'nabidka' };
   }
 
   /** Číslo vydané faktury → její id. Bez shody zůstane jen číslo, detail ho ukáže s varováním. */
@@ -223,6 +247,8 @@ export default async function vydaneObjednavkyRoutes(fastify) {
       pageTitle: 'Vydané objednávky', currentPath: CESTA,
       user: request.user, podklady, total: pocet, strany, lide, firmyFiltru, filtry, celkem, PODKLAD_STAVY,
       kVyberu, firmy, MENY, dnes: prazskeDatum(new Date()),
+      // Přepínač Práce / Zboží, když člověk vidí i zboží.
+      pravoZbozi: isAllowed(request.user, PRAVO_ZBOZI),
       smazano: request.query.smazano === '1',
       error: CHYBY[request.query.error] || null,
     }, { layout: 'layouts/base.ejs' });
@@ -233,13 +259,15 @@ export default async function vydaneObjednavkyRoutes(fastify) {
     const { fields, soubory } = await nactiFormular(request);
     const pole = await prectiPole(fields);
     if (pole.chyba) return reply.redirect(`${CESTA}?error=${pole.chyba}`);
+    const nabidka = await nabidkaZPole(request.user, pole.cisloNabidky);
+    if (nabidka.chyba) return reply.redirect(`${CESTA}?error=${nabidka.chyba}`);
 
     const id = generateId();
     const invoiceId = await fakturaPodleCisla(pole.cisloFaktury);
     await sql.begin(async tx => {
       await tx`
         INSERT INTO hr_work_reports ${tx({
-          id, ...pole.hodnoty,
+          id, ...pole.hodnoty, nabidka_id: nabidka.nabidka_id,
           invoice_id: invoiceId, invoice_number: pole.cisloFaktury,
           created_by: request.user.id, modified_by: request.user.id,
         })}
@@ -259,10 +287,15 @@ export default async function vydaneObjednavkyRoutes(fastify) {
   fastify.get('/ucetnictvi/vydane-objednavky/:id', async (request, reply) => {
     const data = await podkladDetail(sql, request.params.id);
     if (!data) return reply.code(404).send('Objednávka nenalezena');
-    const [kVyberu, firmy] = await Promise.all([lideKVyberu(data.podklad.user_id), firmyKVyberu()]);
+    const p = data.podklad;
+    const [kVyberu, firmy, nabidkaVidi] = await Promise.all([
+      lideKVyberu(p.user_id), firmyKVyberu(),
+      p.nabidka_id && smiNabidky(request.user) ? nabidkaViditelna(sql, request.user, p.nabidka_id) : false,
+    ]);
     return reply.view('pages/accounting/vydana-objednavka.ejs', {
       pageTitle: 'Vydaná objednávka', currentPath: CESTA,
       user: request.user, ...data, kVyberu, firmy, MENY,
+      nabidkaUrl: nabidkaVidi ? `${CESTA_NABIDEK}/${encodeURIComponent(p.nabidka_id)}` : null,
       nelzeSmazat: PROC_NELZE_SMAZAT[prekazkaSmazani(data.podklad)] || null,
       chybaSmazani: PROC_NELZE_SMAZAT[request.query.smazatError] || null,
       KATEGORIE_PRILOH, KATEGORIE_OBJEDNAVKY, PODKLAD_STAVY,
@@ -278,14 +311,19 @@ export default async function vydaneObjednavkyRoutes(fastify) {
   fastify.post('/ucetnictvi/vydane-objednavky/:id', async (request, reply) => {
     const id = request.params.id;
     const [puvodni] = await sql`
-      SELECT w.id, w.invoice_id, w.invoice_number, i.number AS faktura_cislo
-        FROM hr_work_reports w LEFT JOIN accounting_invoices i ON i.id = w.invoice_id
+      SELECT w.id, w.invoice_id, w.invoice_number, i.number AS faktura_cislo,
+             w.nabidka_id, q.cislo AS nabidka_cislo
+        FROM hr_work_reports w
+        LEFT JOIN accounting_invoices i ON i.id = w.invoice_id
+        LEFT JOIN nabidky q ON q.id = w.nabidka_id
        WHERE w.id = ${id}
     `;
     if (!puvodni) return reply.code(404).send('Objednávka nenalezena');
 
     const pole = await prectiPole(request.body || {});
     if (pole.chyba) return reply.redirect(`${CESTA}/${encodeURIComponent(id)}?error=${pole.chyba}&upravit=1`);
+    const nabidka = await nabidkaZPole(request.user, pole.cisloNabidky, puvodni);
+    if (nabidka.chyba) return reply.redirect(`${CESTA}/${encodeURIComponent(id)}?error=${nabidka.chyba}&upravit=1`);
 
     // Pole ukazuje číslo navázané faktury. Když ho nikdo nezměnil, vazba zůstává,
     // i kdyby se faktura mezitím přečíslovala nebo podklad nesl starší číslo.
@@ -297,7 +335,7 @@ export default async function vydaneObjednavkyRoutes(fastify) {
     await sql.begin(async tx => {
       await tx`
         UPDATE hr_work_reports SET ${tx({
-          ...pole.hodnoty, ...faktura, modified_by: request.user.id,
+          ...pole.hodnoty, ...faktura, nabidka_id: nabidka.nabidka_id, modified_by: request.user.id,
         })}, modified_at = NOW()
          WHERE id = ${id}
       `;

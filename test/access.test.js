@@ -47,7 +47,7 @@ describe('strom Účetnictví', () => {
       'ucetnictvi.prehled',
       ['poptavky', 'Poptávky', ['ucetnictvi.poptavky', 'ucetnictvi.vydane-poptavky']],
       ['nabidky', 'Nabídky', ['ucetnictvi.prijate-nabidky', 'ucetnictvi.vydane-nabidky']],
-      ['objednavky', 'Objednávky', ['ucetnictvi.objednavky', 'ucetnictvi.vydane-objednavky']],
+      ['objednavky', 'Objednávky', ['ucetnictvi.objednavky', 'ucetnictvi.vydane-objednavky', 'ucetnictvi.vydane-objednavky-zbozi']],
       ['faktury', 'Faktury', ['ucetnictvi.prijate-faktury', 'ucetnictvi.vydane-faktury', 'ucetnictvi.zalohove-faktury', 'ucetnictvi.upominky']],
       'ucetnictvi.uctenky',
       'ucetnictvi.banka',
@@ -63,7 +63,7 @@ describe('strom Účetnictví', () => {
     // Pořadí je pořadí řádků v matici i otisk katalogu.
     assert.deepEqual(ucetnictvi.items.map(i => i.key), [
       'ucetnictvi.prehled', 'ucetnictvi.poptavky', 'ucetnictvi.vydane-poptavky', 'ucetnictvi.prijate-nabidky', 'ucetnictvi.vydane-nabidky',
-      'ucetnictvi.objednavky', 'ucetnictvi.vydane-objednavky',
+      'ucetnictvi.objednavky', 'ucetnictvi.vydane-objednavky', 'ucetnictvi.vydane-objednavky-zbozi',
       'ucetnictvi.prijate-faktury', 'ucetnictvi.vydane-faktury', 'ucetnictvi.upominky',
       'ucetnictvi.uctenky', 'ucetnictvi.banka',
     ]);
@@ -85,8 +85,9 @@ describe('strom Účetnictví', () => {
     // formulář by výběr e-shopů neuložil a omezení by potichu vypnul),
     // Přehled jako první stránka Práce, Monitoringu, CRM a Obchodu
     // (prace.prehled, monitoring.prehled, crm.prehled, obchod.prehled, bez migrace),
-    // marketing.rozesilky (práva z Přehledu, migrace 088).
-    assert.equal(VERZE_KATALOGU, '8dcc4b80d274');
+    // marketing.rozesilky (práva z Přehledu, migrace 088),
+    // ucetnictvi.vydane-objednavky-zbozi (práva z Přijatých faktur, migrace 080).
+    assert.equal(VERZE_KATALOGU, '029562d4ad4a');
   });
 
   test('žádné zpětné odkazy: list ve skupině nese jen její klíč a popisek', () => {
@@ -229,6 +230,15 @@ describe('kontrola katalogu při startu (overKatalog)', () => {
       /strážce mapuje \/ucetnictvi\/zalohove-faktury jinam než na ucetnictvi\.vydane-faktury/);
     spadne(k => { odkaz(k).pravo = 'ucetnictvi.prijate-faktury'; },
       /strážce mapuje \/ucetnictvi\/zalohove-faktury jinam než na ucetnictvi\.prijate-faktury/);
+  });
+
+  test('menuPod jen na jiný list téže sekce, který sám pod nikým není', () => {
+    spadne(k => { list(k, 'ucetnictvi.vydane-objednavky-zbozi').menuPod = 'ucetnictvi.vydane-objednavk'; },
+      /ucetnictvi\.vydane-objednavky-zbozi: menuPod "ucetnictvi\.vydane-objednavk" není jiný list sekce ucetnictvi/);
+    spadne(k => { list(k, 'ucetnictvi.vydane-objednavky-zbozi').menuPod = 'crm.firmy'; }, /menuPod "crm\.firmy" není jiný list sekce ucetnictvi/);
+    spadne(k => { list(k, 'ucetnictvi.vydane-objednavky-zbozi').menuPod = 'ucetnictvi.vydane-objednavky-zbozi'; }, /není jiný list/);
+    spadne(k => { list(k, 'ucetnictvi.vydane-objednavky').menuPod = 'ucetnictvi.objednavky'; },
+      /ucetnictvi\.vydane-objednavky-zbozi: menuPod ucetnictvi\.vydane-objednavky je sám pod jiným listem/);
   });
 
   test('list Účetnictví bez finance: true/false', () => {

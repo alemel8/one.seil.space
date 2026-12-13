@@ -34,10 +34,12 @@ const TONY_NABIDEK = new Map(Object.entries({
 
 // Nákupní doklady (src/nakupni-doklady.js): vydaná poptávka čeká na
 // dodavatele (odeslana info), zodpovězená je vyřízená; nabídka od dodavatele
-// čeká na rozhodnutí (nova varovani).
+// čeká na rozhodnutí (nova varovani); objednávka zboží čeká na dodání
+// (objednana info), dodaná je vyřízená.
 const TONY_NAKUPU = new Map(Object.entries({
   rozpracovana: 'varovani', odeslana: 'info', zodpovezena: 'ok', zrusena: 'neutral',
   nova: 'varovani', schvalena: 'ok', odmitnuta: 'chyba',
+  objednana: 'info', dodana: 'ok',
 }));
 
 /**

@@ -1,0 +1,39 @@
+<%#
+  Přepínač Práce / Zboží nad seznamem Vydaných objednávek (migrace 080,
+  rozhodnutí majitele 13. 12. 2026: „buď objednám práci, nebo zboží“).
+  Práce (hr_work_reports, src/routes/vydane-objednavky.js) vidí jen správce,
+  zboží (vydané objednávky v nákupních dokladech) kdo má právo
+  ucetnictvi.vydane-objednavky-zbozi. Stránka ho kreslí, jen když člověk
+  vidí obojí; jinak je na ní rovnou ten jeden druh.
+
+    include('../../includes/vydane-objednavky-druh', { aktivni: 'prace' })
+%>
+<nav class="prepinac-druhu" aria-label="Druh vydaných objednávek" data-druh-objednavek>
+  <a href="/ucetnictvi/vydane-objednavky"<% if (aktivni === 'prace') { %> class="aktivni" aria-current="page"<% } %>>Práce</a>
+  <a href="/ucetnictvi/vydane-objednavky/zbozi"<% if (aktivni === 'zbozi') { %> class="aktivni" aria-current="page"<% } %>>Zboží</a>
+</nav>
+<style>
+/* Segment jako .domov-segment (domov.css), jen z odkazů: přepíná stránku. */
+.prepinac-druhu {
+  display: inline-flex;
+  padding: 3px;
+  gap: 2px;
+  margin-bottom: 16px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-xs);
+}
+.prepinac-druhu a {
+  padding: 6px 16px;
+  border-radius: 7px;
+  font: 600 13px var(--font-primary);
+  color: var(--text-secondary);
+  text-decoration: none;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+.prepinac-druhu a:hover { color: var(--text-primary); background: var(--gray-100); }
+.prepinac-druhu a.aktivni { background: var(--deep-space); color: #fff; }
+[data-theme="dark"] .prepinac-druhu a.aktivni { background: var(--primary); color: var(--deep-space); }
+.prepinac-druhu a:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+</style>

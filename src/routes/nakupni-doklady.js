@@ -1,7 +1,10 @@
-// Nákupní doklady: Vydané poptávky (Účetnictví → Poptávky → Vydané poptávky)
-// a Přijaté nabídky (Účetnictví → Nabídky → Přijaté nabídky). Seznam se
-// záložkami, založení z modálu, detail s úpravami tužkou, přílohy, smazání
-// a „Vytvořit přijatou nabídku“ z vydané poptávky.
+// Nákupní doklady: Vydané poptávky (Účetnictví → Poptávky → Vydané poptávky),
+// Přijaté nabídky (Účetnictví → Nabídky → Přijaté nabídky) a vydané
+// objednávky zboží (Účetnictví → Objednávky → Vydané objednávky, záložka
+// Zboží, /ucetnictvi/vydane-objednavky/zbozi). Seznam se záložkami, založení
+// z modálu, detail s úpravami tužkou, přílohy, smazání, „Vytvořit přijatou
+// nabídku“ z vydané poptávky a „Vytvořit vydanou objednávku“ z přijaté
+// nabídky.
 //
 // Jádro (druhy, parser řádků, dotazy, zámky) je v src/nakupni-doklady.js.
 // Obě agendy sdílejí obsluhu, cesty jsou ale zapsané doslova (strážce i test
@@ -21,16 +24,22 @@ import { zalozka } from '../zalozky.js';
 import { radek, typSouboru } from '../poptavky.js';
 import { addAttachment, removeAttachment, deleteAttachment } from '../attachments.js';
 import { firmaVRozsahu, jeOmezeny, vidiEshop, vRozsahu } from '../rozsah-eshopu.js';
+import { isAllowed } from '../access.js';
+import { CESTA_NABIDEK, smiNabidky, nabidkaViditelna, nabidkaPodleCisla } from '../nabidky.js';
 import {
-  DRUHY_NAKUPU, MENY, LIMITY_NAKUPU, PREKAZKY_NABIDKY_Z_POPTAVKY, PROC_NELZE_SMAZAT_NAKUP,
+  DRUHY_NAKUPU, MENY, LIMITY_NAKUPU, PREKAZKY_NABIDKY_Z_POPTAVKY, PREKAZKY_OBJEDNAVKY_Z_NABIDKY, PROC_NELZE_SMAZAT_NAKUP,
   konfiguraceNakupu, smiNakup, popisStavuNakupu, jePoPlatnostiNakupu, penize, mnozstvi,
   radkyNakupu, zapisRadkyNakupu, zapisUdalostNakupu, hlavickaNakupu,
-  poctyZalozekNakupu, nakupPrehled, nakupDetail, nakupExistuje, zalozNakup,
-  vytvorPrijatouNabidku, prekazkaSmazaniNakupu, smazNakup,
+  poctyZalozekNakupu, nakupPrehled, nakupDetail, nakupExistuje, zalozNakup, retezNakupu,
+  vytvorPrijatouNabidku, vytvorVydanouObjednavku, prekazkaSmazaniNakupu, smazNakup,
 } from '../nakupni-doklady.js';
 
 const VP = 'vydana_poptavka';
 const PN = 'prijata_nabidka';
+const VO = 'vydana_objednavka';
+
+/** Záložka Práce stejné stránky (src/routes/vydane-objednavky.js), jen správce. */
+const PRAVO_PRACE = 'ucetnictvi.vydane-objednavky';
 
 // Text hlášky nikdy nejde z adresy, jen kód.
 const CHYBY = {
@@ -47,7 +56,9 @@ const CHYBY = {
   polozek: `Doklad může mít nejvýš ${LIMITY_NAKUPU.polozek} řádků.`,
   soubor: 'Vyberte aspoň jeden soubor.',
   pravoPoptavky: 'Přijatou nabídku z poptávky smí vytvořit jen ten, kdo má přístup k Vydaným poptávkám.',
+  nabidka: 'Vydanou nabídku s tímto číslem nenacházíme, nebo k ní nemáte přístup. Číslo má tvar Q26-0001.',
   ...PREKAZKY_NABIDKY_Z_POPTAVKY,
+  ...PREKAZKY_OBJEDNAVKY_Z_NABIDKY,
 };
 
 const ULOZENO = {
@@ -56,6 +67,8 @@ const ULOZENO = {
   zalozen: 'Založeno. Doplňte dodavatele, řádky a termín a uložte.',
   nabidka: 'Přijatá nabídka založena z poptávky. Doplňte ceny, platnost a číslo nabídky dodavatele.',
   nabidkaUz: 'K poptávce už přijatá nabídka je, otevřeli jsme ji.',
+  objednavka: 'Vydaná objednávka založena z nabídky. Zkontrolujte počty a ceny, objednejte u dodavatele a přepněte stav na Objednaná.',
+  objednavkaUz: 'K nabídce už vydaná objednávka je, otevřeli jsme ji.',
   prilohy: 'Přílohy nahrány',
   priloha: 'Příloha smazána',
 };
@@ -148,12 +161,15 @@ export default async function nakupniDokladyRoutes(fastify) {
       systemy: vsechnySystemy, firmy, MENY, dnes: prazskeDatum(new Date()),
       smazano: parametr(request.query.smazano) === '1',
       error: CHYBY[kodChyby] || null,
-      popisStavuNakupu, penize, jePoPlatnostiNakupu,
+      // Přepínač Práce / Zboží nad seznamem zboží, jen kdo vidí obojí.
+      pravoPrace: druh === VO && isAllowed(request.user, PRAVO_PRACE),
+      popisStavuNakupu, penize, jePoPlatnostiNakupu, konfiguraceNakupu,
     }, { layout: 'layouts/base.ejs' });
   }
 
   fastify.get('/ucetnictvi/vydane-poptavky', (request, reply) => seznam(VP, request, reply));
   fastify.get('/ucetnictvi/prijate-nabidky', (request, reply) => seznam(PN, request, reply));
+  fastify.get('/ucetnictvi/vydane-objednavky/zbozi', (request, reply) => seznam(VO, request, reply));
 
   // ── Založení z modálu seznamu ────────────────────────────────
   // Předmět je povinný, ostatní se doplní na detailu (otevře se v úpravách).
@@ -175,53 +191,88 @@ export default async function nakupniDokladyRoutes(fastify) {
     if (!MENY.includes(mena)) return chyba('mena');
     const kodVyberu = await overVyber(firmaId, shopId, request.user);
     if (kodVyberu) return chyba(kodVyberu);
+    // Objednávka zboží pro e-shop bez vybrané firmy převezme dodavatele
+    // zboží e-shopu (Nastavení → Eshopy, migrace 080), i mimo firmy
+    // k výběru omezeného člověka: je to dodavatel jeho e-shopu.
+    let dodavatel = firmaId || null;
+    if (druh === VO && !dodavatel && shopId) {
+      const [s] = await sql`SELECT dodavatel_crm_company_id FROM shops WHERE id = ${shopId}`;
+      dodavatel = s?.dodavatel_crm_company_id ?? null;
+    }
 
-    const { id, cislo } = await zalozNakup(sql, druh, { nazev, firmaId: firmaId || null, shopId, termin, mena }, { uzivatelId: request.user.id });
+    const { id, cislo } = await zalozNakup(sql, druh, { nazev, firmaId: dodavatel, shopId, termin, mena }, { uzivatelId: request.user.id });
     request.log.info({ nakup: id, cislo, druh, userId: request.user.id }, 'nákupní doklad založen');
     return reply.redirect(adresa(druh, id, 'upravit=1&saved=zalozen'));
   }
 
   fastify.post('/ucetnictvi/vydane-poptavky/vytvorit', (request, reply) => vytvorit(VP, request, reply));
   fastify.post('/ucetnictvi/prijate-nabidky/vytvorit', (request, reply) => vytvorit(PN, request, reply));
+  fastify.post('/ucetnictvi/vydane-objednavky/zbozi/vytvorit', (request, reply) => vytvorit(VO, request, reply));
 
   // ── Detail ───────────────────────────────────────────────────
+
+  /**
+   * Další krok řetězu za posledním dokladem (karta Navázané doklady): tlačítko
+   * jen s právem cílové agendy, jinak důvod. Objednávka zatím další krok
+   * nemá (přijatá faktura přijde v další etapě).
+   */
+  function dalsiKrok(druh, d, user) {
+    if (d.naslednik_id) return null;
+    if (druh === VP) {
+      const zaklad = { krok: PN, druh: DRUHY_NAKUPU[PN].nazev };
+      if (!smiNakup(user, PN)) return { ...zaklad, duvod: 'Dodavatel zatím neodpověděl. Nabídku zapíše ten, kdo má přístup k Přijatým nabídkám.' };
+      if (d.stav === 'zrusena') return { ...zaklad, duvod: PREKAZKY_NABIDKY_Z_POPTAVKY.zrusena };
+      return {
+        ...zaklad,
+        duvod: 'Až dodavatel odpoví, zapište jeho nabídku. Převezme se dodavatel, systém, měna a řádky bez cen, poptávka se přepne na Zodpovězená.',
+        akce: { metoda: 'post', url: `/ucetnictvi/prijate-nabidky/z-poptavky/${encodeURIComponent(d.id)}`, klic: 'vytvorit-nabidku', text: 'Vytvořit přijatou nabídku' },
+      };
+    }
+    if (druh === PN) {
+      const zaklad = { krok: VO, druh: DRUHY_NAKUPU[VO].nazev };
+      if (!smiNakup(user, VO)) return { ...zaklad, duvod: 'Objednávku vystaví ten, kdo má přístup k Vydaným objednávkám zboží.' };
+      if (d.stav === 'odmitnuta') return { ...zaklad, duvod: PREKAZKY_OBJEDNAVKY_Z_NABIDKY.odmitnuta };
+      return {
+        ...zaklad,
+        duvod: 'Až nabídku přijmete, vystavte objednávku. Převezme se dodavatel, systém, měna a řádky i s cenami, nabídka Nová se přepne na Schválená.',
+        akce: { metoda: 'post', url: `/ucetnictvi/vydane-objednavky/zbozi/z-nabidky/${encodeURIComponent(d.id)}`, klic: 'vytvorit-objednavku', text: 'Vytvořit vydanou objednávku' },
+      };
+    }
+    return null;
+  }
+
   async function detail(druh, request, reply) {
     const cfg = konfiguraceNakupu(druh);
     const data = await nakupDetail(sql, druh, request.params.id);
     if (!data) return reply.code(404).send(`${cfg.nazev} nenalezena`);
     const d = data.doklad;
-    const [vsechnySystemy, firmy, kontakty] = await Promise.all([
+    const [vsechnySystemy, firmy, kontakty, retez, nabidkaVidi] = await Promise.all([
       systemy(request.user),
       firmyKVyberu(request.user),
       d.crm_company_id
         ? sql`SELECT id, first_name, last_name, email FROM crm_contacts WHERE company_id = ${d.crm_company_id} ORDER BY last_name, first_name, id`
         : [],
+      retezNakupu(sql, request.user, d.id),
+      d.nabidka_id && smiNabidky(request.user) ? nabidkaViditelna(sql, request.user, d.nabidka_id) : false,
     ]);
+    retez.dalsi = dalsiKrok(druh, d, request.user);
     // Poptávka s nabídkou je Zodpovězená, dokud nabídka existuje: stav se
     // ručně nemění. Jinak stavy z cfg.rucne a ten současný.
-    const stavZamceny = druh === VP && Boolean(d.navazany_id);
+    const stavZamceny = druh === VP && Boolean(d.naslednik_id);
     const stavyKVyberu = cfg.stavy.filter(([k]) => cfg.rucne.includes(k) || k === d.stav);
     const kodChyby = parametr(request.query.error);
     const kodSmazani = parametr(request.query.smazatError);
-    const prekazkaSmazani = prekazkaSmazaniNakupu(d, { maNabidku: stavZamceny });
-    // Navázaný doklad druhé agendy: odkaz jen s jejím právem.
-    const navazanyDruh = d.navazany_druh ?? null;
-    const navazany = d.navazany_id ? {
-      id: d.navazany_id, cislo: d.navazany_cislo, stav: d.navazany_stav, druh: navazanyDruh,
-      nazev: konfiguraceNakupu(navazanyDruh).nazev,
-      stavText: popisStavuNakupu(navazanyDruh, d.navazany_stav),
-      url: smiNakup(request.user, navazanyDruh) ? adresa(navazanyDruh, d.navazany_id) : null,
-      datum: d.navazany_datum, soucet: d.navazany_soucet, mena: d.navazany_mena,
+    const prekazkaSmazani = prekazkaSmazaniNakupu(d, { maNaslednika: Boolean(d.naslednik_id) });
+    // Vydaná nabídka zákazníkovi u objednávky: odkaz jen s právem a v rozsahu poptávek.
+    const nabidka = d.nabidka_id ? {
+      cislo: d.nabidka_cislo, url: nabidkaVidi ? `${CESTA_NABIDEK}/${encodeURIComponent(d.nabidka_id)}` : null,
     } : null;
-    // „Vytvořit přijatou nabídku“ ukáže jen poptávka bez nabídky tomu, kdo smí do Přijatých nabídek.
-    const vytvoritNabidku = druh === VP && !navazany && smiNakup(request.user, PN)
-      ? { prekazka: d.stav === 'zrusena' ? PREKAZKY_NABIDKY_Z_POPTAVKY.zrusena : null }
-      : null;
 
     return reply.view('pages/accounting/nakup-detail.ejs', {
       pageTitle: `${cfg.nazev} ${d.cislo}`, currentPath: cfg.cesta,
       user: request.user, cfg, ...data, systemy: vsechnySystemy, firmy, kontakty, MENY,
-      stavZamceny, stavyKVyberu, navazany, vytvoritNabidku,
+      stavZamceny, stavyKVyberu, retez, nabidka,
+      predchozi: d.predchozi_id ? { cislo: d.predchozi_cislo, stav: d.predchozi_stav, druh: d.predchozi_druh } : null,
       prekazkaSmazani: prekazkaSmazani ? PROC_NELZE_SMAZAT_NAKUP[prekazkaSmazani] : null,
       chybaSmazani: PROC_NELZE_SMAZAT_NAKUP[kodSmazani] || null,
       poPlatnosti: jePoPlatnostiNakupu(d),
@@ -234,6 +285,7 @@ export default async function nakupniDokladyRoutes(fastify) {
 
   fastify.get('/ucetnictvi/vydane-poptavky/:id', { config: { druh: VP } }, (request, reply) => detail(VP, request, reply));
   fastify.get('/ucetnictvi/prijate-nabidky/:id', { config: { druh: PN } }, (request, reply) => detail(PN, request, reply));
+  fastify.get('/ucetnictvi/vydane-objednavky/zbozi/:id', { config: { druh: VO } }, (request, reply) => detail(VO, request, reply));
 
   // ── Uložení (hlavička a řádky naráz) ─────────────────────────
   // Jeden režim úprav pro celý doklad. Doklad jde upravit v každém stavu
@@ -281,10 +333,25 @@ export default async function nakupniDokladyRoutes(fastify) {
         if (!k) kontakt = null;
       }
 
+      // Vydaná nabídka zákazníkovi (jen objednávka): pole nese číslo. Beze
+      // změny zůstane vazba i na nabídku, kterou uživatel nevidí; nové číslo
+      // musí patřit nabídce, kterou vidí.
+      let nabidkaId;
+      if (druh === VO) {
+        const [puvodni] = d.nabidka_id ? await tx`SELECT cislo FROM nabidky WHERE id = ${d.nabidka_id}` : [null];
+        if (!h.nabidka) nabidkaId = null;
+        else if (puvodni && h.nabidka === puvodni.cislo.toUpperCase()) nabidkaId = d.nabidka_id;
+        else {
+          nabidkaId = await nabidkaPodleCisla(tx, request.user, h.nabidka);
+          if (!nabidkaId) return { chyba: 'nabidka' };
+        }
+      }
+
       await tx`
         UPDATE nakupni_doklady SET ${tx({
           nazev: h.nazev, datum: h.datum, [cfg.termin]: h[cfg.termin], mena: h.mena, text: h.text, poznamka: h.poznamka,
           ...(cfg.sCenami ? { cislo_dodavatele: h.cislo_dodavatele, ceny_s_dph: h.ceny_s_dph } : {}),
+          ...(druh === VO ? { nabidka_id: nabidkaId } : {}),
           crm_company_id: h.firma, crm_contact_id: kontakt, shop_id: h.system, stav,
           modified_by: request.user.id,
         })}, modified_at = NOW()
@@ -295,6 +362,10 @@ export default async function nakupniDokladyRoutes(fastify) {
         await zapisUdalostNakupu(tx, d.id, 'stav', `${popisStavuNakupu(druh, d.stav)} → ${popisStavuNakupu(druh, stav)}`,
           { z: d.stav, na: stav }, request.user.id);
       }
+      if (druh === VO && nabidkaId !== d.nabidka_id) {
+        await zapisUdalostNakupu(tx, d.id, 'navazani', nabidkaId ? `Vydaná nabídka ${h.nabidka}` : 'Vazba na vydanou nabídku zrušena',
+          { nabidkaId, z: d.nabidka_id }, request.user.id);
+      }
       return { ok: true };
     });
     if (vysledek.nenalezen) return reply.code(404).send(`${cfg.nazev} nenalezena`);
@@ -304,6 +375,7 @@ export default async function nakupniDokladyRoutes(fastify) {
 
   fastify.post('/ucetnictvi/vydane-poptavky/:id', { config: { druh: VP } }, (request, reply) => ulozit(VP, request, reply));
   fastify.post('/ucetnictvi/prijate-nabidky/:id', { config: { druh: PN } }, (request, reply) => ulozit(PN, request, reply));
+  fastify.post('/ucetnictvi/vydane-objednavky/zbozi/:id', { config: { druh: VO } }, (request, reply) => ulozit(VO, request, reply));
 
   // ── Přílohy ──────────────────────────────────────────────────
   // Soubor pod náhodným jménem: /media/ i /doklady/soubor/ ho vydají podle
@@ -333,6 +405,7 @@ export default async function nakupniDokladyRoutes(fastify) {
 
   fastify.post('/ucetnictvi/vydane-poptavky/:id/prilohy', { config: { druh: VP } }, (request, reply) => nahratPrilohy(VP, request, reply));
   fastify.post('/ucetnictvi/prijate-nabidky/:id/prilohy', { config: { druh: PN } }, (request, reply) => nahratPrilohy(PN, request, reply));
+  fastify.post('/ucetnictvi/vydane-objednavky/zbozi/:id/prilohy', { config: { druh: VO } }, (request, reply) => nahratPrilohy(VO, request, reply));
 
   async function smazatPrilohu(druh, request, reply) {
     const id = request.params.id;
@@ -348,6 +421,7 @@ export default async function nakupniDokladyRoutes(fastify) {
 
   fastify.post('/ucetnictvi/vydane-poptavky/:id/prilohy/:pid/smazat', { config: { druh: VP } }, (request, reply) => smazatPrilohu(VP, request, reply));
   fastify.post('/ucetnictvi/prijate-nabidky/:id/prilohy/:pid/smazat', { config: { druh: PN } }, (request, reply) => smazatPrilohu(PN, request, reply));
+  fastify.post('/ucetnictvi/vydane-objednavky/zbozi/:id/prilohy/:pid/smazat', { config: { druh: VO } }, (request, reply) => smazatPrilohu(VO, request, reply));
 
   // ── Smazání ──────────────────────────────────────────────────
   // Poptávka jen bez nabídky, nabídka jen ve stavu Nová (poptávka se pak
@@ -365,6 +439,7 @@ export default async function nakupniDokladyRoutes(fastify) {
 
   fastify.post('/ucetnictvi/vydane-poptavky/:id/smazat', { config: { druh: VP } }, (request, reply) => smazat(VP, request, reply));
   fastify.post('/ucetnictvi/prijate-nabidky/:id/smazat', { config: { druh: PN } }, (request, reply) => smazat(PN, request, reply));
+  fastify.post('/ucetnictvi/vydane-objednavky/zbozi/:id/smazat', { config: { druh: VO } }, (request, reply) => smazat(VO, request, reply));
 
   // ── Vytvořit přijatou nabídku z vydané poptávky ──────────────
   // Pod adresou přijatých nabídek: strážce hlídá právo Přijaté nabídky. Routa
@@ -378,5 +453,19 @@ export default async function nakupniDokladyRoutes(fastify) {
     if (v.chyba) return reply.redirect(adresa(VP, poptavkaId, `error=${v.chyba}`) + '#navazane');
     if (!v.existovala) request.log.info({ nakup: v.id, cislo: v.cislo, poptavka: poptavkaId, userId: request.user.id }, 'přijatá nabídka z poptávky');
     return reply.redirect(adresa(PN, v.id, v.existovala ? 'saved=nabidkaUz' : 'upravit=1&saved=nabidka'));
+  });
+
+  // ── Vytvořit vydanou objednávku z přijaté nabídky ────────────
+  // Pod adresou objednávek zboží: strážce hlídá právo zboží. Routa nabídku
+  // čte a zamyká, proto navíc chce právo Přijaté nabídky. :id je id
+  // nabídky (config druh), preHandler ji ověří.
+  fastify.post('/ucetnictvi/vydane-objednavky/zbozi/z-nabidky/:id', { config: { druh: PN } }, async (request, reply) => {
+    const nabidkaId = request.params.id;
+    if (!smiNakup(request.user, VO)) return reply.code(403).send(`Nemáte přístup k agendě ${DRUHY_NAKUPU[VO].seznam}.`);
+    const v = await vytvorVydanouObjednavku(sql, nabidkaId, { uzivatelId: request.user.id });
+    if (v.nenalezena) return reply.code(404).send(`${DRUHY_NAKUPU[PN].nazev} nenalezena`);
+    if (v.chyba) return reply.redirect(adresa(PN, nabidkaId, `error=${v.chyba}`) + '#navazane');
+    if (!v.existovala) request.log.info({ nakup: v.id, cislo: v.cislo, nabidka: nabidkaId, userId: request.user.id }, 'vydaná objednávka z nabídky');
+    return reply.redirect(adresa(VO, v.id, v.existovala ? 'saved=objednavkaUz' : 'upravit=1&saved=objednavka'));
   });
 }

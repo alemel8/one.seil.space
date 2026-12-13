@@ -324,7 +324,8 @@ export const PRAVIDLA_STAZENI_PRILOHY = Object.freeze({
   // jen s právem na Pletařky, i u správce.
   pletarka_id:     pravidlo('pravo', 'crm.pletarky'),
   // Ceny a podklady dodavatelů: vydaná poptávka s právem Vydané poptávky,
-  // přijatá nabídka s právem Přijaté nabídky, i u správce.
+  // přijatá nabídka s právem Přijaté nabídky, vydaná objednávka zboží
+  // s právem Vydané objednávky – zboží, i u správce.
   nakupni_doklad_id: pravidlo('nakup'),
 });
 
@@ -336,6 +337,7 @@ export const PRAVIDLA_STAZENI_PRILOHY = Object.freeze({
 export const PRAVA_PRILOH_NAKUPU = Object.freeze({
   vydana_poptavka: 'ucetnictvi.vydane-poptavky',
   prijata_nabidka: 'ucetnictvi.prijate-nabidky',
+  vydana_objednavka: 'ucetnictvi.vydane-objednavky-zbozi',
 });
 
 const POVOLIT = Object.freeze({ stav: 'povolit' });

@@ -396,7 +396,10 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
     // (nový klíč, tajemství, ověření), které nemají query string.
     const tab = zalozka(ZALOZKY_ESHOPU, extra.tab ?? request.query.tab);
     const data = { checks: [], channels: [], rules: [], eshopKlice: [], expedice: [], kadence: null, marketingZdroje: [], marketingBehy: [], marketingFeedy: [], rady: [],
-      poptavkyNastaveni: null, adresaFormulare: '' };
+      poptavkyNastaveni: null, adresaFormulare: '', firmyDodavatele: [] };
+
+    // Dodavatel zboží (migrace 080): firma z CRM pro vydané objednávky zboží.
+    if (tab === 'zakladni') data.firmyDodavatele = await sql`SELECT id, name, ico FROM crm_companies ORDER BY name, id`;
 
     if (tab === 'healthchecky') {
       [data.checks, data.channels, data.rules] = await Promise.all([
@@ -504,6 +507,14 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
     const name = String(b.name || '').trim();
     if (!name) return reply.redirect(`/nastaveni/eshopy/${shopId}?tab=zakladni&error=zakladni-nazev&upravit=1`);
 
+    // Dodavatel zboží (migrace 080). Formulář bez pole (stará stránka) ho nechá.
+    const dodavatelPoslan = Object.hasOwn(b, 'dodavatel');
+    const dodavatel = String(b.dodavatel ?? '').trim();
+    if (dodavatel) {
+      const [f] = /^[\w-]{1,64}$/.test(dodavatel) ? await sql`SELECT 1 FROM crm_companies WHERE id = ${dodavatel}` : [];
+      if (!f) return reply.redirect(`/nastaveni/eshopy/${shopId}?tab=zakladni&error=zakladni-dodavatel&upravit=1`);
+    }
+
     const url = String(b.url || '').trim();
     if (url && !URL_ESHOPU.test(url)) {
       return reply.redirect(`/nastaveni/eshopy/${shopId}?tab=zakladni&error=zakladni-url&upravit=1`);
@@ -515,7 +526,10 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
       ? shop.active
       : (b.active === '1' || b.active === 'on');
 
-    await sql`UPDATE shops SET name = ${name}, url = ${url}, active = ${active} WHERE id = ${shopId}`;
+    await sql`
+      UPDATE shops SET name = ${name}, url = ${url}, active = ${active},
+             dodavatel_crm_company_id = ${dodavatelPoslan ? (dodavatel || null) : sql`dodavatel_crm_company_id`}
+       WHERE id = ${shopId}`;
     invalidateBrandCache(shopId); // brand.js drží name i url 60 s
     return reply.redirect(`/nastaveni/eshopy/${shopId}?tab=zakladni&saved=1`);
   });

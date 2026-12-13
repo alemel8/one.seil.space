@@ -51,15 +51,15 @@ const STAVY_UKOLU = { todo: 'Nezačato', in_progress: 'Pracuje se', testing: 'Te
 
 /**
  * Skupina nákupních dokladů jednoho druhu (vydané poptávky, přijaté
- * nabídky). Hledá týmiž sloupci jako filtr seznamu (hledaniNakupu
+ * nabídky, vydané objednávky zboží). Hledá týmiž sloupci jako filtr seznamu (hledaniNakupu
  * v src/nakupni-doklady.js): číslo dokladu i navázaného dokladu, předmět,
  * číslo nabídky dodavatele, název a IČO dodavatele. Seznam otevře záložku
  * Vše, ať najde i uzavřené.
  */
-function skupinaNakupu(klic, druh) {
+function skupinaNakupu(klic, druh, nazev = DRUHY_NAKUPU[druh].seznam) {
   const cfg = DRUHY_NAKUPU[druh];
   return {
-    klic, nazev: cfg.seznam, pravo: cfg.pravo,
+    klic, nazev, pravo: cfg.pravo,
     odkazSeznam: (q) => `${cfg.cesta}?q=${encodeURIComponent(q)}&tab=vse`,
     dotaz: (sql, vzor, limit, user) => sql`
       SELECT d.id, d.cislo, d.nazev, d.stav, d.datum, d.shop_id, f.name AS firma, s.name AS eshop
@@ -185,7 +185,7 @@ export const SKUPINY = [
   },
   {
     // Hledá v týchž sloupcích jako filtr seznamu (podminkaPodkladu v src/hr.js).
-    klic: 'vydane-objednavky', nazev: 'Vydané objednávky', pravo: 'ucetnictvi.vydane-objednavky',
+    klic: 'vydane-objednavky', nazev: 'Vydané objednávky – práce', pravo: 'ucetnictvi.vydane-objednavky',
     odkazSeznam: (q) => `/ucetnictvi/vydane-objednavky?q=${encodeURIComponent(q)}`,
     dotaz: (sql, vzor, limit) => sql`
       SELECT w.id, w.title, w.status, w.report_date, w.total_amount, w.currency,
@@ -206,6 +206,7 @@ export const SKUPINY = [
       url: `/ucetnictvi/vydane-objednavky/${r.id}`, stitek: STAVY_OBJEDNAVKY[r.status] || '',
     }),
   },
+  skupinaNakupu('vydane-objednavky-zbozi', 'vydana_objednavka', 'Vydané objednávky – zboží'),
   {
     klic: 'vydane-faktury', nazev: 'Vydané faktury', pravo: 'ucetnictvi.vydane-faktury',
     // Vydané a zálohové faktury mají každá svůj seznam. Samé zálohové vedou na

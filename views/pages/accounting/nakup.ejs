@@ -1,13 +1,19 @@
 <%#
-  Seznam nákupních dokladů jednoho druhu: Vydané poptávky nebo Přijaté
-  nabídky (cfg ze src/nakupni-doklady.js, DRUHY_NAKUPU). Záložky podle
-  stavu, hledání, filtr systému, stránkování a modál založení.
+  Seznam nákupních dokladů jednoho druhu: Vydané poptávky, Přijaté nabídky
+  nebo vydané objednávky zboží (cfg ze src/nakupni-doklady.js,
+  DRUHY_NAKUPU). Záložky podle stavu, hledání, filtr systému, stránkování
+  a modál založení. Nad objednávkami zboží přepínač Práce / Zboží, když
+  člověk vidí i práci (pravoPrace).
 %>
 <%
   const CESTA = cfg.cesta;
   const tvar = (n, t) => n === 1 ? t.jedna : n >= 2 && n <= 4 ? t.dve : t.pet;
   const maFiltr = Boolean(filtry.q || filtry.system);
   const jePoptavka = cfg.druh === 'vydana_poptavka';
+  const jeObjednavka = cfg.druh === 'vydana_objednavka';
+  // Sloupec navázaného dokladu: předchůdce, u poptávky (bez předchůdce) následník.
+  const navazanyDruh = cfg.predchozi || cfg.naslednik;
+  const navazanySloupec = { vydana_poptavka: 'Nabídka', prijata_nabidka: 'Poptávka', vydana_objednavka: 'Nabídka' }[navazanyDruh];
 
   // Odkazy drží hledání, systém a vlastní velikost stránky; záložka a stránka se mění.
   const zaklad = {
@@ -24,8 +30,8 @@
   const popisZalozky = cfg.zalozky.find(z => z[0] === tab)[1];
   const total = pocty[tab];
   const systemPodleId = Object.fromEntries(systemy.map(s => [s.id, s.name]));
-  const novy = jePoptavka ? 'Nová poptávka' : 'Nová nabídka';
-  const sloupcu = jePoptavka ? 8 : 9;
+  const novy = jePoptavka ? 'Nová poptávka' : jeObjednavka ? 'Nová objednávka' : 'Nová nabídka';
+  const sloupcu = cfg.sCenami ? 9 : 8;
 %>
 
 <div class="page-header">
@@ -40,6 +46,8 @@
     </button>
   </div>
 </div>
+
+<% if (pravoPrace) { %><%- include('../../includes/vydane-objednavky-druh', { aktivni: 'zbozi' }) %><% } %>
 
 <% if (smazano) { %>
 <div class="hlaska hlaska-ok" role="status" data-hlaska><%= cfg.nazev %> byla smazána i s přílohami.</div>
@@ -76,9 +84,9 @@
         <th class="hide-mobile">Datum</th>
         <th>Předmět</th>
         <th class="hide-mobile">Dodavatel</th>
-        <th class="hide-mobile"><%= jePoptavka ? 'Nabídka' : 'Poptávka' %></th>
+        <th class="hide-mobile"><%= navazanySloupec %></th>
         <th class="hide-mobile">Systém</th>
-        <% if (!jePoptavka) { %><th class="num">Součet</th><% } %>
+        <% if (cfg.sCenami) { %><th class="num">Součet</th><% } %>
         <th class="hide-mobile"><%= cfg.terminPopisek %></th>
         <th class="mobil">Stav</th>
       </tr>
@@ -93,6 +101,9 @@
             <% } else if (jePoptavka) { %>
               <strong>Tady zatím nic není</strong>
               Poptávku dodavateli založíte tlačítkem Nová poptávka. Odpověď dodavatele zapíšete na jejím detailu tlačítkem Vytvořit přijatou nabídku.
+            <% } else if (jeObjednavka) { %>
+              <strong>Tady zatím nic není</strong>
+              Objednávku zboží založíte tlačítkem Nová objednávka, nebo z přijaté nabídky tlačítkem Vytvořit vydanou objednávku.
             <% } else { %>
               <strong>Tady zatím nic není</strong>
               Nabídku dodavatele založíte tlačítkem Nová nabídka, nebo z vydané poptávky tlačítkem Vytvořit přijatou nabídku.
@@ -108,9 +119,9 @@
         <td class="mono sekundarni hide-mobile"><%= ceskeDatum(d.datum) %></td>
         <td><span class="radek-text" title="<%= d.nazev %>"><%= d.nazev || '–' %></span></td>
         <td class="sekundarni hide-mobile"><span class="radek-text" title="<%= d.firma || '' %>"><%= d.firma || '–' %></span></td>
-        <td class="mono sekundarni hide-mobile"><%= d.navazany_cislo || '–' %></td>
+        <td class="mono sekundarni hide-mobile"><%= (cfg.predchozi ? d.predchozi_cislo : d.naslednik_cislo) || '–' %></td>
         <td class="sekundarni hide-mobile"><%= d.shop_id ? (systemPodleId[d.shop_id] || '–') : 'SEIL' %></td>
-        <% if (!jePoptavka) { %><td class="num mono"><%= penize(d.soucet, d.mena) %></td><% } %>
+        <% if (cfg.sCenami) { %><td class="num mono"><%= penize(d.soucet, d.mena) %></td><% } %>
         <td class="mono sekundarni hide-mobile<%= poPlatnosti ? ' pole-varovani' : '' %>"><%= termin ? ceskeDatum(termin) : '–' %></td>
         <td class="mobil"><span class="badge badge-<%= tonStavu(d.stav, 'nakup') %>"><%= popisStavuNakupu(cfg.druh, d.stav) %></span></td>
       </tr>
@@ -136,17 +147,17 @@
           <div class="form-group col-span-2">
             <label class="form-label required" for="nnNazev">Předmět</label>
             <input type="text" name="nazev" id="nnNazev" class="form-control" maxlength="300" required pattern=".*\S.*"
-                   placeholder="<%= jePoptavka ? 'např. Příze Merino 50 kg' : 'např. Nabídka na přízi Merino' %>">
+                   placeholder="<%= jePoptavka ? 'např. Příze Merino 50 kg' : jeObjednavka ? 'např. Příze na zakázky z prosince' : 'např. Nabídka na přízi Merino' %>">
           </div>
           <div class="form-group col-span-2">
             <label class="form-label" for="nnFirma">Dodavatel</label>
             <select name="firma" id="nnFirma" class="form-select">
-              <option value="">Bez dodavatele (doplníte později)</option>
+              <option value=""><%= jeObjednavka ? 'Dodavatel zboží vybraného systému' : 'Bez dodavatele (doplníte později)' %></option>
               <% firmy.forEach(function (f) { %>
               <option value="<%= f.id %>"><%= f.name %><%= f.ico ? ' · ' + f.ico : '' %></option>
               <% }) %>
             </select>
-            <small class="form-hint">Firma z CRM. Novou založíte v CRM → Firmy (i z IČO přes ARES).</small>
+            <small class="form-hint"><% if (jeObjednavka) { %>Prázdné = dodavatel zboží vybraného systému (Nastavení → Eshopy). <% } %>Firma z CRM. Novou založíte v CRM → Firmy (i z IČO přes ARES).</small>
           </div>
           <div class="form-group">
             <label class="form-label" for="nnSystem">Pro systém</label>

@@ -1,8 +1,9 @@
 <%#
-  Detail nákupního dokladu: vydaná poptávka nebo přijatá nabídka (cfg ze
-  src/nakupni-doklady.js). Jeden formulář a jeden režim úprav pro hlavičku
-  i řádky; přílohy, smazání a navázání mají vlastní formuláře a v úpravách
-  se schovají.
+  Detail nákupního dokladu: vydaná poptávka, přijatá nabídka nebo vydaná
+  objednávka zboží (cfg ze src/nakupni-doklady.js). Jeden formulář a jeden
+  režim úprav pro hlavičku i řádky; přílohy, smazání a navázání mají vlastní
+  formuláře a v úpravách se schovají. Karta Navázané doklady je společná
+  s prodejem (includes/navazane-doklady, řetěz z retezNakupu).
 %>
 <%
   const d = doklad;
@@ -11,6 +12,8 @@
   const F = 'formNakup';
   const rezim = rezimUprav ? 'upravy' : 'zobrazeni';
   const jePoptavka = cfg.druh === 'vydana_poptavka';
+  const jeObjednavka = cfg.druh === 'vydana_objednavka';
+  const jeNabidka = cfg.druh === 'prijata_nabidka';
   const casPraha = x => x ? new Date(x).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–';
   const jmeno = (a, b) => [a, b].filter(Boolean).join(' ');
   const kontaktJmeno = jmeno(d.kontakt_jmeno, d.kontakt_prijmeni) || d.kontakt_email || '';
@@ -21,7 +24,15 @@
   const termin = d[cfg.termin];
   const pocetPriloh = prilohy.length;
   const potvrzeniSmazani = `Smazat ${cfg.koho} ${d.cislo}` + (pocetPriloh ? ` i s přílohami (${pocetPriloh})` : '') + '? Akce nejde vrátit.'
-    + (!jePoptavka && navazany ? ` Poptávka ${navazany.cislo} se vrátí na Odeslanou.` : '');
+    + (jeNabidka && predchozi ? ` Poptávka ${predchozi.cislo} se vrátí na Odeslanou.` : '');
+  const textKarty = jePoptavka
+    ? { nadpis: 'Co poptáváme', hint: 'Specifikace, množství, termín dodání. One SEIL poptávku neposílá, je to záznam toho, co jste dodavateli poslali.' }
+    : jeObjednavka
+      ? { nadpis: 'Podmínky objednávky', hint: 'Doprava, platba, poznámky pro dodavatele. One SEIL objednávku neposílá, je to záznam toho, co jste u dodavatele objednali. Potvrzení dodavatele nahrajte do příloh.' }
+      : { nadpis: 'Podmínky nabídky', hint: 'Dodací a platební podmínky, doprava, poznámky dodavatele. PDF nabídky nahrajte do příloh.' };
+  const stavHint = jePoptavka
+    ? 'Zodpovězená se nastaví sama, když k poptávce vytvoříte přijatou nabídku.'
+    : jeObjednavka ? 'Až objednávku dodavateli odešlete, přepněte ji na Objednaná, po dodání zboží na Dodaná.' : undefined;
 %>
 
 <form method="post" action="<%= url %>" id="<%= F %>" class="upravitelne" autocomplete="off"></form>
@@ -65,13 +76,10 @@
     </div>
 
     <div class="card">
-      <div class="card-header"><h2 class="pop-nadpis"><%= jePoptavka ? 'Co poptáváme' : 'Podmínky nabídky' %></h2></div>
+      <div class="card-header"><h2 class="pop-nadpis"><%= textKarty.nadpis %></h2></div>
       <div class="card-body pop-telo">
-        <%- include('../../includes/pole', { pole: { label: jePoptavka ? 'Co poptáváme' : 'Podmínky nabídky', name: 'text', typ: 'textarea', rows: 6, form: F, skrytyPopisek: true,
-          value: d.text, maxlength: 10000,
-          hint: jePoptavka
-            ? 'Specifikace, množství, termín dodání. One SEIL poptávku neposílá, je to záznam toho, co jste dodavateli poslali.'
-            : 'Dodací a platební podmínky, doprava, poznámky dodavatele. PDF nabídky nahrajte do příloh.' } }) %>
+        <%- include('../../includes/pole', { pole: { label: textKarty.nadpis, name: 'text', typ: 'textarea', rows: 6, form: F, skrytyPopisek: true,
+          value: d.text, maxlength: 10000, hint: textKarty.hint } }) %>
       </div>
     </div>
   </div>
@@ -117,7 +125,7 @@
           <%- include('../../includes/pole', { pole: { label: 'Stav', name: 'stav_zobrazeni', stale: true, value: popisStavuNakupu(cfg.druh, d.stav) } }) %>
           <% } else { %>
           <%- include('../../includes/pole', { pole: { label: 'Stav', name: 'stav', typ: 'select', form: F, moznosti: stavyKVyberu, value: d.stav,
-            hint: jePoptavka ? 'Zodpovězená se nastaví sama, když k poptávce vytvoříte přijatou nabídku.' : undefined } }) %>
+            hint: stavHint } }) %>
           <% } %>
           <%- include('../../includes/pole', { pole: { label: 'Systém', name: 'system', typ: 'select', form: F, prazdna: (user && user.jen_vybrane_eshopy) ? null : 'SEIL (bez systému)',
             moznosti: systemy.map(s => [s.id, s.name + (s.active ? '' : ' (neaktivní)')]), value: d.shop_id, zobraz: systemNazev,
@@ -132,9 +140,15 @@
         <div class="pop-dvojice">
           <%- include('../../includes/pole', { pole: { label: 'Měna', name: 'mena', typ: 'select', form: F, moznosti: MENY, value: d.mena } }) %>
           <% if (cfg.sCenami) { %>
-          <%- include('../../includes/pole', { pole: { label: 'Číslo nabídky dodavatele', name: 'cislo_dodavatele', form: F, value: d.cislo_dodavatele, maxlength: 100, tridaHodnoty: 'pole-mono' } }) %>
+          <%- include('../../includes/pole', { pole: { label: cfg.cisloDodavatelePopisek, name: 'cislo_dodavatele', form: F, value: d.cislo_dodavatele, maxlength: 100, tridaHodnoty: 'pole-mono',
+            hint: jeObjednavka ? 'Číslo objednávky nebo potvrzení v systému dodavatele.' : undefined } }) %>
           <% } %>
         </div>
+        <% if (jeObjednavka) { %>
+        <%- include('../../includes/pole', { pole: { label: 'Vydaná nabídka zákazníkovi', name: 'nabidka', form: F, value: nabidka ? nabidka.cislo : '', maxlength: 40,
+          tridaHodnoty: 'pole-mono', placeholder: 'Q26-0001', zobraz: nabidka ? nabidka.cislo : 'bez nabídky',
+          hint: 'Číslo vydané nabídky, ze které zboží vychází. Prázdné = bez vazby.' } }) %>
+        <% } %>
         <% if (cfg.sCenami) { %>
         <%- include('../../includes/pole', { pole: { label: 'Ceny s DPH', name: 'ceny_s_dph', typ: 'toggle', form: F, value: d.ceny_s_dph,
           popisek: 'Ceny v řádcích jsou s DPH', zobraz: d.ceny_s_dph ? 'Ceny jsou s DPH' : 'Ceny jsou bez DPH',
@@ -152,51 +166,8 @@
 <div class="card pop-karta jen-zobrazeni" id="navazane">
   <div class="card-header"><h2 class="pop-nadpis">Navázané doklady</h2></div>
   <div class="card-body pop-telo">
-    <ol class="retez" data-retez>
-      <% if (!jePoptavka && navazany) { %>
-      <li class="retez-krok" data-krok="vydana_poptavka">
-        <span class="retez-druh"><%= navazany.nazev %></span>
-        <span class="retez-hlavni">
-          <% if (navazany.url) { %><a href="<%= navazany.url %>" class="mono retez-cislo"><%= navazany.cislo %></a><% } else { %><span class="mono retez-cislo"><%= navazany.cislo %></span><% } %>
-          <span class="badge badge-<%= tonStavu(navazany.stav, 'nakup') %>"><%= navazany.stavText %></span>
-        </span>
-        <span class="retez-meta mono sekundarni"><%= ceskeDatum(navazany.datum) %></span>
-      </li>
-      <% } %>
-      <li class="retez-krok retez-aktualni" data-krok="<%= cfg.druh %>" aria-current="true">
-        <span class="retez-druh"><%= cfg.nazev %></span>
-        <span class="retez-hlavni">
-          <span class="mono retez-cislo"><%= d.cislo %></span>
-          <span class="badge badge-<%= tonStavu(d.stav, 'nakup') %>"><%= popisStavuNakupu(cfg.druh, d.stav) %></span>
-        </span>
-        <span class="retez-meta mono sekundarni"><%= ceskeDatum(d.datum) %><% if (!jePoptavka && soucet !== null) { %> · <%= penize(soucet, d.mena) %><% } %></span>
-      </li>
-      <% if (jePoptavka && navazany) { %>
-      <li class="retez-krok" data-krok="prijata_nabidka">
-        <span class="retez-druh"><%= navazany.nazev %></span>
-        <span class="retez-hlavni">
-          <% if (navazany.url) { %><a href="<%= navazany.url %>" class="mono retez-cislo"><%= navazany.cislo %></a><% } else { %><span class="mono retez-cislo"><%= navazany.cislo %></span><% } %>
-          <span class="badge badge-<%= tonStavu(navazany.stav, 'nakup') %>"><%= navazany.stavText %></span>
-        </span>
-        <span class="retez-meta mono sekundarni"><%= ceskeDatum(navazany.datum) %><% if (navazany.url && navazany.soucet !== null && navazany.soucet !== undefined) { %> · <%= penize(navazany.soucet, navazany.mena) %><% } %></span>
-      </li>
-      <% } else if (jePoptavka) { %>
-      <li class="retez-krok retez-chybi" data-dalsi="prijata_nabidka">
-        <span class="retez-druh">Přijatá nabídka</span>
-        <% if (vytvoritNabidku && vytvoritNabidku.prekazka) { %>
-        <span class="retez-duvod"><%= vytvoritNabidku.prekazka %></span>
-        <% } else if (vytvoritNabidku) { %>
-        <span class="retez-duvod">Až dodavatel odpoví, zapište jeho nabídku. Převezme se dodavatel, systém, měna a řádky bez cen, poptávka se přepne na Zodpovězená.</span>
-        <form method="post" action="/ucetnictvi/prijate-nabidky/z-poptavky/<%= d.id %>" class="retez-akce">
-          <button type="submit" class="btn btn-outline btn-sm" data-akce="vytvorit-nabidku">Vytvořit přijatou nabídku</button>
-        </form>
-        <% } else { %>
-        <span class="retez-duvod">Dodavatel zatím neodpověděl. Nabídku zapíše ten, kdo má přístup k Přijatým nabídkám.</span>
-        <% } %>
-      </li>
-      <% } %>
-    </ol>
-    <% if (!jePoptavka && !navazany) { %>
+    <%- include('../../includes/navazane-doklady', { retez }) %>
+    <% if (jeNabidka && !predchozi) { %>
     <p class="sekundarni" style="margin:0;font-size:13px;">Nabídka nevznikla z vydané poptávky, dodavatel ji poslal sám.</p>
     <% } %>
   </div>
@@ -209,7 +180,7 @@
   </div>
   <div class="card-body">
     <% if (!pocetPriloh) { %>
-    <div class="sekundarni" style="font-size:13.5px;"><%= jePoptavka ? 'Bez příloh. Sem patří poptávka, jak odešla dodavateli, výkresy, specifikace.' : 'Bez příloh. Sem patří PDF nabídky od dodavatele a ceník.' %></div>
+    <div class="sekundarni" style="font-size:13.5px;"><%= jePoptavka ? 'Bez příloh. Sem patří poptávka, jak odešla dodavateli, výkresy, specifikace.' : jeObjednavka ? 'Bez příloh. Sem patří objednávka, jak odešla dodavateli, a jeho potvrzení.' : 'Bez příloh. Sem patří PDF nabídky od dodavatele a ceník.' %></div>
     <% } %>
     <ul class="pop-prilohy">
       <% prilohy.forEach(function (f) { %>
@@ -261,8 +232,8 @@
     <p class="sekundarni" style="margin:0;font-size:13.5px;" data-nelze-smazat><%= prekazkaSmazani %></p>
     <% } else { %>
     <p class="sekundarni" style="margin:0;font-size:13.5px;">
-      <%= jePoptavka ? 'Poptávku bez přijaté nabídky jde smazat i s řádky a přílohami.' : 'Nabídku ve stavu Nová jde smazat i s řádky a přílohami.' %>
-      <% if (!jePoptavka && navazany) { %>Poptávka <span class="mono"><%= navazany.cislo %></span> se pak vrátí na Odeslanou.<% } %>
+      <%= jePoptavka ? 'Poptávku bez přijaté nabídky jde smazat i s řádky a přílohami.' : jeObjednavka ? 'Rozpracovanou objednávku jde smazat i s řádky a přílohami.' : 'Nabídku ve stavu Nová jde smazat i s řádky a přílohami.' %>
+      <% if (jeNabidka && predchozi) { %>Poptávka <span class="mono"><%= predchozi.cislo %></span> se pak vrátí na Odeslanou.<% } %>
     </p>
     <form method="post" action="<%= url %>/smazat" data-potvrdit="<%= potvrzeniSmazani %>" onsubmit="return confirm(this.dataset.potvrdit)">
       <button type="submit" class="btn btn-outline btn-sm" style="color:var(--danger);" data-smazat>Smazat <%= cfg.koho %></button>

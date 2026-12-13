@@ -167,6 +167,11 @@
   Název e-shopu nesmí být prázdný.
 </div>
 <% } %>
+<% if (typeof error !== 'undefined' && error === 'zakladni-dodavatel') { %>
+<div data-hlaska style="background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;padding:12px 16px;border-radius:8px;margin-bottom:20px;">
+  Vybraná firma v CRM už není. Vyberte jiného dodavatele, nebo nechte bez dodavatele.
+</div>
+<% } %>
 <% if (typeof error !== 'undefined' && error === 'zakladni-url') { %>
 <div data-hlaska style="background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;padding:12px 16px;border-radius:8px;margin-bottom:20px;">
   URL e-shopu musí začínat <code>http://</code> nebo <code>https://</code> a být bez mezer.
@@ -215,6 +220,11 @@
           hint: tajemstviZProstredi
             ? 'Toneráček se vypnout nedá – jeho API klíč z prostředí stav nečte, ale expedice a noční stahování ano, vypnutí by ho rozpůlilo.'
             : 'Neaktivní e-shop přeskočí automatickou expedici i noční stahování marketingu a jeho klíče pro /api/eshop přestanou platit.' } }) %>
+        <% const dodavatelZboziFirma = firmyDodavatele.find(f => f.id === shop.dodavatel_crm_company_id); %>
+        <%- include('../../includes/pole', { pole: { label: 'Dodavatel zboží', name: 'dodavatel', typ: 'select', prazdna: 'Bez dodavatele',
+          moznosti: firmyDodavatele.map(f => [f.id, f.name + (f.ico ? ' · ' + f.ico : '')]), value: shop.dodavatel_crm_company_id || '',
+          zobraz: dodavatelZboziFirma ? dodavatelZboziFirma.name + (dodavatelZboziFirma.ico ? ' · IČO ' + dodavatelZboziFirma.ico : '') : 'nevybraný',
+          hint: 'Firma z CRM, u které se objednává zboží e-shopu. Nová vydaná objednávka zboží pro tento e-shop ji převezme.' } }) %>
       </div>
       <div class="upravit-radek">
         <span style="font-size:12px;color:var(--text-muted);">Založen <%= shop.created_at ? ceskeDatum(prazskeDatum(shop.created_at)) : '–' %></span>

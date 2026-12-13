@@ -27,7 +27,9 @@ const shop = {
   tagline: '', claim: '', logo_mark_url: '', logo_wordmark_url: '', color_primary: '#0891b2', color_primary_dark: 'modrá', color_primary_light: '', color_on_primary_soft: '',
   warehouse_email: '', warehouse_email_bcc: '', warehouse_dispatch_since: new Date('2026-03-05T00:00:00Z'),
   marketing_margin_pct: '33.00', marketing_pno_alert_pct: '0', marketing_target_pno_pct: '20.00', marketing_monthly_budget: '15000.00', webhook_secret: null,
+  dodavatel_crm_company_id: 'f-vlna',
 };
+const firmyDodavatele = [{ id: 'f-top', name: 'TOP Distribution s.r.o.', ico: '01546449' }, { id: 'f-vlna', name: 'VLNA - HEP <s.r.o.>', ico: '18383254' }];
 
 const nastaveniPoptavek = { vyrobni_kroky: true, pletarky_automaticky: false, uchovani_mesicu: 3, formular_aktivni: true, formular_klic: 'Klic_formulare-0123456789',
   povolene_domeny: ['https://isvana.example.invalid', 'http://isvana.example.invalid'], email_upozorneni: 'info@example.invalid' };
@@ -37,6 +39,7 @@ function vykresli(tab, prepis = {}) {
     pageTitle: shop.name, currentPath: '/nastaveni/eshopy', shop, tab, zalozky: ZALOZKY,
     checks: [], channels: [], rules: [], eshopKlice: [], expedice: [], marketingZdroje: [], marketingBehy: [],
     kadence: { dny: [3, 7], cas: '19:00', popis: 've středu a v neděli v 19:00', pristi: 'ne 6. 12. v 19:00', DNY: DNY_EXPEDICE },
+    firmyDodavatele,
     rady: [{ id: 3, name: 'Faktury', entity_type: 'faktura', format: 'YYYYNNNN', current_number: 4, start_number: 1, active: true, poradi: 5, cislo: '20260005' }],
     chybaRad: null,
     poptavkyNastaveni: nastaveniPoptavek,
@@ -49,7 +52,7 @@ function vykresli(tab, prepis = {}) {
 
 // Sloupce z UPDATE v src/routes/settings.js (zakladni, identita, expedice, poptavky, marketing)
 const SLOUPCE = {
-  zakladni:  ['name', 'url', 'active'],
+  zakladni:  ['name', 'url', 'active', 'dodavatel'],
   identita:  ['email_from_name', 'email_from_address', 'email_reply_to', 'support_email', 'support_phone', 'support_phone_link',
               'tagline', 'claim', 'logo_mark_url', 'logo_wordmark_url', 'color_primary', 'color_primary_dark', 'color_primary_light', 'color_on_primary_soft'],
   expedice:  ['warehouse_email', 'warehouse_email_bcc', 'warehouse_dispatch_since', 'warehouse_dispatch_days', 'warehouse_dispatch_time'],
@@ -77,6 +80,11 @@ test('základní informace: hodnoty jako text, slug jen pro čtení, vzorek barv
   assert.ok(html.includes('href="/nastaveni/eshopy/7?tab=zakladni&amp;upravit=1"'), 'tužka bez JS otevře úpravy na téže záložce');
   assert.ok(html.includes('href="/nastaveni/eshopy/7?tab=zakladni" class="btn btn-ghost upravit-zrusit"'), 'Zrušit vede zpět bez upravit');
   assert.ok(html.includes('href="/nastaveni/eshopy/7?tab=marketing"'), 'záložky platí i na stránce vykreslené z POSTu na jiné adrese');
+  assert.ok(html.includes('VLNA - HEP &lt;s.r.o.&gt; · IČO 18383254'), 'dodavatel zboží jako text, escapovaný');
+  const bezDodavatele = await vykresli('zakladni', { shop: { ...shop, dodavatel_crm_company_id: null } });
+  assert.match(bezDodavatele, /<div class="pole-hodnota">nevybraný<\/div>/, 'bez dodavatele');
+  const vyber = await vykresli('zakladni', { rezimUprav: true });
+  assert.match(vyber, /<option value="f-vlna" selected>VLNA - HEP &lt;s\.r\.o\.&gt; · 18383254<\/option>/, 'v úpravách vybraný');
 
   const identita = await vykresli('identita');
   assert.match(identita, /<span class="barva-vzorek" style="background:#0891b2;"><\/span><code>#0891b2<\/code>/, 'platný hex má vzorek');

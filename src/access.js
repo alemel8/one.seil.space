@@ -6,6 +6,12 @@
 // (u Účetnictví do stromu `strom`), nová sekce navíc do pořadí MENU_SEKCE
 // v src/menu.js. Co katalog nezná, matice neukáže a strážce pustí každého.
 //
+// List smí mít `menuPod` (klíč jiného listu téže sekce): v menu pak nemá
+// vlastní řádek, pokud člověk vidí ten druhý list, a na jeho adresách svítí
+// ten druhý; kdo ho nevidí, má v menu tenhle list (s vlastním popiskem) na
+// jeho místě. Tak jsou Vydané objednávky v menu jednou, i když práce a zboží
+// mají každá své právo.
+//
 // Strom (`strom` místo `items`, dnes jen Účetnictví) dává menu třetí
 // úroveň. List je položka s klíčem a cestou jako jinde. Skupina
 // { skupina, label, items } je jen o jednu úroveň. Odkaz menu
@@ -124,7 +130,16 @@ export const ACCESS_SECTIONS = [
           { key: 'ucetnictvi.objednavky', label: 'Přijaté objednávky', path: '/ucetnictvi/objednavky', extraPaths: ['/ucetnictvi/migrace'], finance: true },
           // Dřív Fakturační podklady v Lidé & Kultura (klíč lide.podklady, migrace 054).
           // Částky jsou výdělky konkrétních lidí, proto zůstává jen pro správce.
+          // Od migrace 080 záložka Práce téže stránky jako zboží.
           { key: 'ucetnictvi.vydane-objednavky', label: 'Vydané objednávky', path: '/ucetnictvi/vydane-objednavky', adminOnly: true, bezEshopu: true, finance: true },
+          // Zboží dodavatelům (migrace 080): záložka Zboží téže stránky. V menu
+          // nemá vlastní řádek, když člověk vidí práci (menuPod), jinak se ukáže
+          // místo ní. Ceny dodavatelů: výchozí práva převzala z Přijatých faktur
+          // jako Vydané poptávky. Rozsah e-shopů platí (bez bezEshopu). Finance ne.
+          {
+            key: 'ucetnictvi.vydane-objednavky-zbozi', label: 'Vydané objednávky – zboží', menuPod: 'ucetnictvi.vydane-objednavky',
+            path: '/ucetnictvi/vydane-objednavky/zbozi', finance: false,
+          },
         ],
       },
       {
@@ -367,6 +382,14 @@ export function overKatalog(sekce = ACCESS_SECTIONS) {
     if (!povoleny) {
       chyby.push(`adresa ${adresa} je v katalogu víckrát: ${puvody.map(p => `${p.klic} (${p.druh})`).join(', ')}`);
     }
+  }
+
+  // menuPod: jiný list téže sekce, který sám pod nikým není.
+  for (const [list, section] of listy) {
+    if (list.menuPod === undefined) continue;
+    const cil = listy.find(([l, s]) => s === section && l.key === list.menuPod)?.[0];
+    if (!cil || cil === list) chyby.push(`${list.key}: menuPod ${JSON.stringify(list.menuPod)} není jiný list sekce ${section.key}`);
+    else if (cil.menuPod !== undefined) chyby.push(`${list.key}: menuPod ${list.menuPod} je sám pod jiným listem`);
   }
 
   // Odkaz menu ukazuje a strážce hlídá týmž listem `pravo`.
