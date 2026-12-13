@@ -207,6 +207,7 @@ Registrované e-shopy.
 | `marketing_target_pno_pct` | NUMERIC(5,2) | Cílové PNO v % pro Marketing → Návrh rozpočtu; `0` = návrh se nepočítá (migrace 077) |
 | `marketing_monthly_budget` | NUMERIC(12,2) | Měsíční strop součtu denních rozpočtů kampaní v Kč bez DPH pro návrh; `0` = bez stropu (migrace 077) |
 | `dodavatel_crm_company_id` | TEXT → crm_companies, SET NULL | Dodavatel zboží: nová vydaná objednávka zboží pro e-shop ho převezme (Nastavení → Eshopy → Základní). Migrace 080 vyplnila Dílně firmu s IČO 18383254 (VLNA - HEP) a Toneráčku 01546449 (TOP Distribution), pokud v CRM byla |
+| `expedice_objednavka` | BOOLEAN | Ke každé expedici do skladu vznikne vydaná objednávka zboží dodavateli (Nastavení → Eshopy → Expedice do skladu); výchozí `FALSE`, migrace 082 zapnula Toneráček |
 
 ### `eshop_api_keys`
 Klíče pro `/api/eshop/*` (migrace 040). Klíč určuje e-shop; ukládá se jen
@@ -308,6 +309,7 @@ Jeden běh expedice do skladu (automatické nebo ruční). Zároveň zámek – 
 | `started_by` | INT → users | U ručního spuštění |
 | `order_id` | TEXT | Jedna objednávka poslaná z detailu (migrace 051); NULL = běh celé expedice |
 | `order_ids` | TEXT[] | Objednávky vybrané v seznamu a poslané hromadně (migrace 056); NULL = jiný běh |
+| `s_objednavkou` | BOOLEAN | Otisk `shops.expedice_objednavka` při založení běhu (migrace 082): jen takový běh dostane vydanou objednávku dodavateli, i dodatečně tlačítkem. Starší běhy `FALSE` |
 
 Dva částečné unikátní indexy: `(shop_id, run_date) WHERE kind='auto'` (jeden
 automatický běh na den) a `(shop_id) WHERE status='probiha'` (nejvýš jeden
@@ -504,9 +506,11 @@ tabulky. Řetěz: vydaná poptávka → přijatá nabídka → vydaná objednáv
 | `nabidka_id` | TEXT → nabidky, SET NULL | Jen objednávka: vydaná nabídka zákazníkovi (Q), ze které zboží vychází (CHECK `nakupni_doklady_jen_objednavka`) |
 | `mena`, `ceny_s_dph` | TEXT, BOOL | Měna (CHECK tři velká písmena, aplikace nabízí CZK, EUR, USD), ceny řádků s DPH (výchozí ne) |
 | `text`, `poznamka` | TEXT | Co poptáváme / podmínky nabídky, interní poznámka |
+| `warehouse_dispatch_id` | INT → warehouse_dispatches, SET NULL | Jen objednávka: běh expedice do skladu, ze kterého vznikla (migrace 082, CHECK `nakupni_doklady_expedice_jen_objednavka`). Částečný UNIQUE = k běhu nejvýš jedna |
 | `created_by`, `modified_by` | INT → users, SET NULL | Audit |
 
-Indexy: `(druh, created_at DESC, id DESC)`, `crm_company_id` a `nabidka_id` (částečné).
+Indexy: `(druh, created_at DESC, id DESC)`, `crm_company_id`, `nabidka_id`
+a `warehouse_dispatch_id` (částečné).
 
 ### `nakupni_doklady_polozky`
 `doklad_id` (CASCADE), `poradi`, `nazev`, `kod`, `pocet` NUMERIC(12,3) > 0,
@@ -516,6 +520,13 @@ vždy), `poznamka`. Součty se počítají, neukládají. Uložení přepíše �
 ### `nakupni_doklady_udalosti`
 Historie: `druh` (`zalozen`, `uprava`, `stav`, `navazani`, `priloha`), `text`,
 `detail` JSONB, `created_by`, `created_at`.
+
+### `nakupni_doklady_objednavky`
+Přijaté objednávky e-shopu, které vydaná objednávka kryje (migrace 082):
+`doklad_id` (→ nakupni_doklady, CASCADE), `order_id` (→ shop_orders, CASCADE),
+`created_at`, PK `(doklad_id, order_id)`, index `order_id`. Vazební tabulka bez
+`id`. Plní ji vydaná objednávka z expedice; detail objednávky z ní ukazuje
+„U dodavatele“, hledání nákupu hledá i podle čísla přijaté objednávky.
 
 Přílohy: `attachments.nakupni_doklad_id` (CASCADE) s indexem
 `(nakupni_doklad_id, sort_order)`. Přístup: klíče `ucetnictvi.vydane-poptavky`,

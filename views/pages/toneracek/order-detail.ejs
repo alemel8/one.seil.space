@@ -77,7 +77,8 @@
 <%# Výsledek „Odeslat do skladu“ – čte se z databáze, ne z URL. %>
 <% if (expedice) { %>
   <% if (expedice.status === 'odeslano') { %>
-    <div class="hlaska hlaska-ok">✓ Odesláno do skladu na <%= expedice.recipient %>.</div>
+    <div class="hlaska hlaska-ok">✓ Odesláno do skladu na <%= expedice.recipient %>.
+      <%- include('../../includes/objednavka-z-expedice', { beh: expedice, cesta: cestaObjednavekZbozi }) %></div>
   <% } else if (expedice.status === 'probiha') { %>
     <div class="hlaska hlaska-info">Odesílání do skladu právě běží…</div>
   <% } else if (expedice.held_count > 0) { %>
@@ -275,6 +276,13 @@
               </form>
             <% } %>
           </dd>
+          <% if (nakupy.length) { %>
+          <%# Vydané objednávky zboží, které objednávku pokrývají (expedice do skladu u Toneráčku, migrace 082). %>
+          <dt style="color:var(--text-muted);">U dodavatele</dt>
+          <dd style="margin:0;" data-nakupy-objednavky>
+            <% nakupy.forEach((n, i) => { %><%= i ? ', ' : '' %><% if (n.url) { %><a href="<%= n.url %>"><%= n.cislo %></a><% } else { %><%= n.cislo %><% } %><span style="color:var(--text-muted);"><%= n.firma ? ' · ' + n.firma : '' %> · <%= n.stavText %></span><% }) %>
+          </dd>
+          <% } %>
         </dl>
       </div>
     </div>

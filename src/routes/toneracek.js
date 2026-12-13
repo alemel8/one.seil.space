@@ -20,6 +20,7 @@ import { parametr, strankovani } from '../strankovani.js';
 import { sVzhledem } from '../eshop-vzhled.js';
 import { retezKObjednavce } from '../navazane-doklady.js';
 import { vidiEshop, vRozsahu, eshopyVRozsahu } from '../rozsah-eshopu.js';
+import { DRUHY_NAKUPU, smiNakup, nakupyKObjednavce } from '../nakupni-doklady.js';
 
 const PRAZSKY_CAS = new Intl.DateTimeFormat('cs-CZ', {
   timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -957,10 +958,12 @@ export default async function toneracekRoutes(fastify) {
     // odeslání vybraných objednávek nese běh za každý e-shop („?expedice=12,13“).
     const idBehu = [...new Set(parametr(request.query.expedice).split(',')
       .map(v => parseInt(v, 10)).filter(n => n > 0))].slice(0, 10);
+    // Vydaná objednávka dodavateli k běhu (migrace 082, src/expedice.js).
     const expedice = idBehu.length
       ? await sql`
-          SELECT d.*, s.name AS shop_name, s.slug AS shop_slug
+          SELECT d.*, s.name AS shop_name, s.slug AS shop_slug, n.id AS objednavka_id, n.cislo AS objednavka_cislo
           FROM warehouse_dispatches d JOIN shops s ON s.id = d.shop_id
+          LEFT JOIN nakupni_doklady n ON n.warehouse_dispatch_id = d.id
           WHERE d.id = ANY(${idBehu}::int[]) ${shop ? sql`AND d.shop_id = ${shop.id}` : sql``}
             AND ${vRozsahu(sql, request.user, sql`d.shop_id`)}
           ORDER BY d.id`
@@ -975,6 +978,7 @@ export default async function toneracekRoutes(fastify) {
       q, statusFilter, skladFilter, statusCounts, ORDER_STATUSES, skladCounts,
       duvody: DUVODY_POZASTAVENI,
       expedice, preskoceno, error: request.query.error || null, normalizujCisloZasilky,
+      cestaObjednavekZbozi: smiNakup(request.user, 'vydana_objednavka') ? DRUHY_NAKUPU.vydana_objednavka.cesta : null,
       kadence: shop ? kadenceProUi(shop, ted) : null,
       aktualniAdresa: request.url,
       extraCss: '<link rel="stylesheet" href="/static/css/prehledy.css">',
@@ -1021,9 +1025,13 @@ export default async function toneracekRoutes(fastify) {
     // banner v seznamu – sedí, i když požadavek spadl uprostřed běhu.
     const [expedice]   = request.query.expedice
       ? await sql`
-          SELECT * FROM warehouse_dispatches
-          WHERE id = ${parseInt(request.query.expedice, 10) || 0} AND order_id = ${order.id}`
+          SELECT d.*, n.id AS objednavka_id, n.cislo AS objednavka_cislo
+            FROM warehouse_dispatches d
+            LEFT JOIN nakupni_doklady n ON n.warehouse_dispatch_id = d.id
+           WHERE d.id = ${parseInt(request.query.expedice, 10) || 0} AND d.order_id = ${order.id}`
       : [];
+    // Vydané objednávky zboží, které objednávku pokrývají (řádek Sklad).
+    const nakupy       = await nakupyKObjednavce(sql, request.user, order.id);
     // Řetěz poptávka → nabídka → objednávka → zálohová → faktura (karta
     // Navázané doklady, src/navazane-doklady.js), jen u objednávky, na kterou
     // ukazuje nabídka nebo poptávka. Poptávku mimo rozsah ukáže jen druhem
@@ -1043,7 +1051,8 @@ export default async function toneracekRoutes(fastify) {
       duvody: DUVODY_POZASTAVENI,
       sentBy: sentBy ? `${sentBy.first_name} ${sentBy.last_name}`.trim() : null,
       rucneOdeslano: Boolean(order.warehouse_sent_by) || beh?.kind === 'rucni',
-      expedice: expedice || null, kadence: kadenceProUi(shop),
+      expedice: expedice || null, kadence: kadenceProUi(shop), nakupy,
+      cestaObjednavekZbozi: smiNakup(request.user, 'vydana_objednavka') ? DRUHY_NAKUPU.vydana_objednavka.cesta : null,
       sledovani: sledovaniZasilky(order, { maFakturu: Boolean(invoice), zNabidky: Boolean(zNabidky) }),
       zNabidky: zNabidky || null,
       // Z nabídky bez řádku zboží (jen práce a doprava): do skladu nejde,

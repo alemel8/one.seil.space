@@ -27,7 +27,7 @@ const shop = {
   tagline: '', claim: '', logo_mark_url: '', logo_wordmark_url: '', color_primary: '#0891b2', color_primary_dark: 'modrá', color_primary_light: '', color_on_primary_soft: '',
   warehouse_email: '', warehouse_email_bcc: '', warehouse_dispatch_since: new Date('2026-03-05T00:00:00Z'),
   marketing_margin_pct: '33.00', marketing_pno_alert_pct: '0', marketing_target_pno_pct: '20.00', marketing_monthly_budget: '15000.00', webhook_secret: null,
-  dodavatel_crm_company_id: 'f-vlna',
+  dodavatel_crm_company_id: 'f-vlna', expedice_objednavka: true,
 };
 const firmyDodavatele = [{ id: 'f-top', name: 'TOP Distribution s.r.o.', ico: '01546449' }, { id: 'f-vlna', name: 'VLNA - HEP <s.r.o.>', ico: '18383254' }];
 
@@ -39,7 +39,7 @@ function vykresli(tab, prepis = {}) {
     pageTitle: shop.name, currentPath: '/nastaveni/eshopy', shop, tab, zalozky: ZALOZKY,
     checks: [], channels: [], rules: [], eshopKlice: [], expedice: [], marketingZdroje: [], marketingBehy: [],
     kadence: { dny: [3, 7], cas: '19:00', popis: 've středu a v neděli v 19:00', pristi: 'ne 6. 12. v 19:00', DNY: DNY_EXPEDICE },
-    firmyDodavatele,
+    firmyDodavatele, dodavatelZbozi: 'VLNA - HEP s.r.o.', cestaObjednavekZbozi: '/ucetnictvi/vydane-objednavky/zbozi',
     rady: [{ id: 3, name: 'Faktury', entity_type: 'faktura', format: 'YYYYNNNN', current_number: 4, start_number: 1, active: true, poradi: 5, cislo: '20260005' }],
     chybaRad: null,
     poptavkyNastaveni: nastaveniPoptavek,
@@ -55,7 +55,7 @@ const SLOUPCE = {
   zakladni:  ['name', 'url', 'active', 'dodavatel'],
   identita:  ['email_from_name', 'email_from_address', 'email_reply_to', 'support_email', 'support_phone', 'support_phone_link',
               'tagline', 'claim', 'logo_mark_url', 'logo_wordmark_url', 'color_primary', 'color_primary_dark', 'color_primary_light', 'color_on_primary_soft'],
-  expedice:  ['warehouse_email', 'warehouse_email_bcc', 'warehouse_dispatch_since', 'warehouse_dispatch_days', 'warehouse_dispatch_time'],
+  expedice:  ['warehouse_email', 'warehouse_email_bcc', 'warehouse_dispatch_since', 'warehouse_dispatch_days', 'warehouse_dispatch_time', 'expedice_objednavka'],
   poptavky:  ['vyrizuje', 'vyrobni_kroky', 'pletarky_automaticky', 'uchovani_mesicu', 'formular_aktivni', 'povolene_domeny', 'email_upozorneni'],
   marketing: ['marketing_margin_pct', 'marketing_pno_alert_pct', 'marketing_target_pno_pct', 'marketing_monthly_budget'],
   rady:      ['name_3', 'format_3', 'dalsi_3'],
@@ -208,4 +208,25 @@ test('poptávky: záložka nastavení se jmenuje Poptávky, seznam v menu Přija
   assert.ok(html.includes('<div class="card-header">Poptávky</div>'), 'nastavení e-shopu, ne seznam');
   assert.ok(html.includes('chovají v Účetnictví → Poptávky → Přijaté poptávky a jestli'), 'cesta v menu ke seznamu');
   assert.ok(!/Účetnictví → Poptávky(?! → Přijaté poptávky)/.test(html), 'stará cesta v menu nikde');
+});
+
+test('Expedice: přepínač objednávky u dodavatele a vydaná objednávka v historii běhů', async () => {
+  const beh = { kind: 'auto', status: 'odeslano', order_count: 2, held_count: 0, error: '', started_at: new Date('2026-12-14T05:00:00Z'), email_sent_at: new Date('2026-12-14T05:01:00Z') };
+  const expedice = [
+    { ...beh, id: 31, s_objednavkou: true, objednavka_id: 'vo1', objednavka_cislo: 'VO26-0007' },
+    { ...beh, id: 30, s_objednavkou: true, objednavka_id: null, objednavka_cislo: null },
+    { ...beh, id: 29, s_objednavkou: false, objednavka_id: null, objednavka_cislo: null },
+  ];
+  const html = await vykresli('expedice', { expedice });
+  assert.match(html, /Ano, ke každé expedici vznikne vydaná objednávka pro VLNA - HEP s\.r\.o\./);
+  assert.match(html, /<td data-objednavka-behu="31">\s*<a href="\/ucetnictvi\/vydane-objednavky\/zbozi\/vo1">VO26-0007<\/a>/);
+  assert.match(html, /<td data-objednavka-behu="30">[\s\S]*?action="\/nastaveni\/eshopy\/7\/expedice\/30\/objednavka"/, 'nevzniklá: tlačítko Založit');
+  assert.doesNotMatch(html, /expedice\/29\/objednavka/, 'běh bez příznaku tlačítko nemá');
+  const bezPrava = await vykresli('expedice', { expedice, cestaObjednavekZbozi: null });
+  assert.ok(bezPrava.includes('VO26-0007') && !bezPrava.includes('/ucetnictvi/vydane-objednavky/zbozi/vo1'), 'bez práva jen číslo');
+  assert.doesNotMatch(bezPrava, /expedice\/30\/objednavka/, 'bez práva bez tlačítka');
+  const bezObjednavek = await vykresli('expedice', { expedice: [expedice[2]] });
+  assert.doesNotMatch(bezObjednavek, /Objednávka u dodavatele<\/th>/, 'sloupec jen u běhů s objednávkou');
+  const vypnuto = await vykresli('expedice', { shop: { ...shop, expedice_objednavka: false } });
+  assert.match(vypnuto, /<div class="pole-hodnota">Ne<\/div>/);
 });

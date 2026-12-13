@@ -24,8 +24,12 @@
 // Data jsou v jedné tabulce s druhem, oddělená od poptávek a nabídek
 // zákazníků. Každý dotaz podle id filtruje druh: id cizího druhu je
 // nenalezené (404), ne doklad z jiné agendy. Kdo co vidí: právo agendy
-// (DRUHY_NAKUPU[druh].pravo), bez rozsahu po systémech; systém je jen
-// filtr.
+// (DRUHY_NAKUPU[druh].pravo) a rozsah e-shopů podle systému dokladu
+// (src/rozsah-eshopu.js).
+//
+// Vydaná objednávka může pokrývat přijaté objednávky e-shopu
+// (nakupni_doklady_objednavky, migrace 082): vzniká z expedice do skladu
+// u e-shopu, jehož sklad je dodavatel zboží (src/expedice.js).
 //
 // Zámky: vytvoření následníka (nabídky z poptávky, objednávky z nabídky)
 // i smazání dokladu s předchůdcem zamykají předchůdce první, pak doklad.
@@ -38,7 +42,7 @@ import { prazskeDatum, jenDatum, ceskeDatum } from './prazsky-cas.js';
 import { parametr } from './strankovani.js';
 import { radek } from './poptavky.js';
 import { markMissingFiles } from './attachments.js';
-import { vRozsahu } from './rozsah-eshopu.js';
+import { vRozsahu, vidiEshop } from './rozsah-eshopu.js';
 import { tonStavu } from './stavy.js';
 import { CESTA_NABIDEK, popisStavuNabidky, smiNabidky, nabidkaViditelna } from './nabidky.js';
 
@@ -324,14 +328,16 @@ export function podminkaNakupu(sql, druh, { q = '', system = '', uzivatel = null
 /**
  * Hledání v nákupních dokladech nad aliasy d a f; sdílí ho seznam i
  * src/hledani.js. Navázaný doklad: předchůdce, následník a u objednávky
- * vydaná nabídka zákazníkovi.
+ * vydaná nabídka zákazníkovi a čísla pokrytých přijatých objednávek e-shopu.
  */
 export function hledaniNakupu(sql, vzor) {
   return sql`(d.cislo ILIKE ${vzor} OR d.nazev ILIKE ${vzor} OR d.cislo_dodavatele ILIKE ${vzor}
               OR f.name ILIKE ${vzor} OR f.ico ILIKE ${vzor}
               OR EXISTS (SELECT 1 FROM nakupni_doklady x
                           WHERE (x.id = d.predchozi_id OR x.predchozi_id = d.id) AND x.cislo ILIKE ${vzor})
-              OR EXISTS (SELECT 1 FROM nabidky q WHERE q.id = d.nabidka_id AND q.cislo ILIKE ${vzor}))`;
+              OR EXISTS (SELECT 1 FROM nabidky q WHERE q.id = d.nabidka_id AND q.cislo ILIKE ${vzor})
+              OR EXISTS (SELECT 1 FROM nakupni_doklady_objednavky v JOIN shop_orders o ON o.id = v.order_id
+                          WHERE v.doklad_id = d.id AND o.order_number ILIKE ${vzor}))`;
 }
 
 function podminkaZalozky(sql, druh, zalozka) {
@@ -409,7 +415,8 @@ export async function nakupDetail(sql, druh, id) {
            s.name AS eshop_nazev,
            p.cislo AS predchozi_cislo, p.stav AS predchozi_stav, p.druh AS predchozi_druh,
            n.id AS naslednik_id, n.cislo AS naslednik_cislo, n.stav AS naslednik_stav, n.druh AS naslednik_druh,
-           q.cislo AS nabidka_cislo
+           q.cislo AS nabidka_cislo,
+           b.kind AS expedice_kind, b.recipient AS expedice_prijemce, b.email_sent_at AS expedice_odeslano
       FROM nakupni_doklady d
       LEFT JOIN crm_companies f ON f.id = d.crm_company_id
       LEFT JOIN crm_contacts k  ON k.id = d.crm_contact_id
@@ -417,6 +424,7 @@ export async function nakupDetail(sql, druh, id) {
       LEFT JOIN nakupni_doklady p ON p.id = d.predchozi_id
       LEFT JOIN nakupni_doklady n ON n.predchozi_id = d.id
       LEFT JOIN nabidky q       ON q.id = d.nabidka_id
+      LEFT JOIN warehouse_dispatches b ON b.id = d.warehouse_dispatch_id
      WHERE d.id = ${String(id)} AND d.druh = ${druh}
   `;
   if (!doklad) return null;
@@ -603,6 +611,82 @@ export async function vytvorVydanouObjednavku(sql, nabidkaId, { uzivatelId = nul
       { objednavkaId: id, cislo, z: n.stav }, uzivatelId);
     return { ok: true, id, cislo, existovala: false };
   });
+}
+
+// ── Objednávka dodavateli k přijatým objednávkám e-shopu ───────
+
+/** Detail přijaté objednávky e-shopu (src/routes/toneracek.js) a jeho právo. */
+const PRAVO_PRIJATYCH_OBJEDNAVEK = 'ucetnictvi.objednavky';
+
+/**
+ * Založí vydanou objednávku zboží v transakci volajícího: hlavička, řádky,
+ * vazby na přijaté objednávky e-shopu (nakupni_doklady_objednavky, migrace
+ * 082) a událost. Volá ji expedice do skladu (zalozObjednavkuZExpedice
+ * v src/expedice.js) a bude ji volat hromadná akce v Přijatých
+ * objednávkách. Číslo VO z roční řady podle `datum`. Vrací { id, cislo }.
+ */
+export async function zalozObjednavkuDodavateli(tx, {
+  nazev, datum, stav = 'rozpracovana', text = '', shopId = null, firmaId = null, cenySDph = false,
+  polozky = [], objednavky = [], warehouseDispatchId = null, udalost = '', uzivatelId = null,
+}) {
+  const cfg = konfiguraceNakupu('vydana_objednavka');
+  if (!cfg.stavy.some(([k]) => k === stav)) throw new Error(`Neznámý stav vydané objednávky: ${stav}`);
+  const [{ cislo }] = await tx`SELECT dalsi_interni_cislo('VO', ${datum}::date) AS cislo`;
+  const id = generateId();
+  await tx`
+    INSERT INTO nakupni_doklady ${tx({
+      id, druh: 'vydana_objednavka', cislo, stav, nazev: String(nazev).slice(0, LIMITY_NAKUPU.nazev), datum,
+      text: String(text).slice(0, LIMITY_NAKUPU.text), shop_id: shopId, crm_company_id: firmaId, ceny_s_dph: cenySDph,
+      warehouse_dispatch_id: warehouseDispatchId, created_by: uzivatelId, modified_by: uzivatelId,
+    })}
+  `;
+  await zapisRadkyNakupu(tx, id, polozky);
+  for (const orderId of objednavky) {
+    await tx`INSERT INTO nakupni_doklady_objednavky (doklad_id, order_id) VALUES (${id}, ${orderId}) ON CONFLICT DO NOTHING`;
+  }
+  await zapisUdalostNakupu(tx, id, 'zalozen', udalost || `${cfg.nazev} založena`,
+    { objednavek: objednavky.length, radku: polozky.length, warehouseDispatchId }, uzivatelId);
+  return { id, cislo };
+}
+
+/**
+ * Přijaté objednávky, které vydaná objednávka pokrývá (karta na jejím
+ * detailu). Odkaz jen s právem na Přijaté objednávky a v rozsahu e-shopů,
+ * jinak jen číslo.
+ */
+export async function objednavkyKNakupu(sql, user, dokladId) {
+  const radky = await sql`
+    SELECT o.id, o.order_number, o.status, o.created_at, o.shop_id, s.name AS eshop
+      FROM nakupni_doklady_objednavky v
+      JOIN shop_orders o ON o.id = v.order_id
+      LEFT JOIN shops s  ON s.id = o.shop_id
+     WHERE v.doklad_id = ${String(dokladId)}
+     ORDER BY o.created_at, o.id`;
+  const pravo = isAllowed(user, PRAVO_PRIJATYCH_OBJEDNAVEK);
+  return radky.map(o => ({
+    cislo: o.order_number, stav: o.status, eshop: o.eshop, datum: ceskeDatum(prazskeDatum(o.created_at)),
+    url: pravo && vidiEshop(user, o.shop_id) ? `/ucetnictvi/objednavky/${encodeURIComponent(o.id)}` : null,
+  }));
+}
+
+/**
+ * Vydané objednávky zboží k přijaté objednávce e-shopu (detail objednávky,
+ * řádek Sklad). Odkaz jen s právem na objednávky zboží.
+ */
+export async function nakupyKObjednavce(sql, user, orderId) {
+  const radky = await sql`
+    SELECT d.id, d.cislo, d.stav, f.name AS firma
+      FROM nakupni_doklady_objednavky v
+      JOIN nakupni_doklady d ON d.id = v.doklad_id AND d.druh = 'vydana_objednavka'
+      LEFT JOIN crm_companies f ON f.id = d.crm_company_id
+     WHERE v.order_id = ${String(orderId)}
+     ORDER BY d.created_at, d.id`;
+  const cfg = konfiguraceNakupu('vydana_objednavka');
+  const vidi = smiNakup(user, 'vydana_objednavka');
+  return radky.map(d => ({
+    cislo: d.cislo, firma: d.firma, stavText: popisStavuNakupu('vydana_objednavka', d.stav), ton: tonStavu(d.stav, 'nakup'),
+    url: vidi ? `${cfg.cesta}/${encodeURIComponent(d.id)}` : null,
+  }));
 }
 
 // ── Smazání ────────────────────────────────────────────────────

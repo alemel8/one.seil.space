@@ -30,7 +30,7 @@ import {
   DRUHY_NAKUPU, MENY, LIMITY_NAKUPU, PREKAZKY_NABIDKY_Z_POPTAVKY, PREKAZKY_OBJEDNAVKY_Z_NABIDKY, PROC_NELZE_SMAZAT_NAKUP,
   konfiguraceNakupu, smiNakup, popisStavuNakupu, jePoPlatnostiNakupu, penize, mnozstvi,
   radkyNakupu, zapisRadkyNakupu, zapisUdalostNakupu, hlavickaNakupu,
-  poctyZalozekNakupu, nakupPrehled, nakupDetail, nakupExistuje, zalozNakup, retezNakupu,
+  poctyZalozekNakupu, nakupPrehled, nakupDetail, nakupExistuje, zalozNakup, retezNakupu, objednavkyKNakupu,
   vytvorPrijatouNabidku, vytvorVydanouObjednavku, prekazkaSmazaniNakupu, smazNakup,
 } from '../nakupni-doklady.js';
 
@@ -246,7 +246,7 @@ export default async function nakupniDokladyRoutes(fastify) {
     const data = await nakupDetail(sql, druh, request.params.id);
     if (!data) return reply.code(404).send(`${cfg.nazev} nenalezena`);
     const d = data.doklad;
-    const [vsechnySystemy, firmy, kontakty, retez, nabidkaVidi] = await Promise.all([
+    const [vsechnySystemy, firmy, kontakty, retez, nabidkaVidi, objednavky] = await Promise.all([
       systemy(request.user),
       firmyKVyberu(request.user),
       d.crm_company_id
@@ -254,6 +254,8 @@ export default async function nakupniDokladyRoutes(fastify) {
         : [],
       retezNakupu(sql, request.user, d.id),
       d.nabidka_id && smiNabidky(request.user) ? nabidkaViditelna(sql, request.user, d.nabidka_id) : false,
+      // Přijaté objednávky e-shopu, které objednávka pokrývá (expedice do skladu, migrace 082).
+      druh === VO ? objednavkyKNakupu(sql, request.user, d.id) : [],
     ]);
     retez.dalsi = dalsiKrok(druh, d, request.user);
     // Poptávka s nabídkou je Zodpovězená, dokud nabídka existuje: stav se
@@ -271,7 +273,7 @@ export default async function nakupniDokladyRoutes(fastify) {
     return reply.view('pages/accounting/nakup-detail.ejs', {
       pageTitle: `${cfg.nazev} ${d.cislo}`, currentPath: cfg.cesta,
       user: request.user, cfg, ...data, systemy: vsechnySystemy, firmy, kontakty, MENY,
-      stavZamceny, stavyKVyberu, retez, nabidka,
+      stavZamceny, stavyKVyberu, retez, nabidka, objednavky,
       predchozi: d.predchozi_id ? { cislo: d.predchozi_cislo, stav: d.predchozi_stav, druh: d.predchozi_druh } : null,
       prekazkaSmazani: prekazkaSmazani ? PROC_NELZE_SMAZAT_NAKUP[prekazkaSmazani] : null,
       chybaSmazani: PROC_NELZE_SMAZAT_NAKUP[kodSmazani] || null,

@@ -173,6 +173,40 @@
   </div>
 </div>
 
+<% if (objednavky.length || doklad.expedice_odeslano) { %>
+<%# Přijaté objednávky e-shopu, které vydaná objednávka pokrývá (migrace 082): z expedice do skladu. %>
+<div class="card pop-karta jen-zobrazeni" id="prijate-objednavky">
+  <div class="card-header pop-hlavicka">
+    <h2 class="pop-nadpis">Přijaté objednávky</h2>
+    <span class="sekundarni" style="font-size:13px;"><%= objednavky.length || '' %></span>
+  </div>
+  <div class="card-body pop-telo">
+    <% if (doklad.expedice_odeslano) { %>
+    <p class="sekundarni" style="margin:0 0 10px;font-size:13px;" data-z-expedice>
+      Vznikla z expedice do skladu: e-mail na <%= doklad.expedice_prijemce %>
+      <%= new Date(doklad.expedice_odeslano).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) %>
+      (<%= doklad.expedice_kind === 'auto' ? 'automat' : 'ručně' %>). E-mail skladu je objednávka u dodavatele.
+    </p>
+    <% } %>
+    <% if (objednavky.length) { %>
+    <table class="data-table" style="font-size:13px;">
+      <thead><tr><th>Objednávka</th><th>E-shop</th><th>Přijata</th><th>Stav</th></tr></thead>
+      <tbody>
+        <% objednavky.forEach(o => { %>
+        <tr data-prijata-objednavka>
+          <td><% if (o.url) { %><a href="<%= o.url %>">#<%= o.cislo %></a><% } else { %>#<%= o.cislo %><% } %></td>
+          <td class="sekundarni"><%= o.eshop || '–' %></td>
+          <td class="sekundarni"><%= o.datum %></td>
+          <td><%= o.stav %></td>
+        </tr>
+        <% }) %>
+      </tbody>
+    </table>
+    <% } %>
+  </div>
+</div>
+<% } %>
+
 <div class="card pop-karta jen-zobrazeni" id="prilohy">
   <div class="card-header pop-hlavicka">
     <h2 class="pop-nadpis">Přílohy</h2>

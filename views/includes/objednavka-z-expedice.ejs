@@ -1,0 +1,16 @@
+<%#
+  Vydaná objednávka dodavateli k odeslanému běhu expedice do skladu
+  (migrace 082, zalozObjednavkuZExpedice v src/expedice.js): číslo, s odkazem
+  jen s právem na objednávky zboží, nebo kde ji založit, když nevznikla.
+  Parametry: beh (řádek warehouse_dispatches s objednavka_id a objednavka_cislo),
+  cesta (seznam objednávek zboží, null = bez práva, jen číslo).
+%>
+<% if (beh.s_objednavkou && beh.status === 'odeslano') { %>
+<span data-objednavka-z-expedice>
+  <% if (beh.objednavka_cislo) { %>
+    Vydaná objednávka dodavateli: <% if (cesta) { %><a href="<%= cesta %>/<%= encodeURIComponent(beh.objednavka_id) %>"><%= beh.objednavka_cislo %></a><% } else { %><%= beh.objednavka_cislo %><% } %>.
+  <% } else { %>
+    Vydaná objednávka dodavateli nevznikla, založte ji v <a href="/nastaveni/eshopy/<%= beh.shop_id %>?tab=expedice">Nastavení → Eshopy → Expedice do skladu</a>.
+  <% } %>
+</span>
+<% } %>

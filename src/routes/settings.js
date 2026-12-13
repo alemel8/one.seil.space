@@ -14,7 +14,8 @@ import { adresaNavratu, adresaPrihlaseni, maKlienta, novyStav, odvolej, vymenKod
 import { nahratBrzy } from '../gdrive-nahravani.js';
 import { isConfigured as maSchranku, nastaveni as nastaveniSchranky } from '../schranka-dokladu.js';
 import { zalozka } from '../zalozky.js';
-import { DNY_EXPEDICE, kadenceEshopu, kadenceZFormulare, popisKadence, pristiExpedice } from '../expedice.js';
+import { DNY_EXPEDICE, kadenceEshopu, kadenceZFormulare, popisKadence, pristiExpedice, zalozObjednavkuZExpedice } from '../expedice.js';
+import { DRUHY_NAKUPU, smiNakup } from '../nakupni-doklady.js';
 import { lideProPoptavky, nastaveniPoptavek, normalizujDomeny, platnyEmail, prevedPoptavkySystemu, ZAMEK_SYSTEMU_POPTAVEK } from '../poptavky.js';
 import { adresaAplikace } from '../email.js';
 
@@ -396,7 +397,7 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
     // (nový klíč, tajemství, ověření), které nemají query string.
     const tab = zalozka(ZALOZKY_ESHOPU, extra.tab ?? request.query.tab);
     const data = { checks: [], channels: [], rules: [], eshopKlice: [], expedice: [], kadence: null, marketingZdroje: [], marketingBehy: [], marketingFeedy: [], rady: [],
-      poptavkyNastaveni: null, adresaFormulare: '', firmyDodavatele: [] };
+      poptavkyNastaveni: null, adresaFormulare: '', firmyDodavatele: [], dodavatelZbozi: null, cestaObjednavekZbozi: null };
 
     // Dodavatel zboží (migrace 080): firma z CRM pro vydané objednávky zboží.
     if (tab === 'zakladni') data.firmyDodavatele = await sql`SELECT id, name, ico FROM crm_companies ORDER BY name, id`;
@@ -431,10 +432,19 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
       `).map(({ key_hash, ...k }) => ({ ...k, otisk: otiskKlice(key_hash) }));
     }
     if (tab === 'expedice') {
+      // Vydaná objednávka dodavateli k běhu (migrace 082, src/expedice.js).
       data.expedice = await sql`
-        SELECT * FROM warehouse_dispatches WHERE shop_id = ${shop.id}
-        ORDER BY started_at DESC LIMIT 5
+        SELECT w.*, n.id AS objednavka_id, n.cislo AS objednavka_cislo
+          FROM warehouse_dispatches w
+          LEFT JOIN nakupni_doklady n ON n.warehouse_dispatch_id = w.id
+         WHERE w.shop_id = ${shop.id}
+         ORDER BY w.started_at DESC LIMIT 5
       `;
+      const [dodavatel] = shop.dodavatel_crm_company_id
+        ? await sql`SELECT name FROM crm_companies WHERE id = ${shop.dodavatel_crm_company_id}`
+        : [];
+      data.dodavatelZbozi = dodavatel?.name ?? null;
+      data.cestaObjednavekZbozi = smiNakup(request.user, 'vydana_objednavka') ? DRUHY_NAKUPU.vydana_objednavka.cesta : null;
       const kadence = kadenceEshopu(shop);
       data.kadence = { ...kadence, popis: popisKadence(kadence), pristi: pristiExpedice(kadence), DNY: DNY_EXPEDICE };
     }
@@ -695,8 +705,13 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
       return reply.redirect(`/nastaveni/eshopy/${shopId}?tab=expedice&error=sklad-cas&upravit=1`);
     }
 
+    // Objednávka u dodavatele (migrace 082) jen z formuláře s kadencí:
+    // nezaškrtnutý přepínač se neposílá, starý formulář ho nechá.
+    const objednavka = b.kadence === '1' ? ['1', 'on'].includes(b.expedice_objednavka) : null;
+
     await sql`
       UPDATE shops SET
+        expedice_objednavka = COALESCE(${objednavka}::boolean, expedice_objednavka),
         warehouse_email = ${email},
         warehouse_email_bcc = ${bcc},
         warehouse_dispatch_since = COALESCE(${since || null}::date, warehouse_dispatch_since),
@@ -704,6 +719,26 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
         warehouse_dispatch_time = COALESCE(${kadence?.cas ?? null}::time, warehouse_dispatch_time)
       WHERE id = ${shopId}
     `;
+    return reply.redirect(`/nastaveni/eshopy/${shopId}?tab=expedice&saved=1`);
+  });
+
+  // Záložní založení vydané objednávky k odeslanému běhu, když po odeslání
+  // nevznikla (zalozObjednavkuZExpedice chybu jen zaloguje a pošle push).
+  // Jedna na běh, takže opakovaný klik vrátí tutéž. Chce i právo na
+  // objednávky zboží: zakládá doklad s cenami dodavatele.
+  fastify.post('/nastaveni/eshopy/:id/expedice/:beh/objednavka', async (request, reply) => {
+    const shopId = parseInt(request.params.id, 10);
+    const behId = parseInt(request.params.beh, 10);
+    if (!shopId || !behId) return reply.code(400).send('Neplatný běh');
+    if (!smiNakup(request.user, 'vydana_objednavka')) {
+      return reply.code(403).send(`Nemáte přístup k agendě ${DRUHY_NAKUPU.vydana_objednavka.seznam}.`);
+    }
+    const [beh] = await sql`SELECT id FROM warehouse_dispatches WHERE id = ${behId} AND shop_id = ${shopId}`;
+    if (!beh) return reply.code(404).send('Běh expedice nenalezen');
+    const v = await zalozObjednavkuZExpedice(sql, request.log, beh.id, { push: false });
+    if (!['zalozena', 'existuje'].includes(v.stav)) {
+      return reply.redirect(`/nastaveni/eshopy/${shopId}?tab=expedice&error=objednavka-nevznikla`);
+    }
     return reply.redirect(`/nastaveni/eshopy/${shopId}?tab=expedice&saved=1`);
   });
 

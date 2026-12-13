@@ -139,6 +139,7 @@
       <% if (beh.held_count > 0) { %>
         <a href="<%= zadrzene(beh) %>"><%= objednavek(beh.held_count) %> <%= tvar(beh.held_count, 'zadržena', 'zadrženy', 'zadrženo') %></a>.
       <% } %>
+      <%- include('../../includes/objednavka-z-expedice', { beh, cesta: cestaObjednavekZbozi }) %>
     </div>
   <% } else if (beh.status === 'prazdno') { %>
     <div class="hlaska hlaska-info">

@@ -1577,9 +1577,10 @@ objednávky**, záložka Zboží (`VO26-0001`, `/ucetnictvi/vydane-objednavky/zb
 „buď objednám práci, nebo zboží“. Je to evidence s navázáním: One SEIL
 dodavateli nic neposílá, objednávku odešle majitel sám a přepne ji na
 Objednaná. E-mail webu Dílny „Objednat u dodavatele“ je od 13. 12. 2026
-vypnutý. Další etapy (hromadná objednávka z Přijatých objednávek, objednávka
-TOP při expedici Toneráčku, faktury k objednávkám) popisuje
-`.claude/plany/vydane-objednavky-dodavatelum.md`.
+vypnutý. Výjimkou je objednávka z expedice do skladu (migrace 082, níže):
+e-mail skladu je zároveň objednávka u dodavatele, a tak vzniká rovnou jako
+Objednaná. Další etapy (hromadná objednávka z Přijatých objednávek, faktury
+k objednávkám) popisuje `.claude/plany/vydane-objednavky-dodavatelum.md`.
 
 Data jsou ve vlastní tabulce `nakupni_doklady` s druhem, oddělená od poptávek
 a nabídek zákazníků (API e-shopů, souhlasy, lhůty mazání, rozsah po systémech).
@@ -1603,7 +1604,7 @@ kdo práci nevidí. Kdo vidí obojí, má nad oběma seznamy přepínač Práce 
 
 | Route (tři agendy, `/ucetnictvi/vydane-poptavky`, `/ucetnictvi/prijate-nabidky` a `/ucetnictvi/vydane-objednavky/zbozi`) | Popis |
 |---|---|
-| `GET …` | Seznam: záložky podle stavu (poptávky Otevřené, Zodpovězené, Zrušené, Vše; nabídky Nové, Schválené, Odmítnuté, Vše; objednávky Otevřené, Dodané, Zrušené, Vše), hledání (`?q=` číslo dokladu i navázaného dokladu, u objednávky i číslo vydané nabídky Q, předmět, číslo dodavatele, název a IČO dodavatele), filtr systému (`?system=` id, `seil`), stránkování |
+| `GET …` | Seznam: záložky podle stavu (poptávky Otevřené, Zodpovězené, Zrušené, Vše; nabídky Nové, Schválené, Odmítnuté, Vše; objednávky Otevřené, Dodané, Zrušené, Vše), hledání (`?q=` číslo dokladu i navázaného dokladu, u objednávky i číslo vydané nabídky Q a přijaté objednávky e-shopu, předmět, číslo dodavatele, název a IČO dodavatele), filtr systému (`?system=` id, `seil`), stránkování |
 | `POST …/vytvorit` | Modál Nová poptávka / nabídka / objednávka: předmět (povinný), dodavatel z CRM (`vyber.js`), systém, měna, termín. Objednávka bez dodavatele a se systémem převezme dodavatele zboží e-shopu (`shops.dodavatel_crm_company_id`). Číslo z roční řady, 303 na detail v úpravách |
 | `GET …/:id` | Detail: Položky, Co poptáváme / Podmínky nabídky, Dodavatel, Vyřízení, Navázané doklady, Přílohy, Historie, Smazání |
 | `POST …/:id` | Uložení hlavičky i řádků jedním režimem úprav, pod zámkem dokladu |
@@ -1635,6 +1636,24 @@ právo Přijaté nabídky. Zamkne nabídku, existující objednávku vrátí, od
 nabídka objednávku nevytvoří. Zkopíruje dodavatele, kontakt, systém, měnu,
 přepínač DPH, předmět a řádky **i s cenami**, nabídku Nová přepne na Schválená
 a zapíše událost na obou. Objednávka jde založit i bez nabídky.
+
+**Z expedice do skladu** (migrace 082, rozhodnutí majitele 13. 12. 2026):
+Toneráček objednává u TOP tím, že sklad dostane e-mail expedice. E-shop
+s `shops.expedice_objednavka` proto ke každému odeslanému běhu (automat,
+tlačítko na detailu, hromadné odeslání vybraných) dostane vydanou objednávku
+zboží: `zalozObjednavkuZExpedice` v `src/expedice.js` sestaví řádky
+(`radkyObjednavkyDodavateli`) a zapíše je přes `zalozObjednavkuDodavateli`
+v `src/nakupni-doklady.js`. Předmět „Expedice do skladu <datum>“, stav
+Objednaná, datum podle `email_sent_at`, dodavatel zboží e-shopu, v textu komu
+a kdy e-mail odešel a čísla přijatých objednávek. Řádky jsou po kódu dodavatele
+(stejný řádek jako v e-mailu skladu) sečtené přes objednávky, cena je nákupní
+cena položky (`cost_price` za kus). Ceny jsou bez DPH, s DPH jen když všechny
+nákupní ceny s DPH jsou; položka s opačným příznakem cenu nedostane a nese ji
+v poznámce. Poznámka řádku říká, ze kterých objednávek je. Přijaté objednávky
+jsou ve vazební tabulce `nakupni_doklady_objednavky`: detail objednávky
+e-shopu je ukazuje v řádku „U dodavatele“, detail vydané objednávky kartou
+Přijaté objednávky (odkaz jen s právem `ucetnictvi.objednavky` a e-shopem
+v rozsahu).
 
 **Vydaná nabídka zákazníkovi** (jen objednávka, pole `nabidka`): číslo Q26-…,
 ze kterého zboží vychází, ukládá se jako `nabidka_id`. Nové číslo musí patřit
@@ -1673,8 +1692,7 @@ a `vydane-objednavky-zbozi` hledají týmiž sloupci jako seznam
 
 Mimo rozsah: odeslání vydané poptávky nebo objednávky e-mailem, porovnání
 nabídek víc dodavatelů, DPH po řádcích, záložka Nákup v CRM. Hromadná
-objednávka, objednávka TOP při expedici a faktury k objednávkám jsou další
-etapy (viz plán výše).
+objednávka a faktury k objednávkám jsou další etapy (viz plán výše).
 
 ---
 
@@ -1838,6 +1856,22 @@ a neposílá push o zadržených. Štítky stahuje jedno volání Zásilkovny
 (`packetsLabelsPdf`, formát A6 jako u jednoho štítku); když Zásilkovna některou
 zásilku odmítne, stáhnou se ostatní a lišta vypíše, ke kterým objednávkám štítek
 chybí. Objednávka bez zásilky se jen vynechá – stažení štítků nic nepodává.
+
+**Vydaná objednávka dodavateli** (migrace 082). E-shop se zapnutým přepínačem
+*Objednávka u dodavatele* (`shops.expedice_objednavka`, zapnutý jen Toneráček)
+dostane ke každému odeslanému běhu vydanou objednávku zboží (popis v sekci
+Nákup). Běh si přepínač otiskne při založení (`warehouse_dispatches.s_objednavkou`),
+takže starší běhy objednávku nikdy nedostanou. Zakládá se až za bodem bez
+návratu, po `email_sent_at` a dokončení běhu, ve vlastní transakci: chyba
+objednávky expedici nevrátí ani nezopakuje e-mail. Volají ji tři místa, kde
+běh končí jako odeslaný: `provedExpedici`, záchrana v `spustExpedici` (pád po
+odeslání) a akce `dokoncit` v `zpracujShop`. Jednu objednávku na běh hlídá
+zámek řádku běhu a částečný UNIQUE na `nakupni_doklady.warehouse_dispatch_id`.
+Když nevznikne, přijde push (typ expedice) a v historii běhů na záložce Expedice do
+skladu je u běhu tlačítko **Založit** (právo `ucetnictvi.vydane-objednavky-zbozi`).
+Automatické opakování není schválně: smazaná objednávka by se jinak sama vrátila.
+Banner expedice v Přijatých objednávkách i na detailu objednávky ukazuje číslo
+vydané objednávky, nebo odkaz na Nastavení, když nevznikla.
 
 ---
 
@@ -2965,7 +2999,8 @@ Vše admin-only.
 | `POST /nastaveni/eshopy/:id/identita` | Identita e-shopu v e-mailech |
 | `POST /nastaveni/eshopy/:id/eshop-klic/vytvorit`, `…/eshop-klic/:keyId/zrusit` | Klíče pro `/api/eshop` (ne pro Toneráček) |
 | `POST /nastaveni/eshopy/:id/webhook-secret` | Tajemství pro volání e-shopu: podání balíku a pozvánky pletařek (`akce=vygenerovat\|nastavit\|vymazat`; ne pro Toneráček) |
-| `POST /nastaveni/eshopy/:id/expedice` | Adresa skladu, datum, od kterého se posílá, a kadence (dny `warehouse_dispatch_days`, čas `warehouse_dispatch_time`; skryté `kadence=1`, bez něj zůstane kadence beze změny) |
+| `POST /nastaveni/eshopy/:id/expedice` | Adresa skladu, datum, od kterého se posílá, a kadence (dny `warehouse_dispatch_days`, čas `warehouse_dispatch_time`, přepínač `expedice_objednavka`; skryté `kadence=1`, bez něj zůstane kadence i přepínač beze změny) |
+| `POST /nastaveni/eshopy/:id/expedice/:beh/objednavka` | Dodatečné založení vydané objednávky k odeslanému běhu se `s_objednavkou` (právo `ucetnictvi.vydane-objednavky-zbozi`, jinak 403; běh jiného e-shopu 404). Existující objednávku nechá, chyba → `?error=objednavka-nevznikla` |
 | `GET /nastaveni/eshopy/:id/nahled-emailu` | Náhled šablony bez odeslání |
 | `GET /nastaveni/ucetni-osnova`, `POST …/ucetni-osnova/vytvorit`, `POST …/ucetni-osnova/:id/smazat\|toggle` | Číselník účtů (MD/D pro předkontaci) |
 | `GET /api/accounting-chart` | API: účty pro autocomplete |
@@ -2977,7 +3012,7 @@ Detail běží na `?tab=` se serverovým renderem (stejně jako detail člena
 a projektu) a načítá jen data otevřené záložky; ostatní dostává šablona
 prázdná. Záložky: `zakladni` (název, URL, stav, dodavatel zboží pro vydané objednávky; slug jen pro čtení),
 `identita`, `napojeni` (klíče `/api/eshop`, tajemství pro volání e-shopu),
-`expedice` (adresa skladu, dny a čas expedice, poslední běhy), `marketing` (marže, práh PNO,
+`expedice` (adresa skladu, dny a čas expedice, objednávka u dodavatele, poslední běhy s vydanou objednávkou), `marketing` (marže, práh PNO,
 platformy, poslední stažení), `poptavky` (výrobní kroky, lhůta uchování,
 veřejný formulář; viz Přijaté poptávky), `healthchecky` (healthchecky, alerty při
 výpadku, „+ Healthcheck“). Neznámý klíč otevře `zakladni`.

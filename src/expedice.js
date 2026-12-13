@@ -35,6 +35,16 @@
  * neznamená, protože e-shop podá balík i u nezaplacené objednávky, když
  * zákazník po neúspěšné kartě přepne na převod. Dobírka se platí při převzetí,
  * balík má od založení.
+ *
+ * ## Vydaná objednávka dodavateli (migrace 082)
+ *
+ * U e-shopu, jehož sklad je dodavatel zboží (`shops.expedice_objednavka`,
+ * Toneráček → TOP), je e-mail skladu objednávka. K běhu proto vznikne
+ * vydaná objednávka zboží (src/nakupni-doklady.js) ve stavu Objednaná
+ * s položkami odeslaných objednávek. Až za bodem bez návratu (`email_sent_at`)
+ * a nikdy nevyhazuje: e-mail nezdrží ani nezdvojí, chyba jde do logu
+ * a pushe a objednávku jde založit tlačítkem v Nastavení → Eshopy →
+ * Expedice do skladu. Jedna na běh (zámek běhu a UNIQUE).
  */
 
 import { getDb } from './db.js';
@@ -43,7 +53,8 @@ import { fetchPacketLabelPdf } from './packeta.js';
 import { sendExpediceEmail } from './email.js';
 import { esc } from './email-templates.js';
 import { sendPushToAll } from './push.js';
-import { jenDatum, prazskyCas } from './prazsky-cas.js';
+import { jenDatum, prazskyCas, prazskeDatum, ceskeDatum } from './prazsky-cas.js';
+import { zalozObjednavkuDodavateli } from './nakupni-doklady.js';
 
 // Testy a routy objednávek ho berou odsud, kde byl dřív doma.
 export { prazskyCas };
@@ -661,17 +672,17 @@ export async function zalozBeh(sql, { shop, kind = 'auto', runDate, userId = nul
   try {
     if (kind === 'auto') {
       const [row] = await sql`
-        INSERT INTO warehouse_dispatches (shop_id, kind, run_date, status, attempt, recipient)
-        VALUES (${shop.id}, 'auto', ${runDate}, 'probiha', 1, ${shop.warehouse_email})
+        INSERT INTO warehouse_dispatches (shop_id, kind, run_date, status, attempt, recipient, s_objednavkou)
+        VALUES (${shop.id}, 'auto', ${runDate}, 'probiha', 1, ${shop.warehouse_email}, ${Boolean(shop.expedice_objednavka)})
         ON CONFLICT DO NOTHING
         RETURNING *`;
       return row ?? null;
     }
 
     const [row] = await sql`
-      INSERT INTO warehouse_dispatches (shop_id, kind, run_date, status, attempt, recipient, started_by, order_id, order_ids)
+      INSERT INTO warehouse_dispatches (shop_id, kind, run_date, status, attempt, recipient, started_by, order_id, order_ids, s_objednavkou)
       VALUES (${shop.id}, 'rucni', ${runDate}, 'probiha', 1, ${shop.warehouse_email}, ${userId}, ${orderId},
-              ${orderIds?.length ? sql`${orderIds}::text[]` : null})
+              ${orderIds?.length ? sql`${orderIds}::text[]` : null}, ${Boolean(shop.expedice_objednavka)})
       RETURNING *`;
     return row;
   } catch (err) {
@@ -792,6 +803,7 @@ export async function spustExpedici(sql, log, { shop, dispatch }) {
       // E-mail skladu odešel, spadlo až dopsání evidence. Razítka musí zůstat,
       // jinak by objednávky zítra odešly podruhé.
       await sql`UPDATE warehouse_dispatches SET status = 'odeslano', finished_at = NOW() WHERE id = ${dispatch.id}`;
+      await zalozObjednavkuZExpedice(sql, log, dispatch.id);
       return { status: 'odeslano', orderCount: 0, heldCount: 0, error: err.message };
     }
     await oznacChybu(sql, dispatch, err.message);
@@ -959,9 +971,12 @@ async function provedExpedici(sql, log, { shop, dispatch }) {
   log?.info?.({ dispatchId: dispatch.id, zasilek: skupiny.length, zadrzeno: pozastavene.length, resendId },
     'Expedice do skladu odeslána');
 
+  // Za bodem bez návratu: nevyhazuje, bez příznaku běhu nic nedělá.
+  const objednavka = await zalozObjednavkuZExpedice(sql, log, dispatch.id);
+
   await oznam(pozastavene);
 
-  return { status: 'odeslano', orderCount: ids.length, heldCount: pozastavene.length };
+  return { status: 'odeslano', orderCount: ids.length, heldCount: pozastavene.length, objednavka };
 }
 
 async function ulozPozastavene(sql, pozastavene) {
@@ -970,6 +985,116 @@ async function ulozPozastavene(sql, pozastavene) {
       UPDATE shop_orders
       SET warehouse_hold_reason = ${polozka.reason}, modified_at = NOW()
       WHERE id = ${polozka.order.id}`;
+  }
+}
+
+// ── Vydaná objednávka dodavateli ─────────────────────────────
+
+const kcRadku = (n) => `${Number(n).toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Kč`;
+
+/**
+ * Řádky vydané objednávky z položek odeslaných objednávek: bez dopočtených
+ * řádků (PSEUDO_SKU), kód dodavatele, jinak SKU s varováním jako v e-mailu
+ * skladu (radekPolozky), nákupní cena za kus (`cost_price`). Řádky se
+ * stejným kódem, názvem a cenou se sečtou, poznámka nese čísla objednávek.
+ * Doklad má ceny s DPH, jen když je tak hlásí každá položka s cenou;
+ * položka s opačným příznakem cenu nedostane, jen poznámku (doklad má
+ * jeden přepínač DPH). `cislaObjednavek`: id → číslo objednávky.
+ */
+export function radkyObjednavkyDodavateli(polozky, cislaObjednavek = new Map()) {
+  const zbozi = polozky.filter(p => !jePseudoPolozka(p.sku));
+  const maCenu = p => p.cost_price !== null && p.cost_price !== undefined && p.cost_price !== '';
+  const sCenou = zbozi.filter(maCenu);
+  const cenySDph = sCenou.length > 0 && sCenou.every(p => p.cost_price_vat_included === true);
+
+  const radky = new Map();
+  for (const p of zbozi) {
+    const { kod, pocet, nazev, varovani } = radekPolozky(p);
+    const priznak = p.cost_price_vat_included;
+    const opacna = maCenu(p) && typeof priznak === 'boolean' && priznak !== cenySDph;
+    const cena = maCenu(p) && !opacna ? Number(p.cost_price).toFixed(2) : null;
+    const klic = JSON.stringify([kod, nazev, cena, opacna ? `${p.cost_price}|${priznak}` : '']);
+    let r = radky.get(klic);
+    if (!r) {
+      r = { nazev: nazev.slice(0, 300), kod: kod.slice(0, 100), pocet: 0, jednotka: 'ks', cena, objednavky: new Set(), poznamky: new Set() };
+      radky.set(klic, r);
+    }
+    r.pocet += pocet;
+    const cislo = cislaObjednavek.get(p.order_id);
+    if (cislo) r.objednavky.add(`#${cislo}`);
+    if (varovani) r.poznamky.add(varovani);
+    if (opacna) r.poznamky.add(`nákupní cena ${priznak ? 's DPH' : 'bez DPH'} ${kcRadku(p.cost_price)}`);
+  }
+
+  return {
+    cenySDph,
+    polozky: [...radky.values()].map(({ objednavky, poznamky, ...r }) => ({
+      ...r,
+      poznamka: [...poznamky, objednavky.size ? `obj. ${[...objednavky].join(', ')}` : ''].filter(Boolean).join(' · ').slice(0, 500),
+    })),
+  };
+}
+
+/**
+ * Vydaná objednávka k běhu, který odeslal e-mail a má příznak
+ * `s_objednavkou`. Zamkne běh, existující objednávku vrátí. Položky
+ * z objednávek, které běh orazítkoval (`shop_orders.warehouse_dispatch_id`),
+ * dodavatel zboží e-shopu, stav Objednaná, datum odeslání e-mailu. Nikdy
+ * nevyhazuje: chyba jde do logu a s `push` i obsluze. Vrací
+ * { stav: 'zalozena' | 'existuje' | 'preskoceno' | 'chyba', id, cislo }.
+ */
+export async function zalozObjednavkuZExpedice(sql, log, dispatchId, { push = true } = {}) {
+  try {
+    const vysledek = await sql.begin(async tx => {
+      const [b] = await tx`SELECT * FROM warehouse_dispatches WHERE id = ${dispatchId} FOR UPDATE`;
+      if (!b?.s_objednavkou || !b.email_sent_at) return { stav: 'preskoceno' };
+      const [uz] = await tx`SELECT id, cislo FROM nakupni_doklady WHERE warehouse_dispatch_id = ${b.id}`;
+      if (uz) return { stav: 'existuje', id: uz.id, cislo: uz.cislo };
+
+      const objednavky = await tx`
+        SELECT id, order_number FROM shop_orders WHERE warehouse_dispatch_id = ${b.id} ORDER BY created_at, id`;
+      if (!objednavky.length) return { stav: 'preskoceno' };
+      const ids = objednavky.map(o => o.id);
+      const poradi = new Map(ids.map((id, i) => [id, i]));
+      const polozky = (await tx`
+        SELECT id, order_id, sku, supplier_code, name, quantity, cost_price, cost_price_vat_included
+          FROM shop_order_items WHERE order_id = ANY(${ids}::text[])`)
+        .sort((a, c) => poradi.get(a.order_id) - poradi.get(c.order_id) || a.id - c.id);
+      const { cenySDph, polozky: radky } = radkyObjednavkyDodavateli(polozky, new Map(objednavky.map(o => [o.id, o.order_number])));
+
+      const [shop] = await tx`SELECT dodavatel_crm_company_id FROM shops WHERE id = ${b.shop_id}`;
+      const datum = prazskeDatum(b.email_sent_at);
+      const kdy = new Date(b.email_sent_at).toLocaleString('cs-CZ', {
+        timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit',
+      });
+      const kdo = b.kind === 'auto' ? 'automat' : 'ručně';
+      return {
+        stav: 'zalozena',
+        ...await zalozObjednavkuDodavateli(tx, {
+          nazev: `Expedice do skladu ${ceskeDatum(datum)}`,
+          datum, stav: 'objednana', shopId: b.shop_id, firmaId: shop?.dodavatel_crm_company_id ?? null, cenySDph,
+          text: `Objednáno e-mailem expedice do skladu na ${b.recipient} ${kdy} (${kdo}).\n`
+            + `Přijaté objednávky: ${objednavky.map(o => `#${o.order_number}`).join(', ')}.`,
+          polozky: radky, objednavky: ids, warehouseDispatchId: b.id, uzivatelId: b.started_by,
+          udalost: `Vydaná objednávka založena z expedice do skladu (${kdo}, objednávek: ${ids.length})`,
+        }),
+      };
+    });
+    if (vysledek.stav === 'zalozena') {
+      log?.info?.({ dispatchId, nakup: vysledek.id, cislo: vysledek.cislo }, 'Vydaná objednávka z expedice založena');
+    }
+    return vysledek;
+  } catch (err) {
+    log?.error?.({ err, dispatchId }, 'Vydaná objednávka k expedici nevznikla');
+    if (push) {
+      const [b] = await sql`SELECT shop_id FROM warehouse_dispatches WHERE id = ${dispatchId}`.catch(() => []);
+      await sendPushToAll({
+        title: 'Vydaná objednávka k expedici nevznikla',
+        body: 'E-mail skladu odešel. Objednávku dodavateli založte v Nastavení → Eshopy → Expedice do skladu.',
+        url: b ? `/nastaveni/eshopy/${b.shop_id}?tab=expedice` : '/nastaveni/eshopy',
+      }, 'expedice', { shopId: b?.shop_id ?? null }).catch(e => log?.warn?.({ err: e }, 'Push o vydané objednávce neodešel'));
+    }
+    return { stav: 'chyba', error: err.message };
   }
 }
 
@@ -993,6 +1118,7 @@ async function zpracujShop(sql, log, shop) {
   if (akce === 'dokoncit') {
     await dokonciBeh(sql, dnesni);
     log?.warn?.({ dispatchId: dnesni.id }, 'Expedice dokončena po restartu, e-mail už byl odeslaný');
+    await zalozObjednavkuZExpedice(sql, log, dnesni.id);
     return;
   }
 
