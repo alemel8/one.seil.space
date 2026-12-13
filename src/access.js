@@ -34,6 +34,12 @@
 // podprojektu vůbec (banka, účtenky, mzdy, Monitoring celého VPS…), takže ji
 // omezenému isAllowed() zavře i se zaškrtnutím, stejně tvrdě jako role.
 // Správce omezený není nikdy.
+//
+// Přehled sekce (`prehledSekce`, první položka Práce, Monitoringu, CRM
+// a Obchodu) je dashboard z ostatních stránek sekce. Má vlastní řádek
+// v matici, ale sekci sám nikdy neotevře: isAllowed() ho pustí jen tomu,
+// kdo smí aspoň jednu další stránku téže sekce. Karty na něm se řídí
+// právy stránek, ze kterých berou čísla (src/prehledy-sekci.js).
 
 import { createHash } from 'node:crypto';
 
@@ -59,6 +65,7 @@ export const ACCESS_SECTIONS = [
     // stav své aplikace na detailu podprojektu (Projekty).
     bezEshopu: true,
     items: [
+      { key: 'monitoring.prehled', label: 'Přehled', path: '/monitoring/prehled', prehledSekce: true },
       { key: 'monitoring.vps', label: 'Aktuální stav VPS', path: '/monitoring' },
       { key: 'monitoring.domeny', label: 'Domény', path: '/monitoring/domeny' },
       {
@@ -158,6 +165,8 @@ export const ACCESS_SECTIONS = [
     key: 'crm',
     label: 'CRM',
     items: [
+      // Součty firem, kontaktů, pletařek i tržeb celé firmy: omezený na podprojekty ho nevidí.
+      { key: 'crm.prehled', label: 'Přehled', path: '/crm/prehled', prehledSekce: true, bezEshopu: true },
       { key: 'crm.firmy',    label: 'Firmy',    path: '/crm/firmy', extraPaths: ['/crm/smlouvy'] },
       { key: 'crm.kontakty', label: 'Kontakty', path: '/crm/kontakty' },
       // Registrované pletařky Dílny (src/pletarky.js). Profil a ukázky práce jsou osobní
@@ -173,6 +182,9 @@ export const ACCESS_SECTIONS = [
     key: 'obchod',
     label: 'Obchod',
     items: [
+      // Bez defaultDeny: sekci stejně otevře až jiná stránka Obchodu (prehledSekce).
+      // Sklad je společný všem e-shopům, omezený ho nevidí, a s ním ani přehled.
+      { key: 'obchod.prehled', label: 'Přehled', path: '/obchod/prehled', prehledSekce: true, bezEshopu: true },
       { key: 'obchod.katalog', label: 'Katalog', path: '/obchod/katalog', defaultDeny: true },
       // Nákupní ceny a zásoba: bez uloženého práva ani správce (migrace 071 ho vložila aktivním správcům).
       // Sklad je společný všem e-shopům (karta může patřit víc e-shopům), omezený ho nevidí.
@@ -210,6 +222,8 @@ export const ACCESS_SECTIONS = [
     items: [
       // Bez adminOnly – kdo si měří čas, musí se ke svým úkolům dostat.
       // Že vidí jen svoje, řeší routy, ne matice; ta umí jen celou URL.
+      // Přehled: čas jen přihlášeného, úkoly jako seznam Úkolů (src/prehledy-sekci.js).
+      { key: 'prace.prehled', label: 'Přehled', path: '/prace/prehled', prehledSekce: true },
       { key: 'prace.muj-cas', label: 'Můj čas', path: '/prace', exact: true },
       { key: 'prace.ukoly',   label: 'Úkoly',   path: '/prace/ukoly' },
       { key: 'prace.vykazy',  label: 'Výkazy',  path: '/prace/vykazy' },
@@ -333,6 +347,15 @@ export function overKatalog(sekce = ACCESS_SECTIONS) {
   }
   for (const [odkaz] of odkazy) zapis(odkaz.path, { druh: 'odkaz', klic: odkaz.odkaz, pravo: odkaz.pravo });
 
+  // Přehled sekce stojí na ostatních stránkách sekce: bez nich by ho isAllowed
+  // nepustil nikomu, a dva přehledy by se v menu i v matici pletly.
+  for (const section of sekce) {
+    const vlastni = listy.filter(([, s]) => s === section).map(([list]) => list);
+    const prehledy = vlastni.filter(list => list.prehledSekce);
+    if (prehledy.length > 1) chyby.push(`${section.key}: víc přehledů sekce (${prehledy.map(l => l.key).join(', ')})`);
+    if (prehledy.length && prehledy.length === vlastni.length) chyby.push(`${section.key}: přehled sekce bez další stránky, kterou by shrnoval`);
+  }
+
   for (const [adresa, puvody] of adresy) {
     if (puvody.length < 2) continue;
     // Jediný dovolený překryv: odkaz menu a extraPaths listu, jehož právem se řídí.
@@ -439,6 +462,10 @@ export function isAllowed(user, item) {
 
   // Podpráva rozšiřuje položku, nenahrazuje ji: bez položky neplatí.
   if (it.parent && !isAllowed(user, it.parent)) return false;
+
+  // Přehled sekce sekci sám neotevře: platí jen s aspoň jednou další její
+  // stránkou (hlavička souboru). Ostatní pravidla pak platí i pro něj.
+  if (it.prehledSekce && !(it.section?.items ?? []).some(i => !i.prehledSekce && isAllowed(user, i))) return false;
 
   // Role je tvrdší než matice – zaškrtnutí nepovýší uživatele na správce.
   if ((it.adminOnly || it.section?.adminOnly) && !user.is_admin) return false;

@@ -51,7 +51,7 @@ const OBCHOD_JS = '<script src="/static/js/obchod.js" defer></script>';
 const ESHOP_S_VLASTNIM_API = 'toneracek';
 
 /** Problémy, které hlásí katalog (ostatní druhy patří skladu). */
-const DRUHY_PROBLEMU_KATALOGU = Object.freeze(['objednavka-mimo-pokladnu', 'soucet-nesouhlasi']);
+export const DRUHY_PROBLEMU_KATALOGU = Object.freeze(['objednavka-mimo-pokladnu', 'soucet-nesouhlasi']);
 
 const ZALOZKY = Object.freeze([['vse', 'Všechny'], ['zverejnene', 'Zveřejněné'], ['koncepty', 'Koncepty'], ['problemy', 'Problémy']]);
 

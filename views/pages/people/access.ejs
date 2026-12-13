@@ -182,6 +182,9 @@
               <% if (item.defaultDeny) { %>
                 <span class="badge access-item-citlive" title="Bez zaškrtnutí nevidí ani správce">citlivé</span>
               <% } %>
+              <% if (item.prehledSekce) { %>
+                <span class="badge" title="Sekci sám neotevře: uvidí ho jen ten, kdo vidí aspoň jednu další stránku sekce. Karty přehledu se řídí právy těch stránek.">jen s další stránkou</span>
+              <% } %>
               <% if (item.bezEshopu && !section.bezEshopu) { %>
                 <span class="badge access-bez-eshopu" title="Data celé firmy: člověk omezený na vybrané podprojekty ji neuvidí ani se zaškrtnutím">celá firma</span>
               <% } %>

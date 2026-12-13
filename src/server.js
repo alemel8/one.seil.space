@@ -254,6 +254,7 @@ const { default: pushRoutes }       = await import('./routes/push.js');
 const { default: userSettingsRoutes } = await import('./routes/user-settings.js');
 const { default: tradeRoutes }      = await import('./routes/trade.js');
 const { default: marketingRoutes }  = await import('./routes/marketing.js');
+const { default: prehledySekciRoutes } = await import('./routes/prehledy-sekci.js');
 const { default: hledaniRoutes }    = await import('./routes/hledani.js');
 const { default: schrankaRoutes }   = await import('./routes/schranka.js');
 
@@ -289,6 +290,7 @@ await fastify.register(pushRoutes);
 await fastify.register(userSettingsRoutes);
 await fastify.register(tradeRoutes);
 await fastify.register(marketingRoutes);
+await fastify.register(prehledySekciRoutes); // Přehled jako první záložka Práce, Monitoringu, CRM a Obchodu
 
 // Každá adresa s daty e-shopů musí mít pravidlo rozsahu, jinak by ji omezený
 // člověk otevřel celou. Chyba zastaví start jako chyba katalogu přístupů.

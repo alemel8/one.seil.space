@@ -55,6 +55,39 @@ kromě Přijatých poptávek). Příznak je u položek Účetnictví povinný, t
 jen poptávky, nevidí tržby ani mzdy. Monitoring jen s `monitoring.vps`; obě JSON
 adresy si to hlídají samy, strážce matice je nezná.
 
+### Přehledy sekcí (`src/prehledy-sekci.js`, `src/routes/prehledy-sekci.js`)
+
+První stránka Práce, Monitoringu, CRM a Obchodu je **Přehled**: dashboard ve
+vzhledu domovské stránky (lišta se stránkami a obdobím, řada KPI karet s mini
+grafem a dlaždice K vyřízení, graf po krocích, tabulky). Šablony jsou ve
+`views/pages/prehledy/`, společné kousky `views/includes/prehled-ukoly.ejs`,
+`prehled-staty.ejs` a `prehled-sekce-graf.ejs`.
+
+| Route | Stránky v liště | Co ukazuje |
+|---|---|---|
+| `GET /prace/prehled` | Můj čas, Úkoly | odpracováno a fakturovatelné (jen přihlášeného, den jako ve Výkazu), hodnota práce, dokončené úkoly, kam šel čas, stavy úkolů, nejbližší termíny, tým (jen správce s Výkazy) |
+| `GET /monitoring/prehled` | Server a aplikace, Domény a nasazení | stav serveru a aplikací jako na domovské stránce (`?okno=`), expirace domén a SSL, poslední nasazení |
+| `GET /monitoring/prehled/data` | | JSON stavu serveru za okno pro obnovu každou minutu (jen `monitoring.vps`) |
+| `GET /crm/prehled` | Zákazníci, Pletařky | nové firmy, kontakty a pletařky, interakce, tržby od firem, follow-upy a končící smlouvy, stavy profilů pletařek |
+| `GET /obchod/prehled` | Sklad, Katalog a slevy | naskladněno a vydáno, hodnota skladu (zásoba × poslední nákupní cena), rezervace, problémy skladu, katalogy po e-shopech, slevové kódy |
+
+Období (`?obdobi=` jako na domovské stránce) a stránka lišty (`?strana=`) jsou
+v adrese. Přehled sekce nemá JSON API: tabulky a dlaždice kreslí šablona, KPI
+a graf `public/js/domov.js` (`renderSekce`) z `data.sekce` vloženého do stránky,
+a změna období stránku načte znovu. Karty s grafem a tabulkou jdou pod sebe přes
+celou šířku; na širokém okně graf vyplní zbytek výšky a dlouhá tabulka se
+posouvá uvnitř.
+
+Práva: položka katalogu má `prehledSekce: true`. Má vlastní řádek v matici
+(štítek „jen s další stránkou“), ale `isAllowed` ji pustí jen tomu, kdo smí
+aspoň jednu další stránku téže sekce, takže sám přehled sekci nikdy neotevře
+(Obchod bez uložených práv nevidí ani správce). Každá karta se řídí stránkou,
+ze které bere čísla: tržby od firem jen s Vydanými fakturami, pletařky
+s Pletařkami, sklad se Skladem, stav serveru s Aktuálním stavem VPS. Přehled
+CRM a Obchodu má `bezEshopu`: jsou to součty celé firmy, omezený na
+podprojekty je nevidí. `overKatalog` hlídá nejvýš jeden přehled v sekci a že
+v ní je i jiná stránka.
+
 ---
 
 ## Hledání (`src/hledani.js`, `src/routes/hledani.js`)
@@ -2518,6 +2551,8 @@ Pravidla vyhodnocení:
   Výjimkou jsou položky s `defaultDeny` (Ekonomika lidí, Mzdy, Přijaté poptávky →
   Všechny systémy, Obchod → Katalog): ty bez záznamu neplatí a otevře je až
   zaškrtnutí v matici.
+- Přehled sekce (`prehledSekce`) platí jen spolu s aspoň jednou další stránkou
+  téže sekce (viz Přehledy sekcí u Dashboardu).
 - Matice umí jen ubírat: `adminOnly` sekce zůstane nedostupná i zaškrtnutá.
 - Správce nikdy nepřijde o `GET /lide/pristupy`, jinak by se zamkl.
 - Podprávo (`podprava` u položky katalogu, dnes jen Přijaté poptávky → Všechny systémy)

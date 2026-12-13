@@ -1,0 +1,18 @@
+<%#
+  Karta grafu přehledu sekce: sloupce po krocích období, jedna nebo více řad.
+  Kreslí public/js/domov.js (renderSekce) z data.sekce.grafy[graf]; bez
+  JavaScriptu zůstane prázdná plocha a tabulka pro čtečku.
+
+    include('../../includes/prehled-sekce-graf', { graf, titulek, pozn, styl })
+-%>
+<div class="dc dc-graf sp-roste sp-graf" style="<%= typeof styl === 'string' ? styl : '' %>">
+  <div class="dc-hlava">
+    <div>
+      <h2 class="dc-titulek"><%= titulek %></h2>
+      <div class="dc-legenda" data-sp-legenda="<%= graf %>"></div>
+    </div>
+    <span class="dc-pozn" data-sp-krok="<%= graf %>"><%= typeof pozn === 'string' ? pozn : '' %></span>
+  </div>
+  <div class="dc-plocha"><canvas id="sp-graf-<%= graf %>" data-sp-graf="<%= graf %>" role="img" aria-label="<%= titulek %>"></canvas></div>
+  <div class="sr-only"><table data-sp-tabulka="<%= graf %>"></table></div>
+</div>

@@ -1,0 +1,164 @@
+<%#
+  CRM → Přehled v rámci domovské stránky (src/routes/prehledy-sekci.js).
+
+    Zákazníci  nové firmy a kontakty, tržby od firem, interakce, K vyřízení,
+               graf nových záznamů po krocích, největší zákazníci
+    Pletařky   stav profilů a nejnovější registrace (jen s právem Pletařky)
+
+  Tržby od firem jen s Vydanými fakturami; bez nich tabulka nejnovějších firem.
+  KPI a graf kreslí public/js/domov.js z #domovData, tabulky jsou hotové tady.
+%>
+<%
+  let i = 0;
+  const poradi = () => `--i:${i++};`;
+  const skryta = (id) => (strana === id ? '' : ' hidden');
+  const kpi = (klic, href, dalsi = {}) => {
+    const k = d.kpi[klic];
+    return k ? include('../../includes/prehled-kpi', { klic, nazev: k.nazev, href, barva: f.barva(k.barva), oblast: 'auto', styl: poradi(), hero: dalsi.hero, titulek: dalsi.titulek }) : '';
+  };
+  const ODKAZY_KPI = {
+    noveFirmy: ['/crm/firmy', 'Firmy založené v CRM v období'],
+    noveKontakty: ['/crm/kontakty', 'Kontakty založené v CRM v období (i z e-shopů)'],
+    trzby: ['/ucetnictvi/vydane-faktury', 'Vydané faktury firmám z CRM v období, s DPH, cizí měny kurzem ČNB'],
+    interakce: [null, 'Schůzky, hovory a e-maily zapsané u firem v období'],
+    pletarky: ['/crm/pletarky?tab=nove', 'Pletařky registrované v období'],
+  };
+  const kpiKarty = ['noveFirmy', 'noveKontakty', 'trzby', 'interakce', 'pletarky'].filter(k => d.kpi[k]).slice(0, 4);
+  const ukoly = d.ukoly.crm || [];
+  const obdobiNa = d.strany.filter(s => s.id === 'zakaznici').map(s => s.id);
+%>
+
+<div class="domov sp" id="domov" data-strana="<%= strana %>">
+
+  <%- include('../../includes/prehled-lista', {
+    strany: d.strany, strana, presety, obdobi: obdobiNa.length ? d.obdobi.nazev : null,
+    zdrojeNa: [], obdobiNa, monitoring: null,
+  }) %>
+
+  <noscript><div class="hlaska hlaska-varovani">Přehled kreslí grafy JavaScriptem – zapněte ho v prohlížeči.</div></noscript>
+
+  <div class="domov-strany">
+
+    <% if (d.strany.some(s => s.id === 'zakaznici')) { %>
+    <!-- ══ ZÁKAZNÍCI ═══════════════════════════════════════════════ -->
+    <section class="domov-strana sp-strana" id="strana-zakaznici" role="tabpanel" aria-labelledby="tab-zakaznici"<%= skryta('zakaznici') %>>
+      <div class="domov-sekce" style="<%= poradi() %>">
+        <span class="domov-sekce-nazev">Zákazníci</span>
+        <span class="domov-sekce-info" data-sp-info><%= d.obdobi.rozsah %></span>
+        <span class="domov-sekce-cara"></span>
+        <% if (d.vidi.firmy) { %><a class="domov-sekce-odkaz" href="/crm/firmy">Firmy →</a><% } %>
+        <% if (d.vidi.kontakty) { %><a class="domov-sekce-odkaz" href="/crm/kontakty">Kontakty →</a><% } %>
+      </div>
+
+      <div class="sp-kpi<%= ukoly.length ? '' : ' bez-ukolu' %>" style="--sp-kpi:<%= kpiKarty.length %>;">
+        <% kpiKarty.forEach(k => { %><%- kpi(k, ODKAZY_KPI[k][0], { hero: k === 'trzby', titulek: ODKAZY_KPI[k][1] }) %><% }) %>
+        <% if (ukoly.length) { %><%- include('../../includes/prehled-ukoly', { ukoly, styl: poradi() }) %><% } %>
+      </div>
+
+      <% if (d.grafy.zakaznici) { %>
+      <%- include('../../includes/prehled-sekce-graf', { graf: 'zakaznici', titulek: 'Nové záznamy v CRM', styl: poradi() }) %>
+      <% } %>
+
+      <% if (d.tabulky.zakaznici) { %>
+      <div class="dc mk-tabulka-karta sp-roste" style="<%= poradi() %>">
+        <div class="dc-hlava">
+          <h2 class="dc-titulek">Největší zákazníci</h2>
+          <span class="dc-pozn">vydané faktury v období s DPH</span>
+        </div>
+        <div class="fp-tabulka-obal">
+          <table class="data-table mk-tabulka">
+            <thead><tr><th>Firma</th><th class="hide-mobile">Město</th><th class="num hide-mobile">Faktur</th><th class="num hide-mobile">Poslední</th><th class="num">Tržby</th><th>Podíl</th></tr></thead>
+            <tbody>
+              <% if (!d.tabulky.zakaznici.length) { %>
+              <tr><td class="mk-prazdne" colspan="6">V období žádná vydaná faktura firmě z CRM.</td></tr>
+              <% } %>
+              <% d.tabulky.zakaznici.forEach(z => { %>
+              <tr>
+                <td><span class="mk-nazev"><a class="mk-nazev-text" href="/crm/firmy/<%= z.id %>" title="<%= z.name %>"><%= z.name || '(bez názvu)' %></a></span></td>
+                <td class="hide-mobile"><%= z.city || '–' %></td>
+                <td class="num hide-mobile"><%= f.cislo(z.faktur) %></td>
+                <td class="num mk-datum hide-mobile"><%= f.datum(z.posledni) %></td>
+                <td class="num silne"><%= f.kc(z.v) %></td>
+                <td><span class="mk-podil"><span class="mk-podil-pruh"><span style="width:<%= Math.min(100, z.podil || 0) %>%;--barva:var(--g-prijmy);"></span></span><span class="mk-podil-cislo"><%= f.podil(z.podil) %></span></span></td>
+              </tr>
+              <% }) %>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <% } else if (d.tabulky.noveFirmy) { %>
+      <div class="dc mk-tabulka-karta sp-roste" style="<%= poradi() %>">
+        <div class="dc-hlava">
+          <h2 class="dc-titulek">Nejnovější firmy</h2>
+          <span class="dc-pozn">naposledy založené v CRM</span>
+        </div>
+        <div class="fp-tabulka-obal">
+          <table class="data-table mk-tabulka">
+            <thead><tr><th>Firma</th><th class="hide-mobile">IČO</th><th>Město</th><th class="num">Založena</th></tr></thead>
+            <tbody>
+              <% if (!d.tabulky.noveFirmy.length) { %>
+              <tr><td class="mk-prazdne" colspan="4">V CRM zatím není žádná firma.</td></tr>
+              <% } %>
+              <% d.tabulky.noveFirmy.forEach(z => { %>
+              <tr>
+                <td><span class="mk-nazev"><a class="mk-nazev-text" href="/crm/firmy/<%= z.id %>" title="<%= z.name %>"><%= z.name || '(bez názvu)' %></a></span></td>
+                <td class="hide-mobile mk-datum"><%= z.ico || '–' %></td>
+                <td><%= z.city || '–' %></td>
+                <td class="num mk-datum"><%= f.datum(z.created_at) %></td>
+              </tr>
+              <% }) %>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <% } %>
+    </section>
+    <% } %>
+
+    <% if (d.vidi.pletarky) { %>
+    <!-- ══ PLETAŘKY ════════════════════════════════════════════════ -->
+    <section class="domov-strana sp-strana" id="strana-pletarky" role="tabpanel" aria-labelledby="tab-pletarky"<%= skryta('pletarky') %>>
+      <div class="domov-sekce" style="<%= poradi() %>">
+        <span class="domov-sekce-nazev">Pletařky</span>
+        <span class="domov-sekce-info">stav profilů teď</span>
+        <span class="domov-sekce-cara"></span>
+        <a class="domov-sekce-odkaz" href="/crm/pletarky">Všechny pletařky →</a>
+      </div>
+
+      <%- include('../../includes/prehled-staty', { staty: d.staty.pletarky, styl: poradi() }) %>
+
+      <div class="dc mk-tabulka-karta sp-roste" style="<%= poradi() %>">
+        <div class="dc-hlava">
+          <h2 class="dc-titulek">Nejnovější registrace</h2>
+          <span class="dc-pozn">profily bez smazaných, nejnovější nahoře</span>
+        </div>
+        <div class="fp-tabulka-obal">
+          <table class="data-table mk-tabulka">
+            <thead><tr><th>Pletařka</th><th class="hide-mobile">E-shop</th><th class="hide-mobile">Region</th><th>Stav</th><th class="hide-mobile">Pozvánka</th><th class="num">Registrace</th></tr></thead>
+            <tbody>
+              <% if (!d.tabulky.pletarky.length) { %>
+              <tr><td class="mk-prazdne" colspan="6">Zatím žádná registrovaná pletařka.</td></tr>
+              <% } %>
+              <% d.tabulky.pletarky.forEach(p => { %>
+              <tr>
+                <td><span class="mk-nazev"><a class="mk-nazev-text" href="/crm/pletarky/<%= encodeURIComponent(p.id) %>"><%= p.jmeno %></a></span></td>
+                <td class="hide-mobile"><%= p.eshop %></td>
+                <td class="hide-mobile"><%= p.region || '–' %></td>
+                <td>
+                  <span class="badge badge-<%= p.stav === 'spolupracuje' ? 'ok' : 'neutral' %>"><%= p.stav === 'spolupracuje' ? 'Spolupracuje' : 'Nespolupracuje' %></span>
+                  <% if (!p.email_overen_at) { %><span class="badge badge-varovani" title="E-mail zatím není ověřený">neověřený e-mail</span><% } %>
+                </td>
+                <td class="hide-mobile mk-datum"><%= p.pozvanka_odeslana_at ? f.datum(p.pozvanka_odeslana_at) : '–' %></td>
+                <td class="num mk-datum"><%= f.datum(p.registrovana_at) %></td>
+              </tr>
+              <% }) %>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+    <% } %>
+  </div>
+
+  <script type="application/json" id="domovData"><%- JSON.stringify(data).replace(/</g, '\\u003c') %></script>
+</div>

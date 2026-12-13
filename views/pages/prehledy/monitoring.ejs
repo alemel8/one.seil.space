@@ -1,0 +1,173 @@
+<%#
+  Monitoring → Přehled v rámci domovské stránky (src/routes/prehledy-sekci.js).
+
+    Server a aplikace   stav serveru, RAM/CPU/disk, zatížení v okně
+                        a dostupnost aplikací (jen s Aktuálním stavem VPS)
+    Domény a nasazení   domény, certifikáty a poslední nasazení aplikací
+
+  Server a aplikace jsou stejné komponenty jako stránka Monitoring na
+  domovské stránce: kreslí je public/js/domov.js z data.monitoring a každou
+  minutu je obnovuje z /monitoring/prehled/data (data-api-monitoring).
+  Domény a nasazení jsou hotové tady.
+%>
+<%
+  let i = 0;
+  const poradi = () => `--i:${i++};`;
+  const skryta = (id) => (strana === id ? '' : ' hidden');
+  const svg = (obsah) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${obsah}</svg>`;
+  const STAV_NASAZENI = { uspech: ['ok', 'nasazeno'], chyba: ['chyba', 'chyba'], probiha: ['info', 'probíhá'], zruseno: ['neutral', 'zrušeno'], '': ['neutral', '–'] };
+  const tonDomeny = { chyba: 'chyba', varovani: 'varovani', ok: 'ok', neutral: 'neutral' };
+%>
+
+<div class="domov sp" id="domov" data-strana="<%= strana %>"<% if (d.vidi.server) { %> data-api-monitoring="/monitoring/prehled/data"<% } %>>
+
+  <%- include('../../includes/prehled-lista', {
+    strany: d.strany, strana, presety, obdobi: null,
+    zdrojeNa: [], obdobiNa: [], monitoring: d.vidi.server ? { okna, okno } : null,
+  }) %>
+
+  <noscript><div class="hlaska hlaska-varovani">Přehled kreslí grafy JavaScriptem – zapněte ho v prohlížeči.</div></noscript>
+
+  <div class="domov-strany">
+
+    <% if (d.vidi.server) { %>
+    <!-- ══ SERVER A APLIKACE ═══════════════════════════════════════ -->
+    <section class="domov-strana sp-strana" id="strana-monitoring" role="tabpanel" aria-labelledby="tab-monitoring"<%= skryta('monitoring') %>>
+      <div class="domov-sekce" style="<%= poradi() %>">
+        <span class="domov-sekce-nazev">Server</span>
+        <span class="domov-sekce-info" data-monitoring-info>posledních 24 h</span>
+        <span class="domov-sekce-cara"></span>
+        <a class="domov-sekce-odkaz" href="/monitoring">Aktuální stav VPS →</a>
+        <% if (d.vidi.healthchecky) { %><a class="domov-sekce-odkaz" href="/nastaveni/healthchecky">Healthchecky →</a><% } %>
+      </div>
+
+      <div class="sp-staty sp-staty-6" style="<%= poradi() %>">
+        <% [
+          ['uptime', 'Server běží', '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>'],
+          ['docker', 'Kontejnery', '<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>'],
+          ['postgres', 'PostgreSQL', '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>'],
+          ['zaloha', 'Poslední záloha', '<polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/>'],
+          ['ssl', 'SSL certifikáty', '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>'],
+          ['data', 'Data serveru', '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>'],
+        ].forEach(([klic, nazev, obr]) => { %>
+        <div class="dc ds" data-stat="<%= klic %>">
+          <span class="ds-ikona"><%- svg(obr) %></span>
+          <div class="ds-text"><div class="ds-nazev"><%= nazev %></div><div class="ds-hodnota" data-hodnota>–</div></div>
+        </div>
+        <% }) %>
+      </div>
+
+      <div class="sp-kruhy" style="<%= poradi() %>">
+        <% [['ram', 'RAM'], ['cpu', 'CPU'], ['disk', 'Disk']].forEach(([klic, nazev]) => { %>
+        <div class="dc dm" data-zdroj-serveru="<%= klic %>" style="--barva:var(--g-<%= klic %>);">
+          <div class="dm-prsten">
+            <svg viewBox="0 0 64 64" aria-hidden="true"><circle class="pozadi" cx="32" cy="32" r="27"/><circle class="hodnota" cx="32" cy="32" r="27" stroke-dasharray="169.65" stroke-dashoffset="169.65"/></svg>
+            <span class="dm-pct" data-pct>–</span>
+          </div>
+          <div class="dm-text">
+            <div class="dm-nazev"><%= nazev %> <span class="dm-stav" data-stav>–</span></div>
+            <div class="dm-detail" data-detail>–</div>
+          </div>
+          <div class="dm-graf" data-spark></div>
+        </div>
+        <% }) %>
+      </div>
+
+      <div class="dc dc-zatez sp-roste" style="<%= poradi() %>">
+        <div class="dc-hlava">
+          <div>
+            <h2 class="dc-titulek">Zatížení serveru</h2>
+            <div class="dc-legenda" data-legenda-zateze></div>
+          </div>
+          <span class="dc-pozn" data-zatez-pozn></span>
+        </div>
+        <div class="dc-plocha"><canvas id="grafZateze" role="img" aria-label="Graf využití RAM, CPU a disku v čase"></canvas></div>
+      </div>
+
+      <div class="dc sp-roste" style="<%= poradi() %>">
+        <div class="dc-hlava">
+          <h2 class="dc-titulek">Aplikace</h2>
+          <span class="dc-pozn" data-aplikace-souhrn-detail></span>
+        </div>
+        <div class="da-popisky" aria-hidden="true"><span></span><span>Aplikace</span><span>Dostupnost</span><span>Odezva</span></div>
+        <ul class="da-seznam detail" data-aplikace="detail"></ul>
+      </div>
+    </section>
+    <% } %>
+
+    <% if (d.strany.some(s => s.id === 'domeny')) { %>
+    <!-- ══ DOMÉNY A NASAZENÍ ═══════════════════════════════════════ -->
+    <section class="domov-strana sp-strana" id="strana-domeny" role="tabpanel" aria-labelledby="tab-domeny"<%= skryta('domeny') %>>
+      <div class="domov-sekce" style="<%= poradi() %>">
+        <span class="domov-sekce-nazev"><%= d.strany.find(s => s.id === 'domeny').nazev %></span>
+        <span class="domov-sekce-info">stav teď, nasazení za 7 dní</span>
+        <span class="domov-sekce-cara"></span>
+        <% if (d.vidi.domeny) { %><a class="domov-sekce-odkaz" href="/monitoring/domeny">Domény →</a><% } %>
+      </div>
+
+      <% if (d.staty.domeny.length) { %>
+      <%- include('../../includes/prehled-staty', { staty: d.staty.domeny, styl: poradi() }) %>
+      <% } %>
+
+      <% if (d.vidi.domeny) { %>
+      <div class="dc mk-tabulka-karta sp-roste" style="<%= poradi() %>">
+        <div class="dc-hlava">
+          <h2 class="dc-titulek">Domény</h2>
+          <span class="dc-pozn">nejbližší expirace nahoře</span>
+        </div>
+        <div class="fp-tabulka-obal">
+          <table class="data-table mk-tabulka">
+            <thead><tr><th>Doména</th><th class="hide-mobile">Projekt</th><th class="hide-mobile">Registrátor</th><th class="num">Vyprší</th><th>Stav</th><th class="num hide-mobile">SSL</th></tr></thead>
+            <tbody>
+              <% if (!d.tabulky.domeny.length) { %>
+              <tr><td class="mk-prazdne" colspan="6">Žádná sledovaná doména.</td></tr>
+              <% } %>
+              <% d.tabulky.domeny.forEach(dm => { %>
+              <tr>
+                <td><span class="mk-nazev"><span class="mk-nazev-text"><%= dm.name %></span></span></td>
+                <td class="hide-mobile"><%= dm.projekt || '–' %></td>
+                <td class="hide-mobile"><%= dm.registrar || '–' %></td>
+                <td class="num mk-datum"><%= f.datum(dm.expires_on) %></td>
+                <td><span class="badge badge-<%= tonDomeny[dm.stav.ton] || 'neutral' %>"><%= dm.stav.text %></span></td>
+                <td class="num hide-mobile<%= dm.sslDni !== null && dm.sslDni <= 14 ? ' mk-odchylka' : '' %>" title="<%= dm.sslChyba %>"><%= dm.sslDni === null ? (dm.sslChyba ? 'chyba' : '–') : dm.sslDni < 0 ? 'vypršel' : `${dm.sslDni} ${f.tvar(dm.sslDni, 'den', 'dny', 'dní')}` %></td>
+              </tr>
+              <% }) %>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <% } %>
+
+      <% if (d.vidi.server) { %>
+      <div class="dc mk-tabulka-karta sp-roste" style="<%= poradi() %>">
+        <div class="dc-hlava">
+          <h2 class="dc-titulek">Poslední nasazení</h2>
+          <span class="dc-pozn">z Coolify (webhook i stažení z API)</span>
+        </div>
+        <div class="fp-tabulka-obal">
+          <table class="data-table mk-tabulka">
+            <thead><tr><th>Aplikace</th><th class="hide-mobile">Projekt</th><th>Stav</th><th class="hide-mobile">Commit</th><th class="num">Kdy</th></tr></thead>
+            <tbody>
+              <% if (!d.tabulky.nasazeni.length) { %>
+              <tr><td class="mk-prazdne" colspan="5">Zatím žádné zaznamenané nasazení.</td></tr>
+              <% } %>
+              <% d.tabulky.nasazeni.forEach(n => { const [ton, popis] = STAV_NASAZENI[n.status] || STAV_NASAZENI['']; %>
+              <tr>
+                <td><span class="mk-nazev"><span class="mk-nazev-text" title="<%= n.app_name %>"><%= n.app_name || '–' %></span></span></td>
+                <td class="hide-mobile"><%= n.projekt || '–' %></td>
+                <td><span class="badge badge-<%= ton %>"><%= popis %></span></td>
+                <td class="hide-mobile mk-dotaz" title="<%= n.commit_message %>"><% if (n.commit_sha) { %><span class="mk-datum"><%= n.commit_sha.slice(0, 7) %></span> <% } %><%= n.commit_message || '' %></td>
+                <td class="num mk-datum"><%= f.kdy(n.occurred_at) %></td>
+              </tr>
+              <% }) %>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <% } %>
+    </section>
+    <% } %>
+  </div>
+
+  <script type="application/json" id="domovData"><%- JSON.stringify(data).replace(/</g, '\\u003c') %></script>
+</div>

@@ -31,8 +31,11 @@ function readHistory(hours = 72) {
   }
 }
 
-/** Data sekce Monitoring za okno v hodinách (24, 72, 168). */
-async function dataMonitoringu(sql, okno) {
+/**
+ * Data sekce Monitoring za okno v hodinách (24, 72, 168). Sdílí je domovská
+ * stránka i Přehled sekce Monitoring (src/routes/prehledy-sekci.js).
+ */
+export async function dataMonitoringu(sql, okno) {
   return {
     okno, ted: new Date().toISOString(),
     stav: stavServeru(readLatest()),

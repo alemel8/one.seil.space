@@ -209,11 +209,11 @@ describe('levé menu', () => {
     assert.deepEqual(menu.map(p => [p.label, p.odkaz]), [
       ['Domovská stránka', '/'],
       ['Projekty', '/projekty'],
-      ['Práce', '/prace'],
-      ['Monitoring', '/monitoring'],
+      ['Práce', '/prace/prehled'],
+      ['Monitoring', '/monitoring/prehled'],
       ['Účetnictví', '/ucetnictvi/prehled'],
-      ['CRM', '/crm/firmy'],
-      ['Obchod', '/obchod/katalog'],
+      ['CRM', '/crm/prehled'],
+      ['Obchod', '/obchod/prehled'],
       ['Marketing', '/marketing'],
       ['Nastavení', '/nastaveni/firma'],
       ['Lidé & Kultura', '/lide/tym'],
@@ -234,7 +234,7 @@ describe('levé menu', () => {
   });
 
   test('bez práva na první podstránku vede sekce i skupina na další, kterou uživatel smí', async () => {
-    const zakazane = ['ucetnictvi.prehled', 'monitoring.vps', 'ucetnictvi.prijate-faktury'];
+    const zakazane = ['ucetnictvi.prehled', 'monitoring.prehled', 'monitoring.vps', 'ucetnictvi.prijate-faktury'];
     const menu = menuZHtml(await vykresli(uzivatel({ can: k => !zakazane.includes(k) })));
     const ucetnictvi = menu.find(p => p.klic === 'ucetnictvi');
     assert.equal(ucetnictvi.odkaz, '/ucetnictvi/poptavky', 'první je skupina Poptávky');

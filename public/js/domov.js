@@ -1,12 +1,14 @@
 // Přehledy v rámci domovské stránky: domovská stránka (views/pages/home.ejs,
-// Finance a Monitoring), Finanční přehled (views/pages/accounting/prehled.ejs)
-// a Marketing (views/pages/marketing/prehled.ejs).
+// Finance a Monitoring), Finanční přehled (views/pages/accounting/prehled.ejs),
+// Marketing (views/pages/marketing/prehled.ejs) a Přehledy sekcí Práce,
+// Monitoring, CRM a Obchod (views/pages/prehledy/, data.sekce).
 // Co na stránce není, se nekreslí – každá část hledá své prvky.
 //
 // Data přijdou vložená ve stránce (#domovData), změna období (a u Marketingu
 // e-shopu) si je stáhne z adresy v data-api (/api/prehled/finance,
 // /api/ucetnictvi/prehled, /api/marketing/prehled) a monitoring se obnovuje
-// sám každou minutu.
+// sám každou minutu (z adresy v data-api-monitoring, jinak /api/prehled/monitoring).
+// Přehled sekce nemá zvláštní API: změna období načte stránku znovu.
 // Filtr zdrojů se počítá tady: server pošle každý zdroj zvlášť i s řadou
 // do grafu, takže zapnutí a vypnutí zdroje je okamžité. Vypnuté zdroje si
 // prohlížeč pamatuje (localStorage), období je v adrese.
@@ -418,8 +420,8 @@
   //  FINANCE
   // ════════════════════════════════════════════════════════════
   const grafy = {};
-  /** Data, ke kterým patří výběr období: Finance, nebo Marketing. */
-  const obdobiData = () => data.finance || data.marketing || null;
+  /** Data, ke kterým patří výběr období: Finance, Marketing, nebo přehled sekce s obdobím. */
+  const obdobiData = () => data.finance || data.marketing || (data.sekce && data.sekce.obdobi ? data.sekce : null);
   const KLIC_ZDROJU = 'seil-domov-vypnute-zdroje';
   const vypnute = new Set(nacti(KLIC_ZDROJU, []));
   // Režim každého grafu příjmů a výdajů zvlášť (tržby a náklady, pohyby na účtu).
@@ -1046,6 +1048,15 @@
   let rizeni = null;
   async function nactiFinance(parametry) {
     zavriPanely();
+    // Přehled sekce: tabulky a dlaždice kreslí server, nové období = nová stránka.
+    if (!data.finance && !data.marketing && data.sekce) {
+      const q = new URLSearchParams(parametry);
+      if (q.get('obdobi') === 'tento-mesic') q.delete('obdobi');
+      if (taby.length && strana !== taby[0].dataset.strana) q.set('strana', strana);
+      koren.classList.add('nacita');
+      location.assign(q.toString() ? `${location.pathname}?${q}` : location.pathname);
+      return;
+    }
     if (rizeni) rizeni.abort();
     rizeni = new AbortController();
     const q = new URLSearchParams(parametry);
@@ -2145,7 +2156,7 @@
   }
 
   async function stahniMonitoring(okno) {
-    const r = await fetch(`/api/prehled/monitoring?okno=${okno}`, { headers: { accept: 'application/json' } });
+    const r = await fetch(`${koren.dataset.apiMonitoring || '/api/prehled/monitoring'}?okno=${okno}`, { headers: { accept: 'application/json' } });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     return r.json();
   }
@@ -2180,11 +2191,149 @@
   }
 
   // ════════════════════════════════════════════════════════════
+  //  PŘEHLEDY SEKCÍ (Práce, Monitoring, CRM, Obchod)
+  // ════════════════════════════════════════════════════════════
+  // data.sekce ze src/prehledy-sekci.js (dataProSkript): období, kroky, KPI
+  // { hodnota, predtim, format, rada, typ, barva, nazev, popis, varovani, rust }
+  // a grafy { format, skladany, rady: [{ nazev, barva, data }] }. Tabulky
+  // a dlaždice jsou hotové ze šablony, tady se kreslí jen čísla a grafy.
+  const casHodin = (sekund) => {
+    const m = Math.round(Math.max(0, sekund || 0) / 60);
+    return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')} h`;
+  };
+  const FORMATY_SEKCE = { kc, cele, ks: (v) => `${cele(v)} ks`, cas: casHodin };
+  // Osa grafu: čas v hodinách (data jsou v sekundách), peníze zkráceně.
+  const OSY_SEKCE = {
+    kc: kcOsa,
+    cas: (v) => `${DES1.format(v).replace(/,0$/, '')} h`,
+    ks: (v) => `${cele(v)} ks`,
+    cele: (v) => cele(v),
+  };
+  const barvaSekce = (token) => (token === 'zisk' ? '#14E6E6' : B[token] || B.osa);
+
+  function renderSekce() {
+    const S = data.sekce;
+    if (!S) return;
+    const kroky = S.kroky || [];
+    const popisky = kroky.map(k => popisKroku(k, S.krok));
+    const budouci = kroky.map(k => k.budouci);
+    const rozsah = (S.predchozi && S.predchozi.rozsah) || ' ';
+    for (const [klic, k] of Object.entries(S.kpi || {})) {
+      const format = FORMATY_SEKCE[k.format] || cele;
+      const spark = Array.isArray(k.rada)
+        ? { hodnoty: k.rada, popisky, budouci, barva: barvaSekce(k.barva), format, nazev: k.nazev, typ: k.typ }
+        : { hodnoty: [] };
+      nastavKpi(klic, k.hodnota, format, { text: k.popis || '', varovani: k.varovani }, k.predtim, k.rust !== false, format, spark, rozsah);
+    }
+    for (const [klic, G] of Object.entries(S.grafy || {})) kresliGrafSekce(klic, G, S);
+    if (S.obdobi && S.predchozi) {
+      for (const info of $$('[data-sp-info]')) info.textContent = `${S.obdobi.rozsah} · srovnání s ${S.predchozi.rozsah}`;
+    }
+    renderObdobi();
+  }
+
+  function kresliGrafSekce(klic, G, S) {
+    const canvas = $(`[data-sp-graf="${klic}"]`);
+    if (!canvas) return;
+    const format = FORMATY_SEKCE[G.format] || cele;
+    const naOse = G.format === 'cas' ? (v) => v / 3600 : (v) => v;
+    const kroky = S.kroky || [];
+    const rady = G.rady || [];
+
+    const legenda = $(`[data-sp-legenda="${klic}"]`);
+    if (legenda) {
+      legenda.replaceChildren();
+      for (const r of rady) {
+        const span = el('span');
+        const i = el('i');
+        i.style.setProperty('--barva', barvaSekce(r.barva));
+        span.append(i, document.createTextNode(`${r.nazev} `), el('b', null, format(soucet(r.data, v => v))));
+        legenda.appendChild(span);
+      }
+    }
+    const krok = $(`[data-sp-krok="${klic}"]`);
+    if (krok) krok.textContent = nazvyKroku[S.krok] || '';
+    const t = $(`[data-sp-tabulka="${klic}"]`);
+    if (t) {
+      t.replaceChildren(el('caption', null, `${canvas.getAttribute('aria-label') || ''}, ${S.obdobi ? S.obdobi.rozsah : ''}`));
+      const hlava = el('tr');
+      for (const n of ['Krok', ...rady.map(r => r.nazev)]) hlava.appendChild(el('th', null, n));
+      t.appendChild(hlava);
+      kroky.forEach((k, i) => {
+        if (k.budouci) return;
+        const radek = el('tr');
+        radek.appendChild(el('td', null, popisKroku(k, S.krok)));
+        for (const r of rady) radek.appendChild(el('td', null, format(r.data[i])));
+        t.appendChild(radek);
+      });
+    }
+    if (!maChart) return;
+
+    const id = `sp:${klic}`;
+    const popisky = kroky.map(k => k.popis);
+    const sloupec = {
+      type: 'bar', borderRadius: G.skladany ? 3 : { topLeft: 4, topRight: 4, bottomLeft: 4, bottomRight: 4 }, borderSkipped: false,
+      barPercentage: 0.86, categoryPercentage: kroky.length > 20 ? 0.8 : 0.62, maxBarThickness: G.skladany ? 26 : 22,
+    };
+    const datasety = rady.map((r, n) => Object.assign({
+      label: r.nazev,
+      data: r.data.map((v, i) => (kroky[i] && kroky[i].budouci ? null : naOse(v))),
+      backgroundColor: barvaSekce(r.barva), hoverBackgroundColor: barvaSekce(r.barva), order: n + 1,
+    }, sloupec));
+    const osy = () => ({
+      x: osaX({ stacked: Boolean(G.skladany) }),
+      // Kusy a počty jen celými kroky, jinak by osa psala „0, 1, 1“.
+      y: osaY(OSY_SEKCE[G.format] || OSY_SEKCE.cele, Object.assign({ stacked: Boolean(G.skladany) }, ['cele', 'ks'].includes(G.format)
+        ? { suggestedMax: 1, ticks: { color: B.popisky, padding: 8, maxTicksLimit: 5, precision: 0, callback: OSY_SEKCE[G.format] } }
+        : {})),
+    });
+    const g = grafy[id];
+    if (g) {
+      g._G = G; g._S = S;
+      g.data.labels = popisky;
+      g.data.datasets = datasety;
+      g.options.scales = osy();
+      g.update();
+      return;
+    }
+    const novy = new Chart(canvas, {
+      type: 'bar',
+      data: { labels: popisky, datasets: datasety },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: klid ? false : { duration: 650, easing: 'easeOutQuart' },
+        interaction: { mode: 'index', intersect: false },
+        layout: { padding: { top: 4 } },
+        scales: osy(),
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            enabled: false,
+            external: vnejsiTip((i) => {
+              const { _G: GG, _S: SS } = grafy[id];
+              const f = FORMATY_SEKCE[GG.format] || cele;
+              const radky = GG.rady.map(r => ({ barva: barvaSekce(r.barva), nazev: r.nazev, hodnota: f(r.data[i]) }));
+              if (GG.skladany && GG.rady.length > 1) radky.push({ barva: B.osa, nazev: 'Celkem', hodnota: f(soucet(GG.rady, r => r.data[i])) });
+              return { nadpis: popisKroku(SS.kroky[i], SS.krok), radky };
+            }),
+          },
+        },
+      },
+      plugins: [krizPlugin],
+    });
+    novy._G = G; novy._S = S;
+    grafy[id] = novy;
+    canvas.addEventListener('pointerleave', skryjTip);
+  }
+
+  // ════════════════════════════════════════════════════════════
   //  START, TÉMA, VELIKOST
   // ════════════════════════════════════════════════════════════
   renderFinance();
   renderMarketing();
   renderMonitoring();
+  renderSekce();
   if (data.finance) renderPanelZdroju();
   posunUkazatel();
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(posunUkazatel);
@@ -2213,6 +2362,7 @@
     renderFinance();
     renderMarketing();
     renderMonitoring();
+    renderSekce();
     if (strana === 'monitoring') kresliMonitoringDetail();
   }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 })();

@@ -41,23 +41,23 @@ describe('skladba menu', () => {
     assert.deepEqual(menu.polozky.map(p => [p.typ, p.klic, p.label, p.odkaz]), [
       ['samostatna', 'home', 'Domovská stránka', '/'],
       ['samostatna', 'projekty', 'Projekty', '/projekty'],
-      ['sekce', 'prace', 'Práce', '/prace'],
-      ['sekce', 'monitoring', 'Monitoring', '/monitoring'],
+      ['sekce', 'prace', 'Práce', '/prace/prehled'],
+      ['sekce', 'monitoring', 'Monitoring', '/monitoring/prehled'],
       ['sekce', 'ucetnictvi', 'Účetnictví', '/ucetnictvi/prehled'],
-      ['sekce', 'crm', 'CRM', '/crm/firmy'],
+      ['sekce', 'crm', 'CRM', '/crm/prehled'],
       ['sekce', 'marketing', 'Marketing', '/marketing'],
       ['sekce', 'nastaveni', 'Nastavení', '/nastaveni/firma'],
       ['sekce', 'lide', 'Lidé & Kultura', '/lide/tym'],
     ]);
   });
 
-  test('Obchod: bez uloženého práva ho nevidí ani správce, s právem je za CRM a vede na Katalog', () => {
+  test('Obchod: bez uloženého práva ho nevidí ani správce, s právem je za CRM a vede na Přehled', () => {
     assert.ok(!sestavMenu(spravce(), '/').polozky.some(p => p.klic === 'obchod'), 'defaultDeny: bez záznamu v matici není');
     const menu = sestavMenu(spravce({ 'obchod.katalog': true }), '/obchod/katalog/12');
     const klice = menu.polozky.map(p => p.klic);
     assert.equal(klice.indexOf('obchod'), klice.indexOf('crm') + 1);
     const obchod = sekce(menu, 'obchod');
-    assert.deepEqual([obchod.label, obchod.odkaz, obchod.otevrena], ['Obchod', '/obchod/katalog', true]);
+    assert.deepEqual([obchod.label, obchod.odkaz, obchod.otevrena], ['Obchod', '/obchod/prehled', true]);
     assert.deepEqual(svitici(menu), ['obchod.katalog']);
     assert.ok(!sestavMenu(uzivatel({ access: { 'obchod.katalog': false } }), '/').polozky.some(p => p.klic === 'obchod'));
   });
@@ -252,7 +252,9 @@ describe('práva', () => {
     assert.equal(skupina(menu, 'faktury').odkaz, '/ucetnictvi/vydane-faktury');
     const jenUpominky = sestavMenu(spravce({ 'ucetnictvi.prijate-faktury': false, 'ucetnictvi.vydane-faktury': false }), '/');
     assert.equal(skupina(jenUpominky, 'faktury').odkaz, '/ucetnictvi/upominky');
-    const bezPrehledu = sestavMenu(spravce({ 'monitoring.vps': false }), '/');
+    // Přehled sekce je první, dokud uživatel smí aspoň jednu další stránku sekce.
+    assert.equal(sekce(sestavMenu(spravce({ 'monitoring.vps': false }), '/'), 'monitoring').odkaz, '/monitoring/prehled');
+    const bezPrehledu = sestavMenu(spravce({ 'monitoring.prehled': false, 'monitoring.vps': false }), '/');
     assert.equal(sekce(bezPrehledu, 'monitoring').odkaz, '/monitoring/domeny');
   });
 

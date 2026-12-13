@@ -82,8 +82,10 @@ describe('strom Účetnictví', () => {
     // migrace 077), řádky rozsahu e-shopů ve formuláři (migrace 078, bez
     // nového klíče: starý formulář by omezení potichu vypnul), řádky
     // podprojektů místo e-shopů (migrace 079, bez nového klíče: starý
-    // formulář by výběr e-shopů neuložil a omezení by potichu vypnul).
-    assert.equal(VERZE_KATALOGU, 'fd4a2bc7def1');
+    // formulář by výběr e-shopů neuložil a omezení by potichu vypnul),
+    // Přehled jako první stránka Práce, Monitoringu, CRM a Obchodu
+    // (prace.prehled, monitoring.prehled, crm.prehled, obchod.prehled, bez migrace).
+    assert.equal(VERZE_KATALOGU, '3037d99aab43');
   });
 
   test('žádné zpětné odkazy: list ve skupině nese jen její klíč a popisek', () => {
@@ -235,6 +237,13 @@ describe('kontrola katalogu při startu (overKatalog)', () => {
     assert.equal(list(kopie(), 'crm.firmy').finance, undefined);
   });
 
+  test('přehled sekce: nejvýš jeden a nikdy sám', () => {
+    spadne(k => { sekce(k, 'crm').items.push({ key: 'crm.prehled-2', label: 'Druhý', path: '/crm/prehled-2', prehledSekce: true }); },
+      /crm: víc přehledů sekce \(crm\.prehled, crm\.prehled-2\)/);
+    spadne(k => { sekce(k, 'monitoring').items = sekce(k, 'monitoring').items.filter(i => i.prehledSekce); },
+      /monitoring: přehled sekce bez další stránky/);
+  });
+
   test('ohlásí všechny chyby najednou', () => {
     const k = kopie();
     skupina(k, 'poptavky').items = [];
@@ -317,6 +326,23 @@ describe('vyhodnocení práv', () => {
     assert.equal(isAllowed(uzivatel(), 'neexistuje.klic'), true);
   });
 
+  test('přehled sekce platí jen s další stránkou téže sekce', () => {
+    // Bez záznamu v matici: vidí přehled, protože vidí i ostatní stránky.
+    for (const k of ['prace.prehled', 'monitoring.prehled', 'crm.prehled']) assert.equal(isAllowed(uzivatel(), k), true, k);
+    // Obchod má stránky jen s uloženým právem (defaultDeny), přehled je nemá, a přesto bez nich neotevře.
+    assert.equal(isAllowed(spravce(), 'obchod.prehled'), false);
+    assert.equal(isAllowed(spravce({ 'obchod.slevy': true }), 'obchod.prehled'), true);
+    assert.equal(isAllowed(spravce({ 'obchod.slevy': true, 'obchod.prehled': false }), 'obchod.prehled'), false, 'vypnutý v matici');
+    // Zaškrtnutý přehled bez další stránky nic neotevře.
+    const jenPrehled = uzivatel({ 'crm.prehled': true, 'crm.firmy': false, 'crm.kontakty': false, 'crm.pletarky': false });
+    assert.equal(isAllowed(jenPrehled, 'crm.prehled'), false);
+    assert.ok(!visibleSections(jenPrehled).some(s => s.key === 'crm'), 'sekce s jediným přehledem z menu vypadne');
+    // Omezený na podprojekty nevidí přehled CRM ani Obchodu (součty celé firmy), i když stránky sekce smí.
+    const omezeny = { id: 3, is_admin: false, jen_vybrane_eshopy: true, access: { 'obchod.katalog': true } };
+    assert.equal(isAllowed(omezeny, 'crm.prehled'), false);
+    assert.equal(isAllowed(omezeny, 'obchod.prehled'), false);
+  });
+
   test('sekce bez viditelné položky vypadne z menu', () => {
     const bezUcetnictvi = uzivatel(Object.fromEntries(
       ACCESS_SECTIONS.find(s => s.key === 'ucetnictvi').items.map(i => [i.key, false])
@@ -327,8 +353,8 @@ describe('vyhodnocení práv', () => {
     assert.ok(klice.includes('crm'));
 
     const monitoring = ACCESS_SECTIONS.find(s => s.key === 'monitoring');
-    assert.deepEqual(visibleItems(uzivatel(), monitoring).map(i => i.key), ['monitoring.vps', 'monitoring.domeny']);
-    assert.equal(visibleItems(spravce(), monitoring).length, 3);
+    assert.deepEqual(visibleItems(uzivatel(), monitoring).map(i => i.key), ['monitoring.prehled', 'monitoring.vps', 'monitoring.domeny']);
+    assert.equal(visibleItems(spravce(), monitoring).length, 4);
   });
 });
 

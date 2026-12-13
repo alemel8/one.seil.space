@@ -176,7 +176,7 @@ describe('Obchod → Katalog proti serveru', { skip: PRESKOCIT }, () => {
     await sql.end();
   });
 
-  test('práva: bez obchod.katalog 403 i správce, i u neexistujícího produktu; /obchod vede na katalog', async () => {
+  test('práva: bez obchod.katalog 403 i správce, i u neexistujícího produktu; /obchod vede na Přehled', async () => {
     for (const cesta of [K, `${K}/kolekce`, `${K}/999999999`, `${K}/abc`]) {
       assert.equal((await u.B.req.get(cesta)).status, 403, cesta);
     }
@@ -184,7 +184,7 @@ describe('Obchod → Katalog proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal((await u.B.req.post(`${K}/zalozit`, { eshop: String(f.shop) })).status, 403);
     const obchod = await u.A.req.get('/obchod');
     assert.equal(obchod.status, 302);
-    assert.equal(misto(obchod), K);
+    assert.equal(misto(obchod), '/obchod/prehled', 'první stránka Obchodu je Přehled (src/prehledy-sekci.js)');
     const prazdny = await u.A.req.get(K);
     assert.equal(prazdny.status, 200);
   });

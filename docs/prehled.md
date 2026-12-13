@@ -19,6 +19,7 @@ Přístup je chráněn přihlášením; existuje role uživatel a administrátor
 | **VPS monitoring** | RAM, CPU, disk, Docker, SSL, backupy, 72h grafy |
 | **Healthchecky** | HTTP ping monitorovaných URL, notifikace při výpadku |
 | **Marketing** | PNO, ROAS, marže a zisk po reklamě po e-shopech; zobrazení, kliky, CTR, návštěvy a odkud chodí objednávky; data z GA4, Google Ads, Search Console, Merchant, Sklik/Zboží, Heureka, Meta a z e-shopu; ruční náklady a náklady z přijatých faktur; noční synchronizace |
+| **Přehledy sekcí** | první záložka Práce, Monitoringu, CRM a Obchodu: KPI, graf a tabulky sekce ve vzhledu domovské stránky |
 | **Správa** | uživatelé, nastavení firmy včetně číselných řad SEIL, e-shopy (číselné řady a klíče pro API v detailu e-shopu) |
 
 ## Technologický stack

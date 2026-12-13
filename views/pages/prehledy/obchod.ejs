@@ -1,0 +1,174 @@
+<%#
+  Obchod → Přehled v rámci domovské stránky (src/routes/prehledy-sekci.js).
+
+    Sklad            naskladněno, vydáno, hodnota skladu, rezervace,
+                     K vyřízení, graf pohybů po krocích, nejvydávanější zboží
+    Katalog a slevy  produkty po e-shopech a slevové kódy
+
+  Každá část jen s právem své stránky (Sklad, Katalog, Slevové kódy).
+  KPI a graf kreslí public/js/domov.js z #domovData, tabulky jsou hotové tady.
+%>
+<%
+  let i = 0;
+  const poradi = () => `--i:${i++};`;
+  const skryta = (id) => (strana === id ? '' : ' hidden');
+  const kpi = (klic, href, dalsi = {}) => {
+    const k = d.kpi[klic];
+    return k ? include('../../includes/prehled-kpi', { klic, nazev: k.nazev, href, barva: f.barva(k.barva), oblast: 'auto', styl: poradi(), hero: dalsi.hero, titulek: dalsi.titulek }) : '';
+  };
+  const ukoly = d.ukoly.obchod || [];
+  // Období: pohyby skladu a použití slevových kódů.
+  const obdobiNa = d.strany.filter(s => s.id === 'sklad' || (s.id === 'katalog' && d.vidi.slevy)).map(s => s.id);
+%>
+
+<div class="domov sp" id="domov" data-strana="<%= strana %>">
+
+  <%- include('../../includes/prehled-lista', {
+    strany: d.strany, strana, presety, obdobi: obdobiNa.length ? d.obdobi.nazev : null,
+    zdrojeNa: [], obdobiNa, monitoring: null,
+  }) %>
+
+  <noscript><div class="hlaska hlaska-varovani">Přehled kreslí grafy JavaScriptem – zapněte ho v prohlížeči.</div></noscript>
+
+  <div class="domov-strany">
+
+    <% if (d.vidi.sklad) { %>
+    <!-- ══ SKLAD ═══════════════════════════════════════════════════ -->
+    <section class="domov-strana sp-strana" id="strana-sklad" role="tabpanel" aria-labelledby="tab-sklad"<%= skryta('sklad') %>>
+      <div class="domov-sekce" style="<%= poradi() %>">
+        <span class="domov-sekce-nazev">Sklad</span>
+        <span class="domov-sekce-info" data-sp-info><%= d.obdobi.rozsah %></span>
+        <span class="domov-sekce-cara"></span>
+        <a class="domov-sekce-odkaz" href="/obchod/sklad">Stav skladu →</a>
+        <a class="domov-sekce-odkaz" href="/obchod/sklad?tab=pohyby">Pohyby →</a>
+      </div>
+
+      <div class="sp-kpi<%= ukoly.length ? '' : ' bez-ukolu' %>" style="--sp-kpi:4;">
+        <%- kpi('naskladneno', '/obchod/sklad?tab=doklady', { titulek: 'Příjmy na sklad v období: kusy × nákupní cena bez DPH včetně vedlejších nákladů' }) %>
+        <%- kpi('vydano', '/obchod/sklad?tab=pohyby', { titulek: 'Kusy vydané k objednávkám v období' }) %>
+        <%- kpi('hodnotaSkladu', '/obchod/sklad?zasoba=1', { hero: true, titulek: 'Zásoba teď × poslední nákupní cena karty, bez DPH' }) %>
+        <%- kpi('rezervace', '/obchod/sklad?tab=rezervace', { titulek: 'Objednávky, které teď drží nebo čekají na zboží' }) %>
+        <% if (ukoly.length) { %><%- include('../../includes/prehled-ukoly', { ukoly, styl: poradi() }) %><% } %>
+      </div>
+
+      <%- include('../../includes/prehled-sekce-graf', { graf: 'pohyby', titulek: 'Pohyby skladu v kusech', styl: poradi() }) %>
+
+      <div class="dc mk-tabulka-karta sp-roste" style="<%= poradi() %>">
+        <div class="dc-hlava">
+          <h2 class="dc-titulek">Nejvydávanější zboží</h2>
+          <span class="dc-pozn">karty s nejvíc vydanými kusy v období</span>
+        </div>
+        <div class="fp-tabulka-obal">
+          <table class="data-table mk-tabulka">
+            <thead><tr><th>Karta</th><th class="hide-mobile">Kód</th><th class="num">Vydáno</th><th class="num">Na skladě</th><th class="num hide-mobile">Rezervace</th></tr></thead>
+            <tbody>
+              <% if (!d.tabulky.vydavane.length) { %>
+              <tr><td class="mk-prazdne" colspan="5">V období se nic nevydalo.</td></tr>
+              <% } %>
+              <% d.tabulky.vydavane.forEach(k => { %>
+              <tr>
+                <td><span class="mk-nazev"><a class="mk-nazev-text" href="/obchod/sklad/karty/<%= k.id %>" title="<%= k.nazev %>"><%= k.nazev %></a></span></td>
+                <td class="hide-mobile mk-datum"><%= k.kod %></td>
+                <td class="num silne"><%= f.cislo(k.vydano) %> ks</td>
+                <td class="num<%= k.na_sklade <= 0 ? ' mk-odchylka' : '' %>"><%= f.cislo(k.na_sklade) %> ks</td>
+                <td class="num hide-mobile"><%= k.rezervace ? f.cislo(k.rezervace) + ' ks' : '–' %></td>
+              </tr>
+              <% }) %>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+    <% } %>
+
+    <% if (d.vidi.katalog || d.vidi.slevy) { %>
+    <!-- ══ KATALOG A SLEVY ═════════════════════════════════════════ -->
+    <section class="domov-strana sp-strana" id="strana-katalog" role="tabpanel" aria-labelledby="tab-katalog"<%= skryta('katalog') %>>
+      <div class="domov-sekce" style="<%= poradi() %>">
+        <span class="domov-sekce-nazev"><%= d.strany.find(s => s.id === 'katalog').nazev %></span>
+        <span class="domov-sekce-info"><%= d.vidi.slevy ? 'použití kódů za ' + d.obdobi.rozsah : 'stav teď' %></span>
+        <span class="domov-sekce-cara"></span>
+        <% if (d.vidi.katalog) { %><a class="domov-sekce-odkaz" href="/obchod/katalog">Katalog →</a><% } %>
+        <% if (d.vidi.slevy) { %><a class="domov-sekce-odkaz" href="/obchod/slevove-kody">Slevové kódy →</a><% } %>
+      </div>
+
+      <% if ((d.staty.katalog || []).length) { %>
+      <%- include('../../includes/prehled-staty', { staty: d.staty.katalog, styl: poradi() }) %>
+      <% } %>
+
+      <% if (d.vidi.katalog) { %>
+      <div class="dc mk-tabulka-karta sp-roste" style="<%= poradi() %>">
+        <div class="dc-hlava">
+          <h2 class="dc-titulek">Katalog po e-shopech</h2>
+          <span class="dc-pozn">katalog One SEIL i sortiment převzatý z Airtable</span>
+        </div>
+        <div class="fp-tabulka-obal">
+          <table class="data-table mk-tabulka">
+            <thead><tr><th>E-shop</th><th class="hide-mobile">Zdroj</th><th class="num">Produktů</th><th class="num">Zveřejněno</th><th class="num hide-mobile">Sortiment</th><th class="num">Problémy</th></tr></thead>
+            <tbody>
+              <% if (!d.tabulky.katalogy.length) { %>
+              <tr><td class="mk-prazdne" colspan="6">Žádný e-shop zatím nemá katalog ani sortiment.</td></tr>
+              <% } %>
+              <% d.tabulky.katalogy.forEach(e => { %>
+              <tr>
+                <td>
+                  <span class="mk-nazev">
+                    <%- include('../../includes/eshop-logo', { eshop: e, velikost: 'sm', dekorace: true }) %>
+                    <a class="mk-nazev-text" href="/obchod/katalog?eshop=<%= encodeURIComponent(e.slug) %>"><%= e.name %></a>
+                  </span>
+                </td>
+                <td class="hide-mobile">
+                  <% if (e.katalog_zapnut !== null) { %><span class="badge badge-<%= e.katalog_zapnut ? 'ok' : 'neutral' %>">katalog <%= e.katalog_zapnut ? 'zapnutý' : 'vypnutý' %></span><% } %>
+                  <% if (e.sortiment_zdroj) { %><span class="badge badge-info">sortiment: <%= e.sortiment_zdroj === 'one-seil' ? 'One SEIL' : 'Airtable' %></span><% } %>
+                </td>
+                <td class="num"><%= f.cislo(e.produktu) %></td>
+                <td class="num silne"><%= f.cislo(e.zverejneno) %></td>
+                <td class="num hide-mobile"><%= e.sortiment ? f.cislo(e.sortiment) : '–' %></td>
+                <td class="num<%= e.problemy ? ' mk-odchylka' : '' %>"><%= e.problemy ? f.cislo(e.problemy) : '–' %></td>
+              </tr>
+              <% }) %>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <% } %>
+
+      <% if (d.vidi.slevy) { %>
+      <div class="dc mk-tabulka-karta sp-roste" style="<%= poradi() %>">
+        <div class="dc-hlava">
+          <h2 class="dc-titulek">Slevové kódy</h2>
+          <span class="dc-pozn">platné dnes a použité v období</span>
+        </div>
+        <div class="fp-tabulka-obal">
+          <table class="data-table mk-tabulka">
+            <thead><tr><th>Kód</th><th class="hide-mobile">E-shop</th><th class="num">Sleva</th><th class="num hide-mobile">Platí do</th><th class="num">V období</th><th class="num hide-mobile">Celkem</th></tr></thead>
+            <tbody>
+              <% if (!d.tabulky.kody.length) { %>
+              <tr><td class="mk-prazdne" colspan="6">Žádný platný ani v období použitý kód.</td></tr>
+              <% } %>
+              <% d.tabulky.kody.forEach(k => { %>
+              <tr>
+                <td>
+                  <span class="mk-nazev">
+                    <a class="mk-nazev-text mk-datum" href="/obchod/slevove-kody"><%= k.kod %></a>
+                    <% if (!k.plati) { %><span class="badge badge-neutral">neplatí</span><% } %>
+                  </span>
+                </td>
+                <td class="hide-mobile"><%= k.eshop %></td>
+                <td class="num"><%= k.procent %> %</td>
+                <td class="num mk-datum hide-mobile"><%= f.datum(k.do) %></td>
+                <td class="num silne"><%= f.cislo(k.v_obdobi) %></td>
+                <td class="num hide-mobile"><%= f.cislo(k.celkem) %></td>
+              </tr>
+              <% }) %>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <% } %>
+    </section>
+    <% } %>
+  </div>
+
+  <script type="application/json" id="domovData"><%- JSON.stringify(data).replace(/</g, '\\u003c') %></script>
+</div>

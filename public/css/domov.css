@@ -1481,3 +1481,58 @@ a.mk-nazev-text:hover { text-decoration: underline; }
   .domov-zive::before, .da-tecka.chyba { animation: none; }
   a.dk:hover, a.dc:hover { transform: none; }
 }
+
+/* ── Přehledy sekcí (Práce, Monitoring, CRM, Obchod) ────────────
+   Záložka Přehled v sekcích (views/pages/prehledy/). Karty s grafem
+   a tabulkou jdou pod sebe přes celou šířku, v řadě jsou jen KPI a malé
+   dlaždice. Na širokém a vysokém okně se stránka vejde na obrazovku:
+   grafy vyplní zbytek výšky a dlouhé tabulky se posouvají uvnitř.
+   Jinak se karty skládají pod sebe a posouvá se celá stránka. */
+.sp-strana { display: flex; flex-direction: column; }
+.sp-kpi {
+  display: grid;
+  grid-template-columns: repeat(var(--sp-kpi, 4), minmax(0, 1fr)) minmax(230px, .95fr);
+  gap: var(--mezera);
+  flex-shrink: 0;
+}
+.sp-kpi.bez-ukolu { grid-template-columns: repeat(var(--sp-kpi, 4), minmax(0, 1fr)); }
+.sp-kpi > .dk:not(.dk-ukoly) { min-height: 124px; }
+.sp-staty { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--mezera); flex-shrink: 0; }
+.sp-staty-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.sp-kruhy { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--mezera); flex-shrink: 0; }
+.sp-roste { flex: 1 1 0; min-height: 190px; }
+.sp-roste .da-seznam.detail { min-height: 0; }
+
+@media (min-width: 1100px) and (min-height: 660px) {
+  /* Stránka je přes celé okno; co se nevejde ani po zmenšení karet, posune se uvnitř. */
+  .sp-strana, .sp-strana[hidden] { display: flex; }
+  .sp-strana { inset: 0; padding: 6px; overflow-y: auto; scrollbar-width: thin; }
+  .sp-roste { min-height: 240px; }
+  /* Tabulka je jen tak vysoká, jak potřebuje, a při nedostatku místa se posouvá
+     uvnitř; zbytek výšky dostanou grafy. Krátká tabulka tak nenechá prázdnou kartu. */
+  .sp-roste.mk-tabulka-karta { flex: 0 1 auto; min-height: 150px; }
+  /* Kruhy RAM, CPU a Disk stejně vysoké s daty i bez nich (hláška místo grafu). */
+  .sp-kruhy > .dm { height: 140px; }
+  .sp-kruhy .dm-prazdne { min-height: 0; }
+}
+@media (min-width: 1100px) and (max-height: 820px) {
+  .sp-roste { min-height: 200px; }
+  .sp-roste.mk-tabulka-karta { min-height: 130px; }
+  .sp-kpi > .dk:not(.dk-ukoly) { min-height: 110px; }
+}
+@media (max-width: 1099px), (max-height: 659px) {
+  .sp-kpi, .sp-kpi.bez-ukolu { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sp-kpi > .dk-ukoly { grid-column: 1 / -1; }
+  .sp-staty-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .sp-kruhy { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+  .sp-roste { flex: none; min-height: 0; }
+  .sp-graf .dc-plocha, .sp-strana .dc-zatez .dc-plocha { min-height: 240px; }
+  .sp-roste .fp-tabulka-obal { max-height: 460px; }
+  .sp-roste .da-seznam.detail { max-height: 420px; }
+}
+@media (max-width: 640px) {
+  .sp-kpi, .sp-kpi.bez-ukolu, .sp-kruhy { grid-template-columns: minmax(0, 1fr); }
+  .sp-staty-6 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sp .domov-sekce { flex-wrap: wrap; row-gap: 4px; }
+  .sp .domov-sekce-nazev { white-space: nowrap; }
+}

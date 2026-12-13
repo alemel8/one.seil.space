@@ -1,0 +1,28 @@
+<%#
+  Řada malých stavových dlaždic přehledu sekce (vzhled jako stav serveru na
+  domovské stránce). Hodnoty jsou hotové ze serveru (src/prehledy-sekci.js),
+  ikona podle tónu.
+
+    include('../../includes/prehled-staty', { staty, styl })
+
+  staty  [{ klic, nazev, hodnota, pod, ton: 'ok'|'pozor'|'chyba'|'', href }]
+-%>
+<%
+  const IKONY_TONU = {
+    ok: '<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>',
+    pozor: '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
+    chyba: '<circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/>',
+    '': '<line x1="4" y1="9" x2="20" y2="9"/><line x1="4" y1="15" x2="20" y2="15"/><line x1="10" y1="3" x2="8" y2="21"/><line x1="16" y1="3" x2="14" y2="21"/>',
+  };
+-%>
+<div class="sp-staty" style="<%= typeof styl === 'string' ? styl : '' %>">
+  <% staty.forEach(s => { const znacka = s.href ? 'a' : 'div'; const ton = s.ton || ''; %>
+  <<%= znacka %> class="dc ds<%= ton ? ' ' + ton : '' %>"<% if (s.href) { %> href="<%= s.href %>"<% } %> data-sp-stat="<%= s.klic %>">
+    <span class="ds-ikona"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><%- IKONY_TONU[ton] || IKONY_TONU[''] %></svg></span>
+    <div class="ds-text">
+      <div class="ds-nazev"><%= s.nazev %></div>
+      <div class="ds-hodnota"><%= typeof s.hodnota === 'number' ? s.hodnota.toLocaleString('cs-CZ') : (s.hodnota ?? '–') %><% if (s.pod) { %><small><%= s.pod %></small><% } %></div>
+    </div>
+  </<%= znacka %>>
+  <% }) %>
+</div>

@@ -1,0 +1,164 @@
+<%#
+  Práce → Přehled v rámci domovské stránky (src/routes/prehledy-sekci.js).
+
+    Můj čas   odpracováno, fakturovatelné, hodnota práce, dokončené úkoly,
+              K vyřízení, graf hodin po krocích, kam šel čas
+    Úkoly     stavy úkolů, nejbližší termíny, tým (jen správce)
+
+  Čas je vždy jen přihlášeného (jako Můj čas a Výkazy), úkoly všechny jako
+  seznam Úkolů. KPI a graf kreslí public/js/domov.js z #domovData, tabulky
+  a dlaždice jsou hotové tady.
+%>
+<%
+  let i = 0;
+  const poradi = () => `--i:${i++};`;
+  const skryta = (id) => (strana === id ? '' : ' hidden');
+  const kpi = (klic, href, dalsi = {}) => {
+    const k = d.kpi[klic];
+    return k ? include('../../includes/prehled-kpi', { klic, nazev: k.nazev, href, barva: f.barva(k.barva), oblast: 'auto', styl: poradi(), hero: dalsi.hero, titulek: dalsi.titulek }) : '';
+  };
+  const kpiKarty = ['odpracovano', 'fakturovatelne', 'hodnota', 'hotoveUkoly'].filter(k => d.kpi[k]);
+  const ukoly = d.ukoly.prace || [];
+%>
+
+<div class="domov sp" id="domov" data-strana="<%= strana %>">
+
+  <%- include('../../includes/prehled-lista', {
+    strany: d.strany, strana, presety, obdobi: d.obdobi.nazev,
+    zdrojeNa: [], obdobiNa: d.strany.map(s => s.id), monitoring: null,
+  }) %>
+
+  <noscript><div class="hlaska hlaska-varovani">Přehled kreslí grafy JavaScriptem – zapněte ho v prohlížeči.</div></noscript>
+
+  <div class="domov-strany">
+
+    <% if (d.vidi.cas) { %>
+    <!-- ══ MŮJ ČAS ═════════════════════════════════════════════════ -->
+    <section class="domov-strana sp-strana" id="strana-cas" role="tabpanel" aria-labelledby="tab-cas"<%= skryta('cas') %>>
+      <div class="domov-sekce" style="<%= poradi() %>">
+        <span class="domov-sekce-nazev">Můj čas</span>
+        <span class="domov-sekce-info" data-sp-info><%= d.obdobi.rozsah %></span>
+        <span class="domov-sekce-cara"></span>
+        <a class="domov-sekce-odkaz" href="/prace">Stopky →</a>
+        <% if (d.vidi.vykazy) { %><a class="domov-sekce-odkaz" href="/prace/vykazy">Výkaz →</a><% } %>
+      </div>
+
+      <div class="sp-kpi<%= ukoly.length ? '' : ' bez-ukolu' %>" style="--sp-kpi:<%= kpiKarty.length %>;">
+        <%- kpi('odpracovano', d.vidi.vykazy ? '/prace/vykazy' : '/prace', { titulek: 'Ukončená měření v období podle dne začátku, jako ve Výkazu' }) %>
+        <%- kpi('fakturovatelne', d.vidi.vykazy ? '/prace/vykazy' : null, { titulek: 'Měření označená jako fakturovatelná' }) %>
+        <%- kpi('hodnota', null, { hero: true, titulek: 'Odpracované hodiny × hodinová sazba z úvazku (uložená u každého měření)' }) %>
+        <%- kpi('hotoveUkoly', '/prace/ukoly?stav=done', { titulek: 'Úkoly všech lidí přepnuté do stavu Hotovo v období' }) %>
+        <% if (ukoly.length) { %><%- include('../../includes/prehled-ukoly', { ukoly, styl: poradi() }) %><% } %>
+      </div>
+
+      <%- include('../../includes/prehled-sekce-graf', { graf: 'cas', titulek: 'Odpracované hodiny', styl: poradi() }) %>
+
+      <div class="dc mk-tabulka-karta sp-roste" style="<%= poradi() %>">
+        <div class="dc-hlava">
+          <h2 class="dc-titulek">Kam šel čas</h2>
+          <span class="dc-pozn">úkoly s nejvíc odpracovanými hodinami v období</span>
+        </div>
+        <div class="fp-tabulka-obal">
+          <table class="data-table mk-tabulka">
+            <thead><tr><th>Úkol</th><th class="hide-mobile">Klient</th><th class="num hide-mobile">Záznamů</th><th class="num">Čas</th><th>Podíl</th></tr></thead>
+            <tbody>
+              <% if (!d.tabulky.kamCas.length) { %>
+              <tr><td class="mk-prazdne" colspan="5">V období žádné ukončené měření.</td></tr>
+              <% } %>
+              <% d.tabulky.kamCas.forEach(r => { %>
+              <tr>
+                <td>
+                  <span class="mk-nazev">
+                    <% if (r.task_id) { %>
+                      <a class="mk-nazev-text" href="/prace/ukoly/<%= r.task_id %>" title="<%= r.summary %>"><%= r.code ? r.code + ' ' : '' %><%= r.summary || 'Bez souhrnu' %></a>
+                    <% } else { %>
+                      <span class="mk-nazev-text">Bez úkolu</span>
+                    <% } %>
+                  </span>
+                </td>
+                <td class="hide-mobile"><%= r.klient || '–' %></td>
+                <td class="num hide-mobile"><%= f.cislo(r.n) %></td>
+                <td class="num silne"><%= f.cas(r.s) %></td>
+                <td><span class="mk-podil"><span class="mk-podil-pruh"><span style="width:<%= Math.min(100, r.podil || 0) %>%;--barva:var(--g-prijmy);"></span></span><span class="mk-podil-cislo"><%= f.podil(r.podil) %></span></span></td>
+              </tr>
+              <% }) %>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+    <% } %>
+
+    <% if (d.vidi.ukoly) { %>
+    <!-- ══ ÚKOLY ═══════════════════════════════════════════════════ -->
+    <section class="domov-strana sp-strana" id="strana-ukoly" role="tabpanel" aria-labelledby="tab-ukoly"<%= skryta('ukoly') %>>
+      <div class="domov-sekce" style="<%= poradi() %>">
+        <span class="domov-sekce-nazev">Úkoly</span>
+        <span class="domov-sekce-info">stav teď · hotovo za <%= d.obdobi.rozsah %></span>
+        <span class="domov-sekce-cara"></span>
+        <a class="domov-sekce-odkaz" href="/prace/ukoly">Všechny úkoly →</a>
+      </div>
+
+      <%- include('../../includes/prehled-staty', { staty: d.staty.ukoly, styl: poradi() }) %>
+
+      <%- include('../../includes/prehled-sekce-graf', { graf: 'ukoly', titulek: 'Nové a hotové úkoly', styl: poradi() }) %>
+
+      <div class="dc mk-tabulka-karta sp-roste" style="<%= poradi() %>">
+        <div class="dc-hlava">
+          <h2 class="dc-titulek">Nejbližší termíny</h2>
+          <span class="dc-pozn">nehotové úkoly s termínem, nejdřívější nahoře</span>
+        </div>
+        <div class="fp-tabulka-obal">
+          <table class="data-table mk-tabulka">
+            <thead><tr><th>Úkol</th><th class="hide-mobile">Klient</th><th class="hide-mobile">Řeší</th><th>Stav</th><th class="num">Termín</th></tr></thead>
+            <tbody>
+              <% if (!d.tabulky.terminy.length) { %>
+              <tr><td class="mk-prazdne" colspan="5">Žádný nehotový úkol s termínem.</td></tr>
+              <% } %>
+              <% d.tabulky.terminy.forEach(t => { %>
+              <tr>
+                <td><span class="mk-nazev"><a class="mk-nazev-text" href="/prace/ukoly/<%= t.id %>" title="<%= t.summary %>"><%= t.code ? t.code + ' ' : '' %><%= t.summary || 'Bez souhrnu' %></a></span></td>
+                <td class="hide-mobile"><%= t.klient || '–' %></td>
+                <td class="hide-mobile"><%= t.resitel || '–' %></td>
+                <td><span class="badge badge-<%= t.status === 'in_progress' ? 'info' : t.status === 'on_hold' ? 'varovani' : t.status === 'testing' ? 'ok' : 'neutral' %>"><%= t.stav %></span></td>
+                <td class="num mk-datum<%= t.poTerminu ? ' mk-odchylka' : '' %>" title="<%= t.poTerminu ? 'Po termínu' : t.dnes ? 'Dnes' : '' %>"><%= f.datum(t.termin) %></td>
+              </tr>
+              <% }) %>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <% if (d.vidi.tym) { %>
+      <div class="dc mk-tabulka-karta sp-roste" style="<%= poradi() %>">
+        <div class="dc-hlava">
+          <h2 class="dc-titulek">Tým</h2>
+          <span class="dc-pozn">odpracováno za <%= d.obdobi.rozsah %>, vidí jen správce</span>
+        </div>
+        <div class="fp-tabulka-obal">
+          <table class="data-table mk-tabulka">
+            <thead><tr><th>Člověk</th><th class="num hide-mobile">Záznamů</th><th class="num">Fakturovatelné</th><th class="num">Celkem</th><th class="hide-mobile">Stopky</th></tr></thead>
+            <tbody>
+              <% if (!d.tabulky.tym.length) { %>
+              <tr><td class="mk-prazdne" colspan="5">V období nikdo nic nenaměřil.</td></tr>
+              <% } %>
+              <% d.tabulky.tym.forEach(t => { %>
+              <tr>
+                <td><span class="mk-nazev"><a class="mk-nazev-text" href="/prace/vykazy?osoba=<%= encodeURIComponent(t.public_id) %>"><%= t.jmeno %></a></span></td>
+                <td class="num hide-mobile"><%= f.cislo(t.n) %></td>
+                <td class="num"><%= f.cas(t.sf) %></td>
+                <td class="num silne"><%= f.cas(t.s) %></td>
+                <td class="hide-mobile"><% if (t.bezi) { %><span class="badge badge-ok">běží</span><% } else { %>–<% } %></td>
+              </tr>
+              <% }) %>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <% } %>
+    </section>
+    <% } %>
+  </div>
+
+  <script type="application/json" id="domovData"><%- JSON.stringify(data).replace(/</g, '\\u003c') %></script>
+</div>
