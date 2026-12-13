@@ -24,6 +24,7 @@ import {
 import { closeAll } from '../src/db.js';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
 import { projektSEshopy, dejPodprojekty } from './pomocnici/podprojekty.js';
+import { verejna } from './pomocnici/verejne.js';
 
 const VO = '/ucetnictvi/vydane-objednavky/zbozi';
 const PF = '/ucetnictvi/prijate-faktury';
@@ -117,6 +118,8 @@ describe('faktury k objednávkám proti databázi a serveru', { skip: PRESKOCIT 
   const udalosti = async (dokladId) =>
     (await sql`SELECT text FROM nakupni_doklady_udalosti WHERE doklad_id = ${dokladId} ORDER BY id`).map(x => x.text);
   const presmerovani = (res) => res.headers.get('location') || '';
+  // Detaily mají v adrese veřejné ID (src/verejne-adresy.js); stará adresa GET přesměruje.
+  const adr = (url) => verejna(sql, url);
 
   before(async () => {
     sql = postgres(lokalniDatabaze(), { max: 4, onnotice: () => {} });
@@ -268,10 +271,10 @@ describe('faktury k objednávkám proti databázi a serveru', { skip: PRESKOCIT 
     before(serverBezi);
 
     test('detail objednávky: karta Přijaté faktury, srovnání, výběr, řetěz; bez práva jen číslo', async () => {
-      const html = await (await u.A.req.get(`${VO}/${f.vo1}`)).text();
+      const html = await (await u.A.req.get(await adr(`${VO}/${f.vo1}`))).text();
       const karta = html.slice(html.indexOf('id="prijate-faktury"'), html.indexOf('id="prilohy"'));
       assert.match(karta, new RegExp(`data-prijata-faktura="${f.top1.id}"`));
-      assert.match(karta, new RegExp(`href="${PF}/${f.top1.id}"`));
+      assert.ok(karta.includes(`href="${await adr(`${PF}/${f.top1.id}`)}"`), 'odkaz na fakturu s veřejným ID');
       assert.match(karta, /data-srovnani="rozdil"/, 'faktura je i za vo2');
       assert.match(karta, /jen orientační/);
       assert.match(karta, /\+ další objednávky/);
@@ -280,14 +283,14 @@ describe('faktury k objednávkám proti databázi a serveru', { skip: PRESKOCIT 
       assert.match(karta, /data-odebrat-fakturu/);
       assert.match(html, /data-krok="faktura"/);
 
-      const b = await (await u.B.req.get(`${VO}/${f.vo1}`)).text();
+      const b = await (await u.B.req.get(await adr(`${VO}/${f.vo1}`))).text();
       const kartaB = b.slice(b.indexOf('id="prijate-faktury"'), b.indexOf('id="prilohy"'));
       assert.match(kartaB, new RegExp(f.top1.cislo));
       assert.doesNotMatch(kartaB, new RegExp(`href="${PF}/`));
       assert.doesNotMatch(kartaB, /data-priradit-fakturu|data-odebrat-fakturu/);
 
       // Objednávka bez faktury: další krok řetězu odkazuje na kartu.
-      const vo4 = await (await u.A.req.get(`${VO}/${f.vo4}`)).text();
+      const vo4 = await (await u.A.req.get(await adr(`${VO}/${f.vo4}`))).text();
       assert.match(vo4, /data-dalsi="faktura"[\s\S]*href="#prijate-faktury"/);
     });
 
@@ -298,18 +301,20 @@ describe('faktury k objednávkám proti databázi a serveru', { skip: PRESKOCIT 
       assert.match(presmerovani(await u.O.req.post(`${VO}/${f.vo1}/faktury`, { faktura: f.seil.id })), /error=fakturaNenalezena/, 'faktura mimo rozsah');
       assert.match(presmerovani(await u.A.req.post(`${VO}/${f.vo3}/faktury`, { faktura: f.bezIco.id })), /error=objednavkaZrusena/);
 
-      assert.match(presmerovani(await u.O.req.post(`${VO}/${f.vo1}/faktury`, { faktura: f.bezIco.id })), /saved=faktura#prijate-faktury$/);
+      // Omezený přes veřejné ID objednávky; návrat na veřejnou adresu.
+      const vo1 = await adr(`${VO}/${f.vo1}`);
+      assert.equal(presmerovani(await u.O.req.post(`${vo1}/faktury`, { faktura: f.bezIco.id })), `${vo1}?saved=faktura#prijate-faktury`);
       assert.ok(await vazba(f.vo1, f.bezIco.id));
       assert.match(presmerovani(await u.A.req.post(`${VO}/${f.vo1}/faktury`, { faktura: f.bezIco.id })), /saved=fakturaUz/);
 
       assert.equal((await u.B.req.post(`${VO}/${f.vo1}/faktury/${f.bezIco.id}/odebrat`)).status, 403);
       assert.equal((await u.A.req.post(`${VO}/${f.vo1}/faktury/${f.vydana}/odebrat`)).status, 404);
-      assert.match(presmerovani(await u.A.req.post(`${VO}/${f.vo1}/faktury/${f.bezIco.id}/odebrat`)), /saved=fakturaOdebrana/);
+      assert.equal(presmerovani(await u.A.req.post(`${VO}/${f.vo1}/faktury/${f.bezIco.id}/odebrat`)), `${vo1}?saved=fakturaOdebrana#prijate-faktury`, 'staré id projde');
       assert.equal(await vazba(f.vo1, f.bezIco.id), false);
     });
 
     test('detail faktury: karta Vydané objednávky s položkami a srovnáním; bez práva zboží jen čísla', async () => {
-      const html = await (await u.A.req.get(`${PF}/${f.top1.id}`)).text();
+      const html = await (await u.A.req.get(await adr(`${PF}/${f.top1.id}`))).text();
       const karta = html.slice(html.indexOf('data-vydane-objednavky'), html.indexOf('<!-- Pravý sloupec -->'));
       assert.match(karta, new RegExp(`data-vydana-objednavka="${f.vo1}"`));
       assert.match(karta, new RegExp(`data-vydana-objednavka="${f.vo2}"`));
@@ -317,16 +322,17 @@ describe('faktury k objednávkám proti databázi a serveru', { skip: PRESKOCIT 
       assert.match(karta, /data-polozky-faktury/);
       assert.match(karta, new RegExp(kod1));
       assert.match(karta, new RegExp(`data-kandidat="${f.vo5}"`));
+      assert.ok(karta.includes(`href="${await adr(`${VO}/${f.vo1}`)}"`), 'odkaz na objednávku s veřejným ID');
       assert.doesNotMatch(karta, new RegExp(`data-kandidat="(${f.vo3}|${f.vo4})"`));
 
-      const c = await (await u.C.req.get(`${PF}/${f.top1.id}`)).text();
+      const c = await (await u.C.req.get(await adr(`${PF}/${f.top1.id}`))).text();
       const kartaC = c.slice(c.indexOf('data-vydane-objednavky'), c.indexOf('<!-- Pravý sloupec -->'));
       assert.match(kartaC, new RegExp(`VO${r}-1`));
       assert.doesNotMatch(kartaC, new RegExp(`href="${VO}/`));
       assert.doesNotMatch(kartaC, /data-priradit-objednavky|data-odebrat-objednavku|data-polozka-faktury/);
       assert.match(kartaC, /data-srovnani="nelze"/);
 
-      const bez = await (await u.C.req.get(`${PF}/${f.cizi.id}`)).text();
+      const bez = await (await u.C.req.get(await adr(`${PF}/${f.cizi.id}`))).text();
       assert.doesNotMatch(bez, /data-vydane-objednavky/, 'bez práva a bez objednávek karta není');
     });
 
@@ -336,13 +342,15 @@ describe('faktury k objednávkám proti databázi a serveru', { skip: PRESKOCIT 
       assert.match(presmerovani(await u.A.req.post(`${PF}/${f.bezIco.id}/objednavky`, { doklad: `fo${r}nic` })), /error=objednavkaNenalezena/);
       assert.match(presmerovani(await u.A.req.post(`${PF}/${f.bezIco.id}/objednavky`, { doklad: f.vo3 })), /error=objednavkaZrusena/);
 
-      const res = await u.A.req.post(`${PF}/${f.bezIco.id}/objednavky`, [['doklad', f.vo5], ['doklad', f.vo2]]);
-      assert.match(presmerovani(res), /saved=1#vydane-objednavky$/);
+      // Faktura přes veřejné ID, objednávky v těle interním id; návrat na veřejnou adresu.
+      const pf = await adr(`${PF}/${f.bezIco.id}`);
+      const res = await u.A.req.post(`${pf}/objednavky`, [['doklad', f.vo5], ['doklad', f.vo2]]);
+      assert.equal(presmerovani(res), `${pf}?saved=1#vydane-objednavky`);
       assert.ok(await vazba(f.vo5, f.bezIco.id) && await vazba(f.vo2, f.bezIco.id));
 
       assert.equal((await u.C.req.post(`${PF}/${f.bezIco.id}/objednavky/${f.vo2}/odebrat`)).status, 403);
       assert.equal((await u.A.req.post(`${PF}/${f.bezIco.id}/objednavky/fo${r}nic/odebrat`)).status, 404);
-      assert.match(presmerovani(await u.A.req.post(`${PF}/${f.bezIco.id}/objednavky/${f.vo2}/odebrat`)), /saved=1/);
+      assert.equal(presmerovani(await u.A.req.post(`${PF}/${f.bezIco.id}/objednavky/${f.vo2}/odebrat`)), `${pf}?saved=1#vydane-objednavky`, 'staré id projde');
       assert.equal(await vazba(f.vo2, f.bezIco.id), false);
 
       // Smazání objednávky s fakturou routa odmítne.

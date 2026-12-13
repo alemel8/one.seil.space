@@ -32,13 +32,15 @@ import { jeVerejneId } from './verejne-id.js';
  * Prefixy adres s veřejným ID: vzor routy až po parametr s id a tabulka
  * záznamu. `cislo`: tabulka má číselné `id` (staré adresy jen z číslic).
  * Seznam je seřazený od nejdelšího prefixu: /projekty/podprojekty/… se nesmí
- * přečíst jako projekt s id „podprojekty“.
+ * přečíst jako projekt s id „podprojekty“ a /ucetnictvi/vydane-objednavky/zbozi/…
+ * (objednávky zboží, nákupní doklady) jako práce s id „zbozi“.
  */
 export const VEREJNE_ADRESY = Object.freeze([
   { vzor: '/ucetnictvi/vydane-faktury/:id', tabulka: 'accounting_invoices' },
   { vzor: '/ucetnictvi/prijate-faktury/:id', tabulka: 'accounting_invoices' },
   { vzor: '/ucetnictvi/uctenky/:id', tabulka: 'receipts', cislo: true },
   { vzor: '/ucetnictvi/objednavky/:id', tabulka: 'shop_orders' },
+  { vzor: '/ucetnictvi/vydane-objednavky/zbozi/:id', tabulka: 'nakupni_doklady' },
   { vzor: '/ucetnictvi/vydane-objednavky/:id', tabulka: 'hr_work_reports' },
   { vzor: '/ucetnictvi/vydane-poptavky/:id', tabulka: 'nakupni_doklady' },
   { vzor: '/ucetnictvi/prijate-nabidky/:id', tabulka: 'nakupni_doklady' },

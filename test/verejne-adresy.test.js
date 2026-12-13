@@ -6,7 +6,10 @@
 //    adresy se veřejné ID nedozví;
 //  - odkazy v HTML (seznam, detail, cizí klíč) a v JSON hledání mají veřejné
 //    ID, statické adresy (export, vytvořit) zůstanou;
-//  - každá stránka ze seznamu níž nemá odkaz se starým id.
+//  - každá stránka ze seznamu níž nemá odkaz se starým id;
+//  - objednávky zboží (nakupni_doklady) mají vlastní adresu pod adresou
+//    práce (hr_work_reports): seznam ani statické adresy se nečtou jako
+//    práce s id „zbozi“, faktury k objednávce jdou přes veřejné i staré id.
 
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -25,6 +28,12 @@ describe('vzory adres', () => {
     assert.equal(adresaVzoru('/ucetnictvi/vydane-faktury'), null);
     assert.equal(adresaVzoru('/ucetnictvi/objednavky/:id')?.tabulka, 'shop_orders');
     assert.equal(adresaVzoru('/ucetnictvi/vydane-objednavky/:id')?.tabulka, 'hr_work_reports');
+    assert.equal(adresaVzoru('/ucetnictvi/vydane-objednavky/zbozi/:id')?.tabulka, 'nakupni_doklady');
+    assert.equal(adresaVzoru('/ucetnictvi/vydane-objednavky/zbozi/:id/faktury/:fid/odebrat')?.param, 'id');
+    assert.equal(adresaVzoru('/ucetnictvi/vydane-objednavky/zbozi'), null);
+    assert.equal(adresaVzoru('/ucetnictvi/vydane-objednavky/zbozi/vytvorit'), null);
+    assert.equal(adresaVzoru('/ucetnictvi/vydane-objednavky/zbozi/z-nabidky/:id'), null, ':id je přijatá nabídka, ne objednávka');
+    assert.equal(adresaVzoru('/ucetnictvi/prijate-faktury/:id/objednavky/:did/odebrat')?.tabulka, 'accounting_invoices');
     assert.equal(adresaVzoru('/ucetnictvi/upominky/:id/odeslat'), null);
     assert.equal(adresaVzoru('/crm/firmy/:id/interakce/:iid/smazat')?.tabulka, 'crm_companies');
     assert.equal(adresaVzoru('/crm/firmy/doplnit-z-ares/stav'), null);
@@ -120,10 +129,12 @@ describe('veřejné adresy detailů proti serveru', { skip: PRESKOCIT }, () => {
     await sql`INSERT INTO hr_work_reports (id, user_id) VALUES (${f.vydanaObjednavka}, ${admin.id})`;
     f.vydanaPoptavka = `va-vp-${r}`;
     f.prijataNabidka = `va-pn-${r}`;
+    f.objednavkaZbozi = `va-vz-${r}`;
     await sql`
       INSERT INTO nakupni_doklady (id, druh, cislo, stav)
       VALUES (${f.vydanaPoptavka}, 'vydana_poptavka', ${`VAVP${r}`}, 'rozpracovana'),
-             (${f.prijataNabidka}, 'prijata_nabidka', ${`VAPN${r}`}, 'nova')`;
+             (${f.prijataNabidka}, 'prijata_nabidka', ${`VAPN${r}`}, 'nova'),
+             (${f.objednavkaZbozi}, 'vydana_objednavka', ${`VAVZ${r}`}, 'objednana')`;
     f.poptavka = `va-pop-${r}`;
     // Vyřizuje ji admin: poptávka bez systému a vyřizujícího není vidět nikomu, kdo nevidí všechny systémy.
     await sql`INSERT INTO poptavky (id, cislo, vyrizuje) VALUES (${f.poptavka}, ${`VAPOP${r}`}, ${admin.id})`;
@@ -167,7 +178,7 @@ describe('veřejné adresy detailů proti serveru', { skip: PRESKOCIT }, () => {
     await sql`DELETE FROM crm_companies WHERE id = ${f.firma ?? ''}`;
     await sql`DELETE FROM nabidky WHERE id = ${f.nabidka ?? ''}`;
     await sql`DELETE FROM poptavky WHERE id = ${f.poptavka ?? ''}`;
-    await sql`DELETE FROM nakupni_doklady WHERE id = ANY(${[f.vydanaPoptavka ?? '', f.prijataNabidka ?? '']})`;
+    await sql`DELETE FROM nakupni_doklady WHERE id = ANY(${[f.vydanaPoptavka ?? '', f.prijataNabidka ?? '', f.objednavkaZbozi ?? '']})`;
     await sql`DELETE FROM hr_work_reports WHERE id = ${f.vydanaObjednavka ?? ''}`;
     await sql`DELETE FROM accounting_invoices WHERE id = ANY(${[f.faktura, f.cizi, f.prijata ?? '']})`;
     await sql`DELETE FROM shop_orders WHERE id = ${f.objednavka}`;
@@ -200,6 +211,7 @@ describe('veřejné adresy detailů proti serveru', { skip: PRESKOCIT }, () => {
     '/ucetnictvi/prijate-faktury/:id': f.prijata,
     '/ucetnictvi/uctenky/:id': f.uctenka,
     '/ucetnictvi/objednavky/:id': f.objednavka,
+    '/ucetnictvi/vydane-objednavky/zbozi/:id': f.objednavkaZbozi,
     '/ucetnictvi/vydane-objednavky/:id': f.vydanaObjednavka,
     '/ucetnictvi/vydane-poptavky/:id': f.vydanaPoptavka,
     '/ucetnictvi/prijate-nabidky/:id': f.prijataNabidka,
@@ -267,6 +279,51 @@ describe('veřejné adresy detailů proti serveru', { skip: PRESKOCIT }, () => {
     assert.ok(detail.includes(`${OB}/${vo}`), 'odkaz na objednávku přes cizí klíč');
   });
 
+  test('objednávka zboží: adresa před prací, seznam a statické adresy zůstanou, faktury přes veřejné i staré id', async () => {
+    const ZB = '/ucetnictvi/vydane-objednavky/zbozi';
+    const PF = '/ucetnictvi/prijate-faktury';
+    const vz = await verejne('nakupni_doklady', f.objednavkaZbozi);
+    const vp = await verejne('accounting_invoices', f.prijata);
+    const vazba = async () => (await sql`
+      SELECT 1 FROM nakupni_doklady_faktury WHERE doklad_id = ${f.objednavkaZbozi} AND invoice_id = ${f.prijata}`).length === 1;
+
+    // Seznam zboží je statická adresa, ne práce s id „zbozi“; řádek má veřejné ID.
+    const seznam = await admin.req.get(`${ZB}?tab=vse&q=${encodeURIComponent(`VAVZ${r}`)}`);
+    assert.equal(seznam.status, 200);
+    const html = await seznam.text();
+    assert.ok(html.includes(`href="${ZB}/${vz}"`), 'řádek seznamu');
+    assert.ok(!html.includes(`${ZB}/${f.objednavkaZbozi}`), 'staré id v seznamu není');
+    assert.ok(html.includes(`href="${ZB}"`), 'odkaz na seznam zůstane');
+
+    // Veřejné ID jen ve své tabulce: zboží pod adresou práce a naopak 404.
+    assert.equal((await admin.req.get(`${ZB}/${'0'.repeat(32)}`)).status, 404);
+    assert.equal((await admin.req.get(`${ZB}/${await verejne('hr_work_reports', f.vydanaObjednavka)}`)).status, 404);
+    assert.equal((await admin.req.get(`/ucetnictvi/vydane-objednavky/${vz}`)).status, 404);
+
+    // Z objednávky: přiřazení přes veřejné ID, odebrání přes staré; :fid zůstává id faktury.
+    let res = await admin.req.post(`${ZB}/${vz}/faktury`, { faktura: f.prijata });
+    assert.equal(misto(res), `${ZB}/${vz}?saved=faktura#prijate-faktury`);
+    assert.ok(await vazba());
+    const detail = await (await admin.req.get(`${ZB}/${vz}`)).text();
+    assert.ok(detail.includes(`action="${ZB}/${vz}/faktury/${f.prijata}/odebrat"`), 'formulář odebrání');
+    assert.ok(detail.includes(`href="${PF}/${vp}"`), 'odkaz na fakturu');
+    assert.ok(!detail.includes(`${ZB}/${f.objednavkaZbozi}`) && !detail.includes(`${PF}/${f.prijata}"`));
+    res = await admin.req.post(`${ZB}/${f.objednavkaZbozi}/faktury/${f.prijata}/odebrat`);
+    assert.equal(misto(res), `${ZB}/${vz}?saved=fakturaOdebrana#prijate-faktury`);
+    assert.equal(await vazba(), false);
+
+    // Z faktury: přiřazení přes veřejné ID faktury, objednávka v těle a v :did interním id.
+    res = await admin.req.post(`${PF}/${vp}/objednavky`, { doklad: f.objednavkaZbozi });
+    assert.equal(misto(res), `${PF}/${vp}?saved=1#vydane-objednavky`);
+    assert.ok(await vazba());
+    const naFakture = await (await admin.req.get(`${PF}/${vp}`)).text();
+    assert.ok(naFakture.includes(`href="${ZB}/${vz}"`), 'odkaz na objednávku zboží');
+    assert.ok(naFakture.includes(`action="${PF}/${vp}/objednavky/${f.objednavkaZbozi}/odebrat"`), 'formulář odebrání');
+    res = await admin.req.post(`${PF}/${f.prijata}/objednavky/${f.objednavkaZbozi}/odebrat`);
+    assert.equal(misto(res), `${PF}/${vp}?saved=1#vydane-objednavky`);
+    assert.equal(await vazba(), false);
+  });
+
   test('hledání vrací veřejné adresy', async () => {
     const v = await verejne('accounting_invoices', f.faktura);
     const res = await admin.req.get(`/api/hledat?q=${encodeURIComponent(`VA${r}1`)}`);
@@ -281,7 +338,7 @@ describe('veřejné adresy detailů proti serveru', { skip: PRESKOCIT }, () => {
     const vzor = new RegExp(`(${prefixy})([A-Za-z0-9_-]+)(?![A-Za-z0-9_.-])`, 'g');
     const stranky = ['/ucetnictvi/vydane-faktury', '/ucetnictvi/prijate-faktury', '/ucetnictvi/uctenky', '/ucetnictvi/objednavky',
       '/ucetnictvi/zalohove-faktury', '/ucetnictvi/poptavky', '/ucetnictvi/vydane-nabidky', '/ucetnictvi/vydane-poptavky',
-      '/ucetnictvi/prijate-nabidky', '/ucetnictvi/vydane-objednavky', '/ucetnictvi/banka', '/ucetnictvi/upominky', '/',
+      '/ucetnictvi/prijate-nabidky', '/ucetnictvi/vydane-objednavky', '/ucetnictvi/vydane-objednavky/zbozi?tab=vse', '/ucetnictvi/banka', '/ucetnictvi/upominky', '/',
       '/crm/firmy', '/crm/kontakty', '/crm/pletarky', '/projekty', '/projekty/sablony', '/monitoring', '/prace/ukoly', '/prace/vykazy', '/lide/mzdy', '/lide/ekonomika', '/obchod/sklad', '/obchod/sklad?tab=doklady', '/nastaveni/eshopy', '/crm/prehled', '/obchod/prehled', '/prace/prehled', '/monitoring/prehled'];
     // I detaily: odkazy na navázané doklady a formuláře akcí.
     const zaznamy = zaznamPodleVzoru();

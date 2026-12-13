@@ -19,6 +19,7 @@ import postgres from 'postgres';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
 import { projektSEshopy, dejPodprojekty } from './pomocnici/podprojekty.js';
 import { deleteAttachment } from '../src/attachments.js';
+import { verejna, idZAdresy } from './pomocnici/verejne.js';
 
 const VO = '/ucetnictvi/vydane-objednavky/zbozi';
 const PRACE = '/ucetnictvi/vydane-objednavky';
@@ -37,7 +38,12 @@ describe('vydané objednávky zboží proti serveru', { skip: PRESKOCIT }, () =>
   const radky = async (id) => sql`
     SELECT nazev, kod, pocet, jednotka, cena_za_jednotku, poznamka FROM nakupni_doklady_polozky WHERE doklad_id = ${id} ORDER BY poradi, id`;
   const udalosti = async (id) => sql`SELECT druh, text FROM nakupni_doklady_udalosti WHERE doklad_id = ${id} ORDER BY id`;
-  const idZ = (res, cesta) => new RegExp(`${cesta}/([^/?#]+)`).exec(res.headers.get('location') || '')?.[1];
+  // Location má veřejné ID (src/verejne-adresy.js), id záznamu se dohledá.
+  const idZ = (res, cesta) => {
+    const kam = res.headers.get('location') || '';
+    return kam.startsWith(`${cesta}/`) ? idZAdresy(sql, kam) : undefined;
+  };
+  const adr = (url) => verejna(sql, url);
   const den = (v) => (v instanceof Date ? v.toISOString() : String(v ?? '')).slice(0, 10);
 
   async function uzivatel(klic, { admin = false, povolit = [], zakazat = [] } = {}) {
@@ -56,7 +62,7 @@ describe('vydané objednávky zboží proti serveru', { skip: PRESKOCIT }, () =>
   async function zaloz(cesta, telo, kdo = u.A) {
     const res = await kdo.req.post(`${cesta}/vytvorit`, telo);
     assert.equal(res.status, 302, `založení ${cesta}`);
-    const id = idZ(res, cesta);
+    const id = await idZ(res, cesta);
     assert.ok(id, res.headers.get('location'));
     return id;
   }
@@ -133,7 +139,7 @@ describe('vydané objednávky zboží proti serveru', { skip: PRESKOCIT }, () =>
     const res = await u.A.req.post(`${VO}/vytvorit`, { nazev: ` Příze na zakázky ${r} `, firma: '', system: String(f.shop), termin: '2027-01-20', mena: 'CZK' });
     assert.equal(res.status, 302);
     assert.match(res.headers.get('location'), /\?upravit=1&saved=zalozen$/);
-    const d = await doklad(idZ(res, VO));
+    const d = await doklad(await idZ(res, VO));
     assert.match(d.cislo, /^VO\d{2}-\d{4}$/);
     assert.equal(d.druh, 'vydana_objednavka');
     assert.equal(d.stav, 'rozpracovana');
@@ -147,7 +153,7 @@ describe('vydané objednávky zboží proti serveru', { skip: PRESKOCIT }, () =>
     assert.equal((await doklad(bezSystemu)).crm_company_id, null);
     f.voBezSystemu = bezSystemu;
 
-    const html = await (await u.A.req.get(`${VO}/${d.id}?upravit=1&saved=zalozen`)).text();
+    const html = await (await u.A.req.get(await adr(`${VO}/${d.id}?upravit=1&saved=zalozen`))).text();
     assert.ok(html.includes(d.cislo) && html.includes('Vydaná objednávka'));
     assert.ok(html.includes('name="nabidka"'), 'pole vydané nabídky');
     assert.ok(html.includes('Číslo u dodavatele'));
@@ -171,7 +177,7 @@ describe('vydané objednávky zboží proti serveru', { skip: PRESKOCIT }, () =>
     assert.equal((await u.U.req.get(PRACE)).status, 403, 'práce zůstává jen správci');
 
     assert.equal((await u.Z.req.get(VO)).status, 403, 'správce se zakázaným zbožím');
-    assert.equal((await u.Z.req.get(`${VO}/${f.vo}`)).status, 403);
+    assert.equal((await u.Z.req.get(await adr(`${VO}/${f.vo}`))).status, 403);
     const praceZ = await (await u.Z.req.get(PRACE)).text();
     assert.ok(!praceZ.includes('data-druh-objednavek'), 'bez zboží bez přepínače');
   });
@@ -183,7 +189,7 @@ describe('vydané objednávky zboží proti serveru', { skip: PRESKOCIT }, () =>
       { nazev: 'Merino 50 g, odstín 12', kod: '1234', pocet: '5', jednotka: 'ks', cena: '89,90', poznamka: '' },
       { nazev: 'Alpaka', kod: '2001', pocet: '10', jednotka: 'ks', cena: '45', poznamka: 'po 5' },
     ]);
-    assert.equal(res.headers.get('location'), `${VO}/${f.vo}?saved=1`);
+    assert.equal(res.headers.get('location'), await adr(`${VO}/${f.vo}?saved=1`));
     const d = await doklad(f.vo);
     assert.equal(d.stav, 'objednana');
     assert.equal(d.cislo_dodavatele, 'OBJ-778');
@@ -194,14 +200,14 @@ describe('vydané objednávky zboží proti serveru', { skip: PRESKOCIT }, () =>
     assert.ok(ud.some(x => x.druh === 'stav' && x.text === 'Rozpracovaná → Objednaná'));
     assert.ok(ud.some(x => x.druh === 'navazani' && x.text.includes(f.qCislo)));
 
-    const html = await (await u.A.req.get(`${VO}/${f.vo}`)).text();
+    const html = await (await u.A.req.get(await adr(`${VO}/${f.vo}`))).text();
     assert.ok(/899,50\s/.test(html) || html.includes('899,50'), 'součet 5 × 89,90 + 10 × 45');
-    assert.ok(html.includes(`href="/ucetnictvi/vydane-nabidky/${f.q}"`), 'řetěz začíná vydanou nabídkou');
+    assert.ok(html.includes(`href="${await adr(`/ucetnictvi/vydane-nabidky/${f.q}`)}"`), 'řetěz začíná vydanou nabídkou');
     assert.ok(html.includes('data-krok="nabidka"') && html.includes('data-krok="vydana_objednavka"'));
 
     // Neznámé číslo neuloží nic, prázdné vazbu zruší.
     const spatne = await uloz(VO, f.vo, { nabidka: 'Q99-9999', stav: 'dodana' });
-    assert.equal(spatne.headers.get('location'), `${VO}/${f.vo}?error=nabidka&upravit=1`);
+    assert.equal(spatne.headers.get('location'), await adr(`${VO}/${f.vo}?error=nabidka&upravit=1`));
     assert.equal((await doklad(f.vo)).stav, 'objednana', 'chyba nic neuložila');
     await uloz(VO, f.vo, { nabidka: '' });
     assert.equal((await doklad(f.vo)).nabidka_id, null);
@@ -212,20 +218,20 @@ describe('vydané objednávky zboží proti serveru', { skip: PRESKOCIT }, () =>
   test('Vytvořit vydanou objednávku z přijaté nabídky: kopie s cenami, Schválená, opakovaný POST vrátí tutéž', async () => {
     const vp = await zaloz(VP, { nazev: `Poptávka ${r}`, firma: f.dodavatel, system: String(f.shop) });
     const pnRes = await u.A.req.post(`${PN}/z-poptavky/${vp}`);
-    const pn = idZ(pnRes, PN);
+    const pn = await idZ(pnRes, PN);
     await uloz(PN, pn, { cislo_dodavatele: 'NAB-1', ceny_s_dph: '1' }, [{ nazev: 'Merino', kod: 'M1', pocet: '2,5', jednotka: 'kg', cena: '1234,5', poznamka: '' }]);
     f.vp = vp; f.pn = pn;
 
-    const naNabidce = await (await u.A.req.get(`${PN}/${pn}`)).text();
+    const naNabidce = await (await u.A.req.get(await adr(`${PN}/${pn}`))).text();
     assert.ok(naNabidce.includes('data-akce="vytvorit-objednavku"'));
-    assert.ok(!(await (await u.Z.req.get(`${PN}/${pn}`)).text()).includes('data-akce="vytvorit-objednavku"'), 'bez práva na zboží tlačítko není');
+    assert.ok(!(await (await u.Z.req.get(await adr(`${PN}/${pn}`))).text()).includes('data-akce="vytvorit-objednavku"'), 'bez práva na zboží tlačítko není');
     assert.equal((await u.Z.req.post(`${VO}/z-nabidky/${pn}`)).status, 403);
     assert.equal((await u.A.req.post(`${VO}/z-nabidky/${vp}`)).status, 404, 'z-nabidky chce id přijaté nabídky');
 
     const res = await u.A.req.post(`${VO}/z-nabidky/${pn}`);
     assert.equal(res.status, 302);
     assert.match(res.headers.get('location'), /\?upravit=1&saved=objednavka$/);
-    const vo = await doklad(idZ(res, VO));
+    const vo = await doklad(await idZ(res, VO));
     assert.match(vo.cislo, /^VO\d{2}-\d{4}$/);
     assert.equal(vo.predchozi_id, pn);
     assert.equal(vo.stav, 'rozpracovana');
@@ -238,12 +244,12 @@ describe('vydané objednávky zboží proti serveru', { skip: PRESKOCIT }, () =>
     f.voZNabidky = vo.id; f.voZNabidkyCislo = vo.cislo;
 
     const znovu = await u.A.req.post(`${VO}/z-nabidky/${pn}`);
-    assert.equal(znovu.headers.get('location'), `${VO}/${vo.id}?saved=objednavkaUz`);
+    assert.equal(znovu.headers.get('location'), await adr(`${VO}/${vo.id}?saved=objednavkaUz`));
     assert.equal((await sql`SELECT COUNT(*)::int AS n FROM nakupni_doklady WHERE predchozi_id = ${pn}`)[0].n, 1);
 
     // Celý řetěz VP → PN → VO z každého článku.
     for (const [cesta, id] of [[VP, vp], [PN, pn], [VO, vo.id]]) {
-      const html = await (await u.A.req.get(`${cesta}/${id}`)).text();
+      const html = await (await u.A.req.get(await adr(`${cesta}/${id}`))).text();
       const kroky = [...html.matchAll(/data-krok="([a-z_]+)"/g)].map(m => m[1]);
       assert.deepEqual(kroky, ['vydana_poptavka', 'prijata_nabidka', 'vydana_objednavka'], `${cesta}`);
       assert.ok(!html.includes('data-dalsi='), `${cesta}: řetěz je celý`);
@@ -260,16 +266,16 @@ describe('vydané objednávky zboží proti serveru', { skip: PRESKOCIT }, () =>
     const pn = await zaloz(PN, { nazev: `Odmítnutá ${r}` });
     await uloz(PN, pn, { stav: 'odmitnuta' });
     const res = await u.A.req.post(`${VO}/z-nabidky/${pn}`);
-    assert.equal(res.headers.get('location'), `${PN}/${pn}?error=odmitnuta#navazane`);
+    assert.equal(res.headers.get('location'), await adr(`${PN}/${pn}?error=odmitnuta#navazane`));
     assert.equal((await sql`SELECT COUNT(*)::int AS n FROM nakupni_doklady WHERE predchozi_id = ${pn}`)[0].n, 0);
   });
 
   test('mazání: nabídka s objednávkou ne, objednávka jen rozpracovaná a nabídce zůstane stav', async () => {
     const naNabidku = await u.A.req.post(`${PN}/${f.pn}/smazat`);
-    assert.equal(naNabidku.headers.get('location'), `${PN}/${f.pn}?smazatError=objednavka#smazani`);
+    assert.equal(naNabidku.headers.get('location'), await adr(`${PN}/${f.pn}?smazatError=objednavka#smazani`));
 
     const objednana = await u.A.req.post(`${VO}/${f.vo}/smazat`);
-    assert.equal(objednana.headers.get('location'), `${VO}/${f.vo}?smazatError=stavObjednavky#smazani`);
+    assert.equal(objednana.headers.get('location'), await adr(`${VO}/${f.vo}?smazatError=stavObjednavky#smazani`));
     assert.ok(await doklad(f.vo));
 
     const res = await u.A.req.post(`${VO}/${f.voZNabidky}/smazat`);
@@ -277,7 +283,7 @@ describe('vydané objednávky zboží proti serveru', { skip: PRESKOCIT }, () =>
     assert.equal(await doklad(f.voZNabidky), undefined);
     assert.equal((await doklad(f.pn)).stav, 'schvalena', 'stav nabídky zůstává');
     assert.ok((await udalosti(f.pn)).some(x => x.text === `Vydaná objednávka ${f.voZNabidkyCislo} smazána`));
-    const naNabidce = await (await u.A.req.get(`${PN}/${f.pn}`)).text();
+    const naNabidce = await (await u.A.req.get(await adr(`${PN}/${f.pn}`))).text();
     assert.ok(naNabidce.includes('data-akce="vytvorit-objednavku"'), 'nabídka zase nabízí objednávku');
   });
 
@@ -286,9 +292,10 @@ describe('vydané objednávky zboží proti serveru', { skip: PRESKOCIT }, () =>
     const seznam = await (await u.O.req.get(`${VO}?tab=vse`)).text();
     assert.ok(seznam.includes(f.voCislo), 'objednávka svého e-shopu');
     assert.ok(!seznam.includes((await doklad(cizi)).cislo), 'cizí e-shop ne');
-    assert.equal((await u.O.req.get(`${VO}/${cizi}`)).status, 404);
-    assert.equal((await u.O.req.get(`${VO}/${f.voBezSystemu}`)).status, 404, 'SEIL bez e-shopu ne');
-    assert.equal((await u.O.req.get(`${VO}/${f.vo}`)).status, 200);
+    assert.equal((await u.O.req.get(`${VO}/${cizi}`)).status, 404, 'stará adresa cizí objednávky bez přesměrování');
+    assert.equal((await u.O.req.get(await adr(`${VO}/${cizi}`))).status, 404);
+    assert.equal((await u.O.req.get(await adr(`${VO}/${f.voBezSystemu}`))).status, 404, 'SEIL bez e-shopu ne');
+    assert.equal((await u.O.req.get(await adr(`${VO}/${f.vo}`))).status, 200);
     assert.equal((await u.O.req.get(PRACE)).status, 403, 'práce je bez dat e-shopu');
 
     const bez = await u.O.req.post(`${VO}/vytvorit`, { nazev: 'Bez e-shopu' });
@@ -302,7 +309,7 @@ describe('vydané objednávky zboží proti serveru', { skip: PRESKOCIT }, () =>
       const fd = new FormData();
       fd.append('soubory', new Blob([PDF], { type: 'application/pdf' }), jmeno);
       const res = await fetch(`${BASE}${VO}/${id}/prilohy`, { method: 'POST', body: fd, headers: { cookie: u.A.cookie }, redirect: 'manual' });
-      assert.equal(res.headers.get('location'), `${VO}/${id}?saved=prilohy#prilohy`);
+      assert.equal(res.headers.get('location'), await adr(`${VO}/${id}?saved=prilohy#prilohy`));
       return (await sql`SELECT id FROM attachments WHERE nakupni_doklad_id = ${id}`)[0].id;
     };
     const svoje = await nahraj(f.vo, `potvrzeni-${r}.pdf`);
@@ -313,17 +320,17 @@ describe('vydané objednávky zboží proti serveru', { skip: PRESKOCIT }, () =>
     assert.equal((await u.O.req.get(`/doklady/priloha/${svoje}`)).status, 200, 'omezený, svůj e-shop');
     // Rozsah hlídá strážce (src/rozsah-eshopu.js, pravidlo /doklady/priloha/:id).
     assert.equal((await u.O.req.get(`/doklady/priloha/${cizi}`)).status, 404, 'omezený, SEIL bez e-shopu');
-    const html = await (await u.A.req.get(`${VO}/${f.vo}`)).text();
+    const html = await (await u.A.req.get(await adr(`${VO}/${f.vo}`))).text();
     assert.ok(html.includes(`potvrzeni-${r}.pdf`));
   });
 
   test('Nastavení → Eshopy: dodavatel zboží se uloží, neznámá firma ne, starý formulář ho nechá', async () => {
     const zakladni = { name: `Druhý ${r}`, url: 'https://vz2.example.invalid', active: '1' };
-    const html = await (await u.A.req.get(`/nastaveni/eshopy/${f.shop2}?tab=zakladni`)).text();
+    const html = await (await u.A.req.get(await adr(`/nastaveni/eshopy/${f.shop2}?tab=zakladni`))).text();
     assert.ok(html.includes('name="dodavatel"') && html.includes('Dodavatel zboží'));
 
     const ok = await u.A.req.post(`/nastaveni/eshopy/${f.shop2}/zakladni`, { ...zakladni, dodavatel: f.jiny });
-    assert.equal(ok.headers.get('location'), `/nastaveni/eshopy/${f.shop2}?tab=zakladni&saved=1`);
+    assert.equal(ok.headers.get('location'), await adr(`/nastaveni/eshopy/${f.shop2}?tab=zakladni&saved=1`));
     assert.equal((await sql`SELECT dodavatel_crm_company_id AS d FROM shops WHERE id = ${f.shop2}`)[0].d, f.jiny);
 
     const spatne = await u.A.req.post(`/nastaveni/eshopy/${f.shop2}/zakladni`, { ...zakladni, dodavatel: `neni${r}` });

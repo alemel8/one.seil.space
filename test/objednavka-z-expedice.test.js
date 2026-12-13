@@ -25,6 +25,7 @@ import { radkyObjednavkyDodavateli, zalozObjednavkuZExpedice, zalozBeh } from '.
 import { nakupPrehled, objednavkyKNakupu, nakupyKObjednavce, smazNakup } from '../src/nakupni-doklady.js';
 import { closeAll } from '../src/db.js';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
+import { verejna } from './pomocnici/verejne.js';
 
 const polozka = (over = {}) => ({
   order_id: 'o1', sku: 'C123', supplier_code: '11208', name: 'Canon CRG-737', quantity: 1,
@@ -280,30 +281,34 @@ describe('vydaná objednávka z expedice proti databázi', { skip: PRESKOCIT }, 
 
   describe('proti serveru', () => {
     before(serverBezi);
+    // Detaily mají v adrese veřejné ID (src/verejne-adresy.js); stará adresa GET přesměruje.
+    const adr = (url) => verejna(sql, url);
+    const re = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
     test('detail objednávky: řádek U dodavatele a hláška po odeslání z detailu', async () => {
-      const html = await (await u.A.req.get(`/ucetnictvi/objednavky/${f.o3}?expedice=${f.behRucni.id}`)).text();
+      const html = await (await u.A.req.get(await adr(`/ucetnictvi/objednavky/${f.o3}?expedice=${f.behRucni.id}`))).text();
       const [vo] = await sql`SELECT id, cislo FROM nakupni_doklady WHERE warehouse_dispatch_id = ${f.behRucni.id}`;
-      assert.match(html, new RegExp(`data-nakupy-objednavky>\\s*<a href="/ucetnictvi/vydane-objednavky/zbozi/${vo.id}">${vo.cislo}</a>`));
-      assert.match(html, new RegExp(`Odesláno do skladu na sklad@top\\.example\\.invalid\\.[\\s\\S]{0,200}Vydaná objednávka dodavateli: <a href="/ucetnictvi/vydane-objednavky/zbozi/${vo.id}">${vo.cislo}</a>`));
-      const bezPrava = await (await u.Z.req.get(`/ucetnictvi/objednavky/${f.o3}`)).text();
-      assert.ok(bezPrava.includes(vo.cislo) && !bezPrava.includes(`/ucetnictvi/vydane-objednavky/zbozi/${vo.id}`), 'bez práva na zboží jen číslo');
+      const odkaz = re(await adr(`/ucetnictvi/vydane-objednavky/zbozi/${vo.id}`));
+      assert.match(html, new RegExp(`data-nakupy-objednavky>\\s*<a href="${odkaz}">${vo.cislo}</a>`));
+      assert.match(html, new RegExp(`Odesláno do skladu na sklad@top\\.example\\.invalid\\.[\\s\\S]{0,200}Vydaná objednávka dodavateli: <a href="${odkaz}">${vo.cislo}</a>`));
+      const bezPrava = await (await u.Z.req.get(await adr(`/ucetnictvi/objednavky/${f.o3}`))).text();
+      assert.ok(bezPrava.includes(vo.cislo) && !bezPrava.includes('/ucetnictvi/vydane-objednavky/zbozi/'), 'bez práva na zboží jen číslo');
     });
 
     test('seznam objednávek: hláška hromadného odeslání s objednávkou i bez ní', async () => {
       const o = await objednavka('261005', [{ sku: 'C1', supplier_code: '1', name: 'Jedna', quantity: 1, cost_price: 1, cost_price_vat_included: false }]);
       const bezObjednavky = await beh([o], { kind: 'rucni' });
       const html = await (await u.A.req.get(`/ucetnictvi/objednavky?eshop=${encodeURIComponent(`ze-${r}`)}&expedice=${f.beh.id},${bezObjednavky.id}`)).text();
-      assert.match(html, new RegExp(`Vydaná objednávka dodavateli: <a href="/ucetnictvi/vydane-objednavky/zbozi/${f.vo.id}">${f.vo.cislo}</a>`));
-      assert.match(html, new RegExp(`Vydaná objednávka dodavateli nevznikla, založte ji v <a href="/nastaveni/eshopy/${f.shop}\\?tab=expedice">`));
+      assert.match(html, new RegExp(`Vydaná objednávka dodavateli: <a href="${re(await adr(`/ucetnictvi/vydane-objednavky/zbozi/${f.vo.id}`))}">${f.vo.cislo}</a>`));
+      assert.match(html, new RegExp(`Vydaná objednávka dodavateli nevznikla, založte ji v <a href="${re(await adr(`/nastaveni/eshopy/${f.shop}?tab=expedice`))}">`));
       f.behBez = bezObjednavky;
     });
 
     test('detail vydané objednávky: karta Přijaté objednávky a původ z expedice', async () => {
-      const html = await (await u.A.req.get(`/ucetnictvi/vydane-objednavky/zbozi/${f.vo.id}`)).text();
+      const html = await (await u.A.req.get(await adr(`/ucetnictvi/vydane-objednavky/zbozi/${f.vo.id}`))).text();
       assert.match(html, /data-z-expedice>\s*Vznikla z expedice do skladu: e-mail na sklad@top\.example\.invalid\s*14\. 12\. 2026 6:02\s*\(automat\)/);
       const odkazy = [...html.matchAll(/<tr data-prijata-objednavka>\s*<td><a href="([^"]+)">#(\d+)<\/a>/g)].map(m => [m[1], m[2]]);
-      assert.deepEqual(odkazy, [[`/ucetnictvi/objednavky/${f.o2}`, '261002'], [`/ucetnictvi/objednavky/${f.o1}`, '261001']]);
+      assert.deepEqual(odkazy, [[await adr(`/ucetnictvi/objednavky/${f.o2}`), '261002'], [await adr(`/ucetnictvi/objednavky/${f.o1}`), '261001']]);
       const hledani = await (await u.A.req.get(`/ucetnictvi/vydane-objednavky/zbozi?q=261001&tab=vse`)).text();
       assert.ok(hledani.includes(f.vo.cislo), 'seznam najde objednávku podle čísla přijaté objednávky');
     });
@@ -319,23 +324,24 @@ describe('vydaná objednávka z expedice proti databázi', { skip: PRESKOCIT }, 
       await u.A.req.post(`/nastaveni/eshopy/${f.shop}/expedice`, bezKadence);
       assert.equal(await priznak(), true, 'starý formulář přepínač nechá');
 
-      const html = await (await u.A.req.get(`/nastaveni/eshopy/${f.shop}?tab=expedice`)).text();
+      const nastaveni = await adr(`/nastaveni/eshopy/${f.shop}`);
+      const html = await (await u.A.req.get(`${nastaveni}?tab=expedice`)).text();
       assert.match(html, new RegExp(`Ano, ke každé expedici vznikne vydaná objednávka pro TOP ${r} s\\.r\\.o\\.`));
-      assert.match(html, new RegExp(`action="/nastaveni/eshopy/${f.shop}/expedice/${f.behBez.id}/objednavka"`));
+      assert.ok(html.includes(`action="${nastaveni}/expedice/${f.behBez.id}/objednavka"`), 'záložní tlačítko');
 
       assert.equal((await u.Z.req.post(`/nastaveni/eshopy/${f.shop}/expedice/${f.behBez.id}/objednavka`)).status, 403, 'bez práva na zboží');
       assert.equal((await u.A.req.post(`/nastaveni/eshopy/${f.shop + 100000}/expedice/${f.behBez.id}/objednavka`)).status, 404, 'běh jiného e-shopu');
       const res = await u.A.req.post(`/nastaveni/eshopy/${f.shop}/expedice/${f.behBez.id}/objednavka`);
-      assert.equal(res.headers.get('location'), `/nastaveni/eshopy/${f.shop}?tab=expedice&saved=1`);
+      assert.equal(res.headers.get('location'), `${nastaveni}?tab=expedice&saved=1`);
       const [vo] = await sql`SELECT cislo FROM nakupni_doklady WHERE warehouse_dispatch_id = ${f.behBez.id}`;
       assert.ok(vo, 'tlačítko objednávku založilo');
       const znovu = await u.A.req.post(`/nastaveni/eshopy/${f.shop}/expedice/${f.behBez.id}/objednavka`);
-      assert.equal(znovu.headers.get('location'), `/nastaveni/eshopy/${f.shop}?tab=expedice&saved=1`, 'opakovaný klik vrátí tutéž');
+      assert.equal(znovu.headers.get('location'), `${nastaveni}?tab=expedice&saved=1`, 'opakovaný klik vrátí tutéž');
       assert.equal((await sql`SELECT COUNT(*)::int AS n FROM nakupni_doklady WHERE warehouse_dispatch_id = ${f.behBez.id}`)[0].n, 1);
 
       const bezPriznaku = await beh([], { s: false });
-      const nelze = await u.A.req.post(`/nastaveni/eshopy/${f.shop}/expedice/${bezPriznaku.id}/objednavka`);
-      assert.equal(nelze.headers.get('location'), `/nastaveni/eshopy/${f.shop}?tab=expedice&error=objednavka-nevznikla`);
+      const nelze = await u.A.req.post(`${nastaveni}/expedice/${bezPriznaku.id}/objednavka`);
+      assert.equal(nelze.headers.get('location'), `${nastaveni}?tab=expedice&error=objednavka-nevznikla`, 'i přes veřejné ID e-shopu');
     });
   });
 });
