@@ -386,6 +386,14 @@ describe('spolecne.js', () => {
 describe('ga4', () => {
   const source = { external_id: '318467224', parent_external_id: '' };
   const odpoved = () => ({ soucty: fixture('ga4-soucty'), kanaly: fixture('ga4-kanaly') });
+  const vsechnyOdpovedi = () => ({
+    ...odpoved(), kampane: fixture('ga4-kampane'), produkty: fixture('ga4-produkty'), stranky: fixture('ga4-stranky'), zeme: fixture('ga4-zeme'),
+  });
+  // Odpověď podle druhé dimenze dotazu (jako by ji poslal Google).
+  const podleDimenze = (o) => (url, opts) => {
+    const druha = opts.body.dimensions[1]?.name;
+    return { sessionSourceMedium: o.kanaly, sessionCampaignName: o.kampane, itemId: o.produkty, landingPage: o.stranky, countryId: o.zeme }[druha] ?? o.soucty;
+  };
 
   test('parsuj: součty z reportu A, kanály z B, chybějící součet dopočítaný z kanálů', () => {
     const ctx = { from: '2026-10-05', to: '2026-10-07', varovani: [] };
@@ -429,6 +437,70 @@ describe('ga4', () => {
     assert.equal(soucty(radky).length, 3);
   });
 
+  test('parsuj: kampaně, produkty, vstupní stránky a země jako rozpady', () => {
+    const ctx = { from: '2026-10-05', to: '2026-10-07', varovani: [] };
+    const radky = ga4.parsuj(vsechnyOdpovedi(), ctx);
+
+    // Kampaně: „název · zdroj / médium“, návštěvy bez kampaně (v závorkách) vynechané
+    const kampane = rozpad(radky, 'campaign');
+    assert.deepEqual(kampane.map(r => `${r.date} ${r.segment}`), [
+      '2026-10-05 Campaign #1 · google / cpc', '2026-10-05 katalog · facebook / cpc', '2026-10-06 Campaign #1 · google / cpc',
+    ]);
+    const c1 = najdi(radky, '2026-10-05', 'Campaign #1 · google / cpc');
+    assert.equal(c1.sessions, 38);
+    assert.equal(c1.total_users, 35);
+    assert.equal(c1.purchase, 2);
+    assert.equal(c1.purchase_revenue, 1345.54);
+
+    // Produkty: metriky položky do sloupců trychtýře, „(not set)“ pryč
+    const produkty = rozpad(radky, 'product');
+    assert.deepEqual(produkty.map(r => `${r.date} ${r.segment}`), ['2026-10-05 VH-ANGORA5724', '2026-10-05 C03100', '2026-10-06 C03100']);
+    const p = najdi(radky, '2026-10-05', 'C03100');
+    assert.equal(p.view_item, 16);
+    assert.equal(p.add_to_cart, 2);
+    assert.equal(p.purchase, 1);
+    assert.equal(p.purchase_revenue, 489);
+    assert.equal(p.sessions, undefined, 'produkt návštěvy nemá');
+
+    // Vstupní stránky: prázdná cesta je „(not set)“
+    const stranky = rozpad(radky, 'page');
+    assert.equal(stranky.length, 4);
+    assert.equal(najdi(radky, '2026-10-05', '/produkty/C03100').purchase, 2);
+    assert.equal(najdi(radky, '2026-10-05', '(not set)').sessions, 3);
+
+    // Země podle ISO kódu
+    assert.deepEqual(rozpad(radky, 'country').filter(r => r.date === '2026-10-05').map(r => r.segment), ['CZ', 'SK', '(not set)']);
+    assert.equal(najdi(radky, '2026-10-06', 'CZ').sessions, 101);
+
+    // Součty dne zůstávají jen z reportu A (a dopočtu z kanálů)
+    assert.equal(soucty(radky).length, 3);
+    assert.equal(najdi(radky, '2026-10-05').sessions, 142);
+    for (const r of radky) assert.ok(normalizujRadek(r, ctx).radek, `${r.segment_kind} ${r.segment} projde normalizací`);
+  });
+
+  test('parsuj: report bez své dimenze nic nezaloží, rozpad se ořízne na top N za den', () => {
+    // Odpověď kanálů podstrčená jako kampaně nebo stránky nemá jejich dimenzi → žádný řádek.
+    const radky = ga4.parsuj({ kampane: fixture('ga4-kanaly'), stranky: fixture('ga4-kanaly'), zeme: fixture('ga4-kanaly') });
+    assert.deepEqual(radky, []);
+    const mnoho = {
+      dimensionHeaders: [{ name: 'date' }, { name: 'landingPage' }],
+      metricHeaders: [{ name: 'sessions' }],
+      rows: Array.from({ length: ga4.TOP_STRANEK + 7 }, (_, i) => ({ dimensionValues: [{ value: '20261005' }, { value: `/s${i}` }], metricValues: [{ value: String(i + 1) }] })),
+    };
+    const stranky = rozpad(ga4.parsuj({ stranky: mnoho }), 'page');
+    assert.equal(stranky.length, ga4.TOP_STRANEK);
+    assert.equal(stranky[0].segment, `/s${ga4.TOP_STRANEK + 6}`, 'nejnavštěvovanější první');
+  });
+
+  test('segment kampaně: název · zdroj, bez kampaně null, zpět na části', () => {
+    assert.equal(ga4.segmentKampane('katalog', 'facebook / cpc'), 'katalog · facebook / cpc');
+    assert.equal(ga4.segmentKampane('  jaro ', ''), 'jaro');
+    for (const bez of ['(direct)', '(organic)', '(referral)', '(not set)', '', null]) assert.equal(ga4.segmentKampane(bez, 'x / y'), null, String(bez));
+    assert.ok(ga4.segmentKampane('x'.repeat(400), 'google / cpc').endsWith(' · google / cpc'), 'dlouhý název nesní zdroj');
+    assert.deepEqual(ga4.rozlozKampan('Akce · léto · google / cpc'), { nazev: 'Akce · léto', zdroj: 'google / cpc' });
+    assert.deepEqual(ga4.rozlozKampan('jaro'), { nazev: 'jaro', zdroj: '' });
+  });
+
   test('těla reportů: dva reporty podle plánu, limit 250 000 s offsetem, kvóta v odpovědi', () => {
     const a = ga4.dotazSoucty('2026-10-05', '2026-10-06');
     assert.deepEqual(a.dateRanges, [{ startDate: '2026-10-05', endDate: '2026-10-06' }]);
@@ -442,13 +514,21 @@ describe('ga4', () => {
     assert.deepEqual(b.metrics.map(m => m.name), ['sessions', 'totalUsers', 'ecommercePurchases', 'purchaseRevenue']);
     assert.equal(b.offset, 250_000);
     assert.ok(a.metrics.length <= 10 && b.dimensions.length <= 9);
+    // Všechny reporty: první dimenze den, nejvýš 10 metrik a 9 dimenzí (limit Data API)
+    assert.deepEqual(ga4.REPORTY.map(r => r.klic), ['soucty', 'kanaly', 'kampane', 'produkty', 'stranky', 'zeme']);
+    for (const r of ga4.REPORTY) {
+      const telo = ga4.dotazReportu(r, '2026-10-05', '2026-10-06');
+      assert.equal(telo.dimensions[0].name, 'date', r.klic);
+      assert.ok(telo.metrics.length <= 10 && telo.dimensions.length <= 9, r.klic);
+      for (const m of r.metriky) assert.ok(ga4.SLOUPEC_METRIKY[m] || ['newUsers', 'engagementRate'].includes(m), `${r.klic}: ${m} má sloupec`);
+    }
   });
 
-  test('fetchDaily volá runReport dvakrát za sebou se scope analytics.readonly a vrací normalizované řádky v okně', async () => {
-    const o = odpoved();
-    const g = falesnyGoogle((url, opts) => (opts.body.dimensions.length === 1 ? o.soucty : o.kanaly));
+  test('fetchDaily volá všechny reporty za sebou se scope analytics.readonly a vrací normalizované řádky v okně', async () => {
+    const o = vsechnyOdpovedi();
+    const g = falesnyGoogle(podleDimenze(o));
     const radky = await ga4.fetchDaily({ shop: { slug: 'toneracek' }, source: { external_id: 'properties/318467224' }, ...OKNO, googleJsonImpl: g.googleJsonImpl });
-    assert.equal(g.volani.length, 2);
+    assert.equal(g.volani.length, ga4.REPORTY.length);
     for (const v of g.volani) {
       assert.equal(v.url, 'https://analyticsdata.googleapis.com/v1beta/properties/318467224:runReport');
       assert.equal(v.method, 'POST');
@@ -457,9 +537,14 @@ describe('ga4', () => {
     }
     assert.deepEqual(g.volani[0].body.dimensions, [{ name: 'date' }]);
     assert.deepEqual(g.volani[1].body.dimensions, [{ name: 'date' }, { name: 'sessionSourceMedium' }]);
+    assert.deepEqual(g.volani.map(v => v.body.dimensions.at(-1).name), ['date', 'sessionSourceMedium', 'sessionSourceMedium', 'itemId', 'landingPage', 'countryId']);
     // 7. 10. je mimo okno → zahozen; 2 součty + 6 kanálů
     assert.equal(soucty(radky).length, 2);
     assert.equal(rozpad(radky, 'channel').length, 6);
+    assert.equal(rozpad(radky, 'campaign').length, 3);
+    assert.equal(rozpad(radky, 'product').length, 3);
+    assert.equal(rozpad(radky, 'page').length, 4);
+    assert.equal(rozpad(radky, 'country').length, 4);
     for (const r of radky) assert.deepEqual(Object.keys(r), TVAR_RADKU);
     assert.equal(najdi(radky, '2026-10-05').purchase_revenue, 2635.54);
     const ocekavane = ga4.parsuj(o, { ...OKNO, varovani: [] }).map(r => normalizujRadek(r, { ...OKNO, platform: 'ga4' }).radek).filter(Boolean);

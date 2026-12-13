@@ -1510,25 +1510,55 @@
       }
     }
 
-    const navstevy = M.ga4.kanaly.reduce((s, k) => s + k.navstevy, 0);
-    vyplnTabulku($('[data-mk-ga-kanaly]'), [
-      ['Kanál'], ['Návštěvy', 1], ['Podíl'], ['Nákupy', 1, 1], ['Konv. míra', 1, 1, 'Nákupy GA4 / návštěvy kanálu'], ['Tržby GA4', 1, 2],
-    ], M.ga4.kanaly.map(k => {
+    // Buňka s pruhem podílu návštěv (kanály, kampaně, stránky, země).
+    const podilBunka = (hodnota, celkem, barva) => {
       const td = el('td', 'mk-podil-bunka');
-      const podil = navstevy > 0 ? (k.navstevy / navstevy) * 100 : 0;
+      const podil = celkem > 0 ? (hodnota / celkem) * 100 : 0;
       const p = el('span', 'mk-podil');
       const pr = el('span', 'mk-podil-pruh');
       const v = el('span');
-      v.style.width = `${Math.max(podil, k.navstevy > 0 ? 2 : 0)}%`;
-      v.style.setProperty('--barva', barvaKanalu(k.skupina));
+      v.style.width = `${Math.min(100, Math.max(podil, hodnota > 0 ? 2 : 0))}%`;
+      v.style.setProperty('--barva', barva);
       pr.appendChild(v);
-      p.append(pr, el('span', 'mk-podil-cislo', `${Math.round(podil)} %`));
+      p.append(pr, el('span', 'mk-podil-cislo', podil > 0 && podil < 1 ? '< 1 %' : `${Math.round(podil)} %`));
       td.appendChild(p);
-      return [
-        nazevSeZnackou(barvaKanalu(k.skupina), k.popis), num(cele(k.navstevy), null, 'silne'), td,
-        num(cele(k.nakupy)), num(pct2(k.konverzniPomer)), num(k.trzby ? kc(k.trzby) : '–'),
-      ];
-    }), maGa ? 'GA4 neposlalo rozpad podle kanálů.' : 'Bez dat z Google Analytics 4 za toto období.');
+      return td;
+    };
+    const bezGaTabulka = 'Bez dat z Google Analytics 4 za toto období.';
+    const bezRozpadu = (co) => (maGa ? `GA4 za období neposlalo ${co}.` : bezGaTabulka);
+
+    const navstevy = M.ga4.kanaly.reduce((s, k) => s + k.navstevy, 0);
+    vyplnTabulku($('[data-mk-ga-kanaly]'), [
+      ['Kanál'], ['Návštěvy', 1], ['Podíl'], ['Nákupy', 1, 1], ['Konv. míra', 1, 1, 'Nákupy GA4 / návštěvy kanálu'], ['Tržby GA4', 1, 2],
+    ], M.ga4.kanaly.map(k => [
+      nazevSeZnackou(barvaKanalu(k.skupina), k.popis), num(cele(k.navstevy), null, 'silne'), podilBunka(k.navstevy, navstevy, barvaKanalu(k.skupina)),
+      num(cele(k.nakupy)), num(pct2(k.konverzniPomer)), num(k.trzby ? kc(k.trzby) : '–'),
+    ]), maGa ? 'GA4 neposlalo rozpad podle kanálů.' : bezGaTabulka);
+
+    const vsechnyNavstevy = S.navstevy;
+    vyplnTabulku($('[data-mk-ga-kampane]'), [
+      ['Kampaň'], ['Návštěvy', 1], ['Podíl', 0, 0, 'Podíl ze všech návštěv v období'], ['Nákupy', 1, 1], ['Konv. míra', 1, 1, 'Nákupy GA4 / návštěvy z kampaně'], ['Tržby GA4', 1, 2],
+    ], M.ga4.kampane.map(c => [
+      nazevSeZnackou(barvaKanalu(c.skupina), c.nazev || '(bez názvu)', c.zdroj), num(cele(c.navstevy), null, 'silne'),
+      podilBunka(c.navstevy, vsechnyNavstevy, barvaKanalu(c.skupina)),
+      num(cele(c.nakupy)), num(pct2(c.konverzniPomer)), num(c.trzby ? kc(c.trzby) : '–'),
+    ]), bezRozpadu('kampaně'));
+
+    vyplnTabulku($('[data-mk-ga-stranky]'), [
+      ['Stránka'], ['Návštěvy', 1], ['Podíl', 0, 0, 'Podíl ze všech návštěv v období'], ['Nákupy', 1, 1], ['Konv. míra', 1, 1, 'Nákupy GA4 / návštěvy začínající na stránce'],
+    ], M.ga4.stranky.map(st => [
+      bunka('td', st.stranka, 'mk-dotaz mk-cesta', st.stranka), num(cele(st.navstevy), null, 'silne'),
+      podilBunka(st.navstevy, vsechnyNavstevy, B.prijmy),
+      num(cele(st.nakupy)), num(pct2(st.konverzniPomer)),
+    ]), bezRozpadu('vstupní stránky'));
+
+    vyplnTabulku($('[data-mk-ga-zeme]'), [
+      ['Země'], ['Návštěvy', 1], ['Podíl', 0, 0, 'Podíl ze všech návštěv v období'], ['Nákupy', 1, 1], ['Konv. míra', 1, 1, 'Nákupy GA4 / návštěvy ze země'],
+    ], M.ga4.zeme.map(z => [
+      bunka('td', z.nazev, null, z.kod), num(cele(z.navstevy), null, 'silne'),
+      podilBunka(z.navstevy, vsechnyNavstevy, B.prijmy),
+      num(cele(z.nakupy)), num(pct2(z.konverzniPomer)),
+    ]), bezRozpadu('země'));
 
     vyplnTabulku($('[data-mk-dotazy]'), [
       ['Dotaz'], ['Kliky', 1], ['Zobrazení', 1, 1], ['CTR', 1, 1], ['Pozice', 1, 0, 'Průměrná pozice ve výsledcích Google'],

@@ -1,0 +1,16 @@
+{
+  "dimensionHeaders": [{ "name": "date" }, { "name": "itemId" }],
+  "metricHeaders": [
+    { "name": "itemsViewed", "type": "TYPE_INTEGER" },
+    { "name": "itemsAddedToCart", "type": "TYPE_INTEGER" },
+    { "name": "itemsPurchased", "type": "TYPE_INTEGER" },
+    { "name": "itemRevenue", "type": "TYPE_CURRENCY" }
+  ],
+  "rows": [
+    { "dimensionValues": [{ "value": "20261005" }, { "value": "C03100" }], "metricValues": [{ "value": "16" }, { "value": "2" }, { "value": "1" }, { "value": "489" }] },
+    { "dimensionValues": [{ "value": "20261005" }, { "value": "VH-ANGORA5724" }], "metricValues": [{ "value": "41" }, { "value": "7" }, { "value": "3" }, { "value": "99.18" }] },
+    { "dimensionValues": [{ "value": "20261005" }, { "value": "(not set)" }], "metricValues": [{ "value": "5" }, { "value": "0" }, { "value": "0" }, { "value": "0" }] },
+    { "dimensionValues": [{ "value": "20261006" }, { "value": "C03100" }], "metricValues": [{ "value": "9" }, { "value": "0" }, { "value": "0" }, { "value": "0" }] }
+  ],
+  "rowCount": 4
+}

@@ -1,0 +1,15 @@
+{
+  "dimensionHeaders": [{ "name": "date" }, { "name": "landingPage" }],
+  "metricHeaders": [
+    { "name": "sessions", "type": "TYPE_INTEGER" },
+    { "name": "totalUsers", "type": "TYPE_INTEGER" },
+    { "name": "ecommercePurchases", "type": "TYPE_INTEGER" }
+  ],
+  "rows": [
+    { "dimensionValues": [{ "value": "20261005" }, { "value": "/" }], "metricValues": [{ "value": "60" }, { "value": "55" }, { "value": "1" }] },
+    { "dimensionValues": [{ "value": "20261005" }, { "value": "/produkty/C03100" }], "metricValues": [{ "value": "21" }, { "value": "20" }, { "value": "2" }] },
+    { "dimensionValues": [{ "value": "20261005" }, { "value": "" }], "metricValues": [{ "value": "3" }, { "value": "3" }, { "value": "0" }] },
+    { "dimensionValues": [{ "value": "20261006" }, { "value": "/" }], "metricValues": [{ "value": "48" }, { "value": "44" }, { "value": "0" }] }
+  ],
+  "rowCount": 4
+}

@@ -1,7 +1,7 @@
 <%
   // Výkon po produktech, kategoriích a skupinách (src/marketing/produkty.js):
-  // prodeje z objednávek, náklady z Google Ads a Heureky, názvy a kategorie
-  // ze snímku feedu. Všechny částky bez DPH.
+  // prodeje z objednávek, náklady z Google Ads a Heureky, zobrazení a košíky
+  // na webu z GA4, názvy a kategorie ze snímku feedu. Všechny částky bez DPH.
   const cislo = n => n == null ? '–' : Number(n).toLocaleString('cs-CZ', { maximumFractionDigits: 2 });
   const kc = n => n == null ? '–' : Number(n).toLocaleString('cs-CZ', { maximumFractionDigits: 0 }) + ' Kč';
   const procenta = n => n == null ? '–' : Number(n).toLocaleString('cs-CZ', { maximumFractionDigits: 1 }) + ' %';
@@ -19,8 +19,8 @@
   const maFiltr = Boolean(volby.stitek || volby.hledat);
   const produktovy = volby.pohled === 'produkty';
   const posledniUroven = k => String(k || '').split(/\s+[|>]\s+/).filter(Boolean).pop() || '';
-  const tonStitku = k => stitky[k].zavazny ? 'chyba' : 'info';
-  const popisRazeni = { naklady: 'Náklady', trzby: 'Tržby', marze: 'Marže', pno: 'PNO', kusy: 'Kusy', objednavky: 'Objednávky', kliky: 'Kliky', nazev: 'Název' };
+  const tonStitku = k => stitky[k].ton || (stitky[k].zavazny ? 'chyba' : 'info');
+  const popisRazeni = { naklady: 'Náklady', trzby: 'Tržby', marze: 'Marže', pno: 'PNO', kusy: 'Kusy', objednavky: 'Objednávky', kliky: 'Kliky', zobrazeniWebu: 'Zobrazení na webu', nazev: 'Název' };
   // Bublina u tržeb: rozpad podle kanálu posledního dotyku objednávky.
   const rozpadKanalu = r => Object.entries(r.kanaly).filter(([, v]) => v > 0).map(([k, v]) => `${kanalPopis[k] || k}: ${kc(v)}`).join('\n');
   const rozpadNakladu = r => Object.entries(r.nakladyPlatforem).filter(([, v]) => v > 0).map(([k, v]) => `${platformaPopis[k] || k}: ${kc(v)}`).join('\n');
@@ -41,7 +41,7 @@
 <div class="page-header">
   <div class="page-header-left">
     <h1><% if (can('marketing.prehled')) { %><a href="/marketing<%- dotaz(shop) %>" style="color:var(--text-muted);text-decoration:none;">Marketing</a><% } else { %><span style="color:var(--text-muted);">Marketing</span><% } %> / Produkty</h1>
-    <p><%= shop ? shop.name + ' · ' : '' %>prodeje z objednávek, náklady Google Ads a Heureky po produktech · <%= volby.obdobi.rozsah %> · částky bez DPH</p>
+    <p><%= shop ? shop.name + ' · ' : '' %>prodeje z objednávek, náklady Google Ads a Heureky a zobrazení na webu (GA4) po produktech · <%= volby.obdobi.rozsah %> · částky bez DPH</p>
   </div>
 </div>
 
@@ -80,6 +80,11 @@
     <div class="kpi-label">PNO produktů</div>
     <div class="kpi-value"><%= procenta(souhrn.pno) %></div>
     <div class="kpi-formula">náklady po produktech / tržby za zboží</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Zobrazení na webu</div>
+    <div class="kpi-value"><%= souhrn.maWeb ? cislo(souhrn.zobrazeniWebu) : '–' %></div>
+    <div class="kpi-formula"><%= souhrn.maWeb ? 'do košíku ' + cislo(souhrn.doKosiku) + ' · GA4, jen návštěvy se souhlasem' : 'bez dat z Google Analytics 4' %></div>
   </div>
 </div>
 
@@ -132,10 +137,12 @@
         <th class="num">Náklady</th>
         <th class="num">PNO</th>
         <th class="num hide-mobile">Kliky</th>
+        <th class="num hide-mobile" title="Kolikrát se produkt zobrazil na webu (GA4, jen návštěvy se souhlasem)">Zobr. webu</th>
+        <th class="num hide-mobile" title="Objednávky One SEIL / zobrazení na webu (GA4)">Obj. / zobr.</th>
       </tr></thead>
       <tbody>
         <% if (!radky.length) { %>
-        <tr><td colspan="9"><div class="prazdno">
+        <tr><td colspan="11"><div class="prazdno">
           <% if (maFiltr) { %><strong>Filtru nic neodpovídá</strong><a href="<%= odkaz({ stitek: '', hledat: '' }) %>" class="btn btn-outline btn-sm">Zrušit filtr</a>
           <% } else { %><strong>Za období žádné prodeje ani náklady po produktech</strong>Zkuste delší období.<% } %>
         </div></td></tr>
@@ -160,6 +167,8 @@
           <td class="num" title="<%= rozpadNakladu(r) %>"><%= r.naklady > 0 ? kc(r.naklady) : '–' %></td>
           <td class="num"><%= procenta(r.pno) %></td>
           <td class="num hide-mobile"><%= r.kliky ? cislo(r.kliky) : '–' %></td>
+          <td class="num hide-mobile"<%- r.doKosiku ? ' title="Do košíku ' + cislo(r.doKosiku) + '×"' : '' %>><%= r.zobrazeniWebu ? cislo(r.zobrazeniWebu) : '–' %></td>
+          <td class="num hide-mobile"><%= procenta(r.objNaZobrazeni) %></td>
         </tr>
         <% }) %>
       </tbody>
@@ -171,6 +180,8 @@
   Tržby a marže jsou z objednávek One SEIL (bez storen a neúspěšných plateb), kanál podle posledního dotyku před objednávkou.
   Náklady jsou z Google Ads a Heureky po produktech, párované podle kódu bez ohledu na velikost písmen.
   „Utrácí bez prodeje“ = aspoň <%= kc(prahUtraty) %> nákladů bez objednávky; „Ztrátový“ = náklady vyšší než marže.
+  Zobrazení na webu a košíky jsou z Google Analytics 4 (jen návštěvy se souhlasem s měřením);
+  „Prohlížený, neprodává“ = aspoň <%= cislo(prahZobrazeni) %> zobrazení bez objednávky.
 </p>
 <% } else { %>
 <div class="card" style="margin-bottom:24px;"><div class="prazdno"><strong>Žádný aktivní e-shop</strong></div></div>

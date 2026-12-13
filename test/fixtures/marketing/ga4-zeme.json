@@ -1,0 +1,15 @@
+{
+  "dimensionHeaders": [{ "name": "date" }, { "name": "countryId" }],
+  "metricHeaders": [
+    { "name": "sessions", "type": "TYPE_INTEGER" },
+    { "name": "totalUsers", "type": "TYPE_INTEGER" },
+    { "name": "ecommercePurchases", "type": "TYPE_INTEGER" }
+  ],
+  "rows": [
+    { "dimensionValues": [{ "value": "20261005" }, { "value": "CZ" }], "metricValues": [{ "value": "130" }, { "value": "118" }, { "value": "3" }] },
+    { "dimensionValues": [{ "value": "20261005" }, { "value": "SK" }], "metricValues": [{ "value": "9" }, { "value": "8" }, { "value": "0" }] },
+    { "dimensionValues": [{ "value": "20261005" }, { "value": "(not set)" }], "metricValues": [{ "value": "3" }, { "value": "2" }, { "value": "0" }] },
+    { "dimensionValues": [{ "value": "20261006" }, { "value": "CZ" }], "metricValues": [{ "value": "101" }, { "value": "96" }, { "value": "0" }] }
+  ],
+  "rowCount": 4
+}

@@ -4,23 +4,40 @@
  * GA4 je jediná platforma, která vidí trychtýř návštěvy (relace → zobrazení
  * produktu → košík → pokladna → nákup) a zdroj návštěv po kanálech; náklady
  * nemá a tržby z ní jsou jen pro porovnání – bez souhlasu s analytikou
- * nákup nevidí (hlavička ../kpi.js). Stahují se dva reporty:
+ * nákup nevidí (hlavička ../kpi.js). Reporty jsou v seznamu `REPORTY`
+ * a stahují se v tomto pořadí:
  *
  *  A. součty po dnech: dimenze `date`, metriky sessions, totalUsers,
  *     newUsers, engagementRate, itemsViewed, addToCarts, checkouts,
  *     ecommercePurchases, purchaseRevenue → řádek `segment_kind = ''`
  *     (newUsers a engagementRate se stahují podle plánu D9, do tabulky
  *     zatím nejdou – nemají sloupec);
- *  B. kanály: dimenze `date` × `sessionSourceMedium`, metriky sessions,
- *     totalUsers, ecommercePurchases, purchaseRevenue → `segment_kind =
- *     'channel'`, segment doslova „google / cpc“, jak ho GA4 vrací; na
- *     kanál Seilu ho překládá `kanalZeSegmentuGa4()` v ../kpi.js. Rozpad
- *     po kampaních (sessionCampaignName) se v první verzi nestahuje.
+ *  B. kanály: `date` × `sessionSourceMedium` → `segment_kind = 'channel'`,
+ *     segment doslova „google / cpc“, jak ho GA4 vrací; na kanál Seilu ho
+ *     překládá `kanalZeSegmentuGa4()` v ../kpi.js;
+ *  C. kampaně: `date` × `sessionCampaignName` × `sessionSourceMedium` →
+ *     `'campaign'`, segment „název · zdroj / médium“ (`segmentKampane()`),
+ *     ať jde poznat, odkud kampaň je (Google Ads „Campaign #1 · google /
+ *     cpc“, Meta z UTM „katalog · facebook / cpc“). Názvy v závorkách
+ *     („(direct)“, „(organic)“, „(referral)“, „(not set)“) GA4 dává
+ *     návštěvám bez kampaně – ty už jsou v kanálech, proto se vynechají;
+ *  D. produkty: `date` × `itemId` → `'product'`, metriky na úrovni položky
+ *     (itemsViewed, itemsAddedToCart, itemsPurchased, itemRevenue) do
+ *     sloupců trychtýře. ID položky je SKU e-shopu („C03100“,
+ *     „VH-ANGORA5724“), stránka Produkty ho páruje s objednávkami podle
+ *     kódu bez ohledu na velikost písmen;
+ *  E. vstupní stránky: `date` × `landingPage` (cesta bez domény a query)
+ *     → `'page'`, jen `TOP_STRANEK` nejnavštěvovanějších na den;
+ *  F. země: `date` × `countryId` (ISO kód, „CZ“) → `'country'`.
  *
- * Dva runReporty místo batchRunReports: stránkují se každý zvlášť
- * (limit/offset platí na jeden report) a kvóta tokenů je stejná. Volají se
- * za sebou, ne souběžně – GA4 povoluje 10 souběžných požadavků na property
- * a noční sync může běžet pro víc e-shopů.
+ * Rozpady (B–F) jsou doplňkové: do KPI jde jen součet dne, ostatní
+ * stránky je čtou s filtrem `platform = 'ga4'` a druhem segmentu.
+ *
+ * Reporty se volají jeden po druhém, ne batchRunReports: stránkují se každý
+ * zvlášť (limit/offset platí na jeden report) a kvóta tokenů je stejná.
+ * Souběžně ne – GA4 povoluje 10 souběžných požadavků na property a noční
+ * sync může běžet pro víc e-shopů. Šest reportů za okno stojí desítky
+ * tokenů z 200 000 na den.
  *
  * ## Datum a pásmo
  *
@@ -39,7 +56,7 @@
 
 import { AdapterError, zpravaOvereni } from './chyby.js';
 import { googleVolani } from './google.js';
-import { cislo, datumZOdpovedi, jenCislice, normalizujRadky, souctyPoDnech } from './spolecne.js';
+import { cislo, datumZOdpovedi, jenCislice, normalizujRadky, souctyPoDnech, topNaDen } from './spolecne.js';
 
 export const platform = 'ga4';
 export const popis = 'Google Analytics 4';
@@ -63,6 +80,104 @@ export const METRIKY_SOUCTU = [
   'itemsViewed', 'addToCarts', 'checkouts', 'ecommercePurchases', 'purchaseRevenue',
 ];
 export const METRIKY_KANALU = ['sessions', 'totalUsers', 'ecommercePurchases', 'purchaseRevenue'];
+export const METRIKY_KAMPANI = ['sessions', 'totalUsers', 'ecommercePurchases', 'purchaseRevenue'];
+export const METRIKY_PRODUKTU = ['itemsViewed', 'itemsAddedToCart', 'itemsPurchased', 'itemRevenue'];
+export const METRIKY_STRANEK = ['sessions', 'totalUsers', 'ecommercePurchases'];
+export const METRIKY_ZEMI = ['sessions', 'totalUsers', 'ecommercePurchases'];
+
+/** Kolik řádků rozpadu se na den nejvýš uloží (pojistka pro velký katalog nebo web). */
+export const TOP_KAMPANI = 100;
+export const TOP_PRODUKTU = 500;
+export const TOP_STRANEK = 50;
+export const TOP_ZEMI = 50;
+
+/** Oddělovač názvu kampaně a zdroje / média v segmentu („katalog · facebook / cpc“). */
+export const ODDELOVAC_KAMPANE = ' · ';
+
+/** Nejdelší název kampaně v segmentu – zbytek z 300 znaků segmentu zůstane zdroji. */
+const MAX_DELKA_KAMPANE = 200;
+
+/**
+ * Metrika GA4 → sloupec marketing_daily_stats. Metriky na úrovni položky
+ * (report produktů) jdou do týchž sloupců trychtýře jako metriky události
+ * v součtu dne. Co tu není (newUsers, engagementRate), se stahuje, ale
+ * neukládá.
+ */
+export const SLOUPEC_METRIKY = {
+  sessions: 'sessions',
+  totalUsers: 'total_users',
+  itemsViewed: 'view_item',
+  addToCarts: 'add_to_cart',
+  checkouts: 'begin_checkout',
+  ecommercePurchases: 'purchase',
+  purchaseRevenue: 'purchase_revenue',
+  itemsAddedToCart: 'add_to_cart',
+  itemsPurchased: 'purchase',
+  itemRevenue: 'purchase_revenue',
+};
+
+/**
+ * Hodnota dimenze jako segment: chybějící dimenze (odpověď bez ní) → null,
+ * řádek se zahodí; prázdná hodnota → „(not set)“, jak ji GA4 jinde píše.
+ */
+function hodnotaDimenze(dimenze, nazev) {
+  if (!dimenze || dimenze[nazev] === undefined) return null;
+  return String(dimenze[nazev] ?? '').trim() || '(not set)';
+}
+
+/**
+ * Segment kampaně „název · zdroj / médium“; název v závorkách (návštěva
+ * bez kampaně) nebo chybějící → null. Název se zkrátí, ať se zdroj vejde
+ * do 300 znaků segmentu.
+ */
+export function segmentKampane(nazev, zdroj) {
+  const kampan = String(nazev ?? '').trim().slice(0, MAX_DELKA_KAMPANE).trim();
+  if (!kampan || /^\(.*\)$/.test(kampan)) return null;
+  const sm = String(zdroj ?? '').trim();
+  return sm ? `${kampan}${ODDELOVAC_KAMPANE}${sm}` : kampan;
+}
+
+/** Segment kampaně zpět na `{ nazev, zdroj }` (oddělovač poslední v textu). */
+export function rozlozKampan(segment) {
+  const s = String(segment ?? '');
+  const i = s.lastIndexOf(ODDELOVAC_KAMPANE);
+  return i < 0 ? { nazev: s, zdroj: '' } : { nazev: s.slice(0, i), zdroj: s.slice(i + ODDELOVAC_KAMPANE.length) };
+}
+
+/**
+ * Reporty v pořadí volání (hlavička). `druh` je segment_kind řádků,
+ * `segment(dimenze)` text segmentu (null = řádek se zahodí), `top` ořízne
+ * každý den na nejvýš tolik řádků podle metrik v `poradi`.
+ */
+export const REPORTY = [
+  { klic: 'soucty', nazev: 'součty', dimenze: ['date'], metriky: METRIKY_SOUCTU, druh: '', segment: () => '' },
+  {
+    klic: 'kanaly', nazev: 'kanály', dimenze: ['date', 'sessionSourceMedium'], metriky: METRIKY_KANALU, druh: 'channel',
+    segment: (d) => hodnotaDimenze(d, 'sessionSourceMedium'),
+  },
+  {
+    klic: 'kampane', nazev: 'kampaně', dimenze: ['date', 'sessionCampaignName', 'sessionSourceMedium'], metriky: METRIKY_KAMPANI, druh: 'campaign',
+    segment: (d) => (d?.sessionCampaignName === undefined ? null : segmentKampane(d.sessionCampaignName, d.sessionSourceMedium)),
+    top: TOP_KAMPANI, poradi: ['sessions', 'purchase'],
+  },
+  {
+    klic: 'produkty', nazev: 'produkty', dimenze: ['date', 'itemId'], metriky: METRIKY_PRODUKTU, druh: 'product',
+    segment: (d) => { const id = hodnotaDimenze(d, 'itemId'); return id === '(not set)' ? null : id; },
+    top: TOP_PRODUKTU, poradi: ['view_item', 'add_to_cart', 'purchase'],
+  },
+  {
+    klic: 'stranky', nazev: 'vstupní stránky', dimenze: ['date', 'landingPage'], metriky: METRIKY_STRANEK, druh: 'page',
+    segment: (d) => hodnotaDimenze(d, 'landingPage'),
+    top: TOP_STRANEK, poradi: ['sessions', 'purchase'],
+  },
+  {
+    klic: 'zeme', nazev: 'země', dimenze: ['date', 'countryId'], metriky: METRIKY_ZEMI, druh: 'country',
+    segment: (d) => hodnotaDimenze(d, 'countryId'),
+    top: TOP_ZEMI, poradi: ['sessions'],
+  },
+];
+
+const REPORT = Object.fromEntries(REPORTY.map(r => [r.klic, r]));
 
 /**
  * Nejvíc číslic, které ID property může mít. Property mají 9 číslic
@@ -91,12 +206,12 @@ export function propertyId(source) {
   return id;
 }
 
-/** Tělo reportu A (součty po dnech). */
-export function dotazSoucty(from, to, offset = 0) {
+/** Tělo runReportu pro report ze seznamu `REPORTY`. */
+export function dotazReportu(report, from, to, offset = 0) {
   return {
     dateRanges: [{ startDate: from, endDate: to }],
-    dimensions: [{ name: 'date' }],
-    metrics: METRIKY_SOUCTU.map(name => ({ name })),
+    dimensions: report.dimenze.map(name => ({ name })),
+    metrics: report.metriky.map(name => ({ name })),
     limit: LIMIT_RADKU,
     offset,
     keepEmptyRows: false,
@@ -104,17 +219,14 @@ export function dotazSoucty(from, to, offset = 0) {
   };
 }
 
+/** Tělo reportu A (součty po dnech). */
+export function dotazSoucty(from, to, offset = 0) {
+  return dotazReportu(REPORT.soucty, from, to, offset);
+}
+
 /** Tělo reportu B (den × zdroj / médium). */
 export function dotazKanaly(from, to, offset = 0) {
-  return {
-    dateRanges: [{ startDate: from, endDate: to }],
-    dimensions: [{ name: 'date' }, { name: 'sessionSourceMedium' }],
-    metrics: METRIKY_KANALU.map(name => ({ name })),
-    limit: LIMIT_RADKU,
-    offset,
-    keepEmptyRows: false,
-    returnPropertyQuota: true,
-  };
+  return dotazReportu(REPORT.kanaly, from, to, offset);
 }
 
 /**
@@ -140,46 +252,49 @@ export function radkyReportu(odpoved) {
   return vysledek;
 }
 
+/** Řádky jednoho reportu: datum, druh, segment a metriky podle `SLOUPEC_METRIKY`. */
+function radkyZReportu(report, odpoved) {
+  const radky = [];
+  for (const { dimenze, metriky } of radkyReportu(odpoved)) {
+    const segment = report.segment(dimenze);
+    if (segment == null) continue;
+    const r = { platform, date: datumZOdpovedi(dimenze.date), segment_kind: report.druh, segment };
+    for (const [nazev, hodnota] of Object.entries(metriky)) {
+      const sloupec = SLOUPEC_METRIKY[nazev];
+      if (sloupec) r[sloupec] = cislo(hodnota);
+    }
+    radky.push(r);
+  }
+  return report.top ? topNaDen(radky, report.poradi, report.top) : radky;
+}
+
 /**
- * `{ soucty, kanaly }` (každé odpověď runReportu nebo pole stránek) →
- * řádky: denní součet z reportu A, kanály z reportu B, chybějící součty
- * dopočítané z kanálů (viz hlavička). Čistá funkce; `ctx.varovani` sbírá
- * varování ze součtů.
+ * Odpovědi reportů `{ soucty, kanaly, kampane, … }` (každá odpověď
+ * runReportu nebo pole stránek; chybějící = report bez řádků) → řádky:
+ * denní součet z reportu A, chybějící součty dopočítané z kanálů (viz
+ * hlavička), pak rozpady. Čistá funkce; `ctx.varovani` sbírá varování ze
+ * součtů.
  */
 export function parsuj(odpoved, ctx = {}) {
-  const soucty = radkyReportu(odpoved?.soucty).map(({ dimenze, metriky }) => ({
-    platform, date: datumZOdpovedi(dimenze.date), segment_kind: '', segment: '',
-    sessions: cislo(metriky.sessions),
-    total_users: cislo(metriky.totalUsers),
-    view_item: cislo(metriky.itemsViewed),
-    add_to_cart: cislo(metriky.addToCarts),
-    begin_checkout: cislo(metriky.checkouts),
-    purchase: cislo(metriky.ecommercePurchases),
-    purchase_revenue: cislo(metriky.purchaseRevenue),
-  }));
-  const kanaly = radkyReportu(odpoved?.kanaly).map(({ dimenze, metriky }) => ({
-    platform, date: datumZOdpovedi(dimenze.date), segment_kind: 'channel',
-    segment: String(dimenze.sessionSourceMedium ?? '').trim() || '(not set)',
-    sessions: cislo(metriky.sessions),
-    total_users: cislo(metriky.totalUsers),
-    purchase: cislo(metriky.ecommercePurchases),
-    purchase_revenue: cislo(metriky.purchaseRevenue),
-  }));
+  const podleReportu = Object.fromEntries(REPORTY.map(r => [r.klic, radkyZReportu(r, odpoved?.[r.klic])]));
+  const { soucty, kanaly } = podleReportu;
 
   const dnySouctu = new Set(soucty.map(r => r.date));
   const dopocitane = souctyPoDnech(kanaly.filter(r => r.date && !dnySouctu.has(r.date)), ctx);
   if (dopocitane.length && Array.isArray(ctx.varovani)) {
     ctx.varovani.push(`GA4: součet dne ${dopocitane.map(r => r.date).join(', ')} v reportu A chybí, dopočítán z kanálů (bez trychtýře)`);
   }
-  return [...soucty, ...dopocitane, ...kanaly];
+  const rozpady = REPORTY.filter(r => r.klic !== 'soucty').flatMap(r => podleReportu[r.klic]);
+  return [...soucty, ...dopocitane, ...rozpady];
 }
 
-async function stahniReport(id, dotaz, { from, to, log, sleep, googleJsonImpl, nazev }) {
+async function stahniReport(id, report, { from, to, log, sleep, googleJsonImpl }) {
   const stranky = [];
   let offset = 0;
   for (let i = 0; i < MAX_STRANEK; i++) {
     const odpoved = await googleVolani(`${DATA_API}/properties/${id}:runReport`, {
-      method: 'POST', body: dotaz(from, to, offset), scopes: [SCOPE], platform, nazev, log, sleep, googleJsonImpl,
+      method: 'POST', body: dotazReportu(report, from, to, offset), scopes: [SCOPE], platform,
+      nazev: `GA4 runReport (${report.nazev})`, log, sleep, googleJsonImpl,
     });
     stranky.push(odpoved);
     const n = odpoved?.rows?.length ?? 0;
@@ -192,10 +307,12 @@ async function stahniReport(id, dotaz, { from, to, log, sleep, googleJsonImpl, n
 /** Normalizované řádky GA4 za okno [from, to]. `googleJsonImpl` a `sleep` jen pro testy. */
 export async function fetchDaily({ source, from, to, log, sleep, googleJsonImpl } = {}) {
   const id = propertyId(source);
-  const soucty = await stahniReport(id, dotazSoucty, { from, to, log, sleep, googleJsonImpl, nazev: 'GA4 runReport (součty)' });
-  const kanaly = await stahniReport(id, dotazKanaly, { from, to, log, sleep, googleJsonImpl, nazev: 'GA4 runReport (kanály)' });
+  const odpovedi = {};
+  for (const report of REPORTY) {
+    odpovedi[report.klic] = await stahniReport(id, report, { from, to, log, sleep, googleJsonImpl });
+  }
   const varovani = [];
-  const radky = parsuj({ soucty, kanaly }, { from, to, varovani });
+  const radky = parsuj(odpovedi, { from, to, varovani });
   return normalizujRadky(radky, { from, to, platform, log, nazev: `GA4 ${from}–${to}`, varovani });
 }
 

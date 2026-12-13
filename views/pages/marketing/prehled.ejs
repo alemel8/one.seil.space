@@ -6,8 +6,10 @@
                  a nákladů, odkud chodí objednávky; reklama a návštěvnost
     Kampaně      platformy (zobrazení, kliky, CTR, CPC, konverze, PNO),
                  kampaně a náklady po platformách
-    Návštěvnost  GA4 (návštěvy, cesta zákazníka, kanály), Search Console,
-                 Merchant Center a statistiky e-shopu
+    Návštěvnost  GA4 (návštěvy, cesta zákazníka, kanály, kampaně, vstupní
+                 stránky, země), Search Console, Merchant Center
+                 a statistiky e-shopu; karty pod sebou přes celou šířku,
+                 stránka se posouvá
     Náklady      náklady z API, ručně a z přijatých faktur, faktury
                  reklamních dodavatelů a srovnání po měsících
 
@@ -195,6 +197,30 @@
         <div class="fp-tabulka-obal"><table class="data-table mk-tabulka" data-mk-ga-kanaly></table></div>
       </div>
 
+      <div class="dc mk-tabulka-karta" data-finance style="grid-area:gk;<%= poradi() %>">
+        <div class="dc-hlava">
+          <h2 class="dc-titulek">Kampaně podle GA4</h2>
+          <span class="dc-pozn">název kampaně z odkazu (UTM) nebo Google Ads, bez nákladů</span>
+        </div>
+        <div class="fp-tabulka-obal"><table class="data-table mk-tabulka" data-mk-ga-kampane></table></div>
+      </div>
+
+      <div class="dc mk-tabulka-karta" data-finance style="grid-area:vs;<%= poradi() %>">
+        <div class="dc-hlava">
+          <h2 class="dc-titulek">Vstupní stránky</h2>
+          <span class="dc-pozn">GA4: první stránka návštěvy</span>
+        </div>
+        <div class="fp-tabulka-obal"><table class="data-table mk-tabulka" data-mk-ga-stranky></table></div>
+      </div>
+
+      <div class="dc mk-tabulka-karta" data-finance style="grid-area:ze;<%= poradi() %>">
+        <div class="dc-hlava">
+          <h2 class="dc-titulek">Země</h2>
+          <span class="dc-pozn">GA4: odkud návštěva přišla</span>
+        </div>
+        <div class="fp-tabulka-obal"><table class="data-table mk-tabulka" data-mk-ga-zeme></table></div>
+      </div>
+
       <div class="dc mk-tabulka-karta" data-finance style="grid-area:sc;<%= poradi() %>">
         <div class="dc-hlava">
           <h2 class="dc-titulek">Hledané dotazy</h2>
@@ -203,15 +229,14 @@
         <div class="fp-tabulka-obal"><table class="data-table mk-tabulka" data-mk-dotazy></table></div>
       </div>
 
-      <div class="mk-sloupec" style="grid-area:pr;<%= poradi() %>">
-        <div class="dc" data-finance>
-          <div class="dc-hlava"><h2 class="dc-titulek">Merchant Center</h2><span class="dc-pozn" data-mk-merchant-pozn></span></div>
-          <dl class="mk-cisla" data-mk-merchant></dl>
-        </div>
-        <div class="dc" data-finance>
-          <div class="dc-hlava"><h2 class="dc-titulek">Z e-shopu</h2><span class="dc-pozn">hledání a košíky</span></div>
-          <dl class="mk-cisla" data-mk-eshop></dl>
-        </div>
+      <div class="dc" data-finance style="grid-area:mc;<%= poradi() %>">
+        <div class="dc-hlava"><h2 class="dc-titulek">Merchant Center</h2><span class="dc-pozn" data-mk-merchant-pozn></span></div>
+        <dl class="mk-cisla" data-mk-merchant></dl>
+      </div>
+
+      <div class="dc" data-finance style="grid-area:es;<%= poradi() %>">
+        <div class="dc-hlava"><h2 class="dc-titulek">Z e-shopu</h2><span class="dc-pozn">hledání a košíky</span></div>
+        <dl class="mk-cisla" data-mk-eshop></dl>
       </div>
     </section>
 

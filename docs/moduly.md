@@ -1781,9 +1781,12 @@ tržby, náklady, PNO, objednávky s CPA, zobrazení, kliky, CTR, návštěvy,
 konverzní míra, graf tržeb a nákladů a odkud chodí objednávky (kanály
 s podílem a PNO). **Kampaně** – platformy (zobrazení, kliky, CTR, CPC,
 náklady, konverze, objednávky a tržby podle atribuce Seilu, PNO), kampaně
-s ROAS a náklady po platformách nad sebou. **Návštěvnost** – GA4 (návštěvy,
-uživatelé, cesta zákazníka, kanály), Search Console s dotazy, Merchant Center
-a statistiky e-shopu. **Náklady** – z API, ručně a z faktur, faktury
+s ROAS a náklady po platformách nad sebou (jen placené platformy; kampaně
+z GA4 sem nepatří). **Návštěvnost** – GA4 (návštěvy, uživatelé, cesta
+zákazníka, kanály, kampaně podle UTM a Google Ads, vstupní stránky, země),
+Search Console s dotazy, Merchant Center a statistiky e-shopu; karty jsou pod
+sebou přes celou šířku a na velkém okně se stránka posouvá sama (rozšíření
+GA4 z 13. 12. 2026). **Náklady** – z API, ručně a z faktur, faktury
 reklamních dodavatelů a srovnání fakturovaného s naměřeným po měsících.
 
 Data skládá `dataMarketingu()` v `src/marketing/stranka.js` jedním průchodem
@@ -3220,12 +3223,18 @@ název“). Páruje se podle SKU bez ohledu na velikost písmen. **Název,
 kategorie a skupina** jsou ze snímku feedu (etapa A, přednost Google feed;
 skupina = `item_group_id` uložené v `detail.skupina`); produkt mimo feed má
 kategorii „Mimo feed“. Pod dlaždicemi stojí, kolik z nákladů platformy je
-rozepsáno po produktech (zbytek jsou kampaně ve vyhledávání).
+rozepsáno po produktech (zbytek jsou kampaně ve vyhledávání). **Web** je
+z GA4 (`platform = 'ga4'`, `segment_kind = 'product'`, ID položky = SKU):
+zobrazení produktu, přidání do košíku a poměr objednávek One SEIL
+k zobrazením (sloupce Zobr. webu a Obj. / zobr., dlaždice Zobrazení na webu);
+GA4 vidí jen návštěvy se souhlasem.
 
 Štítky: **Utrácí bez prodeje** (aspoň 100 Kč nákladů a žádná objednávka),
 **Ztrátový** (náklady vyšší než marže; jen se známou marží), **Prodává bez
 reklamy** (objednávky bez nákladu, jen když e-shop má náklady po produktech),
-**Zamítnutý ve feedu** (Merchant Center). Filtr štítku, hledání bez diakritiky,
+**Zamítnutý ve feedu** (Merchant Center), **Prohlížený, neprodává** (aspoň
+30 zobrazení na webu podle GA4 a žádná objednávka; práh schválil majitel
+13. 12. 2026). Filtr štítku, hledání bez diakritiky,
 řazení a stránkování jsou nad seznamem sečteným v paměti; export
 `/marketing/produkty/export.csv` vezme celý seznam se stejným filtrem.
 Náklady po produktech ukládá Google Ads od nasazení etapy B: noční přepis

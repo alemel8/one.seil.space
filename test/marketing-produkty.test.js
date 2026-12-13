@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  BEZ_SKUPINY, MIMO_FEED, PRAH_UTRATY, filtrujARad, klicHeureky, nazevSkupiny, pno, proHledani, sestavProdukty,
+  BEZ_SKUPINY, MIMO_FEED, PRAH_UTRATY, PRAH_ZOBRAZENI, RAZENI, STITKY, filtrujARad, klicHeureky, nazevSkupiny, pno, proHledani, sestavProdukty,
 } from '../src/marketing/produkty.js';
 
 const KDY = '2026-12-01T10:00:00Z';
@@ -114,13 +114,53 @@ test('souhrn: součty, objednávky jednou, štítky a pokrytí nákladů platfor
   assert.equal(souhrn.trzby, 400 + 100 + 100 + 100);
   assert.equal(souhrn.naklady, 50 + 150 + 30 + 20);
   assert.equal(souhrn.pno, 35.71);
-  assert.deepEqual(souhrn.stitky, { utraci_bez_prodeje: 1, ztratovy: 1, bez_reklamy: 1, zamitnuty: 1 });
+  assert.deepEqual(souhrn.stitky, { utraci_bez_prodeje: 1, ztratovy: 1, bez_reklamy: 1, zamitnuty: 1, prohlizeny_neprodava: 0 });
+  assert.equal(souhrn.maWeb, false, 'bez řádků GA4 web chybí');
+  assert.equal(souhrn.zobrazeniWebu, 0);
   assert.deepEqual(souhrn.pokryti, [
     { platform: 'google_ads', celkem: 300, poProduktech: 230, bezProduktu: 0 },
     { platform: 'heureka', celkem: 27, poProduktech: 20, bezProduktu: 7 },
   ]);
   assert.equal(souhrn.maFeed, true);
   assert.equal(souhrn.maSkupiny, true);
+});
+
+test('web z GA4: zobrazení a košíky po SKU, poměr objednávek a štítek Prohlížený, neprodává od 30 zobrazení', () => {
+  assert.equal(PRAH_ZOBRAZENI, 30, 'práh schválený majitelem 13. 12. 2026');
+  const web = [
+    { segment: 'T02007', zobrazeni: 80, kosik: 6, nakupy: 2 },         // prodává (2 objednávky)
+    { segment: 'vh-2', zobrazeni: PRAH_ZOBRAZENI, kosik: 3, nakupy: 0 }, // jen ve feedu, bez objednávky → štítek
+    { segment: 'NOVY-1', zobrazeni: PRAH_ZOBRAZENI - 1, kosik: 0 },   // pod prahem
+    { segment: 'DOPRAVA', zobrazeni: 99 },                              // pseudo-položka se přeskočí
+    { segment: '', zobrazeni: 5 },
+  ];
+  const { produkty, souhrn, skupiny } = sestav({ web });
+  const t = najdi(produkty, 't02007');
+  assert.equal(t.zobrazeniWebu, 80);
+  assert.equal(t.doKosiku, 6);
+  assert.equal(t.objNaZobrazeni, 2.5, '2 objednávky / 80 zobrazení');
+  assert.ok(!t.stitky.includes('prohlizeny_neprodava'));
+
+  const v = najdi(produkty, 'vh-2');
+  assert.equal(v.nazev, 'Molise - Beige', 'produkt jen z webu dostane název z feedu');
+  assert.equal(v.objednavky, 0);
+  assert.equal(v.objNaZobrazeni, 0);
+  assert.deepEqual(v.stitky, ['prohlizeny_neprodava']);
+  assert.deepEqual(najdi(produkty, 'novy-1').stitky, [], 'pod prahem bez štítku');
+  assert.equal(najdi(produkty, 'doprava'), undefined);
+  assert.equal(najdi(produkty, 'x-999').objNaZobrazeni, null, 'bez zobrazení není poměr');
+
+  assert.equal(souhrn.maWeb, true);
+  assert.equal(souhrn.zobrazeniWebu, 80 + PRAH_ZOBRAZENI + PRAH_ZOBRAZENI - 1);
+  assert.equal(souhrn.doKosiku, 9);
+  assert.equal(souhrn.stitky.prohlizeny_neprodava, 1);
+  const molise = skupiny.find(s => s.klic === 'molise');
+  assert.equal(molise.zobrazeniWebu, PRAH_ZOBRAZENI, 'skupina sčítá zobrazení');
+  assert.ok(!molise.stitky.includes('prohlizeny_neprodava'), 'skupina Molise prodává (VH-1)');
+
+  assert.ok(RAZENI.has('zobrazeniWebu'), 'řadit jde i podle zobrazení');
+  assert.equal(filtrujARad(produkty, { razeni: 'zobrazeniWebu' })[0].klic, 't02007');
+  assert.equal(STITKY.prohlizeny_neprodava.ton, 'varovani');
 });
 
 test('kategorie a skupiny: součty přes produkty, objednávky jednou, název skupiny ze společného začátku', () => {

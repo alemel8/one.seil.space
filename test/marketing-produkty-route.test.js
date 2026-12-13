@@ -70,6 +70,12 @@ describe('stránka Produkty proti serveru', { skip: PRESKOCIT }, () => {
     await stat('heureka', '', '', 27, 5);
     await stat('heureka', 'product', 'VH-1 Molise - Black', 20, 4);
     await stat('heureka', 'product', 'karta 5', 7, 1);
+    // GA4: zobrazení na webu po SKU; VH-2 se prohlíží, ale neprodává.
+    const web = (segment, zobrazeni, kosik) => sql`
+      INSERT INTO marketing_daily_stats (shop_id, platform, date, segment_kind, segment, view_item, add_to_cart)
+      VALUES (${shop.id}, 'ga4', ${DNES}, 'product', ${segment}, ${zobrazeni}, ${kosik})`;
+    await web('T02007', 50, 4);
+    await web('VH-2', 40, 2);
 
     const [feed] = await sql`INSERT INTO marketing_feedy (shop_id, kanal) VALUES (${shop.id}, 'google') RETURNING id`;
     const polozka = (sku, nazev, kategorie, skupina, merchant = '') => sql`
@@ -119,6 +125,10 @@ describe('stránka Produkty proti serveru', { skip: PRESKOCIT }, () => {
     assert.match(html, /po produktech 230 Kč z 400 Kč nákladů platformy/);
     assert.match(html, /bez kódu položky/);
     assert.ok(html.includes('href="/marketing/produkty/export.csv?'), 'odkaz na CSV');
+    assert.ok(html.includes('Zobr. webu') && html.includes('Obj. / zobr.'), 'sloupce z GA4');
+    assert.ok(html.includes('Prohlížený, neprodává'), 'štítek u VH-2 (40 zobrazení, žádná objednávka)');
+    assert.ok(html.includes('badge-varovani'), 'štítek je varování');
+    assert.match(html, /Zobrazení na webu<\/div>\s*<div class="kpi-value">90</, 'součet zobrazení');
     // Výchozí řazení podle nákladů: zamítnutý (150 Kč) před tonerem (50 Kč).
     assert.ok(html.indexOf('Zamítnutý toner') < html.indexOf('Toner HP'));
   });
@@ -158,8 +168,9 @@ describe('stránka Produkty proti serveru', { skip: PRESKOCIT }, () => {
     assert.deepEqual([...bajty.subarray(0, 3)], [0xef, 0xbb, 0xbf], 'BOM pro Excel');
     const radky = bajty.subarray(3).toString('utf8').split('\n');
     assert.match(radky[0], /^"Kód";"Název";"Kategorie";"Skupina";"Kusy"/);
-    assert.match(radky[1], /^"T02007";"Toner HP";"Tonery > HP";"";"2";"1";"200";"200";"80";"";"50";"50";"0";"25";"5";""$/);
-    assert.equal(radky.length, 1 + 4);
+    assert.match(radky[0], /"Kliky";"Zobrazení na webu";"Do košíku";"Objednávky \/ zobrazení %";"Štítky"$/);
+    assert.match(radky[1], /^"T02007";"Toner HP";"Tonery > HP";"";"2";"1";"200";"200";"80";"";"50";"50";"0";"25";"5";"50";"4";"2";""$/);
+    assert.equal(radky.length, 1 + 5, 'i VH-2 jen z webu');
     const kategorie = await (await ctx.admin.get(`/marketing/produkty/export.csv?eshop=${ctx.shop.slug}&obdobi=30-dni&pohled=kategorie`)).text();
     assert.match(kategorie.split('\n')[0], /^"Kategorie";"Produktů";"Kusy"/);
   });

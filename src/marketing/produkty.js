@@ -13,6 +13,10 @@
  *   produkt s klikem) a Heureka (jen 50 nejdražších produktů na den, segment
  *   „ID název“). Náklady jsou bez DPH. Řádek Heureky bez ID položky („karta
  *   123“, „(bez položky)“) k produktu nepatří a počítá se do „bez produktu“.
+ * - **Web** z GA4 (`platform = 'ga4'`, `segment_kind = 'product'`): kolikrát
+ *   se produkt na webu zobrazil a kolikrát šel do košíku. ID položky v GA4
+ *   je SKU e-shopu, páruje se stejně jako reklama. GA4 vidí jen návštěvy se
+ *   souhlasem, čísla jsou proto spodní odhad; objednávky jsou vždy z One SEIL.
  * - **Název, kategorie a skupina** ze snímku feedu (etapa A,
  *   `marketing_feed_polozky` zapnutých feedů): přednost má Google feed, pak
  *   Meta, Heureka, Zboží.cz. Kategorie je `g:product_type` nebo CATEGORYTEXT,
@@ -32,6 +36,9 @@
  *   e-shop má v období nějaký náklad po produktech – jinak by štítek nesl
  *   každý prodaný produkt e-shopu bez Nákupů.
  * - Zamítnutý ve feedu: Merchant Center položku zamítl (stav ze snímku).
+ * - Prohlížený, neprodává: aspoň `PRAH_ZOBRAZENI` zobrazení na webu (GA4)
+ *   a žádná objednávka – zájem je, ale něco brání koupi (cena, dostupnost,
+ *   popis). Práh schválil majitel 13. 12. 2026.
  *
  * Výpočet je čistá funkce `sestavProdukty()` nad řádky z databáze, ať se dá
  * testovat bez databáze; SQL je v `dataProduktu()`.
@@ -50,6 +57,9 @@ export const PLATFORMA_POPIS = { google_ads: 'Google Ads', heureka: 'Heureka' };
 
 /** Od kolika Kč bez DPH bez jediné objednávky je produkt „Utrácí bez prodeje“. */
 export const PRAH_UTRATY = 100;
+
+/** Od kolika zobrazení na webu (GA4) za období bez objednávky je produkt „Prohlížený, neprodává“. */
+export const PRAH_ZOBRAZENI = 30;
 
 export const MIMO_FEED = 'Mimo feed';
 export const BEZ_KATEGORIE = 'Bez kategorie';
@@ -75,6 +85,10 @@ export const STITKY = {
     popis: 'Zamítnutý ve feedu', zavazny: true,
     vysvetleni: 'Merchant Center položku zamítl, v Nákupech Googlu se nezobrazuje.',
   },
+  prohlizeny_neprodava: {
+    popis: 'Prohlížený, neprodává', zavazny: false, ton: 'varovani',
+    vysvetleni: `Na webu aspoň ${PRAH_ZOBRAZENI} zobrazení produktu (GA4) a v období žádná objednávka.`,
+  },
 };
 
 /** Pohledy stránky; skupiny jen u e-shopu, jehož feed skupiny má. */
@@ -82,7 +96,7 @@ export const POHLEDY = ['produkty', 'kategorie', 'skupiny'];
 
 /** Řazení: klíč → směr (1 vzestupně, −1 sestupně). PNO bez tržeb jde vždy na konec. */
 export const RAZENI = new Map([
-  ['naklady', -1], ['trzby', -1], ['marze', -1], ['pno', -1], ['kusy', -1], ['objednavky', -1], ['kliky', -1], ['nazev', 1],
+  ['naklady', -1], ['trzby', -1], ['marze', -1], ['pno', -1], ['kusy', -1], ['objednavky', -1], ['kliky', -1], ['zobrazeniWebu', -1], ['nazev', 1],
 ]);
 
 /** Klíč produktu z řádku Heureky „ID název“; bez ID položky null. */
@@ -121,6 +135,7 @@ const prazdnyRadek = (klic, sku) => ({
   klic, sku: String(sku ?? klic), nazev: '', kategorie: '', skupina: '', veFeedu: false, zamitnuty: false,
   kusy: 0, trzby: 0, marze: 0, trzbyBezMarze: 0, odhadMarze: false, objednavky: new Set(), kanaly: {},
   naklady: 0, nakladyPlatforem: {}, kliky: 0, zobrazeni: 0, konverze: 0, hodnotaKonverzi: 0,
+  zobrazeniWebu: 0, doKosiku: 0, nakupyWebu: 0,
 });
 
 /** PNO v % (náklady / tržby bez DPH), bez tržeb null. */
@@ -136,6 +151,7 @@ export function stitkyRadku(r, { maReklamuPoProduktech }) {
   if (r.naklady >= PRAH_UTRATY && objednavek === 0) stitky.push('utraci_bez_prodeje');
   if (objednavek > 0 && r.naklady > 0 && r.trzbyBezMarze === 0 && r.naklady > r.marze) stitky.push('ztratovy');
   if (objednavek > 0 && r.naklady === 0 && maReklamuPoProduktech) stitky.push('bez_reklamy');
+  if ((Number(r.zobrazeniWebu) || 0) >= PRAH_ZOBRAZENI && objednavek === 0) stitky.push('prohlizeny_neprodava');
   return stitky;
 }
 
@@ -155,6 +171,8 @@ function dokonci(r, kontext) {
     kanaly: Object.fromEntries(Object.entries(r.kanaly).map(([k, v]) => [k, zaokrouhli2(v)]).sort((a, b) => b[1] - a[1])),
     objednavky: r.objednavky.size,
     pno: pno(r.naklady, r.trzby),
+    // Objednávky One SEIL na zobrazení v GA4 v %; GA4 nevidí všechny návštěvy, poměr je proto horní odhad.
+    objNaZobrazeni: r.zobrazeniWebu > 0 ? zaokrouhli2((r.objednavky.size / r.zobrazeniWebu) * 100) : null,
   };
   hotovy.stitky = stitkyRadku({ ...r, objednavky: r.objednavky }, kontext);
   return hotovy;
@@ -168,10 +186,11 @@ function dokonci(r, kontext) {
  * - `reklama`: `{ platform, segment, naklady, kliky, zobrazeni, konverze, hodnota }` po produktech,
  * - `feed`: `{ sku, nazev, kategorie, skupina, kanal, ve_feedu }` – jeden řádek na SKU (už vybraný),
  * - `zamitnute`: klíče SKU zamítnuté v Merchant Center,
+ * - `web`: `{ segment, zobrazeni, kosik, nakupy }` po produktech z GA4,
  * - `platformy`: `{ platform, naklady }` denní součty platforem (pokrytí nákladů),
  * - `marzePct`: odhad marže e-shopu pro položky bez nákupní ceny.
  */
-export function sestavProdukty({ objednavky = [], polozky = [], reklama = [], feed = [], zamitnute = [], platformy = [], marzePct = null } = {}) {
+export function sestavProdukty({ objednavky = [], polozky = [], reklama = [], web = [], feed = [], zamitnute = [], platformy = [], marzePct = null } = {}) {
   const produkty = new Map();
   const radek = (klic, sku) => {
     if (!produkty.has(klic)) produkty.set(klic, prazdnyRadek(klic, sku));
@@ -227,6 +246,16 @@ export function sestavProdukty({ objednavky = [], polozky = [], reklama = [], fe
     r.hodnotaKonverzi += Number(a.hodnota) || 0;
   }
 
+  for (const w of web) {
+    const sku = String(w.segment ?? '').trim();
+    const klic = klicSku(sku);
+    if (!klic || jePseudoPolozka(sku)) continue;
+    const r = radek(klic, sku);
+    r.zobrazeniWebu += Number(w.zobrazeni) || 0;
+    r.doKosiku += Number(w.kosik) || 0;
+    r.nakupyWebu += Number(w.nakupy) || 0;
+  }
+
   const feedPodleKlice = new Map();
   // Názvy všech položek skupiny ve feedu, i neprodaných: název skupiny
   // z jediného prodaného produktu by byl název produktu („Bambule - 6“).
@@ -268,7 +297,7 @@ export function sestavProdukty({ objednavky = [], polozky = [], reklama = [], fe
       s.produktu += 1;
       s.nazvy.push(r.nazev);
       if (r.zamitnuty) s.zamitnutych += 1;
-      for (const pole of ['kusy', 'trzby', 'marze', 'trzbyBezMarze', 'naklady', 'kliky', 'zobrazeni', 'konverze', 'hodnotaKonverzi']) s[pole] += r[pole];
+      for (const pole of ['kusy', 'trzby', 'marze', 'trzbyBezMarze', 'naklady', 'kliky', 'zobrazeni', 'konverze', 'hodnotaKonverzi', 'zobrazeniWebu', 'doKosiku', 'nakupyWebu']) s[pole] += r[pole];
       if (r.odhadMarze) s.odhadMarze = true;
       for (const o of r.objednavky) s.objednavky.add(o);
       for (const [kk, v] of Object.entries(r.kanaly)) s.kanaly[kk] = (s.kanaly[kk] ?? 0) + v;
@@ -312,6 +341,9 @@ export function sestavProdukty({ objednavky = [], polozky = [], reklama = [], fe
     maFeed,
     maSkupiny,
     maReklamuPoProduktech,
+    zobrazeniWebu: soucet('zobrazeniWebu'),
+    doKosiku: soucet('doKosiku'),
+    maWeb: web.some(w => (Number(w.zobrazeni) || 0) > 0 || (Number(w.kosik) || 0) > 0),
   };
   return { produkty: hotove, kategorie, skupiny, souhrn };
 }
@@ -332,7 +364,7 @@ async function snimekFeedu(sql, shopId) {
 
 /** Data stránky Produkty pro e-shop a období [od, do]. */
 export async function dataProduktu(sql, { shop, od, do: do_ }) {
-  const [objednavky, reklama, feed, zamitnute, platformy] = await Promise.all([
+  const [objednavky, reklama, web, feed, zamitnute, platformy] = await Promise.all([
     objednavkyZaObdobi(sql, { shopId: shop.id, od, do: do_ }),
     sql`
       SELECT platform, segment, SUM(cost)::float8 AS naklady, SUM(clicks)::int AS kliky, SUM(impressions)::int AS zobrazeni,
@@ -341,6 +373,11 @@ export async function dataProduktu(sql, { shop, od, do: do_ }) {
        WHERE shop_id = ${shop.id} AND segment_kind = 'product' AND platform IN ${sql(PLATFORMY_PRODUKTU)}
          AND date BETWEEN ${od} AND ${do_}
        GROUP BY platform, segment`,
+    sql`
+      SELECT segment, SUM(view_item)::int AS zobrazeni, SUM(add_to_cart)::int AS kosik, SUM(purchase)::int AS nakupy
+        FROM marketing_daily_stats
+       WHERE shop_id = ${shop.id} AND platform = 'ga4' AND segment_kind = 'product' AND date BETWEEN ${od} AND ${do_}
+       GROUP BY segment`,
     snimekFeedu(sql, shop.id),
     sql`
       SELECT DISTINCT p.sku
@@ -356,7 +393,7 @@ export async function dataProduktu(sql, { shop, od, do: do_ }) {
   ]);
   const polozky = await polozkyObjednavek(sql, objednavky.map(o => o.id));
   return sestavProdukty({
-    objednavky, polozky, reklama, feed, platformy,
+    objednavky, polozky, reklama, web, feed, platformy,
     zamitnute: zamitnute.map(z => z.sku),
     marzePct: shop.marketing_margin_pct,
   });

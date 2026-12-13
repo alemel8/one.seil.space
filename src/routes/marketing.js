@@ -34,7 +34,7 @@ import {
 } from '../marketing/feedy.js';
 import { PROBLEMY } from '../marketing/feed-kontroly.js';
 import {
-  PLATFORMA_POPIS as PLATFORMA_PRODUKTU, POHLEDY, PRAH_UTRATY, RAZENI, STITKY, dataProduktu, filtrujARad,
+  PLATFORMA_POPIS as PLATFORMA_PRODUKTU, POHLEDY, PRAH_UTRATY, PRAH_ZOBRAZENI, RAZENI, STITKY, dataProduktu, filtrujARad,
 } from '../marketing/produkty.js';
 import { KANAL_POPIS as KANAL_OBJEDNAVKY } from '../marketing/kpi.js';
 import { AKCE as AKCE_ROZPOCTU, PRAVIDLA as PRAVIDLA_ROZPOCTU, dataRozpoctu } from '../marketing/rozpocet.js';
@@ -313,7 +313,7 @@ export default async function marketingRoutes(fastify) {
       pageTitle: 'Produkty', ...spolecne(request, '/marketing/produkty', eshopy, shop),
       data, radky, strany, volby, dotaz, presety: PRESETY_PREHLEDU,
       parametryObdobi: parametryObdobi(volby.obdobi),
-      stitky: STITKY, prahUtraty: PRAH_UTRATY, platformaPopis: PLATFORMA_PRODUKTU, kanalPopis: KANAL_OBJEDNAVKY,
+      stitky: STITKY, prahUtraty: PRAH_UTRATY, prahZobrazeni: PRAH_ZOBRAZENI, platformaPopis: PLATFORMA_PRODUKTU, kanalPopis: KANAL_OBJEDNAVKY,
     }, { layout: 'layouts/base.ejs' });
   });
 
@@ -330,14 +330,15 @@ export default async function marketingRoutes(fastify) {
     const hlavicka = [
       ...(produkty ? ['Kód', 'Název', 'Kategorie', 'Skupina'] : [volby.pohled === 'kategorie' ? 'Kategorie' : 'Skupina', 'Produktů']),
       'Kusy', 'Objednávky', 'Tržby bez DPH', 'Z placených kanálů', 'Marže', 'Marže odhadem', 'Náklady bez DPH',
-      'Google Ads', 'Heureka', 'PNO %', 'Kliky', 'Štítky',
+      'Google Ads', 'Heureka', 'PNO %', 'Kliky', 'Zobrazení na webu', 'Do košíku', 'Objednávky / zobrazení %', 'Štítky',
     ];
     const telo = radky.map(r => radekCsv([
       ...(produkty ? [r.sku, r.nazev, r.kategorie, r.skupina].map(bezVzorce) : [bezVzorce(r.nazev), String(r.produktu)]),
       cislo(r.kusy), String(r.objednavky), cislo(r.trzby), cislo(r.trzbyPlacene),
       r.marzeZnama ? cislo(r.marze) : '', r.odhadMarze ? 'ano' : '',
       cislo(r.naklady), cislo(r.nakladyPlatforem.google_ads ?? 0), cislo(r.nakladyPlatforem.heureka ?? 0),
-      cislo(r.pno), String(r.kliky), r.stitky.map(k => STITKY[k].popis).join(', '),
+      cislo(r.pno), String(r.kliky), String(r.zobrazeniWebu), String(r.doKosiku), cislo(r.objNaZobrazeni),
+      r.stitky.map(k => STITKY[k].popis).join(', '),
     ]));
     const nazev = `produkty-${shop.slug}-${volby.pohled}-${volby.obdobi.od}-${volby.obdobi.do}.csv`;
     reply.header('Content-Type', 'text/csv; charset=utf-8');

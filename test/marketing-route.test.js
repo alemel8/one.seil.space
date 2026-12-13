@@ -209,6 +209,34 @@ describe('sekce Marketing', { skip: !DATABASE_URL && 'bez DATABASE_URL' }, () =>
     assert.equal(d.pokryti, 0.5, 'zdroj zná polovina objednávek');
   });
 
+  test('GA4: kampaně, vstupní stránky a země; kampaně GA4 nejsou v tabulce kampaní placených platforem', async () => {
+    const radek = (platform, druh, segment, metriky) => sql`
+      INSERT INTO marketing_daily_stats ${sql({ shop_id: ctx.shop.id, platform, date: ctx.vcera, segment_kind: druh, segment, ...metriky })}`;
+    await radek('ga4', '', '', { sessions: 200, total_users: 180, purchase: 2 });
+    await radek('ga4', 'campaign', 'Campaign #1 · google / cpc', { sessions: 40, purchase: 1, purchase_revenue: 500 });
+    await radek('ga4', 'campaign', 'katalog · facebook / cpc', { sessions: 60 });
+    await radek('ga4', 'page', '/', { sessions: 120, purchase: 1 });
+    await radek('ga4', 'page', '/produkty/T-1', { sessions: 30, purchase: 1 });
+    await radek('ga4', 'country', 'CZ', { sessions: 190, purchase: 2 });
+    await radek('ga4', 'country', '(not set)', { sessions: 10 });
+    await radek('google_ads', 'campaign', 'Campaign #1', { cost: 50, clicks: 20 });
+    try {
+      const d = await data(dotazEshopu());
+      assert.deepEqual(d.kampane.map(c => `${c.platform} ${c.nazev}`), ['google_ads Campaign #1'], 'jen placené platformy');
+      assert.deepEqual(d.ga4.kampane, [
+        { nazev: 'katalog', zdroj: 'facebook / cpc', skupina: 'meta', navstevy: 60, nakupy: 0, trzby: 0, konverzniPomer: 0 },
+        { nazev: 'Campaign #1', zdroj: 'google / cpc', skupina: 'google_ads', navstevy: 40, nakupy: 1, trzby: 500, konverzniPomer: 2.5 },
+      ]);
+      assert.deepEqual(d.ga4.stranky.map(s => [s.stranka, s.navstevy, s.nakupy]), [['/', 120, 1], ['/produkty/T-1', 30, 1]]);
+      assert.deepEqual(d.ga4.zeme.map(z => [z.kod, z.nazev, z.navstevy]), [['CZ', 'Česko', 190], ['(not set)', 'Neurčeno', 10]]);
+      assert.equal(d.souhrn.navstevy, 200, 'součet dne, rozpady se nepřičítají');
+      const html = await text(await get(`${cestaPrehledu()}&strana=navstevnost`));
+      for (const atribut of ['data-mk-ga-kampane', 'data-mk-ga-stranky', 'data-mk-ga-zeme']) assert.ok(html.includes(atribut), atribut);
+    } finally {
+      await sql`DELETE FROM marketing_daily_stats WHERE shop_id = ${ctx.shop.id} AND (platform = 'ga4' OR segment_kind = 'campaign')`;
+    }
+  });
+
   test('stará záložka vede na nejbližší stránku, neznámá strana na Výkon', async () => {
     assert.ok((await text(await get(`${cestaPrehledu()}&tab=kanaly`))).includes('id="domov" data-strana="kampane"'));
     assert.ok((await text(await get(`${cestaPrehledu()}&tab=vyhledavani`))).includes('id="domov" data-strana="navstevnost"'));

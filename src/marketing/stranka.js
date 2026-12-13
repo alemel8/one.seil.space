@@ -23,13 +23,16 @@
  *   CPC z nákladů těchže platforem z API.
  * - **Návštěvnost** = GA4 (relace a uživatelé); konverzní poměr =
  *   objednávky Seilu / relace GA4. GA4 vidí jen návštěvy se souhlasem, číslo
- *   je proto horní odhad.
+ *   je proto horní odhad. Rozpady GA4 (kanály, kampaně, vstupní stránky,
+ *   země) čtou jen řádky `platform = 'ga4'` svého druhu; kampaně GA4 nemají
+ *   náklady a do tabulky kampaní placených platforem nepatří.
  * - **Organika** = Search Console (kliky, zobrazení, pozice), Merchant
  *   Center zvlášť – jeho reklamní část je už v Google Ads.
  */
 
 import * as kpi from './kpi.js';
-import { KANAL_POPIS, KANALY, bezDph, marzeObjednavek, rozdelPodleKanalu, rozpoctiManualniNakladPoDnech, seskupKanalyGa4, spoctiKpi, STAVY_MIMO_TRZBY } from './kpi.js';
+import { KANAL_POPIS, KANALY, bezDph, kanalZeSegmentuGa4, marzeObjednavek, rozdelPodleKanalu, rozpoctiManualniNakladPoDnech, seskupKanalyGa4, spoctiKpi, STAVY_MIMO_TRZBY } from './kpi.js';
+import { rozlozKampan } from './adapters/ga4.js';
 import { PLATFORMA_KANAL, PLATFORMA_POPIS as POPIS_PLATFORMY, varovaniZdroju } from './prehled.js';
 import { nactiZdroje } from './zdroje.js';
 import { fakturaProVyber, fakturyReklamy, nakladFakturyPoDnech, pokrytiFaktur, vyhodnotFaktury } from './faktury.js';
@@ -71,6 +74,22 @@ const SKUPINA_KANALU = Object.fromEntries(SKUPINY_KANALU.flatMap(s => s.kanaly.m
 
 const POCET_KAMPANI = 40;
 const POCET_DOTAZU = 25;
+const POCET_KAMPANI_GA4 = 30;
+const POCET_STRANEK = 25;
+const POCET_ZEMI = 15;
+
+const NAZVY_ZEMI = new Intl.DisplayNames(['cs'], { type: 'region' });
+
+/** Česky název země z ISO kódu GA4 („CZ“ → „Česko“); „(not set)“ a nesmysl → „Neurčeno“. */
+export function nazevZeme(kod) {
+  const k = String(kod ?? '').trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(k)) return 'Neurčeno';
+  try {
+    return NAZVY_ZEMI.of(k) || k;
+  } catch {
+    return k;
+  }
+}
 
 const cislo = (v) => Number(v) || 0;
 const podil = (a, b) => (b > 0 ? zaokrouhli2((a / b) * 100) : null);
@@ -169,7 +188,8 @@ function kampane(sql, ids, od, do_) {
            SUM(m.cost)::float8 AS cost, SUM(m.impressions)::int AS impressions, SUM(m.clicks)::int AS clicks,
            SUM(m.conversions)::float8 AS conversions, SUM(m.conversion_value)::float8 AS conversion_value
       FROM marketing_daily_stats m JOIN shops s ON s.id = m.shop_id
-     WHERE m.shop_id = ANY(${ids}) AND m.segment_kind = 'campaign' AND m.date BETWEEN ${od} AND ${do_}
+     WHERE m.shop_id = ANY(${ids}) AND m.segment_kind = 'campaign' AND m.platform = ANY(${PLACENE_PLATFORMY})
+       AND m.date BETWEEN ${od} AND ${do_}
      GROUP BY 1, 2, 3
      ORDER BY 4 DESC, 6 DESC, 3
      LIMIT ${POCET_KAMPANI}`;
@@ -182,6 +202,18 @@ function kanalyGa4(sql, ids, od, do_) {
       FROM marketing_daily_stats
      WHERE shop_id = ANY(${ids}) AND platform = 'ga4' AND segment_kind = 'channel' AND date BETWEEN ${od} AND ${do_}
      GROUP BY 1`;
+}
+
+/** Rozpad GA4 jednoho druhu (kampaně, vstupní stránky, země): nejvíc návštěv první. */
+function rozpadGa4(sql, ids, od, do_, druh, limit) {
+  return sql`
+    SELECT segment, SUM(sessions)::int AS sessions, SUM(purchase)::int AS purchase,
+           SUM(purchase_revenue)::float8 AS purchase_revenue
+      FROM marketing_daily_stats
+     WHERE shop_id = ANY(${ids}) AND platform = 'ga4' AND segment_kind = ${druh} AND date BETWEEN ${od} AND ${do_}
+     GROUP BY 1
+     ORDER BY 2 DESC, 3 DESC, 1
+     LIMIT ${limit}`;
 }
 
 function dotazySearchConsole(sql, ids, od, do_) {
@@ -294,7 +326,7 @@ export async function dataMarketingu(sql, query = {}, ted = new Date(), { rozsah
   if (!ids.length) {
     return {
       ...zaklad, souhrn: prazdnySouhrn(), pred: {}, rady: {}, nakladyPlatforem: [], kanaly: [], skupiny: [], pokryti: 0,
-      platformy: [], kampane: [], ga4: { ma: false, kroky: [], kanaly: [] }, organika: { ma: false, dotazy: [] },
+      platformy: [], kampane: [], ga4: { ma: false, kroky: [], kanaly: [], kampane: [], stranky: [], zeme: [] }, organika: { ma: false, dotazy: [] },
       merchant: { ma: false }, eshopStat: { ma: false }, faktury: { polozky: [], zapocteno: 0, kontrola: 0, nepriradene: 0, rozpoctene: 0 },
       mesice: [], varovani: [], upozorneni: {},
     };
@@ -309,6 +341,7 @@ export async function dataMarketingu(sql, query = {}, ted = new Date(), { rozsah
   const [
     statDny, statPred, rucni, rucniPred, objPred, kampaneRows, ga4Rows, dotazyRows, merchant,
     fakturyRows, pokryti, apiMesice, rucniMesice, zdrojeEshopu, objednavkyEshopu, apiDny,
+    ga4KampaneRows, ga4StrankyRows, ga4ZemeRows,
   ] = await Promise.all([
     statistikyPoDnech(sql, ids, od, do_),
     statistikyPlatforem(sql, ids, predchozi.od, predchozi.do),
@@ -326,6 +359,9 @@ export async function dataMarketingu(sql, query = {}, ted = new Date(), { rozsah
     Promise.all(eshopy.map(async e => ({ e, zdroje: await nactiZdroje(sql, e.id) }))),
     Promise.all(eshopy.map(async e => ({ e, objednavky: await kpi.objednavkyZaObdobi(sql, { shopId: e.id, od, do: do_ }) }))),
     dnyNakladuApi(sql, ids, od, do_),
+    rozpadGa4(sql, ids, od, do_, 'campaign', POCET_KAMPANI_GA4),
+    rozpadGa4(sql, ids, od, do_, 'page', POCET_STRANEK),
+    rozpadGa4(sql, ids, od, do_, 'country', POCET_ZEMI),
   ]);
 
   // ── Objednávky, tržby, marže ──
@@ -545,6 +581,24 @@ export async function dataMarketingu(sql, query = {}, ted = new Date(), { rozsah
       .filter(r => r.navstevy > 0 || r.nakupy > 0)
       .map(r => ({ ...r, konverzniPomer: podil(r.nakupy, r.navstevy) }))
       .sort((a, b) => b.navstevy - a.navstevy),
+    // Kampaně podle GA4 (UTM a automatické značení Google Ads), barva podle kanálu zdroje.
+    kampane: ga4KampaneRows.map((r) => {
+      const { nazev, zdroj } = rozlozKampan(r.segment);
+      const kanal = kanalZeSegmentuGa4(zdroj);
+      return {
+        nazev, zdroj, skupina: SKUPINA_KANALU[kanal] ?? 'ostatni',
+        navstevy: cislo(r.sessions), nakupy: cislo(r.purchase), trzby: zaokrouhli2(cislo(r.purchase_revenue)),
+        konverzniPomer: podil(cislo(r.purchase), cislo(r.sessions)),
+      };
+    }),
+    stranky: ga4StrankyRows.map(r => ({
+      stranka: r.segment, navstevy: cislo(r.sessions), nakupy: cislo(r.purchase),
+      konverzniPomer: podil(cislo(r.purchase), cislo(r.sessions)),
+    })),
+    zeme: ga4ZemeRows.map(r => ({
+      kod: r.segment, nazev: nazevZeme(r.segment), navstevy: cislo(r.sessions), nakupy: cislo(r.purchase),
+      konverzniPomer: podil(cislo(r.purchase), cislo(r.sessions)),
+    })),
   };
 
   // ── Faktury do tabulky a srovnání po měsících ──
