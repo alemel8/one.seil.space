@@ -701,7 +701,8 @@ export async function dataMarketingu(sql, query = {}, ted = new Date(), { rozsah
   const polozkyFaktur = fakturyVyberu
     .filter(f => f.do >= od && f.od <= do_)
     .map(f => ({
-      id: f.id, cislo: f.number || f.internal_number || '', interni: f.internal_number || '',
+      // url přepíše vrstva src/verejne-adresy.js na veřejné ID faktury.
+      id: f.id, url: `/ucetnictvi/prijate-faktury/${f.id}`, cislo: f.number || f.internal_number || '', interni: f.internal_number || '',
       dodavatel: f.supplier, platform: f.platform, popis: PLATFORMA_POPIS[f.platform] ?? f.platform,
       eshop: f.eshopId == null ? null : slugEshopu.get(f.eshopId) ?? null,
       podily: (f.podily ?? []).map(x => ({ eshop: slugEshopu.get(x.eshopId) ?? null, podil: x.podil })),

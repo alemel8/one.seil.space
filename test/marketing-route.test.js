@@ -22,6 +22,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { prazskyCas, pridejDny } from '../src/prazsky-cas.js';
+import { verejna } from './pomocnici/verejne.js';
 
 const BASE   = process.env.TEST_BASE_URL || 'http://127.0.0.1:3000';
 const SECRET = process.env.SESSION_SECRET || 'one-seil-space-secret-change-in-production-32chars';
@@ -410,6 +411,8 @@ describe('sekce Marketing', { skip: !DATABASE_URL && 'bez DATABASE_URL' }, () =>
       assert.equal(f[ctx.fHeureka].zaklad, 3100, 'základ bez DPH');
       assert.equal(f[ctx.fHeureka].vObdobi, 3100, 'celý měsíc DUZP v období');
       assert.equal(f[ctx.fHeureka].mesic, '2019-03');
+      assert.equal(f[ctx.fHeureka].url, await verejna(sql, `/ucetnictvi/prijate-faktury/${ctx.fHeureka}`), 'odkaz na fakturu s veřejným ID');
+      assert.match(f[ctx.fHeureka].url, /\/[0-9a-f]{32}$/);
 
       assert.equal(f[ctx.fSeznam]?.stav, 'api');
       assert.equal(f[ctx.fSeznam].vObdobi, 0, 'ke kontrole se nepočítá');

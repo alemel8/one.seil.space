@@ -21,6 +21,7 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
+import { verejna } from './pomocnici/verejne.js';
 import { closeAll } from '../src/db.js';
 import { pozadejEshopOPozvanku, poslatPozvanku, prekazkaPozvanky } from '../src/pletarky-pozvanka.js';
 
@@ -305,7 +306,9 @@ describe('pozvánka pletařky k heslu', { skip: PRESKOCIT }, () => {
     uklid.sids.push(sid);
     const { get, post } = pozadavky(cookie);
     const p = await pletarka('routa');
-    const detail = `/crm/pletarky/${encodeURIComponent(p.id)}`;
+    // Detail má v adrese veřejné ID (src/verejne-adresy.js), i v přesměrování po akci.
+    const detail = await verejna(sql, `/crm/pletarky/${encodeURIComponent(p.id)}`);
+    assert.notEqual(detail, `/crm/pletarky/${encodeURIComponent(p.id)}`, 'pletařka má veřejné ID');
 
     let html = await (await get(detail)).text();
     assert.ok(html.includes('Poslat pozvánku k heslu</button>'));
@@ -343,7 +346,7 @@ describe('pozvánka pletařky k heslu', { skip: PRESKOCIT }, () => {
 
     // Vyřazená pletařka: místo tlačítka vysvětlení, routa nic nepošle.
     const vyrazena = await pletarka('routa-vyrazena', { stav: 'nespolupracuje' });
-    const detailVyrazene = `/crm/pletarky/${encodeURIComponent(vyrazena.id)}`;
+    const detailVyrazene = await verejna(sql, `/crm/pletarky/${encodeURIComponent(vyrazena.id)}`);
     html = await (await get(detailVyrazene)).text();
     assert.ok(!html.includes('Poslat pozvánku k heslu</button>'));
     assert.ok(html.includes('Pletařka nespolupracuje, pozvánka pro pletařky se jí neposílá.'));
@@ -356,7 +359,7 @@ describe('pozvánka pletařky k heslu', { skip: PRESKOCIT }, () => {
 
     // E-shop s vypnutými pletařkami: tlačítko řekne proč, routa nic nepošle.
     const brana = await pletarka('routa-brana', { eshopId: bezPletarek.id });
-    const detailBrany = `/crm/pletarky/${encodeURIComponent(brana.id)}`;
+    const detailBrany = await verejna(sql, `/crm/pletarky/${encodeURIComponent(brana.id)}`);
     html = await (await get(detailBrany)).text();
     assert.ok(!html.includes('Poslat pozvánku k heslu</button>'));
     assert.ok(html.includes('E-shop nemá zapnuté pletařky (Nastavení → Eshopy → Poptávky → Výrobní kroky), pozvánka by profil nenašla.'));

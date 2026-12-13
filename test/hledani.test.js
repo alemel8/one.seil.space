@@ -184,7 +184,14 @@ describe('hledání proti serveru', { skip: !process.env.DATABASE_URL && 'bez DA
     ctx.adresyObjednavek = await verejne(sql, [ctx.objednavka, ...[1, 2, 3, 4, 5].map((i) => `${ctx.objednavka}-${i}`)].map((id) => `/ucetnictvi/objednavky/${id}`));
     ctx.adresaObjednavky = ctx.adresyObjednavek[0];
     ctx.adresaZalohove = await verejna(sql, `/ucetnictvi/vydane-faktury/${ctx.zalohova}`);
+    // Firma a kontakt v CRM také (stará adresa se hlídá v negativních kontrolách).
+    ctx.staraFirmy = `/crm/firmy/${ctx.firma}`;
+    ctx.adresaFirmy = await verejna(sql, ctx.staraFirmy);
+    ctx.adresaKontaktu = await verejna(sql, `/crm/kontakty/${ctx.kontakt}`);
+    assert.notEqual(ctx.adresaFirmy, ctx.staraFirmy, 'firma má veřejné ID');
   });
+  // Odkaz na firmu není ani pod veřejnou, ani pod starou adresou.
+  const bezFirmy = (html) => !html.includes(ctx.adresaFirmy) && !html.includes(ctx.staraFirmy);
   const vyskytu = (text, hledane) => text.split(hledane).length - 1;
 
   after(async () => {
@@ -205,8 +212,8 @@ describe('hledání proti serveru', { skip: !process.env.DATABASE_URL && 'bez DA
     assert.equal(res.headers.get('cache-control'), 'no-store');
     const html = await res.text();
     assert.ok(html.includes('Výsledky pro'));
-    assert.ok(html.includes(`/crm/firmy/${ctx.firma}`), 'firma');
-    assert.ok(html.includes(`/crm/kontakty/${ctx.kontakt}`), 'kontakt');
+    assert.ok(html.includes(ctx.adresaFirmy), 'firma');
+    assert.ok(html.includes(ctx.adresaKontaktu), 'kontakt');
     assert.ok(html.includes(ctx.adresaObjednavky), 'objednávka');
     assert.equal(ctx.adresyObjednavek.reduce((n, a) => n + vyskytu(html, a), 0), 6, 'stránka ukáže všech šest objednávek (limit 10)');
     assert.ok(html.includes(`/crm/firmy?q=${encodeURIComponent(T)}`), 'odkaz na seznam firem');
@@ -226,8 +233,8 @@ describe('hledání proti serveru', { skip: !process.env.DATABASE_URL && 'bez DA
 
   test('běžný uživatel bez práva na firmy firmu nedostane, ostatní ano', async () => {
     const html = await (await get(`/hledat?q=${encodeURIComponent(T)}`, ctx.beznyCookie)).text();
-    assert.ok(!html.includes(`/crm/firmy/${ctx.firma}`), 'firma bez práva');
-    assert.ok(html.includes(`/crm/kontakty/${ctx.kontakt}`), 'kontakt ano');
+    assert.ok(bezFirmy(html), 'firma bez práva');
+    assert.ok(html.includes(ctx.adresaKontaktu), 'kontakt ano');
     assert.ok(html.includes(ctx.adresaObjednavky), 'objednávka ano');
     assert.ok(!html.includes('/lide/tym/'), 'tým jen správce');
     assert.equal((await get('/crm/firmy', ctx.beznyCookie)).status, 403, 'matice a hledání říkají totéž');
@@ -240,7 +247,7 @@ describe('hledání proti serveru', { skip: !process.env.DATABASE_URL && 'bez DA
 
     const procento = await get(`/hledat?q=${encodeURIComponent('%' + T.slice(2))}`);
     assert.equal(procento.status, 200);
-    assert.ok(!(await procento.text()).includes(`/crm/firmy/${ctx.firma}`), '% je doslovný znak, ne zástupný');
+    assert.ok(bezFirmy(await procento.text()), '% je doslovný znak, ne zástupný');
 
     for (const q of ['%25%25', '__', '%00ab', '%5C']) {
       assert.equal((await get(`/hledat?q=${q}`)).status, 200, q);
@@ -259,7 +266,7 @@ describe('hledání proti serveru', { skip: !process.env.DATABASE_URL && 'bez DA
     assert.equal(objednavky.polozky.length, 5, 'limit 5 na skupinu');
     assert.equal(objednavky.plny, true, 'šest objednávek – seznam má víc');
     assert.equal(data.skupiny.find((g) => g.klic === 'firmy').plny, false, 'jedna firma limit nedosáhne');
-    assert.equal(data.skupiny.find((g) => g.klic === 'firmy').polozky[0].url, `/crm/firmy/${ctx.firma}`);
+    assert.equal(data.skupiny.find((g) => g.klic === 'firmy').polozky[0].url, ctx.adresaFirmy);
 
     const kratky = await get('/api/hledat?q=a');
     assert.equal(kratky.status, 200);

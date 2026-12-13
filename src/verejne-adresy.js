@@ -42,6 +42,10 @@ export const VEREJNE_ADRESY = Object.freeze([
   { vzor: '/ucetnictvi/prijate-nabidky/:id', tabulka: 'nakupni_doklady' },
   { vzor: '/ucetnictvi/vydane-nabidky/:id', tabulka: 'nabidky' },
   { vzor: '/ucetnictvi/poptavky/:id', tabulka: 'poptavky' },
+  { vzor: '/crm/firmy/:id', tabulka: 'crm_companies' },
+  { vzor: '/crm/kontakty/:id', tabulka: 'crm_contacts' },
+  { vzor: '/crm/smlouvy/:id', tabulka: 'crm_contracts' },
+  { vzor: '/crm/pletarky/:id', tabulka: 'pletarky' },
 ].map((a) => Object.freeze({ ...a, cislo: Boolean(a.cislo), prefix: a.vzor.slice(0, -':id'.length), segment: a.vzor.split('/').length - 1 })));
 
 /** Položka pro vzor routy (Fastify url), nebo null. */
@@ -107,7 +111,7 @@ const VZOR_ODKAZU = new RegExp(`(${VEREJNE_ADRESY.map((a) => escapeRe(a.prefix))
 
 /** Text s odkazy na detail přepsanými ze starého id na veřejné ID. */
 export async function prepisOdkazu(sql, text) {
-  if (typeof text !== 'string' || !text.includes('/ucetnictvi/')) return text;
+  if (typeof text !== 'string' || !VEREJNE_ADRESY.some((a) => text.includes(a.prefix))) return text;
   const podleTabulky = new Map();
   for (const m of text.matchAll(VZOR_ODKAZU)) {
     const a = VEREJNE_ADRESY.find((x) => x.prefix === m[1]);

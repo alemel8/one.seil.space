@@ -229,7 +229,10 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     html = await (await req.get(`${CESTA}?q=${encodeURIComponent(`Klientská firma ${r}`)}`)).text();
     assert.ok(html.includes('1 objednávka odpovídá filtru'));
     const detail = await (await req.get(await verejna(sql, `${CESTA}/${id}`))).text();
-    assert.ok(detail.includes(`<a href="/crm/firmy/${firma}"`), 'detail odkazuje na firmu');
+    // Firma v CRM má v adrese také veřejné ID.
+    const adresaFirmy = await verejna(sql, `/crm/firmy/${firma}`);
+    assert.notEqual(adresaFirmy, `/crm/firmy/${firma}`);
+    assert.ok(detail.includes(`<a href="${adresaFirmy}"`), 'detail odkazuje na firmu');
   });
 
   test('globální hledání najde objednávku podle zakázky i firmy, jen správce', async () => {
@@ -409,6 +412,8 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
       const soubory = (await sql`SELECT path FROM attachments WHERE work_report_id = ${sid}`).map(x => x.path);
       assert.equal(soubory.length, 2);
       for (const f of soubory) assert.ok(existsSync(path.join(MEDIA_DIR, f)), f);
+      const adresa = await verejna(sql, `${CESTA}/${sid}`);
+      assert.ok((await (await req.get(adresa)).text()).includes(`action="${adresa}/smazat"`), 'tlačítko Smazat míří na veřejné ID');
 
       const res = await req.post(`${CESTA}/${sid}/smazat`);
       assert.equal(res.headers.get('location'), `${CESTA}?smazano=1`);
@@ -425,8 +430,9 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
       await sql`UPDATE hr_work_reports SET invoice_id = ${faktury[1]}, invoice_number = ${`VO-${r}-2`} WHERE id = ${sNavazanou}`;
       const vyfakturovana = await nova({ status: 'fakturovano' });
       for (const [sid, kod, text] of [[sNavazanou, 'faktura', 'navázaná na vydanou fakturu'], [vyfakturovana, 'fakturovano', 'patří do osobního účtu']]) {
-        const detail = await (await req.get(await verejna(sql, `${CESTA}/${sid}`))).text();
-        assert.ok(!detail.includes(`${sid}/smazat"`), `${kod}: bez tlačítka`);
+        const adresa = await verejna(sql, `${CESTA}/${sid}`);
+        const detail = await (await req.get(adresa)).text();
+        assert.ok(!detail.includes(`${sid}/smazat"`) && !detail.includes(`${adresa}/smazat"`), `${kod}: bez tlačítka`);
         assert.ok(detail.includes(text), kod);
         const res = await req.post(`${CESTA}/${sid}/smazat`);
         assert.equal(res.headers.get('location'), await verejna(sql, `${CESTA}/${sid}?smazatError=${kod}`));

@@ -322,7 +322,9 @@ describe('poptávky po systémech proti serveru', { skip: PRESKOCIT }, () => {
   });
 
   test('CRM: záložka Přijaté poptávky u kontaktu i firmy jen s poptávkami, které smí vidět', async () => {
-    for (const adresa of [`/crm/kontakty/${sys.kontakt}?tab=poptavky`, `/crm/firmy/${sys.firma}?tab=poptavky`]) {
+    // Detail kontaktu i firmy má v adrese veřejné ID (src/verejne-adresy.js).
+    for (const adresa of await verejne(sql, [`/crm/kontakty/${sys.kontakt}?tab=poptavky`, `/crm/firmy/${sys.firma}?tab=poptavky`])) {
+      assert.match(adresa, /^\/crm\/(kontakty|firmy)\/[0-9a-f]{32}\?/, 'veřejná adresa');
       const html = await (await u.R.req.get(adresa)).text();
       assert.ok(vidi(html, pop.a), `${adresa}: vlastní`);
       assert.ok(!vidi(html, pop.b), `${adresa}: cizí ne`);

@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, prihlas, pozadavky, serverBezi } from './pomocnici/server.js';
 import { ESHOP_S_UCTEM_NA_KONTAKTU, registraceVEshopu, uctyKontaktu } from '../src/ucty-eshopu.js';
+import { verejna } from './pomocnici/verejne.js';
 
 describe('účty kontaktu po e-shopech', { skip: PRESKOCIT }, () => {
   const r = Math.random().toString(36).slice(2, 9);
@@ -143,23 +144,28 @@ describe('účty kontaktu po e-shopech', { skip: PRESKOCIT }, () => {
   });
 
   test('detail kontaktu: karta Účty v e-shopech, hash hesla skrytý, objednávky s e-shopem', async () => {
-    let res = await req.get(`/crm/kontakty/${obou}`);
+    // Detail má v adrese veřejné ID (src/verejne-adresy.js), stará adresa jen přesměruje.
+    const kontaktObou = await verejna(sql, `/crm/kontakty/${obou}`);
+    let res = await req.get(kontaktObou);
     assert.equal(res.status, 200);
     let html = await res.text();
     const karta = html.slice(html.indexOf('<strong>Účty v e-shopech</strong>'));
     assert.ok(karta.includes(`<strong>${ton.name}</strong>`) && karta.includes(`<strong>${druhy.name}</strong>`));
     assert.ok(!html.includes('PWDHASH') && !html.includes('$2b$10$'), 'záložní hash hesla Toneráčku se nevypíše');
 
-    res = await req.get(`/crm/kontakty/${obou}?tab=objednavky`);
+    res = await req.get(`${kontaktObou}?tab=objednavky`);
+    assert.equal(res.status, 200);
     html = await res.text();
     assert.ok(html.includes('<th>E-shop</th>'));
     assert.ok(html.includes(`>${ton.name}</span>`) && html.includes(`>${druhy.name}</span>`));
 
-    res = await req.get(`/crm/firmy/${firma}?tab=objednavky`);
+    res = await req.get(await verejna(sql, `/crm/firmy/${firma}?tab=objednavky`));
+    assert.equal(res.status, 200);
     html = await res.text();
     assert.ok(html.includes('<th>E-shop</th>'), 'i na detailu firmy');
 
-    res = await req.get(`/crm/kontakty/${nic}`);
+    res = await req.get(await verejna(sql, `/crm/kontakty/${nic}`));
+    assert.equal(res.status, 200);
     html = await res.text();
     assert.ok(html.includes('Kontakt nemá účet ani objednávku v žádném e-shopu.'));
   });

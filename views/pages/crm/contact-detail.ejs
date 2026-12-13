@@ -59,7 +59,8 @@
   <% }) %>
 </div>
 
-<div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:start;">
+<%# Karty pod sebou přes celou šířku, nikdy dvě vedle sebe. %>
+<div style="display:flex;flex-direction:column;gap:20px;">
   <div class="card">
     <div class="card-header"><strong>Informace</strong></div>
     <div class="card-body">

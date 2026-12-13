@@ -1699,7 +1699,7 @@
       const dodavatel = el('td');
       const obal = el('span', 'mk-nazev');
       const jmeno = sOdkazy ? el('a', 'mk-nazev-text', f.dodavatel) : el('span', 'mk-nazev-text', f.dodavatel);
-      if (sOdkazy) jmeno.href = `/ucetnictvi/prijate-faktury/${encodeURIComponent(f.id)}`;
+      if (sOdkazy) jmeno.href = f.url;
       obal.append(jmeno, el('small', null, f.cislo));
       dodavatel.appendChild(obal);
       dodavatel.title = `${f.dodavatel} · ${f.cislo}`;

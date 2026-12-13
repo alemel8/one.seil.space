@@ -43,9 +43,24 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
     uklid.emaily.push(e);
     return e;
   };
-  const idZAdresy = (res) => decodeURIComponent((res.headers.get('location') || '').split('?')[0].split('/').pop());
   const radek = async (id) => (await sql`SELECT *, smazat_po::text AS smazat_po_text FROM pletarky WHERE id = ${id}`)[0];
-  const detail = (id) => `/crm/pletarky/${encodeURIComponent(id)}`;
+  // Detail pletařky i kontaktu má v adrese veřejné ID (src/verejne-adresy.js).
+  // Testovací záznamy si ho pamatují podle id, detail() a kontaktAdr() skládají
+  // adresu jako server, stara() je adresa se starým id.
+  const verejnePletarky = new Map();
+  const verejneKontakty = new Map();
+  const vypis = (mapa, id) => mapa.get(id) ?? assert.fail(`veřejné ID pro ${id} test nezná`);
+  const detail = (id) => `/crm/pletarky/${vypis(verejnePletarky, id)}`;
+  const stara = (id) => `/crm/pletarky/${encodeURIComponent(id)}`;
+  const kontaktAdr = (id) => `/crm/kontakty/${vypis(verejneKontakty, id)}`;
+  /** Id pletařky z přesměrování po založení (Location s veřejným ID). */
+  const idZAdresy = async (res) => {
+    const verejne = (res.headers.get('location') || '').split('?')[0].split('/').pop();
+    const [p] = await sql`SELECT id, public_id FROM pletarky WHERE public_id = ${verejne}`;
+    assert.ok(p, `Location ${res.headers.get('location')} nemá veřejné ID pletařky`);
+    verejnePletarky.set(p.id, p.public_id);
+    return p.id;
+  };
 
   async function uzivatel(jmeno, { admin = false, zakazat = [] } = {}) {
     const [u] = await sql`
@@ -62,9 +77,10 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
   async function kontakt(jmeno, { ucet = 'registrovany', heslo = '', krestni = 'Testovací', telefon = '+420 777 000 111' } = {}) {
     const mail = email(jmeno);
     const contactId = `test_plet_${crypto.randomBytes(6).toString('hex')}`;
-    await sql`INSERT INTO crm_contacts (id, email, first_name, last_name, source)
-              VALUES (${contactId}, ${mail}, ${krestni}, ${`Pletařka ${jmeno}`}, 'test')`;
+    const [c] = await sql`INSERT INTO crm_contacts (id, email, first_name, last_name, source)
+              VALUES (${contactId}, ${mail}, ${krestni}, ${`Pletařka ${jmeno}`}, 'test') RETURNING public_id`;
     uklid.kontakty.push(contactId);
+    verejneKontakty.set(contactId, c.public_id);
     if (ucet) {
       await sql`
         INSERT INTO crm_contact_shops (contact_id, shop_id, is_registered, active, password_backup, first_name, last_name, phone)
@@ -80,11 +96,12 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
   } = {}) {
     const k = await kontakt(jmeno, { heslo });
     const id = `test_plet_${crypto.randomBytes(6).toString('hex')}`;
-    await sql`INSERT INTO pletarky ${sql({
+    const [p] = await sql`INSERT INTO pletarky ${sql({
       id, contact_id: k.contactId, shop_id: shop.id, stav, zdroj: 'obsluha', dovednosti, kapacita, region,
       registrovana_at: registrovana, smazat_po: smazatPo, email_overen_at: overen, profil_smazan_at: profilSmazan,
       souhlas_text: 'telefonicky (test)', souhlas_at: registrovana,
-    })}`;
+    })} RETURNING public_id`;
+    verejnePletarky.set(id, p.public_id);
     return { ...k, id };
   }
 
@@ -127,11 +144,13 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
   test('bez práva crm.pletarky: seznam, detail i akce 403, v Kontaktech ani záložka, ani odznak', async () => {
     const p = await pletarka('prava');
     const { get, post } = bezPrava.req;
-    for (const cesta of ['/crm/pletarky', `/crm/pletarky?tab=vse&q=${r}`, detail(p.id), `${detail(p.id)}?upravit=1`]) {
+    // Stará i veřejná adresa: 403, žádné přesměrování na veřejné ID.
+    const adresy = [stara(p.id), detail(p.id)];
+    for (const cesta of ['/crm/pletarky', `/crm/pletarky?tab=vse&q=${r}`, ...adresy.flatMap((d) => [d, `${d}?upravit=1`])]) {
       assert.equal((await get(cesta)).status, 403, cesta);
     }
-    for (const cesta of ['/crm/pletarky/vytvorit', detail(p.id), `${detail(p.id)}/potvrdit-email`, `${detail(p.id)}/pozvanka`,
-      `${detail(p.id)}/smazat`, `${detail(p.id)}/prilohy/1/smazat`]) {
+    for (const cesta of ['/crm/pletarky/vytvorit', ...adresy.flatMap((d) => [d, `${d}/potvrdit-email`, `${d}/pozvanka`,
+      `${d}/smazat`, `${d}/prilohy/1/smazat`])]) {
       assert.equal((await post(cesta, { region: 'Jinde', email: email('prava-nova'), jmeno: 'X', souhlas_text: 'x' })).status, 403, cesta);
     }
     const ulozena = await radek(p.id);
@@ -140,7 +159,7 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal(ulozena.email_overen_at, null);
     assert.equal((await sql`SELECT COUNT(*)::int AS n FROM crm_contacts WHERE email = ${`prava-nova-${r}@pletarky-test.cz`}`)[0].n, 0);
 
-    let html = await (await get(`/crm/kontakty/${p.contactId}?tab=pletarka`)).text();
+    let html = await (await get(`${kontaktAdr(p.contactId)}?tab=pletarka`)).text();
     assert.ok(!html.includes('tab=pletarka'), 'bez práva záložka Pletařka není');
     assert.ok(!html.includes('Detail pletařky'));
     assert.doesNotMatch(html, BADGE_PLETARKA);
@@ -148,7 +167,7 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
     assert.ok(!html.includes('href="/crm/pletarky"'), 'bez práva ani položka v menu');
 
     html = await (await get(`/crm/kontakty?q=${encodeURIComponent(p.email)}`)).text();
-    assert.ok(html.includes(`/crm/kontakty/${p.contactId}`));
+    assert.ok(html.includes(kontaktAdr(p.contactId)));
     assert.doesNotMatch(html, BADGE_PLETARKA);
   });
 
@@ -230,8 +249,8 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
     ]);
     assert.equal(res.status, 302);
     const misto = res.headers.get('location');
-    assert.match(misto, /^\/crm\/pletarky\/[^/?]+\?saved=zalozeno$/);
-    const p = await radek(idZAdresy(res));
+    assert.match(misto, /^\/crm\/pletarky\/[0-9a-f]{32}\?saved=zalozeno$/);
+    const p = await radek(await idZAdresy(res));
     assert.equal(p.zdroj, 'obsluha');
     assert.equal(p.stav, 'spolupracuje');
     assert.deepEqual(p.dovednosti, ['svetry', 'ponozky'], 'v pořadí číselníku');
@@ -301,7 +320,7 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
     let res = await spravce.req.post('/crm/pletarky/vytvorit', telo);
     assert.equal(res.status, 302);
     assert.match(res.headers.get('location'), /\?saved=zalozeno-ucet$/);
-    const id = idZAdresy(res);
+    const id = await idZAdresy(res);
     const [u] = await sql`
       SELECT is_registered, password_backup, first_name, phone FROM crm_contact_shops
        WHERE contact_id = ${ucet.contactId} AND shop_id = ${shop.id}`;
@@ -350,7 +369,7 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
       jmeno: 'Jiné', prijmeni: kontaktPred.last_name, telefon: kontaktPred.phone,
     });
     assert.deepEqual(await kontaktHosta(h1.contactId), kontaktPred, 'crm_contacts se nezměnil');
-    assert.equal((await radek(idZAdresy(res))).novy_ucet, true);
+    assert.equal((await radek(await idZAdresy(res))).novy_ucet, true);
 
     // Vyplněné příjmení a telefon: v účtu e-shopu jsou hodnoty z modalu.
     const h2 = await host('host-vyplneny');
@@ -387,7 +406,7 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
       company_name: '', address: '', city: '', zip: '', marketing_consent: false,
     }, 'vyplněné jméno z modalu, prázdné příjmení a telefon z kontaktu');
     assert.deepEqual({ ...(await sql`SELECT * FROM crm_contacts WHERE id = ${contactId}`)[0] }, kontaktPred, 'crm_contacts se nezměnil');
-    const p = await radek(idZAdresy(res));
+    const p = await radek(await idZAdresy(res));
     assert.deepEqual([p.contact_id, p.novy_ucet], [contactId, true]);
   });
 
@@ -690,12 +709,12 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
   test('Kontakty: záložka Pletařka jen ke čtení a odznaky Registrovaný a Pletařka', async () => {
     const { get } = spravce.req;
     const p = await pletarka('kontakt', { dovednosti: ['svetry', 'ponozky'], heslo: 'PWDHASH:x', overen: new Date() });
-    let html = await (await get(`/crm/kontakty/${p.contactId}`)).text();
-    assert.ok(html.includes(`/crm/kontakty/${p.contactId}?tab=pletarka`));
+    let html = await (await get(kontaktAdr(p.contactId))).text();
+    assert.ok(html.includes(`${kontaktAdr(p.contactId)}?tab=pletarka`));
     assert.match(html, BADGE_PLETARKA);
     assert.ok(html.includes('>Registrovaný</span>'));
 
-    html = await (await get(`/crm/kontakty/${p.contactId}?tab=pletarka`)).text();
+    html = await (await get(`${kontaktAdr(p.contactId)}?tab=pletarka`)).text();
     assert.ok(html.includes(`href="${detail(p.id)}"`));
     assert.ok(html.includes('Svetry, Ponožky'));
     assert.ok(html.includes('Nastavené'));
@@ -704,7 +723,7 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
 
     // Kontakt bez profilu záložku nemá, ?tab=pletarka otevře Přehled.
     const host = await kontakt('bez-profilu', { ucet: 'host' });
-    html = await (await get(`/crm/kontakty/${host.contactId}?tab=pletarka`)).text();
+    html = await (await get(`${kontaktAdr(host.contactId)}?tab=pletarka`)).text();
     assert.ok(!html.includes('tab=pletarka'));
     assert.ok(!html.includes('Detail pletařky'));
     assert.ok(html.includes('>Host</span>'));
@@ -718,7 +737,7 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
     html = await (await get(`/crm/kontakty?q=${encodeURIComponent(zaznam.email)}`)).text();
     assert.ok(html.includes('>Registrovaný</span>'));
     assert.doesNotMatch(html, BADGE_PLETARKA);
-    html = await (await get(`/crm/kontakty/${zaznam.contactId}?tab=pletarka`)).text();
+    html = await (await get(`${kontaktAdr(zaznam.contactId)}?tab=pletarka`)).text();
     assert.ok(html.includes('Profil smazán'));
     assert.doesNotMatch(html, BADGE_PLETARKA);
   });

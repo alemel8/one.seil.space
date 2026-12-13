@@ -32,6 +32,8 @@ describe('CRM: seznamy a záložky', { skip: PRESKOCIT }, () => {
   const cas = new Date('2026-01-15T10:00:00Z');
   // Stará adresa detailu objednávky a dokladu → veřejná, jak ji server vrací (src/verejne-adresy.js).
   const verejneAdresy = new Map();
+  // Firma a kontakt také: id → public_id, adresa detailu je s veřejným ID.
+  const verejneId = new Map();
   const novejsi = new Date('2026-02-20T10:00:00Z');
 
   before(async () => {
@@ -110,6 +112,10 @@ describe('CRM: seznamy a záložky', { skip: PRESKOCIT }, () => {
 
     const stare = [...obFirmy, ...obKontaktu].map(adresaObjednavky).concat([...fakFirmy, ...fakKontaktu].map(adresaDokladu));
     (await verejne(sql, stare)).forEach((v, i) => verejneAdresy.set(stare[i], v));
+    const idsFirem = [...firmy, firma, firmaPrazdna, `cf-${r}-navnada`];
+    const idsKontaktu = [...kontakty, ...KONTAKTY_FIRMY, kontakt, kontaktCizi, `ck-${r}-navnada`, `ck-${r}-beze-jmena`];
+    for (const x of await sql`SELECT id, public_id FROM crm_companies WHERE id = ANY(${idsFirem})`) verejneId.set(x.id, x.public_id);
+    for (const x of await sql`SELECT id, public_id FROM crm_contacts WHERE id = ANY(${idsKontaktu})`) verejneId.set(x.id, x.public_id);
   });
 
   after(async () => {
@@ -129,8 +135,18 @@ describe('CRM: seznamy a záložky', { skip: PRESKOCIT }, () => {
     assert.equal(res.status, 200, `${adresa} vrací ${res.status}`);
     return res.text();
   };
-  const tokenFirmy = (id) => `/crm/firmy/${id}"`;
-  const tokenKontaktu = (id) => `/crm/kontakty/${id}"`;
+  const pid = (id) => {
+    const v = verejneId.get(id);
+    assert.ok(v, `${id} má veřejné ID`);
+    return v;
+  };
+  const adresaFirmy = (id) => `/crm/firmy/${pid(id)}`;
+  const adresaKontaktu = (id) => `/crm/kontakty/${pid(id)}`;
+  const tokenFirmy = (id) => `${adresaFirmy(id)}"`;
+  const tokenKontaktu = (id) => `${adresaKontaktu(id)}"`;
+  // Stará adresa s id: v negativních kontrolách, aby neprošly jen kvůli jinému tvaru odkazu.
+  const staryTokenFirmy = (id) => `/crm/firmy/${id}"`;
+  const staryTokenKontaktu = (id) => `/crm/kontakty/${id}"`;
   const adresaObjednavky = (o) => `/ucetnictvi/objednavky/${o.id}`;
   const adresaDokladu = (d) => `/ucetnictvi/${d.type === 'received' ? 'prijate' : 'vydane'}-faktury/${d.id}`;
   const verejnaZ = (stara) => {
@@ -162,7 +178,7 @@ describe('CRM: seznamy a záložky', { skip: PRESKOCIT }, () => {
       await overSeznam({ req, adresa: `/crm/firmy?q=${encodeURIComponent(ZVLASTNI)}`, tokeny: tokeny(), filtr: { q: ZVLASTNI } });
       const html = await nacti(`/crm/firmy?q=${encodeURIComponent(ZVLASTNI)}`);
       assert.ok(html.includes(`value="H&amp;M+100%&#34;č ${SHODA}"`), 'pole hledání drží dotaz escapovaný');
-      assert.ok(!html.includes(tokenFirmy(`cf-${r}-navnada`)), 'X se nenajde přes % v dotazu');
+      assert.ok(!html.includes(tokenFirmy(`cf-${r}-navnada`)) && !html.includes(staryTokenFirmy(`cf-${r}-navnada`)), 'X se nenajde přes % v dotazu');
       assert.ok(html.includes('61 firem odpovídá filtru'), 'hlavička s filtrem');
     });
 
@@ -199,8 +215,9 @@ describe('CRM: seznamy a záložky', { skip: PRESKOCIT }, () => {
 
     test('řádek je odkaz bez onclick, typ jako odznak a skutečná hodnota typu', async () => {
       const html = await nacti(`/crm/firmy?q=${SHODA}&type=Dodavatel`);
-      assert.match(html, /<tr data-href="\/crm\/firmy\/cf-[^"]+">/);
-      assert.match(html, /<a href="\/crm\/firmy\/cf-[^"]+" class="radek-odkaz radek-text" title="H&amp;M\+100%&#34;č [^"]+">H&amp;M\+100%&#34;č /, 'název je escapovaný a celý v title');
+      assert.match(html, /<tr data-href="\/crm\/firmy\/[0-9a-f]{32}">/);
+      assert.ok(!html.includes('/crm/firmy/cf-'), 'řádky vedou na veřejné ID, ne na id');
+      assert.match(html, /<a href="\/crm\/firmy\/[0-9a-f]{32}" class="radek-odkaz radek-text" title="H&amp;M\+100%&#34;č [^"]+">H&amp;M\+100%&#34;č /, 'název je escapovaný a celý v title');
       assert.ok(html.includes('<span class="badge badge-info">Dodavatel</span>'));
       assert.ok(!html.includes('window.location') && !html.includes('stopPropagation'), 'žádný proklik přes onclick');
       const partner = await nacti(`/crm/firmy?q=${encodeURIComponent(`Prázdná firma ${r}`)}`);
@@ -230,7 +247,7 @@ describe('CRM: seznamy a záložky', { skip: PRESKOCIT }, () => {
       const q = `Nová&+%"č ${SHODA}`;
       await overSeznam({ req, adresa: `/crm/kontakty?q=${encodeURIComponent(q)}`, tokeny: tokeny(), filtr: { q } });
       const html = await nacti(`/crm/kontakty?q=${encodeURIComponent(q)}`);
-      assert.ok(!html.includes(tokenKontaktu(`ck-${r}-navnada`)));
+      assert.ok(!html.includes(tokenKontaktu(`ck-${r}-navnada`)) && !html.includes(staryTokenKontaktu(`ck-${r}-navnada`)));
       assert.ok(html.includes(`value="Nová&amp;+%&#34;č ${SHODA}"`));
     });
 
@@ -256,7 +273,7 @@ describe('CRM: seznamy a záložky', { skip: PRESKOCIT }, () => {
     test('sloupec Firma: připojená firma odkazem, text z účtu bez odkazu, jinak pomlčka', async () => {
       // i=1 má company_id, i=4 jen company_name, i=2 nic
       let html = await nacti(NAJDI(1));
-      assert.match(html, new RegExp(`<a href="/crm/firmy/${firmy[0]}" class="radek-text"[^>]*>H&amp;M\\+100%&#34;č ${SHODA}</a>`), 'kontakt založený v aplikaci ukazuje firmu');
+      assert.match(html, new RegExp(`<a href="${adresaFirmy(firmy[0])}" class="radek-text"[^>]*>H&amp;M\\+100%&#34;č ${SHODA}</a>`), 'kontakt založený v aplikaci ukazuje firmu');
       html = await nacti(NAJDI(4));
       assert.match(html, new RegExp(`<span class="radek-text" title="Text z účtu ${r}">Text z účtu ${r}</span>`));
       assert.ok(!/href="\/crm\/firmy\/"/.test(html), 'bez company_id žádný odkaz na prázdnou firmu');
@@ -265,17 +282,17 @@ describe('CRM: seznamy a záložky', { skip: PRESKOCIT }, () => {
     });
 
     test('detail ukazuje firmu stejně jako seznam', async () => {
-      let html = await nacti(`/crm/kontakty/${kontakty[1]}`);
-      assert.match(html, new RegExp(`<a href="/crm/firmy/${firmy[0]}"[^>]*>H&amp;M\\+100%&#34;č ${SHODA}</a>`));
-      html = await nacti(`/crm/kontakty/${kontakt}`);
+      let html = await nacti(adresaKontaktu(kontakty[1]));
+      assert.match(html, new RegExp(`<a href="${adresaFirmy(firmy[0])}"[^>]*>H&amp;M\\+100%&#34;č ${SHODA}</a>`));
+      html = await nacti(adresaKontaktu(kontakt));
       assert.ok(html.includes(`Text z účtu ${r}`), 'text z účtu');
       assert.ok(!/href="\/crm\/firmy\/"/.test(html));
     });
 
     test('řádek je odkaz bez onclick, odkaz firmy a e-mailu zůstává samostatný', async () => {
       const html = await nacti(NAJDI(1));
-      assert.ok(html.includes(`<tr data-href="/crm/kontakty/${kontakty[1]}">`));
-      assert.ok(html.includes(`<a href="/crm/kontakty/${kontakty[1]}" class="radek-odkaz">Jan Nová&amp;+%&#34;č ${SHODA}</a>`));
+      assert.ok(html.includes(`<tr data-href="${adresaKontaktu(kontakty[1])}">`));
+      assert.ok(html.includes(`<a href="${adresaKontaktu(kontakty[1])}" class="radek-odkaz">Jan Nová&amp;+%&#34;č ${SHODA}</a>`));
       assert.ok(html.includes(`href="mailto:k-${r}-1@example.invalid"`));
       assert.ok(!html.includes('window.location') && !html.includes('stopPropagation'));
     });
@@ -289,7 +306,7 @@ describe('CRM: seznamy a záložky', { skip: PRESKOCIT }, () => {
   // ── Detail firmy ──────────────────────────────────────────
 
   describe('detail firmy', () => {
-    const adresa = () => `/crm/firmy/${firma}`;
+    const adresa = () => adresaFirmy(firma);
 
     test('záložka Objednávky: shodné datum, každý řádek právě jednou, odkazy drží záložku', () => overSeznam({
       req, adresa: `${adresa()}?tab=objednavky`, tokeny: obFirmy.map(tokenObjednavky), filtr: { tab: 'objednavky' },
@@ -328,10 +345,12 @@ describe('CRM: seznamy a záložky', { skip: PRESKOCIT }, () => {
 
     test('řádky se načítají jen pro otevřenou záložku', async () => {
       const objednavky = obFirmy.map(tokenObjednavky); const faktury = fakFirmy.map(tokenDokladu); const lide = KONTAKTY_FIRMY.map(tokenKontaktu);
+      const stare = [...obFirmy.map(o => `${adresaObjednavky(o)}"`), ...fakFirmy.map(d => `${adresaDokladu(d)}"`), ...KONTAKTY_FIRMY.map(staryTokenKontaktu)];
       const naStrance = (html, tokeny) => tokeny.filter(t => html.includes(t)).length;
       for (const [tab, ob, fa, ko] of [['zakladni', 0, 0, 0], ['kontakty', 0, 0, 3], ['objednavky', 25, 0, 0], ['faktury', 0, 25, 0], ['smlouvy', 0, 0, 0], ['poznamky', 0, 0, 0]]) {
         const html = await nacti(`${adresa()}?tab=${tab}`);
         assert.deepEqual([naStrance(html, objednavky), naStrance(html, faktury), naStrance(html, lide)], [ob, fa, ko], tab);
+        assert.equal(naStrance(html, stare), 0, `${tab}: řádky jen s veřejným ID`);
       }
     });
 
@@ -347,7 +366,8 @@ describe('CRM: seznamy a záložky', { skip: PRESKOCIT }, () => {
 
       for (const q of ['', '?tab=zakladni&page=2&velikost=50']) {
         const html = await nacti(`${adresa()}${q}`);
-        const kpi = (popisek) => Number(new RegExp(`>(\\d+)</div>\\s*<div[^>]*>${popisek}</div>`).exec(html)?.[1]);
+        // Pruh čísel nahoře (kpi-card): popisek, pak hodnota.
+        const kpi = (popisek) => Number(new RegExp(`>${popisek}</div><div class="kpi-value"[^>]*>(\\d+)</div>`).exec(html)?.[1]);
         assert.equal(kpi('Kontaktů'), KONTAKTY_FIRMY.length, q);
         assert.equal(kpi('Objednávek'), POCET, q);
         assert.equal(kpi('Faktur'), POCET, q);
@@ -363,11 +383,11 @@ describe('CRM: seznamy a záložky', { skip: PRESKOCIT }, () => {
     });
 
     test('firma bez záznamů: nuly, prázdné záložky bez patičky', async () => {
-      const zakladni = await nacti(`/crm/firmy/${firmaPrazdna}`);
+      const zakladni = await nacti(adresaFirmy(firmaPrazdna));
       assert.deepEqual(['Kontakty', 'Objednávky', 'Faktury', 'Smlouvy'].map(p => pocet(zakladni, p)), [0, 0, 0, 0]);
       assert.ok(zakladni.includes(`${castka(0)} CZK`));
       for (const [tab, text, sloupcu] of [['objednavky', 'Žádné objednávky', 5], ['faktury', 'Žádné faktury', 6]]) {
-        const html = await nacti(`/crm/firmy/${firmaPrazdna}?tab=${tab}&page=2`);
+        const html = await nacti(`${adresaFirmy(firmaPrazdna)}?tab=${tab}&page=2`);
         assert.ok(html.includes(`<td colspan="${sloupcu}"><div class="prazdno"><strong>${text}</strong>`), tab);
         assert.equal(html.match(/<th\b/g).length, sloupcu);
         assert.ok(!html.includes('class="strankovani"'), tab);
@@ -377,7 +397,7 @@ describe('CRM: seznamy a záložky', { skip: PRESKOCIT }, () => {
     test('neznámá záložka spadne na první, ne na prázdnou stránku', async () => {
       for (const q of ['xyz', 'constructor', '__proto__', 'zakladni&tab=faktury', '']) {
         const html = await nacti(`${adresa()}?tab=${q}`);
-        assert.match(html, new RegExp(`href="/crm/firmy/${firma}\\?tab=zakladni" class="tab active" aria-current="page"`), `tab=${q}`);
+        assert.match(html, new RegExp(`href="${adresa()}\\?tab=zakladni" class="tab active" aria-current="page"`), `tab=${q}`);
         assert.ok(html.includes('id="formFirma"'), `tab=${q} ukáže formulář první záložky`);
       }
     });
@@ -386,13 +406,14 @@ describe('CRM: seznamy a záložky', { skip: PRESKOCIT }, () => {
       const html = await nacti(`${adresa()}?tab=objednavky`);
       assert.match(html, /<nav class="tabs" aria-label="Sekce firmy">/);
       assert.match(html, /<a href="\/crm\/firmy"[^>]*\bdata-zpet\b/, 'odkaz zpět se přesměruje na poslední stránku seznamu');
-      assert.match(html, new RegExp(`href="/crm/firmy/${firma}\\?tab=objednavky" class="tab active" aria-current="page">Objednávky <span class="tab-pocet">${POCET}</span>`));
+      assert.match(html, new RegExp(`href="${adresa()}\\?tab=objednavky" class="tab active" aria-current="page">Objednávky <span class="tab-pocet">${POCET}</span>`));
       assert.ok(!html.includes('upravit-otevrit'));
       assert.ok((await nacti(`${adresa()}?tab=poznamky`)).includes('upravit-otevrit'));
     });
 
     test('zápis poznámek ani základních údajů se záložkami nezměnil', async () => {
-      const res = await req.post(`${adresa()}/poznamky`, { notes: 'jen poznámka' });
+      // POST se starým id dál projde a přesměrování dostane veřejné ID.
+      const res = await req.post(`/crm/firmy/${firma}/poznamky`, { notes: 'jen poznámka' });
       assert.equal(res.headers.get('location'), `${adresa()}?tab=poznamky&saved=1`);
       const [f] = await sql`SELECT notes, name FROM crm_companies WHERE id = ${firma}`;
       assert.deepEqual([f.notes, f.name], ['jen poznámka', `Detailní firma ${r}`]);
@@ -403,7 +424,7 @@ describe('CRM: seznamy a záložky', { skip: PRESKOCIT }, () => {
   // ── Detail kontaktu ───────────────────────────────────────
 
   describe('detail kontaktu', () => {
-    const adresa = () => `/crm/kontakty/${kontakt}`;
+    const adresa = () => adresaKontaktu(kontakt);
     const hodnoty = (html) => [...html.matchAll(/<div class="kpi-value">([^<]*)<\/div>/g)].map(m => m[1]);
 
     test('záložka Objednávky: shodné datum, každý řádek právě jednou, odkazy drží záložku', () => overSeznam({
@@ -436,7 +457,7 @@ describe('CRM: seznamy a záložky', { skip: PRESKOCIT }, () => {
     });
 
     test('kontakt bez objednávek: svůj doklad v souhrnu má, cizí ne', async () => {
-      const html = await nacti(`/crm/kontakty/${kontaktCizi}`);
+      const html = await nacti(adresaKontaktu(kontaktCizi));
       assert.deepEqual(hodnoty(html), ['0', '0 Kč', '778 Kč', '–']);
       assert.deepEqual([pocet(html, 'Objednávky'), pocet(html, 'Faktury')], [0, 1]);
     });
@@ -454,7 +475,7 @@ describe('CRM: seznamy a záložky', { skip: PRESKOCIT }, () => {
     test('neznámá záložka spadne na přehled', async () => {
       for (const q of ['xyz', 'constructor', '__proto__', 'prehled&tab=faktury', '']) {
         const html = await nacti(`${adresa()}?tab=${q}`);
-        assert.match(html, new RegExp(`href="/crm/kontakty/${kontakt}\\?tab=prehled" class="tab active" aria-current="page"`), `tab=${q}`);
+        assert.match(html, new RegExp(`href="${adresa()}\\?tab=prehled" class="tab active" aria-current="page"`), `tab=${q}`);
         assert.equal(hodnoty(html).length, 4, `tab=${q} ukáže souhrn`);
       }
     });

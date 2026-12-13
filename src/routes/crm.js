@@ -645,7 +645,9 @@ export default async function crmRoutes(fastify) {
   // Volá formulář nové firmy, režim úprav firmy (public/js/ares.js) a nová
   // přijatá faktura (dodavatel). Klíče odpovědi jsou sloupce crm_companies.
   // vCrm jsou firmy, které už IČO mají – jen pro toho, kdo smí do Firem;
-  // ?krome= vynechá firmu, kterou uživatel právě upravuje.
+  // ?krome= vynechá firmu, kterou uživatel právě upravuje. Odkaz na firmu
+  // posílá server jako url, aby ho vrstva src/verejne-adresy.js přepsala
+  // na veřejné ID; interní id prohlížeč nedostane.
   fastify.get('/api/ares/:ico', async (request, reply) => {
     let udaje;
     try {
@@ -662,7 +664,7 @@ export default async function crmRoutes(fastify) {
          WHERE ${stejneIco(udaje.ico)} ${krome ? sql`AND id <> ${krome}` : sql``}
          ORDER BY created_at, id LIMIT 5`;
     }
-    return reply.send({ ...udaje, vCrm });
+    return reply.send({ ...udaje, vCrm: vCrm.map((f) => ({ name: f.name, url: `/crm/firmy/${f.id}` })) });
   });
 
   fastify.post('/crm/kontakty/:id', async (request, reply) => {

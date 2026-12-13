@@ -52,41 +52,17 @@
 <% if (currentTab === 'zakladni') { %>
 
 <form method="post" action="/crm/firmy/<%= company.id %>" id="formFirma" class="upravitelne" autocomplete="off" data-ares="uprava" data-ares-krome="<%= company.id %>">
-<div style="display:grid;grid-template-columns:2fr 1fr;gap:24px;align-items:start;">
-  <div style="display:flex;flex-direction:column;gap:20px;">
+<%# Karty pod sebou přes celou šířku, nikdy dvě vedle sebe. %>
+<div style="display:flex;flex-direction:column;gap:20px;">
+  <div style="display:flex;flex-direction:column;gap:20px;min-width:0;">
 
-    <!-- Dashboard KPI -->
-    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;">
-      <div class="card" style="text-align:center;">
-        <div class="card-body" style="padding:16px 12px;">
-          <div style="font-size:26px;font-weight:700;color:var(--text-primary);"><%= stats.totalContacts %></div>
-          <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Kontaktů</div>
-        </div>
-      </div>
-      <div class="card" style="text-align:center;">
-        <div class="card-body" style="padding:16px 12px;">
-          <div style="font-size:26px;font-weight:700;color:var(--text-primary);"><%= stats.totalOrders %></div>
-          <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Objednávek</div>
-        </div>
-      </div>
-      <div class="card" style="text-align:center;">
-        <div class="card-body" style="padding:16px 12px;">
-          <div style="font-size:26px;font-weight:700;color:var(--text-primary);"><%= stats.totalInvoices %></div>
-          <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Faktur</div>
-        </div>
-      </div>
-      <div class="card" style="grid-column:span 2;text-align:center;">
-        <div class="card-body" style="padding:16px;">
-          <div style="font-size:22px;font-weight:700;color:var(--ton-ok-text);"><%= fmt(stats.totalInvoiced) %> CZK</div>
-          <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Celkem fakturováno (<%= stats.paidInvoices %> zaplaceno)</div>
-        </div>
-      </div>
-      <div class="card" style="text-align:center;">
-        <div class="card-body" style="padding:16px 12px;">
-          <div style="font-size:26px;font-weight:700;color:<%= stats.openOrders > 0 ? 'var(--ton-varovani-text)' : 'var(--text-muted)' %>;"><%= stats.openOrders %></div>
-          <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Otevřených obj.</div>
-        </div>
-      </div>
+    <!-- Souhrn: jeden pruh čísel, karty pod ním přes celou šířku -->
+    <div class="kpi-grid">
+      <div class="kpi-card"><div class="kpi-label">Kontaktů</div><div class="kpi-value"><%= stats.totalContacts %></div></div>
+      <div class="kpi-card"><div class="kpi-label">Objednávek</div><div class="kpi-value"><%= stats.totalOrders %></div></div>
+      <div class="kpi-card"><div class="kpi-label">Otevřených obj.</div><div class="kpi-value" style="color:<%= stats.openOrders > 0 ? 'var(--ton-varovani-text)' : 'var(--text-muted)' %>;"><%= stats.openOrders %></div></div>
+      <div class="kpi-card"><div class="kpi-label">Faktur</div><div class="kpi-value"><%= stats.totalInvoices %></div></div>
+      <div class="kpi-card"><div class="kpi-label">Celkem fakturováno (<%= stats.paidInvoices %> zaplaceno)</div><div class="kpi-value" style="color:var(--ton-ok-text);"><%= fmt(stats.totalInvoiced) %> CZK</div></div>
     </div>
 
     <!-- Identifikace -->
@@ -143,8 +119,8 @@
     </div>
   </div>
 
-  <!-- Pravý sloupec: metadata -->
-  <div style="display:flex;flex-direction:column;gap:16px;">
+  <!-- Záznam: metadata -->
+  <div style="display:flex;flex-direction:column;gap:20px;min-width:0;">
     <div class="card">
       <div class="card-header"><strong>Záznam</strong></div>
       <div class="card-body" style="font-size:13px;display:flex;flex-direction:column;gap:12px;">
@@ -175,7 +151,7 @@
       </div>
     </div>
     <% if (company.ico) { %>
-    <a href="https://ares.gov.cz/ekonomicke-subjekty?ico=<%= company.ico %>" target="_blank" class="btn btn-ghost btn-sm" style="text-align:center;">Ověřit v ARES ↗</a>
+    <a href="https://ares.gov.cz/ekonomicke-subjekty?ico=<%= company.ico %>" target="_blank" class="btn btn-ghost btn-sm" style="align-self:flex-start;">Ověřit v ARES ↗</a>
     <% } %>
   </div>
 </div>
@@ -188,7 +164,7 @@
   <button class="btn btn-primary btn-sm" data-modal-open="modalAddContact">+ Přidat kontakt</button>
 </div>
 <% if (contacts.length > 0) { %>
-<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px;">
+<div style="display:flex;flex-direction:column;gap:10px;">
   <% contacts.forEach(function(c) { %>
   <a href="/crm/kontakty/<%= c.id %>" class="card" style="display:block;color:inherit;text-decoration:none;">
     <div class="card-body" style="display:flex;gap:12px;align-items:center;">
@@ -218,7 +194,7 @@
   </form>
 </div>
 <% if (projects.length > 0) { %>
-<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px;">
+<div style="display:flex;flex-direction:column;gap:10px;">
   <% projects.forEach(p => { %>
   <a href="/projekty/<%= p.id %>" class="card" style="display:block;color:inherit;text-decoration:none;">
     <div class="card-body" style="display:flex;flex-direction:column;gap:8px;">

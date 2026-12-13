@@ -33,7 +33,8 @@
 <% } %>
 
 <form method="post" action="/crm/smlouvy/<%= smlouva.id %>" id="formSmlouva" class="upravitelne" autocomplete="off">
-<div style="display:grid;grid-template-columns:2fr 1fr;gap:24px;align-items:start;">
+<%# Karty pod sebou přes celou šířku, nikdy dvě vedle sebe. %>
+<div style="display:flex;flex-direction:column;gap:16px;">
   <div style="display:flex;flex-direction:column;gap:16px;min-width:0;">
 
     <div class="card">

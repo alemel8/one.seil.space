@@ -19,6 +19,7 @@ import http from 'node:http';
 import postgres from 'postgres';
 import puppeteer from 'puppeteer';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
+import { verejna, idZAdresy } from './pomocnici/verejne.js';
 
 const PORT_ARES = Number(process.env.TEST_ARES_PORT) || 0;
 const PRESKOCIT_ARES = PRESKOCIT || (!PORT_ARES && 'bez TEST_ARES_PORT (napodobenina ARES, server s ARES_URL) se test přeskakuje');
@@ -58,7 +59,14 @@ describe('ARES ve Firmách', { skip: PRESKOCIT_ARES }, () => {
   chybne.add(ICO.chyba);
 
   const firma = async (id) => (await sql`SELECT * FROM crm_companies WHERE id = ${id}`)[0];
-  const idZPresmerovani = (res) => res.headers.get('location').match(/^\/crm\/firmy\/([^?]+)\?saved=1$/)?.[1];
+  // Detail firmy má v adrese veřejné ID (src/verejne-adresy.js): přesměrování
+  // po založení vede na něj, id firmy se dohledá v tabulce.
+  const idZPresmerovani = async (res) => {
+    const kam = res.headers.get('location');
+    assert.match(kam ?? '', /^\/crm\/firmy\/[0-9a-f]{32}\?saved=1$/, `přesměrování na detail s veřejným ID: ${kam}`);
+    return idZAdresy(sql, kam);
+  };
+  const adresaFirmy = (id) => verejna(sql, `/crm/firmy/${id}`);
   const pauza = (ms = 150) => new Promise(res => setTimeout(res, ms));
 
   before(async () => {
@@ -129,7 +137,7 @@ describe('ARES ve Firmách', { skip: PRESKOCIT_ARES }, () => {
     const id = `ares${r}dupl`;
     await sql`INSERT INTO crm_companies (id, name, ico, created_by) VALUES (${id}, ${`Existující ${r}`}, ${ICO.dupl}, ${userId})`;
     res = await api.get(`/api/ares/${ICO.dupl}`);
-    assert.deepEqual((await res.json()).vCrm, [{ id, name: `Existující ${r}` }], 'firma v CRM se stejným IČO');
+    assert.deepEqual((await res.json()).vCrm, [{ name: `Existující ${r}`, url: await verejna(sql, `/crm/firmy/${id}`) }], 'firma v CRM se stejným IČO, odkaz s veřejným ID');
     res = await api.get(`/api/ares/${ICO.dupl}?krome=${id}`);
     assert.deepEqual((await res.json()).vCrm, [], 'upravovaná firma se nepočítá');
 
@@ -138,9 +146,9 @@ describe('ARES ve Firmách', { skip: PRESKOCIT_ARES }, () => {
     firmy.set(ico, zaznam(ico));
     await sql`INSERT INTO crm_companies (id, name, ico, created_by) VALUES (${`ares${r}zapis`}, 'Jiný zápis', ${`${ico.slice(0, 3)} ${ico.slice(3)}`}, ${userId})`;
     res = await api.get(`/api/ares/${ico}`);
-    assert.deepEqual((await res.json()).vCrm, [{ id: `ares${r}zapis`, name: 'Jiný zápis' }], 'IČO s mezerou');
+    assert.deepEqual((await res.json()).vCrm, [{ name: 'Jiný zápis', url: await verejna(sql, `/crm/firmy/ares${r}zapis`) }], 'IČO s mezerou');
     res = await api.post('/crm/firmy/vytvorit', { ico });
-    assert.equal(res.headers.get('location'), `/crm/firmy/ares${r}zapis?error=ico-existuje`, 'založení duplicitu pozná taky');
+    assert.equal(res.headers.get('location'), await verejna(sql, `/crm/firmy/ares${r}zapis?error=ico-existuje`), 'založení duplicitu pozná taky');
   });
 
   test('GET /api/ares/:ico: neplatné IČO 400 bez dotazu na ARES, neznámé 404, výpadek 502', async () => {
@@ -164,7 +172,7 @@ describe('ARES ve Firmách', { skip: PRESKOCIT_ARES }, () => {
   test('nová firma jen z IČO: zbytek doplní ARES, přesměruje na detail', async () => {
     const res = await api.post('/crm/firmy/vytvorit', { ico: ` ${ICO.nova.slice(0, 3)} ${ICO.nova.slice(3)} `, name: '', company_type: 'Dodavatel' });
     assert.equal(res.status, 302);
-    const id = idZPresmerovani(res);
+    const id = await idZPresmerovani(res);
     assert.ok(id, `přesměrování na detail: ${res.headers.get('location')}`);
     const f = await firma(id);
     assert.equal(f.ico, ICO.nova, 'IČO na osm číslic bez mezer');
@@ -190,7 +198,7 @@ describe('ARES ve Firmách', { skip: PRESKOCIT_ARES }, () => {
     const res = await api.post('/crm/firmy/vytvorit', {
       ico, name: `Vlastní název ${r}`, address: 'Jiná 5', city: '', email: `info-${r}@example.invalid`,
     });
-    const f = await firma(idZPresmerovani(res));
+    const f = await firma(await idZPresmerovani(res));
     assert.equal(f.name, `Vlastní název ${r}`);
     assert.equal(f.address, 'Jiná 5');
     assert.equal(f.city, 'Brno', 'prázdné město z ARES');
@@ -202,7 +210,7 @@ describe('ARES ve Firmách', { skip: PRESKOCIT_ARES }, () => {
   test('druhou firmu se stejným IČO nezaloží, pošle na existující a řekne proč', async () => {
     const [{ pred }] = await sql`SELECT COUNT(*)::int AS pred FROM crm_companies WHERE ico = ${ICO.dupl}`;
     const res = await api.post('/crm/firmy/vytvorit', { ico: ICO.dupl, name: 'Kopie' });
-    assert.equal(res.headers.get('location'), `/crm/firmy/ares${r}dupl?error=ico-existuje`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `/crm/firmy/ares${r}dupl?error=ico-existuje`));
     const [{ po }] = await sql`SELECT COUNT(*)::int AS po FROM crm_companies WHERE ico = ${ICO.dupl}`;
     assert.equal(po, pred);
     const html = await (await api.get(res.headers.get('location'))).text();
@@ -228,14 +236,14 @@ describe('ARES ve Firmách', { skip: PRESKOCIT_ARES }, () => {
   test('ARES nezná nebo neodpovídá, název je vyplněný: firma vznikne bez údajů z ARES', async () => {
     for (const ico of [ICO.nezname, ICO.chyba]) {
       const res = await api.post('/crm/firmy/vytvorit', { ico, name: `Ruční ${ico}` });
-      const f = await firma(idZPresmerovani(res));
+      const f = await firma(await idZPresmerovani(res));
       assert.equal(f.ico, ico);
       assert.equal(f.name, `Ruční ${ico}`);
       assert.equal(f.legal_form, '');
       assert.equal(f.ares_synced_at, null);
     }
     const res = await api.post('/crm/firmy/vytvorit', { name: `Bez IČO ${r}` });
-    const f = await firma(idZPresmerovani(res));
+    const f = await firma(await idZPresmerovani(res));
     assert.equal(f.ico, '', 'firma bez IČO jako dřív');
   });
 
@@ -244,28 +252,32 @@ describe('ARES ve Firmách', { skip: PRESKOCIT_ARES }, () => {
   test('uložení s ?ares= zapíše datum ověření jen pro načtené IČO; platné IČO se uloží na osm číslic', async () => {
     const id = `ares${r}uloz`;
     await sql`INSERT INTO crm_companies (id, name, ico, created_by) VALUES (${id}, 'Uložit', '', ${userId})`;
+    const adr = await adresaFirmy(id);
     const telo = (ico) => ({ name: 'Uložit', company_type: 'Zákazník', ico, dic: '', country: '', city: '', zip: '', address: '',
       email: '', phone: '', website: '', notes: '', legal_form: '', founded_date: '', registration_info: '', company_status: '' });
 
-    await api.post(`/crm/firmy/${id}?ares=${ICO.detail}`, telo(nahodneIco()));
+    await api.post(`${adr}?ares=${ICO.detail}`, telo(nahodneIco()));
     assert.equal((await firma(id)).ares_synced_at, null, 'IČO ve formuláři není to načtené');
 
+    // POST na starou adresu (stránka otevřená před veřejným ID) uloží taky.
     await api.post(`/crm/firmy/${id}`, telo(`${ICO.detail.slice(0, 4)} ${ICO.detail.slice(4)}`));
     let f = await firma(id);
     assert.equal(f.ico, ICO.detail, 'mezery pryč');
     assert.equal(f.ares_synced_at, null, 'bez ?ares= se neověřuje');
 
-    const res = await api.post(`/crm/firmy/${id}?ares=${ICO.detail}`, telo(ICO.detail));
-    assert.equal(res.headers.get('location'), `/crm/firmy/${id}?saved=1`);
+    const res = await api.post(`${adr}?ares=${ICO.detail}`, telo(ICO.detail));
+    assert.equal(res.headers.get('location'), `${adr}?saved=1`);
     f = await firma(id);
     assert.ok(f.ares_synced_at, 'datum ověření');
     assert.equal(f.ares_data?.ico, ICO.detail);
     assert.equal(f.name, 'Uložit', 'ukládá se formulář, ne ARES');
 
-    await api.post(`/crm/firmy/${id}`, telo('A-123'));
+    await api.post(adr, telo('A-123'));
     assert.equal((await firma(id)).ico, 'A-123', 'neplatné IČO (cizí identifikátor) zůstane, jak je');
 
-    assert.equal((await api.post(`/crm/firmy/${id}/ares`, { name: 'x' })).status, 404, 'starý slepý přepis je pryč');
+    for (const a of [`/crm/firmy/${id}`, adr]) {
+      assert.equal((await api.post(`${a}/ares`, { name: 'x' })).status, 404, `starý slepý přepis je pryč (${a})`);
+    }
   });
 
   // ── Prohlížeč ────────────────────────────────────────────
@@ -274,7 +286,8 @@ describe('ARES ve Firmách', { skip: PRESKOCIT_ARES }, () => {
     const id = `ares${r}det`;
     await sql`INSERT INTO crm_companies (id, name, ico, address, city, zip, dic, email, created_by)
       VALUES (${id}, 'Stará firma', ${ICO.detail}, 'Stará 1', 'Brno', '60200', '', ${`stara-${r}@example.invalid`}, ${userId})`;
-    await page.goto(`${BASE}/crm/firmy/${id}?tab=zakladni`, { waitUntil: 'networkidle0' });
+    const adr = await adresaFirmy(id);
+    await page.goto(`${BASE}${adr}?tab=zakladni`, { waitUntil: 'networkidle0' });
     await page.click('.page-header-akce [data-ares-aktualizovat]');
     await page.waitForFunction(() => document.querySelector('[data-ares-stav]')?.textContent.startsWith('Načteno z ARES'));
     assert.equal(await page.$eval('[data-rezim]', el => el.dataset.rezim), 'upravy');
@@ -296,6 +309,7 @@ describe('ARES ve Firmách', { skip: PRESKOCIT_ARES }, () => {
 
     await pauza(600); // pojistka upravy.js nepustí Uložit první půlsekundu po otevření
     await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.click('.page-header-akce .upravit-ulozit')]);
+    assert.equal(new URL(page.url()).pathname, adr, 'po uložení zpět na veřejnou adresu');
     assert.equal(new URL(page.url()).search, '?saved=1');
     const f = await firma(id);
     assert.equal(f.name, `Vlněnka ${ICO.detail} s.r.o.`);
@@ -310,7 +324,9 @@ describe('ARES ve Firmách', { skip: PRESKOCIT_ARES }, () => {
   test('detail z jiné záložky: odkaz otevře úpravy a načte, Zrušit vrátí uložené', async () => {
     const id = `ares${r}zal`;
     await sql`INSERT INTO crm_companies (id, name, ico, created_by) VALUES (${id}, 'Záložka', ${ICO.detail}, ${userId})`;
+    // Stará adresa z prohlížeče přesměruje na veřejnou i se záložkou.
     await page.goto(`${BASE}/crm/firmy/${id}?tab=kontakty`, { waitUntil: 'networkidle0' });
+    assert.equal(page.url(), `${BASE}${await adresaFirmy(id)}?tab=kontakty`);
     await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.click('.page-header-akce [data-ares-aktualizovat]')]);
     await page.waitForFunction(() => document.querySelector('[data-ares-stav]')?.textContent.startsWith('Načteno z ARES'));
     assert.equal(await page.evaluate(() => location.search), '?tab=zakladni&upravit=1', 'ares=1 z adresy zmizí, F5 nenačítá znovu');
@@ -335,8 +351,9 @@ describe('ARES ve Firmách', { skip: PRESKOCIT_ARES }, () => {
     assert.equal(await page.$$eval('#modalCreateCompany .ares-zmena', els => els.length), 0, 'v prázdném dialogu se nic nezvýrazňuje');
     await page.type('#novaFirmaTelefon', '+420 777 000 000');
     await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.click('#modalCreateCompany [type="submit"]')]);
-    const id = new URL(page.url()).pathname.split('/').pop();
-    const f = await firma(id);
+    const misto = new URL(page.url()).pathname;
+    assert.match(misto, /^\/crm\/firmy\/[0-9a-f]{32}$/, 'po založení detail s veřejným ID');
+    const f = await firma(await idZAdresy(sql, misto));
     assert.equal(f.ico, ICO.dialog);
     assert.equal(f.phone, '+420 777 000 000');
     assert.equal(f.registration_info, 'C 4242 vedená u Krajského soudu v Brně', 'spisovou značku doplnil server');
@@ -348,7 +365,8 @@ describe('ARES ve Firmách', { skip: PRESKOCIT_ARES }, () => {
     await page.waitForSelector('#novaFirmaIco', { visible: true });
     await page.type('#novaFirmaIco', ICO.dupl);
     await page.waitForFunction(() => document.querySelector('#modalCreateCompany [data-ares-stav]')?.textContent.includes('už v CRM je'));
-    assert.equal(await page.$eval('#modalCreateCompany [data-ares-stav] a', el => el.getAttribute('href')), `/crm/firmy/ares${r}dupl`);
+    // Odkaz bere public/js/ares.js z url v JSON /api/ares, které vrstva přepsala na veřejné ID.
+    assert.equal(await page.$eval('#modalCreateCompany [data-ares-stav] a', el => el.getAttribute('href')), await verejna(sql, `/crm/firmy/ares${r}dupl`));
     assert.equal(await page.$eval('#modalCreateCompany [type="submit"]', el => el.disabled), true);
     await page.keyboard.press('Backspace');
     assert.equal(await page.$eval('#modalCreateCompany [type="submit"]', el => el.disabled), false, 'jiné IČO zakládání zase pustí');
@@ -373,7 +391,8 @@ describe('ARES ve Firmách', { skip: PRESKOCIT_ARES }, () => {
     assert.match(hlaska, /Adresa v CRM nesedí se sídlem v ARES, adresa se nedoplnila: \d+/);
     assert.match(hlaska, /Pravděpodobně zaniklé, ARES firmu s tímto IČO nezná: \d+ \(nebo je v CRM špatné IČO\)/);
     assert.ok(hlaska.includes(`Ruční ${ICO.nezname} · IČO ${ICO.nezname}`), 'firma, kterou ARES nezná, je v seznamu');
-    assert.ok(await page.$(`[data-doplneni-hotovo] a[href="/crm/firmy/ares${r}nesedi"]`), 'pobočka je v seznamu s odkazem');
+    assert.ok(await page.$(`[data-doplneni-hotovo] a[href="${await adresaFirmy(`ares${r}nesedi`)}"]`), 'pobočka je v seznamu s odkazem (veřejné ID)');
+    assert.equal(await page.$(`[data-doplneni-hotovo] a[href="/crm/firmy/ares${r}nesedi"]`), null, 'odkaz bez starého id');
 
     const d = await firma(`ares${r}doplnit`);
     assert.equal(d.name, 'Moje Vlněnka', 'vyplněný název zůstal');

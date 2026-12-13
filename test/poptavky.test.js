@@ -21,7 +21,7 @@ import path from 'node:path';
 import postgres from 'postgres';
 import { vykresliStranku, zkontrolujDetail, hodnotyFormulare } from './pomocnici/render.js';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
-import { verejna, idZAdresy as idZVerejneAdresy } from './pomocnici/verejne.js';
+import { verejna, verejne, idZAdresy as idZVerejneAdresy } from './pomocnici/verejne.js';
 import {
   STAVY_POPTAVEK, VYROBNI_STAVY, ZALOZKY_POPTAVEK, ZDROJE_POPTAVEK, KANALY, KATEGORIE_PRILOH_POPTAVKY, LIMITY,
   stavyProEshop, posunStavu, pridejMesice, smazatPoPoZprave, normalizujPoptavku, typSouboru, bezpecnaUrl,
@@ -843,9 +843,11 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
       cisla.push(p.cislo);
     }
     await sql`UPDATE poptavky SET stav = 'domlouva_se' WHERE id = ${ids[1]}`;
+    // Detail kontaktu i firmy má v adrese veřejné ID (src/verejne-adresy.js).
+    const [kontaktAdr, firmaAdr] = await verejne(sql, [`/crm/kontakty/${kontakt.id}`, `/crm/firmy/${firma.id}`]);
 
-    const kontaktHtml = await (await ctx.admin.req.get(`/crm/kontakty/${kontakt.id}?tab=poptavky`)).text();
-    assert.match(kontaktHtml, new RegExp(`href="/crm/kontakty/${kontakt.id}\\?tab=poptavky" class="tab active" aria-current="page">Přijaté poptávky <span class="tab-pocet">2</span>`));
+    const kontaktHtml = await (await ctx.admin.req.get(`${kontaktAdr}?tab=poptavky`)).text();
+    assert.match(kontaktHtml, new RegExp(`href="${kontaktAdr}\\?tab=poptavky" class="tab active" aria-current="page">Přijaté poptávky <span class="tab-pocet">2</span>`));
     for (const [i, id] of ids.entries()) {
       assert.ok(kontaktHtml.includes(`<tr data-href="${await verejna(sql, `/ucetnictvi/poptavky/${id}`)}">`) && kontaktHtml.includes(`>${cisla[i]}</a>`), `řádek ${cisla[i]}`);
     }
@@ -853,10 +855,10 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
     assert.ok(!kontaktHtml.includes('<th class="hide-mobile">Zákazník</th>'), 'u kontaktu bez sloupce Zákazník');
     assert.ok(kontaktHtml.includes(`href="/ucetnictvi/poptavky?tab=vse&amp;kontakt=${kontakt.id}" style="color:var(--link);text-decoration:none;">Otevřít v Přijatých poptávkách →</a>`),
       'odkaz na seznam s filtrem kontaktu');
-    assert.match(await (await ctx.admin.req.get(`/crm/kontakty/${kontakt.id}`)).text(), />Přijaté poptávky <span class="tab-pocet">2<\/span>/, 'počet i na přehledu');
+    assert.match(await (await ctx.admin.req.get(kontaktAdr)).text(), />Přijaté poptávky <span class="tab-pocet">2<\/span>/, 'počet i na přehledu');
 
-    const firmaHtml = await (await ctx.admin.req.get(`/crm/firmy/${firma.id}?tab=poptavky`)).text();
-    assert.match(firmaHtml, new RegExp(`href="/crm/firmy/${firma.id}\\?tab=poptavky" class="tab active" aria-current="page">Přijaté poptávky <span class="tab-pocet">2</span>`));
+    const firmaHtml = await (await ctx.admin.req.get(`${firmaAdr}?tab=poptavky`)).text();
+    assert.match(firmaHtml, new RegExp(`href="${firmaAdr}\\?tab=poptavky" class="tab active" aria-current="page">Přijaté poptávky <span class="tab-pocet">2</span>`));
     assert.ok(cisla.every(c => firmaHtml.includes(`>${c}</a>`)) && firmaHtml.includes(`Záložka A ${r}`), 'řádky se zákazníkem');
     const vse = `/ucetnictvi/poptavky?tab=vse&firma=${firma.id}`;
     assert.ok(firmaHtml.includes(`href="${vse.replace('&', '&amp;')}"`), 'odkaz na seznam s filtrem firmy');
@@ -864,7 +866,7 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
     assert.ok(cisla.every(c => seznam.includes(c)), 'filtr firmy v seznamu najde obě');
 
     // Bez práva k Přijatým poptávkám záložka není a ?tab=poptavky otevře výchozí bez řádků.
-    for (const [adresa, vychozi] of [[`/crm/kontakty/${kontakt.id}`, 'prehled'], [`/crm/firmy/${firma.id}`, 'zakladni']]) {
+    for (const [adresa, vychozi] of [[kontaktAdr, 'prehled'], [firmaAdr, 'zakladni']]) {
       const res = await ctx.bezPrava.req.get(`${adresa}?tab=poptavky`);
       assert.equal(res.status, 200, adresa);
       const html = await res.text();
@@ -1090,7 +1092,9 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
     assert.ok(k.includes('oslovených 3') && k.includes('E-mail neodešel 1 pletařce'));
     assert.ok(k.includes('Rozeslat není komu: pletařky, které spolupracují a mají potvrzený e-mail, poptávku už dostaly.'));
     assert.ok(k.includes(`action="${url}/pletarky/${o.c.id}/znovu"`));
-    assert.ok(k.includes(`href="/crm/pletarky/${encodeURIComponent(pl.a.id)}">Karta Pletařka a</a>`), 'odkaz do CRM s právem');
+    // Odkaz do CRM nese veřejné ID pletařky (src/verejne-adresy.js).
+    const pletarkaA = await verejna(sql, `/crm/pletarky/${encodeURIComponent(pl.a.id)}`);
+    assert.ok(k.includes(`href="${pletarkaA}">Karta Pletařka a</a>`), 'odkaz do CRM s právem');
     assert.ok(html.includes('Rozesláno 2 pletařkám, 1 e-mail neodešel <span class="pop-historie-jmena">– Karta Pletařka a, Karta Pletařka b, Karta Pletařka c</span>'),
       'jména v historii z id při vykreslení');
     const bezPletarek = await uzivatel('BezPletarekKarta', { admin: true, zakazat: ['crm.pletarky'] });
@@ -1168,7 +1172,7 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
     html = await stranka(ctx.admin, '?upravit=1');
     pole = hodnotyFormulare(html, 'formPoptavka');
     assert.ok(!('zhotovitel' in pole), 'pole zhotovitel ve formuláři není');
-    assert.match(html, new RegExp(`<span class="form-label">Zhotovitel</span>\\s*<div class="pole-hodnota"><a href="/crm/pletarky/${re(encodeURIComponent(pl.a.id))}">Karta Pletařka a</a></div>`));
+    assert.match(html, new RegExp(`<span class="form-label">Zhotovitel</span>\\s*<div class="pole-hodnota"><a href="${re(pletarkaA)}">Karta Pletařka a</a></div>`));
     res = await ctx.admin.req.post(url, { ...pole, zhotovitel: 'Někdo jiný', poznamka_obsluhy: 'Po výběru' });
     assert.equal(res.headers.get('location'), `${url}?saved=1`);
     const po = await poptavkaZDb(id);

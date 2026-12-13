@@ -53,7 +53,8 @@
 // v39: karty detailu Katalogu a Sortimentu pod sebou přes celou šířku (obchod.css); UUID v adresách Účetnictví
 // v41: GA4 v Marketingu (kampaně, produkty, zapojení, Teď na webu); v40 vynechána, držela ji tato větev
 // v42: Přehled jako první záložka Práce, Monitoringu, CRM a Obchodu (domov.css, domov.js)
-const CACHE_NAME = 'one-seil-v42';
+// v43: UUID v adresách CRM; odkaz na firmu se stejným IČO z ARES (ares.js) a na fakturu v nákladech Marketingu (domov.js) z url serveru
+const CACHE_NAME = 'one-seil-v43';
 
 // Při instalaci – předcache jen statické assets
 self.addEventListener('install', event => {

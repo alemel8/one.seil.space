@@ -282,8 +282,8 @@
 </div>
 
 <style>
-.plet-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 24px; align-items: start; }
-@media (max-width: 900px) { .plet-grid { grid-template-columns: minmax(0, 1fr); } }
+/* Karty pod sebou přes celou šířku, nikdy dvě vedle sebe. */
+.plet-grid { display: flex; flex-direction: column; gap: 20px; }
 .plet-sloupec { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 .plet-nadpis { font-size: 15px; font-weight: 600; margin: 0; }
 .plet-hlavicka { display: flex; justify-content: space-between; align-items: center; gap: 12px; }

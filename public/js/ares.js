@@ -105,7 +105,7 @@
     firmy.forEach((f, i) => {
       if (i) casti.push(', ');
       const a = document.createElement('a');
-      a.href = '/crm/firmy/' + encodeURIComponent(f.id);
+      a.href = f.url;
       a.textContent = f.name || '(bez názvu)';
       casti.push(a);
     });

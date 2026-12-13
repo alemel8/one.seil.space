@@ -19,6 +19,7 @@ import { lokalniDatabaze, serverBezi, prihlas, pozadavky, PRESKOCIT } from './po
 import { DRUHY_INTERAKCI, popisDruhu } from '../src/interakce.js';
 import { strankovani } from '../src/strankovani.js';
 import { STAVY_POPTAVEK } from '../src/poptavky.js';
+import { verejna } from './pomocnici/verejne.js';
 
 // ── A) bez serveru ──────────────────────────────────────────
 
@@ -162,6 +163,9 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
       INSERT INTO crm_companies (id, name, company_type, website)
       VALUES (${ctx.firmaId}, ${`Firma test ${r}`}, 'Zákazník', 'https://firma.example.invalid')`;
     uklid.firmy.push(ctx.firmaId);
+    // Detail má v adrese veřejné ID (src/verejne-adresy.js), formuláře míří na ni.
+    ctx.adresa = await verejna(sql, `/crm/firmy/${ctx.firmaId}`);
+    assert.match(ctx.adresa, /^\/crm\/firmy\/[0-9a-f]{32}$/);
   });
 
   after(async () => {
@@ -173,7 +177,7 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
   });
 
   const detail = async (q = '') => {
-    const res = await ctx.api.get(`/crm/firmy/${ctx.firmaId}${q}`);
+    const res = await ctx.api.get(`${ctx.adresa}${q}`);
     assert.equal(res.status, 200, q);
     return res.text();
   };
@@ -183,14 +187,14 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     assert.ok(html.includes('data-rezim="zobrazeni"'), 'výchozí je zobrazení');
     assert.ok(html.includes('href="?tab=zakladni&amp;upravit=1" class="btn btn-outline btn-ikona upravit-otevrit"'), 'tužka vede bez JS na ?upravit=1');
     assert.ok(html.includes('form="formFirma" class="btn btn-primary upravit-ulozit"'), 'Uložit míří na formulář záznamu');
-    assert.ok(html.includes(`action="/crm/firmy/${ctx.firmaId}" id="formFirma" class="upravitelne"`), 'formulář záznamu je označený');
+    assert.ok(html.includes(`action="${ctx.adresa}" id="formFirma" class="upravitelne"`), 'formulář záznamu je označený');
     assert.ok(!html.includes('modalEdit'), 'modal úprav je pryč');
 
     html = await detail('?tab=zakladni&upravit=1');
     assert.ok(html.includes('data-rezim="upravy"'), '?upravit=1 otevře úpravy i bez JavaScriptu');
 
     html = await detail('?tab=poznamky&upravit=1');
-    assert.ok(html.includes('data-rezim="upravy"') && html.includes(`action="/crm/firmy/${ctx.firmaId}/poznamky" id="formPoznamky" class="upravitelne"`), 'poznámky mají vlastní formulář');
+    assert.ok(html.includes('data-rezim="upravy"') && html.includes(`action="${ctx.adresa}/poznamky" id="formPoznamky" class="upravitelne"`), 'poznámky mají vlastní formulář');
 
     for (const tab of ['kontakty', 'objednavky', 'faktury', 'smlouvy']) {
       html = await detail(`?tab=${tab}&upravit=1`);
@@ -199,9 +203,9 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
   });
 
   test('POST /crm/firmy/:id/poznamky uloží jen poznámku – web zůstane', async () => {
-    const res = await ctx.api.post(`/crm/firmy/${ctx.firmaId}/poznamky`, { notes: `  Nová poznámka ${r}  ` });
+    const res = await ctx.api.post(`${ctx.adresa}/poznamky`, { notes: `  Nová poznámka ${r}  ` });
     assert.equal(res.status, 302);
-    assert.equal(res.headers.get('location'), `/crm/firmy/${ctx.firmaId}?tab=poznamky&saved=1`, 'vrátí na záložku poznámek bez upravit');
+    assert.equal(res.headers.get('location'), `${ctx.adresa}?tab=poznamky&saved=1`, 'vrátí na záložku poznámek bez upravit');
     const [f] = await sql`SELECT name, notes, website, modified_by FROM crm_companies WHERE id = ${ctx.firmaId}`;
     assert.equal(f.notes, `Nová poznámka ${r}`, 'poznámka se uložila oříznutá');
     assert.equal(f.website, 'https://firma.example.invalid', 'web se poznámkami nemaže');
@@ -214,19 +218,19 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
   test('POST /crm/firmy/:id/poznamky bez pole notes poznámky nesmaže', async () => {
     const [pred] = await sql`SELECT notes FROM crm_companies WHERE id = ${ctx.firmaId}`;
     assert.ok(pred.notes, 'fixtura má poznámku z předchozího testu');
-    const res = await ctx.api.post(`/crm/firmy/${ctx.firmaId}/poznamky`, {});
+    const res = await ctx.api.post(`${ctx.adresa}/poznamky`, {});
     assert.equal(res.status, 400);
     const [po] = await sql`SELECT notes FROM crm_companies WHERE id = ${ctx.firmaId}`;
     assert.equal(po.notes, pred.notes);
   });
 
   test('POST /crm/firmy/:id uloží základní informace a přesměruje do zobrazení', async () => {
-    const res = await ctx.api.post(`/crm/firmy/${ctx.firmaId}`, {
+    const res = await ctx.api.post(ctx.adresa, {
       name: `Firma nová ${r}`, company_type: 'Partner', city: 'Brno', website: 'https://nova.example.invalid',
       notes: `Nová poznámka ${r}`, founded_date: '2020-01-15', company_status: 'Aktivní',
     });
     assert.equal(res.status, 302);
-    assert.equal(res.headers.get('location'), `/crm/firmy/${ctx.firmaId}?saved=1`, 'po uložení zpět do zobrazení');
+    assert.equal(res.headers.get('location'), `${ctx.adresa}?saved=1`, 'po uložení zpět do zobrazení');
     const [f] = await sql`SELECT name, company_type, city, website, founded_date::text AS founded_date FROM crm_companies WHERE id = ${ctx.firmaId}`;
     assert.deepEqual([f.name, f.company_type, f.city, f.website, f.founded_date],
       [`Firma nová ${r}`, 'Partner', 'Brno', 'https://nova.example.invalid', '2020-01-15']);

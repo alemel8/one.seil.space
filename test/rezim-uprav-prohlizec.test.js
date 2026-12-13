@@ -23,7 +23,7 @@ describe('režim úprav v prohlížeči', { skip: PRESKOCIT }, () => {
   const r = crypto.randomBytes(3).toString('hex');
   let sql, browser, page, session, userId, shopId, fakturaId, faktura2Id, firmaId, uctenkaId, eshop, cookie, clen;
   // Adresy detailu s veřejným ID (src/verejne-adresy.js); v SQL zůstává id záznamu.
-  let fakturaAdr, uctenkaAdr;
+  let fakturaAdr, uctenkaAdr, firmaAdr;
   let dialogy = [];
   let odpoved = 'accept';
   const jsChyby = [];
@@ -70,6 +70,7 @@ describe('režim úprav v prohlížeči', { skip: PRESKOCIT }, () => {
     uctenkaAdr = await verejna(sql, `/ucetnictvi/uctenky/${uctenkaId}`);
     firmaId = `rezimfir${r}`;
     await sql`INSERT INTO crm_companies (id, name, company_type, ico, website) VALUES (${firmaId}, ${`Firma ${r}`}, 'Zákazník', '12345678', 'https://firma.example.invalid')`;
+    firmaAdr = await verejna(sql, `/crm/firmy/${firmaId}`);
 
     browser = await puppeteer.launch({ headless: true });
     page = await browser.newPage();
@@ -250,7 +251,7 @@ describe('režim úprav v prohlížeči', { skip: PRESKOCIT }, () => {
   });
 
   test('dvojklik na Zrušit nespustí tlačítko, které se pod kurzorem objeví', async () => {
-    await jdi(`/crm/firmy/${firmaId}?tab=zakladni`);
+    await jdi(`${firmaAdr}?tab=zakladni`);
     await otevrit();
     assert.equal(await page.$eval('.page-header-akce [data-ares-aktualizovat]', el => el.offsetParent), null, 'v úpravách je Aktualizovat z ARES skrytý');
     const ares = [];
@@ -263,18 +264,18 @@ describe('režim úprav v prohlížeči', { skip: PRESKOCIT }, () => {
     page.off('request', hlidac);
     assert.equal(await rezim(), 'zobrazeni', 'druhý klik neotevřel úpravy přes Aktualizovat z ARES');
     assert.deepEqual(ares, [], 'ani dotaz na ARES');
-    assert.equal(await url(), `/crm/firmy/${firmaId}?tab=zakladni`);
+    assert.equal(await url(), `${firmaAdr}?tab=zakladni`);
   });
 
   test('Aktualizovat z ARES otevře úpravy; neplatné IČO ohlásí a nic nevyplní', async () => {
     // IČO 12345678 nemá platnou kontrolní číslici, server se na ARES vůbec neptá.
-    await jdi(`/crm/firmy/${firmaId}?tab=zakladni`);
+    await jdi(`${firmaAdr}?tab=zakladni`);
     await page.click('.page-header-akce [data-ares-aktualizovat]');
     await page.waitForFunction(() => document.querySelector('[data-ares-stav]')?.textContent.includes('ARES:'));
     assert.equal(await rezim(), 'upravy');
     assert.match(await page.$eval('[data-ares-stav]', el => el.textContent), /kontrolní číslici/);
     assert.equal(await page.$eval('#pole-name', el => el.value), `Firma ${r}`, 'název zůstal');
-    assert.equal(await url(), `/crm/firmy/${firmaId}?tab=zakladni&upravit=1`);
+    assert.equal(await url(), `${firmaAdr}?tab=zakladni&upravit=1`);
     await page.click('.page-header-akce .upravit-zrusit');
     await pauza();
     assert.deepEqual(dialogy, [], 'nic se nezměnilo, Zrušit se neptá');
@@ -282,7 +283,7 @@ describe('režim úprav v prohlížeči', { skip: PRESKOCIT }, () => {
   });
 
   test('dvojklik na tužku otevře úpravy a nic neuloží, fokus zůstane v prvním poli', async () => {
-    await jdi(`/crm/firmy/${firmaId}?tab=zakladni`);
+    await jdi(`${firmaAdr}?tab=zakladni`);
     pozadavkyPost.length = 0;
     const [x, y] = await stred('.page-header-akce .upravit-otevrit');
     await page.mouse.click(x, y, { count: 2 });
@@ -293,7 +294,7 @@ describe('režim úprav v prohlížeči', { skip: PRESKOCIT }, () => {
   });
 
   test('dvě samostatná klepnutí na tužku (telefon) nic neuloží', async () => {
-    await jdi(`/crm/firmy/${firmaId}?tab=zakladni`);
+    await jdi(`${firmaAdr}?tab=zakladni`);
     pozadavkyPost.length = 0;
     const [x, y] = await stred('.page-header-akce .upravit-otevrit');
     await page.mouse.click(x, y);
@@ -305,7 +306,7 @@ describe('režim úprav v prohlížeči', { skip: PRESKOCIT }, () => {
   });
 
   test('podržený Enter po otevření tužkou klávesnicí nic neuloží', async () => {
-    await jdi(`/crm/firmy/${firmaId}?tab=zakladni`);
+    await jdi(`${firmaAdr}?tab=zakladni`);
     pozadavkyPost.length = 0;
     await page.focus('.page-header-akce .upravit-otevrit');
     await page.keyboard.down('Enter');

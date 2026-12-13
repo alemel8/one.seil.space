@@ -32,7 +32,7 @@ import { POPIS_STAVU, TON_STAVU } from '../src/nasazeni.js';
 import { ZDROJE_FAKTURACNIHO_EMAILU } from '../src/fakturacni-email.js';
 import { vykresliStranku, zkontrolujDetail } from './pomocnici/render.js';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
-import { idZAdresy } from './pomocnici/verejne.js';
+import { idZAdresy, verejna } from './pomocnici/verejne.js';
 
 // ── Plán šablon ──────────────────────────────────────────────────
 
@@ -422,7 +422,8 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
       assert.equal(res.status, 200, `projekt ?tab=${tab}`);
     }
     for (const tab of ['projekty', 'interakce']) {
-      const res = await http.get(`/crm/firmy/${ids.firma}?tab=${tab}`);
+      // Firma má v adrese veřejné ID (src/verejne-adresy.js).
+      const res = await http.get(await verejna(sql, `/crm/firmy/${ids.firma}?tab=${tab}`));
       assert.equal(res.status, 200, `firma ?tab=${tab}`);
       if (tab === 'projekty') assert.ok((await res.text()).includes(`href="/projekty/${ids.projekt}"`), 'firma vede na svůj projekt');
     }
@@ -554,7 +555,7 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     const formFirmy = Object.fromEntries(['name', 'company_type', 'ico', 'dic', 'country', 'city', 'zip', 'address', 'email', 'phone', 'website', 'notes']
       .map(k => [k, firma[k] ?? '']));
     let res = await http.post(`/crm/firmy/${ids.firma}`, { ...formFirmy, billing_email: 'Jana <a@b.cz>' });
-    assert.equal(res.headers.get('location'), `/crm/firmy/${ids.firma}?upravit=1&error=fakturacni-email`, 'adresu se jménem firma nepřijme');
+    assert.equal(res.headers.get('location'), await verejna(sql, `/crm/firmy/${ids.firma}?upravit=1&error=fakturacni-email`), 'adresu se jménem firma nepřijme');
     res = await http.post(`/crm/firmy/${ids.firma}`, { ...formFirmy, billing_email: `Prvni-${r}@example.invalid; druha-${r}@example.invalid` });
     assert.equal((await sql`SELECT billing_email FROM crm_companies WHERE id = ${ids.firma}`)[0].billing_email,
       `prvni-${r}@example.invalid, druha-${r}@example.invalid`, 'víc adres se uloží oddělených čárkou');
