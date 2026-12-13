@@ -344,7 +344,8 @@ describe('P4b proti databázi a serveru', { skip: PRESKOCIT }, () => {
         SELECT ${ctx.a.id}, 'recK' || lpad(g::text, 13, '0'), 'tiskarny',
                jsonb_build_object('brand', 'HP', 'model', 'X' || g, 'name', 'HP X' || g), 100 + g
           FROM generate_series(100, 140) g`;
-      const html = await (await ctx.k.req.get(`/obchod/katalog/sortiment/${rid('Q', 1)}?eshop=${ctx.a.slug}&upravit=1`)).text();
+      const [{ public_id: verejne }] = await sql`SELECT public_id FROM sortiment_zaznamy WHERE shop_id = ${ctx.a.id} AND id = ${rid('Q', 1)}`;
+      const html = await (await ctx.k.req.get(`/obchod/katalog/sortiment/${verejne}?upravit=1`)).text();
       assert.match(html, /name="pole" value="printerLinks"/);
       assert.match(html, /name="pole" value="multipackLinks"/);
       assert.match(html, /data-vazba-vyber data-tabulka="tiskarny"/);
@@ -377,7 +378,7 @@ describe('P4b proti databázi a serveru', { skip: PRESKOCIT }, () => {
       const ok = await ctx.k.req.post('/obchod/katalog/sortiment/novy', { eshop: ctx.a.slug, t: 'tiskarny', p_brand: 'Epson', p_model: `L-1${r}` });
       assert.equal(ok.status, 302);
       const misto = new URL(ok.headers.get('location'), 'http://x');
-      assert.match(misto.pathname, /^\/obchod\/katalog\/sortiment\/rec[A-Za-z0-9]{14}$/);
+      assert.match(misto.pathname, /^\/obchod\/katalog\/sortiment\/[0-9a-f]{32}$/);
       assert.equal(misto.searchParams.get('saved'), 'zalozeno');
       const detail = await (await ctx.k.req.get(`${misto.pathname}${misto.search}`)).text();
       assert.match(detail, /Založeno\./);

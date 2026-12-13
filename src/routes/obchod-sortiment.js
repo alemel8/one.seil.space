@@ -1,9 +1,14 @@
 // Obchod → Katalog pro e-shopy se sortimentem v One SEIL (Dílna Vlněnka,
 // Toneráček; migrace 075, etapy P3 a P4b vypnutí Airtable): seznam záznamů
-// po tabulkách s hledáním, filtry a stránkováním, detail záznamu v režimu
-// úprav („tužka → Uložit“), založení záznamu, hromadné zobrazení a skrytí na
-// webu a pro správce napojení webu (API, přepnutí zdroje pravdy). Co jde
-// upravit a jak se zapisuje, řeší src/sortiment-sprava.js.
+// po tabulkách s hledáním, filtry, stránkováním a náhledem obrázku, detail
+// záznamu se záložkami v režimu úprav („tužka → Uložit“), založení záznamu,
+// hromadné zobrazení a skrytí na webu a pro správce napojení webu (API,
+// přepnutí zdroje pravdy). Co jde upravit a jak se zapisuje, řeší
+// src/sortiment-sprava.js.
+//
+// Adresa detailu nese veřejné ID záznamu (public_id, migrace 081), ne ID
+// rec… z Airtable: /obchod/katalog/sortiment/<32 hex>. Stará adresa
+// …/rec…?eshop= GET přesměruje, POST ze staré stránky projde.
 //
 // Strážce rout (src/server.js) pustí /obchod/katalog* jen s právem
 // obchod.katalog. Rozsah e-shopů hlídá strážce rozsahu (záznam podle :zid,
@@ -14,6 +19,8 @@
 import { getDb } from '../db.js';
 import { rezimUprav } from '../upravy.js';
 import { parametr, strankovani } from '../strankovani.js';
+import { zalozka } from '../zalozky.js';
+import { jeVerejneId, dotazAdresy } from '../verejne-id.js';
 import { sVzhledem } from '../eshop-vzhled.js';
 import { vidiEshop } from '../rozsah-eshopu.js';
 import { VZOR_ID, schemaWebu, tabulkaSchematu } from '../sortiment.js';
@@ -21,14 +28,18 @@ import { skladSortimentu } from '../sortiment-sklad.js';
 import { adresaFeedu, spustImportVlnaHep } from '../sortiment-vlnahep-denne.js';
 import {
   AKCE_NASTAVENI, MAX_VOLEB_VAZBY, MAX_ZASKRTNUTI_VAZBY, PROC_AIRTABLE, eshopySortimentu, hromadneZobrazeni, klicTitulku,
-  maZobrazeni, moznostiVazby, napojeniWebu, nastavSortiment, navrhyZaznamu, poctyTabulek, procNeupravit, protejsekVazby,
-  seznamZaznamu, sloupceTabulky, textHodnoty, titulekZaznamu, titulkyZaznamu, ulozZaznam, zalozZaznam, zpetneVazby,
+  maObrazky, maZobrazeni, moznostiVazby, napojeniWebu, nastavSortiment, navrhyZaznamu, obrazkyZaznamu, poctyTabulek, procNeupravit,
+  protejsekVazby, seznamZaznamu, sloupceTabulky, textHodnoty, titulekZaznamu, titulkyZaznamu, ulozZaznam, zalozZaznam, zpetneVazby,
 } from '../sortiment-sprava.js';
 
 const CESTA = '/obchod/katalog/sortiment';
 const KATALOG = '/obchod/katalog';
 const OBCHOD_CSS = '<link rel="stylesheet" href="/static/css/obchod.css">';
+const OBCHOD_JS = '<script src="/static/js/obchod.js" defer></script>';
 const NA_STRANKU = 50;
+
+/** Pole, která na detailu nejsou mezi údaji, ale na záložce Vypočtené. */
+const SYSTEMOVE = Object.freeze(['vytvoreno', 'zmeneno']);
 
 // Text hlášky nikdy nejde z adresy, jen kód.
 const CHYBY = Object.freeze({
@@ -132,23 +143,29 @@ export default async function obchodSortimentRoutes(fastify) {
       FROM shop_katalog k JOIN shops s ON s.id = k.shop_id
      ORDER BY s.name, s.id`).map(sVzhledem).filter((e) => vidiEshop(user, e.id));
 
-  const adresaZaznamu = (slug, id, dotaz = '') => `${CESTA}/${id}?eshop=${encodeURIComponent(slug)}${dotaz ? `&${dotaz}` : ''}`;
+  /** Adresa detailu záznamu podle veřejného ID, s dotazem (bez „?“). */
+  const adresaZaznamu = (publicId, dotaz = '') => `${CESTA}/${publicId}${dotaz ? `?${dotaz}` : ''}`;
 
-  /** Záznam z adresy: podle ID v rozsahu člověka, při shodě ID ve dvou e-shopech podle ?eshop. */
+  /**
+   * Záznam z adresy v rozsahu člověka: podle veřejného ID, nebo ze staré
+   * adresy podle ID rec… (při shodě ID ve dvou e-shopech podle ?eshop).
+   * `stara` = adresa s rec…, GET ji přesměruje.
+   */
   async function zaznamZAdresy(request, slug) {
     const zid = String(request.params.zid ?? '');
-    if (!VZOR_ID.test(zid)) return null;
+    const verejne = jeVerejneId(zid);
+    if (!verejne && !VZOR_ID.test(zid)) return null;
     const radky = await sql`
-      SELECT z.shop_id, z.id, z.tabulka, z.pole, z.zmeneno::text AS verze, z.vytvoreno, z.zmeneno
-        FROM sortiment_zaznamy z WHERE z.id = ${zid}`;
+      SELECT z.shop_id, z.id, z.public_id, z.tabulka, z.pole, z.zmeneno::text AS verze, z.vytvoreno, z.zmeneno
+        FROM sortiment_zaznamy z WHERE ${verejne ? sql`z.public_id = ${zid}` : sql`z.id = ${zid}`}`;
     const vidi = radky.filter((r) => vidiEshop(request.user, r.shop_id));
     if (!vidi.length) return null;
     const seznamEshopu = await eshopy(request.user);
-    const podleSlugu = slug ? seznamEshopu.find((e) => e.slug === slug) : null;
+    const podleSlugu = !verejne && slug ? seznamEshopu.find((e) => e.slug === slug) : null;
     const z = podleSlugu ? vidi.find((r) => r.shop_id === podleSlugu.id) : vidi.length === 1 ? vidi[0] : null;
     if (!z) return null;
     const shop = seznamEshopu.find((e) => e.id === z.shop_id);
-    return shop ? { z, shop } : null;
+    return shop ? { z, shop, stara: !verejne } : null;
   }
 
   /**
@@ -212,9 +229,10 @@ export default async function obchodSortimentRoutes(fastify) {
       const tituly = await titulkyZaznamu(sql, shop.id, schema, odkazy);
       data = {
         schema, tabulka, q, zobrazeno, vazba, strany, pocty, sloupce, tituly,
+        obrazky: maObrazky(tabulka),
         novy: shop.zdroj === 'one-seil' ? `${CESTA}/novy?eshop=${encodeURIComponent(shop.slug)}&t=${encodeURIComponent(tabulka.klic)}` : null,
         vazbaPopis: vazba ? `${poleVazby.nazev}: ${vazbaNazev.get(vazba.id)?.titulek ?? vazba.id}` : null,
-        zaznamy: zaznamy.map((z) => ({ ...z, titulek: titulekZaznamu(tabulka, z) })),
+        zaznamy: zaznamy.map((z) => ({ ...z, titulek: titulekZaznamu(tabulka, z), obrazek: obrazkyZaznamu(tabulka, z.pole, shop.url)[0] ?? null })),
         klicTitulku: klicTitulku(tabulka),
         hromadne: maZobrazeni(tabulka),
         hromadneJde: maZobrazeni(tabulka) && shop.zdroj === 'one-seil',
@@ -231,7 +249,7 @@ export default async function obchodSortimentRoutes(fastify) {
       shop, prepinac, data, textHodnoty, napojeni,
       ulozeno: hlaskaUlozeni(request.query),
       error: CHYBY[parametr(request.query.error)] || null,
-      extraCss: OBCHOD_CSS,
+      extraCss: OBCHOD_CSS, extraJs: OBCHOD_JS,
     }, { layout: 'layouts/base.ejs' });
   });
 
@@ -363,13 +381,22 @@ export default async function obchodSortimentRoutes(fastify) {
       const error = CHYBY_POLE[vysledek.chyba] && chybnePole ? `Pole „${chybnePole.nazev}“ ${CHYBY_POLE[vysledek.chyba]}` : CHYBY[vysledek.chyba] || 'Záznam se nepodařilo založit.';
       return stranaNoveho(request, reply, shop, tabulka, { telo: b, error });
     }
-    return reply.redirect(adresaZaznamu(shop.slug, vysledek.id, new URLSearchParams({ saved: 'zalozeno', ...parametryPoctu(vysledek) }).toString()));
+    return reply.redirect(adresaZaznamu(vysledek.publicId, new URLSearchParams({ saved: 'zalozeno', ...parametryPoctu(vysledek) }).toString()));
   });
 
   // ── Detail záznamu ───────────────────────────────────────────
+  // Záložky: Údaje (formulář režimu úprav, jediná s tužkou), Fotky (jen
+  // tabulka s obrázkem), Vazby (zpětné vazby, jen když nějaké jsou),
+  // Vypočtené a systémové, Historie. Údaje jsou první, takže chyba i hláška
+  // po uložení otevřou formulář bez ?tab.
   fastify.get('/obchod/katalog/sortiment/:zid', async (request, reply) => {
     const nalez = await zaznamZAdresy(request, parametr(request.query.eshop).toLowerCase());
     if (!nalez) return reply.code(404).send('Záznam nenalezen');
+    if (nalez.stara) {
+      const dotaz = new URLSearchParams(dotazAdresy(request.url).slice(1));
+      dotaz.delete('eshop');
+      return reply.redirect(adresaZaznamu(nalez.z.public_id, dotaz.toString()));
+    }
     const { shop } = nalez;
     const schema = schemaWebu(shop.schema_webu);
     const tabulka = tabulkaSchematu(schema, nalez.z.tabulka);
@@ -387,6 +414,17 @@ export default async function obchodSortimentRoutes(fastify) {
          WHERE u.shop_id = ${shop.id} AND u.zaznam_id = ${z.id}
          ORDER BY u.created_at DESC, u.id DESC LIMIT 30`,
     ]);
+    // Vypočtené pole, které nejde přepsat, a systémová pole patří na vlastní záložku.
+    const jeVypoctene = (p) => SYSTEMOVE.includes(p.def.typ) || (p.def.typ === 'vypocet' && p.proc);
+    const udaje = pole.filter((p) => !jeVypoctene(p));
+    const vypoctene = pole.filter(jeVypoctene);
+    const obrazky = obrazkyZaznamu(tabulka, z.pole, shop.url);
+
+    const zalozky = [['udaje', 'Údaje', null]];
+    if (maObrazky(tabulka)) zalozky.push(['obrazky', 'Fotky', obrazky.length]);
+    if (zpetne.length) zalozky.push(['vazby', 'Vazby', zpetne.reduce((n, v) => n + v.celkem, 0)]);
+    zalozky.push(['vypoctene', 'Vypočtené', null], ['historie', 'Historie', null]);
+    const tab = zalozka(zalozky, parametr(request.query.tab));
 
     const kodChyby = parametr(request.query.error);
     const chybnePole = tabulka.pole.find((p) => p.klic === parametr(request.query.pole));
@@ -394,14 +432,15 @@ export default async function obchodSortimentRoutes(fastify) {
 
     return reply.view('pages/obchod/sortiment-zaznam.ejs', {
       pageTitle: titulekZaznamu(tabulka, z), currentPath: KATALOG, user: request.user,
-      shop, schema, tabulka, z, pole, tituly, zpetne, historie, textHodnoty,
+      shop, schema, tabulka, z, pole, udaje, vypoctene, obrazky, tituly, zpetne, historie, textHodnoty,
+      zalozky, tab,
       titulek: titulekZaznamu(tabulka, z),
-      url: adresaZaznamu(shop.slug, z.id),
+      url: adresaZaznamu(z.public_id),
       seznam: `${CESTA}?eshop=${encodeURIComponent(shop.slug)}&t=${encodeURIComponent(tabulka.klic)}`,
-      rezimUprav: rezimUprav(request.query),
+      rezimUprav: tab === 'udaje' && rezimUprav(request.query),
       ulozeno: hlaskaUlozeni(request.query),
       error,
-      extraCss: OBCHOD_CSS,
+      extraCss: OBCHOD_CSS, extraJs: OBCHOD_JS,
     }, { layout: 'layouts/base.ejs' });
   });
 
@@ -416,9 +455,9 @@ export default async function obchodSortimentRoutes(fastify) {
       const dotaz = new URLSearchParams({ error: vysledek.chyba });
       if (vysledek.pole) dotaz.set('pole', vysledek.pole);
       if (vysledek.chyba !== 'soubeh') dotaz.set('upravit', '1');
-      return reply.redirect(adresaZaznamu(shop.slug, z.id, dotaz.toString()));
+      return reply.redirect(adresaZaznamu(z.public_id, dotaz.toString()));
     }
     const dotaz = new URLSearchParams({ saved: vysledek.zmeny.length ? 'ulozeno' : 'beze-zmen', ...parametryPoctu(vysledek) });
-    return reply.redirect(adresaZaznamu(shop.slug, z.id, dotaz.toString()));
+    return reply.redirect(adresaZaznamu(z.public_id, dotaz.toString()));
   });
 }

@@ -26,7 +26,7 @@ import { planImportu, zapisImport } from '../src/sortiment-import-airtable.js';
 import { vypoctiToneracek } from '../src/sortiment-vypocty.js';
 import {
   cisloZFormulare, hodnotaZFormulare, hromadneZobrazeni, procNeupravit, sPrepoctem, stejnaHodnota,
-  titulekZaznamu, ulozZaznam, upravitelnaPole,
+  titulekZaznamu, ulozZaznam, upravitelnaPole, maObrazky, obrazkyZaznamu,
 } from '../src/sortiment-sprava.js';
 
 const D = SCHEMATA.dilna;
@@ -122,6 +122,26 @@ describe('hodnoty z formuláře', () => {
     assert.ok(stejnaHodnota(0.1 + 0.2, 0.3));
     assert.ok(!stejnaHodnota(0, undefined));
     assert.ok(!stejnaHodnota(['a'], ['a', 'b']));
+  });
+});
+
+describe('obrázky záznamu', () => {
+  const tabulka = { pole: [{ klic: 'fotky' }, { klic: 'logoUrl' }, { klic: 'nazev' }] };
+  test('řádky polí obrázků, relativní k webu e-shopu, jen http(s), bez opakování', () => {
+    const pole = {
+      fotky: 'https://cdn.example/a.jpg\n\n /images/balicky/b.webp \njavascript:alert(1)\n//cizi.example/c.jpg\nhttps://cdn.example/a.jpg',
+      logoUrl: 'http://example.cz/logo.png',
+      nazev: 'https://nejde.example/x.jpg',
+    };
+    assert.deepEqual(obrazkyZaznamu(tabulka, pole, 'https://www.eshop.cz'), [
+      'https://cdn.example/a.jpg', 'https://www.eshop.cz/images/balicky/b.webp', 'http://example.cz/logo.png',
+    ]);
+    assert.deepEqual(obrazkyZaznamu(tabulka, { fotky: '/images/x.jpg' }), [], 'relativní bez webu e-shopu nic');
+    assert.deepEqual(obrazkyZaznamu(tabulka, { fotky: 12 }), []);
+  });
+  test('tabulka bez polí obrázků je nemá', () => {
+    assert.equal(maObrazky(tabulka), true);
+    assert.equal(maObrazky({ pole: [{ klic: 'nazev' }] }), false);
   });
 });
 
@@ -317,15 +337,25 @@ describe('zápis a stránky proti databázi a serveru', { skip: PRESKOCIT }, () 
     });
 
     test('detail a uložení: do přepnutí tužka jen u slevy, po uložení hláška', async () => {
-      const url = `/obchod/katalog/sortiment/${rid('P', 1)}?eshop=${ctx.b.slug}`;
+      // Stará adresa s rec… a ?eshop= přesměruje na veřejnou (public_id, 32 znaků).
+      const stara = await ctx.k.req.get(`/obchod/katalog/sortiment/${rid('P', 1)}?eshop=${ctx.b.slug}`);
+      assert.equal(stara.status, 302);
+      const [{ public_id: verejne }] = await sql`SELECT public_id FROM sortiment_zaznamy WHERE shop_id = ${ctx.b.id} AND id = ${rid('P', 1)}`;
+      assert.match(verejne, /^[0-9a-f]{32}$/);
+      const url = `/obchod/katalog/sortiment/${verejne}`;
+      assert.equal(stara.headers.get('location'), url);
       const html = await (await ctx.k.req.get(url)).text();
       assert.match(html, /name="pole" value="slevaDodavatele"/);
       assert.doesNotMatch(html, /name="pole" value="nazev"/);
-      assert.match(html, /data-zpetna-vazba="varianty"/, 'varianty produktu');
+      assert.match(html, /href="\/obchod\/katalog\/sortiment\/[0-9a-f]{32}\?tab=vazby"/, 'záložka Vazby');
+      const vazby = await (await ctx.k.req.get(`${url}?tab=vazby`)).text();
+      assert.match(vazby, /data-zpetna-vazba="varianty"/, 'varianty produktu');
+      assert.match(vazby, /href="\/obchod\/katalog\/sortiment\/[0-9a-f]{32}"/, 'odkaz na variantu veřejnou adresou');
+      assert.doesNotMatch(vazby, /name="pole"/, 'formulář jen na Údajích');
       const verzeZaznamu = /name="verze" value="([^"]+)"/.exec(html)[1];
       const post = await ctx.k.req.post(`/obchod/katalog/sortiment/${rid('P', 1)}`, { eshop: ctx.b.slug, verze: verzeZaznamu, pole: 'slevaDodavatele', p_slevaDodavatele: '33' });
       assert.equal(post.status, 302);
-      assert.match(post.headers.get('location'), /saved=ulozeno/);
+      assert.ok(post.headers.get('location').startsWith(`${url}?saved=ulozeno`), post.headers.get('location'));
       assert.equal((await zaznam(ctx.b.id, rid('P', 1))).pole.slevaDodavatele, 33);
       const [u] = await sql`SELECT created_by FROM sortiment_udalosti WHERE shop_id = ${ctx.b.id} AND zaznam_id = ${rid('P', 1)} ORDER BY id DESC LIMIT 1`;
       assert.equal(u.created_by, ctx.k.id);
@@ -336,6 +366,12 @@ describe('zápis a stránky proti databázi a serveru', { skip: PRESKOCIT }, () 
       assert.equal((await ctx.omezeny.req.get(`/obchod/katalog/sortiment?eshop=${ctx.a.slug}`)).status, 404);
       // ID záznamů je v obou e-shopech stejné: s ?eshop cizího e-shopu nic.
       assert.equal((await ctx.omezeny.req.get(`/obchod/katalog/sortiment/${rid('V', 1)}?eshop=${ctx.a.slug}`)).status, 404);
+      // Veřejné ID určuje e-shop samo: cizí je nenalezené, svoje se otevře, POST na cizí taky nic.
+      const verejne = async (shopId) => (await sql`SELECT public_id FROM sortiment_zaznamy WHERE shop_id = ${shopId} AND id = ${rid('V', 1)}`)[0].public_id;
+      const cizi = await verejne(ctx.a.id);
+      assert.equal((await ctx.omezeny.req.get(`/obchod/katalog/sortiment/${cizi}`)).status, 404);
+      assert.equal((await ctx.omezeny.req.post(`/obchod/katalog/sortiment/${cizi}`, { pole: 'cena', p_cena: '1' })).status, 404);
+      assert.equal((await ctx.omezeny.req.get(`/obchod/katalog/sortiment/${await verejne(ctx.b.id)}`)).status, 200);
       const hromadne = await ctx.omezeny.req.post('/obchod/katalog/sortiment/hromadne', { eshop: ctx.a.slug, t: 'varianty', akce: 'skryt', ids: rid('V', 1) });
       assert.equal(hromadne.status, 404);
     });

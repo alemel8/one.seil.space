@@ -290,7 +290,11 @@ describe('P5 proti databázi a serveru', { skip: PRESKOCIT }, () => {
     test('seznam a detail ukazují spočítaný sklad; Skladem nejde upravit', async () => {
       const seznam = await (await ctx.k.req.get(`/obchod/katalog/sortiment?eshop=${ctx.slug}&t=varianty`)).text();
       assert.match(seznam, new RegExp(`VH-${R}3`));
-      const detail = await (await ctx.k.req.get(`/obchod/katalog/sortiment/${rid('V', 3)}?eshop=${ctx.slug}&upravit=1`)).text();
+      // Stará adresa (rec… a ?eshop=) přesměruje na veřejnou, dotaz zůstane.
+      const stara = await ctx.k.req.get(`/obchod/katalog/sortiment/${rid('V', 3)}?eshop=${ctx.slug}&upravit=1`);
+      assert.equal(stara.status, 302);
+      assert.match(stara.headers.get('location'), /^\/obchod\/katalog\/sortiment\/[0-9a-f]{32}\?upravit=1$/);
+      const detail = await (await ctx.k.req.get(stara.headers.get('location'))).text();
       assert.match(detail, /Počítá sklad One SEIL/);
       assert.doesNotMatch(detail, /name="p_skladem"/);
     });

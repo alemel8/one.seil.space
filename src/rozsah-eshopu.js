@@ -28,6 +28,7 @@
 // nebo ji musí zavírat katalog (bod 1). Jinak server nenastartuje.
 
 import { matchAccessItem } from './access.js';
+import { jeVerejneId } from './verejne-id.js';
 
 // ── Rozsah uživatele ────────────────────────────────────────────
 
@@ -185,13 +186,21 @@ export function kandidatiId(hodnota) {
 /**
  * Pravidlo „záznam tabulky“: dotaz vrátí pro každé nalezené id e-shop
  * (`shop_id`). Žádný řádek = záznam neexistuje a rozhodne routa (404).
- * Aspoň jeden řádek mimo rozsah = odepřít.
+ * Aspoň jeden řádek mimo rozsah = odepřít. `verejne`: dotaz podle
+ * veřejného ID (public_id, migrace 081) pro adresu s 32 hex znaky; jiná
+ * hodnota jde dál na `dotaz` (stará adresa s číslem nebo rec…).
  */
-function zaznam(dotaz, { cislo = false, param = 'id' } = {}) {
+function zaznam(dotaz, { cislo = false, param = 'id', verejne = null } = {}) {
   return {
     druh: 'zaznam',
     async over(sql, params, rozsah) {
-      const ids = cislo ? kandidatiId(params[param]) : [String(params[param] ?? '')];
+      const hodnota = String(params[param] ?? '');
+      if (verejne && jeVerejneId(hodnota)) {
+        const radky = await verejne(sql, hodnota);
+        if (!radky.length) return null;
+        return radky.every(r => r.shop_id !== null && rozsah.includes(Number(r.shop_id)));
+      }
+      const ids = cislo ? kandidatiId(hodnota) : [hodnota];
       if (!ids.length) return null;
       const radky = await dotaz(sql, ids);
       if (!radky.length) return null;
@@ -223,10 +232,16 @@ const pletarka = zaznam((sql, ids) => sql`SELECT shop_id FROM pletarky WHERE id 
 const upominka = zaznam((sql, ids) => sql`
   SELECT i.shop_id FROM invoice_reminders r JOIN accounting_invoices i ON i.id = r.invoice_id
    WHERE r.id = ANY(${ids}::int[])`, { cislo: true });
-const produktKatalogu = zaznam((sql, ids) => sql`SELECT shop_id FROM katalog_produkty WHERE id = ANY(${ids}::int[])`, { cislo: true });
-const kolekce = zaznam((sql, ids) => sql`SELECT shop_id FROM katalog_kolekce WHERE id = ANY(${ids}::int[])`, { cislo: true, param: 'kid' });
+const produktKatalogu = zaznam((sql, ids) => sql`SELECT shop_id FROM katalog_produkty WHERE id = ANY(${ids}::int[])`, {
+  cislo: true, verejne: (sql, x) => sql`SELECT shop_id FROM katalog_produkty WHERE public_id = ${x}`,
+});
+const kolekce = zaznam((sql, ids) => sql`SELECT shop_id FROM katalog_kolekce WHERE id = ANY(${ids}::int[])`, {
+  cislo: true, param: 'kid', verejne: (sql, x) => sql`SELECT shop_id FROM katalog_kolekce WHERE public_id = ${x}`,
+});
 const problemObchodu = zaznam((sql, ids) => sql`SELECT shop_id FROM obchod_problemy WHERE id = ANY(${ids}::bigint[])`, { cislo: true, param: 'pid' });
-const zaznamSortimentu = zaznam((sql, ids) => sql`SELECT shop_id FROM sortiment_zaznamy WHERE id = ANY(${ids})`, { param: 'zid' });
+const zaznamSortimentu = zaznam((sql, ids) => sql`SELECT shop_id FROM sortiment_zaznamy WHERE id = ANY(${ids})`, {
+  param: 'zid', verejne: (sql, x) => sql`SELECT shop_id FROM sortiment_zaznamy WHERE public_id = ${x}`,
+});
 const slevovyKod = zaznam((sql, ids) => sql`SELECT shop_id FROM slevove_kody WHERE id = ANY(${ids}::int[])`, { cislo: true });
 const rucniNaklad = zaznam((sql, ids) => sql`SELECT shop_id FROM marketing_manual_costs WHERE id = ANY(${ids}::int[])`, { cislo: true });
 

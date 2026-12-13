@@ -110,7 +110,13 @@ describe('Obchod → Katalog proti serveru', { skip: PRESKOCIT }, () => {
   const produkt = async (id) => (await sql`SELECT * FROM katalog_produkty WHERE id = ${id}`)[0];
   const verze = async (shopId = f.shop) => Number((await sql`SELECT verze FROM shop_katalog WHERE shop_id = ${shopId}`)[0]?.verze);
   const udalosti = async (id) => (await sql`SELECT druh, text FROM katalog_udalosti WHERE produkt_id = ${id} ORDER BY id`);
-  const idZ = (res) => /\/obchod\/katalog\/(\d+)/.exec(res.headers.get('location') || '')?.[1];
+  /** Číselné id produktu z přesměrování na kartu (adresa nese veřejné ID, migrace 081). */
+  const idZ = async (res) => {
+    const verejne = /\/obchod\/katalog\/([0-9a-f]{32})/.exec(res.headers.get('location') || '')?.[1];
+    return verejne ? (await sql`SELECT id FROM katalog_produkty WHERE public_id = ${verejne}`)[0]?.id : undefined;
+  };
+  /** Karta produktu podle veřejného ID s dotazem, jak ji vrací přesměrování. */
+  const karta = async (id, dotaz = '') => `${K}/${(await produkt(id)).public_id}${dotaz}`;
   const misto = (res) => res.headers.get('location');
 
   async function uzivatel(klic, { admin = false, povolit = [], zakazat = [] } = {}) {
@@ -224,9 +230,13 @@ describe('Obchod → Katalog proti serveru', { skip: PRESKOCIT }, () => {
     const [jina] = await sql`INSERT INTO katalog_kolekce (shop_id, slug, nazev) VALUES (${f.shop2}, 'cizi', 'Cizí') RETURNING id`;
     f.ciziKolekce = jina.id;
 
-    const html = await (await u.A.req.get(`${K}/kolekce?eshop=${f.slug}&upravit=${f.iconic}`)).text();
+    // Úprava kolekce má v adrese veřejné ID; staré číselné ještě funguje.
+    const [{ public_id: iconic }] = await sql`SELECT public_id FROM katalog_kolekce WHERE id = ${f.iconic}`;
+    const html = await (await u.A.req.get(`${K}/kolekce?eshop=${f.slug}&upravit=${iconic}`)).text();
     assert.ok(html.includes(`id="formKolekce${f.iconic}"`), 'řádek Iconic je otevřený k úpravě');
-    res = await u.A.req.post(`${K}/kolekce/${f.iconic}`, { nazev: 'Iconic', slug: 'iconic', poradi: '20', popis: 'Ikony', zverejneno: '1' });
+    assert.ok(html.includes(`action="${K}/kolekce/${iconic}"`), 'formulář míří na veřejné ID');
+    assert.ok((await (await u.A.req.get(`${K}/kolekce?eshop=${f.slug}&upravit=${f.iconic}`)).text()).includes(`id="formKolekce${f.iconic}"`), 'staré číselné upravit=');
+    res = await u.A.req.post(`${K}/kolekce/${iconic}`, { nazev: 'Iconic', slug: 'iconic', poradi: '20', popis: 'Ikony', zverejneno: '1' });
     assert.equal(misto(res), `${K}/kolekce?eshop=${f.slug}&saved=kolekce`);
     const [ic] = await sql`SELECT poradi, popis, zverejneno FROM katalog_kolekce WHERE id = ${f.iconic}`;
     assert.deepEqual([ic.poradi, ic.popis, ic.zverejneno], [20, 'Ikony', true]);
@@ -236,8 +246,8 @@ describe('Obchod → Katalog proti serveru', { skip: PRESKOCIT }, () => {
     const v0 = await verze();
     const res = await u.C.req.post(`${K}/vytvorit`, { eshop: String(f.shop), nazev: ' Sada Aka ', kolekce: String(f.nature), cena: '12 990' });
     assert.equal(res.status, 302);
-    assert.match(misto(res), /^\/obchod\/katalog\/\d+\?upravit=1&saved=zalozen$/);
-    f.aka = Number(idZ(res));
+    assert.match(misto(res), /^\/obchod\/katalog\/[0-9a-f]{32}\?upravit=1&saved=zalozen$/);
+    f.aka = await idZ(res);
     const p = await produkt(f.aka);
     assert.deepEqual([p.sku, p.slug, p.nazev, p.cena, p.kolekce_id, p.zverejneno], ['OS-AKA', 'sada-aka', 'Sada Aka', 12990, f.nature, false]);
     assert.equal(p.created_by, u.C.id);
@@ -246,7 +256,7 @@ describe('Obchod → Katalog proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal(await verze(), v0 + 1);
 
     const druhy = await u.A.req.post(`${K}/vytvorit`, { eshop: String(f.shop), nazev: 'Sada Aka' });
-    f.aka2 = Number(idZ(druhy));
+    f.aka2 = await idZ(druhy);
     const p2 = await produkt(f.aka2);
     assert.deepEqual([p2.sku, p2.slug, p2.cena], ['OS-AKA-2', 'sada-aka-2', null]);
     assert.ok(p2.poradi > p.poradi, 'nový produkt jde na konec');
@@ -257,9 +267,11 @@ describe('Obchod → Katalog proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal(await chyba({ kolekce: String(f.ciziKolekce) }), `${K}?eshop=${f.slug}&error=kolekce`);
     assert.equal(misto(await u.A.req.post(`${K}/vytvorit`, { eshop: '999999999', nazev: 'X' })), `${K}?error=eshop`);
 
-    const html = await (await u.A.req.get(`${K}/${f.aka}?upravit=1&saved=zalozen`)).text();
+    const html = await (await u.A.req.get(await karta(f.aka, '?upravit=1&saved=zalozen'))).text();
     assert.ok(html.includes('data-rezim="upravy"'), 'karta se otevře v úpravách');
-    assert.ok(html.includes('name="parametr_0_nazev" value="Čepel"'), 'nový produkt má předvyplněné názvy parametrů');
+    assert.ok(html.includes('name="cast" value="zaklad"'), 'na záložce Základ');
+    const parametryHtml = await (await u.A.req.get(await karta(f.aka, '?tab=parametry&upravit=1'))).text();
+    assert.ok(parametryHtml.includes('name="parametr_0_nazev" value="Čepel"'), 'nový produkt má předvyplněné názvy parametrů');
   });
 
   test('uložení karty: parametry a obsah v pořadí, změna ceny, události, verze', async () => {
@@ -273,7 +285,7 @@ describe('Obchod → Katalog proti serveru', { skip: PRESKOCIT }, () => {
       obsah_1_nazev: 'Petty', obsah_1_delka: '13,5', obsah_1_pocet: '',
       obsah_2_nazev: '', obsah_2_delka: '', obsah_2_pocet: '',
     });
-    assert.equal(misto(res), `${K}/${f.aka}?saved=1`);
+    assert.equal(misto(res), await karta(f.aka, '?saved=1'));
     const p = await produkt(f.aka);
     assert.equal(p.popis, 'První odstavec.\n\nDruhý.');
     assert.equal(p.cena, 13490);
@@ -296,44 +308,94 @@ describe('Obchod → Katalog proti serveru', { skip: PRESKOCIT }, () => {
     });
     assert.equal((await udalosti(f.aka)).length, 3);
 
-    const html = await (await u.A.req.get(`${K}/${f.aka}`)).text();
+    const html = await (await u.A.req.get(await karta(f.aka))).text();
     assert.match(html, /13\u00a0490 Kč/, 'cena na kartě');
-    assert.ok(html.includes('Gyuto') && html.includes('13,5 cm'), 'obsah sady na kartě');
-    assert.ok(html.includes('data-historie-cen'), 'historie cen');
-    assert.ok(!html.includes('name="parametr_0_nazev" value="Rukojeť"'), 'produkt s parametry nedostane předvyplněné názvy');
+    const parametry = await (await u.A.req.get(await karta(f.aka, '?tab=parametry'))).text();
+    assert.ok(parametry.includes('Gyuto') && parametry.includes('13,5 cm'), 'obsah sady na záložce Parametry a obsah');
+    assert.ok(!parametry.includes('name="parametr_0_nazev" value="Rukojeť"'), 'produkt s parametry nedostane předvyplněné názvy');
+    assert.ok((await (await u.A.req.get(await karta(f.aka, '?tab=historie'))).text()).includes('data-historie-cen'), 'historie cen');
   });
 
   test('uložení karty: chyby vrátí do úprav, SKU a adresa konceptu jdou změnit', async () => {
     const chyba = async (zmeny) => misto(await uloz(f.aka2, zmeny));
-    assert.equal(await chyba({ obsah_0_nazev: 'Gyuto', obsah_0_delka: 'dlouhý' }), `${K}/${f.aka2}?error=obsah&upravit=1`);
-    assert.equal(await chyba({ sku: 'os aka' }), `${K}/${f.aka2}?error=sku&upravit=1`);
-    assert.equal(await chyba({ sku: 'OS-AKA' }), `${K}/${f.aka2}?error=skuObsazene&upravit=1`);
-    assert.equal(await chyba({ slug: 'sada-aka' }), `${K}/${f.aka2}?error=slugObsazeny&upravit=1`);
-    assert.equal(await chyba({ kolekce: String(f.ciziKolekce) }), `${K}/${f.aka2}?error=kolekce&upravit=1`);
-    assert.equal(await chyba({ poradi: '1.5' }), `${K}/${f.aka2}?error=poradi&upravit=1`);
+    assert.equal(await chyba({ obsah_0_nazev: 'Gyuto', obsah_0_delka: 'dlouhý' }), await karta(f.aka2, '?error=obsah&upravit=1'));
+    assert.equal(await chyba({ sku: 'os aka' }), await karta(f.aka2, '?error=sku&upravit=1'));
+    assert.equal(await chyba({ sku: 'OS-AKA' }), await karta(f.aka2, '?error=skuObsazene&upravit=1'));
+    assert.equal(await chyba({ slug: 'sada-aka' }), await karta(f.aka2, '?error=slugObsazeny&upravit=1'));
+    assert.equal(await chyba({ kolekce: String(f.ciziKolekce) }), await karta(f.aka2, '?error=kolekce&upravit=1'));
+    assert.equal(await chyba({ poradi: '1.5' }), await karta(f.aka2, '?error=poradi&upravit=1'));
 
-    assert.equal(await chyba({ nazev: 'Sada Kiri', sku: 'os-kiri', slug: 'sada-kiri' }), `${K}/${f.aka2}?saved=1`);
+    assert.equal(await chyba({ nazev: 'Sada Kiri', sku: 'os-kiri', slug: 'sada-kiri' }), await karta(f.aka2, '?saved=1'));
     const p = await produkt(f.aka2);
     assert.deepEqual([p.sku, p.slug], ['OS-KIRI', 'sada-kiri'], 'SKU se uloží velkými');
   });
 
+  test('adresa s veřejným ID: stará číselná přesměruje, záložka ukládá jen svou část', async () => {
+    const p0 = await produkt(f.aka);
+    assert.match(p0.public_id, /^[0-9a-f]{32}$/);
+    const stara = await u.A.req.get(`${K}/${f.aka}?tab=fotky&upravit=1`);
+    assert.equal(stara.status, 302);
+    assert.equal(misto(stara), `${K}/${p0.public_id}?tab=fotky&upravit=1`, 'GET číselné adresy přesměruje i s dotazem');
+    assert.equal((await u.A.req.get(`${K}/${'0'.repeat(32)}`)).status, 404, 'neznámé veřejné ID');
+    const seznam = await (await u.A.req.get(`${K}?eshop=${f.slug}`)).text();
+    assert.ok(seznam.includes(`${K}/${p0.public_id}"`), 'seznam odkazuje veřejnou adresou');
+    assert.ok(!seznam.includes(`${K}/${f.aka}"`), 'číselná adresa v seznamu není');
+
+    // Záložka Parametry a obsah: název a cena se nezmění, i když přijdou.
+    const v0 = await verze();
+    const parametry = await u.A.req.post(`${K}/${p0.public_id}`, {
+      cast: 'parametry', nazev: 'Podvržený název', cena: '1',
+      parametr_0_nazev: 'Čepel', parametr_0_hodnota: 'damašek VG-10', parametr_1_nazev: 'Tvrdost HRC', parametr_1_hodnota: '60 ± 1',
+      obsah_0_nazev: 'Gyuto', obsah_0_delka: '21', obsah_0_pocet: '1', obsah_1_nazev: 'Petty', obsah_1_delka: '13,5', obsah_1_pocet: '2',
+    });
+    assert.equal(misto(parametry), `${K}/${p0.public_id}?tab=parametry&saved=1`);
+    const p1 = await produkt(f.aka);
+    assert.deepEqual([p1.nazev, p1.cena], [p0.nazev, p0.cena], 'základ beze změny');
+    assert.deepEqual((await sql`SELECT pocet FROM katalog_obsah WHERE produkt_id = ${f.aka} ORDER BY poradi`).map((x) => x.pocet), [1, 2]);
+    assert.equal(await verze(), v0 + 1);
+    const chyba = await u.A.req.post(`${K}/${p0.public_id}`, { cast: 'parametry', obsah_0_nazev: 'Gyuto', obsah_0_delka: 'dlouhý' });
+    assert.equal(misto(chyba), `${K}/${p0.public_id}?tab=parametry&error=obsah&upravit=1`, 'chyba vrátí na záložku do úprav');
+
+    // Základ (POST i na starou číselnou adresu): parametry a obsah zůstanou, i když je formulář nepošle.
+    const zaklad = await uloz(f.aka, { cast: 'zaklad', kratky_popis: 'Pět nožů z damaškové oceli VG-10' });
+    assert.equal(misto(zaklad), `${K}/${p0.public_id}?saved=1`);
+    assert.equal((await produkt(f.aka)).kratky_popis, 'Pět nožů z damaškové oceli VG-10');
+    assert.deepEqual((await sql`SELECT nazev FROM katalog_parametry WHERE produkt_id = ${f.aka} ORDER BY poradi`).map((x) => x.nazev), ['Čepel', 'Tvrdost HRC']);
+    assert.equal((await sql`SELECT count(*)::int AS n FROM katalog_obsah WHERE produkt_id = ${f.aka}`)[0].n, 2);
+
+    // Pro další testy zpátky na původní stav.
+    await uloz(f.aka, { cast: 'zaklad', kratky_popis: p0.kratky_popis });
+    await u.A.req.post(`${K}/${p0.public_id}`, {
+      cast: 'parametry',
+      parametr_0_nazev: 'Čepel', parametr_0_hodnota: 'damašek VG-10', parametr_1_nazev: 'Tvrdost HRC', parametr_1_hodnota: '60 ± 1',
+      obsah_0_nazev: 'Gyuto', obsah_0_delka: '21', obsah_0_pocet: '1', obsah_1_nazev: 'Petty', obsah_1_delka: '13,5', obsah_1_pocet: '1',
+    });
+
+    // Formulář jen na záložce, kde se upravuje; tužka vede na ni.
+    const html = await (await u.A.req.get(await karta(f.aka, '?tab=parametry'))).text();
+    assert.match(html, /name="cast" value="parametry"/);
+    assert.ok(html.includes(`${K}/${p0.public_id}?tab=parametry&amp;upravit=1`), 'tužka na záložce');
+    const historie = await (await u.A.req.get(await karta(f.aka, '?tab=historie&upravit=1'))).text();
+    assert.doesNotMatch(historie, /name="cast"/, 'Historie formulář nemá');
+  });
+
   test('zveřejnění: kontrolní seznam (cena, fotka, popisky, kolekce), pak zamčené SKU a adresa', async () => {
     const zverejnit = async (id) => misto(await u.A.req.post(`${K}/${id}/zverejnit`));
-    assert.equal(await zverejnit(f.aka), `${K}/${f.aka}?error=nelzeZverejnit#zverejneni`, 'bez fotky');
-    let html = await (await u.A.req.get(`${K}/${f.aka}`)).text();
+    assert.equal(await zverejnit(f.aka), await karta(f.aka, '?tab=zverejneni&error=nelzeZverejnit'), 'bez fotky');
+    let html = await (await u.A.req.get(await karta(f.aka, '?tab=zverejneni'))).text();
     assert.match(html, /<li class="chybi" data-bod="fotka">/);
     assert.match(html, /data-zverejnit disabled/);
 
     await fotka(f.aka, '');
-    assert.equal(await zverejnit(f.aka), `${K}/${f.aka}?error=nelzeZverejnit#zverejneni`, 'fotka bez popisku');
+    assert.equal(await zverejnit(f.aka), await karta(f.aka, '?tab=zverejneni&error=nelzeZverejnit'), 'fotka bez popisku');
     await sql`UPDATE katalog_fotky SET popisek = 'Sada Aka na prkénku' WHERE produkt_id = ${f.aka}`;
     await sql`UPDATE katalog_kolekce SET zverejneno = FALSE WHERE id = ${f.nature}`;
-    assert.equal(await zverejnit(f.aka), `${K}/${f.aka}?error=nelzeZverejnit#zverejneni`, 'kolekce skrytá');
+    assert.equal(await zverejnit(f.aka), await karta(f.aka, '?tab=zverejneni&error=nelzeZverejnit'), 'kolekce skrytá');
     await sql`UPDATE katalog_kolekce SET zverejneno = TRUE WHERE id = ${f.nature}`;
     assert.equal((await produkt(f.aka)).zverejneno, false);
 
     const v0 = await verze();
-    assert.equal(await zverejnit(f.aka), `${K}/${f.aka}?saved=zverejnen`);
+    assert.equal(await zverejnit(f.aka), await karta(f.aka, '?tab=zverejneni&saved=zverejnen'));
     const p = await produkt(f.aka);
     assert.equal(p.zverejneno, true);
     assert.ok(p.poprve_zverejneno_at);
@@ -341,7 +403,7 @@ describe('Obchod → Katalog proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal((await udalosti(f.aka)).at(-1).text, 'Zveřejněn');
 
     // Katalog je vypnutý: karta varuje, API katalog nedá.
-    html = await (await u.A.req.get(`${K}/${f.aka}`)).text();
+    html = await (await u.A.req.get(await karta(f.aka))).text();
     assert.ok(html.includes('data-mimo-web'), 'varování, že web produkt neukáže');
     assert.equal(await katalogProApi(sql, f.shop), null);
     await sql`UPDATE shop_katalog SET aktivni = TRUE, aktivni_od = NOW() WHERE shop_id = ${f.shop}`;
@@ -352,10 +414,10 @@ describe('Obchod → Katalog proti serveru', { skip: PRESKOCIT }, () => {
 
     // Po zveřejnění: SKU a adresa zamčené, cenu nejde smazat, smazat nejde.
     const res = await u.A.req.post(`${K}/${f.aka}`, { nazev: 'Sada Aka', cena: '13490', sku: 'OS-AKA-X' });
-    assert.equal(misto(res), `${K}/${f.aka}?error=zamceno&upravit=1`);
-    assert.equal(misto(await uloz(f.aka, { cena: '' })), `${K}/${f.aka}?error=bezCeny&upravit=1`);
-    assert.equal(misto(await u.A.req.post(`${K}/${f.aka}/smazat`)), `${K}/${f.aka}?error=zverejnenyNelzeSmazat#smazani`);
-    html = await (await u.A.req.get(`${K}/${f.aka}?upravit=1`)).text();
+    assert.equal(misto(res), await karta(f.aka, '?error=zamceno&upravit=1'));
+    assert.equal(misto(await uloz(f.aka, { cena: '' })), await karta(f.aka, '?error=bezCeny&upravit=1'));
+    assert.equal(misto(await u.A.req.post(`${K}/${f.aka}/smazat`)), await karta(f.aka, '?tab=zverejneni&error=zverejnenyNelzeSmazat'));
+    html = await (await u.A.req.get(await karta(f.aka, '?upravit=1'))).text();
     assert.ok(!html.includes('name="sku"'), 'zveřejněný produkt nemá pole SKU');
   });
 
@@ -363,35 +425,35 @@ describe('Obchod → Katalog proti serveru', { skip: PRESKOCIT }, () => {
     await uloz(f.aka2, { cena: '9 990', kolekce: String(f.iconic) });
     await fotka(f.aka2, 'Sada Kiri');
     await sql`INSERT INTO shop_sklad (shop_id, rezim, sledovat_od) VALUES (${f.shop}, 'ostry', NOW())`;
-    let html = await (await u.A.req.get(`${K}/${f.aka2}`)).text();
+    let html = await (await u.A.req.get(await karta(f.aka2, '?tab=zverejneni'))).text();
     assert.match(html, /<li class="chybi" data-bod="sklad">/);
-    assert.equal(misto(await u.A.req.post(`${K}/${f.aka2}/zverejnit`)), `${K}/${f.aka2}?error=nelzeZverejnit#zverejneni`);
+    assert.equal(misto(await u.A.req.post(`${K}/${f.aka2}/zverejnit`)), await karta(f.aka2, '?tab=zverejneni&error=nelzeZverejnit'));
 
-    const [karta] = await sql`INSERT INTO sklad_polozky (kod, nazev) VALUES (${`OK${r.toUpperCase()}`}, 'Sada Kiri') RETURNING id`;
-    uklid.karty.push(karta.id);
-    await sql`INSERT INTO sklad_vazby (shop_id, sku, sklad_polozka_id) VALUES (${f.shop}, 'OS-KIRI', ${karta.id})`;
-    assert.equal(misto(await u.A.req.post(`${K}/${f.aka2}/zverejnit`)), `${K}/${f.aka2}?saved=zverejnen`);
-    html = await (await u.A.req.get(`${K}/${f.aka2}`)).text();
+    const [skladova] = await sql`INSERT INTO sklad_polozky (kod, nazev) VALUES (${`OK${r.toUpperCase()}`}, 'Sada Kiri') RETURNING id`;
+    uklid.karty.push(skladova.id);
+    await sql`INSERT INTO sklad_vazby (shop_id, sku, sklad_polozka_id) VALUES (${f.shop}, 'OS-KIRI', ${skladova.id})`;
+    assert.equal(misto(await u.A.req.post(`${K}/${f.aka2}/zverejnit`)), await karta(f.aka2, '?tab=zverejneni&saved=zverejnen'));
+    html = await (await u.A.req.get(await karta(f.aka2, '?tab=zverejneni'))).text();
     assert.ok(html.includes('Produkt se vede skladem'), 'karta ukazuje vazbu na sklad');
   });
 
   test('skrytí: produkt zmizí z API, stav Skryto, znovu zveřejnit jde', async () => {
     const v0 = await verze();
-    assert.equal(misto(await u.A.req.post(`${K}/${f.aka2}/skryt`)), `${K}/${f.aka2}?saved=skryt`);
+    assert.equal(misto(await u.A.req.post(`${K}/${f.aka2}/skryt`)), await karta(f.aka2, '?tab=zverejneni&saved=skryt'));
     assert.equal((await produkt(f.aka2)).zverejneno, false);
     assert.equal(await verze(), v0 + 1);
     assert.deepEqual((await katalogProApi(sql, f.shop)).produkty.map((x) => x.sku), ['OS-AKA']);
     const html = await (await u.A.req.get(`${K}?eshop=${f.slug}&tab=koncepty`)).text();
     assert.ok(html.includes('Skryto'), 'v seznamu jako Skryto');
     assert.ok(!html.includes('>Sada Aka</a>'), 'zveřejněný mezi koncepty není');
-    const zpet = await u.A.req.get(`${K}/${f.aka2}`);
+    const zpet = await u.A.req.get(await karta(f.aka2, '?tab=zverejneni'));
     assert.match(await zpet.text(), /Znovu zveřejnit/);
   });
 
   test('smazání konceptu: jen nikdy nezveřejněný a bez vazby na sklad; prázdná kolekce jde smazat', async () => {
-    assert.equal(misto(await u.A.req.post(`${K}/${f.aka2}/smazat`)), `${K}/${f.aka2}?error=zverejnenyNelzeSmazat#smazani`);
+    assert.equal(misto(await u.A.req.post(`${K}/${f.aka2}/smazat`)), await karta(f.aka2, '?tab=zverejneni&error=zverejnenyNelzeSmazat'));
     const novy = await u.A.req.post(`${K}/vytvorit`, { eshop: String(f.shop), nazev: 'Pokus', kolekce: String(f.iconic), cena: '100' });
-    const id = Number(idZ(novy));
+    const id = await idZ(novy);
     await uloz(id, { parametr_0_nazev: 'Čepel', parametr_0_hodnota: 'x' });
 
     assert.equal(misto(await u.A.req.post(`${K}/kolekce/${f.iconic}/smazat`)), `${K}/kolekce?eshop=${f.slug}&error=kolekceNeprazdna`);
@@ -438,7 +500,7 @@ describe('Obchod → Katalog proti serveru', { skip: PRESKOCIT }, () => {
     const html = await (await u.A.req.get(`${K}?eshop=jiny-${r}`)).text();
     assert.ok(html.includes(`Jiný ${r}`), 'vybraný druhý e-shop');
     assert.ok(html.includes('Katalog je prázdný'));
-    for (const cesta of [`${K}/kolekce?eshop=${f.slug}`, `${K}/${f.aka}`, `${K}/${f.aka}?upravit=1`]) {
+    for (const cesta of [`${K}/kolekce?eshop=${f.slug}`, ...await Promise.all(['', '?upravit=1', '?tab=parametry', '?tab=fotky', '?tab=zverejneni', '?tab=historie'].map((d) => karta(f.aka, d)))]) {
       assert.equal((await u.C.req.get(cesta)).status, 200, cesta);
     }
     assert.equal((await u.A.req.get(`${K}/abc`)).status, 404);

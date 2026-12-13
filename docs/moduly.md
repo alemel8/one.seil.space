@@ -1888,15 +1888,15 @@ stejné transakci zvýší `shop_katalog.verze`, ze které je ETag katalogu pro 
 
 | Route | Popis |
 |---|---|
-| `GET /obchod/katalog` | Seznam produktů e-shopu (`?eshop=<slug>`, přepínač při víc katalozích): záložky Všechny / Zveřejněné / Koncepty / Problémy s počty, hledání `?q=` v názvu a SKU. Správce dole založí katalog dalšímu e-shopu |
+| `GET /obchod/katalog` | Seznam produktů e-shopu (`?eshop=<slug>`, přepínač při víc katalozích): záložky Všechny / Zveřejněné / Koncepty / Problémy s počty, hledání `?q=` v názvu a SKU. Před názvem náhled první fotky, najetím myší se zvětší. Správce dole založí katalog dalšímu e-shopu |
 | `POST /obchod/katalog/zalozit` | Jen správce: řádek `shop_katalog` vypnutý (`aktivni = false`), Toneráček odmítnut |
 | `POST /obchod/katalog/vytvorit` | Modál Nový produkt: název, kolekce, cena. SKU (`OS-AKA`, předpona ze slugu e-shopu, bez slova „Sada“) a adresa (`sada-aka`) se navrhnou, obsazené dostanou příponu `-2`. Karta se otevře v úpravách |
-| `GET /obchod/katalog/:id` | Karta: Popis, Parametry, Obsah sady, Prodej (cena, kolekce, pořadí, název na doklad), Kód a adresa, Zveřejnění s kontrolním seznamem, Sklad, Fotky, Historie, Historie cen, Smazání |
-| `POST /obchod/katalog/:id` | Uložení celé karty jedním režimem úprav. Parametr bez hodnoty se neuloží (nový produkt má předvyplněné názvy parametrů z ostatních produktů e-shopu, jinak Čepel, Počet vrstev, Tvrdost HRC, Rukojeť, Délky čepelí). Nová cena jde do `katalog_ceny` |
+| `GET /obchod/katalog/:id` | Karta se záložkami (`?tab=`): **Základ** (Popis, Prodej: cena, kolekce, pořadí, název na doklad; Kód a adresa), **Parametry a obsah** (`parametry`), **Fotky** (`fotky`), **Zveřejnění a sklad** (`zverejneni`: kontrolní seznam, Sklad, Smazání), **Historie** (`historie`: události a historie cen). Před názvem náhled hlavní fotky, kliknutím se zvětší. `:id` je veřejné ID (`public_id`, 32 znaků); GET se starým číselným id přesměruje 302 na veřejnou adresu i s dotazem |
+| `POST /obchod/katalog/:id` | Uložení záložky, na které je formulář (skryté pole `cast` = `zaklad`, `parametry` nebo `fotky`): zapíše jen svou část a vrátí na stejnou záložku. Bez `cast` (starší stránka) celá karta naráz. Parametr bez hodnoty se neuloží (nový produkt má předvyplněné názvy parametrů z ostatních produktů e-shopu, jinak Čepel, Počet vrstev, Tvrdost HRC, Rukojeť, Délky čepelí). Nová cena jde do `katalog_ceny` |
 | `POST /obchod/katalog/:id/zverejnit` | Kontrolní seznam se počítá znovu pod zámkem: cena, aspoň jedna fotka, každá fotka s popiskem, zveřejněná kolekce (nebo žádná), v ostrém skladu vazba na kartu |
 | `POST /obchod/katalog/:id/skryt` | Produkt zmizí z katalogu pro web, SKU a adresa zůstanou zamčené |
 | `POST /obchod/katalog/:id/smazat` | Jen koncept, který nikdy nebyl zveřejněný a nevede se skladem; historie zůstane u e-shopu bez odkazu na produkt |
-| `GET /obchod/katalog/kolekce`, `POST …/kolekce`, `POST …/kolekce/:kid`, `POST …/kolekce/:kid/smazat` | Kolekce e-shopu: název, adresa (prázdná = z názvu), popis, pořadí, zveřejněná. Smazat jde jen prázdnou |
+| `GET /obchod/katalog/kolekce`, `POST …/kolekce`, `POST …/kolekce/:kid`, `POST …/kolekce/:kid/smazat` | Kolekce e-shopu: název, adresa (prázdná = z názvu), popis, pořadí, zveřejněná. Smazat jde jen prázdnou. `:kid` i `?upravit=` nesou veřejné ID, staré číselné ještě projde |
 | `POST /obchod/katalog/:id/fotky` | Nahrání víc fotek najednou (multipart, pole `fotky`): JPEG, PNG nebo WebP do 20 MB, kratší strana aspoň 800 px, nejvýš 40 Mpx, nejvýš 12 fotek na produkt. Soubory se zpracují po jednom (`src/katalog-fotky.js`), hláška řekne, kolik se nahrálo a proč zbytek ne. Stejná fotka u produktu podruhé ne |
 | `POST /obchod/katalog/:id/fotky/:fid/smazat` | Smazání fotky; web ji může ze své mezipaměti ukazovat ještě do 24 hodin |
 | `GET /obchod/katalog/fotky/:nazev` | Náhled souboru fotky pro kartu (právo `obchod.katalog`) |
@@ -2295,10 +2295,23 @@ SEIL (odstavec Denní import Vlna-Hep níž).
 `src/sortiment-sprava.js`, stránky `/obchod/katalog/sortiment`, právo
 `obchod.katalog`, data jen e-shopů v rozsahu člověka): seznam záznamů
 po tabulkách schématu (záložky s počty, hledání v názvu a textových polích
-nebo podle ID `rec…`, filtr Na webu / Skryté, filtr podle vazby z detailu,
-stránkování) a detail záznamu s úpravami přímo na stránce (tužka → pole →
-Uložit). Stránka Katalog posílá na sortiment e-shopy, které katalog
+nebo podle ID `rec…` či veřejného ID, filtr Na webu / Skryté, filtr podle
+vazby z detailu, stránkování; tabulka s obrázky má před názvem náhled, který
+se najetím myší zvětší) a detail záznamu s úpravami přímo na stránce (tužka →
+pole → Uložit). Stránka Katalog posílá na sortiment e-shopy, které katalog
 v One SEIL nemají, a sortimentnímu e-shopu katalog založit nedovolí.
+
+- Detail má adresu `/obchod/katalog/sortiment/<public_id>` (veřejné ID
+  z migrace 081 určuje i e-shop, `?eshop=` netřeba). Stará adresa
+  s `rec…?eshop=` se při GET přesměruje 302, POST na ni ještě projde.
+  Záložky (`?tab=`): **Údaje** (pole po kartách Základní údaje, Popis
+  a obrázky, Ceny a čísla, Napojení na další záznamy; jediný formulář),
+  **Fotky** (`obrazky`, jen tabulka s poli obrázků: řádky `fotky`,
+  `fotkaUrl`, `fotkaDalsi`, `obrazekUrl`, `image`, `logoUrl`, relativní
+  adresa vůči webu e-shopu, `obrazkyZaznamu`), **Vazby** (`vazby`, záznamy,
+  které na tenhle odkazují), **Vypočtené** (`vypoctene`, vypočtená pole bez
+  ručního přepsání a systémová pole), **Historie** (`historie`, posledních
+  30 událostí). Před názvem náhled prvního obrázku, kliknutím se zvětší.
 
 - Co jde upravit (`procNeupravit`): do přepnutí (`zdroj = 'airtable'`) jen
   pole, která vede jen One SEIL (partnerská sleva produktu Dílny), zbytek

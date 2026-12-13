@@ -27,6 +27,7 @@ import { limityTransakce } from './katalog.js';
 import { VZOR_ID, VZOR_SKU, schemaWebu, tabulkaSchematu } from './sortiment.js';
 import { poleSkladu, procNeniSklad } from './sortiment-sklad.js';
 import { prepocetDilny, prepocetToneracku, vypoctiDilnu, vypoctiToneracek } from './sortiment-vypocty.js';
+import { jeVerejneId } from './verejne-id.js';
 
 /** Přepočet vypočtených polí po změně vstupů, podle schématu webu. */
 const PREPOCTY = Object.freeze({ dilna: prepocetDilny, toneracek: prepocetToneracku });
@@ -590,7 +591,8 @@ export async function zalozZaznam(tx, shopId, tabulkaKlic, telo, { kdo = null } 
   if (!jakoText(novy.pole[klicTitulku(tabulka)]).trim()) return { chyba: 'bez-nazvu' };
   if (JSON.stringify(novy.pole).length > MAX_POLE_JSON) return { chyba: 'dlouhe' };
   await zapis(tx, shopId, schema, zaznamy, { kdo, text: 'Úprava' });
-  return { ok: true, id, protejsku: protejsky.size, prepocteno: zaznamy.length - 1 - protejsky.size };
+  const [{ public_id: publicId }] = await tx`SELECT public_id FROM sortiment_zaznamy WHERE shop_id = ${shopId} AND id = ${id}`;
+  return { ok: true, id, publicId, protejsku: protejsky.size, prepocteno: zaznamy.length - 1 - protejsky.size };
 }
 
 /**
@@ -772,15 +774,16 @@ const vzorHledani = (q) => `%${q.replace(/[\\%_]/g, '\\$&')}%`;
 
 /**
  * Záznamy jedné tabulky pro seznam: hledání (`q` v titulku a krátkých
- * textech, nebo přesné ID rec…), filtr zobrazení ('ano' | 'ne') a vazby
+ * textech, nebo přesné ID rec… či veřejné ID), filtr zobrazení ('ano' | 'ne') a vazby
  * (`vazba`: { pole, id } = záznamy, jejichž vazba obsahuje id). Vrací
- * { pocet(), zaznamy(offset, limit) → [{ id, pole }] }: stránkování
+ * { pocet(), zaznamy(offset, limit) → [{ id, public_id, pole }] }: stránkování
  * potřebuje počet dřív, než ví, kterou stránku načíst.
  */
 export function seznamZaznamu(sql, shopId, tabulka, { q = '', zobrazeno = '', vazba = null } = {}) {
   const podminky = () => {
     const casti = [sql`shop_id = ${shopId}`, sql`tabulka = ${tabulka.klic}`];
     if (q && VZOR_ID.test(q)) casti.push(sql`id = ${q}`);
+    else if (q && jeVerejneId(q)) casti.push(sql`public_id = ${q}`);
     else if (q) {
       const vzor = vzorHledani(q);
       const nebo = poleHledani(tabulka).map((k) => sql`(pole ->> ${k}) ILIKE ${vzor}`);
@@ -793,7 +796,7 @@ export function seznamZaznamu(sql, shopId, tabulka, { q = '', zobrazeno = '', va
   };
   return {
     pocet: async () => (await sql`SELECT count(*)::int AS celkem FROM sortiment_zaznamy WHERE ${podminky()}`)[0].celkem,
-    zaznamy: (offset, limit) => sql`SELECT id, pole FROM sortiment_zaznamy WHERE ${podminky()} ORDER BY poradi, id LIMIT ${limit} OFFSET ${offset}`,
+    zaznamy: (offset, limit) => sql`SELECT id, public_id, pole FROM sortiment_zaznamy WHERE ${podminky()} ORDER BY poradi, id LIMIT ${limit} OFFSET ${offset}`,
   };
 }
 
@@ -803,14 +806,14 @@ export async function poctyTabulek(sql, shopId) {
   return Object.fromEntries(radky.map((r) => [r.tabulka, r.n]));
 }
 
-/** Názvy záznamů podle ID (pro vazby v seznamu a na detailu): Map id → { tabulka, titulek }. */
+/** Názvy záznamů podle ID (pro vazby v seznamu a na detailu): Map id → { tabulka, titulek, publicId }. */
 export async function titulkyZaznamu(sql, shopId, schema, ids) {
   const hledane = [...new Set(ids)].filter((id) => VZOR_ID.test(id));
   if (!hledane.length) return new Map();
-  const radky = await sql`SELECT id, tabulka, pole FROM sortiment_zaznamy WHERE shop_id = ${shopId} AND id = ANY(${hledane})`;
+  const radky = await sql`SELECT id, public_id, tabulka, pole FROM sortiment_zaznamy WHERE shop_id = ${shopId} AND id = ANY(${hledane})`;
   return new Map(radky.map((r) => {
     const t = tabulkaSchematu(schema, r.tabulka);
-    return [r.id, { tabulka: r.tabulka, titulek: t ? titulekZaznamu(t, r) : r.id }];
+    return [r.id, { tabulka: r.tabulka, titulek: t ? titulekZaznamu(t, r) : r.id, publicId: r.public_id }];
   }));
 }
 
@@ -825,7 +828,7 @@ export async function moznostiVazby(sql, shopId, schema, klicTabulky, max = MAX_
 
 /**
  * Záznamy jiných tabulek, které na záznam odkazují (varianty produktu,
- * položky balíčku): [{ tabulka, pole, celkem, zaznamy: [{ id, titulek }] }].
+ * položky balíčku): [{ tabulka, pole, celkem, zaznamy: [{ id, publicId, titulek }] }].
  */
 export async function zpetneVazby(sql, shopId, schema, zaznam, { limit = 20 } = {}) {
   const vysledek = [];
@@ -834,12 +837,46 @@ export async function zpetneVazby(sql, shopId, schema, zaznam, { limit = 20 } = 
       if (p.typ !== 'odkaz' || p.tabulka !== zaznam.tabulka) continue;
       const [[{ celkem }], radky] = await Promise.all([
         sql`SELECT count(*)::int AS celkem FROM sortiment_zaznamy WHERE shop_id = ${shopId} AND tabulka = ${t.klic} AND (pole -> ${p.klic}) ? ${zaznam.id}`,
-        sql`SELECT id, pole FROM sortiment_zaznamy WHERE shop_id = ${shopId} AND tabulka = ${t.klic} AND (pole -> ${p.klic}) ? ${zaznam.id} ORDER BY poradi, id LIMIT ${limit}`,
+        sql`SELECT id, public_id, pole FROM sortiment_zaznamy WHERE shop_id = ${shopId} AND tabulka = ${t.klic} AND (pole -> ${p.klic}) ? ${zaznam.id} ORDER BY poradi, id LIMIT ${limit}`,
       ]);
-      if (celkem) vysledek.push({ tabulka: t, pole: p, celkem, zaznamy: radky.map((r) => ({ id: r.id, titulek: titulekZaznamu(t, r) })) });
+      if (celkem) vysledek.push({ tabulka: t, pole: p, celkem, zaznamy: radky.map((r) => ({ id: r.id, publicId: r.public_id, titulek: titulekZaznamu(t, r) })) });
     }
   }
   return vysledek;
+}
+
+/**
+ * Pole s obrázky v pořadí, v jakém je bere web (první adresa je hlavní):
+ * Dílna fotky (adresa na řádek), fotka a další fotka odstínu, obrázek
+ * kategorie, logo značky; Toneráček obrázek produktu a multipacku.
+ */
+const POLE_OBRAZKU = Object.freeze(['fotky', 'fotkaUrl', 'fotkaDalsi', 'obrazekUrl', 'image', 'logoUrl']);
+
+/** Má tabulka pole s obrázkem (sloupec náhledu v seznamu)? */
+export const maObrazky = (tabulka) => tabulka.pole.some((p) => POLE_OBRAZKU.includes(p.klic));
+
+/**
+ * Adresy obrázků záznamu pro náhled v administraci: jen http(s), adresa
+ * relativní k webu e-shopu (/images/…, balíčky Dílny) se doplní o jeho
+ * adresu, bez ní se vynechá. Bez duplicit, v pořadí POLE_OBRAZKU.
+ */
+export function obrazkyZaznamu(tabulka, pole, webEshopu = '') {
+  const adresy = [];
+  for (const klic of POLE_OBRAZKU) {
+    if (!tabulka.pole.some((p) => p.klic === klic) || typeof pole?.[klic] !== 'string') continue;
+    for (const radek of pole[klic].split(/\r?\n/)) {
+      const s = radek.trim();
+      if (!s) continue;
+      let u;
+      try {
+        u = s.startsWith('/') && !s.startsWith('//') ? new URL(s, webEshopu || undefined) : new URL(s);
+      } catch {
+        continue;
+      }
+      if ((u.protocol === 'https:' || u.protocol === 'http:') && !adresy.includes(u.href)) adresy.push(u.href);
+    }
+  }
+  return adresy;
 }
 
 /** Text hodnoty pro zobrazení (bez vazeb, ty skládá stránka s odkazy). */

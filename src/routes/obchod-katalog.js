@@ -1,8 +1,12 @@
 // Obchod → Katalog (právo obchod.katalog): katalog e-shopů v One SEILu
-// (migrace 070). Seznam produktů se záložkami, kolekce, karta produktu
-// v režimu úprav (základ, parametry, obsah sady), zveřejnění s kontrolním
-// seznamem, skrytí, smazání konceptu, historie a ruční vyřešení problémů
-// katalogu.
+// (migrace 070). Seznam produktů se záložkami a náhledem fotky, kolekce,
+// karta produktu se záložkami (Základ, Parametry a obsah, Fotky, Zveřejnění
+// a sklad, Historie) v režimu úprav, zveřejnění s kontrolním seznamem,
+// skrytí, smazání konceptu a ruční vyřešení problémů katalogu.
+//
+// Adresa produktu a kolekce nese veřejné ID (public_id, migrace 081), ne
+// pořadové číslo: /obchod/katalog/<32 hex>. Stará číselná adresa GET
+// přesměruje, POST ze staré otevřené stránky projde.
 //
 // Pravidla zápisu (src/katalog.js):
 //  - každý zápis je jedna transakce s limityTransakce();
@@ -26,6 +30,7 @@ import { zalozka } from '../zalozky.js';
 import { radek, text as viceRadku } from '../poptavky.js';
 import { sVzhledem } from '../eshop-vzhled.js';
 import { vidiEshop } from '../rozsah-eshopu.js';
+import { jeVerejneId, dotazAdresy } from '../verejne-id.js';
 import {
   jeSku, jeSlug, limityTransakce, zamkniKatalog, zvysVerziKatalogu,
   navrhSku, navrhSlug, predponaSku, volnaVarianta, cenaZFormulare,
@@ -49,6 +54,19 @@ const ESHOP_S_VLASTNIM_API = 'toneracek';
 const DRUHY_PROBLEMU_KATALOGU = Object.freeze(['objednavka-mimo-pokladnu', 'soucet-nesouhlasi']);
 
 const ZALOZKY = Object.freeze([['vse', 'Všechny'], ['zverejnene', 'Zveřejněné'], ['koncepty', 'Koncepty'], ['problemy', 'Problémy']]);
+
+/** Záložky karty produktu; první se otevře bez ?tab. */
+const ZALOZKY_PRODUKTU = Object.freeze([
+  ['zaklad', 'Základ'], ['parametry', 'Parametry a obsah'], ['fotky', 'Fotky'],
+  ['zverejneni', 'Zveřejnění a sklad'], ['historie', 'Historie'],
+]);
+
+/**
+ * Části karty, které ukládá formulář záložky (skryté pole `cast`): každá
+ * záložka zapisuje jen své sloupce. Bez `cast` (starší stránka) se ukládá
+ * všechno naráz jako dřív.
+ */
+export const CASTI_PRODUKTU = Object.freeze(['zaklad', 'parametry', 'fotky']);
 
 const MAX_PARAMETRU = 30;
 const MAX_OBSAHU = 30;
@@ -147,10 +165,33 @@ function indexyRadku(b, predpona) {
 }
 
 /**
- * Formulář karty produktu → data, nebo { chyba }. SKU a adresu formulář
- * posílá jen u nikdy nezveřejněného produktu; chybějící pole = beze změny.
+ * Formulář karty produktu → data, nebo { chyba }. `casti` říká, které části
+ * formulář posílá (CASTI_PRODUKTU): co v nich není, se vůbec nečte a zůstane
+ * beze změny. SKU a adresu formulář posílá jen u nikdy nezveřejněného
+ * produktu; chybějící pole = beze změny.
  */
-export function formularProduktu(b) {
+export function formularProduktu(b, casti = CASTI_PRODUKTU) {
+  const v = {};
+  if (casti.includes('zaklad')) {
+    const z = zakladZFormulare(b);
+    if (z.chyba) return z;
+    Object.assign(v, z);
+  }
+  if (casti.includes('parametry')) {
+    const r = radkyZFormulare(b);
+    if (r.chyba) return r;
+    Object.assign(v, r);
+  }
+  if (casti.includes('fotky')) {
+    const f = fotkyZFormulare(b);
+    if (f.chyba) return f;
+    Object.assign(v, f);
+  }
+  return v;
+}
+
+/** Záložka Základ: název, popisy, cena, kolekce, pořadí, SKU a adresa. */
+function zakladZFormulare(b) {
   const nazev = radek(b.nazev);
   if (!nazev) return { chyba: 'nazev' };
   const nazevNaDoklad = radek(b.nazev_na_doklad);
@@ -178,7 +219,11 @@ export function formularProduktu(b) {
     slug = parametr(b.slug).toLowerCase();
     if (!jeSlug(slug)) return { chyba: 'slug' };
   }
+  return { nazev, nazevNaDoklad, kratkyPopis, popis, cena: c.cena, kolekceId, poradi, sku, slug };
+}
 
+/** Záložka Parametry a obsah: řádky parametrů a obsahu sady. */
+function radkyZFormulare(b) {
   const ip = indexyRadku(b, 'parametr');
   const io = indexyRadku(b, 'obsah');
   if (ip.some((i) => i > MAX_INDEXU) || io.some((i) => i > MAX_INDEXU)) return { chyba: 'radku' };
@@ -214,8 +259,11 @@ export function formularProduktu(b) {
     obsah.push({ nazev: n, delka_cm: delka, pocet });
   }
   if (parametry.length > MAX_PARAMETRU || obsah.length > MAX_OBSAHU) return { chyba: 'radku' };
+  return { parametry, obsah };
+}
 
-  // Popisek, druh a pořadí fotek (fotka_<id>_popisek); id ověří routa proti produktu.
+/** Záložka Fotky: popisek, druh a pořadí fotek (fotka_<id>_popisek); id ověří routa proti produktu. */
+function fotkyZFormulare(b) {
   const fotky = [];
   for (const k of Object.keys(b)) {
     const m = /^fotka_(\d{1,9})_popisek$/.exec(k);
@@ -228,8 +276,7 @@ export function formularProduktu(b) {
     fotky.push({ id, popisek, druh, poradi: poradiFotky });
   }
   if (fotky.length > MAX_FOTEK_PRODUKTU) return { chyba: 'fotka' };
-
-  return { nazev, nazevNaDoklad, kratkyPopis, popis, cena: c.cena, kolekceId, poradi, sku, slug, parametry, obsah, fotky };
+  return { fotky };
 }
 
 /** Formulář kolekce → data, nebo { chyba }. Prázdná adresa se navrhne z názvu. */
@@ -277,6 +324,11 @@ export default async function obchodKatalogRoutes(fastify) {
 
   const adresaSeznamu = (slug, dotaz = '') => `${CESTA}?eshop=${encodeURIComponent(slug)}${dotaz ? '&' + dotaz : ''}`;
   const adresaKolekci = (slug, dotaz = '') => `${CESTA}/kolekce?eshop=${encodeURIComponent(slug)}${dotaz ? '&' + dotaz : ''}`;
+  /** Karta produktu podle veřejného ID; záložka Základ je bez ?tab. */
+  const adresaProduktu = (p, tab = 'zaklad', dotaz = '') => {
+    const q = [tab !== 'zaklad' ? `tab=${tab}` : '', dotaz].filter(Boolean).join('&');
+    return `${CESTA}/${p.public_id}${q ? `?${q}` : ''}`;
+  };
 
   /** Body kontrolního seznamu produktu; `db` je sql, nebo tx pod zámkem produktu. */
   async function kontrolaProduktu(db, p) {
@@ -292,24 +344,36 @@ export default async function obchodKatalogRoutes(fastify) {
     });
   }
 
+  /** Podmínka na řádek z adresy: veřejné ID, nebo pořadové číslo staré adresy; jinak null. */
+  const podleAdresy = (sloupce, hodnota) => {
+    const s = String(hodnota ?? '');
+    if (jeVerejneId(s)) return sql`${sql(sloupce.verejne)} = ${s}`;
+    const n = celeCislo(s);
+    return n ? sql`${sql(sloupce.id)} = ${n}` : null;
+  };
+
   // Produkt a kolekce z adresy. Strážce matice běží dřív (src/server.js).
+  // Starou číselnou adresu produktu GET přesměruje na veřejné ID.
   fastify.addHook('preHandler', async (request, reply) => {
     const { id, kid } = request.params ?? {};
     if (id !== undefined) {
-      const n = celeCislo(id);
-      const [p] = n ? await sql`
+      const kde = podleAdresy({ verejne: 'p.public_id', id: 'p.id' }, id);
+      const [p] = kde ? await sql`
         SELECT p.*, s.slug AS eshop_slug, s.name AS eshop_nazev
           FROM katalog_produkty p JOIN shops s ON s.id = p.shop_id
-         WHERE p.id = ${n}` : [];
+         WHERE ${kde}` : [];
       if (!p) return reply.code(404).send('Produkt nenalezen');
+      if (!jeVerejneId(String(id)) && (request.method === 'GET' || request.method === 'HEAD')) {
+        return reply.redirect(`${CESTA}/${p.public_id}${dotazAdresy(request.url)}`);
+      }
       request.produktKatalogu = p;
     }
     if (kid !== undefined) {
-      const n = celeCislo(kid);
-      const [k] = n ? await sql`
+      const kde = podleAdresy({ verejne: 'k.public_id', id: 'k.id' }, kid);
+      const [k] = kde ? await sql`
         SELECT k.*, s.slug AS eshop_slug
           FROM katalog_kolekce k JOIN shops s ON s.id = k.shop_id
-         WHERE k.id = ${n}` : [];
+         WHERE ${kde}` : [];
       if (!k) return reply.code(404).send('Kolekce nenalezena');
       request.kolekceKatalogu = k;
     }
@@ -368,9 +432,12 @@ export default async function obchodKatalogRoutes(fastify) {
             FROM katalog_produkty p WHERE p.shop_id = ${shop.id} ${hledani()}`,
         sql`SELECT id, nazev, zverejneno FROM katalog_kolekce WHERE shop_id = ${shop.id} ORDER BY poradi, id`,
         tab === 'problemy' ? [] : sql`
-          SELECT p.id, p.sku, p.slug, p.nazev, p.cena, p.zverejneno, p.poprve_zverejneno_at, p.kolekce_id,
+          SELECT p.id, p.public_id, p.sku, p.slug, p.nazev, p.cena, p.zverejneno, p.poprve_zverejneno_at, p.kolekce_id,
                  kk.nazev AS kolekce, kk.zverejneno AS kolekce_zverejnena,
-                 (SELECT count(*)::int FROM katalog_fotky f WHERE f.produkt_id = p.id) AS fotek
+                 (SELECT count(*)::int FROM katalog_fotky f WHERE f.produkt_id = p.id) AS fotek,
+                 -- Náhled hlavní fotky (první podle pořadí): nejmenší WebP.
+                 (SELECT s.nazev FROM katalog_fotky f JOIN katalog_fotky_soubory s ON s.fotka_id = f.id AND s.typ = 'image/webp'
+                   WHERE f.produkt_id = p.id ORDER BY f.poradi, f.id, s.sirka LIMIT 1) AS nahled
             FROM katalog_produkty p
             LEFT JOIN katalog_kolekce kk ON kk.id = p.kolekce_id
            WHERE p.shop_id = ${shop.id} ${filtr} ${hledani()}
@@ -389,7 +456,7 @@ export default async function obchodKatalogRoutes(fastify) {
       stavProduktu, POPISY_STAVU_PRODUKTU,
       ulozeno: ULOZENO[parametr(request.query.saved)] || null,
       error: CHYBY[parametr(request.query.error)] || null,
-      extraCss: OBCHOD_CSS,
+      extraCss: OBCHOD_CSS, extraJs: OBCHOD_JS,
     }, { layout: 'layouts/base.ejs' });
   });
 
@@ -450,17 +517,17 @@ export default async function obchodKatalogRoutes(fastify) {
         VALUES (${shop.id}, ${kolekceId}, ${sku}, ${slug}, ${nazev}, ${c.cena},
                 (SELECT COALESCE(max(poradi), 0) + 10 FROM katalog_produkty WHERE shop_id = ${shop.id}),
                 ${uid}, ${uid})
-        RETURNING id`;
+        RETURNING id, public_id`;
       if (c.cena !== null) {
         await tx`INSERT INTO katalog_ceny (shop_id, produkt_id, sku, cena, zmenil) VALUES (${shop.id}, ${p.id}, ${sku}, ${c.cena}, ${uid})`;
       }
       await udalost(tx, shop.id, p.id, 'zalozen', `Produkt založen (${sku})`, { sku, slug, cena: c.cena }, uid);
       await zvysVerziKatalogu(tx, shop.id);
-      return { id: p.id, sku };
+      return { id: p.id, public_id: p.public_id, sku };
     });
     if (v.chyba) return zpet(v.chyba);
     request.log.info({ produkt: v.id, sku: v.sku, shopId: shop.id, userId: uid }, 'produkt katalogu založen');
-    return reply.redirect(`${CESTA}/${v.id}?upravit=1&saved=zalozen`);
+    return reply.redirect(adresaProduktu(v, 'zaklad', 'upravit=1&saved=zalozen'));
   });
 
   // ── Kolekce ──────────────────────────────────────────────────
@@ -468,7 +535,7 @@ export default async function obchodKatalogRoutes(fastify) {
     const eshopy = (await katalogyEshopu()).filter((e) => vidiEshop(request.user, e.id));
     const shop = vyberEshop(eshopy, request.query);
     const kolekce = shop ? await sql`
-      SELECT k.id, k.slug, k.nazev, k.popis, k.poradi, k.zverejneno,
+      SELECT k.id, k.public_id, k.slug, k.nazev, k.popis, k.poradi, k.zverejneno,
              (SELECT count(*)::int FROM katalog_produkty p WHERE p.kolekce_id = k.id) AS produktu,
              (SELECT count(*)::int FROM katalog_produkty p WHERE p.kolekce_id = k.id AND p.zverejneno) AS zverejnenych
         FROM katalog_kolekce k WHERE k.shop_id = ${shop.id}
@@ -476,7 +543,8 @@ export default async function obchodKatalogRoutes(fastify) {
     return reply.view('pages/obchod/kolekce.ejs', {
       pageTitle: 'Kolekce katalogu', currentPath: CESTA, user: request.user,
       eshopy, shop, kolekce,
-      upravuje: celeCislo(request.query.upravit) ?? null,
+      // Upravovaná kolekce podle veřejného ID (nebo čísla ze staré adresy).
+      upravuje: kolekce.find((k) => [k.public_id, String(k.id)].includes(parametr(request.query.upravit)))?.public_id ?? null,
       ulozeno: ULOZENO[parametr(request.query.saved)] || null,
       error: CHYBY[parametr(request.query.error)] || null,
       extraCss: OBCHOD_CSS,
@@ -512,7 +580,7 @@ export default async function obchodKatalogRoutes(fastify) {
   fastify.post('/obchod/katalog/kolekce/:kid', async (request, reply) => {
     const k0 = request.kolekceKatalogu;
     const f = formularKolekce(request.body || {});
-    if (f.chyba) return reply.redirect(adresaKolekci(k0.eshop_slug, `error=${f.chyba}&upravit=${k0.id}`));
+    if (f.chyba) return reply.redirect(adresaKolekci(k0.eshop_slug, `error=${f.chyba}&upravit=${k0.public_id}`));
     const uid = request.user.id;
     const v = await sql.begin(async (tx) => {
       await limityTransakce(tx);
@@ -535,7 +603,7 @@ export default async function obchodKatalogRoutes(fastify) {
       return { ok: true };
     });
     if (v.nenalezena) return reply.code(404).send('Kolekce nenalezena');
-    if (v.chyba) return reply.redirect(adresaKolekci(k0.eshop_slug, `error=${v.chyba}&upravit=${k0.id}`));
+    if (v.chyba) return reply.redirect(adresaKolekci(k0.eshop_slug, `error=${v.chyba}&upravit=${k0.public_id}`));
     return reply.redirect(adresaKolekci(k0.eshop_slug, 'saved=kolekce'));
   });
 
@@ -588,8 +656,8 @@ export default async function obchodKatalogRoutes(fastify) {
   // jednom (pridejFotku drží zámek), další se čte až po uložení předchozího.
   fastify.post('/obchod/katalog/:id/fotky', async (request, reply) => {
     const p = request.produktKatalogu;
-    const url = `${CESTA}/${p.id}`;
-    if (!request.isMultipart()) return reply.redirect(`${url}?error=soubor#fotky`);
+    const zpet = (dotaz) => reply.redirect(adresaProduktu(p, 'fotky', dotaz));
+    if (!request.isMultipart()) return zpet('error=soubor');
     let nahrano = 0;
     const chyby = [];
     try {
@@ -613,21 +681,24 @@ export default async function obchodKatalogRoutes(fastify) {
       chyby.push('fotek');
     }
     request.log.info({ produkt: p.id, nahrano, chyby, userId: request.user.id }, 'fotky katalogu nahrány');
-    if (!nahrano && !chyby.length) return reply.redirect(`${url}?error=soubor#fotky`);
-    if (chyby.length) return reply.redirect(`${url}?error=${chyby[0]}&nahrano=${nahrano}#fotky`);
-    return reply.redirect(`${url}?saved=fotky&nahrano=${nahrano}#fotky`);
+    if (!nahrano && !chyby.length) return zpet('error=soubor');
+    if (chyby.length) return zpet(`error=${chyby[0]}&nahrano=${nahrano}`);
+    return zpet(`saved=fotky&nahrano=${nahrano}`);
   });
 
   fastify.post('/obchod/katalog/:id/fotky/:fid/smazat', async (request, reply) => {
     const p = request.produktKatalogu;
     const fid = celeCislo(request.params.fid);
     const v = fid ? await smazFotku(sql, p.id, fid, { uzivatelId: request.user.id, log: request.log }) : { chyba: 'fotka' };
-    if (v.chyba) return reply.redirect(`${CESTA}/${p.id}?error=smazaniFotky#fotky`);
+    if (v.chyba) return reply.redirect(adresaProduktu(p, 'fotky', 'error=smazaniFotky'));
     request.log.info({ produkt: p.id, fotka: fid, userId: request.user.id }, 'fotka katalogu smazána');
-    return reply.redirect(`${CESTA}/${p.id}?saved=fotkaSmazana#fotky`);
+    return reply.redirect(adresaProduktu(p, 'fotky', 'saved=fotkaSmazana'));
   });
 
   // ── Karta produktu ───────────────────────────────────────────
+  // Záložky (?tab=): Základ, Parametry a obsah a Fotky mají každá vlastní
+  // formulář režimu úprav, Zveřejnění a sklad a Historie jen zobrazují.
+  // Před názvem je miniatura hlavní fotky, klik ji zvětší (public/js/obchod.js).
   fastify.get('/obchod/katalog/:id', async (request, reply) => {
     const p = request.produktKatalogu;
     const [parametry, obsah, fotky, kolekce, ceny, udalosti, [katalog], [sklad], vazby, seznam, nazvyParametru] = await Promise.all([
@@ -636,7 +707,9 @@ export default async function obchodKatalogRoutes(fastify) {
       sql`
         SELECT f.id, f.druh, f.popisek, f.poradi, f.sirka, f.vyska, f.puvodni_nazev,
                (SELECT s.nazev FROM katalog_fotky_soubory s
-                 WHERE s.fotka_id = f.id AND s.typ = 'image/webp' ORDER BY s.sirka LIMIT 1) AS nahled
+                 WHERE s.fotka_id = f.id AND s.typ = 'image/webp' ORDER BY s.sirka LIMIT 1) AS nahled,
+               (SELECT s.nazev FROM katalog_fotky_soubory s
+                 WHERE s.fotka_id = f.id AND s.typ = 'image/webp' ORDER BY s.sirka DESC LIMIT 1) AS velka
           FROM katalog_fotky f WHERE f.produkt_id = ${p.id} ORDER BY f.poradi, f.id`,
       sql`SELECT id, nazev, zverejneno FROM katalog_kolekce WHERE shop_id = ${p.shop_id} ORDER BY poradi, id`,
       sql`
@@ -665,31 +738,42 @@ export default async function obchodKatalogRoutes(fastify) {
     const vidiSklad = request.user.can('obchod.sklad');
     const stavSkladu = vidiSklad && vazby.length ? await stavKaret(sql, vazby.map((v) => v.id)) : new Map();
     const predvyplnene = parametry.length ? [] : (nazvyParametru.length ? nazvyParametru.map((r) => r.nazev) : [...VYCHOZI_PARAMETRY]);
+    const tab = zalozka(ZALOZKY_PRODUKTU, parametr(request.query.tab));
+    const lzeZverejnit = seznam.every((x) => x.splneno);
+    const pocty = { parametry: parametry.length + obsah.length || null, fotky: fotky.length || null };
 
     return reply.view('pages/obchod/katalog-detail.ejs', {
       pageTitle: p.nazev, currentPath: CESTA, user: request.user,
       p, stav: stavProduktu(p), POPISY_STAVU_PRODUKTU,
+      tab, zalozky: ZALOZKY_PRODUKTU.map(([klic, popisek]) => ({ klic, popisek, pocet: pocty[klic] ?? null })),
+      url: adresaProduktu(p), naZalozku: (k, dotaz = '') => adresaProduktu(p, k, dotaz),
+      hlavniFotka: fotky.find((f) => f.nahled) ?? null,
       parametry, predvyplnene, obsah, fotky, kolekce, kolekceProduktu, ceny, udalosti,
       katalog: katalog ?? null, rezimSkladu: sklad?.rezim ?? null, veSkladu: vazby.length > 0,
       vazby, stavSkladu, vidiSklad,
-      seznam, lzeZverejnit: seznam.every((x) => x.splneno),
+      seznam, lzeZverejnit,
       DRUHY_FOTEK, MAX_FOTEK_PRODUKTU, nahrano: celeCislo(request.query.nahrano),
       zamceno: p.poprve_zverejneno_at !== null,
       naWebu: Boolean(katalog?.aktivni && p.zverejneno && (!kolekceProduktu || kolekceProduktu.zverejneno)),
       kc,
       ulozeno: ULOZENO[parametr(request.query.saved)] || null,
       error: CHYBY[parametr(request.query.error)] || null,
-      rezimUprav: rezimUprav(request.query),
+      rezimUprav: CASTI_PRODUKTU.includes(tab) && rezimUprav(request.query),
       extraCss: OBCHOD_CSS, extraJs: OBCHOD_JS,
     }, { layout: 'layouts/base.ejs' });
   });
 
-  // ── Uložení karty (základ, parametry a obsah naráz) ──────────
+  // ── Uložení karty ────────────────────────────────────────────
+  // Formulář záložky pošle `cast` a uloží se jen ta část (základ, parametry
+  // s obsahem sady, popisky fotek); bez `cast` všechno naráz.
   fastify.post('/obchod/katalog/:id', async (request, reply) => {
     const p0 = request.produktKatalogu;
-    const url = `${CESTA}/${p0.id}`;
-    const chyba = (kod) => reply.redirect(`${url}?error=${kod}&upravit=1`);
-    const f = formularProduktu(request.body || {});
+    const b = request.body || {};
+    const cast = parametr(b.cast);
+    const casti = CASTI_PRODUKTU.includes(cast) ? [cast] : CASTI_PRODUKTU;
+    const tab = casti.length === 1 ? cast : 'zaklad';
+    const chyba = (kod) => reply.redirect(adresaProduktu(p0, tab, `error=${kod}&upravit=1`));
+    const f = formularProduktu(b, casti);
     if (f.chyba) return chyba(f.chyba);
     const uid = request.user.id;
 
@@ -699,50 +783,66 @@ export default async function obchodKatalogRoutes(fastify) {
       const [p] = await tx`SELECT * FROM katalog_produkty WHERE id = ${p0.id} FOR UPDATE`;
       if (!p) return { nenalezen: true };
 
-      const sku = f.sku ?? p.sku;
-      const slug = f.slug ?? p.slug;
-      if (p.poprve_zverejneno_at && (sku !== p.sku || slug !== p.slug)) return { chyba: 'zamceno' };
-      if (p.zverejneno && f.cena === null) return { chyba: 'bezCeny' };
-      if (f.kolekceId !== null && f.kolekceId !== p.kolekce_id) {
-        const [k] = await tx`SELECT 1 FROM katalog_kolekce WHERE id = ${f.kolekceId} AND shop_id = ${p.shop_id}`;
-        if (!k) return { chyba: 'kolekce' };
-      }
-      if (sku !== p.sku) {
-        const [obsazene] = await tx`SELECT 1 FROM katalog_produkty WHERE shop_id = ${p.shop_id} AND sku = ${sku} AND id <> ${p.id}`;
-        if (obsazene) return { chyba: 'skuObsazene' };
-        const [vazba] = await tx`SELECT 1 FROM sklad_vazby WHERE shop_id = ${p.shop_id} AND sku = ${p.sku} LIMIT 1`;
-        if (vazba) return { chyba: 'skuVazba' };
-      }
-      if (slug !== p.slug) {
-        const [obsazeny] = await tx`SELECT 1 FROM katalog_produkty WHERE shop_id = ${p.shop_id} AND slug = ${slug} AND id <> ${p.id}`;
-        if (obsazeny) return { chyba: 'slugObsazeny' };
+      const zmenene = [];
+      let novaCena = false;
+      if (casti.includes('zaklad')) {
+        const sku = f.sku ?? p.sku;
+        const slug = f.slug ?? p.slug;
+        if (p.poprve_zverejneno_at && (sku !== p.sku || slug !== p.slug)) return { chyba: 'zamceno' };
+        if (p.zverejneno && f.cena === null) return { chyba: 'bezCeny' };
+        if (f.kolekceId !== null && f.kolekceId !== p.kolekce_id) {
+          const [k] = await tx`SELECT 1 FROM katalog_kolekce WHERE id = ${f.kolekceId} AND shop_id = ${p.shop_id}`;
+          if (!k) return { chyba: 'kolekce' };
+        }
+        if (sku !== p.sku) {
+          const [obsazene] = await tx`SELECT 1 FROM katalog_produkty WHERE shop_id = ${p.shop_id} AND sku = ${sku} AND id <> ${p.id}`;
+          if (obsazene) return { chyba: 'skuObsazene' };
+          const [vazba] = await tx`SELECT 1 FROM sklad_vazby WHERE shop_id = ${p.shop_id} AND sku = ${p.sku} LIMIT 1`;
+          if (vazba) return { chyba: 'skuVazba' };
+        }
+        if (slug !== p.slug) {
+          const [obsazeny] = await tx`SELECT 1 FROM katalog_produkty WHERE shop_id = ${p.shop_id} AND slug = ${slug} AND id <> ${p.id}`;
+          if (obsazeny) return { chyba: 'slugObsazeny' };
+        }
+
+        const nove = {
+          nazev: f.nazev, nazev_na_doklad: f.nazevNaDoklad, kratky_popis: f.kratkyPopis, popis: f.popis,
+          cena: f.cena, kolekce_id: f.kolekceId, poradi: f.poradi, sku, slug,
+        };
+        zmenene.push(...Object.keys(nove).filter((k) => String(nove[k] ?? '') !== String(p[k] ?? '')));
+        await tx`
+          UPDATE katalog_produkty SET ${tx({ ...nove, modified_by: uid })}, modified_at = NOW()
+           WHERE id = ${p.id}`;
+        // Nová cena jde do historie cen (nejnižší cena za 30 dní) a má vlastní
+        // událost; smazaná cena (jen u konceptu) je obyčejná úprava.
+        novaCena = f.cena !== null && f.cena !== p.cena;
+        if (novaCena) {
+          await tx`INSERT INTO katalog_ceny (shop_id, produkt_id, sku, cena, zmenil) VALUES (${p.shop_id}, ${p.id}, ${sku}, ${f.cena}, ${uid})`;
+          await udalost(tx, p.shop_id, p.id, 'cena', p.cena === null ? `Cena ${kc(f.cena)}` : `Cena ${kc(p.cena)} → ${kc(f.cena)}`,
+            { z: p.cena, na: f.cena }, uid);
+        }
+      } else {
+        await tx`UPDATE katalog_produkty SET modified_by = ${uid}, modified_at = NOW() WHERE id = ${p.id}`;
       }
 
-      const nove = {
-        nazev: f.nazev, nazev_na_doklad: f.nazevNaDoklad, kratky_popis: f.kratkyPopis, popis: f.popis,
-        cena: f.cena, kolekce_id: f.kolekceId, poradi: f.poradi, sku, slug,
-      };
-      const zmenene = Object.keys(nove).filter((k) => String(nove[k] ?? '') !== String(p[k] ?? ''));
-      await tx`
-        UPDATE katalog_produkty SET ${tx({ ...nove, modified_by: uid })}, modified_at = NOW()
-         WHERE id = ${p.id}`;
-
-      const stareParametry = await tx`SELECT nazev, hodnota FROM katalog_parametry WHERE produkt_id = ${p.id} ORDER BY poradi, id`;
-      const stareObsah = await tx`SELECT nazev, delka_cm, pocet FROM katalog_obsah WHERE produkt_id = ${p.id} ORDER BY poradi, id`;
-      await tx`DELETE FROM katalog_parametry WHERE produkt_id = ${p.id}`;
-      if (f.parametry.length) {
-        await tx`INSERT INTO katalog_parametry ${tx(f.parametry.map((r, i) => ({ produkt_id: p.id, poradi: (i + 1) * 10, ...r })), 'produkt_id', 'poradi', 'nazev', 'hodnota')}`;
+      if (casti.includes('parametry')) {
+        const stareParametry = await tx`SELECT nazev, hodnota FROM katalog_parametry WHERE produkt_id = ${p.id} ORDER BY poradi, id`;
+        const stareObsah = await tx`SELECT nazev, delka_cm, pocet FROM katalog_obsah WHERE produkt_id = ${p.id} ORDER BY poradi, id`;
+        await tx`DELETE FROM katalog_parametry WHERE produkt_id = ${p.id}`;
+        if (f.parametry.length) {
+          await tx`INSERT INTO katalog_parametry ${tx(f.parametry.map((r, i) => ({ produkt_id: p.id, poradi: (i + 1) * 10, ...r })), 'produkt_id', 'poradi', 'nazev', 'hodnota')}`;
+        }
+        await tx`DELETE FROM katalog_obsah WHERE produkt_id = ${p.id}`;
+        if (f.obsah.length) {
+          await tx`INSERT INTO katalog_obsah ${tx(f.obsah.map((r, i) => ({ produkt_id: p.id, poradi: (i + 1) * 10, ...r })), 'produkt_id', 'poradi', 'nazev', 'delka_cm', 'pocet')}`;
+        }
+        const otisk = (radky) => JSON.stringify(radky.map((r) => Object.values(r).map((x) => (x === null ? '' : String(Number.isNaN(Number(x)) ? x : Number(x))))));
+        if (otisk(stareParametry) !== otisk(f.parametry)) zmenene.push('parametry');
+        if (otisk(stareObsah) !== otisk(f.obsah)) zmenene.push('obsah');
       }
-      await tx`DELETE FROM katalog_obsah WHERE produkt_id = ${p.id}`;
-      if (f.obsah.length) {
-        await tx`INSERT INTO katalog_obsah ${tx(f.obsah.map((r, i) => ({ produkt_id: p.id, poradi: (i + 1) * 10, ...r })), 'produkt_id', 'poradi', 'nazev', 'delka_cm', 'pocet')}`;
-      }
-      const otisk = (radky) => JSON.stringify(radky.map((r) => Object.values(r).map((x) => (x === null ? '' : String(Number.isNaN(Number(x)) ? x : Number(x))))));
-      if (otisk(stareParametry) !== otisk(f.parametry)) zmenene.push('parametry');
-      if (otisk(stareObsah) !== otisk(f.obsah)) zmenene.push('obsah');
 
       // Fotky jen tohoto produktu; smazaná mezi načtením a uložením se přeskočí.
-      if (f.fotky.length) {
+      if (casti.includes('fotky') && f.fotky.length) {
         const stare = new Map((await tx`SELECT id, popisek, druh, poradi FROM katalog_fotky WHERE produkt_id = ${p.id} FOR UPDATE`).map((x) => [x.id, x]));
         let fotkyZmeneny = false;
         for (const x of f.fotky) {
@@ -754,14 +854,6 @@ export default async function obchodKatalogRoutes(fastify) {
         if (fotkyZmeneny) zmenene.push('fotky');
       }
 
-      // Nová cena jde do historie cen (nejnižší cena za 30 dní) a má vlastní
-      // událost; smazaná cena (jen u konceptu) je obyčejná úprava.
-      const novaCena = f.cena !== null && f.cena !== p.cena;
-      if (novaCena) {
-        await tx`INSERT INTO katalog_ceny (shop_id, produkt_id, sku, cena, zmenil) VALUES (${p.shop_id}, ${p.id}, ${sku}, ${f.cena}, ${uid})`;
-        await udalost(tx, p.shop_id, p.id, 'cena', p.cena === null ? `Cena ${kc(f.cena)}` : `Cena ${kc(p.cena)} → ${kc(f.cena)}`,
-          { z: p.cena, na: f.cena }, uid);
-      }
       const upravene = zmenene.filter((k) => k !== 'cena' || !novaCena);
       if (upravene.length) {
         await udalost(tx, p.shop_id, p.id, 'uprava', `Upraveno: ${popisPoli(upravene)}`, { pole: upravene }, uid);
@@ -771,7 +863,7 @@ export default async function obchodKatalogRoutes(fastify) {
     });
     if (v.nenalezen) return reply.code(404).send('Produkt nenalezen');
     if (v.chyba) return chyba(v.chyba);
-    return reply.redirect(`${url}?saved=1`);
+    return reply.redirect(adresaProduktu(p0, tab, 'saved=1'));
   });
 
   // ── Zveřejnění a skrytí ──────────────────────────────────────
@@ -779,7 +871,6 @@ export default async function obchodKatalogRoutes(fastify) {
   // co ukazovala stránka, mezitím mohl někdo změnit.
   fastify.post('/obchod/katalog/:id/zverejnit', async (request, reply) => {
     const p0 = request.produktKatalogu;
-    const url = `${CESTA}/${p0.id}`;
     const uid = request.user.id;
     const v = await sql.begin(async (tx) => {
       await limityTransakce(tx);
@@ -799,9 +890,9 @@ export default async function obchodKatalogRoutes(fastify) {
       return { ok: true };
     });
     if (v.nenalezen) return reply.code(404).send('Produkt nenalezen');
-    if (v.chyba) return reply.redirect(`${url}?error=${v.chyba}#zverejneni`);
+    if (v.chyba) return reply.redirect(adresaProduktu(p0, 'zverejneni', `error=${v.chyba}`));
     request.log.info({ produkt: p0.id, sku: p0.sku, userId: uid }, 'produkt katalogu zveřejněn');
-    return reply.redirect(`${url}?saved=zverejnen`);
+    return reply.redirect(adresaProduktu(p0, 'zverejneni', 'saved=zverejnen'));
   });
 
   fastify.post('/obchod/katalog/:id/skryt', async (request, reply) => {
@@ -820,7 +911,7 @@ export default async function obchodKatalogRoutes(fastify) {
     });
     if (v.nenalezen) return reply.code(404).send('Produkt nenalezen');
     request.log.info({ produkt: p0.id, sku: p0.sku, userId: uid }, 'produkt katalogu skryt');
-    return reply.redirect(`${CESTA}/${p0.id}?saved=skryt`);
+    return reply.redirect(adresaProduktu(p0, 'zverejneni', 'saved=skryt'));
   });
 
   // ── Vést skladem ─────────────────────────────────────────────
@@ -832,8 +923,7 @@ export default async function obchodKatalogRoutes(fastify) {
   // Zámky: shop_katalog → produkt → shop_sklad/karta; žádný zámek objednávky.
   fastify.post('/obchod/katalog/:id/sklad', async (request, reply) => {
     const p0 = request.produktKatalogu;
-    const url = `${CESTA}/${p0.id}`;
-    if (!request.user.can('obchod.sklad')) return reply.redirect(`${url}?error=skladPravo#sklad`);
+    if (!request.user.can('obchod.sklad')) return reply.redirect(adresaProduktu(p0, 'zverejneni', 'error=skladPravo'));
     const vest = zaskrtnuto(request.body?.vest);
     const uid = request.user.id;
     const v = await sql.begin(async (tx) => {
@@ -878,9 +968,9 @@ export default async function obchodKatalogRoutes(fastify) {
       return { ok: 'bezSkladu' };
     });
     if (v.nenalezen) return reply.code(404).send('Produkt nenalezen');
-    if (v.chyba) return reply.redirect(`${url}?error=${v.chyba}#sklad`);
+    if (v.chyba) return reply.redirect(adresaProduktu(p0, 'zverejneni', `error=${v.chyba}`));
     request.log.info({ produkt: p0.id, sku: p0.sku, vest, userId: uid }, 'vést skladem změněno');
-    return reply.redirect(`${url}?saved=${v.ok}#sklad`);
+    return reply.redirect(adresaProduktu(p0, 'zverejneni', `saved=${v.ok}`));
   });
 
   // ── Smazání konceptu ─────────────────────────────────────────
@@ -905,7 +995,7 @@ export default async function obchodKatalogRoutes(fastify) {
       return { ok: true, jmena };
     });
     if (v.nenalezen) return reply.code(404).send('Produkt nenalezen');
-    if (v.chyba) return reply.redirect(`${CESTA}/${p0.id}?error=${v.chyba}#smazani`);
+    if (v.chyba) return reply.redirect(adresaProduktu(p0, 'zverejneni', `error=${v.chyba}`));
     // Soubory až po commitu, pod zámkem fotek a jen ty, na které nic neukazuje.
     await uklidSouboryPoSmazani(sql, v.jmena, request.log).catch((err) =>
       request.log.warn({ err: { code: err.code, message: err.message }, produkt: p0.id }, 'soubory fotek smazaného produktu zůstaly na disku'));

@@ -2,6 +2,8 @@
   Obchod → Katalog pro e-shop se sortimentem v One SEIL (src/routes/obchod-sortiment.js,
   src/sortiment-sprava.js): přepínač e-shopů (i těch s katalogem One SEIL), záložky
   tabulek, hledání, filtr zobrazení a vazby, stránkování a hromadné zobrazení a skrytí.
+  U tabulky s obrázkem je před názvem náhled, při najetí myší se zvětší
+  (public/js/obchod.js). Odkaz na detail nese veřejné ID záznamu.
   Po přepnutí na One SEIL tlačítko Nový záznam. Správce vidí kartu Napojení webu
   (API pro web, přepnutí zdroje pravdy a návrat, posledních pět akcí).
   Zaškrtávátka řádků patří formuláři hromadné akce přes form=, takže výběr se odešle
@@ -18,7 +20,7 @@
     for (const [k, v] of Object.entries({ ...zaklad, ...zmeny })) if (v) p.set(k, v);
     return CESTA + '?' + p.toString();
   };
-  const detail = (id) => CESTA + '/' + id + '?eshop=' + encodeURIComponent(shop.slug);
+  const detail = (publicId) => CESTA + '/' + publicId;
 %>
 
 <div class="page-header">
@@ -220,11 +222,24 @@
       <% d.zaznamy.forEach(function (z, i) { %>
       <tr style="--i:<%= i %>;">
         <% if (d.hromadne) { %><td><input type="checkbox" name="ids" value="<%= z.id %>" form="formHromadne" data-vyber-zaznamu aria-label="Vybrat <%= z.titulek %>"></td><% } %>
-        <td><a href="<%= detail(z.id) %>" class="radek-odkaz"><%= z.titulek %></a></td>
+        <td>
+          <% if (d.obrazky) { %>
+          <div class="obchod-s-nahledem">
+            <% if (z.obrazek) { %>
+            <span class="nahled-seznam" data-nahled="<%= z.obrazek %>"><img src="<%= z.obrazek %>" alt="" width="40" height="40" loading="lazy" decoding="async" referrerpolicy="no-referrer"></span>
+            <% } else { %>
+            <span class="nahled-seznam nahled-prazdny" aria-hidden="true"></span>
+            <% } %>
+            <a href="<%= detail(z.public_id) %>" class="radek-odkaz"><%= z.titulek %></a>
+          </div>
+          <% } else { %>
+          <a href="<%= detail(z.public_id) %>" class="radek-odkaz"><%= z.titulek %></a>
+          <% } %>
+        </td>
         <% d.sloupce.forEach(function (p) { const h = z.pole[p.klic]; %>
         <% if (p.typ === 'odkaz') { %>
         <td class="sekundarni hide-mobile">
-          <% (Array.isArray(h) ? h : []).forEach(function (id, j) { const t = d.tituly.get(id); %><%= j ? ', ' : '' %><% if (t) { %><a href="<%= detail(id) %>"><%= t.titulek %></a><% } else { %><span class="mono"><%= id %></span><% } %><% }) %>
+          <% (Array.isArray(h) ? h : []).forEach(function (id, j) { const t = d.tituly.get(id); %><%= j ? ', ' : '' %><% if (t) { %><a href="<%= detail(t.publicId) %>"><%= t.titulek %></a><% } else { %><span class="mono"><%= id %></span><% } %><% }) %>
           <% if (!Array.isArray(h) || !h.length) { %>–<% } %>
         </td>
         <% } else { const text = textHodnoty(p, h); %>

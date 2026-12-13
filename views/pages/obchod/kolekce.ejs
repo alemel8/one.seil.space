@@ -47,8 +47,8 @@
       <tr><td colspan="6"><div class="prazdno"><strong>Zatím žádná kolekce</strong>Kolekce řadí sady na webu (např. Nature, Creative, Iconic). Založíte ji formulářem níž.</div></td></tr>
       <% } %>
       <% kolekce.forEach(function (k) { const formId = 'formKolekce' + k.id; %>
-      <% if (upravuje === k.id) { %>
-      <tr class="obchod-kolekce-uprava" id="kolekce-<%= k.id %>">
+      <% if (upravuje === k.public_id) { %>
+      <tr class="obchod-kolekce-uprava" id="kolekce-<%= k.public_id %>">
         <td><input type="number" step="1" class="form-control obchod-cislo" form="<%= formId %>" name="poradi" value="<%= k.poradi %>" aria-label="Pořadí"></td>
         <td>
           <input type="text" class="form-control" form="<%= formId %>" name="nazev" value="<%= k.nazev %>" maxlength="80" required pattern=".*\S.*" aria-label="Název kolekce">
@@ -60,22 +60,22 @@
           <label class="pole-zaskrtavaci"><input type="checkbox" form="<%= formId %>" name="zverejneno" value="1"<%= k.zverejneno ? ' checked' : '' %>><span>Zveřejněná</span></label>
         </td>
         <td class="obchod-akce">
-          <form method="post" action="<%= CESTA %>/kolekce/<%= k.id %>" id="<%= formId %>"></form>
+          <form method="post" action="<%= CESTA %>/kolekce/<%= k.public_id %>" id="<%= formId %>"></form>
           <a href="<%= zde %>" class="btn btn-ghost btn-sm">Zrušit</a>
           <button type="submit" form="<%= formId %>" class="btn btn-primary btn-sm">Uložit</button>
         </td>
       </tr>
       <% } else { %>
-      <tr id="kolekce-<%= k.id %>">
+      <tr id="kolekce-<%= k.public_id %>">
         <td class="num mono sekundarni"><%= k.poradi %></td>
         <td><strong><%= k.nazev %></strong><% if (k.popis) { %><div class="sekundarni obchod-pozn"><%= k.popis %></div><% } %></td>
         <td class="mono sekundarni hide-mobile"><%= k.slug %></td>
         <td class="num mono hide-mobile"><%= k.zverejnenych %> / <%= k.produktu %></td>
         <td><span class="badge badge-<%= k.zverejneno ? 'ok' : 'neutral' %>"><%= k.zverejneno ? 'Zveřejněná' : 'Skrytá' %></span></td>
         <td class="obchod-akce">
-          <a href="<%= zde %>&upravit=<%= k.id %>#kolekce-<%= k.id %>" class="btn btn-ghost btn-sm" aria-label="Upravit kolekci <%= k.nazev %>">Upravit</a>
+          <a href="<%= zde %>&upravit=<%= k.public_id %>#kolekce-<%= k.public_id %>" class="btn btn-ghost btn-sm" aria-label="Upravit kolekci <%= k.nazev %>">Upravit</a>
           <% if (!k.produktu) { %>
-          <form method="post" action="<%= CESTA %>/kolekce/<%= k.id %>/smazat"
+          <form method="post" action="<%= CESTA %>/kolekce/<%= k.public_id %>/smazat"
                 data-potvrdit="Smazat kolekci <%= k.nazev %>?" onsubmit="return confirm(this.dataset.potvrdit)">
             <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);" aria-label="Smazat kolekci <%= k.nazev %>">Smazat</button>
           </form>

@@ -118,6 +118,8 @@ describe('fotky katalogu proti serveru', { skip: PRESKOCIT }, () => {
   let sql;
 
   const misto = (res) => res.headers.get('location');
+  /** Karta produktu podle veřejného ID (migrace 081) s dotazem, jak ji vrací přesměrování. */
+  const karta = async (id, dotaz = '') => `${K}/${(await sql`SELECT public_id FROM katalog_produkty WHERE id = ${id}`)[0].public_id}${dotaz}`;
   const fotkyProduktu = (id) => sql`SELECT id, popisek, druh, poradi, master FROM katalog_fotky WHERE produkt_id = ${id} ORDER BY poradi, id`;
   const souboryFotky = async (id) => (await sql`SELECT nazev, sirka, typ FROM katalog_fotky_soubory WHERE fotka_id = ${id} ORDER BY typ, sirka`);
   const verze = async () => Number((await sql`SELECT verze FROM shop_katalog WHERE shop_id = ${f.shop}`)[0].verze);
@@ -202,7 +204,7 @@ describe('fotky katalogu proti serveru', { skip: PRESKOCIT }, () => {
     const v0 = await verze();
     const res = await nahraj(f.aka, [f.obr1, f.obr2]);
     assert.equal(res.status, 302);
-    assert.equal(misto(res), `${K}/${f.aka}?saved=fotky&nahrano=2#fotky`);
+    assert.equal(misto(res), await karta(f.aka, '?tab=fotky&saved=fotky&nahrano=2'));
     const fotky = await fotkyProduktu(f.aka);
     assert.equal(fotky.length, 2);
     assert.deepEqual(fotky.map((x) => x.poradi), [10, 20]);
@@ -219,16 +221,16 @@ describe('fotky katalogu proti serveru', { skip: PRESKOCIT }, () => {
     const [{ puvodni_nazev: puvodni }] = await sql`SELECT puvodni_nazev FROM katalog_fotky WHERE id = ${f.fotka1}`;
     assert.equal(puvodni, 'fotka-0.jpg');
 
-    const html = await (await u.A.req.get(`${K}/${f.aka}?saved=fotky&nahrano=2`)).text();
+    const html = await (await u.A.req.get(await karta(f.aka, '?tab=fotky&saved=fotky&nahrano=2'))).text();
     assert.ok(html.includes('Nahráno fotek: 2.'));
     assert.ok(html.includes(`src="/obchod/katalog/fotky/${(await souboryFotky(f.fotka1)).find((s) => s.sirka === 400).nazev}"`), 'náhled WebP 400');
     assert.ok(html.includes('bez popisku'));
   });
 
   test('odmítnuté nahrání: duplicita, PDF, nic vybraného, bez práva 403', async () => {
-    assert.equal(misto(await nahraj(f.aka, [f.obr1])), `${K}/${f.aka}?error=duplicita&nahrano=0#fotky`);
-    assert.equal(misto(await nahraj(f.aka, [Buffer.from('%PDF-1.4\n%%EOF\n')])), `${K}/${f.aka}?error=typ&nahrano=0#fotky`);
-    assert.equal(misto(await nahraj(f.aka, [Buffer.alloc(0)])), `${K}/${f.aka}?error=soubor#fotky`);
+    assert.equal(misto(await nahraj(f.aka, [f.obr1])), await karta(f.aka, '?tab=fotky&error=duplicita&nahrano=0'));
+    assert.equal(misto(await nahraj(f.aka, [Buffer.from('%PDF-1.4\n%%EOF\n')])), await karta(f.aka, '?tab=fotky&error=typ&nahrano=0'));
+    assert.equal(misto(await nahraj(f.aka, [Buffer.alloc(0)])), await karta(f.aka, '?tab=fotky&error=soubor'));
     assert.equal((await nahraj(f.aka, [f.obr2], u.B)).status, 403);
     assert.equal((await fotkyProduktu(f.aka)).length, 2);
     // Víc souborů v jednom požadavku, než smí produkt mít: zbytek se neuloží, server běží dál.
@@ -242,11 +244,11 @@ describe('fotky katalogu proti serveru', { skip: PRESKOCIT }, () => {
     const obrazky = [];
     for (let i = 0; i < 11; i++) obrazky.push(await obrazek(800, 800, { barva: { r: 10 * i, g: 200 - 10 * i, b: 90 } }));
     const res = await nahraj(f.aka, obrazky);
-    assert.equal(misto(res), `${K}/${f.aka}?error=fotek&nahrano=10#fotky`);
+    assert.equal(misto(res), await karta(f.aka, '?tab=fotky&error=fotek&nahrano=10'));
     assert.equal((await fotkyProduktu(f.aka)).length, MAX_FOTEK_PRODUKTU);
     // Fotky navíc smazat, ať zbytek testu pracuje se dvěma.
     for (const x of (await fotkyProduktu(f.aka)).slice(2)) {
-      assert.equal(misto(await u.A.req.post(`${K}/${f.aka}/fotky/${x.id}/smazat`)), `${K}/${f.aka}?saved=fotkaSmazana#fotky`);
+      assert.equal(misto(await u.A.req.post(`${K}/${f.aka}/fotky/${x.id}/smazat`)), await karta(f.aka, '?tab=fotky&saved=fotkaSmazana'));
     }
     assert.equal((await fotkyProduktu(f.aka)).length, 2);
   });
@@ -258,21 +260,21 @@ describe('fotky katalogu proti serveru', { skip: PRESKOCIT }, () => {
       [`fotka_${f.fotka1}_popisek`]: 'Sada Aka na prkénku', [`fotka_${f.fotka1}_druh`]: 'sada', [`fotka_${f.fotka1}_poradi`]: '20',
       [`fotka_${f.fotka2}_popisek`]: 'Detail čepele', [`fotka_${f.fotka2}_druh`]: 'cepel', [`fotka_${f.fotka2}_poradi`]: '10',
     });
-    assert.equal(misto(res), `${K}/${f.aka}?saved=1`);
+    assert.equal(misto(res), await karta(f.aka, '?saved=1'));
     const fotky = await fotkyProduktu(f.aka);
     assert.deepEqual(fotky.map((x) => [x.id, x.popisek, x.druh]), [[f.fotka2, 'Detail čepele', 'cepel'], [f.fotka1, 'Sada Aka na prkénku', 'sada']]);
     const [e] = await sql`SELECT text FROM katalog_udalosti WHERE produkt_id = ${f.aka} AND druh = 'uprava' ORDER BY id DESC LIMIT 1`;
     assert.match(e.text, /popisky fotek/);
     assert.equal(misto(await u.A.req.post(`${K}/${f.aka}`, {
       nazev: p.nazev, cena: String(p.cena), [`fotka_${f.fotka1}_popisek`]: 'x', [`fotka_${f.fotka1}_druh`]: 'neznamy',
-    })), `${K}/${f.aka}?error=fotka&upravit=1`);
+    })), await karta(f.aka, '?error=fotka&upravit=1'));
     // Fotka jiného produktu se přes kartu Aky nezmění.
     await nahraj(f.shiro, [f.obr2]);
     const [shiroFotka] = await fotkyProduktu(f.shiro);
     await u.A.req.post(`${K}/${f.aka}`, { nazev: p.nazev, cena: String(p.cena), [`fotka_${shiroFotka.id}_popisek`]: 'cizí' });
     assert.equal((await fotkyProduktu(f.shiro))[0].popisek, '');
 
-    assert.equal(misto(await u.A.req.post(`${K}/${f.aka}/zverejnit`)), `${K}/${f.aka}?saved=zverejnen`);
+    assert.equal(misto(await u.A.req.post(`${K}/${f.aka}/zverejnit`)), await karta(f.aka, '?tab=zverejneni&saved=zverejnen'));
   });
 
   test('náhled v administraci: hlavičky, 304, neznámé jméno 404, bez práva 403', async () => {
@@ -329,11 +331,11 @@ describe('fotky katalogu proti serveru', { skip: PRESKOCIT }, () => {
     const [shiroFotka] = await fotkyProduktu(f.shiro);
     assert.deepEqual((await souboryFotky(shiroFotka.id)).map((s) => s.nazev), spolecne, 'stejný obsah, stejná jména');
     const v0 = await verze();
-    assert.equal(misto(await u.A.req.post(`${K}/${f.shiro}/fotky/${shiroFotka.id}/smazat`)), `${K}/${f.shiro}?saved=fotkaSmazana#fotky`);
+    assert.equal(misto(await u.A.req.post(`${K}/${f.shiro}/fotky/${shiroFotka.id}/smazat`)), await karta(f.shiro, '?tab=fotky&saved=fotkaSmazana'));
     assert.equal(await verze(), v0 + 1);
     for (const n of spolecne) assert.ok(existsSync(path.join(FOTKY_DIR, n)), `${n} zůstal, používá ho Aka`);
-    assert.equal(misto(await u.A.req.post(`${K}/${f.shiro}/fotky/${shiroFotka.id}/smazat`)), `${K}/${f.shiro}?error=smazaniFotky#fotky`);
-    assert.equal(misto(await u.A.req.post(`${K}/${f.aka}/fotky/${shiroFotka.id}/smazat`)), `${K}/${f.aka}?error=smazaniFotky#fotky`, 'cizí fotka přes jiný produkt ne');
+    assert.equal(misto(await u.A.req.post(`${K}/${f.shiro}/fotky/${shiroFotka.id}/smazat`)), await karta(f.shiro, '?tab=fotky&error=smazaniFotky'));
+    assert.equal(misto(await u.A.req.post(`${K}/${f.aka}/fotky/${shiroFotka.id}/smazat`)), await karta(f.aka, '?tab=fotky&error=smazaniFotky'), 'cizí fotka přes jiný produkt ne');
 
     // Koncept se dvěma fotkami smazat: jeho soubory zmizí, Aky zůstanou.
     const novy = await produkt(f.shop, 'KF-KONCEPT');

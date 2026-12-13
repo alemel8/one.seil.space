@@ -6,7 +6,7 @@
 
   p        { def (pole schématu), hodnota, proc (důvod zámku), hint, moznosti, hledani, protejsek }
   F        id formuláře (form=)
-  tituly   Map id → { titulek } záznamů ve vazbách
+  tituly   Map id → { titulek, publicId } záznamů ve vazbách (odkaz vede na veřejné ID)
   pridat   { klíč: text } rozepsaného pole „Přidat“ u vazby (nový záznam po chybě), nepovinné
 
   Vazba se vybírá podle počtu záznamů cílové tabulky: jednoduchá nabídkou
@@ -17,7 +17,7 @@
 %>
 <%
   const def = p.def;
-  const detail = (id) => '/obchod/katalog/sortiment/' + id + '?eshop=' + encodeURIComponent(shop.slug);
+  const detail = (publicId) => '/obchod/katalog/sortiment/' + publicId;
   const krok = (d) => d.desetinnych === 0 ? 1 : (d.desetinnych ? Math.pow(10, -d.desetinnych) : 'any');
   const napoveda = p.hint ? '🔒 ' + p.hint : (!p.proc && def.popis ? def.popis : '');
   const vstup = () => {
@@ -46,7 +46,7 @@
   <span class="form-label<%= def.povinne && !p.proc ? ' required' : '' %>"><%= def.nazev %></span>
   <div class="pole-hodnota">
     <% if (!ids.length) { %><span class="pole-prazdne">–<span class="sr-only"> nevyplněno</span></span><% } %>
-    <% ids.forEach(function (id, j) { const t = tituly.get(id); %><%= j ? ', ' : '' %><% if (t) { %><a href="<%= detail(id) %>"><%= t.titulek %></a><% } else { %><span class="mono"><%= id %></span><% } %><% }) %>
+    <% ids.forEach(function (id, j) { const t = tituly.get(id); %><%= j ? ', ' : '' %><% if (t) { %><a href="<%= detail(t.publicId) %>"><%= t.titulek %></a><% } else { %><span class="mono"><%= id %></span><% } %><% }) %>
   </div>
   <% if (!p.proc && p.hledani) { %>
   <div class="jen-upravy sortiment-vyber" data-vazba-vyber data-tabulka="<%= def.tabulka %>" data-nazev="p_<%= def.klic %>" data-form="<%= F %>"<%= def.jeden ? ' data-jeden' : '' %>>

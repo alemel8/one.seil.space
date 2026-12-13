@@ -4,6 +4,14 @@ Systém používá **PostgreSQL 16** pro všechna živá data. Pro historické V
 
 Migrace jsou číslovány (`migrations/001_initial_schema.sql` … `010_push_subscriptions.sql`) a spouštějí se automaticky při každém startu serveru přes `src/migrate.js`. Provedené migrace jsou evidovány v tabulce `schema_migrations`.
 
+**Veřejné ID (`public_id`).** Každá tabulka se sloupcem `id` má od migrace 081 sloupec `public_id TEXT NOT NULL UNIQUE` = 32 malých hex znaků z `gen_random_uuid()` (bez pomlček). Do adres stránek patří místo pořadového `id`, které prozradí počet záznamů a jde uhodnout. Hodnotu dává jen výchozí hodnota v databázi, aplikace ji nezapisuje. Tabulky bez `id` (vazební, `session`, `schema_migrations`) ho nemají. Výjimka: `users.public_id` z migrace 024 má 12 znaků. Nová tabulka s `id` ho musí mít ve svém `CREATE TABLE`:
+
+```sql
+public_id TEXT NOT NULL DEFAULT replace(gen_random_uuid()::text, '-', '') UNIQUE
+```
+
+Hlídá to `test/public-id.test.js`. Na veřejné ID zatím přešly Katalog (produkty, kolekce) a Správa sortimentu; ostatní moduly mají v adresách dál `id` a přecházejí postupně (stará adresa vždy přesměruje). Rozpoznání v kódu: `jeVerejneId()` v `src/verejne-id.js`.
+
 ---
 
 ## Uživatelé a session

@@ -374,18 +374,20 @@ describe('Obchod → Sklad proti serveru', { skip: PRESKOCIT }, () => {
     const sku = `OSW${R}-MIDORI`;
     const [p] = await sql`
       INSERT INTO katalog_produkty (shop_id, sku, slug, nazev, cena)
-      VALUES (${f.shop}, ${sku}, ${`midori-${r}`}, 'Sada Midori', 9990) RETURNING id`;
-    const url = `${KAT}/${p.id}`;
+      VALUES (${f.shop}, ${sku}, ${`midori-${r}`}, 'Sada Midori', 9990) RETURNING id, public_id`;
+    // Karta má adresu s veřejným ID (migrace 081), sklad je na záložce Zveřejnění a sklad.
+    const kde = `${KAT}/${p.public_id}`;
+    const url = `${kde}?tab=zverejneni`;
     const vazba = async () => sql`SELECT sklad_polozka_id, pocet FROM sklad_vazby WHERE shop_id = ${f.shop} AND sku = ${sku}`;
 
     // Bez práva skladu ani tlačítko, ani zápis.
     assert.doesNotMatch(await (await u.K.req.get(url)).text(), /data-vest-skladem/);
-    assert.equal(misto(await u.K.req.post(`${url}/sklad`, { vest: '1' })), `${url}?error=skladPravo#sklad`);
+    assert.equal(misto(await u.K.req.post(`${kde}/sklad`, { vest: '1' })), `${url}&error=skladPravo`);
     assert.equal((await vazba()).length, 0);
     assert.match(await (await u.A.req.get(url)).text(), /data-vest-skladem/);
 
     const v0 = await verze();
-    assert.equal(misto(await u.A.req.post(`${url}/sklad`, { vest: '1' })), `${url}?saved=skladem#sklad`);
+    assert.equal(misto(await u.A.req.post(`${kde}/sklad`, { vest: '1' })), `${url}&saved=skladem`);
     const [v] = await vazba();
     assert.equal(v.pocet, 1);
     const [k] = await sql`SELECT kod, nazev FROM sklad_polozky WHERE id = ${v.sklad_polozka_id}`;
@@ -397,27 +399,27 @@ describe('Obchod → Sklad proti serveru', { skip: PRESKOCIT }, () => {
     assert.ok(detail.includes(`/obchod/sklad/karty/${v.sklad_polozka_id}`), 'odkaz na kartu');
     assert.doesNotMatch(await (await u.K.req.get(url)).text(), /data-sklad-produktu/, 'zásobu bez práva skladu nevidí');
 
-    assert.equal(misto(await u.A.req.post(`${url}/sklad`, { vest: '1' })), `${url}?saved=skladem#sklad`, 'podruhé nic');
+    assert.equal(misto(await u.A.req.post(`${kde}/sklad`, { vest: '1' })), `${url}&saved=skladem`, 'podruhé nic');
     assert.equal(await verze(), v0 + 1);
 
-    assert.equal(misto(await u.A.req.post(`${url}/sklad`, { vest: '0' })), `${url}?saved=bezSkladu#sklad`);
+    assert.equal(misto(await u.A.req.post(`${kde}/sklad`, { vest: '0' })), `${url}&saved=bezSkladu`);
     assert.equal((await vazba()).length, 0);
     assert.equal((await sql`SELECT count(*)::int AS n FROM sklad_polozky WHERE id = ${v.sklad_polozka_id}`)[0].n, 1, 'karta zůstala');
 
-    assert.equal(misto(await u.A.req.post(`${url}/sklad`, { vest: '1' })), `${url}?saved=sklademExistujici#sklad`);
+    assert.equal(misto(await u.A.req.post(`${kde}/sklad`, { vest: '1' })), `${url}&saved=sklademExistujici`);
     assert.equal((await vazba())[0].sklad_polozka_id, v.sklad_polozka_id, 'převzala stejnou kartu');
 
     // Zveřejněný produkt v ostrém skladu vazbu neztratí.
     await sql`UPDATE katalog_produkty SET zverejneno = TRUE, poprve_zverejneno_at = now() WHERE id = ${p.id}`;
-    assert.equal(misto(await u.A.req.post(`${url}/sklad`, { vest: '0' })), `${url}?error=skladOstry#sklad`);
+    assert.equal(misto(await u.A.req.post(`${kde}/sklad`, { vest: '0' })), `${url}&error=skladOstry`);
     // Zpět na koncept (jen v testu: poprvé zveřejněný produkt by nešel smazat z jiného důvodu).
     await sql`UPDATE katalog_produkty SET zverejneno = FALSE, poprve_zverejneno_at = NULL WHERE id = ${p.id}`;
 
     // Karta s pohybem vazbu neztratí.
     await S.transakceSkladu(sql, (tx) => S.prijem(tx, { radky: [{ kartaId: v.sklad_polozka_id, pocet: 1, cena: null }] }));
-    assert.equal(misto(await u.A.req.post(`${url}/sklad`, { vest: '0' })), `${url}?error=skladPohyby#sklad`);
+    assert.equal(misto(await u.A.req.post(`${kde}/sklad`, { vest: '0' })), `${url}&error=skladPohyby`);
     assert.equal((await vazba()).length, 1);
-    assert.equal(misto(await u.A.req.post(`${url}/smazat`)), `${url}?error=vazbaNelzeSmazat#smazani`, 'produkt se skladem nejde smazat');
+    assert.equal(misto(await u.A.req.post(`${kde}/smazat`)), `${url}&error=vazbaNelzeSmazat`, 'produkt se skladem nejde smazat');
   });
 
   async function objednavka(polozky) {

@@ -2,7 +2,9 @@
   Obchod → Katalog: produkty jednoho e-shopu (src/routes/obchod-katalog.js).
   Přepínač e-shopů s katalogem, záložky Všechny / Zveřejněné / Koncepty /
   Problémy, hledání podle názvu a SKU, modál nového produktu. E-shop bez
-  katalogu založí správce formulářem dole.
+  katalogu založí správce formulářem dole. Před názvem produktu je náhled
+  hlavní fotky, při najetí myší se zvětší (public/js/obchod.js); odkaz na
+  kartu nese veřejné ID produktu.
 %>
 <%
   const CESTA = '/obchod/katalog';
@@ -126,9 +128,16 @@
       </td></tr>
       <% } %>
       <% produkty.forEach(function (p, i) { const s = stavProduktu(p); %>
-      <tr data-href="<%= CESTA %>/<%= p.id %>" style="--i:<%= i %>;">
+      <tr data-href="<%= CESTA %>/<%= p.public_id %>" style="--i:<%= i %>;">
         <td>
-          <a href="<%= CESTA %>/<%= p.id %>" class="radek-odkaz"><%= p.nazev %></a>
+          <div class="obchod-s-nahledem">
+            <% if (p.nahled) { %>
+            <span class="nahled-seznam" data-nahled="/obchod/katalog/fotky/<%= p.nahled %>"><img src="/obchod/katalog/fotky/<%= p.nahled %>" alt="" width="40" height="40" loading="lazy" decoding="async"></span>
+            <% } else { %>
+            <span class="nahled-seznam nahled-prazdny" aria-hidden="true"></span>
+            <% } %>
+            <a href="<%= CESTA %>/<%= p.public_id %>" class="radek-odkaz"><%= p.nazev %></a>
+          </div>
           <% if (p.zverejneno && p.kolekce_id && !p.kolekce_zverejnena) { %>
           <div class="pole-varovani obchod-pozn">Kolekce je skrytá, na webu produkt není.</div>
           <% } %>
