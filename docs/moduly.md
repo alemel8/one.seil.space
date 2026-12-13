@@ -2399,6 +2399,29 @@ Testy: `test/migrace-075.test.js`, `test/sortiment-import-airtable.test.js`,
 `test/sortiment-vlnahep.test.js`, `test/sortiment-sprava.test.js`,
 `test/sortiment-p4b.test.js`, `test/sortiment-p5.test.js`.
 
+## Archiv Airtable (`scripts/archiv-airtable.js`, P6)
+
+Před vypnutím Airtable (konec roku 2026) se základny archivují. Skript
+jen čte: pro každou základnu složka `<cíl>/<datum>/<název>__<appId>/`
+se `schema.json` (tabulky, pole s ID, typy a volbami, pohledy),
+`tabulky/*.json` (všechny záznamy, pole pod názvy; u příloh název, typ,
+velikost a místo v archivu, propadající odkazy Airtable ne),
+`tabulky/*.csv` (český Excel: středník, UTF-8 s BOM, vazby jako názvy
+propojených záznamů, přílohy jako cesty), `prilohy/` a přehledem
+(`prehled.json`, `PREHLED.txt` s počty a chybami). Přílohy se stahují hned
+po každé stránce záznamů, propadlý odkaz si skript obnoví ze záznamu.
+
+    node scripts/archiv-airtable.js --token-soubor=cesta --cil=adresář \
+      [--baze=appA,appB] [--tabulky=tblA,tblB] [--bez-priloh]
+
+Bez `--baze` všechny základny, které token vidí. Token jen ze souboru
+(`data.records:read`, `schema.bases:read`), nevypisuje se, `.env` se
+nenačítá. Archiv obsahuje osobní údaje: složky jen pro vlastníka (umask
+077), mimo git. API nedá komentáře, historii změn, automatizace, rozhraní
+ani nastavení pohledů. Zkouška 13. 12. 2026: Toneráček celý 12 780 záznamů
+za 31 s, katalog Dílny 2 928 záznamů za 8 s. Pomocné funkce
+`scripts/lib/archiv-airtable.js`, testy `test/archiv-airtable.test.js`.
+
 ## API e-shopů
 
 `/api/toneracek/*` (`src/routes/toneracek.js`, klíč `TONERACEK_API_KEY`)

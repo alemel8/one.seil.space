@@ -96,6 +96,25 @@ export async function hodnotyPodleId(baseId, tableId, ids, fieldId) {
   return mapa;
 }
 
+/** Základny, které token vidí: [{ id, name, permissionLevel }] (archiv, P6). */
+export async function seznamBazi() {
+  const out = [];
+  let offset;
+  do {
+    const url = new URL(`${API}/meta/bases`);
+    if (offset) url.searchParams.set('offset', offset);
+    const data = await zavolej(url);
+    out.push(...(data.bases ?? []));
+    offset = data.offset;
+  } while (offset);
+  return out;
+}
+
+/** Schéma základny: tabulky s poli a pohledy. Token potřebuje schema.bases:read. */
+export async function schemaBaze(baseId) {
+  return (await zavolej(new URL(`${API}/meta/bases/${baseId}/tables`))).tables ?? [];
+}
+
 /** Jeden záznam – používá se k obnovení propadlých odkazů na přílohy. */
 export async function zaznam(baseId, tableId, recordId) {
   const url = new URL(`${API}/${baseId}/${tableId}/${recordId}`);
