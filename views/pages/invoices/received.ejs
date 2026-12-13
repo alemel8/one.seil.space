@@ -581,6 +581,9 @@ window.addEventListener('pageshow', bulkUpdate);
       setVal('rfDueDate',     data.due_date);
       setVal('rfNotes',       data.notes);
       if (data.currency) document.getElementById('rfCurrency').value = data.currency;
+      // Vytěžené IČO: DIČ a adresu dodavatele doplní ARES jako při psaní IČO.
+      const vytezeneIco = String(data.supplier_ico || '').replace(/\D/g, '');
+      if (vytezeneIco.length >= 6) rfAresFetch(vytezeneIco);
 
       aiBadge.style.cssText = 'display:block;background:var(--primary-light,rgba(79,70,229,0.08));color:var(--primary-dark,var(--primary));border-radius:var(--radius-sm);padding:8px 12px;font-size:12px;font-weight:600;margin-bottom:4px;';
       aiBadge.textContent = '✦ Pole byla předvyplněna – zkontrolujte prosím hodnoty';

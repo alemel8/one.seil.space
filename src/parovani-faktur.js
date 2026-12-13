@@ -1,11 +1,13 @@
-// Párování vydaných faktur k firmě v CRM podle IČO, a kde IČO chybí, podle DIČ.
+// Párování faktur k firmě v CRM podle IČO, a kde IČO chybí, podle DIČ.
 //
-// Faktura dostane firmu při vystavení (findCrmCompanyId v routes/invoices.js,
-// pomáhá mu firmaPodleDic) nebo při importu z POHODY
-// (scripts/import-faktury-xlsx.js), jenže jen když firma v tu chvíli už existuje.
-// Firma založená až po fakturách by je jinak na kartě neviděla. sparujFaktury
-// je opačný směr: po založení firmy, po uložení firmy a po importu se k firmám
-// přiřadí vydané doklady, které zatím žádnou firmu nemají.
+// Vydaná faktura dostane firmu při vystavení (findCrmCompanyId v
+// routes/invoices.js, pomáhá mu firmaPodleDic) nebo při importu z POHODY
+// (scripts/import-faktury-xlsx.js), přijatá při vzniku (src/dodavatel-faktury.js),
+// jenže jen když firma v tu chvíli už existuje. Firma založená až po fakturách
+// by je jinak na kartě neviděla. sparujFaktury je opačný směr: po založení
+// firmy, po uložení firmy a po importu se k firmám přiřadí doklady, které
+// zatím žádnou firmu nemají. Vydané podle odběratele (client_ico, client_dic),
+// přijaté podle dodavatele (supplier_ico, supplier_dic), od 13. 12. 2026.
 //
 // Pravidla:
 // - IČO se porovná přes ico_klic (migrace 045): mezery, CZ na začátku a úvodní
@@ -24,48 +26,64 @@ export const dicKlic = (sql, vyraz) =>
   sql`NULLIF(regexp_replace(upper(regexp_replace(COALESCE(${vyraz}, ''), '[^0-9A-Za-z]', '', 'g')), '^CZ', ''), '')`;
 
 /**
- * Přiřadí nespárované vydané doklady firmám podle IČO, pak podle DIČ.
+ * Strany dokladu, podle kterých se páruje: odběratel vydaného dokladu,
+ * dodavatel přijatého. Zálohové faktury dostávají firmu z objednávky.
+ */
+const STRANY = (sql) => [
+  { typ: 'issued', ico: sql`i.client_ico`, dic: sql`i.client_dic` },
+  { typ: 'received', ico: sql`i.supplier_ico`, dic: sql`i.supplier_dic` },
+];
+
+/**
+ * Přiřadí nespárované vydané i přijaté doklady firmám podle IČO, pak podle DIČ.
  * Bez `firmaId` projde všechny firmy (po importu), s ním jen tu jednu.
- * @returns {Promise<{ podleIco: number, podleDic: number, celkem: number }>}
+ * @returns {Promise<{ podleIco: number, podleDic: number, celkem: number, vydanych: number, prijatych: number }>}
  */
 export async function sparujFaktury(sql, { firmaId = null } = {}) {
   const firma = firmaId ? sql`c.id = ${firmaId}` : sql`TRUE`;
   const cDic = dicKlic(sql, sql`c.dic`);
+  const pocty = { podleIco: 0, podleDic: 0, celkem: 0, vydanych: 0, prijatych: 0 };
 
-  const podleIco = await sql`
-    UPDATE accounting_invoices i SET crm_company_id = c.id
-      FROM crm_companies c
-     WHERE ${firma}
-       AND ico_klic(c.ico) IS NOT NULL
-       AND i.type = 'issued'
-       AND i.crm_company_id IS NULL
-       AND ico_klic(i.client_ico) = ico_klic(c.ico)
-       AND NOT EXISTS (
-         SELECT 1 FROM crm_companies d WHERE d.id <> c.id AND ico_klic(d.ico) = ico_klic(c.ico)
-       )
-    RETURNING i.id`;
+  for (const s of STRANY(sql)) {
+    const podleIco = await sql`
+      UPDATE accounting_invoices i SET crm_company_id = c.id
+        FROM crm_companies c
+       WHERE ${firma}
+         AND ico_klic(c.ico) IS NOT NULL
+         AND i.type = ${s.typ}
+         AND i.crm_company_id IS NULL
+         AND ico_klic(${s.ico}) = ico_klic(c.ico)
+         AND NOT EXISTS (
+           SELECT 1 FROM crm_companies d WHERE d.id <> c.id AND ico_klic(d.ico) = ico_klic(c.ico)
+         )
+      RETURNING i.id`;
 
-  const podleDic = await sql`
-    UPDATE accounting_invoices i SET crm_company_id = c.id
-      FROM crm_companies c
-     WHERE ${firma}
-       AND ${cDic} IS NOT NULL
-       AND i.type = 'issued'
-       AND i.crm_company_id IS NULL
-       AND ${dicKlic(sql, sql`i.client_dic`)} = ${cDic}
-       AND (ico_klic(c.ico) IS NULL OR ico_klic(i.client_ico) IS NULL)
-       AND NOT EXISTS (
-         SELECT 1 FROM crm_companies e WHERE e.id <> c.id AND ico_klic(e.ico) = ico_klic(i.client_ico)
-       )
-       AND NOT EXISTS (
-         SELECT 1 FROM crm_companies d WHERE d.id <> c.id AND ${dicKlic(sql, sql`d.dic`)} = ${cDic}
-       )
-    RETURNING i.id`;
+    const podleDic = await sql`
+      UPDATE accounting_invoices i SET crm_company_id = c.id
+        FROM crm_companies c
+       WHERE ${firma}
+         AND ${cDic} IS NOT NULL
+         AND i.type = ${s.typ}
+         AND i.crm_company_id IS NULL
+         AND ${dicKlic(sql, s.dic)} = ${cDic}
+         AND (ico_klic(c.ico) IS NULL OR ico_klic(${s.ico}) IS NULL)
+         AND NOT EXISTS (
+           SELECT 1 FROM crm_companies e WHERE e.id <> c.id AND ico_klic(e.ico) = ico_klic(${s.ico})
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM crm_companies d WHERE d.id <> c.id AND ${dicKlic(sql, sql`d.dic`)} = ${cDic}
+         )
+      RETURNING i.id`;
 
-  return { podleIco: podleIco.length, podleDic: podleDic.length, celkem: podleIco.length + podleDic.length };
+    pocty.podleIco += podleIco.length;
+    pocty.podleDic += podleDic.length;
+    pocty[s.typ === 'issued' ? 'vydanych' : 'prijatych'] += podleIco.length + podleDic.length;
+  }
+  pocty.celkem = pocty.podleIco + pocty.podleDic;
+  return pocty;
 }
 
-/** Přiřadí firmě její nespárované vydané doklady; vrací jejich počet. */
+/** Přiřadí firmě její nespárované vydané i přijaté doklady; vrací jejich počet. */
 export async function sparujFakturyFirmy(sql, firmaId) {
   return (await sparujFaktury(sql, { firmaId })).celkem;
 }

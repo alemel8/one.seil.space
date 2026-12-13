@@ -238,6 +238,11 @@ async function dotaz(fetchImpl, cesta) {
 export async function nactiFirmu(vstup, { fetchImpl = fetch } = {}) {
   const ico = normalizujIco(vstup);
   if (!ico) throw new AresChyba('neplatne', 'IČO nemá platnou kontrolní číslici');
+  // Testovací server bez napodobeniny na skutečný ARES nechodí: přijaté faktury
+  // z testů by jinak zakládaly ve Firmách skutečné dodavatele (src/dodavatel-faktury.js).
+  if (process.env.NODE_ENV === 'test' && !process.env.ARES_URL && fetchImpl === globalThis.fetch) {
+    throw new AresChyba('nedostupne', 'ARES je v testech vypnutý (chybí ARES_URL)');
+  }
   const zaklad = await dotaz(fetchImpl, `/ekonomicke-subjekty/${ico}`);
   if (!zaklad) throw new AresChyba('nenalezeno', 'Subjekt s tímto IČO v ARES není');
   const vOr = ['AKTIVNI', 'HISTORICKY'].includes(zaklad.seznamRegistraci?.stavZdrojeVr);

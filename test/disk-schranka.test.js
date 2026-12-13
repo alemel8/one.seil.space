@@ -357,15 +357,19 @@ describe('nahrávání na Disk a schránka', { skip: PRESKOCIT }, () => {
 
   test('faktura z e-mailu se založí se zdrojem E-mail a DUZP, stejný soubor podruhé nic nezaloží', async () => {
     const r1 = await radekSchranky();
-    assert.equal(await m.schranka.zpracujPrilohu(sql, null, r1, PDF, { extract: async () => VYTEZENO }), 'naimportovano');
+    const volani = [];
+    const dodavatel = async (_sql, id) => { volani.push(id); };
+    assert.equal(await m.schranka.zpracujPrilohu(sql, null, r1, PDF, { extract: async () => VYTEZENO, dodavatel }), 'naimportovano');
     const [f] = await sql`SELECT * FROM accounting_invoices WHERE number = 'DT-100'`;
+    assert.deepEqual(volani, [f.id], 'nová faktura doplní dodavatele (ARES, firma v CRM)');
     assert.equal(f.source, 'email');
     assert.equal(f.currency, 'CZK');
     assert.equal(new Date(f.taxable_date).toISOString().slice(0, 10), '2026-11-30');
     assert.ok(f.attachment_path);
 
     const r2 = await radekSchranky();
-    assert.equal(await m.schranka.zpracujPrilohu(sql, null, r2, PDF, { extract: async () => assert.fail('nemá se vytěžovat') }), 'duplicitni');
+    assert.equal(await m.schranka.zpracujPrilohu(sql, null, r2, PDF, { extract: async () => assert.fail('nemá se vytěžovat'), dodavatel }), 'duplicitni');
+    assert.equal(volani.length, 1, 'stejný soubor podruhé dodavatele nedoplňuje');
     const [radek] = await sql`SELECT invoice_id FROM email_doklady WHERE id = ${r2.id}`;
     assert.equal(radek.invoice_id, f.id);
   });

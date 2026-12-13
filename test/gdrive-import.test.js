@@ -175,6 +175,24 @@ describe('automatický import', { skip: PRESKOCIT }, () => {
     assert.equal(n, 1);
   });
 
+  test('nová faktura z Disku doplní dodavatele (ARES, firma v CRM), připojená k POHODĚ ne', async () => {
+    const volani = [];
+    const dodavatel = async (_sql, id) => { volani.push(id); };
+    const nova = await importujSoubor(sql, null, 'dodavatel-novy', { extract, dodavatel });
+    assert.equal(nova.vysledek, 'imported');
+    assert.deepEqual(volani, [nova.invoiceId]);
+
+    await sql`
+      INSERT INTO accounting_invoices (id, type, number, supplier, supplier_ico, amount, vat_amount, total_amount, status, issue_date)
+      VALUES ('inv_pohoda_dod', 'received', 'POHODA-261100098', 'WEDOS', '28115708', 100, 21, 300, 'Zaplacena', '2026-11-02')
+    `;
+    const pripojena = await importujSoubor(sql, null, 'dodavatel-pohoda', {
+      extract: async () => ({ ...VYTEZENO, number: 'FA-78', total_amount: 300, issue_date: '2026-11-02' }), dodavatel,
+    });
+    assert.equal(pripojena.vysledek, 'merged');
+    assert.deepEqual(volani, [nova.invoiceId], 'připojení k faktuře z POHODY dodavatele nedoplňuje');
+  });
+
   test('jiná částka u téhož dodavatele je jiná faktura', async () => {
     await sql`
       INSERT INTO accounting_invoices (id, type, number, supplier, supplier_ico, amount, vat_amount, total_amount, status, issue_date)

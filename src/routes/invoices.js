@@ -26,6 +26,7 @@ import { retezKObjednavce } from '../navazane-doklady.js';
 import { bezVzorce, radekCsv } from '../csv.js';
 import { eshopyVRozsahu, jeOmezeny, rozsahEshopu, vidiEshop, vRozsahu } from '../rozsah-eshopu.js';
 import { cilPrijateFaktury, popisPravidel } from '../cil-prijate-faktury.js';
+import { doplnDodavateleTise, zmenaDodavatele } from '../dodavatel-faktury.js';
 import {
   PREKAZKY_FAKTURY_K_NAKUPU, smiNakup, penize, nakupyKFakture, nakupyKPrirazeni, polozkyNakupu, srovnaniNakupuAFaktur,
   priradFakturuKNakupum, odeberFakturuZNakupu,
@@ -1355,6 +1356,10 @@ export default async function invoicesRoutes(fastify) {
     const [invoice] = await sql`SELECT * FROM accounting_invoices WHERE id = ${request.params.id} AND type = 'received'`;
     if (!invoice) return reply.code(404).send('Faktura nenalezena');
     markMissingAttachments([invoice]);
+    // Firma dodavatele v CRM (src/dodavatel-faktury.js), odkaz jen s právem na Firmy.
+    const [firmaDodavatele] = invoice.crm_company_id && request.user.can('crm.firmy')
+      ? await sql`SELECT id, name FROM crm_companies WHERE id = ${invoice.crm_company_id}`
+      : [null];
     const [bankTx] = invoice.bank_transaction_id
       ? await sql`SELECT * FROM accounting_bank_transactions WHERE id = ${invoice.bank_transaction_id}`
       : [null];
@@ -1387,7 +1392,7 @@ export default async function invoicesRoutes(fastify) {
     });
     return reply.view('pages/invoices/received-detail.ejs', {
       pageTitle: `Přijatá ${invoice.internal_number || invoice.number}`, currentPath: '/ucetnictvi/prijate-faktury',
-      user: request.user, invoice, bankTx, STATUSES_RECEIVED, vzorPohody, projekty, prijemky,
+      user: request.user, invoice, bankTx, STATUSES_RECEIVED, vzorPohody, projekty, prijemky, firmaDodavatele,
       smiObjednavky, nakupy, kandidatiNakupu, polozkyFaktury, srovnaniNakupu, penize,
       vsechnyEshopy, eshopy: eshopyVRozsahu(request.user, vsechnyEshopy), bezEshopuLze: !jeOmezeny(request.user),
       saved: request.query.saved === '1',
@@ -1450,7 +1455,7 @@ export default async function invoicesRoutes(fastify) {
     const dodavatel = (b.supplier || '').trim();
     const ico = (b.supplier_ico || '').trim();
     // Jen při změně klíče: dvojice vzniklá dřív by jinak zablokovala každé uložení obou řádků.
-    const [pred] = await sql`SELECT number, supplier, supplier_ico FROM accounting_invoices WHERE id = ${request.params.id} AND type = 'received'`;
+    const [pred] = await sql`SELECT number, supplier, supplier_ico, supplier_dic, crm_company_id FROM accounting_invoices WHERE id = ${request.params.id} AND type = 'received'`;
     const stejnyKlic = pred && pred.number === cislo && pred.supplier.trim() === dodavatel && (pred.supplier_ico || '').trim() === ico;
     if (!stejnyKlic && await shodaBezIco(sql, { number: cislo, supplier: dodavatel, ico, krome: request.params.id })) return zpetSChybou('duplicita');
     // Projekt (náklad projektu) jen když ho formulář posílá – starší formulář ho nesmí smazat.
@@ -1461,9 +1466,12 @@ export default async function invoicesRoutes(fastify) {
     // svého rozsahu a ne bez e-shopu: faktura by mu zmizela.
     const eshop = await eshopPrijateZFormulare(b.shop_id, request.user);
     if (eshop === false) return zpetSChybou('eshop');
+    // Jiné IČO nebo DIČ je jiný dodavatel: firma v CRM se určí znovu (níž).
+    const jinyDodavatel = Boolean(pred) && zmenaDodavatele(pred, { ico, dic: b.supplier_dic });
     try {
       await sql`
         UPDATE accounting_invoices SET
+          ${jinyDodavatel ? sql`crm_company_id = NULL,` : sql``}
           number           = ${cislo},
           supplier         = ${dodavatel},
           supplier_ico     = ${ico || null},
@@ -1492,6 +1500,10 @@ export default async function invoicesRoutes(fastify) {
     } catch (err) {
       if (err.code === '23505') return zpetSChybou('duplicita'); // unique_violation: číslo a dodavatel, migrace 045
       throw err;
+    }
+    // Firma dodavatele v CRM a prázdné údaje z ARES (src/dodavatel-faktury.js).
+    if (pred && (jinyDodavatel || !pred.crm_company_id)) {
+      await doplnDodavateleTise(sql, request.params.id, { log: request.log, uzivatelId: request.user?.id ?? null });
     }
     return reply.redirect(`/ucetnictvi/prijate-faktury/${request.params.id}?saved=1`);
   });
@@ -1655,6 +1667,8 @@ export default async function invoicesRoutes(fastify) {
       if (attachmentPath) await deleteAttachment(attachmentPath);
       throw err;
     }
+    // Údaje dodavatele z ARES a firma v CRM (src/dodavatel-faktury.js), selhání nevadí.
+    await doplnDodavateleTise(sql, newId, { log: request.log, uzivatelId: request.user?.id ?? null });
     if (attachmentPath) nahratBrzy(fastify.log);
     // Odpovídáme JSON (front-end přesměruje)
     return reply.code(201).send({ id: newId });

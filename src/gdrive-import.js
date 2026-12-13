@@ -32,6 +32,7 @@ import { jenDatum, prazskeDatum } from './prazsky-cas.js';
 import { downloadFile, findReceivedInvoices, getFile, isConfigured, ROK_CHYBI } from './gdrive.js';
 import { shodaBezCisla, shodaBezIco, shodaCislaDataCastky, shodaCislaDodavatele } from './prijata-faktura.js';
 import { cilPrijateFaktury } from './cil-prijate-faktury.js';
+import { doplnDodavateleTise } from './dodavatel-faktury.js';
 
 /** Po tolika neúspěšných pokusech se soubor nechá být, dál jen ručně ze stránky. */
 export const MAX_POKUSU = 5;
@@ -122,7 +123,7 @@ async function zapisHotovo(sql, fileId, meta, invoiceId) {
  * `jenParovat: true` nezaloží novou fakturu u žádného souboru, jen připojí.
  * Selhání zapíše k souboru a vyhodí dál.
  */
-export async function importujSoubor(sql, log, fileId, { extract = extractInvoiceData, zalozitNovou = false, jenParovat: vynutitParovani = false } = {}) {
+export async function importujSoubor(sql, log, fileId, { extract = extractInvoiceData, zalozitNovou = false, jenParovat: vynutitParovani = false, dodavatel = doplnDodavateleTise } = {}) {
   const [zaznam] = await sql`SELECT stav FROM gdrive_soubory WHERE file_id = ${fileId}`;
   const jenParovat = vynutitParovani || (!zalozitNovou && ['vychozi', 'nesparovano'].includes(zaznam?.stav));
   try {
@@ -221,6 +222,8 @@ export async function importujSoubor(sql, log, fileId, { extract = extractInvoic
         )
       `;
       await zapisHotovo(sql, fileId, meta, id);
+      // Údaje dodavatele z ARES a firma v CRM (src/dodavatel-faktury.js), selhání nevadí.
+      await dodavatel(sql, id, { log });
       return { vysledek: 'imported', invoiceId: id };
     } catch (err) {
       if (saved) await deleteAttachment(saved.filename);

@@ -684,15 +684,31 @@ právo `ucetnictvi.poptavky`; bez něj záložka chybí a `?tab=poptavky` otevř
 výchozí. Počet i řádky jsou jen z poptávek, které uživatel smí vidět (svůj
 systém, nebo je vyřizuje; viz Přijaté poptávky).
 
-**Párování vydaných faktur** (`src/parovani-faktur.js`): faktura dostane firmu
-při vystavení (IČO, DIČ, přesný název) nebo importu z POHODY (přesné IČO), jen
-když firma už existuje. Po založení firmy, po každém uložení firmy a na konci
-importu z POHODY se proto k firmám přiřadí vydané doklady (i dobropisy), které
-zatím žádnou firmu nemají: podle IČO (`ico_klic`), a když IČO chybí u firmy nebo
-u faktury, podle DIČ (zahraniční firma bez českého IČO). Mají-li IČO obě strany,
-DIČ nerozhoduje (skupinové DIČ sdílí víc firem). Doklad jiné firmy se
-nepřepisuje a při duplicitním IČO nebo DIČ ve Firmách se podle něj nepáruje nic.
-Detail po uložení ukáže, kolik dokladů přibylo (`?sparovano=`).
+**Párování faktur** (`src/parovani-faktur.js`): vydaná faktura dostane firmu
+při vystavení (IČO, DIČ, přesný název) nebo importu z POHODY (přesné IČO),
+přijatá při vzniku (viz Dodavatel přijaté faktury níž), jen když firma už
+existuje. Po založení firmy, po každém uložení firmy a na konci importu
+z POHODY se proto k firmám přiřadí doklady, které zatím žádnou firmu nemají:
+vydané (i dobropisy) podle odběratele, přijaté podle dodavatele (od 13. 12.
+2026, migrace 090 přiřadila dosavadní). Podle IČO (`ico_klic`), a když IČO
+chybí u firmy nebo u faktury, podle DIČ (zahraniční firma bez českého IČO).
+Mají-li IČO obě strany, DIČ nerozhoduje (skupinové DIČ sdílí víc firem).
+Doklad jiné firmy se nepřepisuje a při duplicitním IČO nebo DIČ ve Firmách se
+podle něj nepáruje nic. Detail po uložení ukáže, kolik dokladů přibylo
+(`?sparovano=`). Karta firmy sčítá v „Celkem fakturováno“ jen vydané doklady,
+přijaté mají vlastní dlaždici „Přijaté faktury od firmy“.
+
+**Dodavatel přijaté faktury** (`src/dodavatel-faktury.js`, rozhodnutí majitele
+13. 12. 2026): když vznikne přijatá faktura (import z Disku, schránka invoice@,
+ruční formulář) nebo se na detailu změní IČO či DIČ dodavatele, stáhnou se
+podle IČO údaje z ARES a faktura dostane firmu v CRM: podle IČO, bez IČO podle
+DIČ, jinak se firma z ARES založí jako Dodavatel se zdrojem „Přijatá faktura“
+(a vezme si i dřívější doklady téhož IČO). Na faktuře se doplní jen prázdné DIČ
+a adresa jako celek, název zůstává z dokladu; bez odpovědi ARES poslouží údaje
+firmy v CRM. Vlastní IČO z Nastavení firmy se přeskočí (vytěžení spletlo
+odběratele), zahraniční dodavatel bez IČO se nezakládá. Detail přijaté faktury
+odkazuje „Firma v CRM“. Testovací server (`NODE_ENV=test`) bez `ARES_URL` na
+skutečný ARES nechodí.
 
 ### ARES (`src/ares.js`, `public/js/ares.js`)
 

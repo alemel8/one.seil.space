@@ -70,9 +70,14 @@
     <div class="card">
       <div class="card-header" style="display:flex;align-items:center;justify-content:space-between;">
         <strong>Dodavatel</strong>
-        <% if (invoice.supplier_ico) { %>
-        <a href="https://ares.gov.cz/ekonomicke-subjekty?ico=<%= invoice.supplier_ico %>" target="_blank" style="font-size:12px;color:var(--link);">Ověřit v ARES ↗</a>
-        <% } %>
+        <span style="display:flex;gap:12px;flex-wrap:wrap;justify-content:flex-end;">
+          <% if (locals.firmaDodavatele) { %>
+          <a href="/crm/firmy/<%= firmaDodavatele.id %>?tab=faktury" style="font-size:12px;color:var(--link);" title="Firma dodavatele ve Firmách v CRM">Firma v CRM: <%= firmaDodavatele.name %></a>
+          <% } %>
+          <% if (invoice.supplier_ico) { %>
+          <a href="https://ares.gov.cz/ekonomicke-subjekty?ico=<%= invoice.supplier_ico %>" target="_blank" style="font-size:12px;color:var(--link);">Ověřit v ARES ↗</a>
+          <% } %>
+        </span>
       </div>
       <div class="card-body">
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">

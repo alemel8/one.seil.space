@@ -30,6 +30,7 @@ import { sendPushToAll } from './push.js';
 import { jenDatum } from './prazsky-cas.js';
 import { nahratBrzy } from './gdrive-nahravani.js';
 import { cilPrijateFaktury } from './cil-prijate-faktury.js';
+import { doplnDodavateleTise } from './dodavatel-faktury.js';
 
 /** Po tolika neúspěšných pokusech se příloha nechá být, dál jen tlačítkem na stránce. */
 export const MAX_POKUSU = 5;
@@ -212,7 +213,7 @@ async function zapisStav(sql, id, stav, { duvod = '', invoiceId = null, sha256 =
  * 'naimportovano', 'v_systemu', 'duplicitni' nebo 'neni_doklad'. Selhání vyhodí,
  * stav chyba a pokusy zapíše volající.
  */
-export async function zpracujPrilohu(sql, log, radek, buf, { extract = vytezDoklad, odberatel } = {}) {
+export async function zpracujPrilohu(sql, log, radek, buf, { extract = vytezDoklad, odberatel, dodavatel = doplnDodavateleTise } = {}) {
   const sha256 = createHash('sha256').update(buf).digest('hex');
   const [driv] = await sql`
     SELECT invoice_id FROM email_doklady
@@ -303,6 +304,8 @@ export async function zpracujPrilohu(sql, log, radek, buf, { extract = vytezDokl
     throw err;
   }
   await zapisStav(sql, radek.id, 'naimportovano', { invoiceId: id, sha256 });
+  // Údaje dodavatele z ARES a firma v CRM (src/dodavatel-faktury.js), selhání nevadí.
+  await dodavatel(sql, id, { log });
   return 'naimportovano';
 }
 

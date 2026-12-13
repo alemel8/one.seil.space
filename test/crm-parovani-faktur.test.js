@@ -1,4 +1,4 @@
-// Párování dřívějších vydaných faktur k firmě podle IČO a DIČ (src/parovani-faktur.js)
+// Párování dřívějších vydaných i přijatých faktur k firmě podle IČO a DIČ (src/parovani-faktur.js)
 // proti serveru a lokální databázi: po založení firmy (POST /crm/firmy/vytvorit),
 // po uložení firmy (POST /crm/firmy/:id), hláška na detailu, hromadné párování
 // po importu z POHODY a firma podle DIČ při vystavení faktury.
@@ -18,6 +18,7 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
+import { verejna, idZAdresy } from './pomocnici/verejne.js';
 import { sparujFaktury } from '../src/parovani-faktur.js';
 
 const PORT_ARES = Number(process.env.TEST_ARES_PORT) || 0;
@@ -30,16 +31,19 @@ function nahodneIco() {
   return zaklad + ((11 - (soucet % 11)) % 10);
 }
 
-describe('Párování vydaných faktur k firmě podle IČO a DIČ', { skip: PRESKOCIT_ARES }, () => {
+describe('Párování faktur k firmě podle IČO a DIČ', { skip: PRESKOCIT_ARES }, () => {
   const r = crypto.randomBytes(3).toString('hex');
   const prefix = `TEST-PAR-${r}-`;
   let mock, sql, api, userId, sid;
   const vystavene = [];   // faktury z POST /ucetnictvi/vydane-faktury/vytvorit
 
-  /** Vydaná (nebo přijatá) faktura bez firmy, pokud se neřekne jinak. */
-  const faktura = async (kod, { ico = '', dic = '', type = 'issued', firma = null, castka = 1000 }) => {
-    await sql`INSERT INTO accounting_invoices (id, type, number, client_name, client_ico, client_dic, crm_company_id, issue_date, total_amount)
-      VALUES (${prefix + kod}, ${type}, ${`${r}${kod}`}, ${`Odběratel ${kod}`}, ${ico}, ${dic}, ${firma}, CURRENT_DATE, ${castka})`;
+  /**
+   * Vydaná (nebo přijatá) faktura bez firmy, pokud se neřekne jinak. `ico` a `dic`
+   * jsou odběratele, `dodavatelIco` a `dodavatelDic` dodavatele (přijatá faktura).
+   */
+  const faktura = async (kod, { ico = '', dic = '', type = 'issued', firma = null, castka = 1000, dodavatelIco = null, dodavatelDic = '' }) => {
+    await sql`INSERT INTO accounting_invoices (id, type, number, client_name, client_ico, client_dic, supplier, supplier_ico, supplier_dic, crm_company_id, issue_date, total_amount)
+      VALUES (${prefix + kod}, ${type}, ${`${r}${kod}`}, ${`Odběratel ${kod}`}, ${ico}, ${dic}, ${`Dodavatel ${kod}`}, ${dodavatelIco}, ${dodavatelDic}, ${firma}, CURRENT_DATE, ${castka})`;
   };
   /** Firma rovnou v databázi (bez ARES). */
   const firma = async (kod, { ico = '', dic = '' }) => {
@@ -49,7 +53,8 @@ describe('Párování vydaných faktur k firmě podle IČO a DIČ', { skip: PRES
   /** Zahraniční DIČ, které se s ničím z předchozích běhů nepotká. */
   const nahodneDic = () => `${crypto.randomInt(100_000_000, 1_000_000_000)}${String.fromCharCode(65 + crypto.randomInt(26))}`;
   const firmaFaktury = async (kod) => (await sql`SELECT crm_company_id FROM accounting_invoices WHERE id = ${prefix + kod}`)[0].crm_company_id;
-  const idZPresmerovani = (res) => res.headers.get('location').match(/^\/crm\/firmy\/([^?]+)\?/)?.[1];
+  // Adresy detailů mají veřejné ID (src/verejne-adresy.js), testy pracují s id firmy.
+  const idZPresmerovani = (res) => idZAdresy(sql, res.headers.get('location'));
 
   before(async () => {
     mock = http.createServer((req, res) => {
@@ -80,7 +85,7 @@ describe('Párování vydaných faktur k firmě podle IČO a DIČ', { skip: PRES
     await new Promise(res => (mock ? mock.close(res) : res()));
   });
 
-  test('založení firmy přiřadí jen nespárované vydané doklady se stejným IČO', async () => {
+  test('založení firmy přiřadí jen nespárované doklady se stejným IČO, přijaté podle dodavatele', async () => {
     const ico = nahodneIco();
     const jine = nahodneIco();
     const cizi = `par${r}cizi`;
@@ -90,24 +95,28 @@ describe('Párování vydaných faktur k firmě podle IČO a DIČ', { skip: PRES
     await faktura('b', { ico: `CZ ${ico}` });                  // IČO jako DIČ s mezerou: tentýž klíč
     await faktura('c', { ico, castka: -1000 });                // dobropis taky
     await faktura('d', { ico, firma: cizi });                  // už má firmu: nepřepisovat
-    await faktura('e', { ico, type: 'received' });             // přijatá faktura: ne
+    await faktura('e', { ico, type: 'received' });             // přijatá s IČO odběratele: ne
+    await faktura('e2', { type: 'received', dodavatelIco: ico }); // přijatá od firmy (dodavatel): ano
+    await faktura('e3', { type: 'received', dodavatelIco: ico, firma: cizi }); // přijatá s firmou: nepřepisovat
     await faktura('f', { ico: jine });                         // jiné IČO: ne
 
     const res = await api.post('/crm/firmy/vytvorit', { ico, name: `Nová firma ${r}` });
     assert.equal(res.status, 302);
-    const id = idZPresmerovani(res);
-    assert.equal(res.headers.get('location'), `/crm/firmy/${id}?saved=1&sparovano=3`);
+    const id = await idZPresmerovani(res);
+    assert.equal(res.headers.get('location'), await verejna(sql, `/crm/firmy/${id}?saved=1&sparovano=4`));
 
     assert.equal(await firmaFaktury('a'), id);
     assert.equal(await firmaFaktury('b'), id);
     assert.equal(await firmaFaktury('c'), id);
     assert.equal(await firmaFaktury('d'), cizi, 'doklad jiné firmy zůstal');
-    assert.equal(await firmaFaktury('e'), null, 'přijatá faktura se nepáruje');
+    assert.equal(await firmaFaktury('e'), null, 'přijatá faktura se nepáruje podle odběratele');
+    assert.equal(await firmaFaktury('e2'), id, 'přijatá faktura od firmy se spárovala');
+    assert.equal(await firmaFaktury('e3'), cizi, 'přijatá faktura jiné firmy zůstala');
     assert.equal(await firmaFaktury('f'), null, 'jiné IČO se nepáruje');
 
     const html = await (await api.get(res.headers.get('location'))).text();
-    assert.match(html, /✓ Uloženo\. K firmě se přiřadily dřívější vydané faktury se stejným IČO nebo DIČ: 3/);
-    assert.match(html, new RegExp(`href="/crm/firmy/${id}\\?tab=faktury"`));
+    assert.match(html, /✓ Uloženo\. K firmě se přiřadily dřívější faktury \(vydané i přijaté\) se stejným IČO nebo DIČ: 4/);
+    assert.match(html, new RegExp(`href="${await verejna(sql, `/crm/firmy/${id}`)}\\?tab=faktury"`));
   });
 
   test('firma bez IČO nic nepáruje; doplněné IČO při uložení ano, podruhé už nic', async () => {
@@ -115,16 +124,16 @@ describe('Párování vydaných faktur k firmě podle IČO a DIČ', { skip: PRES
     await faktura('g', { ico });
 
     let res = await api.post('/crm/firmy/vytvorit', { name: `Bez IČO ${r}` });
-    const id = idZPresmerovani(res);
-    assert.equal(res.headers.get('location'), `/crm/firmy/${id}?saved=1`);
+    const id = await idZPresmerovani(res);
+    assert.equal(res.headers.get('location'), await verejna(sql, `/crm/firmy/${id}?saved=1`));
     assert.equal(await firmaFaktury('g'), null);
 
     res = await api.post(`/crm/firmy/${id}`, { name: `Bez IČO ${r}`, ico: ` ${ico.slice(0, 4)} ${ico.slice(4)} ` });
-    assert.equal(res.headers.get('location'), `/crm/firmy/${id}?saved=1&sparovano=1`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `/crm/firmy/${id}?saved=1&sparovano=1`));
     assert.equal(await firmaFaktury('g'), id);
 
     res = await api.post(`/crm/firmy/${id}`, { name: `Bez IČO ${r}`, ico });
-    assert.equal(res.headers.get('location'), `/crm/firmy/${id}?saved=1`, 'nic nového: hláška bez počtu');
+    assert.equal(res.headers.get('location'), await verejna(sql, `/crm/firmy/${id}?saved=1`), 'nic nového: hláška bez počtu');
   });
 
   test('dvě firmy se stejným IČO: nepáruje se nic', async () => {
@@ -135,14 +144,14 @@ describe('Párování vydaných faktur k firmě podle IČO a DIČ', { skip: PRES
     await faktura('h', { ico });
 
     const res = await api.post(`/crm/firmy/par${r}dup1`, { name: `Dvojče A ${r}`, ico });
-    assert.equal(res.headers.get('location'), `/crm/firmy/par${r}dup1?saved=1`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `/crm/firmy/par${r}dup1?saved=1`));
     assert.equal(await firmaFaktury('h'), null);
   });
 
   test('detail: hláška jen s kladným číslem v ?sparovano=', async () => {
     const id = `par${r}cizi`;
     for (const hodnota of ['abc', '-2', '0', '<b>5</b>']) {
-      const html = await (await api.get(`/crm/firmy/${id}?saved=1&sparovano=${encodeURIComponent(hodnota)}`)).text();
+      const html = await (await api.get(await verejna(sql, `/crm/firmy/${id}?saved=1&sparovano=${encodeURIComponent(hodnota)}`))).text();
       assert.match(html, /✓ Uloženo/);
       if (hodnota === '<b>5</b>') assert.doesNotMatch(html, /<b>5<\/b>/, 'do stránky jde jen číslo');
       else assert.doesNotMatch(html, /se stejným IČO nebo DIČ:/, `?sparovano=${hodnota}`);
@@ -164,8 +173,8 @@ describe('Párování vydaných faktur k firmě podle IČO a DIČ', { skip: PRES
 
     // Bez IČO se ARES neptá, firma se založí z názvu a DIČ.
     const res = await api.post('/crm/firmy/vytvorit', { name: `Alterna ${r} PTE LTD`, dic });
-    const id = idZPresmerovani(res);
-    assert.equal(res.headers.get('location'), `/crm/firmy/${id}?saved=1&sparovano=3`);
+    const id = await idZPresmerovani(res);
+    assert.equal(res.headers.get('location'), await verejna(sql, `/crm/firmy/${id}?saved=1&sparovano=3`));
     assert.equal(await firmaFaktury('j'), id);
     assert.equal(await firmaFaktury('k'), id);
     assert.equal(await firmaFaktury('l'), null);
@@ -180,7 +189,7 @@ describe('Párování vydaných faktur k firmě podle IČO a DIČ', { skip: PRES
     await faktura('p', { ico: nahodneIco(), dic: `CZ${ico}` }); // obě strany s IČO a jiným: DIČ nerozhoduje
 
     const res = await api.post(`/crm/firmy/${id}`, { name: `Firma czdic ${r}`, ico, dic: `CZ${ico}` });
-    assert.equal(res.headers.get('location'), `/crm/firmy/${id}?saved=1&sparovano=1`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `/crm/firmy/${id}?saved=1&sparovano=1`));
     assert.equal(await firmaFaktury('o'), id);
     assert.equal(await firmaFaktury('p'), null);
   });
@@ -192,7 +201,7 @@ describe('Párování vydaných faktur k firmě podle IČO a DIČ', { skip: PRES
     await faktura('q', { dic });
 
     const res = await api.post(`/crm/firmy/${a}`, { name: `Firma skupA ${r}`, dic });
-    assert.equal(res.headers.get('location'), `/crm/firmy/${a}?saved=1`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `/crm/firmy/${a}?saved=1`));
     assert.equal(await firmaFaktury('q'), null);
   });
 
@@ -203,13 +212,19 @@ describe('Párování vydaných faktur k firmě podle IČO a DIČ', { skip: PRES
     const sDic = await firma('impdic', { dic });
     await faktura('r', { ico });
     await faktura('s', { dic });
+    await faktura('r2', { type: 'received', dodavatelIco: `CZ${ico}` });   // přijatá podle IČO dodavatele
+    await faktura('s2', { type: 'received', dodavatelDic: dic.toLowerCase() }); // přijatá podle DIČ dodavatele
 
     const vysledek = await sparujFaktury(sql);
-    assert.ok(vysledek.podleIco >= 1 && vysledek.podleDic >= 1, JSON.stringify(vysledek));
+    assert.ok(vysledek.podleIco >= 2 && vysledek.podleDic >= 2, JSON.stringify(vysledek));
+    assert.ok(vysledek.vydanych >= 2 && vysledek.prijatych >= 2, JSON.stringify(vysledek));
     assert.equal(vysledek.celkem, vysledek.podleIco + vysledek.podleDic);
+    assert.equal(vysledek.celkem, vysledek.vydanych + vysledek.prijatych);
     assert.equal(await firmaFaktury('r'), sIco);
     assert.equal(await firmaFaktury('s'), sDic);
-    assert.deepEqual(await sparujFaktury(sql, { firmaId: sDic }), { podleIco: 0, podleDic: 0, celkem: 0 }, 'podruhé nic');
+    assert.equal(await firmaFaktury('r2'), sIco);
+    assert.equal(await firmaFaktury('s2'), sDic);
+    assert.deepEqual(await sparujFaktury(sql, { firmaId: sDic }), { podleIco: 0, podleDic: 0, celkem: 0, vydanych: 0, prijatych: 0 }, 'podruhé nic');
   });
 
   test('nová faktura bez IČO dostane firmu podle DIČ', async () => {
@@ -222,7 +237,7 @@ describe('Párování vydaných faktur k firmě podle IČO a DIČ', { skip: PRES
     });
     const loc = res.headers.get('location') || '';
     assert.match(loc, /^\/ucetnictvi\/vydane-faktury\/[^?]+$/, `faktura se vystavila: ${loc}`);
-    const fakturaId = loc.split('/').pop();
+    const fakturaId = await idZAdresy(sql, loc);
     vystavene.push(fakturaId);
     const [f] = await sql`SELECT crm_company_id FROM accounting_invoices WHERE id = ${fakturaId}`;
     assert.equal(f.crm_company_id, id);

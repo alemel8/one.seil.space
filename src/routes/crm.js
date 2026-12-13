@@ -209,8 +209,9 @@ export default async function crmRoutes(fastify) {
     const tab = zalozka(zalozkyFirmy, request.query.tab);
 
     // Počty v záložkách a KPI ze SQL: řádky se načítají jen pro otevřenou záložku
-    // a po stránkách, z nich by to vyšlo špatně. Fakturováno sčítá všechny typy
-    // dokladů i měny tak, jak to stránka ukazovala vždy.
+    // a po stránkách, z nich by to vyšlo špatně. Fakturováno sčítá vydané doklady
+    // všech typů i měn tak, jak to stránka ukazovala vždy; přijaté faktury od firmy
+    // (dodavatel, src/dodavatel-faktury.js) mají vlastní součet.
     // Omezený na e-shopy: kontakty, objednávky a doklady jen svých e-shopů,
     // projekty, smlouvy a interakce vůbec (záložky BEZ_ESHOPU).
     const omezeny = jeOmezeny(request.user);
@@ -223,20 +224,23 @@ export default async function crmRoutes(fastify) {
         ${omezeny ? sql`0` : sql`(SELECT COUNT(*)::int FROM crm_interactions WHERE company_id = ${company.id})`} AS interakci,
         (SELECT COUNT(*)::int FROM poptavky p
           WHERE p.crm_company_id = ${company.id} AND ${rozsahPoptavek(sql, request.user)}) AS poptavek,
-        o.objednavek, o.otevrenych, f.faktur, f.zaplacenych, f.fakturovano
+        o.objednavek, o.otevrenych, f.faktur, f.zaplacenych, f.fakturovano, f.prijatych, f.prijato
       FROM (
         SELECT COUNT(*)::int AS objednavek,
                (COUNT(*) FILTER (WHERE status NOT IN ('Vyřízena', 'Stornována')))::int AS otevrenych
         FROM shop_orders WHERE crm_company_id = ${company.id} AND ${vidiDoklad}
       ) o CROSS JOIN (
         SELECT COUNT(*)::int AS faktur,
-               (COUNT(*) FILTER (WHERE status = 'Zaplacena'))::int AS zaplacenych,
-               COALESCE(SUM(total_amount), 0) AS fakturovano
+               (COUNT(*) FILTER (WHERE status = 'Zaplacena' AND type <> 'received'))::int AS zaplacenych,
+               COALESCE(SUM(total_amount) FILTER (WHERE type <> 'received'), 0) AS fakturovano,
+               (COUNT(*) FILTER (WHERE type = 'received'))::int AS prijatych,
+               COALESCE(SUM(total_amount) FILTER (WHERE type = 'received'), 0) AS prijato
         FROM accounting_invoices WHERE crm_company_id = ${company.id} AND ${vidiDoklad}
       ) f
     `;
     const stats = {
       totalInvoiced: Number(souhrn.fakturovano), paidInvoices: souhrn.zaplacenych, openOrders: souhrn.otevrenych,
+      receivedInvoices: souhrn.prijatych, totalReceived: Number(souhrn.prijato),
       totalOrders: souhrn.objednavek, totalInvoices: souhrn.faktur, totalContacts: souhrn.kontaktu, totalContracts: souhrn.smluv,
       totalProjects: souhrn.projektu, totalInteractions: souhrn.interakci, totalInquiries: souhrn.poptavek,
     };

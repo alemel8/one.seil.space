@@ -356,10 +356,15 @@ describe('CRM: seznamy a záložky', { skip: PRESKOCIT }, () => {
 
     test('KPI a počty z SQL se rovnají součtu z dat i na druhé stránce', async () => {
       // Výpočet, jakým stránka čísla počítala z úplných řádků.
-      const doklady = await sql`SELECT total_amount, status FROM accounting_invoices WHERE crm_company_id = ${firma}`;
+      // Přijaté faktury (firma jako dodavatel) mají vlastní součet, do Fakturováno nepatří.
+      const vsechny = await sql`SELECT type, total_amount, status FROM accounting_invoices WHERE crm_company_id = ${firma}`;
+      const doklady = vsechny.filter(i => i.type !== 'received');
+      const prijate = vsechny.filter(i => i.type === 'received');
       const objednavky = await sql`SELECT status FROM shop_orders WHERE crm_company_id = ${firma}`;
       const totalInvoiced = doklady.reduce((s, i) => s + Number(i.total_amount || 0), 0);
+      const totalReceived = prijate.reduce((s, i) => s + Number(i.total_amount || 0), 0);
       const paidInvoices = doklady.filter(i => i.status === 'Zaplacena').length;
+      assert.ok(prijate.length > 0, 'fixtura má i přijaté faktury');
       const openOrders = objednavky.filter(o => !['Vyřízena', 'Stornována'].includes(o.status)).length;
       assert.ok(openOrders > 0 && openOrders < POCET && paidInvoices > 0 && paidInvoices < POCET, 'fixtura má všechny stavy');
       assert.deepEqual([...new Set(fakFirmy.map(d => d.currency))].sort(), ['CZK', 'EUR'], 'součet jde přes měny');
@@ -372,8 +377,8 @@ describe('CRM: seznamy a záložky', { skip: PRESKOCIT }, () => {
         assert.equal(kpi('Objednávek'), POCET, q);
         assert.equal(kpi('Faktur'), POCET, q);
         assert.equal(kpi('Otevřených obj.'), openOrders, q);
-        assert.ok(html.includes(`${castka(totalInvoiced)} CZK`), `fakturováno ${castka(totalInvoiced)}`);
-        assert.ok(html.includes(`Celkem fakturováno (${paidInvoices} zaplaceno)`), q);
+        assert.ok(html.includes(`Celkem fakturováno (${paidInvoices} zaplaceno)</div><div class="kpi-value" style="color:var(--ton-ok-text);">${castka(totalInvoiced)} CZK`), `fakturováno ${castka(totalInvoiced)}`);
+        assert.ok(html.includes(`Přijaté faktury od firmy (${prijate.length})</div><div class="kpi-value">${castka(totalReceived)} CZK`), `přijato ${castka(totalReceived)}`);
       }
 
       for (const q of ['?tab=faktury&page=2', '?tab=objednavky&page=3', '?tab=faktury&velikost=100', '?tab=kontakty', '?tab=smlouvy', '?tab=poznamky']) {
