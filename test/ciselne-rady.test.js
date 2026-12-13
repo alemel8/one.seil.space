@@ -1,6 +1,8 @@
 // Číselné řady po okruzích (SEIL v Nastavení firmy, e-shop ve svém detailu),
 // číslování po letech a duplikace vydané faktury. Serverová část jede proti
 // běžícímu serveru a lokální databázi, zakládá vlastní řady a po sobě je uklidí.
+// Detail e-shopu má v adrese veřejné ID (src/verejne-adresy.js), formuláře řad
+// i návraty po uložení ho nesou.
 //
 //   DATABASE_URL=postgresql://…@127.0.0.1/… TEST_BASE_URL=http://127.0.0.1:3999 \
 //   SESSION_SECRET=<stejný jako server> node --test test/ciselne-rady.test.js
@@ -163,6 +165,8 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
   let sql, req;
   const uklid = { sids: [], users: [], rady: [], shops: [], faktury: [] };
   let eshop;
+  // Adresa detailu e-shopu s veřejným ID (naplní before).
+  let adrEshopu;
 
   const polozka = { item_name: 'Služba', item_qty: '2', item_unit: 'h', item_price: '500', item_vat: '21' };
   const zaloz = async (telo) => {
@@ -194,6 +198,9 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     req = pozadavky(s.cookie);
     [eshop] = await sql`INSERT INTO shops (slug, name, url, active) VALUES (${`rady-${r}`}, ${`E-shop ${r}`}, '', TRUE) RETURNING *`;
     uklid.shops.push(eshop.id);
+    adrEshopu = await verejna(sql, `/nastaveni/eshopy/${eshop.id}`);
+    assert.equal(adrEshopu, `/nastaveni/eshopy/${eshop.public_id}`);
+    assert.match(adrEshopu, /^\/nastaveni\/eshopy\/[0-9a-f]{32}$/);
   });
 
   after(async () => {
@@ -215,7 +222,13 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal(res.status, 302);
     assert.equal(res.headers.get('location'), '/nastaveni/firma?tab=rady');
     assert.ok((await (await req.get('/nastaveni/firma?tab=rady')).text()).includes('/nastaveni/firma/rady/vytvorit'));
-    assert.ok((await (await req.get(`/nastaveni/eshopy/${eshop.id}?tab=rady`)).text()).includes(`/nastaveni/eshopy/${eshop.id}/rady/vytvorit`));
+    // Stará adresa e-shopu (záložky, e-maily) přesměruje na veřejnou i se záložkou.
+    const stara = await req.get(`/nastaveni/eshopy/${eshop.id}?tab=rady`);
+    assert.equal(stara.status, 302);
+    assert.equal(stara.headers.get('location'), `${adrEshopu}?tab=rady`);
+    const html = await (await req.get(`${adrEshopu}?tab=rady`)).text();
+    assert.ok(html.includes(`action="${adrEshopu}/rady/vytvorit"`), 'formulář řady e-shopu míří na veřejnou adresu');
+    assert.doesNotMatch(html, new RegExp(`/nastaveni/eshopy/${eshop.id}(?![0-9A-Za-z])`), 'staré id e-shopu v odkazech není');
   });
 
   test('založení: SEIL jen faktura bez e-shopu, e-shop svůj druh a pokračování od zadaného pořadí', async () => {
@@ -227,11 +240,17 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal(seil.current_number, 23);
     assert.equal(seil.start_number, 1, 'příští rok začne od jedničky, ne od pokračování');
 
-    res = await req.post(`/nastaveni/eshopy/${eshop.id}/rady/vytvorit`, { name: `Obj ${r}`, format: 'YYMMXXXX', dalsi: '1', entity_type: 'objednavka' });
-    assert.equal(res.headers.get('location'), `/nastaveni/eshopy/${eshop.id}?tab=rady&saved=1`);
+    res = await req.post(`${adrEshopu}/rady/vytvorit`, { name: `Obj ${r}`, format: 'YYMMXXXX', dalsi: '1', entity_type: 'objednavka' });
+    assert.equal(res.headers.get('location'), `${adrEshopu}?tab=rady&saved=1`);
     const [obj] = await sql`SELECT * FROM invoice_number_series WHERE name = ${`Obj ${r}`}`;
     assert.equal(obj.shop_id, eshop.id);
     assert.equal(obj.entity_type, 'objednavka');
+
+    // Formulář otevřený před přechodem posílá na starou adresu: projde a vrátí na veřejnou.
+    res = await req.post(`/nastaveni/eshopy/${eshop.id}/rady/vytvorit`, { name: `Obj2 ${r}`, format: 'YYMMXXXX', dalsi: '1', entity_type: 'objednavka' });
+    assert.equal(res.headers.get('location'), `${adrEshopu}?tab=rady&saved=1`);
+    const [obj2] = await sql`SELECT shop_id FROM invoice_number_series WHERE name = ${`Obj2 ${r}`}`;
+    assert.equal(obj2.shop_id, eshop.id);
   });
 
   test('založení odmítne prázdný název, formát bez pořadí, cizí znaky a pořadí pod 1', async () => {
@@ -270,8 +289,13 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
 
   test('okruh: přes e-shop nejde měnit řadu SEIL ani řadu jiného e-shopu', async () => {
     const seil = await rada(`${predcisli}c-YYNNNN`);
-    await req.post(`/nastaveni/eshopy/${eshop.id}/rady/ulozit`, { [`name_${seil.id}`]: 'Cizí', [`format_${seil.id}`]: seil.format, [`dalsi_${seil.id}`]: '99' });
-    await req.post(`/nastaveni/eshopy/${eshop.id}/rady/${seil.id}/aktivni`, { aktivni: '0' });
+    // Přes veřejnou adresu e-shopu (jako formulář na stránce) i přes starou: obsluha proběhne v okruhu e-shopu.
+    for (const zaklad of [adrEshopu, `/nastaveni/eshopy/${eshop.id}`]) {
+      let res = await req.post(`${zaklad}/rady/ulozit`, { [`name_${seil.id}`]: 'Cizí', [`format_${seil.id}`]: seil.format, [`dalsi_${seil.id}`]: '99' });
+      assert.equal(res.headers.get('location'), `${adrEshopu}?tab=rady&saved=1`, zaklad);
+      res = await req.post(`${zaklad}/rady/${seil.id}/aktivni`, { aktivni: '0' });
+      assert.equal(res.headers.get('location'), `${adrEshopu}?tab=rady&saved=1`, zaklad);
+    }
     // Nesmyslné id e-shopu nesmí spadnout do okruhu SEIL.
     await req.post(`/nastaveni/eshopy/abc/rady/ulozit`, { [`name_${seil.id}`]: 'Cizí', [`format_${seil.id}`]: seil.format, [`dalsi_${seil.id}`]: '99' });
     await req.post(`/nastaveni/eshopy/abc/rady/${seil.id}/aktivni`, { aktivni: '0' });

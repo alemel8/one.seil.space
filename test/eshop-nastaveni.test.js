@@ -9,6 +9,9 @@
 //
 // Jede proti běžícímu serveru a testovací databázi; přihlášení obchází
 // vložením session. Zakládá si vlastní e-shop a správce a po sobě je uklidí.
+// Detail e-shopu má v adrese veřejné ID (src/verejne-adresy.js): server ho
+// vrací v přesměrováních i v odkazech a formulářích, stará adresa s číselným
+// id přesměruje (GET) nebo dál projde (POST).
 //
 //   DATABASE_URL=postgresql://…@127.0.0.1/… TEST_BASE_URL=http://127.0.0.1:3999 \
 //   node --test test/eshop-nastaveni.test.js
@@ -17,6 +20,7 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import postgres from 'postgres';
+import { verejna } from './pomocnici/verejne.js';
 
 const BASE   = process.env.TEST_BASE_URL || 'http://127.0.0.1:3000';
 const SECRET = process.env.SESSION_SECRET || 'one-seil-space-secret-change-in-production-32chars';
@@ -34,6 +38,13 @@ function lokalniDatabaze() {
 let sql;
 const uklid = { shops: [], users: [], sids: [] };
 const ctx = {};
+
+// Adresa detailu e-shopu s veřejným ID, stará adresa s číselným id a staré id
+// v HTML (s hranicí za id, ať 12 nenajde i 123).
+const adr = (shop, q = '') => `/nastaveni/eshopy/${shop.public_id}${q}`;
+const stara = (shop, q = '') => `/nastaveni/eshopy/${shop.id}${q}`;
+const stareId = (shop) => new RegExp(`/nastaveni/eshopy/${shop.id}(?![0-9A-Za-z])`);
+const NEZNAME_VEREJNE_ID = '0123456789abcdef0123456789abcdef';
 
 async function prihlas(userId) {
   const sid = 'test' + crypto.randomBytes(12).toString('hex');
@@ -81,6 +92,10 @@ before(async () => {
   ctx.shop = shop;
   [ctx.toneracek] = await sql`SELECT * FROM shops WHERE slug = 'toneracek'`;
   assert.ok(ctx.toneracek, 'migrace 030 zakládá e-shop toneracek');
+  for (const s of [ctx.shop, ctx.toneracek]) {
+    assert.match(s.public_id, /^[0-9a-f]{32}$/, 'e-shop má veřejné ID');
+    assert.equal(await verejna(sql, stara(s)), adr(s));
+  }
 });
 
 after(async () => {
@@ -97,12 +112,13 @@ after(async () => {
 
 describe('nastavení: klíče pro /api/eshop a tajemství pro balíky', () => {
   test('klíč se ukáže jednou, v databázi je jen otisk a hned funguje', async () => {
-    const res = await post(`/nastaveni/eshopy/${ctx.shop.id}/eshop-klic/vytvorit`, { label: 'test admin' });
+    const res = await post(adr(ctx.shop, '/eshop-klic/vytvorit'), { label: 'test admin' });
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('cache-control'), 'no-store');
     const html = await res.text();
     const klic = html.match(/<code[^>]*>([0-9a-f]{64})<\/code>/)?.[1];
     assert.ok(klic, 'nový klíč je v odpovědi');
+    assert.doesNotMatch(html, stareId(ctx.shop), 'stránka s klíčem odkazuje na e-shop veřejným ID');
     const hash = crypto.createHash('sha256').update(klic).digest('hex');
     const [k] = await sql`SELECT * FROM eshop_api_keys WHERE shop_id = ${ctx.shop.id} AND key_hash = ${hash}`;
     assert.ok(k, 'otisk je uložený');
@@ -114,38 +130,43 @@ describe('nastavení: klíče pro /api/eshop a tajemství pro balíky', () => {
     const api = await fetch(`${BASE}/api/eshop/orders?email=x@example.invalid`, { headers: { authorization: `Bearer ${klic}` } });
     assert.equal(api.status, 200);
 
-    const detail = await (await get(`/nastaveni/eshopy/${ctx.shop.id}?tab=napojeni`)).text();
+    const detail = await (await get(adr(ctx.shop, '?tab=napojeni'))).text();
     assert.ok(detail.includes(hash.slice(0, 8)), 'detail ukazuje otisk');
     assert.ok(!detail.includes(klic), 'detail klíč neukazuje');
+    assert.ok(detail.includes(`action="${adr(ctx.shop, `/eshop-klic/${k.id}/zrusit`)}"`), 'zrušení klíče míří na veřejnou adresu');
 
-    const zrus = await post(`/nastaveni/eshopy/${ctx.shop.id}/eshop-klic/${k.id}/zrusit`);
+    const zrus = await post(adr(ctx.shop, `/eshop-klic/${k.id}/zrusit`));
     assert.equal(zrus.status, 302);
-    assert.equal(zrus.headers.get('location'), `/nastaveni/eshopy/${ctx.shop.id}?tab=napojeni&saved=1`, 'vrátí na záložku Napojení');
+    assert.equal(zrus.headers.get('location'), adr(ctx.shop, '?tab=napojeni&saved=1'), 'vrátí na záložku Napojení');
     const po = await fetch(`${BASE}/api/eshop/orders?email=x@example.invalid`, { headers: { authorization: `Bearer ${klic}` } });
     assert.equal(po.status, 401);
   });
 
   test('Toneráčku se klíč pro /api/eshop nevydá', async () => {
-    const res = await post(`/nastaveni/eshopy/${ctx.toneracek.id}/eshop-klic/vytvorit`, { label: 'nesmí' });
-    assert.equal(res.headers.get('location'), `/nastaveni/eshopy/${ctx.toneracek.id}?tab=napojeni&error=eshop-klic-toneracek`);
+    // Veřejná adresa i stará (dřív otevřená stránka): obojí odmítne a vrátí na veřejnou.
+    for (const zaklad of [adr(ctx.toneracek), stara(ctx.toneracek)]) {
+      const res = await post(`${zaklad}/eshop-klic/vytvorit`, { label: 'nesmí' });
+      assert.equal(res.headers.get('location'), adr(ctx.toneracek, '?tab=napojeni&error=eshop-klic-toneracek'), zaklad);
+    }
     const [{ n }] = await sql`SELECT COUNT(*)::int AS n FROM eshop_api_keys WHERE shop_id = ${ctx.toneracek.id}`;
     assert.equal(n, 0);
 
-    const detail = await get(`/nastaveni/eshopy/${ctx.toneracek.id}?tab=napojeni&error=eshop-klic-toneracek`);
+    const detail = await get(adr(ctx.toneracek, '?tab=napojeni&error=eshop-klic-toneracek'));
     assert.equal(detail.status, 200);
     const html = await detail.text();
     assert.ok(html.includes('klíč pro <code>/api/eshop</code> se mu nevydává'), 'vysvětlení místo formuláře');
-    assert.ok(!html.includes(`/nastaveni/eshopy/${ctx.toneracek.id}/eshop-klic/vytvorit`), 'bez formuláře na klíč');
-    assert.ok(!html.includes(`/nastaveni/eshopy/${ctx.toneracek.id}/webhook-secret`), 'bez formuláře na tajemství');
+    assert.ok(!html.includes(adr(ctx.toneracek, '/eshop-klic/vytvorit')), 'bez formuláře na klíč');
+    assert.ok(!html.includes(adr(ctx.toneracek, '/webhook-secret')), 'bez formuláře na tajemství');
+    assert.doesNotMatch(html, stareId(ctx.toneracek), 'staré id e-shopu v odkazech není');
     assert.ok(html.includes('proměnnou <code>SHOP_WEBHOOK_SECRET</code>'), 'vysvětlení, odkud Toneráček bere tajemství');
   });
 
   test('Toneráčku nejde tajemství pro balíky vygenerovat, nastavit ani smazat', async () => {
     const vlastni = 'n'.repeat(40);
     for (const telo of [{ akce: 'vygenerovat' }, { akce: 'nastavit', webhook_secret: vlastni }, { akce: 'vymazat' }]) {
-      const res = await post(`/nastaveni/eshopy/${ctx.toneracek.id}/webhook-secret`, telo);
+      const res = await post(adr(ctx.toneracek, '/webhook-secret'), telo);
       assert.equal(res.status, 302, telo.akce);
-      assert.equal(res.headers.get('location'), `/nastaveni/eshopy/${ctx.toneracek.id}?tab=napojeni&error=webhook-secret-toneracek`);
+      assert.equal(res.headers.get('location'), adr(ctx.toneracek, '?tab=napojeni&error=webhook-secret-toneracek'));
     }
     // Ne „před = po“: test expedice si sloupec Toneráčku souběžně na chvíli
     // nastavuje, aby ověřil, že ho podání balíku ignoruje.
@@ -153,37 +174,38 @@ describe('nastavení: klíče pro /api/eshop a tajemství pro balíky', () => {
     assert.notEqual(po.webhook_secret, vlastni, 'vlastní tajemství se neuložilo');
     assert.doesNotMatch(po.webhook_secret, /^[0-9a-f]{64}$/, 'vygenerované tajemství se neuložilo');
 
-    const html = await (await get(`/nastaveni/eshopy/${ctx.toneracek.id}?tab=napojeni&error=webhook-secret-toneracek`)).text();
+    const html = await (await get(adr(ctx.toneracek, '?tab=napojeni&error=webhook-secret-toneracek'))).text();
     assert.ok(html.includes('vlastní tajemství se mu tady nenastavuje'));
   });
 
   test('tajemství pro podání balíku: vygenerovat, odmítnout krátké, smazat', async () => {
-    const bez = await (await get(`/nastaveni/eshopy/${ctx.shop.id}?tab=napojeni`)).text();
+    const bez = await (await get(adr(ctx.shop, '?tab=napojeni'))).text();
     assert.ok(bez.includes('Chybí tajemství – balíky se u převodu nepodají'), 'e-shop bez tajemství vidí varování');
     assert.ok(!bez.includes('Použít globální'), 'globální tajemství (Toneráčku) se jinému e-shopu nenabízí');
+    assert.ok(bez.includes(`action="${adr(ctx.shop, '/webhook-secret')}"`), 'formulář tajemství míří na veřejnou adresu');
 
-    const res = await post(`/nastaveni/eshopy/${ctx.shop.id}/webhook-secret`, { akce: 'vygenerovat' });
+    const res = await post(adr(ctx.shop, '/webhook-secret'), { akce: 'vygenerovat' });
     assert.equal(res.status, 200);
     const secret = (await res.text()).match(/<code[^>]*>([0-9a-f]{64})<\/code>/)?.[1];
     assert.ok(secret);
     let [s] = await sql`SELECT webhook_secret FROM shops WHERE id = ${ctx.shop.id}`;
     assert.equal(s.webhook_secret, secret);
 
-    const kratke = await post(`/nastaveni/eshopy/${ctx.shop.id}/webhook-secret`, { akce: 'nastavit', webhook_secret: 'kratke' });
-    assert.equal(kratke.headers.get('location'), `/nastaveni/eshopy/${ctx.shop.id}?tab=napojeni&error=webhook-secret`);
+    const kratke = await post(adr(ctx.shop, '/webhook-secret'), { akce: 'nastavit', webhook_secret: 'kratke' });
+    assert.equal(kratke.headers.get('location'), adr(ctx.shop, '?tab=napojeni&error=webhook-secret'));
     [s] = await sql`SELECT webhook_secret FROM shops WHERE id = ${ctx.shop.id}`;
     assert.equal(s.webhook_secret, secret, 'krátké tajemství se neuloží');
 
     const vlastni = 'v'.repeat(40);
-    await post(`/nastaveni/eshopy/${ctx.shop.id}/webhook-secret`, { akce: 'nastavit', webhook_secret: vlastni });
+    await post(adr(ctx.shop, '/webhook-secret'), { akce: 'nastavit', webhook_secret: vlastni });
     [s] = await sql`SELECT webhook_secret FROM shops WHERE id = ${ctx.shop.id}`;
     assert.equal(s.webhook_secret, vlastni);
-    const detail = await (await get(`/nastaveni/eshopy/${ctx.shop.id}?tab=napojeni`)).text();
+    const detail = await (await get(adr(ctx.shop, '?tab=napojeni'))).text();
     assert.ok(!detail.includes(vlastni), 'tajemství se v administraci neukazuje');
     assert.ok(detail.includes(crypto.createHash('sha256').update(vlastni).digest('hex').slice(0, 8)), 'jen otisk');
     assert.ok(!detail.includes('Chybí tajemství'));
 
-    await post(`/nastaveni/eshopy/${ctx.shop.id}/webhook-secret`, { akce: 'vymazat' });
+    await post(adr(ctx.shop, '/webhook-secret'), { akce: 'vymazat' });
     [s] = await sql`SELECT webhook_secret FROM shops WHERE id = ${ctx.shop.id}`;
     assert.equal(s.webhook_secret, '');
   });
@@ -208,9 +230,11 @@ describe('nastavení: klíče pro /api/eshop a tajemství pro balíky', () => {
     const prehled = await (await get('/nastaveni/eshopy')).text();
     assert.ok(!prehled.includes('api-klic'), 'přehled bez starých klíčů');
     assert.ok(!prehled.includes('+ Nový klíč'));
-    const detail = await (await get(`/nastaveni/eshopy/${ctx.shop.id}?tab=napojeni`)).text();
+    assert.ok(prehled.includes(`href="${adr(ctx.shop)}"`), 'přehled odkazuje na detail e-shopu veřejným ID');
+    assert.doesNotMatch(prehled, stareId(ctx.shop), 'staré id e-shopu v přehledu není');
+    const detail = await (await get(adr(ctx.shop, '?tab=napojeni'))).text();
     assert.ok(!detail.includes('api-klic') && !detail.includes('/api/v1'), 'detail bez starých klíčů');
-    assert.ok(detail.includes(`/nastaveni/eshopy/${ctx.shop.id}/eshop-klic/vytvorit`), 'detail vydává klíč pro /api/eshop');
+    assert.ok(detail.includes(`action="${adr(ctx.shop, '/eshop-klic/vytvorit')}"`), 'detail vydává klíč pro /api/eshop');
   });
 });
 
@@ -218,25 +242,41 @@ describe('nastavení: klíče pro /api/eshop a tajemství pro balíky', () => {
 
 describe('detail e-shopu po záložkách', () => {
   const detail = async (q = '') => {
-    const res = await get(`/nastaveni/eshopy/${ctx.shop.id}${q}`);
+    const res = await get(adr(ctx.shop, q));
     assert.equal(res.status, 200, q);
     return res.text();
   };
 
+  test('stará adresa přesměruje na veřejnou i s dotazem, nesprávce se ID nedozví, neznámé veřejné ID je 404', async () => {
+    for (const q of ['', '?tab=napojeni', '?tab=zakladni&upravit=1']) {
+      const res = await get(stara(ctx.shop, q));
+      assert.equal(res.status, 302, q);
+      assert.equal(res.headers.get('location'), adr(ctx.shop, q), q);
+    }
+    const bezny = await fetch(BASE + stara(ctx.shop), { headers: { cookie: ctx.beznyCookie }, redirect: 'manual' });
+    assert.equal(bezny.status, 403, 'nesprávce dostane 403, ne přesměrování');
+    assert.equal(bezny.headers.get('location'), null);
+    assert.ok(!(await bezny.text()).includes(ctx.shop.public_id));
+
+    assert.equal((await get(`/nastaveni/eshopy/${NEZNAME_VEREJNE_ID}`)).status, 404);
+    assert.equal((await post(`/nastaveni/eshopy/${NEZNAME_VEREJNE_ID}/zakladni`, { name: 'x', active: '1' })).status, 404);
+  });
+
   test('bez ?tab= i s neznámým klíčem se otevřou Základní informace', async () => {
     for (const q of ['', '?tab=nesmysl', '?tab=identita&tab=zakladni']) {
       const html = await detail(q);
-      assert.ok(html.includes(`action="/nastaveni/eshopy/${ctx.shop.id}/zakladni"`), `${q}: formulář základních informací`);
+      assert.ok(html.includes(`action="${adr(ctx.shop, '/zakladni')}"`), `${q}: formulář základních informací`);
       assert.ok(/class="tab active" aria-current="page">Základní informace</.test(html), `${q}: aktivní záložka`);
       assert.match(html, /<input[^>]*name="active"[^>]*checked/, `${q}: přepínač je předvyplněný stavem e-shopu`);
-      assert.ok(!html.includes(`/nastaveni/eshopy/${ctx.shop.id}/identita"`), `${q}: identita je na jiné záložce`);
+      assert.ok(!html.includes(`${adr(ctx.shop, '/identita')}"`), `${q}: identita je na jiné záložce`);
+      assert.doesNotMatch(html, stareId(ctx.shop), `${q}: staré id e-shopu v odkazech není`);
     }
   });
 
   test('každá záložka ukazuje svůj obsah a vrací na sebe', async () => {
     const markery = {
       identita:     'name="email_from_name"',
-      napojeni:     `/nastaveni/eshopy/${ctx.shop.id}/eshop-klic/vytvorit`,
+      napojeni:     adr(ctx.shop, '/eshop-klic/vytvorit'),
       expedice:     'name="warehouse_email"',
       marketing:    'name="marketing_margin_pct"',
       healthchecky: 'id="modalAddCheck"',
@@ -245,16 +285,17 @@ describe('detail e-shopu po záložkách', () => {
       const html = await detail(`?tab=${tab}`);
       assert.ok(html.includes(marker), `${tab} má svůj obsah`);
       assert.ok(html.includes('class="tab active" aria-current="page">'), `${tab} má aktivní záložku`);
-      assert.ok(!html.includes(`action="/nastaveni/eshopy/${ctx.shop.id}/zakladni"`), `${tab} nemá formulář základních informací`);
+      assert.ok(!html.includes(`action="${adr(ctx.shop, '/zakladni')}"`), `${tab} nemá formulář základních informací`);
+      assert.doesNotMatch(html, stareId(ctx.shop), `${tab}: staré id e-shopu v odkazech není`);
     }
     const health = await detail('?tab=healthchecky');
-    assert.ok(health.includes(`value="/nastaveni/eshopy/${ctx.shop.id}?tab=healthchecky"`), 'healthchecky se vrací na svou záložku');
+    assert.ok(health.includes(`value="${adr(ctx.shop, '?tab=healthchecky')}"`), 'healthchecky se vrací na svou záložku');
   });
 
   test('režim úprav: tužka jen u záložek s formulářem, ?upravit=1 otevře pole, chyba cizího formuláře ne', async () => {
     let html = await detail('?tab=zakladni');
     assert.ok(html.includes('data-rezim="zobrazeni"'), 'výchozí je zobrazení');
-    assert.ok(html.includes(`href="/nastaveni/eshopy/${ctx.shop.id}?tab=zakladni&amp;upravit=1" class="btn btn-outline btn-ikona upravit-otevrit"`), 'tužka vede bez JS na ?upravit=1');
+    assert.ok(html.includes(`href="${adr(ctx.shop, '?tab=zakladni&amp;upravit=1')}" class="btn btn-outline btn-ikona upravit-otevrit"`), 'tužka vede bez JS na ?upravit=1');
     assert.ok(html.includes('form="formZakladni" class="btn btn-primary upravit-ulozit"'), 'Uložit míří na formulář záznamu');
     assert.ok(html.includes('id="formZakladni" class="upravitelne"'), 'formulář záznamu je označený');
 
@@ -275,24 +316,26 @@ describe('detail e-shopu po záložkách', () => {
   });
 
   test('Základní informace: název, URL a stav se uloží, slug zůstane', async () => {
-    let res = await post(`/nastaveni/eshopy/${ctx.shop.id}/zakladni`, { name: `Nový název ${r}`, url: 'https://novy.example.invalid', slug: 'podvrzeny' });
-    assert.equal(res.headers.get('location'), `/nastaveni/eshopy/${ctx.shop.id}?tab=zakladni&saved=1`);
+    let res = await post(adr(ctx.shop, '/zakladni'), { name: `Nový název ${r}`, url: 'https://novy.example.invalid', slug: 'podvrzeny' });
+    assert.equal(res.headers.get('location'), adr(ctx.shop, '?tab=zakladni&saved=1'));
     let [s] = await sql`SELECT name, url, active, slug FROM shops WHERE id = ${ctx.shop.id}`;
     assert.equal(s.name, `Nový název ${r}`);
     assert.equal(s.url, 'https://novy.example.invalid');
     assert.equal(s.active, false, 'bez pole active je e-shop vypnutý');
     assert.equal(s.slug, ctx.shop.slug, 'slug se podvrženým polem nemění');
 
-    res = await post(`/nastaveni/eshopy/${ctx.shop.id}/zakladni`, { name: ctx.shop.name, url: ctx.shop.url, active: '1' });
+    // Formulář otevřený před přechodem posílá na starou adresu: projde a vrátí na veřejnou.
+    res = await post(stara(ctx.shop, '/zakladni'), { name: ctx.shop.name, url: ctx.shop.url, active: '1' });
     assert.equal(res.status, 302);
+    assert.equal(res.headers.get('location'), adr(ctx.shop, '?tab=zakladni&saved=1'));
     [s] = await sql`SELECT name, url, active FROM shops WHERE id = ${ctx.shop.id}`;
     assert.deepEqual([s.name, s.url, s.active], [ctx.shop.name, ctx.shop.url, true]);
 
-    res = await post(`/nastaveni/eshopy/${ctx.shop.id}/zakladni`, { name: '   ', active: '1' });
-    assert.equal(res.headers.get('location'), `/nastaveni/eshopy/${ctx.shop.id}?tab=zakladni&error=zakladni-nazev&upravit=1`);
+    res = await post(adr(ctx.shop, '/zakladni'), { name: '   ', active: '1' });
+    assert.equal(res.headers.get('location'), adr(ctx.shop, '?tab=zakladni&error=zakladni-nazev&upravit=1'));
     for (const url of ['example.invalid', 'ftp://example.invalid', 'https://a b']) {
-      res = await post(`/nastaveni/eshopy/${ctx.shop.id}/zakladni`, { name: 'x', url, active: '1' });
-      assert.equal(res.headers.get('location'), `/nastaveni/eshopy/${ctx.shop.id}?tab=zakladni&error=zakladni-url&upravit=1`, url);
+      res = await post(adr(ctx.shop, '/zakladni'), { name: 'x', url, active: '1' });
+      assert.equal(res.headers.get('location'), adr(ctx.shop, '?tab=zakladni&error=zakladni-url&upravit=1'), url);
     }
     [s] = await sql`SELECT name, url, active FROM shops WHERE id = ${ctx.shop.id}`;
     assert.deepEqual([s.name, s.url, s.active], [ctx.shop.name, ctx.shop.url, true], 'neplatná data nic nezapsala');
@@ -311,8 +354,8 @@ describe('detail e-shopu po záložkách', () => {
       ['expedice', { warehouse_email: 'a@example.invalid', warehouse_dispatch_since: '2026-02-30' }, 'sklad-datum'],
     ];
     for (const [zalozka, telo, kod] of pripady) {
-      const res = await post(`/nastaveni/eshopy/${id}/${zalozka}`, telo);
-      assert.equal(res.headers.get('location'), `/nastaveni/eshopy/${id}?tab=${zalozka}&error=${kod}&upravit=1`, kod);
+      const res = await post(adr(ctx.shop, `/${zalozka}`), telo);
+      assert.equal(res.headers.get('location'), adr(ctx.shop, `?tab=${zalozka}&error=${kod}&upravit=1`), kod);
     }
     const [po] = await sql`SELECT email_from_address, color_primary, warehouse_email, warehouse_email_bcc FROM shops WHERE id = ${id}`;
     assert.deepEqual(po, pred);
@@ -324,18 +367,18 @@ describe('detail e-shopu po záložkách', () => {
       const res = await post('/nastaveni/eshopy/vytvorit', { name: 'Zlá URL', slug, url });
       assert.equal(res.headers.get('location'), '/nastaveni/eshopy?error=url', url);
     }
-    const res = await post(`/nastaveni/eshopy/${ctx.shop.id}/zakladni`, { name: ctx.shop.name, url: 'https://x.example.invalid/"<img>', active: '1' });
-    assert.equal(res.headers.get('location'), `/nastaveni/eshopy/${ctx.shop.id}?tab=zakladni&error=zakladni-url&upravit=1`);
+    const res = await post(adr(ctx.shop, '/zakladni'), { name: ctx.shop.name, url: 'https://x.example.invalid/"<img>', active: '1' });
+    assert.equal(res.headers.get('location'), adr(ctx.shop, '?tab=zakladni&error=zakladni-url&upravit=1'));
     assert.equal((await sql`SELECT 1 FROM shops WHERE slug = ${slug}`).length, 0);
   });
 
   test('Toneráček zůstane aktivní, i když formulář active nepošle', async () => {
     const [pred] = await sql`SELECT name, url, active FROM shops WHERE id = ${ctx.toneracek.id}`;
-    const res = await post(`/nastaveni/eshopy/${ctx.toneracek.id}/zakladni`, { name: pred.name, url: pred.url });
-    assert.equal(res.headers.get('location'), `/nastaveni/eshopy/${ctx.toneracek.id}?tab=zakladni&saved=1`);
+    const res = await post(adr(ctx.toneracek, '/zakladni'), { name: pred.name, url: pred.url });
+    assert.equal(res.headers.get('location'), adr(ctx.toneracek, '?tab=zakladni&saved=1'));
     const [po] = await sql`SELECT active FROM shops WHERE id = ${ctx.toneracek.id}`;
     assert.equal(po.active, pred.active);
-    const html = await (await get(`/nastaveni/eshopy/${ctx.toneracek.id}?tab=zakladni`)).text();
+    const html = await (await get(adr(ctx.toneracek, '?tab=zakladni'))).text();
     assert.ok(/name="active"[^>]*disabled/.test(html), 'přepínač Toneráčku je zašedlý');
   });
 
@@ -347,19 +390,23 @@ describe('detail e-shopu po záložkách', () => {
     assert.ok((await (await get('/nastaveni/eshopy?error=missing')).text()).includes('slug smí mít jen malá písmena'));
 
     // Databáze slug nehlídá (starší řádky) – šablona ho musí escapovat sama.
-    const [divny] = await sql`INSERT INTO shops (slug, name, url, active) VALUES (${`x<b>${r}`}, 'Divný slug', '', TRUE) RETURNING id`;
+    const [divny] = await sql`INSERT INTO shops (slug, name, url, active) VALUES (${`x<b>${r}`}, 'Divný slug', '', TRUE) RETURNING id, public_id`;
     uklid.shops.push(divny.id);
-    const html = await (await get(`/nastaveni/eshopy/${divny.id}`)).text();
+    const html = await (await get(adr(divny))).text();
     assert.ok(html.includes(`x&lt;b&gt;${r}`), 'slug je escapovaný');
     assert.ok(!html.includes(`x<b>${r}`), 'surový slug v HTML není');
   });
 
   test('nesprávce základní informace neuloží', async () => {
-    const res = await fetch(`${BASE}/nastaveni/eshopy/${ctx.shop.id}/zakladni`, {
-      method: 'POST', redirect: 'manual',
-      headers: { cookie: ctx.beznyCookie, 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ name: 'x', active: '1' }),
-    });
-    assert.equal(res.status, 403);
+    for (const zaklad of [adr(ctx.shop), stara(ctx.shop)]) {
+      const res = await fetch(`${BASE}${zaklad}/zakladni`, {
+        method: 'POST', redirect: 'manual',
+        headers: { cookie: ctx.beznyCookie, 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ name: 'x', active: '1' }),
+      });
+      assert.equal(res.status, 403, zaklad);
+    }
+    const [s] = await sql`SELECT name FROM shops WHERE id = ${ctx.shop.id}`;
+    assert.notEqual(s.name, 'x');
   });
 });

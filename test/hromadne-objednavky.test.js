@@ -2,7 +2,7 @@
 // v jednom PDF) a kadence expedice v nastavení e-shopu – proti běžícímu
 // serveru a lokální databázi. Ven nejde nic: odesílané objednávky nemají
 // výdejní místo, takže se zadrží dřív, než by se volal e-shop, Zásilkovna
-// nebo Resend.
+// nebo Resend. Nastavení e-shopu má v adrese veřejné ID (src/verejne-adresy.js).
 //
 //   DATABASE_URL=… TEST_BASE_URL=… SESSION_SECRET=… node --test test/hromadne-objednavky.test.js
 
@@ -10,6 +10,7 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, prihlas, pozadavky, serverBezi } from './pomocnici/server.js';
+import { verejna } from './pomocnici/verejne.js';
 
 const SEZNAM = '/ucetnictvi/objednavky';
 
@@ -31,6 +32,15 @@ describe('hromadné akce a kadence expedice', { skip: PRESKOCIT }, () => {
 
   const ids = (...objednavky) => objednavky.map(o => ['ids', o.id]);
   const parametry = (adresa) => Object.fromEntries(new URL(adresa, 'http://x').searchParams);
+  // Nastavení e-shopu: stará adresa s číselným id a veřejná adresa.
+  const staraNastaveni = (eshop) => `/nastaveni/eshopy/${eshop.id}`;
+  const nastaveni = async (eshop) => {
+    const adresa = await verejna(sql, staraNastaveni(eshop));
+    assert.match(adresa, /^\/nastaveni\/eshopy\/[0-9a-f]{32}$/, `${staraNastaveni(eshop)} má veřejnou adresu`);
+    return adresa;
+  };
+  // Je v HTML adresa nastavení se starým id? Za id nesmí pokračovat další znak id.
+  const maStarou = (html, eshop) => new RegExp(`${staraNastaveni(eshop)}(?![0-9A-Za-z])`).test(html);
 
   before(async () => {
     sql = postgres(lokalniDatabaze(), { max: 2, onnotice: () => {} });
@@ -125,6 +135,11 @@ describe('hromadné akce a kadence expedice', { skip: PRESKOCIT }, () => {
     assert.ok(kam.startsWith(`${SEZNAM}?`), kam);
     assert.equal(parametry(kam).error, 'sklad-email');
     assert.equal(parametry(kam).preskoceno, '1');
+
+    // Hláška v seznamu jednoho e-shopu odkáže na jeho nastavení s veřejným ID.
+    const html = await (await req.get(`${SEZNAM}?eshop=${bezSkladu.slug}&error=sklad-email`)).text();
+    assert.ok(html.includes(`href="${await nastaveni(bezSkladu)}?tab=expedice"`), 'odkaz na nastavení expedice s veřejným ID');
+    assert.ok(!maStarou(html, bezSkladu), 'bez adresy nastavení se starým id');
   });
 
   test('štítky: bez zásilky srozumitelná chyba, Zásilkovny se neptá', async () => {
@@ -138,32 +153,43 @@ describe('hromadné akce a kadence expedice', { skip: PRESKOCIT }, () => {
   });
 
   test('kadence se ukládá z nastavení e-shopu a ukáže se řečí obsluhy', async () => {
-    const adresa = `/nastaveni/eshopy/${shop.id}/expedice`;
+    const detail = await nastaveni(shop);
+    const adresa = `${detail}/expedice`;
     const zaklad = [['warehouse_email', 'sklad@example.invalid'], ['warehouse_email_bcc', ''], ['warehouse_dispatch_since', '']];
     const kadence = async () => (await sql`SELECT warehouse_dispatch_days, warehouse_dispatch_time FROM shops WHERE id = ${shop.id}`)[0];
 
     let res = await req.post(adresa, [...zaklad, ['kadence', '1'], ['warehouse_dispatch_days', '1'], ['warehouse_dispatch_days', '4'], ['warehouse_dispatch_time', '07:30']]);
-    assert.match(res.headers.get('location'), /saved=1/);
+    assert.equal(res.headers.get('location'), `${detail}?tab=expedice&saved=1`, 'zpět na veřejnou adresu nastavení');
     assert.deepEqual(await kadence(), { warehouse_dispatch_days: [1, 4], warehouse_dispatch_time: '07:30:00' });
 
-    const html = await (await req.get(`/nastaveni/eshopy/${shop.id}?tab=expedice`)).text();
+    // Stará adresa (upozornění, záložka) přesměruje na veřejnou i s dotazem.
+    const presmerovani = await req.get(`${staraNastaveni(shop)}?tab=expedice`);
+    assert.equal(presmerovani.status, 302);
+    assert.equal(presmerovani.headers.get('location'), `${detail}?tab=expedice`);
+
+    const html = await (await req.get(`${detail}?tab=expedice`)).text();
     assert.ok(html.includes('V pondělí a ve čtvrtek'));
     assert.match(html, /name="warehouse_dispatch_days" value="1" checked/);
     assert.match(html, /name="warehouse_dispatch_days" value="2">/);
     assert.match(html, /type="time"[^>]*value="07:30"[^>]*name="warehouse_dispatch_time"/);
+    assert.ok(html.includes(`action="${adresa}"`), 'formulář expedice posílá na veřejnou adresu');
+    assert.ok(!maStarou(html, shop), 'nastavení bez adresy se starým id');
 
     // Formulář bez skrytého kadence=1 (jiný formulář, stará stránka) kadenci nechá.
-    res = await req.post(adresa, zaklad);
+    // Stránka otevřená před nasazením posílá na starou adresu: projde taky.
+    res = await req.post(`${staraNastaveni(shop)}/expedice`, zaklad);
+    assert.equal(res.headers.get('location'), `${detail}?tab=expedice&saved=1`);
     assert.deepEqual(await kadence(), { warehouse_dispatch_days: [1, 4], warehouse_dispatch_time: '07:30:00' });
 
     res = await req.post(adresa, [...zaklad, ['kadence', '1'], ['warehouse_dispatch_days', '3'], ['warehouse_dispatch_time', '25:00']]);
+    assert.ok(res.headers.get('location').startsWith(`${detail}?`), res.headers.get('location'));
     assert.match(res.headers.get('location'), /error=sklad-cas/);
     assert.deepEqual(await kadence(), { warehouse_dispatch_days: [1, 4], warehouse_dispatch_time: '07:30:00' });
 
     // Nic nezaškrtnuto = jen ručně.
     res = await req.post(adresa, [...zaklad, ['kadence', '1'], ['warehouse_dispatch_time', '06:00']]);
     assert.deepEqual((await kadence()).warehouse_dispatch_days, []);
-    const rucne = await (await req.get(`/nastaveni/eshopy/${shop.id}?tab=expedice`)).text();
+    const rucne = await (await req.get(`${detail}?tab=expedice`)).text();
     assert.ok(rucne.includes('Jen ručně – automat neposílá'));
   });
 });

@@ -37,6 +37,10 @@ describe('vzory adres', () => {
     assert.equal(adresaVzoru('/prace/ukoly/:id/stav')?.tabulka, 'tasks');
     assert.equal(adresaVzoru('/lide/mzdy/:id')?.tabulka, 'hr_payroll_runs');
     assert.equal(adresaVzoru('/lide/tym/:id'), null, 'Tým má vlastní veřejné ID (users.public_id, 12 znaků)');
+    assert.equal(adresaVzoru('/obchod/sklad/doklady/:did')?.param, 'did');
+    assert.equal(adresaVzoru('/obchod/sklad/karty/:id/vazby')?.tabulka, 'sklad_polozky');
+    assert.equal(adresaVzoru('/obchod/sklad/karty/hledat'), null);
+    assert.equal(adresaVzoru('/nastaveni/eshopy/:id/marketing/zdroj/:platform/overit')?.tabulka, 'shops');
   });
   test('každá položka má prefix končící lomítkem a index segmentu s parametrem', () => {
     for (const a of VEREJNE_ADRESY) {
@@ -104,8 +108,8 @@ describe('veřejné adresy detailů proti serveru', { skip: PRESKOCIT }, () => {
     const [u] = await sql`
       INSERT INTO receipts (vendor, total_amount, receipt_date, number) VALUES (${`Prodejce VA ${r}`}, 50, CURRENT_DATE, ${`VAU${r}`}) RETURNING id`;
     f.uctenka = u.id;
-    // Mzdy a Ekonomika jsou defaultDeny: ani správce je bez výslovného povolení nevidí.
-    admin = await clovek('Admin', { admin: true, povolit: ['lide.mzdy', 'lide.ekonomika'] });
+    // Mzdy, Ekonomika a Sklad jsou defaultDeny: ani správce je bez výslovného povolení nevidí.
+    admin = await clovek('Admin', { admin: true, povolit: ['lide.mzdy', 'lide.ekonomika', 'obchod.sklad'] });
     omezeny = await clovek('Omezeny', { povolit: ['ucetnictvi.vydane-faktury'], eshopy: [f.a] });
     // Po jednom záznamu za každou adresu ze seznamu (test „každá adresa…“).
     f.prijata = `va-fp-${r}`;
@@ -144,10 +148,16 @@ describe('veřejné adresy detailů proti serveru', { skip: PRESKOCIT }, () => {
     await sql`INSERT INTO tasks (id, summary, project_id) VALUES (${f.ukol}, ${`Úkol VA ${r}`}, ${f.projekt})`;
     f.mzda = `va-mz-${r}`;
     await sql`INSERT INTO hr_payroll_runs (id, user_id, period) VALUES (${f.mzda}, ${admin.id}, '2099-01-01')`;
+    const [karta] = await sql`INSERT INTO sklad_polozky (kod, nazev) VALUES (${`VA${r}`.toUpperCase()}, ${`Karta VA ${r}`}) RETURNING id`;
+    f.karta = karta.id;
+    const [doklad] = await sql`INSERT INTO sklad_doklady (cislo, druh) VALUES (${`VAD${r}`}, 'oprava') RETURNING id`;
+    f.doklad = doklad.id;
   });
 
   after(async () => {
     if (!sql) return;
+    if (f.doklad) await sql`DELETE FROM sklad_doklady WHERE id = ${f.doklad}`;
+    if (f.karta) await sql`DELETE FROM sklad_polozky WHERE id = ${f.karta}`;
     await sql`DELETE FROM hr_payroll_runs WHERE id = ${f.mzda ?? ''}`;
     await sql`DELETE FROM tasks WHERE id = ${f.ukol ?? ''}`;
     if (f.sablona) await sql`DELETE FROM recurring_invoices WHERE id = ${f.sablona}`;
@@ -204,6 +214,9 @@ describe('veřejné adresy detailů proti serveru', { skip: PRESKOCIT }, () => {
     '/projekty/sablony/:sid': f.sablona,
     '/prace/ukoly/:id': f.ukol,
     '/lide/mzdy/:id': f.mzda,
+    '/obchod/sklad/karty/:id': f.karta,
+    '/obchod/sklad/doklady/:did': f.doklad,
+    '/nastaveni/eshopy/:id': f.a,
   });
 
   test('každá adresa ze seznamu: stará přesměruje na veřejnou a ta otevře detail', async () => {
@@ -269,7 +282,7 @@ describe('veřejné adresy detailů proti serveru', { skip: PRESKOCIT }, () => {
     const stranky = ['/ucetnictvi/vydane-faktury', '/ucetnictvi/prijate-faktury', '/ucetnictvi/uctenky', '/ucetnictvi/objednavky',
       '/ucetnictvi/zalohove-faktury', '/ucetnictvi/poptavky', '/ucetnictvi/vydane-nabidky', '/ucetnictvi/vydane-poptavky',
       '/ucetnictvi/prijate-nabidky', '/ucetnictvi/vydane-objednavky', '/ucetnictvi/banka', '/ucetnictvi/upominky', '/',
-      '/crm/firmy', '/crm/kontakty', '/crm/pletarky', '/projekty', '/projekty/sablony', '/monitoring', '/prace/ukoly', '/prace/vykazy', '/lide/mzdy', '/lide/ekonomika', '/crm/prehled', '/obchod/prehled', '/prace/prehled', '/monitoring/prehled'];
+      '/crm/firmy', '/crm/kontakty', '/crm/pletarky', '/projekty', '/projekty/sablony', '/monitoring', '/prace/ukoly', '/prace/vykazy', '/lide/mzdy', '/lide/ekonomika', '/obchod/sklad', '/obchod/sklad?tab=doklady', '/nastaveni/eshopy', '/crm/prehled', '/obchod/prehled', '/prace/prehled', '/monitoring/prehled'];
     // I detaily: odkazy na navázané doklady a formuláře akcí.
     const zaznamy = zaznamPodleVzoru();
     for (const a of VEREJNE_ADRESY) {

@@ -53,6 +53,9 @@ export const VEREJNE_ADRESY = Object.freeze([
   { vzor: '/projekty/sablony/:sid', tabulka: 'recurring_invoices', cislo: true },
   { vzor: '/prace/ukoly/:id', tabulka: 'tasks' },
   { vzor: '/lide/mzdy/:id', tabulka: 'hr_payroll_runs' },
+  { vzor: '/obchod/sklad/karty/:id', tabulka: 'sklad_polozky', cislo: true },
+  { vzor: '/obchod/sklad/doklady/:did', tabulka: 'sklad_doklady', cislo: true },
+  { vzor: '/nastaveni/eshopy/:id', tabulka: 'shops', cislo: true },
 ].map((a) => {
   const i = a.vzor.lastIndexOf('/:');
   return Object.freeze({

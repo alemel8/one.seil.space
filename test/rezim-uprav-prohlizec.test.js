@@ -54,7 +54,9 @@ describe('režim úprav v prohlížeči', { skip: PRESKOCIT }, () => {
     const [shop] = await sql`INSERT INTO shops (slug, name, url, active, email_from_name, email_from_address)
       VALUES (${`rezim-${r}`}, ${`Režim ${r}`}, 'https://example.invalid', TRUE, 'Režim', 'noreply@example.invalid') RETURNING id`;
     shopId = shop.id;
-    eshop = `/nastaveni/eshopy/${shopId}`;
+    // Nastavení e-shopu má v adrese veřejné ID (src/verejne-adresy.js), prohlížeč po přesměrování ukazuje to.
+    eshop = await verejna(sql, `/nastaveni/eshopy/${shopId}`);
+    assert.match(eshop, /^\/nastaveni\/eshopy\/[0-9a-f]{32}$/);
     fakturaId = `rezimfak${r}`;
     await sql`INSERT INTO accounting_invoices (id, type, number, supplier, amount, vat_amount, total_amount, currency, issue_date, status)
       VALUES (${fakturaId}, 'received', ${`PF-${r}`}, ${`Dodavatel ${r}`}, 100, 21, 121, 'CZK', '2026-02-02', 'Nezaplacena')`;

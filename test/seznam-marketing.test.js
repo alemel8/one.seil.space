@@ -1,6 +1,7 @@
 // Seznamy a přehled sekce Marketing: stránkování ručních nákladů a běhů syncu,
 // návrat po smazání v řádku, stránky přehledu v liště, výběr e-shopu a odkazy
-// podle práv. Čísla přehledu hlídá test/marketing-route.test.js.
+// podle práv. Čísla přehledu hlídá test/marketing-route.test.js. Nastavení
+// e-shopu má v adrese veřejné ID (src/verejne-adresy.js), odkazy ho nesou.
 //
 //   DATABASE_URL=… TEST_BASE_URL=… SESSION_SECRET=… node --test test/seznam-marketing.test.js
 
@@ -9,6 +10,7 @@ import assert from 'node:assert/strict';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, prihlas, pozadavky, serverBezi } from './pomocnici/server.js';
 import { overSeznam, odkazStrany } from './pomocnici/seznamy.js';
+import { verejna } from './pomocnici/verejne.js';
 import { vykresliStranku } from './pomocnici/render.js';
 import { rozsahCesky } from '../src/marketing/obdobi.js';
 import { strankovani } from '../src/strankovani.js';
@@ -94,6 +96,9 @@ describe('seznamy a přehled Marketingu', { skip: PRESKOCIT }, () => {
   let shop;
   let shopMazani;
   let shopPrazdny;
+  // Nastavení e-shopu `shop`: adresa s veřejným ID a staré (číselné) id v HTML.
+  let nastaveniShopu;
+  let stareNastaveni;
   let idsNakladu;
   let idsMazani;
   let behy;
@@ -143,6 +148,9 @@ describe('seznamy a přehled Marketingu', { skip: PRESKOCIT }, () => {
     shop = await zalozEshop('seznam');
     shopMazani = await zalozEshop('mazani');
     shopPrazdny = await zalozEshop('prazdny');
+    nastaveniShopu = await verejna(sql, `/nastaveni/eshopy/${shop.id}`);
+    assert.match(nastaveniShopu, /^\/nastaveni\/eshopy\/[0-9a-f]{32}$/);
+    stareNastaveni = new RegExp(`/nastaveni/eshopy/${shop.id}(?![0-9A-Za-z])`);
 
     // Shodný klíč řazení: pořadí mezi stranami drží jen id.
     idsNakladu = await zalozNaklady(shop.id, POCET_NAKLADU);
@@ -335,7 +343,10 @@ describe('seznamy a přehled Marketingu', { skip: PRESKOCIT }, () => {
   });
 
   test('detail e-shopu dál ukazuje jen posledních 5 běhů a odkaz na všechny', async () => {
-    const html = await nacti(req, `/nastaveni/eshopy/${shop.id}?tab=marketing`);
+    const stara = await req.get(`/nastaveni/eshopy/${shop.id}?tab=marketing`);
+    assert.equal(stara.status, 302, 'stará adresa přesměruje');
+    assert.equal(stara.headers.get('location'), `${nastaveniShopu}?tab=marketing`);
+    const html = await nacti(req, `${nastaveniShopu}?tab=marketing`);
     const pet = behy.map(b => b.id).sort((a, b) => b - a).slice(0, 5);
     assert.deepEqual(behy.filter(b => html.includes(b.error)).map(b => b.id).sort((a, b) => b - a), pet);
     assert.ok(html.includes('Všechny běhy'));
@@ -400,7 +411,8 @@ describe('seznamy a přehled Marketingu', { skip: PRESKOCIT }, () => {
     let html = await nacti(req, prehled());
     assert.ok(html.includes(`href="/marketing/naklady?eshop=${shop.slug}" data-s-eshopem="/marketing/naklady"`));
     assert.ok(html.includes(`href="/marketing/sync?eshop=${shop.slug}" data-s-eshopem="/marketing/sync"`));
-    assert.ok(html.includes(`href="/nastaveni/eshopy/${shop.id}?tab=marketing" data-napojeni`));
+    assert.ok(html.includes(`href="${nastaveniShopu}?tab=marketing" data-napojeni`), 'napojení vede na nastavení s veřejným ID');
+    assert.doesNotMatch(html, stareNastaveni, 'staré id v odkazech není');
 
     html = await nacti(req, `/marketing?${OBDOBI}`);
     assert.ok(html.includes('href="/marketing/naklady" data-s-eshopem="/marketing/naklady"'));
@@ -428,11 +440,14 @@ describe('seznamy a přehled Marketingu', { skip: PRESKOCIT }, () => {
 
   const odkazNaklady = () => `href="/marketing/naklady?eshop=${shop.slug}"`;
   const odkazSync = () => `href="/marketing/sync?eshop=${shop.slug}"`;
-  const odkazNastaveni = () => `href="/nastaveni/eshopy/${shop.id}?tab=marketing"`;
+  // Odkaz do nastavení e-shopu má veřejné ID; kde odkaz být nemá, nesmí tam být
+  // ani se starým id (stareNastaveni).
+  const odkazNastaveni = () => `href="${nastaveniShopu}?tab=marketing"`;
 
   test('správce vidí ruční náklady, synchronizaci, napojení i odkazy na faktury', async () => {
     const html = await nacti(req, prehled());
     for (const o of [odkazNaklady(), odkazSync(), odkazNastaveni()]) assert.ok(html.includes(o), o);
+    assert.doesNotMatch(html, stareNastaveni, 'staré id v odkazech není');
     assert.ok(html.includes('Nastavení napojení'));
     assert.ok(html.includes('data-mk-faktury data-odkazy'), 'faktury v tabulce vedou na doklad');
   });
@@ -442,6 +457,7 @@ describe('seznamy a přehled Marketingu', { skip: PRESKOCIT }, () => {
     assert.ok(html.includes(odkazNaklady()));
     assert.ok(html.includes(odkazSync()));
     assert.ok(!html.includes(odkazNastaveni()));
+    assert.doesNotMatch(html, stareNastaveni);
     assert.ok(!html.includes('data-napojeni'));
     assert.ok(!html.includes('Nastavení napojení'));
   });
@@ -475,13 +491,19 @@ describe('seznamy a přehled Marketingu', { skip: PRESKOCIT }, () => {
   });
 
   test('správce s odebraným nastavením e-shopů odkaz nevidí', async () => {
+    // S právem synchronizace do nastavení odkazuje (veřejné ID), bez něj ne.
+    const syncSPravem = await nacti(req, `/marketing/sync?eshop=${shop.slug}`);
+    assert.ok(syncSPravem.includes(odkazNastaveni()), 'synchronizace vede do nastavení s veřejným ID');
+    assert.doesNotMatch(syncSPravem, stareNastaveni, 'staré id v odkazech není');
     try {
       await odeberPrava(spravce.id, ['nastaveni.eshopy']);
       const html = await nacti(req, prehled());
       assert.ok(!html.includes(odkazNastaveni()));
+      assert.doesNotMatch(html, stareNastaveni);
       assert.ok(!html.includes('data-napojeni'));
       const sync = await nacti(req, `/marketing/sync?eshop=${shop.slug}`);
       assert.ok(!sync.includes(odkazNastaveni()));
+      assert.doesNotMatch(sync, stareNastaveni);
       assert.ok(sync.includes('Nastavení → Eshopy (správce)'));
     } finally {
       await vratPrava(spravce.id);

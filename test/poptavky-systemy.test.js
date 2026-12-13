@@ -6,7 +6,8 @@
 //
 // Postavy: P správce se Všemi systémy, A2 správce bez nich, R člen týmu
 // přiřazený k systému A, S člen bez systému, N bez práva na Přijaté poptávky,
-// X neaktivní. Systémy A (člověk R), B a C (nikdo).
+// X neaktivní. Systémy A (člověk R), B a C (nikdo). Poptávka i nastavení
+// e-shopu mají v adrese veřejné ID (src/verejne-adresy.js).
 //
 //   DATABASE_URL=postgresql://…@127.0.0.1/… TEST_BASE_URL=http://127.0.0.1:3999 \
 //   SESSION_SECRET=<stejný jako server> node --test test/poptavky-systemy.test.js
@@ -100,6 +101,34 @@ describe('poptávky po systémech proti serveru', { skip: PRESKOCIT }, () => {
     return Number(/data-pocitadlo="(\d+)"/.exec(blok ?? '')?.[1]);
   };
   const odznak = (html, popisek) => Number(new RegExp(`>${popisek} <span class="tab-pocet">(\\d+)</span>`).exec(html)?.[1]);
+  // Nastavení systému (e-shopu): stará adresa s číselným id a veřejná adresa.
+  const staraNastaveni = (s) => `/nastaveni/eshopy/${s.id}`;
+  const nastaveniSystemu = async (s) => {
+    const adresa = await verejna(sql, staraNastaveni(s));
+    assert.match(adresa, /^\/nastaveni\/eshopy\/[0-9a-f]{32}$/, `${staraNastaveni(s)} má veřejnou adresu`);
+    return adresa;
+  };
+  /** Formulář Poptávky v nastavení systému (veřejná adresa): kam posílá a s jakými hodnotami. */
+  const formularNastaveni = async (s) => {
+    const detail = await nastaveniSystemu(s);
+    const res = await u.P.req.get(`${detail}?tab=poptavky&upravit=1`);
+    assert.equal(res.status, 200, detail);
+    const html = await res.text();
+    const akce = /<form method="post" action="([^"]+)" id="formPoptavky"/.exec(html)?.[1];
+    assert.equal(akce, `${detail}/poptavky`, 'formulář posílá na veřejnou adresu');
+    assert.ok(!new RegExp(`${staraNastaveni(s)}(?![0-9A-Za-z])`).test(html), 'nastavení bez adresy se starým id');
+    return { detail, akce, pole: hodnotyFormulare(html, 'formPoptavky') };
+  };
+  // Cizí záznam: nenalezený (nebo odepřený) bez přesměrování a bez jeho veřejného ID v těle.
+  async function neprozradi(kdo, stara, status, popis) {
+    const nova = await verejna(sql, stara);
+    assert.notEqual(nova, stara, `${stara} má veřejnou adresu`);
+    const res = await kdo.req.get(stara);
+    assert.equal(res.status, status, popis);
+    assert.equal(res.headers.get('location'), null, `${popis}: bez přesměrování`);
+    assert.ok(!(await res.text()).includes(nova.split(/[/?]/)[3]), `${popis}: bez veřejného ID`);
+    assert.equal((await kdo.req.get(nova)).status, status, `${popis} (veřejná adresa)`);
+  }
   // Čeká, až na zámek spojení s daným pid začne čekat jiné spojení. Pid je v clusteru
   // jedinečný, takže souběžné běhy v jiných testovacích databázích nepletou.
   const ceka = async (pid) => {
@@ -290,9 +319,9 @@ describe('poptávky po systémech proti serveru', { skip: PRESKOCIT }, () => {
 
     // Stará adresa cizí poptávky taky nenalezena: přesměrování na veřejnou adresu
     // by prozradilo veřejné ID poptávky, kterou nevidí (src/verejne-adresy.js, bod 2).
-    for (const x of [pop.b, pop.s]) assert.equal((await u.R.req.get(`${CESTA}/${x.id}`)).status, 404, `stará adresa ${x.cislo}`);
-    assert.equal((await u.A2.req.get(`${CESTA}/${pop.b.id}`)).status, 404, 'stará adresa, správce bez Všech systémů');
-    assert.equal((await u.R.req.get(`${CESTA}/${b}/nabidka/nahled`)).status, 404, 'stará adresa náhledu nabídky');
+    for (const x of [pop.b, pop.s]) await neprozradi(u.R, `${CESTA}/${x.id}`, 404, `stará adresa ${x.cislo}`);
+    await neprozradi(u.A2, `${CESTA}/${pop.b.id}`, 404, 'stará adresa, správce bez Všech systémů');
+    await neprozradi(u.R, `${CESTA}/${b}/nabidka/nahled`, 404, 'stará adresa náhledu nabídky');
   });
 
   test('přílohy: cizí poptávka nenalezená jako její detail, vlastní systém 200, bez práva 403', async () => {
@@ -509,12 +538,13 @@ describe('poptávky po systémech proti serveru', { skip: PRESKOCIT }, () => {
           VALUES (${id}, ${`SYS${r}-zamek`}, ${sys.C.id}, 'eshop', ${`Zamek ${r}`}, ${`zamek-${r}@example.invalid`}, CURRENT_DATE + 365)`,
       });
       drzitele.push(zalozeni);
-      const pole = hodnotyFormulare(
-        await (await u.P.req.get(`/nastaveni/eshopy/${sys.C.id}?tab=poptavky&upravit=1`)).text(), 'formPoptavky');
-      const ulozeni = u.P.req.post(`/nastaveni/eshopy/${sys.C.id}/poptavky`, { ...pole, vyrizuje: u.S.public_id });
+      const { detail, akce, pole } = await formularNastaveni(sys.C);
+      const ulozeni = u.P.req.post(akce, { ...pole, vyrizuje: u.S.public_id });
       assert.equal(await ceka(zalozeni.pid), true, 'uložení nastavení čeká na zámek systému');
       await zalozeni.pustit();
-      assert.match((await ulozeni).headers.get('location'), /saved=1&prevedeno=[1-9]\d*/);
+      const kam = (await ulozeni).headers.get('location');
+      assert.ok(kam.startsWith(`${detail}?`), `${kam}: zpět na veřejnou adresu nastavení`);
+      assert.match(kam, /saved=1&prevedeno=[1-9]\d*/);
       assert.equal((await poptavka(id)).vyrizuje, u.S.id, 'poptávka založená během čekání přešla na nového člověka');
 
       // 2) Rozepsané uložení nastavení (výhradní zámek, nový člověk ještě nepotvrzený):
@@ -545,7 +575,7 @@ describe('poptávky po systémech proti serveru', { skip: PRESKOCIT }, () => {
     assert.deepEqual(await prijemci(null), [u.P.id], 'poptávka bez e-shopu: jednatel');
 
     // Neaktivní nebo bez práva = jako nikdo; nastavení systému to u člověka řekne.
-    const nastaveniC = async () => (await u.P.req.get(`/nastaveni/eshopy/${sys.C.id}?tab=poptavky`)).text();
+    const nastaveniC = async () => (await u.P.req.get(`${await nastaveniSystemu(sys.C)}?tab=poptavky`)).text();
     await sql`UPDATE shop_poptavky SET vyrizuje = ${u.X.id} WHERE shop_id = ${sys.C.id}`;
     assert.deepEqual(await prijemci(sys.C.id), [u.P.id], 'neaktivní člověk systému');
     assert.match(await nastaveniC(), /\(neaktivní\): nové poptávky nedostane/);
@@ -641,15 +671,25 @@ describe('poptávky po systémech proti serveru', { skip: PRESKOCIT }, () => {
   test('výměna člověka systému převede jeho a nepřiřazené poptávky, cizí nechá; bez člověka je uvolní', async () => {
     const nepr = await vloz('a0', { shop: sys.A.id });
     const cizi = await vloz('ap', { shop: sys.A.id, vyrizuje: u.P.id });
-    const nastaveni = async () => hodnotyFormulare(
-      await (await u.P.req.get(`/nastaveni/eshopy/${sys.A.id}?tab=poptavky&upravit=1`)).text(), 'formPoptavky');
-
-    const pole = await nastaveni();
+    const nastaveni = async () => (await formularNastaveni(sys.A)).pole;
+    const { detail, akce, pole } = await formularNastaveni(sys.A);
     assert.equal(pole.vyrizuje, u.R.public_id, 'formulář nese současného člověka');
-    const chyba = await u.P.req.post(`/nastaveni/eshopy/${sys.A.id}/poptavky`, { ...pole, vyrizuje: u.N.public_id });
-    assert.match(chyba.headers.get('location'), /error=poptavky-vyrizuje/, 'člověk bez práva na Přijaté poptávky ne');
 
-    const res = await u.P.req.post(`/nastaveni/eshopy/${sys.A.id}/poptavky`, { ...pole, vyrizuje: u.S.public_id });
+    // Člověk systému nastavení neotevře ani neuloží (jen správce), pod starou ani
+    // veřejnou adresou; z odpovědi se veřejné ID nastavení nedozví.
+    for (const s of [sys.A, sys.B]) await neprozradi(u.R, `${staraNastaveni(s)}?tab=poptavky`, 403, `člověk systému: nastavení ${s.name}`);
+    for (const cesta of [akce, `${staraNastaveni(sys.A)}/poptavky`]) {
+      assert.equal((await u.R.req.post(cesta, { ...pole, vyrizuje: u.R.public_id })).status, 403, cesta);
+    }
+    assert.equal((await sql`SELECT vyrizuje FROM shop_poptavky WHERE shop_id = ${sys.A.id}`)[0].vyrizuje, u.R.id, 'nic se nezměnilo');
+    // Neznámé veřejné ID: nenalezeno i správci.
+    assert.equal((await u.P.req.get(`/nastaveni/eshopy/${crypto.randomBytes(16).toString('hex')}?tab=poptavky`)).status, 404);
+
+    const chyba = await u.P.req.post(akce, { ...pole, vyrizuje: u.N.public_id });
+    assert.equal(chyba.headers.get('location'), `${detail}?tab=poptavky&error=poptavky-vyrizuje&upravit=1`, 'člověk bez práva na Přijaté poptávky ne');
+
+    const res = await u.P.req.post(akce, { ...pole, vyrizuje: u.S.public_id });
+    assert.ok(res.headers.get('location').startsWith(`${detail}?`), res.headers.get('location'));
     assert.match(res.headers.get('location'), /saved=1&prevedeno=\d+/);
     assert.equal((await sql`SELECT vyrizuje FROM shop_poptavky WHERE shop_id = ${sys.A.id}`)[0].vyrizuje, u.S.id);
     assert.equal((await poptavka(pop.a.id)).vyrizuje, u.S.id, 'poptávka původního člověka');
@@ -661,11 +701,12 @@ describe('poptávky po systémech proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal((await u.R.req.get(await verejna(sql, `${CESTA}/${pop.a.id}`))).status, 404, 'původní člověk k ní ztratil přístup');
     assert.equal((await u.S.req.get(await verejna(sql, `${CESTA}/${cizi.id}`))).status, 200, 'nový vidí celý systém');
 
-    // Uložit beze změny nic nepřevádí.
-    const znovu = await u.P.req.post(`/nastaveni/eshopy/${sys.A.id}/poptavky`, await nastaveni());
-    assert.equal(znovu.headers.get('location'), `/nastaveni/eshopy/${sys.A.id}?tab=poptavky&saved=1`);
+    // Uložit beze změny nic nepřevádí. Stránka otevřená před nasazením posílá na
+    // starou adresu: projde taky a vrátí se na veřejnou.
+    const znovu = await u.P.req.post(`${staraNastaveni(sys.A)}/poptavky`, await nastaveni());
+    assert.equal(znovu.headers.get('location'), `${detail}?tab=poptavky&saved=1`);
 
-    await u.P.req.post(`/nastaveni/eshopy/${sys.A.id}/poptavky`, { ...(await nastaveni()), vyrizuje: '' });
+    await u.P.req.post(akce, { ...(await nastaveni()), vyrizuje: '' });
     assert.equal((await poptavka(pop.a.id)).vyrizuje, null, 'bez člověka zůstane nepřiřazená');
     assert.equal((await poptavka(cizi.id)).vyrizuje, u.P.id);
     assert.equal((await u.S.req.get(await verejna(sql, `${CESTA}/${pop.a.id}`))).status, 404);
@@ -674,15 +715,15 @@ describe('poptávky po systémech proti serveru', { skip: PRESKOCIT }, () => {
   test('první uložení systému bez řádku nastavení: chyba nic nezaloží, platné převede nepřiřazené', async () => {
     const radek = async () => (await sql`SELECT * FROM shop_poptavky WHERE shop_id = ${sys.B.id}`)[0];
     assert.equal(await radek(), undefined, 'systém B řádek nemá');
-    const pole = hodnotyFormulare(
-      await (await u.P.req.get(`/nastaveni/eshopy/${sys.B.id}?tab=poptavky&upravit=1`)).text(), 'formPoptavky');
+    const { detail, akce, pole } = await formularNastaveni(sys.B);
     assert.equal(pole.vyrizuje, '', 'bez řádku nikdo');
 
-    const chyba = await u.P.req.post(`/nastaveni/eshopy/${sys.B.id}/poptavky`, { ...pole, vyrizuje: u.N.public_id });
-    assert.match(chyba.headers.get('location'), /error=poptavky-vyrizuje/);
+    const chyba = await u.P.req.post(akce, { ...pole, vyrizuje: u.N.public_id });
+    assert.equal(chyba.headers.get('location'), `${detail}?tab=poptavky&error=poptavky-vyrizuje&upravit=1`);
     assert.equal(await radek(), undefined, 'chyba nic nezaložila');
 
-    const res = await u.P.req.post(`/nastaveni/eshopy/${sys.B.id}/poptavky`, { ...pole, vyrizuje: u.S.public_id });
+    const res = await u.P.req.post(akce, { ...pole, vyrizuje: u.S.public_id });
+    assert.ok(res.headers.get('location').startsWith(`${detail}?`), res.headers.get('location'));
     assert.match(res.headers.get('location'), /saved=1&prevedeno=\d+/);
     assert.equal((await radek()).vyrizuje, u.S.id);
     assert.equal((await poptavka(pop.b.id)).vyrizuje, u.S.id, 'nepřiřazená poptávka systému přešla na nového');

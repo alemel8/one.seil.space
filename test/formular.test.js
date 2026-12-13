@@ -17,6 +17,7 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import postgres from 'postgres';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
+import { verejna } from './pomocnici/verejne.js';
 import { poptavkaZFormulare, normalizujDomeny, LIMITY } from '../src/poptavky.js';
 import { vytvorLimity, ipKlienta } from '../src/formular-limity.js';
 import { emailPoptavkyZWebu } from '../src/email.js';
@@ -403,14 +404,18 @@ describe('POST /api/formular/:klic', { skip: PRESKOCIT }, () => {
 });
 
 // ── C) Nastavení → Eshopy → detail → Poptávky ───────────────
+// Detail e-shopu má v adrese veřejné ID (src/verejne-adresy.js): formulář
+// i návrat po uložení ho nesou, POST na starou adresu dál projde.
 
 describe('nastavení poptávek e-shopu', { skip: PRESKOCIT }, () => {
   const r = crypto.randomBytes(4).toString('hex');
   const ORIGIN = `https://nastaveni-${r}.example.invalid`;
   let sql; let admin; let clen; let sAdmin; let sClen; let shop;
+  // Adresa detailu e-shopu s veřejným ID a se starým číselným id (naplní before).
+  let adr; let stara;
 
   const nastaveni = async () => (await sql`SELECT * FROM shop_poptavky WHERE shop_id = ${shop.id}`)[0];
-  const ulozit = (pole) => pozadavky(sAdmin.cookie).post(`/nastaveni/eshopy/${shop.id}/poptavky`, pole);
+  const ulozit = (pole) => pozadavky(sAdmin.cookie).post(`${adr}/poptavky`, pole);
   const chyba = (res) => new URL(res.headers.get('location'), BASE).searchParams.get('error');
   const formular = (klic, pole = {}) => fetch(`${BASE}/api/formular/${klic}`, {
     method: 'POST', body: new URLSearchParams(pole),
@@ -428,7 +433,11 @@ describe('nastavení poptávek e-shopu', { skip: PRESKOCIT }, () => {
     sAdmin = await prihlas(sql, admin.id);
     sClen = await prihlas(sql, clen.id);
     [shop] = await sql`INSERT INTO shops (slug, name, url, active, email_from_name, email_from_address)
-      VALUES (${`test-nast-${r}`}, ${`Nastavení ${r}`}, ${ORIGIN}, FALSE, '', '') RETURNING id`;
+      VALUES (${`test-nast-${r}`}, ${`Nastavení ${r}`}, ${ORIGIN}, FALSE, '', '') RETURNING id, public_id`;
+    stara = `/nastaveni/eshopy/${shop.id}`;
+    adr = `/nastaveni/eshopy/${shop.public_id}`;
+    assert.match(adr, /^\/nastaveni\/eshopy\/[0-9a-f]{32}$/);
+    assert.equal(await verejna(sql, stara), adr);
   });
 
   after(async () => {
@@ -440,15 +449,22 @@ describe('nastavení poptávek e-shopu', { skip: PRESKOCIT }, () => {
   });
 
   test('bez řádku: záložka s výchozími hodnotami, uložení založí řádek bez klíče', async () => {
-    const stranka = await pozadavky(sAdmin.cookie).get(`/nastaveni/eshopy/${shop.id}?tab=poptavky`);
+    // Stará adresa (záložky, e-maily) přesměruje na veřejnou i se záložkou.
+    const presmerovani = await pozadavky(sAdmin.cookie).get(`${stara}?tab=poptavky`);
+    assert.equal(presmerovani.status, 302);
+    assert.equal(presmerovani.headers.get('location'), `${adr}?tab=poptavky`);
+
+    const stranka = await pozadavky(sAdmin.cookie).get(`${adr}?tab=poptavky`);
     assert.equal(stranka.status, 200);
     const html = await stranka.text();
-    assert.ok(html.includes('id="formPoptavky"'));
+    assert.ok(html.includes(`action="${adr}/poptavky" id="formPoptavky"`), 'formulář poptávek míří na veřejnou adresu');
+    assert.ok(html.includes(`action="${adr}/poptavky/klic"`), 'obnovení klíče míří na veřejnou adresu');
     assert.ok(html.includes('>Vygenerovat klíč</button>'));
+    assert.doesNotMatch(html, new RegExp(`/nastaveni/eshopy/${shop.id}(?![0-9A-Za-z])`), 'staré id e-shopu v odkazech není');
 
     const res = await ulozit({ uchovani_mesicu: '12', povolene_domeny: '', email_upozorneni: '' });
     assert.equal(res.status, 302);
-    assert.match(res.headers.get('location'), /tab=poptavky&saved=1$/);
+    assert.equal(res.headers.get('location'), `${adr}?tab=poptavky&saved=1`);
     const n = await nastaveni();
     assert.equal(n.vyrobni_kroky, false);
     assert.equal(n.uchovani_mesicu, 12);
@@ -474,6 +490,7 @@ describe('nastavení poptávek e-shopu', { skip: PRESKOCIT }, () => {
       assert.equal(res.status, 302, JSON.stringify(pole));
       assert.equal(chyba(res), kod, JSON.stringify(pole));
       assert.match(res.headers.get('location'), /upravit=1/);
+      assert.ok(res.headers.get('location').startsWith(`${adr}?`), 'chyba vrátí na veřejnou adresu');
     }
     assert.deepEqual(await nastaveni(), pred);
   });
@@ -498,15 +515,15 @@ describe('nastavení poptávek e-shopu', { skip: PRESKOCIT }, () => {
     await ulozit({ uchovani_mesicu: '24', formular_aktivni: 'on', povolene_domeny: ORIGIN, email_upozorneni: 'info@example.invalid' });
     assert.equal((await nastaveni()).formular_klic, n.formular_klic);
 
-    const html = await (await pozadavky(sAdmin.cookie).get(`/nastaveni/eshopy/${shop.id}?tab=poptavky`)).text();
+    const html = await (await pozadavky(sAdmin.cookie).get(`${adr}?tab=poptavky`)).text();
     assert.ok(html.includes(`/api/formular/${n.formular_klic}`), 'adresa pro action na stránce');
   });
 
   test('obnovení klíče: starý přestane platit, nový platí hned', async () => {
     const stary = (await nastaveni()).formular_klic;
-    const res = await pozadavky(sAdmin.cookie).post(`/nastaveni/eshopy/${shop.id}/poptavky/klic`);
+    const res = await pozadavky(sAdmin.cookie).post(`${adr}/poptavky/klic`);
     assert.equal(res.status, 302);
-    assert.match(res.headers.get('location'), /tab=poptavky&klic=novy$/);
+    assert.equal(res.headers.get('location'), `${adr}?tab=poptavky&klic=novy`);
     const novy = (await nastaveni()).formular_klic;
     assert.notEqual(novy, stary);
     assert.equal((await formular(stary)).status, 404);
@@ -514,7 +531,7 @@ describe('nastavení poptávek e-shopu', { skip: PRESKOCIT }, () => {
   });
 
   test('automatické rozesílání pletařkám: uloží se a načte jen s výrobními kroky', async () => {
-    const stranka = async () => (await pozadavky(sAdmin.cookie).get(`/nastaveni/eshopy/${shop.id}?tab=poptavky&upravit=1`)).text();
+    const stranka = async () => (await pozadavky(sAdmin.cookie).get(`${adr}?tab=poptavky&upravit=1`)).text();
     const zaklad = { uchovani_mesicu: '12', povolene_domeny: '', email_upozorneni: '' };
 
     await ulozit({ ...zaklad, pletarky_automaticky: '1' });
@@ -542,11 +559,15 @@ describe('nastavení poptávek e-shopu', { skip: PRESKOCIT }, () => {
   test('bez správce 403, neznámý e-shop 404', async () => {
     const pred = await nastaveni();
     const clenovy = pozadavky(sClen.cookie);
-    assert.equal((await clenovy.post(`/nastaveni/eshopy/${shop.id}/poptavky`, { uchovani_mesicu: '1' })).status, 403);
-    assert.equal((await clenovy.post(`/nastaveni/eshopy/${shop.id}/poptavky/klic`)).status, 403);
+    for (const zaklad of [adr, stara]) {
+      assert.equal((await clenovy.post(`${zaklad}/poptavky`, { uchovani_mesicu: '1' })).status, 403, zaklad);
+      assert.equal((await clenovy.post(`${zaklad}/poptavky/klic`)).status, 403, zaklad);
+    }
     assert.deepEqual(await nastaveni(), pred);
     const spravce = pozadavky(sAdmin.cookie);
-    assert.equal((await spravce.post('/nastaveni/eshopy/999999999/poptavky', { uchovani_mesicu: '12' })).status, 404);
-    assert.equal((await spravce.post('/nastaveni/eshopy/999999999/poptavky/klic')).status, 404);
+    for (const nezname of ['999999999', '0123456789abcdef0123456789abcdef']) {
+      assert.equal((await spravce.post(`/nastaveni/eshopy/${nezname}/poptavky`, { uchovani_mesicu: '12' })).status, 404, nezname);
+      assert.equal((await spravce.post(`/nastaveni/eshopy/${nezname}/poptavky/klic`)).status, 404, nezname);
+    }
   });
 });

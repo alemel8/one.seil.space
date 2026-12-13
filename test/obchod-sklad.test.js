@@ -3,7 +3,9 @@
 // serveru práva, přehled, karta, příjem s opakovaným odesláním a chybami,
 // inventura se zastaralou a čerstvou značkou, oprava bez důvodu, rezervace
 // s „Odesláno“, vratka, ruční vyřešení problému, doklad a vazba produktu
-// na skladovou kartu.
+// na skladovou kartu. Karta i doklad mají v adrese veřejné ID
+// (src/verejne-adresy.js): stará adresa přesměruje, odkazy a přesměrování
+// nesou veřejné ID.
 //
 // Postavy: A správce s obchod.sklad i obchod.katalog, B správce bez
 // obchod.sklad (defaultDeny), K člen týmu jen s obchod.katalog.
@@ -16,7 +18,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
-import { verejna } from './pomocnici/verejne.js';
+import { verejna, verejne, idZAdresy } from './pomocnici/verejne.js';
 import * as S from '../src/sklad.js';
 import { stavDorovnani, castkaZFormulare } from '../src/routes/obchod-sklad.js';
 import { tikObchodu } from '../src/obchod-dorovnani.js';
@@ -63,6 +65,21 @@ describe('Obchod → Sklad proti serveru', { skip: PRESKOCIT }, () => {
   const misto = (res) => res.headers.get('location') || '';
   const stav = async (k) => (await S.stavKaret(sql, [k])).get(k);
   const dokladZ = (res) => new URL(misto(res), 'http://x').searchParams.get('doklad');
+  const adresaKarty = (id) => `${C}/karty/${id}`;
+  const adresaDokladu = (id) => `${C}/doklady/${id}`;
+  // Je v HTML adresa detailu se starým číselným id? Za id nesmí pokračovat další znak.
+  const maStarou = (html, adresa) => new RegExp(`${adresa.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![0-9A-Za-z])`).test(html);
+  /** Stará adresa detailu přesměruje na veřejnou i s dotazem a ta se otevře; vrací HTML. */
+  async function otevri(kdo, stara) {
+    const nova = await verejna(sql, stara);
+    assert.match(nova, /^\/obchod\/sklad\/(karty|doklady)\/[0-9a-f]{32}(\?|$)/, `${stara} má veřejnou adresu`);
+    const res = await kdo.req.get(stara);
+    assert.equal(res.status, 302, `${stara}: stará adresa přesměruje`);
+    assert.equal(res.headers.get('location'), nova, stara);
+    const detail = await kdo.req.get(nova);
+    assert.equal(detail.status, 200, nova);
+    return detail.text();
+  }
 
   async function uzivatel(klic, { admin = false, povolit = [] } = {}) {
     const [x] = await sql`
@@ -125,20 +142,41 @@ describe('Obchod → Sklad proti serveru', { skip: PRESKOCIT }, () => {
   });
 
   test('práva: bez obchod.sklad 403 i správce, i u neexistující karty a dokladu', async () => {
-    for (const cesta of [C, `${C}?tab=pohyby`, `${C}/karty/${f.karta.id}`, `${C}/karty/999999999`, `${C}/doklady/999999999`, `${C}/prijem`, `${C}/inventura`,
+    // Karta pod starou i veřejnou adresou, neznámé veřejné ID: bez práva 403, nikdy
+    // přesměrování, a stránka veřejné ID karty neprozradí.
+    const karta = await verejna(sql, adresaKarty(f.karta.id));
+    const kartaId = karta.split('/').pop();
+    assert.match(kartaId, /^[0-9a-f]{32}$/, 'karta má veřejné ID');
+    const nezname = crypto.randomBytes(16).toString('hex');
+    for (const cesta of [C, `${C}?tab=pohyby`, adresaKarty(f.karta.id), `${adresaKarty(f.karta.id)}?saved=karta`, karta, adresaKarty(nezname),
+      adresaDokladu(nezname), `${C}/karty/999999999`, `${C}/doklady/999999999`, `${C}/prijem`, `${C}/inventura`,
       `${C}/karty/nova`, `${C}/z-prodeje`, `${C}/prijem?faktura=x`]) {
-      assert.equal((await u.B.req.get(cesta)).status, 403, cesta);
-      assert.equal((await u.K.req.get(cesta)).status, 403, cesta);
+      for (const kdo of [u.B, u.K]) {
+        const res = await kdo.req.get(cesta);
+        assert.equal(res.status, 403, cesta);
+        assert.equal(res.headers.get('location'), null, `${cesta}: bez přesměrování`);
+        assert.ok(!(await res.text()).includes(kartaId), `${cesta}: bez veřejného ID karty`);
+      }
     }
     const pred = await stav(f.karta.id);
     assert.equal((await u.B.req.post(`${C}/prijem`, { karta_0: f.karta.kod, pocet_0: '5' })).status, 403);
     assert.equal((await u.B.req.post(`${C}/oprava`, { karta: f.karta.kod, mnozstvi: '5', duvod: 'Nalezeno' })).status, 403);
     assert.equal((await u.B.req.post(`${C}/inventura/seznam`, { seznam: `${f.karta.kod};5` })).status, 403);
     assert.equal((await u.B.req.get(`${C}/karty/hledat?q=${f.karta.kod}`)).status, 403);
+    for (const cesta of [adresaKarty(f.karta.id), karta]) {
+      assert.equal((await u.B.req.post(cesta, { nazev: `Přepsáno ${r}`, aktivni: '1' })).status, 403, cesta);
+      assert.equal((await u.B.req.post(`${cesta}/vazby`, { eshop: String(f.shop), sku: `SKW-${R}-CIZI` })).status, 403, `${cesta}/vazby`);
+    }
     assert.deepEqual(await stav(f.karta.id), pred, 'bez práva se nic nezapsalo');
+    assert.equal((await sql`SELECT nazev FROM sklad_polozky WHERE id = ${f.karta.id}`)[0].nazev, `Sada Aka ${r}`, 'název karty beze změny');
+    assert.equal((await sql`SELECT count(*)::int AS n FROM sklad_vazby WHERE sklad_polozka_id = ${f.karta.id}`)[0].n, 1, 'vazby beze změny');
     assert.equal((await u.A.req.get(`${C}/karty/999999999`)).status, 404);
     assert.equal((await u.A.req.get(`${C}/karty/abc`)).status, 404);
     assert.equal((await u.A.req.get(`${C}/doklady/999999999`)).status, 404);
+    // Neznámé veřejné ID: nenalezeno (GET i POST).
+    assert.equal((await u.A.req.get(adresaKarty(nezname))).status, 404);
+    assert.equal((await u.A.req.post(adresaKarty(nezname), { nazev: 'X', aktivni: '1' })).status, 404);
+    assert.equal((await u.A.req.get(adresaDokladu(nezname))).status, 404);
   });
 
   test('přehled: všechny záložky, karta s vazbou, patička dorovnání', async () => {
@@ -149,9 +187,12 @@ describe('Obchod → Sklad proti serveru', { skip: PRESKOCIT }, () => {
       assert.match(html, /data-dorovnani/, tab);
     }
     // Karet jsou tisíce: přehled hledá a stránkuje (kód, název, kód dodavatele, SKU vazby).
+    const karta = await verejna(sql, adresaKarty(f.karta.id));
     for (const q of [`Sada Aka ${r}`, f.karta.kod.toLowerCase(), f.sku]) {
       const html = await (await u.A.req.get(`${C}?q=${encodeURIComponent(q)}`)).text();
       assert.ok(html.includes(`Sada Aka ${r}`), `karta je v přehledu (${q})`);
+      assert.ok(html.includes(`href="${karta}"`), `karta v přehledu vede na veřejnou adresu (${q})`);
+      assert.ok(!maStarou(html, adresaKarty(f.karta.id)), `přehled bez adresy karty se starým id (${q})`);
       assert.ok(html.includes(f.sku), 'u karty je vazba na SKU e-shopu');
       assert.match(html, /data-filtr-karet/);
     }
@@ -212,20 +253,39 @@ describe('Obchod → Sklad proti serveru', { skip: PRESKOCIT }, () => {
     assert.match(await podleId.text(), /neexistuje/, 'číslo karty (ID) se jako kód nebere');
     assert.equal((await stav(f.karta.id)).naSklade, 5, 'chybné formuláře nic nezapsaly');
 
-    const doklad = await u.A.req.get(`${C}/doklady/${(await sql`SELECT id FROM sklad_doklady WHERE cislo = ${cislo}`)[0].id}`);
-    assert.equal(doklad.status, 200);
-    const dHtml = await doklad.text();
+    const [{ id: dokladId }] = await sql`SELECT id FROM sklad_doklady WHERE cislo = ${cislo}`;
+    const dHtml = await otevri(u.A, adresaDokladu(dokladId));
     assert.ok(dHtml.includes(cislo) && dHtml.includes('Kovárna'), 'doklad ukazuje číslo i dodavatele');
+    assert.ok(dHtml.includes(`href="${await verejna(sql, adresaKarty(f.karta.id))}"`), 'řádek dokladu vede na veřejnou adresu karty');
+    assert.ok(!maStarou(dHtml, adresaKarty(f.karta.id)), 'doklad bez adresy karty se starým id');
+    // Doklad v přehledu i v pohybech karty vede na veřejnou adresu.
+    const doklad = await verejna(sql, adresaDokladu(dokladId));
+    for (const html of [await (await u.A.req.get(`${C}?tab=doklady`)).text(), await (await u.A.req.get(await verejna(sql, adresaKarty(f.karta.id)))).text()]) {
+      assert.ok(html.includes(`href="${doklad}"`), 'odkaz na doklad s veřejným ID');
+      assert.ok(!maStarou(html, adresaDokladu(dokladId)), 'bez adresy dokladu se starým id');
+    }
   });
 
   test('karta: stav, úprava názvu, prázdný název neprojde', async () => {
-    const res = await u.A.req.get(`${C}/karty/${f.karta.id}`);
-    assert.equal(res.status, 200);
-    assert.match(await res.text(), /data-stav-karty/);
-    assert.equal(misto(await u.A.req.post(`${C}/karty/${f.karta.id}`, { nazev: '  ', aktivni: '1' })), `${C}/karty/${f.karta.id}?error=nazev`);
-    assert.equal(misto(await u.A.req.post(`${C}/karty/${f.karta.id}`, { nazev: `Sada Aka ${r}`, poznamka: 'Police 3', aktivni: '1' })),
-      `${C}/karty/${f.karta.id}?saved=karta`);
+    const stara = adresaKarty(f.karta.id);
+    const karta = await verejna(sql, stara);
+    const html = await otevri(u.A, stara);
+    assert.match(html, /data-stav-karty/);
+    for (const akce of [karta, `${karta}/vazby`, `${karta}/vazby/odebrat`]) {
+      assert.ok(html.includes(`action="${akce}"`), `formulář posílá na veřejnou adresu (${akce})`);
+    }
+    assert.ok(!maStarou(html, stara), 'karta bez adresy se starým id');
+    // Formulář posílá na veřejnou adresu, dřív otevřená stránka na starou: obojí
+    // projde a přesměrování nese veřejné ID.
+    for (const cesta of [karta, stara]) {
+      assert.equal(misto(await u.A.req.post(cesta, { nazev: '  ', aktivni: '1' })), `${karta}?error=nazev`, cesta);
+    }
+    assert.equal(misto(await u.A.req.post(karta, { nazev: `Sada Aka ${r}`, poznamka: 'Police 3', aktivni: '1' })),
+      `${karta}?saved=karta`);
     assert.equal((await sql`SELECT poznamka FROM sklad_polozky WHERE id = ${f.karta.id}`)[0].poznamka, 'Police 3');
+    assert.equal(misto(await u.A.req.post(stara, { nazev: `Sada Aka ${r}`, poznamka: 'Police 4', aktivni: '1' })),
+      `${karta}?saved=karta`);
+    assert.equal((await sql`SELECT poznamka FROM sklad_polozky WHERE id = ${f.karta.id}`)[0].poznamka, 'Police 4');
   });
 
   test('oprava: bez důvodu neprojde, s důvodem zaúčtuje', async () => {
@@ -268,7 +328,10 @@ describe('Obchod → Sklad proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal((await stav(k)).naSklade, 6);
     assert.equal((await stav(k)).aktivni, 1, 'rezervace objednávky zůstala');
     const [d] = await sql`SELECT id FROM sklad_doklady WHERE cislo = ${dokladZ(res)}`;
-    assert.match(await (await u.A.req.get(`${C}/doklady/${d.id}`)).text(), /Napočítáno|napočítáno/);
+    const inventura = await otevri(u.A, adresaDokladu(d.id));
+    assert.match(inventura, /Napočítáno|napočítáno/);
+    assert.ok(inventura.includes(`href="${await verejna(sql, adresaKarty(k))}"`), 'řádek inventury vede na veřejnou adresu karty');
+    assert.ok(!maStarou(inventura, adresaKarty(k)), 'inventura bez adresy karty se starým id');
   });
 
   test('karta podle kódu dodavatele a inventura ze seznamu „kód;počet“', async () => {
@@ -397,8 +460,12 @@ describe('Obchod → Sklad proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal((await sql`SELECT count(*)::int AS n FROM katalog_udalosti WHERE produkt_id = ${p.id} AND druh = 'sklad'`)[0].n, 1);
     const detail = await (await u.A.req.get(url)).text();
     assert.match(detail, /data-sklad-produktu/);
-    assert.ok(detail.includes(`/obchod/sklad/karty/${v.sklad_polozka_id}`), 'odkaz na kartu');
-    assert.doesNotMatch(await (await u.K.req.get(url)).text(), /data-sklad-produktu/, 'zásobu bez práva skladu nevidí');
+    const kartaProduktu = await verejna(sql, adresaKarty(v.sklad_polozka_id));
+    assert.ok(detail.includes(`href="${kartaProduktu}"`), 'odkaz na kartu s veřejným ID');
+    assert.ok(!maStarou(detail, adresaKarty(v.sklad_polozka_id)), 'bez odkazu na kartu se starým id');
+    const bezSkladu = await (await u.K.req.get(url)).text();
+    assert.doesNotMatch(bezSkladu, /data-sklad-produktu/, 'zásobu bez práva skladu nevidí');
+    assert.ok(!bezSkladu.includes(kartaProduktu.split('/').pop()), 'ani veřejné ID karty');
 
     assert.equal(misto(await u.A.req.post(`${kde}/sklad`, { vest: '1' })), `${url}&saved=skladem`, 'podruhé nic');
     assert.equal(await verze(), v0 + 1);
@@ -461,23 +528,37 @@ describe('Obchod → Sklad proti serveru', { skip: PRESKOCIT }, () => {
     const res = await u.A.req.post(`${C}/karty/nova`, {
       nazev: `Ruční ${r}`, kod_dodavatele: `evw-${r}-ruc`, eshop: String(e.id), sku: `evw-${r}-r`, pocet: '2',
     });
-    assert.match(misto(res), /^\/obchod\/sklad\/karty\/\d+\?saved=karta-nova$/);
-    const rucni = Number(/karty\/(\d+)/.exec(misto(res))[1]);
+    // Po založení rovnou na veřejnou adresu karty.
+    assert.match(misto(res), /^\/obchod\/sklad\/karty\/[0-9a-f]{32}\?saved=karta-nova$/);
+    const rucni = await idZAdresy(sql, misto(res));
+    assert.equal(typeof rucni, 'number', 'veřejné ID patří kartě');
     uklid.karty.push(rucni);
+    const karta = await verejna(sql, adresaKarty(rucni));
+    assert.equal(misto(res), `${karta}?saved=karta-nova`);
     const [kr] = await sql`SELECT kod, kod_dodavatele FROM sklad_polozky WHERE id = ${rucni}`;
     assert.deepEqual([kr.kod, kr.kod_dodavatele], [`EVW-${R}-RUC`, `evw-${r}-ruc`], 'kód z kódu dodavatele');
     assert.match(await (await u.A.req.post(`${C}/karty/nova`, { nazev: 'Y', kod: `EVW-${R}-RUC` })).text(), /už existuje/);
 
-    // Karta: vazby přidat a odebrat, kód dodavatele.
-    let html = await (await u.A.req.get(`${C}/karty/${rucni}?saved=karta-nova`)).text();
+    // Karta: vazby přidat a odebrat, kód dodavatele. Stará adresa (záložka, e-mail)
+    // přesměruje na veřejnou i s dotazem.
+    let html = await otevri(u.A, `${adresaKarty(rucni)}?saved=karta-nova`);
     assert.ok(html.includes(`EVW-${R}-R`) && html.includes('2 ks karty v jednom kusu'));
     assert.match(html, /Karta založena/);
-    assert.match(misto(await u.A.req.post(`${C}/karty/${rucni}/vazby`, { eshop: String(e.id), sku: 'DOPRAVA' })), /error=sku/);
-    assert.match(misto(await u.A.req.post(`${C}/karty/${rucni}/vazby`, { eshop: '', sku: 'X' })), /error=eshop/);
-    assert.match(misto(await u.A.req.post(`${C}/karty/${rucni}/vazby`, { eshop: String(e.id), sku: `evw-${r}-r2` })), /saved=vazba#vazby/);
-    assert.match(misto(await u.A.req.post(`${C}/karty/${rucni}/vazby/odebrat`, { eshop: String(e.id), sku: `EVW-${R}-R2` })), /saved=vazba-odebrana/);
-    assert.match(misto(await u.A.req.post(`${C}/karty/${rucni}/vazby/odebrat`, { eshop: String(e.id), sku: `EVW-${R}-R2` })), /error=vazba/);
-    assert.match(misto(await u.A.req.post(`${C}/karty/${rucni}`, { nazev: `Ruční ${r}`, kod_dodavatele: 'x'.repeat(61) })), /error=kod-dodavatele/);
+    // Formuláře karty posílají na veřejnou adresu, přesměrování se na ni vrací.
+    const zpet = (res, vzor) => {
+      assert.ok(misto(res).startsWith(`${karta}?`), `${misto(res)}: zpět na veřejnou adresu karty`);
+      assert.match(misto(res), vzor);
+    };
+    zpet(await u.A.req.post(`${karta}/vazby`, { eshop: String(e.id), sku: 'DOPRAVA' }), /error=sku/);
+    zpet(await u.A.req.post(`${karta}/vazby`, { eshop: '', sku: 'X' }), /error=eshop/);
+    zpet(await u.A.req.post(`${karta}/vazby`, { eshop: String(e.id), sku: `evw-${r}-r2` }), /saved=vazba#vazby/);
+    zpet(await u.A.req.post(`${karta}/vazby/odebrat`, { eshop: String(e.id), sku: `EVW-${R}-R2` }), /saved=vazba-odebrana/);
+    zpet(await u.A.req.post(`${karta}/vazby/odebrat`, { eshop: String(e.id), sku: `EVW-${R}-R2` }), /error=vazba/);
+    zpet(await u.A.req.post(karta, { nazev: `Ruční ${r}`, kod_dodavatele: 'x'.repeat(61) }), /error=kod-dodavatele/);
+    // Stránka otevřená před nasazením posílá na starou adresu: projde taky.
+    zpet(await u.A.req.post(`${adresaKarty(rucni)}/vazby`, { eshop: String(e.id), sku: `evw-${r}-r3` }), /saved=vazba#vazby/);
+    zpet(await u.A.req.post(`${adresaKarty(rucni)}/vazby/odebrat`, { eshop: String(e.id), sku: `EVW-${R}-R3` }), /saved=vazba-odebrana/);
+    assert.deepEqual((await sql`SELECT sku FROM sklad_vazby WHERE sklad_polozka_id = ${rucni}`).map((x) => x.sku), [`EVW-${R}-R`], 'zůstala jen vazba ze založení');
 
     // Karty z prodaného zboží: bez pomocných řádků, server bere data z databáze.
     html = await (await u.A.req.get(`${C}/z-prodeje?eshop=${e.id}`)).text();
@@ -509,10 +590,16 @@ describe('Obchod → Sklad proti serveru', { skip: PRESKOCIT }, () => {
       assert.deepEqual(navrhy.karty.map((k) => [k.kod, k.kodDodavatele]), [[`EVW-${R}-A`, 'A100']], 'návrh ukazuje kód dodavatele');
       assert.match(await (await u.A.req.get(`${C}/prijem?faktura=NENI-${r}`)).text(), /Přijatá faktura nenalezena/);
       const pr = await u.A.req.post(`${C}/prijem`, { klic: klicZ(html), faktura: P, karta_0: `EVW-${R}-A`, pocet_0: '10', cena_0: '40' });
-      assert.match(misto(pr), /^\/obchod\/sklad\/doklady\/\d+\?saved=prijem$/);
+      // Příjemka k faktuře: přesměrování rovnou na veřejnou adresu dokladu.
+      assert.match(misto(pr), /^\/obchod\/sklad\/doklady\/[0-9a-f]{32}\?saved=prijem$/);
+      const prijemka = await idZAdresy(sql, misto(pr));
+      assert.equal((await sql`SELECT faktura_id FROM sklad_doklady WHERE id = ${prijemka}`)[0]?.faktura_id, P, 'veřejné ID patří příjemce k faktuře');
+      assert.equal(misto(pr), `${await verejna(sql, adresaDokladu(prijemka))}?saved=prijem`);
       let detail = await (await u.A.req.get(misto(pr))).text();
       assert.match(detail, /data-srovnani-faktury="nesedi"/);
       assert.match(detail, /Rozdíl 100,00/);
+      assert.ok(detail.includes(`href="${await verejna(sql, adresaKarty(ka))}"`), 'řádek příjemky vede na veřejnou adresu karty');
+      assert.ok(!maStarou(detail, adresaKarty(ka)), 'příjemka bez adresy karty se starým id');
       // Odkaz na detail faktury má veřejné ID (src/verejne-adresy.js).
       const faktura = await verejna(sql, `/ucetnictvi/prijate-faktury/${P}`);
       assert.notEqual(faktura, `/ucetnictvi/prijate-faktury/${P}`);
@@ -520,14 +607,26 @@ describe('Obchod → Sklad proti serveru', { skip: PRESKOCIT }, () => {
       const html2 = await (await u.A.req.get(`${C}/prijem?faktura=${P}`)).text();
       assert.match(html2, /Už naskladněno/);
       const pr2 = await u.A.req.post(`${C}/prijem`, { klic: klicZ(html2), faktura: P, karta_0: `EVW-${R}-B`, pocet_0: '2', cena_0: '50' });
+      const prijemka2 = await idZAdresy(sql, misto(pr2));
+      assert.equal(misto(pr2), `${await verejna(sql, adresaDokladu(prijemka2))}?saved=prijem`);
       detail = await (await u.A.req.get(misto(pr2))).text();
       assert.match(detail, /data-srovnani-faktury="sedi"/);
       const fa = await (await u.A.req.get(faktura)).text();
       assert.match(fa, /data-sklad-faktury/);
       assert.match(fa, /data-naskladnit/);
       assert.match(fa, /Součet příjemek sedí/);
+      // Příjemky na detailu faktury vedou na veřejnou adresu dokladu.
+      const prijemky = await verejne(sql, [prijemka, prijemka2].map(adresaDokladu));
+      for (const [i, id] of [prijemka, prijemka2].entries()) {
+        assert.ok(fa.includes(`href="${prijemky[i]}"`), `příjemka ${id} s veřejným ID`);
+        assert.ok(!maStarou(fa, adresaDokladu(id)), `příjemka ${id} bez staré adresy`);
+      }
       const fb = await u.B.req.get(faktura);
-      if (fb.status === 200) assert.doesNotMatch(await fb.text(), /data-naskladnit|data-sklad-faktury/, 'bez obchod.sklad nic');
+      if (fb.status === 200) {
+        const fbHtml = await fb.text();
+        assert.doesNotMatch(fbHtml, /data-naskladnit|data-sklad-faktury/, 'bez obchod.sklad nic');
+        for (const adresa of prijemky) assert.ok(!fbHtml.includes(adresa.split('/').pop()), 'ani veřejné ID příjemky');
+      }
 
       // Evidence: výdejka podle vystavené faktury objednávky (tik), pak vratka formulářem.
       await sql`UPDATE shop_sklad SET rezim = 'evidence', sledovat_od = now(), faktury_od = '2026-12-01' WHERE shop_id = ${e.id}`;

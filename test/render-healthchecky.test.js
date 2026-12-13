@@ -1,6 +1,7 @@
 // Stránka Healthchecky a notifikace (views/pages/monitoring/settings.ejs) po záložkách
 // a návratové adresy v src/routes/monitoring.js. Serverová část jede proti běžícímu
-// serveru a lokální databázi.
+// serveru a lokální databázi. Detail e-shopu má v adrese veřejné ID
+// (src/verejne-adresy.js), návrat na něj ho nese i po přesměrování.
 //
 //   DATABASE_URL=postgresql://…@127.0.0.1/… TEST_BASE_URL=http://127.0.0.1:3999 \
 //   SESSION_SECRET=<stejný jako server> node --test test/render-healthchecky.test.js
@@ -43,7 +44,7 @@ test('notifikace: pravidla a kanály vedle sebe, modaly kanálu a pravidla, bez 
 
 describe('proti serveru', { skip: PRESKOCIT }, () => {
   const r = crypto.randomBytes(4).toString('hex');
-  let sql, req, reqBezny, sids = [], users = [], kontrola, kanal, pravidlo;
+  let sql, req, reqBezny, sids = [], users = [], kontrola, kanal, pravidlo, eshop;
 
   before(async () => {
     sql = postgres(lokalniDatabaze(), { max: 2, onnotice: () => {} });
@@ -57,6 +58,10 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     [kontrola] = await sql`INSERT INTO healthchecks (name, url, active) VALUES (${`hc ${r}`}, 'https://h.example.invalid', FALSE) RETURNING id`;
     [kanal] = await sql`INSERT INTO notification_channels (type, name, target) VALUES ('email', ${`k ${r}`}, 'x@example.invalid') RETURNING id`;
     [pravidlo] = await sql`INSERT INTO notification_rules (event_type, channel_id) VALUES ('app_down', ${kanal.id}) RETURNING id`;
+    // Návrat na detail existujícího e-shopu (jen čtení): přesměrování ho přepíše na veřejné ID.
+    [eshop] = await sql`SELECT id, public_id FROM shops WHERE slug = 'toneracek'`;
+    assert.ok(eshop, 'migrace 030 zakládá e-shop toneracek');
+    assert.match(eshop.public_id, /^[0-9a-f]{32}$/);
   });
 
   after(async () => {
@@ -94,10 +99,16 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
   });
 
   test('returnTo z detailu e-shopu platí, cizí web ne', async () => {
-    let res = await req.post(`/nastaveni/healthchecky/${kontrola.id}/toggle`, { returnTo: '/nastaveni/eshopy/1?tab=healthchecky' });
-    assert.equal(res.headers.get('location'), '/nastaveni/eshopy/1?tab=healthchecky');
+    const detail = `/nastaveni/eshopy/${eshop.public_id}?tab=healthchecky`;
+    // Stránka e-shopu posílá návrat s veřejným ID, dřív otevřená stránka se starým id:
+    // obojí vrátí na záložku e-shopu s veřejným ID.
+    for (const returnTo of [detail, `/nastaveni/eshopy/${eshop.id}?tab=healthchecky`]) {
+      const res = await req.post(`/nastaveni/healthchecky/${kontrola.id}/toggle`, { returnTo });
+      assert.equal(res.status, 302, returnTo);
+      assert.equal(res.headers.get('location'), detail, returnTo);
+    }
     for (const cil of ['https://evil.example', '//evil.example', '/\\evil.example']) {
-      res = await req.post(`/nastaveni/healthchecky/${kontrola.id}/toggle`, { returnTo: cil });
+      const res = await req.post(`/nastaveni/healthchecky/${kontrola.id}/toggle`, { returnTo: cil });
       assert.equal(res.headers.get('location'), '/nastaveni/healthchecky?tab=aplikace', cil);
     }
   });

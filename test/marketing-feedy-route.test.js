@@ -5,7 +5,8 @@
 // HTTP server v tomhle procesu; adresa e-shopu na něj míří, takže ruční
 // kontrola na serveru stahuje odsud. Hlídá: uložení a odmítnutí adresy
 // v nastavení, ruční kontrolu jen pro správce, výpis nálezů s filtry,
-// escapování hledání a odepření bez práva v matici. Po sobě uklidí.
+// escapování hledání a odepření bez práva v matici. Po sobě uklidí. Detail
+// e-shopu má v adrese veřejné ID (src/verejne-adresy.js).
 //
 //   DATABASE_URL=postgresql://…@127.0.0.1/… TEST_BASE_URL=http://127.0.0.1:3999 \
 //   SESSION_SECRET=<stejný jako server> node --test test/marketing-feedy-route.test.js
@@ -16,6 +17,7 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, prihlas, pozadavky, serverBezi } from './pomocnici/server.js';
+import { verejna } from './pomocnici/verejne.js';
 
 const r = crypto.randomBytes(4).toString('hex');
 let sql;
@@ -55,6 +57,11 @@ describe('stránka Feedy proti serveru', { skip: PRESKOCIT }, () => {
     const [shop] = await sql`INSERT INTO shops (slug, name, url, active, email_from_name, email_from_address)
       VALUES (${`feedy-route-${r}`}, ${`Feedy ${r}`}, ${adresa}, TRUE, 'Test', 'noreply@example.invalid') RETURNING id, slug`;
     ctx.shop = shop;
+    // Adresa nastavení e-shopu se starým (číselným) id a s veřejným ID.
+    ctx.stara = `/nastaveni/eshopy/${shop.id}`;
+    ctx.adr = await verejna(sql, ctx.stara);
+    assert.match(ctx.adr, /^\/nastaveni\/eshopy\/[0-9a-f]{32}$/);
+    ctx.stareVHtml = new RegExp(`/nastaveni/eshopy/${shop.id}(?![0-9A-Za-z])`);
     const a = await prihlas(sql, admin.id);
     const b = await prihlas(sql, bezny.id);
     ctx.sids.push(a.sid, b.sid);
@@ -76,19 +83,25 @@ describe('stránka Feedy proti serveru', { skip: PRESKOCIT }, () => {
   });
 
   test('nastavení: karta feedů, uložení a odmítnutí adresy', async () => {
-    const stranka = await ctx.admin.get(`/nastaveni/eshopy/${ctx.shop.id}?tab=marketing`);
+    const presmerovani = await ctx.admin.get(`${ctx.stara}?tab=marketing`);
+    assert.equal(presmerovani.status, 302, 'stará adresa přesměruje');
+    assert.equal(presmerovani.headers.get('location'), `${ctx.adr}?tab=marketing`);
+
+    const stranka = await ctx.admin.get(`${ctx.adr}?tab=marketing`);
     assert.equal(stranka.status, 200);
     const html = await stranka.text();
     assert.match(html, /Produktové feedy/);
     assert.ok(html.includes(`placeholder="${adresa}/api/feed/google"`), 'výchozí adresa v placeholderu');
+    assert.ok(html.includes(`action="${ctx.adr}/marketing/feed"`), 'formulář feedu míří na veřejnou adresu');
+    assert.doesNotMatch(html, ctx.stareVHtml, 'staré id v odkazech není');
 
-    const spatna = await ctx.admin.post(`/nastaveni/eshopy/${ctx.shop.id}/marketing/feed`, { kanal: 'google', active: '1', url: 'javascript:alert(1)' });
+    const spatna = await ctx.admin.post(`${ctx.adr}/marketing/feed`, { kanal: 'google', active: '1', url: 'javascript:alert(1)' });
     assert.equal(spatna.status, 302);
-    assert.match(spatna.headers.get('location'), /error=feed-url/);
+    assert.equal(spatna.headers.get('location'), `${ctx.adr}?tab=marketing&error=feed-url`);
 
-    const ok = await ctx.admin.post(`/nastaveni/eshopy/${ctx.shop.id}/marketing/feed`, { kanal: 'google', active: '1', url: '' });
+    const ok = await ctx.admin.post(`${ctx.adr}/marketing/feed`, { kanal: 'google', active: '1', url: '' });
     assert.equal(ok.status, 302);
-    assert.match(ok.headers.get('location'), /saved=1/);
+    assert.equal(ok.headers.get('location'), `${ctx.adr}?tab=marketing&saved=1`);
     const [f] = await sql`SELECT active, url FROM marketing_feedy WHERE shop_id = ${ctx.shop.id} AND kanal = 'google'`;
     assert.deepEqual({ ...f }, { active: true, url: '' });
   });
@@ -100,6 +113,8 @@ describe('stránka Feedy proti serveru', { skip: PRESKOCIT }, () => {
     assert.match(html, /čeká na kontrolu/);
     assert.match(html, /Zkontrolovat teď/);
     assert.match(html, /Zatím žádná kontrola/);
+    assert.ok(html.includes(`href="${ctx.adr}?tab=marketing"`), 'odkaz do nastavení feedů vede na veřejnou adresu');
+    assert.doesNotMatch(html, ctx.stareVHtml, 'staré id v odkazech není');
   });
 
   test('ruční kontrola: běžný uživatel 403, správce ji spustí', async () => {
@@ -153,5 +168,7 @@ describe('stránka Feedy proti serveru', { skip: PRESKOCIT }, () => {
     assert.match(zadny.headers.get('location'), /error=zadny-feed/);
     const html = await (await ctx.admin.get(`/marketing/feedy?eshop=${ctx.shop.slug}`)).text();
     assert.match(html, /Žádný feed se nekontroluje/);
+    assert.ok(html.includes(`Zapněte feedy e-shopu v <a href="${ctx.adr}?tab=marketing">`), 'odkaz na zapnutí feedů vede na veřejnou adresu');
+    assert.doesNotMatch(html, ctx.stareVHtml, 'staré id v odkazech není');
   });
 });

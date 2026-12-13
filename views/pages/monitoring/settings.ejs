@@ -11,7 +11,8 @@
 <%- include('../../includes/zalozky', { nazev: 'Sekce monitoringu', zalozky, tab, adresa: k => `/nastaveni/healthchecky?tab=${k}` }) %>
 
 <% if (tab === 'aplikace') { %>
-<div style="display:grid;grid-template-columns:2fr 1fr;gap:24px;">
+<%# Karty pod sebou přes celou šířku, nikdy dvě vedle sebe. %>
+<div style="display:flex;flex-direction:column;gap:20px;">
   <div style="min-width:0;">
 <!-- Sledované URL -->
     <div class="card">
@@ -101,7 +102,8 @@
 </div>
 <% } else { %>
 <%# Pravidlo vybírá kanál, proto jsou na jedné záložce. %>
-<div style="display:grid;grid-template-columns:2fr 1fr;gap:24px;">
+<%# Karty pod sebou přes celou šířku, nikdy dvě vedle sebe. %>
+<div style="display:flex;flex-direction:column;gap:20px;">
   <div style="min-width:0;">
 <!-- Notifikační pravidla -->
     <div class="card">

@@ -5,7 +5,8 @@
 // s cílovým PNO, dvěma objednávkami z Google Ads, stavem tří kampaní
 // a jejich statistikami za posledních 10 dní. Hlídá návrhy na stránce,
 // escapování, skrytou pozastavenou kampaň, stránku bez cílového PNO,
-// položku v menu a odepření bez práva v matici. Po sobě uklidí.
+// položku v menu a odepření bez práva v matici. Po sobě uklidí. Odkaz do
+// nastavení e-shopu má v adrese veřejné ID (src/verejne-adresy.js).
 //
 //   DATABASE_URL=postgresql://…@127.0.0.1/… TEST_BASE_URL=http://127.0.0.1:3999 \
 //   SESSION_SECRET=<stejný jako server> node --test test/marketing-rozpocet-route.test.js
@@ -16,6 +17,7 @@ import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { prazskyCas, pridejDny } from '../src/prazsky-cas.js';
 import { PRESKOCIT, lokalniDatabaze, prihlas, pozadavky, serverBezi } from './pomocnici/server.js';
+import { verejna } from './pomocnici/verejne.js';
 
 const r = crypto.randomBytes(4).toString('hex');
 let sql;
@@ -114,7 +116,10 @@ describe('stránka Návrh rozpočtu proti serveru', { skip: PRESKOCIT }, () => {
     try {
       const html = await (await ctx.admin.get(adresa())).text();
       assert.match(html, /nemá nastavené cílové PNO/);
-      assert.ok(html.includes(`/nastaveni/eshopy/${ctx.shop.id}?tab=marketing`), 'správce dostane odkaz do nastavení');
+      const nastaveni = await verejna(sql, `/nastaveni/eshopy/${ctx.shop.id}?tab=marketing`);
+      assert.match(nastaveni, /^\/nastaveni\/eshopy\/[0-9a-f]{32}\?tab=marketing$/);
+      assert.ok(html.includes(`href="${nastaveni}"`), 'správce dostane odkaz do nastavení s veřejným ID');
+      assert.doesNotMatch(html, new RegExp(`/nastaveni/eshopy/${ctx.shop.id}(?![0-9A-Za-z])`), 'staré id v odkazech není');
       assert.ok(!html.includes('<th>Návrh a důvod</th>') && !html.includes('>Zvýšit</span>'), 'bez sloupce návrhu a bez štítků');
       assert.ok(html.includes('300 Kč'), 'rozpočet kampaně je vidět i bez návrhu');
     } finally {
