@@ -1,0 +1,122 @@
+<%#
+  Přehled Vše Vydaných objednávek (src/routes/vydane-objednavky.js,
+  prehledVse): práce (hr_work_reports) i zboží (nákupní doklady, VO) v jednom
+  seznamu podle data. Na začátku řádku logo e-shopu, doklad SEILu faviconou.
+  Nová objednávka nabídne Práce / Zboží; ?nova=1 otevře okno založení na
+  stránce druhu.
+%>
+<%
+  const tvar = (n, jedna, dve, pet) => n === 1 ? jedna : n >= 2 && n <= 4 ? dve : pet;
+  const CESTA = '/ucetnictvi/vydane-objednavky';
+  const odkazDetailu = (o) => o.druh === 'prace' ? `${CESTA}/${o.id}` : `${CESTA_ZBOZI}/${o.id}`;
+  const stavPrace = (s) => (PODKLAD_STAVY.find(x => x[0] === s) || [, s])[1];
+%>
+
+<div class="page-header">
+  <div class="page-header-left">
+    <h1>Vydané objednávky</h1>
+    <p><%= pocty.celkem.toLocaleString('cs-CZ') %> <%= tvar(pocty.celkem, 'objednávka', 'objednávky', 'objednávek') %><%= q ? (pocty.celkem >= 2 && pocty.celkem <= 4 ? ' odpovídají filtru' : ' odpovídá filtru') : ' celkem' %> · práce <%= pocty.prace.toLocaleString('cs-CZ') %>, zboží <%= pocty.zbozi.toLocaleString('cs-CZ') %></p>
+  </div>
+  <div class="page-header-akce">
+    <details class="nova-objednavka" data-nova-objednavka>
+      <summary class="btn btn-primary">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        Nová objednávka
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+      </summary>
+      <div class="nova-objednavka-nabidka" role="menu">
+        <a href="<%= CESTA %>?druh=prace&amp;nova=1" role="menuitem" data-nova="prace"><strong>Práce</strong><span>objednávka práce člověku</span></a>
+        <a href="<%= CESTA_ZBOZI %>?nova=1" role="menuitem" data-nova="zbozi"><strong>Zboží</strong><span>objednávka zboží dodavateli</span></a>
+      </div>
+    </details>
+  </div>
+</div>
+
+<%- include('../../includes/vydane-objednavky-druh', { aktivni: 'vse' }) %>
+
+<form method="get" action="<%= CESTA %>" class="filtr-lista">
+  <% if (strany.vlastniVelikost) { %><input type="hidden" name="velikost" value="<%= strany.naStranku %>"><% } %>
+  <input type="text" name="q" value="<%= q %>" placeholder="Hledat číslo, zakázku, předmět, firmu, člověka nebo fakturu…" class="form-control"
+         aria-label="Hledat číslo, zakázku, předmět, firmu, člověka nebo číslo faktury">
+  <button type="submit" class="btn btn-outline">Hledat</button>
+  <% if (q) { %><a href="<%= CESTA %>" class="btn btn-ghost">Zrušit filtr</a><% } %>
+</form>
+
+<div class="table-wrapper">
+  <table class="data-table" style="min-width:0;" data-vydane-vse>
+    <thead>
+      <tr>
+        <th class="sloupec-logo"><span class="sr-only">E-shop</span></th>
+        <th>Datum</th>
+        <th>Číslo / zakázka</th>
+        <th>Předmět / člověk</th>
+        <th class="hide-mobile">Firma</th>
+        <th class="hide-mobile">Druh</th>
+        <th class="hide-mobile">Faktura</th>
+        <th class="mobil">Stav</th>
+        <th class="num mobil">Částka</th>
+      </tr>
+    </thead>
+    <tbody>
+      <% if (!objednavky.length) { %>
+        <tr><td colspan="9">
+          <div class="prazdno">
+            <% if (q) { %>
+              <strong>Filtru neodpovídá žádná objednávka</strong>
+              <a href="<%= CESTA %>" class="btn btn-outline btn-sm">Zrušit filtr</a>
+            <% } else { %>
+              <strong>Zatím žádné vydané objednávky</strong>
+              Novou založíte tlačítkem Nová objednávka.
+            <% } %>
+          </div>
+        </td></tr>
+      <% } %>
+      <% objednavky.forEach(function (o, i) {
+           const e = o.shop_id ? eshopPodleId[o.shop_id] : null;
+           const prace = o.druh === 'prace';
+           const url = odkazDetailu(o); %>
+      <tr data-href="<%= url %>" data-druh="<%= o.druh %>" class="radek-eshopu" style="--i:<%= i %>;<%= e ? '--eshop-barva:' + e.barva + ';' : '' %>">
+        <td class="sloupec-logo"><%- include('../../includes/doklad-logo', { eshop: e }) %></td>
+        <td class="mono"><a href="<%= url %>" class="radek-odkaz"><%= ceskeDatum(o.datum) %></a></td>
+        <td class="mono"><%= prace ? (o.predmet || '–') : o.cislo %></td>
+        <td><span class="radek-text" title="<%= prace ? o.clovek : o.predmet %>"><%= prace ? (o.clovek || '–') : (o.predmet || '–') %></span></td>
+        <td class="sekundarni hide-mobile"><span class="radek-text" title="<%= o.firma %>"><%= o.firma || '–' %></span></td>
+        <td class="sekundarni hide-mobile"><%= prace ? 'Práce' : 'Zboží' %></td>
+        <td class="mono sekundarni hide-mobile"><%= o.faktura || '–' %></td>
+        <td class="mobil">
+          <% if (prace) { %><span class="badge badge-<%= tonStavu(o.stav) %>"><%= stavPrace(o.stav) %></span>
+          <% } else { %><span class="badge badge-<%= tonStavu(o.stav, 'nakup') %>"><%= popisStavuNakupu('vydana_objednavka', o.stav) %></span><% } %>
+        </td>
+        <td class="num mono mobil"><%= o.castka === null ? '–' : penize(o.castka, o.mena) %><% if (!prace && o.s_dph && o.castka !== null) { %> <span class="sekundarni" style="font-size:11px;">s DPH</span><% } %></td>
+      </tr>
+      <% }) %>
+    </tbody>
+  </table>
+</div>
+<%- include('../../includes/strankovani', { strany }) %>
+
+<style>
+.nova-objednavka { position: relative; }
+.nova-objednavka > summary { list-style: none; cursor: pointer; }
+.nova-objednavka > summary::-webkit-details-marker { display: none; }
+.nova-objednavka-nabidka {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 240px;
+  display: flex; flex-direction: column; padding: 6px;
+  background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--shadow-md, 0 8px 24px rgba(0,0,0,.12));
+}
+.nova-objednavka-nabidka a {
+  display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-radius: 7px;
+  color: var(--text-primary); text-decoration: none;
+}
+.nova-objednavka-nabidka a span { font-size: 12.5px; color: var(--text-secondary); }
+.nova-objednavka-nabidka a:hover, .nova-objednavka-nabidka a:focus-visible { background: var(--gray-100); outline: none; }
+</style>
+<script>
+// Nabídka Nová objednávka se zavře kliknutím vedle nebo klávesou Esc.
+(() => {
+  const menu = document.querySelector('[data-nova-objednavka]');
+  if (!menu) return;
+  document.addEventListener('click', (e) => { if (menu.open && !menu.contains(e.target)) menu.open = false; });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && menu.open) { menu.open = false; menu.querySelector('summary').focus(); } });
+})();
+</script>

@@ -72,6 +72,12 @@
       <div class="card-body">
         <%- include('../../includes/radky-nakupu', { polozky, soucet, sCenami: cfg.sCenami, mena: d.mena, sDph: d.ceny_s_dph, form: F,
           prazdne: 'Zatím bez řádků. Doplníte je tužkou.' }) %>
+        <% if (locals.cenyZKatalogu) { %>
+        <form method="post" action="<%= cfg.cesta %>/<%= d.id %>/ceny-z-katalogu" class="jen-zobrazeni" style="margin-top:10px;" data-ceny-z-katalogu>
+          <button type="submit" class="btn btn-outline btn-sm">Doplnit nákupní ceny z katalogu</button>
+          <span class="sekundarni" style="font-size:12.5px;">Řádkům bez ceny podle kódu (SKU nebo kód dodavatele), bez DPH = nákupní cena s DPH ÷ 1,21.</span>
+        </form>
+        <% } %>
       </div>
     </div>
 

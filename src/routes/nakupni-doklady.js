@@ -35,6 +35,8 @@ import {
   PRAVO_PRIJATYCH_FAKTUR, PREKAZKY_FAKTURY_K_NAKUPU, fakturyKNakupu, fakturyKPrirazeni, srovnaniNakupuAFaktur,
   priradFakturuKNakupum, odeberFakturuZNakupu,
 } from '../nakupni-doklady.js';
+import { doplnCenyZKatalogu } from '../objednat-u-dodavatele.js';
+import { sVzhledem } from '../eshop-vzhled.js';
 
 const VP = 'vydana_poptavka';
 const PN = 'prijata_nabidka';
@@ -62,6 +64,9 @@ const CHYBY = {
   ...PREKAZKY_NABIDKY_Z_POPTAVKY,
   ...PREKAZKY_OBJEDNAVKY_Z_NABIDKY,
   ...PREKAZKY_FAKTURY_K_NAKUPU,
+  cenyNic: 'V katalogu e-shopu jsme pro řádky bez ceny nákupní cenu nenašli (hledá se podle kódu řádku: SKU nebo kódu dodavatele).',
+  bezKatalogu: 'E-shop objednávky nemá katalog v One SEIL, ceny z něj doplnit nejde.',
+  zrusena: 'Zrušenou objednávku už měnit nejde.',
 };
 
 const ULOZENO = {
@@ -78,6 +83,7 @@ const ULOZENO = {
   faktura: 'Přijatá faktura přiřazena.',
   fakturaUz: 'Faktura už u objednávky je.',
   fakturaOdebrana: 'Přijatá faktura odebrána.',
+  ceny: 'Nákupní ceny doplněny z katalogu e-shopu. Zkontrolujte je.',
 };
 
 /** Fakturu k objednávce přiřadí a odebere jen ten, kdo vidí i Přijaté faktury. */
@@ -162,9 +168,11 @@ export default async function nakupniDokladyRoutes(fastify) {
     const strany = strankovani({
       cesta: cfg.cesta, query: request.query, celkem: pocty[tab], zachovat: ['q', 'system', 'tab'],
     });
-    const [doklady, firmy] = await Promise.all([
+    const [doklady, firmy, shopy] = await Promise.all([
       nakupPrehled(sql, druh, filtry, { zalozka: tab, limit: strany.naStranku, offset: strany.offset }),
       firmyKVyberu(request.user),
+      // Logo e-shopu na začátku řádku vydané objednávky (doklad-logo).
+      druh === VO ? sql`SELECT id, slug, name, logo_mark_url, color_primary FROM shops` : [],
     ]);
     const kodChyby = parametr(request.query.error);
     return reply.view('pages/accounting/nakup.ejs', {
@@ -175,6 +183,7 @@ export default async function nakupniDokladyRoutes(fastify) {
       error: CHYBY[kodChyby] || null,
       // Přepínač Práce / Zboží nad seznamem zboží, jen kdo vidí obojí.
       pravoPrace: druh === VO && isAllowed(request.user, PRAVO_PRACE),
+      eshopPodleId: druh === VO ? Object.fromEntries(shopy.map(s => [s.id, sVzhledem(s)])) : null,
       popisStavuNakupu, penize, jePoPlatnostiNakupu, konfiguraceNakupu,
     }, { layout: 'layouts/base.ejs' });
   }
@@ -292,6 +301,10 @@ export default async function nakupniDokladyRoutes(fastify) {
       faktury,
     });
     retez.dalsi = dalsiKrok(druh, d, request.user, { faktur: faktury.length });
+    // Tlačítko Doplnit ceny z katalogu: objednávka e-shopu s katalogem v One SEIL a řádek s kódem bez ceny.
+    const [katalog] = druh === VO && d.shop_id && d.stav !== 'zrusena'
+      && data.polozky.some(r => r.cena_za_jednotku === null && String(r.kod ?? '').trim())
+      ? await sql`SELECT 1 FROM sortiment_eshopu WHERE shop_id = ${d.shop_id}` : [];
     // Poptávka s nabídkou je Zodpovězená, dokud nabídka existuje: stav se
     // ručně nemění. Jinak stavy z cfg.rucne a ten současný.
     const stavZamceny = druh === VP && Boolean(d.naslednik_id);
@@ -308,6 +321,7 @@ export default async function nakupniDokladyRoutes(fastify) {
       pageTitle: `${cfg.nazev} ${d.cislo}`, currentPath: cfg.cesta,
       user: request.user, cfg, ...data, systemy: vsechnySystemy, firmy, kontakty, MENY,
       stavZamceny, stavyKVyberu, retez, nabidka, objednavky, faktury, smiFaktury, kandidatiFaktur, srovnaniFaktur,
+      cenyZKatalogu: Boolean(katalog),
       predchozi: d.predchozi_id ? { cislo: d.predchozi_cislo, stav: d.predchozi_stav, druh: d.predchozi_druh } : null,
       prekazkaSmazani: prekazkaSmazani ? PROC_NELZE_SMAZAT_NAKUP[prekazkaSmazani] : null,
       chybaSmazani: PROC_NELZE_SMAZAT_NAKUP[kodSmazani] || null,
@@ -508,6 +522,19 @@ export default async function nakupniDokladyRoutes(fastify) {
     if (!v) return reply.code(404).send(`${DRUHY_NAKUPU[VO].nazev} nenalezena`);
     if (v.odebrano) request.log.info({ nakup: id, faktura: faktura.id, userId: request.user.id }, 'přijatá faktura odebrána z vydané objednávky');
     return reply.redirect(adresa(VO, id, 'saved=fakturaOdebrana') + '#prijate-faktury');
+  });
+
+  // ── Nákupní ceny z katalogu e-shopu (src/objednat-u-dodavatele.js) ──
+  // Řádkům bez ceny doplní nákupní cenu varianty se stejným kódem (SKU nebo
+  // kód dodavatele). Strážce hlídá právo zboží a rozsah objednávky (:id).
+  fastify.post('/ucetnictvi/vydane-objednavky/zbozi/:id/ceny-z-katalogu', { config: { druh: VO } }, async (request, reply) => {
+    const id = request.params.id;
+    const v = await doplnCenyZKatalogu(sql, { dokladId: id, uzivatelId: request.user.id });
+    if (!v) return reply.code(404).send(`${DRUHY_NAKUPU[VO].nazev} nenalezena`);
+    if (v.chyba) return reply.redirect(adresa(VO, id, `error=${v.chyba}`));
+    if (!v.doplneno) return reply.redirect(adresa(VO, id, 'error=cenyNic'));
+    request.log.info({ nakup: id, doplneno: v.doplneno, userId: request.user.id }, 'nákupní ceny doplněny z katalogu');
+    return reply.redirect(adresa(VO, id, 'saved=ceny'));
   });
 
   // ── Vytvořit přijatou nabídku z vydané poptávky ──────────────

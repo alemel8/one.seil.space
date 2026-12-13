@@ -138,8 +138,11 @@ describe('šablony bez serveru', () => {
       kVyberu, firmy, MENY, dnes: '2026-11-29', error: null, smazano: false, pravoZbozi: true,
     });
     assert.ok(html.includes('data-druh-objednavek'));
-    assert.ok(html.includes('<a href="/ucetnictvi/vydane-objednavky" class="aktivni" aria-current="page">Práce</a>'));
+    assert.ok(html.includes('<a href="/ucetnictvi/vydane-objednavky">Vše</a>'));
+    assert.ok(html.includes('<a href="/ucetnictvi/vydane-objednavky?druh=prace" class="aktivni" aria-current="page">Práce</a>'));
     assert.ok(html.includes('<a href="/ucetnictvi/vydane-objednavky/zbozi">Zboží</a>'));
+    // Filtr i Zrušit filtr drží seznam práce, jinak by spadly do přehledu Vše.
+    assert.ok(html.includes('<input type="hidden" name="druh" value="prace">'));
   });
 });
 
@@ -237,11 +240,12 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
   });
 
   test('filtr i hledání podle firmy, firma v řádku seznamu', async () => {
-    let html = await (await req.get(`${CESTA}?firma=${firma}`)).text();
+    let html = await (await req.get(`${CESTA}?druh=prace&firma=${firma}`)).text();
     assert.ok(html.includes(`${await verejna(sql, `${CESTA}/${id}`)}"`));
     assert.ok(html.includes('1 objednávka odpovídá filtru'));
     assert.ok(html.includes(`<option value="${firma}" selected>Klientská firma ${r}</option>`), 'filtr firem nabízí firmu s objednávkou');
     assert.ok(html.includes(`title="Klientská firma ${r}">Klientská firma ${r}</span>`), 'sloupec Firma');
+    assert.ok(html.includes('data-logo-seil'), 'objednávka práce má na začátku řádku favicon SEILu');
     html = await (await req.get(`${CESTA}?q=${encodeURIComponent(`Klientská firma ${r}`)}`)).text();
     assert.ok(html.includes('1 objednávka odpovídá filtru'));
     const detail = await (await req.get(await verejna(sql, `${CESTA}/${id}`))).text();
@@ -276,10 +280,10 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
       [{ osoba: jana.public_id, report_date: '2026-11-03', firma: `neni-${r}` }, 'firma'],
     ]) {
       const res = await zaloz(pole);
-      assert.equal(res.headers.get('location'), `${CESTA}?error=${kod}`, kod);
+      assert.equal(res.headers.get('location'), `${CESTA}?druh=prace&error=${kod}`, kod);
     }
     assert.equal((await sql`SELECT COUNT(*)::int AS n FROM hr_work_reports WHERE user_id = ${jana.id}`)[0].n, pred);
-    assert.ok((await (await req.get(`${CESTA}?error=castka`)).text()).includes('Částka musí být číslo'));
+    assert.ok((await (await req.get(`${CESTA}?druh=prace&error=castka`)).text()).includes('Částka musí být číslo'));
   });
 
   test('Uložit beze změny nechá řádek, čísla zakázek i lokality být', async () => {
@@ -306,6 +310,18 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal(w.status, 'fakturovano');
     assert.equal(w.modified_by, admin.id);
     assert.deepEqual((await vazby(id)).kody, [`K-${r}-3`]);
+
+    // Faktura ukáže navázanou objednávku práce (karta Vydaná objednávka), jen správci.
+    const adresaFaktury = await verejna(sql, `/ucetnictvi/vydane-faktury/${faktury[0]}`);
+    const fa = await (await req.get(adresaFaktury)).text();
+    const karta = fa.slice(fa.indexOf('data-objednavky-prace'), fa.indexOf('</table>', fa.indexOf('data-objednavky-prace')));
+    assert.ok(fa.includes('data-objednavky-prace'), 'karta na faktuře');
+    assert.ok(karta.includes(`href="${await verejna(sql, `${CESTA}/${id}`)}"`), 'odkaz na objednávku');
+    assert.ok(karta.includes(`K-${r}-3`) && karta.includes('>Vyfakturováno</span>'), 'zakázka a stav česky');
+    const pClen = await prihlas(sql, clen.id); sids.push(pClen.sid);
+    const faClen = await pozadavky(pClen.cookie).get(adresaFaktury);
+    assert.equal(faClen.status, 200);
+    assert.ok(!(await faClen.text()).includes('data-objednavky-prace'), 'běžný uživatel výdělky lidí nevidí');
 
     // Přečíslovaná faktura: pole ukáže nové číslo a Uložit beze změny vazbu drží.
     await sql`UPDATE accounting_invoices SET number = ${`VO-${r}-1b`} WHERE id = ${faktury[0]}`;
@@ -340,7 +356,7 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     await sql`UPDATE hr_work_reports SET user_id = ${neaktivni.id} WHERE id = ${id}`;
     const detail = await (await req.get(await verejna(sql, `${CESTA}/${id}?upravit=1`))).text();
     assert.ok(detail.includes(`value="${neaktivni.public_id}" selected`), 'vybraný zůstává');
-    const seznam = await (await req.get(CESTA)).text();
+    const seznam = await (await req.get(`${CESTA}?druh=prace`)).text();
     assert.ok(!seznam.includes(`<option value="${neaktivni.public_id}">`), 'k založení se nenabízí');
     assert.ok(seznam.includes(`<option value="${jana.public_id}">`));
     await sql`UPDATE hr_work_reports SET user_id = ${jana.id} WHERE id = ${id}`;
@@ -371,7 +387,9 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
   test('staré adresy z Lidé & Kultura přesměrují i s filtrem', async () => {
     let res = await req.get(`/lide/podklady?osoba=${jana.public_id}&stav=storno`);
     assert.equal(res.status, 301);
-    assert.equal(res.headers.get('location'), `${CESTA}?osoba=${jana.public_id}&stav=storno`);
+    assert.equal(res.headers.get('location'), `${CESTA}?druh=prace&osoba=${jana.public_id}&stav=storno`);
+    res = await req.get('/lide/podklady');
+    assert.equal(res.headers.get('location'), `${CESTA}?druh=prace`);
     res = await req.get(`/lide/podklady/${id}`);
     assert.equal(res.status, 301);
     assert.equal(res.headers.get('location'), await verejna(sql, `${CESTA}/${id}`));
@@ -432,12 +450,12 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
       assert.ok((await (await req.get(adresa)).text()).includes(`action="${adresa}/smazat"`), 'tlačítko Smazat míří na veřejné ID');
 
       const res = await req.post(`${CESTA}/${sid}/smazat`);
-      assert.equal(res.headers.get('location'), `${CESTA}?smazano=1`);
+      assert.equal(res.headers.get('location'), `${CESTA}?druh=prace&smazano=1`);
       assert.equal(await radek(sid), undefined);
       assert.equal((await sql`SELECT COUNT(*)::int AS n FROM attachments WHERE work_report_id = ${sid}`)[0].n, 0);
       assert.deepEqual(await vazby(sid), { kody: [], lokality: [] });
       for (const f of soubory) assert.ok(!existsSync(path.join(MEDIA_DIR, f)), `soubor ${f} je pryč`);
-      assert.ok((await (await req.get(`${CESTA}?smazano=1`)).text()).includes('Objednávka byla smazána.'));
+      assert.ok((await (await req.get(`${CESTA}?druh=prace&smazano=1`)).text()).includes('Objednávka byla smazána.'));
       assert.equal((await req.post(`${CESTA}/${sid}/smazat`)).status, 404, 'podruhé už není co mazat');
     });
 

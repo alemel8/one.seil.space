@@ -31,7 +31,9 @@
   const total = pocty[tab];
   const systemPodleId = Object.fromEntries(systemy.map(s => [s.id, s.name]));
   const novy = jePoptavka ? 'Nová poptávka' : jeObjednavka ? 'Nová objednávka' : 'Nová nabídka';
-  const sloupcu = cfg.sCenami ? 9 : 8;
+  // Vydané objednávky: logo e-shopu na začátku řádku, doklad SEILu faviconou.
+  const sLogem = jeObjednavka && Boolean(locals.eshopPodleId);
+  const sloupcu = (cfg.sCenami ? 9 : 8) + (sLogem ? 1 : 0);
 %>
 
 <div class="page-header">
@@ -80,6 +82,7 @@
   <table class="data-table" style="min-width:0;">
     <thead>
       <tr>
+        <% if (sLogem) { %><th class="sloupec-logo"><span class="sr-only">E-shop</span></th><% } %>
         <th>Číslo</th>
         <th class="hide-mobile">Datum</th>
         <th>Předmět</th>
@@ -114,7 +117,9 @@
       <% doklady.forEach(function (d, i) {
            const termin = d[cfg.termin];
            const poPlatnosti = jePoPlatnostiNakupu(d, dnes); %>
-      <tr data-href="<%= CESTA %>/<%= d.id %>" style="--i:<%= i %>;">
+      <% const e = sLogem && d.shop_id ? eshopPodleId[d.shop_id] : null; %>
+      <tr data-href="<%= CESTA %>/<%= d.id %>"<% if (sLogem) { %> class="radek-eshopu"<% } %> style="--i:<%= i %>;<%= e ? '--eshop-barva:' + e.barva + ';' : '' %>">
+        <% if (sLogem) { %><td class="sloupec-logo"><%- include('../../includes/doklad-logo', { eshop: e }) %></td><% } %>
         <td class="mono"><a href="<%= CESTA %>/<%= d.id %>" class="radek-odkaz"><%= d.cislo %></a></td>
         <td class="mono sekundarni hide-mobile"><%= ceskeDatum(d.datum) %></td>
         <td><span class="radek-text" title="<%= d.nazev %>"><%= d.nazev || '–' %></span></td>
@@ -188,3 +193,11 @@
     </form>
   </div>
 </div>
+
+<script>
+// ?nova=1 (nabídka Nová objednávka v přehledu Vydaných objednávek) rovnou otevře okno založení.
+window.addEventListener('load', () => {
+  if (new URLSearchParams(location.search).get('nova') !== '1') return;
+  document.querySelector('[data-modal-open="modalNovyNakup"]')?.click();
+});
+</script>

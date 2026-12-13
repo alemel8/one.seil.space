@@ -5,6 +5,8 @@
   const nazev = total === 1 ? 'objednávka' : malo ? 'objednávky' : 'objednávek';
   const maFiltr = filtry.q || filtry.stav || filtry.osoba || filtry.firma;
   const CESTA = '/ucetnictvi/vydane-objednavky';
+  // Kdo vidí i zboží, má na CESTA přehled Vše; seznam práce je ?druh=prace.
+  const SEZNAM = pravoZbozi ? CESTA + '?druh=prace' : CESTA;
   const jmeno = u => ((u.first_name || '') + ' ' + (u.last_name || '')).trim() || u.email;
 %>
 
@@ -30,7 +32,8 @@
 <div data-hlaska style="background:var(--danger-bg);color:var(--danger);padding:10px 16px;border-radius:8px;margin-bottom:16px;">⚠ <%= error %></div>
 <% } %>
 
-<form method="get" class="filtr-lista">
+<form method="get" action="<%= CESTA %>" class="filtr-lista">
+  <% if (pravoZbozi) { %><input type="hidden" name="druh" value="prace"><% } %>
   <% if (strany.vlastniVelikost) { %><input type="hidden" name="velikost" value="<%= strany.naStranku %>"><% } %>
   <input type="text" name="q" value="<%= filtry.q %>" placeholder="Hledat zakázku, označení, firmu nebo číslo faktury…" class="form-control" aria-label="Hledat zakázku, označení, firmu nebo číslo faktury">
   <select name="osoba" class="form-select" style="max-width:200px;" aria-label="Člověk">
@@ -57,7 +60,7 @@
   </select>
   <button type="submit" class="btn btn-outline">Filtrovat</button>
   <% if (maFiltr) { %>
-    <a href="<%= CESTA %>" class="btn btn-ghost">Zrušit filtr</a>
+    <a href="<%= SEZNAM %>" class="btn btn-ghost">Zrušit filtr</a>
   <% } %>
 </form>
 
@@ -65,17 +68,18 @@
   <table class="data-table" style="min-width:0;">
     <thead>
       <tr>
+        <th class="sloupec-logo"><span class="sr-only">E-shop</span></th>
         <th>Datum</th><th>Zakázka</th><th class="hide-mobile">Firma</th><th class="hide-mobile">Lokalita</th><th class="hide-mobile">Člověk</th>
         <th>Přílohy</th><th>Faktura</th><th class="mobil">Stav</th><th class="num mobil">Částka</th>
       </tr>
     </thead>
     <tbody>
       <% if (!podklady.length) { %>
-        <tr><td colspan="9">
+        <tr><td colspan="10">
           <div class="prazdno">
             <% if (maFiltr) { %>
               <strong>Filtru neodpovídá žádná objednávka</strong>
-              <a href="<%= CESTA %>" class="btn btn-outline btn-sm">Zrušit filtr</a>
+              <a href="<%= SEZNAM %>" class="btn btn-outline btn-sm">Zrušit filtr</a>
             <% } else { %>
               <strong>Zatím žádné vydané objednávky</strong>
             <% } %>
@@ -83,7 +87,8 @@
         </td></tr>
       <% } %>
       <% podklady.forEach(function (w) { const lokality = (w.lokality || []).join(', '); %>
-      <tr data-href="<%= CESTA %>/<%= w.id %>">
+      <tr data-href="<%= CESTA %>/<%= w.id %>" class="radek-eshopu">
+        <td class="sloupec-logo"><%- include('../../includes/doklad-logo', { eshop: null }) %></td>
         <td class="mono"><a href="<%= CESTA %>/<%= w.id %>" class="radek-odkaz"><%= ceskeDatum(w.report_date) %></a></td>
         <td class="mono" style="white-space:normal;"><% (w.kody || []).forEach((k, i) => { %><span style="white-space:nowrap;"><%= k %><%= i < w.kody.length - 1 ? ',' : '' %></span> <% }) %><% if (!(w.kody || []).length) { %><%= w.title || '–' %><% } %></td>
         <td class="sekundarni hide-mobile"><span class="radek-text" title="<%= w.firma || '' %>"><%= w.firma || '–' %></span></td>
@@ -196,3 +201,11 @@
     </form>
   </div>
 </div>
+
+<script>
+// ?nova=1 (nabídka Nová objednávka v přehledu Vše) rovnou otevře okno založení.
+window.addEventListener('load', () => {
+  if (new URLSearchParams(location.search).get('nova') !== '1') return;
+  document.querySelector('[data-modal-open="modalNovaObjednavka"]')?.click();
+});
+</script>

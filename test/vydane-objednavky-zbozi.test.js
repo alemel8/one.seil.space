@@ -167,7 +167,10 @@ describe('vydané objednávky zboží proti serveru', { skip: PRESKOCIT }, () =>
     assert.ok(uA.includes(f.voCislo));
     assert.ok(uA.includes('Nová objednávka'));
     const prace = await (await u.A.req.get(PRACE)).text();
-    assert.ok(prace.includes(`<a href="${PRACE}" class="aktivni" aria-current="page">Práce</a>`), 'přepínač i na práci');
+    assert.ok(prace.includes(`<a href="${PRACE}?druh=prace">Práce</a>`), 'přepínač i v přehledu Vše');
+    assert.ok(prace.includes(`<a href="${PRACE}" class="aktivni" aria-current="page">Vše</a>`), 'správce se zbožím otevře přehled Vše');
+    const jenPrace = await (await u.A.req.get(`${PRACE}?druh=prace`)).text();
+    assert.ok(jenPrace.includes(`<a href="${PRACE}?druh=prace" class="aktivni" aria-current="page">Práce</a>`), 'přepínač i na práci');
 
     const uU = await u.U.req.get(VO);
     assert.equal(uU.status, 200, 'člen s výchozím „vidí“');
@@ -180,6 +183,58 @@ describe('vydané objednávky zboží proti serveru', { skip: PRESKOCIT }, () =>
     assert.equal((await u.Z.req.get(await adr(`${VO}/${f.vo}`))).status, 403);
     const praceZ = await (await u.Z.req.get(PRACE)).text();
     assert.ok(!praceZ.includes('data-druh-objednavek'), 'bez zboží bez přepínače');
+  });
+
+  test('přehled Vše: práce i zboží podle data, logo e-shopu a SEILu, Nová objednávka s volbou druhu', async () => {
+    const wid = `vzw-${r}`;
+    await sql`INSERT INTO hr_work_reports (id, user_id, report_date, title, total_amount, status, crm_company_id)
+              VALUES (${wid}, ${u.A.id}, '2027-03-02', ${`Práce ${r}`}, 1500, 'k_fakturaci', ${f.jiny})`;
+    try {
+      const html = await (await u.A.req.get(`${PRACE}?q=${r}`)).text();
+      assert.ok(html.includes('data-vydane-vse'), 'správce se zbožím má přehled Vše');
+      const radek = (token) => {
+        const k = html.indexOf(`<a href="${token}" class="radek-odkaz">`);
+        assert.ok(k > 0, token);
+        const i = html.lastIndexOf('<tr', k);
+        return html.slice(i, html.indexOf('</tr>', k));
+      };
+      const praceUrl = await adr(`${PRACE}/${wid}`);
+      const zboziUrl = await adr(`${VO}/${f.vo}`);
+      const p = radek(praceUrl);
+      assert.match(p, /data-druh="prace"/);
+      assert.ok(p.includes('data-logo-seil'), 'práce je doklad SEILu');
+      assert.ok(p.includes(`Práce ${r}`) && p.includes(`Jiný ${r}`) && p.includes('Vz A'), 'předmět, firma a člověk');
+      const z = radek(zboziUrl);
+      assert.match(z, /data-druh="zbozi"/);
+      assert.ok(z.includes(f.voCislo));
+      assert.ok(z.includes(`title="Dílna ${r}"`) && !z.includes('data-logo-seil'), 'zboží e-shopu jeho logem');
+      assert.ok(radek(await adr(`${VO}/${f.voBezSystemu}`)).includes('data-logo-seil'), 'zboží bez systému faviconou SEIL');
+      assert.ok(html.indexOf(praceUrl) < html.indexOf(zboziUrl), 'novější datum nahoře');
+      assert.match(html, /\d+ objednáv\S+ odpovíd\S+ filtru · práce 1, zboží \d+/);
+
+      assert.ok(html.includes(`href="${PRACE}?druh=prace&amp;nova=1" role="menuitem" data-nova="prace"`), 'Nová objednávka: Práce');
+      assert.ok(html.includes(`href="${VO}?nova=1" role="menuitem" data-nova="zbozi"`), 'Nová objednávka: Zboží');
+      assert.ok(html.includes(`<a href="${PRACE}" class="aktivni" aria-current="page">Vše</a>`));
+      const sloupcu = /<thead>[\s\S]*?<\/thead>/.exec(html)[0].match(/<th\b/g).length;
+      const prazdny = await (await u.A.req.get(`${PRACE}?q=${r}-nic`)).text();
+      assert.ok(prazdny.includes('Filtru neodpovídá žádná objednávka') && prazdny.includes(`colspan="${sloupcu}"`));
+      for (const q of ['?q=a&q=b', '?page=abc']) assert.equal((await u.A.req.get(`${PRACE}${q}`)).status, 200, q);
+
+      // Seznam práce (?druh=prace) a zboží: logo na začátku řádku, ?nova=1 otevře založení.
+      const jenPrace = await (await u.A.req.get(`${PRACE}?druh=prace&q=${r}`)).text();
+      assert.ok(jenPrace.includes(praceUrl) && jenPrace.includes('data-logo-seil') && !jenPrace.includes('data-vydane-vse'));
+      const zbozi = await (await u.A.req.get(`${VO}?q=${encodeURIComponent(f.voCislo)}&nova=1`)).text();
+      const rz = zbozi.slice(zbozi.lastIndexOf('<tr', zbozi.indexOf(`<a href="${zboziUrl}" class="radek-odkaz">`)), zbozi.indexOf('</tr>', zbozi.indexOf(`<a href="${zboziUrl}"`)));
+      assert.ok(rz.includes('class="radek-eshopu"') && rz.includes(`title="Dílna ${r}"`), 'seznam zboží s logem e-shopu');
+      assert.ok(zbozi.includes(`get('nova') !== '1'`) && zbozi.includes('[data-modal-open="modalNovyNakup"]'), 'založení se otevře samo');
+      assert.ok(jenPrace.includes('[data-modal-open="modalNovaObjednavka"]'));
+
+      // Admin bez zboží: na holé adrese rovnou práce, bez přehledu Vše.
+      const bezZbozi = await (await u.Z.req.get(`${PRACE}?q=${r}`)).text();
+      assert.ok(!bezZbozi.includes('data-vydane-vse') && bezZbozi.includes(praceUrl));
+    } finally {
+      await sql`DELETE FROM hr_work_reports WHERE id = ${wid}`;
+    }
   });
 
   test('uložení: řádky s cenami, termín, číslo u dodavatele, stavy a vydaná nabídka zákazníkovi', async () => {

@@ -1,0 +1,13 @@
+<%#
+  Logo na začátku řádku dokladu: e-shop dokladu jeho logem (eshop-logo),
+  doklad SEILu (bez e-shopu) faviconou SEIL.
+
+    include('../../includes/doklad-logo', { eshop })
+
+  eshop     řádek e-shopu prošlý sVzhledem() (src/eshop-vzhled.js), nebo null = SEIL
+-%>
+<% if (locals.eshop) { -%>
+<%- include('eshop-logo', { eshop: locals.eshop, velikost: 'sm' }) -%>
+<% } else { -%>
+<span class="eshop-logo eshop-logo-sm" title="SEIL" data-logo-seil><img src="/static/img/favicon.png" alt="SEIL" width="40" height="40" decoding="async"></span>
+<% } -%>

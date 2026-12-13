@@ -12,6 +12,12 @@
 // dodavatelům) je pod /ucetnictvi/vydane-objednavky/zbozi s vlastním právem
 // (src/routes/nakupni-doklady.js). Předchozí krok práce je vydaná nabídka
 // zákazníkovi (nabidka_id), další vydaná faktura (invoice_id).
+//
+// Přehled Vše (rozhodnutí majitele 13. 12. 2026): kdo vidí i zboží, dostane
+// na /ucetnictvi/vydane-objednavky práci i zboží v jednom seznamu s logem
+// e-shopu (SEIL faviconou); seznam práce s filtry je ?druh=prace. Nová
+// objednávka se v přehledu vybírá nabídkou Práce / Zboží (?nova=1 otevře
+// okno založení na stránce druhu).
 
 import { getDb, generateId } from '../db.js';
 import {
@@ -23,6 +29,9 @@ import { rezimUprav } from '../upravy.js';
 import { jenDatum, prazskeDatum } from '../prazsky-cas.js';
 import { parametr, strankovani } from '../strankovani.js';
 import { isAllowed } from '../access.js';
+import { vRozsahu } from '../rozsah-eshopu.js';
+import { sVzhledem } from '../eshop-vzhled.js';
+import { DRUHY_NAKUPU, popisStavuNakupu, penize } from '../nakupni-doklady.js';
 import { CESTA_NABIDEK, nabidkaPodleCisla, nabidkaViditelna, smiNabidky } from '../nabidky.js';
 
 export const CESTA = '/ucetnictvi/vydane-objednavky';
@@ -97,6 +106,10 @@ export default async function vydaneObjednavkyRoutes(fastify) {
   fastify.addHook('preHandler', async (request, reply) => {
     if (!request.user?.is_admin) return reply.code(403).send('Přístup odepřen');
   });
+
+  // Seznam práce pro hlášky (chyba založení, smazáno): u toho, kdo vidí i
+  // zboží, je na /ucetnictvi/vydane-objednavky přehled Vše, práce je ?druh=prace.
+  const seznamPrace = (request) => (isAllowed(request.user, PRAVO_ZBOZI) ? `${CESTA}?druh=prace&` : `${CESTA}?`);
 
   // Komu jde objednávku vydat: aktivní lidé a k tomu ten, komu už patří
   // (i vypnutý účet, jinak by ho výběr potichu přepsal prvním v seznamu).
@@ -213,15 +226,71 @@ export default async function vydaneObjednavkyRoutes(fastify) {
   }
 
   // ── Staré adresy z Lidé & Kultura ────────────────────────────
-  // Záložky v prohlížeči a odkazy v e-mailech vedou dál, i s filtrem.
+  // Záložky v prohlížeči a odkazy v e-mailech vedou dál, i s filtrem. Vedly na
+  // podklady (práci), proto na seznam práce, ne do přehledu Vše.
   const dotaz = (url) => { const i = url.indexOf('?'); return i === -1 ? '' : url.slice(i); };
-  fastify.get('/lide/podklady', async (request, reply) =>
-    reply.redirect(CESTA + dotaz(request.url), 301));
+  fastify.get('/lide/podklady', async (request, reply) => {
+    const q = dotaz(request.url);
+    return reply.redirect(`${CESTA}?druh=prace${q ? '&' + q.slice(1) : ''}`, 301);
+  });
   fastify.get('/lide/podklady/:id', async (request, reply) =>
     reply.redirect(`${CESTA}/${encodeURIComponent(request.params.id)}${dotaz(request.url)}`, 301));
 
+  // ── Přehled Vše: práce i zboží v jednom seznamu ─────────────
+  // Jen kdo vidí i zboží (jinak rovnou seznam práce). Zboží v rozsahu
+  // e-shopů (správce je bez omezení), součet řádků s cenou jako na detailu.
+  async function prehledVse(request, reply) {
+    const q = parametr(request.query.q).slice(0, 200);
+    const zaklad = sql`
+      SELECT 'prace' AS druh, w.id, w.report_date AS datum, w.created_at, ''::text AS cislo,
+             COALESCE(NULLIF((SELECT string_agg(p.project_code, ', ' ORDER BY p.project_code)
+                                FROM hr_work_report_projects p WHERE p.report_id = w.id), ''), NULLIF(w.title, ''), '') AS predmet,
+             COALESCE(c.name, '') AS firma,
+             trim(COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '')) AS clovek,
+             w.status AS stav, w.total_amount AS castka, COALESCE(NULLIF(w.currency, ''), 'CZK') AS mena, FALSE AS s_dph,
+             NULL::int AS shop_id, COALESCE(i.number, NULLIF(w.invoice_number, ''), '') AS faktura
+        FROM hr_work_reports w
+        LEFT JOIN crm_companies c ON c.id = w.crm_company_id
+        LEFT JOIN users u ON u.id = w.user_id
+        LEFT JOIN accounting_invoices i ON i.id = w.invoice_id
+      UNION ALL
+      SELECT 'zbozi', d.id, d.datum, d.created_at, d.cislo, d.nazev, COALESCE(f.name, ''), '',
+             d.stav,
+             (SELECT SUM(round(p.pocet * p.cena_za_jednotku, 2)) FROM nakupni_doklady_polozky p
+               WHERE p.doklad_id = d.id AND p.cena_za_jednotku IS NOT NULL),
+             d.mena, d.ceny_s_dph, d.shop_id,
+             COALESCE((SELECT string_agg(COALESCE(NULLIF(i.internal_number, ''), i.number), ', ' ORDER BY i.issue_date)
+                         FROM nakupni_doklady_faktury nf JOIN accounting_invoices i ON i.id = nf.invoice_id
+                        WHERE nf.doklad_id = d.id), '')
+        FROM nakupni_doklady d
+        LEFT JOIN crm_companies f ON f.id = d.crm_company_id
+       WHERE d.druh = 'vydana_objednavka' AND ${vRozsahu(sql, request.user, sql`d.shop_id`)}`;
+    const vzor = '%' + q + '%';
+    const kde = q ? sql`WHERE x.cislo ILIKE ${vzor} OR x.predmet ILIKE ${vzor} OR x.firma ILIKE ${vzor}
+                          OR x.clovek ILIKE ${vzor} OR x.faktura ILIKE ${vzor}` : sql``;
+    const [pocty] = await sql`
+      SELECT COUNT(*)::int AS celkem, COUNT(*) FILTER (WHERE x.druh = 'prace')::int AS prace,
+             COUNT(*) FILTER (WHERE x.druh = 'zbozi')::int AS zbozi
+        FROM (${zaklad}) x ${kde}`;
+    const strany = strankovani({ cesta: CESTA, query: request.query, celkem: pocty.celkem, zachovat: ['q'] });
+    const [objednavky, shopy] = await Promise.all([
+      sql`SELECT x.* FROM (${zaklad}) x ${kde}
+           ORDER BY x.datum DESC, x.created_at DESC, x.id DESC
+           LIMIT ${strany.naStranku} OFFSET ${strany.offset}`,
+      sql`SELECT id, slug, name, logo_mark_url, color_primary FROM shops`,
+    ]);
+    return reply.view('pages/accounting/vydane-objednavky-vse.ejs', {
+      pageTitle: 'Vydané objednávky', currentPath: CESTA,
+      user: request.user, objednavky, pocty, strany, q,
+      eshopPodleId: Object.fromEntries(shopy.map(s => [s.id, sVzhledem(s)])),
+      CESTA_ZBOZI: DRUHY_NAKUPU.vydana_objednavka.cesta, PODKLAD_STAVY, popisStavuNakupu, penize,
+    }, { layout: 'layouts/base.ejs' });
+  }
+
   // ── Seznam ───────────────────────────────────────────────────
   fastify.get('/ucetnictvi/vydane-objednavky', async (request, reply) => {
+    const pravoZbozi = isAllowed(request.user, PRAVO_ZBOZI);
+    if (pravoZbozi && parametr(request.query.druh) !== 'prace') return prehledVse(request, reply);
     const stav = parametr(request.query.stav);
     const filtry = {
       q: parametr(request.query.q),
@@ -231,7 +300,7 @@ export default async function vydaneObjednavkyRoutes(fastify) {
     };
     const { pocet, celkem } = await podkladySouhrn(sql, filtry);
     const strany = strankovani({
-      cesta: CESTA, query: request.query, celkem: pocet, zachovat: ['q', 'stav', 'osoba', 'firma'],
+      cesta: CESTA, query: request.query, celkem: pocet, zachovat: ['q', 'stav', 'osoba', 'firma', 'druh'],
     });
     const [podklady, lide, firmyFiltru, kVyberu, firmy] = await Promise.all([
       podkladyPrehled(sql, filtry, { limit: strany.naStranku, offset: strany.offset }),
@@ -247,8 +316,8 @@ export default async function vydaneObjednavkyRoutes(fastify) {
       pageTitle: 'Vydané objednávky', currentPath: CESTA,
       user: request.user, podklady, total: pocet, strany, lide, firmyFiltru, filtry, celkem, PODKLAD_STAVY,
       kVyberu, firmy, MENY, dnes: prazskeDatum(new Date()),
-      // Přepínač Práce / Zboží, když člověk vidí i zboží.
-      pravoZbozi: isAllowed(request.user, PRAVO_ZBOZI),
+      // Přepínač Vše / Práce / Zboží, když člověk vidí i zboží (seznam práce je pak ?druh=prace).
+      pravoZbozi,
       smazano: request.query.smazano === '1',
       error: CHYBY[request.query.error] || null,
     }, { layout: 'layouts/base.ejs' });
@@ -258,9 +327,9 @@ export default async function vydaneObjednavkyRoutes(fastify) {
   fastify.post('/ucetnictvi/vydane-objednavky/vytvorit', async (request, reply) => {
     const { fields, soubory } = await nactiFormular(request);
     const pole = await prectiPole(fields);
-    if (pole.chyba) return reply.redirect(`${CESTA}?error=${pole.chyba}`);
+    if (pole.chyba) return reply.redirect(`${seznamPrace(request)}error=${pole.chyba}`);
     const nabidka = await nabidkaZPole(request.user, pole.cisloNabidky);
-    if (nabidka.chyba) return reply.redirect(`${CESTA}?error=${nabidka.chyba}`);
+    if (nabidka.chyba) return reply.redirect(`${seznamPrace(request)}error=${nabidka.chyba}`);
 
     const id = generateId();
     const invoiceId = await fakturaPodleCisla(pole.cisloFaktury);
@@ -369,7 +438,7 @@ export default async function vydaneObjednavkyRoutes(fastify) {
     const { w } = vysledek;
     request.log.info({ objednavka: id, komu: w.user_id, castka: Number(w.total_amount), title: w.title,
       priloh: vysledek.priloh, userId: request.user.id }, 'vydaná objednávka smazána');
-    return reply.redirect(`${CESTA}?smazano=1`);
+    return reply.redirect(`${seznamPrace(request)}smazano=1`);
   });
 
   // ── Přílohy ──────────────────────────────────────────────────

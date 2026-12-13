@@ -83,6 +83,29 @@
     </div>
     <% } %>
 
+    <% if (locals.objednavkyPrace && objednavkyPrace.length) { %>
+    <!-- Vydané objednávky práce, ze kterých faktura vznikla (hr_work_reports.invoice_id, jen správce) -->
+    <div class="card" id="objednavky-prace" data-objednavky-prace>
+      <div class="card-header"><strong>Vydaná objednávka</strong></div>
+      <div class="card-body" style="padding:0;">
+        <table class="data-table" style="min-width:0;">
+          <thead><tr><th>Datum</th><th>Zakázka</th><th class="hide-mobile">Člověk</th><th>Stav</th><th class="num">Částka</th></tr></thead>
+          <tbody>
+            <% objednavkyPrace.forEach(function (w) { const stav = (PODKLAD_STAVY.find(x => x[0] === w.status) || [, w.status])[1]; %>
+            <tr data-objednavka-prace>
+              <td class="mono"><a href="/ucetnictvi/vydane-objednavky/<%= w.id %>"><%= ceskeDatum(w.report_date) %></a></td>
+              <td style="white-space:normal;"><%= w.kody || w.title || '–' %></td>
+              <td class="sekundarni hide-mobile"><%= w.clovek || '–' %></td>
+              <td><span class="badge badge-<%= tonStavu(w.status) %>"><%= stav %></span></td>
+              <td class="num"><%= Number(w.total_amount || 0).toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) %> <%= w.currency || 'CZK' %></td>
+            </tr>
+            <% }) %>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <% } %>
+
     <% if (order) { %>
     <!-- Platba a doprava z objednávky -->
     <div class="card">

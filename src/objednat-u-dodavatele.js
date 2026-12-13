@@ -30,6 +30,13 @@
 // zbytku balení). Plán s chybou odpisu se vezme s upozorněním: web podle
 // něj počítá zbytky (smlouva, bod 9).
 //
+// **Nákupní ceny.** Cena za kus je nákupní cena položky objednávky
+// (`cost_price`). Dílna ji s objednávkou neposílá, proto se doplní z katalogu
+// e-shopu v One SEIL: varianta se stejným SKU (nebo kódem dodavatele),
+// `nakupCenaDph` (feed Vlna-Hep po partnerské slevě) / 1,21 jako vzorec Dílny
+// (DELITEL_DPH_DILNA). Tlačítko na detailu objednávky (doplnCenyZKatalogu)
+// doplní totéž řádkům bez ceny dodatečně.
+//
 // Web se ptá mimo transakci. Transakce pak zamkne vybrané objednávky a znovu
 // ověří, že je mezitím nikdo neobjednal; jinak e-shop vynechá celý
 // (souběh dvou kliknutí nezaloží dvě objednávky na tytéž přijaté).
@@ -38,6 +45,7 @@ import { jePseudoPolozka, radkyObjednavkyDodavateli, webhookSecretEshopu } from 
 import { LIMITY_NAKUPU, zalozObjednavkuDodavateli } from './nakupni-doklady.js';
 import { vRozsahu } from './rozsah-eshopu.js';
 import { ceskeDatum, prazskyCas } from './prazsky-cas.js';
+import { DELITEL_DPH_DILNA } from './sortiment-vypocty.js';
 
 /** Kolik čísel objednávek web přijme v jednom dotazu (smlouva, bod 1). */
 export const MAX_PLANU = 200;
@@ -222,6 +230,71 @@ export function cenyZPolozek(polozky) {
   return ceny;
 }
 
+/**
+ * Nákupní ceny z katalogu e-shopu (sortiment_zaznamy, tabulka varianty):
+ * klíč (SKU nebo kód dodavatele, velkými písmeny) → { cena, sDph }. Shoda
+ * podle SKU má přednost před kódem dodavatele; když klíči odpovídá víc
+ * variant s různou cenou, cena se nevezme. `sDph`: cena s DPH tak, jak ji
+ * vede katalog, jinak bez DPH (÷ 1,21 jako vzorec Dílny), na haléře.
+ */
+export async function cenyZKatalogu(sql, shopId, klice, { sDph = false } = {}) {
+  const hledane = [...new Set(klice.map((k) => String(k ?? '').trim().toUpperCase()).filter(Boolean))];
+  if (!shopId || !hledane.length) return new Map();
+  const varianty = await sql`
+    SELECT upper(btrim(pole->>'sku')) AS sku, upper(btrim(COALESCE(pole->>'kodDodavatele', ''))) AS kod,
+           pole->>'nakupCenaDph' AS cena_dph
+      FROM sortiment_zaznamy
+     WHERE shop_id = ${shopId} AND tabulka = 'varianty'
+       AND (upper(btrim(pole->>'sku')) = ANY(${hledane}::text[])
+            OR upper(btrim(COALESCE(pole->>'kodDodavatele', ''))) = ANY(${hledane}::text[]))`;
+  const ceny = new Map();
+  for (const klic of hledane) {
+    const podleSku = varianty.filter((v) => v.sku === klic);
+    const shody = podleSku.length ? podleSku : varianty.filter((v) => v.kod === klic);
+    const hodnoty = [...new Set(shody.map((v) => Number(v.cena_dph)).filter((n) => Number.isFinite(n) && n > 0))];
+    if (hodnoty.length !== 1) continue;
+    const cena = sDph ? hodnoty[0] : hodnoty[0] / DELITEL_DPH_DILNA;
+    ceny.set(klic, { cena: Math.round((cena + Number.EPSILON) * 100) / 100, sDph });
+  }
+  return ceny;
+}
+
+/**
+ * Doplní řádkům vydané objednávky bez ceny nákupní cenu z katalogu e-shopu
+ * objednávky (podle kódu řádku: SKU nebo kód dodavatele), ceny s DPH jen
+ * u dokladu s cenami s DPH. Zrušenou nemění. Vrací null (doklad není),
+ * { doplneno, bezCeny } nebo { chyba: 'zrusena' | 'bezKatalogu' }.
+ */
+export async function doplnCenyZKatalogu(sql, { dokladId, uzivatelId = null }) {
+  return sql.begin(async (tx) => {
+    const [d] = await tx`
+      SELECT id, stav, shop_id, ceny_s_dph FROM nakupni_doklady
+       WHERE id = ${String(dokladId)} AND druh = 'vydana_objednavka' FOR UPDATE`;
+    if (!d) return null;
+    if (d.stav === 'zrusena') return { chyba: 'zrusena' };
+    const [katalog] = d.shop_id ? await tx`SELECT 1 FROM sortiment_eshopu WHERE shop_id = ${d.shop_id}` : [];
+    if (!katalog) return { chyba: 'bezKatalogu' };
+    const radky = await tx`
+      SELECT id, kod FROM nakupni_doklady_polozky
+       WHERE doklad_id = ${d.id} AND cena_za_jednotku IS NULL AND btrim(kod) <> '' ORDER BY poradi`;
+    const ceny = await cenyZKatalogu(tx, d.shop_id, radky.map((r) => r.kod), { sDph: d.ceny_s_dph });
+    let doplneno = 0;
+    for (const r of radky) {
+      const c = ceny.get(r.kod.trim().toUpperCase());
+      if (!c) continue;
+      await tx`UPDATE nakupni_doklady_polozky SET cena_za_jednotku = ${c.cena} WHERE id = ${r.id}`;
+      doplneno++;
+    }
+    if (doplneno) {
+      await tx`UPDATE nakupni_doklady SET modified_by = ${uzivatelId}, modified_at = NOW() WHERE id = ${d.id}`;
+      await tx`
+        INSERT INTO nakupni_doklady_udalosti (doklad_id, druh, text, detail, created_by)
+        VALUES (${d.id}, 'uprava', ${`Doplněny nákupní ceny z katalogu (řádků: ${doplneno})`}, ${tx.json({ doplneno })}, ${uzivatelId})`;
+    }
+    return { doplneno, bezCeny: radky.length - doplneno };
+  });
+}
+
 /** Poznámka vydané objednávky: odkud jsou počty, objednávky, vynechané, upozornění. */
 function textObjednavky({ zdroj, kdy, zahrnute, vynechane, upozorneni }) {
   const radky = [
@@ -290,7 +363,12 @@ export async function objednatUDodavatele(sql, { user, ids, fetchImpl = fetch, l
         vysledek.vynechane.push(...vynechane);
         continue;
       }
-      const z = radkyZPlanuWebu(plan.objednavky, { cisla: kandidati.map((o) => o.order_number), ceny: cenyZPolozek(polozkyObjednavek) });
+      // Cena z položky objednávky, jinak z katalogu e-shopu (Dílna nákupní cenu neposílá).
+      const ceny = cenyZPolozek(polozkyObjednavek);
+      const skuPlanu = plan.objednavky.flatMap((o) => [...(Array.isArray(o?.objednat) ? o.objednat : []), ...(Array.isArray(o?.bezBaleni) ? o.bezBaleni : [])])
+        .map((r) => String(r?.sku ?? '').trim().toUpperCase()).filter((sku) => sku && !ceny.has(sku));
+      for (const [sku, c] of await cenyZKatalogu(sql, shop.id, skuPlanu)) ceny.set(sku, c);
+      const z = radkyZPlanuWebu(plan.objednavky, { cisla: kandidati.map((o) => o.order_number), ceny });
       vynechane.push(...z.vynechane);
       if (z.sChybou.length) {
         upozorneni.push(`odpis skladu na webu skončil u ${seznamCisel(z.sChybou)} chybou, počty jsou z uloženého plánu webu. Zkontrolujte je.`);

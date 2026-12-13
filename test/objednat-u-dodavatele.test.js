@@ -5,8 +5,10 @@
 //  - nad databází s napodobeným webem: plán sečtený po kódu dodavatele,
 //    vazby jen na zahrnuté objednávky, vynechané s důvodem, chyby webu,
 //    e-shop bez plánu z položek, rozsah e-shopů, podruhé nic;
+//  - nákupní ceny z katalogu e-shopu (sortiment_zaznamy): při založení řádkům
+//    bez ceny z objednávek, později tlačítkem na detailu;
 //  - proti serveru: tlačítko a značka v seznamu, akce otevře detail, hlášky
-//    v seznamu, právo na objednávky zboží.
+//    v seznamu, právo na objednávky zboží, doplnění cen a křížek u řádku.
 //
 //   DATABASE_URL=postgresql://…@127.0.0.1/… TEST_BASE_URL=http://127.0.0.1:4031 \
 //   SESSION_SECRET=<stejný jako server> node --test test/objednat-u-dodavatele.test.js
@@ -16,7 +18,9 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import postgres from 'postgres';
-import { radkyZPlanuWebu, cenyZPolozek, objednatUDodavatele, nactiPlanWebu } from '../src/objednat-u-dodavatele.js';
+import {
+  radkyZPlanuWebu, cenyZPolozek, objednatUDodavatele, nactiPlanWebu, cenyZKatalogu, doplnCenyZKatalogu,
+} from '../src/objednat-u-dodavatele.js';
 import { closeAll } from '../src/db.js';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
 import { verejna, idZAdresy } from './pomocnici/verejne.js';
@@ -291,6 +295,78 @@ describe('objednat u dodavatele proti databázi', { skip: PRESKOCIT }, () => {
     await sql`DELETE FROM nakupni_doklady WHERE id = ${v.zalozene[0].id}`;
   });
 
+  test('ceny z katalogu: SKU má přednost, kód dodavatele jen jednoznačný, bez DPH ÷ 1,21; E2 je doplní řádkům bez ceny', async () => {
+    const rec = (n) => `rec${r}K${String(n).padStart(5, '0')}`;
+    const varianta = (n, pole, tabulka = 'varianty') =>
+      sql`INSERT INTO sortiment_zaznamy (shop_id, id, tabulka, pole) VALUES (${f.dilna}, ${rec(n)}, ${tabulka}, ${sql.json(pole)})`;
+    await varianta(1, { sku: 'VH-X', kodDodavatele: 'X9', nakupCenaDph: 121 });
+    await varianta(2, { sku: 'VH-K1', kodDodavatele: 'K7', nakupCenaDph: 60.5 });
+    await varianta(3, { sku: 'VH-K2', kodDodavatele: 'K7', nakupCenaDph: 72.6 });
+    await varianta(4, { sku: 'VH-K3', kodDodavatele: 'K8', nakupCenaDph: 24.2 });
+    await varianta(5, { sku: 'VH-K4', kodDodavatele: 'k8 ', nakupCenaDph: '24.2' });
+    await varianta(6, { sku: 'VH-P', nakupCenaDph: 999 }, 'produkty');
+    await varianta(7, { sku: 'VH-0', kodDodavatele: 'K0', nakupCenaDph: 0 });
+    await varianta(8, { sku: 'VH-A1', kodDodavatele: 'A1', nakupCenaDph: 121 });
+
+    const ceny = await cenyZKatalogu(sql, f.dilna, ['vh-x', ' K7 ', 'K8', 'VH-K1', 'VH-P', 'K0', 'nic', '', null]);
+    assert.deepEqual([...ceny], [
+      ['VH-X', { cena: 100, sDph: false }],
+      ['K8', { cena: 20, sDph: false }],
+      ['VH-K1', { cena: 50, sDph: false }],
+    ], 'K7 má dvě ceny, produkty a nulová cena se neberou');
+    assert.deepEqual([...await cenyZKatalogu(sql, f.dilna, ['VH-X'], { sDph: true })], [['VH-X', { cena: 121, sDph: true }]]);
+    assert.equal((await cenyZKatalogu(sql, f.toner, ['VH-X'])).size, 0, 'e-shop bez katalogu');
+    assert.equal((await cenyZKatalogu(sql, null, ['VH-X'])).size, 0);
+
+    // E2: cena z objednávky má přednost, ostatním řádkům cena z katalogu podle SKU.
+    const d5 = await objednavka(f.dilna, c('05'), [
+      { sku: 'VH-X', supplier_code: 'X9', quantity: 3 },
+      { sku: 'VH-K1', supplier_code: 'K7', quantity: 1 },
+      { sku: 'VH-A1', supplier_code: 'A1', quantity: 1, cost_price: 55, cost_price_vat_included: false },
+    ], { minuty: 7 });
+    odpoved = () => [200, { objednavky: [{
+      orderNumber: c('05'), stav: 'plan',
+      objednat: [{ sku: 'VH-X', kodDodavatele: 'X9', nazev: 'Bez balení X', kusu: 4, baleni: 4 }, { sku: 'VH-A1', kodDodavatele: 'A1', nazev: 'Diva A1', kusu: 5, baleni: 5 }],
+      bezBaleni: [{ sku: 'VH-K1', kodDodavatele: 'K7', nazev: 'K1', kusu: 1 }], zeZbytku: [], zbytek: [],
+    }] }];
+    const v = await objednatUDodavatele(sql, { user: u.A, ids: [d5], log });
+    assert.equal(v.zalozene.length, 1);
+    const vo = v.zalozene[0].id;
+    const cenyRadku = async () => Object.fromEntries((await sql`
+      SELECT kod, cena_za_jednotku FROM nakupni_doklady_polozky WHERE doklad_id = ${vo}`).map(x => [x.kod, x.cena_za_jednotku]));
+    assert.deepEqual(await cenyRadku(), { X9: '100.00', A1: '55.00', K7: '50.00' });
+    assert.equal((await sql`SELECT ceny_s_dph FROM nakupni_doklady WHERE id = ${vo}`)[0].ceny_s_dph, false);
+    f.voKatalog = vo;
+
+    // Doplnění později: podle kódu řádku, K7 nejednoznačný zůstane bez ceny, řádek bez kódu se nepočítá.
+    await sql`UPDATE nakupni_doklady_polozky SET cena_za_jednotku = NULL WHERE doklad_id = ${vo}`;
+    await sql`INSERT INTO nakupni_doklady_polozky (doklad_id, poradi, nazev, kod) VALUES (${vo}, 10, 'Bez kódu', '')`;
+    const udalosti = async () => sql`SELECT druh, text, created_by FROM nakupni_doklady_udalosti WHERE doklad_id = ${vo} ORDER BY id`;
+    const pred = (await udalosti()).length;
+    assert.deepEqual(await doplnCenyZKatalogu(sql, { dokladId: vo, uzivatelId: u.A.id }), { doplneno: 2, bezCeny: 1 });
+    assert.deepEqual(await cenyRadku(), { X9: '100.00', A1: '100.00', K7: null, '': null });
+    const posledni = (await udalosti()).at(-1);
+    assert.deepEqual([posledni.druh, posledni.text, posledni.created_by], ['uprava', 'Doplněny nákupní ceny z katalogu (řádků: 2)', u.A.id]);
+    assert.equal((await sql`SELECT modified_by FROM nakupni_doklady WHERE id = ${vo}`)[0].modified_by, u.A.id);
+    assert.deepEqual(await doplnCenyZKatalogu(sql, { dokladId: vo, uzivatelId: u.A.id }), { doplneno: 0, bezCeny: 1 });
+    assert.equal((await udalosti()).length, pred + 1, 'bez doplnění bez události');
+
+    await sql`UPDATE nakupni_doklady SET ceny_s_dph = TRUE WHERE id = ${vo}`;
+    await sql`UPDATE nakupni_doklady_polozky SET cena_za_jednotku = NULL WHERE doklad_id = ${vo} AND kod = 'X9'`;
+    await doplnCenyZKatalogu(sql, { dokladId: vo });
+    assert.equal((await cenyRadku()).X9, '121.00', 'doklad s cenami s DPH dostane cenu s DPH');
+    await sql`UPDATE nakupni_doklady SET ceny_s_dph = FALSE WHERE id = ${vo}`;
+    await sql`UPDATE nakupni_doklady_polozky SET cena_za_jednotku = NULL WHERE doklad_id = ${vo} AND kod = 'X9'`;
+
+    await sql`UPDATE nakupni_doklady SET stav = 'zrusena' WHERE id = ${vo}`;
+    assert.deepEqual(await doplnCenyZKatalogu(sql, { dokladId: vo }), { chyba: 'zrusena' });
+    await sql`UPDATE nakupni_doklady SET stav = 'rozpracovana', shop_id = ${f.toner} WHERE id = ${vo}`;
+    assert.deepEqual(await doplnCenyZKatalogu(sql, { dokladId: vo }), { chyba: 'bezKatalogu' });
+    await sql`UPDATE nakupni_doklady SET shop_id = ${f.dilna} WHERE id = ${vo}`;
+    assert.equal(await doplnCenyZKatalogu(sql, { dokladId: `neni-${r}` }), null);
+    assert.equal((await cenyRadku()).X9, null, 'zrušená ani cizí e-shop nic nedoplnily');
+  });
+
   describe('proti serveru', () => {
     before(serverBezi);
     const SEZNAM = '/ucetnictvi/objednavky';
@@ -341,6 +417,34 @@ describe('objednat u dodavatele proti databázi', { skip: PRESKOCIT }, () => {
       const html2 = await (await u.A.req.get(kam2)).text();
       assert.match(html2, new RegExp(`data-objednano>[\\s\\S]{0,120}Vznikla vydaná objednávka\\s*<a href="${(await verejna(sql, `/ucetnictvi/vydane-objednavky/zbozi/${vo.id}`)).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}">${vo.cislo}</a>\\s*\\(1 objednávka\\)`));
       assert.match(html2, new RegExp(`data-chyba-objednani><strong>Dílna ${r}</strong> – vydaná objednávka nevznikla: Plán objednání se z webu nepodařilo načíst`));
+    });
+
+    test('detail: Doplnit nákupní ceny z katalogu a křížek u řádku v úpravách', async () => {
+      const VOZ = '/ucetnictvi/vydane-objednavky/zbozi';
+      const vo = f.voKatalog;
+      const adresa = await verejna(sql, `${VOZ}/${vo}`);
+      let detail = await (await u.A.req.get(adresa)).text();
+      assert.ok(detail.includes(`action="${adresa}/ceny-z-katalogu"`) && detail.includes('data-ceny-z-katalogu'), 'tlačítko u řádku bez ceny s kódem');
+
+      const res = await u.A.req.post(`${VOZ}/${vo}/ceny-z-katalogu`);
+      assert.equal(res.headers.get('location'), await verejna(sql, `${VOZ}/${vo}?saved=ceny`));
+      assert.ok((await (await u.A.req.get(res.headers.get('location'))).text()).includes('Nákupní ceny doplněny z katalogu e-shopu. Zkontrolujte je.'));
+      const nic = await u.A.req.post(`${VOZ}/${vo}/ceny-z-katalogu`);
+      assert.equal(nic.headers.get('location'), await verejna(sql, `${VOZ}/${vo}?error=cenyNic`));
+      assert.ok((await (await u.A.req.get(nic.headers.get('location'))).text()).includes('V katalogu e-shopu jsme pro řádky bez ceny nákupní cenu nenašli'));
+      assert.equal((await u.Z.req.post(`${VOZ}/${vo}/ceny-z-katalogu`)).status, 403, 'bez práva na zboží');
+      assert.equal((await u.A.req.post(`${VOZ}/neni-${r}/ceny-z-katalogu`)).status, 404);
+
+      await sql`UPDATE nakupni_doklady_polozky SET cena_za_jednotku = 1 WHERE doklad_id = ${vo} AND kod = 'K7'`;
+      detail = await (await u.A.req.get(adresa)).text();
+      assert.ok(!detail.includes('data-ceny-z-katalogu'), 'všechny řádky s kódem mají cenu');
+
+      const upravy = await (await u.A.req.get(await verejna(sql, `${VOZ}/${vo}?upravit=1`))).text();
+      const radku = (await sql`SELECT COUNT(*)::int AS n FROM nakupni_doklady_polozky WHERE doklad_id = ${vo}`)[0].n;
+      const poli = upravy.match(/name="polozka_\d+_nazev"/g).length;
+      assert.ok(poli > radku, 'k uloženým řádkům i prázdné');
+      assert.equal(upravy.match(/data-odebrat-radek aria-label="Odstranit řádek \d+"/g).length, poli, 'křížek u každého řádku');
+      assert.ok(upravy.includes('Řádek odstraníte křížkem ✕'));
     });
   });
 });

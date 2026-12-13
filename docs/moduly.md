@@ -1625,21 +1625,25 @@ Objednávky zboží leží pod adresou objednávek práce (ta je `adminOnly`
 a `bezEshopu`); strážce bere nejdelší shodu cesty, takže `/zbozi` hlídá vlastní
 klíč. V menu je jediná položka Vydané objednávky: položka zboží má v katalogu
 `menuPod` a do menu jde pod svým názvem „Vydané objednávky – zboží“ jen tomu,
-kdo práci nevidí. Kdo vidí obojí, má nad oběma seznamy přepínač Práce / Zboží
-(`views/includes/vydane-objednavky-druh.ejs`).
+kdo práci nevidí. Kdo vidí obojí, má nad seznamy přepínač Vše / Práce / Zboží
+(`views/includes/vydane-objednavky-druh.ejs`) a na `/ucetnictvi/vydane-objednavky`
+přehled Vše (sekce Vydané objednávky níže). Seznam zboží má na začátku řádku
+logo e-shopu, objednávka bez systému faviconu SEIL (`views/includes/doklad-logo.ejs`);
+`?nova=1` otevře okno Nová objednávka (nabídka v přehledu Vše).
 
 | Route (tři agendy, `/ucetnictvi/vydane-poptavky`, `/ucetnictvi/prijate-nabidky` a `/ucetnictvi/vydane-objednavky/zbozi`) | Popis |
 |---|---|
 | `GET …` | Seznam: záložky podle stavu (poptávky Otevřené, Zodpovězené, Zrušené, Vše; nabídky Nové, Schválené, Odmítnuté, Vše; objednávky Otevřené, Dodané, Zrušené, Vše), hledání (`?q=` číslo dokladu i navázaného dokladu, u objednávky i číslo vydané nabídky Q a přijaté objednávky e-shopu, předmět, číslo dodavatele, název a IČO dodavatele), filtr systému (`?system=` id, `seil`), stránkování |
 | `POST …/vytvorit` | Modál Nová poptávka / nabídka / objednávka: předmět (povinný), dodavatel z CRM (`vyber.js`), systém, měna, termín. Objednávka bez dodavatele a se systémem převezme dodavatele zboží e-shopu (`shops.dodavatel_crm_company_id`). Číslo z roční řady, 303 na detail v úpravách |
 | `GET …/:id` | Detail: Položky, Co poptáváme / Podmínky nabídky, Dodavatel, Vyřízení, Navázané doklady, u objednávky Přijaté objednávky a Přijaté faktury, Přílohy, Historie, Smazání |
-| `POST …/:id` | Uložení hlavičky i řádků jedním režimem úprav, pod zámkem dokladu |
+| `POST …/:id` | Uložení hlavičky i řádků jedním režimem úprav, pod zámkem dokladu; řádek bez názvu se neuloží, křížek ✕ u řádku ho v úpravách vyprázdní a skryje (Zrušit úpravy ho vrátí) |
 | `POST …/:id/prilohy`, `…/:id/prilohy/:pid/smazat` | Přílohy (PDF nabídky, ceník, specifikace), soubor pod náhodným jménem `nakup-<16 hex>` |
 | `POST …/:id/smazat` | Smazání i s řádky, historií a přílohami (soubory z disku až po commitu) |
 | `POST /ucetnictvi/prijate-nabidky/z-poptavky/:id` | „Vytvořit přijatou nabídku“ z vydané poptávky (`:id` je id poptávky) |
 | `POST /ucetnictvi/vydane-objednavky/zbozi/z-nabidky/:id` | „Vytvořit vydanou objednávku“ z přijaté nabídky (`:id` je id nabídky) |
 | `POST /ucetnictvi/vydane-objednavky/zbozi/:id/faktury` | Přiřadit přijatou fakturu (`faktura`) k objednávce (migrace 083); navíc právo `ucetnictvi.prijate-faktury` (jinak 403) a faktura v rozsahu |
 | `POST /ucetnictvi/vydane-objednavky/zbozi/:id/faktury/:fid/odebrat` | Odebrat přijatou fakturu z objednávky |
+| `POST /ucetnictvi/vydane-objednavky/zbozi/:id/ceny-z-katalogu` | Doplnit nákupní ceny z katalogu: řádkům bez ceny s kódem cena varianty katalogu e-shopu (`doplnCenyZKatalogu`), `?saved=ceny`, nic nenalezeno `?error=cenyNic`, zrušená `?error=zrusena`, e-shop bez katalogu `?error=bezKatalogu` |
 
 **Stavy.** Vydaná poptávka: Rozpracovaná, Odeslaná, Zodpovězená, Zrušená.
 Zodpovězenou ručně nastavit nejde, vzniká přijatou nabídkou a dokud nabídka
@@ -1701,7 +1705,11 @@ z `DUVODY_VYNECHANI` a `CHYBY_OBJEDNANI`). Počty:
   13. 12. 2026; v Cloudflare ve výjimce Skip vedle `odepsat-sklad`). Řádky `objednat` (celá balení) se sečtou po kódu
   dodavatele, odstíny bez známého balení (`bezBaleni`) jdou zvlášť
   s poznámkou „neznámé balení, doplňte počet“. Cena je `cost_price` položky
-  se stejným SKU. Objednávka, jejíž plán bere zbytek balení z objednávky,
+  se stejným SKU, jinak nákupní cena varianty z katalogu e-shopu v One SEILu
+  (`cenyZKatalogu`: `sortiment_zaznamy`, tabulka `varianty`, podle SKU,
+  pak podle kódu dodavatele, jen když mají varianty jedinou cenu; bez DPH je
+  `nakupCenaDph ÷ 1,21`). Web Dílny `costPrice` neposílá, proto katalog.
+  Objednávka, jejíž plán bere zbytek balení z objednávky,
   která v žádné nezrušené vydané objednávce není, dá upozornění do poznámky.
   Plán s chybou odpisu se vezme s upozorněním (web podle něj počítá zbytky).
   Když web neodpoví nebo odmítne tajemství, objednávka e-shopu nevznikne.
@@ -1799,13 +1807,13 @@ výdělky konkrétních lidí. Migrace 054 na ni převedla uložená práva z `l
 
 | Route | Popis |
 |---|---|
-| `GET /ucetnictvi/vydane-objednavky` | Seznam s filtrem (hledání v označení, číslech zakázek, firmě a čísle faktury; člověk, firma, stav) a modalem nové objednávky |
+| `GET /ucetnictvi/vydane-objednavky` | Kdo vidí i zboží: přehled Vše (práce i zboží, jen hledání `?q=`). Jinak a s `?druh=prace` seznam práce s filtrem (hledání v označení, číslech zakázek, firmě a čísle faktury; člověk, firma, stav) a modalem nové objednávky (`?nova=1` ho otevře) |
 | `POST /ucetnictvi/vydane-objednavky/vytvorit` | Založení, multipart: pole a soubory `rozpis` a `doklady` |
 | `GET /ucetnictvi/vydane-objednavky/:id` | Detail v režimu úprav |
 | `POST /ucetnictvi/vydane-objednavky/:id` | Uložení všech polí formuláře |
 | `POST /ucetnictvi/vydane-objednavky/:id/prilohy` | Nahrání dokladů zvoleného druhu |
 | `POST /ucetnictvi/vydane-objednavky/:id/smazat` | Smazání i s doklady, jen bez překážky |
-| `GET /lide/podklady`, `/lide/podklady/:id` | 301 na nové adresy, i s filtrem |
+| `GET /lide/podklady`, `/lide/podklady/:id` | 301 na nové adresy, i s filtrem (seznam na `?druh=prace`) |
 
 - Čísla zakázek jsou v jednom poli oddělená čárkou, lokality po řádcích ve tvaru
   „Město, Země“ (země za poslední čárkou). Uložení oba seznamy přepíše celé.
@@ -1829,7 +1837,15 @@ výdělky konkrétních lidí. Migrace 054 na ni převedla uložená práva z `l
   práce vychází, jako předchozí krok řetězu; ověření stejně jako u objednávky zboží.
   Detail má odkaz na nabídku, když ji uživatel smí vidět.
 - Od migrace 080 je to záložka Práce stránky Vydané objednávky. Kdo vidí i zboží,
-  má nad seznamem přepínač Práce / Zboží (sekce Nákup výše).
+  má nad seznamem přepínač Vše / Práce / Zboží (sekce Nákup výše).
+- Přehled Vše (13. 12. 2026, `prehledVse`): kdo vidí i zboží, dostane na holé adrese
+  práci i objednávky zboží (v rozsahu e-shopů) v jednom seznamu podle data, s logem
+  na začátku řádku (práce a zboží bez systému faviconou SEIL). Hledání bere číslo,
+  zakázku, předmět, firmu, člověka a číslo faktury. Tlačítko Nová objednávka nabídne
+  Práce (`?druh=prace&nova=1`) nebo Zboží (`/zbozi?nova=1`). Filtr, Zrušit filtr,
+  chyba založení i hláška po smazání vedou na `?druh=prace`.
+- Detail vydané faktury má kartu Vydaná objednávka s objednávkami práce navázanými
+  přes `invoice_id` (jen správce; datum vede na objednávku).
 
 ---
 

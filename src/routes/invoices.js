@@ -23,6 +23,7 @@ import { filtrDokladu, podminkyFiltru } from '../filtr-dokladu.js';
 import { nactiPodklady, vyberFakturacniEmail } from '../fakturacni-email.js';
 import { firmaPodleDic } from '../parovani-faktur.js';
 import { retezKObjednavce } from '../navazane-doklady.js';
+import { PODKLAD_STAVY } from '../hr.js';
 import { bezVzorce, radekCsv } from '../csv.js';
 import { eshopyVRozsahu, jeOmezeny, rozsahEshopu, vidiEshop, vRozsahu } from '../rozsah-eshopu.js';
 import { cilPrijateFaktury, popisPravidel } from '../cil-prijate-faktury.js';
@@ -923,6 +924,15 @@ export default async function invoicesRoutes(fastify) {
     // odkazu „Z objednávky“ (src/navazane-doklady.js). Běžná objednávka z webu
     // si odkaz nechá.
     const retez = await retezKObjednavce(sql, request.user, { orderId: invoice.order_id, invoiceId: invoice.id }, request.log);
+    // Vydané objednávky práce k faktuře (hr_work_reports.invoice_id): jen správce,
+    // částky jsou výdělky lidí (src/routes/vydane-objednavky.js).
+    const objednavkyPrace = request.user?.is_admin ? await sql`
+      SELECT w.id, w.report_date, w.title, w.status, w.total_amount, w.currency,
+             (SELECT string_agg(p.project_code, ', ' ORDER BY p.project_code) FROM hr_work_report_projects p WHERE p.report_id = w.id) AS kody,
+             trim(COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '')) AS clovek
+        FROM hr_work_reports w LEFT JOIN users u ON u.id = w.user_id
+       WHERE w.invoice_id = ${invoice.id}
+       ORDER BY w.report_date, w.id` : [];
     return reply.view('pages/invoices/issued-detail.ejs', {
       pageTitle: `${invoice.type === 'proforma' ? 'Zálohová faktura' : 'Faktura'} ${invoice.number}`, currentPath: seznamVydanehoDokladu(invoice),
       user: request.user, invoice, items, vatSummary, STATUSES_ISSUED, order,
@@ -933,7 +943,7 @@ export default async function invoicesRoutes(fastify) {
       chybaSmazani: PROC_NELZE_SMAZAT[request.query.smazatError] || null,
       // Předvyplněný den úhrady ve změně stavu: už zapsaný, jinak pražský dnešek
       vychoziDenUhrady: denUhradyZFormulare(invoice.paid_date),
-      fakturaPoZaplaceni: Boolean(poZaplaceni), retez,
+      fakturaPoZaplaceni: Boolean(poZaplaceni), retez, objednavkyPrace, PODKLAD_STAVY,
       // Data dokladu stejně jako v PDF – nezávisle na časovém pásmu procesu
       ceskeDatum,
     }, { layout: 'layouts/base.ejs' });

@@ -2,6 +2,8 @@
   Řádky nákupního dokladu: tabulka v režimu zobrazení a editor v režimu
   úprav (data-rezim nejbližšího obalu). Editor vykresluje server: stávající
   řádky a tři prázdné; skript nic nepřidává, jen přepočítá součet při psaní.
+  Tlačítko ✕ řádek vyprázdní a skryje: řádek bez názvu se při uložení
+  vynechá (radkyNakupu), Zrušit úpravy ho vrátí.
   Počet a cena jsou desetinná čísla s čárkou i tečkou (src/nakupni-doklady.js,
   radkyNakupu).
 
@@ -64,6 +66,7 @@
         <thead><tr>
           <th>Položka a poznámka</th><th>Kód</th><th class="num">Počet</th><th>Jednotka</th>
           <% if (sCenamiR) { %><th class="num" title="Cena za jednotku">Jedn. cena</th><% } %>
+          <th><span class="sr-only">Odstranit</span></th>
         </tr></thead>
         <tbody>
           <% radkyFormulare.forEach(function (r, i) { %>
@@ -78,6 +81,7 @@
             <% if (sCenamiR) { %>
             <td><input type="text" inputmode="decimal" class="form-control pop-cislo" form="<%= formR %>" name="polozka_<%= i %>_cena" value="<%= doPole(r.cena_za_jednotku) %>" maxlength="20" aria-label="Řádek <%= i + 1 %>: cena za jednotku" data-cena></td>
             <% } %>
+            <td><button type="button" class="btn btn-ghost btn-sm" data-odebrat-radek aria-label="Odstranit řádek <%= i + 1 %>" title="Odstranit řádek">✕</button></td>
           </tr>
           <% }) %>
         </tbody>
@@ -86,9 +90,26 @@
     <% if (sCenamiR) { %><div class="pop-soucet"><%= popisSouctu %> <strong data-soucet><%= penize(soucet, menaR) %></strong></div><% } %>
     <small class="form-hint">
       Počet<%= sCenamiR ? ' a cenu' : '' %> pište s desetinnou čárkou (1,5). Prázdný počet = 1.
-      <%= sCenamiR ? 'Cenu nechte prázdnou, když ji dodavatel neuvedl. ' : 'Poptávka ceny nemá, doplníte je v přijaté nabídce. ' %>Řádek smažete tak, že vymažete jeho název. Víc řádků přibude po uložení.
+      <%= sCenamiR ? 'Cenu nechte prázdnou, když ji dodavatel neuvedl. ' : 'Poptávka ceny nemá, doplníte je v přijaté nabídce. ' %>Řádek odstraníte křížkem ✕ (nebo vymazáním názvu), smaže se po uložení. Víc řádků přibude po uložení.
     </small>
   </div>
+  <script>
+  // ✕ u řádku: vyprázdní pole a řádek skryje (uloží se bez něj), Zrušit úpravy ho vrátí.
+  (() => {
+    const obal = document.currentScript.closest('[data-radky-nakupu]');
+    if (!obal) return;
+    obal.addEventListener('click', (e) => {
+      const tl = e.target.closest('[data-odebrat-radek]');
+      if (!tl) return;
+      const tr = tl.closest('tr');
+      tr.querySelectorAll('input').forEach((i) => { i.value = ''; });
+      tr.hidden = true;
+      obal.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const formular = document.getElementById('<%= formR %>');
+    if (formular) formular.addEventListener('reset', () => obal.querySelectorAll('.pop-radky tbody tr[hidden]').forEach((tr) => { tr.hidden = false; }));
+  })();
+  </script>
   <% if (sCenamiR) { %>
   <script>
   // Součet řádků při psaní. Jen přepočet: řádky ani pole skript nepřidává.
