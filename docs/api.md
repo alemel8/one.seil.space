@@ -926,14 +926,17 @@ Toneráček proto bude potřebovat klíč e-shopu, `TONERACEK_API_KEY` tu neplat
 E-shop bez řádku `sortiment_eshopu` nebo s vypnutým `api` dostane
 `404 { "kod": "nepodporovano" }`.
 
-### GET /api/eshop/sortiment[?tabulka=…][&sku=A,B | &id=rec…,rec…]
+### GET /api/eshop/sortiment[?tabulka=…][&sku=A,B[&bez_objednavky=…] | &id=rec…,rec…]
 
 ```json
 {
   "verze": 12,
   "vygenerovano": "2026-12-10T21:00:00.000Z",
   "schema": "dilna",
-  "zdroj": "airtable",
+  "zdroj": "one-seil",
+  "sklad": "one-seil",
+  "skladRezim": "evidence",
+  "skladOd": "2026-12-27",
   "tabulky": {
     "znacky": [],
     "varianty": [{ "id": "recAbCdEfGhIjKlMn", "pole": { "sku": "VH-LOFOTY7817", "produkt": ["rec…"], "skladem": 4 } }]
@@ -947,18 +950,29 @@ E-shop bez řádku `sortiment_eshopu` nebo s vypnutým `api` dostane
   s `tabulka=<klíč>` jen ta jedna. Záznamy v pořadí, v jakém je vrací
   Airtable.
 - `zdroj`: `airtable` do přepnutí (data plní import), pak `one-seil`.
+- `sklad` (P5): `one-seil`, když interní sklad (Dílna: `varianty.skladem`)
+  počítá sklad One SEIL – po přepnutí a se skladem e-shopu v režimu
+  Evidence, Souběh nebo Ostrý s datem „faktury od“; pak i `skladRezim`
+  a `skladOd` (datum `YYYY-MM-DD`). Jinak `zaznamy`: pole je uložená
+  hodnota (do přepnutí z importu). Výpočet v [moduly.md](moduly.md).
+- `bez_objednavky=<ID objednávky>` (jen se `sku`): kusy skladu bez dané
+  objednávky, tedy kolik bylo skladem před ní. Web Dílny z toho po
+  zaplacení počítá kusy k objednání u dodavatele.
 - **Výsek pro objednávku**: `sku=A,B` (velikost písmen a mezery okolo
   nerozhodují, záznamy všech tabulek s polem `sku`) nebo `id=rec…,rec…`,
   ne obojí, nejvýš 100 hodnot; lze spojit s `tabulka`. Nenalezené se
   vynechají.
 - **Cache**: bez `sku`/`id` `ETag: "s<shop_id>-<verze>"` (s `tabulka`
-  `"s<shop_id>-<verze>-<tabulka>"`) a `Cache-Control: private, no-cache`;
+  `"s<shop_id>-<verze>-<tabulka>"`; se `sklad: "one-seil"` navíc
+  `-k<otisk kusů>`, takže prodej nebo pohyb skladu změní ETag i beze změny
+  záznamů) a `Cache-Control: private, no-cache`;
   se shodným `If-None-Match` `304` bez těla. Výsek `Cache-Control: no-store`
   bez ETagu. Verze i data jsou z jednoho snímku (REPEATABLE READ).
-- Chyby: `400 { "kod": "neplatna-data", "pole": "tabulka" | "sku" | "id" }`
-  (neznámá tabulka, SKU mimo `A-Z0-9._-` nebo delší než 40 znaků, ID jiného
-  tvaru, prázdný nebo opakovaný parametr, víc než 100 hodnot, `sku` spolu
-  s `id`).
+- Chyby: `400 { "kod": "neplatna-data", "pole": "tabulka" | "sku" | "id" |
+  "bez_objednavky" }` (neznámá tabulka, SKU mimo `A-Z0-9._-` nebo delší než
+  40 znaků, ID jiného tvaru, prázdný nebo opakovaný parametr, víc než 100
+  hodnot, `sku` spolu s `id`, `bez_objednavky` bez `sku` nebo mimo
+  `A-Za-z0-9_-`).
 - Velikost (lokální měření 10. 12. 2026, server odpověď nekomprimuje):
   Toneráček celý 4,7 MB (gzip 1,1 MB), ~0,1 s; Dílna 1,6 MB (gzip 0,24 MB),
   ~0,05 s; `304` ~2 ms; výsek 20 SKU ~5 ms.

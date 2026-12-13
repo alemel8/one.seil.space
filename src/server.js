@@ -379,6 +379,16 @@ try {
   startObchodDorovnani(fastify.log);
 }
 
+// ── Background: denní import feedu Vlna-Hep (sortiment Dílny) ─
+//
+// Jen po přepnutí sortimentu Dílny na One SEIL a s VLNAHEP_FEED_URL; do té
+// doby feed zapisuje web Dílny do Airtable. Od 4:30, jednou za den, po chybě
+// za hodinu znovu (nejvýš 3×). Viz src/sortiment-vlnahep-denne.js.
+{
+  const { startImportVlnaHep } = await import('./sortiment-vlnahep-denne.js');
+  startImportVlnaHep(fastify.log);
+}
+
 // ── Background: sledování zásilek odeslaných do skladu ───────
 //
 // Každých 5 minut se ptá Zásilkovny na zásilky, které odešly do skladu;

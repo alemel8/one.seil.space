@@ -47,8 +47,9 @@ describe('co jde upravit', () => {
 
   test('po přepnutí: SKU, adresa, vypočtená a systémová pole ne, ruční cena Toneráčku ano', () => {
     const v = klice(D, 'varianty', 'one-seil');
-    for (const k of ['nazev', 'cena', 'skladem', 'produkt', 'zobrazeno']) assert.ok(v.includes(k), k);
-    for (const k of ['sku', 'nakupCena', 'prodejCenaBezDph', 'vytvoreno', 'zmeneno']) assert.ok(!v.includes(k), k);
+    for (const k of ['nazev', 'cena', 'skladDodavatele', 'produkt', 'zobrazeno']) assert.ok(v.includes(k), k);
+    // Skladem po přepnutí počítá sklad One SEIL (test/sortiment-p5.test.js).
+    for (const k of ['sku', 'nakupCena', 'prodejCenaBezDph', 'vytvoreno', 'zmeneno', 'skladem']) assert.ok(!v.includes(k), k);
     assert.ok(!klice(D, 'produkty', 'one-seil').includes('slug'));
     const t = klice(T, 'produkty', 'one-seil');
     assert.ok(t.includes('price'), 'ruční cena má přednost');

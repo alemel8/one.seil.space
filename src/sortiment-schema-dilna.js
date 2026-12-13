@@ -16,12 +16,17 @@
  * `typ: 'vypocet'` (od 12. 12. 2026 ceny bez DPH) počítá do přepnutí vzorec
  * v Airtable a import přebírá jeho výsledek; po přepnutí je počítá One SEIL
  * (src/sortiment-vypocty.js, vypoctiDilnu).
+ * `skladZeSkladu`: po přepnutí vydává API interní sklad variant ze skladu
+ * One SEIL (src/sortiment-sklad.js), uložená hodnota je jen kopie z Airtable.
+ * `jednoZ` u tabulky: z každé skupiny polí musí být vyplněné aspoň jedno
+ * (položka balíčku je buď pevná varianta, nebo výběr odstínu z produktu).
  */
 
 export const SCHEMA_DILNA = Object.freeze({
   nazev: 'dilna',
   popis: 'Dílna Vlněnka',
   airtable: "appvGZ7FkCrmJXYvg",
+  skladZeSkladu: Object.freeze({ tabulka: 'varianty', pole: 'skladem' }),
   tabulky: [
     {
       klic: "znacky", nazev: "Značky", airtable: "tbl8TfAMgZieAHg2B",
@@ -127,7 +132,7 @@ export const SCHEMA_DILNA = Object.freeze({
         { klic: "fotkaUrl", nazev: "Fotka (URL)", typ: "url", airtable: "fldKJjjss4rdoPKga", popis: "Fotka odstínu z Cloudflare R2 nebo z feedu dodavatele (https://…), ne příloha Airtable." },
         { klic: "cena", nazev: "Prodejní cena s DPH", typ: "cena", airtable: "fldJSHSVWrgXu8JXW", povinne: true, popis: "Cena na webu v celých korunách. Nastavuje ji člověk, import feedu ji nemění; novou variantu ocení cenou variant téhož produktu se stejnou nákupní cenou, jinak ji nechá skrytou bez ceny. Prázdné = základní cena produktu. Cena 0 znamená „neprodává se“." },
         { klic: "prodejCenaBezDph", nazev: "Prodejní cena bez DPH", typ: "vypocet", vysledek: "cislo", airtable: "fldyf04YyUeUUxL9f", vzorec: "prodejní cena s DPH / 1,21 (prázdná = 0)", popis: "Web čte Prodejní cenu s DPH." },
-        { klic: "skladem", nazev: "Skladem (ks)", typ: "cislo", airtable: "fldiaLrRVvGG48u0i", desetinnych: 0, povinne: true, popis: "Interní sklad: kolik kusů je fyzicky u nás. Web po zaplacení objednávky odepisuje sám, import feedu na něj nesahá." },
+        { klic: "skladem", nazev: "Skladem (ks)", typ: "cislo", airtable: "fldiaLrRVvGG48u0i", desetinnych: 0, povinne: true, popis: "Interní sklad: kolik kusů je fyzicky u nás. Do přepnutí ho po zaplacení odepisuje web v Airtable; po přepnutí ho počítá sklad One SEIL (inventura, příjem z faktur Vlna-Hep, výdejky, nevyfakturované objednávky). Import feedu na něj nesahá." },
         { klic: "skladDodavatele", nazev: "Sklad dodavatele (ks)", typ: "cislo", airtable: "fldWZ3Wpq9UcRez2m", desetinnych: 0, popis: "Kolik kusů má podle feedu dodavatel. Když interní sklad nestačí, web prodá i tyhle kusy jako „Skladem u dodavatele“. Přepisuje ho import feedu." },
         { klic: "baleniDodavatele", nazev: "Balení u dodavatele (ks)", typ: "cislo", airtable: "fld8LsxBKRzdGezHy", desetinnych: 0, popis: "Po kolika kusech dodavatel prodává: nejmenší množství, které jde objednat. Zákazník kupuje po jednom kuse." },
         { klic: "nakupCena", nazev: "Nákupní cena bez DPH", typ: "vypocet", vysledek: "cislo", airtable: "fldBqPXlguhj46EW6", vzorec: "nákupní cena s DPH / 1,21 (prázdná = 0)", popis: "Na web se nikdy nedostane." },
@@ -173,12 +178,13 @@ export const SCHEMA_DILNA = Object.freeze({
     },
     {
       klic: "polozkyBalicku", nazev: "Položky balíčku", airtable: "tblCQDKL84c7po7ce",
+      jednoZ: [["varianta", "produkt"]],
       popis: "Co je v balíčku. Buď pevná Varianta (konkrétní jehlice), nebo Produkt, pak si zákazník vybere odstín. Pro tři odstíny stejné příze založte tři řádky.",
       pole: [
         { klic: "oznaceni", nazev: "Označení", typ: "text", airtable: "fldWXEMStAeQhSz5Y", povinne: true, popis: "Popisek řádku pro přehled v Airtable (web ho nepoužívá)." },
         { klic: "balicek", nazev: "Balíček", typ: "odkaz", airtable: "fldJKeM5gnJdmjcxw", tabulka: "balicky", jeden: true, povinne: true, popis: "Do kterého balíčku položka patří." },
-        { klic: "varianta", nazev: "Varianta", typ: "odkaz", airtable: "fldNTC1UB2tQkLh3O", tabulka: "varianty", jeden: true, povinne: true, popis: "Pevná položka: přesně tahle varianta. Vyplňte buď Variantu, nebo Produkt." },
-        { klic: "produkt", nazev: "Produkt (výběr odstínu)", typ: "odkaz", airtable: "fldJ125cjIH01i1sD", tabulka: "produkty", jeden: true, povinne: true, popis: "Položka s výběrem: zákazník si vybere odstín z viditelných variant produktu." },
+        { klic: "varianta", nazev: "Varianta", typ: "odkaz", airtable: "fldNTC1UB2tQkLh3O", tabulka: "varianty", jeden: true, popis: "Pevná položka: přesně tahle varianta. Vyplňte buď Variantu, nebo Produkt." },
+        { klic: "produkt", nazev: "Produkt (výběr odstínu)", typ: "odkaz", airtable: "fldJ125cjIH01i1sD", tabulka: "produkty", jeden: true, popis: "Položka s výběrem: zákazník si vybere odstín z viditelných variant produktu. Vyplňte buď Variantu, nebo Produkt." },
         { klic: "mnozstvi", nazev: "Množství", typ: "cislo", airtable: "fld0u2kN8xkRaQNrQ", desetinnych: 0, povinne: true, popis: "Kolik kusů v jednom balíčku." },
         { klic: "poznamka", nazev: "Poznámka", typ: "text", airtable: "fldeSRA98LGSSkJlg", popis: "Krátký popisek na stránce balíčku (např. na tělo svetru)." },
         { klic: "poradi", nazev: "Pořadí", typ: "cislo", airtable: "fldSMn0yKruyn4hg2", desetinnych: 0, popis: "Menší číslo = dřív. Prázdné jde na konec." },

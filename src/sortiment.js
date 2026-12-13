@@ -15,9 +15,13 @@
  *  - Data pro API se skládají v jedné transakci REPEATABLE READ READ ONLY,
  *    takže verze i data jsou z jednoho snímku a ETag nikdy neoznačí stará
  *    data novou verzí. JSON skládá Postgres, server ho jen spojí.
+ *  - Interní sklad variant Dílny vydává po přepnutí sklad One SEIL
+ *    (src/sortiment-sklad.js): hodnota se dosadí při skládání a ETag nese
+ *    otisk kusů, takže web pozná změnu stavu i beze změny verze katalogu.
  */
 
 import { limityTransakce } from './katalog.js';
+import { skladSortimentu } from './sortiment-sklad.js';
 import { SCHEMA_DILNA } from './sortiment-schema-dilna.js';
 import { SCHEMA_TONERACEK } from './sortiment-schema-toneracek.js';
 
@@ -45,17 +49,25 @@ export async function nastaveniSortimentu(sql, shopId) {
   return s ? { ...s, verze: Number(s.verze) } : null;
 }
 
-/** ETag dat bez filtru; s `tabulka` jen pro jednu tabulku. */
-export const etagSortimentu = (shopId, verze, tabulka = null) =>
-  `"s${shopId}-${verze}${tabulka ? `-${tabulka}` : ''}"`;
+/**
+ * ETag dat bez filtru; s `tabulka` jen pro jednu tabulku, s `otisk` (sklad
+ * One SEIL) i podle stavu kusů.
+ */
+export const etagSortimentu = (shopId, verze, tabulka = null, otisk = null) =>
+  `"s${shopId}-${verze}${tabulka ? `-${tabulka}` : ''}${otisk ? `-k${otisk}` : ''}"`;
+
+/** ID objednávky One SEIL v `bez_objednavky` (generateId, i starší tvary). */
+export const VZOR_OBJEDNAVKY = /^[A-Za-z0-9_-]{1,64}$/;
 
 /**
  * Parametry GET /api/eshop/sortiment: `tabulka` (klíč tabulky schématu),
  * `sku=A,B` (velikost písmen a mezery okolo nerozhodují) nebo `id=rec…,rec…`,
- * nejvýš MAX_FILTRU hodnot. Vrací { tabulka, sku, id, filtr } nebo { chyba }.
+ * nejvýš MAX_FILTRU hodnot. `bez_objednavky=<ID>` jen se `sku`: sklad One
+ * SEIL bez kusů té objednávky (odpis webu chce stav před ní). Vrací
+ * { tabulka, sku, id, bezObjednavky, filtr } nebo { chyba }.
  */
 export function dotazSortimentu(schema, query = {}) {
-  const dotaz = { tabulka: null, sku: [], id: [], filtr: false };
+  const dotaz = { tabulka: null, sku: [], id: [], bezObjednavky: null, filtr: false };
   const text = (v) => (v === undefined ? '' : typeof v === 'string' ? v : null);
 
   const tabulka = text(query.tabulka);
@@ -74,16 +86,33 @@ export function dotazSortimentu(schema, query = {}) {
   if (dotaz.sku.length && dotaz.id.length) return { chyba: 'sku' };
   if (query.sku !== undefined && !dotaz.sku.length) return { chyba: 'sku' };
   if (query.id !== undefined && !dotaz.id.length) return { chyba: 'id' };
+  if (query.bez_objednavky !== undefined) {
+    const bez = text(query.bez_objednavky);
+    if (!bez || !VZOR_OBJEDNAVKY.test(bez) || !dotaz.sku.length) return { chyba: 'bez_objednavky' };
+    dotaz.bezObjednavky = bez;
+  }
   dotaz.filtr = dotaz.sku.length > 0 || dotaz.id.length > 0;
   return dotaz;
 }
 
 /**
+ * Otisk skladu One SEIL do ETagu (null = e-shop vydává uložený sklad).
+ * Pro kontrolu If-None-Match před skládáním dat.
+ */
+export async function otiskSkladuSortimentu(sql, shopId) {
+  const [s] = await sql`SELECT schema_webu, zdroj FROM sortiment_eshopu WHERE shop_id = ${shopId}`;
+  if (!s) return null;
+  return (await skladSortimentu(sql, shopId, s, schemaWebu(s.schema_webu)))?.otisk ?? null;
+}
+
+/**
  * Data sortimentu pro API jako hotový JSON text:
- *   { verze, vygenerovano, schema, zdroj, tabulky: { <klíč>: [{ id, pole }] } }
+ *   { verze, vygenerovano, schema, zdroj, sklad, tabulky: { <klíč>: [{ id, pole }] } }
  * Tabulky jsou vždy všechny ze schématu (s `tabulka` jen ta jedna), i prázdné;
- * záznamy v pořadí, v jakém je vrací Airtable. Vrací { verze, text }, nebo
- * null, když e-shop sortiment nevydává.
+ * záznamy v pořadí, v jakém je vrací Airtable. `sklad` říká, odkud je
+ * interní sklad: 'one-seil' (spočítaný, `skladRezim`, `skladOd`) nebo
+ * 'zaznamy' (uložená hodnota). Vrací { verze, otisk, text }, nebo null,
+ * když e-shop sortiment nevydává.
  */
 export async function sortimentProApi(sql, shopId, dotaz) {
   return sql.begin('isolation level repeatable read read only', async (tx) => {
@@ -92,13 +121,26 @@ export async function sortimentProApi(sql, shopId, dotaz) {
     if (!s?.api) return null;
     const schema = schemaWebu(s.schema_webu);
     const tabulky = dotaz.tabulka ? [dotaz.tabulka] : schema.tabulky.map((t) => t.klic);
+    const sklad = await skladSortimentu(tx, shopId, s, schema, { bezObjednavky: dotaz.bezObjednavky });
+    const skladSku = sklad ? [...sklad.kusy.keys()] : [];
+    const skladKusu = sklad ? [...sklad.kusy.values()] : [];
+    // Interní sklad ze skladu One SEIL: SKU bez vazby na kartu má 0 kusů.
+    const pole = sklad
+      ? tx`CASE WHEN z.tabulka = ${sklad.tabulka}
+                THEN jsonb_set(z.pole, ${[sklad.pole]}::text[], to_jsonb(COALESCE(k.kusu, 0)))
+                ELSE z.pole END`
+      : tx`z.pole`;
     const radky = await tx`
-      SELECT tabulka, json_agg(jsonb_build_object('id', id, 'pole', pole) ORDER BY poradi, id)::text AS zaznamy
-        FROM sortiment_zaznamy
-       WHERE shop_id = ${shopId} AND tabulka = ANY(${tabulky})
-         ${dotaz.sku.length ? tx`AND pole ? 'sku' AND upper(btrim(pole->>'sku')) = ANY(${dotaz.sku})` : tx``}
-         ${dotaz.id.length ? tx`AND id = ANY(${dotaz.id})` : tx``}
-       GROUP BY tabulka`;
+      SELECT z.tabulka, json_agg(jsonb_build_object('id', z.id, 'pole', ${pole}) ORDER BY z.poradi, z.id)::text AS zaznamy
+        FROM sortiment_zaznamy z
+        ${sklad
+          ? tx`LEFT JOIN unnest(${skladSku}::text[], ${skladKusu}::int[]) AS k(sku, kusu)
+                 ON z.tabulka = ${sklad.tabulka} AND k.sku = upper(btrim(z.pole->>'sku'))`
+          : tx``}
+       WHERE z.shop_id = ${shopId} AND z.tabulka = ANY(${tabulky})
+         ${dotaz.sku.length ? tx`AND z.pole ? 'sku' AND upper(btrim(z.pole->>'sku')) = ANY(${dotaz.sku})` : tx``}
+         ${dotaz.id.length ? tx`AND z.id = ANY(${dotaz.id})` : tx``}
+       GROUP BY z.tabulka`;
     const podle = new Map(radky.map((r) => [r.tabulka, r.zaznamy]));
     const verze = Number(s.verze);
     const casti = tabulky.map((t) => `${JSON.stringify(t)}:${podle.get(t) ?? '[]'}`);
@@ -107,7 +149,9 @@ export async function sortimentProApi(sql, shopId, dotaz) {
       `"vygenerovano":${JSON.stringify(new Date().toISOString())}`,
       `"schema":${JSON.stringify(s.schema_webu)}`,
       `"zdroj":${JSON.stringify(s.zdroj)}`,
+      `"sklad":${JSON.stringify(sklad ? 'one-seil' : 'zaznamy')}`,
+      ...(sklad ? [`"skladRezim":${JSON.stringify(sklad.rezim)}`, `"skladOd":${JSON.stringify(sklad.fakturyOd)}`] : []),
     ];
-    return { verze, text: `{${hlavicka.join(',')},"tabulky":{${casti.join(',')}}}` };
+    return { verze, otisk: sklad?.otisk ?? null, text: `{${hlavicka.join(',')},"tabulky":{${casti.join(',')}}}` };
   });
 }

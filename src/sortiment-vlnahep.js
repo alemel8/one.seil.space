@@ -821,19 +821,24 @@ export async function zapisVlnaHep(tx, shopId, katalog, { vyraditJde = false, ce
 
   const poradi = {};
   for (const [t, zaznamy] of Object.entries(tabulky)) poradi[t] = zaznamy.reduce((m, z) => Math.max(m, z.poradi ?? 0), 0);
+  // Čas vzniku a poslední změny (v Airtable je vyplňoval sám): jen do zápisu, ověření je nečte.
+  const ted = new Date().toISOString();
+  const casy = (tabulka, typy) => Object.fromEntries((tabulkaSchematu(SCHEMA_DILNA, tabulka)?.pole ?? [])
+    .filter((p) => typy.includes(p.typ)).map((p) => [p.klic, ted]));
   if (plan.zalozit.length) {
     const d = plan.zalozit;
     await tx`
       INSERT INTO sortiment_zaznamy (shop_id, id, tabulka, pole, poradi)
       SELECT ${shopId}, x.id, x.tabulka, x.pole::jsonb, x.poradi
         FROM unnest(${d.map((z) => z.id)}::text[], ${d.map((z) => z.tabulka)}::text[],
-                    ${d.map((z) => JSON.stringify(z.pole))}::text[], ${d.map((z) => ++poradi[z.tabulka])}::int[]) AS x(id, tabulka, pole, poradi)`;
+                    ${d.map((z) => JSON.stringify({ ...z.pole, ...casy(z.tabulka, ['vytvoreno', 'zmeneno']) }))}::text[],
+                    ${d.map((z) => ++poradi[z.tabulka])}::int[]) AS x(id, tabulka, pole, poradi)`;
   }
   if (plan.upravit.length) {
     const d = plan.upravit;
     await tx`
       UPDATE sortiment_zaznamy AS z SET pole = z.pole || x.pole::jsonb, zmeneno = NOW()
-        FROM unnest(${d.map((u) => u.id)}::text[], ${d.map((u) => JSON.stringify(u.pole))}::text[]) AS x(id, pole)
+        FROM unnest(${d.map((u) => u.id)}::text[], ${d.map((u) => JSON.stringify({ ...u.pole, ...casy(u.tabulka, ['zmeneno']) }))}::text[]) AS x(id, pole)
        WHERE z.shop_id = ${shopId} AND z.id = x.id`;
   }
 

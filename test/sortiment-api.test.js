@@ -31,7 +31,7 @@ const rid = (znak, n = 0) => `rec${znak}${String(n).padStart(13, '0')}`;
 
 describe('parametry dotazu', () => {
   test('bez parametrů celý sortiment, tabulka jen ze schématu', () => {
-    assert.deepEqual(dotazSortimentu(D, {}), { tabulka: null, sku: [], id: [], filtr: false });
+    assert.deepEqual(dotazSortimentu(D, {}), { tabulka: null, sku: [], id: [], bezObjednavky: null, filtr: false });
     assert.equal(dotazSortimentu(D, { tabulka: 'varianty' }).tabulka, 'varianty');
     assert.equal(dotazSortimentu(D, { tabulka: '' }).tabulka, null);
     for (const tabulka of ['tiskarny', 'Varianty', 'varianty ', ['varianty']]) {
@@ -42,7 +42,7 @@ describe('parametry dotazu', () => {
 
   test('sku: čárkami, velikost písmen a mezery okolo nerozhodují, bez duplicit', () => {
     const d = dotazSortimentu(D, { sku: ' vh-lofoty7817 ,VH-LOFOTY7817,dv-2.5_a' });
-    assert.deepEqual(d, { tabulka: null, sku: ['VH-LOFOTY7817', 'DV-2.5_A'], id: [], filtr: true });
+    assert.deepEqual(d, { tabulka: null, sku: ['VH-LOFOTY7817', 'DV-2.5_A'], id: [], bezObjednavky: null, filtr: true });
     for (const sku of ['', ',', 'VH 1', 'VH-1;DROP', '-VH', 'Ř-1', 'A'.repeat(41), ['A', 'B']]) {
       assert.deepEqual(dotazSortimentu(D, { sku }), { chyba: 'sku' }, JSON.stringify(sku));
     }
@@ -139,7 +139,8 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     assert.match(res.headers.get('content-type'), /^application\/json; charset=utf-8/);
     assert.equal(res.headers.get('cache-control'), 'private, no-cache');
     const s = res.body;
-    assert.deepEqual(Object.keys(s), ['verze', 'vygenerovano', 'schema', 'zdroj', 'tabulky']);
+    assert.deepEqual(Object.keys(s), ['verze', 'vygenerovano', 'schema', 'zdroj', 'sklad', 'tabulky']);
+    assert.equal(s.sklad, 'zaznamy', 'do přepnutí uložený sklad z Airtable');
     assert.equal(s.verze, 2);
     assert.ok(!Number.isNaN(Date.parse(s.vygenerovano)));
     assert.deepEqual([s.schema, s.zdroj], ['dilna', 'airtable']);

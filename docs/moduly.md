@@ -2288,7 +2288,8 @@ výchozí 300). Do přepnutí jen porovnává (zrcadlo Airtable: plán má být
 prázdný), zápis (`zapisVlnaHep`) jde až se `zdroj = 'one-seil'`: zamkne
 sortiment, naplánuje po zámku, zapíše, ověří čtením a zvýší verzi. Adresa
 feedu nese přístupový token dodavatele: skript ji bere jen ze souboru
-(`--url-soubor`) a nevypisuje ji.
+(`--url-soubor`) a nevypisuje ji. Po přepnutí Dílny běží import denně v One
+SEIL (odstavec Denní import Vlna-Hep níž).
 
 **Správa sortimentu** (`src/routes/obchod-sortiment.js`,
 `src/sortiment-sprava.js`, stránky `/obchod/katalog/sortiment`, právo
@@ -2344,12 +2345,59 @@ v One SEIL nemají, a sortimentnímu e-shopu katalog založit nedovolí.
   podle vzorců One SEIL (záměrné odchylky od Airtable, ruční ceny zůstanou)
   a zvýší verzi. *Vrátit na Airtable* předem řekne, kolik záznamů se od
   přepnutí změnilo: další import je přepíše a založené smaže. Postup
-  přepnutí Toneráčku popisuje `docs/environment.md` webu Toneráčku.
+  přepnutí Toneráčku popisuje `docs/environment.md` webu Toneráčku, Dílny
+  `docs/airtable.md` webu Dílny (§ 9). Dílnu přepnout jde jen se skladem
+  e-shopu v režimu Evidence, Souběh nebo Ostrý s datem „faktury od“
+  (`prepnuti-bez-skladu`), karta ukazuje řádek *Interní sklad*.
+- Položka balíčku Dílny musí mít variantu, nebo produkt (`jednoZ` ve
+  schématu, chyba `jedno-z`); kontroluje se jen při úpravě těchto polí.
+
+**Interní sklad Dílny ze skladu One SEIL** (`src/sortiment-sklad.js`,
+P5, rozhodnutí majitele 10. 12. 2026, bod 4a): do přepnutí vede pole
+*Skladem (ks)* variant Airtable a web ho po zaplacení sám odepisuje. Po
+přepnutí web sklad nezapisuje a One SEIL pole počítá při každém čtení
+sortimentu (schéma `skladZeSkladu`: varianty, `skladem`):
+
+- skladem SKU = ⌊(na skladě − otevřené rezervace − nevyfakturováno) /
+  počet⌋, nejmenší přes vazby karet, nejméně 0; SKU bez vazby má 0.
+  Na skladě = součet pohybů karty (inventura, příjem z faktur Vlna-Hep po
+  celých baleních, takže zbytek balení je skladem sám, výdejky podle
+  faktur, vratky, opravy).
+- Nevyfakturováno = kusy objednávek e-shopu bez výdejky a bez sledování
+  (`sklad_objednavky`): ne storno, smazané ani čekající na platbu kartou
+  (`STAVY_BEZ_PRODEJE`), bez faktury vystavené před „faktury od“ (ty jsou
+  v inventuře) a nejvýš 30 dní před „faktury od“
+  (`OBJEDNAVKY_PRED_FAKTURAMI_DNI`).
+- Platí jen po přepnutí a se skladem e-shopu v režimu Evidence, Souběh
+  nebo Ostrý s datem „faktury od“; jinak API vydává uloženou hodnotu.
+  Hlavička odpovědi API říká `sklad: "one-seil"` (se `skladRezim`
+  a `skladOd`), nebo `"zaznamy"`. ETag nese i otisk kusů (`otiskKusu`),
+  takže nová objednávka nebo pohyb skladu změní odpověď, i když se
+  záznamy nezměnily.
+- `bez_objednavky=<id>` (jen se `sku`) spočítá kusy bez dané objednávky:
+  web tak po zaplacení zjistí, kolik bylo skladem před ní, a pošle
+  e-mail „Objednat u dodavatele“ na chybějící kusy.
+- V administraci je pole po přepnutí jen ke čtení (`PROC_SKLAD`), seznam
+  i detail ukazují spočítanou hodnotu.
+
+**Denní import Vlna-Hep v One SEIL** (`src/sortiment-vlnahep-denne.js`,
+start v `src/server.js`): po přepnutí Dílny ho dělá One SEIL místo
+GitHub Actions webu. Adresa feedu z `VLNAHEP_FEED_URL` (jen https, nese
+token dodavatele, nevypisuje se ani v chybě), `VLNAHEP_IMPORT=0` denní běh
+vypne. Kontrola každých 10 minut, okno od 4:30 pražského času, jeden
+úspěšný import za den, nepovedený znovu po hodině, nejvýš 3 pokusy
+denně, strop zápisů 3 000. Každý běh je událost `import` v historii
+sortimentu (`detail.zdroj = 'vlnahep'`, `ok`, `rucne`), nepovedený
+navíc push (`sortiment_import`). Pojistky (úbytek položek, skok nákupní
+ceny) běh zastaví; správce ho pak pustí tlačítkem *Pustit import teď*
+na kartě Napojení webu (`POST /obchod/katalog/sortiment/import-vlnahep`,
+volby povolit úbytek a velké změny cen, běží na pozadí, souběh odmítne);
+karta ukazuje posledních 5 importů.
 
 Testy: `test/migrace-075.test.js`, `test/sortiment-import-airtable.test.js`,
 `test/sortiment-api.test.js`, `test/sortiment-vypocty.test.js`,
 `test/sortiment-vlnahep.test.js`, `test/sortiment-sprava.test.js`,
-`test/sortiment-p4b.test.js`.
+`test/sortiment-p4b.test.js`, `test/sortiment-p5.test.js`.
 
 ## API e-shopů
 
