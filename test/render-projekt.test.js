@@ -4,6 +4,8 @@
 // s formulářem záznamu, žádný vnořený formulář a každý sloupec, který POST
 // routy v src/routes/projects.js přepisují, má ve formuláři pole. Druhá část
 // jede proti běžícímu serveru a lokální databázi (bez DATABASE_URL se přeskočí).
+// Server vrací detaily s veřejným ID v adrese (src/verejne-adresy.js), šablona
+// vykreslená tady bez serveru má v odkazech dál id záznamu.
 //
 //   node --test test/render-projekt.test.js
 //   DATABASE_URL=postgresql://…@127.0.0.1/… TEST_BASE_URL=http://127.0.0.1:3999 \
@@ -23,6 +25,7 @@ import { TASK_STAVY, hodinyMinuty } from '../src/prace.js';
 import { procenta, souhrnAplikaci } from '../src/aplikace.js';
 import { STAVY_SMLUV, TYPY_SMLUV } from '../src/smlouvy.js';
 import { POPIS_STAVU, TON_STAVU } from '../src/nasazeni.js';
+import { verejna } from './pomocnici/verejne.js';
 
 // Sloupce z UPDATE v src/routes/projects.js (+ hidden tab, podle kterého POST přesměruje).
 // Fakturace má vlastní formulář na své záložce (POST /projekty/:id/fakturace).
@@ -185,6 +188,9 @@ test('podprojekt: odkazy, prázdné karty, napojení jen v úpravách, modal úp
 describe('proti serveru', { skip: PRESKOCIT }, () => {
   const r = crypto.randomBytes(4).toString('hex');
   const ids = { firma: `tprojf${r}`, projekt: `tprojp${r}`, item: `tproji${r}` };
+  // Adresy detailů s veřejným ID (src/verejne-adresy.js) a se starým id.
+  const adr = {};
+  const stara = { projekt: `/projekty/${ids.projekt}`, item: `/projekty/podprojekty/${ids.item}` };
   let sql, http, sid, userId;
 
   before(async () => {
@@ -201,6 +207,10 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     await sql`INSERT INTO projects (id, company_id, name, status, start_date) VALUES (${ids.projekt}, ${ids.firma}, ${`Projekt ${r}`}, 'Aktivní', '2026-01-10')`;
     await sql`INSERT INTO project_items (id, project_id, type, name, status, production_url)
               VALUES (${ids.item}, ${ids.projekt}, 'web', ${`Web ${r}`}, 'Aktivní', 'https://web.example.invalid')`;
+    adr.projekt = await verejna(sql, stara.projekt);
+    adr.item = await verejna(sql, stara.item);
+    assert.match(adr.projekt, /^\/projekty\/[0-9a-f]{32}$/);
+    assert.match(adr.item, /^\/projekty\/podprojekty\/[0-9a-f]{32}$/);
   });
 
   after(async () => {
@@ -215,29 +225,42 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
   });
 
   test('detail projektu: zobrazení, ?upravit=1 otevře úpravy, záložka podprojekty bez tužky', async () => {
-    const res = await http.get(`/projekty/${ids.projekt}`);
+    // Stará adresa (e-maily, záložky) přesměruje na veřejnou i s dotazem.
+    for (const q of ['', '?tab=podprojekty&upravit=1']) {
+      const presmerovani = await http.get(`${stara.projekt}${q}`);
+      assert.equal(presmerovani.status, 302, q);
+      assert.equal(presmerovani.headers.get('location'), `${adr.projekt}${q}`, q);
+    }
+
+    const res = await http.get(adr.projekt);
     assert.equal(res.status, 200);
     let html = await res.text();
     assert.ok(html.includes('data-rezim="zobrazeni"'), 'výchozí je zobrazení');
     assert.ok(html.includes('href="?tab=prehled&amp;upravit=1" class="btn btn-outline btn-ikona upravit-otevrit"'), 'tužka vede bez JS na ?upravit=1');
-    assert.ok(html.includes('id="formProjekt" class="upravitelne"'), 'formulář záznamu je označený');
+    assert.ok(html.includes(`action="${adr.projekt}" id="formProjekt" class="upravitelne"`), 'formulář záznamu je označený a míří na veřejnou adresu');
     assert.ok(html.includes(`Projekt ${r}`), 'projekt z fixture');
 
-    html = await (await http.get(`/projekty/${ids.projekt}?tab=prehled&upravit=1`)).text();
+    html = await (await http.get(`${adr.projekt}?tab=prehled&upravit=1`)).text();
     assert.ok(html.includes('data-rezim="upravy"'), '?upravit=1 otevře úpravy i bez JavaScriptu');
 
-    html = await (await http.get(`/projekty/${ids.projekt}?tab=podprojekty&upravit=1`)).text();
+    html = await (await http.get(`${adr.projekt}?tab=podprojekty&upravit=1`)).text();
     assert.ok(html.includes('data-rezim="zobrazeni"') && !html.includes('upravit-otevrit') && !html.includes('upravit-ulozit'), 'bez formuláře záznamu není tužka ani úpravy');
   });
 
   test('detail podprojektu: oba režimy', async () => {
-    const res = await http.get(`/projekty/podprojekty/${ids.item}`);
+    const presmerovani = await http.get(`${stara.item}?upravit=1`);
+    assert.equal(presmerovani.status, 302, 'stará adresa přesměruje');
+    assert.equal(presmerovani.headers.get('location'), `${adr.item}?upravit=1`);
+
+    const res = await http.get(adr.item);
     assert.equal(res.status, 200);
     let html = await res.text();
     assert.ok(html.includes('data-rezim="zobrazeni"'));
-    assert.ok(html.includes('id="formPodprojekt" class="upravitelne"'));
+    assert.ok(html.includes(`action="${adr.item}" id="formPodprojekt" class="upravitelne"`));
     assert.ok(html.includes('href="?upravit=1" class="btn btn-outline btn-ikona upravit-otevrit"'));
-    html = await (await http.get(`/projekty/podprojekty/${ids.item}?upravit=1`)).text();
+    assert.ok(html.includes(`href="${adr.item}" class="btn btn-ghost upravit-zrusit"`), 'Zrušit vede na veřejnou adresu stránky');
+    assert.ok(html.includes(`href="${adr.projekt}?tab=podprojekty"`), 'návrat na projekt přes veřejnou adresu');
+    html = await (await http.get(`${adr.item}?upravit=1`)).text();
     assert.ok(html.includes('data-rezim="upravy"'));
   });
 
@@ -247,7 +270,7 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     await sql`INSERT INTO crm_contacts (id, first_name, last_name, company_id) VALUES (${kontakt}, 'Cizí', 'Kontakt', ${firma2})`;
     await sql`UPDATE projects SET primary_contact_id = ${kontakt} WHERE id = ${ids.projekt}`;
     try {
-      const html = await (await http.get(`/projekty/${ids.projekt}?upravit=1`)).text();
+      const html = await (await http.get(`${adr.projekt}?upravit=1`)).text();
       assert.match(html, /<option value="[^"]+" selected>Cizí Kontakt \(jiná firma\)<\/option>/);
       assert.match(html, /<div class="pole-hodnota">Cizí Kontakt \(jiná firma\)<\/div>/);
     } finally {
@@ -269,24 +292,24 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
       return [p.primary_contact_id, p.primary_contact_user_id];
     };
     try {
-      await http.post(`/projekty/${ids.projekt}`, { ...zaklad, primary_contact_id: kontakt });
+      await http.post(adr.projekt, { ...zaklad, primary_contact_id: kontakt });
       assert.deepEqual(await ulozeno(), [kontakt, null]);
 
-      const res = await http.post(`/projekty/${ids.projekt}`, { ...zaklad, primary_contact_id: `tym:${clen.id}` });
+      const res = await http.post(adr.projekt, { ...zaklad, primary_contact_id: `tym:${clen.id}` });
       assert.equal(res.status, 302);
       assert.deepEqual(await ulozeno(), [null, clen.id], 'člen týmu nahradí kontakt z CRM');
 
-      const html = await (await http.get(`/projekty/${ids.projekt}?upravit=1`)).text();
+      const html = await (await http.get(`${adr.projekt}?upravit=1`)).text();
       assert.ok(html.includes(`<option value="tym:${clen.id}" selected>Člen Týmu ${r} (neaktivní)</option>`), 'vybraný neaktivní člen zůstane ve výběru');
       assert.match(html, /<option value="[^"]+">Klientský Kontakt<\/option>/, 'kontakty klienta dál v nabídce');
       assert.ok(html.includes(`<div class="pole-hodnota">Člen Týmu ${r} (tým SEIL)</div>`));
       assert.ok(html.includes(`href="/lide/tym/${clen.public_id}"`), 'karta odkazuje na člena týmu');
 
-      await http.post(`/projekty/${ids.projekt}`, { ...zaklad, primary_contact_id: 'tym:999999999' });
+      await http.post(adr.projekt, { ...zaklad, primary_contact_id: 'tym:999999999' });
       assert.deepEqual(await ulozeno(), [null, null], 'neexistující člen nic nevybere a neshodí uložení');
 
-      await http.post(`/projekty/${ids.projekt}`, { ...zaklad, primary_contact_id: `tym:${clen.id}` });
-      await http.post(`/projekty/${ids.projekt}`, { ...zaklad, primary_contact_id: kontakt });
+      await http.post(adr.projekt, { ...zaklad, primary_contact_id: `tym:${clen.id}` });
+      await http.post(adr.projekt, { ...zaklad, primary_contact_id: kontakt });
       assert.deepEqual(await ulozeno(), [kontakt, null], 'kontakt z CRM nahradí člena týmu');
 
       await assert.rejects(sql`UPDATE projects SET primary_contact_user_id = ${clen.id} WHERE id = ${ids.projekt}`,
@@ -300,41 +323,46 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
 
   test('POST projektu uloží a vrátí na záložku bez upravit, fakturace se ukládá zvlášť', async () => {
     await sql`UPDATE projects SET billing_payment_terms_days = 21, billing_currency = 'CZK' WHERE id = ${ids.projekt}`;
-    let res = await http.post(`/projekty/${ids.projekt}`, {
+    let res = await http.post(adr.projekt, {
       tab: 'prehled', name: `Projekt ${r} nový`, status: 'Pozastaveno', primary_contact_id: '', start_date: '2026-02-01',
       billing_payment_terms_days: '30', billing_currency: 'EUR', notes: 'pozn.',
     });
     assert.equal(res.status, 302);
-    assert.equal(res.headers.get('location'), `/projekty/${ids.projekt}?tab=prehled&saved=1`);
+    assert.equal(res.headers.get('location'), `${adr.projekt}?tab=prehled&saved=1`);
     let [p] = await sql`SELECT name, status, billing_payment_terms_days, billing_currency, billing_hourly_rate, notes FROM projects WHERE id = ${ids.projekt}`;
     assert.equal(p.name, `Projekt ${r} nový`);
     assert.equal(p.status, 'Pozastaveno');
     assert.equal(p.notes, 'pozn.');
     assert.deepEqual([p.billing_payment_terms_days, p.billing_currency], [21, 'CZK'], 'Přehled fakturaci nepřepíše');
 
-    let html = await (await http.get(`/projekty/${ids.projekt}?tab=prehled&saved=1`)).text();
+    let html = await (await http.get(`${adr.projekt}?tab=prehled&saved=1`)).text();
     assert.ok(html.includes('data-rezim="zobrazeni"') && html.includes('✓ Uloženo'), 'po uložení zpět v zobrazení s hláškou');
 
-    res = await http.post(`/projekty/${ids.projekt}/fakturace`, {
+    res = await http.post(`${adr.projekt}/fakturace`, {
       billing_payment_terms_days: '30', billing_currency: 'EUR', billing_hourly_rate: '1500,5', billing_notes: 'do 5.',
     });
-    assert.equal(res.headers.get('location'), `/projekty/${ids.projekt}?tab=fakturace&saved=1`);
+    assert.equal(res.headers.get('location'), `${adr.projekt}?tab=fakturace&saved=1`);
     [p] = await sql`SELECT name, billing_payment_terms_days, billing_currency, billing_hourly_rate, billing_notes FROM projects WHERE id = ${ids.projekt}`;
     assert.deepEqual([p.name, p.billing_payment_terms_days, p.billing_currency, Number(p.billing_hourly_rate), p.billing_notes],
       [`Projekt ${r} nový`, 30, 'EUR', 1500.5, 'do 5.'], 'desetinná čárka v sazbě projde, název zůstane');
-    html = await (await http.get(`/projekty/${ids.projekt}?tab=fakturace&saved=1`)).text();
+    html = await (await http.get(`${adr.projekt}?tab=fakturace&saved=1`)).text();
     assert.match(html, /<div class="pole-hodnota">1 500,5 EUR\/h<\/div>/, 'sazba se ukáže s novou měnou');
   });
 
   test('POST podprojektu uloží název a vrátí na detail bez upravit', async () => {
-    const res = await http.post(`/projekty/podprojekty/${ids.item}`, {
-      name: `Web ${r} nový`, status: 'Dokončeno', production_url: 'https://web.example.invalid', shop_id: '', healthcheck_id: '',
-    });
+    const telo = { name: `Web ${r} nový`, status: 'Dokončeno', production_url: 'https://web.example.invalid', shop_id: '', healthcheck_id: '' };
+    const res = await http.post(adr.item, telo);
     assert.equal(res.status, 302);
-    assert.equal(res.headers.get('location'), `/projekty/podprojekty/${ids.item}?saved=1`);
+    assert.equal(res.headers.get('location'), `${adr.item}?saved=1`);
     const [i] = await sql`SELECT name, status, shop_id FROM project_items WHERE id = ${ids.item}`;
     assert.equal(i.name, `Web ${r} nový`);
     assert.equal(i.status, 'Dokončeno');
     assert.equal(i.shop_id, null);
+
+    // Formulář otevřený před přechodem posílá na starou adresu: projde a vrátí na veřejnou.
+    const stary = await http.post(stara.item, { ...telo, name: `Web ${r} starý formulář` });
+    assert.equal(stary.status, 302);
+    assert.equal(stary.headers.get('location'), `${adr.item}?saved=1`);
+    assert.equal((await sql`SELECT name FROM project_items WHERE id = ${ids.item}`)[0].name, `Web ${r} starý formulář`);
   });
 });

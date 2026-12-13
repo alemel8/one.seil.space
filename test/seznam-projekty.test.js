@@ -1,6 +1,7 @@
 // Seznam projektů a záložky detailu projektu proti běžícímu serveru a lokální
 // databázi: stránkování pod mřížkou, počet se stejnými JOINy jako výpis, neznámá
-// záložka a hodnota tab z formuláře.
+// záložka a hodnota tab z formuláře. Detail projektu i podprojektu má v adrese
+// veřejné ID (src/verejne-adresy.js), odkazy a přesměrování ho nesou.
 //
 //   DATABASE_URL=… TEST_BASE_URL=… SESSION_SECRET=… node --test test/seznam-projekty.test.js
 
@@ -10,7 +11,12 @@ import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, prihlas, pozadavky, serverBezi } from './pomocnici/server.js';
 import { overSeznam, odkazStrany } from './pomocnici/seznamy.js';
 
-const adresaDetailu = (id) => `/projekty/${id}`;
+// id projektu nebo podprojektu → public_id (naplní before).
+const verejneId = new Map();
+const pid = (id) => verejneId.get(id) ?? assert.fail(`veřejné ID pro ${id} test nezná`);
+const adresaDetailu = (id) => `/projekty/${pid(id)}`;
+const staraAdresa = (id) => `/projekty/${id}`;
+const adresaPodprojektu = (id) => `/projekty/podprojekty/${pid(id)}`;
 const pocetNa = (html, ids) => ids.filter(id => html.includes(`${adresaDetailu(id)}"`)).length;
 
 describe('seznam projektů', { skip: PRESKOCIT }, () => {
@@ -49,6 +55,9 @@ describe('seznam projektů', { skip: PRESKOCIT }, () => {
     radky.push({ id: projekt, company_id: firma3, name: `Detail ${jinyTag}`, status: 'Aktivní', created_at: cas, modified_at: cas });
     await sql`INSERT INTO projects ${sql(radky)}`;
     await sql`INSERT INTO project_items ${sql(podprojekty.map(id => ({ id, project_id: projekt, type: 'web', name: `Web ${id}`, status: 'V přípravě' })))}`;
+    for (const x of await sql`SELECT id, public_id FROM projects WHERE id = ANY(${[...ids, ...ciziIds, projekt]})`) verejneId.set(x.id, x.public_id);
+    for (const x of await sql`SELECT id, public_id FROM project_items WHERE id = ANY(${podprojekty})`) verejneId.set(x.id, x.public_id);
+    assert.equal(verejneId.size, POCET + 3 + 1 + podprojekty.length, 'každý záznam má veřejné ID');
   });
 
   after(async () => {
@@ -106,7 +115,10 @@ describe('seznam projektů', { skip: PRESKOCIT }, () => {
 
   test('karta je skutečný odkaz a stav má tón', async () => {
     const stranka = await html(`/projekty?q=${r}`);
-    assert.match(stranka, /<a href="\/projekty\/sp-[^"]+" class="card"/);
+    const karty = [...stranka.matchAll(/<a href="\/projekty\/([^"]+)" class="card"/g)].map(m => m[1]);
+    assert.ok(karty.length > 0, 'karty jsou odkazy');
+    const fixtura = new Set([...ids, ...ciziIds].map(pid));
+    assert.ok(karty.every(k => fixtura.has(k)), `karta vede na veřejnou adresu projektu z fixture: ${karty.join(', ')}`);
     assert.ok(!/class="card[^"]*"[^>]*onclick/.test(stranka), 'žádné onclick na kartě');
     assert.match(stranka, /class="badge badge-ok"[^>]*>Aktivní</);
     assert.match(stranka, /class="badge badge-varovani"[^>]*>Pozastaveno</);
@@ -118,6 +130,10 @@ describe('seznam projektů', { skip: PRESKOCIT }, () => {
 
     test('neznámý klíč i pole otevřou Přehled, ne prázdnou stránku', async () => {
       for (const q of ['?tab=xyz', '?tab=constructor', '?tab=__proto__', '?tab=a&tab=b', '?tab=']) {
+        // Stará adresa přesměruje na veřejnou a dotaz nechá, jak je.
+        const presmerovani = await req.get(`${staraAdresa(projekt)}${q}`);
+        assert.equal(presmerovani.status, 302, q);
+        assert.equal(presmerovani.headers.get('location'), `${adresaDetailu(projekt)}${q}`, q);
         const stranka = await html(`${adresaDetailu(projekt)}${q}`);
         assert.match(stranka, aktivni('Přehled'), q);
         assert.ok(stranka.includes('id="formProjekt"'), `${q}: obsah Přehledu`);
@@ -129,7 +145,7 @@ describe('seznam projektů', { skip: PRESKOCIT }, () => {
       const stranka = await html(`${adresaDetailu(projekt)}?tab=podprojekty`);
       assert.match(stranka, /<nav class="tabs" aria-label="Sekce projektu">/);
       assert.match(stranka, /class="tab active" aria-current="page">Podprojekty <span class="tab-pocet">2<\/span>/);
-      assert.ok(stranka.includes(`/projekty/podprojekty/${podprojekty[0]}`), 'karta podprojektu');
+      for (const id of podprojekty) assert.ok(stranka.includes(`href="${adresaPodprojektu(id)}"`), 'karta podprojektu vede na veřejnou adresu');
       assert.match(stranka, /<a href="\/projekty" class="btn btn-ghost btn-sm" data-zpet>/);
     });
 

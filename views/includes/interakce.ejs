@@ -21,7 +21,8 @@
   const odkazFaktury = locals.fakturaUrl !== false;
   const IKONY = { schuzka: '👥', telefonat: '📞', email: '✉️', zprava: '💬', poznamka: '📝', faktura: '🧾', upominka: '⚠️' };
 %>
-<div style="display:grid;grid-template-columns:2fr 1fr;gap:24px;align-items:start;">
+<%# Karty pod sebou přes celou šířku, nikdy dvě vedle sebe. %>
+<div style="display:flex;flex-direction:column;gap:20px;">
   <div style="display:flex;flex-direction:column;gap:16px;min-width:0;">
 
     <details class="card interakce-novy" <%= osa.length ? '' : 'open' %>>

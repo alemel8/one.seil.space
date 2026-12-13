@@ -4,7 +4,7 @@
 // nemusela měnit každá obsluha, převádí to jedna vrstva kolem rout:
 //
 //  1. `prevodVerejnehoId` (preHandler před strážcem rozsahu): veřejné ID
-//     v parametru `:id` přeloží na `id` záznamu, obsluha, strážce rozsahu
+//     v parametru routy (`:id`, u šablon `:sid`) přeloží na `id` záznamu, obsluha, strážce rozsahu
 //     i kontroly viditelnosti v modulech dál pracují s ním. Neznámé veřejné
 //     ID = 404.
 //  2. `prepisOdpovedi` (onSend, jen přihlášenému):
@@ -29,8 +29,10 @@
 import { jeVerejneId } from './verejne-id.js';
 
 /**
- * Prefixy adres s veřejným ID: vzor routy až po `:id` a tabulka záznamu.
- * `cislo`: tabulka má číselné `id` (staré adresy jen z číslic).
+ * Prefixy adres s veřejným ID: vzor routy až po parametr s id a tabulka
+ * záznamu. `cislo`: tabulka má číselné `id` (staré adresy jen z číslic).
+ * Seznam je seřazený od nejdelšího prefixu: /projekty/podprojekty/… se nesmí
+ * přečíst jako projekt s id „podprojekty“.
  */
 export const VEREJNE_ADRESY = Object.freeze([
   { vzor: '/ucetnictvi/vydane-faktury/:id', tabulka: 'accounting_invoices' },
@@ -46,7 +48,15 @@ export const VEREJNE_ADRESY = Object.freeze([
   { vzor: '/crm/kontakty/:id', tabulka: 'crm_contacts' },
   { vzor: '/crm/smlouvy/:id', tabulka: 'crm_contracts' },
   { vzor: '/crm/pletarky/:id', tabulka: 'pletarky' },
-].map((a) => Object.freeze({ ...a, cislo: Boolean(a.cislo), prefix: a.vzor.slice(0, -':id'.length), segment: a.vzor.split('/').length - 1 })));
+  { vzor: '/projekty/:id', tabulka: 'projects' },
+  { vzor: '/projekty/podprojekty/:id', tabulka: 'project_items' },
+  { vzor: '/projekty/sablony/:sid', tabulka: 'recurring_invoices', cislo: true },
+].map((a) => {
+  const i = a.vzor.lastIndexOf('/:');
+  return Object.freeze({
+    ...a, cislo: Boolean(a.cislo), prefix: a.vzor.slice(0, i + 1), param: a.vzor.slice(i + 2), segment: a.vzor.split('/').length - 1,
+  });
+}).sort((x, y) => y.prefix.length - x.prefix.length));
 
 /** Položka pro vzor routy (Fastify url), nebo null. */
 export function adresaVzoru(vzorRouty) {
@@ -95,11 +105,11 @@ export function prevodVerejnehoId(sql) {
     if (!request.user) return;
     const a = adresaVzoru(request.routeOptions?.url);
     if (!a) return;
-    const hodnota = String(request.params?.id ?? '');
+    const hodnota = String(request.params?.[a.param] ?? '');
     if (!jeVerejneId(hodnota)) return;
     const [r] = await sql`SELECT id FROM ${sql(a.tabulka)} WHERE public_id = ${hodnota}`;
     if (!r) return reply.callNotFound();
-    request.params.id = String(r.id);
+    request.params[a.param] = String(r.id);
   };
 }
 

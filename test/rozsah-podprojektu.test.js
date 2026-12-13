@@ -17,7 +17,7 @@ import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
 import { dejPodprojekty } from './pomocnici/podprojekty.js';
-import { verejna } from './pomocnici/verejne.js';
+import { verejna, verejne } from './pomocnici/verejne.js';
 import { isAllowed, VERZE_KATALOGU } from '../src/access.js';
 import {
   jeOmezeny, pravidloAdresy, rozsahEshopu, rozsahPodprojektu, vidiPodprojekt,
@@ -91,8 +91,9 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
 
   const text = async (res) => ({ status: res.status, body: await res.text() });
 
-  // Objednávka má v adrese veřejné ID (src/verejne-adresy.js): stará adresa
-  // svého záznamu přesměruje na veřejnou a ta se otevře.
+  // Objednávka, projekt i podprojekt mají v adrese veřejné ID
+  // (src/verejne-adresy.js): stará adresa svého záznamu přesměruje na veřejnou
+  // a ta se otevře.
   async function otevre(http, stara, popis) {
     const nova = await verejna(sql, stara);
     assert.notEqual(nova, stara, `${stara} má veřejnou adresu`);
@@ -101,11 +102,20 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal(res.headers.get('location'), nova, popis);
     assert.equal((await http.get(nova)).status, 200, `${popis} (${nova})`);
   }
-  // Cizí záznam je nenalezený pod starou i veřejnou adresou.
+  // Cizí záznam je nenalezený pod starou i veřejnou adresou. Stará adresa
+  // nepřesměruje a veřejné ID cizího záznamu neprozradí ani v těle odpovědi.
   async function nenalezeny(http, stara, popis) {
-    assert.equal((await http.get(stara)).status, 404, popis);
-    assert.equal((await http.get(await verejna(sql, stara))).status, 404, `${popis} (veřejná adresa)`);
+    const nova = await verejna(sql, stara);
+    assert.notEqual(nova, stara, `${stara} má veřejnou adresu`);
+    const res = await http.get(stara);
+    assert.equal(res.status, 404, popis);
+    assert.equal(res.headers.get('location'), null, `${popis}: bez přesměrování`);
+    assert.ok(!(await res.text()).includes(nova.split('/').pop()), `${popis}: bez veřejného ID`);
+    assert.equal((await http.get(nova)).status, 404, `${popis} (veřejná adresa)`);
   }
+  const projekt = (k) => `/projekty/${id(k)}`;
+  const podprojekt = (k) => `/projekty/podprojekty/${id(k)}`;
+  const verejneId = async (stara) => (await verejna(sql, stara)).split('/').pop();
 
   before(async () => {
     sql = postgres(lokalniDatabaze(), { max: 2, onnotice: () => {} });
@@ -152,6 +162,8 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal(status, 200);
     assert.ok(body.includes(`Projekt p1 ${r}`), 'svůj projekt');
     assert.ok(!body.includes(`Projekt p2 ${r}`), 'cizí projekt');
+    assert.ok(body.includes(`href="${await verejna(sql, projekt('p1'))}"`), 'karta svého projektu vede na veřejnou adresu');
+    assert.ok(!body.includes(await verejneId(projekt('p2'))), 'veřejné ID cizího projektu se neukáže');
     assert.ok(!body.includes('/projekty/sablony'), 'šablony faktur omezený nevidí');
 
     const nic = await text(await bezPodprojektu.http.get('/projekty'));
@@ -166,35 +178,51 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
   });
 
   test('detail projektu: jen svůj podprojekt, vždy záložka Podprojekty', async () => {
+    const p1 = await verejna(sql, projekt('p1'));
+    const [svuj, ...cizi] = await verejne(sql, ['iA', 'iB', 'iW'].map(podprojekt));
     for (const tab of ['', '?tab=fakturace', '?tab=prehled']) {
-      const { status, body } = await text(await omezenyA.http.get(`/projekty/${id('p1')}${tab}`));
+      const presmerovani = await omezenyA.http.get(`${projekt('p1')}${tab}`);
+      assert.equal(presmerovani.status, 302, `${tab}: stará adresa svého projektu přesměruje`);
+      assert.equal(presmerovani.headers.get('location'), `${p1}${tab}`, tab);
+
+      const { status, body } = await text(await omezenyA.http.get(`${p1}${tab}`));
       assert.equal(status, 200, tab);
       assert.ok(body.includes(`PolozkaiA${r}`), `${tab}: svůj podprojekt`);
+      assert.ok(body.includes(`href="${svuj}"`), `${tab}: svůj podprojekt odkazuje na veřejnou adresu`);
       assert.ok(!body.includes(`PolozkaiB${r}`), `${tab}: cizí podprojekt se stejným klientem`);
       assert.ok(!body.includes(`PolozkaiW${r}`), `${tab}: web bez e-shopu`);
-      assert.ok(!body.includes(`/projekty/${id('p1')}/smazat`), `${tab}: bez mazání`);
-      assert.ok(!body.includes(`/projekty/${id('p1')}/podprojekty/vytvorit`), `${tab}: bez přidání podprojektu`);
+      for (const adresa of cizi) assert.ok(!body.includes(adresa.split('/').pop()), `${tab}: veřejné ID cizího podprojektu se neukáže`);
+      for (const adresa of [projekt('p1'), p1]) {
+        assert.ok(!body.includes(`${adresa}/smazat`), `${tab}: bez mazání`);
+        assert.ok(!body.includes(`${adresa}/podprojekty/vytvorit`), `${tab}: bez přidání podprojektu`);
+      }
     }
-    assert.equal((await omezenyA.http.get(`/projekty/${id('p2')}`)).status, 404, 'projekt bez svého podprojektu');
-    assert.equal((await bezPodprojektu.http.get(`/projekty/${id('p1')}`)).status, 404);
+    await nenalezeny(omezenyA.http, projekt('p2'), 'projekt bez svého podprojektu');
+    await nenalezeny(bezPodprojektu.http, projekt('p1'), 'bez podprojektu');
 
-    const vse = await text(await adminSVlajkou.http.get(`/projekty/${id('p1')}?tab=podprojekty`));
+    const vse = await text(await adminSVlajkou.http.get(`${p1}?tab=podprojekty`));
+    assert.equal(vse.status, 200);
     assert.ok(vse.body.includes(`PolozkaiB${r}`) && vse.body.includes(`PolozkaiW${r}`), 'správce s vlajkou vidí vše');
   });
 
   test('detail podprojektu: svůj ke čtení, cizí nenalezený', async () => {
-    const svuj = await text(await omezenyA.http.get(`/projekty/podprojekty/${id('iA')}`));
+    await otevre(omezenyA.http, podprojekt('iA'), 'svůj podprojekt');
+    const iA = await verejna(sql, podprojekt('iA'));
+    const svuj = await text(await omezenyA.http.get(iA));
     assert.equal(svuj.status, 200);
-    assert.ok(!svuj.body.includes(`/projekty/podprojekty/${id('iA')}/smazat`), 'bez mazání');
+    for (const adresa of [podprojekt('iA'), iA]) assert.ok(!svuj.body.includes(`${adresa}/smazat`), 'bez mazání');
     for (const k of ['iB', 'iW', 'iC']) {
-      assert.equal((await omezenyA.http.get(`/projekty/podprojekty/${id(k)}`)).status, 404, k);
+      await nenalezeny(omezenyA.http, podprojekt(k), k);
     }
-    assert.equal((await spravce.http.get(`/projekty/podprojekty/${id('iC')}`)).status, 200);
+    await otevre(spravce.http, podprojekt('iC'), 'správce');
   });
 
   test('úpravy projektů omezený nedělá, ani u svého podprojektu', async () => {
-    const zmena = await omezenyA.http.post(`/projekty/podprojekty/${id('iA')}`, { shop_id: String(shopB.id), name: 'přepsáno' });
-    assert.equal(zmena.status, 403, 'připojit si cizí e-shop by rozšířilo rozsah');
+    // Stará i veřejná adresa: 403.
+    for (const cesta of [podprojekt('iA'), await verejna(sql, podprojekt('iA'))]) {
+      const zmena = await omezenyA.http.post(cesta, { shop_id: String(shopB.id), name: 'přepsáno' });
+      assert.equal(zmena.status, 403, `${cesta}: připojit si cizí e-shop by rozšířilo rozsah`);
+    }
     const [i] = await sql`SELECT shop_id, name FROM project_items WHERE id = ${id('iA')}`;
     assert.equal(i.shop_id, shopA.id);
     assert.equal(i.name, `PolozkaiA${r}`);
@@ -207,7 +235,11 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
       ['/projekty/vytvorit', { name: `Nový ${r}`, company_id: id('f1') }],
     ];
     for (const [cesta, telo] of odepreno) {
-      assert.equal((await omezenyA.http.post(cesta, telo)).status, 403, cesta);
+      const verejnaCesta = await verejna(sql, cesta);
+      if (cesta !== '/projekty/vytvorit') assert.notEqual(verejnaCesta, cesta, `${cesta} má veřejnou adresu`);
+      for (const c of new Set([cesta, verejnaCesta])) {
+        assert.equal((await omezenyA.http.post(c, telo)).status, 403, c);
+      }
     }
     assert.equal((await sql`SELECT 1 FROM projects WHERE id = ${id('p1')} AND name = ${`Projekt p1 ${r}`}`).length, 1, 'projekt beze změny');
     assert.equal((await sql`SELECT 1 FROM project_items WHERE project_id = ${id('p1')}`).length, 3, 'podprojekty beze změny');
@@ -225,8 +257,9 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
 
   test('hledání: jen projekty se svým podprojektem', async () => {
     const body = await (await omezenyA.http.get(`/api/hledat?q=${r}`)).text();
-    assert.ok(body.includes(id('p1')), body);
-    assert.ok(!body.includes(id('p2')), body);
+    assert.ok(body.includes(`"url":"${await verejna(sql, projekt('p1'))}"`), body);
+    assert.ok(!body.includes(`Projekt p2 ${r}`), body);
+    assert.ok(!body.includes(id('p2')) && !body.includes(await verejneId(projekt('p2'))), body);
   });
 
   test('Přístupy: správce uloží podprojekty, správci se vlajka neuloží', async () => {
@@ -243,8 +276,8 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     assert.match(res.headers.get('location'), /saved=1/);
     const vyber = await sql`SELECT project_item_id FROM user_podprojekty WHERE user_id = ${novacek.id}`;
     assert.deepEqual(vyber.map((v) => v.project_item_id), [id('iC')], 'neznámý podprojekt se zahodí');
-    assert.equal((await novacek.http.get(`/projekty/${id('p2')}`)).status, 200);
-    assert.equal((await novacek.http.get(`/projekty/${id('p1')}`)).status, 404);
+    await otevre(novacek.http, projekt('p2'), 'projekt s podprojektem iC');
+    await nenalezeny(novacek.http, projekt('p1'), 'projekt bez vybraného podprojektu');
     await otevre(novacek.http, `/ucetnictvi/objednavky/${id('oB')}`, 'e-shop B z podprojektu iC');
     await nenalezeny(novacek.http, `/ucetnictvi/objednavky/${id('oA')}`, 'e-shop A');
 
@@ -257,11 +290,13 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
   });
 
   test('detail podprojektu ukáže správci, kdo z omezených ho má', async () => {
-    const { status, body } = await text(await spravce.http.get(`/projekty/podprojekty/${id('iA')}`));
+    const iA = await verejna(sql, podprojekt('iA'));
+    const { status, body } = await text(await spravce.http.get(iA));
     assert.equal(status, 200);
     assert.ok(body.includes(`rp-omezeny${r}`), 'omezený člověk s podprojektem');
     assert.ok(!body.includes(`rp-nic${r}`), 'omezený bez podprojektu');
-    const omezenemu = await text(await omezenyA.http.get(`/projekty/podprojekty/${id('iA')}`));
+    const omezenemu = await text(await omezenyA.http.get(iA));
+    assert.equal(omezenemu.status, 200);
     assert.ok(!omezenemu.body.includes('/lide/pristupy'), 'omezený Přístupy nevidí');
   });
 });

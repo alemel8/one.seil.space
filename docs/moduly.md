@@ -845,7 +845,10 @@ i API e-shopu.
 ## Projekty (`src/routes/projects.js`)
 
 Projekt je obálka klienta: patří vždy firmě z CRM a skládá na jedno místo
-všechno, co se klienta týká. Detail `/projekty/:id` má záložky (`?tab=`):
+všechno, co se klienta týká. Detail `/projekty/:id` má záložky (`?tab=`).
+Projekt, podprojekt i šablona faktury mají v adrese veřejné ID (`public_id`,
+32 znaků, vrstva `src/verejne-adresy.js`); staré id GET přesměruje. Karty na
+záložkách jsou pod sebou přes celou šířku, podprojekty jako seznam.
 
 | Záložka | Obsah |
 |---|---|
@@ -954,7 +957,7 @@ Ručně zapsané schůzky, telefonáty, e-maily, zprávy a poznámky
 z `invoice_emails`. Interakce patří vždy firmě, projekt je nepovinný; na
 projektu se ukazují jeho interakce i ty „celé firmy“. Pole *Další krok* je
 datum, kdy se klientovi ozvat – nejbližší nesplněný je v kartě na Přehledu
-i vpravo na záložce. Čas z formuláře je pražský a do dotazu jde jako text
+i na záložce pod časovou osou. Čas z formuláře je pražský a do dotazu jde jako text
 (postgres.js by parametr typu timestamp převedl v pásmu procesu).
 
 Úkol založený na záložce Práce (`POST /prace/ukoly/vytvorit` s `project_id`

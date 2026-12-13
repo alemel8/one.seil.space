@@ -342,10 +342,20 @@ describe('proti databázi a serveru', { skip: PRESKOCIT }, () => {
     const session = await prihlas(sql, userId);
     sid = session.sid;
     http = pozadavky(session.cookie);
+    // Projekt má v adrese veřejné ID (src/verejne-adresy.js).
+    const pid = Object.fromEntries((await sql`SELECT id, public_id FROM projects WHERE id IN (${ids.projekt}, ${ids.projekt2})`).map(x => [x.id, x.public_id]));
+    const projektAdr = `/projekty/${pid[ids.projekt]}`;
+    const projekt2Adr = `/projekty/${pid[ids.projekt2]}`;
+    assert.match(projektAdr, /^\/projekty\/[0-9a-f]{32}$/);
+    assert.match(projekt2Adr, /^\/projekty\/[0-9a-f]{32}$/);
     for (const tab of ['prehled', 'aplikace', 'fakturace', 'smlouvy']) {
-      assert.equal((await http.get(`/projekty/${ids.projekt}?tab=${tab}`)).status, 200, tab);
+      assert.equal((await http.get(`${projektAdr}?tab=${tab}`)).status, 200, tab);
     }
-    const fakturace = await (await http.get(`/projekty/${ids.projekt}?tab=fakturace`)).text();
+    // Upozornění (push, výpadek healthchecku) nese starou adresu, server ji přesměruje i se záložkou.
+    const zUpozorneni = await http.get(`/projekty/${ids.projekt}?tab=podprojekty`);
+    assert.equal(zUpozorneni.status, 302);
+    assert.equal(zUpozorneni.headers.get('location'), `${projektAdr}?tab=podprojekty`);
+    const fakturace = await (await http.get(`${projektAdr}?tab=fakturace`)).text();
     // Odkaz na detail faktury má veřejné ID (src/verejne-adresy.js), stará adresa na něj přesměruje.
     const naklad = await verejna(sql, `/ucetnictvi/prijate-faktury/tsp1${r}`);
     assert.ok(fakturace.includes('<strong>Ziskovost</strong>') && fakturace.includes(`href="${naklad}"`), 'karta ziskovosti a náklad (interní číslo PF z triggeru)');
@@ -354,7 +364,13 @@ describe('proti databázi a serveru', { skip: PRESKOCIT }, () => {
     const smlouva = await verejna(sql, `/crm/smlouvy/tsc${r}`);
     assert.notEqual(smlouva, `/crm/smlouvy/tsc${r}`);
     assert.equal((await http.get(`/crm/smlouvy/tsc${r}`)).headers.get('location'), smlouva);
-    assert.equal((await http.get(smlouva)).status, 200);
+    const smlouvaRes = await http.get(smlouva);
+    assert.equal(smlouvaRes.status, 200);
+    const smlouvaHtml = await smlouvaRes.text();
+    assert.ok(smlouvaHtml.includes(`href="${projektAdr}?tab=smlouvy"`), 'smlouva vede na projekt s veřejným ID');
+    assert.ok(!smlouvaHtml.includes(`/projekty/${ids.projekt}?`) && !smlouvaHtml.includes(`/projekty/${ids.projekt}"`), 'smlouva bez starého id projektu');
+    const smlouvy = await (await http.get(`${projektAdr}?tab=smlouvy`)).text();
+    assert.ok(smlouvy.includes(`href="${smlouva}"`), 'záložka Smlouvy vede na smlouvu s veřejným ID');
     assert.equal((await http.get('/monitoring/domeny')).status, 200);
     const stara = await http.get(`/ucetnictvi/prijate-faktury/tsp1${r}`);
     assert.equal(stara.status, 302);
@@ -362,7 +378,7 @@ describe('proti databázi a serveru', { skip: PRESKOCIT }, () => {
     assert.equal((await http.get(naklad)).status, 200);
 
     // Smlouva z projektu, úprava na detailu, cizí projekt se nepřiřadí.
-    let res = await http.post(`/projekty/${ids.projekt}/smlouvy/vytvorit`, { title: `SLA ${r}`, notice_days: '30', sla_uptime: '99.9' });
+    let res = await http.post(`${projektAdr}/smlouvy/vytvorit`, { title: `SLA ${r}`, notice_days: '30', sla_uptime: '99.9' });
     const novaSmlouva = res.headers.get('location');
     assert.match(novaSmlouva, /^\/crm\/smlouvy\/[0-9a-f]{32}$/, 'nová smlouva vede na detail s veřejným ID');
     const cid = await idZAdresy(sql, novaSmlouva);
@@ -374,19 +390,24 @@ describe('proti databázi a serveru', { skip: PRESKOCIT }, () => {
 
     // Náklad: přiřadit a odebrat z projektu.
     await sql`INSERT INTO accounting_invoices (id, type, number, supplier, issue_date, total_amount) VALUES (${`tsn${r}`}, 'received', ${`N${r}`}, 'X', CURRENT_DATE, 10)`;
-    await http.post(`/projekty/${ids.projekt}/naklady/priradit`, { invoice_id: `tsn${r}` });
+    res = await http.post(`${projektAdr}/naklady/priradit`, { invoice_id: `tsn${r}` });
+    assert.equal(res.headers.get('location'), `${projektAdr}?tab=fakturace`);
     assert.equal((await sql`SELECT project_id FROM accounting_invoices WHERE id = ${`tsn${r}`}`)[0].project_id, ids.projekt);
-    await http.post(`/projekty/${ids.projekt}/naklady/tsn${r}/odebrat`);
+    // POST na starou adresu (dřív otevřená stránka) dál projde.
+    res = await http.post(`/projekty/${ids.projekt}/naklady/tsn${r}/odebrat`);
+    assert.equal(res.headers.get('location'), `${projektAdr}?tab=fakturace`);
     assert.equal((await sql`SELECT project_id FROM accounting_invoices WHERE id = ${`tsn${r}`}`)[0].project_id, null);
 
     // Odpovědná osoba z Přehledu; prázdná = autor.
-    await http.post(`/projekty/${ids.projekt}`, { tab: 'prehled', name: `Projekt ${r}`, status: 'Aktivní', owner_id: String(userId) });
+    res = await http.post(projektAdr, { tab: 'prehled', name: `Projekt ${r}`, status: 'Aktivní', owner_id: String(userId) });
+    assert.equal(res.headers.get('location'), `${projektAdr}?tab=prehled&saved=1`);
     assert.equal(await prijemceProjektu(sql, ids.projekt), userId);
 
     // Ruční doména u projektu; doména jiného projektu se nepřebere.
-    res = await http.post(`/projekty/${ids.projekt2}/domeny/pridat`, { name: `https://www.d${r}.cz/` });
-    assert.equal(res.headers.get('location'), `/projekty/${ids.projekt2}?tab=podprojekty&error=domena-obsazena`);
-    res = await http.post(`/projekty/${ids.projekt2}/domeny/pridat`, { name: `nova${r}.cz`, expires_on: '2027-05-01' });
+    res = await http.post(`${projekt2Adr}/domeny/pridat`, { name: `https://www.d${r}.cz/` });
+    assert.equal(res.headers.get('location'), `${projekt2Adr}?tab=podprojekty&error=domena-obsazena`);
+    res = await http.post(`${projekt2Adr}/domeny/pridat`, { name: `nova${r}.cz`, expires_on: '2027-05-01' });
+    assert.equal(res.headers.get('location'), `${projekt2Adr}?tab=podprojekty`);
     assert.equal((await sql`SELECT project_id FROM domains WHERE name = ${`nova${r}.cz`}`)[0].project_id, ids.projekt2);
   });
 });
