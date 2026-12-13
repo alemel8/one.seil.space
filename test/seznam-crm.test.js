@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, prihlas, pozadavky, serverBezi } from './pomocnici/server.js';
 import { overSeznam, projdiStranky } from './pomocnici/seznamy.js';
+import { verejna, verejne } from './pomocnici/verejne.js';
 
 const pad = (i) => String(i).padStart(3, '0');
 const cs = (n, volby) => Number(n).toLocaleString('cs-CZ', volby);
@@ -29,6 +30,8 @@ describe('CRM: seznamy a záložky', { skip: PRESKOCIT }, () => {
   const obFirmy = []; const fakFirmy = []; const obKontaktu = []; const fakKontaktu = []; const fakCizi = [];
   const KONTAKTY_FIRMY = [`ck-${r}-kf1`, `ck-${r}-kf2`, `ck-${r}-kf3`];
   const cas = new Date('2026-01-15T10:00:00Z');
+  // Stará adresa detailu objednávky a dokladu → veřejná, jak ji server vrací (src/verejne-adresy.js).
+  const verejneAdresy = new Map();
   const novejsi = new Date('2026-02-20T10:00:00Z');
 
   before(async () => {
@@ -104,6 +107,9 @@ describe('CRM: seznamy a záložky', { skip: PRESKOCIT }, () => {
     fakCizi.push(`dx-${r}-1`);
     await sql`INSERT INTO accounting_invoices (id, type, number, status, total_amount, crm_contact_id)
               VALUES (${fakCizi[0]}, 'issued', ${`DX${r}`}, 'Zaplacena', 777.77, ${kontaktCizi})`;
+
+    const stare = [...obFirmy, ...obKontaktu].map(adresaObjednavky).concat([...fakFirmy, ...fakKontaktu].map(adresaDokladu));
+    (await verejne(sql, stare)).forEach((v, i) => verejneAdresy.set(stare[i], v));
   });
 
   after(async () => {
@@ -125,8 +131,15 @@ describe('CRM: seznamy a záložky', { skip: PRESKOCIT }, () => {
   };
   const tokenFirmy = (id) => `/crm/firmy/${id}"`;
   const tokenKontaktu = (id) => `/crm/kontakty/${id}"`;
-  const tokenObjednavky = (o) => `/ucetnictvi/objednavky/${o.id}"`;
-  const tokenDokladu = (d) => `/ucetnictvi/${d.type === 'received' ? 'prijate' : 'vydane'}-faktury/${d.id}"`;
+  const adresaObjednavky = (o) => `/ucetnictvi/objednavky/${o.id}`;
+  const adresaDokladu = (d) => `/ucetnictvi/${d.type === 'received' ? 'prijate' : 'vydane'}-faktury/${d.id}`;
+  const verejnaZ = (stara) => {
+    const v = verejneAdresy.get(stara);
+    assert.ok(v && v !== stara, `${stara} má veřejnou adresu`);
+    return v;
+  };
+  const tokenObjednavky = (o) => `${verejnaZ(adresaObjednavky(o))}"`;
+  const tokenDokladu = (d) => `${verejnaZ(adresaDokladu(d))}"`;
   const pocet = (html, popisek) => Number(new RegExp(`>${popisek} <span class="tab-pocet">(\\d+)</span>`).exec(html)?.[1]);
 
   /** Filtr prochází přes odkazy Další: najde přesně očekávané řádky a má víc stran. */
@@ -297,15 +310,20 @@ describe('CRM: seznamy a záložky', { skip: PRESKOCIT }, () => {
       const zaloha = fakFirmy.find(d => d.type === 'proforma');
       const prijata = fakFirmy.find(d => d.type === 'received');
       const vydana = fakFirmy.find(d => d.type === 'issued');
-      assert.ok(!html.includes(`/ucetnictvi/prijate-faktury/${zaloha.id}`), 'záloha nesmí vést na přijaté');
+      // Veřejné ID je stejné pod oběma prefixy (jedna tabulka), liší se jen cesta.
+      const zalohaNaPrijatych = await verejna(sql, `/ucetnictvi/prijate-faktury/${zaloha.id}`);
+      assert.notEqual(zalohaNaPrijatych, `/ucetnictvi/prijate-faktury/${zaloha.id}`);
+      assert.ok(!html.includes(zalohaNaPrijatych) && !html.includes(`/ucetnictvi/prijate-faktury/${zaloha.id}`), 'záloha nesmí vést na přijaté');
       for (const [d, cesta, popisek] of [[zaloha, 'vydane', 'Zálohová faktura'], [vydana, 'vydane', 'Faktura'], [prijata, 'prijate', 'Přijatá faktura']]) {
-        const odkaz = `/ucetnictvi/${cesta}-faktury/${d.id}`;
+        const odkaz = await verejna(sql, `/ucetnictvi/${cesta}-faktury/${d.id}`);
         const radek = new RegExp(`<tr data-href="${odkaz}">[\\s\\S]*?</tr>`).exec(html)?.[0];
         assert.ok(radek, `řádek ${d.type}`);
         assert.ok(radek.includes(`>${popisek}</td>`), `${d.type} má popisek ${popisek}`);
         assert.equal((await req.get(odkaz)).status, 200, `detail ${odkaz} existuje`);
       }
-      assert.equal((await req.get(`/ucetnictvi/prijate-faktury/${zaloha.id}`)).status, 404, 'stará adresa zálohy opravdu končí 404');
+      // Pod přijatými záloha končí 404 se starým id (přesměruje jen ukázaný detail) i s veřejným.
+      assert.equal((await req.get(`/ucetnictvi/prijate-faktury/${zaloha.id}`)).status, 404, 'stará adresa zálohy pod přijatými');
+      assert.equal((await req.get(zalohaNaPrijatych)).status, 404, 'adresa zálohy pod přijatými opravdu končí 404');
     });
 
     test('řádky se načítají jen pro otevřenou záložku', async () => {

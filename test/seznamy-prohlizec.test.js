@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import postgres from 'postgres';
 import puppeteer from 'puppeteer';
 import { BASE, PRESKOCIT, lokalniDatabaze, prihlas, serverBezi } from './pomocnici/server.js';
+import { verejna } from './pomocnici/verejne.js';
 
 describe('seznamy v prohlížeči', { skip: PRESKOCIT }, () => {
   const r = Math.random().toString(36).slice(2, 9);
@@ -73,7 +74,7 @@ describe('seznamy v prohlížeči', { skip: PRESKOCIT }, () => {
     await klikNaOdkaz('a.radek-odkaz');
     const a = new URL(page.url()).pathname;
     const puvod = await zpet();
-    await page.evaluate((cil) => { location.href = cil; }, `/ucetnictvi/prijate-faktury/${faktury[5]}`);
+    await page.evaluate((cil) => { location.href = cil; }, await verejna(sql, `/ucetnictvi/prijate-faktury/${faktury[5]}`));
     await page.waitForNavigation({ waitUntil: 'domcontentloaded' }).catch(() => {});
     assert.equal(await zpet(), a, 'druhý doklad se vrací na první');
     await klikNaOdkaz('a[data-zpet]');

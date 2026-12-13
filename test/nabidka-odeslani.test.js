@@ -17,6 +17,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
+import { verejna, idZAdresy } from './pomocnici/verejne.js';
 import { vykresliStranku } from './pomocnici/render.js';
 import { emailNabidky, jazykNabidky } from '../src/email.js';
 import { PREKAZKY_ODESLANI, prekazkaOdeslani, odesilatelNabidky, odeslatNabidku } from '../src/nabidky-odeslani.js';
@@ -336,7 +337,8 @@ describe('náhled a odeslání přes routy', { skip: PRESKOCIT }, () => {
               VALUES (${pid}, ${`NABR-${r}`}, 'rucne', 'Jana', ${`jana-${r}@nabidka-test.cz`}, NOW(), CURRENT_DATE + 30)`;
     await sql`INSERT INTO poptavky_polozky (poptavka_id, poradi, sku, nazev, pocet, cena_za_kus) VALUES (${pid}, 0, '', 'Svetr', 1, 4500)`;
     const res = await admin.req.post(`/ucetnictvi/poptavky/${pid}/vytvorit-nabidku`);
-    nid = /vydane-nabidky\/([^?]+)/.exec(res.headers.get('location'))[1];
+    // Přesměrování po založení vede na adresu s veřejným ID (src/verejne-adresy.js).
+    nid = await idZAdresy(sql, res.headers.get('location'));
     [{ cislo }] = await sql`SELECT cislo FROM nabidky WHERE id = ${nid}`;
   });
 
@@ -349,33 +351,33 @@ describe('náhled a odeslání přes routy', { skip: PRESKOCIT }, () => {
   });
 
   test('detail ukáže, za koho nabídka odejde, a vede na náhled', async () => {
-    const html = await (await admin.req.get(`/ucetnictvi/vydane-nabidky/${nid}`)).text();
-    assert.ok(html.includes(`href="/ucetnictvi/vydane-nabidky/${nid}/nahled"`));
+    const html = await (await admin.req.get(await verejna(sql, `/ucetnictvi/vydane-nabidky/${nid}`))).text();
+    assert.ok(html.includes(`href="${await verejna(sql, `/ucetnictvi/vydane-nabidky/${nid}/nahled`)}"`));
     assert.match(html, /Odejde za <strong>/);
   });
 
   test('náhled ukáže odesílatele, adresáta, předmět s Q i POP a e-mail v iframe', async () => {
-    const res = await admin.req.get(`/ucetnictvi/vydane-nabidky/${nid}/nahled`);
+    const res = await admin.req.get(await verejna(sql, `/ucetnictvi/vydane-nabidky/${nid}/nahled`));
     assert.equal(res.status, 200);
     const html = await res.text();
     assert.ok(html.includes(`jana-${r}@nabidka-test.cz`));
     assert.ok(html.includes(`Nabídka ${cislo} k poptávce NABR-${r}`));
     assert.ok(html.includes('sandbox="allow-same-origin"'));
-    assert.ok(html.includes(`action="/ucetnictvi/vydane-nabidky/${nid}/odeslat"`));
+    assert.ok(html.includes(`action="${await verejna(sql, `/ucetnictvi/vydane-nabidky/${nid}/odeslat`)}"`));
   });
 
   test('odeslání přes routu: nabídka Odeslaná, hláška na detailu; překážky vrátí kód', async () => {
     const res = await admin.req.post(`/ucetnictvi/vydane-nabidky/${nid}/odeslat`);
     const kam = res.headers.get('location');
     // Server bez RESEND_API_KEY e-mail jen vypíše, odeslání se povede.
-    assert.equal(kam, `/ucetnictvi/vydane-nabidky/${nid}?saved=odeslana#odeslani`);
+    assert.equal(kam, await verejna(sql, `/ucetnictvi/vydane-nabidky/${nid}?saved=odeslana#odeslani`));
     assert.equal((await sql`SELECT stav FROM nabidky WHERE id = ${nid}`)[0].stav, 'odeslana');
     const html = await (await admin.req.get(kam)).text();
     assert.ok(html.includes('Nabídka odeslána zákazníkovi'));
     assert.equal((await admin.req.post(`/ucetnictvi/vydane-nabidky/${nid}/odeslat`)).headers.get('location'),
-      `/ucetnictvi/vydane-nabidky/${nid}?error=brzy#odeslani`, 'hned znovu ne');
+      await verejna(sql, `/ucetnictvi/vydane-nabidky/${nid}?error=brzy#odeslani`), 'hned znovu ne');
     await sql`UPDATE nabidky SET email = '', odeslana_at = NOW() - interval '1 hour' WHERE id = ${nid}`;
     assert.equal((await admin.req.post(`/ucetnictvi/vydane-nabidky/${nid}/odeslat`)).headers.get('location'),
-      `/ucetnictvi/vydane-nabidky/${nid}?error=bezEmailu#odeslani`);
+      await verejna(sql, `/ucetnictvi/vydane-nabidky/${nid}?error=bezEmailu#odeslani`));
   });
 });

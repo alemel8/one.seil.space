@@ -25,7 +25,13 @@ describe('seznam objednávek', { skip: PRESKOCIT }, () => {
   // Shodný čas založení: pořadí mezi stranami drží jen id.
   const cas = new Date('2026-01-15T10:00:00Z');
   const ids = Array.from({ length: POCET }, (_, i) => `SO-${r}-${String(i).padStart(3, '0')}`);
-  const token = (id) => `${SEZNAM}/${id}"`;
+  // Detail má v adrese veřejné ID (src/verejne-adresy.js); mapu id → public_id plní zapamatuj().
+  const VEREJNE = new Map();
+  const detail = (id) => `${SEZNAM}/${VEREJNE.get(id) ?? id}`;
+  const zapamatuj = async (seznam) => {
+    for (const x of await sql`SELECT id, public_id FROM shop_orders WHERE id = ANY(${seznam})`) VEREJNE.set(x.id, x.public_id);
+  };
+  const token = (id) => `${detail(id)}"`;
   const naStrance = (html, vyber = ids) => vyber.filter(id => html.includes(token(id)));
   const parametry = (odkaz) => Object.fromEntries(new URL(odkaz, 'http://x').searchParams);
   const nacti = async (adresa) => {
@@ -58,6 +64,7 @@ describe('seznam objednávek', { skip: PRESKOCIT }, () => {
       VALUES (${slug}, ${`Seznam ${r}`}, 'https://example.invalid', TRUE, 'Seznam', 'noreply@example.invalid', '2000-01-01')
       RETURNING *`;
     await sql`INSERT INTO shop_orders ${sql(ids.map((id, i) => radek(i, id, shop.id)))}`;
+    await zapamatuj(ids);
     uklidObjednavky.push(...ids);
     await sql`INSERT INTO shop_order_items (order_id, sku, name, quantity, price) VALUES
       (${ids[0]}, 'A', 'První položka', 2, 100), (${ids[0]}, 'B', 'Druhá položka', 1, 200), (${ids[0]}, 'C', 'Třetí položka', 1, 300)`;
@@ -153,9 +160,9 @@ describe('seznam objednávek', { skip: PRESKOCIT }, () => {
     assert.match(html, /<td class="num mobil">1\s234,50 Kč<\/td>/u);
     assert.match(html, /<span class="badge badge-info">Přijata<\/span>/);
     assert.match(html, /<span class="badge badge-ok">Vyřízena<\/span>/);
-    assert.match(html, new RegExp(`<a href="${SEZNAM}/SO-[^"]+" class="radek-odkaz">\\d+</a>`));
+    assert.match(html, new RegExp(`<a href="${SEZNAM}/[0-9a-f]{32}" class="radek-odkaz">\\d+</a>`));
     assert.ok(!/class="radek-odkaz">#/.test(html), 'číslo objednávky bez #');
-    assert.match(html, new RegExp(`<tr data-href="${SEZNAM}/SO-`));
+    assert.match(html, new RegExp(`<tr data-href="${SEZNAM}/[0-9a-f]{32}"`));
     assert.ok(!/<tr[^>]*onclick/.test(html));
     assert.ok(!html.includes('?page='), 'odkazy stran skládá jen patička');
     assert.ok(html.includes(`<input type="hidden" name="eshop" value="${slug}">`), 'filtr drží e-shop');
@@ -188,6 +195,7 @@ describe('seznam objednávek', { skip: PRESKOCIT }, () => {
       const stary = new Date('2001-01-15T10:00:00Z');
       await sql`INSERT INTO shop_orders ${sql(idsT.map((id, i) => ({ ...radek(100 + i, id, toneracek.id), created_at: stary, warehouse_sent_at: null, payment_method: 'Platba kartou' })))}`;
       uklidObjednavky.push(...idsT);
+      await zapamatuj(idsT);
     });
 
     test('Toneráček jde s parametrem eshop jako každý jiný e-shop', async () => {
@@ -243,7 +251,7 @@ describe('seznam objednávek', { skip: PRESKOCIT }, () => {
       // Přepsaný řádek se v tabulce přesune na konec, bez ORDER BY by první položka skončila poslední.
       const [prvni] = await sql`SELECT id FROM shop_order_items WHERE order_id = ${ids[0]} ORDER BY id LIMIT 1`;
       await sql`UPDATE shop_order_items SET quantity = 3 WHERE id = ${prvni.id}`;
-      const html = await nacti(`${SEZNAM}/${ids[0]}`);
+      const html = await nacti(detail(ids[0]));
       assert.match(html, /<span class="badge badge-ok">Vyřízena<\/span>/);
       assert.ok(html.includes(`href="${SEZNAM}?eshop=${slug}" style="color:var(--text-muted);text-decoration:none;font-size:13px;" data-zpet>`));
       assert.ok(html.indexOf('První položka') < html.indexOf('Druhá položka') && html.indexOf('Druhá položka') < html.indexOf('Třetí položka'), 'položky v pořadí podle id');
@@ -274,7 +282,8 @@ describe('seznam objednávek', { skip: PRESKOCIT }, () => {
       const seznam = `${adresaEshopu()}&q=${r}&page=2`;
       await jdi(seznam);
       await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.click('tbody tr td:nth-child(3)')]);
-      assert.match(await url(), new RegExp(`^${SEZNAM}/SO-`));
+      const cesta = new URL(BASE + await url()).pathname;
+      assert.ok(ids.some((id) => detail(id) === cesta), cesta);
       assert.equal(await page.$eval('a[data-zpet]', a => a.getAttribute('href')), seznam);
     });
 
@@ -285,7 +294,7 @@ describe('seznam objednávek', { skip: PRESKOCIT }, () => {
       const viditelne = await page.$$eval('.data-table thead th', ths => ths.filter(th => getComputedStyle(th).display !== 'none').map(th => th.innerText.trim().toLowerCase()));
       for (const sloupec of ['číslo', 'zákazník', 'celkem', 'stav']) assert.ok(viditelne.includes(sloupec), sloupec);
 
-      await jdi(`${SEZNAM}/${ids[3]}`);
+      await jdi(detail(ids[3]));
       assert.equal(await preteka(), false, 'detail');
       const presah = await page.$$eval('.card', karty => karty.flatMap(k => {
         const hrana = k.getBoundingClientRect().right;
@@ -295,15 +304,15 @@ describe('seznam objednávek', { skip: PRESKOCIT }, () => {
       const sloupce = await page.$eval('.obj-mrizka', el => getComputedStyle(el).gridTemplateColumns.split(' ').length);
       assert.equal(sloupce, 1, 'na telefonu jeden sloupec');
       await page.setViewport({ width: 1366, height: 900 });
-      await jdi(`${SEZNAM}/${ids[3]}`);
-      assert.equal(await page.$eval('.obj-mrizka', el => getComputedStyle(el).gridTemplateColumns.split(' ').length), 2, 'na počítači dva');
+      await jdi(detail(ids[3]));
+      assert.equal(await page.$eval('.obj-mrizka', el => getComputedStyle(el).gridTemplateColumns.split(' ').length), 1, 'i na počítači karty pod sebou');
     });
 
     test('detail v užším okně s bočním menu: nic nepřeteče přes okraj karty', async () => {
       await sql`UPDATE shop_orders SET tracking_number = 'Z1234567890' WHERE id = ${ids[3]}`;
       for (const sirka of [920, 1001, 1100]) {
         await page.setViewport({ width: sirka, height: 800 });
-        await jdi(`${SEZNAM}/${ids[3]}`);
+        await jdi(detail(ids[3]));
         const presah = await page.$$eval('.card', karty => karty.flatMap(k => {
           const hrana = k.getBoundingClientRect().right;
           return [...k.querySelectorAll('*')].filter(el => el.getBoundingClientRect().right > hrana + 0.5).map(el => el.tagName + ' ' + el.innerText.slice(0, 40));

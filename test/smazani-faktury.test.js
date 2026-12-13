@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { rokVPraze } from '../src/series-format.js';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
+import { verejna, idZAdresy } from './pomocnici/verejne.js';
 
 const r = crypto.randomBytes(4).toString('hex');
 const SEZNAM = '/ucetnictvi/vydane-faktury';
@@ -31,11 +32,12 @@ describe('smazání vydaného dokladu', { skip: PRESKOCIT }, () => {
   };
   const existuje = async (id) => (await sql`SELECT 1 FROM accounting_invoices WHERE id = ${id}`).length === 1;
   const smaz = (id) => req.post(`${SEZNAM}/${id}/smazat`);
-  const detail = async (id) => (await req.get(`${SEZNAM}/${id}`)).text();
+  // Detail má v adrese veřejné ID, GET se starým id jen přesměruje (src/verejne-adresy.js).
+  const detail = async (id) => (await req.get(await verejna(sql, `${SEZNAM}/${id}`))).text();
   const citacRady = async () => (await sql`SELECT current_number FROM invoice_number_series WHERE id = ${rada.id}`)[0].current_number;
   const zRady = async () => {
     const res = await req.post(`${SEZNAM}/vytvorit`, { client_name: `Klient ${r}`, series_id: String(rada.id), item_name: 'S', item_qty: '1', item_unit: 'ks', item_price: '100', item_vat: '21' });
-    const id = res.headers.get('location').split('/').pop();
+    const id = await idZAdresy(sql, res.headers.get('location'));
     uklid.faktury.push(id);
     return id;
   };
@@ -77,7 +79,7 @@ describe('smazání vydaného dokladu', { skip: PRESKOCIT }, () => {
     await sql`INSERT INTO invoice_reminders (invoice_id, level, days_overdue) VALUES (${id}, 1, 5)`;
 
     const html = await detail(id);
-    assert.ok(html.includes(`action="${SEZNAM}/${id}/smazat"`));
+    assert.ok(html.includes(`action="${await verejna(sql, `${SEZNAM}/${id}/smazat`)}"`));
     assert.ok(html.includes('data-potvrdit="Smazat doklad'));
 
     const res = await smaz(id);
@@ -136,14 +138,15 @@ describe('smazání vydaného dokladu', { skip: PRESKOCIT }, () => {
     const [po] = await sql`SELECT invoice_number FROM shop_orders WHERE id = ${o.id}`;
     assert.equal(po.invoice_number, '', 'objednávka nenese číslo smazané faktury');
 
-    const stranka = await (await req.get(`/ucetnictvi/objednavky/${o.id}`)).text();
-    assert.ok(stranka.includes(`action="/ucetnictvi/objednavky/${o.id}/generovat-fakturu"`));
+    const detailObjednavky = await verejna(sql, `/ucetnictvi/objednavky/${o.id}`);
+    const stranka = await (await req.get(detailObjednavky)).text();
+    assert.ok(stranka.includes(`action="${detailObjednavky}/generovat-fakturu"`));
     const res = await req.post(`/ucetnictvi/objednavky/${o.id}/generovat-fakturu`);
-    const nova = res.headers.get('location').split('/').pop();
+    const nova = await idZAdresy(sql, res.headers.get('location'));
     uklid.faktury.push(nova);
     const [f] = await sql`SELECT order_id, type FROM accounting_invoices WHERE id = ${nova}`;
     assert.deepEqual({ ...f }, { order_id: o.id, type: 'issued' });
-    assert.ok(!(await (await req.get(`/ucetnictvi/objednavky/${o.id}`)).text()).includes('generovat-fakturu'));
+    assert.ok(!(await (await req.get(detailObjednavky)).text()).includes('generovat-fakturu'));
   });
 
   test('u nevyřízené objednávky okno řekne, že fakturu vystaví vyřízení; zálohovou nahradí e-shop', async () => {
@@ -162,13 +165,13 @@ describe('smazání vydaného dokladu', { skip: PRESKOCIT }, () => {
     const a = await faktura();
     const [tx] = await sql`INSERT INTO accounting_bank_transactions (bank_account_id, type, amount, transaction_date, matched_invoice_id) VALUES (${ucet.id}, 'credit', 121, CURRENT_DATE, ${a}) RETURNING id`;
     uklid.banka.push(tx.id);
-    assert.equal((await smaz(a)).headers.get('location'), `${SEZNAM}/${a}?smazatError=banka`);
+    assert.equal((await smaz(a)).headers.get('location'), await verejna(sql, `${SEZNAM}/${a}?smazatError=banka`));
     assert.equal(await existuje(a), true);
 
     const b = await faktura();
     const [podklad] = await sql`INSERT INTO hr_work_reports (id, user_id, invoice_id) VALUES (${`TEST-SM-${r}`}, ${adminId}, ${b}) RETURNING id`;
     uklid.podklady.push(podklad.id);
-    assert.equal((await smaz(b)).headers.get('location'), `${SEZNAM}/${b}?smazatError=podklad`);
+    assert.equal((await smaz(b)).headers.get('location'), await verejna(sql, `${SEZNAM}/${b}?smazatError=podklad`));
     assert.equal(await existuje(b), true);
   });
 
@@ -183,7 +186,7 @@ describe('smazání vydaného dokladu', { skip: PRESKOCIT }, () => {
 
     const z2 = await faktura({ type: 'proforma' });
     await faktura({ proforma_invoice_id: z2 });
-    assert.equal((await smaz(z2)).headers.get('location'), `${SEZNAM}/${z2}?smazatError=zalohova`);
+    assert.equal((await smaz(z2)).headers.get('location'), await verejna(sql, `${SEZNAM}/${z2}?smazatError=zalohova`));
 
     const prijata = await faktura({ type: 'received' });
     assert.equal((await smaz(prijata)).status, 404);

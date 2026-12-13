@@ -13,6 +13,7 @@ import postgres from 'postgres';
 import puppeteer from 'puppeteer';
 import { BASE, PRESKOCIT, lokalniDatabaze, prihlas, pozadavky, serverBezi } from './pomocnici/server.js';
 import { overSeznam, odkazStrany } from './pomocnici/seznamy.js';
+import { verejna } from './pomocnici/verejne.js';
 
 const SEZNAM = '/ucetnictvi/uctenky';
 
@@ -21,7 +22,10 @@ describe('seznam účtenek', { skip: PRESKOCIT }, () => {
   const POCET = 61;
   let sql; let sid; let req; let cookie; let uzivatel; let ids = [];
   // Uvozovka na konci: /uctenky/12 by se jinak našlo i v /uctenky/123.
-  const token = (id) => `${SEZNAM}/${id}"`;
+  // Detail má v adrese veřejné ID (src/verejne-adresy.js); mapu id → public_id plní before().
+  const VEREJNE = new Map();
+  const detail = (id) => `${SEZNAM}/${VEREJNE.get(id) ?? id}`;
+  const token = (id) => `${detail(id)}"`;
   const naStrance = (html, vyber = ids) => vyber.filter(id => html.includes(token(id)));
   const nacti = async (adresa) => {
     const res = await req.get(adresa);
@@ -44,6 +48,7 @@ describe('seznam účtenek', { skip: PRESKOCIT }, () => {
       status: i % 2 ? 'Zaúčtována' : 'Nezaúčtována', payment_method: i % 3 ? 'Karta' : 'Hotovost',
     }));
     ids = (await sql`INSERT INTO receipts ${sql(radky)} RETURNING id`).map(x => x.id);
+    for (const x of await sql`SELECT id, public_id FROM receipts WHERE id = ANY(${ids})`) VEREJNE.set(x.id, x.public_id);
   });
 
   after(async () => {
@@ -104,7 +109,7 @@ describe('seznam účtenek', { skip: PRESKOCIT }, () => {
     const [navic] = await sql`INSERT INTO receipts (vendor, receipt_date, status) VALUES (${`Smazat ${r}`}, '2000-01-01', 'Nezaúčtována') RETURNING id`;
     const adresa = `${SEZNAM}?q=${encodeURIComponent(`Smazat ${r}`)}`;
     const html = await nacti(adresa);
-    assert.ok(html.includes(`action="${SEZNAM}/${navic.id}/smazat"`));
+    assert.ok(html.includes(`action="${await verejna(sql, `${SEZNAM}/${navic.id}/smazat`)}"`));
     const res = await req.post(`${SEZNAM}/${navic.id}/smazat`, { redirect_to: adresa });
     assert.equal(res.status, 302);
     assert.equal(res.headers.get('location'), adresa);
@@ -113,7 +118,7 @@ describe('seznam účtenek', { skip: PRESKOCIT }, () => {
     // Stránka za koncem po smazání: 61 řádků, stránka 3 má jeden, po smazání zbude 60 na dvou stranách.
     const [posledni] = await sql`INSERT INTO receipts (vendor, receipt_date, status) VALUES (${`Dodavatel ${r}`}, '2000-01-01', 'Nezaúčtována') RETURNING id`;
     const treti = await nacti(`${SEZNAM}?q=${r}&page=3`);
-    assert.ok(treti.includes(token(posledni.id)));
+    assert.ok(treti.includes(`${await verejna(sql, `${SEZNAM}/${posledni.id}`)}"`));
     await req.post(`${SEZNAM}/${posledni.id}/smazat`, { redirect_to: `${SEZNAM}?q=${r}&page=4` });
     const poSmazani = await nacti(`${SEZNAM}?q=${r}&page=4`);
     assert.equal(naStrance(poSmazani).length, POCET - 50, 'ukáže poslední stránku, ne prázdnou tabulku');
@@ -148,8 +153,8 @@ describe('seznam účtenek', { skip: PRESKOCIT }, () => {
 
   test('řádek má skutečný odkaz, formulář filtru nemá page, stránka nemá vlastní pager', async () => {
     const html = await nacti(`${SEZNAM}?q=${r}&page=2`);
-    assert.match(html, new RegExp(`<a href="${SEZNAM}/\\d+" class="radek-odkaz">`));
-    assert.match(html, new RegExp(`<tr data-href="${SEZNAM}/\\d+">`));
+    assert.match(html, new RegExp(`<a href="${SEZNAM}/[0-9a-f]{32}" class="radek-odkaz">`));
+    assert.match(html, new RegExp(`<tr data-href="${SEZNAM}/[0-9a-f]{32}">`));
     assert.ok(!/<tr[^>]*onclick/.test(html), 'žádné onclick na řádku');
     assert.ok(!html.includes('event.stopPropagation'));
     assert.ok(!html.includes('?page='), 'odkazy stran skládá jen patička');
@@ -160,7 +165,7 @@ describe('seznam účtenek', { skip: PRESKOCIT }, () => {
   });
 
   test('detail účtenky má návrat na seznam', async () => {
-    const html = await nacti(`${SEZNAM}/${ids[0]}`);
+    const html = await nacti(detail(ids[0]));
     assert.match(html, /<a href="\/ucetnictvi\/uctenky" class="btn btn-ghost btn-sm" data-zpet>/);
   });
 
@@ -318,7 +323,7 @@ describe('seznam účtenek', { skip: PRESKOCIT }, () => {
     test('po návratu tlačítkem Zpět sedí lišta k zaškrtnutí', async () => {
       await jdi(`${SEZNAM}?q=${r}`);
       await (await page.$$('.bulk-cb'))[0].click();
-      await page.goto(`${BASE}${SEZNAM}/${ids[60]}`, { waitUntil: 'networkidle0' });
+      await page.goto(`${BASE}${detail(ids[60])}`, { waitUntil: 'networkidle0' });
       await page.goBack({ waitUntil: 'networkidle0' });
       await pauza();
       const zaskrtnuto = await page.$$eval('.bulk-cb:checked', c => c.length);
@@ -330,7 +335,7 @@ describe('seznam účtenek', { skip: PRESKOCIT }, () => {
       await page.click('tbody tr td:first-child');
       assert.equal(await url(), adresaStrany2(), 'buňka s výběrem řádek neotevře');
       await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.click('tbody tr td:nth-child(3)')]);
-      assert.match(await url(), new RegExp(`^${SEZNAM}/\\d+$`));
+      assert.match(await url(), new RegExp(`^${SEZNAM}/[0-9a-f]{32}$`));
       const zpet = await page.$eval('a[data-zpet]', a => a.getAttribute('href'));
       assert.equal(zpet, adresaStrany2());
     });
@@ -371,7 +376,7 @@ describe('seznam účtenek', { skip: PRESKOCIT }, () => {
       const [radek] = await sql`SELECT attachment_path, attachment_mime FROM receipts WHERE id = ${id}`;
       assert.ok(radek.attachment_path, 'příloha se uložila');
       assert.equal(radek.attachment_mime, 'application/pdf');
-      assert.ok(await page.$(`tr[data-href="${SEZNAM}/${id}"] a.doklad-thumb`), 'řádek ukáže miniaturu');
+      assert.ok(await page.$(`tr[data-href="${await verejna(sql, `${SEZNAM}/${id}`)}"] a.doklad-thumb`), 'řádek ukáže miniaturu');
 
       // Smazání odstraní i soubor z disku, po testu nic nezůstane.
       assert.equal((await req.post(`${SEZNAM}/${id}/smazat`)).status, 302);

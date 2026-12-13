@@ -18,6 +18,7 @@ import { readFileSync } from 'node:fs';
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, BASE, prihlas, pozadavky } from './pomocnici/server.js';
+import { verejna } from './pomocnici/verejne.js';
 import { nazevMesice, nazevRoku, nazevSouboru, popisChybyZapisu } from '../src/gdrive-zapis.js';
 import { prilohyZpravy } from '../src/schranka-dokladu.js';
 
@@ -504,7 +505,8 @@ describe('nahrávání na Disk a schránka', { skip: PRESKOCIT }, () => {
 
       const id = await zalozFakturu({ cislo: 'DT-400' });
       await sql`UPDATE accounting_invoices SET gdrive_nahravani_pokusy = ${m.MAX_POKUSU}, gdrive_nahravani_chyba = 'Disk je plný' WHERE id = ${id}`;
-      const detail = await get(`/ucetnictvi/prijate-faktury/${id}`);
+      // Detail má v adrese veřejné ID, GET se starým id jen přesměruje (src/verejne-adresy.js).
+      const detail = await get(await verejna(sql, `/ucetnictvi/prijate-faktury/${id}`));
       const html = await detail.text();
       assert.equal(detail.status, 200);
       // Server má vlastní nastavení prostředí: stav nahrání ukáže jen s gdrive_nahravat_od v databázi.

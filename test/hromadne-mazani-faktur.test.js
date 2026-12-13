@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { rokVPraze } from '../src/series-format.js';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
+import { idZAdresy } from './pomocnici/verejne.js';
 
 const r = crypto.randomBytes(4).toString('hex');
 const VYDANE = '/ucetnictvi/vydane-faktury';
@@ -45,7 +46,8 @@ describe('hromadné mazání faktur', { skip: PRESKOCIT }, () => {
   const citacRady = async () => (await sql`SELECT current_number FROM invoice_number_series WHERE id = ${rada.id}`)[0].current_number;
   const zRady = async () => {
     const res = await jednatel.post(`${VYDANE}/vytvorit`, { client_name: `Klient ${r}`, series_id: String(rada.id), item_name: 'S', item_qty: '1', item_unit: 'ks', item_price: '100', item_vat: '21' });
-    const id = res.headers.get('location').split('/').pop();
+    // Přesměrování míří na detail s veřejným ID (src/verejne-adresy.js).
+    const id = await idZAdresy(sql, res.headers.get('location'));
     uklid.faktury.push(id);
     return id;
   };

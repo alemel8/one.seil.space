@@ -10,7 +10,9 @@ Migrace jsou číslovány (`migrations/001_initial_schema.sql` … `010_push_sub
 public_id TEXT NOT NULL DEFAULT replace(gen_random_uuid()::text, '-', '') UNIQUE
 ```
 
-Hlídá to `test/public-id.test.js`. Na veřejné ID zatím přešly Katalog (produkty, kolekce) a Správa sortimentu; ostatní moduly mají v adresách dál `id` a přecházejí postupně (stará adresa vždy přesměruje). Rozpoznání v kódu: `jeVerejneId()` v `src/verejne-id.js`.
+Hlídá to `test/public-id.test.js`. Na veřejné ID přešly Katalog (produkty, kolekce) a Správa sortimentu (vlastní routy) a detaily Účetnictví (faktury, účtenky, objednávky, nabídky, poptávky) přes společnou vrstvu `src/verejne-adresy.js`; ostatní moduly mají v adresách dál `id` a přecházejí postupně. Rozpoznání v kódu: `jeVerejneId()` v `src/verejne-id.js`.
+
+**Společná vrstva `src/verejne-adresy.js`.** Seznam `VEREJNE_ADRESY` říká, které adresy (vzor routy až po `:id`) nesou veřejné ID a ze které tabulky. Dva háčky v `src/server.js`: před strážcem rozsahu se veřejné ID v `:id` přeloží na `id` (obsluhy, pravidla rozsahu i kontroly viditelnosti v modulech dál pracují s `id`, neznámé veřejné ID = 404); v `onSend` se přihlášenému GET/HEAD se starým `id`, na který obsluha odpověděla 200, změní na 302 na veřejnou adresu (rozhoduje hotová odpověď, takže cizí záznam zůstane 404 a omezený člověk z přesměrování veřejné ID nevyčte) a přepíše se přesměrování obsluhy i odkazy na tyto detaily v HTML a JSON (jeden dotaz na tabulku). Šablony proto skládají odkaz dál z `id` nebo cizího klíče. Adresa poskládaná v prohlížeči nebo poslaná e-mailem či pushem má staré `id` a vyřeší ji přesměrování. Další modul přejde přidáním řádku do `VEREJNE_ADRESY`; `test/verejne-adresy.test.js` hlídá, že na stránkách nezůstal odkaz se starým `id`.
 
 ---
 

@@ -21,6 +21,7 @@ import { ziskovostProjektu, letos } from '../src/ziskovost.js';
 import { upozornit, upozornitNaVypadek, denniUpozorneni, prijemceProjektu } from '../src/upozorneni.js';
 import { matchAccessItem } from '../src/access.js';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
+import { verejna } from './pomocnici/verejne.js';
 
 // ── WEDOS WAPI ───────────────────────────────────────────────────
 
@@ -345,11 +346,16 @@ describe('proti databázi a serveru', { skip: PRESKOCIT }, () => {
       assert.equal((await http.get(`/projekty/${ids.projekt}?tab=${tab}`)).status, 200, tab);
     }
     const fakturace = await (await http.get(`/projekty/${ids.projekt}?tab=fakturace`)).text();
-    assert.ok(fakturace.includes('<strong>Ziskovost</strong>') && fakturace.includes(`href="/ucetnictvi/prijate-faktury/tsp1${r}"`), 'karta ziskovosti a náklad (interní číslo PF z triggeru)');
-    assert.ok(!fakturace.includes(`href="/ucetnictvi/vydane-faktury/tsp1${r}"`), 'přijatá faktura není mezi vydanými');
+    // Odkaz na detail faktury má veřejné ID (src/verejne-adresy.js), stará adresa na něj přesměruje.
+    const naklad = await verejna(sql, `/ucetnictvi/prijate-faktury/tsp1${r}`);
+    assert.ok(fakturace.includes('<strong>Ziskovost</strong>') && fakturace.includes(`href="${naklad}"`), 'karta ziskovosti a náklad (interní číslo PF z triggeru)');
+    assert.ok(!fakturace.includes(`href="${await verejna(sql, `/ucetnictvi/vydane-faktury/tsp1${r}`)}"`), 'přijatá faktura není mezi vydanými');
     assert.equal((await http.get(`/crm/smlouvy/tsc${r}`)).status, 200);
     assert.equal((await http.get('/monitoring/domeny')).status, 200);
-    assert.equal((await http.get(`/ucetnictvi/prijate-faktury/tsp1${r}`)).status, 200);
+    const stara = await http.get(`/ucetnictvi/prijate-faktury/tsp1${r}`);
+    assert.equal(stara.status, 302);
+    assert.equal(stara.headers.get('location'), naklad);
+    assert.equal((await http.get(naklad)).status, 200);
 
     // Smlouva z projektu, úprava na detailu, cizí projekt se nepřiřadí.
     let res = await http.post(`/projekty/${ids.projekt}/smlouvy/vytvorit`, { title: `SLA ${r}`, notice_days: '30', sla_uptime: '99.9' });

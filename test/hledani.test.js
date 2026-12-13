@@ -15,6 +15,7 @@ import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { ACCESS_KEYS } from '../src/access.js';
 import { SKUPINY, escapujLike, normalizujDotaz, hledej, hledejStranky } from '../src/hledani.js';
+import { verejna, verejne } from './pomocnici/verejne.js';
 
 // ── A) bez serveru ──────────────────────────────────────────
 
@@ -179,7 +180,12 @@ describe('hledání proti serveru', { skip: !process.env.DATABASE_URL && 'bez DA
       await sql`INSERT INTO shop_orders (id, shop_id, order_number, status, email, first_name, last_name, total_price)
                 VALUES (${`${ctx.objednavka}-${i}`}, ${shop.id}, ${`${T}-${i}`}, 'Přijata', ${`o-${r}@example.invalid`}, 'Objednávka', 'Test', 100)`;
     }
+    // Odkazy na detail mají veřejné ID (src/verejne-adresy.js), první je ctx.objednavka.
+    ctx.adresyObjednavek = await verejne(sql, [ctx.objednavka, ...[1, 2, 3, 4, 5].map((i) => `${ctx.objednavka}-${i}`)].map((id) => `/ucetnictvi/objednavky/${id}`));
+    ctx.adresaObjednavky = ctx.adresyObjednavek[0];
+    ctx.adresaZalohove = await verejna(sql, `/ucetnictvi/vydane-faktury/${ctx.zalohova}`);
   });
+  const vyskytu = (text, hledane) => text.split(hledane).length - 1;
 
   after(async () => {
     if (!sql) return;
@@ -201,28 +207,28 @@ describe('hledání proti serveru', { skip: !process.env.DATABASE_URL && 'bez DA
     assert.ok(html.includes('Výsledky pro'));
     assert.ok(html.includes(`/crm/firmy/${ctx.firma}`), 'firma');
     assert.ok(html.includes(`/crm/kontakty/${ctx.kontakt}`), 'kontakt');
-    assert.ok(html.includes(`/ucetnictvi/objednavky/${ctx.objednavka}`), 'objednávka');
-    assert.equal((html.match(new RegExp(`/ucetnictvi/objednavky/${ctx.objednavka}`, 'g')) || []).length, 6, 'stránka ukáže všech šest objednávek (limit 10)');
+    assert.ok(html.includes(ctx.adresaObjednavky), 'objednávka');
+    assert.equal(ctx.adresyObjednavek.reduce((n, a) => n + vyskytu(html, a), 0), 6, 'stránka ukáže všech šest objednávek (limit 10)');
     assert.ok(html.includes(`/crm/firmy?q=${encodeURIComponent(T)}`), 'odkaz na seznam firem');
     assert.ok(html.includes(`eshop=${encodeURIComponent(ctx.shop.slug)}`), 'seznam objednávek dostane e-shop, když jsou všechny z jednoho');
   });
 
   test('samé zálohové faktury: Všechny v seznamu vede na Zálohové faktury a ty je najdou', async () => {
     const html = await (await get(`/hledat?q=${encodeURIComponent(T)}`)).text();
-    assert.ok(html.includes(`/ucetnictvi/vydane-faktury/${ctx.zalohova}`), 'zálohová ve výsledcích, detail pod Vydanými');
+    assert.ok(html.includes(ctx.adresaZalohove), 'zálohová ve výsledcích, detail pod Vydanými');
     const seznam = `/ucetnictvi/zalohove-faktury?q=${encodeURIComponent(T)}`;
     assert.ok(html.includes(`href="${seznam}"`), 'odkaz na seznam zálohových');
     assert.ok(!html.includes('typ=zalohove'), 'stará záložka se už nevyrábí');
     const res = await get(seznam);
     assert.equal(res.status, 200);
-    assert.ok((await res.text()).includes(`/ucetnictvi/vydane-faktury/${ctx.zalohova}`), 'seznam najde totéž co hledání');
+    assert.ok((await res.text()).includes(ctx.adresaZalohove), 'seznam najde totéž co hledání');
   });
 
   test('běžný uživatel bez práva na firmy firmu nedostane, ostatní ano', async () => {
     const html = await (await get(`/hledat?q=${encodeURIComponent(T)}`, ctx.beznyCookie)).text();
     assert.ok(!html.includes(`/crm/firmy/${ctx.firma}`), 'firma bez práva');
     assert.ok(html.includes(`/crm/kontakty/${ctx.kontakt}`), 'kontakt ano');
-    assert.ok(html.includes(`/ucetnictvi/objednavky/${ctx.objednavka}`), 'objednávka ano');
+    assert.ok(html.includes(ctx.adresaObjednavky), 'objednávka ano');
     assert.ok(!html.includes('/lide/tym/'), 'tým jen správce');
     assert.equal((await get('/crm/firmy', ctx.beznyCookie)).status, 403, 'matice a hledání říkají totéž');
   });

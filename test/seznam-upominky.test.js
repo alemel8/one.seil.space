@@ -12,6 +12,7 @@ import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, prihlas, pozadavky, serverBezi } from './pomocnici/server.js';
 import { overSeznam, odkazStrany } from './pomocnici/seznamy.js';
 import { vykresliStranku } from './pomocnici/render.js';
+import { verejne } from './pomocnici/verejne.js';
 import { strankovani } from '../src/strankovani.js';
 
 const SEZNAM = '/ucetnictvi/upominky';
@@ -86,6 +87,9 @@ describe('seznam upomínek', { skip: PRESKOCIT }, () => {
   let sql; let sid; let req; let uzivatel;
   const faktury = [];
   const upominky = {};
+  // Odkazy na fakturu nesou veřejné ID (src/verejne-adresy.js): id faktury → adresa detailu.
+  const adresy = new Map();
+  const adresaDetailu = (id) => adresy.get(id);
 
   before(async () => {
     sql = postgres(lokalniDatabaze(), { max: 2, onnotice: () => {} });
@@ -113,6 +117,8 @@ describe('seznam upomínek', { skip: PRESKOCIT }, () => {
       }));
       upominky[stav] = await sql`INSERT INTO invoice_reminders ${sql(zaznamy)} RETURNING id, invoice_id`;
     }
+    const verejneAdresy = await verejne(sql, faktury.map(detail));
+    faktury.forEach((id, i) => adresy.set(id, verejneAdresy[i]));
   });
 
   after(async () => {
@@ -132,7 +138,7 @@ describe('seznam upomínek', { skip: PRESKOCIT }, () => {
     const radky = stav === 'vse'
       ? await sql`SELECT invoice_id FROM invoice_reminders`
       : await sql`SELECT invoice_id FROM invoice_reminders WHERE status = ${stav}`;
-    return radky.map(x => detail(x.invoice_id));
+    return verejne(sql, radky.map(x => detail(x.invoice_id)));
   };
   const pocetZalozky = (stranka, popisek) => new RegExp(`${popisek} <span class="tab-pocet">([^<]*)</span>`).exec(stranka)?.[1];
   const aktivni = (stranka) => /class="tab active" aria-current="page">([^<]*?) </.exec(stranka)?.[1];
@@ -155,9 +161,9 @@ describe('seznam upomínek', { skip: PRESKOCIT }, () => {
 
   test('záložka ukazuje jen svůj stav', async () => {
     const stranka = await html(`${SEZNAM}?status=odeslana&velikost=100`);
-    assert.equal(upominky.odeslana.filter(u => stranka.includes(detail(u.invoice_id))).length, NA_STAV);
-    assert.equal(upominky.zrusena.filter(u => stranka.includes(detail(u.invoice_id))).length, 0);
-    assert.equal(upominky.ceka.filter(u => stranka.includes(detail(u.invoice_id))).length, 0);
+    assert.equal(upominky.odeslana.filter(u => stranka.includes(adresaDetailu(u.invoice_id))).length, NA_STAV);
+    assert.equal(upominky.zrusena.filter(u => stranka.includes(adresaDetailu(u.invoice_id))).length, 0);
+    assert.equal(upominky.ceka.filter(u => stranka.includes(adresaDetailu(u.invoice_id))).length, 0);
     assert.ok(stranka.includes('class="badge badge-ok">odesláno 15. 1. 2026'));
     assert.ok(!stranka.includes('/odeslat"'));
   });
@@ -209,14 +215,14 @@ describe('seznam upomínek', { skip: PRESKOCIT }, () => {
 
   test('velikost stránky platí a odkazy ji drží', async () => {
     const stranka = await html(`${SEZNAM}?status=odeslana&velikost=50`);
-    assert.equal(upominky.odeslana.filter(u => stranka.includes(detail(u.invoice_id))).length, 50);
+    assert.equal(upominky.odeslana.filter(u => stranka.includes(adresaDetailu(u.invoice_id))).length, 50);
     assert.ok(odkazStrany(stranka, 'next').includes('velikost=50'));
   });
 
   test('řádek je odkaz na fakturu a akce ho nepřebírají', async () => {
     const stranka = await html(`${SEZNAM}?status=vse`);
-    assert.match(stranka, /<tr data-href="\/ucetnictvi\/vydane-faktury\/su-/);
-    assert.match(stranka, /<a href="\/ucetnictvi\/vydane-faktury\/su-[^"]+" class="radek-odkaz">/);
+    assert.ok(faktury.some(id => adresy.has(id) && stranka.includes(`<tr data-href="${adresaDetailu(id)}"`)));
+    assert.ok(faktury.some(id => adresy.has(id) && stranka.includes(`<a href="${adresaDetailu(id)}" class="radek-odkaz">`)));
     assert.ok(stranka.includes('data-bez-prokliku'));
     assert.ok(!stranka.includes('class="table"'));
   });

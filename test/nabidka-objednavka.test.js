@@ -24,6 +24,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
+import { verejna } from './pomocnici/verejne.js';
 import { vykresliStranku } from './pomocnici/render.js';
 import {
   PLATBY_OBJEDNAVKY, PREKAZKY_DORUCENI, PREKAZKY_SCHVALENI, doruceniKFormulari, jeRadekZbozi, prekazkaSchvaleni,
@@ -697,7 +698,7 @@ describe('schválení přes routu', { skip: PRESKOCIT }, () => {
 
   test('detail ukáže formulář schválení s předvyplněným jménem', async () => {
     const { nid } = await nabidkaKSchvaleni('d');
-    const html = await (await koordinatorka.req.get(`/ucetnictvi/vydane-nabidky/${nid}`)).text();
+    const html = await (await koordinatorka.req.get(await verejna(sql, `/ucetnictvi/vydane-nabidky/${nid}`))).text();
     assert.match(html, /data-schvaleni="objednavka"/);
     assert.match(html, /name="prijmeni"[^>]*value="Routová"/);
   });
@@ -706,7 +707,7 @@ describe('schválení přes routu', { skip: PRESKOCIT }, () => {
     const { nid } = await nabidkaKSchvaleni('k');
     const res = await koordinatorka.req.post(`/ucetnictvi/vydane-nabidky/${nid}/schvalit`, formular());
     assert.equal(res.status, 302);
-    assert.equal(res.headers.get('location'), `/ucetnictvi/vydane-nabidky/${nid}?saved=schvalena#rozhodnuti`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `/ucetnictvi/vydane-nabidky/${nid}?saved=schvalena#rozhodnuti`));
     const html = await (await koordinatorka.req.get(res.headers.get('location'))).text();
     assert.match(html, /data-rozhodnuti="schvalena"/);
     assert.ok(html.includes('Zákazník schválil, objednávka je vytvořená'));
@@ -716,7 +717,7 @@ describe('schválení přes routu', { skip: PRESKOCIT }, () => {
   test('chyba formuláře vrátí kód a otevřenou kartu; mimo rozsah 404', async () => {
     const { nid } = await nabidkaKSchvaleni('ch');
     const res = await koordinatorka.req.post(`/ucetnictvi/vydane-nabidky/${nid}/schvalit`, formular({ vydejni_misto_id: '' }));
-    assert.equal(res.headers.get('location'), `/ucetnictvi/vydane-nabidky/${nid}?error=schvaleni-misto#rozhodnuti`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `/ucetnictvi/vydane-nabidky/${nid}?error=schvaleni-misto#rozhodnuti`));
     const html = await (await koordinatorka.req.get(res.headers.get('location'))).text();
     assert.match(html, /<details class="pop-prevod" data-schvaleni="objednavka" open>/);
     assert.equal((await cizi.req.post(`/ucetnictvi/vydane-nabidky/${nid}/schvalit`, formular())).status, 404);
@@ -800,13 +801,13 @@ describe('balík pletařce přes routu', { skip: PRESKOCIT }, () => {
 
   test('detail: bez crm.pletarky jen jméno pletařky, s právem kontakty k úpravě; editor má práci pletařky', async () => {
     const { nid } = await nabidkaSPletarkou('d');
-    const k = await (await koordinatorka.req.get(`/ucetnictvi/vydane-nabidky/${nid}`)).text();
+    const k = await (await koordinatorka.req.get(await verejna(sql, `/ucetnictvi/vydane-nabidky/${nid}`))).text();
     assert.match(k, /name="doruceni" value="prijemce" checked/);
     assert.ok(k.includes('Marie Routová-Pletená'));
     assert.doesNotMatch(k, /name="prijemce_telefon"|608 000 222/, 'telefon pletařky bez práva Pletařky ne');
-    const a = await (await spravce.req.get(`/ucetnictvi/vydane-nabidky/${nid}`)).text();
+    const a = await (await spravce.req.get(await verejna(sql, `/ucetnictvi/vydane-nabidky/${nid}`))).text();
     assert.match(a, /name="prijemce_telefon"[^>]*value="\+420 608 000 222"/);
-    const upravy = await (await spravce.req.get(`/ucetnictvi/vydane-nabidky/${nid}?upravit=1`)).text();
+    const upravy = await (await spravce.req.get(await verejna(sql, `/ucetnictvi/vydane-nabidky/${nid}?upravit=1`))).text();
     assert.match(upravy, /data-pridat-praci>Přidat práci pletařky/);
   });
 
@@ -815,24 +816,24 @@ describe('balík pletařce přes routu', { skip: PRESKOCIT }, () => {
     const res = await koordinatorka.req.post(`/ucetnictvi/vydane-nabidky/${nid}/schvalit`,
       formular({ prijemce_jmeno: 'Podvrh', prijemce_prijmeni: 'Cizí', prijemce_telefon: '111', prijemce_misto_id: '1', prijemce_misto_nazev: 'X' }));
     assert.equal(res.status, 302);
-    assert.match(res.headers.get('location'), new RegExp(`/ucetnictvi/vydane-nabidky/${nid}\\?saved=schvalena`));
+    assert.match(res.headers.get('location'), new RegExp(`${await verejna(sql, `/ucetnictvi/vydane-nabidky/${nid}`)}\\?saved=schvalena`));
     const [n] = await sql`SELECT shop_order_id, doruceni, prijemce_telefon FROM nabidky WHERE id = ${nid}`;
     assert.deepEqual([n.doruceni, n.prijemce_telefon], ['prijemce', '+420 608 000 222']);
     const [o] = await sql`SELECT shipping_first_name, shipping_last_name, shipping_phone, pickup_point_id FROM shop_orders WHERE id = ${n.shop_order_id}`;
     assert.deepEqual([o.shipping_first_name, o.shipping_last_name, o.shipping_phone, o.pickup_point_id], ['Marie', 'Routová-Pletená', '+420 608 000 222', '4321']);
 
-    const detail = await (await spravce.req.get(`/ucetnictvi/objednavky/${n.shop_order_id}`)).text();
+    const detail = await (await spravce.req.get(await verejna(sql, `/ucetnictvi/objednavky/${n.shop_order_id}`))).text();
     assert.match(detail, /Příjemce balíku<\/dt>/);
     assert.match(detail, /data-prijemce-baliku>Marie Routová-Pletená <span class="sekundarni">\(pletařka\)<\/span>/);
     assert.ok(detail.includes('+420 608 000 222'));
-    const nabidkaPo = await (await koordinatorka.req.get(`/ucetnictvi/vydane-nabidky/${nid}`)).text();
+    const nabidkaPo = await (await koordinatorka.req.get(await verejna(sql, `/ucetnictvi/vydane-nabidky/${nid}`))).text();
     assert.match(nabidkaPo, /data-doruceni-pletarce>Balík jde pletařce <strong>Marie Routová-Pletená<\/strong>/);
   });
 
   test('dobírka s pletařkou: kód chyby a hláška na kartě, nic nevznikne', async () => {
     const { nid } = await nabidkaSPletarkou('c');
     const res = await koordinatorka.req.post(`/ucetnictvi/vydane-nabidky/${nid}/schvalit`, formular({ platba: 'cod' }));
-    assert.equal(res.headers.get('location'), `/ucetnictvi/vydane-nabidky/${nid}?error=schvaleni-pletarkaDobirka#rozhodnuti`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `/ucetnictvi/vydane-nabidky/${nid}?error=schvaleni-pletarkaDobirka#rozhodnuti`));
     const html = await (await koordinatorka.req.get(res.headers.get('location'))).text();
     assert.ok(html.includes(PREKAZKY_DORUCENI.pletarkaDobirka));
     assert.equal((await sql`SELECT stav FROM nabidky WHERE id = ${nid}`)[0].stav, 'rozpracovana');

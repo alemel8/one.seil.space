@@ -13,6 +13,7 @@ import crypto from 'node:crypto';
 import { readdir, readFile, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import postgres from 'postgres';
+import { idZAdresy, verejna } from './pomocnici/verejne.js';
 
 const BASE   = process.env.TEST_BASE_URL || 'http://127.0.0.1:3000';
 const SECRET = process.env.SESSION_SECRET || 'one-seil-space-secret-change-in-production-32chars';
@@ -35,12 +36,12 @@ const post = (p, body) => fetch(BASE + p, {
   body: form(body),
 });
 
-/** Vytvoří fakturu a vrátí její id z redirectu. */
+/** Vytvoří fakturu a vrátí její id z redirectu (v adrese je veřejné ID). */
 async function createInvoice(fields) {
   const res = await post('/ucetnictvi/vydane-faktury/vytvorit', fields);
   const loc = res.headers.get('location') || '';
   const id = loc.includes('/vydane-faktury/') && !loc.includes('formError')
-    ? loc.split('/').pop() : null;
+    ? (await idZAdresy(sql, loc)) ?? null : null;
   if (id) createdInvoices.push(id);
   return { res, loc, id };
 }
@@ -229,7 +230,8 @@ describe('úprava faktury', () => {
 describe('PDF', () => {
   test('vygeneruje platné PDF', async () => {
     const { id } = await createInvoice(baseFields);
-    const res = await get(`/ucetnictvi/vydane-faktury/${id}/pdf`);
+    // GET se starým id přesměruje na veřejnou adresu (src/verejne-adresy.js).
+    const res = await get(await verejna(sql, `/ucetnictvi/vydane-faktury/${id}/pdf`));
     assert.equal(res.status, 200);
 
     const buf = Buffer.from(await res.arrayBuffer());

@@ -14,6 +14,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
+import { verejna, idZAdresy as idZVerejneAdresy } from './pomocnici/verejne.js';
 
 const CESTA = '/ucetnictvi/vydane-nabidky';
 const POPTAVKY = '/ucetnictvi/poptavky';
@@ -29,7 +30,8 @@ describe('vydané nabídky proti serveru', { skip: PRESKOCIT }, () => {
   const nabidka = async (id) => (await sql`SELECT * FROM nabidky WHERE id = ${id}`)[0];
   const radky = async (id) => sql`SELECT sku, nazev, pocet, cena_za_kus, poznamka FROM nabidky_polozky WHERE nabidka_id = ${id} ORDER BY poradi, id`;
   const udalosti = async (id) => sql`SELECT druh, text FROM nabidky_udalosti WHERE nabidka_id = ${id} ORDER BY id`;
-  const idZAdresy = (res) => /\/ucetnictvi\/vydane-nabidky\/([^/?#]+)/.exec(res.headers.get('location') || '')?.[1];
+  // Přesměrování po založení vede na adresu s veřejným ID (src/verejne-adresy.js).
+  const idZAdresy = (res) => idZVerejneAdresy(sql, res.headers.get('location'));
 
   async function uzivatel(klic, { admin = false, vse = false, zakazat = [] } = {}) {
     const [x] = await sql`
@@ -106,7 +108,7 @@ describe('vydané nabídky proti serveru', { skip: PRESKOCIT }, () => {
     const res = await u.R.req.post(`${POPTAVKY}/${pop.a.id}/vytvorit-nabidku`);
     assert.equal(res.status, 303);
     assert.match(res.headers.get('location'), /\?upravit=1&saved=zalozena$/);
-    const id = idZAdresy(res);
+    const id = await idZAdresy(res);
     const n = await nabidka(id);
     pop.a.nabidka = n;
     assert.match(n.cislo, /^Q\d{2}-\d{4}$/);
@@ -121,7 +123,7 @@ describe('vydané nabídky proti serveru', { skip: PRESKOCIT }, () => {
     const [ud] = await sql`SELECT text FROM poptavky_udalosti WHERE poptavka_id = ${pop.a.id} AND druh = 'nabidka'`;
     assert.equal(ud.text, `Vytvořena nabídka ${n.cislo}`);
 
-    const html = await (await u.R.req.get(`${CESTA}/${id}?upravit=1&saved=zalozena`)).text();
+    const html = await (await u.R.req.get(await verejna(sql, `${CESTA}/${id}?upravit=1&saved=zalozena`))).text();
     assert.match(html, /data-rezim="upravy"/);
     assert.ok(html.includes('Nabídka založena.'), 'hláška po založení');
     assert.ok(html.includes('name="polozka_0_nazev" value="Příze Merino"'), 'řádky v editoru');
@@ -138,7 +140,7 @@ describe('vydané nabídky proti serveru', { skip: PRESKOCIT }, () => {
     await sql`UPDATE poptavky SET vyrizuje = ${u.N.id} WHERE id = ${pop.b.id}`;
     try {
       assert.equal((await u.N.req.post(`${POPTAVKY}/${pop.b.id}/vytvorit-nabidku`)).status, 403);
-      const html = await (await u.N.req.get(`${POPTAVKY}/${pop.b.id}`)).text();
+      const html = await (await u.N.req.get(await verejna(sql, `${POPTAVKY}/${pop.b.id}`))).text();
       assert.ok(!html.includes('data-vytvorit-nabidku'), 'bez práva tlačítko není');
       assert.ok(html.includes('Nabídku vytvoří ten, kdo má přístup k Vydaným nabídkám.'));
       assert.equal((await u.N.req.get(CESTA)).status, 403);
@@ -149,10 +151,11 @@ describe('vydané nabídky proti serveru', { skip: PRESKOCIT }, () => {
 
   test('rozsah: nabídku cizího systému člen nevidí v seznamu, detailu ani akcích', async () => {
     const res = await u.P.req.post(`${POPTAVKY}/${pop.b.id}/vytvorit-nabidku`);
-    pop.b.nabidka = await nabidka(idZAdresy(res));
+    pop.b.nabidka = await nabidka(await idZAdresy(res));
     const id = pop.b.nabidka.id;
+    const detail = await verejna(sql, `${CESTA}/${id}`);
     for (const [x, ok] of [[u.R, false], [u.S, false], [u.P, true]]) {
-      assert.equal((await x.req.get(`${CESTA}/${id}`)).status, ok ? 200 : 404);
+      assert.equal((await x.req.get(detail)).status, ok ? 200 : 404);
       const seznam = await (await x.req.get(`${CESTA}?tab=vse&q=${encodeURIComponent(pop.b.nabidka.cislo)}`)).text();
       assert.equal(seznam.includes(`>${pop.b.nabidka.cislo}<`), ok);
     }
@@ -165,6 +168,10 @@ describe('vydané nabídky proti serveru', { skip: PRESKOCIT }, () => {
     assert.match(html, /data-rozsah>Vidíte nabídky k poptávkám systémů/);
     assert.ok(html.includes(pop.a.nabidka.cislo));
     assert.ok(!html.includes(pop.b.nabidka.cislo));
+
+    // Stará adresa cizí nabídky taky nenalezena: přesměrování na veřejnou adresu
+    // by prozradilo veřejné ID nabídky, kterou nevidí (src/verejne-adresy.js, bod 2).
+    for (const x of [u.R, u.S]) assert.equal((await x.req.get(`${CESTA}/${id}`)).status, 404, 'stará adresa');
   });
 
   test('seznam: záložky, dlaždice a hledání podle Q, POP a číslic telefonu', async () => {
@@ -188,7 +195,7 @@ describe('vydané nabídky proti serveru', { skip: PRESKOCIT }, () => {
       const po = await (await u.R.req.get(`${CESTA}?tab=po-platnosti&q=${encodeURIComponent(n.cislo)}`)).text();
       assert.ok(po.includes(`>${n.cislo}<`));
       assert.ok(po.includes('badge-varovani">Po platnosti<'));
-      const detail = await (await u.R.req.get(`${CESTA}/${n.id}`)).text();
+      const detail = await (await u.R.req.get(await verejna(sql, `${CESTA}/${n.id}`))).text();
       assert.ok(detail.includes('data-po-platnosti'));
     } finally {
       await sql`UPDATE nabidky SET stav = 'rozpracovana', odeslana_at = NULL, plati_do = NULL WHERE id = ${n.id}`;
@@ -199,9 +206,10 @@ describe('vydané nabídky proti serveru', { skip: PRESKOCIT }, () => {
     const q = encodeURIComponent(pop.a.nabidka.cislo);
     const r1 = await (await u.R.req.get(`/hledat?q=${q}`)).text();
     assert.ok(r1.includes('Vydané nabídky'));
-    assert.ok(r1.includes(`${CESTA}/${pop.a.nabidka.id}`));
+    const odkaz = await verejna(sql, `${CESTA}/${pop.a.nabidka.id}`);
+    assert.ok(r1.includes(odkaz));
     const s1 = await (await u.S.req.get(`/hledat?q=${q}`)).text();
-    assert.ok(!s1.includes(`${CESTA}/${pop.a.nabidka.id}`));
+    assert.ok(!s1.includes(odkaz) && !s1.includes(`${CESTA}/${pop.a.nabidka.id}`));
   });
 
   test('tužka → Uložit: zákazník, platnost, text a řádky; úprava odeslané jde do historie', async () => {
@@ -214,7 +222,7 @@ describe('vydané nabídky proti serveru', { skip: PRESKOCIT }, () => {
       polozka_2_nazev: 'Práce pletařky', polozka_2_sku: '', polozka_2_pocet: '1', polozka_2_cena: '2500',
     };
     const res = await u.R.req.post(`${CESTA}/${id}`, formular);
-    assert.equal(res.headers.get('location'), `${CESTA}/${id}?saved=1`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `${CESTA}/${id}?saved=1`));
     const n = await nabidka(id);
     assert.equal(n.jmeno, 'Jana Nováková');
     assert.equal(n.nazev, `Svetr pro Janu ${r}`);
@@ -229,11 +237,11 @@ describe('vydané nabídky proti serveru', { skip: PRESKOCIT }, () => {
 
     // Chyby se vrací do režimu úprav.
     assert.equal((await u.R.req.post(`${CESTA}/${id}`, { ...formular, polozka_0_cena: '1,5' })).headers.get('location'),
-      `${CESTA}/${id}?error=polozky&upravit=1`);
+      await verejna(sql, `${CESTA}/${id}?error=polozky&upravit=1`));
     assert.equal((await u.R.req.post(`${CESTA}/${id}`, { ...formular, email: '', telefon: '' })).headers.get('location'),
-      `${CESTA}/${id}?error=kontakt&upravit=1`);
+      await verejna(sql, `${CESTA}/${id}?error=kontakt&upravit=1`));
     assert.equal((await u.R.req.post(`${CESTA}/${id}`, { ...formular, plati_do: '2026-02-30' })).headers.get('location'),
-      `${CESTA}/${id}?error=datum&upravit=1`);
+      await verejna(sql, `${CESTA}/${id}?error=datum&upravit=1`));
 
     // Odeslaná: změna řádků se zapíše, beze změny ne.
     await sql`UPDATE nabidky SET stav = 'odeslana', odeslana_at = NOW() WHERE id = ${id}`;
@@ -246,9 +254,9 @@ describe('vydané nabídky proti serveru', { skip: PRESKOCIT }, () => {
 
     // Aktivní zábor odesílání úpravu odmítne.
     await sql`UPDATE nabidky SET odesila_od = NOW() WHERE id = ${id}`;
-    assert.equal((await u.R.req.post(`${CESTA}/${id}`, formular)).headers.get('location'), `${CESTA}/${id}?error=odesilaSe`);
+    assert.equal((await u.R.req.post(`${CESTA}/${id}`, formular)).headers.get('location'), await verejna(sql, `${CESTA}/${id}?error=odesilaSe`));
     await sql`UPDATE nabidky SET odesila_od = NOW() - interval '2 minutes' WHERE id = ${id}`;
-    assert.equal((await u.R.req.post(`${CESTA}/${id}`, formular)).headers.get('location'), `${CESTA}/${id}?saved=1`, 'starý zábor nevadí');
+    assert.equal((await u.R.req.post(`${CESTA}/${id}`, formular)).headers.get('location'), await verejna(sql, `${CESTA}/${id}?saved=1`), 'starý zábor nevadí');
   });
 
   test('odmítnutí a zrušení podle tabulky stavů; konečný stav je zamčený', async () => {
@@ -257,7 +265,7 @@ describe('vydané nabídky proti serveru', { skip: PRESKOCIT }, () => {
     // se prodlouží (zákazník odpověděl), jako po odeslání.
     await sql`UPDATE poptavky SET smazat_po = CURRENT_DATE + 10 WHERE id = ${pop.a.id}`;
     const res = await u.R.req.post(`${CESTA}/${id}/odmitnout`, { duvod: 'Moc drahé' });
-    assert.equal(res.headers.get('location'), `${CESTA}/${id}?saved=odmitnuta`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `${CESTA}/${id}?saved=odmitnuta`));
     const n = await nabidka(id);
     assert.equal(n.stav, 'odmitnuta');
     assert.equal(n.duvod_odmitnuti, 'Moc drahé');
@@ -270,32 +278,32 @@ describe('vydané nabídky proti serveru', { skip: PRESKOCIT }, () => {
     const [up] = await sql`SELECT text FROM poptavky_udalosti WHERE poptavka_id = ${pop.a.id} AND druh = 'nabidka' ORDER BY id DESC LIMIT 1`;
     assert.equal(up.text, `Zákazník odmítl nabídku ${pop.a.nabidka.cislo}: Moc drahé`);
 
-    assert.equal((await u.R.req.post(`${CESTA}/${id}`, { nazev: 'X', email: 'a@b.cz' })).headers.get('location'), `${CESTA}/${id}?error=uzavrena`);
-    assert.equal((await u.R.req.post(`${CESTA}/${id}/zrusit`)).headers.get('location'), `${CESTA}/${id}?error=uzavrena#rozhodnuti`);
-    const html = await (await u.R.req.get(`${CESTA}/${id}?upravit=1`)).text();
+    assert.equal((await u.R.req.post(`${CESTA}/${id}`, { nazev: 'X', email: 'a@b.cz' })).headers.get('location'), await verejna(sql, `${CESTA}/${id}?error=uzavrena`));
+    assert.equal((await u.R.req.post(`${CESTA}/${id}/zrusit`)).headers.get('location'), await verejna(sql, `${CESTA}/${id}?error=uzavrena#rozhodnuti`));
+    const html = await (await u.R.req.get(await verejna(sql, `${CESTA}/${id}?upravit=1`))).text();
     assert.ok(!html.includes('data-upravit-otevrit'), 'konečný stav nemá tužku');
     assert.match(html, /data-rezim="zobrazeni"/, '?upravit=1 konečný stav neotevře');
     assert.ok(html.includes('data-rozhodnuti="odmitnuta"'));
 
     // Rozpracovanou nejde odmítnout (zákazník ji neviděl), jen zrušit.
-    const druha = idZAdresy(await u.R.req.post(`${POPTAVKY}/${pop.a.id}/vytvorit-nabidku`));
-    assert.equal((await u.R.req.post(`${CESTA}/${druha}/odmitnout`)).headers.get('location'), `${CESTA}/${druha}?error=akce#rozhodnuti`);
-    assert.equal((await u.R.req.post(`${CESTA}/${druha}/zrusit`)).headers.get('location'), `${CESTA}/${druha}?saved=zrusena`);
+    const druha = await idZAdresy(await u.R.req.post(`${POPTAVKY}/${pop.a.id}/vytvorit-nabidku`));
+    assert.equal((await u.R.req.post(`${CESTA}/${druha}/odmitnout`)).headers.get('location'), await verejna(sql, `${CESTA}/${druha}?error=akce#rozhodnuti`));
+    assert.equal((await u.R.req.post(`${CESTA}/${druha}/zrusit`)).headers.get('location'), await verejna(sql, `${CESTA}/${druha}?saved=zrusena`));
     assert.equal((await nabidka(druha)).stav, 'zrusena');
     assert.equal((await u.R.req.post(`${CESTA}/${id}/odmitnout`, { duvod: 'x'.repeat(1001) })).headers.get('location'),
-      `${CESTA}/${id}?error=duvod#rozhodnuti`);
+      await verejna(sql, `${CESTA}/${id}?error=duvod#rozhodnuti`));
   });
 
   test('další nabídka převezme řádky a text poslední nabídky', async () => {
     const res = await u.R.req.post(`${POPTAVKY}/${pop.a.id}/vytvorit-nabidku`);
-    const n = await nabidka(idZAdresy(res));
+    const n = await nabidka(await idZAdresy(res));
     // Poslední je zrušená druhá nabídka, ta je kopií první (text i řádky).
     assert.equal(n.text, 'Dobrý den,\nposíláme nabídku.');
     assert.deepEqual((await radky(n.id)).map(x => x.nazev), ['Příze Merino', 'Doprava', 'Práce pletařky']);
     assert.match((await udalosti(n.id))[0].text, /řádky podle nabídky Q/);
     pop.a.treti = n;
     // Detail poptávky: karta Navázané doklady vypíše všechny nabídky.
-    const html = await (await u.R.req.get(`${POPTAVKY}/${pop.a.id}`)).text();
+    const html = await (await u.R.req.get(await verejna(sql, `${POPTAVKY}/${pop.a.id}`))).text();
     assert.ok(html.includes('data-retez'));
     assert.ok(html.includes(`>${pop.a.nabidka.cislo}</a>`));
     assert.ok(html.includes(`>${n.cislo}</a>`));
@@ -305,25 +313,25 @@ describe('vydané nabídky proti serveru', { skip: PRESKOCIT }, () => {
   });
 
   test('nabídka odeslaná postaru: karta jen ke čtení a první nabídka převezme text, řádky a platnost', async () => {
-    const pred = await (await u.P.req.get(`${POPTAVKY}/${pop.postaru.id}`)).text();
+    const pred = await (await u.P.req.get(await verejna(sql, `${POPTAVKY}/${pop.postaru.id}`))).text();
     assert.ok(pred.includes('data-nabidka-postaru'));
     assert.ok(pred.includes('Dobrý den, posíláme nabídku postaru.'));
     assert.ok(!pred.includes('data-kosik'), 'řádky postaru jsou řádky nabídky, ne košík');
-    const n = await nabidka(idZAdresy(await u.P.req.post(`${POPTAVKY}/${pop.postaru.id}/vytvorit-nabidku`)));
+    const n = await nabidka(await idZAdresy(await u.P.req.post(`${POPTAVKY}/${pop.postaru.id}/vytvorit-nabidku`)));
     assert.equal(n.text, 'Dobrý den, posíláme nabídku postaru.');
     assert.ok(n.plati_do, 'budoucí platnost se převezme');
     assert.deepEqual((await radky(n.id)).map(x => [x.nazev, x.cena_za_kus]), [['Upletení svetru', 4500]]);
     assert.match((await udalosti(n.id))[0].text, /z nabídky odeslané postaru/);
-    const po = await (await u.P.req.get(`${POPTAVKY}/${pop.postaru.id}`)).text();
+    const po = await (await u.P.req.get(await verejna(sql, `${POPTAVKY}/${pop.postaru.id}`))).text();
     assert.ok(!po.includes('data-nabidka-postaru'), 'po založení nové nabídky karta zmizí');
     // Nabídka bez e-shopu: detail se značkou SEIL.
-    const detail = await (await u.P.req.get(`${CESTA}/${n.id}`)).text();
+    const detail = await (await u.P.req.get(await verejna(sql, `${CESTA}/${n.id}`))).text();
     assert.ok(detail.includes(' · SEIL · '));
   });
 
   test('zrušená poptávka nabídku nedostane', async () => {
     const res = await u.R.req.post(`${POPTAVKY}/${pop.zrusena.id}/vytvorit-nabidku`);
-    assert.equal(res.headers.get('location'), `${POPTAVKY}/${pop.zrusena.id}?error=nabidka-zrusena#navazane`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `${POPTAVKY}/${pop.zrusena.id}?error=nabidka-zrusena#navazane`));
     const html = await (await u.R.req.get(res.headers.get('location'))).text();
     assert.ok(html.includes('Poptávka je zrušená.'));
     assert.ok(!html.includes('data-vytvorit-nabidku'));
@@ -336,36 +344,36 @@ describe('vydané nabídky proti serveru', { skip: PRESKOCIT }, () => {
         polozka_0_nazev: 'Přepsáno', polozka_0_cena: '1', nabidka_text: 'x',
         jmeno: 'A', prijmeni: 'B', email: 'a@b.cz', vydejni_misto_id: '1', vydejni_misto_nazev: 'X', platba: 'transfer',
       });
-      assert.equal(res.headers.get('location'), `${POPTAVKY}/${pop.a.id}?error=presunuto#navazane`, stara);
+      assert.equal(res.headers.get('location'), await verejna(sql, `${POPTAVKY}/${pop.a.id}?error=presunuto#navazane`), stara);
     }
     const po = await sql`SELECT sku, nazev, pocet, cena_za_kus FROM poptavky_polozky WHERE poptavka_id = ${pop.a.id} ORDER BY poradi`;
     assert.deepEqual(po, pred);
     const [p] = await sql`SELECT nabidka_text, shop_order_id FROM poptavky WHERE id = ${pop.a.id}`;
     assert.equal(p.nabidka_text, '');
     assert.equal(p.shop_order_id, null);
-    const html = await (await u.P.req.get(`${POPTAVKY}/${pop.a.id}?error=presunuto`)).text();
+    const html = await (await u.P.req.get(await verejna(sql, `${POPTAVKY}/${pop.a.id}?error=presunuto`))).text();
     assert.ok(html.includes('Nabídky se teď dělají ve Vydaných nabídkách.'));
 
-    const nahled = await u.P.req.get(`${POPTAVKY}/${pop.a.id}/nabidka/nahled`);
+    const nahled = await u.P.req.get(await verejna(sql, `${POPTAVKY}/${pop.a.id}/nabidka/nahled`));
     assert.equal(nahled.status, 302);
-    assert.equal(nahled.headers.get('location'), `${CESTA}/${pop.a.treti.id}/nahled`, 'náhled nejnovější nabídky');
-    const bez = await u.P.req.get(`${POPTAVKY}/${pop.zrusena.id}/nabidka/nahled`);
-    assert.equal(bez.headers.get('location'), `${POPTAVKY}/${pop.zrusena.id}`);
+    assert.equal(nahled.headers.get('location'), await verejna(sql, `${CESTA}/${pop.a.treti.id}/nahled`), 'náhled nejnovější nabídky');
+    const bez = await u.P.req.get(await verejna(sql, `${POPTAVKY}/${pop.zrusena.id}/nabidka/nahled`));
+    assert.equal(bez.headers.get('location'), await verejna(sql, `${POPTAVKY}/${pop.zrusena.id}`));
   });
 
   test('smazání poptávky: odeslaná i schválená nabídka ho zablokují, rozpracovaná jde s poptávkou', async () => {
     const id = pop.smaz.id;
-    const nid = idZAdresy(await u.R.req.post(`${POPTAVKY}/${id}/vytvorit-nabidku`));
+    const nid = await idZAdresy(await u.R.req.post(`${POPTAVKY}/${id}/vytvorit-nabidku`));
     await sql`UPDATE nabidky SET stav = 'odeslana', odeslana_at = NOW() WHERE id = ${nid}`;
     let res = await u.R.req.post(`${POPTAVKY}/${id}/smazat`);
-    assert.equal(res.headers.get('location'), `${POPTAVKY}/${id}?smazatError=nabidkaOdeslana`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `${POPTAVKY}/${id}?smazatError=nabidkaOdeslana`));
     let html = await (await u.R.req.get(res.headers.get('location'))).text();
-    assert.ok(!html.includes(`action="${POPTAVKY}/${id}/smazat"`), 'bez tlačítka Smazat');
+    assert.ok(!html.includes(`action="${await verejna(sql, `${POPTAVKY}/${id}/smazat`)}"`), 'bez tlačítka Smazat');
     assert.ok(html.includes('Poptávka se nesmazala: Poptávka má odeslanou nabídku.'));
 
     // Lhůta uplynula: upozornění řekne, kterou nabídku uzavřít.
     await sql`UPDATE poptavky SET smazat_po = CURRENT_DATE - 1 WHERE id = ${id}`;
-    html = await (await u.R.req.get(`${POPTAVKY}/${id}`)).text();
+    html = await (await u.R.req.get(await verejna(sql, `${POPTAVKY}/${id}`))).text();
     const n = await nabidka(nid);
     assert.match(html, new RegExp(`nejdřív uzavřete nabídku <span class="mono">${n.cislo}</span>`));
 
@@ -376,7 +384,7 @@ describe('vydané nabídky proti serveru', { skip: PRESKOCIT }, () => {
       eshop: '', smazat_po: '2099-01-01',
     };
     res = await u.R.req.post(`${POPTAVKY}/${id}?pred_vyrizuje=${u.R.public_id}`, ulozit);
-    assert.equal(res.headers.get('location'), `${POPTAVKY}/${id}?saved=1`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `${POPTAVKY}/${id}?saved=1`));
     let [p] = await sql`SELECT shop_id, smazat_po FROM poptavky WHERE id = ${id}`;
     assert.equal(p.shop_id, sys.A.id, 'e-shop zůstal');
 
@@ -384,13 +392,13 @@ describe('vydané nabídky proti serveru', { skip: PRESKOCIT }, () => {
     await sql`UPDATE nabidky SET stav = 'schvalena', rozhodnuto_at = NOW() WHERE id = ${nid}`;
     await sql`UPDATE poptavky SET smazat_po = NULL WHERE id = ${id}`;
     res = await u.R.req.post(`${POPTAVKY}/${id}/smazat`);
-    assert.equal(res.headers.get('location'), `${POPTAVKY}/${id}?smazatError=nabidkaSchvalena`);
-    html = await (await u.R.req.get(`${POPTAVKY}/${id}?upravit=1`)).text();
+    assert.equal(res.headers.get('location'), await verejna(sql, `${POPTAVKY}/${id}?smazatError=nabidkaSchvalena`));
+    html = await (await u.R.req.get(await verejna(sql, `${POPTAVKY}/${id}?upravit=1`))).text();
     assert.ok(html.includes('řídí se schválenou nabídkou'));
     assert.ok(!html.includes('name="smazat_po"'));
     const { smazat_po: _, ...bezLhuty } = ulozit;
     res = await u.R.req.post(`${POPTAVKY}/${id}?pred_vyrizuje=${u.R.public_id}`, bezLhuty);
-    assert.equal(res.headers.get('location'), `${POPTAVKY}/${id}?saved=1`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `${POPTAVKY}/${id}?saved=1`));
     [p] = await sql`SELECT smazat_po FROM poptavky WHERE id = ${id}`;
     assert.equal(p.smazat_po, null, 'lhůta zůstává prázdná');
 

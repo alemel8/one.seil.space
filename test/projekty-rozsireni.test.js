@@ -32,6 +32,7 @@ import { POPIS_STAVU, TON_STAVU } from '../src/nasazeni.js';
 import { ZDROJE_FAKTURACNIHO_EMAILU } from '../src/fakturacni-email.js';
 import { vykresliStranku, zkontrolujDetail } from './pomocnici/render.js';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
+import { idZAdresy } from './pomocnici/verejne.js';
 
 // ── Plán šablon ──────────────────────────────────────────────────
 
@@ -473,7 +474,9 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     await sql`UPDATE crm_companies SET address = 'Nová 1' WHERE id = ${ids.firma}`;
     res = await http.post(`/projekty/sablony/${sid2}/vystavit`, {});
     assert.equal(res.status, 302);
-    const fid = res.headers.get('location').split('/').pop();
+    // Přesměrování na detail faktury nese veřejné ID (src/verejne-adresy.js).
+    const fid = await idZAdresy(sql, res.headers.get('location'));
+    assert.ok(fid, `faktura z adresy ${res.headers.get('location')}`);
     const [f] = await sql`SELECT * FROM accounting_invoices WHERE id = ${fid}`;
     assert.equal(f.project_id, ids.projekt);
     assert.equal(f.recurring_id, sid2);

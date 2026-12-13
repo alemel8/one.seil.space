@@ -108,18 +108,17 @@
 </div>
 <% } %>
 
-<%# Vlastní pravidla: pravý sloupec s pevnou šířkou by na úzkém okně vytlačil stránku za okraj
-    a dlouhé tlačítko skladu by přeteklo kartu. Dva sloupce až od šířky, kde se levý vejde i s bočním menu. %>
+<%# Vlastní pravidla: karty pod sebou přes celou šířku, nikdy dvě vedle sebe;
+    dlouhé tlačítko skladu se zalomí a nepřeteče kartu. %>
 <style>
-.obj-mrizka { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; align-items: start; }
+.obj-mrizka { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
 .obj-udaje { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 8px 16px; font-size: 13px; margin: 0; }
 .obj-udaje .btn { white-space: normal; height: auto; }
-@media (max-width: 1000px) { .obj-mrizka { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 480px) { .obj-udaje { grid-template-columns: 96px minmax(0, 1fr); gap: 8px 12px; } }
 </style>
 <div class="obj-mrizka">
 
-  <!-- ── Levý sloupec ───────────────────────────────────────── -->
+  <!-- ── Údaje objednávky ───────────────────────────────────── -->
   <div style="display:flex;flex-direction:column;gap:16px;">
 
     <% if (locals.retez) { %>
@@ -293,7 +292,7 @@
 
   </div>
 
-  <!-- ── Pravý sloupec ──────────────────────────────────────── -->
+  <!-- ── Platba, doprava a akce ─────────────────────────────── -->
   <div style="display:flex;flex-direction:column;gap:16px;">
 
     <!-- Platba & celkem -->
@@ -336,7 +335,7 @@
             <a href="/ucetnictvi/vydane-faktury/<%= proforma.id %>" style="color:var(--link);font-weight:500;"> <%= proforma.number %></a>
             <span class="badge badge-<%= tonStavu(proforma.status) %>" style="margin-left:6px;"><%= proforma.status %></span>
           </div>
-          <a href="/ucetnictvi/vydane-faktury/<%= proforma.id %>/pdf" target="_blank" class="btn btn-outline" style="width:100%;text-align:center;margin-bottom:10px;">📄 Stáhnout zálohovou fakturu</a>
+          <a href="/ucetnictvi/vydane-faktury/<%= proforma.id %>/pdf" target="_blank" class="btn btn-outline" style="margin-bottom:10px;">📄 Stáhnout zálohovou fakturu</a>
         <% } %>
 
         <% if (isTransfer && proformaPaid && order.status !== 'Vyřízena' && !invoice) { %>
@@ -355,7 +354,7 @@
           <!-- Normálně se vystaví automaticky hned při vzniku objednávky – pokud chybí, šlo o chybu (např. PDF/e-mail) -->
           <p style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">Zálohová faktura ještě nebyla vystavena.</p>
           <form method="post" action="/ucetnictvi/objednavky/<%= order.id %>/generovat-zalohovou-fakturu">
-            <button type="submit" class="btn btn-primary" style="width:100%;">Vystavit zálohovou fakturu</button>
+            <button type="submit" class="btn btn-primary">Vystavit zálohovou fakturu</button>
           </form>
         <% } else if (isTransfer && proforma && !proformaPaid && !invoice) { %>
           <% if (locals.zNabidky) { %>
@@ -372,12 +371,12 @@
             <span style="color:var(--text-muted);">Faktura vystavena:</span>
             <a href="/ucetnictvi/vydane-faktury/<%= invoice.id %>" style="color:var(--link);font-weight:500;"> <%= invoice.number %></a>
           </div>
-          <a href="/ucetnictvi/vydane-faktury/<%= invoice.id %>/pdf" target="_blank" class="btn btn-outline" style="width:100%;text-align:center;margin-bottom:6px;">📄 Stáhnout PDF</a>
+          <a href="/ucetnictvi/vydane-faktury/<%= invoice.id %>/pdf" target="_blank" class="btn btn-outline" style="margin-bottom:6px;">📄 Stáhnout PDF</a>
         <% } else if (order.status === 'Vyřízena') { %>
           <%# Vyřízená objednávka bez faktury: faktura se smazala. Vyřízení už neproběhne znovu. %>
           <p style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">Objednávka je vyřízená, ale faktura k ní není. Nová se zákazníkovi sama nepošle, odeslat ji jde z detailu faktury.</p>
           <form method="post" action="/ucetnictvi/objednavky/<%= order.id %>/generovat-fakturu">
-            <button type="submit" class="btn btn-primary" style="width:100%;">Vystavit fakturu</button>
+            <button type="submit" class="btn btn-primary">Vystavit fakturu</button>
           </form>
         <% } else if (sledovani.ceka) { %>
           <p style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">Faktura se vystaví a odešle zákazníkovi sama, jakmile Zásilkovna převezme zásilku.</p>
@@ -410,7 +409,7 @@
         <form method="post" action="/ucetnictvi/objednavky/<%= order.id %>/stav">
           <div style="margin-bottom:12px;">
             <label class="form-label" style="font-size:12px;">Nový stav</label>
-            <select name="status" class="form-select">
+            <select name="status" class="form-select" style="max-width:320px;">
               <% ORDER_STATUSES.forEach(s => { %>
                 <option value="<%= s %>" <%= order.status === s ? 'selected' : '' %>><%= s %></option>
               <% }); %>
@@ -424,7 +423,7 @@
             Platí jen pro storno. Vyřízení hlásí e-mail s fakturou a sledovacím
             číslem, přijetí objednávky potvrzuje e-shop sám.
           </p>
-          <button type="submit" class="btn btn-primary" style="width:100%;">Uložit stav</button>
+          <button type="submit" class="btn btn-primary">Uložit stav</button>
         </form>
       </div>
     </div>

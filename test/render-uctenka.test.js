@@ -14,6 +14,7 @@ import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { vykresliStranku, zkontrolujDetail } from './pomocnici/render.js';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
+import { verejna } from './pomocnici/verejne.js';
 import { STATUSES, CATEGORIES, NO_VAT_CATEGORIES } from '../src/routes/receipts.js';
 import { PAYMENT_METHODS } from '../src/pohoda.js';
 
@@ -83,6 +84,8 @@ test('chyba z routy se vypíše escapovaně nad otevřenými poli', async () => 
 });
 
 // ── Proti serveru ───────────────────────────────────────────────
+// Detail má v adrese veřejné ID (src/verejne-adresy.js): GET se starým id jen
+// přesměruje a přesměrování po uložení míří na veřejnou adresu, proto verejna().
 
 describe('proti serveru', { skip: PRESKOCIT }, () => {
   const r = crypto.randomBytes(4).toString('hex');
@@ -120,13 +123,13 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
   });
 
   test('detail v zobrazení, s ?upravit=1 v úpravách', async () => {
-    const res = await ctx.req.get(`/ucetnictvi/uctenky/${ctx.id}`);
+    const res = await ctx.req.get(await verejna(sql, `/ucetnictvi/uctenky/${ctx.id}`));
     assert.equal(res.status, 200);
     const html = await res.text();
     assert.match(html, /data-rezim="zobrazeni"/);
     assert.ok(html.includes(`Dodavatel ${r}`));
     assert.ok(html.includes('id="formUctenka"'));
-    const upravy = await ctx.req.get(`/ucetnictvi/uctenky/${ctx.id}?upravit=1`);
+    const upravy = await ctx.req.get(await verejna(sql, `/ucetnictvi/uctenky/${ctx.id}?upravit=1`));
     assert.equal(upravy.status, 200);
     assert.match(await upravy.text(), /data-rezim="upravy"/);
   });
@@ -138,7 +141,7 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
       payment_method: 'Karta', vat_deductible: 'on', notes: 'test', account_debit: '518', account_credit: '211',
     }));
     assert.equal(res.status, 302);
-    assert.equal(res.headers.get('location'), `/ucetnictvi/uctenky/${ctx.id}?saved=1`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `/ucetnictvi/uctenky/${ctx.id}?saved=1`));
     const [u] = await sql`SELECT vendor, payment_method, vat_deductible, total_amount FROM receipts WHERE id = ${ctx.id}`;
     assert.equal(u.vendor, `Nový dodavatel ${r}`);
     assert.equal(u.payment_method, 'Karta');
@@ -152,20 +155,20 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
       const telo = new URLSearchParams({ receipt_date, vendor: `Jiný ${r}`, amount: '1', vat_amount: '0', total_amount: '1', category: 'Kancelář', status: 'Nezaúčtována' });
       const res = await postHtml(`/ucetnictvi/uctenky/${ctx.id}/upravit`, telo);
       assert.equal(res.status, 302, receipt_date);
-      assert.equal(res.headers.get('location'), `/ucetnictvi/uctenky/${ctx.id}?error=datum&upravit=1`, receipt_date);
+      assert.equal(res.headers.get('location'), await verejna(sql, `/ucetnictvi/uctenky/${ctx.id}?error=datum&upravit=1`), receipt_date);
       const json = await postHtml(`/ucetnictvi/uctenky/${ctx.id}/upravit`, telo, { accept: 'application/json' });
       assert.equal(json.status, 400, receipt_date);
     }
     const [po] = await sql`SELECT vendor, receipt_date::text AS d FROM receipts WHERE id = ${ctx.id}`;
     assert.deepEqual(po, pred);
-    const html = await (await ctx.req.get(`/ucetnictvi/uctenky/${ctx.id}?error=datum&upravit=1`)).text();
+    const html = await (await ctx.req.get(await verejna(sql, `/ucetnictvi/uctenky/${ctx.id}?error=datum&upravit=1`))).text();
     assert.ok(html.includes('data-rezim="upravy"') && html.includes('Vyplňte platné datum dokladu.'));
   });
 
   test('text hlášky nejde podstrčit adresou', async () => {
-    const html = await (await ctx.req.get(`/ucetnictvi/uctenky/${ctx.id}?error=Vymy%C5%A1len%C3%A1%20zpr%C3%A1va`)).text();
+    const html = await (await ctx.req.get(await verejna(sql, `/ucetnictvi/uctenky/${ctx.id}?error=Vymy%C5%A1len%C3%A1%20zpr%C3%A1va`))).text();
     assert.ok(!html.includes('Vymyšlená zpráva'));
-    const proto = await ctx.req.get(`/ucetnictvi/uctenky/${ctx.id}?error=constructor`);
+    const proto = await ctx.req.get(await verejna(sql, `/ucetnictvi/uctenky/${ctx.id}?error=constructor`));
     assert.equal(proto.status, 200);
     assert.ok(!(await proto.text()).includes('<div data-hlaska style="background:var(--danger-bg)'));
   });

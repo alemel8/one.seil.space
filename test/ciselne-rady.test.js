@@ -16,6 +16,7 @@ import { predlohaDuplikatu } from '../src/routes/invoices.js';
 import { sestavMenu } from '../src/menu.js';
 import { vykresliStranku, zkontrolujDetail } from './pomocnici/render.js';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
+import { verejna, idZAdresy } from './pomocnici/verejne.js';
 
 const LEDEN_2027 = new Date('2027-01-05T12:00:00Z');
 const RIJEN_2026 = new Date('2026-10-05T12:00:00Z');
@@ -167,7 +168,8 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
   const zaloz = async (telo) => {
     const res = await req.post('/ucetnictvi/vydane-faktury/vytvorit', { client_name: `Klient ${r}`, ...polozka, ...telo });
     const adresa = res.headers.get('location') || '';
-    const id = !adresa.includes('formError') ? adresa.split('/').pop() : null;
+    // Přesměrování míří na detail s veřejným ID (src/verejne-adresy.js).
+    const id = !adresa.includes('formError') ? await idZAdresy(sql, adresa) : null;
     if (id) uklid.faktury.push(id);
     return { adresa, id };
   };
@@ -344,7 +346,7 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     const pocetFaktur = async () => (await sql`SELECT COUNT(*)::int AS n FROM accounting_invoices WHERE client_name = ${`Klient ${r}`}`)[0].n;
     const pocet = await pocetFaktur();
 
-    const detail = await (await req.get(`/ucetnictvi/vydane-faktury/${id}`)).text();
+    const detail = await (await req.get(await verejna(sql, `/ucetnictvi/vydane-faktury/${id}`))).text();
     assert.ok(detail.includes(`/ucetnictvi/vydane-faktury?duplikovat=${id}`));
 
     const html = await (await req.get(`/ucetnictvi/vydane-faktury?duplikovat=${id}`)).text();
@@ -379,7 +381,9 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     uklid.faktury.push(z.id);
     const zalohova = await (await req.get(`/ucetnictvi/vydane-faktury?duplikovat=${z.id}`)).text();
     assert.ok(!zalohova.includes('Duplikovat fakturu'));
-    assert.ok(!(await (await req.get(`/ucetnictvi/vydane-faktury/${z.id}`)).text()).includes('duplikovat='));
+    const detailZalohove = await req.get(await verejna(sql, `/ucetnictvi/vydane-faktury/${z.id}`));
+    assert.equal(detailZalohove.status, 200);
+    assert.ok(!(await detailZalohove.text()).includes('duplikovat='));
     assert.ok(!(await (await req.get('/ucetnictvi/vydane-faktury?duplikovat=neexistuje')).text()).includes('Duplikovat fakturu'));
   });
 });

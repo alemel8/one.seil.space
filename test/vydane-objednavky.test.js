@@ -23,6 +23,7 @@ import { removeAttachment, deleteAttachment, MEDIA_DIR } from '../src/attachment
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { strankovani } from '../src/strankovani.js';
+import { idZAdresy, verejna } from './pomocnici/verejne.js';
 
 // name= polí, která POST /ucetnictvi/vydane-objednavky/:id čte z těla
 const SLOUPCE = ['osoba', 'report_date', 'title', 'firma', 'kody', 'lokality', 'breakdown',
@@ -188,9 +189,10 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
       breakdown: 'Práce 135 h × 320\nUbytování', firma,
     }, [['rozpis', '%PDF-1.4 rozpis', 'rozpis.pdf'], ['doklady', '%PDF-1.4 a', 'a.pdf'], ['doklady', '%PDF-1.4 b', 'b.pdf']]);
     assert.equal(res.status, 302);
-    const m = new RegExp(`^${CESTA}/([^/?]+)\\?saved=1$`).exec(res.headers.get('location'));
+    // V adrese je veřejné ID (src/verejne-adresy.js), testy dál pracují s id záznamu.
+    const m = new RegExp(`^${CESTA}/([0-9a-f]{32})\\?saved=1$`).exec(res.headers.get('location'));
     assert.ok(m, res.headers.get('location'));
-    id = m[1];
+    id = await idZAdresy(sql, res.headers.get('location'));
 
     const w = await radek(id);
     assert.equal(w.user_id, jana.id);
@@ -206,7 +208,7 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     const kat = (await sql`SELECT category FROM attachments WHERE work_report_id = ${id} ORDER BY sort_order`).map(x => x.category);
     assert.deepEqual(kat, ['rozpis_prace', 'vydajovy_doklad', 'vydajovy_doklad']);
 
-    const html = await (await req.get(`${CESTA}/${id}?saved=1`)).text();
+    const html = await (await req.get(await verejna(sql, `${CESTA}/${id}?saved=1`))).text();
     assert.ok(html.includes('✓ Uloženo'));
     assert.ok(html.includes(`K-${r}-1, K-${r}-2`));
     assert.ok(html.includes('rozpis.pdf') && html.includes('b.pdf'));
@@ -214,34 +216,35 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
 
   test('nová objednávka je v seznamu a najde se podle čísla zakázky', async () => {
     const html = await (await req.get(`${CESTA}?q=K-${r}-2`)).text();
-    assert.ok(html.includes(`${CESTA}/${id}"`));
+    assert.ok(html.includes(`${await verejna(sql, `${CESTA}/${id}`)}"`));
     assert.ok(html.includes('1 objednávka odpovídá filtru'));
   });
 
   test('filtr i hledání podle firmy, firma v řádku seznamu', async () => {
     let html = await (await req.get(`${CESTA}?firma=${firma}`)).text();
-    assert.ok(html.includes(`${CESTA}/${id}"`));
+    assert.ok(html.includes(`${await verejna(sql, `${CESTA}/${id}`)}"`));
     assert.ok(html.includes('1 objednávka odpovídá filtru'));
     assert.ok(html.includes(`<option value="${firma}" selected>Klientská firma ${r}</option>`), 'filtr firem nabízí firmu s objednávkou');
     assert.ok(html.includes(`title="Klientská firma ${r}">Klientská firma ${r}</span>`), 'sloupec Firma');
     html = await (await req.get(`${CESTA}?q=${encodeURIComponent(`Klientská firma ${r}`)}`)).text();
     assert.ok(html.includes('1 objednávka odpovídá filtru'));
-    const detail = await (await req.get(`${CESTA}/${id}`)).text();
+    const detail = await (await req.get(await verejna(sql, `${CESTA}/${id}`))).text();
     assert.ok(detail.includes(`<a href="/crm/firmy/${firma}"`), 'detail odkazuje na firmu');
   });
 
   test('globální hledání najde objednávku podle zakázky i firmy, jen správce', async () => {
+    const adresa = await verejna(sql, `${CESTA}/${id}`);
     for (const q of [`K-${r}-1`, `Klientská firma ${r}`]) {
       const res = await req.get(`/api/hledat?q=${encodeURIComponent(q)}`);
       const data = await res.json();
       const skupina = (data.skupiny ?? data).find?.(g => g.klic === 'vydane-objednavky');
       assert.ok(skupina, `skupina pro ${q}: ${JSON.stringify(data).slice(0, 300)}`);
-      assert.ok(skupina.polozky.some(p => p.url === `${CESTA}/${id}`), q);
+      assert.ok(skupina.polozky.some(p => p.url === adresa), q);
       assert.equal(skupina.odkazSeznam, `${CESTA}?q=${encodeURIComponent(q)}`);
     }
     const p = await prihlas(sql, clen.id); sids.push(p.sid);
     const cizi = await (await pozadavky(p.cookie).get(`/hledat?q=${encodeURIComponent(`K-${r}-1`)}`)).text();
-    assert.ok(!cizi.includes(`${CESTA}/${id}`), 'běžný uživatel objednávky nenajde');
+    assert.ok(!cizi.includes(adresa) && !cizi.includes(`${CESTA}/${id}`), 'běžný uživatel objednávky nenajde');
   });
 
   test('chybné údaje se neuloží a vrátí kód chyby', async () => {
@@ -263,9 +266,9 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
   test('Uložit beze změny nechá řádek, čísla zakázek i lokality být', async () => {
     await sql`UPDATE hr_work_reports SET notes = ${'Pozn\nřádek 2\n'}, breakdown = ${'Rozpis s koncem\n'} WHERE id = ${id}`;
     const pred = await radek(id); const vazbyPred = await vazby(id);
-    const html = await (await req.get(`${CESTA}/${id}?upravit=1`)).text();
+    const html = await (await req.get(await verejna(sql, `${CESTA}/${id}?upravit=1`))).text();
     const res = await req.post(`${CESTA}/${id}`, hodnotyFormulare(html, 'formObjednavka'));
-    assert.equal(res.headers.get('location'), `${CESTA}/${id}?saved=1`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `${CESTA}/${id}?saved=1`));
     const po = await radek(id);
     for (const k of Object.keys(pred)) {
       if (['modified_at', 'modified_by'].includes(k)) continue;
@@ -275,7 +278,7 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
   });
 
   test('číslo vydané faktury objednávku naváže, neznámé zůstane jen jako číslo', async () => {
-    const html = await (await req.get(`${CESTA}/${id}?upravit=1`)).text();
+    const html = await (await req.get(await verejna(sql, `${CESTA}/${id}?upravit=1`))).text();
     const zaklad = hodnotyFormulare(html, 'formObjednavka');
     await req.post(`${CESTA}/${id}`, { ...zaklad, invoice_number: `VO-${r}-1`, status: 'fakturovano', kody: `K-${r}-3` });
     let w = await radek(id);
@@ -287,7 +290,7 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
 
     // Přečíslovaná faktura: pole ukáže nové číslo a Uložit beze změny vazbu drží.
     await sql`UPDATE accounting_invoices SET number = ${`VO-${r}-1b`} WHERE id = ${faktury[0]}`;
-    const znovu = hodnotyFormulare(await (await req.get(`${CESTA}/${id}?upravit=1`)).text(), 'formObjednavka');
+    const znovu = hodnotyFormulare(await (await req.get(await verejna(sql, `${CESTA}/${id}?upravit=1`))).text(), 'formObjednavka');
     assert.equal(znovu.invoice_number, `VO-${r}-1b`);
     await req.post(`${CESTA}/${id}`, znovu);
     w = await radek(id);
@@ -298,7 +301,7 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     w = await radek(id);
     assert.equal(w.invoice_id, null);
     assert.equal(w.invoice_number, `NENI-${r}`);
-    assert.ok((await (await req.get(`${CESTA}/${id}`)).text()).includes(`Faktura <strong>NENI-${r}</strong> není v systému.`));
+    assert.ok((await (await req.get(await verejna(sql, `${CESTA}/${id}`))).text()).includes(`Faktura <strong>NENI-${r}</strong> není v systému.`));
 
     await req.post(`${CESTA}/${id}`, { ...znovu, invoice_number: '' });
     w = await radek(id);
@@ -308,15 +311,15 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
 
   test('chyba při uložení vrátí do úprav a nic nezmění', async () => {
     const pred = await radek(id);
-    const zaklad = hodnotyFormulare(await (await req.get(`${CESTA}/${id}?upravit=1`)).text(), 'formObjednavka');
+    const zaklad = hodnotyFormulare(await (await req.get(await verejna(sql, `${CESTA}/${id}?upravit=1`))).text(), 'formObjednavka');
     const res = await req.post(`${CESTA}/${id}`, { ...zaklad, total_amount: '99999999999', title: 'jiný' });
-    assert.equal(res.headers.get('location'), `${CESTA}/${id}?error=castka&upravit=1`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `${CESTA}/${id}?error=castka&upravit=1`));
     assert.equal((await radek(id)).title, pred.title);
   });
 
   test('neaktivní člověk se nabídne jen u objednávky, která mu patří', async () => {
     await sql`UPDATE hr_work_reports SET user_id = ${neaktivni.id} WHERE id = ${id}`;
-    const detail = await (await req.get(`${CESTA}/${id}?upravit=1`)).text();
+    const detail = await (await req.get(await verejna(sql, `${CESTA}/${id}?upravit=1`))).text();
     assert.ok(detail.includes(`value="${neaktivni.public_id}" selected`), 'vybraný zůstává');
     const seznam = await (await req.get(CESTA)).text();
     assert.ok(!seznam.includes(`<option value="${neaktivni.public_id}">`), 'k založení se nenabízí');
@@ -329,7 +332,7 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     fd.append('category', 'vystavena_faktura');
     fd.append('soubory', new Blob(['%PDF-1.4 f'], { type: 'application/pdf' }), 'faktura.pdf');
     let res = await fetch(BASE + `${CESTA}/${id}/prilohy`, { method: 'POST', headers: { cookie }, body: fd, redirect: 'manual' });
-    assert.equal(res.headers.get('location'), `${CESTA}/${id}?saved=1`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `${CESTA}/${id}?saved=1`));
     const [posledni] = await sql`SELECT category, original_name FROM attachments WHERE work_report_id = ${id} ORDER BY sort_order DESC LIMIT 1`;
     assert.deepEqual({ ...posledni }, { category: 'vystavena_faktura', original_name: 'faktura.pdf' });
 
@@ -343,7 +346,7 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     const prazdny = new FormData();
     prazdny.append('category', 'rozpis_prace');
     res = await fetch(BASE + `${CESTA}/${id}/prilohy`, { method: 'POST', headers: { cookie }, body: prazdny, redirect: 'manual' });
-    assert.equal(res.headers.get('location'), `${CESTA}/${id}?error=soubor`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `${CESTA}/${id}?error=soubor`));
   });
 
   test('staré adresy z Lidé & Kultura přesměrují i s filtrem', async () => {
@@ -352,7 +355,7 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal(res.headers.get('location'), `${CESTA}?osoba=${jana.public_id}&stav=storno`);
     res = await req.get(`/lide/podklady/${id}`);
     assert.equal(res.status, 301);
-    assert.equal(res.headers.get('location'), `${CESTA}/${id}`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `${CESTA}/${id}`));
   });
 
   test('neznámá objednávka je 404', async () => {
@@ -398,7 +401,7 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
   describe('smazání', () => {
     const nova = async (pole = {}, soubory = []) => {
       const res = await zaloz({ osoba: jana.public_id, report_date: '2026-11-04', title: `Smazat ${r}`, ...pole }, soubory);
-      return new RegExp(`^${CESTA}/([^/?]+)`).exec(res.headers.get('location'))[1];
+      return idZAdresy(sql, res.headers.get('location'));
     };
 
     test('objednávka bez faktury zmizí i s doklady a jejich soubory', async () => {
@@ -422,13 +425,13 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
       await sql`UPDATE hr_work_reports SET invoice_id = ${faktury[1]}, invoice_number = ${`VO-${r}-2`} WHERE id = ${sNavazanou}`;
       const vyfakturovana = await nova({ status: 'fakturovano' });
       for (const [sid, kod, text] of [[sNavazanou, 'faktura', 'navázaná na vydanou fakturu'], [vyfakturovana, 'fakturovano', 'patří do osobního účtu']]) {
-        const detail = await (await req.get(`${CESTA}/${sid}`)).text();
+        const detail = await (await req.get(await verejna(sql, `${CESTA}/${sid}`))).text();
         assert.ok(!detail.includes(`${sid}/smazat"`), `${kod}: bez tlačítka`);
         assert.ok(detail.includes(text), kod);
         const res = await req.post(`${CESTA}/${sid}/smazat`);
-        assert.equal(res.headers.get('location'), `${CESTA}/${sid}?smazatError=${kod}`);
+        assert.equal(res.headers.get('location'), await verejna(sql, `${CESTA}/${sid}?smazatError=${kod}`));
         assert.ok(await radek(sid), `${kod}: řádek zůstal`);
-        assert.ok((await (await req.get(`${CESTA}/${sid}?smazatError=${kod}`)).text()).includes('Objednávka se nesmazala:'));
+        assert.ok((await (await req.get(await verejna(sql, `${CESTA}/${sid}?smazatError=${kod}`))).text()).includes('Objednávka se nesmazala:'));
       }
     });
 

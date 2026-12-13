@@ -17,6 +17,7 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import postgres from 'postgres';
+import { verejna, verejne } from './pomocnici/verejne.js';
 
 const BASE   = process.env.TEST_BASE_URL || 'http://127.0.0.1:3000';
 const SECRET = process.env.SESSION_SECRET || 'one-seil-space-secret-change-in-production-32chars';
@@ -136,8 +137,9 @@ describe('seznam objednávek po e-shopech', () => {
     }
     assert.ok(!html.includes(`#${ctx.cislo.karta}`), 'číslo bez #');
     // Logo e-shopu hned za zaškrtávátkem hromadných akcí: testovací e-shop
-    // logo nemá, ukáže iniciálu v barvě.
-    assert.match(html, /<tr data-href="\/ucetnictvi\/objednavky\/TEST-ADM-[^"]+" class="radek-eshopu"[^>]*>\s*<td data-bez-prokliku>\s*<input type="checkbox" class="vyber-cb"[^>]*>\s*<\/td>\s*<td class="sloupec-logo"><span class="eshop-logo/);
+    // logo nemá, ukáže iniciálu v barvě. Řádek vede na detail s veřejným ID.
+    const detaily = await verejne(sql, [ctx.karta, ctx.prevod, ctx.storno, ctx.sklad, ctx.objToneracku].map((id) => `/ucetnictvi/objednavky/${id}`));
+    assert.match(html, new RegExp(`<tr data-href="(?:${detaily.join('|')})" class="radek-eshopu"[^>]*>\\s*<td data-bez-prokliku>\\s*<input type="checkbox" class="vyber-cb"[^>]*>\\s*<\\/td>\\s*<td class="sloupec-logo"><span class="eshop-logo`));
     assert.ok(html.includes(`title="${ctx.shop.name}"`), 'logo nese název e-shopu');
     assert.ok(html.includes('href="/ucetnictvi/objednavky?status='), 'chipy bez e-shopu');
     assert.ok(!html.includes('name="shop_id"'), 'celkový přehled nemá ruční expedici, ta je po e-shopech');
@@ -184,7 +186,11 @@ describe('seznam objednávek po e-shopech', () => {
 
 describe('detail a akce berou e-shop z objednávky', () => {
   test('detail objednávky jiného e-shopu se otevře i s označením e-shopu', async () => {
-    const res = await get(`/ucetnictvi/objednavky/${ctx.karta}`);
+    // Stará adresa přesměruje na veřejnou, ta se otevře.
+    const stara = await get(`/ucetnictvi/objednavky/${ctx.karta}`);
+    assert.equal(stara.status, 302);
+    assert.equal(stara.headers.get('location'), await verejna(sql, `/ucetnictvi/objednavky/${ctx.karta}`));
+    const res = await get(stara.headers.get('location'));
     assert.equal(res.status, 200);
     const html = await res.text();
     assert.ok(html.includes(`Objednávka #${ctx.cislo.karta}`));
@@ -193,7 +199,7 @@ describe('detail a akce berou e-shop z objednávky', () => {
   });
 
   test('detail objednávky Toneráčku: zpět na jeho seznam, neznámá objednávka 404', async () => {
-    const res = await get(`/ucetnictvi/objednavky/${ctx.objToneracku}`);
+    const res = await get(await verejna(sql, `/ucetnictvi/objednavky/${ctx.objToneracku}`));
     assert.equal(res.status, 200);
     const html = await res.text();
     assert.ok(html.includes(`Objednávka #${ctx.cislo.toneracek}`));
@@ -205,7 +211,7 @@ describe('detail a akce berou e-shop z objednávky', () => {
   test('Vyřízena vystaví fakturu z řady e-shopu objednávky', async () => {
     const res = await post(`/ucetnictvi/objednavky/${ctx.karta}/stav`, { status: 'Vyřízena' });
     assert.equal(res.status, 302);
-    assert.equal(res.headers.get('location'), `/ucetnictvi/objednavky/${ctx.karta}`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `/ucetnictvi/objednavky/${ctx.karta}`));
     const [o] = await sql`SELECT status, invoice_number FROM shop_orders WHERE id = ${ctx.karta}`;
     assert.equal(o.status, 'Vyřízena');
     const [f] = await sql`SELECT * FROM accounting_invoices WHERE order_id = ${ctx.karta} AND type = 'issued'`;
@@ -218,7 +224,7 @@ describe('detail a akce berou e-shop z objednávky', () => {
 
   test('převod bez zaplacené zálohovky Vyřízena nepustí', async () => {
     const res = await post(`/ucetnictvi/objednavky/${ctx.prevod}/stav`, { status: 'Vyřízena' });
-    assert.equal(res.headers.get('location'), `/ucetnictvi/objednavky/${ctx.prevod}?error=proforma-nezaplacena`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `/ucetnictvi/objednavky/${ctx.prevod}?error=proforma-nezaplacena`));
     const [o] = await sql`SELECT status FROM shop_orders WHERE id = ${ctx.prevod}`;
     assert.equal(o.status, 'Přijata');
   });
@@ -238,7 +244,7 @@ describe('detail a akce berou e-shop z objednávky', () => {
 
     // E-shop bez adresy skladu: odeslání z detailu skončí hláškou, ne během.
     const odeslat = await post(`/ucetnictvi/objednavky/${ctx.sklad}/expedice`);
-    assert.equal(odeslat.headers.get('location'), `/ucetnictvi/objednavky/${ctx.sklad}?error=sklad-email`);
+    assert.equal(odeslat.headers.get('location'), await verejna(sql, `/ucetnictvi/objednavky/${ctx.sklad}?error=sklad-email`));
     assert.equal((await post('/ucetnictvi/objednavky/NEEXISTUJE-ADM/expedice')).status, 404);
 
     await sql`UPDATE shop_orders SET warehouse_sent_at = NOW() WHERE id = ${ctx.sklad}`;
@@ -252,9 +258,9 @@ describe('detail a akce berou e-shop z objednávky', () => {
   });
 
   test('štítek: bez zásilky 404, se zásilkou jde na Packetu (bez hesla v testu 502)', async () => {
-    assert.equal((await get(`/ucetnictvi/objednavky/${ctx.sklad}/stitek`)).status, 404);
+    assert.equal((await get(await verejna(sql, `/ucetnictvi/objednavky/${ctx.sklad}/stitek`))).status, 404);
     // PACKETA_API_PASSWORD test nemá – chyba vznikne dřív, než by šel požadavek ven.
-    assert.equal((await get(`/ucetnictvi/objednavky/${ctx.karta}/stitek`)).status, 502);
+    assert.equal((await get(await verejna(sql, `/ucetnictvi/objednavky/${ctx.karta}/stitek`))).status, 502);
   });
 
   test('ruční expedice jde na e-shop z formuláře, bez něj na Toneráček', async () => {

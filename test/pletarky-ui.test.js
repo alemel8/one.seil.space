@@ -18,6 +18,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import postgres from 'postgres';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
+import { verejna } from './pomocnici/verejne.js';
 import { LHUTA_MESICU } from '../src/pletarky.js';
 import { pridejMesice, zalozPoptavku } from '../src/poptavky.js';
 import { prazskeDatum } from '../src/prazsky-cas.js';
@@ -635,7 +636,10 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
     await sql`INSERT INTO poptavky_pletarky (poptavka_id, pletarka_id, stav, odeslano_at, cena_prace, termin)
               VALUES (${moje.id}, ${p.id}, 'nabidla', NOW(), 1200, ${termin})`;
     await sql`INSERT INTO poptavky_pletarky (poptavka_id, pletarka_id, stav, odeslano_at) VALUES (${cizi.id}, ${p.id}, 'odeslano', NOW())`;
-    const odkaz = (q) => `href="/ucetnictvi/poptavky/${encodeURIComponent(q.id)}#pletarky"`;
+    // Odkaz na poptávku nese v odpovědi veřejné ID (src/verejne-adresy.js).
+    const odkazy = new Map(await Promise.all([moje, cizi].map(async (q) =>
+      [q.id, `href="${await verejna(sql, `/ucetnictvi/poptavky/${encodeURIComponent(q.id)}#pletarky`)}"`])));
+    const odkaz = (q) => odkazy.get(q.id);
     const karta = async (u) => {
       const res = await u.req.get(detail(p.id));
       assert.equal(res.status, 200);
@@ -660,6 +664,7 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal(await karta(bezPoptavek), null, 'bez práva k Poptávkám karta není');
     const html = await (await bezPoptavek.req.get(detail(p.id))).text();
     assert.ok(!html.includes(`/ucetnictvi/poptavky/${encodeURIComponent(moje.id)}`));
+    assert.ok(!html.includes(odkaz(moje)), 'ani odkaz s veřejným ID');
   });
 
   test('detail: záznam vyřazené pletařky historii oslovení neukáže (jako historie poptávky)', async () => {

@@ -19,6 +19,7 @@ import { writeFileSync, rmSync, readFileSync, readdirSync } from 'node:fs';
 import postgres from 'postgres';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
 import { hodnotyFormulare } from './pomocnici/render.js';
+import { verejna, verejne, idZAdresy } from './pomocnici/verejne.js';
 import { MEDIA_DIR } from '../src/attachments.js';
 import { prijemciPushe } from '../src/push.js';
 import {
@@ -260,16 +261,17 @@ describe('poptávky po systémech proti serveru', { skip: PRESKOCIT }, () => {
   });
 
   test('detail a všechny akce cizí poptávky: nenalezena a nic se nezmění', async () => {
-    for (const x of [pop.a, pop.bv]) assert.equal((await u.R.req.get(`${CESTA}/${x.id}`)).status, 200);
-    for (const x of [pop.b, pop.s]) assert.equal((await u.R.req.get(`${CESTA}/${x.id}`)).status, 404);
-    assert.equal((await u.A2.req.get(`${CESTA}/${pop.b.id}`)).status, 404);
-    assert.equal((await u.P.req.get(`${CESTA}/${pop.b.id}`)).status, 200);
+    const detail = (x) => verejna(sql, `${CESTA}/${x.id}`);
+    for (const x of [pop.a, pop.bv]) assert.equal((await u.R.req.get(await detail(x))).status, 200);
+    for (const x of [pop.b, pop.s]) assert.equal((await u.R.req.get(await detail(x))).status, 404);
+    assert.equal((await u.A2.req.get(await detail(pop.b))).status, 404);
+    assert.equal((await u.P.req.get(await detail(pop.b))).status, 200);
 
     const b = pop.b.id;
     const pokusy = [
       ['uložit a přidělit sobě', () => u.R.req.post(`${CESTA}/${b}`, { vyrizuje: u.R.public_id, stav: 'nova', smazat_po: '2030-01-01', email: 'x@example.invalid' })],
       ['nabídka', () => u.R.req.post(`${CESTA}/${b}/nabidka`, { polozka_0_nazev: 'X', polozka_0_cena: '1' })],
-      ['náhled nabídky', () => u.R.req.get(`${CESTA}/${b}/nabidka/nahled`)],
+      ['náhled nabídky', async () => u.R.req.get(await verejna(sql, `${CESTA}/${b}/nabidka/nahled`))],
       ['odeslat nabídku', () => u.R.req.post(`${CESTA}/${b}/nabidka/odeslat`)],
       ['objednávka', () => u.R.req.post(`${CESTA}/${b}/objednavka`, { jmeno: 'A', prijmeni: 'B' })],
       ['kontakt', () => u.R.req.post(`${CESTA}/${b}/kontakt`, { kontakt: '' })],
@@ -285,6 +287,12 @@ describe('poptávky po systémech proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal(po.crm_contact_id, sys.kontakt, 'vazba na kontakt zůstala');
     const [{ n }] = await sql`SELECT COUNT(*)::int AS n FROM attachments WHERE poptavka_id = ${b}`;
     assert.equal(n, 1, 'příloha zůstala');
+
+    // Stará adresa cizí poptávky taky nenalezena: přesměrování na veřejnou adresu
+    // by prozradilo veřejné ID poptávky, kterou nevidí (src/verejne-adresy.js, bod 2).
+    for (const x of [pop.b, pop.s]) assert.equal((await u.R.req.get(`${CESTA}/${x.id}`)).status, 404, `stará adresa ${x.cislo}`);
+    assert.equal((await u.A2.req.get(`${CESTA}/${pop.b.id}`)).status, 404, 'stará adresa, správce bez Všech systémů');
+    assert.equal((await u.R.req.get(`${CESTA}/${b}/nabidka/nahled`)).status, 404, 'stará adresa náhledu nabídky');
   });
 
   test('přílohy: cizí poptávka nenalezená jako její detail, vlastní systém 200, bez práva 403', async () => {
@@ -301,11 +309,12 @@ describe('poptávky po systémech proti serveru', { skip: PRESKOCIT }, () => {
       return skupiny.find(s => s.klic === 'poptavky');
     };
     const odkazy = async (kdo) => ((await skupina(kdo))?.polozky || []).map(p => p.url);
+    const [a, bv, b, s] = await verejne(sql, [pop.a, pop.bv, pop.b, pop.s].map(x => `${CESTA}/${x.id}`));
     const uR = await odkazy(u.R);
-    assert.ok(uR.includes(`${CESTA}/${pop.a.id}`) && uR.includes(`${CESTA}/${pop.bv.id}`));
-    assert.ok(!uR.includes(`${CESTA}/${pop.b.id}`) && !uR.includes(`${CESTA}/${pop.s.id}`));
+    assert.ok(uR.includes(a) && uR.includes(bv));
+    assert.ok(!uR.includes(b) && !uR.includes(s));
     const uP = await odkazy(u.P);
-    assert.ok(uP.includes(`${CESTA}/${pop.b.id}`) && uP.includes(`${CESTA}/${pop.s.id}`));
+    assert.ok(uP.includes(b) && uP.includes(s));
     assert.equal((await skupina(u.R)).nazev, 'Přijaté poptávky', 'skupina se jmenuje jako seznam');
 
     const stranka = await (await u.R.req.get(`/hledat?q=${encodeURIComponent(`Hledana ${r}`)}`)).text();
@@ -338,41 +347,43 @@ describe('poptávky po systémech proti serveru', { skip: PRESKOCIT }, () => {
     await sql`UPDATE poptavky SET shop_order_id = ${oA} WHERE id = ${ao.id}`;
     await sql`UPDATE poptavky SET shop_order_id = ${oB} WHERE id = ${bo.id}`;
 
-    const zA = await (await u.R.req.get(`/ucetnictvi/objednavky/${oA}`)).text();
-    assert.ok(zA.includes(`${CESTA}/${ao.id}`), 'vlastní poptávka má odkaz');
-    const zB = await (await u.R.req.get(`/ucetnictvi/objednavky/${oB}`)).text();
-    assert.ok(!zB.includes(`${CESTA}/${bo.id}`) && !vidi(zB, bo), 'cizí poptávka bez odkazu i čísla');
-    const pB = await (await u.P.req.get(`/ucetnictvi/objednavky/${oB}`)).text();
-    assert.ok(pB.includes(`${CESTA}/${bo.id}`));
+    const [detailA, detailB, odkazA, odkazB] = await verejne(sql, [
+      `/ucetnictvi/objednavky/${oA}`, `/ucetnictvi/objednavky/${oB}`, `${CESTA}/${ao.id}`, `${CESTA}/${bo.id}`]);
+    const zA = await (await u.R.req.get(detailA)).text();
+    assert.ok(zA.includes(odkazA), 'vlastní poptávka má odkaz');
+    const zB = await (await u.R.req.get(detailB)).text();
+    assert.ok(!zB.includes(odkazB) && !zB.includes(`${CESTA}/${bo.id}`) && !vidi(zB, bo), 'cizí poptávka bez odkazu i čísla');
+    const pB = await (await u.P.req.get(detailB)).text();
+    assert.ok(pB.includes(odkazB));
   });
 
   test('ruční založení: jen do svého systému nebo SEIL; vyřizuje člověk systému, u SEIL omezený autor', async () => {
     const zaloz = (kdo, eshop, jmeno) => multipart(kdo.cookie, `${CESTA}/vytvorit`, {
       eshop, typ: 'Test', kanal: 'telefon', jmeno: `${jmeno} ${r}`, email: `rucne-${r}@example.invalid`,
     });
-    const idZ = (res) => decodeURIComponent((res.headers.get('location') || '').split('?')[0].split('/').pop());
+    const idZ = (res) => idZAdresy(sql, res.headers.get('location'));
 
     const cizi = await zaloz(u.R, String(sys.B.id), 'RucneCizi');
     assert.equal(cizi.status, 302);
     assert.match(cizi.headers.get('location'), /error=eshopCizi/);
     assert.equal((await sql`SELECT COUNT(*)::int AS n FROM poptavky WHERE jmeno = ${`RucneCizi ${r}`}`)[0].n, 0, 'nic nevzniklo');
 
-    const svuj = idZ(await zaloz(u.R, String(sys.A.id), 'RucneSvuj'));
+    const svuj = await idZ(await zaloz(u.R, String(sys.A.id), 'RucneSvuj'));
     assert.equal((await poptavka(svuj)).vyrizuje, u.R.id);
 
-    const seil = idZ(await zaloz(u.R, '', 'RucneSeil'));
+    const seil = await idZ(await zaloz(u.R, '', 'RucneSeil'));
     assert.equal((await poptavka(seil)).vyrizuje, u.R.id, 'SEIL: vyřizuje autor, ať o ni nepřijde');
-    assert.equal((await u.R.req.get(`${CESTA}/${seil}`)).status, 200);
+    assert.equal((await u.R.req.get(await verejna(sql, `${CESTA}/${seil}`))).status, 200);
 
-    const odJednatele = idZ(await zaloz(u.P, String(sys.A.id), 'RucneJednatel'));
+    const odJednatele = await idZ(await zaloz(u.P, String(sys.A.id), 'RucneJednatel'));
     assert.equal((await poptavka(odJednatele)).vyrizuje, u.R.id, 'zapsal jednatel, vyřizuje člověk systému');
-    const bezCloveka = idZ(await zaloz(u.P, String(sys.C.id), 'RucneC'));
+    const bezCloveka = await idZ(await zaloz(u.P, String(sys.C.id), 'RucneC'));
     assert.equal((await poptavka(bezCloveka)).vyrizuje, null, 'jednatel se nepřipne, převezme ji člověk systému, až ho systém dostane');
-    const seilJednatel = idZ(await zaloz(u.P, '', 'RucneSeilP'));
+    const seilJednatel = await idZ(await zaloz(u.P, '', 'RucneSeilP'));
     assert.equal((await poptavka(seilJednatel)).vyrizuje, null, 'SEIL od jednatele: nikdo, vidí ji kdo vidí všechny');
 
     // Přesunout svou ruční poptávku do cizího systému nejde.
-    const pole = hodnotyFormulare(await (await u.R.req.get(`${CESTA}/${svuj}?upravit=1`)).text(), 'formPoptavka');
+    const pole = hodnotyFormulare(await (await u.R.req.get(await verejna(sql, `${CESTA}/${svuj}?upravit=1`))).text(), 'formPoptavka');
     const res = await u.R.req.post(`${CESTA}/${svuj}`, { ...pole, eshop: String(sys.B.id) });
     assert.match(res.headers.get('location'), /error=eshopCizi/);
     assert.equal((await poptavka(svuj)).shop_id, sys.A.id);
@@ -386,7 +397,7 @@ describe('poptávky po systémech proti serveru', { skip: PRESKOCIT }, () => {
   });
 
   test('předání a výběr, kdo vyřizuje: jen aktivní s právem; předaná zmizí, historie to zapíše', async () => {
-    const formular = async (id) => hodnotyFormulare(await (await u.R.req.get(`${CESTA}/${id}?upravit=1`)).text(), 'formPoptavka');
+    const formular = async (id) => hodnotyFormulare(await (await u.R.req.get(await verejna(sql, `${CESTA}/${id}?upravit=1`))).text(), 'formPoptavka');
     for (const kdo of [u.N, u.X]) {
       const res = await u.R.req.post(`${CESTA}/${pop.a.id}`, { ...(await formular(pop.a.id)), vyrizuje: kdo.public_id });
       assert.match(res.headers.get('location'), /error=vyrizuje/, 'bez práva ani neaktivní ne');
@@ -396,8 +407,9 @@ describe('poptávky po systémech proti serveru', { skip: PRESKOCIT }, () => {
     const res = await u.R.req.post(`${CESTA}/${pop.bv.id}`, { ...(await formular(pop.bv.id)), vyrizuje: u.S.public_id });
     assert.equal(res.headers.get('location'), `${CESTA}?presunuto=1`, 'předaná poptávka cizího systému: zpět na seznam');
     assert.equal((await poptavka(pop.bv.id)).vyrizuje, u.S.id);
-    assert.equal((await u.R.req.get(`${CESTA}/${pop.bv.id}`)).status, 404);
-    assert.equal((await u.S.req.get(`${CESTA}/${pop.bv.id}`)).status, 200, 'nový vyřizující ji vidí');
+    const bv = await verejna(sql, `${CESTA}/${pop.bv.id}`);
+    assert.equal((await u.R.req.get(bv)).status, 404);
+    assert.equal((await u.S.req.get(bv)).status, 200, 'nový vyřizující ji vidí');
     assert.match(await (await u.S.req.get(`${CESTA}?eshop=${sys.B.slug}`)).text(),
       new RegExp(`data-cizi-system>Do systému ${sys.B.name} poptávku zapsat nemůžete, nejste k němu přiřazení\\. Poptávka bude v SEIL \\(bez e-shopu\\)\\.<`),
       'kdo žádný systém nemá, tomu nápověda nenabízí výběr');
@@ -408,14 +420,14 @@ describe('poptávky po systémech proti serveru', { skip: PRESKOCIT }, () => {
 
   test('uložení poptávky: výběr Vyřizuje, na který nikdo nesáhl, nevrátí předání z nastavení systému', async () => {
     const formular = async (x) => {
-      const html = await (await u.R.req.get(`${CESTA}/${x.id}?upravit=1`)).text();
+      const html = await (await u.R.req.get(await verejna(sql, `${CESTA}/${x.id}?upravit=1`))).text();
       return { akce: /<form method="post" action="([^"]+)" id="formPoptavka"/.exec(html)?.[1], pole: hodnotyFormulare(html, 'formPoptavka') };
     };
     const historie = (x) => sql`SELECT text, detail FROM poptavky_udalosti WHERE poptavka_id = ${x.id} AND druh = 'vyrizuje' ORDER BY id`;
 
     const z = await vloz('z', { shop: sys.A.id, vyrizuje: u.R.id });
     const { akce, pole } = await formular(z);
-    assert.equal(akce, `${CESTA}/${z.id}?pred_vyrizuje=${encodeURIComponent(u.R.public_id)}`, 'adresa nese vyřizujícího z vykreslení');
+    assert.equal(akce, await verejna(sql, `${CESTA}/${z.id}?pred_vyrizuje=${encodeURIComponent(u.R.public_id)}`), 'adresa nese vyřizujícího z vykreslení');
     assert.equal(pole.vyrizuje, u.R.public_id);
 
     // Mezi otevřením a uložením poptávku předalo nastavení systému (prevedPoptavkySystemu).
@@ -443,7 +455,7 @@ describe('poptávky po systémech proti serveru', { skip: PRESKOCIT }, () => {
     // Při vykreslení nikdo: prázdné ?pred_vyrizuje= a výběr „– nikdo –“; převod mezitím zůstane.
     const n = await vloz('zn', { shop: sys.A.id });
     const fn = await formular(n);
-    assert.equal(fn.akce, `${CESTA}/${n.id}?pred_vyrizuje=`);
+    assert.equal(fn.akce, await verejna(sql, `${CESTA}/${n.id}?pred_vyrizuje=`));
     assert.equal(fn.pole.vyrizuje, '');
     await sql`UPDATE poptavky SET vyrizuje = ${u.S.id} WHERE id = ${n.id}`;
     assert.match((await u.R.req.post(fn.akce, fn.pole)).headers.get('location'), /saved=1/);
@@ -456,7 +468,7 @@ describe('poptávky po systémech proti serveru', { skip: PRESKOCIT }, () => {
     // a čeká na zámek. Než ho spojení pustí, změní vyřizujícího i stav (jako převod
     // v nastavení), takže načtení na začátku a zamčený řádek se liší.
     const z = await vloz('zr', { shop: sys.A.id, vyrizuje: u.R.id });
-    const html = await (await u.R.req.get(`${CESTA}/${z.id}?upravit=1`)).text();
+    const html = await (await u.R.req.get(await verejna(sql, `${CESTA}/${z.id}?upravit=1`))).text();
     const akce = /<form method="post" action="([^"]+)" id="formPoptavka"/.exec(html)?.[1];
     const pole = hodnotyFormulare(html, 'formPoptavka');
     const drzitel = await drzet(tx => tx`SELECT 1 FROM poptavky WHERE id = ${z.id} FOR UPDATE`, {
@@ -582,7 +594,7 @@ describe('poptávky po systémech proti serveru', { skip: PRESKOCIT }, () => {
       SELECT access_key, allowed FROM user_access WHERE user_id = ${kdo.id}
          AND access_key IN ('ucetnictvi.poptavky', 'ucetnictvi.poptavky-vse')`).map(x => [x.access_key, x.allowed]));
     assert.deepEqual(await stav(), { 'ucetnictvi.poptavky': true, 'ucetnictvi.poptavky-vse': true });
-    assert.equal((await Q.req.get(`${CESTA}/${pop.b.id}`)).status, 200);
+    assert.equal((await Q.req.get(await verejna(sql, `${CESTA}/${pop.b.id}`))).status, 200);
 
     // Stránka otevřená před nasazením nového klíče by ho všem vypnula: neuloží se nic.
     for (const stara of [null, '000000000000']) {
@@ -594,12 +606,12 @@ describe('poptávky po systémech proti serveru', { skip: PRESKOCIT }, () => {
 
     await uloz(['ucetnictvi.poptavky']);
     assert.deepEqual(await stav(), { 'ucetnictvi.poptavky': true, 'ucetnictvi.poptavky-vse': false });
-    assert.equal((await Q.req.get(`${CESTA}/${pop.b.id}`)).status, 404);
+    assert.equal((await Q.req.get(await verejna(sql, `${CESTA}/${pop.b.id}`))).status, 404);
 
     // Podvržené zaškrtnutí u člena týmu se uloží, ale role ho nepustí.
     await uloz(['ucetnictvi.poptavky', 'ucetnictvi.poptavky-vse'], { kdo: u.R });
     assert.deepEqual(await stav(u.R), { 'ucetnictvi.poptavky': true, 'ucetnictvi.poptavky-vse': true });
-    assert.equal((await u.R.req.get(`${CESTA}/${pop.b.id}`)).status, 404);
+    assert.equal((await u.R.req.get(await verejna(sql, `${CESTA}/${pop.b.id}`))).status, 404);
 
     // Karta člena: podprávo jen pro správce má u člena týmu zámek, u správce ne.
     const polozka = async (kdo) => {
@@ -644,8 +656,8 @@ describe('poptávky po systémech proti serveru', { skip: PRESKOCIT }, () => {
     const [udalost] = await sql`SELECT text FROM poptavky_udalosti WHERE poptavka_id = ${nepr.id} AND druh = 'vyrizuje'`;
     assert.match(udalost.text, /^Vyřizuje: nikdo → Sys S .*\(změna v nastavení systému\)$/);
 
-    assert.equal((await u.R.req.get(`${CESTA}/${pop.a.id}`)).status, 404, 'původní člověk k ní ztratil přístup');
-    assert.equal((await u.S.req.get(`${CESTA}/${cizi.id}`)).status, 200, 'nový vidí celý systém');
+    assert.equal((await u.R.req.get(await verejna(sql, `${CESTA}/${pop.a.id}`))).status, 404, 'původní člověk k ní ztratil přístup');
+    assert.equal((await u.S.req.get(await verejna(sql, `${CESTA}/${cizi.id}`))).status, 200, 'nový vidí celý systém');
 
     // Uložit beze změny nic nepřevádí.
     const znovu = await u.P.req.post(`/nastaveni/eshopy/${sys.A.id}/poptavky`, await nastaveni());
@@ -654,7 +666,7 @@ describe('poptávky po systémech proti serveru', { skip: PRESKOCIT }, () => {
     await u.P.req.post(`/nastaveni/eshopy/${sys.A.id}/poptavky`, { ...(await nastaveni()), vyrizuje: '' });
     assert.equal((await poptavka(pop.a.id)).vyrizuje, null, 'bez člověka zůstane nepřiřazená');
     assert.equal((await poptavka(cizi.id)).vyrizuje, u.P.id);
-    assert.equal((await u.S.req.get(`${CESTA}/${pop.a.id}`)).status, 404);
+    assert.equal((await u.S.req.get(await verejna(sql, `${CESTA}/${pop.a.id}`))).status, 404);
   });
 
   test('první uložení systému bez řádku nastavení: chyba nic nezaloží, platné převede nepřiřazené', async () => {
@@ -672,6 +684,6 @@ describe('poptávky po systémech proti serveru', { skip: PRESKOCIT }, () => {
     assert.match(res.headers.get('location'), /saved=1&prevedeno=\d+/);
     assert.equal((await radek()).vyrizuje, u.S.id);
     assert.equal((await poptavka(pop.b.id)).vyrizuje, u.S.id, 'nepřiřazená poptávka systému přešla na nového');
-    assert.equal((await u.S.req.get(`${CESTA}/${pop.b.id}`)).status, 200);
+    assert.equal((await u.S.req.get(await verejna(sql, `${CESTA}/${pop.b.id}`))).status, 200);
   });
 });

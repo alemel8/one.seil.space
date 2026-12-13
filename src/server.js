@@ -14,6 +14,7 @@ import { runMigrations } from './migrate.js';
 import { PgSessionStore } from './session-store.js';
 import { matchAccessItem, isAllowed } from './access.js';
 import { strazRozsahu, overPokrytiAdres, sloupceRozsahu } from './rozsah-eshopu.js';
+import { prevodVerejnehoId, prepisOdpovedi } from './verejne-adresy.js';
 import { sestavMenu } from './menu.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -192,7 +193,12 @@ fastify.addHook('preHandler', async (request, reply) => {
 // adresy s daty bez e-shopu (403) a úpravy projektů (403). Seznamy a součty
 // filtrují routy samy (src/rozsah-eshopu.js). Ostatních lidí se netýká.
 
+// Veřejné ID v adrese (src/verejne-adresy.js): převod na id záznamu musí
+// proběhnout před strážcem rozsahu. Starou adresu přesměruje až onSend podle
+// hotové odpovědi (200), aby cizí záznam zůstal 404 i u kontrol v modulech.
+fastify.addHook('preHandler', prevodVerejnehoId(sql));
 fastify.addHook('preHandler', strazRozsahu(sql));
+fastify.addHook('onSend', prepisOdpovedi(sql));
 
 // ── Healthcheck ───────────────────────────────────────────────
 

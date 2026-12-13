@@ -21,6 +21,7 @@ import path from 'node:path';
 import postgres from 'postgres';
 import { vykresliStranku, zkontrolujDetail, hodnotyFormulare } from './pomocnici/render.js';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
+import { verejna, idZAdresy as idZVerejneAdresy } from './pomocnici/verejne.js';
 import {
   STAVY_POPTAVEK, VYROBNI_STAVY, ZALOZKY_POPTAVEK, ZDROJE_POPTAVEK, KANALY, KATEGORIE_PRILOH_POPTAVKY, LIMITY,
   stavyProEshop, posunStavu, pridejMesice, smazatPoPoZprave, normalizujPoptavku, typSouboru, bezpecnaUrl,
@@ -608,7 +609,8 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
     for (const s of soubory) fd.append('soubory', new Blob([s.buf], { type: s.mime }), s.nazev);
     return fetch(BASE + p, { method: 'POST', headers: { cookie }, body: fd, redirect: 'manual' });
   };
-  const idZAdresy = (res) => decodeURIComponent((res.headers.get('location') || '').split('?')[0].split('/').pop());
+  // Po založení vede přesměrování na adresu s veřejným ID (src/verejne-adresy.js).
+  const idZAdresy = (res) => idZVerejneAdresy(sql, res.headers.get('location'));
   const poptavkaZDb = async (id) => (await sql`SELECT * FROM poptavky WHERE id = ${id}`)[0];
 
   // Správce dostane Všechny systémy jako současní správci při nasazení (migrace 061);
@@ -691,7 +693,7 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
     assert.match(udalost.text, /telefon/);
     assert.equal(udalost.created_by, ctx.admin.id);
 
-    const html = await (await ctx.admin.req.get(`${CESTA}/${id}?saved=zalozeno`)).text();
+    const html = await (await ctx.admin.req.get(await verejna(sql, `${CESTA}/${id}?saved=zalozeno`))).text();
     assert.ok(html.includes(p.cislo) && html.includes('Poptávka založena'));
     assert.ok(html.includes(`/doklady/priloha/${priloha.id}`));
     ctx.sFotkou = { id, priloha };
@@ -743,10 +745,10 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
   test('Uložit beze změny nechá řádek být, změna stavu se zapíše do historie', async () => {
     const id = await rucniPoptavka({ jmeno: `Beze změny ${r}`, ico: '27074358', firma: 'Firma a.s.' });
     const pred = await poptavkaZDb(id);
-    const html = await (await ctx.admin.req.get(`${CESTA}/${id}?upravit=1`)).text();
+    const html = await (await ctx.admin.req.get(await verejna(sql, `${CESTA}/${id}?upravit=1`))).text();
     const pole = hodnotyFormulare(html, 'formPoptavka');
     let res = await ctx.admin.req.post(`${CESTA}/${id}`, pole);
-    assert.equal(res.headers.get('location'), `${CESTA}/${id}?saved=1`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `${CESTA}/${id}?saved=1`));
     const po = await poptavkaZDb(id);
     for (const sloupec of ['shop_id', 'typ', 'nazev', 'stav', 'jmeno', 'email', 'telefon', 'firma', 'ico', 'jazyk', 'zprava', 'vyrizuje', 'zhotovitel', 'poznamka_obsluhy', 'crm_contact_id']) {
       assert.deepEqual(po[sloupec], pred[sloupec], sloupec);
@@ -754,7 +756,7 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal(String(po.smazat_po), String(pred.smazat_po));
 
     res = await ctx.admin.req.post(`${CESTA}/${id}`, { ...pole, stav: 'domlouva_se', vyrizuje: ctx.admin.public_id, poznamka_obsluhy: 'Řádek 1\r\nŘádek 2\r\n' });
-    assert.equal(res.headers.get('location'), `${CESTA}/${id}?saved=1`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `${CESTA}/${id}?saved=1`));
     const zmena = await poptavkaZDb(id);
     assert.equal(zmena.stav, 'domlouva_se');
     assert.equal(zmena.vyrizuje, ctx.admin.id);
@@ -767,7 +769,7 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
   test('chybné uložení nic nezmění a vrátí úpravy s hláškou', async () => {
     const id = ctx.sFotkou.id;
     const pred = await poptavkaZDb(id);
-    const html = await (await ctx.admin.req.get(`${CESTA}/${id}?upravit=1`)).text();
+    const html = await (await ctx.admin.req.get(await verejna(sql, `${CESTA}/${id}?upravit=1`))).text();
     const pole = hodnotyFormulare(html, 'formPoptavka');
     for (const [zmena, kod] of [
       [{ email: '', telefon: '' }, 'kontakt'], [{ email: 'spatne' }, 'email'], [{ ico: '12345678' }, 'ico'],
@@ -775,10 +777,10 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
       [{ eshop: '999999' }, 'eshop'], [{ vyrizuje: 'neexistuje' }, 'vyrizuje'],
     ]) {
       const res = await ctx.admin.req.post(`${CESTA}/${id}`, { ...pole, ...zmena });
-      assert.equal(res.headers.get('location'), `${CESTA}/${id}?error=${kod}&upravit=1`, JSON.stringify(zmena));
+      assert.equal(res.headers.get('location'), await verejna(sql, `${CESTA}/${id}?error=${kod}&upravit=1`), JSON.stringify(zmena));
     }
     const res = await ctx.admin.req.post(`${CESTA}/${id}`, { ...pole, jmeno: '', firma: '' });
-    assert.equal(res.headers.get('location'), `${CESTA}/${id}?saved=1`, 'jméno při úpravě povinné není (web ho nevyžaduje)');
+    assert.equal(res.headers.get('location'), await verejna(sql, `${CESTA}/${id}?saved=1`), 'jméno při úpravě povinné není (web ho nevyžaduje)');
     const po = await poptavkaZDb(id);
     assert.equal(po.email, pred.email);
     assert.equal(po.jmeno, '');
@@ -793,27 +795,27 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
       VALUES (${`k-${r}`}, 'Karel', ${`Kontakt ${r}`}, ${`Kontakt-${r}@Example.invalid`}, ${firma.id}) RETURNING id`;
     uklid.kontakty.push(kontakt.id);
 
-    const pole = hodnotyFormulare(await (await ctx.admin.req.get(`${CESTA}/${id}?upravit=1`)).text(), 'formPoptavka');
+    const pole = hodnotyFormulare(await (await ctx.admin.req.get(await verejna(sql, `${CESTA}/${id}?upravit=1`))).text(), 'formPoptavka');
     await ctx.admin.req.post(`${CESTA}/${id}`, { ...pole, email: `kontakt-${r}@example.invalid` });
     let p = await poptavkaZDb(id);
     assert.equal(p.crm_contact_id, kontakt.id, 'e-mail se porovnává bez ohledu na velikost písmen');
     assert.equal(p.crm_company_id, firma.id);
 
-    const html = await (await ctx.admin.req.get(`${CESTA}/${id}?hledatKontakt=${encodeURIComponent(`Kontakt ${r}`)}`)).text();
+    const html = await (await ctx.admin.req.get(await verejna(sql, `${CESTA}/${id}?hledatKontakt=${encodeURIComponent(`Kontakt ${r}`)}`))).text();
     assert.ok(html.includes('přiřazený'), 'hledání najde i přiřazený kontakt');
     // Bez CRM, ale poptávku vidí: vyřizuje ji (jinak by dostal 404 dřív než 403).
     await sql`UPDATE poptavky SET vyrizuje = ${ctx.bezCrm.id} WHERE id = ${id}`;
     assert.equal((await ctx.bezCrm.req.post(`${CESTA}/${id}/kontakt`, { kontakt: '' })).status, 403);
-    const bezCrmHtml = await (await ctx.bezCrm.req.get(`${CESTA}/${id}?hledatKontakt=Karel`)).text();
+    const bezCrmHtml = await (await ctx.bezCrm.req.get(await verejna(sql, `${CESTA}/${id}?hledatKontakt=Karel`))).text();
     assert.ok(!bezCrmHtml.includes('name="hledatKontakt"') && !bezCrmHtml.includes(`Kontakt-${r}@`), 'bez práva na CRM nevidí hledání ani kontakty');
 
     let res = await ctx.admin.req.post(`${CESTA}/${id}/kontakt`, { kontakt: '' });
-    assert.equal(res.headers.get('location'), `${CESTA}/${id}?saved=kontakt`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `${CESTA}/${id}?saved=kontakt`));
     p = await poptavkaZDb(id);
     assert.equal(p.crm_contact_id, null);
     assert.equal(p.crm_company_id, null);
     res = await ctx.admin.req.post(`${CESTA}/${id}/kontakt`, { kontakt: 'neexistuje' });
-    assert.equal(res.headers.get('location'), `${CESTA}/${id}?error=kontaktCrm`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `${CESTA}/${id}?error=kontaktCrm`));
     await ctx.admin.req.post(`${CESTA}/${id}/kontakt`, { kontakt: kontakt.id });
     assert.equal((await poptavkaZDb(id)).crm_contact_id, kontakt.id);
     const udalosti = await sql`SELECT text FROM poptavky_udalosti WHERE poptavka_id = ${id} AND druh = 'kontakt' ORDER BY id`;
@@ -845,7 +847,7 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
     const kontaktHtml = await (await ctx.admin.req.get(`/crm/kontakty/${kontakt.id}?tab=poptavky`)).text();
     assert.match(kontaktHtml, new RegExp(`href="/crm/kontakty/${kontakt.id}\\?tab=poptavky" class="tab active" aria-current="page">Přijaté poptávky <span class="tab-pocet">2</span>`));
     for (const [i, id] of ids.entries()) {
-      assert.ok(kontaktHtml.includes(`<tr data-href="/ucetnictvi/poptavky/${id}">`) && kontaktHtml.includes(`>${cisla[i]}</a>`), `řádek ${cisla[i]}`);
+      assert.ok(kontaktHtml.includes(`<tr data-href="${await verejna(sql, `/ucetnictvi/poptavky/${id}`)}">`) && kontaktHtml.includes(`>${cisla[i]}</a>`), `řádek ${cisla[i]}`);
     }
     assert.ok(kontaktHtml.includes('>Nová</span>') && kontaktHtml.includes('>Domlouvá se</span>'), 'stav popiskem, ne klíčem');
     assert.ok(!kontaktHtml.includes('<th class="hide-mobile">Zákazník</th>'), 'u kontaktu bez sloupce Zákazník');
@@ -880,11 +882,11 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
     uklid.objednavky.push(o.id);
     await sql`UPDATE poptavky SET shop_order_id = ${o.id}, smazat_po = NULL WHERE id = ${id}`;
     const res = await ctx.admin.req.post(`${CESTA}/${id}/smazat`);
-    assert.equal(res.headers.get('location'), `${CESTA}/${id}?smazatError=objednavka`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `${CESTA}/${id}?smazatError=objednavka`));
     assert.ok(await poptavkaZDb(id), 'poptávka s objednávkou zůstala');
 
     // Uložení záznamu s objednávkou lhůtu nepíše (pole ve formuláři není).
-    const zaznam = hodnotyFormulare(await (await ctx.admin.req.get(`${CESTA}/${id}?upravit=1`)).text(), 'formPoptavka');
+    const zaznam = hodnotyFormulare(await (await ctx.admin.req.get(await verejna(sql, `${CESTA}/${id}?upravit=1`))).text(), 'formPoptavka');
     assert.ok(!('smazat_po' in zaznam));
     await ctx.admin.req.post(`${CESTA}/${id}`, zaznam);
     assert.equal((await poptavkaZDb(id)).smazat_po, null);
@@ -894,18 +896,18 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
     const id = await rucniPoptavka({ jmeno: `Přílohy ${r}` });
     let res = await multipart(ctx.admin.cookie, `${CESTA}/${id}/prilohy`, { category: 'podklad' },
       [{ buf: Buffer.from('%PDF-1.4\n%test\n'), mime: 'application/pdf', nazev: 'podklad.pdf' }]);
-    assert.equal(res.headers.get('location'), `${CESTA}/${id}?saved=prilohy`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `${CESTA}/${id}?saved=prilohy`));
     const [priloha] = await sql`SELECT id, path, category FROM attachments WHERE poptavka_id = ${id}`;
     assert.equal(priloha.category, 'podklad');
     assert.match(priloha.path, /^poptavka-[0-9a-f]{16}_/);
 
     res = await multipart(ctx.admin.cookie, `${CESTA}/${id}/prilohy`, { category: 'podklad' });
-    assert.equal(res.headers.get('location'), `${CESTA}/${id}?error=soubor`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `${CESTA}/${id}?error=soubor`));
 
     res = await ctx.admin.req.post(`${CESTA}/${ctx.sFotkou.id}/prilohy/${priloha.id}/smazat`);
     assert.equal(res.status, 404, 'přes cizí poptávku příloha smazat nejde');
     res = await ctx.admin.req.post(`${CESTA}/${id}/prilohy/${priloha.id}/smazat`);
-    assert.equal(res.headers.get('location'), `${CESTA}/${id}?saved=priloha`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `${CESTA}/${id}?saved=priloha`));
     assert.equal((await sql`SELECT COUNT(*)::int AS n FROM attachments WHERE id = ${priloha.id}`)[0].n, 0);
     assert.ok(!naDisku(priloha.path), 'soubor je pryč i z disku');
   });
@@ -965,7 +967,8 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
       INSERT INTO poptavky_pletarky (poptavka_id, pletarka_id, stav, odeslano_at)
       VALUES (${id}, ${pletarka.id}, ${stav}, NOW()) RETURNING id`)[0].id;
     const smazat = (id) => ctx.admin.req.post(`${CESTA}/${id}/smazat`);
-    const maSmazat = async (id) => (await (await ctx.admin.req.get(`${CESTA}/${id}`)).text()).includes(`action="${CESTA}/${id}/smazat"`);
+    const maSmazat = async (id) => (await (await ctx.admin.req.get(await verejna(sql, `${CESTA}/${id}`))).text())
+      .includes(`action="${await verejna(sql, `${CESTA}/${id}/smazat`)}"`);
     const PROC = 'Poptávka byla rozeslána pletařkám a některá z nich na ni čeká nebo ji plete. Nejdřív ji zrušte (stav Zrušená), pletařky dostanou zprávu.';
 
     const id = await rucniPoptavka({ jmeno: `Pletařky ${r}` });
@@ -973,15 +976,15 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
     const o = await oslov(id, 'nabidla');
     assert.equal(await maSmazat(id), false, 'detail Smazat nenabídne');
     let res = await smazat(id);
-    assert.equal(res.headers.get('location'), `${CESTA}/${id}?smazatError=pletarky`);
-    const html = await (await ctx.admin.req.get(`${CESTA}/${id}?smazatError=pletarky`)).text();
+    assert.equal(res.headers.get('location'), await verejna(sql, `${CESTA}/${id}?smazatError=pletarky`));
+    const html = await (await ctx.admin.req.get(await verejna(sql, `${CESTA}/${id}?smazatError=pletarky`))).text();
     assert.ok(html.includes(`Poptávka se nesmazala: ${PROC}`));
     assert.ok(await poptavkaZDb(id), 'poptávka zůstala');
 
     // Stav Zrušená: oslovení se uzavře v transakci uložení, událost s id; pak smazat jde.
-    const pole = hodnotyFormulare(await (await ctx.admin.req.get(`${CESTA}/${id}?upravit=1`)).text(), 'formPoptavka');
+    const pole = hodnotyFormulare(await (await ctx.admin.req.get(await verejna(sql, `${CESTA}/${id}?upravit=1`))).text(), 'formPoptavka');
     res = await ctx.admin.req.post(`${CESTA}/${id}`, { ...pole, stav: 'zrusena' });
-    assert.equal(res.headers.get('location'), `${CESTA}/${id}?saved=1`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `${CESTA}/${id}?saved=1`));
     assert.equal((await sql`SELECT stav FROM poptavky_pletarky WHERE id = ${o}`)[0].stav, 'zrusena');
     const [u] = await sql`
       SELECT text, detail, created_by FROM poptavky_udalosti WHERE poptavka_id = ${id} AND druh = 'pletarky' ORDER BY id LIMIT 1`;
@@ -1001,7 +1004,7 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
     // Vybraná pletařka: smazat nejde, dokud poptávka není hotová (zakázka skončila).
     const hotova = await rucniPoptavka({ jmeno: `Hotová ${r}` });
     await oslov(hotova, 'vybrana');
-    assert.equal((await smazat(hotova)).headers.get('location'), `${CESTA}/${hotova}?smazatError=pletarky`);
+    assert.equal((await smazat(hotova)).headers.get('location'), await verejna(sql, `${CESTA}/${hotova}?smazatError=pletarky`));
     await sql`UPDATE poptavky SET stav = 'hotova' WHERE id = ${hotova}`;
     assert.equal(await maSmazat(hotova), true);
     assert.equal((await smazat(hotova)).headers.get('location'), `${CESTA}?smazano=1`);
@@ -1035,7 +1038,7 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
 
     const re = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const id = await rucniPoptavka({ eshop: String(shop.id), jmeno: `Karta ${r}` }, [{ buf: PNG, mime: 'image/png', nazev: 'predloha.png' }]);
-    const url = `${CESTA}/${encodeURIComponent(id)}`;
+    const url = await verejna(sql, `${CESTA}/${encodeURIComponent(id)}`);
     const na = (dotaz) => `${url}?${dotaz}#pletarky`;
     const stranka = async (u = ctx.admin, dotaz = '') => (await u.req.get(`${url}${dotaz}`)).text();
     const karta = (html) => {
@@ -1185,7 +1188,7 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
 
     // E-shop bez výrobních kroků: karta není a akce vrátí hlášku nahoru.
     const web = await rucniPoptavka({ eshop: String(ctx.web), jmeno: `Bez kroků ${r}` });
-    const urlWeb = `${CESTA}/${encodeURIComponent(web)}`;
+    const urlWeb = await verejna(sql, `${CESTA}/${encodeURIComponent(web)}`);
     assert.ok(!(await (await ctx.admin.req.get(urlWeb)).text()).includes('id="pletarky"'));
     res = await ctx.admin.req.post(`${urlWeb}/pletarky/rozeslat`);
     assert.equal(res.headers.get('location'), `${urlWeb}?error=pletarky-bez-pletarek`);
@@ -1223,9 +1226,9 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
               ${['nabidla', 'odmitla'].includes(stav) ? new Date() : null})
       RETURNING id`)[0].id);
     const ulozStav = async (id, stav) => {
-      const pole = hodnotyFormulare(await (await ctx.admin.req.get(`${CESTA}/${id}?upravit=1`)).text(), 'formPoptavka');
+      const pole = hodnotyFormulare(await (await ctx.admin.req.get(await verejna(sql, `${CESTA}/${id}?upravit=1`))).text(), 'formPoptavka');
       const res = await ctx.admin.req.post(`${CESTA}/${id}`, { ...pole, stav });
-      assert.equal(res.headers.get('location'), `${CESTA}/${id}?saved=1`);
+      assert.equal(res.headers.get('location'), await verejna(sql, `${CESTA}/${id}?saved=1`));
     };
     const stav = async (oid) => (await sql`SELECT stav FROM poptavky_pletarky WHERE id = ${oid}`)[0].stav;
     const udalosti = (id) => sql`
@@ -1265,7 +1268,7 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
     await ulozStav(z, 'zrusena');
     assert.deepEqual([await stav(oz.a), await stav(oz.b)], ['zrusena', 'odmitla']);
     await ulozStav(z, 'nova');
-    const url = `${CESTA}/${encodeURIComponent(z)}`;
+    const url = await verejna(sql, `${CESTA}/${encodeURIComponent(z)}`);
     const karta = async (dotaz = '') => {
       const html = await (await ctx.admin.req.get(`${url}${dotaz}`)).text();
       const od = html.indexOf('id="pletarky"');

@@ -39,12 +39,13 @@
 <div class="hlaska hlaska-chyba" role="alert">Doklad se nesmazal: <%= chybaSmazani %></div>
 <% } %>
 
-<div style="display:grid;grid-template-columns:2fr 1fr;gap:24px;align-items:start;">
+<%# Karty pod sebou přes celou šířku, nikdy dvě vedle sebe. %>
+<div style="display:flex;flex-direction:column;gap:20px;">
 
-  <!-- Levý sloupec -->
-  <div style="min-width:0;">
+  <!-- Údaje faktury -->
+  <div style="display:flex;flex-direction:column;gap:20px;min-width:0;">
     <!-- Informace -->
-    <div class="card" style="margin-bottom:20px;">
+    <div class="card">
       <div class="card-header" style="display:flex;justify-content:space-between;">
         <strong>Detail faktury</strong>
         <span style="color:var(--text-muted);font-size:13px;">#<%= invoice.id %></span>
@@ -76,7 +77,7 @@
 
     <% if (locals.retez) { %>
     <!-- Navázané doklady: objednávka z poptávky nebo nabídky (src/navazane-doklady.js) -->
-    <div class="card" style="margin-bottom:20px;" id="navazane">
+    <div class="card" id="navazane">
       <div class="card-header"><strong>Navázané doklady</strong></div>
       <div class="card-body"><%- include('../../includes/navazane-doklady', { retez }) %></div>
     </div>
@@ -84,7 +85,7 @@
 
     <% if (order) { %>
     <!-- Platba a doprava z objednávky -->
-    <div class="card" style="margin-bottom:20px;">
+    <div class="card">
       <div class="card-header">Platba &amp; doprava</div>
       <div class="card-body" style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
         <div>
@@ -107,7 +108,7 @@
 
     <!-- Položky -->
     <% if (items.length > 0) { %>
-    <div class="card" style="margin-bottom:20px;">
+    <div class="card">
       <div class="card-header"><strong>Položky faktury</strong></div>
       <div class="table-wrapper">
         <table class="data-table" style="margin:0;">
@@ -134,8 +135,8 @@
     <% } %>
   </div>
 
-  <!-- Pravý sloupec: souhrn -->
-  <div style="display:flex;flex-direction:column;gap:16px;min-width:0;">
+  <!-- Souhrn, akce a upomínky -->
+  <div style="display:flex;flex-direction:column;gap:20px;min-width:0;">
     <div class="card">
       <div class="card-header"><strong>Rekapitulace</strong></div>
       <div class="card-body">
@@ -170,27 +171,28 @@
 
     <div class="card">
       <div class="card-header"><strong>Akce</strong></div>
-      <div class="card-body" style="display:flex;flex-direction:column;gap:8px;">
-        <a href="/ucetnictvi/vydane-faktury/<%= invoice.id %>/pdf" target="_blank" class="btn btn-outline" style="width:100%;text-align:center;">
+      <%# Na celé šířce tlačítka v řádku, poznámka na vlastním řádku. %>
+      <div class="card-body" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
+        <a href="/ucetnictvi/vydane-faktury/<%= invoice.id %>/pdf" target="_blank" class="btn btn-outline">
           📄 Stáhnout PDF
         </a>
-        <button class="btn btn-ghost" data-modal-open="modalEmail" style="width:100%;">✉️ Odeslat emailem</button>
+        <button class="btn btn-ghost" data-modal-open="modalEmail">✉️ Odeslat emailem</button>
         <%# Dobírku zákazník platí dopravci a peníze posílá Zásilkovna – „po
             splatnosti“ u ní znamená nespárovanou dobírku, ne dluh zákazníka.
             Server upomínku k dobírce odmítne i tak (deliverReminder()). %>
         <% if (invoice.status === 'Po splatnosti' && order && order.payment_method === 'Dobírka') { %>
-        <p style="margin:0;font-size:12px;color:var(--text-muted);line-height:1.5;">Dobírka se neupomíná – spárujte ji s platbou od Zásilkovny, nebo objednávku stornujte, pokud se zásilka vrátila.</p>
+        <p style="flex-basis:100%;margin:0;font-size:12px;color:var(--text-muted);line-height:1.5;">Dobírka se neupomíná – spárujte ji s platbou od Zásilkovny, nebo objednávku stornujte, pokud se zásilka vrátila.</p>
         <% } else if (invoice.status === 'Po splatnosti') { %>
-        <button class="btn btn-ghost" data-modal-open="modalUpominka" style="width:100%;color:var(--ton-varovani-text);">⚠️ Odeslat upomínku</button>
+        <button class="btn btn-ghost" data-modal-open="modalUpominka" style="color:var(--ton-varovani-text);">⚠️ Odeslat upomínku</button>
         <% } %>
-        <button class="btn btn-ghost" data-modal-open="modalStatus" style="width:100%;">🔄 Změnit stav</button>
-        <button class="btn btn-ghost" data-modal-open="modalEdit" style="width:100%;">✏️ Upravit fakturu</button>
-        <% if (lzeDuplikovat) { %><a href="/ucetnictvi/vydane-faktury?duplikovat=<%= invoice.id %>" class="btn btn-ghost" style="width:100%;text-align:center;">📑 Duplikovat fakturu</a><% } %>
+        <button class="btn btn-ghost" data-modal-open="modalStatus">🔄 Změnit stav</button>
+        <button class="btn btn-ghost" data-modal-open="modalEdit">✏️ Upravit fakturu</button>
+        <% if (lzeDuplikovat) { %><a href="/ucetnictvi/vydane-faktury?duplikovat=<%= invoice.id %>" class="btn btn-ghost">📑 Duplikovat fakturu</a><% } %>
         <% if (nelzeSmazat) { %>
-        <p style="margin:0;font-size:12px;color:var(--text-muted);line-height:1.5;">Smazat nejde. <%= nelzeSmazat %></p>
+        <p style="flex-basis:100%;margin:0;font-size:12px;color:var(--text-muted);line-height:1.5;">Smazat nejde. <%= nelzeSmazat %></p>
         <% } else { %>
         <form method="post" action="/ucetnictvi/vydane-faktury/<%= invoice.id %>/smazat" data-potvrdit="<%= potvrzeniSmazani %>" onsubmit="return confirm(this.dataset.potvrdit)">
-          <button type="submit" class="btn btn-ghost" style="width:100%;color:var(--danger);">🗑 Smazat doklad</button>
+          <button type="submit" class="btn btn-ghost" style="color:var(--danger);">🗑 Smazat doklad</button>
         </form>
         <% } %>
       </div>

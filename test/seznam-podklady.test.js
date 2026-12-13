@@ -13,7 +13,9 @@ import { overSeznam, odkazStrany } from './pomocnici/seznamy.js';
 import { mzdyPrehled, osobniUcet } from '../src/hr.js';
 
 const kc = (n) => n.toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const detailPodkladu = (id) => `/ucetnictvi/vydane-objednavky/${id}`;
+// Detail má v adrese veřejné ID (src/verejne-adresy.js); mapu id → public_id plní before().
+const VEREJNE_ID = new Map();
+const detailPodkladu = (id) => `/ucetnictvi/vydane-objednavky/${VEREJNE_ID.get(id) ?? id}`;
 const pocetNa = (html, ids) => ids.filter(id => html.includes(`${detailPodkladu(id)}"`)).length;
 
 // Průchod stránkami shodu v klíči řazení odhalí jen náhodou, proto i kontrola zdrojů.
@@ -63,6 +65,7 @@ describe('fakturační podklady a osobní účet', { skip: PRESKOCIT }, () => {
       radky.push({ id, user_id: petr.id, report_date: '2026-03-15', title: `Cizí ${r} ${i}`, total_amount: 1000, status: 'fakturovano' });
     }
     await sql`INSERT INTO hr_work_reports ${sql(radky)}`;
+    for (const x of await sql`SELECT id, public_id FROM hr_work_reports WHERE id = ANY(${radky.map((x) => x.id)})`) VEREJNE_ID.set(x.id, x.public_id);
 
     await sql`INSERT INTO hr_payroll_items ${sql(Array.from({ length: POCET }, (_, i) => {
       const id = `sk-${r}-pl${String(i).padStart(3, '0')}`;
@@ -157,8 +160,9 @@ describe('fakturační podklady a osobní účet', { skip: PRESKOCIT }, () => {
 
     test('řádek je skutečný odkaz a detail má návrat na seznam a stav česky', async () => {
       const stranka = await html(`/ucetnictvi/vydane-objednavky?osoba=${jana.public_id}`);
-      assert.match(stranka, /<a href="\/ucetnictvi\/vydane-objednavky\/sk-[^"]+" class="radek-odkaz">/);
-      assert.match(stranka, /<tr data-href="\/ucetnictvi\/vydane-objednavky\/sk-/);
+      assert.match(stranka, /<a href="\/ucetnictvi\/vydane-objednavky\/[0-9a-f]{32}" class="radek-odkaz">/);
+      assert.match(stranka, /<tr data-href="\/ucetnictvi\/vydane-objednavky\/[0-9a-f]{32}"/);
+      assert.ok(!stranka.includes(`/ucetnictvi/vydane-objednavky/sk-${r}`), 'staré id v odkazech není');
       assert.ok(!/<tr[^>]*onclick/.test(stranka) && !stranka.includes('event.stopPropagation'), 'bez inline obsluhy');
       const detail = await html(detailPodkladu(podkladyJany[1]));
       assert.match(detail, /<a href="\/ucetnictvi\/vydane-objednavky" class="btn btn-outline" data-zpet>/);

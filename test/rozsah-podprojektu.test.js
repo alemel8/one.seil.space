@@ -17,6 +17,7 @@ import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
 import { dejPodprojekty } from './pomocnici/podprojekty.js';
+import { verejna } from './pomocnici/verejne.js';
 import { isAllowed, VERZE_KATALOGU } from '../src/access.js';
 import {
   jeOmezeny, pravidloAdresy, rozsahEshopu, rozsahPodprojektu, vidiPodprojekt,
@@ -89,6 +90,22 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
   }
 
   const text = async (res) => ({ status: res.status, body: await res.text() });
+
+  // Objednávka má v adrese veřejné ID (src/verejne-adresy.js): stará adresa
+  // svého záznamu přesměruje na veřejnou a ta se otevře.
+  async function otevre(http, stara, popis) {
+    const nova = await verejna(sql, stara);
+    assert.notEqual(nova, stara, `${stara} má veřejnou adresu`);
+    const res = await http.get(stara);
+    assert.equal(res.status, 302, popis);
+    assert.equal(res.headers.get('location'), nova, popis);
+    assert.equal((await http.get(nova)).status, 200, `${popis} (${nova})`);
+  }
+  // Cizí záznam je nenalezený pod starou i veřejnou adresou.
+  async function nenalezeny(http, stara, popis) {
+    assert.equal((await http.get(stara)).status, 404, popis);
+    assert.equal((await http.get(await verejna(sql, stara))).status, 404, `${popis} (veřejná adresa)`);
+  }
 
   before(async () => {
     sql = postgres(lokalniDatabaze(), { max: 2, onnotice: () => {} });
@@ -199,10 +216,10 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
   });
 
   test('data modulů plynou z e-shopu podprojektu', async () => {
-    assert.equal((await omezenyA.http.get(`/ucetnictvi/objednavky/${id('oA')}`)).status, 200);
-    assert.equal((await omezenyA.http.get(`/ucetnictvi/objednavky/${id('oB')}`)).status, 404);
-    assert.equal((await bezPodprojektu.http.get(`/ucetnictvi/objednavky/${id('oA')}`)).status, 404);
-    assert.equal((await adminSVlajkou.http.get(`/ucetnictvi/objednavky/${id('oB')}`)).status, 200);
+    await otevre(omezenyA.http, `/ucetnictvi/objednavky/${id('oA')}`, 'svůj podprojekt');
+    await nenalezeny(omezenyA.http, `/ucetnictvi/objednavky/${id('oB')}`, 'cizí e-shop');
+    await nenalezeny(bezPodprojektu.http, `/ucetnictvi/objednavky/${id('oA')}`, 'bez podprojektu');
+    await otevre(adminSVlajkou.http, `/ucetnictvi/objednavky/${id('oB')}`, 'správce s vlajkou');
     assert.equal((await omezenyA.http.get('/monitoring')).status, 403, 'Monitoring celé firmy');
   });
 
@@ -228,8 +245,8 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     assert.deepEqual(vyber.map((v) => v.project_item_id), [id('iC')], 'neznámý podprojekt se zahodí');
     assert.equal((await novacek.http.get(`/projekty/${id('p2')}`)).status, 200);
     assert.equal((await novacek.http.get(`/projekty/${id('p1')}`)).status, 404);
-    assert.equal((await novacek.http.get(`/ucetnictvi/objednavky/${id('oB')}`)).status, 200, 'e-shop B z podprojektu iC');
-    assert.equal((await novacek.http.get(`/ucetnictvi/objednavky/${id('oA')}`)).status, 404);
+    await otevre(novacek.http, `/ucetnictvi/objednavky/${id('oB')}`, 'e-shop B z podprojektu iC');
+    await nenalezeny(novacek.http, `/ucetnictvi/objednavky/${id('oA')}`, 'e-shop A');
 
     await spravce.http.post('/lide/pristupy', {
       acc_verze: VERZE_KATALOGU, acc_user: String(adminSVlajkou.id),

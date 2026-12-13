@@ -16,6 +16,7 @@ import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
 import { dejPodprojekty, projektSEshopy } from './pomocnici/podprojekty.js';
+import { verejna } from './pomocnici/verejne.js';
 import { isAllowed, VERZE_KATALOGU } from '../src/access.js';
 import {
   PRAVIDLA_ADRES, jeOmezeny, overPokrytiAdres, pravidloAdresy, rozsahEshopu, vidiEshop,
@@ -85,6 +86,24 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
 
   const text = async (res) => ({ status: res.status, body: await res.text() });
 
+  // Detail v Účetnictví má v adrese veřejné ID (src/verejne-adresy.js): stará
+  // adresa svého záznamu přesměruje na veřejnou a ta se otevře. CRM beze změny.
+  async function otevre(http, stara, popis) {
+    const nova = await verejna(sql, stara);
+    if (nova !== stara) {
+      const res = await http.get(stara);
+      assert.equal(res.status, 302, popis);
+      assert.equal(res.headers.get('location'), nova, popis);
+    }
+    assert.equal((await http.get(nova)).status, 200, `${popis} (${nova})`);
+  }
+  // Cizí záznam je nenalezený pod starou i veřejnou adresou, přesměrování ID neprozradí.
+  async function nenalezeny(http, stara, popis) {
+    assert.equal((await http.get(stara)).status, 404, popis);
+    const nova = await verejna(sql, stara);
+    if (nova !== stara) assert.equal((await http.get(nova)).status, 404, `${popis} (${nova})`);
+  }
+
   before(async () => {
     sql = postgres(lokalniDatabaze(), { max: 2, onnotice: () => {} });
     await serverBezi();
@@ -135,14 +154,14 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     for (const [k, cesta] of Object.entries(detaily)) {
       const svuj = cesta + id(k);
       const ciziZaznam = cesta + id(k.replace('A', 'B'));
-      assert.equal((await osami.http.get(svuj)).status, 200, svuj);
-      assert.equal((await osami.http.get(ciziZaznam)).status, 404, ciziZaznam);
-      assert.equal((await cizi.http.get(svuj)).status, 404, `${svuj} pro e-shop B`);
-      assert.equal((await prazdny.http.get(svuj)).status, 404, `${svuj} s prázdným výběrem`);
-      assert.equal((await spravce.http.get(ciziZaznam)).status, 200, `${ciziZaznam} bez omezení`);
+      await otevre(osami.http, svuj, svuj);
+      await nenalezeny(osami.http, ciziZaznam, ciziZaznam);
+      await nenalezeny(cizi.http, svuj, `${svuj} pro e-shop B`);
+      await nenalezeny(prazdny.http, svuj, `${svuj} s prázdným výběrem`);
+      await otevre(spravce.http, ciziZaznam, `${ciziZaznam} bez omezení`);
     }
-    assert.equal((await osami.http.get(`/ucetnictvi/prijate-faktury/${id('p0')}`)).status, 404, 'přijatá bez e-shopu');
-    assert.equal((await spravce.http.get(`/ucetnictvi/prijate-faktury/${id('p0')}`)).status, 200);
+    await nenalezeny(osami.http, `/ucetnictvi/prijate-faktury/${id('p0')}`, 'přijatá bez e-shopu');
+    await otevre(spravce.http, `/ucetnictvi/prijate-faktury/${id('p0')}`, 'přijatá bez e-shopu pro správce');
   });
 
   test('akce nad cizím záznamem neprojde', async () => {
@@ -176,9 +195,15 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     const res = await osami.http.get(`/api/hledat?q=${r}`);
     assert.equal(res.status, 200);
     const body = await res.text();
-    // Přijaté mají ve výsledku interní číslo, proto se hledá podle id v odkazu.
-    for (const k of ['oA', 'vA', 'pA', 'cA', 'fA']) assert.ok(body.includes(id(k)), `${k} ${body}`);
-    for (const k of ['oB', 'vB', 'pB', 'p0', 'cB', 'fB']) assert.ok(!body.includes(id(k)), k);
+    // Přijaté mají ve výsledku interní číslo, proto se hledá podle odkazu.
+    // Odkaz do Účetnictví má veřejné ID, do CRM id záznamu.
+    const cesty = { o: '/ucetnictvi/objednavky/', v: '/ucetnictvi/vydane-faktury/', p: '/ucetnictvi/prijate-faktury/', c: '/crm/kontakty/', f: '/crm/firmy/' };
+    const odkaz = (k) => verejna(sql, cesty[k[0]] + id(k));
+    for (const k of ['oA', 'vA', 'pA', 'cA', 'fA']) assert.ok(body.includes(`"${await odkaz(k)}"`), `${k} ${body}`);
+    for (const k of ['oB', 'vB', 'pB', 'p0', 'cB', 'fB']) {
+      assert.ok(!body.includes(id(k)), k);
+      assert.ok(!body.includes((await odkaz(k)).split('/').pop()), `${k} ani veřejným ID`);
+    }
   });
 
   test('cizí e-shop v adrese je nenalezený, sekce bez e-shopu odepřené', async () => {
@@ -206,8 +231,8 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal(u.jen_vybrane_eshopy, true);
     const vyber = await sql`SELECT project_item_id FROM user_podprojekty WHERE user_id = ${novacek.id}`;
     assert.deepEqual(vyber.map((v) => v.project_item_id), [podprojekt.get(shopA.id)]);
-    assert.equal((await novacek.http.get(`/ucetnictvi/objednavky/${id('oB')}`)).status, 404);
-    assert.equal((await novacek.http.get(`/ucetnictvi/objednavky/${id('oA')}`)).status, 200);
+    await nenalezeny(novacek.http, `/ucetnictvi/objednavky/${id('oB')}`, 'cizí objednávka');
+    await otevre(novacek.http, `/ucetnictvi/objednavky/${id('oA')}`, 'svá objednávka');
 
     // Bez zaškrtnutí „Jen vybrané“ se výběr nepoužije a vlajka spadne.
     await spravce.http.post('/lide/pristupy', {
@@ -216,7 +241,7 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     });
     const [po] = await sql`SELECT jen_vybrane_eshopy FROM users WHERE id = ${novacek.id}`;
     assert.equal(po.jen_vybrane_eshopy, false);
-    assert.equal((await novacek.http.get(`/ucetnictvi/objednavky/${id('oB')}`)).status, 200);
+    await otevre(novacek.http, `/ucetnictvi/objednavky/${id('oB')}`, 'bez vlajky i objednávka e-shopu B');
   });
 
   test('stránka Přístupů ukáže podprojekty s e-shopem', async () => {

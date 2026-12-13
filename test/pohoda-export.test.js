@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
+import { verejna } from './pomocnici/verejne.js';
 
 describe('export přijatých faktur do POHODY', { skip: PRESKOCIT }, () => {
   const r = crypto.randomBytes(4).toString('hex').toUpperCase();
@@ -71,7 +72,8 @@ describe('export přijatých faktur do POHODY', { skip: PRESKOCIT }, () => {
   test('detail nové faktury ukáže, co export převezme', async () => {
     // Interní číslo PF26-… přidělí přijaté faktuře trigger (migrace 047).
     const [{ cislo }] = await sql`SELECT COALESCE(internal_number, number) AS cislo FROM accounting_invoices WHERE id = ${historie}`;
-    const html = await (await req.get(`/ucetnictvi/prijate-faktury/${nova}`)).text();
+    // Detail má v adrese veřejné ID, GET se starým id jen přesměruje (src/verejne-adresy.js).
+    const html = await (await req.get(await verejna(sql, `/ucetnictvi/prijate-faktury/${nova}`))).text();
     assert.ok(html.includes(`11Fp (jako ${cislo})`), 'předkontace ze vzoru s číslem faktury, odkud je');
     assert.ok(html.includes(`bez (jako ${cislo})`), 'členění ze vzoru');
   });

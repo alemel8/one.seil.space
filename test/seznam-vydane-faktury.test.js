@@ -18,7 +18,13 @@ import { strankovani } from '../src/strankovani.js';
 const SEZNAM = '/ucetnictvi/vydane-faktury';
 // Zálohové faktury mají vlastní adresu, detail ale bydlí pod Vydanými.
 const ZALOHOVE = '/ucetnictvi/zalohove-faktury';
-const detail = (id) => `${SEZNAM}/${id}`;
+// Detail má v adrese veřejné ID (src/verejne-adresy.js); testy znají id, mapu
+// id → public_id plní po vložení faktur `zapamatujVerejne`.
+const VEREJNE_ID = new Map();
+const detail = (id) => `${SEZNAM}/${VEREJNE_ID.get(id) ?? id}`;
+async function zapamatujVerejne(sql, ids) {
+  for (const x of await sql`SELECT id, public_id FROM accounting_invoices WHERE id = ANY(${ids})`) VEREJNE_ID.set(x.id, x.public_id);
+}
 const STATUSES_ISSUED = ['Nezaplacena', 'Zaplacena', 'Po splatnosti', 'Storno'];
 
 describe('šablona seznamu bez serveru', () => {
@@ -132,6 +138,7 @@ describe('seznam vydaných a zálohových faktur', { skip: PRESKOCIT }, () => {
     vydane.push(...radkyVydane.map(x => x.id));
     zalohove.push(...radkyZalohove.map(x => x.id));
     await sql`INSERT INTO accounting_invoices ${sql([...radkyVydane, ...radkyZalohove])}`;
+    await zapamatujVerejne(sql, [...vydane, ...zalohove]);
   });
 
   after(async () => {
@@ -346,8 +353,11 @@ describe('seznam vydaných a zálohových faktur', { skip: PRESKOCIT }, () => {
 
   test('řádek je odkaz, stav má tón, žádná obsluha na řádku', async () => {
     const stranka = await html(`${SEZNAM}?q=${r}`);
-    assert.match(stranka, new RegExp(`<tr data-href="${SEZNAM}/sv-${r}-`));
-    assert.match(stranka, new RegExp(`<a href="${SEZNAM}/sv-${r}-[^"]+" class="radek-odkaz">`));
+    // První strana nemusí začínat vydane[0]: stačí, že řádky vedou na veřejné adresy těchto faktur.
+    const radek = new RegExp(`<tr data-href="(${SEZNAM}/[0-9a-f]{32})"`).exec(stranka);
+    assert.ok(radek && vydane.some((id) => detail(id) === radek[1]), 'řádek vede na veřejnou adresu');
+    assert.ok(stranka.includes(`<a href="${radek[1]}" class="radek-odkaz">`));
+    assert.ok(!stranka.includes(`${SEZNAM}/sv-${r}-`), 'staré id v odkazech není');
     assert.ok(stranka.includes('class="badge badge-ok">Zaplacena'));
     assert.ok(stranka.includes('class="badge badge-varovani">Nezaplacena'));
     assert.ok(!stranka.includes('clickable-row'));
@@ -401,7 +411,8 @@ describe('seznam vydaných a zálohových faktur', { skip: PRESKOCIT }, () => {
       await sql`INSERT INTO accounting_invoices (id, type, number, supplier, status, issue_date, amount, vat_amount, total_amount, currency)
         VALUES (${id}, 'received', ${`SP${r}`}, 'Dodavatel', 'Storno', '2026-01-15', 1, 0, 1, 'CZK')`;
       try {
-        const stranka = await html(`/ucetnictvi/prijate-faktury/${id}`);
+        const [{ public_id: verejne }] = await sql`SELECT public_id FROM accounting_invoices WHERE id = ${id}`;
+        const stranka = await html(`/ucetnictvi/prijate-faktury/${verejne}`);
         assert.ok(stranka.includes('class="badge badge-neutral" style="font-size:13px;">Storno'));
         assert.ok(stranka.includes('data-zpet'));
       } finally {
@@ -552,7 +563,7 @@ describe('seznam vydaných a zálohových faktur', { skip: PRESKOCIT }, () => {
         page.click('tbody tr td:nth-child(2)'),
       ]);
       assert.equal(navigace.status(), 200);
-      assert.match(page.url(), new RegExp(`${SEZNAM}/sz-${r}-`));
+      assert.ok(zalohove.some((id) => page.url().endsWith(detail(id))), page.url());
     });
 
     test('Zpět z detailu vede na stránku a filtr seznamu', async () => {

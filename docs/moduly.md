@@ -3051,7 +3051,7 @@ Zvláštnosti jednotlivých stránek:
   `POST /ucetnictvi/uctenky/:id/upravit` pro `Accept: text/html` přesměrováním
   `?error=datum&upravit=1`, jiným klientům JSON 400.
 - **Přijatá faktura**: formulář `formFaktura` je naschvál prázdný hned za
-  hlavičkou, všechna pole na kartách obou sloupců na něj míří `form=`
+  hlavičkou, všechna pole na kartách (pod sebou přes celou šířku) na něj míří `form=`
   (mezi kartami leží formuláře příloh, párování a exportu POHODA, obalit
   nejde). Rekapitulace ukazuje v zobrazení řádky Základ/DPH/K úhradě,
   v úpravách vstupy částek. `POST …/upravit` přesměruje na `?saved=1`.

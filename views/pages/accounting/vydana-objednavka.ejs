@@ -65,54 +65,7 @@
 
 <div class="vo-grid">
 
-  <div>
-    <div class="card" style="margin-bottom:20px;">
-      <div class="card-header"><h2 style="font-size:15px;font-weight:600;margin:0;">Rozpis práce a výdajů</h2></div>
-      <div class="card-body">
-        <%- include('../../includes/pole', { pole: { label: 'Rozpis práce a výdajů', name: 'breakdown', typ: 'textarea', rows: 8, form: F,
-          value: podklad.breakdown, skrytyPopisek: true, tridaHodnoty: 'pole-mono',
-          placeholder: 'Práce 135 h × 320 = 43 200,–' } }) %>
-        <% if (podklad.airtable_id && podklad.breakdown) { %>
-        <div class="jen-zobrazeni" style="margin-top:12px;font-size:12px;color:var(--text-muted);">
-          Text tak, jak byl v Airtable – záměrně se nepřepisoval do řádků,
-          aby se u starých objednávek nezkomolila čísla.
-        </div>
-        <% } %>
-      </div>
-    </div>
-
-    <div class="card" style="margin-bottom:20px;">
-      <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;">
-        <h2 style="font-size:15px;font-weight:600;margin:0;">Doklady k objednávce</h2>
-        <span style="font-size:13px;color:var(--text-muted);"><%= soubory.length %> souborů</span>
-      </div>
-      <div class="card-body">
-        <%- include('../../includes/prilohy', { soubory, KATEGORIE_PRILOH }) %>
-
-        <%# Samostatný formulář, ne součást formuláře záznamu: nahrání stránku načte
-            znovu, proto jen v zobrazení, ať nezmizí rozepsané úpravy. %>
-        <form method="post" action="<%= urlZpet %>/prilohy" enctype="multipart/form-data"
-              class="jen-zobrazeni vo-nahrat">
-          <select name="category" class="form-select" aria-label="Druh dokladu">
-            <% KATEGORIE_OBJEDNAVKY.forEach(function (k) { %>
-            <option value="<%= k %>" <%= k === 'vydajovy_doklad' ? 'selected' : '' %>><%= KATEGORIE_PRILOH[k] %></option>
-            <% }) %>
-          </select>
-          <input type="file" name="soubory" multiple required class="form-control" aria-label="Soubory">
-          <button type="submit" class="btn btn-outline">Nahrát</button>
-        </form>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="card-header"><h2 style="font-size:15px;font-weight:600;margin:0;">Poznámka</h2></div>
-      <div class="card-body">
-        <%- include('../../includes/pole', { pole: { label: 'Poznámka', name: 'notes', typ: 'textarea', rows: 3, form: F,
-          value: podklad.notes, skrytyPopisek: true } }) %>
-      </div>
-    </div>
-  </div>
-
+  <%# Základní údaje a částka k fakturaci nahoře, rozpis, doklady a poznámka pod nimi. %>
   <div>
     <div class="card" style="margin-bottom:20px;">
       <div class="card-header"><h2 style="font-size:15px;font-weight:600;margin:0;">Objednávka</h2></div>
@@ -191,14 +144,63 @@
       </div>
     </div>
   </div>
+
+  <div>
+    <div class="card" style="margin-bottom:20px;">
+      <div class="card-header"><h2 style="font-size:15px;font-weight:600;margin:0;">Rozpis práce a výdajů</h2></div>
+      <div class="card-body">
+        <%- include('../../includes/pole', { pole: { label: 'Rozpis práce a výdajů', name: 'breakdown', typ: 'textarea', rows: 8, form: F,
+          value: podklad.breakdown, skrytyPopisek: true, tridaHodnoty: 'pole-mono',
+          placeholder: 'Práce 135 h × 320 = 43 200,–' } }) %>
+        <% if (podklad.airtable_id && podklad.breakdown) { %>
+        <div class="jen-zobrazeni" style="margin-top:12px;font-size:12px;color:var(--text-muted);">
+          Text tak, jak byl v Airtable – záměrně se nepřepisoval do řádků,
+          aby se u starých objednávek nezkomolila čísla.
+        </div>
+        <% } %>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:20px;">
+      <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;">
+        <h2 style="font-size:15px;font-weight:600;margin:0;">Doklady k objednávce</h2>
+        <span style="font-size:13px;color:var(--text-muted);"><%= soubory.length %> souborů</span>
+      </div>
+      <div class="card-body">
+        <%- include('../../includes/prilohy', { soubory, KATEGORIE_PRILOH }) %>
+
+        <%# Samostatný formulář, ne součást formuláře záznamu: nahrání stránku načte
+            znovu, proto jen v zobrazení, ať nezmizí rozepsané úpravy. %>
+        <form method="post" action="<%= urlZpet %>/prilohy" enctype="multipart/form-data"
+              class="jen-zobrazeni vo-nahrat">
+          <select name="category" class="form-select" aria-label="Druh dokladu">
+            <% KATEGORIE_OBJEDNAVKY.forEach(function (k) { %>
+            <option value="<%= k %>" <%= k === 'vydajovy_doklad' ? 'selected' : '' %>><%= KATEGORIE_PRILOH[k] %></option>
+            <% }) %>
+          </select>
+          <input type="file" name="soubory" multiple required class="form-control" aria-label="Soubory">
+          <button type="submit" class="btn btn-outline">Nahrát</button>
+        </form>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header"><h2 style="font-size:15px;font-weight:600;margin:0;">Poznámka</h2></div>
+      <div class="card-body">
+        <%- include('../../includes/pole', { pole: { label: 'Poznámka', name: 'notes', typ: 'textarea', rows: 3, form: F,
+          value: podklad.notes, skrytyPopisek: true } }) %>
+      </div>
+    </div>
+  </div>
 </div>
 
 <%- include('../../includes/upravit', { paticka: true, formular: F, urlZpet }) %>
 </div>
 
 <style>
-.vo-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 24px; align-items: start; }
-@media (max-width: 900px) { .vo-grid { grid-template-columns: 1fr; } }
+/* Karty pod sebou přes celou šířku, nikdy dvě vedle sebe. */
+.vo-grid { display: flex; flex-direction: column; gap: 20px; }
+.vo-grid > div { min-width: 0; }
 .vo-nahrat { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
 .vo-nahrat .form-select { width: auto; flex: 0 0 auto; }
 .vo-nahrat .form-control { flex: 1 1 200px; min-width: 0; }

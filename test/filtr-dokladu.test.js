@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import postgres from 'postgres';
 import { filtrDokladu, rozsahObdobi } from '../src/filtr-dokladu.js';
 import { PRESKOCIT, lokalniDatabaze, prihlas, pozadavky, serverBezi } from './pomocnici/server.js';
+import { verejna } from './pomocnici/verejne.js';
 
 describe('období', () => {
   const rozsah = (obdobi, dnes = '2026-11-01') => rozsahObdobi(obdobi, dnes);
@@ -77,7 +78,11 @@ describe('seznamy dokladů s filtrem', { skip: PRESKOCIT }, () => {
     id: `fd-${r}-${id}`, type: 'received', number: `FD${r}${id}`, status: 'Nezaplacena', supplier: `Dodavatel ${r} A`,
     issue_date: '2026-10-15', amount: 100, vat_amount: 21, total_amount: 121, currency: 'CZK', notes: '', ...prepis,
   });
-  const obsahuje = async (adresa, id) => (await (await req.get(adresa)).text()).includes(id);
+  // Odkaz na detail nese veřejné ID (src/verejne-adresy.js), id faktury zůstává
+  // jen u zaškrtávátka: řádek se pozná podle id i podle veřejného ID.
+  const verejneId = new Map();
+  const radekVHtml = (html, token) => html.includes(token) || (verejneId.has(token) && html.includes(verejneId.get(token)));
+  const obsahuje = async (adresa, token) => radekVHtml(await (await req.get(adresa)).text(), token);
 
   before(async () => {
     sql = postgres(lokalniDatabaze(), { max: 2, onnotice: () => {} });
@@ -93,6 +98,7 @@ describe('seznamy dokladů s filtrem', { skip: PRESKOCIT }, () => {
       faktura('v', { type: 'issued', supplier: '', client_name: `Klient ${r}`, client_ico: '55443322', issue_date: '2026-10-02' }),
       faktura('z', { type: 'proforma', supplier: '', client_name: `Klient ${r}`, issue_date: '2026-10-03' }),
     ]) await sql`INSERT INTO accounting_invoices ${sql(radek)}`;
+    for (const f of await sql`SELECT id, public_id FROM accounting_invoices WHERE id LIKE ${`fd-${r}-%`}`) verejneId.set(f.id, f.public_id);
     const uctenka = (prepis) => ({ amount: 10, vat_amount: 0, total_amount: 10, currency: 'CZK', category: 'Ostatní', status: 'Nezaúčtována', ...prepis });
     await sql`INSERT INTO receipts ${sql(uctenka({ number: `UA${r}`, vendor: `Prodejce ${r} X`, receipt_date: '2026-10-10', pohoda_exported_at: new Date('2026-10-11T10:00:00Z') }))}`;
     await sql`INSERT INTO receipts ${sql(uctenka({ number: `UB${r}`, vendor: `Prodejce ${r} Y`, receipt_date: '2026-08-10' }))}`;
@@ -177,8 +183,8 @@ describe('seznamy dokladů s filtrem', { skip: PRESKOCIT }, () => {
   test('vydané: filtr podle klienta drží záložka a počítá ji odznak', async () => {
     const adresa = `${VYDANE}?dodavatel=${r}&obdobi=2026-10`;
     const html = await (await req.get(adresa)).text();
-    assert.ok(html.includes(`fd-${r}-v`));
-    assert.ok(!html.includes(`fd-${r}-z`), 'zálohová je na druhé záložce');
+    assert.ok(radekVHtml(html, `fd-${r}-v`));
+    assert.ok(!radekVHtml(html, `fd-${r}-z`), 'zálohová je na druhé záložce');
     assert.ok(html.includes(`href="${ZALOHOVE}?dodavatel=${r}&amp;obdobi=2026-10" class="tab"`), html.match(/zalohove-faktury[^"]*/)?.[0]);
     assert.ok(await obsahuje(`${ZALOHOVE}?dodavatel=${r}`, `fd-${r}-z`));
     assert.ok(!await obsahuje(`${ZALOHOVE}?dodavatel=${r}`, `fd-${r}-v`), 'vydaná není mezi zálohovými');
@@ -188,7 +194,9 @@ describe('seznamy dokladů s filtrem', { skip: PRESKOCIT }, () => {
 
   test('účtenky: dodavatel, období a POHODA, interní číslo v řádku', async () => {
     const [a, b] = await sql`SELECT id, internal_number FROM receipts WHERE vendor LIKE ${`Prodejce ${r}%`} ORDER BY number`;
-    const radek = (id) => `/ucetnictvi/uctenky/${id}"`;
+    // Odkaz na detail účtenky nese veřejné ID (src/verejne-adresy.js).
+    const adresy = new Map(await Promise.all([a, b].map(async (x) => [x.id, await verejna(sql, `/ucetnictvi/uctenky/${x.id}`)])));
+    const radek = (id) => `${adresy.get(id)}"`;
     assert.ok(await obsahuje(`${UCTENKY}?dodavatel=${r}&obdobi=2026-10`, radek(a.id)));
     assert.ok(!await obsahuje(`${UCTENKY}?dodavatel=${r}&obdobi=2026-10`, radek(b.id)));
     assert.ok(await obsahuje(`${UCTENKY}?dodavatel=${r}&pohoda=neodeslano`, radek(b.id)));

@@ -15,6 +15,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
+import { verejna } from './pomocnici/verejne.js';
 import { vykresliStranku } from './pomocnici/render.js';
 import { DUVODY_KROKU, retezDokladu, retezKObjednavce, sestavRetez } from '../src/navazane-doklady.js';
 import { schvalitNabidku, udajeObjednavkyZFormulare } from '../src/nabidky-objednavka.js';
@@ -269,10 +270,10 @@ describe('navázané doklady s databází', { skip: PRESKOCIT }, () => {
 
   test('karta na objednávce a zálohovce jen u napojené objednávky; běžná objednávka a faktura z webu beze změny', async () => {
     const { orderId, proforma } = await schvalena('karta');
-    const obj = await (await spravce.req.get(`/ucetnictvi/objednavky/${orderId}`)).text();
+    const obj = await (await spravce.req.get(await verejna(sql, `/ucetnictvi/objednavky/${orderId}`))).text();
     assert.ok(obj.includes('data-retez'));
     assert.ok(obj.includes('data-krok="objednavka" aria-current="true"'));
-    const zal = await (await spravce.req.get(`/ucetnictvi/vydane-faktury/${proforma.id}`)).text();
+    const zal = await (await spravce.req.get(await verejna(sql, `/ucetnictvi/vydane-faktury/${proforma.id}`))).text();
     assert.ok(zal.includes('data-retez'));
     assert.ok(!zal.includes('Zobrazit objednávku'), 'místo odkazu Z objednávky je karta');
 
@@ -282,9 +283,9 @@ describe('navázané doklady s databází', { skip: PRESKOCIT }, () => {
     const fakturaId = crypto.randomUUID();
     await sql`INSERT INTO accounting_invoices (id, type, number, order_id, shop_id) VALUES (${fakturaId}, 'issued', ${`NDW${r}`}, ${webId}, ${eshop.id})`;
     assert.equal(await retezKObjednavce(sql, spravce, { orderId: webId }, log), null);
-    const web = await (await spravce.req.get(`/ucetnictvi/objednavky/${webId}`)).text();
+    const web = await (await spravce.req.get(await verejna(sql, `/ucetnictvi/objednavky/${webId}`))).text();
     assert.ok(!web.includes('data-retez'));
-    const fWeb = await (await spravce.req.get(`/ucetnictvi/vydane-faktury/${fakturaId}`)).text();
+    const fWeb = await (await spravce.req.get(await verejna(sql, `/ucetnictvi/vydane-faktury/${fakturaId}`))).text();
     assert.ok(!fWeb.includes('data-retez'));
     assert.ok(fWeb.includes('Zobrazit objednávku'));
   });
@@ -292,7 +293,7 @@ describe('navázané doklady s databází', { skip: PRESKOCIT }, () => {
   test('koordinátorka bez objednávek a faktur vidí na nabídce jen druh a stav', async () => {
     const { n, proforma } = await schvalena('omezeny');
     const [o] = await sql`SELECT order_number FROM shop_orders WHERE id = (SELECT shop_order_id FROM nabidky WHERE id = ${n.id})`;
-    const stranka = await (await omezeny.req.get(`/ucetnictvi/vydane-nabidky/${n.id}`)).text();
+    const stranka = await (await omezeny.req.get(await verejna(sql, `/ucetnictvi/vydane-nabidky/${n.id}`))).text();
     // Jen karta řetězu: číslo objednávky zná schvalující i z karty Rozhodnutí a historie.
     const html = stranka.slice(stranka.indexOf('data-retez'), stranka.indexOf('</ol>', stranka.indexOf('data-retez')));
     assert.ok(html.length > 0);
@@ -300,6 +301,7 @@ describe('navázané doklady s databází', { skip: PRESKOCIT }, () => {
     assert.ok(!html.includes(`#${o.order_number}`), 'číslo objednávky bez práva ne');
     assert.ok(!html.includes(proforma.number), 'číslo zálohovky bez práva ne');
     assert.ok(!html.includes(`/ucetnictvi/vydane-faktury/${proforma.id}`));
+    assert.ok(!html.includes(await verejna(sql, `/ucetnictvi/vydane-faktury/${proforma.id}`)), 'ani odkaz s veřejným ID');
     assert.match(html, /Zálohová faktura<\/span>\s*<span class="retez-hlavni">\s*<span class="badge badge-varovani">Nezaplacena</);
   });
 
@@ -309,10 +311,10 @@ describe('navázané doklady s databází', { skip: PRESKOCIT }, () => {
     const pred = await retezDokladu(sql, spravce, { nabidkaId: n.id });
     assert.equal(pred.dalsi.akce.klic, 'zalohova');
     const cesta = `/ucetnictvi/vydane-nabidky/${n.id}/zalohova`;
-    assert.equal((await spravce.req.post(cesta)).headers.get('location'), `/ucetnictvi/vydane-nabidky/${n.id}?saved=zalohovaOdeslana#navazane`);
+    assert.equal((await spravce.req.post(cesta)).headers.get('location'), await verejna(sql, `/ucetnictvi/vydane-nabidky/${n.id}?saved=zalohovaOdeslana#navazane`));
     assert.equal((await sql`SELECT id FROM accounting_invoices WHERE order_id = ${orderId} AND type = 'proforma'`).length, 1);
-    assert.equal((await spravce.req.post(cesta)).headers.get('location'), `/ucetnictvi/vydane-nabidky/${n.id}?error=zalohovaUz#navazane`);
-    const html = await (await spravce.req.get(`/ucetnictvi/vydane-nabidky/${n.id}?error=zalohovaUz`)).text();
+    assert.equal((await spravce.req.post(cesta)).headers.get('location'), await verejna(sql, `/ucetnictvi/vydane-nabidky/${n.id}?error=zalohovaUz#navazane`));
+    const html = await (await spravce.req.get(await verejna(sql, `/ucetnictvi/vydane-nabidky/${n.id}?error=zalohovaUz`))).text();
     const karta = html.slice(html.indexOf('id="navazane"'));
     assert.ok(karta.includes('Zálohová faktura k objednávce už existuje.'), 'hláška je v kartě, kam stránka skočí');
 
@@ -323,6 +325,6 @@ describe('navázané doklady s databází', { skip: PRESKOCIT }, () => {
     uklid.poptavky.push(p2.id);
     const n2 = await zalozNabidku(sql, p2.id);
     assert.equal((await spravce.req.post(`/ucetnictvi/vydane-nabidky/${n2.id}/zalohova`)).headers.get('location'),
-      `/ucetnictvi/vydane-nabidky/${n2.id}?error=zalohova#navazane`);
+      await verejna(sql, `/ucetnictvi/vydane-nabidky/${n2.id}?error=zalohova#navazane`));
   });
 });

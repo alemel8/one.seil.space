@@ -15,6 +15,7 @@ import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { vykresliStranku, zkontrolujDetail } from './pomocnici/render.js';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
+import { verejna } from './pomocnici/verejne.js';
 
 // Stejné pole jako v src/routes/invoices.js – není exportované a routa tahá PDF, e-mail i Claude SDK.
 const STATUSES_RECEIVED = ['Nezaplacena', 'Zaplacena', 'Po splatnosti', 'Storno'];
@@ -56,12 +57,12 @@ test('tužka, formulář záznamu a všechny sloupce v obou režimech, bez vnoř
 test('formulář je prázdný hned za hlavičkou a každé pole se k němu hlásí přes form=', async () => {
   const html = await vykresli();
   assert.ok(html.includes(`<form method="post" action="/ucetnictvi/prijate-faktury/${invoice.id}/upravit" id="${FORMULAR}" class="upravitelne" autocomplete="off"></form>`), 'prázdný formulář záznamu');
-  assert.ok(html.indexOf(`id="${FORMULAR}"`) < html.indexOf('<!-- Levý sloupec -->'), 'leží před mřížkou karet');
+  assert.ok(html.indexOf(`id="${FORMULAR}"`) < html.indexOf('<!-- Údaje faktury -->'), 'leží před kartami');
   for (const name of SLOUPCE) {
     assert.match(html, new RegExp(`<(?:input|select|textarea)\\b[^>]*name="${name}"[^>]*form="${FORMULAR}"`), `pole ${name} má form="${FORMULAR}"`);
   }
   assert.equal((html.match(new RegExp(`form="${FORMULAR}" class="btn btn-primary upravit-ulozit"`, 'g')) || []).length, 2, 'Uložit v hlavičce i v patičce míří přes form=');
-  assert.ok(html.includes('class="upravit-paticka jen-upravy"'), 'patička Zrušit/Uložit pod levým sloupcem');
+  assert.ok(html.includes('class="upravit-paticka jen-upravy"'), 'patička Zrušit/Uložit pod kartami údajů');
   // CSS přepíná každé .pole podle data-rezim obalu, pomocná třída na mřížce není potřeba.
   assert.ok(!html.includes('<div class="upravitelne" style="display:grid'), 'mřížka karet nenese pomocnou třídu upravitelne');
 
@@ -138,6 +139,8 @@ test('předkontace z POHODY: vlastní zkratka, jinak vzor z předchozí faktury 
 });
 
 // ── Proti běžícímu serveru a lokální databázi ──────────────────
+// Detail má v adrese veřejné ID (src/verejne-adresy.js): GET se starým id jen
+// přesměruje a přesměrování po uložení míří na veřejnou adresu, proto verejna().
 
 describe('proti serveru', { skip: PRESKOCIT }, () => {
   const r = crypto.randomBytes(4).toString('hex');
@@ -169,7 +172,7 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
   });
 
   test('GET detail: zobrazení, ?upravit=1 otevře úpravy i bez JavaScriptu', async () => {
-    const res = await req.get(`/ucetnictvi/prijate-faktury/${id}`);
+    const res = await req.get(await verejna(sql, `/ucetnictvi/prijate-faktury/${id}`));
     assert.equal(res.status, 200);
     let html = await res.text();
     assert.ok(html.includes('data-rezim="zobrazeni"'), 'výchozí je zobrazení');
@@ -179,7 +182,7 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     assert.ok(html.includes(`<div class="pole-hodnota">Dodavatel ${r}</div>`), 'dodavatel jako text pole');
     assert.ok(!/<form\b[^>]*>(?:(?!<\/form>)[\s\S])*<form\b/.test(html), 'žádný vnořený formulář ani s layoutem');
 
-    html = await (await req.get(`/ucetnictvi/prijate-faktury/${id}?upravit=1`)).text();
+    html = await (await req.get(await verejna(sql, `/ucetnictvi/prijate-faktury/${id}?upravit=1`))).text();
     assert.ok(html.includes('data-rezim="upravy"'), '?upravit=1 otevře úpravy');
     assert.ok(!html.includes('data-rezim="zobrazeni"'));
   });
@@ -194,7 +197,7 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     };
     const res = await req.post(`/ucetnictvi/prijate-faktury/${id}/upravit`, telo);
     assert.equal(res.status, 302);
-    assert.equal(res.headers.get('location'), `/ucetnictvi/prijate-faktury/${id}?saved=1`, 'úspěch vrací do zobrazení bez upravit');
+    assert.equal(res.headers.get('location'), await verejna(sql, `/ucetnictvi/prijate-faktury/${id}?saved=1`), 'úspěch vrací do zobrazení bez upravit');
     const [po] = await sql`SELECT supplier, supplier_ico, notes, account_debit, vat_deductible, pohoda_predkontace, pohoda_cleneni_dph FROM accounting_invoices WHERE id = ${id}`;
     assert.equal(po.supplier, `Nový dodavatel ${r}`);
     assert.deepEqual([po.supplier_ico, po.notes, po.account_debit, po.vat_deductible], ['87654321', 'Kancelářské potřeby', '518', true]);
@@ -206,7 +209,7 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     const [stale] = await sql`SELECT pohoda_predkontace, pohoda_cleneni_dph FROM accounting_invoices WHERE id = ${id}`;
     assert.deepEqual([stale.pohoda_predkontace, stale.pohoda_cleneni_dph], ['11Fp', 'bez']);
 
-    const html = await (await req.get(`/ucetnictvi/prijate-faktury/${id}?saved=1`)).text();
+    const html = await (await req.get(await verejna(sql, `/ucetnictvi/prijate-faktury/${id}?saved=1`))).text();
     assert.ok(html.includes('data-rezim="zobrazeni"'), 'po uložení je zpět zobrazení');
     assert.match(html, /<div data-hlaska class="jen-zobrazeni" style="background:#dcfce7[^"]*">✓ Uloženo<\/div>/, 'hláška Uloženo nad zobrazením');
     assert.ok(html.includes(`<div class="pole-hodnota">Nový dodavatel ${r}</div>`), 'nový dodavatel jako text pole');
@@ -220,16 +223,16 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
       const [pred] = await sql`SELECT number, notes, issue_date::text AS d FROM accounting_invoices WHERE id = ${id}`;
       let res = await req.post(`/ucetnictvi/prijate-faktury/${id}/upravit`, { number: `PF2-${r}`, supplier: ' STEJNY dodavatel ', issue_date: '2026-02-02', notes: 'jiné' });
       assert.equal(res.status, 302);
-      assert.equal(res.headers.get('location'), `/ucetnictvi/prijate-faktury/${id}?error=duplicita&upravit=1`);
+      assert.equal(res.headers.get('location'), await verejna(sql, `/ucetnictvi/prijate-faktury/${id}?error=duplicita&upravit=1`));
       for (const zmena of [{ issue_date: '' }, { issue_date: '20266-02-02' }, { issue_date: '2026-02-02', due_date: '2026-02-30' }]) {
         res = await req.post(`/ucetnictvi/prijate-faktury/${id}/upravit`, { number: `PF-${r}`, supplier: 'X', notes: 'jiné', ...zmena });
-        assert.equal(res.headers.get('location'), `/ucetnictvi/prijate-faktury/${id}?error=datum&upravit=1`, JSON.stringify(zmena));
+        assert.equal(res.headers.get('location'), await verejna(sql, `/ucetnictvi/prijate-faktury/${id}?error=datum&upravit=1`), JSON.stringify(zmena));
       }
       const [po] = await sql`SELECT number, notes, issue_date::text AS d FROM accounting_invoices WHERE id = ${id}`;
       assert.deepEqual(po, pred);
-      const html = await (await req.get(`/ucetnictvi/prijate-faktury/${id}?error=duplicita&upravit=1`)).text();
+      const html = await (await req.get(await verejna(sql, `/ucetnictvi/prijate-faktury/${id}?error=duplicita&upravit=1`))).text();
       assert.ok(html.includes('data-rezim="upravy"') && html.includes('s tímto číslem už v systému je'));
-      assert.ok(!(await (await req.get(`/ucetnictvi/prijate-faktury/${id}?error=vymysleno`)).text()).includes('<div data-hlaska style="background:var(--danger-bg)'), 'neznámý kód hlášku neukáže');
+      assert.ok(!(await (await req.get(await verejna(sql, `/ucetnictvi/prijate-faktury/${id}?error=vymysleno`))).text()).includes('<div data-hlaska style="background:var(--danger-bg)'), 'neznámý kód hlášku neukáže');
     } finally {
       await sql`DELETE FROM accounting_invoices WHERE id = ${druha}`;
     }
@@ -244,13 +247,13 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     try {
       const uloz = (radek, telo) => req.post(`/ucetnictvi/prijate-faktury/${radek}/upravit`, { number: cislo, supplier: 'Dvojice s.r.o.', issue_date: '2026-02-02', ...telo });
       let res = await uloz(id, { supplier_ico: '55555555', notes: 'jen poznámka' });
-      assert.equal(res.headers.get('location'), `/ucetnictvi/prijate-faktury/${id}?saved=1`, 'řádek s IČO');
+      assert.equal(res.headers.get('location'), await verejna(sql, `/ucetnictvi/prijate-faktury/${id}?saved=1`), 'řádek s IČO');
       res = await uloz(druha, { notes: 'jen poznámka' });
-      assert.equal(res.headers.get('location'), `/ucetnictvi/prijate-faktury/${druha}?saved=1`, 'řádek bez IČO');
+      assert.equal(res.headers.get('location'), await verejna(sql, `/ucetnictvi/prijate-faktury/${druha}?saved=1`), 'řádek bez IČO');
       res = await uloz(druha, { supplier: ' DVOJICE s.r.o. ' });
-      assert.equal(res.headers.get('location'), `/ucetnictvi/prijate-faktury/${druha}?error=duplicita&upravit=1`, 'změna klíče se hlídá');
+      assert.equal(res.headers.get('location'), await verejna(sql, `/ucetnictvi/prijate-faktury/${druha}?error=duplicita&upravit=1`), 'změna klíče se hlídá');
       res = await uloz(druha, { supplier_ico: 'cz 55555555' });
-      assert.equal(res.headers.get('location'), `/ucetnictvi/prijate-faktury/${druha}?error=duplicita&upravit=1`, 'předpona CZ je totéž IČO');
+      assert.equal(res.headers.get('location'), await verejna(sql, `/ucetnictvi/prijate-faktury/${druha}?error=duplicita&upravit=1`), 'předpona CZ je totéž IČO');
     } finally {
       await sql`UPDATE accounting_invoices SET number = ${`PF-${r}`} WHERE id = ${id}`;
       await sql`DELETE FROM accounting_invoices WHERE id = ${druha}`;
@@ -265,13 +268,13 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     try {
       const uloz = (telo) => req.post(`/ucetnictvi/prijate-faktury/${id}/upravit`, { number: cislo, issue_date: '2026-02-02', ...telo });
       let res = await uloz({ supplier: 'Druhy s.r.o.', supplier_ico: '22222222' });
-      assert.equal(res.headers.get('location'), `/ucetnictvi/prijate-faktury/${id}?saved=1`, 'různá IČO');
+      assert.equal(res.headers.get('location'), await verejna(sql, `/ucetnictvi/prijate-faktury/${id}?saved=1`), 'různá IČO');
       res = await uloz({ supplier: 'Prvni s.r.o.', supplier_ico: '22222222' });
-      assert.equal(res.headers.get('location'), `/ucetnictvi/prijate-faktury/${id}?saved=1`, 'stejný název, různá IČO: různí dodavatelé');
+      assert.equal(res.headers.get('location'), await verejna(sql, `/ucetnictvi/prijate-faktury/${id}?saved=1`), 'stejný název, různá IČO: různí dodavatelé');
       res = await uloz({ supplier: 'Kdokoli', supplier_ico: ' 111 111 11 ' });
-      assert.equal(res.headers.get('location'), `/ucetnictvi/prijate-faktury/${id}?error=duplicita&upravit=1`, 'stejné IČO');
+      assert.equal(res.headers.get('location'), await verejna(sql, `/ucetnictvi/prijate-faktury/${id}?error=duplicita&upravit=1`), 'stejné IČO');
       res = await uloz({ supplier: 'prvni S.R.O.', supplier_ico: '' });
-      assert.equal(res.headers.get('location'), `/ucetnictvi/prijate-faktury/${id}?error=duplicita&upravit=1`, 'stejný název, jedna kopie bez IČO');
+      assert.equal(res.headers.get('location'), await verejna(sql, `/ucetnictvi/prijate-faktury/${id}?error=duplicita&upravit=1`), 'stejný název, jedna kopie bez IČO');
     } finally {
       await sql`UPDATE accounting_invoices SET number = ${`PF-${r}`} WHERE id = ${id}`;
       await sql`DELETE FROM accounting_invoices WHERE id = ${druha}`;

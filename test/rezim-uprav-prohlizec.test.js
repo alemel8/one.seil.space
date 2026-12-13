@@ -17,10 +17,13 @@ import path from 'node:path';
 import postgres from 'postgres';
 import puppeteer from 'puppeteer';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi, prihlas } from './pomocnici/server.js';
+import { verejna } from './pomocnici/verejne.js';
 
 describe('režim úprav v prohlížeči', { skip: PRESKOCIT }, () => {
   const r = crypto.randomBytes(3).toString('hex');
   let sql, browser, page, session, userId, shopId, fakturaId, faktura2Id, firmaId, uctenkaId, eshop, cookie, clen;
+  // Adresy detailu s veřejným ID (src/verejne-adresy.js); v SQL zůstává id záznamu.
+  let fakturaAdr, uctenkaAdr;
   let dialogy = [];
   let odpoved = 'accept';
   const jsChyby = [];
@@ -63,6 +66,8 @@ describe('režim úprav v prohlížeči', { skip: PRESKOCIT }, () => {
       VALUES (${faktura2Id}, 'received', ${`PG-${r}`}, ${`Dodavatel ${r}`}, 1, 0, 1, 'CZK', '2026-02-02', 'Nezaplacena')`;
     [clen] = await sql`INSERT INTO users (email, password_hash, first_name, last_name, phone, position, is_admin, is_active)
       VALUES (${`rezim-clen-${r}@example.invalid`}, 'x', 'Člen', 'Týmu', '+420 777 000 111', 'Pozice', TRUE, TRUE) RETURNING id, public_id`;
+    fakturaAdr = await verejna(sql, `/ucetnictvi/prijate-faktury/${fakturaId}`);
+    uctenkaAdr = await verejna(sql, `/ucetnictvi/uctenky/${uctenkaId}`);
     firmaId = `rezimfir${r}`;
     await sql`INSERT INTO crm_companies (id, name, company_type, ico, website) VALUES (${firmaId}, ${`Firma ${r}`}, 'Zákazník', '12345678', 'https://firma.example.invalid')`;
 
@@ -139,7 +144,7 @@ describe('režim úprav v prohlížeči', { skip: PRESKOCIT }, () => {
     assert.equal(await rezim(), 'zobrazeni');
     assert.deepEqual(dialogy, [], 'bez změn se neptá');
 
-    await jdi(`/ucetnictvi/prijate-faktury/${fakturaId}`);
+    await jdi(`${fakturaAdr}`);
     await otevrit();
     await page.click('.page-header-akce [data-modal-open="modalStatus"]');
     await pauza(400);
@@ -185,7 +190,7 @@ describe('režim úprav v prohlížeči', { skip: PRESKOCIT }, () => {
   });
 
   test('přijatá faktura: pole přes form= se odešlou z patičky a modal po zavření křížkem vrátí scroll', async () => {
-    await jdi(`/ucetnictvi/prijate-faktury/${fakturaId}`);
+    await jdi(`${fakturaAdr}`);
     await page.click('.page-header-akce [data-modal-open="modalStatus"]');
     await pauza(400);
     assert.equal(await page.evaluate(() => document.body.style.overflow), 'hidden');
@@ -201,12 +206,12 @@ describe('režim úprav v prohlížeči', { skip: PRESKOCIT }, () => {
     assert.equal(Number(f.amount), 100, 'částka z Rekapitulace se odeslala taky');
     assert.equal(f.supplier, `Dodavatel ${r}`);
     assert.equal(f.status, 'Nezaplacena');
-    assert.equal(await url(), `/ucetnictvi/prijate-faktury/${fakturaId}?saved=1`);
+    assert.equal(await url(), `${fakturaAdr}?saved=1`);
     assert.equal(await rezim(), 'zobrazeni');
   });
 
   test('účtenka: Zrušit po Reprezentaci odemkne odpočet a další uložení ho nevypne', async () => {
-    await jdi(`/ucetnictvi/uctenky/${uctenkaId}`);
+    await jdi(`${uctenkaAdr}`);
     await otevrit();
     await page.select('#rdCategory', 'Reprezentace');
     await pauza();
@@ -224,7 +229,7 @@ describe('režim úprav v prohlížeči', { skip: PRESKOCIT }, () => {
   });
 
   test('účtenka: Reprezentace a zpět vrátí volbu odpočtu, Zrušit vrátí uloženou', async () => {
-    await jdi(`/ucetnictvi/uctenky/${uctenkaId}`);
+    await jdi(`${uctenkaAdr}`);
     await otevrit();
     await page.select('#rdCategory', 'Reprezentace');
     await page.select('#rdCategory', 'Kancelář');
@@ -383,20 +388,20 @@ describe('režim úprav v prohlížeči', { skip: PRESKOCIT }, () => {
   });
 
   test('duplicitní číslo faktury: hláška a všechna pole přes form= zůstanou rozepsaná', async () => {
-    await jdi(`/ucetnictvi/prijate-faktury/${fakturaId}`);
+    await jdi(`${fakturaAdr}`);
     await otevrit();
     await page.$eval('input[name="number"]', (el, v) => { el.value = v; }, `PG-${r}`);
     await page.$eval('textarea[name="notes"]', el => { el.value = 'rozepsaná poznámka\ndruhý řádek'; });
     await page.$eval('input[name="amount"]', el => { el.value = '555.5'; });
     await klikANavigace('.page-header-akce .upravit-ulozit');
-    assert.equal(await url(), `/ucetnictvi/prijate-faktury/${fakturaId}?error=duplicita&upravit=1`);
+    assert.equal(await url(), `${fakturaAdr}?error=duplicita&upravit=1`);
     assert.ok((await text()).includes('s tímto číslem už v systému je'));
     assert.equal(await page.$eval('input[name="number"]', el => el.value), `PG-${r}`);
     assert.equal(await page.$eval('textarea[name="notes"]', el => el.value), 'rozepsaná poznámka\ndruhý řádek');
     assert.equal(await page.$eval('input[name="amount"]', el => el.value), '555.5');
     await page.$eval('input[name="number"]', (el, v) => { el.value = v; }, `PF-${r}`);
     await klikANavigace('.page-header-akce .upravit-ulozit');
-    assert.equal(await url(), `/ucetnictvi/prijate-faktury/${fakturaId}?saved=1`);
+    assert.equal(await url(), `${fakturaAdr}?saved=1`);
     const [f] = await sql`SELECT notes, amount FROM accounting_invoices WHERE id = ${fakturaId}`;
     assert.ok(f.notes.startsWith('rozepsaná poznámka'), f.notes);
     assert.equal(Number(f.amount), 555.5);
@@ -407,11 +412,11 @@ describe('režim úprav v prohlížeči', { skip: PRESKOCIT }, () => {
     await sql`INSERT INTO accounting_invoices (id, type, number, supplier, supplier_ico, amount, vat_amount, total_amount, currency, issue_date, status)
       VALUES (${treti}, 'received', ${`PG3-${r}`}, 'Cizi dodavatel', '99999999', 1, 0, 1, 'CZK', '2026-02-02', 'Nezaplacena')`;
     try {
-      await jdi(`/ucetnictvi/prijate-faktury/${fakturaId}`);
+      await jdi(`${fakturaAdr}`);
       await otevrit();
       await page.$eval('input[name="number"]', (el, v) => { el.value = v; }, `PG3-${r}`);
       await klikANavigace('.page-header-akce .upravit-ulozit');
-      assert.equal(await url(), `/ucetnictvi/prijate-faktury/${fakturaId}?saved=1`);
+      assert.equal(await url(), `${fakturaAdr}?saved=1`);
       const [f] = await sql`SELECT number FROM accounting_invoices WHERE id = ${fakturaId}`;
       assert.equal(f.number, `PG3-${r}`);
     } finally {
@@ -421,7 +426,7 @@ describe('režim úprav v prohlížeči', { skip: PRESKOCIT }, () => {
   });
 
   test('povinné pole ze samých mezer a smazané datum účtenky prohlížeč neodešle', async () => {
-    await jdi(`/ucetnictvi/uctenky/${uctenkaId}`);
+    await jdi(`${uctenkaAdr}`);
     await otevrit();
     pozadavkyPost.length = 0;
     await page.$eval('#pole-vendor', el => { el.value = '   '; });
@@ -439,7 +444,7 @@ describe('režim úprav v prohlížeči', { skip: PRESKOCIT }, () => {
   test('nahrání dokladu během úprav: bez dialogu, rozepsané údaje a odpočet přežijí načtení', async () => {
     const soubor = path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'rezim-')), 'doklad.png');
     await fs.writeFile(soubor, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64'));
-    await jdi(`/ucetnictvi/uctenky/${uctenkaId}`);
+    await jdi(`${uctenkaAdr}`);
     await otevrit();
     await page.$eval('#pole-vendor', el => { el.value = 'Rozepsaný dodavatel'; });
     await page.select('#rdCategory', 'Reprezentace');
@@ -458,7 +463,7 @@ describe('režim úprav v prohlížeči', { skip: PRESKOCIT }, () => {
       await fs.rm(path.dirname(soubor), { recursive: true });
     }
     assert.deepEqual(dialogy, [], 'nahrání se na nic neptá');
-    assert.equal(await url(), `/ucetnictvi/uctenky/${uctenkaId}?upravit=1`);
+    assert.equal(await url(), `${uctenkaAdr}?upravit=1`);
     assert.equal(await rezim(), 'upravy');
     assert.equal(await page.$eval('#pole-vendor', el => el.value), 'Rozepsaný dodavatel');
     assert.equal(await page.$eval('#rdCategory', el => el.value), 'Reprezentace');
@@ -488,7 +493,7 @@ describe('režim úprav v prohlížeči', { skip: PRESKOCIT }, () => {
     const uctenka = async () => (await sql`SELECT status, notes FROM receipts WHERE id = ${uctenkaId}`)[0];
     const otevriUctenku = async () => {
       await obnovUctenku();
-      await jdi(`/ucetnictvi/uctenky/${uctenkaId}`);
+      await jdi(`${uctenkaAdr}`);
       await otevrit();
       await nastav('textarea[name="notes"]', 'moje poznámka');
     };
@@ -550,7 +555,7 @@ describe('režim úprav v prohlížeči', { skip: PRESKOCIT }, () => {
     });
 
     test('změna sloupce mimo formulář poplach nevyvolá a uložení ji nepřepíše', async () => {
-      await jdi(`/ucetnictvi/prijate-faktury/${fakturaId}`);
+      await jdi(`${fakturaAdr}`);
       await otevrit();
       await nastav('textarea[name="notes"]', 'po exportu');
       await sql`UPDATE accounting_invoices SET status = 'Zaplacena', pohoda_exported_at = NOW() WHERE id = ${fakturaId}`;
@@ -617,7 +622,7 @@ describe('režim úprav v prohlížeči', { skip: PRESKOCIT }, () => {
     });
 
     test('přijatá faktura: cizí změna měny se pozná i u pole přes form=, Uložit z patičky', async () => {
-      await jdi(`/ucetnictvi/prijate-faktury/${fakturaId}`);
+      await jdi(`${fakturaAdr}`);
       await otevrit();
       await nastav('textarea[name="notes"]', 'přes patičku');
       await sql`UPDATE accounting_invoices SET currency = 'EUR' WHERE id = ${fakturaId}`;

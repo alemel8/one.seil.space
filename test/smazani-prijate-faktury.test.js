@@ -13,6 +13,7 @@ import { writeFile, mkdir, unlink } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
+import { verejna } from './pomocnici/verejne.js';
 
 const r = crypto.randomBytes(4).toString('hex');
 const SEZNAM = '/ucetnictvi/prijate-faktury';
@@ -39,7 +40,8 @@ describe('smazání přijaté faktury', { skip: PRESKOCIT }, () => {
   };
   const existuje = async (id) => (await sql`SELECT 1 FROM accounting_invoices WHERE id = ${id}`).length === 1;
   const smaz = (id) => req.post(`${SEZNAM}/${id}/smazat`);
-  const detail = async (id) => (await req.get(`${SEZNAM}/${id}`)).text();
+  // Detail má v adrese veřejné ID, GET se starým id jen přesměruje (src/verejne-adresy.js).
+  const detail = async (id) => (await req.get(await verejna(sql, `${SEZNAM}/${id}`))).text();
 
   before(async () => {
     sql = postgres(lokalniDatabaze(), { max: 3, onnotice: () => {} });
@@ -71,7 +73,7 @@ describe('smazání přijaté faktury', { skip: PRESKOCIT }, () => {
     await sql`INSERT INTO accounting_invoice_items (invoice_id, name, quantity, unit, price_per_unit, vat_rate, amount, vat_amount, total) VALUES (${id}, 'P', 1, 'ks', 100, 21, 100, 21, 121)`;
 
     const html = await detail(id);
-    assert.ok(html.includes(`action="${SEZNAM}/${id}/smazat"`));
+    assert.ok(html.includes(`action="${await verejna(sql, `${SEZNAM}/${id}/smazat`)}"`));
     // Každý formulář smazání se nejdřív zeptá, i ten v hlavičce.
     const formulare = html.match(/<form[^>]*\/smazat"[^>]*>/g) || [];
     assert.equal(formulare.length, 2);
@@ -125,15 +127,15 @@ describe('smazání přijaté faktury', { skip: PRESKOCIT }, () => {
     const [tx] = await sql`INSERT INTO accounting_bank_transactions (bank_account_id, type, amount, transaction_date, matched_invoice_id) VALUES (${ucet.id}, 'debit', 121, CURRENT_DATE, ${a}) RETURNING id`;
     uklid.banka.push(tx.id);
     const html = await detail(a);
-    assert.ok(!html.includes(`${a}/smazat`));
+    assert.ok(!html.includes(await verejna(sql, `${SEZNAM}/${a}/smazat`)));
     assert.ok(html.includes('Smazat nejde. Doklad je spárovaný s platbou v bance.'));
     const res = await smaz(a);
-    assert.equal(res.headers.get('location'), `${SEZNAM}/${a}?smazatError=banka`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `${SEZNAM}/${a}?smazatError=banka`));
     assert.equal(await existuje(a), true);
     assert.ok((await (await req.get(res.headers.get('location'))).text()).includes('Faktura se nesmazala'));
 
     const b = await faktura({ bank_transaction_id: tx.id });
-    assert.equal((await smaz(b)).headers.get('location'), `${SEZNAM}/${b}?smazatError=banka`);
+    assert.equal((await smaz(b)).headers.get('location'), await verejna(sql, `${SEZNAM}/${b}?smazatError=banka`));
     assert.equal(await existuje(b), true);
   });
 

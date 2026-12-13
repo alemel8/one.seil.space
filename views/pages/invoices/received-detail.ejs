@@ -60,10 +60,11 @@
 <div data-hlaska style="background:var(--danger-bg);color:var(--danger);padding:10px 16px;border-radius:8px;margin-bottom:16px;">⚠ <%= error %></div>
 <% } %>
 
-<div style="display:grid;grid-template-columns:2fr 1fr;gap:24px;align-items:start;">
+<%# Karty pod sebou přes celou šířku, nikdy dvě vedle sebe. %>
+<div style="display:flex;flex-direction:column;gap:20px;">
 
-  <!-- Levý sloupec -->
-  <div style="display:flex;flex-direction:column;gap:20px;">
+  <!-- Údaje faktury -->
+  <div style="display:flex;flex-direction:column;gap:20px;min-width:0;">
 
     <!-- Dodavatel -->
     <div class="card">
@@ -311,8 +312,8 @@
 
   </div>
 
-  <!-- Pravý sloupec -->
-  <div style="display:flex;flex-direction:column;gap:16px;">
+  <!-- Souhrn, příloha a další karty -->
+  <div style="display:flex;flex-direction:column;gap:20px;min-width:0;">
 
     <!-- Rekapitulace -->
     <div class="card">
@@ -364,25 +365,26 @@
     <!-- Akce -->
     <div class="card">
       <div class="card-header"><strong>Akce</strong></div>
-      <div class="card-body" style="display:flex;flex-direction:column;gap:8px;">
-        <a href="?upravit=1" class="btn btn-outline jen-zobrazeni" data-upravit-otevrit style="width:100%;">✏️ Upravit fakturu</a>
+      <%# Na celé šířce tlačítka v řádku, poznámka na vlastním řádku. %>
+      <div class="card-body" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
+        <a href="?upravit=1" class="btn btn-outline jen-zobrazeni" data-upravit-otevrit>✏️ Upravit fakturu</a>
         <% if (locals.prijemky) { %>
-        <a href="/obchod/sklad/prijem?faktura=<%= encodeURIComponent(invoice.id) %>" class="btn btn-ghost jen-zobrazeni" data-naskladnit style="width:100%;text-align:center;">📦 Naskladnit<%= prijemky.length ? ' další' : '' %></a>
+        <a href="/obchod/sklad/prijem?faktura=<%= encodeURIComponent(invoice.id) %>" class="btn btn-ghost jen-zobrazeni" data-naskladnit>📦 Naskladnit<%= prijemky.length ? ' další' : '' %></a>
         <% } %>
-        <button class="btn btn-ghost" data-modal-open="modalStatus" style="width:100%;">🔄 Změnit stav</button>
+        <button class="btn btn-ghost" data-modal-open="modalStatus">🔄 Změnit stav</button>
         <% if (!bankTx && invoice.status !== 'Zaplacena') { %>
-        <a href="/ucetnictvi/banka?parovat=<%= invoice.id %>" class="btn btn-ghost" style="width:100%;text-align:center;">🔗 Spárovat s bankou</a>
+        <a href="/ucetnictvi/banka?parovat=<%= invoice.id %>" class="btn btn-ghost">🔗 Spárovat s bankou</a>
         <% } %>
         <form method="post" action="/ucetnictvi/prijate-faktury/pohoda-xml" target="_blank"
               <% if (invoice.pohoda_v_evidenci || invoice.pohoda_exported_at) { %>onsubmit="return confirm('<%= invoice.pohoda_v_evidenci ? 'Faktura už v POHODĚ je.' : 'Fakturu už jste jednou exportovali (' + fmtD(invoice.pohoda_exported_at) + ').' %> Opakovaný import ji v POHODĚ založí znovu. Pokračovat?')"<% } %>>
           <input type="hidden" name="ids" value="<%= invoice.id %>">
-          <button type="submit" class="btn btn-ghost" style="width:100%;">↓ POHODA XML</button>
+          <button type="submit" class="btn btn-ghost">↓ POHODA XML</button>
         </form>
         <% if (nelzeSmazat) { %>
-        <p style="margin:0;font-size:12px;color:var(--text-muted);line-height:1.5;">Smazat nejde. <%= nelzeSmazat %></p>
+        <p style="flex-basis:100%;margin:0;font-size:12px;color:var(--text-muted);line-height:1.5;">Smazat nejde. <%= nelzeSmazat %></p>
         <% } else { %>
         <form method="post" action="/ucetnictvi/prijate-faktury/<%= invoice.id %>/smazat" class="jen-zobrazeni" data-potvrdit="<%= potvrzeniSmazani %>" onsubmit="return confirm(this.dataset.potvrdit)">
-          <button type="submit" class="btn btn-ghost" style="width:100%;color:var(--danger);">🗑 Smazat fakturu</button>
+          <button type="submit" class="btn btn-ghost" style="color:var(--danger);">🗑 Smazat fakturu</button>
         </form>
         <% } %>
       </div>

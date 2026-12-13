@@ -1,0 +1,241 @@
+// Veřejné ID v adresách Účetnictví (src/verejne-adresy.js). Hlídá se:
+//  - stará adresa (text i číslo) přesměruje GET na veřejnou i s dotazem,
+//    neznámé veřejné ID je 404, POST na veřejné i staré id projde a vrátí
+//    se na veřejnou adresu;
+//  - omezený člověk: cizí záznam je 404 se starým i veřejným id a ze staré
+//    adresy se veřejné ID nedozví;
+//  - odkazy v HTML (seznam, detail, cizí klíč) a v JSON hledání mají veřejné
+//    ID, statické adresy (export, vytvořit) zůstanou;
+//  - každá stránka Účetnictví ze seznamu níž nemá odkaz se starým id.
+
+import { test, describe, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import postgres from 'postgres';
+import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
+import { dejPodprojekty, projektSEshopy } from './pomocnici/podprojekty.js';
+import { VEREJNE_ADRESY, adresaVzoru } from '../src/verejne-adresy.js';
+
+describe('vzory adres', () => {
+  test('route s :id pod prefixem ano, statické ani cizí ne', () => {
+    assert.equal(adresaVzoru('/ucetnictvi/vydane-faktury/:id')?.tabulka, 'accounting_invoices');
+    assert.equal(adresaVzoru('/ucetnictvi/vydane-faktury/:id/pdf')?.tabulka, 'accounting_invoices');
+    assert.equal(adresaVzoru('/ucetnictvi/uctenky/:id/stav')?.cislo, true);
+    assert.equal(adresaVzoru('/ucetnictvi/vydane-faktury/vytvorit'), null);
+    assert.equal(adresaVzoru('/ucetnictvi/vydane-faktury'), null);
+    assert.equal(adresaVzoru('/ucetnictvi/objednavky/:id')?.tabulka, 'shop_orders');
+    assert.equal(adresaVzoru('/ucetnictvi/vydane-objednavky/:id')?.tabulka, 'hr_work_reports');
+    assert.equal(adresaVzoru('/ucetnictvi/upominky/:id/odeslat'), null);
+  });
+  test('každá položka má prefix končící lomítkem a index segmentu s id', () => {
+    for (const a of VEREJNE_ADRESY) {
+      assert.ok(a.prefix.endsWith('/') && a.vzor === `${a.prefix}:id`, a.vzor);
+      assert.equal(a.vzor.split('/')[a.segment], ':id');
+    }
+  });
+});
+
+describe('veřejné adresy Účetnictví proti serveru', { skip: PRESKOCIT }, () => {
+  const r = crypto.randomBytes(4).toString('hex');
+  const VF = '/ucetnictvi/vydane-faktury';
+  const UC = '/ucetnictvi/uctenky';
+  const OB = '/ucetnictvi/objednavky';
+  const f = {};
+  const lide = [];
+  const sessions = [];
+  const shopy = [];
+  let sql;
+  let admin;
+  let omezeny;
+  const misto = (res) => res.headers.get('location');
+  const verejne = async (tabulka, id) => (await sql`SELECT public_id FROM ${sql(tabulka)} WHERE id = ${id}`)[0].public_id;
+
+  async function clovek(jmeno, { admin: jeAdmin = false, povolit = [], eshopy = null } = {}) {
+    const [u] = await sql`
+      INSERT INTO users (email, password_hash, first_name, last_name, is_admin, is_active, jen_vybrane_eshopy)
+      VALUES (${`va-${jmeno}-${r}@example.invalid`}, 'x', ${jmeno}, 'Test', ${jeAdmin}, TRUE, ${eshopy !== null})
+      RETURNING id`;
+    lide.push(u.id);
+    for (const k of povolit) await sql`INSERT INTO user_access (user_id, access_key, allowed) VALUES (${u.id}, ${k}, TRUE)`;
+    if (eshopy?.length) {
+      const { podprojekt } = await projektSEshopy(sql, { firmaId: `tst-va-${r}`, nazev: `Projekt VA ${r}`, eshopy });
+      await dejPodprojekty(sql, u.id, eshopy.map((s) => podprojekt.get(s)));
+    }
+    const { sid, cookie } = await prihlas(sql, u.id);
+    sessions.push(sid);
+    return { id: u.id, req: pozadavky(cookie) };
+  }
+
+  before(async () => {
+    sql = postgres(lokalniDatabaze(), { max: 2, onnotice: () => {} });
+    await serverBezi();
+    for (const k of ['a', 'b']) {
+      const [s] = await sql`INSERT INTO shops (slug, name, url, active) VALUES (${`va-${k}-${r}`}, ${`VA ${k} ${r}`}, 'https://example.invalid', TRUE) RETURNING id`;
+      shopy.push(s.id);
+      f[k] = s.id;
+    }
+    f.objednavka = `va-obj-${r}`;
+    await sql`
+      INSERT INTO shop_orders (id, shop_id, order_number, status, email, currency)
+      VALUES (${f.objednavka}, ${f.a}, ${`VA${r}`}, 'Nová', ${`va-${r}@example.invalid`}, 'CZK')`;
+    f.faktura = `va-fa-${r}`;
+    f.cizi = `va-fb-${r}`;
+    await sql`
+      INSERT INTO accounting_invoices (id, type, number, issue_date, shop_id, order_id, status, client_name, total_amount)
+      VALUES (${f.faktura}, 'issued', ${`VA${r}1`}, CURRENT_DATE, ${f.a}, ${f.objednavka}, 'Nezaplacena', ${`Klient VA ${r}`}, 121),
+             (${f.cizi}, 'issued', ${`VA${r}2`}, CURRENT_DATE, ${f.b}, NULL, 'Nezaplacena', ${`Klient VA ${r}`}, 242)`;
+    const [u] = await sql`
+      INSERT INTO receipts (vendor, total_amount, receipt_date, number) VALUES (${`Prodejce VA ${r}`}, 50, CURRENT_DATE, ${`VAU${r}`}) RETURNING id`;
+    f.uctenka = u.id;
+    admin = await clovek('Admin', { admin: true });
+    omezeny = await clovek('Omezeny', { povolit: ['ucetnictvi.vydane-faktury'], eshopy: [f.a] });
+    // Po jednom záznamu za každou adresu ze seznamu (test „každá adresa…“).
+    f.prijata = `va-fp-${r}`;
+    await sql`
+      INSERT INTO accounting_invoices (id, type, number, issue_date, status, supplier, total_amount)
+      VALUES (${f.prijata}, 'received', ${`VAP${r}`}, CURRENT_DATE, 'Nezaplacena', ${`Dodavatel VA ${r}`}, 10)`;
+    f.vydanaObjednavka = `va-vo-${r}`;
+    await sql`INSERT INTO hr_work_reports (id, user_id) VALUES (${f.vydanaObjednavka}, ${admin.id})`;
+    f.vydanaPoptavka = `va-vp-${r}`;
+    f.prijataNabidka = `va-pn-${r}`;
+    await sql`
+      INSERT INTO nakupni_doklady (id, druh, cislo, stav)
+      VALUES (${f.vydanaPoptavka}, 'vydana_poptavka', ${`VAVP${r}`}, 'rozpracovana'),
+             (${f.prijataNabidka}, 'prijata_nabidka', ${`VAPN${r}`}, 'nova')`;
+    f.poptavka = `va-pop-${r}`;
+    // Vyřizuje ji admin: poptávka bez systému a vyřizujícího není vidět nikomu, kdo nevidí všechny systémy.
+    await sql`INSERT INTO poptavky (id, cislo, vyrizuje) VALUES (${f.poptavka}, ${`VAPOP${r}`}, ${admin.id})`;
+    f.nabidka = `va-nab-${r}`;
+    await sql`INSERT INTO nabidky (id, cislo, poptavka_id) VALUES (${f.nabidka}, ${`VANAB${r}`}, ${f.poptavka})`;
+  });
+
+  after(async () => {
+    if (!sql) return;
+    await sql`DELETE FROM nabidky WHERE id = ${f.nabidka ?? ''}`;
+    await sql`DELETE FROM poptavky WHERE id = ${f.poptavka ?? ''}`;
+    await sql`DELETE FROM nakupni_doklady WHERE id = ANY(${[f.vydanaPoptavka ?? '', f.prijataNabidka ?? '']})`;
+    await sql`DELETE FROM hr_work_reports WHERE id = ${f.vydanaObjednavka ?? ''}`;
+    await sql`DELETE FROM accounting_invoices WHERE id = ANY(${[f.faktura, f.cizi, f.prijata ?? '']})`;
+    await sql`DELETE FROM shop_orders WHERE id = ${f.objednavka}`;
+    await sql`DELETE FROM receipts WHERE id = ${f.uctenka}`;
+    await sql`DELETE FROM session WHERE sid = ANY(${sessions})`;
+    await sql`DELETE FROM user_access WHERE user_id = ANY(${lide})`;
+    await sql`DELETE FROM users WHERE id = ANY(${lide})`;
+    await sql`DELETE FROM crm_companies WHERE id = ${`tst-va-${r}`}`;
+    await sql`DELETE FROM shops WHERE id = ANY(${shopy})`;
+    await sql.end();
+  });
+
+  test('stará adresa přesměruje i s dotazem, veřejná se otevře, neznámá 404', async () => {
+    const v = await verejne('accounting_invoices', f.faktura);
+    const res = await admin.req.get(`${VF}/${f.faktura}?saved=1`);
+    assert.equal(res.status, 302);
+    assert.equal(misto(res), `${VF}/${v}?saved=1`);
+    assert.equal((await admin.req.get(`${VF}/${v}`)).status, 200);
+    assert.equal((await admin.req.get(`${VF}/${'0'.repeat(32)}`)).status, 404);
+    // Účtenka má číselné id.
+    const vu = await verejne('receipts', f.uctenka);
+    assert.equal(misto(await admin.req.get(`${UC}/${f.uctenka}`)), `${UC}/${vu}`);
+    assert.equal((await admin.req.get(`${UC}/${vu}`)).status, 200);
+  });
+
+  // Pojistka seznamu VEREJNE_ADRESY: špatná tabulka u adresy by jinak prošla
+  // bez chyby (staré id se v ní nenajde, odkazy by zůstaly se starým id).
+  const zaznamPodleVzoru = () => ({
+    '/ucetnictvi/vydane-faktury/:id': f.faktura,
+    '/ucetnictvi/prijate-faktury/:id': f.prijata,
+    '/ucetnictvi/uctenky/:id': f.uctenka,
+    '/ucetnictvi/objednavky/:id': f.objednavka,
+    '/ucetnictvi/vydane-objednavky/:id': f.vydanaObjednavka,
+    '/ucetnictvi/vydane-poptavky/:id': f.vydanaPoptavka,
+    '/ucetnictvi/prijate-nabidky/:id': f.prijataNabidka,
+    '/ucetnictvi/vydane-nabidky/:id': f.nabidka,
+    '/ucetnictvi/poptavky/:id': f.poptavka,
+  });
+
+  test('každá adresa ze seznamu: stará přesměruje na veřejnou a ta otevře detail', async () => {
+    const zaznamy = zaznamPodleVzoru();
+    for (const a of VEREJNE_ADRESY) {
+      const id = zaznamy[a.vzor];
+      assert.ok(id !== undefined, `${a.vzor}: test nemá záznam, doplňte ho do zaznamPodleVzoru`);
+      const [z] = await sql`SELECT public_id FROM ${sql(a.tabulka)} WHERE id = ${id}`;
+      assert.ok(z, `${a.vzor}: záznam ${id} není v tabulce ${a.tabulka}`);
+      const res = await admin.req.get(`${a.prefix}${id}`);
+      assert.equal(res.status, 302, a.vzor);
+      assert.equal(misto(res), `${a.prefix}${z.public_id}`, a.vzor);
+      assert.equal((await admin.req.get(`${a.prefix}${z.public_id}`)).status, 200, a.vzor);
+    }
+  });
+
+  test('POST na veřejné i staré id projde a vrátí se na veřejnou adresu', async () => {
+    const v = await verejne('accounting_invoices', f.faktura);
+    let res = await admin.req.post(`${VF}/${v}/stav`, { status: 'Storno' });
+    assert.equal(res.status, 302);
+    assert.equal(misto(res), `${VF}/${v}`);
+    assert.equal((await sql`SELECT status FROM accounting_invoices WHERE id = ${f.faktura}`)[0].status, 'Storno');
+    res = await admin.req.post(`${VF}/${f.faktura}/stav`, { status: 'Nezaplacena' });
+    assert.equal(misto(res), `${VF}/${v}`, 'přesměrování obsluhy se starým id se přepíše');
+    assert.equal((await sql`SELECT status FROM accounting_invoices WHERE id = ${f.faktura}`)[0].status, 'Nezaplacena');
+  });
+
+  test('omezený: cizí záznam 404 se starým i veřejným id, svůj se otevře', async () => {
+    const cizi = await verejne('accounting_invoices', f.cizi);
+    const stara = await omezeny.req.get(`${VF}/${f.cizi}`);
+    assert.equal(stara.status, 404, 'žádné přesměrování, které by prozradilo veřejné ID');
+    assert.equal((await omezeny.req.get(`${VF}/${cizi}`)).status, 404);
+    assert.equal((await omezeny.req.post(`${VF}/${cizi}/stav`, { status: 'Storno' })).status, 404);
+    const svoje = await verejne('accounting_invoices', f.faktura);
+    assert.equal((await omezeny.req.get(`${VF}/${svoje}`)).status, 200);
+  });
+
+  test('odkazy v HTML mají veřejné ID: seznam, detail, cizí klíč; statické adresy zůstanou', async () => {
+    const v = await verejne('accounting_invoices', f.faktura);
+    const seznam = await (await admin.req.get(`${VF}?q=${encodeURIComponent(`VA${r}1`)}`)).text();
+    assert.ok(seznam.includes(`href="${VF}/${v}"`), 'řádek seznamu');
+    assert.ok(!seznam.includes(`${VF}/${f.faktura}`), 'staré id v seznamu není');
+    assert.ok(seznam.includes(`${VF}/export.csv`), 'export zůstane');
+    const detail = await (await admin.req.get(`${VF}/${v}`)).text();
+    assert.ok(detail.includes(`action="${VF}/${v}/stav"`), 'formulář detailu');
+    assert.ok(!detail.includes(`${VF}/${f.faktura}`));
+    const vo = await verejne('shop_orders', f.objednavka);
+    assert.ok(detail.includes(`${OB}/${vo}`), 'odkaz na objednávku přes cizí klíč');
+  });
+
+  test('hledání vrací veřejné adresy', async () => {
+    const v = await verejne('accounting_invoices', f.faktura);
+    const res = await admin.req.get(`/api/hledat?q=${encodeURIComponent(`VA${r}1`)}`);
+    assert.equal(res.status, 200);
+    const text = await res.text();
+    assert.ok(text.includes(`${VF}/${v}`), text.slice(0, 300));
+    assert.ok(!text.includes(`${VF}/${f.faktura}`));
+  });
+
+  test('stránky Účetnictví nemají odkaz se starým id', async () => {
+    const prefixy = VEREJNE_ADRESY.map((a) => a.prefix.replace(/[/-]/g, (z) => `\\${z}`)).join('|');
+    const vzor = new RegExp(`(${prefixy})([A-Za-z0-9_-]+)(?![A-Za-z0-9_.-])`, 'g');
+    const stranky = ['/ucetnictvi/vydane-faktury', '/ucetnictvi/prijate-faktury', '/ucetnictvi/uctenky', '/ucetnictvi/objednavky',
+      '/ucetnictvi/zalohove-faktury', '/ucetnictvi/poptavky', '/ucetnictvi/vydane-nabidky', '/ucetnictvi/vydane-poptavky',
+      '/ucetnictvi/prijate-nabidky', '/ucetnictvi/vydane-objednavky', '/ucetnictvi/banka', '/ucetnictvi/upominky', '/'];
+    // I detaily: odkazy na navázané doklady a formuláře akcí.
+    const zaznamy = zaznamPodleVzoru();
+    for (const a of VEREJNE_ADRESY) {
+      const [z] = await sql`SELECT public_id FROM ${sql(a.tabulka)} WHERE id = ${zaznamy[a.vzor]}`;
+      stranky.push(`${a.prefix}${z.public_id}`);
+    }
+    const nalezy = [];
+    for (const s of stranky) {
+      const res = await admin.req.get(s);
+      if (res.status !== 200) continue;
+      const html = await res.text();
+      for (const m of html.matchAll(vzor)) {
+        const a = VEREJNE_ADRESY.find((x) => x.prefix === m[1]);
+        if (/^[0-9a-f]{32}$/.test(m[2]) || (a.cislo && !/^\d+$/.test(m[2]))) continue;
+        const [z] = a.cislo
+          ? await sql`SELECT 1 FROM ${sql(a.tabulka)} WHERE id = ${Number(m[2])}`
+          : await sql`SELECT 1 FROM ${sql(a.tabulka)} WHERE id = ${m[2]}`;
+        if (z) nalezy.push(`${s}: ${m[0]}`);
+      }
+    }
+    assert.deepEqual(nalezy, []);
+  });
+});

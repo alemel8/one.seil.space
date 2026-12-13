@@ -16,6 +16,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
+import { verejna } from './pomocnici/verejne.js';
 import * as S from '../src/sklad.js';
 import { stavDorovnani, castkaZFormulare } from '../src/routes/obchod-sklad.js';
 import { tikObchodu } from '../src/obchod-dorovnani.js';
@@ -512,17 +513,20 @@ describe('Obchod → Sklad proti serveru', { skip: PRESKOCIT }, () => {
       let detail = await (await u.A.req.get(misto(pr))).text();
       assert.match(detail, /data-srovnani-faktury="nesedi"/);
       assert.match(detail, /Rozdíl 100,00/);
-      assert.ok(detail.includes(`/ucetnictvi/prijate-faktury/${P}`));
+      // Odkaz na detail faktury má veřejné ID (src/verejne-adresy.js).
+      const faktura = await verejna(sql, `/ucetnictvi/prijate-faktury/${P}`);
+      assert.notEqual(faktura, `/ucetnictvi/prijate-faktury/${P}`);
+      assert.ok(detail.includes(faktura));
       const html2 = await (await u.A.req.get(`${C}/prijem?faktura=${P}`)).text();
       assert.match(html2, /Už naskladněno/);
       const pr2 = await u.A.req.post(`${C}/prijem`, { klic: klicZ(html2), faktura: P, karta_0: `EVW-${R}-B`, pocet_0: '2', cena_0: '50' });
       detail = await (await u.A.req.get(misto(pr2))).text();
       assert.match(detail, /data-srovnani-faktury="sedi"/);
-      const fa = await (await u.A.req.get(`/ucetnictvi/prijate-faktury/${P}`)).text();
+      const fa = await (await u.A.req.get(faktura)).text();
       assert.match(fa, /data-sklad-faktury/);
       assert.match(fa, /data-naskladnit/);
       assert.match(fa, /Součet příjemek sedí/);
-      const fb = await u.B.req.get(`/ucetnictvi/prijate-faktury/${P}`);
+      const fb = await u.B.req.get(faktura);
       if (fb.status === 200) assert.doesNotMatch(await fb.text(), /data-naskladnit|data-sklad-faktury/, 'bez obchod.sklad nic');
 
       // Evidence: výdejka podle vystavené faktury objednávky (tik), pak vratka formulářem.

@@ -400,10 +400,13 @@ describe('seznam banky a přehled po splatnosti', { skip: PRESKOCIT }, () => {
       issue_date: '2000-01-01', due_date: '2000-03-01', amount: 10, vat_amount: 0, total_amount: 10, currency: 'CZK',
     }));
     let pocetVydanych; let pocetPrijatych;
+    // Odkazy na detail nesou veřejné ID záznamu (src/verejne-adresy.js).
+    const V = new Map();
 
     before(async () => {
       await sql`INSERT INTO accounting_invoices ${sql([...vydane])}`;
       await sql`INSERT INTO accounting_invoices ${sql([...prijate])}`;
+      for (const x of await sql`SELECT id, public_id FROM accounting_invoices WHERE id = ANY(${[...vydane, ...prijate].map(f => f.id)})`) V.set(x.id, x.public_id);
       [{ n: pocetVydanych }] = await sql`SELECT COUNT(*)::int AS n FROM accounting_invoices WHERE type = 'issued' AND status = 'Po splatnosti'`;
       [{ n: pocetPrijatych }] = await sql`SELECT COUNT(*)::int AS n FROM accounting_invoices WHERE type = 'received' AND status = 'Po splatnosti'`;
     });
@@ -414,7 +417,7 @@ describe('seznam banky a přehled po splatnosti', { skip: PRESKOCIT }, () => {
 
     test('ukáže 10 nejstarších, počet z COUNT a odkaz na celý seznam', async () => {
       const html = await nacti(PREHLED);
-      const naPrehledu = vydane.filter(f => html.includes(`/ucetnictvi/vydane-faktury/${f.id}"`));
+      const naPrehledu = vydane.filter(f => html.includes(`/ucetnictvi/vydane-faktury/${V.get(f.id)}"`));
       assert.deepEqual(naPrehledu.map(f => f.id), vydane.slice(0, 10).map(f => f.id), 'nejstarších deset podle splatnosti, v tomto pořadí');
       assert.ok(html.includes(`Pohledávky po splatnosti (${pocetVydanych})`));
       assert.ok(html.includes(`<a href="/ucetnictvi/vydane-faktury?status=Po%20splatnosti"`));
@@ -423,7 +426,7 @@ describe('seznam banky a přehled po splatnosti', { skip: PRESKOCIT }, () => {
 
     test('závazky do deseti se vypíšou všechny a odkaz není potřeba', async () => {
       const html = await nacti(PREHLED);
-      assert.ok(prijate.every(f => html.includes(`/ucetnictvi/prijate-faktury/${f.id}"`)));
+      assert.ok(prijate.every(f => html.includes(`/ucetnictvi/prijate-faktury/${V.get(f.id)}"`)));
       assert.ok(html.includes(`Závazky po splatnosti (${pocetPrijatych})`));
       if (pocetPrijatych <= 10) assert.ok(!html.includes('/ucetnictvi/prijate-faktury?status=Po%20splatnosti'));
     });
@@ -442,13 +445,13 @@ describe('seznam banky a přehled po splatnosti', { skip: PRESKOCIT }, () => {
 
     test('odkaz vede na filtr, který seznam faktur umí', async () => {
       const html = await nacti(`/ucetnictvi/vydane-faktury?status=Po%20splatnosti&q=${r}`);
-      assert.ok(vydane.every(f => html.includes(`/ucetnictvi/vydane-faktury/${f.id}`)));
+      assert.ok(vydane.every(f => html.includes(`/ucetnictvi/vydane-faktury/${V.get(f.id)}`)));
     });
 
     test('řádek má skutečný odkaz, řazení končí jednoznačným klíčem', async () => {
       const html = await nacti(PREHLED);
       assert.ok(!/<tr[^>]*onclick/.test(html));
-      assert.match(html, new RegExp(`<a href="/ucetnictvi/vydane-faktury/${vydane[0].id}" class="radek-odkaz">`));
+      assert.match(html, new RegExp(`<a href="/ucetnictvi/vydane-faktury/${V.get(vydane[0].id)}" class="radek-odkaz">`));
       const routa = readFileSync(new URL('../src/routes/accounting.js', import.meta.url), 'utf8');
       assert.equal((routa.match(/status='Po splatnosti' ORDER BY due_date, id LIMIT/g) || []).length, 2);
     });

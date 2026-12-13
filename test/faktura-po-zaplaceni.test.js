@@ -20,6 +20,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
+import { verejna } from './pomocnici/verejne.js';
 import { pripominkaPlatby } from '../src/email.js';
 import { schvalitNabidku, udajeObjednavkyZFormulare } from '../src/nabidky-objednavka.js';
 import { poZruseniParovani, zpracujZaplaceneNabidky } from '../src/nabidky-po-zaplaceni.js';
@@ -435,7 +436,9 @@ describe('faktura po zaplacení přes routy', { skip: PRESKOCIT }, () => {
 
   test('ruční stav Zaplacena na zálohovce vystaví konečnou fakturu; přijatou fakturu stav vydané nemění', async () => {
     const { orderId, proforma } = await schvalena('stav');
-    const detail = () => spravce.req.get(`/ucetnictvi/vydane-faktury/${proforma.id}`).then((x) => x.text());
+    // Detail má v adrese veřejné ID, GET se starým id jen přesměruje (src/verejne-adresy.js).
+    const adresa = await verejna(sql, `/ucetnictvi/vydane-faktury/${proforma.id}`);
+    const detail = () => spravce.req.get(adresa).then((x) => x.text());
     assert.match(await detail(), /data-faktura-po-zaplaceni/, 'formulář stavu předem řekne, že se hned vystaví faktura');
     const res = await spravce.req.post(`/ucetnictvi/vydane-faktury/${proforma.id}/stav`, { status: 'Zaplacena', paid_date: '2026-12-01' });
     assert.equal(res.status, 302);
@@ -469,10 +472,12 @@ describe('faktura po zaplacení přes routy', { skip: PRESKOCIT }, () => {
       VALUES (${ucet.id}, ${`fpzr-${r}-2`}, 'credit', 1500, 'CZK', '2026-12-02', ${proforma.id}, NOW())`;
     await sql`UPDATE accounting_invoices SET status = 'Zaplacena', paid_date = '2026-12-02' WHERE id = ${proforma.id}`;
     const cesta = `/ucetnictvi/vydane-nabidky/${n.id}/prijmout-nizsi`;
-    assert.equal((await bezFaktur.req.post(cesta)).headers.get('location'), `/ucetnictvi/vydane-nabidky/${n.id}?error=nizsiPravo#navazane`);
+    // Přesměrování na nabídku nese veřejné ID (src/verejne-adresy.js).
+    const nabidka = await verejna(sql, `/ucetnictvi/vydane-nabidky/${n.id}`);
+    assert.equal((await bezFaktur.req.post(cesta)).headers.get('location'), `${nabidka}?error=nizsiPravo#navazane`);
     assert.equal((await faktury(orderId)).length, 0);
-    assert.equal((await spravce.req.post(cesta)).headers.get('location'), `/ucetnictvi/vydane-nabidky/${n.id}?saved=faktura#navazane`);
+    assert.equal((await spravce.req.post(cesta)).headers.get('location'), `${nabidka}?saved=faktura#navazane`);
     assert.equal((await faktury(orderId)).length, 1);
-    assert.equal((await spravce.req.post(cesta)).headers.get('location'), `/ucetnictvi/vydane-nabidky/${n.id}?error=nizsi#navazane`, 'podruhé už není co');
+    assert.equal((await spravce.req.post(cesta)).headers.get('location'), `${nabidka}?error=nizsi#navazane`, 'podruhé už není co');
   });
 });

@@ -15,6 +15,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
+import { verejna, idZAdresy } from './pomocnici/verejne.js';
 import { deleteAttachment } from '../src/attachments.js';
 
 const VP = '/ucetnictvi/vydane-poptavky';
@@ -33,7 +34,11 @@ describe('nákupní doklady proti serveru', { skip: PRESKOCIT }, () => {
   const radky = async (id) => sql`
     SELECT nazev, kod, pocet, jednotka, cena_za_jednotku, poznamka FROM nakupni_doklady_polozky WHERE doklad_id = ${id} ORDER BY poradi, id`;
   const udalosti = async (id) => sql`SELECT druh, text FROM nakupni_doklady_udalosti WHERE doklad_id = ${id} ORDER BY id`;
-  const idZ = (res, cesta) => new RegExp(`${cesta}/([^/?#]+)`).exec(res.headers.get('location') || '')?.[1];
+  // Přesměrování po založení vede na adresu s veřejným ID (src/verejne-adresy.js).
+  const idZ = async (res, cesta) => {
+    const kam = res.headers.get('location') || '';
+    return kam.startsWith(`${cesta}/`) ? idZAdresy(sql, kam) : undefined;
+  };
 
   async function uzivatel(klic, { admin = false, zakazat = [] } = {}) {
     const [x] = await sql`
@@ -51,7 +56,7 @@ describe('nákupní doklady proti serveru', { skip: PRESKOCIT }, () => {
   async function zaloz(cesta, telo) {
     const res = await u.A.req.post(`${cesta}/vytvorit`, telo);
     assert.equal(res.status, 302, `založení ${cesta}`);
-    const id = idZ(res, cesta);
+    const id = await idZ(res, cesta);
     assert.ok(id, res.headers.get('location'));
     return id;
   }
@@ -113,7 +118,7 @@ describe('nákupní doklady proti serveru', { skip: PRESKOCIT }, () => {
     const res = await u.A.req.post(`${VP}/vytvorit`, { nazev: ` Příze Merino ${r} `, firma: f.firma, system: String(f.shop), termin: '2027-01-15', mena: 'EUR' });
     assert.equal(res.status, 302);
     assert.match(res.headers.get('location'), /\?upravit=1&saved=zalozen$/);
-    const d = await doklad(idZ(res, VP));
+    const d = await doklad(await idZ(res, VP));
     assert.match(d.cislo, /^VP\d{2}-\d{4}$/);
     assert.equal(d.druh, 'vydana_poptavka');
     assert.equal(d.stav, 'rozpracovana');
@@ -125,7 +130,7 @@ describe('nákupní doklady proti serveru', { skip: PRESKOCIT }, () => {
     assert.deepEqual((await udalosti(d.id)).map(x => x.druh), ['zalozen']);
     f.vp = d.id; f.vpCislo = d.cislo;
 
-    const html = await (await u.A.req.get(`${VP}/${d.id}?upravit=1&saved=zalozen`)).text();
+    const html = await (await u.A.req.get(await verejna(sql, `${VP}/${d.id}?upravit=1&saved=zalozen`))).text();
     assert.ok(html.includes(d.cislo), 'detail ukazuje číslo');
     assert.ok(html.includes('data-rezim="upravy"'), 'otevřený v úpravách');
     assert.ok(html.includes('Založeno.'), 'hláška je vidět i v úpravách');
@@ -149,7 +154,7 @@ describe('nákupní doklady proti serveru', { skip: PRESKOCIT }, () => {
       { nazev: 'Alpaka', pocet: '' },
     ]);
     assert.equal(res.status, 302);
-    assert.equal(res.headers.get('location'), `${VP}/${f.vp}?saved=1`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `${VP}/${f.vp}?saved=1`));
     const d = await doklad(f.vp);
     assert.equal(d.stav, 'odeslana');
     assert.equal(d.text, 'Řádek 1\nŘádek 2');
@@ -168,17 +173,17 @@ describe('nákupní doklady proti serveru', { skip: PRESKOCIT }, () => {
 
     // Zodpovězenou ručně nastavit nejde.
     const zod = await uloz(VP, f.vp, { stav: 'zodpovezena' });
-    assert.equal(zod.headers.get('location'), `${VP}/${f.vp}?error=stav&upravit=1`);
+    assert.equal(zod.headers.get('location'), await verejna(sql, `${VP}/${f.vp}?error=stav&upravit=1`));
     const spatnyPocet = await uloz(VP, f.vp, {}, [{ nazev: 'X', pocet: '0' }]);
-    assert.equal(spatnyPocet.headers.get('location'), `${VP}/${f.vp}?error=polozky&upravit=1`);
+    assert.equal(spatnyPocet.headers.get('location'), await verejna(sql, `${VP}/${f.vp}?error=polozky&upravit=1`));
     assert.equal((await radky(f.vp)).length, 2, 'chybné uložení řádky nemění');
   });
 
   test('cizí druh je nenalezený, bez práva agendy 403', async () => {
     const pn = await zaloz(PN, { nazev: `Samostatná nabídka ${r}` });
     f.pnSama = pn;
-    assert.equal((await u.A.req.get(`${VP}/${pn}`)).status, 404);
-    assert.equal((await u.A.req.get(`${PN}/${f.vp}`)).status, 404);
+    assert.equal((await u.A.req.get(await verejna(sql, `${VP}/${pn}`))).status, 404);
+    assert.equal((await u.A.req.get(await verejna(sql, `${PN}/${f.vp}`))).status, 404);
     assert.equal((await u.A.req.post(`${PN}/${f.vp}`, { nazev: 'X', datum: '2026-12-07' })).status, 404);
     assert.equal((await u.A.req.post(`${VP}/${pn}/smazat`)).status, 404);
     assert.equal((await u.A.req.post(`${PN}/z-poptavky/${pn}`)).status, 404, 'z-poptavky chce id vydané poptávky');
@@ -193,9 +198,9 @@ describe('nákupní doklady proti serveru', { skip: PRESKOCIT }, () => {
 
   test('Vytvořit přijatou nabídku: kopie bez cen, Zodpovězená, opakovaný POST vrátí tutéž', async () => {
     // Bez práva Přijaté nabídky tlačítko není, bez práva Vydané poptávky 403.
-    const bezTlacitka = await (await u.M.req.get(`${VP}/${f.vp}`)).text();
+    const bezTlacitka = await (await u.M.req.get(await verejna(sql, `${VP}/${f.vp}`))).text();
     assert.ok(!bezTlacitka.includes('data-akce="vytvorit-nabidku"'));
-    assert.ok((await (await u.A.req.get(`${VP}/${f.vp}`)).text()).includes('data-akce="vytvorit-nabidku"'));
+    assert.ok((await (await u.A.req.get(await verejna(sql, `${VP}/${f.vp}`))).text()).includes('data-akce="vytvorit-nabidku"'));
     assert.equal((await u.N.req.post(`${PN}/z-poptavky/${f.vp}`)).status, 403);
     assert.equal((await u.N.req.post(`${PN}/z-poptavky/neexistuje${r}`)).status, 403, 'bez práva ani 404: id poptávek se nedají zkoušet');
     assert.equal((await u.M.req.post(`${PN}/z-poptavky/${f.vp}`)).status, 403, 'strážce: bez Přijatých nabídek');
@@ -203,7 +208,7 @@ describe('nákupní doklady proti serveru', { skip: PRESKOCIT }, () => {
     const res = await u.A.req.post(`${PN}/z-poptavky/${f.vp}`);
     assert.equal(res.status, 302);
     assert.match(res.headers.get('location'), /\?upravit=1&saved=nabidka$/);
-    const pn = await doklad(idZ(res, PN));
+    const pn = await doklad(await idZ(res, PN));
     assert.match(pn.cislo, /^PN\d{2}-\d{4}$/);
     assert.equal(pn.predchozi_id, f.vp);
     assert.equal(pn.stav, 'nova');
@@ -218,24 +223,25 @@ describe('nákupní doklady proti serveru', { skip: PRESKOCIT }, () => {
     f.pn = pn.id; f.pnCislo = pn.cislo;
 
     const znovu = await u.A.req.post(`${PN}/z-poptavky/${f.vp}`);
-    assert.equal(znovu.headers.get('location'), `${PN}/${pn.id}?saved=nabidkaUz`);
+    assert.equal(znovu.headers.get('location'), await verejna(sql, `${PN}/${pn.id}?saved=nabidkaUz`));
     assert.equal((await sql`SELECT COUNT(*)::int AS n FROM nakupni_doklady WHERE predchozi_id = ${f.vp}`)[0].n, 1);
 
     // Karta Navázané doklady na obou stranách.
-    const naPoptavce = await (await u.A.req.get(`${VP}/${f.vp}`)).text();
-    assert.ok(naPoptavce.includes(`href="${PN}/${pn.id}"`), 'odkaz na nabídku');
+    const naPoptavce = await (await u.A.req.get(await verejna(sql, `${VP}/${f.vp}`))).text();
+    const [odkazPn, odkazVp] = [await verejna(sql, `${PN}/${pn.id}`), await verejna(sql, `${VP}/${f.vp}`)];
+    assert.ok(naPoptavce.includes(`href="${odkazPn}"`), 'odkaz na nabídku');
     assert.ok(!naPoptavce.includes('data-akce="vytvorit-nabidku"'));
-    const uM = await (await u.M.req.get(`${VP}/${f.vp}`)).text();
-    assert.ok(uM.includes(pn.cislo) && !uM.includes(`href="${PN}/${pn.id}"`), 'bez práva jen číslo textem');
-    const naNabidce = await (await u.A.req.get(`${PN}/${pn.id}`)).text();
-    assert.ok(naNabidce.includes(`href="${VP}/${f.vp}"`));
+    const uM = await (await u.M.req.get(await verejna(sql, `${VP}/${f.vp}`))).text();
+    assert.ok(uM.includes(pn.cislo) && !uM.includes(`href="${odkazPn}"`) && !uM.includes(`href="${PN}/${pn.id}"`), 'bez práva jen číslo textem');
+    const naNabidce = await (await u.A.req.get(await verejna(sql, `${PN}/${pn.id}`))).text();
+    assert.ok(naNabidce.includes(`href="${odkazVp}"`));
   });
 
   test('zrušená poptávka nabídku nevytvoří', async () => {
     const id = await zaloz(VP, { nazev: `Zrušená ${r}` });
     await uloz(VP, id, { stav: 'zrusena' });
     const res = await u.A.req.post(`${PN}/z-poptavky/${id}`);
-    assert.equal(res.headers.get('location'), `${VP}/${id}?error=zrusena#navazane`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `${VP}/${id}?error=zrusena#navazane`));
     assert.equal((await sql`SELECT COUNT(*)::int AS n FROM nakupni_doklady WHERE predchozi_id = ${id}`)[0].n, 0);
   });
 
@@ -244,17 +250,17 @@ describe('nákupní doklady proti serveru', { skip: PRESKOCIT }, () => {
       { nazev: 'Merino 50 g', pocet: '2,5', jednotka: 'kg', cena: '1 234,50' },
       { nazev: 'Alpaka', pocet: '1', cena: '' },
     ]);
-    assert.equal(res.headers.get('location'), `${PN}/${f.pn}?saved=1`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `${PN}/${f.pn}?saved=1`));
     const d = await doklad(f.pn);
     assert.equal(d.cislo_dodavatele, `NAB-${r}`);
     assert.equal(d.ceny_s_dph, true);
     assert.deepEqual((await radky(f.pn)).map(x => x.cena_za_jednotku), ['1234.50', null]);
-    const html = await (await u.A.req.get(`${PN}/${f.pn}`)).text();
+    const html = await (await u.A.req.get(await verejna(sql, `${PN}/${f.pn}`))).text();
     assert.ok(html.includes('Celkem s DPH'), 'popisek součtu podle přepínače');
     assert.ok(/3\s086,25\s€/.test(html), 'součet 2,5 × 1 234,50 v eurech');
 
     const spatna = await uloz(PN, f.pn, {}, [{ nazev: 'X', cena: '12,345' }]);
-    assert.equal(spatna.headers.get('location'), `${PN}/${f.pn}?error=polozky&upravit=1`);
+    assert.equal(spatna.headers.get('location'), await verejna(sql, `${PN}/${f.pn}?error=polozky&upravit=1`));
     // Vypnutý přepínač formulář nepošle.
     await uloz(PN, f.pn, { cislo_dodavatele: `NAB-${r}`, plati_do: '2027-02-01' }, [{ nazev: 'Merino 50 g', pocet: '2,5', cena: '1234.5' }]);
     assert.equal((await doklad(f.pn)).ceny_s_dph, false);
@@ -265,14 +271,14 @@ describe('nákupní doklady proti serveru', { skip: PRESKOCIT }, () => {
 
   test('mazání: poptávka s nabídkou ne, nabídka jen Nová a poptávka se vrátí na Odeslanou', async () => {
     const sNabidkou = await u.A.req.post(`${VP}/${f.vp}/smazat`);
-    assert.equal(sNabidkou.headers.get('location'), `${VP}/${f.vp}?smazatError=nabidka#smazani`);
+    assert.equal(sNabidkou.headers.get('location'), await verejna(sql, `${VP}/${f.vp}?smazatError=nabidka#smazani`));
     assert.ok(await doklad(f.vp));
-    const detail = await (await u.A.req.get(`${VP}/${f.vp}`)).text();
+    const detail = await (await u.A.req.get(await verejna(sql, `${VP}/${f.vp}`))).text();
     assert.ok(detail.includes('data-nelze-smazat') && !detail.includes('data-smazat'), 'tlačítko Smazat není');
 
     await uloz(PN, f.pn, { stav: 'schvalena', cislo_dodavatele: `NAB-${r}` }, [{ nazev: 'Merino 50 g', pocet: '2,5', cena: '1234.5' }]);
     const schvalena = await u.A.req.post(`${PN}/${f.pn}/smazat`);
-    assert.equal(schvalena.headers.get('location'), `${PN}/${f.pn}?smazatError=stav#smazani`);
+    assert.equal(schvalena.headers.get('location'), await verejna(sql, `${PN}/${f.pn}?smazatError=stav#smazani`));
     await uloz(PN, f.pn, { stav: 'nova', cislo_dodavatele: `NAB-${r}` }, [{ nazev: 'Merino 50 g', pocet: '2,5', cena: '1234.5' }]);
 
     const ok = await u.A.req.post(`${PN}/${f.pn}/smazat`);
@@ -292,7 +298,7 @@ describe('nákupní doklady proti serveru', { skip: PRESKOCIT }, () => {
     fd.append('soubory', new Blob([PDF], { type: 'application/pdf' }), `cenik-${r}.pdf`);
     const res = await fetch(`${BASE}${VP}/${id}/prilohy`, { method: 'POST', body: fd, headers: { cookie: u.A.cookie }, redirect: 'manual' });
     assert.equal(res.status, 302);
-    assert.equal(res.headers.get('location'), `${VP}/${id}?saved=prilohy#prilohy`);
+    assert.equal(res.headers.get('location'), await verejna(sql, `${VP}/${id}?saved=prilohy#prilohy`));
     const [a] = await sql`SELECT id, path, original_name, mime FROM attachments WHERE nakupni_doklad_id = ${id}`;
     assert.ok(a, 'řádek přílohy');
     assert.match(a.path, /^nakup-[0-9a-f]{16}/, 'soubor pod náhodným jménem');
@@ -312,11 +318,11 @@ describe('nákupní doklady proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal((await u.M.req.get(`/doklady/priloha/${b.id}`)).status, 403);
 
     const bezSouboru = await fetch(`${BASE}${VP}/${id}/prilohy`, { method: 'POST', body: new FormData(), headers: { cookie: u.A.cookie }, redirect: 'manual' });
-    assert.equal(bezSouboru.headers.get('location'), `${VP}/${id}?error=soubor#prilohy`);
+    assert.equal(bezSouboru.headers.get('location'), await verejna(sql, `${VP}/${id}?error=soubor#prilohy`));
     // Příloha jiného dokladu přes cizí adresu: 404.
     assert.equal((await u.A.req.post(`${VP}/${id}/prilohy/${b.id}/smazat`)).status, 404);
     const smaz = await u.A.req.post(`${VP}/${id}/prilohy/${a.id}/smazat`);
-    assert.equal(smaz.headers.get('location'), `${VP}/${id}?saved=priloha#prilohy`);
+    assert.equal(smaz.headers.get('location'), await verejna(sql, `${VP}/${id}?saved=priloha#prilohy`));
     assert.equal((await sql`SELECT COUNT(*)::int AS n FROM attachments WHERE id = ${a.id}`)[0].n, 0);
     assert.deepEqual((await udalosti(id)).map(x => x.druh), ['zalozen', 'priloha', 'priloha']);
   });
@@ -339,9 +345,11 @@ describe('nákupní doklady proti serveru', { skip: PRESKOCIT }, () => {
     // Globální hledání: skupina pod klíčem agendy, bez práva se neptá.
     const api = await (await u.A.req.get(`/api/hledat?q=${ico}`)).json();
     const skupina = api.skupiny.find(g => g.klic === 'vydane-poptavky');
-    assert.ok(skupina?.polozky.some(p => p.url === `${VP}/${vp}`), 'hledání najde poptávku podle IČO');
+    const odkazVp = await verejna(sql, `${VP}/${vp}`);
+    assert.ok(skupina?.polozky.some(p => p.url === odkazVp), 'hledání najde poptávku podle IČO');
+    const odkazPn = await verejna(sql, `${PN}/${f.pnSama}`);
     const apiPn = await (await u.A.req.get(`/api/hledat?q=${encodeURIComponent(`DOD-${r}-77`)}`)).json();
-    assert.ok(apiPn.skupiny.find(g => g.klic === 'prijate-nabidky')?.polozky.some(p => p.url === `${PN}/${f.pnSama}`));
+    assert.ok(apiPn.skupiny.find(g => g.klic === 'prijate-nabidky')?.polozky.some(p => p.url === odkazPn));
     const bez = await (await u.N.req.get(`/api/hledat?q=${ico}`)).json();
     assert.ok(!bez.skupiny.some(g => g.klic === 'vydane-poptavky'));
   });

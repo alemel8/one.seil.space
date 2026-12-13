@@ -8,11 +8,14 @@ import assert from 'node:assert/strict';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, prihlas, pozadavky, serverBezi } from './pomocnici/server.js';
 import { overSeznam } from './pomocnici/seznamy.js';
+import { verejne } from './pomocnici/verejne.js';
 
 describe('seznam přijatých faktur', { skip: PRESKOCIT }, () => {
   const r = Math.random().toString(36).slice(2, 9);
   const POCET = 61;
   let sql; let sid; let req; let uzivatel; const ids = [];
+  // Odkazy na detail nesou veřejné ID (src/verejne-adresy.js): id řádku → adresa detailu.
+  const adresy = new Map();
 
   before(async () => {
     sql = postgres(lokalniDatabaze(), { max: 2, onnotice: () => {} });
@@ -30,6 +33,8 @@ describe('seznam přijatých faktur', { skip: PRESKOCIT }, () => {
     }));
     ids.push(...radky.map(x => x.id));
     await sql`INSERT INTO accounting_invoices ${sql(radky)}`;
+    const verejneAdresy = await verejne(sql, ids.map(id => `/ucetnictvi/prijate-faktury/${id}`));
+    ids.forEach((id, i) => adresy.set(id, verejneAdresy[i]));
   });
 
   after(async () => {
@@ -39,7 +44,7 @@ describe('seznam přijatých faktur', { skip: PRESKOCIT }, () => {
     await sql.end();
   });
 
-  const adresaDetailu = (id) => `/ucetnictvi/prijate-faktury/${id}`;
+  const adresaDetailu = (id) => adresy.get(id);
 
   test('stránkování se shodným datem: každý řádek právě jednou, neplatné page nespadne', () => overSeznam({
     req, adresa: `/ucetnictvi/prijate-faktury?q=${r}`, tokeny: ids.map(adresaDetailu), filtr: { q: r },
@@ -90,7 +95,7 @@ describe('seznam přijatých faktur', { skip: PRESKOCIT }, () => {
 
   test('řádek má skutečný odkaz na detail a detail má návrat na seznam', async () => {
     const html = await (await req.get(`/ucetnictvi/prijate-faktury?q=${r}`)).text();
-    assert.match(html, /<a href="\/ucetnictvi\/prijate-faktury\/sp-[^"]+" class="radek-odkaz">/);
-    assert.match(html, /<tr data-href="\/ucetnictvi\/prijate-faktury\/sp-/);
+    assert.ok(ids.some(id => html.includes(`<a href="${adresaDetailu(id)}" class="radek-odkaz">`)));
+    assert.ok(ids.some(id => html.includes(`<tr data-href="${adresaDetailu(id)}"`)));
   });
 });
