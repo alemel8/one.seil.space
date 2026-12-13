@@ -34,6 +34,9 @@ describe('vzory adres', () => {
     assert.equal(adresaVzoru('/projekty/sablony/:sid/vystavit')?.param, 'sid');
     assert.equal(adresaVzoru('/projekty/sablony'), null);
     assert.equal(adresaVzoru('/projekty/vytvorit'), null);
+    assert.equal(adresaVzoru('/prace/ukoly/:id/stav')?.tabulka, 'tasks');
+    assert.equal(adresaVzoru('/lide/mzdy/:id')?.tabulka, 'hr_payroll_runs');
+    assert.equal(adresaVzoru('/lide/tym/:id'), null, 'Tým má vlastní veřejné ID (users.public_id, 12 znaků)');
   });
   test('každá položka má prefix končící lomítkem a index segmentu s parametrem', () => {
     for (const a of VEREJNE_ADRESY) {
@@ -49,7 +52,7 @@ describe('vzory adres', () => {
   });
 });
 
-describe('veřejné adresy Účetnictví, CRM a Projektů proti serveru', { skip: PRESKOCIT }, () => {
+describe('veřejné adresy detailů proti serveru', { skip: PRESKOCIT }, () => {
   const r = crypto.randomBytes(4).toString('hex');
   const VF = '/ucetnictvi/vydane-faktury';
   const UC = '/ucetnictvi/uctenky';
@@ -101,7 +104,8 @@ describe('veřejné adresy Účetnictví, CRM a Projektů proti serveru', { skip
     const [u] = await sql`
       INSERT INTO receipts (vendor, total_amount, receipt_date, number) VALUES (${`Prodejce VA ${r}`}, 50, CURRENT_DATE, ${`VAU${r}`}) RETURNING id`;
     f.uctenka = u.id;
-    admin = await clovek('Admin', { admin: true });
+    // Mzdy a Ekonomika jsou defaultDeny: ani správce je bez výslovného povolení nevidí.
+    admin = await clovek('Admin', { admin: true, povolit: ['lide.mzdy', 'lide.ekonomika'] });
     omezeny = await clovek('Omezeny', { povolit: ['ucetnictvi.vydane-faktury'], eshopy: [f.a] });
     // Po jednom záznamu za každou adresu ze seznamu (test „každá adresa…“).
     f.prijata = `va-fp-${r}`;
@@ -136,10 +140,16 @@ describe('veřejné adresy Účetnictví, CRM a Projektů proti serveru', { skip
     const [sablona] = await sql`
       INSERT INTO recurring_invoices (name, next_run_date, project_id) VALUES (${`Šablona VA ${r}`}, '2099-01-01', ${f.projekt}) RETURNING id`;
     f.sablona = sablona.id;
+    f.ukol = `va-uk-${r}`;
+    await sql`INSERT INTO tasks (id, summary, project_id) VALUES (${f.ukol}, ${`Úkol VA ${r}`}, ${f.projekt})`;
+    f.mzda = `va-mz-${r}`;
+    await sql`INSERT INTO hr_payroll_runs (id, user_id, period) VALUES (${f.mzda}, ${admin.id}, '2099-01-01')`;
   });
 
   after(async () => {
     if (!sql) return;
+    await sql`DELETE FROM hr_payroll_runs WHERE id = ${f.mzda ?? ''}`;
+    await sql`DELETE FROM tasks WHERE id = ${f.ukol ?? ''}`;
     if (f.sablona) await sql`DELETE FROM recurring_invoices WHERE id = ${f.sablona}`;
     await sql`DELETE FROM pletarky WHERE id = ${f.pletarka ?? ''}`;
     await sql`DELETE FROM crm_contracts WHERE id = ${f.smlouva ?? ''}`;
@@ -192,6 +202,8 @@ describe('veřejné adresy Účetnictví, CRM a Projektů proti serveru', { skip
     '/projekty/:id': f.projekt,
     '/projekty/podprojekty/:id': f.podprojekt,
     '/projekty/sablony/:sid': f.sablona,
+    '/prace/ukoly/:id': f.ukol,
+    '/lide/mzdy/:id': f.mzda,
   });
 
   test('každá adresa ze seznamu: stará přesměruje na veřejnou a ta otevře detail', async () => {
@@ -251,13 +263,13 @@ describe('veřejné adresy Účetnictví, CRM a Projektů proti serveru', { skip
     assert.ok(!text.includes(`${VF}/${f.faktura}`));
   });
 
-  test('stránky Účetnictví, CRM a Projektů nemají odkaz se starým id', async () => {
+  test('stránky ze seznamu nemají odkaz se starým id', async () => {
     const prefixy = VEREJNE_ADRESY.map((a) => a.prefix.replace(/[/-]/g, (z) => `\\${z}`)).join('|');
     const vzor = new RegExp(`(${prefixy})([A-Za-z0-9_-]+)(?![A-Za-z0-9_.-])`, 'g');
     const stranky = ['/ucetnictvi/vydane-faktury', '/ucetnictvi/prijate-faktury', '/ucetnictvi/uctenky', '/ucetnictvi/objednavky',
       '/ucetnictvi/zalohove-faktury', '/ucetnictvi/poptavky', '/ucetnictvi/vydane-nabidky', '/ucetnictvi/vydane-poptavky',
       '/ucetnictvi/prijate-nabidky', '/ucetnictvi/vydane-objednavky', '/ucetnictvi/banka', '/ucetnictvi/upominky', '/',
-      '/crm/firmy', '/crm/kontakty', '/crm/pletarky', '/projekty', '/projekty/sablony', '/monitoring', '/crm/prehled', '/obchod/prehled', '/prace/prehled', '/monitoring/prehled'];
+      '/crm/firmy', '/crm/kontakty', '/crm/pletarky', '/projekty', '/projekty/sablony', '/monitoring', '/prace/ukoly', '/prace/vykazy', '/lide/mzdy', '/lide/ekonomika', '/crm/prehled', '/obchod/prehled', '/prace/prehled', '/monitoring/prehled'];
     // I detaily: odkazy na navázané doklady a formuláře akcí.
     const zaznamy = zaznamPodleVzoru();
     for (const a of VEREJNE_ADRESY) {

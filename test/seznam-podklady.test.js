@@ -17,6 +17,9 @@ const kc = (n) => n.toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumF
 const VEREJNE_ID = new Map();
 const detailPodkladu = (id) => `/ucetnictvi/vydane-objednavky/${VEREJNE_ID.get(id) ?? id}`;
 const pocetNa = (html, ids) => ids.filter(id => html.includes(`${detailPodkladu(id)}"`)).length;
+// Mzdový list taky (/lide/mzdy/:id, tabulka hr_payroll_runs).
+const VEREJNE_ID_LISTU = new Map();
+const mzdovyList = (id) => `/lide/mzdy/${VEREJNE_ID_LISTU.get(id) ?? id}`;
 
 // Průchod stránkami shodu v klíči řazení odhalí jen náhodou, proto i kontrola zdrojů.
 test('stránkované dotazy této části řadí až po jednoznačný sloupec', async () => {
@@ -78,7 +81,7 @@ describe('fakturační podklady a osobní účet', { skip: PRESKOCIT }, () => {
       const id = `sk-${r}-k${String(i).padStart(3, '0')}`;
       mzdyKarla.push(id);
       return { id, user_id: karel.id, period: '2031-05-01', net: 1000, gross: 1200 };
-    }))}`;
+    }))} RETURNING id, public_id`.then((x) => x.forEach((l) => VEREJNE_ID_LISTU.set(l.id, l.public_id)));
 
     // Dana: 24 různých měsíců, pak dvojice téhož měsíce přes hranici stránek a dvě
     // listopadové neděle (2026 a 2020), které měly se starým klíčem „Sun Nov“ shodu.
@@ -88,12 +91,14 @@ describe('fakturační podklady a osobní účet', { skip: PRESKOCIT }, () => {
       const id = `sk-${r}-d${String(i).padStart(3, '0')}`;
       mzdyDany.push(id);
       return { id, user_id: dana.id, period, net: 1000, gross: 1200 };
-    }))}`;
+    }))} RETURNING id, public_id`.then((x) => x.forEach((l) => VEREJNE_ID_LISTU.set(l.id, l.public_id)));
 
     // Eva: mřížka mezd v roce, kde nikdo jiný nic nemá.
     await sql`INSERT INTO hr_payroll_runs ${sql(['2037-01-01', '2037-03-01', '2037-11-01'].map((period, i) => (
       { id: `sk-${r}-e${i}`, user_id: eva.id, period, net: 1000, gross: 1200, company_cost: 1500 + i, paid: true }
-    )))}`;
+    )))} RETURNING id, public_id`.then((x) => x.forEach((l) => VEREJNE_ID_LISTU.set(l.id, l.public_id)));
+    assert.equal(VEREJNE_ID_LISTU.size, mzdyKarla.length + mzdyDany.length + 3);
+    assert.ok([...VEREJNE_ID_LISTU.values()].every((v) => /^[0-9a-f]{32}$/.test(v)), 'každý mzdový list má veřejné ID');
   });
 
   after(async () => {
@@ -184,16 +189,21 @@ describe('fakturační podklady a osobní účet', { skip: PRESKOCIT }, () => {
       assert.ok(!druha.includes('(61)'), 'počet není text v závorce');
     });
 
-    test('mzdy: stránkují i se shodným měsícem', () => overSeznam({
-      req, adresa: clen(karel, '?tab=mzdy'), tokeny: mzdyKarla.map(id => `/lide/mzdy/${id}"`), filtr: { tab: 'mzdy' },
-    }));
+    test('mzdy: stránkují i se shodným měsícem', async () => {
+      await overSeznam({
+        req, adresa: clen(karel, '?tab=mzdy'), tokeny: mzdyKarla.map(id => `${mzdovyList(id)}"`), filtr: { tab: 'mzdy' },
+      });
+      const stranka = await html(clen(karel, '?tab=mzdy'));
+      assert.match(stranka, /<tr data-href="\/lide\/mzdy\/[0-9a-f]{32}">/, 'řádek vede na list s veřejným ID');
+      assert.ok(!stranka.includes(`/lide/mzdy/sk-${r}`), 'staré id v odkazech není');
+    });
 
     test('značka druhého listu se počítá před LIMIT a rozlišuje rok', async () => {
       const prvni = await html(clen(dana, '?tab=mzdy'));
       const druha = await html(clen(dana, '?tab=mzdy&page=2'));
       const znacek = (h) => (h.match(/>2×<\/span>/g) ?? []).length;
-      assert.ok(prvni.includes(`/lide/mzdy/${mzdyDany[24]}"`), 'první list dvojice je na první stránce');
-      assert.ok(druha.includes(`/lide/mzdy/${mzdyDany[25]}"`), 'druhý list dvojice je na druhé stránce');
+      assert.ok(prvni.includes(`${mzdovyList(mzdyDany[24])}"`), 'první list dvojice je na první stránce');
+      assert.ok(druha.includes(`${mzdovyList(mzdyDany[25])}"`), 'druhý list dvojice je na druhé stránce');
       assert.equal(znacek(prvni), 1, 'značka u listu na první stránce');
       assert.equal(znacek(druha), 1, 'značka i na druhé stránce, kde dvojice není celá; listopady 2026 a 2020 se neshodují');
     });
@@ -254,7 +264,22 @@ describe('fakturační podklady a osobní účet', { skip: PRESKOCIT }, () => {
       assert.deepEqual(mesice, ['listopad 2037', 'březen 2037', 'leden 2037']);
       assert.ok(!stranka.includes('2001'));
       const radek = stranka.slice(stranka.indexOf('březen 2037'), stranka.indexOf('leden 2037'));
-      assert.ok(radek.includes(`/lide/mzdy/sk-${r}-e1"`), 'březnová buňka vede na březnový list');
+      assert.ok(radek.includes(`href="${mzdovyList(`sk-${r}-e1`)}"`), 'březnová buňka vede na březnový list');
+      assert.ok(!stranka.includes(`/lide/mzdy/sk-${r}`), 'staré id v odkazech není');
+    });
+
+    test('mzdový list: stará adresa přesměruje i s dotazem, sousední listy s veřejným ID', async () => {
+      const brezen = mzdovyList(`sk-${r}-e1`);
+      assert.match(brezen, /^\/lide\/mzdy\/[0-9a-f]{32}$/);
+      const stara = await req.get(`/lide/mzdy/sk-${r}-e1?saved=1`);
+      assert.equal(stara.status, 302, 'stará adresa (e-maily, záložky) přesměruje');
+      assert.equal(stara.headers.get('location'), `${brezen}?saved=1`);
+      const list = await html(brezen);
+      assert.ok(list.includes(`<a href="${mzdovyList(`sk-${r}-e2`)}" class="btn btn-outline btn-sm">novější ▸</a>`), 'novější list Evy');
+      // U staršího listu jen tvar adresy: který list vybere src/hr.js (mzdaDetail), tu není předmětem.
+      assert.match(list, /<a href="\/lide\/mzdy\/[0-9a-f]{32}" class="btn btn-outline btn-sm">◂ starší<\/a>/, 'starší list s veřejným ID');
+      assert.ok(!list.includes(`/lide/mzdy/sk-${r}`), 'staré id v odkazech není');
+      assert.equal((await req.get('/lide/mzdy/0123456789abcdef0123456789abcdef')).status, 404, 'neznámé veřejné ID');
     });
   });
 

@@ -10,7 +10,12 @@ import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, prihlas, pozadavky, serverBezi } from './pomocnici/server.js';
 import { overSeznam, odkazStrany } from './pomocnici/seznamy.js';
 
-const adresaDetailu = (id) => `/prace/ukoly/${id}`;
+// Detail úkolu má v adrese veřejné ID (src/verejne-adresy.js); mapu id → public_id plní before().
+const VEREJNE_ID = new Map();
+const adresaDetailu = (id) => `/prace/ukoly/${VEREJNE_ID.get(id) ?? id}`;
+const staraAdresa = (id) => `/prace/ukoly/${id}`;
+// Je v HTML adresa se starým id? Za id nesmí pokračovat další znak id.
+const maStarou = (html, id) => new RegExp(`${staraAdresa(id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_-])`).test(html);
 const pocetNa = (html, ids) => ids.filter(id => html.includes(`${adresaDetailu(id)}"`)).length;
 const navrat = (html) => /name="back" value="([^"]+)"/.exec(html)[1].replace(/&amp;/g, '&');
 
@@ -47,7 +52,9 @@ describe('seznam úkolů', { skip: PRESKOCIT }, () => {
       hotove.push(id);
       radky.push(radek(id, 1000 + i, 'done'));
     }
-    await sql`INSERT INTO tasks ${sql(radky)}`;
+    for (const x of await sql`INSERT INTO tasks ${sql(radky)} RETURNING id, public_id`) VEREJNE_ID.set(x.id, x.public_id);
+    assert.equal(VEREJNE_ID.size, NEHOTOVYCH + HOTOVYCH);
+    assert.ok([...VEREJNE_ID.values()].every((v) => /^[0-9a-f]{32}$/.test(v)), 'každý úkol má veřejné ID');
   });
 
   after(async () => {
@@ -111,6 +118,7 @@ describe('seznam úkolů', { skip: PRESKOCIT }, () => {
     const back = navrat(stranka);
     assert.equal(back, `/prace/ukoly?${new URLSearchParams({ q, page: 2 })}`);
     const ukol = nehotove.find(id => stranka.includes(`${adresaDetailu(id)}"`));
+    assert.ok(stranka.includes(`action="${adresaDetailu(ukol)}/stav"`), 'stav v řádku posílá na veřejnou adresu');
 
     let res = await req.post(`${adresaDetailu(ukol)}/stav`, { status: 'in_progress', back });
     assert.equal(res.status, 302);
@@ -135,9 +143,12 @@ describe('seznam úkolů', { skip: PRESKOCIT }, () => {
 
   test('cizí návratová adresa se nepoužije', async () => {
     for (const cil of ['https://evil.example/x', '//evil.example/x', '/\\evil.example', 'javascript:alert(1)']) {
-      let res = await req.post(`${adresaDetailu(nehotove[0])}/stav`, { status: 'todo', back: cil });
-      assert.equal(res.headers.get('location'), '/prace/ukoly', cil);
-      res = await req.post('/prace/stopky/stop', { back: cil });
+      // Formulář posílá na veřejnou adresu, dřív otevřená stránka na starou: obojí projde.
+      for (const detail of [adresaDetailu(nehotove[0]), staraAdresa(nehotove[0])]) {
+        const res = await req.post(`${detail}/stav`, { status: 'todo', back: cil });
+        assert.equal(res.headers.get('location'), '/prace/ukoly', `${detail} ${cil}`);
+      }
+      const res = await req.post('/prace/stopky/stop', { back: cil });
       assert.equal(res.headers.get('location'), '/prace', cil);
     }
   });
@@ -167,8 +178,10 @@ describe('seznam úkolů', { skip: PRESKOCIT }, () => {
 
   test('řádek: skutečný odkaz, proklik a odznak stavu přes tón', async () => {
     const stranka = await html(`/prace/ukoly?q=${r}`);
-    assert.match(stranka, /<a href="\/prace\/ukoly\/su-[^"]+" class="radek-odkaz">/);
-    assert.match(stranka, /<tr data-href="\/prace\/ukoly\/su-/);
+    assert.match(stranka, /<a href="\/prace\/ukoly\/[0-9a-f]{32}" class="radek-odkaz">/);
+    assert.match(stranka, /<tr data-href="\/prace\/ukoly\/[0-9a-f]{32}"/);
+    assert.equal(nehotove.filter(id => stranka.includes(`<tr data-href="${adresaDetailu(id)}"`)).length, 25, 'řádky vedou na veřejné adresy svých úkolů');
+    assert.ok(!stranka.includes(`/prace/ukoly/su-${r}`), 'staré id v odkazech není');
     assert.ok(!/<tr[^>]*onclick/.test(stranka), 'žádné onclick na řádku');
     assert.match(stranka, /<select name="status" class="stav-vyber badge-varovani" aria-label="Stav úkolu su-/);
   });
@@ -200,6 +213,10 @@ describe('seznam úkolů', { skip: PRESKOCIT }, () => {
       assert.match(detail, /celkem <strong>130:00<\/strong>/, 'hlavička sečte i měření za stránkou');
       assert.ok(detail.includes(`${POCET} měření · celkem 130:00`), 'počet v kartě');
       assert.match(await html(`${adresaDetailu(ukol())}?page=4&velikost=25`), /celkem <strong>130:00<\/strong>/, 'součet nezávisí na stránce');
+      // Stará adresa (e-maily, upozornění, záložky) přesměruje na veřejnou i s dotazem.
+      const stara = await req.get(`${staraAdresa(ukol())}?page=4&velikost=25`);
+      assert.equal(stara.status, 302, 'stará adresa detailu přesměruje');
+      assert.equal(stara.headers.get('location'), `${adresaDetailu(ukol())}?page=4&velikost=25`);
       const seznam = await html(`/prace/ukoly?q=${ukol()}`);
       assert.match(seznam, /<td class="num">130:00<\/td>/);
     });
@@ -208,6 +225,8 @@ describe('seznam úkolů', { skip: PRESKOCIT }, () => {
       const detail = await html(`${adresaDetailu(ukol())}?page=2`);
       const back = navrat(detail);
       assert.equal(back, `${adresaDetailu(ukol())}?page=2`);
+      assert.ok(detail.includes(`action="${adresaDetailu(ukol())}/stav"`), 'stav posílá na veřejnou adresu');
+      assert.ok(!maStarou(detail, ukol()), 'detail bez adresy se starým id');
       const res = await req.post(`${adresaDetailu(ukol())}/stav`, { status: 'todo', back });
       assert.equal(res.headers.get('location'), back);
     });
