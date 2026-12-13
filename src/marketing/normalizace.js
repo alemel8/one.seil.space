@@ -45,7 +45,7 @@
  * ## Segmenty
  *
  * `segment_kind = ''` je denní součet platformy a jediný řádek, který
- * vstupuje do KPI; rozpady (kampaň, kanál, dotaz, stránka, země, produkt)
+ * vstupuje do KPI; rozpady (kampaň, kanál, dotaz, stránka, země, produkt, zařízení)
  * jsou doplňkové. Součet proto nikdy nenese segment – kdyby ho adaptér
  * omylem poslal, zahodí se s varováním, jinak by UNIQUE index pustil do
  * tabulky dva „součty“ téhož dne.
@@ -55,11 +55,14 @@ import { jenDatum } from '../prazsky-cas.js';
 
 export const PLATFORMY = ['ga4', 'google_ads', 'search_console', 'merchant', 'sklik', 'zbozi', 'heureka', 'meta', 'eshop'];
 
-export const SEGMENT_KINDS = ['', 'campaign', 'channel', 'query', 'page', 'country', 'product'];
+/** Druhy rozpadu – CHECK v migraci 042, 'device' (zařízení z GA4) přidala migrace 084. */
+export const SEGMENT_KINDS = ['', 'campaign', 'channel', 'query', 'page', 'country', 'product', 'device'];
 
+/** Metriky = sloupce tabulky; new_users, engaged_sessions a engagement_seconds (GA4) přidala migrace 084. */
 export const METRIKY = [
   'cost', 'cost_with_vat', 'impressions', 'clicks', 'conversions', 'conversion_value',
-  'sessions', 'total_users', 'view_item', 'add_to_cart', 'begin_checkout', 'purchase', 'purchase_revenue',
+  'sessions', 'total_users', 'new_users', 'engaged_sessions', 'engagement_seconds',
+  'view_item', 'add_to_cart', 'begin_checkout', 'purchase', 'purchase_revenue',
   'position_sum', 'approved_items', 'disapproved_items',
   'searches', 'searches_no_result', 'carts_abandoned', 'carts_value',
 ];

@@ -18,7 +18,7 @@ import {
   DESETINNE_METRIKY, MAX_DELKA_SEGMENTU, METRIKY, PLATFORMY, SEGMENT_KINDS,
   normalizujRadek, prazdneMetriky, sectiRadky, zaokrouhli2,
 } from '../src/marketing/normalizace.js';
-import { blokTabulky, hodnotyCheck, nactiMigraci042, sloupceTabulky } from './fixtures/marketing/migrace-042.js';
+import { blokTabulky, hodnotyCheck, nactiMigraci042, nactiMigraci084, pridaneSloupceSTypem, sloupceTabulky } from './fixtures/marketing/migrace-042.js';
 
 const OKNO = { from: '2026-10-01', to: '2026-10-14', platform: 'ga4' };
 const TVAR_RADKU = ['platform', 'date', 'segment_kind', 'segment', ...METRIKY];
@@ -26,18 +26,20 @@ const TVAR_RADKU = ['platform', 'date', 'segment_kind', 'segment', ...METRIKY];
 describe('číselníky', () => {
   test('platformy, druhy segmentů a metriky odpovídají plánu D1', () => {
     assert.deepEqual(PLATFORMY, ['ga4', 'google_ads', 'search_console', 'merchant', 'sklik', 'zbozi', 'heureka', 'meta', 'eshop']);
-    assert.deepEqual(SEGMENT_KINDS, ['', 'campaign', 'channel', 'query', 'page', 'country', 'product']);
-    assert.equal(METRIKY.length, 20);
+    assert.deepEqual(SEGMENT_KINDS, ['', 'campaign', 'channel', 'query', 'page', 'country', 'product', 'device']);
+    assert.equal(METRIKY.length, 23);
+    for (const m of ['new_users', 'engaged_sessions', 'engagement_seconds']) assert.ok(METRIKY.includes(m), `${m} z migrace 084`);
     assert.ok(METRIKY.includes('cost') && METRIKY.includes('carts_value') && METRIKY.includes('position_sum'));
     for (const m of DESETINNE_METRIKY) assert.ok(METRIKY.includes(m), m);
   });
 
-  test('metriky a číselníky sedí na migraci 042 (když už je v repozitáři)', (t) => {
+  test('metriky a číselníky sedí na migrace 042 a 084', () => {
     const migrace = nactiMigraci042();
-    if (!migrace) { t.skip('migrations/042_marketing.sql tu ještě není – píše ji jiný krok'); return; }
+    const migrace084 = nactiMigraci084();
+    assert.ok(migrace && migrace084, 'migrace 042 i 084 v repozitáři');
     const blok = blokTabulky(migrace, 'marketing_daily_stats');
     assert.ok(blok, 'CREATE TABLE marketing_daily_stats v migraci');
-    const sloupce = sloupceTabulky(blok);
+    const sloupce = { ...sloupceTabulky(blok), ...pridaneSloupceSTypem(migrace084) };
     for (const m of METRIKY) {
       assert.ok(sloupce[m], `sloupec ${m} v migraci`);
       if (DESETINNE_METRIKY.includes(m)) {
@@ -47,7 +49,9 @@ describe('číselníky', () => {
       }
     }
     assert.deepEqual(hodnotyCheck(blok, 'platform'), PLATFORMY);
-    assert.deepEqual(hodnotyCheck(blok, 'segment_kind'), SEGMENT_KINDS);
+    // Druhy segmentu: 042 bez 'device', platný seznam je až po migraci 084.
+    assert.deepEqual(hodnotyCheck(blok, 'segment_kind'), SEGMENT_KINDS.filter(d => d !== 'device'));
+    assert.deepEqual(hodnotyCheck(migrace084, 'segment_kind'), SEGMENT_KINDS);
   });
 
   test('prázdné metriky jsou samé nuly pro všechny metriky', () => {
@@ -122,8 +126,9 @@ describe('normalizujRadek', () => {
   });
 
   test('neznámý druh segmentu řádek zahodí, chybějící je denní součet', () => {
-    assert.deepEqual(normalizujRadek({ date: '2026-10-05', segment_kind: 'device' }, OKNO),
-      { radek: null, duvod: 'neznámý druh segmentu "device"' });
+    assert.deepEqual(normalizujRadek({ date: '2026-10-05', segment_kind: 'browser' }, OKNO),
+      { radek: null, duvod: 'neznámý druh segmentu "browser"' });
+    assert.equal(normalizujRadek({ date: '2026-10-05', segment_kind: 'device', segment: 'mobile' }, OKNO).radek.segment_kind, 'device', 'zařízení od migrace 084');
     assert.equal(normalizujRadek({ date: '2026-10-05' }, OKNO).radek.segment_kind, '');
     assert.equal(normalizujRadek({ date: '2026-10-05', segment_kind: null }, OKNO).radek.segment_kind, '');
   });

@@ -10,6 +10,7 @@
 import { readFileSync } from 'node:fs';
 
 const CESTA = new URL('../../../migrations/042_marketing.sql', import.meta.url);
+const CESTA_084 = new URL('../../../migrations/084_marketing_zapojeni.sql', import.meta.url);
 
 /** Text migrace, nebo null, když v repozitáři ještě není. */
 export function nactiMigraci042() {
@@ -54,5 +55,21 @@ export function pridaneSloupce(text, tabulka) {
   for (const [, telo] of prikazy) {
     for (const [, sloupec] of telo.matchAll(/ADD COLUMN IF NOT EXISTS\s+([a-z_]+)/g)) sloupce.push(sloupec);
   }
+  return sloupce;
+}
+
+/** Text migrace 084 (sloupce zapojení a druh 'device'), nebo null. */
+export function nactiMigraci084() {
+  try {
+    return readFileSync(CESTA_084, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+/** `{ sloupec: 'INTEGER' | … }` ze všech `ADD COLUMN IF NOT EXISTS <sloupec> <TYP>` v textu migrace. */
+export function pridaneSloupceSTypem(text) {
+  const sloupce = {};
+  for (const [, sloupec, typ] of (text ?? '').matchAll(/ADD COLUMN IF NOT EXISTS\s+([a-z_]+)\s+([A-Z]+(?:\(\d+(?:,\s*\d+)?\))?)/g)) sloupce[sloupec] = typ;
   return sloupce;
 }

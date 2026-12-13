@@ -224,8 +224,9 @@ describe('sekce Marketing', { skip: !DATABASE_URL && 'bez DATABASE_URL' }, () =>
       const d = await data(dotazEshopu());
       assert.deepEqual(d.kampane.map(c => `${c.platform} ${c.nazev}`), ['google_ads Campaign #1'], 'jen placené platformy');
       assert.deepEqual(d.ga4.kampane, [
-        { nazev: 'katalog', zdroj: 'facebook / cpc', skupina: 'meta', navstevy: 60, nakupy: 0, trzby: 0, konverzniPomer: 0 },
-        { nazev: 'Campaign #1', zdroj: 'google / cpc', skupina: 'google_ads', navstevy: 40, nakupy: 1, trzby: 500, konverzniPomer: 2.5 },
+        // den bez měření zapojení (data před migrací 084): míra neznámá, ne nulová
+        { nazev: 'katalog', zdroj: 'facebook / cpc', skupina: 'meta', navstevy: 60, nakupy: 0, trzby: 0, konverzniPomer: 0, zapojeni: null },
+        { nazev: 'Campaign #1', zdroj: 'google / cpc', skupina: 'google_ads', navstevy: 40, nakupy: 1, trzby: 500, konverzniPomer: 2.5, zapojeni: null },
       ]);
       assert.deepEqual(d.ga4.stranky.map(s => [s.stranka, s.navstevy, s.nakupy]), [['/', 120, 1], ['/produkty/T-1', 30, 1]]);
       assert.deepEqual(d.ga4.zeme.map(z => [z.kod, z.nazev, z.navstevy]), [['CZ', 'Česko', 190], ['(not set)', 'Neurčeno', 10]]);
@@ -234,6 +235,55 @@ describe('sekce Marketing', { skip: !DATABASE_URL && 'bez DATABASE_URL' }, () =>
       for (const atribut of ['data-mk-ga-kampane', 'data-mk-ga-stranky', 'data-mk-ga-zeme']) assert.ok(html.includes(atribut), atribut);
     } finally {
       await sql`DELETE FROM marketing_daily_stats WHERE shop_id = ${ctx.shop.id} AND (platform = 'ga4' OR segment_kind = 'campaign')`;
+    }
+  });
+
+  test('GA4: noví uživatelé, zapojení a zařízení jen ze dnů s měřením (migrace 084)', async () => {
+    const predvcera = pridejDny(ctx.dnes, -2);
+    const radek = (date, druh, segment, metriky) => sql`
+      INSERT INTO marketing_daily_stats ${sql({ shop_id: ctx.shop.id, platform: 'ga4', date, segment_kind: druh, segment, ...metriky })}`;
+    // předevčírem: synchronizace před migrací 084, nové sloupce zůstaly na nule
+    await radek(predvcera, '', '', { sessions: 100, total_users: 90 });
+    await radek(predvcera, 'channel', 'google / organic', { sessions: 50, total_users: 45 });
+    await radek(predvcera, 'device', 'desktop', { sessions: 30, total_users: 28 });
+    // včera: už s měřením
+    await radek(ctx.vcera, '', '', { sessions: 200, total_users: 180, new_users: 90, engaged_sessions: 150, engagement_seconds: 24000 });
+    await radek(ctx.vcera, 'channel', 'google / organic', { sessions: 120, total_users: 100, engaged_sessions: 100 });
+    await radek(ctx.vcera, 'page', '/', { sessions: 90, engaged_sessions: 45 });
+    await radek(ctx.vcera, 'device', 'mobile', { sessions: 120, total_users: 110, new_users: 60, engaged_sessions: 110, engagement_seconds: 22000, purchase: 1, purchase_revenue: 800 });
+    await radek(ctx.vcera, 'device', 'desktop', { sessions: 80, total_users: 70, new_users: 30, engaged_sessions: 20, engagement_seconds: 2000 });
+    // samé odskoky ve dni s měřením: zapojení opravdu nulové, ne neznámé
+    await radek(ctx.vcera, 'device', 'tablet', { sessions: 10, total_users: 10 });
+    try {
+      const d = await data(dotazEshopu());
+      const S = d.souhrn;
+      assert.equal(S.navstevy, 300);
+      assert.equal(S.uzivatele, 270);
+      assert.equal(S.noviUzivatele, 90);
+      assert.equal(S.podilNovych, 50, 'noví ze 180 uživatelů dne s měřením');
+      assert.equal(S.zapojeneNavstevy, 150);
+      assert.equal(S.zapojeni, 75, '150 ze 200 měřených návštěv, ne ze všech 300');
+      assert.equal(S.prumernaDoba, 120);
+      assert.equal(S.zapojeniPokryti, 66.67);
+      const i = d.kroky.findIndex(k => k.klic === ctx.vcera);
+      assert.equal(d.rady.zapojene[i], 150);
+      assert.equal(d.rady.navstevyMereno[i], 200);
+      assert.equal(d.rady.navstevyMereno[d.kroky.findIndex(k => k.klic === predvcera)], 0);
+      assert.equal(d.pred.zapojeni, null, 'předchozí období bez dat');
+
+      const organika = d.ga4.kanaly.find(k => k.kanal === 'organic');
+      assert.equal(organika.navstevy, 170);
+      assert.equal(organika.zapojeni, 83.33, '100 ze 120 návštěv dne s měřením');
+      assert.deepEqual(d.ga4.stranky.map(st => [st.stranka, st.zapojeni]), [['/', 50]]);
+      assert.deepEqual(d.ga4.zarizeni, [
+        { kod: 'mobile', nazev: 'Mobil', navstevy: 120, uzivatele: 110, noviUzivatele: 60, zapojeni: 91.67, prumernaDoba: 183, nakupy: 1, trzby: 800, konverzniPomer: 0.83 },
+        { kod: 'desktop', nazev: 'Počítač', navstevy: 110, uzivatele: 98, noviUzivatele: 30, zapojeni: 25, prumernaDoba: 25, nakupy: 0, trzby: 0, konverzniPomer: 0 },
+        { kod: 'tablet', nazev: 'Tablet', navstevy: 10, uzivatele: 10, noviUzivatele: 0, zapojeni: 0, prumernaDoba: 0, nakupy: 0, trzby: 0, konverzniPomer: 0 },
+      ]);
+      const html = await text(await get(`${cestaPrehledu()}&strana=navstevnost`));
+      for (const atribut of ['data-kpi="mk-ga-zapojeni"', 'data-mk-ga-zarizeni']) assert.ok(html.includes(atribut), atribut);
+    } finally {
+      await sql`DELETE FROM marketing_daily_stats WHERE shop_id = ${ctx.shop.id} AND platform = 'ga4'`;
     }
   });
 

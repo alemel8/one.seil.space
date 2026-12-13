@@ -527,19 +527,20 @@
     "km km km km gn gn";
 }
 .mk-navstevnost {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   grid-template-rows: none;
   align-content: start;
   grid-template-areas:
-    "k1 k2 k3 k4 k5"
-    "fu fu fu fu fu"
-    "ka ka ka ka ka"
-    "gk gk gk gk gk"
-    "vs vs vs vs vs"
-    "ze ze ze ze ze"
-    "sc sc sc sc sc"
-    "mc mc mc mc mc"
-    "es es es es es";
+    "k1 k2 kz k3 k4 k5"
+    "fu fu fu fu fu fu"
+    "ka ka ka ka ka ka"
+    "gk gk gk gk gk gk"
+    "vs vs vs vs vs vs"
+    "ze ze ze ze ze ze"
+    "za za za za za za"
+    "sc sc sc sc sc sc"
+    "mc mc mc mc mc mc"
+    "es es es es es es";
 }
 /* Návštěvnost má karty pod sebou přes celou šířku: na jednu obrazovku se
    nevejde, proto se na velkém okně posouvá sama a tabulky mají strop. */
@@ -1343,7 +1344,7 @@ a.mk-nazev-text:hover { text-decoration: underline; }
   .mk-navstevnost {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-template-rows: none;
-    grid-template-areas: "k1 k2" "k3 k3" "k4 k5" "fu fu" "ka ka" "gk gk" "vs vs" "ze ze" "sc sc" "mc mc" "es es";
+    grid-template-areas: "k1 k2" "kz k3" "k4 k5" "fu fu" "ka ka" "gk gk" "vs vs" "ze ze" "za za" "sc sc" "mc mc" "es es";
   }
   .mk-naklady {
     grid-template-columns: repeat(2, minmax(0, 1fr));

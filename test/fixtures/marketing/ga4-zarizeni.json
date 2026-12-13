@@ -1,0 +1,19 @@
+{
+  "dimensionHeaders": [{ "name": "date" }, { "name": "deviceCategory" }],
+  "metricHeaders": [
+    { "name": "sessions", "type": "TYPE_INTEGER" },
+    { "name": "totalUsers", "type": "TYPE_INTEGER" },
+    { "name": "newUsers", "type": "TYPE_INTEGER" },
+    { "name": "engagedSessions", "type": "TYPE_INTEGER" },
+    { "name": "userEngagementDuration", "type": "TYPE_SECONDS" },
+    { "name": "ecommercePurchases", "type": "TYPE_INTEGER" },
+    { "name": "purchaseRevenue", "type": "TYPE_CURRENCY" }
+  ],
+  "rows": [
+    { "dimensionValues": [{ "value": "20261005" }, { "value": "desktop" }], "metricValues": [{ "value": "90" }, { "value": "84" }, { "value": "60" }, { "value": "12" }, { "value": "2100" }, { "value": "1" }, { "value": "1290" }] },
+    { "dimensionValues": [{ "value": "20261005" }, { "value": "mobile" }], "metricValues": [{ "value": "48" }, { "value": "41" }, { "value": "35" }, { "value": "36" }, { "value": "6600" }, { "value": "2" }, { "value": "1345.54" }] },
+    { "dimensionValues": [{ "value": "20261005" }, { "value": "tablet" }], "metricValues": [{ "value": "4" }, { "value": "3" }, { "value": "2" }, { "value": "3" }, { "value": "530" }, { "value": "0" }, { "value": "0" }] },
+    { "dimensionValues": [{ "value": "20261006" }, { "value": "mobile" }], "metricValues": [{ "value": "50" }, { "value": "47" }, { "value": "33" }, { "value": "40" }, { "value": "4000" }, { "value": "0" }, { "value": "0" }] }
+  ],
+  "rowCount": 4
+}

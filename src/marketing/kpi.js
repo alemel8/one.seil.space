@@ -451,11 +451,13 @@ export function kanalZeSegmentuGa4(segment) {
 
 /** Řádky `kanalyGa4()` sečtené do našich kanálů – všechny kanály, i nulové. */
 export function seskupKanalyGa4(radky) {
-  const vysledek = Object.fromEntries(KANALY.map(k => [k, { sessions: 0, total_users: 0, purchase: 0, purchase_revenue: 0 }]));
+  const vysledek = Object.fromEntries(KANALY.map(k => [k, { sessions: 0, total_users: 0, engaged_sessions: 0, measured_sessions: 0, purchase: 0, purchase_revenue: 0 }]));
   for (const r of radky ?? []) {
     const cil = vysledek[kanalZeSegmentuGa4(r.segment)];
     cil.sessions += Number(r.sessions) || 0;
     cil.total_users += Number(r.total_users) || 0;
+    cil.engaged_sessions += Number(r.engaged_sessions) || 0;
+    cil.measured_sessions += Number(r.measured_sessions) || 0;
     cil.purchase += Number(r.purchase) || 0;
     cil.purchase_revenue += Number(r.purchase_revenue) || 0;
   }

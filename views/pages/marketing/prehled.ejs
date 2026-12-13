@@ -177,6 +177,7 @@
     <section class="domov-strana mk-navstevnost" id="strana-navstevnost" role="tabpanel" aria-labelledby="tab-navstevnost"<%= strana === 'navstevnost' ? '' : ' hidden' %>>
       <%- kpiKarta('mk-ga-navstevy', 'Návštěvy', 'var(--g-prijmy)', 'k1', { titulek: 'Relace podle Google Analytics 4' }) %>
       <%- kpiKarta('mk-ga-uzivatele', 'Uživatelé', 'var(--g-prijmy)', 'k2', { titulek: 'Uživatelé podle Google Analytics 4' }) %>
+      <%- kpiKarta('mk-ga-zapojeni', 'Míra zapojení', 'var(--g-prijmy)', 'kz', { titulek: 'Zapojené návštěvy / návštěvy (GA4: aspoň 10 s, dvě stránky nebo konverze)' }) %>
       <%- kpiKarta('mk-ga-konverze', 'Konverzní míra', 'var(--g-prijmy)', 'k3', { titulek: 'Objednávky Seilu / návštěvy GA4' }) %>
       <%- kpiKarta('mk-org-kliky', 'Kliky z hledání', 'var(--k-organic)', 'k4', { titulek: 'Neplacené kliky z Google vyhledávání (Search Console)' }) %>
       <%- kpiKarta('mk-org-zobrazeni', 'Zobrazení', 'var(--k-organic)', 'k5', { titulek: 'Zobrazení ve výsledcích Google vyhledávání (Search Console)' }) %>
@@ -219,6 +220,14 @@
           <span class="dc-pozn">GA4: odkud návštěva přišla</span>
         </div>
         <div class="fp-tabulka-obal"><table class="data-table mk-tabulka" data-mk-ga-zeme></table></div>
+      </div>
+
+      <div class="dc mk-tabulka-karta" data-finance style="grid-area:za;<%= poradi() %>">
+        <div class="dc-hlava">
+          <h2 class="dc-titulek">Zařízení</h2>
+          <span class="dc-pozn">GA4: počítač, mobil, tablet</span>
+        </div>
+        <div class="fp-tabulka-obal"><table class="data-table mk-tabulka" data-mk-ga-zarizeni></table></div>
       </div>
 
       <div class="dc mk-tabulka-karta" data-finance style="grid-area:sc;<%= poradi() %>">

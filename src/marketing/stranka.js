@@ -77,6 +77,7 @@ const POCET_DOTAZU = 25;
 const POCET_KAMPANI_GA4 = 30;
 const POCET_STRANEK = 25;
 const POCET_ZEMI = 15;
+const POCET_ZARIZENI = 10;
 
 const NAZVY_ZEMI = new Intl.DisplayNames(['cs'], { type: 'region' });
 
@@ -96,6 +97,33 @@ const podil = (a, b) => (b > 0 ? zaokrouhli2((a / b) * 100) : null);
 const deleno = (a, b) => (b > 0 ? zaokrouhli2(a / b) : null);
 
 /** Klíč kroku grafu pro den: den, pondělí jeho týdne, nebo první den měsíce (jako date_trunc). */
+/** Zařízení z GA4 (`deviceCategory`) česky; neznámé tak, jak přišlo. */
+const ZARIZENI = { desktop: 'Počítač', mobile: 'Mobil', tablet: 'Tablet', smart_tv: 'Televize' };
+export function nazevZarizeni(kod) {
+  const k = String(kod ?? '').trim().toLowerCase();
+  if (!k || k === '(not set)') return 'Neurčeno';
+  return ZARIZENI[k] ?? String(kod).trim();
+}
+
+/**
+ * Noví uživatelé, míra zapojení a průměrná doba z denních součtů GA4.
+ * Míry jen ze dnů s měřením (`measured_*`, viz statistikyPoDnech);
+ * `zapojeniPokryti` = podíl návštěv, u kterých měření je (100 = všechny).
+ */
+export function zapojeniSouhrnu(r) {
+  const navstevy = cislo(r.sessions);
+  const mereno = cislo(r.measured_sessions);
+  const uzivateleMereno = cislo(r.measured_users);
+  return {
+    noviUzivatele: cislo(r.new_users),
+    podilNovych: podil(cislo(r.new_users), uzivateleMereno),
+    zapojeneNavstevy: cislo(r.engaged_sessions),
+    zapojeni: podil(cislo(r.engaged_sessions), mereno),
+    prumernaDoba: mereno > 0 ? Math.round(cislo(r.engagement_seconds) / mereno) : null,
+    zapojeniPokryti: navstevy > 0 ? podil(mereno, navstevy) : null,
+  };
+}
+
 export function klicKroku(den, krok) {
   if (krok === 'day') return den;
   if (krok === 'month') return `${den.slice(0, 7)}-01`;
@@ -127,7 +155,14 @@ async function nactiEshopy(sql) {
   return rows.map(sVzhledem);
 }
 
-/** Denní součty platforem po dnech a platformách (jen `segment_kind = ''`). */
+/**
+ * Denní součty platforem po dnech a platformách (jen `segment_kind = ''`).
+ *
+ * Noví uživatelé a zapojení (migrace 084) chodí jen ze synchronizací po ní:
+ * starší dny GA4 mají nuly, dokud je nedoplní ruční synchronizace historie.
+ * Míry se proto počítají jen ze dnů, kde už měření je (`measured_*`) –
+ * jinak by stará data míru zapojení i podíl nových stáhla k nule.
+ */
 function statistikyPoDnech(sql, ids, od, do_) {
   return sql`
     SELECT date::text AS den, platform,
@@ -140,6 +175,11 @@ function statistikyPoDnech(sql, ids, od, do_) {
            SUM(conversion_value)::float8 AS conversion_value,
            SUM(sessions)::int AS sessions,
            SUM(total_users)::int AS total_users,
+           SUM(new_users)::int AS new_users,
+           SUM(engaged_sessions)::int AS engaged_sessions,
+           SUM(engagement_seconds)::int AS engagement_seconds,
+           (SUM(sessions) FILTER (WHERE new_users + engaged_sessions + engagement_seconds > 0))::int AS measured_sessions,
+           (SUM(total_users) FILTER (WHERE new_users + engaged_sessions + engagement_seconds > 0))::int AS measured_users,
            SUM(view_item)::int AS view_item,
            SUM(add_to_cart)::int AS add_to_cart,
            SUM(begin_checkout)::int AS begin_checkout,
@@ -160,7 +200,11 @@ function statistikyPlatforem(sql, ids, od, do_) {
     SELECT platform,
            SUM(cost)::float8 AS cost, SUM(impressions)::int AS impressions, SUM(clicks)::int AS clicks,
            (SUM(clicks) FILTER (WHERE impressions > 0))::int AS clicks_imp,
-           SUM(conversions)::float8 AS conversions, SUM(sessions)::int AS sessions, SUM(total_users)::int AS total_users
+           SUM(conversions)::float8 AS conversions, SUM(sessions)::int AS sessions, SUM(total_users)::int AS total_users,
+           SUM(new_users)::int AS new_users, SUM(engaged_sessions)::int AS engaged_sessions,
+           SUM(engagement_seconds)::int AS engagement_seconds,
+           (SUM(sessions) FILTER (WHERE new_users + engaged_sessions + engagement_seconds > 0))::int AS measured_sessions,
+           (SUM(total_users) FILTER (WHERE new_users + engaged_sessions + engagement_seconds > 0))::int AS measured_users
       FROM marketing_daily_stats
      WHERE shop_id = ANY(${ids}) AND segment_kind = '' AND date BETWEEN ${od} AND ${do_}
      GROUP BY 1`;
@@ -195,22 +239,46 @@ function kampane(sql, ids, od, do_) {
      LIMIT ${POCET_KAMPANI}`;
 }
 
+/**
+ * Rozpadové řádky GA4 se spojí s denním součtem téhož e-shopu a dne: návštěvy
+ * dne, který už má měření zapojení (migrace 084), jdou do `measured_sessions`.
+ * Podle součtu, ne podle řádku rozpadu – kanál samých odskoků má zapojení
+ * opravdu nulové, ne neznámé.
+ */
+function dnyMereniGa4(sql) {
+  return sql`
+      LEFT JOIN marketing_daily_stats d
+        ON d.shop_id = m.shop_id AND d.platform = 'ga4' AND d.date = m.date AND d.segment_kind = '' AND d.segment = ''
+       AND d.new_users + d.engaged_sessions + d.engagement_seconds > 0`;
+}
+
 function kanalyGa4(sql, ids, od, do_) {
   return sql`
-    SELECT segment, SUM(sessions)::int AS sessions, SUM(total_users)::int AS total_users,
-           SUM(purchase)::int AS purchase, SUM(purchase_revenue)::float8 AS purchase_revenue
-      FROM marketing_daily_stats
-     WHERE shop_id = ANY(${ids}) AND platform = 'ga4' AND segment_kind = 'channel' AND date BETWEEN ${od} AND ${do_}
+    SELECT m.segment, SUM(m.sessions)::int AS sessions, SUM(m.total_users)::int AS total_users,
+           SUM(m.engaged_sessions)::int AS engaged_sessions,
+           (SUM(m.sessions) FILTER (WHERE d.id IS NOT NULL))::int AS measured_sessions,
+           SUM(m.purchase)::int AS purchase, SUM(m.purchase_revenue)::float8 AS purchase_revenue
+      FROM marketing_daily_stats m
+      ${dnyMereniGa4(sql)}
+     WHERE m.shop_id = ANY(${ids}) AND m.platform = 'ga4' AND m.segment_kind = 'channel' AND m.date BETWEEN ${od} AND ${do_}
      GROUP BY 1`;
 }
 
-/** Rozpad GA4 jednoho druhu (kampaně, vstupní stránky, země): nejvíc návštěv první. */
+/**
+ * Rozpad GA4 jednoho druhu (kampaně, vstupní stránky, země, zařízení): nejvíc
+ * návštěv první. Zapojení a doba jsou součty (migrace 084), míra se počítá
+ * až z nich – průměr měr po dnech by vážil malé dny stejně jako velké.
+ */
 function rozpadGa4(sql, ids, od, do_, druh, limit) {
   return sql`
-    SELECT segment, SUM(sessions)::int AS sessions, SUM(purchase)::int AS purchase,
-           SUM(purchase_revenue)::float8 AS purchase_revenue
-      FROM marketing_daily_stats
-     WHERE shop_id = ANY(${ids}) AND platform = 'ga4' AND segment_kind = ${druh} AND date BETWEEN ${od} AND ${do_}
+    SELECT m.segment, SUM(m.sessions)::int AS sessions, SUM(m.purchase)::int AS purchase,
+           SUM(m.purchase_revenue)::float8 AS purchase_revenue,
+           SUM(m.total_users)::int AS total_users, SUM(m.new_users)::int AS new_users,
+           SUM(m.engaged_sessions)::int AS engaged_sessions, SUM(m.engagement_seconds)::int AS engagement_seconds,
+           (SUM(m.sessions) FILTER (WHERE d.id IS NOT NULL))::int AS measured_sessions
+      FROM marketing_daily_stats m
+      ${dnyMereniGa4(sql)}
+     WHERE m.shop_id = ANY(${ids}) AND m.platform = 'ga4' AND m.segment_kind = ${druh} AND m.date BETWEEN ${od} AND ${do_}
      GROUP BY 1
      ORDER BY 2 DESC, 3 DESC, 1
      LIMIT ${limit}`;
@@ -292,7 +360,7 @@ function prazdnySouhrn() {
     naklady: 0, nakladyApi: 0, nakladyRucni: 0, nakladyFaktury: 0,
     pno: null, roas: null, cpa: null, prumerna: null, marze: null, podilOdhadu: 0, zisk: null, roi: null,
     reklama: { zobrazeni: 0, kliky: 0, ctr: null, cpc: null, konverze: 0, hodnota: 0 },
-    navstevy: 0, uzivatele: 0, konverzniPomer: null,
+    navstevy: 0, uzivatele: 0, konverzniPomer: null, ...zapojeniSouhrnu({}),
     organika: { kliky: 0, zobrazeni: 0, ctr: null, pozice: null },
   };
 }
@@ -326,7 +394,7 @@ export async function dataMarketingu(sql, query = {}, ted = new Date(), { rozsah
   if (!ids.length) {
     return {
       ...zaklad, souhrn: prazdnySouhrn(), pred: {}, rady: {}, nakladyPlatforem: [], kanaly: [], skupiny: [], pokryti: 0,
-      platformy: [], kampane: [], ga4: { ma: false, kroky: [], kanaly: [], kampane: [], stranky: [], zeme: [] }, organika: { ma: false, dotazy: [] },
+      platformy: [], kampane: [], ga4: { ma: false, kroky: [], kanaly: [], kampane: [], stranky: [], zeme: [], zarizeni: [] }, organika: { ma: false, dotazy: [] },
       merchant: { ma: false }, eshopStat: { ma: false }, faktury: { polozky: [], zapocteno: 0, kontrola: 0, nepriradene: 0, rozpoctene: 0 },
       mesice: [], varovani: [], upozorneni: {},
     };
@@ -341,7 +409,7 @@ export async function dataMarketingu(sql, query = {}, ted = new Date(), { rozsah
   const [
     statDny, statPred, rucni, rucniPred, objPred, kampaneRows, ga4Rows, dotazyRows, merchant,
     fakturyRows, pokryti, apiMesice, rucniMesice, zdrojeEshopu, objednavkyEshopu, apiDny,
-    ga4KampaneRows, ga4StrankyRows, ga4ZemeRows,
+    ga4KampaneRows, ga4StrankyRows, ga4ZemeRows, ga4ZarizeniRows,
   ] = await Promise.all([
     statistikyPoDnech(sql, ids, od, do_),
     statistikyPlatforem(sql, ids, predchozi.od, predchozi.do),
@@ -362,6 +430,7 @@ export async function dataMarketingu(sql, query = {}, ted = new Date(), { rozsah
     rozpadGa4(sql, ids, od, do_, 'campaign', POCET_KAMPANI_GA4),
     rozpadGa4(sql, ids, od, do_, 'page', POCET_STRANEK),
     rozpadGa4(sql, ids, od, do_, 'country', POCET_ZEMI),
+    rozpadGa4(sql, ids, od, do_, 'device', POCET_ZARIZENI),
   ]);
 
   // ── Objednávky, tržby, marže ──
@@ -410,8 +479,14 @@ export async function dataMarketingu(sql, query = {}, ted = new Date(), { rozsah
 
   // ── Denní statistiky: platformy, řady ──
   const platformy = {};
-  const dny = { naklady: {}, api: {}, zobrazeni: {}, kliky: {}, klikyZ: {}, konverze: {}, navstevy: {}, uzivatele: {}, orgKliky: {}, orgZobrazeni: {} };
-  const funnel = { sessions: 0, total_users: 0, view_item: 0, add_to_cart: 0, begin_checkout: 0, purchase: 0, dni: 0 };
+  const dny = {
+    naklady: {}, api: {}, zobrazeni: {}, kliky: {}, klikyZ: {}, konverze: {}, navstevy: {}, uzivatele: {},
+    zapojene: {}, navstevyMereno: {}, orgKliky: {}, orgZobrazeni: {},
+  };
+  const funnel = {
+    sessions: 0, total_users: 0, new_users: 0, engaged_sessions: 0, engagement_seconds: 0, measured_sessions: 0, measured_users: 0,
+    view_item: 0, add_to_cart: 0, begin_checkout: 0, purchase: 0, dni: 0,
+  };
   const organika = { clicks: 0, impressions: 0, position_sum: 0, dni: 0 };
   const merchantSoucet = { clicks: 0, impressions: 0, dni: 0 };
   const eshopStat = { searches: 0, searches_no_result: 0, carts_abandoned: 0, carts_value: 0, dni: 0 };
@@ -439,10 +514,12 @@ export async function dataMarketingu(sql, query = {}, ted = new Date(), { rozsah
       klikySeZobrazenim += cislo(r.clicks_imp);
       nakladySKliky += cislo(r.cost_clicks);
     } else if (p === 'ga4') {
-      for (const k of ['sessions', 'total_users', 'view_item', 'add_to_cart', 'begin_checkout', 'purchase']) funnel[k] += cislo(r[k]);
+      for (const k of Object.keys(funnel)) if (k !== 'dni') funnel[k] += cislo(r[k]);
       funnel.dni += 1;
       pricti(dny.navstevy, r.den, cislo(r.sessions));
       pricti(dny.uzivatele, r.den, cislo(r.total_users));
+      pricti(dny.zapojene, r.den, cislo(r.engaged_sessions));
+      pricti(dny.navstevyMereno, r.den, cislo(r.measured_sessions));
     } else if (p === 'search_console') {
       organika.clicks += cislo(r.clicks);
       organika.impressions += cislo(r.impressions);
@@ -484,6 +561,7 @@ export async function dataMarketingu(sql, query = {}, ted = new Date(), { rozsah
     reklama,
     navstevy: funnel.sessions, uzivatele: funnel.total_users,
     konverzniPomer: funnel.sessions > 0 ? podil(objednavky.length, funnel.sessions) : null,
+    ...zapojeniSouhrnu(funnel),
     organika: {
       kliky: organika.clicks, zobrazeni: organika.impressions,
       ctr: podil(organika.clicks, organika.impressions),
@@ -506,6 +584,7 @@ export async function dataMarketingu(sql, query = {}, ted = new Date(), { rozsah
     klikyZ: predPlacene.reduce((s, r) => s + cislo(r.clicks_imp), 0),
     konverze: zaokrouhli2(predPlacene.reduce((s, r) => s + cislo(r.conversions), 0)),
     navstevy: cislo(predPlat.ga4?.sessions), uzivatele: cislo(predPlat.ga4?.total_users),
+    ...zapojeniSouhrnu(predPlat.ga4 ?? {}),
     orgKliky: cislo(predPlat.search_console?.clicks), orgZobrazeni: cislo(predPlat.search_console?.impressions),
   };
   pred.pno = pred.trzby > 0 && pred.naklady > 0 ? zaokrouhli2((pred.naklady / pred.trzby) * 100) : null;
@@ -517,6 +596,7 @@ export async function dataMarketingu(sql, query = {}, ted = new Date(), { rozsah
     nakladyApi: rada(dny.api), nakladyRucni: rada(mimoApi.rucniDny), nakladyFaktury: rada(mimoApi.fakturyDny),
     zobrazeni: rada(dny.zobrazeni), kliky: rada(dny.kliky), klikyZ: rada(dny.klikyZ), konverze: rada(dny.konverze),
     navstevy: rada(dny.navstevy), uzivatele: rada(dny.uzivatele),
+    zapojene: rada(dny.zapojene), navstevyMereno: rada(dny.navstevyMereno),
     orgKliky: rada(dny.orgKliky), orgZobrazeni: rada(dny.orgZobrazeni),
   };
 
@@ -577,7 +657,11 @@ export async function dataMarketingu(sql, query = {}, ted = new Date(), { rozsah
     ].map(([nazev, hodnota]) => ({ nazev, hodnota })),
     nakupyGa4: funnel.purchase,
     kanaly: KANALY
-      .map(kk => ({ kanal: kk, popis: KANAL_POPIS[kk], skupina: SKUPINA_KANALU[kk], navstevy: ga4Kanaly[kk].sessions, uzivatele: ga4Kanaly[kk].total_users, nakupy: ga4Kanaly[kk].purchase, trzby: ga4Kanaly[kk].purchase_revenue }))
+      .map(kk => ({
+        kanal: kk, popis: KANAL_POPIS[kk], skupina: SKUPINA_KANALU[kk],
+        navstevy: ga4Kanaly[kk].sessions, uzivatele: ga4Kanaly[kk].total_users, nakupy: ga4Kanaly[kk].purchase, trzby: ga4Kanaly[kk].purchase_revenue,
+        zapojeni: podil(ga4Kanaly[kk].engaged_sessions, ga4Kanaly[kk].measured_sessions),
+      }))
       .filter(r => r.navstevy > 0 || r.nakupy > 0)
       .map(r => ({ ...r, konverzniPomer: podil(r.nakupy, r.navstevy) }))
       .sort((a, b) => b.navstevy - a.navstevy),
@@ -589,14 +673,24 @@ export async function dataMarketingu(sql, query = {}, ted = new Date(), { rozsah
         nazev, zdroj, skupina: SKUPINA_KANALU[kanal] ?? 'ostatni',
         navstevy: cislo(r.sessions), nakupy: cislo(r.purchase), trzby: zaokrouhli2(cislo(r.purchase_revenue)),
         konverzniPomer: podil(cislo(r.purchase), cislo(r.sessions)),
+        zapojeni: podil(cislo(r.engaged_sessions), cislo(r.measured_sessions)),
       };
     }),
     stranky: ga4StrankyRows.map(r => ({
       stranka: r.segment, navstevy: cislo(r.sessions), nakupy: cislo(r.purchase),
       konverzniPomer: podil(cislo(r.purchase), cislo(r.sessions)),
+      zapojeni: podil(cislo(r.engaged_sessions), cislo(r.measured_sessions)),
     })),
     zeme: ga4ZemeRows.map(r => ({
       kod: r.segment, nazev: nazevZeme(r.segment), navstevy: cislo(r.sessions), nakupy: cislo(r.purchase),
+      konverzniPomer: podil(cislo(r.purchase), cislo(r.sessions)),
+    })),
+    zarizeni: ga4ZarizeniRows.map(r => ({
+      kod: r.segment, nazev: nazevZarizeni(r.segment),
+      navstevy: cislo(r.sessions), uzivatele: cislo(r.total_users), noviUzivatele: cislo(r.new_users),
+      zapojeni: podil(cislo(r.engaged_sessions), cislo(r.measured_sessions)),
+      prumernaDoba: cislo(r.measured_sessions) > 0 ? Math.round(cislo(r.engagement_seconds) / cislo(r.measured_sessions)) : null,
+      nakupy: cislo(r.purchase), trzby: zaokrouhli2(cislo(r.purchase_revenue)),
       konverzniPomer: podil(cislo(r.purchase), cislo(r.sessions)),
     })),
   };

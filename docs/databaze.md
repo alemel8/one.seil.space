@@ -734,12 +734,13 @@ každá platforma vyplní svou část, zbytek nechá `0`. Sync přepisuje okno
 | `shop_id` | INT → shops (CASCADE) | |
 | `platform` | TEXT | `ga4` / `google_ads` / `search_console` / `merchant` / `sklik` / `zbozi` / `heureka` / `meta` / `eshop` (CHECK) |
 | `date` | DATE | Den v pásmu účtu platformy, u e-shopu a objednávek pražský |
-| `segment_kind` | TEXT | `''` / `campaign` / `channel` / `query` / `page` / `country` / `product` (CHECK) |
-| `segment` | TEXT | Hodnota segmentu (název kampaně, kanál, dotaz, cesta, země, produkt); u součtu prázdné. Produkt: Google Ads ID položky malými písmeny, Heureka „ID název“ (stránka Marketing → Produkty páruje bez ohledu na velikost) |
+| `segment_kind` | TEXT | `''` / `campaign` / `channel` / `query` / `page` / `country` / `product` / `device` (CHECK; `device` od migrace 084) |
+| `segment` | TEXT | Hodnota segmentu (název kampaně, kanál, dotaz, cesta, země, produkt, zařízení `desktop`/`mobile`/`tablet`); u součtu prázdné. Produkt: Google Ads ID položky malými písmeny, Heureka „ID název“ (stránka Marketing → Produkty páruje bez ohledu na velikost) |
 | `cost`, `cost_with_vat` | NUMERIC(12,2) | Náklady v CZK **bez DPH**; s DPH jen tam, kde je platforma posílá (Heureka) |
 | `impressions`, `clicks` | INT | Zobrazení (Heureka je neposílá) a kliknutí |
 | `conversions`, `conversion_value` | NUMERIC(12,2) | Konverze a jejich hodnota podle platformy – jen pro porovnání, zdroj pravdy jsou objednávky |
 | `sessions`, `total_users`, `view_item`, `add_to_cart`, `begin_checkout`, `purchase`, `purchase_revenue` | INT / NUMERIC | GA4: relace, uživatelé a trychtýř; nákupy jen pro porovnání (bez souhlasu je GA4 nevidí) |
+| `new_users`, `engaged_sessions`, `engagement_seconds` | INT | GA4 (migrace 084): noví uživatelé, zapojené relace a doba zapojení v sekundách. Sčitatelné součty, míra zapojení = `engaged_sessions / sessions` až při čtení. Dny synchronizované před 084 mají nuly, dokud je nepřepíše synchronizace historie – přehled proto počítá míry jen ze dnů, kde je denní součet GA4 nenulový v některém z těchto sloupců |
 | `position_sum` | NUMERIC(14,2) | Search Console: Σ pozice × zobrazení; průměrná pozice = `position_sum / impressions` |
 | `approved_items`, `disapproved_items` | INT | Merchant Center: schválené a zamítnuté položky feedu ke dni |
 | `searches`, `searches_no_result` | INT | E-shop: hledání a hledání bez výsledku za den (z `GET /api/marketing/statistika`) |

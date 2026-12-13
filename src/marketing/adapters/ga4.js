@@ -8,10 +8,12 @@
  * a stahují se v tomto pořadí:
  *
  *  A. součty po dnech: dimenze `date`, metriky sessions, totalUsers,
- *     newUsers, engagementRate, itemsViewed, addToCarts, checkouts,
- *     ecommercePurchases, purchaseRevenue → řádek `segment_kind = ''`
- *     (newUsers a engagementRate se stahují podle plánu D9, do tabulky
- *     zatím nejdou – nemají sloupec);
+ *     newUsers, engagedSessions, userEngagementDuration, itemsViewed,
+ *     addToCarts, checkouts, ecommercePurchases, purchaseRevenue → řádek
+ *     `segment_kind = ''`. Zapojení se ukládá jako počty (zapojené relace,
+ *     sekundy), ne jako engagementRate: procenta se po dnech sečíst nedají,
+ *     míra zapojení = engaged_sessions / sessions za libovolné období
+ *     (sloupce z migrace 084);
  *  B. kanály: `date` × `sessionSourceMedium` → `segment_kind = 'channel'`,
  *     segment doslova „google / cpc“, jak ho GA4 vrací; na kanál Seilu ho
  *     překládá `kanalZeSegmentuGa4()` v ../kpi.js;
@@ -28,15 +30,21 @@
  *     kódu bez ohledu na velikost písmen;
  *  E. vstupní stránky: `date` × `landingPage` (cesta bez domény a query)
  *     → `'page'`, jen `TOP_STRANEK` nejnavštěvovanějších na den;
- *  F. země: `date` × `countryId` (ISO kód, „CZ“) → `'country'`.
+ *  F. země: `date` × `countryId` (ISO kód, „CZ“) → `'country'`;
+ *  G. zařízení: `date` × `deviceCategory` (desktop, mobile, tablet) →
+ *     `'device'` (druh z migrace 084) se zapojením a dobou zapojení – tady
+ *     je vidět provoz robotů z počítačů s nulovým zapojením.
  *
- * Rozpady (B–F) jsou doplňkové: do KPI jde jen součet dne, ostatní
+ * Kanály, kampaně a vstupní stránky nesou i zapojené relace, ať jde míra
+ * zapojení porovnat po zdrojích.
+ *
+ * Rozpady (B–G) jsou doplňkové: do KPI jde jen součet dne, ostatní
  * stránky je čtou s filtrem `platform = 'ga4'` a druhem segmentu.
  *
  * Reporty se volají jeden po druhém, ne batchRunReports: stránkují se každý
  * zvlášť (limit/offset platí na jeden report) a kvóta tokenů je stejná.
  * Souběžně ne – GA4 povoluje 10 souběžných požadavků na property a noční
- * sync může běžet pro víc e-shopů. Šest reportů za okno stojí desítky
+ * sync může běžet pro víc e-shopů. Sedm reportů za okno stojí desítky
  * tokenů z 200 000 na den.
  *
  * ## Datum a pásmo
@@ -75,21 +83,26 @@ export const ADMIN_API = 'https://analyticsadmin.googleapis.com/v1beta';
 export const LIMIT_RADKU = 250_000;
 const MAX_STRANEK = 20;
 
+/** Součty dne: přesně 10 metrik, víc runReport nedovolí. */
 export const METRIKY_SOUCTU = [
-  'sessions', 'totalUsers', 'newUsers', 'engagementRate',
+  'sessions', 'totalUsers', 'newUsers', 'engagedSessions', 'userEngagementDuration',
   'itemsViewed', 'addToCarts', 'checkouts', 'ecommercePurchases', 'purchaseRevenue',
 ];
-export const METRIKY_KANALU = ['sessions', 'totalUsers', 'ecommercePurchases', 'purchaseRevenue'];
-export const METRIKY_KAMPANI = ['sessions', 'totalUsers', 'ecommercePurchases', 'purchaseRevenue'];
+export const METRIKY_KANALU = ['sessions', 'totalUsers', 'engagedSessions', 'ecommercePurchases', 'purchaseRevenue'];
+export const METRIKY_KAMPANI = ['sessions', 'totalUsers', 'engagedSessions', 'ecommercePurchases', 'purchaseRevenue'];
 export const METRIKY_PRODUKTU = ['itemsViewed', 'itemsAddedToCart', 'itemsPurchased', 'itemRevenue'];
-export const METRIKY_STRANEK = ['sessions', 'totalUsers', 'ecommercePurchases'];
+export const METRIKY_STRANEK = ['sessions', 'totalUsers', 'engagedSessions', 'ecommercePurchases'];
 export const METRIKY_ZEMI = ['sessions', 'totalUsers', 'ecommercePurchases'];
+export const METRIKY_ZARIZENI = [
+  'sessions', 'totalUsers', 'newUsers', 'engagedSessions', 'userEngagementDuration', 'ecommercePurchases', 'purchaseRevenue',
+];
 
 /** Kolik řádků rozpadu se na den nejvýš uloží (pojistka pro velký katalog nebo web). */
 export const TOP_KAMPANI = 100;
 export const TOP_PRODUKTU = 500;
 export const TOP_STRANEK = 50;
 export const TOP_ZEMI = 50;
+export const TOP_ZARIZENI = 10;
 
 /** Oddělovač názvu kampaně a zdroje / média v segmentu („katalog · facebook / cpc“). */
 export const ODDELOVAC_KAMPANE = ' · ';
@@ -100,12 +113,14 @@ const MAX_DELKA_KAMPANE = 200;
 /**
  * Metrika GA4 → sloupec marketing_daily_stats. Metriky na úrovni položky
  * (report produktů) jdou do týchž sloupců trychtýře jako metriky události
- * v součtu dne. Co tu není (newUsers, engagementRate), se stahuje, ale
- * neukládá.
+ * v součtu dne. Každá stahovaná metrika tu má sloupec.
  */
 export const SLOUPEC_METRIKY = {
   sessions: 'sessions',
   totalUsers: 'total_users',
+  newUsers: 'new_users',
+  engagedSessions: 'engaged_sessions',
+  userEngagementDuration: 'engagement_seconds',
   itemsViewed: 'view_item',
   addToCarts: 'add_to_cart',
   checkouts: 'begin_checkout',
@@ -174,6 +189,11 @@ export const REPORTY = [
     klic: 'zeme', nazev: 'země', dimenze: ['date', 'countryId'], metriky: METRIKY_ZEMI, druh: 'country',
     segment: (d) => hodnotaDimenze(d, 'countryId'),
     top: TOP_ZEMI, poradi: ['sessions'],
+  },
+  {
+    klic: 'zarizeni', nazev: 'zařízení', dimenze: ['date', 'deviceCategory'], metriky: METRIKY_ZARIZENI, druh: 'device',
+    segment: (d) => hodnotaDimenze(d, 'deviceCategory'),
+    top: TOP_ZARIZENI, poradi: ['sessions'],
   },
 ];
 

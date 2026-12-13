@@ -1084,6 +1084,8 @@
   const pct2 = (v) => (v == null ? '–' : `${DES2.format(v)} %`);
   const nasobek = (v) => (v == null ? '–' : `${DES2.format(v)}×`);
   const podilPct = (a, b) => (b > 0 ? (a / b) * 100 : null);
+  /** Doba v sekundách: „45 s“, „1 min 5 s“. */
+  const doba = (s) => (s == null ? '–' : s < 60 ? `${s} s` : `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}`);
   const barvaKanalu = (id) => B.kanaly[id] || B.osa;
   const datumKratce = (d) => `${Number(d.slice(8))}. ${Number(d.slice(5, 7))}. ${d.slice(0, 4)}`;
   const mesicNazev = (m) => `${MESICE[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
@@ -1467,9 +1469,20 @@
     nastavKpi('mk-ga-navstevy', maGa ? S.navstevy : null, cele,
       maGa ? { text: `${cele(S.uzivatele)} ${tvar(S.uzivatele, 'uživatel', 'uživatelé', 'uživatelů')}` } : bezGa,
       P.navstevy, true, cele, sp(R.navstevy, B.prijmy, cele, 'Návštěvy'), rozsah);
+    // Noví uživatelé a zapojení (migrace 084) jen ze dnů s měřením, viz src/marketing/stranka.js.
+    const popisUzivatelu = S.podilNovych != null
+      ? `${cele(S.noviUzivatele)} ${tvar(S.noviUzivatele, 'nový', 'noví', 'nových')} (${pct1(S.podilNovych)})`
+      : S.uzivatele ? `${DES1.format(S.navstevy / S.uzivatele)} návštěvy na uživatele` : '';
     nastavKpi('mk-ga-uzivatele', maGa ? S.uzivatele : null, cele,
-      maGa ? { text: S.uzivatele ? `${DES1.format(S.navstevy / S.uzivatele)} návštěvy na uživatele` : '' } : bezGa,
+      maGa ? { text: popisUzivatelu } : bezGa,
       P.uzivatele, true, cele, sp(R.uzivatele, B.prijmy, cele, 'Uživatelé'), rozsah);
+    const pokryti = S.zapojeniPokryti != null && S.zapojeniPokryti < 100 ? ` · měřeno u ${pct1(S.zapojeniPokryti)} návštěv` : '';
+    kpiPodil('mk-ga-zapojeni', maGa ? S.zapojeni : null,
+      !maGa ? bezGa
+        : S.zapojeni == null ? { text: 'Zapojení zatím bez měření – doplní synchronizace GA4' }
+          : { text: `průměrně ${doba(S.prumernaDoba)} na návštěvu${pokryti}` },
+      P.zapojeni, true,
+      sp(R.zapojene.map((v, i) => podilPct(v, R.navstevyMereno[i])), B.prijmy, pct2, 'Míra zapojení'), rozsah);
     kpiPodil('mk-ga-konverze', maGa ? S.konverzniPomer : null,
       maGa ? { text: `${cele(S.objednavky)} obj. Seilu, ${cele(M.ga4.nakupyGa4)} nákupů v GA4` } : bezGa,
       podilPct(P.objednavky, P.navstevy), true,
@@ -1510,7 +1523,7 @@
       }
     }
 
-    // Buňka s pruhem podílu návštěv (kanály, kampaně, stránky, země).
+    // Buňka s pruhem podílu návštěv (kanály, kampaně, stránky, země, zařízení).
     const podilBunka = (hodnota, celkem, barva) => {
       const td = el('td', 'mk-podil-bunka');
       const podil = celkem > 0 ? (hodnota / celkem) * 100 : 0;
@@ -1526,30 +1539,31 @@
     };
     const bezGaTabulka = 'Bez dat z Google Analytics 4 za toto období.';
     const bezRozpadu = (co) => (maGa ? `GA4 za období neposlalo ${co}.` : bezGaTabulka);
+    const ZAPOJENI = 'Zapojené návštěvy / návštěvy (GA4: aspoň 10 s, dvě stránky nebo konverze)';
 
     const navstevy = M.ga4.kanaly.reduce((s, k) => s + k.navstevy, 0);
     vyplnTabulku($('[data-mk-ga-kanaly]'), [
-      ['Kanál'], ['Návštěvy', 1], ['Podíl'], ['Nákupy', 1, 1], ['Konv. míra', 1, 1, 'Nákupy GA4 / návštěvy kanálu'], ['Tržby GA4', 1, 2],
+      ['Kanál'], ['Návštěvy', 1], ['Podíl'], ['Zapojení', 1, 1, ZAPOJENI], ['Nákupy', 1, 1], ['Konv. míra', 1, 1, 'Nákupy GA4 / návštěvy kanálu'], ['Tržby GA4', 1, 2],
     ], M.ga4.kanaly.map(k => [
       nazevSeZnackou(barvaKanalu(k.skupina), k.popis), num(cele(k.navstevy), null, 'silne'), podilBunka(k.navstevy, navstevy, barvaKanalu(k.skupina)),
-      num(cele(k.nakupy)), num(pct2(k.konverzniPomer)), num(k.trzby ? kc(k.trzby) : '–'),
+      num(pct1(k.zapojeni)), num(cele(k.nakupy)), num(pct2(k.konverzniPomer)), num(k.trzby ? kc(k.trzby) : '–'),
     ]), maGa ? 'GA4 neposlalo rozpad podle kanálů.' : bezGaTabulka);
 
     const vsechnyNavstevy = S.navstevy;
     vyplnTabulku($('[data-mk-ga-kampane]'), [
-      ['Kampaň'], ['Návštěvy', 1], ['Podíl', 0, 0, 'Podíl ze všech návštěv v období'], ['Nákupy', 1, 1], ['Konv. míra', 1, 1, 'Nákupy GA4 / návštěvy z kampaně'], ['Tržby GA4', 1, 2],
+      ['Kampaň'], ['Návštěvy', 1], ['Podíl', 0, 0, 'Podíl ze všech návštěv v období'], ['Zapojení', 1, 1, ZAPOJENI], ['Nákupy', 1, 1], ['Konv. míra', 1, 1, 'Nákupy GA4 / návštěvy z kampaně'], ['Tržby GA4', 1, 2],
     ], M.ga4.kampane.map(c => [
       nazevSeZnackou(barvaKanalu(c.skupina), c.nazev || '(bez názvu)', c.zdroj), num(cele(c.navstevy), null, 'silne'),
       podilBunka(c.navstevy, vsechnyNavstevy, barvaKanalu(c.skupina)),
-      num(cele(c.nakupy)), num(pct2(c.konverzniPomer)), num(c.trzby ? kc(c.trzby) : '–'),
+      num(pct1(c.zapojeni)), num(cele(c.nakupy)), num(pct2(c.konverzniPomer)), num(c.trzby ? kc(c.trzby) : '–'),
     ]), bezRozpadu('kampaně'));
 
     vyplnTabulku($('[data-mk-ga-stranky]'), [
-      ['Stránka'], ['Návštěvy', 1], ['Podíl', 0, 0, 'Podíl ze všech návštěv v období'], ['Nákupy', 1, 1], ['Konv. míra', 1, 1, 'Nákupy GA4 / návštěvy začínající na stránce'],
+      ['Stránka'], ['Návštěvy', 1], ['Podíl', 0, 0, 'Podíl ze všech návštěv v období'], ['Zapojení', 1, 1, ZAPOJENI], ['Nákupy', 1, 1], ['Konv. míra', 1, 1, 'Nákupy GA4 / návštěvy začínající na stránce'],
     ], M.ga4.stranky.map(st => [
       bunka('td', st.stranka, 'mk-dotaz mk-cesta', st.stranka), num(cele(st.navstevy), null, 'silne'),
       podilBunka(st.navstevy, vsechnyNavstevy, B.prijmy),
-      num(cele(st.nakupy)), num(pct2(st.konverzniPomer)),
+      num(pct1(st.zapojeni)), num(cele(st.nakupy)), num(pct2(st.konverzniPomer)),
     ]), bezRozpadu('vstupní stránky'));
 
     vyplnTabulku($('[data-mk-ga-zeme]'), [
@@ -1559,6 +1573,17 @@
       podilBunka(z.navstevy, vsechnyNavstevy, B.prijmy),
       num(cele(z.nakupy)), num(pct2(z.konverzniPomer)),
     ]), bezRozpadu('země'));
+
+    vyplnTabulku($('[data-mk-ga-zarizeni]'), [
+      ['Zařízení'], ['Návštěvy', 1], ['Podíl', 0, 0, 'Podíl ze všech návštěv v období'], ['Zapojení', 1, 0, ZAPOJENI],
+      ['Prům. doba', 1, 1, 'Průměrná doba zapojení na návštěvu'], ['Noví uživatelé', 1, 2], ['Nákupy', 1, 1],
+      ['Konv. míra', 1, 1, 'Nákupy GA4 / návštěvy ze zařízení'], ['Tržby GA4', 1, 2],
+    ], M.ga4.zarizeni.map(z => [
+      bunka('td', z.nazev, null, z.kod), num(cele(z.navstevy), null, 'silne'),
+      podilBunka(z.navstevy, vsechnyNavstevy, B.prijmy),
+      num(pct1(z.zapojeni)), num(doba(z.prumernaDoba)), num(cele(z.noviUzivatele)), num(cele(z.nakupy)),
+      num(pct2(z.konverzniPomer)), num(z.trzby ? kc(z.trzby) : '–'),
+    ]), bezRozpadu('rozpad podle zařízení'));
 
     vyplnTabulku($('[data-mk-dotazy]'), [
       ['Dotaz'], ['Kliky', 1], ['Zobrazení', 1, 1], ['CTR', 1, 1], ['Pozice', 1, 0, 'Průměrná pozice ve výsledcích Google'],

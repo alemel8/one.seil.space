@@ -1782,8 +1782,11 @@ konverzní míra, graf tržeb a nákladů a odkud chodí objednávky (kanály
 s podílem a PNO). **Kampaně** – platformy (zobrazení, kliky, CTR, CPC,
 náklady, konverze, objednávky a tržby podle atribuce Seilu, PNO), kampaně
 s ROAS a náklady po platformách nad sebou (jen placené platformy; kampaně
-z GA4 sem nepatří). **Návštěvnost** – GA4 (návštěvy, uživatelé, cesta
-zákazníka, kanály, kampaně podle UTM a Google Ads, vstupní stránky, země),
+z GA4 sem nepatří). **Návštěvnost** – GA4 (návštěvy, uživatelé s podílem
+nových, míra zapojení s průměrnou dobou, cesta zákazníka, kanály, kampaně
+podle UTM a Google Ads, vstupní stránky, země, zařízení; zapojení i podíl
+nových jen ze dnů, kde už je měření z migrace 084, jinak by je starší data
+stáhla k nule – pod dlaždicí je pak „měřeno u N % návštěv“),
 Search Console s dotazy, Merchant Center a statistiky e-shopu; karty jsou pod
 sebou přes celou šířku a na velkém okně se stránka posouvá sama (rozšíření
 GA4 z 13. 12. 2026). **Náklady** – z API, ručně a z faktur, faktury

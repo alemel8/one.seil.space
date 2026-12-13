@@ -4,7 +4,8 @@
     { "name": "sessions", "type": "TYPE_INTEGER" },
     { "name": "totalUsers", "type": "TYPE_INTEGER" },
     { "name": "newUsers", "type": "TYPE_INTEGER" },
-    { "name": "engagementRate", "type": "TYPE_FLOAT" },
+    { "name": "engagedSessions", "type": "TYPE_INTEGER" },
+    { "name": "userEngagementDuration", "type": "TYPE_SECONDS" },
     { "name": "itemsViewed", "type": "TYPE_INTEGER" },
     { "name": "addToCarts", "type": "TYPE_INTEGER" },
     { "name": "checkouts", "type": "TYPE_INTEGER" },
@@ -15,14 +16,14 @@
     {
       "dimensionValues": [{ "value": "20261005" }],
       "metricValues": [
-        { "value": "142" }, { "value": "128" }, { "value": "97" }, { "value": "0.6126760563380281" },
+        { "value": "142" }, { "value": "128" }, { "value": "97" }, { "value": "87" }, { "value": "9230" },
         { "value": "311" }, { "value": "19" }, { "value": "7" }, { "value": "3" }, { "value": "2635.54" }
       ]
     },
     {
       "dimensionValues": [{ "value": "20261006" }],
       "metricValues": [
-        { "value": "98" }, { "value": "91" }, { "value": "70" }, { "value": "0.58" },
+        { "value": "98" }, { "value": "91" }, { "value": "70" }, { "value": "57" }, { "value": "5112.5" },
         { "value": "204" }, { "value": "11" }, { "value": "2" }, { "value": "0" }, { "value": "0" }
       ]
     }

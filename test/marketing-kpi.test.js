@@ -419,14 +419,15 @@ describe('rozpad GA4', () => {
 
   test('seskupení řádků GA4 do kanálů, všechny kanály v mapě', () => {
     const r = seskupKanalyGa4([
-      { segment: 'google / cpc', sessions: 100, total_users: 80, purchase: 3, purchase_revenue: 2999.996 },
-      { segment: 'google / organic', sessions: 50, total_users: 40, purchase: 1, purchase_revenue: 500 },
+      { segment: 'google / cpc', sessions: 100, total_users: 80, engaged_sessions: 60, measured_sessions: 90, purchase: 3, purchase_revenue: 2999.996 },
+      { segment: 'google / organic', sessions: 50, total_users: 40, engaged_sessions: 30, measured_sessions: 50, purchase: 1, purchase_revenue: 500 },
+      // řádek bez zapojení (starší data před migrací 084) se počítá jako 0
       { segment: 'seznam / organic', sessions: '20', total_users: '20', purchase: 0, purchase_revenue: 0 },
     ]);
     assert.deepEqual(Object.keys(r), KANALY);
-    assert.deepEqual(r.google_ads, { sessions: 100, total_users: 80, purchase: 3, purchase_revenue: 3000 });
-    assert.deepEqual(r.organic, { sessions: 70, total_users: 60, purchase: 1, purchase_revenue: 500 });
-    assert.deepEqual(r.meta, { sessions: 0, total_users: 0, purchase: 0, purchase_revenue: 0 });
+    assert.deepEqual(r.google_ads, { sessions: 100, total_users: 80, engaged_sessions: 60, measured_sessions: 90, purchase: 3, purchase_revenue: 3000 });
+    assert.deepEqual(r.organic, { sessions: 70, total_users: 60, engaged_sessions: 30, measured_sessions: 50, purchase: 1, purchase_revenue: 500 });
+    assert.deepEqual(r.meta, { sessions: 0, total_users: 0, engaged_sessions: 0, measured_sessions: 0, purchase: 0, purchase_revenue: 0 });
   });
 });
 
