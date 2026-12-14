@@ -1,29 +1,15 @@
 <%
   // Menu kreslí strom ze sestavMenu (src/menu.js), který předává layout:
   // co uživatel smí, popisky, adresy, svítící stránka i rozbalená cesta jsou
-  // z katalogu přístupů (src/access.js). Šablona zná jen ikony sekcí.
+  // z katalogu přístupů (src/access.js).
   //
   // Sekce i skupina třetí úrovně (Účetnictví → Faktury) mají stejný tvar:
   // název je odkaz na první podstránku, kterou uživatel smí (jako
   // v GrapeNetu), rozbaluje a sbaluje jen šipka vedle něj. Podstránky leží
   // v obalu .nav-obal: animuje výšku a zavřený schová odkazy i před
   // tabulátorem (layout.css). aria-expanded i třídu open nastaví šablona
-  // podle menu, app.js je pak drží při přepínání.
-  const ikona = obsah => '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + obsah + '</svg>';
-  // Klíč sekce katalogu → ikona. Nová sekce v MENU_SEKCE potřebuje i ikonu
-  // (hlídá test/layout-sidebar.test.js).
-  const IKONY = {
-    home: ikona('<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>'),
-    projekty: ikona('<rect x="2" y="7" width="20" height="14" rx="2" ry="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>'),
-    prace: ikona('<circle cx="12" cy="13" r="8"/><polyline points="12 9 12 13 15 15"/><line x1="9" y1="2" x2="15" y2="2"/>'),
-    monitoring: ikona('<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/>'),
-    ucetnictvi: ikona('<rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>'),
-    crm: ikona('<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>'),
-    obchod: ikona('<path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/>'),
-    marketing: ikona('<polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/>'),
-    nastaveni: ikona('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>'),
-    lide: ikona('<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>'),
-  };
+  // podle menu, app.js je pak drží při přepínání. Ikonu sekce přináší menu
+  // (src/ikony-sekci.js), tutéž sadu mají dlaždice domovské stránky.
   const SIPKA = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>';
 %>
 <aside class="sidebar" id="sidebar">
@@ -41,7 +27,7 @@
     <div class="nav-section">
       <div class="nav-item">
         <a href="<%= s.odkaz %>" class="nav-link<%= s.aktivni ? ' active' : '' %>"<%- s.aktivni ? ' aria-current="page"' : '' %> style="text-decoration:none;">
-          <span class="nav-icon"><%- IKONY[s.klic] %></span>
+          <span class="nav-icon"><%- s.ikona %></span>
           <span class="nav-label"><%= s.label %></span>
         </a>
       </div>
@@ -52,7 +38,7 @@
       <div class="nav-item<%= s.otevrena ? ' open' : '' %>">
         <div class="nav-skupina">
           <a href="<%= s.odkaz %>" class="nav-link">
-            <span class="nav-icon"><%- IKONY[s.klic] %></span>
+            <span class="nav-icon"><%- s.ikona %></span>
             <span class="nav-label"><%= s.label %></span>
           </a>
           <button type="button" class="nav-rozbalit" data-toggle="sub" aria-label="Podstránky: <%= s.label %>" aria-expanded="<%= s.otevrena %>" aria-controls="nav-<%= s.klic %>"><%- SIPKA %></button>

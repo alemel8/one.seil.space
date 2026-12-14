@@ -48,6 +48,18 @@ Rozsah e-shopů člověka (migrace 078): které e-shopy vidí, když má
 | `shop_id` | INT → shops | ON DELETE CASCADE |
 | `created_at` | TIMESTAMPTZ | |
 
+### `user_naposledy`
+Naposledy otevřené stránky člověka (migrace 091, `src/naposledy-otevrene.js`):
+dlaždice rychlého přístupu na domovské stránce. Řádek na člověka a stránku,
+nic se nepromazává (stránek je jen tolik, kolik má katalog). Práva se tu
+neukládají, hlídají se při vykreslení.
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `user_id` | INT → users | ON DELETE CASCADE (PK spolu se `stranka`) |
+| `stranka` | TEXT | Klíč stránky z katalogu přístupů nebo odkazu menu, např. `ucetnictvi.prijate-faktury` |
+| `otevreno` | TIMESTAMPTZ | Poslední zobrazení |
+
 ### `user_access`
 Přístupová matice – kdo vidí kterou sekci systému. Klíče definuje katalog
 v `src/access.js`; chybějící řádek znamená „vidí“, kromě položek s `defaultDeny`

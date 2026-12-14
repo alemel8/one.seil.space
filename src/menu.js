@@ -4,12 +4,14 @@
 // Účetnictví bere z katalogu přístupů (src/access.js), takže se menu,
 // matice a strážce rout nemůžou rozejít. Tady je jen to, co katalog neví:
 // pořadí v menu, které sekce jsou jediná stránka, cesta sekce a sekce jen
-// pro správce. Ikony zná šablona podle klíče sekce.
+// pro správce. Ikona sekce je z src/ikony-sekci.js (tutéž sadu mají dlaždice
+// domovské stránky).
 //
 // Čistá funkce bez databáze. Kreslí ji i stránky 403, 404 a 500, proto
 // nikdy nevyhodí výjimku: ta by tam skončila holou odpovědí JSON.
 
 import { ACCESS_SECTIONS, druhUzlu, isAllowed, matchesPath } from './access.js';
+import { ikonaSekce } from './ikony-sekci.js';
 
 /**
  * Pořadí v menu jako v dosavadním sidebaru. Trade SEIL v menu není,
@@ -143,7 +145,8 @@ function aktivniStranka(cesta) {
  *
  * @typedef {object} Samostatna  sekce s jedinou stránkou, přímý odkaz bez podmenu
  * @property {'samostatna'} typ
- * @property {string} klic     klíč sekce katalogu (home, projekty), podle něj ikona
+ * @property {string} klic     klíč sekce katalogu (home, projekty)
+ * @property {string} ikona    SVG ikony sekce (src/ikony-sekci.js)
  * @property {string} pravo    klíč stránky (home.prehled)
  * @property {string} label    popisek sekce (Domovská stránka)
  * @property {string} odkaz    adresa stránky
@@ -151,7 +154,8 @@ function aktivniStranka(cesta) {
  *
  * @typedef {object} Sekce  sekce s podstránkami (druhá úroveň)
  * @property {'sekce'} typ
- * @property {string} klic     klíč sekce katalogu, podle něj ikona
+ * @property {string} klic     klíč sekce katalogu
+ * @property {string} ikona    SVG ikony sekce (src/ikony-sekci.js)
  * @property {string} label
  * @property {string} odkaz    první stránka, kterou uživatel smí
  * @property {boolean} aktivni  svítí některá stránka sekce (i ve skupině)
@@ -204,7 +208,7 @@ export function sestavMenu(user, currentPath) {
       const [s] = m.uzly;
       if (!vMenu(s)) continue;
       const { pravo, odkaz, aktivni } = uzelStranky(s);
-      polozky.push({ typ: 'samostatna', klic: m.klic, pravo, label: m.label, odkaz, aktivni });
+      polozky.push({ typ: 'samostatna', klic: m.klic, ikona: ikonaSekce(m.klic), pravo, label: m.label, odkaz, aktivni });
       continue;
     }
 
@@ -226,7 +230,7 @@ export function sestavMenu(user, currentPath) {
 
     const aktivni = uzly.some(u => u.aktivni);
     polozky.push({
-      typ: 'sekce', klic: m.klic, label: m.label, odkaz: uzly[0].odkaz, aktivni,
+      typ: 'sekce', klic: m.klic, ikona: ikonaSekce(m.klic), label: m.label, odkaz: uzly[0].odkaz, aktivni,
       otevrena: aktivni || (m.cesta !== null && matchesPath(cesta, m.cesta, false)),
       polozky: uzly,
     });

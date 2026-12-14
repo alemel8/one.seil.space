@@ -310,7 +310,11 @@ describe('levé menu', () => {
     const nav = navigace(await vykresli(uzivatel()), 'sidebar-nav');
     const ikony = prvky(nav).map(blok => najdi(blok, 'nav-icon'));
     assert.equal(ikony.length, MENU_SEKCE.length);
-    for (const ikona of ikony) assert.equal(prvky(ikona)[0]?.tag, 'svg', 'ikona z mapy IKONY (views/includes/sidebar.ejs)');
+    for (const ikona of ikony) {
+      const svg = prvky(ikona)[0];
+      assert.equal(svg?.tag, 'svg', 'ikona sekce z menu (src/ikony-sekci.js)');
+      assert.ok(prvky(svg).length, 'ikona sekce není prázdná (klíč sekce v OBRYSY v src/ikony-sekci.js)');
+    }
   });
 
   test('bez uživatele (stránky 404 a 500) menu nespadne a nic pro správce neukáže', async () => {

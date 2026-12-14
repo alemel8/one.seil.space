@@ -1,12 +1,18 @@
 <%#
-  Rychlé odkazy domovské stránky (views/pages/home.ejs).
-    include('../includes/domov-odkazy', { odkazy: [{ href, nazev, popis, ikona, venku? }], svg })
+  Dlaždice naposledy otevřených stránek na domovské stránce (views/pages/home.ejs).
+  Data ze src/naposledy-otevrene.js: jen stránky, které člověk teď smí,
+  nejvýš na jeden řádek; na užší obrazovce přebytečné schová domov.css.
+    include('../includes/domov-odkazy', { odkazy: [{ href, nazev, popis, ikona }] })
 -%>
+<% if (odkazy.length) { %>
 <div class="dod">
   <% odkazy.forEach(o => { %>
-  <a href="<%= o.href %>"<% if (o.venku) { %> target="_blank" rel="noopener"<% } %>>
-    <span class="dod-ikona"><%- svg(o.ikona) %></span>
-    <span><b><%= o.nazev %></b><small><%= o.popis %></small></span>
+  <a href="<%= o.href %>" title="<%= [o.nazev, o.popis].filter(Boolean).join(' · ') %>">
+    <span class="dod-ikona"><%- o.ikona %></span>
+    <span><b><%= o.nazev %></b><% if (o.popis) { %><small><%= o.popis %></small><% } %></span>
   </a>
   <% }) %>
 </div>
+<% } else { %>
+<p class="dod-prazdne">Tady se objeví stránky, které naposledy otevřete.</p>
+<% } %>

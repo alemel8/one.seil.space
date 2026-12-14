@@ -337,7 +337,7 @@ describe('přístup k datům přehledu', { skip: PRESKOCIT }, () => {
   test('bez monitoringu ani jeho stránka, ani data', async () => {
     const html = await (await bezMonitoringu.get('/')).text();
     assert.doesNotMatch(html, /id="strana-monitoring"/);
-    assert.match(html, /Rychlé odkazy/);
+    assert.match(html, /domov-sekce-nazev">Naposledy otevřené</);
     assert.equal((await bezMonitoringu.get('/api/prehled/monitoring')).status, 403);
     assert.equal((await bezMonitoringu.get('/api/prehled/finance')).status, 200);
   });

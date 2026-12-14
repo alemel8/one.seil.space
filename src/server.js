@@ -16,6 +16,7 @@ import { matchAccessItem, isAllowed } from './access.js';
 import { strazRozsahu, overPokrytiAdres, sloupceRozsahu } from './rozsah-eshopu.js';
 import { prevodVerejnehoId, prepisOdpovedi } from './verejne-adresy.js';
 import { sestavMenu } from './menu.js';
+import { jeZobrazeniStranky, strankaAdresy, zapamatujStranku } from './naposledy-otevrene.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -192,6 +193,25 @@ fastify.addHook('preHandler', async (request, reply) => {
 fastify.addHook('preHandler', prevodVerejnehoId(sql));
 fastify.addHook('preHandler', strazRozsahu(sql));
 fastify.addHook('onSend', prepisOdpovedi(sql));
+
+// ── Naposledy otevřené stránky ───────────────────────────────
+// Dlaždice rychlého přístupu na domovské stránce (src/naposledy-otevrene.js).
+// onResponse: rozhoduje hotová odpověď (stará adresa ji v onSend mění na 302)
+// a zápis nezdrží stránku. Chyba zápisu stránce neublíží, jen se zaloguje.
+fastify.addHook('onResponse', async (request, reply) => {
+  if (!request.user) return;
+  if (!jeZobrazeniStranky({
+    method: request.method, statusCode: reply.statusCode,
+    contentType: reply.getHeader('content-type'), secFetchDest: request.headers['sec-fetch-dest'],
+  })) return;
+  const stranka = strankaAdresy(request.user, request.url);
+  if (!stranka) return;
+  try {
+    await zapamatujStranku(sql, request.user.id, stranka);
+  } catch (err) {
+    request.log.warn({ err, stranka }, 'naposledy otevřená stránka se nezapsala');
+  }
+});
 
 // ── Healthcheck ───────────────────────────────────────────────
 

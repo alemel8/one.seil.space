@@ -57,7 +57,8 @@
 // v44: UUID v adresách Projektů, Práce, Lidí, Skladu a nastavení e-shopu (bez změny statických souborů; podle verze je zvenku vidět nasazení)
 // v45: přílohy a doklady účtenek a přijatých faktur na veřejných adresách (doklad-nahled.js jen komentář)
 // v46: /media/ vydá jen profilové fotky (bez změny statických souborů, značka nasazení)
-const CACHE_NAME = 'one-seil-v46';
+// v47: dlaždice naposledy otevřených stránek na domovské stránce (domov.css); podle verze je zvenku vidět nasazení migrace 091
+const CACHE_NAME = 'one-seil-v47';
 
 // Při instalaci – předcache jen statické assets
 self.addEventListener('install', event => {

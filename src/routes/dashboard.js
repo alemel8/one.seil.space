@@ -2,6 +2,7 @@ import { getHistoryDb } from '../db.js';
 import { stavVps } from '../aplikace.js';
 import { FINANCNI_KLICE } from '../access.js';
 import { rozsahEshopu } from '../rozsah-eshopu.js';
+import { naposledyOtevrene } from '../naposledy-otevrene.js';
 import {
   OKNA_MONITORINGU, PRESETY_PREHLEDU, aplikaceVOkne, dataFinanci, historieServeru,
   oknoMonitoringu, stavServeru,
@@ -63,17 +64,19 @@ export default async function dashboardRoutes(fastify) {
   fastify.get('/', async (request, reply) => {
     const user = request.user;
     const okno = oknoMonitoringu(request.query.okno);
-    const [finance, monitoring] = await Promise.all([
+    const [finance, monitoring, naposledy] = await Promise.all([
       // Omezený na e-shopy vidí Finance jen svých e-shopů (src/rozsah-eshopu.js).
       smiFinance(user) ? dataFinanci(sql, request.query, undefined, { rozsah: rozsahEshopu(user) }) : null,
       smiMonitoring(user) ? dataMonitoringu(sql, 24) : null,
+      // Dlaždice rychlého přístupu: jen stránky, které člověk teď smí.
+      naposledyOtevrene(sql, user),
     ]);
     const monitoringOkno = monitoring && okno !== 24 ? await dataMonitoringu(sql, okno) : null;
     const strana = request.query.strana === 'monitoring' && monitoring ? 'monitoring' : 'prehled';
 
     return reply.view('pages/home.ejs', {
       pageTitle: 'Přehled', currentPath: '/',
-      user, strana, okno,
+      user, strana, okno, naposledy,
       presety: PRESETY_PREHLEDU, okna: OKNA_MONITORINGU,
       data: { finance, monitoring, monitoringOkno },
       extraCss: '<link rel="stylesheet" href="/static/css/domov.css">',

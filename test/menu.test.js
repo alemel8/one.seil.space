@@ -6,6 +6,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { ACCESS_ITEMS, ACCESS_SECTIONS, accessItem, isAllowed } from '../src/access.js';
 import { MENU_SEKCE, sestavMenu } from '../src/menu.js';
+import { SEKCE_S_IKONOU } from '../src/ikony-sekci.js';
 // currentPath detailu vydaného dokladu; modul rout se načte i bez databáze.
 import { seznamVydanehoDokladu } from '../src/routes/invoices.js';
 
@@ -67,6 +68,11 @@ describe('skladba menu', () => {
     assert.equal(new Set(vMenu).size, vMenu.length);
     assert.deepEqual([...vMenu].sort(), ACCESS_SECTIONS.map(s => s.key).filter(k => k !== 'trade').sort(),
       'nová sekce katalogu patří do MENU_SEKCE (src/menu.js)');
+  });
+
+  test('každá sekce katalogu má ikonu (menu i dlaždice domovské stránky)', () => {
+    for (const section of ACCESS_SECTIONS) assert.ok(SEKCE_S_IKONOU.includes(section.key), `${section.key}: ikona v src/ikony-sekci.js`);
+    for (const p of sestavMenu({ is_admin: true, can: () => true }, '/').polozky) assert.match(p.ikona, /^<svg [^>]+><[a-z]/, p.klic);
   });
 
   test('sekce jen pro správce odpovídají katalogu', () => {

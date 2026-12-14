@@ -55,6 +55,19 @@ kromě Přijatých poptávek). Příznak je u položek Účetnictví povinný, t
 jen poptávky, nevidí tržby ani mzdy. Monitoring jen s `monitoring.vps`; obě JSON
 adresy si to hlídají samy, strážce matice je nezná.
 
+**Naposledy otevřené** (`src/naposledy-otevrene.js`, rozhodnutí majitele 14. 12. 2026)
+nahradily pevné rychlé odkazy, které ukazovaly i místa, kam člověk nesmí. Jsou to
+dlaždice stránek, které člověk sám naposledy otevřel, od nejnovější a jen na jeden
+řádek (4 na širokém okně, na užším 2). Stránka je to, co svítí v menu (list katalogu
+nebo odkaz menu s vlastní adresou), detail záznamu patří ke svému seznamu, adresa
+mimo menu ke své položce katalogu (Trade SEIL, `extraPaths`). Zapisuje hook
+`onResponse` v `src/server.js` po každé stránce HTML, kterou si prohlížeč načetl
+jako dokument (ne `fetch`, ne 302, 403, 404), do `user_naposledy`. Práva se hlídají
+při vykreslení, takže dlaždice stránky, o kterou člověk přišel, hned zmizí. Bez
+Monitoringu jsou dlaždice dole na stránce Přehled, s ním na stránce Monitoring,
+kde jsou v hlavičce i odkazy na Coolify a Claude Console. Ikony sekcí sdílí
+s levým menu `src/ikony-sekci.js`.
+
 ### Přehledy sekcí (`src/prehledy-sekci.js`, `src/routes/prehledy-sekci.js`)
 
 První stránka Práce, Monitoringu, CRM a Obchodu je **Přehled**: dashboard ve

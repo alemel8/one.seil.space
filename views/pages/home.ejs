@@ -15,11 +15,13 @@
   const strany = [{ id: 'prehled', nazev: 'Přehled', ikona: '<path d="M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z"/>' }];
   if (mon) strany.push({ id: 'monitoring', nazev: 'Monitoring', ikona: '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>' });
   const trida = !fin ? ' bez-financi' : !mon ? ' bez-monitoringu' : '';
-  const odkazy = [];
-  if (can('ucetnictvi.uctenky')) odkazy.push({ href: '/ucetnictvi/uctenky', nazev: 'Účtenky', popis: 'Evidence a export do POHODY', ikona: '<path d="M4 2v20l3-2 3 2 3-2 3 2 3-2 1 .7V2l-1 .7-3-2-3 2-3-2-3 2-3-2z"/><path d="M8 7h8M8 11h8M8 15h5"/>' });
-  odkazy.push({ href: 'https://coolify.seil.space/', nazev: 'Coolify', popis: 'Správa nasazení', venku: true, ikona: '<path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="M12 15l-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/>' });
-  if (can('trade.prehled')) odkazy.push({ href: '/trade', nazev: 'Trade SEIL', popis: 'Paper trading, fiktivní kapitál', ikona: '<polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/>' });
-  odkazy.push({ href: 'https://platform.claude.com/cost?api_key=apikey_01SYfe4d7CUHQCoeppQewiQa', nazev: 'Claude Console', popis: 'Sledování nákladů API', venku: true, ikona: '<rect x="1" y="4" width="22" height="16" rx="2"/><line x1="1" y1="10" x2="23" y2="10"/>' });
+  // Nástroje mimo One SEIL v hlavičce dlaždic na stránce Monitoring, kterou
+  // vidí jen ten, kdo smí Monitoring VPS. Dlaždice samy jsou naposledy
+  // otevřené stránky (src/naposledy-otevrene.js), viz domov-odkazy.ejs.
+  const nastroje = [
+    { href: 'https://coolify.seil.space/', nazev: 'Coolify', popis: 'Správa nasazení' },
+    { href: 'https://platform.claude.com/cost?api_key=apikey_01SYfe4d7CUHQCoeppQewiQa', nazev: 'Claude Console', popis: 'Sledování nákladů API' },
+  ];
   const svg = (obsah) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${obsah}</svg>`;
   let i = 0;
   const poradi = () => `--i:${i++};`;
@@ -107,9 +109,9 @@
 
       <% if (!mon) { %>
       <div class="domov-sekce" style="grid-area:oh;<%= poradi() %>">
-        <span class="domov-sekce-nazev">Rychlé odkazy</span><span class="domov-sekce-cara"></span>
+        <span class="domov-sekce-nazev">Naposledy otevřené</span><span class="domov-sekce-cara"></span>
       </div>
-      <div class="dc" style="grid-area:od;<%= poradi() %>"><%- include('../includes/domov-odkazy', { odkazy, svg }) %></div>
+      <div class="dc" style="grid-area:od;<%= poradi() %>"><%- include('../includes/domov-odkazy', { odkazy: naposledy }) %></div>
       <% } %>
     </section>
 
@@ -151,8 +153,11 @@
       </div>
 
       <div class="dc" style="grid-area:od;<%= poradi() %>">
-        <div class="dc-hlava"><h2 class="dc-titulek">Rychlé odkazy</h2></div>
-        <%- include('../includes/domov-odkazy', { odkazy, svg }) %>
+        <div class="dc-hlava">
+          <h2 class="dc-titulek">Naposledy otevřené</h2>
+          <span class="dc-pozn dod-nastroje"><% nastroje.forEach((n, j) => { %><%= j ? ' · ' : '' %><a href="<%= n.href %>" target="_blank" rel="noopener" title="<%= n.popis %>"><%= n.nazev %> ↗</a><% }) %></span>
+        </div>
+        <%- include('../includes/domov-odkazy', { odkazy: naposledy }) %>
       </div>
     </section>
     <% } %>
