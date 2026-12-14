@@ -18,8 +18,12 @@
 // objednávek; když se objedná jinak, rozejde se jeho pole Skladem (ks)
 // se skutečností. One SEIL proto řádky `objednat` jen sečte po kódu
 // dodavatele a odstíny bez známého balení (`bezBaleni`) přidá zvlášť
-// s poznámkou k doplnění počtu. Platí do přepnutí skladu Dílny do One SEILu
-// (etapa E5). Ostatní e-shopy: položky objednávek, jak byly objednané
+// s poznámkou k doplnění počtu. Platí do přepnutí skladu Dílny do One SEILu.
+// Po přepnutí (sortiment na One SEIL, sklad v Evidenci a výš s „faktury od“,
+// etapa R4 = E5) počítá počty One SEIL sám (src/plan-nakupu.js): sklad od
+// nejstarší objednávky, zbytky balení na cestě, pak celá balení; zapíše
+// rozpad nové VO i přidělené zbytky starších VO, vše v jedné transakci.
+// Ostatní e-shopy: položky objednávek, jak byly objednané
 // (radkyObjednavkyDodavateli, stejně jako objednávka z expedice).
 //
 // **Co se vynechá** (do objednávky nejde a nenaváže se, jde vybrat znovu):
@@ -46,6 +50,8 @@ import { LIMITY_NAKUPU, zalozObjednavkuDodavateli } from './nakupni-doklady.js';
 import { vRozsahu } from './rozsah-eshopu.js';
 import { ceskeDatum, prazskyCas } from './prazsky-cas.js';
 import { DELITEL_DPH_DILNA } from './sortiment-vypocty.js';
+import { navrhRozpadu, ulozRozpad } from './rozpad-nakupu.js';
+import { STAVY_SE_ZBYTKEM, planObjednani, planZeSkladu, prevedZbytek } from './plan-nakupu.js';
 
 /** Kolik čísel objednávek web přijme v jednom dotazu (smlouva, bod 1). */
 export const MAX_PLANU = 200;
@@ -71,6 +77,7 @@ export const CHYBY_OBJEDNANI = Object.freeze({
   odmitnuto: 'Web odmítl tajemství e-shopu, plán objednání se nenačetl.',
   web: 'Plán objednání se z webu nepodařilo načíst, zkuste to znovu.',
   soubeh: 'Některou z vybraných objednávek mezitím objednal někdo jiný, zkuste to znovu.',
+  radku: `Řádků by bylo víc, než unese jedna vydaná objednávka. Vyberte méně objednávek.`,
 });
 
 const cislo = (n) => Number(n.toFixed(3));
@@ -297,10 +304,13 @@ export async function doplnCenyZKatalogu(sql, { dokladId, uzivatelId = null }) {
 
 /** Poznámka vydané objednávky: odkud jsou počty, objednávky, vynechané, upozornění. */
 function textObjednavky({ zdroj, kdy, zahrnute, vynechane, upozorneni }) {
+  const ZDROJE = {
+    web: `Z vybraných přijatých objednávek podle plánu balení webu (dotaz ${kdy}). Počty jsou celá balení; řádky s neznámým balením doplňte ručně.`,
+    sklad: `Z vybraných přijatých objednávek podle skladu One SEIL (${kdy}): objednávky dostaly nejdřív kusy ze skladu a ze zbytků balení na cestě, zbytek je po celých baleních. Co balení přebývá, jde do skladu.`,
+    polozky: `Z vybraných přijatých objednávek (${kdy}): počty, jak byly objednané.`,
+  };
   const radky = [
-    zdroj === 'web'
-      ? `Z vybraných přijatých objednávek podle plánu balení webu (dotaz ${kdy}). Počty jsou celá balení; řádky s neznámým balením doplňte ručně.`
-      : `Z vybraných přijatých objednávek (${kdy}): počty, jak byly objednané.`,
+    ZDROJE[zdroj] ?? ZDROJE.polozky,
     `Přijaté objednávky: ${seznamCisel(zahrnute)}.`,
   ];
   if (vynechane.length) {
@@ -330,7 +340,7 @@ export async function objednatUDodavatele(sql, { user, ids, fetchImpl = fetch, l
   const navazane = await uzObjednane(sql, objednavky.map((o) => o.id));
   const shopIds = [...new Set(objednavky.map((o) => o.shop_id))];
   const shopy = await sql`
-    SELECT s.id, s.name, s.slug, s.url, s.dodavatel_crm_company_id, se.schema_webu
+    SELECT s.id, s.name, s.slug, s.url, s.dodavatel_crm_company_id, se.schema_webu, se.zdroj
       FROM shops s LEFT JOIN sortiment_eshopu se ON se.shop_id = s.id
      WHERE s.id = ANY(${shopIds}::int[]) ORDER BY s.id`;
 
@@ -355,6 +365,21 @@ export async function objednatUDodavatele(sql, { user, ids, fetchImpl = fetch, l
     const kdy = `${ceskeDatum(prazskyCas(ted).datum)} ${ted.toLocaleTimeString('cs-CZ', { timeZone: 'Europe/Prague', hour: 'numeric', minute: '2-digit' })}`;
     let radky;
     const upozorneni = [];
+
+    const zeSkladu = await planZeSkladu(sql, shop);
+    if (zeSkladu) {
+      const v = await objednatZeSkladu(sql, { shop, kandidati, polozkyObjednavek, fakturyOd: zeSkladu.fakturyOd, kdy, ted, user });
+      vysledek.vynechane.push(...vynechane, ...v.vynechane);
+      if (v.chyba) {
+        vysledek.chyby.push({ shopId: shop.id, eshop: shop.name, kod: v.chyba });
+        continue;
+      }
+      if (v.zalozena) {
+        log?.info?.({ nakup: v.zalozena.id, cislo: v.zalozena.cislo, shopId: shop.id, objednavek: v.objednavek, zeZbytku: v.zeZbytku }, 'Vydaná objednávka ze skladu One SEIL založena');
+        vysledek.zalozene.push({ id: v.zalozena.id, cislo: v.zalozena.cislo, shopId: shop.id, eshop: shop.name, objednavek: v.objednavek, radku: v.radku });
+      }
+      continue;
+    }
 
     if (shop.schema_webu === 'dilna') {
       const plan = await nactiPlanWebu(shop, kandidati.map((o) => o.order_number), { fetchImpl, log });
@@ -421,6 +446,61 @@ export async function objednatUDodavatele(sql, { user, ids, fetchImpl = fetch, l
     });
   }
   return vysledek;
+}
+
+/**
+ * Dílna po přepnutí (R4): plán ze skladu One SEIL a zápis v jedné
+ * transakci. Zamkne vybrané objednávky (pořadí id) a pak VO e-shopu se
+ * zbytky (pořadí id), VO bez uloženého rozpadu ho dostanou z návrhu.
+ * Vrací { zalozena, objednavek, radku, zeZbytku, vynechane, chyba }.
+ */
+async function objednatZeSkladu(sql, { shop, kandidati, polozkyObjednavek, fakturyOd, kdy, ted, user }) {
+  const ceny = cenyZPolozek(polozkyObjednavek);
+  const chybiCena = [...new Set(polozkyObjednavek.map((p) => String(p.sku ?? '').trim().toUpperCase()))].filter((sku) => sku && !ceny.has(sku));
+  for (const [sku, c] of await cenyZKatalogu(sql, shop.id, chybiCena)) ceny.set(sku, c);
+  const uzivatelId = user?.id ?? null;
+  return sql.begin(async (tx) => {
+    const ids = kandidati.map((o) => o.id);
+    await tx`SELECT id FROM shop_orders WHERE id = ANY(${ids}::text[]) ORDER BY id FOR UPDATE`;
+    if ((await uzObjednane(tx, ids)).size) return { chyba: 'soubeh', vynechane: [] };
+    const vos = await tx`
+      SELECT id, shop_id, rozpad_at FROM nakupni_doklady
+       WHERE druh = 'vydana_objednavka' AND shop_id = ${shop.id} AND stav = ANY(${STAVY_SE_ZBYTKEM}::text[])
+       ORDER BY id FOR UPDATE`;
+    for (const vo of vos.filter((x) => !x.rozpad_at)) {
+      await ulozRozpad(tx, vo.id, (await navrhRozpadu(tx, vo)).radky, { uzivatelId });
+    }
+    const plan = await planObjednani(tx, { shopId: shop.id, fakturyOd, vybrane: kandidati, polozky: polozkyObjednavek, ceny });
+    if (plan.polozky.length > LIMITY_NAKUPU.polozek) return { chyba: 'radku', vynechane: [] };
+
+    const cisla = new Map(kandidati.map((o) => [o.id, o.order_number]));
+    for (const z of plan.zeZbytku) {
+      await prevedZbytek(tx, { ...z, cisloObjednavky: cisla.get(z.orderId), uzivatelId });
+    }
+    const vynechane = [
+      ...plan.zeSkladu.map((c) => ({ cislo: c, duvod: 'nic' })),
+      ...plan.zeZbytkuCisla.map((c) => ({ cislo: c, duvod: 'uz', vo: plan.zeZbytku.find((z) => cisla.get(z.orderId) === c)?.cislo })),
+    ];
+    if (!plan.polozky.length) return { zalozena: null, vynechane, zeZbytku: plan.zeZbytku.length };
+
+    const upozorneni = [...plan.upozorneni];
+    const castecne = plan.zeZbytku.filter((z) => plan.zahrnute.includes(cisla.get(z.orderId)));
+    if (castecne.length) {
+      upozorneni.push(`část kusů dostaly ze zbytku balení na cestě: ${castecne.map((z) => `#${cisla.get(z.orderId)} ${z.n} ks (${z.cislo})`).join(', ')}.`);
+    }
+    const zahrnuteIds = kandidati.filter((o) => plan.zahrnute.includes(o.order_number)).map((o) => o.id);
+    const datum = prazskyCas(ted).datum;
+    const zalozena = await zalozObjednavkuDodavateli(tx, {
+      nazev: `Z přijatých objednávek ${ceskeDatum(datum)}`,
+      datum, stav: 'rozpracovana', shopId: shop.id, firmaId: shop.dodavatel_crm_company_id ?? null,
+      cenySDph: plan.cenySDph,
+      text: textObjednavky({ zdroj: 'sklad', kdy, zahrnute: plan.zahrnute, vynechane, upozorneni }),
+      polozky: plan.polozky, objednavky: zahrnuteIds, uzivatelId,
+      udalost: `Vydaná objednávka založena z vybraných přijatých objednávek podle skladu One SEIL (objednávek: ${zahrnuteIds.length})`,
+    });
+    await ulozRozpad(tx, zalozena.id, plan.rozpad, { uzivatelId });
+    return { zalozena, objednavek: zahrnuteIds.length, radku: plan.polozky.length, zeZbytku: plan.zeZbytku.length, vynechane };
+  });
 }
 
 /** Objednávky navázané na nezrušenou vydanou objednávku: id → číslo VO. */

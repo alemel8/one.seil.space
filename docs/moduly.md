@@ -1736,6 +1736,22 @@ z `DUVODY_VYNECHANI` a `CHYBY_OBJEDNANI`). Počty:
   která v žádné nezrušené vydané objednávce není, dá upozornění do poznámky.
   Plán s chybou odpisu se vezme s upozorněním (web podle něj počítá zbytky).
   Když web neodpoví nebo odmítne tajemství, objednávka e-shopu nevznikne.
+- Dílna po přepnutí (sortiment `zdroj = 'one-seil'`, sklad v Evidenci a výš
+  s „faktury od“; etapa R4 = E5, `src/plan-nakupu.js`, rozhodnutí majitele
+  14. 12. 2026) se webu neptá. Po kartách vazeb SKU projdou všechny živé
+  objednávky bez výdejky od nejstarší (výběr jako Skladem pro web): kusy
+  krytá VO se nepočítají, pak sklad (na skladě − rezervace), pak zbytky balení
+  na cestě (VO Rozpracovaná a Objednaná, od nejstarší). Vybraná objednávka,
+  která dostane zbytek, dostane řádek rozpadu té VO a vazbu na ni (zbytek se
+  zmenší, událost na VO); celá krytá zbytkem se vynechá jako „už ve VO“,
+  celá krytá skladem jako „nic objednat nepotřebuje“. Zbytek potřeby jde do
+  nové VO po kódu dodavatele, zaokrouhlený nahoru na `baleniDodavatele`
+  varianty (neznámé balení: počet beze změny s poznámkou); záporný stav karty
+  se přidá navíc. Nová VO má rozpad uložený hned (objednávky + zbytek do
+  skladu). SKU bez skladové karty jde do VO, jak bylo objednané, s upozorněním.
+  Všechno v jedné transakci: zámky vybraných objednávek, pak VO e-shopu se
+  zbytky (`FOR UPDATE`, pořadí id), VO bez rozpadu ho dostanou z návrhu.
+  Zapíná se zároveň s výpočtem Skladem pro web (R3).
 - Ostatní e-shopy berou položky, jak byly objednané (`radkyObjednavkyDodavateli`
   jako objednávka z expedice). Volnou zásobu skladu One SEIL akce zatím
   neodečítá (rozhodnutí 2 platí s E5).
