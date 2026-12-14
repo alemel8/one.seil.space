@@ -71,11 +71,11 @@ test('databáze: převzatá práva, omezení a kaskády', volbyDb, async () => {
 
     const shopId = await novyEshop(tx, r);
     assert.equal(await pokus(tx, (sp) => sp`INSERT INTO rozesilky_adresy (shop_id, email, token) VALUES (${shopId}, 'Velka@x.cz', 't1')`), '23514', 'adresa jen malými písmeny');
-    assert.equal(await pokus(tx, (sp) => sp`INSERT INTO rozesilky_adresy (shop_id, email, token, zdroj) VALUES (${shopId}, 'a@x.cz', 't1', 'import')`), '23514', 'neznámý zdroj');
+    assert.equal(await pokus(tx, (sp) => sp`INSERT INTO rozesilky_adresy (shop_id, email, token, zdroj) VALUES (${shopId}, 'a@x.cz', 't1', 'web')`), '23514', 'neznámý zdroj');
     await tx`INSERT INTO rozesilky_adresy (shop_id, email, token) VALUES (${shopId}, 'a@x.cz', ${`tok-${r}`})`;
     assert.equal(await pokus(tx, (sp) => sp`INSERT INTO rozesilky_adresy (shop_id, email, token) VALUES (${shopId}, 'b@x.cz', ${`tok-${r}`})`), '23505', 'token je jedinečný');
 
-    assert.equal(await pokus(tx, (sp) => sp`INSERT INTO rozesilky (shop_id, segment) VALUES (${shopId}, 'zakaznici')`), '23514', 'neznámý segment');
+    assert.equal(await pokus(tx, (sp) => sp`INSERT INTO rozesilky (shop_id, segment) VALUES (${shopId}, 'vsichni')`), '23514', 'neznámý segment');
     const [{ id }] = await tx`INSERT INTO rozesilky (shop_id, segment) VALUES (${shopId}, 'pletarky') RETURNING id`;
     assert.equal(await pokus(tx, (sp) => sp`UPDATE rozesilky SET stav = 'hotovo' WHERE id = ${id}`), '23514', 'neznámý stav');
     await tx`INSERT INTO rozesilky_prijemci (rozesilka_id, email) VALUES (${id}, 'a@x.cz')`;

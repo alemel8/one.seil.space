@@ -35,9 +35,9 @@ let poradi = 0;
 
 async function eshop({ identita = true } = {}) {
   const [s] = await sql`
-    INSERT INTO shops (slug, name, url, active, email_from_name, email_from_address, email_reply_to)
+    INSERT INTO shops (slug, name, url, active, email_from_name, email_from_address, email_reply_to, odhlaseni_na_webu)
     VALUES (${`rz-${r}-${uklid.shops.length}`}, ${`Rozesílky ${r}`}, 'https://dilna.example.invalid', TRUE,
-            ${identita ? 'Dílna test' : ''}, ${identita ? 'noreply@example.invalid' : ''}, 'info@example.invalid')
+            ${identita ? 'Dílna test' : ''}, ${identita ? 'noreply@example.invalid' : ''}, 'info@example.invalid', TRUE)
     RETURNING id`;
   uklid.shops.push(s.id);
   return s.id;
@@ -116,8 +116,8 @@ describe('rozesílky nad databází', { skip: PRESKOCIT }, () => {
     assert.equal(prijemci.find((p) => p.email.startsWith('velka')).overeno, true, 'z duplicit vyhraje ověřená');
 
     await odhlasitAdresu(sql, shopId, `ANO-${r}@example.invalid`, 'rucne');
-    assert.deepEqual(await prehledPrijemcu(sql, shopId, 'pletarky', NYNI), { celkem: 2, odhlaseno: 1, neovereno: 0, budou: 1 });
-    assert.deepEqual(await prehledPrijemcu(sql, shopId, 'neznamy', NYNI), { celkem: 0, odhlaseno: 0, neovereno: 0, budou: 0 });
+    assert.deepEqual(await prehledPrijemcu(sql, shopId, 'pletarky', NYNI), { celkem: 2, odhlaseno: 1, neovereno: 0, nahrano: 0, budou: 1 });
+    assert.deepEqual(await prehledPrijemcu(sql, shopId, 'neznamy', NYNI), { celkem: 0, odhlaseno: 0, neovereno: 0, nahrano: 0, budou: 0 });
   });
 
   test('spuštění zapíše příjemce bez odhlášených, podruhé neprojde', async () => {
@@ -159,7 +159,15 @@ describe('rozesílky nad databází', { skip: PRESKOCIT }, () => {
     const bz = await rozesilka(bezZnacky);
     await assert.rejects(spustRozeslani(sql, bz, { now: NYNI }), BrandIncompleteError);
 
-    for (const id of [bez, neuplna, bz]) {
+    // Web bez stránky /odhlaseni (migrace 089): odkaz na odhlášení by nikam
+    // nevedl, rozesílka neodejde ani s příjemci a úplným obsahem.
+    const bezOdhlaseni = await eshop();
+    await sql`UPDATE shops SET odhlaseni_na_webu = FALSE WHERE id = ${bezOdhlaseni}`;
+    await pletarka(bezOdhlaseni, `e-${r}@example.invalid`);
+    const bo = await rozesilka(bezOdhlaseni);
+    await assert.rejects(spustRozeslani(sql, bo, { now: NYNI }), (e) => e instanceof ChybaRozesilky && e.kod === 'bez-odhlaseni');
+
+    for (const id of [bez, neuplna, bz, bo]) {
       const [{ stav }] = await sql`SELECT stav FROM rozesilky WHERE id = ${id}`;
       assert.equal(stav, 'koncept');
       const [{ n }] = await sql`SELECT COUNT(*)::int AS n FROM rozesilky_prijemci WHERE rozesilka_id = ${id}`;

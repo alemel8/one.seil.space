@@ -1,7 +1,10 @@
 /**
- * Marketing → Rozesílky (migrace 088): rozesílky e-shopu, automatický
- * e-mail po objednávce a odhlášené adresy. Logika je v src/rozesilky.js
- * a src/email-po-objednavce.js, tady jsou formuláře a vykreslení.
+ * Marketing → Emailing (migrace 088 a 089): rozesílky e-shopu, automatický
+ * e-mail po objednávce, publikum (nahrané kontakty) a odhlášené adresy.
+ * Logika je v src/rozesilky.js, src/email-po-objednavce.js
+ * a src/emailing-publikum.js, tady jsou formuláře a vykreslení. Adresy
+ * zůstaly pod /marketing/rozesilky (právo marketing.rozesilky), změnil se
+ * jen název záložky.
  *
  * Přístup hlídá matice (`marketing.rozesilky`, všechny adresy jsou pod
  * /marketing/rozesilky). E-shop se volí `?eshop=<slug>`; kdo vidí jen vybrané
@@ -15,12 +18,13 @@ import { vidiEshop } from '../rozsah-eshopu.js';
 import { parametr, strankovani } from '../strankovani.js';
 import { jeVerejneId } from '../verejne-id.js';
 import {
-  ChybaRozesilky, LIMITY, SEGMENTY, chybyObsahu, dorucCekajici, nahledEmailu, normalizujEmail, obsahZFormulare,
-  odhlasitAdresu, poctyPrijemcu, posliTest, prehledPrijemcu, prihlasitAdresu, spustRozeslani, testAktualni, zkusitZnovu,
+  ChybaRozesilky, LIMITY, SEGMENTY, chybyObsahu, dorucCekajici, dostupneSegmenty, nahledEmailu, normalizujEmail, obsahZFormulare,
+  odhlasitAdresu, podkladNahledu, poctyPrijemcu, posliTest, prehledPrijemcu, prihlasitAdresu, spustRozeslani, testAktualni, zkusitZnovu,
 } from '../rozesilky.js';
 import {
-  DO_HODINY, OD_HODINY, OKNO_DNI, ROZESTUP_DNI, VYCHOZI, nastaveniPoObjednavce, prehledPoObjednavce, procPoObjednavce, ulozNastaveni,
+  DO_HODINY, OD_HODINY, OKNO_DNI, ROZESTUP_DNI, nastaveniPoObjednavce, prehledPoObjednavce, procPoObjednavce, ulozNastaveni, vychoziPro,
 } from '../email-po-objednavce.js';
+import { MAX_ZDROJ, kontaktyZCsv, nahrajKontakty, normalizujZdroj, prehledPublika, smazNahrani } from '../emailing-publikum.js';
 
 const ZAKLAD = '/marketing/rozesilky';
 const VYCHOZI_ESHOP = 'dilnavlnenka';
@@ -39,7 +43,16 @@ export const CHYBY = new Map([
   ['zapnout', 'Zapnout jde jen s vyplněným předmětem, nadpisem a textem.'],
   ['email', 'Zadejte platnou e-mailovou adresu.'],
   ['bez-testu', 'Nejdřív si pošlete test uložené verze. Po každém uložení je potřeba nový test.'],
+  ['soubor', 'Vyberte soubor CSV s kontakty.'],
+  ['velky-soubor', 'Soubor je větší než 5 MB.'],
+  ['sloupec-email', 'Soubor nemá sloupec email (první řádka musí obsahovat názvy sloupců).'],
+  ['prazdny', 'V souboru není žádná platná e-mailová adresa.'],
+  ['zdroj', 'Vyplňte popisek nahrání, třeba „Starý obchod 2016–2023“.'],
+  ['bez-odhlaseni', 'Web e-shopu zatím nemá stránku pro odhlášení z e-mailů (/odhlaseni), takže rozesílka ani e-mail po objednávce odejít nesmí. Až ji web mít bude, zapněte to v Nastavení → Eshopy → Identita e-mailů.'],
 ]);
+
+/** Největší CSV s kontakty (20 000 řádků se vejde i s dlouhými jmény). */
+const MAX_BAJTU_CSV = 5 * 1024 * 1024;
 
 export default async function rozesilkyRoutes(fastify) {
   const sql = getDb();
@@ -47,7 +60,7 @@ export default async function rozesilkyRoutes(fastify) {
   /** Aktivní e-shopy, které uživatel vidí, a ten z `?eshop=` (výchozí Dílna, jinak první). */
   async function eshopZDotazu(slugZDotazu, user) {
     const eshopy = (await sql`
-      SELECT id, slug, name, url, active, logo_mark_url, color_primary
+      SELECT id, slug, name, url, active, logo_mark_url, color_primary, odhlaseni_na_webu
         FROM shops WHERE active = TRUE
        ORDER BY (slug = ${VYCHOZI_ESHOP}) DESC, name`).map(sVzhledem).filter((e) => vidiEshop(user, e.id));
     const slug = parametr(slugZDotazu).toLowerCase();
@@ -71,7 +84,7 @@ export default async function rozesilkyRoutes(fastify) {
     const id = String(request.params.id ?? '');
     if (!jeVerejneId(id)) return null;
     const [r] = await sql`
-      SELECT r.*, s.slug AS shop_slug, s.name AS shop_name,
+      SELECT r.*, s.slug AS shop_slug, s.name AS shop_name, s.odhlaseni_na_webu,
              TRIM(COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '')) AS rozeslal_jmeno
         FROM rozesilky r
         JOIN shops s ON s.id = r.shop_id
@@ -104,6 +117,11 @@ export default async function rozesilkyRoutes(fastify) {
     extraJs: EXTRA_JS, dotaz, limity: LIMITY,
   });
 
+  /** Segmenty k výběru: { klic: segment } jen těch, které e-shop může použít (dostupneSegmenty). */
+  const nabidkaSegmentu = async (shopId, aktualni = null) => Object.fromEntries(
+    (await dostupneSegmenty(sql, shopId, aktualni)).map((k) => [k, SEGMENTY[k]]),
+  );
+
   // ── Seznam ──────────────────────────────────────────────────
 
   fastify.get('/marketing/rozesilky', async (request, reply) => {
@@ -112,7 +130,11 @@ export default async function rozesilkyRoutes(fastify) {
     let strany = null;
     let poObjednavce = null;
     let odhlaseno = 0;
+    let nabidka = {};
+    let publikum = null;
     if (shop) {
+      nabidka = await nabidkaSegmentu(shop.id);
+      publikum = await prehledPublika(sql, shop.id);
       const [{ count }] = await sql`SELECT COUNT(*)::int AS count FROM rozesilky WHERE shop_id = ${shop.id}`;
       strany = strankovani({ cesta: ZAKLAD, query: request.query, celkem: count, pevne: { eshop: shop.slug } });
       rozesilky = await sql`
@@ -131,15 +153,16 @@ export default async function rozesilkyRoutes(fastify) {
         SELECT COUNT(*)::int AS odhlaseno FROM rozesilky_adresy WHERE shop_id = ${shop.id} AND odhlaseno_at IS NOT NULL`;
     }
     return reply.view('pages/marketing/rozesilky.ejs', {
-      pageTitle: 'Rozesílky', ...spolecne(request, shop, eshopy),
-      rozesilky, strany, poObjednavce, odhlaseno, segmenty: SEGMENTY, smazano: request.query.smazano === '1',
+      pageTitle: 'Emailing', ...spolecne(request, shop, eshopy),
+      rozesilky, strany, poObjednavce, odhlaseno, segmenty: SEGMENTY, nabidka, publikum, smazano: request.query.smazano === '1',
     }, { layout: 'layouts/base.ejs' });
   });
 
   fastify.post('/marketing/rozesilky/vytvorit', async (request, reply) => {
     const { shop } = await eshopZDotazu(request.body?.eshop, request.user);
     if (!shop) return reply.code(400).send('Neznámý e-shop');
-    const segment = Object.hasOwn(SEGMENTY, String(request.body?.segment)) ? String(request.body.segment) : 'pletarky';
+    const dostupne = await dostupneSegmenty(sql, shop.id);
+    const segment = dostupne.includes(String(request.body?.segment)) ? String(request.body.segment) : dostupne[0];
     const [r] = await sql`
       INSERT INTO rozesilky (shop_id, segment, vytvoril) VALUES (${shop.id}, ${segment}, ${request.user.id}) RETURNING public_id`;
     return reply.redirect(`${ZAKLAD}/${r.public_id}`);
@@ -154,7 +177,7 @@ export default async function rozesilkyRoutes(fastify) {
     const brand = await znacka(shop.id);
     if (!brand) return reply.code(409).send(CHYBY.get('znacka'));
     const obsah = obsahZFormulare(b);
-    const proc = b.druh === 'po_objednavce' ? procPoObjednavce(brand) : (SEGMENTY[b.segment] ?? SEGMENTY.pletarky).proc(brand);
+    const proc = b.druh === 'po_objednavce' ? procPoObjednavce(brand) : (Object.hasOwn(SEGMENTY, String(b.segment)) ? SEGMENTY[b.segment] : SEGMENTY.zakaznici).proc(brand);
     reply.header('Content-Type', 'text/html; charset=utf-8');
     reply.header('Cache-Control', 'private, no-store');
     reply.header('Content-Security-Policy', "default-src 'none'; img-src https: http: data:; style-src 'unsafe-inline'; sandbox");
@@ -176,7 +199,7 @@ export default async function rozesilkyRoutes(fastify) {
       : '';
     return reply.view('pages/marketing/po-objednavce.ejs', {
       pageTitle: 'E-mail po objednávce', ...spolecne(request, shop, eshopy),
-      nastaveni, prehled, vychozi: VYCHOZI, maZnacku: Boolean(brand), nahledHtml,
+      nastaveni, prehled, vychozi: vychoziPro(shop?.slug), maZnacku: Boolean(brand), nahledHtml, podklad: podkladNahledu(brand ?? shop),
       adresaTestu: vychoziAdresaTestu(brand, request.user),
       okno: { od: OD_HODINY, do: DO_HODINY, dni: OKNO_DNI, rozestup: ROZESTUP_DNI },
       testOdeslan: parametr(request.query.test),
@@ -193,6 +216,7 @@ export default async function rozesilkyRoutes(fastify) {
     if (!Number.isInteger(dni) || dni < 7 || dni > 120) return zpet({ error: 'dni' });
     const zapnuto = b.zapnuto === '1' || b.zapnuto === 'on';
     if (zapnuto && chybyObsahu(obsah).length) return zpet({ error: 'zapnout' });
+    if (zapnuto && !shop.odhlaseni_na_webu) return zpet({ error: 'bez-odhlaseni' });
     await ulozNastaveni(sql, shop.id, { zapnuto, dni, obsah }, { userId: request.user.id });
     return zpet({ saved: 1 });
   });
@@ -214,6 +238,66 @@ export default async function rozesilkyRoutes(fastify) {
       return zpet({ error: 'test' });
     }
     return zpet({ test: normalizujEmail(b.adresa) });
+  });
+
+  // ── Publikum: nahrané kontakty ──────────────────────────────
+
+  fastify.get('/marketing/rozesilky/publikum', async (request, reply) => {
+    const { eshopy, shop } = await eshopZDotazu(request.query.eshop, request.user);
+    let publikum = null;
+    let segmenty = [];
+    if (shop) {
+      publikum = await prehledPublika(sql, shop.id);
+      segmenty = await Promise.all((await dostupneSegmenty(sql, shop.id)).map(async (klic) => ({
+        klic, ...SEGMENTY[klic], pocty: await prehledPrijemcu(sql, shop.id, klic),
+      })));
+    }
+    const q = request.query;
+    return reply.view('pages/marketing/publikum.ejs', {
+      pageTitle: 'Publikum', ...spolecne(request, shop, eshopy), publikum, segmenty, maxZdroj: MAX_ZDROJ,
+      nahrano: q.nahrano != null ? { zapsano: Number(q.nahrano) || 0, odhlaseno: Number(q.odhlaseno) || 0, preskoceno: Number(q.preskoceno) || 0, zdroj: parametr(q.zdroj) } : null,
+      smazanoRadku: q.smazano != null ? Number(q.smazano) || 0 : null,
+    }, { layout: 'layouts/base.ejs' });
+  });
+
+  // Nahrání CSV: pole formuláře (eshop, zdroj) jdou před souborem.
+  fastify.post('/marketing/rozesilky/publikum/nahrat', async (request, reply) => {
+    const pole = {};
+    let soubor = null;
+    let prilisVelky = false;
+    if (request.isMultipart()) {
+      for await (const part of request.parts({ limits: { files: 1, fileSize: MAX_BAJTU_CSV } })) {
+        if (part.type === 'file') {
+          try {
+            soubor = await part.toBuffer();
+          } catch (err) {
+            if (err.code !== 'FST_REQ_FILE_TOO_LARGE') throw err;
+            prilisVelky = true;
+          }
+        } else pole[part.fieldname] = String(part.value ?? '');
+      }
+    }
+    const { shop } = await eshopZDotazu(pole.eshop, request.user);
+    if (!shop) return reply.code(400).send('Neznámý e-shop');
+    const zpet = (dalsi) => reply.redirect(`${ZAKLAD}/publikum${dotaz(shop, dalsi)}`);
+    if (prilisVelky) return zpet({ error: 'velky-soubor' });
+    if (!soubor?.length) return zpet({ error: 'soubor' });
+    const zdroj = normalizujZdroj(pole.zdroj);
+    if (!zdroj) return zpet({ error: 'zdroj' });
+    const { kontakty, preskoceno, chybiSloupec } = kontaktyZCsv(soubor.toString('utf8'));
+    if (chybiSloupec) return zpet({ error: 'sloupec-email' });
+    if (!kontakty.length) return zpet({ error: 'prazdny' });
+    const { zapsano, odhlaseno } = await nahrajKontakty(sql, shop.id, kontakty, { zdroj, userId: request.user.id });
+    request.log.info({ shop: shop.slug, zdroj, zapsano, odhlaseno, preskoceno, userId: request.user.id }, 'Emailing: kontakty nahrány');
+    return zpet({ nahrano: zapsano, odhlaseno, preskoceno, zdroj });
+  });
+
+  fastify.post('/marketing/rozesilky/publikum/smazat', async (request, reply) => {
+    const { shop } = await eshopZDotazu(request.body?.eshop, request.user);
+    if (!shop) return reply.code(400).send('Neznámý e-shop');
+    const pocet = await smazNahrani(sql, shop.id, request.body?.zdroj);
+    request.log.info({ shop: shop.slug, zdroj: normalizujZdroj(request.body?.zdroj), pocet, userId: request.user.id }, 'Emailing: nahrání smazáno');
+    return reply.redirect(`${ZAKLAD}/publikum${dotaz(shop, { smazano: pocet })}`);
   });
 
   // ── Odhlášené adresy ────────────────────────────────────────
@@ -262,9 +346,10 @@ export default async function rozesilkyRoutes(fastify) {
     const { eshopy, shop } = await eshopZDotazu(r.shop_slug, request.user);
     const brand = await znacka(r.shop_id);
     const koncept = r.stav === 'koncept';
-    const [prehled, pocty] = await Promise.all([
+    const [prehled, pocty, nabidka] = await Promise.all([
       koncept ? prehledPrijemcu(sql, r.shop_id, r.segment) : null,
       koncept ? null : poctyPrijemcu(sql, r.id),
+      koncept ? nabidkaSegmentu(r.shop_id, r.segment) : {},
     ]);
     let prijemci = [];
     let strany = null;
@@ -279,7 +364,8 @@ export default async function rozesilkyRoutes(fastify) {
     const nahledHtml = brand ? nahledEmailu({ brand, issuer: await vystavovatel(), obsah: r, proc: SEGMENTY[r.segment].proc(brand) }) : '';
     return reply.view('pages/marketing/rozesilka.ejs', {
       pageTitle: r.predmet || 'Nová rozesílka', ...spolecne(request, shop, eshopy),
-      r, koncept, prehled, pocty, prijemci, strany, segmenty: SEGMENTY, maZnacku: Boolean(brand), nahledHtml, testAktualni: testAktualni(r),
+      r, koncept, prehled, pocty, prijemci, strany, segmenty: SEGMENTY, nabidka, maZnacku: Boolean(brand), nahledHtml, testAktualni: testAktualni(r),
+      podklad: podkladNahledu(brand ?? { slug: r.shop_slug }),
       adresaTestu: vychoziAdresaTestu(brand, request.user),
       testOdeslan: parametr(request.query.test), spusteno: parametr(request.query.spusteno),
       znovu: parametr(request.query.znovu),

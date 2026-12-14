@@ -4,8 +4,13 @@
   // /marketing/rozesilky/nahled a výsledek dává do iframe srcdoc).
   // Parametry: action, obsah { predmet, nadtitulek, nadpis, text }, eshop (slug),
   // druh ('rozesilka' | 'po_objednavce'), segmenty (jen u rozesílky), segment,
-  // limity, nahledHtml (první náhled ze serveru), pred (HTML nad poli),
-  // tlacitko (popisek uložení).
+  // limity, nahledHtml (první náhled ze serveru), podklad (barva okolí
+  // náhledu podle vzhledu e-shopu), pred (HTML nad poli), tlacitko (popisek uložení).
+  const PRIKLADY = {
+    toneracek: { predmet: 'Nedochází vám už náplň?', nadtitulek: 'Připomínka náplně', nadpis: 'Ať vám náplň nedojde zrovna, když tisknete' },
+    dilnavlnenka: { predmet: 'Chcete u nás prodávat své upletené výrobky?', nadtitulek: 'Pro naše pletařky', nadpis: 'Chystáme sekci Z naší dílny' },
+  };
+  const priklad = PRIKLADY[eshop] || { predmet: 'Novinky v našem obchodě', nadtitulek: 'Novinky', nadpis: 'Co je u nás nového' };
 %>
 <div class="rozesilka-mrizka" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr));gap:24px;align-items:start;margin-bottom:24px;">
   <div class="card">
@@ -26,16 +31,16 @@
         <% } %>
         <div class="form-group">
           <label class="form-label required" for="rzPredmet">Předmět</label>
-          <input id="rzPredmet" name="predmet" class="form-control" maxlength="<%= limity.predmet %>" value="<%= obsah.predmet %>" placeholder="Chcete u nás prodávat své upletené výrobky?">
+          <input id="rzPredmet" name="predmet" class="form-control" maxlength="<%= limity.predmet %>" value="<%= obsah.predmet %>" placeholder="<%= priklad.predmet %>">
         </div>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:14px;">
           <div class="form-group">
             <label class="form-label" for="rzNadtitulek">Nadtitulek</label>
-            <input id="rzNadtitulek" name="nadtitulek" class="form-control" maxlength="<%= limity.nadtitulek %>" value="<%= obsah.nadtitulek %>" placeholder="Pro naše pletařky">
+            <input id="rzNadtitulek" name="nadtitulek" class="form-control" maxlength="<%= limity.nadtitulek %>" value="<%= obsah.nadtitulek %>" placeholder="<%= priklad.nadtitulek %>">
           </div>
           <div class="form-group">
             <label class="form-label required" for="rzNadpis">Nadpis</label>
-            <input id="rzNadpis" name="nadpis" class="form-control" maxlength="<%= limity.nadpis %>" value="<%= obsah.nadpis %>" placeholder="Chystáme sekci Z naší dílny">
+            <input id="rzNadpis" name="nadpis" class="form-control" maxlength="<%= limity.nadpis %>" value="<%= obsah.nadpis %>" placeholder="<%= priklad.nadpis %>">
           </div>
         </div>
         <div class="form-group">
@@ -49,13 +54,13 @@
                 <tr><td class="mono">**tučně**</td><td><strong>tučně</strong></td></tr>
                 <tr><td class="mono">[text](https://…)</td><td>odkaz (jen https://, http:// a mailto:)</td></tr>
                 <tr><td class="mono">- položka</td><td>odrážky; <span class="mono">1. položka</span> číslovaný seznam</td></tr>
-                <tr><td class="mono">&gt; text</td><td>šedozelený box s informací (víc řádků za sebou s &gt;)</td></tr>
+                <tr><td class="mono">&gt; text</td><td>tlumený box s informací (víc řádků za sebou s &gt;)</td></tr>
                 <tr><td class="mono">!&gt; text</td><td>zvýrazněný box v barvě e-shopu</td></tr>
                 <tr><td class="mono">[[Text tlačítka|https://…]]</td><td>tlačítko, samostatný řádek</td></tr>
                 <tr><td class="mono">{web} {email} {eshop}</td><td>adresa webu, adresa pro odpovědi a název e-shopu</td></tr>
               </tbody>
             </table>
-            <p class="form-hint">Patičku s větou, proč e-mail přišel, odkazem na odhlášení a údaji o odesílateli doplní systém sám. Do textu nepište dlouhou ani krátkou pomlčku (web Dílny je nepoužívá).</p>
+            <p class="form-hint">Patičku s větou, proč e-mail přišel, odkazem na odhlášení a údaji o odesílateli doplní systém sám. Vzhled (barvy, logo, písmo) je podle e-shopu.<%= eshop === 'dilnavlnenka' ? ' Do textu nepište dlouhou ani krátkou pomlčku (web Dílny je nepoužívá).' : '' %></p>
           </details>
         </div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
@@ -68,6 +73,6 @@
 
   <div class="card" style="overflow:clip;">
     <div class="card-header">Náhled</div>
-    <iframe title="Náhled e-mailu" data-rozesilka-nahled sandbox="" srcdoc="<%= nahledHtml %>" style="display:block;width:100%;height:960px;border:0;background:#F7F2EA;"></iframe>
+    <iframe title="Náhled e-mailu" data-rozesilka-nahled sandbox="" srcdoc="<%= nahledHtml %>" style="display:block;width:100%;height:960px;border:0;background:<%= typeof podklad !== 'undefined' && podklad ? podklad : '#F7F2EA' %>;"></iframe>
   </div>
 </div>

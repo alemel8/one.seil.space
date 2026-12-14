@@ -1,0 +1,122 @@
+<%
+  // Marketing → Emailing → Publikum: segmenty s počty, zákazníci z objednávek
+  // a nahrané kontakty (src/emailing-publikum.js, migrace 089).
+  const can = k => (user && typeof user.can === 'function') ? user.can(k) : true;
+  const datum = d => d ? new Date(d).toLocaleDateString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric' }) : '–';
+  const cislo = n => Number(n || 0).toLocaleString('cs-CZ');
+%>
+<div class="page-header">
+  <div class="page-header-left">
+    <h1><% if (can('marketing.prehled')) { %><a href="/marketing<%- shop ? dotaz(shop) : '' %>" style="color:var(--text-muted);text-decoration:none;">Marketing</a><% } else { %><span style="color:var(--text-muted);">Marketing</span><% } %> / <a href="/marketing/rozesilky<%- shop ? dotaz(shop) : '' %>" style="color:var(--text-muted);text-decoration:none;">Emailing</a> / Publikum</h1>
+    <p><%= shop ? shop.name + ' · ' : '' %>komu jde rozesílka: segmenty, zákazníci z objednávek a nahrané kontakty</p>
+  </div>
+</div>
+
+<%- include('../../includes/eshop-prepinac', { eshopy, shop, basePath: '/marketing/rozesilky/publikum', qs: '', vychoziEshop }) %>
+
+<% if (nahrano) { %><div class="hlaska hlaska-ok">✓ Nahrání „<%= nahrano.zdroj %>“: zapsáno <%= cislo(nahrano.zapsano) %> kontaktů<%= nahrano.odhlaseno ? ', ' + cislo(nahrano.odhlaseno) + ' odhlášených adres přidáno mezi odhlášené' : '' %><%= nahrano.preskoceno ? ', ' + cislo(nahrano.preskoceno) + ' řádků bez platné adresy přeskočeno' : '' %>.</div><% } %>
+<% if (smazanoRadku !== null) { %><div class="hlaska hlaska-ok">✓ Nahrání smazáno (<%= cislo(smazanoRadku) %> kontaktů). Odhlášení z něj zůstala.</div><% } %>
+<% if (error) { %><div class="hlaska hlaska-chyba"><%= error %></div><% } %>
+
+<% if (!shop) { %>
+<div class="card"><div class="prazdno"><strong>Žádný aktivní e-shop</strong></div></div>
+<% } else { %>
+
+<div class="card" style="overflow:clip;margin-bottom:24px;">
+  <div class="card-header">Segmenty</div>
+  <div class="table-wrapper" style="border:none;border-radius:0;">
+    <table class="data-table">
+      <thead><tr><th>Segment</th><th class="num">Dostanou</th><th class="num hide-mobile">Odhlášení</th><th class="num hide-mobile">Jen z nahrání</th></tr></thead>
+      <tbody>
+        <% segmenty.forEach(s => { %>
+        <tr>
+          <td><strong><%= s.popis %></strong><div class="sekundarni" style="font-size:12.5px;"><%= s.napoveda %></div></td>
+          <td class="num"><strong><%= cislo(s.pocty.budou) %></strong></td>
+          <td class="num sekundarni hide-mobile"><%= cislo(s.pocty.odhlaseno) %></td>
+          <td class="num sekundarni hide-mobile"><%= cislo(s.pocty.nahrano) %></td>
+        </tr>
+        <% }) %>
+      </tbody>
+    </table>
+  </div>
+  <div class="card-body" style="border-top:1px solid var(--border, #e5e7eb);">
+    <p class="form-hint" style="margin:0;">Obchodní sdělení smí jen tomu, kdo dal souhlas, nebo zákazníkovi, který při nákupu dostal možnost je odmítnout a odmítnout je může v každém e-mailu (§ 7 zákona 480/2004 Sb.). Každý e-mail má odkaz na odhlášení a odhlášené adresy se vynechají vždy.</p>
+  </div>
+</div>
+
+<div style="display:grid;gap:24px;margin-bottom:24px;">
+  <div class="card">
+    <div class="card-header">Zákazníci z objednávek v One SEIL</div>
+    <div class="card-body">
+      <p style="margin:0;"><strong><%= cislo(publikum.objednavky.adres) %></strong> <span class="sekundarni">adres z <%= cislo(publikum.objednavky.objednavek) %> objednávek (bez stornovaných)</span></p>
+      <% if (publikum.objednavky.od) { %><p class="sekundarni" style="margin:4px 0 0;font-size:13px;">objednávky od <%= datum(publikum.objednavky.od) %> do <%= datum(publikum.objednavky.do) %>, s položkami (jde podle nich personalizovat)</p><% } %>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">Nahrát kontakty</div>
+    <div class="card-body">
+      <form method="post" action="/marketing/rozesilky/publikum/nahrat" enctype="multipart/form-data">
+        <input type="hidden" name="eshop" value="<%= shop.slug %>">
+        <div class="form-group">
+          <label class="form-label required" for="pubZdroj">Popisek nahrání</label>
+          <input id="pubZdroj" name="zdroj" class="form-control" required maxlength="<%= maxZdroj %>" placeholder="Starý obchod 2016–2023">
+          <p class="form-hint">Podle popisku jde nahrání později celé smazat. Nové nahrání se stejným popiskem řádky přepíše.</p>
+        </div>
+        <div class="form-group">
+          <label class="form-label required" for="pubSoubor">Soubor CSV (UTF-8, nejvýš 5 MB)</label>
+          <input id="pubSoubor" type="file" name="soubor" accept=".csv,text/csv,text/plain" required class="form-control">
+        </div>
+        <details style="margin-bottom:14px;">
+          <summary class="form-hint" style="cursor:pointer;">Jaké sloupce soubor potřebuje</summary>
+          <table class="data-table" style="margin-top:8px;font-size:13px;">
+            <tbody>
+              <tr><td class="mono">email</td><td>povinný</td></tr>
+              <tr><td class="mono">jmeno</td><td>jméno a příjmení (pro budoucí oslovení)</td></tr>
+              <tr><td class="mono">objednavek</td><td>počet objednávek; 0 = jen odběratel novinek</td></tr>
+              <tr><td class="mono">posledni_objednavka</td><td>datum, např. 2023-07-30 nebo 30.7.2023</td></tr>
+              <tr><td class="mono">souhlas</td><td>datum souhlasu s obchodními sděleními, prázdné = bez souhlasu</td></tr>
+              <tr><td class="mono">odhlaseno</td><td>cokoli neprázdného = adresa se odhlásila už v původním systému; půjde mezi odhlášené a nedostane nic</td></tr>
+              <tr><td class="mono">firma</td><td>1 = nákup na firmu</td></tr>
+            </tbody>
+          </table>
+          <p class="form-hint">Oddělovač středník, čárka nebo tabulátor, první řádka jsou názvy sloupců. Stejná adresa dvakrát se sloučí.</p>
+        </details>
+        <button type="submit" class="btn btn-primary">Nahrát</button>
+      </form>
+    </div>
+  </div>
+</div>
+
+<div class="card" style="overflow:clip;margin-bottom:24px;">
+  <div class="card-header">Nahrání</div>
+  <div class="table-wrapper" style="border:none;border-radius:0;">
+    <table class="data-table">
+      <thead><tr><th>Popisek</th><th class="num">Adres</th><th class="num">Zákazníků</th><th class="num">Se souhlasem</th><th class="num hide-mobile">Odhlášených</th><th class="hide-mobile">Poslední nákup</th><th class="hide-mobile">Nahráno</th><th></th></tr></thead>
+      <tbody>
+        <% if (!publikum.nahrani.length) { %>
+        <tr><td colspan="8"><div class="prazdno"><strong>Zatím nic nenahráno</strong>Historické zákazníky a odběratele novinek starého obchodu nahrajte souborem CSV.</div></td></tr>
+        <% } %>
+        <% publikum.nahrani.forEach(n => { %>
+        <tr>
+          <td><strong><%= n.zdroj %></strong></td>
+          <td class="num"><%= cislo(n.adres) %></td>
+          <td class="num"><%= cislo(n.zakazniku) %></td>
+          <td class="num"><%= cislo(n.se_souhlasem) %></td>
+          <td class="num sekundarni hide-mobile"><%= cislo(n.odhlasenych) %></td>
+          <td class="sekundarni hide-mobile"><%= n.nakup_od ? datum(n.nakup_od) + ' až ' + datum(n.nakup_do) : '–' %></td>
+          <td class="mono sekundarni hide-mobile"><%= datum(n.nahrano_at) %></td>
+          <td>
+            <form method="post" action="/marketing/rozesilky/publikum/smazat" style="margin:0;" data-potvrdit="Smazat nahrání „<%= n.zdroj %>“ (<%= n.adres %> kontaktů)? Odhlášené adresy zůstanou odhlášené.">
+              <input type="hidden" name="eshop" value="<%= shop.slug %>">
+              <input type="hidden" name="zdroj" value="<%= n.zdroj %>">
+              <button type="submit" class="btn btn-ghost btn-sm pole-varovani">Smazat</button>
+            </form>
+          </td>
+        </tr>
+        <% }) %>
+      </tbody>
+    </table>
+  </div>
+</div>
+<% } %>

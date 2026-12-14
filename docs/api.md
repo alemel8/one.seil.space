@@ -99,6 +99,13 @@ Volitelné `status` nastaví výchozí stav objednávky (bez něj „Přijata“
 E-shop ho posílá jako `"Čeká na platbu"` u plateb kartou – objednávka je do
 potvrzení platby jen rezervací.
 
+Volitelné `odmitaObchodniSdeleni`: `true` (jen boolean), když zákazník
+v pokladně zaškrtl, že nechce obchodní sdělení. Adresa se zapíše jako
+odhlášená (`rozesilky_adresy`, zdroj `pokladna`) a nedostane rozesílky ani
+e-mail po objednávce (Marketing → Emailing). Bez pole, s `false` nebo
+s řetězcem se nic nezapíše; chyba zápisu objednávku nezastaví, jen se
+zaloguje. Odpověď se nemění. Stejně jako u `/api/eshop/orders`.
+
 **Response 200:**
 ```json
 {
@@ -253,6 +260,15 @@ Aktualizace čísla zásilky.
 }
 ```
 
+### GET /api/toneracek/odhlaseni/:token, POST /api/toneracek/odhlaseni
+Odhlášení z marketingových e-mailů Toneráčku. Cesty, těla, stavové kódy
+i odpovědi jsou stejné jako
+[u `/api/eshop/odhlaseni`](#odhlášení-z-marketingových-e-mailů-apieshopodhlaseni-a-apitoneracekodhlaseni), jen s klíčem Toneráčku. Web toneracek.cz
+pro ně potřebuje stránku `/odhlaseni` a jednoklikovou cestu
+`/api/odhlaseni`. Dokud je nemá, One SEIL marketingové e-maily Toneráčku
+neposílá: hlídá to příznak `shops.odhlaseni_na_webu` (migrace 089,
+Nastavení → Eshopy → Identita e-mailů), který se zapne až s hotovým webem.
+
 ---
 
 ## E-shop API (`/api/eshop`)
@@ -263,9 +279,9 @@ Pro další e-shopy napojené stejně jako Toneráček (první je Dílna Vlněnk
 cesty a klíč. Shodu hlídá `test/toneracek-kontrakt.test.js` (jeden scénář
 přes obě API, porovnání se vzorem z doby před zásahem). Navíc má jen
 [`POST /api/eshop/poptavky`](#post-apieshoppoptavky-navíc-proti-toneráčku)
-a [pletařky](#pletařky-apieshoppletarky-navíc-proti-toneráčku) (jen e-shop
-s výrobními kroky poptávek, Dílna), [slevové kódy](#get-apieshopslevove-kodykod-navíc-proti-toneráčku)
-a [odhlášení z marketingových e-mailů](#odhlášení-z-marketingových-e-mailů-apieshopodhlaseni-navíc-proti-toneráčku).
+, [pletařky](#pletařky-apieshoppletarky-navíc-proti-toneráčku) (jen e-shop
+s výrobními kroky poptávek, Dílna) a [slevové kódy](#get-apieshopslevove-kodykod-navíc-proti-toneráčku).
+[Odhlášení z marketingových e-mailů](#odhlášení-z-marketingových-e-mailů-apieshopodhlaseni-a-apitoneracekodhlaseni) mají obě API stejné.
 
 | Metoda a cesta | Jako u Toneráčku |
 |---|---|
@@ -327,7 +343,7 @@ Rozdíly proti `/api/toneracek` (kromě pole `prijemce` výš žádný nemění 
   (jen boolean), když zákazník v pokladně zaškrtl, že nechce obchodní
   sdělení. Adresa se zapíše jako odhlášená (`rozesilky_adresy`, zdroj
   `pokladna`) a nedostane e-mail po objednávce ani rozesílky
-  (Marketing → Rozesílky). Bez pole, s `false` nebo s řetězcem se nic
+  (Marketing → Emailing). Bez pole, s `false` nebo s řetězcem se nic
   nezapíše. Chyba zápisu objednávku nezastaví, jen se zaloguje.
   Odpověď se nemění.
 - `POST /orders` vrátí `503`, dokud e-shop nemá vyplněnou identitu e-mailů
@@ -423,7 +439,7 @@ procento jen ze zboží (ne z dopravy a dobírky), se slevou účtu se nesčít�
 platí vyšší. V objednávce ji pošle řádkem `SLEVA-REG` (název třeba
 „Sleva s kódem VLNENKA5 (5 %)“) a kód v poli `slevovyKod` `POST /orders`.
 
-### Odhlášení z marketingových e-mailů: `/api/eshop/odhlaseni` (navíc proti Toneráčku)
+### Odhlášení z marketingových e-mailů: `/api/eshop/odhlaseni` a `/api/toneracek/odhlaseni`
 
 Každý marketingový e-mail (rozesílka, e-mail po objednávce) má odkaz
 `{web}/odhlaseni?t=<token>` a hlavičky `List-Unsubscribe` s
@@ -446,7 +462,7 @@ GET nic nemění (poštovní klienti a skenery odkazy otevírají sami), odhlaš
 jen POST: tlačítko na stránce `/odhlaseni` nebo jednoklikové odhlášení
 z poštovního klienta. Odhlášení se týká jen marketingových e-mailů e-shopu;
 potvrzení objednávek, faktury a poptávky pletařkám chodí dál. Zpátky
-přihlásit adresu může obsluha v Marketing → Rozesílky → Odhlášené adresy.
+přihlásit adresu může obsluha v Marketing → Emailing → Odhlášené adresy.
 
 ### Pletařky: `/api/eshop/pletarky` (navíc proti Toneráčku)
 

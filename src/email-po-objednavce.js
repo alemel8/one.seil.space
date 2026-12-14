@@ -1,9 +1,10 @@
 /**
- * Automatický e-mail po objednávce (migrace 088, Marketing → Rozesílky →
+ * Automatický e-mail po objednávce (migrace 088, Marketing → Emailing →
  * Automatické e-maily).
  *
- * Zhruba měsíc po nákupu (`dni`, výchozí 30) dostane zákazník e-mail
- * s pozváním, ať se pochlubí, co ze zboží vytvořil. Rozhodnutí majitele
+ * Zhruba měsíc po nákupu (`dni`, výchozí 30) dostane zákazník e-mail. Výchozí
+ * text je podle e-shopu (vychoziPro): Dílna zve, ať se zákazník pochlubí, co
+ * ze zboží vytvořil, Toneráček se ptá, jestli už nedochází náplň. Rozhodnutí majitele
  * Dílny z 13. 12. 2026: všem zákazníkům, kteří to v pokladně neodmítli
  * (§ 7 odst. 3 zákona 480/2004 Sb.), s odkazem na odhlášení v každém
  * e-mailu. Text upravuje obsluha ve stejném formátu jako rozesílky
@@ -36,7 +37,7 @@ import { getDb } from './db.js';
 import { shopBrand } from './brand.js';
 import { sendEmailRozesilky } from './email.js';
 import { prazskyCas } from './prazsky-cas.js';
-import { chybyObsahu, sestavEmail } from './rozesilky.js';
+import { ZPRAVA_BEZ_ODHLASENI, chybyObsahu, maOdhlaseniNaWebu, sestavEmail } from './rozesilky.js';
 
 export const DRUH = 'po_objednavce';
 export const OKNO_DNI = 14;
@@ -52,7 +53,7 @@ const ZAMEK = 52_003;
 /** Stavy zásilky, po kterých zboží k zákazníkovi nedorazilo (src/packeta.js). */
 const ZASILKA_NEDORUCENA = ['cancelled', 'returned', 'posted back', 'rejected by recipient', 'reverse packet arrived'];
 
-/** Výchozí text pro e-shop, který ho ještě neuložil (Dílna). */
+/** Výchozí text pro e-shop, který ho ještě neuložil (Dílna a e-shopy bez vlastního). */
 export const VYCHOZI = Object.freeze({
   zapnuto: false,
   dni: 30,
@@ -77,6 +78,39 @@ export const VYCHOZI = Object.freeze({
   ].join('\n'),
 });
 
+/**
+ * Výchozí text Toneráčku: připomínka, že náplň může docházet. Zatím bez
+ * jmenovitě objednaného zboží (personalizace je v plánu Emailingu).
+ */
+export const VYCHOZI_TONERACEK = Object.freeze({
+  zapnuto: false,
+  dni: 30,
+  predmet: 'Nedochází vám už náplň?',
+  nadtitulek: 'Připomínka náplně',
+  nadpis: 'Ať vám náplň nedojde zrovna, když tisknete',
+  text: [
+    'Dobrý den,',
+    '',
+    'je to zhruba měsíc, co jste u nás objednali náplň do tiskárny. Podle toho, kolik tisknete, se může blížit chvíle, kdy začne docházet.',
+    '',
+    '**Znáte to: potřebujete rychle něco vytisknout a náplň je prázdná.** S jednou náhradní v zásobě se vám to nestane.',
+    '',
+    '!> Objednávky skladem odesíláme do 24 hodin. Registrovaní zákazníci mají slevu 5 % na všechno.',
+    '',
+    '[[Vybrat náplň|{web}/?utm_source=email&utm_medium=email&utm_campaign=pripominka-naplne]]',
+    '',
+    'Kód náplně najdete na staré kazetě. Registrovaní ho uvidí i ve svém účtu v [Moje objednávky]({web}/moje-objednavky?utm_source=email&utm_medium=email&utm_campaign=pripominka-naplne). Nevíte si rady? Odpovězte na tento e-mail a pomůžeme vám.',
+    '',
+    'Děkujeme, že tisknete s námi.',
+    '**{eshop}**',
+  ].join('\n'),
+});
+
+const VYCHOZI_PODLE_ESHOPU = Object.freeze({ toneracek: VYCHOZI_TONERACEK });
+
+/** Výchozí nastavení e-shopu podle slugu. */
+export const vychoziPro = (slug) => VYCHOZI_PODLE_ESHOPU[slug] ?? VYCHOZI;
+
 export function jeCasPosilat(now = new Date()) {
   const { hodina } = prazskyCas(now);
   return hodina >= OD_HODINY && hodina < DO_HODINY;
@@ -85,10 +119,12 @@ export function jeCasPosilat(now = new Date()) {
 /** Věta „proč tenhle e-mail přišel“ nad odkazem na odhlášení. */
 export const procPoObjednavce = (brand) => `Tento e-mail posíláme zákazníkům e-shopu ${brand.name} jednou po nákupu.`;
 
-/** Nastavení e-shopu: uložený řádek, nebo výchozí hodnoty (vypnuto). */
+/** Nastavení e-shopu: uložený řádek, nebo výchozí hodnoty e-shopu (vypnuto). */
 export async function nastaveniPoObjednavce(sql, shopId) {
   const [r] = await sql`SELECT * FROM automaticke_emaily WHERE shop_id = ${shopId} AND druh = ${DRUH}`;
-  return r ? { ...r, ulozeno: true } : { ...VYCHOZI, shop_id: shopId, druh: DRUH, zapnuto_od: null, ulozeno: false };
+  if (r) return { ...r, ulozeno: true };
+  const [shop] = await sql`SELECT slug FROM shops WHERE id = ${shopId}`;
+  return { ...vychoziPro(shop?.slug), shop_id: shopId, druh: DRUH, zapnuto_od: null, ulozeno: false };
 }
 
 /**
@@ -100,6 +136,7 @@ export async function ulozNastaveni(sql, shopId, { zapnuto, dni, obsah }, { user
   const pocetDni = Math.round(Number(dni));
   if (!Number.isInteger(pocetDni) || pocetDni < 7 || pocetDni > 120) throw new RangeError('Počet dní musí být od 7 do 120');
   if (zapnuto && chybyObsahu(obsah).length) throw new RangeError('Zapnout jde jen s vyplněným předmětem, nadpisem a textem');
+  if (zapnuto && !(await maOdhlaseniNaWebu(sql, shopId))) throw new RangeError(ZPRAVA_BEZ_ODHLASENI);
   const [r] = await sql`
     INSERT INTO automaticke_emaily (shop_id, druh, zapnuto, zapnuto_od, dni, predmet, nadtitulek, nadpis, text, upraveno_at, upravil)
     VALUES (${shopId}, ${DRUH}, ${Boolean(zapnuto)}, ${zapnuto ? now : null}, ${pocetDni},
@@ -123,6 +160,8 @@ export async function najdiKOdeslani(sql, { now = new Date(), shopId = null, ord
     SELECT o.id, o.order_number, o.shop_id, LOWER(TRIM(o.email)) AS email, o.created_at
       FROM shop_orders o
       JOIN automaticke_emaily a ON a.shop_id = o.shop_id AND a.druh = ${DRUH} AND a.zapnuto AND a.zapnuto_od IS NOT NULL
+      -- Bez stránky pro odhlášení na webu (migrace 089) neodejde ani už zapnutý e-mail.
+      JOIN shops s ON s.id = o.shop_id AND s.odhlaseni_na_webu
      WHERE o.status = 'Vyřízena'
        AND TRIM(o.email) LIKE '%_@_%'
        AND o.created_at >= a.zapnuto_od

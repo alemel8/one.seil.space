@@ -22,6 +22,7 @@ import { retezKObjednavce } from '../navazane-doklady.js';
 import { vidiEshop, vRozsahu, eshopyVRozsahu } from '../rozsah-eshopu.js';
 import { DRUHY_NAKUPU, smiNakup, nakupyKObjednavce } from '../nakupni-doklady.js';
 import { CHYBY_OBJEDNANI, DUVODY_VYNECHANI, objednatUDodavatele, uzObjednane } from '../objednat-u-dodavatele.js';
+import { odhlasitAdresu, odhlasitTokenem, stavTokenu } from '../rozesilky.js';
 
 const PRAZSKY_CAS = new Intl.DateTimeFormat('cs-CZ', {
   timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -713,6 +714,18 @@ export default async function toneracekRoutes(fastify) {
       fastify.log.warn({ err }, 'CRM upsert selhal (nekritické)');
     }
 
+    // Zákazník v pokladně odmítl obchodní sdělení (Emailing: e-mail po
+    // objednávce, rozesílky; stejně jako POST /api/eshop/orders). Chyba
+    // objednávku nezastaví, ale zaloguje se: bez zápisu by marketingový
+    // e-mail mohl odejít.
+    if (b.odmitaObchodniSdeleni === true && customer.email) {
+      try {
+        await odhlasitAdresu(sql, shopId, customer.email, 'pokladna');
+      } catch (err) {
+        fastify.log.error({ chyba: { name: err.name, code: err.code, message: err.message }, orderId }, 'Odmítnutí obchodních sdělení se nezapsalo');
+      }
+    }
+
     // Platba převodem: rovnou vystavit a odeslat zálohovou fakturu s platebními údaji
     if (PAYMENT_LABELS[paymentMethod] === 'Bankovní převod') {
       await issueProformaForOrder(orderId);
@@ -731,6 +744,35 @@ export default async function toneracekRoutes(fastify) {
       .catch(err => fastify.log.error({ err, orderNumber }, 'Push o nové objednávce selhal'));
 
     return reply.send({ orderId, orderNumber, invoiceNumber });
+  });
+
+  // ── API: Odhlášení z marketingových e-mailů ─────────────────
+  //
+  // Totéž jako /api/eshop/odhlaseni pro e-shopy s klíčem (docs/api.md):
+  // stránka webu /odhlaseni?t=<token> se zeptá na stav (maskovaná adresa)
+  // a tlačítkem odhlásí, jednoklikové odhlášení z poštovního klienta
+  // (List-Unsubscribe-Post) jde přes routu webu sem. Token jiného e-shopu
+  // vypadá jako neznámý, celá adresa ven nejde nikdy.
+
+  fastify.get('/api/toneracek/odhlaseni/:token', { schema: { hide: true } }, async (request, reply) => {
+    if (!verifyApiKey(request)) return reply.code(401).send({ error: 'Unauthorized' });
+    reply.header('Cache-Control', 'private, no-store');
+    const shopId = await getToneracekShopId(sql);
+    const stav = shopId ? await stavTokenu(sql, shopId, String(request.params.token ?? '')) : null;
+    if (!stav) return reply.code(404).send({ error: 'Odkaz na odhlášení neplatí', kod: 'token-neplatny' });
+    return reply.send(stav);
+  });
+
+  fastify.post('/api/toneracek/odhlaseni', { schema: { hide: true } }, async (request, reply) => {
+    if (!verifyApiKey(request)) return reply.code(401).send({ error: 'Unauthorized' });
+    reply.header('Cache-Control', 'private, no-store');
+    const token = request.body?.token;
+    if (typeof token !== 'string' || !token) return reply.code(400).send({ error: 'Chybí token', kod: 'neplatna-data' });
+    const shopId = await getToneracekShopId(sql);
+    const v = shopId ? await odhlasitTokenem(sql, shopId, token) : null;
+    if (!v) return reply.code(404).send({ error: 'Odkaz na odhlášení neplatí', kod: 'token-neplatny' });
+    if (!v.uzOdhlaseno) request.log.info({ shop: 'toneracek' }, 'Adresa se odhlásila z marketingových e-mailů');
+    return reply.send({ ok: true, ...v });
   });
 
   // ── API: Změna způsobu platby ──────────────────────────────

@@ -310,7 +310,7 @@ await fastify.register(pushRoutes);
 await fastify.register(userSettingsRoutes);
 await fastify.register(tradeRoutes);
 await fastify.register(marketingRoutes);
-await fastify.register(rozesilkyRoutes); // Marketing → Rozesílky (migrace 088)
+await fastify.register(rozesilkyRoutes); // Marketing → Emailing (migrace 088, 089)
 await fastify.register(prehledySekciRoutes); // Přehled jako první záložka Práce, Monitoringu, CRM a Obchodu
 
 // Každá adresa s daty e-shopů musí mít pravidlo rozsahu, jinak by ji omezený

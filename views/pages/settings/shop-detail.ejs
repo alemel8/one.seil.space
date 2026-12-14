@@ -272,6 +272,10 @@
             <%- include('../../includes/pole', { pole: { label: 'Claim v patičce', name: 'claim', value: shop.claim, placeholder: 'Nenechte tiskárnu žíznit' } }) %>
             <%- include('../../includes/pole', { pole: { label: 'Logo v hlavičce (URL)', name: 'logo_mark_url', typ: 'url', value: shop.logo_mark_url, styl: 'grid-column:1 / -1' } }) %>
             <%- include('../../includes/pole', { pole: { label: 'Logo v patičce (URL)', name: 'logo_wordmark_url', typ: 'url', value: shop.logo_wordmark_url, styl: 'grid-column:1 / -1' } }) %>
+            <%- include('../../includes/pole', { pole: { label: 'Odhlášení z marketingových e-mailů', name: 'odhlaseni_na_webu', typ: 'toggle', value: shop.odhlaseni_na_webu,
+              popisek: 'Web má stránku /odhlaseni', styl: 'grid-column:1 / -1',
+              zobraz: shop.odhlaseni_na_webu ? 'Web má stránku pro odhlášení, rozesílky a e-mail po objednávce můžou odcházet' : 'Web stránku pro odhlášení nemá, rozesílky a e-mail po objednávce jsou zablokované',
+              hint: 'Každý marketingový e-mail (Marketing → Emailing) odkazuje na ' + (shop.url ? shop.url.replace(/\/$/, '') : '{web}') + '/odhlaseni?t=… a jednoklikové odhlášení na /api/odhlaseni. Zapněte, až je web e-shopu opravdu má, jinak by odkaz na odhlášení nikam nevedl.' } }) %>
             <%# Barvy ručně: v zobrazení vzorek barvy, jen když je hodnota platný hex. %>
             <% [['Hlavní barva', 'color_primary', '#0891b2'], ['Přechod – tmavší', 'color_primary_dark', '#0e7490'],
                 ['Přechod – světlejší', 'color_primary_light', '#06b6d4'], ['Podtitul na barvě', 'color_on_primary_soft', '#cffafe']]

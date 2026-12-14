@@ -11,7 +11,7 @@
 %>
 <div class="page-header">
   <div class="page-header-left">
-    <h1><% if (can('marketing.prehled')) { %><a href="/marketing?eshop=<%= r.shop_slug %>" style="color:var(--text-muted);text-decoration:none;">Marketing</a><% } else { %><span style="color:var(--text-muted);">Marketing</span><% } %> / <a href="<%= zpetNaSeznam %>" style="color:var(--text-muted);text-decoration:none;">Rozesílky</a> / <%= r.predmet || 'Nová rozesílka' %></h1>
+    <h1><% if (can('marketing.prehled')) { %><a href="/marketing?eshop=<%= r.shop_slug %>" style="color:var(--text-muted);text-decoration:none;">Marketing</a><% } else { %><span style="color:var(--text-muted);">Marketing</span><% } %> / <a href="<%= zpetNaSeznam %>" style="color:var(--text-muted);text-decoration:none;">Emailing</a> / <%= r.predmet || 'Nová rozesílka' %></h1>
     <p><%= r.shop_name %> · <span class="badge badge-<%= tonStavu %>"><%= popisStavu %></span><% if (r.rozeslano_at) { %> · spuštěno <%= datum(r.rozeslano_at) %><%= r.rozeslal_jmeno ? ' (' + r.rozeslal_jmeno + ')' : '' %><% } %><% if (r.dokonceno_at) { %> · dokončeno <%= datum(r.dokonceno_at) %><% } %></p>
   </div>
 </div>
@@ -22,15 +22,16 @@
 <% if (znovu !== '') { %><div class="hlaska hlaska-info"><%= Number(znovu) ? 'Znovu se pošle ' + pocet(Number(znovu), ['e-mail', 'e-maily', 'e-mailů']) + '.' : 'Žádný e-mail s chybou nebyl.' %></div><% } %>
 <% if (error) { %><div class="hlaska hlaska-chyba"><%= error %></div><% } %>
 <% if (!maZnacku) { %><div class="hlaska hlaska-varovani">E-shop nemá v Nastavení → Eshopy vyplněnou identitu e-mailů, test ani rozeslání neodejdou.</div><% } %>
+<% if (koncept && !r.odhlaseni_na_webu) { %><div class="hlaska hlaska-varovani">Web e-shopu zatím nemá stránku pro odhlášení z e-mailů (<code>/odhlaseni</code>). Rozesílka ani e-mail po objednávce bez ní odejít nesmí, test na vlastní adresu jde. Až ji web mít bude, zapněte to v Nastavení → Eshopy → Identita e-mailů.</div><% } %>
 
 <% if (koncept) { %>
 
 <%- include('../../includes/rozesilka-editor', {
   action: '/marketing/rozesilky/' + r.public_id, obsah: r, eshop: r.shop_slug, druh: 'rozesilka',
-  segmenty, segment: r.segment, limity, nahledHtml, tlacitko: 'Uložit',
+  segmenty: nabidka, segment: r.segment, limity, nahledHtml, podklad, tlacitko: 'Uložit',
 }) %>
 
-<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr));gap:24px;margin-bottom:24px;">
+<div style="display:grid;gap:24px;margin-bottom:24px;">
   <div class="card">
     <div class="card-header">1. Test</div>
     <div class="card-body">
@@ -53,10 +54,13 @@
       <ul class="sekundarni" style="margin:0 0 14px;padding-left:18px;font-size:13px;">
         <% if (prehled.odhlaseno) { %><li><%= pocet(prehled.odhlaseno, ['odhlášená adresa se vynechá', 'odhlášené adresy se vynechají', 'odhlášených adres se vynechá']) %></li><% } %>
         <% if (prehled.neovereno) { %><li><%= prehled.neovereno %> z nich nemá potvrzený e-mail (dostanou ho také)</li><% } %>
+        <% if (prehled.nahrano) { %><li><%= prehled.nahrano %> z nich je jen z nahraného souboru (starší adresy můžou být neplatné, sledujte chyby doručení)</li><% } %>
         <li>každý dostane e-mail jen jednou, s odkazem na odhlášení</li>
       </ul>
       <% if (!testAktualni) { %>
       <p class="hlaska hlaska-varovani" style="margin:0;">Nejdřív si pošlete test uložené verze.</p>
+      <% } else if (!r.odhlaseni_na_webu) { %>
+      <p class="hlaska hlaska-varovani" style="margin:0;">Rozeslat nejde: web e-shopu nemá stránku pro odhlášení.</p>
       <% } else if (!prehled.budou) { %>
       <p class="hlaska hlaska-varovani" style="margin:0;">Segment nemá žádného příjemce.</p>
       <% } else { %>
@@ -80,7 +84,7 @@
 
 <% if (r.stav === 'odesila_se') { %><span data-obnovit-stranku hidden></span><% } %>
 
-<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr));gap:24px;align-items:start;margin-bottom:24px;">
+<div style="display:grid;gap:24px;align-items:start;margin-bottom:24px;">
   <div>
     <div class="card" style="margin-bottom:24px;">
       <div class="card-header">Stav</div>
@@ -123,7 +127,7 @@
 
   <div class="card" style="overflow:clip;">
     <div class="card-header">Odeslaný e-mail · <%= r.predmet %></div>
-    <iframe title="Náhled e-mailu" sandbox="" srcdoc="<%= nahledHtml %>" style="display:block;width:100%;height:960px;border:0;background:#F7F2EA;"></iframe>
+    <iframe title="Náhled e-mailu" sandbox="" srcdoc="<%= nahledHtml %>" style="display:block;width:100%;height:960px;border:0;background:<%= podklad %>;"></iframe>
   </div>
 </div>
 <% } %>

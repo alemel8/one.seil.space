@@ -1,10 +1,11 @@
 /**
- * Rozesílky e-shopů (Marketing → Rozesílky, migrace 088).
+ * Rozesílky e-shopů (Marketing → Emailing, migrace 088 a 089).
  *
  * Obsluha napíše předmět, nadpis a text, pošle si test (výchozí na adresu
  * pro odpovědi e-shopu, u Dílny info@) a pak rozesílku spustí pro segment
- * příjemců. Dnes je segment jeden: pletařky e-shopu ve stavu Spolupracuje.
- * Další (zákazníci) přibude do SEGMENTY.
+ * příjemců (SEGMENTY): pletařky e-shopu ve stavu Spolupracuje, všichni
+ * zákazníci a kontakty se souhlasem s novinkami (migrace 089, publikum
+ * v src/emailing-publikum.js).
  *
  * ## Text
  *
@@ -45,18 +46,59 @@ import { prazskeDatum } from './prazsky-cas.js';
 
 // ── Formát textu ───────────────────────────────────────────────
 
-/** Teplé neutrální barvy obálky; akcent (tlačítko, odkazy, zvýraznění) je z barev e-shopu. */
-const PALETA = {
+/**
+ * Vzhled e-mailu podle e-shopu. Akcent (tlačítko, odkazy, zvýraznění) je vždy
+ * z barev e-shopu (Nastavení → Eshopy), vzhled určuje podklad, písmo, tvar
+ * tlačítka a obálku. Dílna (výchozí): teplý podklad, Figtree a EB Garamond,
+ * oblé karty jako e-maily webu Dílny. Toneráček: šedomodrý podklad,
+ * azurová hlavička s maskotem, Inter, tlačítko s přechodem jako potvrzení
+ * objednávky a další e-maily webu Toneráčku (src/lib/email.ts e-shopu).
+ */
+const VZHLED_DILNA = Object.freeze({
+  id: 'dilna',
   podklad: '#F7F2EA',
   karta: '#FFFFFF',
   text: '#2E2A26',
   textMekky: '#4A443E',
   tlumeny: '#6F665D',
-  salvej: '#F2F4EC',
-  salvejText: '#5F6B52',
-};
-const PISMO = "Figtree,-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif";
-const PISMO_NADPISU = "'EB Garamond',Georgia,'Times New Roman',serif";
+  infoPodklad: '#F2F4EC',
+  infoText: '#5F6B52',
+  zvyraznenyPodklad: null, // null = světlý akcent e-shopu
+  polomerBoxu: '16px',
+  pismo: "Figtree,-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif",
+  pismoNadpisu: "'EB Garamond',Georgia,'Times New Roman',serif",
+  velikostTextu: '15px',
+  tlacitko: { polomer: '999px', pismo: 'nadpis', tucne: false, prechod: false, naStred: false, padding: '14px 30px', velikost: '16px' },
+});
+
+const VZHLED_TONERACEK = Object.freeze({
+  id: 'toneracek',
+  podklad: '#f1f5f9',
+  karta: '#ffffff',
+  ramecek: '#e2e8f0',
+  text: '#0f172a',
+  textMekky: '#334155',
+  tlumeny: '#64748b',
+  jemny: '#94a3b8',
+  infoPodklad: '#f8fafc',
+  infoText: '#475569',
+  zvyraznenyPodklad: '#ecfeff',
+  polomerBoxu: '12px',
+  pismo: "Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif",
+  pismoNadpisu: "Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif",
+  velikostTextu: '15px',
+  tlacitko: { polomer: '10px', pismo: 'text', tucne: true, prechod: true, naStred: true, padding: '14px 32px', velikost: '15px' },
+});
+
+/** Vzhled podle slugu e-shopu; e-shop bez vlastního vzhledu dostane vzhled Dílny. */
+const VZHLEDY = Object.freeze({ toneracek: VZHLED_TONERACEK });
+
+export function vzhledEmailu(brand) {
+  return VZHLEDY[brand?.slug] ?? VZHLED_DILNA;
+}
+
+/** Barva podkladu náhledu v administraci (iframe), ať okraj splyne s e-mailem. */
+export const podkladNahledu = (brand) => vzhledEmailu(brand).podklad;
 
 export const LIMITY = { predmet: 200, nadtitulek: 80, nadpis: 200, text: 20_000 };
 
@@ -71,9 +113,11 @@ const BEZPECNA_ADRESA = /^(https?:\/\/|mailto:)/i;
 /** Barvy akcentu ze značky; hex jen když projde kontrolou, jinak tlumená výchozí. */
 function barvy(brand) {
   const hex = (h, nahradni) => (/^#[0-9a-f]{6}$/i.test(String(h ?? '').trim()) ? String(h).trim() : nahradni);
+  const akcent = hex(brand?.color_primary, '#334155');
   return {
-    akcent: hex(brand?.color_primary, '#334155'),
+    akcent,
     akcentText: hex(brand?.color_primary_dark, '#1e293b'),
+    akcentJasny: hex(brand?.color_primary_light, akcent),
     akcentSvetly: hex(brand?.color_on_primary_soft, '#F1F5F9'),
   };
 }
@@ -145,7 +189,7 @@ export function bloky(text, { vBoxu = false } = {}) {
 }
 
 /** Řádek textu do HTML: escapování, odkazy (jen bezpečné adresy) a tučné písmo. */
-export function radekNaHtml(radek, { odkaz = '#334155', tucne = PALETA.text } = {}) {
+export function radekNaHtml(radek, { odkaz = '#334155', tucne = VZHLED_DILNA.text } = {}) {
   let h = esc(radek);
   h = h.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (cele, text, adresa) => (
     BEZPECNA_ADRESA.test(adresa)
@@ -163,13 +207,31 @@ function radekNaText(radek) {
     .replace(/\*\*(.+?)\*\*/g, '$1');
 }
 
+/** Tlačítko jako tabulka (Outlook nezná padding odkazu ani přechod; bgcolor je záloha). */
+function tlacitkoHtml({ text, adresa, brand, posledni }) {
+  const v = vzhledEmailu(brand);
+  const b = barvy(brand);
+  const t = v.tlacitko;
+  const pozadi = t.prechod
+    ? `background:${b.akcent};background-image:linear-gradient(135deg,${b.akcent},${b.akcentJasny})`
+    : `background:${b.akcent}`;
+  const pismo = t.pismo === 'nadpis' ? v.pismoNadpisu : v.pismo;
+  const okraj = `${t.naStred ? '24px auto' : '22px 0'} ${posledni ? '0' : '18px'}`;
+  return `<table role="presentation" cellpadding="0" cellspacing="0"${t.naStred ? ' align="center"' : ''} style="margin:${okraj}"><tr>
+          <td bgcolor="${b.akcent}" style="border-radius:${t.polomer};${pozadi}">
+            <a href="${adresa}" style="display:inline-block;padding:${t.padding};font-family:${pismo};font-size:${t.velikost};${t.tucne ? 'font-weight:700;letter-spacing:0.01em;' : ''}color:#ffffff;text-decoration:none;border-radius:${t.polomer}">${esc(text)}</a>
+          </td>
+        </tr></table>`;
+}
+
 /** Bloky do HTML s inline styly (pošta CSS třídy nezná). */
 function blokyNaHtml(seznam, brand, { vBoxu = null } = {}) {
+  const v = vzhledEmailu(brand);
   const b = barvy(brand);
-  const barvaTextu = vBoxu === 'zvyrazneny' ? b.akcentText : vBoxu === 'info' ? PALETA.salvejText : PALETA.textMekky;
-  const tucne = vBoxu ? 'inherit' : PALETA.text;
-  const odkaz = vBoxu === 'info' ? PALETA.salvejText : b.akcentText;
-  const pismo = `font-family:${PISMO};font-size:${vBoxu ? '14.5px' : '15px'};line-height:1.6;color:${barvaTextu}`;
+  const barvaTextu = vBoxu === 'zvyrazneny' ? b.akcentText : vBoxu === 'info' ? v.infoText : v.textMekky;
+  const tucne = vBoxu ? 'inherit' : v.text;
+  const odkaz = vBoxu === 'info' ? v.infoText : v.id === 'toneracek' && !vBoxu ? b.akcent : b.akcentText;
+  const pismo = `font-family:${v.pismo};font-size:${vBoxu ? '14.5px' : v.velikostTextu};line-height:1.6;color:${barvaTextu}`;
   const mezera = vBoxu ? '8px' : '14px';
   const r = (radek) => radekNaHtml(radek, { odkaz, tucne });
 
@@ -185,18 +247,15 @@ function blokyNaHtml(seznam, brand, { vBoxu = null } = {}) {
       return `<${tag} style="margin:0 0 ${dole};padding-left:22px;${pismo}">${polozky}</${tag}>`;
     }
     if (blok.druh === 'box') {
+      const zvyrazneny = v.zvyraznenyPodklad ?? b.akcentSvetly;
       const styl = blok.ton === 'zvyrazneny'
-        ? `background:${b.akcentSvetly};border:1px solid ${b.akcentSvetly};color:${b.akcentText}`
-        : `background:${PALETA.salvej};color:${PALETA.salvejText}`;
-      return `<div style="margin:18px 0 ${posledni ? '0' : '18px'};padding:16px 20px;border-radius:16px;${styl}">${blokyNaHtml(blok.bloky, brand, { vBoxu: blok.ton })}</div>`;
+        ? `background:${zvyrazneny};border:1px solid ${b.akcentSvetly};color:${b.akcentText}`
+        : `background:${v.infoPodklad};color:${v.infoText}`;
+      return `<div style="margin:18px 0 ${posledni ? '0' : '18px'};padding:16px 20px;border-radius:${v.polomerBoxu};${styl}">${blokyNaHtml(blok.bloky, brand, { vBoxu: blok.ton })}</div>`;
     }
     if (blok.druh === 'tlacitko') {
       const adresa = BEZPECNA_ADRESA.test(blok.adresa) ? esc(blok.adresa) : '#';
-      return `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:22px 0 ${posledni ? '0' : '18px'}"><tr>
-          <td bgcolor="${b.akcent}" style="border-radius:999px;background:${b.akcent}">
-            <a href="${adresa}" style="display:inline-block;padding:14px 30px;font-family:${PISMO_NADPISU};font-size:16px;color:#ffffff;text-decoration:none;border-radius:999px">${esc(blok.text)}</a>
-          </td>
-        </tr></table>`;
+      return tlacitkoHtml({ text: blok.text, adresa, brand, posledni });
     }
     return '';
   }).join('\n      ');
@@ -235,52 +294,110 @@ export function radkaOdesilatele(brand, issuer = {}) {
   return [brand?.name, issuer.name, issuer.ico ? `IČO ${issuer.ico}` : '', sidlo].filter(Boolean).join(' · ');
 }
 
-/**
- * Celý e-mail: logo na teplém podkladu, bílá karta s nadtitulkem, nadpisem
- * a textem, drobná věta proč e-mail přišel s odkazem na odhlášení a patička
- * s kontakty a odesílatelem. Vzhled odpovídá e-mailům webu Dílny
- * (src/lib/email.ts e-shopu), barvy akcentu i logo jsou ze značky.
- */
-export function obalkaRozesilky({ brand, issuer = {}, obsah, proc = '', odhlasitUrl = '#' }) {
-  const b = barvy(brand);
+/** Kontakty do patičky (e-mail, telefon, web) v barvě akcentu. */
+function kontaktyHtml(brand, barva) {
   const web = String(brand.url ?? '').replace(/\/$/, '');
-  const logo = brand.logo_wordmark_url
-    ? `<img src="${esc(brand.logo_wordmark_url)}" alt="${esc(brand.name)}" width="230" style="display:block;width:230px;max-width:100%;height:auto;border:0;outline:none">`
-    : `<span style="font-family:${PISMO_NADPISU};font-size:24px;color:${PALETA.text}">${esc(brand.name)}</span>`;
-  const kontakty = [
-    brand.support_email ? `<a href="mailto:${esc(brand.support_email)}" style="color:${b.akcentText};text-decoration:none">${esc(brand.support_email)}</a>` : '',
-    brand.support_phone ? `<a href="tel:${esc(brand.support_phone_link || brand.support_phone)}" style="color:${b.akcentText};text-decoration:none">${esc(brand.support_phone)}</a>` : '',
-    web ? `<a href="${esc(web)}" style="color:${b.akcentText};text-decoration:none">${esc(hostitel(web))}</a>` : '',
+  return [
+    brand.support_email ? `<a href="mailto:${esc(brand.support_email)}" style="color:${barva};text-decoration:none">${esc(brand.support_email)}</a>` : '',
+    brand.support_phone ? `<a href="tel:${esc(brand.support_phone_link || brand.support_phone)}" style="color:${barva};text-decoration:none">${esc(brand.support_phone)}</a>` : '',
+    web ? `<a href="${esc(web)}" style="color:${barva};text-decoration:none">${esc(hostitel(web))}</a>` : '',
   ].filter(Boolean).join(' &nbsp;·&nbsp; ');
-  const kicker = obsah.nadtitulek
-    ? `<p style="margin:0 0 10px;font-family:${PISMO};font-size:11.5px;letter-spacing:0.19em;text-transform:uppercase;color:${b.akcentText}">${esc(obsah.nadtitulek)}</p>`
-    : '';
+}
 
-  return `<!DOCTYPE html>
+const hlavickaHtml = (predmet) => `<!DOCTYPE html>
 <html lang="cs">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light">
-  <title>${esc(obsah.predmet)}</title>
-</head>
-<body style="margin:0;padding:0;background:${PALETA.podklad}">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="${PALETA.podklad}" style="background:${PALETA.podklad};padding:28px 14px">
+  <title>${esc(predmet)}</title>
+</head>`;
+
+/**
+ * Celý e-mail: obálka podle vzhledu e-shopu (vzhledEmailu), uvnitř nadtitulek,
+ * nadpis a text, drobná věta proč e-mail přišel s odkazem na odhlášení
+ * a patička s kontakty a odesílatelem. Barvy akcentu i logo jsou ze značky.
+ */
+export function obalkaRozesilky({ brand, issuer = {}, obsah, proc = '', odhlasitUrl = '#' }) {
+  if (vzhledEmailu(brand).id === 'toneracek') return obalkaToneracek({ brand, issuer, obsah, proc, odhlasitUrl });
+  const v = VZHLED_DILNA;
+  const b = barvy(brand);
+  const web = String(brand.url ?? '').replace(/\/$/, '');
+  const logo = brand.logo_wordmark_url
+    ? `<img src="${esc(brand.logo_wordmark_url)}" alt="${esc(brand.name)}" width="230" style="display:block;width:230px;max-width:100%;height:auto;border:0;outline:none">`
+    : `<span style="font-family:${v.pismoNadpisu};font-size:24px;color:${v.text}">${esc(brand.name)}</span>`;
+  const kontakty = kontaktyHtml(brand, b.akcentText);
+  const kicker = obsah.nadtitulek
+    ? `<p style="margin:0 0 10px;font-family:${v.pismo};font-size:11.5px;letter-spacing:0.19em;text-transform:uppercase;color:${b.akcentText}">${esc(obsah.nadtitulek)}</p>`
+    : '';
+
+  return `${hlavickaHtml(obsah.predmet)}
+<body style="margin:0;padding:0;background:${v.podklad}">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="${v.podklad}" style="background:${v.podklad};padding:28px 14px">
     <tr><td align="center">
     <table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%">
       <tr><td style="padding:4px 6px 22px">
         <a href="${esc(web || '#')}" style="text-decoration:none;display:inline-block">${logo}</a>
       </td></tr>
-      <tr><td bgcolor="${PALETA.karta}" style="background:${PALETA.karta};border-radius:28px;padding:34px 32px">
+      <tr><td bgcolor="${v.karta}" style="background:${v.karta};border-radius:28px;padding:34px 32px">
         ${kicker}
-        <h1 style="margin:0 0 16px;font-family:${PISMO_NADPISU};font-size:28px;line-height:1.15;font-weight:500;color:${PALETA.text}">${esc(obsah.nadpis)}</h1>
+        <h1 style="margin:0 0 16px;font-family:${v.pismoNadpisu};font-size:28px;line-height:1.15;font-weight:500;color:${v.text}">${esc(obsah.nadpis)}</h1>
       ${textNaHtml(obsah.text, brand)}
-        <p style="margin:24px 0 0;font-family:${PISMO};font-size:12.5px;line-height:1.55;color:${PALETA.tlumeny}">${esc(proc)} <a href="${esc(odhlasitUrl)}" style="color:${PALETA.tlumeny};text-decoration:underline">Odhlásit se z těchto e-mailů</a>.</p>
+        <p style="margin:24px 0 0;font-family:${v.pismo};font-size:12.5px;line-height:1.55;color:${v.tlumeny}">${esc(proc)} <a href="${esc(odhlasitUrl)}" style="color:${v.tlumeny};text-decoration:underline">Odhlásit se z těchto e-mailů</a>.</p>
       </td></tr>
-      <tr><td style="padding:22px 6px 4px;font-family:${PISMO};font-size:12.5px;line-height:1.6;color:${PALETA.tlumeny}">
+      <tr><td style="padding:22px 6px 4px;font-family:${v.pismo};font-size:12.5px;line-height:1.6;color:${v.tlumeny}">
         ${brand.claim ? `<div>${esc(brand.claim)}</div>` : ''}
         ${kontakty ? `<div style="margin-top:4px">${kontakty}</div>` : ''}
         <div style="margin-top:10px;font-size:11.5px">${esc(radkaOdesilatele(brand, issuer))}</div>
+      </td></tr>
+    </table>
+    </td></tr>
+  </table>
+</body>
+</html>`;
+}
+
+/**
+ * Obálka Toneráčku: azurová hlavička s názvem, maskotem a podtitulem
+ * (tagline), bílá karta s rámečkem a patička s logem, sloganem a kontakty.
+ * Stejná stavba jako potvrzení objednávky a další e-maily webu.
+ */
+function obalkaToneracek({ brand, issuer, obsah, proc, odhlasitUrl }) {
+  const v = VZHLED_TONERACEK;
+  const b = barvy(brand);
+  const web = String(brand.url ?? '').replace(/\/$/, '');
+  const maskot = brand.logo_mark_url
+    ? `<img src="${esc(brand.logo_mark_url)}" alt="" width="86" style="display:block;width:86px;height:auto;margin:10px auto 0;border:0;outline:none">`
+    : '';
+  const logoPaticky = brand.logo_wordmark_url
+    ? `<img src="${esc(brand.logo_wordmark_url)}" alt="${esc(brand.name)}" width="240" style="display:block;width:240px;max-width:100%;height:auto;margin:0 auto 8px;border:0;outline:none">`
+    : `<div style="font-size:18px;font-weight:700;color:${v.text}">${esc(brand.name)}</div>`;
+  const kontakty = kontaktyHtml(brand, b.akcent);
+  const kicker = obsah.nadtitulek
+    ? `<p style="margin:0 0 8px;font-family:${v.pismo};font-size:12px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:${b.akcent}">${esc(obsah.nadtitulek)}</p>`
+    : '';
+
+  return `${hlavickaHtml(obsah.predmet)}
+<body style="margin:0;padding:0;background:${v.podklad};font-family:${v.pismo}">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="${v.podklad}" style="background:${v.podklad};padding:32px 16px">
+    <tr><td align="center">
+    <table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%">
+      <tr><td align="center" bgcolor="${b.akcent}" style="background:${b.akcent};background-image:linear-gradient(135deg,${b.akcentText},${b.akcent},${b.akcentJasny});border-radius:14px 14px 0 0;padding:22px 32px;text-align:center">
+        <a href="${esc(web || '#')}" style="text-decoration:none;display:inline-block"><span style="font-family:${v.pismo};font-size:28px;font-weight:700;color:#ffffff;letter-spacing:-0.5px">${esc(brand.name)}</span></a>
+        ${maskot}
+        ${brand.tagline ? `<div style="font-family:${v.pismo};font-size:16px;font-weight:600;color:${b.akcentSvetly};margin-top:8px">${esc(brand.tagline)}</div>` : ''}
+      </td></tr>
+      <tr><td bgcolor="${v.karta}" style="background:${v.karta};border:1px solid ${v.ramecek};border-top:none;border-radius:0 0 14px 14px;padding:28px 32px">
+        ${kicker}
+        <h1 style="margin:0 0 14px;font-family:${v.pismoNadpisu};font-size:24px;line-height:1.25;font-weight:700;color:${v.text}">${esc(obsah.nadpis)}</h1>
+      ${textNaHtml(obsah.text, brand)}
+        <p style="margin:26px 0 0;padding-top:16px;border-top:1px solid ${v.podklad};font-family:${v.pismo};font-size:12px;line-height:1.55;color:${v.jemny}">${esc(proc)} <a href="${esc(odhlasitUrl)}" style="color:${v.tlumeny};text-decoration:underline">Odhlásit se z těchto e-mailů</a>.</p>
+      </td></tr>
+      <tr><td align="center" style="text-align:center;padding:22px 0 8px;font-family:${v.pismo}">
+        <a href="${esc(web || '#')}" style="text-decoration:none;display:inline-block">${logoPaticky}</a>
+        ${brand.claim ? `<div style="font-size:13px;color:${v.tlumeny};margin-top:2px">${esc(brand.claim)}</div>` : ''}
+        ${kontakty ? `<div style="font-size:12px;color:${v.jemny};margin-top:6px">${kontakty}</div>` : ''}
+        <div style="font-size:11px;line-height:1.5;color:${v.jemny};margin-top:10px">${esc(radkaOdesilatele(brand, issuer))}</div>
       </td></tr>
     </table>
     </td></tr>
@@ -330,9 +447,21 @@ export function normalizujEmail(email) {
   return String(email ?? '').trim().toLowerCase();
 }
 
+/** Toneráček má účet a souhlasy přímo na kontaktu v CRM, ostatní e-shopy v crm_contact_shops (src/ucty-eshopu.js). */
+const ESHOP_S_UCTEM_NA_KONTAKTU = 'toneracek';
+
+/** Stav objednávky, která se nepočítá za nákup. */
+const STORNO = 'Stornována';
+
 /**
- * Segmenty příjemců. `prijemci` vrací [{ email, overeno }] bez odhlášených
- * (ty odečítá spustRozeslani), jeden řádek na adresu.
+ * Segmenty příjemců. `prijemci` vrací [{ email, overeno, nahrany }] bez
+ * odhlášených (ty odečítá spustRozeslani), jeden řádek na adresu;
+ * `nahrany` = adresa je jen z nahraného souboru (emailing_kontakty, migrace
+ * 089), ne z objednávky nebo účtu v One SEIL.
+ *
+ * Komu smí obchodní sdělení (§ 7 zákona 480/2004 Sb.) hlídá obsluha při
+ * výběru segmentu, nápověda to říká: se souhlasem vždy, zákazníkovi bez
+ * souhlasu jen když při nákupu dostal možnost sdělení odmítnout.
  */
 export const SEGMENTY = {
   pletarky: {
@@ -341,7 +470,7 @@ export const SEGMENTY = {
     proc: (brand) => `Tento e-mail dostávají pletařky a pletaři, kteří spolupracují s e-shopem ${brand.name}.`,
     async prijemci(sql, shopId, now = new Date()) {
       return sql`
-        SELECT DISTINCT ON (LOWER(TRIM(c.email))) LOWER(TRIM(c.email)) AS email, (p.email_overen_at IS NOT NULL) AS overeno
+        SELECT DISTINCT ON (LOWER(TRIM(c.email))) LOWER(TRIM(c.email)) AS email, (p.email_overen_at IS NOT NULL) AS overeno, FALSE AS nahrany
           FROM pletarky p
           JOIN crm_contact_shops cs ON cs.contact_id = p.contact_id AND cs.shop_id = p.shop_id
           JOIN crm_contacts c       ON c.id = p.contact_id
@@ -351,7 +480,61 @@ export const SEGMENTY = {
          ORDER BY LOWER(TRIM(c.email)), (p.email_overen_at IS NOT NULL) DESC`;
     },
   },
+  zakaznici: {
+    popis: 'Všichni zákazníci',
+    napoveda: 'Kdo u e-shopu nakoupil: objednávky v One SEIL (bez stornovaných) a nahraní zákazníci s aspoň jednou objednávkou (Emailing → Publikum). '
+      + 'Obchodní sdělení smí zákazníkovi jen se souhlasem, nebo když při nákupu dostal možnost je odmítnout (§ 7 odst. 3 zákona 480/2004 Sb.). '
+      + 'Historickým zákazníkům bez souhlasu posílejte jen po rozhodnutí majitele.',
+    proc: (brand) => `Tento e-mail dostáváte, protože jste nakupovali na ${hostitel(brand.url) || brand.name}.`,
+    async prijemci(sql, shopId) {
+      return sql`
+        SELECT email, BOOL_AND(nahrany) AS nahrany, TRUE AS overeno FROM (
+          SELECT LOWER(TRIM(o.email)) AS email, FALSE AS nahrany
+            FROM shop_orders o
+           WHERE o.shop_id = ${shopId} AND o.status <> ${STORNO} AND TRIM(o.email) LIKE '%_@_%'
+          UNION ALL
+          SELECT k.email, TRUE FROM emailing_kontakty k WHERE k.shop_id = ${shopId} AND k.objednavek > 0
+        ) x
+        GROUP BY email
+        ORDER BY email`;
+    },
+  },
+  souhlas: {
+    popis: 'Se souhlasem s novinkami',
+    napoveda: 'Kdo dal souhlas se zasíláním novinek a nabídek: registrovaný účet e-shopu se zaškrtnutým souhlasem a nahrané kontakty se souhlasem (Emailing → Publikum). Kdo souhlas v účtu zrušil, mezi nimi není.',
+    proc: (brand) => `Tento e-mail dostáváte, protože jste se přihlásili k odběru novinek ${hostitel(brand.url) || brand.name}.`,
+    async prijemci(sql, shopId) {
+      return sql`
+        SELECT email, BOOL_AND(nahrany) AS nahrany, TRUE AS overeno FROM (
+          SELECT LOWER(TRIM(c.email)) AS email, FALSE AS nahrany
+            FROM crm_contacts c
+            JOIN shops s ON s.id = ${shopId} AND s.slug = ${ESHOP_S_UCTEM_NA_KONTAKTU}
+           WHERE c.is_registered AND c.active AND c.marketing_consent AND TRIM(COALESCE(c.email, '')) LIKE '%_@_%'
+          UNION ALL
+          SELECT LOWER(TRIM(c.email)), FALSE
+            FROM crm_contact_shops cs
+            JOIN crm_contacts c ON c.id = cs.contact_id
+            JOIN shops s ON s.id = cs.shop_id AND s.slug <> ${ESHOP_S_UCTEM_NA_KONTAKTU}
+           WHERE cs.shop_id = ${shopId} AND cs.is_registered AND cs.active AND cs.marketing_consent
+             AND TRIM(COALESCE(c.email, '')) LIKE '%_@_%'
+          UNION ALL
+          SELECT k.email, TRUE FROM emailing_kontakty k WHERE k.shop_id = ${shopId} AND k.souhlas_at IS NOT NULL
+        ) x
+        GROUP BY email
+        ORDER BY email`;
+    },
+  },
 };
+
+/**
+ * Segmenty, které má smysl e-shopu nabízet: pletařky jen e-shopu, který
+ * nějaké má (Dílna), zákazníci a souhlas všem. Vrací pole klíčů SEGMENTY;
+ * `aktualni` (segment uložené rozesílky) v něm je vždy.
+ */
+export async function dostupneSegmenty(sql, shopId, aktualni = null) {
+  const [{ pletarky }] = await sql`SELECT EXISTS (SELECT 1 FROM pletarky WHERE shop_id = ${shopId}) AS pletarky`;
+  return Object.keys(SEGMENTY).filter((k) => k !== 'pletarky' || pletarky || k === aktualni);
+}
 
 /** Odhlášené adresy e-shopu jako množina. */
 async function odhlaseneAdresy(sql, shopId) {
@@ -359,16 +542,17 @@ async function odhlaseneAdresy(sql, shopId) {
   return new Set(radky.map((r) => r.email));
 }
 
-/** Počty pro stránku rozesílky: kolik jich segment má, kolik je odhlášených a kolik bez potvrzeného e-mailu. */
+/** Počty pro stránku rozesílky: kolik jich segment má, kolik je odhlášených, bez potvrzeného e-mailu a jen z nahraného souboru. */
 export async function prehledPrijemcu(sql, shopId, segment, now = new Date()) {
   const seg = SEGMENTY[segment];
-  if (!seg) return { celkem: 0, odhlaseno: 0, neovereno: 0, budou: 0 };
+  if (!seg) return { celkem: 0, odhlaseno: 0, neovereno: 0, nahrano: 0, budou: 0 };
   const [vsichni, odhlasene] = await Promise.all([seg.prijemci(sql, shopId, now), odhlaseneAdresy(sql, shopId)]);
   const budou = vsichni.filter((p) => !odhlasene.has(p.email));
   return {
     celkem: vsichni.length,
     odhlaseno: vsichni.length - budou.length,
     neovereno: budou.filter((p) => !p.overeno).length,
+    nahrano: budou.filter((p) => p.nahrany).length,
     budou: budou.length,
   };
 }
@@ -466,6 +650,18 @@ export async function sestavEmail({ sql, brand, issuer, obsah, proc, email, pred
   };
 }
 
+/**
+ * Má web e-shopu stránku /odhlaseni a jednoklik /api/odhlaseni (shops.odhlaseni_na_webu,
+ * migrace 089)? Bez nich odkaz na odhlášení v e-mailu nevede nikam, takže
+ * rozesílka ani e-mail po objednávce nesmí odejít.
+ */
+export async function maOdhlaseniNaWebu(sql, shopId) {
+  const [s] = await sql`SELECT odhlaseni_na_webu FROM shops WHERE id = ${shopId}`;
+  return Boolean(s?.odhlaseni_na_webu);
+}
+
+export const ZPRAVA_BEZ_ODHLASENI = 'Web e-shopu zatím nemá stránku pro odhlášení z e-mailů';
+
 export class ChybaRozesilky extends Error {
   constructor(kod, zprava) {
     super(zprava || kod);
@@ -504,6 +700,7 @@ export async function spustRozeslani(sql, rozesilkaId, { userId = null, now = ne
     if (chyby.length) throw new ChybaRozesilky('obsah', chyby.join(' '));
     const seg = SEGMENTY[r.segment];
     if (!seg) throw new ChybaRozesilky('segment', 'Neznámý segment');
+    if (!(await maOdhlaseniNaWebu(tx, r.shop_id))) throw new ChybaRozesilky('bez-odhlaseni', ZPRAVA_BEZ_ODHLASENI);
     await shopBrand(r.shop_id); // neúplná značka vyhodí BrandIncompleteError dřív, než se cokoli zapíše
 
     const odhlasene = await odhlaseneAdresy(tx, r.shop_id);

@@ -2135,10 +2135,12 @@ a jeho data testují `test/marketing-route.test.js` (čísla, faktury)
 a `test/seznam-marketing.test.js` (stránky, výběr e-shopu, práva), nastavení
 `test/marketing-nastaveni.test.js` – vše proti lokální databázi.
 
-## Marketing → Rozesílky (`src/routes/marketing-rozesilky.js`, `src/rozesilky.js`, `src/email-po-objednavce.js`)
+## Marketing → Emailing (`src/routes/marketing-rozesilky.js`, `src/rozesilky.js`, `src/email-po-objednavce.js`, `src/emailing-publikum.js`)
 
-Marketingové e-maily e-shopu (migrace 088): hromadné **rozesílky** skupině
-lidí a automatický **e-mail po objednávce**. Obojí jde přes Resend z adresy
+Marketingové e-maily e-shopu (migrace 088 a 089): hromadné **rozesílky**
+skupině lidí, automatický **e-mail po objednávce** a **publikum** nahrané
+ze starších systémů. Záložka se do 13. 12. 2026 jmenovala Rozesílky; klíč
+práva `marketing.rozesilky` i adresy `/marketing/rozesilky…` zůstaly. Obojí jde přes Resend z adresy
 e-shopu (Nastavení → Eshopy, `brandSender`) s odpovědí na jeho reply-to,
 vždy jednomu příjemci, bez skryté kopie `EMAIL_BCC` a s odkazem na
 odhlášení. Na adresy ve vyhrazených doménách (`example.invalid` apod.)
@@ -2147,25 +2149,65 @@ Právo `marketing.rozesilky` (migrace ho zkopírovala z Přehledu marketingu),
 omezený člověk vidí jen e-shopy svého rozsahu, cizí rozesílku i podle id
 dostane 404 (`src/rozsah-eshopu.js`).
 
+**Publikum** (`/marketing/rozesilky/publikum`, tabulka `emailing_kontakty`,
+migrace 089): zákazníci a odběratelé ze starých systémů, kteří v One SEILu
+nemají objednávky (Toneráček: starý e-shop do 2023, newsletter). Obsluha
+nahraje CSV (UTF-8, oddělovač `;`, `,` nebo tabulátor, nejvýš 5 MB a
+20 000 řádků) se štítkem zdroje; sloupce se poznají podle hlavičky bez
+ohledu na diakritiku a velikost písmen: `email` (povinný), `jmeno`,
+`objednavek`, `posledni_objednavka`, `souhlas` (datum udělení),
+`odhlaseno` a `firma`. Data jako `2023-07-30` i `30.7.2023`. Stejná adresa
+v souboru se sloučí (objednávky sečte, novější datum, odhlášení vyhrává).
+Nahrání téhož štítku přepíše dřívější řádky. Adresa s vyplněným
+`odhlaseno` se do publika nezapíše, jen se odhlásí (`rozesilky_adresy`,
+zdroj `import`), a to platí i po smazání nahrání. Stránka ukazuje
+segmenty s počty, zákazníky z objednávek One SEILu a nahrání se
+smazáním. Osobní údaje se nahrávají jen přes stránku, nikdy do gitu ani do
+migrací.
+
 **Text** se píše ve zjednodušeném formátu, ne v HTML (`textNaHtml()`):
 prázdný řádek = odstavec, `**tučně**`, `[text](https://…)` (jen https, http
 a mailto, jiné adresy zůstanou textem), řádky `- ` a `1. ` = seznam,
 `> ` = tlumený box, `!> ` = zvýrazněný box, `[[Text|adresa]]` = tlačítko
 a zástupné značky `{web}`, `{email}` (adresa pro odpovědi) a `{eshop}`.
 Všechno se escapuje, barvy akcentu a logo jsou ze značky e-shopu. Obálka
-(`obalkaRozesilky()`) vypadá jako e-maily webu Dílny: logo na teplém
-podkladu, bílá karta s nadtitulkem a nadpisem, věta „proč vám to přišlo“
-s odkazem **Odhlásit se z těchto e-mailů** a patička s kontakty a řádkou
-odesílatele (e-shop, firma, IČO, sídlo z `company_settings`). K HTML jde
+(`obalkaRozesilky()`) má vzhled podle e-shopu (`vzhledEmailu(brand)`, podle
+`shops.slug`, neznámý e-shop dostane Dílnu):
+- **Dílna** jako e-maily jejího webu: logo na teplém podkladu, písma Figtree
+  a EB Garamond, oblé tlačítko.
+- **Toneráček** jako transakční e-maily toneracek.cz (`src/lib/email.ts` webu):
+  hlavička s přechodem barev značky (záložní `bgcolor` pro Outlook), název,
+  maskot `logo_mark_url` a `tagline`, písmo Inter, šedý podklad, tlačítko
+  s přechodem, v patičce `logo_wordmark_url` a `claim`.
+
+Obojí má bílou kartu s nadtitulkem a nadpisem, větu „proč vám to přišlo“
+s odkazem **Odhlásit se z těchto e-mailů** a patičku s kontakty a řádkou
+odesílatele (e-shop, firma, IČO, sídlo z `company_settings`). Náhled
+v editoru má podklad podle vzhledu (`podkladNahledu()`) a příklady textu
+podle e-shopu. K HTML jde
 i textová verze. Editor ukazuje náhled vedle formuláře
 (`public/js/rozesilky.js` → `POST /marketing/rozesilky/nahled`, HTML do
 `iframe sandbox` s CSP `sandbox`).
 
-**Rozesílka** (`rozesilky`): koncept → test → rozeslat. Segment je zatím
-jeden, `pletarky`: pletařky e-shopu ve stavu Spolupracuje s aktivním účtem
-(`crm_contact_shops.is_registered AND active`), bez smazaného profilu a bez
-profilů po lhůtě `smazat_po`, každá adresa jednou (ověřená vyhrává,
-neověřené jdou taky, stránka je spočítá). Rozeslat jde jen se zaškrtnutým
+**Rozesílka** (`rozesilky`): koncept → test → rozeslat. Segmenty
+(`SEGMENTY`, nabídka `dostupneSegmenty()`):
+- `zakaznici` (Všichni zákazníci): adresy z objednávek e-shopu
+  (`shop_orders` bez stavu Stornována) a z publika s aspoň jednou
+  objednávkou (`emailing_kontakty.objednavek > 0`). Opírá se o § 7 odst. 3
+  zákona 480/2004 Sb.; u zákazníků, kteří při nákupu nemohli odmítnout
+  (staré objednávky, nahraní), je to rozhodnutí majitele, nápověda u segmentu
+  to říká.
+- `souhlas` (Se souhlasem s novinkami): registrovaní s aktivním účtem
+  a `marketing_consent` (Toneráček v `crm_contacts`, ostatní e-shopy
+  v `crm_contact_shops`) a nahraní se `souhlas_at`.
+- `pletarky`: pletařky e-shopu ve stavu Spolupracuje s aktivním účtem
+  (`crm_contact_shops.is_registered AND active`), bez smazaného profilu
+  a bez profilů po lhůtě `smazat_po`, každá adresa jednou (ověřená vyhrává,
+  neověřené jdou taky, stránka je spočítá). Nabízí se jen e-shopu, který má
+  pletařky, nebo konceptu, který ho už má.
+
+Přehled příjemců ukazuje počet, odhlášené a kolik adres je jen z publika
+(`nahrano`). Rozeslat jde jen se zaškrtnutým
 potvrzením s počtem příjemců a po **testu uložené verze**: každé uložení
 po testu chce nový test (`posledni_test_at >= upraveno_at`, hlídá se pod
 zámkem řádku v `spustRozeslani()`). Spuštění zapíše příjemce najednou
@@ -2180,9 +2222,11 @@ smazat, jen zkopírovat do nového konceptu.
 
 **E-mail po objednávce** (`automaticke_emaily`, druh `po_objednavce`):
 rozhodnutí majitele Dílny z 13. 12. 2026, všem zákazníkům, kteří to
-v pokladně neodmítli (§ 7 odst. 3 zákona 480/2004 Sb.). Výchozí text
-(`VYCHOZI`) prosí o fotku výtvoru odpovědí na e-mail; bez uloženého řádku je
-vypnutý. Jde k objednávce, která vznikla po posledním zapnutí
+v pokladně neodmítli (§ 7 odst. 3 zákona 480/2004 Sb.). Výchozí text je
+podle e-shopu (`vychoziPro(slug)`): Dílna (`VYCHOZI`) prosí o fotku výtvoru
+odpovědí na e-mail, Toneráček (`VYCHOZI_TONERACEK`) se po 30 dnech ptá
+„Nedochází vám už náplň?“ s tlačítkem na web (UTM `pripominka-naplne`)
+a odkazem na Moje objednávky. Bez uloženého řádku je vypnutý. Jde k objednávce, která vznikla po posledním zapnutí
 (`zapnuto_od`, zapnutí nerozešle e-maily ke starým objednávkám, kde
 zákazník nemohl odmítnout), je stará `dni` (výchozí 30) až `dni + 14` dní,
 je Vyřízená, zásilka se nevrátila ani nezrušila, není ze schválené nabídky
@@ -2196,10 +2240,21 @@ odeslání a test na zadanou adresu (posílá uložený text).
 **Odhlášení** (`rozesilky_adresy`): jeden řádek na e-shop a adresu
 s náhodným tokenem do odkazu, platí napořád. Odhlásit se jde odkazem
 v e-mailu (stránka e-shopu `/odhlaseni`, API
-[`/api/eshop/odhlaseni`](api.md#odhlášení-z-marketingových-e-mailů-apieshopodhlaseni-navíc-proti-toneráčku)),
+[`/api/eshop/odhlaseni`](api.md#odhlášení-z-marketingových-e-mailů-apieshopodhlaseni-a-apitoneracekodhlaseni)),
 jednoklikem z poštovního klienta (`List-Unsubscribe-Post`), zaškrtnutím
-v pokladně (`odmitaObchodniSdeleni` u `POST /api/eshop/orders`) nebo ručně
-obsluhou na stránce **Odhlášené adresy**, kde jde odhlášení i zrušit.
+v pokladně (`odmitaObchodniSdeleni` u `POST /api/eshop/orders`
+i `POST /api/toneracek/orders`), nahráním do publika se sloupcem
+`odhlaseno` nebo ručně obsluhou na stránce **Odhlášené adresy**, kde jde
+odhlášení i zrušit. Toneráček má stejné API pod `/api/toneracek/odhlaseni`.
+
+Odkaz na odhlášení vede na web e-shopu, takže marketingový e-mail smí
+odejít jen e-shopu, jehož web stránku `/odhlaseni` a cestu `/api/odhlaseni`
+opravdu má: příznak `shops.odhlaseni_na_webu` (migrace 089, Nastavení →
+Eshopy → Identita e-mailů, výchozí vypnuto, migrace zapnula jen Dílnu).
+Bez něj `spustRozeslani()` odmítne (`bez-odhlaseni`), zapnout e-mail po
+objednávce nejde a už zapnutý `najdiKOdeslani()` nevybere; test na vlastní
+adresu projde. Stránky Emailingu to řeknou hláškou. Web toneracek.cz
+stránku zatím nemá (ani políčko v pokladně), proto je Toneráček vypnutý.
 Transakční pošty (potvrzení, faktury, poptávky pletařkám) se odhlášení
 netýká.
 
@@ -2207,7 +2262,10 @@ Testy: `test/rozesilky-format.test.js` (formát, escapování, obálka,
 hlavičky, bez databáze), `test/rozesilky-db.test.js` a
 `test/email-po-objednavce-db.test.js` (výběr příjemců, odeslání, souběh,
 odhlášení), `test/marketing-rozesilky-route.test.js` (stránky, práva,
-rozsah, API) a `test/migrace-088.test.js`.
+rozsah, API), `test/migrace-088.test.js`, `test/emailing-publikum.test.js`
+(CSV, bez databáze), `test/emailing-publikum-db.test.js` (migrace 089,
+nahrání, segmenty) a `test/marketing-emailing-route.test.js` (publikum,
+vzhled Toneráčku, odhlášení přes `/api/toneracek`).
 
 ## Obchod → Katalog (`src/routes/obchod-katalog.js`, `src/katalog.js`)
 
@@ -3577,7 +3635,7 @@ Rozesílky: tik každou minutu (poprvé minutu po startu) dožene příjemce ve
 stavu `ceka`, hlavní odeslání spouští tlačítko Rozeslat. E-mail po
 objednávce: tik každých 15 minut (poprvé 3 min po startu), posílá 9–20 h
 pražského času, advisory lock 52 003 na e-shop a adresu. Pravidla viz
-*Marketing → Rozesílky*.
+*Marketing → Emailing*.
 
 ### Expedice do skladu (`src/expedice.js`)
 Tiká každých 5 minut (poprvé 20 s po startu). V den expedice e-shopu od jeho

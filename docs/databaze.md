@@ -237,6 +237,7 @@ Registrované e-shopy.
 | `marketing_monthly_budget` | NUMERIC(12,2) | Měsíční strop součtu denních rozpočtů kampaní v Kč bez DPH pro návrh; `0` = bez stropu (migrace 077) |
 | `dodavatel_crm_company_id` | TEXT → crm_companies, SET NULL | Dodavatel zboží: nová vydaná objednávka zboží pro e-shop ho převezme (Nastavení → Eshopy → Základní). Migrace 080 vyplnila Dílně firmu s IČO 18383254 (VLNA - HEP) a Toneráčku 01546449 (TOP Distribution), pokud v CRM byla |
 | `expedice_objednavka` | BOOLEAN | Ke každé expedici do skladu vznikne vydaná objednávka zboží dodavateli (Nastavení → Eshopy → Expedice do skladu); výchozí `FALSE`, migrace 082 zapnula Toneráček |
+| `odhlaseni_na_webu` | BOOLEAN | Web e-shopu má stránku `/odhlaseni` a jednoklik `/api/odhlaseni`; bez toho nejde spustit rozesílku ani zapnout e-mail po objednávce a už zapnutý se neposílá (Nastavení → Eshopy → Identita e-mailů). Výchozí `FALSE`, migrace 089 zapnula jen Dílnu |
 
 ### `eshop_api_keys`
 Klíče pro `/api/eshop/*` (migrace 040). Klíč určuje e-shop; ukládá se jen
@@ -923,6 +924,31 @@ a s kampaní se párují podle platformy a názvu (`segment`). UNIQUE
 | `ztrata_rozpoctem` | NUMERIC(6,4) | 0–1 za `statistiky_od`–`statistiky_do`: Google `search_budget_lost_impression_share`, Sklik `exhaustedBudgetShare` (podíl dní s vyčerpaným rozpočtem); NULL = nehlásí (Meta, Performance Max) |
 | `statistiky_od`, `statistiky_do` | DATE | Rozsah, za který je ztráta (posledních 28 dní do včerejška) |
 | `aktualizovano` | TIMESTAMPTZ | Kdy stav uložil běh synchronizace |
+
+### `emailing_kontakty`
+Publikum Marketing → Emailing nahrané z CSV (migrace 089,
+`src/emailing-publikum.js`): zákazníci a odběratelé starých systémů, kteří
+v One SEILu nemají objednávky. PK `(shop_id, zdroj, email)`, nahrání téhož
+štítku řádky přepíše; index `(shop_id, email)`, kaskáda se smazáním
+e-shopu. Odhlášené adresy se sem nezapisují, jdou do `rozesilky_adresy`
+(zdroj `import`). Tabulky rozesílek z migrace 088 (`rozesilky`,
+`rozesilky_prijemci`, `rozesilky_adresy`, `automaticke_emaily`,
+`emaily_po_objednavce`) popisuje moduly.md v sekci Marketing → Emailing.
+
+| Sloupec | Typ | Popis |
+|---------|-----|-------|
+| `shop_id` | INT FK → shops (CASCADE) | |
+| `email` | TEXT | Malými písmeny (CHECK) |
+| `jmeno` | TEXT | |
+| `zdroj` | TEXT | Štítek nahrání, např. „Starý obchod 2016–2023“ (neprázdný, CHECK); podle něj jde nahrání smazat |
+| `objednavek` | INT | Počet objednávek ve starém systému, ≥ 0; > 0 = patří do segmentu Všichni zákazníci |
+| `posledni_objednavka` | DATE | |
+| `souhlas_at` | TIMESTAMPTZ | Datum udělení souhlasu s novinkami; vyplněné = segment Se souhlasem |
+| `firma` | BOOL | Zákazník je firma (IČO, název firmy) |
+| `nahrano_at`, `nahral` | TIMESTAMPTZ, INT FK → users | Kdo a kdy soubor nahrál |
+
+Migrace 089 zároveň rozšířila CHECK `rozesilky.segment` na `pletarky`,
+`zakaznici`, `souhlas` a `rozesilky_adresy.zdroj` o `import`.
 
 ---
 

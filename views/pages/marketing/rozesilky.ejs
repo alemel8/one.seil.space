@@ -1,14 +1,14 @@
 <%
-  // Marketing → Rozesílky: seznam rozesílek e-shopu, automatický e-mail po
-  // objednávce a odhlášené adresy (src/routes/marketing-rozesilky.js).
+  // Marketing → Emailing: seznam rozesílek e-shopu, automatický e-mail po
+  // objednávce, publikum a odhlášené adresy (src/routes/marketing-rozesilky.js).
   const can = k => (user && typeof user.can === 'function') ? user.can(k) : true;
   const datum = d => d ? new Date(d).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–';
   const STAVY = { koncept: ['Koncept', 'neutral'], odesila_se: ['Odesílá se', 'info'], odeslana: ['Odeslaná', 'ok'] };
 %>
 <div class="page-header">
   <div class="page-header-left">
-    <h1><% if (can('marketing.prehled')) { %><a href="/marketing<%- shop ? dotaz(shop) : '' %>" style="color:var(--text-muted);text-decoration:none;">Marketing</a><% } else { %><span style="color:var(--text-muted);">Marketing</span><% } %> / Rozesílky</h1>
-    <p><%= shop ? shop.name + ' · ' : '' %>hromadné e-maily, e-mail po objednávce a odhlášené adresy</p>
+    <h1><% if (can('marketing.prehled')) { %><a href="/marketing<%- shop ? dotaz(shop) : '' %>" style="color:var(--text-muted);text-decoration:none;">Marketing</a><% } else { %><span style="color:var(--text-muted);">Marketing</span><% } %> / Emailing</h1>
+    <p><%= shop ? shop.name + ' · ' : '' %>rozesílky, automatické e-maily, publikum a odhlášené adresy</p>
   </div>
 </div>
 
@@ -16,9 +16,10 @@
 
 <% if (smazano) { %><div class="hlaska hlaska-ok">✓ Koncept smazán</div><% } %>
 <% if (error) { %><div class="hlaska hlaska-chyba"><%= error %></div><% } %>
+<% if (shop && !shop.odhlaseni_na_webu) { %><div class="hlaska hlaska-varovani">Web e-shopu zatím nemá stránku pro odhlášení z e-mailů (<code>/odhlaseni</code>). Rozesílka ani e-mail po objednávce bez ní odejít nesmí, test na vlastní adresu jde. Až ji web mít bude, zapněte to v Nastavení → Eshopy → Identita e-mailů.</div><% } %>
 
 <% if (!shop) { %>
-<div class="card"><div class="prazdno"><strong>Žádný aktivní e-shop</strong>Rozesílky patří vždy jednomu e-shopu.</div></div>
+<div class="card"><div class="prazdno"><strong>Žádný aktivní e-shop</strong>Emailing patří vždy jednomu e-shopu.</div></div>
 <% } else { %>
 
 <div class="card" style="overflow:clip;margin-bottom:24px;">
@@ -26,9 +27,9 @@
     <span>Rozesílky</span>
     <form method="post" action="/marketing/rozesilky/vytvorit" style="margin:0;display:flex;gap:8px;align-items:center;">
       <input type="hidden" name="eshop" value="<%= shop.slug %>">
-      <% const klice = Object.keys(segmenty); %>
+      <% const klice = Object.keys(nabidka); %>
       <% if (klice.length > 1) { %>
-      <select name="segment" class="form-select" aria-label="Komu"><% klice.forEach(k => { %><option value="<%= k %>"><%= segmenty[k].popis %></option><% }) %></select>
+      <select name="segment" class="form-select" aria-label="Komu"><% klice.forEach(k => { %><option value="<%= k %>"><%= nabidka[k].popis %></option><% }) %></select>
       <% } else { %><input type="hidden" name="segment" value="<%= klice[0] %>"><% } %>
       <button type="submit" class="btn btn-primary btn-sm">Nová rozesílka</button>
     </form>
@@ -55,7 +56,7 @@
   <%- include('../../includes/strankovani', { strany }) %>
 </div>
 
-<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:24px;">
+<div style="display:grid;gap:24px;">
   <div class="card">
     <div class="card-header">Automatické e-maily</div>
     <div class="card-body">
@@ -70,9 +71,18 @@
     </div>
   </div>
   <div class="card">
+    <div class="card-header">Publikum</div>
+    <div class="card-body">
+      <% const nahranych = publikum.nahrani.reduce((s, n) => s + n.adres, 0); %>
+      <p style="margin:0;"><strong><%= publikum.objednavky.adres.toLocaleString('cs-CZ') %></strong> <span class="sekundarni">zákazníků z objednávek v One SEIL</span></p>
+      <p style="margin:4px 0 0;"><strong><%= nahranych.toLocaleString('cs-CZ') %></strong> <span class="sekundarni">nahraných kontaktů<%= publikum.nahrani.length ? ' (' + publikum.nahrani.map(n => n.zdroj).join(', ') + ')' : '' %></span></p>
+      <a href="/marketing/rozesilky/publikum<%- dotaz(shop) %>" class="btn btn-outline btn-sm" style="margin-top:14px;">Segmenty a nahrání</a>
+    </div>
+  </div>
+  <div class="card">
     <div class="card-header">Odhlášené adresy</div>
     <div class="card-body">
-      <p style="margin:0;"><strong><%= odhlaseno.toLocaleString('cs-CZ') %></strong> <span class="sekundarni">adres nechce rozesílky ani e-mail po objednávce (odkaz v e-mailu, pokladna nebo ručně).</span></p>
+      <p style="margin:0;"><strong><%= odhlaseno.toLocaleString('cs-CZ') %></strong> <span class="sekundarni">adres nechce rozesílky ani e-mail po objednávce (odkaz v e-mailu, pokladna, nahrání nebo ručně).</span></p>
       <a href="/marketing/rozesilky/odhlasene<%- dotaz(shop) %>" class="btn btn-outline btn-sm" style="margin-top:14px;">Zobrazit a upravit</a>
     </div>
   </div>

@@ -468,6 +468,9 @@ export const PRAVIDLA_ADRES = Object.freeze({
   '/marketing/rozesilky/odhlasene': KOD('e-shop jen v rozsahu'),
   '/marketing/rozesilky/odhlasene/pridat': KOD('e-shop jen v rozsahu'),
   '/marketing/rozesilky/odhlasene/odebrat': KOD('e-shop jen v rozsahu'),
+  '/marketing/rozesilky/publikum': KOD('e-shop jen v rozsahu'),
+  '/marketing/rozesilky/publikum/nahrat': KOD('e-shop jen v rozsahu'),
+  '/marketing/rozesilky/publikum/smazat': KOD('e-shop jen v rozsahu'),
   '/marketing/rozesilky/:id': rozesilka,
   '/marketing/rozesilky/:id/*': rozesilka,
 

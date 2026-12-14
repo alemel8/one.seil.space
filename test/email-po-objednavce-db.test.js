@@ -40,9 +40,9 @@ let poradi = 0;
 
 async function eshop() {
   const [s] = await sql`
-    INSERT INTO shops (slug, name, url, active, email_from_name, email_from_address, email_reply_to)
+    INSERT INTO shops (slug, name, url, active, email_from_name, email_from_address, email_reply_to, odhlaseni_na_webu)
     VALUES (${`po-${r}-${uklid.shops.length}`}, ${`Po objednávce ${r}`}, 'https://dilna.example.invalid', TRUE,
-            'Dílna test', 'noreply@example.invalid', 'info@example.invalid')
+            'Dílna test', 'noreply@example.invalid', 'info@example.invalid', TRUE)
     RETURNING id`;
   uklid.shops.push(s.id);
   return s.id;
@@ -115,6 +115,22 @@ describe('e-mail po objednávce nad databází', { skip: PRESKOCIT }, () => {
     await assert.rejects(ulozNastaveni(sql, shopId, { zapnuto: false, dni: 'x', obsah: OBSAH }), RangeError);
     await assert.rejects(ulozNastaveni(sql, shopId, { zapnuto: true, dni: 30, obsah: { ...OBSAH, text: '' } }), RangeError);
     assert.equal((await ulozNastaveni(sql, shopId, { zapnuto: false, dni: 30, obsah: { ...OBSAH, text: '' } })).text, '', 'vypnutý jde uložit i bez textu');
+  });
+
+  test('web bez stránky pro odhlášení: zapnout nejde a už zapnutý e-mail neodejde', async () => {
+    const shopId = await eshop();
+    await ulozNastaveni(sql, shopId, { zapnuto: true, dni: 30, obsah: OBSAH }, { now: new Date('2026-09-01T00:00:00Z') });
+    const obj = await objednavka(shopId, pred(31), { email: `bez-odhlaseni-${r}@example.invalid` });
+    assert.deepEqual(await kandidati(shopId), [obj]);
+
+    await sql`UPDATE shops SET odhlaseni_na_webu = FALSE WHERE id = ${shopId}`;
+    assert.deepEqual(await kandidati(shopId), [], 'zapnutý e-mail bez stránky pro odhlášení nikoho nevybere');
+    const { odeslane, odeslat } = posta();
+    await tikPoObjednavce(null, { sql, now: NYNI, odeslat, shopId, pauzaMs: 0 });
+    assert.equal(odeslane.length, 0);
+
+    await assert.rejects(ulozNastaveni(sql, shopId, { zapnuto: true, dni: 30, obsah: OBSAH }), RangeError);
+    assert.equal((await ulozNastaveni(sql, shopId, { zapnuto: false, dni: 30, obsah: OBSAH })).zapnuto, false, 'vypnout jde vždy');
   });
 
   test('výběr: jen Vyřízené po zapnutí, ve stáří dni až dni + 14, bez vrácených, zakázek a odhlášených', async () => {

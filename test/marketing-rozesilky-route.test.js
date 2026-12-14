@@ -28,9 +28,9 @@ const text = async (res) => ({ status: res.status, body: await res.text(), locat
 
 async function eshop(nazev) {
   const [s] = await sql`
-    INSERT INTO shops (slug, name, url, active, email_from_name, email_from_address, email_reply_to, support_email)
+    INSERT INTO shops (slug, name, url, active, email_from_name, email_from_address, email_reply_to, support_email, odhlaseni_na_webu)
     VALUES (${`rzr-${nazev}-${r}`}, ${`Rozesílky ${nazev} ${r}`}, ${`https://${nazev}.example.invalid`}, TRUE,
-            'Dílna test', 'noreply@example.invalid', 'info@example.invalid', 'info@example.invalid')
+            'Dílna test', 'noreply@example.invalid', 'info@example.invalid', 'info@example.invalid', TRUE)
     RETURNING id, slug`;
   ctx.shops.push(s.id);
   return s;

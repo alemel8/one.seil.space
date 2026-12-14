@@ -9,10 +9,11 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   bloky, chybyObsahu, dosad, esc, jeToken, maskujEmail, nahledEmailu, normalizujEmail, obalkaRozesilky,
-  obsahZFormulare, prostyTextRozesilky, radekNaHtml, radkaOdesilatele, textNaHtml, textNaProstyText, LIMITY, SEGMENTY,
+  obsahZFormulare, podkladNahledu, prostyTextRozesilky, radekNaHtml, radkaOdesilatele, textNaHtml, textNaProstyText, vzhledEmailu,
+  LIMITY, SEGMENTY,
 } from '../src/rozesilky.js';
 import { zpravaRozesilky } from '../src/email.js';
-import { jeCasPosilat, procPoObjednavce, VYCHOZI } from '../src/email-po-objednavce.js';
+import { jeCasPosilat, procPoObjednavce, vychoziPro, VYCHOZI, VYCHOZI_TONERACEK } from '../src/email-po-objednavce.js';
 
 const BRAND = {
   id: 7, name: 'Dílna Vlněnka', url: 'https://dilnavlnenka.cz/', slug: 'dilnavlnenka',
@@ -206,5 +207,95 @@ describe('e-mail po objednávce', () => {
     assert.match(html, /href="mailto:info@dilnavlnenka\.cz\?subject=M%C5%AFj%20v%C3%BDtvor"/);
     assert.match(html, /href="https:\/\/dilnavlnenka\.cz"/);
     assert.match(procPoObjednavce(BRAND), /e-shopu Dílna Vlněnka jednou po nákupu/);
+  });
+});
+
+// Hodnoty Toneráčku z řádku shops (migrace 030 a Nastavení → Eshopy).
+const TONERACEK = {
+  id: 1, name: 'Toneráček.cz', url: 'https://toneracek.cz', slug: 'toneracek',
+  email_from_name: 'Toneráček.cz', email_from_address: 'noreply@toneracek.cz',
+  email_reply_to: 'ahoj@toneracek.cz', support_email: 'ahoj@toneracek.cz', support_phone: '721 012 685',
+  support_phone_link: '+420721012685', tagline: 'Správná náplň pro vaši tiskárnu', claim: 'Nenechte tiskárnu žíznit',
+  logo_mark_url: 'https://toneracek.cz/images/logo.png', logo_wordmark_url: 'https://toneracek.cz/images/header_logo.jpeg',
+  color_primary: '#0891b2', color_primary_dark: '#0e7490', color_primary_light: '#06b6d4', color_on_primary_soft: '#cffafe',
+};
+
+describe('vzhled e-mailu podle e-shopu', () => {
+  test('Toneráček má vlastní vzhled, ostatní e-shopy vzhled Dílny', () => {
+    assert.equal(vzhledEmailu(TONERACEK).id, 'toneracek');
+    assert.equal(vzhledEmailu(BRAND).id, 'dilna');
+    assert.equal(vzhledEmailu({ slug: 'osami' }).id, 'dilna');
+    assert.equal(vzhledEmailu(null).id, 'dilna');
+    assert.equal(podkladNahledu(TONERACEK), '#f1f5f9');
+    assert.equal(podkladNahledu(BRAND), '#F7F2EA');
+  });
+
+  test('obálka Toneráčku jako e-maily webu: azurová hlavička, maskot, Inter, logo v patičce', () => {
+    const html = obalkaRozesilky({
+      brand: TONERACEK, issuer: ISSUER, proc: SEGMENTY.zakaznici.proc(TONERACEK), odhlasitUrl: 'https://toneracek.cz/odhlaseni?t=abc',
+      obsah: { predmet: 'Nedochází vám náplň?', nadtitulek: 'Připomínka', nadpis: 'Ať vám náplň nedojde', text: 'Dobrý den,\n\n!> Expedice do 24 hodin.\n\n[[Vybrat náplň|https://toneracek.cz/]]' },
+    });
+    assert.match(html, /linear-gradient\(135deg,#0e7490,#0891b2,#06b6d4\)/, 'hlavička s přechodem z barev e-shopu');
+    assert.match(html, /bgcolor="#0891b2"/, 'záloha bez přechodu pro Outlook');
+    assert.match(html, /<img src="https:\/\/toneracek\.cz\/images\/logo\.png"[^>]*width="86"/, 'maskot v hlavičce');
+    assert.match(html, /<img src="https:\/\/toneracek\.cz\/images\/header_logo\.jpeg"[^>]*alt="Toneráček\.cz"[^>]*width="240"/, 'logo v patičce');
+    assert.match(html, /Správná náplň pro vaši tiskárnu/, 'podtitul z tagline');
+    assert.match(html, /Nenechte tiskárnu žíznit/, 'slogan v patičce');
+    assert.match(html, /font-family:Inter/);
+    assert.doesNotMatch(html, /Figtree|Garamond|#F7F2EA/, 'nic ze vzhledu Dílny');
+    assert.match(html, /background:#f1f5f9/);
+    assert.match(html, /linear-gradient\(135deg,#0891b2,#06b6d4\)/, 'tlačítko s přechodem');
+    assert.match(html, /<table role="presentation" cellpadding="0" cellspacing="0" align="center"/, 'tlačítko na střed');
+    assert.match(html, /background:#ecfeff;border:1px solid #cffafe/, 'zvýrazněný box');
+    assert.match(html, /href="https:\/\/toneracek\.cz\/odhlaseni\?t=abc"[^>]*>Odhlásit se z těchto e-mailů/);
+    assert.match(html, /nakupovali na toneracek\.cz/);
+    assert.match(html, /721 012 685/);
+    assert.match(html, /Toneráček\.cz · SEIL s\.r\.o\. · IČO 12345678/);
+  });
+
+  test('vzhled Dílny se nezměnil', () => {
+    const html = obalkaRozesilky({ brand: BRAND, issuer: ISSUER, obsah: OBSAH, proc: 'Proto.', odhlasitUrl: '#' });
+    assert.match(html, /background:#F7F2EA/);
+    assert.match(html, /Garamond/);
+    assert.match(html, /border-radius:28px/);
+    assert.doesNotMatch(html, /linear-gradient/);
+  });
+
+  test('Toneráček bez loga a sloganu: název textem, nic prázdného', () => {
+    const html = obalkaRozesilky({ brand: { ...TONERACEK, logo_mark_url: '', logo_wordmark_url: '', tagline: '', claim: '' }, issuer: {}, obsah: OBSAH, proc: '', odhlasitUrl: '#' });
+    assert.doesNotMatch(html, /<img/);
+    assert.match(html, /font-size:18px;font-weight:700;color:#0f172a">Toneráček\.cz/);
+  });
+
+  test('neplatná barva e-shopu se do HTML nedostane', () => {
+    const html = obalkaRozesilky({ brand: { ...TONERACEK, color_primary_light: 'red;background:url(x)' }, issuer: {}, obsah: OBSAH, proc: '', odhlasitUrl: '#' });
+    assert.doesNotMatch(html, /url\(x\)/);
+    assert.match(html, /linear-gradient\(135deg,#0e7490,#0891b2,#0891b2\)/, 'místo světlé barvy akcent');
+  });
+});
+
+describe('segmenty a výchozí texty', () => {
+  test('segmenty mají popis, nápovědu a větu proč e-mail přišel', () => {
+    assert.deepEqual(Object.keys(SEGMENTY), ['pletarky', 'zakaznici', 'souhlas']);
+    for (const [klic, seg] of Object.entries(SEGMENTY)) {
+      assert.ok(seg.popis && seg.napoveda, klic);
+      assert.match(seg.proc(TONERACEK), /Toneráček|toneracek\.cz/, klic);
+    }
+    assert.match(SEGMENTY.zakaznici.napoveda, /§ 7 odst\. 3 zákona 480\/2004 Sb\./);
+    assert.match(SEGMENTY.souhlas.proc(TONERACEK), /přihlásili k odběru novinek toneracek\.cz/);
+  });
+
+  test('Toneráček má vlastní výchozí e-mail po objednávce, ostatní ten Dílny', () => {
+    assert.equal(vychoziPro('toneracek'), VYCHOZI_TONERACEK);
+    assert.equal(vychoziPro('dilnavlnenka'), VYCHOZI);
+    assert.equal(vychoziPro(undefined), VYCHOZI);
+    assert.deepEqual(chybyObsahu(VYCHOZI_TONERACEK), []);
+    assert.equal(VYCHOZI_TONERACEK.zapnuto, false);
+    assert.equal(VYCHOZI_TONERACEK.dni, 30);
+    for (const pole of ['predmet', 'nadtitulek', 'nadpis', 'text']) assert.doesNotMatch(VYCHOZI_TONERACEK[pole], /[–—]/, pole);
+    const html = textNaHtml(VYCHOZI_TONERACEK.text, TONERACEK);
+    assert.match(html, /href="https:\/\/toneracek\.cz\/\?utm_source=email&amp;utm_medium=email&amp;utm_campaign=pripominka-naplne"/);
+    assert.match(html, /moje-objednavky/);
+    assert.doesNotMatch(html, /\{(web|eshop|email)\}/, 'všechny zástupné značky dosazené');
   });
 });

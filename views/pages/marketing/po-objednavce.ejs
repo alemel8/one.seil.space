@@ -6,8 +6,8 @@
 %>
 <div class="page-header">
   <div class="page-header-left">
-    <h1><% if (can('marketing.prehled')) { %><a href="/marketing<%- shop ? dotaz(shop) : '' %>" style="color:var(--text-muted);text-decoration:none;">Marketing</a><% } else { %><span style="color:var(--text-muted);">Marketing</span><% } %> / <a href="/marketing/rozesilky<%- shop ? dotaz(shop) : '' %>" style="color:var(--text-muted);text-decoration:none;">Rozesílky</a> / E-mail po objednávce</h1>
-    <p><%= shop ? shop.name + ' · ' : '' %>pozvání zákazníkům, ať se pochlubí, co ze zboží vytvořili</p>
+    <h1><% if (can('marketing.prehled')) { %><a href="/marketing<%- shop ? dotaz(shop) : '' %>" style="color:var(--text-muted);text-decoration:none;">Marketing</a><% } else { %><span style="color:var(--text-muted);">Marketing</span><% } %> / <a href="/marketing/rozesilky<%- shop ? dotaz(shop) : '' %>" style="color:var(--text-muted);text-decoration:none;">Emailing</a> / E-mail po objednávce</h1>
+    <p><%= shop ? shop.name + ' · ' : '' %>jeden e-mail zákazníkovi zhruba měsíc po nákupu</p>
   </div>
 </div>
 
@@ -21,6 +21,7 @@
 <div class="card"><div class="prazdno"><strong>Žádný aktivní e-shop</strong></div></div>
 <% } else { %>
 <% if (!maZnacku) { %><div class="hlaska hlaska-varovani">E-shop nemá v Nastavení → Eshopy vyplněnou identitu e-mailů, e-mail neodejde.</div><% } %>
+<% if (shop && !shop.odhlaseni_na_webu) { %><div class="hlaska hlaska-varovani">Web e-shopu zatím nemá stránku pro odhlášení z e-mailů (<code>/odhlaseni</code>). Rozesílka ani e-mail po objednávce bez ní odejít nesmí, test na vlastní adresu jde. Až ji web mít bude, zapněte to v Nastavení → Eshopy → Identita e-mailů.</div><% } %>
 
 <div class="card" style="margin-bottom:24px;">
   <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
@@ -34,7 +35,7 @@
       <li>Neodejde na odhlášené adresy, k zakázkám na míru (objednávka ze schválené nabídky) ani na adresu, která ho dostala za posledních <%= okno.rozestup %> dní.</li>
       <li>Objednávka, která se do <%= okno.dni %> dní po termínu nedostala na řadu, už e-mail nedostane.</li>
     </ul>
-    <p class="hlaska hlaska-varovani" style="margin:14px 0 0;">Zapněte až ve chvíli, kdy je na webu pokladna s políčkem „Nechci e-maily s inspirací a novinkami“ a nové zásady ochrany osobních údajů, ideálně po kontrole textu právníkem.</p>
+    <p class="hlaska hlaska-varovani" style="margin:14px 0 0;">Zapněte až ve chvíli, kdy je na webu pokladna s políčkem pro odmítnutí obchodních sdělení (např. „Nechci e-maily s novinkami“), stránka /odhlaseni a nové zásady ochrany osobních údajů, ideálně po kontrole textu právníkem.</p>
     <div style="display:flex;gap:24px;flex-wrap:wrap;margin-top:14px;">
       <div><div class="sekundarni" style="font-size:12px;">Odesláno za 30 dní</div><div style="font-size:22px;font-weight:700;"><%= prehled.odeslano %></div></div>
       <div><div class="sekundarni" style="font-size:12px;">Chyb za 30 dní</div><div style="font-size:22px;font-weight:700;"><%= prehled.chyb %></div></div>
@@ -44,7 +45,7 @@
 
 <%- include('../../includes/rozesilka-editor', {
   action: '/marketing/rozesilky/po-objednavce', obsah: nastaveni, eshop: shop.slug, druh: 'po_objednavce',
-  limity, nahledHtml, tlacitko: 'Uložit nastavení',
+  limity, nahledHtml, podklad, tlacitko: 'Uložit nastavení',
   pred: `<div style="display:flex;gap:18px;flex-wrap:wrap;align-items:flex-end;margin-bottom:16px;">
       <label style="display:flex;gap:8px;align-items:center;font-weight:600;"><input type="checkbox" name="zapnuto" value="1" ${nastaveni.zapnuto ? 'checked' : ''}> Zapnuto</label>
       <div class="form-group" style="margin:0;width:180px;"><label class="form-label required" for="rzDni">Dní po objednávce</label>
@@ -52,7 +53,7 @@
     </div>`,
 }) %>
 
-<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr));gap:24px;margin-bottom:24px;">
+<div style="display:grid;gap:24px;margin-bottom:24px;">
   <div class="card">
     <div class="card-header">Test</div>
     <div class="card-body">

@@ -661,7 +661,9 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
         color_primary         = ${(b.color_primary         ||'').trim()},
         color_primary_dark    = ${(b.color_primary_dark    ||'').trim()},
         color_primary_light   = ${(b.color_primary_light   ||'').trim()},
-        color_on_primary_soft = ${(b.color_on_primary_soft ||'').trim()}
+        color_on_primary_soft = ${(b.color_on_primary_soft ||'').trim()},
+        -- Stránka /odhlaseni na webu (migrace 089): bez ní marketingové e-maily neodejdou.
+        odhlaseni_na_webu     = ${b.odhlaseni_na_webu === '1' || b.odhlaseni_na_webu === 'on'}
       WHERE id = ${shopId}
     `;
     invalidateBrandCache(shopId);
