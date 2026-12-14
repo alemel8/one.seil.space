@@ -2345,6 +2345,7 @@ hlášky se do adresy dávají jen jako kód.
 | `GET`/`POST /obchod/sklad/karty/nova` | Nová karta bez katalogu: název, kód dodavatele, kód karty (jinak z kódu dodavatele, SKU nebo názvu), nepovinně e-shop + SKU + počet |
 | `GET`/`POST /obchod/sklad/z-prodeje` | Karty z prodaného zboží (start Evidence): SKU z objednávek e-shopu bez vazby (bez pomocných řádků, nejvýš 500), návrh karty s kódem ze SKU, názvem z poslední objednávky a kódem dodavatele z položky; existuje-li karta s tím kódem, SKU se k ní připojí. Server bere data z databáze, z formuláře jen vybraná SKU |
 | `GET`/`POST /obchod/sklad/prijem` | Příjemka: řádky karta / počet / cena za kus bez DPH (8 řádků, nejvýš 50), vedlejší náklady, dodavatel, číslo přijaté nabídky z Účetnictví (`nakupni_doklady`, druh `prijata_nabidka`), poznámka. Karta se píše textem (kód karty, nebo kód dodavatele z faktury, když ho má jediná karta; `S.najdiKartu`), návrhy podle psaní; formulář nenese seznam karet (jsou jich tisíce). `?karta=<id>` předvyplní kód karty. `?faktura=<id>` příjemka k přijaté faktuře: hlavička faktury, dřívější příjemky k ní, dodavatel a poznámka předvyplněné; má-li faktura vydané objednávky zboží (migrace 083) a ještě žádnou příjemku, řádky se předvyplní z nich (sečtené po kódu dodavatele a ceně, karta přes `S.najdiKartu`, cena jen u objednávek bez DPH v Kč, nejvýš 50 řádků) a hláška řekne, co chybí (karta, řádky bez kódu); po zaúčtování detail dokladu se srovnáním součtu všech příjemek faktury se základem bez DPH (rozdíl pod 1 Kč = sedí) |
+| `GET`/`POST /obchod/sklad/dodavka` | Dorazilo: kontrola dodávky k přijaté faktuře s vydanými objednávkami zboží e-shopů (`?faktura=<id>`, `src/dodavka-nakupu.js`, níž). Za každou VO řádky s kódem, objednáno, dorazilo dřív, rozpad do přijatých objednávek a pole Dorazilo teď předvyplněné tím, co zbývá (dodaná VO, která už dodávku měla, 0; řádek bez karty 0); volba Čekám na další dodávku / Zbytek nedorazí; vedlejší náklady za fakturu. Pole `vo_<i>`, `kod_<i>_<j>`, `n_<i>_<j>`, `uzavrit_<i>`. VO potvrzená s touto fakturou se ukáže jako hotová s příjemkou; druhé odeslání nic nepřidá (`saved=opakovani`). Upozorní na ruční příjemky k faktuře. Detail přijaté faktury má tlačítko Dorazilo (a Naskladnit ručně), detail VO odkaz u každé faktury, formulář příjemky k takové faktuře hlášku s odkazem |
 | `GET`/`POST /obchod/sklad/inventura` | Náhled aktivních karet a karet s pohyby, nejvýš 300 (`?q=`, `?eshop=`, `?zasoba=1` jako v přehledu; víc karet = výzva zúžit výběr): na skladě, pole Napočítáno, otevřené rezervace k zaškrtnutí „už fyzicky odešlo“. Každá karta nese značku stavu; když se mezitím změnila, ukáže se nový náhled s novým klíčem a nic se nezaúčtuje. Prázdné pole = karta se nepočítala |
 | `POST /obchod/sklad/inventura/seznam` | Seznam „kód;počet“ (středník, tabulátor nebo mezera; kód karty nebo kód dodavatele; nejvýš 500 řádků) předvyplní formulář inventury přesně těmi kartami. Opakovaná karta se sečte, nenalezené řádky se vypíšou. Nic nezaúčtuje: to až tlačítko formuláře po kontrole |
 | `GET`/`POST /obchod/sklad/oprava` | Změna o ±n kusů s důvodem (výběr nebo text, povinný); karta textem jako v příjmu |
@@ -2360,6 +2361,23 @@ hlášky se do adresy dávají jen jako kód.
   a kartu Sklad s příjemkami k faktuře a rozdílem proti základu. Řádky se
   přepisují ručně, nebo je předvyplní vydané objednávky přiřazené k faktuře
   (migrace 083); karta nese kód dodavatele.
+- **Dorazilo** (etapa R2, rozhodnutí majitele 14. 12. 2026,
+  `src/dodavka-nakupu.js`, plán `.claude/plany/sklad-dilny-z-vydanych-objednavek.md`):
+  faktura s vydanými objednávkami zboží e-shopů (VO) se naskladňuje kontrolou
+  dodávky, po každé faktuře zvlášť, Dílna (Vlna-Hep) i Toneráček (TOP). Jedna
+  transakce na fakturu: VO `FOR UPDATE`, VO bez rozpadu ho dostane z návrhu,
+  zámky objednávek z rozpadu a pak karet. Za každou VO příjemka s
+  `nakupni_doklad_id` a klíčem `dodavka:<VO>:<faktura>`. Dorazivší kusy
+  dostanou objednávky od nejstarší (nejvýš jejich rozpad a to, co jim ještě
+  nikdo nevydal), výdej je pohyb `vydej` s `order_id` pod příjemkou; zbytek
+  zůstane ve skladu. Karta řádku podle kódu (vazba SKU, kód karty, jediná karta
+  s kódem dodavatele v e-shopu), kód TOP sdílený víc kartami podle rozpadu:
+  u Toneráčku tak stav zůstane 0. Objednávka sledovaná rezervacemi (Souběh,
+  Ostrý) výdej nedostane, kryje ji příjem. VO, ke které dorazilo vše nebo kterou
+  člověk uzavře, je Dodaná; rozpad se zkrátí na vydané (chybějící kusy nejdřív
+  na vrub zbytku, pak nejmladší objednávky) a vznikne problém `dodavka-chybi`.
+  Výdejka Evidence pak vydá jen to, co nekryje VO (`S.krytoNakupem`: vydané
+  z dodávky, nebo rozpad nezrušené VO, větší z obou po VO a kartě).
 - **Výdej** výdejkou `VY` podle vystavené faktury k objednávce e-shopu se
   skladem (i Evidence), vystavené od `faktury_od`: tik dorovnání
   (`vydejkyPodleFaktur`) volá `S.vydejka()`. Jedna výdejka na objednávku.

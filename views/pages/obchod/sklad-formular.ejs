@@ -55,6 +55,11 @@
   </div>
 </div>
 <% } %>
+<% if (locals.zObjednavek && zObjednavek.dodavka) { %>
+<div class="hlaska hlaska-varovani" data-hlaska-dorazilo>
+  Faktura má vydané objednávky zboží e-shopu. Ty naskladněte přes <a href="<%= CESTA %>/dodavka?faktura=<%= encodeURIComponent(faktura.id) %>"><strong>Dorazilo</strong></a>: kusy se rovnou vydají přijatým objednávkám. Ruční příjemka je jen pro zboží mimo tyto objednávky.
+</div>
+<% } %>
 <% if (locals.zObjednavek) { const z = zObjednavek; %>
 <%# Řádky z vydaných objednávek zboží přiřazených k faktuře (migrace 083). %>
 <div class="hlaska <%= z.preskoceno ? 'hlaska-info' : (z.nenalezene.length || z.bezKodu.length || z.navic || !z.sCenou ? 'hlaska-varovani' : 'hlaska-ok') %>" data-z-objednavek>

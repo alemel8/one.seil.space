@@ -837,6 +837,8 @@ export async function nakupyKFakture(sql, user, invoiceId) {
       datum: ceskeDatum(d.datum), stavText: popisStavuNakupu('vydana_objednavka', d.stav), ton: tonStavu(d.stav, 'nakup'),
       soucet: vidi && d.soucet !== null ? Number(d.soucet) : null, mena: d.mena, cenySDph: d.ceny_s_dph,
       bezCeny: vidi ? d.bez_ceny : 0, sdilena: d.sdilena,
+      // Zboží e-shopu: naskladní se kontrolou dodávky Dorazilo (src/dodavka-nakupu.js).
+      eshopova: Boolean(d.shop_id) && d.stav !== 'zrusena',
       url: vidi ? `${cfg.cesta}/${encodeURIComponent(d.id)}` : null,
     };
   });

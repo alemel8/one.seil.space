@@ -39,10 +39,16 @@ test('jediná nová tabulka nakupni_doklady_rozpad s kaskádami a bez id', () =>
   assert.doesNotMatch(tabulka, /\bid (TEXT|SERIAL|INT|BIGSERIAL)/, 'vazební tabulka bez vlastního id (test/public-id.test.js)');
 });
 
-test('jen přidává: sloupec s NULL, tabulka, indexy a komentáře', () => {
+test('jen přidává: sloupec s NULL, tabulka, indexy, komentáře a širší CHECK problémů', () => {
   for (const p of PRIKAZY) {
-    assert.match(p, /^(SET LOCAL|CREATE TABLE IF NOT EXISTS|CREATE INDEX IF NOT EXISTS|COMMENT ON|ALTER TABLE nakupni_doklady ADD COLUMN IF NOT EXISTS rozpad_at TIMESTAMPTZ$)/, p.slice(0, 80));
+    assert.match(p, /^(SET LOCAL|CREATE TABLE IF NOT EXISTS|CREATE INDEX IF NOT EXISTS|COMMENT ON|ALTER TABLE nakupni_doklady ADD COLUMN IF NOT EXISTS rozpad_at TIMESTAMPTZ$|ALTER TABLE obchod_problemy (DROP|ADD) CONSTRAINT)/, p.slice(0, 80));
   }
+  // Nový CHECK je nadmnožinou toho z migrace 072 (starý kontejner zapisuje dál).
+  const stary = readFileSync(new URL('../migrations/072_sklad_podle_faktur.sql', import.meta.url), 'utf8');
+  const druhy = (text) => new Set([...text.slice(text.lastIndexOf('obchod_problemy_druh_check CHECK')).matchAll(/'([a-z-]+)'/g)].map(m => m[1]));
+  const nove = druhy(OBSAH);
+  for (const d of druhy(stary)) assert.ok(nove.has(d), `druh ${d} zůstává`);
+  assert.ok(nove.has('dodavka-chybi'));
 });
 
 test('databáze: zbytek jednou, kusy, kaskády, karta, dvakrát', volbyDb, async () => {

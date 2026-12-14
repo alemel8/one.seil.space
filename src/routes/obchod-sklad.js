@@ -1,7 +1,8 @@
 // Obchod → Sklad (právo obchod.sklad): stav skladových karet, rezervace
 // objednávek s „Odesláno“, problémy s návodem, pohyby a doklady; příjem
 // zboží (i k přijaté faktuře, předvyplněný z vydaných objednávek k ní,
-// migrace 083), inventura, oprava stavu a vratka; karty
+// migrace 083), kontrola dodávky Dorazilo k faktuře s vydanými objednávkami
+// e-shopů (src/dodavka-nakupu.js, migrace 093), inventura, oprava stavu a vratka; karty
 // a vazby SKU bez katalogu (Evidence: Dílna, Toneráček, migrace 072). Zápis jde přes jádro skladu
 // (src/sklad.js): jedna transakce s limity, pořadí zámků objednávka →
 // karty → rezervace, na konci overKryti(). Po commitu se bez čekání
@@ -22,6 +23,7 @@ import { POMOCNE_SKU } from '../katalog.js';
 import { odesliUpozorneni } from '../obchod-upozorneni.js';
 import { konfiguraceNakupu, polozkyNakupu, popisStavuNakupu, smiNakup } from '../nakupni-doklady.js';
 import { naCesteKaret } from '../rozpad-nakupu.js';
+import { CHYBY_DODAVKY, ChybaDodavky, podkladyDodavky, potvrdDodavku } from '../dodavka-nakupu.js';
 
 const CESTA = '/obchod/sklad';
 const OBCHOD_CSS = '<link rel="stylesheet" href="/static/css/obchod.css">';
@@ -31,7 +33,7 @@ const ZALOZKY = Object.freeze([['stav', 'Stav'], ['rezervace', 'Rezervace'], ['p
 /** Problémy skladu (katalog má objednavka-mimo-pokladnu a soucet-nesouhlasi). */
 export const DRUHY_PROBLEMU_SKLADU = Object.freeze([
   'nekryta-rezervace', 'zaplaceno-bez-zbozi', 'storno-po-vydeji', 'vracena-z-vyrizene',
-  'neznamy-sku', 'zaporny-stav', 'invarianty', 'dorovnani-selhalo', 'faktura-smazana',
+  'neznamy-sku', 'zaporny-stav', 'invarianty', 'dorovnani-selhalo', 'faktura-smazana', 'dodavka-chybi',
 ]);
 
 export const POPISY_DOKLADU = Object.freeze({ prijem: 'Příjemka', vydej: 'Výdejka', inventura: 'Inventura', vratka: 'Vratka', oprava: 'Oprava' });
@@ -102,7 +104,12 @@ const ULOZENO = Object.freeze({
   vazba: 'Vazba SKU uložena.',
   'vazba-odebrana': 'Vazba SKU odebrána.',
   'z-prodeje': 'Karty z prodaného zboží založeny a SKU připojena.',
+  dodavka: 'Dodávka potvrzena: zboží je naskladněné a kusy vydané přijatým objednávkám.',
 });
+
+/** Nejvíc vydaných objednávek a řádků v jednom formuláři Dorazilo. */
+const MAX_VO_DODAVKY = 50;
+const MAX_RADKU_DODAVKY = 500;
 
 /** Celé kladné číslo z adresy nebo formuláře, jinak null. */
 function celeCislo(hodnota) {
@@ -287,7 +294,7 @@ export default async function obchodSkladRoutes(fastify) {
          LIMIT 500`;
     } else if (tab === 'problemy') {
       problemy = await sql`
-        SELECT pr.id, pr.druh, pr.text, pr.order_id, pr.shop_id, pr.sklad_polozka_id, pr.vznikl_at, o.order_number
+        SELECT pr.id, pr.druh, pr.text, pr.predmet, pr.order_id, pr.shop_id, pr.sklad_polozka_id, pr.vznikl_at, o.order_number
           FROM obchod_problemy pr LEFT JOIN shop_orders o ON o.id = pr.order_id
          WHERE pr.vyresen_at IS NULL AND pr.druh = ANY(${DRUHY_PROBLEMU_SKLADU})
          ORDER BY pr.vznikl_at DESC, pr.id DESC LIMIT 200`;
@@ -532,12 +539,14 @@ export default async function obchodSkladRoutes(fastify) {
    */
   const radkyZObjednavek = async (faktura) => {
     const objednavky = await sql`
-      SELECT d.id, d.cislo, d.mena, d.ceny_s_dph
+      SELECT d.id, d.cislo, d.mena, d.ceny_s_dph, d.shop_id, d.stav
         FROM nakupni_doklady_faktury v
         JOIN nakupni_doklady d ON d.id = v.doklad_id AND d.druh = 'vydana_objednavka'
        WHERE v.invoice_id = ${faktura.id}
        ORDER BY d.datum, d.cislo`;
     if (!objednavky.length) return null;
+    // Objednávky e-shopů se naskladňují kontrolou dodávky (Dorazilo), ne touto příjemkou.
+    const dodavka = objednavky.some((o) => o.shop_id && o.stav !== 'zrusena');
     const sCenou = objednavky.every((o) => !o.ceny_s_dph && (o.mena || 'CZK') === 'CZK');
     const souhrn = new Map();
     const bezKodu = [];
@@ -566,7 +575,7 @@ export default async function obchodSkladRoutes(fastify) {
       });
     }
     return {
-      cisla: objednavky.map((o) => o.cislo), radky, sCenou, bezKodu, nenalezene,
+      cisla: objednavky.map((o) => o.cislo), radky, sCenou, bezKodu, nenalezene, dodavka,
       navic: Math.max(0, souhrn.size - MAX_RADKU),
       // Příjemka k faktuře už je: řádky se znovu nepředvyplní, aby se zboží nenaskladnilo dvakrát.
       preskoceno: faktura.prijemky.length > 0,
@@ -650,6 +659,66 @@ export default async function obchodSkladRoutes(fastify) {
       return reply.redirect(`${CESTA}?saved=${d.opakovani ? 'opakovani' : 'prijem'}&doklad=${encodeURIComponent(d.cislo)}`);
     } catch (err) {
       if (err instanceof S.ChybaSkladu) return chyba(err.kod);
+      throw err;
+    }
+  });
+
+  // ── Dorazilo: kontrola dodávky k přijaté faktuře ────────────
+  // Faktura s vydanými objednávkami zboží e-shopů (src/dodavka-nakupu.js):
+  // co dorazilo se naskladní, kusy se rovnou vydají přijatým objednávkám
+  // a ve skladu zůstane zbytek balení. Pole: vo_<i>, kod_<i>_<j>, n_<i>_<j>,
+  // uzavrit_<i> (1 = zbytek nedorazí), vedlejsi.
+  const formularDodavky = async (reply, request, { idFaktury, hodnoty = null, error = null, ulozeno = null }) => {
+    const podklady = VZOR_FAKTURY.test(idFaktury) ? await podkladyDodavky(sql, idFaktury) : null;
+    if (!podklady) return reply.code(404).send('Přijatá faktura nenalezena');
+    return vykresli(reply, request, 'sklad-dodavka', {
+      pageTitle: `Dorazilo k faktuře ${podklady.faktura.cislo}`, ...podklady, hodnoty, error, ulozeno,
+    });
+  };
+
+  fastify.get('/obchod/sklad/dodavka', async (request, reply) => formularDodavky(reply, request, {
+    idFaktury: parametr(request.query.faktura), ulozeno: hlaskaUlozeno(request.query),
+  }));
+
+  fastify.post('/obchod/sklad/dodavka', async (request, reply) => {
+    const b = request.body ?? {};
+    const idFaktury = parametr(b.faktura);
+    const chyba = (text) => formularDodavky(reply, request, { idFaktury, hodnoty: b, error: text });
+    const dodano = new Map();
+    const uzavrit = new Set();
+    let radku = 0;
+    for (let i = 0; i < MAX_VO_DODAVKY; i++) {
+      const voId = parametr(b[`vo_${i}`]);
+      if (!voId) continue;
+      const kusy = new Map();
+      for (let j = 0; radku < MAX_RADKU_DODAVKY; j++, radku++) {
+        const kod = parametr(b[`kod_${i}_${j}`]);
+        if (!kod) break;
+        const n = pocetZFormulare(b[`n_${i}_${j}`]);
+        if (Number.isNaN(n)) return chyba(CHYBY_DODAVKY.pocet);
+        kusy.set(kod, (kusy.get(kod) ?? 0) + (n ?? 0));
+      }
+      dodano.set(voId, kusy);
+      if (parametr(b[`uzavrit_${i}`]) === '1') uzavrit.add(voId);
+    }
+    const vedlejsi = castkaZFormulare(b.vedlejsi) ?? 0;
+    if (Number.isNaN(vedlejsi)) return chyba(CHYBY_DODAVKY.vedlejsi);
+    try {
+      const v = await potvrdDodavku(sql, { fakturaId: idFaktury, dodano, uzavrit, vedlejsi, uzivatelId: request.user.id });
+      poZapisu(request);
+      const nove = v.vysledky.filter((x) => !x.opakovani);
+      request.log.info({
+        faktura: v.faktura.id, userId: request.user.id,
+        vo: nove.map((x) => ({ cislo: x.cislo, prijemka: x.prijemka?.cislo ?? null, prijato: x.prijato, vydano: x.vydano, dodana: x.dodana })),
+      }, 'sklad: dodávka k faktuře');
+      return reply.redirect(`${CESTA}/dodavka?faktura=${encodeURIComponent(idFaktury)}&saved=${nove.length ? 'dodavka' : 'opakovani'}`);
+    } catch (err) {
+      if (err instanceof ChybaDodavky) {
+        if (err.kod === 'faktura') return reply.code(404).send('Přijatá faktura nenalezena');
+        const kde = err.detail?.vo ? ` (objednávka ${err.detail.vo}${err.detail.kod ? `, kód ${err.detail.kod}` : ''})` : '';
+        return chyba(`${CHYBY_DODAVKY[err.kod] ?? CHYBY.prazdny}${kde}`);
+      }
+      if (err instanceof S.ChybaSkladu) return chyba(textChyby(err));
       throw err;
     }
   });

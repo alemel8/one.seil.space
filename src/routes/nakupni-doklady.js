@@ -327,6 +327,8 @@ export default async function nakupniDokladyRoutes(fastify) {
       user: request.user, cfg, ...data, systemy: vsechnySystemy, firmy, kontakty, MENY,
       stavZamceny, stavyKVyberu, retez, nabidka, objednavky, faktury, smiFaktury, kandidatiFaktur, srovnaniFaktur,
       cenyZKatalogu: Boolean(katalog), rozpad,
+      // Dorazilo k faktuře (src/dodavka-nakupu.js): zboží e-shopu, právo skladu.
+      smiDodavku: druh === VO && Boolean(d.shop_id) && d.stav !== 'zrusena' && request.user.can('obchod.sklad'),
       predchozi: d.predchozi_id ? { cislo: d.predchozi_cislo, stav: d.predchozi_stav, druh: d.predchozi_druh } : null,
       prekazkaSmazani: prekazkaSmazani ? PROC_NELZE_SMAZAT_NAKUP[prekazkaSmazani] : null,
       chybaSmazani: PROC_NELZE_SMAZAT_NAKUP[kodSmazani] || null,

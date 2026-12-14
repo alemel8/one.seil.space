@@ -244,6 +244,37 @@ async function potrebyZPolozek(tx, shopId, orderId) {
   return { potreby, nezname: skus.filter((s) => !sVazbou.has(s)) };
 }
 
+/** Kusy po kartách z položek objednávky × vazeb e-shopu (Map karta → kusy), bez pomocných řádků. */
+export async function potrebyObjednavky(tx, shopId, orderId) {
+  return (await potrebyZPolozek(tx, shopId, orderId)).potreby;
+}
+
+/**
+ * Kusy objednávky po kartách, které kryje vydaná objednávka zboží (rozpad,
+ * migrace 093): už vydané při kontrole dodávky (pohyb `vydej` pod příjemkou)
+ * a čekající v rozpadu nezrušených VO, které ještě nedorazily. Map karta →
+ * kusy. Výdejka k faktuře je nevydá podruhé.
+ */
+export async function krytoNakupem(tx, orderId) {
+  const radky = await tx`
+    WITH vydano AS (
+      SELECT d.nakupni_doklad_id AS vo, p.sklad_polozka_id AS karta, -SUM(p.mnozstvi)::int AS n
+        FROM sklad_pohyby p JOIN sklad_doklady d ON d.id = p.doklad_id AND d.druh = 'prijem'
+       WHERE p.order_id = ${orderId} AND p.druh = 'vydej'
+       GROUP BY 1, 2
+    ), rozpad AS (
+      SELECT z.doklad_id AS vo, z.sklad_polozka_id AS karta, SUM(z.pocet)::int AS n
+        FROM nakupni_doklady_rozpad z
+        JOIN nakupni_doklady v ON v.id = z.doklad_id AND v.druh = 'vydana_objednavka' AND v.stav <> 'zrusena'
+       WHERE z.order_id = ${orderId}
+       GROUP BY 1, 2
+    )
+    SELECT COALESCE(v.karta, r.karta) AS karta, SUM(GREATEST(COALESCE(v.n, 0), COALESCE(r.n, 0)))::int AS n
+      FROM vydano v FULL JOIN rozpad r ON r.vo = v.vo AND r.karta = v.karta
+     GROUP BY 1`;
+  return new Map(radky.map((r) => [r.karta, r.n]));
+}
+
 async function problemyNeznamychSku(tx, shopId, orderId, nezname, { doklad = null } = {}) {
   if (!nezname.length) return;
   const { rezim } = await nastaveniSkladu(tx, shopId);
@@ -602,7 +633,10 @@ export async function vydejObjednavky(tx, orderId, { uzivatelId = null } = {}) {
  *    rezervací a chybějící kusy do potřeby novým kolem, jako u Vyřízena.
  *    Pozdější Vyřízena už nic nevydá (drženo = potřeba).
  *  - Jinak (Evidence): pohyby `vydej` podle položek objednávky × vazeb,
- *    bez rezervací. Záporný stav hlásí srovnejKryti jako problém.
+ *    bez rezervací, minus kusy, které objednávce vydala nebo teprve vydá
+ *    dodávka z vydané objednávky zboží (krytoNakupem, rozpad z migrace 093):
+ *    ty jdou ze skladu při kontrole dodávky, ne podruhé výdejkou. Záporný
+ *    stav hlásí srovnejKryti jako problém.
  * SKU bez vazby dá problém `neznamy-sku`. Výdejka vznikne i prázdná, ať se
  * faktura nezpracovává znovu. Vrací null, když faktura výdej nespouští.
  */
@@ -662,7 +696,10 @@ export async function vydejka(tx, fakturaId, { uzivatelId = null } = {}) {
       }
     }
   } else {
-    for (const [k, pocet] of potreby) {
+    const kryto = await krytoNakupem(tx, f.order_id);
+    for (const [k, potreba] of potreby) {
+      const pocet = potreba - Math.min(potreba, kryto.get(k) ?? 0);
+      if (pocet <= 0) continue;
       await tx`
         INSERT INTO sklad_pohyby (sklad_polozka_id, druh, mnozstvi, doklad_id, order_id, idempotentni_klic, poznamka, created_by)
         VALUES (${k}, 'vydej', ${-pocet}, ${doklad.id}, ${f.order_id}, ${`vydej:vy:${doklad.id}:${k}`}, ${poznamka}, ${uzivatelId})`;

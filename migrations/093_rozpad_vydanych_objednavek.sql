@@ -21,8 +21,13 @@
 -- založené před touto migrací (E2, E3) ho dostanou dodatečně z navázaných
 -- objednávek (src/rozpad-nakupu.js) a podle sloupce se pozná, že už ho mají.
 --
--- Starý kontejner běží nad novým schématem: jen nová tabulka a přidaný
--- sloupec s NULL.
+-- **obchod_problemy, druh dodavka-chybi** (etapa R2): při kontrole dodávky
+-- k přijaté faktuře (Dorazilo) majitel uzavře VO, i když něco nedorazilo.
+-- Chybějící kusy se uberou nejdřív zbytku do skladu, pak nejmladší
+-- objednávce, a problém řekne, které objednávce co chybí.
+--
+-- Starý kontejner běží nad novým schématem: jen nová tabulka, přidaný
+-- sloupec s NULL a CHECK druhů problémů jako nadmnožina původního.
 --
 -- Hlídá test/migrace-093.test.js.
 SET LOCAL lock_timeout = '2s';
@@ -46,3 +51,9 @@ COMMENT ON TABLE nakupni_doklady_rozpad IS
 
 CREATE INDEX IF NOT EXISTS nakupni_doklady_rozpad_order_idx ON nakupni_doklady_rozpad (order_id) WHERE order_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS nakupni_doklady_rozpad_karta_idx ON nakupni_doklady_rozpad (sklad_polozka_id);
+
+ALTER TABLE obchod_problemy DROP CONSTRAINT IF EXISTS obchod_problemy_druh_check;
+ALTER TABLE obchod_problemy ADD CONSTRAINT obchod_problemy_druh_check CHECK (druh IN (
+  'nekryta-rezervace','zaplaceno-bez-zbozi','storno-po-vydeji','vracena-z-vyrizene',
+  'objednavka-mimo-pokladnu','soucet-nesouhlasi','neznamy-sku','zaporny-stav',
+  'invarianty','dorovnani-selhalo','faktura-smazana','dodavka-chybi'));

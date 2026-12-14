@@ -293,7 +293,7 @@
       <tbody>
         <% faktury.forEach(f => { %>
         <tr data-prijata-faktura="<%= f.id %>">
-          <td class="mono"><% if (f.url) { %><a href="<%= f.url %>"><%= f.cislo %></a><% } else { %><%= f.cislo %><% } %><% if (f.sdilena) { %> <span class="sekundarni" title="Faktura je i u jiné vydané objednávky">+ další objednávky</span><% } %></td>
+          <td class="mono"><% if (f.url) { %><a href="<%= f.url %>"><%= f.cislo %></a><% } else { %><%= f.cislo %><% } %><% if (f.sdilena) { %> <span class="sekundarni" title="Faktura je i u jiné vydané objednávky">+ další objednávky</span><% } %><% if (locals.smiDodavku) { %> · <a href="/obchod/sklad/dodavka?faktura=<%= encodeURIComponent(f.id) %>" data-dorazilo-faktury>📦 Dorazilo</a><% } %></td>
           <td class="sekundarni"><%= f.cisloDodavatele || '–' %></td>
           <td class="sekundarni"><%= f.datum || '–' %></td>
           <td style="text-align:right;"><%= f.zaklad === null ? '–' : penize(f.zaklad, f.mena) %></td>

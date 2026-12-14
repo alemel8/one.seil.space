@@ -165,6 +165,9 @@
           <% if (pr.druh === 'faktura-smazana' && pr.order_id) { %>
           <a href="<%= CESTA %>/vratka?order=<%= encodeURIComponent(pr.order_id) %>" class="btn btn-primary btn-sm">Vratka</a>
           <% } %>
+          <% if (pr.druh === 'dodavka-chybi' && String(pr.predmet || '').startsWith('vo:') && user.can('ucetnictvi.vydane-objednavky-zbozi')) { %>
+          <a href="/ucetnictvi/vydane-objednavky/zbozi/<%= encodeURIComponent(pr.predmet.slice(3)) %>" class="btn btn-outline btn-sm" data-problem-vo>Vydaná objednávka</a>
+          <% } %>
           <% if (pr.order_id && pr.order_number && muzeObjednavky) { %>
           <a href="<%= odkazObjednavky(pr.order_id) %>" class="btn btn-outline btn-sm">Otevřít objednávku</a>
           <% } %>

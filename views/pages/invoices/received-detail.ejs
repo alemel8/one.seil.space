@@ -451,8 +451,11 @@
       <%# Na celé šířce tlačítka v řádku, poznámka na vlastním řádku. %>
       <div class="card-body" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
         <a href="?upravit=1" class="btn btn-outline jen-zobrazeni" data-upravit-otevrit>✏️ Upravit fakturu</a>
-        <% if (locals.prijemky) { %>
-        <a href="/obchod/sklad/prijem?faktura=<%= encodeURIComponent(invoice.id) %>" class="btn btn-ghost jen-zobrazeni" data-naskladnit>📦 Naskladnit<%= prijemky.length ? ' další' : '' %></a>
+        <% if (locals.prijemky) { const dorazilo = (locals.nakupy || []).some(n => n.eshopova); %>
+        <% if (dorazilo) { %>
+        <a href="/obchod/sklad/dodavka?faktura=<%= encodeURIComponent(invoice.id) %>" class="btn btn-outline jen-zobrazeni" data-dorazilo>📦 Dorazilo</a>
+        <% } %>
+        <a href="/obchod/sklad/prijem?faktura=<%= encodeURIComponent(invoice.id) %>" class="btn btn-ghost jen-zobrazeni" data-naskladnit>📦 Naskladnit<%= dorazilo ? ' ručně' : prijemky.length ? ' další' : '' %></a>
         <% } %>
         <button class="btn btn-ghost" data-modal-open="modalStatus">🔄 Změnit stav</button>
         <% if (!bankTx && invoice.status !== 'Zaplacena') { %>

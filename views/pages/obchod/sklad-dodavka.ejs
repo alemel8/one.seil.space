@@ -1,0 +1,120 @@
+<%#
+  Obchod → Sklad: Dorazilo, kontrola dodávky k přijaté faktuře
+  (src/routes/obchod-sklad.js, src/dodavka-nakupu.js). Každá vydaná
+  objednávka zboží e-shopu přiřazená k faktuře má své řádky s předvyplněným
+  počtem, který ještě zbývá dodat. Po chybě se vykreslí znovu s hodnotami
+  z formuláře (`hodnoty`).
+%>
+<%
+  const CESTA = '/obchod/sklad';
+  const h = (k, zaloha) => (hodnoty && hodnoty[k] !== undefined && hodnoty[k] !== null) ? String(Array.isArray(hodnoty[k]) ? hodnoty[k][0] : hodnoty[k]) : String(zaloha ?? '');
+  const kc = (n, mena) => Number(n).toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ' + (mena && mena !== 'CZK' ? mena : 'Kč');
+  const otevrene = objednavky.filter(o => !o.hotova);
+  const sCenou = otevrene.some(o => o.radky.some(r => r.cenaZaKus !== null));
+  const STAV = { rozpracovana: 'Rozpracovaná', objednana: 'Objednaná', dodana: 'Dodaná', zrusena: 'Zrušená' };
+%>
+
+<div class="page-header">
+  <div class="page-header-left">
+    <a href="<%= CESTA %>" class="zpet">← Sklad</a>
+    <h1><%= pageTitle %></h1>
+    <p>Zkontrolujte, co s fakturou fyzicky dorazilo. Potvrzením se zboží naskladní, kusy se rovnou vydají přijatým objednávkám od nejstarší a ve skladu zůstane jen zbytek balení.</p>
+  </div>
+</div>
+
+<% if (ulozeno) { %>
+<div class="hlaska hlaska-ok" role="status" data-hlaska>✓ <%= ulozeno %></div>
+<% } %>
+<% if (error) { %>
+<div class="hlaska hlaska-chyba" role="alert" data-hlaska>⚠ <%= error %></div>
+<% } %>
+
+<div class="card obchod-karta" data-faktura-dodavky="<%= faktura.id %>">
+  <div class="card-body">
+    <strong><%= faktura.supplier || 'Dodavatel neuveden' %></strong>
+    · faktura <a href="/ucetnictvi/prijate-faktury/<%= encodeURIComponent(faktura.id) %>" class="mono"><%= faktura.cislo %></a>
+    <% if (faktura.amount !== null && faktura.amount !== undefined) { %>· základ bez DPH <strong><%= kc(faktura.amount, faktura.currency) %></strong><% } %>
+  </div>
+</div>
+
+<% if (rucniPrijemky.length) { %>
+<div class="hlaska hlaska-varovani" role="status" data-rucni-prijemky>
+  K faktuře už je ruční příjemka <% rucniPrijemky.forEach(function (d, i) { %><%= i ? ', ' : '' %><a href="<%= CESTA %>/doklady/<%= d.id %>" class="mono"><%= d.cislo %></a><% }) %>.
+  Zkontrolujte, že se stejné zboží nenaskladní podruhé: kusy z ruční příjemky zadejte níž jako 0.
+</div>
+<% } %>
+
+<% if (!objednavky.length) { %>
+<div class="hlaska hlaska-info" data-bez-objednavek>
+  Faktura nemá žádnou vydanou objednávku zboží e-shopu. Přiřaďte ji na <a href="/ucetnictvi/prijate-faktury/<%= encodeURIComponent(faktura.id) %>#vydane-objednavky">detailu faktury</a>, nebo zboží <a href="<%= CESTA %>/prijem?faktura=<%= encodeURIComponent(faktura.id) %>">naskladněte ručně</a>.
+</div>
+<% } else { %>
+<form method="post" action="<%= CESTA %>/dodavka" data-formular="dodavka">
+  <input type="hidden" name="faktura" value="<%= faktura.id %>">
+  <% objednavky.forEach(function (vo, i) { %>
+  <div class="card obchod-karta" data-dodavka-vo="<%= vo.cislo %>">
+    <div class="card-header">
+      <strong><%= vo.cislo %></strong>
+      <span class="sekundarni">· <%= vo.eshop || 'e-shop' %> · <%= STAV[vo.stav] || vo.stav %></span>
+    </div>
+    <div class="card-body">
+      <% if (vo.hotova) { %>
+      <p data-dodavka-hotova>Dodávka s touto fakturou je potvrzená, příjemka <a href="<%= CESTA %>/doklady/<%= vo.hotova.id %>" class="mono"><%= vo.hotova.cislo %></a>.</p>
+      <% } else { %>
+      <input type="hidden" name="vo_<%= i %>" value="<%= vo.id %>">
+      <% if (vo.uzavrena) { %>
+      <p class="sekundarni" data-dodavka-uzavrena>Objednávka je dodaná a nic dalšího nečeká. Kusy, které by přece dorazily, půjdou do skladu.</p>
+      <% } else if (vo.prijemky.length) { %>
+      <p class="sekundarni" style="font-size:13px;">Dřív dorazilo: <% vo.prijemky.forEach(function (d, k) { %><%= k ? ', ' : '' %><a href="<%= CESTA %>/doklady/<%= d.id %>" class="mono"><%= d.cislo %></a><% }) %></p>
+      <% } %>
+      <table class="data-table obchod-radky" style="min-width:0;">
+        <thead><tr><th>Řádek</th><th class="num">Objednáno</th><th class="num">Dorazilo teď</th></tr></thead>
+        <tbody>
+          <% vo.radky.forEach(function (r, j) { const bezKarty = !r.karty.length; %>
+          <tr data-dodavka-radek="<%= r.kod %>">
+            <td>
+              <%= r.nazev %><input type="hidden" name="kod_<%= i %>_<%= j %>" value="<%= r.kod %>">
+              <div class="sekundarni mono" style="font-size:12px;"><%= r.kod %></div>
+              <div style="font-size:12.5px;" data-dodavka-objednavky>
+                <% if (r.objednavky.length) { %>pro objednávky <% r.objednavky.forEach(function (o, k) { %><%= k ? ', ' : '' %><%= o.pocet %> → #<%= o.cislo ?? '?' %><% if (o.vydano) { %> (má <%= o.vydano %>)<% } %><% }) %><% } else { %><span class="sekundarni">do skladu</span><% } %>
+              </div>
+              <% if (bezKarty && r.kusu) { %><div class="sekundarni" style="font-size:12px;" data-bez-karty>bez skladové karty: <a href="<%= CESTA %>/karty/nova" target="_blank" rel="noopener">založte ji</a> s kódem dodavatele <span class="mono"><%= r.kod %></span></div><% } %>
+              <% if (!r.kusu) { %><div class="sekundarni" style="font-size:12px;">necelý počet, naskladněte ručně příjemkou</div><% } %>
+            </td>
+            <td class="num">
+              <%= r.pocet %>
+              <% if (r.prijato) { %><div class="sekundarni" style="font-size:12px;">dřív <%= r.prijato %></div><% } %>
+            </td>
+            <td class="num">
+              <input type="text" inputmode="numeric" name="n_<%= i %>_<%= j %>" value="<%= h('n_' + i + '_' + j, bezKarty ? 0 : r.predvyplneno) %>"
+                     class="form-control obchod-cislo" aria-label="Dorazilo, <%= vo.cislo %> kód <%= r.kod %>"<%= r.kusu ? '' : ' readonly' %>>
+              <div class="sekundarni" style="font-size:12px;">zbývá <%= r.zbyva %></div>
+            </td>
+          </tr>
+          <% }) %>
+        </tbody>
+      </table>
+      <% if (vo.bezKodu.length) { %><p class="sekundarni" style="font-size:13px;">Řádky bez kódu dodavatele se nenaskladní: <%= vo.bezKodu.join(', ') %>.</p><% } %>
+      <fieldset class="obchod-formular" style="border:0;padding:0;margin:8px 0 0;">
+        <legend class="form-label">Když nedorazilo všechno</legend>
+        <label class="obchod-zaskrtnuti"><input type="radio" name="uzavrit_<%= i %>" value="0"<%= h('uzavrit_' + i, '0') !== '1' ? ' checked' : '' %>> Čekám na další dodávku</label>
+        <label class="obchod-zaskrtnuti"><input type="radio" name="uzavrit_<%= i %>" value="1"<%= h('uzavrit_' + i, '0') === '1' ? ' checked' : '' %>> Zbytek nedorazí, objednávku uzavřít (chybějící kusy se nabídnou k novému objednání)</label>
+      </fieldset>
+      <% } %>
+    </div>
+  </div>
+  <% }) %>
+
+  <% if (otevrene.length) { %>
+  <div class="card obchod-karta">
+    <div class="card-body obchod-formular">
+      <% if (sCenou) { %>
+      <label class="form-label" for="vedlejsi">Vedlejší náklady za fakturu (Kč bez DPH, doprava, balné)</label>
+      <input type="text" inputmode="decimal" id="vedlejsi" name="vedlejsi" value="<%= h('vedlejsi') %>" class="form-control obchod-cislo">
+      <% } %>
+      <div><button type="submit" class="btn btn-primary" data-potvrdit-dodavku>Potvrdit dodávku</button></div>
+    </div>
+  </div>
+  <% } %>
+</form>
+<% } %>

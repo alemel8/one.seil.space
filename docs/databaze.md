@@ -580,7 +580,10 @@ RESTRICT), `order_id` (→ shop_orders, CASCADE; NULL = zbytek do skladu),
 a `sklad_polozka_id`. Bez `id`. Kusy objednávky, která zanikla (storno, čeká
 na platbu, platba se nezdařila), se při čtení počítají do skladu. Návrh dělá
 tik obchodu z navázaných objednávek (`nakupni_doklady_objednavky`), uložení
-řádků VO přepočítá zbytek.
+řádků VO přepočítá zbytek. Kontrola dodávky Dorazilo (`src/dodavka-nakupu.js`)
+rozpad při uzavření VO zkrátí na to, co objednávky dostaly, a zbytek přepočítá
+z přijatého. Migrace 093 přidala i `obchod_problemy.druh` `dodavka-chybi`
+(VO uzavřená bez části zboží, předmět `vo:<id>`).
 
 Přílohy: `attachments.nakupni_doklad_id` (CASCADE) s indexem
 `(nakupni_doklad_id, sort_order)`. Přístup: klíče `ucetnictvi.vydane-poptavky`,
