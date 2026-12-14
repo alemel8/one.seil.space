@@ -6,7 +6,8 @@
  * zaplacení sám odepisuje. Po přepnutí web nezapisuje nic a One SEIL ho
  * počítá ze skladových karet:
  *
- *   skladem SKU = ⌊(na skladě − otevřené rezervace − nevyfakturováno) / počet⌋,
+ *   skladem SKU = ⌊(na skladě − otevřené rezervace − nevyfakturováno
+ *                   + zbytek na cestě) / počet⌋,
  *                 nejmenší přes vazby SKU, nejméně 0; SKU bez vazby = 0.
  *
  *  - Na skladě = Σ pohybů karty: inventura, příjem z faktur Vlna-Hep (po
@@ -18,7 +19,14 @@
  *    (ty jsou v inventuře) a nejvýš 30 dní před „faktury od“ (starší
  *    nevyfakturované objednávky jsou chyba v evidenci, ne prodané zboží).
  *    Objednávka se sledováním (Souběh, Ostrý) drží kusy rezervací, proto se
- *    nepočítá podruhé.
+ *    nepočítá podruhé. Kusy, které objednávce kryje vydaná objednávka zboží
+ *    (rozpad, migrace 093: vydané při kontrole dodávky, nebo čekající
+ *    v rozpadu nezrušené VO, po VO a kartě větší z obou, jako výdejka
+ *    S.krytoNakupem), se neodečítají: přijdou s dodávkou a hned se vydají.
+ *  - Zbytek na cestě (rozhodnutí majitele 14. 12. 2026): zbytek balení do
+ *    skladu z VO ve stavu Objednaná, který ještě nedorazil (řádky rozpadu
+ *    bez objednávky a zaniklých objednávek minus to, co z VO přišlo do
+ *    skladu). Web ho ukazuje jako Skladem, bez počtu.
  *
  * Platí jen pro schéma s `skladZeSkladu` (Dílna), po přepnutí zdroje na
  * One SEIL a se skladem e-shopu v režimu Evidence, Souběh nebo Ostrý
@@ -28,6 +36,9 @@
 import { createHash } from 'node:crypto';
 import { NEPOCITANE_STAVY } from './slevove-kody.js';
 import { STAV_SMAZANA } from './sklad.js';
+
+/** Stav vydané objednávky zboží, jejíž zbytek balení je na cestě (src/rozpad-nakupu.js). */
+const STAV_NA_CESTE = 'objednana';
 
 /** Objednávky starší než tolik dní před „faktury od“ se od stavu neodečítají. */
 export const OBJEDNAVKY_PRED_FAKTURAMI_DNI = 30;
@@ -83,19 +94,61 @@ export async function kusySkladu(db, shopId, fakturyOd, { bezObjednavky = null }
          AND NOT EXISTS (SELECT 1 FROM sklad_objednavky so WHERE so.order_id = o.id)
          AND NOT EXISTS (SELECT 1 FROM accounting_invoices f
                           WHERE f.order_id = o.id AND f.type = 'issued' AND f.issue_date < ${fakturyOd}::date)
-    ), prodano AS (
-      SELECT v.sklad_polozka_id AS id, SUM(i.quantity * v.pocet) AS n
+    ), potreby AS (
+      SELECT o.id AS order_id, v.sklad_polozka_id AS id, SUM(i.quantity * v.pocet) AS n
         FROM objednavky o
         JOIN shop_order_items i ON i.order_id = o.id AND i.quantity > 0
         JOIN vazby v ON v.sku = upper(btrim(i.sku))
+       GROUP BY 1, 2
+    ), vydano_vo AS (
+      SELECT d.nakupni_doklad_id AS vo, p.order_id, p.sklad_polozka_id AS id, -SUM(p.mnozstvi) AS n
+        FROM sklad_pohyby p JOIN sklad_doklady d ON d.id = p.doklad_id AND d.druh = 'prijem' AND d.nakupni_doklad_id IS NOT NULL
+       WHERE p.druh = 'vydej' AND p.order_id IN (SELECT id FROM objednavky)
+       GROUP BY 1, 2, 3
+    ), rozpad_vo AS (
+      SELECT z.doklad_id AS vo, z.order_id, z.sklad_polozka_id AS id, SUM(z.pocet) AS n
+        FROM nakupni_doklady_rozpad z
+        JOIN nakupni_doklady nd ON nd.id = z.doklad_id AND nd.stav <> 'zrusena'
+       WHERE z.order_id IN (SELECT id FROM objednavky)
+       GROUP BY 1, 2, 3
+    ), kryto AS (
+      SELECT COALESCE(a.order_id, b.order_id) AS order_id, COALESCE(a.id, b.id) AS id,
+             SUM(GREATEST(COALESCE(a.n, 0), COALESCE(b.n, 0))) AS n
+        FROM vydano_vo a FULL JOIN rozpad_vo b ON b.vo = a.vo AND b.order_id = a.order_id AND b.id = a.id
+       GROUP BY 1, 2
+    ), prodano AS (
+      SELECT x.id, SUM(GREATEST(0, x.n - COALESCE(k.n, 0))) AS n
+        FROM potreby x LEFT JOIN kryto k ON k.order_id = x.order_id AND k.id = x.id
+       GROUP BY 1
+    ), vo_na_ceste AS (
+      SELECT nd.id FROM nakupni_doklady nd
+       WHERE nd.druh = 'vydana_objednavka' AND nd.stav = ${STAV_NA_CESTE}
+         AND EXISTS (SELECT 1 FROM nakupni_doklady_rozpad z WHERE z.doklad_id = nd.id AND z.sklad_polozka_id IN (SELECT id FROM karty))
+    ), do_skladu AS (
+      SELECT z.doklad_id AS vo, z.sklad_polozka_id AS id, SUM(z.pocet) AS n
+        FROM nakupni_doklady_rozpad z LEFT JOIN shop_orders o ON o.id = z.order_id
+       WHERE z.doklad_id IN (SELECT id FROM vo_na_ceste) AND z.sklad_polozka_id IN (SELECT id FROM karty)
+         AND (z.order_id IS NULL OR o.status = ANY(${STAVY_BEZ_PRODEJE}::text[]))
+       GROUP BY 1, 2
+    ), dorazilo AS (
+      SELECT d.nakupni_doklad_id AS vo, p.sklad_polozka_id AS id,
+             SUM(p.mnozstvi) FILTER (WHERE p.druh = 'prijem') AS prijato,
+             -SUM(p.mnozstvi) FILTER (WHERE p.druh = 'vydej' AND p.order_id IS NOT NULL) AS vydano
+        FROM sklad_pohyby p JOIN sklad_doklady d ON d.id = p.doklad_id AND d.druh = 'prijem'
+       WHERE d.nakupni_doklad_id IN (SELECT id FROM vo_na_ceste)
+       GROUP BY 1, 2
+    ), na_ceste AS (
+      SELECT s.id, SUM(GREATEST(0, s.n - GREATEST(0, COALESCE(x.prijato, 0) - COALESCE(x.vydano, 0)))) AS n
+        FROM do_skladu s LEFT JOIN dorazilo x ON x.vo = s.vo AND x.id = s.id
        GROUP BY 1
     )
     SELECT v.sku,
-           MIN(FLOOR(GREATEST(0, COALESCE(p.n, 0) - COALESCE(r.n, 0) - COALESCE(x.n, 0)) / v.pocet))::int AS kusu
+           MIN(FLOOR(GREATEST(0, COALESCE(p.n, 0) - COALESCE(r.n, 0) - COALESCE(x.n, 0) + COALESCE(c.n, 0)) / v.pocet))::int AS kusu
       FROM vazby v
       LEFT JOIN pohyby p ON p.id = v.sklad_polozka_id
       LEFT JOIN rezervace r ON r.id = v.sklad_polozka_id
       LEFT JOIN prodano x ON x.id = v.sklad_polozka_id
+      LEFT JOIN na_ceste c ON c.id = v.sklad_polozka_id
      GROUP BY v.sku`;
   return new Map(radky.map((r) => [r.sku, r.kusu]));
 }

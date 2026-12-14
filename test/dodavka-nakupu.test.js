@@ -16,6 +16,8 @@ import { verejna } from './pomocnici/verejne.js';
 import * as S from '../src/sklad.js';
 import * as D from '../src/dodavka-nakupu.js';
 import { zalozObjednavkuDodavateli } from '../src/nakupni-doklady.js';
+import { prepocitejRozpad } from '../src/rozpad-nakupu.js';
+import { kusySkladu } from '../src/sortiment-sklad.js';
 
 describe('dodávka: bez databáze', () => {
   test('rozdělení kusů: od nejstarší, nejvýš rozpad a potřeba, zbytek do skladu', () => {
@@ -297,6 +299,36 @@ describe('dodávka: proti databázi', { skip: PRESKOCIT }, () => {
     assert.deepEqual([await naSklade(k1.id), await naSklade(k2.id)], [0, 0]);
     assert.deepEqual(await vydanoObjednavce(a.id), [{ karta: k1.id, n: 1 }]);
     assert.deepEqual(await vydanoObjednavce(b.id), [{ karta: k2.id, n: 2 }]);
+  });
+
+  test('Skladem pro web Dílny: krytí z VO a zbytek na cestě (R3)', async () => {
+    const shop = await eshop();
+    const k = await karta(shop, { sku: `VH-${RR}9`, kodDodavatele: `${RR}9` });
+    const skladem = async (volby) => (await kusySkladu(sql, shop, '2026-12-01', volby)).get(k.sku);
+    const a = await objednavka(shop, [[k.sku, 4, `${RR}9`]]);
+    const b = await objednavka(shop, [[k.sku, 2, `${RR}9`]]);
+    assert.equal(await skladem(), 0, 'bez VO: prodané kusy nejsou');
+    const v = await vo(shop, [[`${RR}9`, 10]], [a, b], { stav: 'rozpracovana' });
+    assert.equal(await skladem(), 0, 'rozpad ještě neuložený');
+    await prepocitejRozpad(sql, { dokladId: v.id });
+    assert.equal(await skladem(), 0, 'rozpracovaná VO: objednávky kryté, zbytek ještě není na cestě');
+    await sql`UPDATE nakupni_doklady SET stav = 'objednana' WHERE id = ${v.id}`;
+    assert.equal(await skladem(), 4, 'objednaná VO: zbytek 4 na cestě je Skladem');
+
+    const f1 = await prijata([v]);
+    await potvrd(f1, { [v.id]: { [`${RR}9`]: 5 } });
+    assert.equal(await naSklade(k.id), 0);
+    assert.equal(await skladem(), 4, 'po 5 z 10: objednávky mají 5, zbytek pořád na cestě');
+
+    const c = await objednavka(shop, [[k.sku, 3, `${RR}9`]]);
+    assert.equal(await skladem(), 1, 'nová objednávka bez VO bere ze zbytku');
+    assert.equal(await skladem({ bezObjednavky: c.id }), 4);
+
+    const f2 = await prijata([v]);
+    await potvrd(f2, { [v.id]: { [`${RR}9`]: 5 } });
+    assert.equal(await stavVo(v.id), 'dodana');
+    assert.equal(await naSklade(k.id), 4);
+    assert.equal(await skladem(), 1, 'po dodávce: 4 ve skladu minus objednávka C');
   });
 
   test('chyby: faktura bez VO, nic k naskladnění, řádek bez karty', async () => {

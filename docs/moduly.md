@@ -2717,8 +2717,8 @@ P5, rozhodnutí majitele 10. 12. 2026, bod 4a): do přepnutí vede pole
 přepnutí web sklad nezapisuje a One SEIL pole počítá při každém čtení
 sortimentu (schéma `skladZeSkladu`: varianty, `skladem`):
 
-- skladem SKU = ⌊(na skladě − otevřené rezervace − nevyfakturováno) /
-  počet⌋, nejmenší přes vazby karet, nejméně 0; SKU bez vazby má 0.
+- skladem SKU = ⌊(na skladě − otevřené rezervace − nevyfakturováno + zbytek
+  na cestě) / počet⌋, nejmenší přes vazby karet, nejméně 0; SKU bez vazby má 0.
   Na skladě = součet pohybů karty (inventura, příjem z faktur Vlna-Hep po
   celých baleních, takže zbytek balení je skladem sám, výdejky podle
   faktur, vratky, opravy).
@@ -2726,7 +2726,14 @@ sortimentu (schéma `skladZeSkladu`: varianty, `skladem`):
   (`sklad_objednavky`): ne storno, smazané ani čekající na platbu kartou
   (`STAVY_BEZ_PRODEJE`), bez faktury vystavené před „faktury od“ (ty jsou
   v inventuře) a nejvýš 30 dní před „faktury od“
-  (`OBJEDNAVKY_PRED_FAKTURAMI_DNI`).
+  (`OBJEDNAVKY_PRED_FAKTURAMI_DNI`). Kusy, které objednávce kryje vydaná
+  objednávka zboží (rozpad, migrace 093: vydané kontrolou dodávky nebo
+  čekající v rozpadu nezrušené VO, po VO a kartě větší z obou), se
+  neodečítají (etapa R3, rozhodnutí majitele 14. 12. 2026).
+- Zbytek na cestě se přičte: zbytek balení do skladu z VO ve stavu Objednaná,
+  který ještě nedorazil (řádky rozpadu bez objednávky a zaniklých objednávek
+  minus kusy z VO, které už přišly do skladu). Web Dílny ukazuje jen Skladem,
+  bez počtu (rozhodnutí majitele 14. 12. 2026).
 - Platí jen po přepnutí a se skladem e-shopu v režimu Evidence, Souběh
   nebo Ostrý s datem „faktury od“; jinak API vydává uloženou hodnotu.
   Hlavička odpovědi API říká `sklad: "one-seil"` (se `skladRezim`
