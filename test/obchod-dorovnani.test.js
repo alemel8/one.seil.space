@@ -102,7 +102,7 @@ describe('dorovnání obchodu proti databázi', { skip: PRESKOCIT }, () => {
 
   test('bez sledovaného e-shopu tik nic nedělá a nezapíše puls', async () => {
     await sql`UPDATE obchod_dorovnani_beh SET posledni_at = NULL WHERE id = 1`;
-    assert.deepEqual(await tikObchodu(sql, tichy, { jenEshopy: [f.V], odeslat: false }), { eshopu: 0 });
+    assert.deepEqual(await tikObchodu(sql, tichy, { jenEshopy: [f.V], odeslat: false }), { eshopu: 0, rozpadu: 0 });
     assert.equal((await sql`SELECT posledni_at FROM obchod_dorovnani_beh WHERE id = 1`)[0].posledni_at, null);
   });
 

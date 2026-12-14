@@ -537,6 +537,7 @@ přijatá faktura (migrace 083) → příjemka.
 | `mena`, `ceny_s_dph` | TEXT, BOOL | Měna (CHECK tři velká písmena, aplikace nabízí CZK, EUR, USD), ceny řádků s DPH (výchozí ne) |
 | `text`, `poznamka` | TEXT | Co poptáváme / podmínky nabídky, interní poznámka |
 | `warehouse_dispatch_id` | INT → warehouse_dispatches, SET NULL | Jen objednávka: běh expedice do skladu, ze kterého vznikla (migrace 082, CHECK `nakupni_doklady_expedice_jen_objednavka`). Částečný UNIQUE = k běhu nejvýš jedna |
+| `rozpad_at` | TIMESTAMPTZ | Jen objednávka zboží: kdy dostala rozpad do objednávek a skladu, i prázdný (migrace 093). NULL = rozpad doplní tik obchodu |
 | `created_by`, `modified_by` | INT → users, SET NULL | Audit |
 
 Indexy: `(druh, created_at DESC, id DESC)`, `crm_company_id`, `nabidka_id`
@@ -567,6 +568,19 @@ Přijaté objednávky e-shopu, které vydaná objednávka kryje (migrace 082):
 `id`. Plní ji vydaná objednávka z expedice a hromadná akce Objednat
 u dodavatele (E2, `src/objednat-u-dodavatele.js`); detail objednávky z ní ukazuje
 „U dodavatele“, hledání nákupu hledá i podle čísla přijaté objednávky.
+
+### `nakupni_doklady_rozpad`
+Rozpad vydané objednávky zboží do přijatých objednávek a skladu (migrace 093,
+rozhodnutí majitele 14. 12. 2026, `src/rozpad-nakupu.js`): `doklad_id`
+(→ nakupni_doklady, CASCADE), `kod` (kód řádku velkými písmeny; řádky VO se
+při uložení přepisují, proto ne id řádku), `sklad_polozka_id` (→ sklad_polozky,
+RESTRICT), `order_id` (→ shop_orders, CASCADE; NULL = zbytek do skladu),
+`pocet` INT > 0, `created_by`, `created_at`. UNIQUE NULLS NOT DISTINCT
+`(doklad_id, kod, sklad_polozka_id, order_id)`, indexy `order_id` (částečný)
+a `sklad_polozka_id`. Bez `id`. Kusy objednávky, která zanikla (storno, čeká
+na platbu, platba se nezdařila), se při čtení počítají do skladu. Návrh dělá
+tik obchodu z navázaných objednávek (`nakupni_doklady_objednavky`), uložení
+řádků VO přepočítá zbytek.
 
 Přílohy: `attachments.nakupni_doklad_id` (CASCADE) s indexem
 `(nakupni_doklad_id, sort_order)`. Přístup: klíče `ucetnictvi.vydane-poptavky`,

@@ -9,8 +9,10 @@
 // z outboxu (src/obchod-upozorneni.js).
 //
 // Bez e-shopu s aktivním katalogem nebo se skladem v jiném režimu než
-// Vypnuto je tik jeden dotaz za minutu a nic nezapisuje: Toneráček a Dílna
-// ho nepoznají. OBCHOD_DOROVNANI=0 ho vypne úplně (testovací server).
+// Vypnuto je tik dva dotazy za minutu: rozpad nových vydaných objednávek
+// zboží (src/rozpad-nakupu.js, migrace 093) a počet e-shopů. Objednávky
+// Toneráčku a Dílny se nemění. OBCHOD_DOROVNANI=0 ho vypne úplně
+// (testovací server).
 //
 // Každá objednávka jde ve vlastní transakci přes transakceSkladu (limity,
 // uváznutí až třikrát znovu, zámek objednávky 52006). Chyba jedné objednávky
@@ -27,6 +29,7 @@ import { odesliUpozorneni, prijemciUpozorneni, sLimitem } from './obchod-upozorn
 import { sendPushToUser as pushUzivateli } from './push.js';
 import { uklidSirotku } from './katalog-fotky.js';
 import { dokonciNedokoncene } from './obchod-objednavka.js';
+import { doplnRozpady } from './rozpad-nakupu.js';
 
 export const KANDIDATU_NA_TIK = 200;
 export const NESLEDOVANYCH_NA_TIK = 100;
@@ -76,13 +79,16 @@ const omez = (sql, sloupec, jenEshopy) => (jenEshopy ? sql`AND ${sql(sloupec)} =
 
 async function tik(sql, log, volby) {
   const { jenEshopy = null, sendPushToUser, odeslat = true } = volby;
+  // Rozpad VO do objednávek a skladu (i Toneráček a Dílna se skladem Vypnuto).
+  // Nevyhazuje; zapisuje jen nakupni_doklady_rozpad a rozpad_at.
+  const rozpadu = await doplnRozpady(sql, log, { jenEshopy });
   const [{ n }] = await sql`
     SELECT count(*)::int AS n FROM (
       SELECT shop_id FROM shop_katalog WHERE aktivni ${omez(sql, 'shop_id', jenEshopy)}
       UNION SELECT shop_id FROM shop_sklad WHERE rezim <> 'vypnuto' ${omez(sql, 'shop_id', jenEshopy)}) x`;
-  if (!n) return { eshopu: 0 };
+  if (!n) return { eshopu: 0, rozpadu };
 
-  const v = { eshopu: n, srovnano: 0, sledovano: 0, vydejek: 0, smazanychFaktur: 0, selhalo: [], katalog: 0, dokonceno: 0, denni: null, souhrn: null, upozorneni: null };
+  const v = { eshopu: n, rozpadu, srovnano: 0, sledovano: 0, vydejek: 0, smazanychFaktur: 0, selhalo: [], katalog: 0, dokonceno: 0, denni: null, souhrn: null, upozorneni: null };
   let chyba = '';
   try {
     // Výdejky před srovnáním: faktura vystavená s Vyřízena vydá s dokladem.

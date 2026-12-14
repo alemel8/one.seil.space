@@ -213,6 +213,72 @@
 </div>
 <% } %>
 
+<% if (locals.rozpad && (rozpad.radky.length || objednavky.length)) { %>
+<%# Rozpad řádků na přijaté objednávky a zbytek do skladu (migrace 093, src/rozpad-nakupu.js). %>
+<%
+  const odkazObjednavky = new Map(objednavky.filter(o => o.url).map(o => [String(o.cislo), o.url]));
+  const lzePrepocitat = d.stav !== 'zrusena' && !rozpad.maDodavku;
+%>
+<div class="card pop-karta jen-zobrazeni" id="rozpad">
+  <div class="card-header pop-hlavicka">
+    <h2 class="pop-nadpis">Do objednávek a skladu</h2>
+    <% if (!rozpad.ulozeny) { %><span class="sekundarni" style="font-size:13px;" data-rozpad-navrh>návrh</span><% } %>
+  </div>
+  <div class="card-body pop-telo">
+    <p class="sekundarni" style="margin:0 0 10px;font-size:13px;">
+      Kolik kusů každého řádku patří které přijaté objednávce a kolik zůstane v interním skladu.
+      <% if (!rozpad.ulozeny) { %>Zatím návrh z navázaných objednávek, uloží se při nejbližším zpracování skladu (do minuty).<% } %>
+    </p>
+    <% if (rozpad.radky.length) { %>
+    <div style="overflow-x:auto;">
+    <table class="data-table" style="font-size:13px;">
+      <thead><tr><th>Kód</th><th>Řádek</th><th style="text-align:right;">Objednáno</th><th>Pro objednávky</th><th style="text-align:right;">Do skladu</th><th style="text-align:right;">Přijato</th></tr></thead>
+      <tbody>
+        <% rozpad.radky.forEach(r => { %>
+        <tr data-rozpad-radek="<%= r.kod %>">
+          <td><%= r.kod %></td>
+          <td>
+            <%= r.nazev %>
+            <% if (r.karty.length && !(r.karty.length === 1 && r.karty[0].kod === r.kod)) { %>
+            <div class="sekundarni" style="font-size:12px;">karta <%= r.karty.map(k => k.kod).join(', ') %></div>
+            <% } else if (!r.karty.length && r.kusu) { %>
+            <div class="sekundarni" style="font-size:12px;" data-bez-karty>bez skladové karty</div>
+            <% } %>
+          </td>
+          <td style="text-align:right;"><%= mnozstvi(r.pocet) %></td>
+          <td data-rozpad-objednavky>
+            <% if (r.objednavky.length) { %>
+              <% r.objednavky.forEach((o, i) => { %><%= i ? ', ' : '' %><%= o.pocet %> → <% const u = odkazObjednavky.get(String(o.cislo)); if (u) { %><a href="<%= u %>">#<%= o.cislo %></a><% } else { %>#<%= o.cislo ?? '?' %><% } %><% }) %>
+            <% } else { %><span class="sekundarni">žádné</span><% } %>
+            <% if (r.zaniklych) { %><div class="sekundarni" style="font-size:12px;">stornované a nezaplacené objednávky (<%= r.zaniklych %>) jdou do skladu</div><% } %>
+          </td>
+          <td style="text-align:right;" data-rozpad-sklad><%= r.doSkladu %></td>
+          <td style="text-align:right;"><%= r.prijato %></td>
+        </tr>
+        <% }) %>
+      </tbody>
+    </table>
+    </div>
+    <% } else { %>
+    <p class="sekundarni" style="margin:0;font-size:13px;">Objednávka zatím nemá řádky s kódem.</p>
+    <% } %>
+    <% if (rozpad.upozorneni.length || rozpad.bezKodu.length) { %>
+    <ul class="sekundarni" style="margin:10px 0 0;padding-left:18px;font-size:12.5px;" data-rozpad-upozorneni>
+      <% rozpad.upozorneni.forEach(u => { %><li><%= u %></li><% }) %>
+      <% if (rozpad.bezKodu.length) { %><li>Řádky bez kódu se do skladu nepočítají: <%= rozpad.bezKodu.join(', ') %>.</li><% } %>
+    </ul>
+    <% } %>
+    <% if (lzePrepocitat) { %>
+    <form method="post" action="<%= url %>/rozpad" style="margin-top:12px;" data-prepocitat-rozpad
+          data-potvrdit="Přepočítat rozpad z navázaných přijatých objednávek? Dosavadní rozpad se přepíše." onsubmit="return confirm(this.dataset.potvrdit)">
+      <button type="submit" class="btn btn-outline btn-sm">Přepočítat rozpad</button>
+      <span class="sekundarni" style="font-size:12.5px;">Objednávky od nejstarší, každá nejvýš tolik, kolik řádek nese. Zbytek jde do skladu.</span>
+    </form>
+    <% } %>
+  </div>
+</div>
+<% } %>
+
 <% if (jeObjednavka) { %>
 <%# Přijaté faktury dodavatele k objednávce (migrace 083, M:N): faktura tím dostane řádky objednávky. %>
 <div class="card pop-karta jen-zobrazeni" id="prijate-faktury">

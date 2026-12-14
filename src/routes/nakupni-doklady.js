@@ -36,6 +36,7 @@ import {
   priradFakturuKNakupum, odeberFakturuZNakupu,
 } from '../nakupni-doklady.js';
 import { doplnCenyZKatalogu } from '../objednat-u-dodavatele.js';
+import { prepocitejRozpad, prepocitejZbytek, rozpadNakupu } from '../rozpad-nakupu.js';
 import { sVzhledem } from '../eshop-vzhled.js';
 
 const VP = 'vydana_poptavka';
@@ -67,6 +68,7 @@ const CHYBY = {
   cenyNic: 'V katalogu e-shopu jsme pro řádky bez ceny nákupní cenu nenašli (hledá se podle kódu řádku: SKU nebo kódu dodavatele).',
   bezKatalogu: 'E-shop objednávky nemá katalog v One SEIL, ceny z něj doplnit nejde.',
   zrusena: 'Zrušenou objednávku už měnit nejde.',
+  dodavka: 'K objednávce už něco dorazilo (příjemka), rozpad se znovu nepřepočítává.',
 };
 
 const ULOZENO = {
@@ -84,6 +86,7 @@ const ULOZENO = {
   fakturaUz: 'Faktura už u objednávky je.',
   fakturaOdebrana: 'Přijatá faktura odebrána.',
   ceny: 'Nákupní ceny doplněny z katalogu e-shopu. Zkontrolujte je.',
+  rozpad: 'Rozpad do objednávek a skladu přepočítán z navázaných přijatých objednávek.',
 };
 
 /** Fakturu k objednávce přiřadí a odebere jen ten, kdo vidí i Přijaté faktury. */
@@ -290,6 +293,8 @@ export default async function nakupniDokladyRoutes(fastify) {
     ]);
     // Přijaté faktury k objednávce (migrace 083): přiřazené, srovnání a výběr dalších.
     const faktury = druh === VO ? await fakturyKNakupu(sql, request.user, d.id) : [];
+    // Rozpad řádků na přijaté objednávky a sklad (migrace 093), jen objednávka e-shopu.
+    const rozpad = druh === VO && d.shop_id ? await rozpadNakupu(sql, d.id) : null;
     const smiFaktury = druh === VO && isAllowed(request.user, PRAVO_PRIJATYCH_FAKTUR);
     const kandidatiFaktur = smiFaktury && d.stav !== 'zrusena' ? await fakturyKPrirazeni(sql, request.user, d) : [];
     const srovnaniFaktur = srovnaniNakupuAFaktur({
@@ -321,7 +326,7 @@ export default async function nakupniDokladyRoutes(fastify) {
       pageTitle: `${cfg.nazev} ${d.cislo}`, currentPath: cfg.cesta,
       user: request.user, cfg, ...data, systemy: vsechnySystemy, firmy, kontakty, MENY,
       stavZamceny, stavyKVyberu, retez, nabidka, objednavky, faktury, smiFaktury, kandidatiFaktur, srovnaniFaktur,
-      cenyZKatalogu: Boolean(katalog),
+      cenyZKatalogu: Boolean(katalog), rozpad,
       predchozi: d.predchozi_id ? { cislo: d.predchozi_cislo, stav: d.predchozi_stav, druh: d.predchozi_druh } : null,
       prekazkaSmazani: prekazkaSmazani ? PROC_NELZE_SMAZAT_NAKUP[prekazkaSmazani] : null,
       chybaSmazani: PROC_NELZE_SMAZAT_NAKUP[kodSmazani] || null,
@@ -408,6 +413,8 @@ export default async function nakupniDokladyRoutes(fastify) {
          WHERE id = ${d.id}
       `;
       await zapisRadkyNakupu(tx, d.id, radky.polozky);
+      // Rozpad visí na kódu řádku: zmizelý řádek ho ztratí, změněný počet přepočítá zbytek do skladu.
+      if (druh === VO) await prepocitejZbytek(tx, d.id);
       if (stav !== d.stav) {
         await zapisUdalostNakupu(tx, d.id, 'stav', `${popisStavuNakupu(druh, d.stav)} → ${popisStavuNakupu(druh, stav)}`,
           { z: d.stav, na: stav }, request.user.id);
@@ -535,6 +542,17 @@ export default async function nakupniDokladyRoutes(fastify) {
     if (!v.doplneno) return reply.redirect(adresa(VO, id, 'error=cenyNic'));
     request.log.info({ nakup: id, doplneno: v.doplneno, userId: request.user.id }, 'nákupní ceny doplněny z katalogu');
     return reply.redirect(adresa(VO, id, 'saved=ceny'));
+  });
+
+  // Rozpad řádků na přijaté objednávky a zbytek do skladu znovu z navázaných
+  // objednávek (src/rozpad-nakupu.js), dokud k objednávce nic nedorazilo.
+  fastify.post('/ucetnictvi/vydane-objednavky/zbozi/:id/rozpad', { config: { druh: VO } }, async (request, reply) => {
+    const id = request.params.id;
+    const v = await prepocitejRozpad(sql, { dokladId: id, uzivatelId: request.user.id });
+    if (!v) return reply.code(404).send(`${DRUHY_NAKUPU[VO].nazev} nenalezena`);
+    if (v.chyba) return reply.redirect(adresa(VO, id, `error=${v.chyba}`) + '#rozpad');
+    request.log.info({ nakup: id, radku: v.radku, userId: request.user.id }, 'rozpad vydané objednávky přepočítán');
+    return reply.redirect(adresa(VO, id, 'saved=rozpad') + '#rozpad');
   });
 
   // ── Vytvořit přijatou nabídku z vydané poptávky ──────────────

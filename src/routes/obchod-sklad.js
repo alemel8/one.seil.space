@@ -20,7 +20,8 @@ import { zalozka } from '../zalozky.js';
 import * as S from '../sklad.js';
 import { POMOCNE_SKU } from '../katalog.js';
 import { odesliUpozorneni } from '../obchod-upozorneni.js';
-import { polozkyNakupu } from '../nakupni-doklady.js';
+import { konfiguraceNakupu, polozkyNakupu, popisStavuNakupu, smiNakup } from '../nakupni-doklady.js';
+import { naCesteKaret } from '../rozpad-nakupu.js';
 
 const CESTA = '/obchod/sklad';
 const OBCHOD_CSS = '<link rel="stylesheet" href="/static/css/obchod.css">';
@@ -353,8 +354,17 @@ export default async function obchodSkladRoutes(fastify) {
           FROM sklad_vazby v JOIN shops s ON s.id = v.shop_id
          WHERE v.sklad_polozka_id = ${k.id} ORDER BY s.name, v.sku`,
     ]);
+    // Kusy na cestě z vydaných objednávek zboží (rozpad, migrace 093); odkaz jen s právem na objednávky zboží.
+    const vidiNakupy = smiNakup(request.user, 'vydana_objednavka');
+    const cestaNakupu = konfiguraceNakupu('vydana_objednavka').cesta;
+    const naCeste = ((await naCesteKaret(sql, [k.id])).get(k.id) ?? [])
+      .filter((x) => x.objednano > x.prijato || x.proObjednavky > 0)
+      .map((x) => ({
+        ...x, stavText: popisStavuNakupu('vydana_objednavka', x.stav),
+        url: vidiNakupy ? `${cestaNakupu}/${encodeURIComponent(x.dokladId)}` : null,
+      }));
     return vykresli(reply, request, 'sklad-karta', {
-      pageTitle: k.nazev, k, stav: stav.get(k.id), pohyby, rezervace, vazby, eshopy: await eshopy(),
+      pageTitle: k.nazev, k, stav: stav.get(k.id), pohyby, rezervace, vazby, eshopy: await eshopy(), naCeste,
       posledniCena: await S.posledniNakupniCena(sql, k.id),
       ulozeno: hlaskaUlozeno(request.query),
       error: CHYBY[parametr(request.query.error)] || null,

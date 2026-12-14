@@ -1043,3 +1043,34 @@ export async function najdiKartu(db, text) {
   if (podleDodavatele.length > 1) throw new ChybaSkladu('karta-vice', { text: t });
   throw new ChybaSkladu('karta', { text: t });
 }
+
+/**
+ * Karta řádku vydané objednávky (src/rozpad-nakupu.js): nejdřív mezi kartami
+ * s vazbou na e-shop (kód karty, nebo kód dodavatele bez ohledu na
+ * diakritiku), aby se číselné kódy různých dodavatelů nepletly a kód TOP
+ * sdílený víc kartami Toneráčku dal kartu jen tehdy, když ji má e-shop
+ * jedinou. Pak jako najdiKartu. Nevyhazuje: nenalezená nebo nejednoznačná
+ * karta je null.
+ */
+export async function kartaKoduVEshopu(db, text, shopId = null) {
+  const t = String(text ?? '').split(' · ')[0].trim();
+  if (!t || t.length > 100) return null;
+  const kody = [t.toUpperCase(), kodKarty(t)];
+  if (shopId) {
+    const r = await db`
+      SELECT p.id, p.kod, p.nazev FROM sklad_polozky p
+       WHERE (p.kod = ANY(${kody}::text[])
+              OR (p.kod_dodavatele <> '' AND translate(upper(p.kod_dodavatele), ${DIAKRITIKA_Z}, ${DIAKRITIKA_NA}) = ${bezDiakritiky(t)}))
+         AND EXISTS (SELECT 1 FROM sklad_vazby v WHERE v.sklad_polozka_id = p.id AND v.shop_id = ${shopId})
+       ORDER BY (p.kod = ${kody[0]}) DESC, (p.kod = ${kody[1]}) DESC, p.aktivni DESC, p.id
+       LIMIT 2`;
+    if (r.length === 1 || (r.length > 1 && kody.includes(r[0].kod))) return r[0];
+    if (r.length > 1) return null;
+  }
+  try {
+    return await najdiKartu(db, t);
+  } catch (err) {
+    if (err instanceof ChybaSkladu) return null;
+    throw err;
+  }
+}

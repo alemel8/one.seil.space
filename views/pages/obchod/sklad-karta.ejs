@@ -35,7 +35,28 @@
   <div><span class="sekundarni">Chybí</span><strong class="<%= stav.chybi > 0 ? 'obchod-zaporne' : '' %>"><%= stav.chybi %></strong></div>
   <div><span class="sekundarni">Dostupné</span><strong><%= stav.dostupne %></strong></div>
   <div><span class="sekundarni">Poslední cena</span><strong><%= kc(posledniCena) %></strong></div>
+  <% if (naCeste.length) { %>
+  <div data-objednano-do-skladu><span class="sekundarni">Objednáno do skladu</span><strong><%= naCeste.reduce((s, x) => s + x.doSkladu, 0) %></strong></div>
+  <% } %>
 </div>
+
+<% if (naCeste.length) { %>
+<%# Kusy na cestě z vydaných objednávek zboží (rozpad, migrace 093, src/rozpad-nakupu.js). %>
+<div class="card obchod-karta" id="na-ceste">
+  <div class="card-header"><h2 class="pop-nadpis">Objednáno u dodavatele</h2></div>
+  <div class="card-body">
+    <ul class="obchod-seznam">
+      <% naCeste.forEach(function (x) { %>
+      <li data-na-ceste="<%= x.cislo %>">
+        <% if (x.url) { %><a href="<%= x.url %>"><%= x.cislo %></a><% } else { %><%= x.cislo %><% } %>
+        · <%= x.stavText %> · objednáno <%= x.objednano %> ks<% if (x.prijato) { %>, přijato <%= x.prijato %><% } %>
+        · pro objednávky <%= x.proObjednavky %> · do skladu <%= x.doSkladu %>
+      </li>
+      <% }) %>
+    </ul>
+  </div>
+</div>
+<% } %>
 
 <div class="card obchod-karta">
   <div class="card-header"><h2 class="pop-nadpis">Objednávky, které drží zboží</h2></div>
