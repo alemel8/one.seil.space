@@ -10,6 +10,7 @@
     <p>
       <% if (ukol.code) { %><span style="font-family:var(--font-mono);"><%= ukol.code %></span> · <% } %>
       <% if (ukol.klient) { %><%= ukol.klient %> · <% } %>
+      <% if (ukol.podprojekt) { %><%= ukol.podprojekt %> · <% } %>
       celkem <strong><%= hodinyMinuty(celkem) %></strong>
     </p>
   </div>
@@ -111,6 +112,10 @@
         <dd><%= [ukol.first_name, ukol.last_name].filter(Boolean).join(' ') || '–' %></dd>
         <dt style="color:var(--text-muted);">Klient</dt>
         <dd><%= ukol.klient || '–' %></dd>
+        <% if (ukol.podprojekt) { %>
+        <dt style="color:var(--text-muted);">Podprojekt</dt>
+        <dd><% if (user.can && user.can('projekty.seznam')) { %><a href="/projekty/podprojekty/<%= ukol.project_item_id %>" style="color:var(--link);"><%= ukol.podprojekt %></a><% } else { %><%= ukol.podprojekt %><% } %></dd>
+        <% } %>
         <dt style="color:var(--text-muted);">Termín</dt>
         <dd><%= ukol.due_date ? new Date(ukol.due_date).toLocaleDateString('cs-CZ') : '–' %></dd>
         <% if (ukol.priority_label) { %>

@@ -2,7 +2,9 @@
   const stavLabel = s => (TASK_STAVY.find(x => x[0] === s) || [, s])[1];
   const dnes = prazskeDatum(new Date());
   const poTerminu = u => u.due_date && u.status !== 'done' && jenDatum(u.due_date) < dnes;
-  const maFiltr = filtry.q || filtry.stav || filtry.klient;
+  const maFiltr = filtry.q || filtry.stav || filtry.klient || filtry.podprojekt;
+  // Klient a podprojekt v jednom sloupci: „SEIL s.r.o. · ISVANA“.
+  const klientRadku = u => [u.klient, u.podprojekt].filter(Boolean).join(' · ');
   const malo = total >= 2 && total <= 4;
   const nazev = total === 1 ? 'úkol' : malo ? 'úkoly' : 'úkolů';
   const nehotove = total === 1 ? 'nehotový ' : malo ? 'nehotové ' : 'nehotových ';
@@ -27,6 +29,14 @@
       <option value="<%= k.id %>" <%= filtry.klient === k.id ? 'selected' : '' %>><%= k.name %></option>
     <% }) %>
   </select>
+  <% if (podprojekty.length) { %>
+  <select name="podprojekt" class="form-select" style="max-width:200px;" aria-label="Podprojekt">
+    <option value="">Všechny podprojekty</option>
+    <% podprojekty.forEach(function (p) { %>
+      <option value="<%= p.id %>" <%= filtry.podprojekt === p.id ? 'selected' : '' %>><%= p.name %> (<%= p.projekt %>)</option>
+    <% }) %>
+  </select>
+  <% } %>
   <select name="stav" class="form-select" aria-label="Stav">
     <option value="">Všechny stavy</option>
     <% TASK_STAVY.forEach(function (s) { %>
@@ -74,7 +84,7 @@
           <a href="/prace/ukoly/<%= u.id %>" class="radek-odkaz"><%= u.code || '–' %></a>
         </td>
         <td><a href="/prace/ukoly/<%= u.id %>" class="radek-odkaz radek-text" style="font-weight:500;" title="<%= u.summary %>"><%= u.summary || 'Bez souhrnu' %></a></td>
-        <td class="sekundarni hide-mobile"><span class="radek-text" title="<%= u.klient || '' %>"><%= u.klient || '–' %></span></td>
+        <td class="sekundarni hide-mobile"><span class="radek-text" title="<%= klientRadku(u) %>"><%= klientRadku(u) || '–' %></span></td>
         <td class="sekundarni hide-mobile" style="white-space:nowrap;"><%= [u.resitel_jmeno, u.resitel_prijmeni].filter(Boolean).join(' ') || '–' %></td>
         <td class="mono sekundarni">
           <% if (poTerminu(u)) { %><span class="pole-varovani" title="Po termínu"><%= ceskeDatum(u.due_date) %> ⚠</span><% } else { %><%= u.due_date ? ceskeDatum(u.due_date) : '–' %><% } %>

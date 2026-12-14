@@ -293,8 +293,11 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     const iA = await verejna(sql, podprojekt('iA'));
     const { status, body } = await text(await spravce.http.get(iA));
     assert.equal(status, 200);
-    assert.ok(body.includes(`rp-omezeny${r}`), 'omezený člověk s podprojektem');
-    assert.ok(!body.includes(`rp-nic${r}`), 'omezený bez podprojektu');
+    // Jen karta Přístup: výběr řešitele nového úkolu nabízí všechny aktivní lidi.
+    const karta = body.slice(body.indexOf('<strong>Přístup</strong>'), body.indexOf('<strong>Záznam</strong>'));
+    assert.ok(karta.length > 0, 'karta Přístup');
+    assert.ok(karta.includes(`rp-omezeny${r}`), 'omezený člověk s podprojektem');
+    assert.ok(!karta.includes(`rp-nic${r}`), 'omezený bez podprojektu');
     const omezenemu = await text(await omezenyA.http.get(iA));
     assert.equal(omezenemu.status, 200);
     assert.ok(!omezenemu.body.includes('/lide/pristupy'), 'omezený Přístupy nevidí');

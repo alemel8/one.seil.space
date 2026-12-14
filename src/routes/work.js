@@ -97,32 +97,37 @@ export default async function workRoutes(fastify) {
       q: parametr(request.query.q),
       stav: TASK_STAVY.some(s => s[0] === stav) ? stav : '',
       klient: parametr(request.query.klient),
+      podprojekt: parametr(request.query.podprojekt),
       vse,
       // Hotové skrývá jen výchozí pohled. Kdo si vybral stav Hotovo, chce je vidět.
       jenNehotove: !vse && stav !== 'done',
     };
     const celkem = await pocetUkolu(sql, filtry);
     const strany = strankovani({
-      cesta: '/prace/ukoly', query: request.query, celkem, zachovat: ['q', 'stav', 'klient', 'vse'],
+      cesta: '/prace/ukoly', query: request.query, celkem, zachovat: ['q', 'stav', 'klient', 'podprojekt', 'vse'],
     });
-    const [seznam, klienti, bezi] = await Promise.all([
+    const [seznam, klienti, podprojekty, bezi] = await Promise.all([
       ukoly(sql, filtry, { limit: strany.naStranku, offset: strany.offset }),
       sql`SELECT DISTINCT c.id, c.name FROM crm_companies c
             JOIN tasks t ON t.company_id = c.id ORDER BY c.name`,
+      sql`SELECT DISTINCT pi.id, pi.name, p.name AS projekt FROM project_items pi
+            JOIN projects p ON p.id = pi.project_id
+            JOIN tasks t ON t.project_item_id = pi.id ORDER BY p.name, pi.name`,
       beziciMereni(sql, request.user.id),
     ]);
     return reply.view('pages/prace/ukoly.ejs', {
       pageTitle: 'Úkoly', currentPath: '/prace/ukoly', user: request.user,
-      ukoly: seznam, total: celkem, strany, klienti, filtry, bezi, hodinyMinuty, TASK_STAVY,
+      ukoly: seznam, total: celkem, strany, klienti, podprojekty, filtry, bezi, hodinyMinuty, TASK_STAVY,
     }, { layout: 'layouts/base.ejs' });
   });
 
   fastify.get('/prace/ukoly/:id', async (request, reply) => {
     const [ukol] = await sql`
-      SELECT t.*, c.name AS klient, u.first_name, u.last_name
+      SELECT t.*, c.name AS klient, u.first_name, u.last_name, pi.name AS podprojekt
         FROM tasks t
         LEFT JOIN crm_companies c ON c.id = t.company_id
         LEFT JOIN users u ON u.id = t.assignee_id
+        LEFT JOIN project_items pi ON pi.id = t.project_item_id
        WHERE t.id = ${request.params.id}
     `;
     if (!ukol) return reply.code(404).send('Úkol nenalezen');
@@ -157,14 +162,23 @@ export default async function workRoutes(fastify) {
     const zpet = bezpecnyNavrat(b.returnTo, '/prace/ukoly');
     if (!souhrn) return reply.redirect(`${zpet}${zpet.includes('?') ? '&' : '?'}error=souhrn`);
     // Projekt určuje i firmu: úkol projektu musí být vidět i u klienta.
+    // Úkol z detailu podprojektu bere projekt i firmu z podprojektu.
     let projekt = null;
-    if (b.project_id) [projekt] = await sql`SELECT id, company_id FROM projects WHERE id = ${b.project_id}`;
+    let podprojekt = null;
+    if (b.project_item_id) {
+      [podprojekt] = await sql`
+        SELECT pi.id, pi.project_id, p.company_id FROM project_items pi JOIN projects p ON p.id = pi.project_id
+         WHERE pi.id = ${b.project_item_id}`;
+      if (podprojekt) projekt = { id: podprojekt.project_id, company_id: podprojekt.company_id };
+    }
+    if (!projekt && b.project_id) [projekt] = await sql`SELECT id, company_id FROM projects WHERE id = ${b.project_id}`;
     const [{ max }] = await sql`SELECT COALESCE(MAX(seq), 0) AS max FROM tasks`;
     await sql`
-      INSERT INTO tasks (id, seq, code, summary, description, company_id, project_id, status,
+      INSERT INTO tasks (id, seq, code, summary, description, company_id, project_id, project_item_id, status,
                          due_date, assignee_id, author_id, created_by)
       VALUES (${generateId()}, ${max + 1}, ${'GUK-' + (max + 1)}, ${souhrn},
-              ${(b.description || '').trim()}, ${projekt?.company_id || b.company_id || null}, ${projekt?.id || null}, 'todo',
+              ${(b.description || '').trim()}, ${projekt?.company_id || b.company_id || null}, ${projekt?.id || null},
+              ${podprojekt?.id || null}, 'todo',
               ${b.due_date || null}, ${b.assignee_id || request.user.id},
               ${request.user.id}, ${request.user.id})
     `;

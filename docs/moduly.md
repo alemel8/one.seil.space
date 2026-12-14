@@ -905,6 +905,14 @@ Podprojekty se svými podprojekty a vše jen ke čtení. Detail podprojektu
 ukazuje tomu, kdo smí na Přístupy, kartu *Přístup*: kdo z omezených lidí
 podprojekt má.
 
+Detail podprojektu má pod formulářem kartu *Úkoly* (`tasks.project_item_id`,
+pořadí jako seznam Úkolů, hotové dole) a v hlavičce odkaz na ni s počtem
+otevřených. *Nový úkol* (`POST /prace/ukoly/vytvorit` s `project_item_id`)
+vezme projekt i firmu z podprojektu a vrátí se na podprojekt; omezený úkoly
+jen vidí. Podprojekt úkolu ukazuje i záložka Práce projektu, seznam Úkolů
+(sloupec Klient „firma · podprojekt“, filtr *podprojekt*), detail úkolu
+a nejbližší termíny v Přehledu Práce.
+
 | Route | Popis |
 |---|---|
 | `GET /projekty` | Seznam projektů; odkaz na Šablony faktur s počtem šablon bez projektu |
@@ -998,7 +1006,8 @@ i na záložce pod časovou osou. Čas z formuláře je pražský a do dotazu jd
 (postgres.js by parametr typu timestamp převedl v pásmu procesu).
 
 Úkol založený na záložce Práce (`POST /prace/ukoly/vytvorit` s `project_id`
-a `returnTo`) dostane projekt i firmu a vrátí se na projekt.
+a `returnTo`) dostane projekt i firmu a vrátí se na projekt. S `project_item_id`
+(karta Úkoly na detailu podprojektu) bere projekt i firmu z podprojektu.
 
 ### Ziskovost (`src/ziskovost.js`)
 

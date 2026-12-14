@@ -19,10 +19,12 @@
       <h1 style="margin:0;"><%= item.name %></h1>
       <span class="badge badge-<%= tonStavu(item.status) %>"><%= item.status %></span>
     </div>
+    <%# Karta Úkoly je až pod formulářem podprojektu, odkaz na ni je proto nahoře. %>
+    <% const odkazUkoly = ukoly.length ? ` · <a href="#ukoly" style="color:var(--link);">Úkoly: ${ukoly.filter(u => u.status !== 'done').length} otevřených</a>` : ''; %>
     <% if (locals.omezeny) { %>
-    <p><%= meta.label %> · Klient: <%= item.company_name %> · jen ke čtení</p>
+    <p><%= meta.label %> · Klient: <%= item.company_name %> · jen ke čtení<%- odkazUkoly %></p>
     <% } else { %>
-    <p><%= meta.label %> · Klient: <a href="/crm/firmy/<%= item.company_id %>" style="color:var(--link);"><%= item.company_name %></a></p>
+    <p><%= meta.label %> · Klient: <a href="/crm/firmy/<%= item.company_id %>" style="color:var(--link);"><%= item.company_name %></a><%- odkazUkoly %></p>
     <% } %>
   </div>
   <%# Omezený na podprojekty podprojekt jen prohlíží (strážce, src/rozsah-eshopu.js). %>
@@ -221,6 +223,82 @@
   </div>
 </div>
 </form>
+
+<%# Úkoly podprojektu, mimo formulář podprojektu (formulář nesmí být v jiném). %>
+<%
+  const stavUkolu = s => (TASK_STAVY.find(([k]) => k === s) || [s, s])[1];
+  const jmenoUkolu = u => [u.first_name, u.last_name].filter(Boolean).join(' ');
+  const dnesUkoly = prazskeDatum(new Date());
+  const otevrenych = ukoly.filter(u => u.status !== 'done').length;
+%>
+<div class="card jen-zobrazeni" id="ukoly" style="margin-top:20px;min-width:0;">
+  <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+    <strong>Úkoly<% if (ukoly.length) { %> <span style="font-weight:400;color:var(--text-muted);font-size:13px;"><%= otevrenych %> otevřených z <%= ukoly.length %></span><% } %></strong>
+    <% if (!locals.omezeny) { %>
+    <button type="button" class="btn btn-primary btn-sm" data-modal-open="modalNovyUkolPodprojektu">+ Nový úkol</button>
+    <% } %>
+  </div>
+  <% if (ukoly.length) { %>
+  <div class="table-wrapper" style="border:none;border-radius:0;">
+    <table class="data-table" style="min-width:0;">
+      <thead><tr><th>Úkol</th><th>Stav</th><th class="hide-mobile">Řeší</th><th>Termín</th><th class="hide-mobile">Priorita</th><th class="num hide-mobile">Čas</th></tr></thead>
+      <tbody>
+        <% ukoly.forEach(u => { const poTerminu = u.due_date && u.status !== 'done' && jenDatum(u.due_date) < dnesUkoly; %>
+        <tr data-href="/prace/ukoly/<%= u.id %>">
+          <td><a href="/prace/ukoly/<%= u.id %>" class="radek-odkaz" style="color:inherit;"><% if (u.code) { %><span class="pole-mono" style="color:var(--text-muted);"><%= u.code %></span> <% } %><%= u.summary || 'Bez souhrnu' %></a></td>
+          <td><span class="badge badge-<%= tonStavu(u.status) %>"><%= stavUkolu(u.status) %></span></td>
+          <td class="hide-mobile" style="white-space:nowrap;"><%= jmenoUkolu(u) || '–' %></td>
+          <td class="mono" style="white-space:nowrap;"><% if (poTerminu) { %><span class="pole-varovani" title="Po termínu"><%= ceskeDatum(u.due_date) %> ⚠</span><% } else { %><%= u.due_date ? ceskeDatum(u.due_date) : '–' %><% } %></td>
+          <td class="hide-mobile sekundarni" style="white-space:nowrap;"><%= u.priority_label || '–' %></td>
+          <td class="num hide-mobile"><%= hodinyMinuty(u.sekund) %></td>
+        </tr>
+        <% }) %>
+      </tbody>
+    </table>
+  </div>
+  <% } else { %>
+  <div class="prazdno"><strong>Podprojekt zatím nemá úkoly</strong><%= locals.omezeny ? '' : 'Založte první tlačítkem Nový úkol.' %></div>
+  <% } %>
+</div>
+
+<% if (!locals.omezeny) { %>
+<div class="modal-backdrop" id="modalNovyUkolPodprojektu">
+  <div class="modal modal-sm">
+    <div class="modal-header">
+      <h2 class="modal-title">Nový úkol – <%= item.name %></h2>
+      <button type="button" class="modal-close" data-modal-close="modalNovyUkolPodprojektu" aria-label="Zavřít">✕</button>
+    </div>
+    <form method="post" action="/prace/ukoly/vytvorit" style="display:flex;flex-direction:column;min-height:0;">
+      <input type="hidden" name="project_item_id" value="<%= item.id %>">
+      <input type="hidden" name="returnTo" value="/projekty/podprojekty/<%= item.id %>">
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:14px;">
+        <div class="form-group">
+          <label class="form-label required" for="pu-souhrn">Co je potřeba udělat</label>
+          <input type="text" id="pu-souhrn" name="summary" class="form-control" required pattern=".*\S.*">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="pu-popis">Popis</label>
+          <textarea id="pu-popis" name="description" class="form-control" rows="3"></textarea>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="pu-resitel">Řeší</label>
+          <select id="pu-resitel" name="assignee_id" class="form-select">
+            <% uzivatele.forEach(u => { %><option value="<%= u.id %>"<%= user && u.id === user.id ? ' selected' : '' %>><%= jmenoUkolu(u) || u.id %></option><% }) %>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="pu-termin">Termín</label>
+          <input type="date" id="pu-termin" name="due_date" class="form-control">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-modal-close="modalNovyUkolPodprojektu">Zrušit</button>
+        <button type="submit" class="btn btn-primary">Založit úkol</button>
+      </div>
+    </form>
+  </div>
+</div>
+<% } %>
 <% if (isAdmin && !health) { %>
 <form method="post" action="/projekty/podprojekty/<%= item.id %>/healthcheck" id="formHealthcheck" hidden></form>
 <% } %>

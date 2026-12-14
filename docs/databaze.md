@@ -151,8 +151,9 @@ vyplněná u tří záznamů z deseti a odvozuje se z názvu.
 ## Úkoly a měření času
 
 ### `tasks`
-Úkoly. `code` (`GUK-467`), self-link `parent_id`, vazba na `crm_companies`
-a `projects`. Naměřený čas se **neukládá** – dopočítá se z `time_entries`,
+Úkoly. `code` (`GUK-467`), self-link `parent_id`, vazba na `crm_companies`,
+`projects` a podprojekt `project_item_id` (karta Úkoly na detailu podprojektu,
+projekt a firma se berou z něj). Naměřený čas se **neukládá** – dopočítá se z `time_entries`,
 aby se uložená kopie nerozešla první spuštěnou stopkou.
 
 ### `time_entries`

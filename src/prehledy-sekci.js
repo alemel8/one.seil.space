@@ -167,10 +167,13 @@ export async function dataPrace(sql, user, query = {}, ted = new Date()) {
                                 AND ${vObdobi(sql, 'done_at', obdobi.od, obdobi.do)})::int AS hotovo
         FROM tasks` : [{}],
     vidi.ukoly ? sql`
-      SELECT t.id, t.code, t.summary, t.status, t.due_date::text AS termin, c.name AS klient,
+      SELECT t.id, t.code, t.summary, t.status, t.due_date::text AS termin,
+             -- Klient a podprojekt jako v seznamu Úkolů: „SEIL s.r.o. · ISVANA“.
+             NULLIF(CONCAT_WS(' · ', c.name, pi.name), '') AS klient,
              u.first_name, u.last_name
         FROM tasks t
         LEFT JOIN crm_companies c ON c.id = t.company_id
+        LEFT JOIN project_items pi ON pi.id = t.project_item_id
         LEFT JOIN users u ON u.id = t.assignee_id
        WHERE t.status <> 'done' AND t.due_date IS NOT NULL
        ORDER BY t.due_date, t.seq DESC NULLS LAST, t.id

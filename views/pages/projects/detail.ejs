@@ -749,7 +749,7 @@
         <tbody>
           <% ukoly.forEach(u => { %>
           <tr>
-            <td><a href="/prace/ukoly/<%= u.id %>" style="color:inherit;"><% if (u.code) { %><span class="pole-mono" style="color:var(--text-muted);"><%= u.code %></span> <% } %><%= u.summary || '–' %></a></td>
+            <td><a href="/prace/ukoly/<%= u.id %>" style="color:inherit;"><% if (u.code) { %><span class="pole-mono" style="color:var(--text-muted);"><%= u.code %></span> <% } %><%= u.summary || '–' %></a><% if (u.podprojekt) { %> <span style="font-size:12px;color:var(--text-muted);white-space:nowrap;">· <%= u.podprojekt %></span><% } %></td>
             <td><span class="badge badge-<%= tonStavu(u.status) %>"><%= stavUkolu(u.status) %></span></td>
             <td style="white-space:nowrap;"><%= jmeno(u.first_name, u.last_name) || '–' %></td>
             <td style="white-space:nowrap;"><%= ceskeDatum(u.due_date) || '–' %></td>

@@ -510,9 +510,10 @@ export default async function projectsRoutes(fastify) {
                    COALESCE(SUM(e.duration_seconds) FILTER (WHERE ${tentoMesic}), 0)::int AS mesic
               ${zakladHodin}`,
         sql`SELECT t.id, t.code, t.summary, t.status, t.due_date, t.billable,
-                   u.first_name, u.last_name,
+                   u.first_name, u.last_name, pi.name AS podprojekt,
                    COALESCE((SELECT SUM(duration_seconds) FROM time_entries e WHERE e.task_id = t.id), 0)::int AS sekund
               FROM tasks t LEFT JOIN users u ON u.id = t.assignee_id
+              LEFT JOIN project_items pi ON pi.id = t.project_item_id
              WHERE t.project_id = ${project.id}
              ORDER BY t.status = 'done', COALESCE(t.due_date, '9999-12-31'), t.seq DESC NULLS LAST, t.created_at DESC
              LIMIT 100`,
@@ -801,15 +802,23 @@ export default async function projectsRoutes(fastify) {
       shop = s || null;
     }
 
-    const [healthchecks, shops] = await Promise.all([
-      sql`SELECT id, name FROM healthchecks ORDER BY name`,
-      sql`SELECT id, name FROM shops ORDER BY name`,
-    ]);
-
-    const nasazeni = (await nasazeniPodprojektu(sql, [item], 20)).get(item.id) ?? [];
     // Omezený (podprojekt mu pustil strážce) ho jen prohlíží. Kdo smí na
     // Přístupy, vidí, kdo z omezených lidí podprojekt má.
     const omezeny = jeOmezeny(request.user);
+    const [healthchecks, shops, ukoly, uzivatele] = await Promise.all([
+      sql`SELECT id, name FROM healthchecks ORDER BY name`,
+      sql`SELECT id, name FROM shops ORDER BY name`,
+      // Úkoly podprojektu (tasks.project_item_id), pořadí jako seznam Úkolů.
+      sql`SELECT t.id, t.code, t.summary, t.status, t.due_date, t.priority_label,
+                 u.first_name, u.last_name,
+                 COALESCE((SELECT SUM(duration_seconds) FROM time_entries e WHERE e.task_id = t.id), 0)::int AS sekund
+            FROM tasks t LEFT JOIN users u ON u.id = t.assignee_id
+           WHERE t.project_item_id = ${item.id}
+           ORDER BY t.status = 'done', COALESCE(t.due_date, '9999-12-31'), t.seq NULLS LAST, t.created_at, t.id`,
+      omezeny ? [] : sql`SELECT id, first_name, last_name FROM users WHERE is_active = TRUE ORDER BY first_name, last_name, id`,
+    ]);
+
+    const nasazeni = (await nasazeniPodprojektu(sql, [item], 20)).get(item.id) ?? [];
     const smiPristupy = request.user.can('lide.pristupy');
     const lideSPristupem = smiPristupy ? await omezeniSPodprojektem(sql, item.id) : [];
 
@@ -817,6 +826,7 @@ export default async function projectsRoutes(fastify) {
       pageTitle: item.name, currentPath: '/projekty', user: request.user,
       item, health, shop, healthchecks, shops, kontejner, ssl, vps, omezeny, smiPristupy, lideSPristupem,
       nasazeni, POPIS_STAVU, TON_STAVU, coolifyApi: coolifyApiNastaveno(),
+      ukoly, uzivatele, TASK_STAVY, hodinyMinuty,
       stav: stavAplikace({ item, kontejner, health, ssl, vps }), procenta,
       kontejnery: vps.docker?.containers ?? [],
       PROJECT_TYPES, ITEM_STATUSES,

@@ -77,7 +77,7 @@ function vykresliPodprojekt(prepis = {}) {
   return vykresliStranku('projects/item-detail', {
     pageTitle: item.name, currentPath: '/projekty', item, health: null, shop: null, healthchecks, shops,
     kontejner: null, ssl: null, vps: { stale: true }, stav: { ton: 'neutral', text: 'Bez monitoringu', problemy: [] }, procenta, kontejnery: [],
-    nasazeni: [], POPIS_STAVU, TON_STAVU, coolifyApi: false,
+    nasazeni: [], POPIS_STAVU, TON_STAVU, coolifyApi: false, ukoly: [], uzivatele: [], TASK_STAVY, hodinyMinuty,
     PROJECT_TYPES, ITEM_STATUSES, chyba: null, saved: false, rezimUprav: false, isAdmin: true, ...prepis,
   });
 }
@@ -365,4 +365,27 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal(stary.headers.get('location'), `${adr.item}?saved=1`);
     assert.equal((await sql`SELECT name FROM project_items WHERE id = ${ids.item}`)[0].name, `Web ${r} starý formulář`);
   });
+});
+
+test('podprojekt: karta Úkoly mimo formulář, nový úkol jen bez omezení, prázdný stav', async () => {
+  const ukoly = [
+    { id: 'u1', code: 'GUK-1', summary: 'Sepsat <dohodu>', status: 'in_progress', due_date: '2020-01-31', priority_label: '9 | Kritická', first_name: 'Aleš', last_name: 'M', sekund: 3600 },
+    { id: 'u2', code: 'GUK-2', summary: 'Hotový', status: 'done', due_date: '2020-01-31', priority_label: '', first_name: null, last_name: null, sekund: 0 },
+  ];
+  const uzivatele = [{ id: 1, first_name: 'Aleš', last_name: 'M' }, { id: 6, first_name: 'Ondřej', last_name: 'Š' }];
+  const html = await vykresliPodprojekt({ ukoly, uzivatele, user: uzivatel({ id: 6 }) });
+  zkontrolujDetail(html, { formular: 'formPodprojekt', sloupce: SLOUPCE_PODPROJEKTU, rezim: 'zobrazeni' });
+  assert.ok(html.includes('Sepsat &lt;dohodu&gt;'), 'souhrn se escapuje');
+  assert.match(html, /1 otevřených z 2/);
+  assert.ok(html.includes('<a href="#ukoly" style="color:var(--link);">Úkoly: 1 otevřených</a>'), 'odkaz na úkoly v hlavičce');
+  assert.match(html, /31\. 1\. 2020 ⚠/, 'nehotový po termínu');
+  assert.ok(!/GUK-2[\s\S]*?31\. 1\. 2020 ⚠/.test(html), 'hotový bez varování');
+  assert.ok(html.indexOf('id="modalNovyUkolPodprojektu"') > html.lastIndexOf('</form>', html.indexOf('id="modalNovyUkolPodprojektu"')), 'modal za formulářem podprojektu');
+  assert.match(html, /<option value="6" selected>Ondřej Š<\/option>/, 'řeší předvybraný přihlášený');
+  assert.ok(html.includes(`name="project_item_id" value="${item.id}"`));
+  const omezeny = await vykresliPodprojekt({ ukoly, omezeny: true });
+  assert.ok(omezeny.includes('Sepsat &lt;dohodu&gt;') && !omezeny.includes('modalNovyUkolPodprojektu'), 'omezený jen čte');
+  const prazdny = await vykresliPodprojekt();
+  assert.ok(prazdny.includes('Podprojekt zatím nemá úkoly'));
+  assert.ok(!prazdny.includes('href="#ukoly"'), 'bez úkolů bez odkazu v hlavičce');
 });
