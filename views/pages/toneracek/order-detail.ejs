@@ -258,15 +258,15 @@
               <%= skladText %>
             </span>
             <% if (order.warehouse_sent_at) { %>
-              <form method="post" action="/ucetnictvi/objednavky/<%= order.id %>/sklad" style="display:inline;"
-                    onsubmit="return confirm('Objednávka se znovu zařadí do příští expedice. Pokračovat?')">
+              <form method="post" action="/ucetnictvi/objednavky/<%= order.id %>/sklad" style="display:inline;" data-potvrdit="Objednávka se znovu zařadí do příští expedice. Pokračovat?">
                 <input type="hidden" name="akce" value="zrusit">
                 <button type="submit" class="btn btn-ghost btn-sm">Zrušit označení</button>
               </form>
             <% } else if (order.sklad_stav === 'ceka' || order.sklad_stav === 'blokovano') { %>
               <%# Jen to, co by šlo i ráno: nezaplacenou objednávku skladu nepošle ani tlačítko. %>
               <form method="post" action="/ucetnictvi/objednavky/<%= order.id %>/expedice" style="display:inline;"
-                    onsubmit="if (!confirm('Odešle skladu hned e-mail s touto objednávkou a štítkem Zásilkovny. Pokračovat?')) return false; this.querySelector('button').disabled = true; return true;">
+                    data-potvrdit="Odešle skladu hned e-mail s touto objednávkou a štítkem Zásilkovny. Pokračovat?"
+                    onsubmit="this.querySelector('button').disabled = true;">
                 <button type="submit" class="btn btn-outline btn-sm" <%= shop.warehouse_email ? '' : 'disabled' %>
                         title="<%= shop.warehouse_email
                           ? 'Pošle skladu hned e-mail s touto objednávkou a štítkem na ' + shop.warehouse_email + ', stejně jako automatická expedice (' + kadence.popis + ').'

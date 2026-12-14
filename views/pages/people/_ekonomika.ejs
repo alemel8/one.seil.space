@@ -203,7 +203,7 @@
             <td class="sekundarni hide-mobile"><%= pl.priloh ? '📎 ' + pl.priloh : '–' %></td>
             <td class="num mobil"><%= kc2(pl.amount) %></td>
             <td>
-              <form method="post" action="/lide/tym/<%= member.public_id %>/platby/<%= pl.id %>/smazat" onsubmit="return confirm('Opravdu smazat tuto platbu?');">
+              <form method="post" action="/lide/tym/<%= member.public_id %>/platby/<%= pl.id %>/smazat" data-potvrdit="Opravdu smazat tuto platbu?">
                 <input type="hidden" name="redirect_to" value="<%= locals.strany?.aktualni %>">
                 <button type="submit" class="btn btn-ghost btn-sm" title="Smazat" aria-label="Smazat platbu">🗑</button>
               </form>

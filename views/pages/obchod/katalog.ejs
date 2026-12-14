@@ -80,7 +80,7 @@
           <a href="/ucetnictvi/objednavky/<%= encodeURIComponent(pr.order_id) %>" class="btn btn-outline btn-sm">Otevřít objednávku</a>
           <% } %>
           <form method="post" action="<%= CESTA %>/problemy/<%= pr.id %>/vyresit"
-                data-potvrdit="Označit problém jako vyřešený? Udělejte to, až objednávku ověříte." onsubmit="return confirm(this.dataset.potvrdit)">
+                data-potvrdit="Označit problém jako vyřešený? Udělejte to, až objednávku ověříte.">
             <input type="hidden" name="eshop" value="<%= shop.slug %>">
             <button type="submit" class="btn btn-ghost btn-sm">Vyřešeno</button>
           </form>
@@ -95,7 +95,7 @@
   <input type="hidden" name="eshop" value="<%= shop.slug %>">
   <% if (tab !== 'vse') { %><input type="hidden" name="tab" value="<%= tab %>"><% } %>
   <input type="text" name="q" value="<%= q %>" placeholder="Hledat název nebo SKU…" class="form-control" aria-label="Hledat název nebo SKU produktu">
-  <button type="submit" class="btn btn-outline">Hledat</button>
+  <noscript><button type="submit" class="btn btn-outline">Hledat</button></noscript>
   <% if (q) { %><a href="<%= odkaz({ q: '' }) %>" class="btn btn-ghost">Zrušit filtr</a><% } %>
 </form>
 
@@ -206,7 +206,7 @@
       E-shopu, který má katalog jinde, se tím nic nezmění, dokud katalog v One SEILu nezapnete.
     </p>
     <form method="post" action="<%= CESTA %>/zalozit" class="filtr-lista"
-          data-potvrdit="Založit katalog v One SEILu pro vybraný e-shop?" onsubmit="return confirm(this.dataset.potvrdit)">
+          data-potvrdit="Založit katalog v One SEILu pro vybraný e-shop?">
       <select name="eshop" class="form-select" aria-label="E-shop" required>
         <option value="">Vyberte e-shop…</option>
         <% kZalozeni.forEach(function (e) { %>

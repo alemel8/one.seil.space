@@ -43,7 +43,7 @@
     <button type="submit" class="btn btn-primary btn-sm">↓ Export POHODA XML</button>
   </form>
   <% if (locals.mazatHromadne) { %>
-  <form id="bulkSmazatForm" method="post" action="/ucetnictvi/vydane-faktury/smazat-vybrane" style="display:inline;" onsubmit="return bulkPotvrditSmazani()">
+  <form id="bulkSmazatForm" method="post" action="/ucetnictvi/vydane-faktury/smazat-vybrane" style="display:inline;" data-potvrdit="Opravdu smazat vybrané doklady? Akce nejde vrátit.">
     <input type="hidden" name="navrat" value="<%= navrat %>">
     <div id="bulkSmazatInputs"></div>
     <button type="submit" class="btn btn-outline btn-sm" style="color:var(--danger);">🗑 Smazat vybrané</button>
@@ -60,7 +60,7 @@
     <option value="">Všechny stavy</option>
     <% STATUSES_ISSUED.forEach(s => { %><option value="<%= s %>" <%= statusFilter===s?'selected':'' %>><%= s %></option><% }) %>
   </select>
-  <button type="submit" class="btn btn-outline">Filtrovat</button>
+  <noscript><button type="submit" class="btn btn-outline">Filtrovat</button></noscript>
   <% if (sFiltrem) { %><a href="<%= bezFiltru %>" class="btn btn-ghost">Zrušit filtr</a><% } %>
 </form>
 
@@ -132,6 +132,7 @@
 <script>
 function bulkUpdate() {
   const cbs = document.querySelectorAll('.bulk-cb:checked');
+  document.getElementById('bulkSmazatForm')?.setAttribute('data-potvrdit', bulkOtazkaSmazani());
   const bar = document.getElementById('bulkBar');
   const inp = document.getElementById('bulkInputs');
   document.getElementById('bulkCount').textContent = `${cbs.length} vybráno`;
@@ -163,10 +164,11 @@ const bulkVPohode = (cbs) => {
   const n = cbs.filter(c => c.dataset.exported).length;
   return n ? ` ${n} z nich ${n >= 2 && n <= 4 ? 'jsou' : 'je'} v POHODĚ, tam je smažte ručně.` : '';
 };
-function bulkPotvrditSmazani() {
+// Otázka pro potvrzovací okno (public/js/potvrzeni.js), obnovuje ji bulkUpdate().
+function bulkOtazkaSmazani() {
   const cbs = [...document.querySelectorAll('.bulk-cb:checked')];
   const k = cbs.filter(c => c.dataset.objednavka).length;
-  return confirm(`Opravdu smazat ${bulkTvar(cbs.length, 'vybraný doklad', 'vybrané doklady', 'vybraných dokladů')}?`
+  return (`Opravdu smazat ${bulkTvar(cbs.length, 'vybraný doklad', 'vybrané doklady', 'vybraných dokladů')}?`
     + bulkVPohode(cbs)
     + (k === 1 ? ' U jednoho zůstane objednávka e-shopu bez faktury.' : k ? ` U ${k} z nich zůstanou objednávky e-shopu bez faktury.` : '')
     + ' Doklady se spárovanou platbou, vydanou objednávkou nebo navázanou fakturou zůstanou. Akce nejde vrátit.');

@@ -60,7 +60,7 @@
       <% } else if (!prehled.budou) { %>
       <p class="hlaska hlaska-varovani" style="margin:0;">Segment nemá žádného příjemce.</p>
       <% } else { %>
-      <form method="post" action="/marketing/rozesilky/<%= r.public_id %>/rozeslat" onsubmit="return confirm('Rozeslat e-mail <%= prehled.budou %> příjemcům? Vzít zpět to nepůjde.')">
+      <form method="post" action="/marketing/rozesilky/<%= r.public_id %>/rozeslat" data-potvrdit="Rozeslat e-mail <%= prehled.budou %> příjemcům? Vzít zpět to nepůjde.">
         <label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:12px;font-size:14px;">
           <input type="checkbox" name="potvrzeno" value="1" required style="margin-top:3px;">
           <span>Test jsem zkontroloval(a), rozeslat <%= pocet(prehled.budou, ['příjemci', 'příjemcům', 'příjemcům']) %>.</span>
@@ -72,7 +72,7 @@
   </div>
 </div>
 
-<form method="post" action="/marketing/rozesilky/<%= r.public_id %>/smazat" onsubmit="return confirm('Smazat koncept?')" style="margin-bottom:24px;">
+<form method="post" action="/marketing/rozesilky/<%= r.public_id %>/smazat" data-potvrdit="Smazat koncept?" style="margin-bottom:24px;">
   <button type="submit" class="btn btn-ghost btn-sm pole-varovani">Smazat koncept</button>
 </form>
 

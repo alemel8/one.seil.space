@@ -58,7 +58,8 @@
 // v45: přílohy a doklady účtenek a přijatých faktur na veřejných adresách (doklad-nahled.js jen komentář)
 // v46: /media/ vydá jen profilové fotky (bez změny statických souborů, značka nasazení)
 // v47: dlaždice naposledy otevřených stránek na domovské stránce (domov.css); podle verze je zvenku vidět nasazení migrace 091
-const CACHE_NAME = 'one-seil-v48';
+// v49: okamžité a zapamatované filtry seznamů (filtry.js), potvrzovací okno místo confirm() (potvrzeni.js, components.css)
+const CACHE_NAME = 'one-seil-v49';
 
 // Při instalaci – předcache jen statické assets
 self.addEventListener('install', event => {

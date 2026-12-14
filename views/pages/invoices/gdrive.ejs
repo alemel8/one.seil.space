@@ -60,7 +60,7 @@
       <option value="<%= i+1 %>" <%= month === i+1 ? 'selected' : '' %>><%= (i+1) + '. ' + m %></option>
     <% }) %>
   </select>
-  <button type="submit" class="btn btn-outline">Načíst složku</button>
+  <noscript><button type="submit" class="btn btn-outline">Načíst složku</button></noscript>
 </form>
 
 <%- include('../../includes/zalozky', { nazev: 'Doklady ve složce', zalozky, tab, adresa: adresaZalozky }) %>
@@ -126,7 +126,7 @@
       <span>↓ Načíst vybrané (<span id="gdCount"><%= pending.length %></span>)</span>
     </button>
     <% if (nesparovane.length > 0) { %>
-    <button type="submit" name="zalozit_vybrane" value="1" class="btn btn-outline" id="gdZalozit" disabled onclick="return confirm('Z vybraných nespárovaných dokladů založit nové faktury?')">Založit vybrané nespárované jako nové</button>
+    <button type="submit" name="zalozit_vybrane" value="1" class="btn btn-outline" id="gdZalozit" disabled data-potvrdit="Z vybraných nespárovaných dokladů založit nové faktury?">Založit vybrané nespárované jako nové</button>
     <% } %>
     <span class="form-hint">
       Každý doklad se stáhne a vytěží Claudem, u jednoho to trvá asi 10 sekund.

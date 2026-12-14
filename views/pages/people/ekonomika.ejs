@@ -8,8 +8,8 @@
     <h1>Ekonomika lidí</h1>
     <p>Co se za čí práci vyfakturovalo a co se mu vyplatilo</p>
   </div>
-  <form method="get" style="margin:0;">
-    <select name="rok" class="form-select" style="font-size:13px;padding:6px 10px;" onchange="this.form.submit()">
+  <form method="get" data-filtr style="margin:0;">
+    <select name="rok" class="form-select" style="font-size:13px;padding:6px 10px;">
       <option value="">Celé období</option>
       <% roky.forEach(function (r) { %>
         <option value="<%= r %>" <%= rok === r ? 'selected' : '' %>><%= r %></option>

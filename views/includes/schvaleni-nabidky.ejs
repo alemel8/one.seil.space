@@ -49,7 +49,7 @@
 
   <% if (s.rezim === 'zaznamenat') { %>
   <form method="post" action="<%= url %>/schvalit" class="pop-prevod-form"
-        data-potvrdit="Zapsat, že zákazník schválil nabídku <%= n.cislo %> za <%= kc(soucet) %>?" onsubmit="return confirm(this.dataset.potvrdit)">
+        data-potvrdit="Zapsat, že zákazník schválil nabídku <%= n.cislo %> za <%= kc(soucet) %>?">
     <p style="margin:0;font-size:13.5px;">
       <% if (n.shop_id) { %>E-shop <strong><%= e.name %></strong> není aktivní, objednávka z nabídky proto nevznikne.<% } else { %>Nabídka je bez e-shopu (SEIL), objednávka e-shopu z ní nevznikne.<% } %>
       Zapíše se jen, že ji zákazník schválil za <strong><%= kc(soucet) %></strong>. Fakturu pak vystavte ručně ve Vydaných fakturách.
@@ -61,7 +61,7 @@
   </form>
   <% } else { %>
   <form method="post" action="<%= url %>/schvalit" autocomplete="off" class="pop-prevod-form"
-        data-potvrdit="Vytvořit objednávku e-shopu <%= e.name %> na <%= kc(soucet) %>?" onsubmit="return confirm(this.dataset.potvrdit)">
+        data-potvrdit="Vytvořit objednávku e-shopu <%= e.name %> na <%= kc(soucet) %>?">
     <p style="margin:0;font-size:13.5px;">Vznikne objednávka e-shopu <strong><%= e.name %></strong> z řádků nabídky (<%= polozky.length %>) za <strong><%= kc(soucet) %></strong> s DPH. Údaje jsou z nabídky, zkontrolujte je.</p>
 
     <h3 class="pop-podnadpis">Fakturace</h3>

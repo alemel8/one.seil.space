@@ -48,7 +48,7 @@
 <%- include('../../includes/eshop-prepinac', { eshopy, shop, basePath: '/marketing/produkty', qs: new URLSearchParams(parametryObdobi).toString(), vychoziEshop }) %>
 
 <% if (shop) { %>
-<form method="get" action="/marketing/produkty" class="produkty-obdobi">
+<form method="get" action="/marketing/produkty" class="produkty-obdobi" data-filtr>
   <input type="hidden" name="eshop" value="<%= shop.slug %>">
   <% if (volby.pohled !== 'produkty') { %><input type="hidden" name="pohled" value="<%= volby.pohled %>"><% } %>
   <select name="obdobi" class="form-select" aria-label="Období" style="width:auto;">
@@ -57,7 +57,7 @@
   </select>
   <input type="date" name="od" value="<%= volby.obdobi.od %>" class="form-control" aria-label="Od" style="width:auto;" title="Platí pro vlastní období">
   <input type="date" name="do" value="<%= volby.obdobi.do %>" class="form-control" aria-label="Do" style="width:auto;" title="Platí pro vlastní období">
-  <button type="submit" class="btn btn-outline">Zobrazit</button>
+  <noscript><button type="submit" class="btn btn-outline">Zobrazit</button></noscript>
 </form>
 
 <div class="kpi-grid" style="margin-bottom:24px;">
@@ -121,7 +121,7 @@
       <% Object.entries(popisRazeni).forEach(([k, popis]) => { %><option value="<%= k %>" <%= volby.razeni === k ? 'selected' : '' %>>Řadit: <%= popis %></option><% }) %>
     </select>
     <input type="text" name="hledat" value="<%= volby.hledat %>" placeholder="<%= produktovy ? 'Hledat kód, název nebo kategorii…' : 'Hledat…' %>" class="form-control" aria-label="Hledat" style="flex:1;min-width:180px;">
-    <button type="submit" class="btn btn-outline">Filtrovat</button>
+    <noscript><button type="submit" class="btn btn-outline">Filtrovat</button></noscript>
     <% if (maFiltr) { %><a href="<%= odkaz({ stitek: '', hledat: '' }) %>" class="btn btn-ghost">Zrušit filtr</a><% } %>
     <a href="<%= odkaz({}, '/marketing/produkty/export.csv') %>" class="btn btn-ghost" title="Celý seznam se stejným filtrem a řazením">↓ CSV</a>
   </form>

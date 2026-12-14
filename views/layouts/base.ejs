@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="cs" data-theme="light">
+<html lang="cs" data-theme="light"<%- typeof metodaPozadavku === 'string' && !['GET', 'HEAD'].includes(metodaPozadavku) ? ' data-po-odeslani' : '' %>>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -10,6 +10,35 @@
       var h = document.documentElement, s = window.localStorage;
       h.setAttribute('data-theme', s.getItem('seil-theme') || 'light');
       if (s.getItem('seil-sidebar') === 'collapsed') h.setAttribute('data-sidebar', 'collapsed');
+    } catch (e) {} })();
+    <%#
+      Zapamatovaný filtr seznamu (public/js/filtry.js): návrat na seznam bez
+      filtru v adrese (menu, „← Zpět“, odkaz z detailu) ho doplní dřív, než se
+      stránka vykreslí. Ne z téže stránky (Zrušit filtr, záložka, položka menu,
+      na které člověk je: tak se filtr ruší), ne po F5 a Zpět/Vpřed (adresa už
+      je, jaká má být), ne u stránky vykreslené odesláním formuláře. Parametry
+      adresy, které seznam nezná (hláška saved po smazání), zůstanou. Když má
+      adresa vlastní filtr nebo stránku (dlaždice ?stav=…, ručně psaná adresa),
+      platí jen ten: odkaz chce právě tento výběr. Komentář je EJS, ne JS: do
+      stránky nejde (testy hledají v HTML text Zrušit filtr).
+    %>
+    (function () { try {
+      if (document.documentElement.hasAttribute('data-po-odeslani')) return;
+      var nav = performance.getEntriesByType ? performance.getEntriesByType('navigation')[0] : null;
+      if (nav && nav.type !== 'navigate') return;
+      var ulozeno = JSON.parse(sessionStorage.getItem('seil-filtr:' + location.pathname) || 'null');
+      if (!ulozeno || !ulozeno.d) return;
+      if (document.referrer) {
+        var odkud = new URL(document.referrer);
+        if (odkud.origin === location.origin && odkud.pathname === location.pathname) return;
+      }
+      var klice = ulozeno.k || [], ted = new URLSearchParams(location.search), cil = new URLSearchParams(ulozeno.d), vlastni = false;
+      ted.forEach(function (v, k) {
+        if (klice.indexOf(k) < 0) cil.append(k, v);
+        else vlastni = true;
+      });
+      if (vlastni || cil.toString() === ted.toString()) return;
+      location.replace(location.pathname + '?' + cil.toString() + location.hash);
     } catch (e) {} })();
     // Přechod mezi stránkami přehledů (public/css/prehledy.css) se přeskočí,
     // když cílová stránka přechody nemá (detail objednávky) nebo se nestihne
@@ -107,7 +136,9 @@
     </div>
   </nav>
 
+  <script src="/static/js/potvrzeni.js"></script>
   <script src="/static/js/app.js"></script>
+  <script src="/static/js/filtry.js"></script>
   <script src="/static/js/hledani.js"></script>
   <script src="/static/js/upravy.js"></script>
   <script src="/static/js/doklad-foto.js"></script>

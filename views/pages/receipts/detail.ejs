@@ -41,8 +41,7 @@
        data-nahled-typ="<%= receipt.attachment_mime || '' %>"
        data-nahled-velikost="<%= receipt.attachment_size || 0 %>">📄 Zobrazit doklad</a>
     <% } %>
-    <form method="post" action="/ucetnictvi/uctenky/<%= receipt.id %>/smazat"
-          onsubmit="return confirm('Opravdu smazat tuto účtenku i s dokladem?')" style="display:inline;">
+    <form method="post" action="/ucetnictvi/uctenky/<%= receipt.id %>/smazat" data-potvrdit="Opravdu smazat tuto účtenku i s dokladem?" style="display:inline;">
       <button type="submit" class="btn btn-outline" style="color:var(--danger);">Smazat</button>
     </form>
     <%- include('../../includes/upravit', { formular: 'formUctenka', urlUpravit: '?upravit=1', urlZpet }) %>

@@ -207,7 +207,7 @@
       <% } %>
 
       <% if (smiAkci(n.stav, 'zrusit')) { %>
-      <form method="post" action="<%= url %>/zrusit" data-potvrdit="Zrušit nabídku <%= n.cislo %>? Zrušenou nabídku už nejde upravit ani poslat." onsubmit="return confirm(this.dataset.potvrdit)">
+      <form method="post" action="<%= url %>/zrusit" data-potvrdit="Zrušit nabídku <%= n.cislo %>? Zrušenou nabídku už nejde upravit ani poslat.">
         <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);">Zrušit nabídku</button>
       </form>
       <% } %>

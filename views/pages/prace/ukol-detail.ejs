@@ -177,7 +177,7 @@
             <span><%= NAZVY[z.druh] || z.druh %></span>
             <% if (z.kdo) { %><span>· <%= z.kdo %></span><% } %>
             <% if (z.druh === 'poznamka' && z.id && (z.user_id === user.id || user.is_admin)) { %>
-            <form method="post" action="<%= url %>/interakce/smazat" onsubmit="return confirm('Smazat poznámku?');" style="display:inline;margin-left:auto;">
+            <form method="post" action="<%= url %>/interakce/smazat" data-potvrdit="Smazat poznámku?" style="display:inline;margin-left:auto;">
               <input type="hidden" name="interakce_id" value="<%= z.id %>">
               <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);">Smazat</button>
             </form>
@@ -214,7 +214,7 @@
       <% if (p.due_date) { %><span class="todo-meta<%= !hotovo && jenDatum(p.due_date) < prazskeDatum(new Date()) ? ' pole-varovani' : '' %>"><%= ceskeDatum(p.due_date) %></span><% } %>
       <% if (p.sekund) { %><span class="todo-meta mono todo-meta-skryt"><%= hodinyMinuty(p.sekund) %></span><% } %>
       <% if (!p.drzi) { %>
-      <form method="post" action="<%= url %>/todo/smazat" onsubmit="return confirm('Smazat To-Do?');" style="display:contents;">
+      <form method="post" action="<%= url %>/todo/smazat" data-potvrdit="Smazat To-Do?" style="display:contents;">
         <input type="hidden" name="todo_id" value="<%= p.id %>">
         <button type="submit" class="btn btn-ghost btn-sm todo-smazat" aria-label="Smazat To-Do <%= p.summary %>" title="Smazat">✕</button>
       </form>
@@ -322,7 +322,7 @@
           <strong><%= jmeno(z.first_name, z.last_name) || 'Bývalý uživatel' %></strong>
           <span class="chat-cas"><%= cas(z.created_at) %></span>
           <% if (moje || user.is_admin) { %>
-          <form method="post" action="<%= url %>/zpravy/smazat" onsubmit="return confirm('Smazat zprávu?');" style="display:inline;margin-left:auto;">
+          <form method="post" action="<%= url %>/zpravy/smazat" data-potvrdit="Smazat zprávu?" style="display:inline;margin-left:auto;">
             <input type="hidden" name="zprava_id" value="<%= z.id %>">
             <button type="submit" class="btn btn-ghost btn-sm chat-smazat" aria-label="Smazat zprávu">Smazat</button>
           </form>

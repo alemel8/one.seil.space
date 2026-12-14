@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import postgres from 'postgres';
 import puppeteer from 'puppeteer';
 import { BASE, PRESKOCIT, lokalniDatabaze, prihlas, pozadavky, serverBezi } from './pomocnici/server.js';
+import { odpovidatNaPotvrzeni } from './pomocnici/potvrzeni.js';
 import { bezVzorce, bunkaCsv, radekCsv } from '../src/csv.js';
 
 const EXPORT = '/ucetnictvi/objednavky/export.csv';
@@ -200,6 +201,8 @@ describe('export objednávek proti serveru', { skip: PRESKOCIT }, () => {
       await page.setCookie({ name: 'sessionId', value: admin.cookie.slice('sessionId='.length), domain: new URL(BASE).hostname, path: '/' });
       const chyby = [];
       page.on('pageerror', e => chyby.push(e.message));
+      let dotaz = '';
+      await odpovidatNaPotvrzeni(page, (otazka) => { dotaz = otazka; return 'dismiss'; });
       await page.goto(`${BASE}${SEZNAM}?eshop=${slugA}`, { waitUntil: 'networkidle0' });
       const tlacitko = await page.$eval('button[form="formExpedice"]', b => ({
         formular: b.form?.id, akce: b.form?.getAttribute('action'), shopId: b.form?.elements.shop_id?.value, vypnute: b.disabled,
@@ -209,8 +212,6 @@ describe('export objednávek proti serveru', { skip: PRESKOCIT }, () => {
       // samotná adresa by nestačila (expedice přesměruje zpět na seznam).
       const odeslane = [];
       page.on('request', q => { if (q.method() === 'POST') odeslane.push(new URL(q.url()).pathname); });
-      let dotaz = '';
-      page.once('dialog', async d => { dotaz = d.message(); await d.dismiss(); });
       const adresa = page.url();
       await page.click('button[form="formExpedice"]');
       await new Promise(res => setTimeout(res, 800));

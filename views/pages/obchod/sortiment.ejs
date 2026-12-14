@@ -90,7 +90,7 @@
       <% tlacitka.forEach(function (t) { %>
       <form method="post" action="<%= CESTA %>/nastaveni">
         <input type="hidden" name="eshop" value="<%= shop.slug %>">
-        <button type="submit" name="akce" value="<%= t.hodnota %>" class="btn <%= t.trida %> btn-sm" data-potvrdit="<%= t.potvrdit %>" onclick="return confirm(this.dataset.potvrdit)"><%= t.popisek %></button>
+        <button type="submit" name="akce" value="<%= t.hodnota %>" class="btn <%= t.trida %> btn-sm" data-potvrdit="<%= t.potvrdit %>"><%= t.popisek %></button>
       </form>
       <% }) %>
     </div>
@@ -122,7 +122,7 @@
         <input type="hidden" name="eshop" value="<%= shop.slug %>">
         <label class="napojeni-volba"><input type="checkbox" name="vyradit" value="1"> povolit, že z feedu zmizí víc než 5 % položek</label>
         <label class="napojeni-volba"><input type="checkbox" name="ceny" value="1"> povolit změnu nákupní ceny o víc než 50 %</label>
-        <button type="submit" class="btn btn-outline btn-sm" data-potvrdit="Pustit import feedu Vlna-Hep teď? Zaškrtnuté pojistky platí jen pro tenhle běh." onclick="return confirm(this.dataset.potvrdit)">Pustit import teď</button>
+        <button type="submit" class="btn btn-outline btn-sm" data-potvrdit="Pustit import feedu Vlna-Hep teď? Zaškrtnuté pojistky platí jen pro tenhle běh.">Pustit import teď</button>
       </form>
       <% } %>
       <% } %>
@@ -173,7 +173,7 @@
     <option value="ne"<%= d.zobrazeno === 'ne' ? ' selected' : '' %>>Jen skryté</option>
   </select>
   <% } %>
-  <button type="submit" class="btn btn-outline">Hledat</button>
+  <noscript><button type="submit" class="btn btn-outline">Hledat</button></noscript>
   <% if (d.q || d.zobrazeno || d.vazba) { %><a href="<%= odkaz({ q: '', zobrazeno: '', vazba: '' }) %>" class="btn btn-ghost">Zrušit filtr</a><% } %>
 </form>
 <% if (d.vazba) { %>
@@ -190,7 +190,7 @@
   <% const zamceno = !d.hromadneJde; const titul = zamceno ? 'Až po přepnutí sortimentu na One SEIL' : ''; %>
   <button type="submit" name="akce" value="zobrazit" class="btn btn-outline btn-sm"<%= zamceno ? ' disabled' : '' %> title="<%= titul %>">Zobrazit na webu</button>
   <button type="submit" name="akce" value="skryt" class="btn btn-outline btn-sm"<%= zamceno ? ' disabled' : '' %> title="<%= titul %>"
-          data-potvrdit="Skrýt vybrané záznamy na webu? Zákazníci je přestanou vidět." onclick="return confirm(this.dataset.potvrdit)">Skrýt na webu</button>
+          data-potvrdit="Skrýt vybrané záznamy na webu? Zákazníci je přestanou vidět.">Skrýt na webu</button>
 </form>
 <% } %>
 

@@ -41,7 +41,7 @@
 <% if (tab === 'stav') {
   const filtrovano = Boolean(filtr.q || filtr.eshop || filtr.zasoba);
 %>
-<form method="get" action="<%= CESTA %>" class="obchod-filtr obchod-filtr-karet" data-filtr-karet role="search">
+<form method="get" action="<%= CESTA %>" class="obchod-filtr obchod-filtr-karet" data-filtr data-filtr-karet role="search">
   <label class="form-label" for="q">Hledat kartu</label>
   <input type="search" id="q" name="q" value="<%= filtr.q %>" maxlength="200" class="form-control" placeholder="kód, kód dodavatele, název nebo SKU">
   <label class="form-label" for="eshop-karet">E-shop</label>
@@ -51,7 +51,7 @@
   </select>
   <label class="obchod-zaskrtnuti"><input type="checkbox" name="zasoba" value="1"<%= filtr.zasoba ? ' checked' : '' %>> Jen se zásobou nebo rezervací</label>
   <% if (strany.vlastniVelikost) { %><input type="hidden" name="velikost" value="<%= strany.naStranku %>"><% } %>
-  <div><button type="submit" class="btn btn-outline btn-sm">Hledat</button>
+  <div><noscript><button type="submit" class="btn btn-outline btn-sm">Hledat</button></noscript>
   <% if (filtrovano) { %><a href="<%= CESTA %>" class="btn btn-outline btn-sm">Zrušit filtr</a><% } %></div>
 </form>
 <div class="table-wrapper">
@@ -122,7 +122,7 @@
         </div>
         <div class="obchod-problem-akce">
           <form method="post" action="<%= CESTA %>/objednavky/<%= encodeURIComponent(o.order_id) %>/odeslano"
-                data-potvrdit="Balík objednávky <%= cislo(o) %> odešel? Kusy se hned odepíšou ze skladu." onsubmit="return confirm(this.dataset.potvrdit)">
+                data-potvrdit="Balík objednávky <%= cislo(o) %> odešel? Kusy se hned odepíšou ze skladu.">
             <button type="submit" class="btn btn-primary btn-sm">Odesláno – vydat ze skladu</button>
           </form>
           <% if (muzeObjednavky && o.order_number) { %>
@@ -172,7 +172,7 @@
           <a href="<%= odkazObjednavky(pr.order_id) %>" class="btn btn-outline btn-sm">Otevřít objednávku</a>
           <% } %>
           <form method="post" action="<%= CESTA %>/problemy/<%= pr.id %>/vyresit"
-                data-potvrdit="<%= pr.druh === 'storno-po-vydeji' ? 'Balík se nevrátí? Problém se uzavře bez vratky.' : 'Označit problém jako vyřešený?' %>" onsubmit="return confirm(this.dataset.potvrdit)">
+                data-potvrdit="<%= pr.druh === 'storno-po-vydeji' ? 'Balík se nevrátí? Problém se uzavře bez vratky.' : 'Označit problém jako vyřešený?' %>">
             <button type="submit" class="btn btn-ghost btn-sm"><%= pr.druh === 'storno-po-vydeji' ? 'Balík se nevrátí' : 'Vyřešeno' %></button>
           </form>
         </div>

@@ -174,7 +174,9 @@ describe('navázané doklady bez databáze', () => {
     assert.ok(html.includes('Platby pokryly &lt;b&gt;málo&lt;/b&gt;'), 'důvod je escapovaný');
     assert.ok(html.includes('action="/ucetnictvi/vydane-nabidky/n1/prijmout-nizsi"'));
     assert.ok(html.includes('data-akce="prijmout-nizsi"'));
-    assert.ok(html.includes('onsubmit="return confirm(this.dataset.potvrdit)"'));
+    // Otázku klade potvrzovací okno One SEIL podle data-potvrdit (public/js/potvrzeni.js).
+    assert.match(html, /class="retez-akce" data-potvrdit="[^"]+">/);
+    assert.ok(!html.includes('confirm('), 'bez systémového confirm()');
   });
 });
 

@@ -16,14 +16,14 @@
 </div>
 
 <!-- Hledání -->
-<form method="get" style="display:flex;gap:10px;margin-bottom:24px;flex-wrap:wrap;">
+<form method="get" data-filtr style="display:flex;gap:10px;margin-bottom:24px;flex-wrap:wrap;">
   <div style="position:relative;flex:1;min-width:220px;max-width:360px;">
     <svg style="position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--text-muted);" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
     </svg>
     <input type="text" name="q" value="<%= q || '' %>" placeholder="Hledat jméno nebo e-mail…" class="form-control" style="padding-left:38px;">
   </div>
-  <button type="submit" class="btn btn-outline">Hledat</button>
+  <noscript><button type="submit" class="btn btn-outline">Hledat</button></noscript>
   <% if (q) { %>
     <a href="/lide/tym" class="btn btn-ghost">Zrušit</a>
   <% } %>

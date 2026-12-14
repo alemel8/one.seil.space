@@ -11,6 +11,7 @@ import crypto from 'node:crypto';
 import postgres from 'postgres';
 import puppeteer from 'puppeteer';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi, prihlas } from './pomocnici/server.js';
+import { odpovidatNaPotvrzeni } from './pomocnici/potvrzeni.js';
 
 const SLOUPCE = ['name', 'ico', 'bank_account', 'bank_name', 'pohoda_predkontace', 'gdrive_root_folder_id'];
 const ULOZIT = '.page-header-akce .upravit-ulozit';
@@ -52,6 +53,7 @@ describe('Nastavení firmy v prohlížeči', { skip: PRESKOCIT }, () => {
     page.on('pageerror', e => jsChyby.push(e.message));
     page.on('request', q => { if (q.method() === 'POST') postZapisy.push(q.url()); });
     page.on('dialog', async d => { dialogy.push(d.type()); await d.accept(); });
+    await odpovidatNaPotvrzeni(page, () => { dialogy.push('confirm'); return 'accept'; });
   });
 
   after(async () => {

@@ -26,6 +26,8 @@
   const cti = (klic) => { try { return sessionStorage.getItem(klic); } catch { return null; } };
   const zapis = (klic, hodnota) => { try { sessionStorage.setItem(klic, hodnota); return true; } catch { return false; } };
   const smaz = (klic) => { try { sessionStorage.removeItem(klic); } catch { /* není co mazat */ } };
+  // Potvrzovací okno One SEIL (public/js/potvrzeni.js), bez něj systémový dotaz.
+  const potvrdit = (otazka, volby) => (window.seilPotvrdit ? window.seilPotvrdit(otazka, volby) : Promise.resolve(window.confirm(otazka)));
 
   // Formulář, který ovládání ukládá: ten, na který míří Uložit (form=).
   function formular(obal) {
@@ -68,7 +70,14 @@
   function zavri(obal) {
     // Uložit už běží a doběhne i po zahození – stránka by pak hlásila Uloženo.
     if (kontrola || performance.now() - odeslano < 5000) return;
-    if (jeZmeneny(obal) && !confirm('Zahodit neuložené změny?')) return;
+    if (!jeZmeneny(obal)) { zahod(obal); return; }
+    potvrdit('Zahodit neuložené změny?', { ano: 'Zahodit', nebezpecne: true }).then(ok => {
+      // Mezitím mohl odejít Uložit nebo se úpravy zavřely jinak.
+      if (ok && obal.dataset.rezim === 'upravy' && !kontrola && performance.now() - odeslano >= 5000) zahod(obal);
+    });
+  }
+
+  function zahod(obal) {
     formular(obal)?.reset(); // vyvolá event reset – stránka si podle něj přepočítá, co inputy odvozují
     obal.dataset.rezim = 'zobrazeni';
     prepnuto = performance.now();
@@ -327,14 +336,21 @@
       if (stav !== 'konflikt') return odesli(form);
       // Pole, které se liší při každém načtení, by jinak uložení znemožnilo navždy.
       const pocet = (rozepsano?.pocet || 0) + 1;
-      if (pocet >= 3 && confirm('Údaje se opakovaně mění. Přesto uložit a přepsat je?')) return odesli(form);
-      if (!zapamatujRozepsane(form, true, { konflikt: zmeny, pocet })) {
-        // Rozepsané nejde přenést přes načtení stránky (plné nebo vypnuté úložiště).
-        if (confirm(`Záznam se mezitím změnil: ${zmeny.map(n => popisekPole(form, n)).join(', ')}. Přesto uložit a přepsat to?`)) odesli(form);
-        return;
+      const nacistZnovu = () => {
+        if (!zapamatujRozepsane(form, true, { konflikt: zmeny, pocet })) {
+          // Rozepsané nejde přenést přes načtení stránky (plné nebo vypnuté úložiště).
+          potvrdit(`Záznam se mezitím změnil: ${zmeny.map(n => popisekPole(form, n)).join(', ')}. Přesto uložit a přepsat to?`, { ano: 'Uložit a přepsat' })
+            .then(ok => { if (ok) odesli(form); });
+          return;
+        }
+        odesilam = true;
+        location.replace(tuzka.href);
+      };
+      if (pocet >= 3) {
+        return potvrdit('Údaje se opakovaně mění. Přesto uložit a přepsat je?', { ano: 'Uložit a přepsat' })
+          .then(ok => (ok ? odesli(form) : nacistZnovu()));
       }
-      odesilam = true;
-      location.replace(tuzka.href);
+      nacistZnovu();
     }).catch(() => { hotovo(); odesli(form); }); // chyba v kontrole nesmí znemožnit uložení
   });
 

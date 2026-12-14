@@ -15,9 +15,9 @@
       <% if (sazba) { %> · <%= kc(hodin(souhrn.sekund) * sazba) %> Kč při <%= kc(sazba) %> Kč/h<% } %>
     </p>
   </div>
-  <form method="get" style="display:flex;gap:8px;margin:0;">
+  <form method="get" data-filtr style="display:flex;gap:8px;margin:0;">
     <% if (lide.length) { %>
-    <select name="osoba" class="form-select" style="font-size:13px;padding:6px 10px;" onchange="this.form.submit()">
+    <select name="osoba" class="form-select" style="font-size:13px;padding:6px 10px;">
       <% lide.forEach(function (l) { %>
         <option value="<%= l.public_id %>" <%= osoba.public_id === l.public_id ? 'selected' : '' %>>
           <%= ((l.first_name||'') + ' ' + (l.last_name||'')).trim() %>
@@ -25,10 +25,10 @@
       <% }) %>
     </select>
     <% } %>
-    <select name="mesic" class="form-select" style="font-size:13px;padding:6px 10px;" onchange="this.form.submit()">
+    <select name="mesic" class="form-select" style="font-size:13px;padding:6px 10px;">
       <% MESICE.forEach(function (m, i) { %><option value="<%= i+1 %>" <%= mesic === i+1 ? 'selected' : '' %>><%= m %></option><% }) %>
     </select>
-    <select name="rok" class="form-select" style="font-size:13px;padding:6px 10px;" onchange="this.form.submit()">
+    <select name="rok" class="form-select" style="font-size:13px;padding:6px 10px;">
       <% [rok+1, rok, rok-1, rok-2].forEach(function (r) { %><option value="<%= r %>" <%= rok === r ? 'selected' : '' %>><%= r %></option><% }) %>
     </select>
   </form>

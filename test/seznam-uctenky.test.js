@@ -14,6 +14,7 @@ import puppeteer from 'puppeteer';
 import { BASE, PRESKOCIT, lokalniDatabaze, prihlas, pozadavky, serverBezi } from './pomocnici/server.js';
 import { overSeznam, odkazStrany } from './pomocnici/seznamy.js';
 import { verejna } from './pomocnici/verejne.js';
+import { odpovidatNaPotvrzeni } from './pomocnici/potvrzeni.js';
 
 const SEZNAM = '/ucetnictvi/uctenky';
 
@@ -186,6 +187,7 @@ describe('seznam účtenek', { skip: PRESKOCIT }, () => {
       await page.setCookie({ name: 'sessionId', value: cookie.slice('sessionId='.length), domain: new URL(BASE).hostname, path: '/' });
       page.on('pageerror', e => jsChyby.push(e.message));
       page.on('dialog', d => (odpovedDialogu ? d.accept() : d.dismiss()));
+      await odpovidatNaPotvrzeni(page, () => (odpovedDialogu ? 'accept' : 'dismiss'));
       pdf = path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'seznam-uctenky-')), 'doklad.pdf');
       await fs.writeFile(pdf, '%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n');
     });

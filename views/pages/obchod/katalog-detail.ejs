@@ -240,7 +240,7 @@
           <span class="badge badge-neutral"><%= DRUHY_FOTEK[f.druh] || f.druh %></span>
           <% if (f.popisek) { %><span><%= f.popisek %></span><% } else { %><span class="pole-varovani">bez popisku</span><% } %>
           <form method="post" action="<%= url %>/fotky/<%= f.id %>/smazat"
-                data-potvrdit="Smazat fotku? Z webu zmizí do 24 hodin (okamžitě jen po vyčištění cache v Cloudflare)." onsubmit="return confirm(this.dataset.potvrdit)">
+                data-potvrdit="Smazat fotku? Z webu zmizí do 24 hodin (okamžitě jen po vyčištění cache v Cloudflare).">
             <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);" aria-label="Smazat fotku <%= i + 1 %>" data-smazat-fotku>Smazat</button>
           </form>
         </div>
@@ -275,7 +275,7 @@
       <% if (p.zverejneno) { %>
       <p class="obchod-text">Produkt je zveřejněný<%= naWebu ? ' a web ho ukazuje.' : ', web ho ale zatím neukazuje (viz hláška nahoře).' %></p>
       <form method="post" action="<%= url %>/skryt"
-            data-potvrdit="Skrýt produkt <%= p.nazev %>? Web ho přestane ukazovat, až si příště načte katalog. Fotky zůstanou dostupné ještě 24 hodin." onsubmit="return confirm(this.dataset.potvrdit)">
+            data-potvrdit="Skrýt produkt <%= p.nazev %>? Web ho přestane ukazovat, až si příště načte katalog. Fotky zůstanou dostupné ještě 24 hodin.">
         <button type="submit" class="btn btn-outline btn-sm" data-skryt>Skrýt z webu</button>
       </form>
       <% } else { %>
@@ -342,7 +342,7 @@
       <p class="sekundarni obchod-text" data-nelze-smazat>Produkt se vede skladem. Smazat ho půjde, až zrušíte „Vést skladem“.</p>
       <% } else { %>
       <p class="sekundarni obchod-text">Koncept, který nikdy nebyl zveřejněný, jde smazat i s cenami, parametry a obsahem.</p>
-      <form method="post" action="<%= url %>/smazat" data-potvrdit="Smazat koncept <%= p.nazev %>? Akce nejde vrátit." onsubmit="return confirm(this.dataset.potvrdit)">
+      <form method="post" action="<%= url %>/smazat" data-potvrdit="Smazat koncept <%= p.nazev %>? Akce nejde vrátit.">
         <button type="submit" class="btn btn-outline btn-sm" style="color:var(--danger);" data-smazat>Smazat koncept</button>
       </form>
       <% } %>

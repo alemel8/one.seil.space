@@ -58,7 +58,7 @@
       <option value="<%= s[0] %>" <%= filtry.stav === s[0] ? 'selected' : '' %>><%= s[1] %></option>
     <% }) %>
   </select>
-  <button type="submit" class="btn btn-outline">Filtrovat</button>
+  <noscript><button type="submit" class="btn btn-outline">Filtrovat</button></noscript>
   <% if (maFiltr) { %>
     <a href="<%= SEZNAM %>" class="btn btn-ghost">Zrušit filtr</a>
   <% } %>

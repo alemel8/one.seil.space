@@ -20,6 +20,7 @@ import postgres from 'postgres';
 import puppeteer from 'puppeteer';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
 import { verejna, idZAdresy } from './pomocnici/verejne.js';
+import { odpovidatNaPotvrzeni } from './pomocnici/potvrzeni.js';
 
 const PORT_ARES = Number(process.env.TEST_ARES_PORT) || 0;
 const PRESKOCIT_ARES = PRESKOCIT || (!PORT_ARES && 'bez TEST_ARES_PORT (napodobenina ARES, server s ARES_URL) se test přeskakuje');
@@ -107,6 +108,7 @@ describe('ARES ve Firmách', { skip: PRESKOCIT_ARES }, () => {
     await page.setCookie({ name: 'sessionId', value: prihlaseni.cookie.slice('sessionId='.length), domain: new URL(BASE).hostname, path: '/' });
     page.on('pageerror', e => jsChyby.push(e.message));
     page.on('dialog', d => d.accept());
+    await odpovidatNaPotvrzeni(page, () => 'accept');
   });
 
   after(async () => {
@@ -383,7 +385,7 @@ describe('ARES ve Firmách', { skip: PRESKOCIT_ARES }, () => {
     ])}`;
     await page.goto(`${BASE}/crm/firmy`, { waitUntil: 'networkidle0' });
     const tlacitko = 'form[action="/crm/firmy/doplnit-z-ares"] [type="submit"]';
-    await Promise.all([page.waitForNavigation({ waitUntil: 'domcontentloaded' }), page.click(tlacitko)]); // confirm odsouhlasí page.on('dialog')
+    await Promise.all([page.waitForNavigation({ waitUntil: 'domcontentloaded' }), page.click(tlacitko)]); // potvrzovací okno odsouhlasí odpovidatNaPotvrzeni
     assert.match(page.url(), /\/crm\/firmy\?doplneni=1$/);
     await page.waitForSelector('[data-doplneni-hotovo]', { timeout: 30_000 }); // běžící stránka se po konci obnoví sama
     const hlaska = await page.$eval('[data-doplneni-hotovo]', el => el.textContent.replace(/\s+/g, ' '));

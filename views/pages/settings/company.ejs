@@ -148,7 +148,7 @@
     <% } %>
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
       <a href="/nastaveni/firma/disk/google/pripojit" class="btn btn-outline btn-sm"><%= zapisNaDisk.chyba ? 'Připojit Google účet znovu' : 'Připojit jiný účet' %></a>
-      <form method="post" action="/nastaveni/firma/disk/google/odpojit" onsubmit="return confirm('Odpojit Google účet? Nové faktury se přestanou nahrávat na Disk.')">
+      <form method="post" action="/nastaveni/firma/disk/google/odpojit" data-potvrdit="Odpojit Google účet? Nové faktury se přestanou nahrávat na Disk.">
         <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);">Odpojit</button>
       </form>
     </div>

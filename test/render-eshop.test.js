@@ -132,7 +132,7 @@ test('poptávky: hodnoty jako text, adresa formuláře s ukázkou, klíč mimo f
   assert.ok(html.includes('https://one.example.invalid/api/formular/Klic_formulare-0123456789'), 'adresa pro action');
   assert.ok(html.includes('&lt;form action=&#34;https://one.example.invalid/api/formular/Klic_formulare-0123456789&#34; method=&#34;post&#34;&gt;')
     || html.includes('&lt;form action=&quot;https://one.example.invalid/api/formular/Klic_formulare-0123456789&quot; method=&quot;post&quot;&gt;'), 'ukázka je escapovaná');
-  assert.match(html, /action="\/nastaveni\/eshopy\/7\/poptavky\/klic"[^>]*onsubmit="return confirm\('Obnovit klíč\?/, 'obnovení klíče se potvrzuje');
+  assert.match(html, /action="\/nastaveni\/eshopy\/7\/poptavky\/klic"[^>]*data-potvrdit="Obnovit klíč\?/, 'obnovení klíče se potvrzuje');
   assert.ok(html.includes('>Obnovit klíč</button>'));
 
   const bezKlice = await vykresli('poptavky', {
@@ -143,7 +143,7 @@ test('poptávky: hodnoty jako text, adresa formuláře s ukázkou, klíč mimo f
   assert.match(bezKlice, /<div class="pole-hodnota pole-hodnota-blok">Žádná<\/div>/);
   assert.match(bezKlice, /<div class="pole-hodnota">Bez e-mailu<\/div>/);
   assert.ok(bezKlice.includes('>Vygenerovat klíč</button>'));
-  assert.ok(!bezKlice.includes('onsubmit="return confirm(\'Obnovit klíč'), 'první klíč se nepotvrzuje');
+  assert.ok(!bezKlice.includes('data-potvrdit="Obnovit klíč'), 'první klíč se nepotvrzuje');
 });
 
 test('poptávky: automatické rozesílání pletařkám jen u e-shopu s výrobními kroky', async () => {

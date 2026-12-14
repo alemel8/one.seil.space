@@ -41,7 +41,7 @@
           <button type="submit" id="fotoSaveBtn" class="btn btn-primary btn-sm" style="display:none;">Uložit fotku</button>
         </form>
         <% if (user.photo) { %>
-        <form method="post" action="/profil/foto/smazat" onsubmit="return confirm('Smazat profilovou fotku?')">
+        <form method="post" action="/profil/foto/smazat" data-potvrdit="Smazat profilovou fotku?">
           <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);">Smazat fotku</button>
         </form>
         <% } %>

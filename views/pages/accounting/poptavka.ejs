@@ -55,7 +55,7 @@
   <div class="page-header-akce">
     <a href="<%= CESTA %>" class="btn btn-outline" data-zpet>← Na přijaté poptávky</a>
     <% if (!nelzeSmazat) { %>
-    <form method="post" action="<%= url %>/smazat" class="jen-zobrazeni" data-potvrdit="<%= potvrzeniSmazani %>" onsubmit="return confirm(this.dataset.potvrdit)">
+    <form method="post" action="<%= url %>/smazat" class="jen-zobrazeni" data-potvrdit="<%= potvrzeniSmazani %>">
       <button type="submit" class="btn btn-outline" style="color:var(--danger);">Smazat</button>
     </form>
     <% } %>
@@ -160,7 +160,7 @@
               <a href="/doklady/priloha/<%= f.id %>?download=1" class="btn btn-ghost btn-sm" title="Stáhnout" aria-label="Stáhnout <%= f.original_name %>">↓</a>
             <% } %>
             <form method="post" action="<%= url %>/prilohy/<%= f.id %>/smazat" class="jen-zobrazeni"
-                  data-potvrdit="Smazat přílohu <%= f.original_name %>? Akce nejde vrátit." onsubmit="return confirm(this.dataset.potvrdit)">
+                  data-potvrdit="Smazat přílohu <%= f.original_name %>? Akce nejde vrátit.">
               <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);" aria-label="Smazat přílohu <%= f.original_name %>" title="Smazat">✕</button>
             </form>
           </li>
@@ -219,10 +219,10 @@
           <% } %>
 
           <% if (smiCrm) { %>
-          <form method="get" action="<%= url %>#crm" class="pop-hledat" role="search">
+          <form method="get" action="<%= url %>#crm" class="pop-hledat" data-filtr data-filtr-bez-pameti role="search">
             <input type="search" name="hledatKontakt" value="<%= hledatKontakt %>" class="form-control" minlength="2" maxlength="100"
                    placeholder="Najít kontakt: jméno, e-mail, telefon, firma" aria-label="Najít kontakt v CRM">
-            <button type="submit" class="btn btn-outline btn-sm">Hledat</button>
+            <noscript><button type="submit" class="btn btn-outline btn-sm">Hledat</button></noscript>
           </form>
           <% if (hledatKontakt.length >= 2) { %>
             <% if (!nalezeneKontakty.length) { %>
@@ -460,7 +460,7 @@
         <% if (lzeVybrat || lzeZnovu || lzeOdpovedet) { %>
         <div class="pop-osloveni-akce">
           <% if (lzeVybrat) { %>
-          <form method="post" action="<%= url %>/pletarky/<%= o.id %>/vybrat" data-potvrdit="<%= potvrzeniVyberu %>" onsubmit="return confirm(this.dataset.potvrdit)">
+          <form method="post" action="<%= url %>/pletarky/<%= o.id %>/vybrat" data-potvrdit="<%= potvrzeniVyberu %>">
             <button type="submit" class="btn <%= o.stav === 'nabidla' ? 'btn-primary' : 'btn-outline' %> btn-sm">Vybrat</button>
           </form>
           <% } %>
@@ -508,8 +508,7 @@
     <div class="pop-rozeslat">
       <% if (kandidatu) { %>
       <form method="post" action="<%= url %>/pletarky/rozeslat"
-            data-potvrdit="Rozeslat poptávku <%= p.cislo %> pletařkám, které ji ještě nedostaly<%= locals.kandidatuZrusenych ? ' nebo jim byla zrušena' : '' %> (<%= kandidatu %>)? E-mail se zadáním odejde hned. Z poznámky zákazníka odstraníme e-maily, telefony a jeho údaje napsané jako v poptávce; jméno v jiném tvaru (třeba Novákové) nepoznáme, poznámku proto nejdřív zkontrolujte."
-            onsubmit="return confirm(this.dataset.potvrdit)">
+            data-potvrdit="Rozeslat poptávku <%= p.cislo %> pletařkám, které ji ještě nedostaly<%= locals.kandidatuZrusenych ? ' nebo jim byla zrušena' : '' %> (<%= kandidatu %>)? E-mail se zadáním odejde hned. Z poznámky zákazníka odstraníme e-maily, telefony a jeho údaje napsané jako v poptávce; jméno v jiném tvaru (třeba Novákové) nepoznáme, poznámku proto nejdřív zkontrolujte.">
         <button type="submit" class="btn btn-outline btn-sm">Rozeslat pletařkám (<%= kandidatu %>)</button>
       </form>
       <span class="sekundarni">Jen těm, které poptávku ještě nedostaly. Rozesílá se na pozadí, výsledek uvidíte tady po obnovení stránky.</span>

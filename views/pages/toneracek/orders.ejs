@@ -108,8 +108,7 @@
   </div>
 </div>
 <% if (shop) { %>
-<form id="formExpedice" method="post" action="/ucetnictvi/objednavky/expedice"
-      onsubmit="return confirm('Odešle skladu e-mail se všemi zaplacenými objednávkami, které ještě nedostal. Pokračovat?')">
+<form id="formExpedice" method="post" action="/ucetnictvi/objednavky/expedice" data-potvrdit="Odešle skladu e-mail se všemi zaplacenými objednávkami, které ještě nedostal. Pokračovat?">
   <input type="hidden" name="shop_id" value="<%= shop.id %>">
 </form>
 <% } %>
@@ -218,7 +217,8 @@
 <div id="vyberLista" class="hromadna-lista" style="display:none;" aria-live="polite">
   <strong id="vyberPocet"></strong>
   <span class="sekundarni" style="margin-right:auto;">Výběr platí jen pro tuto stránku<%= strany.pocetStran > 1 ? ` (${strany.strana} z ${strany.pocetStran})` : '' %>.</span>
-  <form id="vyberSkladForm" method="post" action="/ucetnictvi/objednavky/vybrane/expedice" style="display:inline;">
+  <form id="vyberSkladForm" method="post" action="/ucetnictvi/objednavky/vybrane/expedice" style="display:inline;"
+        data-potvrdit="Odešle skladu hned e-mail s vybranými objednávkami a štítky Zásilkovny (jeden e-mail na e-shop). Pokračovat?">
     <input type="hidden" name="zpet" value="<%= aktualniAdresa %>">
     <div data-vyber-ids></div>
     <button type="submit" class="btn btn-primary btn-sm" id="vyberSklad">Odeslat do skladu</button>
@@ -278,7 +278,7 @@
       <option value="<%= val %>" <%= skladFilter === val ? 'selected' : '' %>><%= label %></option>
     <% }); %>
   </select>
-  <button type="submit" class="btn btn-outline">Filtrovat</button>
+  <noscript><button type="submit" class="btn btn-outline">Filtrovat</button></noscript>
   <% if (filtrAktivni) { %>
     <a href="<%= odkaz() %>" class="btn btn-ghost">Zrušit filtr</a>
   <% } %>
@@ -379,6 +379,8 @@
       objednatTl.title = kObjednani === v.length ? '' : (v.length - kObjednani) + ' z výběru je už u dodavatele objednaná, nebo stornovaná';
     }
     skladTl.textContent = 'Odeslat do skladu (' + doSkladu + ')';
+    skladTl.form.dataset.potvrdit = 'Odešle skladu hned e-mail s ' + doSkladu + (doSkladu === 1 ? ' vybranou objednávkou' : ' vybranými objednávkami')
+      + ' a štítky Zásilkovny (jeden e-mail na e-shop). Pokračovat?';
     skladTl.disabled = doSkladu === 0;
     skladTl.title = doSkladu === v.length ? '' : (v.length - doSkladu) + ' z výběru do skladu nepůjde: sklad je už má, nebo nejsou zaplacené';
     stitkyTl.textContent = '↓ Štítky PDF (' + seStitkem + ')';
@@ -398,10 +400,9 @@
     obnov();
   });
 
-  document.getElementById('vyberSkladForm').addEventListener('submit', (e) => {
-    const n = vybrane().filter(c => c.dataset.sklad).length;
-    if (!confirm('Odešle skladu hned e-mail s ' + n + (n === 1 ? ' vybranou objednávkou' : ' vybranými objednávkami')
-      + ' a štítky Zásilkovny (jeden e-mail na e-shop). Pokračovat?')) { e.preventDefault(); return; }
+  // Otázku klade potvrzovací okno (public/js/potvrzeni.js) podle data-potvrdit,
+  // tenhle posluchač proběhne až po potvrzení.
+  document.getElementById('vyberSkladForm').addEventListener('submit', () => {
     skladTl.disabled = true;
     skladTl.textContent = 'Odesílám…';
   });

@@ -40,7 +40,7 @@
   <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
     <span>Napojené platformy</span>
     <% if (jeAdmin) { %>
-    <form method="post" action="/marketing/sync/spustit" style="margin:0;" onsubmit="return confirm('Stáhnout teď statistiky všech aktivních platforem? Čerpá to kvóty API.')">
+    <form method="post" action="/marketing/sync/spustit" style="margin:0;" data-potvrdit="Stáhnout teď statistiky všech aktivních platforem? Čerpá to kvóty API.">
       <input type="hidden" name="eshop" value="<%= shop.slug %>"><input type="hidden" name="platform" value="vse">
       <button type="submit" class="btn btn-outline btn-sm">Stáhnout vše teď</button>
     </form>

@@ -75,6 +75,12 @@ await fastify.register(view, {
   options: { views: path.join(projectRoot, 'views') },
 });
 
+// Metoda požadavku pro layout: stránka vykreslená odesláním formuláře (POST)
+// nesmí doplňovat zapamatovaný filtr seznamu (views/layouts/base.ejs).
+fastify.addHook('onRequest', async (request, reply) => {
+  if (reply.locals) reply.locals.metodaPozadavku = request.method;
+});
+
 await fastify.register(staticPlugin, {
   root: path.join(projectRoot, 'public'),
   prefix: '/static/',

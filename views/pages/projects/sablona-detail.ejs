@@ -22,15 +22,14 @@
     </p>
   </div>
   <div class="page-header-akce">
-    <form method="post" action="/projekty/sablony/<%= sablona.id %>/smazat" onsubmit="return confirm('Smazat šablonu? Už vystavené faktury zůstanou.');" style="display:inline;">
+    <form method="post" action="/projekty/sablony/<%= sablona.id %>/smazat" data-potvrdit="Smazat šablonu? Už vystavené faktury zůstanou." style="display:inline;">
       <button type="submit" class="btn btn-outline" style="color:var(--danger);">Smazat</button>
     </form>
     <form method="post" action="/projekty/sablony/<%= sablona.id %>/prepnout" style="display:inline;" class="jen-zobrazeni">
       <input type="hidden" name="returnTo" value="<%= urlZpet %>">
       <button type="submit" class="btn btn-outline"><%= sablona.active ? 'Pozastavit' : 'Zapnout' %></button>
     </form>
-    <form method="post" action="/projekty/sablony/<%= sablona.id %>/vystavit" style="display:inline;" class="jen-zobrazeni"
-          onsubmit="return confirm('Vystavit fakturu z této šablony hned teď? Plánované vystavení se tím neposune.');">
+    <form method="post" action="/projekty/sablony/<%= sablona.id %>/vystavit" style="display:inline;" class="jen-zobrazeni" data-potvrdit="Vystavit fakturu z této šablony hned teď? Plánované vystavení se tím neposune.">
       <button type="submit" class="btn btn-outline">Vystavit hned</button>
     </form>
     <%- include('../../includes/upravit', { formular, urlUpravit: '?upravit=1', urlZpet }) %>

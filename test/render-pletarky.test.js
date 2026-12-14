@@ -133,7 +133,7 @@ describe('detail pletařky', () => {
     const potvrzena = await detail(plna);
     assert.ok(!potvrzena.includes('/potvrdit-email'), 'potvrzený e-mail už tlačítko nemá (vypnout nejde)');
     const nepotvrzena = await detail(prazdna);
-    assert.match(nepotvrzena, /<form method="post" action="\/crm\/pletarky\/pletarka02\/potvrdit-email"[\s\S]*?onsubmit="return confirm\(this\.dataset\.potvrdit\)">\s*<button type="submit" class="btn btn-outline btn-sm">Potvrdit e-mail ručně<\/button>/);
+    assert.match(nepotvrzena, /<form method="post" action="\/crm\/pletarky\/pletarka02\/potvrdit-email"[\s\S]*?data-potvrdit="[^"]*">\s*<button type="submit" class="btn btn-outline btn-sm">Potvrdit e-mail ručně<\/button>/);
     // Slevu zapíná jen potvrzení adresy v e-shopu, ruční potvrzení v One SEIL ne.
     assert.ok(!nepotvrzena.includes('zapne slevu'), 'ruční potvrzení neslibuje slevu');
     assert.ok(nepotvrzena.includes('Slevu v e-shopu to nezapne, tu zapíná jen potvrzení adresy v e-shopu.'));
@@ -141,10 +141,10 @@ describe('detail pletařky', () => {
 
     // Pozvánka jen spolupracující pletařce (plna je Nespolupracuje).
     const spolupracujici = await detail({ ...plna, stav: 'spolupracuje' });
-    assert.match(spolupracujici, /<form method="post" action="\/crm\/pletarky\/pletarka01\/pozvanka" data-potvrdit="Poslat na testovaci\.pletarka@pletarky-test\.cz e-mail s odkazem k nastavení hesla\?[^"]*" onsubmit="return confirm\(this\.dataset\.potvrdit\)">/);
+    assert.match(spolupracujici, /<form method="post" action="\/crm\/pletarky\/pletarka01\/pozvanka" data-potvrdit="Poslat na testovaci\.pletarka@pletarky-test\.cz e-mail s odkazem k nastavení hesla\?[^"]*">/);
     assert.ok(spolupracujici.includes('Poslat pozvánku k heslu'));
 
-    assert.match(potvrzena, /<form method="post" action="\/crm\/pletarky\/pletarka01\/smazat" class="jen-zobrazeni" data-potvrdit="Smazat profil[^"]*Pletařka je vyřazená[^"]*" onsubmit="return confirm/);
+    assert.match(potvrzena, /<form method="post" action="\/crm\/pletarky\/pletarka01\/smazat" class="jen-zobrazeni" data-potvrdit="Smazat profil[^"]*Pletařka je vyřazená[^"]*">/);
     assert.ok(potvrzena.includes('>Smazat profil</button>'));
     const spolupracuje = await detail(prazdna);
     assert.match(spolupracuje, /data-potvrdit="Smazat profil pletařky\? Zákaznický účet v e-shopu zůstane\. Akce nejde vrátit\."/);

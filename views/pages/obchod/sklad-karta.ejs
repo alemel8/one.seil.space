@@ -79,7 +79,7 @@
       <li>
         <%= v.eshop %> · <span class="mono"><%= v.sku %></span><%= v.pocet > 1 ? ' (' + v.pocet + ' ks karty v jednom kusu)' : '' %>
         <form method="post" action="<%= CESTA %>/karty/<%= k.id %>/vazby/odebrat" style="display:inline;"
-              data-potvrdit="Odebrat vazbu <%= v.sku %>? Další objednávky s tímto SKU už kartu neodepíšou." onsubmit="return confirm(this.dataset.potvrdit)">
+              data-potvrdit="Odebrat vazbu <%= v.sku %>? Další objednávky s tímto SKU už kartu neodepíšou.">
           <input type="hidden" name="eshop" value="<%= v.shop_id %>">
           <input type="hidden" name="sku" value="<%= v.sku %>">
           <button type="submit" class="btn btn-ghost btn-sm">Odebrat</button>

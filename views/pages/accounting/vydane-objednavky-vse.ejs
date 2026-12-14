@@ -38,7 +38,7 @@
   <% if (strany.vlastniVelikost) { %><input type="hidden" name="velikost" value="<%= strany.naStranku %>"><% } %>
   <input type="text" name="q" value="<%= q %>" placeholder="Hledat číslo, zakázku, předmět, firmu, člověka nebo fakturu…" class="form-control"
          aria-label="Hledat číslo, zakázku, předmět, firmu, člověka nebo číslo faktury">
-  <button type="submit" class="btn btn-outline">Hledat</button>
+  <noscript><button type="submit" class="btn btn-outline">Hledat</button></noscript>
   <% if (q) { %><a href="<%= CESTA %>" class="btn btn-ghost">Zrušit filtr</a><% } %>
 </form>
 

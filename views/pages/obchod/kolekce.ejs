@@ -76,7 +76,7 @@
           <a href="<%= zde %>&upravit=<%= k.public_id %>#kolekce-<%= k.public_id %>" class="btn btn-ghost btn-sm" aria-label="Upravit kolekci <%= k.nazev %>">Upravit</a>
           <% if (!k.produktu) { %>
           <form method="post" action="<%= CESTA %>/kolekce/<%= k.public_id %>/smazat"
-                data-potvrdit="Smazat kolekci <%= k.nazev %>?" onsubmit="return confirm(this.dataset.potvrdit)">
+                data-potvrdit="Smazat kolekci <%= k.nazev %>?">
             <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);" aria-label="Smazat kolekci <%= k.nazev %>">Smazat</button>
           </form>
           <% } %>

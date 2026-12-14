@@ -108,7 +108,7 @@
 </form>
 
 <% } else if (druh === 'inventura') { %>
-<form method="get" action="<%= CESTA %>/inventura" class="obchod-filtr obchod-filtr-karet" data-filtr-inventury role="search">
+<form method="get" action="<%= CESTA %>/inventura" class="obchod-filtr obchod-filtr-karet" data-filtr data-filtr-inventury role="search">
   <label class="form-label" for="q-inventury">Hledat kartu</label>
   <input type="search" id="q-inventury" name="q" value="<%= filtr.q %>" maxlength="200" class="form-control" placeholder="kód, kód dodavatele, název nebo SKU">
   <label class="form-label" for="eshop-filtr">Karty e-shopu</label>
@@ -117,7 +117,7 @@
     <% eshopy.forEach(function (e) { %><option value="<%= e.id %>"<%= eshop === e.id ? ' selected' : '' %>><%= e.name %></option><% }) %>
   </select>
   <label class="obchod-zaskrtnuti"><input type="checkbox" name="zasoba" value="1"<%= filtr.zasoba ? ' checked' : '' %>> Jen se zásobou nebo rezervací</label>
-  <div><button type="submit" class="btn btn-outline btn-sm">Zobrazit</button></div>
+  <div><noscript><button type="submit" class="btn btn-outline btn-sm">Zobrazit</button></noscript></div>
 </form>
 <details class="card obchod-karta" data-seznam-inventury<%= vybrane && !karty.length ? ' open' : '' %>>
   <summary class="card-body"><strong>Načíst počty ze seznamu</strong> <span class="sekundarni">(tabulka, export, převod z Airtable)</span></summary>
@@ -254,9 +254,9 @@
 </form>
 
 <% } else if (druh === 'z-prodeje') { %>
-<form method="get" action="<%= CESTA %>/z-prodeje" class="obchod-filtr" data-filtr-z-prodeje>
+<form method="get" action="<%= CESTA %>/z-prodeje" class="obchod-filtr" data-filtr data-filtr-z-prodeje>
   <label class="form-label" for="eshop-z-prodeje">E-shop</label>
-  <select id="eshop-z-prodeje" name="eshop" class="form-control" onchange="this.form.submit()">
+  <select id="eshop-z-prodeje" name="eshop" class="form-control">
     <option value="">–</option>
     <% eshopy.forEach(function (e) { %><option value="<%= e.id %>"<%= eshop && eshop.id === e.id ? ' selected' : '' %>><%= e.name %></option><% }) %>
   </select>

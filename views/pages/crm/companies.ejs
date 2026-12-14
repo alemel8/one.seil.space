@@ -14,7 +14,7 @@
   <div class="page-header-akce">
     <% if (locals.kandidatuAres > 0) { %>
     <%# Hromadné doplnění z ARES (src/ares-doplneni.js): jen prázdná pole, vyplněná se nemění. %>
-    <form method="post" action="/crm/firmy/doplnit-z-ares" onsubmit="return confirm('U <%= cislo(kandidatuAres) %> <%= firem(kandidatuAres) %> s IČO chybí některý údaj. Doplnit prázdné údaje z ARES? Vyplněné se nezmění. Co ARES neuvádí (třeba spisovou značku u živnostníka), zůstane prázdné.')">
+    <form method="post" action="/crm/firmy/doplnit-z-ares" data-potvrdit="U <%= cislo(kandidatuAres) %> <%= firem(kandidatuAres) %> s IČO chybí některý údaj. Doplnit prázdné údaje z ARES? Vyplněné se nezmění. Co ARES neuvádí (třeba spisovou značku u živnostníka), zůstane prázdné.">
       <button type="submit" class="btn btn-outline" title="U firem s IČO doplní z ARES chybějící DIČ, adresu, právní formu a další údaje. Vyplněné se nemění.">Doplnit z ARES</button>
     </form>
     <% } %>
@@ -79,7 +79,7 @@
     <% sources.forEach(s => { %><option value="<%= s.source %>" <%= sourceFilter === s.source ? 'selected' : '' %>><%= s.source %></option><% }) %>
     <option value="-" <%= sourceFilter === '-' ? 'selected' : '' %>>(bez zdroje)</option>
   </select>
-  <button type="submit" class="btn btn-outline">Filtrovat</button>
+  <noscript><button type="submit" class="btn btn-outline">Filtrovat</button></noscript>
   <% if (sFiltrem) { %><a href="/crm/firmy" class="btn btn-ghost">Zrušit filtr</a><% } %>
 </form>
 

@@ -104,7 +104,7 @@ describe('smazání vydaného dokladu', { skip: PRESKOCIT }, () => {
       const formulare = html.match(/<form[^>]*\/smazat"[^>]*>/g) || [];
       assert.equal(formulare.length, 2);
       for (const f of formulare) {
-        assert.ok(f.includes('onsubmit="return confirm(this.dataset.potvrdit)"'), f);
+        assert.ok(f.includes('data-potvrdit="') && !f.includes('confirm('), f); // ptá se okno One SEIL
         assert.ok(f.includes('Doklad zůstane v POHODĚ, tam ho smažte ručně.'), f);
       }
       assert.equal((await smaz(id)).headers.get('location'), `${SEZNAM}?smazano=1`);

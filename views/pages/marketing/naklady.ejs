@@ -67,7 +67,7 @@
           <td class="sekundarni hide-mobile"><% if (n.note) { %><span class="radek-text" title="<%= n.note %>"><%= n.note %></span><% } else { %>–<% } %></td>
           <td class="sekundarni hide-mobile"><%= n.zadal || '–' %></td>
           <td style="text-align:right;">
-            <form method="post" action="/marketing/naklady/<%= n.id %>/smazat" style="display:inline;" onsubmit="return confirm('Smazat náklad?')">
+            <form method="post" action="/marketing/naklady/<%= n.id %>/smazat" style="display:inline;" data-potvrdit="Smazat náklad?">
               <input type="hidden" name="eshop" value="<%= shop.slug %>">
               <input type="hidden" name="redirect_to" value="<%= strany.aktualni %>">
               <button type="submit" class="btn btn-ghost btn-sm pole-varovani">Smazat</button>

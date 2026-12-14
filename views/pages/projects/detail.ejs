@@ -39,7 +39,7 @@
   </div>
   <div class="page-header-akce">
     <% if (!locals.omezeny) { %>
-    <form method="post" action="/projekty/<%= project.id %>/smazat" onsubmit="return confirm('Smazat projekt včetně všech podprojektů? Šablony faktur a faktury zůstanou, jen bez projektu.');" style="display:inline;">
+    <form method="post" action="/projekty/<%= project.id %>/smazat" data-potvrdit="Smazat projekt včetně všech podprojektů? Šablony faktur a faktury zůstanou, jen bez projektu." style="display:inline;">
       <button type="submit" class="btn btn-outline" style="color:var(--danger);">Smazat</button>
     </form>
     <% } %>
@@ -616,7 +616,7 @@
           <td><span class="badge badge-<%= tonStavu(f.status) %>"><%= f.status %></span></td>
           <td style="font-size:12px;color:var(--text-muted);"><% if (f.recurring_id) { %><a href="/projekty/sablony/<%= f.recurring_id %>" style="color:inherit;">Šablona</a><% } else { %><%= zdrojDokladu(f) %><% } %></td>
           <td>
-            <form method="post" action="/projekty/<%= project.id %>/faktury/<%= f.id %>/odebrat" onsubmit="return confirm('Odebrat fakturu z projektu? Faktura zůstane, jen nebude u projektu.');" style="display:inline;">
+            <form method="post" action="/projekty/<%= project.id %>/faktury/<%= f.id %>/odebrat" data-potvrdit="Odebrat fakturu z projektu? Faktura zůstane, jen nebude u projektu." style="display:inline;">
               <button type="submit" class="btn btn-ghost btn-sm" title="Odebrat z projektu">Odebrat</button>
             </form>
           </td>

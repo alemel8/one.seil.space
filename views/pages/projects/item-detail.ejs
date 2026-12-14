@@ -30,7 +30,7 @@
   <%# Omezený na podprojekty podprojekt jen prohlíží (strážce, src/rozsah-eshopu.js). %>
   <% if (!locals.omezeny) { %>
   <div class="page-header-akce">
-    <form method="post" action="/projekty/podprojekty/<%= item.id %>/smazat" onsubmit="return confirm('Smazat tento podprojekt?');" style="display:inline;">
+    <form method="post" action="/projekty/podprojekty/<%= item.id %>/smazat" data-potvrdit="Smazat tento podprojekt?" style="display:inline;">
       <button type="submit" class="btn btn-outline" style="color:var(--danger);">Smazat</button>
     </form>
     <%- include('../../includes/upravit', { formular, urlUpravit: '?upravit=1', urlZpet }) %>

@@ -24,7 +24,7 @@
   <div class="page-header-akce">
     <a href="<%= url %>#odeslani" class="btn btn-outline">← Zpět na nabídku</a>
     <% if (!prekazka) { %>
-    <form method="post" action="<%= url %>/odeslat" data-potvrdit="<%= potvrzeni %>" onsubmit="return confirm(this.dataset.potvrdit)">
+    <form method="post" action="<%= url %>/odeslat" data-potvrdit="<%= potvrzeni %>">
       <button type="submit" class="btn btn-primary">Odeslat zákazníkovi</button>
     </form>
     <% } %>

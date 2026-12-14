@@ -24,7 +24,7 @@
     <span class="retez-druh"><%= retez.dalsi.druh %></span>
     <span class="retez-duvod"><%= retez.dalsi.duvod %></span>
     <% if (a && a.metoda === 'post') { %>
-    <form method="post" action="<%= a.url %>" class="retez-akce"<% if (a.potvrdit) { %> data-potvrdit="<%= a.potvrdit %>" onsubmit="return confirm(this.dataset.potvrdit)"<% } %>>
+    <form method="post" action="<%= a.url %>" class="retez-akce"<% if (a.potvrdit) { %> data-potvrdit="<%= a.potvrdit %>"<% } %>>
       <button type="submit" class="btn btn-outline btn-sm" data-akce="<%= a.klic %>"><%= a.text %></button>
     </form>
     <% } else if (a) { %>

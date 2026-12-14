@@ -325,8 +325,7 @@
               </td>
               <td>
                 <% if (k.active) { %>
-                <form method="post" action="/nastaveni/eshopy/<%= shop.id %>/eshop-klic/<%= k.id %>/zrusit" style="display:inline;"
-                      onsubmit="return confirm('Zrušit klíč? E-shop, který ho používá, okamžitě přestane fungovat.')">
+                <form method="post" action="/nastaveni/eshopy/<%= shop.id %>/eshop-klic/<%= k.id %>/zrusit" style="display:inline;" data-potvrdit="Zrušit klíč? E-shop, který ho používá, okamžitě přestane fungovat.">
                   <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);">Zrušit</button>
                 </form>
                 <% } %>
@@ -391,8 +390,7 @@
           <% } %>
         </p>
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;">
-          <form method="post" action="/nastaveni/eshopy/<%= shop.id %>/webhook-secret"
-                onsubmit="return confirm('Vygenerovat nové tajemství? Dokud ho nevložíte do e-shopu, podání balíku i pozvánky pletařek selžou.')">
+          <form method="post" action="/nastaveni/eshopy/<%= shop.id %>/webhook-secret" data-potvrdit="Vygenerovat nové tajemství? Dokud ho nevložíte do e-shopu, podání balíku i pozvánky pletařek selžou.">
             <input type="hidden" name="akce" value="vygenerovat">
             <button type="submit" class="btn btn-outline btn-sm">Vygenerovat nové</button>
           </form>
@@ -402,8 +400,7 @@
             <button type="submit" class="btn btn-outline btn-sm">Uložit</button>
           </form>
           <% if (otiskWebhookSecret) { %>
-          <form method="post" action="/nastaveni/eshopy/<%= shop.id %>/webhook-secret"
-                onsubmit="return confirm('Smazat tajemství? One SEIL pak balíky tohoto e-shopu nepodá ani nepošle pozvánky pletařkám, dokud nenastavíte nové.')">
+          <form method="post" action="/nastaveni/eshopy/<%= shop.id %>/webhook-secret" data-potvrdit="Smazat tajemství? One SEIL pak balíky tohoto e-shopu nepodá ani nepošle pozvánky pletařkám, dokud nenastavíte nové.">
             <input type="hidden" name="akce" value="vymazat">
             <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);">Smazat</button>
           </form>
@@ -654,7 +651,7 @@
         <p style="font-size:13px;color:var(--text-muted);margin:0 0 14px;">Formulář zatím nemá klíč. Vygeneruje se při zapnutí formuláře, nebo tlačítkem níž.</p>
         <% } %>
         <form method="post" action="/nastaveni/eshopy/<%= shop.id %>/poptavky/klic" class="jen-zobrazeni"
-              <% if (adresaFormulare) { %>onsubmit="return confirm('Obnovit klíč? Stránka se starým klíčem přestane poptávky odesílat, dokud v ní adresu nezměníte.')"<% } %>>
+              <% if (adresaFormulare) { %>data-potvrdit="Obnovit klíč? Stránka se starým klíčem přestane poptávky odesílat, dokud v ní adresu nezměníte."<% } %>>
           <button type="submit" class="btn btn-outline btn-sm"><%= adresaFormulare ? 'Obnovit klíč' : 'Vygenerovat klíč' %></button>
         </form>
       </div>
@@ -757,7 +754,7 @@
                 <% } %>
                 <button type="submit" name="akce" value="ulozit" class="btn btn-outline btn-sm">Uložit</button>
                 <% if (z.potrebujeTajemstvi && z.maTajemstvi) { %>
-                <button type="submit" name="akce" value="vymazat-tajemstvi" class="btn btn-ghost btn-sm" style="color:var(--danger);" onclick="return confirm('Smazat token? Platforma se přestane stahovat.')">Smazat token</button>
+                <button type="submit" name="akce" value="vymazat-tajemstvi" class="btn btn-ghost btn-sm" style="color:var(--danger);" data-potvrdit="Smazat token? Platforma se přestane stahovat.">Smazat token</button>
                 <% } %>
               </form>
               <% if (z.zdroj) { %>
@@ -865,7 +862,7 @@
                     <input type="hidden" name="returnTo" value="/nastaveni/eshopy/<%= shop.id %>?tab=healthchecky">
                     <button type="submit" class="btn btn-ghost btn-sm"><%= c.active ? '⏸' : '▶' %></button>
                   </form>
-                  <form method="post" action="/nastaveni/healthchecky/<%= c.id %>/smazat" style="display:inline;" onsubmit="return confirm('Smazat?')">
+                  <form method="post" action="/nastaveni/healthchecky/<%= c.id %>/smazat" style="display:inline;" data-potvrdit="Smazat?">
                     <input type="hidden" name="returnTo" value="/nastaveni/eshopy/<%= shop.id %>?tab=healthchecky">
                     <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);">🗑</button>
                   </form>
@@ -896,7 +893,7 @@
               <tr>
                 <td><%= r.channel_name || '–' %></td>
                 <td>
-                  <form method="post" action="/nastaveni/notifikace/pravidlo/<%= r.id %>/smazat" style="display:inline;" onsubmit="return confirm('Smazat?')">
+                  <form method="post" action="/nastaveni/notifikace/pravidlo/<%= r.id %>/smazat" style="display:inline;" data-potvrdit="Smazat?">
                     <input type="hidden" name="returnTo" value="/nastaveni/eshopy/<%= shop.id %>?tab=healthchecky">
                     <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);">🗑</button>
                   </form>

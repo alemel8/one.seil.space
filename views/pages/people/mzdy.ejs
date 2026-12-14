@@ -12,8 +12,8 @@
       <% if (souhrn.nevyplaceno) { %> · <strong style="color:var(--warning);"><%= souhrn.nevyplaceno %> nevyplaceno</strong><% } %>
     </p>
   </div>
-  <form method="get" style="margin:0;">
-    <select name="rok" class="form-select" style="font-size:13px;padding:6px 10px;" aria-label="Rok" onchange="this.form.submit()">
+  <form method="get" data-filtr style="margin:0;">
+    <select name="rok" class="form-select" style="font-size:13px;padding:6px 10px;" aria-label="Rok">
       <% roky.forEach(function (r) { %>
         <option value="<%= r %>" <%= rok === r ? 'selected' : '' %>><%= r %></option>
       <% }) %>

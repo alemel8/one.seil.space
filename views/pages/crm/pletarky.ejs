@@ -68,7 +68,7 @@
     <input type="checkbox" name="nakupy" value="1" <%= filtry.nakupy ? 'checked' : '' %>>
     Nové (<%= NOVE_DNI %> dní) s nákupem
   </label>
-  <button type="submit" class="btn btn-outline">Filtrovat</button>
+  <noscript><button type="submit" class="btn btn-outline">Filtrovat</button></noscript>
   <% if (maFiltr) { %>
     <a href="<%= odkaz(bezFiltru) %>" class="btn btn-ghost">Zrušit filtr</a>
   <% } %>

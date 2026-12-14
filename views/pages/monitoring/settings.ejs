@@ -38,7 +38,7 @@
                   <form method="post" action="/nastaveni/healthchecky/<%= c.id %>/toggle" style="display:inline;">
                     <button type="submit" class="btn btn-ghost btn-sm"><%= c.active ? '⏸' : '▶' %></button>
                   </form>
-                  <form method="post" action="/nastaveni/healthchecky/<%= c.id %>/smazat" style="display:inline;" onsubmit="return confirm('Smazat?')">
+                  <form method="post" action="/nastaveni/healthchecky/<%= c.id %>/smazat" style="display:inline;" data-potvrdit="Smazat?">
                     <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);">🗑</button>
                   </form>
                 </td>
@@ -125,7 +125,7 @@
                 <td><%= r.threshold != null ? r.threshold + (r.event_type==='cpu_high' ? '' : ' %') : '–' %></td>
                 <td style="font-size:13px;"><%= r.channel_name || '–' %></td>
                 <td>
-                  <form method="post" action="/nastaveni/notifikace/pravidlo/<%= r.id %>/smazat" style="display:inline;" onsubmit="return confirm('Smazat?')">
+                  <form method="post" action="/nastaveni/notifikace/pravidlo/<%= r.id %>/smazat" style="display:inline;" data-potvrdit="Smazat?">
                     <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);">🗑</button>
                   </form>
                 </td>
@@ -153,7 +153,7 @@
               <div style="font-weight:600;font-size:13px;"><%= ch.name %></div>
               <div style="font-size:11px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.4px;"><%= ch.type %></div>
             </div>
-            <form method="post" action="/nastaveni/notifikace/kanal/<%= ch.id %>/smazat" onsubmit="return confirm('Smazat kanál?')">
+            <form method="post" action="/nastaveni/notifikace/kanal/<%= ch.id %>/smazat" data-potvrdit="Smazat kanál?">
               <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);">🗑</button>
             </form>
           </div>

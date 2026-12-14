@@ -21,7 +21,7 @@
     </p>
   </div>
   <div class="page-header-akce">
-    <form method="post" action="/crm/smlouvy/<%= smlouva.id %>/smazat" onsubmit="return confirm('Smazat smlouvu?');" style="display:inline;" class="jen-zobrazeni">
+    <form method="post" action="/crm/smlouvy/<%= smlouva.id %>/smazat" data-potvrdit="Smazat smlouvu?" style="display:inline;" class="jen-zobrazeni">
       <button type="submit" class="btn btn-outline" style="color:var(--danger);">Smazat</button>
     </form>
     <%- include('../../includes/upravit', { formular, urlUpravit: '?upravit=1', urlZpet }) %>

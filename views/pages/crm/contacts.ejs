@@ -38,7 +38,7 @@
     <% eshopy.forEach(e => { %><option value="<%= e.slug %>" <%= eshopFilter === e.slug ? 'selected' : '' %>>Registrovaný v <%= e.name %></option><% }) %>
   </select>
   <% } %>
-  <button type="submit" class="btn btn-outline">Filtrovat</button>
+  <noscript><button type="submit" class="btn btn-outline">Filtrovat</button></noscript>
   <% if (sFiltrem) { %><a href="/crm/kontakty" class="btn btn-ghost">Zrušit filtr</a><% } %>
 </form>
 

@@ -427,7 +427,7 @@ describe('karta Pletařky', () => {
     for (const id of [15, 16, 17]) assert.ok(!nesp.includes(`/pletarky/${id}/`), `bez akcí ${id}`);
     assert.ok(nesp.includes('/pletarky/11/vybrat"') && nesp.includes('/pletarky/11/odpoved"'));
     assert.equal((nesp.match(/už nespolupracuje/g) || []).length, 3);
-    assert.match(k, /pletarky\/11\/vybrat" data-potvrdit="Vybrat pletařku Anna &lt;i&gt;Pletařka&lt;\/i&gt;\? Ostatní, které čekají \(1\), dostanou e-mail „Zakázku jsme zadali jinde“\. Výběr nejde vrátit\." onsubmit="return confirm/);
+    assert.match(k, /pletarky\/11\/vybrat" data-potvrdit="Vybrat pletařku Anna &lt;i&gt;Pletařka&lt;\/i&gt;\? Ostatní, které čekají \(1\), dostanou e-mail „Zakázku jsme zadali jinde“\. Výběr nejde vrátit\.">/);
     assert.match(k, /pletarky\/12\/vybrat" data-potvrdit="Vybrat pletařku Pletařka 12\? Zatím neodpověděla\./);
     assert.match(k, new RegExp(`action="${CESTA}/pop1/pletarky/rozeslat"\\s+data-potvrdit="Rozeslat poptávku POP26-0007 pletařkám, které ji ještě nedostaly \\(2\\)\\?`));
     assert.ok(k.includes('Rozeslat pletařkám (2)'));

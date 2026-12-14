@@ -74,7 +74,7 @@
         <button type="submit" name="konec" value="vecer" class="btn btn-outline btn-sm">Ukončit v 18:00</button>
         <button type="submit" name="konec" value="ted" class="btn btn-outline btn-sm">Ukončit teď</button>
       </form>
-      <form method="post" action="/prace/zaznamy/<%= z.id %>/smazat" onsubmit="return confirm('Smazat toto měření?');">
+      <form method="post" action="/prace/zaznamy/<%= z.id %>/smazat" data-potvrdit="Smazat toto měření?">
         <input type="hidden" name="back" value="/prace">
         <button type="submit" class="btn btn-ghost btn-sm">🗑</button>
       </form>
@@ -133,7 +133,7 @@
             <%= z.ended_at ? hodinyMinuty(z.sekund) : 'běží' %>
           </td>
           <td>
-            <form method="post" action="/prace/zaznamy/<%= z.id %>/smazat" onsubmit="return confirm('Smazat záznam?');">
+            <form method="post" action="/prace/zaznamy/<%= z.id %>/smazat" data-potvrdit="Smazat záznam?">
               <input type="hidden" name="back" value="/prace">
               <button type="submit" class="btn btn-ghost btn-sm">🗑</button>
             </form>

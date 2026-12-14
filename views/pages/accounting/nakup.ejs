@@ -72,7 +72,7 @@
     <option value="<%= s.id %>" <%= filtry.system === String(s.id) ? 'selected' : '' %>><%= s.name %><%= s.active ? '' : ' (neaktivní)' %></option>
     <% }) %>
   </select>
-  <button type="submit" class="btn btn-outline">Hledat</button>
+  <noscript><button type="submit" class="btn btn-outline">Hledat</button></noscript>
   <% if (maFiltr) { %>
     <a href="<%= odkaz({ q: '', system: '' }) %>" class="btn btn-ghost">Zrušit filtr</a>
   <% } %>

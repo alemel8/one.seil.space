@@ -1,0 +1,283 @@
+// Filtry seznamů a potvrzovací okno v opravdovém prohlížeči (Puppeteer):
+// okamžité filtrování bez tlačítka (public/js/filtry.js), zapamatovaný filtr
+// po návratu na seznam (skript v hlavičce views/layouts/base.ejs) a okno
+// One SEIL místo systémového confirm() (public/js/potvrzeni.js).
+// Na seznamu úkolů, fixtury si test založí a uklidí.
+//
+//   DATABASE_URL=postgresql://…@127.0.0.1/… TEST_BASE_URL=http://127.0.0.1:3999 \
+//   SESSION_SECRET=<stejný jako server> node --test test/filtry-a-potvrzeni.test.js
+
+import { test, describe, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import postgres from 'postgres';
+import puppeteer from 'puppeteer';
+import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
+import { odpovidatNaPotvrzeni } from './pomocnici/potvrzeni.js';
+import { fileURLToPath } from 'node:url';
+import ejs from 'ejs';
+import { sestavMenu } from '../src/menu.js';
+import { uzivatel } from './pomocnici/render.js';
+
+const SEZNAM = '/prace/ukoly';
+const base = fileURLToPath(new URL('../views/layouts/base.ejs', import.meta.url));
+
+// Bez serveru: stránka vykreslená odesláním formuláře nese data-po-odeslani,
+// skript v hlavičce podle něj filtr nedoplní; metodu dodává server.js (reply.locals).
+test('layout: data-po-odeslani jen u stránky po POST, skripty filtrů a okna', async () => {
+  const vykresli = (metodaPozadavku) => ejs.renderFile(base, { body: '<p>obsah</p>', pageTitle: 'Test', currentPath: SEZNAM, user: uzivatel(), sestavMenu, metodaPozadavku });
+  assert.match(await vykresli('POST'), /<html lang="cs" data-theme="light" data-po-odeslani>/);
+  for (const m of ['GET', 'HEAD', undefined]) assert.match(await vykresli(m), /<html lang="cs" data-theme="light">/, String(m));
+  const html = await vykresli('GET');
+  assert.ok(html.indexOf('/static/js/potvrzeni.js') < html.indexOf('/static/js/app.js'), 'okno je hotové dřív než ostatní skripty');
+  assert.ok(html.includes('<script src="/static/js/filtry.js"></script>'));
+  assert.ok(html.indexOf("sessionStorage.getItem('seil-filtr:'") < html.indexOf('<link rel="stylesheet"'), 'doplnění filtru běží před styly');
+});
+
+describe('filtry seznamů a potvrzovací okno', { skip: PRESKOCIT }, () => {
+  const r = 'fp' + crypto.randomBytes(3).toString('hex');
+  const firma = `fp-f-${r}`;
+  const ukoly = [];
+  let sql, browser, page, session, userId;
+  let dotazy = [];
+  let odpoved = 'accept';
+  const jsChyby = [];
+
+  const pauza = (ms = 150) => new Promise(res => setTimeout(res, ms));
+  const url = () => page.evaluate(() => location.pathname + location.search);
+  const parametry = async () => Object.fromEntries(new URL(page.url()).searchParams);
+  const pocetRadku = () => page.$$eval('table.data-table tbody tr[data-href]', r => r.length);
+  // Přechod odkazem z jiné stránky, jako klik v menu: referrer je ta stránka.
+  const prejdiOdkazem = (cesta) => Promise.all([
+    page.waitForNavigation({ waitUntil: 'networkidle0' }),
+    page.evaluate((c) => { const a = document.createElement('a'); a.href = c; document.body.append(a); a.click(); }, cesta),
+  ]);
+  // Filtr nahrazuje adresu sám (location.replace), někdy dvakrát za sebou: čeká se na klid.
+  const pockejNaAdresu = async (podminka, ms = 5000) => {
+    const konec = Date.now() + ms;
+    while (Date.now() < konec) {
+      try { if (podminka(new URL(page.url()))) { await page.waitForFunction(() => document.readyState === 'complete'); return; } } catch {}
+      await pauza(50);
+    }
+    throw new Error(`adresa se nezměnila: ${page.url()}`);
+  };
+
+  before(async () => {
+    sql = postgres(lokalniDatabaze(), { max: 2, onnotice: () => {} });
+    await serverBezi();
+    const [u] = await sql`INSERT INTO users (email, password_hash, first_name, last_name, is_admin, is_active)
+      VALUES (${`fp-${r}@example.invalid`}, 'x', 'Filtr', 'Test', TRUE, TRUE) RETURNING id`;
+    userId = u.id;
+    session = await prihlas(sql, userId);
+    await sql`INSERT INTO crm_companies (id, name, company_type) VALUES (${firma}, ${`Klient ${r}`}, 'Zákazník')`;
+    for (let i = 0; i < 4; i++) {
+      const id = `fp-${r}-${i}`;
+      ukoly.push(id);
+      await sql`INSERT INTO tasks (id, code, summary, status, company_id)
+        VALUES (${id}, ${id}, ${`Úkol ${r} ${i < 2 ? 'modry' : 'zeleny'} ${i}`}, ${i === 3 ? 'in_progress' : 'todo'}, ${i < 3 ? firma : null})`;
+    }
+
+    browser = await puppeteer.launch({ headless: true });
+    page = await browser.newPage();
+    await page.setViewport({ width: 1366, height: 900 });
+    await page.setCookie({ name: 'sessionId', value: session.cookie.slice('sessionId='.length), domain: new URL(BASE).hostname, path: '/' });
+    page.on('pageerror', e => jsChyby.push(e.message));
+    await odpovidatNaPotvrzeni(page, (otazka) => { dotazy.push(otazka); return odpoved; });
+  });
+
+  after(async () => {
+    await browser?.close();
+    if (!sql) return;
+    await sql`DELETE FROM tasks WHERE id = ANY(${ukoly})`;
+    await sql`DELETE FROM crm_companies WHERE id = ${firma}`;
+    await sql`DELETE FROM session WHERE sid = ${session?.sid ?? ''}`;
+    if (userId) await sql`DELETE FROM users WHERE id = ${userId}`;
+    await sql.end();
+  });
+
+  test('filtr nemá tlačítko Filtrovat, jen v noscript', async () => {
+    const html = await (await pozadavky(session.cookie).get(SEZNAM)).text();
+    const filtr = /<form method="get" class="filtr-lista">[\s\S]*?<\/form>/.exec(html)[0];
+    assert.match(filtr, /<noscript><button type="submit" class="btn btn-outline">Filtrovat<\/button><\/noscript>/);
+    assert.equal((filtr.match(/<button/g) || []).length, 1);
+  });
+
+  test('psaní: od tří znaků hledá samo, kurzor zůstane v poli; kratší text jen Enterem', async () => {
+    await page.goto(`${BASE}${SEZNAM}`, { waitUntil: 'networkidle0' });
+    jsChyby.length = 0;
+    await page.click('.filtr-lista input[name="q"]');
+    await page.keyboard.type('fp');
+    await pauza(900);
+    assert.equal(await url(), SEZNAM, 'dva znaky nehledají');
+
+    await page.keyboard.type(r.slice(2));
+    await pockejNaAdresu(u => u.searchParams.get('q') === r);
+    assert.equal(await pocetRadku(), 4);
+    assert.deepEqual(await page.evaluate(() => [document.activeElement.name, document.activeElement.selectionStart, document.activeElement.value.length]),
+      ['q', r.length, r.length], 'kurzor na konci hledaného textu');
+
+    // Dopsané slovo (víc než tři znaky) hledá znovu a v historii mezikrok nezůstává.
+    await page.keyboard.type(' modry');
+    await pockejNaAdresu(u => u.searchParams.get('q') === `${r} modry`);
+    assert.equal(await pocetRadku(), 2);
+
+    // Smazání pole hledání zruší.
+    await page.evaluate(() => { const q = document.querySelector('.filtr-lista input[name="q"]'); q.select(); });
+    await page.keyboard.press('Backspace');
+    await pockejNaAdresu(u => u.searchParams.get('q') === '');
+
+    // Krátký text Enterem.
+    await page.click('.filtr-lista input[name="q"]');
+    await page.keyboard.type('fp');
+    await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.keyboard.press('Enter')]);
+    assert.equal((await parametry()).q, 'fp');
+    assert.deepEqual(jsChyby, []);
+  });
+
+  test('výběr v nabídce a zaškrtnutí filtrují hned', async () => {
+    await page.goto(`${BASE}${SEZNAM}?q=${r}`, { waitUntil: 'networkidle0' });
+    await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.select('.filtr-lista select[name="stav"]', 'in_progress')]);
+    assert.deepEqual(await parametry(), { q: r, klient: '', stav: 'in_progress' });
+    assert.equal(await pocetRadku(), 1);
+    await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.click('.filtr-lista label.toggle-label')]); // checkbox je skrytý pod přepínačem
+    assert.equal((await parametry()).vse, '1');
+  });
+
+  test('zapamatovaný filtr: návrat na seznam odjinud ho doplní, Zrušit filtr ho zruší', async () => {
+    await page.goto(`${BASE}${SEZNAM}?q=${r}&stav=todo`, { waitUntil: 'networkidle0' });
+    await prejdiOdkazem('/prace/dnes');
+    await prejdiOdkazem(SEZNAM);
+    await pockejNaAdresu(u => u.searchParams.get('q') === r);
+    assert.deepEqual(await parametry(), { q: r, stav: 'todo' }, 'odkaz z menu vrátí filtr');
+    assert.equal(await pocetRadku(), 3);
+
+    // Detail a „← Na úkoly“: zpět na filtrovaný seznam.
+    await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.click('table.data-table tbody tr[data-href] a.radek-odkaz')]);
+    assert.match(await url(), /^\/prace\/ukoly\/[0-9a-f]{32}$/);
+    await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.click('a[data-zpet]')]);
+    await pockejNaAdresu(u => u.pathname === SEZNAM && u.searchParams.get('q') === r);
+    assert.deepEqual(await parametry(), { q: r, stav: 'todo' });
+
+    // Hláška v adrese (saved) seznam nezná: zůstane a filtr se doplní kolem ní.
+    await prejdiOdkazem('/prace/dnes');
+    await prejdiOdkazem(`${SEZNAM}?saved=1`);
+    await pockejNaAdresu(u => u.searchParams.get('q') === r);
+    assert.deepEqual(await parametry(), { q: r, stav: 'todo', saved: '1' });
+
+    // Odkaz s částí filtru (dlaždice ?stav=todo) platí sám: hledaný text se nepřimíchá.
+    await prejdiOdkazem('/prace/dnes');
+    await prejdiOdkazem(`${SEZNAM}?stav=todo`);
+    await pauza(400);
+    assert.deepEqual(await parametry(), { stav: 'todo' });
+
+    // Odkaz s jiným výběrem filtr nepřepíše.
+    await prejdiOdkazem('/prace/dnes');
+    await prejdiOdkazem(`${SEZNAM}?stav=in_progress`);
+    await pauza(400);
+    assert.deepEqual(await parametry(), { stav: 'in_progress' });
+
+    // Zrušit filtr (odkaz na tutéž stránku) filtr zruší i v paměti.
+    await page.goto(`${BASE}${SEZNAM}?q=${r}`, { waitUntil: 'networkidle0' });
+    await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.click('.filtr-lista a.btn-ghost')]);
+    await pauza(300);
+    assert.equal(await url(), SEZNAM);
+    await prejdiOdkazem('/prace/dnes');
+    await prejdiOdkazem(SEZNAM);
+    await pauza(300);
+    assert.equal(await url(), SEZNAM, 'po zrušení se nic nedoplní');
+  });
+
+  test('adresa napsaná ručně filtr doplní, Zpět ani F5 adresu nemění', async () => {
+    await page.goto(`${BASE}${SEZNAM}?q=${r}`, { waitUntil: 'networkidle0' });
+    await prejdiOdkazem('/prace/dnes');
+    await page.goto(`${BASE}${SEZNAM}`, { waitUntil: 'networkidle0' }); // bez referreru: doplní
+    await pockejNaAdresu(u => u.searchParams.get('q') === r);
+    await page.goBack({ waitUntil: 'networkidle0' });
+    assert.equal(await url(), '/prace/dnes', 'nahrazená adresa nepřidala krok do historie');
+    // F5 na seznamu bez filtru (po Zrušit filtr) nic nedoplní, i když paměť je.
+    await page.goto(`${BASE}${SEZNAM}?q=${r}`, { waitUntil: 'networkidle0' });
+    await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.click('.filtr-lista a.btn-ghost')]);
+    await page.evaluate((q) => sessionStorage.setItem('seil-filtr:/prace/ukoly', JSON.stringify({ d: `q=${q}`, k: ['q'] })), r);
+    await page.reload({ waitUntil: 'networkidle0' });
+    await pauza(300);
+    assert.equal(await url(), SEZNAM);
+    const get = await (await pozadavky(session.cookie).get(SEZNAM)).text();
+    assert.ok(!/<html[^>]*data-po-odeslani/.test(get), 'GET nemá data-po-odeslani');
+  });
+
+  test('rozepsaný formulář na stránce: změna filtru se nejdřív zeptá, Zpět vrátí výběr', async () => {
+    await page.goto(`${BASE}${SEZNAM}?q=${r}`, { waitUntil: 'networkidle0' });
+    await page.click('[data-modal-open="modalUkol"]');
+    await pauza(300);
+    await page.type('#modalUkol input[name="summary"]', 'Rozepsaný úkol');
+    await page.click('#modalUkol [data-modal-close]');
+    await pauza(300);
+    dotazy = [];
+    odpoved = 'dismiss';
+    await page.select('.filtr-lista select[name="stav"]', 'in_progress');
+    await pauza(600);
+    assert.deepEqual(dotazy, ['Zahodit rozepsané? Změna filtru načte stránku znovu a vyplněné údaje nebo vybrané řádky se ztratí.']);
+    assert.deepEqual(await parametry(), { q: r }, 'po Zpět se nefiltruje');
+    assert.equal(await page.$eval('.filtr-lista select[name="stav"]', s => s.value), '', 'výběr se vrátil');
+
+    odpoved = 'accept';
+    await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.select('.filtr-lista select[name="stav"]', 'in_progress')]);
+    assert.equal((await parametry()).stav, 'in_progress');
+    assert.equal(dotazy.length, 2);
+  });
+
+  test('potvrzovací okno: nadpis a text z otázky, popisek z tlačítka, Zpět i Esc nic neodešlou', async () => {
+    await page.goto(`${BASE}/prace/dnes`, { waitUntil: 'networkidle0' });
+    await page.evaluate(() => {
+      const f = document.createElement('form');
+      f.method = 'get';
+      f.action = '/prace/ukoly';
+      f.setAttribute('data-potvrdit', 'Smazat zkušební záznam? Akce nejde vrátit.');
+      f.innerHTML = '<input type="hidden" name="q" value="z-formulare"><button type="submit" name="tlacitko" value="smazat" class="btn btn-danger" id="zkusebni">🗑 Smazat</button>';
+      document.querySelector('main').append(f);
+    });
+    dotazy = [];
+    odpoved = 'dismiss';
+    await page.click('#zkusebni');
+    await pauza(400);
+    assert.deepEqual(dotazy, ['Smazat zkušební záznam? Akce nejde vrátit.']);
+    assert.equal(new URL(page.url()).pathname, '/prace/dnes', 'Zpět nic neodeslalo');
+
+    odpoved = 'accept';
+    await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.click('#zkusebni')]);
+    assert.deepEqual(await parametry(), { q: 'z-formulare', tlacitko: 'smazat' }, 'odešle se se stejným tlačítkem');
+  });
+
+  // Nová stránka bez pomocníka testu: okno se ovládá klávesnicí jako člověk.
+  test('vzhled okna: nebezpečná akce červeně, otázka bez vysvětlení, Esc zruší, Enter potvrdí', async () => {
+    const p2 = await browser.newPage();
+    try {
+      await p2.setViewport({ width: 1366, height: 900 });
+      await p2.setCookie({ name: 'sessionId', value: session.cookie.slice('sessionId='.length), domain: new URL(BASE).hostname, path: '/' });
+      await p2.goto(`${BASE}/prace/dnes`, { waitUntil: 'networkidle0' });
+      const stav = () => p2.evaluate(() => {
+        const o = document.querySelector('dialog.potvrzeni');
+        return o && {
+          open: o.open,
+          nadpis: o.querySelector('.potvrzeni-nadpis').textContent,
+          text: o.querySelector('.potvrzeni-text').hidden ? null : o.querySelector('.potvrzeni-text').textContent,
+          ano: o.querySelector('.potvrzeni-tlacitka .btn:last-child').textContent,
+          trida: o.querySelector('.potvrzeni-tlacitka .btn:last-child').className,
+          fokus: document.activeElement === o.querySelector('.potvrzeni-tlacitka .btn:last-child'),
+        };
+      });
+      await p2.evaluate(() => { window.__v = window.seilPotvrdit('Objednávka se zařadí do expedice. Pokračovat?'); });
+      assert.deepEqual(await stav(), { open: true, nadpis: 'Pokračovat?', text: 'Objednávka se zařadí do expedice.', ano: 'Potvrdit', trida: 'btn btn-primary', fokus: true });
+      await p2.keyboard.press('Escape');
+      assert.equal(await p2.evaluate(() => window.__v), false);
+      assert.equal((await stav()).open, false);
+
+      await p2.evaluate(() => { window.__v = window.seilPotvrdit('Smazat poznámku?'); });
+      assert.deepEqual(await stav(), { open: true, nadpis: 'Smazat poznámku?', text: null, ano: 'Potvrdit', trida: 'btn btn-danger', fokus: true });
+      await p2.keyboard.press('Enter');
+      assert.equal(await p2.evaluate(() => window.__v), true);
+    } finally {
+      await p2.close();
+    }
+  });
+});

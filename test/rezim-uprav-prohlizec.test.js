@@ -18,6 +18,7 @@ import postgres from 'postgres';
 import puppeteer from 'puppeteer';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi, prihlas } from './pomocnici/server.js';
 import { verejna } from './pomocnici/verejne.js';
+import { odpovidatNaPotvrzeni } from './pomocnici/potvrzeni.js';
 
 describe('režim úprav v prohlížeči', { skip: PRESKOCIT }, () => {
   const r = crypto.randomBytes(3).toString('hex');
@@ -82,6 +83,8 @@ describe('režim úprav v prohlížeči', { skip: PRESKOCIT }, () => {
     page.on('pageerror', e => jsChyby.push(e.message));
     page.on('request', q => { if (q.method() === 'POST') pozadavkyPost.push(q.url()); });
     page.on('dialog', async d => { dialogy.push(d.type()); await (odpoved === 'accept' ? d.accept() : d.dismiss()); });
+    // Zahodit neuložené změny a přepsání cizí změny se ptají oknem One SEIL; v seznamu je jako 'confirm'.
+    await odpovidatNaPotvrzeni(page, () => { dialogy.push('confirm'); return odpoved; });
   });
 
   after(async () => {

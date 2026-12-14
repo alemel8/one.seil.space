@@ -62,7 +62,7 @@
   <% if (tab !== vychoziZalozka) { %><input type="hidden" name="tab" value="<%= tab %>"><% } %>
   <% if (strany.vlastniVelikost) { %><input type="hidden" name="velikost" value="<%= strany.naStranku %>"><% } %>
   <input type="text" name="q" value="<%= filtry.q %>" placeholder="Hledat číslo nabídky či poptávky, jméno, e-mail, telefon…" class="form-control" aria-label="Hledat číslo nabídky nebo poptávky, jméno, e-mail, telefon, firmu nebo název">
-  <button type="submit" class="btn btn-outline">Hledat</button>
+  <noscript><button type="submit" class="btn btn-outline">Hledat</button></noscript>
   <% if (maFiltr) { %>
     <a href="<%= odkaz({ q: '' }) %>" class="btn btn-ghost">Zrušit hledání</a>
   <% } %>

@@ -134,7 +134,7 @@
       <option value="vse" <%= filtr.zavaznostKlic === 'vse' ? 'selected' : '' %>>Vše včetně informací</option>
     </select>
     <input type="text" name="hledat" value="<%= filtr.hledat %>" placeholder="Hledat kód nebo název…" class="form-control" aria-label="Hledat kód nebo název" style="flex:1;min-width:180px;">
-    <button type="submit" class="btn btn-outline">Filtrovat</button>
+    <noscript><button type="submit" class="btn btn-outline">Filtrovat</button></noscript>
     <% if (maFiltr) { %><a href="/marketing/feedy<%- dotaz(shop) %>" class="btn btn-ghost">Zrušit filtr</a><% } %>
   </form>
   <div class="table-wrapper" style="border:none;border-radius:0;">

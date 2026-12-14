@@ -121,7 +121,7 @@
                 </form>
                 <% } %>
               <% } %>
-              <form method="post" action="<%= akce %>/<%= z.id %>/smazat" onsubmit="return confirm('Smazat záznam interakce?');" style="display:inline;margin-left:auto;">
+              <form method="post" action="<%= akce %>/<%= z.id %>/smazat" data-potvrdit="Smazat záznam interakce?" style="display:inline;margin-left:auto;">
                 <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);">Smazat</button>
               </form>
             </div>

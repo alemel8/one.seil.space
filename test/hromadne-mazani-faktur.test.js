@@ -83,9 +83,12 @@ describe('hromadné mazání faktur', { skip: PRESKOCIT }, () => {
       const html = await (await jednatel.get(seznam)).text();
       const form = html.match(/<form id="bulkSmazatForm"[^>]*>/)?.[0] || '';
       assert.ok(form.includes(`action="${seznam}/smazat-vybrane"`), seznam);
-      assert.ok(form.includes('onsubmit="return bulkPotvrditSmazani()"'), 'vždy se zeptá');
+      // Ptá se okno One SEIL (public/js/potvrzeni.js); otázku podle výběru obnovuje bulkUpdate().
+      assert.match(form, /data-potvrdit="Opravdu smazat vybrané [^"]+"/, 'vždy se zeptá');
+      assert.ok(!form.includes('confirm('));
       assert.ok(html.includes(`name="navrat" value="${seznam}"`));
-      assert.ok(html.includes('function bulkPotvrditSmazani()'));
+      assert.ok(html.includes('function bulkOtazkaSmazani()'));
+      assert.ok(html.includes("setAttribute('data-potvrdit', bulkOtazkaSmazani())"));
       for (const jiny of [spravce, clen]) assert.ok(!(await (await jiny.get(seznam)).text()).includes('smazat-vybrane'), seznam);
     }
     const vydana = await faktura();

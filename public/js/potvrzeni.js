@@ -1,0 +1,219 @@
+// Potvrzovací okno ve vzhledu One SEIL místo systémového confirm().
+//
+// Deklarativně: atribut data-potvrdit s otázkou na formuláři, na tlačítku
+// formuláře nebo na odkazu. Odeslání (i Enterem) nebo klik se zastaví, ukáže
+// se okno a teprve po potvrzení formulář odejde se stejným tlačítkem (jeho
+// name a value), případně se otevře odkaz. Otázka na tlačítku má přednost
+// před otázkou formuláře; prázdný atribut se neptá.
+//
+//   <form method="post" action="…/smazat" data-potvrdit="Smazat poznámku?">
+//   <button name="akce" value="skryt" data-potvrdit="Skrýt vybrané záznamy?">
+//
+// Ze skriptu: seilPotvrdit(otazka, volby) vrátí Promise<boolean>.
+//   volby.nadpis       vlastní nadpis (jinak se odvodí z otázky)
+//   volby.ano          popisek potvrzovacího tlačítka (jinak z tlačítka, které
+//                      akci spustilo, nebo „Potvrdit“)
+//   volby.nebezpecne   červené tlačítko (jinak podle třídy btn-danger a slov
+//                      jako smazat, zrušit, odebrat)
+//   volby.prvek        tlačítko nebo odkaz, který akci spustil
+// Atributy data-potvrdit-nadpis a data-potvrdit-ano dělají totéž v šabloně.
+//
+// Nadpis a text: otázka „Smazat šablonu? Už vystavené faktury zůstanou.“ dá
+// nadpis „Smazat šablonu?“ a pod ním vysvětlení. „Objednávka se zařadí do
+// expedice. Pokračovat?“ dá nadpis „Pokračovat?“. Jiné tvary zůstanou celé
+// v nadpisu.
+//
+// Odeslání se zastavuje ve fázi zachycení na dokumentu, takže inline onsubmit
+// formuláře (zamknutí tlačítka) a ostatní posluchače proběhnou až po potvrzení.
+// Okno je <dialog> v horní vrstvě: leží i nad otevřeným modalem a stránka pod
+// ním nejde ovládat. Esc a klik vedle okna akci zruší a Esc se nedostane
+// k modalům ani k režimu úprav.
+(function () {
+  'use strict';
+
+  const NEBEZPECNA_SLOVA = /smaz|odstran|odebr|vymaz|zruš|zahod|odpoj|ukonč|deaktiv|vypn|zastav|přepsat|přepiš/i;
+
+  let okno = null;
+  let prvky = null;
+  let vysledek = null;   // resolve čekajícího slibu
+  let predtimFokus = null;
+  // Okno otevřené právě teď: Esc, který ho otevřel (Zrušit úpravy klávesou,
+  // upravy.js), by ho prohlížeč po doběhnutí události hned zavřel jako cancel.
+  let cerstve = false;
+
+  function zalozOkno() {
+    okno = document.createElement('dialog');
+    okno.className = 'potvrzeni';
+    okno.setAttribute('role', 'alertdialog');
+    okno.setAttribute('aria-modal', 'true');
+    okno.setAttribute('aria-labelledby', 'potvrzeniNadpis');
+    okno.setAttribute('aria-describedby', 'potvrzeniText');
+
+    const obsah = document.createElement('div');
+    obsah.className = 'potvrzeni-obsah';
+    const ikona = document.createElement('span');
+    ikona.className = 'potvrzeni-ikona';
+    ikona.setAttribute('aria-hidden', 'true');
+    const texty = document.createElement('div');
+    texty.className = 'potvrzeni-texty';
+    const nadpis = document.createElement('h2');
+    nadpis.className = 'potvrzeni-nadpis';
+    nadpis.id = 'potvrzeniNadpis';
+    const text = document.createElement('p');
+    text.className = 'potvrzeni-text';
+    text.id = 'potvrzeniText';
+    texty.append(nadpis, text);
+    obsah.append(ikona, texty);
+
+    const tlacitka = document.createElement('div');
+    tlacitka.className = 'potvrzeni-tlacitka';
+    const ne = document.createElement('button');
+    ne.type = 'button';
+    ne.className = 'btn btn-outline';
+    ne.textContent = 'Zpět';
+    const ano = document.createElement('button');
+    ano.type = 'button';
+    ano.className = 'btn btn-primary';
+    tlacitka.append(ne, ano);
+
+    okno.append(obsah, tlacitka);
+    document.body.append(okno);
+    prvky = { ikona, nadpis, text, ne, ano };
+
+    ne.addEventListener('click', () => zavri(false));
+    ano.addEventListener('click', () => zavri(true));
+    // Klik na pozadí (::backdrop patří k dialogu), ne do okna.
+    okno.addEventListener('click', e => { if (e.target === okno) zavri(false); });
+    // Esc: dialog by se zavřel sám (událost cancel), výsledek ale musí dostat slib.
+    okno.addEventListener('cancel', e => { e.preventDefault(); if (!cerstve) zavri(false); });
+    // Tab zůstává mezi dvěma tlačítky (showModal fokus z okna nepustí do stránky,
+    // ale do adresního řádku ano).
+    okno.addEventListener('keydown', e => {
+      if (e.key !== 'Tab') return;
+      e.preventDefault();
+      (document.activeElement === ano ? ne : ano).focus();
+    });
+  }
+
+  // Esc v otevřeném okně nesmí dojít k modalům (app.js) ani k režimu úprav (upravy.js).
+  // Podržený Enter (opakování stisku, kterým se formulář odeslal) okno nepotvrdí.
+  window.addEventListener('keydown', e => {
+    if (!okno?.open) return;
+    if (e.key === 'Enter' && e.repeat) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+    if (e.key !== 'Escape') return;
+    e.stopImmediatePropagation();
+    e.preventDefault();
+    zavri(false);
+  }, true);
+
+  function zavri(ok) {
+    if (!okno?.open) return;
+    okno.close();
+    const r = vysledek;
+    vysledek = null;
+    if (predtimFokus?.isConnected) predtimFokus.focus({ preventScroll: true });
+    predtimFokus = null;
+    r?.(ok);
+  }
+
+  /** Nadpis a vysvětlení z jedné otázky (viz hlavička souboru). */
+  function rozdel(otazka) {
+    const t = String(otazka || '').replace(/\s+/g, ' ').trim();
+    const prvni = t.indexOf('? ');
+    if (prvni > 0) return { nadpis: t.slice(0, prvni + 1), text: t.slice(prvni + 2) };
+    const m = /^(.*[.!])\s+(\p{Lu}[^.?!]*\?)$/u.exec(t);
+    if (m) return { nadpis: m[2], text: m[1] };
+    return { nadpis: t, text: '' };
+  }
+
+  /** Popisek tlačítka, které akci spustilo, bez ikon na začátku; dlouhý nebo bez slov se nepoužije. */
+  function popisekPrvku(el) {
+    if (!el || el.tagName === 'FORM') return '';
+    // Tlačítko jen s ikonou (✕, ■) má popisek v aria-label nebo title.
+    for (const surovy of [el.getAttribute('data-potvrdit-ano'), el.textContent, el.value, el.getAttribute('aria-label'), el.title]) {
+      const t = String(surovy || '').replace(/\s+/g, ' ').trim().replace(/^[^\p{L}\p{N}]+/u, '');
+      if (t && t.length <= 32 && /\p{L}{2,}/u.test(t)) return t;
+    }
+    return '';
+  }
+
+  function seilPotvrdit(otazka, volby = {}) {
+    if (typeof HTMLDialogElement !== 'function') return Promise.resolve(window.confirm(otazka));
+    if (!okno) zalozOkno();
+    if (okno.open) return Promise.resolve(false); // druhá otázka během první se nepoloží
+
+    const { prvek } = volby;
+    const casti = rozdel(otazka);
+    const vlastniNadpis = volby.nadpis || prvek?.getAttribute?.('data-potvrdit-nadpis') || '';
+    const nadpis = vlastniNadpis || casti.nadpis;
+    const text = vlastniNadpis ? String(otazka || '').trim() : casti.text;
+    const ano = volby.ano || popisekPrvku(prvek) || 'Potvrdit';
+    const nebezpecne = volby.nebezpecne ?? (
+      !!prvek?.classList?.contains('btn-danger') || /danger/.test(prvek?.getAttribute?.('style') || '')
+      || NEBEZPECNA_SLOVA.test(`${nadpis} ${volby.ano || popisekPrvku(prvek)}`)
+    );
+
+    prvky.nadpis.textContent = nadpis;
+    prvky.text.textContent = text;
+    prvky.text.hidden = !text;
+    if (text) okno.setAttribute('aria-describedby', 'potvrzeniText'); else okno.removeAttribute('aria-describedby');
+    prvky.ano.textContent = ano;
+    prvky.ano.className = `btn ${nebezpecne ? 'btn-danger' : 'btn-primary'}`;
+    okno.classList.toggle('potvrzeni-nebezpecne', nebezpecne);
+    prvky.ikona.textContent = nebezpecne ? '!' : '?';
+
+    predtimFokus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    okno.showModal();
+    prvky.ano.focus();
+    cerstve = true;
+    setTimeout(() => { cerstve = false; }, 0);
+    return new Promise(resolve => { vysledek = resolve; });
+  }
+  window.seilPotvrdit = seilPotvrdit;
+
+  // ── Formuláře s data-potvrdit ─────────────────────────────
+  const potvrzene = new WeakSet(); // formulář smí jednou projít bez otázky
+  const otazkaPrvku = el => (el && el.getAttribute?.('data-potvrdit')) || '';
+
+  document.addEventListener('submit', e => {
+    const form = e.target;
+    if (!(form instanceof HTMLFormElement)) return;
+    const tlacitko = e.submitter || null;
+    const otazka = otazkaPrvku(tlacitko) || otazkaPrvku(form);
+    if (!otazka) return;
+    if (potvrzene.has(form)) { potvrzene.delete(form); return; }
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const prvek = otazkaPrvku(tlacitko) ? tlacitko : (tlacitko || form.querySelector('button:not([type=button]):not([type=reset]), input[type=submit]') || form);
+    const zdroj = otazkaPrvku(tlacitko) ? tlacitko : form;
+    seilPotvrdit(otazka, {
+      prvek,
+      nadpis: zdroj.getAttribute('data-potvrdit-nadpis') || undefined,
+      ano: zdroj.getAttribute('data-potvrdit-ano') || undefined,
+    }).then(ok => {
+      if (!ok || !form.isConnected) return;
+      potvrzene.add(form);
+      if (tlacitko && tlacitko.isConnected && tlacitko.form === form) form.requestSubmit(tlacitko);
+      else form.requestSubmit();
+      // Neplatný formulář událost submit nevyvolá: povolení nesmí zůstat na další pokus.
+      potvrzene.delete(form);
+    });
+  }, true);
+
+  // ── Odkazy s data-potvrdit ────────────────────────────────
+  document.addEventListener('click', e => {
+    const odkaz = e.target.closest?.('a[data-potvrdit]');
+    if (!odkaz || !otazkaPrvku(odkaz) || e.defaultPrevented || e.button !== 0) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    seilPotvrdit(otazkaPrvku(odkaz), {
+      prvek: odkaz,
+      nadpis: odkaz.getAttribute('data-potvrdit-nadpis') || undefined,
+      ano: odkaz.getAttribute('data-potvrdit-ano') || undefined,
+    }).then(ok => {
+      if (!ok) return;
+      if (odkaz.target === '_blank' || e.metaKey || e.ctrlKey) window.open(odkaz.href, '_blank', 'noopener');
+      else window.location.href = odkaz.href;
+    });
+  }, true);
+})();

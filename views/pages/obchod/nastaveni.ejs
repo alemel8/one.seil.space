@@ -48,7 +48,7 @@
     <% if (katalog.aktivni) { %>
     <p class="obchod-text">Katalog je zapnutý<%= katalog.aktivni_od ? ' od ' + casPraha(katalog.aktivni_od) : '' %>. Web si ho načítá a pokladna přijímá objednávky.</p>
     <form method="post" action="<%= CESTA %>/katalog"
-          data-potvrdit="Vypnout katalog e-shopu <%= shop.name %>? Web přestane dostávat katalog a pokladna odmítne nové objednávky." onsubmit="return confirm(this.dataset.potvrdit)">
+          data-potvrdit="Vypnout katalog e-shopu <%= shop.name %>? Web přestane dostávat katalog a pokladna odmítne nové objednávky.">
       <input type="hidden" name="eshop" value="<%= shop.id %>">
       <input type="hidden" name="akce" value="vypnout">
       <button type="submit" class="btn btn-outline btn-sm" data-katalog-vypnout>Vypnout katalog</button>
@@ -77,7 +77,7 @@
     <% } else { %>
     <p class="obchod-text">Když se něco pokazí (špatné ceny, chybí zboží), zastavíte tím okamžitě nové objednávky. Web dál ukazuje katalog.</p>
     <form method="post" action="<%= CESTA %>/prodej"
-          data-potvrdit="Zastavit prodej na e-shopu <%= shop.name %>? Pokladna odmítne nové objednávky, dokud prodej neobnovíte." onsubmit="return confirm(this.dataset.potvrdit)">
+          data-potvrdit="Zastavit prodej na e-shopu <%= shop.name %>? Pokladna odmítne nové objednávky, dokud prodej neobnovíte.">
       <input type="hidden" name="eshop" value="<%= shop.id %>">
       <input type="hidden" name="akce" value="zastavit">
       <button type="submit" class="btn btn-danger btn-sm" data-prodej-zastavit>Zastavit prodej</button>

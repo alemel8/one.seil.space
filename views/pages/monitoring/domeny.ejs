@@ -65,7 +65,7 @@
             </form>
           </td>
           <td>
-            <form method="post" action="/monitoring/domeny/<%= d.id %>/smazat" onsubmit="return confirm('Odebrat doménu ze seznamu? U WEDOS ji další synchronizace vrátí.');" style="display:inline;">
+            <form method="post" action="/monitoring/domeny/<%= d.id %>/smazat" data-potvrdit="Odebrat doménu ze seznamu? U WEDOS ji další synchronizace vrátí." style="display:inline;">
               <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);">Odebrat</button>
             </form>
           </td>

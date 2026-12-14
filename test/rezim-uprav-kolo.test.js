@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import postgres from 'postgres';
 import puppeteer from 'puppeteer';
+import { odpovidatNaPotvrzeni } from './pomocnici/potvrzeni.js';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi, prihlas } from './pomocnici/server.js';
 
 const IGNORUJ = new Set(['modified_at', 'updated_at', 'modified_by']);
@@ -140,6 +141,7 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
     await page.setViewport({ width: 1366, height: 900 });
     await page.setCookie({ name: 'sessionId', value: session.cookie.slice('sessionId='.length), domain: new URL(BASE).hostname, path: '/' });
     page.on('dialog', d => d.accept());
+    await odpovidatNaPotvrzeni(page, () => 'accept');
   });
 
   after(async () => {

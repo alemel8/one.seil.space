@@ -3312,6 +3312,30 @@ Přijaté a vydané faktury a účtenky mají společný filtr: `src/filtr-dokla
 - Sloupec POHODA: V POHODĚ (`pohoda_v_evidenci`), Odesláno s datem (`pohoda_exported_at`, vygenerované XML), jinak Neodesláno. Účtenky evidenci nemají, z POHODY se nenačítají.
 - Sloupec Zdroj je `source` přes `zdrojDokladu()` ze `src/stavy.js`, doklad z Disku připojený k existující faktuře ukazuje oba zdroje.
 
+### Filtry seznamů: okamžité a zapamatované (`public/js/filtry.js`)
+
+Pravidlo pro celý systém: filtr nemá tlačítko Filtrovat a po návratu na seznam drží, co bylo nastavené.
+
+- Filtr je `<form method="get" class="filtr-lista">`, jiný vzhled stejně funguje s atributem `data-filtr`. Tlačítko odeslání patří do `<noscript>` (bez JavaScriptu filtr dál funguje).
+- Výběr v nabídce, zaškrtnutí a přepínač filtrují hned. Text od tří znaků (`MIN_ZNAKU`) po krátké pauze, prázdné pole hledání zruší, Enter hledá hned i s kratším textem. Datum po delší pauze, ať se nehledá uprostřed psaní roku. Období dokladů s Vlastním rozsahem jen ukáže pole s daty.
+- Adresa se skládá jako při odeslání formuláře a nahrazuje současnou (`location.replace`): v historii nezůstává každý mezikrok psaní, Zpět z detailu vrátí seznam s filtrem. Kurzor se po načtení vrátí na konec pole, kde člověk psal; když píše dál během načítání, rozjeté načtení se zastaví a hledá se znovu.
+- Rozepsaný POST formulář jinde na stránce (počty inventury, modal Nový úkol, zaškrtnuté karty z prodeje) by nové načtení zahodilo: filtr se nejdřív zeptá, Zpět vrátí výběr ve filtru.
+- Paměť: stránka s filtrem uloží do `sessionStorage` (`seil-filtr:<cesta>`, jen tento panel prohlížeče) svůj dotaz, tedy pole filtrů, `page`, `velikost` a parametry patičky stránkování. Skript v hlavičce `views/layouts/base.ejs` ho doplní před vykreslením, když člověk přijde odjinud (menu, `← Zpět`, odkaz z detailu, ručně napsaná adresa) a adresa vlastní filtr ani stránku nemá.
+- Paměť se nepoužije: z téže stránky (Zrušit filtr, záložka, položka menu, na které člověk je: tak se filtr ruší), po F5 a Zpět/Vpřed, u stránky vykreslené odesláním formuláře (`<html data-po-odeslani>` podle `metodaPozadavku` z `src/server.js`) a když adresa nese vlastní filtr nebo stránku (dlaždice `?stav=…`, ručně psaný dotaz): platí jen ten, nic se k němu nepřimíchá. Parametry, které seznam nezná (`saved`, `smazano`), zůstanou v adrese a filtr se doplní k nim.
+- `data-filtr-bez-pameti`: filtruje okamžitě, ale nic si nepamatuje (hledání v systému, hledání kontaktu na detailu poptávky).
+
+### Potvrzovací okno (`public/js/potvrzeni.js`)
+
+Mazání a důležité kroky se potvrzují oknem ve vzhledu One SEIL, nikdy systémovým `confirm()`.
+
+- Atribut `data-potvrdit="Otázka?"` na formuláři, na tlačítku formuláře (má přednost) nebo na odkazu. Po potvrzení formulář odejde se stejným tlačítkem (`name`, `value`). Inline `onsubmit` (zamknutí tlačítka) a ostatní posluchače proběhnou až po potvrzení. Prázdný atribut se neptá, takže ho šablona může dát podmíněně.
+- Otázka „Smazat šablonu? Už vystavené faktury zůstanou.“ dá nadpis a vysvětlení, „… expedice. Pokračovat?“ nadpis „Pokračovat?“. Vlastní nadpis: `data-potvrdit-nadpis`, popisek tlačítka: `data-potvrdit-ano` (jinak text tlačítka, které akci spustilo, nebo Potvrdit).
+- Červené tlačítko a ikona u nebezpečné akce: tlačítko `btn-danger` nebo barva `danger`, nebo slova smazat, odstranit, odebrat, zrušit, odpojit, ukončit, vypnout, zastavit, přepsat.
+- Okno je `<dialog>` v horní vrstvě (i nad modalem), Esc a klik vedle akci zruší, Esc se nedostane k modalům ani k režimu úprav. Esc, který okno otevřel (Zrušit úpravy klávesou), ho nezavře.
+- Otázka závislá na výběru (hromadné mazání, odeslání do skladu) se přepisuje do `data-potvrdit` při každé změně výběru.
+- Ze skriptu: `await seilPotvrdit(otazka, { nadpis, ano, nebezpecne })` vrátí `true`/`false` (používá `public/js/upravy.js`).
+- Testy v prohlížeči: `test/pomocnici/potvrzeni.js` (`odpovidatNaPotvrzeni(page, otazka => 'accept' | 'dismiss')`) místo `page.on('dialog')`, ten dál chytá jen `beforeunload`.
+
 ### Záložky na stránkách
 
 Pruh je jediný `views/includes/zalozky.ejs`, klíč ověřuje `zalozka()` ze `src/zalozky.js`: neznámý klíč i pole z `?tab=a&tab=b` otevřou první záložku. Formulář na záložce má vlastní id a vlastní POST, který zapisuje jen své sloupce a vrací se na `?tab=X&saved=1`. Tužka musí nést `tab`, jinak se tiše vypne kontrola při Uložit.

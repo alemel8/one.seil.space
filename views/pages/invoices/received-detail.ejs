@@ -38,7 +38,7 @@
     <% } %>
     <button class="btn btn-outline" data-modal-open="modalStatus">🔄 Stav</button>
     <% if (!nelzeSmazat) { %>
-    <form method="post" action="/ucetnictvi/prijate-faktury/<%= invoice.id %>/smazat" class="jen-zobrazeni" data-potvrdit="<%= potvrzeniSmazani %>" onsubmit="return confirm(this.dataset.potvrdit)">
+    <form method="post" action="/ucetnictvi/prijate-faktury/<%= invoice.id %>/smazat" class="jen-zobrazeni" data-potvrdit="<%= potvrzeniSmazani %>">
       <button type="submit" class="btn btn-outline" style="color:var(--danger);">🗑 Smazat</button>
     </form>
     <% } %>
@@ -292,7 +292,7 @@
     <div class="card">
       <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;">
         <strong>Spárovaná bankovní transakce</strong>
-        <form method="post" action="/ucetnictvi/banka/<%= bankTx.id %>/zrusit-parovani" onsubmit="return confirm('Zrušit párování?')">
+        <form method="post" action="/ucetnictvi/banka/<%= bankTx.id %>/zrusit-parovani" data-potvrdit="Zrušit párování?">
           <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);">Zrušit párování</button>
         </form>
       </div>
@@ -335,7 +335,7 @@
               <% if (smiObjednavky) { %>
               <td style="text-align:right;">
                 <% if (n.vidi) { %>
-                <form method="post" action="/ucetnictvi/prijate-faktury/<%= invoice.id %>/objednavky/<%= encodeURIComponent(n.id) %>/odebrat" data-potvrdit="Odebrat objednávku <%= n.cislo %> z faktury? Objednávka zůstane ve Vydaných objednávkách." onsubmit="return confirm(this.dataset.potvrdit)">
+                <form method="post" action="/ucetnictvi/prijate-faktury/<%= invoice.id %>/objednavky/<%= encodeURIComponent(n.id) %>/odebrat" data-potvrdit="Odebrat objednávku <%= n.cislo %> z faktury? Objednávka zůstane ve Vydaných objednávkách.">
                   <button type="submit" class="btn btn-ghost btn-sm" data-odebrat-objednavku aria-label="Odebrat objednávku <%= n.cislo %>" title="Odebrat">✕</button>
                 </form>
                 <% } %>
@@ -462,14 +462,14 @@
         <a href="/ucetnictvi/banka?parovat=<%= invoice.id %>" class="btn btn-ghost">🔗 Spárovat s bankou</a>
         <% } %>
         <form method="post" action="/ucetnictvi/prijate-faktury/pohoda-xml" target="_blank"
-              <% if (invoice.pohoda_v_evidenci || invoice.pohoda_exported_at) { %>onsubmit="return confirm('<%= invoice.pohoda_v_evidenci ? 'Faktura už v POHODĚ je.' : 'Fakturu už jste jednou exportovali (' + fmtD(invoice.pohoda_exported_at) + ').' %> Opakovaný import ji v POHODĚ založí znovu. Pokračovat?')"<% } %>>
+              <% if (invoice.pohoda_v_evidenci || invoice.pohoda_exported_at) { %>data-potvrdit="<%= invoice.pohoda_v_evidenci ? 'Faktura už v POHODĚ je.' : 'Fakturu už jste jednou exportovali (' + fmtD(invoice.pohoda_exported_at) + ').' %> Opakovaný import ji v POHODĚ založí znovu. Pokračovat?" data-potvrdit-ano="Stáhnout XML"<% } %>>
           <input type="hidden" name="ids" value="<%= invoice.id %>">
           <button type="submit" class="btn btn-ghost">↓ POHODA XML</button>
         </form>
         <% if (nelzeSmazat) { %>
         <p style="flex-basis:100%;margin:0;font-size:12px;color:var(--text-muted);line-height:1.5;">Smazat nejde. <%= nelzeSmazat %></p>
         <% } else { %>
-        <form method="post" action="/ucetnictvi/prijate-faktury/<%= invoice.id %>/smazat" class="jen-zobrazeni" data-potvrdit="<%= potvrzeniSmazani %>" onsubmit="return confirm(this.dataset.potvrdit)">
+        <form method="post" action="/ucetnictvi/prijate-faktury/<%= invoice.id %>/smazat" class="jen-zobrazeni" data-potvrdit="<%= potvrzeniSmazani %>">
           <button type="submit" class="btn btn-ghost" style="color:var(--danger);">🗑 Smazat fakturu</button>
         </form>
         <% } %>

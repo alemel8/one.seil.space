@@ -56,7 +56,7 @@
       <% } %>
       <% if (locals.smazatPrilohu) { %>
         <form method="post" action="<%= smazatPrilohu(f) %>" class="jen-zobrazeni" style="margin:0;"
-              data-potvrdit="Smazat <%= f.original_name %>? Akce nejde vrátit." onsubmit="return confirm(this.dataset.potvrdit)">
+              data-potvrdit="Smazat <%= f.original_name %>? Akce nejde vrátit.">
           <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);" aria-label="Smazat <%= f.original_name %>" title="Smazat">✕</button>
         </form>
       <% } %>

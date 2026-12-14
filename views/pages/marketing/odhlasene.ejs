@@ -37,7 +37,7 @@
 <div class="card" style="overflow:clip;">
   <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
     <span>Odhlášené</span>
-    <form method="get" action="/marketing/rozesilky/odhlasene" style="margin:0;display:flex;gap:8px;">
+    <form method="get" action="/marketing/rozesilky/odhlasene" data-filtr style="margin:0;display:flex;gap:8px;">
       <input type="hidden" name="eshop" value="<%= shop.slug %>">
       <input type="search" name="hledat" class="form-control" value="<%= hledat %>" placeholder="Hledat e-mail" aria-label="Hledat e-mail" style="width:220px;">
     </form>
@@ -55,7 +55,7 @@
           <td class="sekundarni"><%= ZDROJE[a.zdroj] || '–' %></td>
           <td class="mono sekundarni hide-mobile"><%= datum(a.odhlaseno_at) %></td>
           <td style="text-align:right;">
-            <form method="post" action="/marketing/rozesilky/odhlasene/odebrat" style="display:inline;" onsubmit="return confirm('Zrušit odhlášení? Adresa zase začne dostávat rozesílky a e-mail po objednávce. Udělejte to jen na její výslovnou žádost.')">
+            <form method="post" action="/marketing/rozesilky/odhlasene/odebrat" style="display:inline;" data-potvrdit="Zrušit odhlášení? Adresa zase začne dostávat rozesílky a e-mail po objednávce. Udělejte to jen na její výslovnou žádost.">
               <input type="hidden" name="eshop" value="<%= shop.slug %>">
               <input type="hidden" name="email" value="<%= a.email %>">
               <button type="submit" class="btn btn-ghost btn-sm">Zrušit odhlášení</button>

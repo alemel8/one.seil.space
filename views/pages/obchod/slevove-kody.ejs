@@ -103,7 +103,7 @@
           <td class="obchod-akce">
             <% if (['plati', 'budouci'].includes(k.stav)) { %>
             <form method="post" action="<%= CESTA %>/<%= k.id %>/ukoncit"
-                  data-potvrdit="Ukončit kód <%= k.kod %>? Web ho od teď odmítne a znovu ho zapnout nejde." onsubmit="return confirm(this.dataset.potvrdit)">
+                  data-potvrdit="Ukončit kód <%= k.kod %>? Web ho od teď odmítne a znovu ho zapnout nejde.">
               <input type="hidden" name="eshop" value="<%= shop.id %>">
               <button type="submit" class="btn btn-outline btn-sm" data-ukoncit-kod>Ukončit</button>
             </form>

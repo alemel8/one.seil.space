@@ -45,7 +45,7 @@
   <div class="page-header-akce">
     <a href="<%= CESTA %>" class="btn btn-outline" data-zpet>← Na objednávky</a>
     <% if (!nelzeSmazat) { %>
-    <form method="post" action="<%= urlZpet %>/smazat" class="jen-zobrazeni" data-potvrdit="<%= potvrzeniSmazani %>" onsubmit="return confirm(this.dataset.potvrdit)">
+    <form method="post" action="<%= urlZpet %>/smazat" class="jen-zobrazeni" data-potvrdit="<%= potvrzeniSmazani %>">
       <button type="submit" class="btn btn-outline" style="color:var(--danger);">Smazat</button>
     </form>
     <% } %>

@@ -78,7 +78,7 @@ describe('smazání přijaté faktury', { skip: PRESKOCIT }, () => {
     const formulare = html.match(/<form[^>]*\/smazat"[^>]*>/g) || [];
     assert.equal(formulare.length, 2);
     for (const f of formulare) {
-      assert.ok(f.includes('onsubmit="return confirm(this.dataset.potvrdit)"'), f);
+      assert.ok(!f.includes('confirm('), f); // ptá se okno One SEIL podle data-potvrdit
       assert.ok(f.includes(`data-potvrdit="Opravdu smazat přijatou fakturu SP-${r}-`), f);
       assert.ok(f.includes('Smaže se i příloha.'), f);
     }
