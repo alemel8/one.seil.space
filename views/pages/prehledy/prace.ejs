@@ -117,7 +117,7 @@
               <% } %>
               <% d.tabulky.terminy.forEach(t => { %>
               <tr>
-                <td><span class="mk-nazev"><a class="mk-nazev-text" href="/prace/ukoly/<%= t.id %>" title="<%= t.summary %>"><%= t.code ? t.code + ' ' : '' %><%= t.summary || 'Bez souhrnu' %></a></span></td>
+                <td><span class="mk-nazev"><%- include('../../includes/podprojekt-znak', { znak: t.znak }) %><a class="mk-nazev-text" href="/prace/ukoly/<%= t.id %>" title="<%= t.summary %>"><%= t.code ? t.code + ' ' : '' %><%= t.summary || 'Bez souhrnu' %></a></span></td>
                 <td class="hide-mobile"><%= t.klient || '–' %></td>
                 <td class="hide-mobile"><%= t.resitel || '–' %></td>
                 <td><span class="badge badge-<%= t.status === 'in_progress' ? 'info' : t.status === 'on_hold' ? 'varovani' : t.status === 'testing' ? 'ok' : 'neutral' %>"><%= t.stav %></span></td>

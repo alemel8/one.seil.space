@@ -24,6 +24,7 @@
 // Jména firem, úkolů a karet jsou data od uživatelů: šablona je vypisuje
 // přes <%= %>, skript jen přes textContent.
 
+import { ukolVRozsahu, znakPodprojektu } from './ukoly.js';
 import { krokyObdobi, obdobiPrehledu, predchoziObdobi, radaPodleKroku } from './prehled-domu.js';
 import { prazskyCas, pridejDny } from './prazsky-cas.js';
 import { stavDomeny, hostPodDomenou, DOMENA_VAROVANI_DNI } from './domeny.js';
@@ -93,8 +94,9 @@ export function vybranaStrana(strany, hodnota) {
 // ════════════════════════════════════════════════════════════════
 //  PRÁCE
 // ════════════════════════════════════════════════════════════════
-// Čas je vždy jen přihlášeného (jako Můj čas a Výkazy), úkoly všechny jako
-// seznam Úkolů. Tým (čas všech lidí) vidí jen správce, jako cizí výkaz.
+// Čas je vždy jen přihlášeného (jako Můj čas a Výkazy), úkoly v rozsahu
+// seznamu Úkolů (src/ukoly.js: správce všechny, ostatní svoje). Tým (čas
+// všech lidí) vidí jen správce, jako cizí výkaz.
 
 const POPIS_STAVU = Object.fromEntries(TASK_STAVY);
 
@@ -108,6 +110,8 @@ export async function dataPrace(sql, user, query = {}, ted = new Date()) {
   };
   const { dnes, obdobi, predchozi, krok, kroky } = obdobiZDotazu(query, ted);
   const uid = user?.id ?? null;
+  const rozsah = ukolVRozsahu(sql, user, 'tasks');
+  const rozsahT = ukolVRozsahu(sql, user, 't');
   const strany = [];
   if (vidi.cas) strany.push(strana('cas', 'Můj čas', 'cas'));
   if (vidi.ukoly) strany.push(strana('ukoly', 'Úkoly', 'ukoly'));
@@ -153,10 +157,12 @@ export async function dataPrace(sql, user, query = {}, ted = new Date()) {
       SELECT ${krokCasu(sql, krok, 'done_at')} AS b, COUNT(*)::int AS n,
              COUNT(*) FILTER (WHERE assignee_id = ${uid})::int AS moje
         FROM tasks WHERE status = 'done' AND done_at IS NOT NULL AND ${vObdobi(sql, 'done_at', obdobi.od, obdobi.do)}
+         AND ${rozsah}
        GROUP BY 1` : nic,
     vidi.ukoly ? sql`
       SELECT COUNT(*)::int AS n FROM tasks
-       WHERE status = 'done' AND done_at IS NOT NULL AND ${vObdobi(sql, 'done_at', predchozi.od, predchozi.do)}` : [{}],
+       WHERE status = 'done' AND done_at IS NOT NULL AND ${vObdobi(sql, 'done_at', predchozi.od, predchozi.do)}
+         AND ${rozsah}` : [{}],
     vidi.ukoly ? sql`
       SELECT COUNT(*) FILTER (WHERE status = 'todo')::int AS todo,
              COUNT(*) FILTER (WHERE status = 'in_progress')::int AS in_progress,
@@ -165,17 +171,20 @@ export async function dataPrace(sql, user, query = {}, ted = new Date()) {
              COUNT(*) FILTER (WHERE status <> 'done' AND due_date < ${dnes}::date)::int AS po_terminu,
              COUNT(*) FILTER (WHERE status = 'done' AND done_at IS NOT NULL
                                 AND ${vObdobi(sql, 'done_at', obdobi.od, obdobi.do)})::int AS hotovo
-        FROM tasks` : [{}],
+        FROM tasks WHERE ${rozsah} AND parent_id IS NULL` : [{}],
     vidi.ukoly ? sql`
       SELECT t.id, t.code, t.summary, t.status, t.due_date::text AS termin,
              -- Klient a podprojekt jako v seznamu Úkolů: „SEIL s.r.o. · ISVANA“.
              NULLIF(CONCAT_WS(' · ', c.name, pi.name), '') AS klient,
+             c.name AS firma, pi.name AS podprojekt, pi.type AS podprojekt_typ,
+             s.name AS eshop_nazev, s.logo_mark_url AS eshop_logo, s.color_primary AS eshop_barva,
              u.first_name, u.last_name
         FROM tasks t
         LEFT JOIN crm_companies c ON c.id = t.company_id
         LEFT JOIN project_items pi ON pi.id = t.project_item_id
+        LEFT JOIN shops s ON s.id = pi.shop_id
         LEFT JOIN users u ON u.id = t.assignee_id
-       WHERE t.status <> 'done' AND t.due_date IS NOT NULL
+       WHERE t.status <> 'done' AND t.due_date IS NOT NULL AND ${rozsahT}
        ORDER BY t.due_date, t.seq DESC NULLS LAST, t.id
        LIMIT 12` : nic,
     vidi.tym ? sql`
@@ -191,7 +200,7 @@ export async function dataPrace(sql, user, query = {}, ted = new Date()) {
        LIMIT 12` : nic,
     vidi.ukoly ? sql`
       SELECT ${krokCasu(sql, krok, 'created_at')} AS b, COUNT(*)::int AS n
-        FROM tasks WHERE ${vObdobi(sql, 'created_at', obdobi.od, obdobi.do)}
+        FROM tasks WHERE ${vObdobi(sql, 'created_at', obdobi.od, obdobi.do)} AND ${rozsah}
        GROUP BY 1` : nic,
   ]);
 
@@ -257,6 +266,7 @@ export async function dataPrace(sql, user, query = {}, ted = new Date()) {
     tabulky.terminy = terminy.map(t => ({
       ...t, stav: POPIS_STAVU[t.status] || t.status, poTerminu: t.termin < dnes, dnes: t.termin === dnes,
       resitel: [t.first_name, t.last_name].filter(Boolean).join(' '),
+      znak: znakPodprojektu({ ...t, klient: t.firma }),
     }));
   }
 

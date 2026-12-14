@@ -51,7 +51,7 @@ describe('tabulka pravidel stažení', () => {
 
   test('druh pravidla je známý a právo je položka katalogu', () => {
     for (const [sloupec, { kdo, pravo }] of Object.entries(PRAVIDLA_STAZENI_PRILOHY)) {
-      assert.ok(['prihlaseny', 'osobni', 'poptavka', 'pravo', 'nakup'].includes(kdo), `${sloupec}: neznámý druh ${kdo}`);
+      assert.ok(['prihlaseny', 'ukol', 'osobni', 'poptavka', 'pravo', 'nakup'].includes(kdo), `${sloupec}: neznámý druh ${kdo}`);
       // isAllowed neznámý klíč pouští: překlep by cizí výplatní pásku otevřel
       // každému správci, u poptávky každému přihlášenému.
       if (pravo !== null) assert.ok(accessItem(pravo), `${sloupec}: právo ${pravo} není v katalogu`);
@@ -178,11 +178,15 @@ describe('přílohy nákupních dokladů', () => {
 });
 
 describe('přílohy úkolů a poptávek', () => {
-  test('task_id: každý přihlášený, pracovní materiál', () => {
+  test('task_id: kdo úkol vidí, rozsah úkolu ověří routa', () => {
+    // Rozhodnutí majitele 14. 12. 2026: úkol vidí jen ten, komu patří
+    // (src/ukoly.js), správce a podprávo Všechny úkoly všechny.
     const row = radek({ task_id: 't1' });
-    povoleno(clen(CIZI), row);
-    povoleno(clen(CIZI, { 'prace.ukoly': false }), row, 'jako dnes i bez práva na Úkoly');
     povoleno(spravce(SPRAVCE), row);
+    povoleno(clen(CIZI, { 'prace.ukoly-vse': true }), row);
+    const rozsah = { stav: 'rozsah-ukolu', ukolId: 't1' };
+    assert.deepEqual(rozhodniStazeniPrilohy(clen(CIZI), row), rozsah);
+    assert.deepEqual(rozhodniStazeniPrilohy(clen(CIZI, { 'prace.ukoly': false }), row), rozsah, 'bez práva na Úkoly jako dřív jen podle úkolu');
   });
 
   test('poptavka_id: právo na Poptávky i pro správce, rozsah poptávky ověří routa', () => {

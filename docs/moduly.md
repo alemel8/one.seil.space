@@ -907,7 +907,8 @@ podprojekt má.
 
 Detail podprojektu má pod formulářem kartu *Úkoly* (`tasks.project_item_id`,
 pořadí jako seznam Úkolů, hotové dole) a v hlavičce odkaz na ni s počtem
-otevřených. *Nový úkol* (`POST /prace/ukoly/vytvorit` s `project_item_id`)
+otevřených. Kdo nevidí všechny úkoly, má na kartě jen svoje (`src/ukoly.js`),
+To-Do jsou na záložce svého úkolu. *Nový úkol* (`POST /prace/ukoly/vytvorit` s `project_item_id`)
 vezme projekt i firmu z podprojektu a vrátí se na podprojekt; omezený úkoly
 jen vidí. Podprojekt úkolu ukazuje i záložka Práce projektu, seznam Úkolů
 (sloupec Klient „firma · podprojekt“, filtr *podprojekt*), detail úkolu
@@ -2839,7 +2840,7 @@ Pravidla vyhodnocení:
   téže sekce (viz Přehledy sekcí u Dashboardu).
 - Matice umí jen ubírat: `adminOnly` sekce zůstane nedostupná i zaškrtnutá.
 - Správce nikdy nepřijde o `GET /lide/pristupy`, jinak by se zamkl.
-- Podprávo (`podprava` u položky katalogu, dnes jen Přijaté poptávky → Všechny systémy)
+- Podprávo (`podprava` u položky katalogu: Přijaté poptávky → Všechny systémy, Hromadné mazání faktur, Úkoly → Všechny úkoly)
   je v matici řádek pod položkou a platí jen spolu s ní (`isAllowed` kontroluje
   i položku). Přepínač sekce ho nezaškrtne, musí se vědomě. Klíč je
   v `ACCESS_KEYS`, matice ho tedy uloží; vlastní cestu nemá, hlídá ho kód modulu.
@@ -2965,6 +2966,39 @@ dostat. Že vidí jen svoje, řeší routy, ne přístupová matice – ta umí 
 „vidí / nevidí URL". Parametr osoby se běžnému uživateli ignoruje, místo aby
 padalo 403.
 
+### Kdo který úkol vidí (`src/ukoly.js`)
+
+Rozhodnutí majitele 14. 12. 2026: správce a ten, komu matice dá podprávo
+*Práce → Úkoly → Všechny úkoly* (`prace.ukoly-vse`, defaultDeny, bez seedu),
+vidí všechny úkoly. Ostatní jen svoje: řeší ho, založil ho, řeší jeho To-Do,
+je To-Do jejich úkolu, nebo je v něm v Komunikaci označený. Podmínku skládá
+`ukolVRozsahu(sql, user, alias)` a platí všude, kde jsou úkoly vidět: seznam
+Úkolů (i nabídky klientů a podprojektů ve filtru), detail a všechny akce na
+něm, stopky a ruční zápis času na úkol, přehled Práce (stavy, grafy,
+nejbližší termíny), hledání, karta Úkoly na podprojektu, záložka Práce
+projektu a stažení přílohy úkolu. Cizí úkol je 404 jako neexistující.
+Hlavička seznamu u omezeného píše „jen vaše úkoly“.
+
+### Seznam Úkolů
+
+Před souhrnem je malé logo podprojektu (`views/includes/podprojekt-znak.ejs`,
+`znakPodprojektu()`): znak e-shopu podprojektu z Nastavení → Eshopy, bez
+e-shopu ikona typu podprojektu, úkol bez podprojektu prázdné místo. Totéž
+logo mají nejbližší termíny v přehledu Práce a hlavička detailu. Seznam
+ukazuje jen úkoly bez rodiče; To-Do jsou na záložce svého úkolu (u úkolu
+počet „☑ hotovo/celkem“). Hledání podle textu nebo kódu najde i To-Do
+(u něj „↳ kód rodiče“).
+
+### Detail úkolu na záložkách (`?tab=`)
+
+| Záložka | Obsah |
+|---|---|
+| `zakladni` | stav (mění se hned výběrem), řešitel, termín, priorita, klient, podprojekt, autor; karty Popis, Poznámky (`tasks.poznamky`), Přílohy. Režim úprav tužkou, `POST /prace/ukoly/:id` zapíše změny do Interakcí |
+| `interakce` | časová osa (`task_interakce`): ruční poznámky a záznamy, které zapisuje aplikace (stav, řešitel, termín, priorita, úprava textů, To-Do přidáno, splněno, znovu otevřeno, smazáno); na konci založení úkolu. Smazat jde jen vlastní poznámku (správce kteroukoli), záznamy změn nikdo |
+| `todo` | To-Do = úkoly s `parent_id` (dřív Podúkoly). Odškrtnutí posílá stav hotovo / nezačato (`POST /prace/ukoly/<To-Do>/stav`), nové To-Do (`POST …/todo`) bere firmu, projekt, podprojekt a fakturovatelnost z úkolu, řešitele z výběru. Smazat (`POST …/todo/smazat`) jde jen To-Do bez času, příloh a vlastních To-Do |
+| `cas` | souhrn (celkem, k fakturaci, měření, lidí), řádek za každého člověka a stránkovaná měření; čas na To-Do zvlášť |
+| `komunikace` | chat (`task_zpravy`). `@Jméno Příjmení` označí člověka z nabídky `lideKOznaceni()`: správci, lidé na úkolu (řeší, založil, řeší To-Do, psali, byli označeni) a lidé s podprojektem úkolu v rozsahu podprojektů, vždy jen aktivní s Práce → Úkoly. Označený (`task_zminky`) dostane push s odkazem na záložku a úkol od té chvíle vidí. Smazat jde vlastní zprávu, správce kteroukoli |
+
 **Zdrojem pravdy o běžících stopkách je řádek v databázi s prázdným koncem.**
 Žádný stav v prohlížeči: zavření okna ani restart telefonu měření neztratí
 a napříč zařízeními vidí člověk totéž. Start i stop jsou obyčejné formuláře
@@ -3049,7 +3083,7 @@ smí) a rozhoduje čistá funkce `rozhodniStazeniPrilohy()`; routa
 | mzdový list (`payroll_run_id`) | vlastník, správce s `lide.mzdy` |
 | platba v Ekonomice lidí (`payroll_item_id`) | vlastník, správce s `lide.ekonomika` |
 | osobní dokument (`document_id`) | vlastník, kterýkoli správce |
-| úkol (`task_id`) | každý přihlášený (pracovní materiál) |
+| úkol (`task_id`) | kdo úkol vidí (`src/ukoly.js`): správce a podprávo Všechny úkoly hned, ostatním routa ověří rozsah úkolu, cizí 404 |
 | poptávka (`poptavka_id`) | kdo má `ucetnictvi.poptavky` (i správce jen s ním) a poptávku smí vidět: svůj systém, nebo ji vyřizuje; jinak 404 jako detail poptávky, aby postupně zkoušená id nic neprozradila |
 | ukázka práce pletařky (`pletarka_id`) | kdo má `crm.pletarky` (i správce jen s ním), bez dalšího rozsahu; jinak 403 |
 | nákupní doklad (`nakupni_doklad_id`) | podle druhu dokladu (`PRAVA_PRILOH_NAKUPU`): vydaná poptávka s `ucetnictvi.vydane-poptavky`, přijatá nabídka s `ucetnictvi.prijate-nabidky`, vydaná objednávka s `ucetnictvi.vydane-objednavky-zbozi`, i správce jen s ním; jinak 403. Druh bere SELECT z `nakupni_doklady`, neznámý druh 404 |
@@ -3242,7 +3276,8 @@ Přijaté a vydané faktury a účtenky mají společný filtr: `src/filtr-dokla
 Pruh je jediný `views/includes/zalozky.ejs`, klíč ověřuje `zalozka()` ze `src/zalozky.js`: neznámý klíč i pole z `?tab=a&tab=b` otevřou první záložku. Formulář na záložce má vlastní id a vlastní POST, který zapisuje jen své sloupce a vrací se na `?tab=X&saved=1`. Tužka musí nést `tab`, jinak se tiše vypne kontrola při Uložit.
 
 Kde záložky jsou: detail e-shopu, Nastavení firmy, Můj profil (Osobní údaje, Heslo, Notifikace; `/nastaveni` přesměruje na Notifikace), Healthchecky (Sledované aplikace, Notifikace), detail firmy, kontaktu, projektu a člena, přehled marketingu (`?tab=prehled|kanaly|vyhledavani`, jen ke čtení), upomínky podle stavu (`?status=ceka|odeslana|zrusena|vse`), vydané a zálohové faktury (záložky vedou na dvě adresy, `/ucetnictvi/vydane-faktury` a `/ucetnictvi/zalohove-faktury`; stará `?typ=zalohove` přesměruje, viz *Vydané a zálohové faktury*).
-Vědomě bez záložek: faktura, účtenka, objednávka, úkol, mzda a vydaná objednávka, kde je potřeba vidět údaje současně, a přístupová matice.
+Detail úkolu má záložky od 14. 12. 2026 (Základní informace, Interakce, To-Do, Naměřený čas, Komunikace; viz *Práce – úkoly a stopky*).
+Vědomě bez záložek: faktura, účtenka, objednávka, mzda a vydaná objednávka, kde je potřeba vidět údaje současně, a přístupová matice.
 
 ### Přehledy e-shopů (dlaždice, logo, pohyb)
 

@@ -32,6 +32,9 @@ describe('seznam úkolů', { skip: PRESKOCIT }, () => {
     sql = postgres(lokalniDatabaze(), { max: 2, onnotice: () => {} });
     await serverBezi();
     [uzivatel] = await sql`INSERT INTO users (email, password_hash, is_active, is_admin) VALUES (${`su-${r}@example.invalid`}, 'x', TRUE, FALSE) RETURNING id`;
+    // Seznam testuje stránkování a filtry nad úkoly cizích lidí: bez podpráva
+    // Všechny úkoly by člen týmu viděl jen svoje (src/ukoly.js, test/ukoly-detail.test.js).
+    await sql`INSERT INTO user_access (user_id, access_key, allowed) VALUES (${uzivatel.id}, 'prace.ukoly-vse', TRUE)`;
     const prihlaseni = await prihlas(sql, uzivatel.id);
     sid = prihlaseni.sid;
     req = pozadavky(prihlaseni.cookie);
@@ -189,6 +192,8 @@ describe('seznam úkolů', { skip: PRESKOCIT }, () => {
   describe('naměřený čas na detailu', () => {
     const POCET = 130; // přes starý LIMIT 100, který kazil součet
     const ukol = () => nehotove[10];
+    // Měření jsou na záložce Naměřený čas (test/ukoly-detail.test.js), hlavička na každé.
+    const zalozkaCasu = (id) => `${adresaDetailu(id)}?tab=cas`;
     const poznamky = [];
 
     before(async () => {
@@ -205,14 +210,14 @@ describe('seznam úkolů', { skip: PRESKOCIT }, () => {
     after(() => sql`DELETE FROM time_entries WHERE task_id = ${ukol()}`);
 
     test('tabulka stránkuje se shodným začátkem, každé měření právě jednou', () => overSeznam({
-      req, adresa: adresaDetailu(ukol()), tokeny: poznamky,
+      req, adresa: zalozkaCasu(ukol()), tokeny: poznamky,
     }));
 
     test('součet je přes všechna měření a sedí se seznamem úkolů', async () => {
       const detail = await html(adresaDetailu(ukol()));
       assert.match(detail, /celkem <strong>130:00<\/strong>/, 'hlavička sečte i měření za stránkou');
-      assert.ok(detail.includes(`${POCET} měření · celkem 130:00`), 'počet v kartě');
-      assert.match(await html(`${adresaDetailu(ukol())}?page=4&velikost=25`), /celkem <strong>130:00<\/strong>/, 'součet nezávisí na stránce');
+      assert.ok((await html(zalozkaCasu(ukol()))).includes(`${POCET} měření · celkem 130:00`), 'počet v kartě');
+      assert.match(await html(`${zalozkaCasu(ukol())}&page=4&velikost=25`), /celkem <strong>130:00<\/strong>/, 'součet nezávisí na stránce');
       // Stará adresa (e-maily, upozornění, záložky) přesměruje na veřejnou i s dotazem.
       const stara = await req.get(`${staraAdresa(ukol())}?page=4&velikost=25`);
       assert.equal(stara.status, 302, 'stará adresa detailu přesměruje');
@@ -222,18 +227,20 @@ describe('seznam úkolů', { skip: PRESKOCIT }, () => {
     });
 
     test('stopky a stav z detailu vrací na tutéž stránku měření', async () => {
-      const detail = await html(`${adresaDetailu(ukol())}?page=2`);
+      const detail = await html(`${zalozkaCasu(ukol())}&page=2`);
       const back = navrat(detail);
-      assert.equal(back, `${adresaDetailu(ukol())}?page=2`);
-      assert.ok(detail.includes(`action="${adresaDetailu(ukol())}/stav"`), 'stav posílá na veřejnou adresu');
+      assert.equal(back, `${zalozkaCasu(ukol())}&page=2`);
       assert.ok(!maStarou(detail, ukol()), 'detail bez adresy se starým id');
+      const zakladni = await html(adresaDetailu(ukol()));
+      assert.ok(zakladni.includes(`action="${adresaDetailu(ukol())}/stav"`), 'stav posílá na veřejnou adresu');
+      assert.ok(!maStarou(zakladni, ukol()), 'základní informace bez adresy se starým id');
       const res = await req.post(`${adresaDetailu(ukol())}/stav`, { status: 'todo', back });
       assert.equal(res.headers.get('location'), back);
     });
 
     test('odkaz zpět nese data-zpet a úkol bez měření nemá patičku', async () => {
       assert.match(await html(adresaDetailu(ukol())), /<a href="\/prace\/ukoly" class="btn btn-outline" data-zpet>/);
-      const prazdny = await html(adresaDetailu(nehotove[11]));
+      const prazdny = await html(zalozkaCasu(nehotove[11]));
       assert.ok(prazdny.includes('Zatím nic naměřeno'));
       assert.ok(prazdny.includes('colspan="4"'));
       assert.ok(!prazdny.includes('class="strankovani"'));

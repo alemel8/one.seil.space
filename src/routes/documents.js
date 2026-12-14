@@ -15,6 +15,7 @@
 // z účetních si ji otevře. U výplatní pásky ne – rozhoduje se podle záznamu
 // v databázi.
 
+import { vidiUkol } from '../ukoly.js';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, statSync } from 'node:fs';
@@ -181,6 +182,9 @@ export default async function documentsRoutes(fastify) {
       const vidi = vidiPoptavkyBezOmezeni(request.user)
         || await poptavkaViditelna(sql, request.user, rozhodnuti.poptavkaId);
       if (!vidi) return odepri(404, 'příloha poptávky mimo rozsah uživatele');
+    } else if (rozhodnuti.stav === 'rozsah-ukolu') {
+      // Příloha cizího úkolu je nenalezená jako detail úkolu (src/ukoly.js).
+      if (!(await vidiUkol(sql, request.user, rozhodnuti.ukolId))) return odepri(404, 'příloha úkolu mimo rozsah uživatele');
     } else if (rozhodnuti.stav !== 'povolit') {
       return odepri(rozhodnuti.kod ?? 404, rozhodnuti.duvod, rozhodnuti.uroven);
     }

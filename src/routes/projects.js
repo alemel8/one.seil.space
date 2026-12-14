@@ -3,6 +3,7 @@
 // a healthcheckem), fakturaci včetně šablon opakovaných faktur, práci (úkoly
 // a naměřený čas) a interakce s klientem. Popis v docs/moduly.md → Projekty.
 
+import { PROJECT_TYPES } from '../typy-projektu.js';
 import { getDb, generateId } from '../db.js';
 import { rezimUprav } from '../upravy.js';
 import { parametr, strankovani } from '../strankovani.js';
@@ -16,6 +17,7 @@ import {
 import { aplikaceProjektu, najdiKontejner, procenta, souhrnAplikaci, sslAplikace, stavAplikace, stavVps, healthchecky } from '../aplikace.js';
 import { DRUHY_INTERAKCI, casovaOsa, dalsiKrok, interakceZFormulare, popisDruhu, smazatInterakci, splnitKrok, zapsatInterakci } from '../interakce.js';
 import { TASK_STAVY, hodinyMinuty } from '../prace.js';
+import { ukolVRozsahu } from '../ukoly.js';
 import { ziskovostProjektu, letos } from '../ziskovost.js';
 import { STAVY_SMLUV, TYPY_SMLUV, smlouvaZFormulare, stavSmlouvy } from '../smlouvy.js';
 import { domenyProjektu, hostPodDomenou, nazevDomeny, stavDomeny, wedosNastaven } from '../domeny.js';
@@ -26,18 +28,8 @@ import { skrytaKopieFaktur } from '../email.js';
 import { jeOmezeny, omezeniSPodprojektem, podprojektVRozsahu, projektVRozsahu } from '../rozsah-eshopu.js';
 
 // Typy podprojektů – jediné místo pravdy pro label/ikonu/barvu, sdílené routami i views.
-export const PROJECT_TYPES = {
-  web:             { label: 'Web',                      icon: 'web.svg',             color: '#14E6E6' },
-  eshop:           { label: 'Eshop',                     icon: 'eshop.svg',           color: '#0F7E89' },
-  erp:             { label: 'ERP',                       icon: 'erp.svg',             color: '#3B82F6' },
-  konzultace:      { label: 'Konzultace',                icon: 'konzultace.svg',      color: '#22C55E' },
-  mobilni:         { label: 'Mobilní aplikace',          icon: 'mobilni.svg',         color: '#8A93A3' },
-  design:          { label: 'Design',                    icon: 'design.svg',          color: '#EC4899' },
-  marketing:       { label: 'Marketing & kampaně',       icon: 'marketing.svg',       color: '#F59E0B' },
-  podpora:         { label: 'Podpora & údržba',          icon: 'podpora.svg',         color: '#EF4444' },
-  integrace:       { label: 'Integrace & automatizace',  icon: 'integrace.svg',       color: '#6D28D9' },
-  infrastruktura:  { label: 'Infrastruktura & hosting',  icon: 'infrastruktura.svg',  color: '#0A1626' },
-};
+// Typy podprojektů mají vlastní modul: logo podprojektu u úkolů (src/ukoly.js) je potřebuje taky.
+export { PROJECT_TYPES };
 
 export const PROJECT_STATUSES = ['Aktivní', 'Pozastaveno', 'Dokončeno', 'Archivováno'];
 export const ITEM_STATUSES    = ['V přípravě', 'Aktivní', 'Pozastaveno', 'Dokončeno'];
@@ -514,7 +506,7 @@ export default async function projectsRoutes(fastify) {
                    COALESCE((SELECT SUM(duration_seconds) FROM time_entries e WHERE e.task_id = t.id), 0)::int AS sekund
               FROM tasks t LEFT JOIN users u ON u.id = t.assignee_id
               LEFT JOIN project_items pi ON pi.id = t.project_item_id
-             WHERE t.project_id = ${project.id}
+             WHERE t.project_id = ${project.id} AND t.parent_id IS NULL AND ${ukolVRozsahu(sql, request.user)}
              ORDER BY t.status = 'done', COALESCE(t.due_date, '9999-12-31'), t.seq DESC NULLS LAST, t.created_at DESC
              LIMIT 100`,
         sql`SELECT to_char(date_trunc('month', e.started_at AT TIME ZONE 'Europe/Prague'), 'YYYY-MM') AS mesic,
@@ -809,11 +801,13 @@ export default async function projectsRoutes(fastify) {
       sql`SELECT id, name FROM healthchecks ORDER BY name`,
       sql`SELECT id, name FROM shops ORDER BY name`,
       // Úkoly podprojektu (tasks.project_item_id), pořadí jako seznam Úkolů.
+      // Rozsah jako v Práci (src/ukoly.js): kdo nevidí všechny úkoly, má tu jen svoje.
+      // To-Do (úkoly s rodičem) jsou na záložce To-Do svého úkolu, jako v seznamu Úkolů.
       sql`SELECT t.id, t.code, t.summary, t.status, t.due_date, t.priority_label,
                  u.first_name, u.last_name,
                  COALESCE((SELECT SUM(duration_seconds) FROM time_entries e WHERE e.task_id = t.id), 0)::int AS sekund
             FROM tasks t LEFT JOIN users u ON u.id = t.assignee_id
-           WHERE t.project_item_id = ${item.id}
+           WHERE t.project_item_id = ${item.id} AND t.parent_id IS NULL AND ${ukolVRozsahu(sql, request.user)}
            ORDER BY t.status = 'done', COALESCE(t.due_date, '9999-12-31'), t.seq NULLS LAST, t.created_at, t.id`,
       omezeny ? [] : sql`SELECT id, first_name, last_name FROM users WHERE is_active = TRUE ORDER BY first_name, last_name, id`,
     ]);

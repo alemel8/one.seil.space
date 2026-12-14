@@ -154,7 +154,23 @@ vyplněná u tří záznamů z deseti a odvozuje se z názvu.
 Úkoly. `code` (`GUK-467`), self-link `parent_id`, vazba na `crm_companies`,
 `projects` a podprojekt `project_item_id` (karta Úkoly na detailu podprojektu,
 projekt a firma se berou z něj). Naměřený čas se **neukládá** – dopočítá se z `time_entries`,
-aby se uložená kopie nerozešla první spuštěnou stopkou.
+aby se uložená kopie nerozešla první spuštěnou stopkou. Úkol s `parent_id` je
+**To-Do** svého úkolu (dřív Podúkol): seznam Úkolů ho neukazuje, je na záložce
+To-Do. `poznamky` (migrace 092) jsou obecné poznámky vedle popisu zadání.
+Kdo který úkol vidí, neukládá tabulka: počítá ho `src/ukoly.js` z řešitele,
+autora, To-Do a označení v chatu.
+
+### `task_interakce`
+Časová osa úkolu (migrace 092). `druh`: `poznamka` je ruční zápis, ostatní
+(`stav`, `resitel`, `termin`, `priorita`, `upraveno`, `todo`) zapisuje aplikace
+při změně a `text` je hotová věta („Stav: Nezačato → Pracuje se“), ať osa
+ukazuje, co platilo v okamžiku změny. Zmizí s úkolem, autor po smazání účtu
+zůstane jako NULL.
+
+### `task_zpravy`, `task_zminky`
+Chat úkolu na záložce Komunikace (migrace 092). Zmínka je řádek
+(`zprava_id`, `user_id`) pro každého označeného, jednou na zprávu a člověka;
+dává označenému přístup k úkolu. Zmínky zmizí se zprávou, zprávy s úkolem.
 
 ### `time_entries`
 Měření času. `ended_at IS NULL` znamená **běžící stopky**; částečný unikátní

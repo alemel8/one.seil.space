@@ -12,6 +12,7 @@
 // (isAllowed s týmž klíčem, kterým strážce rout hlídá URL detailu). Proto
 // /hledat nepatří do katalogu v access.js – nemá vlastní data.
 
+import { ukolVRozsahu } from './ukoly.js';
 import { ACCESS_KEYS, isAllowed, visibleSections } from './access.js';
 import { PODKLAD_STAVY } from './hr.js';
 import { popisStavu, rozsahPoptavek } from './poptavky.js';
@@ -265,13 +266,13 @@ export const SKUPINY = [
   },
   {
     klic: 'ukoly', nazev: 'Úkoly', pravo: 'prace.ukoly',
-    // /prace/ukoly ukazuje všem všechny úkoly, hledání dělá totéž; `vse=1`
-    // kvůli tomu, že seznam bez něj skrývá hotové.
+    // Jako /prace/ukoly: správce všechny, ostatní jen svoje (src/ukoly.js);
+    // `vse=1` kvůli tomu, že seznam bez něj skrývá hotové.
     odkazSeznam: (q) => `/prace/ukoly?q=${encodeURIComponent(q)}&vse=1`,
-    dotaz: (sql, vzor, limit) => sql`
+    dotaz: (sql, vzor, limit, user) => sql`
       SELECT t.id, t.code, t.summary, t.status, c.name AS klient
         FROM tasks t LEFT JOIN crm_companies c ON c.id = t.company_id
-       WHERE t.summary ILIKE ${vzor} OR t.code ILIKE ${vzor}
+       WHERE (t.summary ILIKE ${vzor} OR t.code ILIKE ${vzor}) AND ${ukolVRozsahu(sql, user)}
        ORDER BY (t.status = 'done'), t.modified_at DESC LIMIT ${limit}`,
     polozka: (r) => ({ titulek: spoj(r.code, r.summary) || 'Úkol', popis: r.klient || '', url: `/prace/ukoly/${r.id}`, stitek: STAVY_UKOLU[r.status] || '' }),
   },

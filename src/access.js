@@ -242,7 +242,16 @@ export const ACCESS_SECTIONS = [
       // Přehled: čas jen přihlášeného, úkoly jako seznam Úkolů (src/prehledy-sekci.js).
       { key: 'prace.prehled', label: 'Přehled', path: '/prace/prehled', prehledSekce: true },
       { key: 'prace.muj-cas', label: 'Můj čas', path: '/prace', exact: true },
-      { key: 'prace.ukoly',   label: 'Úkoly',   path: '/prace/ukoly' },
+      {
+        key: 'prace.ukoly', label: 'Úkoly', path: '/prace/ukoly',
+        podprava: [
+          // Rozhodnutí majitele 14. 12. 2026: bez tohohle člověk vidí jen svoje
+          // úkoly (src/ukoly.js). Správce vidí všechny vždy, zaškrtnutí je pro
+          // ostatní, proto bez adminOnly a bez seedu v migraci.
+          { key: 'prace.ukoly-vse', label: 'Všechny úkoly', defaultDeny: true,
+            popis: 'vidí úkoly všech lidí; bez toho jen ty, které řeší, založil nebo ve kterých byl označený (správce vždy všechny)' },
+        ],
+      },
       { key: 'prace.vykazy',  label: 'Výkazy',  path: '/prace/vykazy' },
     ],
   },

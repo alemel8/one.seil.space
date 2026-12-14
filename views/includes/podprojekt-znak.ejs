@@ -1,0 +1,23 @@
+<%#
+  Malé logo podprojektu u úkolu, ať je vidět, k čemu úkol patří: znak
+  e-shopu podprojektu, bez e-shopu ikona typu podprojektu (znakPodprojektu
+  v src/ukoly.js). Úkol bez podprojektu dostane prázdné místo stejné šířky,
+  ať souhrny v tabulce začínají pod sebou.
+
+    include('../../includes/podprojekt-znak', { znak: znakPodprojektu(u), misto: true })
+
+  znak   výsledek znakPodprojektu() nebo null
+  misto  true → prázdné místo, když znak není (tabulka); jinak nic
+  velikost 'xs' (výchozí, tabulka) nebo 'sm' (hlavička detailu)
+
+  Řídicí značky mají na konci pomlčku (ořez řádku), ať include nepřidává
+  do buňky prázdné řádky.
+-%>
+<% const vel = typeof velikost === 'string' && velikost === 'sm' ? 'sm' : 'xs'; -%>
+<% if (znak && znak.eshop) { -%>
+<span class="podprojekt-znak" title="<%= znak.titulek %>"><%- include('eshop-logo', { eshop: znak.eshop, velikost: vel, dekorace: false }) %></span>
+<% } else if (znak) { -%>
+<span class="podprojekt-znak podprojekt-znak-typ podprojekt-znak-<%= vel %>" title="<%= znak.titulek %>" style="--typ-barva:<%= znak.typ.color %>;"><span class="project-type-icon" style="--icon-url:url(/static/img/project-types/<%= znak.typ.icon %>);--icon-color:<%= znak.typ.color %>;" aria-hidden="true"></span><span class="sr-only"><%= znak.titulek %></span></span>
+<% } else if (typeof misto !== 'undefined' && misto) { -%>
+<span class="podprojekt-znak podprojekt-znak-prazdny podprojekt-znak-<%= vel %>" aria-hidden="true"></span>
+<% } -%>

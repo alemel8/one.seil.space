@@ -54,7 +54,8 @@ before(async () => {
   for (const [klic, nazev] of [['a', 'První úkol'], ['b', 'Druhý úkol']]) {
     const id = `test_task_${r}_${klic}`;
     uklid.tasks.push(id);
-    await sql`INSERT INTO tasks (id, code, summary) VALUES (${id}, ${'T-' + r + klic}, ${nazev})`;
+    // Řešitelem je přihlášený: úkoly vidí jen svoje (src/ukoly.js), správcem není.
+    await sql`INSERT INTO tasks (id, code, summary, assignee_id) VALUES (${id}, ${'T-' + r + klic}, ${nazev}, ${u.id})`;
     ctx[klic] = id;
   }
 });

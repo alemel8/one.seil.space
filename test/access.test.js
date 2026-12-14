@@ -86,8 +86,9 @@ describe('strom Účetnictví', () => {
     // Přehled jako první stránka Práce, Monitoringu, CRM a Obchodu
     // (prace.prehled, monitoring.prehled, crm.prehled, obchod.prehled, bez migrace),
     // marketing.rozesilky (práva z Přehledu, migrace 088),
-    // ucetnictvi.vydane-objednavky-zbozi (práva z Přijatých faktur, migrace 080).
-    assert.equal(VERZE_KATALOGU, '029562d4ad4a');
+    // ucetnictvi.vydane-objednavky-zbozi (práva z Přijatých faktur, migrace 080),
+    // prace.ukoly-vse (podprávo Všechny úkoly, defaultDeny, bez migrace).
+    assert.equal(VERZE_KATALOGU, 'fa87d764346b');
   });
 
   test('žádné zpětné odkazy: list ve skupině nese jen její klíč a popisek', () => {

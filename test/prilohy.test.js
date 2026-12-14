@@ -88,10 +88,11 @@ before(async () => {
   `;
   ctx.paskaId = pas.id;
 
-  // Příloha úkolu – pracovní materiál, ne osobní údaj
+  // Příloha úkolu – pracovní materiál, ne osobní údaj; vidí ji, kdo vidí úkol
+  // (src/ukoly.js): úkol řeší vlastník, cizí ho nevidí.
   const taskId = 'test_task_' + r;
   uklid.tasks.push(taskId);
-  await sql`INSERT INTO tasks (id, summary) VALUES (${taskId}, 'Testovací úkol')`;
+  await sql`INSERT INTO tasks (id, summary, assignee_id) VALUES (${taskId}, 'Testovací úkol', ${ctx.vlastnik.id})`;
   const nazevU = `test_ukol_${r}.xml`;
   await writeFile(path.join(MEDIA_DIR, nazevU), '<?xml version="1.0"?><x/>');
   uklid.soubory.push(nazevU);
@@ -284,8 +285,12 @@ describe('přístup k přílohám', () => {
     assert.match(await spravce.text(), /TAJNA SMLOUVA/);
   });
 
-  test('příloha úkolu je pracovní materiál – vidí ji každý přihlášený', async () => {
-    const res = await get(await pr(ctx.ukolId), ctx.cizi.cookie);
+  test('příloha úkolu: vidí ji, kdo vidí úkol, cizí dostane 404', async () => {
+    const cizi = await get(await pr(ctx.ukolId), ctx.cizi.cookie);
+    assert.equal(cizi.status, 404, 'cizí úkol: příloha nenalezená jako úkol');
+    assert.ok(!(await cizi.text()).includes('<x/>'), 'obsah se nesmí prozradit');
+    assert.equal((await get(await pr(ctx.ukolId), ctx.spravce.cookie)).status, 200, 'správce vidí všechny úkoly');
+    const res = await get(await pr(ctx.ukolId), ctx.vlastnik.cookie);
     assert.equal(res.status, 200);
     // XML se nabídne ke stažení, ne k zobrazení v prohlížeči
     assert.match(res.headers.get('content-disposition'), /^attachment/);

@@ -12,6 +12,7 @@ import { writeFile, mkdir, unlink } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { isAllowed } from './access.js';
+import { vidiVsechnyUkoly } from './ukoly.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(__dirname, '..');
@@ -296,6 +297,8 @@ function ownerColumn(owner) {
 // jdou po sobě a dají se zkoušet). Bez pravidla dostane 404.
 //
 //   prihlaseny – pracovní materiál, stačí být přihlášen;
+//   ukol       – kdo úkol vidí (src/ukoly.js): správce a podprávo Všechny
+//                úkoly hned, ostatním rozsah úkolu ověří routa v databázi;
 //   osobni     – vlastník (owner_id, uživatel záznamu), jinak jen správce,
 //                a to s právem `pravo`, má-li ho pravidlo;
 //   poptavka   – právo `pravo` i pro správce, pak rozsah poptávky (svůj
@@ -315,8 +318,9 @@ export const PRAVIDLA_STAZENI_PRILOHY = Object.freeze({
   payroll_item_id: pravidlo('osobni', 'lide.ekonomika'),
   // Osobní a smluvní dokumenty: vlastník a kterýkoli správce.
   document_id:     pravidlo('osobni'),
-  // Přílohy úkolů jsou pracovní materiál, ne osobní údaj.
-  task_id:         pravidlo('prihlaseny'),
+  // Přílohy úkolů jsou pracovní materiál, ne osobní údaj, ale úkol vidí jen
+  // ten, komu patří (rozhodnutí majitele 14. 12. 2026), tak i jeho přílohy.
+  task_id:         pravidlo('ukol'),
   // Fotky a podklady od zákazníka nemají vlastníka mezi uživateli, takže je
   // hlídá právo na Přijaté poptávky, i u správce.
   poptavka_id:     pravidlo('poptavka', 'ucetnictvi.poptavky'),
@@ -351,6 +355,8 @@ const odeprit = (kod, duvod, uroven = 'info') => ({ stav: 'odeprit', kod, duvod,
  *   { stav: 'odeprit', kod: 401 | 403 | 404, duvod, uroven } – duvod a uroven jsou pro log
  *   { stav: 'rozsah-poptavky', poptavkaId } – právo na Přijaté poptávky má, rozsah
  *     poptávky potřebuje databázi a ověří ho routa
+ *   { stav: 'rozsah-ukolu', ukolId } – nevidí všechny úkoly, jestli vidí tenhle,
+ *     ověří routa v databázi (src/ukoly.js vidiUkol)
  */
 export function rozhodniStazeniPrilohy(user, row) {
   if (!user) return odeprit(401, 'příloha bez přihlášení');
@@ -366,6 +372,10 @@ export function rozhodniStazeniPrilohy(user, row) {
   const { kdo, pravo } = PRAVIDLA_STAZENI_PRILOHY[sloupec];
 
   if (kdo === 'prihlaseny') return POVOLIT;
+
+  if (kdo === 'ukol') {
+    return vidiVsechnyUkoly(user) ? POVOLIT : { stav: 'rozsah-ukolu', ukolId: row[sloupec] };
+  }
 
   if (kdo === 'poptavka') {
     if (!isAllowed(user, pravo)) return odeprit(403, 'pokus o přílohu poptávky bez práva');

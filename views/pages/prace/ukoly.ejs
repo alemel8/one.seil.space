@@ -8,12 +8,15 @@
   const malo = total >= 2 && total <= 4;
   const nazev = total === 1 ? 'úkol' : malo ? 'úkoly' : 'úkolů';
   const nehotove = total === 1 ? 'nehotový ' : malo ? 'nehotové ' : 'nehotových ';
+  // Malé logo podprojektu před souhrnem (src/ukoly.js). Místo pro něj jen tehdy,
+  // když ho má aspoň jeden řádek stránky, ať seznam bez podprojektů nemá díru.
+  const sLogem = ukoly.some(u => u.podprojekt);
 %>
 
 <div class="page-header">
   <div class="page-header-left">
     <h1>Úkoly</h1>
-    <p><%= total.toLocaleString('cs-CZ') %> <%= filtry.jenNehotove ? nehotove : '' %><%= nazev %><%= maFiltr ? (malo ? ' odpovídají filtru' : ' odpovídá filtru') : filtry.jenNehotove ? '' : ' celkem' %></p>
+    <p><%= total.toLocaleString('cs-CZ') %> <%= filtry.jenNehotove ? nehotove : '' %><%= nazev %><%= maFiltr ? (malo ? ' odpovídají filtru' : ' odpovídá filtru') : filtry.jenNehotove ? '' : ' celkem' %><%= vsechny ? '' : ' · jen vaše úkoly' %></p>
   </div>
   <div class="page-header-akce">
     <button class="btn btn-primary" data-modal-open="modalUkol">+ Nový úkol</button>
@@ -83,7 +86,14 @@
           <% if (u.bezi) { %><span class="stopky-tecka" style="margin-right:5px;" title="Měření běží"></span><% } %>
           <a href="/prace/ukoly/<%= u.id %>" class="radek-odkaz"><%= u.code || '–' %></a>
         </td>
-        <td><a href="/prace/ukoly/<%= u.id %>" class="radek-odkaz radek-text" style="font-weight:500;" title="<%= u.summary %>"><%= u.summary || 'Bez souhrnu' %></a></td>
+        <td>
+          <span class="ukol-souhrn">
+            <% if (sLogem) { %><%- include('../../includes/podprojekt-znak', { znak: znakPodprojektu(u), misto: true }) %><% } %>
+            <a href="/prace/ukoly/<%= u.id %>" class="radek-odkaz radek-text" style="font-weight:500;" title="<%= u.summary %>"><%= u.summary || 'Bez souhrnu' %></a>
+            <% if (u.todo_celkem) { %><span class="ukol-todo-pocet hide-mobile" title="To-Do hotovo z celkem">☑ <%= u.todo_hotovo %>/<%= u.todo_celkem %></span><% } %>
+            <% if (u.rodic_kod) { %><span class="ukol-todo-pocet hide-mobile" title="To-Do úkolu <%= u.rodic_kod %>">↳ <%= u.rodic_kod %></span><% } %>
+          </span>
+        </td>
         <td class="sekundarni hide-mobile"><span class="radek-text" title="<%= klientRadku(u) %>"><%= klientRadku(u) || '–' %></span></td>
         <td class="sekundarni hide-mobile" style="white-space:nowrap;"><%= [u.resitel_jmeno, u.resitel_prijmeni].filter(Boolean).join(' ') || '–' %></td>
         <td class="mono sekundarni">

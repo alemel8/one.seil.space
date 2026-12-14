@@ -97,15 +97,21 @@ export async function zapomenuteStopky(sql, userId = null) {
   `;
 }
 
-/** Podmínka seznamu úkolů, společná výpisu i počtu. */
-function podminkaUkolu(sql, { q = '', stav = '', resitel = null, klient = '', podprojekt = '', jenNehotove = false } = {}) {
+/**
+ * Podmínka seznamu úkolů, společná výpisu i počtu.
+ * `rozsah`: fragment z ukolVRozsahu() (src/ukoly.js), kdo co vidí.
+ * `jenHlavni`: bez To-Do (úkolů s rodičem), ty jsou na záložce To-Do svého úkolu.
+ */
+function podminkaUkolu(sql, { q = '', stav = '', resitel = null, klient = '', podprojekt = '', jenNehotove = false, jenHlavni = false, rozsah = null } = {}) {
   const kde = [];
+  if (rozsah) kde.push(rozsah);
   if (q)      kde.push(sql`(t.summary ILIKE ${'%' + q + '%'} OR t.code ILIKE ${'%' + q + '%'})`);
   if (stav)   kde.push(sql`t.status = ${stav}`);
   if (resitel) kde.push(sql`t.assignee_id = ${resitel}`);
   if (klient) kde.push(sql`t.company_id = ${klient}`);
   if (podprojekt) kde.push(sql`t.project_item_id = ${podprojekt}`);
   if (jenNehotove) kde.push(sql`t.status <> 'done'`);
+  if (jenHlavni) kde.push(sql`t.parent_id IS NULL`);
   return kde.length ? kde.reduce((a, b) => sql`${a} AND ${b}`, sql`WHERE TRUE`) : sql``;
 }
 
@@ -115,17 +121,26 @@ export async function pocetUkolu(sql, filtry) {
   return count;
 }
 
-/** Jedna stránka úkolů s filtry a se součtem naměřeného času. */
+/**
+ * Jedna stránka úkolů s filtry, se součtem naměřeného času, počtem To-Do
+ * a vzhledem podprojektu (znak e-shopu nebo typ podprojektu) pro malé logo.
+ */
 export async function ukoly(sql, filtry, { limit, offset }) {
   return sql`
-    SELECT t.*, c.name AS klient, pi.name AS podprojekt,
+    SELECT t.*, c.name AS klient, pi.name AS podprojekt, pi.type AS podprojekt_typ,
+           s.name AS eshop_nazev, s.logo_mark_url AS eshop_logo, s.color_primary AS eshop_barva,
+           r.code AS rodic_kod,
            u.first_name AS resitel_jmeno, u.last_name AS resitel_prijmeni,
            COALESCE((SELECT SUM(duration_seconds) FROM time_entries e WHERE e.task_id = t.id), 0)::int AS sekund,
-           EXISTS (SELECT 1 FROM time_entries e WHERE e.task_id = t.id AND e.ended_at IS NULL) AS bezi
+           EXISTS (SELECT 1 FROM time_entries e WHERE e.task_id = t.id AND e.ended_at IS NULL) AS bezi,
+           (SELECT COUNT(*)::int FROM tasks d WHERE d.parent_id = t.id) AS todo_celkem,
+           (SELECT COUNT(*)::int FROM tasks d WHERE d.parent_id = t.id AND d.status = 'done') AS todo_hotovo
       FROM tasks t
       LEFT JOIN crm_companies c ON c.id = t.company_id
       LEFT JOIN users u ON u.id = t.assignee_id
       LEFT JOIN project_items pi ON pi.id = t.project_item_id
+      LEFT JOIN shops s ON s.id = pi.shop_id
+      LEFT JOIN tasks r ON r.id = t.parent_id
       ${podminkaUkolu(sql, filtry)}
      ORDER BY t.status = 'done', COALESCE(t.due_date, '9999-12-31'), t.seq DESC NULLS LAST, t.created_at DESC, t.id DESC
      LIMIT ${limit} OFFSET ${offset}

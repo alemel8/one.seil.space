@@ -138,7 +138,8 @@ describe('úkoly podprojektu', { skip: PRESKOCIT }, () => {
     assert.ok(t.includes(`PodprojektA${r} ·`), 'v hlavičce');
     assert.ok(t.includes(`href="${await verejna(sql, `/projekty/podprojekty/${id('a')}`)}"`), 'správce má odkaz na podprojekt');
     const bez = await html(ondrej.http, adresa);
-    assert.ok(bez.includes(`<dd>PodprojektA${r}</dd>`), 'bez Projektů jen text');
+    assert.ok(bez.includes(`PodprojektA${r}`), 'bez Projektů jen text');
+    assert.ok(!bez.includes('href="/projekty/podprojekty/'), 'bez odkazu na podprojekt');
   });
 
   test('záložka Práce projektu: podprojekt u úkolu', async () => {
@@ -146,9 +147,12 @@ describe('úkoly podprojektu', { skip: PRESKOCIT }, () => {
     assert.ok(t.includes(`· PodprojektA${r}`) && t.includes(`· PodprojektB${r}`));
   });
 
-  test('omezený na podprojekt: úkoly vidí, nový úkol na podprojektu nezakládá', async () => {
+  test('omezený na podprojekt: na kartě jen svoje úkoly, nový úkol na podprojektu nezakládá', async () => {
+    // Úkoly vidí jen svoje (src/ukoly.js, test/ukoly-detail.test.js), i na svém podprojektu.
+    await ukol('a3', 'a', { assignee_id: omezeny.id });
     const t = await html(omezeny.http, `/projekty/podprojekty/${id('a')}`);
-    assert.ok(t.includes(`Úkol a1 ${r}`), 'úkoly svého podprojektu');
+    assert.ok(t.includes(`Úkol a3 ${r}`), 'svůj úkol na svém podprojektu');
+    assert.ok(!t.includes(`Úkol a1 ${r}`), 'úkol, který řeší někdo jiný, ne');
     assert.ok(!t.includes('modalNovyUkolPodprojektu'), 'bez tlačítka a formuláře');
     const cizi = await omezeny.http.get(await verejna(sql, `/projekty/podprojekty/${id('b')}`));
     assert.equal(cizi.status, 404, 'cizí podprojekt dál nenalezený');

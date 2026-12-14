@@ -1,29 +1,48 @@
 <%
+  // Detail úkolu na záložkách (src/routes/work.js, src/ukoly.js):
+  // Základní informace · Interakce · To-Do · Naměřený čas · Komunikace.
   const cas = d => new Date(d).toLocaleString('cs-CZ', { day:'numeric', month:'numeric', year:'numeric', hour:'2-digit', minute:'2-digit', timeZone:'Europe/Prague' });
   const stavLabel = s => (TASK_STAVY.find(x => x[0] === s) || [, s])[1];
+  const jmeno = (j, p) => [j, p].filter(Boolean).join(' ');
   const jeMoje = bezi && bezi.task_id === ukol.id;
+  const url = `/prace/ukoly/${ukol.id}`;
+  const todoHotovo = podukoly.filter(p => p.status === 'done').length;
+  const zalozky = ZALOZKY_UKOLU.map(([klic, popisek]) => ({
+    klic, popisek,
+    pocet: klic === 'interakce' ? (pocty.interakce || null)
+      : klic === 'todo' ? (podukoly.length ? `${todoHotovo}/${podukoly.length}` : null)
+      : klic === 'cas' ? (pocetMereni ? hodinyMinuty(celkem) : null)
+      : klic === 'komunikace' ? (pocty.zpravy || null) : null,
+  }));
+  const znak = znakPodprojektu(ukol);
+  const resitel = jmeno(ukol.first_name, ukol.last_name);
 %>
 
 <div class="page-header">
   <div class="page-header-left">
+    <% if (ukol.parent_id && ukol.rodic_kod) { %>
+    <a href="/prace/ukoly/<%= ukol.parent_id %>?tab=todo" class="btn btn-ghost btn-sm" style="margin-bottom:6px;">← To-Do úkolu <%= ukol.rodic_kod %></a>
+    <% } %>
     <h1><%= ukol.summary %></h1>
     <p>
+      <% if (znak) { %><span class="ukol-hlavicka-znak"><%- include('../../includes/podprojekt-znak', { znak, velikost: 'sm' }) %></span><% } %>
       <% if (ukol.code) { %><span style="font-family:var(--font-mono);"><%= ukol.code %></span> · <% } %>
       <% if (ukol.klient) { %><%= ukol.klient %> · <% } %>
       <% if (ukol.podprojekt) { %><%= ukol.podprojekt %> · <% } %>
-      celkem <strong><%= hodinyMinuty(celkem) %></strong>
+      <span class="badge badge-<%= tonStavu(ukol.status) %>"><%= stavLabel(ukol.status) %></span>
+      · celkem <strong><%= hodinyMinuty(celkem) %></strong>
     </p>
   </div>
   <div class="page-header-akce">
     <% if (jeMoje) { %>
       <form method="post" action="/prace/stopky/stop">
-        <input type="hidden" name="back" value="<%= strany.aktualni %>">
+        <input type="hidden" name="back" value="<%= zpet %>">
         <button type="submit" class="btn btn-danger">■ Zastavit</button>
       </form>
     <% } else { %>
       <form method="post" action="/prace/stopky/start">
         <input type="hidden" name="ukol_id" value="<%= ukol.id %>">
-        <input type="hidden" name="back" value="<%= strany.aktualni %>">
+        <input type="hidden" name="back" value="<%= zpet %>">
         <button type="submit" class="btn btn-primary">▶ <%= bezi ? 'Přepnout sem' : 'Spustit stopky' %></button>
       </form>
     <% } %>
@@ -31,100 +50,333 @@
   </div>
 </div>
 
+<%- include('../../includes/zalozky', { nazev: 'Sekce úkolu', zalozky, tab, adresa: k => `${url}?tab=${k}` }) %>
+
 <% if (bezi && !jeMoje) { %>
 <div class="hlaska hlaska-varovani">
   Právě běží měření na <strong><%= bezi.ukol_kod || 'jiném úkolu' %></strong>. Spuštění stopek tady ho zastaví.
 </div>
 <% } %>
+<% if (chyba) { %>
+<div role="alert" style="background:var(--danger-bg);color:var(--danger);border:1px solid var(--danger);padding:10px 16px;border-radius:8px;margin-bottom:16px;"><%= chyba %></div>
+<% } %>
 
-<%# Karty pod sebou přes celou šířku, nikdy dvě vedle sebe. %>
-<div style="display:flex;flex-direction:column;gap:20px;">
-  <div style="min-width:0;">
-    <% if (ukol.description) { %>
-    <div class="card" style="margin-bottom:20px;">
-      <div class="card-header"><h2 style="font-size:15px;font-weight:600;margin:0;">Popis</h2></div>
-      <div class="card-body"><div style="font-size:13.5px;white-space:pre-wrap;line-height:1.6;"><%= ukol.description %></div></div>
-    </div>
-    <% } %>
+<% if (tab === 'zakladni') { %>
+<%
+  const formular = 'formUkol';
+  const urlZpet = `${url}?tab=zakladni`;
+  const lide = uzivatele.map(u => [u.id, jmeno(u.first_name, u.last_name) || `#${u.id}`]);
+  // Řešitel, který mezitím odešel, zůstane v nabídce, jinak by ho uložení potichu přepsalo.
+  if (ukol.assignee_id && !lide.some(([id]) => id === ukol.assignee_id)) lide.unshift([ukol.assignee_id, resitel || `#${ukol.assignee_id}`]);
+%>
+<div class="detail" data-rezim="<%= rezimUprav ? 'upravy' : 'zobrazeni' %>">
+  <% if (saved) { %>
+  <div data-hlaska class="jen-zobrazeni" style="background:var(--success-bg);color:#166534;border:1px solid #bbf7d0;padding:10px 16px;border-radius:8px;margin-bottom:16px;">✓ Uloženo</div>
+  <% } %>
+  <form method="post" action="<%= url %>" id="<%= formular %>" class="upravitelne" autocomplete="off"></form>
 
-    <% if (podukoly.length) { %>
-    <div class="card" style="margin-bottom:20px;">
-      <div class="card-header"><h2 style="font-size:15px;font-weight:600;margin:0;">Podúkoly (<%= podukoly.length %>)</h2></div>
-      <div class="card-body" style="display:flex;flex-direction:column;gap:6px;">
-        <% podukoly.forEach(function (p) { %>
-        <a href="/prace/ukoly/<%= p.id %>" style="display:flex;gap:10px;align-items:center;text-decoration:none;color:inherit;font-size:13.5px;">
-          <span style="font-family:var(--font-mono);font-size:12.5px;color:var(--link);"><%= p.code %></span>
-          <span style="flex:1;"><%= p.summary %></span>
-          <span class="badge badge-<%= tonStavu(p.status) %>"><%= stavLabel(p.status) %></span>
-        </a>
-        <% }) %>
+  <%# Karty pod sebou přes celou šířku, nikdy dvě vedle sebe. %>
+  <div style="display:flex;flex-direction:column;gap:20px;">
+    <div class="card">
+      <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+        <h2 style="font-size:15px;font-weight:600;margin:0;">Základní informace</h2>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <%- include('../../includes/upravit', { formular, urlUpravit: `${url}?tab=zakladni&upravit=1`, urlZpet }) %>
+        </div>
+      </div>
+      <div class="card-body" style="display:grid;grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));gap:14px;">
+        <%- include('../../includes/pole', { pole: { label: 'Souhrn', name: 'summary', value: ukol.summary, required: true, maxlength: 500, form: formular, trida: 'jen-upravy', styl: 'grid-column:1/-1' } }) %>
+        <%# Stav se mění hned výběrem, mimo režim úprav: proto bez třídy .pole, kterou CSS v zobrazení skrývá. %>
+        <div class="form-group">
+          <label class="form-label" for="ukol-stav">Stav</label>
+          <form method="post" action="<%= url %>/stav">
+            <input type="hidden" name="back" value="<%= urlZpet %>">
+            <select id="ukol-stav" name="status" class="form-select" onchange="this.form.submit()">
+              <% TASK_STAVY.forEach(function (s) { %>
+                <option value="<%= s[0] %>" <%= ukol.status === s[0] ? 'selected' : '' %>><%= s[1] %></option>
+              <% }) %>
+            </select>
+            <noscript><button type="submit" class="btn btn-outline btn-sm" style="margin-top:6px;">Změnit stav</button></noscript>
+          </form>
+        </div>
+        <%- include('../../includes/pole', { pole: { label: 'Řeší', name: 'assignee_id', typ: 'select', value: ukol.assignee_id, moznosti: lide, prazdna: '– nikdo –', form: formular } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Termín', name: 'due_date', typ: 'date', value: ukol.due_date, form: formular } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Priorita', name: 'priority_label', typ: 'select', value: ukol.priority_label, moznosti: PRIORITY, prazdna: '– bez priority –', form: formular } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Klient', name: 'klient', value: ukol.klient, stale: true } }) %>
+        <div class="form-group pole pole-stale">
+          <span class="form-label">Podprojekt</span>
+          <div class="pole-hodnota" style="display:flex;align-items:center;gap:6px;">
+            <% if (ukol.podprojekt) { %>
+              <%- include('../../includes/podprojekt-znak', { znak }) %>
+              <% if (user.can && user.can('projekty.seznam')) { %><a href="/projekty/podprojekty/<%= ukol.project_item_id %>"><%= ukol.podprojekt %></a><% } else { %><%= ukol.podprojekt %><% } %>
+            <% } else { %><span class="pole-prazdne">–<span class="sr-only"> nevyplněno</span></span><% } %>
+          </div>
+        </div>
+        <%- include('../../includes/pole', { pole: { label: 'Založil(a)', name: 'autor', value: jmeno(ukol.autor_jmeno, ukol.autor_prijmeni), stale: true } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Založeno', name: 'zalozeno', value: ukol.created_at ? cas(ukol.created_at) : '', stale: true } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Naměřeno', name: 'namereno', value: hodinyMinuty(celkem), stale: true, tridaHodnoty: 'pole-mono' } }) %>
       </div>
     </div>
-    <% } %>
+
+    <div class="card">
+      <div class="card-header"><h2 style="font-size:15px;font-weight:600;margin:0;">Popis</h2></div>
+      <div class="card-body">
+        <%- include('../../includes/pole', { pole: { label: 'Popis', name: 'description', typ: 'textarea', rows: 6, value: ukol.description, form: formular, skrytyPopisek: true, placeholder: 'Co je potřeba udělat, zadání, odkazy…' } }) %>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header"><h2 style="font-size:15px;font-weight:600;margin:0;">Poznámky</h2></div>
+      <div class="card-body">
+        <%- include('../../includes/pole', { pole: { label: 'Poznámky', name: 'poznamky', typ: 'textarea', rows: 5, value: ukol.poznamky, form: formular, skrytyPopisek: true,
+          placeholder: 'Obecné poznámky k úkolu: souvislosti, kontakty, co se zjistilo…', hint: 'Průběh práce zapisujte do Interakcí, domluvu s lidmi do Komunikace.' } }) %>
+      </div>
+    </div>
 
     <% if (prilohy.length) { %>
-    <div class="card" style="margin-bottom:20px;">
+    <div class="card">
       <div class="card-header"><h2 style="font-size:15px;font-weight:600;margin:0;">Přílohy</h2></div>
       <div class="card-body"><%- include('../../includes/prilohy', { soubory: prilohy, KATEGORIE_PRILOH }) %></div>
     </div>
     <% } %>
 
-    <div class="card">
-      <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;">
-        <h2 style="font-size:15px;font-weight:600;margin:0;">Naměřený čas</h2>
-        <span style="font-size:13px;color:var(--text-secondary);font-weight:400;"><%= strany.celkem.toLocaleString('cs-CZ') %> měření · celkem <%= hodinyMinuty(celkem) %></span>
+    <%- include('../../includes/upravit', { formular, urlZpet, paticka: true }) %>
+  </div>
+</div>
+
+<% } else if (tab === 'interakce') { %>
+<%
+  const IKONY = { poznamka: '📝', stav: '🔄', resitel: '👤', termin: '📅', priorita: '⚑', upraveno: '✏️', todo: '☑️', zalozeno: '✨' };
+  const NAZVY = { poznamka: 'Poznámka', stav: 'Změna stavu', resitel: 'Změna řešitele', termin: 'Změna termínu', priorita: 'Změna priority', upraveno: 'Úprava', todo: 'To-Do', zalozeno: 'Založení' };
+%>
+<div style="display:flex;flex-direction:column;gap:20px;">
+  <div class="card">
+    <div class="card-header"><h2 style="font-size:15px;font-weight:600;margin:0;">Zapsat poznámku</h2></div>
+    <form method="post" action="<%= url %>/interakce" class="card-body" style="display:flex;flex-direction:column;gap:10px;">
+      <label class="sr-only" for="interakce-text">Poznámka</label>
+      <textarea id="interakce-text" name="text" class="form-control" rows="3" maxlength="5000" required placeholder="Co se udělalo, na čem se čeká, co je další krok…"></textarea>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+        <small class="form-hint" style="margin:0;">Změny stavu, řešitele, termínu, priority a To-Do se do osy zapisují samy.</small>
+        <button type="submit" class="btn btn-primary">Zapsat</button>
       </div>
-      <div class="table-wrapper" style="border:none;border-radius:0;">
-        <table class="data-table">
-          <thead><tr><th>Kdy</th><th>Kdo</th><th class="hide-mobile">Poznámka</th><th class="num">Délka</th></tr></thead>
-          <tbody>
-            <% if (!mereni.length) { %>
-              <tr><td colspan="4"><div class="prazdno"><strong>Zatím nic naměřeno</strong>Stopky spustíte tlačítkem nahoře.</div></td></tr>
-            <% } %>
-            <% mereni.forEach(function (m) { %>
-            <tr>
-              <td class="mono sekundarni"><%= cas(m.started_at) %></td>
-              <td><%= [m.first_name, m.last_name].filter(Boolean).join(' ') %></td>
-              <td class="sekundarni hide-mobile"><%= m.note || '' %></td>
-              <td class="num"><%= m.ended_at ? hodinyMinuty(m.sekund) : 'běží' %></td>
-            </tr>
-            <% }) %>
-          </tbody>
-        </table>
-      </div>
-      <%- include('../../includes/strankovani', { strany }) %>
-    </div>
+    </form>
   </div>
 
   <div class="card">
-    <div class="card-header"><h2 style="font-size:15px;font-weight:600;margin:0;">Stav</h2></div>
-    <div class="card-body">
-      <form method="post" action="/prace/ukoly/<%= ukol.id %>/stav" style="margin-bottom:16px;">
-        <input type="hidden" name="back" value="<%= strany.aktualni %>">
-        <select name="status" class="form-select" onchange="this.form.submit()">
-          <% TASK_STAVY.forEach(function (s) { %>
-            <option value="<%= s[0] %>" <%= ukol.status === s[0] ? 'selected' : '' %>><%= s[1] %></option>
-          <% }) %>
-        </select>
-      </form>
-      <dl style="display:grid;grid-template-columns:auto 1fr;gap:8px 16px;font-size:13.5px;margin:0;">
-        <dt style="color:var(--text-muted);">Řešitel</dt>
-        <dd><%= [ukol.first_name, ukol.last_name].filter(Boolean).join(' ') || '–' %></dd>
-        <dt style="color:var(--text-muted);">Klient</dt>
-        <dd><%= ukol.klient || '–' %></dd>
-        <% if (ukol.podprojekt) { %>
-        <dt style="color:var(--text-muted);">Podprojekt</dt>
-        <dd><% if (user.can && user.can('projekty.seznam')) { %><a href="/projekty/podprojekty/<%= ukol.project_item_id %>" style="color:var(--link);"><%= ukol.podprojekt %></a><% } else { %><%= ukol.podprojekt %><% } %></dd>
-        <% } %>
-        <dt style="color:var(--text-muted);">Termín</dt>
-        <dd><%= ukol.due_date ? new Date(ukol.due_date).toLocaleDateString('cs-CZ') : '–' %></dd>
-        <% if (ukol.priority_label) { %>
-        <dt style="color:var(--text-muted);">Priorita</dt>
-        <dd><%= ukol.priority_label %></dd>
-        <% } %>
-        <dt style="color:var(--text-muted);">Naměřeno</dt>
-        <dd style="font-family:var(--font-mono);"><%= hodinyMinuty(celkem) %></dd>
-      </dl>
-    </div>
+    <div class="card-header"><h2 style="font-size:15px;font-weight:600;margin:0;">Časová osa</h2></div>
+    <ol class="casova-osa">
+      <% osa.forEach(z => { %>
+      <li class="casova-osa-polozka<%= z.druh === 'poznamka' ? ' casova-osa-poznamka' : '' %>">
+        <span class="casova-osa-ikona" aria-hidden="true"><%= IKONY[z.druh] || '•' %></span>
+        <div style="min-width:0;flex:1;">
+          <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <div style="font-weight:<%= z.druh === 'poznamka' ? 400 : 600 %>;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;"><%= z.text %></div>
+            <span style="font-size:12px;color:var(--text-muted);white-space:nowrap;"><%= z.created_at ? cas(z.created_at) : '' %></span>
+          </div>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:2px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <span><%= NAZVY[z.druh] || z.druh %></span>
+            <% if (z.kdo) { %><span>· <%= z.kdo %></span><% } %>
+            <% if (z.druh === 'poznamka' && z.id && (z.user_id === user.id || user.is_admin)) { %>
+            <form method="post" action="<%= url %>/interakce/smazat" onsubmit="return confirm('Smazat poznámku?');" style="display:inline;margin-left:auto;">
+              <input type="hidden" name="interakce_id" value="<%= z.id %>">
+              <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);">Smazat</button>
+            </form>
+            <% } %>
+          </div>
+        </div>
+      </li>
+      <% }) %>
+    </ol>
   </div>
 </div>
+
+<% } else if (tab === 'todo') { %>
+<% const lide = uzivatele.map(u => [u.id, jmeno(u.first_name, u.last_name) || `#${u.id}`]); %>
+<div class="card">
+  <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+    <h2 style="font-size:15px;font-weight:600;margin:0;">To-Do</h2>
+    <% if (podukoly.length) { %><span style="font-size:13px;color:var(--text-secondary);"><%= todoHotovo %> z <%= podukoly.length %> hotovo</span><% } %>
+  </div>
+  <% if (podukoly.length) { %>
+  <ul class="todo-seznam">
+    <% podukoly.forEach(function (p) { const hotovo = p.status === 'done'; %>
+    <li class="todo-polozka<%= hotovo ? ' todo-hotovo' : '' %>">
+      <form method="post" action="/prace/ukoly/<%= p.id %>/stav" style="display:contents;">
+        <input type="hidden" name="status" value="<%= hotovo ? 'todo' : 'done' %>">
+        <input type="hidden" name="back" value="<%= url %>?tab=todo">
+        <button type="submit" class="todo-check" aria-label="<%= hotovo ? 'Vrátit mezi nehotové' : 'Označit jako hotové' %>: <%= p.summary %>" title="<%= hotovo ? 'Vrátit mezi nehotové' : 'Hotovo' %>">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+        </button>
+      </form>
+      <a href="/prace/ukoly/<%= p.id %>" class="todo-text"><%= p.summary || 'Bez souhrnu' %></a>
+      <% if (!hotovo && p.status !== 'todo') { %><span class="badge badge-<%= tonStavu(p.status) %> todo-meta-skryt"><%= stavLabel(p.status) %></span><% } %>
+      <% if (p.assignee_id && p.assignee_id !== ukol.assignee_id) { %><span class="todo-meta todo-meta-skryt"><%= jmeno(p.first_name, p.last_name) %></span><% } %>
+      <% if (p.due_date) { %><span class="todo-meta<%= !hotovo && jenDatum(p.due_date) < prazskeDatum(new Date()) ? ' pole-varovani' : '' %>"><%= ceskeDatum(p.due_date) %></span><% } %>
+      <% if (p.sekund) { %><span class="todo-meta mono todo-meta-skryt"><%= hodinyMinuty(p.sekund) %></span><% } %>
+      <% if (!p.drzi) { %>
+      <form method="post" action="<%= url %>/todo/smazat" onsubmit="return confirm('Smazat To-Do?');" style="display:contents;">
+        <input type="hidden" name="todo_id" value="<%= p.id %>">
+        <button type="submit" class="btn btn-ghost btn-sm todo-smazat" aria-label="Smazat To-Do <%= p.summary %>" title="Smazat">✕</button>
+      </form>
+      <% } %>
+    </li>
+    <% }) %>
+  </ul>
+  <% } else { %>
+  <div class="prazdno"><strong>Zatím žádné To-Do</strong>Rozepište úkol na kroky formulářem níž.</div>
+  <% } %>
+  <form method="post" action="<%= url %>/todo" class="todo-pridat">
+    <label class="sr-only" for="todo-summary">Nové To-Do</label>
+    <input type="text" id="todo-summary" name="summary" class="form-control todo-pridat-text" required maxlength="500" pattern=".*\S.*" placeholder="Nové To-Do…">
+    <label class="sr-only" for="todo-resitel">Řeší</label>
+    <select id="todo-resitel" name="assignee_id" class="form-select">
+      <% lide.forEach(([id, j]) => { %><option value="<%= id %>"<%= id === (ukol.assignee_id ?? user.id) ? ' selected' : '' %>><%= j %></option><% }) %>
+    </select>
+    <label class="sr-only" for="todo-termin">Termín</label>
+    <input type="date" id="todo-termin" name="due_date" class="form-control" title="Termín (nepovinný)">
+    <button type="submit" class="btn btn-primary">Přidat</button>
+  </form>
+</div>
+
+<% } else if (tab === 'cas') { %>
+<%
+  const fakturovat = poOsobach.reduce((a, o) => a + o.fakturovat, 0);
+  const naTodo = podukoly.reduce((a, p) => a + (p.sekund || 0), 0);
+%>
+<div style="display:flex;flex-direction:column;gap:20px;">
+  <div class="card">
+    <div class="card-header"><h2 style="font-size:15px;font-weight:600;margin:0;">Souhrn</h2></div>
+    <div class="card-body">
+      <div class="ukol-souhrn-cisla">
+        <div><span>Celkem</span><strong class="mono"><%= hodinyMinuty(celkem) %></strong></div>
+        <div><span>K fakturaci</span><strong class="mono"><%= hodinyMinuty(fakturovat) %></strong></div>
+        <div><span>Měření</span><strong><%= pocetMereni.toLocaleString('cs-CZ') %></strong></div>
+        <div><span>Lidí</span><strong><%= poOsobach.length %></strong></div>
+      </div>
+      <% if (naTodo) { %>
+      <p style="margin:14px 0 0;font-size:13px;color:var(--text-secondary);">Na To-Do tohoto úkolu je naměřeno dalších <strong class="mono"><%= hodinyMinuty(naTodo) %></strong>, celkem s nimi <strong class="mono"><%= hodinyMinuty(celkem + naTodo) %></strong>.</p>
+      <% } %>
+    </div>
+    <% if (poOsobach.length) { %>
+    <div class="table-wrapper" style="border:none;border-radius:0;">
+      <table class="data-table" style="min-width:0;">
+        <thead><tr><th>Kdo</th><th class="num">Měření</th><th class="hide-mobile">Kdy</th><th class="num hide-mobile">K fakturaci</th><th class="num">Čas</th></tr></thead>
+        <tbody>
+          <% poOsobach.forEach(function (o) { %>
+          <tr>
+            <td><% if (o.bezi) { %><span class="stopky-tecka" style="margin-right:5px;" title="Měření běží"></span><% } %><%= jmeno(o.first_name, o.last_name) %></td>
+            <td class="num"><%= o.pocet %></td>
+            <% const od = ceskeDatum(prazskeDatum(o.prvni)), doo = ceskeDatum(prazskeDatum(o.posledni)); %>
+            <td class="sekundarni hide-mobile mono"><%= od === doo ? od : `${od} – ${doo}` %></td>
+            <td class="num hide-mobile"><%= hodinyMinuty(o.fakturovat) %></td>
+            <td class="num"><strong><%= hodinyMinuty(o.sekund) %></strong></td>
+          </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+    <% } %>
+  </div>
+
+  <div class="card">
+    <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;">
+      <h2 style="font-size:15px;font-weight:600;margin:0;">Měření</h2>
+      <span style="font-size:13px;color:var(--text-secondary);font-weight:400;"><%= strany.celkem.toLocaleString('cs-CZ') %> měření · celkem <%= hodinyMinuty(celkem) %></span>
+    </div>
+    <div class="table-wrapper" style="border:none;border-radius:0;">
+      <table class="data-table" style="min-width:0;">
+        <thead><tr><th>Kdy</th><th>Kdo</th><th class="hide-mobile">Poznámka</th><th class="num">Délka</th></tr></thead>
+        <tbody>
+          <% if (!mereni.length) { %>
+            <tr><td colspan="4"><div class="prazdno"><strong>Zatím nic naměřeno</strong>Stopky spustíte tlačítkem nahoře.</div></td></tr>
+          <% } %>
+          <% mereni.forEach(function (m) { %>
+          <tr>
+            <td class="mono sekundarni"><%= cas(m.started_at) %></td>
+            <td><%= jmeno(m.first_name, m.last_name) %></td>
+            <td class="sekundarni hide-mobile"><%= m.note || '' %></td>
+            <td class="num"><%= m.ended_at ? hodinyMinuty(m.sekund) : 'běží' %></td>
+          </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+    <%- include('../../includes/strankovani', { strany }) %>
+  </div>
+</div>
+
+<% } else if (tab === 'komunikace') { %>
+<% const inicialy = (j, p) => ((j || '').charAt(0) + (p || '').charAt(0)).toUpperCase() || '?'; %>
+<div class="card">
+  <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+    <h2 style="font-size:15px;font-weight:600;margin:0;">Komunikace</h2>
+    <span style="font-size:13px;color:var(--text-secondary);"><%= zpravy.length ? `${zpravy.length} ${zpravy.length === 1 ? 'zpráva' : zpravy.length < 5 ? 'zprávy' : 'zpráv'}` : '' %></span>
+  </div>
+  <% if (zpravy.length) { %>
+  <div class="chat">
+    <% zpravy.forEach(function (z) { const moje = z.user_id === user.id; %>
+    <div class="chat-zprava<%= moje ? ' chat-moje' : '' %>">
+      <span class="chat-avatar" aria-hidden="true"><%= inicialy(z.first_name, z.last_name) %></span>
+      <div class="chat-telo">
+        <div class="chat-hlava">
+          <strong><%= jmeno(z.first_name, z.last_name) || 'Bývalý uživatel' %></strong>
+          <span class="chat-cas"><%= cas(z.created_at) %></span>
+          <% if (moje || user.is_admin) { %>
+          <form method="post" action="<%= url %>/zpravy/smazat" onsubmit="return confirm('Smazat zprávu?');" style="display:inline;margin-left:auto;">
+            <input type="hidden" name="zprava_id" value="<%= z.id %>">
+            <button type="submit" class="btn btn-ghost btn-sm chat-smazat" aria-label="Smazat zprávu">Smazat</button>
+          </form>
+          <% } %>
+        </div>
+        <div class="chat-text"><%- zpravaHtml(z.text, z.oznaceni) %></div>
+      </div>
+    </div>
+    <% }) %>
+  </div>
+  <% } else { %>
+  <div class="prazdno"><strong>Zatím žádné zprávy</strong>Napište první zprávu. Kolegu označíte napsáním @ a jeho jména, dostane upozornění na telefon.</div>
+  <% } %>
+  <span id="zpravy-konec"></span>
+  <form method="post" action="<%= url %>/zpravy" class="chat-formular" data-chat>
+    <label class="sr-only" for="zprava-text">Zpráva</label>
+    <textarea id="zprava-text" name="text" class="form-control" rows="3" maxlength="5000" required placeholder="Napište zprávu… (@ označí kolegu)"></textarea>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+      <div class="chat-lide">
+        <% if (lide.length) { %>
+          <span>Označit:</span>
+          <% lide.forEach(function (c) { %><button type="button" class="btn btn-outline btn-sm" data-oznacit="<%= c.jmeno %>">@<%= c.jmeno %></button><% }) %>
+        <% } else { %>
+          <span>Na úkolu zatím není nikdo další, koho by šlo označit.</span>
+        <% } %>
+      </div>
+      <button type="submit" class="btn btn-primary">Odeslat</button>
+    </div>
+  </form>
+</div>
+<script>
+  // Označení kolegy: tlačítko vloží „@Jméno Příjmení “ na místo kurzoru.
+  // Ctrl/⌘+Enter odešle zprávu. Server zmínky hledá v textu sám (src/ukoly.js).
+  (function () {
+    const form = document.querySelector('[data-chat]');
+    if (!form) return;
+    const pole = form.querySelector('textarea');
+    form.querySelectorAll('[data-oznacit]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        const vlozit = '@' + b.dataset.oznacit + ' ';
+        const od = pole.selectionStart ?? pole.value.length;
+        const doo = pole.selectionEnd ?? od;
+        const pred = pole.value.slice(0, od);
+        const mezera = pred && !/\s$/.test(pred) ? ' ' : '';
+        pole.value = pred + mezera + vlozit + pole.value.slice(doo);
+        const k = (pred + mezera + vlozit).length;
+        pole.focus();
+        pole.setSelectionRange(k, k);
+      });
+    });
+    pole.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); form.requestSubmit(); }
+    });
+    if (location.hash === '#zpravy-konec') pole.focus();
+  })();
+</script>
+<% } %>

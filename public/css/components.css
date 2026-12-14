@@ -1816,3 +1816,90 @@ a.retez-cislo:hover { text-decoration: underline; }
   .retez-krok, .retez-chybi { grid-template-columns: minmax(0, 1fr); }
   .retez-akce { grid-column: 1; }
 }
+
+/* ============================================================
+   Úkoly: malé logo podprojektu, To-Do a chat
+   (views/pages/prace/ukoly.ejs, ukol-detail.ejs, includes/podprojekt-znak.ejs)
+   ============================================================ */
+.eshop-logo-xs { --velikost: 20px; border-radius: 5px; }
+.podprojekt-znak { display: inline-flex; flex: none; vertical-align: middle; }
+.podprojekt-znak-typ {
+  align-items: center; justify-content: center;
+  width: 20px; height: 20px; border-radius: 5px;
+  background: color-mix(in srgb, var(--typ-barva, var(--petrol)) 15%, transparent);
+}
+.podprojekt-znak-typ .project-type-icon { width: 13px; height: 13px; }
+.podprojekt-znak-sm.podprojekt-znak-typ { width: 26px; height: 26px; border-radius: 7px; }
+.podprojekt-znak-sm .project-type-icon { width: 16px; height: 16px; }
+.podprojekt-znak-prazdny { width: 20px; height: 20px; }
+.ukol-souhrn { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ukol-todo-pocet { flex: none; font-size: 11.5px; color: var(--text-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ukol-hlavicka-znak { margin-right: 6px; }
+.ukol-hlavicka-znak .podprojekt-znak { vertical-align: -6px; }
+
+/* ── To-Do ────────────────────────────────────────────────── */
+.todo-seznam { list-style: none; margin: 0; padding: 0; }
+.todo-polozka { display: flex; align-items: center; gap: 10px; padding: 10px 20px; border-top: 1px solid var(--border); }
+.todo-polozka:first-child { border-top: none; }
+.todo-check {
+  flex: none; display: grid; place-items: center;
+  width: 22px; height: 22px; padding: 0;
+  border: 2px solid var(--border-strong); border-radius: 6px;
+  background: var(--bg-card); color: #fff; cursor: pointer;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+.todo-check svg { width: 14px; height: 14px; opacity: 0; }
+.todo-check:hover { border-color: var(--petrol); }
+.todo-check:hover svg { opacity: .35; color: var(--petrol); }
+.todo-check:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.todo-hotovo .todo-check { background: var(--success); border-color: var(--success); }
+.todo-hotovo .todo-check svg { opacity: 1; color: #fff; }
+.todo-text { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 14px; color: inherit; text-decoration: none; }
+.todo-text:hover { color: var(--link); }
+.todo-hotovo .todo-text { text-decoration: line-through; color: var(--text-muted); }
+.todo-meta { flex: none; font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+.todo-smazat { flex: none; color: var(--text-muted); }
+.todo-pridat {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 10px;
+  padding: 12px 20px; border-top: 1px solid var(--border);
+}
+@media (max-width: 640px) {
+  .todo-polozka { padding: 10px 12px; }
+  .todo-pridat { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding: 12px; }
+  .todo-pridat .todo-pridat-text { grid-column: 1 / -1; }
+  .todo-meta-skryt { display: none; }
+}
+
+/* ── Naměřený čas: souhrnná čísla ─────────────────────────── */
+.ukol-souhrn-cisla { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; }
+.ukol-souhrn-cisla > div { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius-md); }
+.ukol-souhrn-cisla span { font-size: 12px; color: var(--text-muted); }
+.ukol-souhrn-cisla strong { font-size: 20px; font-weight: 600; }
+
+/* ── Komunikace (chat úkolu) ──────────────────────────────── */
+.chat { display: flex; flex-direction: column; gap: 14px; padding: 16px 20px; }
+.chat-zprava { display: flex; gap: 10px; align-items: flex-start; }
+.chat-avatar {
+  flex: none; display: grid; place-items: center;
+  width: 32px; height: 32px; border-radius: 50%;
+  background: var(--petrol); color: #fff; font-size: 12px; font-weight: 700;
+}
+.chat-moje .chat-avatar { background: var(--seil-cyan); color: var(--deep-space); }
+.chat-telo { flex: 1; min-width: 0; }
+.chat-hlava { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: 12.5px; }
+.chat-hlava strong { font-size: 13.5px; }
+.chat-cas { color: var(--text-muted); }
+.chat-smazat { padding: 0 6px; font-size: 12px; color: var(--text-muted); }
+.chat-text {
+  display: inline-block; max-width: 100%; margin-top: 3px; padding: 8px 12px;
+  border-radius: 4px 12px 12px 12px; background: var(--bg-page);
+  border: 1px solid var(--border);
+  white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.5;
+}
+.chat-moje .chat-text { background: color-mix(in srgb, var(--seil-cyan) 10%, var(--bg-card)); }
+.zminka { color: var(--link); font-weight: 600; }
+.chat-formular { display: flex; flex-direction: column; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--border); }
+.chat-lide { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 12.5px; color: var(--text-muted); }
+@media (max-width: 640px) {
+  .chat, .chat-formular { padding-left: 12px; padding-right: 12px; }
+}
