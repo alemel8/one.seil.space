@@ -179,6 +179,23 @@ test('přepínač menu je v liště vždy a sidebar nese obě značky', async ()
   assert.ok(html.includes('/static/img/znak.png'), 'znak pro sbalený pruh');
 });
 
+test('pod jménem v patičce menu je pozice ve firmě (users.position), ne role', async () => {
+  const radek = html => html.match(/<div class="sidebar-user-role">([^<]*)<\/div>/)?.[1];
+
+  const jednatel = await vykresli(uzivatel({ position: '  Jednatel <b> ' }));
+  assert.equal(radek(jednatel), 'Jednatel &lt;b&gt;', 'pozice escapovaná, bez okrajových mezer');
+
+  const clenTymu = await vykresli(uzivatel({ is_admin: false, position: 'Koordinátorka' }));
+  assert.equal(radek(clenTymu), 'Koordinátorka');
+
+  for (const position of [undefined, null, '', '   ']) {
+    const html = await vykresli(uzivatel({ position }));
+    assert.ok(html.includes('class="sidebar-user-name"'), 'patička se jménem zůstává');
+    assert.ok(!html.includes('sidebar-user-role'), `bez pozice (${JSON.stringify(position)}) řádek pod jménem není, role se neukazuje`);
+  }
+  assert.ok(!(await vykresli(null)).includes('sidebar-user-role'), 'stránka bez uživatele');
+});
+
 describe('levé menu', () => {
   test('ukazuje jen sekce, které uživatel smí', async () => {
     const html = await vykresli(uzivatel({ is_admin: false, can: k => k.startsWith('prace') }), '/prace');

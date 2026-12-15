@@ -59,7 +59,8 @@
 // v46: /media/ vydá jen profilové fotky (bez změny statických souborů, značka nasazení)
 // v47: dlaždice naposledy otevřených stránek na domovské stránce (domov.css); podle verze je zvenku vidět nasazení migrace 091
 // v49: okamžité a zapamatované filtry seznamů (filtry.js), potvrzovací okno místo confirm() (potvrzeni.js, components.css)
-const CACHE_NAME = 'one-seil-v49';
+// v50: pod jménem v menu pozice ve firmě místo role, dlouhá se ořízne (layout.css)
+const CACHE_NAME = 'one-seil-v50';
 
 // Při instalaci – předcache jen statické assets
 self.addEventListener('install', event => {

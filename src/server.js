@@ -133,7 +133,7 @@ fastify.addHook('preHandler', async (request, reply) => {
     // i strážce záznamů, e-shopy plynou z vybraných podprojektů.
     const rows = await sql`
       SELECT u.id, u.public_id, u.email, u.first_name, u.last_name,
-             u.is_admin, u.is_active, u.photo,
+             u.is_admin, u.is_active, u.photo, u.position,
              COALESCE((
                SELECT jsonb_object_agg(a.access_key, a.allowed)
                  FROM user_access a WHERE a.user_id = u.id

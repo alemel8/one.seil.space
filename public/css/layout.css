@@ -329,6 +329,9 @@ body.app-body {
 .sidebar-user-role {
   font-size: 11px;
   color: var(--sidebar-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* ============================================================

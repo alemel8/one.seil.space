@@ -84,7 +84,10 @@
       </div>
       <div class="sidebar-user-info">
         <div class="sidebar-user-name"><%= user ? ((user.first_name + ' ' + user.last_name).trim() || user.email) : '' %></div>
-        <div class="sidebar-user-role"><%= user && user.is_admin ? 'Správce' : 'Uživatel' %></div>
+        <%# Pozice ve firmě z profilu (users.position), ne role v One SEIL; bez pozice řádek není %>
+        <% if (user && user.position && user.position.trim()) { %>
+        <div class="sidebar-user-role"><%= user.position.trim() %></div>
+        <% } %>
       </div>
     </a>
   </div>
