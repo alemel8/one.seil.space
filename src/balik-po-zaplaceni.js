@@ -41,14 +41,17 @@
  * zásilky dorazí PATCHem webu za chvíli), a tak další žádost do 5 minut
  * nejde.
  *
- * Pořadí zámků: vyřízení drží zámek objednávky 52_001 a pod ním bere 52_010,
- * opačně je nebere nikdo.
+ * Pořadí zámků: vyřízení drží zámek objednávky 52_001 a pod ním bere 52_010
+ * (v téže transakci), opačně je nebere nikdo.
  *
  * Podání drží spojení s transakcí zámku a další dotazy jdou přes pool
  * (max 10 spojení, src/db.js, bez timeoutu na volné spojení). Proto nejvýš
  * MAX_SOUBEZNYCH_PODANI podání naráz v procesu; další čeká na místo bez
- * spojení. Jinak by dávka souběžných podání obsadila všechna spojení a
- * čekala navždy.
+ * spojení. Vyřízení, které bude balík podávat, si místo bere ještě před
+ * svou transakcí (sMistemPodani ve vyridObjednavku) a zámek balíku bere
+ * v ní (podejBalik s `transakce`), takže ani ono na místo nečeká s drženým
+ * spojením a podání při něm další spojení nezabere. Jinak by dávka
+ * souběžných podání nebo vyřízení obsadila všechna spojení a čekala navždy.
  *
  * Stav žádostí je v tabulce podani_baliku (migrace 095), řádek na objednávku;
  * číslo zásilky zůstává v shop_orders.tracking_number.
@@ -83,8 +86,9 @@ export const DAVKA = 10;
 
 /**
  * Nejvýš tolik podání balíku naráz v procesu (automat, ikona, expedice,
- * vyřízení). Každé drží spojení se zámkem a další dotazy bere z poolu
- * (max 10); i vyřízení se dvěma spojeními tak nechá volná spojení dotazům.
+ * vyřízení). Každé drží jedno spojení se zámkem (vyřízení to svoje
+ * s místem vzatým před transakcí) a další dotazy bere z poolu (max 10),
+ * takže podání obsadí nejvýš tři spojení a ostatní zůstanou dotazům.
  */
 export const MAX_SOUBEZNYCH_PODANI = 3;
 
@@ -394,9 +398,14 @@ async function ohlasNepodanyBalik(sql, log, notify, o, { kod, chyba }) {
  * platbu obsluhou, prekazkaBalikuSql). `pozadej`, `znacka` a `notify` jdou
  * podstrčit v testech. Nejvýš MAX_SOUBEZNYCH_PODANI podání naráz, další
  * počká na místo bez spojení. Chyba webu nevyhazuje; chyba databáze ano.
+ *
+ * `transakce` (jen vyřízení): transakce volajícího, která už drží spojení
+ * a zámek 52_001. Zámek balíku se vezme v ní a pustí se s ní, podání pak
+ * nebere další spojení ani místo: volající si místo vzal před transakcí
+ * (sMistemPodani), jinak by na ně čekal s drženým spojením.
  */
 export async function podejBalik(sql, log, orderId, {
-  automat = false, cekat = false, zdroj, uzivatelId = null, now,
+  automat = false, cekat = false, zdroj, uzivatelId = null, now, transakce = null,
   pozadej = pozadejEshopOPodaniBaliku, znacka = brandForShopId, notify = sendPushToAll,
 } = {}) {
   const id = String(orderId ?? '').trim();
@@ -405,7 +414,7 @@ export async function podejBalik(sql, log, orderId, {
     automat: Boolean(automat), now: okamzikZ(now), uzivatelId: uzivatelId ?? null, pozadej, znacka, notify,
     zdroj: ZDROJE.has(zdroj) ? zdroj : (automat ? 'automat' : 'rucne'),
   };
-  return sMistem(() => sql.begin(async (tx) => {
+  const podej = async (tx) => {
     if (cekat) {
       await tx`SELECT pg_advisory_xact_lock(${ZAMEK_BALIKU}, hashtext(${id}))`;
     } else {
@@ -413,19 +422,23 @@ export async function podejBalik(sql, log, orderId, {
       if (!zamek) return vysledek('probiha');
     }
     // Práce jde přes pool (vlastní spojení): pokus je zapsaný hned, i když
-    // volání webu trvá, a zámek drží jen transakce výš.
+    // volání webu trvá, a zámek drží jen transakce.
     return provedPodani(sql, log, id, volby);
-  }));
+  };
+  if (transakce) return podej(transakce);
+  return sMistemPodani(() => sql.begin(podej));
 }
 
 /** Místa pro souběžná podání (MAX_SOUBEZNYCH_PODANI), jedna sada na proces. */
 const mista = { obsazeno: 0, fronta: [] };
 
 /**
- * Pustí `fn`, až je volné místo, a místo pak vždy vrátí. Čekající nedrží
- * žádné spojení; končící podání předá místo rovnou dalšímu ve frontě.
+ * Pustí `fn`, až je volné místo mezi souběžnými podáními, a místo pak vždy
+ * vrátí. Čekající nedrží žádné spojení; končící podání předá místo rovnou
+ * dalšímu ve frontě. Kromě podejBalik ho volá vyridObjednavku kolem celé
+ * své transakce, když bude balík podávat (pak podejBalik s `transakce`).
  */
-async function sMistem(fn) {
+export async function sMistemPodani(fn) {
   if (mista.obsazeno < MAX_SOUBEZNYCH_PODANI) mista.obsazeno += 1;
   else await new Promise((pust) => { mista.fronta.push(pust); });
   try {

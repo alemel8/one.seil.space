@@ -31,7 +31,7 @@
  */
 
 import { brandForShopId } from './brand.js';
-import { podejBalik } from './balik-po-zaplaceni.js';
+import { podejBalik, sMistemPodani } from './balik-po-zaplaceni.js';
 import { zobrazeniUhrady } from './danovy-doklad.js';
 import { ceskeDatum } from './prazsky-cas.js';
 import { zapisUdalostNabidky } from './nabidky.js';
@@ -223,13 +223,24 @@ export async function vystavFakturuPoZaplaceni(sql, log, {
  * - `{ vysledek: 'nenalezena' }`.
  */
 export async function vyridObjednavku(sql, log, orderId, { automat = false, odesliFakturu = odesliFakturuZakaznikovi } = {}) {
-  return sql.begin(async (tx) => {
+  const vyrid = () => sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(${ZAMEK_VYRIZENI}, hashtext(${String(orderId)}))`;
-    return provedVyrizeni(sql, log, orderId, { automat, odesliFakturu });
+    return provedVyrizeni(sql, log, orderId, { automat, odesliFakturu, tx });
   });
+  // Vyřízení bez faktury a bez čísla zásilky podá balík (provedVyrizeni)
+  // a počítá se mezi souběžná podání (MAX_SOUBEZNYCH_PODANI). Místo bere
+  // před transakcí, ať na ně nečeká s drženým spojením; zámek balíku pak
+  // bere v ní. Čte se bez zámku: když se to pod ním změní, místo zůstane
+  // nevyužité, nebo podání jde bez místa s jedním spojením jako každé
+  // vyřízení.
+  const [predem] = await sql`
+    SELECT COALESCE(o.tracking_number, '') = ''
+           AND NOT EXISTS (SELECT 1 FROM accounting_invoices i WHERE i.order_id = o.id AND i.type = 'issued') AS podani
+      FROM shop_orders o WHERE o.id = ${orderId}`;
+  return predem?.podani ? sMistemPodani(vyrid) : vyrid();
 }
 
-async function provedVyrizeni(sql, log, orderId, { automat, odesliFakturu }) {
+async function provedVyrizeni(sql, log, orderId, { automat, odesliFakturu, tx }) {
   // Čte se až pod zámkem: stav i tracking mohl mezitím změnit druhý volající.
   const [order] = await sql`SELECT * FROM shop_orders WHERE id = ${orderId}`;
   if (!order) return { vysledek: 'nenalezena' };
@@ -267,18 +278,19 @@ async function provedVyrizeni(sql, log, orderId, { automat, odesliFakturu }) {
      * číslo. Automat sem s prázdným trackingem nikdy nepřijde – sleduje
      * jen zásilky.
      *
-     * Přes podejBalik: zámek balíku (52_010) pod zámkem vyřízení (52_001),
-     * záznam pokusu a překážky jako u ikony na detailu, takže stornovaná
-     * objednávka balík nedostane. U karty ruční vyřízení samo potvrzuje
-     * platbu (zdroj 'vyrizeni', prekazkaBalikuSql): balík se vyžádá i bez
-     * stavu Zaplaceno, třeba když Stripe webhook nedošel nebo obsluha stav
-     * přepsala na Přijata, ať e-mail s fakturou nese číslo zásilky. Převod
-     * hlídá zaplacená zálohovka výš. Chyba (i chybějící identita e-shopu)
-     * vyřízení nezastaví, jen jde do logu.
+     * Přes podejBalik: zámek balíku (52_010) pod zámkem vyřízení (52_001)
+     * v téže transakci (bez dalšího spojení; místo mezi souběžnými podáními
+     * vzal vyridObjednavku před ní), záznam pokusu a překážky jako u ikony
+     * na detailu, takže stornovaná objednávka balík nedostane. U karty ruční
+     * vyřízení samo potvrzuje platbu (zdroj 'vyrizeni', prekazkaBalikuSql):
+     * balík se vyžádá i bez stavu Zaplaceno, třeba když Stripe webhook
+     * nedošel nebo obsluha stav přepsala na Přijata, ať e-mail s fakturou
+     * nese číslo zásilky. Převod hlídá zaplacená zálohovka výš. Chyba
+     * (i chybějící identita e-shopu) vyřízení nezastaví, jen jde do logu.
      */
     if (!order.tracking_number) {
       try {
-        const balik = await podejBalik(sql, log, order.id, { cekat: true, zdroj: 'vyrizeni' });
+        const balik = await podejBalik(sql, log, order.id, { cekat: true, zdroj: 'vyrizeni', transakce: tx });
         if (balik.tracking) order.tracking_number = balik.tracking;
       } catch (err) {
         log?.error?.({ err, order: order.order_number }, 'Balík k vyřízení objednávky se nepodařilo podat');

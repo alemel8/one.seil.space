@@ -8,7 +8,8 @@
 // automat po zaplacení (kdy volá a kdy ne, chyby, odstup, push, timeout,
 // souběh), háček po zaplacení (stažení z Fio, faktura a pak balík, na
 // pozadí, chyba kroku), stav ikony na detailu, expedice do skladu (číslo
-// z háčku, důvody zadržení jako dřív) a vyřízení (zámek, bez identity).
+// z háčku, důvody zadržení jako dřív) a vyřízení (zámek, bez identity,
+// místo pro podání před transakcí, souběžná vyřízení na poolu aplikace).
 // Nikdy Toneráček, nikdy skutečný web, Zásilkovna ani Resend.
 //
 //   DATABASE_URL=postgresql://…@127.0.0.1/… node --test --test-concurrency=1 test/balik-po-zaplaceni.test.js
@@ -22,7 +23,7 @@ import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze } from './pomocnici/server.js';
 import {
   HLASKY_BALIKU, MAX_AUTO_POKUSU, MAX_SOUBEZNYCH_PODANI, PREKAZKY_BALIKU, UDALOST_PUSH, UPOZORNENI_NEJISTE, ZAMEK_BALIKU,
-  hlaskaBaliku, kodProAdresu, podejBalik, podejBalikyPoZaplaceni, stavBalikuProDetail, stavSoubeznychPodani,
+  hlaskaBaliku, kodProAdresu, podejBalik, podejBalikyPoZaplaceni, sMistemPodani, stavBalikuProDetail, stavSoubeznychPodani,
   textPrekazky, zalogujPrepisCislaZasilky,
 } from '../src/balik-po-zaplaceni.js';
 import { TRVALE_HTTP, prazskyCas, pozadejEshopOPodaniBaliku, spustExpedici, zalozBeh } from '../src/expedice.js';
@@ -133,7 +134,9 @@ describe('texty a pravidla bez databáze', () => {
     assert.match(proved, /podejBalik\(sql, log, order\.id, \{ zdroj: 'expedice', cekat: true/);
     assert.ok(!proved.includes('pozadejEshopOPodaniBaliku('), 'expedice web nevolá sama');
     const vyrizeni = readFileSync(new URL('../src/vyrizeni-objednavky.js', import.meta.url), 'utf8');
-    assert.match(vyrizeni, /podejBalik\(sql, log, order\.id, \{ cekat: true, zdroj: 'vyrizeni' \}\)/);
+    // Zámek balíku v transakci vyřízení, místo vzaté před ní (souběžná vyřízení na poolu níž).
+    assert.match(vyrizeni, /podejBalik\(sql, log, order\.id, \{ cekat: true, zdroj: 'vyrizeni', transakce: tx \}\)/);
+    assert.match(vyrizeni, /predem\?\.podani \? sMistemPodani\(vyrid\) : vyrid\(\)/);
     assert.ok(!vyrizeni.includes('pozadejEshopOPodaniBaliku'), 'vyřízení web nevolá samo');
   });
 
@@ -171,7 +174,7 @@ describe('balík po zaplacení proti databázi', { skip: PRESKOCIT }, () => {
   function zalozWeb() {
     const volani = [];
     const chovani = new Map();
-    const server = http.createServer(async (req, res) => {
+    const obsluz = async (req, res) => {
       let telo = '';
       for await (const kus of req) telo += kus;
       let data = {};
@@ -188,9 +191,20 @@ describe('balík po zaplacení proti databázi', { skip: PRESKOCIT }, () => {
         await sql`UPDATE shop_orders SET tracking_number = ${tracking}, modified_at = NOW() WHERE order_number = ${String(data.orderNumber)} AND tracking_number = ''`;
       }
       return odpovez(200, { ok: true, tracking, uzPodano: false });
+    };
+    // Kolik žádostí web právě vyřizuje a nejvíc naráz (špičku si test nuluje sám).
+    const soubeh = { ted: 0, spicka: 0 };
+    const server = http.createServer(async (req, res) => {
+      soubeh.ted += 1;
+      soubeh.spicka = Math.max(soubeh.spicka, soubeh.ted);
+      try {
+        await obsluz(req, res);
+      } finally {
+        soubeh.ted -= 1;
+      }
     });
     return new Promise((hotovo) => server.listen(0, '127.0.0.1', () => hotovo({
-      server, volani, chovani, url: `http://127.0.0.1:${server.address().port}`,
+      server, volani, chovani, soubeh, url: `http://127.0.0.1:${server.address().port}`,
       kolik: (order) => volani.filter((v) => v.orderNumber === order.order_number).length,
     })));
   }
@@ -974,5 +988,83 @@ describe('balík po zaplacení proti databázi', { skip: PRESKOCIT }, () => {
     const prevod = await zaplacena(vyp, { zaloha: { stav: 'Nezaplacena' } });
     assert.equal((await vyridObjednavku(sql, log, prevod.id, { odesliFakturu: posta })).vysledek, 'proforma-nezaplacena');
     assert.equal(web.kolik(karta) + web.kolik(prevod), 0);
+  });
+
+  /** Počká, až v procesu nepoběží žádné podání (běh na pozadí z dřívějšího testu). */
+  const klidPodani = async () => {
+    for (let i = 0; i < 100 && (stavSoubeznychPodani().bezi || stavSoubeznychPodani().ceka); i++) await pockej(20);
+    assert.deepEqual(stavSoubeznychPodani(), { bezi: 0, ceka: 0 });
+  };
+
+  test('vyřízení bere místo pro podání před transakcí a jen tehdy, když bude balík podávat', async () => {
+    await klidPodani();
+    let pustit;
+    const pusteno = new Promise((resolve) => { pustit = resolve; });
+    // Všechna místa obsazená (třeba tři pomalá podání ikonou).
+    const drzena = Array.from({ length: MAX_SOUBEZNYCH_PODANI }, () => sMistemPodani(() => pusteno));
+    try {
+      assert.deepEqual(stavSoubeznychPodani(), { bezi: MAX_SOUBEZNYCH_PODANI, ceka: 0 });
+      const sCislem = await zaplacena(vyp, { tracking: 'Z1234567894' });
+      assert.equal((await vyridObjednavku(sql, log, sCislem.id, { odesliFakturu: posta })).vysledek, 'vyrizena',
+        's číslem zásilky vyřízení na místo nečeká');
+
+      const bezCisla = await zaplacena(vyp);
+      let hotovo = false;
+      const vyrizeni = vyridObjednavku(sql, log, bezCisla.id, { odesliFakturu: posta }).then((v) => { hotovo = true; return v; });
+      await pockej(300);
+      assert.equal(hotovo, false, 'bez čísla zásilky čeká na místo');
+      assert.deepEqual(stavSoubeznychPodani(), { bezi: MAX_SOUBEZNYCH_PODANI, ceka: 1 });
+      // Na místo čeká před transakcí: zámek vyřízení (52_001) ještě nikdo nedrží.
+      const volny = await sql.begin(async (tx) => (await tx`SELECT pg_try_advisory_xact_lock(52001, hashtext(${bezCisla.id})) AS v`)[0].v);
+      assert.equal(volny, true, 'čekající vyřízení nedrží transakci se zámkem');
+      assert.equal(web.kolik(bezCisla), 0);
+
+      pustit();
+      await Promise.all(drzena);
+      assert.equal((await vyrizeni).vysledek, 'vyrizena');
+      assert.equal(web.kolik(bezCisla), 1);
+      assert.equal((await zaznam(bezCisla)).zdroj, 'vyrizeni');
+    } finally {
+      pustit();
+      await Promise.all(drzena);
+    }
+    assert.deepEqual(stavSoubeznychPodani(), { bezi: 0, ceka: 0 }, 'místa se vrátila');
+  });
+
+  test('souběžná vyřízení bez čísla zásilky na poolu jako v aplikaci (max 10): nic neuvízne', async () => {
+    // Transakce vyřízení drží spojení se zámkem 52_001. Kdyby s ním čekala
+    // na místo pro podání, sedm vyřízení a tři podání by obsadila všech
+    // deset spojení a dotazy podání by čekaly navždy (aplikace až do restartu).
+    await klidPodani();
+    const pocet = 12;
+    const objednavky = [];
+    for (let i = 0; i < pocet; i += 1) objednavky.push(await zaplacena(vyp));
+    for (const o of objednavky) web.chovani.set(o.order_number, { status: 200, zdrzeni: 300 });
+    const aplikace = postgres(lokalniDatabaze(), { max: 10, onnotice: () => {} });
+    web.soubeh.spicka = 0;
+    let nejvicCeka = 0;
+    const hlidac = setInterval(() => { nejvicCeka = Math.max(nejvicCeka, stavSoubeznychPodani().ceka); }, 10);
+    let uviznuti;
+    try {
+      const vysledky = await Promise.race([
+        Promise.all(objednavky.map((o) => vyridObjednavku(aplikace, log, o.id, { odesliFakturu: posta }))),
+        new Promise((_, chyba) => { uviznuti = setTimeout(() => chyba(new Error('vyřízení uvízla (pool bez volného spojení)')), 20_000); }),
+      ]);
+      assert.deepEqual(vysledky.map((v) => v.vysledek), Array(pocet).fill('vyrizena'));
+    } finally {
+      clearTimeout(uviznuti);
+      clearInterval(hlidac);
+      await aplikace.end({ timeout: 1 });
+    }
+    assert.ok(web.soubeh.spicka <= MAX_SOUBEZNYCH_PODANI, `naráz na webu ${web.soubeh.spicka}`);
+    assert.ok(nejvicCeka > 0, 'vyřízení čekala na místo');
+    assert.deepEqual(stavSoubeznychPodani(), { bezi: 0, ceka: 0 }, 'místa se vrátila');
+    for (const o of objednavky) {
+      assert.equal(web.kolik(o), 1);
+      const zasilka = await cislo(o);
+      assert.match(zasilka, /^Z\d+$/);
+      assert.equal((await zaznam(o)).zdroj, 'vyrizeni');
+      assert.ok(odeslaneFaktury.some((f) => f.order === o.id && f.tracking === zasilka), 'e-mail s fakturou nese číslo zásilky');
+    }
   });
 });

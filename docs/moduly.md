@@ -2092,16 +2092,20 @@ jde vždy.
 
 **Zámek a záznam před voláním.** `pg_advisory_xact_lock(52_010, hashtext(id))`
 drží transakce na vlastním spojení (vyřízení drží 52_001 a pod ním bere
-52_010, opačně nikdo), pod zámkem se objednávka čte znovu. Pokus se do
-`podani_baliku` zapíše *před* voláním webu s kódem `bez-odpovedi`: když web
-do 30 s neodpoví nebo proces spadne, balík mohl vzniknout a číslo zásilky
-dorazí PATCHem webu, takže další žádost do 5 minut nejde. Pokus nese
-skutečný čas žádosti (ne začátek stažení z Fio). Výsledek rozhoduje
-číslo zásilky v databázi po odpovědi webu. `PATCH …/tracking` (obě API)
-přepis jiného čísla zásilky jen zaloguje (`zalogujPrepisCislaZasilky`).
+52_010 v téže transakci, opačně nikdo), pod zámkem se objednávka čte
+znovu. Pokus se do `podani_baliku` zapíše *před* voláním webu s kódem
+`bez-odpovedi`: když web do 30 s neodpoví nebo proces spadne, balík mohl
+vzniknout a číslo zásilky dorazí PATCHem webu, takže další žádost do
+5 minut nejde. Pokus nese skutečný čas žádosti (ne začátek stažení z Fio).
+Výsledek rozhoduje číslo zásilky v databázi po odpovědi webu.
+`PATCH …/tracking` (obě API) přepis jiného čísla zásilky jen zaloguje
+(`zalogujPrepisCislaZasilky`).
 Podání drží spojení se zámkem a další dotazy jdou přes pool (10 spojení),
 proto v procesu běží nejvýš 3 podání naráz (`MAX_SOUBEZNYCH_PODANI`), další
-čeká na místo bez spojení.
+čeká na místo bez spojení. Vyřízení, které bude balík podávat (bez faktury
+a bez čísla zásilky), si místo bere ještě před svou transakcí se zámkem
+52_001 a zámek balíku bere v ní: ani ono na místo nečeká s drženým spojením
+a podání při něm další spojení nezabere.
 
 ---
 
