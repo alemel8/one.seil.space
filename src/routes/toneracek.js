@@ -28,6 +28,11 @@ import { CHYBY_OBJEDNANI, DUVODY_VYNECHANI, objednatUDodavatele, uzObjednane } f
 import { chybejiciKObjednavce } from '../dodavka-nakupu.js';
 import * as stavSkladu from '../stav-skladu.js';
 import { odhlasitAdresu, odhlasitTokenem, stavTokenu } from '../rozesilky.js';
+import { isAllowed } from '../access.js';
+import { PRAVO_POPTAVKY, poptavkaViditelna } from '../poptavky.js';
+import { desetinneCislo } from '../nakupni-doklady.js';
+import { cenyZKatalogu } from '../objednat-u-dodavatele.js';
+import { nactiEkonomikuObjednavky } from '../ekonomika-objednavky.js';
 
 const PRAZSKY_CAS = new Intl.DateTimeFormat('cs-CZ', {
   timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -255,6 +260,22 @@ function navratDoSeznamu(zpet, parametry) {
  */
 export function objednavkaProEshop({ vydana_faktura, ...objednavka }) {
   return { ...objednavka, invoice_number: vydana_faktura ?? '' };
+}
+
+/**
+ * Volby načtení ekonomiky objednávky (nactiEkonomikuObjednavky,
+ * src/ekonomika-objednavky.js) pro uživatele: katalog Dílny, odkazy na
+ * vydané objednávky zboží a cena práce vybrané pletařky jen tomu, kdo vidí
+ * její poptávku – právo Přijaté poptávky a poptávka v jeho rozsahu
+ * (rozsahPoptavek, rozhodnutí majitele 5. 12. 2026), stejně jako karta
+ * Navázané doklady a oslovení v CRM pletařky. Ostatním „skryto“.
+ */
+export function volbyEkonomiky(sql, user) {
+  return {
+    cenyZKatalogu,
+    smiPrace: (poptavkaId) => isAllowed(user, PRAVO_POPTAVKY) && poptavkaViditelna(sql, user, poptavkaId),
+    cestaVo: DRUHY_NAKUPU.vydana_objednavka.cesta,
+  };
 }
 
 export default async function toneracekRoutes(fastify) {
@@ -1511,6 +1532,56 @@ export default async function toneracekRoutes(fastify) {
       WHERE id = ${request.params.id}
     `;
     return reply.redirect(`/ucetnictvi/objednavky/${request.params.id}`);
+  });
+
+  // ── Admin: Ekonomika objednávky ────────────────────────────
+  //
+  // Záložka Ekonomika na detailu (src/ekonomika-objednavky.js, migrace 096):
+  // nákupní ceny, marže a čistý zisk vidí a nákup dopravy zapisuje, kdo vidí
+  // vydané objednávky zboží (ceny dodavatelů vidí, kdo vidí jejich faktury).
+  // Detail ji počítá jen na její záložce:
+  //   const ekonomika = tab === 'ekonomika' ? await ekonomikaObjednavky(request.user, { order, items, shop }) : null;
+  // a vykreslí views/includes/ekonomika-objednavky.ejs.
+
+  function smiEkonomiku(user) {
+    return smiNakup(user, 'vydana_objednavka');
+  }
+
+  /** Ekonomika objednávky pro záložku; cenu práce pletařky vidí jen ten, kdo vidí poptávku (volbyEkonomiky). */
+  function ekonomikaObjednavky(user, { order, items, shop }) {
+    return nactiEkonomikuObjednavky(sql, { order, items, shop, user }, volbyEkonomiky(sql, user));
+  }
+
+  // Ruční nákup dopravy v Kč bez DPH; prázdné pole = stejně jako prodej
+  // (NULL). Uložit beze změny nepřepíše, kdo a kdy upravil (IS DISTINCT
+  // FROM), a bez ručního zápisu řádek nevzniká.
+  fastify.post('/ucetnictvi/objednavky/:id/ekonomika', async (request, reply) => {
+    if (!request.user) return reply.redirect('/prihlasit');
+    if (!smiEkonomiku(request.user)) return reply.code(403).send('Nemáte oprávnění k ekonomice objednávky');
+    const shop = await shopObjednavky(sql, request.params.id);
+    if (!shop) return reply.code(404).send('Objednávka nenalezena');
+
+    const adresa = `/ucetnictvi/objednavky/${request.params.id}?tab=ekonomika`;
+    const telo = request.body ?? {};
+    // Chybějící pole (vypnutý vstup, cizí formulář) nesmí ruční cenu potichu smazat.
+    const s = Object.hasOwn(telo, 'doprava_nakup') ? desetinneCislo(telo.doprava_nakup, { mist: 2, cele: 6 }) : null;
+    if (s === null || s.startsWith('-')) return reply.redirect(`${adresa}&error=doprava-nakup&upravit=1`);
+
+    if (s === '') {
+      await sql`
+        UPDATE ekonomika_objednavek SET doprava_nakup = NULL, upravil = ${request.user.id}, upraveno_at = NOW()
+         WHERE order_id = ${request.params.id} AND doprava_nakup IS NOT NULL
+      `;
+    } else {
+      await sql`
+        INSERT INTO ekonomika_objednavek (order_id, doprava_nakup, upravil, upraveno_at)
+        VALUES (${request.params.id}, ${s}, ${request.user.id}, NOW())
+        ON CONFLICT (order_id) DO UPDATE
+           SET doprava_nakup = EXCLUDED.doprava_nakup, upravil = EXCLUDED.upravil, upraveno_at = NOW()
+         WHERE ekonomika_objednavek.doprava_nakup IS DISTINCT FROM EXCLUDED.doprava_nakup
+      `;
+    }
+    return reply.redirect(`${adresa}&saved=1`);
   });
 
   // ── Admin: Migrace z Airtable ──────────────────────────────
