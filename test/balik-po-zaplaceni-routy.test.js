@@ -7,9 +7,11 @@
 // detail i seznam ukážou důvod zadržení expedice. Rada po nejistém výsledku
 // je všude stejná, i u vyřízené nebo vyfakturované objednávky: když zásilka
 // nevznikla, podat balík ikonou, když vznikla, zrušit ji v Zásilkovně a pak
-// podat balík ikonou (radaPoNejistem v src/expedice.js). Zrušené párování pohybu
-// vrací zálohovku objednávky na Nezaplacena, takže ji automat po zaplacení
-// nevezme (rozhodnutí majitele 16. 12. 2026).
+// podat balík ikonou (radaPoNejistem v src/expedice.js). Než ranní expedice
+// takovou objednávku zadrží, řádek Sklad, sloupec Sklad v seznamu ani
+// tlačítko Odeslat do skladu neslibují, že balík podá expedice. Zrušené
+// párování pohybu vrací zálohovku objednávky na Nezaplacena, takže ji automat
+// po zaplacení nevezme (rozhodnutí majitele 16. 12. 2026).
 //
 // Falešný web e-shopu běží v procesu testu na 127.0.0.1 a server ho volá
 // podle shops.url s tajemstvím z shops.webhook_secret; číslo zásilky zapíše
@@ -33,7 +35,7 @@ import { verejna } from './pomocnici/verejne.js';
 import { hashKlice } from '../src/eshop-klice.js';
 import { zalozNabidku } from '../src/nabidky.js';
 import { zalozPoptavku } from '../src/poptavky.js';
-import { DUVODY_POZASTAVENI } from '../src/expedice.js';
+import { DUVODY_POZASTAVENI, prazskyCas } from '../src/expedice.js';
 import { podejBalikyPoZaplaceni } from '../src/balik-po-zaplaceni.js';
 import { sparujNezlikvidovane } from '../src/banka.js';
 import { closeAll } from '../src/db.js';
@@ -384,6 +386,92 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
     const adresa = await verejna(sql, `/ucetnictvi/objednavky/${nejista.id}`);
     assert.ok(poIkone.match(new RegExp(`<tr data-href="${doslova(adresa)}"[\\s\\S]*?</tr>`))?.[0].includes(`title="Nešlo do skladu: ${DUVODY_POZASTAVENI['balik-nepodan']}"`));
     assert.equal(web.kolik(nejista) + web.kolik(jina) + web.kolik(sFakturou) + web.kolik(vyrizena), 0, 'detail ani seznam web nevolají');
+  });
+
+  test('nejistý výsledek před ranní expedicí: řádek Sklad, seznam ani tlačítko Odeslat do skladu neslibují, že balík podá expedice', async () => {
+    // E-shop se skladem a kadencí jako Toneráček. Den expedice za tři dny, ať
+    // tik expedice na serveru objednávky testu mezitím nezadrží.
+    const den = ((prazskyCas().den + 2) % 7) + 1;
+    const [sSkladem] = await sql`
+      INSERT INTO shops (slug, name, url, active, email_from_name, email_from_address, webhook_secret,
+                         warehouse_email, warehouse_dispatch_days, warehouse_dispatch_time, balik_po_zaplaceni)
+      VALUES (${`bpr-sk-${r}`}, ${`Balík sklad ${r}`}, ${web.url}, TRUE, 'Balík sklad', 'noreply@example.invalid', ${TAJEMSTVI},
+              'sklad@example.invalid', ${`{${den}}`}, '06:00', FALSE)
+      RETURNING *`;
+    uklid.shops.push(sSkladem.id);
+    eshopyWebu.push(sSkladem.id);
+
+    const SKLAD_PO_NEJISTEM = ' – web balík nepotvrdil, podá ho jen ikona, do té doby expedice objednávku zadrží';
+    const SEZNAM_PO_NEJISTEM = 'Zaplaceno – web balík nepotvrdil, podá ho jen ikona na detailu, do té doby expedice objednávku zadrží';
+    /** Titulek tlačítka Odeslat do skladu po nejistém výsledku; okno řekne totéž a zeptá se. */
+    const TLACITKO_SKLADU_PO_NEJISTEM = 'Web e-shopu balík nepotvrdil a podá ho jen ikona vpravo nahoře: do té doby expedice objednávku jen zadrží a skladu nic nepošle.';
+    const OKNO_SKLADU_PO_NEJISTEM = `${TLACITKO_SKLADU_PO_NEJISTEM} Pokračovat?`;
+    const OKNO_SKLADU = 'Odešle skladu hned e-mail s touto objednávkou a štítkem Zásilkovny. Pokračovat?';
+    const TLACITKO_SKLADU = 'Pošle skladu hned e-mail s touto objednávkou a štítkem na sklad@example.invalid, stejně jako automatická expedice (';
+    const detail = async (o) => (await spravce.get(await verejna(sql, `/ucetnictvi/objednavky/${o.id}`))).text();
+    /** Text řádku Sklad na detailu (za ikonou stavu). */
+    const sklad = (t) => t.match(/<dt style="color:var\(--text-muted\);">Sklad<\/dt>[\s\S]*?<\/svg>\s*([^<]*?)\s*<\/span>/)?.[1];
+    /** Tooltip sloupce Sklad u objednávky v seznamu e-shopu. */
+    const vSeznamu = async (eshop, o) => {
+      const seznam = await (await spravce.get(`/ucetnictvi/objednavky?eshop=${encodeURIComponent(eshop.slug)}`)).text();
+      const adresa = await verejna(sql, `/ucetnictvi/objednavky/${o.id}`);
+      const radek = seznam.match(new RegExp(`<tr data-href="${doslova(adresa)}"[\\s\\S]*?</tr>`))?.[0];
+      assert.ok(radek, `řádek ${o.id} v seznamu`);
+      return radek.match(/<span title="([^"]*)" aria-label/)?.[1];
+    };
+    const nejisty = (o) => sql`INSERT INTO podani_baliku (order_id, pokusu, kod, chyba, posledni_pokus_at, zdroj)
+                               VALUES (${o.id}, 1, 'nejiste', ${NEJISTA}, NOW(), 'automat')`;
+
+    // Automat po zaplacení dostal 502 „Balík se nepodařilo podat“, ranní expedice ještě neběžela.
+    const prijata = await objednavka({ eshop: sSkladem });
+    const vyrizena = await objednavka({ eshop: sSkladem, stav: 'Vyřízena' });
+    for (const o of [prijata, vyrizena]) {
+      await nejisty(o);
+      const t = await detail(o);
+      assert.match(sklad(t), new RegExp(`^Čeká na příští expedici \\([^)]+\\)${doslova(SKLAD_PO_NEJISTEM)}$`), `${o.status}: ${sklad(t)}`);
+      assert.ok(t.includes(`data-potvrdit="${OKNO_SKLADU_PO_NEJISTEM}"`), `${o.status}: okno Odeslat do skladu`);
+      assert.ok(t.includes(`title="${TLACITKO_SKLADU_PO_NEJISTEM}"`), `${o.status}: titulek Odeslat do skladu`);
+      assert.ok(!t.includes(TLACITKO_SKLADU), `${o.status}: titulek neslibuje e-mail skladu`);
+      assert.ok(!t.includes('zásilka se podá'), `${o.status}: bez slibu podání při expedici`);
+      assert.match(t, new RegExp(`data-balik-stav="podat">\\s*${doslova(RADEK_PO_NEJISTEM)}`), `${o.status}: řádek Balík radí totéž`);
+      assert.equal(await vSeznamu(sSkladem, o), SEZNAM_PO_NEJISTEM, `${o.status}: seznam`);
+    }
+
+    // Bez nejistého výsledku jako dřív: balík podá expedice.
+    const bezna = await objednavka({ eshop: sSkladem });
+    const t = await detail(bezna);
+    assert.match(sklad(t), /^Čeká na příští expedici \([^)]+\) – zásilka se podá až při expedici$/);
+    assert.ok(t.includes(`data-potvrdit="${OKNO_SKLADU}"`));
+    assert.ok(t.includes(`title="${TLACITKO_SKLADU}`));
+    assert.ok(!t.includes(TLACITKO_SKLADU_PO_NEJISTEM));
+    assert.match(await vSeznamu(sSkladem, bezna), /^Zaplaceno – půjde do skladu v příští expedici \([^)]+\), zásilka se podá při expedici$/);
+
+    // E-shop bez skladu (expedice není): seznam jen neslibuje podání, detail beze změny.
+    const bezSkladu = await objednavka();
+    await nejisty(bezSkladu);
+    assert.equal(await vSeznamu(shop, bezSkladu), 'Zaplaceno – web balík nepotvrdil, podá ho jen ikona na detailu');
+    assert.equal(sklad(await detail(bezSkladu)), 'Čeká na ruční odeslání – automat neposílá');
+
+    // Ruční odeslání ji podle okna jen zadrží: web se nevolá, sklad nic nedostane.
+    const res = await spravce.post(`/ucetnictvi/objednavky/${prijata.id}/expedice`, {});
+    assert.equal(res.status, 302);
+    const zadrzena = await (await spravce.get(res.headers.get('location'))).text();
+    assert.ok(zadrzena.includes(`Do skladu nic neodešlo: ${DUVODY_POZASTAVENI['balik-nepotvrzen']}`), 'hláška ručního běhu');
+    assert.equal(sklad(zadrzena), `Nešlo do skladu: ${DUVODY_POZASTAVENI['balik-nepotvrzen']}`);
+    assert.ok(zadrzena.includes(`data-potvrdit="${OKNO_SKLADU_PO_NEJISTEM}"`), 'zadržená: okno dál varuje');
+    assert.ok(zadrzena.includes(`title="${TLACITKO_SKLADU_PO_NEJISTEM}"`), 'zadržená: titulek taky');
+    const [d] = await sql`SELECT warehouse_hold_reason, warehouse_sent_at FROM shop_orders WHERE id = ${prijata.id}`;
+    assert.deepEqual([d.warehouse_hold_reason, d.warehouse_sent_at], ['balik-nepodan', null]);
+
+    // Po podání ikonou má vyřízená číslo zásilky: do skladu půjde v příští expedici se štítkem.
+    assert.equal((await podat(spravce, vyrizena, { nejisty_pokus: nejistyPokus(await detail(vyrizena)) })).headers.get('location'),
+      await kam(vyrizena, 'balik=podano'));
+    const poIkone = await detail(vyrizena);
+    assert.match(sklad(poIkone), /^Čeká na příští expedici \([^)]+\)$/);
+    assert.ok(poIkone.includes(`data-potvrdit="${OKNO_SKLADU}"`));
+    assert.ok(poIkone.includes(`title="${TLACITKO_SKLADU}`));
+    assert.match(await vSeznamu(sSkladem, vyrizena), /^Zaplaceno – půjde do skladu v příští expedici \([^)]+\)$/);
+    assert.deepEqual([web.kolik(prijata), web.kolik(vyrizena), web.kolik(bezna), web.kolik(bezSkladu)], [0, 1, 0, 0], 'web zavolala jen ikona');
   });
 
   test('zrušené párování se po stažení z Fio samo nevrátí: dodatečné párování pohyb přeskočí, automat balík nepodá, ručně spárovat jde', async () => {

@@ -979,15 +979,20 @@ export default async function toneracekRoutes(fastify) {
       ORDER BY x.created_at DESC, x.id DESC
       LIMIT ${strany.naStranku} OFFSET ${strany.offset}
     `;
-    // Text důvodu zadržení podle posledního podání balíku (duvodZadrzeni):
-    // po nejistém výsledku jiný než u ostatních nepodaných, jako na detailu.
-    const nepodane = orders
-      .filter(o => o.warehouse_hold_reason === 'balik-nepodan' && !normalizujCisloZasilky(o.tracking_number))
+    // Kód posledního podání balíku u objednávek bez čísla zásilky, které
+    // nepodaný balík zadržel nebo čekají na expedici. Po nejistém výsledku
+    // jiný text důvodu zadržení (duvodZadrzeni) a čekající nesmí slibovat,
+    // že balík podá expedice (zadrží je, podejBalik), jako na detailu.
+    const bezCisla = orders
+      .filter(o => (o.warehouse_hold_reason === 'balik-nepodan' || o.sklad_stav === 'ceka') && !normalizujCisloZasilky(o.tracking_number))
       .map(o => o.id);
-    const kodyBaliku = new Map(nepodane.length
-      ? (await sql`SELECT order_id, kod FROM podani_baliku WHERE order_id = ANY(${nepodane})`).map(b => [b.order_id, b.kod])
+    const kodyBaliku = new Map(bezCisla.length
+      ? (await sql`SELECT order_id, kod FROM podani_baliku WHERE order_id = ANY(${bezCisla})`).map(b => [b.order_id, b.kod])
       : []);
-    for (const o of orders) o.duvod_skladu = duvodZadrzeni(o.warehouse_hold_reason, kodyBaliku.get(o.id) ?? '');
+    for (const o of orders) {
+      o.kod_baliku = kodyBaliku.get(o.id) ?? '';
+      o.duvod_skladu = duvodZadrzeni(o.warehouse_hold_reason, o.kod_baliku);
+    }
 
     // Počty pro chipy i dlaždice jedním průchodem po e-shopech. Chipy se
     // počítají nad celým výběrem (e-shop, nebo všechny), ne nad vyfiltrovaným –

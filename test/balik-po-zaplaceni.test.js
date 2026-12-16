@@ -127,9 +127,14 @@ describe('texty a pravidla bez databáze', () => {
     assert.equal(duvodZadrzeni('balik-nepodan'), 'balik-nepodan');
     assert.equal(duvodZadrzeni('bez-vydejniho-mista', 'nejiste'), 'bez-vydejniho-mista');
     assert.deepEqual(Object.keys(DUVODY_POZASTAVENI).filter((k) => k.startsWith('balik-nepotvrzen')), ['balik-nepotvrzen'], 'bez variant podle stavu');
-    // Krátký text pushe ranní expedice (DUVODY_KRATCE): jen ikonou, bez variant.
+    // Krátký text pushe ranní expedice (DUVODY_KRATCE): vzniklou zásilku
+    // nejdřív zrušit, pak podat ikonou (bez zrušení by vznikla druhá), bez
+    // variant a bez středníku, který v pushi odděluje objednávky.
     const expedice = readFileSync(new URL('../src/expedice.js', import.meta.url), 'utf8');
-    assert.ok(expedice.includes("'balik-nepotvrzen': 'balík nepotvrzený, zkontrolujte Zásilkovnu a podejte ho ikonou',"), 'krátký text');
+    const kratky = expedice.match(/^ {2}'balik-nepotvrzen': '([^']*)',$/m)?.[1] ?? '';
+    assert.equal(kratky, 'balík nepotvrzený: zkontrolujte Zásilkovnu, vzniklou zásilku zrušte, pak balík podejte ikonou', 'krátký text');
+    assert.ok(kratky.indexOf('vzniklou zásilku zrušte') < kratky.indexOf('podejte ikonou'), 'zrušit před podáním ikonou');
+    assert.ok(!kratky.includes(';'), 'bez středníku');
     assert.ok(!expedice.includes("'balik-nepotvrzen-"), 'krátké texty bez variant');
 
     // Hlášky ?balik= nezávisí na stavu objednávky (vyřízená, zaplacená, přijatá).

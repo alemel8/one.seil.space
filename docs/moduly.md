@@ -2009,7 +2009,8 @@ společného: to je kopie zákaznické pošty.
   Zásilkovny by v One SEIL zůstala bez čísla zásilky a ranní expedice by
   objednávku zadržovala napořád (i vyřízenou, každé ráno, push jednou za
   sedm dní). S číslem zásilky z ikony ji další běh pošle se štítkem, i když
-  je už Vyřízena.
+  je už Vyřízena. Krátký text v pushi (`DUVODY_KRATCE`) radí vzniklou zásilku
+  nejdřív zrušit, pak podat balík ikonou.
 - **Pořadí zápisů se nemění.** Razítko na objednávkách vzniká *před* odesláním
   a `email_sent_at` hned po něm. Kdyby se to obrátilo, pád procesu mezi
   odesláním a zápisem (deploy v 06:02) by skladu poslal totéž podruhé.
@@ -2128,6 +2129,13 @@ expedici nemá). Všechny cesty teď jdou přes `podejBalik`
   neopakuje, v databázi `balik-nepodan`, text `balik-nepotvrzen`), dokud
   obsluha balík nepodá ikonou (vzniklou zásilku nejdřív zruší v Zásilkovně);
   s číslem zásilky ji další běh pošle normálně se štítkem, i vyřízenou.
+  Dokud ji expedice nezadrží (zaplacená čeká na příští běh), řádek Sklad na
+  detailu i sloupec Sklad v seznamu místo „zásilka se podá při expedici“
+  řeknou, že balík podá jen ikona a do té doby expedice objednávku zadrží
+  (seznam čte `podani_baliku.kod` i u čekajících bez čísla zásilky; e-shop
+  bez e-mailu skladu expedici nemá, seznam tam řekne jen to první).
+  Tlačítko Odeslat do skladu (titulek i okno) u takové objednávky varuje, že
+  ruční běh ji jen zadrží a skladu nic nepošle.
 
 **Nezaplacené objednávce se balík nepodá žádnou cestou**: překážky
 (`prekazkaBalikuSql` v `src/expedice.js`) jsou storno, nezaplaceno (převod bez

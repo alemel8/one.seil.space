@@ -23,6 +23,12 @@
       return 'Nešlo do skladu: ' + (duvody[o.duvod_skladu || o.warehouse_hold_reason] || o.warehouse_hold_reason);
     }
     if (o.sklad_stav === 'ceka') {
+      // Po nejistém výsledku podání (kod_baliku z routy) balík expedice nepodá
+      // a objednávku zadrží, dokud ho nepodá ikona (podejBalik), jako na detailu.
+      if (!o.tracking_number && o.kod_baliku === 'nejiste') {
+        return 'Zaplaceno – web balík nepotvrdil, podá ho jen ikona na detailu'
+             + (eshopObjednavky?.warehouse_email ? ', do té doby expedice objednávku zadrží' : '');
+      }
       const pristi = eshopObjednavky?.kadence?.pristi;
       return (pristi ? 'Zaplaceno – půjde do skladu v příští expedici (' + pristi + ')'
                      : 'Zaplaceno – automat neposílá, do skladu jde jen ručně')

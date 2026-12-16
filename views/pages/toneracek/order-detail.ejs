@@ -28,6 +28,9 @@
   const SKLAD_BARVA = { odeslano: 'var(--ton-ok-text)', ceka: 'var(--ton-varovani-text)', blokovano: 'var(--ton-chyba-text)' };
   // Klíč textu důvodu zadržení: po nejistém výsledku balíku jiný než v databázi (duvodZadrzeni).
   const duvodSkladu = locals.duvodSkladu || order.warehouse_hold_reason;
+  // Po nejistém výsledku podání (bez čísla zásilky) balík expedice nepodá,
+  // objednávku zadrží, dokud ho nepodá ikona (podejBalik).
+  const balikNejisty = !order.tracking_number && balik.posledni?.kod === 'nejiste';
 
   let skladText;
   if (order.sklad_stav === 'odeslano') {
@@ -38,7 +41,9 @@
   } else if (order.sklad_stav === 'ceka') {
     // Bez e-mailu skladu expedice není: balík podá automat po zaplacení nebo ikona v záhlaví.
     skladText = (kadence.pristi ? 'Čeká na příští expedici (' + kadence.pristi + ')' : 'Čeká na ruční odeslání – automat neposílá')
-      + (order.tracking_number || !shop.warehouse_email ? '' : ' – zásilka se podá až při expedici');
+      + (order.tracking_number || !shop.warehouse_email ? ''
+        : balikNejisty ? ' – web balík nepotvrdil, podá ho jen ikona, do té doby expedice objednávku zadrží'
+        : ' – zásilka se podá až při expedici');
   } else if (order.status === 'Stornována') {
     skladText = 'Stornováno – do skladu nejde';
   } else if (locals.bezZbozi) {
@@ -334,14 +339,16 @@
                 <button type="submit" class="btn btn-ghost btn-sm">Zrušit označení</button>
               </form>
             <% } else if (order.sklad_stav === 'ceka' || order.sklad_stav === 'blokovano') { %>
-              <%# Jen to, co by šlo i ráno: nezaplacenou objednávku skladu nepošle ani tlačítko. %>
+              <%# Jen to, co by šlo i ráno: nezaplacenou objednávku skladu nepošle ani tlačítko.
+                  Po nejistém výsledku balíku ji ruční běh jen zadrží, jako ranní. %>
+              <% const skladPoNejistem = 'Web e-shopu balík nepotvrdil a podá ho jen ikona vpravo nahoře: do té doby expedice objednávku jen zadrží a skladu nic nepošle.'; %>
               <form method="post" action="/ucetnictvi/objednavky/<%= order.id %>/expedice" style="display:inline;"
-                    data-potvrdit="Odešle skladu hned e-mail s touto objednávkou a štítkem Zásilkovny. Pokračovat?"
+                    data-potvrdit="<%= (balikNejisty ? skladPoNejistem : 'Odešle skladu hned e-mail s touto objednávkou a štítkem Zásilkovny.') + ' Pokračovat?' %>"
                     onsubmit="this.querySelector('button').disabled = true;">
                 <button type="submit" class="btn btn-outline btn-sm" <%= shop.warehouse_email ? '' : 'disabled' %>
-                        title="<%= shop.warehouse_email
-                          ? 'Pošle skladu hned e-mail s touto objednávkou a štítkem na ' + shop.warehouse_email + ', stejně jako automatická expedice (' + kadence.popis + ').'
-                          : 'E-shop nemá vyplněnou adresu skladu – doplňte ji v Nastavení → Eshopy' %>">
+                        title="<%= !shop.warehouse_email ? 'E-shop nemá vyplněnou adresu skladu – doplňte ji v Nastavení → Eshopy'
+                          : balikNejisty ? skladPoNejistem
+                          : 'Pošle skladu hned e-mail s touto objednávkou a štítkem na ' + shop.warehouse_email + ', stejně jako automatická expedice (' + kadence.popis + ').' %>">
                   Odeslat do skladu
                 </button>
               </form>

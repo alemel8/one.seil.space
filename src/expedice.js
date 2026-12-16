@@ -133,10 +133,15 @@ export const DUVODY_POZASTAVENI = {
   'neplatne-cislo-zasilky': 'číslo zásilky není platné číslo Zásilkovny',
 };
 
+/**
+ * Krátké texty do pushe ranní expedice („#123 – …; #124 – …“), bez středníku.
+ * Po nejistém výsledku i krátký text řekne, že vzniklou zásilku je třeba
+ * před podáním ikonou zrušit, jinak by k objednávce vznikla druhá.
+ */
 const DUVODY_KRATCE = {
   'bez-vydejniho-mista': 'bez výdejního místa',
   'balik-nepodan': 'balík se nepodal',
-  'balik-nepotvrzen': 'balík nepotvrzený, zkontrolujte Zásilkovnu a podejte ho ikonou',
+  'balik-nepotvrzen': 'balík nepotvrzený: zkontrolujte Zásilkovnu, vzniklou zásilku zrušte, pak balík podejte ikonou',
   'stitek-nestazen': 'štítek se nestáhl',
   'neplatne-cislo-zasilky': 'neplatné číslo zásilky',
 };
