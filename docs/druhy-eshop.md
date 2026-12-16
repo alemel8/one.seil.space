@@ -292,6 +292,23 @@ zkontrolovat Toneráček.
    zálohovka s prefixem Dílny, platební údaje v potvrzení, po zaplacení
    Vyřízena → faktura z řady Dílny a e-mail od `noreply@dilnavlnenka.cz`.
 
+### Nasazení s balíkem po zaplacení (migrace 095)
+
+Při překryvu kontejnerů běží vedle nového kódu (přepínač *Balík po
+zaplacení* zapnutý migrací) ještě starý, který o balík žádá bez zámku 52_010
+a bez záznamu v `podani_baliku`. Web e-shopu kontroluje číslo zásilky bez
+zámku, takže dvě souběžné žádosti k jedné objednávce můžou založit dvě
+zásilky. Proto:
+
+- nepushovat Po–Pá 5:50–6:20 (ranní expedice Toneráčku);
+- od pushe do chvíle, kdy Coolify zastaví starý kontejner (asi 2 minuty),
+  nevyřizovat, neodesílat do skladu, ručně nepárovat platby a ikonou
+  nepodávat převody bez čísla zásilky (hlavně Dílna);
+- před případným návratem na kód bez balíku po zaplacení (765f1d3) nejdřív
+  vypnout přepínač u Dílny i Toneráčku (Nastavení → Eshopy → e-shop →
+  Expedice do skladu, nouzově `UPDATE shops SET balik_po_zaplaceni = FALSE
+  WHERE slug IN ('toneracek', 'dilnavlnenka')`).
+
 ### Návrat
 
 - **Kód**: redeploy předchozího commitu `main` v Coolify (nebo

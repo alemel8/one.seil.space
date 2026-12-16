@@ -18,6 +18,9 @@
 --   kod                výsledek poslední žádosti, '' = bez pokusu nebo úspěch;
 --                      'bez-odpovedi' se zapíše PŘED voláním webu, takže pád
 --                      procesu uprostřed se čte jako nejistý výsledek;
+--                      'nejiste' = web vrátil 502 „Balík se nepodařilo
+--                      podat…“ (zásilka mohla vzniknout, jen číslo nedorazilo),
+--                      automat ho sám neopakuje;
 --   chyba              text pro detail a push, nejvýš 500 znaků;
 --   posledni_pokus_at  začátek poslední žádosti (odstup automatu 30 min ×
 --                      pokusy, 5 min po timeoutu se nežádá znovu);
@@ -42,7 +45,7 @@ CREATE TABLE IF NOT EXISTS podani_baliku (
   order_id          TEXT        PRIMARY KEY REFERENCES shop_orders(id) ON DELETE CASCADE,
   pokusu            SMALLINT    NOT NULL DEFAULT 0 CHECK (pokusu >= 0),
   kod               TEXT        NOT NULL DEFAULT ''
-                    CHECK (kod IN ('', 'bez-odpovedi', 'chyba-webu', 'odmitnuto', 'nastaveni', 'bez-vydejniho-mista', 'bez-emailu')),
+                    CHECK (kod IN ('', 'bez-odpovedi', 'chyba-webu', 'nejiste', 'odmitnuto', 'nastaveni', 'bez-vydejniho-mista', 'bez-emailu')),
   chyba             TEXT        NOT NULL DEFAULT '' CHECK (char_length(chyba) <= 500),
   posledni_pokus_at TIMESTAMPTZ,
   podano_at         TIMESTAMPTZ,
@@ -54,7 +57,7 @@ CREATE TABLE IF NOT EXISTS podani_baliku (
 COMMENT ON TABLE podani_baliku IS
   'Žádosti One SEIL o balík Zásilkovny na webu e-shopu (podat-balik), řádek na objednávku. Číslo zásilky je dál v shop_orders.tracking_number. Migrace 095.';
 COMMENT ON COLUMN podani_baliku.pokusu IS 'Počet žádostí o balík ze všech cest, automat po zaplacení zkouší nejvýš 3.';
-COMMENT ON COLUMN podani_baliku.kod IS 'Výsledek poslední žádosti: prázdné = bez pokusu nebo úspěch, bez-odpovedi se zapíše před voláním webu.';
+COMMENT ON COLUMN podani_baliku.kod IS 'Výsledek poslední žádosti: prázdné = bez pokusu nebo úspěch, bez-odpovedi se zapíše před voláním webu, nejiste = web balík nepotvrdil a zásilka mohla vzniknout.';
 COMMENT ON COLUMN podani_baliku.chyba IS 'Text chyby poslední žádosti pro detail objednávky a push, nejvýš 500 znaků.';
 COMMENT ON COLUMN podani_baliku.posledni_pokus_at IS 'Začátek poslední žádosti o balík.';
 COMMENT ON COLUMN podani_baliku.podano_at IS 'Kdy žádost skončila číslem zásilky.';

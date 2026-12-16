@@ -39,7 +39,7 @@ import { brandForShopId } from './brand.js';
 import { PSEUDO_SKU, pozadejEshopOOdpisSkladu } from './expedice.js';
 import { zapisUdalostNabidky } from './nabidky.js';
 import { podZamkemObjednavky, vystavFakturuPoZaplaceni } from './vyrizeni-objednavky.js';
-import { podejBalikyPoZaplaceni } from './balik-po-zaplaceni.js';
+import { podejBalikyNaPozadi, podejBalikyPoZaplaceni } from './balik-po-zaplaceni.js';
 
 const kc = (n) => `${Number(n || 0).toLocaleString('cs-CZ')} Kč`;
 
@@ -280,7 +280,8 @@ export async function poZruseniParovani(sql, log, invoiceId, { uzivatelId = null
  * Bezpečné volání z míst, kde zálohovka mohla zaplacenou právě stát
  * (párování, ruční stav, stažení z banky): chyba jde jen do logu. Vrací
  * pole faktur ze zpracujZaplaceneNabidky. Balík po zaplacení je další
- * krok (balikyPoZaplaceni), volby `baliky`, `pozadejBalik` viz tam.
+ * krok (balikyPoZaplaceni), volby `baliky`, `nowBaliku`, `pozadejBalik`
+ * viz tam.
  */
 export async function poZaplaceniBezChyby(sql, log, opts = {}) {
   let faktury = [];
@@ -296,17 +297,21 @@ export async function poZaplaceniBezChyby(sql, log, opts = {}) {
 /**
  * Balík Zásilkovny po zaplacení převodem (src/balik-po-zaplaceni.js), až po
  * faktuře: zaplaceno_at z ní pouští balík objednávky z nabídky. Samostatný
- * krok, chyba jde jen do logu. S `baliky: 'na-pozadi'` (webhook banky) se
- * na web e-shopu nečeká. `pozadejBalik` a `znacka` jdou podstrčit v testech.
+ * krok, chyba jde jen do logu. S `baliky: 'na-pozadi'` (webhook banky,
+ * tlačítko Stáhnout z Fio) se na web e-shopu nečeká a naráz běží jen jeden
+ * takový běh (podejBalikyNaPozadi). `now` stažení z Fio sem nejde: pokus
+ * o balík nese skutečný čas žádosti, jinak by se zkrátila 5minutová ochrana
+ * po žádosti bez odpovědi (testy mají `nowBaliku`). `pozadejBalik`
+ * a `znacka` jdou podstrčit v testech.
  */
 async function balikyPoZaplaceni(sql, log, opts) {
   const chyba = (err) => log?.error?.({ err, orderId: opts.orderId ?? null }, 'Balík po zaplacení selhal');
+  const volby = {
+    orderId: opts.orderId ?? null, now: opts.nowBaliku, notify: opts.notify, pozadej: opts.pozadejBalik, znacka: opts.znacka,
+  };
   try {
-    const beh = podejBalikyPoZaplaceni(sql, log, {
-      orderId: opts.orderId ?? null, now: opts.now, notify: opts.notify, pozadej: opts.pozadejBalik, znacka: opts.znacka,
-    });
-    if (opts.baliky === 'na-pozadi') beh.catch(chyba);
-    else await beh;
+    if (opts.baliky === 'na-pozadi') podejBalikyNaPozadi(sql, log, volby).catch(chyba);
+    else await podejBalikyPoZaplaceni(sql, log, volby);
   } catch (err) {
     chyba(err);
   }

@@ -1962,7 +1962,8 @@ V den expedice od nastaveného času (pražského) odejde skladu jeden e-mail se
 zaplacenými objednávkami, které ještě nedostal, a se štítky Zásilkovny
 v příloze. Dny a čas má každý e-shop vlastní (`shops.warehouse_dispatch_days`,
 `warehouse_dispatch_time`, migrace 056; Toneráček ve všední dny v 6:00, Dílna
-Vlněnka ve středu a v neděli v 19:00), bez zaškrtnutého dne automat neposílá
+Vlněnka expedici do skladu nemá a balík u převodu jí vzniká po zaplacení,
+`src/balik-po-zaplaceni.js`), bez zaškrtnutého dne automat neposílá
 a expedice jde jen ručně. Data žijí v migraci 037 (`shop_orders.warehouse_sent_at`,
 `warehouse_dispatches`, `shops.warehouse_email`), logiku má `src/expedice.js`,
 adresu skladu záložka *Expedice do skladu* v detailu e-shopu. Tentýž formulář drží i adresu pro
@@ -2032,24 +2033,33 @@ expedici nemá). Všechny cesty teď jdou přes `podejBalik`
 (`POST <url e-shopu>/api/orders/podat-balik`, tajemství jako dřív):
 
 - **Automat po zaplacení** (`podejBalikyPoZaplaceni`) je krok háčku
-  `poZaplaceniBezChyby` (stažení z Fio každých 10 minut, webhook banky na
-  pozadí, ruční párování a ruční stav Zaplacena) a volá ho i *Přijmout nižší
-  platbu* na nabídce. Bere jen e-shop se zapnutým přepínačem *Balík po
+  `poZaplaceniBezChyby` (stažení z Fio každých 10 minut, webhook banky
+  a tlačítko *Stáhnout z Fio* na pozadí, ruční párování a ruční stav
+  Zaplacena) a volá ho i *Přijmout nižší platbu* na nabídce. Bere jen
+  e-shop se zapnutým přepínačem *Balík po
   zaplacení převodem* (`shops.balik_po_zaplaceni`, Nastavení → Eshopy →
   Expedice do skladu; od migrace 095 zapnutý u Toneráčku od nasazení a
   u Dílny Vlněnky od 16. 12. 2026 13:33, kdy jednorázový běh podal balík
   zaplaceným převodům Dílny bez štítku),
   jen platby, které One SEIL zapsal od jeho zapnutí
-  (`shops.balik_po_zaplaceni_od` proti `okamzikZaplaceniSql`), s dnem platby
-  nejvýš 14 dní zpátky. Objednávka: převod se zaplacenou zálohovkou, bez
-  čísla zásilky, neodeslaná do skladu, ne Vyřízena, Stornována, Čeká na
-  platbu ani Platba se nezdařila. Platby, které zálohovku nepokryly
+  (`shops.balik_po_zaplaceni_od`: spárovaný příjem od té chvíle, bez něj
+  ruční stav Zaplacena zapsaný od té chvíle a s dnem platby ne před dnem
+  zapnutí, ať starou ruční platbu nespustí pozdější úprava zálohovky),
+  s dnem platby nejvýš 14 dní zpátky. Objednávka: převod se zaplacenou
+  zálohovkou, bez čísla zásilky, neodeslaná do skladu, ne Vyřízena,
+  Stornována, Čeká na platbu ani Platba se nezdařila. Platby, které zálohovku nepokryly
   (`pokrytiZalohove`; u objednávky z nabídky `nabidky.zaplaceno_at`), se tiše
   přeskočí. Nejvýš 3 pokusy s odstupem 30 min × pokusy a 10 žádostí na běh;
-  odmítnutí webem (HTTP 400, 401, 403, 404, 422) se neopakuje. Obsluha
-  dostane jeden push na objednávku a druh chyby (`notification_log`,
-  `balik_po_zaplaceni`): hned u odmítnutí, chybějícího nastavení e-shopu,
-  výdejního místa nebo e-mailu zákazníka, u výpadku webu po třetím pokusu.
+  odmítnutí webem (HTTP 400, 401, 403, 404, 422) se neopakuje a nejistý
+  výsledek taky ne: kód `nejiste`, když web vrátí 502 „Balík se nepodařilo
+  podat…“ (zásilku zkusil založit, ale číslo v One SEIL nevidí, třeba selhal
+  jen PATCH čísla). Obsluha dostane jeden push na objednávku a druh chyby
+  (`notification_log`,
+  `balik_po_zaplaceni`): hned u odmítnutí, nejistého výsledku (zkontrolovat
+  alert e-shopu a Zásilkovnu, teprve pak podat ikonou), chybějícího
+  nastavení e-shopu, výdejního místa nebo e-mailu zákazníka, u výpadku webu
+  po třetím pokusu. Na pozadí běží naráz jen jeden běh: požadavek během
+  běhu si připlánuje jeden další (`podejBalikyNaPozadi`).
 - **Ikona na detailu objednávky** (`POST …/podat-balik`): tatáž cesta bez
   kontroly pokrytí a bez pushe, i pro starší zaplacené objednávky. Stav ikony
   dává `stavBalikuProDetail` (štítek / podat / nelze / právě se podává),
@@ -2059,27 +2069,39 @@ expedici nemá). Všechny cesty teď jdou přes `podejBalik`
   SEIL, šedý balík balík podat nejde (důvod v titulku). Bez čísla zásilky
   ukáže karta Doručení řádek Balík se stavem a chybou posledního pokusu;
   u vyřízené objednávky bez čísla zásilky se potvrzení zeptá, jestli balík
-  opravdu odchází Zásilkovnou.
+  opravdu odchází Zásilkovnou. Po výsledku bez odpovědi nebo nejistém
+  (`nejiste`) potvrzení dodá „Pokud balík v Zásilkovně už vznikl, nový
+  nezakládejte.“ a po nejistém řádek Balík místo „Zatím nepodaný“ řekne,
+  že zásilka mohla vzniknout. Štítek otevírá jen ikona, karta Doručení
+  u čísla zásilky nechává jen odkaz na sledování.
 - **Expedice a vyřízení** žádají balík přes `podejBalik` se stejným zámkem;
   důvody zadržení expedice zůstávají (bez výdejního místa a neplatné číslo
-  trvale, odmítnutí webem trvale, ostatní přechodně). Vyřízení nově nepodá
-  balík nezaplacené kartě ani stornované objednávce a chybějící identita
+  trvale, odmítnutí webem trvale, ostatní přechodně, i nejistý výsledek jako
+  dřív 502). Vyřízení nepodá balík stornované objednávce, u karty je ruční
+  vyřízení potvrzení platby obsluhou (balík se vyžádá i bez stavu Zaplaceno,
+  třeba když Stripe webhook nedošel) a chybějící identita
   e-shopu ho už nezastaví (dřív `BrandIncompleteError` shodil celé vyřízení).
 
 **Nezaplacené objednávce se balík nepodá žádnou cestou**: překážky
 (`prekazkaBalikuSql` v `src/expedice.js`) jsou storno, nezaplaceno (převod bez
-zaplacené zálohovky, karta mimo Zaplaceno a Vyřízena, stav Čeká na platbu nebo
-Platba se nezdařila), nedoplaceno (z nabídky bez `zaplaceno_at`), bez zboží,
-neznámý způsob platby, bez výdejního místa, bez e-mailu. Dobírka jde vždy.
+zaplacené zálohovky, karta mimo Zaplaceno a Vyřízena bez `paid_at`, stav Čeká
+na platbu nebo Platba se nezdařila; u karty ne při ručním vyřízení), nedoplaceno
+(z nabídky bez `zaplaceno_at`: nižší platba nebo chyba při vystavení faktury),
+bez zboží, neznámý způsob platby, bez výdejního místa, bez e-mailu. Dobírka
+jde vždy.
 
 **Zámek a záznam před voláním.** `pg_advisory_xact_lock(52_010, hashtext(id))`
 drží transakce na vlastním spojení (vyřízení drží 52_001 a pod ním bere
 52_010, opačně nikdo), pod zámkem se objednávka čte znovu. Pokus se do
 `podani_baliku` zapíše *před* voláním webu s kódem `bez-odpovedi`: když web
 do 30 s neodpoví nebo proces spadne, balík mohl vzniknout a číslo zásilky
-dorazí PATCHem webu, takže další žádost do 5 minut nejde. Výsledek rozhoduje
+dorazí PATCHem webu, takže další žádost do 5 minut nejde. Pokus nese
+skutečný čas žádosti (ne začátek stažení z Fio). Výsledek rozhoduje
 číslo zásilky v databázi po odpovědi webu. `PATCH …/tracking` (obě API)
 přepis jiného čísla zásilky jen zaloguje (`zalogujPrepisCislaZasilky`).
+Podání drží spojení se zámkem a další dotazy jdou přes pool (10 spojení),
+proto v procesu běží nejvýš 3 podání naráz (`MAX_SOUBEZNYCH_PODANI`), další
+čeká na místo bez spojení.
 
 ---
 

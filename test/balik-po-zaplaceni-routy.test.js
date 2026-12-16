@@ -212,6 +212,23 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal((await zaznam(odmitnuta)).kod, 'odmitnuto');
   });
 
+  test('nejistý výsledek (502 „Balík se nepodařilo podat“): hláška, řádek Balík i okno ikony varují před druhou zásilkou', async () => {
+    const chyba = 'Balík se nepodařilo podat, podrobnosti jsou v alertu administrátorovi';
+    const o = await objednavka();
+    web.chovani.set(o.order_number, { status: 502, chyba });
+    const res = await podat(spravce, o);
+    web.chovani.delete(o.order_number);
+    assert.equal(res.headers.get('location'), await kam(o, 'balik=nejiste'));
+    const z = await zaznam(o);
+    assert.deepEqual([z.kod, z.chyba], ['nejiste', chyba]);
+    const t = await (await spravce.get(res.headers.get('location'))).text();
+    assert.match(t, /data-balik-hlaska>\s*⚠ Web e-shopu balík nepotvrdil: Balík se nepodařilo podat, podrobnosti jsou v alertu administrátorovi\. Zásilka mohla v Zásilkovně vzniknout: zkontrolujte alert e-shopu a Zásilkovnu a teprve pak balík podejte znovu\./);
+    assert.match(t, /data-balik-stav="podat">\s*Web e-shopu balík nepotvrdil a zásilka mohla v Zásilkovně vzniknout\. Zkontrolujte alert e-shopu a Zásilkovnu, teprve pak balík podejte ikonou vpravo nahoře\./);
+    assert.match(t, /data-balik-chyba>Poslední pokus [^<]*\(ikonou na detailu\): Balík se nepodařilo podat, podrobnosti jsou v alertu administrátorovi<\/span>/);
+    assert.match(t, /data-potvrdit="[^"]*skončil chybou: Balík se nepodařilo podat, podrobnosti jsou v alertu administrátorovi\. Pokud balík v Zásilkovně už vznikl, nový nezakládejte\."/);
+    assert.equal(web.kolik(o), 1, 'otevření detailu web nevolá');
+  });
+
   test('detail: ikona v záhlaví podle stavu balíku, řádek Balík a hláška po podání', async () => {
     const html = async (o, dotaz = '') => {
       const res = await spravce.get(await verejna(sql, `/ucetnictvi/objednavky/${o.id}${dotaz}`));
@@ -251,6 +268,10 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
     assert.match(t, /data-balik-hlaska>\s*✓ Balík je podaný, číslo zásilky Z \d{3} \d{3} \d{4}\./);
     assert.ok(t.includes(`<a href="${stitek}" target="_blank" rel="noopener">Otevřít štítek</a>`), 'odkaz na štítek v hlášce');
     assert.doesNotMatch(t, /data-balik-stav=/, 's číslem zásilky řádek Balík není');
+    // Štítek jen ikonou vpravo nahoře (a odkazem v hlášce po podání), karta Doručení jen sleduje zásilku.
+    assert.doesNotMatch(t, /Štítek PDF/);
+    assert.equal(t.split('/stitek"').length - 1, 2, 'na štítek vede jen ikona a odkaz v hlášce');
+    assert.ok(t.includes(`<a href="https://tracking.packeta.com/cs/${await cislo(o)}" target="_blank"`), 'sledování zásilky zůstává');
     assert.doesNotMatch(await html(o, '?balik=chyba-webu'), /data-balik-hlaska/, 'chybová hláška vedle hotového štítku neplatí');
 
     // Chyba posledního pokusu: hláška, řádek Balík s časem a zdrojem, otázka ikony ji zmíní.

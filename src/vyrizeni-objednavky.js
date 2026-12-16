@@ -268,9 +268,13 @@ async function provedVyrizeni(sql, log, orderId, { automat, odesliFakturu }) {
      * jen zásilky.
      *
      * Přes podejBalik: zámek balíku (52_010) pod zámkem vyřízení (52_001),
-     * záznam pokusu a táž kontrola zaplacení jako u ikony na detailu, takže
-     * nezaplacená karta nebo stornovaná objednávka balík nedostane. Chyba
-     * (i chybějící identita e-shopu) vyřízení nezastaví, jen jde do logu.
+     * záznam pokusu a překážky jako u ikony na detailu, takže stornovaná
+     * objednávka balík nedostane. U karty ruční vyřízení samo potvrzuje
+     * platbu (zdroj 'vyrizeni', prekazkaBalikuSql): balík se vyžádá i bez
+     * stavu Zaplaceno, třeba když Stripe webhook nedošel nebo obsluha stav
+     * přepsala na Přijata, ať e-mail s fakturou nese číslo zásilky. Převod
+     * hlídá zaplacená zálohovka výš. Chyba (i chybějící identita e-shopu)
+     * vyřízení nezastaví, jen jde do logu.
      */
     if (!order.tracking_number) {
       try {

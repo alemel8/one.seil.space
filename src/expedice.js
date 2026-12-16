@@ -5,7 +5,8 @@
  * se všemi zaplacenými objednávkami, které ještě nedostal, a se štítky
  * Zásilkovny v příloze. Dny a čas má každý e-shop vlastní
  * (`shops.warehouse_dispatch_days`, `warehouse_dispatch_time`, migrace 056):
- * Toneráček ve všední dny v 6:00, Dílna Vlněnka ve středu a v neděli v 19:00.
+ * Toneráček ve všední dny v 6:00; Dílna Vlněnka expedici do skladu nemá
+ * (balík u převodu jí vzniká po zaplacení, src/balik-po-zaplaceni.js).
  * Co přijde po posledním odeslání, čeká na další den expedice.
  *
  * ## Pořadí zápisů se nesmí měnit
@@ -609,18 +610,26 @@ export async function pozadejEshopOPodaniBaliku(log, brand, order, { fetchImpl =
  *
  * Zaplaceno se pozná jako v podmínce expedice: převod se zaplacenou
  * zálohovkou (objednávka z nabídky navíc se zaplaceno_at, jinak platby
- * zálohovku nepokryly), karta ve stavu Zaplaceno nebo Vyřízena, dobírka
- * vždy. Číslo zásilky si hlídá volající.
+ * zálohovku nepokryly), karta ve stavu Zaplaceno nebo Vyřízena nebo
+ * s paid_at (platbu ohlásil web ze Stripe, obsluha mohla stav přepsat na
+ * Přijata), dobírka vždy. Číslo zásilky si hlídá volající.
+ *
+ * `vyrizeni`: ruční vyřízení je výslovné potvrzení obsluhy, takže u karty
+ * překážka 'nezaplaceno' neplatí (třeba Stripe webhook nedošel). Hned po
+ * vyřízení má objednávka stav Vyřízena a balík by pustila ikona i expedice.
+ * Převod hlídá vyřízení samo přes zálohovku.
  */
-export function prekazkaBalikuSql(sql) {
+export function prekazkaBalikuSql(sql, { vyrizeni = false } = {}) {
+  const kartaPriVyrizeni = () => (vyrizeni ? sql`o.payment_method = 'Platba kartou'` : sql`FALSE`);
   return sql`(CASE
       WHEN o.status = 'Stornována' THEN 'storno'
-      WHEN o.status IN ('Čeká na platbu', 'Platba se nezdařila') THEN 'nezaplaceno'
+      WHEN o.status IN ('Čeká na platbu', 'Platba se nezdařila') AND NOT ${kartaPriVyrizeni()} THEN 'nezaplaceno'
       WHEN ${bezZboziSql(sql)} THEN 'bez-zbozi'
       WHEN o.payment_method = 'Bankovní převod' AND p.status IS DISTINCT FROM 'Zaplacena' THEN 'nezaplaceno'
       WHEN o.payment_method = 'Bankovní převod'
        AND EXISTS (SELECT 1 FROM nabidky n WHERE n.shop_order_id = o.id AND n.zaplaceno_at IS NULL) THEN 'nedoplaceno'
-      WHEN o.payment_method = 'Platba kartou' AND o.status NOT IN ('Zaplaceno', 'Vyřízena') THEN 'nezaplaceno'
+      WHEN o.payment_method = 'Platba kartou' AND o.status NOT IN ('Zaplaceno', 'Vyřízena') AND o.paid_at IS NULL
+       AND NOT ${kartaPriVyrizeni()} THEN 'nezaplaceno'
       WHEN o.payment_method NOT IN ('Bankovní převod', 'Platba kartou', 'Dobírka') THEN 'neznama-platba'
       WHEN btrim(o.pickup_point_id) = '' THEN 'bez-vydejniho-mista'
       WHEN btrim(o.email) = '' THEN 'bez-emailu'
@@ -1024,9 +1033,10 @@ async function provedExpedici(sql, log, { shop, dispatch, stahniStitek = fetchPa
 /**
  * Výsledek podejBalik → důvod zadržení, jak ho expedice dávala dřív: chybějící
  * výdejní místo a neplatné číslo jsou trvalé, balík odmítnutý webem
- * (TRVALE_HTTP) taky, ostatní (web dole, bez odpovědi, chybí tajemství
- * nebo adresa, žádost právě běží) se zkusí v dalším běhu. Bez e-mailu
- * zákazníka web odpovídal 400, teď se nevolá vůbec, důvod je tentýž.
+ * (TRVALE_HTTP) taky, ostatní (web dole, bez odpovědi, nejistý výsledek
+ * 'nejiste' jako dřív každá 502, chybí tajemství nebo adresa, žádost právě
+ * běží) se zkusí v dalším běhu. Bez e-mailu zákazníka web odpovídal 400, teď
+ * se nevolá vůbec, důvod je tentýž.
  */
 function duvodNepodanehoBaliku(vysledek) {
   if (vysledek.prekazka === 'bez-vydejniho-mista') return { reason: 'bez-vydejniho-mista', prechodne: false };

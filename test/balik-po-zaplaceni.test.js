@@ -21,8 +21,9 @@ import { readFileSync } from 'node:fs';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze } from './pomocnici/server.js';
 import {
-  HLASKY_BALIKU, MAX_AUTO_POKUSU, PREKAZKY_BALIKU, UDALOST_PUSH, ZAMEK_BALIKU, hlaskaBaliku, kodProAdresu,
-  podejBalik, podejBalikyPoZaplaceni, stavBalikuProDetail, textPrekazky, zalogujPrepisCislaZasilky,
+  HLASKY_BALIKU, MAX_AUTO_POKUSU, MAX_SOUBEZNYCH_PODANI, PREKAZKY_BALIKU, UDALOST_PUSH, UPOZORNENI_NEJISTE, ZAMEK_BALIKU,
+  hlaskaBaliku, kodProAdresu, podejBalik, podejBalikyPoZaplaceni, stavBalikuProDetail, stavSoubeznychPodani,
+  textPrekazky, zalogujPrepisCislaZasilky,
 } from '../src/balik-po-zaplaceni.js';
 import { TRVALE_HTTP, prazskyCas, pozadejEshopOPodaniBaliku, spustExpedici, zalozBeh } from '../src/expedice.js';
 import { poZaplaceniBezChyby } from '../src/nabidky-po-zaplaceni.js';
@@ -41,6 +42,9 @@ delete process.env.PACKETA_API_PASSWORD;
 
 const DLOUHA_POMLCKA = '\u2014';
 const MIN = 60_000;
+/** Odpověď 502 webu Toneráčku i Dílny, když po pokusu o zásilku číslo v One SEIL nevidí (route podat-balik). */
+const NEJISTA_CHYBA = 'Balík se nepodařilo podat, podrobnosti jsou v alertu administrátorovi';
+const pockej = (ms) => new Promise((hotovo) => setTimeout(hotovo, ms));
 
 // ── A) bez databáze ─────────────────────────────────────────
 
@@ -58,6 +62,16 @@ describe('texty a pravidla bez databáze', () => {
     assert.equal(hlaskaBaliku('<script>'), null);
     assert.equal(hlaskaBaliku('__proto__'), null);
     assert.equal(hlaskaBaliku('podano', {}).stitek, false, 'bez čísla odkaz na štítek ne');
+    assert.deepEqual(hlaskaBaliku('nejiste', { chyba: NEJISTA_CHYBA }), {
+      ton: 'varovani', stitek: false,
+      text: `Web e-shopu balík nepotvrdil: ${NEJISTA_CHYBA}. Zásilka mohla v Zásilkovně vzniknout: zkontrolujte alert e-shopu a Zásilkovnu a teprve pak balík podejte znovu.`,
+    });
+  });
+
+  test('hláška nese text chyby doslova, i se vzory náhrady $& $\' $`', () => {
+    const chyba = "Zásilkovna: $& a $' a $` a $$ a $1";
+    assert.equal(hlaskaBaliku('chyba-webu', { chyba }).text, `Balík se nepodal: ${chyba}. Zkuste to za chvíli znovu.`);
+    assert.equal(hlaskaBaliku('podano', { cislo: "$'" }).text, "Balík je podaný, číslo zásilky $'.");
   });
 
   test('překážky podle objednávky', () => {
@@ -66,6 +80,10 @@ describe('texty a pravidla bez databáze', () => {
     assert.equal(textPrekazky('neznama-platba', { payment_method: 'Hotově' }), 'Způsob platby „Hotově“ balík ze systému nepodává.');
     assert.equal(textPrekazky('neplatne-cislo', { tracking_number: ' viz poznámka ' }), 'Číslo zásilky „viz poznámka“ není číslo Zásilkovny, štítek nejde stáhnout.');
     assert.equal(textPrekazky('neco-jineho'), '');
+    // Faktura z nabídky nemusela vzniknout kvůli chybě, nedoplatek se netvrdí.
+    const nedoplaceno = 'Konečná faktura z nabídky zatím nevznikla (nižší platba nebo chyba při vystavení, důvod je v kartě Navázané doklady). Balík až po ní.';
+    assert.equal(textPrekazky('nedoplaceno', { payment_method: 'Bankovní převod' }), nedoplaceno);
+    assert.deepEqual(hlaskaBaliku('nedoplaceno', { order: { payment_method: 'Bankovní převod' } }), { ton: 'chyba', text: nedoplaceno, stitek: false });
   });
 
   test('kód do adresy ze všech tvarů výsledku', () => {
@@ -73,9 +91,10 @@ describe('texty a pravidla bez databáze', () => {
     assert.equal(kodProAdresu({ vysledek: 'uz-ma' }), 'uz-ma');
     assert.equal(kodProAdresu({ vysledek: 'probiha', kod: 'bez-odpovedi' }), 'probiha');
     assert.equal(kodProAdresu({ vysledek: 'chyba', kod: 'odmitnuto' }), 'odmitnuto');
+    assert.equal(kodProAdresu({ vysledek: 'chyba', kod: 'nejiste' }), 'nejiste');
     assert.equal(kodProAdresu({ vysledek: 'chyba', kod: '' }), 'chyba-webu');
     assert.equal(kodProAdresu({ vysledek: 'prekazka', prekazka: 'nezaplaceno' }), 'nezaplaceno');
-    for (const kod of ['podano', 'uz-ma', 'probiha', 'chyba-webu', 'bez-odpovedi', 'odmitnuto', 'nastaveni', ...Object.keys(PREKAZKY_BALIKU)]) {
+    for (const kod of ['podano', 'uz-ma', 'probiha', 'chyba-webu', 'bez-odpovedi', 'nejiste', 'odmitnuto', 'nastaveni', ...Object.keys(PREKAZKY_BALIKU)]) {
       assert.ok(hlaskaBaliku(kod, { cislo: 'Z1234567', order: {} }), `hláška pro ${kod}`);
     }
   });
@@ -101,7 +120,7 @@ describe('texty a pravidla bez databáze', () => {
   });
 
   test('texty bez dlouhé pomlčky', () => {
-    const texty = [...Object.values(HLASKY_BALIKU).map(([, t]) => t), ...Object.values(PREKAZKY_BALIKU)];
+    const texty = [...Object.values(HLASKY_BALIKU).map(([, t]) => t), ...Object.values(PREKAZKY_BALIKU), UPOZORNENI_NEJISTE];
     for (const t of texty) assert.ok(!t.includes(DLOUHA_POMLCKA), t);
     for (const soubor of ['src/balik-po-zaplaceni.js', 'migrations/095_balik_po_zaplaceni.sql']) {
       assert.ok(!readFileSync(new URL(`../${soubor}`, import.meta.url), 'utf8').includes(DLOUHA_POMLCKA), soubor);
@@ -116,6 +135,15 @@ describe('texty a pravidla bez databáze', () => {
     const vyrizeni = readFileSync(new URL('../src/vyrizeni-objednavky.js', import.meta.url), 'utf8');
     assert.match(vyrizeni, /podejBalik\(sql, log, order\.id, \{ cekat: true, zdroj: 'vyrizeni' \}\)/);
     assert.ok(!vyrizeni.includes('pozadejEshopOPodaniBaliku'), 'vyřízení web nevolá samo');
+  });
+
+  test('tlačítko Stáhnout z Fio pouští balíky na pozadí jako webhook banky', () => {
+    // S pomalým webem e-shopu by požadavek čekal až 10 × 30 s a Cloudflare ho po 100 s utne.
+    const routy = readFileSync(new URL('../src/routes/accounting.js', import.meta.url), 'utf8');
+    const fio = routy.slice(routy.indexOf("fastify.post('/ucetnictvi/banka/fio'"), routy.indexOf("fastify.post('/ucetnictvi/banka/vytvorit'"));
+    assert.match(fio, /stahniZFio\(sql, \{ log: request\.log, poZaplaceni: \{ baliky: 'na-pozadi' \} \}\)/);
+    const webhook = routy.slice(routy.indexOf("fastify.post('/api/webhook/banka'"), routy.indexOf('/zrusit-parovani'));
+    assert.match(webhook, /poZaplaceniBezChyby\(sql, request\.log, \{ baliky: 'na-pozadi' \}\)/);
   });
 });
 
@@ -179,17 +207,18 @@ describe('balík po zaplacení proti databázi', { skip: PRESKOCIT }, () => {
     return s;
   }
 
-  /** Objednávka rovnou v databázi; `zbozi: false` = jen práce a doprava. */
+  /** Objednávka rovnou v databázi; `zbozi: false` = jen práce a doprava, `zaplacenoKartou` = paid_at (platbu ohlásil web). */
   async function objednavka(shop, {
     platba = 'Bankovní převod', stav = 'Přijata', vydejni = '12345', mail = email('jana'), tracking = '', zbozi = true, odeslano = false,
+    zaplacenoKartou = null,
   } = {}) {
     poradi += 1;
     const id = `bpz${r}${poradi}`;
     const [o] = await sql`
       INSERT INTO shop_orders (id, shop_id, order_number, status, payment_method, email, pickup_point_id, pickup_point_name,
-                               tracking_number, total_price, warehouse_sent_at, first_name, last_name)
+                               tracking_number, total_price, warehouse_sent_at, first_name, last_name, paid_at)
       VALUES (${id}, ${shop.id}, ${`bpz-${r}-${poradi}`}, ${stav}, ${platba}, ${mail}, ${vydejni}, ${vydejni ? 'Brno, trafika U Lípy' : ''},
-              ${tracking}, 1000, ${odeslano ? new Date() : null}, 'Jana', 'Balíková')
+              ${tracking}, 1000, ${odeslano ? new Date() : null}, 'Jana', 'Balíková', ${zaplacenoKartou})
       RETURNING *`;
     uklid.orders.push(id);
     const polozky = zbozi ? [['C123', 'Toner', 1000]] : [['PRACE', 'Práce pletařky', 900], ['DOPRAVA', 'Doprava', 100]];
@@ -333,6 +362,22 @@ describe('balík po zaplacení proti databázi', { skip: PRESKOCIT }, () => {
     assert.equal((await cislo(pripady['s číslem zásilky'])), 'Z1234567890', 'číslo zůstalo');
   });
 
+  test('ruční Zaplacena bez spárovaného příjmu: starý den platby s čerstvou úpravou zálohovky ne, dnešní ano', async () => {
+    // Odeslání e-mailem, úprava nebo projekt přepíšou modified_at i staré
+    // ruční platbě; zapnutí přepínače (před hodinou) je dnes nebo včera.
+    const stara = await zaplacena(zap, { zaloha: { den: pridejDny(dnes, -2), platba: 0 } });
+    assert.deepEqual(await automat(stara), [], 'stará ruční platba nic nespustí');
+    assert.equal(web.kolik(stara), 0);
+    assert.equal(await zaznam(stara), undefined);
+
+    const dnesni = await zaplacena(zap, { zaloha: { platba: 0 } });
+    assert.equal((await automat(dnesni))[0]?.vysledek, 'podano', 'ruční Zaplacena dnes');
+    // Spárovaný příjem od zapnutí platí i se starším dnem platby (dodatečné párování).
+    const sparovana = await zaplacena(zap, { zaloha: { den: pridejDny(dnes, -2) } });
+    assert.equal((await automat(sparovana))[0]?.vysledek, 'podano', 'spárovaný příjem');
+    assert.equal(web.kolik(dnesni) + web.kolik(sparovana), 2);
+  });
+
   test('HTTP 502: pokus 1 chyba-webu, před 30 minutami znovu ne, pak ano, po třech konec a jeden push', async () => {
     const o = await zaplacena(zap);
     web.chovani.set(o.order_number, { status: 502 });
@@ -374,6 +419,42 @@ describe('balík po zaplacení proti databázi', { skip: PRESKOCIT }, () => {
     assert.deepEqual(await automat(o, { now: new Date(Date.now() + 300 * MIN) }), []);
     assert.equal(web.kolik(o), 1);
     assert.equal((await zaznam(o)).kod, 'odmitnuto');
+  });
+
+  test('HTTP 502 „Balík se nepodařilo podat“: nejisté, hned jeden push, automat znovu nezkouší, ikona varuje', async () => {
+    // Web zásilku zkusil založit, ale číslo v One SEIL nevidí: v Zásilkovně
+    // mohla vzniknout (selhal jen PATCH čísla) a další žádost by založila druhou.
+    const o = await zaplacena(zap);
+    web.chovani.set(o.order_number, { status: 502, chyba: NEJISTA_CHYBA });
+    const [v] = await automat(o);
+    assert.deepEqual([v.vysledek, v.kod, v.chyba], ['chyba', 'nejiste', NEJISTA_CHYBA]);
+    assert.equal(kodProAdresu(v), 'nejiste');
+    const z = await zaznam(o);
+    assert.deepEqual([z.kod, z.chyba, z.pokusu, z.zdroj], ['nejiste', NEJISTA_CHYBA, 1, 'automat']);
+    const p = pusheK(o);
+    assert.equal(p.length, 1, 'push hned po prvním pokusu');
+    assert.equal(p[0].title, `Balík nepotvrzený (${zap.name}): objednávka #${o.order_number}`);
+    assert.equal(p[0].body, `Platba je přijatá, ale web e-shopu balík nepotvrdil (${NEJISTA_CHYBA}). Zásilka mohla v Zásilkovně vzniknout: zkontrolujte alert e-shopu a Zásilkovnu, teprve pak podejte balík ikonou na detailu objednávky.`);
+    assert.deepEqual(await automat(o, { now: new Date(Date.now() + 600 * MIN) }), [], 'automat nejistý výsledek sám neopakuje');
+    assert.equal(web.kolik(o), 1);
+    assert.equal(pusheK(o).length, 1);
+
+    // Ikona jde (rozhoduje obsluha), okno i řádek Balík varují.
+    const s = await stavBalikuProDetail(sql, o);
+    assert.equal(s.stav, 'podat');
+    assert.match(s.otazka, /skončil chybou: Balík se nepodařilo podat, podrobnosti jsou v alertu administrátorovi\. Pokud balík v Zásilkovně už vznikl, nový nezakládejte\.$/);
+    assert.equal(s.upozorneni, UPOZORNENI_NEJISTE);
+    web.chovani.delete(o.order_number);
+    assert.equal((await podejBalik(sql, log, o.id, { cekat: true, zdroj: 'rucne' })).vysledek, 'podano');
+    assert.equal(web.kolik(o), 2);
+    assert.equal((await stavBalikuProDetail(sql, o)).upozorneni, '', 'se štítkem bez varování');
+
+    // 502 před pokusem o zásilku (web objednávku nenačetl) je dál přechodná chyba.
+    const nenactena = await zaplacena(zap);
+    web.chovani.set(nenactena.order_number, { status: 502, chyba: 'Objednávku se nepodařilo načíst: error' });
+    assert.equal((await automat(nenactena))[0].kod, 'chyba-webu');
+    assert.equal(pusheK(nenactena).length, 0);
+    assert.equal((await stavBalikuProDetail(sql, nenactena)).upozorneni, '');
   });
 
   test('bez výdejního místa nebo e-mailu: web se nevolá, jeden push, dál nic', async () => {
@@ -472,6 +553,47 @@ describe('balík po zaplacení proti databázi', { skip: PRESKOCIT }, () => {
     assert.equal(web.kolik(sCekanim), 1);
   });
 
+  test('souběžná podání: nejvýš MAX_SOUBEZNYCH_PODANI naráz, další čekají bez spojení a nic neuvízne', async () => {
+    const objednavky = [];
+    for (let i = 0; i < 6; i += 1) objednavky.push(await zaplacena(vyp));
+    let bezi = 0;
+    let nejvic = 0;
+    const pomaly = async (lg, brand, order) => {
+      bezi += 1;
+      nejvic = Math.max(nejvic, bezi);
+      try {
+        await pockej(150);
+        return await pozadejEshopOPodaniBaliku(lg, brand, order);
+      } finally {
+        bezi -= 1;
+      }
+    };
+    // Malý pool jako vytížená aplikace: šest transakcí se zámkem by bez
+    // stropu obsadilo všech pět spojení a dotazy podání by čekaly navždy.
+    const maly = postgres(lokalniDatabaze(), { max: 5, onnotice: () => {} });
+    let uviznuti;
+    try {
+      const vysledky = await Promise.race([
+        Promise.all(objednavky.map((o) => podejBalik(maly, log, o.id, { cekat: true, zdroj: 'rucne', pozadej: pomaly }))),
+        new Promise((_, chyba) => { uviznuti = setTimeout(() => chyba(new Error('podání uvízla (pool bez volného spojení)')), 15_000); }),
+      ]);
+      assert.deepEqual(vysledky.map((v) => v.vysledek), Array(6).fill('podano'));
+    } finally {
+      clearTimeout(uviznuti);
+      await maly.end({ timeout: 1 });
+    }
+    assert.equal(nejvic, MAX_SOUBEZNYCH_PODANI, 'víc naráz ne, ale strop se využije');
+    assert.deepEqual(stavSoubeznychPodani(), { bezi: 0, ceka: 0 }, 'místa se vrátila');
+    for (const o of objednavky) assert.equal(web.kolik(o), 1);
+
+    // Chyba uvnitř podání (databáze) místo taky vrátí.
+    const spatnySql = Object.assign(async () => { throw new Error('databáze spadla'); }, {
+      begin: async () => { throw new Error('databáze spadla'); },
+    });
+    await assert.rejects(podejBalik(spatnySql, log, objednavky[0].id, { cekat: true }), /databáze spadla/);
+    assert.deepEqual(stavSoubeznychPodani(), { bezi: 0, ceka: 0 });
+  });
+
   test('ikona bez kontroly pokrytí: nedoplacený převod podá, nezaplacený nikdy', async () => {
     const nedoplaceny = await zaplacena(zap, { zaloha: { castka: 1000, platba: 400 } });
     assert.equal((await podejBalik(sql, log, nedoplaceny.id, { cekat: true })).vysledek, 'podano');
@@ -482,6 +604,22 @@ describe('balík po zaplacení proti databázi', { skip: PRESKOCIT }, () => {
     assert.equal((await podejBalik(sql, log, karta.id, { cekat: true })).prekazka, 'nezaplaceno');
     assert.equal(web.kolik(nezaplaceny) + web.kolik(karta), 0);
     assert.equal((await podejBalik(sql, log, `neni-${r}`, { cekat: true })).prekazka, 'nenalezena');
+  });
+
+  test('karta s ohlášenou platbou (paid_at) je zaplacená i ve stavu Přijata', async () => {
+    // Obsluha kartě stav Zaplaceno nastavit neumí: uložení detailu ho přepíše na Přijata, paid_at zůstane.
+    const prepsana = await objednavka(vyp, { platba: 'Platba kartou', stav: 'Přijata', zaplacenoKartou: new Date() });
+    const s = await stavBalikuProDetail(sql, prepsana);
+    assert.deepEqual([s.stav, s.prekazka], ['podat', '']);
+    assert.equal((await podejBalik(sql, log, prepsana.id, { cekat: true, zdroj: 'rucne' })).vysledek, 'podano');
+    assert.equal(web.kolik(prepsana), 1);
+
+    const bezPlatby = await objednavka(vyp, { platba: 'Platba kartou', stav: 'Přijata' });
+    assert.deepEqual([(await stavBalikuProDetail(sql, bezPlatby)).titulek, (await podejBalik(sql, log, bezPlatby.id, { cekat: true })).prekazka],
+      ['Štítek až po zaplacení: platba kartou zatím neprošla.', 'nezaplaceno']);
+    const neprosla = await objednavka(vyp, { platba: 'Platba kartou', stav: 'Platba se nezdařila', zaplacenoKartou: new Date() });
+    assert.equal((await podejBalik(sql, log, neprosla.id, { cekat: true })).prekazka, 'nezaplaceno', 'Platba se nezdařila platí dál');
+    assert.equal(web.kolik(bezPlatby) + web.kolik(neprosla), 0);
   });
 
   // ── Háček po zaplacení ──
@@ -554,6 +692,70 @@ describe('balík po zaplacení proti databázi', { skip: PRESKOCIT }, () => {
     await dokonceno;
     for (let i = 0; i < 50 && !(await cislo(o)); i++) await new Promise((resolve) => setTimeout(resolve, 20));
     assert.match(await cislo(o), /^Z\d+$/);
+  });
+
+  test('na pozadí jen jeden běh naráz: požadavek během běhu si připlánuje další a ten vezme novou platbu', async () => {
+    // Předchozí test mohl běh na pozadí ještě dokončovat.
+    await pockej(200);
+    const prvni = await zaplacena(zap);
+    let pustit;
+    const pusteno = new Promise((resolve) => { pustit = resolve; });
+    let zacal;
+    const vPrvnim = new Promise((resolve) => { zacal = resolve; });
+    let bezi = 0;
+    let nejvic = 0;
+    const volani = [];
+    const pozadej = async (lg, brand, order) => {
+      bezi += 1;
+      nejvic = Math.max(nejvic, bezi);
+      volani.push(order.id);
+      try {
+        if (order.id === prvni.id) { zacal(); await pusteno; }
+        return await pozadejEshopOPodaniBaliku(lg, brand, order);
+      } finally {
+        bezi -= 1;
+      }
+    };
+    const naPozadi = (o) => poZaplaceniBezChyby(sql, log, { orderId: o.id, notify, odesliFakturu: posta, pozadejBalik: pozadej, baliky: 'na-pozadi' });
+    let druha;
+    try {
+      await naPozadi(prvni);
+      await vPrvnim;
+      // Dávka webhooků banky, zatímco první běh visí na webu.
+      druha = await zaplacena(zap);
+      assert.deepEqual(await naPozadi(druha), [], 'webhook nečeká');
+      await naPozadi(druha);
+      await pockej(300);
+      assert.deepEqual(volani.filter((id) => id === prvni.id || id === druha.id), [prvni.id], 'druhý běh čeká, až první doběhne');
+    } finally {
+      pustit();
+    }
+    for (let i = 0; i < 100 && !(await cislo(druha)); i++) await pockej(20);
+    assert.match(await cislo(prvni), /^Z\d+$/);
+    assert.match(await cislo(druha), /^Z\d+$/, 'připlánovaný běh vzal platbu, která přišla během prvního');
+    assert.deepEqual(volani.filter((id) => id === prvni.id || id === druha.id), [prvni.id, druha.id]);
+    assert.equal(nejvic, 1, 'běhy na pozadí se nepřekrývají');
+    assert.equal(web.kolik(druha), 1);
+  });
+
+  test('stažení z Fio: pokus o balík nese skutečný čas žádosti, ne začátek stažení', async () => {
+    const o = await zaplacena(zap);
+    const pred = Date.now();
+    // now stažení 10 minut zpátky: tolik může trvat Fio (3 tokeny po 60 s) a odpis skladu před krokem balíku.
+    await stahniZFio(sql, {
+      tokeny: [], log, now: new Date(pred - 10 * MIN),
+      poZaplaceni: { orderId: o.id, notify, odesliFakturu: posta, pozadejOdpis: async () => ({ ok: true }) },
+    });
+    assert.equal(web.kolik(o), 1);
+    const z = await zaznam(o);
+    assert.ok(z.posledni_pokus_at.getTime() >= pred - 1000, `pokus ${z.posledni_pokus_at.toISOString()}, žádost nejdřív ${new Date(pred).toISOString()}`);
+
+    // Testy si čas kroku balíku nastaví volbou nowBaliku.
+    const jina = await zaplacena(zap);
+    const cas = new Date(pred + 3 * MIN);
+    await poZaplaceniBezChyby(sql, log, { orderId: jina.id, notify, odesliFakturu: posta, nowBaliku: cas });
+    const odchylka = (await zaznam(jina)).posledni_pokus_at.getTime() - cas.getTime();
+    assert.ok(odchylka >= 0 && odchylka < 1000, `čas pokusu z nowBaliku (+ doba běhu), odchylka ${odchylka} ms`);
   });
 
   // ── Stav ikony na detailu ──
@@ -681,6 +883,19 @@ describe('balík po zaplacení proti databázi', { skip: PRESKOCIT }, () => {
     assert.equal((await zaznam(objednavky['bez tajemství'])).kod, 'nastaveni');
   });
 
+  test('expedice: nejistý výsledek je přechodné zadržení jako dřív každá 502, další běh se zeptá znovu', async () => {
+    const o = await zaplacena(sklad);
+    web.chovani.set(o.order_number, { status: 502, chyba: NEJISTA_CHYBA });
+    const prvni = await expedice(sklad, o);
+    assert.deepEqual([prvni.status, prvni.orderCount, prvni.heldCount], ['chyba', 0, 1], 'přechodná chyba, běh se zopakuje');
+    assert.deepEqual([(await duvod(o)).warehouse_hold_reason, (await zaznam(o)).kod], ['balik-nepodan', 'nejiste']);
+    web.chovani.delete(o.order_number);
+    const druhy = await expedice(sklad, o);
+    assert.deepEqual([druhy.status, druhy.orderCount], ['odeslano', 1]);
+    assert.equal(web.kolik(o), 2, 'expedice se ptá znovu jako v 765f1d3');
+    assert.equal(pusheK(o).length, 0, 'push automatu expedice neposílá');
+  });
+
   test('expedice: žádost bez odpovědi před chvílí = přechodné zadržení, web se nevolá', async () => {
     const o = await zaplacena(sklad);
     await sql`INSERT INTO podani_baliku (order_id, pokusu, kod, chyba, posledni_pokus_at, zdroj)
@@ -734,15 +949,30 @@ describe('balík po zaplacení proti databázi', { skip: PRESKOCIT }, () => {
     assert.ok(odeslaneFaktury.some((f) => f.order === o.id && f.tracking === zasilka), 'e-mail s fakturou nese číslo zásilky');
   });
 
-  test('vyřízení bez identity e-shopu nespadne, nezaplacené kartě balík nepodá', async () => {
+  test('vyřízení bez identity e-shopu nespadne; u karty vyřízení potvrzuje platbu a e-mail s fakturou nese číslo zásilky', async () => {
     const o = await zaplacena(bezZnacky);
     const v = await vyridObjednavku(sql, log, o.id, { odesliFakturu: posta });
     assert.equal(v.vysledek, 'vyrizena');
     assert.equal(web.kolik(o), 0);
     assert.equal((await zaznam(o)).kod, 'nastaveni');
 
-    const karta = await objednavka(vyp, { platba: 'Platba kartou', stav: 'Přijata' });
-    assert.equal((await vyridObjednavku(sql, log, karta.id, { odesliFakturu: posta })).vysledek, 'vyrizena');
-    assert.equal(web.kolik(karta), 0, 'nezaplacená karta balík nedostane');
+    // Karta bez stavu Zaplaceno a bez paid_at (Stripe webhook nedošel, obsluha
+    // stav přepsala): ruční vyřízení je potvrzení platby, balík se vyžádá.
+    for (const stav of ['Přijata', 'Čeká na platbu']) {
+      const karta = await objednavka(vyp, { platba: 'Platba kartou', stav });
+      assert.equal((await vyridObjednavku(sql, log, karta.id, { odesliFakturu: posta })).vysledek, 'vyrizena', stav);
+      assert.equal(web.kolik(karta), 1, `${stav}: balík vyžádaný`);
+      const zasilka = await cislo(karta);
+      assert.match(zasilka, /^Z\d+$/, stav);
+      assert.equal((await zaznam(karta)).zdroj, 'vyrizeni');
+      assert.ok(odeslaneFaktury.some((f) => f.order === karta.id && f.tracking === zasilka), `${stav}: e-mail s fakturou nese číslo zásilky`);
+    }
+
+    // Bez vyřízení nezaplacenou kartu ikona nepustí; převod bez zaplacené zálohovky vyřízení nevyřídí.
+    const karta = await objednavka(vyp, { platba: 'Platba kartou', stav: 'Čeká na platbu' });
+    assert.equal((await podejBalik(sql, log, karta.id, { cekat: true, zdroj: 'rucne' })).prekazka, 'nezaplaceno');
+    const prevod = await zaplacena(vyp, { zaloha: { stav: 'Nezaplacena' } });
+    assert.equal((await vyridObjednavku(sql, log, prevod.id, { odesliFakturu: posta })).vysledek, 'proforma-nezaplacena');
+    assert.equal(web.kolik(karta) + web.kolik(prevod), 0);
   });
 });
