@@ -1814,7 +1814,9 @@ a nikdy nemá Čeká na sklad ani Nešlo do skladu. Stavy navíc:
 
 - **K objednání u dodavatele** (`k_objednani`): e-shop bez skladu, objednávka
   je zaplacená a není v otevřené ani dodané vydané objednávce (zrušená ji
-  uvolní). Detail radí akci Objednat u dodavatele v seznamu.
+  uvolní). Detail radí akci Objednat u dodavatele v seznamu. Dobírka sem
+  patří nezaplacená (zákazník platí při převzetí), text proto začíná
+  „Dobírka –“ místo „Zaplaceno –“.
 - **Objednáno do skladu** (`objednano`): e-shop s vypnutým přepínačem
   (i s adresou skladu) a zaplacená objednávka v otevřené vydané objednávce
   zboží, Rozpracované nebo Objednané (`STAVY_OTEVRENE_VO`
@@ -1977,7 +1979,7 @@ má týž nadpis), na rozdíl od Vydaných objednávek výše.
 | `PATCH /api/toneracek/orders/:id/tracking` | Aktualizace tracking čísla |
 | `GET /ucetnictvi/objednavky` | Seznam objednávek: bez parametru celkový přehled všech e-shopů (logo e-shopu v prvním sloupci), `?eshop=<slug>` jeden e-shop; nahoře dlaždice e-shopů |
 | `GET /ucetnictvi/objednavky/:id` | Detail objednávky se záložkami (`?tab=ekonomika`, `doklady`, `poznamka`; Základní informace bez parametru, viz *Detail přijaté objednávky*); v záhlaví ikona balíku (`stavBalikuProDetail`) a výběr stavu, `?balik=<kód>` ukáže výsledek podání balíku |
-| `POST /ucetnictvi/objednavky/:id/stav` | Změna stavu z výběru v záhlaví + automatická faktura; vrací se na záložku z těla (`tab`, ověřenou proti záložkám uživatele), `send_email` = e-mail o stornu |
+| `POST /ucetnictvi/objednavky/:id/stav` | Změna stavu z výběru v záhlaví + automatická faktura; vrací se na záložku z těla (`tab`, ověřenou proti záložkám uživatele), `send_email` = e-mail o stornu; bez `status` (bez JavaScriptu, vybraný stav z e-shopu je vypnutá volba) beze změny zpět na detail, neznámý stav 400 |
 | `POST /ucetnictvi/objednavky/:id/poznamka` | Interní poznámka (záložka Poznámka), vrací `?tab=poznamka&saved=1` |
 | `POST /ucetnictvi/objednavky/:id/ekonomika` | Ruční nákup dopravy na záložce Ekonomika (`doprava_nakup`, Kč bez DPH, prázdné pole = stejně jako prodej); jen s `ucetnictvi.vydane-objednavky-zbozi` (jinak 403), chyba vrátí `?tab=ekonomika&error=doprava-nakup&upravit=1` |
 | `GET /ucetnictvi/objednavky/:id/stitek` | Štítek Zásilkovny v PDF (stahuje se z Packety při každém načtení); číslo zásilky, které není číslem Zásilkovny (volný text z Airtable), dá 404 s vysvětlením |
@@ -1987,7 +1989,7 @@ má týž nadpis), na rozdíl od Vydaných objednávek výše.
 | `POST /ucetnictvi/objednavky/vybrane/expedice` | Hromadná akce: vybrané objednávky do skladu, jeden běh (a e-mail) na e-shop; `zpet` = adresa seznamu, kam se vrátit |
 | `POST /ucetnictvi/objednavky/vybrane/stitky` | Hromadná akce: štítky vybraných objednávek v jednom PDF (volá se fetchem, `X-Bez-Stitku` = objednávky bez štítku) |
 | `POST /ucetnictvi/objednavky/vybrane/objednat` | Hromadná akce Objednat u dodavatele (E2): rozpracovaná vydaná objednávka zboží za každý e-shop, Dílna podle plánu balení webu; potřebuje i `ucetnictvi.vydane-objednavky-zbozi` (jinak 403) |
-| `POST /ucetnictvi/objednavky/:id/sklad` | Označit / odznačit odeslání do skladu |
+| `POST /ucetnictvi/objednavky/:id/sklad` | Zrušit označení odeslání do skladu (`akce=zrusit`, jiná akce 400), jen u e-shopu s adresou skladu (jinak 400); zpět `?saved=1` na Základní informace |
 | `GET /ucetnictvi/migrace` | Migrace dat z Airtable (jednorázové) |
 
 **Export CSV** má sloupce Číslo, Eshop, Zákazník, Email, Telefon, Celkem,
@@ -2051,7 +2053,18 @@ adresy `adresaObjednavky`, výchozí záložka se do adresy nepíše):
 Neznámá záložka i Ekonomika bez práva otevřou Základní informace. Hlášky
 (uloženo, balík, převod z nabídky, expedice, chyby) jsou nad pruhem záložek
 na každé záložce. Režim úprav (`?upravit=1`) jen na Ekonomice, obal
-`data-rezim` drží celou stránku.
+`data-rezim` drží celou stránku. Data karet jedné záložky načítá routa jen
+na ní (`potrebyZalozky`): řádek Sklad a potvrzení platby na Základních
+informacích, připomínku platby a Navázané doklady na Dokladech (řetěz
+dokladů s `?prevod=` na každé záložce kvůli hlášce), Ekonomiku na své.
+Záhlaví (faktura, zálohová, balík, vydané objednávky zboží, sledování, stav
+skladu po přepnutí) se počítá vždy.
+
+Řádek Platba v kartě Platba a doprava: zaplacená objednávka (`paid_at`,
+zaplacená zálohová) „Zaplaceno“, stornovaná jinak „Objednávka je
+stornovaná, platba se nečeká.“, pak dobírka, převod a karta podle stavu.
+Tlačítko Zrušit označení u řádku Sklad jen u e-shopu s adresou skladu
+(routa `/sklad` jinde vrátí 400): u Dílny by značku nic znovu nenastavilo.
 
 **Záhlaví vpravo**: ikona balíku (viz *Balík Zásilkovny po zaplacení*;
 tlačítko Štítek PDF u čísla zásilky už není, číslo vede na sledování
@@ -2073,7 +2086,14 @@ vydanou objednávkou a dodávku kontroluje přijatá faktura.
   e-mail o stornu“ (výchozí zapnuté), okno ho přepíše do skrytého
   `send_email` formuláře.
 - Formulář posílá i `tab`. Bez JavaScriptu je vedle výběru tlačítko Změnit
-  stav a e-mail o stornu odejde.
+  stav a e-mail o stornu odejde; Změnit stav bez změny výběru u stavu z
+  e-shopu (vypnutá volba, `status` chybí) vrátí detail beze změny.
+- Po potvrzení se výběr vypne s popiskem „Ukládám…“, dokud stránka neodejde
+  (vyřízení s balíkem trvá i přes půl minuty); nedoběhnutý odchod vrátí výběr
+  do minuty na stav ze serveru. Rozepsaný nákup dopravy na Ekonomice okno
+  zmíní větou „Rozepsané úpravy se neuloží.“ a prohlížeč se pak na odchod
+  neptá (`window.upravyRozepsano`, `window.upravyPustOdchod` z
+  `public/js/upravy.js`).
 
 **Návraty**: `/stav` na záložku z těla, ověřenou proti záložkám uživatele;
 `/poznamka` na `?tab=poznamka&saved=1`; vystavení faktury a zálohovky na
@@ -2156,7 +2176,9 @@ zaplacenými objednávkami, které ještě nedostal, a se štítky Zásilkovny
 v příloze. Dny a čas má každý e-shop vlastní (`shops.warehouse_dispatch_days`,
 `warehouse_dispatch_time`, migrace 056; Toneráček ve všední dny v 6:00, Dílna
 Vlněnka ve středu a v neděli v 19:00), bez zaškrtnutého dne automat neposílá
-a expedice jde jen ručně. Data žijí v migraci 037 (`shop_orders.warehouse_sent_at`,
+a expedice jde jen ručně. Neaktivní e-shop automat (`tikExpedice`) neobchází,
+seznam i detail objednávky u něj píší „jen ručně, automat neposílá“ bez
+termínu příští expedice (`kadenceProUi` v `src/routes/toneracek.js`). Data žijí v migraci 037 (`shop_orders.warehouse_sent_at`,
 `warehouse_dispatches`, `shops.warehouse_email`), logiku má `src/expedice.js`,
 adresu skladu záložka *Expedice do skladu* v detailu e-shopu. Tentýž formulář drží i adresu pro
 skrytou kopii (`shops.warehouse_email_bcc`, migrace 038) – kopie chodí skrytě,
@@ -3652,10 +3674,10 @@ Mazání a důležité kroky se potvrzují oknem ve vzhledu One SEIL, nikdy syst
 - Atribut `data-potvrdit="Otázka?"` na formuláři, na tlačítku formuláře (má přednost) nebo na odkazu. Po potvrzení formulář odejde se stejným tlačítkem (`name`, `value`). Inline `onsubmit` (zamknutí tlačítka) a ostatní posluchače proběhnou až po potvrzení. Prázdný atribut se neptá, takže ho šablona může dát podmíněně.
 - Otázka „Smazat šablonu? Už vystavené faktury zůstanou.“ dá nadpis a vysvětlení, „… expedice. Pokračovat?“ nadpis „Pokračovat?“. Vlastní nadpis: `data-potvrdit-nadpis`, popisek tlačítka: `data-potvrdit-ano` (jinak text tlačítka, které akci spustilo, nebo Potvrdit).
 - Červené tlačítko a ikona u nebezpečné akce: tlačítko `btn-danger` nebo barva `danger`, nebo slova smazat, odstranit, odebrat, zrušit, odpojit, ukončit, vypnout, zastavit, přepsat.
-- Okno je `<dialog>` v horní vrstvě (i nad modalem), Esc a klik vedle akci zruší, Esc se nedostane k modalům ani k režimu úprav. Esc, který okno otevřel (Zrušit úpravy klávesou), ho nezavře.
+- Okno je `<dialog>` v horní vrstvě (i nad modalem), Esc a klik vedle akci zruší, Esc se nedostane k modalům ani k režimu úprav. Esc, který okno otevřel (Zrušit úpravy klávesou), ho nezavře. Klik vedle okna se pozná podle souřadnic mimo obdélník okna: klik do okraje vedle zaškrtávátka má za cíl taky dialog, ale okno nezavře.
 - Otázka závislá na výběru (hromadné mazání, odeslání do skladu) se přepisuje do `data-potvrdit` při každé změně výběru.
-- Výběr `<select data-potvrdit-zmenu>` ve formuláři (stav v záhlaví detailu přijaté objednávky) se po změně zeptá otázkou vybrané volby (`data-potvrdit` na `<option>`, smí být prázdná, s `data-potvrdit-nadpis`, `data-potvrdit-ano`, `data-potvrdit-nebezpecne`) a po potvrzení formulář odešle; Zpět, Esc i klik vedle vrátí volbu, se kterou se stránka načetla. Volba bez otázky i nadpisu odejde hned. Během odesílání další změnu vrátí (nejvýš 15 s), návrat tlačítkem Zpět prohlížeče vrátí výběr i volby okna jako ze serveru.
-- Zaškrtávátko v okně: `data-potvrdit-volba="<jméno>"` na volbě (ze skriptu `volby.volba` = input type=checkbox) ukáže pod textem zaškrtávátko se stejným popiskem (`aria-label` nebo `<label>`) a stavem. Po potvrzení se jeho stav zapíše do pole formuláře, po Zpět zůstane pole beze změny. Tab obíhá zaškrtávátko a obě tlačítka.
+- Výběr `<select data-potvrdit-zmenu>` ve formuláři (stav v záhlaví detailu přijaté objednávky) se po změně zeptá otázkou vybrané volby (`data-potvrdit` na `<option>`, smí být prázdná, s `data-potvrdit-nadpis`, `data-potvrdit-ano`, `data-potvrdit-nebezpecne`) a po potvrzení formulář odešle; Zpět, Esc i klik vedle vrátí volbu, se kterou se stránka načetla. Volba bez otázky i nadpisu odejde hned. Rozepsané úpravy na stránce (`window.upravyRozepsano()` z `public/js/upravy.js`) okno zmíní větou „Rozepsané úpravy se neuloží.“ i u volby bez otázky a po potvrzení odchod pustí bez dotazu prohlížeče (`window.upravyPustOdchod()`). Po odeslání (data formuláře jsou už sestavená) je výběr vypnutý s popiskem „Ukládám…“ a `aria-busy` na formuláři; když stránka do 60 s neodejde (Stop, spadlá síť), vrátí se na volbu ze serveru. Návrat tlačítkem Zpět prohlížeče vrátí výběr i volby okna jako ze serveru.
+- Zaškrtávátko v okně: `data-potvrdit-volba="<jméno>"` na volbě (ze skriptu `volby.volba` = input type=checkbox) ukáže pod textem zaškrtávátko se stejným popiskem (`aria-label` nebo `<label>`) a stavem. Po potvrzení se jeho stav zapíše do pole formuláře, po Zpět zůstane pole beze změny. Tab obíhá zaškrtávátko a obě tlačítka. Popis okna pro čtečku (`aria-describedby`) skládá viditelné části: text (`potvrzeniText`) a popisek zaškrtávátka (`potvrzeniVolba`).
 - Ze skriptu: `await seilPotvrdit(otazka, { nadpis, ano, nebezpecne, volba })` vrátí `true`/`false` (používá `public/js/upravy.js`).
 - Testy v prohlížeči: `test/pomocnici/potvrzeni.js` (`odpovidatNaPotvrzeni(page, otazka => 'accept' | 'dismiss')`) místo `page.on('dialog')`, ten dál chytá jen `beforeunload`.
 

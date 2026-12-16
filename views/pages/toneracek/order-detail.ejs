@@ -26,10 +26,14 @@
   // Stav platby v kartě Platba a doprava. Karta platí jako zaplacená ve stavu
   // Zaplaceno nebo Vyřízena (expedice, podání balíku), převod podle zálohové
   // faktury, dobírku zákazník platí při převzetí (src/danovy-doklad.js).
+  // Stornovaná objednávka na platbu nečeká (připomínka ani balík ji neberou);
+  // zaplacená zůstane zaplacená, peníze se pak vracejí. Převod paid_at nemá.
   let stavPlatby = '';
   if (order.paid_at) stavPlatby = 'Zaplaceno ' + casCz(order.paid_at);
+  else if (isTransfer && proformaPaid) stavPlatby = 'Zaplaceno';
+  else if (order.status === 'Stornována') stavPlatby = 'Objednávka je stornovaná, platba se nečeká.';
   else if (order.payment_method === 'Dobírka') stavPlatby = 'Zákazník platí při převzetí zásilky.';
-  else if (isTransfer && proforma) stavPlatby = proformaPaid ? 'Zaplaceno' : 'Čeká na platbu zálohové faktury';
+  else if (isTransfer && proforma) stavPlatby = 'Čeká na platbu zálohové faktury';
   else if (isTransfer && !invoice) stavPlatby = 'Zálohová faktura zatím není vystavená.';
   else if (order.payment_method === 'Platba kartou') {
     stavPlatby = ['Zaplaceno', 'Vyřízena'].includes(order.status) ? 'Zaplaceno'
@@ -37,11 +41,12 @@
   }
 
   // ── Sklad ── stav, text, ikona, výzva k Dorazilo a chybějící kusy
-  // (src/stav-skladu.js, sdílí ho seznam objednávek).
-  const sklad = stavSkladu.popisSkladuDetail(order, {
+  // (src/stav-skladu.js, sdílí ho seznam objednávek). Řádek Sklad je jen na
+  // Základních informacích, jen tam routa načte běh, odesílatele a chybějící kusy.
+  const sklad = tab === 'zakladni' ? stavSkladu.popisSkladuDetail(order, {
     nakupy, chybejici: locals.chybejici || [], smiSklad: Boolean(locals.smiSklad), kadence, duvody,
     sentBy, rucneOdeslano, bezZbozi: Boolean(locals.bezZbozi),
-  });
+  }) : null;
 
   // ── Balík (ikona v záhlaví, stavBalikuProDetail v src/balik-po-zaplaceni.js) ──
   const casBaliku = (d) => new Date(d).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -49,7 +54,7 @@
   const otazkaBaliku = balik.otazka + (order.status === 'Vyřízena'
     ? ' Objednávka je už vyřízená: balík podejte, jen když opravdu odchází Zásilkovnou.' : '');
   let textBaliku = '';
-  if (balik.stav === 'podat') textBaliku = 'Zatím nepodaný. Podáte ho ikonou balíku vpravo nahoře.';
+  if (balik.stav === 'podat') textBaliku = 'Zatím nepodaný. Podáte ho ikonou balíku v záhlaví.';
   else if (balik.stav !== 'stitek') textBaliku = balik.titulek;
   if (balik.stav === 'nelze' && balik.prekazka === 'nezaplaceno' && shop.balik_po_zaplaceni && order.payment_method === 'Bankovní převod') {
     textBaliku += ' Balík se podá sám, jakmile platba dorazí.';
@@ -202,13 +207,14 @@
 <%- include('../../includes/zalozky', { nazev: 'Sekce objednávky', zalozky, tab, adresa: (k) => adresaObjednavky(order.id, k) }) %>
 
 <%# Vlastní pravidla: karty pod sebou přes celou šířku, nikdy dvě vedle sebe;
-    dlouhé tlačítko skladu se zalomí a nepřeteče kartu. %>
+    dlouhé tlačítko skladu se zalomí a nepřeteče kartu, dlouhý e-mail nebo
+    adresa bez mezer se zalomí kdekoli, ať je na telefonu vidět celá. %>
 <style>
 .obj-mrizka { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
 .obj-nadpis { font-size: 13px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: .05em; margin: 0 0 16px; }
 .obj-udaje { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 8px 16px; font-size: 13px; margin: 0; }
 .obj-udaje dt { color: var(--text-muted); }
-.obj-udaje dd { margin: 0; }
+.obj-udaje dd { margin: 0; overflow-wrap: anywhere; }
 .obj-udaje .btn { white-space: normal; height: auto; }
 .obj-pod { display: block; margin-top: 2px; font-size: 12.5px; color: var(--text-muted); }
 .obj-posun { overflow-x: auto; }
@@ -342,7 +348,7 @@
           const trackId = order.tracking_number.replace(/\s+/g, '');
           const trackingUrl = `https://tracking.packeta.com/cs/${/^[A-Za-z]/.test(trackId) ? trackId : 'Z' + trackId}`;
         %>
-        <%# Štítek otevírá ikona vpravo nahoře (jen ikonou, požadavek majitele 16. 12. 2026). %>
+        <%# Štítek otevírá ikona v záhlaví (jen ikonou, požadavek majitele 16. 12. 2026). %>
         <dt>Číslo zásilky</dt>
         <dd>
           <a href="<%= trackingUrl %>" target="_blank" rel="noopener" style="font-family:var(--font-mono);font-weight:600;color:var(--link);text-decoration:none;"><%= order.tracking_number %></a>
@@ -374,7 +380,7 @@
           Vyřízena automaticky <%= sledovani.vyrizenoAutomaticky %>, když Zásilkovna převzala zásilku.
           <% } else { %>
           Jakmile Zásilkovna převezme zásilku od skladu, objednávka se vyřídí sama<%= invoice ? '' : ' a zákazník dostane e-mail s fakturou' %>.
-          Stav můžete přepnout i ručně vpravo nahoře.
+          Stav můžete přepnout i ručně v záhlaví.
           <% } %>
         </dd>
         <% } %>
@@ -389,7 +395,9 @@
             <%# Dorazilo uzavřelo vydanou objednávku bez části zboží (problém dodavka-chybi). %>
             <span style="flex-basis:100%;color:var(--ton-varovani-text);" data-sklad-chybi>⚠ <%= sklad.upozorneni %></span>
           <% } %>
-          <% if (order.warehouse_sent_at) { %>
+          <%# Zrušit značku jen u e-shopu se skladem: bez skladu (Dílna) ji nic znovu
+              nenastaví a sledování zásilky by skončilo (routa ji tam odmítne). %>
+          <% if (order.warehouse_sent_at && maSklad) { %>
             <form method="post" action="/ucetnictvi/objednavky/<%= order.id %>/sklad" style="display:inline;" data-potvrdit="Objednávka se znovu zařadí do příští expedice. Pokračovat?">
               <input type="hidden" name="akce" value="zrusit">
               <button type="submit" class="btn btn-ghost btn-sm">Zrušit označení</button>
@@ -504,7 +512,7 @@
         <%# Objednávka z nabídky: faktura po zaplacení, src/nabidky-po-zaplaceni.js %>
         <div class="hlaska hlaska-varovani" style="padding:10px 12px;font-size:12px;margin-bottom:0;" data-faktura-po-zaplaceni>💰 Zálohová faktura je uhrazena, ale konečná faktura zatím nevznikla. Důvod (třeba nižší platba) je v kartě <a href="#navazane" style="color:inherit;">Navázané doklady</a>.</div>
         <% } else { %>
-        <div class="hlaska hlaska-ok" style="padding:10px 12px;font-size:12px;margin-bottom:0;">💰 Zálohová faktura je uhrazena. Po přepnutí stavu objednávky na <strong>Vyřízena</strong> (vpravo nahoře) se automaticky vystaví a odešle běžná faktura.</div>
+        <div class="hlaska hlaska-ok" style="padding:10px 12px;font-size:12px;margin-bottom:0;">💰 Zálohová faktura je uhrazena. Po přepnutí stavu objednávky na <strong>Vyřízena</strong> (v záhlaví) se automaticky vystaví a odešle běžná faktura.</div>
         <% } %>
       <% } %>
 
@@ -519,7 +527,7 @@
         </form>
       <% } else if (isTransfer && proforma && !proformaPaid && !invoice) { %>
         <% if (locals.zNabidky) { %>
-        <p style="font-size:12px;color:var(--text-muted);margin-bottom:0;" data-faktura-po-zaplaceni>Objednávka je ze schválené nabídky: hned po zaplacení zálohové faktury se vystaví a zákazníkovi odešle konečná faktura s datem plnění v den platby. Do skladu objednávka půjde až potom.</p>
+        <p style="font-size:12px;color:var(--text-muted);margin-bottom:0;" data-faktura-po-zaplaceni>Objednávka je ze schválené nabídky: hned po zaplacení zálohové faktury se vystaví a zákazníkovi odešle konečná faktura s datem plnění v den platby.<% if (!locals.bezZbozi) { %> <%= maSklad ? 'Do skladu objednávka půjde až potom.' : 'Zboží u dodavatele objednáte až potom.' %><% } %></p>
         <% } else { %>
         <p style="font-size:12px;color:var(--text-muted);margin-bottom:0;">Po přijetí platby (párování s bankovní transakcí) bude možné objednávku vyřídit a vystavit běžnou fakturu.</p>
         <% } %>
@@ -542,7 +550,7 @@
       <% } else if (sledovani.ceka) { %>
         <p style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">Faktura se vystaví a odešle zákazníkovi sama, jakmile Zásilkovna převezme zásilku.</p>
       <% } else if (!isTransfer) { %>
-        <p style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">Faktura se vystaví automaticky po přepnutí stavu objednávky na Vyřízena (vpravo nahoře).</p>
+        <p style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">Faktura se vystaví automaticky po přepnutí stavu objednávky na Vyřízena (v záhlaví).</p>
       <% } %>
     </div>
   </div>

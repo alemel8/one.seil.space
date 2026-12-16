@@ -938,6 +938,9 @@ a.strankovani-cislo:hover { background: var(--gray-100); border-color: var(--gra
    vedle sebe, výběr stejně vysoký jako ikona. */
 .page-header-akce > :is(.obj-balik, .obj-stav) { display: flex; align-items: center; gap: 8px; margin: 0; }
 .obj-stav .stav-vyber { height: 37px; padding: 0 34px 0 14px; font-size: 13px; background-position: right 12px center; }
+/* Ikona a výběr se nerozdělí na dva řádky ani v úzkém obsahu vedle menu
+   (tablet na výšku): zúží se levá část záhlaví, ta se zalamuje sama. */
+.page-header-akce:has(> .obj-stav) { flex-wrap: nowrap; flex-shrink: 0; }
 /* Ovládání v hlavičce karty (Můj profil): tlačítka jsou vyšší než řádek
    textu, záporný okraj drží hlavičku stejně vysokou jako sousední karty. */
 .card-header-akce { display: flex; align-items: center; gap: 8px; margin: -13px 0; }

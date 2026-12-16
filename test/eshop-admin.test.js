@@ -256,10 +256,17 @@ describe('detail a akce berou e-shop z objednávky', () => {
     assert.equal(odeslat.headers.get('location'), await verejna(sql, `/ucetnictvi/objednavky/${ctx.sklad}?error=sklad-email`));
     assert.equal((await post('/ucetnictvi/objednavky/NEEXISTUJE-ADM/expedice')).status, 404);
 
+    // E-shop bez skladu (jako Dílna): značku odeslání zrušit nejde, nic by ji
+    // znovu nenastavilo a sledování zásilky by skončilo. Zrušení u e-shopu se
+    // skladem ověřuje test/detail-objednavky.test.js.
     await sql`UPDATE shop_orders SET warehouse_sent_at = NOW() WHERE id = ${ctx.sklad}`;
-    await post(`/ucetnictvi/objednavky/${ctx.sklad}/sklad`, { akce: 'zrusit' });
+    const zrusit = await post(`/ucetnictvi/objednavky/${ctx.sklad}/sklad`, { akce: 'zrusit' });
+    assert.equal(zrusit.status, 400);
+    assert.equal(await zrusit.text(), 'E-shop do skladu neposílá, značku odeslání nejde zrušit.');
     [o] = await sql`SELECT warehouse_sent_at FROM shop_orders WHERE id = ${ctx.sklad}`;
-    assert.equal(o.warehouse_sent_at, null);
+    assert.notEqual(o.warehouse_sent_at, null, 'značka zůstala');
+    assert.equal((await post('/ucetnictvi/objednavky/NEEXISTUJE-ADM/sklad', { akce: 'zrusit' })).status, 404);
+    await sql`UPDATE shop_orders SET warehouse_sent_at = NULL WHERE id = ${ctx.sklad}`;
 
     await post(`/ucetnictvi/objednavky/${ctx.sklad}/poznamka`, { notes: 'testovací poznámka' });
     [o] = await sql`SELECT notes FROM shop_orders WHERE id = ${ctx.sklad}`;

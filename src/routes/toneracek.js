@@ -32,7 +32,7 @@ import { isAllowed } from '../access.js';
 import { PRAVO_POPTAVKY, poptavkaViditelna } from '../poptavky.js';
 import { nactiEkonomikuObjednavky } from '../ekonomika-objednavky.js';
 import { nactiPotvrzeniPlatby, popisPotvrzeniPlatby } from '../potvrzeni-platby.js';
-import { adresaObjednavky, zalozkaObjednavky, zalozkyObjednavky } from '../detail-objednavky.js';
+import { adresaObjednavky, potrebyZalozky, zalozkaObjednavky, zalozkyObjednavky } from '../detail-objednavky.js';
 import { volbyStavu } from '../stav-objednavky.js';
 import { rezimUprav } from '../upravy.js';
 
@@ -235,9 +235,11 @@ function seznamObjednavek(shop, ...parametry) {
 /**
  * Kadence automatické expedice řečí obsluhy, pro tooltipy seznamu i detailu:
  * „ve středu a v neděli v 19:00“ a nejbližší termín „st 3. 12. v 19:00“.
+ * Neaktivní e-shop automat neobchází (tikExpedice bere jen aktivní), do
+ * skladu z něj jde poslat jen ručně: „jen ručně, automat neposílá“, bez termínu.
  */
 function kadenceProUi(shop, now = new Date()) {
-  const kadence = kadenceEshopu(shop);
+  const kadence = shop?.active === false ? { ...kadenceEshopu(shop), dny: [] } : kadenceEshopu(shop);
   return { popis: popisKadence(kadence), pristi: pristiExpedice(kadence, now) };
 }
 
@@ -1126,6 +1128,15 @@ export default async function toneracekRoutes(fastify) {
         sql`WHERE o.id = ${request.params.id} AND o.shop_id = ${shop.id}`)}) x
     `;
     if (!order) return reply.code(404).send('Objednávka nenalezena');
+
+    // Záložky (požadavek majitele 16. 12. 2026, src/detail-objednavky.js):
+    // Ekonomika jen s právem k vydaným objednávkám zboží; neznámá nebo
+    // nedostupná záložka = Základní informace. Karty jedné záložky se načítají
+    // jen na ní (potrebyZalozky), záhlaví a hlášky na každé.
+    const zalozky      = zalozkyObjednavky({ ekonomika: smiEkonomiku(request.user) });
+    const tab          = zalozkaObjednavky(request.query.tab, zalozky);
+    const potreba      = potrebyZalozky(tab, { prevod: request.query.prevod });
+
     const items        = await sql`SELECT * FROM shop_order_items WHERE order_id = ${order.id} ORDER BY id`;
     const [invoice]    = await sql`SELECT id, number FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'issued' LIMIT 1`;
     const [proforma]   = await sql`SELECT id, number, status, issue_date FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'proforma' LIMIT 1`;
@@ -1133,20 +1144,20 @@ export default async function toneracekRoutes(fastify) {
     // zálohovky, ne po vyřízení (src/nabidky-po-zaplaceni.js). Jen příznak,
     // číslo nabídky a odkaz ukazuje karta řetězu podle práv.
     const [zNabidky]   = await sql`SELECT zaplaceno_at, doruceni FROM nabidky WHERE shop_order_id = ${order.id} LIMIT 1`;
-    // Připomínka platby převodem (src/pripominka-platby.js): poslední pokus
-    // z historie zálohovky, jinak den, kdy odejde sama.
-    const [pripominka] = proforma
+    // Připomínka platby převodem (src/pripominka-platby.js, karta Faktura na
+    // Dokladech): poslední pokus z historie zálohovky, jinak den, kdy odejde sama.
+    const [pripominka] = potreba.pripominka && proforma
       ? await sql`SELECT status, email, sent_at, error FROM invoice_emails
                    WHERE invoice_id = ${proforma.id} AND kind = 'upominka' ORDER BY sent_at DESC LIMIT 1`
       : [];
-    // Běh, který objednávku skladu poslal: ranní, nebo ruční (tlačítko na
-    // detailu, „Odeslat expedici teď“). Kdo ji poslal ručně, je u běhu;
-    // `warehouse_sent_by` nesou jen staré značky bez odeslání.
-    const [beh]        = order.warehouse_dispatch_id
+    // Řádek Sklad (Základní informace). Běh, který objednávku skladu poslal:
+    // ranní, nebo ruční (tlačítko na detailu, „Odeslat expedici teď“). Kdo ji
+    // poslal ručně, je u běhu; `warehouse_sent_by` nesou jen staré značky bez odeslání.
+    const [beh]        = potreba.sklad && order.warehouse_dispatch_id
       ? await sql`SELECT kind, started_by FROM warehouse_dispatches WHERE id = ${order.warehouse_dispatch_id}`
       : [];
     const sentById     = order.warehouse_sent_by ?? (beh?.kind === 'rucni' ? beh.started_by : null);
-    const [sentBy]     = sentById
+    const [sentBy]     = potreba.sklad && sentById
       ? await sql`SELECT first_name, last_name FROM users WHERE id = ${sentById}`
       : [];
     // Výsledek odeslání z detailu se čte z databáze, ne z URL, stejně jako
@@ -1158,15 +1169,16 @@ export default async function toneracekRoutes(fastify) {
             LEFT JOIN nakupni_doklady n ON n.warehouse_dispatch_id = d.id
            WHERE d.id = ${parseInt(request.query.expedice, 10) || 0} AND d.order_id = ${order.id}`
       : [];
-    // Vydané objednávky zboží, které objednávku pokrývají (řádky Sklad a U dodavatele).
+    // Vydané objednávky zboží, které objednávku pokrývají (řádky Sklad
+    // a U dodavatele, otázka storna v záhlaví).
     const nakupy       = await nakupyKObjednavce(sql, request.user, order.id);
     // Kusy, které při Dorazilo chyběly (stav Připraveno k odeslání, src/stav-skladu.js).
-    const chybejici    = order.sklad_stav === 'naskladneno' ? await chybejiciKObjednavce(sql, order.id) : [];
+    const chybejici    = potreba.sklad && order.sklad_stav === 'naskladneno' ? await chybejiciKObjednavce(sql, order.id) : [];
     // Řetěz poptávka → nabídka → objednávka → zálohová → faktura (karta
     // Navázané doklady, src/navazane-doklady.js), jen u objednávky, na kterou
     // ukazuje nabídka nebo poptávka. Poptávku mimo rozsah ukáže jen druhem
     // a stavem. Výsledek schválení (?prevod=) patří jen k takové objednávce.
-    const retez        = await retezKObjednavce(sql, request.user, { orderId: order.id }, request.log);
+    const retez        = potreba.retez ? await retezKObjednavce(sql, request.user, { orderId: order.id }, request.log) : null;
     const prevod       = retez
       ? String(request.query.prevod || '').split(',').filter(k => VYSLEDKY_PREVODU[k]).slice(0, 4)
       : [];
@@ -1180,25 +1192,26 @@ export default async function toneracekRoutes(fastify) {
       : null;
     if (balikHlaska && balik.stav === 'stitek' && balikHlaska.ton !== 'ok') balikHlaska = null;
 
-    // Záložky (požadavek majitele 16. 12. 2026, src/detail-objednavky.js):
-    // Ekonomika jen s právem k vydaným objednávkám zboží a počítá se jen na
-    // své záložce; neznámá nebo nedostupná záložka = Základní informace.
+    // Ekonomika se počítá jen na své záložce, potvrzení platby jen na
+    // Základních informacích (src/potvrzeni-platby.js, migrace 094).
     // Režim úprav jen na Ekonomice (nákup dopravy).
-    const zalozky      = zalozkyObjednavky({ ekonomika: smiEkonomiku(request.user) });
-    const tab          = zalozkaObjednavky(request.query.tab, zalozky);
-    const ekonomika    = tab === 'ekonomika' ? await ekonomikaObjednavky(request.user, { order, items, shop }) : null;
+    const ekonomika    = potreba.ekonomika ? await ekonomikaObjednavky(request.user, { order, items, shop }) : null;
+    const potvrzeniPlatby = potreba.potvrzeniPlatby
+      ? popisPotvrzeniPlatby({ order, potvrzeni: await nactiPotvrzeniPlatby(sql, order.id), zNabidky: Boolean(zNabidky) })
+      : null;
     const kadence      = kadenceProUi(shop);
     const sledovani    = sledovaniZasilky(order, { maFakturu: Boolean(invoice), zNabidky: Boolean(zNabidky) });
     // Výběr stavu v záhlaví s otázkou ke každé volbě (src/stav-objednavky.js).
     // Dopad na expedici jen u e-shopu s adresou skladu: stav skladu po
-    // přepnutí počítá táž podmínka jako sloupec Sklad.
+    // přepnutí počítá táž podmínka jako sloupec Sklad. Selhání okno nezastaví
+    // (otázky jen bez vět o skladu), v logu ale musí být vidět jako chyba.
     const maSklad      = Boolean(String(shop.warehouse_email ?? '').trim());
     let skladPo        = {};
     if (maSklad) {
       try {
         skladPo = await stavSkladuPoZmene(sql, shop, order.id, ORDER_STATUSES);
       } catch (err) {
-        request.log.warn({ err, orderId: order.id }, 'Stav skladu po změně stavu objednávky se nepodařilo spočítat');
+        request.log.error({ err, orderId: order.id }, 'Stav skladu po změně stavu objednávky se nepodařilo spočítat');
       }
     }
     const volby        = volbyStavu(order, {
@@ -1210,9 +1223,9 @@ export default async function toneracekRoutes(fastify) {
       pageTitle: `Objednávka #${order.order_number}`,
       currentPath: '/ucetnictvi/objednavky', user: request.user,
       order, items, invoice: invoice || null, proforma: proforma || null,
-      pripominka: popisPripominky({ order, proforma, pripominka }),
+      pripominka: potreba.pripominka ? popisPripominky({ order, proforma, pripominka }) : null,
       // Potvrzení přijaté platby zákazníkovi (src/potvrzeni-platby.js, migrace 094).
-      potvrzeniPlatby: popisPotvrzeniPlatby({ order, potvrzeni: await nactiPotvrzeniPlatby(sql, order.id), zNabidky: Boolean(zNabidky) }),
+      potvrzeniPlatby,
       shop, eshopQs: eshopParam(shop), vychoziEshop: VYCHOZI_ESHOP,
       error: request.query.error || null, saved: request.query.saved === '1',
       duvody: DUVODY_POZASTAVENI,
@@ -1292,8 +1305,12 @@ export default async function toneracekRoutes(fastify) {
   fastify.post('/ucetnictvi/objednavky/:id/stav', async (request, reply) => {
     if (!request.user) return reply.redirect('/prihlasit');
     const { status, send_email } = request.body ?? {};
-    if (!ORDER_STATUSES.includes(status)) return reply.code(400).send('Neplatný stav');
     const tab = zalozkaProUzivatele(request.body?.tab, request.user);
+    // Bez JavaScriptu (tlačítko Změnit stav) odejde formulář i beze stavu:
+    // stav z e-shopu mimo nabídku (Zaplaceno, Čeká na platbu) je vybraná
+    // vypnutá volba. To je „beze změny“, zpět na detail; neznámý stav je chyba.
+    if (status === undefined || status === '') return reply.redirect(adresaObjednavky(request.params.id, tab));
+    if (!ORDER_STATUSES.includes(status)) return reply.code(400).send('Neplatný stav');
 
     // E-shop z objednávky: řada faktury, značka e-mailu i podání balíku se
     // dál řídí podle order.shop_id, takže pro Toneráček se nic nemění.
@@ -1560,19 +1577,25 @@ export default async function toneracekRoutes(fastify) {
   //
   // Objednávka se znovu zařadí do příští ranní expedice. Ruční značku bez
   // odeslání (warehouse_sent_by) už UI nezakládá, staré objednávky ji nesou dál.
+  // Jen u e-shopu s adresou skladu (tlačítko na detailu taky): bez skladu
+  // (Dílna Vlněnka) značku nic znovu nenastaví, sledování zásilky by skončilo
+  // a objednávka by se nabídla k objednání u dodavatele podruhé.
 
   fastify.post('/ucetnictvi/objednavky/:id/sklad', async (request, reply) => {
     if (!request.user) return reply.redirect('/prihlasit');
     if ((request.body?.akce ?? '') !== 'zrusit') return reply.code(400).send('Neznámá akce');
-    // Bez filtru na e-shop: id objednávky je jednoznačné a značka patří
-    // objednávce kteréhokoli e-shopu.
+    const shop = await shopObjednavky(sql, request.params.id);
+    if (!shop) return reply.code(404).send('Objednávka nenalezena');
+    if (!String(shop.warehouse_email ?? '').trim()) {
+      return reply.code(400).send('E-shop do skladu neposílá, značku odeslání nejde zrušit.');
+    }
     await sql`
       UPDATE shop_orders
       SET warehouse_sent_at = NULL, warehouse_sent_by = NULL, warehouse_dispatch_id = NULL,
           modified_at = NOW()
       WHERE id = ${request.params.id}
     `;
-    return reply.redirect(`/ucetnictvi/objednavky/${request.params.id}?saved=1`);
+    return reply.redirect(adresaObjednavky(request.params.id, 'zakladni', 'saved=1'));
   });
 
   // ── Admin: Uložení poznámky ────────────────────────────────

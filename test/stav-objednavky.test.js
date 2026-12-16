@@ -61,6 +61,27 @@ describe('volbyStavu', () => {
     assert.equal(v['Přijata'].otazka, '', 'dnešní stav se neptá');
   });
 
+  test('karta s nezdařenou platbou: okno to řekne, ne „zatím“', () => {
+    const { v } = volby(objednavka({ status: 'Platba se nezdařila' }), { balik: NELZE });
+    assert.equal(v['Vyřízena'].otazka, 'Vystaví se faktura a zákazník ji dostane e-mailem, bez sledovacího čísla zásilky.'
+      + ' Platba kartou se nezdařila, faktura se přesto vystaví jako zaplacená.');
+    const ceka = volby(objednavka({ status: 'Čeká na platbu' }), { balik: NELZE });
+    assert.match(ceka.v['Vyřízena'].otazka, / Platba kartou zatím není potvrzená, faktura se přesto vystaví jako zaplacená\.$/);
+  });
+
+  test('stornovaná karta: návrat na Přijata varuje před nezapočtenou platbou, jen když byla zaplacená', () => {
+    // Zaplacená (paid_at) a omylem stornovaná: po návratu ji expedice ani balík nevezmou jako zaplacenou.
+    let { v } = volby(objednavka({ status: 'Stornována', paid_at: '2026-12-16T09:00:00Z' }), { balik: NELZE });
+    assert.equal(v['Přijata'].nadpis, 'Vrátit objednávku #261001 do stavu Přijata?');
+    assert.equal(v['Přijata'].otazka, 'Zákazníkovi se nic nepošle. Platba kartou se pak pro expedici ani podání balíku nepočítá jako zaplacená.');
+    // Nezaplacená: není co přestat počítat.
+    ({ v } = volby(objednavka({ status: 'Stornována' }), { balik: NELZE }));
+    assert.equal(v['Přijata'].otazka, 'Zákazníkovi se nic nepošle.');
+    // S číslem zásilky se karta počítá jako zaplacená dál.
+    ({ v } = volby(objednavka({ status: 'Stornována', paid_at: '2026-12-16T09:00:00Z', tracking_number: 'Z1234567890' }), { balik: NELZE }));
+    assert.equal(v['Přijata'].otazka, 'Zákazníkovi se nic nepošle.');
+  });
+
   test('převod bez zaplacené zálohovky: Vyřízena vypnutá s popiskem, bez otázky', () => {
     for (const proforma of [{ status: 'Nezaplacena' }, null]) {
       const order = objednavka({ payment_method: 'Bankovní převod' });

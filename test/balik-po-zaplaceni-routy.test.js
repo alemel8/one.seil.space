@@ -69,7 +69,7 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
     })));
   }
 
-  async function clovek(prefix, { admin = false, eshopy = null, podprojekty = [], pristupy = [] } = {}) {
+  async function clovek(prefix, { admin = false, eshopy = null, podprojekty = [], pristupy = [], zakazy = [] } = {}) {
     const [u] = await sql`
       INSERT INTO users (email, password_hash, first_name, last_name, is_admin, is_active, jen_vybrane_eshopy)
       VALUES (${`bpr-${prefix}-${r}@example.invalid`}, 'x', 'Test', ${prefix}, ${admin}, TRUE, ${eshopy !== null})
@@ -77,6 +77,7 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
     uklid.users.push(u.id);
     await dejPodprojekty(sql, u.id, podprojekty);
     for (const klic of pristupy) await sql`INSERT INTO user_access (user_id, access_key, allowed) VALUES (${u.id}, ${klic}, TRUE)`;
+    for (const klic of zakazy) await sql`INSERT INTO user_access (user_id, access_key, allowed) VALUES (${u.id}, ${klic}, FALSE)`;
     const { sid, cookie } = await prihlas(sql, u.id);
     uklid.sids.push(sid);
     return { id: u.id, ...pozadavky(cookie) };
@@ -191,6 +192,19 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal(web.kolik(o), 1, 'podruhé web nevolá');
   });
 
+  test('záložka z formuláře podle práva: bez práva k vydaným objednávkám zboží zpět bez Ekonomiky', async () => {
+    const bezEkonomiky = await clovek('bez-ekonomiky', { admin: true, zakazy: ['ucetnictvi.vydane-objednavky-zbozi'] });
+    const o = await objednavka({ zaloha: 'Nezaplacena' });
+    let res = await podat(bezEkonomiky, o, { tab: 'ekonomika' });
+    assert.equal(res.status, 302);
+    assert.equal(res.headers.get('location'), await kam(o, 'balik=nezaplaceno'), 'Ekonomiku nevidí, do adresy nejde');
+    res = await podat(bezEkonomiky, o, { tab: 'doklady' });
+    assert.equal(res.headers.get('location'), await kam(o, 'tab=doklady&balik=nezaplaceno'), 'jiná záložka zůstane');
+    res = await podat(spravce, o, { tab: 'ekonomika' });
+    assert.equal(res.headers.get('location'), await kam(o, 'tab=ekonomika&balik=nezaplaceno'), 's právem zpět na Ekonomiku');
+    assert.equal(web.kolik(o), 0, 'nezaplacené web nevolá');
+  });
+
   test('chyba webu: ?balik=chyba-webu a ruční pokus znovu projde, odmítnutí ?balik=odmitnuto', async () => {
     const o = await objednavka();
     web.chovani.set(o.order_number, { status: 502 });
@@ -234,7 +248,7 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
     assert.match(z.html, /data-potvrdit="Web e-shopu založí zásilku na výdejní místo Brno, trafika U Lípy\. Štítek pak otevřete touto ikonou\."/);
     assert.match(z.html, /data-potvrdit-nadpis="Podat balík do Zásilkovny\?" data-potvrdit-ano="Podat balík"/);
     assert.match(z.html, /<button type="submit" class="btn btn-outline btn-ikona" title="Podat balík a připravit štítek" aria-label="Podat balík a připravit štítek">/);
-    assert.match(t, /data-balik-stav="podat">\s*Zatím nepodaný\. Podáte ho ikonou balíku vpravo nahoře\.\s*<\/dd>/);
+    assert.match(t, /data-balik-stav="podat">\s*Zatím nepodaný\. Podáte ho ikonou balíku v záhlaví\.\s*<\/dd>/);
     // E-shop bez adresy skladu nic do skladu neposílá: zaplacenou objednávku je potřeba objednat u dodavatele (src/stav-skladu.js).
     assert.match(t, /data-sklad-stav="k_objednani"/, 'zaplacená objednávka e-shopu bez skladu');
     assert.ok(t.includes('Zaplaceno – zboží je potřeba objednat u dodavatele. Vydanou objednávku založíte v seznamu objednávek akcí Objednat u dodavatele.'));

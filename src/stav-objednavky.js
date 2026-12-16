@@ -22,6 +22,7 @@ import { ceskeDatum, prazskeDatum } from './prazsky-cas.js';
 const VYRIZENA = 'Vyřízena';
 const STORNOVANA = 'Stornována';
 const PRIJATA = 'Přijata';
+const NEZDARILA = 'Platba se nezdařila';
 
 /** Stavy skladu, ze kterých objednávka jde do skladu (STAVY_K_ODESLANI v src/stav-skladu.js). */
 const DO_SKLADU = new Set(['ceka', 'blokovano']);
@@ -85,7 +86,9 @@ function otazkaVyrizeni(order, { invoice, balik, bezZbozi }) {
   // uhradaFakturyObjednavky (src/danovy-doklad.js): dobírka nezaplacená, karta vždy zaplacená.
   if (order.payment_method === 'Dobírka') vety.push('Faktura bude nezaplacená, zákazník platí při převzetí.');
   if (order.payment_method === 'Platba kartou' && !order.paid_at && !['Zaplaceno', VYRIZENA].includes(order.status)) {
-    vety.push('Platba kartou zatím není potvrzená, faktura se přesto vystaví jako zaplacená.');
+    vety.push(order.status === NEZDARILA
+      ? 'Platba kartou se nezdařila, faktura se přesto vystaví jako zaplacená.'
+      : 'Platba kartou zatím není potvrzená, faktura se přesto vystaví jako zaplacená.');
   }
   return spoj(vety);
 }
@@ -111,7 +114,9 @@ function otazkaStorna(order, { invoice, balik, sledovani, nakupy }) {
 function otazkaPrijeti(order, { invoice }) {
   const vety = [invoice ? `Faktura ${invoice.number} zůstane a zákazníkovi se nic nepošle.` : 'Zákazníkovi se nic nepošle.'];
   // prekazkaBalikuSql a podminka expedice (src/expedice.js): karta jen se stavem Zaplaceno nebo Vyřízena.
-  if (order.payment_method === 'Platba kartou' && ['Zaplaceno', VYRIZENA].includes(order.status) && !text(order.tracking_number)) {
+  // Zaplacená karta (paid_at) vrácená ze storna na tom je po přepnutí stejně.
+  if (order.payment_method === 'Platba kartou' && (order.paid_at || ['Zaplaceno', VYRIZENA].includes(order.status))
+      && !text(order.tracking_number)) {
     vety.push('Platba kartou se pak pro expedici ani podání balíku nepočítá jako zaplacená.');
   }
   return spoj(vety);

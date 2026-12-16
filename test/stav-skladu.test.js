@@ -61,6 +61,9 @@ test('tooltipy seznamu: nové stavy podle zadání, staré beze změny', () => {
   const duvody = { 'balik-nepodan': 'Balík se nepodařilo podat' };
   const popis = (prepis, volby = { eshop, duvody }) => S.popisSkladuSeznam(objednavka(prepis), volby);
   assert.equal(popis({ sklad_stav: 'k_objednani' }), 'Zaplaceno – zboží je potřeba objednat u dodavatele');
+  // Dobírka jde k objednání nezaplacená, zákazník platí až při převzetí.
+  assert.equal(popis({ sklad_stav: 'k_objednani', payment_method: 'Dobírka' }), 'Dobírka – zboží je potřeba objednat u dodavatele');
+  assert.equal(popis({ sklad_stav: 'k_objednani', payment_method: 'Bankovní převod' }), 'Zaplaceno – zboží je potřeba objednat u dodavatele');
   assert.equal(popis({ sklad_stav: 'objednano' }), 'Objednáno do skladu – čeká na zboží od dodavatele');
   assert.equal(popis({ sklad_stav: 'naskladneno' }), 'Zboží od dodavatele dorazilo – připraveno k odeslání zákazníkovi');
   assert.equal(popis({ sklad_stav: 'vyrizeno' }), 'Vyřízeno');
@@ -114,6 +117,9 @@ test('detail: K objednání, Objednáno se seznamem VO, Připraveno, Vyřízeno'
   const detail = (prepis, volby) => S.popisSkladuDetail(objednavka(prepis), volby);
   const k = detail({ sklad_stav: 'k_objednani' });
   assert.equal(k.text, 'Zaplaceno – zboží je potřeba objednat u dodavatele. Vydanou objednávku založíte v seznamu objednávek akcí Objednat u dodavatele.');
+  assert.equal(detail({ sklad_stav: 'k_objednani', payment_method: 'Dobírka' }).text,
+    'Dobírka – zboží je potřeba objednat u dodavatele. Vydanou objednávku založíte v seznamu objednávek akcí Objednat u dodavatele.',
+    'dobírka není zaplacená');
   assert.deepEqual([k.stav, k.ton, k.barva, k.odeslat, k.vyzva, k.upozorneni], ['k_objednani', 'varovani', 'var(--ton-varovani-text)', false, null, null]);
   assert.equal(k.svg, S.svgSkladu('k_objednani'));
 

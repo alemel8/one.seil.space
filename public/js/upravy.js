@@ -243,6 +243,13 @@
     location.reload();
   };
 
+  // Jiný formulář stránky, který ji opustí po vlastním potvrzení (výběr stavu
+  // s data-potvrdit-zmenu, potvrzeni.js): zeptá se, jestli jsou tu rozepsané
+  // úpravy, okno to řekne, a po potvrzení odchod pustí bez dotazu prohlížeče.
+  // Výjimka platí jednou jako u Uložit: zastavený odchod se příště zeptá.
+  window.upravyRozepsano = () => { const obal = vUpravach(); return Boolean(obal && jeZmeneny(obal)); };
+  window.upravyPustOdchod = () => { odesilam = true; };
+
   // Pojistka proti dvojkliku. Přepnutí režimu vymění tlačítka: pod tužkou leží
   // po otevření Uložit, pod Zrušit po zavření třeba Sync ARES nebo Smazat. Druhý
   // klik se pozná podle e.detail. Telefon dvě klepnutí za dvojklik počítat

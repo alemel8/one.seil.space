@@ -382,4 +382,122 @@ describe('filtry seznamů a potvrzovací okno', { skip: PRESKOCIT }, () => {
       await p3.close();
     }
   });
+
+  // Okno se zaškrtávátkem: klik těsně vedle pole okno nezavře (okraj kolem
+  // řádku má za cíl samo <dialog>), klik do pozadí ano; čtečka přečte i volbu
+  // (aria-describedby). Po potvrzení je výběr vypnutý s „Ukládám…“; když
+  // stránka neodejde, vrátí se po zámku sám (zámek zkrácený přes setTimeout).
+  test('okno se zaškrtávátkem: klik vedle pole nezavře, popis s volbou, výběr po neodešlém odeslání zpět', async () => {
+    const p4 = await browser.newPage();
+    const chyby = [];
+    try {
+      await p4.evaluateOnNewDocument(() => {
+        const puvodni = window.setTimeout;
+        window.setTimeout = (fn, ms, ...args) => puvodni(fn, ms === 60000 ? 800 : ms, ...args);
+      });
+      await p4.setViewport({ width: 1366, height: 900 });
+      await p4.setCookie({ name: 'sessionId', value: session.cookie.slice('sessionId='.length), domain: new URL(BASE).hostname, path: '/' });
+      p4.on('pageerror', e => chyby.push(e.message));
+      await p4.goto(`${BASE}/prace/dnes`, { waitUntil: 'networkidle0' });
+      await p4.evaluate(() => {
+        const f = document.createElement('form');
+        f.method = 'get';
+        f.action = '/prace/dnes';
+        f.id = 'zkusebniStav';
+        f.innerHTML = '<input type="checkbox" name="email" value="on" checked hidden aria-label="Poslat zákazníkovi e-mail o stornu">'
+          + '<select name="stav" class="stav-vyber" aria-label="Stav" data-potvrdit-zmenu>'
+          + '<option value="prijata" selected>Přijata</option>'
+          + '<option value="vyridit" data-potvrdit="Vystaví se faktura." data-potvrdit-nadpis="Vyřídit objednávku #1?" data-potvrdit-ano="Vyřídit">Vyřízena</option>'
+          + '<option value="storno" data-potvrdit="" data-potvrdit-nadpis="Stornovat objednávku #1?" data-potvrdit-ano="Stornovat"'
+          + ' data-potvrdit-nebezpecne data-potvrdit-volba="email">Stornována</option>'
+          + '</select>';
+        document.querySelector('main').append(f);
+      });
+      await pauza(100);
+      const otevreno = () => p4.evaluate(() => document.querySelector('dialog.potvrzeni').open);
+      const vyber = () => p4.evaluate(() => {
+        const s = document.querySelector('#zkusebniStav select');
+        return {
+          hodnota: s.value, vypnuty: s.disabled, popisek: s.selectedOptions[0].label,
+          ovladani: s.closest('.vyber')?.querySelector('.vyber-text')?.textContent ?? null,
+          busy: s.form.getAttribute('aria-busy'), label: s.querySelector('option[value="storno"]').getAttribute('label'),
+        };
+      });
+      const zmen = async (hodnota) => { await p4.select('#zkusebniStav select', hodnota); await pauza(150); };
+
+      // Popis okna: storno bez vysvětlení jen volba, vyřízení jen text, oboje dohromady.
+      await zmen('storno');
+      assert.equal(await p4.evaluate(() => document.querySelector('dialog.potvrzeni').getAttribute('aria-describedby')), 'potvrzeniVolba');
+      assert.equal(await p4.evaluate(() => document.getElementById('potvrzeniVolba').textContent), 'Poslat zákazníkovi e-mail o stornu');
+
+      // Klik 12 px vlevo od zaškrtávátka a 10 px pod řádkem: okno zůstane, výběr taky.
+      const body = await p4.evaluate(() => {
+        const i = document.querySelector('dialog.potvrzeni .potvrzeni-volba input').getBoundingClientRect();
+        const l = document.querySelector('dialog.potvrzeni .potvrzeni-volba').getBoundingClientRect();
+        return [[i.left - 12, i.top + i.height / 2], [i.left + i.width / 2, l.bottom + 10]];
+      });
+      for (const [x, y] of body) {
+        await p4.mouse.click(x, y);
+        await pauza(150);
+        assert.equal(await otevreno(), true, `klik na ${Math.round(x)}, ${Math.round(y)} okno nezavřel`);
+      }
+      assert.equal((await vyber()).hodnota, 'storno');
+      // Klik do pozadí okno zavře jako Zpět.
+      await p4.mouse.click(5, 5);
+      await pauza(150);
+      assert.equal(await otevreno(), false, 'klik vedle okna ho zavře');
+      assert.equal((await vyber()).hodnota, 'prijata');
+
+      await zmen('vyridit');
+      assert.equal(await p4.evaluate(() => document.querySelector('dialog.potvrzeni').getAttribute('aria-describedby')), 'potvrzeniText');
+      await p4.keyboard.press('Escape');
+      await pauza(150);
+      await p4.evaluate(() => { window.__v = window.seilPotvrdit('Stornovat? Faktura zůstane.', { volba: document.querySelector('#zkusebniStav input[name="email"]') }); });
+      await pauza(100);
+      assert.equal(await p4.evaluate(() => document.querySelector('dialog.potvrzeni').getAttribute('aria-describedby')), 'potvrzeniText potvrzeniVolba');
+      await p4.keyboard.press('Escape');
+      await pauza(150);
+
+      // Telefon: klepnutí 12 px vlevo od zaškrtávátka okno taky nezavře.
+      await p4.setViewport({ width: 390, height: 844 });
+      await zmen('storno');
+      const [mx, my] = await p4.evaluate(() => {
+        const i = document.querySelector('dialog.potvrzeni .potvrzeni-volba input').getBoundingClientRect();
+        return [i.left - 12, i.top + i.height / 2];
+      });
+      await p4.mouse.click(mx, my);
+      await pauza(150);
+      assert.equal(await otevreno(), true, 'na telefonu klik vedle pole okno nezavřel');
+      await p4.keyboard.press('Escape');
+      await pauza(150);
+      await p4.setViewport({ width: 1366, height: 900 });
+
+      // Odeslání, ze kterého nic nebude (odpověď 204, stránka zůstane): během
+      // zámku vypnuto s „Ukládám…“, po zámku zpět na volbu ze serveru.
+      await p4.setRequestInterception(true);
+      p4.on('request', (req) => {
+        if (req.isNavigationRequest() && new URL(req.url()).searchParams.has('stav')) req.respond({ status: 204, body: '' });
+        else req.continue();
+      });
+      await zmen('storno');
+      await p4.click('dialog.potvrzeni .potvrzeni-tlacitka .btn:last-child');
+      await pauza(100);
+      assert.deepEqual(await vyber(), { hodnota: 'storno', vypnuty: true, popisek: 'Ukládám…', ovladani: 'Ukládám…', busy: 'true', label: 'Ukládám…' });
+      await p4.select('#zkusebniStav select', 'vyridit'); // změna skriptem během zámku se jen vrátí
+      await pauza(100);
+      assert.equal(await otevreno(), false, 'během zámku se okno neotevře');
+      assert.equal((await vyber()).hodnota, 'storno');
+      await pauza(1200);
+      assert.deepEqual(await vyber(), { hodnota: 'prijata', vypnuty: false, popisek: 'Přijata', ovladani: 'Přijata', busy: null, label: null },
+        'po zámku zapnutý, volba ze serveru, popisek storna bez „Ukládám…“');
+      assert.equal(new URL(p4.url()).pathname + new URL(p4.url()).search, '/prace/dnes', 'stránka neodešla');
+      // Po uvolnění se dá znovu vybrat a okno se zeptá.
+      await zmen('vyridit');
+      assert.equal(await otevreno(), true);
+      await p4.keyboard.press('Escape');
+      assert.deepEqual(chyby, []);
+    } finally {
+      await p4.close();
+    }
+  });
 });

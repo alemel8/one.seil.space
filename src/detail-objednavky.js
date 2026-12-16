@@ -35,6 +35,31 @@ export function zalozkaObjednavky(hodnota, seznam = ZALOZKY_OBJEDNAVKY) {
 }
 
 /**
+ * Co detail načítá jen kvůli jedné záložce (GET detailu v
+ * src/routes/toneracek.js). Záhlaví (výběr stavu, ikona balíku) a hlášky nad
+ * záložkami potřebují svá data na každé záložce: fakturu, zálohovou, balík,
+ * vydané objednávky zboží, sledování zásilky a stav skladu po přepnutí.
+ * Karty jen na své:
+ *
+ *   sklad            řádek Sklad (běh expedice, kdo poslal, chybějící kusy) – Základní informace
+ *   potvrzeniPlatby  potvrzení platby v kartě Platba a doprava – Základní informace
+ *   ekonomika        nákupní ceny, marže a zisk – Ekonomika
+ *   pripominka       připomínka platby v kartě Faktura – Doklady
+ *   retez            karta Navázané doklady – Doklady; s ?prevod= na každé
+ *                    záložce, výsledek schválení nabídky je hláška nad záložkami
+ */
+export function potrebyZalozky(tab, { prevod = '' } = {}) {
+  const klic = zalozkaObjednavky(tab);
+  return {
+    sklad: klic === 'zakladni',
+    potvrzeniPlatby: klic === 'zakladni',
+    ekonomika: klic === 'ekonomika',
+    pripominka: klic === 'doklady',
+    retez: klic === 'doklady' || String(prevod ?? '').trim() !== '',
+  };
+}
+
+/**
  * Adresa detailu objednávky se záložkou a dalšími parametry (už zakódovanými):
  *
  *   adresaObjednavky(id)                                → /ucetnictvi/objednavky/<id>

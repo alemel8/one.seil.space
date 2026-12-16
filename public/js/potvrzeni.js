@@ -29,8 +29,11 @@
 // data-potvrdit-ano, data-potvrdit-nebezpecne (červené tlačítko) a
 // data-potvrdit-volba (jméno zaškrtávátka formuláře pro volby.volba). Bez
 // data-potvrdit na volbě platí hodnota data-potvrdit-zmenu; volba bez otázky
-// i nadpisu odejde hned. Výběr se během odesílání nevypíná (formulář by ho
-// neodeslal), další změnu jen vrátí.
+// i nadpisu odejde hned. Rozepsané úpravy na stránce (upravy.js) okno zmíní
+// i u volby bez otázky a po potvrzení se prohlížeč na odchod už neptá. Po
+// odeslání (data formuláře jsou v tu chvíli sestavená) se výběr vypne
+// s popiskem „Ukládám…“; když stránka do ZAMEK_MS neodejde (Stop, spadlá
+// síť), vrátí se na volbu ze serveru.
 //
 //   <select name="status" data-potvrdit-zmenu>
 //     <option value="Stornována" data-potvrdit="Faktura zůstane." data-potvrdit-nadpis="Stornovat objednávku?"
@@ -91,6 +94,7 @@
     const volbaPole = document.createElement('input');
     volbaPole.type = 'checkbox';
     const volbaText = document.createElement('span');
+    volbaText.id = 'potvrzeniVolba';
     volba.append(volbaPole, volbaText);
 
     const tlacitka = document.createElement('div');
@@ -110,8 +114,14 @@
 
     ne.addEventListener('click', () => zavri(false));
     ano.addEventListener('click', () => zavri(true));
-    // Klik na pozadí (::backdrop patří k dialogu), ne do okna.
-    okno.addEventListener('click', e => { if (e.target === okno) zavri(false); });
+    // Klik na pozadí (::backdrop patří k dialogu), ne do okna. Cíl je dialog
+    // i u kliku do okraje uvnitř okna (vedle zaškrtávátka volby), proto rozhodují
+    // souřadnice mimo obdélník okna.
+    okno.addEventListener('click', e => {
+      if (e.target !== okno) return;
+      const r = okno.getBoundingClientRect();
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) zavri(false);
+    });
     // Esc: dialog by se zavřel sám (událost cancel), výsledek ale musí dostat slib.
     okno.addEventListener('cancel', e => { e.preventDefault(); if (!cerstve) zavri(false); });
     // Tab obíhá volbu (když je vidět) a obě tlačítka, Shift+Tab opačně
@@ -195,7 +205,6 @@
     prvky.nadpis.textContent = nadpis;
     prvky.text.textContent = text;
     prvky.text.hidden = !text;
-    if (text) okno.setAttribute('aria-describedby', 'potvrzeniText'); else okno.removeAttribute('aria-describedby');
     prvky.ano.textContent = ano;
     prvky.ano.className = `btn ${nebezpecne ? 'btn-danger' : 'btn-primary'}`;
     okno.classList.toggle('potvrzeni-nebezpecne', nebezpecne);
@@ -208,6 +217,9 @@
       prvky.volbaText.textContent = popisekVolby(pole);
       prvky.volbaPole.checked = pole.checked;
     }
+    // Popis okna pro čtečku: vysvětlení i volba (e-mail o stornu), co je vidět.
+    const popis = [text && 'potvrzeniText', pole && 'potvrzeniVolba'].filter(Boolean).join(' ');
+    if (popis) okno.setAttribute('aria-describedby', popis); else okno.removeAttribute('aria-describedby');
 
     predtimFokus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     okno.showModal();
@@ -248,14 +260,50 @@
   }, true);
 
   // ── Výběr s data-potvrdit-zmenu ───────────────────────────
-  // Formulář, který právě odchází, a hodnota, se kterou odešel. Zámek drží
-  // nejdéle ZAMEK_MS: když odchod zastaví prohlížeč (Zůstat na stránce),
-  // jde výběr po chvíli změnit znovu.
-  const odchazi = new WeakMap();
-  const ZAMEK_MS = 15000;
+  // Formulář, který právě odchází: výběr je vypnutý a odeslaná volba nese
+  // popisek „Ukládám…“ (ukáže ho i ovládání vyber.js), dokud stránka
+  // neodejde. Data formuláře sestaví requestSubmit hned, vypnutí po něm je už
+  // nezmění. Když odchod nedoběhne (Stop, spadlá síť), vrátí se výběr po
+  // ZAMEK_MS na volbu ze serveru; vyřízení s podáním balíku a fakturou umí
+  // trvat přes půl minuty.
+  const odchazi = new WeakMap();   // form → { select, volba, popisek, casovac }
+  const ZAMEK_MS = 60000;
+  const UKLADAM = 'Ukládám…';
+  const ROZEPSANO = 'Rozepsané úpravy se neuloží.';
   const puvodniVolba = select => Array.from(select.options).find(o => o.defaultSelected) || select.options[0] || null;
   // Přiřazení .value srovná i ovládání z vyber.js (přepisuje setter selectu).
   const nastavVyber = (select, hodnota) => { if (select.value !== hodnota) select.value = hodnota; };
+
+  /** Konec odchodu: výběr znovu zapnutý, s volbou ze serveru a jejím popiskem. */
+  function uvolni(form) {
+    const z = odchazi.get(form);
+    if (!z) return;
+    odchazi.delete(form);
+    clearTimeout(z.casovac);
+    form.removeAttribute('aria-busy');
+    if (z.popisek === null) z.volba.removeAttribute('label'); else z.volba.setAttribute('label', z.popisek);
+    z.select.disabled = false;
+    const puvodni = puvodniVolba(z.select);
+    if (puvodni) nastavVyber(z.select, puvodni.value);
+  }
+
+  function odesli(form, select, puvodni) {
+    let udalost = null;
+    const zachyt = e => { udalost = e; };
+    form.addEventListener('submit', zachyt);
+    try { form.requestSubmit(); } finally { form.removeEventListener('submit', zachyt); }
+    // Neplatný formulář nebo zastavené odeslání: nic neodešlo, výběr zpět.
+    if (!udalost || udalost.defaultPrevented) { nastavVyber(select, puvodni.value); return; }
+    // Okno už řeklo, že se rozepsané úpravy neuloží: prohlížeč se na odchod
+    // neptá (upravy.js). Navigace formuláře přijde až po návratu z requestSubmit.
+    window.upravyPustOdchod?.();
+    const volba = select.selectedOptions[0];
+    if (!volba) return;
+    odchazi.set(form, { select, volba, popisek: volba.getAttribute('label'), casovac: setTimeout(() => uvolni(form), ZAMEK_MS) });
+    volba.setAttribute('label', UKLADAM);
+    select.disabled = true;
+    form.setAttribute('aria-busy', 'true');
+  }
 
   document.addEventListener('change', e => {
     const select = e.target;
@@ -263,20 +311,21 @@
     const form = select.form;
     const puvodni = puvodniVolba(select);
     if (!form || !puvodni) return;
+    // Během odchodu je výběr vypnutý, změnu skriptem jen vrátí.
     const zamek = odchazi.get(form);
-    if (zamek && performance.now() - zamek.cas < ZAMEK_MS) { nastavVyber(select, zamek.hodnota); return; }
-    odchazi.delete(form);
+    if (zamek) { nastavVyber(select, zamek.volba.value); return; }
     const volba = select.selectedOptions[0];
     if (!volba || volba === puvodni) return;
 
-    const odesli = () => {
-      odchazi.set(form, { hodnota: select.value, cas: performance.now() });
-      form.setAttribute('aria-busy', 'true');
-      form.requestSubmit();
-    };
-    const otazka = volba.hasAttribute('data-potvrdit') ? volba.getAttribute('data-potvrdit') : select.getAttribute('data-potvrdit-zmenu');
-    const nadpis = volba.getAttribute('data-potvrdit-nadpis') || '';
-    if (!String(otazka || '').trim() && !nadpis) { odesli(); return; }
+    let otazka = volba.hasAttribute('data-potvrdit') ? volba.getAttribute('data-potvrdit') : select.getAttribute('data-potvrdit-zmenu');
+    let nadpis = volba.getAttribute('data-potvrdit-nadpis') || '';
+    const rozepsano = Boolean(window.upravyRozepsano?.());
+    if (!String(otazka || '').trim() && !nadpis && !rozepsano) { odesli(form, select, puvodni); return; }
+    if (rozepsano) {
+      // Odeslání načte jinou stránku a rozepsané úpravy zahodí: věta na konec vysvětlení.
+      if (!nadpis) { const c = rozdel(otazka); nadpis = c.nadpis || 'Pokračovat?'; otazka = c.text; }
+      otazka = [String(otazka || '').trim(), ROZEPSANO].filter(Boolean).join(' ');
+    }
     const jmenoVolby = volba.getAttribute('data-potvrdit-volba');
     const pole = jmenoVolby ? form.elements.namedItem(jmenoVolby) : null;
     seilPotvrdit(otazka, {
@@ -287,17 +336,17 @@
     }).then(ok => {
       if (!select.isConnected) return;
       if (!ok || !form.isConnected) { nastavVyber(select, puvodni.value); return; }
-      odesli();
+      odesli(form, select, puvodni);
     });
   }, true);
 
   // Načtení i návrat tlačítkem Zpět (bfcache): výběr a volby oken jako ze
-  // serveru. Prohlížeč může obnovit rozepsaný stav formuláře, ten ale ještě
-  // nikam neodešel.
+  // serveru, zapnutý a bez „Ukládám…“. Prohlížeč může obnovit rozepsaný stav
+  // formuláře, ten ale ještě nikam neodešel.
   window.addEventListener('pageshow', () => {
     document.querySelectorAll('select[data-potvrdit-zmenu]').forEach(select => {
       const form = select.form;
-      if (form) { odchazi.delete(form); form.removeAttribute('aria-busy'); }
+      if (form) { uvolni(form); form.removeAttribute('aria-busy'); }
       const puvodni = puvodniVolba(select);
       if (puvodni) nastavVyber(select, puvodni.value);
       Array.from(select.options).forEach(o => {

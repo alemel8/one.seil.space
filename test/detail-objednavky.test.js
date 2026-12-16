@@ -2,12 +2,21 @@
 // Základní informace, Ekonomika (jen s právem k vydaným objednávkám zboží),
 // Doklady, Poznámka; balík a výběr stavu v záhlaví, hlášky nad záložkami.
 //
-//  - čisté funkce src/detail-objednavky.js (záložky, adresa se záložkou);
+//  - čisté funkce src/detail-objednavky.js (záložky, adresa se záložkou,
+//    co se načítá jen kvůli jedné záložce);
 //  - proti serveru: pruh záložek s aria-current, každá karta na své záložce,
 //    hlášky na každé záložce, výběr stavu s otázkou u každé volby (texty
-//    src/stav-objednavky.js), Ekonomika jen s právem, přesměrování na
-//    záložku (stav, poznámka, zálohová i běžná faktura) s veřejným ID,
-//    bez confirm(), bez dlouhé pomlčky a bez vnořených formulářů.
+//    src/stav-objednavky.js) i s větami o expedici u e-shopu se skladem,
+//    Ekonomika jen s právem, přesměrování na záložku (stav, poznámka,
+//    zálohová i běžná faktura) s veřejným ID, stav platby stornované
+//    objednávky, Zrušit označení jen se skladem, potvrzení a připomínka
+//    platby na své záložce, bez confirm(), bez dlouhé pomlčky a bez
+//    vnořených formulářů;
+//  - v prohlížeči: změna stavu s rozepsaným nákupem dopravy („Ukládám…“,
+//    bez dotazu prohlížeče), záhlaví na tabletu, dlouhý e-mail na telefonu.
+//
+// E-shopy se skladem jsou nastavené tak, aby je automat běžícího serveru
+// (tikExpedice) nikdy neposlal: dny '{}', zítřejší den ve 23:59, neaktivní.
 //
 //   DATABASE_URL=postgresql://…@127.0.0.1/… TEST_BASE_URL=http://127.0.0.1:3999 \
 //   SESSION_SECRET=<stejný jako server> node --test test/detail-objednavky.test.js
@@ -15,13 +24,16 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import postgres from 'postgres';
-import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
+import puppeteer from 'puppeteer';
+import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
 import { verejna } from './pomocnici/verejne.js';
 import { zkontrolujDetail } from './pomocnici/render.js';
 import {
-  VYCHOZI_ZALOZKA, ZALOZKY_OBJEDNAVKY, adresaObjednavky, zalozkaObjednavky, zalozkyObjednavky,
+  VYCHOZI_ZALOZKA, ZALOZKY_OBJEDNAVKY, adresaObjednavky, potrebyZalozky, zalozkaObjednavky, zalozkyObjednavky,
 } from '../src/detail-objednavky.js';
+import { kadenceEshopu, prazskyCas, pristiExpedice } from '../src/expedice.js';
 
 describe('záložky a adresa detailu (src/detail-objednavky.js)', () => {
   test('pořadí a popisky, Ekonomika jen s právem', () => {
@@ -51,11 +63,35 @@ describe('záložky a adresa detailu (src/detail-objednavky.js)', () => {
     assert.equal(adresaObjednavky('o1', '<script>', 'balik=podano'), '/ucetnictvi/objednavky/o1?balik=podano');
     assert.equal(adresaObjednavky('a/b c', 'poznamka'), '/ucetnictvi/objednavky/a%2Fb%20c?tab=poznamka');
   });
+
+  test('co se načítá jen kvůli jedné záložce: karty jen na své, řetěz dokladů i s ?prevod=', () => {
+    const nic = { sklad: false, potvrzeniPlatby: false, ekonomika: false, pripominka: false, retez: false };
+    assert.deepEqual(potrebyZalozky('zakladni'), { ...nic, sklad: true, potvrzeniPlatby: true });
+    assert.deepEqual(potrebyZalozky('ekonomika'), { ...nic, ekonomika: true });
+    assert.deepEqual(potrebyZalozky('doklady'), { ...nic, pripominka: true, retez: true });
+    assert.deepEqual(potrebyZalozky('poznamka'), nic);
+    assert.deepEqual(potrebyZalozky('<script>'), potrebyZalozky('zakladni'), 'neznámá záložka = Základní informace');
+    // Výsledek schválení nabídky je hláška nad pruhem: řetěz je potřeba na každé záložce.
+    for (const tab of ['zakladni', 'ekonomika', 'poznamka']) assert.equal(potrebyZalozky(tab, { prevod: 'ok' }).retez, true, tab);
+    for (const prevod of ['', '  ', undefined, null]) assert.equal(potrebyZalozky('poznamka', { prevod }).retez, false, String(prevod));
+    assert.equal(potrebyZalozky('poznamka', { prevod: ['ok', 'crm'] }).retez, true, 'pole z ?prevod=a&prevod=b');
+  });
+
+  // Na telefonu je ikona balíku pod nadpisem a výběr stavu přes celou šířku,
+  // vpravo nahoře je avatar: texty míří „v záhlaví“. Komentáře šablony se nevykreslí.
+  test('texty šablony detailu neodkazují „vpravo nahoře“', () => {
+    const sablona = fs.readFileSync(new URL('../views/pages/toneracek/order-detail.ejs', import.meta.url), 'utf8')
+      .replace(/<%#[\s\S]*?%>/g, '').replace(/<!--[\s\S]*?-->/g, '');
+    assert.doesNotMatch(sablona, /vpravo nahoře/i);
+    for (const text of ['Podáte ho ikonou balíku v záhlaví.', 'Stav můžete přepnout i ručně v záhlaví.', 'na <strong>Vyřízena</strong> (v záhlaví)', 'na Vyřízena (v záhlaví).']) {
+      assert.ok(sablona.includes(text), text);
+    }
+  });
 });
 
 describe('detail přijaté objednávky proti serveru', { skip: PRESKOCIT }, () => {
   const r = crypto.randomBytes(4).toString('hex');
-  const uklid = { users: [], sids: [], shops: [], orders: [], invoices: [] };
+  const uklid = { users: [], sids: [], shops: [], orders: [], invoices: [], poptavky: [] };
   const u = {};
   const f = {};
   let sql;
@@ -68,21 +104,35 @@ describe('detail přijaté objednávky proti serveru', { skip: PRESKOCIT }, () =
     for (const k of zakazat) await sql`INSERT INTO user_access (user_id, access_key, allowed) VALUES (${x.id}, ${k}, FALSE)`;
     const { sid, cookie } = await prihlas(sql, x.id);
     uklid.sids.push(sid);
-    return { id: x.id, http: pozadavky(cookie) };
+    return { id: x.id, http: pozadavky(cookie), cookie };
+  }
+
+  /** E-shop pro test; se skladem (`sklad` = adresa) tak, aby ho automat serveru neposlal. */
+  async function eshop(klic, { sklad = '', active = true, dny = '{}', cas = '06:00' } = {}) {
+    const [shop] = await sql`
+      INSERT INTO shops (slug, name, url, active, email_from_name, email_from_address,
+                         warehouse_email, warehouse_dispatch_since, warehouse_dispatch_days, warehouse_dispatch_time)
+      VALUES (${`det-${klic}-${r}`}, ${`Detail ${klic} ${r}`}, 'https://det.example.invalid', ${active}, 'Detail', 'noreply@det.example.invalid',
+              ${sklad}, '2026-12-01', ${dny}, ${cas})
+      RETURNING *`;
+    uklid.shops.push(shop.id);
+    return shop;
   }
 
   async function objednavka(klic, prepis = {}) {
     const o = {
       id: `tst-det-${r}-${klic}`, order_number: `D${r}${klic}`, status: 'Přijata', payment_method: 'Platba kartou',
-      email: `det-${klic}-${r}@example.invalid`, paid_at: null, ...prepis,
+      email: `det-${klic}-${r}@example.invalid`, paid_at: null, shop: f.shop, warehouse_sent_at: null, warehouse_hold_reason: '',
+      polozky: [['DT-1', 'Testovací příze', 2, 121], ['DOPRAVA', 'Doprava', 1, 79]], ...prepis,
     };
     await sql`
       INSERT INTO shop_orders (id, shop_id, order_number, status, payment_method, email, first_name, last_name,
-                               address, city, zip, shipping_method, total_price, paid_at)
-      VALUES (${o.id}, ${f.shop}, ${o.order_number}, ${o.status}, ${o.payment_method}, ${o.email}, 'Jana', 'Detailová',
-              'Lipová 1', 'Brno', '60200', 'Zásilkovna', 321, ${o.paid_at})`;
-    await sql`INSERT INTO shop_order_items (order_id, sku, name, quantity, price)
-              VALUES (${o.id}, 'DT-1', 'Testovací příze', 2, 121), (${o.id}, 'DOPRAVA', 'Doprava', 1, 79)`;
+                               address, city, zip, shipping_method, total_price, paid_at, warehouse_sent_at, warehouse_hold_reason)
+      VALUES (${o.id}, ${o.shop}, ${o.order_number}, ${o.status}, ${o.payment_method}, ${o.email}, 'Jana', 'Detailová',
+              'Lipová 1', 'Brno', '60200', 'Zásilkovna', 321, ${o.paid_at}, ${o.warehouse_sent_at}, ${o.warehouse_hold_reason})`;
+    for (const [sku, nazev, ks, cena] of o.polozky) {
+      await sql`INSERT INTO shop_order_items (order_id, sku, name, quantity, price) VALUES (${o.id}, ${sku}, ${nazev}, ${ks}, ${cena})`;
+    }
     uklid.orders.push(o.id);
     return o;
   }
@@ -90,9 +140,18 @@ describe('detail přijaté objednávky proti serveru', { skip: PRESKOCIT }, () =
   async function zalohova(o, stav) {
     const id = crypto.randomUUID();
     await sql`INSERT INTO accounting_invoices (id, type, number, order_id, shop_id, status, total_amount, currency)
-              VALUES (${id}, 'proforma', ${`ZDT${r}${o.order_number.slice(-1)}`}, ${o.id}, ${f.shop}, ${stav}, 321, 'CZK')`;
+              VALUES (${id}, 'proforma', ${`ZDT${o.order_number}`}, ${o.id}, ${o.shop}, ${stav}, 321, 'CZK')`;
     uklid.invoices.push(id);
     return id;
+  }
+
+  /** Objednávka ze schválené nabídky (poptávka a nabídka s shop_order_id). */
+  async function nabidka(o) {
+    const id = `tst-det-${r}-${o.order_number}`;
+    await sql`INSERT INTO poptavky (id, cislo, shop_id) VALUES (${`${id}-q`}, ${`TQ${o.order_number}`}, ${o.shop})`;
+    uklid.poptavky.push(`${id}-q`);
+    await sql`INSERT INTO nabidky (id, cislo, poptavka_id, stav, shop_order_id)
+              VALUES (${`${id}-n`}, ${`TN${o.order_number}`}, ${`${id}-q`}, 'schvalena', ${o.id})`;
   }
 
   const detail = (o, dotaz = '') => verejna(sql, `/ucetnictvi/objednavky/${o.id}${dotaz}`);
@@ -100,6 +159,14 @@ describe('detail přijaté objednávky proti serveru', { skip: PRESKOCIT }, () =
     const res = await kdo.http.get(await detail(o, dotaz));
     assert.equal(res.status, 200, `detail ${dotaz}`);
     return res.text();
+  };
+  /** Volby výběru stavu jako mapa podle hodnoty. */
+  const volbyPodle = async (o) => Object.fromEntries(volby(vyber(await html(u.A, o)).html).map((x) => [x.value, x]));
+  /** Řádek Platba v kartě Platba a doprava: [způsob, stav platby]. */
+  const platba = (t) => {
+    const m = /<dd data-stav-platby>\s*([^<]+?)\s*<span class="obj-pod">([^<]*)<\/span>/.exec(t);
+    assert.ok(m, 'řádek Platba se stavem');
+    return [m[1], m[2]];
   };
   /** Pruh záložek: [[popisek, odkaz, aktivní]]. */
   const zalozky = (t) => {
@@ -140,11 +207,60 @@ describe('detail přijaté objednávky proti serveru', { skip: PRESKOCIT }, () =
     f.bezZalohy = await objednavka('b', { payment_method: 'Bankovní převod' });
     f.bezEmailu = await objednavka('e', { payment_method: 'Dobírka', email: '' });
     f.storno = await objednavka('s');
+
+    // Stornované: na platbu se nečeká, zaplacená zůstane zaplacená.
+    f.stornoKarta = await objednavka('sk', { status: 'Stornována' });
+    f.stornoKartaPlacena = await objednavka('skp', { status: 'Stornována', paid_at: new Date('2026-12-16T09:00:00Z') });
+    f.stornoPrevod = await objednavka('sp', { status: 'Stornována', payment_method: 'Bankovní převod' });
+    await zalohova(f.stornoPrevod, 'Nezaplacena');
+    f.stornoPrevodPlaceny = await objednavka('spz', { status: 'Stornována', payment_method: 'Bankovní převod' });
+    await zalohova(f.stornoPrevodPlaceny, 'Zaplacena');
+    f.stornoDobirka = await objednavka('sd', { status: 'Stornována', payment_method: 'Dobírka' });
+
+    // E-shopy se skladem: ručně (bez dnů), zítřejší den ve 23:59 (dnes mimo okno automatu), neaktivní.
+    const sklad = `sklad-${r}@example.invalid`;
+    f.zitra = (prazskyCas(new Date()).den % 7) + 1;
+    f.rucne = await eshop('rucne', { sklad, dny: '{}' });
+    f.terminovy = await eshop('termin', { sklad, dny: `{${f.zitra}}`, cas: '23:59' });
+    f.neaktivni = await eshop('neakt', { sklad, active: false, dny: '{1,2,3,4,5,6,7}' });
+    const odeslano = new Date('2026-12-15T09:00:00Z');
+    f.wCeka = await objednavka('wc', { shop: f.terminovy.id, status: 'Zaplaceno', paid_at: new Date('2026-12-16T09:00:00Z') });
+    f.wNeplati = await objednavka('wn', { shop: f.terminovy.id });
+    f.wZadrzena = await objednavka('wz', { shop: f.terminovy.id, warehouse_hold_reason: 'balik-nepodan' });
+    f.wOdeslana = await objednavka('wo', { shop: f.terminovy.id, status: 'Zaplaceno', paid_at: odeslano, warehouse_sent_at: odeslano });
+    f.wZrusit = await objednavka('wx', { shop: f.terminovy.id, status: 'Zaplaceno', paid_at: odeslano, warehouse_sent_at: odeslano });
+    f.wRucne = await objednavka('wr', { shop: f.rucne.id });
+    f.wNeaktivni = await objednavka('wa', { shop: f.neaktivni.id, status: 'Čeká na platbu' });
+    // E-shop bez skladu (Dílna) s odeslanou objednávkou z doby, kdy sklad měl.
+    f.dilnaOdeslana = await objednavka('do', { status: 'Zaplaceno', paid_at: odeslano, warehouse_sent_at: odeslano });
+
+    // Objednávky ze schválené nabídky s nezaplacenou zálohovou: bez skladu, se skladem, bez zboží.
+    f.nabidkaDilna = await objednavka('nd', { payment_method: 'Bankovní převod' });
+    await zalohova(f.nabidkaDilna, 'Nezaplacena');
+    await nabidka(f.nabidkaDilna);
+    f.nabidkaSklad = await objednavka('ns', { shop: f.terminovy.id, payment_method: 'Bankovní převod' });
+    await zalohova(f.nabidkaSklad, 'Nezaplacena');
+    await nabidka(f.nabidkaSklad);
+    f.nabidkaPrace = await objednavka('np', { payment_method: 'Bankovní převod', polozky: [['PRACE', 'Pletení', 1, 1210], ['DOPRAVA', 'Doprava', 1, 79]] });
+    await zalohova(f.nabidkaPrace, 'Nezaplacena');
+    await nabidka(f.nabidkaPrace);
+
+    // Potvrzení platby a připomínka u převodu (smažou se kaskádou s objednávkou a zálohovou).
+    await sql`INSERT INTO potvrzeni_plateb (order_id, shop_id, email, stav, odeslano_at)
+              VALUES (${f.prevod.id}, ${f.shop}, ${f.prevod.email}, 'odeslano', '2026-12-16T09:00:00Z')`;
+    await sql`INSERT INTO invoice_emails (invoice_id, kind, email, status, sent_at)
+              VALUES (${f.zalohova}, 'upominka', ${f.prevod.email}, 'odeslano', '2026-12-16T10:00:00Z')`;
+
+    // Prohlížeč: rozepsaný nákup dopravy a dlouhý e-mail bez místa pro zalomení.
+    f.upravy = await objednavka('u');
+    // Bez pomlček: za pomlčkou by prohlížeč zalomil i bez overflow-wrap.
+    f.dlouhyEmail = await objednavka('le', { email: `velmidlouhyemailbezmistaprozalomeni${r}@prilisdlouhadomenatestu.example.invalid` });
   });
 
   after(async () => {
     if (!sql) return;
     const orders = uklid.orders.length ? uklid.orders : [''];
+    await sql`DELETE FROM poptavky WHERE id = ANY(${uklid.poptavky})`;
     await sql`DELETE FROM accounting_invoices WHERE id = ANY(${uklid.invoices}) OR order_id = ANY(${orders})`;
     await sql`DELETE FROM shop_orders WHERE id = ANY(${orders})`;
     await sql`DELETE FROM shops WHERE id = ANY(${uklid.shops})`;
@@ -176,7 +292,8 @@ describe('detail přijaté objednávky proti serveru', { skip: PRESKOCIT }, () =
     const d = await html(u.A, f.karta, '?tab=doklady');
     assert.deepEqual(zalozky(d), ocekavane('doklady'));
     assert.deepEqual(karty(d), ['Faktura']);
-    assert.ok(d.includes('Faktura se vystaví automaticky po přepnutí stavu objednávky na Vyřízena (vpravo nahoře).'));
+    assert.ok(d.includes('Faktura se vystaví automaticky po přepnutí stavu objednávky na Vyřízena (v záhlaví).'));
+    assert.doesNotMatch(d, /vpravo nahoře/, 'na telefonu je výběr pod nadpisem, ne vpravo');
 
     const p = await html(u.A, f.karta, '?tab=poznamka');
     assert.deepEqual(zalozky(p), ocekavane('poznamka'));
@@ -329,5 +446,289 @@ describe('detail přijaté objednávky proti serveru', { skip: PRESKOCIT }, () =
     const verejny = await kam(f.storno);
     res = await u.A.http.post(`${verejny}/stav`, { status: 'Přijata', tab: 'doklady' });
     assert.equal(res.headers.get('location'), `${verejny}?tab=doklady`);
+  });
+
+  test('stav platby: stornovaná objednávka platbu nečeká, zaplacená zůstane zaplacená', async () => {
+    const storno = 'Objednávka je stornovaná, platba se nečeká.';
+    assert.deepEqual(platba(await html(u.A, f.stornoKarta)), ['Platba kartou', storno]);
+    assert.deepEqual(platba(await html(u.A, f.stornoKartaPlacena)), ['Platba kartou', 'Zaplaceno 16. 12. 2026 10:00:00']);
+    assert.deepEqual(platba(await html(u.A, f.stornoPrevod)), ['Bankovní převod', storno]);
+    assert.deepEqual(platba(await html(u.A, f.stornoPrevodPlaceny)), ['Bankovní převod', 'Zaplaceno']);
+    assert.deepEqual(platba(await html(u.A, f.stornoDobirka)), ['Dobírka', storno]);
+    // Bez storna beze změny.
+    assert.deepEqual(platba(await html(u.A, f.prevod)), ['Bankovní převod', 'Čeká na platbu zálohové faktury']);
+    assert.deepEqual(platba(await html(u.A, f.bezEmailu)), ['Dobírka', 'Zákazník platí při převzetí zásilky.']);
+    assert.deepEqual(platba(await html(u.A, f.bezZalohy)), ['Bankovní převod', 'Zálohová faktura zatím není vystavená.']);
+  });
+
+  test('řádek Sklad: Zrušit označení jen u e-shopu se skladem, dobírka bez skladu není „Zaplaceno“', async () => {
+    const dilna = await html(u.A, f.dilnaOdeslana);
+    assert.match(dilna, /data-sklad-stav="odeslano"/);
+    assert.ok(!dilna.includes('Zrušit označení'), 'bez skladu jen historie odeslání, bez akce');
+    assert.ok(!dilna.includes(`action="${await detail(f.dilnaOdeslana)}/sklad"`));
+    const sklad = await html(u.A, f.wZrusit);
+    assert.ok(sklad.includes('Zrušit označení') && sklad.includes(`action="${await detail(f.wZrusit)}/sklad"`), 'se skladem akce zůstává');
+
+    // Routa totéž: bez skladu 400 a značka zůstane, se skladem zpět na Základní informace.
+    let res = await u.A.http.post(`/ucetnictvi/objednavky/${f.dilnaOdeslana.id}/sklad`, { akce: 'zrusit' });
+    assert.equal(res.status, 400);
+    assert.equal(await res.text(), 'E-shop do skladu neposílá, značku odeslání nejde zrušit.');
+    assert.notEqual((await sql`SELECT warehouse_sent_at FROM shop_orders WHERE id = ${f.dilnaOdeslana.id}`)[0].warehouse_sent_at, null);
+    res = await u.A.http.post(`/ucetnictvi/objednavky/${f.wZrusit.id}/sklad`, { akce: 'zrusit' });
+    assert.equal(res.status, 302);
+    assert.equal(res.headers.get('location'), await detail(f.wZrusit, '?saved=1'));
+    assert.equal((await sql`SELECT warehouse_sent_at FROM shop_orders WHERE id = ${f.wZrusit.id}`)[0].warehouse_sent_at, null);
+
+    // Nezaplacená dobírka bez skladu: k objednání u dodavatele, ale ne „Zaplaceno“.
+    const dob = await html(u.A, f.bezEmailu);
+    assert.match(dob, /data-sklad-stav="k_objednani"/);
+    assert.ok(dob.includes('Dobírka – zboží je potřeba objednat u dodavatele.'));
+    assert.ok(!dob.includes('Zaplaceno – zboží'));
+    assert.ok((await html(u.A, f.karta)).includes('Zaplaceno – zboží je potřeba objednat u dodavatele.'), 'zaplacená karta beze změny');
+  });
+
+  test('výběr stavu u e-shopu se skladem: věta o expedici podle stavu skladu po přepnutí', async () => {
+    const pristi = pristiExpedice(kadenceEshopu(f.terminovy));
+    assert.ok(pristi, 'e-shop se zítřejší expedicí má termín');
+    const VETY_SKLADU = /Do skladu|Sklad ji dostal|Příští expedice|z expedice do skladu/;
+    const konci = (volba, veta, popis) => assert.ok(String(volba?.['data-potvrdit']).endsWith(veta), `${popis}: „${volba?.['data-potvrdit']}“`);
+    const bez = (volba, popis) => assert.doesNotMatch(String(volba?.['data-potvrdit'] ?? ''), VETY_SKLADU, popis);
+
+    // Čeká na expedici (zaplacená karta).
+    let v = await volbyPodle(f.wCeka);
+    konci(v['Vyřízena'], ' Vyřízení ji z expedice do skladu nevyřadí.', 'ceka → Vyřízena');
+    konci(v['Stornována'], 'Do skladu už nepůjde.', 'ceka → Stornována');
+    konci(v['Přijata'], 'nepočítá jako zaplacená. Do skladu pak nepůjde.', 'ceka → Přijata');
+
+    // Nezaplacená karta: Vyřízená se pro expedici počítá jako zaplacená.
+    v = await volbyPodle(f.wNeplati);
+    konci(v['Vyřízena'], ` Do skladu pak půjde v příští expedici (${pristi}).`, 'neplati → Vyřízena');
+    bez(v['Stornována'], 'neplati → Stornována');
+
+    // Po přepnutí ji expedice zadrží znovu (důvod z minula zůstává).
+    v = await volbyPodle(f.wZadrzena);
+    konci(v['Vyřízena'], ` Příští expedice (${pristi}) ji zkusí poslat znovu, minule ji zadržela.`, 'blokovano → Vyřízena');
+
+    // Sklad ji už má: storno mu nikdo neoznámí, ostatní volby bez vět o skladu.
+    v = await volbyPodle(f.wOdeslana);
+    konci(v['Stornována'], 'Sklad ji dostal 15. 12. 2026, storno mu dejte vědět sami.', 'odeslano → Stornována');
+    bez(v['Vyřízena'], 'odeslano → Vyřízena');
+    bez(v['Přijata'], 'odeslano → Přijata');
+
+    // Bez dnů expedice i neaktivní e-shop: automat neposílá.
+    konci((await volbyPodle(f.wRucne))['Vyřízena'], ' Do skladu ji pak půjde poslat ručně, automat neposílá.', 'bez dnů');
+    v = await volbyPodle(f.wNeaktivni);
+    konci(v['Vyřízena'], ' Do skladu ji pak půjde poslat ručně, automat neposílá.', 'neaktivní e-shop');
+    assert.ok(!v['Vyřízena']['data-potvrdit'].includes('příští expedici'));
+
+    // E-shop bez skladu: žádná věta o skladu u žádné volby, ani u objednávky z doby, kdy sklad měl.
+    for (const o of [f.karta, f.prevod, f.bezEmailu, f.dilnaOdeslana]) {
+      for (const x of Object.values(await volbyPodle(o))) bez(x, `${o.order_number} ${x.value}`);
+    }
+  });
+
+  test('Doklady u objednávky z nabídky: poslední věta podle skladu, bez zboží žádná', async () => {
+    const zacatek = 'Objednávka je ze schválené nabídky: hned po zaplacení zálohové faktury se vystaví a zákazníkovi odešle konečná faktura s datem plnění v den platby.';
+    const veta = async (o) => {
+      const m = /<p [^>]*data-faktura-po-zaplaceni>([^<]*)<\/p>/.exec(await html(u.A, o, '?tab=doklady'));
+      assert.ok(m, `${o.order_number}: věta o faktuře po zaplacení`);
+      return m[1];
+    };
+    assert.equal(await veta(f.nabidkaDilna), `${zacatek} Zboží u dodavatele objednáte až potom.`);
+    assert.equal(await veta(f.nabidkaSklad), `${zacatek} Do skladu objednávka půjde až potom.`);
+    assert.equal(await veta(f.nabidkaPrace), zacatek, 'jen práce a doprava: nic se neobjednává ani neposílá');
+  });
+
+  test('potvrzení platby jen na Základních informacích, připomínka a řetěz dokladů na Dokladech', async () => {
+    const potvrzeni = `data-potvrzeni-platby>Potvrzení platby odesláno 16. 12. 2026 na ${f.prevod.email}.</p>`;
+    const pripominka = `data-pripominka-platby>Připomínka platby odeslána 16. 12. 2026 na ${f.prevod.email}.</p>`;
+    const z = await html(u.A, f.prevod);
+    assert.ok(z.includes(potvrzeni), 'Základní informace');
+    assert.ok(!z.includes('data-pripominka-platby'));
+    const d = await html(u.A, f.prevod, '?tab=doklady');
+    assert.ok(d.includes(pripominka), 'Doklady');
+    for (const [tab, t] of [['doklady', d], ['poznamka', await html(u.A, f.prevod, '?tab=poznamka')], ['ekonomika', await html(u.A, f.prevod, '?tab=ekonomika')]]) {
+      assert.ok(!t.includes('data-potvrzeni-platby'), `${tab}: bez potvrzení platby`);
+    }
+
+    // Řetěz dokladů: karta jen na Dokladech, výsledek schválení (?prevod=) na každé záložce.
+    assert.ok((await html(u.A, f.nabidkaDilna, '?tab=doklady')).includes('id="navazane"'));
+    const hlaska = 'Objednávka vytvořena ze schválené nabídky.';
+    for (const dotaz of ['?prevod=ok', '?tab=poznamka&prevod=ok', '?tab=ekonomika&prevod=ok', '?tab=doklady&prevod=ok']) {
+      const t = await html(u.A, f.nabidkaDilna, dotaz);
+      assert.ok(t.includes(hlaska), `${dotaz}: hláška`);
+      assert.equal(t.includes('id="navazane"'), dotaz.includes('doklady'), `${dotaz}: karta řetězu jen na Dokladech`);
+    }
+    assert.ok(!(await html(u.A, f.nabidkaDilna, '?tab=poznamka')).includes(hlaska));
+    assert.ok(!(await html(u.A, f.prevod, '?prevod=ok')).includes(hlaska), 'bez nabídky hláška k objednávce nepatří');
+  });
+
+  // Dotazy jen pro jednu záložku (potrebyZalozky): tabulka zamčená v jiné
+  // transakci zdrží jen záložku, která z ní čte; ostatní odpoví hned.
+  test('potvrzení platby, připomínka a řetěz dokladů se načítají jen na své záložce', async () => {
+    const zamky = postgres(lokalniDatabaze(), { max: 1, onnotice: () => {} });
+    const otevri = (o, dotaz, signal) => fetch(BASE + dotaz, { headers: { cookie: u.A.cookie }, redirect: 'manual', signal });
+    try {
+      for (const [tabulka, o, pomale, rychle] of [
+        ['potvrzeni_plateb', f.prevod, '', ['?tab=doklady', '?tab=poznamka', '?tab=ekonomika']],
+        ['invoice_emails', f.prevod, '?tab=doklady', ['', '?tab=poznamka', '?tab=ekonomika']],
+        ['poptavky', f.nabidkaDilna, '?tab=poznamka&prevod=ok', ['', '?tab=poznamka', '?tab=ekonomika']],
+      ]) {
+        const adresa = await detail(o);
+        let pustit;
+        const drzet = new Promise((res) => { pustit = res; });
+        let zamceno;
+        const zamcenoP = new Promise((res) => { zamceno = res; });
+        const transakce = zamky.begin(async (tx) => {
+          await tx`SET LOCAL lock_timeout = '5s'`;
+          await tx.unsafe(`LOCK TABLE ${tabulka} IN ACCESS EXCLUSIVE MODE`);
+          zamceno();
+          await drzet;
+        });
+        await zamcenoP;
+        try {
+          for (const dotaz of rychle) {
+            const res = await otevri(o, adresa + dotaz, AbortSignal.timeout(4000));
+            assert.equal(res.status, 200, `${tabulka}: ${dotaz || 'Základní informace'} z tabulky nečte`);
+          }
+          const ceka = otevri(o, adresa + pomale, AbortSignal.timeout(15000));
+          const vyhral = await Promise.race([ceka.then(() => 'odpoved'), new Promise((res) => setTimeout(() => res('ceka'), 800))]);
+          assert.equal(vyhral, 'ceka', `${tabulka}: ${pomale || 'Základní informace'} z tabulky čte`);
+          pustit();
+          await transakce;
+          assert.equal((await ceka).status, 200);
+        } finally {
+          pustit();
+          await transakce.catch(() => {});
+        }
+      }
+    } finally {
+      await zamky.end();
+    }
+  });
+
+  test('změna stavu bez JavaScriptu: bez stavu beze změny zpět na záložku, neznámý stav 400', async () => {
+    const stav = async () => (await sql`SELECT status FROM shop_orders WHERE id = ${f.karta.id}`)[0].status;
+    const pred = await stav();
+    let res = await u.A.http.post(`/ucetnictvi/objednavky/${f.karta.id}/stav`, { tab: 'doklady' });
+    assert.equal(res.status, 302, 'stav z e-shopu je vypnutá volba, formulář ho neodešle');
+    assert.equal(res.headers.get('location'), await detail(f.karta, '?tab=doklady'));
+    res = await u.A.http.post(`/ucetnictvi/objednavky/${f.karta.id}/stav`, { status: '', tab: 'zakladni' });
+    assert.equal(res.headers.get('location'), await detail(f.karta));
+    res = await u.Z.http.post(`/ucetnictvi/objednavky/${f.karta.id}/stav`, { tab: 'ekonomika' });
+    assert.equal(res.headers.get('location'), await detail(f.karta), 'bez práva ani tady na Ekonomiku');
+    for (const status of ['Zaplaceno', 'Nesmysl']) {
+      res = await u.A.http.post(`/ucetnictvi/objednavky/${f.karta.id}/stav`, { status, tab: 'doklady' });
+      assert.equal(res.status, 400, status);
+      assert.equal(await res.text(), 'Neplatný stav');
+    }
+    assert.equal(await stav(), pred, 'stav se nezměnil');
+  });
+
+  test('dlouhé údaje v kartách se zalomí (overflow-wrap)', async () => {
+    assert.match(await html(u.A, f.dlouhyEmail), /\.obj-udaje dd \{ margin: 0; overflow-wrap: anywhere; \}/);
+  });
+
+  // Prohlížeč: rozepsaný nákup dopravy a změna stavu (okno to řekne, prohlížeč
+  // se pak neptá, výběr během odeslání ukazuje „Ukládám…“), záhlaví na tabletu
+  // a dlouhý e-mail na telefonu.
+  test('v prohlížeči: změna stavu s rozepsanými úpravami, záhlaví na 820 px, e-mail na 390 px', async () => {
+    const browser = await puppeteer.launch({ headless: true });
+    try {
+      const page = await browser.newPage();
+      const chyby = [];
+      const dotazy = [];
+      page.on('pageerror', (e) => chyby.push(e.message));
+      page.on('dialog', async (d) => { dotazy.push(d.type()); await d.dismiss(); });
+      await page.setViewport({ width: 1366, height: 900 });
+      await page.setCookie({ name: 'sessionId', value: u.A.cookie.slice('sessionId='.length), domain: new URL(BASE).hostname, path: '/' });
+      // POST změny stavu o chvíli zdržet, ať je vidět stav během odeslání.
+      await page.setRequestInterception(true);
+      page.on('request', (req) => {
+        if (req.method() === 'POST' && new URL(req.url()).pathname.endsWith('/stav')) setTimeout(() => req.continue(), 1500);
+        else req.continue();
+      });
+      const zvol = async (text) => {
+        await page.click('form.obj-stav .vyber');
+        await page.waitForSelector('.vyber-panel:not([hidden])');
+        await page.evaluate((t) => [...document.querySelectorAll('.vyber-panel .vyber-volba')].find((x) => x.textContent.trim() === t).click(), text);
+        await page.waitForFunction(() => document.querySelector('dialog.potvrzeni')?.open);
+      };
+
+      await page.goto(`${BASE}${await detail(f.upravy, '?tab=ekonomika&upravit=1')}`, { waitUntil: 'networkidle0' });
+      await page.click('input[name="doprava_nakup"]', { clickCount: 3 });
+      await page.keyboard.type('55');
+      await zvol('Stornována');
+      const okno = await page.evaluate(() => {
+        const o = document.querySelector('dialog.potvrzeni');
+        return {
+          text: o.querySelector('.potvrzeni-text').hidden ? null : o.querySelector('.potvrzeni-text').textContent,
+          popis: o.getAttribute('aria-describedby'),
+          volba: document.getElementById('potvrzeniVolba')?.textContent,
+        };
+      });
+      assert.ok(okno.text?.endsWith('Rozepsané úpravy se neuloží.'), `okno řekne, že se úpravy ztratí: ${okno.text}`);
+      assert.equal(okno.popis, 'potvrzeniText potvrzeniVolba');
+      assert.equal(okno.volba, 'Poslat zákazníkovi e-mail o stornu');
+
+      // Stav během odeslání zapíše stránka sama do konzole: evaluate z testu
+      // během čekající navigace umí viset do jejího konce. Bez vypnutí výběru
+      // zápis nepřijde vůbec, test pak po 10 s skončí chybou, ne visí.
+      const behem = Promise.race([
+        new Promise((hotovo) => page.on('console', (m) => {
+          if (m.text().startsWith('BEHEM ')) hotovo(JSON.parse(m.text().slice('BEHEM '.length)));
+        })),
+        new Promise((hotovo) => setTimeout(() => hotovo('výběr se nevypnul'), 10000)),
+      ]);
+      await page.evaluate(() => {
+        const s = document.querySelector('form.obj-stav select');
+        new MutationObserver((_, pozorovatel) => {
+          if (!s.disabled) return;
+          pozorovatel.disconnect();
+          setTimeout(() => {
+            const obal = s.closest('.vyber');
+            console.log('BEHEM ' + JSON.stringify({
+              hodnota: s.value, popisek: s.selectedOptions[0].label, ovladani: obal.querySelector('.vyber-text').textContent,
+              vypnute: obal.getAttribute('aria-disabled'), busy: s.form.getAttribute('aria-busy'),
+            }));
+          }, 50);
+        }).observe(s, { attributes: true, attributeFilter: ['disabled'] });
+      });
+      const odchod = page.waitForNavigation({ waitUntil: 'networkidle0' });
+      await page.click('dialog.potvrzeni .potvrzeni-tlacitka .btn:last-child');
+      assert.deepEqual(await behem, { hodnota: 'Stornována', popisek: 'Ukládám…', ovladani: 'Ukládám…', vypnute: 'true', busy: 'true' });
+      await odchod;
+      assert.deepEqual(dotazy, [], 'prohlížeč se na odchod neptal');
+      assert.equal(new URL(page.url()).search, '?tab=ekonomika', 'zpět na Ekonomiku');
+      assert.equal((await sql`SELECT status FROM shop_orders WHERE id = ${f.upravy.id}`)[0].status, 'Stornována');
+      assert.equal((await sql`SELECT COUNT(*)::int AS n FROM ekonomika_objednavek WHERE order_id = ${f.upravy.id}`)[0].n, 0, 'rozepsaný nákup se neuložil');
+      assert.equal(await page.evaluate(() => document.querySelector('form.obj-stav select').disabled), false, 'nová stránka má výběr zapnutý');
+
+      // Tablet na výšku (obsah vedle menu): ikona balíku a výběr stavu na jednom řádku.
+      await page.setViewport({ width: 820, height: 1000 });
+      await page.goto(`${BASE}${await detail(f.karta)}`, { waitUntil: 'networkidle0' });
+      const zahlavi = await page.evaluate(() => {
+        const b = document.querySelector('.page-header-akce > .obj-balik').getBoundingClientRect();
+        const s = document.querySelector('.page-header-akce > .obj-stav').getBoundingClientRect();
+        return { stred: Math.abs((b.top + b.bottom) / 2 - (s.top + s.bottom) / 2), vedle: s.left >= b.right, preteka: document.documentElement.scrollWidth > innerWidth };
+      });
+      assert.ok(zahlavi.stred < 2 && zahlavi.vedle, `balík a stav vedle sebe: ${JSON.stringify(zahlavi)}`);
+      assert.equal(zahlavi.preteka, false);
+
+      // Telefon: dlouhý e-mail se zalomí uvnitř karty Zákazník.
+      await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+      await page.goto(`${BASE}${await detail(f.dlouhyEmail)}`, { waitUntil: 'networkidle0' });
+      const email = await page.evaluate(() => {
+        const a = document.querySelector('a[href^="mailto:"]');
+        const karta = a.closest('.card').getBoundingClientRect();
+        const r = a.getBoundingClientRect();
+        return { pravy: Math.round(r.right), karta: Math.round(karta.right), radku: a.getClientRects().length };
+      });
+      assert.ok(email.pravy <= email.karta, `e-mail končí v kartě: ${JSON.stringify(email)}`);
+      assert.ok(email.radku > 1, 'e-mail se zalomil');
+      assert.deepEqual(chyby, []);
+    } finally {
+      await browser.close();
+    }
   });
 });

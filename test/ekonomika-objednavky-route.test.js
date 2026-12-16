@@ -6,6 +6,8 @@
 //    pletařky (i skrytá), ruční nákup s autorem, neplátce, cizí měna;
 //  - volby routy (volbyEkonomiky): cenu práce pletařky vidí jen ten, kdo
 //    vidí poptávku (právo Přijaté poptávky a rozsahPoptavek);
+//  - GET ?tab=ekonomika: cenu práce pletařky správce bez přiřazení k systému
+//    poptávek nevidí, kdo poptávky e-shopu vyřizuje ano (volby z routy);
 //  - POST: bez práva k VO zboží 403, objednávka mimo rozsah e-shopu
 //    i neexistující 404, uložení s přesměrováním na záložku, prázdné pole =
 //    NULL, „-5“, „abc“ a chybějící pole = chyba beze změny, Uložit beze
@@ -176,7 +178,7 @@ describe('načtení ekonomiky nad databází', { skip: PRESKOCIT }, () => {
 
 describe('POST ekonomika objednávky proti serveru', { skip: PRESKOCIT }, () => {
   const r = crypto.randomBytes(4).toString('hex');
-  const uklid = { users: [], sids: [], shops: [], orders: [] };
+  const uklid = { users: [], sids: [], shops: [], orders: [], poptavky: [], kontakty: [] };
   const u = {};
   const f = {};
   let sql;
@@ -234,6 +236,8 @@ describe('POST ekonomika objednávky proti serveru', { skip: PRESKOCIT }, () => 
 
   after(async () => {
     if (!sql) return;
+    await sql`DELETE FROM poptavky WHERE id = ANY(${uklid.poptavky})`;
+    await sql`DELETE FROM crm_contacts WHERE id = ANY(${uklid.kontakty})`;
     await sql`DELETE FROM shop_orders WHERE id = ANY(${uklid.orders})`;
     await sql`DELETE FROM session WHERE sid = ANY(${uklid.sids})`;
     await sql`DELETE FROM crm_companies WHERE id = ${f.firma}`;
@@ -314,6 +318,41 @@ describe('POST ekonomika objednávky proti serveru', { skip: PRESKOCIT }, () => 
     const res = await uloz(u.A, f.o2, { doprava_nakup: '' });
     assert.equal(res.headers.get('location'), await adresa(f.o2, 'saved=1'));
     assert.equal(await radek(f.o2), null);
+  });
+
+  // Zápis mimo vrácenou transakci, ať ho server vidí: zakázka z nabídky s vybranou
+  // pletařkou (800 Kč), poptávky e-shopu vyřizuje B. Správce A bez přiřazení
+  // k systému poptávek cenu pletařky nevidí (rozhodnutí majitele 5. 12. 2026).
+  test('záložka Ekonomika: cenu práce pletařky vidí jen ten, kdo vidí poptávku', async () => {
+    const id = `tst-ek-${r}-prace`;
+    await sql`INSERT INTO shop_orders (id, shop_id, order_number, status, email, first_name, last_name, total_price, payment_method)
+              VALUES (${id}, ${f.shop}, ${`EKP${r}`}, 'Přijata', ${f.email}, 'Jana', 'Testová', 1210, 'transfer')`;
+    uklid.orders.push(id);
+    await sql`INSERT INTO shop_order_items (order_id, sku, supplier_code, name, quantity, price) VALUES (${id}, 'PRACE', '', 'Práce', 1, 1210)`;
+    uklid.kontakty.push(`${id}-k`);
+    await sql`INSERT INTO crm_contacts (id, email) VALUES (${`${id}-k`}, ${`ek-k-${r}@example.invalid`})`;
+    await sql`INSERT INTO crm_contact_shops (contact_id, shop_id, is_registered) VALUES (${`${id}-k`}, ${f.shop}, TRUE)`;
+    await sql`INSERT INTO pletarky (id, contact_id, shop_id, smazat_po, zdroj) VALUES (${`${id}-p`}, ${`${id}-k`}, ${f.shop}, '2028-12-16', 'obsluha')`;
+    uklid.poptavky.push(`${id}-q`);
+    await sql`INSERT INTO poptavky (id, cislo, shop_id) VALUES (${`${id}-q`}, ${`TEK${r}q`}, ${f.shop})`;
+    await sql`INSERT INTO poptavky_pletarky (poptavka_id, pletarka_id, stav, cena_prace) VALUES (${`${id}-q`}, ${`${id}-p`}, 'vybrana', 800)`;
+    await sql`INSERT INTO nabidky (id, cislo, poptavka_id, stav, shop_order_id) VALUES (${`${id}-n`}, ${`TEK${r}n`}, ${`${id}-q`}, 'schvalena', ${id})`;
+    await sql`INSERT INTO shop_poptavky (shop_id, vyrizuje) VALUES (${f.shop}, ${u.B.id})`;
+
+    const prace = async (kdo) => {
+      const res = await kdo.http.get(await verejna(sql, `/ucetnictvi/objednavky/${id}?tab=ekonomika`));
+      assert.equal(res.status, 200);
+      const m = /<tr data-eko-prace>([\s\S]*?)<\/tr>/.exec(await res.text());
+      assert.ok(m, 'řádek Práce pletařky');
+      return m[1].replace(/\s+/g, ' ');
+    };
+    const spravce = await prace(u.A);
+    assert.match(spravce, /prodej 1 000,00 Kč, cenu pletařky vidí jen ten, kdo vidí poptávku/);
+    assert.match(spravce, /<td class="num">skryto<\/td>/);
+    assert.ok(!spravce.includes('800,00'), 'cena pletařky do stránky nejde');
+    const vyrizuje = await prace(u.B);
+    assert.match(vyrizuje, /prodej 1 000,00 Kč − nákup 800,00 Kč/);
+    assert.match(vyrizuje, /<td class="num">200,00 Kč<\/td>/);
   });
 
   test('detail objednávky se dál otevře (GET beze změny)', async () => {

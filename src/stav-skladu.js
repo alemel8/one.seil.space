@@ -103,6 +103,13 @@ export function lzeOdeslatDoSkladu(stav) {
 }
 
 /**
+ * Začátek textu stavu K objednání u dodavatele: dobírka do něj jde
+ * nezaplacená (podminka v src/expedice.js ji bere jako připravenou),
+ * zákazník platí až při převzetí.
+ */
+const zacatekKObjednani = (o) => (o?.payment_method === 'Dobírka' ? 'Dobírka' : 'Zaplaceno');
+
+/**
  * Tooltip sloupce Sklad v seznamu. `eshop` je e-shop objednávky s kadencí
  * pro UI (`kadence.pristi`) a `warehouse_dispatch_since`, `duvody` texty
  * důvodů zadržení (DUVODY_POZASTAVENI ze src/expedice.js).
@@ -120,7 +127,7 @@ export function popisSkladuSeznam(o, { eshop = null, duvody = {} } = {}) {
                      : 'Zaplaceno – automat neposílá, do skladu jde jen ručně')
         + (o.tracking_number ? '' : ', zásilka se podá při expedici');
     }
-    case 'k_objednani': return 'Zaplaceno – zboží je potřeba objednat u dodavatele';
+    case 'k_objednani': return zacatekKObjednani(o) + ' – zboží je potřeba objednat u dodavatele';
     case 'objednano':   return 'Objednáno do skladu – čeká na zboží od dodavatele';
     case 'naskladneno': return 'Zboží od dodavatele dorazilo – připraveno k odeslání zákazníkovi';
     case 'vyrizeno':    return 'Vyřízeno';
@@ -202,7 +209,7 @@ export function popisSkladuDetail(order, {
         + (order.tracking_number ? '' : ' – zásilka se podá až při expedici');
       break;
     case 'k_objednani':
-      text = 'Zaplaceno – zboží je potřeba objednat u dodavatele. Vydanou objednávku založíte v seznamu objednávek akcí Objednat u dodavatele.';
+      text = zacatekKObjednani(order) + ' – zboží je potřeba objednat u dodavatele. Vydanou objednávku založíte v seznamu objednávek akcí Objednat u dodavatele.';
       break;
     case 'objednano': {
       const otevrene = vo.filter((n) => n.otevrena);
