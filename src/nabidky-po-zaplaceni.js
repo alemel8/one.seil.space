@@ -251,7 +251,9 @@ export async function zpracujZaplaceneNabidky(sql, log, {
  * zapíše do její historie. Zálohovky bez objednávky (B2B) a ostatní doklady
  * zrušení párování nemění. Pod zámkem objednávky, takže se nepotká
  * s vystavováním faktury ani vyřízením. Vrací true, když zálohovku vrátil;
- * chyba jde jen do logu.
+ * chyba jde jen do logu. Pohyb se k ní sám znovu nespáruje: routa zrušení
+ * mu zapíše matched_by a dodatečné párování po stažení z Fio ho přeskočí
+ * (sparujNezlikvidovane v src/banka.js).
  */
 export async function poZruseniParovani(sql, log, invoiceId, { uzivatelId = null } = {}) {
   try {

@@ -980,14 +980,21 @@ export default async function toneracekRoutes(fastify) {
       LIMIT ${strany.naStranku} OFFSET ${strany.offset}
     `;
     // Text důvodu zadržení podle posledního podání balíku (duvodZadrzeni):
-    // po nejistém výsledku jiný než u ostatních nepodaných, jako na detailu.
+    // po nejistém výsledku jiný než u ostatních nepodaných a s radou podle
+    // stavu objednávky (vyřízená, s vydanou fakturou), jako na detailu.
     const nepodane = orders
       .filter(o => o.warehouse_hold_reason === 'balik-nepodan' && !normalizujCisloZasilky(o.tracking_number))
       .map(o => o.id);
-    const kodyBaliku = new Map(nepodane.length
-      ? (await sql`SELECT order_id, kod FROM podani_baliku WHERE order_id = ANY(${nepodane})`).map(b => [b.order_id, b.kod])
+    const baliky = new Map(nepodane.length
+      ? (await sql`
+          SELECT b.order_id, b.kod,
+                 EXISTS (SELECT 1 FROM accounting_invoices i WHERE i.order_id = b.order_id AND i.type = 'issued') AS faktura
+            FROM podani_baliku b WHERE b.order_id = ANY(${nepodane})`).map(b => [b.order_id, b])
       : []);
-    for (const o of orders) o.duvod_skladu = duvodZadrzeni(o.warehouse_hold_reason, kodyBaliku.get(o.id) ?? '');
+    for (const o of orders) {
+      const b = baliky.get(o.id);
+      o.duvod_skladu = duvodZadrzeni(o.warehouse_hold_reason, b?.kod ?? '', { vyrizena: o.status === VYRIZENA, faktura: Boolean(b?.faktura) });
+    }
 
     // Počty pro chipy i dlaždice jedním průchodem po e-shopech. Chipy se
     // počítají nad celým výběrem (e-shop, nebo všechny), ne nad vyfiltrovaným –
@@ -1136,9 +1143,12 @@ export default async function toneracekRoutes(fastify) {
     // balíku, nebo proč nejde. Výsledek podání (?balik=<kód>) jen jako kód,
     // číslo zásilky a text chyby z databáze. S číslem zásilky už chybová
     // hláška neplatí (souběh: číslo dorazilo PATCHem webu po chybě).
+    // Rada po nejistém výsledku podle stavu objednávky: vyřízená, nebo
+    // s vydanou fakturou (vyřízení pak e-mail nepošle, vyrizeniPoNejistem).
     const balik        = await stavBalikuProDetail(sql, order);
+    const radaBaliku   = { vyrizena: order.status === VYRIZENA, faktura: Boolean(invoice) };
     let balikHlaska    = request.query.balik
-      ? hlaskaBaliku(String(request.query.balik), { cislo: order.tracking_number, chyba: balik.posledni?.chyba, order })
+      ? hlaskaBaliku(String(request.query.balik), { cislo: order.tracking_number, chyba: balik.posledni?.chyba, order, faktura: radaBaliku.faktura })
       : null;
     if (balikHlaska && balik.stav === 'stitek' && balikHlaska.ton !== 'ok') balikHlaska = null;
 
@@ -1151,7 +1161,7 @@ export default async function toneracekRoutes(fastify) {
       error: request.query.error || null, saved: request.query.saved === '1',
       duvody: DUVODY_POZASTAVENI,
       // Po nejistém výsledku balíku jiný text než u ostatních nepodaných (s číslem zásilky kód '').
-      duvodSkladu: duvodZadrzeni(order.warehouse_hold_reason, balik.posledni?.kod ?? ''),
+      duvodSkladu: duvodZadrzeni(order.warehouse_hold_reason, balik.posledni?.kod ?? '', radaBaliku),
       sentBy: sentBy ? `${sentBy.first_name} ${sentBy.last_name}`.trim() : null,
       rucneOdeslano: Boolean(order.warehouse_sent_by) || beh?.kind === 'rucni',
       expedice: expedice || null, kadence: kadenceProUi(shop), nakupy,
@@ -1209,8 +1219,10 @@ export default async function toneracekRoutes(fastify) {
     const shop = await shopObjednavky(sql, request.params.id);
     if (!shop) return reply.code(404).send('Objednávka nenalezena');
 
+    // Po nejistém výsledku jen s pořadím pokusu, před kterým okno varovalo
+    // (skryté pole formuláře, stavBalikuProDetail.nejistyPokus).
     const v = await podejBalik(sql, request.log, request.params.id, {
-      zdroj: 'rucne', uzivatelId: request.user.id, cekat: true,
+      zdroj: 'rucne', uzivatelId: request.user.id, cekat: true, potvrzenyNejisty: request.body?.nejisty_pokus,
     });
     return reply.redirect(adresaPoPodaniBaliku(request.params.id, request.body?.tab, kodProAdresu(v)));
   });

@@ -1357,6 +1357,7 @@ Bankovní pohyby.
 | `note`, `bank_reference` | TEXT | |
 | `matched_invoice_id` | INT → accounting_invoices | Spárovaná faktura |
 | `matched_receipt_id` | INT → receipts | Spárovaná účtenka |
+| `matched_by` | INT → users | Kdo pohyb ručně spároval; bez dokladu kdo párování zrušil: takový pohyb dodatečné párování po stažení z Fio (`sparujNezlikvidovane`) přeskočí, spárovat jde jen ručně |
 | `import_id` | INT → accounting_bank_imports | |
 
 ---

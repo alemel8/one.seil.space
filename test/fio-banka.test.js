@@ -295,7 +295,8 @@ describe('uložení a párování v databázi', { skip: !process.env.DATABASE_UR
   // Náhodná čísla, ať se nepotkají s doklady jiných testů.
   const cislo = () => String(1_000_000_000 + crypto.randomInt(0, 999_999_999)).slice(1);
   const vs = { faktura: cislo(), podretezec: cislo(), dvojice: cislo(), objednavka: cislo(), dobirka: cislo(), vydaj: cislo(), planovac: cislo(),
-    prijata: cislo(), pohoda: cislo(), castka: cislo(), mena: cislo(), dve: cislo(), pozdeVydana: cislo(), pozdePrijata: cislo(), csv: cislo(), rucni: cislo(), stary: cislo(), clovek: cislo() };
+    prijata: cislo(), pohoda: cislo(), castka: cislo(), mena: cislo(), dve: cislo(), pozdeVydana: cislo(), pozdePrijata: cislo(), csv: cislo(), rucni: cislo(), stary: cislo(), clovek: cislo(),
+    zruseno: cislo(), zrusenaPrijata: cislo(), nezruseno: cislo() };
   const ucetCislo = '9' + cislo().slice(1);
   let shopId, ucetId;
   const tokeny = [TOKEN, 'b'.repeat(32) + r];
@@ -479,6 +480,38 @@ describe('uložení a párování v databázi', { skip: !process.env.DATABASE_UR
     await sparujNezlikvidovane(sql, { now });
     const [{ pocet }] = await sql`SELECT COUNT(*)::int AS pocet FROM accounting_bank_transactions WHERE external_id IN (${`${r}-l1`}, ${`${r}-l2`}) AND matched_invoice_id IS NOT NULL`;
     assert.equal(pocet, 2);
+  });
+
+  test('dodatečně: pohyb, jehož párování člověk zrušil (matched_by bez dokladu), se sám znovu nespáruje, příjem ani výdaj', async () => {
+    const now = new Date('2026-12-05T12:00:00Z');
+    const [{ id: clovek }] = await sql`
+      INSERT INTO users (email, password_hash, first_name, last_name, is_admin, is_active)
+      VALUES (${`fio-zruseni-${r}@example.invalid`}, 'x', 'Test', 'Fio', FALSE, TRUE) RETURNING id`;
+    try {
+      await ulozPohyby(sql, { bankAccountId: ucetId, pohyby: [
+        platba('z1', 1000, vs.zruseno), platba('z2', -700, vs.zrusenaPrijata), platba('z3', 1000, vs.nezruseno),
+      ] });
+      // Zrušené párování (POST …/zrusit-parovani): pohyb bez dokladu se značkou člověka.
+      await sql`UPDATE accounting_bank_transactions SET matched_by = ${clovek} WHERE external_id IN (${`${r}-z1`}, ${`${r}-z2`})`;
+      // Doklady, ke kterým by je VS spároval (třeba tytéž, jejichž párování člověk zrušil).
+      const vydana = await faktura({ number: `FV-${vs.zruseno}` });
+      const prijata = await faktura({ type: 'received', number: `PF${r}z`, supplier_number: vs.zrusenaPrijata, total_amount: 700 });
+      const bezZnacky = await faktura({ number: `FV-${vs.nezruseno}` });
+
+      await sparujNezlikvidovane(sql, { now });
+      const odkaz = async (ext) => (await sql`SELECT id, matched_invoice_id, matched_by FROM accounting_bank_transactions WHERE external_id = ${ext}`)[0];
+      for (const ext of [`${r}-z1`, `${r}-z2`]) {
+        assert.deepEqual([(await odkaz(ext)).matched_invoice_id, (await odkaz(ext)).matched_by], [null, clovek], ext);
+      }
+      assert.deepEqual(await doklad(vydana), { status: 'Nezaplacena', paid_date: null, bank_transaction_id: null });
+      assert.equal((await doklad(prijata)).bank_transaction_id, null);
+      const z3 = await odkaz(`${r}-z3`);
+      assert.equal(z3.matched_invoice_id, bezZnacky, 'pohyb bez značky dodatečně ano');
+      assert.equal((await doklad(bezZnacky)).bank_transaction_id, z3.id);
+    } finally {
+      await sql`UPDATE accounting_bank_transactions SET matched_by = NULL WHERE matched_by = ${clovek}`;
+      await sql`DELETE FROM users WHERE id = ${clovek}`;
+    }
   });
 
   describe('plánovač', () => {

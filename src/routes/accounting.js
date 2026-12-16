@@ -245,14 +245,20 @@ export default async function accountingRoutes(fastify) {
     if (tx?.matched_receipt_id) {
       await sql`UPDATE receipts SET bank_tx_id = NULL, updated_at = NOW() WHERE id = ${tx.matched_receipt_id}`;
     }
+    // Pohyb si pamatuje, kdo párování zrušil (matched_by bez dokladu):
+    // dodatečné párování po stažení z Fio (sparujNezlikvidovane v src/banka.js)
+    // ho přeskočí, jinak by ho podle VS spárovalo zpátky, nejčastěji k téže
+    // zálohovce, a zrušení by se do 10 minut tiše vrátilo. Ručně spárovat jde
+    // dál, /parovat značku přepíše. Nespárovaného pohybu se to netýká.
     await sql`
       UPDATE accounting_bank_transactions
-      SET matched_invoice_id = NULL, matched_receipt_id = NULL, matched_at = NULL, matched_by = NULL
-      WHERE id = ${request.params.id}
+      SET matched_invoice_id = NULL, matched_receipt_id = NULL, matched_at = NULL, matched_by = ${request.user.id}
+      WHERE id = ${request.params.id} AND (matched_invoice_id IS NOT NULL OR matched_receipt_id IS NOT NULL)
     `;
     // Zálohovka objednávky bez spárované platby a bez konečné faktury se vrací
     // na Nezaplacena (poZruseniParovani): jinak by platila jako ruční úhrada,
-    // automat by podal balík a u nabídky vystavil fakturu bez peněz.
+    // automat by podal balík a u nabídky vystavil fakturu bez peněz. Pohyb se
+    // k ní sám znovu nespáruje (značka výš).
     if (tx?.matched_invoice_id) {
       const { poZruseniParovani } = await import('../nabidky-po-zaplaceni.js');
       await poZruseniParovani(sql, request.log, tx.matched_invoice_id, { uzivatelId: request.user.id });

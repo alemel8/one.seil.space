@@ -21,7 +21,8 @@
  * vydanými a u přijatých musí sedět i částka a měna.
  *
  * Pohyb, ke kterému se doklad hned nenašel, zkouší sparujNezlikvidovane()
- * po každém stažení znovu: faktura mohla přijít až po platbě.
+ * po každém stažení znovu: faktura mohla přijít až po platbě. Pohyb, jehož
+ * párování zrušil člověk, ne: spárovat ho jde jen ručně.
  *
  * Variabilní symbol se porovnává celý, ne jako podřetězec čísla dokladu.
  * Na doklad se tiskne invoiceVs() (posledních 10 číslic čísla), takže se
@@ -180,13 +181,20 @@ export const DODATECNE_DNU = 90;
  * Jen pohyby, které přišly z banky samy (Fio, webhook: external_id a ne import
  * CSV) za posledních DODATECNE_DNU dní, a jen s VS. Starší ani ručně zapsané
  * se nebudí: zaplacená zálohovka pošle objednávku do skladu. Pohyb, který
- * mezitím zlikvidoval člověk, se přeskočí. Vrací počet spárovaných.
+ * mezitím zlikvidoval člověk, se přeskočí.
+ *
+ * Přeskočí se i pohyb, jehož párování člověk zrušil (matched_by bez dokladu,
+ * POST /ucetnictvi/banka/:id/zrusit-parovani): VS by ho po příštím stažení
+ * spároval zpátky, nejčastěji k téže zálohovce, kterou zrušení vrátilo na
+ * Nezaplacena (poZruseniParovani). Ta by byla zase Zaplacena, automat po
+ * zaplacení by podal balík a expedice ji poslala do skladu. Ručně spárovat
+ * takový pohyb jde dál (POST …/parovat). Vrací počet spárovaných.
  */
 export async function sparujNezlikvidovane(sql, { now = new Date() } = {}) {
   const od = pridejDny(prazskeDatum(now), -DODATECNE_DNU);
   const pohyby = await sql`
     SELECT id FROM accounting_bank_transactions
-    WHERE matched_invoice_id IS NULL AND matched_receipt_id IS NULL
+    WHERE matched_invoice_id IS NULL AND matched_receipt_id IS NULL AND matched_by IS NULL
       AND external_id IS NOT NULL AND import_id IS NULL
       AND transaction_date >= ${od} AND variable_symbol ~ '[1-9]'
     ORDER BY id
@@ -196,7 +204,7 @@ export async function sparujNezlikvidovane(sql, { now = new Date() } = {}) {
     const hotovo = await sql.begin(async tx => {
       const [t] = await tx`
         SELECT id, type, amount, currency, variable_symbol FROM accounting_bank_transactions
-        WHERE id = ${id} AND matched_invoice_id IS NULL AND matched_receipt_id IS NULL
+        WHERE id = ${id} AND matched_invoice_id IS NULL AND matched_receipt_id IS NULL AND matched_by IS NULL
         FOR UPDATE
       `;
       if (!t) return false;

@@ -139,7 +139,7 @@
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
               </button>
             <% } else { %>
-              <form method="post" action="/ucetnictvi/banka/<%= t.id %>/zrusit-parovani" data-potvrdit="Zrušit párování?" style="display:inline;">
+              <form method="post" action="/ucetnictvi/banka/<%= t.id %>/zrusit-parovani" data-potvrdit="Zrušit párování? Platba se pak sama znovu nespáruje, spárujete ji ručně." style="display:inline;">
                 <input type="hidden" name="redirect_to" value="<%= strany.aktualni %>">
                 <button type="submit" class="btn btn-ghost btn-sm" style="font-size:11px;color:var(--text-muted);">✕ Zrušit</button>
               </form>

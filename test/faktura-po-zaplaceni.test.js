@@ -295,6 +295,25 @@ describe('faktura po zaplacení zálohovky', { skip: PRESKOCIT }, () => {
     assert.equal(await poZruseniParovani(sql, log, proforma.id), false, 'nezaplacenou podruhé nevrací');
   });
 
+  test('zrušené párování u nabídky se zaplaceno_at: zálohovka zůstává zaplacená i se stornovanou fakturou, bez události', async () => {
+    const { n, orderId, proforma } = await schvalena('zaplaceno-at');
+    const pohyb = await zaplat(proforma, 4589);
+    assert.equal((await zpracuj({ orderId }))[0].vysledek, 'vystavena');
+    assert.ok((await nabidka(n.id)).zaplaceno_at, 'nabídka zaplacená');
+    // Konečná faktura stornovaná: nebrání (jako u běžné objednávky), rozhoduje zaplaceno_at.
+    await sql`UPDATE accounting_invoices SET status = 'Storno' WHERE order_id = ${orderId} AND type = 'issued'`;
+    const pred = (await udalosti(n.id)).length;
+    await sql`UPDATE accounting_bank_transactions SET matched_invoice_id = NULL WHERE id = ${pohyb}`;
+    assert.equal(await poZruseniParovani(sql, log, proforma.id), false);
+    const [z] = await sql`SELECT status, paid_date FROM accounting_invoices WHERE id = ${proforma.id}`;
+    assert.equal(z.status, 'Zaplacena', 'se zaplaceno_at se zálohovka nevrací');
+    assert.ok(z.paid_date, 'den úhrady zůstal');
+    const po = await udalosti(n.id);
+    assert.equal(po.length, pred, 'bez události v historii nabídky');
+    assert.ok(!po.some((u) => u.detail?.zrusenoParovani));
+    assert.deepEqual(await zpracuj({ orderId }), [], 'nic dalšího se nevystaví');
+  });
+
   test('odchozí pohyb spárovaný k zálohovce není úhrada celé částky', async () => {
     const { orderId, proforma } = await schvalena('odchozi');
     pohybu++;

@@ -201,7 +201,12 @@ vydaná později). Po každém stažení z Fio (`stahniZFio()`, tedy nejpozději
 posledních 90 dní, a to jen ty, které přišly z banky samy (`external_id`
 bez `import_id`): import CSV a ručně zapsané se nebudí, protože zaplacená
 zálohovka pošle objednávku do skladu. Pohyb, který mezitím zlikvidoval
-člověk, se přeskočí. Ruční stažení počet hlásí zvlášť (`?dodatecne=`).
+člověk, se přeskočí, stejně jako pohyb, jehož párování člověk zrušil
+(`matched_by` bez dokladu, zapisuje ho `zrusit-parovani`): podle VS by se
+jinak do 10 minut spároval zpátky, nejčastěji k téže zálohovce, a zrušení by
+se tiše vrátilo i s balíkem a expedicí. Takový pohyb jde spárovat jen ručně
+(Zlikvidovat), `parovat` značku přepíše. Ruční stažení počet hlásí zvlášť
+(`?dodatecne=`).
 
 **Likvidace.** Pohyb s přiřazenou fakturou nebo účtenkou je zlikvidovaný,
 v seznamu má doklad ve sloupci Zlikvidováno a filtr `likvidace` ho odliší.
@@ -1263,7 +1268,10 @@ podal balík, expedice poslala objednávku do skladu a u nabídky by vznikla fak
 bez peněz. U objednávky ze schválené nabídky platí navíc dál `zaplaceno_at`
 (s ním zálohovka zůstává) a vrácení se zapíše do historie nabídky. Zálohovky bez
 objednávky (B2B) a ostatní doklady zrušení párování nemění jako dřív; vystavenou
-fakturu nevrací (na to je dobropis).
+fakturu nevrací (na to je dobropis). Pohyb si zapamatuje, kdo párování zrušil
+(`matched_by` bez dokladu), a dodatečné párování po stažení z Fio ho už samo
+nespáruje (jinak by zálohovku podle VS do 10 minut zase zaplatilo); spárovat ho
+jde jen ručně a okno Zrušit párování to řekne.
 
 Na to navazuje:
 
@@ -1994,7 +2002,11 @@ společného: to je kopie zákaznické pošty.
   na objednávku). Zbytek expedice odejde normálně. Po nejistém výsledku
   podání balíku (`podani_baliku.kod = 'nejiste'`) je důvod v databázi dál
   `balik-nepodan` (CHECK, weby ho čtou v objednávce), detail, seznam i push ale
-  ukážou text `balik-nepotvrzen` (`duvodZadrzeni`): balík podá jen ikona.
+  ukážou text `balik-nepotvrzen` (`duvodZadrzeni`): balík podá jen ikona. Rada
+  na konci se řídí stavem objednávky: nevyřízené bez vydané faktury
+  `balik-nepotvrzen` (vyřídit, e-mail s fakturou odejde bez čísla zásilky),
+  s vydanou fakturou `balik-nepotvrzen-faktura` (vyřízení e-mail nepošle),
+  vyřízené `balik-nepotvrzen-vyrizena` (jen odeslat ze Zásilkovny).
 - **Pořadí zápisů se nemění.** Razítko na objednávkách vzniká *před* odesláním
   a `email_sent_at` hned po něm. Kdyby se to obrátilo, pád procesu mezi
   odesláním a zápisem (deploy v 06:02) by skladu poslal totéž podruhé.
@@ -2063,7 +2075,8 @@ expedici nemá). Všechny cesty teď jdou přes `podejBalik`
   jen PATCH čísla). Obsluha dostane jeden push na objednávku a druh chyby
   (`notification_log`,
   `balik_po_zaplaceni`): hned u odmítnutí, nejistého výsledku (zkontrolovat
-  Zásilkovnu: nevznikla → ikona, vznikla → odeslat ze Zásilkovny a vyřídit),
+  Zásilkovnu: nevznikla → ikona, vznikla → odeslat ze Zásilkovny a vyřídit;
+  u vydané faktury push neslibuje e-mail, vyřízení ho nepošle),
   chybějícího nastavení e-shopu, výdejního místa nebo e-mailu zákazníka,
   u výpadku webu po třetím pokusu. Na pozadí běží naráz jen jeden běh:
   požadavek během běhu si připlánuje jeden další (`podejBalikyNaPozadi`).
@@ -2078,12 +2091,16 @@ expedici nemá). Všechny cesty teď jdou přes `podejBalik`
   u vyřízené objednávky bez čísla zásilky se potvrzení zeptá, jestli balík
   opravdu odchází Zásilkovnou. Po výsledku bez odpovědi potvrzení dodá
   „Pokud balík v Zásilkovně už vznikl, nový nezakládejte.“ Po nejistém
-  (`nejiste`) potvrzení, řádek Balík místo „Zatím nepodaný“ (`UPOZORNENI_NEJISTE`)
+  (`nejiste`) potvrzení, řádek Balík místo „Zatím nepodaný“ (`upozorneniNejiste`)
   i hláška řeknou, že automat, vyřízení ani ranní expedice balík samy znovu
   nepodají; když zásilka nevznikla, podá ji obsluha ikonou, když vznikla,
-  odešle ji ze Zásilkovny a objednávku vyřídí (e-mail s fakturou odejde bez
-  čísla zásilky). Štítek otevírá jen ikona, karta Doručení u čísla zásilky
-  nechává jen odkaz na sledování.
+  odešle ji ze Zásilkovny. Rada k vyřízení se řídí stavem objednávky
+  (`vyrizeniPoNejistem` v `src/expedice.js`): nevyřízenou bez vydané faktury
+  vyřídit (e-mail s fakturou odejde bez čísla zásilky), nevyřízenou s vydanou
+  fakturou taky, ale vyřízení e-mail nepošle (objednávka z nabídky dostala
+  fakturu i e-mail po zaplacení), vyřízenou už ne.
+  Štítek otevírá jen ikona, karta Doručení u čísla zásilky nechává jen odkaz
+  na sledování.
 - **Expedice a vyřízení** žádají balík přes `podejBalik` se stejným zámkem;
   důvody zadržení expedice zůstávají (bez výdejního místa a neplatné číslo
   trvale, odmítnutí webem trvale, ostatní přechodně). Vyřízení nepodá balík
@@ -2093,14 +2110,21 @@ expedici nemá). Všechny cesty teď jdou přes `podejBalik`
   shodil celé vyřízení).
 - **Po nejistém výsledku jen ikona** (rozhodnutí majitele 16. 12. 2026): když
   poslední žádost skončila kódem `nejiste` a objednávka nemá číslo zásilky,
-  `podejBalik` web zavolá jen pro ikonu (zdroj `rucne`, po otázce v okně);
+  `podejBalik` web zavolá jen pro ikonu (zdroj `rucne`, po otázce v okně,
+  které varovalo právě před tímhle pokusem: formulář nese jeho pořadí
+  `nejisty_pokus`, `stavBalikuProDetail.nejistyPokus`; stránka otevřená před
+  nejistým výsledkem nebo ikona čekající na zámek za pokusem, který tak
+  skončil, web nezavolá a dostane hlášku `nejiste-mezitim`);
   automatu, expedici i vyřízení vrátí překážku `nejiste` bez volání webu
   a záznam pokusu nechá (na rozdíl od `bez-odpovedi` to po 5 minutách
-  nepřestane). Vyřízení objednávku vyřídí, faktura a e-mail odejdou bez čísla
-  zásilky a výsledek nese `balik` s kódem `nejiste`: routa stavu přesměruje
-  s `?balik=vyrizena-nejiste` a hláška řekne proč; na místo pro souběžná
+  nepřestane). Vyřízení objednávku vyřídí: bez vydané faktury faktura
+  a e-mail odejdou bez čísla zásilky a výsledek nese `balik` s kódem
+  `nejiste`, routa stavu přesměruje s `?balik=vyrizena-nejiste` a hláška
+  řekne proč (s vydanou fakturou vyřízení balík nežádá, nic nevystaví a e-mail
+  nepošle, jako dřív); na místo pro souběžná
   podání vyřízení nečeká. Expedice objednávku zadrží trvale (běh se kvůli ní
-  neopakuje, v databázi `balik-nepodan`, text `balik-nepotvrzen`), dokud
+  neopakuje, v databázi `balik-nepodan`, text `balik-nepotvrzen` nebo jeho
+  varianta podle stavu objednávky), dokud
   obsluha balík nepodá ikonou; s číslem zásilky ji další běh pošle normálně.
 
 **Nezaplacené objednávce se balík nepodá žádnou cestou**: překážky
