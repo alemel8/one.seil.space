@@ -320,6 +320,24 @@ Položky objednávek.
 | `cost_price` | NUMERIC(10,2) | Nákupní cena za kus v okamžiku objednávky, na haléře (ne celé koruny jako `price`). NULL = e-shop ji neposlal (pseudo-položky, starší e-shop). **E-shopu se nikdy nevrací** – API vybírá sloupce položek výslovně (migrace 042) |
 | `cost_price_vat_included` | BOOLEAN | `TRUE` = `cost_price` s DPH, `FALSE` = bez DPH (Toneráček), NULL = neznámo |
 
+### `ekonomika_objednavek` (migrace 096)
+Ruční údaje záložky Ekonomika na detailu přijaté objednávky
+(`src/ekonomika-objednavky.js`), 1:1 k `shop_orders`. Řádek vzniká až
+prvním ručním zápisem; ostatní čísla záložky se nikam neukládají, počítají
+se při zobrazení z položek, vydaných objednávek zboží, katalogu a poptávky.
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `order_id` | TEXT PK → shop_orders (CASCADE) | Bez vlastního id: adresa záznamu je adresa objednávky |
+| `doprava_nakup` | NUMERIC(10,2) | Nákup dopravy vč. dobírky v Kč bez DPH, zadaný ručně; CHECK 0 až 999 999,99. NULL = stejně jako prodej dopravy |
+| `upravil` | INT → users (SET NULL) | Kdo naposledy změnil hodnotu; Uložit beze změny ho nepřepíše |
+| `upraveno_at` | TIMESTAMPTZ | Kdy (výchozí NOW()) |
+
+Schválně ne sloupec v `shop_orders`: `/api/toneracek` i `/api/eshop` vrací
+objednávky jako `SELECT o.*` a nový sloupec by změnil odpovědi e-shopu, který
+jede (vzor `slevove_kody_objednavky`, migrace 074). Že `doprava_nakup` z API
+neodejde, hlídá `test/ekonomika-objednavky-route.test.js`.
+
 ### `warehouse_dispatches`
 Jeden běh expedice do skladu (automatické nebo ruční). Zároveň zámek – řádek vzniká před prací.
 

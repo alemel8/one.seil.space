@@ -1,0 +1,202 @@
+<%#
+  Záložka Ekonomika na detailu přijaté objednávky (src/ekonomika-objednavky.js,
+  migrace 096). Karty Zboží, Doprava a Výsledek pod sebou přes celou šířku.
+  Částky jsou bez DPH (neplátce s DPH) a počítají se při zobrazení; uložený
+  je jen ruční nákup dopravy (POST /ucetnictvi/objednavky/:id/ekonomika).
+
+    include('../../includes/ekonomika-objednavky', { order, ekonomika, chyba: error })
+
+  order      řádek shop_orders: id do formuláře, status (stornovaná objednávka)
+  ekonomika  výsledek nactiEkonomikuObjednavky(); routa detailu ho dá
+             ekonomikaObjednavky(request.user, { order, items, shop }) jen na
+             záložce ekonomika, jinde null
+  chyba      kód chyby z adresy (?error=); vlastní text má jen 'doprava-nakup'
+
+  Režim úprav (src/upravy.js): obal s data-rezim drží stránka, ne tahle
+  šablona (vnořený obal by CSS rozbil); úpravy jen na záložce ekonomika
+  s ?upravit=1. Tužka je jen v kartě Doprava, vstup leží mimo prázdný
+  formulář (form="formEkonomika"). Ruční nákup NULL dostane jen placeholder,
+  ne vychozi: Uložit beze změny tak nechá „stejně jako prodej“.
+%>
+<%
+  const e = locals.ekonomika;
+  const bezNuly = (n) => Number(n) + 0; // -0 → 0, jinak by se ukázalo „-0,00 Kč“
+  const kc = (n) => (n === null || n === undefined ? '–'
+    : `${bezNuly(n).toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Kč`);
+  const cislo = (n) => bezNuly(n).toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const procenta = (n) => (n === null || n === undefined ? '–'
+    : `${bezNuly(n).toLocaleString('cs-CZ', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %`);
+  const spojka = (i, pocet) => (i === 0 ? '' : i === pocet - 1 ? ' a ' : ', ');
+  const stornovana = order.status === 'Stornována';
+%>
+<style>
+.eko-karty { display: flex; flex-direction: column; gap: 16px; }
+.eko-karty .hlaska { margin: 0; }
+.eko-hlavicka { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.eko-nadpis { margin: 0; font-size: inherit; font-weight: inherit; }
+.eko-posun { overflow-x: auto; }
+.eko-zdroj { display: block; margin-top: 2px; font-size: 12px; color: var(--text-secondary); }
+.eko-hlasky { display: flex; flex-direction: column; gap: 8px; }
+.eko-pole { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+@media (max-width: 720px) { .eko-pole { grid-template-columns: minmax(0, 1fr); } }
+.eko-poznamka { margin: 0; font-size: 12.5px; color: var(--text-secondary); }
+.eko-souhrn td:last-child { width: 1%; }
+.eko-zisk td { font-weight: 700; font-size: 14.5px; }
+</style>
+
+<% if (!e || !e.lzeSpocitat) { %>
+<div class="card" id="ekonomika">
+  <div class="card-body">
+    <p class="eko-poznamka" data-eko-nelze><%= e ? e.duvod : 'Ekonomiku nelze spočítat.' %></p>
+  </div>
+</div>
+<% } else { const z = e.zbozi; const d = e.doprava; const v = e.vysledek; const p = e.prace; %>
+<div class="eko-karty" id="ekonomika">
+
+  <% if (stornovana) { %>
+  <div class="hlaska hlaska-varovani" role="status">Objednávka je stornovaná, čísla jsou jen pro kontrolu.</div>
+  <% } %>
+
+  <!-- ── Zboží ─────────────────────────────────────────────── -->
+  <div class="card" id="ekonomika-zbozi">
+    <div class="card-header"><h2 class="eko-nadpis">Zboží</h2></div>
+    <% if (z.radky.length) { %>
+    <div class="eko-posun">
+      <table class="data-table tesna">
+        <thead>
+          <tr>
+            <th>Položka</th>
+            <th class="num">Ks</th>
+            <th class="num">Prodej / ks</th>
+            <th class="num">Nákup / ks</th>
+            <th class="num">Prodej</th>
+            <th class="num">Nákup</th>
+            <th class="num">Marže</th>
+            <th class="num">Marže %</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% z.radky.forEach((r) => { %>
+          <tr data-eko-radek data-zdroj="<%= r.zdroj.druh || 'chybi' %>">
+            <td>
+              <%= r.nazev %>
+              <span class="eko-zdroj"><% if (r.zdroj.druh === 'vo' && r.zdroj.doklady.length) { %>nákup z <% r.zdroj.doklady.forEach((dok, i) => { %><%= spojka(i, r.zdroj.doklady.length) %><% if (dok.url) { %><a href="<%= dok.url %>"><%= dok.cislo %></a><% } else { %><%= dok.cislo %><% } %><% }) %><% } else { %><%= r.zdroj.popis %><% } %></span>
+              <% if (r.balicek) { %><span class="eko-zdroj" data-eko-balicek>Nákupní cenu balíčku zatím One SEIL ze složení nespočítá.</span><% } %>
+            </td>
+            <td class="num"><%= r.ks.toLocaleString('cs-CZ') %></td>
+            <td class="num"><%= kc(r.prodejKs) %></td>
+            <td class="num"><%= kc(r.nakupKs) %></td>
+            <td class="num"><%= kc(r.prodej) %></td>
+            <td class="num"><%= kc(r.nakup) %></td>
+            <td class="num"><%= kc(r.marze) %></td>
+            <td class="num"><%= procenta(r.marzePct) %></td>
+          </tr>
+          <% }) %>
+        </tbody>
+        <tfoot>
+          <tr>
+            <td>Zboží celkem</td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td class="num"><%= kc(z.prodej) %></td>
+            <td class="num"><%= kc(z.nakup) %></td>
+            <td class="num"><%= kc(z.marze) %></td>
+            <td class="num"><%= procenta(z.marzePct) %></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+    <% } else { %>
+    <div class="card-body"><p class="eko-poznamka">Objednávka nemá žádné zboží, jen práci nebo dopravu.</p></div>
+    <% } %>
+    <% if (z.hlaska || e.upozorneni.length) { %>
+    <div class="card-body eko-hlasky">
+      <% if (z.hlaska) { %><div class="hlaska hlaska-varovani" data-eko-chybi>⚠ <%= z.hlaska %></div><% } %>
+      <% e.upozorneni.forEach((text) => { %><div class="hlaska hlaska-varovani">⚠ <%= text %></div><% }) %>
+    </div>
+    <% } %>
+  </div>
+
+  <!-- ── Doprava ───────────────────────────────────────────── -->
+  <%
+    const rozpis = d.rozpis.map((r) => (r.castka ? `${r.popis} ${kc(r.castka)}` : r.popis)).join(', ');
+    // Pole se zadává i ukazuje bez DPH (u neplátce se do výsledku násobí 1,21).
+    const nakupPole = d.rucne ? `${kc(d.zadano)} (zadáno ručně)` : `${kc(d.prodejBezDph)} (stejně jako prodej)`;
+  %>
+  <div class="card" id="ekonomika-doprava">
+    <div class="card-header eko-hlavicka">
+      <h2 class="eko-nadpis">Doprava</h2>
+      <div class="card-header-akce">
+        <%- include('upravit', { formular: 'formEkonomika', urlUpravit: '?tab=ekonomika&upravit=1', urlZpet: '?tab=ekonomika' }) %>
+      </div>
+    </div>
+    <div class="card-body eko-hlasky">
+      <form method="post" action="/ucetnictvi/objednavky/<%= order.id %>/ekonomika" id="formEkonomika" class="upravitelne" autocomplete="off"></form>
+      <% if (locals.chyba === 'doprava-nakup') { %>
+      <div class="hlaska hlaska-chyba" role="alert" data-hlaska>Nákup dopravy musí být částka v Kč bez DPH (0 nebo víc), například 65,29. Prázdné pole znamená stejně jako prodej.</div>
+      <% } %>
+      <div class="eko-pole">
+        <div class="form-group pole pole-stale">
+          <span class="form-label">Prodej dopravy</span>
+          <div class="pole-hodnota"><%= kc(d.prodej) %></div>
+          <% if (rozpis) { %><span class="eko-zdroj"><%= rozpis %></span><% } %>
+        </div>
+        <%- include('pole', { pole: {
+          label: 'Nákup dopravy bez DPH', name: 'doprava_nakup', typ: 'number', min: 0, max: '999999.99', step: '0.01',
+          value: d.zadano ?? '', placeholder: cislo(d.prodejBezDph), zobraz: nakupPole, form: 'formEkonomika',
+          hint: 'Prázdné pole = stejně jako prodej dopravy. Skutečnou cenu ze Zásilkovny zadejte v Kč bez DPH.',
+        } }) %>
+        <div class="form-group pole pole-stale">
+          <span class="form-label">Zisk z dopravy</span>
+          <div class="pole-hodnota"><%= kc(d.zisk) %></div>
+        </div>
+      </div>
+      <% if (e.uprava) { %>
+      <p class="eko-poznamka" data-eko-upravil><%= e.uprava.upravil ? `Upravil(a) ${e.uprava.upravil} ${e.uprava.upravenoDne}` : `Upraveno ${e.uprava.upravenoDne}` %></p>
+      <% } %>
+      <% if (d.upozorneni) { %><div class="hlaska hlaska-varovani" data-eko-zdarma>⚠ <%= d.upozorneni %></div><% } %>
+    </div>
+  </div>
+
+  <!-- ── Výsledek ──────────────────────────────────────────── -->
+  <div class="card" id="ekonomika-vysledek">
+    <div class="card-header"><h2 class="eko-nadpis">Výsledek</h2></div>
+    <div class="eko-posun">
+      <table class="data-table eko-souhrn" style="min-width:0;">
+        <tbody>
+          <tr><td>Tržby <%= e.platce ? 'bez DPH' : 's DPH' %></td><td class="num"><%= kc(v.trzby) %></td></tr>
+          <tr><td>Nákup zboží</td><td class="num"><%= kc(z.nakup) %></td></tr>
+          <tr>
+            <td>Marže zboží<% if (z.marzePct !== null) { %><span class="eko-zdroj"><%= procenta(z.marzePct) %> z prodeje zboží se známou cenou</span><% } %></td>
+            <td class="num"><%= kc(z.marze) %></td>
+          </tr>
+          <% if (Math.abs(e.sleva) >= 0.005) { %>
+          <tr><td>Sleva</td><td class="num"><%= kc(e.sleva) %></td></tr>
+          <% } %>
+          <% if (p.ma) { %>
+          <tr data-eko-prace>
+            <td>Práce pletařky (prodej − nákup)<span class="eko-zdroj"><%=
+              p.skryto ? `prodej ${kc(p.prodej)}, cenu pletařky vidí jen ten, kdo má přístup k Přijatým poptávkám`
+              : p.znamy ? `prodej ${kc(p.prodej)} − nákup ${kc(p.nakup)}`
+              : `prodej ${kc(p.prodej)}, cena pletařky chybí` %></span></td>
+            <td class="num"><%= p.skryto ? 'skryto' : kc(p.zisk) %></td>
+          </tr>
+          <% } %>
+          <tr>
+            <td>Doprava (prodej − nákup)<span class="eko-zdroj">prodej <%= kc(d.prodej) %> − nákup <%= kc(d.nakup) %><%= d.rucne ? ' (zadáno ručně)' : '' %></span></td>
+            <td class="num"><%= kc(d.zisk) %></td>
+          </tr>
+          <tr class="eko-zisk"><td>Čistý zisk</td><td class="num" data-eko-zisk><%= kc(v.zisk) %></td></tr>
+          <tr><td>Čistý zisk %</td><td class="num"><%= procenta(v.ziskPct) %></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="card-body eko-hlasky">
+      <% if (!v.uplny) { %><div class="hlaska hlaska-varovani" data-eko-neuplny>⚠ <%= v.text %></div><% } %>
+      <p class="eko-poznamka"><%= e.platce ? 'Částky jsou bez DPH.' : 'Částky jsou s DPH, firma není plátce DPH.' %> Čistý zisk nezahrnuje reklamu, platební poplatky, obaly ani režii.</p>
+    </div>
+  </div>
+
+</div>
+<% } %>

@@ -1905,6 +1905,7 @@ má týž nadpis), na rozdíl od Vydaných objednávek výše.
 | `GET /ucetnictvi/objednavky/:id` | Detail objednávky |
 | `POST /ucetnictvi/objednavky/:id/stav` | Změna stavu + automatická faktura |
 | `POST /ucetnictvi/objednavky/:id/poznamka` | Přidat poznámku |
+| `POST /ucetnictvi/objednavky/:id/ekonomika` | Ruční nákup dopravy na záložce Ekonomika (`doprava_nakup`, Kč bez DPH, prázdné pole = stejně jako prodej); jen s `ucetnictvi.vydane-objednavky-zbozi` (jinak 403), chyba vrátí `?tab=ekonomika&error=doprava-nakup&upravit=1` |
 | `GET /ucetnictvi/objednavky/:id/stitek` | Štítek Zásilkovny v PDF (stahuje se z Packety při každém načtení) |
 | `GET /ucetnictvi/objednavky/export.csv` | Export CSV (tlačítko „↓ CSV“ v hlavičce seznamu): s `?eshop=<slug>` objednávky jednoho e-shopu, bez něj všech; ostatní filtry seznamu se neberou, jako u exportu faktur. Route je v `src/routes/accounting.js` |
 | `POST /ucetnictvi/objednavky/expedice` | Ruční spuštění expedice do skladu |
@@ -1954,6 +1955,70 @@ v těle `POST …/orders` jako nepovinné `marketing` a `items[].costPrice`
 stejně. Nákupní cena se e-shopu nikdy nevrací – `by-number` vybírá sloupce
 položek výslovně. Na těchto datech staví sekce Marketing (PNO, ROAS, marže
 po kanálech); její tabulky popisuje [databaze.md](databaze.md#marketing).
+
+### Ekonomika objednávky
+
+Záložka **Ekonomika** na detailu přijaté objednávky (požadavek majitele
+16. 12. 2026, migrace 096): nákupní a prodejní cena zboží, doprava, sleva,
+práce pletařky, marže a čistý zisk, vše bez DPH (neplátce podle
+`company_settings.vat_payer` všude s DPH). Počítá se při každém zobrazení
+v `src/ekonomika-objednavky.js` (čistý výpočet `spoctiEkonomikuObjednavky`,
+načtení dat `nactiEkonomikuObjednavky`); uložený je jen ruční nákup dopravy
+v tabulce `ekonomika_objednavek` ([databaze.md](databaze.md#ekonomika_objednavek-migrace-096)).
+Zápis objednávky z e-shopů ani jejich API se nemění, nic se nepředpočítává.
+
+- **Kdo**: záložku vidí a nákup dopravy zapisuje, kdo má právo
+  `ucetnictvi.vydane-objednavky-zbozi` (ceny dodavatelů vidí, kdo vidí jejich
+  faktury). Bez něj záložka není a `POST …/ekonomika` vrátí 403, objednávku
+  mimo rozsah e-shopů odmítne strážce rozsahu s 404. Cenu práce vybrané
+  pletařky ukáže jen právo `ucetnictvi.poptavky`, ostatním „skryto“ a do
+  zisku se nepočítá.
+- **Nákupní cena řádku zboží** (za kus, bez DPH); vyhrává první zdroj a u řádku
+  je napsaný:
+  1. vydaná objednávka zboží navázaná na objednávku
+     (`nakupni_doklady_objednavky`, bez zrušených, jen CZK): řádek se stejným
+     kódem jako řádek VO z expedice (kód dodavatele, jinak SKU, velkými
+     písmeny) a jednotkou ks nebo bez jednotky, cena ÷ 1,21, když má doklad
+     ceny s DPH, „nákup z VO26-0012“ s odkazem.
+     Víc různých cen kódu jen s rozpadem kusů této objednávky
+     (`nakupni_doklady_rozpad`, vážený průměr), jinak upozornění a další zdroj;
+  2. snímek z objednávky `cost_price` (Toneráček od 29. 10. 2026), „nákup z objednávky“;
+  3. dnešní katalog e-shopu (`cenyZKatalogu`, tabulka varianty, tedy Dílna),
+     „nákup z katalogu (dnešní cena)“;
+  4. jinak „nákupní cena chybí“: řádek je vidět s prodejem, do nákupu, marže
+     ani zisku se nepočítá a výsledek je neúplný. Žádný odhad podle marže
+     e-shopu (jako v Marketingu), u jedné objednávky by vypadal jako fakt.
+     Balíček Dílny a multipack bez ceny mají poznámku, že cenu ze složení
+     One SEIL zatím nespočítá.
+- **Prodej**: `price` a `total_price` jsou s DPH. Doprava = DOPRAVA + DOBIRKA
+  + kladné dorovnání `total_price − Σ(price × ks)`, sleva = SLEVA-REG + záporné
+  dorovnání (rozdíl pod haléř se nebere, jako faktura), práce = PRACE.
+  Tržby = `total_price ÷ 1,21`, sedí se základem faktury.
+- **Nákup dopravy** se zadává ručně v Kč bez DPH (tužka v kartě Doprava,
+  `POST /ucetnictvi/objednavky/:id/ekonomika`, pole `doprava_nakup`). Prázdné
+  pole je NULL, tedy stejně jako prodej dopravy (zadání majitele). Při
+  dopravě zdarma (Dílna od 3 000 Kč posílá DOPRAVA 0 Kč) karta upozorní, že
+  nákup je proto 0 Kč (nebo jen dobírka), dokud se skutečná cena nezadá.
+  Uložit beze změny nepřepíše, kdo a kdy upravil (IS DISTINCT FROM); řádek
+  vzniká až prvním ručním zápisem, chybějící pole ve formuláři je chyba,
+  ne smazání.
+- **Čistý zisk** = marže zboží (jen známé ceny) + sleva + (práce − cena
+  pletařky, když je známá) + (prodej − nákup dopravy); procento ze známých
+  tržeb (bez zboží a práce bez nákupu). Nezahrnuje reklamu, platební
+  poplatky, obaly ani režii. Řádky se počítají nezaokrouhleně, zaokrouhluje
+  se až výsledek; marže zboží se samými snímky sedí s Marketingem
+  (`marzeObjednavek`) na haléř.
+- **Spočítat nelze** u objednávky v cizí měně, u objednávky bez položek
+  a u objednávky převzaté z Airtable (položky bez SKU a ceny). Stornovaná
+  objednávka má poznámku, že čísla jsou jen pro kontrolu.
+- **Šablona** `views/includes/ekonomika-objednavky.ejs`: karty Zboží, Doprava
+  a Výsledek pod sebou, locals `{ order, ekonomika, chyba }`. Obal
+  s `data-rezim` drží stránka detailu, úpravy jen na záložce Ekonomika
+  s `?upravit=1`; vstup leží mimo prázdný formulář `formEkonomika` (`form=`)
+  a NULL dostane jen placeholder, takže Uložit beze změny NULL nechá.
+  Routa detailu ji počítá jen na její záložce:
+  `ekonomikaObjednavky(request.user, { order, items, shop })`, záložku ukáže
+  jen se `smiEkonomiku(request.user)` (obojí v `src/routes/toneracek.js`).
 
 ### Automatická expedice do skladu
 
