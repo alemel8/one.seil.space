@@ -1,0 +1,337 @@
+/**
+ * Potvrzení přijaté platby převodem a QR platbou.
+ *
+ * Požadavek majitele 16. 12. 2026: zákazník, který zaplatil převodem nebo QR
+ * platbou (QR přichází z webu jako „Bankovní převod“), nevěděl, že peníze
+ * dorazily, a volal. Teď mu e-shop pošle e-mail „Platbu za objednávku #…
+ * jsme přijali“ s tím, že objednávku začínáme vyřizovat (potvrzeniPlatby()
+ * v src/email.js). Jednou na objednávku a hned, i v noci: je to odpověď na
+ * krok zákazníka, ne nevyžádaná zpráva.
+ *
+ * ## Kdy
+ *
+ * Vlastní plánovač nemá. Volá ho háček po zaplacení (poZaplaceniBezChyby
+ * v src/nabidky-po-zaplaceni.js) ze všech cest, kterými se zálohovka stane
+ * zaplacenou: ruční spárování a ruční stav Zaplacena (jen ta objednávka,
+ * e-mail odejde hned po kliknutí), webhook banky a konec každého stažení
+ * z Fio (všechny objednávky, nejpozději do 10 minut). Stažení z Fio dožene
+ * i zálohovku zaplacenou importem CSV výpisů a opakování po chybě.
+ *
+ * ## Komu
+ *
+ * Objednávka e-shopu se zapnutým přepínačem (shops.potvrzeni_platby, migrace
+ * 094 zapnula Dílnu a Toneráček), která:
+ *   • se platí převodem a má zaplacenou zálohovku (karta a dobírka nikdy);
+ *   • není ze schválené nabídky: ta po zaplacení dostává rovnou fakturu
+ *     „Děkujeme za platbu objednávky #…“ (src/nabidky-po-zaplaceni.js);
+ *   • není stornovaná, vyřízená ani ve stavu platby kartou (Čeká na platbu,
+ *     Platba se nezdařila) a má e-mail;
+ *   • má zálohovku, kterou One SEIL zapsal jako zaplacenou po posledním
+ *     zapnutí přepínače (okamzikZaplaceniSql v src/zaplaceni-zalohove.js),
+ *     s dnem platby (paid_date) nejvýš NEJSTARSI_DNI dní starým: nasazení
+ *     ani zapnutí nerozešle e-maily ke starým objednávkám a dodatečně
+ *     spárovaná nebo importovaná stará platba taky ne;
+ *   • má zálohovku pokrytou platbami (pokrytiZalohove, rozdíl do 1 Kč, ruční
+ *     stav bez pohybu = celá částka). Banka zálohovku „zaplatí“ při jakékoli
+ *     částce se správným VS. S nedoplatkem e-mail neodejde a obsluha dostane
+ *     jeden push. Doplatek se k zaplacené zálohovce sám nespáruje (banka
+ *     páruje jen nezaplacené doklady, src/banka.js); až ho obsluha spáruje
+ *     v Bance (v okně dne platby), e-mail odejde sám.
+ *
+ * ## Jednou a bez dvojího odeslání
+ *
+ * Deník potvrzeni_plateb má jeden řádek na objednávku. Odeslání drží
+ * advisory lock na objednávku (ZAMEK_POTVRZENI) a pod ním podmínky i pokrytí
+ * ověří znovu: dva kontejnery při nasazení ani ruční párování během stažení
+ * z Fio nepošlou dva e-maily. Pád po přijetí zprávy Resendem kryje klíč
+ * idempotence `potvrzeni-platby/<id objednávky>` (Resend ho drží 24 hodin),
+ * proto je obsah e-mailu stálý.
+ *
+ * ## Chyby
+ *
+ * Neúspěšné odeslání se zkusí znovu po ODSTUP_MIN a 2 × ODSTUP_MIN minutách
+ * (nejvýš MAX_POKUSU pokusů, opakování spustí další stažení z Fio). Trvalá
+ * chyba (neúplná identita e-shopu, neplatná nebo chybějící adresa, data,
+ * která Resend odmítne) končí hned. Po posledním neúspěchu dostane obsluha
+ * jeden push a detail objednávky ukáže důvod (popisPotvrzeniPlatby).
+ */
+
+import { BrandIncompleteError, brandForShopId } from './brand.js';
+import { castkaProZakaznika, sendPaymentReceivedEmail } from './email.js';
+import { rozdelAdresy } from './fakturacni-email.js';
+import { ceskeDatum, jenDatum, prazskeDatum, pridejDny } from './prazsky-cas.js';
+import { sendPushToAll } from './push.js';
+import { okamzikZaplaceniSql, pokrytiZalohove } from './zaplaceni-zalohove.js';
+
+/** Platby se dnem platby staršími než tolik dní se nepotvrzují. */
+export const NEJSTARSI_DNI = 7;
+
+/** Pokusů o odeslání nejvýš; další jde po ODSTUP_MIN × počet dosavadních pokusů. */
+export const MAX_POKUSU = 3;
+export const ODSTUP_MIN = 15;
+
+/** Nejvýš tolik pokusů o odeslání za jeden průchod (stažení z Fio drží příznak běhu). */
+export const DAVKA = 20;
+
+/** Druh záznamu v notification_log a typ push notifikace. */
+export const UDALOST = 'potvrzeni_platby';
+
+/**
+ * První klíč advisory locku, jmenný prostor „potvrzení platby“ (52_001
+ * vyřízení, 52_002 připomínka platby a poptávky, 52_003 e-mail po
+ * objednávce a systém poptávek, 52_005 pletařky, 52_006 až 52_009 sklad).
+ */
+const ZAMEK_POTVRZENI = 52_004;
+
+/** Klíč idempotence pro Resend: týž pro všechny pokusy k jedné objednávce. */
+export const klicIdempotence = (orderId) => `potvrzeni-platby/${orderId}`;
+
+// Jedna adresa (případně „Jméno <adresa>“) bez mezer a oddělovačů.
+const ADRESA = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
+
+/** První neplatná adresa z e-mailu objednávky, nebo null. */
+function neplatnaAdresa(email) {
+  const adresy = rozdelAdresy(email);
+  if (!adresy.length) return '(prázdná)';
+  return adresy.find((a) => !ADRESA.test((a.match(/<([^>]*)>/)?.[1] ?? a).trim())) ?? null;
+}
+
+// Chyby Resendu, které další pokus nespraví (neplatná data, ne výpadek).
+const TRVALE_CHYBY_RESENDU = new Set([
+  'validation_error', 'invalid_from_address', 'missing_required_field', 'invalid_parameter',
+  'invalid_idempotency_key', 'invalid_idempotent_request',
+]);
+
+/**
+ * Chyba, kterou opakování nespraví: neúplná identita e-shopu, adresa, která
+ * nemůže existovat nebo chybí, odesílatel z domény SEILu, data odmítnutá
+ * Resendem. Ostatní (výpadek, 429, 5xx) se zkouší znovu.
+ */
+export function jeTrvalaChyba(err) {
+  if (!err) return false;
+  if (err instanceof BrandIncompleteError || err.name === 'BrandIncompleteError' || err.trvala) return true;
+  if (TRVALE_CHYBY_RESENDU.has(err.resendName)) return true;
+  return /^(Adresa nemůže existovat|Chybí adresa příjemce|Zákaznický e-mail se pokusil odejít z firemní adresy)|nemá značku e-shopu/
+    .test(String(err.message || ''));
+}
+
+/**
+ * Objednávky, kterým je čas potvrdit platbu (podmínky viz hlavička), i ty
+ * s nedoplatkem: pokrytí se ověřuje až pod zámkem. Na objednávku jeden
+ * řádek; z víc zálohovek rozhoduje zaplacená s posledním dnem platby.
+ * Chybový záznam se vrací, až uplyne odstup od posledního pokusu. `orderId`
+ * a `shopId` výběr zúží (háček s jednou objednávkou, kontrola pod zámkem,
+ * testy ve sdílené databázi).
+ */
+export async function najdiKPotvrzeniPlatby(sql, { now = new Date(), orderId = null, shopId = null } = {}) {
+  const odDne = pridejDny(prazskeDatum(now), -NEJSTARSI_DNI);
+  return sql`
+    SELECT * FROM (
+      SELECT DISTINCT ON (o.id)
+             o.id AS order_id, o.order_number, btrim(o.email) AS email, o.shop_id,
+             i.id AS proforma_id, i.number, i.total_amount, i.currency, i.paid_date,
+             e.stav, e.pokusu
+        FROM accounting_invoices i
+        JOIN shop_orders o ON o.id = i.order_id
+        JOIN shops s ON s.id = o.shop_id AND s.potvrzeni_platby
+        LEFT JOIN potvrzeni_plateb e ON e.order_id = o.id
+       WHERE i.type = 'proforma' AND i.status = 'Zaplacena'
+         AND o.payment_method = 'Bankovní převod'
+         AND o.status NOT IN ('Stornována', 'Vyřízena', 'Čeká na platbu', 'Platba se nezdařila')
+         AND btrim(o.email) <> ''
+         AND NOT EXISTS (SELECT 1 FROM nabidky n WHERE n.shop_order_id = o.id)
+         AND i.paid_date >= ${odDne}::date
+         AND ${okamzikZaplaceniSql(sql, 'i')} >= s.potvrzeni_platby_od
+         AND (e.order_id IS NULL
+              OR (e.stav = 'chyba' AND e.pokusu < ${MAX_POKUSU}
+                  AND e.posledni_pokus_at <= ${now}::timestamptz - make_interval(mins => (${ODSTUP_MIN}::int * e.pokusu)::int)))
+         ${orderId ? sql`AND o.id = ${String(orderId)}` : sql``}
+         ${shopId ? sql`AND o.shop_id = ${shopId}` : sql``}
+       ORDER BY o.id, i.paid_date DESC, i.created_at DESC, i.id DESC
+    ) k
+    ORDER BY k.paid_date, k.order_number, k.order_id`;
+}
+
+/**
+ * Všechno, co e-mail potřebuje, bez odeslání a bez zápisu: sdílí ho odeslání
+ * i náhled (scripts/nahled-potvrzeni-platby.js), ať náhled ukazuje přesně to,
+ * co dostane zákazník. Den platby je poslední příchozí platba spárovaná
+ * k zálohovce v její měně (doplatek), bez ní den úhrady zálohovky (ruční
+ * stav). Obsah je stálý, žádné „teď“: opakovaný pokus nese týž klíč
+ * idempotence. Neúplná identita e-shopu vyhodí BrandIncompleteError.
+ */
+export async function pripravPotvrzeniPlatby(sql, orderId, proformaId) {
+  const [order] = await sql`SELECT * FROM shop_orders WHERE id = ${String(orderId)}`;
+  if (!order) throw new Error(`Objednávka ${orderId} neexistuje`);
+  const [proforma] = await sql`
+    SELECT * FROM accounting_invoices WHERE id = ${proformaId} AND type = 'proforma' AND order_id = ${order.id}`;
+  if (!proforma) throw new Error(`Objednávka #${order.order_number} nemá zálohovou fakturu ${proformaId}`);
+  const items = await sql`SELECT name, quantity, price FROM shop_order_items WHERE order_id = ${order.id} ORDER BY id`;
+  const [platba] = await sql`
+    SELECT MAX(transaction_date) AS den FROM accounting_bank_transactions
+     WHERE matched_invoice_id = ${proforma.id} AND type = 'credit' AND currency = ${proforma.currency || 'CZK'}`;
+  const [issuer] = await sql`SELECT * FROM company_settings LIMIT 1`;
+  const brand = await brandForShopId(order.shop_id);
+  return {
+    brand, issuer: issuer || {}, order, items, proforma,
+    denPlatby: jenDatum(platba?.den) ?? jenDatum(proforma.paid_date),
+    email: String(order.email ?? '').trim(),
+  };
+}
+
+/** Záznam push notifikace v notification_log, jen poprvé: true = poslat. */
+async function zapisOznameni(tx, klic, text) {
+  const [uz] = await tx`SELECT 1 FROM notification_log WHERE event_type = ${UDALOST} AND event_key = ${klic} LIMIT 1`;
+  if (uz) return false;
+  await tx`INSERT INTO notification_log (event_type, event_key, message) VALUES (${UDALOST}, ${klic}, ${text.slice(0, 500)})`;
+  return true;
+}
+
+/**
+ * Pošle potvrzení k jedné objednávce. Pod zámkem objednávky znovu ověří, že
+ * je pořád na řadě (mezitím ho mohl poslat druhý kontejner) a že platby
+ * zálohovku pokryly. Výsledek zapíše do potvrzeni_plateb v téže transakci,
+ * takže druhý čekající na zámku ho už vidí. Push (nedoplatek, poslední
+ * neúspěch) se zapíše do notification_log taky pod zámkem a odejde až po
+ * transakci, jednou na objednávku a důvod.
+ *
+ * Vrací { vysledek: 'odeslano' | 'chyba' | 'nizsi' | 'preskoceno', chyba?,
+ * posledni?, zaplaceno?, castka?, oznameni? }.
+ */
+export async function odesliPotvrzeniPlatby(sql, kandidat, {
+  now = new Date(), odeslat = sendPaymentReceivedEmail, priprav = pripravPotvrzeniPlatby,
+} = {}) {
+  return sql.begin(async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(${ZAMEK_POTVRZENI}, hashtext(${String(kandidat.order_id)}))`;
+    const [k] = await najdiKPotvrzeniPlatby(tx, { now, orderId: kandidat.order_id });
+    if (!k) return { vysledek: 'preskoceno' };
+
+    const mena = k.currency || 'CZK';
+    const pokryti = await pokrytiZalohove(tx, { id: k.proforma_id, total_amount: k.total_amount, currency: mena });
+    if (!pokryti.pokryto) {
+      // Doplatek banka k zaplacené zálohovce sama nespáruje (najdiDokladKPlatbe
+      // bere jen nezaplacené doklady): push říká, že ho musí spárovat obsluha.
+      const doDne = ceskeDatum(pridejDny(jenDatum(k.paid_date), NEJSTARSI_DNI));
+      const text = `#${k.order_number}: platby pokryly ${castkaProZakaznika(pokryti.zaplaceno, mena)} z ${castkaProZakaznika(pokryti.castka, mena)}. `
+        + `Potvrzení platby zákazníkovi neodešlo, odejde samo, až doplatek spárujete v Bance (nejpozději ${doDne}).`;
+      const oznamit = await zapisOznameni(tx, `nizsi:${k.order_id}`, text);
+      return {
+        vysledek: 'nizsi', zaplaceno: pokryti.zaplaceno, castka: pokryti.castka,
+        oznameni: oznamit ? { title: 'Platba nepokryla zálohovou fakturu', body: text } : null,
+      };
+    }
+
+    const pokus = Number(k.pokusu ?? 0) + 1;
+    const zapis = (stav, { pokusu = pokus, chyba = '', resendId = '' } = {}) => tx`
+      INSERT INTO potvrzeni_plateb (order_id, shop_id, proforma_id, email, stav, pokusu, chyba, resend_id, posledni_pokus_at, odeslano_at)
+      VALUES (${k.order_id}, ${k.shop_id}, ${k.proforma_id}, ${k.email}, ${stav}, ${pokusu}, ${String(chyba).slice(0, 500)},
+              ${resendId}, ${now}, ${stav === 'odeslano' ? now : null})
+      ON CONFLICT (order_id) DO UPDATE SET
+        proforma_id = EXCLUDED.proforma_id, email = EXCLUDED.email, stav = EXCLUDED.stav, pokusu = EXCLUDED.pokusu,
+        chyba = EXCLUDED.chyba, resend_id = EXCLUDED.resend_id, posledni_pokus_at = EXCLUDED.posledni_pokus_at,
+        odeslano_at = EXCLUDED.odeslano_at`;
+
+    try {
+      const spatna = neplatnaAdresa(k.email);
+      if (spatna) throw Object.assign(new Error(`Neplatná adresa zákazníka: ${spatna}`), { trvala: true });
+      // Příprava ve vlastním savepointu: chyba dotazu nesmí shodit transakci,
+      // která pak zapisuje výsledek.
+      const zprava = await tx.savepoint((sp) => priprav(sp, k.order_id, k.proforma_id));
+      const odpoved = await odeslat({ ...zprava, idempotencyKey: klicIdempotence(k.order_id) });
+      await zapis('odeslano', { resendId: String(odpoved?.resendId ?? '') });
+      return { vysledek: 'odeslano' };
+    } catch (err) {
+      const chyba = err?.message || 'neznámá chyba';
+      const pokusu = jeTrvalaChyba(err) ? MAX_POKUSU : Math.min(pokus, MAX_POKUSU);
+      await zapis('chyba', { pokusu, chyba });
+      const posledni = pokusu >= MAX_POKUSU;
+      const text = `#${k.order_number}: ${chyba}`;
+      const oznamit = posledni && await zapisOznameni(tx, `chyba:${k.order_id}`, text);
+      return {
+        vysledek: 'chyba', chyba, posledni,
+        oznameni: oznamit ? { title: 'Potvrzení platby neodešlo', body: text } : null,
+      };
+    }
+  });
+}
+
+/**
+ * Projde objednávky k potvrzení (s `orderId` jen tu jednu) a pošle e-maily,
+ * nejvýš DAVKA pokusů. Push obsluze e-shopu (bez jména zákazníka) při
+ * nedoplatku a po posledním neúspěchu. Závislosti jdou podstrčit v testech.
+ * Vrací pole { orderId, orderNumber, vysledek, chyba? }.
+ */
+export async function potvrdPlatby(sql, log, {
+  orderId = null, shopId = null, now = new Date(),
+  odeslat = sendPaymentReceivedEmail, priprav = pripravPotvrzeniPlatby, notify = sendPushToAll,
+} = {}) {
+  const kandidati = await najdiKPotvrzeniPlatby(sql, { now, orderId, shopId });
+  const vysledky = [];
+  let pokusu = 0;
+  for (const k of kandidati) {
+    if (pokusu >= DAVKA) break;
+    const zaklad = { orderId: k.order_id, orderNumber: k.order_number };
+    let v;
+    try {
+      v = await odesliPotvrzeniPlatby(sql, k, { now, odeslat, priprav });
+    } catch (err) {
+      log?.error?.({ err, orderId: k.order_id }, 'Potvrzení přijaté platby se nepodařilo zpracovat');
+      vysledky.push({ ...zaklad, vysledek: 'chyba', chyba: err?.message || 'neznámá chyba' });
+      continue;
+    }
+    if (v.vysledek === 'odeslano' || v.vysledek === 'chyba') pokusu += 1;
+    if (v.vysledek === 'odeslano') log?.info?.({ order: k.order_number }, 'Potvrzení přijaté platby odesláno');
+    if (v.vysledek === 'chyba') {
+      log?.[v.posledni ? 'error' : 'warn']?.({ order: k.order_number, chyba: v.chyba, posledni: v.posledni }, 'Potvrzení přijaté platby neodešlo');
+    }
+    if (v.oznameni) {
+      try {
+        await notify({ ...v.oznameni, url: `/ucetnictvi/objednavky/${encodeURIComponent(k.order_id)}` }, UDALOST, { shopId: k.shop_id });
+      } catch (err) {
+        log?.warn?.({ err, orderId: k.order_id }, 'Push o potvrzení platby neodešel');
+      }
+    }
+    vysledky.push({ ...zaklad, vysledek: v.vysledek, ...(v.chyba ? { chyba: v.chyba } : {}) });
+  }
+  return vysledky;
+}
+
+/**
+ * Bezpečné volání z háčku po zaplacení: chyba jde jen do logu, párování ani
+ * ostatní kroky po zaplacení nezastaví.
+ */
+export async function potvrdPlatbyBezChyby(sql, log, opts = {}) {
+  try {
+    return await potvrdPlatby(sql, log, opts);
+  } catch (err) {
+    log?.error?.({ err, orderId: opts.orderId ?? null }, 'Potvrzení přijatých plateb selhalo');
+    return [];
+  }
+}
+
+/** Záznam potvrzení k objednávce pro detail, nebo null. */
+export async function nactiPotvrzeniPlatby(sql, orderId) {
+  if (!orderId) return null;
+  const [r] = await sql`
+    SELECT stav, email, pokusu, chyba, resend_id, odeslano_at, posledni_pokus_at
+      FROM potvrzeni_plateb WHERE order_id = ${String(orderId)}`;
+  return r ?? null;
+}
+
+/**
+ * Řádek o potvrzení platby pro detail objednávky, nebo null. `potvrzeni` je
+ * záznam z nactiPotvrzeniPlatby. Objednávka z nabídky, karta a dobírka
+ * potvrzení nedostávají.
+ */
+export function popisPotvrzeniPlatby({ order, potvrzeni, zNabidky = false } = {}) {
+  if (!potvrzeni || zNabidky || order?.payment_method !== 'Bankovní převod') return null;
+  if (potvrzeni.stav === 'odeslano') {
+    const den = ceskeDatum(prazskeDatum(potvrzeni.odeslano_at ?? potvrzeni.posledni_pokus_at));
+    return { ton: 'ok', text: `Potvrzení platby odesláno ${den} na ${potvrzeni.email}.` };
+  }
+  const chyba = String(potvrzeni.chyba || 'neznámá chyba').replace(/\.\s*$/, '');
+  if (Number(potvrzeni.pokusu) < MAX_POKUSU) {
+    return { ton: 'varovani', text: `Potvrzení platby zatím neodešlo (${chyba}), zkusí se znovu.` };
+  }
+  return { ton: 'chyba', text: `Potvrzení platby neodešlo: ${chyba}. Samo se už nepošle.` };
+}

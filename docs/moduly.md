@@ -441,6 +441,40 @@ stejnou částkou od vystavení ji zastaví (push správcům: možná zaplaceno 
 Neúspěšné odeslání se znovu nezkouší (push). Náhled na jinou adresu bez zápisu:
 `scripts/nahled-pripominky-platby.js <číslo objednávky> <adresa>`.
 
+**Potvrzení přijaté platby** (`src/potvrzeni-platby.js`, požadavek majitele
+16. 12. 2026, migrace 094). Zákazník, který zaplatil převodem nebo QR platbou
+(z webu obojí přichází jako „Bankovní převod“), dostane od e-shopu jednou
+e-mail „Platbu za objednávku #… jsme přijali“ (`potvrzeniPlatby()`
+v `src/email.js`): platba dorazila a objednávku začínáme vyřizovat, kolik
+a kdy bylo připsáno, souhrn položek a věta, že fakturu a číslo zásilky pošleme
+při předání dopravci. Bez přílohy a bez QR kódu, posílá se hned, i v noci.
+Zapíná se přepínačem e-shopu `shops.potvrzeni_platby` (Nastavení → Eshopy →
+Identita e-mailů, „Potvrzení přijaté platby“); migrace zapnula Dílnu
+a Toneráček. Jde jen k platbám, které One SEIL zapsal po posledním zapnutí
+(`okamzikZaplaceniSql` v `src/zaplaceni-zalohove.js` proti
+`shops.potvrzeni_platby_od`) a jejichž den úhrady zálohovky není starší než
+7 dní: nasazení ani zapnutí nerozešle e-maily ke starým objednávkám,
+dodatečně spárovaná nebo importovaná stará platba taky ne. Nedostanou ho
+karta, dobírka, objednávky ze schválených nabídek (po zaplacení mají rovnou
+fakturu „Děkujeme za platbu objednávky #…“), stornované, vyřízené, stavy
+platby kartou a objednávky bez e-mailu. Když platby zálohovku nepokryjí
+(`pokrytiZalohove`, rozdíl do 1 Kč), e-mail neodejde a obsluha dostane jeden
+push. Doplatek se k zaplacené zálohovce sám nespáruje (banka páruje jen
+nezaplacené doklady), až ho obsluha spáruje v Bance (do 7 dní od dne úhrady),
+e-mail odejde sám. Spouští ho háček po
+zaplacení (`poZaplaceniBezChyby` v `src/nabidky-po-zaplaceni.js`): ruční
+spárování a ruční stav Zaplacena hned, webhook banky a konec každého stažení
+z Fio pro všechny objednávky. Deník `potvrzeni_plateb` má jeden řádek na
+objednávku; odeslání drží advisory lock 52 004 na objednávku a pod ním vše
+ověří znovu, Resend dostane klíč idempotence `potvrzeni-platby/<id
+objednávky>` (obsah e-mailu je proto stálý). Chyba se zkusí znovu po 15
+a 30 minutách (při dalším stažení z Fio), trvalá chyba (neúplná identita
+e-shopu, neplatná adresa, data odmítnutá Resendem) končí hned; po posledním
+neúspěchu jeden push. Stav pro detail objednávky dává `nactiPotvrzeniPlatby`
+a `popisPotvrzeniPlatby` (odesláno, zkusí se znovu, neodešlo). Náhled na jinou
+adresu bez zápisu: `scripts/nahled-potvrzeni-platby.js <číslo objednávky>
+<adresa> [--soubory <adresář>] [--neodesilat]`.
+
 ### Lhůta pro daňový doklad
 
 Faktura k objednávce vzniká jen ručním vyřízením, ale povinnost přiznat daň
@@ -3715,10 +3749,11 @@ Dvě pravidla, na kterých to stojí:
   z administrace; prozrazenou cizí identitu vzít zpět nejde. Hlídá to jednak
   hrdlo `deliver()` v `src/email.js`, jednak CHECK constraint v migraci 030.
 
-Zákazníkovi e-shopu chodí ze Seilu tři e-maily: faktura po vyřízení objednávky
-(s sledovacím číslem), storno a upomínka. Všechny v identitě e-shopu a přes
-společnou šablonu v `src/email-templates.js`, která kopíruje tvar e-mailů
-z e-shopu – zákazník nemá poznat, který systém zprávu odeslal.
+Zákazníkovi e-shopu chodí ze Seilu tyto e-maily k objednávce: faktura po
+vyřízení objednávky (se sledovacím číslem), připomínka platby převodem,
+potvrzení přijaté platby převodem, storno a upomínka. Všechny v identitě
+e-shopu a přes společnou šablonu v `src/email-templates.js`, která kopíruje
+tvar e-mailů z e-shopu – zákazník nemá poznat, který systém zprávu odeslal.
 
 Upomínka má u zákazníka e-shopu mírnější dvoustupňový text. Předžalobní výzva
 spotřebiteli kvůli neuhrazené záloze za toner je právně neobratná; nezaplacená
@@ -3739,6 +3774,14 @@ Tiká každých 5 minut (poprvé 2 min po startu), posílá 9–20 h pražského
 Pravidla viz *Faktury → Hlídání splatnosti a upomínky*. Odeslání drží advisory
 lock na id zálohovky a pod ním znovu ověří, že připomínka ještě neodešla, takže
 dva kontejnery při nasazení nepošlou dvě.
+
+### Potvrzení přijaté platby (`src/potvrzeni-platby.js`)
+Vlastní plánovač nemá: běží v háčku po zaplacení (`poZaplaceniBezChyby`), tedy
+na konci každého stažení z Fio (à 10 minut, poprvé 45 s po startu) pro všechny
+objednávky, po webhooku banky a hned po ručním spárování nebo ručním stavu
+Zaplacena. Bez časového okna, nejvýš 20 pokusů o odeslání za průchod. Advisory
+lock 52 004 na objednávku, opakování po chybě dožene další stažení z Fio.
+Pravidla viz *Faktury → Hlídání splatnosti a upomínky*.
 
 ### Rozesílky a e-mail po objednávce (`src/rozesilky.js`, `src/email-po-objednavce.js`)
 Rozesílky: tik každou minutu (poprvé minutu po startu) dožene příjemce ve

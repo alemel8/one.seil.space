@@ -20,6 +20,12 @@ import { strankovani } from '../src/strankovani.js';
 import { lokalniDatabaze } from './pomocnici/server.js';
 import { vykresliStranku } from './pomocnici/render.js';
 
+// Konec každého stažení spouští háček po zaplacení i s potvrzením přijaté
+// platby zákazníkovi (src/potvrzeni-platby.js). Odeslání ani push v procesu
+// testu nesmí nikam dojít: bez klíče Resendu a s podstrčenou poštou.
+delete process.env.RESEND_API_KEY;
+const BEZ_POSTY = { notify: async () => {}, odeslatPotvrzeni: async () => ({ subject: '', resendId: '' }) };
+
 const TOKEN = 'a'.repeat(32) + crypto.randomBytes(16).toString('hex');
 
 /** Sloupec v JSON Fio: { value, name, id }. */
@@ -463,7 +469,7 @@ describe('uložení a párování v databázi', { skip: !process.env.DATABASE_UR
     const nesmi = [];
     for (const v of [vs.stary, vs.csv, vs.rucni, vs.clovek]) nesmi.push(await faktura({ number: v }));
 
-    const { vysledky, dodatecne } = await stahniZFio(sql, { tokeny: [], now });
+    const { vysledky, dodatecne } = await stahniZFio(sql, { tokeny: [], now, poZaplaceni: BEZ_POSTY });
     assert.deepEqual(vysledky, []);
     assert.ok(dodatecne >= 2, `dodatečně ${dodatecne}`);
     const odkaz = async (ext) => (await sql`SELECT id, matched_invoice_id FROM accounting_bank_transactions WHERE external_id = ${ext}`)[0];
@@ -485,7 +491,7 @@ describe('uložení a párování v databázi', { skip: !process.env.DATABASE_UR
     const vypisUctu = (transakce) => vypis(transakce, { accountId: ucetCislo, bankId: '2010' });
     let odpoved = () => ({ json: vypisUctu([]) });
     const { adresy, fetchImpl } = falesnyFetch((url) => odpoved(url));
-    const stahni = (now, token = TOKEN) => stahniZFio(sql, { tokeny: [token], now: new Date(now), fetchImpl });
+    const stahni = (now, token = TOKEN) => stahniZFio(sql, { tokeny: [token], now: new Date(now), fetchImpl, poZaplaceni: BEZ_POSTY });
     const stav = async (token = TOKEN) => (await sql`
       SELECT bank_account_id, stazeno_do::text AS stazeno_do, chyba, chyba_od, posledni_uspech_at, novych_celkem, sparovano_celkem
       FROM fio_stahovani WHERE token_otisk = ${otiskTokenu(token)}`)[0];

@@ -1,4 +1,6 @@
-// Co se děje po zaplacení zálohovky k objednávce ze schválené nabídky.
+// Co se děje po zaplacení zálohovky k objednávce: u objednávky ze schválené
+// nabídky faktura a odpis skladu, u běžné objednávky převodem potvrzení
+// platby zákazníkovi (bod 3 níž).
 // Jeden vstup pro všechny cesty, kterými se zálohovka stane zaplacenou:
 //
 //   - konec každého stažení z Fio (src/fio-banka.js), pro všechny
@@ -20,11 +22,18 @@
 //      objednávky a pošle „Objednat u dodavatele“, každou objednávku jen
 //      jednou, opakovaný požadavek nic nezdvojí. Úspěch zapíše
 //      nabidky.sklad_vyzadan_at. U dobírky se odpis žádá hned po schválení
-//      (src/nabidky-objednavka.js), další běhy tady jsou jen nový pokus.
-//   3. balík Zásilkovny po zaplacení převodem (podejBalikyPoZaplaceni
+//      (src/nabidky-objednavka.js), další běhy tady jsou jen nový pokus;
+//   3. e-mail zákazníkovi „Platbu za objednávku #… jsme přijali“
+//      (potvrdPlatbyBezChyby v src/potvrzeni-platby.js): běžná objednávka
+//      převodem nebo QR platbou u e-shopu se zapnutým přepínačem
+//      shops.potvrzeni_platby, jen platby zapsané po zapnutí. Objednávky
+//      z nabídek ne, ty mají fakturu z bodu 1. Vlastní try/catch, chyba
+//      nezastaví ostatní body ani naopak;
+//   4. balík Zásilkovny po zaplacení převodem (podejBalikyPoZaplaceni
 //      v src/balik-po-zaplaceni.js) pro všechny objednávky e-shopů se
 //      zapnutým přepínačem, ne jen z nabídek; samostatný krok v
-//      poZaplaceniBezChyby (balikyPoZaplaceni), až po faktuře.
+//      poZaplaceniBezChyby (balikyPoZaplaceni), až po faktuře a potvrzení
+//      platby, ať e-mail zákazníkovi na web e-shopu nečeká.
 //
 // Když platby nepokryjí zálohovku, faktura nevznikne a objednávka nejde do
 // skladu (podminka v src/expedice.js hlídá zaplaceno_at). Obsluha dostane
@@ -40,6 +49,7 @@ import { PSEUDO_SKU, pozadejEshopOOdpisSkladu } from './expedice.js';
 import { zapisUdalostNabidky } from './nabidky.js';
 import { podZamkemObjednavky, vystavFakturuPoZaplaceni } from './vyrizeni-objednavky.js';
 import { podejBalikyPoZaplaceni } from './balik-po-zaplaceni.js';
+import { potvrdPlatbyBezChyby } from './potvrzeni-platby.js';
 
 const kc = (n) => `${Number(n || 0).toLocaleString('cs-CZ')} Kč`;
 
@@ -278,9 +288,10 @@ export async function poZruseniParovani(sql, log, invoiceId, { uzivatelId = null
 
 /**
  * Bezpečné volání z míst, kde zálohovka mohla zaplacenou právě stát
- * (párování, ruční stav, stažení z banky): chyba jde jen do logu. Vrací
- * pole faktur ze zpracujZaplaceneNabidky. Balík po zaplacení je další
- * krok (balikyPoZaplaceni), volby `baliky`, `pozadejBalik` viz tam.
+ * (párování, ruční stav, stažení z banky): chyba jde jen do logu. Vrací pole
+ * faktur ze zpracujZaplaceneNabidky. Další kroky: potvrzení platby
+ * (`odeslatPotvrzeni` podstrčí odeslání v testech) a balík po zaplacení
+ * (balikyPoZaplaceni, volby `baliky`, `pozadejBalik` viz tam).
  */
 export async function poZaplaceniBezChyby(sql, log, opts = {}) {
   let faktury = [];
@@ -289,6 +300,15 @@ export async function poZaplaceniBezChyby(sql, log, opts = {}) {
   } catch (err) {
     log?.error?.({ err, orderId: opts.orderId ?? null }, 'Zpracování zaplacených nabídek selhalo');
   }
+  // Potvrzení přijaté platby zákazníkovi (bod 3 v hlavičce), nezávisle na nabídkách.
+  try {
+    await potvrdPlatbyBezChyby(sql, log, {
+      orderId: opts.orderId ?? null, now: opts.now, notify: opts.notify, odeslat: opts.odeslatPotvrzeni,
+    });
+  } catch (err) {
+    log?.error?.({ err, orderId: opts.orderId ?? null }, 'Potvrzení přijaté platby selhalo');
+  }
+  // Balík Zásilkovny po zaplacení (bod 4), až po faktuře a potvrzení platby.
   await balikyPoZaplaceni(sql, log, opts);
   return faktury;
 }

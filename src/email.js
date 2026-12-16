@@ -106,7 +106,15 @@ function holaAdresa(adresa) {
   return (String(adresa).match(/<([^>]*)>/)?.[1] ?? String(adresa)).trim().toLowerCase();
 }
 
-async function deliver({ audience, from, replyTo, to, bcc: skrytaKopie, subject, html, text, headers, attachments }) {
+/**
+ * `idempotencyKey` (volitelný) jde Resendu jako hlavička Idempotency-Key:
+ * opakované odeslání se stejným klíčem a stejným obsahem do 24 hodin Resend
+ * podruhé nepošle, vrátí původní odpověď. Smí ho dát jen e-mail se stálým
+ * obsahem (bez „teď“), jinak Resend opakování se změněným tělem odmítne.
+ * Chyba z Resendu nese `resendName` a `statusCode` (třeba 'validation_error'
+ * u neplatné adresy), ať volající rozliší trvalou chybu od přechodné.
+ */
+async function deliver({ audience, from, replyTo, to, bcc: skrytaKopie, subject, html, text, headers, attachments, idempotencyKey }) {
   if (audience === 'customer' && /@seil\.cz>?\s*$/i.test(from)) {
     throw new Error(`Zákaznický e-mail se pokusil odejít z firemní adresy: ${from}`);
   }
@@ -133,9 +141,13 @@ async function deliver({ audience, from, replyTo, to, bcc: skrytaKopie, subject,
     ...(attachments ? { attachments } : {}),
     ...(text ? { text } : {}),
     ...(headers ? { headers } : {}),
-  });
+  }, idempotencyKey ? { idempotencyKey } : undefined);
 
-  if (error) throw new Error(`Resend error: ${error.message}`);
+  if (error) {
+    throw Object.assign(new Error(`Resend error: ${error.message}`), {
+      resendName: error.name ?? null, statusCode: error.statusCode ?? null,
+    });
+  }
   // Ranní expedice si id zprávy ukládá k běhu – bez něj nejde dohledat,
   // co přesně skladu odešlo.
   return data?.id ?? '';
@@ -185,11 +197,17 @@ export function qrPaymentImageUrl(brand, { iban, amount, variableSymbol, message
 
 // ── Storno objednávky ────────────────────────────────────────
 //
-// Jediný stavový e-mail, který zbyl. „Objednávka se zpracovává" duplikovala
-// děkovný e-mail z e-shopu – a přicházela z druhé identity o pár minut
-// později, což byla ta nejviditelnější stopa „dva systémy". Větev
-// „Vyřízena" byla nedosažitelná (volající ten stav přeskakuje), protože
-// vyřízení hlásí sendInvoiceEmail spolu s fakturou a sledovacím číslem.
+// Jediný e-mail, který posílá ruční změna stavu objednávky. „Objednávka se
+// zpracovává" duplikovala děkovný e-mail z e-shopu – a přicházela z druhé
+// identity o pár minut později, což byla ta nejviditelnější stopa „dva
+// systémy". Větev „Vyřízena" byla nedosažitelná (volající ten stav
+// přeskakuje), protože vyřízení hlásí sendInvoiceEmail spolu s fakturou
+// a sledovacím číslem.
+//
+// Od 16. 12. 2026 posílá One SEIL ještě potvrzení přijaté platby převodem
+// (potvrzeniPlatby() níž, src/potvrzeni-platby.js). Nezdvojuje děkovný
+// e-mail webu: jde jen k převodu a QR platbě, až když peníze dorazí, a nese
+// jen to, co web nemůže vědět (platba je na účtu, objednávka se vyřizuje).
 
 export async function sendOrderCancelledEmail({ brand, issuer, orderNumber, email, customerName }) {
   // Bez značky raději neposlat než poslat od cizí firmy – viz deliver().
@@ -374,6 +392,32 @@ export function castkaProZakaznika(amount, currency) {
 }
 
 /**
+ * Blok „Vaše objednávka“: položky s množstvím a cenou a řádek Celkem.
+ * Sdílí ho připomínka platby i potvrzení přijaté platby. `items` jsou řádky
+ * shop_order_items (název, množství, cena za kus), `celkem` částka zálohovky.
+ *
+ * Název vlevo, cena vpravo: infoRow() má popisek v úzkém sloupci a dlouhý
+ * název příze by se v něm lámal po slovech.
+ */
+function souhrnObjednavky(items, celkem, mena) {
+  const radky = items.map((i) => {
+    const ks = Number(i.quantity);
+    return `<tr>
+    <td style="padding:4px 12px 4px 0;font-size:13px;color:#18181b">${esc(i.name)}${ks > 1 ? ` <span style="color:#71717a">× ${ks}</span>` : ''}</td>
+    <td style="padding:4px 0;font-size:13px;color:#18181b;text-align:right;white-space:nowrap">${castkaProZakaznika(Number(i.price) * ks, mena)}</td>
+  </tr>`;
+  }).join('');
+  const radekCelkem = `<tr>
+    <td style="padding:10px 12px 0 0;font-size:14px;font-weight:700;color:#18181b;border-top:1px solid #e4e4e7">Celkem</td>
+    <td style="padding:10px 0 0;font-size:14px;font-weight:700;color:#18181b;text-align:right;white-space:nowrap;border-top:1px solid #e4e4e7">${castkaProZakaznika(celkem, mena)}</td>
+  </tr>`;
+  return `<div style="background:#f4f4f5;border-radius:10px;padding:16px 20px;margin-bottom:20px">
+          ${sectionLabel('Vaše objednávka')}
+          <table cellpadding="0" cellspacing="0" width="100%">${radky}${radekCelkem}</table>
+        </div>`;
+}
+
+/**
  * Předmět a HTML připomínky, bez odeslání: sdílí je odeslání
  * (sendPaymentReminderEmail) a náhled (scripts/nahled-pripominky-platby.js).
  * `items` jsou řádky shop_order_items (název, množství, cena za kus),
@@ -383,20 +427,6 @@ export function castkaProZakaznika(amount, currency) {
 export function pripominkaPlatby({ brand, issuer, order, items = [], proforma, paymentDetails, zNabidky = false }) {
   const subject = `Připomínka platby k objednávce #${order.order_number}`;
   const mena = proforma.currency || order.currency;
-
-  // Název vlevo, cena vpravo: infoRow() má popisek v úzkém sloupci a dlouhý
-  // název příze by se v něm lámal po slovech.
-  const radky = items.map((i) => {
-    const ks = Number(i.quantity);
-    return `<tr>
-    <td style="padding:4px 12px 4px 0;font-size:13px;color:#18181b">${esc(i.name)}${ks > 1 ? ` <span style="color:#71717a">× ${ks}</span>` : ''}</td>
-    <td style="padding:4px 0;font-size:13px;color:#18181b;text-align:right;white-space:nowrap">${castkaProZakaznika(Number(i.price) * ks, mena)}</td>
-  </tr>`;
-  }).join('');
-  const celkem = `<tr>
-    <td style="padding:10px 12px 0 0;font-size:14px;font-weight:700;color:#18181b;border-top:1px solid #e4e4e7">Celkem</td>
-    <td style="padding:10px 0 0;font-size:14px;font-weight:700;color:#18181b;text-align:right;white-space:nowrap;border-top:1px solid #e4e4e7">${castkaProZakaznika(proforma.total_amount, mena)}</td>
-  </tr>`;
 
   const payment = {
     ...paymentDetails,
@@ -426,10 +456,7 @@ export function pripominkaPlatby({ brand, issuer, order, items = [], proforma, p
           děkujeme za vaši objednávku č. <strong>${esc(order.order_number)}</strong>. Platba převodem nám k ní zatím nedorazila,
           proto vám posíláme platební údaje ještě jednou. ${zNabidky ? 'Jakmile platba dorazí, pustíme se do vaší zakázky.' : 'Jakmile peníze přijdou, objednávku vám připravíme k odeslání.'}
         </p>
-        <div style="background:#f4f4f5;border-radius:10px;padding:16px 20px;margin-bottom:20px">
-          ${sectionLabel('Vaše objednávka')}
-          <table cellpadding="0" cellspacing="0" width="100%">${radky}${celkem}</table>
-        </div>
+        ${souhrnObjednavky(items, proforma.total_amount, mena)}
         ${paymentBlock(payment)}
         <p style="font-size:14px;color:#475569;line-height:1.6;margin:0 0 12px">
           Pokud jste už zaplatili, děkujeme a tuto zprávu prosím neberte v úvahu, platba a e-mail se nejspíš minuly.
@@ -462,6 +489,85 @@ export async function sendPaymentReminderEmail({ brand, email, pdfBuffer, subjec
     to: email, subject, html, attachments,
   });
   return { subject };
+}
+
+// ── Potvrzení přijaté platby ─────────────────────────────────
+//
+// Zákazník zaplatil převodem nebo QR platbou (v One SEIL obojí „Bankovní
+// převod“) a platba pokryla zálohovou fakturu (src/potvrzeni-platby.js).
+// Dřív se to dozvěděl až z e-mailu s fakturou při odeslání zásilky, a tak
+// volal. E-mail nesmí působit jako druhé potvrzení objednávky (viz storno
+// výš): jen že peníze dorazily, kolik a kdy, co si objednal a co bude dál.
+// Obsah je stálý (žádné „teď“): opakovaný pokus nese týž klíč idempotence
+// a Resend by změněné tělo odmítl.
+
+/**
+ * Předmět a HTML potvrzení přijaté platby, bez odeslání: sdílí je odeslání
+ * (sendPaymentReceivedEmail) a náhled (scripts/nahled-potvrzeni-platby.js).
+ * `items` jsou řádky shop_order_items, `proforma` zaplacená zálohová faktura
+ * (číslo, částka, měna), `denPlatby` den připsání na účet (sloupec DATE nebo
+ * „YYYY-MM-DD“).
+ */
+export function potvrzeniPlatby({ brand, issuer, order, items = [], proforma, denPlatby }) {
+  const subject = `Platbu za objednávku #${order.order_number} jsme přijali`;
+  const mena = proforma.currency || order.currency;
+  const den = ceskeDatum(denPlatby);
+  const radky = [
+    infoRow('Objednávka', `#${esc(order.order_number)}`),
+    infoRow('Zaplaceno', `<strong>${esc(castkaProZakaznika(proforma.total_amount, mena))}</strong>`),
+    den ? infoRow('Připsáno na účet', den) : '',
+  ].join('');
+
+  // Odpověď dojde jen s adresou pro odpovědi (brandReplyTo), jinak by šla
+  // na noreply odesílatele.
+  const kontakt = brand.support_email
+    ? `<a href="mailto:${esc(brand.support_email)}" style="color:${brand.color_primary};text-decoration:none">${esc(brand.support_email)}</a>`
+    : '';
+  const dotaz = kontakt
+    ? `Máte dotaz? Napište nám na ${kontakt}, nebo stačí odpovědět na tento e-mail.`
+    : brandReplyTo(brand) ? 'Máte dotaz? Stačí odpovědět na tento e-mail.' : '';
+
+  const html = emailShell({
+    brand, issuer, title: subject,
+    bannerHtml: banner({
+      tone: 'green', icon: '✅',
+      title: 'Platba přijata',
+      subtitle: `Objednávka #${order.order_number}`,
+    }),
+    body: `
+        <p style="font-size:15px;color:#334155;margin:0 0 16px">Dobrý den,</p>
+        <p style="font-size:14px;color:#475569;line-height:1.6;margin:0 0 20px">
+          děkujeme, vaše platba za objednávku č. <strong>${esc(order.order_number)}</strong> k nám dorazila. Objednávku teď začínáme vyřizovat.
+        </p>
+        ${infoBlock('Platba', radky)}
+        ${items.length ? souhrnObjednavky(items, proforma.total_amount, mena) : ''}
+        <p style="font-size:14px;color:#475569;line-height:1.6;margin:0 0 20px">
+          Jakmile zásilku předáme dopravci, pošleme vám e-mail s fakturou a číslem zásilky, podle kterého ji budete moct sledovat.
+        </p>
+        ${dotaz ? note(dotaz) : ''}`,
+  });
+
+  return { subject, html };
+}
+
+/**
+ * Odešle potvrzení přijaté platby zákazníkovi e-shopu. Bez značky e-shopu se
+ * neposílá, stejně jako storno a připomínka. `idempotencyKey` jde Resendu
+ * (deliver): opakovaný pokus po chybě zákazníkovi nepošle druhý e-mail,
+ * kdyby první Resend přece jen přijal. Bez přílohy a bez QR kódu, skrytá
+ * kopie jen EMAIL_BCC jako u ostatní zákaznické pošty. Náhled posílá jiný
+ * předmět a klíč nedává. Vrací { subject, resendId }.
+ */
+export async function sendPaymentReceivedEmail({ brand, email, subject: jinyPredmet, idempotencyKey, ...zprava }) {
+  if (!brand) throw new Error(`Objednávka #${zprava.order?.order_number} nemá značku e-shopu, potvrzení platby se neodesílá`);
+  const { html, ...vychozi } = potvrzeniPlatby({ brand, ...zprava });
+  // Jiný předmět jen pro náhled („NÁHLED – …“), zákazník dostane výchozí.
+  const subject = jinyPredmet || vychozi.subject;
+  const resendId = await deliver({
+    audience: 'customer', from: brandSender(brand), replyTo: brandReplyTo(brand),
+    to: email, subject, html, idempotencyKey,
+  });
+  return { subject, resendId };
 }
 
 // ── Faktury ──────────────────────────────────────────────────

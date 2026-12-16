@@ -238,8 +238,32 @@ Registrované e-shopy.
 | `dodavatel_crm_company_id` | TEXT → crm_companies, SET NULL | Dodavatel zboží: nová vydaná objednávka zboží pro e-shop ho převezme (Nastavení → Eshopy → Základní). Migrace 080 vyplnila Dílně firmu s IČO 18383254 (VLNA - HEP) a Toneráčku 01546449 (TOP Distribution), pokud v CRM byla |
 | `expedice_objednavka` | BOOLEAN | Ke každé expedici do skladu vznikne vydaná objednávka zboží dodavateli (Nastavení → Eshopy → Expedice do skladu); výchozí `FALSE`, migrace 082 zapnula Toneráček. Při `FALSE` objednává e-shop zboží sám: objednávka v otevřené vydané objednávce zboží (Rozpracovaná, Objednaná) je Objednáno do skladu a expedice ji nepošle |
 | `odhlaseni_na_webu` | BOOLEAN | Web e-shopu má stránku `/odhlaseni` a jednoklik `/api/odhlaseni`; bez toho nejde spustit rozesílku ani zapnout e-mail po objednávce a už zapnutý se neposílá (Nastavení → Eshopy → Identita e-mailů). Výchozí `FALSE`, migrace 089 zapnula jen Dílnu |
+| `potvrzeni_platby` | BOOLEAN | Zákazník dostane e-mail, že platba převodem (i QR) dorazila a objednávku začínáme vyřizovat (`src/potvrzeni-platby.js`, Nastavení → Eshopy → Identita e-mailů). Výchozí `FALSE`, migrace 094 zapnula Dílnu a Toneráček |
+| `potvrzeni_platby_od` | TIMESTAMPTZ | Poslední zapnutí potvrzení platby (jen přepnutí z vypnuto na zapnuto, vypnutí hodnotu nechá): potvrzení jde jen k platbám, které One SEIL zapsal potom. NULL = nikdy nezapnuto (migrace 094) |
 | `balik_po_zaplaceni` | BOOLEAN | Balík Zásilkovny hned po přijetí platby převodem nebo QR (`src/balik-po-zaplaceni.js`, Nastavení → Eshopy → Expedice do skladu); nezávisí na `warehouse_email`. Výchozí `FALSE`, migrace 095 zapnula Toneráček (od nasazení) a Dílnu Vlněnku (od 16. 12. 2026 13:33, jednorázového podání balíků) |
 | `balik_po_zaplaceni_od` | TIMESTAMPTZ | Kdy se přepínač naposledy zapnul: automat bere jen platby zapsané od té chvíle (`okamzikZaplaceniSql`), starší podá obsluha ikonou na detailu objednávky (migrace 095) |
+
+### `potvrzeni_plateb`
+Deník potvrzení přijaté platby zákazníkovi (migrace 094, `src/potvrzeni-platby.js`).
+Jeden řádek na objednávku, takže nejvýš jedno potvrzení; bez vlastního `id`.
+Zrušené párování ani storno řádek nemažou.
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `order_id` | TEXT PK → shop_orders (CASCADE) | |
+| `shop_id` | INT → shops | |
+| `proforma_id` | TEXT → accounting_invoices (SET NULL) | Zálohovka, jejíž platbu e-mail potvrdil |
+| `email` | TEXT | Adresa, na kterou šel (poslední) pokus |
+| `stav` | TEXT | `odeslano` / `chyba` (CHECK) |
+| `pokusu` | SMALLINT | Kolik pokusů proběhlo; chyba se zkouší znovu po 15 a 30 minutách, nejvýš 3. Trvalá chyba (neúplná identita e-shopu, neplatná adresa) se zapíše rovnou se 3 |
+| `chyba` | TEXT | Důvod posledního neúspěchu, po úspěchu prázdný |
+| `resend_id` | TEXT | Id zprávy z Resendu; prázdné bez `RESEND_API_KEY` (vývoj) |
+| `posledni_pokus_at`, `odeslano_at` | TIMESTAMPTZ | Poslední pokus a úspěšné odeslání |
+| `created_at` | TIMESTAMPTZ | |
+
+Push obsluze (nedoplatek, poslední neúspěch) se nedvojí přes `notification_log`
+(`event_type` `potvrzeni_platby`, klíč `nizsi:<id objednávky>` nebo
+`chyba:<id objednávky>`).
 
 ### `eshop_api_keys`
 Klíče pro `/api/eshop/*` (migrace 040). Klíč určuje e-shop; ukládá se jen
