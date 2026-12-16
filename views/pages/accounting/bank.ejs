@@ -24,7 +24,9 @@
       <% if (ucet.id !== ucty[0].id) { %><input type="hidden" name="ucet" value="<%= ucet.id %>"><% } %>
       <button type="submit" class="btn btn-outline">Stáhnout z Fio</button>
     </form>
+    <button type="button" class="btn btn-outline" data-modal-open="modalHistorie">Doplnit starší pohyby</button>
     <% } %>
+    <a href="/ucetnictvi/banka/zpetna-likvidace" class="btn btn-outline" data-zpetna-likvidace>Zpětná likvidace</a>
     <button class="btn btn-primary" data-modal-open="modalCreateTransaction">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
       Nová transakce
@@ -46,6 +48,25 @@
   </div>
   <% } else if (fioVysledek.stav === 'pockat') { %>
   <div class="hlaska hlaska-info" role="status">Fio dovolí stáhnout jednou za 30 sekund a před chvílí se stahovalo. Zkuste to za půl minuty.</div>
+  <% } %>
+<% } %>
+
+<% if (locals.historie) { const datumOd = historie.od.split('-').reverse().map(Number).join('. '); %>
+  <% if (historie.stav === 'ok') { %>
+  <div class="hlaska hlaska-ok" role="status" data-historie="ok">
+    <% if (historie.nove) { %>
+      Z Fio <%= historie.nove === 1 ? 'se doplnil' : (historie.nove <= 4 ? 'se doplnily' : 'se doplnilo') %> <%= tvar(historie.nove, 'starší pohyb', 'starší pohyby', 'starších pohybů') %> od <%= datumOd %>. Pohyby se jen uložily, s doklady je spárujte ve <a href="/ucetnictvi/banka/zpetna-likvidace">zpětné likvidaci</a>.
+    <% } else { %>Od <%= datumOd %> nepřibyl žádný pohyb, všechny už v One SEIL jsou.<% } %>
+  </div>
+  <% } else if (historie.stav === 'odemknout') { %>
+  <div class="hlaska hlaska-varovani" role="alert" data-historie="odemknout">
+    Fio odmítlo vydat pohyby starší 90 dní. V internetovém bankovnictví Fio otevřete Nastavení → API, u tokenů dočasně povolte přístup ke starším pohybům (platí 10 minut) a pak to zkuste znovu.
+    <% if (historie.nove) { %>Z ostatních tokenů <%= historie.nove === 1 ? 'se doplnil' : (historie.nove <= 4 ? 'se doplnily' : 'se doplnilo') %> <%= tvar(historie.nove, 'pohyb', 'pohyby', 'pohybů') %>.<% } %>
+  </div>
+  <% } else if (historie.stav === 'pockat') { %>
+  <div class="hlaska hlaska-info" role="status" data-historie="pockat">Z Fio se právě stahuje. Zkuste to za půl minuty.</div>
+  <% } else { %>
+  <div class="hlaska hlaska-chyba" role="alert" data-historie="chyba" style="overflow-wrap:anywhere;">Starší pohyby se nedoplnily: <%= historie.zprava || 'neznámá chyba' %></div>
   <% } %>
 <% } %>
 
@@ -219,6 +240,35 @@
     </form>
   </div>
 </div>
+
+<% if (fio.zapnuto) { %>
+<!-- Modal: Doplnit starší pohyby z Fio (doplnHistorii v src/fio-banka.js) -->
+<div class="modal-backdrop" id="modalHistorie">
+  <div class="modal modal-sm">
+    <div class="modal-header">
+      <h2 class="modal-title">Doplnit starší pohyby z Fio</h2>
+      <button type="button" class="modal-close" data-modal-close="modalHistorie" aria-label="Zavřít">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <form method="post" action="/ucetnictvi/banka/fio-historie" style="display:flex;flex-direction:column;min-height:0;">
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+        <p style="margin:0;font-size:13px;line-height:1.5;">Stáhne pohyby všech účtů s tokenem od zadaného dne do dneška. Co už v One SEIL je, se přeskočí. Pohyby se jen uloží, s doklady je pak spárujete ve zpětné likvidaci.</p>
+        <div class="hlaska hlaska-info" style="margin:0;">Pohyby starší 90 dní Fio vydá jen po odemčení: v internetovém bankovnictví Fio v Nastavení → API u každého tokenu dočasně povolte přístup ke starším pohybům. Odemčení platí 10 minut.</div>
+        <div class="form-group">
+          <label class="form-label" for="historieOd">Od</label>
+          <input type="date" name="od" id="historieOd" class="form-control" required value="<%= locals.HISTORIE_OD || '2026-01-01' %>">
+        </div>
+        <p class="form-hint" style="margin:0;">Stahování může trvat i minutu, Fio dovolí jeden dotaz tokenem za 30 sekund.</p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-modal-close="modalHistorie">Zrušit</button>
+        <button type="submit" class="btn btn-primary">Stáhnout</button>
+      </div>
+    </form>
+  </div>
+</div>
+<% } %>
 
 <!-- ── Modal: Zlikvidovat pohyb ── -->
 <div id="modalPair" class="modal-backdrop" data-navrat="<%= strany.aktualni %>">

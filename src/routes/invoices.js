@@ -1,6 +1,6 @@
 import { getDb, generateId } from '../db.js';
 import { renderInvoicePdf } from '../pdf.js';
-import { sendInvoiceEmail, sendReminderEmail, predmetFaktury } from '../email.js';
+import { sendInvoiceEmail, sendReminderEmail, sendSouhrnnaUpominka, predmetFaktury } from '../email.js';
 import { brandForShopId } from '../brand.js';
 import { buildPohodaXml } from '../pohoda.js';
 import { historiePredkontaci, najdiVzor } from '../pohoda-vzor.js';
@@ -20,7 +20,7 @@ import { parametr, strankovani, VELIKOSTI } from '../strankovani.js';
 import { bezpecnyNavrat } from '../navrat.js';
 import { zalozka } from '../zalozky.js';
 import { filtrDokladu, podminkyFiltru } from '../filtr-dokladu.js';
-import { nactiPodklady, vyberFakturacniEmail } from '../fakturacni-email.js';
+import { nactiPodklady, rozdelAdresy, vyberFakturacniEmail } from '../fakturacni-email.js';
 import { firmaPodleDic } from '../parovani-faktur.js';
 import { retezKObjednavce } from '../navazane-doklady.js';
 import { PODKLAD_STAVY } from '../hr.js';
@@ -396,6 +396,105 @@ export async function deliverReminder(sql, { invoice, email, level, reminderId =
   }
 }
 
+// ── Souhrnná a hromadná upomínka ─────────────────────────────
+//
+// Hromadné odeslání ze seznamu vydaných faktur: faktury po splatnosti se
+// seskupí podle příjemce (adresa a e-shop) a každý dostane jeden e-mail.
+// Jedna faktura jde stejnou cestou jako z detailu (deliverReminder), víc
+// faktur souhrnnou upomínkou se všemi PDF v příloze.
+
+/** Stupně upomínek z nastavení firmy, jinak výchozí 3, 14 a 30 dní (jako fronta). */
+const VYCHOZI_STUPNE = [{ level: 1, days: 3 }, { level: 2, days: 14 }, { level: 3, days: 30 }];
+
+export async function stupneUpominek(sql) {
+  const [company] = await sql`SELECT reminder_levels FROM company_settings LIMIT 1`;
+  return Array.isArray(company?.reminder_levels) && company.reminder_levels.length ? company.reminder_levels : VYCHOZI_STUPNE;
+}
+
+/** Nejvyšší dosažený stupeň podle dní po splatnosti, nejméně 1 (jako prepareReminders). */
+export function stupenPodleDni(dni, stupne = VYCHOZI_STUPNE) {
+  const dosazeny = stupne.filter(l => dni >= Number(l.days)).map(l => Number(l.level));
+  return Math.min(3, Math.max(1, ...dosazeny));
+}
+
+/** Klíč příjemce: e-shop a adresy bez ohledu na pořadí a velikost písmen. */
+export const klicPrijemce = (shopId, email) =>
+  `${shopId ?? ''}|${rozdelAdresy(email).map(a => a.toLowerCase()).sort().join(',')}`;
+
+/**
+ * Pošle jednu upomínku za víc faktur téhož příjemce a ke každé faktuře zapíše
+ * upomínku (invoice_reminders) i pokus (invoice_emails). Faktury mají mít
+ * stejný e-shop (shop_id). Chybu nevyhazuje, vrací { ok, error }.
+ */
+export async function deliverSouhrnnaUpominka(sql, { invoices, email, level, userId = null, log, now = new Date() }) {
+  const issuer = await getIssuer(sql);
+  const brand = await brandForShopId(invoices[0].shop_id);
+  const dnes = prazskeDatum(now);
+  let subject = `Upomínka k fakturám ${invoices.map(i => i.number).join(', ')}`;
+  try {
+    const faktury = [];
+    for (const invoice of [...invoices].sort((a, b) => String(a.due_date).localeCompare(String(b.due_date)))) {
+      const [ord] = await sql`SELECT order_number, payment_method FROM shop_orders WHERE id = ${invoice.order_id} LIMIT 1`;
+      const items = await sql`SELECT * FROM accounting_invoice_items WHERE invoice_id = ${invoice.id} ORDER BY id`;
+      const vs = paymentVs(invoice, ord?.order_number);
+      const pdfBuffer = await renderInvoicePdf({ invoice, items, issuer, vatSummary: calcVatSummary(items),
+        brand, vs, paymentMethod: ord?.payment_method });
+      faktury.push({ invoice, variableSymbol: vs, daysOverdue: daysOverdue(invoice.due_date, new Date(`${dnes}T12:00:00Z`)), pdfBuffer });
+    }
+    ({ subject } = await sendSouhrnnaUpominka({
+      faktury, issuer, brand, email, level,
+      paymentDetails: { bankAccount: issuer.bank_account || '', iban: issuer.iban || '' },
+    }));
+    for (const f of faktury) {
+      await sql`
+        INSERT INTO invoice_reminders (invoice_id, level, days_overdue, status, sent_at, sent_to)
+        VALUES (${f.invoice.id}, ${level}, ${f.daysOverdue}, 'odeslana', NOW(), ${email})
+        ON CONFLICT (invoice_id, level)
+        DO UPDATE SET status = 'odeslana', sent_at = NOW(), sent_to = ${email}
+      `;
+      await logInvoiceEmail(sql, { invoiceId: f.invoice.id, kind: 'upominka', level, email, subject, status: 'odeslano', userId });
+    }
+    return { ok: true };
+  } catch (err) {
+    log?.error({ err }, 'Chyba odeslání souhrnné upomínky');
+    for (const invoice of invoices) {
+      await logInvoiceEmail(sql, { invoiceId: invoice.id, kind: 'upominka', level, email, subject, status: 'chyba', error: err.message, userId });
+    }
+    return { ok: false, error: err.message };
+  }
+}
+
+/**
+ * Hromadné odeslání upomínek k vybraným fakturám. `uroven` je 'auto'
+ * (stupeň podle dní po splatnosti, u souhrnné nejvyšší z jejích faktur)
+ * nebo 1, 2, 3. Přeskočí faktury, které nejsou po splatnosti, dobírky
+ * (zákazník platí dopravci) a faktury bez e-mailu. Vrací počty pro hlášku.
+ */
+export async function odesliUpominkyHromadne(sql, { invoices, uroven = 'auto', userId = null, log }) {
+  const pocty = { emailu: 0, faktur: 0, preskoceno: 0, bezEmailu: 0, chyb: 0 };
+  const stupne = await stupneUpominek(sql);
+  const skupiny = new Map();
+  for (const invoice of invoices) {
+    const [ord] = invoice.order_id
+      ? await sql`SELECT payment_method FROM shop_orders WHERE id = ${invoice.order_id} LIMIT 1` : [];
+    if (invoice.status !== 'Po splatnosti' || ord?.payment_method === 'Dobírka') { pocty.preskoceno++; continue; }
+    const email = await resolveClientEmail(sql, invoice);
+    if (!email) { pocty.bezEmailu++; continue; }
+    const klic = klicPrijemce(invoice.shop_id, email);
+    if (!skupiny.has(klic)) skupiny.set(klic, { email, invoices: [] });
+    skupiny.get(klic).invoices.push(invoice);
+  }
+  const pevny = ['1', '2', '3'].includes(String(uroven)) ? Number(uroven) : null;
+  for (const { email, invoices: skupina } of skupiny.values()) {
+    const level = pevny ?? Math.max(...skupina.map(i => stupenPodleDni(daysOverdue(i.due_date), stupne)));
+    const vysledek = skupina.length === 1
+      ? await deliverReminder(sql, { invoice: skupina[0], email, level, userId, log })
+      : await deliverSouhrnnaUpominka(sql, { invoices: skupina, email, level, userId, log });
+    if (vysledek.ok) { pocty.emailu++; pocty.faktur += skupina.length; } else pocty.chyb++;
+  }
+  return pocty;
+}
+
 // ── Generování čísla z číselné řady ──────────────────────────
 
 // Výchozí číselná řada podle eshopu, ze kterého objednávka přišla
@@ -728,6 +827,9 @@ function vysledekMazani(request) {
     nesmazano: pocetZAdresy(request.query.nesmazano),
     mazatHromadne: Boolean(request.user?.can(pravo)),
     navrat: request.url,
+    // Hromadné upomínky (POST …/upominky-vybrane): počty pro hlášku.
+    upominky: request.query.upominky === '1' ? Object.fromEntries(
+      ['emailu', 'faktur', 'preskoceno', 'bezEmailu', 'chyb'].map(k => [k, pocetZAdresy(request.query[k])])) : null,
   };
 }
 
@@ -915,6 +1017,11 @@ export default async function invoicesRoutes(fastify) {
     const reminders  = await sql`
       SELECT * FROM invoice_reminders WHERE invoice_id = ${invoice.id} ORDER BY level
     `;
+    // Spárovaný pohyb z banky (karta jako u přijaté faktury), likvidace bankou
+    // jen s právem na Banku: okno i párování jsou na jejích adresách.
+    const [bankTx] = invoice.bank_transaction_id
+      ? await sql`SELECT * FROM accounting_bank_transactions WHERE id = ${invoice.bank_transaction_id}`
+      : [null];
     // Nezaplacená zálohovka objednávky z nabídky: stav Zaplacena hned vystaví
     // a odešle konečnou fakturu (src/nabidky-po-zaplaceni.js), formulář to řekne.
     const [poZaplaceni] = invoice.type === 'proforma' && invoice.order_id && invoice.status !== 'Zaplacena'
@@ -936,7 +1043,8 @@ export default async function invoicesRoutes(fastify) {
     return reply.view('pages/invoices/issued-detail.ejs', {
       pageTitle: `${invoice.type === 'proforma' ? 'Zálohová faktura' : 'Faktura'} ${invoice.number}`, currentPath: seznamVydanehoDokladu(invoice),
       user: request.user, invoice, items, vatSummary, STATUSES_ISSUED, order,
-      emailSent, emailError, emailLog, emailCelkem, reminders,
+      emailSent, emailError, emailLog, emailCelkem, reminders, bankTx,
+      likvidaceBankou: request.user.can('ucetnictvi.banka'),
       suggestedEmail: await resolveClientEmail(sql, invoice),
       formError: FORM_ERRORS[request.query.formError] || '',
       nelzeSmazat: PROC_NELZE_SMAZAT[await prekazkaSmazani(sql, invoice)] || null,
@@ -1255,6 +1363,24 @@ export default async function invoicesRoutes(fastify) {
     return back(result.ok ? '?emailSent=1' : '?emailError=1');
   });
 
+  // Hromadně odeslat upomínky k vybraným fakturám ze seznamu: jeden e-mail
+  // na příjemce (odesliUpominkyHromadne). Výsledek jde zpět do seznamu.
+  fastify.post('/ucetnictvi/vydane-faktury/upominky-vybrane', async (request, reply) => {
+    const ids = vybranaId(request.body);
+    const invoices = ids.length
+      ? await sql`SELECT * FROM accounting_invoices WHERE id = ANY(${ids}) AND type IN ('issued', 'proforma')
+                     AND ${vRozsahu(sql, request.user, sql`shop_id`)}`
+      : [];
+    const pocty = await odesliUpominkyHromadne(sql, {
+      invoices, uroven: parametr(request.body?.level) || 'auto', userId: request.user?.id, log: fastify.log,
+    });
+    const url = new URL(bezpecnyNavrat(request.body?.navrat, '/ucetnictvi/vydane-faktury'), 'http://seznam.invalid');
+    for (const k of ['upominky', 'emailu', 'faktur', 'preskoceno', 'bezEmailu', 'chyb', 'smazano', 'nesmazano']) url.searchParams.delete(k);
+    url.searchParams.set('upominky', '1');
+    for (const [k, v] of Object.entries(pocty)) if (v) url.searchParams.set(k, String(v));
+    return reply.redirect(url.pathname + url.search);
+  });
+
   // ══════════════════════════════════════════════════════════
   // UPOMÍNKY
   // ══════════════════════════════════════════════════════════
@@ -1403,6 +1529,7 @@ export default async function invoicesRoutes(fastify) {
     return reply.view('pages/invoices/received-detail.ejs', {
       pageTitle: `Přijatá ${invoice.internal_number || invoice.number}`, currentPath: '/ucetnictvi/prijate-faktury',
       user: request.user, invoice, bankTx, STATUSES_RECEIVED, vzorPohody, projekty, prijemky, firmaDodavatele,
+      likvidaceBankou: request.user.can('ucetnictvi.banka'),
       smiObjednavky, nakupy, kandidatiNakupu, polozkyFaktury, srovnaniNakupu, penize,
       vsechnyEshopy, eshopy: eshopyVRozsahu(request.user, vsechnyEshopy), bezEshopuLze: !jeOmezeny(request.user),
       saved: request.query.saved === '1',

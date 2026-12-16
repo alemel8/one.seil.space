@@ -81,7 +81,7 @@ export function klicVs(vs) {
  * mezitím zmizel (sloupec `transaction_date` je NOT NULL).
  */
 export async function zaplatDokladPohybem(sql, { docId, txId, now = new Date() }) {
-  await sql`
+  const zaplacene = await sql`
     UPDATE accounting_invoices
     SET status = 'Zaplacena',
         paid_date = COALESCE(
@@ -90,7 +90,13 @@ export async function zaplatDokladPohybem(sql, { docId, txId, now = new Date() }
         ),
         bank_transaction_id = ${txId}, modified_at = NOW()
     WHERE id = ${docId} AND status != 'Zaplacena'
+    RETURNING id
   `;
+  // Zaplacená faktura nemá v Upomínkách co čekat na odeslání. Odeslané
+  // upomínky zůstávají v historii.
+  if (zaplacene.length) {
+    await sql`UPDATE invoice_reminders SET status = 'zrusena' WHERE invoice_id = ${docId} AND status = 'ceka'`;
+  }
 }
 
 /**
@@ -218,8 +224,13 @@ export async function sparujNezlikvidovane(sql, { now = new Date() } = {}) {
  *
  * Každý pohyb ve vlastní databázové transakci: vložení, spárování a zaplacení
  * dokladu buď proběhnou celé, nebo vůbec. Vrací { imported, skipped, matched }.
+ *
+ * Doplnění starých pohybů z Fio (doplnHistorii v src/fio-banka.js) posílá
+ * `parovat: false` a `importId`: staré pohyby se jen uloží jako import
+ * a spárují se až po kontrole v návrhu zpětné likvidace
+ * (src/zpetna-likvidace.js), dodatečné párování je s importem nebudí.
  */
-export async function ulozPohyby(sql, { bankAccountId, pohyby }) {
+export async function ulozPohyby(sql, { bankAccountId, pohyby, parovat = true, importId = null }) {
   let imported = 0, skipped = 0, matched = 0;
 
   for (const p of pohyby) {
@@ -230,12 +241,12 @@ export async function ulozPohyby(sql, { bankAccountId, pohyby }) {
     const vysledek = await sql.begin(async tx => {
       const [radek] = await tx`
         INSERT INTO accounting_bank_transactions
-          (bank_account_id, external_id, type, amount, currency,
+          (bank_account_id, import_id, external_id, type, amount, currency,
            counterparty_account, counterparty_name,
            variable_symbol, constant_symbol, specific_symbol,
            message, transaction_date, notes)
         VALUES (
-          ${bankAccountId}, ${p.externalId ? String(p.externalId) : null},
+          ${bankAccountId}, ${importId}, ${p.externalId ? String(p.externalId) : null},
           ${type}, ${Math.abs(castka)}, ${p.mena || 'CZK'},
           ${p.protiucet || ''}, ${p.nazevProtiuctu || ''},
           ${p.vs || ''}, ${p.ks || ''}, ${p.ss || ''},
@@ -245,6 +256,7 @@ export async function ulozPohyby(sql, { bankAccountId, pohyby }) {
         RETURNING id
       `;
       if (!radek) return 'duplicita';
+      if (!parovat) return 'ulozeno';
 
       const docId = await najdiDokladKPohybu(tx, { type, vs: p.vs, castka: Math.abs(castka), mena: p.mena || 'CZK' });
       if (!docId) return 'ulozeno';

@@ -158,9 +158,16 @@ describe('seznam banky a přehled po splatnosti', { skip: PRESKOCIT }, () => {
       const [faktura] = await sql`SELECT status FROM accounting_invoices WHERE id = ${fakturaId}`;
       assert.equal(faktura.status, 'Zaplacena');
 
+      // Zlikvidovaný pohyb jiný doklad nepřebere (otevřené okno, druhá karta).
       res = await req.post(`${SEZNAM}/${id}/parovat`, { document_type: 'receipt', document_id: String(uctenkaId), redirect_to: adresa });
       assert.equal(res.headers.get('location'), adresa);
-      const [tx] = await sql`SELECT matched_receipt_id FROM accounting_bank_transactions WHERE id = ${id}`;
+      let [tx] = await sql`SELECT matched_invoice_id, matched_receipt_id FROM accounting_bank_transactions WHERE id = ${id}`;
+      assert.deepEqual(tx, { matched_invoice_id: fakturaId, matched_receipt_id: null });
+
+      await req.post(`${SEZNAM}/${id}/zrusit-parovani`, {});
+      res = await req.post(`${SEZNAM}/${id}/parovat`, { document_type: 'receipt', document_id: String(uctenkaId), redirect_to: adresa });
+      assert.equal(res.headers.get('location'), adresa);
+      [tx] = await sql`SELECT matched_receipt_id FROM accounting_bank_transactions WHERE id = ${id}`;
       assert.equal(tx.matched_receipt_id, uctenkaId);
 
       // Bez dokladu nic nezapíše a vrátí tamtéž.

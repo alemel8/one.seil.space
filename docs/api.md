@@ -1163,6 +1163,7 @@ na ně čekalo.
 |---|---|
 | `GET /api/hledat?q=` | Našeptávač globálního hledání: `{ q, skupiny: [{ klic, nazev, odkazSeznam, polozky: [{ titulek, popis, url, stitek }] }] }`, 5 položek na skupinu, jen skupiny podle práv přihlášeného |
 | `GET /api/banka/doklady` | Faktury a účtenky pro autocomplete párování |
+| `GET /api/banka/pohyby?doklad=<id>&q=` | Nezlikvidované pohyby ve směru dokladu pro okno Zlikvidovat bankou: `{ pohyby: [{ id, datum, amount, currency, counterparty_name, message, variable_symbol, ucet, vs_sedi, castka_sedi, vice_uctu }] }`, 404 neznámý doklad |
 | `GET /api/cashflow` | Data cash flow pro grafy |
 | `GET /api/accounting-chart` | Účetní osnova pro autocomplete |
 | `POST /api/invoice-series/:id/next` | Generování čísla faktury |

@@ -208,6 +208,9 @@
         <% } else if (invoice.status === 'Po splatnosti') { %>
         <button class="btn btn-ghost" data-modal-open="modalUpominka" style="color:var(--ton-varovani-text);">⚠️ Odeslat upomínku</button>
         <% } %>
+        <% if (locals.likvidaceBankou && !locals.bankTx && invoice.status !== 'Storno') { %>
+        <button class="btn btn-ghost" data-modal-open="modalLikvidaceBankou" data-likvidovat-bankou>🏦 Zlikvidovat bankou</button>
+        <% } %>
         <button class="btn btn-ghost" data-modal-open="modalStatus">🔄 Změnit stav</button>
         <button class="btn btn-ghost" data-modal-open="modalEdit">✏️ Upravit fakturu</button>
         <% if (lzeDuplikovat) { %><a href="/ucetnictvi/vydane-faktury?duplikovat=<%= invoice.id %>" class="btn btn-ghost">📑 Duplikovat fakturu</a><% } %>
@@ -220,6 +223,39 @@
         <% } %>
       </div>
     </div>
+
+    <% if (locals.bankTx) { %>
+    <!-- Spárovaný pohyb z banky -->
+    <div class="card" data-sparovany-pohyb>
+      <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <strong>Spárovaná bankovní transakce</strong>
+        <% if (locals.likvidaceBankou) { %>
+        <form method="post" action="/ucetnictvi/banka/<%= bankTx.id %>/zrusit-parovani" data-potvrdit="Zrušit párování?">
+          <input type="hidden" name="redirect_to" value="/ucetnictvi/vydane-faktury/<%= invoice.id %>">
+          <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);">Zrušit párování</button>
+        </form>
+        <% } %>
+      </div>
+      <div class="card-body" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:14px;">
+        <div>
+          <div style="color:var(--text-muted);font-size:12px;margin-bottom:3px;">Protistrana</div>
+          <div style="font-weight:500;"><%= bankTx.counterparty_name || bankTx.message || '–' %></div>
+        </div>
+        <div>
+          <div style="color:var(--text-muted);font-size:12px;margin-bottom:3px;">Částka</div>
+          <div class="pole-uspech" style="font-weight:600;">+<%= Number(bankTx.amount).toLocaleString('cs-CZ', { minimumFractionDigits: 2 }) %> <%= bankTx.currency %></div>
+        </div>
+        <div>
+          <div style="color:var(--text-muted);font-size:12px;margin-bottom:3px;">Datum</div>
+          <div><%= ceskeDatum(bankTx.transaction_date) %></div>
+        </div>
+        <div>
+          <div style="color:var(--text-muted);font-size:12px;margin-bottom:3px;">VS</div>
+          <div class="mono"><%= bankTx.variable_symbol || '–' %></div>
+        </div>
+      </div>
+    </div>
+    <% } %>
 
     <% if (typeof emailLog !== 'undefined' && emailLog.length) { %>
     <div class="card">
@@ -449,6 +485,10 @@
     </form>
   </div>
 </div>
+
+<% if (locals.likvidaceBankou && !locals.bankTx && invoice.status !== 'Storno') { %>
+<%- include('../../includes/likvidace-bankou', { invoice, navrat: `/ucetnictvi/vydane-faktury/${invoice.id}` }) %>
+<% } %>
 
 <script>
 // Otevírání a zavírání modalů (data-modal-open, data-modal-close) obsluhuje app.js.
