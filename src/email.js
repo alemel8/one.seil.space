@@ -274,12 +274,13 @@ export function reminderLevelConfig(level, isShopCustomer = false) {
   return table[level] || table[2] || table[1];
 }
 
-export async function sendReminderEmail({
-  invoice, issuer, brand, email, pdfBuffer, level = 2, daysOverdue = 0, paymentDetails,
-}) {
+/**
+ * Předmět a HTML upomínky k jedné faktuře, bez odeslání: sdílí je odeslání
+ * (sendReminderEmail) a náhled (scripts/nahled-upominky.js).
+ */
+export function upominkaFaktury({ invoice, issuer, brand, pdfBuffer, level = 2, daysOverdue = 0, paymentDetails }) {
   const cfg = reminderLevelConfig(level, Boolean(brand));
   const subject = cfg.subject(invoice.number);
-  const attachments = pdfAttachment(invoice, pdfBuffer);
 
   // Zákazník e-shopu platí z mobilu, takže pod údaji dostane i QR kód.
   // Firemní klient dostává upomínku do účtárny, kde se platí z výpisu.
@@ -316,11 +317,7 @@ export async function sendReminderEmail({
       bannerHtml: banner({ tone: 'amber', icon: '⏳', title: cfg.heading, subtitle: `Faktura ${invoice.number}` }),
       body,
     });
-    await deliver({
-      audience: 'customer', from: brandSender(brand), replyTo: brandReplyTo(brand),
-      to: email, subject, html, attachments,
-    });
-    return { subject };
+    return { subject, html };
   }
 
   const html = `<!DOCTYPE html>
@@ -337,8 +334,24 @@ ${body}
   </div>
 </div>
 </body></html>`;
+  return { subject, html };
+}
 
-  await deliver({ ...firemniUpominka({ issuer, subject, html }), to: email, attachments });
+/** `predmet` jen pro náhled („NÁHLED – …“), jinak předmět podle stupně. */
+export async function sendReminderEmail({
+  invoice, issuer, brand, email, pdfBuffer, level = 2, daysOverdue = 0, paymentDetails, predmet,
+}) {
+  const zprava = upominkaFaktury({ invoice, issuer, brand, pdfBuffer, level, daysOverdue, paymentDetails });
+  const subject = predmet || zprava.subject;
+  const attachments = pdfAttachment(invoice, pdfBuffer);
+  if (brand) {
+    await deliver({
+      audience: 'customer', from: brandSender(brand), replyTo: brandReplyTo(brand),
+      to: email, subject, html: zprava.html, attachments,
+    });
+    return { subject };
+  }
+  await deliver({ ...firemniUpominka({ issuer, subject, html: zprava.html }), to: email, attachments });
   return { subject };
 }
 
@@ -353,6 +366,160 @@ export function firemniUpominka({ issuer, subject, html }) {
     audience: 'company', from: companySenderFor(issuer), replyTo: companyReplyToFor(issuer),
     bcc: skrytaKopieFaktur() || undefined, subject, html,
   };
+}
+
+// ── Souhrnná upomínka ────────────────────────────────────────
+//
+// Víc faktur po splatnosti téhož zákazníka (stejná adresa, stejný e-shop
+// nebo SEIL) v jednom e-mailu: hromadné odeslání upomínek ze seznamu
+// vydaných faktur. Texty stupňů jako u jedné faktury, jen v množném čísle.
+// Platební údaje bez QR kódu: každá faktura se platí pod vlastním
+// variabilním symbolem, ten je v tabulce.
+
+const SOUHRN_B2B = {
+  1: {
+    subject: (s) => `Upozornění na neuhrazené faktury ${s}`,
+    heading: 'Upozornění na neuhrazené faktury',
+    body: 'dovolujeme si Vás upozornit, že níže uvedené faktury jsou po splatnosti. Pokud jste je už uhradili, považujte prosím tuto zprávu za bezpředmětnou.',
+    color: '#d97706',
+  },
+  2: {
+    subject: (s) => `Upomínka k neuhrazeným fakturám ${s}`,
+    heading: 'Upomínka k úhradě faktur',
+    body: 'evidujeme, že níže uvedené faktury zůstávají i přes naše upozornění neuhrazeny. Prosíme o jejich úhradu v nejbližším možném termínu.',
+    color: '#ea580c',
+  },
+  3: {
+    subject: (s) => `Předžalobní výzva k úhradě faktur ${s}`,
+    heading: 'Předžalobní výzva k úhradě',
+    body: 'níže uvedené faktury jsou i přes opakované výzvy neuhrazeny. Vyzýváme Vás k úhradě dlužné částky. Nebude-li uhrazena, budeme nuceni pohledávku vymáhat soudní cestou včetně příslušenství a nákladů řízení.',
+    color: '#dc2626',
+  },
+};
+
+const SOUHRN_B2C = {
+  1: {
+    subject: () => 'Připomínáme platbu dokladů',
+    heading: 'Doklady čekají na platbu',
+    body: 'platby k níže uvedeným dokladům nám zatím nedorazily. Pokud jste je už poslali, považujte prosím tuto zprávu za bezpředmětnou.',
+  },
+  2: {
+    subject: () => 'Poslední připomenutí plateb',
+    heading: 'Poslední připomenutí',
+    body: 'platby k níže uvedeným dokladům nám stále nedorazily. Prosíme o jejich úhradu v nejbližším možném termínu.',
+  },
+};
+
+/** Číslo faktury nebo VS na porovnání: jen číslice bez úvodních nul. */
+const klicCislaFaktury = (v) => String(v ?? '').replace(/\D/g, '').replace(/^0+/, '');
+
+/** Čísla faktur do předmětu: nejvýš pět, pak výpustka (celý seznam je v těle). */
+function cislaDoPredmetu(cisla) {
+  return cisla.length <= 5 ? cisla.join(', ') : `${cisla.slice(0, 5).join(', ')}, …`;
+}
+
+/**
+ * Předmět a HTML souhrnné upomínky, bez odeslání: sdílí je odeslání
+ * (sendSouhrnnaUpominka) a náhled (scripts/nahled-upominky.js).
+ * `faktury`: [{ invoice, variableSymbol, daysOverdue }], seřazené podle
+ * splatnosti. `paymentDetails`: { bankAccount, iban }.
+ */
+export function souhrnnaUpominka({ faktury, issuer, brand, level = 2, paymentDetails }) {
+  const tabulka = brand ? SOUHRN_B2C : SOUHRN_B2B;
+  const cfg = tabulka[level] || tabulka[2] || tabulka[1];
+  const barva = SOUHRN_B2B[level]?.color || SOUHRN_B2B[2].color;
+  const subject = cfg.subject(cislaDoPredmetu(faktury.map(f => f.invoice.number)));
+
+  // Tři sloupce, ať se tabulka vejde i na telefon: variabilní symbol jen
+  // pod číslem faktury, kde se od něj liší (zálohovka platí číslem objednávky),
+  // dny po splatnosti pod datem splatnosti.
+  const bunka = 'padding:7px 8px 7px 0;font-size:13px;color:#18181b;border-bottom:1px solid #e4e4e7;vertical-align:top';
+  const hlavicka = 'padding:0 8px 6px 0;font-size:11px;color:#71717a;text-align:left;font-weight:600;border-bottom:1px solid #d4d4d8';
+  const drobne = 'font-size:12px;font-weight:400;margin-top:2px';
+  const jinyVs = faktury.some(f => klicCislaFaktury(f.variableSymbol) !== klicCislaFaktury(f.invoice.number));
+  const radky = faktury.map(({ invoice, variableSymbol, daysOverdue }) => `<tr>
+      <td style="${bunka};font-weight:600">${esc(invoice.number)}${klicCislaFaktury(variableSymbol) !== klicCislaFaktury(invoice.number) ? `<div style="${drobne};color:#71717a">VS ${esc(variableSymbol)}</div>` : ''}</td>
+      <td style="${bunka};white-space:nowrap">${czDate(invoice.due_date)}<div style="${drobne};color:${barva};font-weight:600">${daysOverdue} dní po splatnosti</div></td>
+      <td style="${bunka};text-align:right;white-space:nowrap;font-weight:600;padding-right:0">${money(invoice.total_amount, invoice.currency)}</td>
+    </tr>`).join('');
+  // Součet zvlášť za každou měnu: faktury v CZK a EUR se nesčítají.
+  const soucty = new Map();
+  for (const { invoice } of faktury) {
+    const mena = invoice.currency || 'CZK';
+    soucty.set(mena, (soucty.get(mena) ?? 0) + Number(invoice.total_amount));
+  }
+  const celkem = [...soucty].map(([mena, castka]) => `<tr>
+      <td colspan="2" style="padding:10px 8px 0 0;font-size:14px;font-weight:700;color:#18181b">Celkem k úhradě${soucty.size > 1 ? ` (${esc(mena)})` : ''}</td>
+      <td style="padding:10px 0 0;font-size:14px;font-weight:700;color:#18181b;text-align:right;white-space:nowrap">${money(castka, mena)}</td>
+    </tr>`).join('');
+  const tabulkaFaktur = `
+        <div style="background:#f4f4f5;border-radius:10px;padding:16px 20px;margin-bottom:20px">
+          ${sectionLabel(brand ? 'Neuhrazené doklady' : 'Neuhrazené faktury')}
+          <table cellpadding="0" cellspacing="0" width="100%">
+            <tr><th style="${hlavicka}">Faktura</th><th style="${hlavicka}">Splatnost</th><th style="${hlavicka};text-align:right;padding-right:0">Částka</th></tr>
+            ${radky}${celkem}
+          </table>
+        </div>`;
+  const platba = paymentDetails && (paymentDetails.bankAccount || paymentDetails.iban)
+    ? infoBlock('Platební údaje', [
+        paymentDetails.bankAccount ? infoRow('Číslo účtu', esc(paymentDetails.bankAccount)) : '',
+        paymentDetails.iban ? infoRow('IBAN', esc(paymentDetails.iban)) : '',
+        infoRow('Variabilní symbol', jinyVs ? 'u každé platby ten, který je u faktury v tabulce' : 'číslo faktury, kterou platíte'),
+      ].join(''))
+    : '';
+
+  const body = `
+        <p style="font-size:15px;color:#334155;margin:0 0 16px">Dobrý den,</p>
+        <p style="font-size:14px;color:#475569;line-height:1.6;margin:0 0 20px">${esc(cfg.body)}</p>
+        ${tabulkaFaktur}
+        ${platba}
+        ${note('Faktury přikládáme znovu v příloze.')}`;
+
+  if (brand) {
+    const html = emailShell({
+      brand, issuer, title: subject,
+      bannerHtml: banner({ tone: 'amber', icon: '⏳', title: cfg.heading, subtitle: `${faktury.length} ${faktury.length <= 4 ? 'doklady' : 'dokladů'} po splatnosti` }),
+      body,
+    });
+    return { subject, html };
+  }
+
+  const html = `<!DOCTYPE html>
+<html lang="cs"><head><meta charset="utf-8"><title>${esc(subject)}</title></head>
+<body style="margin:0;padding:0;background:#f1f5f9;font-family:Inter,-apple-system,sans-serif">
+<div style="max-width:560px;margin:0 auto;padding:32px 16px">
+  <div style="background:${barva};border-radius:14px 14px 0 0;padding:24px 32px;text-align:center">
+    <div style="font-size:20px;font-weight:700;color:#fff">${esc(cfg.heading)}</div>
+    <div style="font-size:14px;color:rgba(255,255,255,0.85);margin-top:6px">${faktury.length} ${faktury.length <= 4 ? 'faktury' : 'faktur'} po splatnosti</div>
+  </div>
+  <div style="background:#fff;border:1px solid #e2e8f0;border-top:none;border-radius:0 0 14px 14px;padding:28px 32px">
+${body}
+    <p style="font-size:14px;color:#334155;margin:16px 0 0">${esc(issuer?.name || '')}</p>
+  </div>
+</div>
+</body></html>`;
+  return { subject, html };
+}
+
+/**
+ * Odešle souhrnnou upomínku: firemnímu klientovi z firemní adresy se
+ * skrytou kopií jako u jedné upomínky, zákazníkovi e-shopu za značku
+ * e-shopu. `faktury` nesou i `pdfBuffer` každé faktury (příloha).
+ */
+export async function sendSouhrnnaUpominka({ faktury, issuer, brand, email, level, paymentDetails, predmet }) {
+  const zprava = souhrnnaUpominka({ faktury, issuer, brand, level, paymentDetails });
+  const subject = predmet || zprava.subject;
+  const { html } = zprava;
+  const attachments = faktury.flatMap(f => pdfAttachment(f.invoice, f.pdfBuffer) ?? []);
+  if (brand) {
+    await deliver({
+      audience: 'customer', from: brandSender(brand), replyTo: brandReplyTo(brand),
+      to: email, subject, html, attachments: attachments.length ? attachments : undefined,
+    });
+  } else {
+    await deliver({ ...firemniUpominka({ issuer, subject, html }), to: email, attachments: attachments.length ? attachments : undefined });
+  }
+  return { subject };
 }
 
 // ── Připomínka platby převodem ───────────────────────────────

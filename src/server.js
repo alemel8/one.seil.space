@@ -251,6 +251,7 @@ const { default: peopleRoutes }     = await import('./routes/people.js');
 const { default: hrRoutes }         = await import('./routes/hr.js');
 const { default: workRoutes }       = await import('./routes/work.js');
 const { default: accountingRoutes } = await import('./routes/accounting.js');
+const { default: interniDokladyRoutes } = await import('./routes/interni-doklady.js');
 const { default: vydaneObjednavkyRoutes } = await import('./routes/vydane-objednavky.js');
 const { default: poptavkyRoutes }   = await import('./routes/poptavky.js');
 const { default: vydaneNabidkyRoutes } = await import('./routes/vydane-nabidky.js');
@@ -287,6 +288,7 @@ await fastify.register(peopleRoutes);
 await fastify.register(hrRoutes);
 await fastify.register(workRoutes);
 await fastify.register(accountingRoutes);
+await fastify.register(interniDokladyRoutes); // Interní doklady k pohybům v bance (migrace 097)
 await fastify.register(vydaneObjednavkyRoutes);
 await fastify.register(poptavkyRoutes);
 await fastify.register(vydaneNabidkyRoutes);

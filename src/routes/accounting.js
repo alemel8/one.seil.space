@@ -6,7 +6,8 @@ import { parametr, strankovani } from '../strankovani.js';
 import { bezpecnyNavrat } from '../navrat.js';
 import { rozsahEshopu, vidiEshop, vRozsahu } from '../rozsah-eshopu.js';
 import { pripojPohybKZaplaceneFakture, ulozPohyby, vyberDokladKPlatbe, zaplatDokladPohybem } from '../banka.js';
-import { stahniZFio, stavFio, tokenyFio } from '../fio-banka.js';
+import { doplnHistorii, HISTORIE_OD, stahniZFio, stavFio, tokenyFio } from '../fio-banka.js';
+import { hodnotaParu, NAVRH_OD, navrhLikvidace, pohybyKDokladu, prectiPary, provedLikvidaci } from '../zpetna-likvidace.js';
 
 // Pozn: vydané a přijaté faktury jsou v src/routes/invoices.js
 // Tento soubor spravuje bankovní záznamy, manuální položky, webhook banky
@@ -52,14 +53,14 @@ export default async function accountingRoutes(fastify) {
 
     const q          = parametr(request.query.q);
     const typeFilter = parametr(request.query.type);
-    // Zlikvidovaný pohyb = přiřazený k faktuře nebo účtence.
+    // Zlikvidovaný pohyb = přiřazený k faktuře, účtence nebo internímu dokladu.
     const likvidace  = ['ano', 'ne'].includes(parametr(request.query.likvidace)) ? parametr(request.query.likvidace) : '';
 
     const conditions = [sql`t.bank_account_id = ${ucet.id}`];
     if (q) conditions.push(sql`(t.counterparty_name ILIKE ${'%'+q+'%'} OR t.message ILIKE ${'%'+q+'%'} OR t.variable_symbol ILIKE ${'%'+q+'%'})`);
     if (typeFilter) conditions.push(sql`t.type = ${typeFilter}`);
-    if (likvidace === 'ano') conditions.push(sql`(t.matched_invoice_id IS NOT NULL OR t.matched_receipt_id IS NOT NULL)`);
-    if (likvidace === 'ne') conditions.push(sql`t.matched_invoice_id IS NULL AND t.matched_receipt_id IS NULL`);
+    if (likvidace === 'ano') conditions.push(sql`(t.matched_invoice_id IS NOT NULL OR t.matched_receipt_id IS NOT NULL OR t.matched_interni_doklad_id IS NOT NULL)`);
+    if (likvidace === 'ne') conditions.push(sql`t.matched_invoice_id IS NULL AND t.matched_receipt_id IS NULL AND t.matched_interni_doklad_id IS NULL`);
     const where = sql`WHERE ${conditions.reduce((a, b) => sql`${a} AND ${b}`)}`;
 
     const [{ count }] = await sql`SELECT COUNT(*)::int AS count FROM accounting_bank_transactions t ${where}`;
@@ -68,9 +69,12 @@ export default async function accountingRoutes(fastify) {
     const transactions = await sql`
       SELECT t.*,
              i.number AS matched_invoice_number,
-             i.type   AS matched_invoice_type
+             i.type   AS matched_invoice_type,
+             d.cislo  AS interni_doklad_cislo,
+             d.public_id AS interni_doklad_public_id
       FROM accounting_bank_transactions t
       LEFT JOIN accounting_invoices i ON t.matched_invoice_id = i.id
+      LEFT JOIN interni_doklady d ON d.id = t.matched_interni_doklad_id
       ${where}
       ORDER BY t.transaction_date DESC, t.id DESC
       LIMIT ${strany.naStranku} OFFSET ${strany.offset}
@@ -83,12 +87,21 @@ export default async function accountingRoutes(fastify) {
       nove: Math.max(0, parseInt(request.query.nove, 10) || 0),
       sparovano: Math.max(0, parseInt(request.query.sparovano, 10) || 0),
       dodatecne: Math.max(0, parseInt(request.query.dodatecne, 10) || 0),
+      interni: Math.max(0, parseInt(request.query.interni, 10) || 0),
+    } : null;
+
+    // Výsledek „Doplnit starší pohyby“ (POST níž), stejně přes adresu.
+    const historie = ['ok', 'odemknout', 'pockat', 'chyba'].includes(request.query.historie) ? {
+      stav: request.query.historie,
+      nove: Math.max(0, parseInt(request.query.nove, 10) || 0),
+      od: /^\d{4}-\d{2}-\d{2}$/.test(String(request.query.od ?? '')) ? request.query.od : HISTORIE_OD,
+      zprava: String(request.query.zprava ?? '').slice(0, 300),
     } : null;
 
     return reply.view('pages/accounting/bank.ejs', {
       pageTitle: 'Banka', currentPath: '/ucetnictvi/banka',
       user: request.user, transactions, total: count, strany,
-      q, typeFilter, likvidace, fio: await stavFio(sql), fioVysledek,
+      q, typeFilter, likvidace, fio: await stavFio(sql), fioVysledek, historie, HISTORIE_OD,
       ucty, ucet, adresaUctu: adresaUctu(ucty, ucet),
     }, { layout: 'layouts/base.ejs' });
   });
@@ -97,15 +110,59 @@ export default async function accountingRoutes(fastify) {
   fastify.post('/ucetnictvi/banka/fio', async (request, reply) => {
     if (!tokenyFio().length) return reply.redirect('/ucetnictvi/banka');
     // dodatecne: starší pohyby, ke kterým faktura přišla až po platbě (sparujNezlikvidovane).
+    // interni: výplaty Zásilkovny zlikvidované interním dokladem (src/interni-doklady.js).
     // Balík po zaplacení na pozadí jako u webhooku banky: s pomalým webem
     // e-shopu by požadavek čekal minuty a Cloudflare ho po 100 s utne.
-    const { bezi, vysledky, dodatecne = 0 } = await stahniZFio(sql, { log: request.log, poZaplaceni: { baliky: 'na-pozadi' } });
+    const { bezi, vysledky, dodatecne = 0, interni } = await stahniZFio(sql, { log: request.log, poZaplaceni: { baliky: 'na-pozadi' } });
     let stav = 'ok', nove = 0, sparovano = 0;
     if (bezi || vysledky.some(v => v.preskoceno || v.prechodna)) stav = 'pockat';
     if (vysledky.some(v => v.chyba && !v.prechodna)) stav = 'chyba';
     for (const v of vysledky) { nove += v.imported || 0; sparovano += v.matched || 0; }
     const ucet = /^\d+$/.test(String(request.body?.ucet ?? '')) ? `&ucet=${request.body.ucet}` : '';
-    return reply.redirect(`/ucetnictvi/banka?fio=${stav}&nove=${nove}&sparovano=${sparovano}${dodatecne ? `&dodatecne=${dodatecne}` : ''}${ucet}`);
+    const zalozeno = interni?.zalozeno?.length || 0;
+    return reply.redirect(`/ucetnictvi/banka?fio=${stav}&nove=${nove}&sparovano=${sparovano}${dodatecne ? `&dodatecne=${dodatecne}` : ''}${zalozeno ? `&interni=${zalozeno}` : ''}${ucet}`);
+  });
+
+  // Doplnění starších pohybů z Fio od zadaného dne (src/fio-banka.js,
+  // doplnHistorii): jen uloží, nepáruje. Spáruje je návrh zpětné likvidace níž.
+  fastify.post('/ucetnictvi/banka/fio-historie', async (request, reply) => {
+    if (!tokenyFio().length) return reply.redirect('/ucetnictvi/banka');
+    const zadano = String(request.body?.od ?? '');
+    const od = /^\d{4}-\d{2}-\d{2}$/.test(zadano) && zadano >= '2000-01-01' ? zadano : HISTORIE_OD;
+    const { bezi, vysledky } = await doplnHistorii(sql, { od, log: request.log, userId: request.user?.id ?? null });
+    const nove = vysledky.reduce((a, v) => a + (v.imported || 0), 0);
+    const chyby = vysledky.filter(v => v.chyba);
+    let stav = 'ok';
+    if (bezi) stav = 'pockat';
+    else if (chyby.some(v => v.odemknout)) stav = 'odemknout';
+    else if (chyby.length) stav = 'chyba';
+    const zprava = stav === 'chyba' ? `&zprava=${encodeURIComponent(chyby[0].chyba)}` : '';
+    return reply.redirect(`/ucetnictvi/banka?historie=${stav}&nove=${nove}&od=${od}${zprava}`);
+  });
+
+  // ── Zpětná likvidace: návrh pohyb ↔ doklad ke schválení ────────
+  // Pravidla a co je předem nezaškrtnuté popisuje src/zpetna-likvidace.js.
+
+  fastify.get('/ucetnictvi/banka/zpetna-likvidace', async (request, reply) => {
+    const zadano = parametr(request.query.od);
+    const od = /^\d{4}-\d{2}-\d{2}$/.test(zadano) ? zadano : NAVRH_OD;
+    const { pary, nejasne } = await navrhLikvidace(sql, { od });
+    const vysledek = request.query.hotovo === '1' ? {
+      zaplaceno: Math.max(0, parseInt(request.query.zaplaceno, 10) || 0),
+      pripojeno: Math.max(0, parseInt(request.query.pripojeno, 10) || 0),
+      preskoceno: Math.max(0, parseInt(request.query.preskoceno, 10) || 0),
+    } : null;
+    return reply.view('pages/accounting/bank-zpetna-likvidace.ejs', {
+      pageTitle: 'Zpětná likvidace', currentPath: '/ucetnictvi/banka',
+      user: request.user, od, pary, nejasne, hodnotaParu, vysledek,
+    }, { layout: 'layouts/base.ejs' });
+  });
+
+  fastify.post('/ucetnictvi/banka/zpetna-likvidace', async (request, reply) => {
+    const pary = prectiPary(request.body?.pary);
+    const od = /^\d{4}-\d{2}-\d{2}$/.test(String(request.body?.od ?? '')) ? request.body.od : NAVRH_OD;
+    const v = await provedLikvidaci(sql, { pary, userId: request.user?.id ?? null, log: request.log });
+    return reply.redirect(`/ucetnictvi/banka/zpetna-likvidace?od=${od}&hotovo=1&zaplaceno=${v.zaplaceno}&pripojeno=${v.pripojeno}&preskoceno=${v.preskoceno}`);
   });
 
   fastify.post('/ucetnictvi/banka/vytvorit', async (request, reply) => {
@@ -143,6 +200,12 @@ export default async function accountingRoutes(fastify) {
     const docType = document_type || 'invoice';
     const docId   = document_id   || invoice_id;
     if (!docId) return reply.redirect(navrat);
+    // Pohyb, který mezitím zlikvidoval někdo jiný (otevřené okno na detailu
+    // faktury, druhá karta), se nepřepisuje.
+    const [volny] = await sql`
+      SELECT 1 FROM accounting_bank_transactions
+       WHERE id = ${txId} AND matched_invoice_id IS NULL AND matched_receipt_id IS NULL AND matched_interni_doklad_id IS NULL`;
+    if (!volny) return reply.redirect(navrat);
 
     if (docType === 'receipt') {
       await sql`
@@ -236,9 +299,14 @@ export default async function accountingRoutes(fastify) {
   // Zrušení párování (faktura nebo účtenka)
   fastify.post('/ucetnictvi/banka/:id/zrusit-parovani', async (request, reply) => {
     const [tx] = await sql`
-      SELECT matched_invoice_id, matched_receipt_id
-      FROM accounting_bank_transactions WHERE id = ${request.params.id}
+      SELECT t.matched_invoice_id, t.matched_receipt_id, d.public_id AS interni_doklad
+      FROM accounting_bank_transactions t
+      LEFT JOIN interni_doklady d ON d.id = t.matched_interni_doklad_id
+      WHERE t.id = ${request.params.id}
     `;
+    // Pohyb zlikvidovaný interním dokladem se uvolní zrušením dokladu: to vrátí
+    // i jeho faktury (src/interni-doklady.js). Tady by zůstaly zaplacené bez pohybu.
+    if (tx?.interni_doklad) return reply.redirect(`/ucetnictvi/interni-doklady/${tx.interni_doklad}`);
     if (tx?.matched_invoice_id) {
       await sql`UPDATE accounting_invoices SET bank_transaction_id = NULL, modified_at = NOW() WHERE id = ${tx.matched_invoice_id}`;
     }
@@ -264,6 +332,18 @@ export default async function accountingRoutes(fastify) {
       await poZruseniParovani(sql, request.log, tx.matched_invoice_id, { uzivatelId: request.user.id });
     }
     return reply.redirect(bezpecnyNavrat(request.body?.redirect_to, '/ucetnictvi/banka'));
+  });
+
+  // ── API: Pohyby k likvidaci z detailu faktury ───────────────
+  // Okno „Zlikvidovat bankou“ (views/includes/likvidace-bankou.ejs).
+  fastify.get('/api/banka/pohyby', async (request, reply) => {
+    const [doklad] = await sql`
+      SELECT i.id, i.type, i.number, i.supplier_number, i.total_amount, i.currency, o.order_number
+        FROM accounting_invoices i LEFT JOIN shop_orders o ON o.id = i.order_id
+       WHERE i.id = ${parametr(request.query.doklad)} AND i.type IN ('issued', 'proforma', 'received')`;
+    if (!doklad) return reply.code(404).send({ error: 'Doklad nenalezen' });
+    const pohyby = await pohybyKDokladu(sql, { doklad, q: parametr(request.query.q) });
+    return reply.send({ pohyby });
   });
 
   // ── API: Vyhledávání dokladů pro párování ────────────────────

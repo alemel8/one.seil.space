@@ -24,7 +24,10 @@
       <% if (ucet.id !== ucty[0].id) { %><input type="hidden" name="ucet" value="<%= ucet.id %>"><% } %>
       <button type="submit" class="btn btn-outline">Stáhnout z Fio</button>
     </form>
+    <button type="button" class="btn btn-outline" data-modal-open="modalHistorie">Doplnit starší pohyby</button>
     <% } %>
+    <a href="/ucetnictvi/banka/zpetna-likvidace" class="btn btn-outline" data-zpetna-likvidace>Zpětná likvidace</a>
+    <a href="/ucetnictvi/interni-doklady" class="btn btn-outline" data-interni-doklady>Interní doklady</a>
     <button class="btn btn-primary" data-modal-open="modalCreateTransaction">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
       Nová transakce
@@ -42,10 +45,30 @@
     <% if (fioVysledek.nove) { %>
       Z Fio přibyl<%= fioVysledek.nove === 1 ? '' : (fioVysledek.nove <= 4 ? 'y' : 'o') %> <%= tvar(fioVysledek.nove, 'nový pohyb', 'nové pohyby', 'nových pohybů') %><% if (fioVysledek.sparovano) { %>, z toho <%= tvar(fioVysledek.sparovano, 'spárovaný s dokladem', 'spárované s doklady', 'spárovaných s doklady') %><% } %>.
     <% } else { %>Z Fio nepřibyl žádný nový pohyb.<% } %>
+    <% if (fioVysledek.interni) { %><%= fioVysledek.interni === 1 ? 'Výplata' : 'Výplaty' %> dobírek od Zásilkovny <%= fioVysledek.interni === 1 ? 'se zlikvidovala' : 'se zlikvidovaly' %> interním dokladem (<%= fioVysledek.interni %>), viz <a href="/ucetnictvi/interni-doklady">Interní doklady</a>.<% } %>
     <% if (fioVysledek.dodatecne) { %>Dodatečně <%= fioVysledek.dodatecne === 1 ? 'se spároval' : (fioVysledek.dodatecne <= 4 ? 'se spárovaly' : 'se spárovalo') %> <%= tvar(fioVysledek.dodatecne, 'starší pohyb', 'starší pohyby', 'starších pohybů') %>, faktura k <%= fioVysledek.dodatecne === 1 ? 'němu' : 'nim' %> přišla až po platbě.<% } %>
   </div>
   <% } else if (fioVysledek.stav === 'pockat') { %>
   <div class="hlaska hlaska-info" role="status">Fio dovolí stáhnout jednou za 30 sekund a před chvílí se stahovalo. Zkuste to za půl minuty.</div>
+  <% } %>
+<% } %>
+
+<% if (locals.historie) { const datumOd = historie.od.split('-').reverse().map(Number).join('. '); %>
+  <% if (historie.stav === 'ok') { %>
+  <div class="hlaska hlaska-ok" role="status" data-historie="ok">
+    <% if (historie.nove) { %>
+      Z Fio <%= historie.nove === 1 ? 'se doplnil' : (historie.nove <= 4 ? 'se doplnily' : 'se doplnilo') %> <%= tvar(historie.nove, 'starší pohyb', 'starší pohyby', 'starších pohybů') %> od <%= datumOd %>. Pohyby se jen uložily, s doklady je spárujte ve <a href="/ucetnictvi/banka/zpetna-likvidace">zpětné likvidaci</a>.
+    <% } else { %>Od <%= datumOd %> nepřibyl žádný pohyb, všechny už v One SEIL jsou.<% } %>
+  </div>
+  <% } else if (historie.stav === 'odemknout') { %>
+  <div class="hlaska hlaska-varovani" role="alert" data-historie="odemknout">
+    Fio odmítlo vydat pohyby starší 90 dní. V internetovém bankovnictví Fio otevřete Nastavení → API, u tokenů dočasně povolte přístup ke starším pohybům (platí 10 minut) a pak to zkuste znovu.
+    <% if (historie.nove) { %>Z ostatních tokenů <%= historie.nove === 1 ? 'se doplnil' : (historie.nove <= 4 ? 'se doplnily' : 'se doplnilo') %> <%= tvar(historie.nove, 'pohyb', 'pohyby', 'pohybů') %>.<% } %>
+  </div>
+  <% } else if (historie.stav === 'pockat') { %>
+  <div class="hlaska hlaska-info" role="status" data-historie="pockat">Z Fio se právě stahuje. Zkuste to za půl minuty.</div>
+  <% } else { %>
+  <div class="hlaska hlaska-chyba" role="alert" data-historie="chyba" style="overflow-wrap:anywhere;">Starší pohyby se nedoplnily: <%= historie.zprava || 'neznámá chyba' %></div>
   <% } %>
 <% } %>
 
@@ -81,7 +104,7 @@
     <option value="credit" <%= typeFilter==='credit'?'selected':'' %>>Příjem</option>
     <option value="debit"  <%= typeFilter==='debit' ?'selected':'' %>>Výdaj</option>
   </select>
-  <%# Zlikvidovaný pohyb má přiřazený doklad (fakturu nebo účtenku). %>
+  <%# Zlikvidovaný pohyb má přiřazený doklad (fakturu, účtenku nebo interní doklad). %>
   <select name="likvidace" class="form-select" aria-label="Likvidace">
     <option value="">Zlikvidované i nezlikvidované</option>
     <option value="ne"  <%= likvidace==='ne' ?'selected':'' %>>Nezlikvidované</option>
@@ -103,14 +126,17 @@
       <% if (transactions.length > 0) { %>
         <% transactions.forEach(t => { %>
         <%
-          const isPaired = t.matched_invoice_id || t.matched_receipt_id;
+          const isInterni = !!t.matched_interni_doklad_id;
+          const isPaired = t.matched_invoice_id || t.matched_receipt_id || isInterni;
           const isInvoice = !!t.matched_invoice_id;
           const prijem = t.type === 'credit';
-          const pairHref = isInvoice
+          // Interní doklad (src/interni-doklady.js) likviduje pohyb víc doklady najednou.
+          const pairHref = isInterni ? `/ucetnictvi/interni-doklady/${t.interni_doklad_public_id}`
+            : isInvoice
             ? (t.matched_invoice_type === 'received' ? `/ucetnictvi/prijate-faktury/${t.matched_invoice_id}` : `/ucetnictvi/vydane-faktury/${t.matched_invoice_id}`)
             : null;
-          const pairLabel = isInvoice ? t.matched_invoice_number : (t.matched_receipt_id ? ('Účtenka #' + t.matched_receipt_id) : null);
-          const pairTon = isInvoice && t.matched_invoice_type === 'issued' ? 'badge-ok' : isInvoice ? 'badge-varovani' : 'badge-info';
+          const pairLabel = isInterni ? t.interni_doklad_cislo : isInvoice ? t.matched_invoice_number : (t.matched_receipt_id ? ('Účtenka #' + t.matched_receipt_id) : null);
+          const pairTon = isInterni ? 'badge-info' : isInvoice && t.matched_invoice_type === 'issued' ? 'badge-ok' : isInvoice ? 'badge-varovani' : 'badge-info';
           const castkaText = `${prijem ? '+' : '-'}${Number(t.amount).toLocaleString('cs-CZ',{minimumFractionDigits:2})} ${t.currency}`;
           const popisPohybu = t.message || t.counterparty_name || '';
         %>
@@ -138,6 +164,14 @@
                       title="Zlikvidovat" aria-label="Zlikvidovat <%= popisPohybu %> <%= castkaText %>" style="color:var(--link);padding:6px 8px;">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
               </button>
+              <%# Víc dokladů jedním pohybem: výplata Zásilkovny nebo Stripe (interní doklad). %>
+              <a href="/ucetnictvi/interni-doklady/novy?pohyb=<%= t.public_id %>" class="btn btn-ghost btn-sm" data-interni-doklad="<%= t.id %>"
+                 title="Interní doklad (víc dokladů)" aria-label="Interní doklad: <%= popisPohybu %> <%= castkaText %>" style="color:var(--link);padding:6px 8px;">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+              </a>
+            <% } else if (isInterni) { %>
+              <%# Interní doklad se ruší na své stránce, vrátí i faktury. %>
+              <a href="<%= pairHref %>" class="btn btn-ghost btn-sm" style="font-size:11px;color:var(--text-muted);" title="Zrušit lze na stránce interního dokladu">Doklad</a>
             <% } else { %>
               <form method="post" action="/ucetnictvi/banka/<%= t.id %>/zrusit-parovani" data-potvrdit="Zrušit párování? Platba se pak sama znovu nespáruje, spárujete ji ručně." style="display:inline;">
                 <input type="hidden" name="redirect_to" value="<%= strany.aktualni %>">
@@ -219,6 +253,35 @@
     </form>
   </div>
 </div>
+
+<% if (fio.zapnuto) { %>
+<!-- Modal: Doplnit starší pohyby z Fio (doplnHistorii v src/fio-banka.js) -->
+<div class="modal-backdrop" id="modalHistorie">
+  <div class="modal modal-sm">
+    <div class="modal-header">
+      <h2 class="modal-title">Doplnit starší pohyby z Fio</h2>
+      <button type="button" class="modal-close" data-modal-close="modalHistorie" aria-label="Zavřít">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <form method="post" action="/ucetnictvi/banka/fio-historie" style="display:flex;flex-direction:column;min-height:0;">
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+        <p style="margin:0;font-size:13px;line-height:1.5;">Stáhne pohyby všech účtů s tokenem od zadaného dne do dneška. Co už v One SEIL je, se přeskočí. Pohyby se jen uloží, s doklady je pak spárujete ve zpětné likvidaci.</p>
+        <div class="hlaska hlaska-info" style="margin:0;">Pohyby starší 90 dní Fio vydá jen po odemčení: v internetovém bankovnictví Fio v Nastavení → API u každého tokenu dočasně povolte přístup ke starším pohybům. Odemčení platí 10 minut.</div>
+        <div class="form-group">
+          <label class="form-label" for="historieOd">Od</label>
+          <input type="date" name="od" id="historieOd" class="form-control" required value="<%= locals.HISTORIE_OD || '2026-01-01' %>">
+        </div>
+        <p class="form-hint" style="margin:0;">Stahování může trvat i minutu, Fio dovolí jeden dotaz tokenem za 30 sekund.</p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-modal-close="modalHistorie">Zrušit</button>
+        <button type="submit" class="btn btn-primary">Stáhnout</button>
+      </div>
+    </form>
+  </div>
+</div>
+<% } %>
 
 <!-- ── Modal: Zlikvidovat pohyb ── -->
 <div id="modalPair" class="modal-backdrop" data-navrat="<%= strany.aktualni %>">

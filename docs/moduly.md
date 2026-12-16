@@ -150,26 +150,68 @@ Trigramové indexy (`pg_trgm`) až kdyby data nebo logy ukázaly potřebu;
 
 | Route | Popis |
 |---|---|
-| `GET /ucetnictvi/banka` | Seznam bankovních transakcí účtu; víc aktivních účtů = záložky, `?ucet=<id>` (bez parametru první účet podle id, neznámý nebo neaktivní taky); `?likvidace=ano\|ne` jen zlikvidované (pohyb má fakturu nebo účtenku) nebo nezlikvidované |
+| `GET /ucetnictvi/banka` | Seznam bankovních transakcí účtu; víc aktivních účtů = záložky, `?ucet=<id>` (bez parametru první účet podle id, neznámý nebo neaktivní taky); `?likvidace=ano\|ne` jen zlikvidované (pohyb má fakturu, účtenku nebo interní doklad) nebo nezlikvidované |
 | `POST /ucetnictvi/banka/vytvorit` | Manuální transakce do účtu z `bank_account_id` (jinak do prvního), měna podle účtu |
-| `POST /ucetnictvi/banka/:id/parovat` | Spárovat s fakturou nebo účtenkou |
-| `POST /ucetnictvi/banka/:id/zrusit-parovani` | Zrušit párování |
+| `POST /ucetnictvi/banka/:id/parovat` | Spárovat s fakturou nebo účtenkou; už spárovaný pohyb odmítne (nejdřív zrušit párování), `redirect_to` vrací na detail faktury |
+| `POST /ucetnictvi/banka/:id/zrusit-parovani` | Zrušit párování (faktura nebo účtenka), `redirect_to` vrací na detail faktury nebo do seznamu; pohyb si zapamatuje, kdo párování zrušil (`matched_by` bez dokladu, *Dodatečné párování* níž), zálohovka objednávky se vrátí na Nezaplacena (`poZruseniParovani`, viz *Zrušené párování* u nabídek). Pohyb s interním dokladem přesměruje na doklad, zrušit jde jen celý doklad |
 | `POST /ucetnictvi/banka/fio` | Stáhnout pohyby z Fio hned (jinak každých 10 minut samo), výsledek v `?fio=ok\|pockat\|chyba&nove=&sparovano=` |
+| `POST /ucetnictvi/banka/fio-historie` | Doplnit starší pohyby z Fio od `od` (výchozí 1. 1. 2026) do dneška, jen uložit, výsledek v `?historie=ok\|odemknout\|pockat\|chyba&nove=&od=` (*Starší pohyby* níž) |
+| `GET /ucetnictvi/banka/zpetna-likvidace` | Návrh zpětné likvidace od `?od=` (výchozí 1. 1. 2026), výsledek v `?hotovo=1&zaplaceno=&pripojeno=&preskoceno=` (*Zpětná likvidace* níž) |
+| `POST /ucetnictvi/banka/zpetna-likvidace` | Zlikvidovat zaškrtnuté páry (`pary` = `pohyb:doklad`) |
 | `POST /api/webhook/banka` | Pohyby z jiného zdroje (hlavička `x-api-key: BANK_WEBHOOK_SECRET`), ukládají se a párují stejně jako z Fio |
 | `GET /ucetnictvi/prehled` | Finanční přehled: stránky Přehled, Cash flow a Po splatnosti (`?strana=`), období jako na domovské stránce (`?obdobi=`, staré `?rok=&mesic=` vede na týž měsíc) |
 | `GET /api/ucetnictvi/prehled` | Data Finančního přehledu za období (JSON, jen s právem `ucetnictvi.prehled`) |
 | `GET /ucetnictvi/objednavky` | Seznam objednávek |
 | `GET /ucetnictvi/objednavky/export.csv` | CSV export objednávek (tlačítko „↓ CSV“ v Přijatých objednávkách; podrobnosti v části Objednávky – Toneráček) |
 | `GET /api/banka/doklady` | API: doklady pro autocomplete párování |
+| `GET /api/banka/pohyby?doklad=&q=` | API: nezlikvidované pohyby k dokladu pro okno Zlikvidovat bankou (*Zlikvidovat bankou z detailu faktury* níž) |
 | `GET /api/cashflow` | API: data cash flow |
 
 **Pohyby z Fio.** S `FIO_API_TOKEN` (a `FIO_API_TOKEN_EUR`, `FIO_API_TOKEN_USD` pro další účty, každý účet má u Fio vlastní token) stahuje `src/fio-banka.js` každých 10 minut
 pohyby přes Fio API (`periods`, od posledního staženého dne s týdenním
 překryvem, nejdál 89 dní zpátky). Stav a chyba posledního stažení je
 v tabulce `fio_stahovani` (token jen jako otisk) a ukazuje se na stránce Banka: stažení u záložky svého účtu, chyby všech tokenů na každé záložce. Webhook zapisuje do prvního účtu.
-První stažení novým tokenem začíná dneškem, starší pohyby doplní ruční import
-CSV (`npm run import:vypisy`); nový token k účtu, který se už stahoval, naváže
-na předchozí. Duplicity hlídá `external_id` (ID pohybu z Fio).
+První stažení novým tokenem začíná dneškem, starší pohyby doplní tlačítko
+Doplnit starší pohyby (níž) nebo ruční import CSV (`npm run import:vypisy`);
+nový token k účtu, který se už stahoval, naváže na předchozí. Duplicity hlídá
+`external_id` (ID pohybu z Fio, v CSV „ID operace“ – totéž číslo).
+
+**Starší pohyby** (`doplnHistorii()`, tlačítko Doplnit starší pohyby na
+stránce Banka). Stáhne všemi tokeny pohyby od zadaného dne (výchozí
+`HISTORIE_OD` = 1. 1. 2026) do dneška a zapíše je jako import
+(`accounting_bank_imports`, formát `fio_api`), takže se **jen uloží
+a nepárují**: zaplacená zálohovka by poslala starou objednávku do skladu.
+Spáruje je člověk ve Zpětné likvidaci. Co už v One SEIL je, se přeskočí,
+zarážka běžného stahování (`stazeno_do`) se nemění. Pohyby starší 90 dní
+vydá Fio jen po odemčení tokenu v internetovém bankovnictví (Nastavení → API,
+platí 10 minut), jinak vrací 422 a stránka to vysvětlí (`?historie=odemknout`).
+Sdílí zámek s běžným stahováním a čeká na odstup 30 s mezi dotazy jednoho tokenu.
+
+**Zpětná likvidace** (`src/zpetna-likvidace.js`, Banka → Zpětná likvidace).
+Návrh párů ke schválení: nezlikvidované pohyby s VS od zadaného dne
+a nestornované doklady bez pohybu, ke kterým podle VS patří – příjem k vydané
+nebo zálohové faktuře (číslo, u zálohovky i číslo objednávky), výdaj
+k přijaté (číslo od dodavatele, jinak číslo, a přesná částka). Měna musí
+sedět, zaplacený doklad jen s přesnou částkou. Víc kandidátů rozhodne přesná
+částka, jinak jde pohyb do části Nejasné k ruční likvidaci; totéž když jeden
+doklad sedí na víc pohybů. Nezaplacený doklad se zaplatí ke dni pohybu,
+zaplacenému se jen přiřadí pohyb. **Páry s varováním jsou předem
+nezaškrtnuté**: jiná částka, zálohovka objednávky, která není ve skladu nebo
+je stornovaná, objednávka z nabídky (zaplacení pošle objednávku do skladu,
+u nabídky vystaví konečnou fakturu). Každý pár se zapíše ve vlastní
+transakci a znovu se ověří, že pohyb i doklad jsou volné; obsazený se
+přeskočí (`?preskoceno=`). Po zápisu běží `poZaplaceniBezChyby()` jako po
+ručním párování.
+
+**Zlikvidovat bankou z detailu faktury.** Detail vydané, zálohové i přijaté
+faktury bez pohybu má tlačítko Zlikvidovat bankou (s právem
+`ucetnictvi.banka`): okno s nezlikvidovanými pohyby jen ve správném směru
+(k vydané a zálohové příjmy, k přijaté výdaje), nahoře ty, kterým sedí VS
+a částka (`pohybyKDokladu()`, hledá se v protistraně, zprávě, VS, účtu
+i částce). Klik na pohyb ho hned spáruje (`/ucetnictvi/banka/:id/parovat`
+s `redirect_to`) a vrátí se na detail. Spárovaný pohyb ukazuje karta na
+detailu se Zrušit párování. Na telefonu má okno dva sloupce, datum je pod
+částkou a VS pod protistranou.
 
 **Párování plateb** (`src/banka.js`, společné pro Fio i webhook) páruje jen
 příchozí platby, podle variabilního symbolu: nejdřív proti číslu faktury nebo
@@ -201,14 +243,15 @@ vydaná později). Po každém stažení z Fio (`stahniZFio()`, tedy nejpozději
 posledních 90 dní, a to jen ty, které přišly z banky samy (`external_id`
 bez `import_id`): import CSV a ručně zapsané se nebudí, protože zaplacená
 zálohovka pošle objednávku do skladu. Pohyb, který mezitím zlikvidoval
-člověk, se přeskočí, stejně jako pohyb, jehož párování člověk zrušil
+člověk nebo interní doklad, se přeskočí, stejně jako pohyb, jehož párování člověk zrušil
 (`matched_by` bez dokladu, zapisuje ho `zrusit-parovani`): podle VS by se
 jinak do 10 minut spároval zpátky, nejčastěji k téže zálohovce, a zrušení by
 se tiše vrátilo i s balíkem a expedicí. Takový pohyb jde spárovat jen ručně
 (Zlikvidovat), `parovat` značku přepíše. Ruční stažení počet hlásí zvlášť
 (`?dodatecne=`).
 
-**Likvidace.** Pohyb s přiřazenou fakturou nebo účtenkou je zlikvidovaný,
+**Likvidace.** Pohyb s přiřazenou fakturou, účtenkou nebo interním dokladem
+(`matched_interni_doklad_id`, `src/interni-doklady.js`) je zlikvidovaný,
 v seznamu má doklad ve sloupci Zlikvidováno a filtr `likvidace` ho odliší.
 Ručně se likviduje ikonou v řádku: okno „Zlikvidovat: popis částka“ má
 záložky Vydané faktury (se zálohovkami), Přijaté faktury a Účtenky, příjem se
@@ -243,6 +286,7 @@ schovaná v jeho uzávěru, a nic neotevřelo; okno teď otevírá skript strán
 | `POST /ucetnictvi/vydane-faktury/:id/upravit` | Upravit hlavičku i položky |
 | `POST /ucetnictvi/vydane-faktury/:id/stav` | Změnit stav faktury |
 | `POST /ucetnictvi/vydane-faktury/:id/upominka` | Odeslat upomínku (ručně) |
+| `POST /ucetnictvi/vydane-faktury/upominky-vybrane` | Hromadně odeslat upomínky k vybraným fakturám, jeden e-mail na zákazníka (*Hromadné upomínky* níž) |
 | `GET /ucetnictvi/upominky` | Fronta připravených upomínek |
 | `POST /ucetnictvi/upominky/:id/odeslat` | Odeslat upomínku ze seznamu |
 | `POST /ucetnictvi/upominky/:id/zrusit` | Zrušit upomínku |
@@ -431,6 +475,19 @@ zákazníkovi e-shopu kopii nemá.
 **Upomínku k dobírce nejde poslat ani ručně** – detail faktury místo tlačítka
 radí spárovat ji s platbou od Zásilkovny a `deliverReminder()` ji odmítne
 a důvod zapíše do historie odeslání.
+
+**Hromadné upomínky** (`odesliUpominkyHromadne()` v `src/routes/invoices.js`,
+hromadná lišta Vydaných faktur → Odeslat upomínky). Jen faktury Po splatnosti
+s e-mailem, bez dobírek. Faktury téhož zákazníka (e-shop + fakturační e-mail)
+jdou **jedním e-mailem** (`souhrnnaUpominka()` v `src/email.js`): tabulka
+faktur se splatností a dny po splatnosti, celkem k úhradě po měnách, všechna
+PDF v příloze, firemnímu klientovi skrytá kopie jako u faktur. Jediná faktura
+zákazníka jde běžnou upomínkou. Důraz „podle dní po splatnosti“ bere stupně
+z nastavení firmy (výchozí 3, 14 a 30 dní) a e-mail za víc faktur dostane
+nejvyšší z nich; jde vybrat i pevný stupeň. Každá faktura dostane záznam ve
+frontě upomínek i v historii odeslání. Zaplacením dokladu se jeho čekající
+upomínky ve frontě zruší (`zaplatDokladPohybem()`). Náhled obou e-mailů
+s vymyšlenými fakturami pošle `node scripts/nahled-upominky.js <adresa>`.
 
 **Výjimka: připomínka platby převodem** (`src/pripominka-platby.js`). Zákazník
 e-shopu, který objednal převodem a 3 dny po vystavení zálohovky nezaplatil,

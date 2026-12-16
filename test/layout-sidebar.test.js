@@ -244,6 +244,7 @@ describe('levé menu', () => {
       ['Faktury', '/ucetnictvi/prijate-faktury', ['Přijaté faktury', 'Vydané faktury', 'Zálohové faktury', 'Upomínky']],
       'Účtenky',
       'Banka',
+      'Interní doklady',
     ]);
     // Do hloubky: odkaz sekce je první stránka, i když první položkou je skupina.
     const prvni = polozky => (polozky[0].polozky ? prvni(polozky[0].polozky) : polozky[0].odkaz);
