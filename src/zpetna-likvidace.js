@@ -57,7 +57,7 @@ export async function navrhLikvidace(sql, { od = NAVRH_OD } = {}) {
            t.variable_symbol, t.counterparty_name, t.counterparty_account, t.message, a.name AS ucet
       FROM accounting_bank_transactions t
       JOIN accounting_bank_accounts a ON a.id = t.bank_account_id
-     WHERE t.matched_invoice_id IS NULL AND t.matched_receipt_id IS NULL
+     WHERE t.matched_invoice_id IS NULL AND t.matched_receipt_id IS NULL AND t.matched_interni_doklad_id IS NULL
        AND t.transaction_date >= ${od} AND t.variable_symbol ~ '[1-9]'
      ORDER BY t.transaction_date, t.id
   `;
@@ -186,7 +186,7 @@ export async function provedLikvidaci(sql, { pary, userId = null, log } = {}) {
     const akce = await sql.begin(async tx => {
       const [t] = await tx`
         SELECT id, type FROM accounting_bank_transactions
-         WHERE id = ${txId} AND matched_invoice_id IS NULL AND matched_receipt_id IS NULL
+         WHERE id = ${txId} AND matched_invoice_id IS NULL AND matched_receipt_id IS NULL AND matched_interni_doklad_id IS NULL
          FOR UPDATE
       `;
       const [d] = await tx`
@@ -248,7 +248,7 @@ export async function pohybyKDokladu(sql, { doklad, q = '', limit = 30 }) {
            (t.amount = ${doklad.total_amount} AND t.currency = ${doklad.currency || 'CZK'}) AS castka_sedi
       FROM accounting_bank_transactions t
       JOIN accounting_bank_accounts a ON a.id = t.bank_account_id
-     WHERE t.type = ${smer} AND t.matched_invoice_id IS NULL AND t.matched_receipt_id IS NULL
+     WHERE t.type = ${smer} AND t.matched_invoice_id IS NULL AND t.matched_receipt_id IS NULL AND t.matched_interni_doklad_id IS NULL
        AND (${hledani} = '' OR t.counterparty_name ILIKE ${like} OR t.message ILIKE ${like}
             OR t.variable_symbol ILIKE ${like} OR t.counterparty_account ILIKE ${like}
             OR (${castkaLike}::text IS NOT NULL AND t.amount::text LIKE ${castkaLike}))

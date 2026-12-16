@@ -28,6 +28,7 @@ import { bezVzorce, radekCsv } from '../csv.js';
 import { eshopyVRozsahu, jeOmezeny, rozsahEshopu, vidiEshop, vRozsahu } from '../rozsah-eshopu.js';
 import { cilPrijateFaktury, popisPravidel } from '../cil-prijate-faktury.js';
 import { doplnDodavateleTise, zmenaDodavatele } from '../dodavatel-faktury.js';
+import { dokladFaktury } from '../interni-doklady.js';
 import {
   PREKAZKY_FAKTURY_K_NAKUPU, smiNakup, penize, nakupyKFakture, nakupyKPrirazeni, polozkyNakupu, srovnaniNakupuAFaktur,
   priradFakturuKNakupum, odeberFakturuZNakupu,
@@ -1006,7 +1007,7 @@ export default async function invoicesRoutes(fastify) {
     const items = await sql`SELECT * FROM accounting_invoice_items WHERE invoice_id = ${invoice.id} ORDER BY id`;
     const vatSummary = calcVatSummary(items);
     const [order] = invoice.order_id
-      ? await sql`SELECT id, order_number, status, payment_method, shipping_method, tracking_number FROM shop_orders WHERE id = ${invoice.order_id}`
+      ? await sql`SELECT id, order_number, status, payment_method, shipping_method, tracking_number, doruceno_at FROM shop_orders WHERE id = ${invoice.order_id}`
       : [null];
     const emailSent  = request.query.emailSent  === '1';
     const emailError = request.query.emailError === '1';
@@ -1022,6 +1023,9 @@ export default async function invoicesRoutes(fastify) {
     const [bankTx] = invoice.bank_transaction_id
       ? await sql`SELECT * FROM accounting_bank_transactions WHERE id = ${invoice.bank_transaction_id}`
       : [null];
+    // Faktura v interním dokladu (výplata Zásilkovny, Stripe): karta dokladu
+    // místo karty pohybu, zrušit jde jen celý doklad (src/interni-doklady.js).
+    const interniDoklad = invoice.bank_transaction_id ? await dokladFaktury(sql, invoice.id) : null;
     // Nezaplacená zálohovka objednávky z nabídky: stav Zaplacena hned vystaví
     // a odešle konečnou fakturu (src/nabidky-po-zaplaceni.js), formulář to řekne.
     const [poZaplaceni] = invoice.type === 'proforma' && invoice.order_id && invoice.status !== 'Zaplacena'
@@ -1043,7 +1047,7 @@ export default async function invoicesRoutes(fastify) {
     return reply.view('pages/invoices/issued-detail.ejs', {
       pageTitle: `${invoice.type === 'proforma' ? 'Zálohová faktura' : 'Faktura'} ${invoice.number}`, currentPath: seznamVydanehoDokladu(invoice),
       user: request.user, invoice, items, vatSummary, STATUSES_ISSUED, order,
-      emailSent, emailError, emailLog, emailCelkem, reminders, bankTx,
+      emailSent, emailError, emailLog, emailCelkem, reminders, bankTx, interniDoklad,
       likvidaceBankou: request.user.can('ucetnictvi.banka'),
       suggestedEmail: await resolveClientEmail(sql, invoice),
       formError: FORM_ERRORS[request.query.formError] || '',
@@ -1499,6 +1503,8 @@ export default async function invoicesRoutes(fastify) {
     const [bankTx] = invoice.bank_transaction_id
       ? await sql`SELECT * FROM accounting_bank_transactions WHERE id = ${invoice.bank_transaction_id}`
       : [null];
+    // Faktura uhrazená srážkou z výplaty (zápočet v interním dokladu).
+    const interniDoklad = invoice.bank_transaction_id ? await dokladFaktury(sql, invoice.id) : null;
     const vzorPohody = invoice.pohoda_predkontace ? null : najdiVzor(invoice, await historiePredkontaci(sql, 'received'));
     // Náklad projektu: výběr projektu do ziskovosti (src/ziskovost.js).
     // Omezený na e-shopy projekty SEILu nevidí (src/rozsah-eshopu.js).
@@ -1528,7 +1534,7 @@ export default async function invoicesRoutes(fastify) {
     });
     return reply.view('pages/invoices/received-detail.ejs', {
       pageTitle: `Přijatá ${invoice.internal_number || invoice.number}`, currentPath: '/ucetnictvi/prijate-faktury',
-      user: request.user, invoice, bankTx, STATUSES_RECEIVED, vzorPohody, projekty, prijemky, firmaDodavatele,
+      user: request.user, invoice, bankTx, interniDoklad, STATUSES_RECEIVED, vzorPohody, projekty, prijemky, firmaDodavatele,
       likvidaceBankou: request.user.can('ucetnictvi.banka'),
       smiObjednavky, nakupy, kandidatiNakupu, polozkyFaktury, srovnaniNakupu, penize,
       vsechnyEshopy, eshopy: eshopyVRozsahu(request.user, vsechnyEshopy), bezEshopuLze: !jeOmezeny(request.user),

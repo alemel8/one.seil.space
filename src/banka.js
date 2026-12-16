@@ -192,7 +192,7 @@ export async function sparujNezlikvidovane(sql, { now = new Date() } = {}) {
   const od = pridejDny(prazskeDatum(now), -DODATECNE_DNU);
   const pohyby = await sql`
     SELECT id FROM accounting_bank_transactions
-    WHERE matched_invoice_id IS NULL AND matched_receipt_id IS NULL
+    WHERE matched_invoice_id IS NULL AND matched_receipt_id IS NULL AND matched_interni_doklad_id IS NULL
       AND external_id IS NOT NULL AND import_id IS NULL
       AND transaction_date >= ${od} AND variable_symbol ~ '[1-9]'
     ORDER BY id
@@ -202,7 +202,7 @@ export async function sparujNezlikvidovane(sql, { now = new Date() } = {}) {
     const hotovo = await sql.begin(async tx => {
       const [t] = await tx`
         SELECT id, type, amount, currency, variable_symbol FROM accounting_bank_transactions
-        WHERE id = ${id} AND matched_invoice_id IS NULL AND matched_receipt_id IS NULL
+        WHERE id = ${id} AND matched_invoice_id IS NULL AND matched_receipt_id IS NULL AND matched_interni_doklad_id IS NULL
         FOR UPDATE
       `;
       if (!t) return false;

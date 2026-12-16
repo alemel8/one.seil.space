@@ -173,6 +173,10 @@ describe('veřejné adresy detailů proti serveru', { skip: PRESKOCIT }, () => {
     f.karta = karta.id;
     const [doklad] = await sql`INSERT INTO sklad_doklady (cislo, druh) VALUES (${`VAD${r}`}, 'oprava') RETURNING id`;
     f.doklad = doklad.id;
+    const [interni] = await sql`
+      INSERT INTO interni_doklady (cislo, druh, datum, castka, popis)
+      VALUES (${`VAID${r}`}, 'jine', CURRENT_DATE, 0, ${`Interní doklad VA ${r}`}) RETURNING id`;
+    f.interni = interni.id;
     // Soubory: příloha úkolu (smí každý přihlášený), doklad účtenky a přijaté faktury.
     for (const [klic, nazev] of [['priloha', `va-priloha-${r}.pdf`], ['dokladU', `va-uctenka-${r}.pdf`],
       ['dokladU2', `va-uctenka2-${r}.pdf`], ['dokladF', `va-faktura-${r}.pdf`]]) {
@@ -193,6 +197,7 @@ describe('veřejné adresy detailů proti serveru', { skip: PRESKOCIT }, () => {
     for (const s of soubory) await unlink(path.join(MEDIA_DIR, s)).catch(() => {});
     if (f.priloha) await sql`DELETE FROM attachments WHERE id = ${f.priloha}`;
     if (f.doklad) await sql`DELETE FROM sklad_doklady WHERE id = ${f.doklad}`;
+    if (f.interni) await sql`DELETE FROM interni_doklady WHERE id = ${f.interni}`;
     if (f.karta) await sql`DELETE FROM sklad_polozky WHERE id = ${f.karta}`;
     await sql`DELETE FROM hr_payroll_runs WHERE id = ${f.mzda ?? ''}`;
     await sql`DELETE FROM tasks WHERE id = ${f.ukol ?? ''}`;
@@ -255,6 +260,7 @@ describe('veřejné adresy detailů proti serveru', { skip: PRESKOCIT }, () => {
     '/obchod/sklad/doklady/:did': f.doklad,
     '/nastaveni/eshopy/:id': f.a,
     '/doklady/priloha/:id': f.priloha,
+    '/ucetnictvi/interni-doklady/:id': f.interni,
   });
 
   test('každá adresa ze seznamu: stará přesměruje na veřejnou a ta otevře detail', async () => {
@@ -364,7 +370,7 @@ describe('veřejné adresy detailů proti serveru', { skip: PRESKOCIT }, () => {
     const vzor = new RegExp(`(${prefixy})([A-Za-z0-9_-]+)(?![A-Za-z0-9_.-])`, 'g');
     const stranky = ['/ucetnictvi/vydane-faktury', '/ucetnictvi/prijate-faktury', '/ucetnictvi/uctenky', '/ucetnictvi/objednavky',
       '/ucetnictvi/zalohove-faktury', '/ucetnictvi/poptavky', '/ucetnictvi/vydane-nabidky', '/ucetnictvi/vydane-poptavky',
-      '/ucetnictvi/prijate-nabidky', '/ucetnictvi/vydane-objednavky', '/ucetnictvi/vydane-objednavky/zbozi?tab=vse', '/ucetnictvi/banka', '/ucetnictvi/upominky', '/',
+      '/ucetnictvi/prijate-nabidky', '/ucetnictvi/vydane-objednavky', '/ucetnictvi/vydane-objednavky/zbozi?tab=vse', '/ucetnictvi/banka', '/ucetnictvi/interni-doklady', '/ucetnictvi/upominky', '/',
       '/crm/firmy', '/crm/kontakty', '/crm/pletarky', '/projekty', '/projekty/sablony', '/monitoring', '/prace/ukoly', '/prace/vykazy', '/lide/mzdy', '/lide/ekonomika', '/obchod/sklad', '/obchod/sklad?tab=doklady', '/nastaveni/eshopy', '/crm/prehled', '/obchod/prehled', '/prace/prehled', '/monitoring/prehled'];
     // I detaily: odkazy na navázané doklady a formuláře akcí.
     const zaznamy = zaznamPodleVzoru();

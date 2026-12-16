@@ -53,14 +53,14 @@ export default async function accountingRoutes(fastify) {
 
     const q          = parametr(request.query.q);
     const typeFilter = parametr(request.query.type);
-    // Zlikvidovaný pohyb = přiřazený k faktuře nebo účtence.
+    // Zlikvidovaný pohyb = přiřazený k faktuře, účtence nebo internímu dokladu.
     const likvidace  = ['ano', 'ne'].includes(parametr(request.query.likvidace)) ? parametr(request.query.likvidace) : '';
 
     const conditions = [sql`t.bank_account_id = ${ucet.id}`];
     if (q) conditions.push(sql`(t.counterparty_name ILIKE ${'%'+q+'%'} OR t.message ILIKE ${'%'+q+'%'} OR t.variable_symbol ILIKE ${'%'+q+'%'})`);
     if (typeFilter) conditions.push(sql`t.type = ${typeFilter}`);
-    if (likvidace === 'ano') conditions.push(sql`(t.matched_invoice_id IS NOT NULL OR t.matched_receipt_id IS NOT NULL)`);
-    if (likvidace === 'ne') conditions.push(sql`t.matched_invoice_id IS NULL AND t.matched_receipt_id IS NULL`);
+    if (likvidace === 'ano') conditions.push(sql`(t.matched_invoice_id IS NOT NULL OR t.matched_receipt_id IS NOT NULL OR t.matched_interni_doklad_id IS NOT NULL)`);
+    if (likvidace === 'ne') conditions.push(sql`t.matched_invoice_id IS NULL AND t.matched_receipt_id IS NULL AND t.matched_interni_doklad_id IS NULL`);
     const where = sql`WHERE ${conditions.reduce((a, b) => sql`${a} AND ${b}`)}`;
 
     const [{ count }] = await sql`SELECT COUNT(*)::int AS count FROM accounting_bank_transactions t ${where}`;
@@ -69,9 +69,12 @@ export default async function accountingRoutes(fastify) {
     const transactions = await sql`
       SELECT t.*,
              i.number AS matched_invoice_number,
-             i.type   AS matched_invoice_type
+             i.type   AS matched_invoice_type,
+             d.cislo  AS interni_doklad_cislo,
+             d.public_id AS interni_doklad_public_id
       FROM accounting_bank_transactions t
       LEFT JOIN accounting_invoices i ON t.matched_invoice_id = i.id
+      LEFT JOIN interni_doklady d ON d.id = t.matched_interni_doklad_id
       ${where}
       ORDER BY t.transaction_date DESC, t.id DESC
       LIMIT ${strany.naStranku} OFFSET ${strany.offset}
@@ -84,6 +87,7 @@ export default async function accountingRoutes(fastify) {
       nove: Math.max(0, parseInt(request.query.nove, 10) || 0),
       sparovano: Math.max(0, parseInt(request.query.sparovano, 10) || 0),
       dodatecne: Math.max(0, parseInt(request.query.dodatecne, 10) || 0),
+      interni: Math.max(0, parseInt(request.query.interni, 10) || 0),
     } : null;
 
     // Výsledek „Doplnit starší pohyby“ (POST níž), stejně přes adresu.
@@ -106,13 +110,14 @@ export default async function accountingRoutes(fastify) {
   fastify.post('/ucetnictvi/banka/fio', async (request, reply) => {
     if (!tokenyFio().length) return reply.redirect('/ucetnictvi/banka');
     // dodatecne: starší pohyby, ke kterým faktura přišla až po platbě (sparujNezlikvidovane).
-    const { bezi, vysledky, dodatecne = 0 } = await stahniZFio(sql, { log: request.log });
+    const { bezi, vysledky, dodatecne = 0, interni } = await stahniZFio(sql, { log: request.log });
     let stav = 'ok', nove = 0, sparovano = 0;
     if (bezi || vysledky.some(v => v.preskoceno || v.prechodna)) stav = 'pockat';
     if (vysledky.some(v => v.chyba && !v.prechodna)) stav = 'chyba';
     for (const v of vysledky) { nove += v.imported || 0; sparovano += v.matched || 0; }
     const ucet = /^\d+$/.test(String(request.body?.ucet ?? '')) ? `&ucet=${request.body.ucet}` : '';
-    return reply.redirect(`/ucetnictvi/banka?fio=${stav}&nove=${nove}&sparovano=${sparovano}${dodatecne ? `&dodatecne=${dodatecne}` : ''}${ucet}`);
+    const zalozeno = interni?.zalozeno?.length || 0;
+    return reply.redirect(`/ucetnictvi/banka?fio=${stav}&nove=${nove}&sparovano=${sparovano}${dodatecne ? `&dodatecne=${dodatecne}` : ''}${zalozeno ? `&interni=${zalozeno}` : ''}${ucet}`);
   });
 
   // Doplnění starších pohybů z Fio od zadaného dne (src/fio-banka.js,
@@ -196,7 +201,7 @@ export default async function accountingRoutes(fastify) {
     // faktury, druhá karta), se nepřepisuje.
     const [volny] = await sql`
       SELECT 1 FROM accounting_bank_transactions
-       WHERE id = ${txId} AND matched_invoice_id IS NULL AND matched_receipt_id IS NULL`;
+       WHERE id = ${txId} AND matched_invoice_id IS NULL AND matched_receipt_id IS NULL AND matched_interni_doklad_id IS NULL`;
     if (!volny) return reply.redirect(navrat);
 
     if (docType === 'receipt') {
@@ -289,9 +294,14 @@ export default async function accountingRoutes(fastify) {
   // Zrušení párování (faktura nebo účtenka)
   fastify.post('/ucetnictvi/banka/:id/zrusit-parovani', async (request, reply) => {
     const [tx] = await sql`
-      SELECT matched_invoice_id, matched_receipt_id
-      FROM accounting_bank_transactions WHERE id = ${request.params.id}
+      SELECT t.matched_invoice_id, t.matched_receipt_id, d.public_id AS interni_doklad
+      FROM accounting_bank_transactions t
+      LEFT JOIN interni_doklady d ON d.id = t.matched_interni_doklad_id
+      WHERE t.id = ${request.params.id}
     `;
+    // Pohyb zlikvidovaný interním dokladem se uvolní zrušením dokladu: to vrátí
+    // i jeho faktury (src/interni-doklady.js). Tady by zůstaly zaplacené bez pohybu.
+    if (tx?.interni_doklad) return reply.redirect(`/ucetnictvi/interni-doklady/${tx.interni_doklad}`);
     if (tx?.matched_invoice_id) {
       await sql`UPDATE accounting_invoices SET bank_transaction_id = NULL, modified_at = NOW() WHERE id = ${tx.matched_invoice_id}`;
     }

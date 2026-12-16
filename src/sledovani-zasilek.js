@@ -38,6 +38,15 @@
  * dostanou push – nejvýš jednou za sedm dní na objednávku. Nevzniklá faktura
  * se zkouší znovu při další kontrole, neodeslaný e-mail ne (objednávka už je
  * vyřízená a e-mail jde poslat z detailu faktury).
+ *
+ * ## Doručení dobírek
+ *
+ * Vyřízená objednávka na dobírku se sleduje dál, až do doručení (nejvýš
+ * jednou za INTERVAL_DORUCENI_MIN, DORUCENI_DNI od založení). Den doručení
+ * (`doruceno_at`) je den, kdy zákazník dobírku zaplatil: podle něj automat
+ * skládá výplatu od Zásilkovny do interního dokladu (src/interni-doklady.js).
+ * Vrácená dobírka nic neplatí: správci dostanou push, že fakturu je potřeba
+ * stornovat (nejvýš jednou na objednávku).
  */
 
 import { getDb } from './db.js';
@@ -51,6 +60,12 @@ export const INTERVAL_KONTROLY_MIN = 30;
 
 /** Jak dlouho po odeslání do skladu zásilku sledovat. */
 export const SLEDOVAT_DNI = 14;
+
+/** Jak často se nejvýš ptát na doručení vyřízené dobírky. Výplata přijde až týden po doručení. */
+export const INTERVAL_DORUCENI_MIN = 60;
+
+/** Jak dlouho od založení objednávky čekat na doručení dobírky. */
+export const DORUCENI_DNI = 45;
 
 /** Kolik zásilek nejvýš za jeden tik – Zásilkovna odpovídá i po desítkách sekund. */
 const DAVKA = 40;
@@ -76,6 +91,56 @@ export async function najdiSledovaneZasilky(sql, { now = new Date(), davka = DAV
            OR EXISTS (SELECT 1 FROM nabidky n WHERE n.shop_order_id = o.id))
     ORDER BY o.packet_checked_at NULLS FIRST, o.warehouse_sent_at
     LIMIT ${davka}`;
+}
+
+/**
+ * Vyřízené dobírky, u kterých se čeká na doručení (viz hlavička). Zásilka
+ * vrácená nebo zrušená už se nesleduje (STAVY_KONECNE).
+ */
+export async function najdiDobirkyKDoruceni(sql, { now = new Date(), davka = DAVKA } = {}) {
+  return sql`
+    SELECT o.id, o.order_number, o.shop_id, o.tracking_number, o.packet_status
+    FROM shop_orders o
+    WHERE o.payment_method = 'Dobírka' AND o.status = 'Vyřízena'
+      AND o.doruceno_at IS NULL
+      AND o.tracking_number <> ''
+      AND o.created_at > ${now}::timestamptz - make_interval(days => ${DORUCENI_DNI})
+      AND o.packet_status <> ALL(${STAVY_KONECNE}::text[])
+      AND (o.packet_checked_at IS NULL
+           OR o.packet_checked_at <= ${now}::timestamptz - make_interval(mins => ${INTERVAL_DORUCENI_MIN}))
+    ORDER BY o.packet_checked_at NULLS FIRST, o.created_at
+    LIMIT ${davka}`;
+}
+
+/** Zapíše stav zásilky a u doručené i den doručení (doruceno_at se nepřepisuje). */
+async function zapisStav(sql, id, stav, now) {
+  const doruceno = stav.codeText === 'delivered' && !stav.isReturning ? (stav.dateTime ?? now) : null;
+  await sql`
+    UPDATE shop_orders
+    SET packet_status = ${stav.codeText}, packet_status_text = ${String(stav.statusText ?? '').slice(0, 500)},
+        packet_status_at = ${stav.dateTime ?? null}, packet_checked_at = ${now},
+        doruceno_at = COALESCE(doruceno_at, ${doruceno}::timestamptz)
+    WHERE id = ${id}`;
+}
+
+/** Push o vrácené dobírce, jednou na objednávku. */
+async function oznamVracene(sql, vracene, log, notify) {
+  const nove = [];
+  for (const z of vracene) {
+    const [uz] = await sql`
+      SELECT 1 FROM notification_log WHERE event_type = 'dobirka_vracena' AND event_key = ${String(z.id)} LIMIT 1`;
+    if (uz) continue;
+    nove.push(z);
+    await sql`
+      INSERT INTO notification_log (event_type, event_key, message)
+      VALUES ('dobirka_vracena', ${String(z.id)}, ${`#${z.order_number}: dobírka se vrací odesílateli`})`;
+  }
+  if (!nove.length) return;
+  await notify({
+    title: nove.length === 1 ? 'Dobírka se vrací odesílateli' : `Vrací se ${nove.length} dobírky`,
+    body: `${nove.slice(0, 5).map(z => `#${z.order_number}`).join(', ')}${nove.length > 5 ? ` a další` : ''}: zákazník nezaplatil, fakturu je potřeba stornovat.`,
+    url: nove.length === 1 ? `/ucetnictvi/objednavky/${encodeURIComponent(nove[0].id)}` : '/ucetnictvi/objednavky',
+  }, 'expedice').catch(err => log?.warn?.({ err }, 'Push o vrácené dobírce neodešel'));
 }
 
 /**
@@ -145,11 +210,7 @@ export async function tikSledovaniZasilek(log, {
         continue;
       }
 
-      await sql`
-        UPDATE shop_orders
-        SET packet_status = ${stav.codeText}, packet_status_text = ${String(stav.statusText ?? '').slice(0, 500)},
-            packet_status_at = ${stav.dateTime ?? null}, packet_checked_at = ${now}
-        WHERE id = ${zasilka.id}`;
+      await zapisStav(sql, zasilka.id, stav, now);
 
       if (!jePrevzataDopravcem(stav)) continue;
 
@@ -173,7 +234,32 @@ export async function tikSledovaniZasilek(log, {
     }
 
     await oznamProblemy(sql, problemy, log, notify);
-    return { zkontrolovano: zasilky.length, vyrizene, problemy: problemy.length };
+
+    // Vyřízené dobírky: čeká se na doručení (den zaplacení zákazníkem).
+    const dobirky = await najdiDobirkyKDoruceni(sql, { now });
+    let doruceno = 0;
+    const vracene = [];
+    for (const z of dobirky) {
+      const norm = normalizujCisloZasilky(z.tracking_number);
+      let stav = null;
+      if (norm) {
+        try {
+          stav = await nactiStav(norm);
+        } catch (err) {
+          log?.warn?.({ err, order: z.order_number, zasilka: norm }, 'Doručení dobírky se nepodařilo zjistit');
+        }
+      }
+      if (!stav) {
+        await sql`UPDATE shop_orders SET packet_checked_at = ${now} WHERE id = ${z.id}`;
+        continue;
+      }
+      await zapisStav(sql, z.id, stav, now);
+      if (stav.codeText === 'delivered' && !stav.isReturning) doruceno++;
+      else if (stav.isReturning || stav.codeText === 'returned') vracene.push(z);
+    }
+    if (vracene.length) await oznamVracene(sql, vracene, log, notify);
+
+    return { zkontrolovano: zasilky.length, vyrizene, problemy: problemy.length, dobirky: dobirky.length, doruceno };
   } finally {
     bezi = false;
   }

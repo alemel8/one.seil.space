@@ -288,7 +288,9 @@
     </div>
 
     <!-- Spárovaná transakce -->
-    <% if (bankTx) { %>
+    <% if (locals.interniDoklad) { %>
+    <%- include('../../includes/interni-doklad-faktury', { doklad: interniDoklad, odkaz: locals.likvidaceBankou }) %>
+    <% } else if (bankTx) { %>
     <div class="card">
       <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;">
         <strong>Spárovaná bankovní transakce</strong>

@@ -398,12 +398,21 @@ export async function stahniZFio(sql = getDb(), { tokeny = tokenyFio(), now = ne
     } catch (err) {
       log?.error?.({ chyba: bezTokenu(err?.message, tokeny) }, 'Fio: dodatečné párování selhalo');
     }
+    // Výplaty dobírek od Zásilkovny: interní doklad, když přesně sedí na
+    // nejstarší doručené dobírky (src/interni-doklady.js).
+    let interni = { zalozeno: [], ceka: null };
+    try {
+      const { zpracujVyplatyZasilkovny } = await import('./interni-doklady.js');
+      interni = await zpracujVyplatyZasilkovny(sql, { log });
+    } catch (err) {
+      log?.error?.({ err }, 'Fio: interní doklady k výplatám Zásilkovny selhaly');
+    }
     // Zaplacené zálohovky objednávek z nabídek: konečná faktura. Pro všechny
     // objednávky, ať se zálohovka zaplatila jakkoli (i skriptem CSV výpisů).
     // Chyba nezastaví stahování, jde jen do logu a historie nabídky.
     const { poZaplaceniBezChyby } = await import('./nabidky-po-zaplaceni.js');
     const faktury = await poZaplaceniBezChyby(sql, log, { now, ...poZaplaceni });
-    return { vysledky, dodatecne, faktury };
+    return { vysledky, dodatecne, faktury, interni };
   } finally {
     bezi = false;
   }

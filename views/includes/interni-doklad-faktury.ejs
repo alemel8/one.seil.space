@@ -1,0 +1,33 @@
+<%#
+  Karta na detailu faktury, kterou zlikvidoval interní doklad
+  (src/interni-doklady.js, dokladFaktury). Párování se tu neruší: zrušit jde
+  jen celý doklad na jeho stránce, ať pohyb nezůstane rozepsaný napůl.
+  Parametry: doklad, odkaz (smí na Banku, tedy i na interní doklady).
+%>
+<%
+  const fmtIdk = (n) => Number(n).toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const druhIdk = { zasilkovna: 'Výplata dobírek Zásilkovna', stripe: 'Výplata Stripe', jine: 'Interní doklad' }[doklad.druh] || 'Interní doklad';
+%>
+<div class="card" data-interni-doklad-faktury>
+  <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+    <strong>Uhrazeno interním dokladem</strong>
+    <% if (odkaz) { %><a href="/ucetnictvi/interni-doklady/<%= doklad.public_id %>" class="btn btn-ghost btn-sm">Otevřít doklad</a><% } %>
+  </div>
+  <div class="card-body" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:14px;">
+    <div>
+      <div style="color:var(--text-muted);font-size:12px;margin-bottom:3px;">Doklad</div>
+      <div class="mono" style="font-weight:600;"><% if (odkaz) { %><a href="/ucetnictvi/interni-doklady/<%= doklad.public_id %>" style="color:var(--link);"><%= doklad.cislo %></a><% } else { %><%= doklad.cislo %><% } %></div>
+      <div style="color:var(--text-muted);font-size:12px;"><%= druhIdk %></div>
+    </div>
+    <div>
+      <div style="color:var(--text-muted);font-size:12px;margin-bottom:3px;">V dokladu</div>
+      <div class="<%= Number(doklad.castka) >= 0 ? 'pole-uspech' : 'pole-varovani' %>" style="font-weight:600;"><%= Number(doklad.castka) >= 0 ? '+' : '−' %><%= fmtIdk(Math.abs(doklad.castka)) %> <%= doklad.mena %></div>
+      <div style="color:var(--text-muted);font-size:12px;"><%= Number(doklad.castka) >= 0 ? 'součást výplaty' : 'odečteno z výplaty (zápočet)' %></div>
+    </div>
+    <div>
+      <div style="color:var(--text-muted);font-size:12px;margin-bottom:3px;">Výplata v bance</div>
+      <div><%= ceskeDatum(doklad.datum) %></div>
+      <div style="color:var(--text-muted);font-size:12px;"><%= fmtIdk(doklad.castka_dokladu) %> <%= doklad.mena %><%= doklad.counterparty_name ? ` · ${doklad.counterparty_name}` : '' %></div>
+    </div>
+  </div>
+</div>

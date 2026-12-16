@@ -204,7 +204,7 @@
             splatnosti“ u ní znamená nespárovanou dobírku, ne dluh zákazníka.
             Server upomínku k dobírce odmítne i tak (deliverReminder()). %>
         <% if (invoice.status === 'Po splatnosti' && order && order.payment_method === 'Dobírka') { %>
-        <p style="flex-basis:100%;margin:0;font-size:12px;color:var(--text-muted);line-height:1.5;">Dobírka se neupomíná – spárujte ji s platbou od Zásilkovny, nebo objednávku stornujte, pokud se zásilka vrátila.</p>
+        <p style="flex-basis:100%;margin:0;font-size:12px;color:var(--text-muted);line-height:1.5;" data-dobirka-ceka>Dobírka se neupomíná. <%= order.doruceno_at ? `Zásilka byla doručena ${prazskeDatum(order.doruceno_at).split('-').reverse().map(Number).join('. ')}, ` : '' %>fakturu zaplatí interní doklad k výplatě od Zásilkovny, jakmile výplata dorazí do banky. Pokud se zásilka vrátila, objednávku stornujte.</p>
         <% } else if (invoice.status === 'Po splatnosti') { %>
         <button class="btn btn-ghost" data-modal-open="modalUpominka" style="color:var(--ton-varovani-text);">⚠️ Odeslat upomínku</button>
         <% } %>
@@ -224,7 +224,9 @@
       </div>
     </div>
 
-    <% if (locals.bankTx) { %>
+    <% if (locals.interniDoklad) { %>
+    <%- include('../../includes/interni-doklad-faktury', { doklad: interniDoklad, odkaz: locals.likvidaceBankou }) %>
+    <% } else if (locals.bankTx) { %>
     <!-- Spárovaný pohyb z banky -->
     <div class="card" data-sparovany-pohyb>
       <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
