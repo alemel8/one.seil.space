@@ -361,6 +361,7 @@ export const PRAVIDLA_ADRES = Object.freeze({
   '/ucetnictvi/objednavky/export.csv': KOD('export objednávek v rozsahu'),
   '/ucetnictvi/objednavky/:id': objednavka,
   '/ucetnictvi/objednavky/:id/stitek': objednavka,
+  '/ucetnictvi/objednavky/:id/podat-balik': objednavka,
   '/ucetnictvi/objednavky/:id/stav': objednavka,
   '/ucetnictvi/objednavky/:id/expedice': objednavka,
   '/ucetnictvi/objednavky/:id/sklad': objednavka,

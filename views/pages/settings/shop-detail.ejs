@@ -474,7 +474,25 @@
                 zobraz: shop.expedice_objednavka
                   ? 'Ano, ke každé expedici vznikne vydaná objednávka' + (dodavatelZbozi ? ' pro ' + dodavatelZbozi : ' (dodavatel zboží v Základních není vybraný)')
                   : 'Ne',
-                hint: 'Pro e-shop, jehož sklad je dodavatel zboží (Toneráček a TOP). Po odeslání e-mailu skladu vznikne ve Vydaných objednávkách, záložka Zboží, objednávka ve stavu Objednaná s položkami odeslaných objednávek: kód dodavatele, počet a nákupní cena. Dodavatel je dodavatel zboží ze záložky Základní.' } }) %>
+                hint: 'Pro e-shop, jehož sklad je dodavatel zboží (Toneráček a TOP). Po odeslání e-mailu skladu vznikne ve Vydaných objednávkách, záložka Zboží, objednávka ve stavu Objednaná s položkami odeslaných objednávek: kód dodavatele, počet a nákupní cena. Dodavatel je dodavatel zboží ze záložky Základní. Vypnuto: e-shop má vlastní sklad. Objednávka ve vydané objednávce zboží čeká na dodávku (Objednáno do skladu). Bez e-mailu skladu e-shop balí a odesílá sám: zaplacená objednávka čeká na objednání u dodavatele a po potvrzení Dorazilo je připravená k odeslání.' } }) %>
+            </div>
+            <%# Balík Zásilkovny hned po zaplacení převodem (migrace 095, src/balik-po-zaplaceni.js). %>
+            <% const balikOd = shop.balik_po_zaplaceni && shop.balik_po_zaplaceni_od
+                 ? new Date(shop.balik_po_zaplaceni_od).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+                 : ''; %>
+            <div style="grid-column:1 / -1;">
+              <%- include('../../includes/pole', { pole: { label: 'Balík po zaplacení převodem', name: 'balik_po_zaplaceni', typ: 'toggle', value: shop.balik_po_zaplaceni,
+                popisek: 'Zásilka Zásilkovny hned po přijetí platby',
+                zobraz: shop.balik_po_zaplaceni
+                  ? (balikOd ? 'Ano, u plateb přijatých od ' + balikOd : 'Ano')
+                  : 'Ne, balík vzniká až při expedici nebo vyřízení',
+                hint: 'Zásilka Zásilkovny vznikne hned po přijetí platby převodem nebo QR platbou. Platí i bez e-mailu skladu (e-shop balí sám). Nezaplacené objednávce se balík nepodá nikdy. Starší zaplacené objednávky podejte ikonou na detailu objednávky.' } }) %>
+              <% if (shop.balik_po_zaplaceni && !maWebhookSecret) { %>
+              <div class="hlaska hlaska-varovani" style="padding:10px 12px;font-size:12px;margin:8px 0 0;">
+                <% if (tajemstviZProstredi) { %>Bez <code>SHOP_WEBHOOK_SECRET</code> se balík po zaplacení nepodá.<% } else { %>Bez tajemství pro volání e-shopu (<a href="<%= urlDetailu %>?tab=napojeni">Napojení e-shopu</a>) se balík po zaplacení nepodá.<% } %>
+                Obsluha dostane push a balík podá ikonou na detailu objednávky.
+              </div>
+              <% } %>
             </div>
           </div>
           <%- include('../../includes/upravit', { paticka: true, formular: 'formExpedice', urlZpet: urlZalozky }) %>

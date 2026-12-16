@@ -710,10 +710,17 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
     // Objednávka u dodavatele (migrace 082) jen z formuláře s kadencí:
     // nezaškrtnutý přepínač se neposílá, starý formulář ho nechá.
     const objednavka = b.kadence === '1' ? ['1', 'on'].includes(b.expedice_objednavka) : null;
+    // Balík po zaplacení převodem (migrace 095, src/balik-po-zaplaceni.js)
+    // stejně; nezávisí na e-mailu skladu (e-shop bez skladu balí sám).
+    // Zapnutí zapíše okamžik: automat bere jen platby přijaté od té chvíle.
+    const balik = b.kadence === '1' ? ['1', 'on'].includes(b.balik_po_zaplaceni) : null;
 
     await sql`
       UPDATE shops SET
         expedice_objednavka = COALESCE(${objednavka}::boolean, expedice_objednavka),
+        balik_po_zaplaceni_od = CASE WHEN ${balik}::boolean AND (NOT balik_po_zaplaceni OR balik_po_zaplaceni_od IS NULL)
+                                     THEN NOW() ELSE balik_po_zaplaceni_od END,
+        balik_po_zaplaceni = COALESCE(${balik}::boolean, balik_po_zaplaceni),
         warehouse_email = ${email},
         warehouse_email_bcc = ${bcc},
         warehouse_dispatch_since = COALESCE(${since || null}::date, warehouse_dispatch_since),

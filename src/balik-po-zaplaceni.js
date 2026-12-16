@@ -1,0 +1,582 @@
+/**
+ * Balík Zásilkovny hned po zaplacení převodem a ikonou na detailu objednávky.
+ *
+ * Požadavek majitele 16. 12. 2026: zákazník zaplatí převodem nebo QR platbou,
+ * zálohová faktura je zaplacená, ale štítek Zásilkovny nevznikne. Balík dosud
+ * zakládala jen expedice do skladu (Dílna Vlněnka ji nemá) a přepnutí na
+ * Vyřízena. Všechny cesty teď jdou přes podejBalik:
+ *
+ * - **automat po zaplacení** (podejBalikyPoZaplaceni): háček po zaplacení
+ *   (poZaplaceniBezChyby v src/nabidky-po-zaplaceni.js: stažení z Fio,
+ *   webhook banky, ruční párování a stav Zaplacena; přijetí nižší platby
+ *   ho volá zvlášť) požádá web e-shopu o balík (POST /api/orders/podat-balik).
+ *   Jen u e-shopu se zapnutým přepínačem shops.balik_po_zaplaceni (Nastavení
+ *   → Eshopy → Expedice do skladu), jen platba, kterou One SEIL zapsal od
+ *   jeho zapnutí (okamzikZaplaceniSql) a s dnem platby nejvýš 14 dní zpátky,
+ *   převod bez čísla zásilky, do skladu neodeslaný, nevyřízený a
+ *   nestornovaný. Platby, které zálohovku nepokryly, se tiše přeskočí (u
+ *   objednávky z nabídky to hlídá zaplaceno_at). Nejvýš 3 pokusy s odstupem
+ *   30 min × pokusy, odmítnutí webem (TRVALE_HTTP) se neopakuje; obsluha
+ *   dostane jeden push na objednávku a druh chyby;
+ * - **ikona na detailu** (POST /ucetnictvi/objednavky/:id/podat-balik,
+ *   src/routes/toneracek.js): tatáž cesta bez kontroly pokrytí a bez pushe,
+ *   výsledek v ?balik= (HLASKY_BALIKU);
+ * - **expedice a vyřízení** (src/expedice.js, src/vyrizeni-objednavky.js):
+ *   stejný zámek a záznam pokusu, důvody zadržení expedice zůstávají.
+ *
+ * Nezaplacené objednávce se balík nepodá žádnou cestou: překážky počítá
+ * prekazkaBalikuSql v src/expedice.js (texty PREKAZKY_BALIKU níž).
+ *
+ * ## Zámek a záznam před voláním
+ *
+ * Web podá balík k objednávce jen jednou (podruhé vrátí uzPodano), ale dvě
+ * souběžné žádosti by se na webu potkaly. Proto zámek
+ * pg_advisory_xact_lock(52_010, hashtext(id)) držený transakcí na vlastním
+ * spojení (jako podZamkemObjednavky) a všechno se pod ním čte znovu. Pokus
+ * se zapíše PŘED voláním webu jako 'bez-odpovedi': když proces spadne nebo
+ * web do 30 s neodpoví, výsledek je nejistý (balík mohl vzniknout a číslo
+ * zásilky dorazí PATCHem webu za chvíli), a tak další žádost do 5 minut
+ * nejde.
+ *
+ * Pořadí zámků: vyřízení drží zámek objednávky 52_001 a pod ním bere 52_010,
+ * opačně je nebere nikdo.
+ *
+ * Stav žádostí je v tabulce podani_baliku (migrace 095), řádek na objednávku;
+ * číslo zásilky zůstává v shop_orders.tracking_number.
+ */
+
+import { sendPushToAll } from './push.js';
+import { brandForShopId } from './brand.js';
+import {
+  TRVALE_HTTP, formatujCisloZasilky, normalizujCisloZasilky, posledniZalohova,
+  pozadejEshopOPodaniBaliku, prekazkaBalikuSql, webhookSecretEshopu,
+} from './expedice.js';
+import { okamzikZaplaceniSql, pokrytiZalohove } from './zaplaceni-zalohove.js';
+import { prazskeDatum, pridejDny } from './prazsky-cas.js';
+
+/** První klíč dvouklíčového advisory locku: jmenný prostor „podání balíku“. */
+export const ZAMEK_BALIKU = 52_010;
+
+/** Kolikrát automat po zaplacení balík zkusí (ikona na detailu jde vždy). */
+export const MAX_AUTO_POKUSU = 3;
+
+/** Odstup automatu mezi pokusy: 30 min × počet pokusů. */
+export const ODSTUP_MIN = 30;
+
+/** Po žádosti bez odpovědi se do 5 minut nežádá znovu (balík mohl vzniknout). */
+export const CEKANI_PO_TIMEOUTU_MIN = 5;
+
+/** Automat bere jen platby s dnem platby nejvýš tolik dní zpátky. */
+export const OKNO_DNI = 14;
+
+/** Nejvýš tolik žádostí na web za jeden běh automatu. */
+export const DAVKA = 10;
+
+/** Strop kandidátů jednoho běhu; nedoplacené se přeskočí a do dávky se nepočítají. */
+const MAX_KANDIDATU = 500;
+
+/** Druh záznamu v notification_log: jeden push na objednávku a kód chyby. */
+export const UDALOST_PUSH = 'balik_po_zaplaceni';
+
+const VYCHOZI_ESHOP = 'toneracek';
+const MAX_CHYBA = 500;
+const ZDROJE = new Set(['automat', 'expedice', 'vyrizeni', 'rucne']);
+
+/** Překážky, které automat ohlásí pushem a dál nezkouší (chyba v datech objednávky). */
+const HLASENE_PREKAZKY = new Set(['bez-vydejniho-mista', 'bez-emailu']);
+
+/** Kdo o balík žádal, řečí obsluhy (podani_baliku.zdroj). */
+export const ZDROJE_BALIKU = Object.freeze({
+  __proto__: null,
+  automat: 'po zaplacení',
+  expedice: 'expedice do skladu',
+  vyrizeni: 'vyřízení objednávky',
+  rucne: 'ikonou na detailu',
+});
+
+/**
+ * Proč balík nejde podat (kódy z prekazkaBalikuSql a podejBalik). Texty
+ * závislé na objednávce skládá textPrekazky.
+ */
+export const PREKAZKY_BALIKU = Object.freeze({
+  __proto__: null,
+  storno: 'Objednávka je stornovaná, balík se nepodává.',
+  nezaplaceno: 'Štítek až po zaplacení: objednávka zatím není zaplacená.',
+  nedoplaceno: 'Platby nepokryly zálohovou fakturu. Balík až po doplatku nebo přijetí nižší platby.',
+  'bez-zbozi': 'Objednávka bez zboží (jen práce nebo doprava) balík nemá.',
+  'neznama-platba': 'Tento způsob platby balík ze systému nepodává.',
+  'bez-vydejniho-mista': 'Objednávka nemá výdejní místo Zásilkovny, balík nejde podat.',
+  'bez-emailu': 'Objednávka nemá e-mail zákazníka, web e-shopu ji bez něj nenajde.',
+  'neplatne-cislo': 'Číslo zásilky není číslo Zásilkovny, štítek nejde stáhnout.',
+  nenalezena: 'Objednávka nenalezena.',
+});
+
+/**
+ * Výsledek ikony na detailu (?balik=<kód>) jako [tón, text]; tón je třída
+ * hlášky (hlaska-ok, hlaska-varovani, hlaska-chyba). {cislo} a {chyba}
+ * doplní hlaskaBaliku z databáze, nikdy z adresy. Kódy překážek
+ * (PREKAZKY_BALIKU) jdou jako chyba s textem překážky.
+ */
+export const HLASKY_BALIKU = Object.freeze({
+  __proto__: null,
+  podano: Object.freeze(['ok', 'Balík je podaný, číslo zásilky {cislo}.']),
+  'uz-ma': Object.freeze(['ok', 'Balík už je podaný, číslo zásilky {cislo}.']),
+  probiha: Object.freeze(['varovani', 'Balík se právě podává. Zkuste to za pár minut.']),
+  'chyba-webu': Object.freeze(['chyba', 'Balík se nepodal: {chyba}. Zkuste to za chvíli znovu.']),
+  'bez-odpovedi': Object.freeze(['varovani', 'Web e-shopu neodpověděl. Balík mohl vzniknout: za pár minut obnovte stránku a teprve když číslo zásilky nepřibude, podejte ho znovu.']),
+  odmitnuto: Object.freeze(['chyba', 'Web e-shopu balík odmítl: {chyba}.']),
+  nastaveni: Object.freeze(['chyba', 'E-shop nemá nastavené tajemství nebo adresu webu (Nastavení → Eshopy). Balík se nepodal.']),
+});
+
+/** Popisky stavu ikony na detailu (stavBalikuProDetail). */
+export const TITULKY_BALIKU = Object.freeze({
+  __proto__: null,
+  podat: 'Podat balík a připravit štítek',
+  probiha: 'Balík se právě podává. Za pár minut obnovte stránku.',
+});
+
+const CAS = new Intl.DateTimeFormat('cs-CZ', {
+  timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit',
+});
+
+const orez = (text) => String(text ?? '').trim().slice(0, MAX_CHYBA);
+const bezTecky = (text) => String(text ?? '').trim().replace(/[.\s]+$/, '');
+const okamzikZ = (now) => {
+  const d = now instanceof Date ? now : new Date(now ?? Date.now());
+  return Number.isNaN(d.getTime()) ? new Date() : d;
+};
+
+/** Text překážky pro konkrétní objednávku (způsob platby, neplatné číslo). */
+export function textPrekazky(prekazka, order = {}) {
+  const platba = String(order?.payment_method ?? '').trim();
+  if (prekazka === 'nezaplaceno' && platba === 'Bankovní převod') return 'Štítek až po zaplacení: zálohová faktura není zaplacená.';
+  if (prekazka === 'nezaplaceno' && platba === 'Platba kartou') return 'Štítek až po zaplacení: platba kartou zatím neprošla.';
+  if (prekazka === 'neznama-platba') {
+    return platba ? `Způsob platby „${platba}“ balík ze systému nepodává.` : 'Objednávka nemá způsob platby, balík ze systému nepodává.';
+  }
+  const cislo = String(order?.tracking_number ?? '').trim();
+  if (prekazka === 'neplatne-cislo' && cislo) return `Číslo zásilky „${cislo}“ není číslo Zásilkovny, štítek nejde stáhnout.`;
+  return PREKAZKY_BALIKU[prekazka] ?? '';
+}
+
+/**
+ * Hláška k ?balik=<kód> na detailu objednávky: { ton, text, stitek } nebo
+ * null pro neznámý kód. `cislo` (číslo zásilky) a `chyba` (posledni.chyba
+ * ze stavBalikuProDetail) bere volající z databáze; `stitek` = ukázat odkaz
+ * Otevřít štítek.
+ */
+export function hlaskaBaliku(kod, { cislo = '', chyba = '', order = {} } = {}) {
+  const klic = String(kod ?? '');
+  const hlaska = HLASKY_BALIKU[klic];
+  if (hlaska) {
+    const [ton, vzor] = hlaska;
+    const zasilka = formatujCisloZasilky(normalizujCisloZasilky(cislo)) || String(cislo ?? '').trim();
+    const text = vzor
+      .replace('{cislo}', zasilka || 'zatím neznámé')
+      .replace('{chyba}', bezTecky(chyba) || 'neznámá chyba');
+    return { ton, text, stitek: (klic === 'podano' || klic === 'uz-ma') && Boolean(zasilka) };
+  }
+  if (PREKAZKY_BALIKU[klic]) return { ton: 'chyba', text: textPrekazky(klic, order), stitek: false };
+  return null;
+}
+
+/** Výsledek podejBalik → kód do adresy detailu (?balik=). */
+export function kodProAdresu(vysledek) {
+  if (!vysledek) return 'chyba-webu';
+  if (vysledek.vysledek === 'chyba') return vysledek.kod || 'chyba-webu';
+  if (vysledek.vysledek === 'prekazka' || vysledek.vysledek === 'preskoceno') return vysledek.prekazka || 'probiha';
+  return vysledek.vysledek;
+}
+
+const vysledek = (druh, pole = {}) => ({
+  vysledek: druh, cislo: '', tracking: '', prekazka: '', kod: '', chyba: '', ...pole,
+});
+
+/**
+ * Podmínka automatu po zaplacení jako SQL (aliasy o, s = shops, p =
+ * posledniZalohova, b = podani_baliku přes LEFT JOIN). Číslo zásilky
+ * a překážky si hlídá volající.
+ */
+function kandidatAutomatuSql(sql, now) {
+  const od = pridejDny(prazskeDatum(now), -OKNO_DNI);
+  return sql`(
+        s.active AND s.balik_po_zaplaceni AND s.balik_po_zaplaceni_od IS NOT NULL
+    AND o.payment_method = 'Bankovní převod'
+    AND p.status = 'Zaplacena'
+    AND p.paid_date >= ${od}::date
+    AND ${okamzikZaplaceniSql(sql, 'p')} >= s.balik_po_zaplaceni_od
+    AND o.warehouse_sent_at IS NULL
+    AND o.status NOT IN ('Vyřízena', 'Stornována', 'Čeká na platbu', 'Platba se nezdařila')
+    AND COALESCE(b.pokusu, 0) < ${MAX_AUTO_POKUSU}
+    AND COALESCE(b.kod, '') NOT IN ('odmitnuto', 'bez-vydejniho-mista', 'bez-emailu')
+    AND (b.posledni_pokus_at IS NULL
+         OR b.posledni_pokus_at <= ${now}::timestamptz - make_interval(mins => (${ODSTUP_MIN}::int * b.pokusu)::int))
+  )`;
+}
+
+/** Objednávka se vším, co podání balíku potřebuje, přečtená znovu. */
+function nactiStav(sql, orderId, now) {
+  return sql`
+    SELECT o.id, o.shop_id, o.order_number, o.email, o.status, o.payment_method, o.tracking_number,
+           o.pickup_point_id, o.pickup_point_name, o.warehouse_sent_at,
+           s.slug AS shop_slug, s.name AS shop_name,
+           p.id AS proforma_id, p.status AS proforma_status, p.total_amount AS proforma_castka, p.currency AS proforma_mena,
+           ${prekazkaBalikuSql(sql)} AS prekazka,
+           COALESCE(${kandidatAutomatuSql(sql, now)}, FALSE) AS kandidat,
+           EXISTS (SELECT 1 FROM nabidky n WHERE n.shop_order_id = o.id) AS z_nabidky,
+           b.order_id IS NOT NULL AS ma_zaznam,
+           COALESCE(b.pokusu, 0)::int AS pokusu, COALESCE(b.kod, '') AS kod, COALESCE(b.chyba, '') AS chyba,
+           b.posledni_pokus_at, b.podano_at, COALESCE(b.zdroj, '') AS zdroj
+      FROM shop_orders o
+      JOIN shops s ON s.id = o.shop_id
+      ${posledniZalohova(sql)}
+      LEFT JOIN podani_baliku b ON b.order_id = o.id
+     WHERE o.id = ${orderId}`;
+}
+
+/** Nejistý výsledek poslední žádosti, ještě v 5minutovém okně. */
+function cekaNaOdpoved(o, now) {
+  if (o.kod !== 'bez-odpovedi' || !o.posledni_pokus_at) return false;
+  return now.getTime() - new Date(o.posledni_pokus_at).getTime() < CEKANI_PO_TIMEOUTU_MIN * 60_000;
+}
+
+/** Pokus o balík, zapsaný před voláním webu. Vrací nový počet pokusů. */
+async function zapisPokus(sql, orderId, { kod, chyba, zdroj, uzivatelId, now }) {
+  const [r] = await sql`
+    INSERT INTO podani_baliku AS b (order_id, pokusu, kod, chyba, posledni_pokus_at, zdroj, uzivatel_id)
+    VALUES (${orderId}, 1, ${kod}, ${orez(chyba)}, ${now}, ${zdroj}, ${uzivatelId})
+    ON CONFLICT (order_id) DO UPDATE SET
+      pokusu = LEAST(b.pokusu + 1, 32767), kod = EXCLUDED.kod, chyba = EXCLUDED.chyba,
+      posledni_pokus_at = EXCLUDED.posledni_pokus_at, zdroj = EXCLUDED.zdroj, uzivatel_id = EXCLUDED.uzivatel_id
+    RETURNING pokusu`;
+  return Number(r?.pokusu ?? 1);
+}
+
+/** Překážka v datech objednávky, kterou automat ohlásil a dál nezkouší (bez pokusu). */
+async function zapisPrekazku(sql, orderId, { kod, chyba, zdroj, uzivatelId }) {
+  await sql`
+    INSERT INTO podani_baliku AS b (order_id, kod, chyba, zdroj, uzivatel_id)
+    VALUES (${orderId}, ${kod}, ${orez(chyba)}, ${zdroj}, ${uzivatelId})
+    ON CONFLICT (order_id) DO UPDATE SET kod = EXCLUDED.kod, chyba = EXCLUDED.chyba, zdroj = EXCLUDED.zdroj, uzivatel_id = EXCLUDED.uzivatel_id`;
+}
+
+/** Kód neúspěšné žádosti podle odpovědi webu. */
+function kodChyby(odpoved) {
+  const status = Number(odpoved?.httpStatus) || 0;
+  if (!status) return 'bez-odpovedi';
+  if (TRVALE_HTTP.includes(status)) return 'odmitnuto';
+  return 'chyba-webu';
+}
+
+function textChyby(odpoved) {
+  if (odpoved?.ok) {
+    return `Web e-shopu balík potvrdil${odpoved.tracking ? ` (${odpoved.tracking})` : ''}, ale číslo zásilky do One SEIL nezapsal`;
+  }
+  return bezTecky(odpoved?.error) || (odpoved?.httpStatus ? `HTTP ${odpoved.httpStatus}` : 'neznámá chyba');
+}
+
+/**
+ * Jeden push na objednávku a kód chyby (notification_log). Jen automat:
+ * ikonu, expedici i vyřízení vidí obsluha hned. Sám nikdy nevyhodí.
+ */
+async function ohlasNepodanyBalik(sql, log, notify, o, { kod, chyba }) {
+  try {
+    const klic = `${o.id}:${kod}`;
+    const [uz] = await sql`SELECT 1 FROM notification_log WHERE event_type = ${UDALOST_PUSH} AND event_key = ${klic} LIMIT 1`;
+    if (uz) return false;
+    const duvod = bezTecky(chyba) || 'neznámá chyba';
+    const text = {
+      'bez-vydejniho-mista': 'Platba je přijatá, ale objednávka nemá výdejní místo Zásilkovny, balík nejde podat. Zkontrolujte objednávku v e-shopu.',
+      'bez-emailu': 'Platba je přijatá, ale objednávka nemá e-mail zákazníka a web e-shopu ji bez něj nenajde. Zkontrolujte objednávku v e-shopu.',
+      nastaveni: `Platba je přijatá, ale balík Zásilkovny nevznikl: ${duvod}. Doplňte tajemství nebo adresu webu v Nastavení → Eshopy a balík podejte ikonou na detailu objednávky.`,
+      'bez-odpovedi': `Platba je přijatá, ale web e-shopu na žádost o balík neodpověděl (${duvod}). Balík mohl vzniknout: zkontrolujte číslo zásilky na detailu objednávky a teprve pak ho podejte ikonou.`,
+    }[kod] ?? `Platba je přijatá, ale balík Zásilkovny nevznikl: ${duvod}. Podejte ho ikonou na detailu objednávky.`;
+    await sql`INSERT INTO notification_log (event_type, event_key, message) VALUES (${UDALOST_PUSH}, ${klic}, ${text.slice(0, MAX_CHYBA)})`;
+    const jinyEshop = o.shop_slug && o.shop_slug !== VYCHOZI_ESHOP;
+    await notify({
+      title: jinyEshop
+        ? `Balík se nepodal (${o.shop_name}): objednávka #${o.order_number}`
+        : `Balík se nepodal: objednávka #${o.order_number}`,
+      body: text,
+      url: `/ucetnictvi/objednavky/${encodeURIComponent(o.id)}`,
+    }, 'expedice', { shopId: o.shop_id ?? null });
+    return true;
+  } catch (err) {
+    log?.warn?.({ err, orderId: o.id, kod }, 'Push o nepodaném balíku neodešel');
+    return false;
+  }
+}
+
+/**
+ * Požádá web e-shopu o balík Zásilkovny k jedné objednávce. Pod zámkem
+ * 52_010 objednávku přečte znovu a vrátí, co se stalo:
+ *
+ * - `{ vysledek: 'podano', cislo, tracking }`: balík vznikl, číslo zásilky je
+ *   v shop_orders.tracking_number (`cislo` normalizované, `tracking` jak je
+ *   uložené);
+ * - `{ vysledek: 'uz-ma', cislo, tracking }`: číslo zásilky už bylo, web se
+ *   nevolal;
+ * - `{ vysledek: 'probiha', kod }`: žádost právě běží (zámek bez `cekat`),
+ *   nebo poslední skončila bez odpovědi před méně než 5 minutami
+ *   (`kod: 'bez-odpovedi'`);
+ * - `{ vysledek: 'prekazka', prekazka }`: balík podat nejde (PREKAZKY_BALIKU),
+ *   web se nevolal;
+ * - `{ vysledek: 'chyba', kod, chyba }`: žádost se nepovedla, `kod` je
+ *   'chyba-webu' | 'bez-odpovedi' | 'odmitnuto' | 'nastaveni';
+ * - `{ vysledek: 'preskoceno', prekazka }`: jen automat, objednávka mezitím
+ *   přestala splňovat podmínky automatu.
+ *
+ * Všechny tvary mají pole vysledek, cislo, tracking, prekazka, kod, chyba
+ * (prázdné řetězce, kde nejsou).
+ *
+ * `automat` přidá podmínky automatu po zaplacení, kontrolu pokrytí
+ * zálohovky a push. `cekat` počká na zámek (expedice, vyřízení, ikona),
+ * jinak se souběžná žádost vrátí jako 'probiha'. `zdroj` jde do
+ * podani_baliku ('automat' | 'expedice' | 'vyrizeni' | 'rucne'). `pozadej`,
+ * `znacka` a `notify` jdou podstrčit v testech. Chyba webu nevyhazuje;
+ * chyba databáze ano.
+ */
+export async function podejBalik(sql, log, orderId, {
+  automat = false, cekat = false, zdroj, uzivatelId = null, now,
+  pozadej = pozadejEshopOPodaniBaliku, znacka = brandForShopId, notify = sendPushToAll,
+} = {}) {
+  const id = String(orderId ?? '').trim();
+  if (!id) return vysledek('prekazka', { prekazka: 'nenalezena' });
+  const volby = {
+    automat: Boolean(automat), now: okamzikZ(now), uzivatelId: uzivatelId ?? null, pozadej, znacka, notify,
+    zdroj: ZDROJE.has(zdroj) ? zdroj : (automat ? 'automat' : 'rucne'),
+  };
+  return sql.begin(async (tx) => {
+    if (cekat) {
+      await tx`SELECT pg_advisory_xact_lock(${ZAMEK_BALIKU}, hashtext(${id}))`;
+    } else {
+      const [{ zamek }] = await tx`SELECT pg_try_advisory_xact_lock(${ZAMEK_BALIKU}, hashtext(${id})) AS zamek`;
+      if (!zamek) return vysledek('probiha');
+    }
+    // Práce jde přes pool (vlastní spojení): pokus je zapsaný hned, i když
+    // volání webu trvá, a zámek drží jen transakce výš.
+    return provedPodani(sql, log, id, volby);
+  });
+}
+
+async function provedPodani(sql, log, id, { automat, now, uzivatelId, zdroj, pozadej, znacka, notify }) {
+  const [o] = await nactiStav(sql, id, now);
+  if (!o) return vysledek('prekazka', { prekazka: 'nenalezena' });
+
+  const ulozene = String(o.tracking_number ?? '').trim();
+  const cislo = normalizujCisloZasilky(ulozene);
+  if (cislo) {
+    // Číslo dorazilo jinudy (web po timeoutu, Stripe, dobírka): stará chyba neplatí.
+    if (o.ma_zaznam && o.kod) {
+      await sql`UPDATE podani_baliku SET kod = '', chyba = '', podano_at = COALESCE(podano_at, ${now}) WHERE order_id = ${id}`;
+    }
+    return vysledek('uz-ma', { cislo, tracking: o.tracking_number });
+  }
+  if (automat && !o.kandidat) return vysledek('preskoceno', { prekazka: o.prekazka });
+  // Volný text z Airtable: web by odpověděl „už podáno“ a nic by se nespravilo.
+  if (ulozene) return vysledek('prekazka', { prekazka: 'neplatne-cislo' });
+
+  if (o.prekazka) {
+    if (automat && HLASENE_PREKAZKY.has(o.prekazka)) {
+      const text = textPrekazky(o.prekazka, o);
+      await zapisPrekazku(sql, id, { kod: o.prekazka, chyba: text, zdroj, uzivatelId });
+      await ohlasNepodanyBalik(sql, log, notify, o, { kod: o.prekazka, chyba: text });
+    }
+    return vysledek('prekazka', { prekazka: o.prekazka });
+  }
+  if (cekaNaOdpoved(o, now)) return vysledek('probiha', { kod: 'bez-odpovedi', chyba: o.chyba });
+
+  // Automat nepodá balík k platbě, která zálohovku nepokryla (u objednávky
+  // z nabídky to hlídá zaplaceno_at v prekazkaBalikuSql). Tiše: doplatek nebo
+  // ruční podání vyřeší obsluha, push o nižší platbě chodí jinudy.
+  if (automat && !o.z_nabidky) {
+    const pokryti = await pokrytiZalohove(sql, { id: o.proforma_id, total_amount: o.proforma_castka, currency: o.proforma_mena });
+    if (!pokryti.pokryto) return vysledek('prekazka', { prekazka: 'nedoplaceno' });
+  }
+
+  // Nastavení e-shopu před voláním: bez identity, tajemství nebo adresy by
+  // web nikdo nezavolal a pokus by se tvářil jako výpadek webu.
+  let brand = null;
+  let nastaveni = '';
+  try {
+    brand = await znacka(o.shop_id);
+    if (!brand) nastaveni = 'E-shop nemá vyplněnou identitu';
+  } catch (err) {
+    nastaveni = err?.message || 'E-shop nemá vyplněnou identitu';
+  }
+  if (!nastaveni && !(await webhookSecretEshopu(o.shop_id, log, brand))) {
+    nastaveni = o.shop_slug === VYCHOZI_ESHOP ? 'SHOP_WEBHOOK_SECRET není nastaveno' : 'E-shop nemá tajemství pro podání balíku';
+  }
+  if (!nastaveni && !brand?.url) nastaveni = 'E-shop nemá vyplněnou adresu';
+  if (nastaveni) {
+    const pokusu = await zapisPokus(sql, id, { kod: 'nastaveni', chyba: nastaveni, zdroj, uzivatelId, now });
+    log?.warn?.({ orderId: id, order: o.order_number, chyba: nastaveni, pokusu }, 'Balík se nepodal: chybí nastavení e-shopu');
+    if (automat) await ohlasNepodanyBalik(sql, log, notify, o, { kod: 'nastaveni', chyba: nastaveni });
+    return vysledek('chyba', { kod: 'nastaveni', chyba: nastaveni });
+  }
+
+  const pokusu = await zapisPokus(sql, id, { kod: 'bez-odpovedi', chyba: 'Čeká se na odpověď webu e-shopu', zdroj, uzivatelId, now });
+  let odpoved;
+  try {
+    odpoved = await pozadej(log, brand, { id: o.id, shop_id: o.shop_id, order_number: o.order_number, email: o.email });
+  } catch (err) {
+    odpoved = { ok: false, error: err?.message || String(err) };
+  }
+
+  // Web zapisuje číslo zásilky PATCHem ještě před odpovědí; rozhoduje databáze.
+  const [cerstva] = await sql`SELECT tracking_number FROM shop_orders WHERE id = ${id}`;
+  const nove = normalizujCisloZasilky(cerstva?.tracking_number);
+  if (nove) {
+    await sql`UPDATE podani_baliku SET kod = '', chyba = '', podano_at = ${now} WHERE order_id = ${id}`;
+    log?.info?.({ orderId: id, order: o.order_number, zasilka: nove, zdroj }, 'Balík podán');
+    return vysledek('podano', { cislo: nove, tracking: cerstva.tracking_number });
+  }
+
+  const kod = kodChyby(odpoved);
+  const chyba = textChyby(odpoved);
+  await sql`UPDATE podani_baliku SET kod = ${kod}, chyba = ${orez(chyba)} WHERE order_id = ${id}`;
+  log?.warn?.({ orderId: id, order: o.order_number, kod, chyba, pokusu, zdroj }, 'Balík se nepodal');
+  const ohlasit = kod === 'odmitnuto' || pokusu >= MAX_AUTO_POKUSU;
+  if (automat && ohlasit) await ohlasNepodanyBalik(sql, log, notify, o, { kod, chyba });
+  return vysledek('chyba', { kod, chyba });
+}
+
+/**
+ * Automat po zaplacení: projde převody zaplacené po zapnutí přepínače
+ * e-shopu (s `orderId` jen tu jednu objednávku) a o balík požádá přes
+ * podejBalik. Souběžný běh objednávku přeskočí (zámek bez čekání). Do
+ * `davka` se počítají jen skutečné žádosti na web (výsledek podano nebo
+ * chyba), nedoplacené a přeskočené ne. Sám nikdy nevyhodí.
+ *
+ * Vrací pole { orderId, vysledek, cislo, tracking, prekazka, kod, chyba }
+ * (bez přeskočených).
+ */
+export async function podejBalikyPoZaplaceni(sql, log, {
+  orderId = null, now, notify = sendPushToAll, pozadej, znacka, davka = DAVKA,
+} = {}) {
+  const okamzik = okamzikZ(now);
+  let kandidati;
+  try {
+    kandidati = await sql`
+      SELECT o.id
+        FROM shop_orders o
+        JOIN shops s ON s.id = o.shop_id
+        ${posledniZalohova(sql)}
+        LEFT JOIN podani_baliku b ON b.order_id = o.id
+       WHERE ${kandidatAutomatuSql(sql, okamzik)}
+         AND btrim(o.tracking_number) = ''
+         AND ${prekazkaBalikuSql(sql)} IN ('', 'bez-vydejniho-mista', 'bez-emailu')
+         ${orderId ? sql`AND o.id = ${String(orderId)}` : sql``}
+       ORDER BY o.created_at, o.id
+       LIMIT ${MAX_KANDIDATU}`;
+  } catch (err) {
+    log?.error?.({ err, orderId }, 'Objednávky k podání balíku po zaplacení se nepodařilo načíst');
+    return [];
+  }
+
+  const vysledky = [];
+  let zadosti = 0;
+  for (const { id } of kandidati) {
+    if (zadosti >= davka) break;
+    try {
+      const v = await podejBalik(sql, log, id, {
+        automat: true, zdroj: 'automat', now: okamzik, notify,
+        ...(pozadej ? { pozadej } : {}), ...(znacka ? { znacka } : {}),
+      });
+      if (v.vysledek === 'preskoceno') continue;
+      if (v.vysledek === 'podano' || v.vysledek === 'chyba') zadosti++;
+      vysledky.push({ orderId: id, ...v });
+    } catch (err) {
+      zadosti++;
+      log?.error?.({ err, orderId: id }, 'Balík po zaplacení se nepodařilo podat');
+      vysledky.push({ orderId: id, ...vysledek('chyba', { chyba: err?.message || 'neznámá chyba' }) });
+    }
+  }
+  if (vysledky.length) log?.info?.({ vysledky: vysledky.map((v) => [v.orderId, v.vysledek, v.kod || v.prekazka]) }, 'Balíky po zaplacení');
+  return vysledky;
+}
+
+/**
+ * Stav ikony balíku na detailu objednávky (pro šablonu detailu). `order`
+ * stačí s id, všechno ostatní se čte z databáze. Vrací:
+ *
+ *   {
+ *     stav: 'stitek' | 'podat' | 'nelze' | 'probiha',
+ *     cislo,        normalizované číslo zásilky ('' bez balíku)
+ *     zobrazeni,    číslo po trojicích („Z 123 456 789“)
+ *     titulek,      title a aria-label ikony; u 'nelze' důvod
+ *     otazka,       data-potvrdit: u 'podat' vždy, u 'stitek' jen
+ *                   u nezaplacené nebo stornované objednávky, jinak ''
+ *     nadpis,       data-potvrdit-nadpis ('' = odvodí se z otázky)
+ *     ano,          data-potvrdit-ano
+ *     adresa,       'stitek': GET štítku, 'podat': POST podání, jinak ''
+ *     posledni,     { kod, chyba, at, zdroj, pokusu, podanoAt } nebo null
+ *     prekazka,     kód překážky ('' když žádná)
+ *   }
+ */
+export async function stavBalikuProDetail(sql, order, { now } = {}) {
+  const okamzik = okamzikZ(now);
+  const id = String(order?.id ?? '').trim();
+  const [o] = id ? await nactiStav(sql, id, okamzik) : [];
+  const zaklad = { cislo: '', zobrazeni: '', otazka: '', nadpis: '', ano: '', adresa: '', posledni: null };
+  if (!o) return { ...zaklad, stav: 'nelze', titulek: PREKAZKY_BALIKU.nenalezena, prekazka: 'nenalezena' };
+
+  const posledni = o.ma_zaznam && (o.kod || o.posledni_pokus_at || o.podano_at)
+    ? { kod: o.kod, chyba: o.chyba, at: o.posledni_pokus_at, zdroj: o.zdroj, pokusu: o.pokusu, podanoAt: o.podano_at }
+    : null;
+  const detail = `/ucetnictvi/objednavky/${encodeURIComponent(o.id)}`;
+  const ulozene = String(o.tracking_number ?? '').trim();
+  const cislo = normalizujCisloZasilky(ulozene);
+
+  if (cislo) {
+    const zobrazeni = formatujCisloZasilky(cislo);
+    // Web e-shopu podá balík i nezaplacenému převodu (zákazník po neúspěšné
+    // kartě přepne na převod): štítek jde, ale až po otázce.
+    const nezaplaceny = o.payment_method === 'Bankovní převod' && ['nezaplaceno', 'nedoplaceno'].includes(o.prekazka);
+    const otazka = nezaplaceny ? 'Objednávka ještě není zaplacená. Štítek otevřít i tak?'
+      : o.prekazka === 'storno' ? 'Objednávka je stornovaná. Štítek otevřít i tak?'
+      : '';
+    return {
+      ...zaklad, stav: 'stitek', cislo, zobrazeni, titulek: `Štítek Zásilkovny ${zobrazeni}`,
+      otazka, ano: otazka ? 'Otevřít štítek' : '', adresa: `${detail}/stitek`, posledni, prekazka: o.prekazka,
+    };
+  }
+  if (ulozene) {
+    return { ...zaklad, stav: 'nelze', titulek: textPrekazky('neplatne-cislo', o), posledni, prekazka: 'neplatne-cislo' };
+  }
+  if (o.prekazka) {
+    return { ...zaklad, stav: 'nelze', titulek: textPrekazky(o.prekazka, o), posledni, prekazka: o.prekazka };
+  }
+  if (cekaNaOdpoved(o, okamzik)) {
+    return { ...zaklad, stav: 'probiha', titulek: TITULKY_BALIKU.probiha, posledni, prekazka: '' };
+  }
+
+  const misto = String(o.pickup_point_name ?? '').trim() || `č. ${String(o.pickup_point_id).trim()}`;
+  let otazka = `Web e-shopu založí zásilku na výdejní místo ${misto}. Štítek pak otevřete touto ikonou.`;
+  if (posledni?.kod && posledni.kod !== 'bez-vydejniho-mista' && posledni.kod !== 'bez-emailu') {
+    const kdy = posledni.at ? ` (${CAS.format(new Date(posledni.at))})` : '';
+    otazka += ` Předchozí pokus${kdy} skončil chybou: ${bezTecky(posledni.chyba) || 'neznámá chyba'}.`;
+    if (posledni.kod === 'bez-odpovedi') otazka += ' Pokud balík v Zásilkovně už vznikl, nový nezakládejte.';
+  }
+  return {
+    ...zaklad, stav: 'podat', titulek: TITULKY_BALIKU.podat, otazka, nadpis: 'Podat balík do Zásilkovny?',
+    ano: 'Podat balík', adresa: `${detail}/podat-balik`, posledni, prekazka: '',
+  };
+}
+
+/**
+ * Web e-shopu zapisuje číslo zásilky PATCHem (/api/toneracek/orders/:id/tracking,
+ * /api/eshop/orders/:id/tracking). Přepis jiného, už uloženého čísla se jen
+ * zaloguje: chování API se nemění, ale dvě zásilky k jedné objednávce
+ * (třeba souběh ikony a expedice před zámkem) jdou dohledat. Vrací true,
+ * když varoval.
+ */
+export function zalogujPrepisCislaZasilky(log, { orderId, puvodni, nove, zdroj = '' } = {}) {
+  const stare = String(puvodni ?? '').trim();
+  const nova = String(nove ?? '').trim();
+  if (!stare || stare === nova) return false;
+  const a = normalizujCisloZasilky(stare);
+  if (a && a === normalizujCisloZasilky(nova)) return false;
+  log?.warn?.({ orderId, puvodni: stare, nove: nova, zdroj }, 'Web e-shopu přepsal číslo zásilky objednávky jiným');
+  return true;
+}

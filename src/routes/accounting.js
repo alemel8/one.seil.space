@@ -220,10 +220,12 @@ export default async function accountingRoutes(fastify) {
       zprava:         rec.message || rec.userDescription || rec.description || '',
     }));
     const { imported, skipped, matched } = await ulozPohyby(sql, { bankAccountId, pohyby });
-    // Zaplacené zálohovky objednávek z nabídek: konečná faktura (po commitu párování).
+    // Zaplacené zálohovky objednávek z nabídek: konečná faktura (po commitu
+    // párování). Balík Zásilkovny po zaplacení na pozadí: odpověď banky
+    // nečeká na web e-shopu.
     if (matched) {
       const { poZaplaceniBezChyby } = await import('../nabidky-po-zaplaceni.js');
-      await poZaplaceniBezChyby(sql, request.log);
+      await poZaplaceniBezChyby(sql, request.log, { baliky: 'na-pozadi' });
     }
 
     return reply.send({ ok: true, imported, skipped, matched });

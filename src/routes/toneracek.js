@@ -14,6 +14,7 @@ import {
 import { bezpecnyNavrat } from '../navrat.js';
 import { okamzikPlatbySql } from '../danovy-doklad.js';
 import { VYRIZENA, vyridObjednavku } from '../vyrizeni-objednavky.js';
+import { kodProAdresu, podejBalik, zalogujPrepisCislaZasilky } from '../balik-po-zaplaceni.js';
 import { ceskeDatum } from '../prazsky-cas.js';
 import { atribuceZTela, nakupniCenaZPolozky } from '../atribuce-objednavky.js';
 import { parametr, strankovani } from '../strankovani.js';
@@ -170,6 +171,15 @@ const VYCHOZI_ESHOP = 'toneracek';
 async function shopPodleSlugu(sql, slug) {
   const [shop] = await sql`SELECT * FROM shops WHERE slug = ${slug} LIMIT 1`;
   return shop ?? null;
+}
+
+/**
+ * Detail objednávky po podání balíku ikonou: ?balik=<kód> a záložka, ze
+ * které obsluha klikla (výchozí Základní do adresy nejde).
+ */
+function adresaPoPodaniBaliku(orderId, tab, kod) {
+  const zalozka = ['ekonomika', 'doklady', 'poznamka'].includes(tab) ? `tab=${tab}&` : '';
+  return `/ucetnictvi/objednavky/${encodeURIComponent(orderId)}?${zalozka}balik=${encodeURIComponent(kod)}`;
 }
 
 /** E-shop, kterému objednávka patří; null, když objednávka neexistuje. */
@@ -828,12 +838,18 @@ export default async function toneracekRoutes(fastify) {
 
     const { trackingNumber, labelUrl } = request.body ?? {};
     const shopId = await getToneracekShopId(sql);
+    // Původní číslo jen kvůli logu: přepis jiného čísla zásilky je podezřelý
+    // (dvě zásilky k jedné objednávce), chování se nemění.
+    const [puvodni] = await sql`SELECT tracking_number FROM shop_orders WHERE id = ${request.params.id} AND shop_id = ${shopId}`;
     const result = await sql`
       UPDATE shop_orders
       SET tracking_number = ${trackingNumber??''}, label_url = ${labelUrl??''}, modified_at = NOW()
       WHERE id = ${request.params.id} AND shop_id = ${shopId}
     `;
     if (result.count === 0) return reply.code(404).send({ error: 'Objednávka nenalezena' });
+    zalogujPrepisCislaZasilky(request.log, {
+      orderId: request.params.id, puvodni: puvodni?.tracking_number, nove: trackingNumber ?? '', zdroj: 'api-toneracek',
+    });
     return reply.send({ ok: true });
   });
 
@@ -1138,16 +1154,42 @@ export default async function toneracekRoutes(fastify) {
       SELECT tracking_number FROM shop_orders WHERE id = ${request.params.id}
     `;
     if (!order?.tracking_number) return reply.code(404).send('Zásilka nenalezena');
+    // Jen platné číslo Zásilkovny (volný text z Airtable ne); název souboru
+    // z normalizovaného tvaru, ať v hlavičce není mezera ani uvozovka.
+    const cislo = normalizujCisloZasilky(order.tracking_number);
+    if (!cislo) {
+      return reply.code(404).send(`Číslo zásilky „${String(order.tracking_number).trim()}“ není číslo Zásilkovny, štítek nejde stáhnout.`);
+    }
 
     try {
-      const pdf = await fetchPacketLabelPdf(order.tracking_number);
+      const pdf = await fetchPacketLabelPdf(cislo);
       reply.header('Content-Type', 'application/pdf');
-      reply.header('Content-Disposition', `inline; filename="stitek-${order.tracking_number}.pdf"`);
+      reply.header('Content-Disposition', `inline; filename="stitek-${cislo}.pdf"`);
       return reply.send(pdf);
     } catch (err) {
       fastify.log.error({ err }, 'Chyba při stažení štítku z Packeta API');
       return reply.code(502).send(`Nepodařilo se stáhnout štítek: ${err.message}`);
     }
+  });
+
+  // ── Admin: Podání balíku ikonou na detailu ─────────────────
+  //
+  // Ikona balíku na detailu objednávky, když číslo zásilky chybí (starší
+  // zaplacené objednávky, chyba automatu po zaplacení): web e-shopu založí
+  // zásilku jako u automatu (podejBalik v src/balik-po-zaplaceni.js, zámek
+  // objednávky, záznam pokusu). Nezaplacené objednávce se balík nepodá,
+  // kontrola pokrytí zálohovky platbami tu není (rozhoduje obsluha).
+  // Výsledek jde do ?balik=<kód> (HLASKY_BALIKU), otevřená záložka se drží.
+
+  fastify.post('/ucetnictvi/objednavky/:id/podat-balik', async (request, reply) => {
+    if (!request.user) return reply.redirect('/prihlasit');
+    const shop = await shopObjednavky(sql, request.params.id);
+    if (!shop) return reply.code(404).send('Objednávka nenalezena');
+
+    const v = await podejBalik(sql, request.log, request.params.id, {
+      zdroj: 'rucne', uzivatelId: request.user.id, cekat: true,
+    });
+    return reply.redirect(adresaPoPodaniBaliku(request.params.id, request.body?.tab, kodProAdresu(v)));
   });
 
   // ── Admin: Změna stavu ─────────────────────────────────────

@@ -31,7 +31,7 @@
  */
 
 import { brandForShopId } from './brand.js';
-import { pozadejEshopOPodaniBaliku } from './expedice.js';
+import { podejBalik } from './balik-po-zaplaceni.js';
 import { zobrazeniUhrady } from './danovy-doklad.js';
 import { ceskeDatum } from './prazsky-cas.js';
 import { zapisUdalostNabidky } from './nabidky.js';
@@ -83,9 +83,9 @@ export async function odesliFakturuZakaznikovi(sql, order, invoice, { predmet = 
   const vatSummary = calcVatSummary(items);
 
   // Tracking je k dispozici: u karty ho zapsal Stripe webhook,
-  // u dobírky založení objednávky a u převodu ho dožádal
-  // pozadejEshopOPodaniBaliku() ve vyridObjednavku(). Jde ven jedním
-  // e-mailem spolu s fakturou.
+  // u dobírky založení objednávky a u převodu balík po zaplacení nebo
+  // podejBalik() ve vyridObjednavku(). Jde ven jedním e-mailem spolu
+  // s fakturou.
   // Bez brandu by tenhle e-mail – nejdůležitější zpráva celé
   // objednávky – odešel jako SEIL s.r.o. <noreply@seil.cz>, tedy
   // od firmy, o které zákazník e-shopu nikdy neslyšel.
@@ -260,16 +260,25 @@ async function provedVyrizeni(sql, log, orderId, { automat, odesliFakturu }) {
     /*
      * Teprve tady je jisté, že jsou peníze na účtu – u převodu to hlídá
      * kontrola zálohovky o pár řádků výš, u karty Stripe webhook, který
-     * balík podal už dřív. Proto se zásilka zakládá až v tuhle chvíli.
+     * balík podal už dřív. Převod ho většinou má už od zaplacení (balík po
+     * zaplacení, src/balik-po-zaplaceni.js), jinak se zakládá tady.
      *
      * Musí to být PŘED sestavením e-mailu s fakturou: ten nese sledovací
-     * číslo, a to do téhle chvíle u převodu neexistovalo. Automat sem
-     * s prázdným trackingem nikdy nepřijde – sleduje jen zásilky.
+     * číslo. Automat sem s prázdným trackingem nikdy nepřijde – sleduje
+     * jen zásilky.
+     *
+     * Přes podejBalik: zámek balíku (52_010) pod zámkem vyřízení (52_001),
+     * záznam pokusu a táž kontrola zaplacení jako u ikony na detailu, takže
+     * nezaplacená karta nebo stornovaná objednávka balík nedostane. Chyba
+     * (i chybějící identita e-shopu) vyřízení nezastaví, jen jde do logu.
      */
     if (!order.tracking_number) {
-      await pozadejEshopOPodaniBaliku(log, await brandForShopId(order.shop_id), order);
-      const [cerstva] = await sql`SELECT tracking_number FROM shop_orders WHERE id = ${order.id}`;
-      if (cerstva?.tracking_number) order.tracking_number = cerstva.tracking_number;
+      try {
+        const balik = await podejBalik(sql, log, order.id, { cekat: true, zdroj: 'vyrizeni' });
+        if (balik.tracking) order.tracking_number = balik.tracking;
+      } catch (err) {
+        log?.error?.({ err, order: order.order_number }, 'Balík k vyřízení objednávky se nepodařilo podat');
+      }
     }
 
     try {

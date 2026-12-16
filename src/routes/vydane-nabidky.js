@@ -373,6 +373,13 @@ export default async function vydaneNabidkyRoutes(fastify) {
     const [v] = await zpracujZaplaceneNabidky(sql, request.log, { orderId: n.shop_order_id, prijmoutNizsi: true, uzivatelId: request.user.id });
     if (v?.vysledek !== 'vystavena') return reply.redirect(adresa(id, 'error=nizsi') + '#navazane');
     request.log.info({ nabidka: id, orderId: n.shop_order_id, userId: request.user.id }, 'nižší platba přijata, faktura vystavena');
+    // Přijatá nižší platba pouští balík Zásilkovny po zaplacení (zaplaceno_at).
+    try {
+      const { podejBalikyPoZaplaceni } = await import('../balik-po-zaplaceni.js');
+      await podejBalikyPoZaplaceni(sql, request.log, { orderId: n.shop_order_id });
+    } catch (err) {
+      request.log.error({ err, orderId: n.shop_order_id }, 'Balík po přijetí nižší platby selhal');
+    }
     return reply.redirect(adresa(id, `saved=${v.email === 'odeslan' ? 'faktura' : 'fakturaBezEmailu'}`) + '#navazane');
   });
 

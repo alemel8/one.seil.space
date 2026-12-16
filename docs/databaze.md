@@ -238,6 +238,8 @@ Registrované e-shopy.
 | `dodavatel_crm_company_id` | TEXT → crm_companies, SET NULL | Dodavatel zboží: nová vydaná objednávka zboží pro e-shop ho převezme (Nastavení → Eshopy → Základní). Migrace 080 vyplnila Dílně firmu s IČO 18383254 (VLNA - HEP) a Toneráčku 01546449 (TOP Distribution), pokud v CRM byla |
 | `expedice_objednavka` | BOOLEAN | Ke každé expedici do skladu vznikne vydaná objednávka zboží dodavateli (Nastavení → Eshopy → Expedice do skladu); výchozí `FALSE`, migrace 082 zapnula Toneráček |
 | `odhlaseni_na_webu` | BOOLEAN | Web e-shopu má stránku `/odhlaseni` a jednoklik `/api/odhlaseni`; bez toho nejde spustit rozesílku ani zapnout e-mail po objednávce a už zapnutý se neposílá (Nastavení → Eshopy → Identita e-mailů). Výchozí `FALSE`, migrace 089 zapnula jen Dílnu |
+| `balik_po_zaplaceni` | BOOLEAN | Balík Zásilkovny hned po přijetí platby převodem nebo QR (`src/balik-po-zaplaceni.js`, Nastavení → Eshopy → Expedice do skladu); nezávisí na `warehouse_email`. Výchozí `FALSE`, migrace 095 zapnula Toneráček a Dílnu Vlněnku |
+| `balik_po_zaplaceni_od` | TIMESTAMPTZ | Kdy se přepínač naposledy zapnul: automat bere jen platby zapsané od té chvíle (`okamzikZaplaceniSql`), starší podá obsluha ikonou na detailu objednávky (migrace 095) |
 
 ### `eshop_api_keys`
 Klíče pro `/api/eshop/*` (migrace 040). Klíč určuje e-shop; ukládá se jen
@@ -344,6 +346,24 @@ Jeden běh expedice do skladu (automatické nebo ruční). Zároveň zámek – 
 Dva částečné unikátní indexy: `(shop_id, run_date) WHERE kind='auto'` (jeden
 automatický běh na den) a `(shop_id) WHERE status='probiha'` (nejvýš jeden
 rozběhnutý běh, i kdyby klikli dva operátoři naráz).
+
+### `podani_baliku`
+Žádosti One SEIL o balík Zásilkovny na webu e-shopu (`POST /api/orders/podat-balik`,
+`podejBalik` v `src/balik-po-zaplaceni.js`), řádek na objednávku (migrace 095).
+Číslo zásilky zůstává v `shop_orders.tracking_number`; sloupce `shop_orders`
+se nemění, weby čtou objednávku jako `o.*`. Bez vlastního id, záznam s adresou to není.
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `order_id` | TEXT PK → shop_orders (CASCADE) | |
+| `pokusu` | SMALLINT | Žádosti ze všech cest (automat, expedice, vyřízení, ikona); automat po zaplacení zkouší jen do 3, s odstupem 30 min × pokusy |
+| `kod` | TEXT | Výsledek poslední žádosti: `''` (bez pokusu nebo úspěch), `bez-odpovedi` (zapíše se *před* voláním webu; po timeoutu 5 minut nová žádost nejde), `chyba-webu`, `odmitnuto` (HTTP 400, 401, 403, 404, 422, automat neopakuje), `nastaveni` (chybí identita, tajemství nebo adresa e-shopu), `bez-vydejniho-mista`, `bez-emailu` (ohlásil automat, dál nezkouší); CHECK |
+| `chyba` | TEXT | Text chyby pro detail a push, nejvýš 500 znaků (CHECK) |
+| `posledni_pokus_at` | TIMESTAMPTZ | Začátek poslední žádosti |
+| `podano_at` | TIMESTAMPTZ | Kdy žádost skončila číslem zásilky |
+| `zdroj` | TEXT | Kdo žádal naposledy: `automat`, `expedice`, `vyrizeni`, `rucne` (ikona na detailu); CHECK |
+| `uzivatel_id` | INT → users (SET NULL) | U ikony na detailu |
+| `created_at` | TIMESTAMPTZ | |
 
 ---
 

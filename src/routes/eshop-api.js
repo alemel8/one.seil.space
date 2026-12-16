@@ -63,6 +63,7 @@ import {
 import { posliSoubor } from './documents.js';
 import { kodProApi, platnyKod, zapisPouziti } from '../slevove-kody.js';
 import { odhlasitAdresu, odhlasitTokenem, stavTokenu } from '../rozesilky.js';
+import { zalogujPrepisCislaZasilky } from '../balik-po-zaplaceni.js';
 
 // Tytéž popisky, jaké ukládá Toneráček – admin, faktury (danovy-doklad.js),
 // expedice i párování plateb podle nich rozhodují.
@@ -989,12 +990,17 @@ export default async function eshopApiRoutes(fastify) {
 
   fastify.patch('/api/eshop/orders/:id/tracking', SKRYTO, async (request, reply) => {
     const { trackingNumber, labelUrl } = request.body ?? {};
+    // Původní číslo jen kvůli logu (přepis jiného čísla zásilky), chování se nemění.
+    const [puvodni] = await sql`SELECT tracking_number FROM shop_orders WHERE id = ${request.params.id} AND shop_id = ${request.eshop.id}`;
     const result = await sql`
       UPDATE shop_orders
       SET tracking_number = ${trackingNumber??''}, label_url = ${labelUrl??''}, modified_at = NOW()
       WHERE id = ${request.params.id} AND shop_id = ${request.eshop.id}
     `;
     if (result.count === 0) return reply.code(404).send({ error: 'Objednávka nenalezena' });
+    zalogujPrepisCislaZasilky(request.log, {
+      orderId: request.params.id, puvodni: puvodni?.tracking_number, nove: trackingNumber ?? '', zdroj: `api-eshop:${request.eshop.slug ?? request.eshop.id}`,
+    });
     return reply.send({ ok: true });
   });
 

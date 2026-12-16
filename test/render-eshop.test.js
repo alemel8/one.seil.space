@@ -55,7 +55,7 @@ const SLOUPCE = {
   zakladni:  ['name', 'url', 'active', 'dodavatel'],
   identita:  ['email_from_name', 'email_from_address', 'email_reply_to', 'support_email', 'support_phone', 'support_phone_link',
               'tagline', 'claim', 'logo_mark_url', 'logo_wordmark_url', 'color_primary', 'color_primary_dark', 'color_primary_light', 'color_on_primary_soft'],
-  expedice:  ['warehouse_email', 'warehouse_email_bcc', 'warehouse_dispatch_since', 'warehouse_dispatch_days', 'warehouse_dispatch_time', 'expedice_objednavka'],
+  expedice:  ['warehouse_email', 'warehouse_email_bcc', 'warehouse_dispatch_since', 'warehouse_dispatch_days', 'warehouse_dispatch_time', 'expedice_objednavka', 'balik_po_zaplaceni'],
   poptavky:  ['vyrizuje', 'vyrobni_kroky', 'pletarky_automaticky', 'uchovani_mesicu', 'formular_aktivni', 'povolene_domeny', 'email_upozorneni'],
   marketing: ['marketing_margin_pct', 'marketing_pno_alert_pct', 'marketing_target_pno_pct', 'marketing_monthly_budget'],
   rady:      ['name_3', 'format_3', 'dalsi_3'],
@@ -229,4 +229,21 @@ test('Expedice: přepínač objednávky u dodavatele a vydaná objednávka v his
   assert.doesNotMatch(bezObjednavek, /Objednávka u dodavatele<\/th>/, 'sloupec jen u běhů s objednávkou');
   const vypnuto = await vykresli('expedice', { shop: { ...shop, expedice_objednavka: false } });
   assert.match(vypnuto, /<div class="pole-hodnota">Ne<\/div>/);
+});
+
+test('Expedice: balík po zaplacení převodem, od kdy platí a varování bez tajemství', async () => {
+  const vypnuto = await vykresli('expedice');
+  assert.match(vypnuto, /<div class="pole-hodnota">Ne, balík vzniká až při expedici nebo vyřízení<\/div>/);
+  assert.match(vypnuto, /name="balik_po_zaplaceni"/);
+  assert.doesNotMatch(vypnuto, /se balík po zaplacení nepodá/);
+
+  const zapnuto = { ...shop, balik_po_zaplaceni: true, balik_po_zaplaceni_od: new Date('2026-12-16T08:41:00Z') };
+  const bezTajemstvi = await vykresli('expedice', { shop: zapnuto });
+  assert.match(bezTajemstvi, /<div class="pole-hodnota">Ano, u plateb přijatých od 16\. 12\. 2026 9:41<\/div>/, 'okamžik zapnutí pražským časem');
+  assert.match(bezTajemstvi, /Bez tajemství pro volání e-shopu \(<a href="\/nastaveni\/eshopy\/7\?tab=napojeni">Napojení e-shopu<\/a>\) se balík po zaplacení nepodá\./);
+  const toneracek = await vykresli('expedice', { shop: { ...zapnuto, balik_po_zaplaceni_od: null }, tajemstviZProstredi: true });
+  assert.match(toneracek, /<div class="pole-hodnota">Ano<\/div>/);
+  assert.match(toneracek, /Bez <code>SHOP_WEBHOOK_SECRET<\/code> se balík po zaplacení nepodá\./);
+  const sTajemstvim = await vykresli('expedice', { shop: zapnuto, maWebhookSecret: true });
+  assert.doesNotMatch(sTajemstvim, /se balík po zaplacení nepodá/);
 });

@@ -88,8 +88,11 @@ const MAX_POKUSU = 6;
 /** Lineární backoff mezi pokusy: 10, 20, 30… minut. */
 const BACKOFF_MS = 10 * 60_000;
 
-/** HTTP stavy e-shopu, které se opakováním nespraví. */
-const TRVALE_HTTP = [400, 401, 403, 404, 422];
+/**
+ * HTTP stavy e-shopu, které se opakováním nespraví. Bere je i balík po
+ * zaplacení (src/balik-po-zaplaceni.js): trvalé odmítnutí se neopakuje.
+ */
+export const TRVALE_HTTP = Object.freeze([400, 401, 403, 404, 422]);
 
 /**
  * E-shop, který jde v automatické expedici první a jehož odkazy a pushe zůstávají
@@ -552,8 +555,12 @@ export async function nactiPolozky(sql, orderIds) {
  * Nikdy nevyhazuje – přepnutí stavu ani automatický běh nesmí spadnout kvůli tomu,
  * že Zásilkovna zrovna neodpovídá. Vrací i HTTP stav, aby volající poznal
  * trvalou chybu (chybí výdejní místo) od přechodné (e-shop je dole).
+ *
+ * Volá ji jen podejBalik (src/balik-po-zaplaceni.js): zámek objednávky,
+ * záznam pokusu a kontrola, že objednávka balík dostat smí. `fetchImpl`
+ * jde podstrčit v testech.
  */
-export async function pozadejEshopOPodaniBaliku(log, brand, order) {
+export async function pozadejEshopOPodaniBaliku(log, brand, order, { fetchImpl = fetch } = {}) {
   const secret = await webhookSecretEshopu(order.shop_id ?? brand?.id, log, brand);
   if (!secret) {
     const toneracek = brand?.slug === VYCHOZI_ESHOP;
@@ -569,7 +576,7 @@ export async function pozadejEshopOPodaniBaliku(log, brand, order) {
   if (!brand?.url) return { ok: false, error: 'E-shop nemá vyplněnou adresu' };
 
   try {
-    const res = await fetch(`${brand.url}/api/orders/podat-balik`, {
+    const res = await fetchImpl(`${brand.url}/api/orders/podat-balik`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-webhook-secret': secret },
       body: JSON.stringify({ orderNumber: order.order_number, email: order.email }),
@@ -590,6 +597,35 @@ export async function pozadejEshopOPodaniBaliku(log, brand, order) {
     log?.error?.({ err, order: order.order_number }, 'Podání balíku se nepodařilo vyžádat');
     return { ok: false, error: err.message };
   }
+}
+
+/**
+ * Proč objednávce balík Zásilkovny nepodat, jako SQL výraz s kódem
+ * překážky; prázdný řetězec = podat jde. Aliasy `o` (shop_orders) a `p`
+ * (posledniZalohova). Sdílí ho automat po zaplacení, ikona na detailu
+ * objednávky, expedice i vyřízení (podejBalik v src/balik-po-zaplaceni.js),
+ * takže nezaplacená objednávka balík nedostane žádnou cestou. Texty
+ * překážek jsou v PREKAZKY_BALIKU tamtéž.
+ *
+ * Zaplaceno se pozná jako v podmínce expedice: převod se zaplacenou
+ * zálohovkou (objednávka z nabídky navíc se zaplaceno_at, jinak platby
+ * zálohovku nepokryly), karta ve stavu Zaplaceno nebo Vyřízena, dobírka
+ * vždy. Číslo zásilky si hlídá volající.
+ */
+export function prekazkaBalikuSql(sql) {
+  return sql`(CASE
+      WHEN o.status = 'Stornována' THEN 'storno'
+      WHEN o.status IN ('Čeká na platbu', 'Platba se nezdařila') THEN 'nezaplaceno'
+      WHEN ${bezZboziSql(sql)} THEN 'bez-zbozi'
+      WHEN o.payment_method = 'Bankovní převod' AND p.status IS DISTINCT FROM 'Zaplacena' THEN 'nezaplaceno'
+      WHEN o.payment_method = 'Bankovní převod'
+       AND EXISTS (SELECT 1 FROM nabidky n WHERE n.shop_order_id = o.id AND n.zaplaceno_at IS NULL) THEN 'nedoplaceno'
+      WHEN o.payment_method = 'Platba kartou' AND o.status NOT IN ('Zaplaceno', 'Vyřízena') THEN 'nezaplaceno'
+      WHEN o.payment_method NOT IN ('Bankovní převod', 'Platba kartou', 'Dobírka') THEN 'neznama-platba'
+      WHEN btrim(o.pickup_point_id) = '' THEN 'bez-vydejniho-mista'
+      WHEN btrim(o.email) = '' THEN 'bez-emailu'
+      ELSE ''
+    END)`;
 }
 
 /**
@@ -797,9 +833,9 @@ async function oznamPozastavene(sql, pozastavene, log, shop) {
  * Jeden běh nad už zabraným řádkem. Vrací, co se stalo – volající to jen
  * ukáže obsluze, stav je vždycky v databázi.
  */
-export async function spustExpedici(sql, log, { shop, dispatch }) {
+export async function spustExpedici(sql, log, { shop, dispatch, stahniStitek }) {
   try {
-    return await provedExpedici(sql, log, { shop, dispatch });
+    return await provedExpedici(sql, log, { shop, dispatch, stahniStitek });
   } catch (err) {
     log?.error?.({ err, dispatchId: dispatch.id }, 'Běh expedice spadl');
     const [aktualni] = await sql`SELECT email_sent_at FROM warehouse_dispatches WHERE id = ${dispatch.id}`;
@@ -815,7 +851,8 @@ export async function spustExpedici(sql, log, { shop, dispatch }) {
   }
 }
 
-async function provedExpedici(sql, log, { shop, dispatch }) {
+// `stahniStitek` jde podstrčit v testech (Zásilkovna se z testu nevolá).
+async function provedExpedici(sql, log, { shop, dispatch, stahniStitek = fetchPacketLabelPdf }) {
   // Jedna objednávka z detailu nebo výběr ze seznamu: obsluha výsledek vidí
   // hned na stránce, push ostatním by jen bzučel – a zapsaný do
   // notification_log by na týden umlčel ten automatický, kdyby objednávka
@@ -866,18 +903,19 @@ async function provedExpedici(sql, log, { shop, dispatch }) {
         pozastavene.push({ order, reason: 'balik-nepodan', prechodne: true });
         continue;
       }
-      const vysledek = await pozadejEshopOPodaniBaliku(log, brand, order);
-      const [cerstva] = await sql`SELECT tracking_number FROM shop_orders WHERE id = ${order.id}`;
-      norm = normalizujCisloZasilky(cerstva?.tracking_number);
+      // Přes podejBalik jako automat po zaplacení a ikona na detailu: zámek
+      // objednávky, záznam pokusu a číslo zásilky přečtené znovu po
+      // odpovědi webu. Dynamický import: balik-po-zaplaceni.js importuje
+      // tenhle soubor.
+      const { podejBalik } = await import('./balik-po-zaplaceni.js');
+      const vysledek = await podejBalik(sql, log, order.id, { zdroj: 'expedice', cekat: true, znacka: async () => brand });
 
-      if (!norm) {
-        pozastavene.push({
-          order, reason: 'balik-nepodan',
-          prechodne: !TRVALE_HTTP.includes(vysledek.httpStatus),
-        });
+      if (vysledek.vysledek !== 'podano' && vysledek.vysledek !== 'uz-ma') {
+        pozastavene.push({ order, ...duvodNepodanehoBaliku(vysledek) });
         continue;
       }
-      order.tracking_number = cerstva.tracking_number;
+      norm = vysledek.cislo;
+      order.tracking_number = vysledek.tracking;
     }
 
     pripravene.push({ order, norm });
@@ -889,7 +927,7 @@ async function provedExpedici(sql, log, { shop, dispatch }) {
 
   for (const { order, norm } of pripravene) {
     try {
-      const pdf = await fetchPacketLabelPdf(norm);
+      const pdf = await stahniStitek(norm);
       prilohy.push({ filename: `stitek-${norm}.pdf`, content: Buffer.from(pdf).toString('base64') });
       kExpedici.push({ order, norm });
     } catch (err) {
@@ -981,6 +1019,21 @@ async function provedExpedici(sql, log, { shop, dispatch }) {
   await oznam(pozastavene);
 
   return { status: 'odeslano', orderCount: ids.length, heldCount: pozastavene.length, objednavka };
+}
+
+/**
+ * Výsledek podejBalik → důvod zadržení, jak ho expedice dávala dřív: chybějící
+ * výdejní místo a neplatné číslo jsou trvalé, balík odmítnutý webem
+ * (TRVALE_HTTP) taky, ostatní (web dole, bez odpovědi, chybí tajemství
+ * nebo adresa, žádost právě běží) se zkusí v dalším běhu. Bez e-mailu
+ * zákazníka web odpovídal 400, teď se nevolá vůbec, důvod je tentýž.
+ */
+function duvodNepodanehoBaliku(vysledek) {
+  if (vysledek.prekazka === 'bez-vydejniho-mista') return { reason: 'bez-vydejniho-mista', prechodne: false };
+  if (vysledek.prekazka === 'neplatne-cislo') return { reason: 'neplatne-cislo-zasilky', prechodne: false };
+  if (vysledek.prekazka === 'bez-emailu') return { reason: 'balik-nepodan', prechodne: false };
+  if (vysledek.vysledek === 'chyba' && vysledek.kod === 'odmitnuto') return { reason: 'balik-nepodan', prechodne: false };
+  return { reason: 'balik-nepodan', prechodne: true };
 }
 
 async function ulozPozastavene(sql, pozastavene) {

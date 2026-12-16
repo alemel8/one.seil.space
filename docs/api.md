@@ -294,7 +294,7 @@ s výrobními kroky poptávek, Dílna) a [slevové kódy](#get-apieshopslevove-k
 | `PATCH /api/eshop/orders/:id/payment-status` | první „Zaplaceno“ uloží `paid_at` |
 | `POST /api/eshop/orders` | číslo z řady e-shopu, zálohovka u převodu, CRM, push |
 | `PATCH /api/eshop/orders/:id/payment-method` | `card` \| `transfer` \| `cod`; přepnutí na převod vystaví zálohovku |
-| `PATCH /api/eshop/orders/:id/tracking` | |
+| `PATCH /api/eshop/orders/:id/tracking` | přepis jiného čísla zásilky One SEIL jen zaloguje, odpověď beze změny |
 | `GET /api/eshop/orders/:id/payment-details[?pdf=1]` | `409 not-transfer` mimo převod |
 
 `prijemce` (`{ jmeno, prijmeni, telefon, email }`, jinak `null`) má jen
@@ -309,7 +309,7 @@ e-shopu, tělo `{ orderNumber, email }`):
 
 | Cesta na webu | Kdy | Odpověď |
 |---|---|---|
-| `POST /api/orders/podat-balik` | expedice podává balík | číslo zásilky |
+| `POST /api/orders/podat-balik` | balík Zásilkovny: automat po zaplacení převodem (e-shop s přepínačem *Balík po zaplacení převodem*), ikona na detailu objednávky (`POST /ucetnictvi/objednavky/:id/podat-balik`), expedice do skladu a vyřízení objednávky, vždy přes `podejBalik` (`src/balik-po-zaplaceni.js`) a jen u zaplacené objednávky | `200 { ok, tracking, uzPodano }`; číslo zásilky web zapíše `PATCH …/tracking` ještě před odpovědí a One SEIL ho po odpovědi čte z databáze. 400, 401, 403, 404 a 422 automat neopakuje, ostatní stavy a timeout (30 s) zkusí znovu |
 | `POST /api/orders/odepsat-sklad` | objednávka z nabídky po zaplacení (dobírka po schválení), jen e-shop s přepínačem Zakázky z nabídky | `200 { ok, uzOdepsano }` i u už odepsané; jiný stav One SEIL hlásí a zkusí znovu |
 
 Rozdíly proti `/api/toneracek` (kromě pole `prijemce` výš žádný nemění tvar odpovědi):

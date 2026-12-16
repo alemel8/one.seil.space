@@ -21,6 +21,10 @@
 //      jednou, opakovaný požadavek nic nezdvojí. Úspěch zapíše
 //      nabidky.sklad_vyzadan_at. U dobírky se odpis žádá hned po schválení
 //      (src/nabidky-objednavka.js), další běhy tady jsou jen nový pokus.
+//   3. balík Zásilkovny po zaplacení převodem (podejBalikyPoZaplaceni
+//      v src/balik-po-zaplaceni.js) pro všechny objednávky e-shopů se
+//      zapnutým přepínačem, ne jen z nabídek; samostatný krok v
+//      poZaplaceniBezChyby (balikyPoZaplaceni), až po faktuře.
 //
 // Když platby nepokryjí zálohovku, faktura nevznikne a objednávka nejde do
 // skladu (podminka v src/expedice.js hlídá zaplaceno_at). Obsluha dostane
@@ -35,6 +39,7 @@ import { brandForShopId } from './brand.js';
 import { PSEUDO_SKU, pozadejEshopOOdpisSkladu } from './expedice.js';
 import { zapisUdalostNabidky } from './nabidky.js';
 import { podZamkemObjednavky, vystavFakturuPoZaplaceni } from './vyrizeni-objednavky.js';
+import { podejBalikyPoZaplaceni } from './balik-po-zaplaceni.js';
 
 const kc = (n) => `${Number(n || 0).toLocaleString('cs-CZ')} Kč`;
 
@@ -273,13 +278,36 @@ export async function poZruseniParovani(sql, log, invoiceId, { uzivatelId = null
 
 /**
  * Bezpečné volání z míst, kde zálohovka mohla zaplacenou právě stát
- * (párování, ruční stav, stažení z banky): chyba jde jen do logu.
+ * (párování, ruční stav, stažení z banky): chyba jde jen do logu. Vrací
+ * pole faktur ze zpracujZaplaceneNabidky. Balík po zaplacení je další
+ * krok (balikyPoZaplaceni), volby `baliky`, `pozadejBalik` viz tam.
  */
 export async function poZaplaceniBezChyby(sql, log, opts = {}) {
+  let faktury = [];
   try {
-    return await zpracujZaplaceneNabidky(sql, log, opts);
+    faktury = await zpracujZaplaceneNabidky(sql, log, opts);
   } catch (err) {
     log?.error?.({ err, orderId: opts.orderId ?? null }, 'Zpracování zaplacených nabídek selhalo');
-    return [];
+  }
+  await balikyPoZaplaceni(sql, log, opts);
+  return faktury;
+}
+
+/**
+ * Balík Zásilkovny po zaplacení převodem (src/balik-po-zaplaceni.js), až po
+ * faktuře: zaplaceno_at z ní pouští balík objednávky z nabídky. Samostatný
+ * krok, chyba jde jen do logu. S `baliky: 'na-pozadi'` (webhook banky) se
+ * na web e-shopu nečeká. `pozadejBalik` a `znacka` jdou podstrčit v testech.
+ */
+async function balikyPoZaplaceni(sql, log, opts) {
+  const chyba = (err) => log?.error?.({ err, orderId: opts.orderId ?? null }, 'Balík po zaplacení selhal');
+  try {
+    const beh = podejBalikyPoZaplaceni(sql, log, {
+      orderId: opts.orderId ?? null, now: opts.now, notify: opts.notify, pozadej: opts.pozadejBalik, znacka: opts.znacka,
+    });
+    if (opts.baliky === 'na-pozadi') beh.catch(chyba);
+    else await beh;
+  } catch (err) {
+    chyba(err);
   }
 }

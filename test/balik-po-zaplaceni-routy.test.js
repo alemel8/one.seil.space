@@ -1,0 +1,284 @@
+// Ikona balíku na detailu objednávky proti běžícímu serveru: POST
+// /ucetnictvi/objednavky/:id/podat-balik (podejBalik v
+// src/balik-po-zaplaceni.js, migrace 095), štítek GET …/stitek, přepínač
+// Balík po zaplacení převodem v Nastavení → Eshopy → Expedice a PATCH čísla
+// zásilky z /api/eshop (odpověď beze změny, přepis se jen zaloguje).
+//
+// Falešný web e-shopu běží v procesu testu na 127.0.0.1 a server ho volá
+// podle shops.url s tajemstvím z shops.webhook_secret; číslo zásilky zapíše
+// do databáze jako skutečný web (PATCH). Zásilkovna se nevolá: server testů
+// nemá PACKETA_API_PASSWORD, platné číslo tak u štítku skončí 502. Test si
+// zakládá vlastní e-shop (přepínač vypnutý, automat po zaplacení ho nebere),
+// lidi a objednávky a po sobě je uklidí.
+//
+//   DATABASE_URL=postgresql://…@127.0.0.1/… TEST_BASE_URL=http://127.0.0.1:3999 \
+//   SESSION_SECRET=<stejný jako server> node --test test/balik-po-zaplaceni-routy.test.js
+
+import { test, describe, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import http from 'node:http';
+import postgres from 'postgres';
+import { BASE, PRESKOCIT, lokalniDatabaze, pozadavky, prihlas, serverBezi } from './pomocnici/server.js';
+import { dejPodprojekty, projektSEshopy } from './pomocnici/podprojekty.js';
+import { verejna } from './pomocnici/verejne.js';
+import { hashKlice } from '../src/eshop-klice.js';
+
+describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
+  const r = crypto.randomBytes(4).toString('hex');
+  const TAJEMSTVI = `tajemstvi-routy-${r}`;
+  const FIRMA = `tst-bpr-pf-${r}`;
+  const uklid = { users: [], sids: [], orders: [] };
+  let sql; let web; let shop;
+  let spravce; let omezeny; let sEshopem;
+  let poradi = 0;
+
+  /** Falešný web e-shopu: POST /api/orders/podat-balik, číslo zásilky zapíše do databáze před odpovědí. */
+  function zalozWeb() {
+    const volani = [];
+    const chovani = new Map();
+    const server = http.createServer(async (req, res) => {
+      let telo = '';
+      for await (const kus of req) telo += kus;
+      let data = {};
+      try { data = JSON.parse(telo || '{}'); } catch { /* prázdné */ }
+      volani.push({ cesta: req.url, tajemstvi: req.headers['x-webhook-secret'], ...data });
+      const odpovez = (status, json) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(json)); };
+      if (req.url !== '/api/orders/podat-balik' || req.method !== 'POST') return odpovez(404, { error: 'Nenalezeno' });
+      if (req.headers['x-webhook-secret'] !== TAJEMSTVI) return odpovez(401, { error: 'Unauthorized' });
+      const c = chovani.get(String(data.orderNumber)) ?? { status: 200 };
+      if (c.status !== 200) return odpovez(c.status, { error: c.chyba ?? `Zásilkovna vrátila ${c.status}` });
+      const tracking = `Z${crypto.randomInt(1e9, 9e9)}`;
+      await sql`UPDATE shop_orders SET tracking_number = ${tracking}, modified_at = NOW()
+                WHERE order_number = ${String(data.orderNumber)} AND shop_id = ${shop.id} AND tracking_number = ''`;
+      return odpovez(200, { ok: true, tracking, uzPodano: false });
+    });
+    return new Promise((hotovo) => server.listen(0, '127.0.0.1', () => hotovo({
+      server, volani, chovani, url: `http://127.0.0.1:${server.address().port}`,
+      kolik: (order) => volani.filter((v) => v.orderNumber === order.order_number).length,
+    })));
+  }
+
+  async function clovek(prefix, { admin = false, eshopy = null, podprojekty = [] } = {}) {
+    const [u] = await sql`
+      INSERT INTO users (email, password_hash, first_name, last_name, is_admin, is_active, jen_vybrane_eshopy)
+      VALUES (${`bpr-${prefix}-${r}@example.invalid`}, 'x', 'Test', ${prefix}, ${admin}, TRUE, ${eshopy !== null})
+      RETURNING id`;
+    uklid.users.push(u.id);
+    await dejPodprojekty(sql, u.id, podprojekty);
+    const { sid, cookie } = await prihlas(sql, u.id);
+    uklid.sids.push(sid);
+    return { id: u.id, ...pozadavky(cookie) };
+  }
+
+  /** Objednávka se zbožím a výdejním místem; zálohovka ve stavu `zaloha` (null = bez zálohovky). */
+  async function objednavka({ platba = 'Bankovní převod', stav = 'Přijata', tracking = '', zaloha = 'Zaplacena' } = {}) {
+    poradi += 1;
+    const id = `bpr${r}${poradi}`;
+    const [o] = await sql`
+      INSERT INTO shop_orders (id, shop_id, order_number, status, payment_method, email, pickup_point_id, pickup_point_name,
+                               tracking_number, total_price, first_name, last_name)
+      VALUES (${id}, ${shop.id}, ${`bpr-${r}-${poradi}`}, ${stav}, ${platba}, ${`jana-${r}@example.invalid`}, '12345',
+              'Brno, trafika U Lípy', ${tracking}, 1000, 'Jana', 'Balíková')
+      RETURNING *`;
+    uklid.orders.push(id);
+    await sql`INSERT INTO shop_order_items (order_id, sku, name, quantity, price) VALUES (${id}, 'C123', 'Toner', 1, 1000)`;
+    if (zaloha) {
+      await sql`
+        INSERT INTO accounting_invoices (id, type, number, status, shop_id, order_id, amount, total_amount, currency, issue_date, paid_date, source)
+        VALUES (${`${id}zf`}, 'proforma', ${`ZFR${r}${poradi}`}, ${zaloha}, ${shop.id}, ${id}, 1000, 1000, 'CZK', CURRENT_DATE,
+                ${zaloha === 'Zaplacena' ? sql`CURRENT_DATE` : null}, 'eshop')`;
+    }
+    return o;
+  }
+
+  const zaznam = async (o) => (await sql`SELECT * FROM podani_baliku WHERE order_id = ${o.id}`)[0];
+  const cislo = async (o) => (await sql`SELECT tracking_number FROM shop_orders WHERE id = ${o.id}`)[0].tracking_number;
+  /** Formulář ikony míří na veřejnou adresu (prepisOdpovedi), stará adresa POSTem projde taky. */
+  const podat = async (kdo, o, telo = {}) => kdo.post(await verejna(sql, `/ucetnictvi/objednavky/${o.id}/podat-balik`), telo);
+  const kam = (o, dotaz) => verejna(sql, `/ucetnictvi/objednavky/${o.id}?${dotaz}`);
+  const nastaveniEshopu = async () => (await sql`SELECT balik_po_zaplaceni, balik_po_zaplaceni_od FROM shops WHERE id = ${shop.id}`)[0];
+
+  before(async () => {
+    sql = postgres(lokalniDatabaze(), { max: 3, onnotice: () => {} });
+    await serverBezi();
+    web = await zalozWeb();
+    [shop] = await sql`
+      INSERT INTO shops (slug, name, url, active, email_from_name, email_from_address, webhook_secret,
+                         warehouse_email, warehouse_dispatch_days, balik_po_zaplaceni)
+      VALUES (${`bpr-${r}`}, ${`Balík routy ${r}`}, ${web.url}, TRUE, 'Balík routy', 'noreply@example.invalid', ${TAJEMSTVI},
+              '', '{}', FALSE)
+      RETURNING *`;
+    const { podprojekt } = await projektSEshopy(sql, { firmaId: FIRMA, nazev: `Balík routy ${r}`, eshopy: [shop.id] });
+    spravce = await clovek('spravce', { admin: true });
+    omezeny = await clovek('omezeny', { eshopy: [] });
+    sEshopem = await clovek('s-eshopem', { eshopy: [shop.id], podprojekty: [podprojekt.get(shop.id)] });
+  });
+
+  after(async () => {
+    if (!sql) return;
+    if (uklid.sids.length) await sql`DELETE FROM session WHERE sid = ANY(${uklid.sids})`;
+    if (uklid.orders.length) {
+      await sql`DELETE FROM accounting_invoices WHERE order_id = ANY(${uklid.orders})`;
+      await sql`DELETE FROM shop_orders WHERE id = ANY(${uklid.orders})`;
+    }
+    await sql`DELETE FROM crm_companies WHERE id = ${FIRMA}`;
+    if (uklid.users.length) await sql`DELETE FROM users WHERE id = ANY(${uklid.users})`;
+    if (shop) await sql`DELETE FROM shops WHERE id = ${shop.id}`;
+    await sql.end();
+    await new Promise((hotovo) => web.server.close(hotovo));
+  });
+
+  test('nezaplacený převod: zpět s ?balik=nezaplaceno, web se nevolá, záznam nevznikne', async () => {
+    for (const zaloha of ['Nezaplacena', null]) {
+      const o = await objednavka({ zaloha });
+      const res = await podat(spravce, o);
+      assert.equal(res.status, 302, `zálohovka ${zaloha}`);
+      assert.equal(res.headers.get('location'), await kam(o, 'balik=nezaplaceno'));
+      assert.equal(web.kolik(o), 0, 'web e-shopu nic nedostal');
+      assert.equal(await zaznam(o), undefined);
+      assert.equal(await cislo(o), '');
+    }
+    const karta = await objednavka({ platba: 'Platba kartou', stav: 'Čeká na platbu', zaloha: null });
+    assert.equal((await podat(spravce, karta)).headers.get('location'), await kam(karta, 'balik=nezaplaceno'));
+    const storno = await objednavka({ stav: 'Stornována' });
+    assert.equal((await podat(spravce, storno)).headers.get('location'), await kam(storno, 'balik=storno'));
+    assert.equal(web.kolik(karta) + web.kolik(storno), 0);
+  });
+
+  test('zaplacený převod ze záložky Doklady: balík podaný, záznam s člověkem, podruhé uz-ma bez volání', async () => {
+    const o = await objednavka();
+    const res = await podat(spravce, o, { tab: 'doklady' });
+    assert.equal(res.status, 302);
+    assert.equal(res.headers.get('location'), await kam(o, 'tab=doklady&balik=podano'));
+    assert.equal(web.kolik(o), 1);
+    const [volani] = web.volani.filter((v) => v.orderNumber === o.order_number);
+    assert.deepEqual([volani.tajemstvi, volani.email], [TAJEMSTVI, o.email]);
+    assert.match(await cislo(o), /^Z\d{10}$/);
+    const z = await zaznam(o);
+    assert.deepEqual([z.zdroj, z.uzivatel_id, z.pokusu, z.kod, z.chyba, z.podano_at instanceof Date], ['rucne', spravce.id, 1, '', '', true]);
+
+    const detail = await spravce.get(res.headers.get('location'));
+    assert.equal(detail.status, 200, 'detail po podání se otevře');
+
+    const znovu = await podat(spravce, o, { tab: '<script>' });
+    assert.equal(znovu.headers.get('location'), await kam(o, 'balik=uz-ma'), 'neznámá záložka do adresy nejde');
+    assert.equal(web.kolik(o), 1, 'podruhé web nevolá');
+  });
+
+  test('chyba webu: ?balik=chyba-webu a ruční pokus znovu projde, odmítnutí ?balik=odmitnuto', async () => {
+    const o = await objednavka();
+    web.chovani.set(o.order_number, { status: 502 });
+    const res = await podat(spravce, o, { tab: 'ekonomika' });
+    assert.equal(res.headers.get('location'), await kam(o, 'tab=ekonomika&balik=chyba-webu'));
+    let z = await zaznam(o);
+    assert.deepEqual([z.kod, z.chyba, z.pokusu, z.podano_at], ['chyba-webu', 'Zásilkovna vrátila 502', 1, null]);
+    assert.equal(await cislo(o), '');
+
+    web.chovani.delete(o.order_number);
+    assert.equal((await podat(spravce, o)).headers.get('location'), await kam(o, 'balik=podano'), 'ikona nečeká na odstup automatu');
+    z = await zaznam(o);
+    assert.deepEqual([z.kod, z.pokusu], ['', 2]);
+    assert.equal(web.kolik(o), 2);
+
+    const odmitnuta = await objednavka();
+    web.chovani.set(odmitnuta.order_number, { status: 422, chyba: 'Objednávka nemá výdejní místo.' });
+    assert.equal((await podat(spravce, odmitnuta)).headers.get('location'), await kam(odmitnuta, 'balik=odmitnuto'));
+    assert.equal((await zaznam(odmitnuta)).kod, 'odmitnuto');
+  });
+
+  test('rozsah e-shopů: omezený bez e-shopu 404 a web se nevolá, s podprojektem e-shopu podá', async () => {
+    const o = await objednavka();
+    assert.equal((await podat(omezeny, o)).status, 404, 'veřejná adresa');
+    assert.equal((await omezeny.post(`/ucetnictvi/objednavky/${o.id}/podat-balik`)).status, 404, 'stará adresa');
+    assert.equal(web.kolik(o), 0);
+    assert.equal(await zaznam(o), undefined);
+
+    const res = await podat(sEshopem, o);
+    assert.equal(res.headers.get('location'), await kam(o, 'balik=podano'));
+    assert.equal((await zaznam(o)).uzivatel_id, sEshopem.id);
+  });
+
+  test('neexistující objednávka 404, nepřihlášený na přihlášení', async () => {
+    assert.equal((await spravce.post(`/ucetnictvi/objednavky/bpr-neni-${r}/podat-balik`)).status, 404);
+    assert.equal((await spravce.post('/ucetnictvi/objednavky/0123456789abcdef0123456789abcdef/podat-balik')).status, 404, 'neznámé veřejné ID');
+    const o = await objednavka();
+    const res = await fetch(`${BASE}/ucetnictvi/objednavky/${o.id}/podat-balik`, { method: 'POST', redirect: 'manual' });
+    assert.equal(res.status, 302);
+    assert.equal(res.headers.get('location'), '/prihlasit');
+    assert.equal(web.kolik(o), 0);
+  });
+
+  test('štítek: bez čísla 404, neplatné číslo 404 s textem, platné 502 bez hesla Zásilkovny', async () => {
+    const stitek = async (kdo, o) => {
+      const res = await kdo.get(await verejna(sql, `/ucetnictvi/objednavky/${o.id}/stitek`));
+      return { status: res.status, text: await res.text() };
+    };
+    assert.deepEqual(await stitek(spravce, await objednavka()), { status: 404, text: 'Zásilka nenalezena' });
+    assert.deepEqual(await stitek(spravce, await objednavka({ tracking: ' viz poznámka ' })),
+      { status: 404, text: 'Číslo zásilky „viz poznámka“ není číslo Zásilkovny, štítek nejde stáhnout.' });
+    const sCislem = await objednavka({ tracking: 'Z 123 456 7890' });
+    const platne = await stitek(spravce, sCislem);
+    assert.equal(platne.status, 502);
+    assert.match(platne.text, /^Nepodařilo se stáhnout štítek: PACKETA_API_PASSWORD není nastaveno/);
+    assert.equal((await stitek(omezeny, sCislem)).status, 404, 'cizí e-shop');
+  });
+
+  test('PATCH čísla zásilky z /api/eshop: odpověď beze změny i při přepisu jiným číslem', async () => {
+    const klic = crypto.randomBytes(32).toString('hex');
+    await sql`INSERT INTO eshop_api_keys (shop_id, key_hash, label) VALUES (${shop.id}, ${hashKlice(klic)}, 'test balíku')`;
+    const o = await objednavka();
+    const patch = (trackingNumber) => fetch(`${BASE}/api/eshop/orders/${o.id}/tracking`, {
+      method: 'PATCH',
+      headers: { authorization: `Bearer ${klic}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ trackingNumber }),
+    });
+    for (const nove of ['Z1111111111', 'Z2222222222']) {
+      const res = await patch(nove);
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), { ok: true });
+      assert.equal(await cislo(o), nove);
+    }
+    const cizi = await fetch(`${BASE}/api/eshop/orders/bpr-neni-${r}/tracking`, {
+      method: 'PATCH', headers: { authorization: `Bearer ${klic}`, 'content-type': 'application/json' }, body: '{}',
+    });
+    assert.equal(cizi.status, 404);
+  });
+
+  test('Nastavení → Expedice: zapnutí zapíše okamžik, další uložení ho nemění, vypnutí a starý formulář', async () => {
+    const adresa = `/nastaveni/eshopy/${shop.id}/expedice`;
+    const uloz = (telo) => spravce.post(adresa, { warehouse_email: '', warehouse_dispatch_time: '19:00', ...telo });
+    try {
+      const res = await uloz({ kadence: '1', balik_po_zaplaceni: '1' });
+      assert.equal(res.status, 302);
+      assert.equal(res.headers.get('location'), await verejna(sql, `/nastaveni/eshopy/${shop.id}?tab=expedice&saved=1`));
+      const zapnuto = await nastaveniEshopu();
+      assert.equal(zapnuto.balik_po_zaplaceni, true);
+      assert.ok(zapnuto.balik_po_zaplaceni_od instanceof Date && Date.now() - zapnuto.balik_po_zaplaceni_od.getTime() < 60_000, 'od teď');
+
+      await uloz({ kadence: '1', balik_po_zaplaceni: 'on' });
+      assert.deepEqual(await nastaveniEshopu(), zapnuto, 'druhé uložení okamžik nemění');
+
+      const detail = await spravce.get(await verejna(sql, `/nastaveni/eshopy/${shop.id}?tab=expedice`));
+      assert.equal(detail.status, 200);
+      assert.match(await detail.text(), /Ano, u plateb přijatých od \d{1,2}\. \d{1,2}\. \d{4} \d{1,2}:\d{2}/);
+
+      await uloz({ balik_po_zaplaceni: '' });
+      assert.deepEqual(await nastaveniEshopu(), zapnuto, 'formulář bez kadence přepínač nechá');
+
+      await uloz({ kadence: '1' });
+      const vypnuto = await nastaveniEshopu();
+      assert.equal(vypnuto.balik_po_zaplaceni, false, 'nezaškrtnutý přepínač vypne');
+      assert.deepEqual(vypnuto.balik_po_zaplaceni_od, zapnuto.balik_po_zaplaceni_od, 'okamžik zůstane');
+
+      await new Promise((hotovo) => setTimeout(hotovo, 20));
+      await uloz({ kadence: '1', balik_po_zaplaceni: '1' });
+      const znovu = await nastaveniEshopu();
+      assert.equal(znovu.balik_po_zaplaceni, true);
+      assert.ok(znovu.balik_po_zaplaceni_od > zapnuto.balik_po_zaplaceni_od, 'nové zapnutí = nový okamžik');
+    } finally {
+      // Zapnutý přepínač by test e-shopu pustil automatu po zaplacení.
+      await sql`UPDATE shops SET balik_po_zaplaceni = FALSE WHERE id = ${shop.id}`;
+    }
+  });
+});
