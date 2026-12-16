@@ -272,7 +272,8 @@ describe('navázané doklady s databází', { skip: PRESKOCIT }, () => {
 
   test('karta na objednávce a zálohovce jen u napojené objednávky; běžná objednávka a faktura z webu beze změny', async () => {
     const { orderId, proforma } = await schvalena('karta');
-    const obj = await (await spravce.req.get(await verejna(sql, `/ucetnictvi/objednavky/${orderId}`))).text();
+    // Karta Navázané doklady je na záložce Doklady detailu objednávky.
+    const obj = await (await spravce.req.get(`${await verejna(sql, `/ucetnictvi/objednavky/${orderId}`)}?tab=doklady`)).text();
     assert.ok(obj.includes('data-retez'));
     assert.ok(obj.includes('data-krok="objednavka" aria-current="true"'));
     const zal = await (await spravce.req.get(await verejna(sql, `/ucetnictvi/vydane-faktury/${proforma.id}`))).text();
@@ -285,7 +286,8 @@ describe('navázané doklady s databází', { skip: PRESKOCIT }, () => {
     const fakturaId = crypto.randomUUID();
     await sql`INSERT INTO accounting_invoices (id, type, number, order_id, shop_id) VALUES (${fakturaId}, 'issued', ${`NDW${r}`}, ${webId}, ${eshop.id})`;
     assert.equal(await retezKObjednavce(sql, spravce, { orderId: webId }, log), null);
-    const web = await (await spravce.req.get(await verejna(sql, `/ucetnictvi/objednavky/${webId}`))).text();
+    const web = await (await spravce.req.get(`${await verejna(sql, `/ucetnictvi/objednavky/${webId}`)}?tab=doklady`)).text();
+    assert.ok(web.includes('aria-current="page">Doklady</a>'), 'záložka Doklady je otevřená');
     assert.ok(!web.includes('data-retez'));
     const fWeb = await (await spravce.req.get(await verejna(sql, `/ucetnictvi/vydane-faktury/${fakturaId}`))).text();
     assert.ok(!fWeb.includes('data-retez'));

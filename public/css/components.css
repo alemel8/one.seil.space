@@ -372,6 +372,21 @@ dialog.potvrzeni[open] { animation: potvrzeni-vyjet var(--transition-base); }
   color: var(--text-secondary);
   overflow-wrap: anywhere;
 }
+/* Volba v okně (volby.volba, třeba e-mail o stornu): pod textem, zarovnaná
+   s ním (okraj 24 px + ikona 40 px + mezera 16 px). */
+.potvrzeni-volba {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: -4px 24px 20px 80px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.potvrzeni-volba[hidden] { display: none; }
+.potvrzeni-volba input { flex-shrink: 0; width: 18px; height: 18px; margin: 0; accent-color: var(--petrol); cursor: pointer; }
+.potvrzeni-volba input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .potvrzeni-tlacitka {
   display: flex;
   justify-content: flex-end;
@@ -919,6 +934,10 @@ a.strankovani-cislo:hover { background: var(--gray-100); border-color: var(--gra
 
 .page-header-akce { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .page-header-akce .btn { height: 37px; } /* emoji v popisku by tlačítko jinak o pár px zvětšilo */
+/* Detail přijaté objednávky: ikona balíku a výběr stavu (data-potvrdit-zmenu)
+   vedle sebe, výběr stejně vysoký jako ikona. */
+.page-header-akce > :is(.obj-balik, .obj-stav) { display: flex; align-items: center; gap: 8px; margin: 0; }
+.obj-stav .stav-vyber { height: 37px; padding: 0 34px 0 14px; font-size: 13px; background-position: right 12px center; }
 /* Ovládání v hlavičce karty (Můj profil): tlačítka jsou vyšší než řádek
    textu, záporný okraj drží hlavičku stejně vysokou jako sousední karty. */
 .card-header-akce { display: flex; align-items: center; gap: 8px; margin: -13px 0; }
@@ -1007,6 +1026,9 @@ a.strankovani-cislo:hover { background: var(--gray-100); border-color: var(--gra
   .page-header > .page-header-akce { display: flex; justify-content: flex-end; gap: 8px; }
   .page-header > .page-header-akce .btn { width: auto; flex: 1 1 auto; height: 44px; }
   .page-header > .page-header-akce .btn-ikona { flex: 0 0 44px; width: 44px; height: 44px; min-height: 44px; }
+  /* Výběr stavu objednávky vyplní řádek vedle ikony balíku, dotykových 44 px. */
+  .page-header > .page-header-akce > .obj-stav { flex: 1 1 auto; min-width: 0; }
+  .page-header > .page-header-akce .obj-stav .stav-vyber { width: 100%; height: 44px; font-size: 16px; }
   .pole-hodnota { min-height: 44px; } /* .form-control má na mobilu 44 px */
   .den-expedice span { min-width: 44px; padding: 12px 0; }
   .card-header-akce .btn-ikona { width: 40px; height: 40px; min-height: 40px; }
@@ -1044,6 +1066,7 @@ a.strankovani-cislo:hover { background: var(--gray-100); border-color: var(--gra
   @keyframes potvrzeni-vyjet { from { transform: translateY(100%); } to { transform: none; } }
   .potvrzeni-tlacitka { padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
   .potvrzeni-tlacitka .btn { flex: 1 1 0; }
+  .potvrzeni-volba { min-height: 44px; margin: -12px 24px 8px 80px; }
 
   /* ── Forms ────────────────────────────────────────────────── */
   .form-control,

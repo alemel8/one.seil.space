@@ -50,6 +50,7 @@ import { renderInvoicePdf } from './pdf.js';
 import { paymentVs } from './series-format.js';
 import { ceskeDatum, prazskeDatum, prazskyCas, pridejDny } from './prazsky-cas.js';
 import { sendPushToAll } from './push.js';
+import { adresaObjednavky } from './detail-objednavky.js';
 
 /** Po kolika dnech od vystavení zálohovky připomenout (rozhodnutí majitele 5. 12. 2026). */
 export const PRIPOMENOUT_PO_DNECH = 3;
@@ -220,7 +221,7 @@ export async function odesliPripominku(sql, kandidat, { now = new Date(), odesla
 
 /**
  * Push správcům, nejvýš jednou na zálohovku a důvod. Bez jména zákazníka,
- * jen číslo objednávky.
+ * jen číslo objednávky. Odkaz na záložku Doklady (karta Faktura s připomínkou).
  */
 async function oznam(sql, { druh, kandidat, zprava }, notify, log) {
   const klic = `${druh}:${kandidat.id}`;
@@ -233,7 +234,7 @@ async function oznam(sql, { druh, kandidat, zprava }, notify, log) {
   await notify({
     title: druh === 'chyba' ? 'Připomínka platby neodešla' : 'Možná zaplaceno bez variabilního symbolu',
     body: zprava,
-    url: `/ucetnictvi/objednavky/${encodeURIComponent(kandidat.order_id)}`,
+    url: adresaObjednavky(kandidat.order_id, 'doklady'),
   }, 'pripominka_platby').catch((err) => log?.warn?.({ err }, 'Push o připomínce platby neodešel'));
 }
 

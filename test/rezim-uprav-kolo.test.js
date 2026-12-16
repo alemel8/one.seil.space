@@ -132,6 +132,15 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
     await sql`INSERT INTO nakupni_doklady_polozky (doklad_id, poradi, nazev, kod, pocet, jednotka, cena_za_jednotku, poznamka)
       VALUES (${f.pn}, 0, 'Merino', 'M-1', 2.5, 'kg', 1234.5, 'P'), (${f.pn}, 1, 'Vzorek', '', 0.125, 'g', 0.1, ''), (${f.pn}, 2, 'Doprava', '', 1, '', NULL, 'zdarma')`;
     await sql`INSERT INTO nakupni_doklady (id, druh, cislo, stav) VALUES (${f.pn2}, 'prijata_nabidka', ${`KPO-${r}`}, 'nova')`;
+    // Přijaté objednávky se záložkou Ekonomika: bez ručního nákupu dopravy (NULL = stejně jako prodej) a s ním.
+    f.obj = `koloobj${r}`; f.obj2 = `koloobk${r}`;
+    for (const id of [f.obj, f.obj2]) {
+      await sql`INSERT INTO shop_orders (id, shop_id, order_number, status, payment_method, email, first_name, last_name, total_price, shipping_method)
+        VALUES (${id}, ${f.shop.id}, ${`K${id.slice(-8)}`}, 'Přijata', 'Bankovní převod', 'obj@kolo.example.invalid', 'Jana', 'Kolová', 321, 'Zásilkovna')`;
+      await sql`INSERT INTO shop_order_items (order_id, sku, supplier_code, name, quantity, price, cost_price, cost_price_vat_included)
+        VALUES (${id}, 'K-1', '11208', 'Toner', 2, 121, 60, FALSE), (${id}, 'DOPRAVA', '', 'Doprava', 1, 79, NULL, NULL)`;
+    }
+    await sql`INSERT INTO ekonomika_objednavek (order_id, doprava_nakup, upravil, upraveno_at) VALUES (${f.obj2}, 65.29, ${f.clen.id}, '2026-12-16T08:00:00Z')`;
     [nastaveni] = await sql`SELECT * FROM company_settings ORDER BY id LIMIT 1`;
     if (!nastaveni) [f.novaNastaveni] = await sql`INSERT INTO company_settings (name) VALUES ('kolo') RETURNING id`;
     f.nastaveniId = nastaveni?.id ?? f.novaNastaveni.id;
@@ -150,6 +159,8 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
     if (nastaveni) await sql`UPDATE company_settings SET ${sql(nastaveni, ...FIRMA_SLOUPCE, 'updated_at')} WHERE id = ${nastaveni.id}`;
     else if (f.novaNastaveni) await sql`DELETE FROM company_settings WHERE id = ${f.novaNastaveni.id}`;
     await sql`DELETE FROM session WHERE sid = ${session?.sid ?? ''}`;
+    // Řádky a ekonomika objednávky jdou kaskádou s objednávkou.
+    await sql`DELETE FROM shop_orders WHERE id = ANY(${[f.obj ?? '', f.obj2 ?? '']})`;
     await sql`DELETE FROM nakupni_doklady WHERE id = ANY(${[f.pn ?? '', f.pn2 ?? '']})`;
     await sql`DELETE FROM nakupni_doklady WHERE id = ${f.vp ?? ''}`;
     await sql`DELETE FROM poptavky WHERE id = ANY(${[f.pop ?? '', f.pop2 ?? '']})`;
@@ -244,6 +255,16 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
   test('pletařka plná: vyřazená, dovednosti, kapacita a všechny sloupce profilu', () => kolo(`/crm/pletarky/${f.plet}?upravit=1`, radek('pletarky', f.plet)));
   test('pletařka prázdná: bez dovedností a kapacity', () => kolo(`/crm/pletarky/${f.plet2}?upravit=1`, radek('pletarky', f.plet2)));
   test('Můj profil', () => kolo('/profil?upravit=1', radek('users', f.admin.id), { tlacitko: '.card-header-akce .upravit-ulozit' }));
+  // Detail přijaté objednávky, záložka Ekonomika: Uložit beze změny nechá nákup dopravy NULL (řádek nevznikne)
+  // a ruční nákup i s autorem a časem úpravy beze změny.
+  const ekonomika = (id) => async () => ({
+    ...(await radek('shop_orders', id)()),
+    ekonomika: (await sql`SELECT doprava_nakup, upravil, upraveno_at FROM ekonomika_objednavek WHERE order_id = ${id}`)[0] ?? null,
+  });
+  test('přijatá objednávka, Ekonomika bez ručního nákupu dopravy', () => kolo(`/ucetnictvi/objednavky/${f.obj}?tab=ekonomika&upravit=1`, ekonomika(f.obj),
+    { tlacitko: '#ekonomika-doprava .upravit-ulozit' }));
+  test('přijatá objednávka, Ekonomika s ručním nákupem dopravy', () => kolo(`/ucetnictvi/objednavky/${f.obj2}?tab=ekonomika&upravit=1`, ekonomika(f.obj2),
+    { tlacitko: '#ekonomika-doprava .upravit-ulozit' }));
   // Nastavení firmy po záložkách: každá má vlastní POST, výchozí hodnoty se zapíšou jen na své záložce.
   const firmaPlna = () => sql`UPDATE company_settings SET ${sql({ name: `Fi ${r}`, ico: '01', dic: 'CZ02', address: 'A3', city: 'C4', zip: 'Z5', country: 'Polsko', phone: '+6', email: 'e7@example.invalid', bank_account: 'B8', bank_name: 'N9', iban: 'I10', swift: 'S11', vat_payer: true, invoice_note: 'P12\nP13', pohoda_cash_account: 'K14', pohoda_predkontace: 'Q15', pohoda_predkontace_prijate: 'Q16', pohoda_predkontace_repre: 'Q17', gdrive_root_folder_id: 'G18' }, ...FIRMA_SLOUPCE)} WHERE id = ${f.nastaveniId}`;
   const firmaPrazdna = () => sql`UPDATE company_settings SET ${sql({ name: `Fi2 ${r}`, ico: '', dic: '', address: '', city: '', zip: '', country: '', phone: '', email: '', bank_account: '', bank_name: '', iban: '', swift: '', vat_payer: false, invoice_note: '', pohoda_cash_account: '', pohoda_predkontace: '', pohoda_predkontace_prijate: '', pohoda_predkontace_repre: '', gdrive_root_folder_id: '' }, ...FIRMA_SLOUPCE)} WHERE id = ${f.nastaveniId}`;

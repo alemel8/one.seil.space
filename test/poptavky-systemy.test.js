@@ -380,11 +380,13 @@ describe('poptávky po systémech proti serveru', { skip: PRESKOCIT }, () => {
 
     const [detailA, detailB, odkazA, odkazB] = await verejne(sql, [
       `/ucetnictvi/objednavky/${oA}`, `/ucetnictvi/objednavky/${oB}`, `${CESTA}/${ao.id}`, `${CESTA}/${bo.id}`]);
-    const zA = await (await u.R.req.get(detailA)).text();
+    // Karta Navázané doklady je na záložce Doklady detailu (od 16. 12. 2026).
+    const zA = await (await u.R.req.get(`${detailA}?tab=doklady`)).text();
     assert.ok(zA.includes(odkazA), 'vlastní poptávka má odkaz');
-    const zB = await (await u.R.req.get(detailB)).text();
+    const zB = await (await u.R.req.get(`${detailB}?tab=doklady`)).text();
+    assert.ok(zB.includes('id="navazane"'), 'záložka Doklady s kartou Navázané doklady');
     assert.ok(!zB.includes(odkazB) && !zB.includes(`${CESTA}/${bo.id}`) && !vidi(zB, bo), 'cizí poptávka bez odkazu i čísla');
-    const pB = await (await u.P.req.get(detailB)).text();
+    const pB = await (await u.P.req.get(`${detailB}?tab=doklady`)).text();
     assert.ok(pB.includes(odkazB));
   });
 

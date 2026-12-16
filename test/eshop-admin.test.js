@@ -159,7 +159,14 @@ describe('seznam objednávek po e-shopech', () => {
     assert.ok(html.includes(`>${ctx.cislo.toneracek}</a>`), 'objednávka Toneráčku je v seznamu');
     assert.ok(!html.includes(`>${ctx.cislo.karta}</a>`), 'objednávka jiného e-shopu v seznamu Toneráčku není');
     assert.ok(html.includes(`href="/ucetnictvi/objednavky?eshop=toneracek&amp;status=`), 'chipy drží e-shop');
-    assert.ok(html.includes(`<input type="hidden" name="shop_id" value="${ctx.toneracek.id}">`), 'ruční expedice ví, který e-shop');
+    // Ruční expedice jen u e-shopu s adresou skladu (Dílna od 16. 12. 2026 do skladu nic neposílá).
+    if (String(ctx.toneracek.warehouse_email || '').trim()) {
+      assert.ok(html.includes(`<input type="hidden" name="shop_id" value="${ctx.toneracek.id}">`), 'ruční expedice ví, který e-shop');
+      assert.ok(html.includes('Odeslat expedici teď'));
+    } else {
+      assert.ok(!html.includes('name="shop_id"') && !html.includes('formExpedice'), 'bez adresy skladu není formulář expedice');
+      assert.ok(!html.includes('Odeslat expedici teď'), 'bez adresy skladu není tlačítko expedice');
+    }
     assert.match(html, /<a href="\/ucetnictvi\/objednavky\?eshop=toneracek" class="eshop-dlazdice-polozka"[^>]*aria-current="page"/);
   });
 
@@ -173,7 +180,9 @@ describe('seznam objednávek po e-shopech', () => {
     }
     assert.ok(!html.includes(`>${ctx.cislo.toneracek}</a>`));
     assert.ok(html.includes(`href="/ucetnictvi/objednavky?eshop=${ctx.shop.slug}&amp;status=`), 'chipy drží e-shop');
-    assert.ok(html.includes(`<input type="hidden" name="shop_id" value="${ctx.shop.id}">`), 'ruční expedice ví, který e-shop');
+    // Testovací e-shop nemá adresu skladu: tlačítko ani formulář expedice (s adresou je hlídá test/export-objednavek.test.js).
+    assert.ok(!html.includes('name="shop_id"') && !html.includes('formExpedice'), 'bez adresy skladu není formulář expedice');
+    assert.ok(!html.includes('Odeslat expedici teď'), 'bez adresy skladu není tlačítko expedice');
     assert.ok(html.includes(`<input type="hidden" name="eshop" value="${ctx.shop.slug}">`), 'filtr drží e-shop');
   });
 

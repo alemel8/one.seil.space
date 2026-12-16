@@ -188,6 +188,8 @@ describe('odeslání', () => {
     assert.match(h.error, /Resend nedostupný/);
     assert.equal(p.pushe.length, 1);
     assert.match(p.pushe[0].title, /neodešla/);
+    // Odkaz na záložku Doklady detailu objednávky (karta Faktura s připomínkou).
+    assert.equal(p.pushe[0].url, `/ucetnictvi/objednavky/${encodeURIComponent(zf.replace('-ZF-', '-'))}?tab=doklady`);
 
     const p2 = posta();
     await tik(p2);

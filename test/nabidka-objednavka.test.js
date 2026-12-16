@@ -714,6 +714,38 @@ describe('schválení přes routu', { skip: PRESKOCIT }, () => {
     assert.equal((await sql`SELECT stav FROM nabidky WHERE id = ${nid}`)[0].stav, 'schvalena');
   });
 
+  test('s Přijatými objednávkami vede schválení na záložku Doklady detailu objednávky s výsledkem', async () => {
+    // Správce se všemi systémy (poptávky vidí bez přiřazení) a s právem Přijaté objednávky.
+    const [x] = await sql`
+      INSERT INTO users (email, password_hash, first_name, last_name, is_admin, is_active)
+      VALUES (${`sch-S-${r}@example.invalid`}, 'x', 'Sch', ${`S ${r}`}, TRUE, TRUE) RETURNING id`;
+    uklid.users.push(x.id);
+    await sql`INSERT INTO user_access (user_id, access_key, allowed) VALUES (${x.id}, 'ucetnictvi.poptavky-vse', TRUE)`;
+    const { sid, cookie } = await prihlas(sql, x.id);
+    uklid.sids.push(sid);
+    const spravce = pozadavky(cookie);
+
+    const { nid } = await nabidkaKSchvaleni('o');
+    const res = await spravce.post(`/ucetnictvi/vydane-nabidky/${nid}/schvalit`, formular());
+    assert.equal(res.status, 302);
+    const [n] = await sql`SELECT shop_order_id FROM nabidky WHERE id = ${nid}`;
+    assert.ok(n.shop_order_id, 'objednávka vznikla');
+    const kam = res.headers.get('location');
+    const detail = await verejna(sql, `/ucetnictvi/objednavky/${n.shop_order_id}`);
+    assert.ok(kam.startsWith(`${detail}?tab=doklady&prevod=`), kam);
+    const html = await (await spravce.get(kam)).text();
+    assert.ok(html.includes('aria-current="page">Doklady</a>'), 'otevřená záložka Doklady');
+    assert.ok(html.includes('data-retez') && html.includes('id="navazane"'), 'karta Navázané doklady, na kterou hlášky odkazují');
+    // Hlášky převodu (dobírka: bez zálohovky) nad pruhem záložek.
+    const TEXTY = { ok: '✓ Objednávka vytvořena ze schválené nabídky.', crm: '⚠ Objednávka je vytvořená, ale zápis zákazníka do CRM se nepovedl.' };
+    const kody = new URL(kam, 'http://x').searchParams.get('prevod').split(',');
+    assert.ok(kody.length && kody.every((k) => TEXTY[k]), kody.join(','));
+    for (const k of kody) {
+      const kde = html.indexOf(TEXTY[k]);
+      assert.ok(kde > 0 && kde < html.indexOf('<nav class="tabs"'), `hláška ${k} nad záložkami`);
+    }
+  });
+
   test('chyba formuláře vrátí kód a otevřenou kartu; mimo rozsah 404', async () => {
     const { nid } = await nabidkaKSchvaleni('ch');
     const res = await koordinatorka.req.post(`/ucetnictvi/vydane-nabidky/${nid}/schvalit`, formular({ vydejni_misto_id: '' }));

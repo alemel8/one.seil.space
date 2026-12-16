@@ -218,8 +218,9 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
       assert.equal(res.status, 200, `detail ${dotaz}`);
       return res.text();
     };
+    // Ikona balíku má v záhlaví vlastní obal vedle výběru stavu (otázky výběru sem nepatří).
     const zahlavi = (t) => {
-      const z = t.match(/<div class="page-header-akce" data-balik="([a-z]+)">([\s\S]*?)\n {2}<\/div>/);
+      const z = t.match(/<div class="page-header-akce">\s*<div class="obj-balik" data-balik="([a-z]+)">([\s\S]*?)\n {4}<\/div>/);
       assert.ok(z, 'ikona balíku v záhlaví');
       return { stav: z[1], html: z[2] };
     };
@@ -234,7 +235,9 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
     assert.match(z.html, /data-potvrdit-nadpis="Podat balík do Zásilkovny\?" data-potvrdit-ano="Podat balík"/);
     assert.match(z.html, /<button type="submit" class="btn btn-outline btn-ikona" title="Podat balík a připravit štítek" aria-label="Podat balík a připravit štítek">/);
     assert.match(t, /data-balik-stav="podat">\s*Zatím nepodaný\. Podáte ho ikonou balíku vpravo nahoře\.\s*<\/dd>/);
-    assert.match(t, /Čeká na ruční odeslání – automat neposílá\s*</, 'zaplacená objednávka e-shopu bez skladu');
+    // E-shop bez adresy skladu nic do skladu neposílá: zaplacenou objednávku je potřeba objednat u dodavatele (src/stav-skladu.js).
+    assert.match(t, /data-sklad-stav="k_objednani"/, 'zaplacená objednávka e-shopu bez skladu');
+    assert.ok(t.includes('Zaplaceno – zboží je potřeba objednat u dodavatele. Vydanou objednávku založíte v seznamu objednávek akcí Objednat u dodavatele.'));
     assert.doesNotMatch(t, /zásilka se podá až při expedici/, 'e-shop bez e-mailu skladu expedici nemá');
     assert.doesNotMatch(t, /data-balik-hlaska/);
     assert.doesNotMatch(t, /\bconfirm\(/, 'žádný systémový confirm()');

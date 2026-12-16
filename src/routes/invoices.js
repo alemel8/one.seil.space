@@ -23,6 +23,7 @@ import { filtrDokladu, podminkyFiltru } from '../filtr-dokladu.js';
 import { nactiPodklady, vyberFakturacniEmail } from '../fakturacni-email.js';
 import { firmaPodleDic } from '../parovani-faktur.js';
 import { retezKObjednavce } from '../navazane-doklady.js';
+import { adresaObjednavky } from '../detail-objednavky.js';
 import { PODKLAD_STAVY } from '../hr.js';
 import { bezVzorce, radekCsv } from '../csv.js';
 import { eshopyVRozsahu, jeOmezeny, rozsahEshopu, vidiEshop, vRozsahu } from '../rozsah-eshopu.js';
@@ -1040,7 +1041,8 @@ export default async function invoicesRoutes(fastify) {
   });
 
   // Vystavit zálohovou fakturu z objednávky – ruční záchranná akce
-  // (normálně se vystavuje automaticky při vzniku objednávky, viz toneracek.js)
+  // (normálně se vystavuje automaticky při vzniku objednávky, viz toneracek.js).
+  // Tlačítko je v kartě Faktura na záložce Doklady detailu, zpět na ni.
   fastify.post('/ucetnictvi/objednavky/:id/generovat-zalohovou-fakturu', async (request, reply) => {
     if (!request.user) return reply.redirect('/prihlasit');
 
@@ -1054,13 +1056,14 @@ export default async function invoicesRoutes(fastify) {
       const [existing] = await sql`SELECT id FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'proforma' LIMIT 1`;
       if (!existing) await generateProformaForOrder(sql, order);
     });
-    return reply.redirect(`/ucetnictvi/objednavky/${order.id}`);
+    return reply.redirect(adresaObjednavky(order.id, 'doklady'));
   });
 
   // Vystavit běžnou fakturu z objednávky – ruční záchranná akce
   // (normálně se vystavuje automaticky při vyřízení objednávky, viz src/vyrizeni-objednavky.js,
   // u objednávky z nabídky hned po zaplacení zálohovky). Pod zámkem objednávky
   // a s kontrolou až pod ním, ať se nesrazí s automatem ani s vyřízením.
+  // Tlačítko je v kartě Faktura na záložce Doklady detailu, chyba se vrací tam.
   fastify.post('/ucetnictvi/objednavky/:id/generovat-fakturu', async (request, reply) => {
     if (!request.user) return reply.redirect('/prihlasit');
     const { podZamkemObjednavky } = await import('../vyrizeni-objednavky.js');
@@ -1080,7 +1083,7 @@ export default async function invoicesRoutes(fastify) {
       return { invoiceId: invoice.id };
     });
     if (v.nenalezena) return reply.code(404).send('Objednávka nenalezena');
-    if (v.nezaplacena) return reply.redirect(`/ucetnictvi/objednavky/${v.orderId}?error=proforma-nezaplacena`);
+    if (v.nezaplacena) return reply.redirect(adresaObjednavky(v.orderId, 'doklady', 'error=proforma-nezaplacena'));
     return reply.redirect(`/ucetnictvi/vydane-faktury/${v.invoiceId}`);
   });
 

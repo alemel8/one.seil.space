@@ -24,6 +24,7 @@
  */
 
 import { jenDatum, prazskeDatum, pridejDny } from './prazsky-cas.js';
+import { adresaObjednavky } from './detail-objednavky.js';
 
 /**
  * Do kolika dnů ode dne, kdy vznikla povinnost přiznat daň (přijetí úplaty,
@@ -225,7 +226,8 @@ function objednavkyPlural(n) {
 
 /**
  * Push správcům o objednávkách bez vydané faktury.
- * `objednavky` z objednavkyKUpozorneni(), `dnes` pražské datum.
+ * `objednavky` z objednavkyKUpozorneni(), `dnes` pražské datum. Jedna
+ * objednávka vede na záložku Doklady jejího detailu (karta Faktura).
  */
 export function upozorneniNaChybejiciDoklad(objednavky, dnes) {
   const radky = objednavky.map((o) => {
@@ -238,6 +240,6 @@ export function upozorneniNaChybejiciDoklad(objednavky, dnes) {
   return {
     title: `${pocet} ${objednavkyPlural(pocet)} bez faktury`,
     body: radky.slice(0, 5).join('; ') + (pocet > 5 ? ` a dalších ${pocet - 5}` : ''),
-    url: pocet === 1 ? `/ucetnictvi/objednavky/${objednavky[0].id}` : '/ucetnictvi/objednavky',
+    url: pocet === 1 ? adresaObjednavky(objednavky[0].id, 'doklady') : '/ucetnictvi/objednavky',
   };
 }

@@ -16,7 +16,25 @@
 //   volby.nebezpecne   červené tlačítko (jinak podle třídy btn-danger a slov
 //                      jako smazat, zrušit, odebrat)
 //   volby.prvek        tlačítko nebo odkaz, který akci spustil
+//   volby.volba        zaškrtávátko formuláře (input type=checkbox): okno ho
+//                      ukáže pod textem se stejným popiskem (aria-label nebo
+//                      <label>) a stavem, po potvrzení stav zapíše zpět,
+//                      po Zpět ho nechá
 // Atributy data-potvrdit-nadpis a data-potvrdit-ano dělají totéž v šabloně.
+//
+// Výběr: <select data-potvrdit-zmenu> ve formuláři se po změně volby zeptá
+// otázkou z vybrané volby a po potvrzení formulář odešle (requestSubmit);
+// Zpět vrátí výběr na volbu, se kterou se stránka načetla (selected).
+// Volba nese data-potvrdit (vysvětlení, smí být prázdné), data-potvrdit-nadpis,
+// data-potvrdit-ano, data-potvrdit-nebezpecne (červené tlačítko) a
+// data-potvrdit-volba (jméno zaškrtávátka formuláře pro volby.volba). Bez
+// data-potvrdit na volbě platí hodnota data-potvrdit-zmenu; volba bez otázky
+// i nadpisu odejde hned. Výběr se během odesílání nevypíná (formulář by ho
+// neodeslal), další změnu jen vrátí.
+//
+//   <select name="status" data-potvrdit-zmenu>
+//     <option value="Stornována" data-potvrdit="Faktura zůstane." data-potvrdit-nadpis="Stornovat objednávku?"
+//             data-potvrdit-ano="Stornovat" data-potvrdit-nebezpecne data-potvrdit-volba="send_email">
 //
 // Nadpis a text: otázka „Smazat šablonu? Už vystavené faktury zůstanou.“ dá
 // nadpis „Smazat šablonu?“ a pod ním vysvětlení. „Objednávka se zařadí do
@@ -37,6 +55,7 @@
   let prvky = null;
   let vysledek = null;   // resolve čekajícího slibu
   let predtimFokus = null;
+  let cilVolby = null;   // zaškrtávátko formuláře, kam se po potvrzení zapíše volba okna
   // Okno otevřené právě teď: Esc, který ho otevřel (Zrušit úpravy klávesou,
   // upravy.js), by ho prohlížeč po doběhnutí události hned zavřel jako cancel.
   let cerstve = false;
@@ -65,6 +84,15 @@
     texty.append(nadpis, text);
     obsah.append(ikona, texty);
 
+    // Volba v okně (volby.volba): mimo .potvrzeni-tlacitka, poslední tlačítko je potvrzení.
+    const volba = document.createElement('label');
+    volba.className = 'potvrzeni-volba';
+    volba.hidden = true;
+    const volbaPole = document.createElement('input');
+    volbaPole.type = 'checkbox';
+    const volbaText = document.createElement('span');
+    volba.append(volbaPole, volbaText);
+
     const tlacitka = document.createElement('div');
     tlacitka.className = 'potvrzeni-tlacitka';
     const ne = document.createElement('button');
@@ -76,9 +104,9 @@
     ano.className = 'btn btn-primary';
     tlacitka.append(ne, ano);
 
-    okno.append(obsah, tlacitka);
+    okno.append(obsah, volba, tlacitka);
     document.body.append(okno);
-    prvky = { ikona, nadpis, text, ne, ano };
+    prvky = { ikona, nadpis, text, volba, volbaPole, volbaText, ne, ano };
 
     ne.addEventListener('click', () => zavri(false));
     ano.addEventListener('click', () => zavri(true));
@@ -86,12 +114,15 @@
     okno.addEventListener('click', e => { if (e.target === okno) zavri(false); });
     // Esc: dialog by se zavřel sám (událost cancel), výsledek ale musí dostat slib.
     okno.addEventListener('cancel', e => { e.preventDefault(); if (!cerstve) zavri(false); });
-    // Tab zůstává mezi dvěma tlačítky (showModal fokus z okna nepustí do stránky,
-    // ale do adresního řádku ano).
+    // Tab obíhá volbu (když je vidět) a obě tlačítka, Shift+Tab opačně
+    // (showModal fokus z okna nepustí do stránky, ale do adresního řádku ano).
     okno.addEventListener('keydown', e => {
       if (e.key !== 'Tab') return;
       e.preventDefault();
-      (document.activeElement === ano ? ne : ano).focus();
+      const poradi = [...(volba.hidden ? [] : [volbaPole]), ne, ano];
+      const i = poradi.indexOf(document.activeElement);
+      const dalsi = e.shiftKey ? (i <= 0 ? poradi.length - 1 : i - 1) : (i + 1) % poradi.length;
+      poradi[dalsi].focus();
     });
   }
 
@@ -109,6 +140,9 @@
   function zavri(ok) {
     if (!okno?.open) return;
     okno.close();
+    // Volba okna patří formuláři jen po potvrzení; dřív, než slib pustí odeslání.
+    if (ok && cilVolby?.isConnected) cilVolby.checked = prvky.volbaPole.checked;
+    cilVolby = null;
     const r = vysledek;
     vysledek = null;
     if (predtimFokus?.isConnected) predtimFokus.focus({ preventScroll: true });
@@ -137,6 +171,11 @@
     return '';
   }
 
+  /** Popisek zaškrtávátka formuláře pro volbu v okně. */
+  function popisekVolby(pole) {
+    return String(pole.getAttribute('aria-label') || pole.labels?.[0]?.textContent || pole.name || '').replace(/\s+/g, ' ').trim();
+  }
+
   function seilPotvrdit(otazka, volby = {}) {
     if (typeof HTMLDialogElement !== 'function') return Promise.resolve(window.confirm(otazka));
     if (!okno) zalozOkno();
@@ -161,6 +200,14 @@
     prvky.ano.className = `btn ${nebezpecne ? 'btn-danger' : 'btn-primary'}`;
     okno.classList.toggle('potvrzeni-nebezpecne', nebezpecne);
     prvky.ikona.textContent = nebezpecne ? '!' : '?';
+
+    const pole = volby.volba instanceof HTMLInputElement && volby.volba.type === 'checkbox' ? volby.volba : null;
+    cilVolby = pole;
+    prvky.volba.hidden = !pole;
+    if (pole) {
+      prvky.volbaText.textContent = popisekVolby(pole);
+      prvky.volbaPole.checked = pole.checked;
+    }
 
     predtimFokus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     okno.showModal();
@@ -199,6 +246,67 @@
       potvrzene.delete(form);
     });
   }, true);
+
+  // ── Výběr s data-potvrdit-zmenu ───────────────────────────
+  // Formulář, který právě odchází, a hodnota, se kterou odešel. Zámek drží
+  // nejdéle ZAMEK_MS: když odchod zastaví prohlížeč (Zůstat na stránce),
+  // jde výběr po chvíli změnit znovu.
+  const odchazi = new WeakMap();
+  const ZAMEK_MS = 15000;
+  const puvodniVolba = select => Array.from(select.options).find(o => o.defaultSelected) || select.options[0] || null;
+  // Přiřazení .value srovná i ovládání z vyber.js (přepisuje setter selectu).
+  const nastavVyber = (select, hodnota) => { if (select.value !== hodnota) select.value = hodnota; };
+
+  document.addEventListener('change', e => {
+    const select = e.target;
+    if (!(select instanceof HTMLSelectElement) || !select.hasAttribute('data-potvrdit-zmenu')) return;
+    const form = select.form;
+    const puvodni = puvodniVolba(select);
+    if (!form || !puvodni) return;
+    const zamek = odchazi.get(form);
+    if (zamek && performance.now() - zamek.cas < ZAMEK_MS) { nastavVyber(select, zamek.hodnota); return; }
+    odchazi.delete(form);
+    const volba = select.selectedOptions[0];
+    if (!volba || volba === puvodni) return;
+
+    const odesli = () => {
+      odchazi.set(form, { hodnota: select.value, cas: performance.now() });
+      form.setAttribute('aria-busy', 'true');
+      form.requestSubmit();
+    };
+    const otazka = volba.hasAttribute('data-potvrdit') ? volba.getAttribute('data-potvrdit') : select.getAttribute('data-potvrdit-zmenu');
+    const nadpis = volba.getAttribute('data-potvrdit-nadpis') || '';
+    if (!String(otazka || '').trim() && !nadpis) { odesli(); return; }
+    const jmenoVolby = volba.getAttribute('data-potvrdit-volba');
+    const pole = jmenoVolby ? form.elements.namedItem(jmenoVolby) : null;
+    seilPotvrdit(otazka, {
+      nadpis: nadpis || undefined,
+      ano: volba.getAttribute('data-potvrdit-ano') || undefined,
+      nebezpecne: volba.hasAttribute('data-potvrdit-nebezpecne') ? true : undefined,
+      volba: pole instanceof HTMLInputElement ? pole : null,
+    }).then(ok => {
+      if (!select.isConnected) return;
+      if (!ok || !form.isConnected) { nastavVyber(select, puvodni.value); return; }
+      odesli();
+    });
+  }, true);
+
+  // Načtení i návrat tlačítkem Zpět (bfcache): výběr a volby oken jako ze
+  // serveru. Prohlížeč může obnovit rozepsaný stav formuláře, ten ale ještě
+  // nikam neodešel.
+  window.addEventListener('pageshow', () => {
+    document.querySelectorAll('select[data-potvrdit-zmenu]').forEach(select => {
+      const form = select.form;
+      if (form) { odchazi.delete(form); form.removeAttribute('aria-busy'); }
+      const puvodni = puvodniVolba(select);
+      if (puvodni) nastavVyber(select, puvodni.value);
+      Array.from(select.options).forEach(o => {
+        const jmeno = o.getAttribute('data-potvrdit-volba');
+        const pole = jmeno && form ? form.elements.namedItem(jmeno) : null;
+        if (pole instanceof HTMLInputElement) pole.checked = pole.defaultChecked;
+      });
+    });
+  });
 
   // ── Odkazy s data-potvrdit ────────────────────────────────
   document.addEventListener('click', e => {

@@ -280,4 +280,106 @@ describe('filtry seznamů a potvrzovací okno', { skip: PRESKOCIT }, () => {
       await p2.close();
     }
   });
+
+  // Výběr s data-potvrdit-zmenu (stav objednávky v záhlaví detailu): otázka z vybrané volby,
+  // Zpět vrátí výběr i ovládání vyber.js a nic neodešle, volba v okně přepíše zaškrtávátko
+  // formuláře až po potvrzení. Stránka bez pomocníka testu, okno se ovládá jako člověk.
+  test('výběr s potvrzením změny: otázka z volby, Zpět vrátí výběr, volba okna přepíše formulář', async () => {
+    const p3 = await browser.newPage();
+    const chyby = [];
+    try {
+      await p3.setViewport({ width: 1366, height: 900 });
+      await p3.setCookie({ name: 'sessionId', value: session.cookie.slice('sessionId='.length), domain: new URL(BASE).hostname, path: '/' });
+      p3.on('pageerror', e => chyby.push(e.message));
+      await p3.goto(`${BASE}/prace/dnes`, { waitUntil: 'networkidle0' });
+      await p3.evaluate(() => {
+        const f = document.createElement('form');
+        f.method = 'get';
+        f.action = '/prace/dnes';
+        f.id = 'zkusebniStav';
+        f.innerHTML = '<input type="checkbox" name="email" value="on" checked hidden aria-label="Poslat zákazníkovi e-mail o stornu">'
+          + '<select name="stav" class="stav-vyber" aria-label="Stav" data-potvrdit-zmenu>'
+          + '<option value="prijata" selected>Přijata</option>'
+          + '<option value="vyridit" data-potvrdit="Vystaví se faktura." data-potvrdit-nadpis="Vyřídit objednávku #1?" data-potvrdit-ano="Vyřídit">Vyřízena</option>'
+          + '<option value="storno" data-potvrdit="" data-potvrdit-nadpis="Stornovat objednávku #1?" data-potvrdit-ano="Stornovat"'
+          + ' data-potvrdit-nebezpecne data-potvrdit-volba="email">Stornována</option>'
+          + '<option value="vypnuta" disabled>Vypnutá</option>'
+          + '</select>';
+        document.querySelector('main').append(f);
+      });
+      await pauza(100); // vyber.js select obalí (MutationObserver)
+      const stav = () => p3.evaluate(() => {
+        const o = document.querySelector('dialog.potvrzeni');
+        const s = document.querySelector('#zkusebniStav select');
+        const volba = o?.querySelector('.potvrzeni-volba');
+        return {
+          open: Boolean(o?.open),
+          nadpis: o?.open ? o.querySelector('.potvrzeni-nadpis').textContent : null,
+          text: o?.open && !o.querySelector('.potvrzeni-text').hidden ? o.querySelector('.potvrzeni-text').textContent : null,
+          ano: o?.open ? o.querySelector('.potvrzeni-tlacitka .btn:last-child').textContent : null,
+          trida: o?.open ? o.querySelector('.potvrzeni-tlacitka .btn:last-child').className : null,
+          volba: o?.open && volba && !volba.hidden ? [volba.textContent, volba.querySelector('input').checked] : null,
+          hodnota: s.value,
+          ovladani: s.closest('.vyber')?.querySelector('.vyber-text')?.textContent ?? null,
+          email: document.querySelector('#zkusebniStav input[name="email"]').checked,
+        };
+      });
+      const fokus = () => p3.evaluate(() => {
+        const a = document.activeElement;
+        return a?.matches?.('.potvrzeni-volba input') ? 'volba' : (a?.textContent ?? '').trim();
+      });
+      const zmen = (hodnota) => p3.select('#zkusebniStav select', hodnota);
+      assert.equal((await stav()).ovladani, 'Přijata', 'select má ovládání vyber.js');
+
+      // Vyřízena: nadpis, text a tlačítko z volby, bez zaškrtávátka; Zpět vrátí výběr i ovládání.
+      await zmen('vyridit');
+      assert.deepEqual(await stav(), {
+        open: true, nadpis: 'Vyřídit objednávku #1?', text: 'Vystaví se faktura.', ano: 'Vyřídit', trida: 'btn btn-primary',
+        volba: null, hodnota: 'vyridit', ovladani: 'Vyřízena', email: true,
+      });
+      await p3.click('dialog.potvrzeni .potvrzeni-tlacitka .btn-outline');
+      await pauza(150);
+      let s = await stav();
+      assert.deepEqual([s.open, s.hodnota, s.ovladani], [false, 'prijata', 'Přijata'], 'Zpět vrátil výběr');
+      assert.equal(new URL(p3.url()).pathname + new URL(p3.url()).search, '/prace/dnes', 'Zpět nic neodeslalo');
+
+      // Stornována: červené tlačítko, bez vysvětlení, zaškrtávátko se stavem formuláře; Tab obíhá volbu a obě tlačítka.
+      await zmen('storno');
+      s = await stav();
+      assert.deepEqual([s.open, s.nadpis, s.text, s.ano, s.trida, s.volba],
+        [true, 'Stornovat objednávku #1?', null, 'Stornovat', 'btn btn-danger', ['Poslat zákazníkovi e-mail o stornu', true]]);
+      assert.equal(await fokus(), 'Stornovat', 'fokus na potvrzení');
+      await p3.keyboard.press('Tab');
+      assert.equal(await fokus(), 'volba');
+      await p3.keyboard.press('Tab');
+      assert.equal(await fokus(), 'Zpět');
+      await p3.keyboard.press('Tab');
+      assert.equal(await fokus(), 'Stornovat');
+      await p3.keyboard.down('Shift');
+      await p3.keyboard.press('Tab');
+      await p3.keyboard.up('Shift');
+      assert.equal(await fokus(), 'Zpět', 'Shift+Tab zpátky');
+      // Odškrtnutí v okně a Esc: formulář si zaškrtnutí nechá, výběr se vrátí.
+      await p3.click('dialog.potvrzeni .potvrzeni-volba input');
+      await p3.keyboard.press('Escape');
+      await pauza(150);
+      s = await stav();
+      assert.deepEqual([s.open, s.hodnota, s.ovladani, s.email], [false, 'prijata', 'Přijata', true]);
+
+      // Vypnutou volbu ani dnešní volbu nejde potvrdit: dnešní se neptá a nic neodešle.
+      await zmen('prijata');
+      await pauza(100);
+      assert.equal((await stav()).open, false);
+
+      // Znovu storno: okno ukáže stav formuláře, odškrtnutí a Stornovat odešle volbu bez e-mailu.
+      await zmen('storno');
+      assert.deepEqual((await stav()).volba, ['Poslat zákazníkovi e-mail o stornu', true], 'okno bere stav z formuláře, ne z minulého okna');
+      await p3.click('dialog.potvrzeni .potvrzeni-volba input');
+      await Promise.all([p3.waitForNavigation({ waitUntil: 'networkidle0' }), p3.click('dialog.potvrzeni .potvrzeni-tlacitka .btn:last-child')]);
+      assert.deepEqual(Object.fromEntries(new URL(p3.url()).searchParams), { stav: 'storno' }, 'odešla potvrzená volba bez e-mailu');
+      assert.deepEqual(chyby, []);
+    } finally {
+      await p3.close();
+    }
+  });
 });

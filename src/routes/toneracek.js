@@ -9,7 +9,7 @@ import { popisPripominky } from '../pripominka-platby.js';
 import {
   DUVODY_POZASTAVENI, ExpediceBeziError, kadenceEshopu, najdiObjednavkyKExpedici, normalizujCisloZasilky,
   objednavkySeStavemSkladu, objednavkyVsechEshopuSeStavemSkladu, popisKadence, prazskyCas, pristiExpedice,
-  spustExpedici, zalozBeh,
+  spustExpedici, stavSkladuPoZmene, zalozBeh,
 } from '../expedice.js';
 import { bezpecnyNavrat } from '../navrat.js';
 import { okamzikPlatbySql } from '../danovy-doklad.js';
@@ -23,16 +23,18 @@ import { parametr, strankovani } from '../strankovani.js';
 import { sVzhledem } from '../eshop-vzhled.js';
 import { retezKObjednavce } from '../navazane-doklady.js';
 import { vidiEshop, vRozsahu, eshopyVRozsahu } from '../rozsah-eshopu.js';
-import { DRUHY_NAKUPU, smiNakup, nakupyKObjednavce } from '../nakupni-doklady.js';
-import { CHYBY_OBJEDNANI, DUVODY_VYNECHANI, objednatUDodavatele, uzObjednane } from '../objednat-u-dodavatele.js';
+import { DRUHY_NAKUPU, desetinneCislo, smiNakup, nakupyKObjednavce } from '../nakupni-doklady.js';
+import { CHYBY_OBJEDNANI, DUVODY_VYNECHANI, cenyZKatalogu, objednatUDodavatele, uzObjednane } from '../objednat-u-dodavatele.js';
 import { chybejiciKObjednavce } from '../dodavka-nakupu.js';
 import * as stavSkladu from '../stav-skladu.js';
 import { odhlasitAdresu, odhlasitTokenem, stavTokenu } from '../rozesilky.js';
 import { isAllowed } from '../access.js';
 import { PRAVO_POPTAVKY, poptavkaViditelna } from '../poptavky.js';
-import { desetinneCislo } from '../nakupni-doklady.js';
-import { cenyZKatalogu } from '../objednat-u-dodavatele.js';
 import { nactiEkonomikuObjednavky } from '../ekonomika-objednavky.js';
+import { nactiPotvrzeniPlatby, popisPotvrzeniPlatby } from '../potvrzeni-platby.js';
+import { adresaObjednavky, zalozkaObjednavky, zalozkyObjednavky } from '../detail-objednavky.js';
+import { volbyStavu } from '../stav-objednavky.js';
+import { rezimUprav } from '../upravy.js';
 
 const PRAZSKY_CAS = new Intl.DateTimeFormat('cs-CZ', {
   timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -183,12 +185,28 @@ async function shopPodleSlugu(sql, slug) {
 }
 
 /**
- * Detail objednávky po podání balíku ikonou: ?balik=<kód> a záložka, ze
- * které obsluha klikla (výchozí Základní do adresy nejde).
+ * Ekonomika objednávky (záložka detailu, POST …/ekonomika): nákupní ceny,
+ * marže a čistý zisk vidí a nákup dopravy zapisuje, kdo vidí vydané
+ * objednávky zboží (ceny dodavatelů vidí, kdo vidí jejich faktury).
  */
-function adresaPoPodaniBaliku(orderId, tab, kod) {
-  const zalozka = ['ekonomika', 'doklady', 'poznamka'].includes(tab) ? `tab=${tab}&` : '';
-  return `/ucetnictvi/objednavky/${encodeURIComponent(orderId)}?${zalozka}balik=${encodeURIComponent(kod)}`;
+function smiEkonomiku(user) {
+  return smiNakup(user, 'vydana_objednavka');
+}
+
+/**
+ * Záložka detailu z adresy nebo formuláře (?tab=, skryté pole `tab`): jen
+ * ta, kterou člověk vidí (src/detail-objednavky.js), jinak Základní informace.
+ */
+function zalozkaProUzivatele(tab, user) {
+  return zalozkaObjednavky(tab, zalozkyObjednavky({ ekonomika: smiEkonomiku(user) }));
+}
+
+/**
+ * Detail objednávky po podání balíku ikonou: ?balik=<kód> a záložka, ze
+ * které obsluha klikla (výchozí Základní informace do adresy nejde).
+ */
+function adresaPoPodaniBaliku(orderId, tab, kod, user) {
+  return adresaObjednavky(orderId, zalozkaProUzivatele(tab, user), `balik=${encodeURIComponent(kod)}`);
 }
 
 /** E-shop, kterému objednávka patří; null, když objednávka neexistuje. */
@@ -1162,21 +1180,49 @@ export default async function toneracekRoutes(fastify) {
       : null;
     if (balikHlaska && balik.stav === 'stitek' && balikHlaska.ton !== 'ok') balikHlaska = null;
 
+    // Záložky (požadavek majitele 16. 12. 2026, src/detail-objednavky.js):
+    // Ekonomika jen s právem k vydaným objednávkám zboží a počítá se jen na
+    // své záložce; neznámá nebo nedostupná záložka = Základní informace.
+    // Režim úprav jen na Ekonomice (nákup dopravy).
+    const zalozky      = zalozkyObjednavky({ ekonomika: smiEkonomiku(request.user) });
+    const tab          = zalozkaObjednavky(request.query.tab, zalozky);
+    const ekonomika    = tab === 'ekonomika' ? await ekonomikaObjednavky(request.user, { order, items, shop }) : null;
+    const kadence      = kadenceProUi(shop);
+    const sledovani    = sledovaniZasilky(order, { maFakturu: Boolean(invoice), zNabidky: Boolean(zNabidky) });
+    // Výběr stavu v záhlaví s otázkou ke každé volbě (src/stav-objednavky.js).
+    // Dopad na expedici jen u e-shopu s adresou skladu: stav skladu po
+    // přepnutí počítá táž podmínka jako sloupec Sklad.
+    const maSklad      = Boolean(String(shop.warehouse_email ?? '').trim());
+    let skladPo        = {};
+    if (maSklad) {
+      try {
+        skladPo = await stavSkladuPoZmene(sql, shop, order.id, ORDER_STATUSES);
+      } catch (err) {
+        request.log.warn({ err, orderId: order.id }, 'Stav skladu po změně stavu objednávky se nepodařilo spočítat');
+      }
+    }
+    const volby        = volbyStavu(order, {
+      stavy: ORDER_STATUSES, invoice: invoice || null, proforma: proforma || null, balik,
+      bezZbozi: Boolean(order.bez_zbozi), maSklad, skladPo, kadence, sledovani, nakupy,
+    });
+
     return reply.view('pages/toneracek/order-detail.ejs', {
       pageTitle: `Objednávka #${order.order_number}`,
       currentPath: '/ucetnictvi/objednavky', user: request.user,
-      order, items, ORDER_STATUSES, invoice: invoice || null, proforma: proforma || null,
+      order, items, invoice: invoice || null, proforma: proforma || null,
       pripominka: popisPripominky({ order, proforma, pripominka }),
+      // Potvrzení přijaté platby zákazníkovi (src/potvrzeni-platby.js, migrace 094).
+      potvrzeniPlatby: popisPotvrzeniPlatby({ order, potvrzeni: await nactiPotvrzeniPlatby(sql, order.id), zNabidky: Boolean(zNabidky) }),
       shop, eshopQs: eshopParam(shop), vychoziEshop: VYCHOZI_ESHOP,
       error: request.query.error || null, saved: request.query.saved === '1',
       duvody: DUVODY_POZASTAVENI,
       sentBy: sentBy ? `${sentBy.first_name} ${sentBy.last_name}`.trim() : null,
       rucneOdeslano: Boolean(order.warehouse_sent_by) || beh?.kind === 'rucni',
-      expedice: expedice || null, kadence: kadenceProUi(shop), nakupy,
+      expedice: expedice || null, kadence, nakupy,
       // Řádek Sklad (src/stav-skladu.js): odkaz na Dorazilo jen s právem obchod.sklad.
       stavSkladu, chybejici, smiSklad: request.user.can('obchod.sklad'),
       cestaObjednavekZbozi: smiNakup(request.user, 'vydana_objednavka') ? DRUHY_NAKUPU.vydana_objednavka.cesta : null,
-      sledovani: sledovaniZasilky(order, { maFakturu: Boolean(invoice), zNabidky: Boolean(zNabidky) }),
+      sledovani,
       zNabidky: zNabidky || null,
       // Z nabídky bez řádku zboží (jen práce a doprava): do skladu nejde,
       // Vyřízenou ji označí obsluha. Táž podmínka jako expedice a seznam
@@ -1184,6 +1230,8 @@ export default async function toneracekRoutes(fastify) {
       bezZbozi: Boolean(order.bez_zbozi),
       retez, prevod, VYSLEDKY_PREVODU,
       balik, balikHlaska, ZDROJE_BALIKU,
+      zalozky, tab, adresaObjednavky, ekonomika, volbyStavu: volby, maSklad,
+      rezim: tab === 'ekonomika' && rezimUprav(request.query) ? 'upravy' : 'zobrazeni',
     }, { layout: 'layouts/base.ejs' });
   });
 
@@ -1232,15 +1280,20 @@ export default async function toneracekRoutes(fastify) {
     const v = await podejBalik(sql, request.log, request.params.id, {
       zdroj: 'rucne', uzivatelId: request.user.id, cekat: true,
     });
-    return reply.redirect(adresaPoPodaniBaliku(request.params.id, request.body?.tab, kodProAdresu(v)));
+    return reply.redirect(adresaPoPodaniBaliku(request.params.id, request.body?.tab, kodProAdresu(v), request.user));
   });
 
   // ── Admin: Změna stavu ─────────────────────────────────────
+  //
+  // Výběr stavu v záhlaví detailu (potvrzení oknem One SEIL, otázky
+  // v src/stav-objednavky.js). Zpět na záložku, ze které obsluha stav
+  // změnila (skryté pole `tab`); výchozí Základní informace do adresy nejde.
 
   fastify.post('/ucetnictvi/objednavky/:id/stav', async (request, reply) => {
     if (!request.user) return reply.redirect('/prihlasit');
     const { status, send_email } = request.body ?? {};
     if (!ORDER_STATUSES.includes(status)) return reply.code(400).send('Neplatný stav');
+    const tab = zalozkaProUzivatele(request.body?.tab, request.user);
 
     // E-shop z objednávky: řada faktury, značka e-mailu i podání balíku se
     // dál řídí podle order.shop_id, takže pro Toneráček se nic nemění.
@@ -1260,7 +1313,7 @@ export default async function toneracekRoutes(fastify) {
     if (status === VYRIZENA) {
       const { vysledek } = await vyridObjednavku(sql, fastify.log, order.id);
       if (vysledek === 'proforma-nezaplacena') {
-        return reply.redirect(`/ucetnictvi/objednavky/${order.id}?error=proforma-nezaplacena`);
+        return reply.redirect(adresaObjednavky(order.id, tab, 'error=proforma-nezaplacena'));
       }
     } else {
       await sql`UPDATE shop_orders SET status = ${status}, modified_at = NOW() WHERE id = ${order.id}`;
@@ -1286,7 +1339,7 @@ export default async function toneracekRoutes(fastify) {
       }
     }
 
-    return reply.redirect(`/ucetnictvi/objednavky/${order.id}`);
+    return reply.redirect(adresaObjednavky(order.id, tab));
   });
 
   // ── Admin: Ruční odeslání expedice do skladu ───────────────
@@ -1523,6 +1576,8 @@ export default async function toneracekRoutes(fastify) {
   });
 
   // ── Admin: Uložení poznámky ────────────────────────────────
+  //
+  // Karta Interní poznámka na záložce Poznámka: zpět na ni s hláškou.
 
   fastify.post('/ucetnictvi/objednavky/:id/poznamka', async (request, reply) => {
     if (!request.user) return reply.redirect('/prihlasit');
@@ -1531,21 +1586,15 @@ export default async function toneracekRoutes(fastify) {
       UPDATE shop_orders SET notes = ${notes??''}, modified_at = NOW()
       WHERE id = ${request.params.id}
     `;
-    return reply.redirect(`/ucetnictvi/objednavky/${request.params.id}`);
+    return reply.redirect(adresaObjednavky(request.params.id, 'poznamka', 'saved=1'));
   });
 
   // ── Admin: Ekonomika objednávky ────────────────────────────
   //
   // Záložka Ekonomika na detailu (src/ekonomika-objednavky.js, migrace 096):
-  // nákupní ceny, marže a čistý zisk vidí a nákup dopravy zapisuje, kdo vidí
-  // vydané objednávky zboží (ceny dodavatelů vidí, kdo vidí jejich faktury).
-  // Detail ji počítá jen na její záložce:
-  //   const ekonomika = tab === 'ekonomika' ? await ekonomikaObjednavky(request.user, { order, items, shop }) : null;
+  // nákupní ceny, marže a čistý zisk vidí a nákup dopravy zapisuje, kdo
+  // smí ekonomiku (smiEkonomiku). Detail ji počítá jen na její záložce
   // a vykreslí views/includes/ekonomika-objednavky.ejs.
-
-  function smiEkonomiku(user) {
-    return smiNakup(user, 'vydana_objednavka');
-  }
 
   /** Ekonomika objednávky pro záložku; cenu práce pletařky vidí jen ten, kdo vidí poptávku (volbyEkonomiky). */
   function ekonomikaObjednavky(user, { order, items, shop }) {
@@ -1561,11 +1610,11 @@ export default async function toneracekRoutes(fastify) {
     const shop = await shopObjednavky(sql, request.params.id);
     if (!shop) return reply.code(404).send('Objednávka nenalezena');
 
-    const adresa = `/ucetnictvi/objednavky/${request.params.id}?tab=ekonomika`;
+    const adresa = (...parametry) => adresaObjednavky(request.params.id, 'ekonomika', ...parametry);
     const telo = request.body ?? {};
     // Chybějící pole (vypnutý vstup, cizí formulář) nesmí ruční cenu potichu smazat.
     const s = Object.hasOwn(telo, 'doprava_nakup') ? desetinneCislo(telo.doprava_nakup, { mist: 2, cele: 6 }) : null;
-    if (s === null || s.startsWith('-')) return reply.redirect(`${adresa}&error=doprava-nakup&upravit=1`);
+    if (s === null || s.startsWith('-')) return reply.redirect(adresa('error=doprava-nakup', 'upravit=1'));
 
     if (s === '') {
       await sql`
@@ -1581,7 +1630,7 @@ export default async function toneracekRoutes(fastify) {
          WHERE ekonomika_objednavek.doprava_nakup IS DISTINCT FROM EXCLUDED.doprava_nakup
       `;
     }
-    return reply.redirect(`${adresa}&saved=1`);
+    return reply.redirect(adresa('saved=1'));
   });
 
   // ── Admin: Migrace z Airtable ──────────────────────────────

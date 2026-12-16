@@ -138,15 +138,16 @@ describe('smazání vydaného dokladu', { skip: PRESKOCIT }, () => {
     const [po] = await sql`SELECT invoice_number FROM shop_orders WHERE id = ${o.id}`;
     assert.equal(po.invoice_number, '', 'objednávka nenese číslo smazané faktury');
 
+    // Vystavit fakturu je v kartě Faktura na záložce Doklady.
     const detailObjednavky = await verejna(sql, `/ucetnictvi/objednavky/${o.id}`);
-    const stranka = await (await req.get(detailObjednavky)).text();
+    const stranka = await (await req.get(`${detailObjednavky}?tab=doklady`)).text();
     assert.ok(stranka.includes(`action="${detailObjednavky}/generovat-fakturu"`));
     const res = await req.post(`/ucetnictvi/objednavky/${o.id}/generovat-fakturu`);
     const nova = await idZAdresy(sql, res.headers.get('location'));
     uklid.faktury.push(nova);
     const [f] = await sql`SELECT order_id, type FROM accounting_invoices WHERE id = ${nova}`;
     assert.deepEqual({ ...f }, { order_id: o.id, type: 'issued' });
-    assert.ok(!(await (await req.get(detailObjednavky)).text()).includes('generovat-fakturu'));
+    assert.ok(!(await (await req.get(`${detailObjednavky}?tab=doklady`)).text()).includes('generovat-fakturu'));
   });
 
   test('u nevyřízené objednávky okno řekne, že fakturu vystaví vyřízení; zálohovou nahradí e-shop', async () => {

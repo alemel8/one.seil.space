@@ -46,21 +46,22 @@
   </div>
   <%# Export bere e-shop z dlaždice (jinak všechny), ostatní filtry ne, jako u faktur.
       Formulář expedice stojí pod hlavičkou a tlačítko se k němu hlásí přes form=,
-      ať jsou obě akce v jednom řádku i bez zvoleného e-shopu. %>
+      ať jsou obě akce v jednom řádku i bez zvoleného e-shopu. E-shop bez adresy
+      skladu (Dílna od 16. 12. 2026) do skladu nic neposílá, tlačítko ani
+      formulář expedice nemá. %>
+  <% const maSklad = Boolean(shop && String(shop.warehouse_email || '').trim()); %>
   <div class="page-header-akce">
     <a href="/ucetnictvi/objednavky/export.csv<%= eshopQs ? '?' + eshopQs : '' %>" class="btn btn-outline btn-sm"
        title="<%= shop ? 'Všechny objednávky e-shopu ' + shop.name + ' jako CSV' : 'Všechny objednávky všech e-shopů jako CSV' %>">↓ CSV</a>
-    <% if (shop) { %>
-    <button type="submit" form="formExpedice" class="btn btn-outline" <%= shop.warehouse_email ? '' : 'disabled' %>
-            title="<%= shop.warehouse_email
-              ? 'Automatická expedice: ' + kadence.popis + ' na ' + shop.warehouse_email
-              : 'E-shop nemá vyplněnou adresu skladu – doplňte ji v Nastavení → Eshopy' %>">
+    <% if (maSklad) { %>
+    <button type="submit" form="formExpedice" class="btn btn-outline"
+            title="<%= 'Automatická expedice: ' + kadence.popis + ' na ' + shop.warehouse_email %>">
       Odeslat expedici teď
     </button>
     <% } %>
   </div>
 </div>
-<% if (shop) { %>
+<% if (maSklad) { %>
 <%# Vlastní sklad (přepínač Objednávka u dodavatele vypnutý): objednané u dodavatele čekají na zboží. %>
 <form id="formExpedice" method="post" action="/ucetnictvi/objednavky/expedice" data-potvrdit="Odešle skladu e-mail se všemi zaplacenými objednávkami, které ještě nedostal<%= shop.expedice_objednavka ? '' : ' (kromě objednávek, které čekají na zboží od dodavatele)' %>. Pokračovat?">
   <input type="hidden" name="shop_id" value="<%= shop.id %>">

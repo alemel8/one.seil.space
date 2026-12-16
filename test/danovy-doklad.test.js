@@ -621,12 +621,12 @@ describe('hlídání lhůty 15 dnů', () => {
     ]);
   });
 
-  test('jedna objednávka: lhůta v textu a odkaz rovnou na ni', () => {
+  test('jedna objednávka: lhůta v textu a odkaz rovnou na ni, na záložku Doklady', () => {
     const u = upozorneniNaChybejiciDoklad(
       [{ id: 'abc', order_number: '10234', den: '2026-09-01', dobirka: false }], '2026-09-12');
     assert.equal(u.title, '1 objednávka bez faktury');
     assert.equal(u.body, '#10234 zaplaceno 1. 9., lhůta do 16. 9.');
-    assert.equal(u.url, '/ucetnictvi/objednavky/abc');
+    assert.equal(u.url, '/ucetnictvi/objednavky/abc?tab=doklady');
   });
 
   test('dobírka se hlásí jako odeslaná, ne zaplacená', () => {

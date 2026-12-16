@@ -1189,8 +1189,8 @@ procesu a souběžný dvojklik zastaví.
 **Zákazník schválil nabídku** (`src/nabidky-objednavka.js`, karta Rozhodnutí
 zákazníka na detailu vydané nabídky): jediná objednávka e-shopu založená
 v administraci. Schvaluje ten, kdo nabídku vidí (právo Vydané nabídky a rozsah
-její poptávky), Přijaté objednávky nepotřebuje. S nimi vede na novou objednávku
-(`?prevod=`), jinak zpět na nabídku s výsledkem. Jde, když nabídka je
+její poptávky), Přijaté objednávky nepotřebuje. S nimi vede na záložku Doklady
+nové objednávky (`?tab=doklady&prevod=`), jinak zpět na nabídku s výsledkem. Jde, když nabídka je
 Rozpracovaná nebo Odeslaná, neodesílá se, poptávka ještě nemá objednávku,
 nabídka má řádek a e-shop má identitu e-mailů (jinak karta řekne proč).
 Upozornění: nabídka neodešla, je po platnosti, nebo se od odeslání změnily
@@ -1976,14 +1976,14 @@ má týž nadpis), na rozdíl od Vydaných objednávek výše.
 | `GET /api/toneracek/orders/:id/payment-details` | Variabilní symbol, účet a zálohová faktura pro e-shop |
 | `PATCH /api/toneracek/orders/:id/tracking` | Aktualizace tracking čísla |
 | `GET /ucetnictvi/objednavky` | Seznam objednávek: bez parametru celkový přehled všech e-shopů (logo e-shopu v prvním sloupci), `?eshop=<slug>` jeden e-shop; nahoře dlaždice e-shopů |
-| `GET /ucetnictvi/objednavky/:id` | Detail objednávky; v záhlaví ikona balíku (`stavBalikuProDetail`), `?balik=<kód>` ukáže výsledek podání balíku |
-| `POST /ucetnictvi/objednavky/:id/stav` | Změna stavu + automatická faktura |
-| `POST /ucetnictvi/objednavky/:id/poznamka` | Přidat poznámku |
+| `GET /ucetnictvi/objednavky/:id` | Detail objednávky se záložkami (`?tab=ekonomika`, `doklady`, `poznamka`; Základní informace bez parametru, viz *Detail přijaté objednávky*); v záhlaví ikona balíku (`stavBalikuProDetail`) a výběr stavu, `?balik=<kód>` ukáže výsledek podání balíku |
+| `POST /ucetnictvi/objednavky/:id/stav` | Změna stavu z výběru v záhlaví + automatická faktura; vrací se na záložku z těla (`tab`, ověřenou proti záložkám uživatele), `send_email` = e-mail o stornu |
+| `POST /ucetnictvi/objednavky/:id/poznamka` | Interní poznámka (záložka Poznámka), vrací `?tab=poznamka&saved=1` |
 | `POST /ucetnictvi/objednavky/:id/ekonomika` | Ruční nákup dopravy na záložce Ekonomika (`doprava_nakup`, Kč bez DPH, prázdné pole = stejně jako prodej); jen s `ucetnictvi.vydane-objednavky-zbozi` (jinak 403), chyba vrátí `?tab=ekonomika&error=doprava-nakup&upravit=1` |
 | `GET /ucetnictvi/objednavky/:id/stitek` | Štítek Zásilkovny v PDF (stahuje se z Packety při každém načtení); číslo zásilky, které není číslem Zásilkovny (volný text z Airtable), dá 404 s vysvětlením |
 | `POST /ucetnictvi/objednavky/:id/podat-balik` | Ikona balíku na detailu: web e-shopu založí zásilku (`podejBalik`, viz *Balík Zásilkovny po zaplacení*), výsledek v `?balik=<kód>`, záložka z těla (`tab`) zůstane |
 | `GET /ucetnictvi/objednavky/export.csv` | Export CSV (tlačítko „↓ CSV“ v hlavičce seznamu): s `?eshop=<slug>` objednávky jednoho e-shopu, bez něj všech; ostatní filtry seznamu se neberou, jako u exportu faktur. Route je v `src/routes/accounting.js` |
-| `POST /ucetnictvi/objednavky/expedice` | Ruční spuštění expedice do skladu |
+| `POST /ucetnictvi/objednavky/expedice` | Ruční spuštění expedice do skladu; tlačítko „Odeslat expedici teď“ v seznamu jen u e-shopu s adresou skladu (Dílna ho od 16. 12. 2026 nemá) |
 | `POST /ucetnictvi/objednavky/vybrane/expedice` | Hromadná akce: vybrané objednávky do skladu, jeden běh (a e-mail) na e-shop; `zpet` = adresa seznamu, kam se vrátit |
 | `POST /ucetnictvi/objednavky/vybrane/stitky` | Hromadná akce: štítky vybraných objednávek v jednom PDF (volá se fetchem, `X-Bez-Stitku` = objednávky bez štítku) |
 | `POST /ucetnictvi/objednavky/vybrane/objednat` | Hromadná akce Objednat u dodavatele (E2): rozpracovaná vydaná objednávka zboží za každý e-shop, Dílna podle plánu balení webu; potřebuje i `ucetnictvi.vydane-objednavky-zbozi` (jinak 403) |
@@ -2030,6 +2030,57 @@ v těle `POST …/orders` jako nepovinné `marketing` a `items[].costPrice`
 stejně. Nákupní cena se e-shopu nikdy nevrací – `by-number` vybírá sloupce
 položek výslovně. Na těchto datech staví sekce Marketing (PNO, ROAS, marže
 po kanálech); její tabulky popisuje [databaze.md](databaze.md#marketing).
+
+### Detail přijaté objednávky
+
+Záložky od 16. 12. 2026 (požadavek majitele), klíče a pořadí
+v `src/detail-objednavky.js` (`zalozkyObjednavky`, `zalozkaObjednavky`,
+adresy `adresaObjednavky`, výchozí záložka se do adresy nepíše):
+
+- **Základní informace** (bez `?tab=`): Zákazník, Položky objednávky se
+  souhrnem (doprava, platba, celkem), Platba a doprava (způsob a stav platby,
+  zálohová faktura, potvrzení platby, doprava, výdejní místo, příjemce balíku,
+  číslo zásilky, balík, Zásilkovna, vyřízení, sklad, u dodavatele) a Informace.
+- **Ekonomika** (`?tab=ekonomika`) jen se `smiEkonomiku(user)`, viz
+  *Ekonomika objednávky*.
+- **Doklady** (`?tab=doklady`): Navázané doklady (`#navazane`) a Faktura
+  (zálohová a běžná faktura, jejich vystavení, faktura po zaplacení,
+  připomínka platby).
+- **Poznámka** (`?tab=poznamka`): Interní poznámka.
+
+Neznámá záložka i Ekonomika bez práva otevřou Základní informace. Hlášky
+(uloženo, balík, převod z nabídky, expedice, chyby) jsou nad pruhem záložek
+na každé záložce. Režim úprav (`?upravit=1`) jen na Ekonomice, obal
+`data-rezim` drží celou stránku.
+
+**Záhlaví vpravo**: ikona balíku (viz *Balík Zásilkovny po zaplacení*;
+tlačítko Štítek PDF u čísla zásilky už není, číslo vede na sledování
+Zásilkovny) a výběr stavu. Karta Stav objednávky a odznak stavu u nadpisu
+nejsou. Volby dává čistá `volbyStavu` ze `src/stav-objednavky.js`: každá
+nese otázku pro potvrzovací okno a říká jen to, co přepnutí opravdu udělá
+(faktura, e-mail zákazníkovi, podání balíku, platba kartou, zásilka,
+sledování, otevřená vydaná objednávka zboží). U e-shopu s adresou skladu
+i expedici do skladu: stav po přepnutí počítá `stavSkladuPoZmene`
+v `src/expedice.js` (podmínka expedice nad stavem po přepnutí, nic
+nezapisuje). E-shop bez skladu (Dílna) o skladu mlčí, zboží objednává
+vydanou objednávkou a dodávku kontroluje přijatá faktura.
+
+- Stav z e-shopu mimo nabídku (Čeká na platbu, Zaplaceno, Platba se
+  nezdařila) je první volba, vybraná a vypnutá.
+- Vyřízena u převodu bez zaplacené zálohovky a bez faktury je vypnutá jako
+  „Vyřízena (čeká na platbu)“ (`cekaNaPlatbu`, routa ji i tak odmítne).
+- Storno objednávky s e-mailem ukáže v okně zaškrtávátko „Poslat zákazníkovi
+  e-mail o stornu“ (výchozí zapnuté), okno ho přepíše do skrytého
+  `send_email` formuláře.
+- Formulář posílá i `tab`. Bez JavaScriptu je vedle výběru tlačítko Změnit
+  stav a e-mail o stornu odejde.
+
+**Návraty**: `/stav` na záložku z těla, ověřenou proti záložkám uživatele;
+`/poznamka` na `?tab=poznamka&saved=1`; vystavení faktury a zálohovky na
+`?tab=doklady` (chyba `?tab=doklady&error=proforma-nezaplacena`); schválení
+nabídky na `?tab=doklady&prevod=…`; push o objednávce bez faktury
+a o připomínce platby na `?tab=doklady`. `/podat-balik` vrací záložku z těla,
+`/sklad` a `/expedice` výchozí záložku.
 
 ### Ekonomika objednávky
 
@@ -2209,7 +2260,7 @@ expedici nemá). Všechny cesty teď jdou přes `podejBalik`
   v záhlaví detailu vpravo, bez popisku (rozhodnutí majitele 16. 12. 2026):
   tiskárna otevře štítek, balík s plusem podá balík po potvrzení oknem One
   SEIL, šedý balík balík podat nejde (důvod v titulku). Bez čísla zásilky
-  ukáže karta Doručení řádek Balík se stavem a chybou posledního pokusu;
+  ukáže karta Platba a doprava řádek Balík se stavem a chybou posledního pokusu;
   u vyřízené objednávky bez čísla zásilky se potvrzení zeptá, jestli balík
   opravdu odchází Zásilkovnou.
 - **Expedice a vyřízení** žádají balík přes `podejBalik` se stejným zámkem;
@@ -3603,7 +3654,9 @@ Mazání a důležité kroky se potvrzují oknem ve vzhledu One SEIL, nikdy syst
 - Červené tlačítko a ikona u nebezpečné akce: tlačítko `btn-danger` nebo barva `danger`, nebo slova smazat, odstranit, odebrat, zrušit, odpojit, ukončit, vypnout, zastavit, přepsat.
 - Okno je `<dialog>` v horní vrstvě (i nad modalem), Esc a klik vedle akci zruší, Esc se nedostane k modalům ani k režimu úprav. Esc, který okno otevřel (Zrušit úpravy klávesou), ho nezavře.
 - Otázka závislá na výběru (hromadné mazání, odeslání do skladu) se přepisuje do `data-potvrdit` při každé změně výběru.
-- Ze skriptu: `await seilPotvrdit(otazka, { nadpis, ano, nebezpecne })` vrátí `true`/`false` (používá `public/js/upravy.js`).
+- Výběr `<select data-potvrdit-zmenu>` ve formuláři (stav v záhlaví detailu přijaté objednávky) se po změně zeptá otázkou vybrané volby (`data-potvrdit` na `<option>`, smí být prázdná, s `data-potvrdit-nadpis`, `data-potvrdit-ano`, `data-potvrdit-nebezpecne`) a po potvrzení formulář odešle; Zpět, Esc i klik vedle vrátí volbu, se kterou se stránka načetla. Volba bez otázky i nadpisu odejde hned. Během odesílání další změnu vrátí (nejvýš 15 s), návrat tlačítkem Zpět prohlížeče vrátí výběr i volby okna jako ze serveru.
+- Zaškrtávátko v okně: `data-potvrdit-volba="<jméno>"` na volbě (ze skriptu `volby.volba` = input type=checkbox) ukáže pod textem zaškrtávátko se stejným popiskem (`aria-label` nebo `<label>`) a stavem. Po potvrzení se jeho stav zapíše do pole formuláře, po Zpět zůstane pole beze změny. Tab obíhá zaškrtávátko a obě tlačítka.
+- Ze skriptu: `await seilPotvrdit(otazka, { nadpis, ano, nebezpecne, volba })` vrátí `true`/`false` (používá `public/js/upravy.js`).
 - Testy v prohlížeči: `test/pomocnici/potvrzeni.js` (`odpovidatNaPotvrzeni(page, otazka => 'accept' | 'dismiss')`) místo `page.on('dialog')`, ten dál chytá jen `beforeunload`.
 
 ### Záložky na stránkách
@@ -3612,7 +3665,8 @@ Pruh je jediný `views/includes/zalozky.ejs`, klíč ověřuje `zalozka()` ze `s
 
 Kde záložky jsou: detail e-shopu, Nastavení firmy, Můj profil (Osobní údaje, Heslo, Notifikace; `/nastaveni` přesměruje na Notifikace), Healthchecky (Sledované aplikace, Notifikace), detail firmy, kontaktu, projektu a člena, přehled marketingu (`?tab=prehled|kanaly|vyhledavani`, jen ke čtení), upomínky podle stavu (`?status=ceka|odeslana|zrusena|vse`), vydané a zálohové faktury (záložky vedou na dvě adresy, `/ucetnictvi/vydane-faktury` a `/ucetnictvi/zalohove-faktury`; stará `?typ=zalohove` přesměruje, viz *Vydané a zálohové faktury*).
 Detail úkolu má záložky od 14. 12. 2026 (Základní informace, Interakce, To-Do, Naměřený čas, Komunikace; viz *Práce – úkoly a stopky*).
-Vědomě bez záložek: faktura, účtenka, objednávka, mzda a vydaná objednávka, kde je potřeba vidět údaje současně, a přístupová matice.
+Detail přijaté objednávky má záložky od 16. 12. 2026 (Základní informace, Ekonomika, Doklady, Poznámka; stav a balík v záhlaví nad pruhem, viz *Detail přijaté objednávky*).
+Vědomě bez záložek: faktura, účtenka, mzda a vydaná objednávka, kde je potřeba vidět údaje současně, a přístupová matice.
 
 ### Přehledy e-shopů (dlaždice, logo, pohyb)
 

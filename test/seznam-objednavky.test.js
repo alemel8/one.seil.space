@@ -257,7 +257,9 @@ describe('seznam objednávek', { skip: PRESKOCIT }, () => {
       const [prvni] = await sql`SELECT id FROM shop_order_items WHERE order_id = ${ids[0]} ORDER BY id LIMIT 1`;
       await sql`UPDATE shop_order_items SET quantity = 3 WHERE id = ${prvni.id}`;
       const html = await nacti(detail(ids[0]));
-      assert.match(html, /<span class="badge badge-ok">Vyřízena<\/span>/);
+      // Stav je od 16. 12. 2026 výběr v záhlaví místo odznaku u nadpisu, tón nese jeho třída.
+      assert.match(html, /<select name="status" class="stav-vyber badge-ok"[^>]*>/);
+      assert.match(html, /<option value="Vyřízena" selected>Vyřízena<\/option>/);
       assert.ok(html.includes(`href="${SEZNAM}?eshop=${slug}" style="color:var(--text-muted);text-decoration:none;font-size:13px;" data-zpet>`));
       assert.ok(html.indexOf('První položka') < html.indexOf('Druhá položka') && html.indexOf('Druhá položka') < html.indexOf('Třetí položka'), 'položky v pořadí podle id');
       assert.match(html, /100,00 Kč/);

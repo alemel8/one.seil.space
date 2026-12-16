@@ -26,6 +26,7 @@ import {
 } from '../poptavky.js';
 import { PREKAZKY_ODESLANI, nahledNabidky, odesilatelNabidky, odeslatNabidku, prekazkaOdeslani } from '../nabidky-odeslani.js';
 import { retezDokladu } from '../navazane-doklady.js';
+import { adresaObjednavky } from '../detail-objednavky.js';
 import {
   DORUCENI, PLATBY_OBJEDNAVKY, PREKAZKY_DORUCENI, PREKAZKY_SCHVALENI, doruceniKFormulari, jeRadekZbozi, prekazkaSchvaleni,
   rezimSchvaleni, schvalitNabidku, udajeObjednavkyZFormulare, upozorneniSchvaleni, vychoziUdajeObjednavky, vystavZalohovou,
@@ -352,9 +353,11 @@ export default async function vydaneNabidkyRoutes(fastify) {
     const v = await schvalitNabidku(sql, id, udaje, opts);
     if (v.nenalezena) return reply.code(404).send('Nabídka nenalezena');
     if (v.chyba) return chyba(v.chyba);
+    // S právem Přijaté objednávky na detail objednávky, záložku Doklady
+    // (karta Navázané doklady, na kterou odkazují hlášky převodu).
     if (request.user.can('ucetnictvi.objednavky')) {
       const prevod = v.upozorneni.length ? v.upozorneni.join(',') : 'ok';
-      return reply.redirect(`/ucetnictvi/objednavky/${encodeURIComponent(v.orderId)}?prevod=${prevod}`);
+      return reply.redirect(adresaObjednavky(v.orderId, 'doklady', `prevod=${prevod}`));
     }
     const vysledek = v.upozorneni.length ? `&vysledek=${v.upozorneni.join(',')}` : '';
     return reply.redirect(adresa(id, `saved=schvalena${vysledek}`) + '#rozhodnuti');

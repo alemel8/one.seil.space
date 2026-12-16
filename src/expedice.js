@@ -585,6 +585,25 @@ export function objednavkySeStavemSkladu(sql, shop, where) {
 }
 
 /**
+ * Stav skladu objednávky, jaký by měla po přepnutí na každý ze `stavy`:
+ * táž podmínka jako sloupec Sklad (skladStavSql), jen s jiným `status`
+ * (řádek s přepsaným stavem přes jsonb_populate_record). Potvrzení změny
+ * stavu na detailu podle něj řekne, jestli objednávka do skladu půjde
+ * (src/stav-objednavky.js). Vrací { [stav]: sklad_stav }, neznámá
+ * objednávka {}.
+ */
+export async function stavSkladuPoZmene(sql, shop, orderId, stavy) {
+  const radky = await sql`
+    SELECT st.status AS cil, ${skladStavSql(sql, shop)} AS sklad_stav
+      FROM shop_orders o0
+     CROSS JOIN unnest(${stavy}::text[]) AS st(status)
+     CROSS JOIN LATERAL jsonb_populate_record(NULL::shop_orders, to_jsonb(o0) || jsonb_build_object('status', st.status)) AS o
+     ${posledniZalohova(sql)}
+     WHERE o0.id = ${orderId} AND o0.shop_id = ${shop.id}`;
+  return Object.fromEntries(radky.map((r) => [r.cil, r.sklad_stav]));
+}
+
+/**
  * Totéž přes všechny e-shopy (celkový přehled objednávek). Stav skladu
  * počítá každé objednávce podle jejího e-shopu; `where` může sahat
  * i na alias `s` (shops).

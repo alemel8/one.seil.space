@@ -1,6 +1,7 @@
 <%
   // NUMERIC chodí z databáze jako text, toLocaleString na něm nic neudělá.
   const kc = (n) => Number(n).toLocaleString('cs-CZ', { minimumFractionDigits: 2 });
+  const casCz = (d) => new Date(d).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague' });
 
   const shippingDiffers = order.shipping_address && order.shipping_address !== order.address;
 
@@ -18,6 +19,22 @@
   // z doby před migrací 039 v něm nesou vymyšlené „FV-<rok>-<objednávka>“,
   // ke kterému žádný doklad neexistuje.
   const cisloFaktury = invoice ? invoice.number : order.invoice_number;
+
+  const isTransfer = order.payment_method === 'Bankovní převod';
+  const proformaPaid = Boolean(proforma && proforma.status === 'Zaplacena');
+
+  // Stav platby v kartě Platba a doprava. Karta platí jako zaplacená ve stavu
+  // Zaplaceno nebo Vyřízena (expedice, podání balíku), převod podle zálohové
+  // faktury, dobírku zákazník platí při převzetí (src/danovy-doklad.js).
+  let stavPlatby = '';
+  if (order.paid_at) stavPlatby = 'Zaplaceno ' + casCz(order.paid_at);
+  else if (order.payment_method === 'Dobírka') stavPlatby = 'Zákazník platí při převzetí zásilky.';
+  else if (isTransfer && proforma) stavPlatby = proformaPaid ? 'Zaplaceno' : 'Čeká na platbu zálohové faktury';
+  else if (isTransfer && !invoice) stavPlatby = 'Zálohová faktura zatím není vystavená.';
+  else if (order.payment_method === 'Platba kartou') {
+    stavPlatby = ['Zaplaceno', 'Vyřízena'].includes(order.status) ? 'Zaplaceno'
+      : order.status === 'Platba se nezdařila' ? 'Platba se nezdařila' : 'Platba zatím není potvrzená';
+  }
 
   // ── Sklad ── stav, text, ikona, výzva k Dorazilo a chybějící kusy
   // (src/stav-skladu.js, sdílí ho seznam objednávek).
@@ -45,15 +62,22 @@
       + (ZDROJE_BALIKU[pokusBaliku.zdroj] ? ' (' + ZDROJE_BALIKU[pokusBaliku.zdroj] + ')' : '')
       + ': ' + (pokusBaliku.chyba || 'neznámá chyba')
     : '';
+
+  // Volba e-mailu o stornu v potvrzovacím okně (src/stav-objednavky.js).
+  const volbaStorna = volbyStavu.find((v) => v.volba);
 %>
 
+<%# Záložky (požadavek majitele 16. 12. 2026): Základní informace, Ekonomika
+    (jen s právem k vydaným objednávkám zboží), Doklady, Poznámka. Stav a balík
+    jsou v záhlaví nad záložkami, hlášky pod ním na každé záložce. Režim úprav
+    (src/upravy.js) jen na Ekonomice, obal data-rezim drží celou stránku. %>
+<div class="detail" data-rezim="<%= rezim %>">
 <div class="page-header">
   <div class="page-header-left">
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
       <a href="/ucetnictvi/objednavky<%= eshopQs ? '?' + eshopQs : '' %>" style="color:var(--text-muted);text-decoration:none;font-size:13px;" data-zpet>← Objednávky</a>
       <span style="color:var(--border);">/</span>
       <h1 style="margin:0;">Objednávka #<%= order.order_number %></h1>
-      <span class="badge badge-<%= tonStavu(order.status) %>"><%= order.status %></span>
       <%# E-shop se ukazuje jen u ostatních než Toneráčku – ten zůstává, jak byl. %>
       <% if (shop.slug !== vychoziEshop) { %>
         <span class="badge" style="background:var(--gray-100);color:var(--text-secondary);border:1px solid var(--border);"><%= shop.name %></span>
@@ -64,35 +88,56 @@
       <% if (cisloFaktury) { %>&nbsp;·&nbsp;Faktura <%= cisloFaktury %><% } %>
     </p>
   </div>
-  <%# Štítek na balík jen ikonou (požadavek majitele 16. 12. 2026): štítek,
-      podání balíku přes web e-shopu, nebo neaktivní ikona s důvodem.
+  <%# Vpravo nahoře ikona balíku a výběr stavu (požadavek majitele 16. 12. 2026).
       Potvrzení jen oknem One SEIL (public/js/potvrzeni.js). %>
-  <div class="page-header-akce" data-balik="<%= balik.stav %>">
-    <% if (balik.stav === 'stitek') { %>
-    <a href="<%= balik.adresa %>" target="_blank" rel="noopener" class="btn btn-outline btn-ikona"
-       title="<%= balik.titulek %>" aria-label="<%= balik.titulek %>"
-       <% if (balik.otazka) { %>data-potvrdit="<%= balik.otazka %>" data-potvrdit-ano="<%= balik.ano %>"<% } %>>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect x="6" y="14" width="12" height="8" rx="1"/></svg>
-    </a>
-    <% } else if (balik.stav === 'podat') { %>
-    <form method="post" action="<%= balik.adresa %>" style="display:inline;"
-          data-potvrdit="<%= otazkaBaliku %>" data-potvrdit-nadpis="<%= balik.nadpis %>" data-potvrdit-ano="<%= balik.ano %>"
-          onsubmit="this.querySelector('button').disabled = true;">
-      <button type="submit" class="btn btn-outline btn-ikona" title="<%= balik.titulek %>" aria-label="<%= balik.titulek %>">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 16h6"/><path d="M19 13v6"/><path d="M21 10V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l2-1.14"/><path d="m7.5 4.27 9 5.15"/><polyline points="3.29 7 12 12 20.71 7"/><line x1="12" x2="12" y1="22" y2="12"/></svg>
-      </button>
+  <div class="page-header-akce">
+    <%# Štítek na balík jen ikonou: štítek, podání balíku přes web e-shopu,
+        nebo neaktivní ikona s důvodem. %>
+    <div class="obj-balik" data-balik="<%= balik.stav %>">
+      <% if (balik.stav === 'stitek') { %>
+      <a href="<%= balik.adresa %>" target="_blank" rel="noopener" class="btn btn-outline btn-ikona"
+         title="<%= balik.titulek %>" aria-label="<%= balik.titulek %>"
+         <% if (balik.otazka) { %>data-potvrdit="<%= balik.otazka %>" data-potvrdit-ano="<%= balik.ano %>"<% } %>>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect x="6" y="14" width="12" height="8" rx="1"/></svg>
+      </a>
+      <% } else if (balik.stav === 'podat') { %>
+      <form method="post" action="<%= balik.adresa %>" style="display:inline;"
+            data-potvrdit="<%= otazkaBaliku %>" data-potvrdit-nadpis="<%= balik.nadpis %>" data-potvrdit-ano="<%= balik.ano %>"
+            onsubmit="this.querySelector('button').disabled = true;">
+        <input type="hidden" name="tab" value="<%= tab %>">
+        <button type="submit" class="btn btn-outline btn-ikona" title="<%= balik.titulek %>" aria-label="<%= balik.titulek %>">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 16h6"/><path d="M19 13v6"/><path d="M21 10V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l2-1.14"/><path d="m7.5 4.27 9 5.15"/><polyline points="3.29 7 12 12 20.71 7"/><line x1="12" x2="12" y1="22" y2="12"/></svg>
+        </button>
+      </form>
+      <% } else { %>
+      <span class="btn btn-outline btn-ikona" role="img" aria-disabled="true" title="<%= balik.titulek %>" aria-label="<%= balik.titulek %>"
+            style="opacity:.45;cursor:not-allowed;">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
+      </span>
+      <% } %>
+    </div>
+    <%# Výběr stavu: změna se zeptá otázkou vybrané volby (src/stav-objednavky.js)
+        a po potvrzení formulář odejde, Zpět vrátí výběr. E-mail o stornu je
+        zaškrtávátko v okně, ve formuláři skryté (bez JS zůstane zaškrtnuté).
+        Stav z e-shopu mimo nabídku je vybraný a vypnutý, formulář ho neodešle. %>
+    <form method="post" action="/ucetnictvi/objednavky/<%= order.id %>/stav" class="obj-stav" autocomplete="off" data-stav-objednavky>
+      <input type="hidden" name="tab" value="<%= tab %>">
+      <% if (volbaStorna) { %>
+      <input type="checkbox" name="<%= volbaStorna.volba %>" value="on" checked hidden aria-label="Poslat zákazníkovi e-mail o stornu">
+      <% } %>
+      <select name="status" class="stav-vyber badge-<%= tonStavu(order.status) %>" aria-label="Stav objednávky" data-potvrdit-zmenu>
+        <% volbyStavu.forEach((v) => { %>
+        <option value="<%= v.hodnota %>"<% if (v.vybrana) { %> selected<% } %><% if (v.vypnuta) { %> disabled<% } %><% if (!v.vybrana && !v.vypnuta) { %> data-potvrdit="<%= v.otazka %>" data-potvrdit-nadpis="<%= v.nadpis %>" data-potvrdit-ano="<%= v.ano %>"<% if (v.nebezpecne) { %> data-potvrdit-nebezpecne<% } %><% if (v.volba) { %> data-potvrdit-volba="<%= v.volba %>"<% } %><% } %>><%= v.popisek %></option>
+        <% }) %>
+      </select>
+      <noscript><button type="submit" class="btn btn-outline">Změnit stav</button></noscript>
     </form>
-    <% } else { %>
-    <span class="btn btn-outline btn-ikona" role="img" aria-disabled="true" title="<%= balik.titulek %>" aria-label="<%= balik.titulek %>"
-          style="opacity:.45;cursor:not-allowed;">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
-    </span>
-    <% } %>
   </div>
 </div>
 
+<%# ── Hlášky: nad záložkami, platí pro celou objednávku ── %>
 <% if (typeof saved !== 'undefined' && saved) { %>
-<div class="hlaska hlaska-ok">✓ Uloženo</div>
+<div class="hlaska hlaska-ok" role="status" data-hlaska>✓ Uloženo</div>
 <% } %>
 
 <%# Výsledek podání balíku ikonou (?balik=<kód>, texty HLASKY_BALIKU, číslo a chyba z databáze). %>
@@ -132,402 +177,390 @@
 <% } %>
 
 <% if (error === 'expedice-bezi') { %>
-<div class="hlaska hlaska-chyba">
+<div class="hlaska hlaska-chyba" role="alert">
   Expedice do skladu právě běží – spustil ji automat nebo jiný uživatel. Zkuste to za chvíli.
 </div>
 <% } else if (error === 'sklad-email') { %>
-<div class="hlaska hlaska-chyba">
+<div class="hlaska hlaska-chyba" role="alert">
   E-shop nemá vyplněnou adresu skladu – doplňte ji v <a href="/nastaveni/eshopy/<%= shop.id %>?tab=expedice">Nastavení → Eshopy</a>.
 </div>
 <% } else if (error === 'sklad-nelze') { %>
-<div class="hlaska hlaska-chyba">
+<div class="hlaska hlaska-chyba" role="alert">
   Objednávku nejde odeslat do skladu – už tam je, není zaplacená, nebo čeká na zboží od dodavatele.
 </div>
+<% } else if (error === 'proforma-nezaplacena') { %>
+<div class="hlaska hlaska-chyba" role="alert">Nejprve musí být uhrazena zálohová faktura.</div>
 <% } %>
+
+<% if (sledovani.chyba) { %>
+<div class="hlaska hlaska-chyba" role="alert">
+  Zásilkovna balík převzala, ale automatické vyřízení se nepovedlo celé: <%= sledovani.chyba %>
+  <% if (invoice) { %><br>E-mail s fakturou jde poslat znovu z <a href="/ucetnictvi/vydane-faktury/<%= invoice.id %>">detailu faktury</a>.<% } %>
+</div>
+<% } %>
+
+<%- include('../../includes/zalozky', { nazev: 'Sekce objednávky', zalozky, tab, adresa: (k) => adresaObjednavky(order.id, k) }) %>
 
 <%# Vlastní pravidla: karty pod sebou přes celou šířku, nikdy dvě vedle sebe;
     dlouhé tlačítko skladu se zalomí a nepřeteče kartu. %>
 <style>
 .obj-mrizka { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+.obj-nadpis { font-size: 13px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: .05em; margin: 0 0 16px; }
 .obj-udaje { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 8px 16px; font-size: 13px; margin: 0; }
+.obj-udaje dt { color: var(--text-muted); }
+.obj-udaje dd { margin: 0; }
 .obj-udaje .btn { white-space: normal; height: auto; }
-@media (max-width: 480px) { .obj-udaje { grid-template-columns: 96px minmax(0, 1fr); gap: 8px 12px; } }
+.obj-pod { display: block; margin-top: 2px; font-size: 12.5px; color: var(--text-muted); }
+.obj-posun { overflow-x: auto; }
+.obj-souhrn { display: flex; flex-direction: column; gap: 8px; font-size: 13px; margin: 16px 0 0; margin-left: auto; max-width: 360px; }
+.obj-souhrn > div { display: flex; justify-content: space-between; gap: 16px; }
+.obj-souhrn dt { color: var(--text-muted); }
+.obj-souhrn dd { margin: 0; text-align: right; }
+.obj-souhrn .obj-celkem { border-top: 1px solid var(--border); padding-top: 10px; font-weight: 700; font-size: 15px; }
+.obj-souhrn .obj-celkem dt { color: inherit; }
+@media (max-width: 480px) { .obj-udaje { grid-template-columns: 96px minmax(0, 1fr); gap: 8px 12px; } .obj-souhrn { max-width: none; } }
 </style>
+
+<% if (tab === 'zakladni') { %>
+<!-- ══ ZÁLOŽKA: ZÁKLADNÍ INFORMACE ══ -->
 <div class="obj-mrizka">
 
-  <!-- ── Údaje objednávky ───────────────────────────────────── -->
-  <div style="display:flex;flex-direction:column;gap:16px;">
+  <!-- Zákazník -->
+  <div class="card">
+    <div class="card-body">
+      <h2 class="obj-nadpis">Zákazník</h2>
+      <dl class="obj-udaje">
+        <dt>Jméno</dt>
+        <dd style="font-weight:500;"><%= order.first_name %> <%= order.last_name %></dd>
 
-    <% if (locals.retez) { %>
-    <!-- Navázané doklady: objednávka z poptávky nebo nabídky (src/navazane-doklady.js) -->
-    <div class="card" id="navazane">
-      <div class="card-body">
-        <h2 style="font-size:13px;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:.05em;margin:0 0 16px;">Navázané doklady</h2>
-        <%- include('../../includes/navazane-doklady', { retez }) %>
-      </div>
+        <% if (order.company) { %>
+        <dt>Firma</dt>
+        <dd><%= order.company %></dd>
+        <% } %>
+
+        <% if (order.ic) { %>
+        <dt>IČO</dt>
+        <dd><%= order.ic %><%= order.dic ? ' / DIČ ' + order.dic : '' %></dd>
+        <% } %>
+
+        <% if (order.email) { %>
+        <dt>E-mail</dt>
+        <dd><a href="mailto:<%= order.email %>" style="color:var(--link);"><%= order.email %></a></dd>
+        <% } %>
+
+        <dt>Telefon</dt>
+        <dd><%= order.phone || '–' %></dd>
+
+        <dt>Adresa</dt>
+        <dd><%= order.address %>, <%= order.zip %> <%= order.city %></dd>
+      </dl>
     </div>
-    <% } %>
-
-    <!-- Položky -->
-    <div class="card">
-      <div class="card-body">
-        <h2 style="font-size:13px;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:.05em;margin:0 0 16px;">Položky objednávky</h2>
-        <table style="width:100%;border-collapse:collapse;font-size:13px;">
-          <thead>
-            <tr style="border-bottom:2px solid var(--border);">
-              <th style="text-align:left;padding:0 0 8px;font-weight:600;color:var(--text-muted);">Název</th>
-              <th style="text-align:center;padding:0 0 8px;font-weight:600;color:var(--text-muted);width:50px;">Ks</th>
-              <th style="text-align:right;padding:0 0 8px;font-weight:600;color:var(--text-muted);width:90px;">Cena/ks</th>
-              <th style="text-align:right;padding:0 0 8px;font-weight:600;color:var(--text-muted);width:100px;">Celkem</th>
-            </tr>
-          </thead>
-          <tbody>
-            <% items.forEach(item => { %>
-            <tr style="border-bottom:1px solid var(--border);">
-              <td style="padding:10px 0;">
-                <%= item.name %>
-                <% if (item.sku) { %><br><span style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);">SKU: <%= item.sku %></span><% } %>
-              </td>
-              <td style="text-align:center;padding:10px 0;"><%= item.quantity %></td>
-              <td style="text-align:right;padding:10px 0;font-variant-numeric:tabular-nums;">
-                <% if (item.price > 0) { %><%= kc(item.price) %> Kč<% } else { %>–<% } %>
-              </td>
-              <td style="text-align:right;padding:10px 0;font-weight:500;font-variant-numeric:tabular-nums;">
-                <% if (item.price > 0) { %><%= kc(item.price * item.quantity) %> Kč<% } else { %>–<% } %>
-              </td>
-            </tr>
-            <% }); %>
-            <tr>
-              <td colspan="3" style="text-align:right;padding:12px 0 0;font-weight:600;color:var(--text-muted);">Celková částka</td>
-              <td style="text-align:right;padding:12px 0 0;font-weight:700;font-size:15px;font-variant-numeric:tabular-nums;"><%= kc(order.total_price) %> Kč</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <!-- Zákazník -->
-    <div class="card">
-      <div class="card-body">
-        <h2 style="font-size:13px;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:.05em;margin:0 0 16px;">Zákazník</h2>
-        <dl class="obj-udaje">
-          <dt style="color:var(--text-muted);">Jméno</dt>
-          <dd style="margin:0;font-weight:500;"><%= order.first_name %> <%= order.last_name %></dd>
-
-          <% if (order.company) { %>
-          <dt style="color:var(--text-muted);">Firma</dt>
-          <dd style="margin:0;"><%= order.company %></dd>
-          <% } %>
-
-          <% if (order.ic) { %>
-          <dt style="color:var(--text-muted);">IČO</dt>
-          <dd style="margin:0;"><%= order.ic %><%= order.dic ? ' / DIČ ' + order.dic : '' %></dd>
-          <% } %>
-
-          <% if (order.email) { %>
-          <dt style="color:var(--text-muted);">E-mail</dt>
-          <dd style="margin:0;"><a href="mailto:<%= order.email %>" style="color:var(--link);"><%= order.email %></a></dd>
-          <% } %>
-
-          <dt style="color:var(--text-muted);">Telefon</dt>
-          <dd style="margin:0;"><%= order.phone || '–' %></dd>
-
-          <dt style="color:var(--text-muted);">Adresa</dt>
-          <dd style="margin:0;"><%= order.address %>, <%= order.zip %> <%= order.city %></dd>
-        </dl>
-      </div>
-    </div>
-
-    <!-- Doručení -->
-    <div class="card">
-      <div class="card-body">
-        <h2 style="font-size:13px;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:.05em;margin:0 0 16px;">Doručení</h2>
-        <dl class="obj-udaje">
-          <dt style="color:var(--text-muted);">Způsob</dt>
-          <dd style="margin:0;"><%= order.shipping_method %></dd>
-
-          <% if (order.pickup_point_name) { %>
-          <dt style="color:var(--text-muted);">Výdejní místo</dt>
-          <dd style="margin:0;font-weight:500;"><%= order.pickup_point_name %>
-            <% if (order.pickup_point_id) { %><br><span style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);">ID: <%= order.pickup_point_id %></span><% } %>
-          </dd>
-          <% } %>
-
-          <% if (jinyPrijemce || prijemcePletarka) { %>
-          <dt style="color:var(--text-muted);">Příjemce balíku</dt>
-          <dd style="margin:0;" data-prijemce-baliku><%= jmenoPrijemce || jmenoFakturace %><% if (prijemcePletarka) { %> <span class="sekundarni">(pletařka)</span><% } %>
-            <% if (telefonPrijemce) { %><br><span style="font-size:12.5px;color:var(--text-muted);"><%= telefonPrijemce %></span><% } %>
-          </dd>
-          <% } %>
-
-          <% if (shippingDiffers) { %>
-          <dt style="color:var(--text-muted);">Doručovací adresa</dt>
-          <dd style="margin:0;"><%= order.shipping_first_name %> <%= order.shipping_last_name %><br><%= order.shipping_address %>, <%= order.shipping_zip %> <%= order.shipping_city %></dd>
-          <% } %>
-
-          <% if (order.tracking_number) { %>
-          <%
-            const trackId = order.tracking_number.replace(/\s+/g, '');
-            const trackingUrl = `https://tracking.packeta.com/cs/${/^[A-Za-z]/.test(trackId) ? trackId : 'Z' + trackId}`;
-          %>
-          <dt style="color:var(--text-muted);">Číslo zásilky</dt>
-          <dd style="margin:0;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-            <a href="<%= trackingUrl %>" target="_blank" style="font-family:var(--font-mono);font-weight:600;color:var(--link);text-decoration:none;"><%= order.tracking_number %></a>
-            <a href="/ucetnictvi/objednavky/<%= order.id %>/stitek" target="_blank" class="btn btn-outline btn-sm">Štítek PDF</a>
-          </dd>
-          <% } %>
-
-          <% if (balik.stav !== 'stitek') { %>
-          <%# Proč balík zatím není a co se s ním stane (táž data jako ikona v záhlaví). %>
-          <dt style="color:var(--text-muted);">Balík</dt>
-          <dd style="margin:0;" data-balik-stav="<%= balik.stav %>">
-            <%= textBaliku %>
-            <% if (chybaBaliku) { %><br><span style="font-size:12.5px;color:var(--ton-chyba-text);" data-balik-chyba><%= chybaBaliku %></span><% } %>
-          </dd>
-          <% } %>
-
-          <% if (sledovani.stav) { %>
-          <%# Poslední stav, který Zásilkovna hlásila sledování zásilek (src/sledovani-zasilek.js). %>
-          <dt style="color:var(--text-muted);">Zásilkovna</dt>
-          <dd style="margin:0;color:<%= sledovani.prevzato ? 'var(--ton-ok-text)' : 'inherit' %>;">
-            <%= sledovani.stav %><% if (sledovani.kdy) { %><span style="color:var(--text-muted);"> · <%= sledovani.kdy %></span><% } %>
-          </dd>
-          <% } %>
-
-          <dt style="color:var(--text-muted);">Sklad</dt>
-          <dd style="margin:0;display:flex;align-items:center;gap:10px;flex-wrap:wrap;" data-sklad-stav="<%= sklad.stav %>">
-            <span style="display:inline-flex;align-items:center;gap:6px;color:<%= sklad.barva %>;">
-              <%- sklad.svg %>
-              <%= sklad.text %>
-            </span>
-            <% if (sklad.upozorneni) { %>
-              <%# Dorazilo uzavřelo vydanou objednávku bez části zboží (problém dodavka-chybi). %>
-              <span style="flex-basis:100%;color:var(--ton-varovani-text);" data-sklad-chybi>⚠ <%= sklad.upozorneni %></span>
-            <% } %>
-            <% if (order.warehouse_sent_at) { %>
-              <form method="post" action="/ucetnictvi/objednavky/<%= order.id %>/sklad" style="display:inline;" data-potvrdit="Objednávka se znovu zařadí do příští expedice. Pokračovat?">
-                <input type="hidden" name="akce" value="zrusit">
-                <button type="submit" class="btn btn-ghost btn-sm">Zrušit označení</button>
-              </form>
-            <% } else if (sklad.odeslat) { %>
-              <%# Jen to, co by šlo i ráno: nezaplacenou objednávku skladu nepošle ani tlačítko. %>
-              <form method="post" action="/ucetnictvi/objednavky/<%= order.id %>/expedice" style="display:inline;"
-                    data-potvrdit="Odešle skladu hned e-mail s touto objednávkou a štítkem Zásilkovny. Pokračovat?"
-                    onsubmit="this.querySelector('button').disabled = true;">
-                <button type="submit" class="btn btn-outline btn-sm" <%= shop.warehouse_email ? '' : 'disabled' %>
-                        title="<%= shop.warehouse_email
-                          ? 'Pošle skladu hned e-mail s touto objednávkou a štítkem na ' + shop.warehouse_email + ', stejně jako automatická expedice (' + kadence.popis + ').'
-                          : 'E-shop nemá vyplněnou adresu skladu – doplňte ji v Nastavení → Eshopy' %>">
-                  Odeslat do skladu
-                </button>
-              </form>
-            <% } %>
-          </dd>
-          <% if (nakupy.length) { %>
-          <%# Vydané objednávky zboží, které objednávku pokrývají (expedice do skladu u Toneráčku, migrace 082,
-              Objednat u dodavatele). Výzva k potvrzení dodávky až za odkazy. %>
-          <dt style="color:var(--text-muted);">U dodavatele</dt>
-          <dd style="margin:0;" data-nakupy-objednavky>
-            <% nakupy.forEach((n, i) => { %><%= i ? ', ' : '' %><% if (n.url) { %><a href="<%= n.url %>"><%= n.cislo %></a><% } else { %><%= n.cislo %><% } %><span style="color:var(--text-muted);"><%= n.firma ? ' · ' + n.firma : '' %> · <%= n.stavText %></span><% }) %>
-            <% if (sklad.vyzva) { %>
-            <div style="margin-top:8px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;" data-vyzva-dorazilo>
-              <span style="color:var(--ton-info-text);"><%= sklad.vyzva.text %></span>
-              <% if (sklad.vyzva.odkaz) { %><a href="<%= sklad.vyzva.odkaz %>" class="btn btn-outline btn-sm" data-dorazilo><%= sklad.vyzva.popisek %></a><% } %>
-            </div>
-            <% } %>
-          </dd>
-          <% } %>
-        </dl>
-      </div>
-    </div>
-
-    <!-- Poznámka -->
-    <div class="card">
-      <div class="card-body">
-        <h2 style="font-size:13px;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:.05em;margin:0 0 14px;">Interní poznámka</h2>
-        <form method="post" action="/ucetnictvi/objednavky/<%= order.id %>/poznamka">
-          <textarea name="notes" class="form-control" rows="3" placeholder="Poznámka pro interní potřebu…" style="margin-bottom:10px;font-size:13px;"><%= order.notes || '' %></textarea>
-          <button type="submit" class="btn btn-outline btn-sm">Uložit poznámku</button>
-        </form>
-      </div>
-    </div>
-
   </div>
 
-  <!-- ── Platba, doprava a akce ─────────────────────────────── -->
-  <div style="display:flex;flex-direction:column;gap:16px;">
-
-    <!-- Platba & celkem -->
-    <div class="card">
-      <div class="card-body">
-        <h2 style="font-size:13px;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:.05em;margin:0 0 16px;">Souhrn</h2>
-        <dl style="display:flex;flex-direction:column;gap:8px;font-size:13px;margin:0;">
-          <div style="display:flex;justify-content:space-between;">
-            <dt style="color:var(--text-muted);">Platba</dt>
-            <dd style="margin:0;"><%= order.payment_method %></dd>
-          </div>
-          <div style="display:flex;justify-content:space-between;">
-            <dt style="color:var(--text-muted);">Doprava</dt>
-            <dd style="margin:0;"><%= order.shipping_method %></dd>
-          </div>
-          <div style="border-top:1px solid var(--border);padding-top:10px;display:flex;justify-content:space-between;font-weight:700;font-size:15px;">
-            <dt>Celkem</dt>
-            <dd style="margin:0;"><%= kc(order.total_price) %> Kč</dd>
-          </div>
-        </dl>
+  <!-- Položky a souhrn -->
+  <div class="card">
+    <div class="card-body">
+      <h2 class="obj-nadpis">Položky objednávky</h2>
+      <div class="obj-posun">
+      <table style="width:100%;border-collapse:collapse;font-size:13px;">
+        <thead>
+          <tr style="border-bottom:2px solid var(--border);">
+            <th style="text-align:left;padding:0 0 8px;font-weight:600;color:var(--text-muted);">Název</th>
+            <th style="text-align:center;padding:0 0 8px;font-weight:600;color:var(--text-muted);width:50px;">Ks</th>
+            <th style="text-align:right;padding:0 0 8px;font-weight:600;color:var(--text-muted);width:90px;">Cena/ks</th>
+            <th style="text-align:right;padding:0 0 8px;font-weight:600;color:var(--text-muted);width:100px;">Celkem</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% items.forEach(item => { %>
+          <tr style="border-bottom:1px solid var(--border);">
+            <td style="padding:10px 0;">
+              <%= item.name %>
+              <% if (item.sku) { %><br><span style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);">SKU: <%= item.sku %></span><% } %>
+            </td>
+            <td style="text-align:center;padding:10px 0;"><%= item.quantity %></td>
+            <td style="text-align:right;padding:10px 0;font-variant-numeric:tabular-nums;">
+              <% if (item.price > 0) { %><%= kc(item.price) %> Kč<% } else { %>–<% } %>
+            </td>
+            <td style="text-align:right;padding:10px 0;font-weight:500;font-variant-numeric:tabular-nums;">
+              <% if (item.price > 0) { %><%= kc(item.price * item.quantity) %> Kč<% } else { %>–<% } %>
+            </td>
+          </tr>
+          <% }); %>
+        </tbody>
+      </table>
       </div>
+      <dl class="obj-souhrn">
+        <div><dt>Doprava</dt><dd><%= order.shipping_method %></dd></div>
+        <div><dt>Platba</dt><dd><%= order.payment_method %></dd></div>
+        <div class="obj-celkem"><dt>Celkem</dt><dd style="font-variant-numeric:tabular-nums;"><%= kc(order.total_price) %> Kč</dd></div>
+      </dl>
     </div>
-
-    <!-- Generovat fakturu -->
-    <%
-      const isTransfer = order.payment_method === 'Bankovní převod';
-      const proformaPaid = proforma && proforma.status === 'Zaplacena';
-    %>
-    <div class="card" style="margin-bottom:0;">
-      <div class="card-body">
-        <h2 style="font-size:13px;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:.05em;margin:0 0 12px;">Faktura</h2>
-
-        <% if (typeof error !== 'undefined' && error === 'proforma-nezaplacena') { %>
-          <div class="hlaska hlaska-chyba" style="padding:10px 12px;font-size:12px;margin-bottom:12px;">Nejprve musí být uhrazena zálohová faktura.</div>
-        <% } %>
-
-        <% if (isTransfer && proforma) { %>
-          <div style="margin-bottom:10px;font-size:13px;">
-            <span style="color:var(--text-muted);">Zálohová faktura:</span>
-            <a href="/ucetnictvi/vydane-faktury/<%= proforma.id %>" style="color:var(--link);font-weight:500;"> <%= proforma.number %></a>
-            <span class="badge badge-<%= tonStavu(proforma.status) %>" style="margin-left:6px;"><%= proforma.status %></span>
-          </div>
-          <a href="/ucetnictvi/vydane-faktury/<%= proforma.id %>/pdf" target="_blank" class="btn btn-outline" style="margin-bottom:10px;">📄 Stáhnout zálohovou fakturu</a>
-        <% } %>
-
-        <% if (isTransfer && proformaPaid && order.status !== 'Vyřízena' && !invoice) { %>
-          <% if (locals.zNabidky) { %>
-          <%# Objednávka z nabídky: faktura po zaplacení, src/nabidky-po-zaplaceni.js %>
-          <div class="hlaska hlaska-varovani" style="padding:10px 12px;font-size:12px;margin-bottom:0;" data-faktura-po-zaplaceni>💰 Zálohová faktura je uhrazena, ale konečná faktura zatím nevznikla. Důvod (třeba nižší platba) je v kartě <a href="#navazane" style="color:inherit;">Navázané doklady</a>.</div>
-          <% } else { %>
-          <div class="hlaska hlaska-ok" style="padding:10px 12px;font-size:12px;margin-bottom:0;">💰 Zálohová faktura je uhrazena. Po přepnutí stavu objednávky na <strong>Vyřízena</strong> se automaticky vystaví a odešle běžná faktura.</div>
-          <% } %>
-        <% } %>
-
-        <% if (isTransfer && !proforma && !invoice && locals.zNabidky) { %>
-          <%# Objednávka z nabídky: zálohovku vystaví (a pošle zákazníkovi) tlačítko v kartě Navázané doklady. %>
-          <p style="font-size:12px;color:var(--text-muted);margin-bottom:0;">Zálohová faktura ještě nebyla vystavena. Vystavte ji v kartě <a href="#navazane" style="color:var(--link);">Navázané doklady</a>, odejde i zákazníkovi.</p>
-        <% } else if (isTransfer && !proforma && !invoice) { %>
-          <!-- Normálně se vystaví automaticky hned při vzniku objednávky – pokud chybí, šlo o chybu (např. PDF/e-mail) -->
-          <p style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">Zálohová faktura ještě nebyla vystavena.</p>
-          <form method="post" action="/ucetnictvi/objednavky/<%= order.id %>/generovat-zalohovou-fakturu">
-            <button type="submit" class="btn btn-primary">Vystavit zálohovou fakturu</button>
-          </form>
-        <% } else if (isTransfer && proforma && !proformaPaid && !invoice) { %>
-          <% if (locals.zNabidky) { %>
-          <p style="font-size:12px;color:var(--text-muted);margin-bottom:0;" data-faktura-po-zaplaceni>Objednávka je ze schválené nabídky: hned po zaplacení zálohové faktury se vystaví a zákazníkovi odešle konečná faktura s datem plnění v den platby. Do skladu objednávka půjde až potom.</p>
-          <% } else { %>
-          <p style="font-size:12px;color:var(--text-muted);margin-bottom:0;">Po přijetí platby (párování s bankovní transakcí) bude možné objednávku vyřídit a vystavit běžnou fakturu.</p>
-          <% } %>
-          <%# Připomínka platby převodem, src/pripominka-platby.js %>
-          <% if (typeof pripominka !== 'undefined' && pripominka) { %>
-          <p style="font-size:12px;color:<%= pripominka.ton === 'neutral' ? 'var(--text-muted)' : `var(--ton-${pripominka.ton}-text)` %>;margin:8px 0 0;" data-pripominka-platby><%= pripominka.text %></p>
-          <% } %>
-        <% } else if (invoice) { %>
-          <div style="margin-bottom:10px;font-size:13px;">
-            <span style="color:var(--text-muted);">Faktura vystavena:</span>
-            <a href="/ucetnictvi/vydane-faktury/<%= invoice.id %>" style="color:var(--link);font-weight:500;"> <%= invoice.number %></a>
-          </div>
-          <a href="/ucetnictvi/vydane-faktury/<%= invoice.id %>/pdf" target="_blank" class="btn btn-outline" style="margin-bottom:6px;">📄 Stáhnout PDF</a>
-        <% } else if (order.status === 'Vyřízena') { %>
-          <%# Vyřízená objednávka bez faktury: faktura se smazala. Vyřízení už neproběhne znovu. %>
-          <p style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">Objednávka je vyřízená, ale faktura k ní není. Nová se zákazníkovi sama nepošle, odeslat ji jde z detailu faktury.</p>
-          <form method="post" action="/ucetnictvi/objednavky/<%= order.id %>/generovat-fakturu">
-            <button type="submit" class="btn btn-primary">Vystavit fakturu</button>
-          </form>
-        <% } else if (sledovani.ceka) { %>
-          <p style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">Faktura se vystaví a odešle zákazníkovi sama, jakmile Zásilkovna převezme zásilku.</p>
-        <% } else if (!isTransfer) { %>
-          <p style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">Faktura se vystaví automaticky po přepnutí stavu objednávky na Vyřízena.</p>
-        <% } %>
-      </div>
-    </div>
-
-    <!-- Změna stavu -->
-    <div class="card">
-      <div class="card-body">
-        <h2 style="font-size:13px;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:.05em;margin:0 0 16px;">Stav objednávky</h2>
-        <% if (sledovani.chyba) { %>
-          <div class="hlaska hlaska-chyba" style="padding:10px 12px;font-size:12px;margin-bottom:12px;">
-            Zásilkovna balík převzala, ale automatické vyřízení se nepovedlo celé: <%= sledovani.chyba %>
-            <% if (invoice) { %><br>E-mail s fakturou jde poslat znovu z <a href="/ucetnictvi/vydane-faktury/<%= invoice.id %>">detailu faktury</a>.<% } %>
-          </div>
-        <% } %>
-        <% if (sledovani.vyrizenoAutomaticky) { %>
-          <p style="font-size:12px;color:var(--text-muted);margin:0 0 12px;line-height:1.5;">
-            Vyřízena automaticky <%= sledovani.vyrizenoAutomaticky %>, když Zásilkovna převzala zásilku.
-          </p>
-        <% } else if (sledovani.ceka) { %>
-          <p style="font-size:12px;color:var(--text-muted);margin:0 0 12px;line-height:1.5;">
-            Jakmile Zásilkovna převezme zásilku od skladu, objednávka se vyřídí sama
-            a zákazník dostane e-mail s fakturou. Přepnout ji můžete i ručně.
-          </p>
-        <% } %>
-        <form method="post" action="/ucetnictvi/objednavky/<%= order.id %>/stav">
-          <div style="margin-bottom:12px;">
-            <label class="form-label" style="font-size:12px;">Nový stav</label>
-            <select name="status" class="form-select" style="max-width:320px;">
-              <% ORDER_STATUSES.forEach(s => { %>
-                <option value="<%= s %>" <%= order.status === s ? 'selected' : '' %>><%= s %></option>
-              <% }); %>
-            </select>
-          </div>
-          <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;margin-bottom:6px;">
-            <input type="checkbox" name="send_email" value="on" checked style="width:15px;height:15px;">
-            Odeslat e-mail zákazníkovi
-          </label>
-          <p style="font-size:11px;color:var(--text-muted);margin:0 0 14px;line-height:1.5;">
-            Platí jen pro storno. Vyřízení hlásí e-mail s fakturou a sledovacím
-            číslem, přijetí objednávky potvrzuje e-shop sám.
-          </p>
-          <button type="submit" class="btn btn-primary">Uložit stav</button>
-        </form>
-      </div>
-    </div>
-
-    <!-- Meta -->
-    <div class="card">
-      <div class="card-body">
-        <h2 style="font-size:13px;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:.05em;margin:0 0 14px;">Informace</h2>
-        <dl style="display:flex;flex-direction:column;gap:8px;font-size:12px;margin:0;color:var(--text-muted);">
-          <% if (cisloFaktury) { %>
-          <div style="display:flex;justify-content:space-between;">
-            <dt>Faktura</dt>
-            <dd style="margin:0;color:var(--text-primary);font-weight:500;"><%= cisloFaktury %></dd>
-          </div>
-          <% } %>
-          <%# Z tohohle okamžiku se počítá den přijetí úplaty na faktuře (DUZP),
-              proto ho obsluha musí vidět, když se zákazník ptá na datum. %>
-          <% if (order.paid_at) { %>
-          <div style="display:flex;justify-content:space-between;">
-            <dt>Zaplaceno</dt>
-            <dd style="margin:0;"><%= new Date(order.paid_at).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague' }) %></dd>
-          </div>
-          <% } %>
-          <div style="display:flex;justify-content:space-between;">
-            <dt>Vytvořena</dt>
-            <dd style="margin:0;"><%= new Date(order.created_at).toLocaleString('cs-CZ') %></dd>
-          </div>
-          <% if (order.modified_at && order.modified_at !== order.created_at) { %>
-          <div style="display:flex;justify-content:space-between;">
-            <dt>Upravena</dt>
-            <dd style="margin:0;"><%= new Date(order.modified_at).toLocaleString('cs-CZ') %></dd>
-          </div>
-          <% } %>
-          <% if (order.ip_address) { %>
-          <div style="display:flex;justify-content:space-between;">
-            <dt>IP adresa</dt>
-            <dd style="margin:0;font-family:var(--font-mono);font-size:11px;"><%= order.ip_address %></dd>
-          </div>
-          <% } %>
-        </dl>
-      </div>
-    </div>
-
   </div>
+
+  <!-- Platba a doprava -->
+  <div class="card">
+    <div class="card-body">
+      <h2 class="obj-nadpis">Platba a doprava</h2>
+      <dl class="obj-udaje">
+        <dt>Platba</dt>
+        <dd data-stav-platby>
+          <%= order.payment_method %>
+          <% if (stavPlatby) { %><span class="obj-pod"><%= stavPlatby %></span><% } %>
+          <% if (isTransfer && proforma) { %>
+          <span class="obj-pod">Zálohová faktura <a href="/ucetnictvi/vydane-faktury/<%= proforma.id %>" style="color:var(--link);font-weight:500;"><%= proforma.number %></a>
+            <span class="badge badge-<%= tonStavu(proforma.status) %>" style="margin-left:4px;"><%= proforma.status %></span></span>
+          <% } %>
+          <%# Potvrzení přijaté platby zákazníkovi (src/potvrzeni-platby.js). %>
+          <% if (locals.potvrzeniPlatby) { %><p style="font-size:12px;color:var(--ton-<%= potvrzeniPlatby.ton %>-text);margin:8px 0 0;" data-potvrzeni-platby><%= potvrzeniPlatby.text %></p><% } %>
+        </dd>
+
+        <dt>Doprava</dt>
+        <dd><%= order.shipping_method %></dd>
+
+        <% if (order.pickup_point_name) { %>
+        <dt>Výdejní místo</dt>
+        <dd style="font-weight:500;"><%= order.pickup_point_name %>
+          <% if (order.pickup_point_id) { %><br><span style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);font-weight:400;">ID: <%= order.pickup_point_id %></span><% } %>
+        </dd>
+        <% } %>
+
+        <% if (jinyPrijemce || prijemcePletarka) { %>
+        <dt>Příjemce balíku</dt>
+        <dd data-prijemce-baliku><%= jmenoPrijemce || jmenoFakturace %><% if (prijemcePletarka) { %> <span class="sekundarni">(pletařka)</span><% } %>
+          <% if (telefonPrijemce) { %><br><span style="font-size:12.5px;color:var(--text-muted);"><%= telefonPrijemce %></span><% } %>
+        </dd>
+        <% } %>
+
+        <% if (shippingDiffers) { %>
+        <dt>Doručovací adresa</dt>
+        <dd><%= order.shipping_first_name %> <%= order.shipping_last_name %><br><%= order.shipping_address %>, <%= order.shipping_zip %> <%= order.shipping_city %></dd>
+        <% } %>
+
+        <% if (order.tracking_number) { %>
+        <%
+          const trackId = order.tracking_number.replace(/\s+/g, '');
+          const trackingUrl = `https://tracking.packeta.com/cs/${/^[A-Za-z]/.test(trackId) ? trackId : 'Z' + trackId}`;
+        %>
+        <%# Štítek otevírá ikona vpravo nahoře (jen ikonou, požadavek majitele 16. 12. 2026). %>
+        <dt>Číslo zásilky</dt>
+        <dd>
+          <a href="<%= trackingUrl %>" target="_blank" rel="noopener" style="font-family:var(--font-mono);font-weight:600;color:var(--link);text-decoration:none;"><%= order.tracking_number %></a>
+        </dd>
+        <% } %>
+
+        <% if (balik.stav !== 'stitek') { %>
+        <%# Proč balík zatím není a co se s ním stane (táž data jako ikona v záhlaví). %>
+        <dt>Balík</dt>
+        <dd data-balik-stav="<%= balik.stav %>">
+          <%= textBaliku %>
+          <% if (chybaBaliku) { %><br><span style="font-size:12.5px;color:var(--ton-chyba-text);" data-balik-chyba><%= chybaBaliku %></span><% } %>
+        </dd>
+        <% } %>
+
+        <% if (sledovani.stav) { %>
+        <%# Poslední stav, který Zásilkovna hlásila sledování zásilek (src/sledovani-zasilek.js). %>
+        <dt>Zásilkovna</dt>
+        <dd style="color:<%= sledovani.prevzato ? 'var(--ton-ok-text)' : 'inherit' %>;">
+          <%= sledovani.stav %><% if (sledovani.kdy) { %><span style="color:var(--text-muted);"> · <%= sledovani.kdy %></span><% } %>
+        </dd>
+        <% } %>
+
+        <% if (sledovani.vyrizenoAutomaticky || sledovani.ceka) { %>
+        <%# Vyřízení po převzetí zásilky (src/sledovani-zasilek.js): s fakturou jen stav, bez ní faktura a e-mail. %>
+        <dt>Vyřízení</dt>
+        <dd style="line-height:1.5;" data-vyrizeni-sledovani>
+          <% if (sledovani.vyrizenoAutomaticky) { %>
+          Vyřízena automaticky <%= sledovani.vyrizenoAutomaticky %>, když Zásilkovna převzala zásilku.
+          <% } else { %>
+          Jakmile Zásilkovna převezme zásilku od skladu, objednávka se vyřídí sama<%= invoice ? '' : ' a zákazník dostane e-mail s fakturou' %>.
+          Stav můžete přepnout i ručně vpravo nahoře.
+          <% } %>
+        </dd>
+        <% } %>
+
+        <dt>Sklad</dt>
+        <dd style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;" data-sklad-stav="<%= sklad.stav %>">
+          <span style="display:inline-flex;align-items:center;gap:6px;color:<%= sklad.barva %>;">
+            <%- sklad.svg %>
+            <%= sklad.text %>
+          </span>
+          <% if (sklad.upozorneni) { %>
+            <%# Dorazilo uzavřelo vydanou objednávku bez části zboží (problém dodavka-chybi). %>
+            <span style="flex-basis:100%;color:var(--ton-varovani-text);" data-sklad-chybi>⚠ <%= sklad.upozorneni %></span>
+          <% } %>
+          <% if (order.warehouse_sent_at) { %>
+            <form method="post" action="/ucetnictvi/objednavky/<%= order.id %>/sklad" style="display:inline;" data-potvrdit="Objednávka se znovu zařadí do příští expedice. Pokračovat?">
+              <input type="hidden" name="akce" value="zrusit">
+              <button type="submit" class="btn btn-ghost btn-sm">Zrušit označení</button>
+            </form>
+          <% } else if (sklad.odeslat) { %>
+            <%# Jen to, co by šlo i ráno: nezaplacenou objednávku skladu nepošle ani tlačítko. %>
+            <form method="post" action="/ucetnictvi/objednavky/<%= order.id %>/expedice" style="display:inline;"
+                  data-potvrdit="Odešle skladu hned e-mail s touto objednávkou a štítkem Zásilkovny. Pokračovat?"
+                  onsubmit="this.querySelector('button').disabled = true;">
+              <button type="submit" class="btn btn-outline btn-sm" <%= shop.warehouse_email ? '' : 'disabled' %>
+                      title="<%= shop.warehouse_email
+                        ? 'Pošle skladu hned e-mail s touto objednávkou a štítkem na ' + shop.warehouse_email + ', stejně jako automatická expedice (' + kadence.popis + ').'
+                        : 'E-shop nemá vyplněnou adresu skladu – doplňte ji v Nastavení → Eshopy' %>">
+                Odeslat do skladu
+              </button>
+            </form>
+          <% } %>
+        </dd>
+        <% if (nakupy.length) { %>
+        <%# Vydané objednávky zboží, které objednávku pokrývají (expedice do skladu u Toneráčku, migrace 082,
+            Objednat u dodavatele). Výzva k potvrzení dodávky až za odkazy. %>
+        <dt>U dodavatele</dt>
+        <dd data-nakupy-objednavky>
+          <% nakupy.forEach((n, i) => { %><%= i ? ', ' : '' %><% if (n.url) { %><a href="<%= n.url %>"><%= n.cislo %></a><% } else { %><%= n.cislo %><% } %><span style="color:var(--text-muted);"><%= n.firma ? ' · ' + n.firma : '' %> · <%= n.stavText %></span><% }) %>
+          <% if (sklad.vyzva) { %>
+          <div style="margin-top:8px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;" data-vyzva-dorazilo>
+            <span style="color:var(--ton-info-text);"><%= sklad.vyzva.text %></span>
+            <% if (sklad.vyzva.odkaz) { %><a href="<%= sklad.vyzva.odkaz %>" class="btn btn-outline btn-sm" data-dorazilo><%= sklad.vyzva.popisek %></a><% } %>
+          </div>
+          <% } %>
+        </dd>
+        <% } %>
+      </dl>
+    </div>
+  </div>
+
+  <!-- Informace -->
+  <div class="card">
+    <div class="card-body">
+      <h2 class="obj-nadpis" style="margin-bottom:14px;">Informace</h2>
+      <dl style="display:flex;flex-direction:column;gap:8px;font-size:12px;margin:0;color:var(--text-muted);">
+        <% if (cisloFaktury) { %>
+        <div style="display:flex;justify-content:space-between;gap:16px;">
+          <dt>Faktura</dt>
+          <dd style="margin:0;color:var(--text-primary);font-weight:500;"><%= cisloFaktury %></dd>
+        </div>
+        <% } %>
+        <%# Z tohohle okamžiku se počítá den přijetí úplaty na faktuře (DUZP),
+            proto ho obsluha musí vidět, když se zákazník ptá na datum. %>
+        <% if (order.paid_at) { %>
+        <div style="display:flex;justify-content:space-between;gap:16px;">
+          <dt>Zaplaceno</dt>
+          <dd style="margin:0;"><%= casCz(order.paid_at) %></dd>
+        </div>
+        <% } %>
+        <div style="display:flex;justify-content:space-between;gap:16px;">
+          <dt>Vytvořena</dt>
+          <dd style="margin:0;"><%= new Date(order.created_at).toLocaleString('cs-CZ') %></dd>
+        </div>
+        <% if (order.modified_at && order.modified_at !== order.created_at) { %>
+        <div style="display:flex;justify-content:space-between;gap:16px;">
+          <dt>Upravena</dt>
+          <dd style="margin:0;"><%= new Date(order.modified_at).toLocaleString('cs-CZ') %></dd>
+        </div>
+        <% } %>
+        <% if (order.ip_address) { %>
+        <div style="display:flex;justify-content:space-between;gap:16px;">
+          <dt>IP adresa</dt>
+          <dd style="margin:0;font-family:var(--font-mono);font-size:11px;"><%= order.ip_address %></dd>
+        </div>
+        <% } %>
+      </dl>
+    </div>
+  </div>
+
+</div>
+
+<% } else if (tab === 'ekonomika') { %>
+<!-- ══ ZÁLOŽKA: EKONOMIKA ══ -->
+<%- include('../../includes/ekonomika-objednavky', { order, ekonomika, chyba: error }) %>
+
+<% } else if (tab === 'doklady') { %>
+<!-- ══ ZÁLOŽKA: DOKLADY ══ -->
+<div class="obj-mrizka">
+
+  <% if (locals.retez) { %>
+  <!-- Navázané doklady: objednávka z poptávky nebo nabídky (src/navazane-doklady.js) -->
+  <div class="card" id="navazane">
+    <div class="card-body">
+      <h2 class="obj-nadpis">Navázané doklady</h2>
+      <%- include('../../includes/navazane-doklady', { retez }) %>
+    </div>
+  </div>
+  <% } %>
+
+  <!-- Faktura -->
+  <div class="card" style="margin-bottom:0;">
+    <div class="card-body">
+      <h2 class="obj-nadpis" style="margin-bottom:12px;">Faktura</h2>
+
+      <% if (isTransfer && proforma) { %>
+        <div style="margin-bottom:10px;font-size:13px;">
+          <span style="color:var(--text-muted);">Zálohová faktura:</span>
+          <a href="/ucetnictvi/vydane-faktury/<%= proforma.id %>" style="color:var(--link);font-weight:500;"> <%= proforma.number %></a>
+          <span class="badge badge-<%= tonStavu(proforma.status) %>" style="margin-left:6px;"><%= proforma.status %></span>
+        </div>
+        <a href="/ucetnictvi/vydane-faktury/<%= proforma.id %>/pdf" target="_blank" class="btn btn-outline" style="margin-bottom:10px;">📄 Stáhnout zálohovou fakturu</a>
+      <% } %>
+
+      <% if (isTransfer && proformaPaid && order.status !== 'Vyřízena' && !invoice) { %>
+        <% if (locals.zNabidky) { %>
+        <%# Objednávka z nabídky: faktura po zaplacení, src/nabidky-po-zaplaceni.js %>
+        <div class="hlaska hlaska-varovani" style="padding:10px 12px;font-size:12px;margin-bottom:0;" data-faktura-po-zaplaceni>💰 Zálohová faktura je uhrazena, ale konečná faktura zatím nevznikla. Důvod (třeba nižší platba) je v kartě <a href="#navazane" style="color:inherit;">Navázané doklady</a>.</div>
+        <% } else { %>
+        <div class="hlaska hlaska-ok" style="padding:10px 12px;font-size:12px;margin-bottom:0;">💰 Zálohová faktura je uhrazena. Po přepnutí stavu objednávky na <strong>Vyřízena</strong> (vpravo nahoře) se automaticky vystaví a odešle běžná faktura.</div>
+        <% } %>
+      <% } %>
+
+      <% if (isTransfer && !proforma && !invoice && locals.zNabidky) { %>
+        <%# Objednávka z nabídky: zálohovku vystaví (a pošle zákazníkovi) tlačítko v kartě Navázané doklady. %>
+        <p style="font-size:12px;color:var(--text-muted);margin-bottom:0;">Zálohová faktura ještě nebyla vystavena. Vystavte ji v kartě <a href="#navazane" style="color:var(--link);">Navázané doklady</a>, odejde i zákazníkovi.</p>
+      <% } else if (isTransfer && !proforma && !invoice) { %>
+        <!-- Normálně se vystaví automaticky hned při vzniku objednávky – pokud chybí, šlo o chybu (např. PDF/e-mail) -->
+        <p style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">Zálohová faktura ještě nebyla vystavena.</p>
+        <form method="post" action="/ucetnictvi/objednavky/<%= order.id %>/generovat-zalohovou-fakturu">
+          <button type="submit" class="btn btn-primary">Vystavit zálohovou fakturu</button>
+        </form>
+      <% } else if (isTransfer && proforma && !proformaPaid && !invoice) { %>
+        <% if (locals.zNabidky) { %>
+        <p style="font-size:12px;color:var(--text-muted);margin-bottom:0;" data-faktura-po-zaplaceni>Objednávka je ze schválené nabídky: hned po zaplacení zálohové faktury se vystaví a zákazníkovi odešle konečná faktura s datem plnění v den platby. Do skladu objednávka půjde až potom.</p>
+        <% } else { %>
+        <p style="font-size:12px;color:var(--text-muted);margin-bottom:0;">Po přijetí platby (párování s bankovní transakcí) bude možné objednávku vyřídit a vystavit běžnou fakturu.</p>
+        <% } %>
+        <%# Připomínka platby převodem, src/pripominka-platby.js %>
+        <% if (typeof pripominka !== 'undefined' && pripominka) { %>
+        <p style="font-size:12px;color:<%= pripominka.ton === 'neutral' ? 'var(--text-muted)' : `var(--ton-${pripominka.ton}-text)` %>;margin:8px 0 0;" data-pripominka-platby><%= pripominka.text %></p>
+        <% } %>
+      <% } else if (invoice) { %>
+        <div style="margin-bottom:10px;font-size:13px;">
+          <span style="color:var(--text-muted);">Faktura vystavena:</span>
+          <a href="/ucetnictvi/vydane-faktury/<%= invoice.id %>" style="color:var(--link);font-weight:500;"> <%= invoice.number %></a>
+        </div>
+        <a href="/ucetnictvi/vydane-faktury/<%= invoice.id %>/pdf" target="_blank" class="btn btn-outline" style="margin-bottom:6px;">📄 Stáhnout PDF</a>
+      <% } else if (order.status === 'Vyřízena') { %>
+        <%# Vyřízená objednávka bez faktury: faktura se smazala. Vyřízení už neproběhne znovu. %>
+        <p style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">Objednávka je vyřízená, ale faktura k ní není. Nová se zákazníkovi sama nepošle, odeslat ji jde z detailu faktury.</p>
+        <form method="post" action="/ucetnictvi/objednavky/<%= order.id %>/generovat-fakturu">
+          <button type="submit" class="btn btn-primary">Vystavit fakturu</button>
+        </form>
+      <% } else if (sledovani.ceka) { %>
+        <p style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">Faktura se vystaví a odešle zákazníkovi sama, jakmile Zásilkovna převezme zásilku.</p>
+      <% } else if (!isTransfer) { %>
+        <p style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">Faktura se vystaví automaticky po přepnutí stavu objednávky na Vyřízena (vpravo nahoře).</p>
+      <% } %>
+    </div>
+  </div>
+
+</div>
+
+<% } else if (tab === 'poznamka') { %>
+<!-- ══ ZÁLOŽKA: POZNÁMKA ══ -->
+<div class="obj-mrizka">
+  <div class="card">
+    <div class="card-body">
+      <h2 class="obj-nadpis" style="margin-bottom:14px;">Interní poznámka</h2>
+      <form method="post" action="/ucetnictvi/objednavky/<%= order.id %>/poznamka">
+        <textarea name="notes" class="form-control" rows="5" placeholder="Poznámka pro interní potřebu…" aria-label="Interní poznámka" style="margin-bottom:10px;font-size:13px;"><%= order.notes || '' %></textarea>
+        <button type="submit" class="btn btn-outline btn-sm">Uložit poznámku</button>
+      </form>
+    </div>
+  </div>
+</div>
+<% } %>
 </div>
