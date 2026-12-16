@@ -48,7 +48,7 @@ import { brandForShopId } from './brand.js';
 import { PSEUDO_SKU, pozadejEshopOOdpisSkladu } from './expedice.js';
 import { zapisUdalostNabidky } from './nabidky.js';
 import { podZamkemObjednavky, vystavFakturuPoZaplaceni } from './vyrizeni-objednavky.js';
-import { podejBalikyPoZaplaceni } from './balik-po-zaplaceni.js';
+import { podejBalikyNaPozadi, podejBalikyPoZaplaceni } from './balik-po-zaplaceni.js';
 import { potvrdPlatbyBezChyby } from './potvrzeni-platby.js';
 
 const kc = (n) => `${Number(n || 0).toLocaleString('cs-CZ')} Kč`;
@@ -250,34 +250,45 @@ export async function zpracujZaplaceneNabidky(sql, log, {
 }
 
 /**
- * Zrušené párování pohybu se zálohovkou objednávky z nabídky, která ještě
- * nemá konečnou fakturu: když k zálohovce nezůstal spárovaný žádný pohyb,
- * vrátí ji na Nezaplacena. Jinak by ji automat bral jako ruční úhradu celé
- * částky (pokrytiZalohove) a vystavil fakturu, kterou nikdo nezaplatil.
- * Ostatních dokladů se netýká, zrušení párování u nich stav nemění. Pod
- * zámkem objednávky, takže se nepotká s vystavováním faktury. Vrací true,
- * když zálohovku vrátil; chyba jde jen do logu.
+ * Zrušené párování pohybu se zálohovkou objednávky (rozhodnutí majitele
+ * 16. 12. 2026): když k zálohovce nezůstal spárovaný žádný pohyb a objednávka
+ * ještě nemá konečnou fakturu (vydanou, ne stornovanou), vrátí ji na
+ * Nezaplacena. Zaplacená zálohovka bez pohybu by jinak platila jako ruční
+ * úhrada celé částky (pokrytiZalohove): automat po zaplacení by podal
+ * balík, expedice ji poslala do skladu a u objednávky z nabídky by vznikla
+ * faktura, kterou nikdo nezaplatil. U objednávky ze schválené nabídky platí
+ * dál i zaplaceno_at (konečná faktura z ní ještě nevznikla) a vrácení se
+ * zapíše do její historie. Zálohovky bez objednávky (B2B) a ostatní doklady
+ * zrušení párování nemění. Pod zámkem objednávky, takže se nepotká
+ * s vystavováním faktury ani vyřízením. Vrací true, když zálohovku vrátil;
+ * chyba jde jen do logu.
  */
 export async function poZruseniParovani(sql, log, invoiceId, { uzivatelId = null } = {}) {
   try {
     const [z] = await sql`
-      SELECT i.id, i.number, i.order_id, n.id AS nabidka_id
-        FROM accounting_invoices i JOIN nabidky n ON n.shop_order_id = i.order_id
-       WHERE i.id = ${invoiceId} AND i.type = 'proforma' AND i.status = 'Zaplacena'
-         AND n.stav = 'schvalena' AND n.zaplaceno_at IS NULL`;
+      SELECT i.id, i.number, i.order_id
+        FROM accounting_invoices i
+       WHERE i.id = ${invoiceId} AND i.type = 'proforma' AND i.status = 'Zaplacena' AND i.order_id IS NOT NULL`;
     if (!z) return false;
     return await podZamkemObjednavky(sql, z.order_id, async (tx) => {
-      const [n] = await tx`SELECT zaplaceno_at FROM nabidky WHERE id = ${z.nabidka_id}`;
-      if (!n || n.zaplaceno_at) return false;
+      const [n] = await tx`SELECT id, stav, zaplaceno_at FROM nabidky WHERE shop_order_id = ${z.order_id} LIMIT 1`;
+      if (n && (n.stav !== 'schvalena' || n.zaplaceno_at)) return false;
+      const [faktura] = await tx`
+        SELECT 1 FROM accounting_invoices
+         WHERE order_id = ${z.order_id} AND type = 'issued' AND status <> 'Storno' LIMIT 1`;
+      if (faktura) return false;
       const [zbyva] = await tx`SELECT 1 FROM accounting_bank_transactions WHERE matched_invoice_id = ${z.id} LIMIT 1`;
       if (zbyva) return false;
       const zmena = await tx`
         UPDATE accounting_invoices SET status = 'Nezaplacena', paid_date = NULL, bank_transaction_id = NULL, modified_at = NOW()
          WHERE id = ${z.id} AND status = 'Zaplacena'`;
       if (!zmena.count) return false;
-      await zapisUdalostNabidky(tx, z.nabidka_id, 'platba',
-        `Párování platby se zálohovou fakturou ${z.number} bylo zrušeno a jiná platba k ní spárovaná není: zálohová faktura je zase nezaplacená.`,
-        { proformaId: z.id, zrusenoParovani: true }, uzivatelId);
+      if (n) {
+        await zapisUdalostNabidky(tx, n.id, 'platba',
+          `Párování platby se zálohovou fakturou ${z.number} bylo zrušeno a jiná platba k ní spárovaná není: zálohová faktura je zase nezaplacená.`,
+          { proformaId: z.id, zrusenoParovani: true }, uzivatelId);
+      }
+      log?.info?.({ invoiceId: z.id, orderId: z.order_id, nabidka: n?.id ?? null }, 'Zálohovka po zrušení párování zase nezaplacená');
       return true;
     });
   } catch (err) {
@@ -289,9 +300,10 @@ export async function poZruseniParovani(sql, log, invoiceId, { uzivatelId = null
 /**
  * Bezpečné volání z míst, kde zálohovka mohla zaplacenou právě stát
  * (párování, ruční stav, stažení z banky): chyba jde jen do logu. Vrací pole
- * faktur ze zpracujZaplaceneNabidky. Další kroky: potvrzení platby
- * (`odeslatPotvrzeni` podstrčí odeslání v testech) a balík po zaplacení
- * (balikyPoZaplaceni, volby `baliky`, `pozadejBalik` viz tam).
+ * faktur ze zpracujZaplaceneNabidky. Další kroky: potvrzení platby (s `now`
+ * volajícího, `odeslatPotvrzeni` podstrčí odeslání v testech) a balík po
+ * zaplacení (balikyPoZaplaceni, volby `baliky`, `nowBaliku`, `pozadejBalik`
+ * viz tam; `now` balík nebere).
  */
 export async function poZaplaceniBezChyby(sql, log, opts = {}) {
   let faktury = [];
@@ -316,17 +328,21 @@ export async function poZaplaceniBezChyby(sql, log, opts = {}) {
 /**
  * Balík Zásilkovny po zaplacení převodem (src/balik-po-zaplaceni.js), až po
  * faktuře: zaplaceno_at z ní pouští balík objednávky z nabídky. Samostatný
- * krok, chyba jde jen do logu. S `baliky: 'na-pozadi'` (webhook banky) se
- * na web e-shopu nečeká. `pozadejBalik` a `znacka` jdou podstrčit v testech.
+ * krok, chyba jde jen do logu. S `baliky: 'na-pozadi'` (webhook banky,
+ * tlačítko Stáhnout z Fio) se na web e-shopu nečeká a naráz běží jen jeden
+ * takový běh (podejBalikyNaPozadi). `now` stažení z Fio sem nejde: pokus
+ * o balík nese skutečný čas žádosti, jinak by se zkrátila 5minutová ochrana
+ * po žádosti bez odpovědi (testy mají `nowBaliku`). `pozadejBalik`
+ * a `znacka` jdou podstrčit v testech.
  */
 async function balikyPoZaplaceni(sql, log, opts) {
   const chyba = (err) => log?.error?.({ err, orderId: opts.orderId ?? null }, 'Balík po zaplacení selhal');
+  const volby = {
+    orderId: opts.orderId ?? null, now: opts.nowBaliku, notify: opts.notify, pozadej: opts.pozadejBalik, znacka: opts.znacka,
+  };
   try {
-    const beh = podejBalikyPoZaplaceni(sql, log, {
-      orderId: opts.orderId ?? null, now: opts.now, notify: opts.notify, pozadej: opts.pozadejBalik, znacka: opts.znacka,
-    });
-    if (opts.baliky === 'na-pozadi') beh.catch(chyba);
-    else await beh;
+    if (opts.baliky === 'na-pozadi') podejBalikyNaPozadi(sql, log, volby).catch(chyba);
+    else await podejBalikyPoZaplaceni(sql, log, volby);
   } catch (err) {
     chyba(err);
   }

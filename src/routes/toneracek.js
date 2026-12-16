@@ -7,7 +7,7 @@ import { fetchPacketLabelPdf, fetchPacketsLabelsPdf, jePrevzataDopravcem, popisS
 import { SLEDOVAT_DNI } from '../sledovani-zasilek.js';
 import { popisPripominky } from '../pripominka-platby.js';
 import {
-  DUVODY_POZASTAVENI, ExpediceBeziError, kadenceEshopu, najdiObjednavkyKExpedici, normalizujCisloZasilky,
+  DUVODY_POZASTAVENI, ExpediceBeziError, duvodZadrzeni, kadenceEshopu, najdiObjednavkyKExpedici, normalizujCisloZasilky,
   objednavkySeStavemSkladu, objednavkyVsechEshopuSeStavemSkladu, popisKadence, prazskyCas, pristiExpedice,
   spustExpedici, stavSkladuPoZmene, zalozBeh,
 } from '../expedice.js';
@@ -1022,6 +1022,15 @@ export default async function toneracekRoutes(fastify) {
       ORDER BY x.created_at DESC, x.id DESC
       LIMIT ${strany.naStranku} OFFSET ${strany.offset}
     `;
+    // Text důvodu zadržení podle posledního podání balíku (duvodZadrzeni):
+    // po nejistém výsledku jiný než u ostatních nepodaných, jako na detailu.
+    const nepodane = orders
+      .filter(o => o.warehouse_hold_reason === 'balik-nepodan' && !normalizujCisloZasilky(o.tracking_number))
+      .map(o => o.id);
+    const kodyBaliku = new Map(nepodane.length
+      ? (await sql`SELECT order_id, kod FROM podani_baliku WHERE order_id = ANY(${nepodane})`).map(b => [b.order_id, b.kod])
+      : []);
+    for (const o of orders) o.duvod_skladu = duvodZadrzeni(o.warehouse_hold_reason, kodyBaliku.get(o.id) ?? '');
 
     // Počty pro chipy i dlaždice jedním průchodem po e-shopech. Chipy se
     // počítají nad celým výběrem (e-shop, nebo všechny), ne nad vyfiltrovaným –
@@ -1191,6 +1200,10 @@ export default async function toneracekRoutes(fastify) {
       ? hlaskaBaliku(String(request.query.balik), { cislo: order.tracking_number, chyba: balik.posledni?.chyba, order })
       : null;
     if (balikHlaska && balik.stav === 'stitek' && balikHlaska.ton !== 'ok') balikHlaska = null;
+    // Text důvodu zadržení (řádek Sklad a hláška expedice, textDuvoduSkladu
+    // v src/stav-skladu.js) jako v seznamu: po nejistém výsledku balíku jiný
+    // než u ostatních nepodaných (duvodZadrzeni; s číslem zásilky kód '').
+    order.duvod_skladu = duvodZadrzeni(order.warehouse_hold_reason, balik.posledni?.kod ?? '');
 
     // Ekonomika se počítá jen na své záložce, potvrzení platby jen na
     // Základních informacích (src/potvrzeni-platby.js, migrace 094).
@@ -1328,9 +1341,14 @@ export default async function toneracekRoutes(fastify) {
     // (src/sledovani-zasilek.js). Společný kód i zámek proti dvojí faktuře
     // jsou v src/vyrizeni-objednavky.js.
     if (status === VYRIZENA) {
-      const { vysledek } = await vyridObjednavku(sql, fastify.log, order.id);
+      const { vysledek, balik } = await vyridObjednavku(sql, fastify.log, order.id);
       if (vysledek === 'proforma-nezaplacena') {
         return reply.redirect(adresaObjednavky(order.id, tab, 'error=proforma-nezaplacena'));
+      }
+      // Po nejistém výsledku balíku vyřízení balík nežádalo (podá ho jen
+      // ikona): hláška řekne, proč e-mail s fakturou odešel bez čísla zásilky.
+      if (vysledek === 'vyrizena' && balik?.kod === 'nejiste') {
+        return reply.redirect(adresaObjednavky(order.id, tab, 'balik=vyrizena-nejiste'));
       }
     } else {
       await sql`UPDATE shop_orders SET status = ${status}, modified_at = NOW() WHERE id = ${order.id}`;

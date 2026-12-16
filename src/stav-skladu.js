@@ -16,7 +16,8 @@
 //                zboží (Rozpracovaná, Objednaná), čeká na zboží od dodavatele
 //   naskladneno  e-shop bez skladu: vydaná objednávka je Dodaná, odeslat zákazníkovi
 //   ceka         zaplaceno, čeká na expedici do skladu (automat nebo ručně)
-//   blokovano    expedice objednávku zadržela (warehouse_hold_reason)
+//   blokovano    expedice objednávku zadržela (warehouse_hold_reason; text
+//                důvodu podle duvod_skladu, viz textDuvoduSkladu)
 //   odeslano     sklad objednávku dostal (warehouse_sent_at)
 //   vyrizeno     e-shop bez skladu: objednávka je Vyřízená
 //   neplati      do skladu nepatří: nezaplacená, stornovaná, bez zboží,
@@ -103,6 +104,18 @@ export function lzeOdeslatDoSkladu(stav) {
 }
 
 /**
+ * Text důvodu zadržení (Nešlo do skladu) pro seznam i detail. Klíč textu
+ * v `duvody` (DUVODY_POZASTAVENI) je `duvod_skladu`, když ho routa doplnila
+ * (duvodZadrzeni v src/expedice.js: po nejistém výsledku podání balíku
+ * 'balik-nepotvrzen', v databázi dál 'balik-nepodan'), jinak
+ * `warehouse_hold_reason`. Neznámý klíč se ukáže tak, jak je v databázi.
+ */
+export function textDuvoduSkladu(o, duvody = {}) {
+  const klic = o?.duvod_skladu || o?.warehouse_hold_reason;
+  return (klic && Object.hasOwn(duvody, klic) ? duvody[klic] : '') || o?.warehouse_hold_reason || '';
+}
+
+/**
  * Začátek textu stavu K objednání u dodavatele: dobírka do něj jde
  * nezaplacená (podminka v src/expedice.js ji bere jako připravenou),
  * zákazník platí až při převzetí.
@@ -112,7 +125,8 @@ const zacatekKObjednani = (o) => (o?.payment_method === 'Dobírka' ? 'Dobírka' 
 /**
  * Tooltip sloupce Sklad v seznamu. `eshop` je e-shop objednávky s kadencí
  * pro UI (`kadence.pristi`) a `warehouse_dispatch_since`, `duvody` texty
- * důvodů zadržení (DUVODY_POZASTAVENI ze src/expedice.js).
+ * důvodů zadržení (DUVODY_POZASTAVENI ze src/expedice.js), klíč textu
+ * `o.duvod_skladu` (textDuvoduSkladu).
  */
 export function popisSkladuSeznam(o, { eshop = null, duvody = {} } = {}) {
   switch (o.sklad_stav) {
@@ -120,7 +134,7 @@ export function popisSkladuSeznam(o, { eshop = null, duvody = {} } = {}) {
       return 'Odesláno do skladu ' + new Date(o.warehouse_sent_at).toLocaleString('cs-CZ')
         + (o.warehouse_dispatch_id && o.sklad_beh !== 'rucni' ? ' (automatická expedice)' : ' (ručně)');
     case 'blokovano':
-      return 'Nešlo do skladu: ' + (duvody[o.warehouse_hold_reason] || o.warehouse_hold_reason);
+      return 'Nešlo do skladu: ' + textDuvoduSkladu(o, duvody);
     case 'ceka': {
       const pristi = eshop?.kadence?.pristi;
       return (pristi ? 'Zaplaceno – půjde do skladu v příští expedici (' + pristi + ')'
@@ -173,7 +187,8 @@ export function popisDlazdiceSkladu(souhrn = {}) {
 /**
  * Řádek Sklad na detailu objednávky.
  *
- *   order          řádek s `sklad_stav` a `bez_zbozi` (objednavkySeStavemSkladu)
+ *   order          řádek s `sklad_stav` a `bez_zbozi` (objednavkySeStavemSkladu),
+ *                  případně s `duvod_skladu` (textDuvoduSkladu)
  *   nakupy         vydané objednávky zboží k objednávce (nakupyKObjednavce
  *                  v src/nakupni-doklady.js: cislo, stav, stavText, otevrena,
  *                  fakturaId, fakturaCislo, cekaNaDorazilo)
@@ -202,7 +217,7 @@ export function popisSkladuDetail(order, {
         + (order.warehouse_dispatch_id && !rucneOdeslano ? ' automatickou expedicí' : (sentBy ? ' ručně – ' + sentBy : ' ručně'));
       break;
     case 'blokovano':
-      text = 'Nešlo do skladu: ' + (duvody[order.warehouse_hold_reason] || order.warehouse_hold_reason);
+      text = 'Nešlo do skladu: ' + textDuvoduSkladu(order, duvody);
       break;
     case 'ceka':
       text = (kadence?.pristi ? 'Čeká na příští expedici (' + kadence.pristi + ')' : 'Čeká na ruční odeslání – automat neposílá')

@@ -36,7 +36,8 @@ test('jediná nová tabulka podani_baliku s kaskádou a bez id', () => {
   assert.match(tabulka, /order_id TEXT PRIMARY KEY REFERENCES shop_orders\(id\) ON DELETE CASCADE/);
   assert.match(tabulka, /uzivatel_id INT REFERENCES users\(id\) ON DELETE SET NULL/);
   assert.match(tabulka, /pokusu SMALLINT NOT NULL DEFAULT 0/);
-  for (const kod of ['bez-odpovedi', 'chyba-webu', 'odmitnuto', 'nastaveni', 'bez-vydejniho-mista', 'bez-emailu']) {
+  // nejiste: web vrátil 502 „Balík se nepodařilo podat“, zásilka mohla vzniknout (automat ho neopakuje).
+  for (const kod of ['bez-odpovedi', 'chyba-webu', 'nejiste', 'odmitnuto', 'nastaveni', 'bez-vydejniho-mista', 'bez-emailu']) {
     assert.ok(tabulka.includes(`'${kod}'`), `kód ${kod} v CHECKu`);
   }
   assert.doesNotMatch(tabulka, /(^|[(,])\s*id\s/, 'bez vlastního id (test/public-id.test.js)');
@@ -106,7 +107,7 @@ test('databáze: CHECKy, řádek na objednávku, kaskády, zapnutí e-shopů a o
     assert.equal(await pokus(tx, (sp) => sp`UPDATE podani_baliku SET chyba = ${'x'.repeat(501)} WHERE order_id = ${`${r}o`}`), '23514', 'chyba nejvýš 500 znaků');
     assert.equal(await pokus(tx, (sp) => sp`UPDATE podani_baliku SET pokusu = -1 WHERE order_id = ${`${r}o`}`), '23514', 'pokusy nezáporné');
     assert.equal(await pokus(tx, (sp) => sp`INSERT INTO podani_baliku (order_id) VALUES (${`${r}neni`})`), '23503', 'jen k existující objednávce');
-    for (const kod of ['', 'bez-odpovedi', 'chyba-webu', 'odmitnuto', 'nastaveni', 'bez-vydejniho-mista', 'bez-emailu']) {
+    for (const kod of ['', 'bez-odpovedi', 'chyba-webu', 'nejiste', 'odmitnuto', 'nastaveni', 'bez-vydejniho-mista', 'bez-emailu']) {
       assert.equal(await pokus(tx, (sp) => sp`UPDATE podani_baliku SET kod = ${kod} WHERE order_id = ${`${r}o`}`), 'projde', kod);
     }
 

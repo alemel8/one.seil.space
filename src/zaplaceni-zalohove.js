@@ -1,9 +1,9 @@
 // Zaplacení zálohové faktury objednávky: kdy ho One SEIL zapsal a kolik
-// z ní platby pokryly. Sdílí ho potvrzení platby zákazníkovi
-// (src/potvrzeni-platby.js), balík po zaplacení (src/balik-po-zaplaceni.js)
-// i faktura po zaplacení u nabídek (src/vyrizeni-objednavky.js). Modul nesmí
-// importovat nic z One SEIL: volá ho háček po zaplacení i vyřízení objednávky
-// a cyklus importů by se snadno uzavřel.
+// z ní platby pokryly. Sdílejí ho automatiky po zaplacení zálohovky (třeba
+// balík po zaplacení v src/balik-po-zaplaceni.js) i faktura po zaplacení
+// u nabídek (src/vyrizeni-objednavky.js). Modul nesmí importovat nic z One
+// SEIL: volá ho háček po zaplacení i vyřízení objednávky a cyklus importů by
+// se snadno uzavřel.
 
 /**
  * SQL výraz s okamžikem, kdy One SEIL zálohovku uznal za zaplacenou;
@@ -14,10 +14,13 @@
  * modified_at. Zálohovka se spárovaným příjmem se tedy řídí posledním
  * spárováním, bez něj posledním zápisem dokladu.
  *
- * Automatiky po zaplacení (potvrzení platby, balík) se tím omezují na platby
- * zapsané po zapnutí přepínače e-shopu. Den platby (paid_date, den pohybu na
- * účtu) si navíc každá hlídá oknem „ne starší než N dní“, aby dodatečně
- * spárovaná nebo importovaná stará platba nic nespustila.
+ * Automatiky po zaplacení se tím omezují na platby zapsané po zapnutí
+ * přepínače e-shopu. Den platby (paid_date, den pohybu na účtu) si navíc
+ * každá hlídá oknem „ne starší než N dní“, aby dodatečně spárovaná nebo
+ * importovaná stará platba nic nespustila. modified_at přepíše i zápis, který
+ * s platbou nesouvisí (úprava, odeslání e-mailem); balík po zaplacení proto
+ * bez spárovaného příjmu bere zápis jen u platby ze dne zapnutí a pozdější
+ * (kandidatAutomatuSql v src/balik-po-zaplaceni.js).
  */
 export function okamzikZaplaceniSql(sql, alias = 'i') {
   const z = sql(alias);
@@ -33,9 +36,10 @@ export function okamzikZaplaceniSql(sql, alias = 'i') {
  * Doplatek spárovaný ručně se tak započítá. Zálohovka Zaplacena bez jediného
  * spárovaného pohybu (ruční stav) je rozhodnutí obsluhy a bere se jako celá
  * částka; omylem spárovaný odchozí pohyb to není (počítá se do pohybů, ne do
- * součtu). Zrušené párování zálohovku vrací na Nezaplacena
- * (poZruseniParovani v src/nabidky-po-zaplaceni.js). Rozdíl do 1 Kč (1 jednotky
- * měny) je pokrytý.
+ * součtu). Zrušené párování zálohovku objednávky bez jiného spárovaného
+ * pohybu a bez konečné faktury vrací na Nezaplacena (poZruseniParovani
+ * v src/nabidky-po-zaplaceni.js), takže se z něj ruční úhrada nestane.
+ * Rozdíl do 1 Kč (1 jednotky měny) je pokrytý.
  *
  * `proforma` potřebuje id, total_amount a currency.
  */

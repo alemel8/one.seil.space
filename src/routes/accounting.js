@@ -97,7 +97,9 @@ export default async function accountingRoutes(fastify) {
   fastify.post('/ucetnictvi/banka/fio', async (request, reply) => {
     if (!tokenyFio().length) return reply.redirect('/ucetnictvi/banka');
     // dodatecne: starší pohyby, ke kterým faktura přišla až po platbě (sparujNezlikvidovane).
-    const { bezi, vysledky, dodatecne = 0 } = await stahniZFio(sql, { log: request.log });
+    // Balík po zaplacení na pozadí jako u webhooku banky: s pomalým webem
+    // e-shopu by požadavek čekal minuty a Cloudflare ho po 100 s utne.
+    const { bezi, vysledky, dodatecne = 0 } = await stahniZFio(sql, { log: request.log, poZaplaceni: { baliky: 'na-pozadi' } });
     let stav = 'ok', nove = 0, sparovano = 0;
     if (bezi || vysledky.some(v => v.preskoceno || v.prechodna)) stav = 'pockat';
     if (vysledky.some(v => v.chyba && !v.prechodna)) stav = 'chyba';
@@ -222,7 +224,7 @@ export default async function accountingRoutes(fastify) {
     const { imported, skipped, matched } = await ulozPohyby(sql, { bankAccountId, pohyby });
     // Zaplacené zálohovky objednávek z nabídek: konečná faktura (po commitu
     // párování). Balík Zásilkovny po zaplacení na pozadí: odpověď banky
-    // nečeká na web e-shopu.
+    // nečeká na web e-shopu a dávka webhooků pustí jen jeden běh naráz.
     if (matched) {
       const { poZaplaceniBezChyby } = await import('../nabidky-po-zaplaceni.js');
       await poZaplaceniBezChyby(sql, request.log, { baliky: 'na-pozadi' });
@@ -248,8 +250,9 @@ export default async function accountingRoutes(fastify) {
       SET matched_invoice_id = NULL, matched_receipt_id = NULL, matched_at = NULL, matched_by = NULL
       WHERE id = ${request.params.id}
     `;
-    // Zálohovka objednávky z nabídky bez spárované platby se vrací na
-    // Nezaplacena, jinak by z ní automat vystavil fakturu jako z ruční úhrady.
+    // Zálohovka objednávky bez spárované platby a bez konečné faktury se vrací
+    // na Nezaplacena (poZruseniParovani): jinak by platila jako ruční úhrada,
+    // automat by podal balík a u nabídky vystavil fakturu bez peněz.
     if (tx?.matched_invoice_id) {
       const { poZruseniParovani } = await import('../nabidky-po-zaplaceni.js');
       await poZruseniParovani(sql, request.log, tx.matched_invoice_id, { uzivatelId: request.user.id });

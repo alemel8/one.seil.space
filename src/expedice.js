@@ -5,7 +5,8 @@
  * se všemi zaplacenými objednávkami, které ještě nedostal, a se štítky
  * Zásilkovny v příloze. Dny a čas má každý e-shop vlastní
  * (`shops.warehouse_dispatch_days`, `warehouse_dispatch_time`, migrace 056):
- * Toneráček ve všední dny v 6:00, Dílna Vlněnka ve středu a v neděli v 19:00.
+ * Toneráček ve všední dny v 6:00; Dílna Vlněnka expedici do skladu nemá
+ * (balík u převodu jí vzniká po zaplacení, src/balik-po-zaplaceni.js).
  * Co přijde po posledním odeslání, čeká na další den expedice.
  *
  * ## Pořadí zápisů se nesmí měnit
@@ -100,12 +101,18 @@ export const TRVALE_HTTP = Object.freeze([400, 401, 403, 404, 422]);
  */
 const VYCHOZI_ESHOP = 'toneracek';
 
-/** Co se stalo, řečí obsluhy. Používá UI i push. */
+/**
+ * Co se stalo, řečí obsluhy. Používá UI i push. Klíče jsou hodnoty
+ * shop_orders.warehouse_hold_reason (CHECK migrace 037) a navíc
+ * 'balik-nepotvrzen', jen text: duvodZadrzeni.
+ */
 export const DUVODY_POZASTAVENI = {
   // Každá objednávka jde dopravcem (Zásilkovna), osobní odběr e-shop nemá –
   // chybějící výdejní místo je chyba v datech, ne druh doručení.
   'bez-vydejniho-mista': 'objednávka nemá výdejní místo Zásilkovny, balík nelze podat – zkontrolujte objednávku v e-shopu',
   'balik-nepodan': 'e-shop balík nepodal (Zásilkovna nebo e-shop neodpověděl), zkusí se znovu',
+  // Nejistý výsledek podání (podani_baliku.kod 'nejiste', src/balik-po-zaplaceni.js).
+  'balik-nepotvrzen': 'web e-shopu balík nepotvrdil a zásilka mohla v Zásilkovně vzniknout: automat, vyřízení ani ranní expedice balík samy znovu nepodají – zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte ji ikonou na detailu objednávky; když vznikla, odešlete ji ze Zásilkovny a objednávku vyřiďte (e-mail s fakturou odejde bez čísla zásilky)',
   'stitek-nestazen': 'štítek se nepodařilo stáhnout ze Zásilkovny, zkusí se znovu',
   'neplatne-cislo-zasilky': 'číslo zásilky není platné číslo Zásilkovny',
 };
@@ -113,9 +120,21 @@ export const DUVODY_POZASTAVENI = {
 const DUVODY_KRATCE = {
   'bez-vydejniho-mista': 'bez výdejního místa',
   'balik-nepodan': 'balík se nepodal',
+  'balik-nepotvrzen': 'balík nepotvrzený, zkontrolujte Zásilkovnu',
   'stitek-nestazen': 'štítek se nestáhl',
   'neplatne-cislo-zasilky': 'neplatné číslo zásilky',
 };
+
+/**
+ * Klíč textu v DUVODY_POZASTAVENI pro zadrženou objednávku. Po nejistém
+ * výsledku podání (`kodBaliku` = podani_baliku.kod 'nejiste', bez čísla
+ * zásilky) zůstává v databázi 'balik-nepodan': warehouse_hold_reason hlídá
+ * CHECK a weby e-shopů ho čtou v objednávce (o.*), nová hodnota by změnila
+ * odpověď API. Obsluha ale dostane text, že balík podá jen ikona.
+ */
+export function duvodZadrzeni(reason, kodBaliku = '') {
+  return reason === 'balik-nepodan' && kodBaliku === 'nejiste' ? 'balik-nepotvrzen' : reason;
+}
 
 // ── Čisté funkce (bez databáze, testovatelné) ─────────────────
 
@@ -712,18 +731,26 @@ export async function pozadejEshopOPodaniBaliku(log, brand, order, { fetchImpl =
  *
  * Zaplaceno se pozná jako v podmínce expedice: převod se zaplacenou
  * zálohovkou (objednávka z nabídky navíc se zaplaceno_at, jinak platby
- * zálohovku nepokryly), karta ve stavu Zaplaceno nebo Vyřízena, dobírka
- * vždy. Číslo zásilky si hlídá volající.
+ * zálohovku nepokryly), karta ve stavu Zaplaceno nebo Vyřízena nebo
+ * s paid_at (platbu ohlásil web ze Stripe, obsluha mohla stav přepsat na
+ * Přijata), dobírka vždy. Číslo zásilky si hlídá volající.
+ *
+ * `vyrizeni`: ruční vyřízení je výslovné potvrzení obsluhy, takže u karty
+ * překážka 'nezaplaceno' neplatí (třeba Stripe webhook nedošel). Hned po
+ * vyřízení má objednávka stav Vyřízena a balík by pustila ikona i expedice.
+ * Převod hlídá vyřízení samo přes zálohovku.
  */
-export function prekazkaBalikuSql(sql) {
+export function prekazkaBalikuSql(sql, { vyrizeni = false } = {}) {
+  const kartaPriVyrizeni = () => (vyrizeni ? sql`o.payment_method = 'Platba kartou'` : sql`FALSE`);
   return sql`(CASE
       WHEN o.status = 'Stornována' THEN 'storno'
-      WHEN o.status IN ('Čeká na platbu', 'Platba se nezdařila') THEN 'nezaplaceno'
+      WHEN o.status IN ('Čeká na platbu', 'Platba se nezdařila') AND NOT ${kartaPriVyrizeni()} THEN 'nezaplaceno'
       WHEN ${bezZboziSql(sql)} THEN 'bez-zbozi'
       WHEN o.payment_method = 'Bankovní převod' AND p.status IS DISTINCT FROM 'Zaplacena' THEN 'nezaplaceno'
       WHEN o.payment_method = 'Bankovní převod'
        AND EXISTS (SELECT 1 FROM nabidky n WHERE n.shop_order_id = o.id AND n.zaplaceno_at IS NULL) THEN 'nedoplaceno'
-      WHEN o.payment_method = 'Platba kartou' AND o.status NOT IN ('Zaplaceno', 'Vyřízena') THEN 'nezaplaceno'
+      WHEN o.payment_method = 'Platba kartou' AND o.status NOT IN ('Zaplaceno', 'Vyřízena') AND o.paid_at IS NULL
+       AND NOT ${kartaPriVyrizeni()} THEN 'nezaplaceno'
       WHEN o.payment_method NOT IN ('Bankovní převod', 'Platba kartou', 'Dobírka') THEN 'neznama-platba'
       WHEN btrim(o.pickup_point_id) = '' THEN 'bez-vydejniho-mista'
       WHEN btrim(o.email) = '' THEN 'bez-emailu'
@@ -893,6 +920,7 @@ async function zacatekObdobi(sql, shop, dispatch) {
 /**
  * Push o objednávkách, které skladu nešly. Dedupe na sedm dní podle
  * objednávky – objednávka bez výdejního místa by jinak bzučela každé ráno.
+ * Text podle `duvod` položky, jinak podle `reason` (duvodNepodanehoBaliku).
  */
 async function oznamPozastavene(sql, pozastavene, log, shop) {
   const nove = [];
@@ -906,16 +934,17 @@ async function oznamPozastavene(sql, pozastavene, log, shop) {
     if (uz) continue;
 
     nove.push(polozka);
+    const duvod = polozka.duvod ?? polozka.reason;
     await sql`
       INSERT INTO notification_log (event_type, event_key, message)
       VALUES ('expedice_blokovana', ${String(polozka.order.id)},
-              ${`#${polozka.order.order_number}: ${DUVODY_POZASTAVENI[polozka.reason] ?? polozka.reason}`})`;
+              ${`#${polozka.order.order_number}: ${DUVODY_POZASTAVENI[duvod] ?? duvod}`})`;
   }
 
   if (!nove.length) return;
 
   const vypis = nove.slice(0, 5)
-    .map(p => `#${p.order.order_number} – ${DUVODY_KRATCE[p.reason] ?? p.reason}`)
+    .map(p => `#${p.order.order_number} – ${DUVODY_KRATCE[p.duvod ?? p.reason] ?? p.reason}`)
     .join('; ');
 
   // U Toneráčku beze změny; u dalších e-shopů jméno v titulku a odkaz na
@@ -1008,8 +1037,8 @@ async function provedExpedici(sql, log, { shop, dispatch, stahniStitek = fetchPa
       }
       // Přes podejBalik jako automat po zaplacení a ikona na detailu: zámek
       // objednávky, záznam pokusu a číslo zásilky přečtené znovu po
-      // odpovědi webu. Dynamický import: balik-po-zaplaceni.js importuje
-      // tenhle soubor.
+      // odpovědi webu; po nejistém výsledku web nevolá (podá jen ikona).
+      // Dynamický import: balik-po-zaplaceni.js importuje tenhle soubor.
       const { podejBalik } = await import('./balik-po-zaplaceni.js');
       const vysledek = await podejBalik(sql, log, order.id, { zdroj: 'expedice', cekat: true, znacka: async () => brand });
 
@@ -1127,15 +1156,21 @@ async function provedExpedici(sql, log, { shop, dispatch, stahniStitek = fetchPa
 /**
  * Výsledek podejBalik → důvod zadržení, jak ho expedice dávala dřív: chybějící
  * výdejní místo a neplatné číslo jsou trvalé, balík odmítnutý webem
- * (TRVALE_HTTP) taky, ostatní (web dole, bez odpovědi, chybí tajemství
- * nebo adresa, žádost právě běží) se zkusí v dalším běhu. Bez e-mailu
- * zákazníka web odpovídal 400, teď se nevolá vůbec, důvod je tentýž.
+ * (TRVALE_HTTP) taky, ostatní (web dole, bez odpovědi, chybí tajemství nebo
+ * adresa, žádost právě běží) se zkusí v dalším běhu. Bez e-mailu zákazníka
+ * web odpovídal 400, teď se nevolá vůbec, důvod je tentýž.
+ *
+ * Nejistý výsledek (kód 'nejiste', v tomhle běhu i dřív) je trvalý
+ * (rozhodnutí majitele 16. 12. 2026): zásilka mohla vzniknout a znovu ji
+ * podá jen ikona na detailu, expedici podejBalik web nezavolá. V databázi
+ * 'balik-nepodan', `duvod` je klíč textu pro obsluhu (duvodZadrzeni).
  */
 function duvodNepodanehoBaliku(vysledek) {
   if (vysledek.prekazka === 'bez-vydejniho-mista') return { reason: 'bez-vydejniho-mista', prechodne: false };
   if (vysledek.prekazka === 'neplatne-cislo') return { reason: 'neplatne-cislo-zasilky', prechodne: false };
   if (vysledek.prekazka === 'bez-emailu') return { reason: 'balik-nepodan', prechodne: false };
   if (vysledek.vysledek === 'chyba' && vysledek.kod === 'odmitnuto') return { reason: 'balik-nepodan', prechodne: false };
+  if (vysledek.kod === 'nejiste') return { reason: 'balik-nepodan', duvod: duvodZadrzeni('balik-nepodan', 'nejiste'), prechodne: false };
   return { reason: 'balik-nepodan', prechodne: true };
 }
 

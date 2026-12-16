@@ -1,7 +1,9 @@
 <%
   // ── Sloupec „Sklad" ───────────────────────────────────────────
   // Ikony, barvy, tooltipy (nativní title=), čipy, volby filtru a značky
-  // dlaždic stavů skladu jsou v src/stav-skladu.js, sdílí je i detail.
+  // dlaždic stavů skladu jsou v src/stav-skladu.js, sdílí je i detail. Důvod
+  // zadržení bere z o.duvod_skladu (po nejistém výsledku balíku jiný text než
+  // v databázi, duvodZadrzeni v routě).
   const skladIkona = (o) => stavSkladu.ikonaSkladuSeznam(o, { eshop: eshopPodleId[o.shop_id] || shop, duvody });
 
   // Parametr e-shopu jde do každého odkazu, ať filtr nepřeskočí na jiný

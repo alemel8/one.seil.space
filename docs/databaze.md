@@ -321,7 +321,7 @@ Objednávky z e-shopů.
 | `warehouse_sent_at` | TIMESTAMPTZ | Kdy objednávka odešla skladu; NULL = ještě ne (migrace 037) |
 | `warehouse_dispatch_id` | INT → warehouse_dispatches | Který běh ji poslal; NULL u ručního označení |
 | `warehouse_sent_by` | INT → users | Kdo ji označil ručně |
-| `warehouse_hold_reason` | TEXT | Proč do skladu nešla (bez výdejního místa, balík nepodán, štítek nestažen) |
+| `warehouse_hold_reason` | TEXT | Proč do skladu nešla (bez výdejního místa, balík nepodán, štítek nestažen, neplatné číslo zásilky; CHECK). Po nejistém výsledku podání balíku zůstává `balik-nepodan`, text pro obsluhu podle `podani_baliku.kod` (`duvodZadrzeni`) |
 | `utm_source_first`, `utm_medium_first`, `utm_campaign_first`, `utm_term_first`, `utm_content_first` | TEXT | První dotyk zákazníka (UTM; `source`/`medium` malými písmeny). `''` = neznámý nebo objednávka před migrací 042 |
 | `click_id_kind_first`, `click_id_first` | TEXT | Druh (`gclid`, `gbraid`, `wbraid`, `fbclid`, `sznclid`, `sznaiid`, `hgtid`, `aku`) a hodnota click-id prvního dotyku; jen s marketingovým souhlasem, hodnota se po 90 dnech maže |
 | `referrer_host_first`, `landing_page_first` | TEXT | Hostitel odkazujícího webu bez `www.` a cesta vstupní stránky bez query stringu |
@@ -399,7 +399,7 @@ se nemění, weby čtou objednávku jako `o.*`. Bez vlastního id, záznam s adr
 |---|---|---|
 | `order_id` | TEXT PK → shop_orders (CASCADE) | |
 | `pokusu` | SMALLINT | Žádosti ze všech cest (automat, expedice, vyřízení, ikona); automat po zaplacení zkouší jen do 3, s odstupem 30 min × pokusy |
-| `kod` | TEXT | Výsledek poslední žádosti: `''` (bez pokusu nebo úspěch), `bez-odpovedi` (zapíše se *před* voláním webu; po timeoutu 5 minut nová žádost nejde), `chyba-webu`, `odmitnuto` (HTTP 400, 401, 403, 404, 422, automat neopakuje), `nastaveni` (chybí identita, tajemství nebo adresa e-shopu), `bez-vydejniho-mista`, `bez-emailu` (ohlásil automat, dál nezkouší); CHECK |
+| `kod` | TEXT | Výsledek poslední žádosti: `''` (bez pokusu nebo úspěch), `bez-odpovedi` (zapíše se *před* voláním webu; po timeoutu 5 minut nová žádost nejde), `chyba-webu`, `nejiste` (web vrátil 502 „Balík se nepodařilo podat…“, zásilka mohla vzniknout: znovu žádá jen ikona, automat, vyřízení ani expedice web nevolají), `odmitnuto` (HTTP 400, 401, 403, 404, 422, automat neopakuje), `nastaveni` (chybí identita, tajemství nebo adresa e-shopu), `bez-vydejniho-mista`, `bez-emailu` (ohlásil automat, dál nezkouší); CHECK |
 | `chyba` | TEXT | Text chyby pro detail a push, nejvýš 500 znaků (CHECK) |
 | `posledni_pokus_at` | TIMESTAMPTZ | Začátek poslední žádosti |
 | `podano_at` | TIMESTAMPTZ | Kdy žádost skončila číslem zásilky |
