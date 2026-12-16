@@ -361,6 +361,44 @@ describe('detail e-shopu po záložkách', () => {
     assert.deepEqual(po, pred);
   });
 
+  test('identita: potvrzení přijaté platby, okamžik zapnutí jen při přepnutí z vypnuto na zapnuto', async () => {
+    const id = ctx.shop.id;
+    const stav = async () => {
+      const [s] = await sql`SELECT potvrzeni_platby, potvrzeni_platby_od FROM shops WHERE id = ${id}`;
+      return [s.potvrzeni_platby, s.potvrzeni_platby_od?.toISOString() ?? null];
+    };
+    const identita = (extra) => post(adr(ctx.shop, '/identita'), {
+      email_from_name: 'Dílna test', email_from_address: 'noreply@example.invalid', ...extra,
+    });
+    const DRIV = '2026-12-01T00:00:00.000Z';
+    assert.deepEqual(await stav(), [false, null], 'nový e-shop má potvrzení vypnuté');
+
+    const res = await identita({ ma_potvrzeni_platby: '1', potvrzeni_platby: '1' });
+    assert.equal(res.headers.get('location'), adr(ctx.shop, '?tab=identita&saved=1'));
+    const [zapnuto, od] = await stav();
+    assert.equal(zapnuto, true);
+    assert.ok(Math.abs(Date.now() - new Date(od).getTime()) < 60_000, `okamžik zapnutí je teď, ne ${od}`);
+    assert.match(await (await get(adr(ctx.shop, '?tab=identita'))).text(), /Zapnuto od \d{1,2}\. \d{1,2}\. \d{4}: po spárování platby/);
+
+    // Uložení se zapnutým přepínačem (změna jiného pole identity) okamžik neposune.
+    await sql`UPDATE shops SET potvrzeni_platby_od = ${DRIV} WHERE id = ${id}`;
+    await identita({ ma_potvrzeni_platby: '1', potvrzeni_platby: 'on', tagline: 'Jiný slogan' });
+    assert.deepEqual(await stav(), [true, DRIV]);
+    // Formulář otevřený před nasazením (bez skrytého pole) přepínač nechá, jak byl.
+    await identita({});
+    assert.deepEqual(await stav(), [true, DRIV]);
+    // Vypnutí okamžik nechá, nové zapnutí ho posune.
+    await identita({ ma_potvrzeni_platby: '1' });
+    assert.deepEqual(await stav(), [false, DRIV]);
+    await identita({ ma_potvrzeni_platby: '1', potvrzeni_platby: '1' });
+    const [znovu, odZnovu] = await stav();
+    assert.equal(znovu, true);
+    assert.ok(Math.abs(Date.now() - new Date(odZnovu).getTime()) < 60_000, 'nové zapnutí platí od teď');
+
+    await identita({ ma_potvrzeni_platby: '1' });
+    assert.equal((await stav())[0], false);
+  });
+
   test('URL s HTML znaky nebo cizím schématem neprojde ani při založení e-shopu', async () => {
     const slug = `url-${crypto.randomBytes(3).toString('hex')}`;
     for (const url of ['javascript:alert(1)', 'https://x.example.invalid/"<img>']) {

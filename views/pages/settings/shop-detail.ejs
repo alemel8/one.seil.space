@@ -276,6 +276,15 @@
               popisek: 'Web má stránku /odhlaseni', styl: 'grid-column:1 / -1',
               zobraz: shop.odhlaseni_na_webu ? 'Web má stránku pro odhlášení, rozesílky a e-mail po objednávce můžou odcházet' : 'Web stránku pro odhlášení nemá, rozesílky a e-mail po objednávce jsou zablokované',
               hint: 'Každý marketingový e-mail (Marketing → Emailing) odkazuje na ' + (shop.url ? shop.url.replace(/\/$/, '') : '{web}') + '/odhlaseni?t=… a jednoklikové odhlášení na /api/odhlaseni. Zapněte, až je web e-shopu opravdu má, jinak by odkaz na odhlášení nikam nevedl.' } }) %>
+            <%# Potvrzení přijaté platby (migrace 094, src/potvrzeni-platby.js). Skryté pole odliší
+                formulář s přepínačem od staršího bez něj, ten přepínač nechá, jak byl. %>
+            <input type="hidden" name="ma_potvrzeni_platby" value="1">
+            <%- include('../../includes/pole', { pole: { label: 'Potvrzení přijaté platby', name: 'potvrzeni_platby', typ: 'toggle', value: shop.potvrzeni_platby,
+              popisek: 'Posílat e-mail, že platba převodem dorazila', styl: 'grid-column:1 / -1',
+              zobraz: shop.potvrzeni_platby
+                ? 'Zapnuto' + (shop.potvrzeni_platby_od ? ' od ' + ceskeDatum(prazskeDatum(shop.potvrzeni_platby_od)) : '') + ': po spárování platby převodem nebo QR platbou dostane zákazník e-mail, že objednávku začínáme vyřizovat'
+                : 'Vypnuto: o platbě se zákazník dozví až z e-mailu s fakturou při odeslání zásilky',
+              hint: 'Karta a dobírka e-mail nedostanou, zakázky ze schválených nabídek dostávají po zaplacení rovnou fakturu. Po zapnutí jde jen k platbám spárovaným od té chvíle.' } }) %>
             <%# Barvy ručně: v zobrazení vzorek barvy, jen když je hodnota platný hex. %>
             <% [['Hlavní barva', 'color_primary', '#0891b2'], ['Přechod – tmavší', 'color_primary_dark', '#0e7490'],
                 ['Přechod – světlejší', 'color_primary_light', '#06b6d4'], ['Podtitul na barvě', 'color_on_primary_soft', '#cffafe']]

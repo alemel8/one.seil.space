@@ -646,6 +646,15 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
       return reply.redirect(`/nastaveni/eshopy/${shopId}?tab=identita&error=identita-barva&upravit=1`);
     }
 
+    // Potvrzení přijaté platby (migrace 094, src/potvrzeni-platby.js): okamžik
+    // zapnutí se zapíše jen při přepnutí z vypnuto na zapnuto, potvrzení pak
+    // jde jen k platbám zapsaným potom. Uložení beze změny ho neposune.
+    // Nezaškrtnutý přepínač se neposílá: formulář bez skrytého
+    // ma_potvrzeni_platby (otevřený před nasazením) přepínač nechá.
+    const potvrzeniPlatby = b.ma_potvrzeni_platby === '1'
+      ? b.potvrzeni_platby === '1' || b.potvrzeni_platby === 'on'
+      : null;
+
     await sql`
       UPDATE shops SET
         email_from_name       = ${(b.email_from_name       ||'').trim()},
@@ -663,7 +672,9 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
         color_primary_light   = ${(b.color_primary_light   ||'').trim()},
         color_on_primary_soft = ${(b.color_on_primary_soft ||'').trim()},
         -- Stránka /odhlaseni na webu (migrace 089): bez ní marketingové e-maily neodejdou.
-        odhlaseni_na_webu     = ${b.odhlaseni_na_webu === '1' || b.odhlaseni_na_webu === 'on'}
+        odhlaseni_na_webu     = ${b.odhlaseni_na_webu === '1' || b.odhlaseni_na_webu === 'on'},
+        potvrzeni_platby      = COALESCE(${potvrzeniPlatby}::boolean, potvrzeni_platby),
+        potvrzeni_platby_od   = CASE WHEN ${potvrzeniPlatby}::boolean AND NOT potvrzeni_platby THEN NOW() ELSE potvrzeni_platby_od END
       WHERE id = ${shopId}
     `;
     invalidateBrandCache(shopId);

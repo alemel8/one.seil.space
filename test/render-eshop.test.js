@@ -54,7 +54,8 @@ function vykresli(tab, prepis = {}) {
 const SLOUPCE = {
   zakladni:  ['name', 'url', 'active', 'dodavatel'],
   identita:  ['email_from_name', 'email_from_address', 'email_reply_to', 'support_email', 'support_phone', 'support_phone_link',
-              'tagline', 'claim', 'logo_mark_url', 'logo_wordmark_url', 'color_primary', 'color_primary_dark', 'color_primary_light', 'color_on_primary_soft'],
+              'tagline', 'claim', 'logo_mark_url', 'logo_wordmark_url', 'color_primary', 'color_primary_dark', 'color_primary_light', 'color_on_primary_soft',
+              'potvrzeni_platby', 'ma_potvrzeni_platby'],
   expedice:  ['warehouse_email', 'warehouse_email_bcc', 'warehouse_dispatch_since', 'warehouse_dispatch_days', 'warehouse_dispatch_time', 'expedice_objednavka'],
   poptavky:  ['vyrizuje', 'vyrobni_kroky', 'pletarky_automaticky', 'uchovani_mesicu', 'formular_aktivni', 'povolene_domeny', 'email_upozorneni'],
   marketing: ['marketing_margin_pct', 'marketing_pno_alert_pct', 'marketing_target_pno_pct', 'marketing_monthly_budget'],
@@ -90,6 +91,17 @@ test('základní informace: hodnoty jako text, slug jen pro čtení, vzorek barv
   assert.match(identita, /<span class="barva-vzorek" style="background:#0891b2;"><\/span><code>#0891b2<\/code>/, 'platný hex má vzorek');
   assert.ok(!identita.includes('background:modrá'), 'neplatná hodnota do style nejde');
   assert.ok(identita.includes('>modrá<'), 'ale je vidět jako text');
+});
+
+test('identita: potvrzení přijaté platby zapnuté od dne podle Prahy, vypnuté s tím, kdy se zákazník o platbě dozví', async () => {
+  const zapnuto = await vykresli('identita', { shop: { ...shop, potvrzeni_platby: true, potvrzeni_platby_od: new Date('2026-12-15T23:30:00Z') } });
+  assert.ok(zapnuto.includes('Zapnuto od 16. 12. 2026: po spárování platby převodem nebo QR platbou dostane zákazník e-mail, že objednávku začínáme vyřizovat'));
+  assert.match(zapnuto, /<input[^>]*name="potvrzeni_platby"[^>]*checked/, 'přepínač předvyplněný');
+  assert.match(zapnuto, /<input type="hidden" name="ma_potvrzeni_platby" value="1">/, 'formulář s přepínačem se pozná');
+  const vypnuto = await vykresli('identita');
+  assert.ok(vypnuto.includes('Vypnuto: o platbě se zákazník dozví až z e-mailu s fakturou při odeslání zásilky'));
+  assert.doesNotMatch(vypnuto, /<input[^>]*name="potvrzeni_platby"[^>]*checked/);
+  assert.ok(vypnuto.includes('Po zapnutí jde jen k platbám spárovaným od té chvíle.'), 'nápověda v úpravách');
 });
 
 test('Založen: den podle Prahy, sloupec nese čas', async () => {
