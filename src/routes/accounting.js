@@ -250,8 +250,9 @@ export default async function accountingRoutes(fastify) {
       SET matched_invoice_id = NULL, matched_receipt_id = NULL, matched_at = NULL, matched_by = NULL
       WHERE id = ${request.params.id}
     `;
-    // Zálohovka objednávky z nabídky bez spárované platby se vrací na
-    // Nezaplacena, jinak by z ní automat vystavil fakturu jako z ruční úhrady.
+    // Zálohovka objednávky bez spárované platby a bez konečné faktury se vrací
+    // na Nezaplacena (poZruseniParovani): jinak by platila jako ruční úhrada,
+    // automat by podal balík a u nabídky vystavil fakturu bez peněz.
     if (tx?.matched_invoice_id) {
       const { poZruseniParovani } = await import('../nabidky-po-zaplaceni.js');
       await poZruseniParovani(sql, request.log, tx.matched_invoice_id, { uzivatelId: request.user.id });

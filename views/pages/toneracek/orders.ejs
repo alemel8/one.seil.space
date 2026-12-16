@@ -19,7 +19,8 @@
            + (o.warehouse_dispatch_id && o.sklad_beh !== 'rucni' ? ' (automatická expedice)' : ' (ručně)');
     }
     if (o.sklad_stav === 'blokovano') {
-      return 'Nešlo do skladu: ' + (duvody[o.warehouse_hold_reason] || o.warehouse_hold_reason);
+      // duvod_skladu: po nejistém výsledku balíku jiný text než v databázi (duvodZadrzeni v routě).
+      return 'Nešlo do skladu: ' + (duvody[o.duvod_skladu || o.warehouse_hold_reason] || o.warehouse_hold_reason);
     }
     if (o.sklad_stav === 'ceka') {
       const pristi = eshopObjednavky?.kadence?.pristi;

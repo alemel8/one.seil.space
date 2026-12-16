@@ -7,7 +7,7 @@ import { fetchPacketLabelPdf, fetchPacketsLabelsPdf, jePrevzataDopravcem, popisS
 import { SLEDOVAT_DNI } from '../sledovani-zasilek.js';
 import { popisPripominky } from '../pripominka-platby.js';
 import {
-  DUVODY_POZASTAVENI, ExpediceBeziError, kadenceEshopu, najdiObjednavkyKExpedici, normalizujCisloZasilky,
+  DUVODY_POZASTAVENI, ExpediceBeziError, duvodZadrzeni, kadenceEshopu, najdiObjednavkyKExpedici, normalizujCisloZasilky,
   objednavkySeStavemSkladu, objednavkyVsechEshopuSeStavemSkladu, popisKadence, prazskyCas, pristiExpedice,
   spustExpedici, zalozBeh,
 } from '../expedice.js';
@@ -979,6 +979,15 @@ export default async function toneracekRoutes(fastify) {
       ORDER BY x.created_at DESC, x.id DESC
       LIMIT ${strany.naStranku} OFFSET ${strany.offset}
     `;
+    // Text důvodu zadržení podle posledního podání balíku (duvodZadrzeni):
+    // po nejistém výsledku jiný než u ostatních nepodaných, jako na detailu.
+    const nepodane = orders
+      .filter(o => o.warehouse_hold_reason === 'balik-nepodan' && !normalizujCisloZasilky(o.tracking_number))
+      .map(o => o.id);
+    const kodyBaliku = new Map(nepodane.length
+      ? (await sql`SELECT order_id, kod FROM podani_baliku WHERE order_id = ANY(${nepodane})`).map(b => [b.order_id, b.kod])
+      : []);
+    for (const o of orders) o.duvod_skladu = duvodZadrzeni(o.warehouse_hold_reason, kodyBaliku.get(o.id) ?? '');
 
     // Počty pro chipy i dlaždice jedním průchodem po e-shopech. Chipy se
     // počítají nad celým výběrem (e-shop, nebo všechny), ne nad vyfiltrovaným –
@@ -1141,6 +1150,8 @@ export default async function toneracekRoutes(fastify) {
       shop, eshopQs: eshopParam(shop), vychoziEshop: VYCHOZI_ESHOP,
       error: request.query.error || null, saved: request.query.saved === '1',
       duvody: DUVODY_POZASTAVENI,
+      // Po nejistém výsledku balíku jiný text než u ostatních nepodaných (s číslem zásilky kód '').
+      duvodSkladu: duvodZadrzeni(order.warehouse_hold_reason, balik.posledni?.kod ?? ''),
       sentBy: sentBy ? `${sentBy.first_name} ${sentBy.last_name}`.trim() : null,
       rucneOdeslano: Boolean(order.warehouse_sent_by) || beh?.kind === 'rucni',
       expedice: expedice || null, kadence: kadenceProUi(shop), nakupy,
@@ -1227,9 +1238,14 @@ export default async function toneracekRoutes(fastify) {
     // (src/sledovani-zasilek.js). Společný kód i zámek proti dvojí faktuře
     // jsou v src/vyrizeni-objednavky.js.
     if (status === VYRIZENA) {
-      const { vysledek } = await vyridObjednavku(sql, fastify.log, order.id);
+      const { vysledek, balik } = await vyridObjednavku(sql, fastify.log, order.id);
       if (vysledek === 'proforma-nezaplacena') {
         return reply.redirect(`/ucetnictvi/objednavky/${order.id}?error=proforma-nezaplacena`);
+      }
+      // Po nejistém výsledku balíku vyřízení balík nežádalo (podá ho jen
+      // ikona): hláška řekne, proč e-mail s fakturou odešel bez čísla zásilky.
+      if (vysledek === 'vyrizena' && balik?.kod === 'nejiste') {
+        return reply.redirect(`/ucetnictvi/objednavky/${order.id}?balik=vyrizena-nejiste`);
       }
     } else {
       await sql`UPDATE shop_orders SET status = ${status}, modified_at = NOW() WHERE id = ${order.id}`;

@@ -101,12 +101,18 @@ export const TRVALE_HTTP = Object.freeze([400, 401, 403, 404, 422]);
  */
 const VYCHOZI_ESHOP = 'toneracek';
 
-/** Co se stalo, řečí obsluhy. Používá UI i push. */
+/**
+ * Co se stalo, řečí obsluhy. Používá UI i push. Klíče jsou hodnoty
+ * shop_orders.warehouse_hold_reason (CHECK migrace 037) a navíc
+ * 'balik-nepotvrzen', jen text: duvodZadrzeni.
+ */
 export const DUVODY_POZASTAVENI = {
   // Každá objednávka jde dopravcem (Zásilkovna), osobní odběr e-shop nemá –
   // chybějící výdejní místo je chyba v datech, ne druh doručení.
   'bez-vydejniho-mista': 'objednávka nemá výdejní místo Zásilkovny, balík nelze podat – zkontrolujte objednávku v e-shopu',
   'balik-nepodan': 'e-shop balík nepodal (Zásilkovna nebo e-shop neodpověděl), zkusí se znovu',
+  // Nejistý výsledek podání (podani_baliku.kod 'nejiste', src/balik-po-zaplaceni.js).
+  'balik-nepotvrzen': 'web e-shopu balík nepotvrdil a zásilka mohla v Zásilkovně vzniknout: automat, vyřízení ani ranní expedice balík samy znovu nepodají – zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte ji ikonou na detailu objednávky; když vznikla, odešlete ji ze Zásilkovny a objednávku vyřiďte (e-mail s fakturou odejde bez čísla zásilky)',
   'stitek-nestazen': 'štítek se nepodařilo stáhnout ze Zásilkovny, zkusí se znovu',
   'neplatne-cislo-zasilky': 'číslo zásilky není platné číslo Zásilkovny',
 };
@@ -114,9 +120,21 @@ export const DUVODY_POZASTAVENI = {
 const DUVODY_KRATCE = {
   'bez-vydejniho-mista': 'bez výdejního místa',
   'balik-nepodan': 'balík se nepodal',
+  'balik-nepotvrzen': 'balík nepotvrzený, zkontrolujte Zásilkovnu',
   'stitek-nestazen': 'štítek se nestáhl',
   'neplatne-cislo-zasilky': 'neplatné číslo zásilky',
 };
+
+/**
+ * Klíč textu v DUVODY_POZASTAVENI pro zadrženou objednávku. Po nejistém
+ * výsledku podání (`kodBaliku` = podani_baliku.kod 'nejiste', bez čísla
+ * zásilky) zůstává v databázi 'balik-nepodan': warehouse_hold_reason hlídá
+ * CHECK a weby e-shopů ho čtou v objednávce (o.*), nová hodnota by změnila
+ * odpověď API. Obsluha ale dostane text, že balík podá jen ikona.
+ */
+export function duvodZadrzeni(reason, kodBaliku = '') {
+  return reason === 'balik-nepodan' && kodBaliku === 'nejiste' ? 'balik-nepotvrzen' : reason;
+}
 
 // ── Čisté funkce (bez databáze, testovatelné) ─────────────────
 
@@ -799,6 +817,7 @@ async function zacatekObdobi(sql, shop, dispatch) {
 /**
  * Push o objednávkách, které skladu nešly. Dedupe na sedm dní podle
  * objednávky – objednávka bez výdejního místa by jinak bzučela každé ráno.
+ * Text podle `duvod` položky, jinak podle `reason` (duvodNepodanehoBaliku).
  */
 async function oznamPozastavene(sql, pozastavene, log, shop) {
   const nove = [];
@@ -812,16 +831,17 @@ async function oznamPozastavene(sql, pozastavene, log, shop) {
     if (uz) continue;
 
     nove.push(polozka);
+    const duvod = polozka.duvod ?? polozka.reason;
     await sql`
       INSERT INTO notification_log (event_type, event_key, message)
       VALUES ('expedice_blokovana', ${String(polozka.order.id)},
-              ${`#${polozka.order.order_number}: ${DUVODY_POZASTAVENI[polozka.reason] ?? polozka.reason}`})`;
+              ${`#${polozka.order.order_number}: ${DUVODY_POZASTAVENI[duvod] ?? duvod}`})`;
   }
 
   if (!nove.length) return;
 
   const vypis = nove.slice(0, 5)
-    .map(p => `#${p.order.order_number} – ${DUVODY_KRATCE[p.reason] ?? p.reason}`)
+    .map(p => `#${p.order.order_number} – ${DUVODY_KRATCE[p.duvod ?? p.reason] ?? p.reason}`)
     .join('; ');
 
   // U Toneráčku beze změny; u dalších e-shopů jméno v titulku a odkaz na
@@ -914,8 +934,8 @@ async function provedExpedici(sql, log, { shop, dispatch, stahniStitek = fetchPa
       }
       // Přes podejBalik jako automat po zaplacení a ikona na detailu: zámek
       // objednávky, záznam pokusu a číslo zásilky přečtené znovu po
-      // odpovědi webu. Dynamický import: balik-po-zaplaceni.js importuje
-      // tenhle soubor.
+      // odpovědi webu; po nejistém výsledku web nevolá (podá jen ikona).
+      // Dynamický import: balik-po-zaplaceni.js importuje tenhle soubor.
       const { podejBalik } = await import('./balik-po-zaplaceni.js');
       const vysledek = await podejBalik(sql, log, order.id, { zdroj: 'expedice', cekat: true, znacka: async () => brand });
 
@@ -1033,16 +1053,21 @@ async function provedExpedici(sql, log, { shop, dispatch, stahniStitek = fetchPa
 /**
  * Výsledek podejBalik → důvod zadržení, jak ho expedice dávala dřív: chybějící
  * výdejní místo a neplatné číslo jsou trvalé, balík odmítnutý webem
- * (TRVALE_HTTP) taky, ostatní (web dole, bez odpovědi, nejistý výsledek
- * 'nejiste' jako dřív každá 502, chybí tajemství nebo adresa, žádost právě
- * běží) se zkusí v dalším běhu. Bez e-mailu zákazníka web odpovídal 400, teď
- * se nevolá vůbec, důvod je tentýž.
+ * (TRVALE_HTTP) taky, ostatní (web dole, bez odpovědi, chybí tajemství nebo
+ * adresa, žádost právě běží) se zkusí v dalším běhu. Bez e-mailu zákazníka
+ * web odpovídal 400, teď se nevolá vůbec, důvod je tentýž.
+ *
+ * Nejistý výsledek (kód 'nejiste', v tomhle běhu i dřív) je trvalý
+ * (rozhodnutí majitele 16. 12. 2026): zásilka mohla vzniknout a znovu ji
+ * podá jen ikona na detailu, expedici podejBalik web nezavolá. V databázi
+ * 'balik-nepodan', `duvod` je klíč textu pro obsluhu (duvodZadrzeni).
  */
 function duvodNepodanehoBaliku(vysledek) {
   if (vysledek.prekazka === 'bez-vydejniho-mista') return { reason: 'bez-vydejniho-mista', prechodne: false };
   if (vysledek.prekazka === 'neplatne-cislo') return { reason: 'neplatne-cislo-zasilky', prechodne: false };
   if (vysledek.prekazka === 'bez-emailu') return { reason: 'balik-nepodan', prechodne: false };
   if (vysledek.vysledek === 'chyba' && vysledek.kod === 'odmitnuto') return { reason: 'balik-nepodan', prechodne: false };
+  if (vysledek.kod === 'nejiste') return { reason: 'balik-nepodan', duvod: duvodZadrzeni('balik-nepodan', 'nejiste'), prechodne: false };
   return { reason: 'balik-nepodan', prechodne: true };
 }
 

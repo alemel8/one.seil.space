@@ -26,13 +26,15 @@
     blokovano: '<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
   };
   const SKLAD_BARVA = { odeslano: 'var(--ton-ok-text)', ceka: 'var(--ton-varovani-text)', blokovano: 'var(--ton-chyba-text)' };
+  // Klíč textu důvodu zadržení: po nejistém výsledku balíku jiný než v databázi (duvodZadrzeni).
+  const duvodSkladu = locals.duvodSkladu || order.warehouse_hold_reason;
 
   let skladText;
   if (order.sklad_stav === 'odeslano') {
     skladText = 'Odesláno do skladu ' + new Date(order.warehouse_sent_at).toLocaleString('cs-CZ')
       + (order.warehouse_dispatch_id && !rucneOdeslano ? ' automatickou expedicí' : (sentBy ? ' ručně – ' + sentBy : ' ručně'));
   } else if (order.sklad_stav === 'blokovano') {
-    skladText = 'Nešlo do skladu: ' + (duvody[order.warehouse_hold_reason] || order.warehouse_hold_reason);
+    skladText = 'Nešlo do skladu: ' + (duvody[duvodSkladu] || order.warehouse_hold_reason);
   } else if (order.sklad_stav === 'ceka') {
     // Bez e-mailu skladu expedice není: balík podá automat po zaplacení nebo ikona v záhlaví.
     skladText = (kadence.pristi ? 'Čeká na příští expedici (' + kadence.pristi + ')' : 'Čeká na ruční odeslání – automat neposílá')
@@ -140,7 +142,7 @@
     <div class="hlaska hlaska-info">Odesílání do skladu právě běží…</div>
   <% } else if (expedice.held_count > 0) { %>
     <div class="hlaska hlaska-chyba">
-      Do skladu nic neodešlo: <%= duvody[order.warehouse_hold_reason] || expedice.error || 'objednávku se nepodařilo připravit' %>
+      Do skladu nic neodešlo: <%= duvody[duvodSkladu] || expedice.error || 'objednávku se nepodařilo připravit' %>
     </div>
   <% } else if (expedice.status === 'chyba') { %>
     <div class="hlaska hlaska-chyba">

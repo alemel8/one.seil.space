@@ -27,6 +27,13 @@
  * - **expedice a vyřízení** (src/expedice.js, src/vyrizeni-objednavky.js):
  *   stejný zámek a záznam pokusu, důvody zadržení expedice zůstávají.
  *
+ * Po nejistém výsledku (rozhodnutí majitele 16. 12. 2026) podá balík jen
+ * ikona, po otázce v okně One SEIL: automat, vyřízení ani ranní expedice web
+ * samy znovu nevolají, protože další žádost by v Zásilkovně založila druhou
+ * zásilku. Vyřízení objednávku vyřídí a e-mail s fakturou odejde bez čísla
+ * zásilky, expedice ji trvale zadrží s důvodem pro obsluhu; když zásilka
+ * nevznikla, podá ji obsluha ikonou, když vznikla, odešle ji ze Zásilkovny.
+ *
  * Nezaplacené objednávce se balík nepodá žádnou cestou: překážky počítá
  * prekazkaBalikuSql v src/expedice.js (texty PREKAZKY_BALIKU níž).
  *
@@ -96,7 +103,7 @@ export const MAX_SOUBEZNYCH_PODANI = 3;
  * Text chyby, se kterou web e-shopu odpoví 502, když po pokusu o zásilku
  * číslo zásilky v One SEIL nevidí (route podat-balik webu Toneráčku i Dílny).
  * Zásilka v Zásilkovně přitom vzniknout mohla (selhal jen zápis čísla
- * PATCHem), proto kód 'nejiste' a automat to sám nezkouší znovu.
+ * PATCHem), proto kód 'nejiste' a znovu se zkusí jen ikonou na detailu.
  */
 const NEJISTA_CHYBA_WEBU = /^Balík se nepodařilo podat/;
 
@@ -145,7 +152,8 @@ export const PREKAZKY_BALIKU = Object.freeze({
  * Výsledek ikony na detailu (?balik=<kód>) jako [tón, text]; tón je třída
  * hlášky (hlaska-ok, hlaska-varovani, hlaska-chyba). {cislo} a {chyba}
  * doplní hlaskaBaliku z databáze, nikdy z adresy. Kódy překážek
- * (PREKAZKY_BALIKU) jdou jako chyba s textem překážky.
+ * (PREKAZKY_BALIKU) jdou jako chyba s textem překážky. 'vyrizena-nejiste'
+ * posílá routa stavu objednávky: vyřízení po nejistém výsledku balík nežádalo.
  */
 export const HLASKY_BALIKU = Object.freeze({
   __proto__: null,
@@ -154,7 +162,8 @@ export const HLASKY_BALIKU = Object.freeze({
   probiha: Object.freeze(['varovani', 'Balík se právě podává. Zkuste to za pár minut.']),
   'chyba-webu': Object.freeze(['chyba', 'Balík se nepodal: {chyba}. Zkuste to za chvíli znovu.']),
   'bez-odpovedi': Object.freeze(['varovani', 'Web e-shopu neodpověděl. Balík mohl vzniknout: za pár minut obnovte stránku a teprve když číslo zásilky nepřibude, podejte ho znovu.']),
-  nejiste: Object.freeze(['varovani', 'Web e-shopu balík nepotvrdil: {chyba}. Zásilka mohla v Zásilkovně vzniknout: zkontrolujte alert e-shopu a Zásilkovnu a teprve pak balík podejte znovu.']),
+  nejiste: Object.freeze(['varovani', 'Web e-shopu balík nepotvrdil: {chyba}. Zásilka mohla v Zásilkovně vzniknout: automat, vyřízení ani ranní expedice balík samy znovu nepodají. Zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte ji ikonou znovu; když vznikla, odešlete ji ze Zásilkovny a objednávku vyřiďte (e-mail s fakturou odejde bez čísla zásilky).']),
+  'vyrizena-nejiste': Object.freeze(['varovani', 'Objednávka je vyřízená bez čísla zásilky, e-mail s fakturou ho nenese. Web e-shopu balík nepotvrdil ({chyba}) a zásilka mohla v Zásilkovně vzniknout: automat, vyřízení ani ranní expedice balík samy znovu nepodají. Zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte ji ikonou; když vznikla, odešlete ji ze Zásilkovny.']),
   odmitnuto: Object.freeze(['chyba', 'Web e-shopu balík odmítl: {chyba}.']),
   nastaveni: Object.freeze(['chyba', 'E-shop nemá nastavené tajemství nebo adresu webu (Nastavení → Eshopy). Balík se nepodal.']),
 });
@@ -167,10 +176,10 @@ export const TITULKY_BALIKU = Object.freeze({
 });
 
 /** Řádek Balík na detailu po nejistém výsledku ('nejiste', stavBalikuProDetail.upozorneni). */
-export const UPOZORNENI_NEJISTE = 'Web e-shopu balík nepotvrdil a zásilka mohla v Zásilkovně vzniknout. Zkontrolujte alert e-shopu a Zásilkovnu, teprve pak balík podejte ikonou vpravo nahoře.';
+export const UPOZORNENI_NEJISTE = 'Web e-shopu balík nepotvrdil a zásilka mohla v Zásilkovně vzniknout: automat, vyřízení ani ranní expedice balík samy znovu nepodají. Zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte ji ikonou vpravo nahoře; když vznikla, odešlete ji ze Zásilkovny a objednávku vyřiďte (e-mail s fakturou odejde bez čísla zásilky).';
 
-/** Kódy nejistého výsledku: balík mohl vzniknout, i když číslo zásilky chybí. */
-const NEJISTE_KODY = new Set(['bez-odpovedi', 'nejiste']);
+/** Konec otázky okna ikony po nejistém výsledku (za „Předchozí pokus … skončil chybou: …“). */
+const OTAZKA_NEJISTE = 'Zásilka mohla v Zásilkovně vzniknout: automat, vyřízení ani ranní expedice balík samy znovu nepodají. Podejte ho, jen když zásilka v Zásilkovně nevznikla. Když vznikla, nový nezakládejte: odešlete ji ze Zásilkovny a objednávku vyřiďte (e-mail s fakturou odejde bez čísla zásilky).';
 
 const CAS = new Intl.DateTimeFormat('cs-CZ', {
   timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit',
@@ -315,8 +324,8 @@ async function zapisPrekazku(sql, orderId, { kod, chyba, zdroj, uzivatelId }) {
 /**
  * Kód neúspěšné žádosti podle odpovědi webu. 'nejiste' = web zásilku
  * zkusil založit, ale číslo zásilky v One SEIL nevidí (NEJISTA_CHYBA_WEBU):
- * mohla vzniknout, jen PATCH čísla selhal. Expedice to bere jako ostatní
- * chyby webu (přechodně), automat to sám neopakuje.
+ * mohla vzniknout, jen PATCH čísla selhal. Znovu ji pak podá jen ikona
+ * (provedPodani), expedice objednávku trvale zadrží.
  */
 function kodChyby(odpoved) {
   const status = Number(odpoved?.httpStatus) || 0;
@@ -348,7 +357,7 @@ async function ohlasNepodanyBalik(sql, log, notify, o, { kod, chyba }) {
       'bez-emailu': 'Platba je přijatá, ale objednávka nemá e-mail zákazníka a web e-shopu ji bez něj nenajde. Zkontrolujte objednávku v e-shopu.',
       nastaveni: `Platba je přijatá, ale balík Zásilkovny nevznikl: ${duvod}. Doplňte tajemství nebo adresu webu v Nastavení → Eshopy a balík podejte ikonou na detailu objednávky.`,
       'bez-odpovedi': `Platba je přijatá, ale web e-shopu na žádost o balík neodpověděl (${duvod}). Balík mohl vzniknout: zkontrolujte číslo zásilky na detailu objednávky a teprve pak ho podejte ikonou.`,
-      nejiste: `Platba je přijatá, ale web e-shopu balík nepotvrdil (${duvod}). Zásilka mohla v Zásilkovně vzniknout: zkontrolujte alert e-shopu a Zásilkovnu, teprve pak podejte balík ikonou na detailu objednávky.`,
+      nejiste: `Platba je přijatá, ale web e-shopu balík nepotvrdil (${duvod}) a zásilka mohla v Zásilkovně vzniknout: automat, vyřízení ani ranní expedice balík samy znovu nepodají. Zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte ji ikonou na detailu objednávky; když vznikla, odešlete ji ze Zásilkovny a objednávku vyřiďte (e-mail s fakturou odejde bez čísla zásilky).`,
     }[kod] ?? `Platba je přijatá, ale balík Zásilkovny nevznikl: ${duvod}. Podejte ho ikonou na detailu objednávky.`;
     await sql`INSERT INTO notification_log (event_type, event_key, message) VALUES (${UDALOST_PUSH}, ${klic}, ${text.slice(0, MAX_CHYBA)})`;
     const jinyEshop = o.shop_slug && o.shop_slug !== VYCHOZI_ESHOP;
@@ -382,6 +391,10 @@ async function ohlasNepodanyBalik(sql, log, notify, o, { kod, chyba }) {
  *   (`kod: 'bez-odpovedi'`);
  * - `{ vysledek: 'prekazka', prekazka }`: balík podat nejde (PREKAZKY_BALIKU),
  *   web se nevolal;
+ * - `{ vysledek: 'prekazka', prekazka: 'nejiste', kod: 'nejiste', chyba }`:
+ *   poslední žádost skončila nejistým výsledkem a žádá jiný zdroj než ikona
+ *   ('automat', 'expedice', 'vyrizeni'): zásilka mohla vzniknout, web se
+ *   nevolal, `chyba` je z té žádosti a záznam zůstává;
  * - `{ vysledek: 'chyba', kod, chyba }`: žádost se nepovedla, `kod` je
  *   'chyba-webu' | 'bez-odpovedi' | 'nejiste' | 'odmitnuto' | 'nastaveni';
  * - `{ vysledek: 'preskoceno', prekazka }`: jen automat, objednávka mezitím
@@ -479,6 +492,14 @@ async function provedPodani(sql, log, id, { automat, now, uzivatelId, zdroj, poz
       await ohlasNepodanyBalik(sql, log, notify, o, { kod: o.prekazka, chyba: text });
     }
     return vysledek('prekazka', { prekazka: o.prekazka });
+  }
+  // Po nejistém výsledku mohla zásilka v Zásilkovně vzniknout a další žádost
+  // by založila druhou: znovu ji podá jen ikona na detailu (zdroj 'rucne')
+  // po otázce v okně, automat, vyřízení ani expedice ne (rozhodnutí majitele
+  // 16. 12. 2026). Na rozdíl od 'bez-odpovedi' to po 5 minutách nepřestane.
+  if (o.kod === 'nejiste' && zdroj !== 'rucne') {
+    log?.info?.({ orderId: id, order: o.order_number, zdroj }, 'Balík po nejistém výsledku podá jen ikona, web se nevolá');
+    return vysledek('prekazka', { prekazka: 'nejiste', kod: 'nejiste', chyba: o.chyba });
   }
   if (cekaNaOdpoved(o, now)) return vysledek('probiha', { kod: 'bez-odpovedi', chyba: o.chyba });
 
@@ -649,7 +670,9 @@ function slucVolbyNaPozadi(pripravene, nove) {
  *     zobrazeni,    číslo po trojicích („Z 123 456 789“)
  *     titulek,      title a aria-label ikony; u 'nelze' důvod
  *     otazka,       data-potvrdit: u 'podat' vždy, u 'stitek' jen
- *                   u nezaplacené nebo stornované objednávky, jinak ''
+ *                   u nezaplacené nebo stornované objednávky, jinak '';
+ *                   po chybě s ní, po nejistém výsledku i s pravidlem
+ *                   a postupem (OTAZKA_NEJISTE)
  *     nadpis,       data-potvrdit-nadpis ('' = odvodí se z otázky)
  *     ano,          data-potvrdit-ano
  *     adresa,       'stitek': GET štítku, 'podat': POST podání, jinak ''
@@ -705,7 +728,9 @@ export async function stavBalikuProDetail(sql, order, { now } = {}) {
   if (posledni?.kod && posledni.kod !== 'bez-vydejniho-mista' && posledni.kod !== 'bez-emailu') {
     const kdy = posledni.at ? ` (${CAS.format(new Date(posledni.at))})` : '';
     otazka += ` Předchozí pokus${kdy} skončil chybou: ${bezTecky(posledni.chyba) || 'neznámá chyba'}.`;
-    if (NEJISTE_KODY.has(posledni.kod)) otazka += ' Pokud balík v Zásilkovně už vznikl, nový nezakládejte.';
+    // Po nejistém výsledku podá balík jen tahle ikona: okno řekne proč a co dělat.
+    if (posledni.kod === 'nejiste') otazka += ` ${OTAZKA_NEJISTE}`;
+    else if (posledni.kod === 'bez-odpovedi') otazka += ' Pokud balík v Zásilkovně už vznikl, nový nezakládejte.';
   }
   return {
     ...zaklad, stav: 'podat', titulek: TITULKY_BALIKU.podat, otazka, nadpis: 'Podat balík do Zásilkovny?',

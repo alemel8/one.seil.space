@@ -212,9 +212,12 @@ export async function vystavFakturuPoZaplaceni(sql, log, {
 /**
  * Vyřídí objednávku. Vrací, co se stalo:
  *
- * - `{ vysledek: 'vyrizena', faktura, novaFaktura, email, chyba }` – stav je
- *   „Vyřízena“; `email` je 'odeslan' | 'chyba' | 'bez-adresy' | 'neposilal'
- *   (faktura existovala už dřív, e-mail tedy odešel tehdy),
+ * - `{ vysledek: 'vyrizena', faktura, novaFaktura, email, chyba, balik }` – stav
+ *   je „Vyřízena“; `email` je 'odeslan' | 'chyba' | 'bez-adresy' | 'neposilal'
+ *   (faktura existovala už dřív, e-mail tedy odešel tehdy); `balik` je
+ *   výsledek podejBalik, když vyřízení balík žádalo, jinak null. S `kod`
+ *   'nejiste' balík nevznikl a e-mail s fakturou odešel bez čísla zásilky:
+ *   zásilka mohla v Zásilkovně vzniknout, znovu ji podá jen ikona,
  * - `{ vysledek: 'proforma-nezaplacena' }` – převod bez zaplacené zálohovky
  *   (u automatu i s `chyba`, zapsanou k objednávce),
  * - `{ vysledek: 'chyba', chyba }` – jen automat: faktura nevznikla, stav beze změny,
@@ -230,12 +233,14 @@ export async function vyridObjednavku(sql, log, orderId, { automat = false, odes
   // Vyřízení bez faktury a bez čísla zásilky podá balík (provedVyrizeni)
   // a počítá se mezi souběžná podání (MAX_SOUBEZNYCH_PODANI). Místo bere
   // před transakcí, ať na ně nečeká s drženým spojením; zámek balíku pak
-  // bere v ní. Čte se bez zámku: když se to pod ním změní, místo zůstane
+  // bere v ní. Po nejistém výsledku balík nepodává (jen ikona), na místo
+  // tedy nečeká. Čte se bez zámku: když se to pod ním změní, místo zůstane
   // nevyužité, nebo podání jde bez místa s jedním spojením jako každé
   // vyřízení.
   const [predem] = await sql`
     SELECT COALESCE(o.tracking_number, '') = ''
-           AND NOT EXISTS (SELECT 1 FROM accounting_invoices i WHERE i.order_id = o.id AND i.type = 'issued') AS podani
+           AND NOT EXISTS (SELECT 1 FROM accounting_invoices i WHERE i.order_id = o.id AND i.type = 'issued')
+           AND NOT EXISTS (SELECT 1 FROM podani_baliku b WHERE b.order_id = o.id AND b.kod = 'nejiste') AS podani
       FROM shop_orders o WHERE o.id = ${orderId}`;
   return predem?.podani ? sMistemPodani(vyrid) : vyrid();
 }
@@ -254,6 +259,7 @@ async function provedVyrizeni(sql, log, orderId, { automat, odesliFakturu, tx })
   let faktura = existujici ?? null;
   let email = 'neposilal';
   let chyba = '';
+  let balik = null;
 
   if (!faktura) {
     const isTransfer = order.payment_method === 'Bankovní převod';
@@ -287,10 +293,15 @@ async function provedVyrizeni(sql, log, orderId, { automat, odesliFakturu, tx })
      * nedošel nebo obsluha stav přepsala na Přijata, ať e-mail s fakturou
      * nese číslo zásilky. Převod hlídá zaplacená zálohovka výš. Chyba
      * (i chybějící identita e-shopu) vyřízení nezastaví, jen jde do logu.
+     *
+     * Po nejistém výsledku (kód 'nejiste', rozhodnutí majitele 16. 12. 2026)
+     * podejBalik web nevolá: zásilka mohla v Zásilkovně vzniknout a znovu
+     * ji podá jen ikona. Objednávka se vyřídí, e-mail s fakturou odejde bez
+     * čísla zásilky a výsledek vyřízení to nese v `balik` (hláška na detailu).
      */
     if (!order.tracking_number) {
       try {
-        const balik = await podejBalik(sql, log, order.id, { cekat: true, zdroj: 'vyrizeni', transakce: tx });
+        balik = await podejBalik(sql, log, order.id, { cekat: true, zdroj: 'vyrizeni', transakce: tx });
         if (balik.tracking) order.tracking_number = balik.tracking;
       } catch (err) {
         log?.error?.({ err, order: order.order_number }, 'Balík k vyřízení objednávky se nepodařilo podat');
@@ -335,5 +346,5 @@ async function provedVyrizeni(sql, log, orderId, { automat, odesliFakturu, tx })
         modified_at = NOW()
     WHERE id = ${order.id}`;
 
-  return { vysledek: 'vyrizena', faktura, novaFaktura: !existujici && Boolean(faktura), email, chyba };
+  return { vysledek: 'vyrizena', faktura, novaFaktura: !existujici && Boolean(faktura), email, chyba, balik };
 }

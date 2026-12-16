@@ -20,7 +20,8 @@
 --                      procesu uprostřed se čte jako nejistý výsledek;
 --                      'nejiste' = web vrátil 502 „Balík se nepodařilo
 --                      podat…“ (zásilka mohla vzniknout, jen číslo nedorazilo),
---                      automat ho sám neopakuje;
+--                      znovu žádá jen ikona na detailu (automat, vyřízení ani
+--                      expedice ne);
 --   chyba              text pro detail a push, nejvýš 500 znaků;
 --   posledni_pokus_at  začátek poslední žádosti (odstup automatu 30 min ×
 --                      pokusy, 5 min po timeoutu se nežádá znovu);

@@ -240,34 +240,45 @@ export async function zpracujZaplaceneNabidky(sql, log, {
 }
 
 /**
- * Zrušené párování pohybu se zálohovkou objednávky z nabídky, která ještě
- * nemá konečnou fakturu: když k zálohovce nezůstal spárovaný žádný pohyb,
- * vrátí ji na Nezaplacena. Jinak by ji automat bral jako ruční úhradu celé
- * částky (pokrytiZalohove) a vystavil fakturu, kterou nikdo nezaplatil.
- * Ostatních dokladů se netýká, zrušení párování u nich stav nemění. Pod
- * zámkem objednávky, takže se nepotká s vystavováním faktury. Vrací true,
- * když zálohovku vrátil; chyba jde jen do logu.
+ * Zrušené párování pohybu se zálohovkou objednávky (rozhodnutí majitele
+ * 16. 12. 2026): když k zálohovce nezůstal spárovaný žádný pohyb a objednávka
+ * ještě nemá konečnou fakturu (vydanou, ne stornovanou), vrátí ji na
+ * Nezaplacena. Zaplacená zálohovka bez pohybu by jinak platila jako ruční
+ * úhrada celé částky (pokrytiZalohove): automat po zaplacení by podal
+ * balík, expedice ji poslala do skladu a u objednávky z nabídky by vznikla
+ * faktura, kterou nikdo nezaplatil. U objednávky ze schválené nabídky platí
+ * dál i zaplaceno_at (konečná faktura z ní ještě nevznikla) a vrácení se
+ * zapíše do její historie. Zálohovky bez objednávky (B2B) a ostatní doklady
+ * zrušení párování nemění. Pod zámkem objednávky, takže se nepotká
+ * s vystavováním faktury ani vyřízením. Vrací true, když zálohovku vrátil;
+ * chyba jde jen do logu.
  */
 export async function poZruseniParovani(sql, log, invoiceId, { uzivatelId = null } = {}) {
   try {
     const [z] = await sql`
-      SELECT i.id, i.number, i.order_id, n.id AS nabidka_id
-        FROM accounting_invoices i JOIN nabidky n ON n.shop_order_id = i.order_id
-       WHERE i.id = ${invoiceId} AND i.type = 'proforma' AND i.status = 'Zaplacena'
-         AND n.stav = 'schvalena' AND n.zaplaceno_at IS NULL`;
+      SELECT i.id, i.number, i.order_id
+        FROM accounting_invoices i
+       WHERE i.id = ${invoiceId} AND i.type = 'proforma' AND i.status = 'Zaplacena' AND i.order_id IS NOT NULL`;
     if (!z) return false;
     return await podZamkemObjednavky(sql, z.order_id, async (tx) => {
-      const [n] = await tx`SELECT zaplaceno_at FROM nabidky WHERE id = ${z.nabidka_id}`;
-      if (!n || n.zaplaceno_at) return false;
+      const [n] = await tx`SELECT id, stav, zaplaceno_at FROM nabidky WHERE shop_order_id = ${z.order_id} LIMIT 1`;
+      if (n && (n.stav !== 'schvalena' || n.zaplaceno_at)) return false;
+      const [faktura] = await tx`
+        SELECT 1 FROM accounting_invoices
+         WHERE order_id = ${z.order_id} AND type = 'issued' AND status <> 'Storno' LIMIT 1`;
+      if (faktura) return false;
       const [zbyva] = await tx`SELECT 1 FROM accounting_bank_transactions WHERE matched_invoice_id = ${z.id} LIMIT 1`;
       if (zbyva) return false;
       const zmena = await tx`
         UPDATE accounting_invoices SET status = 'Nezaplacena', paid_date = NULL, bank_transaction_id = NULL, modified_at = NOW()
          WHERE id = ${z.id} AND status = 'Zaplacena'`;
       if (!zmena.count) return false;
-      await zapisUdalostNabidky(tx, z.nabidka_id, 'platba',
-        `Párování platby se zálohovou fakturou ${z.number} bylo zrušeno a jiná platba k ní spárovaná není: zálohová faktura je zase nezaplacená.`,
-        { proformaId: z.id, zrusenoParovani: true }, uzivatelId);
+      if (n) {
+        await zapisUdalostNabidky(tx, n.id, 'platba',
+          `Párování platby se zálohovou fakturou ${z.number} bylo zrušeno a jiná platba k ní spárovaná není: zálohová faktura je zase nezaplacená.`,
+          { proformaId: z.id, zrusenoParovani: true }, uzivatelId);
+      }
+      log?.info?.({ invoiceId: z.id, orderId: z.order_id, nabidka: n?.id ?? null }, 'Zálohovka po zrušení párování zase nezaplacená');
       return true;
     });
   } catch (err) {

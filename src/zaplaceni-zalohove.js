@@ -36,9 +36,10 @@ export function okamzikZaplaceniSql(sql, alias = 'i') {
  * Doplatek spárovaný ručně se tak započítá. Zálohovka Zaplacena bez jediného
  * spárovaného pohybu (ruční stav) je rozhodnutí obsluhy a bere se jako celá
  * částka; omylem spárovaný odchozí pohyb to není (počítá se do pohybů, ne do
- * součtu). Zrušené párování zálohovku vrací na Nezaplacena
- * (poZruseniParovani v src/nabidky-po-zaplaceni.js). Rozdíl do 1 Kč (1 jednotky
- * měny) je pokrytý.
+ * součtu). Zrušené párování zálohovku objednávky bez jiného spárovaného
+ * pohybu a bez konečné faktury vrací na Nezaplacena (poZruseniParovani
+ * v src/nabidky-po-zaplaceni.js), takže se z něj ruční úhrada nestane.
+ * Rozdíl do 1 Kč (1 jednotky měny) je pokrytý.
  *
  * `proforma` potřebuje id, total_amount a currency.
  */
