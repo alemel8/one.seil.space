@@ -1153,7 +1153,7 @@ export default async function toneracekRoutes(fastify) {
     const [order] = await sql`
       SELECT tracking_number FROM shop_orders WHERE id = ${request.params.id}
     `;
-    if (!order?.tracking_number) return reply.code(404).send('Zásilka nenalezena');
+    if (!String(order?.tracking_number ?? '').trim()) return reply.code(404).send('Zásilka nenalezena');
     // Jen platné číslo Zásilkovny (volný text z Airtable ne); název souboru
     // z normalizovaného tvaru, ať v hlavičce není mezera ani uvozovka.
     const cislo = normalizujCisloZasilky(order.tracking_number);

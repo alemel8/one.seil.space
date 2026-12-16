@@ -490,7 +490,7 @@
               <% if (shop.balik_po_zaplaceni && !maWebhookSecret) { %>
               <div class="hlaska hlaska-varovani" style="padding:10px 12px;font-size:12px;margin:8px 0 0;">
                 <% if (tajemstviZProstredi) { %>Bez <code>SHOP_WEBHOOK_SECRET</code> se balík po zaplacení nepodá.<% } else { %>Bez tajemství pro volání e-shopu (<a href="<%= urlDetailu %>?tab=napojeni">Napojení e-shopu</a>) se balík po zaplacení nepodá.<% } %>
-                Obsluha dostane push a balík podá ikonou na detailu objednávky.
+                Obsluha dostane push, ikonou na detailu objednávky jde balík podat až po doplnění tajemství.
               </div>
               <% } %>
             </div>

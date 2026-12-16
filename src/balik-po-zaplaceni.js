@@ -476,11 +476,15 @@ export async function podejBalikyPoZaplaceni(sql, log, {
 
   const vysledky = [];
   let zadosti = 0;
+  // Každá žádost s časem, kdy opravdu běží: s pomalým webem trvá běh minuty
+  // (10 × 30 s) a pokus zapsaný časem začátku běhu by zkrátil 5minutovou
+  // ochranu po timeoutu i odstup automatu.
+  const zacatek = Date.now();
   for (const { id } of kandidati) {
     if (zadosti >= davka) break;
     try {
       const v = await podejBalik(sql, log, id, {
-        automat: true, zdroj: 'automat', now: okamzik, notify,
+        automat: true, zdroj: 'automat', now: new Date(okamzik.getTime() + (Date.now() - zacatek)), notify,
         ...(pozadej ? { pozadej } : {}), ...(znacka ? { znacka } : {}),
       });
       if (v.vysledek === 'preskoceno') continue;
@@ -510,7 +514,8 @@ export async function podejBalikyPoZaplaceni(sql, log, {
  *     nadpis,       data-potvrdit-nadpis ('' = odvodí se z otázky)
  *     ano,          data-potvrdit-ano
  *     adresa,       'stitek': GET štítku, 'podat': POST podání, jinak ''
- *     posledni,     { kod, chyba, at, zdroj, pokusu, podanoAt } nebo null
+ *     posledni,     { kod, chyba, at, zdroj, pokusu, podanoAt } nebo null;
+ *                   u 'stitek' vždy s prázdným kod a chyba
  *     prekazka,     kód překážky ('' když žádná)
  *   }
  */
@@ -536,9 +541,12 @@ export async function stavBalikuProDetail(sql, order, { now } = {}) {
     const otazka = nezaplaceny ? 'Objednávka ještě není zaplacená. Štítek otevřít i tak?'
       : o.prekazka === 'storno' ? 'Objednávka je stornovaná. Štítek otevřít i tak?'
       : '';
+    // Číslo zásilky je, chyba posledního pokusu už neplatí (třeba timeout,
+    // po kterém číslo dorazilo PATCHem webu), jako u 'uz-ma' v provedPodani.
+    const podany = posledni && { ...posledni, kod: '', chyba: '' };
     return {
       ...zaklad, stav: 'stitek', cislo, zobrazeni, titulek: `Štítek Zásilkovny ${zobrazeni}`,
-      otazka, ano: otazka ? 'Otevřít štítek' : '', adresa: `${detail}/stitek`, posledni, prekazka: o.prekazka,
+      otazka, ano: otazka ? 'Otevřít štítek' : '', adresa: `${detail}/stitek`, posledni: podany, prekazka: o.prekazka,
     };
   }
   if (ulozene) {

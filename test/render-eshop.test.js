@@ -241,6 +241,7 @@ test('Expedice: balík po zaplacení převodem, od kdy platí a varování bez t
   const bezTajemstvi = await vykresli('expedice', { shop: zapnuto });
   assert.match(bezTajemstvi, /<div class="pole-hodnota">Ano, u plateb přijatých od 16\. 12\. 2026 9:41<\/div>/, 'okamžik zapnutí pražským časem');
   assert.match(bezTajemstvi, /Bez tajemství pro volání e-shopu \(<a href="\/nastaveni\/eshopy\/7\?tab=napojeni">Napojení e-shopu<\/a>\) se balík po zaplacení nepodá\./);
+  assert.match(bezTajemstvi, /ikonou na detailu objednávky jde balík podat až po doplnění tajemství\./, 'ikona bez tajemství balík taky nepodá');
   const toneracek = await vykresli('expedice', { shop: { ...zapnuto, balik_po_zaplaceni_od: null }, tajemstviZProstredi: true });
   assert.match(toneracek, /<div class="pole-hodnota">Ano<\/div>/);
   assert.match(toneracek, /Bez <code>SHOP_WEBHOOK_SECRET<\/code> se balík po zaplacení nepodá\./);

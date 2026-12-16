@@ -438,6 +438,25 @@ describe('balík po zaplacení proti databázi', { skip: PRESKOCIT }, () => {
     assert.ok(v.chyba, 'text chyby z fetch');
   });
 
+  test('pomalý běh automatu: každý pokus nese čas své žádosti, ne začátku běhu', async () => {
+    // Den platby za 20 dní a now o 20 dní dál: běh vezme jen tyhle dvě
+    // objednávky, ostatní z testů mají den platby mimo okno 14 dní.
+    const den = pridejDny(dnes, 20);
+    const prvni = await zaplacena(zap, { zaloha: { den } });
+    const druha = await zaplacena(zap, { zaloha: { den } });
+    const pomaly = async (_lg, _brand, order) => {
+      if (order.id === prvni.id) await new Promise((hotovo) => setTimeout(hotovo, 1200));
+      return { ok: false, httpStatus: 502, error: 'Zásilkovna vrátila 502' };
+    };
+    const v = await podejBalikyPoZaplaceni(sql, log, { now: new Date(Date.now() + 20 * 24 * 60 * MIN), notify, pozadej: pomaly });
+    assert.deepEqual(v.map((x) => [x.orderId, x.kod]), [[prvni.id, 'chyba-webu'], [druha.id, 'chyba-webu']]);
+    const [z1, z2] = [await zaznam(prvni), await zaznam(druha)];
+    // Čas začátku běhu by zkrátil 5minutovou ochranu po timeoutu i odstup
+    // o dobu, kterou běh čekal na web u předchozích objednávek.
+    assert.ok(z2.posledni_pokus_at - z1.posledni_pokus_at >= 1100,
+      `druhý pokus až po prvním: ${z1.posledni_pokus_at.toISOString()}, ${z2.posledni_pokus_at.toISOString()}`);
+  });
+
   test('souběh: dva podejBalik naráz zavolají web jednou', async () => {
     const bezCekani = await zaplacena(zap);
     web.chovani.set(bezCekani.order_number, { status: 200, zdrzeni: 300 });
@@ -583,6 +602,23 @@ describe('balík po zaplacení proti databázi', { skip: PRESKOCIT }, () => {
     const bezMista = await zaplacena(vyp, { vydejni: '' });
     assert.equal((await stavBalikuProDetail(sql, bezMista)).prekazka, 'bez-vydejniho-mista');
     assert.equal((await stavBalikuProDetail(sql, { id: `neni-${r}` })).prekazka, 'nenalezena');
+  });
+
+  test('číslo zásilky dorazilo po timeoutu: ikona štítku bez staré chyby, podání ji smaže', async () => {
+    const o = await zaplacena(vyp);
+    await sql`INSERT INTO podani_baliku (order_id, pokusu, kod, chyba, posledni_pokus_at, zdroj)
+              VALUES (${o.id}, 1, 'bez-odpovedi', 'The operation was aborted due to timeout', NOW(), 'automat')`;
+    // Web balík založil a číslo zapsal PATCHem až po timeoutu One SEIL.
+    await sql`UPDATE shop_orders SET tracking_number = 'Z1234567893' WHERE id = ${o.id}`;
+    const s = await stavBalikuProDetail(sql, o);
+    assert.deepEqual([s.stav, s.cislo, s.otazka], ['stitek', 'Z1234567893', '']);
+    assert.deepEqual([s.posledni.kod, s.posledni.chyba, s.posledni.zdroj, s.posledni.pokusu], ['', '', 'automat', 1]);
+    assert.equal((await zaznam(o)).kod, 'bez-odpovedi', 'detail záznam jen čte');
+
+    assert.equal((await podejBalik(sql, log, o.id, { cekat: true })).vysledek, 'uz-ma');
+    const z = await zaznam(o);
+    assert.deepEqual([z.kod, z.chyba, z.podano_at instanceof Date], ['', '', true]);
+    assert.equal(web.kolik(o), 0);
   });
 
   // ── Expedice do skladu ──
