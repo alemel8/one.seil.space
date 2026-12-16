@@ -21,7 +21,7 @@ import { sVzhledem } from '../eshop-vzhled.js';
 import { retezKObjednavce } from '../navazane-doklady.js';
 import { vidiEshop, vRozsahu, eshopyVRozsahu } from '../rozsah-eshopu.js';
 import { DRUHY_NAKUPU, smiNakup, nakupyKObjednavce } from '../nakupni-doklady.js';
-import { CHYBY_OBJEDNANI, DUVODY_VYNECHANI, objednatUDodavatele, uzObjednane } from '../objednat-u-dodavatele.js';
+import { CHYBY_OBJEDNANI, DUVODY_VYNECHANI, dodavateleKVyberu, objednatUDodavatele, overDodavatele, uzObjednane } from '../objednat-u-dodavatele.js';
 import { odhlasitAdresu, odhlasitTokenem, stavTokenu } from '../rozesilky.js';
 
 const PRAZSKY_CAS = new Intl.DateTimeFormat('cs-CZ', {
@@ -1044,6 +1044,8 @@ export default async function toneracekRoutes(fastify) {
       expedice, preskoceno, error: request.query.error || null, normalizujCisloZasilky,
       uDodavatele, objednano, vynechano, chybyObjednani,
       cestaObjednavekZbozi: smiNakup(request.user, 'vydana_objednavka') ? DRUHY_NAKUPU.vydana_objednavka.cesta : null,
+      // Výběr dodavatele z CRM na liště Objednat u dodavatele (src/objednat-u-dodavatele.js).
+      dodavatele: smiNakup(request.user, 'vydana_objednavka') ? await dodavateleKVyberu(sql, request.user, shop) : null,
       kadence: shop ? kadenceProUi(shop, ted) : null,
       aktualniAdresa: request.url,
       extraCss: '<link rel="stylesheet" href="/static/css/prehledy.css">',
@@ -1356,7 +1358,10 @@ export default async function toneracekRoutes(fastify) {
     const ids = vybraneObjednavky(request.body);
     if (!ids.length) return reply.redirect(navratDoSeznamu(zpet, { error: 'vyber-prazdny' }));
 
-    const v = await objednatUDodavatele(sql, { user: request.user, ids, log: fastify.log });
+    // Dodavatel z CRM pro všechny VO kliknutí, prázdný = dodavatel zboží e-shopu.
+    const firmaId = await overDodavatele(sql, request.user, parametr(request.body?.dodavatel));
+    if (firmaId === null) return reply.redirect(navratDoSeznamu(zpet, { error: 'objednat-dodavatel' }));
+    const v = await objednatUDodavatele(sql, { user: request.user, ids, firmaId: firmaId || null, log: fastify.log });
     if (v.zalozene.length === 1 && !v.chyby.length) {
       return reply.redirect(`${DRUHY_NAKUPU.vydana_objednavka.cesta}/${encodeURIComponent(v.zalozene[0].id)}?saved=zObjednavek`);
     }

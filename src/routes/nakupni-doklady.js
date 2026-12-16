@@ -37,6 +37,7 @@ import {
 } from '../nakupni-doklady.js';
 import { doplnCenyZKatalogu } from '../objednat-u-dodavatele.js';
 import { prepocitejRozpad, prepocitejZbytek, rozpadNakupu } from '../rozpad-nakupu.js';
+import { objednanoASkladem } from '../radky-vo.js';
 import { sVzhledem } from '../eshop-vzhled.js';
 
 const VP = 'vydana_poptavka';
@@ -269,7 +270,7 @@ export default async function nakupniDokladyRoutes(fastify) {
       return {
         ...zaklad,
         duvod: 'Až dodavatel pošle fakturu, přiřaďte ji. Faktura tím dostane řádky objednávky a příjemka se z nich předvyplní.',
-        akce: { metoda: 'get', url: '#prijate-faktury', klic: 'priradit-fakturu', text: 'Přiřadit fakturu' },
+        akce: { metoda: 'get', url: '?tab=faktury#prijate-faktury', klic: 'priradit-fakturu', text: 'Přiřadit fakturu' },
       };
     }
     return null;
@@ -293,8 +294,24 @@ export default async function nakupniDokladyRoutes(fastify) {
     ]);
     // Přijaté faktury k objednávce (migrace 083): přiřazené, srovnání a výběr dalších.
     const faktury = druh === VO ? await fakturyKNakupu(sql, request.user, d.id) : [];
+
+    // Záložky (rozhodnutí majitele 16. 12. 2026): objednávka zboží pět, poptávka
+    // a nabídka tři. Úpravy tužkou jen na první, ?upravit=1 ji otevře vždy.
+    const zalozky = [
+      { klic: 'doklad', popisek: druh === VO ? 'Objednávka' : druh === VP ? 'Poptávka' : 'Nabídka' },
+      ...(druh === VO ? [
+        { klic: 'objednavky', popisek: 'Přijaté objednávky', pocet: objednavky.length || null },
+        { klic: 'faktury', popisek: 'Faktury', pocet: faktury.length || null },
+      ] : []),
+      { klic: 'prilohy', popisek: 'Přílohy', pocet: data.prilohy.length || null },
+      { klic: 'historie', popisek: 'Historie' },
+    ];
+    const tab = rezimUprav(request.query) ? 'doklad' : zalozka(zalozky.map(z => [z.klic]), parametr(request.query.tab));
+
     // Rozpad řádků na přijaté objednávky a sklad (migrace 093), jen objednávka e-shopu.
-    const rozpad = druh === VO && d.shop_id ? await rozpadNakupu(sql, d.id) : null;
+    const rozpad = druh === VO && d.shop_id && tab === 'objednavky' ? await rozpadNakupu(sql, d.id) : null;
+    // Objednáno a Skladem u řádků (src/radky-vo.js), jen objednávka e-shopu.
+    const prehledRadku = druh === VO && tab === 'doklad' ? await objednanoASkladem(sql, d, data.polozky) : null;
     const smiFaktury = druh === VO && isAllowed(request.user, PRAVO_PRIJATYCH_FAKTUR);
     const kandidatiFaktur = smiFaktury && d.stav !== 'zrusena' ? await fakturyKPrirazeni(sql, request.user, d) : [];
     const srovnaniFaktur = srovnaniNakupuAFaktur({
@@ -326,7 +343,7 @@ export default async function nakupniDokladyRoutes(fastify) {
       pageTitle: `${cfg.nazev} ${d.cislo}`, currentPath: cfg.cesta,
       user: request.user, cfg, ...data, systemy: vsechnySystemy, firmy, kontakty, MENY,
       stavZamceny, stavyKVyberu, retez, nabidka, objednavky, faktury, smiFaktury, kandidatiFaktur, srovnaniFaktur,
-      cenyZKatalogu: Boolean(katalog), rozpad,
+      cenyZKatalogu: Boolean(katalog), rozpad, prehledRadku, zalozky, tab,
       // Dorazilo k faktuře (src/dodavka-nakupu.js): zboží e-shopu, právo skladu.
       smiDodavku: druh === VO && Boolean(d.shop_id) && d.stav !== 'zrusena' && request.user.can('obchod.sklad'),
       predchozi: d.predchozi_id ? { cislo: d.predchozi_cislo, stav: d.predchozi_stav, druh: d.predchozi_druh } : null,
@@ -442,7 +459,7 @@ export default async function nakupniDokladyRoutes(fastify) {
   async function nahratPrilohy(druh, request, reply) {
     const id = request.params.id;
     const { soubory } = await nactiFormular(request);
-    if (!soubory.length) return reply.redirect(adresa(druh, id, 'error=soubor') + '#prilohy');
+    if (!soubory.length) return reply.redirect(adresa(druh, id, 'tab=prilohy&error=soubor'));
     let ulozeno = 0;
     for (const s of soubory) {
       try {
@@ -459,7 +476,7 @@ export default async function nakupniDokladyRoutes(fastify) {
       await zapisUdalostNakupu(sql, id, 'priloha', ulozeno === 1 ? 'Nahrána příloha' : `Nahráno příloh: ${ulozeno}`,
         { pocet: ulozeno }, request.user.id);
     }
-    return reply.redirect(adresa(druh, id, 'saved=prilohy') + '#prilohy');
+    return reply.redirect(adresa(druh, id, 'tab=prilohy&saved=prilohy'));
   }
 
   fastify.post('/ucetnictvi/vydane-poptavky/:id/prilohy', { config: { druh: VP } }, (request, reply) => nahratPrilohy(VP, request, reply));
@@ -475,7 +492,7 @@ export default async function nakupniDokladyRoutes(fastify) {
     await removeAttachment(sql, pid);
     await zapisUdalostNakupu(sql, id, 'priloha', `Smazána příloha ${priloha.original_name}`, { prilohaId: pid }, request.user.id);
     request.log.info({ nakup: id, prilohaId: pid, userId: request.user.id }, 'příloha nákupního dokladu smazána');
-    return reply.redirect(adresa(druh, id, 'saved=priloha') + '#prilohy');
+    return reply.redirect(adresa(druh, id, 'tab=prilohy&saved=priloha'));
   }
 
   fastify.post('/ucetnictvi/vydane-poptavky/:id/prilohy/:pid/smazat', { config: { druh: VP } }, (request, reply) => smazatPrilohu(VP, request, reply));
@@ -490,7 +507,7 @@ export default async function nakupniDokladyRoutes(fastify) {
     const id = request.params.id;
     const v = await smazNakup(sql, druh, id, { uzivatelId: request.user.id });
     if (!v) return reply.code(404).send(`${cfg.nazev} nenalezena`);
-    if (v.prekazka) return reply.redirect(adresa(druh, id, `smazatError=${v.prekazka}`) + '#smazani');
+    if (v.prekazka) return reply.redirect(adresa(druh, id, `tab=historie&smazatError=${v.prekazka}`) + '#smazani');
     for (const cesta of v.soubory) await deleteAttachment(cesta);
     request.log.info({ nakup: id, cislo: v.d.cislo, druh, priloh: v.priloh, userId: request.user.id }, 'nákupní doklad smazán');
     return reply.redirect(`${cfg.cesta}?smazano=1`);
@@ -513,13 +530,13 @@ export default async function nakupniDokladyRoutes(fastify) {
   fastify.post('/ucetnictvi/vydane-objednavky/zbozi/:id/faktury', { config: { druh: VO } }, async (request, reply) => {
     const id = request.params.id;
     if (!isAllowed(request.user, PRAVO_PRIJATYCH_FAKTUR)) return reply.code(403).send(BEZ_PRAVA_FAKTUR);
-    if (!parametr(request.body?.faktura)) return reply.redirect(adresa(VO, id, 'error=vyberFaktury') + '#prijate-faktury');
+    if (!parametr(request.body?.faktura)) return reply.redirect(adresa(VO, id, 'tab=faktury&error=vyberFaktury'));
     const faktura = await fakturaKPrirazeni(request, request.body?.faktura);
-    if (!faktura) return reply.redirect(adresa(VO, id, 'error=fakturaNenalezena') + '#prijate-faktury');
+    if (!faktura) return reply.redirect(adresa(VO, id, 'tab=faktury&error=fakturaNenalezena'));
     const v = await priradFakturuKNakupum(sql, { invoiceId: faktura.id, dokladIds: [id], uzivatelId: request.user.id });
-    if (v.chyba) return reply.redirect(adresa(VO, id, `error=${v.chyba}`) + '#prijate-faktury');
+    if (v.chyba) return reply.redirect(adresa(VO, id, `tab=faktury&error=${v.chyba}`));
     if (v.prirazeno) request.log.info({ nakup: id, faktura: faktura.id, userId: request.user.id }, 'přijatá faktura přiřazena k vydané objednávce');
-    return reply.redirect(adresa(VO, id, v.prirazeno ? 'saved=faktura' : 'saved=fakturaUz') + '#prijate-faktury');
+    return reply.redirect(adresa(VO, id, v.prirazeno ? 'tab=faktury&saved=faktura' : 'tab=faktury&saved=fakturaUz'));
   });
 
   fastify.post('/ucetnictvi/vydane-objednavky/zbozi/:id/faktury/:fid/odebrat', { config: { druh: VO } }, async (request, reply) => {
@@ -530,7 +547,7 @@ export default async function nakupniDokladyRoutes(fastify) {
     const v = await odeberFakturuZNakupu(sql, { invoiceId: faktura.id, dokladId: id, uzivatelId: request.user.id });
     if (!v) return reply.code(404).send(`${DRUHY_NAKUPU[VO].nazev} nenalezena`);
     if (v.odebrano) request.log.info({ nakup: id, faktura: faktura.id, userId: request.user.id }, 'přijatá faktura odebrána z vydané objednávky');
-    return reply.redirect(adresa(VO, id, 'saved=fakturaOdebrana') + '#prijate-faktury');
+    return reply.redirect(adresa(VO, id, 'tab=faktury&saved=fakturaOdebrana'));
   });
 
   // ── Nákupní ceny z katalogu e-shopu (src/objednat-u-dodavatele.js) ──
@@ -552,9 +569,9 @@ export default async function nakupniDokladyRoutes(fastify) {
     const id = request.params.id;
     const v = await prepocitejRozpad(sql, { dokladId: id, uzivatelId: request.user.id });
     if (!v) return reply.code(404).send(`${DRUHY_NAKUPU[VO].nazev} nenalezena`);
-    if (v.chyba) return reply.redirect(adresa(VO, id, `error=${v.chyba}`) + '#rozpad');
+    if (v.chyba) return reply.redirect(adresa(VO, id, `tab=objednavky&error=${v.chyba}`) + '#rozpad');
     request.log.info({ nakup: id, radku: v.radku, userId: request.user.id }, 'rozpad vydané objednávky přepočítán');
-    return reply.redirect(adresa(VO, id, 'saved=rozpad') + '#rozpad');
+    return reply.redirect(adresa(VO, id, 'tab=objednavky&saved=rozpad') + '#rozpad');
   });
 
   // ── Vytvořit přijatou nabídku z vydané poptávky ──────────────

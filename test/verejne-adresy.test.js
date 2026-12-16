@@ -334,14 +334,14 @@ describe('veřejné adresy detailů proti serveru', { skip: PRESKOCIT }, () => {
 
     // Z objednávky: přiřazení přes veřejné ID, odebrání přes staré; :fid zůstává id faktury.
     let res = await admin.req.post(`${ZB}/${vz}/faktury`, { faktura: f.prijata });
-    assert.equal(misto(res), `${ZB}/${vz}?saved=faktura#prijate-faktury`);
+    assert.equal(misto(res), `${ZB}/${vz}?tab=faktury&saved=faktura`);
     assert.ok(await vazba());
-    const detail = await (await admin.req.get(`${ZB}/${vz}`)).text();
+    const detail = await (await admin.req.get(`${ZB}/${vz}?tab=faktury`)).text();
     assert.ok(detail.includes(`action="${ZB}/${vz}/faktury/${f.prijata}/odebrat"`), 'formulář odebrání');
     assert.ok(detail.includes(`href="${PF}/${vp}"`), 'odkaz na fakturu');
     assert.ok(!detail.includes(`${ZB}/${f.objednavkaZbozi}`) && !detail.includes(`${PF}/${f.prijata}"`));
     res = await admin.req.post(`${ZB}/${f.objednavkaZbozi}/faktury/${f.prijata}/odebrat`);
-    assert.equal(misto(res), `${ZB}/${vz}?saved=fakturaOdebrana#prijate-faktury`);
+    assert.equal(misto(res), `${ZB}/${vz}?tab=faktury&saved=fakturaOdebrana`);
     assert.equal(await vazba(), false);
 
     // Z faktury: přiřazení přes veřejné ID faktury, objednávka v těle a v :did interním id.

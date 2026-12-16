@@ -305,7 +305,7 @@ describe('vydaná objednávka z expedice proti databázi', { skip: PRESKOCIT }, 
     });
 
     test('detail vydané objednávky: karta Přijaté objednávky a původ z expedice', async () => {
-      const html = await (await u.A.req.get(await adr(`/ucetnictvi/vydane-objednavky/zbozi/${f.vo.id}`))).text();
+      const html = await (await u.A.req.get(await adr(`/ucetnictvi/vydane-objednavky/zbozi/${f.vo.id}?tab=objednavky`))).text();
       assert.match(html, /data-z-expedice>\s*Vznikla z expedice do skladu: e-mail na sklad@top\.example\.invalid\s*14\. 12\. 2026 6:02\s*\(automat\)/);
       const odkazy = [...html.matchAll(/<tr data-prijata-objednavka>\s*<td><a href="([^"]+)">#(\d+)<\/a>/g)].map(m => [m[1], m[2]]);
       assert.deepEqual(odkazy, [[await adr(`/ucetnictvi/objednavky/${f.o2}`), '261002'], [await adr(`/ucetnictvi/objednavky/${f.o1}`), '261001']]);
