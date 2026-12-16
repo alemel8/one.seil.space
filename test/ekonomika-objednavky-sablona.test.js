@@ -116,7 +116,7 @@ describe('šablona záložky Ekonomika', () => {
     assert.ok(html.includes('Doprava byla pro zákazníka zdarma, nákup dopravy je proto jen dobírka 40,50 Kč. Skutečnou cenu zadejte ručně.'));
     assert.ok(html.includes('doprava zdarma, dobírka 40,50 Kč'), 'rozpis prodeje dopravy');
     assert.ok(html.includes('<td>Sleva</td><td class="num">-41,32 Kč</td>'));
-    assert.match(html, /data-eko-prace>[\s\S]*?cenu pletařky vidí jen ten, kdo má přístup k Přijatým poptávkám[\s\S]*?<td class="num">skryto<\/td>/);
+    assert.match(html, /data-eko-prace>[\s\S]*?cenu pletařky vidí jen ten, kdo vidí poptávku zakázky v Přijatých poptávkách[\s\S]*?<td class="num">skryto<\/td>/);
     assert.ok(html.includes('cena práce pletařky je skrytá'));
   });
 

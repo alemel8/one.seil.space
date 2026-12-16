@@ -177,7 +177,7 @@
           <% if (p.ma) { %>
           <tr data-eko-prace>
             <td>Práce pletařky (prodej − nákup)<span class="eko-zdroj"><%=
-              p.skryto ? `prodej ${kc(p.prodej)}, cenu pletařky vidí jen ten, kdo má přístup k Přijatým poptávkám`
+              p.skryto ? `prodej ${kc(p.prodej)}, cenu pletařky vidí jen ten, kdo vidí poptávku zakázky v Přijatých poptávkách`
               : p.znamy ? `prodej ${kc(p.prodej)} − nákup ${kc(p.nakup)}`
               : `prodej ${kc(p.prodej)}, cena pletařky chybí` %></span></td>
             <td class="num"><%= p.skryto ? 'skryto' : kc(p.zisk) %></td>
