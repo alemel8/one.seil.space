@@ -35,6 +35,7 @@ import { pozadejEshopOPodaniBaliku } from './expedice.js';
 import { zobrazeniUhrady } from './danovy-doklad.js';
 import { ceskeDatum } from './prazsky-cas.js';
 import { zapisUdalostNabidky } from './nabidky.js';
+import { pokrytiZalohove } from './zaplaceni-zalohove.js';
 
 /** První klíč dvouklíčového advisory locku – jmenný prostor „vyřízení objednávky“. */
 const ZAMEK_VYRIZENI = 52_001;
@@ -120,29 +121,10 @@ export async function odesliFakturuZakaznikovi(sql, order, invoice, { predmet = 
   await logInvoiceEmail(sql, { invoiceId: invoice.id, kind: 'faktura', email: order.email, subject, status: 'odeslano' });
 }
 
-/**
- * Kolik ze zálohovky pokryly platby: součet příchozích pohybů spárovaných
- * k ní v její měně (pohyb v jiné měně ani odchozí pohyb se nepočítá).
- * Doplatek spárovaný ručně se tak započítá. Zálohovka Zaplacena bez jediného
- * spárovaného pohybu (ruční stav) je rozhodnutí obsluhy a bere se jako celá
- * částka; omylem spárovaný odchozí pohyb to není (počítá se do pohybů, ne do
- * součtu). Zrušené párování zálohovku vrací na Nezaplacena
- * (poZruseniParovani v src/nabidky-po-zaplaceni.js). Rozdíl do 1 Kč (1 jednotky
- * měny) je pokrytý.
- */
-export async function pokrytiZalohove(sql, proforma) {
-  const mena = proforma.currency || 'CZK';
-  const [r] = await sql`
-    SELECT COUNT(*)::int AS pohybu,
-           COALESCE(SUM(amount) FILTER (WHERE type = 'credit' AND currency = ${mena}), 0) AS zaplaceno
-      FROM accounting_bank_transactions
-     WHERE matched_invoice_id = ${proforma.id}
-  `;
-  const castka = Number(proforma.total_amount);
-  if (!r.pohybu) return { pokryto: true, zaplaceno: castka, castka, bezPohybu: true };
-  const zaplaceno = Number(r.zaplaceno);
-  return { pokryto: zaplaceno >= castka - 1, zaplaceno, castka, bezPohybu: false };
-}
+// Pokrytí zálohovky platbami je ve sdíleném modulu (potvrzení platby a balík po
+// zaplacení ho potřebují bez importu tohoto souboru); re-export kvůli
+// stávajícím volajícím.
+export { pokrytiZalohove };
 
 const kc = (n) => `${Number(n || 0).toLocaleString('cs-CZ')} Kč`;
 

@@ -476,10 +476,14 @@ function stavZPodminky(sql, kExpedici) {
     END`;
 }
 
-/** Poslední zálohová faktura objednávky (alias `p`), z ní se pozná zaplacený převod. */
-const posledniZalohova = (sql) => sql`
+/**
+ * Poslední zálohová faktura objednávky (alias `p`), z ní se pozná zaplacený
+ * převod; přednost má zaplacená. Sloupce nad rámec stavu potřebují automatiky
+ * po zaplacení (okamžik zaplacení ze src/zaplaceni-zalohove.js, okno dne platby).
+ */
+export const posledniZalohova = (sql) => sql`
     LEFT JOIN LATERAL (
-      SELECT status FROM accounting_invoices
+      SELECT id, status, paid_date, modified_at, total_amount, currency FROM accounting_invoices
       WHERE order_id = o.id AND type = 'proforma'
       ORDER BY (status = 'Zaplacena') DESC, created_at DESC
       LIMIT 1
