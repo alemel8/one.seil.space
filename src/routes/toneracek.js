@@ -24,7 +24,7 @@ import { DRUHY_NAKUPU, smiNakup, nakupyKObjednavce } from '../nakupni-doklady.js
 import { CHYBY_OBJEDNANI, DUVODY_VYNECHANI, objednatUDodavatele, uzObjednane } from '../objednat-u-dodavatele.js';
 import { odhlasitAdresu, odhlasitTokenem, stavTokenu } from '../rozesilky.js';
 import { isAllowed } from '../access.js';
-import { PRAVO_POPTAVKY } from '../poptavky.js';
+import { PRAVO_POPTAVKY, poptavkaViditelna } from '../poptavky.js';
 import { desetinneCislo } from '../nakupni-doklady.js';
 import { cenyZKatalogu } from '../objednat-u-dodavatele.js';
 import { nactiEkonomikuObjednavky } from '../ekonomika-objednavky.js';
@@ -246,6 +246,22 @@ function navratDoSeznamu(zpet, parametry) {
  */
 export function objednavkaProEshop({ vydana_faktura, ...objednavka }) {
   return { ...objednavka, invoice_number: vydana_faktura ?? '' };
+}
+
+/**
+ * Volby načtení ekonomiky objednávky (nactiEkonomikuObjednavky,
+ * src/ekonomika-objednavky.js) pro uživatele: katalog Dílny, odkazy na
+ * vydané objednávky zboží a cena práce vybrané pletařky jen tomu, kdo vidí
+ * její poptávku – právo Přijaté poptávky a poptávka v jeho rozsahu
+ * (rozsahPoptavek, rozhodnutí majitele 5. 12. 2026), stejně jako karta
+ * Navázané doklady a oslovení v CRM pletařky. Ostatním „skryto“.
+ */
+export function volbyEkonomiky(sql, user) {
+  return {
+    cenyZKatalogu,
+    smiPrace: (poptavkaId) => isAllowed(user, PRAVO_POPTAVKY) && poptavkaViditelna(sql, user, poptavkaId),
+    cestaVo: DRUHY_NAKUPU.vydana_objednavka.cesta,
+  };
 }
 
 export default async function toneracekRoutes(fastify) {
@@ -1467,13 +1483,9 @@ export default async function toneracekRoutes(fastify) {
     return smiNakup(user, 'vydana_objednavka');
   }
 
-  /** Ekonomika objednávky pro záložku; cenu práce pletařky vidí jen právo k poptávkám. */
+  /** Ekonomika objednávky pro záložku; cenu práce pletařky vidí jen ten, kdo vidí poptávku (volbyEkonomiky). */
   function ekonomikaObjednavky(user, { order, items, shop }) {
-    return nactiEkonomikuObjednavky(sql, { order, items, shop, user }, {
-      cenyZKatalogu,
-      smiPrace: isAllowed(user, PRAVO_POPTAVKY),
-      cestaVo: DRUHY_NAKUPU.vydana_objednavka.cesta,
-    });
+    return nactiEkonomikuObjednavky(sql, { order, items, shop, user }, volbyEkonomiky(sql, user));
   }
 
   // Ruční nákup dopravy v Kč bez DPH; prázdné pole = stejně jako prodej

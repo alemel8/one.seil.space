@@ -4,11 +4,15 @@
 //  - načtení dat (nactiEkonomikuObjednavky) nad databází v transakci, která se
 //    vrátí: VO bez zrušených a s rozpadem, katalog Dílny, cena vybrané
 //    pletařky (i skrytá), ruční nákup s autorem, neplátce, cizí měna;
+//  - volby routy (volbyEkonomiky): cenu práce pletařky vidí jen ten, kdo
+//    vidí poptávku (právo Přijaté poptávky a rozsahPoptavek);
 //  - POST: bez práva k VO zboží 403, objednávka mimo rozsah e-shopu
 //    i neexistující 404, uložení s přesměrováním na záložku, prázdné pole =
 //    NULL, „-5“, „abc“ a chybějící pole = chyba beze změny, Uložit beze
-//    změny nepřepíše autora ani čas, prázdné pole řádek nezaloží;
-//  - únik ven: API e-shopů (/api/eshop i /api/toneracek) doprava_nakup nevrací.
+//    změny nepřepíše autora ani čas, prázdné pole řádek nezaloží, adresa
+//    s veřejným ID (action formuláře po onSend);
+//  - únik ven: API e-shopů (/api/eshop i /api/toneracek) doprava_nakup nevrací;
+//    část Toneráčku jen s TONERACEK_API_KEY, jinak viditelně přeskočená.
 //
 //   DATABASE_URL=postgresql://…@127.0.0.1/… TEST_BASE_URL=http://127.0.0.1:4014 \
 //   SESSION_SECRET=<stejný jako server> TONERACEK_API_KEY=<stejný jako server> \
@@ -20,6 +24,7 @@ import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { nactiEkonomikuObjednavky } from '../src/ekonomika-objednavky.js';
 import { cenyZKatalogu } from '../src/objednat-u-dodavatele.js';
+import { volbyEkonomiky } from '../src/routes/toneracek.js';
 import { closeAll } from '../src/db.js';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
 import { verejna } from './pomocnici/verejne.js';
@@ -119,6 +124,52 @@ describe('načtení ekonomiky nad databází', { skip: PRESKOCIT }, () => {
       const bezRadku = await nactiEkonomikuObjednavky(tx, { order: { ...order, id: `${r}jina` }, items: [], shop }, { cenyZKatalogu });
       assert.equal(bezRadku.lzeSpocitat, false, 'objednávka bez položek');
       assert.equal(bezRadku.uprava, null);
+    });
+  });
+
+  test('cenu práce pletařky ukáže routa jen tomu, kdo vidí poptávku (volbyEkonomiky)', async () => {
+    await vTransakci(async (tx) => {
+      const r = `ekp${Date.now()}`;
+      const shopId = await novyEshop(tx, r);
+      const orderId = `${r}o`;
+      await tx`INSERT INTO shop_orders (id, shop_id, order_number, status, email, total_price, currency)
+               VALUES (${orderId}, ${shopId}, ${r}, 'Přijata', 'e@example.invalid', 1210, 'CZK')`;
+      await tx`INSERT INTO shop_order_items (order_id, sku, supplier_code, name, quantity, price) VALUES (${orderId}, 'PRACE', '', 'Práce', 1, 1210)`;
+      const kontakt = `${r}k`;
+      await tx`INSERT INTO crm_contacts (id, email) VALUES (${kontakt}, ${`${r}k@example.invalid`})`;
+      await tx`INSERT INTO crm_contact_shops (contact_id, shop_id, is_registered) VALUES (${kontakt}, ${shopId}, TRUE)`;
+      await tx`INSERT INTO pletarky (id, contact_id, shop_id, smazat_po, zdroj) VALUES (${`${r}p`}, ${kontakt}, ${shopId}, '2028-12-16', 'obsluha')`;
+      await tx`INSERT INTO poptavky (id, cislo, shop_id) VALUES (${`${r}q`}, ${`T${r}q`}, ${shopId})`;
+      await tx`INSERT INTO poptavky_pletarky (poptavka_id, pletarka_id, stav, cena_prace) VALUES (${`${r}q`}, ${`${r}p`}, 'vybrana', 800)`;
+      await tx`INSERT INTO nabidky (id, cislo, poptavka_id, stav, shop_order_id) VALUES (${`${r}n`}, ${`T${r}n`}, ${`${r}q`}, 'schvalena', ${orderId})`;
+
+      // Uživatel tak, jak ho routa dostane (server.js: access a sloupce rozsahu).
+      const kdo = async (jmeno, { admin = false, access = {} } = {}) => {
+        const id = await novyUzivatel(tx, `${jmeno}-${r}@example.invalid`, { admin });
+        for (const [k, v] of Object.entries(access)) await tx`INSERT INTO user_access (user_id, access_key, allowed) VALUES (${id}, ${k}, ${v})`;
+        return { id, is_admin: admin, is_active: true, access, jen_vybrane_eshopy: false, eshopy: [], podprojekty: [] };
+      };
+      const ciziSystem = await kdo('cizi');
+      const vyrizuje = await kdo('vyrizuje');
+      await tx`INSERT INTO shop_poptavky (shop_id, vyrizuje) VALUES (${shopId}, ${vyrizuje.id})`;
+      const jednatel = await kdo('jednatel', { admin: true, access: { 'ucetnictvi.poptavky-vse': true } });
+      const spravceBezSystemu = await kdo('spravce', { admin: true });
+      const bezPrava = await kdo('bez', { access: { 'ucetnictvi.poptavky': false } });
+
+      const [order] = await tx`SELECT * FROM shop_orders WHERE id = ${orderId}`;
+      const items = await tx`SELECT * FROM shop_order_items WHERE order_id = ${orderId} ORDER BY id`;
+      const [shop] = await tx`SELECT * FROM shops WHERE id = ${shopId}`;
+      const prace = async (user) => (await nactiEkonomikuObjednavky(tx, { order, items, shop }, volbyEkonomiky(tx, user))).prace;
+
+      const skryto = { ma: true, prodej: 1000, nakup: null, skryto: true, znamy: false, zisk: null };
+      const videt = { ma: true, prodej: 1000, nakup: 800, skryto: false, znamy: true, zisk: 200 };
+      assert.deepEqual(await prace(ciziSystem), skryto, 'právo Přijaté poptávky bez systému poptávky: cena pletařky neodejde');
+      assert.deepEqual(await prace(spravceBezSystemu), skryto, 'ani správce bez Všech systémů a bez přiřazení');
+      assert.deepEqual(await prace(bezPrava), skryto, 'bez práva Přijaté poptávky');
+      assert.deepEqual(await prace(vyrizuje), videt, 'kdo poptávky systému vyřizuje');
+      assert.deepEqual(await prace(jednatel), videt, 'Všechny systémy');
+      await tx`UPDATE poptavky SET vyrizuje = ${ciziSystem.id} WHERE id = ${`${r}q`}`;
+      assert.deepEqual(await prace(ciziSystem), videt, 'kdo vyřizuje tuto poptávku');
     });
   });
 });
@@ -249,6 +300,16 @@ describe('POST ekonomika objednávky proti serveru', { skip: PRESKOCIT }, () => 
     assert.deepEqual([po.doprava_nakup, po.upravil, po.upraveno_at.getTime()], [null, u.B.id, pred], 'prázdné podruhé nic nezmění');
   });
 
+  test('formulář s veřejným ID v adrese (action přepíše onSend) uloží a vrátí se na veřejnou adresu', async () => {
+    const detail = await verejna(sql, `/ucetnictvi/objednavky/${f.o1}`);
+    assert.notEqual(detail, `/ucetnictvi/objednavky/${f.o1}`, 'objednávka má veřejné ID');
+    const res = await u.A.http.post(`${detail}/ekonomika`, { doprava_nakup: '12,30' });
+    assert.equal(res.status, 302);
+    assert.equal(res.headers.get('location'), `${detail}?tab=ekonomika&saved=1`);
+    const x = await radek(f.o1);
+    assert.deepEqual([x.doprava_nakup, x.upravil], ['12.30', u.A.id]);
+  });
+
   test('prázdné pole bez ručního zápisu řádek nezaloží', async () => {
     const res = await uloz(u.A, f.o2, { doprava_nakup: '' });
     assert.equal(res.headers.get('location'), await adresa(f.o2, 'saved=1'));
@@ -260,33 +321,33 @@ describe('POST ekonomika objednávky proti serveru', { skip: PRESKOCIT }, () => 
     assert.equal(res.status, 200);
   });
 
-  test('únik ven: API e-shopů doprava_nakup nevrací', async () => {
+  const api = async (klic, cesta) => {
+    const res = await fetch(BASE + cesta, { headers: { authorization: `Bearer ${klic}` } });
+    const text = await res.text();
+    assert.equal(res.status, 200, `${cesta}: ${text.slice(0, 200)}`);
+    return text;
+  };
+  const bezEkonomiky = (text) => assert.ok(!text.includes('doprava_nakup') && !text.includes('47.11') && !text.includes('ekonomika'), text.slice(0, 200));
+
+  test('únik ven: API e-shopů (/api/eshop) doprava_nakup nevrací', async () => {
     await sql`INSERT INTO ekonomika_objednavek (order_id, doprava_nakup, upravil) VALUES (${f.o2}, 47.11, ${u.A.id})`;
-    const api = async (klic, cesta) => {
-      const res = await fetch(BASE + cesta, { headers: { authorization: `Bearer ${klic}` } });
-      const text = await res.text();
-      assert.equal(res.status, 200, `${cesta}: ${text.slice(0, 200)}`);
-      return text;
-    };
     const mail = encodeURIComponent(f.email);
     const seznam = await api(f.klic, `/api/eshop/orders?email=${mail}`);
     assert.ok(JSON.parse(seznam).orders.some((o) => o.order_number === `EK2${r}`), 'seznam vrací testovací objednávku');
     const detail = await api(f.klic, `/api/eshop/orders/by-number/EK2${r}?email=${mail}`);
     assert.equal(JSON.parse(detail).order.order_number, `EK2${r}`);
-    for (const text of [seznam, detail]) {
-      assert.ok(!text.includes('doprava_nakup') && !text.includes('47.11') && !text.includes('ekonomika'), text.slice(0, 200));
-    }
+    for (const text of [seznam, detail]) bezEkonomiky(text);
+  });
 
-    if (!f.t1 || !TONERACEK_KEY) {
-      assert.ok(f.t1 || !TONERACEK_KEY, 'v testovací databázi chybí e-shop toneracek (migrace 030)');
-      return;
-    }
+  // Server i test musí mít týž TONERACEK_API_KEY; bez něj se test viditelně přeskočí.
+  test('únik ven: API Toneráčku (/api/toneracek) doprava_nakup nevrací', { skip: !TONERACEK_KEY && 'chybí TONERACEK_API_KEY (stejný jako server)' }, async () => {
+    assert.ok(f.t1, 'v testovací databázi chybí e-shop toneracek (migrace 030)');
     await sql`INSERT INTO ekonomika_objednavek (order_id, doprava_nakup, upravil) VALUES (${f.t1}, 47.11, ${u.A.id})`;
+    const mail = encodeURIComponent(f.email);
     const tDetail = await api(TONERACEK_KEY, `/api/toneracek/orders/by-number/EKT${r}?email=${mail}`);
     assert.equal(JSON.parse(tDetail).order.order_number, `EKT${r}`);
     const tSeznam = await api(TONERACEK_KEY, `/api/toneracek/orders?email=${mail}`);
-    for (const text of [tDetail, tSeznam]) {
-      assert.ok(!text.includes('doprava_nakup') && !text.includes('47.11') && !text.includes('ekonomika'), text.slice(0, 200));
-    }
+    assert.ok(JSON.parse(tSeznam).orders.some((o) => o.order_number === `EKT${r}`), 'seznam vrací testovací objednávku');
+    for (const text of [tDetail, tSeznam]) bezEkonomiky(text);
   });
 });

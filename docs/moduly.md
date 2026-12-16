@@ -1971,8 +1971,11 @@ Zápis objednávky z e-shopů ani jejich API se nemění, nic se nepředpočít�
   `ucetnictvi.vydane-objednavky-zbozi` (ceny dodavatelů vidí, kdo vidí jejich
   faktury). Bez něj záložka není a `POST …/ekonomika` vrátí 403, objednávku
   mimo rozsah e-shopů odmítne strážce rozsahu s 404. Cenu práce vybrané
-  pletařky ukáže jen právo `ucetnictvi.poptavky`, ostatním „skryto“ a do
-  zisku se nepočítá.
+  pletařky ukáže jen tomu, kdo vidí její poptávku: právo `ucetnictvi.poptavky`
+  a poptávka v jeho rozsahu (`rozsahPoptavek`: vyřizuje ji, je přiřazený
+  k systému, nebo má Všechny systémy), stejně jako karta Navázané doklady
+  a oslovení v CRM pletařky (`volbyEkonomiky` v `src/routes/toneracek.js`).
+  Ostatním „skryto“ a do zisku se nepočítá.
 - **Nákupní cena řádku zboží** (za kus, bez DPH); vyhrává první zdroj a u řádku
   je napsaný:
   1. vydaná objednávka zboží navázaná na objednávku

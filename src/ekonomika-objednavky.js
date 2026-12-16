@@ -381,7 +381,11 @@ export function spoctiEkonomikuObjednavky({
  *                 je routa a předá ve volbách smiPrace a cestaVo
  *   cenyZKatalogu funkce z src/objednat-u-dodavatele.js (podstrčí routa, čistý
  *                 modul ji importovat nesmí)
- *   smiPrace      vidí cenu práce pletařky (právo ucetnictvi.poptavky)
+ *   smiPrace      vidí cenu práce vybrané pletařky: true/false, nebo funkce
+ *                 (poptavkaId) → boolean | Promise<boolean>, která dostane
+ *                 poptávku zakázky. Routa dává funkci: cenu vidí jen ten, kdo
+ *                 vidí poptávku (právo Přijaté poptávky a rozsahPoptavek,
+ *                 rozhodnutí majitele 5. 12. 2026), jinak „skryto“
  *   cestaVo       cesta detailu VO (DRUHY_NAKUPU.vydana_objednavka.cesta) pro
  *                 odkaz u zdroje ceny; bez ní jen číslo
  *
@@ -407,7 +411,7 @@ export async function nactiEkonomikuObjednavky(sql, { order, items, shop = null 
        WHERE order_id = ${order.id}
        GROUP BY doklad_id, kod`,
     sql`
-      SELECT pp.cena_prace
+      SELECT n.poptavka_id, pp.cena_prace
         FROM nabidky n
         JOIN poptavky_pletarky pp ON pp.poptavka_id = n.poptavka_id AND pp.stav = 'vybrana'
        WHERE n.shop_order_id = ${order.id} AND n.stav = 'schvalena'
@@ -427,6 +431,10 @@ export async function nactiEkonomikuObjednavky(sql, { order, items, shop = null 
   const cenyKatalogu = typeof cenyZKatalogu === 'function' && shop?.id && bezSnimku.length
     ? await cenyZKatalogu(sql, shop.id, bezSnimku.flatMap((p) => [p.sku, p.supplier_code]))
     : new Map();
+  // Cena pletařky je údaj poptávky: kdo poptávku nevidí, dostane jen „skryto“.
+  const vidiPraci = vybrana
+    ? Boolean(typeof smiPrace === 'function' ? await smiPrace(vybrana.poptavka_id) : smiPrace)
+    : false;
 
   const vysledek = spoctiEkonomikuObjednavky({
     totalPrice: order.total_price,
@@ -438,7 +446,7 @@ export async function nactiEkonomikuObjednavky(sql, { order, items, shop = null 
     })),
     rozpad: rozpad.map((r) => ({ dokladId: r.doklad_id, kod: r.kod, kusu: r.kusu })),
     cenyKatalogu,
-    nakupPrace: vybrana ? (smiPrace ? vybrana.cena_prace : 'skryto') : null,
+    nakupPrace: vybrana ? (vidiPraci ? vybrana.cena_prace : 'skryto') : null,
     dopravaNakup: rucne ? rucne.doprava_nakup : null,
     platce: nastaveni ? nastaveni.vat_payer !== false : true,
   });
