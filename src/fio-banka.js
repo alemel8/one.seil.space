@@ -407,6 +407,15 @@ export async function stahniZFio(sql = getDb(), { tokeny = tokenyFio(), now = ne
     } catch (err) {
       log?.error?.({ err }, 'Fio: interní doklady k výplatám Zásilkovny selhaly');
     }
+    // Výplaty Stripe: rozpis z API Stripe (src/stripe-vyplaty.js), bez klíčů nic.
+    // Do `interni.zalozeno` přidá svá čísla, hlášení v Bance je společné.
+    try {
+      const { zpracujVyplatyStripe } = await import('./stripe-vyplaty.js');
+      const stripe = await zpracujVyplatyStripe(sql, { log });
+      interni = { ...interni, zalozeno: [...interni.zalozeno, ...stripe.zalozeno], stripe };
+    } catch (err) {
+      log?.error?.({ err }, 'Fio: interní doklady k výplatám Stripe selhaly');
+    }
     // Zaplacené zálohovky objednávek z nabídek: konečná faktura. Pro všechny
     // objednávky, ať se zálohovka zaplatila jakkoli (i skriptem CSV výpisů).
     // Chyba nezastaví stahování, jde jen do logu a historie nabídky.

@@ -1,6 +1,7 @@
 // Interní doklady (src/interni-doklady.js): seznam, detail, ruční založení
 // k pohybu v bance a zrušení. Právo a menu má Banka (src/access.js), adresa
-// detailu nese veřejné ID (src/verejne-adresy.js).
+// detailu nese veřejné ID (src/verejne-adresy.js). Výplata Stripe dostane
+// ve formuláři rozpis ze Stripe (src/stripe-vyplaty.js).
 
 import { getDb } from '../db.js';
 import { parametr, strankovani } from '../strankovani.js';
@@ -9,6 +10,7 @@ import {
   CHYBY, ChybaDokladu, DRUHY_DOKLADU, DRUHY_RADKU, DUVODY_NAVRHU, castkaPohybu, cisloFaktury, druhPohybu,
   detailDokladu, navrhVyplatyZasilkovny, zalozInterniDoklad, zrusInterniDoklad,
 } from '../interni-doklady.js';
+import { DUVODY_STRIPE, PROBLEMY_PLATEB, navrhVyplatyStripe, uhradFakturyPoplatku } from '../stripe-vyplaty.js';
 
 /** Pohyb z ?pohyb= (veřejné ID z odkazu v Bance, nebo číselné id). */
 async function nactiPohyb(sql, hodnota) {
@@ -22,6 +24,16 @@ async function nactiPohyb(sql, hodnota) {
                     JOIN accounting_bank_accounts a ON a.id = t.bank_account_id WHERE t.id = ${Number(h)}`
       : [];
   return t ?? null;
+}
+
+/** Návrh k výplatě Stripe; chyba API je důvod, ne pád stránky. */
+async function navrhStripe(sql, t, log) {
+  try {
+    return await navrhVyplatyStripe(sql, t);
+  } catch (err) {
+    log.warn({ pohyb: t.id, chyba: err.message }, 'Rozpis výplaty Stripe se nepodařilo načíst');
+    return { duvod: 'api' };
+  }
 }
 
 /** Řádek formuláře z faktury: stejný tvar, jaký skládá skript stránky. */
@@ -69,11 +81,16 @@ export default async function interniDokladyRoutes(fastify) {
     }
     const druh = druhPohybu(t);
     const navrh = druh === 'zasilkovna' && t.type === 'credit' ? await navrhVyplatyZasilkovny(sql, t) : null;
+    const stripe = druh === 'stripe' && t.type === 'credit' && !t.matched_invoice_id && !t.matched_receipt_id
+      ? await navrhStripe(sql, t, request.log) : null;
 
     // Návrh do formuláře: přesný celý, jinak aspoň faktura Zásilkovny k odečtení.
+    // U Stripe celý rozpis, nebo jeho část, kterou se podařilo najít.
     let radky = [];
-    if (navrh) {
-      const ids = navrh.radky?.map(r => r.invoiceId) ?? (navrh.faktura && navrh.zapocet ? [navrh.faktura.id] : []);
+    const zNavrhu = navrh ? (navrh.radky ?? (navrh.faktura && navrh.zapocet ? [{ invoiceId: navrh.faktura.id }] : []))
+      : (stripe?.radky ?? stripe?.castecne ?? []);
+    {
+      const ids = zNavrhu.filter(r => r.invoiceId).map(r => r.invoiceId);
       if (ids.length) {
         const faktury = await sql`
           SELECT i.id, i.type, i.status, i.number, i.internal_number, i.total_amount,
@@ -84,6 +101,8 @@ export default async function interniDokladyRoutes(fastify) {
         const podleId = new Map(faktury.map(f => [f.id, f]));
         radky = ids.map(id => podleId.get(id)).filter(Boolean).map(radekFaktury);
       }
+      radky.push(...zNavrhu.filter(r => !r.invoiceId)
+        .map(r => ({ druh: r.druh, popis: r.popis, castka: Number(r.castka), obdobi: r.obdobi ?? null })));
     }
     // Doručené dobírky bez dokladu do výběru (jen u Zásilkovny).
     const dobirky = (navrh?.kandidati ?? []).map(k => ({
@@ -95,6 +114,7 @@ export default async function interniDokladyRoutes(fastify) {
       pageTitle: 'Nový interní doklad', currentPath: '/ucetnictvi/interni-doklady',
       user: request.user, t, druh, castka: castkaPohybu(t), navrh, radky, dobirky,
       DRUHY_DOKLADU, DRUHY_RADKU, duvod: navrh?.radky ? null : (navrh ? DUVODY_NAVRHU[navrh.duvod] : null),
+      stripe, DUVODY_STRIPE, PROBLEMY_PLATEB,
       chyba: CHYBY[parametr(request.query.chyba)] || '', rozdil: parametr(request.query.rozdil),
     }, { layout: 'layouts/base.ejs' });
   });
@@ -109,11 +129,22 @@ export default async function interniDokladyRoutes(fastify) {
       const q = new URLSearchParams({ pohyb: t.public_id, chyba: kod, ...(data.rozdil ? { rozdil: data.rozdil } : {}) });
       return reply.redirect(`/ucetnictvi/interni-doklady/novy?${q}`);
     };
+    // Výplatu Stripe z formuláře server ověří ve Stripe znovu: z ní je účet,
+    // podle kterého se uhradí měsíční faktura za poplatky.
+    let stripe = null;
+    const payoutId = parametr(b.stripe_payout);
+    if (payoutId) {
+      const n = await navrhStripe(sql, t, request.log);
+      if (n.duvod === 'api') return zpet('stripe-api');
+      if (n.payout?.id !== payoutId || !n.ucet) return zpet('stripe-vyplata');
+      stripe = { payoutId, ucet: n.ucet };
+    }
     try {
       const d = await zalozInterniDoklad(sql, {
-        txId: t.id, radky: Array.isArray(radky) ? radky : [], popis: b.popis, uzivatelId: request.user?.id ?? null,
+        txId: t.id, radky: Array.isArray(radky) ? radky : [], popis: b.popis, uzivatelId: request.user?.id ?? null, stripe,
       });
       request.log.info({ doklad: d.cislo, pohyb: t.id, userId: request.user?.id }, 'Interní doklad založen ručně');
+      if (stripe) await uhradFakturyPoplatku(sql, { log: request.log });
       return reply.redirect(`/ucetnictvi/interni-doklady/${d.public_id}?ulozeno=1`);
     } catch (err) {
       if (err instanceof ChybaDokladu) return zpet(err.kod, err.data);

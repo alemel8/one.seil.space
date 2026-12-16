@@ -34,7 +34,31 @@
 <% } else if (duvod) { %>
 <div class="hlaska hlaska-info" role="status" data-navrh="nesedi"><%= duvod %></div>
 <% } %>
-<% if (druh === 'stripe') { %>
+<% if (stripe && stripe.radky) { %>
+<div class="hlaska hlaska-ok" role="status" data-navrh="sedi" data-stripe-vyplata="<%= stripe.payout.id %>">
+  Rozpis ze Stripe sedí: výplata <span class="mono"><%= stripe.payout.id %></span> (<%= stripe.eshop %>), <%= tvar(stripe.platby.length, 'platba kartou', 'platby kartou', 'plateb kartou') %> s fakturami, poplatky po měsících<%= stripe.rozpis.climateH ? ' a příspěvek Stripe Climate' : '' %>. Zkontrolujte a uložte.
+</div>
+<% } else if (stripe) { %>
+<div class="hlaska hlaska-info" role="status" data-navrh="nesedi"<%- stripe.payout ? ` data-stripe-vyplata="${stripe.payout.id}"` : '' %>>
+  <%= DUVODY_STRIPE[stripe.duvod] || stripe.duvod %><% if (stripe.payout) { %> Výplata <span class="mono"><%= stripe.payout.id %></span> (<%= stripe.eshop %>)<%= stripe.doklad ? `, doklad ${stripe.doklad}` : '' %>.<% } %>
+  <% const problemy = (stripe.platby || []).filter(p => p.problem); %>
+  <% if (problemy.length) { %>
+  <ul style="margin:8px 0 0 18px;line-height:1.5;">
+    <% problemy.forEach(p => { %>
+    <li data-problem="<%= p.problem %>">Platba <%= fmt(p.castkaH / 100) %> <%= mena %> z <%= ceskeDatum(p.den) %>, objednávka <%= p.objednavka ? `#${p.objednavka}` : '?' %>: <%= PROBLEMY_PLATEB[p.problem] %><%= p.faktura ? ` (faktura ${p.faktura.number}, ${fmt(p.faktura.total_amount)} ${mena})` : '' %></li>
+    <% }) %>
+  </ul>
+  <% } %>
+  <% if (stripe.rozpis && stripe.rozpis.nezname.length) { %>
+  <ul style="margin:8px 0 0 18px;line-height:1.5;">
+    <% stripe.rozpis.nezname.forEach(n => { %>
+    <li data-nezname="<%= n.typ %>"><%= n.typ %> <%= fmt(n.castkaH / 100) %> <%= mena %><%= n.popis ? ` · ${n.popis}` : '' %></li>
+    <% }) %>
+  </ul>
+  <% } %>
+</div>
+<% } %>
+<% if (druh === 'stripe' && !(stripe && stripe.platby)) { %>
 <p class="form-hint" style="margin-bottom:16px;line-height:1.5;">Rozpis výplaty najdete ve Stripe: Zůstatky → Výplaty → výplata → transakce. Přidejte faktury plateb kartou a poplatky opište jako řádek Poplatek se znaménkem minus.</p>
 <% } %>
 
@@ -55,9 +79,10 @@
     <form method="post" action="/ucetnictvi/interni-doklady" class="card-body" id="idFormular" style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;border-top:1px solid var(--border);">
       <input type="hidden" name="pohyb" value="<%= t.public_id %>">
       <input type="hidden" name="radky" id="idRadkyJson" value="[]">
+      <% if (stripe && stripe.payout && stripe.duvod !== 'vyplata-v-dokladu') { %><input type="hidden" name="stripe_payout" value="<%= stripe.payout.id %>"><% } %>
       <div class="form-group" style="flex:1 1 260px;margin:0;">
         <label class="form-label" for="idPopis">Popis dokladu</label>
-        <input type="text" name="popis" id="idPopis" class="form-control" maxlength="300" value="<%= DRUHY_DOKLADU[druh] %><%= t.variable_symbol && t.variable_symbol !== '0' ? `, VS ${t.variable_symbol}` : '' %>">
+        <input type="text" name="popis" id="idPopis" class="form-control" maxlength="300" value="<%= stripe && stripe.payout ? `Výplata Stripe ${stripe.eshop}, ${stripe.payout.id}` : `${DRUHY_DOKLADU[druh]}${t.variable_symbol && t.variable_symbol !== '0' ? `, VS ${t.variable_symbol}` : ''}` %>">
       </div>
       <button type="submit" class="btn btn-primary" id="idUlozit" disabled>Uložit interní doklad</button>
     </form>
@@ -149,7 +174,7 @@
     document.getElementById('idUlozit').disabled = rozdil !== 0 || !radky.length;
     document.getElementById('idRadkyJson').value = JSON.stringify(radky.map(r => r.invoiceId
       ? { invoiceId: r.invoiceId }
-      : { druh: r.druh, popis: r.popis, castka: (halere(r.castka) / 100).toFixed(2) }));
+      : { druh: r.druh, popis: r.popis, castka: (halere(r.castka) / 100).toFixed(2), ...(r.obdobi ? { obdobi: r.obdobi } : {}) }));
     document.querySelectorAll('[data-pridat-dobirku]').forEach(b => {
       b.disabled = radky.some(r => r.invoiceId === data.dobirky[b.dataset.pridatDobirku].invoiceId);
     });
