@@ -7,7 +7,8 @@
 //  - proti serveru: pruh záložek s aria-current, každá karta na své záložce,
 //    hlášky na každé záložce, výběr stavu s otázkou u každé volby (texty
 //    src/stav-objednavky.js) i s větami o expedici u e-shopu se skladem,
-//    Ekonomika jen s právem, přesměrování na záložku (stav, poznámka,
+//    u karty bez potvrzené platby po nejistém výsledku balíku rada podat
+//    balík ikonou až po vyřízení, Ekonomika jen s právem, přesměrování na záložku (stav, poznámka,
 //    zálohová i běžná faktura) s veřejným ID, stav platby stornované
 //    objednávky, Zrušit označení jen se skladem, potvrzení a připomínka
 //    platby na své záložce, bez confirm(), bez dlouhé pomlčky a bez
@@ -394,6 +395,36 @@ describe('detail přijaté objednávky proti serveru', { skip: PRESKOCIT }, () =
     assert.equal(storno['data-potvrdit-volba'], undefined);
     assert.equal(volby(bez.html).find((x) => x.value === 'Vyřízena')['data-potvrdit'],
       'Vystaví se faktura. Objednávka nemá e-mail, zákazníkovi se nic nepošle. Faktura bude nezaplacená, zákazník platí při převzetí.');
+  });
+
+  test('karta bez potvrzené platby po nejistém výsledku: ikona šedá, okno Vyřízena radí podat balík ikonou až po vyřízení', async () => {
+    // Ikona kartu bez potvrzené platby nepodá (nezaplaceno), vyřízení tu překážku nemá,
+    // ale po nejistém výsledku balík nežádá. Rada „zvolte Zpět, podejte balík ikonou“ by nešla splnit.
+    const o = await objednavka('kn');
+    await sql`UPDATE shop_orders SET pickup_point_id = '12345', pickup_point_name = 'Brno, trafika U Lípy' WHERE id = ${o.id}`;
+    await sql`INSERT INTO podani_baliku (order_id, pokusu, kod, chyba, posledni_pokus_at, zdroj)
+              VALUES (${o.id}, 1, 'nejiste', 'Balík se nepodařilo podat', NOW() - INTERVAL '1 hour', 'automat')`;
+    const pred = await html(u.A, o);
+    assert.match(pred, /<div class="obj-balik" data-balik="nelze">/, 'ikona nezaplacenou kartu nepodá');
+    const vyrizeni = volby(vyber(pred).html).find((x) => x.value === 'Vyřízena');
+    assert.equal(vyrizeni['data-potvrdit'], 'Balík se nepodá: web e-shopu ho minule nepotvrdil a zásilka mohla v Zásilkovně vzniknout.'
+      + ' Vystaví se faktura a zákazník ji dostane e-mailem bez sledovacího čísla zásilky.'
+      + ' Zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte balík ikonou v záhlaví až po vyřízení (teď je ikona vypnutá).'
+      + ' Platba kartou zatím není potvrzená, faktura se přesto vystaví jako zaplacená.');
+    assert.doesNotMatch(vyrizeni['data-potvrdit'], /zvolte Zpět/);
+
+    // Vyřízení web nevolá (záznam beze změny), objednávka je vyřízená s fakturou a bez čísla zásilky.
+    const res = await u.A.http.post(`/ucetnictvi/objednavky/${o.id}/stav`, { status: 'Vyřízena' });
+    assert.equal(res.status, 302);
+    assert.equal(res.headers.get('location'), await detail(o, '?balik=vyrizena-nejiste'));
+    const [stav] = await sql`SELECT status, tracking_number FROM shop_orders WHERE id = ${o.id}`;
+    assert.deepEqual([stav.status, stav.tracking_number], ['Vyřízena', '']);
+    assert.equal((await sql`SELECT id FROM accounting_invoices WHERE order_id = ${o.id} AND type = 'issued'`).length, 1, 'faktura vznikla');
+    const [b] = await sql`SELECT pokusu, kod FROM podani_baliku WHERE order_id = ${o.id}`;
+    assert.deepEqual([b.pokusu, b.kod], [1, 'nejiste'], 'vyřízení web nevolalo');
+
+    // Vyřízená karta se počítá jako zaplacená: ikona teď balík podá, jak okno radilo.
+    assert.match(await html(u.A, o), /<div class="obj-balik" data-balik="podat">/);
   });
 
   test('Ekonomika jen s právem: bez něj záložka chybí, ?tab=ekonomika ukáže Základní informace, POST 403', async () => {

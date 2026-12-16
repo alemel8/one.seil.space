@@ -58,10 +58,19 @@ function hodinaMinuta(okamzik) {
  */
 const nejistyBalik = (balik) => balik?.posledni?.kod === 'nejiste';
 
-/** Věta okna Vyřízena po nejistém výsledku: vyřízení balík nepodá (provedPodani). */
+/** Věty okna Vyřízena po nejistém výsledku: vyřízení balík nepodá (provedPodani). */
 const VYRIZENI_PO_NEJISTEM = 'Balík se nepodá: web e-shopu ho minule nepotvrdil a zásilka mohla v Zásilkovně vzniknout.'
-  + ' Vystaví se faktura a zákazník ji dostane e-mailem bez sledovacího čísla zásilky.'
-  + ' Nejdřív zkontrolujte Zásilkovnu: když zásilka nevznikla, zvolte Zpět, podejte balík ikonou v záhlaví a vyřiďte až potom.';
+  + ' Vystaví se faktura a zákazník ji dostane e-mailem bez sledovacího čísla zásilky.';
+
+/**
+ * Rada po VYRIZENI_PO_NEJISTEM podle ikony v záhlaví. Zpět a podat ikonou
+ * jde, jen když ikona jde použít (`balik.stav` 'podat'). Jinak je šedá jen
+ * u karty bez potvrzené platby (překážka 'nezaplaceno', vyřízení ji nemá):
+ * ikona pak balík podá až po vyřízení, Vyřízena se u karty počítá jako
+ * zaplacená (prekazkaBalikuSql).
+ */
+const PO_NEJISTEM_IKONOU = 'Nejdřív zkontrolujte Zásilkovnu: když zásilka nevznikla, zvolte Zpět, podejte balík ikonou v záhlaví a vyřiďte až potom.';
+const PO_NEJISTEM_PO_VYRIZENI = 'Zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte balík ikonou v záhlaví až po vyřízení (teď je ikona vypnutá).';
 
 /** Věta o skladu po nejistém výsledku: expedice balík nepodá a objednávku zadrží (duvodNepodanehoBaliku). */
 const SKLAD_PO_NEJISTEM = 'Do skladu nepůjde, dokud balík nepodáte ikonou v záhlaví: expedice ho po nejistém výsledku sama nepodá a objednávku zadrží.';
@@ -100,7 +109,8 @@ function vetaSkladu(cil, { order, maSklad, skladPo, kadence, nejisty = false }) 
  * Vysvětlení k Vyřízena (bez nadpisu). Balík podle `balik.priVyrizeni`
  * (stavBalikuProDetail: totéž pořadí podmínek jako provedPodani se zdrojem
  * 'vyrizeni'), ne podle ikony: kartu bez potvrzené platby vyřízení podá,
- * po nejistém výsledku a do `cekaDo` po žádosti bez odpovědi ne.
+ * po nejistém výsledku a do `cekaDo` po žádosti bez odpovědi ne. Jen rada po
+ * nejistém výsledku, kdy podat balík ikonou, se řídí ikonou (`balik.stav`).
  */
 function otazkaVyrizeni(order, { invoice, balik, bezZbozi }) {
   if (invoice) return `Faktura ${invoice.number} už existuje, nová nevznikne a zákazníkovi se nic nepošle.`;
@@ -118,7 +128,7 @@ function otazkaVyrizeni(order, { invoice, balik, bezZbozi }) {
     vety.push('Nejdřív se přes web e-shopu podá balík do Zásilkovny, pak se vystaví faktura a zákazník ji dostane'
       + ' e-mailem se sledovacím číslem. Když se balík nepodá, e-mail odejde bez něj.');
   } else if (priVyrizeni === 'nejiste') {
-    vety.push(VYRIZENI_PO_NEJISTEM);
+    vety.push(VYRIZENI_PO_NEJISTEM, balik?.stav === 'podat' ? PO_NEJISTEM_IKONOU : PO_NEJISTEM_PO_VYRIZENI);
   } else if (priVyrizeni === 'probiha') {
     const doKdy = hodinaMinuta(balik?.cekaDo);
     vety.push('Vystaví se faktura a zákazník ji dostane e-mailem. Předchozí žádost o balík ještě nemá odpověď'

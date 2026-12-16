@@ -2119,7 +2119,9 @@ odpovědi).
   výdejní místo, platí dál). Po nejistém výsledku balík
   nepodá a e-mail s fakturou odejde bez čísla zásilky: okno radí nejdřív
   zkontrolovat Zásilkovnu, a když zásilka nevznikla, podat balík ikonou
-  a vyřídit až potom; po vyřízení hláška `?balik=vyrizena-nejiste` na téže
+  a vyřídit až potom. U karty bez potvrzené platby je ikona šedá, okno proto
+  radí podat balík ikonou až po vyřízení (pak se karta počítá jako
+  zaplacená). Po vyřízení hláška `?balik=vyrizena-nejiste` na téže
   záložce. Do `cekaDo` balík taky nepodá a okno řekne do kdy.
 - Přijata u karty bez čísla zásilky: expedice do skladu bere jako zaplacenou
   jen Zaplaceno a Vyřízena, podání balíku i `paid_at`; okno řekne, co se
