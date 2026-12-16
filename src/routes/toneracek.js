@@ -1024,13 +1024,18 @@ export default async function toneracekRoutes(fastify) {
     `;
     // Text důvodu zadržení podle posledního podání balíku (duvodZadrzeni):
     // po nejistém výsledku jiný než u ostatních nepodaných, jako na detailu.
+    // Čekající na sklad po nejistém výsledku do skladu nepůjdou (expedice
+    // balík nepodá a zadrží je): tooltip to řekne (balik_nejisty, src/stav-skladu.js).
     const nepodane = orders
-      .filter(o => o.warehouse_hold_reason === 'balik-nepodan' && !normalizujCisloZasilky(o.tracking_number))
+      .filter(o => (o.warehouse_hold_reason === 'balik-nepodan' || o.sklad_stav === 'ceka') && !normalizujCisloZasilky(o.tracking_number))
       .map(o => o.id);
     const kodyBaliku = new Map(nepodane.length
       ? (await sql`SELECT order_id, kod FROM podani_baliku WHERE order_id = ANY(${nepodane})`).map(b => [b.order_id, b.kod])
       : []);
-    for (const o of orders) o.duvod_skladu = duvodZadrzeni(o.warehouse_hold_reason, kodyBaliku.get(o.id) ?? '');
+    for (const o of orders) {
+      o.duvod_skladu = duvodZadrzeni(o.warehouse_hold_reason, kodyBaliku.get(o.id) ?? '');
+      o.balik_nejisty = kodyBaliku.get(o.id) === 'nejiste';
+    }
 
     // Počty pro chipy i dlaždice jedním průchodem po e-shopech. Chipy se
     // počítají nad celým výběrem (e-shop, nebo všechny), ne nad vyfiltrovaným –
@@ -1203,14 +1208,22 @@ export default async function toneracekRoutes(fastify) {
     // Text důvodu zadržení (řádek Sklad a hláška expedice, textDuvoduSkladu
     // v src/stav-skladu.js) jako v seznamu: po nejistém výsledku balíku jiný
     // než u ostatních nepodaných (duvodZadrzeni; s číslem zásilky kód '').
+    // Po nejistém výsledku řádek Sklad nic neslibuje a tlačítko Odeslat do
+    // skladu chybí: expedice balík nepodá a objednávku zadrží.
     order.duvod_skladu = duvodZadrzeni(order.warehouse_hold_reason, balik.posledni?.kod ?? '');
+    order.balik_nejisty = balik.posledni?.kod === 'nejiste';
 
     // Ekonomika se počítá jen na své záložce, potvrzení platby jen na
     // Základních informacích (src/potvrzeni-platby.js, migrace 094).
     // Režim úprav jen na Ekonomice (nákup dopravy).
     const ekonomika    = potreba.ekonomika ? await ekonomikaObjednavky(request.user, { order, items, shop }) : null;
+    // Po zrušeném spárování je zálohová zase Nezaplacená: řádek pak neříká,
+    // že je zaplaceno (`zaplaceno`).
     const potvrzeniPlatby = potreba.potvrzeniPlatby
-      ? popisPotvrzeniPlatby({ order, potvrzeni: await nactiPotvrzeniPlatby(sql, order.id), zNabidky: Boolean(zNabidky) })
+      ? popisPotvrzeniPlatby({
+        order, potvrzeni: await nactiPotvrzeniPlatby(sql, order.id), zNabidky: Boolean(zNabidky),
+        zaplaceno: proforma?.status === 'Zaplacena',
+      })
       : null;
     const kadence      = kadenceProUi(shop);
     const sledovani    = sledovaniZasilky(order, { maFakturu: Boolean(invoice), zNabidky: Boolean(zNabidky) });

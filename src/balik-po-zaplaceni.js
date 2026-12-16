@@ -162,8 +162,8 @@ export const HLASKY_BALIKU = Object.freeze({
   probiha: Object.freeze(['varovani', 'Balík se právě podává. Zkuste to za pár minut.']),
   'chyba-webu': Object.freeze(['chyba', 'Balík se nepodal: {chyba}. Zkuste to za chvíli znovu.']),
   'bez-odpovedi': Object.freeze(['varovani', 'Web e-shopu neodpověděl. Balík mohl vzniknout: za pár minut obnovte stránku a teprve když číslo zásilky nepřibude, podejte ho znovu.']),
-  nejiste: Object.freeze(['varovani', 'Web e-shopu balík nepotvrdil: {chyba}. Zásilka mohla v Zásilkovně vzniknout: automat, vyřízení ani ranní expedice balík samy znovu nepodají. Zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte ji ikonou znovu; když vznikla, odešlete ji ze Zásilkovny a objednávku vyřiďte (e-mail s fakturou odejde bez čísla zásilky).']),
-  'vyrizena-nejiste': Object.freeze(['varovani', 'Objednávka je vyřízená bez čísla zásilky, e-mail s fakturou ho nenese. Web e-shopu balík nepotvrdil ({chyba}) a zásilka mohla v Zásilkovně vzniknout: automat, vyřízení ani ranní expedice balík samy znovu nepodají. Zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte ji ikonou; když vznikla, odešlete ji ze Zásilkovny.']),
+  nejiste: Object.freeze(['varovani', 'Web e-shopu balík nepotvrdil: {chyba}. Zásilka mohla v Zásilkovně vzniknout: automat, vyřízení ani ranní expedice balík samy znovu nepodají. Zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte ji ikonou v záhlaví; když vznikla, odešlete ji ze Zásilkovny a objednávku vyřiďte (e-mail s fakturou odejde bez čísla zásilky).']),
+  'vyrizena-nejiste': Object.freeze(['varovani', 'Objednávka je vyřízená bez čísla zásilky, e-mail s fakturou ho nenese. Web e-shopu balík nepotvrdil ({chyba}) a zásilka mohla v Zásilkovně vzniknout: automat, vyřízení ani ranní expedice balík samy znovu nepodají. Zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte ji ikonou v záhlaví; když vznikla, odešlete ji ze Zásilkovny.']),
   odmitnuto: Object.freeze(['chyba', 'Web e-shopu balík odmítl: {chyba}.']),
   nastaveni: Object.freeze(['chyba', 'E-shop nemá nastavené tajemství nebo adresu webu (Nastavení → Eshopy). Balík se nepodal.']),
 });
@@ -275,6 +275,8 @@ function kandidatAutomatuSql(sql, now) {
 /**
  * Objednávka se vším, co podání balíku potřebuje, přečtená znovu.
  * `vyrizeni`: překážky jako při ručním vyřízení (prekazkaBalikuSql).
+ * `prekazka_vyrizeni` je vždy ta při ručním vyřízení (detail: otázka okna
+ * Vyřízena, stavBalikuProDetail).
  */
 function nactiStav(sql, orderId, now, { vyrizeni = false } = {}) {
   return sql`
@@ -283,6 +285,7 @@ function nactiStav(sql, orderId, now, { vyrizeni = false } = {}) {
            s.slug AS shop_slug, s.name AS shop_name,
            p.id AS proforma_id, p.status AS proforma_status, p.total_amount AS proforma_castka, p.currency AS proforma_mena,
            ${prekazkaBalikuSql(sql, { vyrizeni })} AS prekazka,
+           ${prekazkaBalikuSql(sql, { vyrizeni: true })} AS prekazka_vyrizeni,
            COALESCE(${kandidatAutomatuSql(sql, now)}, FALSE) AS kandidat,
            EXISTS (SELECT 1 FROM nabidky n WHERE n.shop_order_id = o.id) AS z_nabidky,
            b.order_id IS NOT NULL AS ma_zaznam,
@@ -299,6 +302,12 @@ function nactiStav(sql, orderId, now, { vyrizeni = false } = {}) {
 function cekaNaOdpoved(o, now) {
   if (o.kod !== 'bez-odpovedi' || !o.posledni_pokus_at) return false;
   return now.getTime() - new Date(o.posledni_pokus_at).getTime() < CEKANI_PO_TIMEOUTU_MIN * 60_000;
+}
+
+/** Konec 5minutového okna po žádosti bez odpovědi (cekaNaOdpoved), mimo něj null. */
+function konecCekani(o, now) {
+  if (!cekaNaOdpoved(o, now)) return null;
+  return new Date(new Date(o.posledni_pokus_at).getTime() + CEKANI_PO_TIMEOUTU_MIN * 60_000);
 }
 
 /** Pokus o balík, zapsaný před voláním webu. Vrací nový počet pokusů. */
@@ -681,14 +690,29 @@ function slucVolbyNaPozadi(pripravene, nove) {
  *     prekazka,     kód překážky ('' když žádná)
  *     upozorneni,   text řádku Balík místo „Zatím nepodaný“: po nejistém
  *                   výsledku ('nejiste') UPOZORNENI_NEJISTE, jinak ''
+ *     priVyrizeni,  co s balíkem udělá ruční vyřízení teď (provedPodani se
+ *                   zdrojem 'vyrizeni', otázka okna Vyřízena v src/stav-objednavky.js):
+ *                   '' číslo zásilky už je, 'podat' požádá web e-shopu,
+ *                   'nelze' překážka (prekazkaVyrizeni), 'nejiste' po nejistém
+ *                   výsledku web nevolá (podá jen ikona), 'probiha' předchozí
+ *                   žádost ještě nemá odpověď, web nevolá do cekaDo
+ *     prekazkaVyrizeni  překážka při vyřízení: karta platbu nepotřebuje,
+ *                   jinak táž jako `prekazka` ('' když žádná)
+ *     cekaDo,       Date konce 5minutového okna po žádosti bez odpovědi
+ *                   (ikona i vyřízení do té doby web nevolají), jinak null
  *   }
  */
 export async function stavBalikuProDetail(sql, order, { now } = {}) {
   const okamzik = okamzikZ(now);
   const id = String(order?.id ?? '').trim();
   const [o] = id ? await nactiStav(sql, id, okamzik) : [];
-  const zaklad = { cislo: '', zobrazeni: '', otazka: '', nadpis: '', ano: '', adresa: '', posledni: null, upozorneni: '' };
-  if (!o) return { ...zaklad, stav: 'nelze', titulek: PREKAZKY_BALIKU.nenalezena, prekazka: 'nenalezena' };
+  const zaklad = {
+    cislo: '', zobrazeni: '', otazka: '', nadpis: '', ano: '', adresa: '', posledni: null, upozorneni: '',
+    priVyrizeni: '', prekazkaVyrizeni: '', cekaDo: null,
+  };
+  if (!o) {
+    return { ...zaklad, stav: 'nelze', titulek: PREKAZKY_BALIKU.nenalezena, prekazka: 'nenalezena', priVyrizeni: 'nelze', prekazkaVyrizeni: 'nenalezena' };
+  }
 
   const posledni = o.ma_zaznam && (o.kod || o.posledni_pokus_at || o.podano_at)
     ? { kod: o.kod, chyba: o.chyba, at: o.posledni_pokus_at, zdroj: o.zdroj, pokusu: o.pokusu, podanoAt: o.podano_at }
@@ -696,6 +720,17 @@ export async function stavBalikuProDetail(sql, order, { now } = {}) {
   const detail = `/ucetnictvi/objednavky/${encodeURIComponent(o.id)}`;
   const ulozene = String(o.tracking_number ?? '').trim();
   const cislo = normalizujCisloZasilky(ulozene);
+
+  // Ruční vyřízení v pořadí provedPodani se zdrojem 'vyrizeni': s číslem
+  // zásilky balík nežádá, pak neplatné číslo, překážka (karta bez potvrzené
+  // platby ji nemá), nejistý výsledek (podá jen ikona) a 5 minut po žádosti
+  // bez odpovědi. Ikona má překážky přísnější, proto zvlášť.
+  const cekaDo = cislo ? null : konecCekani(o, okamzik);
+  const prekazkaVyrizeni = cislo ? '' : ulozene ? 'neplatne-cislo' : o.prekazka_vyrizeni;
+  const vyrizeni = {
+    priVyrizeni: cislo ? '' : prekazkaVyrizeni ? 'nelze' : o.kod === 'nejiste' ? 'nejiste' : cekaDo ? 'probiha' : 'podat',
+    prekazkaVyrizeni, cekaDo,
+  };
 
   if (cislo) {
     const zobrazeni = formatujCisloZasilky(cislo);
@@ -709,18 +744,18 @@ export async function stavBalikuProDetail(sql, order, { now } = {}) {
     // po kterém číslo dorazilo PATCHem webu), jako u 'uz-ma' v provedPodani.
     const podany = posledni && { ...posledni, kod: '', chyba: '' };
     return {
-      ...zaklad, stav: 'stitek', cislo, zobrazeni, titulek: `Štítek Zásilkovny ${zobrazeni}`,
+      ...zaklad, ...vyrizeni, stav: 'stitek', cislo, zobrazeni, titulek: `Štítek Zásilkovny ${zobrazeni}`,
       otazka, ano: otazka ? 'Otevřít štítek' : '', adresa: `${detail}/stitek`, posledni: podany, prekazka: o.prekazka,
     };
   }
   if (ulozene) {
-    return { ...zaklad, stav: 'nelze', titulek: textPrekazky('neplatne-cislo', o), posledni, prekazka: 'neplatne-cislo' };
+    return { ...zaklad, ...vyrizeni, stav: 'nelze', titulek: textPrekazky('neplatne-cislo', o), posledni, prekazka: 'neplatne-cislo' };
   }
   if (o.prekazka) {
-    return { ...zaklad, stav: 'nelze', titulek: textPrekazky(o.prekazka, o), posledni, prekazka: o.prekazka };
+    return { ...zaklad, ...vyrizeni, stav: 'nelze', titulek: textPrekazky(o.prekazka, o), posledni, prekazka: o.prekazka };
   }
-  if (cekaNaOdpoved(o, okamzik)) {
-    return { ...zaklad, stav: 'probiha', titulek: TITULKY_BALIKU.probiha, posledni, prekazka: '' };
+  if (cekaDo) {
+    return { ...zaklad, ...vyrizeni, stav: 'probiha', titulek: TITULKY_BALIKU.probiha, posledni, prekazka: '' };
   }
 
   const misto = String(o.pickup_point_name ?? '').trim() || `č. ${String(o.pickup_point_id).trim()}`;
@@ -733,7 +768,7 @@ export async function stavBalikuProDetail(sql, order, { now } = {}) {
     else if (posledni.kod === 'bez-odpovedi') otazka += ' Pokud balík v Zásilkovně už vznikl, nový nezakládejte.';
   }
   return {
-    ...zaklad, stav: 'podat', titulek: TITULKY_BALIKU.podat, otazka, nadpis: 'Podat balík do Zásilkovny?',
+    ...zaklad, ...vyrizeni, stav: 'podat', titulek: TITULKY_BALIKU.podat, otazka, nadpis: 'Podat balík do Zásilkovny?',
     ano: 'Podat balík', adresa: `${detail}/podat-balik`, posledni, prekazka: '',
     upozorneni: posledni?.kod === 'nejiste' ? UPOZORNENI_NEJISTE : '',
   };

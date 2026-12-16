@@ -322,15 +322,27 @@ export async function nactiPotvrzeniPlatby(sql, orderId) {
  * Řádek o potvrzení platby pro detail objednávky, nebo null. `potvrzeni` je
  * záznam z nactiPotvrzeniPlatby. Objednávka z nabídky, karta a dobírka
  * potvrzení nedostávají.
+ *
+ * `zaplaceno`: zálohová je teď Zaplacená. Po zrušeném spárování platby se
+ * vrací na Nezaplacenou (poZruseniParovani v src/nabidky-po-zaplaceni.js),
+ * záznam potvrzení ale zůstává: řádek pak nesmí vypadat, že je zaplaceno,
+ * a opakování po chybě čeká na novou úhradu (najdiKPotvrzeniPlatby bere
+ * jen zaplacenou zálohovou).
  */
-export function popisPotvrzeniPlatby({ order, potvrzeni, zNabidky = false } = {}) {
+export function popisPotvrzeniPlatby({ order, potvrzeni, zNabidky = false, zaplaceno = true } = {}) {
   if (!potvrzeni || zNabidky || order?.payment_method !== 'Bankovní převod') return null;
   if (potvrzeni.stav === 'odeslano') {
     const den = ceskeDatum(prazskeDatum(potvrzeni.odeslano_at ?? potvrzeni.posledni_pokus_at));
+    if (!zaplaceno) {
+      return { ton: 'varovani', text: `Potvrzení platby odesláno ${den} na ${potvrzeni.email}, zálohová faktura ale teď zaplacená není.` };
+    }
     return { ton: 'ok', text: `Potvrzení platby odesláno ${den} na ${potvrzeni.email}.` };
   }
   const chyba = String(potvrzeni.chyba || 'neznámá chyba').replace(/\.\s*$/, '');
   if (Number(potvrzeni.pokusu) < MAX_POKUSU) {
+    if (!zaplaceno) {
+      return { ton: 'varovani', text: `Potvrzení platby zatím neodešlo (${chyba}). Zálohová faktura teď zaplacená není, znovu se zkusí až po její úhradě.` };
+    }
     return { ton: 'varovani', text: `Potvrzení platby zatím neodešlo (${chyba}), zkusí se znovu.` };
   }
   return { ton: 'chyba', text: `Potvrzení platby neodešlo: ${chyba}. Samo se už nepošle.` };

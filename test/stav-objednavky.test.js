@@ -24,8 +24,22 @@ const volby = (order, moznosti = {}) => {
   return { seznam, v: Object.fromEntries(seznam.map((x) => [x.hodnota, x])) };
 };
 
-const PODAT = { stav: 'podat', zobrazeni: '' };
-const NELZE = { stav: 'nelze', zobrazeni: '' };
+// Balík ze stavBalikuProDetail: stav ikony a co s balíkem udělá vyřízení (priVyrizeni).
+const PODAT = { stav: 'podat', zobrazeni: '', priVyrizeni: 'podat', cekaDo: null, posledni: null };
+const NELZE = { stav: 'nelze', zobrazeni: '', priVyrizeni: 'nelze', cekaDo: null, posledni: null };
+/** Karta bez potvrzené platby: ikona šedá (nezaplaceno), vyřízení balík podá (prekazkaBalikuSql s `vyrizeni`). */
+const KARTA_BEZ_PLATBY = { ...NELZE, prekazka: 'nezaplaceno', priVyrizeni: 'podat' };
+/** Po nejistém výsledku (kód 'nejiste'): ikona podá po otázce, vyřízení ne. */
+const NEJISTE = { ...PODAT, priVyrizeni: 'nejiste', posledni: { kod: 'nejiste', chyba: 'Balík se nepodařilo podat' } };
+/** Žádost bez odpovědi z 9:41 pražského času, okno do 9:46. */
+const PROBIHA = {
+  stav: 'probiha', zobrazeni: '', priVyrizeni: 'probiha', cekaDo: new Date('2026-12-16T08:46:00Z'),
+  posledni: { kod: 'bez-odpovedi', chyba: 'fetch failed' },
+};
+const VYRIZENI_PO_NEJISTEM = 'Balík se nepodá: web e-shopu ho minule nepotvrdil a zásilka mohla v Zásilkovně vzniknout.'
+  + ' Vystaví se faktura a zákazník ji dostane e-mailem bez sledovacího čísla zásilky.'
+  + ' Nejdřív zkontrolujte Zásilkovnu: když zásilka nevznikla, zvolte Zpět, podejte balík ikonou v záhlaví a vyřiďte až potom.';
+const SKLAD_PO_NEJISTEM = 'Do skladu nepůjde, dokud balík nepodáte ikonou v záhlaví: expedice ho po nejistém výsledku sama nepodá a objednávku zadrží.';
 
 describe('volbyStavu', () => {
   test('karta zaplacená na e-shopu: stav z e-shopu vybraný a vypnutý, Vyřízena podá balík, storno s e-mailem', () => {
@@ -46,40 +60,86 @@ describe('volbyStavu', () => {
 
     assert.equal(v['Přijata'].nadpis, 'Přepnout objednávku #261001 na Přijata?');
     assert.equal(v['Přijata'].ano, 'Přepnout');
-    assert.equal(v['Přijata'].otazka, 'Zákazníkovi se nic nepošle. Platba kartou se pak pro expedici ani podání balíku nepočítá jako zaplacená.');
+    // Platbu ohlásil web (paid_at): balík ji bere i po přepnutí, expedice u e-shopu bez skladu není.
+    assert.equal(v['Přijata'].otazka, 'Zákazníkovi se nic nepošle.');
 
     assert.deepEqual([v['Stornována'].nadpis, v['Stornována'].ano, v['Stornována'].nebezpecne, v['Stornována'].volba, v['Stornována'].otazka],
       ['Stornovat objednávku #261001?', 'Stornovat', true, VOLBA_EMAILU_STORNA, '']);
     assert.equal(VOLBA_EMAILU_STORNA, 'send_email', 'routa čte send_email');
   });
 
-  test('karta bez potvrzené platby: faktura se přesto vystaví jako zaplacená', () => {
-    const { v } = volby(objednavka({ status: 'Přijata' }), { balik: NELZE });
-    assert.equal(v['Vyřízena'].otazka, 'Vystaví se faktura a zákazník ji dostane e-mailem, bez sledovacího čísla zásilky.'
-      + ' Platba kartou zatím není potvrzená, faktura se přesto vystaví jako zaplacená.');
+  test('karta bez potvrzené platby: vyřízení balík podá a fakturu vystaví jako zaplacenou, i když ikona je šedá', () => {
+    const { v } = volby(objednavka({ status: 'Přijata' }), { balik: KARTA_BEZ_PLATBY });
+    assert.equal(v['Vyřízena'].otazka, 'Nejdřív se přes web e-shopu podá balík do Zásilkovny, pak se vystaví faktura'
+      + ' a zákazník ji dostane e-mailem se sledovacím číslem. Když se balík nepodá, e-mail odejde bez něj.'
+      + ' Platba kartou zatím není potvrzená, balík se přesto podá a faktura se vystaví jako zaplacená.');
     assert.equal(v['Přijata'].vybrana, true);
     assert.equal(v['Přijata'].otazka, '', 'dnešní stav se neptá');
+    // S jinou překážkou (třeba bez výdejního místa) balík nevznikne ani při vyřízení.
+    const bezMista = volby(objednavka({ status: 'Přijata' }), { balik: NELZE });
+    assert.equal(bezMista.v['Vyřízena'].otazka, 'Vystaví se faktura a zákazník ji dostane e-mailem, bez sledovacího čísla zásilky.'
+      + ' Platba kartou zatím není potvrzená, faktura se přesto vystaví jako zaplacená.');
   });
 
-  test('karta s nezdařenou platbou: okno to řekne, ne „zatím“', () => {
-    const { v } = volby(objednavka({ status: 'Platba se nezdařila' }), { balik: NELZE });
-    assert.equal(v['Vyřízena'].otazka, 'Vystaví se faktura a zákazník ji dostane e-mailem, bez sledovacího čísla zásilky.'
+  test('karta s nezdařenou platbou nebo čekající na platbu: okno to řekne a balík se podá', () => {
+    const { v } = volby(objednavka({ status: 'Platba se nezdařila' }), { balik: KARTA_BEZ_PLATBY });
+    assert.match(v['Vyřízena'].otazka, /^Nejdřív se přes web e-shopu podá balík do Zásilkovny/);
+    assert.match(v['Vyřízena'].otazka, / Platba kartou se nezdařila, balík se přesto podá a faktura se vystaví jako zaplacená\.$/);
+    const ceka = volby(objednavka({ status: 'Čeká na platbu' }), { balik: KARTA_BEZ_PLATBY });
+    assert.match(ceka.v['Vyřízena'].otazka, /^Nejdřív se přes web e-shopu podá balík do Zásilkovny/);
+    assert.match(ceka.v['Vyřízena'].otazka, / Platba kartou zatím není potvrzená, balík se přesto podá a faktura se vystaví jako zaplacená\.$/);
+    const bezMista = volby(objednavka({ status: 'Platba se nezdařila' }), { balik: NELZE });
+    assert.equal(bezMista.v['Vyřízena'].otazka, 'Vystaví se faktura a zákazník ji dostane e-mailem, bez sledovacího čísla zásilky.'
       + ' Platba kartou se nezdařila, faktura se přesto vystaví jako zaplacená.');
-    const ceka = volby(objednavka({ status: 'Čeká na platbu' }), { balik: NELZE });
-    assert.match(ceka.v['Vyřízena'].otazka, / Platba kartou zatím není potvrzená, faktura se přesto vystaví jako zaplacená\.$/);
   });
 
-  test('stornovaná karta: návrat na Přijata varuje před nezapočtenou platbou, jen když byla zaplacená', () => {
-    // Zaplacená (paid_at) a omylem stornovaná: po návratu ji expedice ani balík nevezmou jako zaplacenou.
-    let { v } = volby(objednavka({ status: 'Stornována', paid_at: '2026-12-16T09:00:00Z' }), { balik: NELZE });
+  test('po nejistém výsledku: vyřízení balík nepodá a okno radí nejdřív zkontrolovat Zásilkovnu', () => {
+    const { v } = volby(objednavka({ status: 'Zaplaceno', paid_at: '2026-12-16T09:00:00Z' }), { balik: NEJISTE });
+    assert.equal(v['Vyřízena'].otazka, VYRIZENI_PO_NEJISTEM);
+    assert.doesNotMatch(v['Vyřízena'].otazka, /Nejdřív se přes web e-shopu podá balík/);
+    // Karta čekající na platbu: ikona šedá, vyřízení po nejistém výsledku balík nepodá taky.
+    const karta = volby(objednavka({ status: 'Čeká na platbu' }), { balik: { ...KARTA_BEZ_PLATBY, priVyrizeni: 'nejiste', posledni: NEJISTE.posledni } });
+    assert.equal(karta.v['Vyřízena'].otazka, `${VYRIZENI_PO_NEJISTEM} Platba kartou zatím není potvrzená, faktura se přesto vystaví jako zaplacená.`);
+    // Převod a dobírka stejně.
+    const prevod = volby(objednavka({ payment_method: 'Bankovní převod' }), { proforma: { status: 'Zaplacena' }, balik: NEJISTE });
+    assert.equal(prevod.v['Vyřízena'].otazka, VYRIZENI_PO_NEJISTEM);
+    const dobirka = volby(objednavka({ payment_method: 'Dobírka' }), { balik: NEJISTE });
+    assert.equal(dobirka.v['Vyřízena'].otazka, `${VYRIZENI_PO_NEJISTEM} Faktura bude nezaplacená, zákazník platí při převzetí.`);
+    // Storno: zásilka mohla vzniknout a storno ji nezruší.
+    assert.equal(v['Stornována'].otazka, 'Zásilka mohla v Zásilkovně vzniknout (poslední podání balíku nemá jistý výsledek):'
+      + ' storno v One SEIL ji nezruší, zkontrolujte Zásilkovnu.');
+    // S číslem zásilky (podala ji ikona) už nejistý výsledek neplatí.
+    const sCislem = volby(objednavka({ status: 'Zaplaceno', tracking_number: 'Z1234567890' }), {
+      balik: { stav: 'stitek', zobrazeni: 'Z 123 456 7890', priVyrizeni: '', cekaDo: null, posledni: { kod: '', chyba: '' } },
+    });
+    assert.equal(sCislem.v['Vyřízena'].otazka, 'Vystaví se faktura a zákazník ji dostane e-mailem se sledovacím číslem zásilky.');
+    assert.equal(sCislem.v['Stornována'].otazka, 'Zásilku Z 123 456 7890 storno v One SEIL nezruší.');
+  });
+
+  test('stornovaná karta: návrat na Přijata varuje před nezapočtenou platbou, jen když byla zaplacená a e-shop má sklad', () => {
+    // Zaplacená (paid_at) a omylem stornovaná: po návratu ji expedice do skladu nevezme jako zaplacenou, balík ano (paid_at).
+    let { v } = volby(objednavka({ status: 'Stornována', paid_at: '2026-12-16T09:00:00Z' }), { balik: NELZE, maSklad: true });
     assert.equal(v['Přijata'].nadpis, 'Vrátit objednávku #261001 do stavu Přijata?');
-    assert.equal(v['Přijata'].otazka, 'Zákazníkovi se nic nepošle. Platba kartou se pak pro expedici ani podání balíku nepočítá jako zaplacená.');
+    assert.equal(v['Přijata'].otazka, 'Zákazníkovi se nic nepošle. Platba kartou se pak pro expedici do skladu nepočítá jako zaplacená, pro podání balíku ano.');
+    // E-shop bez skladu: balík ji bere jako zaplacenou, expedice není.
+    ({ v } = volby(objednavka({ status: 'Stornována', paid_at: '2026-12-16T09:00:00Z' }), { balik: NELZE }));
+    assert.equal(v['Přijata'].otazka, 'Zákazníkovi se nic nepošle.');
     // Nezaplacená: není co přestat počítat.
-    ({ v } = volby(objednavka({ status: 'Stornována' }), { balik: NELZE }));
+    ({ v } = volby(objednavka({ status: 'Stornována' }), { balik: NELZE, maSklad: true }));
     assert.equal(v['Přijata'].otazka, 'Zákazníkovi se nic nepošle.');
     // S číslem zásilky se karta počítá jako zaplacená dál.
-    ({ v } = volby(objednavka({ status: 'Stornována', paid_at: '2026-12-16T09:00:00Z', tracking_number: 'Z1234567890' }), { balik: NELZE }));
+    ({ v } = volby(objednavka({ status: 'Stornována', paid_at: '2026-12-16T09:00:00Z', tracking_number: 'Z1234567890' }), { balik: NELZE, maSklad: true }));
     assert.equal(v['Přijata'].otazka, 'Zákazníkovi se nic nepošle.');
+  });
+
+  test('karta Zaplaceno bez paid_at: po přepnutí na Přijata se nepočítá pro balík, se skladem ani pro expedici', () => {
+    let { v } = volby(objednavka({ status: 'Zaplaceno' }), { balik: PODAT, maSklad: true });
+    assert.equal(v['Přijata'].otazka, 'Zákazníkovi se nic nepošle. Platba kartou se pak pro expedici ani podání balíku nepočítá jako zaplacená.');
+    ({ v } = volby(objednavka({ status: 'Zaplaceno' }), { balik: PODAT }));
+    assert.equal(v['Přijata'].otazka, 'Zákazníkovi se nic nepošle. Platba kartou se pak pro podání balíku nepočítá jako zaplacená.');
+    // S paid_at a skladem jen expedice.
+    ({ v } = volby(objednavka({ status: 'Zaplaceno', paid_at: '2026-12-16T09:00:00Z' }), { balik: PODAT, maSklad: true }));
+    assert.equal(v['Přijata'].otazka, 'Zákazníkovi se nic nepošle. Platba kartou se pak pro expedici do skladu nepočítá jako zaplacená, pro podání balíku ano.');
   });
 
   test('převod bez zaplacené zálohovky: Vyřízena vypnutá s popiskem, bez otázky', () => {
@@ -138,10 +198,19 @@ describe('volbyStavu', () => {
     assert.match(jine.v['Stornována'].otazka, /^Zásilku ručně 12 storno v One SEIL nezruší\.$/);
   });
 
-  test('podání balíku bez odpovědi: e-mail odejde bez čísla, když nedorazí', () => {
-    const { v } = volby(objednavka({ status: 'Zaplaceno' }), { balik: { stav: 'probiha', zobrazeni: '' } });
-    assert.equal(v['Vyřízena'].otazka, 'Vystaví se faktura a zákazník ji dostane e-mailem. Předchozí podání balíku ještě nemá odpověď:'
-      + ' když číslo zásilky do té doby nedorazí, e-mail odejde bez něj.');
+  test('žádost o balík bez odpovědi: vyřízení ho do konce okna nepodá, e-mail odejde bez čísla, když nedorazí', () => {
+    const { v } = volby(objednavka({ status: 'Zaplaceno' }), { balik: PROBIHA });
+    assert.equal(v['Vyřízena'].otazka, 'Vystaví se faktura a zákazník ji dostane e-mailem. Předchozí žádost o balík ještě nemá odpověď'
+      + ' a vyřízení ho do 9:46 znovu nepodá: když číslo zásilky mezitím nedorazí, e-mail odejde bez něj.');
+    assert.equal(v['Stornována'].otazka, 'Zásilka mohla v Zásilkovně vzniknout (poslední podání balíku nemá jistý výsledek):'
+      + ' storno v One SEIL ji nezruší, zkontrolujte Zásilkovnu.');
+    // Karta čekající na platbu: ikona šedá (nezaplaceno), vyřízení přesto čeká na odpověď.
+    const karta = volby(objednavka({ status: 'Čeká na platbu' }), { balik: { ...PROBIHA, stav: 'nelze', prekazka: 'nezaplaceno' } });
+    assert.match(karta.v['Vyřízena'].otazka, /^Vystaví se faktura a zákazník ji dostane e-mailem\. Předchozí žádost o balík ještě nemá odpověď a vyřízení ho do 9:46 znovu nepodá/);
+    assert.match(karta.v['Vyřízena'].otazka, / Platba kartou zatím není potvrzená, faktura se přesto vystaví jako zaplacená\.$/);
+    // Bez času konce okna věta jen bez něj.
+    const bezCasu = volby(objednavka({ status: 'Zaplaceno' }), { balik: { ...PROBIHA, cekaDo: null } });
+    assert.match(bezCasu.v['Vyřízena'].otazka, / a vyřízení ho znovu nepodá: /);
   });
 
   test('z nabídky: faktura po zaplacení už je, automat po převzetí s ní jen vyřídí', () => {
@@ -193,19 +262,32 @@ describe('volbyStavu', () => {
       { maSklad: true, skladPo: { Přijata: 'neplati', Vyřízena: 'ceka', Stornována: 'neplati' }, kadence, balik: PODAT });
     assert.match(v['Vyřízena'].otazka, / Vyřízení ji z expedice do skladu nevyřadí\.$/);
     assert.match(v['Stornována'].otazka, /^Do skladu už nepůjde\.$/);
-    assert.match(v['Přijata'].otazka, / Do skladu pak nepůjde\.$/);
+    assert.equal(v['Přijata'].otazka, 'Zákazníkovi se nic nepošle. Platba kartou se pak pro expedici ani podání balíku nepočítá jako zaplacená. Do skladu pak nepůjde.');
 
     // Nezaplacená karta: až Vyřízena ji pustí do expedice (příští běh, bez automatu ručně, zadrženou jen zkusí).
     ({ v } = volby(objednavka({ status: 'Přijata', sklad_stav: 'neplati' }),
-      { maSklad: true, skladPo: { Přijata: 'neplati', Vyřízena: 'ceka', Stornována: 'neplati' }, kadence, balik: NELZE }));
+      { maSklad: true, skladPo: { Přijata: 'neplati', Vyřízena: 'ceka', Stornována: 'neplati' }, kadence, balik: KARTA_BEZ_PLATBY }));
     assert.match(v['Vyřízena'].otazka, / Do skladu pak půjde v příští expedici \(st 16\. 12\. v 19:00\)\.$/);
     assert.equal(v['Stornována'].otazka, '', 'do skladu nešla a nepůjde');
     ({ v } = volby(objednavka({ status: 'Přijata', sklad_stav: 'neplati' }),
-      { maSklad: true, skladPo: { Vyřízena: 'ceka' }, kadence: { pristi: null }, balik: NELZE }));
+      { maSklad: true, skladPo: { Vyřízena: 'ceka' }, kadence: { pristi: null }, balik: KARTA_BEZ_PLATBY }));
     assert.match(v['Vyřízena'].otazka, / Do skladu ji pak půjde poslat ručně, automat neposílá\.$/);
     ({ v } = volby(objednavka({ status: 'Přijata', sklad_stav: 'neplati' }),
-      { maSklad: true, skladPo: { Vyřízena: 'blokovano' }, kadence, balik: NELZE }));
+      { maSklad: true, skladPo: { Vyřízena: 'blokovano' }, kadence, balik: KARTA_BEZ_PLATBY }));
     assert.match(v['Vyřízena'].otazka, / Příští expedice \(st 16\. 12\. v 19:00\) ji zkusí poslat znovu, minule ji zadržela\.$/);
+
+    // Po nejistém výsledku nic neslibuje: expedice balík nepodá a objednávku zadrží.
+    ({ v } = volby(objednavka({ status: 'Zaplaceno', sklad_stav: 'ceka' }),
+      { maSklad: true, skladPo: { Přijata: 'neplati', Vyřízena: 'ceka', Stornována: 'neplati' }, kadence, balik: NEJISTE }));
+    assert.equal(v['Vyřízena'].otazka, `${VYRIZENI_PO_NEJISTEM} ${SKLAD_PO_NEJISTEM}`);
+    assert.match(v['Přijata'].otazka, / Do skladu pak nepůjde\.$/);
+    for (const [ted, po, popis] of [['blokovano', 'blokovano', 'zadržená'], ['neplati', 'ceka', 'příští expedice'], ['neplati', 'blokovano', 'zkusí znovu']]) {
+      ({ v } = volby(objednavka({ status: 'Přijata', sklad_stav: ted }), { maSklad: true, skladPo: { Vyřízena: po }, kadence, balik: { ...KARTA_BEZ_PLATBY, priVyrizeni: 'nejiste', posledni: NEJISTE.posledni } }));
+      assert.ok(v['Vyřízena'].otazka.endsWith(` ${SKLAD_PO_NEJISTEM}`), `${popis}: ${v['Vyřízena'].otazka}`);
+      assert.doesNotMatch(v['Vyřízena'].otazka, /příští expedici|zkusí poslat znovu|nevyřadí/, popis);
+    }
+    ({ v } = volby(objednavka({ status: 'Přijata', sklad_stav: 'neplati' }), { maSklad: true, skladPo: { Vyřízena: 'ceka' }, kadence: { pristi: null }, balik: NEJISTE }));
+    assert.ok(v['Vyřízena'].otazka.endsWith(` ${SKLAD_PO_NEJISTEM}`), 'bez automatu ani ručně');
 
     // Sklad ji už dostal: storno mu obsluha řekne sama, jinak o skladu nic.
     ({ v } = volby(objednavka({ status: 'Zaplaceno', sklad_stav: 'odeslano', warehouse_sent_at: '2026-12-15T09:00:00Z', tracking_number: 'Z1234567890' }),
@@ -223,6 +305,8 @@ describe('volbyStavu', () => {
       [objednavka({ status: 'Zaplaceno' }), { balik: PODAT }],
       [objednavka({ status: 'Vyřízena' }), { invoice: { number: 'F1' } }],
       [objednavka({ status: 'Stornována', payment_method: 'Dobírka' }), { balik: NELZE }],
+      [objednavka({ status: 'Zaplaceno', sklad_stav: 'ceka' }), { balik: NEJISTE, maSklad: true, skladPo: { Vyřízena: 'ceka', Přijata: 'neplati' }, kadence: { pristi: 'st 16. 12. v 19:00' } }],
+      [objednavka({ status: 'Čeká na platbu' }), { balik: PROBIHA }],
       [objednavka({ status: 'Čeká na platbu', payment_method: 'Bankovní převod' }), { proforma: { status: 'Zaplacena' }, maSklad: true, skladPo: { Vyřízena: 'ceka' }, kadence: { pristi: 'st 16. 12. v 19:00' } }],
     ];
     for (const [order, moznosti] of pripady) {

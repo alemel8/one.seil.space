@@ -15,7 +15,9 @@
 //                skladu i bez ní): objednávka je v otevřené vydané objednávce
 //                zboží (Rozpracovaná, Objednaná), čeká na zboží od dodavatele
 //   naskladneno  e-shop bez skladu: vydaná objednávka je Dodaná, odeslat zákazníkovi
-//   ceka         zaplaceno, čeká na expedici do skladu (automat nebo ručně)
+//   ceka         zaplaceno, čeká na expedici do skladu (automat nebo ručně);
+//                po nejistém výsledku balíku (`balik_nejisty`) ale nepůjde,
+//                dokud balík nepodá ikona
 //   blokovano    expedice objednávku zadržela (warehouse_hold_reason; text
 //                důvodu podle duvod_skladu, viz textDuvoduSkladu)
 //   odeslano     sklad objednávku dostal (warehouse_sent_at)
@@ -116,6 +118,14 @@ export function textDuvoduSkladu(o, duvody = {}) {
 }
 
 /**
+ * Po nejistém výsledku podání balíku (podani_baliku.kod 'nejiste', bez čísla
+ * zásilky; `balik_nejisty` doplní routa) expedice ani tlačítko Odeslat do
+ * skladu balík nepodají a objednávku zadrží (duvodNepodanehoBaliku
+ * v src/expedice.js): znovu ho podá jen ikona na detailu.
+ */
+const nejistyBalik = (o) => Boolean(o?.balik_nejisty);
+
+/**
  * Začátek textu stavu K objednání u dodavatele: dobírka do něj jde
  * nezaplacená (podminka v src/expedice.js ji bere jako připravenou),
  * zákazník platí až při převzetí.
@@ -126,7 +136,8 @@ const zacatekKObjednani = (o) => (o?.payment_method === 'Dobírka' ? 'Dobírka' 
  * Tooltip sloupce Sklad v seznamu. `eshop` je e-shop objednávky s kadencí
  * pro UI (`kadence.pristi`) a `warehouse_dispatch_since`, `duvody` texty
  * důvodů zadržení (DUVODY_POZASTAVENI ze src/expedice.js), klíč textu
- * `o.duvod_skladu` (textDuvoduSkladu).
+ * `o.duvod_skladu` (textDuvoduSkladu), po nejistém výsledku balíku
+ * `o.balik_nejisty`.
  */
 export function popisSkladuSeznam(o, { eshop = null, duvody = {} } = {}) {
   switch (o.sklad_stav) {
@@ -136,6 +147,7 @@ export function popisSkladuSeznam(o, { eshop = null, duvody = {} } = {}) {
     case 'blokovano':
       return 'Nešlo do skladu: ' + textDuvoduSkladu(o, duvody);
     case 'ceka': {
+      if (nejistyBalik(o)) return 'Čeká na balík – do skladu nepůjde, dokud ho nepodáte ikonou na detailu (web e-shopu ho nepotvrdil)';
       const pristi = eshop?.kadence?.pristi;
       return (pristi ? 'Zaplaceno – půjde do skladu v příští expedici (' + pristi + ')'
                      : 'Zaplaceno – automat neposílá, do skladu jde jen ručně')
@@ -188,7 +200,9 @@ export function popisDlazdiceSkladu(souhrn = {}) {
  * Řádek Sklad na detailu objednávky.
  *
  *   order          řádek s `sklad_stav` a `bez_zbozi` (objednavkySeStavemSkladu),
- *                  případně s `duvod_skladu` (textDuvoduSkladu)
+ *                  případně s `duvod_skladu` (textDuvoduSkladu) a `balik_nejisty`
+ *                  (po nejistém výsledku balíku: text bez slibu expedice
+ *                  a bez tlačítka Odeslat do skladu)
  *   nakupy         vydané objednávky zboží k objednávce (nakupyKObjednavce
  *                  v src/nakupni-doklady.js: cislo, stav, stavText, otevrena,
  *                  fakturaId, fakturaCislo, cekaNaDorazilo)
@@ -199,7 +213,8 @@ export function popisDlazdiceSkladu(souhrn = {}) {
  *   sentBy, rucneOdeslano  kdo a jak objednávku do skladu poslal
  *
  * Vrací { stav, text, ton, barva, svg, odeslat, vyzva, upozorneni }:
- * `odeslat` = patří sem tlačítko Odeslat do skladu, `vyzva` = { text,
+ * `odeslat` = patří sem tlačítko Odeslat do skladu (po nejistém výsledku
+ * balíku ne), `vyzva` = { text,
  * fakturaId, fakturaCislo, odkaz, popisek } k potvrzení dodávky (jen
  * Objednáno do skladu, odkaz jen s právem obchod.sklad), `upozorneni` =
  * text o chybějících kusech (jen Připraveno k odeslání), jinak null.
@@ -220,8 +235,10 @@ export function popisSkladuDetail(order, {
       text = 'Nešlo do skladu: ' + textDuvoduSkladu(order, duvody);
       break;
     case 'ceka':
-      text = (kadence?.pristi ? 'Čeká na příští expedici (' + kadence.pristi + ')' : 'Čeká na ruční odeslání – automat neposílá')
-        + (order.tracking_number ? '' : ' – zásilka se podá až při expedici');
+      text = nejistyBalik(order)
+        ? 'Do skladu nepůjde, dokud balík nepodáte ikonou v záhlaví – web e-shopu ho nepotvrdil a expedice ho sama znovu nepodá'
+        : (kadence?.pristi ? 'Čeká na příští expedici (' + kadence.pristi + ')' : 'Čeká na ruční odeslání – automat neposílá')
+          + (order.tracking_number ? '' : ' – zásilka se podá až při expedici');
       break;
     case 'k_objednani':
       text = zacatekKObjednani(order) + ' – zboží je potřeba objednat u dodavatele. Vydanou objednávku založíte v seznamu objednávek akcí Objednat u dodavatele.';
@@ -267,6 +284,7 @@ export function popisSkladuDetail(order, {
 
   return {
     stav, text, ton: tonSkladu(stav), barva: barvaSkladu(stav), svg: svgSkladu(stav),
-    odeslat: lzeOdeslatDoSkladu(stav), vyzva, upozorneni,
+    // Po nejistém výsledku by odeslání objednávku jen zase zadrželo (balík podá jen ikona).
+    odeslat: lzeOdeslatDoSkladu(stav) && !nejistyBalik(order), vyzva, upozorneni,
   };
 }

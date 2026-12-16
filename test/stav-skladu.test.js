@@ -186,6 +186,39 @@ test('detail: staré stavy píšou totéž co dřív a tlačítko jen u Čeká a
   assert.deepEqual([n.text, n.ton, n.barva, n.svg, n.odeslat], ['Nezaplaceno – do skladu nejde', null, 'var(--text-muted)', '', false]);
 });
 
+test('po nejistém výsledku balíku: Čeká na sklad nic neslibuje a detail nemá tlačítko Odeslat do skladu', () => {
+  // balik_nejisty doplní routa (podani_baliku.kod 'nejiste' bez čísla zásilky): expedice balík nepodá a objednávku zadrží.
+  const eshop = { kadence: { pristi: 'st 16. 12. 19:00' }, warehouse_dispatch_since: '2026-12-01' };
+  assert.equal(S.popisSkladuSeznam(objednavka({ sklad_stav: 'ceka', balik_nejisty: true }), { eshop }),
+    'Čeká na balík – do skladu nepůjde, dokud ho nepodáte ikonou na detailu (web e-shopu ho nepotvrdil)');
+  assert.equal(S.popisSkladuSeznam(objednavka({ sklad_stav: 'ceka', balik_nejisty: false }), { eshop }),
+    'Zaplaceno – půjde do skladu v příští expedici (st 16. 12. 19:00), zásilka se podá při expedici', 'bez nejistého výsledku beze změny');
+  const detail = (prepis, volby = {}) => S.popisSkladuDetail(objednavka(prepis), { kadence: { pristi: 'po 6:00' }, ...volby });
+  for (const kadence of [{ pristi: 'po 6:00' }, { pristi: null }]) {
+    const d = detail({ sklad_stav: 'ceka', balik_nejisty: true }, { kadence });
+    assert.deepEqual([d.text, d.odeslat, d.stav],
+      ['Do skladu nepůjde, dokud balík nepodáte ikonou v záhlaví – web e-shopu ho nepotvrdil a expedice ho sama znovu nepodá', false, 'ceka'],
+      `kadence ${kadence.pristi}`);
+  }
+  // Zadržená po nejistém výsledku: důvod z duvod_skladu, tlačítko taky ne (expedice by ji zase zadržela).
+  const duvody = { 'balik-nepodan': 'e-shop balík nepodal', 'balik-nepotvrzen': 'web e-shopu balík nepotvrdil' };
+  const z = detail({ sklad_stav: 'blokovano', warehouse_hold_reason: 'balik-nepodan', duvod_skladu: 'balik-nepotvrzen', balik_nejisty: true }, { duvody });
+  assert.deepEqual([z.text, z.odeslat], ['Nešlo do skladu: web e-shopu balík nepotvrdil', false]);
+  assert.equal(detail({ sklad_stav: 'blokovano', warehouse_hold_reason: 'balik-nepodan' }, { duvody }).odeslat, true, 'jiný nepodaný balík s tlačítkem');
+});
+
+test('text důvodu zadržení: klíč z duvod_skladu, jinak z warehouse_hold_reason, neznámý doslova', () => {
+  const duvody = { 'balik-nepodan': 'e-shop balík nepodal', 'balik-nepotvrzen': 'web e-shopu balík nepotvrdil' };
+  assert.equal(S.textDuvoduSkladu({ warehouse_hold_reason: 'balik-nepodan', duvod_skladu: 'balik-nepotvrzen' }, duvody), 'web e-shopu balík nepotvrdil');
+  assert.equal(S.textDuvoduSkladu({ warehouse_hold_reason: 'balik-nepodan', duvod_skladu: 'balik-nepodan' }, duvody), 'e-shop balík nepodal');
+  assert.equal(S.textDuvoduSkladu({ warehouse_hold_reason: 'balik-nepodan' }, duvody), 'e-shop balík nepodal', 'bez duvod_skladu');
+  assert.equal(S.textDuvoduSkladu({ warehouse_hold_reason: 'neco-jineho' }, duvody), 'neco-jineho');
+  assert.equal(S.textDuvoduSkladu({ warehouse_hold_reason: 'balik-nepodan' }), 'balik-nepodan', 'bez textů');
+  assert.equal(S.textDuvoduSkladu({ warehouse_hold_reason: '' }, duvody), '');
+  assert.equal(S.textDuvoduSkladu(null, duvody), '');
+  assert.equal(S.textDuvoduSkladu({ warehouse_hold_reason: 'toString' }, duvody), 'toString', 'jen vlastní klíče');
+});
+
 test('žádná dlouhá pomlčka v modulu ani v textech', () => {
   const zdroj = readFileSync(new URL('../src/stav-skladu.js', import.meta.url), 'utf8');
   assert.ok(!zdroj.includes('\u2014'), 'src/stav-skladu.js');

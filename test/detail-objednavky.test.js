@@ -246,8 +246,13 @@ describe('detail přijaté objednávky proti serveru', { skip: PRESKOCIT }, () =
     await nabidka(f.nabidkaPrace);
 
     // Potvrzení platby a připomínka u převodu (smažou se kaskádou s objednávkou a zálohovou).
+    // U f.prevod je zálohová teď nezaplacená (jako po zrušeném spárování), u f.prevodZaplaceny zaplacená.
     await sql`INSERT INTO potvrzeni_plateb (order_id, shop_id, email, stav, odeslano_at)
               VALUES (${f.prevod.id}, ${f.shop}, ${f.prevod.email}, 'odeslano', '2026-12-16T09:00:00Z')`;
+    f.prevodZaplaceny = await objednavka('pz', { payment_method: 'Bankovní převod' });
+    await zalohova(f.prevodZaplaceny, 'Zaplacena');
+    await sql`INSERT INTO potvrzeni_plateb (order_id, shop_id, email, stav, odeslano_at)
+              VALUES (${f.prevodZaplaceny.id}, ${f.shop}, ${f.prevodZaplaceny.email}, 'odeslano', '2026-12-16T09:00:00Z')`;
     await sql`INSERT INTO invoice_emails (invoice_id, kind, email, status, sent_at)
               VALUES (${f.zalohova}, 'upominka', ${f.prevod.email}, 'odeslano', '2026-12-16T10:00:00Z')`;
 
@@ -362,7 +367,8 @@ describe('detail přijaté objednávky proti serveru', { skip: PRESKOCIT }, () =
     assert.deepEqual(volby(v.html), [
       { value: 'Zaplaceno', selected: true, disabled: true, popisek: 'Zaplaceno' },
       {
-        value: 'Přijata', 'data-potvrdit': 'Zákazníkovi se nic nepošle. Platba kartou se pak pro expedici ani podání balíku nepočítá jako zaplacená.',
+        // Platbu ohlásil web (paid_at): podání balíku ji bere i po přepnutí, e-shop bez skladu expedici nemá.
+        value: 'Přijata', 'data-potvrdit': 'Zákazníkovi se nic nepošle.',
         'data-potvrdit-nadpis': `Přepnout objednávku #${cislo} na Přijata?`, 'data-potvrdit-ano': 'Přepnout', popisek: 'Přijata',
       },
       {
@@ -498,7 +504,7 @@ describe('detail přijaté objednávky proti serveru', { skip: PRESKOCIT }, () =
     let v = await volbyPodle(f.wCeka);
     konci(v['Vyřízena'], ' Vyřízení ji z expedice do skladu nevyřadí.', 'ceka → Vyřízena');
     konci(v['Stornována'], 'Do skladu už nepůjde.', 'ceka → Stornována');
-    konci(v['Přijata'], 'nepočítá jako zaplacená. Do skladu pak nepůjde.', 'ceka → Přijata');
+    konci(v['Přijata'], 'Platba kartou se pak pro expedici do skladu nepočítá jako zaplacená, pro podání balíku ano. Do skladu pak nepůjde.', 'ceka → Přijata');
 
     // Nezaplacená karta: Vyřízená se pro expedici počítá jako zaplacená.
     v = await volbyPodle(f.wNeplati);
@@ -540,10 +546,13 @@ describe('detail přijaté objednávky proti serveru', { skip: PRESKOCIT }, () =
   });
 
   test('potvrzení platby jen na Základních informacích, připomínka a řetěz dokladů na Dokladech', async () => {
-    const potvrzeni = `data-potvrzeni-platby>Potvrzení platby odesláno 16. 12. 2026 na ${f.prevod.email}.</p>`;
+    // Zálohová teď nezaplacená (zrušené spárování): řádek varuje, nevypadá jako zaplacená objednávka.
+    const potvrzeni = `color:var(--ton-varovani-text);margin:8px 0 0;" data-potvrzeni-platby>Potvrzení platby odesláno 16. 12. 2026 na ${f.prevod.email}, zálohová faktura ale teď zaplacená není.</p>`;
     const pripominka = `data-pripominka-platby>Připomínka platby odeslána 16. 12. 2026 na ${f.prevod.email}.</p>`;
     const z = await html(u.A, f.prevod);
     assert.ok(z.includes(potvrzeni), 'Základní informace');
+    assert.ok((await html(u.A, f.prevodZaplaceny)).includes(
+      `color:var(--ton-ok-text);margin:8px 0 0;" data-potvrzeni-platby>Potvrzení platby odesláno 16. 12. 2026 na ${f.prevodZaplaceny.email}.</p>`), 'zaplacená zálohová');
     assert.ok(!z.includes('data-pripominka-platby'));
     const d = await html(u.A, f.prevod, '?tab=doklady');
     assert.ok(d.includes(pripominka), 'Doklady');

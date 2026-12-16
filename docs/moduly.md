@@ -471,7 +471,10 @@ objednávky>` (obsah e-mailu je proto stálý). Chyba se zkusí znovu po 15
 a 30 minutách (při dalším stažení z Fio), trvalá chyba (neúplná identita
 e-shopu, neplatná adresa, data odmítnutá Resendem) končí hned; po posledním
 neúspěchu jeden push. Stav pro detail objednávky dává `nactiPotvrzeniPlatby`
-a `popisPotvrzeniPlatby` (odesláno, zkusí se znovu, neodešlo). Náhled na jinou
+a `popisPotvrzeniPlatby` (odesláno, zkusí se znovu, neodešlo). Po zrušeném
+spárování je zálohová zase Nezaplacená a záznam potvrzení zůstává: řádek pak
+varuje, že zálohová teď zaplacená není, a opakování po chybě čeká na novou
+úhradu (`zaplaceno` podle stavu zálohové na detailu). Náhled na jinou
 adresu bez zápisu: `scripts/nahled-potvrzeni-platby.js <číslo objednávky>
 <adresa> [--soubory <adresář>] [--neodesilat]`.
 
@@ -1847,7 +1850,10 @@ Připraveno k odeslání, Čeká na sklad a Nešlo do skladu. Ikony, barvy a tex
 seznamu i detailu má čistý modul `src/stav-skladu.js`; důvod u Nešlo do skladu
 bere oběma z `duvod_skladu`, který routa doplní (`textDuvoduSkladu`, po
 nejistém výsledku balíku text `balik-nepotvrzen`, viz *Automatická expedice
-do skladu*).
+do skladu*). Po nejistém výsledku bez čísla zásilky doplní routa i
+`balik_nejisty`: Čeká na sklad pak nic neslibuje (do skladu nepůjde, dokud
+balík nepodá ikona, expedice by objednávku zadržela) a detail nemá tlačítko
+Odeslat do skladu.
 
 **Přijaté faktury k objednávkám** (migrace 083, rozhodnutí majitele 13. 12.
 2026): přijaté faktury nemají položky, jen hlavičku a PDF. Přiřazením
@@ -2101,6 +2107,28 @@ vydanou objednávkou a dodávku kontroluje přijatá faktura.
   zmíní větou „Rozepsané úpravy se neuloží.“ a prohlížeč se pak na odchod
   neptá (`window.upravyRozepsano`, `window.upravyPustOdchod` z
   `public/js/upravy.js`).
+
+Balík v otázkách podle pravidel *Balíku Zásilkovny po zaplacení*:
+`stavBalikuProDetail` vedle stavu ikony vrací `priVyrizeni` (co s balíkem
+udělá vyřízení teď, pořadí podmínek jako `provedPodani` se zdrojem
+`vyrizeni`), `prekazkaVyrizeni` a `cekaDo` (konec 5 minut po žádosti bez
+odpovědi).
+
+- Vyřízena: kartě bez potvrzené platby (Přijata, Čeká na platbu, Platba se
+  nezdařila) balík podá, i když ikona je šedá (jiná překážka, třeba chybějící
+  výdejní místo, platí dál). Po nejistém výsledku balík
+  nepodá a e-mail s fakturou odejde bez čísla zásilky: okno radí nejdřív
+  zkontrolovat Zásilkovnu, a když zásilka nevznikla, podat balík ikonou
+  a vyřídit až potom; po vyřízení hláška `?balik=vyrizena-nejiste` na téže
+  záložce. Do `cekaDo` balík taky nepodá a okno řekne do kdy.
+- Přijata u karty bez čísla zásilky: expedice do skladu bere jako zaplacenou
+  jen Zaplaceno a Vyřízena, podání balíku i `paid_at`; okno řekne, co se
+  po přepnutí přestane počítat (expedice jen u e-shopu se skladem).
+- Stornována bez čísla zásilky po nejistém výsledku nebo žádosti bez
+  odpovědi varuje, že zásilka mohla v Zásilkovně vzniknout.
+- Po nejistém výsledku věty o skladu nic neslibují (expedice balík nepodá
+  a objednávku zadrží); `stavSkladuPoZmene` je jen podmínka zaplacení a to
+  nevidí.
 
 **Návraty**: `/stav` na záložku z těla, ověřenou proti záložkám uživatele;
 `/poznamka` na `?tab=poznamka&saved=1`; vystavení faktury a zálohovky na
