@@ -24,6 +24,7 @@ import {
 } from '../src/potvrzeni-platby.js';
 import { poZaplaceniBezChyby } from '../src/nabidky-po-zaplaceni.js';
 import { stahniZFio } from '../src/fio-banka.js';
+import { ulozPohyby } from '../src/banka.js';
 import { castkaProZakaznika, potvrzeniPlatby } from '../src/email.js';
 import { BrandIncompleteError, invalidateBrandCache } from '../src/brand.js';
 import { prazskeDatum } from '../src/prazsky-cas.js';
@@ -75,7 +76,8 @@ async function zalohovka(orderId, { stav = 'Zaplacena', castka, paid_date = '202
 /**
  * Objednávka převodem se zaplacenou zálohovkou a spárovanou platbou na celou
  * částku; `over` přepíše, co je potřeba. `sparovano: null` = bez pohybu
- * (ruční stav), `zaplaceno` = částka pohybu, `upraveno` = modified_at zálohovky.
+ * (ruční stav), `zaplaceno` = částka pohybu, `upraveno` = modified_at zálohovky,
+ * `cislo` = číslo objednávky (variabilní symbol pro párování banky).
  */
 async function objednavka(over = {}) {
   poradi += 1;
@@ -85,7 +87,7 @@ async function objednavka(over = {}) {
     polozky: [{ name: 'Příze Test', quantity: 2, price: 100 }], ...over,
   };
   const id = `TEST-PZ-${r}-${poradi}`;
-  const cislo = `PZ${r}${poradi}`;
+  const cislo = o.cislo ?? `PZ${r}${poradi}`;
   await sql`
     INSERT INTO shop_orders (id, shop_id, order_number, status, payment_method, email, first_name, last_name,
                              total_price, currency, created_at)
@@ -305,7 +307,7 @@ describe('odeslání', () => {
     assert.equal((await pripravPotvrzeniPlatby(sql, rucne.id, rucne.zfId)).denPlatby, '2026-12-14', 'bez pohybu den úhrady zálohovky');
   });
 
-  test('nedoplatek: e-mail ne, jeden push, po doplatku odejde sám', async () => {
+  test('nedoplatek: e-mail ne, jeden push, po spárování doplatku odejde sám', async () => {
     const o = await objednavka({ castka: 600, zaplaceno: 400 });
     const p = posta();
     assert.deepEqual((await projdi(p)).map((x) => x.vysledek), ['nizsi']);
@@ -315,7 +317,7 @@ describe('odeslání', () => {
     assert.deepEqual(p.pushe[0], {
       title: 'Platba nepokryla zálohovou fakturu',
       body: `#${o.cislo}: platby pokryly ${castkaProZakaznika(400, MENA)} z ${castkaProZakaznika(600, MENA)}. `
-        + 'Potvrzení platby zákazníkovi neodešlo, po doplatku do 22. 12. 2026 odejde samo.',
+        + 'Potvrzení platby zákazníkovi neodešlo, odejde samo, až doplatek spárujete v Bance (nejpozději 22. 12. 2026).',
       url: `/ucetnictvi/objednavky/${o.id}`, druh: UDALOST, volby: { shopId: shop.id },
     });
 
@@ -541,6 +543,31 @@ describe('ruční párování a ruční stav přes server', { skip: PRESKOCIT },
     const z = await nactiPotvrzeniPlatby(sql, o.id);
     assert.ok(z, 'potvrzení se zapsalo');
     assert.deepEqual([z.stav, z.email, z.pokusu, z.chyba], ['odeslano', ADRESA, 1, '']);
+  });
+
+  test('nedoplatek z banky: doplatek se sám nespáruje, potvrzení odejde po jeho ručním spárování', async () => {
+    // Číslo objednávky je variabilní symbol: jen číslice (klicVs v src/banka.js), ve sdílené databázi jedinečné.
+    const vs = `7${crypto.randomInt(100_000_000, 999_999_999)}`;
+    const o = await objednavka({ stav_zf: 'Nezaplacena', castka: 600, cislo: vs });
+    const pohyb = (castka) => ({ externalId: `pz-${r}-${vs}-${castka}`, datum: prazskeDatum(new Date()), castka, mena: MENA, vs });
+    const p = posta();
+    const projdiTed = () => potvrdPlatby(sql, log, { now: new Date(), shopId: shop.id, ...p });
+
+    assert.equal((await ulozPohyby(sql, { bankAccountId: ucet.id, pohyby: [pohyb(400)] })).matched, 1, 'první platba se spárovala sama');
+    assert.deepEqual((await projdiTed()).map((x) => x.vysledek), ['nizsi']);
+    assert.equal(p.pushe.length, 1);
+    assert.match(p.pushe[0].body, /odejde samo, až doplatek spárujete v Bance \(nejpozději \d{1,2}\. \d{1,2}\. \d{4}\)\.$/);
+
+    assert.equal((await ulozPohyby(sql, { bankAccountId: ucet.id, pohyby: [pohyb(200)] })).matched, 0,
+      'doplatek k zaplacené zálohovce banka sama nespáruje');
+    assert.deepEqual((await projdiTed()).map((x) => x.vysledek), ['nizsi']);
+    assert.equal(await nactiPotvrzeniPlatby(sql, o.id), null);
+
+    const [doplatek] = await sql`SELECT id FROM accounting_bank_transactions WHERE external_id = ${pohyb(200).externalId}`;
+    const res = await http.post(`/ucetnictvi/banka/${doplatek.id}/parovat`, { document_type: 'invoice', document_id: o.zfId });
+    assert.equal(res.status, 302);
+    assert.equal((await nactiPotvrzeniPlatby(sql, o.id))?.stav, 'odeslano', 'po ručním spárování doplatku potvrzení odešlo');
+    assert.equal(p.pushe.length, 1, 'push o nedoplatku zůstal jeden');
   });
 
   test('ruční stav Zaplacena na zálohovce pošle potvrzení, u platby kartou ne', async () => {

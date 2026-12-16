@@ -33,8 +33,10 @@
  *     spárovaná nebo importovaná stará platba taky ne;
  *   • má zálohovku pokrytou platbami (pokrytiZalohove, rozdíl do 1 Kč, ruční
  *     stav bez pohybu = celá částka). Banka zálohovku „zaplatí“ při jakékoli
- *     částce se správným VS. S nedoplatkem e-mail neodejde, obsluha dostane
- *     jeden push a po doplatku (v okně dne platby) odejde sám.
+ *     částce se správným VS. S nedoplatkem e-mail neodejde a obsluha dostane
+ *     jeden push. Doplatek se k zaplacené zálohovce sám nespáruje (banka
+ *     páruje jen nezaplacené doklady, src/banka.js); až ho obsluha spáruje
+ *     v Bance (v okně dne platby), e-mail odejde sám.
  *
  * ## Jednou a bez dvojího odeslání
  *
@@ -207,9 +209,11 @@ export async function odesliPotvrzeniPlatby(sql, kandidat, {
     const mena = k.currency || 'CZK';
     const pokryti = await pokrytiZalohove(tx, { id: k.proforma_id, total_amount: k.total_amount, currency: mena });
     if (!pokryti.pokryto) {
+      // Doplatek banka k zaplacené zálohovce sama nespáruje (najdiDokladKPlatbe
+      // bere jen nezaplacené doklady): push říká, že ho musí spárovat obsluha.
       const doDne = ceskeDatum(pridejDny(jenDatum(k.paid_date), NEJSTARSI_DNI));
       const text = `#${k.order_number}: platby pokryly ${castkaProZakaznika(pokryti.zaplaceno, mena)} z ${castkaProZakaznika(pokryti.castka, mena)}. `
-        + `Potvrzení platby zákazníkovi neodešlo, po doplatku do ${doDne} odejde samo.`;
+        + `Potvrzení platby zákazníkovi neodešlo, odejde samo, až doplatek spárujete v Bance (nejpozději ${doDne}).`;
       const oznamit = await zapisOznameni(tx, `nizsi:${k.order_id}`, text);
       return {
         vysledek: 'nizsi', zaplaceno: pokryti.zaplaceno, castka: pokryti.castka,

@@ -458,8 +458,10 @@ dodatečně spárovaná nebo importovaná stará platba taky ne. Nedostanou ho
 karta, dobírka, objednávky ze schválených nabídek (po zaplacení mají rovnou
 fakturu „Děkujeme za platbu objednávky #…“), stornované, vyřízené, stavy
 platby kartou a objednávky bez e-mailu. Když platby zálohovku nepokryjí
-(`pokrytiZalohove`, rozdíl do 1 Kč), e-mail neodejde, obsluha dostane jeden
-push a po doplatku (do 7 dní od dne úhrady) odejde sám. Spouští ho háček po
+(`pokrytiZalohove`, rozdíl do 1 Kč), e-mail neodejde a obsluha dostane jeden
+push. Doplatek se k zaplacené zálohovce sám nespáruje (banka páruje jen
+nezaplacené doklady), až ho obsluha spáruje v Bance (do 7 dní od dne úhrady),
+e-mail odejde sám. Spouští ho háček po
 zaplacení (`poZaplaceniBezChyby` v `src/nabidky-po-zaplaceni.js`): ruční
 spárování a ruční stav Zaplacena hned, webhook banky a konec každého stažení
 z Fio pro všechny objednávky. Deník `potvrzeni_plateb` má jeden řádek na
