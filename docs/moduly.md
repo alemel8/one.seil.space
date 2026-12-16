@@ -1755,13 +1755,13 @@ logo e-shopu, objednávka bez systému faviconu SEIL (`views/includes/doklad-log
 |---|---|
 | `GET …` | Seznam: záložky podle stavu (poptávky Otevřené, Zodpovězené, Zrušené, Vše; nabídky Nové, Schválené, Odmítnuté, Vše; objednávky Otevřené, Dodané, Zrušené, Vše), hledání (`?q=` číslo dokladu i navázaného dokladu, u objednávky i číslo vydané nabídky Q a přijaté objednávky e-shopu, předmět, číslo dodavatele, název a IČO dodavatele), filtr systému (`?system=` id, `seil`), stránkování |
 | `POST …/vytvorit` | Modál Nová poptávka / nabídka / objednávka: předmět (povinný), dodavatel z CRM (`vyber.js`), systém, měna, termín. Objednávka bez dodavatele a se systémem převezme dodavatele zboží e-shopu (`shops.dodavatel_crm_company_id`). Číslo z roční řady, 303 na detail v úpravách |
-| `GET …/:id` | Detail: Položky, Co poptáváme / Podmínky nabídky, Dodavatel, Vyřízení, Navázané doklady, u objednávky Přijaté objednávky a Přijaté faktury, Přílohy, Historie, Smazání |
+| `GET …/:id` | Detail na záložkách (od 16. 12. 2026, karty pod sebou): první záložka Poptávka / Nabídka / Objednávka (Položky, Co poptáváme / Podmínky nabídky, Dodavatel, Vyřízení, u poptávky a nabídky Navázané doklady; tužka jen tady, režim úprav otevře vždy ji), u objednávky `?tab=objednavky` Přijaté objednávky s rozpadem Do objednávek a skladu a `?tab=faktury` Přijaté faktury s Navázanými doklady, pak `?tab=prilohy` a `?tab=historie` (Historie a Smazání). Vydaná objednávka s e-shopem má v Položkách sloupce **Objednáno** (kusy řádku ze všech navázaných přijatých objednávek bez stornovaných, shoda kódu řádku s kódem dodavatele nebo SKU položky) a **Skladem** (na skladě One SEIL teď přes vazby SKU a kód karty, děleno násobkem vazby; `–` bez karty nebo když je sklad e-shopu Vypnutý), `src/radky-vo.js` |
 | `POST …/:id` | Uložení hlavičky i řádků jedním režimem úprav, pod zámkem dokladu; řádek bez názvu se neuloží, křížek ✕ u řádku ho v úpravách vyprázdní a skryje (Zrušit úpravy ho vrátí) |
-| `POST …/:id/prilohy`, `…/:id/prilohy/:pid/smazat` | Přílohy (PDF nabídky, ceník, specifikace), soubor pod náhodným jménem `nakup-<16 hex>` |
-| `POST …/:id/smazat` | Smazání i s řádky, historií a přílohami (soubory z disku až po commitu) |
+| `POST …/:id/prilohy`, `…/:id/prilohy/:pid/smazat` | Přílohy (PDF nabídky, ceník, specifikace), soubor pod náhodným jménem `nakup-<16 hex>`; návrat na `?tab=prilohy` |
+| `POST …/:id/smazat` | Smazání i s řádky, historií a přílohami (soubory z disku až po commitu); odmítnutí vrací na `?tab=historie&smazatError=…#smazani` |
 | `POST /ucetnictvi/prijate-nabidky/z-poptavky/:id` | „Vytvořit přijatou nabídku“ z vydané poptávky (`:id` je id poptávky) |
 | `POST /ucetnictvi/vydane-objednavky/zbozi/z-nabidky/:id` | „Vytvořit vydanou objednávku“ z přijaté nabídky (`:id` je id nabídky) |
-| `POST /ucetnictvi/vydane-objednavky/zbozi/:id/faktury` | Přiřadit přijatou fakturu (`faktura`) k objednávce (migrace 083); navíc právo `ucetnictvi.prijate-faktury` (jinak 403) a faktura v rozsahu |
+| `POST /ucetnictvi/vydane-objednavky/zbozi/:id/faktury` | Přiřadit přijatou fakturu (`faktura`) k objednávce (migrace 083); navíc právo `ucetnictvi.prijate-faktury` (jinak 403) a faktura v rozsahu; návrat na `?tab=faktury` |
 | `POST /ucetnictvi/vydane-objednavky/zbozi/:id/faktury/:fid/odebrat` | Odebrat přijatou fakturu z objednávky |
 | `POST /ucetnictvi/vydane-objednavky/zbozi/:id/ceny-z-katalogu` | Doplnit nákupní ceny z katalogu: řádkům bez ceny s kódem cena varianty katalogu e-shopu (`doplnCenyZKatalogu`), `?saved=ceny`, nic nenalezeno `?error=cenyNic`, zrušená `?error=zrusena`, e-shop bez katalogu `?error=bezKatalogu` |
 
@@ -1810,9 +1810,12 @@ v rozsahu).
 **Objednat u dodavatele** (etapa E2, `src/objednat-u-dodavatele.js`, bez
 migrace): hromadná akce v liště Přijatých objednávek, jen s právem
 `ucetnictvi.vydane-objednavky-zbozi`. Z vybraných objednávek vznikne za každý
-e-shop jedna vydaná objednávka ve stavu Rozpracovaná pro dodavatele zboží
-e-shopu (`shops.dodavatel_crm_company_id`), předmět „Z přijatých objednávek
-<datum>“, přes `zalozObjednavkuDodavateli`. Jedna objednávka bez chyby otevře
+e-shop jedna vydaná objednávka ve stavu Rozpracovaná, předmět „Z přijatých
+objednávek <datum>“, přes `zalozObjednavkuDodavateli`. **Dodavatele** vybírá
+lišta (rozhodnutí majitele 16. 12. 2026): výběr `dodavatel` s firmami CRM
+v rozsahu (`dodavateleKVyberu`), prázdná volba = dodavatel zboží e-shopu
+(`shops.dodavatel_crm_company_id`). Firmu mimo rozsah nebo neexistující
+odmítne `overDodavatele` (`?error=objednat-dodavatel`, nic nevznikne). Jedna objednávka bez chyby otevře
 rovnou svůj detail (`?saved=zObjednavek`), jinak se akce vrací do seznamu
 s hláškou (`objednano`, `vynechano`, `chyba` v adrese, texty jen
 z `DUVODY_VYNECHANI` a `CHYBY_OBJEDNANI`). Počty:
@@ -1853,14 +1856,23 @@ z `DUVODY_VYNECHANI` a `CHYBY_OBJEDNANI`). Počty:
   jako objednávka z expedice). Volnou zásobu skladu One SEIL akce zatím
   neodečítá (rozhodnutí 2 platí s E5).
 
-Vynechá se stornovaná objednávka, objednávka už navázaná na nezrušenou
-vydanou objednávku (zrušená ji uvolní), u plánu webu objednávka bez plánu
+**Víc VO na jednu přijatou** (rozhodnutí majitele 16. 12. 2026, dodávka od
+víc dodavatelů): přijatá objednávka už navázaná na nezrušenou VO jde vybrat
+znovu a nová VO dostane jen zboží, které v žádné nezrušené VO té objednávky
+ještě není (`objednaneKody`: kódy řádků VO proti kódu dodavatele nebo SKU
+položky; u plánu webu se stejně filtrují řádky plánu, `kryte`). Postup: první
+VO dostane všechno, řádky, které dodavatel nedodá, se v ní smažou ✕, a nový
+výběr s jiným dodavatelem vezme zbytek. Poznámka VO u takové objednávky
+napíše, že sem šlo jen zbylé zboží a ze kterých VO. Zrušená VO kódy uvolní.
+
+Vynechá se stornovaná objednávka (tlačítko ji ve výběru nepočítá), objednávka,
+jejíž zboží už celé je ve VO („už ve VO“ s čísly VO), u plánu webu objednávka bez plánu
 (nezaplacená, před 29. 11. 2026), s běžícím odpisem, s chybou bez plánu a ta,
 která nic objednat nepotřebuje. Vynechaná se nenaváže a jde vybrat znovu;
 poznámka objednávky vypíše zahrnuté i vynechané s důvodem. Web se ptá mimo
-transakci, transakce pak zamkne vybrané objednávky a znovu ověří, že je
-mezitím nikdo neobjednal (jinak chyba „souběh“ a nic nevznikne). Seznam
-ukazuje ve sloupci Sklad číslo vydané objednávky (`data-u-dodavatele`)
+transakci, transakce pak zamkne vybrané objednávky a znovu ověří, že se
+jejich VO mezitím nezměnily (`podpisVazeb`, jinak chyba „souběh“ a nic
+nevznikne). Seznam ukazuje ve sloupci Sklad čísla vydaných objednávek (`data-u-dodavatele`)
 a zaškrtnutí podle `data-objednat` počítá jen objednávky, které jde objednat.
 
 **Přijaté faktury k objednávkám** (migrace 083, rozhodnutí majitele 13. 12.
@@ -2008,7 +2020,7 @@ má týž nadpis), na rozdíl od Vydaných objednávek výše.
 | `POST /ucetnictvi/objednavky/expedice` | Ruční spuštění expedice do skladu |
 | `POST /ucetnictvi/objednavky/vybrane/expedice` | Hromadná akce: vybrané objednávky do skladu, jeden běh (a e-mail) na e-shop; `zpet` = adresa seznamu, kam se vrátit |
 | `POST /ucetnictvi/objednavky/vybrane/stitky` | Hromadná akce: štítky vybraných objednávek v jednom PDF (volá se fetchem, `X-Bez-Stitku` = objednávky bez štítku) |
-| `POST /ucetnictvi/objednavky/vybrane/objednat` | Hromadná akce Objednat u dodavatele (E2): rozpracovaná vydaná objednávka zboží za každý e-shop, Dílna podle plánu balení webu; potřebuje i `ucetnictvi.vydane-objednavky-zbozi` (jinak 403) |
+| `POST /ucetnictvi/objednavky/vybrane/objednat` | Hromadná akce Objednat u dodavatele (E2): rozpracovaná vydaná objednávka zboží za každý e-shop pro dodavatele z výběru `dodavatel` (firma CRM v rozsahu, prázdný = dodavatel e-shopu, neplatný `?error=objednat-dodavatel`), Dílna podle plánu balení webu; potřebuje i `ucetnictvi.vydane-objednavky-zbozi` (jinak 403) |
 | `POST /ucetnictvi/objednavky/:id/sklad` | Označit / odznačit odeslání do skladu |
 | `GET /ucetnictvi/migrace` | Migrace dat z Airtable (jednorázové) |
 
@@ -3628,7 +3640,8 @@ Pruh je jediný `views/includes/zalozky.ejs`, klíč ověřuje `zalozka()` ze `s
 
 Kde záložky jsou: detail e-shopu, Nastavení firmy, Můj profil (Osobní údaje, Heslo, Notifikace; `/nastaveni` přesměruje na Notifikace), Healthchecky (Sledované aplikace, Notifikace), detail firmy, kontaktu, projektu a člena, přehled marketingu (`?tab=prehled|kanaly|vyhledavani`, jen ke čtení), upomínky podle stavu (`?status=ceka|odeslana|zrusena|vse`), vydané a zálohové faktury (záložky vedou na dvě adresy, `/ucetnictvi/vydane-faktury` a `/ucetnictvi/zalohove-faktury`; stará `?typ=zalohove` přesměruje, viz *Vydané a zálohové faktury*).
 Detail úkolu má záložky od 14. 12. 2026 (Základní informace, Interakce, To-Do, Naměřený čas, Komunikace; viz *Práce – úkoly a stopky*).
-Vědomě bez záložek: faktura, účtenka, objednávka, mzda a vydaná objednávka, kde je potřeba vidět údaje současně, a přístupová matice.
+Detail vydané poptávky, přijaté nabídky a vydané objednávky zboží má záložky od 16. 12. 2026 (viz *Nákup: Vydané poptávky, Přijaté nabídky a Vydané objednávky zboží*); redirecty na kartu nesou `?tab=`.
+Vědomě bez záložek: faktura, účtenka, objednávka, mzda a vydaná objednávka práce, kde je potřeba vidět údaje současně, a přístupová matice.
 
 ### Přehledy e-shopů (dlaždice, logo, pohyb)
 

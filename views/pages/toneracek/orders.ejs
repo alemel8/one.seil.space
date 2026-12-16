@@ -214,6 +214,9 @@
 <% if (error === 'objednat-nic') { %>
 <div class="hlaska hlaska-chyba" data-chyba-objednani>Z vybraných objednávek nevznikla žádná vydaná objednávka, není co objednat.</div>
 <% } %>
+<% if (error === 'objednat-dodavatel') { %>
+<div class="hlaska hlaska-chyba" data-chyba-objednani>Vybraného dodavatele jsme v CRM nenašli. Vyberte ho znovu.</div>
+<% } %>
 <% if (vynechano.length) { %>
 <div class="hlaska hlaska-info" data-vynechano>
   Do vydané objednávky nešly: <%= vynechano.map((v) => `${v.duvod} (${v.n})`).join(', ') %>.
@@ -231,9 +234,16 @@
     <button type="submit" class="btn btn-primary btn-sm" id="vyberSklad">Odeslat do skladu</button>
   </form>
   <% if (cestaZbozi) { %>
-  <form id="vyberObjednatForm" method="post" action="/ucetnictvi/objednavky/vybrane/objednat" style="display:inline;">
+  <form id="vyberObjednatForm" method="post" action="/ucetnictvi/objednavky/vybrane/objednat" style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
     <input type="hidden" name="zpet" value="<%= aktualniAdresa %>">
     <div data-vyber-ids></div>
+    <%# Dodavatel z CRM pro všechny založené VO, prázdný = dodavatel zboží e-shopu (Nastavení → Eshopy). %>
+    <select name="dodavatel" class="form-select" id="vyberDodavatel" aria-label="Dodavatel vydané objednávky" title="Dodavatel vydané objednávky" style="width:240px;max-width:100%;padding-top:4px;padding-bottom:4px;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+      <option value=""><%= locals.dodavatele ? dodavatele.vychozi : 'Dodavatel podle e-shopu' %></option>
+      <% (locals.dodavatele ? dodavatele.firmy : []).forEach((f) => { %>
+      <option value="<%= f.id %>"><%= f.name %><%= f.ico ? ' · ' + f.ico : '' %></option>
+      <% }) %>
+    </select>
     <button type="submit" class="btn btn-outline btn-sm" id="vyberObjednat">Objednat u dodavatele</button>
   </form>
   <% } %>
@@ -316,7 +326,7 @@
             <input type="checkbox" class="vyber-cb" value="<%= o.id %>" aria-label="Vybrat objednávku <%= o.order_number %>"
                    data-sklad="<%= ['ceka', 'blokovano'].includes(o.sklad_stav) ? '1' : '' %>"
                    data-stitek="<%= normalizujCisloZasilky(o.tracking_number) ? '1' : '' %>"
-                   data-objednat="<%= !uDodavatele[o.id] && o.status !== 'Stornována' ? '1' : '' %>">
+                   data-objednat="<%= o.status !== 'Stornována' ? '1' : '' %>">
           </td>
           <td class="sloupec-logo"><% if (e) { %><%- include('../../includes/eshop-logo', { eshop: e, velikost: 'sm' }) %><% } %></td>
           <td class="mono"><a href="/ucetnictvi/objednavky/<%= o.id %>" class="radek-odkaz"><%= o.order_number %></a></td>
@@ -383,7 +393,7 @@
       const kObjednani = v.filter(c => c.dataset.objednat).length;
       objednatTl.textContent = 'Objednat u dodavatele (' + kObjednani + ')';
       objednatTl.disabled = kObjednani === 0;
-      objednatTl.title = kObjednani === v.length ? '' : (v.length - kObjednani) + ' z výběru je už u dodavatele objednaná, nebo stornovaná';
+      objednatTl.title = kObjednani === v.length ? '' : (v.length - kObjednani) + ' z výběru je stornovaná';
     }
     skladTl.textContent = 'Odeslat do skladu (' + doSkladu + ')';
     skladTl.form.dataset.potvrdit = 'Odešle skladu hned e-mail s ' + doSkladu + (doSkladu === 1 ? ' vybranou objednávkou' : ' vybranými objednávkami')

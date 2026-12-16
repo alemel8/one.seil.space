@@ -26,9 +26,20 @@
 // Ostatní e-shopy: položky objednávek, jak byly objednané
 // (radkyObjednavkyDodavateli, stejně jako objednávka z expedice).
 //
+// **Dodavatel** (rozhodnutí majitele 16. 12. 2026): firma z CRM, kterou
+// obsluha vybere na liště hromadné akce (dodavateleKVyberu), jinak dodavatel
+// zboží e-shopu. Platí pro všechny VO jednoho kliknutí.
+//
+// **Víc VO na jednu přijatou** (16. 12. 2026): přijatá objednávka může být
+// u víc dodavatelů. Položka objednávky je „u dodavatele“, když její kód
+// dodavatele nebo SKU je kódem řádku nezrušené VO navázané na tu objednávku
+// (objednaneKody). Nová VO dostane jen položky, které u dodavatele ještě
+// nejsou; řádek smazaný z VO tím položku uvolní pro další VO. Objednávka,
+// jejíž zboží je celé u dodavatele, se vynechá (`uz`) a webu se neposílá.
+//
 // **Co se vynechá** (do objednávky nejde a nenaváže se, jde vybrat znovu):
-// stornovaná objednávka, objednávka už navázaná na nezrušenou vydanou
-// objednávku, u plánu webu objednávka bez plánu (nezaplacená, starší než
+// stornovaná objednávka, objednávka, jejíž zboží je celé ve vydaných
+// objednávkách, u plánu webu objednávka bez plánu (nezaplacená, starší než
 // 29. 11. 2026, neznámé číslo), s odpisem, který právě běží, s chybou bez
 // uloženého plánu a ta, která nic objednat nepotřebuje (skladem nebo ze
 // zbytku balení). Plán s chybou odpisu se vezme s upozorněním: web podle
@@ -42,12 +53,13 @@
 // doplní totéž řádkům bez ceny dodatečně.
 //
 // Web se ptá mimo transakci. Transakce pak zamkne vybrané objednávky a znovu
-// ověří, že je mezitím nikdo neobjednal; jinak e-shop vynechá celý
-// (souběh dvou kliknutí nezaloží dvě objednávky na tytéž přijaté).
+// ověří, že k nim mezitím nikdo nezaložil ani nezrušil jinou VO (podpisVazeb);
+// jinak e-shop vynechá celý (souběh dvou kliknutí nezaloží dvě objednávky
+// na tytéž položky).
 
 import { jePseudoPolozka, radkyObjednavkyDodavateli, webhookSecretEshopu } from './expedice.js';
 import { LIMITY_NAKUPU, zalozObjednavkuDodavateli } from './nakupni-doklady.js';
-import { vRozsahu } from './rozsah-eshopu.js';
+import { firmaVRozsahu, vRozsahu } from './rozsah-eshopu.js';
 import { ceskeDatum, prazskyCas } from './prazsky-cas.js';
 import { DELITEL_DPH_DILNA } from './sortiment-vypocty.js';
 import { navrhRozpadu, ulozRozpad } from './rozpad-nakupu.js';
@@ -62,7 +74,7 @@ const PLAN_OD = '29. 11. 2026';
 
 /** Proč objednávka do vydané objednávky nešla, řečí obsluhy (seznam, poznámka). */
 export const DUVODY_VYNECHANI = Object.freeze({
-  uz: 'už je ve vydané objednávce',
+  uz: 'všechno zboží už je ve vydané objednávce',
   storno: 'stornovaná',
   'bez-planu': `bez plánu webu: nezaplacená, nebo z doby před ${PLAN_OD}`,
   probiha: 'odpis skladu na webu právě běží, zkuste to za pár minut',
@@ -137,10 +149,14 @@ function kusu(hodnota) {
  * když je tak hlásí každý řádek s cenou; řádek s opačným příznakem cenu
  * nedostane, jen poznámku (jako radkyObjednavkyDodavateli).
  *
- * Vrací { polozky, cenySDph, zahrnute, vynechane: [{ cislo, duvod }],
+ * `kryte`: číslo objednávky → { kody, vo } z objednaneKody. Řádek plánu,
+ * jehož kód dodavatele nebo SKU je mezi `kody`, je už u dodavatele a do VO
+ * nejde; objednávka, které tak nezbude nic, je vynechaná jako `uz` s `vo`.
+ *
+ * Vrací { polozky, cenySDph, zahrnute, vynechane: [{ cislo, duvod, vo? }],
  * sChybou, zeZbytku: [{ cislo, zObjednavky }] }.
  */
-export function radkyZPlanuWebu(plan, { cisla, ceny = new Map() }) {
+export function radkyZPlanuWebu(plan, { cisla, ceny = new Map(), kryte = new Map() }) {
   const povolene = new Set(cisla.map(String));
   const podleCisla = new Map();
   for (const o of Array.isArray(plan) ? plan : []) {
@@ -173,9 +189,14 @@ export function radkyZPlanuWebu(plan, { cisla, ceny = new Map() }) {
 
   for (const c of cisla.map(String)) {
     const o = podleCisla.get(c);
-    const objednat = (Array.isArray(o?.objednat) ? o.objednat : []).filter((r) => kusu(r?.kusu));
-    const bezBaleni = (Array.isArray(o?.bezBaleni) ? o.bezBaleni : []).filter((r) => kusu(r?.kusu));
+    const u = kryte.get(c);
+    const volny = (r) => !u || ![r?.kodDodavatele, r?.sku].some((k) => jeVSade(u.kody, k));
+    const vsechnyObjednat = (Array.isArray(o?.objednat) ? o.objednat : []).filter((r) => kusu(r?.kusu));
+    const vsechnyBezBaleni = (Array.isArray(o?.bezBaleni) ? o.bezBaleni : []).filter((r) => kusu(r?.kusu));
+    const objednat = vsechnyObjednat.filter(volny);
+    const bezBaleni = vsechnyBezBaleni.filter(volny);
     const maPlan = objednat.length + bezBaleni.length > 0;
+    const vseKryte = !maPlan && vsechnyObjednat.length + vsechnyBezBaleni.length > 0;
     for (const z of Array.isArray(o?.zeZbytku) ? o.zeZbytku : []) {
       const zObjednavky = String(z?.zObjednavky ?? '').trim();
       if (zObjednavky && kusu(z?.kusu)) zeZbytku.push({ cislo: c, zObjednavky });
@@ -185,6 +206,8 @@ export function radkyZPlanuWebu(plan, { cisla, ceny = new Map() }) {
       vynechane.push({ cislo: c, duvod: 'bez-planu' });
     } else if (o.stav === 'probiha') {
       vynechane.push({ cislo: c, duvod: 'probiha' });
+    } else if (vseKryte) {
+      vynechane.push({ cislo: c, duvod: 'uz', vo: u.vo });
     } else if (o.stav === 'chyba' && !maPlan) {
       vynechane.push({ cislo: c, duvod: 'chyba' });
     } else if (!maPlan) {
@@ -223,6 +246,67 @@ export function radkyZPlanuWebu(plan, { cisla, ceny = new Map() }) {
   });
 
   return { polozky, cenySDph, zahrnute, vynechane, sChybou, zeZbytku };
+}
+
+/** Kód velkými písmeny bez okrajů (jako kodRadku v src/rozpad-nakupu.js). */
+const kodVelky = (k) => String(k ?? '').trim().toUpperCase();
+const jeVSade = (sada, k) => Boolean(kodVelky(k)) && sada.has(kodVelky(k));
+
+/** Položka objednávky je u dodavatele: její kód dodavatele nebo SKU je kódem řádku VO. */
+export const jeUDodavatele = (polozka, kody) => Boolean(kody)
+  && [polozka.supplier_code, polozka.sku].some((k) => jeVSade(kody, k));
+
+/**
+ * Co z přijatých objednávek už je u dodavatele: řádky nezrušených vydaných
+ * objednávek navázaných na objednávku. Map orderId → { kody (kódy řádků
+ * velkými písmeny), cisla, vo (čísla VO čárkou, od nejstarší), ids }.
+ */
+export async function objednaneKody(db, orderIds) {
+  if (!orderIds.length) return new Map();
+  const radky = await db`
+    SELECT v.order_id, d.id, d.cislo,
+           COALESCE(array_agg(DISTINCT upper(btrim(p.kod))) FILTER (WHERE btrim(COALESCE(p.kod, '')) <> ''), '{}') AS kody
+      FROM nakupni_doklady_objednavky v
+      JOIN nakupni_doklady d ON d.id = v.doklad_id AND d.druh = 'vydana_objednavka' AND d.stav <> 'zrusena'
+      LEFT JOIN nakupni_doklady_polozky p ON p.doklad_id = d.id
+     WHERE v.order_id = ANY(${orderIds}::text[])
+     GROUP BY v.order_id, d.id, d.cislo, d.created_at
+     ORDER BY d.created_at, d.id`;
+  const mapa = new Map();
+  for (const r of radky) {
+    const x = mapa.get(r.order_id) ?? { kody: new Set(), cisla: [], ids: [] };
+    for (const k of r.kody) x.kody.add(k);
+    x.cisla.push(r.cislo);
+    x.ids.push(r.id);
+    mapa.set(r.order_id, x);
+  }
+  for (const x of mapa.values()) x.vo = x.cisla.join(', ');
+  return mapa;
+}
+
+/** Otisk vazeb objednávek na nezrušené VO: změní se, když mezitím vznikne nebo zanikne VO. */
+const podpisVazeb = (objednane, ids) => [...ids].sort().map((id) => `${id}:${(objednane.get(id)?.ids ?? []).join('+')}`).join(',');
+
+/**
+ * Firmy z CRM na výběr dodavatele hromadné akce (rozsah uživatele) a popisek
+ * volby „dodavatel e-shopu“: u seznamu jednoho e-shopu s jeho dodavatelem.
+ */
+export async function dodavateleKVyberu(sql, user, shop = null) {
+  const firmy = await sql`
+    SELECT co.id, co.name, co.ico FROM crm_companies co WHERE ${firmaVRozsahu(sql, user)} ORDER BY co.name, co.id`;
+  const vlastni = shop?.dodavatel_crm_company_id ? firmy.find((f) => f.id === shop.dodavatel_crm_company_id) : null;
+  return {
+    firmy,
+    vychozi: shop ? (vlastni ? `Dodavatel e-shopu (${vlastni.name})` : 'Dodavatel e-shopu (nenastaven)') : 'Dodavatel podle e-shopu',
+  };
+}
+
+/** Vybraná firma dodavatele: id firmy v rozsahu uživatele, '' = dodavatel e-shopu, null = neplatná. */
+export async function overDodavatele(sql, user, id) {
+  const firma = String(id ?? '').trim();
+  if (!firma) return '';
+  const [f] = await sql`SELECT co.id FROM crm_companies co WHERE co.id = ${firma} AND ${firmaVRozsahu(sql, user)}`;
+  return f ? f.id : null;
 }
 
 /** Nákupní ceny z položek objednávek: SKU velkými písmeny → první cena s příznakem DPH. */
@@ -303,7 +387,7 @@ export async function doplnCenyZKatalogu(sql, { dokladId, uzivatelId = null }) {
 }
 
 /** Poznámka vydané objednávky: odkud jsou počty, objednávky, vynechané, upozornění. */
-function textObjednavky({ zdroj, kdy, zahrnute, vynechane, upozorneni }) {
+function textObjednavky({ zdroj, kdy, zahrnute, vynechane, upozorneni, castecne = [] }) {
   const ZDROJE = {
     web: `Z vybraných přijatých objednávek podle plánu balení webu (dotaz ${kdy}). Počty jsou celá balení; řádky s neznámým balením doplňte ručně.`,
     sklad: `Z vybraných přijatých objednávek podle skladu One SEIL (${kdy}): objednávky dostaly nejdřív kusy ze skladu a ze zbytků balení na cestě, zbytek je po celých baleních. Co balení přebývá, jde do skladu.`,
@@ -316,6 +400,10 @@ function textObjednavky({ zdroj, kdy, zahrnute, vynechane, upozorneni }) {
   if (vynechane.length) {
     radky.push(`Vynechané: ${vynechane.map((v) => `#${v.cislo} ${v.vo ? `(už ve ${v.vo})` : `(${DUVODY_VYNECHANI[v.duvod]})`}`).join(', ')}.`);
   }
+  const jenZbytek = castecne.filter((x) => zahrnute.includes(x.cislo));
+  if (jenZbytek.length) {
+    radky.push(`Část zboží už je v jiné vydané objednávce, sem šlo jen zbylé: ${jenZbytek.map((x) => `#${x.cislo} (${x.vo})`).join(', ')}.`);
+  }
   for (const u of upozorneni) radky.push(`Upozornění: ${u}`);
   return radky.join('\n').slice(0, LIMITY_NAKUPU.text);
 }
@@ -323,10 +411,12 @@ function textObjednavky({ zdroj, kdy, zahrnute, vynechane, upozorneni }) {
 /**
  * Hromadná akce: vydaná objednávka za každý e-shop z vybraných přijatých
  * objednávek. `ids`: id objednávek (mimo rozsah e-shopů se přeskočí jako
- * neexistující). Vrací { zalozene: [{ id, cislo, shopId, eshop, objednavek,
- * radku }], vynechane: [{ cislo, duvod, vo? }], chyby: [{ shopId, eshop, kod }] }.
+ * neexistující). `firmaId`: dodavatel z CRM pro všechny založené VO (ověřený
+ * overDodavatele), bez něj dodavatel zboží e-shopu. Vrací { zalozene: [{ id,
+ * cislo, shopId, eshop, objednavek, radku }], vynechane: [{ cislo, duvod,
+ * vo? }], chyby: [{ shopId, eshop, kod }] }.
  */
-export async function objednatUDodavatele(sql, { user, ids, fetchImpl = fetch, log } = {}) {
+export async function objednatUDodavatele(sql, { user, ids, firmaId = null, fetchImpl = fetch, log } = {}) {
   const vysledek = { zalozene: [], vynechane: [], chyby: [] };
   if (!ids?.length) return vysledek;
 
@@ -337,7 +427,7 @@ export async function objednatUDodavatele(sql, { user, ids, fetchImpl = fetch, l
      ORDER BY o.created_at, o.id`;
   if (!objednavky.length) return vysledek;
 
-  const navazane = await uzObjednane(sql, objednavky.map((o) => o.id));
+  const objednane = await objednaneKody(sql, objednavky.map((o) => o.id));
   const shopIds = [...new Set(objednavky.map((o) => o.shop_id))];
   const shopy = await sql`
     SELECT s.id, s.name, s.slug, s.url, s.dodavatel_crm_company_id, se.schema_webu, se.zdroj
@@ -347,20 +437,32 @@ export async function objednatUDodavatele(sql, { user, ids, fetchImpl = fetch, l
   for (const shop of shopy) {
     const jeho = objednavky.filter((o) => o.shop_id === shop.id);
     const vynechane = [];
-    const kandidati = [];
+    const zive = [];
     for (const o of jeho) {
-      if (navazane.has(o.id)) vynechane.push({ cislo: o.order_number, duvod: 'uz', vo: navazane.get(o.id) });
-      else if (o.status === STORNOVANA) vynechane.push({ cislo: o.order_number, duvod: 'storno' });
-      else kandidati.push(o);
+      if (o.status === STORNOVANA) vynechane.push({ cislo: o.order_number, duvod: 'storno' });
+      else zive.push(o);
+    }
+    const vsechnyPolozky = zive.length ? await sql`
+      SELECT id, order_id, sku, supplier_code, name, quantity, cost_price, cost_price_vat_included
+        FROM shop_order_items WHERE order_id = ANY(${zive.map((o) => o.id)}::text[])` : [];
+
+    // Objednávka s VO: dál jen zboží, které v žádné její VO ještě není.
+    const kandidati = [];
+    const castecne = [];
+    for (const o of zive) {
+      const u = objednane.get(o.id);
+      if (!u) { kandidati.push(o); continue; }
+      const zbyva = vsechnyPolozky.filter((p) => p.order_id === o.id && !jePseudoPolozka(p.sku) && Number(p.quantity) > 0 && !jeUDodavatele(p, u.kody));
+      if (!zbyva.length) vynechane.push({ cislo: o.order_number, duvod: 'uz', vo: u.vo });
+      else { kandidati.push(o); castecne.push({ cislo: o.order_number, vo: u.vo }); }
     }
     if (!kandidati.length) {
       vysledek.vynechane.push(...vynechane);
       continue;
     }
-
-    const polozkyObjednavek = await sql`
-      SELECT id, order_id, sku, supplier_code, name, quantity, cost_price, cost_price_vat_included
-        FROM shop_order_items WHERE order_id = ANY(${kandidati.map((o) => o.id)}::text[])`;
+    const idKandidatu = new Set(kandidati.map((o) => o.id));
+    const polozkyObjednavek = vsechnyPolozky.filter((p) => idKandidatu.has(p.order_id) && !jeUDodavatele(p, objednane.get(p.order_id)?.kody));
+    const dodavatel = firmaId || shop.dodavatel_crm_company_id || null;
     const ted = new Date();
     const kdy = `${ceskeDatum(prazskyCas(ted).datum)} ${ted.toLocaleTimeString('cs-CZ', { timeZone: 'Europe/Prague', hour: 'numeric', minute: '2-digit' })}`;
     let radky;
@@ -368,7 +470,7 @@ export async function objednatUDodavatele(sql, { user, ids, fetchImpl = fetch, l
 
     const zeSkladu = await planZeSkladu(sql, shop);
     if (zeSkladu) {
-      const v = await objednatZeSkladu(sql, { shop, kandidati, polozkyObjednavek, fakturyOd: zeSkladu.fakturyOd, kdy, ted, user });
+      const v = await objednatZeSkladu(sql, { shop, kandidati, polozkyObjednavek, fakturyOd: zeSkladu.fakturyOd, kdy, ted, user, dodavatel, objednane, castecne });
       vysledek.vynechane.push(...vynechane, ...v.vynechane);
       if (v.chyba) {
         vysledek.chyby.push({ shopId: shop.id, eshop: shop.name, kod: v.chyba });
@@ -393,7 +495,8 @@ export async function objednatUDodavatele(sql, { user, ids, fetchImpl = fetch, l
       const skuPlanu = plan.objednavky.flatMap((o) => [...(Array.isArray(o?.objednat) ? o.objednat : []), ...(Array.isArray(o?.bezBaleni) ? o.bezBaleni : [])])
         .map((r) => String(r?.sku ?? '').trim().toUpperCase()).filter((sku) => sku && !ceny.has(sku));
       for (const [sku, c] of await cenyZKatalogu(sql, shop.id, skuPlanu)) ceny.set(sku, c);
-      const z = radkyZPlanuWebu(plan.objednavky, { cisla: kandidati.map((o) => o.order_number), ceny });
+      const kryte = new Map(kandidati.filter((o) => objednane.has(o.id)).map((o) => [String(o.order_number), objednane.get(o.id)]));
+      const z = radkyZPlanuWebu(plan.objednavky, { cisla: kandidati.map((o) => o.order_number), ceny, kryte });
       vynechane.push(...z.vynechane);
       if (z.sChybou.length) {
         upozorneni.push(`odpis skladu na webu skončil u ${seznamCisel(z.sChybou)} chybou, počty jsou z uloženého plánu webu. Zkontrolujte je.`);
@@ -424,12 +527,12 @@ export async function objednatUDodavatele(sql, { user, ids, fetchImpl = fetch, l
     const datum = prazskyCas(ted).datum;
     const zalozena = await sql.begin(async (tx) => {
       await tx`SELECT id FROM shop_orders WHERE id = ANY(${zahrnuteIds}::text[]) ORDER BY id FOR UPDATE`;
-      if ((await uzObjednane(tx, zahrnuteIds)).size) return null;
+      if (podpisVazeb(await objednaneKody(tx, zahrnuteIds), zahrnuteIds) !== podpisVazeb(objednane, zahrnuteIds)) return null;
       return zalozObjednavkuDodavateli(tx, {
         nazev: `Z přijatých objednávek ${ceskeDatum(datum)}`,
-        datum, stav: 'rozpracovana', shopId: shop.id, firmaId: shop.dodavatel_crm_company_id ?? null,
+        datum, stav: 'rozpracovana', shopId: shop.id, firmaId: dodavatel,
         cenySDph: radky.cenySDph,
-        text: textObjednavky({ zdroj: radky.zdroj, kdy, zahrnute: radky.zahrnute, vynechane, upozorneni }),
+        text: textObjednavky({ zdroj: radky.zdroj, kdy, zahrnute: radky.zahrnute, vynechane, upozorneni, castecne }),
         polozky: radky.polozky, objednavky: zahrnuteIds, uzivatelId: user?.id ?? null,
         udalost: `Vydaná objednávka založena z vybraných přijatých objednávek (objednávek: ${zahrnuteIds.length})`,
       });
@@ -454,7 +557,7 @@ export async function objednatUDodavatele(sql, { user, ids, fetchImpl = fetch, l
  * zbytky (pořadí id), VO bez uloženého rozpadu ho dostanou z návrhu.
  * Vrací { zalozena, objednavek, radku, zeZbytku, vynechane, chyba }.
  */
-async function objednatZeSkladu(sql, { shop, kandidati, polozkyObjednavek, fakturyOd, kdy, ted, user }) {
+async function objednatZeSkladu(sql, { shop, kandidati, polozkyObjednavek, fakturyOd, kdy, ted, user, dodavatel, objednane, castecne }) {
   const ceny = cenyZPolozek(polozkyObjednavek);
   const chybiCena = [...new Set(polozkyObjednavek.map((p) => String(p.sku ?? '').trim().toUpperCase()))].filter((sku) => sku && !ceny.has(sku));
   for (const [sku, c] of await cenyZKatalogu(sql, shop.id, chybiCena)) ceny.set(sku, c);
@@ -462,7 +565,7 @@ async function objednatZeSkladu(sql, { shop, kandidati, polozkyObjednavek, faktu
   return sql.begin(async (tx) => {
     const ids = kandidati.map((o) => o.id);
     await tx`SELECT id FROM shop_orders WHERE id = ANY(${ids}::text[]) ORDER BY id FOR UPDATE`;
-    if ((await uzObjednane(tx, ids)).size) return { chyba: 'soubeh', vynechane: [] };
+    if (podpisVazeb(await objednaneKody(tx, ids), ids) !== podpisVazeb(objednane, ids)) return { chyba: 'soubeh', vynechane: [] };
     const vos = await tx`
       SELECT id, shop_id, rozpad_at FROM nakupni_doklady
        WHERE druh = 'vydana_objednavka' AND shop_id = ${shop.id} AND stav = ANY(${STAVY_SE_ZBYTKEM}::text[])
@@ -484,17 +587,17 @@ async function objednatZeSkladu(sql, { shop, kandidati, polozkyObjednavek, faktu
     if (!plan.polozky.length) return { zalozena: null, vynechane, zeZbytku: plan.zeZbytku.length };
 
     const upozorneni = [...plan.upozorneni];
-    const castecne = plan.zeZbytku.filter((z) => plan.zahrnute.includes(cisla.get(z.orderId)));
-    if (castecne.length) {
-      upozorneni.push(`část kusů dostaly ze zbytku balení na cestě: ${castecne.map((z) => `#${cisla.get(z.orderId)} ${z.n} ks (${z.cislo})`).join(', ')}.`);
+    const zbytkemZahrnute = plan.zeZbytku.filter((z) => plan.zahrnute.includes(cisla.get(z.orderId)));
+    if (zbytkemZahrnute.length) {
+      upozorneni.push(`část kusů dostaly ze zbytku balení na cestě: ${zbytkemZahrnute.map((z) => `#${cisla.get(z.orderId)} ${z.n} ks (${z.cislo})`).join(', ')}.`);
     }
     const zahrnuteIds = kandidati.filter((o) => plan.zahrnute.includes(o.order_number)).map((o) => o.id);
     const datum = prazskyCas(ted).datum;
     const zalozena = await zalozObjednavkuDodavateli(tx, {
       nazev: `Z přijatých objednávek ${ceskeDatum(datum)}`,
-      datum, stav: 'rozpracovana', shopId: shop.id, firmaId: shop.dodavatel_crm_company_id ?? null,
+      datum, stav: 'rozpracovana', shopId: shop.id, firmaId: dodavatel,
       cenySDph: plan.cenySDph,
-      text: textObjednavky({ zdroj: 'sklad', kdy, zahrnute: plan.zahrnute, vynechane, upozorneni }),
+      text: textObjednavky({ zdroj: 'sklad', kdy, zahrnute: plan.zahrnute, vynechane, upozorneni, castecne }),
       polozky: plan.polozky, objednavky: zahrnuteIds, uzivatelId,
       udalost: `Vydaná objednávka založena z vybraných přijatých objednávek podle skladu One SEIL (objednávek: ${zahrnuteIds.length})`,
     });
@@ -503,18 +606,9 @@ async function objednatZeSkladu(sql, { shop, kandidati, polozkyObjednavek, faktu
   });
 }
 
-/** Objednávky navázané na nezrušenou vydanou objednávku: id → číslo VO. */
+/** Objednávky navázané na nezrušenou vydanou objednávku: id → čísla VO čárkou, od nejstarší. */
 export async function uzObjednane(sql, orderIds) {
-  if (!orderIds.length) return new Map();
-  const radky = await sql`
-    SELECT v.order_id, d.cislo
-      FROM nakupni_doklady_objednavky v
-      JOIN nakupni_doklady d ON d.id = v.doklad_id AND d.druh = 'vydana_objednavka' AND d.stav <> 'zrusena'
-     WHERE v.order_id = ANY(${orderIds}::text[])
-     ORDER BY d.created_at, d.id`;
-  const mapa = new Map();
-  for (const r of radky) if (!mapa.has(r.order_id)) mapa.set(r.order_id, r.cislo);
-  return mapa;
+  return new Map([...await objednaneKody(sql, orderIds)].map(([id, x]) => [id, x.vo]));
 }
 
 /**

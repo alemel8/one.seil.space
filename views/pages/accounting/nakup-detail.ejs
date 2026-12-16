@@ -4,6 +4,12 @@
   režim úprav pro hlavičku i řádky; přílohy, smazání a navázání mají vlastní
   formuláře a v úpravách se schovají. Karta Navázané doklady je společná
   s prodejem (includes/navazane-doklady, řetěz z retezNakupu).
+
+  Záložky (?tab=, routa drží seznam `zalozky` a `tab`; rozhodnutí majitele
+  16. 12. 2026): Objednávka / Poptávka / Nabídka (karty dokladu a tužka),
+  u objednávky zboží Přijaté objednávky (+ Do objednávek a skladu) a Faktury
+  (+ Navázané doklady), dál Přílohy a Historie (+ Smazání). Karty pod sebou
+  na celou šířku, nikdy vedle sebe.
 %>
 <%
   const d = doklad;
@@ -23,6 +29,8 @@
   const DRUH_UDALOSTI = { zalozen: '📝', uprava: '✎', stav: '🔁', navazani: '🔗', priloha: '📎' };
   const termin = d[cfg.termin];
   const pocetPriloh = prilohy.length;
+  const naDokladu = tab === 'doklad';
+  const adresaZalozky = k => k === zalozky[0].klic ? url : url + '?tab=' + k;
   const potvrzeniSmazani = `Smazat ${cfg.koho} ${d.cislo}` + (pocetPriloh ? ` i s přílohami (${pocetPriloh})` : '') + '? Akce nejde vrátit.'
     + (jeNabidka && predchozi ? ` Poptávka ${predchozi.cislo} se vrátí na Odeslanou.` : '');
   const textKarty = jePoptavka
@@ -48,7 +56,7 @@
   </div>
   <div class="page-header-akce">
     <a href="<%= CESTA %>" class="btn btn-outline" data-zpet>← Na <%= cfg.seznam.toLowerCase() %></a>
-    <%- include('../../includes/upravit', { formular: F, urlUpravit: '?upravit=1', urlZpet: url }) %>
+    <% if (naDokladu) { %><%- include('../../includes/upravit', { formular: F, urlUpravit: '?upravit=1', urlZpet: url }) %><% } %>
   </div>
 </div>
 
@@ -62,8 +70,12 @@
 <div class="hlaska hlaska-varovani jen-zobrazeni" data-po-platnosti>Platnost nabídky skončila <%= ceskeDatum(d.plati_do) %>. Když ji chcete přijmout, ověřte u dodavatele, že ceny pořád platí.</div>
 <% } %>
 
+<div class="jen-zobrazeni">
+<%- include('../../includes/zalozky', { nazev: cfg.nazev + ': části dokladu', zalozky, tab, adresa: adresaZalozky }) %>
+</div>
+
+<% if (naDokladu) { %>
 <div class="pop-sloupec">
-  <div class="pop-sloupec">
     <div class="card">
       <div class="card-header pop-hlavicka">
         <h2 class="pop-nadpis">Položky</h2>
@@ -71,7 +83,7 @@
       </div>
       <div class="card-body">
         <%- include('../../includes/radky-nakupu', { polozky, soucet, sCenami: cfg.sCenami, mena: d.mena, sDph: d.ceny_s_dph, form: F,
-          prazdne: 'Zatím bez řádků. Doplníte je tužkou.' }) %>
+          prazdne: 'Zatím bez řádků. Doplníte je tužkou.', prehled: locals.prehledRadku || null }) %>
         <% if (locals.cenyZKatalogu) { %>
         <form method="post" action="<%= cfg.cesta %>/<%= d.id %>/ceny-z-katalogu" class="jen-zobrazeni" style="margin-top:10px;" data-ceny-z-katalogu>
           <button type="submit" class="btn btn-outline btn-sm">Doplnit nákupní ceny z katalogu</button>
@@ -81,16 +93,6 @@
       </div>
     </div>
 
-    <div class="card">
-      <div class="card-header"><h2 class="pop-nadpis"><%= textKarty.nadpis %></h2></div>
-      <div class="card-body pop-telo">
-        <%- include('../../includes/pole', { pole: { label: textKarty.nadpis, name: 'text', typ: 'textarea', rows: 6, form: F, skrytyPopisek: true,
-          value: d.text, maxlength: 10000, hint: textKarty.hint } }) %>
-      </div>
-    </div>
-  </div>
-
-  <div class="pop-sloupec">
     <div class="card">
       <div class="card-header"><h2 class="pop-nadpis">Dodavatel</h2></div>
       <div class="card-body pop-telo">
@@ -164,11 +166,20 @@
           value: d.poznamka, maxlength: 10000, hint: 'Jen pro vás, dodavatel ji neuvidí.' } }) %>
       </div>
     </div>
-  </div>
+
+    <div class="card">
+      <div class="card-header"><h2 class="pop-nadpis"><%= textKarty.nadpis %></h2></div>
+      <div class="card-body pop-telo">
+        <%- include('../../includes/pole', { pole: { label: textKarty.nadpis, name: 'text', typ: 'textarea', rows: 6, form: F, skrytyPopisek: true,
+          value: d.text, maxlength: 10000, hint: textKarty.hint } }) %>
+      </div>
+    </div>
 </div>
 
 <%- include('../../includes/upravit', { paticka: true, formular: F, urlZpet: url }) %>
+<% } %>
 
+<% if (naDokladu && !jeObjednavka) { %>
 <div class="card pop-karta jen-zobrazeni" id="navazane">
   <div class="card-header"><h2 class="pop-nadpis">Navázané doklady</h2></div>
   <div class="card-body pop-telo">
@@ -178,9 +189,10 @@
     <% } %>
   </div>
 </div>
+<% } %>
 
-<% if (objednavky.length || doklad.expedice_odeslano) { %>
-<%# Přijaté objednávky e-shopu, které vydaná objednávka pokrývá (migrace 082): z expedice do skladu. %>
+<% if (tab === 'objednavky') { %>
+<%# Přijaté objednávky e-shopu, které vydaná objednávka pokrývá (migrace 082): z expedice do skladu nebo z hromadné akce. %>
 <div class="card pop-karta jen-zobrazeni" id="prijate-objednavky">
   <div class="card-header pop-hlavicka">
     <h2 class="pop-nadpis">Přijaté objednávky</h2>
@@ -193,6 +205,9 @@
       <%= new Date(doklad.expedice_odeslano).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) %>
       (<%= doklad.expedice_kind === 'auto' ? 'automat' : 'ručně' %>). E-mail skladu je objednávka u dodavatele.
     </p>
+    <% } %>
+    <% if (!objednavky.length && !doklad.expedice_odeslano) { %>
+    <p class="sekundarni" style="margin:0;font-size:13px;" data-bez-objednavek>Objednávka nevznikla z přijatých objednávek e-shopu a žádná na ni není navázaná.</p>
     <% } %>
     <% if (objednavky.length) { %>
     <table class="data-table" style="font-size:13px;">
@@ -213,7 +228,7 @@
 </div>
 <% } %>
 
-<% if (locals.rozpad && (rozpad.radky.length || objednavky.length)) { %>
+<% if (tab === 'objednavky' && locals.rozpad && (rozpad.radky.length || objednavky.length)) { %>
 <%# Rozpad řádků na přijaté objednávky a zbytek do skladu (migrace 093, src/rozpad-nakupu.js). %>
 <%
   const odkazObjednavky = new Map(objednavky.filter(o => o.url).map(o => [String(o.cislo), o.url]));
@@ -232,7 +247,7 @@
     <% if (rozpad.radky.length) { %>
     <div style="overflow-x:auto;">
     <table class="data-table" style="font-size:13px;">
-      <thead><tr><th>Kód</th><th>Řádek</th><th style="text-align:right;">Objednáno</th><th>Pro objednávky</th><th style="text-align:right;">Do skladu</th><th style="text-align:right;">Přijato</th></tr></thead>
+      <thead><tr><th>Kód</th><th>Řádek</th><th style="text-align:right;" title="Počet na řádku vydané objednávky">Počet</th><th>Pro objednávky</th><th style="text-align:right;">Do skladu</th><th style="text-align:right;">Přijato</th></tr></thead>
       <tbody>
         <% rozpad.radky.forEach(r => { %>
         <tr data-rozpad-radek="<%= r.kod %>">
@@ -279,7 +294,7 @@
 </div>
 <% } %>
 
-<% if (jeObjednavka) { %>
+<% if (tab === 'faktury') { %>
 <%# Přijaté faktury dodavatele k objednávce (migrace 083, M:N): faktura tím dostane řádky objednávky. %>
 <div class="card pop-karta jen-zobrazeni" id="prijate-faktury">
   <div class="card-header pop-hlavicka">
@@ -331,8 +346,19 @@
     <% } %>
   </div>
 </div>
+
+<div class="card pop-karta jen-zobrazeni" id="navazane">
+  <div class="card-header"><h2 class="pop-nadpis">Navázané doklady</h2></div>
+  <div class="card-body pop-telo">
+    <%- include('../../includes/navazane-doklady', { retez }) %>
+    <% if (jeNabidka && !predchozi) { %>
+    <p class="sekundarni" style="margin:0;font-size:13px;">Nabídka nevznikla z vydané poptávky, dodavatel ji poslal sám.</p>
+    <% } %>
+  </div>
+</div>
 <% } %>
 
+<% if (tab === 'prilohy') { %>
 <div class="card pop-karta jen-zobrazeni" id="prilohy">
   <div class="card-header pop-hlavicka">
     <h2 class="pop-nadpis">Přílohy</h2>
@@ -365,8 +391,10 @@
     </form>
   </div>
 </div>
+<% } %>
 
-<div class="card pop-karta jen-zobrazeni">
+<% if (tab === 'historie') { %>
+<div class="card pop-karta jen-zobrazeni" id="historie">
   <div class="card-header"><h2 class="pop-nadpis">Historie</h2></div>
   <div class="card-body">
     <% if (!udalosti.length) { %><div class="sekundarni" style="font-size:13.5px;">Zatím bez událostí.</div><% } %>
@@ -401,11 +429,12 @@
     <% } %>
   </div>
 </div>
+<% } %>
 </div>
 
 <%- include('../../includes/styl-dokladu') %>
 <style>
-/* Editor řádků se vejde do levého sloupce: poznámka je pod názvem, pole jsou užší. */
+/* Editor řádků: poznámka je pod názvem, pole jsou užší. */
 .radky-nakupu .pop-radky td { padding: 8px 6px; vertical-align: top; }
 .radky-nakupu .pop-radky .form-control { min-width: 0; }
 .radky-nakupu .pop-radky td:first-child { width: 100%; }
@@ -414,6 +443,7 @@
 .radky-nakupu .pop-radky .pop-sku { width: 108px; }
 .radky-nakupu .pop-radky .pop-cislo { width: 88px; }
 .radky-nakupu .pop-radky .pop-jednotka { width: 64px; }
+.radky-nakupu .pop-radky td.pop-prehled-radku { padding-top: 16px; white-space: nowrap; }
 .pop-crm[data-crm] a { color: var(--primary-dark); }
 [data-theme="dark"] .pop-crm[data-crm] a { color: var(--primary); }
 </style>
