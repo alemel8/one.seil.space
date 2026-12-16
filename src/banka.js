@@ -23,7 +23,7 @@
  * Pohyb, ke kterému se doklad hned nenašel, zkouší sparujNezlikvidovane()
  * po každém stažení znovu: faktura mohla přijít až po platbě. Pohyb
  * zlikvidovaný interním dokladem (src/interni-doklady.js) ne, a pohyb, jehož
- * párování zrušil člověk, taky ne: spárovat ho jde jen ručně.
+ * párování nebo interní doklad někdo zrušil, taky ne: spárovat ho jde jen ručně.
  *
  * Variabilní symbol se porovnává celý, ne jako podřetězec čísla dokladu.
  * Na doklad se tiskne invoiceVs() (posledních 10 číslic čísla), takže se
@@ -196,25 +196,31 @@ export const DODATECNE_DNU = 90;
  * spároval zpátky, nejčastěji k téže zálohovce, kterou zrušení vrátilo na
  * Nezaplacena (poZruseniParovani). Ta by byla zase Zaplacena, automat po
  * zaplacení by podal balík a expedice ji poslala do skladu. Ručně spárovat
- * takový pohyb jde dál (POST …/parovat). Vrací počet spárovaných.
+ * takový pohyb jde dál (POST …/parovat). Stejně se přeskočí pohyb, jehož
+ * interní doklad někdo zrušil (zrusInterniDoklad v src/interni-doklady.js):
+ * ten značku matched_by zapíše taky, ale skript bez uživatele ji zapsat
+ * nemá komu, proto hlídá i samotný zrušený doklad (jako automat výplat,
+ * mel_doklad). Vrací počet spárovaných.
  */
 export async function sparujNezlikvidovane(sql, { now = new Date() } = {}) {
   const od = pridejDny(prazskeDatum(now), -DODATECNE_DNU);
   const pohyby = await sql`
-    SELECT id FROM accounting_bank_transactions
-    WHERE matched_invoice_id IS NULL AND matched_receipt_id IS NULL AND matched_interni_doklad_id IS NULL
-      AND matched_by IS NULL
-      AND external_id IS NOT NULL AND import_id IS NULL
-      AND transaction_date >= ${od} AND variable_symbol ~ '[1-9]'
-    ORDER BY id
+    SELECT t.id FROM accounting_bank_transactions t
+    WHERE t.matched_invoice_id IS NULL AND t.matched_receipt_id IS NULL AND t.matched_interni_doklad_id IS NULL
+      AND t.matched_by IS NULL
+      AND NOT EXISTS (SELECT 1 FROM interni_doklady d WHERE d.bank_transaction_id = t.id)
+      AND t.external_id IS NOT NULL AND t.import_id IS NULL
+      AND t.transaction_date >= ${od} AND t.variable_symbol ~ '[1-9]'
+    ORDER BY t.id
   `;
   let sparovano = 0;
   for (const { id } of pohyby) {
     const hotovo = await sql.begin(async tx => {
       const [t] = await tx`
-        SELECT id, type, amount, currency, variable_symbol FROM accounting_bank_transactions
-        WHERE id = ${id} AND matched_invoice_id IS NULL AND matched_receipt_id IS NULL AND matched_interni_doklad_id IS NULL
-          AND matched_by IS NULL
+        SELECT t.id, t.type, t.amount, t.currency, t.variable_symbol FROM accounting_bank_transactions t
+        WHERE t.id = ${id} AND t.matched_invoice_id IS NULL AND t.matched_receipt_id IS NULL AND t.matched_interni_doklad_id IS NULL
+          AND t.matched_by IS NULL
+          AND NOT EXISTS (SELECT 1 FROM interni_doklady d WHERE d.bank_transaction_id = t.id)
         FOR UPDATE
       `;
       if (!t) return false;

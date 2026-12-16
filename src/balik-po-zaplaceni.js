@@ -8,8 +8,9 @@
  *
  * - **automat po zaplacení** (podejBalikyPoZaplaceni): háček po zaplacení
  *   (poZaplaceniBezChyby v src/nabidky-po-zaplaceni.js: stažení z Fio,
- *   webhook banky, ruční párování a stav Zaplacena; přijetí nižší platby
- *   ho volá zvlášť) požádá web e-shopu o balík (POST /api/orders/podat-balik).
+ *   webhook banky, ruční párování, zpětná likvidace a stav Zaplacena;
+ *   přijetí nižší platby ho volá zvlášť) požádá web e-shopu o balík
+ *   (POST /api/orders/podat-balik).
  *   Jen u e-shopu se zapnutým přepínačem shops.balik_po_zaplaceni (Nastavení
  *   → Eshopy → Expedice do skladu), jen platba, kterou One SEIL zapsal od
  *   jeho zapnutí (kandidatAutomatuSql) a s dnem platby nejvýš 14 dní zpátky,
@@ -19,8 +20,10 @@
  *   30 min × pokusy; odmítnutí webem (TRVALE_HTTP) se neopakuje a nejistý
  *   výsledek (kód 'nejiste': web po pokusu o zásilku číslo nevidí, zásilka
  *   v Zásilkovně mohla vzniknout) taky ne. Obsluha dostane jeden push na
- *   objednávku a druh chyby. Z webhooku banky a tlačítka Stáhnout z Fio běží
- *   automat na pozadí, vždy jen jeden běh naráz (podejBalikyNaPozadi);
+ *   objednávku a druh chyby. Z webhooku banky, tlačítka Stáhnout z Fio
+ *   a zpětné likvidace běží automat na pozadí, vždy jen jeden běh naráz
+ *   (podejBalikyNaPozadi). Návrh zpětné likvidace pozná předem, jestli by
+ *   automat balík podal (balikPoZaplaceniSql, balikPoZaplaceniMozny);
  * - **ikona na detailu** (POST /ucetnictvi/objednavky/:id/podat-balik,
  *   src/routes/toneracek.js): tatáž cesta bez kontroly pokrytí a bez pushe,
  *   výsledek v ?balik= (HLASKY_BALIKU);
@@ -73,7 +76,7 @@
 import { sendPushToAll } from './push.js';
 import { brandForShopId } from './brand.js';
 import {
-  TRVALE_HTTP, formatujCisloZasilky, normalizujCisloZasilky, posledniZalohova,
+  TRVALE_HTTP, bezZboziSql, formatujCisloZasilky, normalizujCisloZasilky, posledniZalohova,
   pozadejEshopOPodaniBaliku, prekazkaBalikuSql, radaPoNejistem, webhookSecretEshopu,
 } from './expedice.js';
 import { pokrytiZalohove } from './zaplaceni-zalohove.js';
@@ -261,6 +264,33 @@ const vysledek = (druh, pole = {}) => ({
 });
 
 /**
+ * Nejstarší den platby, kterou automat po zaplacení ještě vezme: OKNO_DNI
+ * dní před pražským dnem `now`. Sdílí ho kandidatAutomatuSql a návrh zpětné
+ * likvidace (balikPoZaplaceniMozny).
+ */
+export function nejstarsiDenPlatbyAutomatu(now = new Date()) {
+  return pridejDny(prazskeDatum(now), -OKNO_DNI);
+}
+
+/**
+ * Část podmínky automatu, která nezávisí na platbě ani na odstupu pokusů
+ * (aliasy o, s = shops, b = podani_baliku přes LEFT JOIN): e-shop se
+ * zapnutým přepínačem, převod do skladu neodeslaný, nevyřízený
+ * a nestornovaný, automat ho ještě zkouší. Sdílí ji kandidatAutomatuSql
+ * a balikPoZaplaceniSql.
+ */
+function objednavkaAutomatuSql(sql) {
+  return sql`(
+        s.active AND s.balik_po_zaplaceni AND s.balik_po_zaplaceni_od IS NOT NULL
+    AND o.payment_method = 'Bankovní převod'
+    AND o.warehouse_sent_at IS NULL
+    AND o.status NOT IN ('Vyřízena', 'Stornována', 'Čeká na platbu', 'Platba se nezdařila')
+    AND COALESCE(b.pokusu, 0) < ${MAX_AUTO_POKUSU}
+    AND COALESCE(b.kod, '') NOT IN ('odmitnuto', 'nejiste', 'bez-vydejniho-mista', 'bez-emailu')
+  )`;
+}
+
+/**
  * Podmínka automatu po zaplacení jako SQL (aliasy o, s = shops, p =
  * posledniZalohova, b = podani_baliku přes LEFT JOIN). Číslo zásilky
  * a překážky si hlídá volající.
@@ -273,24 +303,42 @@ const vysledek = (druh, pole = {}) => ({
  * Sdílený okamzikZaplaceniSql (src/zaplaceni-zalohove.js) to nerozlišuje.
  */
 function kandidatAutomatuSql(sql, now) {
-  const od = pridejDny(prazskeDatum(now), -OKNO_DNI);
   return sql`(
-        s.active AND s.balik_po_zaplaceni AND s.balik_po_zaplaceni_od IS NOT NULL
-    AND o.payment_method = 'Bankovní převod'
+        ${objednavkaAutomatuSql(sql)}
     AND p.status = 'Zaplacena'
-    AND p.paid_date >= ${od}::date
+    AND p.paid_date >= ${nejstarsiDenPlatbyAutomatu(now)}::date
     AND COALESCE(
           (SELECT MAX(t.matched_at) FROM accounting_bank_transactions t
             WHERE t.matched_invoice_id = p.id AND t.type = 'credit'),
           CASE WHEN p.paid_date >= (s.balik_po_zaplaceni_od AT TIME ZONE 'Europe/Prague')::date THEN p.modified_at END
         ) >= s.balik_po_zaplaceni_od
-    AND o.warehouse_sent_at IS NULL
-    AND o.status NOT IN ('Vyřízena', 'Stornována', 'Čeká na platbu', 'Platba se nezdařila')
-    AND COALESCE(b.pokusu, 0) < ${MAX_AUTO_POKUSU}
-    AND COALESCE(b.kod, '') NOT IN ('odmitnuto', 'nejiste', 'bez-vydejniho-mista', 'bez-emailu')
     AND (b.posledni_pokus_at IS NULL
          OR b.posledni_pokus_at <= ${now}::timestamptz - make_interval(mins => (${ODSTUP_MIN}::int * b.pokusu)::int))
   )`;
+}
+
+/**
+ * Vezme automat objednávku, až se její zálohovka zaplatí pohybem právě
+ * teď? Pro návrh zpětné likvidace (src/zpetna-likvidace.js), který to ví
+ * dřív, než zaplatí. SQL část (aliasy o, s = shops, b = podani_baliku přes
+ * LEFT JOIN) je podmínka automatu bez platby (objednavkaAutomatuSql) a jeho
+ * výběr kandidátů v podejBalikyPoZaplaceni: bez čísla zásilky a se zbožím
+ * (objednávka z nabídky jen s prací balík nedostane). Den platby porovná
+ * balikPoZaplaceniMozny. Odstup dalšího pokusu se nepočítá: automat ho
+ * vezme v některém z dalších běhů. Zapsaná je taková platba vždy po
+ * zapnutí přepínače, likvidace ji zapisuje teď.
+ */
+export function balikPoZaplaceniSql(sql) {
+  return sql`(${objednavkaAutomatuSql(sql)} AND btrim(o.tracking_number) = '' AND NOT ${bezZboziSql(sql)})`;
+}
+
+/**
+ * Podá automat balík po zaplacení pohybem s dnem `denPlatby` ('YYYY-MM-DD')?
+ * `objednavka`: výsledek balikPoZaplaceniSql. Starší platbu automat nevezme
+ * (OKNO_DNI), tu ani zpětná likvidace balík podat nenechá.
+ */
+export function balikPoZaplaceniMozny(objednavka, denPlatby, now = new Date()) {
+  return Boolean(objednavka) && String(denPlatby ?? '') >= nejstarsiDenPlatbyAutomatu(now);
 }
 
 /**
@@ -660,12 +708,12 @@ export async function podejBalikyPoZaplaceni(sql, log, {
 let naPozadi = null;
 
 /**
- * Automat na pozadí (webhook banky, tlačítko Stáhnout z Fio), volající na
- * web e-shopu nečeká. Naráz běží jen jeden běh: požadavek během běhu si jen
- * připlánuje jeden další hned po něm (vezme i kandidáty, kteří přibyli po
- * začátku běžícího běhu), víc požadavků se slije do jednoho. Dávka webhooků
- * tak nepustí víc běhů souběžně. Vrací slib, který se splní po posledním
- * běhu a nikdy nevyhodí (pro testy).
+ * Automat na pozadí (webhook banky, tlačítko Stáhnout z Fio, zpětná
+ * likvidace), volající na web e-shopu nečeká. Naráz běží jen jeden běh:
+ * požadavek během běhu si jen připlánuje jeden další hned po něm (vezme
+ * i kandidáty, kteří přibyli po začátku běžícího běhu), víc požadavků se
+ * slije do jednoho. Dávka webhooků tak nepustí víc běhů souběžně. Vrací
+ * slib, který se splní po posledním běhu a nikdy nevyhodí (pro testy).
  */
 export function podejBalikyNaPozadi(sql, log, volby = {}) {
   if (naPozadi) {

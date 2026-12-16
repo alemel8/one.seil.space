@@ -1,6 +1,9 @@
 // Interní doklady (src/interni-doklady.js): výběr dobírek do výplaty
 // Zásilkovny, automat po stažení z Fio, ruční doklad, zrušení, doručení
-// dobírek ve sledování zásilek a stránky proti běžícímu serveru.
+// dobírek ve sledování zásilek a stránky proti běžícímu serveru. Zrušení
+// zapíše značku matched_by (kdo zrušil) a dodatečné párování po stažení
+// z Fio uvolněný pohyb podle VS nespáruje, ani po zrušení skriptem bez
+// uživatele (sparujNezlikvidovane v src/banka.js).
 //
 // Scénář výplat je přesně ten z produkce (30. 11. – 16. 12. 2026), jen
 // posunutý do roku 2041, ať se nepotká s jinými daty v testovací databázi.
@@ -14,7 +17,8 @@ import {
   ChybaDokladu, castkaPohybu, druhPohybu, navrhVyplatyZasilkovny, vyberDobirky,
   zalozInterniDoklad, zpracujVyplatyZasilkovny, zrusInterniDoklad,
 } from '../src/interni-doklady.js';
-import { navrhLikvidace } from '../src/zpetna-likvidace.js';
+import { navrhLikvidace, pohybyKDokladu } from '../src/zpetna-likvidace.js';
+import { sparujNezlikvidovane } from '../src/banka.js';
 import { najdiDobirkyKDoruceni, tikSledovaniZasilek } from '../src/sledovani-zasilek.js';
 import { PRESKOCIT, lokalniDatabaze, prihlas, pozadavky, serverBezi } from './pomocnici/server.js';
 
@@ -255,6 +259,60 @@ describe('v databázi', { skip: PRESKOCIT }, () => {
     const dv = await zalozInterniDoklad(sql, { txId: vydaj, radky: [{ druh: 'jine', popis: 'Vratka', castka: '-50' }] });
     const [{ castka }] = await sql`SELECT castka::text FROM interni_doklady WHERE id = ${dv.id}`;
     assert.equal(castka, '-50.00');
+  });
+
+  test('zrušení zapíše značku: dodatečné párování pohyb podle VS nespáruje, ani bez uživatele; ručně zlikvidovat jde', async () => {
+    const [u] = await sql`INSERT INTO users (email, password_hash, is_active) VALUES (${`idk-${r}@example.invalid`}, 'x', TRUE) RETURNING id`;
+    try {
+      // Platby zákazníků s VS vydaných faktur, které někdo omylem zlikvidoval
+      // interním dokladem; pohyby jako ze stažení z Fio (external_id, bez importu).
+      const platba = async (i, castka) => {
+        const f = await faktura({ total_amount: castka });
+        const [{ number }] = await sql`SELECT number FROM accounting_invoices WHERE id = ${f}`;
+        const tx = await pohyb({ counterparty_name: `Zákazník ${r}`, amount: castka, transaction_date: '2041-12-20', variable_symbol: number, external_id: `idk-${r}-vs-${i}` });
+        return { f, tx };
+      };
+      const omylem = async ({ tx }, castka, uzivatelId = null) => zalozInterniDoklad(sql, { txId: tx, radky: [{ druh: 'jine', popis: 'Omyl', castka: String(castka) }], uzivatelId });
+      const pohybRadek = async (tx) => (await sql`SELECT matched_interni_doklad_id, matched_at, matched_by FROM accounting_bank_transactions WHERE id = ${tx}`)[0];
+
+      const sClovekem = await platba(1, 250);
+      const d1 = await omylem(sClovekem, 250, u.id);
+      assert.deepEqual(await zrusInterniDoklad(sql, { id: d1.id, uzivatelId: u.id }), { zrusen: true });
+      assert.deepEqual(await pohybRadek(sClovekem.tx), { matched_interni_doklad_id: null, matched_at: null, matched_by: u.id }, 'značka: kdo doklad zrušil');
+
+      // Skript bez uživatele: značku nemá komu zapsat, pohyb pohlídá zrušený doklad.
+      const skriptem = await platba(2, 260);
+      const d2 = await omylem(skriptem, 260);
+      await zrusInterniDoklad(sql, { id: d2.id });
+      assert.equal((await pohybRadek(skriptem.tx)).matched_by, null);
+
+      // Kontrola: pohyb bez interního dokladu dodatečné párování spáruje.
+      const bezDokladu = await platba(3, 270);
+
+      await sparujNezlikvidovane(sql);
+      assert.equal((await stav(sClovekem.f)).status, 'Nezaplacena', 'se značkou se nespáruje');
+      assert.equal((await stav(skriptem.f)).status, 'Nezaplacena', 'bez značky hlídá zrušený doklad');
+      assert.deepEqual(await stav(bezDokladu.f), { status: 'Zaplacena', paid_date: '2041-12-20', bank_transaction_id: bezDokladu.tx });
+
+      // Zpětná likvidace oba nabídne jen nezaškrtnuté s varováním, okno Zlikvidovat bankou je nabízí.
+      const { pary } = await navrhLikvidace(sql, { od: OD });
+      for (const x of [sClovekem, skriptem]) {
+        const par = pary.find(n => n.pohyb.id === x.tx);
+        assert.equal(par?.doklad.id, x.f);
+        assert.equal(par.zaskrtnout, false);
+        assert.deepEqual(par.varovani, ['Interní doklad k této platbě někdo zrušil.']);
+        const [dok] = await sql`SELECT i.*, NULL AS order_number FROM accounting_invoices i WHERE id = ${x.f}`;
+        assert.ok((await pohybyKDokladu(sql, { doklad: dok, limit: 500 })).some(t => t.id === x.tx), 'okno Zlikvidovat bankou');
+      }
+
+      // Ručně zlikvidovat jde dál: nový interní doklad s fakturou značku přepíše.
+      const novy = await zalozInterniDoklad(sql, { txId: sClovekem.tx, radky: [{ invoiceId: sClovekem.f }], uzivatelId: u.id });
+      assert.equal((await stav(sClovekem.f)).status, 'Zaplacena');
+      const po = await pohybRadek(sClovekem.tx);
+      assert.deepEqual([po.matched_interni_doklad_id, po.matched_by], [novy.id, u.id]);
+    } finally {
+      await sql`DELETE FROM users WHERE id = ${u.id}`;
+    }
   });
 
   test('sledování zásilek: vyřízená dobírka dostane den doručení, vrácená push jednou', async () => {

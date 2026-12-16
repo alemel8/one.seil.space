@@ -311,11 +311,11 @@ export async function poZaplaceniBezChyby(sql, log, opts = {}) {
  * Balík Zásilkovny po zaplacení převodem (src/balik-po-zaplaceni.js), až po
  * faktuře: zaplaceno_at z ní pouští balík objednávky z nabídky. Samostatný
  * krok, chyba jde jen do logu. S `baliky: 'na-pozadi'` (webhook banky,
- * tlačítko Stáhnout z Fio) se na web e-shopu nečeká a naráz běží jen jeden
- * takový běh (podejBalikyNaPozadi). `now` stažení z Fio sem nejde: pokus
- * o balík nese skutečný čas žádosti, jinak by se zkrátila 5minutová ochrana
- * po žádosti bez odpovědi (testy mají `nowBaliku`). `pozadejBalik`
- * a `znacka` jdou podstrčit v testech.
+ * tlačítko Stáhnout z Fio, zpětná likvidace) se na web e-shopu nečeká
+ * a naráz běží jen jeden takový běh (podejBalikyNaPozadi). `now` stažení
+ * z Fio sem nejde: pokus o balík nese skutečný čas žádosti, jinak by se
+ * zkrátila 5minutová ochrana po žádosti bez odpovědi (testy mají
+ * `nowBaliku`). `pozadejBalik` a `znacka` jdou podstrčit v testech.
  */
 async function balikyPoZaplaceni(sql, log, opts) {
   const chyba = (err) => log?.error?.({ err, orderId: opts.orderId ?? null }, 'Balík po zaplacení selhal');

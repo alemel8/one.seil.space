@@ -304,10 +304,10 @@ zásilky. Proto:
 - od pushe do chvíle, kdy Coolify zastaví starý kontejner (asi 2 minuty),
   nevyřizovat, neodesílat do skladu, ručně nepárovat platby a ikonou
   nepodávat převody bez čísla zásilky (hlavně Dílna);
-- před případným návratem na kód bez balíku po zaplacení (765f1d3) nejdřív
-  vypnout přepínač u Dílny i Toneráčku (Nastavení → Eshopy → e-shop →
-  Expedice do skladu, nouzově `UPDATE shops SET balik_po_zaplaceni = FALSE
-  WHERE slug IN ('toneracek', 'dilnavlnenka')`).
+- před případným návratem na kód bez balíku po zaplacení (350a3ed, dnešní
+  produkce) nejdřív vypnout přepínač u Dílny i Toneráčku (Nastavení → Eshopy
+  → e-shop → Expedice do skladu, nouzově `UPDATE shops SET
+  balik_po_zaplaceni = FALSE WHERE slug IN ('toneracek', 'dilnavlnenka')`).
 
 ### Návrat
 

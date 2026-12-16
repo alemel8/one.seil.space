@@ -29,13 +29,26 @@
  *
  * ## Co je předem nezaškrtnuté
  *
- * Pár s varováním: částka se liší od dokladu, zálohovka objednávky, která
- * ještě neodešla do skladu (ranní expedice by ji po zaplacení poslala),
- * a zálohovka objednávky z nabídky, které by se po zaplacení vystavila
- * a odeslala konečná faktura (src/nabidky-po-zaplaceni.js).
+ * Pár s varováním: částka se liší od dokladu; pohyb, jehož párování nebo
+ * interní doklad někdo zrušil (značka matched_by bez dokladu, zrušený
+ * doklad v interni_doklady: rozhodl člověk a dodatečné párování ho samo
+ * nebere, sparujNezlikvidovane v src/banka.js); zálohovka objednávky,
+ * které by po zaplacení něco odešlo, podle jejího e-shopu: do skladu
+ * neodeslaná u e-shopu se skladem (ranní expedice by ji poslala), balík
+ * Zásilkovny, který by podal automat po zaplacení (balikPoZaplaceniSql
+ * v src/balik-po-zaplaceni.js: přepínač e-shopu, převod bez čísla zásilky,
+ * a jen platba za posledních OKNO_DNI dní, starší automat nevezme), a konečná
+ * faktura z nabídky, která by se vystavila a odeslala
+ * (src/nabidky-po-zaplaceni.js). Zálohovka e-shopu bez skladu (Dílna) bez
+ * balíku po zaplacení a mimo nabídku varování nemá: po zaplacení se s ní
+ * nic nestane.
+ *
+ * Po provedení běží poZaplaceniBezChyby() jako po ručním párování, jen
+ * balík po zaplacení na pozadí (routa, `poZaplaceni`), viz provedLikvidaci.
  */
 
 import { klicVs, pripojPohybKZaplaceneFakture, zaplatDokladPohybem } from './banka.js';
+import { balikPoZaplaceniMozny, balikPoZaplaceniSql } from './balik-po-zaplaceni.js';
 
 /** Od kdy se pohyby v návrhu berou, když člověk nezadá jiný den. */
 export const NAVRH_OD = '2026-01-01';
@@ -50,11 +63,14 @@ const klicCisla = (cislo) => klicVs(cislo);
  *   pary:    [{ pohyb, doklad, akce: 'zaplati' | 'pripoji', varovani: [text], zaskrtnout }]
  *   nejasne: [{ pohyb, kandidati: [doklad], duvod }]
  * `pohyb` a `doklad` jsou řádky pro stránku (čísla, názvy, částky, data).
+ * `now` určuje okno automatu po zaplacení (testy).
  */
-export async function navrhLikvidace(sql, { od = NAVRH_OD } = {}) {
+export async function navrhLikvidace(sql, { od = NAVRH_OD, now = new Date() } = {}) {
   const pohyby = await sql`
     SELECT t.id, t.bank_account_id, t.type, t.amount, t.currency, t.transaction_date::text AS datum,
-           t.variable_symbol, t.counterparty_name, t.counterparty_account, t.message, a.name AS ucet
+           t.variable_symbol, t.counterparty_name, t.counterparty_account, t.message, a.name AS ucet,
+           t.matched_by IS NOT NULL AS zruseno_parovani,
+           EXISTS (SELECT 1 FROM interni_doklady d WHERE d.bank_transaction_id = t.id) AS zruseny_doklad
       FROM accounting_bank_transactions t
       JOIN accounting_bank_accounts a ON a.id = t.bank_account_id
      WHERE t.matched_invoice_id IS NULL AND t.matched_receipt_id IS NULL AND t.matched_interni_doklad_id IS NULL
@@ -69,9 +85,15 @@ export async function navrhLikvidace(sql, { od = NAVRH_OD } = {}) {
            i.total_amount, i.currency, i.issue_date::text AS vystaveno, i.due_date::text AS splatnost,
            i.order_id, o.order_number, o.status AS stav_objednavky, o.payment_method,
            o.warehouse_sent_at IS NOT NULL AS ve_skladu,
+           -- E-shop, který posílá objednávky do skladu (jako tikExpedice v src/expedice.js).
+           COALESCE(s.active AND s.warehouse_email <> '', FALSE) AS ma_sklad,
+           CASE WHEN i.type = 'proforma' AND o.id IS NOT NULL
+                THEN COALESCE(${balikPoZaplaceniSql(sql)}, FALSE) ELSE FALSE END AS balik_po_zaplaceni,
            EXISTS (SELECT 1 FROM nabidky n WHERE n.shop_order_id = o.id AND n.zaplaceno_at IS NULL) AS z_nabidky
       FROM accounting_invoices i
       LEFT JOIN shop_orders o ON o.id = i.order_id
+      LEFT JOIN shops s ON s.id = o.shop_id
+      LEFT JOIN podani_baliku b ON b.order_id = o.id
      WHERE i.status <> 'Storno' AND i.bank_transaction_id IS NULL
        AND i.type IN ('issued', 'proforma', 'received')
   `;
@@ -139,11 +161,19 @@ export async function navrhLikvidace(sql, { od = NAVRH_OD } = {}) {
     if (!stejnaCastka(d.total_amount, p.amount)) {
       par.varovani.push(`Částka platby se liší od dokladu (${Number(d.total_amount).toLocaleString('cs-CZ', { minimumFractionDigits: 2 })} ${d.currency}).`);
     }
+    // Zrušení rozhodl člověk: znovu spárovat jen po jeho kontrole.
+    if (p.zruseny_doklad) par.varovani.push('Interní doklad k této platbě někdo zrušil.');
+    else if (p.zruseno_parovani) par.varovani.push('Párování této platby někdo ručně zrušil.');
     if (par.akce === 'zaplati' && d.type === 'proforma' && d.order_id) {
+      const balik = balikPoZaplaceniMozny(d.balik_po_zaplaceni, p.datum, now);
       if (d.stav_objednavky === 'Stornována') {
         par.varovani.push(`Objednávka #${d.order_number} je stornovaná.`);
-      } else if (!d.ve_skladu) {
-        par.varovani.push(`Objednávka #${d.order_number} ještě neodešla do skladu: po zaplacení ji může poslat ranní expedice.`);
+      } else if (d.ma_sklad && !d.ve_skladu) {
+        par.varovani.push(balik
+          ? `Objednávka #${d.order_number} ještě neodešla do skladu: po zaplacení se může hned podat balík Zásilkovny a ranní expedice ji pak může poslat do skladu.`
+          : `Objednávka #${d.order_number} ještě neodešla do skladu: po zaplacení ji může poslat ranní expedice.`);
+      } else if (balik) {
+        par.varovani.push(`Objednávka #${d.order_number} ještě nemá balík Zásilkovny: po zaplacení se může hned podat.`);
       }
       if (d.z_nabidky) par.varovani.push(`Objednávka #${d.order_number} je z nabídky: po zaplacení se vystaví a zákazníkovi odešle konečná faktura.`);
     }
@@ -176,10 +206,21 @@ export function prectiPary(hodnoty) {
  * pohyb i doklad jsou pořád volné a směr sedí (příjem k vydanému dokladu,
  * výdaj k přijatému): mezitím mohl párovat člověk nebo automat. Nezaplacený
  * doklad se zaplatí ke dni pohybu, zaplacenému se pohyb jen připojí.
- * Zaplacené zálohovky objednávek z nabídek pak dostanou konečnou fakturu
- * jako po ručním párování. Vrací { zaplaceno, pripojeno, preskoceno }.
+ * Zaplacené zálohovky objednávek pak projdou poZaplaceniBezChyby() jako po
+ * ručním párování: z nabídky konečná faktura, převod balík po zaplacení
+ * (jen platba za posledních OKNO_DNI dní, src/balik-po-zaplaceni.js).
+ *
+ * `poZaplaceni` jde do poZaplaceniBezChyby. Routa posílá `baliky: 'na-pozadi'`
+ * jako tlačítko Stáhnout z Fio: podání balíku čeká na web e-shopu až desítky
+ * sekund na objednávku a Cloudflare by požadavek po 100 s utnul. Pohyby
+ * a doklady jsou v tu chvíli zapsané, běh na pozadí je jen jeden naráz
+ * a požadavky během něj slije do dalšího běhu přes všechny kandidáty
+ * (podejBalikyNaPozadi), takže objednávka nevypadne. Co nestihne (dávka,
+ * restart procesu), vezme automat při dalším stažení z Fio: kandidáta pozná
+ * podle zapsané platby (matched_at), ne podle volání odsud.
+ * Vrací { zaplaceno, pripojeno, preskoceno }.
  */
-export async function provedLikvidaci(sql, { pary, userId = null, log } = {}) {
+export async function provedLikvidaci(sql, { pary, userId = null, log, poZaplaceni = {} } = {}) {
   const vysledek = { zaplaceno: 0, pripojeno: 0, preskoceno: 0 };
   const objednavky = new Set();
   for (const { txId, docId } of pary) {
@@ -212,7 +253,7 @@ export async function provedLikvidaci(sql, { pary, userId = null, log } = {}) {
   }
   if (objednavky.size) {
     const { poZaplaceniBezChyby } = await import('./nabidky-po-zaplaceni.js');
-    for (const orderId of objednavky) await poZaplaceniBezChyby(sql, log, { orderId, uzivatelId: userId });
+    for (const orderId of objednavky) await poZaplaceniBezChyby(sql, log, { ...poZaplaceni, orderId, uzivatelId: userId });
   }
   return vysledek;
 }

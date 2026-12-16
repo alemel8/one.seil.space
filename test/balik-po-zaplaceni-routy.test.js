@@ -11,7 +11,10 @@
 // takovou objednávku zadrží, řádek Sklad, sloupec Sklad v seznamu ani
 // tlačítko Odeslat do skladu neslibují, že balík podá expedice. Zrušené
 // párování pohybu vrací zálohovku objednávky na Nezaplacena, takže ji automat
-// po zaplacení nevezme (rozhodnutí majitele 16. 12. 2026).
+// po zaplacení nevezme (rozhodnutí majitele 16. 12. 2026), i z detailu
+// zálohovky, kam se zrušení vrátí; zpětná likvidace takový pohyb nabídne jen
+// nezaškrtnutý. Zpětná likvidace na e-shopu s přepínačem podá balík na
+// pozadí (odpověď na web e-shopu nečeká) a jen platbě za posledních 14 dní.
 //
 // Falešný web e-shopu běží v procesu testu na 127.0.0.1 a server ho volá
 // podle shops.url s tajemstvím z shops.webhook_secret; číslo zásilky zapíše
@@ -36,8 +39,9 @@ import { hashKlice } from '../src/eshop-klice.js';
 import { zalozNabidku } from '../src/nabidky.js';
 import { zalozPoptavku } from '../src/poptavky.js';
 import { DUVODY_POZASTAVENI, prazskyCas } from '../src/expedice.js';
-import { podejBalikyPoZaplaceni } from '../src/balik-po-zaplaceni.js';
+import { OKNO_DNI, podejBalikyPoZaplaceni } from '../src/balik-po-zaplaceni.js';
 import { sparujNezlikvidovane } from '../src/banka.js';
+import { prazskeDatum, pridejDny } from '../src/prazsky-cas.js';
 import { closeAll } from '../src/db.js';
 
 // Z procesu testu nic nesmí dojít do Resendu ani na web Toneráčku.
@@ -84,6 +88,8 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
       if (req.url !== '/api/orders/podat-balik' || req.method !== 'POST') return odpovez(404, { error: 'Nenalezeno' });
       if (req.headers['x-webhook-secret'] !== TAJEMSTVI) return odpovez(401, { error: 'Unauthorized' });
       const c = chovani.get(String(data.orderNumber)) ?? { status: 200 };
+      // Pomalý web: číslo zásilky zapíše až po `zdrzeni` ms.
+      if (c.zdrzeni) await new Promise((hotovo) => setTimeout(hotovo, c.zdrzeni));
       if (c.status !== 200) return odpovez(c.status, { error: c.chyba ?? `Zásilkovna vrátila ${c.status}` });
       const tracking = `Z${crypto.randomInt(1e9, 9e9)}`;
       await sql`UPDATE shop_orders SET tracking_number = ${tracking}, modified_at = NOW()
@@ -594,6 +600,124 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
       uklid.faktury.push(b2b);
       await zrus(await sparuj(b2b));
       assert.equal((await stavDokladu(b2b)).status, 'Zaplacena', 'zálohovka bez objednávky beze změny');
+    } finally {
+      await sql`UPDATE shops SET balik_po_zaplaceni = FALSE WHERE id = ${sPrepinacem.id}`;
+    }
+  });
+
+  test('zrušení párování z detailu zálohovky: okno jako v Bance, zálohovka zase nezaplacená, zpět na detail, zpětná likvidace pár nezaškrtne', async () => {
+    const OKNO = 'data-potvrdit="Zrušit párování? Platba se pak sama znovu nespáruje, spárujete ji ručně."';
+    const [ucetDetail] = await sql`
+      INSERT INTO accounting_bank_accounts (name, account_number, currency) VALUES (${`Bpr detail ${r}`}, ${`bprdt${r}`}, 'CZK') RETURNING id`;
+    uklid.ucty.push(ucetDetail.id);
+    const o = await objednavka({ zaloha: 'Nezaplacena' });
+    const zf = `${o.id}zf`;
+    const vs = String(crypto.randomInt(1_000_000_000, 9_999_999_999));
+    await sql`UPDATE accounting_invoices SET number = ${`ZF${vs}`} WHERE id = ${zf}`;
+    const [t] = await sql`
+      INSERT INTO accounting_bank_transactions (bank_account_id, type, amount, currency, transaction_date, variable_symbol)
+      VALUES (${ucetDetail.id}, 'credit', 1000, 'CZK', ${prazskeDatum(new Date())}, ${vs}) RETURNING id`;
+    const detail = `/ucetnictvi/vydane-faktury/${zf}`;
+    const verejnyDetail = await verejna(sql, detail);
+    assert.equal((await spravce.post(`/ucetnictvi/banka/${t.id}/parovat`, { document_type: 'invoice', document_id: zf, redirect_to: detail })).status, 302);
+    assert.equal((await sql`SELECT status FROM accounting_invoices WHERE id = ${zf}`)[0].status, 'Zaplacena');
+
+    // Okno na detailu zálohovky stejné jako v Bance, formulář vrací na detail.
+    const html = await (await spravce.get(verejnyDetail)).text();
+    const karta = html.slice(html.indexOf('data-sparovany-pohyb'));
+    assert.ok(karta.includes(OKNO), 'okno na detailu zálohovky');
+    assert.ok([detail, verejnyDetail].includes(karta.match(/name="redirect_to" value="([^"]+)"/)?.[1]), 'redirect_to na detail');
+    assert.ok((await (await spravce.get(`/ucetnictvi/banka?ucet=${ucetDetail.id}`)).text()).includes(OKNO), 'okno v Bance');
+
+    const zrus = await spravce.post(`/ucetnictvi/banka/${t.id}/zrusit-parovani`, { redirect_to: verejnyDetail });
+    assert.equal(zrus.status, 302);
+    assert.equal(zrus.headers.get('location'), verejnyDetail, 'zpět na detail zálohovky');
+    const [z] = await sql`SELECT status, paid_date, bank_transaction_id FROM accounting_invoices WHERE id = ${zf}`;
+    assert.deepEqual(z, { status: 'Nezaplacena', paid_date: null, bank_transaction_id: null });
+    const [pohyb] = await sql`SELECT matched_invoice_id, matched_by FROM accounting_bank_transactions WHERE id = ${t.id}`;
+    assert.deepEqual(pohyb, { matched_invoice_id: null, matched_by: spravce.id }, 'značka: kdo párování zrušil');
+
+    // Zpětná likvidace pár navrhne, ale nezaškrtnutý a s důvodem.
+    const navrh = await (await spravce.get('/ucetnictvi/banka/zpetna-likvidace?od=2026-01-01')).text();
+    assert.ok(navrh.includes(`value="${t.id}:${zf}"`), 'pár je v návrhu');
+    assert.ok(!navrh.includes(`value="${t.id}:${zf}" checked`), 'nezaškrtnutý');
+    assert.ok(navrh.includes('Párování této platby někdo ručně zrušil.'));
+  });
+
+  test('Zrušit párování na detailu přijaté faktury: stejné okno a návrat na detail', async () => {
+    const [ucetPrijate] = await sql`
+      INSERT INTO accounting_bank_accounts (name, account_number, currency) VALUES (${`Bpr přijaté ${r}`}, ${`bprpf${r}`}, 'CZK') RETURNING id`;
+    uklid.ucty.push(ucetPrijate.id);
+    const pf = `bpr-pf-${r}`;
+    await sql`
+      INSERT INTO accounting_invoices (id, type, number, supplier_number, status, supplier, amount, total_amount, currency, issue_date, source)
+      VALUES (${pf}, 'received', ${`PF${r}`}, ${`D${r}`}, 'Nezaplacena', 'Dodavatel', 500, 500, 'CZK', CURRENT_DATE, 'rucne')`;
+    uklid.faktury.push(pf);
+    const [t] = await sql`
+      INSERT INTO accounting_bank_transactions (bank_account_id, type, amount, currency, transaction_date)
+      VALUES (${ucetPrijate.id}, 'debit', 500, 'CZK', ${prazskeDatum(new Date())}) RETURNING id`;
+    const detail = `/ucetnictvi/prijate-faktury/${pf}`;
+    const verejnyDetail = await verejna(sql, detail);
+    assert.equal((await spravce.post(`/ucetnictvi/banka/${t.id}/parovat`, { document_type: 'invoice', document_id: pf, redirect_to: detail })).status, 302);
+    const html = await (await spravce.get(verejnyDetail)).text();
+    const karta = html.slice(html.indexOf(`/ucetnictvi/banka/${t.id}/zrusit-parovani`));
+    assert.ok(karta.startsWith(`/ucetnictvi/banka/${t.id}/zrusit-parovani" data-potvrdit="Zrušit párování? Platba se pak sama znovu nespáruje, spárujete ji ručně."`), 'okno na detailu přijaté');
+    assert.ok([detail, verejnyDetail].includes(karta.match(/name="redirect_to" value="([^"]+)"/)?.[1]), 'redirect_to na detail');
+    const zrus = await spravce.post(`/ucetnictvi/banka/${t.id}/zrusit-parovani`, { redirect_to: verejnyDetail });
+    assert.equal(zrus.headers.get('location'), verejnyDetail);
+    await sql`UPDATE accounting_invoices SET bank_transaction_id = NULL WHERE id = ${pf}`;
+  });
+
+  test('zpětná likvidace na e-shopu s přepínačem: balík na pozadí jen u nedávné platby, odpověď na web nečeká', async () => {
+    const [sPrepinacem] = await sql`
+      INSERT INTO shops (slug, name, url, active, email_from_name, email_from_address, webhook_secret,
+                         warehouse_email, warehouse_dispatch_days, balik_po_zaplaceni, balik_po_zaplaceni_od)
+      VALUES (${`bpr-zl-${r}`}, ${`Balík zpětně ${r}`}, ${web.url}, TRUE, 'Balík zpětně', 'noreply@example.invalid', ${TAJEMSTVI},
+              '', '{}', TRUE, NOW() - INTERVAL '1 hour')
+      RETURNING *`;
+    uklid.shops.push(sPrepinacem.id);
+    eshopyWebu.push(sPrepinacem.id);
+    const [ucetZl] = await sql`
+      INSERT INTO accounting_bank_accounts (name, account_number, currency) VALUES (${`Bpr zpětně ${r}`}, ${`bprzl${r}`}, 'CZK') RETURNING id`;
+    uklid.ucty.push(ucetZl.id);
+    const dnes = prazskeDatum(new Date());
+    const platba = async (den) => {
+      const o = await objednavka({ eshop: sPrepinacem, zaloha: 'Nezaplacena' });
+      const zf = `${o.id}zf`;
+      const vs = String(crypto.randomInt(1_000_000_000, 9_999_999_999));
+      await sql`UPDATE accounting_invoices SET number = ${`ZF${vs}`} WHERE id = ${zf}`;
+      const [t] = await sql`
+        INSERT INTO accounting_bank_transactions (bank_account_id, type, amount, currency, transaction_date, variable_symbol)
+        VALUES (${ucetZl.id}, 'credit', 1000, 'CZK', ${den}, ${vs}) RETURNING id`;
+      return { o, zf, par: `${t.id}:${zf}` };
+    };
+    try {
+      const nedavna = await platba(pridejDny(dnes, -2));
+      const stara = await platba(pridejDny(dnes, -(OKNO_DNI + 6)));
+      // Pomalý web e-shopu: odpověď zpětné likvidace na něj čekat nesmí.
+      web.chovani.set(nedavna.o.order_number, { status: 200, zdrzeni: 2500 });
+
+      const navrh = await (await spravce.get('/ucetnictvi/banka/zpetna-likvidace?od=2026-01-01')).text();
+      assert.ok(navrh.includes(`value="${nedavna.par}"`) && !navrh.includes(`value="${nedavna.par}" checked`), 'nedávná platba nezaškrtnutá');
+      assert.ok(navrh.includes(`Objednávka #${nedavna.o.order_number} ještě nemá balík Zásilkovny: po zaplacení se může hned podat.`));
+      assert.ok(navrh.includes(`value="${stara.par}" checked`), 'starou platbu automat nevezme: bez varování');
+
+      const zacatek = Date.now();
+      const res = await spravce.post('/ucetnictvi/banka/zpetna-likvidace', new URLSearchParams([
+        ['od', '2026-01-01'], ['pary', nedavna.par], ['pary', stara.par],
+      ]));
+      const trvani = Date.now() - zacatek;
+      assert.equal(res.status, 302);
+      assert.match(res.headers.get('location'), /hotovo=1&zaplaceno=2&pripojeno=0&preskoceno=0/);
+      assert.ok(trvani < 2500, `odpověď za ${trvani} ms nečekala na web e-shopu`);
+      assert.equal(await cislo(nedavna.o), '', 'balík se teprve podává na pozadí');
+
+      for (let i = 0; i < 150 && !(await cislo(nedavna.o)); i += 1) await new Promise((hotovo) => setTimeout(hotovo, 100));
+      assert.match(await cislo(nedavna.o), /^Z\d+$/, 'nedávné platbě běh na pozadí balík podal');
+      assert.equal(web.kolik(nedavna.o), 1);
+      assert.equal(web.kolik(stara.o), 0, `platba starší ${OKNO_DNI} dní balík nepodá`);
+      assert.equal(await cislo(stara.o), '');
+      for (const x of [nedavna, stara]) assert.equal((await sql`SELECT status FROM accounting_invoices WHERE id = ${x.zf}`)[0].status, 'Zaplacena');
     } finally {
       await sql`UPDATE shops SET balik_po_zaplaceni = FALSE WHERE id = ${sPrepinacem.id}`;
     }

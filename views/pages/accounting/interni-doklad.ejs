@@ -23,7 +23,7 @@
   <% if (!zrusen) { %>
   <div class="page-header-akce">
     <form method="post" action="/ucetnictvi/interni-doklady/<%= d.public_id %>/zrusit" data-zrusit-doklad
-          data-potvrdit="Zrušit interní doklad <%= d.cislo %>? Faktury, které zaplatil, se vrátí mezi nezaplacené a pohyb v bance bude znovu k likvidaci. Automat ho sám znovu nezaloží." data-potvrdit-ano="Zrušit doklad">
+          data-potvrdit="Zrušit interní doklad <%= d.cislo %>? Faktury, které zaplatil, se vrátí mezi nezaplacené a pohyb v bance bude znovu k ruční likvidaci: sám se znovu nespáruje a automat doklad znovu nezaloží." data-potvrdit-ano="Zrušit doklad">
       <button type="submit" class="btn btn-ghost" style="color:var(--danger);">Zrušit doklad</button>
     </form>
   </div>

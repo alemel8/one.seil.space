@@ -161,7 +161,12 @@ export default async function accountingRoutes(fastify) {
   fastify.post('/ucetnictvi/banka/zpetna-likvidace', async (request, reply) => {
     const pary = prectiPary(request.body?.pary);
     const od = /^\d{4}-\d{2}-\d{2}$/.test(String(request.body?.od ?? '')) ? request.body.od : NAVRH_OD;
-    const v = await provedLikvidaci(sql, { pary, userId: request.user?.id ?? null, log: request.log });
+    // Balík po zaplacení na pozadí jako u tlačítka Stáhnout z Fio: každé podání
+    // čeká na web e-shopu a Cloudflare by požadavek po 100 s utnul. Co běh
+    // nestihne, vezme automat při dalším stažení z Fio (provedLikvidaci).
+    const v = await provedLikvidaci(sql, {
+      pary, userId: request.user?.id ?? null, log: request.log, poZaplaceni: { baliky: 'na-pozadi' },
+    });
     return reply.redirect(`/ucetnictvi/banka/zpetna-likvidace?od=${od}&hotovo=1&zaplaceno=${v.zaplaceno}&pripojeno=${v.pripojeno}&preskoceno=${v.preskoceno}`);
   });
 

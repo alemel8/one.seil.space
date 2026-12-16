@@ -232,7 +232,10 @@
       <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
         <strong>Spárovaná bankovní transakce</strong>
         <% if (locals.likvidaceBankou) { %>
-        <form method="post" action="/ucetnictvi/banka/<%= bankTx.id %>/zrusit-parovani" data-potvrdit="Zrušit párování?">
+        <%# Text jako v Bance: zrušené párování se po stažení z Fio samo nevrátí
+            (matched_by, sparujNezlikvidovane), zálohovku objednávky routa vrátí
+            na Nezaplacena (poZruseniParovani) a redirect_to zpět na tento detail. %>
+        <form method="post" action="/ucetnictvi/banka/<%= bankTx.id %>/zrusit-parovani" data-potvrdit="Zrušit párování? Platba se pak sama znovu nespáruje, spárujete ji ručně.">
           <input type="hidden" name="redirect_to" value="/ucetnictvi/vydane-faktury/<%= invoice.id %>">
           <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);">Zrušit párování</button>
         </form>

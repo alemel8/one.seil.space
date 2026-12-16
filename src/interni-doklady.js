@@ -35,7 +35,9 @@
  * Výplata, která nesedí, zastaví zpracování dalších: pozdější výplata by si
  * jinak vzala dobírky, které patří té dřívější. Rozhodne člověk ručním
  * interním dokladem (stránka nabídne tentýž návrh), pak automat pokračuje.
- * Pohyb, jehož interní doklad člověk zrušil, automat sám znovu nezaloží.
+ * Pohyb, jehož interní doklad člověk zrušil, automat sám znovu nezaloží
+ * a dodatečné párování po stažení z Fio ho podle VS samo nespáruje
+ * (sparujNezlikvidovane v src/banka.js, viz zrusInterniDoklad).
  *
  * ## Stripe
  *
@@ -225,6 +227,16 @@ export async function zalozInterniDoklad(sql, { txId, radky, popis = '', automat
  * splatnosti je pak samo přeřadí na Po splatnosti), ostatním vezme jen odkaz
  * na pohyb, pohyb uvolní. Doklad zůstává v historii jako zrušený a automat
  * pohyb sám znovu nezaloží. Vrací { zrusen } nebo null, když doklad není.
+ *
+ * Uvolněný pohyb dostane značku jako po zrušení párování v Bance
+ * (matched_by = kdo zrušil, bez dokladu): dodatečné párování po stažení
+ * z Fio (sparujNezlikvidovane v src/banka.js) ho podle VS samo nespáruje,
+ * jinak by třeba platbu zákazníka do 10 minut spárovalo se zálohovkou a automat
+ * po zaplacení by podal balík. Bez `uzivatelId` (skript) zůstane matched_by
+ * prázdné a pohyb pohlídá zrušený doklad sám: dodatečné párování přeskočí
+ * každý pohyb, který interní doklad měl (stejně jako automat výplat, mel_doklad).
+ * Ručně ho zlikvidovat jde dál (Zlikvidovat, nový interní doklad, zpětná
+ * likvidace s varováním), zalozInterniDoklad matched_by nečte.
  */
 export async function zrusInterniDoklad(sql, { id, uzivatelId = null }) {
   return sql.begin(async (tx) => {
@@ -249,7 +261,7 @@ export async function zrusInterniDoklad(sql, { id, uzivatelId = null }) {
     if (d.bank_transaction_id != null) {
       await tx`
         UPDATE accounting_bank_transactions
-           SET matched_interni_doklad_id = NULL, matched_at = NULL, matched_by = NULL
+           SET matched_interni_doklad_id = NULL, matched_at = NULL, matched_by = ${uzivatelId}
          WHERE id = ${d.bank_transaction_id} AND matched_interni_doklad_id = ${d.id}`;
     }
     await tx`UPDATE interni_doklady SET zrusen_at = NOW(), zrusil = ${uzivatelId} WHERE id = ${d.id}`;

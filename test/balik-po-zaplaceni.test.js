@@ -242,6 +242,17 @@ describe('texty a pravidla bez databáze', () => {
     const webhook = routy.slice(routy.indexOf("fastify.post('/api/webhook/banka'"), routy.indexOf('/zrusit-parovani'));
     assert.match(webhook, /poZaplaceniBezChyby\(sql, request\.log, \{ baliky: 'na-pozadi' \}\)/);
   });
+
+  test('zpětná likvidace pouští balíky na pozadí, ruční párování čeká jako dřív', () => {
+    // Zpětná likvidace zaplatí naráz víc zálohovek: každé podání čeká na web e-shopu.
+    const routy = readFileSync(new URL('../src/routes/accounting.js', import.meta.url), 'utf8');
+    const zl = routy.slice(routy.indexOf("fastify.post('/ucetnictvi/banka/zpetna-likvidace'"), routy.indexOf("fastify.post('/ucetnictvi/banka/vytvorit'"));
+    assert.match(zl, /provedLikvidaci\(sql, \{[^}]*poZaplaceni: \{ baliky: 'na-pozadi' \}/);
+    const zpetna = readFileSync(new URL('../src/zpetna-likvidace.js', import.meta.url), 'utf8');
+    assert.match(zpetna, /poZaplaceniBezChyby\(sql, log, \{ \.\.\.poZaplaceni, orderId, uzivatelId: userId \}\)/);
+    const parovat = routy.slice(routy.indexOf("fastify.post('/ucetnictvi/banka/:id/parovat'"), routy.indexOf("fastify.post('/api/webhook/banka'"));
+    assert.match(parovat, /poZaplaceniBezChyby\(sql, request\.log, \{ orderId: zalohova\.order_id, uzivatelId: request\.user\.id \}\)/);
+  });
 });
 
 // ── B) s lokální databází ───────────────────────────────────

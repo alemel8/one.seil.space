@@ -196,12 +196,27 @@ sedět, zaplacený doklad jen s přesnou částkou. Víc kandidátů rozhodne p�
 částka, jinak jde pohyb do části Nejasné k ruční likvidaci; totéž když jeden
 doklad sedí na víc pohybů. Nezaplacený doklad se zaplatí ke dni pohybu,
 zaplacenému se jen přiřadí pohyb. **Páry s varováním jsou předem
-nezaškrtnuté**: jiná částka, zálohovka objednávky, která není ve skladu nebo
-je stornovaná, objednávka z nabídky (zaplacení pošle objednávku do skladu,
-u nabídky vystaví konečnou fakturu). Každý pár se zapíše ve vlastní
-transakci a znovu se ověří, že pohyb i doklad jsou volné; obsazený se
-přeskočí (`?preskoceno=`). Po zápisu běží `poZaplaceniBezChyby()` jako po
-ručním párování.
+nezaškrtnuté**: jiná částka; pohyb, jehož párování nebo interní doklad
+někdo zrušil (`matched_by` bez dokladu nebo zrušený doklad: „Párování této
+platby někdo ručně zrušil.“, „Interní doklad k této platbě někdo zrušil.“);
+stornovaná objednávka; zálohovka objednávky, které by po zaplacení něco
+odešlo, a to podle jejího e-shopu: neodeslaná do skladu u e-shopu se skladem
+(e-mail skladu vyplněný, ranní expedice ji pošle), balík Zásilkovny u e-shopu
+s přepínačem *Balík po zaplacení převodem*, když by ho automat po zaplacení
+podal (`balikPoZaplaceniSql` v `src/balik-po-zaplaceni.js`: převod bez čísla
+zásilky se zbožím, neodeslaný, nevyřízený a automat ho ještě zkouší, a jen
+platba za posledních 14 dní, starší automat nevezme), a objednávka z nabídky
+(vystaví se a odešle konečná faktura). Zálohovka e-shopu bez skladu (Dílna)
+bez balíku po zaplacení a mimo nabídku varování nemá: zaplacením se nic
+neodešle. Každý pár
+se zapíše ve vlastní transakci a znovu se ověří, že pohyb i doklad jsou
+volné; obsazený se přeskočí (`?preskoceno=`). Po zápisu běží
+`poZaplaceniBezChyby()` jako po ručním párování, balík po zaplacení ale na
+pozadí jako u *Stáhnout z Fio* (`baliky: 'na-pozadi'`): podání čeká na web
+e-shopu až desítky sekund na objednávku a Cloudflare by požadavek po 100 s
+utnul. Běh na pozadí je naráz jen jeden a objednávky během něj slije do
+dalšího běhu přes všechny kandidáty; co nestihne (10 žádostí na běh,
+restart), vezme automat při dalším stažení z Fio.
 
 **Zlikvidovat bankou z detailu faktury.** Detail vydané, zálohové i přijaté
 faktury bez pohybu má tlačítko Zlikvidovat bankou (s právem
@@ -244,11 +259,22 @@ posledních 90 dní, a to jen ty, které přišly z banky samy (`external_id`
 bez `import_id`): import CSV a ručně zapsané se nebudí, protože zaplacená
 zálohovka pošle objednávku do skladu. Pohyb, který mezitím zlikvidoval
 člověk nebo interní doklad, se přeskočí, stejně jako pohyb, jehož párování člověk zrušil
-(`matched_by` bez dokladu, zapisuje ho `zrusit-parovani`): podle VS by se
-jinak do 10 minut spároval zpátky, nejčastěji k téže zálohovce, a zrušení by
-se tiše vrátilo i s balíkem a expedicí. Takový pohyb jde spárovat jen ručně
-(Zlikvidovat), `parovat` značku přepíše. Ruční stažení počet hlásí zvlášť
-(`?dodatecne=`).
+(`matched_by` bez dokladu, zapisuje ho `zrusit-parovani` i zrušení interního
+dokladu): podle VS by se jinak do 10 minut spároval zpátky, nejčastěji
+k téže zálohovce, a zrušení by se tiše vrátilo i s balíkem a expedicí.
+Pohyb se zrušeným interním dokladem se přeskočí i bez značky (zrušení
+skriptem nemá uživatele, `zrusInterniDoklad` bez `uzivatelId`), stejně jako
+ho dál nebere automat výplat Zásilkovny. Takový pohyb jde zlikvidovat jen
+ručně (Zlikvidovat, nový interní doklad, Zpětná likvidace s varováním),
+`parovat` značku přepíše. Ruční stažení počet hlásí zvlášť (`?dodatecne=`).
+
+**Zrušení interního dokladu** (`zrusInterniDoklad` v `src/interni-doklady.js`,
+tlačítko na detailu dokladu; z Banky vede Zrušit párování pohybu s interním
+dokladem na doklad) vrátí faktury, které doklad zaplatil, mezi nezaplacené
+a uvolní pohyb se značkou `matched_by` = kdo doklad zrušil, jako zrušení
+párování výš. Interní doklad zálohovku nezaplatí (jen vydané a přijaté
+faktury, jinak `druh-faktury`), takže balík po zaplacení ani expedici
+nespustí a jeho zrušení nemá co vracet.
 
 **Likvidace.** Pohyb s přiřazenou fakturou, účtenkou nebo interním dokladem
 (`matched_interni_doklad_id`, `src/interni-doklady.js`) je zlikvidovaný,
@@ -1328,7 +1354,9 @@ objednávky (B2B) a ostatní doklady zrušení párování nemění jako dřív;
 fakturu nevrací (na to je dobropis). Pohyb si zapamatuje, kdo párování zrušil
 (`matched_by` bez dokladu), a dodatečné párování po stažení z Fio ho už samo
 nespáruje (jinak by zálohovku podle VS do 10 minut zase zaplatilo); spárovat ho
-jde jen ručně a okno Zrušit párování to řekne.
+jde jen ručně a okno Zrušit párování to řekne (v Bance i na detailu přijaté,
+vydané a zálohové faktury, odkud se zrušení vrátí na detail). Zpětná
+likvidace ho nabídne jen nezaškrtnutý s varováním.
 
 Na to navazuje:
 
@@ -2113,9 +2141,9 @@ expedici nemá). Všechny cesty teď jdou přes `podejBalik`
 (`POST <url e-shopu>/api/orders/podat-balik`, tajemství jako dřív):
 
 - **Automat po zaplacení** (`podejBalikyPoZaplaceni`) je krok háčku
-  `poZaplaceniBezChyby` (stažení z Fio každých 10 minut, webhook banky
-  a tlačítko *Stáhnout z Fio* na pozadí, ruční párování a ruční stav
-  Zaplacena) a volá ho i *Přijmout nižší platbu* na nabídce. Bere jen
+  `poZaplaceniBezChyby` (stažení z Fio každých 10 minut, webhook banky,
+  tlačítko *Stáhnout z Fio* a Zpětná likvidace na pozadí, ruční párování
+  a ruční stav Zaplacena) a volá ho i *Přijmout nižší platbu* na nabídce. Bere jen
   e-shop se zapnutým přepínačem *Balík po
   zaplacení převodem* (`shops.balik_po_zaplaceni`, Nastavení → Eshopy →
   Expedice do skladu; od migrace 095 zapnutý u Toneráčku od nasazení a
@@ -2125,7 +2153,9 @@ expedici nemá). Všechny cesty teď jdou přes `podejBalik`
   (`shops.balik_po_zaplaceni_od`: spárovaný příjem od té chvíle, bez něj
   ruční stav Zaplacena zapsaný od té chvíle a s dnem platby ne před dnem
   zapnutí, ať starou ruční platbu nespustí pozdější úprava zálohovky),
-  s dnem platby nejvýš 14 dní zpátky. Objednávka: převod se zaplacenou
+  s dnem platby nejvýš 14 dní zpátky (`OKNO_DNI`; Zpětná likvidace starší
+  platby balík nepodá a návrh u novějších varuje, *Zpětná likvidace* v Bance).
+  Objednávka: převod se zaplacenou
   zálohovkou, bez čísla zásilky, neodeslaná do skladu, ne Vyřízena,
   Stornována, Čeká na platbu ani Platba se nezdařila. Platby, které zálohovku nepokryly
   (`pokrytiZalohove`; u objednávky z nabídky `nabidky.zaplaceno_at`), se tiše
