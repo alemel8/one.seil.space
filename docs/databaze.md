@@ -225,7 +225,7 @@ Registrované e-shopy.
 | `support_email`, `support_phone`, `support_phone_link` | TEXT | Kontakty v patičce |
 | `tagline`, `claim`, `logo_mark_url`, `logo_wordmark_url` | TEXT | Vzhled e-mailů |
 | `color_primary`, `color_primary_dark`, `color_primary_light`, `color_on_primary_soft` | TEXT | Barvy značky |
-| `warehouse_email` | TEXT | Adresa skladu pro automatickou expedici; prázdné = vypnuto (migrace 037) |
+| `warehouse_email` | TEXT | Adresa skladu pro automatickou expedici; prázdné = vypnuto (migrace 037). Prázdná s vypnutým `expedice_objednavka` = e-shop bez skladu (Dílna Vlněnka, Osami, ISVANA): odesílá zákazníkům sám, stav skladu objednávky je K objednání u dodavatele, Objednáno do skladu, Připraveno k odeslání nebo Vyřízeno (`stavZPodminky` v `src/expedice.js`, rozhodnutí 16. 12. 2026) |
 | `warehouse_email_bcc` | TEXT | Skrytá kopie expedice; prázdné = bez kopie (migrace 038) |
 | `warehouse_dispatch_since` | DATE | Objednávky přijaté dřív se do skladu neposílají |
 | `warehouse_dispatch_days` | SMALLINT[] | Dny automatické expedice, ISO (1 = pondělí … 7 = neděle); výchozí `{1,2,3,4,5}`, prázdné = jen ručně (migrace 056) |
@@ -236,7 +236,7 @@ Registrované e-shopy.
 | `marketing_target_pno_pct` | NUMERIC(5,2) | Cílové PNO v % pro Marketing → Návrh rozpočtu; `0` = návrh se nepočítá (migrace 077) |
 | `marketing_monthly_budget` | NUMERIC(12,2) | Měsíční strop součtu denních rozpočtů kampaní v Kč bez DPH pro návrh; `0` = bez stropu (migrace 077) |
 | `dodavatel_crm_company_id` | TEXT → crm_companies, SET NULL | Dodavatel zboží: nová vydaná objednávka zboží pro e-shop ho převezme (Nastavení → Eshopy → Základní). Migrace 080 vyplnila Dílně firmu s IČO 18383254 (VLNA - HEP) a Toneráčku 01546449 (TOP Distribution), pokud v CRM byla |
-| `expedice_objednavka` | BOOLEAN | Ke každé expedici do skladu vznikne vydaná objednávka zboží dodavateli (Nastavení → Eshopy → Expedice do skladu); výchozí `FALSE`, migrace 082 zapnula Toneráček |
+| `expedice_objednavka` | BOOLEAN | Ke každé expedici do skladu vznikne vydaná objednávka zboží dodavateli (Nastavení → Eshopy → Expedice do skladu); výchozí `FALSE`, migrace 082 zapnula Toneráček. Při `FALSE` objednává e-shop zboží sám: objednávka v otevřené vydané objednávce zboží (Rozpracovaná, Objednaná) je Objednáno do skladu a expedice ji nepošle |
 | `odhlaseni_na_webu` | BOOLEAN | Web e-shopu má stránku `/odhlaseni` a jednoklik `/api/odhlaseni`; bez toho nejde spustit rozesílku ani zapnout e-mail po objednávce a už zapnutý se neposílá (Nastavení → Eshopy → Identita e-mailů). Výchozí `FALSE`, migrace 089 zapnula jen Dílnu |
 
 ### `eshop_api_keys`
@@ -568,7 +568,10 @@ Přijaté objednávky e-shopu, které vydaná objednávka kryje (migrace 082):
 `created_at`, PK `(doklad_id, order_id)`, index `order_id`. Vazební tabulka bez
 `id`. Plní ji vydaná objednávka z expedice a hromadná akce Objednat
 u dodavatele (E2, `src/objednat-u-dodavatele.js`); detail objednávky z ní ukazuje
-„U dodavatele“, hledání nákupu hledá i podle čísla přijaté objednávky.
+„U dodavatele“, hledání nákupu hledá i podle čísla přijaté objednávky. Ze stavu
+navázané vydané objednávky se u e-shopů s vypnutým `shops.expedice_objednavka`
+odvozuje stav skladu objednávky (Objednáno do skladu, Připraveno k odeslání,
+`src/expedice.js`); nic se při tom nezapisuje.
 
 ### `nakupni_doklady_rozpad`
 Rozpad vydané objednávky zboží do přijatých objednávek a skladu (migrace 093,

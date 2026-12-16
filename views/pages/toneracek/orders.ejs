@@ -1,55 +1,8 @@
 <%
   // ── Sloupec „Sklad" ───────────────────────────────────────────
-  // Tooltip je nativní title= – jiný v aplikaci není a zavádět ho kvůli jedné
-  // ikoně by znamenalo vlastní CSS i JS.
-  const fmtCas = (v) => new Date(v).toLocaleString('cs-CZ');
-  const atr = (s) => String(s).replace(/"/g, '&quot;');
-
-  const SKLAD_SVG = {
-    odeslano:  '<circle cx="12" cy="12" r="10"/><polyline points="16 10 11 15 8 12"/>',
-    ceka:      '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
-    blokovano: '<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
-  };
-  const SKLAD_BARVA = { odeslano: 'var(--ton-ok-text)', ceka: 'var(--ton-varovani-text)', blokovano: 'var(--ton-chyba-text)' };
-
-  function skladPopis(o) {
-    const eshopObjednavky = eshopPodleId[o.shop_id] || shop;
-    if (o.sklad_stav === 'odeslano') {
-      return 'Odesláno do skladu ' + fmtCas(o.warehouse_sent_at)
-           + (o.warehouse_dispatch_id && o.sklad_beh !== 'rucni' ? ' (automatická expedice)' : ' (ručně)');
-    }
-    if (o.sklad_stav === 'blokovano') {
-      return 'Nešlo do skladu: ' + (duvody[o.warehouse_hold_reason] || o.warehouse_hold_reason);
-    }
-    if (o.sklad_stav === 'ceka') {
-      const pristi = eshopObjednavky?.kadence?.pristi;
-      return (pristi ? 'Zaplaceno – půjde do skladu v příští expedici (' + pristi + ')'
-                     : 'Zaplaceno – automat neposílá, do skladu jde jen ručně')
-           + (o.tracking_number ? '' : ', zásilka se podá při expedici');
-    }
-    if (o.status === 'Stornována') return 'Stornováno – do skladu nejde';
-    // Z nabídky jen s prací a dopravou (bezZboziSql v src/expedice.js): sklad nemá co balit.
-    if (o.bez_zbozi) {
-      return 'Bez zboží (jen práce nebo doprava) – do skladu nejde'
-           + (o.status === 'Vyřízena' ? '' : ', Vyřízenou ji označte ručně');
-    }
-    if (eshopObjednavky && new Date(o.created_at) < new Date(eshopObjednavky.warehouse_dispatch_since)) {
-      return 'Přijata před spuštěním expedice – sklad ji dostal ručně';
-    }
-    return 'Nezaplaceno – do skladu nejde';
-  }
-
-  function skladIkona(o) {
-    const popis = atr(skladPopis(o));
-    if (!SKLAD_SVG[o.sklad_stav]) {
-      return '<span title="' + popis + '" style="color:var(--text-muted);">–</span>';
-    }
-    return '<span title="' + popis + '" aria-label="' + popis + '"'
-         + ' style="display:inline-flex;color:' + SKLAD_BARVA[o.sklad_stav] + ';">'
-         + '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"'
-         + ' stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
-         + SKLAD_SVG[o.sklad_stav] + '</svg></span>';
-  }
+  // Ikony, barvy, tooltipy (nativní title=), čipy, volby filtru a značky
+  // dlaždic stavů skladu jsou v src/stav-skladu.js, sdílí je i detail.
+  const skladIkona = (o) => stavSkladu.ikonaSkladuSeznam(o, { eshop: eshopPodleId[o.shop_id] || shop, duvody });
 
   // Parametr e-shopu jde do každého odkazu, ať filtr nepřeskočí na jiný
   // e-shop. U celkového přehledu je prázdný. Stránkování si ho drží samo
@@ -66,11 +19,11 @@
     + 'border:1px solid ' + (aktivni ? 'currentColor' : 'transparent') + ';';
 
   // Dlaždice: celkový přehled a e-shopy. Číslo je počet objednávek, pod ním
-  // dnešní a ty, které čekají na sklad nebo do něj nešly.
+  // dnešní a stavy skladu, které chtějí pozornost (k objednání, objednáno,
+  // připraveno k odeslání, čeká na sklad, nešlo do skladu).
   const popisDlazdice = (x) => [
     { text: 'dnes ' + x.dnes.toLocaleString('cs-CZ'), ton: x.dnes > 0 ? 'ok' : null },
-    ...(x.ceka ? [{ text: x.ceka.toLocaleString('cs-CZ') + ' čeká na sklad', ton: 'varovani' }] : []),
-    ...(x.blokovano ? [{ text: x.blokovano.toLocaleString('cs-CZ') + ' nešlo do skladu', ton: 'chyba' }] : []),
+    ...stavSkladu.popisDlazdiceSkladu(x),
   ];
   const hodnotaDlazdice = (x) => ({
     text: x.celkem.toLocaleString('cs-CZ'), cislo: x.celkem,
@@ -108,7 +61,8 @@
   </div>
 </div>
 <% if (shop) { %>
-<form id="formExpedice" method="post" action="/ucetnictvi/objednavky/expedice" data-potvrdit="Odešle skladu e-mail se všemi zaplacenými objednávkami, které ještě nedostal. Pokračovat?">
+<%# Vlastní sklad (přepínač Objednávka u dodavatele vypnutý): objednané u dodavatele čekají na zboží. %>
+<form id="formExpedice" method="post" action="/ucetnictvi/objednavky/expedice" data-potvrdit="Odešle skladu e-mail se všemi zaplacenými objednávkami, které ještě nedostal<%= shop.expedice_objednavka ? '' : ' (kromě objednávek, které čekají na zboží od dodavatele)' %>. Pokračovat?">
   <input type="hidden" name="shop_id" value="<%= shop.id %>">
 </form>
 <% } %>
@@ -167,9 +121,9 @@
 <% if (preskoceno > 0) { %>
 <div class="hlaska hlaska-info">
   <%= objednavek(preskoceno) %> z výběru do skladu <%= tvar(preskoceno,
-    'nešla: už je ve skladu, není zaplacená, nebo e-shop nemá adresu skladu.',
-    'nešly: už jsou ve skladu, nejsou zaplacené, nebo e-shop nemá adresu skladu.',
-    'nešlo: už jsou ve skladu, nejsou zaplacené, nebo e-shop nemá adresu skladu.') %>
+    'nešla: už je ve skladu, není zaplacená, čeká na zboží od dodavatele, nebo e-shop nemá adresu skladu.',
+    'nešly: už jsou ve skladu, nejsou zaplacené, čekají na zboží od dodavatele, nebo e-shop nemá adresu skladu.',
+    'nešlo: už jsou ve skladu, nejsou zaplacené, čekají na zboží od dodavatele, nebo e-shop nemá adresu skladu.') %>
 </div>
 <% } %>
 
@@ -187,7 +141,7 @@
 </div>
 <% } else if (error === 'vyber-nelze') { %>
 <div class="hlaska hlaska-chyba">
-  Do skladu nešlo nic: vybrané objednávky už sklad má, nebo nejsou zaplacené.
+  Do skladu nešlo nic: vybrané objednávky už sklad má, nejsou zaplacené, nebo čekají na zboží od dodavatele.
 </div>
 <% } else if (error === 'vyber-prazdny') { %>
 <div class="hlaska hlaska-chyba">Nejsou vybrané žádné objednávky.</div>
@@ -245,20 +199,15 @@
     </a>
   <% }); %>
 
-  <% if (skladCounts.ceka) { %>
-    <a href="<%= odkaz('sklad=ceka') %>" class="badge-varovani"
-       <%- skladFilter === 'ceka' ? 'aria-current="true"' : '' %>
-       style="<%= chipStyl(skladFilter === 'ceka') %>">
-      <strong><%= skladCounts.ceka.toLocaleString('cs-CZ') %></strong> čeká na sklad
+  <%# Stavy skladu s čipem (src/stav-skladu.js): k objednání, objednáno do skladu,
+      připraveno k odeslání, čeká na sklad, nešlo do skladu. %>
+  <% stavSkladu.cipySkladu(skladCounts).forEach(c => { %>
+    <a href="<%= odkaz('sklad=' + c.stav) %>" class="badge-<%= c.ton %>" data-cip-skladu="<%= c.stav %>"
+       <%- skladFilter === c.stav ? 'aria-current="true"' : '' %>
+       style="<%= chipStyl(skladFilter === c.stav) %>">
+      <strong><%= c.n.toLocaleString('cs-CZ') %></strong> <%= c.text %>
     </a>
-  <% } %>
-  <% if (skladCounts.blokovano) { %>
-    <a href="<%= odkaz('sklad=blokovano') %>" class="badge-chyba"
-       <%- skladFilter === 'blokovano' ? 'aria-current="true"' : '' %>
-       style="<%= chipStyl(skladFilter === 'blokovano') %>">
-      <strong><%= skladCounts.blokovano.toLocaleString('cs-CZ') %></strong> nešlo do skladu
-    </a>
-  <% } %>
+  <% }); %>
 </div>
 
 <!-- Filtr -->
@@ -273,8 +222,7 @@
     <% }); %>
   </select>
   <select name="sklad" class="form-select" aria-label="Sklad">
-    <% const skladVolby = [['','Sklad: vše'],['ceka','Čeká na sklad'],['blokovano','Nešlo do skladu'],['odeslano','Odesláno do skladu']]; %>
-    <% skladVolby.forEach(([val, label]) => { %>
+    <% stavSkladu.VOLBY_FILTRU_SKLADU.forEach(([val, label]) => { %>
       <option value="<%= val %>" <%= skladFilter === val ? 'selected' : '' %>><%= label %></option>
     <% }); %>
   </select>
@@ -307,7 +255,7 @@
         <tr data-href="/ucetnictvi/objednavky/<%= o.id %>" class="radek-eshopu" style="--i:<%= i %>;<%= e ? '--eshop-barva:' + e.barva + ';' : '' %>">
           <td data-bez-prokliku>
             <input type="checkbox" class="vyber-cb" value="<%= o.id %>" aria-label="Vybrat objednávku <%= o.order_number %>"
-                   data-sklad="<%= ['ceka', 'blokovano'].includes(o.sklad_stav) ? '1' : '' %>"
+                   data-sklad="<%= stavSkladu.lzeOdeslatDoSkladu(o.sklad_stav) ? '1' : '' %>"
                    data-stitek="<%= normalizujCisloZasilky(o.tracking_number) ? '1' : '' %>"
                    data-objednat="<%= !uDodavatele[o.id] && o.status !== 'Stornována' ? '1' : '' %>">
           </td>
@@ -382,7 +330,7 @@
     skladTl.form.dataset.potvrdit = 'Odešle skladu hned e-mail s ' + doSkladu + (doSkladu === 1 ? ' vybranou objednávkou' : ' vybranými objednávkami')
       + ' a štítky Zásilkovny (jeden e-mail na e-shop). Pokračovat?';
     skladTl.disabled = doSkladu === 0;
-    skladTl.title = doSkladu === v.length ? '' : (v.length - doSkladu) + ' z výběru do skladu nepůjde: sklad je už má, nebo nejsou zaplacené';
+    skladTl.title = doSkladu === v.length ? '' : (v.length - doSkladu) + ' z výběru do skladu nepůjde: sklad je už má, nejsou zaplacené, nebo čekají na zboží od dodavatele';
     stitkyTl.textContent = '↓ Štítky PDF (' + seStitkem + ')';
     stitkyTl.disabled = seStitkem === 0;
     stitkyTl.title = seStitkem === v.length ? '' : (v.length - seStitkem) + ' z výběru nemá zásilku Zásilkovny, štítek se nestáhne';

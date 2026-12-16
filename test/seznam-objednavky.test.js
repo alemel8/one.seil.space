@@ -59,9 +59,14 @@ describe('seznam objednávek', { skip: PRESKOCIT }, () => {
     cookie = prihlaseni.cookie;
     req = pozadavky(cookie);
 
+    // E-shop se skladem (adresa skladu): jen ten má Čeká na sklad a Nešlo do skladu, e-shop
+    // bez adresy skladu odesílá sám (rozhodnutí 16. 12. 2026). Bez dnů expedice ho automat
+    // běžícího serveru nikdy sám nepošle.
     [shop] = await sql`
-      INSERT INTO shops (slug, name, url, active, email_from_name, email_from_address, warehouse_dispatch_since)
-      VALUES (${slug}, ${`Seznam ${r}`}, 'https://example.invalid', TRUE, 'Seznam', 'noreply@example.invalid', '2000-01-01')
+      INSERT INTO shops (slug, name, url, active, email_from_name, email_from_address, warehouse_dispatch_since,
+                         warehouse_email, warehouse_dispatch_days)
+      VALUES (${slug}, ${`Seznam ${r}`}, 'https://example.invalid', TRUE, 'Seznam', 'noreply@example.invalid', '2000-01-01',
+              'sklad@example.invalid', '{}')
       RETURNING *`;
     await sql`INSERT INTO shop_orders ${sql(ids.map((id, i) => radek(i, id, shop.id)))}`;
     await zapamatuj(ids);

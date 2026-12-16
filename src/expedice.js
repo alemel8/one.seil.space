@@ -54,7 +54,7 @@ import { sendExpediceEmail } from './email.js';
 import { esc } from './email-templates.js';
 import { sendPushToAll } from './push.js';
 import { jenDatum, prazskyCas, prazskeDatum, ceskeDatum } from './prazsky-cas.js';
-import { zalozObjednavkuDodavateli } from './nakupni-doklady.js';
+import { zalozObjednavkuDodavateli, STAVY_OTEVRENE_VO } from './nakupni-doklady.js';
 
 // Testy a routy objednávek ho berou odsud, kde byl dřív doma.
 export { prazskyCas };
@@ -400,7 +400,8 @@ export class ExpediceBeziError extends Error {
 
 /**
  * Podmínka „objednávka patří do skladu“. Jediná definice, kterou sdílí automatický
- * běh i seznam objednávek – kdyby si každý filtroval po svém, ikona
+ * běh, ruční odeslání (tlačítko na detailu, hromadná akce, „Odeslat expedici
+ * teď“) i seznam objednávek – kdyby si každý filtroval po svém, ikona
  * v administraci by tvrdila něco jiného než e-mail.
  *
  * Očekává alias `o` (shop_orders) a `p` (poslední zálohová faktura).
@@ -409,24 +410,36 @@ export class ExpediceBeziError extends Error {
  * (konečná faktura vznikla, src/nabidky-po-zaplaceni.js): když platby
  * zálohovku nepokryly, objednávka čeká, dokud obsluha nespáruje doplatek
  * nebo nepřijme nižší platbu. Sloupec Sklad ji pak ukáže jako nezaplacenou.
+ *
+ * Objednávka v otevřené vydané objednávce zboží u e-shopu, jehož sklad není
+ * dodavatel (objednanoDoSkladuSql), do skladu nejde, dokud zboží nedorazí:
+ * vynechá ji automat i ruční odeslání a sloupec Sklad ji ukáže jako
+ * Objednáno do skladu. Toneráčku (sklad je dodavatel TOP) se to netýká.
  */
 export function podminkaKExpedici(sql, shop) {
+  return sql`(${zaplacenoEshopu(sql, shop)}) AND NOT ${objednanoDoSkladuSql(sql)}`;
+}
+
+/** Zaplaceno a sklad to ještě nemá, u jednoho e-shopu; bez vydaných objednávek (stav skladu). */
+function zaplacenoEshopu(sql, shop) {
   // DATE sloupec z pg přijde jako Date; do dotazu patří „YYYY-MM-DD“, ať se nekonvertuje přes pásmo.
   const od = jenDatum(shop.warehouse_dispatch_since) ?? '1970-01-01';
   return podminka(sql, shop.id, od);
 }
 
 /**
- * Tatáž podmínka pro všechny e-shopy naráz (celkový přehled objednávek):
+ * Tatáž podmínka zaplacení pro všechny e-shopy naráz (celkový přehled objednávek):
  * e-shop a začátek expedice se berou z připojené tabulky `s` (shops), ne
- * z jednoho e-shopu předem. Automatický běh ji nepoužívá, ten jede vždy po e-shopu.
+ * z jednoho e-shopu předem. Slouží jen stavu skladu: automatický běh i ruční
+ * odeslání jedou vždy po e-shopu (podminkaKExpedici).
  */
-function podminkaKExpediciVsech(sql) {
+function zaplacenoVsech(sql) {
   return podminka(sql, sql`s.id`, sql`COALESCE(s.warehouse_dispatch_since, DATE '1970-01-01')`);
 }
 
 /**
- * Jádro obou podmínek; `shopId` i `od` jsou hodnota, nebo fragment SQL.
+ * Jádro: zaplaceno a sklad to ještě nemá. `shopId` i `od` jsou hodnota, nebo
+ * fragment SQL.
  *
  * Objednávka z nabídky bez řádku zboží (jen práce pletařky, doprava) do
  * skladu nejde: sklad nemá co balit. Vyřízenou ji označí obsluha, faktura
@@ -462,16 +475,86 @@ export function bezZboziSql(sql) {
                            WHERE i.order_id = o.id AND upper(btrim(i.sku)) <> ALL(${PSEUDO_SKU}::text[])))`;
 }
 
-/** Stav pro sloupec „Sklad“ v administraci. Staví na téže podmínce jako e-mail. */
-export function skladStavSql(sql, shop) {
-  return stavZPodminky(sql, podminkaKExpedici(sql, shop));
+// ── Vydané objednávky zboží ve stavu skladu (rozhodnutí 16. 12. 2026) ──
+//
+// Alias `o`. Příznaky e-shopu se čtou v SQL podle `o.shop_id`, nikdy
+// z objektu e-shopu v JS: seznam objednávek načítá e-shopy bez těchto
+// sloupců a chybějící hodnota by Toneráček přepnula na e-shop bez skladu.
+
+/**
+ * E-shop bez skladu: nemá adresu skladu a jeho sklad není dodavatel
+ * (`expedice_objednavka` vypnutý). Zboží zákazníkům posílá sám: objedná ho
+ * vydanou objednávkou a po potvrzení dodávky (Dorazilo) ho odešle (Dílna
+ * Vlněnka, Osami, ISVANA). Do skladu odtud nic nejde, stav skladu proto
+ * nikdy není ceka ani blokovano.
+ */
+export function bezSkladuSql(sql) {
+  return sql`EXISTS (SELECT 1 FROM shops s0 WHERE s0.id = o.shop_id
+                       AND NOT s0.expedice_objednavka AND btrim(s0.warehouse_email) = '')`;
 }
 
-function stavZPodminky(sql, kExpedici) {
+/**
+ * Zboží je objednané: objednávka je v otevřené vydané objednávce zboží
+ * (STAVY_OTEVRENE_VO, jako záložka Otevřené) a sklad jejího e-shopu není
+ * dodavatel. Do skladu nejde (podminkaKExpedici). U Toneráčku nikdy:
+ * e-mail expedice je tam objednávka u TOP.
+ */
+export function objednanoDoSkladuSql(sql) {
+  return sql`(EXISTS (SELECT 1 FROM shops s0 WHERE s0.id = o.shop_id AND NOT s0.expedice_objednavka)
+          AND ${vVydaneObjednavce(sql, sql`d0.stav = ANY(${STAVY_OTEVRENE_VO}::text[])`)})`;
+}
+
+/** Zboží dorazilo: objednávka je v Dodané vydané objednávce zboží (Dorazilo nebo ručně). */
+export function dodanoDoSkladuSql(sql) {
+  return vVydaneObjednavce(sql, sql`d0.stav = 'dodana'`);
+}
+
+/** Vazba objednávky na vydanou objednávku zboží (migrace 082, index order_id) s podmínkou nad `d0`. */
+function vVydaneObjednavce(sql, stav) {
+  return sql`EXISTS (SELECT 1 FROM nakupni_doklady_objednavky v0
+                       JOIN nakupni_doklady d0 ON d0.id = v0.doklad_id AND d0.druh = 'vydana_objednavka'
+                      WHERE v0.order_id = o.id AND ${stav})`;
+}
+
+/**
+ * Stav pro sloupec „Sklad“ v administraci, texty a ikony v src/stav-skladu.js.
+ * Staví na téže podmínce zaplacení jako e-mail.
+ */
+export function skladStavSql(sql, shop) {
+  return stavZPodminky(sql, zaplacenoEshopu(sql, shop));
+}
+
+/**
+ * `zaplaceno` je čistá podmínka zaplacení (podminka) bez vydaných objednávek:
+ * Objednáno do skladu je právě zaplacená objednávka, kterou podminkaKExpedici
+ * nepustí. Pořadí větví rozhoduje:
+ *
+ *   odeslano     sklad ji dostal (vždy první, i u e-shopu bez skladu)
+ *   vyrizeno     e-shop bez skladu, objednávka Vyřízená
+ *   objednano    zaplacená v otevřené vydané objednávce (přepínač Objednávka
+ *                u dodavatele vypnutý, s adresou skladu i bez ní)
+ *   naskladneno  e-shop bez skladu, zaplacená, vydaná objednávka Dodaná
+ *   k_objednani  e-shop bez skladu, zaplacená, zatím neobjednaná
+ *   blokovano    zaplacená, expedice ji zadržela
+ *   ceka         zaplacená, čeká na expedici
+ *   neplati      ostatní (nezaplacená, stornovaná, bez zboží, před začátkem expedice)
+ *
+ * Toneráček (sklad je dodavatel) má stavy i výběr expedice jako dřív. E-shop
+ * s adresou skladu a vypnutým přepínačem po Dodané (nebo Zrušené) vydané
+ * objednávce znovu čeká na sklad. Do `warehouse_sent_at` ani
+ * `warehouse_hold_reason` se za nové stavy nic nezapisuje: na razítku stojí
+ * DUZP dobírky, sledování zásilek, připomínka platby i healthcheck.
+ */
+function stavZPodminky(sql, zaplaceno) {
+  const bezSkladu = bezSkladuSql(sql);
   return sql`CASE
       WHEN o.warehouse_sent_at IS NOT NULL THEN 'odeslano'
-      WHEN o.warehouse_hold_reason <> '' AND (${kExpedici}) THEN 'blokovano'
-      WHEN (${kExpedici}) THEN 'ceka'
+      WHEN ${bezSkladu} AND o.status = 'Vyřízena' THEN 'vyrizeno'
+      WHEN ${objednanoDoSkladuSql(sql)} AND (${zaplaceno}) THEN 'objednano'
+      WHEN ${bezSkladu} AND ${dodanoDoSkladuSql(sql)} AND (${zaplaceno}) THEN 'naskladneno'
+      WHEN ${bezSkladu} AND (${zaplaceno}) THEN 'k_objednani'
+      WHEN o.warehouse_hold_reason <> '' AND (${zaplaceno}) THEN 'blokovano'
+      WHEN (${zaplaceno}) THEN 'ceka'
       ELSE 'neplati'
     END`;
 }
@@ -505,7 +588,7 @@ export function objednavkySeStavemSkladu(sql, shop, where) {
  */
 export function objednavkyVsechEshopuSeStavemSkladu(sql, where) {
   return sql`
-    SELECT o.*, ${stavZPodminky(sql, podminkaKExpediciVsech(sql))} AS sklad_stav, ${bezZboziSql(sql)} AS bez_zbozi
+    SELECT o.*, ${stavZPodminky(sql, zaplacenoVsech(sql))} AS sklad_stav, ${bezZboziSql(sql)} AS bez_zbozi
     FROM shop_orders o
     JOIN shops s ON s.id = o.shop_id
     ${posledniZalohova(sql)}
@@ -516,7 +599,8 @@ export function objednavkyVsechEshopuSeStavemSkladu(sql, where) {
  * S `orderId` jen ta jedna objednávka (tlačítko „Odeslat do skladu“ na
  * detailu), s `orderIds` jen vybrané ze seznamu – a v obou případech jen
  * ty, které by šly i automaticky. Ruční odeslání tedy nepošle skladu nic, co
- * by automat zadržel jako nezaplacené nebo co sklad už má.
+ * by automat zadržel jako nezaplacené, co sklad už má, ani objednávku, která
+ * čeká na zboží od dodavatele.
  */
 export async function najdiObjednavkyKExpedici(sql, shop, { orderId = null, orderIds = null } = {}) {
   const vyber = orderId ? sql`AND o.id = ${orderId}`
