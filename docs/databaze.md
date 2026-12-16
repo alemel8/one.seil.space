@@ -238,7 +238,7 @@ Registrované e-shopy.
 | `dodavatel_crm_company_id` | TEXT → crm_companies, SET NULL | Dodavatel zboží: nová vydaná objednávka zboží pro e-shop ho převezme (Nastavení → Eshopy → Základní). Migrace 080 vyplnila Dílně firmu s IČO 18383254 (VLNA - HEP) a Toneráčku 01546449 (TOP Distribution), pokud v CRM byla |
 | `expedice_objednavka` | BOOLEAN | Ke každé expedici do skladu vznikne vydaná objednávka zboží dodavateli (Nastavení → Eshopy → Expedice do skladu); výchozí `FALSE`, migrace 082 zapnula Toneráček |
 | `odhlaseni_na_webu` | BOOLEAN | Web e-shopu má stránku `/odhlaseni` a jednoklik `/api/odhlaseni`; bez toho nejde spustit rozesílku ani zapnout e-mail po objednávce a už zapnutý se neposílá (Nastavení → Eshopy → Identita e-mailů). Výchozí `FALSE`, migrace 089 zapnula jen Dílnu |
-| `balik_po_zaplaceni` | BOOLEAN | Balík Zásilkovny hned po přijetí platby převodem nebo QR (`src/balik-po-zaplaceni.js`, Nastavení → Eshopy → Expedice do skladu); nezávisí na `warehouse_email`. Výchozí `FALSE`, migrace 095 zapnula Toneráček a Dílnu Vlněnku |
+| `balik_po_zaplaceni` | BOOLEAN | Balík Zásilkovny hned po přijetí platby převodem nebo QR (`src/balik-po-zaplaceni.js`, Nastavení → Eshopy → Expedice do skladu); nezávisí na `warehouse_email`. Výchozí `FALSE`, migrace 095 zapnula Toneráček (od nasazení) a Dílnu Vlněnku (od 16. 12. 2026 13:33, jednorázového podání balíků) |
 | `balik_po_zaplaceni_od` | TIMESTAMPTZ | Kdy se přepínač naposledy zapnul: automat bere jen platby zapsané od té chvíle (`okamzikZaplaceniSql`), starší podá obsluha ikonou na detailu objednávky (migrace 095) |
 
 ### `eshop_api_keys`

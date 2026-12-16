@@ -1902,7 +1902,7 @@ má týž nadpis), na rozdíl od Vydaných objednávek výše.
 | `GET /api/toneracek/orders/:id/payment-details` | Variabilní symbol, účet a zálohová faktura pro e-shop |
 | `PATCH /api/toneracek/orders/:id/tracking` | Aktualizace tracking čísla |
 | `GET /ucetnictvi/objednavky` | Seznam objednávek: bez parametru celkový přehled všech e-shopů (logo e-shopu v prvním sloupci), `?eshop=<slug>` jeden e-shop; nahoře dlaždice e-shopů |
-| `GET /ucetnictvi/objednavky/:id` | Detail objednávky |
+| `GET /ucetnictvi/objednavky/:id` | Detail objednávky; v záhlaví ikona balíku (`stavBalikuProDetail`), `?balik=<kód>` ukáže výsledek podání balíku |
 | `POST /ucetnictvi/objednavky/:id/stav` | Změna stavu + automatická faktura |
 | `POST /ucetnictvi/objednavky/:id/poznamka` | Přidat poznámku |
 | `GET /ucetnictvi/objednavky/:id/stitek` | Štítek Zásilkovny v PDF (stahuje se z Packety při každém načtení); číslo zásilky, které není číslem Zásilkovny (volný text z Airtable), dá 404 s vysvětlením |
@@ -2036,7 +2036,9 @@ expedici nemá). Všechny cesty teď jdou přes `podejBalik`
   pozadí, ruční párování a ruční stav Zaplacena) a volá ho i *Přijmout nižší
   platbu* na nabídce. Bere jen e-shop se zapnutým přepínačem *Balík po
   zaplacení převodem* (`shops.balik_po_zaplaceni`, Nastavení → Eshopy →
-  Expedice do skladu; od migrace 095 zapnutý u Toneráčku a Dílny Vlněnky),
+  Expedice do skladu; od migrace 095 zapnutý u Toneráčku od nasazení a
+  u Dílny Vlněnky od 16. 12. 2026 13:33, kdy jednorázový běh podal balík
+  zaplaceným převodům Dílny bez štítku),
   jen platby, které One SEIL zapsal od jeho zapnutí
   (`shops.balik_po_zaplaceni_od` proti `okamzikZaplaceniSql`), s dnem platby
   nejvýš 14 dní zpátky. Objednávka: převod se zaplacenou zálohovkou, bez
@@ -2051,7 +2053,13 @@ expedici nemá). Všechny cesty teď jdou přes `podejBalik`
 - **Ikona na detailu objednávky** (`POST …/podat-balik`): tatáž cesta bez
   kontroly pokrytí a bez pushe, i pro starší zaplacené objednávky. Stav ikony
   dává `stavBalikuProDetail` (štítek / podat / nelze / právě se podává),
-  výsledek `?balik=` a texty `HLASKY_BALIKU`, `PREKAZKY_BALIKU`.
+  výsledek `?balik=` a texty `HLASKY_BALIKU`, `PREKAZKY_BALIKU`. Ikona je
+  v záhlaví detailu vpravo, bez popisku (rozhodnutí majitele 16. 12. 2026):
+  tiskárna otevře štítek, balík s plusem podá balík po potvrzení oknem One
+  SEIL, šedý balík balík podat nejde (důvod v titulku). Bez čísla zásilky
+  ukáže karta Doručení řádek Balík se stavem a chybou posledního pokusu;
+  u vyřízené objednávky bez čísla zásilky se potvrzení zeptá, jestli balík
+  opravdu odchází Zásilkovnou.
 - **Expedice a vyřízení** žádají balík přes `podejBalik` se stejným zámkem;
   důvody zadržení expedice zůstávají (bez výdejního místa a neplatné číslo
   trvale, odmítnutí webem trvale, ostatní přechodně). Vyřízení nově nepodá

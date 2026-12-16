@@ -34,8 +34,9 @@
   } else if (order.sklad_stav === 'blokovano') {
     skladText = 'Nešlo do skladu: ' + (duvody[order.warehouse_hold_reason] || order.warehouse_hold_reason);
   } else if (order.sklad_stav === 'ceka') {
+    // Bez e-mailu skladu expedice není: balík podá automat po zaplacení nebo ikona v záhlaví.
     skladText = (kadence.pristi ? 'Čeká na příští expedici (' + kadence.pristi + ')' : 'Čeká na ruční odeslání – automat neposílá')
-      + (order.tracking_number ? '' : ' – zásilka se podá až při expedici');
+      + (order.tracking_number || !shop.warehouse_email ? '' : ' – zásilka se podá až při expedici');
   } else if (order.status === 'Stornována') {
     skladText = 'Stornováno – do skladu nejde';
   } else if (locals.bezZbozi) {
@@ -44,6 +45,26 @@
   } else {
     skladText = 'Nezaplaceno – do skladu nejde';
   }
+
+  // ── Balík (ikona v záhlaví, stavBalikuProDetail v src/balik-po-zaplaceni.js) ──
+  const casBaliku = (d) => new Date(d).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', hour: 'numeric', minute: '2-digit' });
+  // Vyřízená objednávka bez čísla zásilky mohla odejít jinak (starší, ručně v Zásilkovně).
+  const otazkaBaliku = balik.otazka + (order.status === 'Vyřízena'
+    ? ' Objednávka je už vyřízená: balík podejte, jen když opravdu odchází Zásilkovnou.' : '');
+  let textBaliku = '';
+  if (balik.stav === 'podat') textBaliku = 'Zatím nepodaný. Podáte ho ikonou balíku vpravo nahoře.';
+  else if (balik.stav !== 'stitek') textBaliku = balik.titulek;
+  if (balik.stav === 'nelze' && balik.prekazka === 'nezaplaceno' && shop.balik_po_zaplaceni && order.payment_method === 'Bankovní převod') {
+    textBaliku += ' Balík se podá sám, jakmile platba dorazí.';
+  }
+  // Chyba posledního pokusu; překážky v datech objednávky už říká text výš.
+  const pokusBaliku = balik.posledni;
+  const chybaBaliku = balik.stav !== 'stitek' && pokusBaliku && pokusBaliku.kod
+      && pokusBaliku.kod !== 'bez-vydejniho-mista' && pokusBaliku.kod !== 'bez-emailu'
+    ? 'Poslední pokus' + (pokusBaliku.at ? ' ' + casBaliku(pokusBaliku.at) : '')
+      + (ZDROJE_BALIKU[pokusBaliku.zdroj] ? ' (' + ZDROJE_BALIKU[pokusBaliku.zdroj] + ')' : '')
+      + ': ' + (pokusBaliku.chyba || 'neznámá chyba')
+    : '';
 %>
 
 <div class="page-header">
@@ -63,10 +84,45 @@
       <% if (cisloFaktury) { %>&nbsp;·&nbsp;Faktura <%= cisloFaktury %><% } %>
     </p>
   </div>
+  <%# Štítek na balík jen ikonou (požadavek majitele 16. 12. 2026): štítek,
+      podání balíku přes web e-shopu, nebo neaktivní ikona s důvodem.
+      Potvrzení jen oknem One SEIL (public/js/potvrzeni.js). %>
+  <div class="page-header-akce" data-balik="<%= balik.stav %>">
+    <% if (balik.stav === 'stitek') { %>
+    <a href="<%= balik.adresa %>" target="_blank" rel="noopener" class="btn btn-outline btn-ikona"
+       title="<%= balik.titulek %>" aria-label="<%= balik.titulek %>"
+       <% if (balik.otazka) { %>data-potvrdit="<%= balik.otazka %>" data-potvrdit-ano="<%= balik.ano %>"<% } %>>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect x="6" y="14" width="12" height="8" rx="1"/></svg>
+    </a>
+    <% } else if (balik.stav === 'podat') { %>
+    <form method="post" action="<%= balik.adresa %>" style="display:inline;"
+          data-potvrdit="<%= otazkaBaliku %>" data-potvrdit-nadpis="<%= balik.nadpis %>" data-potvrdit-ano="<%= balik.ano %>"
+          onsubmit="this.querySelector('button').disabled = true;">
+      <button type="submit" class="btn btn-outline btn-ikona" title="<%= balik.titulek %>" aria-label="<%= balik.titulek %>">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 16h6"/><path d="M19 13v6"/><path d="M21 10V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l2-1.14"/><path d="m7.5 4.27 9 5.15"/><polyline points="3.29 7 12 12 20.71 7"/><line x1="12" x2="12" y1="22" y2="12"/></svg>
+      </button>
+    </form>
+    <% } else { %>
+    <span class="btn btn-outline btn-ikona" role="img" aria-disabled="true" title="<%= balik.titulek %>" aria-label="<%= balik.titulek %>"
+          style="opacity:.45;cursor:not-allowed;">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
+    </span>
+    <% } %>
+  </div>
 </div>
 
 <% if (typeof saved !== 'undefined' && saved) { %>
 <div class="hlaska hlaska-ok">✓ Uloženo</div>
+<% } %>
+
+<%# Výsledek podání balíku ikonou (?balik=<kód>, texty HLASKY_BALIKU, číslo a chyba z databáze). %>
+<% if (balikHlaska) { %>
+<div class="hlaska hlaska-<%= balikHlaska.ton %>" role="<%= balikHlaska.ton === 'ok' ? 'status' : 'alert' %>" data-balik-hlaska>
+  <%= balikHlaska.ton === 'ok' ? '✓ ' : '⚠ ' %><%= balikHlaska.text %>
+  <% if (balikHlaska.stitek && balik.stav === 'stitek') { %>
+  <a href="<%= balik.adresa %>" target="_blank" rel="noopener"<% if (balik.otazka) { %> data-potvrdit="<%= balik.otazka %>" data-potvrdit-ano="<%= balik.ano %>"<% } %>>Otevřít štítek</a>
+  <% } %>
+</div>
 <% } %>
 
 <%# Výsledek převodu poptávky na objednávku (kódy z adresy, texty z routy). %>
@@ -238,6 +294,15 @@
           <dd style="margin:0;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
             <a href="<%= trackingUrl %>" target="_blank" style="font-family:var(--font-mono);font-weight:600;color:var(--link);text-decoration:none;"><%= order.tracking_number %></a>
             <a href="/ucetnictvi/objednavky/<%= order.id %>/stitek" target="_blank" class="btn btn-outline btn-sm">Štítek PDF</a>
+          </dd>
+          <% } %>
+
+          <% if (balik.stav !== 'stitek') { %>
+          <%# Proč balík zatím není a co se s ním stane (táž data jako ikona v záhlaví). %>
+          <dt style="color:var(--text-muted);">Balík</dt>
+          <dd style="margin:0;" data-balik-stav="<%= balik.stav %>">
+            <%= textBaliku %>
+            <% if (chybaBaliku) { %><br><span style="font-size:12.5px;color:var(--ton-chyba-text);" data-balik-chyba><%= chybaBaliku %></span><% } %>
           </dd>
           <% } %>
 

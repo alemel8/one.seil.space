@@ -212,6 +212,93 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal((await zaznam(odmitnuta)).kod, 'odmitnuto');
   });
 
+  test('detail: ikona v záhlaví podle stavu balíku, řádek Balík a hláška po podání', async () => {
+    const html = async (o, dotaz = '') => {
+      const res = await spravce.get(await verejna(sql, `/ucetnictvi/objednavky/${o.id}${dotaz}`));
+      assert.equal(res.status, 200, `detail ${dotaz}`);
+      return res.text();
+    };
+    const zahlavi = (t) => {
+      const z = t.match(/<div class="page-header-akce" data-balik="([a-z]+)">([\s\S]*?)\n {2}<\/div>/);
+      assert.ok(z, 'ikona balíku v záhlaví');
+      return { stav: z[1], html: z[2] };
+    };
+
+    // Zaplacený převod bez čísla: formulář podání, potvrzení oknem One SEIL.
+    const o = await objednavka();
+    let t = await html(o);
+    let z = zahlavi(t);
+    assert.equal(z.stav, 'podat');
+    assert.ok(z.html.includes(`action="${await verejna(sql, `/ucetnictvi/objednavky/${o.id}/podat-balik`)}"`), 'formulář na veřejnou adresu');
+    assert.match(z.html, /data-potvrdit="Web e-shopu založí zásilku na výdejní místo Brno, trafika U Lípy\. Štítek pak otevřete touto ikonou\."/);
+    assert.match(z.html, /data-potvrdit-nadpis="Podat balík do Zásilkovny\?" data-potvrdit-ano="Podat balík"/);
+    assert.match(z.html, /<button type="submit" class="btn btn-outline btn-ikona" title="Podat balík a připravit štítek" aria-label="Podat balík a připravit štítek">/);
+    assert.match(t, /data-balik-stav="podat">\s*Zatím nepodaný\. Podáte ho ikonou balíku vpravo nahoře\.\s*<\/dd>/);
+    assert.match(t, /Čeká na ruční odeslání – automat neposílá\s*</, 'zaplacená objednávka e-shopu bez skladu');
+    assert.doesNotMatch(t, /zásilka se podá až při expedici/, 'e-shop bez e-mailu skladu expedici nemá');
+    assert.doesNotMatch(t, /data-balik-hlaska/);
+    assert.doesNotMatch(t, /\bconfirm\(/, 'žádný systémový confirm()');
+
+    // Po podání: hláška s číslem a odkazem na štítek, v záhlaví tiskárna bez otázky, řádek Balík zmizí.
+    const res = await podat(spravce, o);
+    t = await (await spravce.get(res.headers.get('location'))).text();
+    z = zahlavi(t);
+    const stitek = await verejna(sql, `/ucetnictvi/objednavky/${o.id}/stitek`);
+    assert.equal(z.stav, 'stitek');
+    assert.ok(z.html.includes(`<a href="${stitek}" target="_blank" rel="noopener" class="btn btn-outline btn-ikona"`), z.html);
+    assert.match(z.html, /aria-label="Štítek Zásilkovny Z \d{3} \d{3} \d{4}"/);
+    assert.doesNotMatch(z.html, /data-potvrdit/, 'zaplacená objednávka: štítek bez otázky');
+    assert.match(t, /data-balik-hlaska>\s*✓ Balík je podaný, číslo zásilky Z \d{3} \d{3} \d{4}\./);
+    assert.ok(t.includes(`<a href="${stitek}" target="_blank" rel="noopener">Otevřít štítek</a>`), 'odkaz na štítek v hlášce');
+    assert.doesNotMatch(t, /data-balik-stav=/, 's číslem zásilky řádek Balík není');
+    assert.doesNotMatch(await html(o, '?balik=chyba-webu'), /data-balik-hlaska/, 'chybová hláška vedle hotového štítku neplatí');
+
+    // Chyba posledního pokusu: hláška, řádek Balík s časem a zdrojem, otázka ikony ji zmíní.
+    const chybna = await objednavka();
+    web.chovani.set(chybna.order_number, { status: 502 });
+    const poChybe = await podat(spravce, chybna);
+    web.chovani.delete(chybna.order_number);
+    t = await (await spravce.get(poChybe.headers.get('location'))).text();
+    assert.match(t, /data-balik-hlaska>\s*⚠ Balík se nepodal: Zásilkovna vrátila 502\. Zkuste to za chvíli znovu\./);
+    assert.match(t, /data-balik-chyba>Poslední pokus \d{1,2}\.\s\d{1,2}\.\s\d{1,2}:\d{2} \(ikonou na detailu\): Zásilkovna vrátila 502<\/span>/);
+    z = zahlavi(t);
+    assert.equal(z.stav, 'podat', 'ikona jde zkusit znovu');
+    assert.match(z.html, /Předchozí pokus \([^)]*\) skončil chybou: Zásilkovna vrátila 502\./);
+
+    // Nezaplacený převod: šedá ikona s důvodem, bez formuláře; e-shop bez přepínače nic neslibuje.
+    const nezaplacena = await objednavka({ zaloha: 'Nezaplacena' });
+    t = await html(nezaplacena);
+    z = zahlavi(t);
+    assert.equal(z.stav, 'nelze');
+    assert.match(z.html, /role="img" aria-disabled="true" title="Štítek až po zaplacení: zálohová faktura není zaplacená\."/);
+    assert.doesNotMatch(t, /podat-balik/);
+    assert.match(t, /data-balik-stav="nelze">\s*Štítek až po zaplacení: zálohová faktura není zaplacená\.\s*<\/dd>/);
+
+    // Vyřízená bez čísla zásilky: potvrzení se zeptá, jestli balík opravdu odchází Zásilkovnou.
+    const vyrizena = await objednavka({ stav: 'Vyřízena' });
+    t = await html(vyrizena, '?balik=%3Cscript%3E');
+    assert.match(zahlavi(t).html, /Objednávka je už vyřízená: balík podejte, jen když opravdu odchází Zásilkovnou\./);
+    assert.doesNotMatch(t, /data-balik-hlaska/, 'neznámý kód z adresy se nevykreslí');
+    assert.equal(web.kolik(nezaplacena) + web.kolik(vyrizena), 0, 'otevření detailu web nevolá');
+  });
+
+  test('detail: e-shop s přepínačem slíbí balík po zaplacení u nezaplaceného převodu', async () => {
+    const [sPrepinacem] = await sql`
+      INSERT INTO shops (slug, name, url, active, email_from_name, email_from_address, webhook_secret,
+                         warehouse_email, warehouse_dispatch_days, balik_po_zaplaceni, balik_po_zaplaceni_od)
+      VALUES (${`bpr-dt-${r}`}, ${`Balík detail ${r}`}, ${web.url}, TRUE, 'Balík detail', 'noreply@example.invalid', ${TAJEMSTVI},
+              '', '{}', TRUE, NOW())
+      RETURNING *`;
+    uklid.shops.push(sPrepinacem.id);
+    try {
+      const o = await objednavka({ eshop: sPrepinacem, zaloha: 'Nezaplacena' });
+      const t = await (await spravce.get(await verejna(sql, `/ucetnictvi/objednavky/${o.id}`))).text();
+      assert.match(t, /data-balik-stav="nelze">\s*Štítek až po zaplacení: zálohová faktura není zaplacená\. Balík se podá sám, jakmile platba dorazí\./);
+    } finally {
+      await sql`UPDATE shops SET balik_po_zaplaceni = FALSE WHERE id = ${sPrepinacem.id}`;
+    }
+  });
+
   test('rozsah e-shopů: omezený bez e-shopu 404 a web se nevolá, s podprojektem e-shopu podá', async () => {
     const o = await objednavka();
     assert.equal((await podat(omezeny, o)).status, 404, 'veřejná adresa');

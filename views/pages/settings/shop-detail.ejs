@@ -474,7 +474,7 @@
                 zobraz: shop.expedice_objednavka
                   ? 'Ano, ke každé expedici vznikne vydaná objednávka' + (dodavatelZbozi ? ' pro ' + dodavatelZbozi : ' (dodavatel zboží v Základních není vybraný)')
                   : 'Ne',
-                hint: 'Pro e-shop, jehož sklad je dodavatel zboží (Toneráček a TOP). Po odeslání e-mailu skladu vznikne ve Vydaných objednávkách, záložka Zboží, objednávka ve stavu Objednaná s položkami odeslaných objednávek: kód dodavatele, počet a nákupní cena. Dodavatel je dodavatel zboží ze záložky Základní. Vypnuto: e-shop má vlastní sklad. Objednávka ve vydané objednávce zboží čeká na dodávku (Objednáno do skladu). Bez e-mailu skladu e-shop balí a odesílá sám: zaplacená objednávka čeká na objednání u dodavatele a po potvrzení Dorazilo je připravená k odeslání.' } }) %>
+                hint: 'Pro e-shop, jehož sklad je dodavatel zboží (Toneráček a TOP). Po odeslání e-mailu skladu vznikne ve Vydaných objednávkách, záložka Zboží, objednávka ve stavu Objednaná s položkami odeslaných objednávek: kód dodavatele, počet a nákupní cena. Dodavatel je dodavatel zboží ze záložky Základní.' } }) %>
             </div>
             <%# Balík Zásilkovny hned po zaplacení převodem (migrace 095, src/balik-po-zaplaceni.js). %>
             <% const balikOd = shop.balik_po_zaplaceni && shop.balik_po_zaplaceni_od

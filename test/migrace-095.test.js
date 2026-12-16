@@ -6,7 +6,8 @@
 //    objednávkou, uživatel SET NULL) a dva přidané sloupce shops s výchozí
 //    hodnotou: sloupce shop_orders se nemění (weby čtou objednávku jako o.*);
 //  - jediný UPDATE zapíná přepínač Toneráčku a Dílny Vlněnky (rozhodnutí
-//    majitele 16. 12. 2026) a jen tam, kde je vypnutý;
+//    majitele 16. 12. 2026) a jen tam, kde je vypnutý: Toneráček od NOW(),
+//    Dílna od jednorázového podání balíků 16. 12. 2026 ve 13:33;
 //  - v databázi: kódy, zdroj a délka chyby hlídané CHECKem, řádek na
 //    objednávku, smazaná objednávka řádek vezme, smazaný uživatel zůstane
 //    jako NULL, opakované spuštění neposune okamžik zapnutí.
@@ -50,7 +51,9 @@ test('jen přidává: tabulka, komentáře, dva sloupce shops a zapnutí dvou e-
   assert.ok(PRIKAZY.includes('ALTER TABLE shops ADD COLUMN IF NOT EXISTS balik_po_zaplaceni_od TIMESTAMPTZ'));
   const zapnuti = PRIKAZY.filter(p => p.startsWith('UPDATE'));
   assert.deepEqual(zapnuti, [
-    "UPDATE shops SET balik_po_zaplaceni = TRUE, balik_po_zaplaceni_od = NOW() WHERE slug IN ('toneracek', 'dilnavlnenka') AND NOT balik_po_zaplaceni",
+    "UPDATE shops SET balik_po_zaplaceni = TRUE, balik_po_zaplaceni_od = CASE WHEN slug = 'dilnavlnenka' "
+      + "THEN TIMESTAMPTZ '2026-12-16 13:33:00 Europe/Prague' ELSE NOW() END "
+      + "WHERE slug IN ('toneracek', 'dilnavlnenka') AND NOT balik_po_zaplaceni",
   ]);
 });
 
@@ -74,6 +77,13 @@ test('databáze: CHECKy, řádek na objednávku, kaskády, zapnutí e-shopů a o
     assert.deepEqual(zapnute.map(s => [s.slug, s.balik_po_zaplaceni, s.od]).sort(), [
       ['dilnavlnenka', true, true], ['toneracek', true, true], [r, false, false],
     ].sort());
+    // Dílna od jednorázového běhu 16. 12. 2026 ve 13:33 (pražský čas = 12:33 UTC),
+    // Toneráček od chvíle migrace.
+    const zacatky = Object.fromEntries((await tx`
+      SELECT slug, balik_po_zaplaceni_od AS od, balik_po_zaplaceni_od = NOW() AS ted
+        FROM shops WHERE slug IN ('toneracek', 'dilnavlnenka')`).map(s => [s.slug, s]));
+    assert.equal(zacatky.dilnavlnenka.od.toISOString(), '2026-12-16T12:33:00.000Z');
+    assert.equal(zacatky.toneracek.ted, true, 'Toneráček od NOW() transakce migrace');
 
     // Opakované spuštění okamžik zapnutí neposune.
     await tx`UPDATE shops SET balik_po_zaplaceni_od = '2026-12-01T08:00:00Z' WHERE slug IN ('toneracek', 'dilnavlnenka')`;

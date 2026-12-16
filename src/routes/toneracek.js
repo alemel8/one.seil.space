@@ -14,7 +14,9 @@ import {
 import { bezpecnyNavrat } from '../navrat.js';
 import { okamzikPlatbySql } from '../danovy-doklad.js';
 import { VYRIZENA, vyridObjednavku } from '../vyrizeni-objednavky.js';
-import { kodProAdresu, podejBalik, zalogujPrepisCislaZasilky } from '../balik-po-zaplaceni.js';
+import {
+  ZDROJE_BALIKU, hlaskaBaliku, kodProAdresu, podejBalik, stavBalikuProDetail, zalogujPrepisCislaZasilky,
+} from '../balik-po-zaplaceni.js';
 import { ceskeDatum } from '../prazsky-cas.js';
 import { atribuceZTela, nakupniCenaZPolozky } from '../atribuce-objednavky.js';
 import { parametr, strankovani } from '../strankovani.js';
@@ -1121,6 +1123,15 @@ export default async function toneracekRoutes(fastify) {
     const prevod       = retez
       ? String(request.query.prevod || '').split(',').filter(k => VYSLEDKY_PREVODU[k]).slice(0, 4)
       : [];
+    // Ikona balíku v záhlaví (src/balik-po-zaplaceni.js): štítek, podání
+    // balíku, nebo proč nejde. Výsledek podání (?balik=<kód>) jen jako kód,
+    // číslo zásilky a text chyby z databáze. S číslem zásilky už chybová
+    // hláška neplatí (souběh: číslo dorazilo PATCHem webu po chybě).
+    const balik        = await stavBalikuProDetail(sql, order);
+    let balikHlaska    = request.query.balik
+      ? hlaskaBaliku(String(request.query.balik), { cislo: order.tracking_number, chyba: balik.posledni?.chyba, order })
+      : null;
+    if (balikHlaska && balik.stav === 'stitek' && balikHlaska.ton !== 'ok') balikHlaska = null;
 
     return reply.view('pages/toneracek/order-detail.ejs', {
       pageTitle: `Objednávka #${order.order_number}`,
@@ -1141,6 +1152,7 @@ export default async function toneracekRoutes(fastify) {
       // (bezZboziSql v src/expedice.js).
       bezZbozi: Boolean(order.bez_zbozi),
       retez, prevod, VYSLEDKY_PREVODU,
+      balik, balikHlaska, ZDROJE_BALIKU,
     }, { layout: 'layouts/base.ejs' });
   });
 

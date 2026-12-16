@@ -65,7 +65,14 @@ ALTER TABLE shops ADD COLUMN IF NOT EXISTS balik_po_zaplaceni_od TIMESTAMPTZ;
 COMMENT ON COLUMN shops.balik_po_zaplaceni IS 'Balík Zásilkovny hned po přijetí platby převodem nebo QR (src/balik-po-zaplaceni.js), vypnuto = balík vzniká při expedici nebo vyřízení.';
 COMMENT ON COLUMN shops.balik_po_zaplaceni_od IS 'Kdy se přepínač balíku po zaplacení naposledy zapnul: automat bere jen platby zapsané od té chvíle.';
 
--- Rozhodnutí majitele 16. 12. 2026: Toneráček a Dílna Vlněnka hned, jen
--- platby zapsané po nasazení.
-UPDATE shops SET balik_po_zaplaceni = TRUE, balik_po_zaplaceni_od = NOW()
+-- Rozhodnutí majitele 16. 12. 2026: Toneráček a Dílna Vlněnka hned.
+-- Toneráček bere jen platby zapsané po nasazení. Dílna od 16. 12. 2026
+-- 13:33 pražského času: ve 13:33:31 jednorázový běh v produkčním kontejneru
+-- podal balík všem zaplaceným převodům Dílny bez štítku (4 objednávky, čísla
+-- Z… jsou v One SEIL), automat dožene převody zaplacené mezi tím během a
+-- nasazením. Objednávky s číslem zásilky automat vynechá.
+UPDATE shops SET balik_po_zaplaceni = TRUE,
+       balik_po_zaplaceni_od = CASE WHEN slug = 'dilnavlnenka'
+                                    THEN TIMESTAMPTZ '2026-12-16 13:33:00 Europe/Prague'
+                                    ELSE NOW() END
  WHERE slug IN ('toneracek', 'dilnavlnenka') AND NOT balik_po_zaplaceni;
