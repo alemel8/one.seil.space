@@ -157,7 +157,9 @@ describe('faktura po zaplacení zálohovky', { skip: PRESKOCIT }, () => {
     const [o] = await sql`SELECT order_number FROM shop_orders WHERE id = ${orderId}`;
     assert.equal(mail.subject, `Děkujeme za platbu objednávky #${o.order_number}`);
     assert.ok((await udalosti(n.id)).some((u) => u.druh === 'platba' && u.text.includes(`vystavena faktura ${f.number} s datem plnění 3. 12. 2026`)));
-    assert.equal(await sklad(), 'ceka', 'po faktuře patří do skladu');
+    // E-shop testu nemá adresu skladu, odesílá sám (rozhodnutí 16. 12. 2026): zaplacená
+    // objednávka je K objednání u dodavatele, u e-shopu se skladem by čekala na sklad.
+    assert.equal(await sklad(), 'k_objednani', 'po faktuře je zaplacená, zboží jde objednat');
 
     // Další běh nic nezdvojí.
     assert.deepEqual((await zpracuj({ orderId })), []);
@@ -273,7 +275,8 @@ describe('faktura po zaplacení zálohovky', { skip: PRESKOCIT }, () => {
     assert.deepEqual(await zpracuj({ orderId: id }), []);
     assert.equal((await faktury(id)).length, 0);
     const [stav] = await sql`SELECT * FROM (${objednavkySeStavemSkladu(sql, eshop, sql`WHERE o.id = ${id}`)}) x`;
-    assert.equal(stav.sklad_stav, 'ceka');
+    // E-shop bez adresy skladu: zaplacená je K objednání u dodavatele (rozhodnutí 16. 12. 2026).
+    assert.equal(stav.sklad_stav, 'k_objednani');
   });
 
   test('zrušené párování: bez jiné platby zálohovka zase nezaplacená a faktura sama nevznikne', async () => {

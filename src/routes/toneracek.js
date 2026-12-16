@@ -25,6 +25,8 @@ import { retezKObjednavce } from '../navazane-doklady.js';
 import { vidiEshop, vRozsahu, eshopyVRozsahu } from '../rozsah-eshopu.js';
 import { DRUHY_NAKUPU, smiNakup, nakupyKObjednavce } from '../nakupni-doklady.js';
 import { CHYBY_OBJEDNANI, DUVODY_VYNECHANI, objednatUDodavatele, uzObjednane } from '../objednat-u-dodavatele.js';
+import { chybejiciKObjednavce } from '../dodavka-nakupu.js';
+import * as stavSkladu from '../stav-skladu.js';
 import { odhlasitAdresu, odhlasitTokenem, stavTokenu } from '../rozesilky.js';
 
 const PRAZSKY_CAS = new Intl.DateTimeFormat('cs-CZ', {
@@ -53,8 +55,8 @@ function sledovaniZasilky(order, { maFakturu, zNabidky = false, now = new Date()
   };
 }
 
-/** Hodnoty sloupce „Sklad" v seznamu objednávek – filtr bere jen tyhle. */
-const SKLAD_STAVY = ['odeslano', 'ceka', 'blokovano', 'neplati'];
+/** Hodnoty sloupce „Sklad" v seznamu objednávek – filtr bere jen tyhle (src/stav-skladu.js). */
+const SKLAD_STAVY = stavSkladu.STAVY_SKLADU;
 
 const ORDER_STATUSES = ['Přijata', 'Vyřízena', 'Stornována'];
 
@@ -1004,14 +1006,18 @@ export default async function toneracekRoutes(fastify) {
     const skladCounts = {};
     for (const r of poSkladu.filter(vVyberu)) skladCounts[r.sklad_stav] = (skladCounts[r.sklad_stav] ?? 0) + r.n;
 
-    // Dlaždice: počet objednávek, dnešní a čekající na sklad po e-shopech.
+    // Dlaždice: počet objednávek, dnešní a stavy skladu s čipem po e-shopech
+    // (k objednání, objednáno, připraveno, čeká na sklad, nešlo do skladu).
     const vRozsahuRadek = (r) => vidiEshop(request.user, r.shop_id);
-    const souhrnEshopu = (id) => ({
-      celkem: poStavu.filter(r => vRozsahuRadek(r) && (id == null || r.shop_id === id)).reduce((s, r) => s + r.n, 0),
-      dnes: poStavu.filter(r => vRozsahuRadek(r) && (id == null || r.shop_id === id)).reduce((s, r) => s + r.dnes, 0),
-      ceka: poSkladu.filter(r => vRozsahuRadek(r) && (id == null || r.shop_id === id) && r.sklad_stav === 'ceka').reduce((s, r) => s + r.n, 0),
-      blokovano: poSkladu.filter(r => vRozsahuRadek(r) && (id == null || r.shop_id === id) && r.sklad_stav === 'blokovano').reduce((s, r) => s + r.n, 0),
-    });
+    const souhrnEshopu = (id) => {
+      const jeho = (r) => vRozsahuRadek(r) && (id == null || r.shop_id === id);
+      return {
+        celkem: poStavu.filter(jeho).reduce((s, r) => s + r.n, 0),
+        dnes: poStavu.filter(jeho).reduce((s, r) => s + r.dnes, 0),
+        ...Object.fromEntries(stavSkladu.STAVY_S_CIPEM.map(stav => [stav,
+          poSkladu.filter(r => jeho(r) && r.sklad_stav === stav).reduce((s, r) => s + r.n, 0)])),
+      };
+    };
     const souhrny = { celkem: souhrnEshopu(null), ...Object.fromEntries(eshopy.map(e => [e.id, souhrnEshopu(e.id)])) };
 
     // Výsledek ručního běhu se čte z databáze, ne z query parametru – takhle
@@ -1057,7 +1063,7 @@ export default async function toneracekRoutes(fastify) {
       user: request.user, orders, total: count, shop: shop ? sVzhledem(shop) : null, eshopy, nadpis,
       eshopPodleId, souhrny,
       eshopQs: eshopParam(shop), strany,
-      q, statusFilter, skladFilter, statusCounts, ORDER_STATUSES, skladCounts,
+      q, statusFilter, skladFilter, statusCounts, ORDER_STATUSES, skladCounts, stavSkladu,
       duvody: DUVODY_POZASTAVENI,
       expedice, preskoceno, error: request.query.error || null, normalizujCisloZasilky,
       uDodavatele, objednano, vynechano, chybyObjednani,
@@ -1113,8 +1119,10 @@ export default async function toneracekRoutes(fastify) {
             LEFT JOIN nakupni_doklady n ON n.warehouse_dispatch_id = d.id
            WHERE d.id = ${parseInt(request.query.expedice, 10) || 0} AND d.order_id = ${order.id}`
       : [];
-    // Vydané objednávky zboží, které objednávku pokrývají (řádek Sklad).
+    // Vydané objednávky zboží, které objednávku pokrývají (řádky Sklad a U dodavatele).
     const nakupy       = await nakupyKObjednavce(sql, request.user, order.id);
+    // Kusy, které při Dorazilo chyběly (stav Připraveno k odeslání, src/stav-skladu.js).
+    const chybejici    = order.sklad_stav === 'naskladneno' ? await chybejiciKObjednavce(sql, order.id) : [];
     // Řetěz poptávka → nabídka → objednávka → zálohová → faktura (karta
     // Navázané doklady, src/navazane-doklady.js), jen u objednávky, na kterou
     // ukazuje nabídka nebo poptávka. Poptávku mimo rozsah ukáže jen druhem
@@ -1144,6 +1152,8 @@ export default async function toneracekRoutes(fastify) {
       sentBy: sentBy ? `${sentBy.first_name} ${sentBy.last_name}`.trim() : null,
       rucneOdeslano: Boolean(order.warehouse_sent_by) || beh?.kind === 'rucni',
       expedice: expedice || null, kadence: kadenceProUi(shop), nakupy,
+      // Řádek Sklad (src/stav-skladu.js): odkaz na Dorazilo jen s právem obchod.sklad.
+      stavSkladu, chybejici, smiSklad: request.user.can('obchod.sklad'),
       cestaObjednavekZbozi: smiNakup(request.user, 'vydana_objednavka') ? DRUHY_NAKUPU.vydana_objednavka.cesta : null,
       sledovani: sledovaniZasilky(order, { maFakturu: Boolean(invoice), zNabidky: Boolean(zNabidky) }),
       zNabidky: zNabidky || null,

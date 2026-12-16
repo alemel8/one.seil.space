@@ -1623,6 +1623,8 @@ a.strankovani-cislo:hover { background: var(--gray-100); border-color: var(--gra
 .eshop-dlazdice-znacka.ton-ok { color: var(--ton-ok-text); font-weight: 600; }
 .eshop-dlazdice-znacka.ton-varovani { color: var(--ton-varovani-text); font-weight: 600; }
 .eshop-dlazdice-znacka.ton-chyba { color: var(--ton-chyba-text); font-weight: 600; }
+/* Objednáno do skladu: čeká na zboží od dodavatele (src/stav-skladu.js). */
+.eshop-dlazdice-znacka.ton-info { color: var(--ton-info-text); font-weight: 600; }
 
 /* ── Tabulky přehledů: logo v prvním sloupci ──────────────── */
 .data-table .sloupec-logo { width: 1%; padding-right: 0; }

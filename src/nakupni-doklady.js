@@ -127,6 +127,12 @@ export const DRUHY_NAKUPU = Object.freeze({
   }),
 });
 
+/**
+ * Otevřená vydaná objednávka zboží: záložka Otevřené a stav skladu přijaté
+ * objednávky „Objednáno do skladu“ (objednanoDoSkladuSql v src/expedice.js).
+ */
+export const STAVY_OTEVRENE_VO = Object.freeze(['rozpracovana', 'objednana']);
+
 /** Měny, které jde vybrat (v databázi jen tvar tří písmen). */
 export const MENY = Object.freeze(['CZK', 'EUR', 'USD']);
 
@@ -350,7 +356,7 @@ export function hledaniNakupu(sql, vzor) {
 function podminkaZalozky(sql, druh, zalozka) {
   switch (zalozka) {
     case 'otevrene':    return druh === 'vydana_objednavka'
-      ? sql`d.stav IN ('rozpracovana', 'objednana')`
+      ? sql`d.stav = ANY(${STAVY_OTEVRENE_VO}::text[])`
       : sql`d.stav IN ('rozpracovana', 'odeslana')`;
     case 'dodane':      return sql`d.stav = 'dodana'`;
     case 'zodpovezene': return sql`d.stav = 'zodpovezena'`;
@@ -726,14 +732,36 @@ export async function objednavkyKNakupu(sql, user, dokladId) {
 
 /**
  * Vydané objednávky zboží k přijaté objednávce e-shopu (detail objednávky,
- * řádek Sklad). Odkaz jen s právem na objednávky zboží.
+ * řádky Sklad a U dodavatele). Odkaz jen s právem na objednávky zboží.
+ *
+ * Pro stav skladu (popisSkladuDetail v src/stav-skladu.js) navíc: `stav`
+ * vydané objednávky, `otevrena` (STAVY_OTEVRENE_VO), `dorazilo` = k ní už
+ * je příjemka (Dorazilo nebo příjem s touto objednávkou), `fakturaId`
+ * a `fakturaCislo` = přiřazená přijatá faktura, přednostně nejstarší, ke
+ * které dodávku zatím nikdo nepotvrdil, jinak první přiřazená, bez faktury
+ * null; `cekaNaDorazilo` = k té faktuře příjemka této objednávky ještě není.
+ * Číslo faktury vidí i člověk bez práva na přijaté faktury (jako karta na
+ * detailu vydané objednávky), odkaz na Dorazilo hlídá šablona.
  */
 export async function nakupyKObjednavce(sql, user, orderId) {
   const radky = await sql`
-    SELECT d.id, d.cislo, d.stav, f.name AS firma
+    SELECT d.id, d.cislo, d.stav, f.name AS firma,
+           EXISTS (SELECT 1 FROM sklad_doklady sd WHERE sd.druh = 'prijem' AND sd.nakupni_doklad_id = d.id) AS dorazilo,
+           fa.id AS faktura_id, fa.number AS faktura_number, fa.internal_number AS faktura_internal_number,
+           fa.supplier_number AS faktura_supplier_number, fa.ceka AS faktura_ceka
       FROM nakupni_doklady_objednavky v
       JOIN nakupni_doklady d ON d.id = v.doklad_id AND d.druh = 'vydana_objednavka'
       LEFT JOIN crm_companies f ON f.id = d.crm_company_id
+      LEFT JOIN LATERAL (
+        SELECT i.id, i.number, i.internal_number, i.supplier_number,
+               NOT EXISTS (SELECT 1 FROM sklad_doklady sd
+                            WHERE sd.druh = 'prijem' AND sd.nakupni_doklad_id = d.id AND sd.faktura_id = i.id) AS ceka
+          FROM nakupni_doklady_faktury x
+          JOIN accounting_invoices i ON i.id = x.invoice_id
+         WHERE x.doklad_id = d.id
+         ORDER BY ceka DESC, x.created_at, i.id
+         LIMIT 1
+      ) fa ON TRUE
      WHERE v.order_id = ${String(orderId)}
      ORDER BY d.created_at, d.id`;
   const cfg = konfiguraceNakupu('vydana_objednavka');
@@ -741,6 +769,12 @@ export async function nakupyKObjednavce(sql, user, orderId) {
   return radky.map(d => ({
     cislo: d.cislo, firma: d.firma, stavText: popisStavuNakupu('vydana_objednavka', d.stav), ton: tonStavu(d.stav, 'nakup'),
     url: vidi ? `${cfg.cesta}/${encodeURIComponent(d.id)}` : null,
+    stav: d.stav, otevrena: STAVY_OTEVRENE_VO.includes(d.stav), dorazilo: d.dorazilo,
+    fakturaId: d.faktura_id ?? null,
+    fakturaCislo: d.faktura_id
+      ? cisloPrijateFaktury({ internal_number: d.faktura_internal_number, number: d.faktura_number, supplier_number: d.faktura_supplier_number })
+      : null,
+    cekaNaDorazilo: Boolean(d.faktura_id) && d.faktura_ceka === true,
   }));
 }
 

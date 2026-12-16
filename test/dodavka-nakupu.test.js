@@ -15,7 +15,8 @@ import { lokalniDatabaze, PRESKOCIT, serverBezi, prihlas, pozadavky } from './po
 import { verejna } from './pomocnici/verejne.js';
 import * as S from '../src/sklad.js';
 import * as D from '../src/dodavka-nakupu.js';
-import { zalozObjednavkuDodavateli } from '../src/nakupni-doklady.js';
+import { zalozObjednavkuDodavateli, nakupyKObjednavce } from '../src/nakupni-doklady.js';
+import { objednavkySeStavemSkladu } from '../src/expedice.js';
 import { prepocitejRozpad } from '../src/rozpad-nakupu.js';
 import { kusySkladu } from '../src/sortiment-sklad.js';
 import { objednatUDodavatele } from '../src/objednat-u-dodavatele.js';
@@ -211,10 +212,27 @@ describe('dodávka: proti databázi', { skip: PRESKOCIT }, () => {
     const f1 = await prijata([v]);
     const f2 = await prijata([v]);
 
+    // Detail přijaté objednávky (stav skladu v src/expedice.js, výzva k Dorazilo
+    // v src/stav-skladu.js) nad skutečnou dodávkou: e-shop testu je bez skladu,
+    // zaplacená A čeká na zboží, dokud VO není Dodaná; výzva patří faktuře,
+    // ke které tahle VO ještě nemá příjemku.
+    await sql`UPDATE shops SET warehouse_dispatch_since = '2026-01-01' WHERE id = ${shop}`;
+    const zaloha = `TEST-DD-Z-${r}-${++n}`;
+    await sql`INSERT INTO accounting_invoices (id, type, status, order_id, shop_id) VALUES (${zaloha}, 'proforma', 'Zaplacena', ${a.id}, ${shop})`;
+    uklid.faktury.push(zaloha);
+    const stavSkladuA = async () => (await sql`
+      SELECT x.sklad_stav FROM (${objednavkySeStavemSkladu(sql, { id: shop, warehouse_dispatch_since: '2026-01-01' }, sql`WHERE o.id = ${a.id}`)}) x`)[0].sklad_stav;
+    const vyzvaA = async () => (await nakupyKObjednavce(sql, { is_admin: true, access: {} }, a.id))
+      .map((x) => [x.stav, x.otevrena, x.dorazilo, x.fakturaId, x.cekaNaDorazilo]);
+    assert.equal(await stavSkladuA(), 'objednano');
+    assert.deepEqual(await vyzvaA(), [['objednana', true, false, f1, true]], 'nejstarší faktura bez příjemky');
+
     const prvni = await potvrd(f1, { [v.id]: { [`${RR}2`]: 5 } });
     assert.deepEqual(prvni.vysledky.map((x) => [x.prijato, x.vydano, x.dodana]), [[5, 5, false]]);
     assert.deepEqual([await vydanoObjednavce(a.id), await vydanoObjednavce(b.id)], [[{ karta: k.id, n: 4 }], [{ karta: k.id, n: 1 }]]);
     assert.equal(await stavVo(v.id), 'objednana');
+    assert.equal(await stavSkladuA(), 'objednano', 'VO po části dodávky zůstává otevřená');
+    assert.deepEqual(await vyzvaA(), [['objednana', true, true, f2, true]], 'první faktura potvrzená, výzva přejde na druhou');
     const [r2] = (await D.podkladyDodavky(sql, f2)).objednavky[0].radky;
     assert.deepEqual([r2.prijato, r2.zbyva, r2.predvyplneno], [5, 5, 5]);
     await assert.rejects(potvrd(f2, { [v.id]: { [`${RR}2`]: 6 } }), chybaKod('pocet'));
@@ -223,6 +241,8 @@ describe('dodávka: proti databázi', { skip: PRESKOCIT }, () => {
     assert.deepEqual(druha.vysledky.map((x) => [x.prijato, x.vydano, x.doSkladu, x.dodana]), [[5, 1, 4, true]]);
     assert.equal(await naSklade(k.id), 4);
     assert.equal(await stavVo(v.id), 'dodana');
+    assert.equal(await stavSkladuA(), 'naskladneno', 'po dodávce připraveno k odeslání');
+    assert.deepEqual(await vyzvaA(), [['dodana', false, true, f1, false]], 'obě faktury mají příjemku, nic nečeká');
 
     // Objednávka D bez VO: kryje ji sklad, výdejka vydá 3.
     const d = await objednavka(shop, [[k.sku, 3, `${RR}2`]]);
@@ -258,6 +278,10 @@ describe('dodávka: proti databázi', { skip: PRESKOCIT }, () => {
     assert.equal(p.order_id, d.id);
     assert.match(p.text, new RegExp(`Chybí: #${d.order_number} 1 ks ${RR}4`));
     assert.equal(await naSklade(k2.id), 0);
+    // Řádek Sklad na detailu objednávky (popisSkladuDetail v src/stav-skladu.js)
+    // čte chybějící kusy z téhož problému: D jeden kus, C nic.
+    assert.deepEqual(await D.chybejiciKObjednavce(sql, d.id), [{ kod: `${RR}4`, kusu: 1, vo: v2.cislo }]);
+    assert.deepEqual(await D.chybejiciKObjednavce(sql, c.id), []);
 
     // Výdejka D: chybějící kus už rozpad nekryje, vydá se ze skladu (stav jde do minusu a ukáže problém).
     const fvd = await vydana(d.id, shop);

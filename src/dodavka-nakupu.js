@@ -157,6 +157,28 @@ export async function podkladyDodavky(db, fakturaId) {
   return { faktura: { ...faktura, cislo: cisloPrijateFaktury(faktura) }, objednavky, rucniPrijemky: rucni };
 }
 
+/**
+ * Kusy, které objednávce chyběly, když majitel v Dorazilo uzavřel její
+ * vydanou objednávku bez části zboží (problém `dodavka-chybi`, předmět
+ * `vo:<id>`, `detail.chybi` [{ orderId, cislo, kod, kusu }], viz
+ * potvrdDodavku). Jen otevřené problémy vydaných objednávek, na které je
+ * objednávka pořád navázaná; problém se uzavírá jen ručně (Obchod → Sklad →
+ * Problémy → Vyřešeno). Vrací [{ kod, kusu, vo }] pro řádek Sklad na detailu
+ * objednávky (popisSkladuDetail v src/stav-skladu.js).
+ */
+export async function chybejiciKObjednavce(db, orderId) {
+  const id = String(orderId);
+  const radky = await db`
+    SELECT p.detail
+      FROM obchod_problemy p
+     WHERE p.druh = 'dodavka-chybi' AND p.vyresen_at IS NULL
+       AND p.predmet IN (SELECT 'vo:' || v.doklad_id FROM nakupni_doklady_objednavky v WHERE v.order_id = ${id})
+     ORDER BY p.vznikl_at, p.id`;
+  return radky.flatMap((r) => (Array.isArray(r.detail?.chybi) ? r.detail.chybi : [])
+    .filter((c) => String(c?.orderId ?? '') === id && Number(c.kusu) > 0)
+    .map((c) => ({ kod: String(c.kod ?? ''), kusu: Number(c.kusu), vo: String(r.detail?.vo ?? '') })));
+}
+
 // ── Potvrzení ──────────────────────────────────────────────────
 
 /**

@@ -1266,6 +1266,8 @@ Na to navazuje:
 - **Expedice** pošle převod z nabídky do skladu až se `zaplaceno_at`
   (`podminka` v `src/expedice.js`), nedoplacenou objednávku sloupec Sklad
   ukáže jako nezaplacenou. Marketing ji za zaplacenou počítá dál, peníze přišly.
+  U e-shopu bez skladu (Dílna) je zaplacená objednávka K objednání
+  u dodavatele, ne Čeká na sklad (*Stav skladu po objednání* v sekci Nákup).
   Objednávka z nabídky bez řádku zboží (jen `PRACE` a `DOPRAVA`) do skladu
   nejde vůbec, Vyřízenou ji označí obsluha. Seznam i detail objednávky to
   ve sloupci Sklad řeknou („Bez zboží“, ne „Nezaplaceno“); podmínku sdílí
@@ -1766,6 +1768,44 @@ mezitím nikdo neobjednal (jinak chyba „souběh“ a nic nevznikne). Seznam
 ukazuje ve sloupci Sklad číslo vydané objednávky (`data-u-dodavatele`)
 a zaškrtnutí podle `data-objednat` počítá jen objednávky, které jde objednat.
 
+**Stav skladu po objednání** (rozhodnutí majitele 16. 12. 2026, bez migrace):
+Dílna Vlněnka už nic do skladu neposílá. Vydanou objednávku pošle dodavateli
+ručně a po přijaté faktuře v Dorazilo zkontroluje, že dorazily všechny
+položky. Sloupec Sklad (`sklad_stav`, `stavZPodminky` v `src/expedice.js`) to
+odvozuje z vazeb `nakupni_doklady_objednavky`; do `warehouse_sent_at` ani
+`warehouse_hold_reason` se kvůli tomu nic nezapisuje. E-shop bez skladu je
+e-shop s vypnutým přepínačem *Objednávka u dodavatele* a bez adresy skladu
+(`bezSkladuSql`: Dílna Vlněnka, Osami, ISVANA), odesílá zákazníkům sám
+a nikdy nemá Čeká na sklad ani Nešlo do skladu. Stavy navíc:
+
+- **K objednání u dodavatele** (`k_objednani`): e-shop bez skladu, objednávka
+  je zaplacená a není v otevřené ani dodané vydané objednávce (zrušená ji
+  uvolní). Detail radí akci Objednat u dodavatele v seznamu.
+- **Objednáno do skladu** (`objednano`): e-shop s vypnutým přepínačem
+  (i s adresou skladu) a zaplacená objednávka v otevřené vydané objednávce
+  zboží, Rozpracované nebo Objednané (`STAVY_OTEVRENE_VO`
+  v `src/nakupni-doklady.js`, `objednanoDoSkladuSql`). Expedice ji do skladu
+  nepošle (`podminkaKExpedici`), ani tlačítkem, ani hromadně. Detail vypíše
+  čísla a stavy otevřených vydaných objednávek; když má některá přiřazenou
+  přijatou fakturu bez své příjemky (`nakupyKObjednavce`: `fakturaId`,
+  `cekaNaDorazilo`), řádek U dodavatele vyzve k potvrzení dodávky a s právem
+  `obchod.sklad` přidá odkaz 📦 Dorazilo (`/obchod/sklad/dodavka?faktura=…`).
+- **Připraveno k odeslání** (`naskladneno`): e-shop bez skladu, vydaná
+  objednávka je Dodaná. Detail vypíše kusy, které při dodávce chyběly
+  (otevřený problém `dodavka-chybi`, `chybejiciKObjednavce`
+  v `src/dodavka-nakupu.js`).
+- **Vyřízeno** (`vyrizeno`): e-shop bez skladu, objednávka je Vyřízená.
+
+Pořadí: odesláno do skladu, vyřízeno, objednáno, připraveno, k objednání,
+nešlo do skladu, čeká na sklad, jinak do skladu nejde. Objednávka v otevřené
+i dodané vydané objednávce je tedy Objednáno do skladu. U e-shopu s adresou
+skladu a vypnutým přepínačem vrátí Dodaná objednávku do Čeká na sklad
+a expedice ji pošle. Toneráček (přepínač zapnutý, vydaná objednávka vzniká
+až z odeslané expedice) má stavy beze změny. Čipy nad seznamem, volby filtru
+Sklad a značky dlaždic e-shopů ukazují K objednání, Objednáno do skladu,
+Připraveno k odeslání, Čeká na sklad a Nešlo do skladu. Ikony, barvy a texty
+seznamu i detailu má čistý modul `src/stav-skladu.js`.
+
 **Přijaté faktury k objednávkám** (migrace 083, rozhodnutí majitele 13. 12.
 2026): přijaté faktury nemají položky, jen hlavičku a PDF. Přiřazením
 k vydané objednávce zboží je faktura dostane. Vazba je M:N
@@ -2021,6 +2061,16 @@ skladu je u běhu tlačítko **Založit** (právo `ucetnictvi.vydane-objednavky-
 Automatické opakování není schválně: smazaná objednávka by se jinak sama vrátila.
 Banner expedice v Přijatých objednávkách i na detailu objednávky ukazuje číslo
 vydané objednávky, nebo odkaz na Nastavení, když nevznikla.
+
+**Objednávky, které čekají na zboží** (rozhodnutí majitele 16. 12. 2026).
+E-shop s vypnutým přepínačem *Objednávka u dodavatele* objednává zboží sám
+vydanou objednávkou (Objednat u dodavatele). Objednávka v otevřené vydané
+objednávce zboží (Rozpracovaná, Objednaná) proto do skladu nejde, zboží ještě
+nedorazilo (`podminkaKExpedici` v `src/expedice.js`): automat ji vynechá,
+tlačítko na detailu skončí hláškou `sklad-nelze` a hromadné odeslání ji
+přeskočí. Po Dorazilo (vydaná objednávka Dodaná) se vrátí do Čeká na sklad.
+E-shop bez adresy skladu odesílá zákazníkům sám, expedice se ho netýká
+(stavy v sekci Nákup, *Stav skladu po objednání*). Toneráček se nemění.
 
 ### Balík Zásilkovny po zaplacení
 
@@ -3700,7 +3750,9 @@ pražského času, advisory lock 52 003 na e-shop a adresu. Pravidla viz
 ### Expedice do skladu (`src/expedice.js`)
 Tiká každých 5 minut (poprvé 20 s po startu). V den expedice e-shopu od jeho
 nastaveného času (pražského) založí jeden běh na e-shop s vyplněnou adresou skladu, dožádá chybějící
-balíky u e-shopu, stáhne štítky z Packety a odešle jeden e-mail. Po přechodné
+balíky u e-shopu, stáhne štítky z Packety a odešle jeden e-mail. Objednávku,
+která u e-shopu s vypnutým přepínačem *Objednávka u dodavatele* čeká v otevřené
+vydané objednávce na zboží, nevezme. Po přechodné
 chybě opakuje s lineárním odstupem (10, 20, 30… minut, nejvýš šestkrát), pak
 si řekne o obsluhu pushem a tlačítkem „Odeslat expedici teď". Pražský čas
 počítá přes `Intl` – kontejner nemá nastavené `TZ`.

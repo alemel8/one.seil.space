@@ -211,19 +211,21 @@ describe('odpis skladu po zaplacení', { skip: PRESKOCIT }, () => {
   test('expedice: objednávka z nabídky bez zboží do skladu nejde, se zbožím ano, běžná objednávka beze změny', async () => {
     const stav = async (orderId) => (await sql`
       SELECT * FROM (${objednavkySeStavemSkladu(sql, zap, sql`WHERE o.id = ${orderId}`)}) x`)[0].sklad_stav;
+    // E-shop testu nemá adresu skladu, odesílá sám (rozhodnutí 16. 12. 2026): zaplacené
+    // zboží je K objednání u dodavatele, místo Čeká na sklad u e-shopu se skladem.
     const sZbozim = await zakazka(zap, { platba: 'Dobírka', zaplaceno: false });
-    assert.equal(await stav(sZbozim.orderId), 'ceka');
+    assert.equal(await stav(sZbozim.orderId), 'k_objednani');
     const bezZbozi = await zakazka(zap, { platba: 'Dobírka', zaplaceno: false, polozky: [['PRACE', 1, 2500], ['DOPRAVA', 1, 89]] });
     assert.equal(await stav(bezZbozi.orderId), 'neplati', 'sklad nemá co balit');
     const bezSku = await zakazka(zap, { platba: 'Dobírka', zaplaceno: false, polozky: [['', 1, 4500], ['DOPRAVA', 1, 89]] });
-    assert.equal(await stav(bezSku.orderId), 'ceka', 'řádek bez SKU se počítá jako zboží');
+    assert.equal(await stav(bezSku.orderId), 'k_objednani', 'řádek bez SKU se počítá jako zboží');
 
     const bezna = `odpb${r}`;
     uklid.orders.push(bezna);
     await sql`INSERT INTO shop_orders (id, shop_id, order_number, status, payment_method, email, total_price)
               VALUES (${bezna}, ${zap.id}, ${bezna}, 'Přijata', 'Dobírka', ${email('bezna')}, 89)`;
     await sql`INSERT INTO shop_order_items (order_id, sku, name, quantity, price) VALUES (${bezna}, 'DOPRAVA', 'Doprava', 1, 89)`;
-    assert.equal(await stav(bezna), 'ceka', 'objednávka mimo nabídky se nemění');
+    assert.equal(await stav(bezna), 'k_objednani', 'objednávka mimo nabídky se nemění');
 
     // Příznak bez_zbozi pro sloupec Sklad (seznam i detail): seznam objednávek
     // jinak u zakázky jen s prací psal „Nezaplaceno – do skladu nejde“.

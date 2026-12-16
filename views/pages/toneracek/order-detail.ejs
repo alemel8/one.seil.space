@@ -19,32 +19,12 @@
   // ke kterému žádný doklad neexistuje.
   const cisloFaktury = invoice ? invoice.number : order.invoice_number;
 
-  // ── Sklad ──
-  const SKLAD_SVG = {
-    odeslano:  '<circle cx="12" cy="12" r="10"/><polyline points="16 10 11 15 8 12"/>',
-    ceka:      '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
-    blokovano: '<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
-  };
-  const SKLAD_BARVA = { odeslano: 'var(--ton-ok-text)', ceka: 'var(--ton-varovani-text)', blokovano: 'var(--ton-chyba-text)' };
-
-  let skladText;
-  if (order.sklad_stav === 'odeslano') {
-    skladText = 'Odesláno do skladu ' + new Date(order.warehouse_sent_at).toLocaleString('cs-CZ')
-      + (order.warehouse_dispatch_id && !rucneOdeslano ? ' automatickou expedicí' : (sentBy ? ' ručně – ' + sentBy : ' ručně'));
-  } else if (order.sklad_stav === 'blokovano') {
-    skladText = 'Nešlo do skladu: ' + (duvody[order.warehouse_hold_reason] || order.warehouse_hold_reason);
-  } else if (order.sklad_stav === 'ceka') {
-    // Bez e-mailu skladu expedice není: balík podá automat po zaplacení nebo ikona v záhlaví.
-    skladText = (kadence.pristi ? 'Čeká na příští expedici (' + kadence.pristi + ')' : 'Čeká na ruční odeslání – automat neposílá')
-      + (order.tracking_number || !shop.warehouse_email ? '' : ' – zásilka se podá až při expedici');
-  } else if (order.status === 'Stornována') {
-    skladText = 'Stornováno – do skladu nejde';
-  } else if (locals.bezZbozi) {
-    skladText = 'Bez zboží (jen práce nebo doprava) – do skladu nejde'
-      + (order.status === 'Vyřízena' ? '' : ', Vyřízenou ji označte ručně');
-  } else {
-    skladText = 'Nezaplaceno – do skladu nejde';
-  }
+  // ── Sklad ── stav, text, ikona, výzva k Dorazilo a chybějící kusy
+  // (src/stav-skladu.js, sdílí ho seznam objednávek).
+  const sklad = stavSkladu.popisSkladuDetail(order, {
+    nakupy, chybejici: locals.chybejici || [], smiSklad: Boolean(locals.smiSklad), kadence, duvody,
+    sentBy, rucneOdeslano, bezZbozi: Boolean(locals.bezZbozi),
+  });
 
   // ── Balík (ikona v záhlaví, stavBalikuProDetail v src/balik-po-zaplaceni.js) ──
   const casBaliku = (d) => new Date(d).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -161,7 +141,7 @@
 </div>
 <% } else if (error === 'sklad-nelze') { %>
 <div class="hlaska hlaska-chyba">
-  Objednávku nejde odeslat do skladu – už tam je, nebo není zaplacená.
+  Objednávku nejde odeslat do skladu – už tam je, není zaplacená, nebo čeká na zboží od dodavatele.
 </div>
 <% } %>
 
@@ -315,19 +295,21 @@
           <% } %>
 
           <dt style="color:var(--text-muted);">Sklad</dt>
-          <dd style="margin:0;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-            <span style="display:inline-flex;align-items:center;gap:6px;color:<%= SKLAD_BARVA[order.sklad_stav] || 'var(--text-muted)' %>;">
-              <% if (SKLAD_SVG[order.sklad_stav]) { %>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><%- SKLAD_SVG[order.sklad_stav] %></svg>
-              <% } %>
-              <%= skladText %>
+          <dd style="margin:0;display:flex;align-items:center;gap:10px;flex-wrap:wrap;" data-sklad-stav="<%= sklad.stav %>">
+            <span style="display:inline-flex;align-items:center;gap:6px;color:<%= sklad.barva %>;">
+              <%- sklad.svg %>
+              <%= sklad.text %>
             </span>
+            <% if (sklad.upozorneni) { %>
+              <%# Dorazilo uzavřelo vydanou objednávku bez části zboží (problém dodavka-chybi). %>
+              <span style="flex-basis:100%;color:var(--ton-varovani-text);" data-sklad-chybi>⚠ <%= sklad.upozorneni %></span>
+            <% } %>
             <% if (order.warehouse_sent_at) { %>
               <form method="post" action="/ucetnictvi/objednavky/<%= order.id %>/sklad" style="display:inline;" data-potvrdit="Objednávka se znovu zařadí do příští expedice. Pokračovat?">
                 <input type="hidden" name="akce" value="zrusit">
                 <button type="submit" class="btn btn-ghost btn-sm">Zrušit označení</button>
               </form>
-            <% } else if (order.sklad_stav === 'ceka' || order.sklad_stav === 'blokovano') { %>
+            <% } else if (sklad.odeslat) { %>
               <%# Jen to, co by šlo i ráno: nezaplacenou objednávku skladu nepošle ani tlačítko. %>
               <form method="post" action="/ucetnictvi/objednavky/<%= order.id %>/expedice" style="display:inline;"
                     data-potvrdit="Odešle skladu hned e-mail s touto objednávkou a štítkem Zásilkovny. Pokračovat?"
@@ -342,10 +324,17 @@
             <% } %>
           </dd>
           <% if (nakupy.length) { %>
-          <%# Vydané objednávky zboží, které objednávku pokrývají (expedice do skladu u Toneráčku, migrace 082). %>
+          <%# Vydané objednávky zboží, které objednávku pokrývají (expedice do skladu u Toneráčku, migrace 082,
+              Objednat u dodavatele). Výzva k potvrzení dodávky až za odkazy. %>
           <dt style="color:var(--text-muted);">U dodavatele</dt>
           <dd style="margin:0;" data-nakupy-objednavky>
             <% nakupy.forEach((n, i) => { %><%= i ? ', ' : '' %><% if (n.url) { %><a href="<%= n.url %>"><%= n.cislo %></a><% } else { %><%= n.cislo %><% } %><span style="color:var(--text-muted);"><%= n.firma ? ' · ' + n.firma : '' %> · <%= n.stavText %></span><% }) %>
+            <% if (sklad.vyzva) { %>
+            <div style="margin-top:8px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;" data-vyzva-dorazilo>
+              <span style="color:var(--ton-info-text);"><%= sklad.vyzva.text %></span>
+              <% if (sklad.vyzva.odkaz) { %><a href="<%= sklad.vyzva.odkaz %>" class="btn btn-outline btn-sm" data-dorazilo><%= sklad.vyzva.popisek %></a><% } %>
+            </div>
+            <% } %>
           </dd>
           <% } %>
         </dl>
