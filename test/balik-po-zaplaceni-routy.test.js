@@ -4,7 +4,10 @@
 // Balík po zaplacení převodem v Nastavení → Eshopy → Expedice a PATCH čísla
 // zásilky z /api/eshop (odpověď beze změny, přepis se jen zaloguje). Po
 // nejistém výsledku vyřízení (POST …/stav) web nevolá a hláška řekne proč,
-// detail i seznam ukážou důvod zadržení expedice. Zrušené párování pohybu
+// detail i seznam ukážou důvod zadržení expedice. Rada po nejistém výsledku
+// je všude stejná, i u vyřízené nebo vyfakturované objednávky: když zásilka
+// nevznikla, podat balík ikonou, když vznikla, zrušit ji v Zásilkovně a pak
+// podat balík ikonou (radaPoNejistem v src/expedice.js). Zrušené párování pohybu
 // vrací zálohovku objednávky na Nezaplacena, takže ji automat po zaplacení
 // nevezme (rozhodnutí majitele 16. 12. 2026).
 //
@@ -45,6 +48,14 @@ const NEJISTA = 'Balík se nepodařilo podat, podrobnosti jsou v alertu administ
 const doslova = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** Pořadí nejistého pokusu ve formuláři ikony (skryté pole nejisty_pokus), '' když tam není. */
 const nejistyPokus = (html) => html.match(/<input type="hidden" name="nejisty_pokus" value="(\d+)">/)?.[1] ?? '';
+/** Řádek Balík po nejistém výsledku doslova, pro každý stav objednávky stejný. */
+const RADEK_PO_NEJISTEM = 'Web e-shopu balík nepotvrdil a zásilka mohla v Zásilkovně vzniknout: automat, vyřízení ani ranní expedice balík samy znovu nepodají. '
+  + 'Zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte balík ikonou vpravo nahoře; když vznikla, zrušte ji v Zásilkovně a pak podejte balík ikonou.';
+/** Konec okna ikony po nejistém výsledku doslova (za „… skončil chybou: …“). */
+const OKNO_PO_NEJISTEM = 'Zásilka mohla v Zásilkovně vzniknout: automat, vyřízení ani ranní expedice balík samy znovu nepodají. '
+  + 'Zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte balík; když vznikla, zrušte ji v Zásilkovně a pak podejte balík.';
+/** Úryvky staré rady (odeslat ze Zásilkovny, vyřídit, slib e-mailu), které po nejistém výsledku na stránce být nesmí. */
+const STARA_RADA = ['odešlete', 'vyřiďte', 'nový nezakládejte', 'e-mail s fakturou odejde', 'e-mail nepošle'];
 
 describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
   const r = crypto.randomBytes(4).toString('hex');
@@ -237,10 +248,11 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
     const z = await zaznam(o);
     assert.deepEqual([z.kod, z.chyba], ['nejiste', NEJISTA]);
     const t = await (await spravce.get(res.headers.get('location'))).text();
-    assert.match(t, new RegExp(`data-balik-hlaska>\\s*⚠ ${doslova(`Web e-shopu balík nepotvrdil: ${NEJISTA}. Zásilka mohla v Zásilkovně vzniknout: automat, vyřízení ani ranní expedice balík samy znovu nepodají. Zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte ji ikonou znovu; když vznikla, odešlete ji ze Zásilkovny a objednávku vyřiďte (e-mail s fakturou odejde bez čísla zásilky).`)}`));
-    assert.match(t, new RegExp(`data-balik-stav="podat">\\s*${doslova('Web e-shopu balík nepotvrdil a zásilka mohla v Zásilkovně vzniknout: automat, vyřízení ani ranní expedice balík samy znovu nepodají. Zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte ji ikonou vpravo nahoře; když vznikla, odešlete ji ze Zásilkovny a objednávku vyřiďte (e-mail s fakturou odejde bez čísla zásilky).')}`));
+    assert.match(t, new RegExp(`data-balik-hlaska>\\s*⚠ ${doslova(`Web e-shopu balík nepotvrdil: ${NEJISTA}. Zásilka mohla v Zásilkovně vzniknout: automat, vyřízení ani ranní expedice balík samy znovu nepodají. Zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte balík ikonou znovu; když vznikla, zrušte ji v Zásilkovně a pak podejte balík ikonou.`)}`));
+    assert.match(t, new RegExp(`data-balik-stav="podat">\\s*${doslova(RADEK_PO_NEJISTEM)}`));
     assert.match(t, /data-balik-chyba>Poslední pokus [^<]*\(ikonou na detailu\): Balík se nepodařilo podat, podrobnosti jsou v alertu administrátorovi<\/span>/);
-    assert.match(t, new RegExp(`data-potvrdit="[^"]*${doslova(`skončil chybou: ${NEJISTA}. Zásilka mohla v Zásilkovně vzniknout: automat, vyřízení ani ranní expedice balík samy znovu nepodají. Podejte ho, jen když zásilka v Zásilkovně nevznikla. Když vznikla, nový nezakládejte: odešlete ji ze Zásilkovny a objednávku vyřiďte (e-mail s fakturou odejde bez čísla zásilky).`)}"`));
+    assert.match(t, new RegExp(`data-potvrdit="[^"]*${doslova(`skončil chybou: ${NEJISTA}. ${OKNO_PO_NEJISTEM}`)}"`));
+    for (const stare of STARA_RADA) assert.ok(!t.includes(stare), `stará rada: ${stare}`);
     assert.equal(web.kolik(o), 1, 'otevření detailu web nevolá');
     assert.equal(nejistyPokus(t), '1', 'formulář nese pořadí pokusu, před kterým okno varuje');
 
@@ -251,7 +263,8 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal((await podat(spravce, o, { nejisty_pokus: '2' })).headers.get('location'), await kam(o, 'balik=nejiste-mezitim'));
     assert.equal(web.kolik(o), 1, 'bez varování ikona web nevolá');
     const poStare = await (await spravce.get(stara.headers.get('location'))).text();
-    assert.match(poStare, new RegExp(`data-balik-hlaska>\\s*⚠ ${doslova(`Balík se nepodal, web e-shopu se nevolal: mezitím jiný pokus skončil nejistým výsledkem (${NEJISTA}) a zásilka mohla v Zásilkovně vzniknout. Automat, vyřízení ani ranní expedice balík samy znovu nepodají. Zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte ji ikonou znovu; když vznikla, odešlete ji ze Zásilkovny a objednávku vyřiďte (e-mail s fakturou odejde bez čísla zásilky).`)}`));
+    assert.match(poStare, new RegExp(`data-balik-hlaska>\\s*⚠ ${doslova(`Balík se nepodal, web e-shopu se nevolal: mezitím jiný pokus skončil nejistým výsledkem (${NEJISTA}) a zásilka mohla v Zásilkovně vzniknout. Automat, vyřízení ani ranní expedice balík samy znovu nepodají. Zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte balík ikonou znovu; když vznikla, zrušte ji v Zásilkovně a pak podejte balík ikonou.`)}`));
+    for (const stare of STARA_RADA) assert.ok(!poStare.includes(stare), `stará rada: ${stare}`);
 
     // Po otázce v okně ikona web zavolá: rozhoduje obsluha.
     assert.equal((await podat(spravce, o, { nejisty_pokus: nejistyPokus(poStare) })).headers.get('location'), await kam(o, 'balik=podano'));
@@ -272,7 +285,7 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
     assert.deepEqual([(await zaznam(o)).pokusu, (await zaznam(o)).kod, (await zaznam(o)).zdroj], [1, 'nejiste', 'automat'], 'záznam beze změny');
     const po = await (await spravce.get(res.headers.get('location'))).text();
     assert.equal(nejistyPokus(po), '1');
-    assert.match(po, new RegExp(`data-potvrdit="[^"]*${doslova('Podejte ho, jen když zásilka v Zásilkovně nevznikla.')}`));
+    assert.match(po, new RegExp(`data-potvrdit="[^"]*${doslova(`skončil chybou: ${NEJISTA}. ${OKNO_PO_NEJISTEM}`)}"`));
     assert.equal((await podat(spravce, o, { nejisty_pokus: nejistyPokus(po) })).headers.get('location'), await kam(o, 'balik=podano'));
     assert.equal(web.kolik(o), 1);
   });
@@ -293,12 +306,13 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
     assert.deepEqual([(await zaznam(o)).kod, (await zaznam(o)).zdroj], ['nejiste', 'rucne'], 'záznam beze změny');
 
     const t = await (await spravce.get(res.headers.get('location'))).text();
-    assert.match(t, new RegExp(`data-balik-hlaska>\\s*⚠ ${doslova(`Objednávka je vyřízená bez čísla zásilky, e-mail s fakturou ho nenese. Web e-shopu balík nepotvrdil (${NEJISTA}) a zásilka mohla v Zásilkovně vzniknout: automat, vyřízení ani ranní expedice balík samy znovu nepodají. Zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte ji ikonou; když vznikla, odešlete ji ze Zásilkovny.`)}`));
-    // Ikona jde dál: okno řekne pravidlo i to, že objednávka je už vyřízená.
-    assert.match(t, new RegExp(`data-potvrdit="[^"]*${doslova('Podejte ho, jen když zásilka v Zásilkovně nevznikla. Když vznikla, nový nezakládejte: odešlete ji ze Zásilkovny.')}[^"]*${doslova('Objednávka je už vyřízená: balík podejte, jen když opravdu odchází Zásilkovnou.')}"`));
-    // Vyřízenou už vyřizovat neradí ani řádek Balík.
-    assert.match(t, new RegExp(`data-balik-stav="podat">\\s*${doslova('Web e-shopu balík nepotvrdil a zásilka mohla v Zásilkovně vzniknout: automat, vyřízení ani ranní expedice balík samy znovu nepodají. Zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte ji ikonou vpravo nahoře; když vznikla, odešlete ji ze Zásilkovny.')}`));
-    assert.ok(!t.includes('a objednávku vyřiďte'), 'vyřízené objednávce vyřízení neradí');
+    assert.match(t, new RegExp(`data-balik-hlaska>\\s*⚠ ${doslova(`Objednávka je vyřízená bez čísla zásilky, e-mail s fakturou ho nenese. Web e-shopu balík nepotvrdil (${NEJISTA}) a zásilka mohla v Zásilkovně vzniknout: automat, vyřízení ani ranní expedice balík samy znovu nepodají. Zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte balík ikonou vpravo nahoře; když vznikla, zrušte ji v Zásilkovně a pak podejte balík ikonou.`)}`));
+    // Ikona jde dál: okno řekne stejnou radu jako u nevyřízené a hned za ní,
+    // že objednávka je už vyřízená (věta šablony pro každou vyřízenou bez čísla zásilky).
+    assert.match(t, new RegExp(`data-potvrdit="[^"]*${doslova(`skončil chybou: ${NEJISTA}. ${OKNO_PO_NEJISTEM} Objednávka je už vyřízená: balík podejte, jen když opravdu odchází Zásilkovnou.`)}"`));
+    // Řádek Balík radí totéž co u nevyřízené: zrušit vzniklou zásilku a podat ikonou.
+    assert.match(t, new RegExp(`data-balik-stav="podat">\\s*${doslova(RADEK_PO_NEJISTEM)}`));
+    for (const stare of STARA_RADA) assert.ok(!t.includes(stare), `stará rada u vyřízené: ${stare}`);
     assert.equal((await podat(spravce, o, { nejisty_pokus: nejistyPokus(t) })).headers.get('location'), await kam(o, 'balik=podano'));
     assert.equal(web.kolik(o), 2);
 
@@ -337,7 +351,8 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
     assert.ok((await radek(nejista)).includes(`title="Nešlo do skladu: ${nepotvrzen}"`), 'seznam po nejistém výsledku');
     assert.ok((await radek(jina)).includes(`title="Nešlo do skladu: ${DUVODY_POZASTAVENI['balik-nepodan']}"`));
 
-    // Rada podle stavu objednávky: s vydanou fakturou bez slibu e-mailu, vyřízené bez vyřízení.
+    // Rada je pro každý stav objednávky stejná: s vydanou fakturou i vyřízená
+    // ukážou tentýž důvod jako objednávka bez faktury.
     const sFakturou = await objednavka();
     const vyrizena = await objednavka({ stav: 'Vyřízena' });
     for (const o of [sFakturou, vyrizena]) {
@@ -348,15 +363,18 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
         INSERT INTO accounting_invoices (id, type, number, status, shop_id, order_id, amount, total_amount, currency, issue_date, source)
         VALUES (${`${o.id}fv`}, 'issued', ${`FVR-${o.id}`}, 'Zaplacena', ${shop.id}, ${o.id}, 1000, 1000, 'CZK', CURRENT_DATE, 'eshop')`;
     }
-    const faktura = DUVODY_POZASTAVENI['balik-nepotvrzen-faktura'];
-    const hotova = DUVODY_POZASTAVENI['balik-nepotvrzen-vyrizena'];
-    assert.ok(faktura.endsWith('(faktura už je vystavená, vyřízení zákazníkovi e-mail nepošle)') && hotova.endsWith('odešlete ji ze Zásilkovny'));
-    assert.ok((await detail(sFakturou)).includes(`Nešlo do skladu: ${faktura}`), 'detail s vydanou fakturou');
-    assert.ok((await detail(vyrizena)).includes(`Nešlo do skladu: ${hotova}`), 'detail vyřízené');
+    assert.equal(nepotvrzen, 'web e-shopu balík nepotvrdil a zásilka mohla v Zásilkovně vzniknout: automat, vyřízení ani ranní expedice balík samy znovu nepodají – '
+      + 'zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte balík ikonou na detailu objednávky; když vznikla, zrušte ji v Zásilkovně a pak podejte balík ikonou');
+    assert.deepEqual(Object.keys(DUVODY_POZASTAVENI).filter(k => k.startsWith('balik-nepotvrzen')), ['balik-nepotvrzen'], 'bez variant podle stavu');
+    for (const o of [sFakturou, vyrizena]) {
+      const t = await detail(o);
+      assert.ok(t.includes(`Nešlo do skladu: ${nepotvrzen}`), `detail ${o.id}`);
+      for (const stare of STARA_RADA) assert.ok(!t.includes(stare), `stará rada na detailu ${o.id}: ${stare}`);
+    }
     const sRadou = await (await spravce.get(`/ucetnictvi/objednavky?eshop=${encodeURIComponent(shop.slug)}&sklad=blokovano`)).text();
-    for (const [o, text] of [[sFakturou, faktura], [vyrizena, hotova]]) {
+    for (const o of [sFakturou, vyrizena]) {
       const adresa = await verejna(sql, `/ucetnictvi/objednavky/${o.id}`);
-      assert.ok(sRadou.match(new RegExp(`<tr data-href="${doslova(adresa)}"[\\s\\S]*?</tr>`))?.[0].includes(`title="Nešlo do skladu: ${text}"`), `seznam ${o.id}`);
+      assert.ok(sRadou.match(new RegExp(`<tr data-href="${doslova(adresa)}"[\\s\\S]*?</tr>`))?.[0].includes(`title="Nešlo do skladu: ${nepotvrzen}"`), `seznam ${o.id}`);
     }
 
     // S číslem zásilky (podala ji ikona) starý kód neplatí, ať řekne detail i seznam totéž.

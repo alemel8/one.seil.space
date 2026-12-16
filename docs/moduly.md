@@ -2003,10 +2003,13 @@ společného: to je kopie zákaznické pošty.
   podání balíku (`podani_baliku.kod = 'nejiste'`) je důvod v databázi dál
   `balik-nepodan` (CHECK, weby ho čtou v objednávce), detail, seznam i push ale
   ukážou text `balik-nepotvrzen` (`duvodZadrzeni`): balík podá jen ikona. Rada
-  na konci se řídí stavem objednávky: nevyřízené bez vydané faktury
-  `balik-nepotvrzen` (vyřídit, e-mail s fakturou odejde bez čísla zásilky),
-  s vydanou fakturou `balik-nepotvrzen-faktura` (vyřízení e-mail nepošle),
-  vyřízené `balik-nepotvrzen-vyrizena` (jen odeslat ze Zásilkovny).
+  je pro všechny e-shopy i stavy objednávky stejná (`radaPoNejistem`): když
+  zásilka v Zásilkovně nevznikla, podat balík ikonou; když vznikla, zrušit ji
+  v Zásilkovně a pak podat balík ikonou. Zásilka odeslaná rovnou ze
+  Zásilkovny by v One SEIL zůstala bez čísla zásilky a ranní expedice by
+  objednávku zadržovala napořád (i vyřízenou, každé ráno, push jednou za
+  sedm dní). S číslem zásilky z ikony ji další běh pošle se štítkem, i když
+  je už Vyřízena.
 - **Pořadí zápisů se nemění.** Razítko na objednávkách vzniká *před* odesláním
   a `email_sent_at` hned po něm. Kdyby se to obrátilo, pád procesu mezi
   odesláním a zápisem (deploy v 06:02) by skladu poslal totéž podruhé.
@@ -2075,8 +2078,7 @@ expedici nemá). Všechny cesty teď jdou přes `podejBalik`
   jen PATCH čísla). Obsluha dostane jeden push na objednávku a druh chyby
   (`notification_log`,
   `balik_po_zaplaceni`): hned u odmítnutí, nejistého výsledku (zkontrolovat
-  Zásilkovnu: nevznikla → ikona, vznikla → odeslat ze Zásilkovny a vyřídit;
-  u vydané faktury push neslibuje e-mail, vyřízení ho nepošle),
+  Zásilkovnu: nevznikla → ikona, vznikla → zrušit v Zásilkovně a pak ikona),
   chybějícího nastavení e-shopu, výdejního místa nebo e-mailu zákazníka,
   u výpadku webu po třetím pokusu. Na pozadí běží naráz jen jeden běh:
   požadavek během běhu si připlánuje jeden další (`podejBalikyNaPozadi`).
@@ -2091,14 +2093,14 @@ expedici nemá). Všechny cesty teď jdou přes `podejBalik`
   u vyřízené objednávky bez čísla zásilky se potvrzení zeptá, jestli balík
   opravdu odchází Zásilkovnou. Po výsledku bez odpovědi potvrzení dodá
   „Pokud balík v Zásilkovně už vznikl, nový nezakládejte.“ Po nejistém
-  (`nejiste`) potvrzení, řádek Balík místo „Zatím nepodaný“ (`upozorneniNejiste`)
+  (`nejiste`) potvrzení, řádek Balík místo „Zatím nepodaný“ (`UPOZORNENI_NEJISTE`)
   i hláška řeknou, že automat, vyřízení ani ranní expedice balík samy znovu
-  nepodají; když zásilka nevznikla, podá ji obsluha ikonou, když vznikla,
-  odešle ji ze Zásilkovny. Rada k vyřízení se řídí stavem objednávky
-  (`vyrizeniPoNejistem` v `src/expedice.js`): nevyřízenou bez vydané faktury
-  vyřídit (e-mail s fakturou odejde bez čísla zásilky), nevyřízenou s vydanou
-  fakturou taky, ale vyřízení e-mail nepošle (objednávka z nabídky dostala
-  fakturu i e-mail po zaplacení), vyřízenou už ne.
+  nepodají, a radí pro všechny e-shopy a každý stav objednávky totéž
+  (`radaPoNejistem` v `src/expedice.js`): když zásilka nevznikla, podat balík
+  ikonou; když vznikla, zrušit ji v Zásilkovně a pak podat balík ikonou.
+  Vyřízení ani e-mail zákazníkovi rada nezmiňuje. U vyřízené objednávky okno
+  ikony dodá jako u každé vyřízené bez čísla zásilky, ať balík podá, jen když
+  opravdu odchází Zásilkovnou.
   Štítek otevírá jen ikona, karta Doručení u čísla zásilky nechává jen odkaz
   na sledování.
 - **Expedice a vyřízení** žádají balík přes `podejBalik` se stejným zámkem;
@@ -2123,9 +2125,9 @@ expedici nemá). Všechny cesty teď jdou přes `podejBalik`
   řekne proč (s vydanou fakturou vyřízení balík nežádá, nic nevystaví a e-mail
   nepošle, jako dřív); na místo pro souběžná
   podání vyřízení nečeká. Expedice objednávku zadrží trvale (běh se kvůli ní
-  neopakuje, v databázi `balik-nepodan`, text `balik-nepotvrzen` nebo jeho
-  varianta podle stavu objednávky), dokud
-  obsluha balík nepodá ikonou; s číslem zásilky ji další běh pošle normálně.
+  neopakuje, v databázi `balik-nepodan`, text `balik-nepotvrzen`), dokud
+  obsluha balík nepodá ikonou (vzniklou zásilku nejdřív zruší v Zásilkovně);
+  s číslem zásilky ji další běh pošle normálně se štítkem, i vyřízenou.
 
 **Nezaplacené objednávce se balík nepodá žádnou cestou**: překážky
 (`prekazkaBalikuSql` v `src/expedice.js`) jsou storno, nezaplaceno (převod bez

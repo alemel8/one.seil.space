@@ -102,42 +102,33 @@ export const TRVALE_HTTP = Object.freeze([400, 401, 403, 404, 422]);
 const VYCHOZI_ESHOP = 'toneracek';
 
 /**
- * Konec rady po nejistém výsledku podání balíku, za „když vznikla, odešlete
- * ji ze Zásilkovny“, podle stavu objednávky. Sdílí ho důvod zadržení níž
- * i texty v src/balik-po-zaplaceni.js (řádek Balík, okno ikony, hláška,
- * push). Nevyřízenou obsluha vyřídí: bez vydané faktury odejde e-mail
- * s fakturou bez čísla zásilky, s fakturou vyřízení e-mail nepošle
- * (provedVyrizeni v src/vyrizeni-objednavky.js fakturu najde; objednávka ze
- * schválené nabídky ji i s e-mailem dostala už po zaplacení). Vyřízenou už
- * vyřizovat nejde, rada končí odesláním.
- *
- * `stav`: { vyrizena, faktura } (faktura = má vydanou fakturu, jakoukoli).
+ * Rada po nejistém výsledku podání balíku (rozhodnutí majitele 16. 12. 2026
+ * „Nic samo, jen ikonou“), stejná pro všechny e-shopy i stavy objednávky:
+ * balík podá vždy ikona na detailu, a když zásilka v Zásilkovně vznikla, až
+ * po jejím zrušení. Zásilka odeslaná rovnou ze Zásilkovny by v One SEIL
+ * zůstala bez čísla zásilky a u e-shopu s expedicí do skladu (Toneráček) by
+ * ranní expedice objednávku zadržovala napořád, i vyřízenou. S číslem
+ * zásilky z ikony ji další běh pošle se štítkem. Sdílí ji důvod zadržení níž
+ * i texty v src/balik-po-zaplaceni.js (řádek Balík, hlášky, push automatu,
+ * okno ikony stejnými slovy); `kde` upřesní ikonu („ na detailu
+ * objednávky“, „ vpravo nahoře“, „ znovu“).
  */
-export function vyrizeniPoNejistem({ vyrizena = false, faktura = false } = {}) {
-  if (vyrizena) return '';
-  return faktura
-    ? ' a objednávku vyřiďte (faktura už je vystavená, vyřízení zákazníkovi e-mail nepošle)'
-    : ' a objednávku vyřiďte (e-mail s fakturou odejde bez čísla zásilky)';
+export function radaPoNejistem(kde = '') {
+  return `když zásilka nevznikla, podejte balík ikonou${kde}; když vznikla, zrušte ji v Zásilkovně a pak podejte balík ikonou`;
 }
-
-/** Společný začátek důvodů po nejistém výsledku podání balíku (duvodZadrzeni). */
-const NEPOTVRZEN = 'web e-shopu balík nepotvrdil a zásilka mohla v Zásilkovně vzniknout: automat, vyřízení ani ranní expedice balík samy znovu nepodají – zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte ji ikonou na detailu objednávky; když vznikla, odešlete ji ze Zásilkovny';
 
 /**
  * Co se stalo, řečí obsluhy. Používá UI i push. Klíče jsou hodnoty
  * shop_orders.warehouse_hold_reason (CHECK migrace 037) a navíc
- * 'balik-nepotvrzen…', jen text: duvodZadrzeni.
+ * 'balik-nepotvrzen', jen text: duvodZadrzeni.
  */
 export const DUVODY_POZASTAVENI = {
   // Každá objednávka jde dopravcem (Zásilkovna), osobní odběr e-shop nemá –
   // chybějící výdejní místo je chyba v datech, ne druh doručení.
   'bez-vydejniho-mista': 'objednávka nemá výdejní místo Zásilkovny, balík nelze podat – zkontrolujte objednávku v e-shopu',
   'balik-nepodan': 'e-shop balík nepodal (Zásilkovna nebo e-shop neodpověděl), zkusí se znovu',
-  // Nejistý výsledek podání (podani_baliku.kod 'nejiste', src/balik-po-zaplaceni.js)
-  // podle stavu objednávky: bez faktury, s vydanou fakturou, vyřízená.
-  'balik-nepotvrzen': NEPOTVRZEN + vyrizeniPoNejistem(),
-  'balik-nepotvrzen-faktura': NEPOTVRZEN + vyrizeniPoNejistem({ faktura: true }),
-  'balik-nepotvrzen-vyrizena': NEPOTVRZEN + vyrizeniPoNejistem({ vyrizena: true }),
+  // Nejistý výsledek podání (podani_baliku.kod 'nejiste', src/balik-po-zaplaceni.js).
+  'balik-nepotvrzen': `web e-shopu balík nepotvrdil a zásilka mohla v Zásilkovně vzniknout: automat, vyřízení ani ranní expedice balík samy znovu nepodají – zkontrolujte Zásilkovnu: ${radaPoNejistem(' na detailu objednávky')}`,
   'stitek-nestazen': 'štítek se nepodařilo stáhnout ze Zásilkovny, zkusí se znovu',
   'neplatne-cislo-zasilky': 'číslo zásilky není platné číslo Zásilkovny',
 };
@@ -145,9 +136,7 @@ export const DUVODY_POZASTAVENI = {
 const DUVODY_KRATCE = {
   'bez-vydejniho-mista': 'bez výdejního místa',
   'balik-nepodan': 'balík se nepodal',
-  'balik-nepotvrzen': 'balík nepotvrzený, zkontrolujte Zásilkovnu',
-  'balik-nepotvrzen-faktura': 'balík nepotvrzený, zkontrolujte Zásilkovnu',
-  'balik-nepotvrzen-vyrizena': 'balík nepotvrzený, zkontrolujte Zásilkovnu',
+  'balik-nepotvrzen': 'balík nepotvrzený, zkontrolujte Zásilkovnu a podejte ho ikonou',
   'stitek-nestazen': 'štítek se nestáhl',
   'neplatne-cislo-zasilky': 'neplatné číslo zásilky',
 };
@@ -157,13 +146,11 @@ const DUVODY_KRATCE = {
  * výsledku podání (`kodBaliku` = podani_baliku.kod 'nejiste', bez čísla
  * zásilky) zůstává v databázi 'balik-nepodan': warehouse_hold_reason hlídá
  * CHECK a weby e-shopů ho čtou v objednávce (o.*), nová hodnota by změnila
- * odpověď API. Obsluha ale dostane text, že balík podá jen ikona, a radu
- * podle stavu objednávky (`stav` jako u vyrizeniPoNejistem).
+ * odpověď API. Obsluha ale dostane text, že balík podá jen ikona, s radou
+ * radaPoNejistem (pro každý stav objednávky stejnou).
  */
-export function duvodZadrzeni(reason, kodBaliku = '', { vyrizena = false, faktura = false } = {}) {
-  if (reason !== 'balik-nepodan' || kodBaliku !== 'nejiste') return reason;
-  if (vyrizena) return 'balik-nepotvrzen-vyrizena';
-  return faktura ? 'balik-nepotvrzen-faktura' : 'balik-nepotvrzen';
+export function duvodZadrzeni(reason, kodBaliku = '') {
+  return reason === 'balik-nepodan' && kodBaliku === 'nejiste' ? 'balik-nepotvrzen' : reason;
 }
 
 // ── Čisté funkce (bez databáze, testovatelné) ─────────────────
@@ -970,10 +957,7 @@ async function provedExpedici(sql, log, { shop, dispatch, stahniStitek = fetchPa
       const vysledek = await podejBalik(sql, log, order.id, { zdroj: 'expedice', cekat: true, znacka: async () => brand });
 
       if (vysledek.vysledek !== 'podano' && vysledek.vysledek !== 'uz-ma') {
-        // Rada po nejistém výsledku podle stavu objednávky (duvodZadrzeni).
-        const faktura = vysledek.kod === 'nejiste' && (await sql`
-          SELECT 1 FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'issued' LIMIT 1`).length > 0;
-        pozastavene.push({ order, ...duvodNepodanehoBaliku(vysledek, { vyrizena: order.status === 'Vyřízena', faktura }) });
+        pozastavene.push({ order, ...duvodNepodanehoBaliku(vysledek) });
         continue;
       }
       norm = vysledek.cislo;
@@ -1093,16 +1077,14 @@ async function provedExpedici(sql, log, { shop, dispatch, stahniStitek = fetchPa
  * Nejistý výsledek (kód 'nejiste', v tomhle běhu i dřív) je trvalý
  * (rozhodnutí majitele 16. 12. 2026): zásilka mohla vzniknout a znovu ji
  * podá jen ikona na detailu, expedici podejBalik web nezavolá. V databázi
- * 'balik-nepodan', `duvod` je klíč textu pro obsluhu (duvodZadrzeni) podle
- * stavu objednávky `stav` ({ vyrizena, faktura }): vyřízené se vyřízení
- * neradí, u vydané faktury se neslibuje e-mail, který vyřízení nepošle.
+ * 'balik-nepodan', `duvod` je klíč textu pro obsluhu (duvodZadrzeni).
  */
-function duvodNepodanehoBaliku(vysledek, stav = {}) {
+function duvodNepodanehoBaliku(vysledek) {
   if (vysledek.prekazka === 'bez-vydejniho-mista') return { reason: 'bez-vydejniho-mista', prechodne: false };
   if (vysledek.prekazka === 'neplatne-cislo') return { reason: 'neplatne-cislo-zasilky', prechodne: false };
   if (vysledek.prekazka === 'bez-emailu') return { reason: 'balik-nepodan', prechodne: false };
   if (vysledek.vysledek === 'chyba' && vysledek.kod === 'odmitnuto') return { reason: 'balik-nepodan', prechodne: false };
-  if (vysledek.kod === 'nejiste') return { reason: 'balik-nepodan', duvod: duvodZadrzeni('balik-nepodan', 'nejiste', stav), prechodne: false };
+  if (vysledek.kod === 'nejiste') return { reason: 'balik-nepodan', duvod: duvodZadrzeni('balik-nepodan', 'nejiste'), prechodne: false };
   return { reason: 'balik-nepodan', prechodne: true };
 }
 
