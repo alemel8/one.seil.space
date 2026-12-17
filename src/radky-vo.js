@@ -15,6 +15,13 @@
 //    jinak kód karty nebo kód dodavatele), multipack přes násobek. Jen když
 //    má e-shop sklad v One SEIL zapnutý (shop_sklad mimo Vypnuto): jinak se
 //    stav karet nepočítá a číslo by klamalo.
+//  - **Štítky objednávek** (zadání 17. 12. 2026, s výběrem řádků z katalogu):
+//    u řádku čísla přijatých objednávek, jejichž položka patří řádku (stejné
+//    párování a stejné objednávky jako Objednáno). Počítají se z vazeb, ne
+//    z poznámky řádku, takže je má i řádek vybraný z katalogu až na detailu.
+//    `podleKodu` nese totéž pro každý kód dodavatele i SKU položek
+//    navázaných objednávek: editor podle něj ukáže Objednáno a štítky hned
+//    po výběru položky, ještě před uložením.
 //
 // Jen čtení, volá ho detail VO (src/routes/nakupni-doklady.js).
 
@@ -27,7 +34,9 @@ import { STAVY_BEZ_PRODEJE } from './sortiment-sklad.js';
  * Objednáno a Skladem k řádkům VO. `doklad`: { id, shop_id }, `polozky`:
  * řádky dokladu ({ kod }). VO bez e-shopu: null. Jinak { objednano, skladem }
  * (objekty kód řádku velkými písmeny → kusů; řádek bez shody v objektu
- * chybí), `objednavek` (navázaných, i stornovaných) a `skladZapnuty`.
+ * chybí), `stitky` (kód řádku → čísla objednávek v pořadí přijetí),
+ * `podleKodu` (kód dodavatele nebo SKU položky → { kusu, objednavky }),
+ * `objednavek` (navázaných, i stornovaných) a `skladZapnuty`.
  */
 export async function objednanoASkladem(db, doklad, polozky) {
   if (!doklad?.shop_id) return null;
@@ -35,18 +44,33 @@ export async function objednanoASkladem(db, doklad, polozky) {
   const kodySet = new Set(kody);
 
   const objednavky = await db`
-    SELECT o.id, o.status FROM nakupni_doklady_objednavky v JOIN shop_orders o ON o.id = v.order_id
-     WHERE v.doklad_id = ${doklad.id}`;
-  const zive = objednavky.filter((o) => !STAVY_BEZ_PRODEJE.includes(o.status)).map((o) => o.id);
+    SELECT o.id, o.status, o.order_number FROM nakupni_doklady_objednavky v JOIN shop_orders o ON o.id = v.order_id
+     WHERE v.doklad_id = ${doklad.id}
+     ORDER BY o.created_at, o.id`;
+  const zive = objednavky.filter((o) => !STAVY_BEZ_PRODEJE.includes(o.status));
+  const cislo = new Map(zive.map((o) => [o.id, String(o.order_number ?? '')]));
+  const poradi = new Map(zive.map((o, i) => [o.id, i]));
   const objednano = {};
-  if (zive.length && kody.length) {
+  const stitky = {};
+  const podleKodu = {};
+  const pridejCislo = (mapa, klic, c) => { (mapa[klic] ??= []).includes(c) || mapa[klic].push(c); };
+  if (zive.length) {
     const radky = await db`
-      SELECT upper(btrim(COALESCE(sku, ''))) AS sku, upper(btrim(COALESCE(supplier_code, ''))) AS kod_dodavatele, quantity
-        FROM shop_order_items WHERE order_id = ANY(${zive}::text[]) AND quantity > 0`;
+      SELECT order_id, upper(btrim(COALESCE(sku, ''))) AS sku, upper(btrim(COALESCE(supplier_code, ''))) AS kod_dodavatele, quantity
+        FROM shop_order_items WHERE order_id = ANY(${zive.map((o) => o.id)}::text[]) AND quantity > 0`;
+    radky.sort((a, b) => poradi.get(a.order_id) - poradi.get(b.order_id));
     for (const p of radky) {
       if (jePseudoPolozka(p.sku)) continue;
+      const c = cislo.get(p.order_id);
+      for (const k of new Set([p.kod_dodavatele, p.sku].filter(Boolean))) {
+        const x = (podleKodu[k] ??= { kusu: 0, objednavky: [] });
+        x.kusu += Number(p.quantity);
+        pridejCislo(x, 'objednavky', c);
+      }
       const kod = [p.kod_dodavatele, p.sku].find((k) => k && kodySet.has(k));
-      if (kod) objednano[kod] = (objednano[kod] ?? 0) + Number(p.quantity);
+      if (!kod) continue;
+      objednano[kod] = (objednano[kod] ?? 0) + Number(p.quantity);
+      pridejCislo(stitky, kod, c);
     }
   }
 
@@ -62,5 +86,5 @@ export async function objednanoASkladem(db, doklad, polozky) {
       skladem[kod] = Math.min(...k.map((x) => Math.floor((stav.get(x.kartaId)?.naSklade ?? 0) / x.nasobek)));
     }
   }
-  return { objednano, skladem, objednavek: objednavky.length, skladZapnuty };
+  return { objednano, skladem, stitky, podleKodu, objednavek: objednavky.length, skladZapnuty };
 }
