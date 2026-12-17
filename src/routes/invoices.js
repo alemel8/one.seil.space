@@ -28,7 +28,7 @@ import { bezVzorce, radekCsv } from '../csv.js';
 import { eshopyVRozsahu, jeOmezeny, rozsahEshopu, vidiEshop, vRozsahu } from '../rozsah-eshopu.js';
 import { cilPrijateFaktury, popisPravidel } from '../cil-prijate-faktury.js';
 import { doplnDodavateleTise, zmenaDodavatele } from '../dodavatel-faktury.js';
-import { dokladFaktury } from '../interni-doklady.js';
+import { dokladFaktury, dokladyPoplatku } from '../interni-doklady.js';
 import { balikPoPripojeniPohybu } from '../balik-po-zaplaceni.js';
 import {
   PREKAZKY_FAKTURY_K_NAKUPU, smiNakup, penize, nakupyKFakture, nakupyKPrirazeni, polozkyNakupu, srovnaniNakupuAFaktur,
@@ -1513,6 +1513,8 @@ export default async function invoicesRoutes(fastify) {
       : [null];
     // Faktura uhrazená srážkou z výplaty (zápočet v interním dokladu).
     const interniDoklad = invoice.bank_transaction_id ? await dokladFaktury(sql, invoice.id) : null;
+    // Měsíční faktura Stripe za poplatky uhrazená srážkami z víc výplat (src/stripe-vyplaty.js).
+    const dokladyPoplatkuFaktury = invoice.bank_transaction_id ? [] : await dokladyPoplatku(sql, invoice.id);
     const vzorPohody = invoice.pohoda_predkontace ? null : najdiVzor(invoice, await historiePredkontaci(sql, 'received'));
     // Náklad projektu: výběr projektu do ziskovosti (src/ziskovost.js).
     // Omezený na e-shopy projekty SEILu nevidí (src/rozsah-eshopu.js).
@@ -1542,7 +1544,7 @@ export default async function invoicesRoutes(fastify) {
     });
     return reply.view('pages/invoices/received-detail.ejs', {
       pageTitle: `Přijatá ${invoice.internal_number || invoice.number}`, currentPath: '/ucetnictvi/prijate-faktury',
-      user: request.user, invoice, bankTx, interniDoklad, STATUSES_RECEIVED, vzorPohody, projekty, prijemky, firmaDodavatele,
+      user: request.user, invoice, bankTx, interniDoklad, dokladyPoplatku: dokladyPoplatkuFaktury, STATUSES_RECEIVED, vzorPohody, projekty, prijemky, firmaDodavatele,
       likvidaceBankou: request.user.can('ucetnictvi.banka'),
       smiObjednavky, nakupy, kandidatiNakupu, polozkyFaktury, srovnaniNakupu, penize,
       vsechnyEshopy, eshopy: eshopyVRozsahu(request.user, vsechnyEshopy), bezEshopuLze: !jeOmezeny(request.user),

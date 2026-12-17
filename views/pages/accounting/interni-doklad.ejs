@@ -78,6 +78,11 @@
               <%= r.popis || '–' %>
               <% if (r.order_number) { %><div class="sekundarni" style="font-size:12px;">Objednávka #<%= r.order_number %><%= r.eshop ? ` · ${r.eshop}` : '' %></div><% } %>
               <% if (r.invoice_id && !r.zaplatil) { %><div class="sekundarni" style="font-size:12px;">Už byla zaplacená, dostala jen pohyb.</div><% } %>
+              <% if (r.faktura_poplatku_public_id) { %>
+                <div class="sekundarni" style="font-size:12px;" data-faktura-poplatku>Uhrazuje fakturu Stripe <a href="/ucetnictvi/prijate-faktury/<%= r.faktura_poplatku_public_id %>" class="mono" style="color:var(--link);"><%= r.faktura_poplatku_cislo %></a></div>
+              <% } else if (r.druh === 'poplatek' && r.obdobi && !zrusen) { %>
+                <div class="sekundarni" style="font-size:12px;" data-ceka-faktura-poplatku>Faktura Stripe za poplatky <%= r.obdobi.slice(5) %>/<%= r.obdobi.slice(0, 4) %> se uhradí, až bude vyplacený celý měsíc.</div>
+              <% } %>
             </td>
             <td class="num mobil"><span class="<%= Number(r.castka) >= 0 ? 'pole-uspech' : 'pole-varovani' %>"><%= znamenko(r.castka) %></span></td>
           </tr>
@@ -99,6 +104,9 @@
     <div class="card-body" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;">
       <div><div class="sekundarni" style="font-size:12px;margin-bottom:3px;">Založen</div><div><%= cas(d.created_at) %>, <%= d.automaticky ? 'automat po stažení z banky' : (d.zalozil || '–') %></div></div>
       <div><div class="sekundarni" style="font-size:12px;margin-bottom:3px;">Popis</div><div><%= d.popis || '–' %></div></div>
+      <% if (d.stripe_payout_id) { %>
+      <div data-stripe-vyplata="<%= d.stripe_payout_id %>"><div class="sekundarni" style="font-size:12px;margin-bottom:3px;">Výplata Stripe</div><div class="mono" style="word-break:break-all;"><%= d.stripe_payout_id %></div><div class="sekundarni mono" style="font-size:12px;"><%= d.stripe_ucet || '' %></div></div>
+      <% } %>
     </div>
   </div>
 </div>

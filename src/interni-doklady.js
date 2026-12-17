@@ -42,8 +42,10 @@
  * ## Stripe
  *
  * Výplata Stripe nese VS 0 a zprávu jen „STRIPE“, rozpis dá jen API Stripe
- * (klíč jen pro čtení). Zatím jen ručně: obsluha vybere faktury a poplatek
- * opíše z rozpisu výplaty ve Stripe.
+ * (omezený klíč jen pro čtení). Automat i návrh pro ruční doklad jsou
+ * v src/stripe-vyplaty.js. Doklad výplaty nese stripe_payout_id a
+ * stripe_ucet, řádek poplatku měsíc (obdobi) a po úhradě měsíční faktury
+ * Stripe za poplatky odkaz na ni (faktura_poplatku_id, migrace 098).
  */
 
 import { klicVs, pripojPohybKZaplaceneFakture, zaplatDokladPohybem } from './banka.js';
@@ -87,6 +89,9 @@ export const CHYBY = Object.freeze({
   mena: 'Faktura je v jiné měně než pohyb.',
   'faktura-zlikvidovana': 'Některá faktura už má pohyb v bance nebo je v jiném interním dokladu.',
   nesedi: 'Součet řádků se nerovná částce pohybu.',
+  'vyplata-v-dokladu': 'Tahle výplata Stripe už je v jiném platném interním dokladu.',
+  'stripe-api': 'Stripe se nepodařilo zeptat na výplatu. Zkuste doklad uložit znovu.',
+  'stripe-vyplata': 'Výplata Stripe z formuláře k pohybu nesedí. Otevřete formulář znovu.',
 });
 
 export class ChybaDokladu extends Error {
@@ -131,10 +136,14 @@ export function vyberDobirky(kandidati, cil) {
   return null;
 }
 
+/** Měsíc poplatku RRRR-MM. */
+export const OBDOBI = /^[0-9]{4}-(0[1-9]|1[0-2])$/;
+
 /**
  * Řádky z formuláře nebo automatu: [{ invoiceId }] nebo
- * [{ druh: 'poplatek'|'jine', popis, castka }]. Částku řádku s fakturou
- * určuje faktura, ne formulář.
+ * [{ druh: 'poplatek'|'jine', popis, castka, obdobi? }]. Částku řádku
+ * s fakturou určuje faktura, ne formulář. Měsíc (obdobi) nese jen poplatek
+ * Stripe; podle něj se později uhradí měsíční faktura za poplatky.
  */
 function prectiRadky(radky) {
   if (!Array.isArray(radky) || !radky.length) throw new ChybaDokladu('prazdny');
@@ -145,16 +154,19 @@ function prectiRadky(radky) {
     const druh = r?.druh === 'jine' ? 'jine' : 'poplatek';
     const castka = halere(String(r?.castka ?? '').replace(/\s/g, '').replace(',', '.'));
     if (!popis || !Number.isFinite(castka) || castka === 0 || Math.abs(castka) > 1e11) throw new ChybaDokladu('radek');
-    return { druh, popis, castkaH: castka };
+    const obdobi = druh === 'poplatek' && r?.obdobi ? String(r.obdobi) : null;
+    if (obdobi && !OBDOBI.test(obdobi)) throw new ChybaDokladu('radek');
+    return { druh, popis, castkaH: castka, obdobi };
   });
 }
 
 /**
  * Založí interní doklad k pohybu a zlikviduje jím všechny doklady v řádcích.
  * Vrací { id, public_id, cislo }; chybu hlásí ChybaDokladu s kódem z CHYBY.
- * Všechno v jedné transakci se zámkem pohybu i faktur.
+ * Všechno v jedné transakci se zámkem pohybu i faktur. `stripe`
+ * ({ payoutId, ucet }) zapíše výplatu Stripe, kterou doklad rozepisuje.
  */
-export async function zalozInterniDoklad(sql, { txId, radky, popis = '', automaticky = false, uzivatelId = null }) {
+export async function zalozInterniDoklad(sql, { txId, radky, popis = '', automaticky = false, uzivatelId = null, stripe = null }) {
   const vstup = prectiRadky(radky);
   return sql.begin(async (tx) => {
     const [t] = await tx`
@@ -177,7 +189,7 @@ export async function zalozInterniDoklad(sql, { txId, radky, popis = '', automat
     if (vJinem.length) throw new ChybaDokladu('faktura-zlikvidovana');
 
     const hotove = vstup.map((r) => {
-      if (!r.invoiceId) return { druh: r.druh, invoiceId: null, cisloDokladu: '', popis: r.popis, castkaH: r.castkaH, zaplatit: false };
+      if (!r.invoiceId) return { druh: r.druh, invoiceId: null, cisloDokladu: '', popis: r.popis, castkaH: r.castkaH, zaplatit: false, obdobi: r.obdobi };
       const f = podleId.get(r.invoiceId);
       if (!f) throw new ChybaDokladu('faktura');
       if (!['issued', 'received'].includes(f.type)) throw new ChybaDokladu('druh-faktury');
@@ -195,11 +207,18 @@ export async function zalozInterniDoklad(sql, { txId, radky, popis = '', automat
     const pohyb = halere(castkaPohybu(t));
     if (soucet !== pohyb) throw new ChybaDokladu('nesedi', { rozdil: zHaleru(pohyb - soucet) });
 
+    if (stripe?.payoutId) {
+      const [jinde] = await tx`
+        SELECT 1 FROM interni_doklady WHERE stripe_payout_id = ${stripe.payoutId} AND zrusen_at IS NULL`;
+      if (jinde) throw new ChybaDokladu('vyplata-v-dokladu');
+    }
+
     const [{ cislo }] = await tx`SELECT dalsi_interni_cislo('ID', ${t.datum}::date) AS cislo`;
     const [doklad] = await tx`
       INSERT INTO interni_doklady ${tx({
         cislo, druh: druhPohybu(t), bank_transaction_id: t.id, datum: t.datum, castka: zHaleru(pohyb), mena,
         popis: String(popis ?? '').trim().slice(0, 300), automaticky: Boolean(automaticky), created_by: uzivatelId,
+        stripe_payout_id: stripe?.payoutId ?? null, stripe_ucet: stripe?.ucet ?? null,
       })}
       RETURNING id, public_id, cislo`;
 
@@ -211,7 +230,7 @@ export async function zalozInterniDoklad(sql, { txId, radky, popis = '', automat
       await tx`
         INSERT INTO interni_doklady_radky ${tx({
           doklad_id: doklad.id, poradi: i + 1, druh: r.druh, invoice_id: r.invoiceId, cislo_dokladu: r.cisloDokladu,
-          popis: r.popis, castka: zHaleru(r.castkaH), zaplatil: r.zaplatit,
+          popis: r.popis, castka: zHaleru(r.castkaH), zaplatil: r.zaplatit, obdobi: r.obdobi ?? null,
         })}`;
     }
     await tx`
@@ -226,7 +245,10 @@ export async function zalozInterniDoklad(sql, { txId, radky, popis = '', automat
  * Zruší interní doklad: faktury, které zaplatil, vrátí na Nezaplacena (hlídání
  * splatnosti je pak samo přeřadí na Po splatnosti), ostatním vezme jen odkaz
  * na pohyb, pohyb uvolní. Doklad zůstává v historii jako zrušený a automat
- * pohyb sám znovu nezaloží. Vrací { zrusen } nebo null, když doklad není.
+ * pohyb sám znovu nezaloží. Měsíční faktura Stripe za poplatky, kterou
+ * řádky dokladu pomohly uhradit, je zase nezaplacená: bez nich její měsíc
+ * nesedí (řádky ostatních dokladů na ni odkaz ztratí taky).
+ * Vrací { zrusen } nebo null, když doklad není.
  *
  * Uvolněný pohyb dostane značku jako po zrušení párování v Bance
  * (matched_by = kdo zrušil, bez dokladu): dodatečné párování po stažení
@@ -256,6 +278,15 @@ export async function zrusInterniDoklad(sql, { id, uzivatelId = null }) {
       await tx`
         UPDATE accounting_invoices SET bank_transaction_id = NULL, modified_at = NOW()
          WHERE id = ${r.invoice_id} AND bank_transaction_id IS NOT DISTINCT FROM ${d.bank_transaction_id}`;
+    }
+    const fakturyPoplatku = await tx`
+      SELECT DISTINCT faktura_poplatku_id AS id FROM interni_doklady_radky
+       WHERE doklad_id = ${d.id} AND platny AND faktura_poplatku_id IS NOT NULL`;
+    for (const f of fakturyPoplatku) {
+      await tx`
+        UPDATE accounting_invoices SET status = 'Nezaplacena', paid_date = NULL, modified_at = NOW()
+         WHERE id = ${f.id} AND status = 'Zaplacena' AND bank_transaction_id IS NULL`;
+      await tx`UPDATE interni_doklady_radky SET faktura_poplatku_id = NULL WHERE faktura_poplatku_id = ${f.id}`;
     }
     await tx`UPDATE interni_doklady_radky SET platny = FALSE WHERE doklad_id = ${d.id}`;
     if (d.bank_transaction_id != null) {
@@ -408,12 +439,29 @@ export async function detailDokladu(sql, id) {
   if (!d) return null;
   const radky = await sql`
     SELECT r.*, i.type AS faktura_typ, i.status AS faktura_stav, i.order_id,
-           COALESCE(NULLIF(i.client_name, ''), i.supplier, '') AS faktura_nazev, o.order_number, s.name AS eshop
+           COALESCE(NULLIF(i.client_name, ''), i.supplier, '') AS faktura_nazev, o.order_number, s.name AS eshop,
+           fp.public_id AS faktura_poplatku_public_id, COALESCE(NULLIF(fp.supplier_number, ''), fp.number) AS faktura_poplatku_cislo
       FROM interni_doklady_radky r
       LEFT JOIN accounting_invoices i ON i.id = r.invoice_id
+      LEFT JOIN accounting_invoices fp ON fp.id = r.faktura_poplatku_id
       LEFT JOIN shop_orders o ON o.id = i.order_id
       LEFT JOIN shops s ON s.id = COALESCE(o.shop_id, i.shop_id)
      WHERE r.doklad_id = ${d.id}
      ORDER BY r.poradi, r.id`;
   return { ...d, radky };
+}
+
+/**
+ * Interní doklady, jejichž poplatky uhradily měsíční fakturu Stripe
+ * `invoiceId` (detail přijaté faktury). Prázdné, když ji neuhradily.
+ */
+export async function dokladyPoplatku(sql, invoiceId) {
+  return sql`
+    SELECT d.id, d.public_id, d.cislo, d.datum::text AS datum, d.castka AS castka_dokladu, d.mena,
+           SUM(r.castka) AS castka
+      FROM interni_doklady_radky r
+      JOIN interni_doklady d ON d.id = r.doklad_id
+     WHERE r.faktura_poplatku_id = ${invoiceId} AND r.platny AND d.zrusen_at IS NULL
+     GROUP BY d.id
+     ORDER BY d.datum, d.id`;
 }

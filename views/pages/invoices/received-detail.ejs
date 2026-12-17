@@ -290,6 +290,8 @@
     <!-- Spárovaná transakce -->
     <% if (locals.interniDoklad) { %>
     <%- include('../../includes/interni-doklad-faktury', { doklad: interniDoklad, odkaz: locals.likvidaceBankou }) %>
+    <% } else if (locals.dokladyPoplatku && dokladyPoplatku.length) { %>
+    <%- include('../../includes/interni-doklady-poplatku', { doklady: dokladyPoplatku, odkaz: locals.likvidaceBankou }) %>
     <% } else if (bankTx) { %>
     <div class="card">
       <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;">
@@ -461,7 +463,7 @@
         <a href="/obchod/sklad/prijem?faktura=<%= encodeURIComponent(invoice.id) %>" class="btn btn-ghost jen-zobrazeni" data-naskladnit>📦 Naskladnit<%= dorazilo ? ' ručně' : prijemky.length ? ' další' : '' %></a>
         <% } %>
         <button class="btn btn-ghost" data-modal-open="modalStatus">🔄 Změnit stav</button>
-        <% if (locals.likvidaceBankou && !bankTx && invoice.status !== 'Storno') { %>
+        <% if (locals.likvidaceBankou && !bankTx && !(locals.dokladyPoplatku && dokladyPoplatku.length) && invoice.status !== 'Storno') { %>
         <button type="button" class="btn btn-ghost jen-zobrazeni" data-modal-open="modalLikvidaceBankou" data-likvidovat-bankou>🏦 Zlikvidovat bankou</button>
         <% } %>
         <form method="post" action="/ucetnictvi/prijate-faktury/pohoda-xml" target="_blank"
