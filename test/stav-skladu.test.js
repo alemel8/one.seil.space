@@ -67,6 +67,9 @@ test('tooltipy seznamu: nové stavy podle zadání, staré beze změny', () => {
   assert.equal(popis({ sklad_stav: 'k_objednani', payment_method: 'Bankovní převod' }), 'Zaplaceno – zboží je potřeba objednat u dodavatele');
   assert.equal(popis({ sklad_stav: 'objednano' }), 'Objednáno do skladu – čeká na zboží od dodavatele');
   assert.equal(popis({ sklad_stav: 'naskladneno' }), 'Zboží od dodavatele dorazilo – připraveno k odeslání zákazníkovi');
+  // Značka „skladem“ (skladem_at ze SQL): kdy to Objednat u dodavatele zjistilo, pražským časem.
+  assert.equal(popis({ sklad_stav: 'naskladneno', skladem_at: new Date('2026-12-17T05:49:00Z') }),
+    'Zboží je skladem (zjištěno při Objednat u dodavatele 17. 12. v 6:49) – připraveno k odeslání zákazníkovi');
   assert.equal(popis({ sklad_stav: 'vyrizeno' }), 'Vyřízeno');
   assert.equal(popis({ sklad_stav: 'ceka' }), 'Zaplaceno – půjde do skladu v příští expedici (st 16. 12. 19:00), zásilka se podá při expedici');
   assert.equal(popis({ sklad_stav: 'ceka', tracking_number: 'Z123' }, { eshop: { ...eshop, kadence: { pristi: null } } }),
@@ -78,7 +81,11 @@ test('tooltipy seznamu: nové stavy podle zadání, staré beze změny', () => {
     `Odesláno do skladu ${ODESLANO.toLocaleString('cs-CZ')} (ručně)`);
   assert.equal(popis({ status: 'Stornována' }), 'Stornováno – do skladu nejde');
   assert.equal(popis({ bez_zbozi: true }), 'Bez zboží (jen práce nebo doprava) – do skladu nejde, Vyřízenou ji označte ručně');
-  assert.equal(popis({ created_at: new Date('2026-11-20T09:00:00Z') }), 'Přijata před spuštěním expedice – sklad ji dostal ručně');
+  // Před spuštěním expedice jen zaplacená (pred_spustenim ze SQL, predSpustenimSql v src/expedice.js);
+  // stará nezaplacená píše Nezaplaceno, ať je přijata kdykoli.
+  assert.equal(popis({ pred_spustenim: true }), 'Přijata před spuštěním expedice – sklad ji dostal ručně');
+  assert.equal(popis({ created_at: new Date('2026-11-20T09:00:00Z'), pred_spustenim: false }), 'Nezaplaceno – do skladu nejde');
+  assert.equal(popis({ status: 'Stornována', pred_spustenim: true }), 'Stornováno – do skladu nejde', 'storno má přednost');
   assert.equal(popis({}), 'Nezaplaceno – do skladu nejde');
   assert.equal(S.popisSkladuSeznam(objednavka({})), 'Nezaplaceno – do skladu nejde', 'bez e-shopu');
 });
@@ -136,6 +143,10 @@ test('detail: K objednání, Objednáno se seznamem VO, Připraveno, Vyřízeno'
   });
   assert.equal(p.text, 'Zboží od dodavatele dorazilo (VO26-0001) – připraveno k odeslání zákazníkovi.');
   assert.deepEqual([p.ton, p.odeslat, p.upozorneni], ['ok', false, null]);
+  // Značka „skladem“ (Objednat u dodavatele nic objednat nedalo): kdy se to zjistilo, ne „dorazilo“.
+  const sk = detail({ sklad_stav: 'naskladneno', skladem_at: '2026-12-16T22:05:00Z' }, { nakupy: [vo({ stav: 'zrusena', stavText: 'Zrušená', otevrena: false })] });
+  assert.equal(sk.text, 'Zboží je skladem (zjištěno při Objednat u dodavatele 16. 12. v 23:05) – připraveno k odeslání zákazníkovi.');
+  assert.deepEqual([sk.stav, sk.ton, sk.odeslat], ['naskladneno', 'ok', false]);
 
   const v = detail({ sklad_stav: 'vyrizeno', status: 'Vyřízena' });
   assert.deepEqual([v.text, v.ton, v.odeslat], ['Vyřízeno.', 'neutral', false]);
@@ -187,9 +198,10 @@ test('detail: staré stavy píšou totéž co dřív a tlačítko jen u Čeká a
   assert.deepEqual([n.text, n.ton, n.barva, n.svg, n.odeslat], ['Nezaplaceno – do skladu nejde', null, 'var(--text-muted)', '', false]);
 });
 
-test('e-shop bez skladu (bez_skladu): texty mimo stavy skladu sklad nezmiňují, stará objednávka nepíše Nezaplaceno', () => {
+test('e-shop bez skladu (bez_skladu): texty mimo stavy skladu sklad nezmiňují, stará zaplacená nepíše Nezaplaceno', () => {
   const eshop = { kadence: { pristi: null }, warehouse_dispatch_since: '2026-12-01' };
-  const stara = { created_at: new Date('2026-11-20T09:00:00Z') };
+  const stara = { created_at: new Date('2026-11-20T09:00:00Z'), pred_spustenim: true };
+  const staraNezaplacena = { created_at: new Date('2026-11-20T09:00:00Z'), pred_spustenim: false };
   const seznam = (prepis) => S.popisSkladuSeznam(objednavka({ bez_skladu: true, ...prepis }), { eshop });
   const detail = (prepis, volby = {}) => S.popisSkladuDetail(objednavka({ bez_skladu: true, ...prepis }), { eshop, ...volby }).text;
   for (const [nazev, popis] of [['seznam', seznam], ['detail', detail]]) {
@@ -197,6 +209,7 @@ test('e-shop bez skladu (bez_skladu): texty mimo stavy skladu sklad nezmiňují,
     assert.equal(popis({ status: 'Stornována' }), 'Stornováno', nazev);
     assert.equal(popis({ bez_zbozi: true }), 'Bez zboží (jen práce nebo doprava), Vyřízenou ji označte ručně', nazev);
     assert.equal(popis(stara), 'Přijata před spuštěním expedice – Vyřízenou ji označte ručně', nazev);
+    assert.equal(popis(staraNezaplacena), 'Nezaplaceno – čeká na platbu', `${nazev}: stará nezaplacená`);
     assert.equal(popis({ ...stara, status: 'Stornována' }), 'Stornováno', `${nazev}: storno má přednost`);
   }
   assert.equal(detail({}, { bezZbozi: true }), 'Bez zboží (jen práce nebo doprava), Vyřízenou ji označte ručně', 'bezZbozi z routy');
@@ -208,8 +221,9 @@ test('e-shop bez skladu (bez_skladu): texty mimo stavy skladu sklad nezmiňují,
   // E-shop se skladem: detail stará objednávka jako seznam, ostatní beze změny.
   const seSkladem = (prepis) => S.popisSkladuDetail(objednavka(prepis), { eshop }).text;
   assert.equal(seSkladem(stara), 'Přijata před spuštěním expedice – sklad ji dostal ručně');
+  assert.equal(seSkladem(staraNezaplacena), 'Nezaplaceno – do skladu nejde', 'stará nezaplacená');
   assert.equal(seSkladem({}), 'Nezaplaceno – do skladu nejde');
-  assert.equal(S.popisSkladuDetail(objednavka(stara)).text, 'Nezaplaceno – do skladu nejde', 'bez e-shopu den spuštění nezná');
+  assert.equal(S.popisSkladuDetail(objednavka(stara)).text, 'Přijata před spuštěním expedice – sklad ji dostal ručně', 'příznak ze SQL, e-shop netřeba');
 });
 
 test('po nejistém výsledku balíku: Čeká na sklad nic neslibuje a detail nemá tlačítko Odeslat do skladu', () => {

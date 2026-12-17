@@ -47,7 +47,7 @@
   // Základních informacích, jen tam routa načte běh, odesílatele a chybějící kusy.
   const sklad = tab === 'zakladni' ? stavSkladu.popisSkladuDetail(order, {
     nakupy, chybejici: locals.chybejici || [], smiSklad: Boolean(locals.smiSklad), kadence, duvody,
-    sentBy, rucneOdeslano, bezZbozi: Boolean(locals.bezZbozi), eshop: shop,
+    sentBy, rucneOdeslano, bezZbozi: Boolean(locals.bezZbozi),
   }) : null;
 
   // ── Balík (ikona v záhlaví, stavBalikuProDetail v src/balik-po-zaplaceni.js) ──

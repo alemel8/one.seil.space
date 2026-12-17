@@ -364,6 +364,26 @@ objednávky jako `SELECT o.*` a nový sloupec by změnil odpovědi e-shopu, kter
 jede (vzor `slevove_kody_objednavky`, migrace 074). Že `doprava_nakup` z API
 neodejde, hlídá `test/ekonomika-objednavky-route.test.js`.
 
+### `objednavky_vykryte_skladem` (migrace 099)
+Značka „skladem“ (opravy fáze 2 po kontrole 17. 12. 2026), 1:1 k
+`shop_orders`: akce Objednat u dodavatele (`src/objednat-u-dodavatele.js`)
+nenašla nic k objednání, protože zboží objednávky je skladem. Stav skladu
+e-shopu bez skladu je pak Připraveno k odeslání (`vykrytoSklademSql`
+v `src/expedice.js`), dokud objednávka nemá platnou vazbu na nezrušenou
+vydanou objednávku (ta má vždy přednost). Další běh, který zjistí, že
+objednat je co, řádek smaže; opakovaný běh ho přepíše i s časem.
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `order_id` | TEXT PK → shop_orders (CASCADE) | Bez vlastního id: záznam s adresou to není |
+| `zdroj` | TEXT | CHECK `plan-webu` (plán balení webu Dílny bez řádků k objednání a bez zbytku) / `sklad` (sklad One SEIL po přepnutí) |
+| `detail` | JSONB | `{ cislo, polozky: [{ sku, kusu }] }`: zboží objednávky v okamžiku zjištění (bez dopravy a platby) |
+| `created_by` | INT → users (SET NULL) | Kdo akci spustil |
+| `created_at` | TIMESTAMPTZ | Kdy to akce zjistila naposledy (výchozí NOW()); text stavu skladu „zjištěno při Objednat u dodavatele d. m. v H:MM“ |
+
+Schválně ne sloupec v `shop_orders` (API e-shopů vrací objednávky jako
+`SELECT o.*`, vzor migrace 074). Hlídá `test/migrace-099.test.js`.
+
 ### `warehouse_dispatches`
 Jeden běh expedice do skladu (automatické nebo ruční). Zároveň zámek – řádek vzniká před prací.
 
@@ -627,13 +647,22 @@ objednávek a příjemka se z nich předvyplní.
 ### `nakupni_doklady_objednavky`
 Přijaté objednávky e-shopu, které vydaná objednávka kryje (migrace 082):
 `doklad_id` (→ nakupni_doklady, CASCADE), `order_id` (→ shop_orders, CASCADE),
-`created_at`, PK `(doklad_id, order_id)`, index `order_id`. Vazební tabulka bez
+`created_at`, `kody_zbytku` TEXT[] NOT NULL DEFAULT `'{}'` (migrace 099), PK
+`(doklad_id, order_id)`, index `order_id`. Vazební tabulka bez
 `id`. Plní ji vydaná objednávka z expedice a hromadná akce Objednat
 u dodavatele (E2, `src/objednat-u-dodavatele.js`); detail objednávky z ní ukazuje
 „U dodavatele“, hledání nákupu hledá i podle čísla přijaté objednávky. Ze stavu
 navázané vydané objednávky se u e-shopů s vypnutým `shops.expedice_objednavka`
 odvozuje stav skladu objednávky (Objednáno do skladu, Připraveno k odeslání,
-`src/expedice.js`); nic se při tom nezapisuje.
+`src/expedice.js`); nic se při tom nezapisuje. `kody_zbytku` neprázdné =
+objednávka je na VO jen kvůli zbytku balení těch kódů řádků (velkými písmeny;
+`navazZbytky` před přepnutím Dílny, `prevedZbytek` po něm, další kód se
+přidá), prázdné = vazba s celým zbožím (ručně, z expedice Toneráčku,
+zakládaná VO; stávající řádky po migraci). U zbytkové vazby se za „u dodavatele“
+počítají jen řádky jejích kódů a vazba platí, jen dokud objednávka nemá vazbu
+s celým zbožím, nebo má aspoň jednu na nezrušenou VO (`ucinnaVazbaSql`);
+po zrušení vlastní VO je smíšená objednávka zase K objednání. Když jí pak
+akce nic do nové VO nedá, změní její zbytkové vazby na celé (`zbytkyNaCele`).
 
 ### `nakupni_doklady_rozpad`
 Rozpad vydané objednávky zboží do přijatých objednávek a skladu (migrace 093,

@@ -565,7 +565,8 @@ a kdy bylo připsáno, souhrn položek a věta, že fakturu a číslo zásilky p
 při předání dopravci. Bez přílohy a bez QR kódu, posílá se hned, i v noci.
 Zapíná se přepínačem e-shopu `shops.potvrzeni_platby` (Nastavení → Eshopy →
 Identita e-mailů, „Potvrzení přijaté platby“); migrace zapnula Dílnu
-a Toneráček. Jde jen k platbám, které One SEIL zapsal po posledním zapnutí
+a Toneráček. Jen u aktivního e-shopu (`shops.active`, jako balík po
+zaplacení): neaktivní nemá kandidáty, e-mail ani varování před likvidací. Jde jen k platbám, které One SEIL zapsal po posledním zapnutí
 (`zaplacenoOdSql` v `src/zaplaceni-zalohove.js` proti
 `shops.potvrzeni_platby_od`, stejná podmínka jako u balíku po zaplacení:
 zálohovka bez spárovaného příjmu se bere jen s dnem úhrady ode dne zapnutí,
@@ -1898,8 +1899,12 @@ v rozsahu (`dodavateleKVyberu`), prázdná volba = dodavatel zboží e-shopu
 (`shops.dodavatel_crm_company_id`). Firmu mimo rozsah nebo neexistující
 odmítne `overDodavatele` (`?error=objednat-dodavatel`, nic nevznikne). Jedna objednávka bez chyby otevře
 rovnou svůj detail (`?saved=zObjednavek`), jinak se akce vrací do seznamu
-s hláškou (`objednano`, `vynechano`, `chyba` v adrese, texty jen
-z `DUVODY_VYNECHANI` a `CHYBY_OBJEDNANI`). Počty:
+s hláškou (`objednano`, `vynechano`, `skladem`, `chyba` v adrese, texty jen
+z `DUVODY_VYNECHANI` a `CHYBY_OBJEDNANI`). Když akce některé objednávky
+označila jako skladem (viz *Zboží skladem* níž), vrací se do seznamu i s jednou
+založenou VO: hláška `data-skladem` je vyjmenuje („Zboží je skladem, objednávat
+nic není potřeba – Připraveno k odeslání: #…“), jen ty, které značku pořád mají.
+Počty:
 
 - E-shop se schématem sortimentu Dílny (`sortiment_eshopu.schema_webu =
   'dilna'`) bere do přepnutí skladu Dílny do One SEILu (E5) plán balení
@@ -1922,11 +1927,16 @@ z `DUVODY_VYNECHANI` a `CHYBY_OBJEDNANI`). Počty:
   poznámky „Jen ze zbytku balení“ a bez vynechání), zdroj ve starší nezrušené
   VO s řádkem kódu zbytku (SKU nebo kód dodavatele z plánu a položek obou
   objednávek) → vazba k ní s událostí `navazani` na té VO, objednávka bez
-  vlastních řádků se vrátí jako „už ve VO“. Zahrnutá objednávka se zbytkem
-  ze starší VO má vazbu na obě (Objednáno, dokud nedorazí obě). Zápis je
+  vlastních řádků se vrátí jako „už ve VO“. Taková vazba nese kódy zbytku
+  (`nakupni_doklady_objednavky.kody_zbytku`, migrace 099, další kód se jen
+  přidá, vazbu s celým zbožím nechá): VO zdroje je u dodavatele jen za ty
+  kódy, ne za celé zboží objednávky (*Vazba jen kvůli zbytku balení* níž).
+  Zahrnutá objednávka se zbytkem ze starší VO má vazbu na obě (Objednáno,
+  dokud nedorazí obě). Zápis je
   v transakci akce: zámky i těchto objednávek, VO zdroje `FOR UPDATE`, mezitím
-  zrušená VO zdroje → souběh. Objednávka, které stačí sklad webu, zůstane
-  bez vazby, tedy K objednání: značku „skladem“ One SEIL nedrží (otevřený bod).
+  zrušená VO zdroje → souběh. Objednávka, které plán webu nedá nic
+  k objednání ani ze zbytku balení, dostane značku „skladem“ (*Zboží skladem*
+  níž); zbytek ze zdroje bez VO nebo objednávka bez zboží značku nedostane.
   Plán s chybou odpisu se vezme s upozorněním (web podle něj počítá zbytky).
   Když web neodpoví nebo odmítne tajemství, objednávka e-shopu nevznikne.
 - Dílna po přepnutí (sortiment `zdroj = 'one-seil'`, sklad v Evidenci a výš
@@ -1935,9 +1945,12 @@ z `DUVODY_VYNECHANI` a `CHYBY_OBJEDNANI`). Počty:
   objednávky bez výdejky od nejstarší (výběr jako Skladem pro web): kusy
   krytá VO se nepočítají, pak sklad (na skladě − rezervace), pak zbytky balení
   na cestě (VO Rozpracovaná a Objednaná, od nejstarší). Vybraná objednávka,
-  která dostane zbytek, dostane řádek rozpadu té VO a vazbu na ni (zbytek se
-  zmenší, událost na VO); celá krytá zbytkem se vynechá jako „už ve VO“,
-  celá krytá skladem jako „nic objednat nepotřebuje“. Zbytek potřeby jde do
+  která dostane zbytek, dostane řádek rozpadu té VO a vazbu na ni s kódem
+  zbytku (`prevedZbytek`, zbytek se zmenší, událost na VO); celá krytá
+  zbytkem se vynechá jako „už ve VO“, celá krytá skladem dostane značku
+  „skladem“ (zdroj `sklad`, *Zboží skladem* níž). Bez nových kusů (zbytek na
+  cestě a sklad stačí) se její zbytkové vazby na VO z rozpadu změní na celé
+  (`zbytkyNaCele`) a vrátí se jako „už ve VO“. Zbytek potřeby jde do
   nové VO po kódu dodavatele, zaokrouhlený nahoru na `baleniDodavatele`
   varianty (neznámé balení: počet beze změny s poznámkou); záporný stav karty
   se přidá navíc. Nová VO má rozpad uložený hned (objednávky + zbytek do
@@ -1948,6 +1961,39 @@ z `DUVODY_VYNECHANI` a `CHYBY_OBJEDNANI`). Počty:
 - Ostatní e-shopy berou položky, jak byly objednané (`radkyObjednavkyDodavateli`
   jako objednávka z expedice). Volnou zásobu skladu One SEIL akce zatím
   neodečítá (rozhodnutí 2 platí s E5).
+
+**Zboží skladem** (opravy fáze 2 po kontrole 17. 12. 2026, migrace 099):
+objednávka se zbožím (aspoň jedna položka mimo dopravu a platbu), které akce
+nenašla nic k objednání ani ze zbytku balení a která nemá platnou vazbu na
+nezrušenou VO, dostane značku v `objednavky_vykryte_skladem` (jeden řádek
+na objednávku: zdroj `plan-webu` nebo `sklad`, zboží v `detail`, kdo a kdy).
+Stav skladu je pak Připraveno k odeslání s textem „Zboží je skladem (zjištěno
+při Objednat u dodavatele d. m. v H:MM) – připraveno k odeslání zákazníkovi“
+(pražský čas, `skladem_at` v `objednavkySeStavemSkladu`
+a `objednavkyVsechEshopuSeStavemSkladu`) v seznamu, na detailu, v čipu,
+filtru, dlaždici i výběru hromadných akcí (všechno bere `sklad_stav`).
+Vlastní nezrušená VO má vždy přednost (Objednáno, po Dodané text podle ní),
+storno a ostatní podmínky zaplacení vyhrají jako u každého stavu, Toneráček
+a e-shop se skladem ji nevezmou (`bezSkladuSql`), e-shop bez plánu webu ji
+nedostane. Další běh, který objednávku dá do VO, naváže na zbytek, nebo zjistí,
+že ji plán nevykryl, značku smaže; opakovaný běh se skladem obnoví čas. Zápis
+i mazání jsou v transakci akce pod zámky objednávek a s kontrolou
+`podpisVazeb` (dva souběžné běhy: stejný plán dá jednu značku, běh, který
+mezitím objednával, skončí souběhem nebo značku smaže).
+
+**Vazba jen kvůli zbytku balení** (migrace 099, `kody_zbytku`): neprázdné
+kódy = objednávka je na VO jen kvůli zbytku balení těch kódů (navazZbytky
+před přepnutím, prevedZbytek po něm), prázdné = vazba s celým zbožím
+(ručně, z expedice Toneráčku, zakládaná VO; stávající vazby po migraci).
+`objednaneKody` u zbytkové vazby počítá jen řádky jejích kódů. Zbytková vazba
+platí (`ucinnaVazbaSql` v `src/expedice.js`, stav skladu i `objednaneKody`),
+dokud objednávka nemá vazbu s celým zbožím, nebo má aspoň jednu na nezrušenou
+VO. Smíšená objednávka (vlastní VO a zbytek ze starší) je tak po zrušení své VO
+zase K objednání a nová akce založí VO s jejími vlastními kódy; Připravená je
+až po Dodané obou. Čistě zbytková dál sleduje VO zdroje. Když běh smíšené nic
+do nové VO nedá (plán dá všechno ze zbytku, nebo zbytek a sklad stačí), změní
+jí zbytkové vazby na nezrušené VO na celé (`zbytkyNaCele`) a objednávka je
+sleduje.
 
 **Víc VO na jednu přijatou** (rozhodnutí majitele 16. 12. 2026, dodávka od
 víc dodavatelů): přijatá objednávka už navázaná na nezrušenou VO jde vybrat
@@ -1979,8 +2025,9 @@ e-shop s vypnutým přepínačem *Objednávka u dodavatele* a bez adresy skladu
 a nikdy nemá Čeká na sklad ani Nešlo do skladu. Stavy navíc:
 
 - **K objednání u dodavatele** (`k_objednani`): e-shop bez skladu, objednávka
-  je zaplacená a není v otevřené ani dodané vydané objednávce (zrušená ji
-  uvolní). Detail radí akci Objednat u dodavatele v seznamu. Dobírka sem
+  je zaplacená, není v otevřené ani dodané vydané objednávce (zrušená ji
+  uvolní, zbytková vazba se počítá jen platná, `ucinnaVazbaSql`) a nemá značku
+  „skladem“. Detail radí akci Objednat u dodavatele v seznamu. Dobírka sem
   patří nezaplacená (zákazník platí při převzetí), text proto začíná
   „Dobírka –“ místo „Zaplaceno –“.
 - **Objednáno do skladu** (`objednano`): e-shop s vypnutým přepínačem
@@ -1993,13 +2040,20 @@ a nikdy nemá Čeká na sklad ani Nešlo do skladu. Stavy navíc:
   `cekaNaDorazilo`), řádek U dodavatele vyzve k potvrzení dodávky a s právem
   `obchod.sklad` přidá odkaz 📦 Dorazilo (`/obchod/sklad/dodavka?faktura=…`).
 - **Připraveno k odeslání** (`naskladneno`): e-shop bez skladu, vydaná
-  objednávka je Dodaná. Detail vypíše kusy, které při dodávce chyběly
+  objednávka je Dodaná, nebo bez nezrušené VO se značkou „skladem“ (text
+  „Zboží je skladem (zjištěno při Objednat u dodavatele …)“, *Zboží skladem*
+  výš). Detail vypíše kusy, které při dodávce chyběly
   (otevřený problém `dodavka-chybi`, `chybejiciKObjednavce`
   v `src/dodavka-nakupu.js`).
 - **Vyřízeno** (`vyrizeno`): e-shop bez skladu, objednávka je Vyřízená.
 
 Pořadí: odesláno do skladu, vyřízeno, objednáno, připraveno, k objednání,
-nešlo do skladu, čeká na sklad, jinak do skladu nejde. Objednávka v otevřené
+nešlo do skladu, čeká na sklad, jinak do skladu nejde. Do skladu nejde
+i objednávka přijatá před pražskou půlnocí začátku expedice: „Přijata před
+spuštěním expedice – …“ píše jen zaplacená (nebo dobírka), příznak
+`pred_spustenim` počítá SQL toutéž podmínkou zaplacení (`predSpustenimSql`),
+stará nezaplacená píše Nezaplaceno (Dílna „Nezaplaceno – čeká na platbu“,
+Toneráček „Nezaplaceno – do skladu nejde“). Objednávka v otevřené
 i dodané vydané objednávce je tedy Objednáno do skladu: u objednávky ve víc
 vydaných objednávkách (různí dodavatelé, *Objednat u dodavatele*) je
 Připraveno k odeslání až po Dodané poslední z nich a řádek Sklad vypíše jen
@@ -2416,7 +2470,11 @@ společného: to je kopie zákaznické pošty.
   na objednávku). Zbytek expedice odejde normálně. Po nejistém výsledku
   podání balíku (`podani_baliku.kod = 'nejiste'`) je důvod v databázi dál
   `balik-nepodan` (CHECK, weby ho čtou v objednávce), detail, seznam i push ale
-  ukážou text `balik-nepotvrzen` (`duvodZadrzeni`): balík podá jen ikona. Rada
+  ukážou text `balik-nepotvrzen` (`duvodZadrzeni`): balík podá jen ikona. Na
+  detailu (`duvodyNaDetailu`) mluví řádek Sklad o ikoně v záhlaví, a když radu
+  nese řádek Balík (`UPOZORNENI_NEJISTE`), neopakuje ji a odkáže na něj („… –
+  balík podá jen ikona v záhlaví, postup je v řádku Balík“); seznam a push
+  beze změny. Rada
   je pro všechny e-shopy i stavy objednávky stejná (`radaPoNejistem`): když
   zásilka v Zásilkovně nevznikla, podat balík ikonou; když vznikla, zrušit ji
   v Zásilkovně a pak podat balík ikonou. Zásilka odeslaná rovnou ze
@@ -2529,7 +2587,11 @@ expedici nemá). Všechny cesty teď jdou přes `podejBalik`
   ukáže karta Platba a doprava řádek Balík se stavem a chybou posledního pokusu;
   u vyřízené objednávky bez čísla zásilky se potvrzení zeptá, jestli balík
   opravdu odchází Zásilkovnou. Po výsledku bez odpovědi potvrzení dodá
-  „Pokud balík v Zásilkovně už vznikl, nový nezakládejte.“ Po nejistém
+  „Pokud balík v Zásilkovně už vznikl, nový nezakládejte.“ Stornovaná
+  objednávka po nejistém výsledku nebo do 5 minut po žádosti bez odpovědi
+  (`cekaDo`) má v řádku Balík za důvodem krátké varování
+  `UPOZORNENI_STORNO_NEJISTE`: zásilka mohla vzniknout, když vznikla, zrušit
+  ji v Zásilkovně; podat ikonou neradí. Po nejistém
   (`nejiste`) potvrzení, řádek Balík místo „Zatím nepodaný“ (`UPOZORNENI_NEJISTE`)
   i hláška řeknou, že automat, vyřízení ani ranní expedice balík samy znovu
   nepodají, a radí pro všechny e-shopy a každý stav objednávky totéž

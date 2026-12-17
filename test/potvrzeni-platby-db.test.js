@@ -21,7 +21,7 @@ import { rm } from 'node:fs/promises';
 import postgres from 'postgres';
 import {
   MAX_POKUSU, UDALOST, klicIdempotence, najdiKPotvrzeniPlatby, nactiPotvrzeniPlatby,
-  popisPotvrzeniPlatby, potvrdPlatby, potvrdPlatbyBezChyby, potvrzeniPoPripojeniPohybu, pripravPotvrzeniPlatby,
+  popisPotvrzeniPlatby, potvrdPlatby, potvrdPlatbyBezChyby, potvrzeniPlatbySql, potvrzeniPoPripojeniPohybu, pripravPotvrzeniPlatby,
 } from '../src/potvrzeni-platby.js';
 import { poZaplaceniBezChyby } from '../src/nabidky-po-zaplaceni.js';
 import { navrhLikvidace, provedLikvidaci } from '../src/zpetna-likvidace.js';
@@ -277,6 +277,28 @@ describe('komu potvrdit', () => {
       await sql`UPDATE shops SET potvrzeni_platby = TRUE, potvrzeni_platby_od = ${ZAPNUTO_OD} WHERE id = ${shop.id}`;
     }
     assert.deepEqual(await vybrane(), [o.id]);
+  });
+
+  test('neaktivní e-shop nic: kandidát, odeslání ani varování před likvidací; po aktivaci zase', async () => {
+    // Jako balík po zaplacení (objednavkaAutomatuSql): vypnutý e-shop zákazníkům nic neposílá.
+    const o = await objednavka();
+    const vybrane = async () => (await najdiKPotvrzeniPlatby(sql, { now: NYNI, shopId: shop.id })).map((k) => k.order_id);
+    const varovani = async () => (await sql`
+      SELECT COALESCE(${potvrzeniPlatbySql(sql)}, FALSE) AS ano
+        FROM shop_orders o JOIN shops s ON s.id = o.shop_id LEFT JOIN potvrzeni_plateb e ON e.order_id = o.id
+       WHERE o.id = ${o.id}`)[0].ano;
+    const p = posta();
+    try {
+      await sql`UPDATE shops SET active = FALSE WHERE id = ${shop.id}`;
+      assert.deepEqual(await vybrane(), []);
+      assert.equal(await varovani(), false, 'návrh zpětné likvidace a Spárovat potvrzení neslíbí');
+      assert.deepEqual(await projdi(p), []);
+      assert.deepEqual([p.pokusy.length, p.pushe.length], [0, 0]);
+    } finally {
+      await sql`UPDATE shops SET active = TRUE WHERE id = ${shop.id}`;
+    }
+    assert.deepEqual(await vybrane(), [o.id]);
+    assert.equal(await varovani(), true);
   });
 
   test('stornovaná a zaplacená zálohovka u jedné objednávky: jeden kandidát se zaplacenou', async () => {

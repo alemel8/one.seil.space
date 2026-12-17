@@ -524,6 +524,55 @@ describe('stav skladu podle vydaných objednávek zboží', { skip: PRESKOCIT },
       assert.deepEqual(radekSkladu(await nacti(u.A, await adr(`${SEZNAM}/${s.nezaplacena}`))), ['neplati', 'Nezaplaceno – do skladu nejde']);
     });
 
+    test('před spuštěním expedice jen zaplacená: stará nezaplacená píše Nezaplaceno, pražská půlnoc dne spuštění (Dílna i Toneráček)', async () => {
+      // Vlastní e-shopy, ať se počty ostatních testů nemění. Expedice od 1. 1. 2026 (pražská půlnoc = 31. 12. 2025 23:00 UTC).
+      const dilna = await eshop('v3d');
+      const toner = await eshop('v3t', { sklad: 'sklad@top.example.invalid', expediceObjednavka: true });
+      const prevod = (proforma) => ({ payment_method: 'Bankovní převod', status: 'Přijata', proforma });
+      const radekSkladu = (html) => (html.match(/data-sklad-stav="([a-z_]+)">([\s\S]*?)<\/dd>/) ?? [])
+        .slice(1).map((x) => x.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim());
+      for (const [shop, stara, nezaplaceno, zaplacenoStav] of [
+        [dilna, 'Přijata před spuštěním expedice – Vyřízenou ji označte ručně', 'Nezaplaceno – čeká na platbu', 'k_objednani'],
+        [toner, 'Přijata před spuštěním expedice – sklad ji dostal ručně', 'Nezaplaceno – do skladu nejde', 'ceka'],
+      ]) {
+        const o = {
+          staraZaplacena: await objednavka(shop, prevod('Zaplacena')),
+          staraNezaplacena: await objednavka(shop, prevod('Nezaplacena')),
+          predPulnociZaplacena: await objednavka(shop),
+          poPulnociNezaplacena: await objednavka(shop, prevod('Nezaplacena')),
+          poPulnociZaplacena: await objednavka(shop),
+        };
+        const prijato = {
+          staraZaplacena: '2025-12-20T10:00:00Z', staraNezaplacena: '2025-12-20T10:00:00Z',
+          predPulnociZaplacena: '2025-12-31T22:30:00Z',   // 31. 12. 23:30 pražského času: před spuštěním
+          poPulnociNezaplacena: '2025-12-31T23:30:00Z',   // 1. 1. 0:30 pražského času: den spuštění
+          poPulnociZaplacena: '2025-12-31T23:30:00Z',
+        };
+        for (const [k, kdy] of Object.entries(prijato)) await sql`UPDATE shop_orders SET created_at = ${kdy} WHERE id = ${o[k]}`;
+        const ocekavane = {
+          staraZaplacena: ['neplati', true, stara],
+          staraNezaplacena: ['neplati', false, nezaplaceno],
+          predPulnociZaplacena: ['neplati', true, stara],
+          poPulnociNezaplacena: ['neplati', false, nezaplaceno],
+          poPulnociZaplacena: [zaplacenoStav, false, null],
+        };
+        const ids = Object.values(o);
+        const jeden = await sql`SELECT x.id, x.sklad_stav, x.pred_spustenim FROM (${objednavkySeStavemSkladu(sql, shop, sql`WHERE o.id = ANY(${ids}::text[])`)}) x`;
+        const vsech = await sql`SELECT x.id, x.sklad_stav, x.pred_spustenim FROM (${objednavkyVsechEshopuSeStavemSkladu(sql, sql`WHERE o.id = ANY(${ids}::text[])`)}) x`;
+        for (const [nazev, radky] of [['seznam e-shopu', jeden], ['celkový přehled', vsech]]) {
+          assert.deepEqual(Object.fromEntries(radky.map((x) => [Object.keys(o).find((k) => o[k] === x.id), [x.sklad_stav, x.pred_spustenim]])),
+            Object.fromEntries(Object.entries(ocekavane).map(([k, [stav, pred]]) => [k, [stav, pred]])), `${shop.slug}: ${nazev}`);
+        }
+        const seznam = await nacti(u.A, `${SEZNAM}?eshop=${shop.slug}`);
+        for (const [k, [stav, , text]] of Object.entries(ocekavane)) {
+          if (!text) continue;
+          const radek = seznam.match(new RegExp(`value="${o[k]}"[\\s\\S]*?</tr>`))?.[0] ?? '';
+          assert.ok(radek.includes(`title="${text}"`), `${shop.slug} seznam ${k}: ${text}`);
+          assert.deepEqual(radekSkladu(await nacti(u.A, await adr(`${SEZNAM}/${o[k]}`))), [stav, text], `${shop.slug} detail ${k}`);
+        }
+      }
+    });
+
     test('nové stavy se jen počítají: razítko skladu ani důvod zadržení nikde nepřibyly', async () => {
       const zapsane = await sql`
         SELECT id FROM shop_orders

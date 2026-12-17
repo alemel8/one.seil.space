@@ -7,7 +7,7 @@ import { fetchPacketLabelPdf, fetchPacketsLabelsPdf, jePrevzataDopravcem, popisS
 import { SLEDOVAT_DNI } from '../sledovani-zasilek.js';
 import { popisPripominky } from '../pripominka-platby.js';
 import {
-  DUVODY_POZASTAVENI, ExpediceBeziError, duvodZadrzeni, kadenceEshopu, najdiObjednavkyKExpedici, normalizujCisloZasilky,
+  DUVODY_POZASTAVENI, ExpediceBeziError, duvodZadrzeni, duvodyNaDetailu, kadenceEshopu, najdiObjednavkyKExpedici, normalizujCisloZasilky,
   objednavkySeStavemSkladu, objednavkyVsechEshopuSeStavemSkladu, popisKadence, prazskyCas, pristiExpedice,
   spustExpedici, stavSkladuPoZmene, zalozBeh,
 } from '../expedice.js';
@@ -15,7 +15,7 @@ import { bezpecnyNavrat } from '../navrat.js';
 import { okamzikPlatbySql } from '../danovy-doklad.js';
 import { VYRIZENA, vyridObjednavku } from '../vyrizeni-objednavky.js';
 import {
-  ZDROJE_BALIKU, hlaskaBaliku, kodProAdresu, podejBalik, stavBalikuProDetail, zalogujPrepisCislaZasilky,
+  UPOZORNENI_NEJISTE, ZDROJE_BALIKU, hlaskaBaliku, kodProAdresu, podejBalik, stavBalikuProDetail, zalogujPrepisCislaZasilky,
 } from '../balik-po-zaplaceni.js';
 import { ceskeDatum } from '../prazsky-cas.js';
 import { atribuceZTela, nakupniCenaZPolozky } from '../atribuce-objednavky.js';
@@ -261,7 +261,7 @@ function navratDoSeznamu(zpet, parametry) {
   const SEZNAM = '/ucetnictvi/objednavky';
   const url = new URL(bezpecnyNavrat(zpet, SEZNAM), 'http://seil.invalid');
   if (url.pathname !== SEZNAM) return SEZNAM + '?' + new URLSearchParams(parametry);
-  for (const klic of ['expedice', 'preskoceno', 'error', 'objednano', 'vynechano', 'chyba']) url.searchParams.delete(klic);
+  for (const klic of ['expedice', 'preskoceno', 'error', 'objednano', 'vynechano', 'skladem', 'chyba']) url.searchParams.delete(klic);
   for (const [klic, hodnota] of Object.entries(parametry)) {
     if (hodnota !== '' && hodnota != null) url.searchParams.set(klic, String(hodnota));
   }
@@ -1098,7 +1098,7 @@ export default async function toneracekRoutes(fastify) {
 
     // Objednat u dodavatele (src/objednat-u-dodavatele.js): číslo vydané
     // objednávky u každé objednávky stránky a výsledek hromadné akce
-    // („?objednano=<id VO>&vynechano=uz:2,nic:1&chyba=<e-shop>:<kód>“).
+    // („?objednano=<id VO>&vynechano=uz:2,nic:1&skladem=<id objednávek>&chyba=<e-shop>:<kód>“).
     const uDodavatele = Object.fromEntries(await uzObjednane(sql, orders.map(o => o.id)));
     const objednanoIds = [...new Set(parametr(request.query.objednano).split(',').map(v => v.trim()).filter(Boolean))].slice(0, 10);
     const objednano = objednanoIds.length
@@ -1113,6 +1113,17 @@ export default async function toneracekRoutes(fastify) {
     const vynechano = parametr(request.query.vynechano).split(',').map(x => x.split(':'))
       .filter(([k, n]) => Object.hasOwn(DUVODY_VYNECHANI, k) && parseInt(n, 10) > 0)
       .map(([k, n]) => ({ duvod: DUVODY_VYNECHANI[k], n: parseInt(n, 10) }));
+    // Označené Připraveno k odeslání (značka „skladem“): čísla jen těch, které ji pořád mají.
+    const sklademIds = [...new Set(parametr(request.query.skladem).split(',').map(v => v.trim()).filter(Boolean))].slice(0, MAX_VYBER);
+    const skladem = sklademIds.length
+      ? await sql`
+          SELECT o.order_number, s.name AS shop_name
+            FROM shop_orders o
+            JOIN objednavky_vykryte_skladem z ON z.order_id = o.id
+            LEFT JOIN shops s ON s.id = o.shop_id
+           WHERE o.id = ANY(${sklademIds}::text[]) AND ${vRozsahu(sql, request.user, sql`o.shop_id`)}
+           ORDER BY s.name, o.created_at, o.id`
+      : [];
     const chybyObjednani = parametr(request.query.chyba).split(',').map(x => x.split(':'))
       .filter(([id, k]) => Object.hasOwn(CHYBY_OBJEDNANI, k) && eshopPodleId[parseInt(id, 10)])
       .map(([id, k]) => ({ eshop: eshopPodleId[parseInt(id, 10)].name, text: CHYBY_OBJEDNANI[k] }));
@@ -1131,7 +1142,7 @@ export default async function toneracekRoutes(fastify) {
       q, statusFilter, skladFilter, statusCounts, ORDER_STATUSES, skladCounts, stavSkladu,
       duvody: DUVODY_POZASTAVENI,
       expedice, preskoceno, error: request.query.error || null, normalizujCisloZasilky,
-      uDodavatele, objednano, vynechano, chybyObjednani,
+      uDodavatele, objednano, vynechano, skladem, chybyObjednani,
       cestaObjednavekZbozi: smiNakup(request.user, 'vydana_objednavka') ? DRUHY_NAKUPU.vydana_objednavka.cesta : null,
       // Výběr dodavatele z CRM na liště Objednat u dodavatele (src/objednat-u-dodavatele.js).
       dodavatele: smiNakup(request.user, 'vydana_objednavka') ? await dodavateleKVyberu(sql, request.user, shop) : null,
@@ -1266,7 +1277,9 @@ export default async function toneracekRoutes(fastify) {
       potvrzeniPlatby,
       shop, eshopQs: eshopParam(shop), vychoziEshop: VYCHOZI_ESHOP,
       error: request.query.error || null, saved: request.query.saved === '1',
-      duvody: DUVODY_POZASTAVENI,
+      // Ikona balíku je na detailu v záhlaví; radu po nejistém výsledku už
+      // nese řádek Balík, řádek Sklad ji neopakuje (duvodyNaDetailu).
+      duvody: duvodyNaDetailu({ radaVBaliku: balik.upozorneni === UPOZORNENI_NEJISTE }),
       sentBy: sentBy ? `${sentBy.first_name} ${sentBy.last_name}`.trim() : null,
       rucneOdeslano: Boolean(order.warehouse_sent_by) || beh?.kind === 'rucni',
       expedice: expedice || null, kadence, nakupy,
@@ -1560,7 +1573,8 @@ export default async function toneracekRoutes(fastify) {
     const firmaId = await overDodavatele(sql, request.user, parametr(request.body?.dodavatel));
     if (firmaId === null) return reply.redirect(navratDoSeznamu(zpet, { error: 'objednat-dodavatel' }));
     const v = await objednatUDodavatele(sql, { user: request.user, ids, firmaId: firmaId || null, log: fastify.log });
-    if (v.zalozene.length === 1 && !v.chyby.length) {
+    // S označenými „skladem“ zpět do seznamu: hláška je vyjmenuje.
+    if (v.zalozene.length === 1 && !v.chyby.length && !v.skladem.length) {
       return reply.redirect(`${DRUHY_NAKUPU.vydana_objednavka.cesta}/${encodeURIComponent(v.zalozene[0].id)}?saved=zObjednavek`);
     }
     const pocty = {};
@@ -1568,8 +1582,9 @@ export default async function toneracekRoutes(fastify) {
     return reply.redirect(navratDoSeznamu(zpet, {
       objednano: v.zalozene.map(z => z.id).join(','),
       vynechano: Object.entries(pocty).map(([k, n]) => `${k}:${n}`).join(','),
+      skladem: v.skladem.map(x => x.id).join(','),
       chyba: v.chyby.map(c => `${c.shopId}:${c.kod}`).join(','),
-      error: !v.zalozene.length && !v.chyby.length ? 'objednat-nic' : '',
+      error: !v.zalozene.length && !v.chyby.length && !v.skladem.length ? 'objednat-nic' : '',
     }));
   });
 

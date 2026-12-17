@@ -118,10 +118,16 @@ export function radaPoNejistem(kde = '') {
   return `když zásilka nevznikla, podejte balík ikonou${kde}; když vznikla, zrušte ji v Zásilkovně a pak podejte balík ikonou`;
 }
 
+/** Začátek důvodu 'balik-nepotvrzen': co se stalo (seznam, push i detail). */
+const NEPOTVRZEN = 'web e-shopu balík nepotvrdil a zásilka mohla v Zásilkovně vzniknout';
+/** Důvod 'balik-nepotvrzen' s celou radou; `kde` upřesní ikonu jako v radaPoNejistem. */
+const nepotvrzenSRadou = (kde) => `${NEPOTVRZEN}: automat, vyřízení ani ranní expedice balík samy znovu nepodají – zkontrolujte Zásilkovnu: ${radaPoNejistem(kde)}`;
+
 /**
  * Co se stalo, řečí obsluhy. Používá UI i push. Klíče jsou hodnoty
  * shop_orders.warehouse_hold_reason (CHECK migrace 037) a navíc
- * 'balik-nepotvrzen', jen text: duvodZadrzeni.
+ * 'balik-nepotvrzen', jen text: duvodZadrzeni. Detail objednávky bere
+ * duvodyNaDetailu (ikona je tam v záhlaví).
  */
 export const DUVODY_POZASTAVENI = {
   // Každá objednávka jde dopravcem (Zásilkovna), osobní odběr e-shop nemá –
@@ -129,10 +135,26 @@ export const DUVODY_POZASTAVENI = {
   'bez-vydejniho-mista': 'objednávka nemá výdejní místo Zásilkovny, balík nelze podat – zkontrolujte objednávku v e-shopu',
   'balik-nepodan': 'e-shop balík nepodal (Zásilkovna nebo e-shop neodpověděl), zkusí se znovu',
   // Nejistý výsledek podání (podani_baliku.kod 'nejiste', src/balik-po-zaplaceni.js).
-  'balik-nepotvrzen': `web e-shopu balík nepotvrdil a zásilka mohla v Zásilkovně vzniknout: automat, vyřízení ani ranní expedice balík samy znovu nepodají – zkontrolujte Zásilkovnu: ${radaPoNejistem(' na detailu objednávky')}`,
+  'balik-nepotvrzen': nepotvrzenSRadou(' na detailu objednávky'),
   'stitek-nestazen': 'štítek se nepodařilo stáhnout ze Zásilkovny, zkusí se znovu',
   'neplatne-cislo-zasilky': 'číslo zásilky není platné číslo Zásilkovny',
 };
+
+/**
+ * Texty důvodů zadržení pro detail objednávky (řádek Sklad, hláška
+ * Odeslat do skladu): ikona balíku je tam v záhlaví. Když řádek Balík radu
+ * po nejistém výsledku už nese (`radaVBaliku`: upozornění
+ * UPOZORNENI_NEJISTE v src/balik-po-zaplaceni.js), řádek Sklad ji
+ * neopakuje a odkáže na něj. Seznam i push berou DUVODY_POZASTAVENI.
+ */
+export function duvodyNaDetailu({ radaVBaliku = false } = {}) {
+  return {
+    ...DUVODY_POZASTAVENI,
+    'balik-nepotvrzen': radaVBaliku
+      ? `${NEPOTVRZEN} – balík podá jen ikona v záhlaví, postup je v řádku Balík`
+      : nepotvrzenSRadou(' v záhlaví'),
+  };
+}
 
 /**
  * Krátké texty do pushe ranní expedice („#123 – …; #124 – …“), bez středníku.
@@ -483,6 +505,18 @@ function zaplacenoVsech(sql) {
 }
 
 /**
+ * Sloupec `pred_spustenim` seznamů objednávek (text „Přijata před spuštěním
+ * expedice“ v src/stav-skladu.js): objednávka je starší než pražská půlnoc
+ * začátku expedice `od` a podmínku zaplacení by bez něj splnila (zaplacená,
+ * nebo dobírka). Stará nezaplacená tak dál píše „Nezaplaceno“. `shopId`
+ * i `od` jako u podminka; bez začátku expedice '1970-01-01' = nikdy.
+ */
+function predSpustenimSql(sql, shopId, od) {
+  return sql`(o.created_at < (${od}::date::timestamp AT TIME ZONE 'Europe/Prague')
+          AND ${podminka(sql, shopId, '1970-01-01')})`;
+}
+
+/**
  * Jádro: zaplaceno a sklad to ještě nemá. `shopId` i `od` jsou hodnota, nebo
  * fragment SQL.
  *
@@ -554,12 +588,61 @@ export function dodanoDoSkladuSql(sql) {
   return vVydaneObjednavce(sql, sql`d0.stav = 'dodana'`);
 }
 
-/** Vazba objednávky na vydanou objednávku zboží (migrace 082, index order_id) s podmínkou nad `d0`. */
+/**
+ * Vazba objednávky na vydanou objednávku zboží (migrace 082, index order_id)
+ * s podmínkou nad `d0`; jen vazby, které platí (ucinnaVazbaSql).
+ */
 function vVydaneObjednavce(sql, stav) {
   return sql`EXISTS (SELECT 1 FROM nakupni_doklady_objednavky v0
                        JOIN nakupni_doklady d0 ON d0.id = v0.doklad_id AND d0.druh = 'vydana_objednavka'
-                      WHERE v0.order_id = o.id AND ${stav})`;
+                      WHERE v0.order_id = o.id AND ${stav} AND ${ucinnaVazbaSql(sql, 'v0')})`;
 }
+
+/**
+ * Platí vazba `v` (alias řádku nakupni_doklady_objednavky) pro stav skladu
+ * a pro to, co je u dodavatele (objednaneKody v src/objednat-u-dodavatele.js)?
+ * Vazba s celým zbožím (kody_zbytku prázdné: ručně, z expedice Toneráčku,
+ * zakládaná VO) platí vždy. Vazba jen kvůli zbytku balení (migrace 099,
+ * navazZbytky a prevedZbytek) platí, dokud objednávka nepřišla o vlastní
+ * balení: nemá žádnou vazbu s celým zbožím, nebo je aspoň jedna taková na
+ * nezrušenou VO. Smíšená objednávka (zbytek ze starší VO a vlastní balení
+ * v nové) je tak po zrušení své VO zase K objednání a akce ji vezme celou;
+ * čistě zbytková dál sleduje VO zdroje. Když jí pak akce nic nového
+ * neobjedná, změní jí zbytkové vazby na celé (zbytkyNaCele).
+ */
+export function ucinnaVazbaSql(sql, v) {
+  const a = sql(v);
+  return sql`(cardinality(${a}.kody_zbytku) = 0
+     OR COALESCE((SELECT bool_or(dv.stav <> 'zrusena')
+                    FROM nakupni_doklady_objednavky pv
+                    JOIN nakupni_doklady dv ON dv.id = pv.doklad_id AND dv.druh = 'vydana_objednavka'
+                   WHERE pv.order_id = ${a}.order_id AND cardinality(pv.kody_zbytku) = 0), TRUE))`;
+}
+
+/**
+ * Bez platné vazby na nezrušenou vydanou objednávku zboží: jen tehdy platí
+ * značka „skladem“ (objednavky_vykryte_skladem, migrace 099). Vlastní VO
+ * má před značkou vždy přednost.
+ */
+const bezZiveVazby = (sql) => sql`NOT ${vVydaneObjednavce(sql, sql`d0.stav <> 'zrusena'`)}`;
+
+/**
+ * Zboží je skladem: Objednat u dodavatele nenašlo nic k objednání a zapsalo
+ * značku (src/objednat-u-dodavatele.js), objednávka nemá platnou vazbu na
+ * nezrušenou VO. Jen u e-shopu bez skladu (stavZPodminky), storno a ostatní
+ * podmínky zaplacení vyhrají jako u každého stavu.
+ */
+function vykrytoSklademSql(sql) {
+  return sql`(EXISTS (SELECT 1 FROM objednavky_vykryte_skladem z0 WHERE z0.order_id = o.id) AND ${bezZiveVazby(sql)})`;
+}
+
+/**
+ * Sloupec `skladem_at`: kdy Objednat u dodavatele zjistilo, že je zboží
+ * skladem (text stavu Připraveno k odeslání v src/stav-skladu.js), jen když
+ * značka platí (vykrytoSklademSql), jinak NULL.
+ */
+const sklademAtSql = (sql) => sql`(SELECT z1.created_at FROM objednavky_vykryte_skladem z1
+                                    WHERE z1.order_id = o.id AND ${bezZiveVazby(sql)})`;
 
 /**
  * Stav pro sloupec „Sklad“ v administraci, texty a ikony v src/stav-skladu.js.
@@ -578,7 +661,8 @@ export function skladStavSql(sql, shop) {
  *   vyrizeno     e-shop bez skladu, objednávka Vyřízená
  *   objednano    zaplacená v otevřené vydané objednávce (přepínač Objednávka
  *                u dodavatele vypnutý, s adresou skladu i bez ní)
- *   naskladneno  e-shop bez skladu, zaplacená, vydaná objednávka Dodaná
+ *   naskladneno  e-shop bez skladu, zaplacená, vydaná objednávka Dodaná,
+ *                nebo bez nezrušené VO se značkou „skladem“ (vykrytoSklademSql)
  *   k_objednani  e-shop bez skladu, zaplacená, zatím neobjednaná
  *   blokovano    zaplacená, expedice ji zadržela
  *   ceka         zaplacená, čeká na expedici
@@ -596,7 +680,7 @@ function stavZPodminky(sql, zaplaceno) {
       WHEN o.warehouse_sent_at IS NOT NULL THEN 'odeslano'
       WHEN ${bezSkladu} AND o.status = 'Vyřízena' THEN 'vyrizeno'
       WHEN ${objednanoDoSkladuSql(sql)} AND (${zaplaceno}) THEN 'objednano'
-      WHEN ${bezSkladu} AND ${dodanoDoSkladuSql(sql)} AND (${zaplaceno}) THEN 'naskladneno'
+      WHEN ${bezSkladu} AND (${dodanoDoSkladuSql(sql)} OR ${vykrytoSklademSql(sql)}) AND (${zaplaceno}) THEN 'naskladneno'
       WHEN ${bezSkladu} AND (${zaplaceno}) THEN 'k_objednani'
       WHEN o.warehouse_hold_reason <> '' AND (${zaplaceno}) THEN 'blokovano'
       WHEN (${zaplaceno}) THEN 'ceka'
@@ -618,15 +702,19 @@ export const posledniZalohova = (sql) => sql`
     ) p ON TRUE`;
 
 /**
- * Poddotaz nad shop_orders obohacený o `sklad_stav`, `bez_zbozi`
- * a `bez_skladu` (e-shop bez skladu, bezSkladuSql: texty stavu skladu
- * v src/stav-skladu.js pak sklad nezmiňují). `where` si dodá volající
- * (aliasy `o` a `p`).
+ * Poddotaz nad shop_orders obohacený o `sklad_stav`, `bez_zbozi`,
+ * `bez_skladu` (e-shop bez skladu, bezSkladuSql: texty stavu skladu
+ * v src/stav-skladu.js pak sklad nezmiňují), `pred_spustenim` (zaplacená
+ * přijatá před spuštěním expedice, predSpustenimSql) a `skladem_at` (platná
+ * značka „skladem“, sklademAtSql). `where` si dodá volající (aliasy `o`
+ * a `p`).
  */
 export function objednavkySeStavemSkladu(sql, shop, where) {
+  const od = jenDatum(shop.warehouse_dispatch_since) ?? '1970-01-01';
   return sql`
     SELECT o.*, ${skladStavSql(sql, shop)} AS sklad_stav, ${bezZboziSql(sql)} AS bez_zbozi,
-           ${bezSkladuSql(sql)} AS bez_skladu
+           ${bezSkladuSql(sql)} AS bez_skladu, ${predSpustenimSql(sql, shop.id, od)} AS pred_spustenim,
+           ${sklademAtSql(sql)} AS skladem_at
     FROM shop_orders o
     ${posledniZalohova(sql)}
     ${where}`;
@@ -659,7 +747,9 @@ export async function stavSkladuPoZmene(sql, shop, orderId, stavy) {
 export function objednavkyVsechEshopuSeStavemSkladu(sql, where) {
   return sql`
     SELECT o.*, ${stavZPodminky(sql, zaplacenoVsech(sql))} AS sklad_stav, ${bezZboziSql(sql)} AS bez_zbozi,
-           ${bezSkladuSql(sql)} AS bez_skladu
+           ${bezSkladuSql(sql)} AS bez_skladu,
+           ${predSpustenimSql(sql, sql`s.id`, sql`COALESCE(s.warehouse_dispatch_since, DATE '1970-01-01')`)} AS pred_spustenim,
+           ${sklademAtSql(sql)} AS skladem_at
     FROM shop_orders o
     JOIN shops s ON s.id = o.shop_id
     ${posledniZalohova(sql)}

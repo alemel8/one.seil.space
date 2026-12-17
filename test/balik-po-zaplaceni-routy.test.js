@@ -41,8 +41,8 @@ import { verejna } from './pomocnici/verejne.js';
 import { hashKlice } from '../src/eshop-klice.js';
 import { zalozNabidku } from '../src/nabidky.js';
 import { zalozPoptavku } from '../src/poptavky.js';
-import { DUVODY_POZASTAVENI, prazskyCas } from '../src/expedice.js';
-import { OKNO_DNI, podejBalikyPoZaplaceni } from '../src/balik-po-zaplaceni.js';
+import { DUVODY_POZASTAVENI, duvodyNaDetailu, prazskyCas } from '../src/expedice.js';
+import { OKNO_DNI, UPOZORNENI_STORNO_NEJISTE, podejBalikyPoZaplaceni } from '../src/balik-po-zaplaceni.js';
 import { sparujNezlikvidovane } from '../src/banka.js';
 import { prazskeDatum, pridejDny } from '../src/prazsky-cas.js';
 import { closeAll } from '../src/db.js';
@@ -80,6 +80,13 @@ const OKNO_PO_NEJISTEM = 'Zásilka mohla v Zásilkovně vzniknout: automat, vyř
   + 'Zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte balík; když vznikla, zrušte ji v Zásilkovně a pak podejte balík.';
 /** Úryvky staré rady (odeslat ze Zásilkovny, vyřídit, slib e-mailu), které po nejistém výsledku na stránce být nesmí. */
 const STARA_RADA = ['odešlete', 'vyřiďte', 'nový nezakládejte', 'e-mail s fakturou odejde', 'e-mail nepošle'];
+// Řádek Sklad a hláška Odeslat do skladu na detailu zadržené po nejistém
+// výsledku (opravy fáze 2 po kontrole, V6): radu nese řádek Balík, ikona je
+// v záhlaví. Seznam a push dál celé DUVODY_POZASTAVENI.
+const SKLAD_ZADRZENA_NA_DETAILU = 'web e-shopu balík nepotvrdil a zásilka mohla v Zásilkovně vzniknout – balík podá jen ikona v záhlaví, postup je v řádku Balík';
+/** Karta Základní údaje od řádku Balík po konec seznamu s řádkem Sklad, bez značek. */
+const kartaBalikSklad = (t) => t.slice(t.indexOf('<dt>Balík</dt>'), t.indexOf('</dl>', t.indexOf('<dt>Sklad</dt>')))
+  .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 
 describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
   const r = crypto.randomBytes(4).toString('hex');
@@ -379,6 +386,42 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal(web.kolik(bezna), 1, 'vyřízení balík podalo');
   });
 
+  test('storno po nejistém výsledku nebo žádosti bez odpovědi do 5 minut: řádek Balík krátce varuje, ikonou podat neradí', async () => {
+    const nejista = await objednavka();
+    const bezOdpovedi = await objednavka();
+    const starsi = await objednavka();
+    const chybou = await objednavka();
+    const bezPokusu = await objednavka();
+    await sql`
+      INSERT INTO podani_baliku (order_id, pokusu, kod, chyba, posledni_pokus_at, zdroj)
+      VALUES (${nejista.id}, 1, 'nejiste', ${NEJISTA}, NOW() - INTERVAL '2 hours', 'automat'),
+             (${bezOdpovedi.id}, 1, 'bez-odpovedi', 'fetch failed', NOW() - INTERVAL '1 minute', 'automat'),
+             (${starsi.id}, 1, 'bez-odpovedi', 'fetch failed', NOW() - INTERVAL '10 minutes', 'automat'),
+             (${chybou.id}, 1, 'chyba-webu', 'HTTP 502', NOW() - INTERVAL '2 hours', 'automat')`;
+    const vsechny = [nejista, bezOdpovedi, starsi, chybou, bezPokusu];
+    await sql`UPDATE shop_orders SET status = 'Stornována' WHERE id = ANY(${vsechny.map((o) => o.id)})`;
+    const radek = async (o) => {
+      const m = (await (await spravce.get(await verejna(sql, `/ucetnictvi/objednavky/${o.id}`))).text())
+        .match(/<dd data-balik-stav="([^"]*)">([\s\S]*?)<\/dd>/);
+      assert.ok(m, `řádek Balík ${o.id}`);
+      return [m[1], m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()];
+    };
+    assert.equal(UPOZORNENI_STORNO_NEJISTE, 'Zásilka mohla v Zásilkovně vzniknout (poslední podání balíku nemá jistý výsledek): když vznikla, zrušte ji tam.');
+    for (const o of [nejista, bezOdpovedi]) {
+      const [stav, text] = await radek(o);
+      assert.equal(stav, 'nelze', o.id);
+      assert.ok(text.startsWith(`Objednávka je stornovaná, balík se nepodává. ${UPOZORNENI_STORNO_NEJISTE}`), text);
+      assert.ok(!/ikon/.test(text), `bez rady podat ikonou: ${text}`);
+    }
+    for (const o of [starsi, chybou, bezPokusu]) {
+      const [stav, text] = await radek(o);
+      assert.equal(stav, 'nelze', o.id);
+      assert.ok(text.startsWith('Objednávka je stornovaná, balík se nepodává.'), text);
+      assert.ok(!text.includes('mohla v Zásilkovně vzniknout'), `bez varování: ${text}`);
+    }
+    assert.equal(vsechny.reduce((n, o) => n + web.kolik(o), 0), 0, 'detail web nevolá');
+  });
+
   test('karta bez potvrzené platby: ikona šedá, okno Vyřízena řekne, že balík podá, a vyřízení ho podá', async () => {
     const karta = await objednavka({ platba: 'Platba kartou', stav: 'Čeká na platbu', zaloha: null });
     const t = await (await spravce.get(await kam(karta, 'tab=zakladni'))).text();
@@ -439,7 +482,8 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
 
     t = await html(zadrzena);
     assert.match(t, /data-sklad-stav="blokovano"/);
-    assert.ok(t.includes(`Nešlo do skladu: ${DUVODY_POZASTAVENI['balik-nepotvrzen']}`));
+    assert.ok(t.includes(`Nešlo do skladu: ${SKLAD_ZADRZENA_NA_DETAILU}`));
+    assert.ok(!t.includes('na detailu objednávky'), 'detail neodkazuje sám na sebe');
     assert.ok(!t.includes(ODESLAT), 'zadržená po nejistém výsledku bez tlačítka');
     assert.ok(otazkaVolby(t, 'Vyřízena').endsWith(` ${SKLAD_PO_NEJISTEM}`), otazkaVolby(t, 'Vyřízena'));
 
@@ -485,12 +529,18 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
     const detail = async (o, dotaz = '') => (await spravce.get(await verejna(sql, `/ucetnictvi/objednavky/${o.id}${dotaz}`))).text();
     const poNejistem = await detail(nejista);
     assert.match(poNejistem, /data-sklad-stav="blokovano"/);
-    assert.ok(poNejistem.includes(`Nešlo do skladu: ${nepotvrzen}`), 'řádek Sklad po nejistém výsledku');
+    // Detail (V6): řádek Sklad radu neopakuje a mluví o ikoně v záhlaví, radu řekne jednou řádek Balík.
+    assert.equal(duvodyNaDetailu({ radaVBaliku: true })['balik-nepotvrzen'], SKLAD_ZADRZENA_NA_DETAILU);
+    assert.ok(poNejistem.includes(`Nešlo do skladu: ${SKLAD_ZADRZENA_NA_DETAILU}`), 'řádek Sklad po nejistém výsledku');
+    assert.match(poNejistem, new RegExp(`data-balik-stav="podat">\\s*${doslova(RADEK_PO_NEJISTEM)}`), 'radu nese řádek Balík');
+    const karta = kartaBalikSklad(poNejistem);
+    assert.equal(karta.split('zrušte ji v Zásilkovně').length - 1, 1, `rada jednou: ${karta}`);
+    assert.ok(!poNejistem.includes('na detailu objednávky'), 'detail neodkazuje sám na sebe');
     // Hláška ručního odeslání (?expedice=) bere týž text jako řádek Sklad.
     const [beh] = await sql`
       INSERT INTO warehouse_dispatches (shop_id, kind, run_date, status, held_count, order_id, finished_at)
       VALUES (${sklad.id}, 'rucni', CURRENT_DATE, 'chyba', 1, ${nejista.id}, NOW()) RETURNING id`;
-    assert.ok((await detail(nejista, `?expedice=${beh.id}`)).includes(`Do skladu nic neodešlo: ${nepotvrzen}`), 'hláška expedice po nejistém výsledku');
+    assert.ok((await detail(nejista, `?expedice=${beh.id}`)).includes(`Do skladu nic neodešlo: ${SKLAD_ZADRZENA_NA_DETAILU}`), 'hláška expedice po nejistém výsledku');
     const t = await detail(jina);
     assert.ok(t.includes(`Nešlo do skladu: ${DUVODY_POZASTAVENI['balik-nepodan']}`), 'jiný nepodaný balík jako dřív');
     assert.ok(!t.includes(nepotvrzen));
@@ -525,7 +575,7 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
     assert.deepEqual(Object.keys(DUVODY_POZASTAVENI).filter(k => k.startsWith('balik-nepotvrzen')), ['balik-nepotvrzen'], 'bez variant podle stavu');
     for (const o of [sFakturou, vyrizena]) {
       const t = await detail(o);
-      assert.ok(t.includes(`Nešlo do skladu: ${nepotvrzen}`), `detail ${o.id}`);
+      assert.ok(t.includes(`Nešlo do skladu: ${SKLAD_ZADRZENA_NA_DETAILU}`), `detail ${o.id}`);
       for (const stare of STARA_RADA) assert.ok(!t.includes(stare), `stará rada na detailu ${o.id}: ${stare}`);
     }
     const sRadou = await (await spravce.get(`/ucetnictvi/objednavky?eshop=${encodeURIComponent(sklad.slug)}&sklad=blokovano`)).text();
@@ -610,8 +660,9 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
     const res = await spravce.post(`/ucetnictvi/objednavky/${prijata.id}/expedice`, {});
     assert.equal(res.status, 302);
     const zadrzena = await (await spravce.get(res.headers.get('location'))).text();
-    assert.ok(zadrzena.includes(`Do skladu nic neodešlo: ${DUVODY_POZASTAVENI['balik-nepotvrzen']}`), 'hláška ručního běhu');
-    assert.equal(sklad(zadrzena), `Nešlo do skladu: ${DUVODY_POZASTAVENI['balik-nepotvrzen']}`);
+    assert.ok(zadrzena.includes(`Do skladu nic neodešlo: ${SKLAD_ZADRZENA_NA_DETAILU}`), 'hláška ručního běhu');
+    assert.equal(sklad(zadrzena), `Nešlo do skladu: ${SKLAD_ZADRZENA_NA_DETAILU}`);
+    assert.equal(await vSeznamu(sSkladem, prijata), `Nešlo do skladu: ${DUVODY_POZASTAVENI['balik-nepotvrzen']}`, 'seznam beze změny');
     assert.ok(!zadrzena.includes(`data-potvrdit="${OKNO_SKLADU}"`), 'zadržená po nejistém výsledku: tlačítko dál chybí');
     const [d] = await sql`SELECT warehouse_hold_reason, warehouse_sent_at FROM shop_orders WHERE id = ${prijata.id}`;
     assert.deepEqual([d.warehouse_hold_reason, d.warehouse_sent_at], ['balik-nepodan', null]);

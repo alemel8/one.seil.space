@@ -19,8 +19,9 @@
  *
  * ## Komu
  *
- * Objednávka e-shopu se zapnutým přepínačem (shops.potvrzeni_platby, migrace
- * 094 zapnula Dílnu a Toneráček), která:
+ * Objednávka aktivního e-shopu (shops.active, jako balík po zaplacení) se
+ * zapnutým přepínačem (shops.potvrzeni_platby, migrace 094 zapnula Dílnu
+ * a Toneráček), která:
  *   • se platí převodem a má zaplacenou zálohovku (karta a dobírka nikdy);
  *   • není ze schválené nabídky: ta po zaplacení dostává rovnou fakturu
  *     „Děkujeme za platbu objednávky #…“ (src/nabidky-po-zaplaceni.js);
@@ -165,7 +166,8 @@ export function dnyPrijmuSql(sql, alias = 'i') {
 
 /**
  * Část podmínky potvrzení, která nezávisí na platbě (aliasy o = shop_orders,
- * s = shops, e = potvrzeni_plateb přes LEFT JOIN): e-shop se zapnutým
+ * s = shops, e = potvrzeni_plateb přes LEFT JOIN): aktivní e-shop (jako
+ * balík po zaplacení, objednavkaAutomatuSql) se zapnutým
  * přepínačem, převod (i QR) mimo storno, vyřízení a stavy platby kartou,
  * s e-mailem, mimo schválenou nabídku a potvrzení ještě neodešlo (chyba
  * s pokusy navíc se bere jako neodeslané). S `now` i odstup dalšího pokusu
@@ -174,7 +176,7 @@ export function dnyPrijmuSql(sql, alias = 'i') {
  */
 function objednavkaPotvrzeniSql(sql, now = null) {
   return sql`(
-        s.potvrzeni_platby AND s.potvrzeni_platby_od IS NOT NULL
+        s.active AND s.potvrzeni_platby AND s.potvrzeni_platby_od IS NOT NULL
     AND o.payment_method = 'Bankovní převod'
     AND o.status NOT IN ('Stornována', 'Vyřízena', 'Čeká na platbu', 'Platba se nezdařila')
     AND btrim(o.email) <> ''

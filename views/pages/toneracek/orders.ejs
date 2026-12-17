@@ -85,6 +85,7 @@
   const uDodavatele = locals.uDodavatele || {};
   const objednanoVo = locals.objednano || [];
   const vynechano = locals.vynechano || [];
+  const sklademOk = locals.skladem || [];
   const chybyObjednani = locals.chybyObjednani || [];
   const cestaZbozi = locals.cestaObjednavekZbozi || null;
   // Odkaz na zadržené vede do e-shopu běhu; v seznamu e-shopu zůstává jeho filtr.
@@ -158,6 +159,12 @@
   (<%= objednavek(vo.objednavek) %>). Zkontrolujte počty, objednejte u dodavatele a přepněte ji na Objednaná.
 </div>
 <% }) %>
+<% if (sklademOk.length) { %>
+<div class="hlaska hlaska-ok" data-skladem>
+  ✓ Zboží je skladem, objednávat nic není potřeba – Připraveno k odeslání:
+  <%= sklademOk.map((o) => (shop === null && o.shop_name ? o.shop_name + ' ' : '') + '#' + o.order_number).join(', ') %>.
+</div>
+<% } %>
 <% chybyObjednani.forEach((c) => { %>
 <div class="hlaska hlaska-chyba" data-chyba-objednani><strong><%= c.eshop %></strong> – vydaná objednávka nevznikla: <%= c.text %></div>
 <% }) %>

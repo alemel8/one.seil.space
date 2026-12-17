@@ -14,7 +14,9 @@
 //   objednano    e-shop s vypnutým přepínačem Objednávka u dodavatele (s adresou
 //                skladu i bez ní): objednávka je v otevřené vydané objednávce
 //                zboží (Rozpracovaná, Objednaná), čeká na zboží od dodavatele
-//   naskladneno  e-shop bez skladu: vydaná objednávka je Dodaná, odeslat zákazníkovi
+//   naskladneno  e-shop bez skladu: vydaná objednávka je Dodaná, nebo Objednat
+//                u dodavatele zjistilo, že je zboží skladem (`skladem_at`);
+//                odeslat zákazníkovi
 //   ceka         zaplaceno, čeká na expedici do skladu (automat nebo ručně);
 //                po nejistém výsledku balíku (`balik_nejisty`) ale nepůjde,
 //                dokud balík nepodá ikona
@@ -23,7 +25,7 @@
 //   odeslano     sklad objednávku dostal (warehouse_sent_at)
 //   vyrizeno     e-shop bez skladu: objednávka je Vyřízená
 //   neplati      do skladu nepatří: nezaplacená, stornovaná, bez zboží,
-//                přijatá před začátkem expedice
+//                zaplacená přijatá před začátkem expedice (`pred_spustenim`)
 //
 // E-shop bez skladu = nemá adresu skladu a jeho sklad není dodavatel
 // (Dílna, Osami, ISVANA), nikdy nemá ceka ani blokovano. Toneráček (sklad je
@@ -196,13 +198,14 @@ const zacatekKObjednani = (o) => (o?.payment_method === 'Dobírka' ? 'Dobírka' 
 /**
  * Text objednávky, která do stavů skladu nepatří (neplati), pro seznam
  * i detail: stornovaná, bez zboží (z nabídky jen s prací a dopravou,
- * bezZboziSql v src/expedice.js: sklad nemá co balit), přijatá před
- * spuštěním expedice (`eshop.warehouse_dispatch_since`), jinak
- * nezaplacená. E-shop bez skladu (`o.bez_skladu`) do skladu nic neposílá:
- * texty o skladu nemluví a stará objednávka vyzve k ručnímu vyřízení,
- * One SEIL její zboží nesleduje.
+ * bezZboziSql v src/expedice.js: sklad nemá co balit), zaplacená přijatá
+ * před spuštěním expedice (`o.pred_spustenim` ze SQL, predSpustenimSql
+ * v src/expedice.js: pražská půlnoc a táž podmínka zaplacení), jinak
+ * nezaplacená, i když je stará. E-shop bez skladu (`o.bez_skladu`) do
+ * skladu nic neposílá: texty o skladu nemluví a stará zaplacená objednávka
+ * vyzve k ručnímu vyřízení, One SEIL její zboží nesleduje.
  */
-function popisMimoSkladu(o, { eshop = null, bezZbozi = Boolean(o?.bez_zbozi) } = {}) {
+function popisMimoSkladu(o, { bezZbozi = Boolean(o?.bez_zbozi) } = {}) {
   const bezSkladu = Boolean(o?.bez_skladu);
   const doSkladu = bezSkladu ? '' : ' – do skladu nejde';
   if (o.status === 'Stornována') return 'Stornováno' + doSkladu;
@@ -210,18 +213,31 @@ function popisMimoSkladu(o, { eshop = null, bezZbozi = Boolean(o?.bez_zbozi) } =
     return 'Bez zboží (jen práce nebo doprava)' + doSkladu
       + (o.status === 'Vyřízena' ? '' : ', Vyřízenou ji označte ručně');
   }
-  if (eshop?.warehouse_dispatch_since && new Date(o.created_at) < new Date(eshop.warehouse_dispatch_since)) {
+  if (o?.pred_spustenim) {
     return 'Přijata před spuštěním expedice – ' + (bezSkladu ? 'Vyřízenou ji označte ručně' : 'sklad ji dostal ručně');
   }
   return bezSkladu ? 'Nezaplaceno – čeká na platbu' : 'Nezaplaceno – do skladu nejde';
 }
 
+const DEN_SKLADEM = new Intl.DateTimeFormat('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric' });
+const CAS_SKLADEM = new Intl.DateTimeFormat('cs-CZ', { timeZone: 'Europe/Prague', hour: 'numeric', minute: '2-digit' });
+
+/**
+ * Připraveno k odeslání podle značky „skladem“ (`o.skladem_at`, sklademAtSql
+ * v src/expedice.js): kdy to Objednat u dodavatele zjistilo, pražským časem.
+ */
+function textSkladem(o) {
+  const d = new Date(o.skladem_at);
+  return `Zboží je skladem (zjištěno při Objednat u dodavatele ${DEN_SKLADEM.format(d)} v ${CAS_SKLADEM.format(d)}) – připraveno k odeslání zákazníkovi`;
+}
+
 /**
  * Tooltip sloupce Sklad v seznamu. `eshop` je e-shop objednávky s kadencí
- * pro UI (`kadence.pristi`) a `warehouse_dispatch_since`, `duvody` texty
- * důvodů zadržení (DUVODY_POZASTAVENI ze src/expedice.js), klíč textu
- * `o.duvod_skladu` (textDuvoduSkladu), po nejistém výsledku balíku
- * `o.balik_nejisty`, e-shop bez skladu `o.bez_skladu` (popisMimoSkladu).
+ * pro UI (`kadence.pristi`), `duvody` texty důvodů zadržení
+ * (DUVODY_POZASTAVENI ze src/expedice.js), klíč textu `o.duvod_skladu`
+ * (textDuvoduSkladu), po nejistém výsledku balíku `o.balik_nejisty`, e-shop
+ * bez skladu `o.bez_skladu` a stará zaplacená `o.pred_spustenim`
+ * (popisMimoSkladu), zboží skladem `o.skladem_at` (textSkladem).
  */
 export function popisSkladuSeznam(o, { eshop = null, duvody = {} } = {}) {
   switch (o.sklad_stav) {
@@ -239,9 +255,9 @@ export function popisSkladuSeznam(o, { eshop = null, duvody = {} } = {}) {
     }
     case 'k_objednani': return zacatekKObjednani(o) + ' – zboží je potřeba objednat u dodavatele';
     case 'objednano':   return 'Objednáno do skladu – čeká na zboží od dodavatele';
-    case 'naskladneno': return 'Zboží od dodavatele dorazilo – připraveno k odeslání zákazníkovi';
+    case 'naskladneno': return o.skladem_at ? textSkladem(o) : 'Zboží od dodavatele dorazilo – připraveno k odeslání zákazníkovi';
     case 'vyrizeno':    return 'Vyřízeno';
-    default: return popisMimoSkladu(o, { eshop });
+    default: return popisMimoSkladu(o);
   }
 }
 
@@ -273,8 +289,9 @@ export function popisDlazdiceSkladu(souhrn = {}) {
 /**
  * Řádek Sklad na detailu objednávky.
  *
- *   order          řádek s `sklad_stav` a `bez_zbozi` (objednavkySeStavemSkladu),
- *                  případně s `duvod_skladu` (textDuvoduSkladu) a `balik_nejisty`
+ *   order          řádek s `sklad_stav`, `bez_zbozi`, `pred_spustenim`
+ *                  a `skladem_at` (objednavkySeStavemSkladu), případně
+ *                  s `duvod_skladu` (textDuvoduSkladu) a `balik_nejisty`
  *                  (po nejistém výsledku balíku: text bez slibu expedice
  *                  a bez tlačítka Odeslat do skladu)
  *   nakupy         vydané objednávky zboží k objednávce (nakupyKObjednavce
@@ -283,11 +300,9 @@ export function popisDlazdiceSkladu(souhrn = {}) {
  *   chybejici      kusy, které při Dorazilo chyběly ([{ kod, kusu }],
  *                  chybejiciKObjednavce v src/dodavka-nakupu.js)
  *   smiSklad       právo obchod.sklad: výzva dostane odkaz na Dorazilo
- *   kadence        kadence pro UI ({ pristi }), duvody (DUVODY_POZASTAVENI),
+ *   kadence        kadence pro UI ({ pristi }), duvody (na detailu
+ *                  duvodyNaDetailu ze src/expedice.js),
  *   sentBy, rucneOdeslano  kdo a jak objednávku do skladu poslal
- *   eshop          e-shop objednávky s `warehouse_dispatch_since`: objednávka
- *                  přijatá před spuštěním expedice nepíše „Nezaplaceno“
- *                  (popisMimoSkladu, jako seznam)
  *
  * Vrací { stav, text, ton, barva, svg, odeslat, vyzva, upozorneni }:
  * `odeslat` = patří sem tlačítko Odeslat do skladu (po nejistém výsledku
@@ -298,7 +313,7 @@ export function popisDlazdiceSkladu(souhrn = {}) {
  */
 export function popisSkladuDetail(order, {
   nakupy = [], chybejici = [], smiSklad = false, kadence = null, duvody = {},
-  sentBy = null, rucneOdeslano = false, bezZbozi = Boolean(order?.bez_zbozi), eshop = null,
+  sentBy = null, rucneOdeslano = false, bezZbozi = Boolean(order?.bez_zbozi),
 } = {}) {
   const stav = order.sklad_stav;
   const vo = Array.isArray(nakupy) ? nakupy : [];
@@ -327,6 +342,10 @@ export function popisSkladuDetail(order, {
       break;
     }
     case 'naskladneno': {
+      if (order.skladem_at) {
+        text = textSkladem(order) + '.';
+        break;
+      }
       const dodane = vo.filter((n) => n.stav === 'dodana');
       text = 'Zboží od dodavatele dorazilo' + (dodane.length ? ' (' + dodane.map((n) => n.cislo).join(', ') + ')' : '')
         + ' – připraveno k odeslání zákazníkovi.';
@@ -336,7 +355,7 @@ export function popisSkladuDetail(order, {
       text = 'Vyřízeno.';
       break;
     default:
-      text = popisMimoSkladu(order, { eshop, bezZbozi });
+      text = popisMimoSkladu(order, { bezZbozi });
   }
 
   // Přiřazená faktura dodavatele bez potvrzené dodávky: potvrdit Dorazilo
