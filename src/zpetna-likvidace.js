@@ -25,7 +25,11 @@
  *
  * Zaplacený doklad bez pohybu (z POHODY, ručně) se navrhne jen s přesnou
  * částkou a dostane jen odkaz na pohyb, stav i den úhrady zůstanou.
- * Nezaplacený se zaplatí ke dni pohybu (zaplatDokladPohybem).
+ * Nezaplacený se zaplatí ke dni pohybu (zaplatDokladPohybem). U zaplacené
+ * zálohovky objednávky ale i přiřazený pohyb může pustit balík po zaplacení:
+ * automat ho bere jako platbu zapsanou teď (kandidatAutomatuSql
+ * v src/balik-po-zaplaceni.js) a den platby je den úhrady dokladu, takže
+ * podá balík i k ruční úhradě, kterou dřív nebral.
  *
  * ## Co je předem nezaškrtnuté
  *
@@ -41,10 +45,14 @@
  * faktura z nabídky, která by se vystavila a odeslala
  * (src/nabidky-po-zaplaceni.js). Zálohovka e-shopu bez skladu (Dílna) bez
  * balíku po zaplacení a mimo nabídku varování nemá: po zaplacení se s ní
- * nic nestane.
+ * nic nestane. Už zaplacená zálohovka objednávky, které se pohyb jen
+ * přiřadí, má varování, když by automat po přiřazení podal balík (tatáž
+ * podmínka, den platby je její den úhrady); pár pak má `balik` a stránka
+ * neslibuje, že se jen přiřadí pohyb.
  *
- * Po provedení běží poZaplaceniBezChyby() jako po ručním párování, jen
- * balík po zaplacení na pozadí (routa, `poZaplaceni`), viz provedLikvidaci.
+ * Po provedení běží poZaplaceniBezChyby() jako po ručním párování, i pro
+ * zálohovky objednávek, kterým se pohyb jen přiřadil, jen balík po zaplacení
+ * na pozadí (routa, `poZaplaceni`), viz provedLikvidaci.
  */
 
 import { klicVs, pripojPohybKZaplaceneFakture, zaplatDokladPohybem } from './banka.js';
@@ -60,8 +68,10 @@ const klicCisla = (cislo) => klicVs(cislo);
 
 /**
  * Návrh párů. Vrací { pary, nejasne }:
- *   pary:    [{ pohyb, doklad, akce: 'zaplati' | 'pripoji', varovani: [text], zaskrtnout }]
+ *   pary:    [{ pohyb, doklad, akce: 'zaplati' | 'pripoji', varovani: [text], zaskrtnout, balik }]
  *   nejasne: [{ pohyb, kandidati: [doklad], duvod }]
+ * `balik`: po provedení může automat podat balík Zásilkovny (zálohovka
+ * objednávky, balikPoZaplaceniMozny).
  * `pohyb` a `doklad` jsou řádky pro stránku (čísla, názvy, částky, data).
  * `now` určuje okno automatu po zaplacení (testy).
  */
@@ -83,6 +93,7 @@ export async function navrhLikvidace(sql, { od = NAVRH_OD, now = new Date() } = 
     SELECT i.id, i.type, i.status, i.number, i.internal_number, i.supplier_number,
            COALESCE(NULLIF(i.client_name, ''), i.supplier, '') AS nazev,
            i.total_amount, i.currency, i.issue_date::text AS vystaveno, i.due_date::text AS splatnost,
+           i.paid_date::text AS den_uhrady,
            i.order_id, o.order_number, o.status AS stav_objednavky, o.payment_method,
            o.warehouse_sent_at IS NOT NULL AS ve_skladu,
            -- E-shop, který posílá objednávky do skladu (jako tikExpedice v src/expedice.js).
@@ -158,14 +169,23 @@ export async function navrhLikvidace(sql, { od = NAVRH_OD, now = new Date() } = 
     const { pohyb: p, doklad: d } = par;
     par.akce = d.status === 'Zaplacena' ? 'pripoji' : 'zaplati';
     par.varovani = [];
+    par.balik = false;
     if (!stejnaCastka(d.total_amount, p.amount)) {
       par.varovani.push(`Částka platby se liší od dokladu (${Number(d.total_amount).toLocaleString('cs-CZ', { minimumFractionDigits: 2 })} ${d.currency}).`);
     }
     // Zrušení rozhodl člověk: znovu spárovat jen po jeho kontrole.
     if (p.zruseny_doklad) par.varovani.push('Interní doklad k této platbě někdo zrušil.');
     else if (p.zruseno_parovani) par.varovani.push('Párování této platby někdo ručně zrušil.');
+    // Už zaplacená zálohovka objednávky: přiřazený pohyb automat po zaplacení
+    // bere jako platbu zapsanou teď, den platby zůstává den úhrady dokladu
+    // (kandidatAutomatuSql). Balík tak podá i k ruční úhradě, kterou dřív nebral.
+    if (par.akce === 'pripoji' && d.type === 'proforma' && d.order_id) {
+      par.balik = balikPoZaplaceniMozny(d.balik_po_zaplaceni, d.den_uhrady, now);
+      if (par.balik) par.varovani.push(`Objednávka #${d.order_number} ještě nemá balík Zásilkovny: po přiřazení platby se může hned podat.`);
+    }
     if (par.akce === 'zaplati' && d.type === 'proforma' && d.order_id) {
       const balik = balikPoZaplaceniMozny(d.balik_po_zaplaceni, p.datum, now);
+      par.balik = balik;
       if (d.stav_objednavky === 'Stornována') {
         par.varovani.push(`Objednávka #${d.order_number} je stornovaná.`);
       } else if (d.ma_sklad && !d.ve_skladu) {
@@ -206,9 +226,13 @@ export function prectiPary(hodnoty) {
  * pohyb i doklad jsou pořád volné a směr sedí (příjem k vydanému dokladu,
  * výdaj k přijatému): mezitím mohl párovat člověk nebo automat. Nezaplacený
  * doklad se zaplatí ke dni pohybu, zaplacenému se pohyb jen připojí.
- * Zaplacené zálohovky objednávek pak projdou poZaplaceniBezChyby() jako po
- * ručním párování: z nabídky konečná faktura, převod balík po zaplacení
- * (jen platba za posledních OKNO_DNI dní, src/balik-po-zaplaceni.js).
+ * Zálohovky objednávek pak projdou poZaplaceniBezChyby() jako po ručním
+ * párování, i ty, kterým se pohyb jen připojil: z nabídky konečná faktura,
+ * převod balík po zaplacení (jen platba za posledních OKNO_DNI dní,
+ * u připojeného pohybu podle dne úhrady dokladu, src/balik-po-zaplaceni.js).
+ * Připojený pohyb automat bere jako platbu zapsanou teď, takže by balík
+ * podal i bez toho, nejpozději po dalším stažení z Fio; takhle hned
+ * a návrh před tím varuje.
  *
  * `poZaplaceni` jde do poZaplaceniBezChyby. Routa posílá `baliky: 'na-pozadi'`
  * jako tlačítko Stáhnout z Fio: podání balíku čeká na web e-shopu až desítky
@@ -246,7 +270,7 @@ export async function provedLikvidaci(sql, { pary, userId = null, log, poZaplace
       const zaplacena = d.status === 'Zaplacena';
       await pripojPohybKZaplaceneFakture(tx, { docId: d.id, txId: t.id });
       await zaplatDokladPohybem(tx, { docId: d.id, txId: t.id });
-      if (!zaplacena && d.type === 'proforma' && d.order_id) objednavky.add(d.order_id);
+      if (d.type === 'proforma' && d.order_id) objednavky.add(d.order_id);
       return zaplacena ? 'pripojeno' : 'zaplaceno';
     });
     vysledek[akce ?? 'preskoceno']++;

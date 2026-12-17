@@ -23,7 +23,9 @@
  *   objednávku a druh chyby. Z webhooku banky, tlačítka Stáhnout z Fio
  *   a zpětné likvidace běží automat na pozadí, vždy jen jeden běh naráz
  *   (podejBalikyNaPozadi). Návrh zpětné likvidace pozná předem, jestli by
- *   automat balík podal (balikPoZaplaceniSql, balikPoZaplaceniMozny);
+ *   automat balík podal (balikPoZaplaceniSql, balikPoZaplaceniMozny), i když
+ *   se už zaplacené zálohovce pohyb jen přiřadí; pro okno Zlikvidovat
+ *   bankou a Spárovat v Bance to počítá balikPoPripojeniPohybu;
  * - **ikona na detailu** (POST /ucetnictvi/objednavky/:id/podat-balik,
  *   src/routes/toneracek.js): tatáž cesta bez kontroly pokrytí a bez pushe,
  *   výsledek v ?balik= (HLASKY_BALIKU);
@@ -301,6 +303,13 @@ function objednavkaAutomatuSql(sql) {
  * stará ruční platba spustila balík po jakékoli pozdější úpravě zálohovky
  * (odeslání e-mailem, úprava, projekt), protože ty přepíšou modified_at.
  * Sdílený okamzikZaplaceniSql (src/zaplaceni-zalohove.js) to nerozlišuje.
+ *
+ * Příjem přiřazený k už zaplacené zálohovce (zpětná likvidace, okno
+ * Zlikvidovat bankou, Spárovat v Bance) je taky spárovaný příjem: jeho
+ * matched_at je teď, den platby zůstává den úhrady dokladu. Automat tak
+ * podá balík i k ruční úhradě, kterou dřív nebral (den platby před dnem
+ * zapnutí). Bez nové migrace se takové přiřazení od zaplacení pohybem
+ * nepozná, proto to texty u přiřazení říkají (balikPoPripojeniPohybu).
  */
 function kandidatAutomatuSql(sql, now) {
   return sql`(
@@ -335,10 +344,33 @@ export function balikPoZaplaceniSql(sql) {
 /**
  * Podá automat balík po zaplacení pohybem s dnem `denPlatby` ('YYYY-MM-DD')?
  * `objednavka`: výsledek balikPoZaplaceniSql. Starší platbu automat nevezme
- * (OKNO_DNI), tu ani zpětná likvidace balík podat nenechá.
+ * (OKNO_DNI), tu ani zpětná likvidace balík podat nenechá. U už zaplacené
+ * zálohovky, které se pohyb jen přiřadí, je den platby její den úhrady
+ * (paid_date), přiřazení ho nemění.
  */
 export function balikPoZaplaceniMozny(objednavka, denPlatby, now = new Date()) {
   return Boolean(objednavka) && String(denPlatby ?? '') >= nejstarsiDenPlatbyAutomatu(now);
+}
+
+/**
+ * Zaplacené zálohovky z `invoiceIds`, kterým by přiřazení pohybu pustilo
+ * balík po zaplacení (Set jejich id). Přiřazený příjem automat bere jako
+ * platbu zapsanou teď (kandidatAutomatuSql), den platby je den úhrady
+ * dokladu. Pro okno Zlikvidovat bankou na detailu zálohovky a Spárovat
+ * v Bance, které jinak slibují, že se přiřadí jen pohyb; návrh zpětné
+ * likvidace počítá totéž z balikPoZaplaceniSql a balikPoZaplaceniMozny.
+ */
+export async function balikPoPripojeniPohybu(sql, invoiceIds, now = new Date()) {
+  const ids = [...new Set([].concat(invoiceIds ?? []).filter(Boolean).map(String))];
+  if (!ids.length) return new Set();
+  const radky = await sql`
+    SELECT i.id, i.paid_date::text AS den, COALESCE(${balikPoZaplaceniSql(sql)}, FALSE) AS objednavka
+      FROM accounting_invoices i
+      JOIN shop_orders o ON o.id = i.order_id
+      JOIN shops s ON s.id = o.shop_id
+      LEFT JOIN podani_baliku b ON b.order_id = o.id
+     WHERE i.id = ANY(${ids}) AND i.type = 'proforma' AND i.status = 'Zaplacena'`;
+  return new Set(radky.filter((x) => balikPoZaplaceniMozny(x.objednavka, x.den, now)).map((x) => x.id));
 }
 
 /**

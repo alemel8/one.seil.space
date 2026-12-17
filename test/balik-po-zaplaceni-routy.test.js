@@ -15,6 +15,9 @@
 // zálohovky, kam se zrušení vrátí; zpětná likvidace takový pohyb nabídne jen
 // nezaškrtnutý. Zpětná likvidace na e-shopu s přepínačem podá balík na
 // pozadí (odpověď na web e-shopu nečeká) a jen platbě za posledních 14 dní.
+// Pohyb přiřazený k ručně zaplacené zálohovce automat bere jako platbu
+// zapsanou teď: zpětná likvidace, okno Zlikvidovat bankou i Spárovat v Bance
+// to u nedávné úhrady řeknou a neslibují, že se přiřadí jen pohyb.
 //
 // Falešný web e-shopu běží v procesu testu na 127.0.0.1 a server ho volá
 // podle shops.url s tajemstvím z shops.webhook_secret; číslo zásilky zapíše
@@ -718,6 +721,86 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
       assert.equal(web.kolik(stara.o), 0, `platba starší ${OKNO_DNI} dní balík nepodá`);
       assert.equal(await cislo(stara.o), '');
       for (const x of [nedavna, stara]) assert.equal((await sql`SELECT status FROM accounting_invoices WHERE id = ${x.zf}`)[0].status, 'Zaplacena');
+    } finally {
+      await sql`UPDATE shops SET balik_po_zaplaceni = FALSE WHERE id = ${sPrepinacem.id}`;
+    }
+  });
+
+  test('pohyb přiřazený k ručně zaplacené zálohovce: zpětná likvidace, Zlikvidovat bankou i Spárovat řeknou, že se může podat balík', async () => {
+    const VAROVANI = 'Objednávka ještě nemá balík Zásilkovny: po přiřazení platby se může hned podat.';
+    const [sPrepinacem] = await sql`
+      INSERT INTO shops (slug, name, url, active, email_from_name, email_from_address, webhook_secret,
+                         warehouse_email, warehouse_dispatch_days, balik_po_zaplaceni, balik_po_zaplaceni_od)
+      VALUES (${`bpr-pp-${r}`}, ${`Balík přiřazení ${r}`}, ${web.url}, TRUE, 'Balík přiřazení', 'noreply@example.invalid', ${TAJEMSTVI},
+              '', '{}', TRUE, NOW() - INTERVAL '1 hour')
+      RETURNING *`;
+    uklid.shops.push(sPrepinacem.id);
+    eshopyWebu.push(sPrepinacem.id);
+    const [ucetPp] = await sql`
+      INSERT INTO accounting_bank_accounts (name, account_number, currency) VALUES (${`Bpr přiřazení ${r}`}, ${`bprpp${r}`}, 'CZK') RETURNING id`;
+    uklid.ucty.push(ucetPp.id);
+    const dnes = prazskeDatum(new Date());
+    // Zálohovka zaplacená ručně před dnem zapnutí přepínače (automat ji nebere),
+    // příjem s jejím VS a přesnou částkou dorazil až teď a sám se nespároval.
+    const rucne = async (den) => {
+      const o = await objednavka({ eshop: sPrepinacem, zaloha: 'Zaplacena' });
+      const zf = `${o.id}zf`;
+      const vs = String(crypto.randomInt(1_000_000_000, 9_999_999_999));
+      await sql`UPDATE accounting_invoices SET number = ${`ZF${vs}`}, paid_date = ${den}, modified_at = NOW() - INTERVAL '3 days' WHERE id = ${zf}`;
+      const [t] = await sql`
+        INSERT INTO accounting_bank_transactions (bank_account_id, type, amount, currency, transaction_date, variable_symbol)
+        VALUES (${ucetPp.id}, 'credit', 1000, 'CZK', ${den}, ${vs}) RETURNING id`;
+      return { o, zf, tx: t.id, cisloZf: `ZF${vs}`, par: `${t.id}:${zf}` };
+    };
+    const radek = (html, par) => {
+      const i = html.indexOf(`<tr data-par="${par}">`);
+      return i < 0 ? '' : html.slice(i, html.indexOf('</tr>', i));
+    };
+    const coSeStane = (html, par) => radek(html, par).match(/<div data-co-se-stane>([^<]*)<\/div>/)?.[1];
+    const doklady = async (x) => (await (await spravce.get(`/api/banka/doklady?type=issued&q=${x.cisloZf}`)).json()).find((d) => d.id === x.zf);
+    try {
+      const nedavna = await rucne(pridejDny(dnes, -3));
+      const okno = await rucne(pridejDny(dnes, -3));
+      const stara = await rucne(pridejDny(dnes, -(OKNO_DNI + 6)));
+
+      // Zpětná likvidace: nedávná úhrada nezaškrtnutá s varováním, stará beze změny.
+      const navrh = await (await spravce.get('/ucetnictvi/banka/zpetna-likvidace?od=2026-01-01')).text();
+      assert.ok(radek(navrh, nedavna.par).includes(`value="${nedavna.par}"`) && !navrh.includes(`value="${nedavna.par}" checked`), 'nedávná úhrada nezaškrtnutá');
+      assert.ok(radek(navrh, nedavna.par).includes(`Objednávka #${nedavna.o.order_number} ještě nemá balík Zásilkovny: po přiřazení platby se může hned podat.`));
+      assert.equal(coSeStane(navrh, nedavna.par), 'Už zaplacený: přiřadí pohyb a může se podat balík');
+      assert.ok(navrh.includes(`value="${stara.par}" checked`), `úhrada starší ${OKNO_DNI} dní: bez varování`);
+      assert.equal(coSeStane(navrh, stara.par), 'Už zaplacený: jen přiřadí pohyb');
+
+      // Okno Zlikvidovat bankou na detailu zálohovky a Spárovat v Bance.
+      const detail = async (x) => (await spravce.get(await verejna(sql, `/ucetnictvi/vydane-faktury/${x.zf}`))).text();
+      const sBalikem = await detail(okno);
+      assert.ok(sBalikem.includes('(faktura je zaplacená, přiřadí se pohyb a den úhrady zůstane)'));
+      assert.ok(sBalikem.includes('data-balik-po-pripojeni') && sBalikem.includes(VAROVANI));
+      const bezBaliku = await detail(stara);
+      assert.ok(bezBaliku.includes('(faktura je zaplacená, přiřadí se jen pohyb a den úhrady zůstane)'));
+      assert.ok(!bezBaliku.includes('data-balik-po-pripojeni'));
+      assert.deepEqual([(await doklady(okno))?.balik, (await doklady(stara))?.balik], [true, false], '/api/banka/doklady');
+
+      // Schválení v zpětné likvidaci: balík na pozadí, staré úhradě ne.
+      const res = await spravce.post('/ucetnictvi/banka/zpetna-likvidace', new URLSearchParams([
+        ['od', '2026-01-01'], ['pary', nedavna.par], ['pary', stara.par],
+      ]));
+      assert.match(res.headers.get('location'), /hotovo=1&zaplaceno=0&pripojeno=2&preskoceno=0/);
+      for (let i = 0; i < 150 && !(await cislo(nedavna.o)); i += 1) await new Promise((hotovo) => setTimeout(hotovo, 100));
+      assert.match(await cislo(nedavna.o), /^Z\d+$/, 'po přiřazení balík podal běh na pozadí');
+      assert.equal(web.kolik(nedavna.o), 1);
+
+      // Okno Zlikvidovat bankou (ruční párování): balík ještě v požadavku.
+      const navrat = `/ucetnictvi/vydane-faktury/${okno.zf}`;
+      assert.equal((await spravce.post(`/ucetnictvi/banka/${okno.tx}/parovat`, { document_type: 'invoice', document_id: okno.zf, redirect_to: navrat })).status, 302);
+      assert.match(await cislo(okno.o), /^Z\d+$/, 'ruční párování podá balík hned');
+      assert.equal(web.kolik(okno.o), 1);
+      assert.deepEqual((await sql`SELECT status, paid_date::text AS den FROM accounting_invoices WHERE id = ${okno.zf}`)[0],
+        { status: 'Zaplacena', den: pridejDny(dnes, -3) }, 'den úhrady zůstane');
+
+      await new Promise((hotovo) => setTimeout(hotovo, 500));
+      assert.equal(web.kolik(stara.o), 0, `úhrada starší ${OKNO_DNI} dní balík nepodá ani po přiřazení`);
+      assert.equal(await cislo(stara.o), '');
     } finally {
       await sql`UPDATE shops SET balik_po_zaplaceni = FALSE WHERE id = ${sPrepinacem.id}`;
     }

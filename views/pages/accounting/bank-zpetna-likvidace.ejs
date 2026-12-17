@@ -11,6 +11,11 @@
   const cisloDokladu = (d) => d.type === 'received' ? (d.internal_number || d.number) : d.number;
   const druhDokladu = (d) => ({ issued: 'Vydaná faktura', proforma: 'Zálohová faktura', received: 'Přijatá faktura' })[d.type] || d.type;
   const zaskrtnutych = pary.filter(p => p.zaskrtnout).length;
+  // Už zaplacené zálohovce objednávky může přiřazený pohyb pustit balík po
+  // zaplacení (par.balik, src/zpetna-likvidace.js): pak ne „jen přiřadí“.
+  const coSeStane = (par, kratce) => par.akce === 'zaplati' ? `Zaplatí se k ${fmtD(par.pohyb.datum)}`
+    : par.balik ? `${kratce ? 'Přiřadí' : 'Už zaplacený: přiřadí'} pohyb a může se podat balík`
+    : `${kratce ? 'Jen přiřadí' : 'Už zaplacený: jen přiřadí'} pohyb`;
 %>
 <div class="page-header">
   <div class="page-header-left">
@@ -38,7 +43,7 @@
 </form>
 
 <p class="form-hint" style="margin-bottom:16px;line-height:1.5;">
-  Nezlikvidované pohyby s variabilním symbolem a doklady, ke kterým podle něj patří: příjem k vydané nebo zálohové faktuře (číslo faktury, u zálohovky i číslo objednávky), výdaj k přijaté faktuře (číslo od dodavatele a přesná částka). Musí sedět měna. Nezaplacený doklad se zaplatí ke dni platby, zaplacenému se jen přiřadí pohyb a den úhrady zůstane. Páry s varováním jsou předem nezaškrtnuté, zkontrolujte je.
+  Nezlikvidované pohyby s variabilním symbolem a doklady, ke kterým podle něj patří: příjem k vydané nebo zálohové faktuře (číslo faktury, u zálohovky i číslo objednávky), výdaj k přijaté faktuře (číslo od dodavatele a přesná částka). Musí sedět měna. Nezaplacený doklad se zaplatí ke dni platby, zaplacenému se přiřadí pohyb a den úhrady zůstane. U zálohovky objednávky se pak může podat balík Zásilkovny. Páry s varováním jsou předem nezaškrtnuté, zkontrolujte je.
 </p>
 
 <div style="display:flex;flex-direction:column;gap:20px;">
@@ -70,12 +75,12 @@
                 <div><a href="<%= adresaDokladu(d) %>" class="mono" style="color:var(--link);"><%= cisloDokladu(d) %></a> <span class="badge badge-<%= tonStavu(d.status) %>"><%= d.status %></span></div>
                 <div class="sekundarni" style="font-size:12px;"><%= druhDokladu(d) %><%= d.type === 'received' && d.supplier_number ? ` ${d.supplier_number}` : '' %> · <%= d.nazev || '–' %> · <%= fmt(d.total_amount) %> <%= d.currency %></div>
                 <div class="zobrazit-mobil" style="font-size:12px;">
-                  <div class="sekundarni"><%= par.akce === 'zaplati' ? `Zaplatí se k ${fmtD(p.datum)}` : 'Jen přiřadí pohyb' %></div>
+                  <div class="sekundarni"><%= coSeStane(par, true) %></div>
                   <% par.varovani.forEach(v => { %><div class="pole-varovani">⚠ <%= v %></div><% }) %>
                 </div>
               </td>
               <td class="hide-mobile" style="white-space:normal;font-size:13px;">
-                <div><%= par.akce === 'zaplati' ? `Zaplatí se k ${fmtD(p.datum)}` : 'Už zaplacený: jen přiřadí pohyb' %></div>
+                <div data-co-se-stane><%= coSeStane(par, false) %></div>
                 <% par.varovani.forEach(v => { %><div class="pole-varovani" style="font-size:12px;" data-varovani>⚠ <%= v %></div><% }) %>
               </td>
             </tr>

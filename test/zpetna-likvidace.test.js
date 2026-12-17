@@ -2,7 +2,8 @@
 // (doplnHistorii v src/fio-banka.js), likvidace z detailu faktury a hromadné
 // upomínky (src/routes/invoices.js). Varování návrhu podle e-shopu (sklad,
 // balík po zaplacení z src/balik-po-zaplaceni.js) a u zrušeného párování;
-// balík při provedení jen u platby za posledních OKNO_DNI dní, web e-shopu
+// balík při provedení jen u platby za posledních OKNO_DNI dní, i když se už
+// zaplacené zálohovce pohyb jen přiřadí (podle dne její úhrady); web e-shopu
 // je podvržená funkce (pozadejBalik), nic se nevolá.
 //
 // Část s databází jede proti DATABASE_URL (lokální testovací DB), Fio je
@@ -18,7 +19,7 @@ import postgres from 'postgres';
 import { navrhLikvidace, pohybyKDokladu, prectiPary, provedLikvidaci, hodnotaParu } from '../src/zpetna-likvidace.js';
 import { doplnHistorii, otiskTokenu } from '../src/fio-banka.js';
 import { sparujNezlikvidovane } from '../src/banka.js';
-import { OKNO_DNI } from '../src/balik-po-zaplaceni.js';
+import { OKNO_DNI, balikPoPripojeniPohybu, podejBalikyPoZaplaceni } from '../src/balik-po-zaplaceni.js';
 import { closeAll } from '../src/db.js';
 import { klicPrijemce, stupenPodleDni } from '../src/routes/invoices.js';
 import { souhrnnaUpominka } from '../src/email.js';
@@ -335,6 +336,54 @@ describe('v databázi', { skip: !process.env.DATABASE_URL && 'chybí DATABASE_UR
       const cisloZasilky = (oid) => cisla.find(o => o.id === oid).tracking_number;
       assert.match(cisloZasilky(p.balik.oid), /^Z\d+$/);
       assert.equal(cisloZasilky(p.balikDavno.oid), '', `platba starší ${OKNO_DNI} dní balík nepodá`);
+    });
+
+    test('už zaplacená zálohovka: přiřazení pohybu varuje podle dne úhrady a po provedení podá balík jen u nedávné úhrady', async () => {
+      const volani = [];
+      const pozadejBalik = async (_log, _brand, order) => {
+        volani.push(order.order_number);
+        await sql`UPDATE shop_orders SET tracking_number = ${`Z${crypto.randomInt(1e9, 9e9)}`} WHERE id = ${order.id}`;
+        return { ok: true, httpStatus: 200 };
+      };
+      const znacka = async (id) => ({ id, slug: `zl-${r}`, url: 'http://127.0.0.1:9' });
+      const poZaplaceni = { pozadejBalik, znacka, notify: async () => {} };
+      // Ruční úhrada před dnem zapnutí přepínače (e-shop ho zapnul před hodinou),
+      // pohyb s VS a přesnou částkou dorazil až teď: sám se nespáruje (zálohovka je zaplacená).
+      const rucne = async (eshopId, den) => {
+        const x = await prevod(eshopId, { den });
+        await sql`UPDATE accounting_invoices SET status = 'Zaplacena', paid_date = ${den}, modified_at = NOW() - INTERVAL '3 days' WHERE id = ${x.zf}`;
+        return x;
+      };
+      const nedavna = await rucne(e.balik, pridejDny(dnes, -3));
+      const stara = await rucne(e.balik, davno);
+      const bezPrepinace = await rucne(e.bezSkladu, pridejDny(dnes, -3));
+
+      // Ruční úhradu před dnem zapnutí automat nebere (fáze 1), až přiřazený pohyb by ji pustil.
+      for (const x of [nedavna, stara]) {
+        assert.deepEqual(await podejBalikyPoZaplaceni(sql, null, { orderId: x.oid, ...poZaplaceni, pozadej: pozadejBalik }), []);
+      }
+      assert.deepEqual(volani, []);
+
+      const par = await paryPohybu();
+      assert.deepEqual([par(nedavna)?.akce, par(nedavna).zaskrtnout, par(nedavna).balik], ['pripoji', false, true]);
+      assert.deepEqual(par(nedavna).varovani, [`Objednávka #${nedavna.cislo} ještě nemá balík Zásilkovny: po přiřazení platby se může hned podat.`]);
+      assert.deepEqual([par(stara)?.akce, par(stara).varovani, par(stara).zaskrtnout, par(stara).balik], ['pripoji', [], true, false],
+        `úhrada starší ${OKNO_DNI} dní: automat balík nepodá ani po přiřazení`);
+      assert.deepEqual([par(bezPrepinace)?.akce, par(bezPrepinace).varovani, par(bezPrepinace).zaskrtnout], ['pripoji', [], true], 'e-shop bez přepínače');
+      // Okno Zlikvidovat bankou a Spárovat v Bance počítají totéž.
+      assert.deepEqual([...await balikPoPripojeniPohybu(sql, [nedavna.zf, stara.zf, bezPrepinace.zf])], [nedavna.zf]);
+
+      const v = await provedLikvidaci(sql, {
+        pary: [{ txId: nedavna.tx, docId: nedavna.zf }, { txId: stara.tx, docId: stara.zf }], poZaplaceni,
+      });
+      assert.deepEqual(v, { zaplaceno: 0, pripojeno: 2, preskoceno: 0 });
+      assert.deepEqual(volani, [nedavna.cislo], 'balík hned po přiřazení jen u nedávné úhrady');
+      for (const [x, den] of [[nedavna, pridejDny(dnes, -3)], [stara, davno]]) {
+        assert.deepEqual(await doklad(x.zf), { status: 'Zaplacena', paid_date: den, bank_transaction_id: x.tx }, 'den úhrady zůstane');
+      }
+      const cisla = await sql`SELECT id, tracking_number FROM shop_orders WHERE id = ANY(${[nedavna.oid, stara.oid]})`;
+      assert.match(cisla.find(o => o.id === nedavna.oid).tracking_number, /^Z\d+$/);
+      assert.equal(cisla.find(o => o.id === stara.oid).tracking_number, '');
     });
   });
 

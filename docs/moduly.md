@@ -152,7 +152,7 @@ Trigramové indexy (`pg_trgm`) až kdyby data nebo logy ukázaly potřebu;
 |---|---|
 | `GET /ucetnictvi/banka` | Seznam bankovních transakcí účtu; víc aktivních účtů = záložky, `?ucet=<id>` (bez parametru první účet podle id, neznámý nebo neaktivní taky); `?likvidace=ano\|ne` jen zlikvidované (pohyb má fakturu, účtenku nebo interní doklad) nebo nezlikvidované |
 | `POST /ucetnictvi/banka/vytvorit` | Manuální transakce do účtu z `bank_account_id` (jinak do prvního), měna podle účtu |
-| `POST /ucetnictvi/banka/:id/parovat` | Spárovat s fakturou nebo účtenkou; už spárovaný pohyb odmítne (nejdřív zrušit párování), `redirect_to` vrací na detail faktury |
+| `POST /ucetnictvi/banka/:id/parovat` | Spárovat s fakturou nebo účtenkou; už spárovaný pohyb odmítne (nejdřív zrušit párování), `redirect_to` vrací na detail faktury. Zálohovka objednávky, i už zaplacená, pak hned projde `poZaplaceniBezChyby` (konečná faktura z nabídky, balík po zaplacení v požadavku) |
 | `POST /ucetnictvi/banka/:id/zrusit-parovani` | Zrušit párování (faktura nebo účtenka), `redirect_to` vrací na detail faktury nebo do seznamu; pohyb si zapamatuje, kdo párování zrušil (`matched_by` bez dokladu, *Dodatečné párování* níž), zálohovka objednávky se vrátí na Nezaplacena (`poZruseniParovani`, viz *Zrušené párování* u nabídek). Pohyb s interním dokladem přesměruje na doklad, zrušit jde jen celý doklad |
 | `POST /ucetnictvi/banka/fio` | Stáhnout pohyby z Fio hned (jinak každých 10 minut samo), výsledek v `?fio=ok\|pockat\|chyba&nove=&sparovano=` |
 | `POST /ucetnictvi/banka/fio-historie` | Doplnit starší pohyby z Fio od `od` (výchozí 1. 1. 2026) do dneška, jen uložit, výsledek v `?historie=ok\|odemknout\|pockat\|chyba&nove=&od=` (*Starší pohyby* níž) |
@@ -163,7 +163,7 @@ Trigramové indexy (`pg_trgm`) až kdyby data nebo logy ukázaly potřebu;
 | `GET /api/ucetnictvi/prehled` | Data Finančního přehledu za období (JSON, jen s právem `ucetnictvi.prehled`) |
 | `GET /ucetnictvi/objednavky` | Seznam objednávek |
 | `GET /ucetnictvi/objednavky/export.csv` | CSV export objednávek (tlačítko „↓ CSV“ v Přijatých objednávkách; podrobnosti v části Objednávky – Toneráček) |
-| `GET /api/banka/doklady` | API: doklady pro autocomplete párování |
+| `GET /api/banka/doklady` | API: doklady pro autocomplete párování; `balik` u zaplacené zálohovky objednávky, které přiřazený pohyb pustí balík po zaplacení (`balikPoPripojeniPohybu`) |
 | `GET /api/banka/pohyby?doklad=&q=` | API: nezlikvidované pohyby k dokladu pro okno Zlikvidovat bankou (*Zlikvidovat bankou z detailu faktury* níž) |
 | `GET /api/cashflow` | API: data cash flow |
 
@@ -195,7 +195,7 @@ k přijaté (číslo od dodavatele, jinak číslo, a přesná částka). Měna m
 sedět, zaplacený doklad jen s přesnou částkou. Víc kandidátů rozhodne přesná
 částka, jinak jde pohyb do části Nejasné k ruční likvidaci; totéž když jeden
 doklad sedí na víc pohybů. Nezaplacený doklad se zaplatí ke dni pohybu,
-zaplacenému se jen přiřadí pohyb. **Páry s varováním jsou předem
+zaplacenému se přiřadí pohyb, stav i den úhrady zůstanou. **Páry s varováním jsou předem
 nezaškrtnuté**: jiná částka; pohyb, jehož párování nebo interní doklad
 někdo zrušil (`matched_by` bez dokladu nebo zrušený doklad: „Párování této
 platby někdo ručně zrušil.“, „Interní doklad k této platbě někdo zrušil.“);
@@ -208,10 +208,15 @@ zásilky se zbožím, neodeslaný, nevyřízený a automat ho ještě zkouší, 
 platba za posledních 14 dní, starší automat nevezme), a objednávka z nabídky
 (vystaví se a odešle konečná faktura). Zálohovka e-shopu bez skladu (Dílna)
 bez balíku po zaplacení a mimo nabídku varování nemá: zaplacením se nic
-neodešle. Každý pár
+neodešle. Varování má i už zaplacená zálohovka objednávky, které by přiřazený
+pohyb pustil balík („…: po přiřazení platby se může hned podat.“, sloupec Co
+se stane pak neříká „jen přiřadí pohyb“): automat bere přiřazený pohyb jako
+platbu zapsanou teď a den platby je den úhrady dokladu, takže by podal balík
+i k ruční úhradě, kterou dřív nebral (*Balík Zásilkovny po zaplacení*). Každý pár
 se zapíše ve vlastní transakci a znovu se ověří, že pohyb i doklad jsou
-volné; obsazený se přeskočí (`?preskoceno=`). Po zápisu běží
-`poZaplaceniBezChyby()` jako po ručním párování, balík po zaplacení ale na
+volné; obsazený se přeskočí (`?preskoceno=`). Po zápisu běží u zálohovek
+objednávek, i těch, kterým se pohyb jen přiřadil, `poZaplaceniBezChyby()`
+jako po ručním párování, balík po zaplacení ale na
 pozadí jako u *Stáhnout z Fio* (`baliky: 'na-pozadi'`): podání čeká na web
 e-shopu až desítky sekund na objednávku a Cloudflare by požadavek po 100 s
 utnul. Běh na pozadí je naráz jen jeden a objednávky během něj slije do
@@ -226,7 +231,11 @@ a částka (`pohybyKDokladu()`, hledá se v protistraně, zprávě, VS, účtu
 i částce). Klik na pohyb ho hned spáruje (`/ucetnictvi/banka/:id/parovat`
 s `redirect_to`) a vrátí se na detail. Spárovaný pohyb ukazuje karta na
 detailu se Zrušit párování. Na telefonu má okno dva sloupce, datum je pod
-částkou a VS pod protistranou.
+částkou a VS pod protistranou. U zaplacené zálohovky objednávky, které by
+přiřazený pohyb pustil balík po zaplacení (`balikPoPripojeniPohybu`
+v `src/balik-po-zaplaceni.js`), okno neslibuje, že se přiřadí jen pohyb,
+a varuje, že se balík může hned podat (`parovat` ho podá ještě v požadavku);
+totéž řádek dokladu v okně Spárovat v Bance (`balik` z `/api/banka/doklady`).
 
 **Párování plateb** (`src/banka.js`, společné pro Fio i webhook) páruje jen
 příchozí platby, podle variabilního symbolu: nejdřív proti číslu faktury nebo
@@ -288,9 +297,14 @@ interního čísla, čísla od dodavatele, odběratele i dodavatele; u přijaté
 s prázdným odběratelem je název dodavatel). Dřív byly faktury v jednom seznamu
 a 20 nejnovějších zaplnily vydané z e-shopů. Nezaplacené jsou první a výběrem se
 zaplatí ke dni pohybu. Zaplacené (z POHODY, ručně, kartou) jsou za nimi
-s označením Zaplacená a dostanou jen odkaz na pohyb, stav i den úhrady
-zůstanou (`pripojPohybKZaplaceneFakture()`); zrušení párování jim vezme
-jen odkaz. Tlačítko dřív volalo `openModal` z `app.js`, která je
+s označením Zaplacená a dostanou odkaz na pohyb, stav i den úhrady
+zůstanou (`pripojPohybKZaplaceneFakture()`). U zaplacené zálohovky
+objednávky to ale může pustit balík po zaplacení (přiřazený pohyb automat
+bere jako platbu zapsanou teď), řádek to pak řekne (*Zlikvidovat bankou
+z detailu faktury*). Zrušení párování jim vezme jen odkaz, kromě zálohovky
+objednávky bez jiného spárovaného pohybu a bez konečné faktury: tu vrátí na
+Nezaplacena (`poZruseniParovani`, *Zrušené párování* u nabídek), i když byla
+zaplacená ručně ještě před přiřazením pohybu. Tlačítko dřív volalo `openModal` z `app.js`, která je
 schovaná v jeho uzávěru, a nic neotevřelo; okno teď otevírá skript stránky.
 
 ---
@@ -2167,6 +2181,13 @@ expedici nemá). Všechny cesty teď jdou přes `podejBalik`
   zapnutí, ať starou ruční platbu nespustí pozdější úprava zálohovky),
   s dnem platby nejvýš 14 dní zpátky (`OKNO_DNI`; Zpětná likvidace starší
   platby balík nepodá a návrh u novějších varuje, *Zpětná likvidace* v Bance).
+  Spárovaný příjem je i pohyb přiřazený k už zaplacené zálohovce (zpětná
+  likvidace, Zlikvidovat bankou, Spárovat v Bance): automat ho bere jako
+  platbu zapsanou ve chvíli přiřazení a den platby je den úhrady dokladu,
+  takže podá balík i k ruční úhradě, kterou jinak nebere. Bez nové migrace se
+  to od zaplacení pohybem nepozná, proto to všechna tři místa u takové
+  zálohovky předem řeknou (`balikPoPripojeniPohybu`, návrh zpětné likvidace
+  pár nezaškrtne).
   Objednávka: převod se zaplacenou
   zálohovkou, bez čísla zásilky, neodeslaná do skladu, ne Vyřízena,
   Stornována, Čeká na platbu ani Platba se nezdařila. Platby, které zálohovku nepokryly

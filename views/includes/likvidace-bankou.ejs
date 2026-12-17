@@ -4,7 +4,11 @@
   nahoře ty, kterým sedí variabilní symbol a částka. Klik na pohyb ho hned
   zlikviduje touto fakturou (POST /ucetnictvi/banka/:id/parovat) a vrátí
   se na detail. Seznam dává /api/banka/pohyby (src/zpetna-likvidace.js).
-  Parametry: invoice (id, type, number, total_amount, currency), navrat.
+  Parametry: invoice (id, type, number, total_amount, currency, status), navrat;
+  volitelně balikPoPripojeni: zaplacená zálohovka objednávky, které přiřazený
+  pohyb pustí balík po zaplacení (balikPoPripojeniPohybu v
+  src/balik-po-zaplaceni.js, /parovat ho podá hned), okno pak neslibuje,
+  že se přiřadí jen pohyb.
 %>
 <% const vydej = invoice.type === 'received'; %>
 <div id="modalLikvidaceBankou" class="modal-backdrop" data-likvidace-bankou
@@ -17,7 +21,11 @@
       </button>
     </div>
     <div class="modal-body">
-      <p class="form-hint" style="margin:0 0 12px;"><%= vydej ? 'Nezlikvidované výdaje' : 'Nezlikvidované příjmy' %> ze všech účtů. Kliknutím na pohyb ho zlikvidujete touto fakturou<%= invoice.status === 'Zaplacena' ? ' (faktura je zaplacená, přiřadí se jen pohyb a den úhrady zůstane)' : ', zaplatí se ke dni pohybu' %>.</p>
+      <p class="form-hint" style="margin:0 0 12px;"><%= vydej ? 'Nezlikvidované výdaje' : 'Nezlikvidované příjmy' %> ze všech účtů. Kliknutím na pohyb ho zlikvidujete touto fakturou<%= invoice.status !== 'Zaplacena' ? ', zaplatí se ke dni pohybu'
+        : locals.balikPoPripojeni ? ' (faktura je zaplacená, přiřadí se pohyb a den úhrady zůstane)' : ' (faktura je zaplacená, přiřadí se jen pohyb a den úhrady zůstane)' %>.</p>
+      <% if (locals.balikPoPripojeni && invoice.status === 'Zaplacena') { %>
+      <p class="pole-varovani" style="margin:-4px 0 12px;font-size:13px;" data-balik-po-pripojeni>⚠ Objednávka ještě nemá balík Zásilkovny: po přiřazení platby se může hned podat.</p>
+      <% } %>
       <input type="text" class="form-control" data-likvidace-hledat placeholder="Hledat protistranu, zprávu, VS nebo částku…" aria-label="Hledat pohyb" style="margin-bottom:12px;">
       <div data-likvidace-vysledky style="max-height:420px;overflow-y:auto;">
         <div class="prazdno" style="padding:32px;">Hledám…</div>

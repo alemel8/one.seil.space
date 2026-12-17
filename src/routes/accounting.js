@@ -8,6 +8,7 @@ import { rozsahEshopu, vidiEshop, vRozsahu } from '../rozsah-eshopu.js';
 import { pripojPohybKZaplaceneFakture, ulozPohyby, vyberDokladKPlatbe, zaplatDokladPohybem } from '../banka.js';
 import { doplnHistorii, HISTORIE_OD, stahniZFio, stavFio, tokenyFio } from '../fio-banka.js';
 import { hodnotaParu, NAVRH_OD, navrhLikvidace, pohybyKDokladu, prectiPary, provedLikvidaci } from '../zpetna-likvidace.js';
+import { balikPoPripojeniPohybu } from '../balik-po-zaplaceni.js';
 
 // Pozn: vydané a přijaté faktury jsou v src/routes/invoices.js
 // Tento soubor spravuje bankovní záznamy, manuální položky, webhook banky
@@ -231,11 +232,15 @@ export default async function accountingRoutes(fastify) {
             matched_at = NOW(), matched_by = ${request.user.id}
         WHERE id = ${txId}
       `;
-      // Zaplacená faktura jen dostane odkaz na pohyb, den úhrady se nemění.
+      // Zaplacená faktura dostane odkaz na pohyb, den úhrady se nemění.
       await pripojPohybKZaplaceneFakture(sql, { docId, txId });
       // Den úhrady = den pohybu na účtu, viz zaplatDokladPohybem()
       await zaplatDokladPohybem(sql, { docId, txId });
-      // Zálohovka objednávky z nabídky: hned konečná faktura (po commitu párování).
+      // Zálohovka objednávky (i už zaplacená, které se pohyb jen přiřadil):
+      // z nabídky hned konečná faktura, převod balík po zaplacení (po commitu
+      // párování). Přiřazený pohyb automat bere jako platbu zapsanou teď, okno
+      // Zlikvidovat bankou i Spárovat to u takové zálohovky řeknou
+      // (balikPoPripojeniPohybu v src/balik-po-zaplaceni.js).
       const [zalohova] = await sql`SELECT order_id FROM accounting_invoices WHERE id = ${docId} AND type = 'proforma' AND order_id IS NOT NULL`;
       if (zalohova) {
         const { poZaplaceniBezChyby } = await import('../nabidky-po-zaplaceni.js');
@@ -373,7 +378,9 @@ export default async function accountingRoutes(fastify) {
     const typy = { issued: ['issued', 'proforma'], received: ['received'] }[type] ?? ['issued', 'proforma', 'received'];
     // I zaplacené faktury bez pohybu (z POHODY, ručně, kartou) jdou zlikvidovat,
     // v nabídce jsou až za nezaplacenými. Přijatá se ukazuje jako v seznamu
-    // přijatých: interní číslo, pod ním číslo od dodavatele.
+    // přijatých: interní číslo, pod ním číslo od dodavatele. `balik`: zaplacená
+    // zálohovka objednávky, které přiřazený pohyb pustí balík po zaplacení
+    // (balikPoPripojeniPohybu), okno pak neslibuje, že se přiřadí jen pohyb.
     const rows = await sql`
       SELECT id, COALESCE(NULLIF(internal_number, ''), number) AS number,
              CASE WHEN type = 'received' AND NULLIF(internal_number, '') IS NOT NULL
@@ -386,7 +393,8 @@ export default async function accountingRoutes(fastify) {
              OR client_name ILIKE ${like} OR supplier ILIKE ${like})
       ORDER BY (status = 'Zaplacena'), issue_date DESC LIMIT 20
     `;
-    return reply.send(rows);
+    const balik = await balikPoPripojeniPohybu(sql, rows.filter(r => r.doc_type === 'proforma' && r.status === 'Zaplacena').map(r => r.id));
+    return reply.send(rows.map(r => ({ ...r, balik: balik.has(r.id) })));
   });
 
   // ── API: Cash flow (12 měsíců) ───────────────────────────────
