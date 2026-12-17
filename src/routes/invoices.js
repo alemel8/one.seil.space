@@ -31,6 +31,7 @@ import { cilPrijateFaktury, popisPravidel } from '../cil-prijate-faktury.js';
 import { doplnDodavateleTise, zmenaDodavatele } from '../dodavatel-faktury.js';
 import { dokladFaktury, dokladyPoplatku } from '../interni-doklady.js';
 import { balikPoPripojeniPohybu } from '../balik-po-zaplaceni.js';
+import { potvrzeniPoPripojeniPohybu } from '../potvrzeni-platby.js';
 import {
   PREKAZKY_FAKTURY_K_NAKUPU, smiNakup, penize, nakupyKFakture, nakupyKPrirazeni, polozkyNakupu, srovnaniNakupuAFaktur,
   priradFakturuKNakupum, odeberFakturuZNakupu,
@@ -1034,12 +1035,13 @@ export default async function invoicesRoutes(fastify) {
       ? await sql`SELECT 1 FROM nabidky WHERE shop_order_id = ${invoice.order_id} AND zaplaceno_at IS NULL LIMIT 1`
       : [];
     // Zaplacená zálohovka objednávky bez pohybu: přiřazený pohyb automat po
-    // zaplacení bere jako platbu zapsanou teď, okno Zlikvidovat bankou pak
-    // nesmí slibovat, že se přiřadí jen pohyb (src/balik-po-zaplaceni.js).
-    const balikPoPripojeni = invoice.type === 'proforma' && invoice.order_id && invoice.status === 'Zaplacena' && !bankTx
-      && request.user.can('ucetnictvi.banka')
-      ? (await balikPoPripojeniPohybu(sql, [invoice.id])).has(invoice.id)
-      : false;
+    // zaplacení i potvrzení přijaté platby berou jako platbu zapsanou teď,
+    // okno Zlikvidovat bankou pak nesmí slibovat, že se přiřadí jen pohyb
+    // (src/balik-po-zaplaceni.js, src/potvrzeni-platby.js).
+    const pripojeniKZalohovce = invoice.type === 'proforma' && invoice.order_id && invoice.status === 'Zaplacena' && !bankTx
+      && request.user.can('ucetnictvi.banka');
+    const balikPoPripojeni = pripojeniKZalohovce ? (await balikPoPripojeniPohybu(sql, [invoice.id])).has(invoice.id) : false;
+    const potvrzeniPoPripojeni = pripojeniKZalohovce ? (await potvrzeniPoPripojeniPohybu(sql, [invoice.id])).has(invoice.id) : false;
     // Doklad objednávky z poptávky nebo nabídky: karta Navázané doklady místo
     // odkazu „Z objednávky“ (src/navazane-doklady.js). Běžná objednávka z webu
     // si odkaz nechá.
@@ -1057,7 +1059,7 @@ export default async function invoicesRoutes(fastify) {
       pageTitle: `${invoice.type === 'proforma' ? 'Zálohová faktura' : 'Faktura'} ${invoice.number}`, currentPath: seznamVydanehoDokladu(invoice),
       user: request.user, invoice, items, vatSummary, STATUSES_ISSUED, order,
       emailSent, emailError, emailLog, emailCelkem, reminders, bankTx, interniDoklad,
-      likvidaceBankou: request.user.can('ucetnictvi.banka'), balikPoPripojeni,
+      likvidaceBankou: request.user.can('ucetnictvi.banka'), balikPoPripojeni, potvrzeniPoPripojeni,
       suggestedEmail: await resolveClientEmail(sql, invoice),
       formError: FORM_ERRORS[request.query.formError] || '',
       nelzeSmazat: PROC_NELZE_SMAZAT[await prekazkaSmazani(sql, invoice)] || null,

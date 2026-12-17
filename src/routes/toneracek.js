@@ -1117,9 +1117,15 @@ export default async function toneracekRoutes(fastify) {
       .filter(([id, k]) => Object.hasOwn(CHYBY_OBJEDNANI, k) && eshopPodleId[parseInt(id, 10)])
       .map(([id, k]) => ({ eshop: eshopPodleId[parseInt(id, 10)].name, text: CHYBY_OBJEDNANI[k] }));
 
+    // E-shop bez skladu (Dílna: bez adresy skladu, přepínač Objednávka
+    // u dodavatele vypnutý, bezSkladuSql v src/expedice.js) do skladu nic
+    // neposílá: jeho seznam hromadné Odeslat do skladu nenabízí ani zakázané.
+    // Celkový přehled ho má, výběr tam smí obsahovat objednávky se skladem.
+    const hromadneDoSkladu = !shop || Boolean(String(shop.warehouse_email ?? '').trim()) || shop.expedice_objednavka !== false;
+
     return reply.view('pages/toneracek/orders.ejs', {
       pageTitle: nadpis, currentPath: '/ucetnictvi/objednavky',
-      user: request.user, orders, total: count, shop: shop ? sVzhledem(shop) : null, eshopy, nadpis,
+      user: request.user, orders, total: count, shop: shop ? sVzhledem(shop) : null, eshopy, nadpis, hromadneDoSkladu,
       eshopPodleId, souhrny,
       eshopQs: eshopParam(shop), strany,
       q, statusFilter, skladFilter, statusCounts, ORDER_STATUSES, skladCounts, stavSkladu,

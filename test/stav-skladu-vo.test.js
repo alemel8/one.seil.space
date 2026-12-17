@@ -399,6 +399,12 @@ describe('stav skladu podle vydaných objednávek zboží', { skip: PRESKOCIT },
       assert.match(radek(b.objednana), /title="Objednáno do skladu – čeká na zboží od dodavatele"/);
       assert.match(radek(b.dodana), /title="Zboží od dodavatele dorazilo – připraveno k odeslání zákazníkovi"/);
       assert.match(radek(b.vyrizena), /title="Vyřízeno"/);
+      // Hromadná lišta e-shopu bez skladu nenabízí Odeslat do skladu ani zakázané, Objednat u dodavatele ano.
+      assert.ok(!html.includes('id="vyberSkladForm"') && !/<button[^>]*>\s*Odeslat do skladu/.test(html), 'bez hromadného Odeslat do skladu');
+      assert.ok(html.includes('id="vyberObjednat"'));
+      for (const adresa of [SEZNAM, `${SEZNAM}?eshop=${f.sklad.slug}`, `${SEZNAM}?eshop=${f.toner.slug}`]) {
+        assert.ok((await nacti(u.A, adresa)).includes('id="vyberSkladForm"'), `${adresa}: hromadné Odeslat do skladu zůstává`);
+      }
     });
 
     test('dlaždice celkového přehledu: značky nových stavů u e-shopu bez skladu', async () => {

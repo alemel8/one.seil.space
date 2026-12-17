@@ -48,7 +48,11 @@
  * nic nestane. Už zaplacená zálohovka objednávky, které se pohyb jen
  * přiřadí, má varování, když by automat po přiřazení podal balík (tatáž
  * podmínka, den platby je její den úhrady); pár pak má `balik` a stránka
- * neslibuje, že se jen přiřadí pohyb.
+ * neslibuje, že se jen přiřadí pohyb. Stejně potvrzení přijaté platby
+ * zákazníkovi (potvrzeniPlatbySql a potvrzeniPlatbyMozne
+ * v src/potvrzeni-platby.js, táž podmínka jako odeslání: přepínač e-shopu,
+ * převod, potvrzení ještě neodešlo, den platby nejvýš NEJSTARSI_DNI dní
+ * starý): po zaplacení i po přiřazení pohybu varování, pár má `potvrzeni`.
  *
  * Po provedení běží poZaplaceniBezChyby() jako po ručním párování, i pro
  * zálohovky objednávek, kterým se pohyb jen přiřadil, jen balík po zaplacení
@@ -57,6 +61,7 @@
 
 import { klicVs, pripojPohybKZaplaceneFakture, zaplatDokladPohybem } from './banka.js';
 import { balikPoZaplaceniMozny, balikPoZaplaceniSql } from './balik-po-zaplaceni.js';
+import { dnyPrijmuSql, potvrzeniPlatbyMozne, potvrzeniPlatbySql } from './potvrzeni-platby.js';
 
 /** Od kdy se pohyby v návrhu berou, když člověk nezadá jiný den. */
 export const NAVRH_OD = '2026-01-01';
@@ -68,10 +73,11 @@ const klicCisla = (cislo) => klicVs(cislo);
 
 /**
  * Návrh párů. Vrací { pary, nejasne }:
- *   pary:    [{ pohyb, doklad, akce: 'zaplati' | 'pripoji', varovani: [text], zaskrtnout, balik }]
+ *   pary:    [{ pohyb, doklad, akce: 'zaplati' | 'pripoji', varovani: [text], zaskrtnout, balik, potvrzeni }]
  *   nejasne: [{ pohyb, kandidati: [doklad], duvod }]
  * `balik`: po provedení může automat podat balík Zásilkovny (zálohovka
- * objednávky, balikPoZaplaceniMozny).
+ * objednávky, balikPoZaplaceniMozny). `potvrzeni`: po provedení může
+ * zákazníkovi odejít potvrzení přijaté platby (potvrzeniPlatbyMozne).
  * `pohyb` a `doklad` jsou řádky pro stránku (čísla, názvy, částky, data).
  * `now` určuje okno automatu po zaplacení (testy).
  */
@@ -100,11 +106,16 @@ export async function navrhLikvidace(sql, { od = NAVRH_OD, now = new Date() } = 
            COALESCE(s.active AND s.warehouse_email <> '', FALSE) AS ma_sklad,
            CASE WHEN i.type = 'proforma' AND o.id IS NOT NULL
                 THEN COALESCE(${balikPoZaplaceniSql(sql)}, FALSE) ELSE FALSE END AS balik_po_zaplaceni,
+           CASE WHEN i.type = 'proforma' AND o.id IS NOT NULL
+                THEN COALESCE(${potvrzeniPlatbySql(sql)}, FALSE) ELSE FALSE END AS potvrzeni_platby,
+           CASE WHEN i.type = 'proforma' AND o.id IS NOT NULL
+                THEN ${dnyPrijmuSql(sql, 'i')}::text[] ELSE '{}'::text[] END AS dny_prijmu,
            EXISTS (SELECT 1 FROM nabidky n WHERE n.shop_order_id = o.id AND n.zaplaceno_at IS NULL) AS z_nabidky
       FROM accounting_invoices i
       LEFT JOIN shop_orders o ON o.id = i.order_id
       LEFT JOIN shops s ON s.id = o.shop_id
       LEFT JOIN podani_baliku b ON b.order_id = o.id
+      LEFT JOIN potvrzeni_plateb e ON e.order_id = o.id
      WHERE i.status <> 'Storno' AND i.bank_transaction_id IS NULL
        AND i.type IN ('issued', 'proforma', 'received')
   `;
@@ -170,6 +181,7 @@ export async function navrhLikvidace(sql, { od = NAVRH_OD, now = new Date() } = 
     par.akce = d.status === 'Zaplacena' ? 'pripoji' : 'zaplati';
     par.varovani = [];
     par.balik = false;
+    par.potvrzeni = false;
     if (!stejnaCastka(d.total_amount, p.amount)) {
       par.varovani.push(`Částka platby se liší od dokladu (${Number(d.total_amount).toLocaleString('cs-CZ', { minimumFractionDigits: 2 })} ${d.currency}).`);
     }
@@ -182,6 +194,10 @@ export async function navrhLikvidace(sql, { od = NAVRH_OD, now = new Date() } = 
     if (par.akce === 'pripoji' && d.type === 'proforma' && d.order_id) {
       par.balik = balikPoZaplaceniMozny(d.balik_po_zaplaceni, d.den_uhrady, now);
       if (par.balik) par.varovani.push(`Objednávka #${d.order_number} ještě nemá balík Zásilkovny: po přiřazení platby se může hned podat.`);
+      // Táž podmínka jako odeslání potvrzení (src/potvrzeni-platby.js): den
+      // úhrady dokladu zůstane a v okně musí být i den přiřazovaného pohybu.
+      par.potvrzeni = potvrzeniPlatbyMozne(d.potvrzeni_platby, [d.den_uhrady, p.datum, ...d.dny_prijmu], now);
+      if (par.potvrzeni) par.varovani.push(`Objednávka #${d.order_number}: po přiřazení platby může zákazníkovi hned odejít potvrzení přijaté platby.`);
     }
     if (par.akce === 'zaplati' && d.type === 'proforma' && d.order_id) {
       const balik = balikPoZaplaceniMozny(d.balik_po_zaplaceni, p.datum, now);
@@ -196,6 +212,9 @@ export async function navrhLikvidace(sql, { od = NAVRH_OD, now = new Date() } = 
         par.varovani.push(`Objednávka #${d.order_number} ještě nemá balík Zásilkovny: po zaplacení se může hned podat.`);
       }
       if (d.z_nabidky) par.varovani.push(`Objednávka #${d.order_number} je z nabídky: po zaplacení se vystaví a zákazníkovi odešle konečná faktura.`);
+      // Den platby je den pohybu (zaplatDokladPohybem). Stornovanou ani z nabídky podmínka nebere.
+      par.potvrzeni = potvrzeniPlatbyMozne(d.potvrzeni_platby, [p.datum, ...d.dny_prijmu], now);
+      if (par.potvrzeni) par.varovani.push(`Objednávka #${d.order_number}: po zaplacení může zákazníkovi hned odejít potvrzení přijaté platby.`);
     }
     par.zaskrtnout = par.varovani.length === 0;
   }

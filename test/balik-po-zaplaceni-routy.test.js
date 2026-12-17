@@ -55,10 +55,17 @@ delete process.env.SHOP_WEBHOOK_SECRET;
 const NEJISTA = 'Balík se nepodařilo podat, podrobnosti jsou v alertu administrátorovi';
 /** Text do regulárního výrazu doslova. */
 const doslova = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-/** Otázka okna Vyřízena po nejistém výsledku (src/stav-objednavky.js): vyřízení balík nepodá. */
+/**
+ * Otázka okna Vyřízena po nejistém výsledku (src/stav-objednavky.js): vyřízení balík nepodá
+ * a rada je táž jako na řádku Balík (radaPoNejistem), jen nejdřív Zpět.
+ */
 const VYRIZENI_PO_NEJISTEM = 'Balík se nepodá: web e-shopu ho minule nepotvrdil a zásilka mohla v Zásilkovně vzniknout.'
   + ' Vystaví se faktura a zákazník ji dostane e-mailem bez sledovacího čísla zásilky.'
-  + ' Nejdřív zkontrolujte Zásilkovnu: když zásilka nevznikla, zvolte Zpět, podejte balík ikonou v záhlaví a vyřiďte až potom.';
+  + ' Nejdřív zvolte Zpět a zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte balík ikonou v záhlaví;'
+  + ' když vznikla, zrušte ji v Zásilkovně a pak podejte balík ikonou.';
+/** Otázka okna Stornována po nejistém výsledku: z rady jen zrušení vzniklé zásilky. */
+const STORNO_PO_NEJISTEM = 'Zásilka mohla v Zásilkovně vzniknout (poslední podání balíku nemá jistý výsledek) a storno v One SEIL ji nezruší:'
+  + ' zkontrolujte Zásilkovnu a vzniklou zásilku zrušte.';
 /** Věta o skladu po nejistém výsledku: expedice balík nepodá a objednávku zadrží. */
 const SKLAD_PO_NEJISTEM = 'Do skladu nepůjde, dokud balík nepodáte ikonou v záhlaví: expedice ho po nejistém výsledku sama nepodá a objednávku zadrží.';
 /** Otázka volby výběru stavu v záhlaví detailu (data-potvrdit), bez volby undefined. */
@@ -333,8 +340,7 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
     // Okno Vyřízena to řekne předem (priVyrizeni ze stavBalikuProDetail), storno varuje před zásilkou bez čísla.
     const pred = await (await spravce.get(await kam(o, 'tab=zakladni'))).text();
     assert.equal(otazkaVolby(pred, 'Vyřízena'), VYRIZENI_PO_NEJISTEM);
-    assert.equal(otazkaVolby(pred, 'Stornována'), 'Zásilka mohla v Zásilkovně vzniknout (poslední podání balíku nemá jistý výsledek):'
-      + ' storno v One SEIL ji nezruší, zkontrolujte Zásilkovnu.');
+    assert.equal(otazkaVolby(pred, 'Stornována'), STORNO_PO_NEJISTEM);
 
     const res = await spravce.post(`/ucetnictvi/objednavky/${o.id}/stav`, { status: 'Vyřízena' });
     assert.equal(res.status, 302);
@@ -502,16 +508,17 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
     assert.ok((await radek(jina)).includes(`title="Nešlo do skladu: ${DUVODY_POZASTAVENI['balik-nepodan']}"`));
 
     // Rada je pro každý stav objednávky stejná: s vydanou fakturou i vyřízená
-    // ukážou tentýž důvod jako objednávka bez faktury.
-    const sFakturou = await objednavka();
-    const vyrizena = await objednavka({ stav: 'Vyřízena' });
+    // ukážou tentýž důvod jako objednávka bez faktury. Zase u e-shopu se
+    // skladem: vyřízená objednávka e-shopu bez skladu je Vyřízeno.
+    const sFakturou = await objednavka({ eshop: sklad });
+    const vyrizena = await objednavka({ eshop: sklad, stav: 'Vyřízena' });
     for (const o of [sFakturou, vyrizena]) {
       await sql`UPDATE shop_orders SET warehouse_hold_reason = 'balik-nepodan' WHERE id = ${o.id}`;
       await sql`INSERT INTO podani_baliku (order_id, pokusu, kod, chyba, posledni_pokus_at, zdroj)
                 VALUES (${o.id}, 1, 'nejiste', ${NEJISTA}, NOW(), 'expedice')`;
       await sql`
         INSERT INTO accounting_invoices (id, type, number, status, shop_id, order_id, amount, total_amount, currency, issue_date, source)
-        VALUES (${`${o.id}fv`}, 'issued', ${`FVR-${o.id}`}, 'Zaplacena', ${shop.id}, ${o.id}, 1000, 1000, 'CZK', CURRENT_DATE, 'eshop')`;
+        VALUES (${`${o.id}fv`}, 'issued', ${`FVR-${o.id}`}, 'Zaplacena', ${sklad.id}, ${o.id}, 1000, 1000, 'CZK', CURRENT_DATE, 'eshop')`;
     }
     assert.equal(nepotvrzen, 'web e-shopu balík nepotvrdil a zásilka mohla v Zásilkovně vzniknout: automat, vyřízení ani ranní expedice balík samy znovu nepodají – '
       + 'zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte balík ikonou na detailu objednávky; když vznikla, zrušte ji v Zásilkovně a pak podejte balík ikonou');
@@ -521,7 +528,7 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
       assert.ok(t.includes(`Nešlo do skladu: ${nepotvrzen}`), `detail ${o.id}`);
       for (const stare of STARA_RADA) assert.ok(!t.includes(stare), `stará rada na detailu ${o.id}: ${stare}`);
     }
-    const sRadou = await (await spravce.get(`/ucetnictvi/objednavky?eshop=${encodeURIComponent(shop.slug)}&sklad=blokovano`)).text();
+    const sRadou = await (await spravce.get(`/ucetnictvi/objednavky?eshop=${encodeURIComponent(sklad.slug)}&sklad=blokovano`)).text();
     for (const o of [sFakturou, vyrizena]) {
       const adresa = await verejna(sql, `/ucetnictvi/objednavky/${o.id}`);
       assert.ok(sRadou.match(new RegExp(`<tr data-href="${doslova(adresa)}"[\\s\\S]*?</tr>`))?.[0].includes(`title="Nešlo do skladu: ${nepotvrzen}"`), `seznam ${o.id}`);
@@ -543,7 +550,7 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
     const [sSkladem] = await sql`
       INSERT INTO shops (slug, name, url, active, email_from_name, email_from_address, webhook_secret,
                          warehouse_email, warehouse_dispatch_days, warehouse_dispatch_time, balik_po_zaplaceni)
-      VALUES (${`bpr-sk-${r}`}, ${`Balík sklad ${r}`}, ${web.url}, TRUE, 'Balík sklad', 'noreply@example.invalid', ${TAJEMSTVI},
+      VALUES (${`bpr-sr-${r}`}, ${`Balík sklad ranní ${r}`}, ${web.url}, TRUE, 'Balík sklad', 'noreply@example.invalid', ${TAJEMSTVI},
               'sklad@example.invalid', ${`{${den}}`}, '06:00', FALSE)
       RETURNING *`;
     uklid.shops.push(sSkladem.id);

@@ -12,9 +12,12 @@
   const druhDokladu = (d) => ({ issued: 'Vydaná faktura', proforma: 'Zálohová faktura', received: 'Přijatá faktura' })[d.type] || d.type;
   const zaskrtnutych = pary.filter(p => p.zaskrtnout).length;
   // Už zaplacené zálohovce objednávky může přiřazený pohyb pustit balík po
-  // zaplacení (par.balik, src/zpetna-likvidace.js): pak ne „jen přiřadí“.
+  // zaplacení (par.balik) a potvrzení přijaté platby zákazníkovi
+  // (par.potvrzeni, src/zpetna-likvidace.js): pak ne „jen přiřadí“.
+  const poPrirazeni = (par) => par.balik && par.potvrzeni ? 'může se podat balík a odejít potvrzení platby'
+    : par.balik ? 'může se podat balík' : par.potvrzeni ? 'může odejít potvrzení platby' : '';
   const coSeStane = (par, kratce) => par.akce === 'zaplati' ? `Zaplatí se k ${fmtD(par.pohyb.datum)}`
-    : par.balik ? `${kratce ? 'Přiřadí' : 'Už zaplacený: přiřadí'} pohyb a může se podat balík`
+    : poPrirazeni(par) ? `${kratce ? 'Přiřadí' : 'Už zaplacený: přiřadí'} pohyb a ${poPrirazeni(par)}`
     : `${kratce ? 'Jen přiřadí' : 'Už zaplacený: jen přiřadí'} pohyb`;
 %>
 <div class="page-header">
@@ -43,7 +46,7 @@
 </form>
 
 <p class="form-hint" style="margin-bottom:16px;line-height:1.5;">
-  Nezlikvidované pohyby s variabilním symbolem a doklady, ke kterým podle něj patří: příjem k vydané nebo zálohové faktuře (číslo faktury, u zálohovky i číslo objednávky), výdaj k přijaté faktuře (číslo od dodavatele a přesná částka). Musí sedět měna. Nezaplacený doklad se zaplatí ke dni platby, zaplacenému se přiřadí pohyb a den úhrady zůstane. U zálohovky objednávky se pak může podat balík Zásilkovny. Páry s varováním jsou předem nezaškrtnuté, zkontrolujte je.
+  Nezlikvidované pohyby s variabilním symbolem a doklady, ke kterým podle něj patří: příjem k vydané nebo zálohové faktuře (číslo faktury, u zálohovky i číslo objednávky), výdaj k přijaté faktuře (číslo od dodavatele a přesná částka). Musí sedět měna. Nezaplacený doklad se zaplatí ke dni platby, zaplacenému se přiřadí pohyb a den úhrady zůstane. U zálohovky objednávky se pak může podat balík Zásilkovny a zákazníkovi odejít potvrzení přijaté platby. Páry s varováním jsou předem nezaškrtnuté, zkontrolujte je.
 </p>
 
 <div style="display:flex;flex-direction:column;gap:20px;">

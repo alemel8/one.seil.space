@@ -177,12 +177,15 @@
 <div id="vyberLista" class="hromadna-lista" style="display:none;" aria-live="polite">
   <strong id="vyberPocet"></strong>
   <span class="sekundarni" style="margin-right:auto;">Výběr platí jen pro tuto stránku<%= strany.pocetStran > 1 ? ` (${strany.strana} z ${strany.pocetStran})` : '' %>.</span>
+  <%# E-shop bez skladu (Dílna) do skladu nic neposílá: bez tlačítka (hromadneDoSkladu z routy). %>
+  <% if (locals.hromadneDoSkladu !== false) { %>
   <form id="vyberSkladForm" method="post" action="/ucetnictvi/objednavky/vybrane/expedice" style="display:inline;"
         data-potvrdit="Odešle skladu hned e-mail s vybranými objednávkami a štítky Zásilkovny (jeden e-mail na e-shop). Pokračovat?">
     <input type="hidden" name="zpet" value="<%= aktualniAdresa %>">
     <div data-vyber-ids></div>
     <button type="submit" class="btn btn-primary btn-sm" id="vyberSklad">Odeslat do skladu</button>
   </form>
+  <% } %>
   <% if (cestaZbozi) { %>
   <form id="vyberObjednatForm" method="post" action="/ucetnictvi/objednavky/vybrane/objednat" style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
     <input type="hidden" name="zpet" value="<%= aktualniAdresa %>">
@@ -339,11 +342,13 @@
       objednatTl.disabled = kObjednani === 0;
       objednatTl.title = kObjednani === v.length ? '' : (v.length - kObjednani) + ' z výběru je stornovaná';
     }
-    skladTl.textContent = 'Odeslat do skladu (' + doSkladu + ')';
-    skladTl.form.dataset.potvrdit = 'Odešle skladu hned e-mail s ' + doSkladu + (doSkladu === 1 ? ' vybranou objednávkou' : ' vybranými objednávkami')
-      + ' a štítky Zásilkovny (jeden e-mail na e-shop). Pokračovat?';
-    skladTl.disabled = doSkladu === 0;
-    skladTl.title = doSkladu === v.length ? '' : (v.length - doSkladu) + ' z výběru do skladu nepůjde: sklad je už má, nejsou zaplacené, nebo čekají na zboží od dodavatele';
+    if (skladTl) {
+      skladTl.textContent = 'Odeslat do skladu (' + doSkladu + ')';
+      skladTl.form.dataset.potvrdit = 'Odešle skladu hned e-mail s ' + doSkladu + (doSkladu === 1 ? ' vybranou objednávkou' : ' vybranými objednávkami')
+        + ' a štítky Zásilkovny (jeden e-mail na e-shop). Pokračovat?';
+      skladTl.disabled = doSkladu === 0;
+      skladTl.title = doSkladu === v.length ? '' : (v.length - doSkladu) + ' z výběru do skladu nepůjde: sklad je už má, nejsou zaplacené, nebo čekají na zboží od dodavatele';
+    }
     stitkyTl.textContent = '↓ Štítky PDF (' + seStitkem + ')';
     stitkyTl.disabled = seStitkem === 0;
     stitkyTl.title = seStitkem === v.length ? '' : (v.length - seStitkem) + ' z výběru nemá zásilku Zásilkovny, štítek se nestáhne';
@@ -363,7 +368,7 @@
 
   // Otázku klade potvrzovací okno (public/js/potvrzeni.js) podle data-potvrdit,
   // tenhle posluchač proběhne až po potvrzení.
-  document.getElementById('vyberSkladForm').addEventListener('submit', () => {
+  document.getElementById('vyberSkladForm')?.addEventListener('submit', () => {
     skladTl.disabled = true;
     skladTl.textContent = 'Odesílám…';
   });

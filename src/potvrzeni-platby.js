@@ -28,9 +28,11 @@
  *     Platba se nezdařila) a má e-mail;
  *   • má zálohovku, kterou One SEIL zapsal jako zaplacenou po posledním
  *     zapnutí přepínače (okamzikZaplaceniSql v src/zaplaceni-zalohove.js),
- *     s dnem platby (paid_date) nejvýš NEJSTARSI_DNI dní starým: nasazení
- *     ani zapnutí nerozešle e-maily ke starým objednávkám a dodatečně
- *     spárovaná nebo importovaná stará platba taky ne;
+ *     s dnem platby nejvýš NEJSTARSI_DNI dní starým (platbaVOknuSql: den
+ *     úhrady i každý spárovaný příjem, nikdy den spárování): nasazení ani
+ *     zapnutí nerozešle e-maily ke starým objednávkám a dodatečně spárovaná,
+ *     importovaná nebo k dávno zaplacené zálohovce jen přiřazená stará
+ *     platba taky ne;
  *   • má zálohovku pokrytou platbami (pokrytiZalohove, rozdíl do 1 Kč, ruční
  *     stav bez pohybu = celá částka). Banka zálohovku „zaplatí“ při jakékoli
  *     částce se správným VS. S nedoplatkem e-mail neodejde a obsluha dostane
@@ -54,6 +56,14 @@
  * chyba (neúplná identita e-shopu, neplatná nebo chybějící adresa, data,
  * která Resend odmítne) končí hned. Po posledním neúspěchu dostane obsluha
  * jeden push a detail objednávky ukáže důvod (popisPotvrzeniPlatby).
+ *
+ * ## Varování předem
+ *
+ * Zpětná likvidace, okno Zlikvidovat bankou a Spárovat v Bance řeknou, že po
+ * zaplacení nebo přiřazení pohybu může potvrzení odejít, touž podmínkou jako
+ * odeslání (potvrzeniPlatbySql, potvrzeniPlatbyMozne,
+ * potvrzeniPoPripojeniPohybu). Zpětná likvidace takový pár nechá
+ * nezaškrtnutý, jako pár, po kterém se může podat balík.
  */
 
 import { BrandIncompleteError, brandForShopId } from './brand.js';
@@ -116,6 +126,64 @@ export function jeTrvalaChyba(err) {
 }
 
 /**
+ * Nejstarší den platby, ke kterému potvrzení ještě odejde: NEJSTARSI_DNI dní
+ * před pražským dnem `now`. Sdílí ho najdiKPotvrzeniPlatby (platbaVOknuSql)
+ * a varování před likvidací (potvrzeniPlatbyMozne).
+ */
+export function nejstarsiDenPotvrzeni(now = new Date()) {
+  return pridejDny(prazskeDatum(now), -NEJSTARSI_DNI);
+}
+
+/**
+ * Platba zálohovky (alias i) je v okně NEJSTARSI_DNI: den úhrady
+ * (paid_date) i každý k ní spárovaný příjem v její měně. Den úhrady je den
+ * pohybu na účtu (zaplatDokladPohybem v src/banka.js), u ručního stavu den
+ * z formuláře, nikdy den spárování. Pohyb přiřazený už zaplacené zálohovce
+ * (zpětná likvidace, Zlikvidovat bankou, Spárovat v Bance) den úhrady
+ * nemění: ruční úhrada zapsaná nedávno (formulář nabízí dnešek)
+ * k penězům, které přišly dávno, by jinak po přiřazení starého pohybu
+ * poslala potvrzení ke staré platbě. Totéž v JS: potvrzeniPlatbyMozne.
+ */
+function platbaVOknuSql(sql, now) {
+  const od = nejstarsiDenPotvrzeni(now);
+  return sql`(i.paid_date >= ${od}::date AND ${od}::date <= ALL(${dnyPrijmuSql(sql, 'i')}))`;
+}
+
+/**
+ * Dny příjmů spárovaných k zálohovce (`alias` tabulky accounting_invoices)
+ * v její měně jako pole date. Sdílí ho platbaVOknuSql a varování před
+ * likvidací (potvrzeniPoPripojeniPohybu, návrh zpětné likvidace).
+ */
+export function dnyPrijmuSql(sql, alias = 'i') {
+  const z = sql(alias);
+  return sql`ARRAY(SELECT t.transaction_date FROM accounting_bank_transactions t
+                    WHERE t.matched_invoice_id = ${z}.id AND t.type = 'credit'
+                      AND t.currency = COALESCE(${z}.currency, 'CZK'))`;
+}
+
+/**
+ * Část podmínky potvrzení, která nezávisí na platbě (aliasy o = shop_orders,
+ * s = shops, e = potvrzeni_plateb přes LEFT JOIN): e-shop se zapnutým
+ * přepínačem, převod (i QR) mimo storno, vyřízení a stavy platby kartou,
+ * s e-mailem, mimo schválenou nabídku a potvrzení ještě neodešlo (chyba
+ * s pokusy navíc se bere jako neodeslané). S `now` i odstup dalšího pokusu
+ * po chybě (najdiKPotvrzeniPlatby), bez něj ne: varování před likvidací
+ * (potvrzeniPlatbySql) neví, kdy přesně se pošle, jen že může.
+ */
+function objednavkaPotvrzeniSql(sql, now = null) {
+  return sql`(
+        s.potvrzeni_platby AND s.potvrzeni_platby_od IS NOT NULL
+    AND o.payment_method = 'Bankovní převod'
+    AND o.status NOT IN ('Stornována', 'Vyřízena', 'Čeká na platbu', 'Platba se nezdařila')
+    AND btrim(o.email) <> ''
+    AND NOT EXISTS (SELECT 1 FROM nabidky n WHERE n.shop_order_id = o.id)
+    AND (e.order_id IS NULL
+         OR (e.stav = 'chyba' AND e.pokusu < ${MAX_POKUSU}
+             ${now ? sql`AND e.posledni_pokus_at <= ${now}::timestamptz - make_interval(mins => (${ODSTUP_MIN}::int * e.pokusu)::int)` : sql``}))
+  )`;
+}
+
+/**
  * Objednávky, kterým je čas potvrdit platbu (podmínky viz hlavička), i ty
  * s nedoplatkem: pokrytí se ověřuje až pod zámkem. Na objednávku jeden
  * řádek; z víc zálohovek rozhoduje zaplacená s posledním dnem platby.
@@ -124,7 +192,6 @@ export function jeTrvalaChyba(err) {
  * testy ve sdílené databázi).
  */
 export async function najdiKPotvrzeniPlatby(sql, { now = new Date(), orderId = null, shopId = null } = {}) {
-  const odDne = pridejDny(prazskeDatum(now), -NEJSTARSI_DNI);
   return sql`
     SELECT * FROM (
       SELECT DISTINCT ON (o.id)
@@ -133,23 +200,67 @@ export async function najdiKPotvrzeniPlatby(sql, { now = new Date(), orderId = n
              e.stav, e.pokusu
         FROM accounting_invoices i
         JOIN shop_orders o ON o.id = i.order_id
-        JOIN shops s ON s.id = o.shop_id AND s.potvrzeni_platby
+        JOIN shops s ON s.id = o.shop_id
         LEFT JOIN potvrzeni_plateb e ON e.order_id = o.id
        WHERE i.type = 'proforma' AND i.status = 'Zaplacena'
-         AND o.payment_method = 'Bankovní převod'
-         AND o.status NOT IN ('Stornována', 'Vyřízena', 'Čeká na platbu', 'Platba se nezdařila')
-         AND btrim(o.email) <> ''
-         AND NOT EXISTS (SELECT 1 FROM nabidky n WHERE n.shop_order_id = o.id)
-         AND i.paid_date >= ${odDne}::date
+         AND ${objednavkaPotvrzeniSql(sql, now)}
+         AND ${platbaVOknuSql(sql, now)}
          AND ${okamzikZaplaceniSql(sql, 'i')} >= s.potvrzeni_platby_od
-         AND (e.order_id IS NULL
-              OR (e.stav = 'chyba' AND e.pokusu < ${MAX_POKUSU}
-                  AND e.posledni_pokus_at <= ${now}::timestamptz - make_interval(mins => (${ODSTUP_MIN}::int * e.pokusu)::int)))
          ${orderId ? sql`AND o.id = ${String(orderId)}` : sql``}
          ${shopId ? sql`AND o.shop_id = ${shopId}` : sql``}
        ORDER BY o.id, i.paid_date DESC, i.created_at DESC, i.id DESC
     ) k
     ORDER BY k.paid_date, k.order_number, k.order_id`;
+}
+
+/**
+ * Pošle potvrzení, až se zálohovka objednávky zaplatí pohybem nebo se k ní
+ * pohyb přiřadí? Pro varování dřív, než se to stane: návrh zpětné likvidace
+ * (src/zpetna-likvidace.js), okno Zlikvidovat bankou na detailu zálohovky
+ * a Spárovat v Bance (potvrzeniPoPripojeniPohybu). Podmínka je táž jako
+ * u odeslání (objednavkaPotvrzeniSql, nejstarsiDenPotvrzeni), stejně jako
+ * u balíku po zaplacení (balikPoZaplaceniSql, balikPoZaplaceniMozny
+ * v src/balik-po-zaplaceni.js). Zapsaná je taková platba vždy po zapnutí
+ * přepínače: párování zapisuje matched_at teď, i u pohybu přiřazeného už
+ * zaplacené zálohovce. Pokrytí zálohovky se nepočítá (nedoplatek návrh
+ * hlásí rozdílem částky), proto „může“.
+ *
+ * SQL část (aliasy o, s = shops, e = potvrzeni_plateb přes LEFT JOIN) dává
+ * potvrzeniPlatbySql. `dny` ('YYYY-MM-DD' nebo jejich pole) jsou dny, které
+ * po likvidaci rozhodnou jako v platbaVOknuSql, všechny musí být v okně:
+ * u nezaplacené zálohovky den pohybu (bude i dnem úhrady), u zaplacené její
+ * den úhrady (přiřazení ho nemění) a den přiřazovaného pohybu, u obou
+ * i dny už spárovaných příjmů (dnyPrijmuSql).
+ */
+export function potvrzeniPlatbySql(sql) {
+  return objednavkaPotvrzeniSql(sql);
+}
+
+export function potvrzeniPlatbyMozne(objednavka, dny, now = new Date()) {
+  const od = nejstarsiDenPotvrzeni(now);
+  const seznam = [].concat(dny ?? []);
+  return Boolean(objednavka) && seznam.length > 0 && seznam.every((den) => String(den ?? '') >= od);
+}
+
+/**
+ * Zaplacené zálohovky z `invoiceIds`, kterým může přiřazení pohybu poslat
+ * potvrzení platby (Set jejich id), pro okno Zlikvidovat bankou a Spárovat
+ * v Bance jako balikPoPripojeniPohybu u balíku. Rozhoduje den úhrady
+ * dokladu a dny už spárovaných příjmů; den pohybu, který obsluha vybere,
+ * okno předem nezná, proto „může“ (starý pohyb potvrzení nepošle).
+ */
+export async function potvrzeniPoPripojeniPohybu(sql, invoiceIds, now = new Date()) {
+  const ids = [...new Set([].concat(invoiceIds ?? []).filter(Boolean).map(String))];
+  if (!ids.length) return new Set();
+  const radky = await sql`
+    SELECT i.id, i.paid_date::text AS den, COALESCE(${potvrzeniPlatbySql(sql)}, FALSE) AS objednavka,
+           ${dnyPrijmuSql(sql, 'i')}::text[] AS pohyby
+      FROM accounting_invoices i
+      JOIN shop_orders o ON o.id = i.order_id
+      JOIN shops s ON s.id = o.shop_id
+      LEFT JOIN potvrzeni_plateb e ON e.order_id = o.id
+     WHERE i.id = ANY(${ids}) AND i.type = 'proforma' AND i.status = 'Zaplacena'`;
+  return new Set(radky.filter((x) => potvrzeniPlatbyMozne(x.objednavka, [x.den, ...x.pohyby], now)).map((x) => x.id));
 }
 
 /**

@@ -212,7 +212,15 @@ neodešle. Varování má i už zaplacená zálohovka objednávky, které by př
 pohyb pustil balík („…: po přiřazení platby se může hned podat.“, sloupec Co
 se stane pak neříká „jen přiřadí pohyb“): automat bere přiřazený pohyb jako
 platbu zapsanou teď a den platby je den úhrady dokladu, takže by podal balík
-i k ruční úhradě, kterou dřív nebral (*Balík Zásilkovny po zaplacení*). Každý pár
+i k ruční úhradě, kterou dřív nebral (*Balík Zásilkovny po zaplacení*).
+Stejně potvrzení přijaté platby zákazníkovi (*Potvrzení přijaté platby*):
+pár zálohovky, po jehož zaplacení nebo přiřazení pohybu by potvrzení odešlo,
+má varování („…: po zaplacení může zákazníkovi hned odejít potvrzení přijaté
+platby.“, u přiřazení „po přiřazení platby“) a je nezaškrtnutý, sloupec Co se
+stane u přiřazení řekne „přiřadí pohyb a může odejít potvrzení platby“.
+Podmínka je táž jako u odeslání (`potvrzeniPlatbySql`
+a `potvrzeniPlatbyMozne` v `src/potvrzeni-platby.js`), den platby je u
+zaplacení den pohybu, u přiřazení den úhrady dokladu a den pohybu. Každý pár
 se zapíše ve vlastní transakci a znovu se ověří, že pohyb i doklad jsou
 volné; obsazený se přeskočí (`?preskoceno=`). Po zápisu běží u zálohovek
 objednávek, i těch, kterým se pohyb jen přiřadil, `poZaplaceniBezChyby()`
@@ -236,6 +244,11 @@ přiřazený pohyb pustil balík po zaplacení (`balikPoPripojeniPohybu`
 v `src/balik-po-zaplaceni.js`), okno neslibuje, že se přiřadí jen pohyb,
 a varuje, že se balík může hned podat (`parovat` ho podá ještě v požadavku);
 totéž řádek dokladu v okně Spárovat v Bance (`balik` z `/api/banka/doklady`).
+Stejně u zálohovky, které by přiřazený pohyb poslal zákazníkovi potvrzení
+přijaté platby (`potvrzeniPoPripojeniPohybu` v `src/potvrzeni-platby.js`,
+`potvrzeni` z `/api/banka/doklady`): „Po přiřazení platby může zákazníkovi
+hned odejít potvrzení přijaté platby.“ Den pohybu okno předem nezná, proto
+„může“: pohyb starší 7 dní potvrzení nepošle.
 
 **Párování plateb** (`src/banka.js`, společné pro Fio i webhook) páruje jen
 příchozí platby, podle variabilního symbolu: nejdřív proti číslu faktury nebo
@@ -554,9 +567,17 @@ Zapíná se přepínačem e-shopu `shops.potvrzeni_platby` (Nastavení → Eshop
 Identita e-mailů, „Potvrzení přijaté platby“); migrace zapnula Dílnu
 a Toneráček. Jde jen k platbám, které One SEIL zapsal po posledním zapnutí
 (`okamzikZaplaceniSql` v `src/zaplaceni-zalohove.js` proti
-`shops.potvrzeni_platby_od`) a jejichž den úhrady zálohovky není starší než
-7 dní: nasazení ani zapnutí nerozešle e-maily ke starým objednávkám,
-dodatečně spárovaná nebo importovaná stará platba taky ne. Nedostanou ho
+`shops.potvrzeni_platby_od`) a jejichž den úhrady zálohovky ani den žádného
+k ní spárovaného příjmu není starší než 7 dní (`platbaVOknuSql`, den
+skutečné platby, nikdy den spárování): nasazení ani zapnutí nerozešle
+e-maily ke starým objednávkám, dodatečně spárovaná nebo importovaná stará
+platba taky ne a starý pohyb přiřazený k zálohovce zaplacené ručně
+(formulář nabízí dnešek) taky ne. Zpětná likvidace, Zlikvidovat bankou
+a Spárovat v Bance touž podmínkou předem řeknou, že po zaplacení nebo
+přiřazení pohybu může potvrzení odejít (*Zpětná likvidace*, *Zlikvidovat
+bankou z detailu faktury*). Interní doklad ani výplata Zásilkovny a Stripe
+zálohovku nezaplatí (berou jen vydané a přijaté faktury), potvrzení tedy
+nespustí. Nedostanou ho
 karta, dobírka, objednávky ze schválených nabídek (po zaplacení mají rovnou
 fakturu „Děkujeme za platbu objednávky #…“), stornované, vyřízené, stavy
 platby kartou a objednávky bez e-mailu. Když platby zálohovku nepokryjí
@@ -1960,7 +1981,15 @@ a nikdy nemá Čeká na sklad ani Nešlo do skladu. Stavy navíc:
 
 Pořadí: odesláno do skladu, vyřízeno, objednáno, připraveno, k objednání,
 nešlo do skladu, čeká na sklad, jinak do skladu nejde. Objednávka v otevřené
-i dodané vydané objednávce je tedy Objednáno do skladu. U e-shopu s adresou
+i dodané vydané objednávce je tedy Objednáno do skladu: u objednávky ve víc
+vydaných objednávkách (různí dodavatelé, *Objednat u dodavatele*) je
+Připraveno k odeslání až po Dodané poslední z nich a řádek Sklad vypíše jen
+ty, na které se ještě čeká. Přiřazení přijaté faktury (karta Vydané
+objednávky na faktuře, záložka Faktury vydané objednávky, i jedna faktura
+k víc objednávkám) stav nemění, přidá jen výzvu k Dorazilo; vydaná
+objednávka je Dodaná až po Dorazilo (nebo ručně). Pokrytí zboží stav nehlídá:
+když řádek z vydané objednávky zmizel (✕) a do jiné nešel, nebo je ta druhá
+Zrušená, je po Dodané první objednávka Připraveno k odeslání. U e-shopu s adresou
 skladu a vypnutým přepínačem vrátí Dodaná objednávku do Čeká na sklad
 a expedice ji pošle. Toneráček (přepínač zapnutý, vydaná objednávka vzniká
 až z odeslané expedice) má stavy beze změny. Čipy nad seznamem, volby filtru
@@ -2240,16 +2269,20 @@ odpovědi).
   nezdařila) balík podá, i když ikona je šedá (jiná překážka, třeba chybějící
   výdejní místo, platí dál). Po nejistém výsledku balík
   nepodá a e-mail s fakturou odejde bez čísla zásilky: okno radí nejdřív
-  zkontrolovat Zásilkovnu, a když zásilka nevznikla, podat balík ikonou
-  a vyřídit až potom. U karty bez potvrzené platby je ikona šedá, okno proto
-  radí podat balík ikonou až po vyřízení (pak se karta počítá jako
+  zvolit Zpět a zkontrolovat Zásilkovnu a dál totéž co řádek Balík a hlášky
+  (`radaPoNejistem`): když zásilka nevznikla, podat balík ikonou; když
+  vznikla, zrušit ji v Zásilkovně a pak podat balík ikonou. U karty bez
+  potvrzené platby je ikona šedá: okno radí totéž bez Zpět a dodá, že
+  ikonou jde balík podat až po vyřízení (pak se karta počítá jako
   zaplacená). Po vyřízení hláška `?balik=vyrizena-nejiste` na téže
   záložce. Do `cekaDo` balík taky nepodá a okno řekne do kdy.
 - Přijata u karty bez čísla zásilky: expedice do skladu bere jako zaplacenou
   jen Zaplaceno a Vyřízena, podání balíku i `paid_at`; okno řekne, co se
   po přepnutí přestane počítat (expedice jen u e-shopu se skladem).
 - Stornována bez čísla zásilky po nejistém výsledku nebo žádosti bez
-  odpovědi varuje, že zásilka mohla v Zásilkovně vzniknout.
+  odpovědi varuje, že zásilka mohla v Zásilkovně vzniknout, a z rady
+  `radaPoNejistem` radí jen vzniklou zásilku zrušit (stornované se balík
+  nepodává).
 - Po nejistém výsledku věty o skladu nic neslibují (expedice balík nepodá
   a objednávku zadrží); `stavSkladuPoZmene` je jen podmínka zaplacení a to
   nevidí.
@@ -2383,6 +2416,9 @@ objednávky (`supplierCode` → `shop_order_items.supplier_code`). Když chybí,
 
 **Hromadné akce v seznamu.** V Přijatých objednávkách jde zaškrtnout objednávky
 na stránce a z lišty nahoře je poslat do skladu, nebo stáhnout jejich štítky.
+Seznam e-shopu bez skladu (Dílna: bez adresy skladu, přepínač *Objednávka
+u dodavatele* vypnutý) tlačítko Odeslat do skladu v liště nemá ani zakázané
+(`hromadneDoSkladu` z routy), celkový přehled ano.
 Odeslání je ruční běh s výběrem (`warehouse_dispatches.order_ids`, migrace 056),
 jeden na e-shop: odejde jen to, co by šlo i automaticky (zaplacené, ještě ne ve
 skladu), zbytek se přeskočí a hláška řekne kolik. Výběr ani jedna objednávka

@@ -8,6 +8,8 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { VOLBA_EMAILU_STORNA, VYRIZENA_CEKA_NA_PLATBU, cekaNaPlatbu, volbyStavu } from '../src/stav-objednavky.js';
+import { radaPoNejistem } from '../src/expedice.js';
+import { UPOZORNENI_NEJISTE } from '../src/balik-po-zaplaceni.js';
 
 const STAVY = ['Přijata', 'Vyřízena', 'Stornována'];
 
@@ -36,15 +38,20 @@ const PROBIHA = {
   stav: 'probiha', zobrazeni: '', priVyrizeni: 'probiha', cekaDo: new Date('2026-12-16T08:46:00Z'),
   posledni: { kod: 'bez-odpovedi', chyba: 'fetch failed' },
 };
+/** Rada po nejistém výsledku doslova, táž jako řádek Balík a hlášky (radaPoNejistem v src/expedice.js). */
+const RADA = 'když zásilka nevznikla, podejte balík ikonou v záhlaví; když vznikla, zrušte ji v Zásilkovně a pak podejte balík ikonou';
 const VYRIZENI_PO_NEJISTEM = 'Balík se nepodá: web e-shopu ho minule nepotvrdil a zásilka mohla v Zásilkovně vzniknout.'
   + ' Vystaví se faktura a zákazník ji dostane e-mailem bez sledovacího čísla zásilky.'
-  + ' Nejdřív zkontrolujte Zásilkovnu: když zásilka nevznikla, zvolte Zpět, podejte balík ikonou v záhlaví a vyřiďte až potom.';
+  + ` Nejdřív zvolte Zpět a zkontrolujte Zásilkovnu: ${RADA}.`;
 /** Karta bez potvrzené platby po nejistém výsledku: ikona šedá (nezaplaceno), vyřízení balík nepodá. */
 const KARTA_NEJISTE = { ...KARTA_BEZ_PLATBY, priVyrizeni: 'nejiste', posledni: NEJISTE.posledni };
 /** Okno Vyřízena u ní: šedou ikonou balík podat nejde, až po vyřízení (Vyřízena se u karty počítá jako zaplacená). */
 const VYRIZENI_PO_NEJISTEM_BEZ_IKONY = 'Balík se nepodá: web e-shopu ho minule nepotvrdil a zásilka mohla v Zásilkovně vzniknout.'
   + ' Vystaví se faktura a zákazník ji dostane e-mailem bez sledovacího čísla zásilky.'
-  + ' Zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte balík ikonou v záhlaví až po vyřízení (teď je ikona vypnutá).';
+  + ` Zkontrolujte Zásilkovnu: ${RADA}. Ikonou balík podáte až po vyřízení (teď je ikona vypnutá).`;
+/** Storno po nejistém výsledku nebo žádosti bez odpovědi: z rady jen zrušení vzniklé zásilky. */
+const STORNO_PO_NEJISTEM = 'Zásilka mohla v Zásilkovně vzniknout (poslední podání balíku nemá jistý výsledek) a storno v One SEIL ji nezruší:'
+  + ' zkontrolujte Zásilkovnu a vzniklou zásilku zrušte.';
 const SKLAD_PO_NEJISTEM = 'Do skladu nepůjde, dokud balík nepodáte ikonou v záhlaví: expedice ho po nejistém výsledku sama nepodá a objednávku zadrží.';
 
 describe('volbyStavu', () => {
@@ -112,15 +119,31 @@ describe('volbyStavu', () => {
     assert.equal(prevod.v['Vyřízena'].otazka, VYRIZENI_PO_NEJISTEM);
     const dobirka = volby(objednavka({ payment_method: 'Dobírka' }), { balik: NEJISTE });
     assert.equal(dobirka.v['Vyřízena'].otazka, `${VYRIZENI_PO_NEJISTEM} Faktura bude nezaplacená, zákazník platí při převzetí.`);
-    // Storno: zásilka mohla vzniknout a storno ji nezruší.
-    assert.equal(v['Stornována'].otazka, 'Zásilka mohla v Zásilkovně vzniknout (poslední podání balíku nemá jistý výsledek):'
-      + ' storno v One SEIL ji nezruší, zkontrolujte Zásilkovnu.');
+    // Storno: zásilka mohla vzniknout a storno ji nezruší, balík se stornované nepodává.
+    assert.equal(v['Stornována'].otazka, STORNO_PO_NEJISTEM);
+    assert.doesNotMatch(v['Stornována'].otazka, /podejte/);
     // S číslem zásilky (podala ji ikona) už nejistý výsledek neplatí.
     const sCislem = volby(objednavka({ status: 'Zaplaceno', tracking_number: 'Z1234567890' }), {
       balik: { stav: 'stitek', zobrazeni: 'Z 123 456 7890', priVyrizeni: '', cekaDo: null, posledni: { kod: '', chyba: '' } },
     });
     assert.equal(sCislem.v['Vyřízena'].otazka, 'Vystaví se faktura a zákazník ji dostane e-mailem se sledovacím číslem zásilky.');
     assert.equal(sCislem.v['Stornována'].otazka, 'Zásilku Z 123 456 7890 storno v One SEIL nezruší.');
+  });
+
+  test('po nejistém výsledku radí okno Vyřízena totéž co řádek Balík a hlášky (radaPoNejistem), bez staré rady', () => {
+    assert.equal(radaPoNejistem(' v záhlaví'), RADA, 'rada se nezměnila jen v jednom místě');
+    assert.ok(UPOZORNENI_NEJISTE.endsWith(`Zkontrolujte Zásilkovnu: ${RADA}.`), 'řádek Balík radí totéž');
+    const ikonou = volby(objednavka({ status: 'Zaplaceno', paid_at: '2026-12-16T09:00:00Z' }), { balik: NEJISTE }).v['Vyřízena'].otazka;
+    const sedou = volby(objednavka({ status: 'Přijata' }), { balik: KARTA_NEJISTE }).v['Vyřízena'].otazka;
+    for (const otazka of [ikonou, sedou]) {
+      assert.ok(otazka.includes(`Zkontrolujte Zásilkovnu: ${RADA}.`) || otazka.includes(`zkontrolujte Zásilkovnu: ${RADA}.`), otazka);
+      // Rada před 7fead88 (odeslat ze Zásilkovny, vyřídit) ani slib e-mailu v radě.
+      for (const stare of ['odešlete', 'vyřiďte', 'nový nezakládejte', 'e-mail s fakturou odejde', 'e-mail nepošle']) {
+        assert.ok(!otazka.includes(stare), `bez „${stare}“: ${otazka}`);
+      }
+    }
+    assert.match(ikonou, /Nejdřív zvolte Zpět a zkontrolujte Zásilkovnu: /);
+    assert.match(sedou, /Ikonou balík podáte až po vyřízení \(teď je ikona vypnutá\)\./);
   });
 
   test('po nejistém výsledku u karty bez potvrzené platby: šedou ikonou nejde nic, okno radí podat balík až po vyřízení', () => {
@@ -229,8 +252,7 @@ describe('volbyStavu', () => {
     const { v } = volby(objednavka({ status: 'Zaplaceno' }), { balik: PROBIHA });
     assert.equal(v['Vyřízena'].otazka, 'Vystaví se faktura a zákazník ji dostane e-mailem. Předchozí žádost o balík ještě nemá odpověď'
       + ' a vyřízení ho do 9:46 znovu nepodá: když číslo zásilky mezitím nedorazí, e-mail odejde bez něj.');
-    assert.equal(v['Stornována'].otazka, 'Zásilka mohla v Zásilkovně vzniknout (poslední podání balíku nemá jistý výsledek):'
-      + ' storno v One SEIL ji nezruší, zkontrolujte Zásilkovnu.');
+    assert.equal(v['Stornována'].otazka, STORNO_PO_NEJISTEM);
     // Karta čekající na platbu: ikona šedá (nezaplaceno), vyřízení přesto čeká na odpověď.
     const karta = volby(objednavka({ status: 'Čeká na platbu' }), { balik: { ...PROBIHA, stav: 'nelze', prekazka: 'nezaplaceno' } });
     assert.match(karta.v['Vyřízena'].otazka, /^Vystaví se faktura a zákazník ji dostane e-mailem\. Předchozí žádost o balík ještě nemá odpověď a vyřízení ho do 9:46 znovu nepodá/);

@@ -110,9 +110,9 @@ const VYCHOZI_ESHOP = 'toneracek';
  * ranní expedice objednávku zadržovala napořád, i vyřízenou. S číslem
  * zásilky z ikony ji další běh pošle se štítkem. Sdílí ji důvod zadržení níž
  * i texty v src/balik-po-zaplaceni.js (řádek Balík, hlášky, push automatu,
- * okno ikony stejnými slovy); `kde` upřesní ikonu („ na detailu objednávky“
- * v pushi a důvodu zadržení, „ v záhlaví“ v textech vykreslených na detailu,
- * kde ikona je).
+ * okno ikony stejnými slovy) a okno Vyřízena v src/stav-objednavky.js;
+ * `kde` upřesní ikonu („ na detailu objednávky“ v pushi a důvodu zadržení,
+ * „ v záhlaví“ v textech vykreslených na detailu, kde ikona je).
  */
 export function radaPoNejistem(kde = '') {
   return `když zásilka nevznikla, podejte balík ikonou${kde}; když vznikla, zrušte ji v Zásilkovně a pak podejte balík ikonou`;

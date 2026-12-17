@@ -9,6 +9,7 @@ import { pripojPohybKZaplaceneFakture, ulozPohyby, vyberDokladKPlatbe, zaplatDok
 import { doplnHistorii, HISTORIE_OD, stahniZFio, stavFio, tokenyFio } from '../fio-banka.js';
 import { hodnotaParu, NAVRH_OD, navrhLikvidace, pohybyKDokladu, prectiPary, provedLikvidaci } from '../zpetna-likvidace.js';
 import { balikPoPripojeniPohybu } from '../balik-po-zaplaceni.js';
+import { potvrzeniPoPripojeniPohybu } from '../potvrzeni-platby.js';
 
 // Pozn: vydané a přijaté faktury jsou v src/routes/invoices.js
 // Tento soubor spravuje bankovní záznamy, manuální položky, webhook banky
@@ -237,10 +238,12 @@ export default async function accountingRoutes(fastify) {
       // Den úhrady = den pohybu na účtu, viz zaplatDokladPohybem()
       await zaplatDokladPohybem(sql, { docId, txId });
       // Zálohovka objednávky (i už zaplacená, které se pohyb jen přiřadil):
-      // z nabídky hned konečná faktura, převod balík po zaplacení (po commitu
-      // párování). Přiřazený pohyb automat bere jako platbu zapsanou teď, okno
-      // Zlikvidovat bankou i Spárovat to u takové zálohovky řeknou
-      // (balikPoPripojeniPohybu v src/balik-po-zaplaceni.js).
+      // z nabídky hned konečná faktura, převod balík po zaplacení a potvrzení
+      // přijaté platby (po commitu párování). Přiřazený pohyb automat i potvrzení
+      // berou jako platbu zapsanou teď, okno Zlikvidovat bankou i Spárovat to
+      // u takové zálohovky řeknou (balikPoPripojeniPohybu
+      // v src/balik-po-zaplaceni.js, potvrzeniPoPripojeniPohybu
+      // v src/potvrzeni-platby.js).
       const [zalohova] = await sql`SELECT order_id FROM accounting_invoices WHERE id = ${docId} AND type = 'proforma' AND order_id IS NOT NULL`;
       if (zalohova) {
         const { poZaplaceniBezChyby } = await import('../nabidky-po-zaplaceni.js');
@@ -380,7 +383,9 @@ export default async function accountingRoutes(fastify) {
     // v nabídce jsou až za nezaplacenými. Přijatá se ukazuje jako v seznamu
     // přijatých: interní číslo, pod ním číslo od dodavatele. `balik`: zaplacená
     // zálohovka objednávky, které přiřazený pohyb pustí balík po zaplacení
-    // (balikPoPripojeniPohybu), okno pak neslibuje, že se přiřadí jen pohyb.
+    // (balikPoPripojeniPohybu), `potvrzeni`: pošle zákazníkovi potvrzení
+    // přijaté platby (potvrzeniPoPripojeniPohybu v src/potvrzeni-platby.js);
+    // okno pak neslibuje, že se přiřadí jen pohyb.
     const rows = await sql`
       SELECT id, COALESCE(NULLIF(internal_number, ''), number) AS number,
              CASE WHEN type = 'received' AND NULLIF(internal_number, '') IS NOT NULL
@@ -393,8 +398,10 @@ export default async function accountingRoutes(fastify) {
              OR client_name ILIKE ${like} OR supplier ILIKE ${like})
       ORDER BY (status = 'Zaplacena'), issue_date DESC LIMIT 20
     `;
-    const balik = await balikPoPripojeniPohybu(sql, rows.filter(r => r.doc_type === 'proforma' && r.status === 'Zaplacena').map(r => r.id));
-    return reply.send(rows.map(r => ({ ...r, balik: balik.has(r.id) })));
+    const zaplaceneZalohovky = rows.filter(r => r.doc_type === 'proforma' && r.status === 'Zaplacena').map(r => r.id);
+    const balik = await balikPoPripojeniPohybu(sql, zaplaceneZalohovky);
+    const potvrzeni = await potvrzeniPoPripojeniPohybu(sql, zaplaceneZalohovky);
+    return reply.send(rows.map(r => ({ ...r, balik: balik.has(r.id), potvrzeni: potvrzeni.has(r.id) })));
   });
 
   // ── API: Cash flow (12 měsíců) ───────────────────────────────

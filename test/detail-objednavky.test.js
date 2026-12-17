@@ -399,7 +399,7 @@ describe('detail přijaté objednávky proti serveru', { skip: PRESKOCIT }, () =
 
   test('karta bez potvrzené platby po nejistém výsledku: ikona šedá, okno Vyřízena radí podat balík ikonou až po vyřízení', async () => {
     // Ikona kartu bez potvrzené platby nepodá (nezaplaceno), vyřízení tu překážku nemá,
-    // ale po nejistém výsledku balík nežádá. Rada „zvolte Zpět, podejte balík ikonou“ by nešla splnit.
+    // ale po nejistém výsledku balík nežádá. Rada „Nejdřív zvolte Zpět“ a podat balík ikonou by nešla splnit.
     const o = await objednavka('kn');
     await sql`UPDATE shop_orders SET pickup_point_id = '12345', pickup_point_name = 'Brno, trafika U Lípy' WHERE id = ${o.id}`;
     await sql`INSERT INTO podani_baliku (order_id, pokusu, kod, chyba, posledni_pokus_at, zdroj)
@@ -409,7 +409,8 @@ describe('detail přijaté objednávky proti serveru', { skip: PRESKOCIT }, () =
     const vyrizeni = volby(vyber(pred).html).find((x) => x.value === 'Vyřízena');
     assert.equal(vyrizeni['data-potvrdit'], 'Balík se nepodá: web e-shopu ho minule nepotvrdil a zásilka mohla v Zásilkovně vzniknout.'
       + ' Vystaví se faktura a zákazník ji dostane e-mailem bez sledovacího čísla zásilky.'
-      + ' Zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte balík ikonou v záhlaví až po vyřízení (teď je ikona vypnutá).'
+      + ' Zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte balík ikonou v záhlaví; když vznikla, zrušte ji v Zásilkovně a pak podejte balík ikonou.'
+      + ' Ikonou balík podáte až po vyřízení (teď je ikona vypnutá).'
       + ' Platba kartou zatím není potvrzená, faktura se přesto vystaví jako zaplacená.');
     assert.doesNotMatch(vyrizeni['data-potvrdit'], /zvolte Zpět/);
 

@@ -20,16 +20,18 @@ import crypto from 'node:crypto';
 import postgres from 'postgres';
 import {
   MAX_POKUSU, UDALOST, klicIdempotence, najdiKPotvrzeniPlatby, nactiPotvrzeniPlatby,
-  popisPotvrzeniPlatby, potvrdPlatby, potvrdPlatbyBezChyby, pripravPotvrzeniPlatby,
+  popisPotvrzeniPlatby, potvrdPlatby, potvrdPlatbyBezChyby, potvrzeniPoPripojeniPohybu, pripravPotvrzeniPlatby,
 } from '../src/potvrzeni-platby.js';
 import { poZaplaceniBezChyby } from '../src/nabidky-po-zaplaceni.js';
+import { navrhLikvidace, provedLikvidaci } from '../src/zpetna-likvidace.js';
 import { stahniZFio } from '../src/fio-banka.js';
 import { ulozPohyby } from '../src/banka.js';
 import { castkaProZakaznika, potvrzeniPlatby } from '../src/email.js';
 import { BrandIncompleteError, invalidateBrandCache } from '../src/brand.js';
-import { prazskeDatum } from '../src/prazsky-cas.js';
+import { prazskeDatum, pridejDny } from '../src/prazsky-cas.js';
 import { closeAll } from '../src/db.js';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
+import { verejna } from './pomocnici/verejne.js';
 
 // Odeslání v procesu testu nesmí nikdy dojít do Resendu.
 delete process.env.RESEND_API_KEY;
@@ -146,6 +148,35 @@ function posta({ selze = null, ceka = 0, priprav = null } = {}) {
 
 /** Jeden průchod potvrzení jen pro e-shop tohoto testu. */
 const projdi = (p, now = NYNI) => potvrdPlatby(sql, log, { now, shopId: shop.id, ...p });
+
+/** Variabilní symbol z číslic, ve sdílené databázi jedinečný (klicVs v src/banka.js). */
+const nahodnyVs = () => `7${crypto.randomInt(100_000_000, 999_999_999)}`;
+
+/** Nespárovaný příjem s VS čísla objednávky (zpětná likvidace, Zlikvidovat bankou). */
+async function volnyPohyb(vs, { castka, den }) {
+  const [t] = await sql`
+    INSERT INTO accounting_bank_transactions (bank_account_id, type, amount, currency, transaction_date, variable_symbol)
+    VALUES (${ucet.id}, 'credit', ${castka}, ${MENA}, ${den}, ${vs}) RETURNING id`;
+  return t.id;
+}
+
+/** Objednávka s nezaplacenou zálohovkou a volným příjmem na celou částku ke dni `den`. */
+async function kZaplaceni(den) {
+  const vs = nahodnyVs();
+  const o = await objednavka({ stav_zf: 'Nezaplacena', castka: 800, cislo: vs });
+  return { ...o, tx: await volnyPohyb(vs, { castka: 800, den }) };
+}
+
+/**
+ * Zálohovka zaplacená ručně ke dni `zaplaceno` před zapnutím přepínače (zápis
+ * 9. 12., potvrzení ji samo nebere) a volný příjem s přesnou částkou ke dni
+ * `den`: zpětná likvidace i Zlikvidovat bankou ho jen přiřadí.
+ */
+async function kPrirazeni(zaplaceno, den) {
+  const vs = nahodnyVs();
+  const o = await objednavka({ sparovano: null, castka: 800, cislo: vs, paid_date: zaplaceno, upraveno: new Date('2026-12-09T12:00:00Z') });
+  return { ...o, tx: await volnyPohyb(vs, { castka: 800, den }) };
+}
 
 const poMinutach = (min) => new Date(NYNI.getTime() + min * MINUTA);
 const idObjednavky = (zprava) => zprava.orderId ?? zprava.order?.id;
@@ -512,6 +543,62 @@ describe('háček po zaplacení', () => {
   });
 });
 
+describe('zpětná likvidace a přiřazení pohybu', () => {
+  test('varování a nezaškrtnutý pár právě tam, kde po likvidaci potvrzení odejde (táž podmínka)', async () => {
+    // NYNI = 16. 12. 2026: okno NEJSTARSI_DNI od 9. 12.
+    const x = {
+      zaplati: await kZaplaceni('2026-12-14'),
+      zaplatiStara: await kZaplaceni('2026-12-01'),
+      odeslano: await kZaplaceni('2026-12-14'),
+      pripoji: await kPrirazeni('2026-12-13', '2026-12-13'),
+      // Ručně zaplacená nedávno (formulář nabízí dnešek), peníze ale přišly dávno.
+      pripojiStaryPohyb: await kPrirazeni('2026-12-13', '2026-11-20'),
+      pripojiDavno: await kPrirazeni('2026-12-01', '2026-12-01'),
+    };
+    await denik(x.odeslano.id, { stav: 'odeslano', pred: 60 * MINUTA });
+    // Před likvidací žádný kandidát: ruční úhrady jsou zapsané před zapnutím.
+    const moje = new Set(Object.values(x).map((o) => o.id));
+    assert.deepEqual((await najdiKPotvrzeniPlatby(sql, { now: NYNI, shopId: shop.id })).filter((k) => moje.has(k.order_id)), []);
+
+    const { pary } = await navrhLikvidace(sql, { od: '2026-01-01', now: NYNI });
+    const par = (o) => pary.find((p) => p.pohyb.id === o.tx);
+    const stav = (o) => [par(o)?.akce, par(o)?.potvrzeni, par(o)?.zaskrtnout];
+    assert.deepEqual(stav(x.zaplati), ['zaplati', true, false]);
+    assert.ok(par(x.zaplati).varovani.includes(`Objednávka #${x.zaplati.cislo}: po zaplacení může zákazníkovi hned odejít potvrzení přijaté platby.`));
+    assert.deepEqual([...stav(x.zaplatiStara), par(x.zaplatiStara).varovani], ['zaplati', false, true, []], 'platba starší 7 dní');
+    assert.deepEqual([...stav(x.odeslano), par(x.odeslano).varovani], ['zaplati', false, true, []], 'potvrzení už odešlo');
+    assert.deepEqual(stav(x.pripoji), ['pripoji', true, false]);
+    assert.deepEqual(par(x.pripoji).varovani, [`Objednávka #${x.pripoji.cislo}: po přiřazení platby může zákazníkovi hned odejít potvrzení přijaté platby.`]);
+    assert.deepEqual([...stav(x.pripojiStaryPohyb), par(x.pripojiStaryPohyb).varovani], ['pripoji', false, true, []], 'přiřazený pohyb je starší 7 dní');
+    assert.deepEqual([...stav(x.pripojiDavno), par(x.pripojiDavno).varovani], ['pripoji', false, true, []], 'dávno zaplacená zálohovka');
+    // Okno Zlikvidovat bankou a Spárovat v Bance: pohyb předem neznají, rozhoduje den úhrady.
+    assert.deepEqual([...await potvrzeniPoPripojeniPohybu(sql, [x.pripoji.zfId, x.pripojiStaryPohyb.zfId, x.pripojiDavno.zfId], NYNI)].sort(),
+      [x.pripoji.zfId, x.pripojiStaryPohyb.zfId].sort());
+
+    // Provedení všech párů: e-mail právě tam, kde návrh varoval.
+    const p = posta();
+    const v = await provedLikvidaci(sql, {
+      pary: Object.values(x).map((o) => ({ txId: o.tx, docId: o.zfId })), log,
+      poZaplaceni: { now: NYNI, odeslatPotvrzeni: p.odeslat, notify: p.notify },
+    });
+    assert.deepEqual(v, { zaplaceno: 3, pripojeno: 3, preskoceno: 0 });
+    assert.deepEqual(p.odeslane.map(idObjednavky).sort(), [x.zaplati.id, x.pripoji.id].sort());
+    for (const o of [x.zaplatiStara, x.pripojiStaryPohyb, x.pripojiDavno]) assert.equal(await nactiPotvrzeniPlatby(sql, o.id), null);
+    assert.equal(p.pushe.length, 0);
+    // Den úhrady zůstal den platby, ne den likvidace.
+    const dny = await sql`SELECT id, paid_date::text AS den FROM accounting_invoices WHERE id = ANY(${[x.zaplati.zfId, x.pripojiStaryPohyb.zfId]})`;
+    assert.deepEqual(Object.fromEntries(dny.map((d) => [d.id, d.den])), { [x.zaplati.zfId]: '2026-12-14', [x.pripojiStaryPohyb.zfId]: '2026-12-13' });
+
+    // Zrušené a znovu provedené párování nepošle druhé potvrzení (deník je na objednávku).
+    await sql`UPDATE accounting_bank_transactions SET matched_invoice_id = NULL, matched_at = NULL WHERE id = ${x.zaplati.tx}`;
+    await sql`UPDATE accounting_invoices SET status = 'Nezaplacena', paid_date = NULL, bank_transaction_id = NULL WHERE id = ${x.zaplati.zfId}`;
+    const znovu = await navrhLikvidace(sql, { od: '2026-01-01', now: NYNI });
+    assert.equal(znovu.pary.find((q) => q.pohyb.id === x.zaplati.tx)?.potvrzeni, false, 'znovu spárované nevaruje');
+    await provedLikvidaci(sql, { pary: [{ txId: x.zaplati.tx, docId: x.zaplati.zfId }], log, poZaplaceni: { now: NYNI, odeslatPotvrzeni: p.odeslat, notify: p.notify } });
+    assert.equal(p.odeslane.length, 2, 'po novém spárování žádný další e-mail');
+  });
+});
+
 describe('ruční párování a ruční stav přes server', { skip: PRESKOCIT }, () => {
   const uklid = { users: [], sids: [] };
   let http;
@@ -579,5 +666,47 @@ describe('ruční párování a ruční stav přes server', { skip: PRESKOCIT },
     const karta = await objednavka({ stav_zf: 'Nezaplacena', payment_method: 'Platba kartou' });
     await http.post(`/ucetnictvi/vydane-faktury/${karta.zfId}/stav`, { status: 'Zaplacena' });
     assert.equal(await nactiPotvrzeniPlatby(sql, karta.id), null);
+  });
+
+  test('zpětná likvidace, Zlikvidovat bankou i Spárovat řeknou, že po přiřazení platby může odejít potvrzení', async () => {
+    const dnes = prazskeDatum(new Date());
+    const VAROVANI = 'Po přiřazení platby může zákazníkovi hned odejít potvrzení přijaté platby.';
+    const nedavna = await kPrirazeni(pridejDny(dnes, -3), pridejDny(dnes, -3));
+    const stara = await kPrirazeni(pridejDny(dnes, -10), pridejDny(dnes, -10));
+    const parNedavne = `${nedavna.tx}:${nedavna.zfId}`;
+    const parStare = `${stara.tx}:${stara.zfId}`;
+    const radek = (html, hodnota) => {
+      const i = html.indexOf(`<tr data-par="${hodnota}">`);
+      return i < 0 ? '' : html.slice(i, html.indexOf('</tr>', i));
+    };
+    const coSeStane = (html, hodnota) => radek(html, hodnota).match(/<div data-co-se-stane>([^<]*)<\/div>/)?.[1];
+
+    const navrh = await (await http.get('/ucetnictvi/banka/zpetna-likvidace?od=2026-01-01')).text();
+    assert.ok(radek(navrh, parNedavne).includes(`value="${parNedavne}"`) && !navrh.includes(`value="${parNedavne}" checked`), 'nezaškrtnutý');
+    assert.ok(radek(navrh, parNedavne).includes(`Objednávka #${nedavna.cislo}: po přiřazení platby může zákazníkovi hned odejít potvrzení přijaté platby.`));
+    assert.equal(coSeStane(navrh, parNedavne), 'Už zaplacený: přiřadí pohyb a může odejít potvrzení platby');
+    assert.ok(navrh.includes(`value="${parStare}" checked`), 'dávno zaplacená bez varování');
+    assert.equal(coSeStane(navrh, parStare), 'Už zaplacený: jen přiřadí pohyb');
+
+    const detail = async (o) => (await http.get(await verejna(sql, `/ucetnictvi/vydane-faktury/${o.zfId}`))).text();
+    const sPotvrzenim = await detail(nedavna);
+    assert.ok(sPotvrzenim.includes('(faktura je zaplacená, přiřadí se pohyb a den úhrady zůstane)'));
+    assert.ok(sPotvrzenim.includes('data-potvrzeni-po-pripojeni') && sPotvrzenim.includes(VAROVANI));
+    const bezPotvrzeni = await detail(stara);
+    assert.ok(bezPotvrzeni.includes('(faktura je zaplacená, přiřadí se jen pohyb a den úhrady zůstane)'));
+    assert.ok(!bezPotvrzeni.includes('data-potvrzeni-po-pripojeni'));
+    const doklad = async (o) => (await (await http.get(`/api/banka/doklady?type=issued&q=${encodeURIComponent(o.cisloZf ?? '')}`)).json());
+    const [zfN] = await sql`SELECT number FROM accounting_invoices WHERE id = ${nedavna.zfId}`;
+    const [zfS] = await sql`SELECT number FROM accounting_invoices WHERE id = ${stara.zfId}`;
+    const priznak = async (o, cislo) => (await doklad({ cisloZf: cislo })).find((d) => d.id === o.zfId)?.potvrzeni;
+    assert.deepEqual([await priznak(nedavna, zfN.number), await priznak(stara, zfS.number)], [true, false], '/api/banka/doklady');
+
+    // Okno Zlikvidovat bankou (ruční párování): potvrzení hned, dávno zaplacené ne.
+    for (const o of [nedavna, stara]) {
+      const res = await http.post(`/ucetnictvi/banka/${o.tx}/parovat`, { document_type: 'invoice', document_id: o.zfId, redirect_to: `/ucetnictvi/vydane-faktury/${o.zfId}` });
+      assert.equal(res.status, 302);
+    }
+    assert.equal((await nactiPotvrzeniPlatby(sql, nedavna.id))?.stav, 'odeslano');
+    assert.equal(await nactiPotvrzeniPlatby(sql, stara.id), null, 'přiřazení k dávno zaplacené zálohovce nic nepošle');
   });
 });

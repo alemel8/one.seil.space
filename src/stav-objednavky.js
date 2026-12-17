@@ -21,11 +21,13 @@
 // e-shopy bez skladu do skladu nic neposílají, otázka o skladu mlčí. Po
 // nejistém výsledku balíku expedice balík nepodá a objednávku zadrží, takže
 // věty o skladu nic neslibují (stavSkladuPoZmene to nevidí, je to jen SQL
-// podmínka zaplacení).
+// podmínka zaplacení). Rada po nejistém výsledku je táž jako všude jinde
+// (radaPoNejistem ze src/expedice.js, jen text bez databáze).
 // Čistý modul bez databáze, data dodá routa detailu.
 
 import { ceskeDatum, prazskeDatum, prazskyCas } from './prazsky-cas.js';
 import { SKLAD_PO_NEJISTEM } from './stav-skladu.js';
+import { radaPoNejistem } from './expedice.js';
 
 const VYRIZENA = 'Vyřízena';
 const STORNOVANA = 'Stornována';
@@ -64,14 +66,17 @@ const VYRIZENI_PO_NEJISTEM = 'Balík se nepodá: web e-shopu ho minule nepotvrdi
   + ' Vystaví se faktura a zákazník ji dostane e-mailem bez sledovacího čísla zásilky.';
 
 /**
- * Rada po VYRIZENI_PO_NEJISTEM podle ikony v záhlaví. Zpět a podat ikonou
- * jde, jen když ikona jde použít (`balik.stav` 'podat'). Jinak je šedá jen
- * u karty bez potvrzené platby (překážka 'nezaplaceno', vyřízení ji nemá):
- * ikona pak balík podá až po vyřízení, Vyřízena se u karty počítá jako
- * zaplacená (prekazkaBalikuSql).
+ * Rada po VYRIZENI_PO_NEJISTEM: táž jako řádek Balík a hlášky
+ * (radaPoNejistem, rozhodnutí majitele 16. 12. 2026 „Nic samo, jen
+ * ikonou“), jen kdy ikonou podat, se řídí ikonou v záhlaví. Když ikona jde
+ * použít (`balik.stav` 'podat'), nejdřív Zpět a balík podat ikonou. Jinak je
+ * šedá jen u karty bez potvrzené platby (překážka 'nezaplaceno', vyřízení ji
+ * nemá): ikona pak balík podá až po vyřízení, Vyřízena se u karty počítá
+ * jako zaplacená (prekazkaBalikuSql).
  */
-const PO_NEJISTEM_IKONOU = 'Nejdřív zkontrolujte Zásilkovnu: když zásilka nevznikla, zvolte Zpět, podejte balík ikonou v záhlaví a vyřiďte až potom.';
-const PO_NEJISTEM_PO_VYRIZENI = 'Zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte balík ikonou v záhlaví až po vyřízení (teď je ikona vypnutá).';
+const RADA_PO_NEJISTEM = `Zkontrolujte Zásilkovnu: ${radaPoNejistem(' v záhlaví')}.`;
+const PO_NEJISTEM_IKONOU = `Nejdřív zvolte Zpět a zkontrolujte Zásilkovnu: ${radaPoNejistem(' v záhlaví')}.`;
+const PO_NEJISTEM_PO_VYRIZENI = `${RADA_PO_NEJISTEM} Ikonou balík podáte až po vyřízení (teď je ikona vypnutá).`;
 
 
 /** Převod bez zaplacené zálohovky a bez faktury: vyřízení ho odmítne (proforma-nezaplacena). */
@@ -154,9 +159,12 @@ function otazkaStorna(order, { invoice, balik, sledovani, nakupy }) {
   if (invoice) vety.push(`Faktura ${invoice.number} zůstane, storno ji nezruší.`);
   const zasilka = (balik?.stav === 'stitek' && balik.zobrazeni) || text(order.tracking_number);
   if (zasilka) vety.push(`Zásilku ${zasilka} storno v One SEIL nezruší.`);
-  // Bez čísla zásilky po nejistém výsledku nebo žádosti bez odpovědi mohla zásilka vzniknout.
+  // Bez čísla zásilky po nejistém výsledku nebo žádosti bez odpovědi mohla
+  // zásilka vzniknout. Z rady radaPoNejistem platí jen zrušení vzniklé
+  // zásilky (jako DUVODY_KRATCE): stornované objednávce se balík nepodává.
   else if (nejistyBalik(balik) || balik?.posledni?.kod === 'bez-odpovedi') {
-    vety.push('Zásilka mohla v Zásilkovně vzniknout (poslední podání balíku nemá jistý výsledek): storno v One SEIL ji nezruší, zkontrolujte Zásilkovnu.');
+    vety.push('Zásilka mohla v Zásilkovně vzniknout (poslední podání balíku nemá jistý výsledek) a storno v One SEIL ji nezruší:'
+      + ' zkontrolujte Zásilkovnu a vzniklou zásilku zrušte.');
   }
   if (sledovani?.ceka) vety.push('Po převzetí zásilky se už sama nevyřídí.');
   const otevrene = (Array.isArray(nakupy) ? nakupy : []).filter((n) => n?.otevrena).map((n) => n.cislo);
