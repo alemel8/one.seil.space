@@ -45,6 +45,15 @@
 // zbytku balení). Plán s chybou odpisu se vezme s upozorněním: web podle
 // něj počítá zbytky (smlouva, bod 9).
 //
+// **Zbytek balení z plánu webu** (`zeZbytku`, vazbyZbytku): objednávka, která
+// bere kusy ze zbytku balení jiné objednávky, se naváže na VO, která to
+// balení nese, jako prevedZbytek po přepnutí. Zdroj v zakládané VO → do
+// ní (bez vlastních řádků s poznámkou „Jen ze zbytku balení“), zdroj ve
+// starší nezrušené VO s řádkem téhož kódu → k ní s událostí `navazani`
+// a objednávka bez vlastních řádků je vynechaná jako `uz`. Po Dorazilo té
+// VO je pak Připraveno k odeslání. Objednávka, které stačí sklad webu,
+// zůstane bez vazby (K objednání): značku „skladem“ One SEIL nikde nedrží.
+//
 // **Nákupní ceny.** Cena za kus je nákupní cena položky objednávky
 // (`cost_price`). Dílna ji s objednávkou neposílá, proto se doplní z katalogu
 // e-shopu v One SEIL: varianta se stejným SKU (nebo kódem dodavatele),
@@ -58,7 +67,7 @@
 // na tytéž položky).
 
 import { jePseudoPolozka, radkyObjednavkyDodavateli, webhookSecretEshopu } from './expedice.js';
-import { LIMITY_NAKUPU, zalozObjednavkuDodavateli } from './nakupni-doklady.js';
+import { LIMITY_NAKUPU, zalozObjednavkuDodavateli, zapisUdalostNakupu } from './nakupni-doklady.js';
 import { firmaVRozsahu, vRozsahu } from './rozsah-eshopu.js';
 import { ceskeDatum, prazskyCas } from './prazsky-cas.js';
 import { DELITEL_DPH_DILNA } from './sortiment-vypocty.js';
@@ -154,7 +163,10 @@ function kusu(hodnota) {
  * nejde; objednávka, které tak nezbude nic, je vynechaná jako `uz` s `vo`.
  *
  * Vrací { polozky, cenySDph, zahrnute, vynechane: [{ cislo, duvod, vo? }],
- * sChybou, zeZbytku: [{ cislo, zObjednavky }] }.
+ * sChybou, zeZbytku: [{ cislo, zObjednavky, sku, kusu }], skuObjednavek }.
+ * `skuObjednavek`: číslo zahrnuté objednávky → SKU velkými písmeny, se
+ * kterými jde do řádků nové VO (vazbyZbytku podle něj pozná, že zbytek
+ * balení nese právě zakládaná VO).
  */
 export function radkyZPlanuWebu(plan, { cisla, ceny = new Map(), kryte = new Map() }) {
   const povolene = new Set(cisla.map(String));
@@ -169,6 +181,7 @@ export function radkyZPlanuWebu(plan, { cisla, ceny = new Map(), kryte = new Map
   const vynechane = [];
   const sChybou = [];
   const zeZbytku = [];
+  const skuObjednavek = new Map();
 
   const pridej = (druh, r, c) => {
     const sku = String(r?.sku ?? '').trim();
@@ -185,6 +198,10 @@ export function radkyZPlanuWebu(plan, { cisla, ceny = new Map(), kryte = new Map
     if (sku) radek.sku.add(sku);
     if (druh === 'objednat' && kusu(r.baleni)) radek.baleni.add(kusu(r.baleni));
     radek.objednavky.add(c);
+    if (sku) {
+      if (!skuObjednavek.has(c)) skuObjednavek.set(c, new Set());
+      skuObjednavek.get(c).add(kodVelky(sku));
+    }
   };
 
   for (const c of cisla.map(String)) {
@@ -199,7 +216,7 @@ export function radkyZPlanuWebu(plan, { cisla, ceny = new Map(), kryte = new Map
     const vseKryte = !maPlan && vsechnyObjednat.length + vsechnyBezBaleni.length > 0;
     for (const z of Array.isArray(o?.zeZbytku) ? o.zeZbytku : []) {
       const zObjednavky = String(z?.zObjednavky ?? '').trim();
-      if (zObjednavky && kusu(z?.kusu)) zeZbytku.push({ cislo: c, zObjednavky });
+      if (zObjednavky && kusu(z?.kusu)) zeZbytku.push({ cislo: c, zObjednavky, sku: String(z?.sku ?? '').trim(), kusu: kusu(z.kusu) });
     }
 
     if (!o || (o.stav !== 'plan' && o.stav !== 'chyba' && o.stav !== 'probiha')) {
@@ -245,7 +262,7 @@ export function radkyZPlanuWebu(plan, { cisla, ceny = new Map(), kryte = new Map
     };
   });
 
-  return { polozky, cenySDph, zahrnute, vynechane, sChybou, zeZbytku };
+  return { polozky, cenySDph, zahrnute, vynechane, sChybou, zeZbytku, skuObjednavek };
 }
 
 /** Kód velkými písmeny bez okrajů (jako kodRadku v src/rozpad-nakupu.js). */
@@ -259,7 +276,8 @@ export const jeUDodavatele = (polozka, kody) => Boolean(kody)
 /**
  * Co z přijatých objednávek už je u dodavatele: řádky nezrušených vydaných
  * objednávek navázaných na objednávku. Map orderId → { kody (kódy řádků
- * velkými písmeny), cisla, vo (čísla VO čárkou, od nejstarší), ids }.
+ * velkými písmeny), cisla, vo (čísla VO čárkou, od nejstarší), ids, vos
+ * ([{ id, cislo, kody }] po jednotlivých VO, od nejstarší) }.
  */
 export async function objednaneKody(db, orderIds) {
   if (!orderIds.length) return new Map();
@@ -274,10 +292,11 @@ export async function objednaneKody(db, orderIds) {
      ORDER BY d.created_at, d.id`;
   const mapa = new Map();
   for (const r of radky) {
-    const x = mapa.get(r.order_id) ?? { kody: new Set(), cisla: [], ids: [] };
+    const x = mapa.get(r.order_id) ?? { kody: new Set(), cisla: [], ids: [], vos: [] };
     for (const k of r.kody) x.kody.add(k);
     x.cisla.push(r.cislo);
     x.ids.push(r.id);
+    x.vos.push({ id: r.id, cislo: r.cislo, kody: new Set(r.kody) });
     mapa.set(r.order_id, x);
   }
   for (const x of mapa.values()) x.vo = x.cisla.join(', ');
@@ -386,8 +405,12 @@ export async function doplnCenyZKatalogu(sql, { dokladId, uzivatelId = null }) {
   });
 }
 
-/** Poznámka vydané objednávky: odkud jsou počty, objednávky, vynechané, upozornění. */
-function textObjednavky({ zdroj, kdy, zahrnute, vynechane, upozorneni, castecne = [] }) {
+/**
+ * Poznámka vydané objednávky: odkud jsou počty, objednávky, vynechané,
+ * upozornění. `zbytkem`: [{ cislo, zObjednavky }] objednávky bez vlastních
+ * řádků, navázané jen kvůli zbytku balení z objednávky této VO.
+ */
+function textObjednavky({ zdroj, kdy, zahrnute, vynechane, upozorneni, castecne = [], zbytkem = [] }) {
   const ZDROJE = {
     web: `Z vybraných přijatých objednávek podle plánu balení webu (dotaz ${kdy}). Počty jsou celá balení; řádky s neznámým balením doplňte ručně.`,
     sklad: `Z vybraných přijatých objednávek podle skladu One SEIL (${kdy}): objednávky dostaly nejdřív kusy ze skladu a ze zbytků balení na cestě, zbytek je po celých baleních. Co balení přebývá, jde do skladu.`,
@@ -403,6 +426,11 @@ function textObjednavky({ zdroj, kdy, zahrnute, vynechane, upozorneni, castecne 
   const jenZbytek = castecne.filter((x) => zahrnute.includes(x.cislo));
   if (jenZbytek.length) {
     radky.push(`Část zboží už je v jiné vydané objednávce, sem šlo jen zbylé: ${jenZbytek.map((x) => `#${x.cislo} (${x.vo})`).join(', ')}.`);
+  }
+  const zdrojeZbytku = new Map();
+  for (const x of zbytkem) zdrojeZbytku.set(x.cislo, new Set([...(zdrojeZbytku.get(x.cislo) ?? []), x.zObjednavky]));
+  if (zdrojeZbytku.size) {
+    radky.push(`Jen ze zbytku balení (bez vlastních řádků): ${[...zdrojeZbytku].map(([c, z]) => `#${c} (z ${seznamCisel([...z])})`).join(', ')}.`);
   }
   for (const u of upozorneni) radky.push(`Upozornění: ${u}`);
   return radky.join('\n').slice(0, LIMITY_NAKUPU.text);
@@ -467,6 +495,8 @@ export async function objednatUDodavatele(sql, { user, ids, firmaId = null, fetc
     const kdy = `${ceskeDatum(prazskyCas(ted).datum)} ${ted.toLocaleTimeString('cs-CZ', { timeZone: 'Europe/Prague', hour: 'numeric', minute: '2-digit' })}`;
     let radky;
     const upozorneni = [];
+    // Zbytky balení z plánu webu (vazbyZbytku): do nové VO, nebo k nezrušené VO zdroje.
+    let zbytky = { doNove: [], kExistujicim: [] };
 
     const zeSkladu = await planZeSkladu(sql, shop);
     if (zeSkladu) {
@@ -497,12 +527,26 @@ export async function objednatUDodavatele(sql, { user, ids, firmaId = null, fetc
       for (const [sku, c] of await cenyZKatalogu(sql, shop.id, skuPlanu)) ceny.set(sku, c);
       const kryte = new Map(kandidati.filter((o) => objednane.has(o.id)).map((o) => [String(o.order_number), objednane.get(o.id)]));
       const z = radkyZPlanuWebu(plan.objednavky, { cisla: kandidati.map((o) => o.order_number), ceny, kryte });
-      vynechane.push(...z.vynechane);
+      // Objednávka, které stačí zbytek balení, se naváže na VO, která balení
+      // nese (jako prevedZbytek po přepnutí): po Dorazilo je pak Připraveno
+      // k odeslání. Bez vlastních řádků už není vynechaná (`nic`): s balením
+      // v nové VO jde do ní, s balením ve starší VO je `uz` s jejím číslem.
+      zbytky = await vazbyZbytku(sql, { shopId: shop.id, z, plan: plan.objednavky, kandidati });
+      const doNove = new Set(zbytky.doNove.map((x) => x.cislo).filter((c) => !z.zahrnute.includes(c)));
+      for (const v of z.vynechane) {
+        if (v.duvod !== 'nic') { vynechane.push(v); continue; }
+        if (doNove.has(v.cislo)) continue;
+        const vo = [...new Set(zbytky.kExistujicim.filter((x) => x.cislo === v.cislo).map((x) => x.voCislo))];
+        vynechane.push(vo.length ? { cislo: v.cislo, duvod: 'uz', vo: vo.join(', ') } : v);
+      }
       if (z.sChybou.length) {
         upozorneni.push(`odpis skladu na webu skončil u ${seznamCisel(z.sChybou)} chybou, počty jsou z uloženého plánu webu. Zkontrolujte je.`);
       }
       upozorneni.push(...await zbytkyBezObjednavky(sql, shop.id, z.zeZbytku, z.zahrnute));
-      radky = { polozky: z.polozky, cenySDph: z.cenySDph, zahrnute: z.zahrnute, zdroj: 'web' };
+      radky = {
+        polozky: z.polozky, cenySDph: z.cenySDph, zahrnute: z.zahrnute, zdroj: 'web',
+        zbytkem: zbytky.doNove.filter((x) => doNove.has(x.cislo)),
+      };
     } else {
       const zbozi = polozkyObjednavek.filter((p) => !jePseudoPolozka(p.sku));
       const sZbozim = new Set(zbozi.map((p) => p.order_id));
@@ -514,7 +558,7 @@ export async function objednatUDodavatele(sql, { user, ids, firmaId = null, fetc
       radky = { polozky, cenySDph, zahrnute: zahrnuteObj.map((o) => o.order_number), zdroj: 'polozky' };
     }
 
-    if (!radky.polozky.length) {
+    if (!radky.polozky.length && !zbytky.kExistujicim.length) {
       vysledek.vynechane.push(...vynechane);
       continue;
     }
@@ -523,32 +567,137 @@ export async function objednatUDodavatele(sql, { user, ids, firmaId = null, fetc
       radky.polozky = radky.polozky.slice(0, LIMITY_NAKUPU.polozek);
     }
 
+    const idCisla = new Map(kandidati.map((o) => [String(o.order_number), o.id]));
     const zahrnuteIds = kandidati.filter((o) => radky.zahrnute.includes(o.order_number)).map((o) => o.id);
+    // Do nové VO: zahrnuté a objednávky jen ze zbytku jejího balení.
+    const doVo = [...zahrnuteIds, ...new Set((radky.zbytkem ?? []).map((x) => idCisla.get(x.cislo)))];
+    const zamknout = [...new Set([...doVo, ...zbytky.kExistujicim.map((x) => x.orderId)])];
+    const cilove = [...new Set(zbytky.kExistujicim.map((x) => x.voId))].sort();
     const datum = prazskyCas(ted).datum;
-    const zalozena = await sql.begin(async (tx) => {
-      await tx`SELECT id FROM shop_orders WHERE id = ANY(${zahrnuteIds}::text[]) ORDER BY id FOR UPDATE`;
-      if (podpisVazeb(await objednaneKody(tx, zahrnuteIds), zahrnuteIds) !== podpisVazeb(objednane, zahrnuteIds)) return null;
-      return zalozObjednavkuDodavateli(tx, {
+    const zapsano = await sql.begin(async (tx) => {
+      await tx`SELECT id FROM shop_orders WHERE id = ANY(${zamknout}::text[]) ORDER BY id FOR UPDATE`;
+      if (podpisVazeb(await objednaneKody(tx, zamknout), zamknout) !== podpisVazeb(objednane, zamknout)) return null;
+      // VO zdroje zbytku mezitím zrušená: vazba by vedla na zboží, které nepřijde.
+      if (cilove.length) {
+        const zive = await tx`
+          SELECT id FROM nakupni_doklady WHERE id = ANY(${cilove}::text[]) AND stav <> 'zrusena' ORDER BY id FOR UPDATE`;
+        if (zive.length !== cilove.length) return null;
+      }
+      const zalozena = radky.polozky.length ? await zalozObjednavkuDodavateli(tx, {
         nazev: `Z přijatých objednávek ${ceskeDatum(datum)}`,
         datum, stav: 'rozpracovana', shopId: shop.id, firmaId: dodavatel,
         cenySDph: radky.cenySDph,
-        text: textObjednavky({ zdroj: radky.zdroj, kdy, zahrnute: radky.zahrnute, vynechane, upozorneni, castecne }),
-        polozky: radky.polozky, objednavky: zahrnuteIds, uzivatelId: user?.id ?? null,
-        udalost: `Vydaná objednávka založena z vybraných přijatých objednávek (objednávek: ${zahrnuteIds.length})`,
-      });
+        text: textObjednavky({ zdroj: radky.zdroj, kdy, zahrnute: radky.zahrnute, vynechane, upozorneni, castecne, zbytkem: radky.zbytkem }),
+        polozky: radky.polozky, objednavky: doVo, uzivatelId: user?.id ?? null,
+        udalost: `Vydaná objednávka založena z vybraných přijatých objednávek (objednávek: ${doVo.length})`,
+      }) : null;
+      const navazano = await navazZbytky(tx, zbytky.kExistujicim, user?.id ?? null);
+      return { zalozena, navazano };
     });
     vysledek.vynechane.push(...vynechane);
-    if (!zalozena) {
+    if (!zapsano) {
       vysledek.chyby.push({ shopId: shop.id, eshop: shop.name, kod: 'soubeh' });
       continue;
     }
-    log?.info?.({ nakup: zalozena.id, cislo: zalozena.cislo, shopId: shop.id, objednavek: zahrnuteIds.length }, 'Vydaná objednávka z vybraných objednávek založena');
+    if (zapsano.navazano) {
+      log?.info?.({ shopId: shop.id, vazeb: zapsano.navazano, vo: cilove }, 'Objednávky ze zbytku balení navázány na vydané objednávky zdroje');
+    }
+    const { zalozena } = zapsano;
+    if (!zalozena) continue;
+    log?.info?.({ nakup: zalozena.id, cislo: zalozena.cislo, shopId: shop.id, objednavek: doVo.length }, 'Vydaná objednávka z vybraných objednávek založena');
     vysledek.zalozene.push({
       id: zalozena.id, cislo: zalozena.cislo, shopId: shop.id, eshop: shop.name,
-      objednavek: zahrnuteIds.length, radku: radky.polozky.length,
+      objednavek: doVo.length, radku: radky.polozky.length,
     });
   }
   return vysledek;
+}
+
+/**
+ * Zbytky balení z plánu webu (`z.zeZbytku` z radkyZPlanuWebu) k navázání
+ * objednávky na vydanou objednávku, která balení nese. Bere jen zahrnuté
+ * objednávky a ty, které nic objednat nepotřebují (`nic`); běžící odpis,
+ * chyba bez plánu ani celá krytá se nenavážou.
+ *
+ *   doNove        [{ cislo, zObjednavky, sku, kusu }]: zdroj jde do zakládané
+ *                 VO s řádkem téhož SKU (skuObjednavek)
+ *   kExistujicim  [{ cislo, orderId, zObjednavky, sku, kusu, voId, voCislo,
+ *                 kod }]: nezrušené VO zdroje, jejichž řádek má kód zbytku
+ *                 (SKU, nebo kód dodavatele téhož SKU z plánu webu a položek
+ *                 obou objednávek)
+ *
+ * Zdroj bez takové VO nic nenaváže, objednávka zůstane `nic` (zdroj
+ * v žádné VO upozorní zbytkyBezObjednavky).
+ */
+async function vazbyZbytku(sql, { shopId, z, plan, kandidati }) {
+  const vysledek = { doNove: [], kExistujicim: [] };
+  const idCisla = new Map(kandidati.map((o) => [String(o.order_number), o.id]));
+  const povolene = new Set([...z.zahrnute, ...z.vynechane.filter((v) => v.duvod === 'nic').map((v) => v.cislo)]);
+  const zbytky = z.zeZbytku.filter((x) => povolene.has(x.cislo) && idCisla.has(x.cislo) && kodVelky(x.sku) && x.zObjednavky !== x.cislo);
+  if (!zbytky.length) return vysledek;
+
+  const cislaZdroju = [...new Set(zbytky.map((x) => x.zObjednavky))];
+  const zdroje = await sql`
+    SELECT id, order_number FROM shop_orders WHERE shop_id = ${shopId} AND order_number = ANY(${cislaZdroju}::text[])`;
+  const idZdroje = new Map(zdroje.map((o) => [o.order_number, o.id]));
+  const voZdroju = await objednaneKody(sql, zdroje.map((o) => o.id));
+
+  // Kódy, pod kterými může mít VO řádek SKU zbytku: SKU a kódy dodavatele.
+  const kodySku = new Map();
+  const pridejKod = (sku, kod) => {
+    const s = kodVelky(sku);
+    if (!s) return;
+    if (!kodySku.has(s)) kodySku.set(s, new Set([s]));
+    if (kodVelky(kod)) kodySku.get(s).add(kodVelky(kod));
+  };
+  for (const o of Array.isArray(plan) ? plan : []) {
+    for (const r of [...(Array.isArray(o?.objednat) ? o.objednat : []), ...(Array.isArray(o?.bezBaleni) ? o.bezBaleni : [])]) {
+      pridejKod(r?.sku, r?.kodDodavatele);
+    }
+  }
+  const idPolozek = [...new Set([...zdroje.map((o) => o.id), ...zbytky.map((x) => idCisla.get(x.cislo))])];
+  for (const p of await sql`SELECT sku, supplier_code FROM shop_order_items WHERE order_id = ANY(${idPolozek}::text[])`) {
+    pridejKod(p.sku, p.supplier_code);
+  }
+
+  for (const x of zbytky) {
+    const sku = kodVelky(x.sku);
+    if (z.skuObjednavek.get(x.zObjednavky)?.has(sku)) {
+      vysledek.doNove.push(x);
+      continue;
+    }
+    const kody = kodySku.get(sku) ?? new Set([sku]);
+    for (const vo of voZdroju.get(idZdroje.get(x.zObjednavky))?.vos ?? []) {
+      const kod = [...kody].find((k) => vo.kody.has(k));
+      if (kod) vysledek.kExistujicim.push({ ...x, orderId: idCisla.get(x.cislo), voId: vo.id, voCislo: vo.cislo, kod });
+    }
+  }
+  return vysledek;
+}
+
+/**
+ * Vazby objednávek na VO zdroje zbytku (vazbyZbytku → kExistujicim) s událostí
+ * na VO, za objednávku a VO jedna. Už navázanou přeskočí. Vrací počet nových vazeb.
+ */
+async function navazZbytky(tx, kExistujicim, uzivatelId) {
+  const skupiny = new Map();
+  for (const x of kExistujicim) {
+    const klic = `${x.voId}|${x.orderId}`;
+    if (!skupiny.has(klic)) skupiny.set(klic, { voId: x.voId, orderId: x.orderId, cislo: x.cislo, zbytky: [] });
+    skupiny.get(klic).zbytky.push({ kod: x.kod, kusu: x.kusu, zObjednavky: x.zObjednavky });
+  }
+  let navazano = 0;
+  for (const s of skupiny.values()) {
+    const [nova] = await tx`
+      INSERT INTO nakupni_doklady_objednavky (doklad_id, order_id) VALUES (${s.voId}, ${s.orderId})
+      ON CONFLICT DO NOTHING RETURNING order_id`;
+    if (!nova) continue;
+    navazano += 1;
+    const co = s.zbytky.map((x) => `${x.kod} ${Number(x.kusu).toLocaleString('cs-CZ')} ks z #${x.zObjednavky}`).join(', ');
+    await zapisUdalostNakupu(tx, s.voId, 'navazani', `Objednávka #${s.cislo} navázána: bere zbytek balení ${co} (plán webu)`,
+      { orderId: s.orderId, zbytky: s.zbytky }, uzivatelId);
+  }
+  return navazano;
 }
 
 /**

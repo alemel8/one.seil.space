@@ -27,8 +27,10 @@
  *   • není stornovaná, vyřízená ani ve stavu platby kartou (Čeká na platbu,
  *     Platba se nezdařila) a má e-mail;
  *   • má zálohovku, kterou One SEIL zapsal jako zaplacenou po posledním
- *     zapnutí přepínače (okamzikZaplaceniSql v src/zaplaceni-zalohove.js),
- *     s dnem platby nejvýš NEJSTARSI_DNI dní starým (platbaVOknuSql: den
+ *     zapnutí přepínače (zaplacenoOdSql v src/zaplaceni-zalohove.js: bez
+ *     spárovaného příjmu jen s dnem platby ode dne zapnutí, úprava nebo
+ *     odeslání staré ruční úhrady e-mailem potvrzení nepošle), s dnem
+ *     platby nejvýš NEJSTARSI_DNI dní starým (platbaVOknuSql: den
  *     úhrady i každý spárovaný příjem, nikdy den spárování): nasazení ani
  *     zapnutí nerozešle e-maily ke starým objednávkám a dodatečně spárovaná,
  *     importovaná nebo k dávno zaplacené zálohovce jen přiřazená stará
@@ -71,7 +73,7 @@ import { castkaProZakaznika, sendPaymentReceivedEmail } from './email.js';
 import { rozdelAdresy } from './fakturacni-email.js';
 import { ceskeDatum, jenDatum, prazskeDatum, pridejDny } from './prazsky-cas.js';
 import { sendPushToAll } from './push.js';
-import { okamzikZaplaceniSql, pokrytiZalohove } from './zaplaceni-zalohove.js';
+import { pokrytiZalohove, zaplacenoOdSql } from './zaplaceni-zalohove.js';
 
 /** Platby se dnem platby staršími než tolik dní se nepotvrzují. */
 export const NEJSTARSI_DNI = 7;
@@ -205,7 +207,7 @@ export async function najdiKPotvrzeniPlatby(sql, { now = new Date(), orderId = n
        WHERE i.type = 'proforma' AND i.status = 'Zaplacena'
          AND ${objednavkaPotvrzeniSql(sql, now)}
          AND ${platbaVOknuSql(sql, now)}
-         AND ${okamzikZaplaceniSql(sql, 'i')} >= s.potvrzeni_platby_od
+         AND ${zaplacenoOdSql(sql, 'i', sql`s.potvrzeni_platby_od`)}
          ${orderId ? sql`AND o.id = ${String(orderId)}` : sql``}
          ${shopId ? sql`AND o.shop_id = ${shopId}` : sql``}
        ORDER BY o.id, i.paid_date DESC, i.created_at DESC, i.id DESC
@@ -420,13 +422,38 @@ export async function potvrdPlatbyBezChyby(sql, log, opts = {}) {
   }
 }
 
-/** Záznam potvrzení k objednávce pro detail, nebo null. */
-export async function nactiPotvrzeniPlatby(sql, orderId) {
+/**
+ * Záznam potvrzení k objednávce pro detail, nebo null. U chyby, po které
+ * ještě zbývá pokus, navíc `zkusiSe`, jestli další pokus opravdu přijde:
+ * false, když objednávka podmínku odeslání už nesplní (Vyřízená,
+ * Stornovaná, vypnutý přepínač e-shopu, platba v době dalšího pokusu mimo
+ * okno NEJSTARSI_DNI), null u zálohovky, která teď zaplacená není
+ * (rozhodne až nová úhrada), jinak true. Podmínka je táž jako u odeslání
+ * (objednavkaPotvrzeniSql, platbaVOknuSql, zaplacenoOdSql); další pokus
+ * přijde nejdřív po odstupu od posledního (ODSTUP_MIN × pokusů).
+ */
+export async function nactiPotvrzeniPlatby(sql, orderId, { now = new Date() } = {}) {
   if (!orderId) return null;
   const [r] = await sql`
     SELECT stav, email, pokusu, chyba, resend_id, odeslano_at, posledni_pokus_at
       FROM potvrzeni_plateb WHERE order_id = ${String(orderId)}`;
-  return r ?? null;
+  if (!r) return null;
+  if (r.stav !== 'chyba' || Number(r.pokusu) >= MAX_POKUSU) return r;
+  const poOdstupu = r.posledni_pokus_at
+    ? new Date(new Date(r.posledni_pokus_at).getTime() + ODSTUP_MIN * Number(r.pokusu) * 60_000)
+    : now;
+  const dalsi = poOdstupu > now ? poOdstupu : now;
+  const [d] = await sql`
+    SELECT COALESCE(${objednavkaPotvrzeniSql(sql)}, FALSE) AS objednavka,
+           (SELECT bool_or(COALESCE(${platbaVOknuSql(sql, dalsi)} AND ${zaplacenoOdSql(sql, 'i', sql`s.potvrzeni_platby_od`)}, FALSE))
+              FROM accounting_invoices i
+             WHERE i.order_id = o.id AND i.type = 'proforma' AND i.status = 'Zaplacena') AS platba
+      FROM shop_orders o
+      JOIN shops s ON s.id = o.shop_id
+      LEFT JOIN potvrzeni_plateb e ON e.order_id = o.id
+     WHERE o.id = ${String(orderId)}`;
+  const zkusiSe = !d?.objednavka ? false : d.platba === null ? null : Boolean(d.platba);
+  return { ...r, zkusiSe };
 }
 
 /**
@@ -439,6 +466,11 @@ export async function nactiPotvrzeniPlatby(sql, orderId) {
  * záznam potvrzení ale zůstává: řádek pak nesmí vypadat, že je zaplaceno,
  * a opakování po chybě čeká na novou úhradu (najdiKPotvrzeniPlatby bere
  * jen zaplacenou zálohovou).
+ *
+ * „Zkusí se znovu“ řádek slibuje, jen když další pokus opravdu přijde
+ * (`potvrzeni.zkusiSe` z nactiPotvrzeniPlatby není false). Vyřízená nebo
+ * Stornovaná objednávka, vypnutý přepínač a platba mimo okno dostanou
+ * konečnou větu jako po posledním pokusu.
  */
 export function popisPotvrzeniPlatby({ order, potvrzeni, zNabidky = false, zaplaceno = true } = {}) {
   if (!potvrzeni || zNabidky || order?.payment_method !== 'Bankovní převod') return null;
@@ -450,7 +482,7 @@ export function popisPotvrzeniPlatby({ order, potvrzeni, zNabidky = false, zapla
     return { ton: 'ok', text: `Potvrzení platby odesláno ${den} na ${potvrzeni.email}.` };
   }
   const chyba = String(potvrzeni.chyba || 'neznámá chyba').replace(/\.\s*$/, '');
-  if (Number(potvrzeni.pokusu) < MAX_POKUSU) {
+  if (Number(potvrzeni.pokusu) < MAX_POKUSU && potvrzeni.zkusiSe !== false) {
     if (!zaplaceno) {
       return { ton: 'varovani', text: `Potvrzení platby zatím neodešlo (${chyba}). Zálohová faktura teď zaplacená není, znovu se zkusí až po její úhradě.` };
     }

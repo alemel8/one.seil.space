@@ -566,8 +566,11 @@ při předání dopravci. Bez přílohy a bez QR kódu, posílá se hned, i v no
 Zapíná se přepínačem e-shopu `shops.potvrzeni_platby` (Nastavení → Eshopy →
 Identita e-mailů, „Potvrzení přijaté platby“); migrace zapnula Dílnu
 a Toneráček. Jde jen k platbám, které One SEIL zapsal po posledním zapnutí
-(`okamzikZaplaceniSql` v `src/zaplaceni-zalohove.js` proti
-`shops.potvrzeni_platby_od`) a jejichž den úhrady zálohovky ani den žádného
+(`zaplacenoOdSql` v `src/zaplaceni-zalohove.js` proti
+`shops.potvrzeni_platby_od`, stejná podmínka jako u balíku po zaplacení:
+zálohovka bez spárovaného příjmu se bere jen s dnem úhrady ode dne zapnutí,
+takže úprava nebo odeslání e-mailem staré ruční úhrady potvrzení nepošle)
+a jejichž den úhrady zálohovky ani den žádného
 k ní spárovaného příjmu není starší než 7 dní (`platbaVOknuSql`, den
 skutečné platby, nikdy den spárování): nasazení ani zapnutí nerozešle
 e-maily ke starým objednávkám, dodatečně spárovaná nebo importovaná stará
@@ -594,7 +597,11 @@ objednávky>` (obsah e-mailu je proto stálý). Chyba se zkusí znovu po 15
 a 30 minutách (při dalším stažení z Fio), trvalá chyba (neúplná identita
 e-shopu, neplatná adresa, data odmítnutá Resendem) končí hned; po posledním
 neúspěchu jeden push. Stav pro detail objednávky dává `nactiPotvrzeniPlatby`
-a `popisPotvrzeniPlatby` (odesláno, zkusí se znovu, neodešlo). Po zrušeném
+a `popisPotvrzeniPlatby` (odesláno, zkusí se znovu, neodešlo). „Zkusí se
+znovu“ řádek říká, jen když další pokus opravdu přijde (`zkusiSe`, táž
+podmínka jako odeslání); vyřízená nebo stornovaná objednávka, vypnutý
+přepínač e-shopu a platba, která v době dalšího pokusu vypadne z okna 7 dní,
+dostanou „Samo se už nepošle“. Po zrušeném
 spárování je zálohová zase Nezaplacená a záznam potvrzení zůstává: řádek pak
 varuje, že zálohová teď zaplacená není, a opakování po chybě čeká na novou
 úhradu (`zaplaceno` podle stavu zálohové na detailu). Náhled na jinou
@@ -1908,6 +1915,18 @@ z `DUVODY_VYNECHANI` a `CHYBY_OBJEDNANI`). Počty:
   `nakupCenaDph ÷ 1,21`). Web Dílny `costPrice` neposílá, proto katalog.
   Objednávka, jejíž plán bere zbytek balení z objednávky,
   která v žádné nezrušené vydané objednávce není, dá upozornění do poznámky.
+  **Zbytek balení z plánu webu** (`zeZbytku`, `vazbyZbytku`, jako
+  `prevedZbytek` po přepnutí): objednávka se naváže na VO, která balení
+  nese, ať je po Dorazilo té VO Připraveno k odeslání. Zdroj v zakládané VO
+  s řádkem téhož SKU → objednávka jde do ní (bez vlastních řádků s řádkem
+  poznámky „Jen ze zbytku balení“ a bez vynechání), zdroj ve starší nezrušené
+  VO s řádkem kódu zbytku (SKU nebo kód dodavatele z plánu a položek obou
+  objednávek) → vazba k ní s událostí `navazani` na té VO, objednávka bez
+  vlastních řádků se vrátí jako „už ve VO“. Zahrnutá objednávka se zbytkem
+  ze starší VO má vazbu na obě (Objednáno, dokud nedorazí obě). Zápis je
+  v transakci akce: zámky i těchto objednávek, VO zdroje `FOR UPDATE`, mezitím
+  zrušená VO zdroje → souběh. Objednávka, které stačí sklad webu, zůstane
+  bez vazby, tedy K objednání: značku „skladem“ One SEIL nedrží (otevřený bod).
   Plán s chybou odpisu se vezme s upozorněním (web podle něj počítá zbytky).
   Když web neodpoví nebo odmítne tajemství, objednávka e-shopu nevznikne.
 - Dílna po přepnutí (sortiment `zdroj = 'one-seil'`, sklad v Evidenci a výš

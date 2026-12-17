@@ -5,6 +5,8 @@
 //  - nad databází s napodobeným webem: plán sečtený po kódu dodavatele,
 //    vazby jen na zahrnuté objednávky, vynechané s důvodem, chyby webu,
 //    e-shop bez plánu z položek, rozsah e-shopů, podruhé nic;
+//  - zbytek balení z plánu webu: vazba na VO, která balení nese (zakládaná
+//    i starší), stav skladu po Dorazilo, objednávka skladem bez vazby;
 //  - nákupní ceny z katalogu e-shopu (sortiment_zaznamy): při založení řádkům
 //    bez ceny z objednávek, později tlačítkem na detailu;
 //  - víc VO na jednu přijatou (16. 12. 2026): vybraný dodavatel z CRM, nová VO
@@ -25,6 +27,7 @@ import {
   radkyZPlanuWebu, cenyZPolozek, objednatUDodavatele, nactiPlanWebu, cenyZKatalogu, doplnCenyZKatalogu, uzObjednane,
 } from '../src/objednat-u-dodavatele.js';
 import { closeAll } from '../src/db.js';
+import { objednavkySeStavemSkladu } from '../src/expedice.js';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
 import { verejna, idZAdresy } from './pomocnici/verejne.js';
 
@@ -60,7 +63,10 @@ describe('řádky z plánu webu', () => {
     assert.equal(v.cenySDph, false);
     assert.deepEqual(v.zahrnute, ['261290001', '261292402'], 'pořadí podle výběru');
     assert.deepEqual(v.vynechane, [{ cislo: '261299999', duvod: 'bez-planu' }]);
-    assert.deepEqual(v.zeZbytku, [{ cislo: '261292402', zObjednavky: '261290001' }]);
+    assert.deepEqual(v.zeZbytku, [{ cislo: '261292402', zObjednavky: '261290001', sku: 'VH-142630', kusu: 3 }]);
+    assert.deepEqual([...v.skuObjednavek].map(([c, sku]) => [c, [...sku].sort()]), [
+      ['261290001', ['VH-142630']], ['261292402', ['VH-142630', 'VH-387074', 'VH-DIVA376']],
+    ], 'SKU zahrnutých objednávek v řádcích nové VO (zdroj zbytku v zakládané VO)');
   });
 
   test('stavy: běžící odpis, chyba s plánem i bez, nic k objednání, chybějící a cizí číslo', () => {
@@ -80,7 +86,7 @@ describe('řádky z plánu webu', () => {
       { cislo: '5', duvod: 'bez-planu' }, { cislo: '6', duvod: 'bez-planu' },
     ]);
     assert.deepEqual(v.polozky.map(p => [p.kod, p.pocet]), [['K1', 5]], 'objednávka 7 není ve výběru');
-    assert.deepEqual(v.zeZbytku, [{ cislo: '4', zObjednavky: '9' }]);
+    assert.deepEqual(v.zeZbytku, [{ cislo: '4', zObjednavky: '9', sku: 'B', kusu: 2 }]);
     assert.deepEqual(radkyZPlanuWebu(null, { cisla: ['1'] }).vynechane, [{ cislo: '1', duvod: 'bez-planu' }]);
   });
 
@@ -145,10 +151,10 @@ describe('objednat u dodavatele proti databázi', { skip: PRESKOCIT }, () => {
     return { ...x, access: Object.fromEntries(zakazat.map(k => [k, false])), cookie, req: pozadavky(cookie) };
   }
 
-  async function objednavka(shop, cislo, polozky, { status = 'Přijata', minuty = 0 } = {}) {
+  async function objednavka(shop, cislo, polozky, { status = 'Přijata', minuty = 0, platba = 'Převodem' } = {}) {
     const id = `ou-${r}-${cislo}`;
     await sql`INSERT INTO shop_orders (id, shop_id, order_number, status, payment_method, created_at)
-              VALUES (${id}, ${shop}, ${cislo}, ${status}, 'Převodem', ${new Date(Date.UTC(2026, 11, 13, 10, minuty))})`;
+              VALUES (${id}, ${shop}, ${cislo}, ${status}, ${platba}, ${new Date(Date.UTC(2026, 11, 13, 10, minuty))})`;
     for (const p of polozky) {
       await sql`INSERT INTO shop_order_items (order_id, sku, supplier_code, name, quantity, price, cost_price, cost_price_vat_included)
                 VALUES (${id}, ${p.sku}, ${p.supplier_code ?? ''}, ${p.name ?? p.sku}, ${p.quantity ?? 1}, 100, ${p.cost_price ?? null}, ${p.cost_price_vat_included ?? null})`;
@@ -294,6 +300,97 @@ describe('objednat u dodavatele proti databázi', { skip: PRESKOCIT }, () => {
     assert.ok(d.text.includes(`#${c('02')} bere zbytek balení z objednávky #${c('01')}`), 'd1 je jen ve zrušené');
     await sql`UPDATE nakupni_doklady SET stav = 'rozpracovana' WHERE id = ${f.vo.id}`;
     await sql`DELETE FROM nakupni_doklady WHERE id = ${v.zalozene[0].id}`;
+  });
+
+  test('plán webu: objednávka ze zbytku balení se naváže na VO zdroje a po Dorazilo je připravená; skladem zůstane K objednání', async () => {
+    // Stav skladu jen u zaplacených po začátku expedice: e-shop od 1. 12. 2026, objednávky kartou.
+    const [{ od }] = await sql`SELECT warehouse_dispatch_since::text AS od FROM shops WHERE id = ${f.dilna}`;
+    await sql`UPDATE shops SET warehouse_dispatch_since = '2026-12-01' WHERE id = ${f.dilna}`;
+    const [shop] = await sql`SELECT * FROM shops WHERE id = ${f.dilna}`;
+    const zaplacena = (cislo, polozky, minuty) => objednavka(f.dilna, cislo, polozky, { status: 'Zaplaceno', platba: 'Platba kartou', minuty });
+    const o = {
+      a1: await zaplacena(c('21'), [{ sku: 'VH-Z1', supplier_code: 'Z1', quantity: 3 }], 21),       // zdroj ve starší VO
+      a2: await zaplacena(c('22'), [{ sku: 'VH-Z2', supplier_code: 'Z2', quantity: 4 }], 22),       // zdroj v zakládané VO
+      b: await zaplacena(c('23'), [{ sku: 'VH-Z1', supplier_code: 'Z1', quantity: 1 }], 23),        // celá ze zbytku a1
+      skladem: await zaplacena(c('24'), [{ sku: 'VH-Z4', supplier_code: 'Z4', quantity: 1 }], 24),  // web: skladem
+      d: await zaplacena(c('25'), [{ sku: 'VH-Z2', supplier_code: '', quantity: 1 }], 25),          // celá ze zbytku a2
+      e: await zaplacena(c('26'), [                                                                 // vlastní řádek + zbytek a1
+        { sku: 'VH-Z3', supplier_code: 'Z3', quantity: 5 }, { sku: 'VH-Z1', supplier_code: 'Z1', quantity: 1 }], 26),
+    };
+    const stavy = async () => Object.fromEntries((await sql`
+      SELECT x.id, x.sklad_stav FROM (${objednavkySeStavemSkladu(sql, shop, sql`WHERE o.id = ANY(${Object.values(o)}::text[])`)}) x`)
+      .map((x) => [Object.keys(o).find((k) => o[k] === x.id), x.sklad_stav]));
+    const prazdny = { stav: 'plan', objednat: [], bezBaleni: [], zeZbytku: [], zbytek: [] };
+    const plany = {
+      [c('21')]: { ...prazdny, objednat: [{ sku: 'VH-Z1', kodDodavatele: 'Z1', nazev: 'Z1', kusu: 5, baleni: 5 }], zbytek: [{ sku: 'VH-Z1', kusu: 2 }] },
+      [c('22')]: { ...prazdny, objednat: [{ sku: 'VH-Z2', kodDodavatele: 'Z2', nazev: 'Z2', kusu: 5, baleni: 5 }], zbytek: [{ sku: 'VH-Z2', kusu: 1 }] },
+      [c('23')]: { ...prazdny, zeZbytku: [{ sku: 'VH-Z1', kusu: 1, zObjednavky: c('21') }] },
+      [c('24')]: prazdny,
+      [c('25')]: { ...prazdny, zeZbytku: [{ sku: 'VH-Z2', kusu: 1, zObjednavky: c('22') }] },
+      [c('26')]: { ...prazdny, objednat: [{ sku: 'VH-Z3', kodDodavatele: 'Z3', nazev: 'Z3', kusu: 5, baleni: 5 }], zeZbytku: [{ sku: 'VH-Z1', kusu: 1, zObjednavky: c('21') }] },
+    };
+    odpoved = (data) => [200, { objednavky: data.orderNumbers.map((n) => ({ orderNumber: n, ...plany[n] })) }];
+    const vazby = async (id) => (await sql`SELECT order_id FROM nakupni_doklady_objednavky WHERE doklad_id = ${id}`).map((x) => x.order_id).sort();
+    const vo = [];
+    try {
+      const prvni = await objednatUDodavatele(sql, { user: u.A, ids: [o.a1], log });
+      assert.equal(prvni.zalozene.length, 1);
+      vo.push(prvni.zalozene[0].id);
+      const vo1 = prvni.zalozene[0];
+
+      dotazy.length = 0;
+      const v = await objednatUDodavatele(sql, { user: u.A, ids: [o.e, o.d, o.skladem, o.b, o.a2], log });
+      assert.deepEqual(dotazy.map((x) => x.data), [{ orderNumbers: [c('22'), c('23'), c('24'), c('25'), c('26')] }]);
+      assert.deepEqual(v.chyby, []);
+      assert.equal(v.zalozene.length, 1);
+      vo.push(v.zalozene[0].id);
+      const vo2 = v.zalozene[0];
+      assert.deepEqual([vo2.objednavek, vo2.radku], [3, 2], 'a2 a e s řádky, d jen ze zbytku');
+      assert.deepEqual(v.vynechane, [{ cislo: c('23'), duvod: 'uz', vo: vo1.cislo }, { cislo: c('24'), duvod: 'nic' }],
+        'b je ve starší VO se zbytkem, skladem nic nepotřebuje, d není vynechaná');
+
+      assert.deepEqual(await vazby(vo2.id), [o.a2, o.d, o.e].sort());
+      assert.deepEqual(await vazby(vo1.id), [o.a1, o.b, o.e].sort(), 'b a e berou zbytek z balení VO zdroje');
+      const [d2] = await sql`SELECT text FROM nakupni_doklady WHERE id = ${vo2.id}`;
+      assert.deepEqual(d2.text.split('\n').slice(1), [
+        `Přijaté objednávky: #${c('22')}, #${c('26')}.`,
+        `Vynechané: #${c('23')} (už ve ${vo1.cislo}), #${c('24')} (nic objednat nepotřebuje (skladem nebo ze zbytku balení)).`,
+        `Jen ze zbytku balení (bez vlastních řádků): #${c('25')} (z #${c('22')}).`,
+      ]);
+      const ud = await sql`SELECT druh, text, detail, created_by FROM nakupni_doklady_udalosti WHERE doklad_id = ${vo1.id} AND druh = 'navazani' ORDER BY id`;
+      assert.deepEqual(ud.map((x) => [x.text, x.created_by]).sort(), [
+        [`Objednávka #${c('23')} navázána: bere zbytek balení Z1 1 ks z #${c('21')} (plán webu)`, u.A.id],
+        [`Objednávka #${c('26')} navázána: bere zbytek balení Z1 1 ks z #${c('21')} (plán webu)`, u.A.id],
+      ].sort());
+      assert.deepEqual(ud.find((x) => x.text.includes(`#${c('23')}`)).detail, { orderId: o.b, zbytky: [{ kod: 'Z1', kusu: 1, zObjednavky: c('21') }] });
+      assert.equal((await sql`SELECT text FROM nakupni_doklady_udalosti WHERE doklad_id = ${vo2.id} AND druh = 'zalozen'`)[0].text,
+        'Vydaná objednávka založena z vybraných přijatých objednávek (objednávek: 3)');
+
+      assert.deepEqual(await stavy(), { a1: 'objednano', a2: 'objednano', b: 'objednano', skladem: 'k_objednani', d: 'objednano', e: 'objednano' });
+      // Dorazilo VO zdroje (Dodaná): b je připravená k odeslání, e čeká na vlastní řádek v druhé VO.
+      await sql`UPDATE nakupni_doklady SET stav = 'dodana' WHERE id = ${vo1.id}`;
+      assert.deepEqual(await stavy(), { a1: 'naskladneno', a2: 'objednano', b: 'naskladneno', skladem: 'k_objednani', d: 'objednano', e: 'objednano' },
+        'skladem zůstává K objednání: značku skladem One SEIL nedrží (otevřené)');
+      await sql`UPDATE nakupni_doklady SET stav = 'dodana' WHERE id = ${vo2.id}`;
+      assert.deepEqual(await stavy(), { a1: 'naskladneno', a2: 'naskladneno', b: 'naskladneno', skladem: 'k_objednani', d: 'naskladneno', e: 'naskladneno' });
+
+      // Podruhé: b má zboží u dodavatele (kód Z1 ve VO zdroje), webu jde jen skladem.
+      dotazy.length = 0;
+      const znovu = await objednatUDodavatele(sql, { user: u.A, ids: [o.b, o.skladem], log });
+      assert.deepEqual(dotazy.map((x) => x.data), [{ orderNumbers: [c('24')] }]);
+      assert.deepEqual(znovu, { zalozene: [], vynechane: [{ cislo: c('23'), duvod: 'uz', vo: vo1.cislo }, { cislo: c('24'), duvod: 'nic' }], chyby: [] });
+
+      // Zdroj jen ve zrušené VO: nic se nenaváže, zůstane nic s upozorněním jako dřív.
+      await sql`DELETE FROM nakupni_doklady_objednavky WHERE doklad_id = ${vo1.id} AND order_id = ${o.b}`;
+      await sql`UPDATE nakupni_doklady SET stav = 'zrusena' WHERE id = ${vo1.id}`;
+      const zrusena = await objednatUDodavatele(sql, { user: u.A, ids: [o.b], log });
+      assert.deepEqual(zrusena, { zalozene: [], vynechane: [{ cislo: c('23'), duvod: 'nic' }], chyby: [] });
+      assert.deepEqual(await vazby(vo1.id), [o.a1, o.e].sort());
+    } finally {
+      if (vo.length) await sql`DELETE FROM nakupni_doklady WHERE id = ANY(${vo}::text[])`;
+      await sql`DELETE FROM shop_orders WHERE id = ANY(${Object.values(o)}::text[])`;
+      await sql`UPDATE shops SET warehouse_dispatch_since = ${od}::date WHERE id = ${f.dilna}`;
+    }
   });
 
   test('víc VO na jednu přijatou: smazaný řádek uvolní zboží pro VO vybraného dodavatele', async () => {

@@ -26,16 +26,16 @@ const objednavka = (prepis) => ({
   warehouse_hold_reason: '', sklad_stav: 'neplati', bez_zbozi: false, ...prepis,
 });
 
-function vykresli(orders, { skladCounts = {}, souhrn = {}, skladFilter = '', eshopy = [ESHOP] } = {}) {
+function vykresli(orders, { skladCounts = {}, souhrn = {}, skladFilter = '', eshopy = [ESHOP], shop = null } = {}) {
   const zaklad = { celkem: orders.length, dnes: 0, ceka: 0, blokovano: 0 };
   return vykresliStranku('toneracek/orders', {
-    orders, total: orders.length, shop: null, eshopy, nadpis: 'Přijaté objednávky',
+    orders, total: orders.length, shop, eshopy, nadpis: 'Přijaté objednávky',
     eshopPodleId: Object.fromEntries(eshopy.map((e) => [e.id, e])),
     souhrny: { celkem: { ...zaklad, ...souhrn }, ...Object.fromEntries(eshopy.map((e) => [e.id, { ...zaklad, ...souhrn }])) },
     eshopQs: '', strany: strankovani({ cesta: '/ucetnictvi/objednavky', celkem: orders.length }),
     q: '', statusFilter: '', skladFilter, statusCounts: [], ORDER_STATUSES: [], skladCounts, stavSkladu,
     duvody: {}, expedice: [], preskoceno: 0, error: null, normalizujCisloZasilky: (v) => v || '',
-    kadence: null, aktualniAdresa: '/ucetnictvi/objednavky',
+    kadence: shop ? { popis: 'st a ne 19:00', pristi: null } : null, aktualniAdresa: '/ucetnictvi/objednavky',
   });
 }
 
@@ -139,6 +139,40 @@ test('výběr Sklad nabízí i nové stavy, Vyřízeno a nezaplacené ne', async
     ['blokovano', 'Nešlo do skladu', false],
     ['odeslano', 'Odesláno do skladu', false],
   ]);
+});
+
+test('výběr Sklad jednoho e-shopu nabízí jen jeho stavy, zvolený z adresy zůstane; celkový přehled všechny', async () => {
+  const volbyVyberu = async (shop, skladFilter = '') => {
+    const html = await vykresli([objednavka({})], { shop, skladFilter, eshopy: shop ? [shop] : [ESHOP] });
+    const vyber = html.match(/<select name="sklad"[\s\S]*?<\/select>/)[0];
+    return [...vyber.matchAll(/<option value="([^"]*)"\s*(selected)?\s*>([^<]*)<\/option>/g)].map((m) => m[1] + (m[2] ? '*' : ''));
+  };
+  const bez = { ...ESHOP, warehouse_email: '', expedice_objednavka: false };
+  const sklad = { ...ESHOP, id: 9, slug: 'sklad-test', warehouse_email: 'sklad@example.invalid', expedice_objednavka: false };
+  const toner = { ...ESHOP, id: 10, slug: 'toner-test', warehouse_email: 'sklad@top.example.invalid', expedice_objednavka: true };
+  // Hvězdička = zvolená volba (bez filtru „Sklad: vše“).
+  assert.deepEqual(await volbyVyberu(bez), ['*', 'k_objednani', 'objednano', 'naskladneno', 'odeslano'], 'bez skladu: nikdy nečeká na sklad');
+  assert.deepEqual(await volbyVyberu(sklad), ['*', 'objednano', 'ceka', 'blokovano', 'odeslano'], 'vlastní sklad, přepínač vypnutý');
+  assert.deepEqual(await volbyVyberu(toner), ['*', 'ceka', 'blokovano', 'odeslano'], 'sklad je dodavatel');
+  assert.deepEqual(await volbyVyberu(toner, 'k_objednani'), ['', 'k_objednani*', 'ceka', 'blokovano', 'odeslano'], 'zvolený z adresy zůstane');
+  assert.deepEqual(await volbyVyberu(null), ['*', 'k_objednani', 'objednano', 'naskladneno', 'ceka', 'blokovano', 'odeslano'], 'celkový přehled');
+  // Řádek e-shopu bez načtených sloupců se bere jako e-shop se skladem (Toneráček se nepřepne).
+  assert.deepEqual(stavSkladu.volbyFiltruSkladu({ id: 1 }).map(([v]) => v), ['', 'objednano', 'ceka', 'blokovano', 'odeslano']);
+});
+
+test('po nejistém výsledku balíku se Čeká na sklad do výběru Odeslat do skladu nepočítá; lišta řekne proč', async () => {
+  const nejista = await bunkaSkladu({ sklad_stav: 'ceka', balik_nejisty: true });
+  assert.match(nejista.radek, /data-sklad=""/);
+  assert.match(nejista.radek, /data-balik-nejisty="1"/);
+  const zadrzena = await bunkaSkladu({ sklad_stav: 'blokovano', warehouse_hold_reason: 'balik-nepodan', duvod_skladu: 'balik-nepotvrzen', balik_nejisty: true });
+  assert.match(zadrzena.radek, /data-sklad=""[\s\S]*data-balik-nejisty="1"/);
+  const bezNejisteho = await bunkaSkladu({ sklad_stav: 'ceka' });
+  assert.match(bezNejisteho.radek, /data-sklad="1"[\s\S]*data-balik-nejisty=""/);
+  // E-shop bez skladu (bez_skladu ze SQL): lišta celkového přehledu řekne, že nemá sklad.
+  assert.match((await bunkaSkladu({ sklad_stav: 'k_objednani', bez_skladu: true })).radek, /data-sklad=""[\s\S]*data-bez-skladu="1"/);
+  assert.match(bezNejisteho.radek, /data-bez-skladu=""/);
+  const html = await vykresli([objednavka({})]);
+  assert.ok(html.includes("duvody.push('čekají na podání balíku ikonou')") && html.includes("duvody.push('jejich e-shop nemá sklad')"), 'důvody na liště');
 });
 
 test('dlaždice e-shopu ukazuje k objednání, objednáno do skladu a připraveno k odeslání', async () => {

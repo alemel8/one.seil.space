@@ -81,7 +81,7 @@ import {
   TRVALE_HTTP, bezZboziSql, formatujCisloZasilky, normalizujCisloZasilky, posledniZalohova,
   pozadejEshopOPodaniBaliku, prekazkaBalikuSql, radaPoNejistem, webhookSecretEshopu,
 } from './expedice.js';
-import { pokrytiZalohove } from './zaplaceni-zalohove.js';
+import { pokrytiZalohove, zaplacenoOdSql } from './zaplaceni-zalohove.js';
 import { prazskeDatum, pridejDny } from './prazsky-cas.js';
 
 /** První klíč dvouklíčového advisory locku: jmenný prostor „podání balíku“. */
@@ -298,12 +298,13 @@ function objednavkaAutomatuSql(sql) {
  * posledniZalohova, b = podani_baliku přes LEFT JOIN). Číslo zásilky
  * a překážky si hlídá volající.
  *
- * Platba zapsaná od zapnutí přepínače: poslední spárovaný příjem od té
- * chvíle, bez spárovaného příjmu (ruční stav Zaplacena) zápis zálohovky od
- * té chvíle, ale jen s dnem platby ne před pražským dnem zapnutí. Jinak by
- * stará ruční platba spustila balík po jakékoli pozdější úpravě zálohovky
- * (odeslání e-mailem, úprava, projekt), protože ty přepíšou modified_at.
- * Sdílený okamzikZaplaceniSql (src/zaplaceni-zalohove.js) to nerozlišuje.
+ * Platba zapsaná od zapnutí přepínače (zaplacenoOdSql
+ * v src/zaplaceni-zalohove.js, totéž u potvrzení platby): poslední
+ * spárovaný příjem od té chvíle, bez spárovaného příjmu (ruční stav
+ * Zaplacena) zápis zálohovky od té chvíle, ale jen s dnem platby ne před
+ * pražským dnem zapnutí. Jinak by stará ruční platba spustila balík po
+ * jakékoli pozdější úpravě zálohovky (odeslání e-mailem, úprava, projekt),
+ * protože ty přepíšou modified_at.
  *
  * Příjem přiřazený k už zaplacené zálohovce (zpětná likvidace, okno
  * Zlikvidovat bankou, Spárovat v Bance) je taky spárovaný příjem: jeho
@@ -317,11 +318,7 @@ function kandidatAutomatuSql(sql, now) {
         ${objednavkaAutomatuSql(sql)}
     AND p.status = 'Zaplacena'
     AND p.paid_date >= ${nejstarsiDenPlatbyAutomatu(now)}::date
-    AND COALESCE(
-          (SELECT MAX(t.matched_at) FROM accounting_bank_transactions t
-            WHERE t.matched_invoice_id = p.id AND t.type = 'credit'),
-          CASE WHEN p.paid_date >= (s.balik_po_zaplaceni_od AT TIME ZONE 'Europe/Prague')::date THEN p.modified_at END
-        ) >= s.balik_po_zaplaceni_od
+    AND ${zaplacenoOdSql(sql, 'p', sql`s.balik_po_zaplaceni_od`)}
     AND (b.posledni_pokus_at IS NULL
          OR b.posledni_pokus_at <= ${now}::timestamptz - make_interval(mins => (${ODSTUP_MIN}::int * b.pokusu)::int))
   )`;
@@ -389,6 +386,7 @@ function nactiStav(sql, orderId, now, { vyrizeni = false } = {}) {
            ${prekazkaBalikuSql(sql, { vyrizeni })} AS prekazka,
            ${prekazkaBalikuSql(sql, { vyrizeni: true })} AS prekazka_vyrizeni,
            COALESCE(${kandidatAutomatuSql(sql, now)}, FALSE) AS kandidat,
+           COALESCE(${balikPoZaplaceniSql(sql)}, FALSE) AS po_zaplaceni,
            EXISTS (SELECT 1 FROM nabidky n WHERE n.shop_order_id = o.id) AS z_nabidky,
            b.order_id IS NOT NULL AS ma_zaznam,
            COALESCE(b.pokusu, 0)::int AS pokusu, COALESCE(b.kod, '') AS kod, COALESCE(b.chyba, '') AS chyba,
@@ -807,8 +805,15 @@ function slucVolbyNaPozadi(pripravene, nove) {
  *     posledni,     { kod, chyba, at, zdroj, pokusu, podanoAt } nebo null;
  *                   u 'stitek' vždy s prázdným kod a chyba
  *     prekazka,     kód překážky ('' když žádná)
- *     upozorneni,   text řádku Balík místo „Zatím nepodaný“: po nejistém
- *                   výsledku ('nejiste') UPOZORNENI_NEJISTE, jinak ''
+ *     upozorneni,   text řádku Balík po nejistém výsledku ('nejiste')
+ *                   UPOZORNENI_NEJISTE: u 'podat' místo „Zatím nepodaný“,
+ *                   u 'nelze' s překážkou platby (nezaplaceno, nedoplaceno)
+ *                   za důvodem, po zaplacení ho podá jen ikona; jinak ''
+ *     poZaplaceni,  automat po zaplacení objednávku vezme, až platba dorazí
+ *                   (balikPoZaplaceniSql: zapnutý přepínač, převod, bez
+ *                   nejistého výsledku, odmítnutí webem, chybějících údajů
+ *                   a vyčerpaných pokusů); detail podle něj slibuje „Balík
+ *                   se podá sám“
  *     nejistyPokus, u 'podat' po nejistém výsledku pořadí toho pokusu
  *                   (pole nejisty_pokus formuláře ikony, podejBalik
  *                   `potvrzenyNejisty`), jinak ''
@@ -830,7 +835,7 @@ export async function stavBalikuProDetail(sql, order, { now } = {}) {
   const [o] = id ? await nactiStav(sql, id, okamzik) : [];
   const zaklad = {
     cislo: '', zobrazeni: '', otazka: '', nadpis: '', ano: '', adresa: '', posledni: null, upozorneni: '', nejistyPokus: '',
-    priVyrizeni: '', prekazkaVyrizeni: '', cekaDo: null,
+    priVyrizeni: '', prekazkaVyrizeni: '', cekaDo: null, poZaplaceni: false,
   };
   if (!o) {
     return { ...zaklad, stav: 'nelze', titulek: PREKAZKY_BALIKU.nenalezena, prekazka: 'nenalezena', priVyrizeni: 'nelze', prekazkaVyrizeni: 'nenalezena' };
@@ -852,6 +857,8 @@ export async function stavBalikuProDetail(sql, order, { now } = {}) {
   const vyrizeni = {
     priVyrizeni: cislo ? '' : prekazkaVyrizeni ? 'nelze' : o.kod === 'nejiste' ? 'nejiste' : cekaDo ? 'probiha' : 'podat',
     prekazkaVyrizeni, cekaDo,
+    // Ne o vyřízení, ale do každého výsledku stejně: vezme ho automat po zaplacení?
+    poZaplaceni: Boolean(o.po_zaplaceni),
   };
 
   if (cislo) {
@@ -874,7 +881,13 @@ export async function stavBalikuProDetail(sql, order, { now } = {}) {
     return { ...zaklad, ...vyrizeni, stav: 'nelze', titulek: textPrekazky('neplatne-cislo', o), posledni, prekazka: 'neplatne-cislo' };
   }
   if (o.prekazka) {
-    return { ...zaklad, ...vyrizeni, stav: 'nelze', titulek: textPrekazky(o.prekazka, o), posledni, prekazka: o.prekazka };
+    // Nezaplacená po nejistém výsledku (třeba zrušené párování): po zaplacení
+    // ho automat ani expedice nepodají, řádek Balík radí jako u 'podat'.
+    const nejiste = posledni?.kod === 'nejiste' && ['nezaplaceno', 'nedoplaceno'].includes(o.prekazka);
+    return {
+      ...zaklad, ...vyrizeni, stav: 'nelze', titulek: textPrekazky(o.prekazka, o), posledni, prekazka: o.prekazka,
+      upozorneni: nejiste ? UPOZORNENI_NEJISTE : '',
+    };
   }
   if (cekaDo) {
     return { ...zaklad, ...vyrizeni, stav: 'probiha', titulek: TITULKY_BALIKU.probiha, posledni, prekazka: '' };

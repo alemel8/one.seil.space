@@ -238,7 +238,8 @@
     <% }); %>
   </select>
   <select name="sklad" class="form-select" aria-label="Sklad">
-    <% stavSkladu.VOLBY_FILTRU_SKLADU.forEach(([val, label]) => { %>
+    <%# Jen stavy, které e-shop může mít (src/stav-skladu.js), celkový přehled všechny. %>
+    <% stavSkladu.volbyFiltruSkladu(shop, skladFilter).forEach(([val, label]) => { %>
       <option value="<%= val %>" <%= skladFilter === val ? 'selected' : '' %>><%= label %></option>
     <% }); %>
   </select>
@@ -271,9 +272,11 @@
         <tr data-href="/ucetnictvi/objednavky/<%= o.id %>" class="radek-eshopu" style="--i:<%= i %>;<%= e ? '--eshop-barva:' + e.barva + ';' : '' %>">
           <td data-bez-prokliku>
             <input type="checkbox" class="vyber-cb" value="<%= o.id %>" aria-label="Vybrat objednávku <%= o.order_number %>"
-                   data-sklad="<%= stavSkladu.lzeOdeslatDoSkladu(o.sklad_stav) ? '1' : '' %>"
+                   data-sklad="<%= stavSkladu.pujdeDoSkladu(o) ? '1' : '' %>"
                    data-stitek="<%= normalizujCisloZasilky(o.tracking_number) ? '1' : '' %>"
-                   data-objednat="<%= o.status !== 'Stornována' ? '1' : '' %>">
+                   data-objednat="<%= o.status !== 'Stornována' ? '1' : '' %>"
+                   data-balik-nejisty="<%= stavSkladu.lzeOdeslatDoSkladu(o.sklad_stav) && o.balik_nejisty ? '1' : '' %>"
+                   data-bez-skladu="<%= o.bez_skladu ? '1' : '' %>">
           </td>
           <td class="sloupec-logo"><% if (e) { %><%- include('../../includes/eshop-logo', { eshop: e, velikost: 'sm' }) %><% } %></td>
           <td class="mono"><a href="/ucetnictvi/objednavky/<%= o.id %>" class="radek-odkaz"><%= o.order_number %></a></td>
@@ -347,7 +350,12 @@
       skladTl.form.dataset.potvrdit = 'Odešle skladu hned e-mail s ' + doSkladu + (doSkladu === 1 ? ' vybranou objednávkou' : ' vybranými objednávkami')
         + ' a štítky Zásilkovny (jeden e-mail na e-shop). Pokračovat?';
       skladTl.disabled = doSkladu === 0;
-      skladTl.title = doSkladu === v.length ? '' : (v.length - doSkladu) + ' z výběru do skladu nepůjde: sklad je už má, nejsou zaplacené, nebo čekají na zboží od dodavatele';
+      // Důvody podle výběru: po nejistém výsledku balíku (podá ho jen ikona) a e-shop bez skladu (celkový přehled).
+      const duvody = ['sklad je už má', 'nejsou zaplacené', 'čekají na zboží od dodavatele'];
+      if (v.some(c => c.dataset.balikNejisty)) duvody.push('čekají na podání balíku ikonou');
+      if (v.some(c => c.dataset.bezSkladu)) duvody.push('jejich e-shop nemá sklad');
+      skladTl.title = doSkladu === v.length ? '' : (v.length - doSkladu) + ' z výběru do skladu nepůjde: '
+        + duvody.slice(0, -1).join(', ') + ', nebo ' + duvody[duvody.length - 1];
     }
     stitkyTl.textContent = '↓ Štítky PDF (' + seStitkem + ')';
     stitkyTl.disabled = seStitkem === 0;

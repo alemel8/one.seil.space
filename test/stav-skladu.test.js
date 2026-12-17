@@ -44,7 +44,8 @@ test('každý stav kromě Nezaplaceno má ikonu a barvu, Objednáno je modré', 
       assert.equal(S.tonSkladu(stav), null);
       continue;
     }
-    assert.match(svg, /^<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">[\s\S]+<\/svg>$/, stav);
+    // flex-shrink:0: ve flexu vedle dlouhého textu (řádek Sklad na telefonu) se ikona nezmenší.
+    assert.match(svg, /^<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0">[\s\S]+<\/svg>$/, stav);
   }
   assert.equal(new Set(VSECHNY.filter((x) => x !== 'neplati').map((x) => S.svgSkladu(x))).size, 7, 'každý stav má jinou ikonu');
   assert.equal(S.barvaSkladu('nesmysl'), 'var(--text-muted)');
@@ -184,6 +185,31 @@ test('detail: staré stavy píšou totéž co dřív a tlačítko jen u Čeká a
   assert.equal(detail({ bez_zbozi: true, status: 'Vyřízena' }).text, 'Bez zboží (jen práce nebo doprava) – do skladu nejde', 'bez_zbozi z řádku');
   const n = detail({});
   assert.deepEqual([n.text, n.ton, n.barva, n.svg, n.odeslat], ['Nezaplaceno – do skladu nejde', null, 'var(--text-muted)', '', false]);
+});
+
+test('e-shop bez skladu (bez_skladu): texty mimo stavy skladu sklad nezmiňují, stará objednávka nepíše Nezaplaceno', () => {
+  const eshop = { kadence: { pristi: null }, warehouse_dispatch_since: '2026-12-01' };
+  const stara = { created_at: new Date('2026-11-20T09:00:00Z') };
+  const seznam = (prepis) => S.popisSkladuSeznam(objednavka({ bez_skladu: true, ...prepis }), { eshop });
+  const detail = (prepis, volby = {}) => S.popisSkladuDetail(objednavka({ bez_skladu: true, ...prepis }), { eshop, ...volby }).text;
+  for (const [nazev, popis] of [['seznam', seznam], ['detail', detail]]) {
+    assert.equal(popis({}), 'Nezaplaceno – čeká na platbu', nazev);
+    assert.equal(popis({ status: 'Stornována' }), 'Stornováno', nazev);
+    assert.equal(popis({ bez_zbozi: true }), 'Bez zboží (jen práce nebo doprava), Vyřízenou ji označte ručně', nazev);
+    assert.equal(popis(stara), 'Přijata před spuštěním expedice – Vyřízenou ji označte ručně', nazev);
+    assert.equal(popis({ ...stara, status: 'Stornována' }), 'Stornováno', `${nazev}: storno má přednost`);
+  }
+  assert.equal(detail({}, { bezZbozi: true }), 'Bez zboží (jen práce nebo doprava), Vyřízenou ji označte ručně', 'bezZbozi z routy');
+  assert.equal(S.ikonaSkladuSeznam(objednavka({ bez_skladu: true }), { eshop }),
+    '<span title="Nezaplaceno – čeká na platbu" style="color:var(--text-muted);">–</span>');
+  for (const t of [seznam({}), seznam({ status: 'Stornována' }), seznam({ bez_zbozi: true }), seznam(stara), detail(stara)]) {
+    assert.ok(!/sklad/i.test(t), t);
+  }
+  // E-shop se skladem: detail stará objednávka jako seznam, ostatní beze změny.
+  const seSkladem = (prepis) => S.popisSkladuDetail(objednavka(prepis), { eshop }).text;
+  assert.equal(seSkladem(stara), 'Přijata před spuštěním expedice – sklad ji dostal ručně');
+  assert.equal(seSkladem({}), 'Nezaplaceno – do skladu nejde');
+  assert.equal(S.popisSkladuDetail(objednavka(stara)).text, 'Nezaplaceno – do skladu nejde', 'bez e-shopu den spuštění nezná');
 });
 
 test('po nejistém výsledku balíku: Čeká na sklad nic neslibuje a detail nemá tlačítko Odeslat do skladu', () => {

@@ -239,9 +239,9 @@ Registrované e-shopy.
 | `expedice_objednavka` | BOOLEAN | Ke každé expedici do skladu vznikne vydaná objednávka zboží dodavateli (Nastavení → Eshopy → Expedice do skladu); výchozí `FALSE`, migrace 082 zapnula Toneráček. Při `FALSE` objednává e-shop zboží sám: objednávka v otevřené vydané objednávce zboží (Rozpracovaná, Objednaná) je Objednáno do skladu a expedice ji nepošle |
 | `odhlaseni_na_webu` | BOOLEAN | Web e-shopu má stránku `/odhlaseni` a jednoklik `/api/odhlaseni`; bez toho nejde spustit rozesílku ani zapnout e-mail po objednávce a už zapnutý se neposílá (Nastavení → Eshopy → Identita e-mailů). Výchozí `FALSE`, migrace 089 zapnula jen Dílnu |
 | `potvrzeni_platby` | BOOLEAN | Zákazník dostane e-mail, že platba převodem (i QR) dorazila a objednávku začínáme vyřizovat (`src/potvrzeni-platby.js`, Nastavení → Eshopy → Identita e-mailů). Výchozí `FALSE`, migrace 094 zapnula Dílnu a Toneráček |
-| `potvrzeni_platby_od` | TIMESTAMPTZ | Poslední zapnutí potvrzení platby (jen přepnutí z vypnuto na zapnuto, vypnutí hodnotu nechá): potvrzení jde jen k platbám, které One SEIL zapsal potom. NULL = nikdy nezapnuto (migrace 094) |
+| `potvrzeni_platby_od` | TIMESTAMPTZ | Poslední zapnutí potvrzení platby (jen přepnutí z vypnuto na zapnuto, vypnutí hodnotu nechá): potvrzení jde jen k platbám, které One SEIL zapsal potom (`zaplacenoOdSql`, jako u `balik_po_zaplaceni_od`). NULL = nikdy nezapnuto (migrace 094) |
 | `balik_po_zaplaceni` | BOOLEAN | Balík Zásilkovny hned po přijetí platby převodem nebo QR (`src/balik-po-zaplaceni.js`, Nastavení → Eshopy → Expedice do skladu); nezávisí na `warehouse_email`. Výchozí `FALSE`, migrace 095 zapnula Toneráček (od nasazení) a Dílnu Vlněnku (od 16. 12. 2026 13:33, jednorázového podání balíků) |
-| `balik_po_zaplaceni_od` | TIMESTAMPTZ | Kdy se přepínač naposledy zapnul: automat bere jen platby zapsané od té chvíle (`okamzikZaplaceniSql`), starší podá obsluha ikonou na detailu objednávky (migrace 095) |
+| `balik_po_zaplaceni_od` | TIMESTAMPTZ | Kdy se přepínač naposledy zapnul: automat bere jen platby zapsané od té chvíle (`zaplacenoOdSql`: bez spárovaného příjmu jen s dnem úhrady ode dne zapnutí), starší podá obsluha ikonou na detailu objednávky (migrace 095) |
 
 ### `potvrzeni_plateb`
 Deník potvrzení přijaté platby zákazníkovi (migrace 094, `src/potvrzeni-platby.js`).

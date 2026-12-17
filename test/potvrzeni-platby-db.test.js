@@ -17,6 +17,7 @@
 import { test, describe, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { rm } from 'node:fs/promises';
 import postgres from 'postgres';
 import {
   MAX_POKUSU, UDALOST, klicIdempotence, najdiKPotvrzeniPlatby, nactiPotvrzeniPlatby,
@@ -221,6 +222,8 @@ describe('komu potvrdit', () => {
       'jiný stav objednávky': await objednavka({ status: 'Nová' }),
       'den platby přesně 7 dní zpět': await objednavka({ paid_date: '2026-12-09' }),
       'ruční stav bez pohybu': await objednavka({ sparovano: null, upraveno: new Date('2026-12-15T12:00:00Z') }),
+      'ruční stav bez pohybu v den zapnutí':
+        await objednavka({ sparovano: null, paid_date: '2026-12-10', upraveno: new Date('2026-12-10T08:00:00Z') }),
       'e-mail s mezerami': await objednavka({ email: `  ${ADRESA} ` }),
       'chyba, uplynulo 15 minut': await objednavka(),
       'dvě chyby, uplynulo 30 minut': await objednavka(),
@@ -232,6 +235,9 @@ describe('komu potvrdit', () => {
       'spárováno před zapnutím (pozdější úprava dokladu nerozhoduje)':
         await objednavka({ sparovano: new Date('2026-12-09T22:00:00Z'), upraveno: new Date('2026-12-15T12:00:00Z') }),
       'ruční stav před zapnutím': await objednavka({ sparovano: null, upraveno: new Date('2026-12-09T12:00:00Z') }),
+      // Úprava, odeslání e-mailem nebo projekt přepíšou modified_at i staré ruční úhradě.
+      'ruční úhrada ze dne před zapnutím, zálohovka upravená po zapnutí':
+        await objednavka({ sparovano: null, paid_date: '2026-12-09', upraveno: new Date('2026-12-15T12:00:00Z') }),
       'den platby starší než 7 dní (dodatečné párování)': await objednavka({ paid_date: '2026-12-08' }),
       'kartou': await objednavka({ payment_method: 'Platba kartou' }),
       'na dobírku': await objednavka({ payment_method: 'Dobírka' }),
@@ -382,7 +388,7 @@ describe('chyby a opakování', () => {
     const vysledky = async (now) => (await projdi(p, now)).map((x) => x.vysledek);
 
     assert.deepEqual(await vysledky(NYNI), ['chyba']);
-    let z = await nactiPotvrzeniPlatby(sql, o.id);
+    let z = await nactiPotvrzeniPlatby(sql, o.id, { now: NYNI });
     assert.deepEqual([z.stav, z.pokusu, z.odeslano_at], ['chyba', 1, null]);
     assert.match(z.chyba, /Unable to fetch data/);
     assert.equal(popisPotvrzeniPlatby({ order: { payment_method: 'Bankovní převod' }, potvrzeni: z }).ton, 'varovani');
@@ -408,6 +414,55 @@ describe('chyby a opakování', () => {
     assert.deepEqual(new Set(p.pokusy.map((x) => x.idempotencyKey)), new Set([klicIdempotence(o.id)]), 'všechny pokusy nesou týž klíč');
     assert.ok(p.pokusy.every((x) => JSON.stringify(x) === JSON.stringify(p.pokusy[0])), 'a týž obsah');
     assert.deepEqual(zaznamy.map(([uroven]) => uroven), ['warn', 'warn', 'error']);
+  });
+
+  test('chyba s dalším pokusem: detail slibuje opakování, jen když opravdu přijde', async () => {
+    const prevod = { payment_method: 'Bankovní převod' };
+    const pripady = {
+      zkusi: await objednavka(),
+      vyrizena: await objednavka({ status: 'Vyřízena' }),
+      stornovana: await objednavka({ status: 'Stornována' }),
+      nezaplacena: await objednavka({ stav_zf: 'Nezaplacena' }),
+      'platba mimo okno': await objednavka({ paid_date: '2026-12-08' }),
+    };
+    for (const o of Object.values(pripady)) await denik(o.id, { pokusu: 1, pred: 15 * MINUTA });
+    const zaznam = (o, now = NYNI) => nactiPotvrzeniPlatby(sql, o.id, { now });
+    const zkusiSe = {};
+    for (const [k, o] of Object.entries(pripady)) zkusiSe[k] = (await zaznam(o)).zkusiSe;
+    assert.deepEqual(zkusiSe, { zkusi: true, vyrizena: false, stornovana: false, nezaplacena: null, 'platba mimo okno': false });
+
+    const text = async (o, zaplaceno = true) => popisPotvrzeniPlatby({ order: prevod, potvrzeni: await zaznam(o), zaplaceno }).text;
+    assert.equal(await text(pripady.zkusi), 'Potvrzení platby zatím neodešlo (Resend nedostupný), zkusí se znovu.');
+    for (const k of ['vyrizena', 'stornovana', 'platba mimo okno']) {
+      assert.equal(await text(pripady[k]), 'Potvrzení platby neodešlo: Resend nedostupný. Samo se už nepošle.', k);
+    }
+    assert.equal(await text(pripady.nezaplacena, false),
+      'Potvrzení platby zatím neodešlo (Resend nedostupný). Zálohová faktura teď zaplacená není, znovu se zkusí až po její úhradě.');
+
+    // Automat zkusí právě tu, které detail opakování slíbil.
+    const p = posta();
+    assert.deepEqual((await projdi(p, NYNI)).map((x) => x.orderId), [pripady.zkusi.id]);
+
+    // Vypnutý přepínač e-shopu: další pokus nepřijde.
+    const vypnuto = await objednavka();
+    await denik(vypnuto.id, { pokusu: 1, pred: 15 * MINUTA });
+    try {
+      await sql`UPDATE shops SET potvrzeni_platby = FALSE WHERE id = ${shop.id}`;
+      assert.equal((await zaznam(vypnuto)).zkusiSe, false, 'vypnutý přepínač');
+      assert.deepEqual(await projdi(posta(), NYNI), []);
+    } finally {
+      await sql`UPDATE shops SET potvrzeni_platby = TRUE, potvrzeni_platby_od = ${ZAPNUTO_OD} WHERE id = ${shop.id}`;
+    }
+
+    // Další pokus až po půlnoci: platba přesně 7 dní stará z okna vypadne, před půlnocí ne.
+    const hranice = await objednavka({ paid_date: '2026-12-09' });
+    const vecer = new Date('2026-12-16T22:50:00Z'); // 23:50 v Praze
+    await denik(hranice.id, { pokusu: 1, pred: NYNI.getTime() - vecer.getTime() });
+    assert.equal((await zaznam(hranice, vecer)).zkusiSe, false, 'další pokus 17. 12. v 0:05');
+    const poPulnoci = (await projdi(posta(), new Date('2026-12-16T23:05:00Z'))).map((x) => x.orderId);
+    assert.ok(!poPulnoci.includes(hranice.id), 'automat ho po půlnoci opravdu nevezme');
+    await sql`UPDATE potvrzeni_plateb SET posledni_pokus_at = '2026-12-16T22:30:00Z' WHERE order_id = ${hranice.id}`;
+    assert.equal((await zaznam(hranice, vecer)).zkusiSe, true, 'další pokus 16. 12. ve 23:45');
   });
 
   test('po chybě úspěšný pokus zapíše odesláno', async () => {
@@ -666,6 +721,49 @@ describe('ruční párování a ruční stav přes server', { skip: PRESKOCIT },
     const karta = await objednavka({ stav_zf: 'Nezaplacena', payment_method: 'Platba kartou' });
     await http.post(`/ucetnictvi/vydane-faktury/${karta.zfId}/stav`, { status: 'Zaplacena' });
     assert.equal(await nactiPotvrzeniPlatby(sql, karta.id), null);
+  });
+
+  test('ruční úhrada před zapnutím: úprava ani odeslání zálohovky e-mailem potvrzení po stažení z Fio nepošlou', async () => {
+    const ted = new Date();
+    const dnes = prazskeDatum(ted);
+    const zapnuto = new Date(ted.getTime() - 60 * MINUTA);
+    // Zaplacená ručně předevčírem, zápis dokladu taky předevčírem: před zapnutím přepínače.
+    const stara = await objednavka({ sparovano: null, castka: 800, paid_date: pridejDny(dnes, -2), upraveno: new Date(ted.getTime() - 2 * 24 * 60 * MINUTA) });
+    // Kontrola, že stažení potvrzení posílá: ruční úhrada zapsaná po zapnutí.
+    const nova = await objednavka({ sparovano: null, castka: 800, paid_date: dnes, upraveno: ted });
+    const pdf = new URL(`../data/pdfs/faktura-${stara.zfId}.pdf`, import.meta.url);
+    const kandidati = async () => (await najdiKPotvrzeniPlatby(sql, { now: new Date(), shopId: shop.id })).map((k) => k.order_id);
+    try {
+      await sql`UPDATE shops SET potvrzeni_platby_od = ${zapnuto} WHERE id = ${shop.id}`;
+      assert.deepEqual(await kandidati(), [nova.id], 'před úpravou jen nová platba');
+
+      let res = await http.post(`/ucetnictvi/vydane-faktury/${stara.zfId}/upravit`,
+        { client_name: 'Jana Test', issue_date: '2026-12-14', amount: '800', vat_amount: '0' });
+      assert.equal(res.status, 302);
+      res = await http.post(`/ucetnictvi/vydane-faktury/${stara.zfId}/odeslat-email`, { email: ADRESA });
+      assert.equal(res.status, 302);
+      assert.match(res.headers.get('location') ?? '', /emailSent=1/, 'zálohovka odešla e-mailem (server bez RESEND_API_KEY)');
+      const [zf] = await sql`SELECT status, paid_date::text AS den, modified_at FROM accounting_invoices WHERE id = ${stara.zfId}`;
+      assert.deepEqual([zf.status, zf.den], ['Zaplacena', pridejDny(dnes, -2)]);
+      assert.ok(zf.modified_at >= zapnuto, 'úprava a odeslání přepsaly zápis dokladu až po zapnutí');
+      assert.deepEqual(await kandidati(), [nova.id], 'stará ruční úhrada se kandidátem nestala');
+
+      const p = posta();
+      await stahniZFio(sql, {
+        tokeny: [], now: new Date(), log,
+        poZaplaceni: {
+          notify: p.notify, odeslatPotvrzeni: p.odeslat,
+          odesliFakturu: async () => {}, pozadejOdpis: async () => ({ ok: false, error: 'v testu potvrzení se odpis nežádá' }),
+          pozadejBalik: async () => { throw new Error('v testu potvrzení se balík nepodává'); },
+        },
+      });
+      const moje = p.odeslane.map(idObjednavky).filter((id) => [stara.id, nova.id].includes(id));
+      assert.deepEqual(moje, [nova.id], 'potvrzení jen k platbě zapsané po zapnutí');
+      assert.equal(await nactiPotvrzeniPlatby(sql, stara.id), null);
+    } finally {
+      await sql`UPDATE shops SET potvrzeni_platby_od = ${ZAPNUTO_OD} WHERE id = ${shop.id}`;
+      await rm(pdf, { force: true });
+    }
   });
 
   test('zpětná likvidace, Zlikvidovat bankou i Spárovat řeknou, že po přiřazení platby může odejít potvrzení', async () => {

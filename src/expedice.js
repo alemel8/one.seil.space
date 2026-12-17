@@ -617,10 +617,16 @@ export const posledniZalohova = (sql) => sql`
       LIMIT 1
     ) p ON TRUE`;
 
-/** Poddotaz nad shop_orders obohacený o `sklad_stav` a `bez_zbozi`. `where` si dodá volající (aliasy `o` a `p`). */
+/**
+ * Poddotaz nad shop_orders obohacený o `sklad_stav`, `bez_zbozi`
+ * a `bez_skladu` (e-shop bez skladu, bezSkladuSql: texty stavu skladu
+ * v src/stav-skladu.js pak sklad nezmiňují). `where` si dodá volající
+ * (aliasy `o` a `p`).
+ */
 export function objednavkySeStavemSkladu(sql, shop, where) {
   return sql`
-    SELECT o.*, ${skladStavSql(sql, shop)} AS sklad_stav, ${bezZboziSql(sql)} AS bez_zbozi
+    SELECT o.*, ${skladStavSql(sql, shop)} AS sklad_stav, ${bezZboziSql(sql)} AS bez_zbozi,
+           ${bezSkladuSql(sql)} AS bez_skladu
     FROM shop_orders o
     ${posledniZalohova(sql)}
     ${where}`;
@@ -652,7 +658,8 @@ export async function stavSkladuPoZmene(sql, shop, orderId, stavy) {
  */
 export function objednavkyVsechEshopuSeStavemSkladu(sql, where) {
   return sql`
-    SELECT o.*, ${stavZPodminky(sql, zaplacenoVsech(sql))} AS sklad_stav, ${bezZboziSql(sql)} AS bez_zbozi
+    SELECT o.*, ${stavZPodminky(sql, zaplacenoVsech(sql))} AS sklad_stav, ${bezZboziSql(sql)} AS bez_zbozi,
+           ${bezSkladuSql(sql)} AS bez_skladu
     FROM shop_orders o
     JOIN shops s ON s.id = o.shop_id
     ${posledniZalohova(sql)}

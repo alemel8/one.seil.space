@@ -177,6 +177,18 @@ describe('řádek na detailu objednávky', () => {
       { ton: 'chyba', text: 'Potvrzení platby neodešlo: Resend error: Too many requests. Samo se už nepošle.' });
   });
 
+  test('další pokus nepřijde (vyřízená, storno, vypnutý přepínač, platba mimo okno): konečná věta i před posledním pokusem', () => {
+    const chyba = { stav: 'chyba', email: 'jana@platba-test.cz', pokusu: 1, chyba: 'Resend error: Too many requests.', posledni_pokus_at: new Date('2026-12-16T09:00:00Z') };
+    const konec = { ton: 'chyba', text: 'Potvrzení platby neodešlo: Resend error: Too many requests. Samo se už nepošle.' };
+    assert.deepEqual(popisPotvrzeniPlatby({ order: prevod, potvrzeni: { ...chyba, zkusiSe: false } }), konec);
+    assert.deepEqual(popisPotvrzeniPlatby({ order: prevod, potvrzeni: { ...chyba, zkusiSe: false }, zaplaceno: false }), konec);
+    assert.deepEqual(popisPotvrzeniPlatby({ order: prevod, potvrzeni: { ...chyba, zkusiSe: true } }),
+      { ton: 'varovani', text: 'Potvrzení platby zatím neodešlo (Resend error: Too many requests), zkusí se znovu.' });
+    // Nezaplacená zálohová (zkusiSe null): rozhodne až nová úhrada.
+    assert.deepEqual(popisPotvrzeniPlatby({ order: prevod, potvrzeni: { ...chyba, zkusiSe: null }, zaplaceno: false }),
+      { ton: 'varovani', text: 'Potvrzení platby zatím neodešlo (Resend error: Too many requests). Zálohová faktura teď zaplacená není, znovu se zkusí až po její úhradě.' });
+  });
+
   test('zálohová teď nezaplacená (zrušené spárování): odeslané varuje, opakování čeká na úhradu', () => {
     // poZruseniParovani vrátí zálohovou na Nezaplacenou, záznam potvrzení zůstává.
     assert.deepEqual(popisPotvrzeniPlatby({ order: prevod, potvrzeni: odeslano, zaplaceno: false }),

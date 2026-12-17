@@ -47,7 +47,7 @@
   // Základních informacích, jen tam routa načte běh, odesílatele a chybějící kusy.
   const sklad = tab === 'zakladni' ? stavSkladu.popisSkladuDetail(order, {
     nakupy, chybejici: locals.chybejici || [], smiSklad: Boolean(locals.smiSklad), kadence, duvody,
-    sentBy, rucneOdeslano, bezZbozi: Boolean(locals.bezZbozi),
+    sentBy, rucneOdeslano, bezZbozi: Boolean(locals.bezZbozi), eshop: shop,
   }) : null;
 
   // ── Balík (ikona v záhlaví, stavBalikuProDetail v src/balik-po-zaplaceni.js) ──
@@ -58,8 +58,10 @@
   let textBaliku = '';
   // Po nejistém výsledku (web balík nepotvrdil) „zatím nepodaný“ neplatí: zásilka mohla vzniknout.
   if (balik.stav === 'podat') textBaliku = balik.upozorneni || 'Zatím nepodaný. Podáte ho ikonou balíku v záhlaví.';
-  else if (balik.stav !== 'stitek') textBaliku = balik.titulek;
-  if (balik.stav === 'nelze' && balik.prekazka === 'nezaplaceno' && shop.balik_po_zaplaceni && order.payment_method === 'Bankovní převod') {
+  else if (balik.stav !== 'stitek') textBaliku = balik.titulek + (balik.upozorneni ? ' ' + balik.upozorneni : '');
+  // Slib jen tam, kde automat po zaplacení objednávku opravdu vezme (poZaplaceni):
+  // po nejistém výsledku, odmítnutí webem nebo posledním pokusu ne.
+  if (balik.stav === 'nelze' && balik.prekazka === 'nezaplaceno' && balik.poZaplaceni) {
     textBaliku += ' Balík se podá sám, jakmile platba dorazí.';
   }
   // Chyba posledního pokusu; překážky v datech objednávky už říká text výš.

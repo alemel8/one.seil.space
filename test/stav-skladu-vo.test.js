@@ -502,6 +502,28 @@ describe('stav skladu podle vydaných objednávek zboží', { skip: PRESKOCIT },
       assert.ok(ceka.includes('Čeká na ruční odeslání – automat neposílá'));
     });
 
+    test('e-shop bez skladu: nezaplacená, stornovaná a stará zaplacená objednávka sklad nezmiňují (seznam i detail)', async () => {
+      // Zaplacená, ale přijatá před spuštěním expedice (warehouse_dispatch_since 1. 1. 2026): dřív „Nezaplaceno“ na detailu.
+      const stara = await objednavka(f.bez, { payment_method: 'Bankovní převod', status: 'Přijata', proforma: 'Zaplacena' });
+      await sql`UPDATE shop_orders SET created_at = '2025-12-20T10:00:00Z' WHERE id = ${stara}`;
+      const ocekavane = {
+        [b.nezaplacena]: 'Nezaplaceno – čeká na platbu',
+        [b.storno]: 'Stornováno',
+        [stara]: 'Přijata před spuštěním expedice – Vyřízenou ji označte ručně',
+      };
+      /** Text řádku Sklad na detailu bez značek. */
+      const radekSkladu = (html) => (html.match(/data-sklad-stav="([a-z_]+)">([\s\S]*?)<\/dd>/) ?? [])
+        .slice(1).map((x) => x.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim());
+      const seznam = await nacti(u.A, seznamBez());
+      for (const [id, text] of Object.entries(ocekavane)) {
+        const radek = seznam.match(new RegExp(`value="${id}"[\\s\\S]*?</tr>`))?.[0] ?? '';
+        assert.ok(radek.includes(`title="${text}"`), `seznam ${id}: ${text}`);
+        assert.deepEqual(radekSkladu(await nacti(u.A, await adr(`${SEZNAM}/${id}`))), ['neplati', text], `detail ${id}`);
+      }
+      // E-shop se skladem beze změny.
+      assert.deepEqual(radekSkladu(await nacti(u.A, await adr(`${SEZNAM}/${s.nezaplacena}`))), ['neplati', 'Nezaplaceno – do skladu nejde']);
+    });
+
     test('nové stavy se jen počítají: razítko skladu ani důvod zadržení nikde nepřibyly', async () => {
       const zapsane = await sql`
         SELECT id FROM shop_orders

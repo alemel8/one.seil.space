@@ -6,28 +6,33 @@
 // se snadno uzavřel.
 
 /**
- * SQL výraz s okamžikem, kdy One SEIL zálohovku uznal za zaplacenou;
- * `alias` je alias tabulky accounting_invoices v okolním dotazu.
+ * SQL podmínka: One SEIL zálohovku (`alias` tabulky accounting_invoices
+ * v okolním dotazu) uznal za zaplacenou od okamžiku `od` (SQL výraz typu
+ * timestamptz, poslední zapnutí přepínače automatu, třeba
+ * sql`s.balik_po_zaplaceni_od`).
  *
  * Párování pohybu zapíše matched_at (zlikvidujPohyb v src/banka.js), ruční
  * stav na detailu dokladu, ruční párování i import výpisu z CSV přepíšou
  * modified_at. Zálohovka se spárovaným příjmem se tedy řídí posledním
- * spárováním, bez něj posledním zápisem dokladu.
+ * spárováním. Bez něj (ruční stav Zaplacena) posledním zápisem dokladu, ale
+ * jen s dnem platby (paid_date) ne před pražským dnem `od`: modified_at
+ * přepíše i zápis, který s platbou nesouvisí (úprava, odeslání e-mailem,
+ * přiřazení projektu), a ruční úhrada zapsaná před zapnutím by po něm
+ * automat spustila.
  *
- * Automatiky po zaplacení se tím omezují na platby zapsané po zapnutí
- * přepínače e-shopu. Den platby (paid_date, den pohybu na účtu) si navíc
+ * Sdílejí ji automatiky po zaplacení zálohovky: balík po zaplacení
+ * (kandidatAutomatuSql v src/balik-po-zaplaceni.js) a potvrzení platby
+ * (najdiKPotvrzeniPlatby v src/potvrzeni-platby.js). Den platby si navíc
  * každá hlídá oknem „ne starší než N dní“, aby dodatečně spárovaná nebo
- * importovaná stará platba nic nespustila. modified_at přepíše i zápis, který
- * s platbou nesouvisí (úprava, odeslání e-mailem); balík po zaplacení proto
- * bez spárovaného příjmu bere zápis jen u platby ze dne zapnutí a pozdější
- * (kandidatAutomatuSql v src/balik-po-zaplaceni.js).
+ * importovaná stará platba nic nespustila.
  */
-export function okamzikZaplaceniSql(sql, alias = 'i') {
+export function zaplacenoOdSql(sql, alias, od) {
   const z = sql(alias);
-  return sql`COALESCE(
+  return sql`(COALESCE(
       (SELECT MAX(t.matched_at) FROM accounting_bank_transactions t
         WHERE t.matched_invoice_id = ${z}.id AND t.type = 'credit'),
-      ${z}.modified_at)`;
+      CASE WHEN ${z}.paid_date >= (${od} AT TIME ZONE 'Europe/Prague')::date THEN ${z}.modified_at END
+    ) >= ${od})`;
 }
 
 /**

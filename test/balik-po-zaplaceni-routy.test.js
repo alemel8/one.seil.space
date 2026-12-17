@@ -1059,6 +1059,68 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
     }
   });
 
+  test('detail: po nejistém pokusu a zrušeném párování balík po zaplacení neslíbí, radí jako po nejistém výsledku; automat ho po nové platbě nepodá', async () => {
+    const [sPrepinacem] = await sql`
+      INSERT INTO shops (slug, name, url, active, email_from_name, email_from_address, webhook_secret,
+                         warehouse_email, warehouse_dispatch_days, balik_po_zaplaceni, balik_po_zaplaceni_od)
+      VALUES (${`bpr-nj-${r}`}, ${`Balík nejistý ${r}`}, ${web.url}, TRUE, 'Balík nejistý', 'noreply@example.invalid', ${TAJEMSTVI},
+              '', '{}', TRUE, NOW() - INTERVAL '1 hour')
+      RETURNING *`;
+    uklid.shops.push(sPrepinacem.id);
+    eshopyWebu.push(sPrepinacem.id);
+    const [ucetNejiste] = await sql`
+      INSERT INTO accounting_bank_accounts (name, account_number, currency) VALUES (${`Bpr nejistý ${r}`}, ${`bprnj${r}`}, 'CZK') RETURNING id`;
+    uklid.ucty.push(ucetNejiste.id);
+    const log = { info() {}, warn() {}, error() {} };
+    let pohybu = 0;
+    const zaplat = async (o) => {
+      pohybu += 1;
+      const [t] = await sql`
+        INSERT INTO accounting_bank_transactions (bank_account_id, external_id, type, amount, currency, transaction_date, matched_invoice_id, matched_at)
+        VALUES (${ucetNejiste.id}, ${`bpr-nj-${r}-${pohybu}`}, 'credit', 1000, 'CZK', CURRENT_DATE, ${`${o.id}zf`}, NOW())
+        RETURNING id`;
+      await sql`UPDATE accounting_invoices SET status = 'Zaplacena', paid_date = CURRENT_DATE, bank_transaction_id = ${t.id} WHERE id = ${`${o.id}zf`}`;
+      return t.id;
+    };
+    /** Řádek Balík na detailu: [stav, text bez řádku s chybou posledního pokusu]. */
+    const radek = async (o) => (await (await spravce.get(await verejna(sql, `/ucetnictvi/objednavky/${o.id}`))).text())
+      .match(/data-balik-stav="([a-z]+)">\s*([^<]*?)\s*(?:<br>|<\/dd>)/)?.slice(1);
+    const NEZAPLACENO = 'Štítek až po zaplacení: zálohová faktura není zaplacená.';
+    try {
+      // Zaplaceno pohybem, automat dostal od webu nejistý výsledek, pak se párování zrušilo.
+      const o = await objednavka({ eshop: sPrepinacem, zaloha: 'Nezaplacena' });
+      const pohyb = await zaplat(o);
+      web.chovani.set(o.order_number, { status: 502, chyba: NEJISTA });
+      assert.deepEqual((await podejBalikyPoZaplaceni(sql, log, { orderId: o.id, notify: async () => {} })).map((x) => x.kod), ['nejiste']);
+      web.chovani.delete(o.order_number);
+      assert.equal((await spravce.post(`/ucetnictvi/banka/${pohyb}/zrusit-parovani`, {})).status, 302);
+      assert.equal((await sql`SELECT status FROM accounting_invoices WHERE id = ${`${o.id}zf`}`)[0].status, 'Nezaplacena');
+      assert.deepEqual(await radek(o), ['nelze', `${NEZAPLACENO} ${RADEK_PO_NEJISTEM}`], 'bez slibu, s radou po nejistém výsledku');
+
+      // Odmítnutí webem a vyčerpané pokusy automatu: bez slibu i bez rady po nejistém výsledku.
+      const odmitnuta = await objednavka({ eshop: sPrepinacem, zaloha: 'Nezaplacena' });
+      const vycerpana = await objednavka({ eshop: sPrepinacem, zaloha: 'Nezaplacena' });
+      await sql`INSERT INTO podani_baliku (order_id, pokusu, kod, chyba, posledni_pokus_at, zdroj)
+                VALUES (${odmitnuta.id}, 1, 'odmitnuto', 'Web e-shopu podání odmítl', NOW() - INTERVAL '2 hours', 'automat'),
+                       (${vycerpana.id}, 3, 'chyba-webu', 'Zásilkovna vrátila 502', NOW() - INTERVAL '2 hours', 'automat')`;
+      for (const x of [odmitnuta, vycerpana]) assert.deepEqual(await radek(x), ['nelze', NEZAPLACENO], x.id);
+      // Kontrola: bez pokusu automat po zaplacení balík podá, detail to slíbí.
+      const bezPokusu = await objednavka({ eshop: sPrepinacem, zaloha: 'Nezaplacena' });
+      assert.deepEqual(await radek(bezPokusu), ['nelze', `${NEZAPLACENO} Balík se podá sám, jakmile platba dorazí.`]);
+
+      // Nová platba: automat nejistou ani ostatní nevezme, kontrolní podá.
+      for (const x of [o, odmitnuta, vycerpana, bezPokusu]) await zaplat(x);
+      for (const x of [o, odmitnuta, vycerpana]) {
+        assert.deepEqual(await podejBalikyPoZaplaceni(sql, log, { orderId: x.id, notify: async () => {} }), [], x.id);
+      }
+      assert.equal((await podejBalikyPoZaplaceni(sql, log, { orderId: bezPokusu.id, notify: async () => {} }))[0]?.vysledek, 'podano');
+      assert.deepEqual([web.kolik(o), web.kolik(odmitnuta), web.kolik(vycerpana), web.kolik(bezPokusu)], [1, 0, 0, 1]);
+      assert.deepEqual(await radek(o), ['podat', RADEK_PO_NEJISTEM], 'po zaplacení podá jen ikona');
+    } finally {
+      await sql`UPDATE shops SET balik_po_zaplaceni = FALSE WHERE id = ${sPrepinacem.id}`;
+    }
+  });
+
   test('rozsah e-shopů: omezený bez e-shopu 404 a web se nevolá, s podprojektem e-shopu podá', async () => {
     const o = await objednavka();
     assert.equal((await podat(omezeny, o)).status, 404, 'veřejná adresa');
