@@ -23,7 +23,8 @@
  *
  * První stažení novým tokenem začíná dneškem. Starší pohyby by jinak prošly
  * automatickým párováním proti dokladům, které se mezitím vyřídily jinak,
- * a zaplacená zálohovka posílá objednávku do skladu. Starší výpisy doplní
+ * a zaplacená zálohovka posílá objednávku do skladu. Starší pohyby doplní
+ * tlačítko „Doplnit starší pohyby“ (doplnHistorii níž, bez párování) nebo
  * ruční import CSV (scripts/import-vypisy-csv.js). Nový token k účtu, který
  * se už stahoval (po vypršení starého), naváže tam, kde starý skončil.
  *
@@ -60,11 +61,15 @@ const PREKRYV_DNU = 7;
 const NEJVIC_DNU_ZPET = 89;
 
 export class FioChyba extends Error {
-  /** `prechodna`: zkusí se příště a na stránce se jako chyba neukazuje (409). */
-  constructor(zprava, { prechodna = false } = {}) {
+  /**
+   * `prechodna`: zkusí se příště a na stránce se jako chyba neukazuje (409).
+   * `status`: HTTP stav odpovědi Fio, pokud nějaká přišla.
+   */
+  constructor(zprava, { prechodna = false, status = null } = {}) {
     super(zprava);
     this.name = 'FioChyba';
     this.prechodna = prechodna;
+    this.status = status;
   }
 }
 
@@ -194,7 +199,7 @@ export async function stahniPohyby(token, od, doDne, fetchImpl = fetch) {
       + 'Zkontrolujte ho v internetovém bankovnictví (Nastavení → API) a případně vložte nový do nastavení serveru (Coolify).');
   }
   if (res.status === 422) {
-    throw new FioChyba('Fio odmítlo pohyby starší 90 dní. Ty je potřeba doplnit importem výpisu (CSV).');
+    throw new FioChyba('Fio odmítlo pohyby starší 90 dní. Ty je potřeba doplnit importem výpisu (CSV).', { status: 422 });
   }
   if (!res.ok) throw new FioChyba(`Fio API odpovědělo chybou ${res.status}.`);
 
@@ -299,6 +304,81 @@ async function stahniToken(sql, token, { now, fetchImpl, log }) {
 
 let bezi = false;
 
+/** Od kdy doplňovat starší pohyby, když člověk nezadá jiný den: začátek roku 2026. */
+export const HISTORIE_OD = '2026-01-01';
+
+const pockej = (ms) => new Promise(r => setTimeout(r, ms));
+
+/**
+ * Doplní pohyby ze všech tokenů od dne `od` do dneška (tlačítko „Doplnit
+ * starší pohyby“ na stránce Banka). Pravidelné stahování bere jen týden
+ * zpátky a první stažení začalo dnem, kdy přibyl token, takže co přišlo
+ * mezi posledním importem CSV a tím dnem, v One SEIL chybí.
+ *
+ * Pohyby starší 90 dní Fio vydá jen tehdy, když je v internetovém
+ * bankovnictví u tokenu dočasně povolený přístup k historii (na 10 minut),
+ * jinak odpoví 422 a výsledek to řekne (`odemknout`).
+ *
+ * Pohyby se uloží jako import (accounting_bank_imports, formát fio_api)
+ * a nepárují se: staré platby by jinak potkaly doklady, které se mezitím
+ * vyřídily jinak, a zaplacená zálohovka pošle objednávku do skladu. Spáruje
+ * je až člověk v návrhu zpětné likvidace (src/zpetna-likvidace.js), dodatečné
+ * párování (sparujNezlikvidovane) import nebudí. Co už v systému je (CSV
+ * i Fio mají totéž ID pohybu), se přeskočí. Stav pravidelného stahování
+ * (stazeno_do, chyba) se nemění, jen čas posledního dotazu: Fio dovolí jeden
+ * dotaz tokenem za 30 s, a když se před chvílí stahovalo, počká se.
+ *
+ * Vrací { bezi: true }, nebo { vysledky: [{ otisk, ucet, imported, skipped }
+ * | { otisk, chyba, odemknout? }] }.
+ */
+export async function doplnHistorii(sql = getDb(), {
+  od = HISTORIE_OD, tokeny = tokenyFio(), now = () => new Date(), fetchImpl = fetch, log, userId = null, cekej = pockej,
+} = {}) {
+  if (bezi) return { bezi: true, vysledky: [] };
+  bezi = true;
+  try {
+    const vysledky = [];
+    for (const token of tokeny) {
+      const otisk = otiskTokenu(token);
+      try {
+        const [stav] = await sql`SELECT posledni_pokus_at FROM fio_stahovani WHERE token_otisk = ${otisk}`;
+        const zbyva = stav?.posledni_pokus_at ? ODSTUP_MS - (now() - new Date(stav.posledni_pokus_at)) : 0;
+        if (zbyva > 0) await cekej(zbyva + 1000);
+        const dnes = prazskeDatum(now());
+        const zacatek = od < dnes ? od : dnes;
+        await sql`
+          INSERT INTO fio_stahovani (token_otisk, posledni_pokus_at) VALUES (${otisk}, ${now()})
+          ON CONFLICT (token_otisk) DO UPDATE SET posledni_pokus_at = EXCLUDED.posledni_pokus_at
+        `;
+        const { ucet, pohyby } = await stahniPohyby(token, zacatek, dnes, fetchImpl);
+        const bankAccountId = await ucetProVypis(sql, ucet);
+        const [{ id: importId }] = await sql`
+          INSERT INTO accounting_bank_imports (bank_account_id, filename, format, date_from, date_to, imported_by)
+          VALUES (${bankAccountId}, ${`Fio API ${zacatek} až ${dnes}`}, 'fio_api', ${zacatek}, ${dnes}, ${userId})
+          RETURNING id
+        `;
+        const souhrn = await ulozPohyby(sql, { bankAccountId, pohyby, parovat: false, importId });
+        // Import bez nového pohybu se nezakládá, stejně jako u CSV.
+        if (souhrn.imported) {
+          await sql`UPDATE accounting_bank_imports SET rows_imported = ${souhrn.imported}, rows_skipped = ${souhrn.skipped}, rows_matched = 0 WHERE id = ${importId}`;
+        } else {
+          await sql`DELETE FROM accounting_bank_imports WHERE id = ${importId}`;
+        }
+        const [{ name }] = await sql`SELECT name FROM accounting_bank_accounts WHERE id = ${bankAccountId}`;
+        log?.info?.({ od: zacatek, do: dnes, ucet: name, ...souhrn }, 'Fio: doplněné starší pohyby');
+        vysledky.push({ otisk, ucet: name, bankAccountId, imported: souhrn.imported, skipped: souhrn.skipped });
+      } catch (err) {
+        const zprava = bezTokenu(err instanceof FioChyba ? err.message : `Neočekávaná chyba: ${err?.message || err}`, token);
+        log?.warn?.({ chyba: zprava }, 'Fio: doplnění starších pohybů selhalo');
+        vysledky.push({ otisk, chyba: zprava, ...(err?.status === 422 ? { odemknout: true } : {}) });
+      }
+    }
+    return { vysledky };
+  } finally {
+    bezi = false;
+  }
+}
+
 /**
  * Stáhne nové pohyby ze všech tokenů. Vrací { vysledky: [{ otisk, imported,
  * skipped, matched } | { otisk, chyba } | { otisk, preskoceno }] }, nebo
@@ -318,12 +398,30 @@ export async function stahniZFio(sql = getDb(), { tokeny = tokenyFio(), now = ne
     } catch (err) {
       log?.error?.({ chyba: bezTokenu(err?.message, tokeny) }, 'Fio: dodatečné párování selhalo');
     }
+    // Výplaty dobírek od Zásilkovny: interní doklad, když přesně sedí na
+    // nejstarší doručené dobírky (src/interni-doklady.js).
+    let interni = { zalozeno: [], ceka: null };
+    try {
+      const { zpracujVyplatyZasilkovny } = await import('./interni-doklady.js');
+      interni = await zpracujVyplatyZasilkovny(sql, { log });
+    } catch (err) {
+      log?.error?.({ err }, 'Fio: interní doklady k výplatám Zásilkovny selhaly');
+    }
+    // Výplaty Stripe: rozpis z API Stripe (src/stripe-vyplaty.js), bez klíčů nic.
+    // Do `interni.zalozeno` přidá svá čísla, hlášení v Bance je společné.
+    try {
+      const { zpracujVyplatyStripe } = await import('./stripe-vyplaty.js');
+      const stripe = await zpracujVyplatyStripe(sql, { log });
+      interni = { ...interni, zalozeno: [...interni.zalozeno, ...stripe.zalozeno], stripe };
+    } catch (err) {
+      log?.error?.({ err }, 'Fio: interní doklady k výplatám Stripe selhaly');
+    }
     // Zaplacené zálohovky objednávek z nabídek: konečná faktura. Pro všechny
     // objednávky, ať se zálohovka zaplatila jakkoli (i skriptem CSV výpisů).
     // Chyba nezastaví stahování, jde jen do logu a historie nabídky.
     const { poZaplaceniBezChyby } = await import('./nabidky-po-zaplaceni.js');
     const faktury = await poZaplaceniBezChyby(sql, log, { now, ...poZaplaceni });
-    return { vysledky, dodatecne, faktury };
+    return { vysledky, dodatecne, faktury, interni };
   } finally {
     bezi = false;
   }

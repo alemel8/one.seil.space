@@ -26,6 +26,14 @@
 <% if (locals.smazano) { %>
 <div class="hlaska hlaska-ok" role="status"><%= smazano === 1 && !locals.nesmazano ? 'Doklad byl smazán.' : `Smazáno: ${pocetSTvarem(smazano, 'doklad', 'doklady', 'dokladů')}.` %></div>
 <% } %>
+<% if (locals.upominky) { const u = upominky; %>
+<div class="hlaska <%= u.chyb ? 'hlaska-chyba' : (u.emailu ? 'hlaska-ok' : 'hlaska-info') %>" role="status" data-vysledek-upominek>
+  <% if (u.emailu) { %>Odesláno: <%= pocetSTvarem(u.emailu, 'upomínka', 'upomínky', 'upomínek') %> za <%= pocetSTvarem(u.faktur, 'fakturu', 'faktury', 'faktur') %>.<% } else if (!u.chyb) { %>Žádná upomínka neodešla.<% } %>
+  <% if (u.chyb) { %> Neodešlo: <%= pocetSTvarem(u.chyb, 'upomínka', 'upomínky', 'upomínek') %>, důvod je v historii odeslání na detailu faktury.<% } %>
+  <% if (u.preskoceno) { %> Přeskočeno: <%= pocetSTvarem(u.preskoceno, 'faktura', 'faktury', 'faktur') %>, které nejsou po splatnosti nebo jsou na dobírku.<% } %>
+  <% if (u.bezEmailu) { %> Bez e-mailu: <%= pocetSTvarem(u.bezEmailu, 'faktura', 'faktury', 'faktur') %>, doplňte fakturační e-mail u firmy.<% } %>
+</div>
+<% } %>
 <% if (locals.nesmazano) { %>
 <div class="hlaska hlaska-chyba" role="alert">Nesmazáno: <%= pocetSTvarem(nesmazano, 'doklad', 'doklady', 'dokladů') %>. Brání tomu spárovaná platba, vydaná objednávka nebo navázaná faktura, důvod ukáže detail dokladu.</div>
 <% } %>
@@ -42,6 +50,7 @@
     <div id="bulkInputs"></div>
     <button type="submit" class="btn btn-primary btn-sm">↓ Export POHODA XML</button>
   </form>
+  <button type="button" class="btn btn-outline btn-sm" data-modal-open="modalUpominkyHromadne" data-hromadne-upominky>⚠️ Odeslat upomínky</button>
   <% if (locals.mazatHromadne) { %>
   <form id="bulkSmazatForm" method="post" action="/ucetnictvi/vydane-faktury/smazat-vybrane" style="display:inline;" data-potvrdit="Opravdu smazat vybrané doklady? Akce nejde vrátit.">
     <input type="hidden" name="navrat" value="<%= navrat %>">
@@ -82,7 +91,8 @@
           <td data-bez-prokliku>
             <input type="checkbox" class="bulk-cb" value="<%= inv.id %>" onchange="bulkUpdate()" aria-label="Vybrat fakturu <%= inv.number %>"
                    data-exported="<%= inv.pohoda_v_evidenci || inv.pohoda_exported_at ? '1' : '' %>"
-                   data-objednavka="<%= inv.order_id ? '1' : '' %>">
+                   data-objednavka="<%= inv.order_id ? '1' : '' %>"
+                   data-po-splatnosti="<%= inv.status === 'Po splatnosti' ? '1' : '' %>">
           </td>
           <% } %>
           <td class="mono">
@@ -139,6 +149,16 @@ function bulkUpdate() {
   inp.innerHTML = [...cbs].map(c => `<input type="hidden" name="ids" value="${c.value}">`).join('');
   const smazat = document.getElementById('bulkSmazatInputs');
   if (smazat) smazat.innerHTML = inp.innerHTML;
+  // Hromadné upomínky: stejný výběr, okno řekne, kolik je po splatnosti.
+  const upominky = document.getElementById('bulkUpominkyInputs');
+  if (upominky) {
+    upominky.innerHTML = inp.innerHTML;
+    const po = [...cbs].filter(c => c.dataset.poSplatnosti).length;
+    document.getElementById('bulkUpominkyText').textContent = po
+      ? `Upomínka odejde k ${bulkTvar(po, 'faktuře', 'fakturám', 'fakturám')} po splatnosti${cbs.length > po ? `, ${bulkTvar(cbs.length - po, 'další vybraná se přeskočí', 'další vybrané se přeskočí', 'dalších vybraných se přeskočí')}` : ''}. Faktury téhož zákazníka (stejný e-mail) půjdou v jednom e-mailu se všemi PDF v příloze.`
+      : 'Žádná z vybraných faktur není po splatnosti, upomínka nikam neodejde.';
+    document.getElementById('bulkUpominkyOdeslat').disabled = !po;
+  }
 
   // Opakovaný import založí doklad v POHODĚ znovu – ať to není překvapení
   const exported = [...cbs].filter(c => c.dataset.exported).length;
@@ -176,6 +196,40 @@ function bulkOtazkaSmazani() {
 // Prohlížeč po návratu tlačítkem Zpět vrátí zaškrtnutí, lišta musí sedět s nimi.
 window.addEventListener('pageshow', bulkUpdate);
 </script>
+
+<!-- Modal: Hromadné upomínky (POST /ucetnictvi/vydane-faktury/upominky-vybrane) -->
+<div id="modalUpominkyHromadne" class="modal-backdrop">
+  <div class="modal modal-sm">
+    <div class="modal-header">
+      <h2 class="modal-title">Odeslat upomínky</h2>
+      <button type="button" class="modal-close" data-modal-close="modalUpominkyHromadne" aria-label="Zavřít">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <form method="post" action="/ucetnictvi/vydane-faktury/upominky-vybrane" style="display:flex;flex-direction:column;min-height:0;">
+      <input type="hidden" name="navrat" value="<%= locals.navrat || '/ucetnictvi/vydane-faktury' %>">
+      <div id="bulkUpominkyInputs"></div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+        <p id="bulkUpominkyText" style="margin:0;font-size:13px;line-height:1.5;"></p>
+        <div class="form-group">
+          <label class="form-label" for="bulkUpominkyStupen">Důraz upomínky</label>
+          <select name="level" id="bulkUpominkyStupen" class="form-select">
+            <option value="auto" selected>Podle dní po splatnosti</option>
+            <option value="1">1 – zdvořilé upozornění</option>
+            <option value="2">2 – upomínka</option>
+            <option value="3">3 – předžalobní výzva</option>
+          </select>
+          <small class="form-hint">Podle dní po splatnosti: stupně z nastavení firmy (výchozí 3, 14 a 30 dní), e-mail za víc faktur dostane nejvyšší z nich.</small>
+        </div>
+        <div class="hlaska hlaska-varovani" style="margin:0;">Upomínky odejdou hned na fakturační e-mail zákazníka, firemním klientům se skrytou kopií jako u faktur.</div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-modal-close="modalUpominkyHromadne">Zrušit</button>
+        <button type="submit" class="btn btn-primary" id="bulkUpominkyOdeslat">Odeslat upomínky</button>
+      </div>
+    </form>
+  </div>
+</div>
 
 <!-- Modal: Nová faktura -->
 <div id="modalCreate" class="modal-backdrop">

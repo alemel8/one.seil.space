@@ -102,6 +102,23 @@ export const TRVALE_HTTP = Object.freeze([400, 401, 403, 404, 422]);
 const VYCHOZI_ESHOP = 'toneracek';
 
 /**
+ * Rada po nejistém výsledku podání balíku (rozhodnutí majitele 16. 12. 2026
+ * „Nic samo, jen ikonou“), stejná pro všechny e-shopy i stavy objednávky:
+ * balík podá vždy ikona na detailu, a když zásilka v Zásilkovně vznikla, až
+ * po jejím zrušení. Zásilka odeslaná rovnou ze Zásilkovny by v One SEIL
+ * zůstala bez čísla zásilky a u e-shopu s expedicí do skladu (Toneráček) by
+ * ranní expedice objednávku zadržovala napořád, i vyřízenou. S číslem
+ * zásilky z ikony ji další běh pošle se štítkem. Sdílí ji důvod zadržení níž
+ * i texty v src/balik-po-zaplaceni.js (řádek Balík, hlášky, push automatu,
+ * okno ikony stejnými slovy); `kde` upřesní ikonu („ na detailu objednávky“
+ * v pushi a důvodu zadržení, „ v záhlaví“ v textech vykreslených na detailu,
+ * kde ikona je).
+ */
+export function radaPoNejistem(kde = '') {
+  return `když zásilka nevznikla, podejte balík ikonou${kde}; když vznikla, zrušte ji v Zásilkovně a pak podejte balík ikonou`;
+}
+
+/**
  * Co se stalo, řečí obsluhy. Používá UI i push. Klíče jsou hodnoty
  * shop_orders.warehouse_hold_reason (CHECK migrace 037) a navíc
  * 'balik-nepotvrzen', jen text: duvodZadrzeni.
@@ -112,15 +129,20 @@ export const DUVODY_POZASTAVENI = {
   'bez-vydejniho-mista': 'objednávka nemá výdejní místo Zásilkovny, balík nelze podat – zkontrolujte objednávku v e-shopu',
   'balik-nepodan': 'e-shop balík nepodal (Zásilkovna nebo e-shop neodpověděl), zkusí se znovu',
   // Nejistý výsledek podání (podani_baliku.kod 'nejiste', src/balik-po-zaplaceni.js).
-  'balik-nepotvrzen': 'web e-shopu balík nepotvrdil a zásilka mohla v Zásilkovně vzniknout: automat, vyřízení ani ranní expedice balík samy znovu nepodají – zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte ji ikonou na detailu objednávky; když vznikla, odešlete ji ze Zásilkovny a objednávku vyřiďte (e-mail s fakturou odejde bez čísla zásilky)',
+  'balik-nepotvrzen': `web e-shopu balík nepotvrdil a zásilka mohla v Zásilkovně vzniknout: automat, vyřízení ani ranní expedice balík samy znovu nepodají – zkontrolujte Zásilkovnu: ${radaPoNejistem(' na detailu objednávky')}`,
   'stitek-nestazen': 'štítek se nepodařilo stáhnout ze Zásilkovny, zkusí se znovu',
   'neplatne-cislo-zasilky': 'číslo zásilky není platné číslo Zásilkovny',
 };
 
+/**
+ * Krátké texty do pushe ranní expedice („#123 – …; #124 – …“), bez středníku.
+ * Po nejistém výsledku i krátký text řekne, že vzniklou zásilku je třeba
+ * před podáním ikonou zrušit, jinak by k objednávce vznikla druhá.
+ */
 const DUVODY_KRATCE = {
   'bez-vydejniho-mista': 'bez výdejního místa',
   'balik-nepodan': 'balík se nepodal',
-  'balik-nepotvrzen': 'balík nepotvrzený, zkontrolujte Zásilkovnu',
+  'balik-nepotvrzen': 'balík nepotvrzený: zkontrolujte Zásilkovnu, vzniklou zásilku zrušte, pak balík podejte ikonou',
   'stitek-nestazen': 'štítek se nestáhl',
   'neplatne-cislo-zasilky': 'neplatné číslo zásilky',
 };
@@ -130,7 +152,8 @@ const DUVODY_KRATCE = {
  * výsledku podání (`kodBaliku` = podani_baliku.kod 'nejiste', bez čísla
  * zásilky) zůstává v databázi 'balik-nepodan': warehouse_hold_reason hlídá
  * CHECK a weby e-shopů ho čtou v objednávce (o.*), nová hodnota by změnila
- * odpověď API. Obsluha ale dostane text, že balík podá jen ikona.
+ * odpověď API. Obsluha ale dostane text, že balík podá jen ikona, s radou
+ * radaPoNejistem (pro každý stav objednávky stejnou).
  */
 export function duvodZadrzeni(reason, kodBaliku = '') {
   return reason === 'balik-nepodan' && kodBaliku === 'nejiste' ? 'balik-nepotvrzen' : reason;

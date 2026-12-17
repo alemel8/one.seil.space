@@ -1,0 +1,249 @@
+<%#
+  Ruční interní doklad k pohybu v bance (src/routes/interni-doklady.js).
+  Řádky skládá skript stránky: faktury (vydaná +, přijatá −, částku určuje
+  faktura) a řádky bez dokladu (poplatek, jiné). Uložit jde, až součet
+  řádků přesně dá částku pohybu; server to ověří znovu.
+%>
+<%
+  const fmt = (n) => Number(n).toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const znamenko = (n) => `${Number(n) >= 0 ? '+' : '−'}${fmt(Math.abs(n))}`;
+  const mena = t.currency || 'CZK';
+  const data = { castka, mena, radky, dobirky, druhy: DRUHY_RADKU };
+  const tvar = (n, jeden, par, mnoho) => `${n} ${n === 1 ? jeden : (n >= 2 && n <= 4 ? par : mnoho)}`;
+%>
+<div class="page-header">
+  <div class="page-header-left">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+      <a href="/ucetnictvi/banka" class="btn btn-ghost btn-sm" data-zpet>← Banka</a>
+      <h1>Nový interní doklad</h1>
+    </div>
+    <p><%= DRUHY_DOKLADU[druh] %>: <%= znamenko(castka) %> <%= mena %> · <%= t.counterparty_name || t.message || '–' %> · <%= ceskeDatum(t.datum) %></p>
+  </div>
+</div>
+
+<% if (chyba) { %>
+<div class="hlaska hlaska-chyba" role="alert" data-chyba><%= chyba %><% if (rozdil) { %> Rozdíl <%= fmt(rozdil) %> <%= mena %>.<% } %></div>
+<% } %>
+<% if (t.matched_invoice_id || t.matched_receipt_id) { %>
+<div class="hlaska hlaska-varovani" role="alert">Pohyb už je spárovaný s dokladem. Interní doklad k němu založíte, až v Bance zrušíte párování.</div>
+<% } %>
+<% if (navrh && navrh.radky) { %>
+<div class="hlaska hlaska-ok" role="status" data-navrh="sedi">
+  Návrh sedí: <%= tvar(navrh.dobirky.length, 'nejstarší doručená dobírka', 'nejstarší doručené dobírky', 'nejstarších doručených dobírek') %><%= navrh.zapocet ? `, odečtená faktura Zásilkovny ${navrh.faktura.supplier_number || navrh.faktura.number} (${fmt(navrh.zapocet)} ${mena})` : '' %>. Zkontrolujte a uložte.
+</div>
+<% } else if (duvod) { %>
+<div class="hlaska hlaska-info" role="status" data-navrh="nesedi"><%= duvod %></div>
+<% } %>
+<% if (stripe && stripe.radky) { %>
+<div class="hlaska hlaska-ok" role="status" data-navrh="sedi" data-stripe-vyplata="<%= stripe.payout.id %>">
+  Rozpis ze Stripe sedí: výplata <span class="mono"><%= stripe.payout.id %></span> (<%= stripe.eshop %>), <%= tvar(stripe.platby.length, 'platba kartou', 'platby kartou', 'plateb kartou') %> s fakturami, poplatky po měsících<%= stripe.rozpis.climateH ? ' a příspěvek Stripe Climate' : '' %>. Zkontrolujte a uložte.
+</div>
+<% } else if (stripe) { %>
+<div class="hlaska hlaska-info" role="status" data-navrh="nesedi"<%- stripe.payout ? ` data-stripe-vyplata="${stripe.payout.id}"` : '' %>>
+  <%= DUVODY_STRIPE[stripe.duvod] || stripe.duvod %><% if (stripe.payout) { %> Výplata <span class="mono"><%= stripe.payout.id %></span> (<%= stripe.eshop %>)<%= stripe.doklad ? `, doklad ${stripe.doklad}` : '' %>.<% } %>
+  <% const problemy = (stripe.platby || []).filter(p => p.problem); %>
+  <% if (problemy.length) { %>
+  <ul style="margin:8px 0 0 18px;line-height:1.5;">
+    <% problemy.forEach(p => { %>
+    <li data-problem="<%= p.problem %>">Platba <%= fmt(p.castkaH / 100) %> <%= mena %> z <%= ceskeDatum(p.den) %>, objednávka <%= p.objednavka ? `#${p.objednavka}` : '?' %>: <%= PROBLEMY_PLATEB[p.problem] %><%= p.faktura ? ` (faktura ${p.faktura.number}, ${fmt(p.faktura.total_amount)} ${mena})` : '' %></li>
+    <% }) %>
+  </ul>
+  <% } %>
+  <% if (stripe.rozpis && stripe.rozpis.nezname.length) { %>
+  <ul style="margin:8px 0 0 18px;line-height:1.5;">
+    <% stripe.rozpis.nezname.forEach(n => { %>
+    <li data-nezname="<%= n.typ %>"><%= n.typ %> <%= fmt(n.castkaH / 100) %> <%= mena %><%= n.popis ? ` · ${n.popis}` : '' %></li>
+    <% }) %>
+  </ul>
+  <% } %>
+</div>
+<% } %>
+<% if (druh === 'stripe' && !(stripe && stripe.platby)) { %>
+<p class="form-hint" style="margin-bottom:16px;line-height:1.5;">Rozpis výplaty najdete ve Stripe: Zůstatky → Výplaty → výplata → transakce. Přidejte faktury plateb kartou a poplatky opište jako řádek Poplatek se znaménkem minus.</p>
+<% } %>
+
+<div style="display:flex;flex-direction:column;gap:20px;">
+  <div class="card">
+    <div class="card-header"><strong>Řádky dokladu</strong></div>
+    <div class="table-wrapper" style="border:none;">
+      <table class="data-table" style="min-width:0;">
+        <thead><tr><th>Doklad</th><th class="hide-mobile">Popis</th><th class="num mobil">Částka</th><th class="mobil" aria-label="Odebrat"></th></tr></thead>
+        <tbody id="idRadky"></tbody>
+        <tfoot>
+          <tr><td colspan="2" class="hide-mobile">Součet řádků</td><td class="zobrazit-mobil">Součet</td><td class="num mobil" id="idSoucet">0,00</td><td></td></tr>
+          <tr><td colspan="2" class="hide-mobile">Pohyb v bance</td><td class="zobrazit-mobil">Pohyb</td><td class="num mobil"><%= znamenko(castka) %></td><td></td></tr>
+          <tr><td colspan="2" class="hide-mobile" style="font-weight:600;">Rozdíl</td><td class="zobrazit-mobil" style="font-weight:600;">Rozdíl</td><td class="num mobil" style="font-weight:700;" id="idRozdil" data-rozdil>0,00</td><td></td></tr>
+        </tfoot>
+      </table>
+    </div>
+    <form method="post" action="/ucetnictvi/interni-doklady" class="card-body" id="idFormular" style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;border-top:1px solid var(--border);">
+      <input type="hidden" name="pohyb" value="<%= t.public_id %>">
+      <input type="hidden" name="radky" id="idRadkyJson" value="[]">
+      <% if (stripe && stripe.payout && stripe.duvod !== 'vyplata-v-dokladu') { %><input type="hidden" name="stripe_payout" value="<%= stripe.payout.id %>"><% } %>
+      <div class="form-group" style="flex:1 1 260px;margin:0;">
+        <label class="form-label" for="idPopis">Popis dokladu</label>
+        <input type="text" name="popis" id="idPopis" class="form-control" maxlength="300" value="<%= stripe && stripe.payout ? `Výplata Stripe ${stripe.eshop}, ${stripe.payout.id}` : `${DRUHY_DOKLADU[druh]}${t.variable_symbol && t.variable_symbol !== '0' ? `, VS ${t.variable_symbol}` : ''}` %>">
+      </div>
+      <button type="submit" class="btn btn-primary" id="idUlozit" disabled>Uložit interní doklad</button>
+    </form>
+  </div>
+
+  <% if (dobirky.length) { %>
+  <div class="card">
+    <div class="card-header"><strong>Doručené dobírky bez dokladu</strong></div>
+    <div class="table-wrapper" style="border:none;">
+      <table class="data-table" style="min-width:0;">
+        <thead><tr><th>Faktura</th><th class="hide-mobile">Objednávka</th><th class="mobil">Doručeno</th><th class="num mobil">Částka</th><th class="mobil" aria-label="Přidat"></th></tr></thead>
+        <tbody>
+          <% dobirky.forEach((k, i) => { %>
+          <tr>
+            <td class="mono"><%= k.cislo %></td>
+            <td class="hide-mobile">#<%= k.objednavka %><%= k.eshop ? ` · ${k.eshop}` : '' %></td>
+            <td class="mono sekundarni mobil"><%= ceskeDatum(k.doruceno) %></td>
+            <td class="num mobil"><%= fmt(k.castka) %></td>
+            <td class="mobil"><button type="button" class="btn btn-ghost btn-sm" data-pridat-dobirku="<%= i %>">Přidat</button></td>
+          </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <% } %>
+
+  <div class="card">
+    <div class="card-header"><strong>Přidat fakturu</strong></div>
+    <div class="card-body" style="display:flex;flex-direction:column;gap:12px;">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <select id="idDruhFaktury" class="form-select" aria-label="Druh faktury" style="max-width:220px;">
+          <option value="issued">Vydané (+)</option>
+          <option value="received">Přijaté (−, zápočet)</option>
+        </select>
+        <input type="text" id="idHledat" class="form-control" placeholder="Číslo faktury nebo firma…" aria-label="Hledat fakturu" style="flex:1 1 220px;">
+      </div>
+      <div id="idVysledky" class="sekundarni" style="font-size:13px;">Napište aspoň 3 znaky.</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header"><strong>Přidat řádek bez dokladu</strong></div>
+    <div class="card-body" style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;">
+      <div class="form-group" style="margin:0;">
+        <label class="form-label" for="idDruhRadku">Druh</label>
+        <select id="idDruhRadku" class="form-select"><option value="poplatek">Poplatek</option><option value="jine">Jiné</option></select>
+      </div>
+      <div class="form-group" style="flex:1 1 220px;margin:0;">
+        <label class="form-label" for="idPopisRadku">Popis</label>
+        <input type="text" id="idPopisRadku" class="form-control" maxlength="300" placeholder="Poplatky Stripe">
+      </div>
+      <div class="form-group" style="margin:0;flex:0 1 160px;">
+        <label class="form-label" for="idCastkaRadku">Částka</label>
+        <input type="text" id="idCastkaRadku" class="form-control" inputmode="decimal" placeholder="-35,20">
+      </div>
+      <button type="button" class="btn btn-outline" id="idPridatRadek">Přidat</button>
+    </div>
+    <p class="form-hint" style="margin:0 16px 16px;">Srážku (poplatek) zadejte se znaménkem minus.</p>
+  </div>
+</div>
+
+<script type="application/json" id="idData"><%- JSON.stringify(data).replace(/</g, '\\u003c') %></script>
+<script>
+(function () {
+  const data = JSON.parse(document.getElementById('idData').textContent);
+  const radky = data.radky.slice();
+  const halere = (x) => Math.round(Number(x) * 100);
+  const fmt = (h) => (h / 100).toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const znamenko = (h) => `${h >= 0 ? '+' : '−'}${fmt(Math.abs(h))}`;
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const tbody = document.getElementById('idRadky');
+
+  function vykresli() {
+    tbody.innerHTML = radky.length ? radky.map((r, i) => `<tr data-radek-faktura="${esc(r.invoiceId || '')}">
+      <td>${r.invoiceId ? `<span class="mono">${esc(r.cislo)}</span>` : '<span class="sekundarni">–</span>'}
+        <div class="sekundarni" style="font-size:12px;">${esc(data.druhy[r.druh] || r.druh)}${r.stav === 'Zaplacena' ? ' · už zaplacená' : ''}</div>
+        ${r.popis ? `<div class="zobrazit-mobil sekundarni" style="font-size:12px;">${esc(r.popis)}</div>` : ''}</td>
+      <td class="hide-mobile" style="white-space:normal;">${esc(r.popis || '')}${r.objednavka ? `<div class="sekundarni" style="font-size:12px;">#${esc(r.objednavka)}${r.doruceno ? ` · doručeno ${esc(r.doruceno.split('-').reverse().map(Number).join('. '))}` : ''}</div>` : ''}</td>
+      <td class="num mobil"><span class="${r.castka >= 0 ? 'pole-uspech' : 'pole-varovani'}">${znamenko(halere(r.castka))}</span></td>
+      <td class="mobil"><button type="button" class="btn btn-ghost btn-sm" data-odebrat="${i}" aria-label="Odebrat řádek" style="color:var(--danger);">✕</button></td>
+    </tr>`).join('') : '<tr><td colspan="4"><div class="prazdno"><strong>Zatím žádný řádek</strong>Přidejte faktury nebo poplatek níž.</div></td></tr>';
+    const soucet = radky.reduce((a, r) => a + halere(r.castka), 0);
+    const rozdil = halere(data.castka) - soucet;
+    document.getElementById('idSoucet').textContent = znamenko(soucet);
+    const el = document.getElementById('idRozdil');
+    el.textContent = rozdil === 0 ? '0,00 ✓' : znamenko(rozdil);
+    el.className = `num mobil ${rozdil === 0 ? 'pole-uspech' : 'pole-varovani'}`;
+    document.getElementById('idUlozit').disabled = rozdil !== 0 || !radky.length;
+    document.getElementById('idRadkyJson').value = JSON.stringify(radky.map(r => r.invoiceId
+      ? { invoiceId: r.invoiceId }
+      : { druh: r.druh, popis: r.popis, castka: (halere(r.castka) / 100).toFixed(2), ...(r.obdobi ? { obdobi: r.obdobi } : {}) }));
+    document.querySelectorAll('[data-pridat-dobirku]').forEach(b => {
+      b.disabled = radky.some(r => r.invoiceId === data.dobirky[b.dataset.pridatDobirku].invoiceId);
+    });
+  }
+
+  function pridej(r) {
+    if (r.invoiceId && radky.some(x => x.invoiceId === r.invoiceId)) return;
+    radky.push(r);
+    vykresli();
+  }
+
+  document.addEventListener('click', (e) => {
+    const odebrat = e.target.closest('[data-odebrat]');
+    if (odebrat) { radky.splice(Number(odebrat.dataset.odebrat), 1); vykresli(); return; }
+    const dobirka = e.target.closest('[data-pridat-dobirku]');
+    if (dobirka) { pridej({ ...data.dobirky[dobirka.dataset.pridatDobirku], popis: '' }); return; }
+    const faktura = e.target.closest('[data-pridat-fakturu]');
+    if (faktura) { pridej(JSON.parse(faktura.dataset.pridatFakturu)); return; }
+  });
+
+  document.getElementById('idPridatRadek').addEventListener('click', () => {
+    const popis = document.getElementById('idPopisRadku').value.trim();
+    const castka = Number(document.getElementById('idCastkaRadku').value.replace(/\s/g, '').replace('−', '-').replace(',', '.'));
+    if (!popis || !Number.isFinite(castka) || halere(castka) === 0) {
+      document.getElementById('idPopisRadku').focus();
+      return;
+    }
+    pridej({ druh: document.getElementById('idDruhRadku').value, popis, castka });
+    document.getElementById('idPopisRadku').value = '';
+    document.getElementById('idCastkaRadku').value = '';
+  });
+
+  // Faktury k likvidaci (bez pohybu) z téhož seznamu jako okno Zlikvidovat v Bance.
+  let casovac = null;
+  const vysledky = document.getElementById('idVysledky');
+  function hledej() {
+    const q = document.getElementById('idHledat').value.trim();
+    const druh = document.getElementById('idDruhFaktury').value;
+    if (q.length < 3) { vysledky.textContent = 'Napište aspoň 3 znaky.'; return; }
+    vysledky.textContent = 'Hledám…';
+    fetch(`/api/banka/doklady?type=${druh}&q=${encodeURIComponent(q)}`, { headers: { accept: 'application/json' } })
+      .then(r => r.json())
+      .then(rows => {
+        const vhodne = rows.filter(r => r.doc_type !== 'proforma' && (r.currency || 'CZK') === data.mena);
+        if (!vhodne.length) { vysledky.textContent = 'Nic nenalezeno (zálohové faktury a jiné měny se nenabízejí).'; return; }
+        vysledky.innerHTML = `<table class="data-table" style="min-width:0;"><tbody>${vhodne.map(r => {
+          const vydana = r.doc_type === 'issued';
+          const radek = { invoiceId: r.id, druh: vydana ? 'vydana' : 'prijata', cislo: r.number, popis: r.name || '',
+            castka: (vydana ? 1 : -1) * Number(r.total_amount), stav: r.status };
+          return `<tr><td class="mono">${esc(r.number)}${r.cislo_dodavatele ? `<div class="sekundarni" style="font-size:12px;">${esc(r.cislo_dodavatele)}</div>` : ''}</td>
+            <td class="hide-mobile">${esc(r.name || '–')}${r.status === 'Zaplacena' ? ' <span class="badge badge-ok">Zaplacená</span>' : ''}</td>
+            <td class="num">${znamenko(halere(radek.castka))}</td>
+            <td><button type="button" class="btn btn-ghost btn-sm" data-pridat-fakturu="${esc(JSON.stringify(radek))}">Přidat</button></td></tr>`;
+        }).join('')}</tbody></table>`;
+      })
+      .catch(() => { vysledky.textContent = 'Hledání se nepovedlo.'; });
+  }
+  document.getElementById('idHledat').addEventListener('input', () => { clearTimeout(casovac); casovac = setTimeout(hledej, 250); });
+  document.getElementById('idDruhFaktury').addEventListener('change', hledej);
+
+  vykresli();
+})();
+</script>
+
+<style>
+  /* Popisky jen pro telefon: tam se sloupce Druh a Popis schovají (hide-mobile). */
+  .zobrazit-mobil { display: none; }
+  @media (max-width: 768px) {
+    div.zobrazit-mobil { display: block; }
+    .data-table td.zobrazit-mobil { display: table-cell; }
+  }
+</style>

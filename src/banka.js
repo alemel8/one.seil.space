@@ -21,7 +21,9 @@
  * vydanými a u přijatých musí sedět i částka a měna.
  *
  * Pohyb, ke kterému se doklad hned nenašel, zkouší sparujNezlikvidovane()
- * po každém stažení znovu: faktura mohla přijít až po platbě.
+ * po každém stažení znovu: faktura mohla přijít až po platbě. Pohyb
+ * zlikvidovaný interním dokladem (src/interni-doklady.js) ne, a pohyb, jehož
+ * párování nebo interní doklad někdo zrušil, taky ne: spárovat ho jde jen ručně.
  *
  * Variabilní symbol se porovnává celý, ne jako podřetězec čísla dokladu.
  * Na doklad se tiskne invoiceVs() (posledních 10 číslic čísla), takže se
@@ -81,7 +83,7 @@ export function klicVs(vs) {
  * mezitím zmizel (sloupec `transaction_date` je NOT NULL).
  */
 export async function zaplatDokladPohybem(sql, { docId, txId, now = new Date() }) {
-  await sql`
+  const zaplacene = await sql`
     UPDATE accounting_invoices
     SET status = 'Zaplacena',
         paid_date = COALESCE(
@@ -90,7 +92,13 @@ export async function zaplatDokladPohybem(sql, { docId, txId, now = new Date() }
         ),
         bank_transaction_id = ${txId}, modified_at = NOW()
     WHERE id = ${docId} AND status != 'Zaplacena'
+    RETURNING id
   `;
+  // Zaplacená faktura nemá v Upomínkách co čekat na odeslání. Odeslané
+  // upomínky zůstávají v historii.
+  if (zaplacene.length) {
+    await sql`UPDATE invoice_reminders SET status = 'zrusena' WHERE invoice_id = ${docId} AND status = 'ceka'`;
+  }
 }
 
 /**
@@ -180,23 +188,39 @@ export const DODATECNE_DNU = 90;
  * Jen pohyby, které přišly z banky samy (Fio, webhook: external_id a ne import
  * CSV) za posledních DODATECNE_DNU dní, a jen s VS. Starší ani ručně zapsané
  * se nebudí: zaplacená zálohovka pošle objednávku do skladu. Pohyb, který
- * mezitím zlikvidoval člověk, se přeskočí. Vrací počet spárovaných.
+ * mezitím zlikvidoval člověk (faktura, účtenka) nebo interní doklad
+ * (matched_interni_doklad_id, src/interni-doklady.js), se přeskočí.
+ *
+ * Přeskočí se i pohyb, jehož párování člověk zrušil (matched_by bez dokladu,
+ * POST /ucetnictvi/banka/:id/zrusit-parovani): VS by ho po příštím stažení
+ * spároval zpátky, nejčastěji k téže zálohovce, kterou zrušení vrátilo na
+ * Nezaplacena (poZruseniParovani). Ta by byla zase Zaplacena, automat po
+ * zaplacení by podal balík a expedice ji poslala do skladu. Ručně spárovat
+ * takový pohyb jde dál (POST …/parovat). Stejně se přeskočí pohyb, jehož
+ * interní doklad někdo zrušil (zrusInterniDoklad v src/interni-doklady.js):
+ * ten značku matched_by zapíše taky, ale skript bez uživatele ji zapsat
+ * nemá komu, proto hlídá i samotný zrušený doklad (jako automat výplat,
+ * mel_doklad). Vrací počet spárovaných.
  */
 export async function sparujNezlikvidovane(sql, { now = new Date() } = {}) {
   const od = pridejDny(prazskeDatum(now), -DODATECNE_DNU);
   const pohyby = await sql`
-    SELECT id FROM accounting_bank_transactions
-    WHERE matched_invoice_id IS NULL AND matched_receipt_id IS NULL
-      AND external_id IS NOT NULL AND import_id IS NULL
-      AND transaction_date >= ${od} AND variable_symbol ~ '[1-9]'
-    ORDER BY id
+    SELECT t.id FROM accounting_bank_transactions t
+    WHERE t.matched_invoice_id IS NULL AND t.matched_receipt_id IS NULL AND t.matched_interni_doklad_id IS NULL
+      AND t.matched_by IS NULL
+      AND NOT EXISTS (SELECT 1 FROM interni_doklady d WHERE d.bank_transaction_id = t.id)
+      AND t.external_id IS NOT NULL AND t.import_id IS NULL
+      AND t.transaction_date >= ${od} AND t.variable_symbol ~ '[1-9]'
+    ORDER BY t.id
   `;
   let sparovano = 0;
   for (const { id } of pohyby) {
     const hotovo = await sql.begin(async tx => {
       const [t] = await tx`
-        SELECT id, type, amount, currency, variable_symbol FROM accounting_bank_transactions
-        WHERE id = ${id} AND matched_invoice_id IS NULL AND matched_receipt_id IS NULL
+        SELECT t.id, t.type, t.amount, t.currency, t.variable_symbol FROM accounting_bank_transactions t
+        WHERE t.id = ${id} AND t.matched_invoice_id IS NULL AND t.matched_receipt_id IS NULL AND t.matched_interni_doklad_id IS NULL
+          AND t.matched_by IS NULL
+          AND NOT EXISTS (SELECT 1 FROM interni_doklady d WHERE d.bank_transaction_id = t.id)
         FOR UPDATE
       `;
       if (!t) return false;
@@ -218,8 +242,13 @@ export async function sparujNezlikvidovane(sql, { now = new Date() } = {}) {
  *
  * Každý pohyb ve vlastní databázové transakci: vložení, spárování a zaplacení
  * dokladu buď proběhnou celé, nebo vůbec. Vrací { imported, skipped, matched }.
+ *
+ * Doplnění starých pohybů z Fio (doplnHistorii v src/fio-banka.js) posílá
+ * `parovat: false` a `importId`: staré pohyby se jen uloží jako import
+ * a spárují se až po kontrole v návrhu zpětné likvidace
+ * (src/zpetna-likvidace.js), dodatečné párování je s importem nebudí.
  */
-export async function ulozPohyby(sql, { bankAccountId, pohyby }) {
+export async function ulozPohyby(sql, { bankAccountId, pohyby, parovat = true, importId = null }) {
   let imported = 0, skipped = 0, matched = 0;
 
   for (const p of pohyby) {
@@ -230,12 +259,12 @@ export async function ulozPohyby(sql, { bankAccountId, pohyby }) {
     const vysledek = await sql.begin(async tx => {
       const [radek] = await tx`
         INSERT INTO accounting_bank_transactions
-          (bank_account_id, external_id, type, amount, currency,
+          (bank_account_id, import_id, external_id, type, amount, currency,
            counterparty_account, counterparty_name,
            variable_symbol, constant_symbol, specific_symbol,
            message, transaction_date, notes)
         VALUES (
-          ${bankAccountId}, ${p.externalId ? String(p.externalId) : null},
+          ${bankAccountId}, ${importId}, ${p.externalId ? String(p.externalId) : null},
           ${type}, ${Math.abs(castka)}, ${p.mena || 'CZK'},
           ${p.protiucet || ''}, ${p.nazevProtiuctu || ''},
           ${p.vs || ''}, ${p.ks || ''}, ${p.ss || ''},
@@ -245,6 +274,7 @@ export async function ulozPohyby(sql, { bankAccountId, pohyby }) {
         RETURNING id
       `;
       if (!radek) return 'duplicita';
+      if (!parovat) return 'ulozeno';
 
       const docId = await najdiDokladKPohybu(tx, { type, vs: p.vs, castka: Math.abs(castka), mena: p.mena || 'CZK' });
       if (!docId) return 'ulozeno';

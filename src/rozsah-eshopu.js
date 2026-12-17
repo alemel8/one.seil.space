@@ -405,6 +405,7 @@ export const PRAVIDLA_ADRES = Object.freeze({
   '/ucetnictvi/zalohove-faktury': KOD('seznam v rozsahu'),
   '/ucetnictvi/vydane-faktury/vytvorit': KOD('jen řada e-shopu v rozsahu'),
   '/ucetnictvi/vydane-faktury/smazat-vybrane': KOD('jen faktury v rozsahu'),
+  '/ucetnictvi/vydane-faktury/upominky-vybrane': KOD('jen faktury v rozsahu'),
   '/ucetnictvi/vydane-faktury/export.csv': KOD('export v rozsahu'),
   '/ucetnictvi/vydane-faktury/pohoda-xml': KOD('export v rozsahu'),
   '/ucetnictvi/vydane-faktury/:id': faktura,

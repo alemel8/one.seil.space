@@ -257,8 +257,10 @@ describe('vydané objednávky zboží proti serveru', { skip: PRESKOCIT }, () =>
 
     const html = await (await u.A.req.get(await adr(`${VO}/${f.vo}`))).text();
     assert.ok(/899,50\s/.test(html) || html.includes('899,50'), 'součet 5 × 89,90 + 10 × 45');
-    assert.ok(html.includes(`href="${await adr(`/ucetnictvi/vydane-nabidky/${f.q}`)}"`), 'řetěz začíná vydanou nabídkou');
-    assert.ok(html.includes('data-krok="nabidka"') && html.includes('data-krok="vydana_objednavka"'));
+    assert.ok(!html.includes('data-krok='), 'řetěz je na záložce Faktury');
+    const naFakturach = await (await u.A.req.get(await adr(`${VO}/${f.vo}?tab=faktury`))).text();
+    assert.ok(naFakturach.includes(`href="${await adr(`/ucetnictvi/vydane-nabidky/${f.q}`)}"`), 'řetěz začíná vydanou nabídkou');
+    assert.ok(naFakturach.includes('data-krok="nabidka"') && naFakturach.includes('data-krok="vydana_objednavka"'));
 
     // Neznámé číslo neuloží nic, prázdné vazbu zruší.
     const spatne = await uloz(VO, f.vo, { nabidka: 'Q99-9999', stav: 'dodana' });
@@ -303,8 +305,8 @@ describe('vydané objednávky zboží proti serveru', { skip: PRESKOCIT }, () =>
     assert.equal((await sql`SELECT COUNT(*)::int AS n FROM nakupni_doklady WHERE predchozi_id = ${pn}`)[0].n, 1);
 
     // Celý řetěz VP → PN → VO z každého článku.
-    for (const [cesta, id] of [[VP, vp], [PN, pn], [VO, vo.id]]) {
-      const html = await (await u.A.req.get(await adr(`${cesta}/${id}`))).text();
+    for (const [cesta, id, zalozka] of [[VP, vp, ''], [PN, pn, ''], [VO, vo.id, '?tab=faktury']]) {
+      const html = await (await u.A.req.get(await adr(`${cesta}/${id}${zalozka}`))).text();
       const kroky = [...html.matchAll(/data-krok="([a-z_]+)"/g)].map(m => m[1]);
       assert.deepEqual(kroky, ['vydana_poptavka', 'prijata_nabidka', 'vydana_objednavka'], `${cesta}`);
       assert.ok(!html.includes('data-dalsi='), `${cesta}: řetěz je celý`);
@@ -327,10 +329,10 @@ describe('vydané objednávky zboží proti serveru', { skip: PRESKOCIT }, () =>
 
   test('mazání: nabídka s objednávkou ne, objednávka jen rozpracovaná a nabídce zůstane stav', async () => {
     const naNabidku = await u.A.req.post(`${PN}/${f.pn}/smazat`);
-    assert.equal(naNabidku.headers.get('location'), await adr(`${PN}/${f.pn}?smazatError=objednavka#smazani`));
+    assert.equal(naNabidku.headers.get('location'), await adr(`${PN}/${f.pn}?tab=historie&smazatError=objednavka#smazani`));
 
     const objednana = await u.A.req.post(`${VO}/${f.vo}/smazat`);
-    assert.equal(objednana.headers.get('location'), await adr(`${VO}/${f.vo}?smazatError=stavObjednavky#smazani`));
+    assert.equal(objednana.headers.get('location'), await adr(`${VO}/${f.vo}?tab=historie&smazatError=stavObjednavky#smazani`));
     assert.ok(await doklad(f.vo));
 
     const res = await u.A.req.post(`${VO}/${f.voZNabidky}/smazat`);
@@ -364,7 +366,7 @@ describe('vydané objednávky zboží proti serveru', { skip: PRESKOCIT }, () =>
       const fd = new FormData();
       fd.append('soubory', new Blob([PDF], { type: 'application/pdf' }), jmeno);
       const res = await fetch(`${BASE}${VO}/${id}/prilohy`, { method: 'POST', body: fd, headers: { cookie: u.A.cookie }, redirect: 'manual' });
-      assert.equal(res.headers.get('location'), await adr(`${VO}/${id}?saved=prilohy#prilohy`));
+      assert.equal(res.headers.get('location'), await adr(`${VO}/${id}?tab=prilohy&saved=prilohy`));
       return (await sql`SELECT id FROM attachments WHERE nakupni_doklad_id = ${id}`)[0].id;
     };
     const svoje = await nahraj(f.vo, `potvrzeni-${r}.pdf`);
@@ -375,8 +377,9 @@ describe('vydané objednávky zboží proti serveru', { skip: PRESKOCIT }, () =>
     assert.equal((await u.O.req.get(await verejna(sql, `/doklady/priloha/${svoje}`))).status, 200, 'omezený, svůj e-shop');
     // Rozsah hlídá strážce (src/rozsah-eshopu.js, pravidlo /doklady/priloha/:id).
     assert.equal((await u.O.req.get(`/doklady/priloha/${cizi}`)).status, 404, 'omezený, SEIL bez e-shopu');
-    const html = await (await u.A.req.get(await adr(`${VO}/${f.vo}`))).text();
+    const html = await (await u.A.req.get(await adr(`${VO}/${f.vo}?tab=prilohy`))).text();
     assert.ok(html.includes(`potvrzeni-${r}.pdf`));
+    assert.match(html, /class="tab active" aria-current="page">Přílohy <span class="tab-pocet">1<\/span>/, 'záložka s počtem');
   });
 
   test('Nastavení → Eshopy: dodavatel zboží se uloží, neznámá firma ne, starý formulář ho nechá', async () => {

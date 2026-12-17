@@ -1,0 +1,121 @@
+<%#
+  Detail interního dokladu (src/interni-doklady.js): pohyb v bance a řádky,
+  jejichž součet je jeho částka. Zrušení vrátí faktury, které doklad zaplatil.
+%>
+<%
+  const fmt = (n) => Number(n).toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const znamenko = (n) => `${Number(n) >= 0 ? '+' : '−'}${fmt(Math.abs(n))}`;
+  const cas = (okamzik) => new Date(okamzik).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const adresaFaktury = (r) => r.faktura_typ === 'received' ? `/ucetnictvi/prijate-faktury/${r.invoice_id}` : `/ucetnictvi/vydane-faktury/${r.invoice_id}`;
+  const soucet = d.radky.reduce((a, r) => a + Math.round(Number(r.castka) * 100), 0) / 100;
+  const zrusen = Boolean(d.zrusen_at);
+  const adresaBanky = d.pohyb_id ? `/ucetnictvi/banka?ucet=${d.bank_account_id}&q=${encodeURIComponent(d.variable_symbol || d.counterparty_name || '')}` : null;
+%>
+<div class="page-header">
+  <div class="page-header-left">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+      <a href="/ucetnictvi/interni-doklady" class="btn btn-ghost btn-sm" data-zpet>← Interní doklady</a>
+      <h1 class="mono"><%= d.cislo %></h1>
+      <% if (zrusen) { %><span class="badge badge-chyba" data-zruseny>Zrušený</span><% } %>
+    </div>
+    <p><%= DRUHY_DOKLADU[d.druh] || d.druh %> · <%= ceskeDatum(d.datum) %> · <%= d.automaticky ? 'založen automaticky' : 'založen ručně' %></p>
+  </div>
+  <% if (!zrusen) { %>
+  <div class="page-header-akce">
+    <form method="post" action="/ucetnictvi/interni-doklady/<%= d.public_id %>/zrusit" data-zrusit-doklad
+          data-potvrdit="Zrušit interní doklad <%= d.cislo %>? Faktury, které zaplatil, se vrátí mezi nezaplacené a pohyb v bance bude znovu k ruční likvidaci: sám se znovu nespáruje a automat doklad znovu nezaloží." data-potvrdit-ano="Zrušit doklad">
+      <button type="submit" class="btn btn-ghost" style="color:var(--danger);">Zrušit doklad</button>
+    </form>
+  </div>
+  <% } %>
+</div>
+
+<% if (ulozeno) { %><div class="hlaska hlaska-ok" role="status">Interní doklad je uložený, faktury v něm jsou zlikvidované.</div><% } %>
+<% if (zruseno && zrusen) { %><div class="hlaska hlaska-ok" role="status">Doklad je zrušený. Pohyb v bance je znovu k likvidaci.</div><% } %>
+<% if (zrusen) { %>
+<div class="hlaska hlaska-info" role="status">Zrušen <%= cas(d.zrusen_at) %><%= d.zrusil_jmeno ? `, ${d.zrusil_jmeno}` : '' %>. Řádky jsou jen pro historii, faktury už nedrží.</div>
+<% } %>
+
+<div style="display:flex;flex-direction:column;gap:20px;">
+  <div class="card">
+    <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+      <strong>Pohyb v bance</strong>
+      <% if (adresaBanky) { %><a href="<%= adresaBanky %>" class="btn btn-ghost btn-sm">Otevřít v Bance</a><% } %>
+    </div>
+    <% if (d.pohyb_id) { %>
+    <div class="card-body" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:14px;">
+      <div><div class="sekundarni" style="font-size:12px;margin-bottom:3px;">Protistrana</div><div style="font-weight:500;"><%= d.counterparty_name || d.message || '–' %></div><div class="sekundarni mono" style="font-size:12px;"><%= d.counterparty_account || '' %></div></div>
+      <div><div class="sekundarni" style="font-size:12px;margin-bottom:3px;">Částka</div><div class="<%= Number(d.castka) >= 0 ? 'pole-uspech' : 'pole-varovani' %>" style="font-weight:600;" data-castka-pohybu><%= znamenko(d.castka) %> <%= d.mena %></div></div>
+      <div><div class="sekundarni" style="font-size:12px;margin-bottom:3px;">Datum</div><div><%= ceskeDatum(d.pohyb_datum) %></div></div>
+      <div><div class="sekundarni" style="font-size:12px;margin-bottom:3px;">VS</div><div class="mono"><%= d.variable_symbol || '–' %></div></div>
+    </div>
+    <% } else { %>
+    <div class="card-body sekundarni">Pohyb v bance už v One SEIL není.</div>
+    <% } %>
+  </div>
+
+  <div class="card">
+    <div class="card-header"><strong>Řádky dokladu</strong></div>
+    <div class="table-wrapper" style="border:none;">
+      <table class="data-table" style="min-width:0;">
+        <thead><tr><th>Doklad</th><th class="hide-mobile">Druh</th><th class="hide-mobile">Popis</th><th class="num mobil">Částka</th></tr></thead>
+        <tbody>
+          <% d.radky.forEach(r => { %>
+          <tr data-radek="<%= r.druh %>">
+            <td>
+              <% if (r.invoice_id && r.faktura_typ) { %>
+                <a href="<%= adresaFaktury(r) %>" class="mono" style="color:var(--link);"><%= r.cislo_dokladu %></a>
+                <% if (r.faktura_stav) { %> <span class="badge badge-<%= tonStavu(r.faktura_stav) %>"><%= r.faktura_stav %></span><% } %>
+              <% } else if (r.cislo_dokladu) { %>
+                <span class="mono"><%= r.cislo_dokladu %></span>
+              <% } else { %>
+                <span class="sekundarni">–</span>
+              <% } %>
+              <div class="zobrazit-mobil sekundarni" style="font-size:12px;"><%= DRUHY_RADKU[r.druh] %><%= r.popis ? ` · ${r.popis}` : '' %></div>
+            </td>
+            <td class="hide-mobile"><%= DRUHY_RADKU[r.druh] || r.druh %><%= r.druh === 'prijata' ? ' (zápočet)' : '' %></td>
+            <td class="hide-mobile" style="white-space:normal;">
+              <%= r.popis || '–' %>
+              <% if (r.order_number) { %><div class="sekundarni" style="font-size:12px;">Objednávka #<%= r.order_number %><%= r.eshop ? ` · ${r.eshop}` : '' %></div><% } %>
+              <% if (r.invoice_id && !r.zaplatil) { %><div class="sekundarni" style="font-size:12px;">Už byla zaplacená, dostala jen pohyb.</div><% } %>
+              <% if (r.faktura_poplatku_public_id) { %>
+                <div class="sekundarni" style="font-size:12px;" data-faktura-poplatku>Uhrazuje fakturu Stripe <a href="/ucetnictvi/prijate-faktury/<%= r.faktura_poplatku_public_id %>" class="mono" style="color:var(--link);"><%= r.faktura_poplatku_cislo %></a></div>
+              <% } else if (r.druh === 'poplatek' && r.obdobi && !zrusen) { %>
+                <div class="sekundarni" style="font-size:12px;" data-ceka-faktura-poplatku>Faktura Stripe za poplatky <%= r.obdobi.slice(5) %>/<%= r.obdobi.slice(0, 4) %> se uhradí, až bude vyplacený celý měsíc.</div>
+              <% } %>
+            </td>
+            <td class="num mobil"><span class="<%= Number(r.castka) >= 0 ? 'pole-uspech' : 'pole-varovani' %>"><%= znamenko(r.castka) %></span></td>
+          </tr>
+          <% }) %>
+        </tbody>
+        <tfoot>
+          <tr>
+            <td colspan="3" class="hide-mobile" style="font-weight:600;">Součet = pohyb v bance</td>
+            <td class="zobrazit-mobil" style="font-weight:600;">Součet</td>
+            <td class="num mobil" style="font-weight:700;" data-soucet><%= znamenko(soucet) %> <%= d.mena %></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header"><strong>Údaje</strong></div>
+    <div class="card-body" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;">
+      <div><div class="sekundarni" style="font-size:12px;margin-bottom:3px;">Založen</div><div><%= cas(d.created_at) %>, <%= d.automaticky ? 'automat po stažení z banky' : (d.zalozil || '–') %></div></div>
+      <div><div class="sekundarni" style="font-size:12px;margin-bottom:3px;">Popis</div><div><%= d.popis || '–' %></div></div>
+      <% if (d.stripe_payout_id) { %>
+      <div data-stripe-vyplata="<%= d.stripe_payout_id %>"><div class="sekundarni" style="font-size:12px;margin-bottom:3px;">Výplata Stripe</div><div class="mono" style="word-break:break-all;"><%= d.stripe_payout_id %></div><div class="sekundarni mono" style="font-size:12px;"><%= d.stripe_ucet || '' %></div></div>
+      <% } %>
+    </div>
+  </div>
+</div>
+
+<style>
+  /* Popisky jen pro telefon: tam se sloupce Druh a Popis schovají (hide-mobile). */
+  .zobrazit-mobil { display: none; }
+  @media (max-width: 768px) {
+    div.zobrazit-mobil { display: block; }
+    .data-table td.zobrazit-mobil { display: table-cell; }
+  }
+</style>

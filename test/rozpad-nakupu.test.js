@@ -248,7 +248,21 @@ describe('rozpad: proti databázi', { skip: PRESKOCIT }, () => {
       const id = await vo(shop, [[`${RR}9`, 10]], [a, b], { stav: 'objednana' });
       const adresa = await verejna(sql, `${VOZ}/${id}`);
 
-      const html = await (await req.get(adresa)).text();
+      // Záložka Objednávka: Objednáno = 4 + 2 z navázaných objednávek, Skladem jen se zapnutým skladem e-shopu.
+      const radekPolozek = (h) => h.slice(h.indexOf('data-objednano>'), h.indexOf('</tr>', h.indexOf('data-objednano>')));
+      const naDokladu = await (await req.get(adresa)).text();
+      assert.doesNotMatch(naDokladu, /id="rozpad"/, 'rozpad je na záložce Přijaté objednávky');
+      assert.match(naDokladu, /<th class="num" title="[^"]+">Objednáno<\/th><th class="num" title="Sklad e-shopu je v One SEIL vypnutý[^"]*">Skladem<\/th>/);
+      assert.match(radekPolozek(naDokladu), /data-objednano>6<\/td>\s*<td class="num" data-skladem>–<\/td>/);
+      assert.match(naDokladu, /Přijaté objednávky <span class="tab-pocet">2<\/span>/);
+      await sql`INSERT INTO shop_sklad (shop_id, rezim, sledovat_od, faktury_od) VALUES (${shop}, 'evidence', NOW(), '2026-12-01')
+                ON CONFLICT (shop_id) DO UPDATE SET rezim = 'evidence', sledovat_od = NOW(), faktury_od = '2026-12-01'`;
+      await tx((t) => S.oprava(t, { kartaId: k.id, mnozstvi: 3, poznamka: 'test Skladem' }));
+      const seSkladem = await (await req.get(adresa)).text();
+      assert.match(radekPolozek(seSkladem), /data-objednano>6<\/td>\s*<td class="num" data-skladem>3<\/td>/);
+      assert.match(seSkladem, /Skladem = kusy na skladě One SEIL teď/);
+
+      const html = await (await req.get(`${adresa}?tab=objednavky`)).text();
       assert.match(html, /id="rozpad"/);
       assert.match(html, /data-rozpad-navrh>návrh</, 'před tikem návrh');
       const radek = html.slice(html.indexOf(`data-rozpad-radek="${RR}9"`), html.indexOf('</tr>', html.indexOf(`data-rozpad-radek="${RR}9"`)));
@@ -257,8 +271,8 @@ describe('rozpad: proti databázi', { skip: PRESKOCIT }, () => {
 
       const res = await req.post(`${adresa}/rozpad`);
       assert.equal(res.status, 302);
-      assert.equal(res.headers.get('location'), `${adresa}?saved=rozpad#rozpad`);
-      const po = await (await req.get(`${adresa}?saved=rozpad`)).text();
+      assert.equal(res.headers.get('location'), `${adresa}?tab=objednavky&saved=rozpad#rozpad`);
+      const po = await (await req.get(`${adresa}?tab=objednavky&saved=rozpad`)).text();
       assert.doesNotMatch(po, /data-rozpad-navrh/, 'uložený rozpad');
       assert.match(po, /Rozpad do objednávek a skladu přepočítán z navázaných přijatých objednávek/);
 

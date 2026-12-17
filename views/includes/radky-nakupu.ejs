@@ -15,6 +15,10 @@
   mena      měna dokladu (CZK, EUR, USD)
   sDph      ceny jsou s DPH (jen popisek součtu)
   form      id formuláře editoru; bez něj jen tabulka ke čtení
+  prehled   jen vydaná objednávka zboží s e-shopem (src/radky-vo.js):
+            { objednano, skladem, objednavek, skladZapnuty } přidá sloupce
+            Objednáno (kusy z navázaných přijatých objednávek) a Skladem
+            (kusy na skladě One SEIL teď); klíč je kód řádku velkými písmeny
 %>
 <%
   const formR = locals.form || null;
@@ -23,6 +27,12 @@
   const popisSouctu = locals.sDph ? 'Celkem s DPH' : 'Celkem bez DPH';
   // Hodnota do pole: NUMERIC z databáze ('3.000', '1250.50') s desetinnou čárkou a bez nul navíc.
   const doPole = x => (x === null || x === undefined || x === '') ? '' : String(Number(x)).replace('.', ',');
+  const prehledR = locals.prehled || null;
+  const klicR = k => String(k ?? '').trim().toUpperCase().slice(0, 100);
+  const objednanoR = r => { const n = prehledR && prehledR.objednano[klicR(r.kod)]; return n === undefined || n === null ? '–' : mnozstvi(n); };
+  const sklademR = r => { const n = prehledR && prehledR.skladZapnuty ? prehledR.skladem[klicR(r.kod)] : undefined; return n === undefined || n === null ? null : n; };
+  const TITUL_OBJEDNANO = 'Součet kusů položky ze všech přijatých objednávek navázaných na tuto objednávku (bez stornovaných)';
+  const TITUL_SKLADEM = prehledR && prehledR.skladZapnuty ? 'Kolik kusů je teď na skladě One SEIL (karta podle kódu řádku)' : 'Sklad e-shopu je v One SEIL vypnutý, stav se nepočítá';
   const radkyFormulare = formR
     ? [...polozky, ...Array.from({ length: 3 }, () => ({ nazev: '', kod: '', pocet: '', jednotka: '', cena_za_jednotku: '', poznamka: '' }))]
     : [];
@@ -35,7 +45,9 @@
     <div class="table-wrapper">
       <table class="data-table pop-prehled" style="min-width:0;">
         <thead><tr>
-          <th>Položka</th><th class="num">Počet</th>
+          <th>Položka</th>
+          <% if (prehledR) { %><th class="num" title="<%= TITUL_OBJEDNANO %>">Objednáno</th><th class="num" title="<%= TITUL_SKLADEM %>">Skladem</th><% } %>
+          <th class="num">Počet</th>
           <% if (sCenamiR) { %><th class="num">Cena za jednotku</th><th class="num">Celkem</th><% } %>
         </tr></thead>
         <tbody>
@@ -45,6 +57,10 @@
               <%= r.nazev %><% if (r.kod) { %> <span class="mono sekundarni" style="font-size:12px;"><%= r.kod %></span><% } %>
               <% if (r.poznamka) { %><div class="sekundarni" style="font-size:12.5px;"><%= r.poznamka %></div><% } %>
             </td>
+            <% if (prehledR) { const sk = sklademR(r); %>
+            <td class="num" data-objednano><%= objednanoR(r) %></td>
+            <td class="num" data-skladem<%- sk !== null && sk < 0 ? ' style="color:var(--danger);"' : '' %>><%= sk === null ? '–' : mnozstvi(sk) %></td>
+            <% } %>
             <td class="num"><%= mnozstvi(r.pocet) %><%= r.jednotka ? ' ' + r.jednotka : '' %></td>
             <% if (sCenamiR) { %>
             <td class="num"><%= maCenu ? penize(r.cena_za_jednotku, menaR) : '–' %></td>
@@ -56,6 +72,12 @@
       </table>
     </div>
     <% if (sCenamiR) { %><div class="pop-soucet"><%= popisSouctu %> <strong><%= penize(soucet, menaR) %></strong></div><% } %>
+    <% if (prehledR) { %>
+    <p class="sekundarni" style="margin:8px 0 0;font-size:12.5px;" data-vysvetlivka-radku>
+      Objednáno = kusy z <%= prehledR.objednavek ? 'navázaných přijatých objednávek (bez stornovaných)' : 'přijatých objednávek, žádná ale na objednávku navázaná není' %>.
+      Skladem = <%= prehledR.skladZapnuty ? 'kusy na skladě One SEIL teď; – = řádek bez skladové karty.' : 'sklad e-shopu je v One SEIL vypnutý, stav se nepočítá.' %>
+    </p>
+    <% } %>
     <% } %>
   </div>
 
@@ -64,7 +86,9 @@
     <div class="table-wrapper">
       <table class="data-table pop-radky" style="min-width:0;">
         <thead><tr>
-          <th>Položka a poznámka</th><th>Kód</th><th class="num">Počet</th><th>Jednotka</th>
+          <th>Položka a poznámka</th><th>Kód</th>
+          <% if (prehledR) { %><th class="num" title="<%= TITUL_OBJEDNANO %>">Objednáno</th><th class="num" title="<%= TITUL_SKLADEM %>">Skladem</th><% } %>
+          <th class="num">Počet</th><th>Jednotka</th>
           <% if (sCenamiR) { %><th class="num" title="Cena za jednotku">Jedn. cena</th><% } %>
           <th><span class="sr-only">Odstranit</span></th>
         </tr></thead>
@@ -76,6 +100,10 @@
               <input type="text" class="form-control pop-poznamka" form="<%= formR %>" name="polozka_<%= i %>_poznamka" value="<%= r.poznamka %>" maxlength="500" placeholder="Poznámka k řádku" aria-label="Řádek <%= i + 1 %>: poznámka">
             </td>
             <td><input type="text" class="form-control pop-sku" form="<%= formR %>" name="polozka_<%= i %>_kod" value="<%= r.kod %>" maxlength="100" aria-label="Řádek <%= i + 1 %>: kód"></td>
+            <% if (prehledR) { const sk = r.nazev ? sklademR(r) : null; %>
+            <td class="num sekundarni pop-prehled-radku"><%= r.nazev ? objednanoR(r) : '' %></td>
+            <td class="num sekundarni pop-prehled-radku"><%= r.nazev ? (sk === null ? '–' : mnozstvi(sk)) : '' %></td>
+            <% } %>
             <td><input type="text" inputmode="decimal" class="form-control pop-cislo" form="<%= formR %>" name="polozka_<%= i %>_pocet" value="<%= doPole(r.pocet) %>" maxlength="20" placeholder="1" aria-label="Řádek <%= i + 1 %>: počet" data-pocet></td>
             <td><input type="text" class="form-control pop-jednotka" form="<%= formR %>" name="polozka_<%= i %>_jednotka" value="<%= r.jednotka %>" maxlength="20" placeholder="ks" aria-label="Řádek <%= i + 1 %>: jednotka"></td>
             <% if (sCenamiR) { %>

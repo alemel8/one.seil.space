@@ -189,16 +189,18 @@ test('detail: staré stavy píšou totéž co dřív a tlačítko jen u Čeká a
 test('po nejistém výsledku balíku: Čeká na sklad nic neslibuje a detail nemá tlačítko Odeslat do skladu', () => {
   // balik_nejisty doplní routa (podani_baliku.kod 'nejiste' bez čísla zásilky): expedice balík nepodá a objednávku zadrží.
   const eshop = { kadence: { pristi: 'st 16. 12. 19:00' }, warehouse_dispatch_since: '2026-12-01' };
+  // Jedna věta pro seznam, detail i okno Vyřízena (skladPoNejistem), jen ikona jinde.
+  assert.equal(S.skladPoNejistem(' na detailu'), 'do skladu nepůjde, dokud balík nepodáte ikonou na detailu: expedice ho po nejistém výsledku sama nepodá a objednávku zadrží');
+  assert.equal(S.SKLAD_PO_NEJISTEM, 'Do skladu nepůjde, dokud balík nepodáte ikonou v záhlaví: expedice ho po nejistém výsledku sama nepodá a objednávku zadrží.');
   assert.equal(S.popisSkladuSeznam(objednavka({ sklad_stav: 'ceka', balik_nejisty: true }), { eshop }),
-    'Čeká na balík – do skladu nepůjde, dokud ho nepodáte ikonou na detailu (web e-shopu ho nepotvrdil)');
+    'Zaplaceno – do skladu nepůjde, dokud balík nepodáte ikonou na detailu: expedice ho po nejistém výsledku sama nepodá a objednávku zadrží');
   assert.equal(S.popisSkladuSeznam(objednavka({ sklad_stav: 'ceka', balik_nejisty: false }), { eshop }),
     'Zaplaceno – půjde do skladu v příští expedici (st 16. 12. 19:00), zásilka se podá při expedici', 'bez nejistého výsledku beze změny');
   const detail = (prepis, volby = {}) => S.popisSkladuDetail(objednavka(prepis), { kadence: { pristi: 'po 6:00' }, ...volby });
   for (const kadence of [{ pristi: 'po 6:00' }, { pristi: null }]) {
     const d = detail({ sklad_stav: 'ceka', balik_nejisty: true }, { kadence });
-    assert.deepEqual([d.text, d.odeslat, d.stav],
-      ['Do skladu nepůjde, dokud balík nepodáte ikonou v záhlaví – web e-shopu ho nepotvrdil a expedice ho sama znovu nepodá', false, 'ceka'],
-      `kadence ${kadence.pristi}`);
+    assert.deepEqual([d.text, d.odeslat, d.stav], [S.SKLAD_PO_NEJISTEM, false, 'ceka'], `kadence ${kadence.pristi}`);
+    assert.ok(!d.text.includes('zásilka se podá'), 'bez slibu podání při expedici');
   }
   // Zadržená po nejistém výsledku: důvod z duvod_skladu, tlačítko taky ne (expedice by ji zase zadržela).
   const duvody = { 'balik-nepodan': 'e-shop balík nepodal', 'balik-nepotvrzen': 'web e-shopu balík nepotvrdil' };

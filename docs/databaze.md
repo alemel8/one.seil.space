@@ -1402,6 +1402,8 @@ Bankovní pohyby.
 | `note`, `bank_reference` | TEXT | |
 | `matched_invoice_id` | INT → accounting_invoices | Spárovaná faktura |
 | `matched_receipt_id` | INT → receipts | Spárovaná účtenka |
+| `matched_interni_doklad_id` | INT → interni_doklady | Interní doklad, který pohyb zlikvidoval (výplata Zásilkovny, Stripe; `src/interni-doklady.js`, migrace 097) |
+| `matched_by` | INT → users | Kdo pohyb ručně spároval nebo zlikvidoval interním dokladem; bez dokladu kdo párování nebo interní doklad zrušil: takový pohyb dodatečné párování po stažení z Fio (`sparujNezlikvidovane`) přeskočí, spárovat jde jen ručně. Pohyb se zrušeným interním dokladem přeskočí i bez značky (zrušení skriptem bez uživatele) |
 | `import_id` | INT → accounting_bank_imports | |
 
 ---

@@ -150,26 +150,92 @@ Trigramové indexy (`pg_trgm`) až kdyby data nebo logy ukázaly potřebu;
 
 | Route | Popis |
 |---|---|
-| `GET /ucetnictvi/banka` | Seznam bankovních transakcí účtu; víc aktivních účtů = záložky, `?ucet=<id>` (bez parametru první účet podle id, neznámý nebo neaktivní taky); `?likvidace=ano\|ne` jen zlikvidované (pohyb má fakturu nebo účtenku) nebo nezlikvidované |
+| `GET /ucetnictvi/banka` | Seznam bankovních transakcí účtu; víc aktivních účtů = záložky, `?ucet=<id>` (bez parametru první účet podle id, neznámý nebo neaktivní taky); `?likvidace=ano\|ne` jen zlikvidované (pohyb má fakturu, účtenku nebo interní doklad) nebo nezlikvidované |
 | `POST /ucetnictvi/banka/vytvorit` | Manuální transakce do účtu z `bank_account_id` (jinak do prvního), měna podle účtu |
-| `POST /ucetnictvi/banka/:id/parovat` | Spárovat s fakturou nebo účtenkou |
-| `POST /ucetnictvi/banka/:id/zrusit-parovani` | Zrušit párování |
+| `POST /ucetnictvi/banka/:id/parovat` | Spárovat s fakturou nebo účtenkou; už spárovaný pohyb odmítne (nejdřív zrušit párování), `redirect_to` vrací na detail faktury. Zálohovka objednávky, i už zaplacená, pak hned projde `poZaplaceniBezChyby` (konečná faktura z nabídky, balík po zaplacení v požadavku) |
+| `POST /ucetnictvi/banka/:id/zrusit-parovani` | Zrušit párování (faktura nebo účtenka), `redirect_to` vrací na detail faktury nebo do seznamu; pohyb si zapamatuje, kdo párování zrušil (`matched_by` bez dokladu, *Dodatečné párování* níž), zálohovka objednávky se vrátí na Nezaplacena (`poZruseniParovani`, viz *Zrušené párování* u nabídek). Pohyb s interním dokladem přesměruje na doklad, zrušit jde jen celý doklad |
 | `POST /ucetnictvi/banka/fio` | Stáhnout pohyby z Fio hned (jinak každých 10 minut samo), výsledek v `?fio=ok\|pockat\|chyba&nove=&sparovano=` |
+| `POST /ucetnictvi/banka/fio-historie` | Doplnit starší pohyby z Fio od `od` (výchozí 1. 1. 2026) do dneška, jen uložit, výsledek v `?historie=ok\|odemknout\|pockat\|chyba&nove=&od=` (*Starší pohyby* níž) |
+| `GET /ucetnictvi/banka/zpetna-likvidace` | Návrh zpětné likvidace od `?od=` (výchozí 1. 1. 2026), výsledek v `?hotovo=1&zaplaceno=&pripojeno=&preskoceno=` (*Zpětná likvidace* níž) |
+| `POST /ucetnictvi/banka/zpetna-likvidace` | Zlikvidovat zaškrtnuté páry (`pary` = `pohyb:doklad`) |
 | `POST /api/webhook/banka` | Pohyby z jiného zdroje (hlavička `x-api-key: BANK_WEBHOOK_SECRET`), ukládají se a párují stejně jako z Fio |
 | `GET /ucetnictvi/prehled` | Finanční přehled: stránky Přehled, Cash flow a Po splatnosti (`?strana=`), období jako na domovské stránce (`?obdobi=`, staré `?rok=&mesic=` vede na týž měsíc) |
 | `GET /api/ucetnictvi/prehled` | Data Finančního přehledu za období (JSON, jen s právem `ucetnictvi.prehled`) |
 | `GET /ucetnictvi/objednavky` | Seznam objednávek |
 | `GET /ucetnictvi/objednavky/export.csv` | CSV export objednávek (tlačítko „↓ CSV“ v Přijatých objednávkách; podrobnosti v části Objednávky – Toneráček) |
-| `GET /api/banka/doklady` | API: doklady pro autocomplete párování |
+| `GET /api/banka/doklady` | API: doklady pro autocomplete párování; `balik` u zaplacené zálohovky objednávky, které přiřazený pohyb pustí balík po zaplacení (`balikPoPripojeniPohybu`) |
+| `GET /api/banka/pohyby?doklad=&q=` | API: nezlikvidované pohyby k dokladu pro okno Zlikvidovat bankou (*Zlikvidovat bankou z detailu faktury* níž) |
 | `GET /api/cashflow` | API: data cash flow |
 
 **Pohyby z Fio.** S `FIO_API_TOKEN` (a `FIO_API_TOKEN_EUR`, `FIO_API_TOKEN_USD` pro další účty, každý účet má u Fio vlastní token) stahuje `src/fio-banka.js` každých 10 minut
 pohyby přes Fio API (`periods`, od posledního staženého dne s týdenním
 překryvem, nejdál 89 dní zpátky). Stav a chyba posledního stažení je
 v tabulce `fio_stahovani` (token jen jako otisk) a ukazuje se na stránce Banka: stažení u záložky svého účtu, chyby všech tokenů na každé záložce. Webhook zapisuje do prvního účtu.
-První stažení novým tokenem začíná dneškem, starší pohyby doplní ruční import
-CSV (`npm run import:vypisy`); nový token k účtu, který se už stahoval, naváže
-na předchozí. Duplicity hlídá `external_id` (ID pohybu z Fio).
+První stažení novým tokenem začíná dneškem, starší pohyby doplní tlačítko
+Doplnit starší pohyby (níž) nebo ruční import CSV (`npm run import:vypisy`);
+nový token k účtu, který se už stahoval, naváže na předchozí. Duplicity hlídá
+`external_id` (ID pohybu z Fio, v CSV „ID operace“ – totéž číslo).
+
+**Starší pohyby** (`doplnHistorii()`, tlačítko Doplnit starší pohyby na
+stránce Banka). Stáhne všemi tokeny pohyby od zadaného dne (výchozí
+`HISTORIE_OD` = 1. 1. 2026) do dneška a zapíše je jako import
+(`accounting_bank_imports`, formát `fio_api`), takže se **jen uloží
+a nepárují**: zaplacená zálohovka by poslala starou objednávku do skladu.
+Spáruje je člověk ve Zpětné likvidaci. Co už v One SEIL je, se přeskočí,
+zarážka běžného stahování (`stazeno_do`) se nemění. Pohyby starší 90 dní
+vydá Fio jen po odemčení tokenu v internetovém bankovnictví (Nastavení → API,
+platí 10 minut), jinak vrací 422 a stránka to vysvětlí (`?historie=odemknout`).
+Sdílí zámek s běžným stahováním a čeká na odstup 30 s mezi dotazy jednoho tokenu.
+
+**Zpětná likvidace** (`src/zpetna-likvidace.js`, Banka → Zpětná likvidace).
+Návrh párů ke schválení: nezlikvidované pohyby s VS od zadaného dne
+a nestornované doklady bez pohybu, ke kterým podle VS patří – příjem k vydané
+nebo zálohové faktuře (číslo, u zálohovky i číslo objednávky), výdaj
+k přijaté (číslo od dodavatele, jinak číslo, a přesná částka). Měna musí
+sedět, zaplacený doklad jen s přesnou částkou. Víc kandidátů rozhodne přesná
+částka, jinak jde pohyb do části Nejasné k ruční likvidaci; totéž když jeden
+doklad sedí na víc pohybů. Nezaplacený doklad se zaplatí ke dni pohybu,
+zaplacenému se přiřadí pohyb, stav i den úhrady zůstanou. **Páry s varováním jsou předem
+nezaškrtnuté**: jiná částka; pohyb, jehož párování nebo interní doklad
+někdo zrušil (`matched_by` bez dokladu nebo zrušený doklad: „Párování této
+platby někdo ručně zrušil.“, „Interní doklad k této platbě někdo zrušil.“);
+stornovaná objednávka; zálohovka objednávky, které by po zaplacení něco
+odešlo, a to podle jejího e-shopu: neodeslaná do skladu u e-shopu se skladem
+(e-mail skladu vyplněný, ranní expedice ji pošle), balík Zásilkovny u e-shopu
+s přepínačem *Balík po zaplacení převodem*, když by ho automat po zaplacení
+podal (`balikPoZaplaceniSql` v `src/balik-po-zaplaceni.js`: převod bez čísla
+zásilky se zbožím, neodeslaný, nevyřízený a automat ho ještě zkouší, a jen
+platba za posledních 14 dní, starší automat nevezme), a objednávka z nabídky
+(vystaví se a odešle konečná faktura). Zálohovka e-shopu bez skladu (Dílna)
+bez balíku po zaplacení a mimo nabídku varování nemá: zaplacením se nic
+neodešle. Varování má i už zaplacená zálohovka objednávky, které by přiřazený
+pohyb pustil balík („…: po přiřazení platby se může hned podat.“, sloupec Co
+se stane pak neříká „jen přiřadí pohyb“): automat bere přiřazený pohyb jako
+platbu zapsanou teď a den platby je den úhrady dokladu, takže by podal balík
+i k ruční úhradě, kterou dřív nebral (*Balík Zásilkovny po zaplacení*). Každý pár
+se zapíše ve vlastní transakci a znovu se ověří, že pohyb i doklad jsou
+volné; obsazený se přeskočí (`?preskoceno=`). Po zápisu běží u zálohovek
+objednávek, i těch, kterým se pohyb jen přiřadil, `poZaplaceniBezChyby()`
+jako po ručním párování, balík po zaplacení ale na
+pozadí jako u *Stáhnout z Fio* (`baliky: 'na-pozadi'`): podání čeká na web
+e-shopu až desítky sekund na objednávku a Cloudflare by požadavek po 100 s
+utnul. Běh na pozadí je naráz jen jeden a objednávky během něj slije do
+dalšího běhu přes všechny kandidáty; co nestihne (10 žádostí na běh,
+restart), vezme automat při dalším stažení z Fio.
+
+**Zlikvidovat bankou z detailu faktury.** Detail vydané, zálohové i přijaté
+faktury bez pohybu má tlačítko Zlikvidovat bankou (s právem
+`ucetnictvi.banka`): okno s nezlikvidovanými pohyby jen ve správném směru
+(k vydané a zálohové příjmy, k přijaté výdaje), nahoře ty, kterým sedí VS
+a částka (`pohybyKDokladu()`, hledá se v protistraně, zprávě, VS, účtu
+i částce). Klik na pohyb ho hned spáruje (`/ucetnictvi/banka/:id/parovat`
+s `redirect_to`) a vrátí se na detail. Spárovaný pohyb ukazuje karta na
+detailu se Zrušit párování. Na telefonu má okno dva sloupce, datum je pod
+částkou a VS pod protistranou. U zaplacené zálohovky objednávky, které by
+přiřazený pohyb pustil balík po zaplacení (`balikPoPripojeniPohybu`
+v `src/balik-po-zaplaceni.js`), okno neslibuje, že se přiřadí jen pohyb,
+a varuje, že se balík může hned podat (`parovat` ho podá ještě v požadavku);
+totéž řádek dokladu v okně Spárovat v Bance (`balik` z `/api/banka/doklady`).
 
 **Párování plateb** (`src/banka.js`, společné pro Fio i webhook) páruje jen
 příchozí platby, podle variabilního symbolu: nejdřív proti číslu faktury nebo
@@ -201,9 +267,26 @@ vydaná později). Po každém stažení z Fio (`stahniZFio()`, tedy nejpozději
 posledních 90 dní, a to jen ty, které přišly z banky samy (`external_id`
 bez `import_id`): import CSV a ručně zapsané se nebudí, protože zaplacená
 zálohovka pošle objednávku do skladu. Pohyb, který mezitím zlikvidoval
-člověk, se přeskočí. Ruční stažení počet hlásí zvlášť (`?dodatecne=`).
+člověk nebo interní doklad, se přeskočí, stejně jako pohyb, jehož párování člověk zrušil
+(`matched_by` bez dokladu, zapisuje ho `zrusit-parovani` i zrušení interního
+dokladu): podle VS by se jinak do 10 minut spároval zpátky, nejčastěji
+k téže zálohovce, a zrušení by se tiše vrátilo i s balíkem a expedicí.
+Pohyb se zrušeným interním dokladem se přeskočí i bez značky (zrušení
+skriptem nemá uživatele, `zrusInterniDoklad` bez `uzivatelId`), stejně jako
+ho dál nebere automat výplat Zásilkovny. Takový pohyb jde zlikvidovat jen
+ručně (Zlikvidovat, nový interní doklad, Zpětná likvidace s varováním),
+`parovat` značku přepíše. Ruční stažení počet hlásí zvlášť (`?dodatecne=`).
 
-**Likvidace.** Pohyb s přiřazenou fakturou nebo účtenkou je zlikvidovaný,
+**Zrušení interního dokladu** (`zrusInterniDoklad` v `src/interni-doklady.js`,
+tlačítko na detailu dokladu; z Banky vede Zrušit párování pohybu s interním
+dokladem na doklad) vrátí faktury, které doklad zaplatil, mezi nezaplacené
+a uvolní pohyb se značkou `matched_by` = kdo doklad zrušil, jako zrušení
+párování výš. Interní doklad zálohovku nezaplatí (jen vydané a přijaté
+faktury, jinak `druh-faktury`), takže balík po zaplacení ani expedici
+nespustí a jeho zrušení nemá co vracet.
+
+**Likvidace.** Pohyb s přiřazenou fakturou, účtenkou nebo interním dokladem
+(`matched_interni_doklad_id`, `src/interni-doklady.js`) je zlikvidovaný,
 v seznamu má doklad ve sloupci Zlikvidováno a filtr `likvidace` ho odliší.
 Ručně se likviduje ikonou v řádku: okno „Zlikvidovat: popis částka“ má
 záložky Vydané faktury (se zálohovkami), Přijaté faktury a Účtenky, příjem se
@@ -214,9 +297,14 @@ interního čísla, čísla od dodavatele, odběratele i dodavatele; u přijaté
 s prázdným odběratelem je název dodavatel). Dřív byly faktury v jednom seznamu
 a 20 nejnovějších zaplnily vydané z e-shopů. Nezaplacené jsou první a výběrem se
 zaplatí ke dni pohybu. Zaplacené (z POHODY, ručně, kartou) jsou za nimi
-s označením Zaplacená a dostanou jen odkaz na pohyb, stav i den úhrady
-zůstanou (`pripojPohybKZaplaceneFakture()`); zrušení párování jim vezme
-jen odkaz. Tlačítko dřív volalo `openModal` z `app.js`, která je
+s označením Zaplacená a dostanou odkaz na pohyb, stav i den úhrady
+zůstanou (`pripojPohybKZaplaceneFakture()`). U zaplacené zálohovky
+objednávky to ale může pustit balík po zaplacení (přiřazený pohyb automat
+bere jako platbu zapsanou teď), řádek to pak řekne (*Zlikvidovat bankou
+z detailu faktury*). Zrušení párování jim vezme jen odkaz, kromě zálohovky
+objednávky bez jiného spárovaného pohybu a bez konečné faktury: tu vrátí na
+Nezaplacena (`poZruseniParovani`, *Zrušené párování* u nabídek), i když byla
+zaplacená ručně ještě před přiřazením pohybu. Tlačítko dřív volalo `openModal` z `app.js`, která je
 schovaná v jeho uzávěru, a nic neotevřelo; okno teď otevírá skript stránky.
 
 ---
@@ -238,6 +326,7 @@ schovaná v jeho uzávěru, a nic neotevřelo; okno teď otevírá skript strán
 | `POST /ucetnictvi/vydane-faktury/:id/upravit` | Upravit hlavičku i položky |
 | `POST /ucetnictvi/vydane-faktury/:id/stav` | Změnit stav faktury |
 | `POST /ucetnictvi/vydane-faktury/:id/upominka` | Odeslat upomínku (ručně) |
+| `POST /ucetnictvi/vydane-faktury/upominky-vybrane` | Hromadně odeslat upomínky k vybraným fakturám, jeden e-mail na zákazníka (*Hromadné upomínky* níž) |
 | `GET /ucetnictvi/upominky` | Fronta připravených upomínek |
 | `POST /ucetnictvi/upominky/:id/odeslat` | Odeslat upomínku ze seznamu |
 | `POST /ucetnictvi/upominky/:id/zrusit` | Zrušit upomínku |
@@ -426,6 +515,19 @@ zákazníkovi e-shopu kopii nemá.
 **Upomínku k dobírce nejde poslat ani ručně** – detail faktury místo tlačítka
 radí spárovat ji s platbou od Zásilkovny a `deliverReminder()` ji odmítne
 a důvod zapíše do historie odeslání.
+
+**Hromadné upomínky** (`odesliUpominkyHromadne()` v `src/routes/invoices.js`,
+hromadná lišta Vydaných faktur → Odeslat upomínky). Jen faktury Po splatnosti
+s e-mailem, bez dobírek. Faktury téhož zákazníka (e-shop + fakturační e-mail)
+jdou **jedním e-mailem** (`souhrnnaUpominka()` v `src/email.js`): tabulka
+faktur se splatností a dny po splatnosti, celkem k úhradě po měnách, všechna
+PDF v příloze, firemnímu klientovi skrytá kopie jako u faktur. Jediná faktura
+zákazníka jde běžnou upomínkou. Důraz „podle dní po splatnosti“ bere stupně
+z nastavení firmy (výchozí 3, 14 a 30 dní) a e-mail za víc faktur dostane
+nejvyšší z nich; jde vybrat i pevný stupeň. Každá faktura dostane záznam ve
+frontě upomínek i v historii odeslání. Zaplacením dokladu se jeho čekající
+upomínky ve frontě zruší (`zaplatDokladPohybem()`). Náhled obou e-mailů
+s vymyšlenými fakturami pošle `node scripts/nahled-upominky.js <adresa>`.
 
 **Výjimka: připomínka platby převodem** (`src/pripominka-platby.js`). Zákazník
 e-shopu, který objednal převodem a 3 dny po vystavení zálohovky nezaplatil,
@@ -1300,7 +1402,12 @@ podal balík, expedice poslala objednávku do skladu a u nabídky by vznikla fak
 bez peněz. U objednávky ze schválené nabídky platí navíc dál `zaplaceno_at`
 (s ním zálohovka zůstává) a vrácení se zapíše do historie nabídky. Zálohovky bez
 objednávky (B2B) a ostatní doklady zrušení párování nemění jako dřív; vystavenou
-fakturu nevrací (na to je dobropis).
+fakturu nevrací (na to je dobropis). Pohyb si zapamatuje, kdo párování zrušil
+(`matched_by` bez dokladu), a dodatečné párování po stažení z Fio ho už samo
+nespáruje (jinak by zálohovku podle VS do 10 minut zase zaplatilo); spárovat ho
+jde jen ručně a okno Zrušit párování to řekne (v Bance i na detailu přijaté,
+vydané a zálohové faktury, odkud se zrušení vrátí na detail). Zpětná
+likvidace ho nabídne jen nezaškrtnutý s varováním.
 
 Na to navazuje:
 
@@ -1701,13 +1808,13 @@ logo e-shopu, objednávka bez systému faviconu SEIL (`views/includes/doklad-log
 |---|---|
 | `GET …` | Seznam: záložky podle stavu (poptávky Otevřené, Zodpovězené, Zrušené, Vše; nabídky Nové, Schválené, Odmítnuté, Vše; objednávky Otevřené, Dodané, Zrušené, Vše), hledání (`?q=` číslo dokladu i navázaného dokladu, u objednávky i číslo vydané nabídky Q a přijaté objednávky e-shopu, předmět, číslo dodavatele, název a IČO dodavatele), filtr systému (`?system=` id, `seil`), stránkování |
 | `POST …/vytvorit` | Modál Nová poptávka / nabídka / objednávka: předmět (povinný), dodavatel z CRM (`vyber.js`), systém, měna, termín. Objednávka bez dodavatele a se systémem převezme dodavatele zboží e-shopu (`shops.dodavatel_crm_company_id`). Číslo z roční řady, 303 na detail v úpravách |
-| `GET …/:id` | Detail: Položky, Co poptáváme / Podmínky nabídky, Dodavatel, Vyřízení, Navázané doklady, u objednávky Přijaté objednávky a Přijaté faktury, Přílohy, Historie, Smazání |
+| `GET …/:id` | Detail na záložkách (od 16. 12. 2026, karty pod sebou): první záložka Poptávka / Nabídka / Objednávka (Položky, Co poptáváme / Podmínky nabídky, Dodavatel, Vyřízení, u poptávky a nabídky Navázané doklady; tužka jen tady, režim úprav otevře vždy ji), u objednávky `?tab=objednavky` Přijaté objednávky s rozpadem Do objednávek a skladu a `?tab=faktury` Přijaté faktury s Navázanými doklady, pak `?tab=prilohy` a `?tab=historie` (Historie a Smazání). Vydaná objednávka s e-shopem má v Položkách sloupce **Objednáno** (kusy řádku ze všech navázaných přijatých objednávek bez stornovaných, shoda kódu řádku s kódem dodavatele nebo SKU položky) a **Skladem** (na skladě One SEIL teď přes vazby SKU a kód karty, děleno násobkem vazby; `–` bez karty nebo když je sklad e-shopu Vypnutý), `src/radky-vo.js` |
 | `POST …/:id` | Uložení hlavičky i řádků jedním režimem úprav, pod zámkem dokladu; řádek bez názvu se neuloží, křížek ✕ u řádku ho v úpravách vyprázdní a skryje (Zrušit úpravy ho vrátí) |
-| `POST …/:id/prilohy`, `…/:id/prilohy/:pid/smazat` | Přílohy (PDF nabídky, ceník, specifikace), soubor pod náhodným jménem `nakup-<16 hex>` |
-| `POST …/:id/smazat` | Smazání i s řádky, historií a přílohami (soubory z disku až po commitu) |
+| `POST …/:id/prilohy`, `…/:id/prilohy/:pid/smazat` | Přílohy (PDF nabídky, ceník, specifikace), soubor pod náhodným jménem `nakup-<16 hex>`; návrat na `?tab=prilohy` |
+| `POST …/:id/smazat` | Smazání i s řádky, historií a přílohami (soubory z disku až po commitu); odmítnutí vrací na `?tab=historie&smazatError=…#smazani` |
 | `POST /ucetnictvi/prijate-nabidky/z-poptavky/:id` | „Vytvořit přijatou nabídku“ z vydané poptávky (`:id` je id poptávky) |
 | `POST /ucetnictvi/vydane-objednavky/zbozi/z-nabidky/:id` | „Vytvořit vydanou objednávku“ z přijaté nabídky (`:id` je id nabídky) |
-| `POST /ucetnictvi/vydane-objednavky/zbozi/:id/faktury` | Přiřadit přijatou fakturu (`faktura`) k objednávce (migrace 083); navíc právo `ucetnictvi.prijate-faktury` (jinak 403) a faktura v rozsahu |
+| `POST /ucetnictvi/vydane-objednavky/zbozi/:id/faktury` | Přiřadit přijatou fakturu (`faktura`) k objednávce (migrace 083); navíc právo `ucetnictvi.prijate-faktury` (jinak 403) a faktura v rozsahu; návrat na `?tab=faktury` |
 | `POST /ucetnictvi/vydane-objednavky/zbozi/:id/faktury/:fid/odebrat` | Odebrat přijatou fakturu z objednávky |
 | `POST /ucetnictvi/vydane-objednavky/zbozi/:id/ceny-z-katalogu` | Doplnit nákupní ceny z katalogu: řádkům bez ceny s kódem cena varianty katalogu e-shopu (`doplnCenyZKatalogu`), `?saved=ceny`, nic nenalezeno `?error=cenyNic`, zrušená `?error=zrusena`, e-shop bez katalogu `?error=bezKatalogu` |
 
@@ -1756,9 +1863,12 @@ v rozsahu).
 **Objednat u dodavatele** (etapa E2, `src/objednat-u-dodavatele.js`, bez
 migrace): hromadná akce v liště Přijatých objednávek, jen s právem
 `ucetnictvi.vydane-objednavky-zbozi`. Z vybraných objednávek vznikne za každý
-e-shop jedna vydaná objednávka ve stavu Rozpracovaná pro dodavatele zboží
-e-shopu (`shops.dodavatel_crm_company_id`), předmět „Z přijatých objednávek
-<datum>“, přes `zalozObjednavkuDodavateli`. Jedna objednávka bez chyby otevře
+e-shop jedna vydaná objednávka ve stavu Rozpracovaná, předmět „Z přijatých
+objednávek <datum>“, přes `zalozObjednavkuDodavateli`. **Dodavatele** vybírá
+lišta (rozhodnutí majitele 16. 12. 2026): výběr `dodavatel` s firmami CRM
+v rozsahu (`dodavateleKVyberu`), prázdná volba = dodavatel zboží e-shopu
+(`shops.dodavatel_crm_company_id`). Firmu mimo rozsah nebo neexistující
+odmítne `overDodavatele` (`?error=objednat-dodavatel`, nic nevznikne). Jedna objednávka bez chyby otevře
 rovnou svůj detail (`?saved=zObjednavek`), jinak se akce vrací do seznamu
 s hláškou (`objednano`, `vynechano`, `chyba` v adrese, texty jen
 z `DUVODY_VYNECHANI` a `CHYBY_OBJEDNANI`). Počty:
@@ -1799,14 +1909,23 @@ z `DUVODY_VYNECHANI` a `CHYBY_OBJEDNANI`). Počty:
   jako objednávka z expedice). Volnou zásobu skladu One SEIL akce zatím
   neodečítá (rozhodnutí 2 platí s E5).
 
-Vynechá se stornovaná objednávka, objednávka už navázaná na nezrušenou
-vydanou objednávku (zrušená ji uvolní), u plánu webu objednávka bez plánu
+**Víc VO na jednu přijatou** (rozhodnutí majitele 16. 12. 2026, dodávka od
+víc dodavatelů): přijatá objednávka už navázaná na nezrušenou VO jde vybrat
+znovu a nová VO dostane jen zboží, které v žádné nezrušené VO té objednávky
+ještě není (`objednaneKody`: kódy řádků VO proti kódu dodavatele nebo SKU
+položky; u plánu webu se stejně filtrují řádky plánu, `kryte`). Postup: první
+VO dostane všechno, řádky, které dodavatel nedodá, se v ní smažou ✕, a nový
+výběr s jiným dodavatelem vezme zbytek. Poznámka VO u takové objednávky
+napíše, že sem šlo jen zbylé zboží a ze kterých VO. Zrušená VO kódy uvolní.
+
+Vynechá se stornovaná objednávka (tlačítko ji ve výběru nepočítá), objednávka,
+jejíž zboží už celé je ve VO („už ve VO“ s čísly VO), u plánu webu objednávka bez plánu
 (nezaplacená, před 29. 11. 2026), s běžícím odpisem, s chybou bez plánu a ta,
 která nic objednat nepotřebuje. Vynechaná se nenaváže a jde vybrat znovu;
 poznámka objednávky vypíše zahrnuté i vynechané s důvodem. Web se ptá mimo
-transakci, transakce pak zamkne vybrané objednávky a znovu ověří, že je
-mezitím nikdo neobjednal (jinak chyba „souběh“ a nic nevznikne). Seznam
-ukazuje ve sloupci Sklad číslo vydané objednávky (`data-u-dodavatele`)
+transakci, transakce pak zamkne vybrané objednávky a znovu ověří, že se
+jejich VO mezitím nezměnily (`podpisVazeb`, jinak chyba „souběh“ a nic
+nevznikne). Seznam ukazuje ve sloupci Sklad čísla vydaných objednávek (`data-u-dodavatele`)
 a zaškrtnutí podle `data-objednat` počítá jen objednávky, které jde objednat.
 
 **Stav skladu po objednání** (rozhodnutí majitele 16. 12. 2026, bez migrace):
@@ -1851,9 +1970,12 @@ seznamu i detailu má čistý modul `src/stav-skladu.js`; důvod u Nešlo do skl
 bere oběma z `duvod_skladu`, který routa doplní (`textDuvoduSkladu`, po
 nejistém výsledku balíku text `balik-nepotvrzen`, viz *Automatická expedice
 do skladu*). Po nejistém výsledku bez čísla zásilky doplní routa i
-`balik_nejisty`: Čeká na sklad pak nic neslibuje (do skladu nepůjde, dokud
-balík nepodá ikona, expedice by objednávku zadržela) a detail nemá tlačítko
-Odeslat do skladu.
+`balik_nejisty` (seznam čte `podani_baliku.kod` i u čekajících bez čísla
+zásilky): Čeká na sklad pak nic neslibuje a řádek Sklad, tooltip seznamu
+i okno Vyřízena řeknou jednou větou (`skladPoNejistem`), že do skladu
+nepůjde, dokud balík nepodá ikona, a expedice ho sama nepodá a objednávku
+zadrží. Detail takové objednávky, čekající i zadržené, nemá tlačítko
+Odeslat do skladu: ruční běh by ji jen zadržel a skladu nic neposlal.
 
 **Přijaté faktury k objednávkám** (migrace 083, rozhodnutí majitele 13. 12.
 2026): přijaté faktury nemají položky, jen hlavičku a PDF. Přiřazením
@@ -2001,7 +2123,7 @@ má týž nadpis), na rozdíl od Vydaných objednávek výše.
 | `POST /ucetnictvi/objednavky/expedice` | Ruční spuštění expedice do skladu; tlačítko „Odeslat expedici teď“ v seznamu jen u e-shopu s adresou skladu (Dílna ho od 16. 12. 2026 nemá) |
 | `POST /ucetnictvi/objednavky/vybrane/expedice` | Hromadná akce: vybrané objednávky do skladu, jeden běh (a e-mail) na e-shop; `zpet` = adresa seznamu, kam se vrátit |
 | `POST /ucetnictvi/objednavky/vybrane/stitky` | Hromadná akce: štítky vybraných objednávek v jednom PDF (volá se fetchem, `X-Bez-Stitku` = objednávky bez štítku) |
-| `POST /ucetnictvi/objednavky/vybrane/objednat` | Hromadná akce Objednat u dodavatele (E2): rozpracovaná vydaná objednávka zboží za každý e-shop, Dílna podle plánu balení webu; potřebuje i `ucetnictvi.vydane-objednavky-zbozi` (jinak 403) |
+| `POST /ucetnictvi/objednavky/vybrane/objednat` | Hromadná akce Objednat u dodavatele (E2): rozpracovaná vydaná objednávka zboží za každý e-shop pro dodavatele z výběru `dodavatel` (firma CRM v rozsahu, prázdný = dodavatel e-shopu, neplatný `?error=objednat-dodavatel`), Dílna podle plánu balení webu; potřebuje i `ucetnictvi.vydane-objednavky-zbozi` (jinak 403) |
 | `POST /ucetnictvi/objednavky/:id/sklad` | Zrušit označení odeslání do skladu (`akce=zrusit`, jiná akce 400), jen u e-shopu s adresou skladu (jinak 400); zpět `?saved=1` na Základní informace |
 | `GET /ucetnictvi/migrace` | Migrace dat z Airtable (jednorázové) |
 
@@ -2242,7 +2364,15 @@ společného: to je kopie zákaznické pošty.
   na objednávku). Zbytek expedice odejde normálně. Po nejistém výsledku
   podání balíku (`podani_baliku.kod = 'nejiste'`) je důvod v databázi dál
   `balik-nepodan` (CHECK, weby ho čtou v objednávce), detail, seznam i push ale
-  ukážou text `balik-nepotvrzen` (`duvodZadrzeni`): balík podá jen ikona.
+  ukážou text `balik-nepotvrzen` (`duvodZadrzeni`): balík podá jen ikona. Rada
+  je pro všechny e-shopy i stavy objednávky stejná (`radaPoNejistem`): když
+  zásilka v Zásilkovně nevznikla, podat balík ikonou; když vznikla, zrušit ji
+  v Zásilkovně a pak podat balík ikonou. Zásilka odeslaná rovnou ze
+  Zásilkovny by v One SEIL zůstala bez čísla zásilky a ranní expedice by
+  objednávku zadržovala napořád (i vyřízenou, každé ráno, push jednou za
+  sedm dní). S číslem zásilky z ikony ji další běh pošle se štítkem, i když
+  je už Vyřízena. Krátký text v pushi (`DUVODY_KRATCE`) radí vzniklou zásilku
+  nejdřív zrušit, pak podat balík ikonou.
 - **Pořadí zápisů se nemění.** Razítko na objednávkách vzniká *před* odesláním
   a `email_sent_at` hned po něm. Kdyby se to obrátilo, pád procesu mezi
   odesláním a zápisem (deploy v 06:02) by skladu poslal totéž podruhé.
@@ -2298,9 +2428,9 @@ expedici nemá). Všechny cesty teď jdou přes `podejBalik`
 (`POST <url e-shopu>/api/orders/podat-balik`, tajemství jako dřív):
 
 - **Automat po zaplacení** (`podejBalikyPoZaplaceni`) je krok háčku
-  `poZaplaceniBezChyby` (stažení z Fio každých 10 minut, webhook banky
-  a tlačítko *Stáhnout z Fio* na pozadí, ruční párování a ruční stav
-  Zaplacena) a volá ho i *Přijmout nižší platbu* na nabídce. Bere jen
+  `poZaplaceniBezChyby` (stažení z Fio každých 10 minut, webhook banky,
+  tlačítko *Stáhnout z Fio* a Zpětná likvidace na pozadí, ruční párování
+  a ruční stav Zaplacena) a volá ho i *Přijmout nižší platbu* na nabídce. Bere jen
   e-shop se zapnutým přepínačem *Balík po
   zaplacení převodem* (`shops.balik_po_zaplaceni`, Nastavení → Eshopy →
   Expedice do skladu; od migrace 095 zapnutý u Toneráčku od nasazení a
@@ -2310,7 +2440,16 @@ expedici nemá). Všechny cesty teď jdou přes `podejBalik`
   (`shops.balik_po_zaplaceni_od`: spárovaný příjem od té chvíle, bez něj
   ruční stav Zaplacena zapsaný od té chvíle a s dnem platby ne před dnem
   zapnutí, ať starou ruční platbu nespustí pozdější úprava zálohovky),
-  s dnem platby nejvýš 14 dní zpátky. Objednávka: převod se zaplacenou
+  s dnem platby nejvýš 14 dní zpátky (`OKNO_DNI`; Zpětná likvidace starší
+  platby balík nepodá a návrh u novějších varuje, *Zpětná likvidace* v Bance).
+  Spárovaný příjem je i pohyb přiřazený k už zaplacené zálohovce (zpětná
+  likvidace, Zlikvidovat bankou, Spárovat v Bance): automat ho bere jako
+  platbu zapsanou ve chvíli přiřazení a den platby je den úhrady dokladu,
+  takže podá balík i k ruční úhradě, kterou jinak nebere. Bez nové migrace se
+  to od zaplacení pohybem nepozná, proto to všechna tři místa u takové
+  zálohovky předem řeknou (`balikPoPripojeniPohybu`, návrh zpětné likvidace
+  pár nezaškrtne).
+  Objednávka: převod se zaplacenou
   zálohovkou, bez čísla zásilky, neodeslaná do skladu, ne Vyřízena,
   Stornována, Čeká na platbu ani Platba se nezdařila. Platby, které zálohovku nepokryly
   (`pokrytiZalohove`; u objednávky z nabídky `nabidky.zaplaceno_at`), se tiše
@@ -2321,7 +2460,7 @@ expedici nemá). Všechny cesty teď jdou přes `podejBalik`
   jen PATCH čísla). Obsluha dostane jeden push na objednávku a druh chyby
   (`notification_log`,
   `balik_po_zaplaceni`): hned u odmítnutí, nejistého výsledku (zkontrolovat
-  Zásilkovnu: nevznikla → ikona, vznikla → odeslat ze Zásilkovny a vyřídit),
+  Zásilkovnu: nevznikla → ikona, vznikla → zrušit v Zásilkovně a pak ikona),
   chybějícího nastavení e-shopu, výdejního místa nebo e-mailu zákazníka,
   u výpadku webu po třetím pokusu. Na pozadí běží naráz jen jeden běh:
   požadavek během běhu si připlánuje jeden další (`podejBalikyNaPozadi`).
@@ -2338,9 +2477,13 @@ expedici nemá). Všechny cesty teď jdou přes `podejBalik`
   „Pokud balík v Zásilkovně už vznikl, nový nezakládejte.“ Po nejistém
   (`nejiste`) potvrzení, řádek Balík místo „Zatím nepodaný“ (`UPOZORNENI_NEJISTE`)
   i hláška řeknou, že automat, vyřízení ani ranní expedice balík samy znovu
-  nepodají; když zásilka nevznikla, podá ji obsluha ikonou, když vznikla,
-  odešle ji ze Zásilkovny a objednávku vyřídí (e-mail s fakturou odejde bez
-  čísla zásilky). Štítek otevírá jen ikona (viz *Detail přijaté objednávky*).
+  nepodají, a radí pro všechny e-shopy a každý stav objednávky totéž
+  (`radaPoNejistem` v `src/expedice.js`): když zásilka nevznikla, podat balík
+  ikonou; když vznikla, zrušit ji v Zásilkovně a pak podat balík ikonou.
+  Vyřízení ani e-mail zákazníkovi rada nezmiňuje. U vyřízené objednávky okno
+  ikony dodá jako u každé vyřízené bez čísla zásilky, ať balík podá, jen když
+  opravdu odchází Zásilkovnou. Štítek otevírá jen ikona (viz *Detail přijaté
+  objednávky*).
 - **Expedice a vyřízení** žádají balík přes `podejBalik` se stejným zámkem;
   důvody zadržení expedice zůstávají (bez výdejního místa a neplatné číslo
   trvale, odmítnutí webem trvale, ostatní přechodně). Vyřízení nepodá balík
@@ -2350,15 +2493,27 @@ expedici nemá). Všechny cesty teď jdou přes `podejBalik`
   shodil celé vyřízení).
 - **Po nejistém výsledku jen ikona** (rozhodnutí majitele 16. 12. 2026): když
   poslední žádost skončila kódem `nejiste` a objednávka nemá číslo zásilky,
-  `podejBalik` web zavolá jen pro ikonu (zdroj `rucne`, po otázce v okně);
+  `podejBalik` web zavolá jen pro ikonu (zdroj `rucne`, po otázce v okně,
+  které varovalo právě před tímhle pokusem: formulář nese jeho pořadí
+  `nejisty_pokus`, `stavBalikuProDetail.nejistyPokus`; stránka otevřená před
+  nejistým výsledkem nebo ikona čekající na zámek za pokusem, který tak
+  skončil, web nezavolá a dostane hlášku `nejiste-mezitim`);
   automatu, expedici i vyřízení vrátí překážku `nejiste` bez volání webu
   a záznam pokusu nechá (na rozdíl od `bez-odpovedi` to po 5 minutách
-  nepřestane). Vyřízení objednávku vyřídí, faktura a e-mail odejdou bez čísla
-  zásilky a výsledek nese `balik` s kódem `nejiste`: routa stavu přesměruje
-  s `?balik=vyrizena-nejiste` a hláška řekne proč; na místo pro souběžná
+  nepřestane). Vyřízení objednávku vyřídí: bez vydané faktury faktura
+  a e-mail odejdou bez čísla zásilky a výsledek nese `balik` s kódem
+  `nejiste`, routa stavu přesměruje s `?balik=vyrizena-nejiste` a hláška
+  řekne proč (s vydanou fakturou vyřízení balík nežádá, nic nevystaví a e-mail
+  nepošle, jako dřív); na místo pro souběžná
   podání vyřízení nečeká. Expedice objednávku zadrží trvale (běh se kvůli ní
   neopakuje, v databázi `balik-nepodan`, text `balik-nepotvrzen`), dokud
-  obsluha balík nepodá ikonou; s číslem zásilky ji další běh pošle normálně.
+  obsluha balík nepodá ikonou (vzniklou zásilku nejdřív zruší v Zásilkovně);
+  s číslem zásilky ji další běh pošle normálně se štítkem, i vyřízenou.
+  Dokud ji expedice nezadrží (zaplacená čeká na příští běh), řádek Sklad na
+  detailu i sloupec Sklad v seznamu místo „zásilka se podá při expedici“
+  řeknou, že do skladu nepůjde, dokud balík nepodá ikona, a do té doby ji
+  expedice zadrží; tlačítko Odeslat do skladu detail nemá (viz *Stav skladu
+  po objednání*). E-shop bez skladu stav Čeká na sklad nemá.
 
 **Nezaplacené objednávce se balík nepodá žádnou cestou**: překážky
 (`prekazkaBalikuSql` v `src/expedice.js`) jsou storno, nezaplaceno (převod bez
@@ -3767,7 +3922,8 @@ Pruh je jediný `views/includes/zalozky.ejs`, klíč ověřuje `zalozka()` ze `s
 Kde záložky jsou: detail e-shopu, Nastavení firmy, Můj profil (Osobní údaje, Heslo, Notifikace; `/nastaveni` přesměruje na Notifikace), Healthchecky (Sledované aplikace, Notifikace), detail firmy, kontaktu, projektu a člena, přehled marketingu (`?tab=prehled|kanaly|vyhledavani`, jen ke čtení), upomínky podle stavu (`?status=ceka|odeslana|zrusena|vse`), vydané a zálohové faktury (záložky vedou na dvě adresy, `/ucetnictvi/vydane-faktury` a `/ucetnictvi/zalohove-faktury`; stará `?typ=zalohove` přesměruje, viz *Vydané a zálohové faktury*).
 Detail úkolu má záložky od 14. 12. 2026 (Základní informace, Interakce, To-Do, Naměřený čas, Komunikace; viz *Práce – úkoly a stopky*).
 Detail přijaté objednávky má záložky od 16. 12. 2026 (Základní informace, Ekonomika, Doklady, Poznámka; stav a balík v záhlaví nad pruhem, viz *Detail přijaté objednávky*).
-Vědomě bez záložek: faktura, účtenka, mzda a vydaná objednávka, kde je potřeba vidět údaje současně, a přístupová matice.
+Detail vydané poptávky, přijaté nabídky a vydané objednávky zboží má záložky od 16. 12. 2026 (viz *Nákup: Vydané poptávky, Přijaté nabídky a Vydané objednávky zboží*); redirecty na kartu nesou `?tab=`.
+Vědomě bez záložek: faktura, účtenka, mzda a vydaná objednávka práce, kde je potřeba vidět údaje současně, a přístupová matice.
 
 ### Přehledy e-shopů (dlaždice, logo, pohyb)
 

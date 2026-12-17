@@ -271,14 +271,14 @@ describe('nákupní doklady proti serveru', { skip: PRESKOCIT }, () => {
 
   test('mazání: poptávka s nabídkou ne, nabídka jen Nová a poptávka se vrátí na Odeslanou', async () => {
     const sNabidkou = await u.A.req.post(`${VP}/${f.vp}/smazat`);
-    assert.equal(sNabidkou.headers.get('location'), await verejna(sql, `${VP}/${f.vp}?smazatError=nabidka#smazani`));
+    assert.equal(sNabidkou.headers.get('location'), await verejna(sql, `${VP}/${f.vp}?tab=historie&smazatError=nabidka#smazani`));
     assert.ok(await doklad(f.vp));
-    const detail = await (await u.A.req.get(await verejna(sql, `${VP}/${f.vp}`))).text();
+    const detail = await (await u.A.req.get(await verejna(sql, `${VP}/${f.vp}?tab=historie`))).text();
     assert.ok(detail.includes('data-nelze-smazat') && !detail.includes('data-smazat'), 'tlačítko Smazat není');
 
     await uloz(PN, f.pn, { stav: 'schvalena', cislo_dodavatele: `NAB-${r}` }, [{ nazev: 'Merino 50 g', pocet: '2,5', cena: '1234.5' }]);
     const schvalena = await u.A.req.post(`${PN}/${f.pn}/smazat`);
-    assert.equal(schvalena.headers.get('location'), await verejna(sql, `${PN}/${f.pn}?smazatError=stav#smazani`));
+    assert.equal(schvalena.headers.get('location'), await verejna(sql, `${PN}/${f.pn}?tab=historie&smazatError=stav#smazani`));
     await uloz(PN, f.pn, { stav: 'nova', cislo_dodavatele: `NAB-${r}` }, [{ nazev: 'Merino 50 g', pocet: '2,5', cena: '1234.5' }]);
 
     const ok = await u.A.req.post(`${PN}/${f.pn}/smazat`);
@@ -298,7 +298,7 @@ describe('nákupní doklady proti serveru', { skip: PRESKOCIT }, () => {
     fd.append('soubory', new Blob([PDF], { type: 'application/pdf' }), `cenik-${r}.pdf`);
     const res = await fetch(`${BASE}${VP}/${id}/prilohy`, { method: 'POST', body: fd, headers: { cookie: u.A.cookie }, redirect: 'manual' });
     assert.equal(res.status, 302);
-    assert.equal(res.headers.get('location'), await verejna(sql, `${VP}/${id}?saved=prilohy#prilohy`));
+    assert.equal(res.headers.get('location'), await verejna(sql, `${VP}/${id}?tab=prilohy&saved=prilohy`));
     const [a] = await sql`SELECT id, path, original_name, mime FROM attachments WHERE nakupni_doklad_id = ${id}`;
     assert.ok(a, 'řádek přílohy');
     assert.match(a.path, /^nakup-[0-9a-f]{16}/, 'soubor pod náhodným jménem');
@@ -318,11 +318,11 @@ describe('nákupní doklady proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal((await u.M.req.get(`/doklady/priloha/${b.id}`)).status, 403);
 
     const bezSouboru = await fetch(`${BASE}${VP}/${id}/prilohy`, { method: 'POST', body: new FormData(), headers: { cookie: u.A.cookie }, redirect: 'manual' });
-    assert.equal(bezSouboru.headers.get('location'), await verejna(sql, `${VP}/${id}?error=soubor#prilohy`));
+    assert.equal(bezSouboru.headers.get('location'), await verejna(sql, `${VP}/${id}?tab=prilohy&error=soubor`));
     // Příloha jiného dokladu přes cizí adresu: 404.
     assert.equal((await u.A.req.post(`${VP}/${id}/prilohy/${b.id}/smazat`)).status, 404);
     const smaz = await u.A.req.post(`${VP}/${id}/prilohy/${a.id}/smazat`);
-    assert.equal(smaz.headers.get('location'), await verejna(sql, `${VP}/${id}?saved=priloha#prilohy`));
+    assert.equal(smaz.headers.get('location'), await verejna(sql, `${VP}/${id}?tab=prilohy&saved=priloha`));
     assert.equal((await sql`SELECT COUNT(*)::int AS n FROM attachments WHERE id = ${a.id}`)[0].n, 0);
     assert.deepEqual((await udalosti(id)).map(x => x.druh), ['zalozen', 'priloha', 'priloha']);
   });

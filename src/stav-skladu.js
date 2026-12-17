@@ -80,6 +80,7 @@ const cislo = (n) => Number(n).toLocaleString('cs-CZ');
 const escHtml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 const male = (s) => String(s ?? '').toLocaleLowerCase('cs-CZ');
+const velkym = (s) => String(s ?? '').charAt(0).toLocaleUpperCase('cs-CZ') + String(s ?? '').slice(1);
 
 /** Tón stavu (ok, varovani, chyba, info, neutral), u neplati null. */
 export function tonSkladu(stav) {
@@ -126,6 +127,21 @@ export function textDuvoduSkladu(o, duvody = {}) {
 const nejistyBalik = (o) => Boolean(o?.balik_nejisty);
 
 /**
+ * Věta o skladu po nejistém výsledku podání balíku (rozhodnutí majitele
+ * 16. 12. 2026 „Nic samo, jen ikonou“): nic neslibuje, ranní ani ruční
+ * expedice balík nepodá a objednávku zadrží, dokud ho nepodá ikona. Jediný
+ * text pro řádek Sklad na detailu, tooltip sloupce Sklad v seznamu a okno
+ * Vyřízena (src/stav-objednavky.js); `kde` upřesní ikonu („ v záhlaví“ na
+ * detailu, „ na detailu“ v seznamu).
+ */
+export function skladPoNejistem(kde = ' v záhlaví') {
+  return `do skladu nepůjde, dokud balík nepodáte ikonou${kde}: expedice ho po nejistém výsledku sama nepodá a objednávku zadrží`;
+}
+
+/** Věta skladPoNejistem na detailu (řádek Sklad, okno Vyřízena): ikona je v záhlaví. */
+export const SKLAD_PO_NEJISTEM = `${velkym(skladPoNejistem(' v záhlaví'))}.`;
+
+/**
  * Začátek textu stavu K objednání u dodavatele: dobírka do něj jde
  * nezaplacená (podminka v src/expedice.js ji bere jako připravenou),
  * zákazník platí až při převzetí.
@@ -147,7 +163,7 @@ export function popisSkladuSeznam(o, { eshop = null, duvody = {} } = {}) {
     case 'blokovano':
       return 'Nešlo do skladu: ' + textDuvoduSkladu(o, duvody);
     case 'ceka': {
-      if (nejistyBalik(o)) return 'Čeká na balík – do skladu nepůjde, dokud ho nepodáte ikonou na detailu (web e-shopu ho nepotvrdil)';
+      if (nejistyBalik(o)) return 'Zaplaceno – ' + skladPoNejistem(' na detailu');
       const pristi = eshop?.kadence?.pristi;
       return (pristi ? 'Zaplaceno – půjde do skladu v příští expedici (' + pristi + ')'
                      : 'Zaplaceno – automat neposílá, do skladu jde jen ručně')
@@ -236,7 +252,7 @@ export function popisSkladuDetail(order, {
       break;
     case 'ceka':
       text = nejistyBalik(order)
-        ? 'Do skladu nepůjde, dokud balík nepodáte ikonou v záhlaví – web e-shopu ho nepotvrdil a expedice ho sama znovu nepodá'
+        ? SKLAD_PO_NEJISTEM
         : (kadence?.pristi ? 'Čeká na příští expedici (' + kadence.pristi + ')' : 'Čeká na ruční odeslání – automat neposílá')
           + (order.tracking_number ? '' : ' – zásilka se podá až při expedici');
       break;

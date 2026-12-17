@@ -518,7 +518,7 @@ describe('dodávka: proti databázi', { skip: PRESKOCIT }, () => {
       assert.match(detail, /Naskladnit ručně/);
       const prijem = await (await req.get(`/obchod/sklad/prijem?faktura=${f}`)).text();
       assert.match(prijem, /data-hlaska-dorazilo/);
-      const voDetail = await (await req.get(await verejna(sql, `/ucetnictvi/vydane-objednavky/zbozi/${v.id}`))).text();
+      const voDetail = await (await req.get(await verejna(sql, `/ucetnictvi/vydane-objednavky/zbozi/${v.id}?tab=faktury`))).text();
       assert.match(voDetail, /data-dorazilo-faktury/);
 
       const html = await (await req.get(`/obchod/sklad/dodavka?faktura=${f}`)).text();

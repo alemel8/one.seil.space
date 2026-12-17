@@ -1,0 +1,158 @@
+<%#
+  Návrh zpětné likvidace (src/zpetna-likvidace.js): nezlikvidované pohyby
+  a doklady, ke kterým podle VS patří. Zaškrtnuté se zlikvidují jedním
+  tlačítkem, páry s varováním jsou předem nezaškrtnuté.
+%>
+<%
+  const fmt = (n) => Number(n).toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const fmtD = (d) => d ? String(d).slice(0, 10).split('-').reverse().map(Number).join('. ') : '–';
+  const tvar = (n, jeden, par, mnoho) => `${n} ${n === 1 ? jeden : (n >= 2 && n <= 4 ? par : mnoho)}`;
+  const adresaDokladu = (d) => d.type === 'received' ? `/ucetnictvi/prijate-faktury/${d.id}` : `/ucetnictvi/vydane-faktury/${d.id}`;
+  const cisloDokladu = (d) => d.type === 'received' ? (d.internal_number || d.number) : d.number;
+  const druhDokladu = (d) => ({ issued: 'Vydaná faktura', proforma: 'Zálohová faktura', received: 'Přijatá faktura' })[d.type] || d.type;
+  const zaskrtnutych = pary.filter(p => p.zaskrtnout).length;
+  // Už zaplacené zálohovce objednávky může přiřazený pohyb pustit balík po
+  // zaplacení (par.balik, src/zpetna-likvidace.js): pak ne „jen přiřadí“.
+  const coSeStane = (par, kratce) => par.akce === 'zaplati' ? `Zaplatí se k ${fmtD(par.pohyb.datum)}`
+    : par.balik ? `${kratce ? 'Přiřadí' : 'Už zaplacený: přiřadí'} pohyb a může se podat balík`
+    : `${kratce ? 'Jen přiřadí' : 'Už zaplacený: jen přiřadí'} pohyb`;
+%>
+<div class="page-header">
+  <div class="page-header-left">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+      <a href="/ucetnictvi/banka" class="btn btn-ghost btn-sm" data-zpet>← Banka</a>
+      <h1>Zpětná likvidace</h1>
+    </div>
+    <p><%= pary.length ? tvar(pary.length, 'navržený pár', 'navržené páry', 'navržených párů') : 'Žádný návrh' %><%= nejasne.length ? `, ${tvar(nejasne.length, 'nejasný pohyb', 'nejasné pohyby', 'nejasných pohybů')}` : '' %></p>
+  </div>
+</div>
+
+<% if (vysledek) { %>
+<div class="hlaska hlaska-ok" role="status" data-vysledek>
+  <% if (vysledek.zaplaceno || vysledek.pripojeno) { %>
+    Zlikvidováno: <%= tvar(vysledek.zaplaceno, 'doklad zaplacený', 'doklady zaplacené', 'dokladů zaplacených') %> ke dni platby, <%= tvar(vysledek.pripojeno, 'zaplacenému dokladu', 'zaplaceným dokladům', 'zaplaceným dokladům') %> se přiřadil pohyb.
+  <% } else { %>Nic se nezlikvidovalo.<% } %>
+  <% if (vysledek.preskoceno) { %> <%= tvar(vysledek.preskoceno, 'pár se přeskočil', 'páry se přeskočily', 'párů se přeskočilo') %>: pohyb nebo doklad mezitím zlikvidoval někdo jiný.<% } %>
+</div>
+<% } %>
+
+<form method="get" class="filtr-lista">
+  <label class="form-label" for="navrhOd" style="margin:0;align-self:center;">Pohyby od</label>
+  <input type="date" name="od" id="navrhOd" value="<%= od %>" class="form-control" style="max-width:180px;">
+  <noscript><button type="submit" class="btn btn-outline">Zobrazit</button></noscript>
+</form>
+
+<p class="form-hint" style="margin-bottom:16px;line-height:1.5;">
+  Nezlikvidované pohyby s variabilním symbolem a doklady, ke kterým podle něj patří: příjem k vydané nebo zálohové faktuře (číslo faktury, u zálohovky i číslo objednávky), výdaj k přijaté faktuře (číslo od dodavatele a přesná částka). Musí sedět měna. Nezaplacený doklad se zaplatí ke dni platby, zaplacenému se přiřadí pohyb a den úhrady zůstane. U zálohovky objednávky se pak může podat balík Zásilkovny. Páry s varováním jsou předem nezaškrtnuté, zkontrolujte je.
+</p>
+
+<div style="display:flex;flex-direction:column;gap:20px;">
+  <div class="card">
+    <div class="card-header"><strong>Navržené páry</strong></div>
+    <% if (pary.length) { %>
+    <form method="post" action="/ucetnictvi/banka/zpetna-likvidace" data-zpetna-likvidace-formular
+          data-potvrdit="Zlikvidovat vybrané páry? Nezaplacené doklady se označí jako zaplacené ke dni platby." data-potvrdit-ano="Zlikvidovat">
+      <input type="hidden" name="od" value="<%= od %>">
+      <div class="table-wrapper">
+        <table class="data-table" style="min-width:0;">
+          <thead>
+            <tr>
+              <th style="width:36px;"><input type="checkbox" data-vybrat-vse aria-label="Vybrat všechny páry" <%= zaskrtnutych === pary.length ? 'checked' : '' %>></th>
+              <th>Platba</th><th class="num hide-mobile">Částka</th><th>Doklad</th><th class="hide-mobile">Co se stane</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% pary.forEach(par => { const p = par.pohyb, d = par.doklad; %>
+            <tr data-par="<%= hodnotaParu(par) %>">
+              <td><input type="checkbox" name="pary" value="<%= hodnotaParu(par) %>" <%= par.zaskrtnout ? 'checked' : '' %> aria-label="Zlikvidovat platbu <%= fmt(p.amount) %> <%= p.currency %> dokladem <%= cisloDokladu(d) %>"></td>
+              <td style="white-space:normal;">
+                <div><span class="mono"><%= fmtD(p.datum) %></span> · <%= p.counterparty_name || '–' %></div>
+                <div class="sekundarni" style="font-size:12px;">VS <span class="mono"><%= p.variable_symbol %></span><%= p.message ? ` · ${p.message}` : '' %> · <%= p.ucet %></div>
+                <div class="zobrazit-mobil mono" style="white-space:nowrap;"><span class="<%= p.type === 'credit' ? 'pole-uspech' : 'pole-varovani' %>"><%= p.type === 'credit' ? '+' : '−' %><%= fmt(p.amount) %> <%= p.currency %></span></div>
+              </td>
+              <td class="num hide-mobile" style="white-space:nowrap;"><span class="<%= p.type === 'credit' ? 'pole-uspech' : 'pole-varovani' %>"><%= p.type === 'credit' ? '+' : '−' %><%= fmt(p.amount) %> <%= p.currency %></span></td>
+              <td style="white-space:normal;">
+                <div><a href="<%= adresaDokladu(d) %>" class="mono" style="color:var(--link);"><%= cisloDokladu(d) %></a> <span class="badge badge-<%= tonStavu(d.status) %>"><%= d.status %></span></div>
+                <div class="sekundarni" style="font-size:12px;"><%= druhDokladu(d) %><%= d.type === 'received' && d.supplier_number ? ` ${d.supplier_number}` : '' %> · <%= d.nazev || '–' %> · <%= fmt(d.total_amount) %> <%= d.currency %></div>
+                <div class="zobrazit-mobil" style="font-size:12px;">
+                  <div class="sekundarni"><%= coSeStane(par, true) %></div>
+                  <% par.varovani.forEach(v => { %><div class="pole-varovani">⚠ <%= v %></div><% }) %>
+                </div>
+              </td>
+              <td class="hide-mobile" style="white-space:normal;font-size:13px;">
+                <div data-co-se-stane><%= coSeStane(par, false) %></div>
+                <% par.varovani.forEach(v => { %><div class="pole-varovani" style="font-size:12px;" data-varovani>⚠ <%= v %></div><% }) %>
+              </td>
+            </tr>
+            <% }) %>
+          </tbody>
+        </table>
+      </div>
+      <div class="card-body" style="display:flex;justify-content:flex-end;gap:8px;align-items:center;flex-wrap:wrap;">
+        <span class="sekundarni" data-pocet-vybranych><%= tvar(zaskrtnutych, 'vybraný pár', 'vybrané páry', 'vybraných párů') %></span>
+        <button type="submit" class="btn btn-primary">Zlikvidovat vybrané</button>
+      </div>
+    </form>
+    <% } else { %>
+    <div class="card-body"><div class="prazdno"><strong>Není co navrhnout</strong>Žádnému nezlikvidovanému pohybu od <%= fmtD(od) %> podle variabilního symbolu nesedí doklad.</div></div>
+    <% } %>
+  </div>
+
+  <% if (nejasne.length) { %>
+  <div class="card" data-nejasne>
+    <div class="card-header"><strong>Nejasné, zlikvidujte ručně</strong></div>
+    <div class="table-wrapper">
+      <table class="data-table" style="min-width:0;">
+        <thead><tr><th>Platba</th><th class="num hide-mobile">Částka</th><th>Možné doklady</th></tr></thead>
+        <tbody>
+          <% nejasne.forEach(n => { const p = n.pohyb; %>
+          <tr>
+            <td style="white-space:normal;">
+              <div><span class="mono"><%= fmtD(p.datum) %></span> · <%= p.counterparty_name || '–' %></div>
+              <div class="sekundarni" style="font-size:12px;">VS <span class="mono"><%= p.variable_symbol %></span> · <%= p.ucet %></div>
+              <div class="zobrazit-mobil mono" style="white-space:nowrap;"><%= p.type === 'credit' ? '+' : '−' %><%= fmt(p.amount) %> <%= p.currency %></div>
+            </td>
+            <td class="num hide-mobile" style="white-space:nowrap;"><%= p.type === 'credit' ? '+' : '−' %><%= fmt(p.amount) %> <%= p.currency %></td>
+            <td style="white-space:normal;">
+              <div class="sekundarni" style="font-size:12px;"><%= n.duvod %></div>
+              <% n.kandidati.forEach(d => { %>
+              <div><a href="<%= adresaDokladu(d) %>" class="mono" style="color:var(--link);"><%= cisloDokladu(d) %></a> <span class="sekundarni" style="font-size:12px;"><%= d.nazev || '' %> · <%= fmt(d.total_amount) %> <%= d.currency %> · <%= d.status %></span></div>
+              <% }) %>
+            </td>
+          </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <% } %>
+</div>
+
+<style>
+  .zobrazit-mobil { display: none; }
+  /* Na telefonu tři sloupce: zaškrtnutí, platba s částkou, doklad s tím, co se stane. */
+  @media (max-width: 768px) {
+    .zobrazit-mobil { display: block; }
+    [data-zpetna-likvidace-formular] .data-table th, [data-zpetna-likvidace-formular] .data-table td,
+    [data-nejasne] .data-table th, [data-nejasne] .data-table td { padding-left: 8px; padding-right: 8px; }
+  }
+</style>
+<script>
+(function () {
+  const form = document.querySelector('[data-zpetna-likvidace-formular]');
+  if (!form) return;
+  const vse = form.querySelector('[data-vybrat-vse]');
+  const pocet = form.querySelector('[data-pocet-vybranych]');
+  const policka = () => [...form.querySelectorAll('input[name="pary"]')];
+  const tvar = (n) => `${n} ${n === 1 ? 'vybraný pár' : (n >= 2 && n <= 4 ? 'vybrané páry' : 'vybraných párů')}`;
+  const prepocti = () => {
+    const vybrano = policka().filter(c => c.checked).length;
+    pocet.textContent = tvar(vybrano);
+    vse.checked = vybrano === policka().length;
+    vse.indeterminate = vybrano > 0 && vybrano < policka().length;
+  };
+  vse.addEventListener('change', () => { policka().forEach(c => { c.checked = vse.checked; }); prepocti(); });
+  form.addEventListener('change', e => { if (e.target.name === 'pary') prepocti(); });
+  prepocti();
+})();
+</script>

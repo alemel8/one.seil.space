@@ -24,7 +24,9 @@ import { sVzhledem } from '../eshop-vzhled.js';
 import { retezKObjednavce } from '../navazane-doklady.js';
 import { vidiEshop, vRozsahu, eshopyVRozsahu } from '../rozsah-eshopu.js';
 import { DRUHY_NAKUPU, desetinneCislo, smiNakup, nakupyKObjednavce } from '../nakupni-doklady.js';
-import { CHYBY_OBJEDNANI, DUVODY_VYNECHANI, cenyZKatalogu, objednatUDodavatele, uzObjednane } from '../objednat-u-dodavatele.js';
+import {
+  CHYBY_OBJEDNANI, DUVODY_VYNECHANI, cenyZKatalogu, dodavateleKVyberu, objednatUDodavatele, overDodavatele, uzObjednane,
+} from '../objednat-u-dodavatele.js';
 import { chybejiciKObjednavce } from '../dodavka-nakupu.js';
 import * as stavSkladu from '../stav-skladu.js';
 import { odhlasitAdresu, odhlasitTokenem, stavTokenu } from '../rozesilky.js';
@@ -1022,19 +1024,21 @@ export default async function toneracekRoutes(fastify) {
       ORDER BY x.created_at DESC, x.id DESC
       LIMIT ${strany.naStranku} OFFSET ${strany.offset}
     `;
-    // Text důvodu zadržení podle posledního podání balíku (duvodZadrzeni):
-    // po nejistém výsledku jiný než u ostatních nepodaných, jako na detailu.
-    // Čekající na sklad po nejistém výsledku do skladu nepůjdou (expedice
-    // balík nepodá a zadrží je): tooltip to řekne (balik_nejisty, src/stav-skladu.js).
-    const nepodane = orders
+    // Kód posledního podání balíku u objednávek bez čísla zásilky, které
+    // nepodaný balík zadržel nebo čekají na expedici. Po nejistém výsledku
+    // jiný text důvodu zadržení (duvodZadrzeni) a čekající nesmí slibovat,
+    // že balík podá expedice (zadrží je, podejBalik), jako na detailu:
+    // tooltip to řekne (balik_nejisty, popisSkladuSeznam v src/stav-skladu.js).
+    const bezCisla = orders
       .filter(o => (o.warehouse_hold_reason === 'balik-nepodan' || o.sklad_stav === 'ceka') && !normalizujCisloZasilky(o.tracking_number))
       .map(o => o.id);
-    const kodyBaliku = new Map(nepodane.length
-      ? (await sql`SELECT order_id, kod FROM podani_baliku WHERE order_id = ANY(${nepodane})`).map(b => [b.order_id, b.kod])
+    const kodyBaliku = new Map(bezCisla.length
+      ? (await sql`SELECT order_id, kod FROM podani_baliku WHERE order_id = ANY(${bezCisla})`).map(b => [b.order_id, b.kod])
       : []);
     for (const o of orders) {
-      o.duvod_skladu = duvodZadrzeni(o.warehouse_hold_reason, kodyBaliku.get(o.id) ?? '');
-      o.balik_nejisty = kodyBaliku.get(o.id) === 'nejiste';
+      const kod = kodyBaliku.get(o.id) ?? '';
+      o.duvod_skladu = duvodZadrzeni(o.warehouse_hold_reason, kod);
+      o.balik_nejisty = kod === 'nejiste';
     }
 
     // Počty pro chipy i dlaždice jedním průchodem po e-shopech. Chipy se
@@ -1123,6 +1127,8 @@ export default async function toneracekRoutes(fastify) {
       expedice, preskoceno, error: request.query.error || null, normalizujCisloZasilky,
       uDodavatele, objednano, vynechano, chybyObjednani,
       cestaObjednavekZbozi: smiNakup(request.user, 'vydana_objednavka') ? DRUHY_NAKUPU.vydana_objednavka.cesta : null,
+      // Výběr dodavatele z CRM na liště Objednat u dodavatele (src/objednat-u-dodavatele.js).
+      dodavatele: smiNakup(request.user, 'vydana_objednavka') ? await dodavateleKVyberu(sql, request.user, shop) : null,
       kadence: shop ? kadenceProUi(shop, ted) : null,
       aktualniAdresa: request.url,
       extraCss: '<link rel="stylesheet" href="/static/css/prehledy.css">',
@@ -1316,8 +1322,10 @@ export default async function toneracekRoutes(fastify) {
     const shop = await shopObjednavky(sql, request.params.id);
     if (!shop) return reply.code(404).send('Objednávka nenalezena');
 
+    // Po nejistém výsledku jen s pořadím pokusu, před kterým okno varovalo
+    // (skryté pole formuláře, stavBalikuProDetail.nejistyPokus).
     const v = await podejBalik(sql, request.log, request.params.id, {
-      zdroj: 'rucne', uzivatelId: request.user.id, cekat: true,
+      zdroj: 'rucne', uzivatelId: request.user.id, cekat: true, potvrzenyNejisty: request.body?.nejisty_pokus,
     });
     return reply.redirect(adresaPoPodaniBaliku(request.params.id, request.body?.tab, kodProAdresu(v), request.user));
   });
@@ -1542,7 +1550,10 @@ export default async function toneracekRoutes(fastify) {
     const ids = vybraneObjednavky(request.body);
     if (!ids.length) return reply.redirect(navratDoSeznamu(zpet, { error: 'vyber-prazdny' }));
 
-    const v = await objednatUDodavatele(sql, { user: request.user, ids, log: fastify.log });
+    // Dodavatel z CRM pro všechny VO kliknutí, prázdný = dodavatel zboží e-shopu.
+    const firmaId = await overDodavatele(sql, request.user, parametr(request.body?.dodavatel));
+    if (firmaId === null) return reply.redirect(navratDoSeznamu(zpet, { error: 'objednat-dodavatel' }));
+    const v = await objednatUDodavatele(sql, { user: request.user, ids, firmaId: firmaId || null, log: fastify.log });
     if (v.zalozene.length === 1 && !v.chyby.length) {
       return reply.redirect(`${DRUHY_NAKUPU.vydana_objednavka.cesta}/${encodeURIComponent(v.zalozene[0].id)}?saved=zObjednavek`);
     }

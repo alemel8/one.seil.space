@@ -288,11 +288,16 @@
     </div>
 
     <!-- Spárovaná transakce -->
-    <% if (bankTx) { %>
+    <% if (locals.interniDoklad) { %>
+    <%- include('../../includes/interni-doklad-faktury', { doklad: interniDoklad, odkaz: locals.likvidaceBankou }) %>
+    <% } else if (locals.dokladyPoplatku && dokladyPoplatku.length) { %>
+    <%- include('../../includes/interni-doklady-poplatku', { doklady: dokladyPoplatku, odkaz: locals.likvidaceBankou }) %>
+    <% } else if (bankTx) { %>
     <div class="card">
       <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;">
         <strong>Spárovaná bankovní transakce</strong>
-        <form method="post" action="/ucetnictvi/banka/<%= bankTx.id %>/zrusit-parovani" data-potvrdit="Zrušit párování?">
+        <form method="post" action="/ucetnictvi/banka/<%= bankTx.id %>/zrusit-parovani" data-potvrdit="Zrušit párování? Platba se pak sama znovu nespáruje, spárujete ji ručně.">
+          <input type="hidden" name="redirect_to" value="/ucetnictvi/prijate-faktury/<%= invoice.id %>">
           <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);">Zrušit párování</button>
         </form>
       </div>
@@ -458,8 +463,8 @@
         <a href="/obchod/sklad/prijem?faktura=<%= encodeURIComponent(invoice.id) %>" class="btn btn-ghost jen-zobrazeni" data-naskladnit>📦 Naskladnit<%= dorazilo ? ' ručně' : prijemky.length ? ' další' : '' %></a>
         <% } %>
         <button class="btn btn-ghost" data-modal-open="modalStatus">🔄 Změnit stav</button>
-        <% if (!bankTx && invoice.status !== 'Zaplacena') { %>
-        <a href="/ucetnictvi/banka?parovat=<%= invoice.id %>" class="btn btn-ghost">🔗 Spárovat s bankou</a>
+        <% if (locals.likvidaceBankou && !bankTx && !(locals.dokladyPoplatku && dokladyPoplatku.length) && invoice.status !== 'Storno') { %>
+        <button type="button" class="btn btn-ghost jen-zobrazeni" data-modal-open="modalLikvidaceBankou" data-likvidovat-bankou>🏦 Zlikvidovat bankou</button>
         <% } %>
         <form method="post" action="/ucetnictvi/prijate-faktury/pohoda-xml" target="_blank"
               <% if (invoice.pohoda_v_evidenci || invoice.pohoda_exported_at) { %>data-potvrdit="<%= invoice.pohoda_v_evidenci ? 'Faktura už v POHODĚ je.' : 'Fakturu už jste jednou exportovali (' + fmtD(invoice.pohoda_exported_at) + ').' %> Opakovaný import ji v POHODĚ založí znovu. Pokračovat?" data-potvrdit-ano="Stáhnout XML"<% } %>>
@@ -522,6 +527,10 @@
     </form>
   </div>
 </div>
+
+<% if (locals.likvidaceBankou && !bankTx && invoice.status !== 'Storno') { %>
+<%- include('../../includes/likvidace-bankou', { invoice: { ...invoice, number: invoice.internal_number || invoice.number }, navrat: `/ucetnictvi/prijate-faktury/${invoice.id}` }) %>
+<% } %>
 
 <script>
 // Otevírání modalu (data-modal-open) obsluhuje app.js; tady zůstává jen příloha.

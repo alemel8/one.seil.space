@@ -130,6 +130,7 @@ export async function najdiKPripomenuti(sql, { now = new Date(), shopId = null }
            EXISTS (
              SELECT 1 FROM accounting_bank_transactions t
              WHERE t.type = 'credit' AND t.matched_invoice_id IS NULL AND t.matched_receipt_id IS NULL
+               AND t.matched_interni_doklad_id IS NULL
                AND t.amount = i.total_amount AND t.currency = i.currency
                AND t.transaction_date >= i.issue_date
            ) AS mozna_zaplaceno

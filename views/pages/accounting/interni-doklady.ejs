@@ -1,0 +1,69 @@
+<%#
+  Seznam interních dokladů (src/interni-doklady.js): výplaty Zásilkovny
+  a Stripe rozepsané na faktury. Nové vznikají samy (Zásilkovna) nebo
+  ikonou u pohybu v Bance.
+%>
+<%
+  const fmt = (n) => Number(n).toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const tvar = (n, jeden, par, mnoho) => `${n} ${n === 1 ? jeden : (n >= 2 && n <= 4 ? par : mnoho)}`;
+%>
+<div class="page-header">
+  <div class="page-header-left">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+      <a href="/ucetnictvi/banka" class="btn btn-ghost btn-sm" data-zpet>← Banka</a>
+      <h1>Interní doklady</h1>
+    </div>
+    <p><%= total ? tvar(total, 'doklad', 'doklady', 'dokladů') : 'Zatím žádný doklad' %><%= druh ? ' odpovídá filtru' : '' %></p>
+  </div>
+</div>
+
+<p class="form-hint" style="margin-bottom:16px;line-height:1.5;">
+  Interní doklad rozepíše jeden pohyb v bance na víc dokladů: výplatu dobírek od Zásilkovny na faktury zákazníků a odečtenou fakturu Zásilkovny, výplatu Stripe na platby kartou a poplatky. Výplaty Zásilkovny se likvidují samy, když přesně sedí na nejstarší doručené dobírky. Ostatní pohyby založíte ikonou seznamu u pohybu v Bance.
+</p>
+
+<form method="get" class="filtr-lista">
+  <% if (strany.vlastniVelikost) { %><input type="hidden" name="velikost" value="<%= strany.naStranku %>"><% } %>
+  <select name="druh" class="form-select" aria-label="Druh">
+    <option value="">Všechny druhy</option>
+    <% Object.entries(DRUHY_DOKLADU).forEach(([k, popis]) => { %><option value="<%= k %>" <%= druh === k ? 'selected' : '' %>><%= popis %></option><% }) %>
+  </select>
+  <noscript><button type="submit" class="btn btn-outline">Filtrovat</button></noscript>
+  <% if (druh) { %><a href="/ucetnictvi/interni-doklady" class="btn btn-ghost">Zrušit filtr</a><% } %>
+</form>
+
+<div class="table-wrapper">
+  <table class="data-table" style="min-width:0;">
+    <thead>
+      <tr><th>Číslo</th><th class="mobil">Datum</th><th class="hide-mobile">Druh</th><th class="hide-mobile">Řádky</th><th class="num mobil">Částka</th><th class="hide-mobile">Vznik</th></tr>
+    </thead>
+    <tbody>
+      <% if (doklady.length) { doklady.forEach(d => { %>
+      <tr data-interni-doklad-radek="<%= d.cislo %>">
+        <td>
+          <a href="/ucetnictvi/interni-doklady/<%= d.public_id %>" class="mono" style="color:var(--link);font-weight:600;"><%= d.cislo %></a>
+          <% if (d.zrusen_at) { %> <span class="badge badge-chyba">Zrušený</span><% } %>
+          <div class="sekundarni" style="font-size:12px;"><span class="radek-text"><%= d.counterparty_name || d.popis || '' %></span></div>
+        </td>
+        <td class="mono sekundarni mobil"><%= ceskeDatum(d.datum) %></td>
+        <td class="hide-mobile"><%= DRUHY_DOKLADU[d.druh] || d.druh %></td>
+        <td class="hide-mobile sekundarni"><%= tvar(d.vydanych, 'faktura zákazníka', 'faktury zákazníků', 'faktur zákazníků') %><%= d.ostatnich ? `, ${tvar(d.ostatnich, 'odečet', 'odečty', 'odečtů')}` : '' %></td>
+        <td class="num mobil"><span class="<%= Number(d.castka) >= 0 ? 'pole-uspech' : 'pole-varovani' %>"><%= Number(d.castka) >= 0 ? '+' : '−' %><%= fmt(Math.abs(d.castka)) %> <%= d.mena %></span></td>
+        <td class="hide-mobile sekundarni"><%= d.automaticky ? 'Automaticky' : 'Ručně' %></td>
+      </tr>
+      <% }) } else { %>
+      <tr><td colspan="6">
+        <div class="prazdno">
+          <% if (druh) { %>
+            <strong>Filtru neodpovídá žádný doklad</strong>
+            <a href="/ucetnictvi/interni-doklady" class="btn btn-outline btn-sm">Zrušit filtr</a>
+          <% } else { %>
+            <strong>Zatím žádné interní doklady</strong>
+            Výplaty Zásilkovny se zlikvidují samy, jiný pohyb rozepíšete ikonou seznamu v Bance.
+          <% } %>
+        </div>
+      </td></tr>
+      <% } %>
+    </tbody>
+  </table>
+</div>
+<%- include('../../includes/strankovani', { strany }) %>

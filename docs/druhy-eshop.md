@@ -304,10 +304,16 @@ zásilky. Proto:
 - od pushe do chvíle, kdy Coolify zastaví starý kontejner (asi 2 minuty),
   nevyřizovat, neodesílat do skladu, ručně nepárovat platby a ikonou
   nepodávat převody bez čísla zásilky (hlavně Dílna);
-- před případným návratem na kód bez balíku po zaplacení (765f1d3) nejdřív
-  vypnout přepínač u Dílny i Toneráčku (Nastavení → Eshopy → e-shop →
-  Expedice do skladu, nouzově `UPDATE shops SET balik_po_zaplaceni = FALSE
-  WHERE slug IN ('toneracek', 'dilnavlnenka')`).
+- před případným návratem na kód bez balíku po zaplacení (předchozí commit
+  `main`, tedy ten, který běžel na produkci těsně před nasazením; hash ověřit
+  v Coolify, při posledním sloučení mainu 17. 12. 2026 to byl 2a24a4e)
+  nejdřív vypnout přepínač u Dílny i Toneráčku (Nastavení → Eshopy
+  → e-shop → Expedice do skladu, nouzově `UPDATE shops SET
+  balik_po_zaplaceni = FALSE WHERE slug IN ('toneracek', 'dilnavlnenka')`);
+- těsně před pushem ověřit, že se `main` od posledního sloučení nepohnul
+  (po `git fetch` projde `git merge-base --is-ancestor origin/main HEAD`),
+  jinak ho znovu sloučit (merge, ne rebase), ať push zůstane fast-forward
+  a cíl návratu výš je opravdu předchozí produkce.
 
 ### Návrat
 

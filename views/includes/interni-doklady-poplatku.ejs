@@ -1,0 +1,26 @@
+<%#
+  Karta na detailu měsíční faktury Stripe za poplatky, kterou uhradily
+  řádky poplatků interních dokladů výplat Stripe (src/stripe-vyplaty.js,
+  uhradFakturyPoplatku). Úhrada se vrací zrušením kteréhokoli z dokladů.
+  Parametry: doklady (dokladyPoplatku), odkaz (smí na Banku).
+%>
+<%
+  const fmtIdp = (n) => Number(n).toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+%>
+<div class="card" data-interni-doklady-poplatku>
+  <div class="card-header"><strong>Uhrazeno srážkami z výplat Stripe</strong></div>
+  <div class="table-wrapper" style="border:none;">
+    <table class="data-table" style="min-width:0;">
+      <thead><tr><th>Interní doklad</th><th class="hide-mobile">Výplata v bance</th><th class="num mobil">Poplatky v dokladu</th></tr></thead>
+      <tbody>
+        <% doklady.forEach(d => { %>
+        <tr>
+          <td class="mono"><% if (odkaz) { %><a href="/ucetnictvi/interni-doklady/<%= d.public_id %>" style="color:var(--link);"><%= d.cislo %></a><% } else { %><%= d.cislo %><% } %></td>
+          <td class="hide-mobile"><%= ceskeDatum(d.datum) %> · <%= fmtIdp(d.castka_dokladu) %> <%= d.mena %></td>
+          <td class="num mobil pole-varovani">−<%= fmtIdp(Math.abs(d.castka)) %> <%= d.mena %></td>
+        </tr>
+        <% }) %>
+      </tbody>
+    </table>
+  </div>
+</div>

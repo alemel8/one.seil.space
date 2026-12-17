@@ -7,8 +7,11 @@
 //    e-shop bez plánu z položek, rozsah e-shopů, podruhé nic;
 //  - nákupní ceny z katalogu e-shopu (sortiment_zaznamy): při založení řádkům
 //    bez ceny z objednávek, později tlačítkem na detailu;
-//  - proti serveru: tlačítko a značka v seznamu, akce otevře detail, hlášky
-//    v seznamu, právo na objednávky zboží, doplnění cen a křížek u řádku.
+//  - víc VO na jednu přijatou (16. 12. 2026): vybraný dodavatel z CRM, nová VO
+//    jen se zbožím, které jiná VO objednávky nenese, smazaný řádek ho uvolní;
+//  - proti serveru: tlačítko, výběr dodavatele a značka v seznamu, akce otevře
+//    detail se sloupcem Objednáno, hlášky v seznamu, neplatný dodavatel, právo
+//    na objednávky zboží, doplnění cen a křížek u řádku.
 //
 //   DATABASE_URL=postgresql://…@127.0.0.1/… TEST_BASE_URL=http://127.0.0.1:4031 \
 //   SESSION_SECRET=<stejný jako server> node --test test/objednat-u-dodavatele.test.js
@@ -19,7 +22,7 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import postgres from 'postgres';
 import {
-  radkyZPlanuWebu, cenyZPolozek, objednatUDodavatele, nactiPlanWebu, cenyZKatalogu, doplnCenyZKatalogu,
+  radkyZPlanuWebu, cenyZPolozek, objednatUDodavatele, nactiPlanWebu, cenyZKatalogu, doplnCenyZKatalogu, uzObjednane,
 } from '../src/objednat-u-dodavatele.js';
 import { closeAll } from '../src/db.js';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
@@ -79,6 +82,18 @@ describe('řádky z plánu webu', () => {
     assert.deepEqual(v.polozky.map(p => [p.kod, p.pocet]), [['K1', 5]], 'objednávka 7 není ve výběru');
     assert.deepEqual(v.zeZbytku, [{ cislo: '4', zObjednavky: '9' }]);
     assert.deepEqual(radkyZPlanuWebu(null, { cisla: ['1'] }).vynechane, [{ cislo: '1', duvod: 'bez-planu' }]);
+  });
+
+  test('kryté řádky: zboží v jiné VO objednávky se vynechá, celá krytá objednávka je „uz“', () => {
+    const kryte = new Map([
+      ['261292402', { kody: new Set(['DIVA376', '387074']), vo: 'VO26-0001' }],
+      ['261290001', { kody: new Set(['VH-142630']), vo: 'VO26-0001, VO26-0002' }],
+    ]);
+    const v = radkyZPlanuWebu(PRIKLAD, { cisla: ['261290001', '261292402'], kryte });
+    assert.deepEqual(v.polozky.map(p => [p.kod, p.pocet, p.poznamka]), [['142630', 5, 'balení po 5 ks · obj. #261292402']],
+      'DIVA376 a 387074 nese jiná VO, 142630 z 261290001 taky (podle SKU)');
+    assert.deepEqual(v.zahrnute, ['261292402']);
+    assert.deepEqual(v.vynechane, [{ cislo: '261290001', duvod: 'uz', vo: 'VO26-0001, VO26-0002' }]);
   });
 
   test('bez kódu dodavatele podle SKU s poznámkou; různé balení; ceny s DPH a opačný příznak', () => {
@@ -167,6 +182,8 @@ describe('objednat u dodavatele proti databázi', { skip: PRESKOCIT }, () => {
 
     f.vlnahep = `ouf${r}`;
     await sql`INSERT INTO crm_companies (id, name, ico) VALUES (${f.vlnahep}, ${`Vlna ${r} s.r.o.`}, '')`;
+    f.druhy = `oug${r}`;
+    await sql`INSERT INTO crm_companies (id, name, ico) VALUES (${f.druhy}, ${`Druhý dodavatel ${r}`}, '12345678')`;
     const [d] = await sql`
       INSERT INTO shops (slug, name, url, active, webhook_secret, dodavatel_crm_company_id)
       VALUES (${`ou-d-${r}`}, ${`Dílna ${r}`}, ${adresa + '/'}, TRUE, ${TAJEMSTVI}, ${f.vlnahep}) RETURNING id`;
@@ -202,7 +219,7 @@ describe('objednat u dodavatele proti databázi', { skip: PRESKOCIT }, () => {
     await sql`DELETE FROM shop_orders WHERE shop_id = ANY(${shopy}::int[])`;
     await sql`DELETE FROM session WHERE sid = ANY(${uklid.sids})`;
     await sql`DELETE FROM shops WHERE id = ANY(${shopy}::int[])`;
-    await sql`DELETE FROM crm_companies WHERE id = ${f.vlnahep}`;
+    await sql`DELETE FROM crm_companies WHERE id = ANY(${[f.vlnahep, f.druhy]}::text[])`;
     await sql`DELETE FROM users WHERE id = ANY(${uklid.users})`;
     await sql.end();
     await closeAll();
@@ -277,6 +294,65 @@ describe('objednat u dodavatele proti databázi', { skip: PRESKOCIT }, () => {
     assert.ok(d.text.includes(`#${c('02')} bere zbytek balení z objednávky #${c('01')}`), 'd1 je jen ve zrušené');
     await sql`UPDATE nakupni_doklady SET stav = 'rozpracovana' WHERE id = ${f.vo.id}`;
     await sql`DELETE FROM nakupni_doklady WHERE id = ${v.zalozene[0].id}`;
+  });
+
+  test('víc VO na jednu přijatou: smazaný řádek uvolní zboží pro VO vybraného dodavatele', async () => {
+    // f.vo nese A1 (d1, d2) a X9 (d1). Bez řádku X9 zbývá d1 jen X9, d2 má všechno zboží u dodavatele.
+    await sql`DELETE FROM nakupni_doklady_polozky WHERE doklad_id = ${f.vo.id} AND kod = 'X9'`;
+    dotazy.length = 0;
+    odpoved = (data) => [200, { objednavky: planDilny(data.orderNumbers) }];
+    const v = await objednatUDodavatele(sql, { user: u.A, ids: [f.d1, f.d2], firmaId: f.druhy, log });
+    assert.deepEqual(dotazy.map(d => d.data), [{ orderNumbers: [c('01')] }], 'd2 se webu neposílá');
+    assert.deepEqual(v.vynechane, [{ cislo: c('02'), duvod: 'uz', vo: f.vo.cislo }]);
+    assert.equal(v.zalozene.length, 1);
+    const druha = v.zalozene[0];
+    const [d] = await sql`SELECT crm_company_id, text FROM nakupni_doklady WHERE id = ${druha.id}`;
+    assert.equal(d.crm_company_id, f.druhy, 'vybraný dodavatel místo dodavatele e-shopu');
+    assert.ok(d.text.includes(`Část zboží už je v jiné vydané objednávce, sem šlo jen zbylé: #${c('01')} (${f.vo.cislo}).`), d.text);
+    const radky = await sql`SELECT kod, pocet FROM nakupni_doklady_polozky WHERE doklad_id = ${druha.id} ORDER BY poradi`;
+    assert.deepEqual(radky.map(x => [x.kod, x.pocet]), [['X9', '2.000']], 'jen řádek, který první VO nenese');
+    const vazby = await sql`SELECT doklad_id FROM nakupni_doklady_objednavky WHERE order_id = ${f.d1} ORDER BY created_at, doklad_id`;
+    assert.deepEqual(new Set(vazby.map(x => x.doklad_id)), new Set([f.vo.id, druha.id]), 'd1 je ve dvou VO');
+    assert.equal((await uzObjednane(sql, [f.d1])).get(f.d1), `${f.vo.cislo}, ${druha.cislo}`);
+
+    // Teď je u dodavatele všechno: nic nevznikne a webu se nic neposílá.
+    dotazy.length = 0;
+    const nic = await objednatUDodavatele(sql, { user: u.A, ids: [f.d1, f.d2], log });
+    assert.deepEqual(nic.zalozene, []);
+    assert.deepEqual(nic.vynechane, [
+      { cislo: c('01'), duvod: 'uz', vo: `${f.vo.cislo}, ${druha.cislo}` }, { cislo: c('02'), duvod: 'uz', vo: f.vo.cislo },
+    ]);
+    assert.equal(dotazy.length, 0);
+
+    // Zrušená druhá VO zboží zase uvolní.
+    await sql`UPDATE nakupni_doklady SET stav = 'zrusena' WHERE id = ${druha.id}`;
+    assert.equal((await uzObjednane(sql, [f.d1])).get(f.d1), f.vo.cislo);
+    await sql`DELETE FROM nakupni_doklady WHERE id = ${druha.id}`;
+    await sql`INSERT INTO nakupni_doklady_polozky (doklad_id, poradi, nazev, kod, pocet, jednotka) VALUES (${f.vo.id}, 1, 'Bez balení', 'X9', 2, 'ks')`;
+  });
+
+  test('e-shop bez plánu webu: druhá VO jen se zbožím, které první nenese', async () => {
+    const t3 = await objednavka(f.toner, c('13'), [
+      { sku: 'C1', supplier_code: '111', name: 'Toner 1', quantity: 1 },
+      { sku: 'C2', supplier_code: '222', name: 'Toner 2', quantity: 3 },
+      { sku: 'DOPRAVA', quantity: 1 },
+    ], { minuty: 8 });
+    const prvni = await objednatUDodavatele(sql, { user: u.A, ids: [t3], log });
+    assert.equal(prvni.zalozene.length, 1);
+    const kody = async (id) => (await sql`SELECT kod, pocet FROM nakupni_doklady_polozky WHERE doklad_id = ${id} ORDER BY poradi`).map(x => [x.kod, x.pocet]);
+    assert.deepEqual(await kody(prvni.zalozene[0].id), [['111', '1.000'], ['222', '3.000']]);
+    await sql`DELETE FROM nakupni_doklady_polozky WHERE doklad_id = ${prvni.zalozene[0].id} AND kod = '222'`;
+
+    const druha = await objednatUDodavatele(sql, { user: u.A, ids: [t3], firmaId: f.druhy, log });
+    assert.equal(druha.zalozene.length, 1);
+    assert.deepEqual(await kody(druha.zalozene[0].id), [['222', '3.000']]);
+    assert.equal((await sql`SELECT crm_company_id FROM nakupni_doklady WHERE id = ${druha.zalozene[0].id}`)[0].crm_company_id, f.druhy);
+    const [d] = await sql`SELECT text FROM nakupni_doklady WHERE id = ${druha.zalozene[0].id}`;
+    assert.ok(d.text.includes(`sem šlo jen zbylé: #${c('13')} (${prvni.zalozene[0].cislo})`));
+    assert.deepEqual((await objednatUDodavatele(sql, { user: u.A, ids: [t3], log })).vynechane,
+      [{ cislo: c('13'), duvod: 'uz', vo: `${prvni.zalozene[0].cislo}, ${druha.zalozene[0].cislo}` }]);
+    await sql`DELETE FROM nakupni_doklady WHERE id = ANY(${[prvni.zalozene[0].id, druha.zalozene[0].id]}::text[])`;
+    await sql`DELETE FROM shop_orders WHERE id = ${t3}`;
   });
 
   test('e-shop bez plánu webu: položky jak byly objednané, objednávka bez zboží vynechaná; rozsah e-shopů', async () => {
@@ -377,13 +453,17 @@ describe('objednat u dodavatele proti databázi', { skip: PRESKOCIT }, () => {
       const html = await (await u.A.req.get(`${SEZNAM}?eshop=${encodeURIComponent(`ou-d-${r}`)}`)).text();
       assert.ok(html.includes('action="/ucetnictvi/objednavky/vybrane/objednat"'), 'tlačítko');
       const radek = (id) => html.slice(html.indexOf(`value="${id}"`), html.indexOf('</tr>', html.indexOf(`value="${id}"`)));
-      assert.match(radek(f.d1), /data-objednat=""/, 'objednaná nejde vybrat k objednání');
+      assert.match(radek(f.d1), /data-objednat="1"/, 'objednaná jde vybrat: nová VO dostane jen zboží, které jinde není');
+      assert.match(html, /<select name="dodavatel"[^>]*>\s*<option value="">Dodavatel e-shopu \(Vlna [0-9a-f]+ s\.r\.o\.\)<\/option>/, 'výchozí dodavatel e-shopu');
+      assert.ok(html.includes(`<option value="${f.druhy}">Druhý dodavatel ${r} · 12345678</option>`), 'firmy z CRM');
+      const vse = await (await u.A.req.get(SEZNAM)).text();
+      assert.match(vse, /<option value="">Dodavatel podle e-shopu<\/option>/, 'přehled všech e-shopů');
       assert.match(radek(f.d1), new RegExp(`data-u-dodavatele title="U dodavatele: vydaná objednávka ${f.vo.cislo}">${f.vo.cislo}</span>`));
       assert.match(radek(f.d3), /data-objednat="1"/);
       assert.doesNotMatch(radek(f.d3), /data-u-dodavatele/);
       assert.match(radek(f.d4), /data-objednat=""/, 'stornovaná');
       const bezPrava = await (await u.Z.req.get(`${SEZNAM}?eshop=${encodeURIComponent(`ou-d-${r}`)}`)).text();
-      assert.ok(!bezPrava.includes('vybrane/objednat'), 'bez práva na zboží bez tlačítka');
+      assert.ok(!bezPrava.includes('vybrane/objednat') && !bezPrava.includes('name="dodavatel"'), 'bez práva na zboží bez tlačítka a výběru');
       assert.equal((await u.Z.req.post(`${SEZNAM}/vybrane/objednat`, telo([f.d3]))).status, 403);
     });
 
@@ -391,14 +471,26 @@ describe('objednat u dodavatele proti databázi', { skip: PRESKOCIT }, () => {
       await sql`DELETE FROM nakupni_doklady WHERE id = ${f.vo.id}`;
       odpoved = (data) => [200, { objednavky: planDilny(data.orderNumbers) }];
       const zpet = `${SEZNAM}?eshop=${encodeURIComponent(`ou-d-${r}`)}&error=stara`;
-      const res = await u.A.req.post(`${SEZNAM}/vybrane/objednat`, telo([f.d1, f.d2, f.d3], { zpet }));
+      const pocetVo = async () => (await sql`SELECT COUNT(*)::int AS n FROM nakupni_doklady WHERE shop_id = ${f.dilna}`)[0].n;
+      const predNeznamym = await pocetVo();
+      const neznamy = await u.A.req.post(`${SEZNAM}/vybrane/objednat`, telo([f.d1], { zpet, dodavatel: `neni${r}` }));
+      assert.equal(neznamy.headers.get('location'), `${SEZNAM}?eshop=${encodeURIComponent(`ou-d-${r}`)}&error=objednat-dodavatel`);
+      assert.match(await (await u.A.req.get(neznamy.headers.get('location'))).text(), /data-chyba-objednani>Vybraného dodavatele jsme v CRM nenašli/);
+      assert.equal(await pocetVo(), predNeznamym, 'neplatný dodavatel nic nezaložil');
+
+      const res = await u.A.req.post(`${SEZNAM}/vybrane/objednat`, telo([f.d1, f.d2, f.d3], { zpet, dodavatel: f.druhy }));
       assert.equal(res.status, 302);
       const id = await idZAdresy(sql, res.headers.get('location'));
       assert.ok(id, 'adresa detailu VO');
       assert.equal(res.headers.get('location'), await verejna(sql, `/ucetnictvi/vydane-objednavky/zbozi/${id}?saved=zObjednavek`));
+      assert.equal((await sql`SELECT crm_company_id FROM nakupni_doklady WHERE id = ${id}`)[0].crm_company_id, f.druhy, 'vybraný dodavatel');
       const detail = await (await u.A.req.get(res.headers.get('location'))).text();
       assert.ok(detail.includes('Vydaná objednávka založena z vybraných přijatých objednávek.'));
       assert.ok(detail.includes(`#${c('03')} (bez plánu webu`), 'vynechané v poznámce');
+      // Objednáno: A1 2 + 2 z d1 a d2, X9 2 z d1; Skladem bez zapnutého skladu e-shopu pomlčka.
+      const bunky = [...detail.matchAll(/data-objednano>([^<]*)<\/td>\s*<td class="num" data-skladem>([^<]*)</g)].map(m => [m[1], m[2]]);
+      assert.deepEqual(bunky, [['4', '–'], ['2', '–']]);
+      assert.match(detail, /class="tab active" aria-current="page">Objednávka<\/a>[\s\S]{0,200}Přijaté objednávky <span class="tab-pocet">2<\/span>/);
 
       // Podruhé: d1 a d2 už objednané, d3 bez plánu → nic, hláška v seznamu.
       const nic = await u.A.req.post(`${SEZNAM}/vybrane/objednat`, telo([f.d1, f.d2, f.d3], { zpet }));
@@ -406,7 +498,7 @@ describe('objednat u dodavatele proti databázi', { skip: PRESKOCIT }, () => {
       assert.equal(kam, `${SEZNAM}?eshop=${encodeURIComponent(`ou-d-${r}`)}&vynechano=uz%3A2%2Cbez-planu%3A1&error=objednat-nic`);
       const html = await (await u.A.req.get(kam)).text();
       assert.match(html, /data-chyba-objednani>Z vybraných objednávek nevznikla žádná vydaná objednávka/);
-      assert.match(html, /data-vynechano>\s*Do vydané objednávky nešly: už je ve vydané objednávce \(2\), bez plánu webu: nezaplacená, nebo z doby před 29\. 11\. 2026 \(1\)\./);
+      assert.match(html, /data-vynechano>\s*Do vydané objednávky nešly: všechno zboží už je ve vydané objednávce \(2\), bez plánu webu: nezaplacená, nebo z doby před 29\. 11\. 2026 \(1\)\./);
 
       // Dva e-shopy, jeden s chybou webu: zpět do seznamu s oběma hláškami.
       odpoved = () => [503, { error: 'Sortiment není dostupný' }];

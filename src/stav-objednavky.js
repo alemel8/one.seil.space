@@ -25,6 +25,7 @@
 // Čistý modul bez databáze, data dodá routa detailu.
 
 import { ceskeDatum, prazskeDatum, prazskyCas } from './prazsky-cas.js';
+import { SKLAD_PO_NEJISTEM } from './stav-skladu.js';
 
 const VYRIZENA = 'Vyřízena';
 const STORNOVANA = 'Stornována';
@@ -72,8 +73,6 @@ const VYRIZENI_PO_NEJISTEM = 'Balík se nepodá: web e-shopu ho minule nepotvrdi
 const PO_NEJISTEM_IKONOU = 'Nejdřív zkontrolujte Zásilkovnu: když zásilka nevznikla, zvolte Zpět, podejte balík ikonou v záhlaví a vyřiďte až potom.';
 const PO_NEJISTEM_PO_VYRIZENI = 'Zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte balík ikonou v záhlaví až po vyřízení (teď je ikona vypnutá).';
 
-/** Věta o skladu po nejistém výsledku: expedice balík nepodá a objednávku zadrží (duvodNepodanehoBaliku). */
-const SKLAD_PO_NEJISTEM = 'Do skladu nepůjde, dokud balík nepodáte ikonou v záhlaví: expedice ho po nejistém výsledku sama nepodá a objednávku zadrží.';
 
 /** Převod bez zaplacené zálohovky a bez faktury: vyřízení ho odmítne (proforma-nezaplacena). */
 export function cekaNaPlatbu(order, { invoice = null, proforma = null } = {}) {
