@@ -1932,7 +1932,12 @@ Počty:
   přidá, vazbu s celým zbožím nechá): VO zdroje je u dodavatele jen za ty
   kódy, ne za celé zboží objednávky (*Vazba jen kvůli zbytku balení* níž).
   Zahrnutá objednávka se zbytkem ze starší VO má vazbu na obě (Objednáno,
-  dokud nedorazí obě). Zápis je
+  dokud nedorazí obě). Objednávka, jejíž vlastní řádky už jsou ve VO (z plánu
+  „už ve VO“), se k VO zdroje zbytku naváže stejně, jen zbytkovou vazbou
+  s kódem: ke starší nezrušené VO s řádkem kódu i k zakládané VO, která
+  balení nese (vlastní řádky v ní nemá); vrátí se jako „už ve VO“ s čísly
+  svých VO a starších VO zdroje (zakládaná VO v tom čísle není, navázání
+  ukazuje událost `navazani` na ní). Zápis je
   v transakci akce: zámky i těchto objednávek, VO zdroje `FOR UPDATE`, mezitím
   zrušená VO zdroje → souběh. Objednávka, které plán webu nedá nic
   k objednání ani ze zbytku balení, dostane značku „skladem“ (*Zboží skladem*
@@ -1985,20 +1990,38 @@ mezitím objednával, skončí souběhem nebo značku smaže).
 kódy = objednávka je na VO jen kvůli zbytku balení těch kódů (navazZbytky
 před přepnutím, prevedZbytek po něm), prázdné = vazba s celým zbožím
 (ručně, z expedice Toneráčku, zakládaná VO; stávající vazby po migraci).
-`objednaneKody` u zbytkové vazby počítá jen řádky jejích kódů. Objednávka,
-kterou akce dá do zakládané VO, má své zbytkové vazby (i ze starších běhů)
-smíšené (`nakupni_doklady_objednavky.smisena`, migrace 099, `oznacSmisene`
-před přepnutím i po něm). Zbytková vazba platí (`ucinnaVazbaSql`
-v `src/expedice.js`, stav skladu i `objednaneKody`), když má objednávka
-aspoň jednu vazbu s celým zbožím na nezrušenou VO, nebo žádnou vazbu
-s celým zbožím nemá a vazba není smíšená. Smíšená objednávka (vlastní VO
-a zbytek ze starší) je tak po zrušení i po smazání své rozpracované VO
+`objednaneKody` u zbytkové vazby počítá jen řádky jejích kódů. Smíšená
+(`nakupni_doklady_objednavky.smisena`, migrace 099) je zbytková vazba
+objednávky, která má vazbu s celým zbožím na nezrušenou VO (vlastní zboží
+u dodavatele, `vlastniVoSql` v `src/expedice.js`), ať ta VO vznikla dřív,
+v témže běhu, nebo později než zbytková vazba (3. kolo oprav po kontrole
+17. 12. 2026). Příznak se odvozuje ze stavu objednávky: `oznacSmisene` ho
+na konci každého běhu akce (před přepnutím i po něm, i když běh nic
+nezaloží) zapíše zbytkovým vazbám všech objednávek, které běh zamyká
+a které takovou vazbu v tu chvíli mají, a `navazZbytky` i `prevedZbytek` už při vložení
+nebo rozšíření vazby. Smíšená vazba smíšená zůstane, dokud ji `zbytkyNaCele`
+nezmění na celou. Zbytková vazba platí (`ucinnaVazbaSql`, stav skladu
+i `objednaneKody`), když má objednávka aspoň jednu vazbu s celým zbožím na
+nezrušenou VO, nebo žádnou vazbu s celým zbožím nemá a vazba není smíšená.
+Smíšená objednávka je tak po zrušení i po smazání své vlastní rozpracované VO
 (smazání vezme vazbu s celým zbožím kaskádou, příznak zůstane) zase
-K objednání a nová akce založí VO s jejími vlastními kódy; Připravená je
-až po Dodané obou. Čistě zbytková dál sleduje VO zdroje. Když běh smíšené nic
-do nové VO nedá (plán dá všechno ze zbytku, nebo zbytek a sklad stačí), změní
-jí zbytkové vazby na nezrušené VO na celé (`zbytkyNaCele`) a objednávka je
-sleduje.
+K objednání (řádek, čip, filtr, dlaždice i detail) a nová akce založí VO
+s jejími vlastními kódy; Připravená je až po Dodané všech jejích VO. Čistě
+zbytková (bez vazby s celým zbožím, když akce běžela) dál sleduje VO zdroje.
+Když běh smíšené nic do nové VO nedá (plán dá všechno ze zbytku, nebo
+zbytek a sklad stačí), změní jí zbytkové vazby na nezrušené VO, které bez
+vlastní VO neplatí, na celé (`zbytkyNaCele`) a objednávka je sleduje;
+zbytková vazba, kterou týž běh přidal k jiné VO, je pak smíšená (VO
+s vazbou změněnou na celou je od té chvíle vlastní).
+
+Ruční přidání objednávky k VO (vazba s celým zbožím mimo akci) příznak
+nemění, jako ve 2. kole oprav: dokud s objednávkou akce znovu nic nezapíše,
+zrušení ruční VO ji vrátí do K objednání a smazání ruční VO do sledování
+VO zdroje. Další běh akce, který s objednávkou něco zapíše (VO, vazbu ze
+zbytku, značku), příznak dopočítá podle stavu a zrušení i smazání pak dají
+totéž. Pokrytí po položkách stav skladu
+nesleduje (rozhoduje majitel): po smazání řádku VO ✕, po zrušení nebo
+smazání VO, která je zdrojem zbytku, ani u víc VO na jedné objednávce.
 
 **Víc VO na jednu přijatou** (rozhodnutí majitele 16. 12. 2026, dodávka od
 víc dodavatelů): přijatá objednávka už navázaná na nezrušenou VO jde vybrat

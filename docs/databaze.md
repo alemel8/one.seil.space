@@ -660,13 +660,18 @@ objednávka je na VO jen kvůli zbytku balení těch kódů řádků (velkými p
 `navazZbytky` před přepnutím Dílny, `prevedZbytek` po něm, další kód se
 přidá), prázdné = vazba s celým zbožím (ručně, z expedice Toneráčku,
 zakládaná VO; stávající řádky po migraci). `smisena` má smysl jen u zbytkové
-vazby: TRUE = objednávka šla akcí i do nové VO s vlastním zbožím
-(`oznacSmisene`), FALSE = čistě zbytková. U zbytkové vazby se za „u dodavatele“
+vazby: TRUE = objednávka měla vazbu s celým zbožím na nezrušenou VO, když
+akce Objednat u dodavatele vazbu zapisovala (`navazZbytky`, `prevedZbytek`)
+nebo když běh akce s objednávkou skončil (`oznacSmisene` pro objednávky,
+které běh zamyká), ať ta VO vznikla dřív, v témže běhu, nebo později; jednou
+TRUE zůstane. FALSE = čistě zbytková, i po ručním přidání objednávky k VO,
+dokud s ní akce znovu nic nezapíše. U zbytkové vazby se za „u dodavatele“
 počítají jen řádky jejích kódů a vazba platí, když má objednávka aspoň jednu
 vazbu s celým zbožím na nezrušenou VO, nebo žádnou vazbu s celým zbožím nemá
 a vazba není smíšená (`ucinnaVazbaSql`); po zrušení i smazání vlastní VO je
 smíšená objednávka zase K objednání. Když jí pak akce nic do nové VO nedá,
-změní její zbytkové vazby na celé (`zbytkyNaCele`, příznak zmizí).
+změní její zbytkové vazby na nezrušené VO, které bez vlastní VO neplatí, na
+celé (`zbytkyNaCele`, příznak zmizí).
 
 ### `nakupni_doklady_rozpad`
 Rozpad vydané objednávky zboží do přijatých objednávek a skladu (migrace 093,

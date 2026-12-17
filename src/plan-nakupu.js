@@ -28,7 +28,7 @@
 import * as S from './sklad.js';
 import { kodRadku } from './rozpad-nakupu.js';
 import { OBJEDNAVKY_PRED_FAKTURAMI_DNI, STAVY_BEZ_PRODEJE, procNeniSklad } from './sortiment-sklad.js';
-import { jePseudoPolozka } from './expedice.js';
+import { jePseudoPolozka, vlastniVoSql } from './expedice.js';
 import { LIMITY_NAKUPU } from './nakupni-doklady.js';
 
 /** Stavy VO, jejichž zbytek balení se smí přidělit další objednávce. */
@@ -305,10 +305,12 @@ export async function planObjednani(tx, { shopId, fakturyOd, vybrane, polozky, c
  * objednávku, zbytek (řádek bez objednávky, pak řádky zaniklých objednávek)
  * o tolik menší, vazba VO ↔ objednávka a událost na VO. Vazba nese kód
  * zbytku (kody_zbytku, migrace 099, jako navazZbytky před přepnutím): už
- * navázané zbytkové vazbě kód přidá, vazbu s celým zbožím nechá. Když
- * objednávka jde v témž běhu i do nové VO, označí její zbytkové vazby jako
- * smíšené volající (oznacSmisene v src/objednat-u-dodavatele.js). Volající
- * drží zámek VO (FOR UPDATE).
+ * navázané zbytkové vazbě kód přidá, vazbu s celým zbožím nechá. Má-li
+ * objednávka už vazbu s celým zbožím na nezrušenou VO (vlastniVoSql), je
+ * vložená i rozšířená zbytková vazba smíšená (`smisena`, i mimo akci; jednou
+ * smíšená zůstane). Vlastní VO, kterou běh založí až potom, dopočítá
+ * oznacSmisene v src/objednat-u-dodavatele.js na konci běhu. Volající drží
+ * zámek VO (FOR UPDATE) a objednávky.
  */
 export async function prevedZbytek(tx, { voId, kartaId, orderId, n, cisloObjednavky, uzivatelId = null }) {
   const zdroje = await tx`
@@ -336,9 +338,11 @@ export async function prevedZbytek(tx, { voId, kartaId, orderId, n, cisloObjedna
     VALUES (${voId}, ${kod}, ${kartaId}, ${orderId}, ${prevedeno}, ${uzivatelId})
     ON CONFLICT ON CONSTRAINT nakupni_doklady_rozpad_uq DO UPDATE SET pocet = nakupni_doklady_rozpad.pocet + EXCLUDED.pocet`;
   await tx`
-    INSERT INTO nakupni_doklady_objednavky (doklad_id, order_id, kody_zbytku) VALUES (${voId}, ${orderId}, ARRAY[upper(btrim(${kod}))])
+    INSERT INTO nakupni_doklady_objednavky (doklad_id, order_id, kody_zbytku, smisena)
+    VALUES (${voId}, ${orderId}, ARRAY[upper(btrim(${kod}))], ${vlastniVoSql(tx, orderId)})
     ON CONFLICT (doklad_id, order_id) DO UPDATE
-      SET kody_zbytku = ARRAY(SELECT DISTINCT k FROM unnest(nakupni_doklady_objednavky.kody_zbytku || EXCLUDED.kody_zbytku) k ORDER BY k)
+      SET kody_zbytku = ARRAY(SELECT DISTINCT k FROM unnest(nakupni_doklady_objednavky.kody_zbytku || EXCLUDED.kody_zbytku) k ORDER BY k),
+          smisena = nakupni_doklady_objednavky.smisena OR EXCLUDED.smisena
       WHERE cardinality(nakupni_doklady_objednavky.kody_zbytku) > 0`;
   await tx`
     INSERT INTO nakupni_doklady_udalosti (doklad_id, druh, text, detail, created_by)

@@ -4,6 +4,9 @@
 // nejmladší objednávka), storno před dodávkou, jedna faktura pro dvě VO,
 // kód TOP sdílený víc kartami (Toneráček: stav zůstane 0) a výdejka, která
 // kusy z dodávky nevydá podruhé. Bez DATABASE_URL jen čistá funkce.
+// R4 (Dílna po přepnutí) i s 3. kolem oprav fáze 2 (F2O-K2-RB-1): příznak
+// smíšené podle stavu objednávky (zrušení vlastní VO = smazání ve všech
+// pořadích vzniku vazeb, prevedZbytek), scénář 2 funkcemi i routami.
 //
 //   DATABASE_URL=postgresql://…@127.0.0.1/… node --test test/dodavka-nakupu.test.js
 
@@ -19,7 +22,7 @@ import { zalozObjednavkuDodavateli, nakupyKObjednavce, smazNakup } from '../src/
 import { objednavkySeStavemSkladu } from '../src/expedice.js';
 import { prepocitejRozpad } from '../src/rozpad-nakupu.js';
 import { kusySkladu } from '../src/sortiment-sklad.js';
-import { objednatUDodavatele } from '../src/objednat-u-dodavatele.js';
+import { objednatUDodavatele, uzObjednane } from '../src/objednat-u-dodavatele.js';
 import { naBaleni, pridelKarte, prevedZbytek } from '../src/plan-nakupu.js';
 
 describe('dodávka: bez databáze', () => {
@@ -479,10 +482,18 @@ describe('dodávka: proti databázi', { skip: PRESKOCIT }, () => {
 
     // Opravy fáze 2 po kontrole (17. 12. 2026): kód zbytku ve vazbě (migrace
     // 099), smíšená objednávka po zrušení své VO, značka „skladem“ ze skladu.
-    /** Dílna po přepnutí s kartou (balení `baleni`) a zaplacenými objednávkami (dobírka) od 1. 12. 2026. */
-    async function dilnaPoPrepnuti(znacka, baleni) {
+    /**
+     * Dílna po přepnutí s kartou (balení `baleni`) a zaplacenými objednávkami
+     * (dobírka) od 1. 12. 2026. `jakoNaProdukci`: bez dnů expedice a sklad
+     * s fakturami od 17. 12. 2026 jako Dílna na produkci (3. kolo oprav).
+     */
+    async function dilnaPoPrepnuti(znacka, baleni, { jakoNaProdukci = false } = {}) {
       const s = await eshop();
       await sql`UPDATE shops SET warehouse_dispatch_since = '2026-12-01' WHERE id = ${s}`;
+      if (jakoNaProdukci) {
+        await sql`UPDATE shops SET expedice_objednavka = FALSE, warehouse_email = '', warehouse_dispatch_days = '{}' WHERE id = ${s}`;
+        await sql`UPDATE shop_sklad SET sledovat_od = '2026-12-17 00:34+01', faktury_od = '2026-12-17' WHERE shop_id = ${s}`;
+      }
       await sql`INSERT INTO sortiment_eshopu (shop_id, schema_webu, zdroj, prepnuto_at) VALUES (${s}, 'dilna', 'one-seil', now())`;
       const kod = `${RR}${znacka}`;
       const k = await karta(s, { sku: `VH-${kod}`, kodDodavatele: kod });
@@ -655,6 +666,147 @@ describe('dodávka: proti databázi', { skip: PRESKOCIT }, () => {
       }
     });
 
+    // 3. kolo oprav (F2O-K2-RB-1): příznak smíšené podle stavu objednávky.
+    // Zbytková vazba objednávky s vazbou s celým zbožím na nezrušenou VO je
+    // smíšená, ať ta VO vznikla dřív, v témže běhu, nebo později (oznacSmisene
+    // na konci běhu pro všechny vybrané, prevedZbytek při zápisu): zrušení
+    // i smazání té VO objednávku vrátí do K objednání.
+    /** Další karta Dílny `d` (balení `baleni`) se záznamem varianty. */
+    async function dalsiKarta(d, znacka, baleni) {
+      const kod = `${RR}${znacka}`;
+      const k = await karta(d.shop, { sku: `VH-${kod}`, kodDodavatele: kod });
+      await sql`INSERT INTO sortiment_zaznamy (shop_id, id, tabulka, pole)
+                VALUES (${d.shop}, ${`rec${r}${znacka}aaaaaa`}, 'varianty', ${sql.json({ sku: k.sku, kodDodavatele: kod, baleniDodavatele: baleni })})`;
+      return { k, kod };
+    }
+    /** Stav objednávky před tím, po zrušení VO, po vrácení stavu VO a po smazání VO (smazNakup). VO zůstane smazaná. */
+    async function prubehZruseniASmazani(d, orderId, x) {
+      const [{ stav: puvodni }] = await sql`SELECT stav FROM nakupni_doklady WHERE id = ${x.id}`;
+      const prubeh = [await d.stav(orderId)];
+      await stavVo(x.id, 'zrusena');
+      prubeh.push(await d.stav(orderId));
+      await stavVo(x.id, puvodni);
+      prubeh.push(await d.stav(orderId));
+      const smaz = await smazNakup(sql, 'vydana_objednavka', x.id, {});
+      assert.equal(smaz?.d?.cislo, x.cislo, `${x.cislo} smazaná: ${JSON.stringify(smaz?.prekazka ?? null)}`);
+      prubeh.push(await d.stav(orderId));
+      return prubeh;
+    }
+    const ZRUSENI_JAKO_SMAZANI = ['objednano', 'k_objednani', 'objednano', 'k_objednani'];
+    /**
+     * Scénář 2 (F2O-K2-RB-1): a (A 4) ve vo1 (Objednaná, zbytek 6), sklad A 1 ks;
+     * o (A 1, B 3) dostane A ze skladu a B do vlastní vo2; rozbitý kus (oprava
+     * −1) a nové Objednat [o] dá A ze zbytku vo1 („uz“); j (A 1) čistě ze zbytku.
+     * `objednat` jako akce (funkce nebo routa). Vrací { a, o, j, vo1, vo2 }.
+     */
+    async function scenar2(d, b, objednat, voObjednavky) {
+      const a = await d.objednavka([[d.k.sku, 4, d.kod]]);
+      await objednat([a.id]);
+      const vo1 = await voObjednavky(a.id);
+      await stavVo(vo1.id, 'objednana');
+      await tx((t) => S.prijem(t, { radky: [{ kartaId: d.k.id, pocet: 1, cena: 10 }] }));
+      const o = await d.objednavka([[d.k.sku, 1, d.kod], [b.k.sku, 3, b.kod]]);
+      await objednat([o.id]);
+      const vo2 = await voObjednavky(o.id);
+      assert.notEqual(vo2.id, vo1.id, 'o má vlastní VO');
+      assert.deepEqual((await radkyVo(vo2.id)).map((x) => [x.kod, x.pocet]), [[b.kod, 10]], 'A ze skladu, B do vo2');
+      await tx((t) => S.oprava(t, { kartaId: d.k.id, mnozstvi: -1, poznamka: 'test: rozbitý kus' }));
+      const uz = await objednat([o.id]);
+      const j = await d.objednavka([[d.k.sku, 1, d.kod]]);
+      await objednat([j.id]);
+      assert.deepEqual([await kodyVazeb(vo1.id), await smiseneVazby(vo1.id)],
+        [{ [a.id]: [], [o.id]: [d.kod], [j.id]: [d.kod] }, { [a.id]: false, [o.id]: true, [j.id]: false }],
+        'o má vlastní vo2: zbytková vazba smíšená; j čistě zbytková');
+      assert.deepEqual(await kodyVazeb(vo2.id), { [o.id]: [] });
+      return { a, o, j, vo1, vo2, uz };
+    }
+    /** Nejstarší VO s vazbou s celým zbožím objednávky. */
+    const vlastniVo = async (orderId) => (await sql`
+      SELECT d.id, d.cislo FROM nakupni_doklady_objednavky v JOIN nakupni_doklady d ON d.id = v.doklad_id
+       WHERE v.order_id = ${orderId} AND cardinality(v.kody_zbytku) = 0 ORDER BY d.created_at, d.id`)[0];
+
+    test('scénář 2 (F2O-K2-RB-1): zbytková vazba až po vlastní VO je smíšená, smazání vlastní VO = zrušení; čistě zbytková sleduje VO zdroje', async () => {
+      const d = await dilnaPoPrepnuti('K1', 10, { jakoNaProdukci: true });
+      const b = await dalsiKarta(d, 'K2', 10);
+      try {
+        const { a, o, j, vo1, vo2, uz } = await scenar2(d, b, (ids) => d.objednat(ids), vlastniVo);
+        assert.deepEqual(uz, { zalozene: [], vynechane: [{ cislo: o.order_number, duvod: 'uz', vo: vo1.cislo }], skladem: [], chyby: [] });
+        assert.deepEqual([await d.stav(o.id), await d.stav(j.id)], ['objednano', 'objednano']);
+
+        assert.deepEqual(await prubehZruseniASmazani(d, o.id, vo2), ZRUSENI_JAKO_SMAZANI, 'o: zrušení vo2 = smazání');
+        assert.deepEqual([(await kodyVazeb(vo1.id))[o.id], (await smiseneVazby(vo1.id))[o.id]], [[d.kod], true], 'zbytková vazba zůstala');
+        const ud = await uzObjednane(sql, [o.id, j.id]);
+        assert.deepEqual([ud.get(o.id), ud.get(j.id)], [undefined, vo1.cislo], 'o nemá nic u dodavatele, j dál vo1');
+        await stavVo(vo1.id, 'dodana');
+        assert.deepEqual([await d.stav(o.id), await d.stav(j.id), await d.stav(a.id)], ['k_objednani', 'naskladneno', 'naskladneno'],
+          'Dodaná vo1 nese o jen A, B 3 ks nikdo neobjednal');
+      } finally {
+        await d.uklid();
+      }
+    });
+
+    test('smíšená po přepnutí: zbytková vazba v témže běhu jako vlastní VO i dřív než ona; zrušení vlastní VO = smazání, čistě zbytková sleduje VO zdroje', async () => {
+      const d = await dilnaPoPrepnuti('K3', 10, { jakoNaProdukci: true });
+      const b = await dalsiKarta(d, 'K4', 10);
+      const c = await dalsiKarta(d, 'K5', 10);
+      try {
+        const a = await d.objednavka([[d.k.sku, 4, d.kod]]);
+        const [vo1] = (await d.objednat([a.id])).zalozene;                 // A 10: a 4, zbytek 6
+        await stavVo(vo1.id, 'objednana');
+        // s: A 2 ze zbytku vo1 a B 3 do vlastní vo2 v témže běhu.
+        const s = await d.objednavka([[d.k.sku, 2, d.kod], [b.k.sku, 3, b.kod]]);
+        const [vo2] = (await d.objednat([s.id])).zalozene;
+        // q: A ze zbytku vo1 a C ze skladu, vlastní vo3 až po vyprodání skladu.
+        await tx((t) => S.prijem(t, { radky: [{ kartaId: c.k.id, pocet: 2, cena: 10 }] }));
+        const q = await d.objednavka([[d.k.sku, 1, d.kod], [c.k.sku, 2, c.kod]]);
+        const j = await d.objednavka([[d.k.sku, 1, d.kod]]);               // čistě zbytková
+        const bez = await d.objednat([q.id, j.id]);
+        assert.deepEqual([bez.zalozene, bez.chyby], [[], []]);
+        assert.deepEqual(await smiseneVazby(vo1.id), { [a.id]: false, [s.id]: true, [q.id]: false, [j.id]: false }, 'q zatím čistě zbytková');
+        await tx((t) => S.oprava(t, { kartaId: c.k.id, mnozstvi: -2, poznamka: 'test: vyprodáno' }));
+        const [vo3] = (await d.objednat([q.id])).zalozene;
+        assert.deepEqual((await radkyVo(vo3.id)).map((x) => [x.kod, x.pocet]), [[c.kod, 10]]);
+        assert.deepEqual([await kodyVazeb(vo1.id), await smiseneVazby(vo1.id)], [
+          { [a.id]: [], [s.id]: [d.kod], [q.id]: [d.kod], [j.id]: [d.kod] },
+          { [a.id]: false, [s.id]: true, [q.id]: true, [j.id]: false },
+        ], 'q dostala vlastní vo3: i starší zbytková vazba je smíšená');
+
+        assert.deepEqual(await prubehZruseniASmazani(d, s.id, vo2), ZRUSENI_JAKO_SMAZANI, 's: zrušení vo2 = smazání');
+        assert.deepEqual(await prubehZruseniASmazani(d, q.id, vo3), ZRUSENI_JAKO_SMAZANI, 'q: zrušení vo3 = smazání');
+        assert.equal(await d.stav(j.id), 'objednano', 'j dál sleduje vo1');
+        await stavVo(vo1.id, 'dodana');
+        assert.deepEqual([await d.stav(s.id), await d.stav(q.id), await d.stav(j.id)], ['k_objednani', 'k_objednani', 'naskladneno']);
+      } finally {
+        await d.uklid();
+      }
+    });
+
+    test('smíšená po přepnutí bez vlastní VO bere v dalším běhu zbytek z další VO: vazba na první je celá, nová zbytková smíšená; zrušení první VO = smazání', async () => {
+      const d = await dilnaPoPrepnuti('K6', 10, { jakoNaProdukci: true });
+      try {
+        const a = await d.objednavka([[d.k.sku, 4, d.kod]]);
+        const e = await d.objednavka([[d.k.sku, 8, d.kod]]);
+        const h = await d.objednavka([[d.k.sku, 1, d.kod]]);
+        const [vo1] = (await d.objednat([a.id])).zalozene;                 // A 10: a 4, zbytek 6
+        const [vo2] = (await d.objednat([e.id])).zalozene;                 // e: 6 ze zbytku vo1, 2 ve vo2
+        assert.equal((await smiseneVazby(vo1.id))[e.id], true);
+        const smaz = await smazNakup(sql, 'vydana_objednavka', vo2.id, {});
+        assert.equal(smaz?.d?.cislo, vo2.cislo);
+        assert.equal(await d.stav(e.id), 'k_objednani');
+        const [vo3] = (await d.objednat([h.id])).zalozene;                 // h: nové balení, zbytek 9 na cestě
+        assert.deepEqual(await d.objednat([e.id]),
+          { zalozene: [], vynechane: [{ cislo: e.order_number, duvod: 'uz', vo: vo3.cislo }], skladem: [], chyby: [] }, 'e: 2 ze zbytku vo3');
+        assert.deepEqual([await kodyVazeb(vo1.id), await smiseneVazby(vo1.id)], [{ [a.id]: [], [e.id]: [] }, { [a.id]: false, [e.id]: false }],
+          'vazba na vo1 bez vlastní VO neplatila: je celá');
+        assert.deepEqual([(await kodyVazeb(vo3.id))[e.id], (await smiseneVazby(vo3.id))[e.id]], [[d.kod], true], 'nová zbytková vazba na vo3 je smíšená');
+        assert.equal(await d.stav(e.id), 'objednano');
+        assert.deepEqual(await prubehZruseniASmazani(d, e.id, vo1), ZRUSENI_JAKO_SMAZANI, 'e: zrušení vo1 = smazání');
+        assert.deepEqual([await d.stav(a.id), await d.stav(h.id)], ['k_objednani', 'objednano']);
+      } finally {
+        await d.uklid();
+      }
+    });
+
     test('zboží skladem: značka ze skladu One SEIL a Připraveno k odeslání; po vyprodání skladu VO a značka pryč', async () => {
       const d7 = await dilnaPoPrepnuti('S7', 5);
       try {
@@ -699,6 +851,107 @@ describe('dodávka: proti databázi', { skip: PRESKOCIT }, () => {
       assert.deepEqual(await kodyVazeb(v.id), { [x.id]: [kod], [y.id]: [] });
       await sql.begin((t) => prevedZbytek(t, { voId: v.id, kartaId: k9.id, orderId: x.id, n: 1, cisloObjednavky: x.order_number }));
       assert.deepEqual(await kodyVazeb(v.id), { [x.id]: [kod, `${RR}P9`].sort(), [y.id]: [] });
+    });
+
+    test('prevedZbytek: vložená i rozšířená zbytková vazba objednávky s vazbou s celým zbožím na nezrušenou VO je smíšená, jednou smíšená zůstane', async () => {
+      const s9 = await eshop();
+      const kod = `${RR}Q8`;
+      const kod2 = `${RR}Q9`;
+      const k8 = await karta(s9, { sku: `VH-${kod}`, kodDodavatele: kod });
+      const k9 = await karta(s9, { sku: `VH-${kod2}`, kodDodavatele: kod2 });
+      const x = await objednavka(s9, [[k8.sku, 1, kod], [k9.sku, 1, kod2]]);   // bez jiné vazby
+      const z = await objednavka(s9, [[k8.sku, 1, kod], [k9.sku, 1, kod2]]);   // vazba s celým zbožím na nezrušenou VO
+      const q = await objednavka(s9, [[k8.sku, 1, kod]]);                       // vazba s celým zbožím jen na zrušenou VO
+      const v = await vo(s9, [[kod, 10], [kod2, 10]], []);
+      const w = await vo(s9, [[`${RR}QW`, 1]], [z], { stav: 'rozpracovana' });
+      await vo(s9, [[`${RR}QZ`, 1]], [q], { stav: 'zrusena' });
+      await sql`INSERT INTO nakupni_doklady_rozpad (doklad_id, kod, sklad_polozka_id, order_id, pocet)
+                VALUES (${v.id}, ${kod}, ${k8.id}, NULL, 10), (${v.id}, ${kod2}, ${k9.id}, NULL, 10)`;
+      const preved = (karta1, objednavky) => sql.begin(async (t) => {
+        for (const o of objednavky) await prevedZbytek(t, { voId: v.id, kartaId: karta1.id, orderId: o.id, n: 1, cisloObjednavky: o.order_number });
+      });
+      await preved(k8, [x, z, q]);
+      assert.deepEqual([await kodyVazeb(v.id), await smiseneVazby(v.id)],
+        [{ [x.id]: [kod], [z.id]: [kod], [q.id]: [kod] }, { [x.id]: false, [z.id]: true, [q.id]: false }]);
+      // Rozšíření: x mezitím dostala vlastní VO, z o ni přišla (vazba smazaná): x je smíšená, z zůstane.
+      await sql`INSERT INTO nakupni_doklady_objednavky (doklad_id, order_id) VALUES (${w.id}, ${x.id})`;
+      await sql`DELETE FROM nakupni_doklady_objednavky WHERE doklad_id = ${w.id} AND order_id = ${z.id}`;
+      await preved(k9, [x, z]);
+      assert.deepEqual([await kodyVazeb(v.id), await smiseneVazby(v.id)],
+        [{ [x.id]: [kod, kod2].sort(), [z.id]: [kod, kod2].sort(), [q.id]: [kod] }, { [x.id]: true, [z.id]: true, [q.id]: false }]);
+    });
+
+    describe('proti serveru', () => {
+      let req;
+      before(async () => {
+        await serverBezi();
+        const [x] = await sql`
+          INSERT INTO users (email, password_hash, first_name, last_name, is_admin, is_active)
+          VALUES (${`dd-r4-${r}@example.invalid`}, 'x', 'Dd', ${`R4 ${r}`}, TRUE, TRUE) RETURNING id`;
+        uklid.users.push(x.id);
+        const { sid, cookie } = await prihlas(sql, x.id);
+        uklid.sids.push(sid);
+        req = pozadavky(cookie);
+      });
+
+      test('scénář 2 3. kola routami: zbytková vazba až po vlastní VO, smazání vlastní VO dá K objednání v řádku, čipu, filtru, dlaždici i na detailu; čistě zbytková dál Objednáno', async () => {
+        const d = await dilnaPoPrepnuti('K7', 10, { jakoNaProdukci: true });
+        const b = await dalsiKarta(d, 'K8', 10);
+        const [{ slug }] = await sql`SELECT slug FROM shops WHERE id = ${d.shop}`;
+        const SEZNAM = '/ucetnictvi/objednavky';
+        const seznam = `${SEZNAM}?eshop=${encodeURIComponent(slug)}`;
+        const objednat = (ids) => req.post(`${SEZNAM}/vybrane/objednat`, [...ids.map((id) => ['ids', id]), ['zpet', seznam]]);
+        const radekSeznamu = (html, id) => html.match(new RegExp(`value="${id}"[\\s\\S]*?</tr>`))?.[0] ?? '';
+        const titulek = (html, id) => radekSeznamu(html, id).match(/<span title="([^"]*)" aria-label=/)?.[1] ?? '';
+        const cip = (html, stav) => Number(html.match(new RegExp(`data-cip-skladu="${stav}"[^>]*>\\s*<strong>(\\d+)</strong>`))?.[1] ?? 0);
+        const kObjednaniNaDlazdici = (html) => {
+          const i = html.indexOf(`href="/ucetnictvi/objednavky?eshop=${encodeURIComponent(slug)}"`);
+          const kus = i < 0 ? '' : html.slice(i, html.indexOf('</a>', i));
+          const znacky = [...kus.matchAll(/eshop-dlazdice-znacka[^"]*">([^<]*)</g)].map((x) => x[1]);
+          return Number(znacky.find((t) => t.endsWith(' k objednání'))?.split(' ')[0] ?? 0);
+        };
+        const filtr = async (stav) => (await (await req.get(`${seznam}&sklad=${stav}`)).text());
+        const OBJEDNANO = 'Objednáno do skladu – čeká na zboží od dodavatele';
+        const K_OBJEDNANI = 'Dobírka – zboží je potřeba objednat u dodavatele';
+        try {
+          const { a, o, j, vo1, vo2, uz } = await scenar2(d, b, objednat, vlastniVo);
+          assert.equal(uz.headers.get('location'), `${seznam}&vynechano=uz%3A1&error=objednat-nic`, 'nové Objednat [o]: není co objednat');
+
+          const pred = await (await req.get(seznam)).text();
+          assert.deepEqual([titulek(pred, o.id), titulek(pred, j.id)], [OBJEDNANO, OBJEDNANO]);
+          const pocty = { k: cip(pred, 'k_objednani'), ob: cip(pred, 'objednano'), dl: kObjednaniNaDlazdici(await (await req.get(SEZNAM)).text()) };
+
+          // Tlačítko Smazat na detailu vlastní vo2 (rozpracovaná bez faktury).
+          const res = await req.post(`/ucetnictvi/vydane-objednavky/zbozi/${vo2.id}/smazat`);
+          assert.equal(res.headers.get('location'), '/ucetnictvi/vydane-objednavky/zbozi?smazano=1');
+          assert.equal((await sql`SELECT COUNT(*)::int AS n FROM nakupni_doklady WHERE id = ${vo2.id}`)[0].n, 0);
+
+          const po = await (await req.get(seznam)).text();
+          assert.equal(titulek(po, o.id), K_OBJEDNANI, 'řádek seznamu');
+          assert.doesNotMatch(radekSeznamu(po, o.id), /data-u-dodavatele/, 'o nemá nic u dodavatele');
+          assert.match(radekSeznamu(po, o.id), /data-objednat="1"/, 'jde vybrat znovu');
+          assert.equal(titulek(po, j.id), OBJEDNANO, 'čistě zbytková dál sleduje vo1');
+          assert.match(radekSeznamu(po, j.id), new RegExp(`data-u-dodavatele title="U dodavatele: vydaná objednávka ${vo1.cislo}"`));
+          assert.deepEqual([cip(po, 'k_objednani'), cip(po, 'objednano')], [pocty.k + 1, pocty.ob - 1], 'čipy');
+          assert.equal(kObjednaniNaDlazdici(await (await req.get(SEZNAM)).text()), pocty.dl + 1, 'dlaždice e-shopu');
+          const kObjednani = await filtr('k_objednani');
+          assert.ok(kObjednani.includes(`value="${o.id}"`) && !kObjednani.includes(`value="${j.id}"`), 'filtr K objednání');
+          const objednano = await filtr('objednano');
+          assert.ok(objednano.includes(`value="${j.id}"`) && !objednano.includes(`value="${o.id}"`), 'filtr Objednáno');
+          const detail = await (await req.get(await verejna(sql, `${SEZNAM}/${o.id}`))).text();
+          const sklad = (detail.match(/data-sklad-stav="([a-z_]+)">([\s\S]*?)<\/dd>/) ?? []).slice(1).map((x) => x.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim());
+          assert.deepEqual(sklad, ['k_objednani', `${K_OBJEDNANI}. Vydanou objednávku založíte v seznamu objednávek akcí Objednat u dodavatele.`], 'detail');
+
+          // Dodaná vo1 nese o jen A: dál K objednání; j a a připravené.
+          await stavVo(vo1.id, 'dodana');
+          assert.ok((await filtr('k_objednani')).includes(`value="${o.id}"`), 'o po Dodané vo1 dál K objednání');
+          const pripraveno = await filtr('naskladneno');
+          assert.ok(pripraveno.includes(`value="${j.id}"`) && pripraveno.includes(`value="${a.id}"`) && !pripraveno.includes(`value="${o.id}"`),
+            'filtr Připraveno k odeslání');
+        } finally {
+          await d.uklid();
+        }
+      });
     });
   });
 

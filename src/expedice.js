@@ -605,13 +605,15 @@ function vVydaneObjednavce(sql, stav) {
  * zakládaná VO) platí vždy. Vazba jen kvůli zbytku balení (migrace 099,
  * navazZbytky a prevedZbytek) platí, dokud objednávka nepřišla o vlastní
  * balení: je aspoň jedna vazba s celým zbožím na nezrušenou VO, nebo
- * objednávka žádnou vazbu s celým zbožím nemá a vlastní VO z akce neměla
- * (čistě zbytková, `smisena` FALSE). Smíšená objednávka (`smisena`: akce ji
- * dala i do nové VO s vlastním balením, oznacSmisene) je tak po zrušení
- * i po smazání své VO zase K objednání a akce ji vezme celou; smazání VO
- * vezme vazbu s celým zbožím kaskádou, příznak na zbytkové vazbě zůstane.
- * Čistě zbytková dál sleduje VO zdroje. Když smíšené akce nic nového
- * neobjedná, změní jí zbytkové vazby na celé (zbytkyNaCele).
+ * objednávka žádnou vazbu s celým zbožím nemá a vazba není smíšená (čistě
+ * zbytková, `smisena` FALSE). Smíšená (`smisena`) je zbytková vazba
+ * objednávky, která měla, když akce vazbu zapisovala nebo běžela, vazbu
+ * s celým zbožím na nezrušenou VO (vlastniVoSql: oznacSmisene, navazZbytky,
+ * prevedZbytek), ať ta VO vznikla dřív, v témže běhu, nebo později. Smíšená
+ * objednávka je tak po zrušení i po smazání své VO zase K objednání a akce
+ * ji vezme celou; smazání VO vezme vazbu s celým zbožím kaskádou, příznak na
+ * zbytkové vazbě zůstane. Čistě zbytková dál sleduje VO zdroje. Když smíšené
+ * akce nic nového neobjedná, změní jí zbytkové vazby na celé (zbytkyNaCele).
  */
 export function ucinnaVazbaSql(sql, v) {
   const a = sql(v);
@@ -620,6 +622,20 @@ export function ucinnaVazbaSql(sql, v) {
                     FROM nakupni_doklady_objednavky pv
                     JOIN nakupni_doklady dv ON dv.id = pv.doklad_id AND dv.druh = 'vydana_objednavka'
                    WHERE pv.order_id = ${a}.order_id AND cardinality(pv.kody_zbytku) = 0), NOT ${a}.smisena))`;
+}
+
+/**
+ * Objednávka `orderId` (hodnota, nebo sloupec jako sql`v.order_id`) má vazbu
+ * s celým zbožím na nezrušenou vydanou objednávku: vlastní zboží
+ * u dodavatele. Její zbytkové vazby jsou pak smíšené (`smisena`, migrace 099)
+ * a platí jen s takovou vazbou (ucinnaVazbaSql). Bere ho oznacSmisene
+ * v src/objednat-u-dodavatele.js na konci běhu akce, navazZbytky i prevedZbytek
+ * při zápisu zbytkové vazby.
+ */
+export function vlastniVoSql(sql, orderId) {
+  return sql`EXISTS (SELECT 1 FROM nakupni_doklady_objednavky cv
+                       JOIN nakupni_doklady cd ON cd.id = cv.doklad_id AND cd.druh = 'vydana_objednavka' AND cd.stav <> 'zrusena'
+                      WHERE cv.order_id = ${orderId} AND cardinality(cv.kody_zbytku) = 0)`;
 }
 
 /**
