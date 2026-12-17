@@ -1985,11 +1985,16 @@ mezitím objednával, skončí souběhem nebo značku smaže).
 kódy = objednávka je na VO jen kvůli zbytku balení těch kódů (navazZbytky
 před přepnutím, prevedZbytek po něm), prázdné = vazba s celým zbožím
 (ručně, z expedice Toneráčku, zakládaná VO; stávající vazby po migraci).
-`objednaneKody` u zbytkové vazby počítá jen řádky jejích kódů. Zbytková vazba
-platí (`ucinnaVazbaSql` v `src/expedice.js`, stav skladu i `objednaneKody`),
-dokud objednávka nemá vazbu s celým zbožím, nebo má aspoň jednu na nezrušenou
-VO. Smíšená objednávka (vlastní VO a zbytek ze starší) je tak po zrušení své VO
-zase K objednání a nová akce založí VO s jejími vlastními kódy; Připravená je
+`objednaneKody` u zbytkové vazby počítá jen řádky jejích kódů. Objednávka,
+kterou akce dá do zakládané VO, má své zbytkové vazby (i ze starších běhů)
+smíšené (`nakupni_doklady_objednavky.smisena`, migrace 099, `oznacSmisene`
+před přepnutím i po něm). Zbytková vazba platí (`ucinnaVazbaSql`
+v `src/expedice.js`, stav skladu i `objednaneKody`), když má objednávka
+aspoň jednu vazbu s celým zbožím na nezrušenou VO, nebo žádnou vazbu
+s celým zbožím nemá a vazba není smíšená. Smíšená objednávka (vlastní VO
+a zbytek ze starší) je tak po zrušení i po smazání své rozpracované VO
+(smazání vezme vazbu s celým zbožím kaskádou, příznak zůstane) zase
+K objednání a nová akce založí VO s jejími vlastními kódy; Připravená je
 až po Dodané obou. Čistě zbytková dál sleduje VO zdroje. Když běh smíšené nic
 do nové VO nedá (plán dá všechno ze zbytku, nebo zbytek a sklad stačí), změní
 jí zbytkové vazby na nezrušené VO na celé (`zbytkyNaCele`) a objednávka je
@@ -2588,8 +2593,10 @@ expedici nemá). Všechny cesty teď jdou přes `podejBalik`
   u vyřízené objednávky bez čísla zásilky se potvrzení zeptá, jestli balík
   opravdu odchází Zásilkovnou. Po výsledku bez odpovědi potvrzení dodá
   „Pokud balík v Zásilkovně už vznikl, nový nezakládejte.“ Stornovaná
-  objednávka po nejistém výsledku nebo do 5 minut po žádosti bez odpovědi
-  (`cekaDo`) má v řádku Balík za důvodem krátké varování
+  objednávka bez čísla zásilky po nejistém výsledku nebo po žádosti bez
+  odpovědi (i po 5 minutách `cekaDo`: stornované se balík znovu nepodá, takže
+  nejistotu nic nevyřeší; táž podmínka jako u okna Stornována) má v řádku
+  Balík za důvodem krátké varování
   `UPOZORNENI_STORNO_NEJISTE`: zásilka mohla vzniknout, když vznikla, zrušit
   ji v Zásilkovně; podat ikonou neradí. Po nejistém
   (`nejiste`) potvrzení, řádek Balík místo „Zatím nepodaný“ (`UPOZORNENI_NEJISTE`)

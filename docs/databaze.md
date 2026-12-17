@@ -647,7 +647,8 @@ objednávek a příjemka se z nich předvyplní.
 ### `nakupni_doklady_objednavky`
 Přijaté objednávky e-shopu, které vydaná objednávka kryje (migrace 082):
 `doklad_id` (→ nakupni_doklady, CASCADE), `order_id` (→ shop_orders, CASCADE),
-`created_at`, `kody_zbytku` TEXT[] NOT NULL DEFAULT `'{}'` (migrace 099), PK
+`created_at`, `kody_zbytku` TEXT[] NOT NULL DEFAULT `'{}'`, `smisena` BOOLEAN
+NOT NULL DEFAULT FALSE (obě migrace 099), PK
 `(doklad_id, order_id)`, index `order_id`. Vazební tabulka bez
 `id`. Plní ji vydaná objednávka z expedice a hromadná akce Objednat
 u dodavatele (E2, `src/objednat-u-dodavatele.js`); detail objednávky z ní ukazuje
@@ -658,11 +659,14 @@ odvozuje stav skladu objednávky (Objednáno do skladu, Připraveno k odeslání
 objednávka je na VO jen kvůli zbytku balení těch kódů řádků (velkými písmeny;
 `navazZbytky` před přepnutím Dílny, `prevedZbytek` po něm, další kód se
 přidá), prázdné = vazba s celým zbožím (ručně, z expedice Toneráčku,
-zakládaná VO; stávající řádky po migraci). U zbytkové vazby se za „u dodavatele“
-počítají jen řádky jejích kódů a vazba platí, jen dokud objednávka nemá vazbu
-s celým zbožím, nebo má aspoň jednu na nezrušenou VO (`ucinnaVazbaSql`);
-po zrušení vlastní VO je smíšená objednávka zase K objednání. Když jí pak
-akce nic do nové VO nedá, změní její zbytkové vazby na celé (`zbytkyNaCele`).
+zakládaná VO; stávající řádky po migraci). `smisena` má smysl jen u zbytkové
+vazby: TRUE = objednávka šla akcí i do nové VO s vlastním zbožím
+(`oznacSmisene`), FALSE = čistě zbytková. U zbytkové vazby se za „u dodavatele“
+počítají jen řádky jejích kódů a vazba platí, když má objednávka aspoň jednu
+vazbu s celým zbožím na nezrušenou VO, nebo žádnou vazbu s celým zbožím nemá
+a vazba není smíšená (`ucinnaVazbaSql`); po zrušení i smazání vlastní VO je
+smíšená objednávka zase K objednání. Když jí pak akce nic do nové VO nedá,
+změní její zbytkové vazby na celé (`zbytkyNaCele`, příznak zmizí).
 
 ### `nakupni_doklady_rozpad`
 Rozpad vydané objednávky zboží do přijatých objednávek a skladu (migrace 093,

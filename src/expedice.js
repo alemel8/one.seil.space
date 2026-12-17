@@ -604,10 +604,13 @@ function vVydaneObjednavce(sql, stav) {
  * Vazba s celým zbožím (kody_zbytku prázdné: ručně, z expedice Toneráčku,
  * zakládaná VO) platí vždy. Vazba jen kvůli zbytku balení (migrace 099,
  * navazZbytky a prevedZbytek) platí, dokud objednávka nepřišla o vlastní
- * balení: nemá žádnou vazbu s celým zbožím, nebo je aspoň jedna taková na
- * nezrušenou VO. Smíšená objednávka (zbytek ze starší VO a vlastní balení
- * v nové) je tak po zrušení své VO zase K objednání a akce ji vezme celou;
- * čistě zbytková dál sleduje VO zdroje. Když jí pak akce nic nového
+ * balení: je aspoň jedna vazba s celým zbožím na nezrušenou VO, nebo
+ * objednávka žádnou vazbu s celým zbožím nemá a vlastní VO z akce neměla
+ * (čistě zbytková, `smisena` FALSE). Smíšená objednávka (`smisena`: akce ji
+ * dala i do nové VO s vlastním balením, oznacSmisene) je tak po zrušení
+ * i po smazání své VO zase K objednání a akce ji vezme celou; smazání VO
+ * vezme vazbu s celým zbožím kaskádou, příznak na zbytkové vazbě zůstane.
+ * Čistě zbytková dál sleduje VO zdroje. Když smíšené akce nic nového
  * neobjedná, změní jí zbytkové vazby na celé (zbytkyNaCele).
  */
 export function ucinnaVazbaSql(sql, v) {
@@ -616,7 +619,7 @@ export function ucinnaVazbaSql(sql, v) {
      OR COALESCE((SELECT bool_or(dv.stav <> 'zrusena')
                     FROM nakupni_doklady_objednavky pv
                     JOIN nakupni_doklady dv ON dv.id = pv.doklad_id AND dv.druh = 'vydana_objednavka'
-                   WHERE pv.order_id = ${a}.order_id AND cardinality(pv.kody_zbytku) = 0), TRUE))`;
+                   WHERE pv.order_id = ${a}.order_id AND cardinality(pv.kody_zbytku) = 0), NOT ${a}.smisena))`;
 }
 
 /**

@@ -55,10 +55,13 @@
 // (nakupni_doklady_objednavky.kody_zbytku, migrace 099, i prevedZbytek po
 // přepnutí): u dodavatele je jen zboží s těmi kódy (objednaneKody) a vazba
 // platí, dokud objednávka nepřijde o vlastní balení (ucinnaVazbaSql
-// v src/expedice.js). Smíšená objednávka je po zrušení své VO zase
-// K objednání a akce ji vezme celou. Když jí akce pak nic nového neobjedná
-// (zbytek balení a sklad stačí), vlastní VO už nepotřebuje a její zbytkové
-// vazby na nezrušené VO se změní na celé (zbytkyNaCele).
+// v src/expedice.js). Objednávka, která jde do zakládané VO, má své
+// zbytkové vazby smíšené (`smisena`, migrace 099, oznacSmisene): platí jen
+// s vazbou s celým zbožím na nezrušenou VO. Smíšená objednávka je tak po
+// zrušení i po smazání své VO zase K objednání a akce ji vezme celou. Když
+// jí akce pak nic nového neobjedná (zbytek balení a sklad stačí), vlastní VO
+// už nepotřebuje a její zbytkové vazby na nezrušené VO se změní na celé
+// (zbytkyNaCele).
 //
 // **Zboží skladem** (`skladem`, opravy fáze 2 po kontrole 17. 12. 2026):
 // objednávka se zbožím a bez platné vazby na nezrušenou VO, které plán webu
@@ -638,6 +641,8 @@ export async function objednatUDodavatele(sql, { user, ids, firmaId = null, fetc
         udalost: `Vydaná objednávka založena z vybraných přijatých objednávek (objednávek: ${doVo.length})`,
       }) : null;
       const navazano = await navazZbytky(tx, zbytky.kExistujicim, user?.id ?? null);
+      // Objednávky v nové VO: jejich zbytkové vazby platí jen s ní (i po jejím smazání ne).
+      if (zalozena) await oznacSmisene(tx, doVo);
       // Bez vlastních řádků v nové VO bere objednávka jen zbytek: vlastní VO nepotřebuje.
       const doNoveVo = new Set(doVo);
       await zbytkyNaCele(tx, zbytky.kExistujicim.filter((x) => !doNoveVo.has(x.orderId)).map((x) => ({ orderId: x.orderId, voId: x.voId })));
@@ -766,17 +771,33 @@ async function navazZbytky(tx, kExistujicim, uzivatelId) {
 }
 
 /**
+ * Objednávky `orderIds` jdou do zakládané VO s vazbou s celým zbožím: jejich
+ * zbytkové vazby (i ze starších běhů) jsou od teď smíšené (`smisena`,
+ * migrace 099) a platí jen s vazbou s celým zbožím na nezrušenou VO
+ * (ucinnaVazbaSql). Zrušení i smazání vlastní VO je tak vrátí do
+ * K objednání; smazání vezme vazbu s celým zbožím kaskádou, příznak zůstane.
+ * Volající drží zámky objednávek.
+ */
+async function oznacSmisene(tx, orderIds) {
+  if (!orderIds.length) return;
+  await tx`
+    UPDATE nakupni_doklady_objednavky SET smisena = TRUE
+     WHERE order_id = ANY(${orderIds}::text[]) AND cardinality(kody_zbytku) > 0 AND NOT smisena`;
+}
+
+/**
  * Objednávka, které běh nedal nic do nové VO (zbytek balení na cestě a sklad
  * stačí), vlastní VO nepotřebuje: zbytkové vazby `pary` ([{ orderId, voId }])
- * na nezrušené VO, které kvůli zrušené vlastní VO neplatí (ucinnaVazbaSql),
- * se změní na vazby s celým zbožím. Jinak by smíšená objednávka po zrušení
- * své VO zůstala K objednání, i když jí zbytek a sklad stačí. Platné vazby
- * ani vazby s celým zbožím nemění. Vrací [{ orderId, cislo (VO) }].
+ * na nezrušené VO, které kvůli zrušené nebo smazané vlastní VO neplatí
+ * (ucinnaVazbaSql), se změní na vazby s celým zbožím (příznak smíšené
+ * zmizí). Jinak by smíšená objednávka po zrušení své VO zůstala
+ * K objednání, i když jí zbytek a sklad stačí. Platné vazby ani vazby
+ * s celým zbožím nemění. Vrací [{ orderId, cislo (VO) }].
  */
 async function zbytkyNaCele(tx, pary) {
   if (!pary.length) return [];
   return tx`
-    UPDATE nakupni_doklady_objednavky v SET kody_zbytku = '{}'
+    UPDATE nakupni_doklady_objednavky v SET kody_zbytku = '{}', smisena = FALSE
       FROM nakupni_doklady d,
            unnest(${pary.map((x) => x.orderId)}::text[], ${pary.map((x) => x.voId)}::text[]) AS x(order_id, doklad_id)
      WHERE v.order_id = x.order_id AND v.doklad_id = x.doklad_id
@@ -876,6 +897,8 @@ async function objednatZeSkladu(sql, { shop, kandidati, polozkyObjednavek, faktu
       udalost: `Vydaná objednávka založena z vybraných přijatých objednávek podle skladu One SEIL (objednávek: ${zahrnuteIds.length})`,
     });
     await ulozRozpad(tx, zalozena.id, plan.rozpad, { uzivatelId });
+    // Zahrnuté se zbytkem ze starší VO (prevedZbytek výš): zbytková vazba platí jen s novou VO.
+    await oznacSmisene(tx, zahrnuteIds);
     return { zalozena, objednavek: zahrnuteIds.length, radku: plan.polozky.length, zeZbytku: plan.zeZbytku.length, vynechane, skladem };
   });
 }

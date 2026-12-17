@@ -305,7 +305,9 @@ export async function planObjednani(tx, { shopId, fakturyOd, vybrane, polozky, c
  * objednávku, zbytek (řádek bez objednávky, pak řádky zaniklých objednávek)
  * o tolik menší, vazba VO ↔ objednávka a událost na VO. Vazba nese kód
  * zbytku (kody_zbytku, migrace 099, jako navazZbytky před přepnutím): už
- * navázané zbytkové vazbě kód přidá, vazbu s celým zbožím nechá. Volající
+ * navázané zbytkové vazbě kód přidá, vazbu s celým zbožím nechá. Když
+ * objednávka jde v témž běhu i do nové VO, označí její zbytkové vazby jako
+ * smíšené volající (oznacSmisene v src/objednat-u-dodavatele.js). Volající
  * drží zámek VO (FOR UPDATE).
  */
 export async function prevedZbytek(tx, { voId, kartaId, orderId, n, cisloObjednavky, uzivatelId = null }) {

@@ -21,7 +21,14 @@
 -- z expedice Toneráčku i ze zakládané VO. Stávající řádky dostanou '{}'
 -- a chovají se beze změny.
 --
--- Jen nová tabulka a nový sloupec mimo shop_orders. Hlídá
+-- **nakupni_doklady_objednavky.smisena** (2. kolo oprav 17. 12. 2026): jen
+-- u vazby kvůli zbytku balení. TRUE = objednávka šla akcí Objednat
+-- u dodavatele i do nové VO s vlastním zbožím (smíšená), zbytková vazba
+-- pak platí jen s vazbou s celým zbožím na nezrušenou VO. Pozná se to
+-- i po smazání vlastní rozpracované VO, které vazbu s celým zbožím vezme
+-- kaskádou. FALSE (výchozí) = čistě zbytková, sleduje VO zdroje.
+--
+-- Jen nová tabulka a nové sloupce mimo shop_orders. Hlídá
 -- test/migrace-099.test.js.
 
 SET LOCAL lock_timeout = '2s';
@@ -45,3 +52,8 @@ ALTER TABLE nakupni_doklady_objednavky ADD COLUMN IF NOT EXISTS kody_zbytku TEXT
 
 COMMENT ON COLUMN nakupni_doklady_objednavky.kody_zbytku IS
   'Neprázdné = vazba jen kvůli zbytku balení těchto kódů řádků VO (velkými písmeny), jinak vazba s celým zbožím. Migrace 099.';
+
+ALTER TABLE nakupni_doklady_objednavky ADD COLUMN IF NOT EXISTS smisena BOOLEAN NOT NULL DEFAULT FALSE;
+
+COMMENT ON COLUMN nakupni_doklady_objednavky.smisena IS
+  'Jen u vazby kvůli zbytku balení: objednávka šla akcí Objednat u dodavatele i do vlastní VO, vazba pak platí jen s vazbou s celým zbožím na nezrušenou VO. Migrace 099.';

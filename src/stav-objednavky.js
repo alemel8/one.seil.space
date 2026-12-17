@@ -162,6 +162,7 @@ function otazkaStorna(order, { invoice, balik, sledovani, nakupy }) {
   // Bez čísla zásilky po nejistém výsledku nebo žádosti bez odpovědi mohla
   // zásilka vzniknout. Z rady radaPoNejistem platí jen zrušení vzniklé
   // zásilky (jako DUVODY_KRATCE): stornované objednávce se balík nepodává.
+  // Po stornu to při téže podmínce řekne řádek Balík (UPOZORNENI_STORNO_NEJISTE).
   else if (nejistyBalik(balik) || balik?.posledni?.kod === 'bez-odpovedi') {
     vety.push('Zásilka mohla v Zásilkovně vzniknout (poslední podání balíku nemá jistý výsledek) a storno v One SEIL ji nezruší:'
       + ' zkontrolujte Zásilkovnu a vzniklou zásilku zrušte.');

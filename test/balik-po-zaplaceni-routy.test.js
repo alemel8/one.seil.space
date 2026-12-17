@@ -386,19 +386,30 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal(web.kolik(bezna), 1, 'vyřízení balík podalo');
   });
 
-  test('storno po nejistém výsledku nebo žádosti bez odpovědi do 5 minut: řádek Balík krátce varuje, ikonou podat neradí', async () => {
+  // Okno Stornována i řádek Balík po stornu varují při téže podmínce (2. kolo
+  // oprav fáze 2, F2O-Q-1): žádost bez odpovědi i po 5 minutách (cekaDo),
+  // stornované objednávce se balík znovu nepodá a nejistotu nic nevyřeší.
+  test('storno po nejistém výsledku nebo žádosti bez odpovědi (i po 5 minutách): řádek Balík krátce varuje jako okno Stornována, ikonou podat neradí', async () => {
     const nejista = await objednavka();
     const bezOdpovedi = await objednavka();
     const starsi = await objednavka();
+    const stara = await objednavka();
     const chybou = await objednavka();
     const bezPokusu = await objednavka();
     await sql`
       INSERT INTO podani_baliku (order_id, pokusu, kod, chyba, posledni_pokus_at, zdroj)
       VALUES (${nejista.id}, 1, 'nejiste', ${NEJISTA}, NOW() - INTERVAL '2 hours', 'automat'),
              (${bezOdpovedi.id}, 1, 'bez-odpovedi', 'fetch failed', NOW() - INTERVAL '1 minute', 'automat'),
-             (${starsi.id}, 1, 'bez-odpovedi', 'fetch failed', NOW() - INTERVAL '10 minutes', 'automat'),
+             (${starsi.id}, 1, 'bez-odpovedi', 'Čeká se na odpověď webu e-shopu', NOW() - INTERVAL '9 minutes', 'automat'),
+             (${stara.id}, 2, 'bez-odpovedi', 'fetch failed', NOW() - INTERVAL '3 days', 'rucne'),
              (${chybou.id}, 1, 'chyba-webu', 'HTTP 502', NOW() - INTERVAL '2 hours', 'automat')`;
-    const vsechny = [nejista, bezOdpovedi, starsi, chybou, bezPokusu];
+    const vsechny = [nejista, bezOdpovedi, starsi, stara, chybou, bezPokusu];
+    const varuji = [nejista, bezOdpovedi, starsi, stara];
+    // Okno Stornována před stornem: varuje právě u nejistého výsledku a žádosti bez odpovědi.
+    for (const o of vsechny) {
+      const okno = otazkaVolby(await (await spravce.get(await kam(o, 'tab=zakladni'))).text(), 'Stornována') ?? '';
+      assert.equal(okno.includes(STORNO_PO_NEJISTEM), varuji.includes(o), `okno storna ${o.id}: ${okno}`);
+    }
     await sql`UPDATE shop_orders SET status = 'Stornována' WHERE id = ANY(${vsechny.map((o) => o.id)})`;
     const radek = async (o) => {
       const m = (await (await spravce.get(await verejna(sql, `/ucetnictvi/objednavky/${o.id}`))).text())
@@ -407,18 +418,22 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
       return [m[1], m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()];
     };
     assert.equal(UPOZORNENI_STORNO_NEJISTE, 'Zásilka mohla v Zásilkovně vzniknout (poslední podání balíku nemá jistý výsledek): když vznikla, zrušte ji tam.');
-    for (const o of [nejista, bezOdpovedi]) {
+    for (const o of varuji) {
       const [stav, text] = await radek(o);
       assert.equal(stav, 'nelze', o.id);
       assert.ok(text.startsWith(`Objednávka je stornovaná, balík se nepodává. ${UPOZORNENI_STORNO_NEJISTE}`), text);
-      assert.ok(!/ikon/.test(text), `bez rady podat ikonou: ${text}`);
+      // „(ikonou na detailu)“ u posledního pokusu je jen zdroj žádosti ('rucne'), ne rada.
+      assert.ok(!/podejte/.test(text) && !/ikon/.test(text.replace(/Poslední pokus[\s\S]*$/, '')), `bez rady podat ikonou: ${text}`);
     }
-    for (const o of [starsi, chybou, bezPokusu]) {
+    assert.match((await radek(stara))[1], /Poslední pokus .*\(ikonou na detailu\): fetch failed/);
+    for (const o of [chybou, bezPokusu]) {
       const [stav, text] = await radek(o);
       assert.equal(stav, 'nelze', o.id);
       assert.ok(text.startsWith('Objednávka je stornovaná, balík se nepodává.'), text);
       assert.ok(!text.includes('mohla v Zásilkovně vzniknout'), `bez varování: ${text}`);
     }
+    // Varování nezmizí s časem: každý pozdější návrat na detail ho ukáže (žádost před 9 minutami i před 3 dny).
+    assert.match((await radek(starsi))[1], /Poslední pokus .*Čeká se na odpověď webu e-shopu/);
     assert.equal(vsechny.reduce((n, o) => n + web.kolik(o), 0), 0, 'detail web nevolá');
   });
 

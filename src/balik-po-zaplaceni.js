@@ -199,11 +199,14 @@ export const UPOZORNENI_NEJISTE = 'Web e-shopu balík nepotvrdil a zásilka mohl
   + `Zkontrolujte Zásilkovnu: ${radaPoNejistem(' v záhlaví')}.`;
 
 /**
- * Řádek Balík stornované objednávky po nejistém výsledku ('nejiste') nebo do
- * 5 minut po žádosti bez odpovědi (cekaDo), stavBalikuProDetail.upozorneni:
- * zásilka mohla vzniknout a storno v One SEIL ji nezruší. Z rady
- * radaPoNejistem jen zrušení vzniklé zásilky (jako okno Stornována
- * v src/stav-objednavky.js), stornované objednávce se balík nepodává.
+ * Řádek Balík stornované objednávky bez čísla zásilky, jejíž poslední
+ * žádost o balík skončila nejistě ('nejiste') nebo bez odpovědi webu
+ * ('bez-odpovedi', i po 5 minutách cekaDo: stornované objednávce se balík
+ * znovu nepodá, takže nejistotu nic dalšího nevyřeší),
+ * stavBalikuProDetail.upozorneni: zásilka mohla vzniknout a storno v One
+ * SEIL ji nezruší. Táž podmínka jako u okna Stornována
+ * (src/stav-objednavky.js) a z rady radaPoNejistem jen zrušení vzniklé
+ * zásilky.
  */
 export const UPOZORNENI_STORNO_NEJISTE = 'Zásilka mohla v Zásilkovně vzniknout (poslední podání balíku nemá jistý výsledek): když vznikla, zrušte ji tam.';
 
@@ -818,7 +821,8 @@ function slucVolbyNaPozadi(pripravene, nove) {
  *                   UPOZORNENI_NEJISTE: u 'podat' místo „Zatím nepodaný“,
  *                   u 'nelze' s překážkou platby (nezaplaceno, nedoplaceno)
  *                   za důvodem, po zaplacení ho podá jen ikona; u storna
- *                   po nejistém výsledku nebo do konce cekaDo
+ *                   po nejistém výsledku nebo žádosti bez odpovědi (i po
+ *                   konci cekaDo, jako okno Stornována)
  *                   UPOZORNENI_STORNO_NEJISTE (vzniklou zásilku zrušit);
  *                   jinak ''
  *     poZaplaceni,  automat po zaplacení objednávku vezme, až platba dorazí
@@ -896,9 +900,10 @@ export async function stavBalikuProDetail(sql, order, { now } = {}) {
     // Nezaplacená po nejistém výsledku (třeba zrušené párování): po zaplacení
     // ho automat ani expedice nepodají, řádek Balík radí jako u 'podat'.
     const nejiste = posledni?.kod === 'nejiste' && ['nezaplaceno', 'nedoplaceno'].includes(o.prekazka);
-    // Stornovaná po nejistém výsledku nebo během čekání na odpověď webu:
-    // zásilka mohla vzniknout, řádek Balík řekne, ať ji zruší (bez rady podat).
-    const stornoNejiste = o.prekazka === 'storno' && (posledni?.kod === 'nejiste' || Boolean(cekaDo));
+    // Stornovaná po nejistém výsledku nebo žádosti bez odpovědi webu, i po
+    // 5 minutách (další pokus už nebude), jako okno Stornována: zásilka mohla
+    // vzniknout, řádek Balík řekne, ať ji zruší (bez rady podat).
+    const stornoNejiste = o.prekazka === 'storno' && ['nejiste', 'bez-odpovedi'].includes(posledni?.kod);
     return {
       ...zaklad, ...vyrizeni, stav: 'nelze', titulek: textPrekazky(o.prekazka, o), posledni, prekazka: o.prekazka,
       upozorneni: nejiste ? UPOZORNENI_NEJISTE : stornoNejiste ? UPOZORNENI_STORNO_NEJISTE : '',
