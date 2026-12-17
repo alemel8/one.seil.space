@@ -3138,10 +3138,52 @@ na kartě Napojení webu (`POST /obchod/katalog/sortiment/import-vlnahep`,
 volby povolit úbytek a velké změny cen, běží na pozadí, souběh odmítne);
 karta ukazuje posledních 5 importů.
 
+**Import cen a skladu TOP** (`src/sortiment-top.js`,
+`src/sortiment-top-denne.js`, `scripts/import-top.js`; zadání majitele
+17. 12. 2026): nákupní cena a sklad produktů Toneráčku přímo ze SQL databáze
+POHODY dodavatele u STORMWARE (MS SQL přes `tedious`, jen čtení, pouští jen
+IP z whitelistu). Dřív je scénář v Make zapisoval do tabulky Dodavatelé
+v Airtable, naposledy 31. 8. 2026.
+- Zásoby: sklad `= TOPKA =` s nenulovou cenou v cenové hladině `SEIL`
+  (`SkCeny`, `SKzCn.ProdejC`, bez DPH); sklad = `StavZ − Rezer`, nejméně 0.
+  17. 12. 2026 2 080 kódů, přesně ty, které vedl Make (cena seděla
+  u 2 079 z 2 080). Sklady REKLAMACE a NEPOUŽÍVAT nejsou naše; účet vidí
+  i hladiny jiných odběratelů TOP, čte se jen SEIL.
+- Párování podle `supplierCode` (bez okrajů, velkými písmeny); víc
+  produktů může sdílet kód. Kód mimo zásoby = `costPrice` [0] a `stock` [0],
+  web produkt neprodává; produkt bez kódu (kupóny) beze změny. Hodnoty mají
+  tvar vyhledávání (pole s jedním číslem), přepočet (`sPrepoctem`,
+  `prepocetToneracku`) dopočítá prodejní cenu, cenu za stránku a multipacky,
+  ruční cena zůstane. Kódy TOP bez produktu (17. 12. 2026: 182) import jen
+  počítá, nic nezakládá.
+- Pojistky: úbytek cen u víc než max(20, 5 %) produktů s cenou import
+  zastaví (jiná databáze nebo hladina); skok nákupní ceny o víc než 50 %
+  se nezapíše (sklad ano) a hlásí se. Obojí povolí tlačítko pro jeden běh
+  (`POST /obchod/katalog/sortiment/import-top`, jen správce, na pozadí)
+  nebo `--ceny`, `--vyradit` u skriptu.
+- Databáze: POHODA má databázi na rok (`StwPh_01546449_<rok>`), TOP vede
+  i rok 2026 v jednotce 2025. Bez `TOP_DB_NAME` se vezme nejnovější
+  dostupná; 3 dny bez uložení = upozornění v události a push.
+- Zapisuje i před přepnutím webu na One SEIL (Airtable ceny TOP už
+  nedostává, katalog čtou vydané objednávky). Import z Airtable je přepíše,
+  další import TOP je vrátí: při přepínání pustit po importu z Airtable
+  i import TOP.
+- Denně od 5:00 (kontrola každých 10 minut), jeden úspěšný za den, po
+  chybě za hodinu, nejvýš 3 pokusy; událost `import` s `detail.zdroj =
+  'top'` (počty, nezapsané skoky, upozornění), nepovedený nebo s upozorněním
+  push. `TOP_IMPORT=0` vypne. Karta Napojení webu ukazuje posledních 5.
+- `scripts/import-top.js` bez `--zapsat` vypíše plán proti sortimentu
+  (spárováno, kódy mimo TOP, kódy bez produktu, změny cen). Zkouška
+  17. 12. 2026 nad kopií sortimentu z Airtable: spárováno 2 083 produktů,
+  40 s kódem mimo zásoby (v Airtable už cena 0), změna nákupní ceny 5
+  (jedna o 0,30 Kč, čtyři prázdné na 0), sklad 1 205 produktů a 122
+  multipacků; zápis 0,35 s, druhý běh nic.
+
 Testy: `test/migrace-075.test.js`, `test/sortiment-import-airtable.test.js`,
 `test/sortiment-api.test.js`, `test/sortiment-vypocty.test.js`,
 `test/sortiment-vlnahep.test.js`, `test/sortiment-sprava.test.js`,
-`test/sortiment-p4b.test.js`, `test/sortiment-p5.test.js`.
+`test/sortiment-p4b.test.js`, `test/sortiment-p5.test.js`,
+`test/sortiment-top.test.js`.
 
 ## Archiv Airtable (`scripts/archiv-airtable.js`, P6)
 

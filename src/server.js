@@ -420,6 +420,16 @@ try {
   startImportVlnaHep(fastify.log);
 }
 
+// ── Background: denní import cen a skladu TOP (sortiment Toneráčku) ─
+//
+// Jen s přístupem do databáze TOP (TOP_DB_HOST, TOP_DB_USER, TOP_DB_PASSWORD;
+// pouští jen IP z whitelistu, tedy VPS). Od 5:00, jednou za den, po chybě
+// za hodinu znovu (nejvýš 3×), TOP_IMPORT=0 vypne. Viz src/sortiment-top-denne.js.
+{
+  const { startImportTop } = await import('./sortiment-top-denne.js');
+  startImportTop(fastify.log);
+}
+
 // ── Background: sledování zásilek odeslaných do skladu ───────
 //
 // Každých 5 minut se ptá Zásilkovny na zásilky, které odešly do skladu;

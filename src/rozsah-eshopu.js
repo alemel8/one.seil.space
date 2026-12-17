@@ -493,6 +493,7 @@ export const PRAVIDLA_ADRES = Object.freeze({
   '/obchod/katalog/sortiment/novy': KOD('e-shop jen v rozsahu'),
   '/obchod/katalog/sortiment/nastaveni': KOD('e-shop jen v rozsahu, mění jen správce'),
   '/obchod/katalog/sortiment/import-vlnahep': KOD('e-shop jen v rozsahu, spouští jen správce'),
+  '/obchod/katalog/sortiment/import-top': KOD('e-shop jen v rozsahu, spouští jen správce'),
   '/obchod/katalog/sortiment/:zid': zaznamSortimentu,
   '/obchod/katalog/:id': produktKatalogu,
   '/obchod/katalog/:id/*': produktKatalogu,
