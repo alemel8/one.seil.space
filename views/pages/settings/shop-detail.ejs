@@ -122,12 +122,6 @@
 </div>
 <% } %>
 
-<% if (typeof error !== 'undefined' && error === 'eshop-klic-toneracek') { %>
-<div data-hlaska style="background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;padding:12px 16px;border-radius:8px;margin-bottom:20px;">
-  Toneráček má vlastní API (<code>/api/toneracek</code>, klíč v <code>TONERACEK_API_KEY</code>) – klíč pro <code>/api/eshop</code> se mu nevydává.
-</div>
-<% } %>
-
 <% if (typeof error !== 'undefined' && error === 'marketing-klic') { %>
 <div data-hlaska style="background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;padding:12px 16px;border-radius:8px;margin-bottom:20px;">
   Token nejde uložit: v prostředí One SEIL chybí <code>MARKETING_SECRETS_KEY</code> (64 hex znaků), kterým se tokeny šifrují.
@@ -193,7 +187,7 @@
 <div style="background:#fef9c3;border:1px solid #fde047;border-radius:8px;padding:16px;margin-bottom:20px;">
   <strong>Nový klíč pro <code>/api/eshop</code><%= novyEshopKlic.label ? ' – ' + novyEshopKlic.label : '' %> (zobrazí se pouze jednou!):</strong><br>
   <code style="font-family:var(--font-mono);font-size:14px;word-break:break-all;display:block;margin-top:8px;padding:8px;background:white;border-radius:4px;border:1px solid #e5e7eb;"><%= novyEshopKlic.klic %></code>
-  <small style="color:var(--text-muted);">Vložte ho do prostředí e-shopu jako <code>SEIL_API_KEY</code>. One SEIL si drží jen otisk <code><%= novyEshopKlic.otisk %></code> – klíč už znovu ukázat nejde, jen vydat nový.</small>
+  <small style="color:var(--text-muted);">Vložte ho do prostředí e-shopu jako <code><%= klicJenKatalog ? 'SEIL_ESHOP_API_KEY' : 'SEIL_API_KEY' %></code><%= klicJenKatalog ? ' (otevře jen katalog)' : '' %>. One SEIL si drží jen otisk <code><%= novyEshopKlic.otisk %></code> – klíč už znovu ukázat nejde, jen vydat nový.</small>
 </div>
 <% } %>
 
@@ -306,13 +300,23 @@
     <div class="card">
       <div class="card-header">Napojení e-shopu (<code>/api/eshop</code>)</div>
       <div class="card-body">
-        <% if (vydavaEshopKlice) { %>
+        <% if (klicJenKatalog) { %>
+        <p style="font-size:13px;color:var(--text-muted);margin:0 0 16px;">
+          Toneráček jede přes <code>/api/toneracek</code> s klíčem v proměnné
+          <code>TONERACEK_API_KEY</code> a jeho zákaznické účty jsou v CRM
+          kontaktech. Klíč vydaný tady proto otevře <strong>jen katalog</strong>
+          pro web (<code>GET /api/eshop/sortiment</code>, na webu proměnná
+          <code>SEIL_ESHOP_API_KEY</code>); objednávky, účty ani nic dalšího
+          z <code>/api/eshop</code> s ním nejde. Vypnutý klíč přestane platit okamžitě.
+        </p>
+        <% } else { %>
         <p style="font-size:13px;color:var(--text-muted);margin:0 0 16px;">
           E-shop volá One SEIL na <code>/api/eshop/*</code> s hlavičkou
           <code>Authorization: Bearer &lt;klíč&gt;</code>. Klíč určuje e-shop:
           objednávky, doklady i zákaznické účty vidí jen ty svoje. Vypnutý
           klíč přestane platit okamžitě.
         </p>
+        <% } %>
 
         <table class="data-table" style="font-size:13px;margin-bottom:14px;">
           <thead><tr><th>Popis</th><th>Otisk</th><th>Vytvořen</th><th>Naposledy použit</th><th>Stav</th><th></th></tr></thead>
@@ -345,18 +349,10 @@
         <form method="post" action="/nastaveni/eshopy/<%= shop.id %>/eshop-klic/vytvorit" style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:24px;">
           <div class="form-group" style="flex:1;min-width:220px;margin:0;">
             <label class="form-label">Popis klíče</label>
-            <input type="text" name="label" class="form-control" maxlength="100" placeholder="produkce (Coolify)">
+            <input type="text" name="label" class="form-control" maxlength="100" placeholder="<%= klicJenKatalog ? 'katalog pro web (Coolify)' : 'produkce (Coolify)' %>">
           </div>
           <button type="submit" class="btn btn-outline">Vygenerovat klíč</button>
         </form>
-        <% } else { %>
-        <p style="font-size:13px;color:var(--text-muted);margin:0 0 20px;">
-          Toneráček jede přes <code>/api/toneracek</code> s klíčem v proměnné
-          <code>TONERACEK_API_KEY</code> a jeho zákaznické účty jsou v CRM
-          kontaktech. Klíč pro <code>/api/eshop</code> se mu nevydává – založil
-          by mu druhou, oddělenou sadu účtů.
-        </p>
-        <% } %>
 
         <div style="font-size:12px;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:8px;">Tajemství pro volání e-shopu (podání balíku, pozvánky pletařek)</div>
         <% if (tajemstviZProstredi) { %>

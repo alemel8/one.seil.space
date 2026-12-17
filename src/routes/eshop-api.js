@@ -48,7 +48,7 @@ import { sendPushToAll } from '../push.js';
 import { renderSeriesNumber } from '../series-format.js';
 import { okamzikPlatbySql } from '../danovy-doklad.js';
 import { ceskeDatum } from '../prazsky-cas.js';
-import { eshopPodleKlice, zaznamenejPouziti } from '../eshop-klice.js';
+import { JEN_KATALOG, eshopPodleKlice, klicJenKatalog, zaznamenejPouziti } from '../eshop-klice.js';
 import { atribuceZTela, nakupniCenaZPolozky } from '../atribuce-objednavky.js';
 import { poptavkaZApi, zalozPoptavku, pushNovaPoptavka } from '../poptavky.js';
 import { poPrijetiPoptavky } from '../pletarky-rozeslani.js';
@@ -419,6 +419,9 @@ export default async function eshopApiRoutes(fastify) {
   fastify.addHook('onRequest', async (request, reply) => {
     const shop = await eshopPodleKlice(sql, request.headers['authorization']);
     if (!shop) return reply.code(401).send({ error: 'Unauthorized' });
+    // Klíč Toneráčku otevře jen katalog (src/eshop-klice.js): účty, objednávky
+    // a vše ostatní tady má Toneráček na /api/toneracek.
+    if (klicJenKatalog(shop)) return reply.code(403).send(JEN_KATALOG);
     zaznamenejPouziti(sql, shop.api_key_id, request.log);
     request.eshop = shop;
   });

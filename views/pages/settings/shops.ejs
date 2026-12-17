@@ -34,7 +34,8 @@
         <td><% if (/^https?:\/\//i.test(sh.url || '')) { %><a href="<%= sh.url %>" target="_blank" rel="noopener noreferrer" style="color:var(--primary);"><%= sh.url %></a><% } else { %><%= sh.url || '–' %><% } %></td>
         <td>
           <% if (sh.slug === eshopSVlastnimApi) { %>
-            <span style="color:var(--text-muted);font-size:13px;">vlastní (<code>TONERACEK_API_KEY</code>)</span>
+            <span style="color:var(--text-muted);font-size:13px;">vlastní (<code>TONERACEK_API_KEY</code>)</span><br>
+            <a href="/nastaveni/eshopy/<%= sh.id %>?tab=napojeni" style="color:var(--primary);font-size:13px;">katalog: <%= sh.key_count %> aktivní</a>
           <% } else { %>
             <a href="/nastaveni/eshopy/<%= sh.id %>?tab=napojeni" style="color:var(--primary);"><%= sh.key_count %> aktivní</a>
           <% } %>

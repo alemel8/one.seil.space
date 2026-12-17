@@ -17,6 +17,20 @@
 
 import crypto from 'node:crypto';
 
+/**
+ * Toneráček jede přes /api/toneracek (klíč TONERACEK_API_KEY) a jeho účty
+ * jsou v crm_contacts. Plný klíč pro /api/eshop by mu založil druhou,
+ * oddělenou sadu účtů, proto jeho klíč otevře jen katalog pro web
+ * (GET /api/eshop/sortiment, KATALOG_ZDROJ=one-seil, P4 vypnutí Airtable).
+ * Ostatní cesty /api/eshop mu vrátí 403 jen-katalog.
+ */
+export const ESHOP_S_VLASTNIM_API = 'toneracek';
+export const CESTA_KATALOGU_WEBU = '/api/eshop/sortiment';
+export const klicJenKatalog = (shop) => shop?.slug === ESHOP_S_VLASTNIM_API;
+
+/** Odpověď pro klíč, který tuhle cestu neotevře. */
+export const JEN_KATALOG = Object.freeze({ error: `Klíč tohoto e-shopu platí jen pro ${CESTA_KATALOGU_WEBU}`, kod: 'jen-katalog' });
+
 /** Délka klíče v bajtech náhody; v hexu dvojnásobek. */
 const DELKA_KLICE = 32;
 

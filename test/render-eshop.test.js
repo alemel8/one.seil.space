@@ -44,7 +44,7 @@ function vykresli(tab, prepis = {}) {
     chybaRad: null,
     poptavkyNastaveni: nastaveniPoptavek,
     adresaFormulare: 'https://one.example.invalid/api/formular/Klic_formulare-0123456789',
-    maPacketaHeslo: false, maWebhookSecret: false, tajemstviZProstredi: false, otiskWebhookSecret: '', vydavaEshopKlice: true,
+    maPacketaHeslo: false, maWebhookSecret: false, tajemstviZProstredi: false, otiskWebhookSecret: '', klicJenKatalog: false,
     novyEshopKlic: null, novyWebhookSecret: null, serviceAccountEmail: '', maGoogleSa: false, maSecretsKey: false, overeni: null,
     saved: false, error: null, rezimUprav: false, ...prepis,
   });
