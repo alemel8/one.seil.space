@@ -188,6 +188,9 @@ describe('katalog VO proti serveru a databázi', { skip: PRESKOCIT }, () => {
     const data = JSON.parse(html.match(/data-podle-kodu="([^"]*)"/)[1].replace(/&#34;/g, '"'));
     assert.deepEqual(data.DIVA376, { kusu: 5, objednavky: [`${r}01`, `${r}02`] });
     assert.deepEqual(data['VH-TULIP41195'], { kusu: 1, objednavky: [`${r}01`] }, 'i SKU položky, kterou VO zatím nemá');
+    // upravy.js hledá obal přes form.closest('[data-rezim]'): bez něj se po chybě
+    // uložení rozepsané řádky neobnoví a kontrola před Uložit neproběhne.
+    assert.match(html, /<div class="detail" data-rezim="upravy">\s*<form [^>]*id="formNakup"/, 'formulář uvnitř obalu s data-rezim');
 
     const bez = await (await u.A.req.get(await verejna(sql, `${VOZ}/${f.voBez}?upravit=1`))).text();
     assert.ok(!bez.includes('data-katalog-vo'), 'e-shop bez katalogu: volný text');

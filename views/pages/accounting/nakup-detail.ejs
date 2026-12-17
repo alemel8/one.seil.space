@@ -43,9 +43,10 @@
     : jeObjednavka ? 'Až objednávku dodavateli odešlete, přepněte ji na Objednaná, po dodání zboží na Dodaná.' : undefined;
 %>
 
-<form method="post" action="<%= url %>" id="<%= F %>" class="upravitelne" autocomplete="off"></form>
-
 <div class="detail" data-rezim="<%= rezim %>">
+<%# Formulář patří dovnitř obalu s data-rezim: upravy.js podle něj pozná změněná
+    pole (obnova rozepsaných hodnot po chybě uložení) a kontrolu před Uložit. %>
+<form method="post" action="<%= url %>" id="<%= F %>" class="upravitelne" autocomplete="off"></form>
 <div class="page-header">
   <div class="page-header-left">
     <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
