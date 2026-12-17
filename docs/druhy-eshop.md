@@ -306,7 +306,7 @@ zásilky. Proto:
   nepodávat převody bez čísla zásilky (hlavně Dílna);
 - před případným návratem na kód bez balíku po zaplacení (předchozí commit
   `main`, tedy ten, který běžel na produkci těsně před nasazením; hash ověřit
-  v Coolify, při posledním sloučení mainu 17. 12. 2026 to byl fdc2974)
+  v Coolify, při posledním sloučení mainu 17. 12. 2026 to byl 2a24a4e)
   nejdřív vypnout přepínač u Dílny i Toneráčku (Nastavení → Eshopy
   → e-shop → Expedice do skladu, nouzově `UPDATE shops SET
   balik_po_zaplaceni = FALSE WHERE slug IN ('toneracek', 'dilnavlnenka')`);
