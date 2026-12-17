@@ -38,6 +38,9 @@ import {
 import { doplnCenyZKatalogu } from '../objednat-u-dodavatele.js';
 import { prepocitejRozpad, prepocitejZbytek, rozpadNakupu } from '../rozpad-nakupu.js';
 import { objednanoASkladem } from '../radky-vo.js';
+import { katalogVo, maKatalogVo, radekMimoKatalog } from '../katalog-vo.js';
+import { etagSortimentu, nastaveniSortimentu } from '../sortiment.js';
+import { shodaEtagu } from '../katalog.js';
 import { sVzhledem } from '../eshop-vzhled.js';
 
 const VP = 'vydana_poptavka';
@@ -69,6 +72,7 @@ const CHYBY = {
   cenyNic: 'V katalogu e-shopu jsme pro řádky bez ceny nákupní cenu nenašli (hledá se podle kódu řádku: SKU nebo kódu dodavatele).',
   bezKatalogu: 'E-shop objednávky nemá katalog v One SEIL, ceny z něj doplnit nejde.',
   zrusena: 'Zrušenou objednávku už měnit nejde.',
+  mimoKatalog: 'Novou položku vyberte z katalogu e-shopu: řádek s kódem, který v katalogu není, uložit nejde. Řádky, které objednávka už měla, zůstávají.',
   dodavka: 'K objednávce už něco dorazilo (příjemka), rozpad se znovu nepřepočítává.',
 };
 
@@ -312,6 +316,8 @@ export default async function nakupniDokladyRoutes(fastify) {
     const rozpad = druh === VO && d.shop_id && tab === 'objednavky' ? await rozpadNakupu(sql, d.id) : null;
     // Objednáno a Skladem u řádků (src/radky-vo.js), jen objednávka e-shopu.
     const prehledRadku = druh === VO && tab === 'doklad' ? await objednanoASkladem(sql, d, data.polozky) : null;
+    // Řádky z katalogu e-shopu (src/katalog-vo.js): editor dostane výběr místo volného textu.
+    const katalogRadku = druh === VO && tab === 'doklad' && await maKatalogVo(sql, d.shop_id);
     const smiFaktury = druh === VO && isAllowed(request.user, PRAVO_PRIJATYCH_FAKTUR);
     const kandidatiFaktur = smiFaktury && d.stav !== 'zrusena' ? await fakturyKPrirazeni(sql, request.user, d) : [];
     const srovnaniFaktur = srovnaniNakupuAFaktur({
@@ -343,7 +349,7 @@ export default async function nakupniDokladyRoutes(fastify) {
       pageTitle: `${cfg.nazev} ${d.cislo}`, currentPath: cfg.cesta,
       user: request.user, cfg, ...data, systemy: vsechnySystemy, firmy, kontakty, MENY,
       stavZamceny, stavyKVyberu, retez, nabidka, objednavky, faktury, smiFaktury, kandidatiFaktur, srovnaniFaktur,
-      cenyZKatalogu: Boolean(katalog), rozpad, prehledRadku, zalozky, tab,
+      cenyZKatalogu: Boolean(katalog), rozpad, prehledRadku, katalogRadku, zalozky, tab,
       // Dorazilo k faktuře (src/dodavka-nakupu.js): zboží e-shopu, právo skladu.
       smiDodavku: druh === VO && Boolean(d.shop_id) && d.stav !== 'zrusena' && request.user.can('obchod.sklad'),
       predchozi: d.predchozi_id ? { cislo: d.predchozi_cislo, stav: d.predchozi_stav, druh: d.predchozi_druh } : null,
@@ -360,6 +366,23 @@ export default async function nakupniDokladyRoutes(fastify) {
   fastify.get('/ucetnictvi/vydane-poptavky/:id', { config: { druh: VP } }, (request, reply) => detail(VP, request, reply));
   fastify.get('/ucetnictvi/prijate-nabidky/:id', { config: { druh: PN } }, (request, reply) => detail(PN, request, reply));
   fastify.get('/ucetnictvi/vydane-objednavky/zbozi/:id', { config: { druh: VO } }, (request, reply) => detail(VO, request, reply));
+
+  // Katalog e-shopu objednávky pro výběr řádků v editoru (src/katalog-vo.js).
+  // Strážce hlídá právo zboží a rozsah objednávky (:id). Načítá ho skript
+  // editoru (views/includes/radky-nakupu.ejs), prohlížeč ho drží podle ETagu
+  // verze sortimentu. Položka je [kód, název, SKU], SKU jen když se liší.
+  fastify.get('/ucetnictvi/vydane-objednavky/zbozi/:id/katalog', { config: { druh: VO } }, async (request, reply) => {
+    const [d] = await sql`SELECT shop_id FROM nakupni_doklady WHERE id = ${request.params.id}`;
+    const s = d?.shop_id ? await nastaveniSortimentu(sql, d.shop_id) : null;
+    const nenalezen = () => reply.code(404).send({ error: 'E-shop objednávky nemá katalog v One SEIL.' });
+    if (!s) return nenalezen();
+    const etag = etagSortimentu(d.shop_id, s.verze, 'vo');
+    reply.header('Cache-Control', 'private, no-cache').header('ETag', etag);
+    if (shodaEtagu(request.headers['if-none-match'], etag)) return reply.code(304).send();
+    const k = await katalogVo(sql, d.shop_id);
+    if (!k) return nenalezen();
+    return { polozky: k.polozky.map((p) => (p.sku ? [p.kod, p.nazev, p.sku] : [p.kod, p.nazev])) };
+  });
 
   // ── Uložení (hlavička a řádky naráz) ─────────────────────────
   // Jeden režim úprav pro celý doklad. Doklad jde upravit v každém stavu
@@ -397,6 +420,15 @@ export default async function nakupniDokladyRoutes(fastify) {
       }
       // Omezený doklad nepřesune mimo svůj rozsah ani do SEIL bez e-shopu.
       if (!vidiEshop(request.user, h.system)) return { chyba: 'system' };
+      // Objednávka zboží e-shopu s katalogem: nový řádek jen z katalogu (src/katalog-vo.js),
+      // řádky, které doklad už měl, projdou i mimo něj. Před zápisem: chyba nic nezmění.
+      if (druh === VO) {
+        const katalog = await katalogVo(tx, h.system);
+        if (katalog) {
+          const puvodni = await tx`SELECT nazev, kod FROM nakupni_doklady_polozky WHERE doklad_id = ${d.id}`;
+          if (radekMimoKatalog(radky.polozky, { katalog, puvodni })) return { chyba: 'mimoKatalog' };
+        }
+      }
       // Kontakt beze změny zůstane i z jiné firmy (starší vazba), pokud se
       // nezměnila firma. Nový kontakt musí patřit vybrané firmě. Bez firmy
       // není ani kontakt.

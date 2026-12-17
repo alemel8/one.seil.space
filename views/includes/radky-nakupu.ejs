@@ -16,9 +16,16 @@
   sDph      ceny jsou s DPH (jen popisek součtu)
   form      id formuláře editoru; bez něj jen tabulka ke čtení
   prehled   jen vydaná objednávka zboží s e-shopem (src/radky-vo.js):
-            { objednano, skladem, objednavek, skladZapnuty } přidá sloupce
+            { objednano, skladem, stitky, podleKodu, objednavek, skladZapnuty } přidá sloupce
             Objednáno (kusy z navázaných přijatých objednávek) a Skladem
-            (kusy na skladě One SEIL teď); klíč je kód řádku velkými písmeny
+            (kusy na skladě One SEIL teď); klíč je kód řádku velkými písmeny.
+            Pod názvem řádku štítky objednávek (prehled.stitky), text
+            „obj. #…“ z poznámky řádku se pak neukazuje (je ve štítcích).
+  odkazy    číslo objednávky → adresa detailu (null bez práva), ke štítkům
+  katalog   e-shop má katalog (src/katalog-vo.js): editor místo názvu a kódu
+            nabídne výběr z katalogu s hledáním (public/js/vyber.js), katalog
+            načte skript z GET <adresa detailu>/katalog. Řádky, které v katalogu
+            nejsou, zůstanou s původním názvem jako první volbou.
 %>
 <%
   const formR = locals.form || null;
@@ -33,6 +40,11 @@
   const sklademR = r => { const n = prehledR && prehledR.skladZapnuty ? prehledR.skladem[klicR(r.kod)] : undefined; return n === undefined || n === null ? null : n; };
   const TITUL_OBJEDNANO = 'Součet kusů položky ze všech přijatých objednávek navázaných na tuto objednávku (bez stornovaných)';
   const TITUL_SKLADEM = prehledR && prehledR.skladZapnuty ? 'Kolik kusů je teď na skladě One SEIL (karta podle kódu řádku)' : 'Sklad e-shopu je v One SEIL vypnutý, stav se nepočítá';
+  const odkazyR = locals.odkazy || {};
+  const katalogR = Boolean(formR && prehledR && locals.katalog);
+  // Štítky objednávek jsou spočítané z vazeb: text „obj. #…“ z poznámky řádku (Objednat u dodavatele) by byl podruhé.
+  const poznamkaR = t => prehledR ? String(t || '').split(' · ').filter(c => !/^obj\. #/.test(c.trim())).join(' · ') : (t || '');
+  const stitkyR = r => (prehledR && prehledR.stitky && prehledR.stitky[klicR(r.kod)]) || [];
   const radkyFormulare = formR
     ? [...polozky, ...Array.from({ length: 3 }, () => ({ nazev: '', kod: '', pocet: '', jednotka: '', cena_za_jednotku: '', poznamka: '' }))]
     : [];
@@ -55,7 +67,8 @@
           <tr>
             <td>
               <%= r.nazev %><% if (r.kod) { %> <span class="mono sekundarni" style="font-size:12px;"><%= r.kod %></span><% } %>
-              <% if (r.poznamka) { %><div class="sekundarni" style="font-size:12.5px;"><%= r.poznamka %></div><% } %>
+              <% if (poznamkaR(r.poznamka)) { %><div class="sekundarni" style="font-size:12.5px;"><%= poznamkaR(r.poznamka) %></div><% } %>
+              <% if (stitkyR(r).length) { %><div class="vo-stitky" data-stitky-radku><% stitkyR(r).forEach(function (c) { %><% if (odkazyR[c]) { %><a class="badge badge-neutral" href="<%= odkazyR[c] %>" title="Přijatá objednávka #<%= c %>">#<%= c %></a><% } else { %><span class="badge badge-neutral" title="Přijatá objednávka #<%= c %>">#<%= c %></span><% } %><% }) %></div><% } %>
             </td>
             <% if (prehledR) { const sk = sklademR(r); %>
             <td class="num" data-objednano><%= objednanoR(r) %></td>
@@ -84,9 +97,9 @@
   <% if (formR) { %>
   <div class="jen-upravy">
     <div class="table-wrapper">
-      <table class="data-table pop-radky" style="min-width:0;">
+      <table class="data-table pop-radky" style="min-width:0;"<% if (katalogR) { %> data-katalog-vo data-podle-kodu="<%= JSON.stringify(prehledR.podleKodu || {}) %>" data-odkazy="<%= JSON.stringify(odkazyR) %>"<% } %>>
         <thead><tr>
-          <th>Položka a poznámka</th><th>Kód</th>
+          <th>Položka a poznámka</th><% if (katalogR) { %><th style="white-space:normal;">Kód dodavatele</th><% } else { %><th>Kód</th><% } %>
           <% if (prehledR) { %><th class="num" title="<%= TITUL_OBJEDNANO %>">Objednáno</th><th class="num" title="<%= TITUL_SKLADEM %>">Skladem</th><% } %>
           <th class="num">Počet</th><th>Jednotka</th>
           <% if (sCenamiR) { %><th class="num" title="Cena za jednotku">Jedn. cena</th><% } %>
@@ -95,14 +108,28 @@
         <tbody>
           <% radkyFormulare.forEach(function (r, i) { %>
           <tr>
+            <% if (katalogR) { %>
+            <td data-radek-katalogu>
+              <select class="form-select pop-katalog" data-katalog-vyber aria-label="Řádek <%= i + 1 %>: položka z katalogu">
+                <option value="">Vyberte z katalogu…</option>
+                <% if (r.nazev) { %><option value="=" selected><%= r.nazev %><%= r.kod ? ' · ' + r.kod : '' %></option><% } %>
+              </select>
+              <input type="text" hidden form="<%= formR %>" name="polozka_<%= i %>_nazev" value="<%= r.nazev %>" maxlength="300" data-nazev-radku>
+              <input type="text" hidden form="<%= formR %>" name="polozka_<%= i %>_kod" value="<%= r.kod %>" maxlength="100" data-kod-radku>
+              <div class="vo-stitky" data-stitky-radku><% stitkyR(r).forEach(function (c) { %><% if (odkazyR[c]) { %><a class="badge badge-neutral" href="<%= odkazyR[c] %>" title="Přijatá objednávka #<%= c %>">#<%= c %></a><% } else { %><span class="badge badge-neutral" title="Přijatá objednávka #<%= c %>">#<%= c %></span><% } %><% }) %></div>
+              <input type="text" class="form-control pop-poznamka" form="<%= formR %>" name="polozka_<%= i %>_poznamka" value="<%= poznamkaR(r.poznamka) %>" maxlength="500" placeholder="Poznámka k řádku" aria-label="Řádek <%= i + 1 %>: poznámka">
+            </td>
+            <td class="mono pop-kod-text" data-kod-text><%= r.kod %></td>
+            <% } else { %>
             <td>
               <input type="text" class="form-control" form="<%= formR %>" name="polozka_<%= i %>_nazev" value="<%= r.nazev %>" maxlength="300" aria-label="Řádek <%= i + 1 %>: položka">
-              <input type="text" class="form-control pop-poznamka" form="<%= formR %>" name="polozka_<%= i %>_poznamka" value="<%= r.poznamka %>" maxlength="500" placeholder="Poznámka k řádku" aria-label="Řádek <%= i + 1 %>: poznámka">
+              <input type="text" class="form-control pop-poznamka" form="<%= formR %>" name="polozka_<%= i %>_poznamka" value="<%= poznamkaR(r.poznamka) %>" maxlength="500" placeholder="Poznámka k řádku" aria-label="Řádek <%= i + 1 %>: poznámka">
             </td>
             <td><input type="text" class="form-control pop-sku" form="<%= formR %>" name="polozka_<%= i %>_kod" value="<%= r.kod %>" maxlength="100" aria-label="Řádek <%= i + 1 %>: kód"></td>
+            <% } %>
             <% if (prehledR) { const sk = r.nazev ? sklademR(r) : null; %>
-            <td class="num sekundarni pop-prehled-radku"><%= r.nazev ? objednanoR(r) : '' %></td>
-            <td class="num sekundarni pop-prehled-radku"><%= r.nazev ? (sk === null ? '–' : mnozstvi(sk)) : '' %></td>
+            <td class="num sekundarni pop-prehled-radku" data-objednano-radku><%= r.nazev ? objednanoR(r) : '' %></td>
+            <td class="num sekundarni pop-prehled-radku" data-skladem-radku><%= r.nazev ? (sk === null ? '–' : mnozstvi(sk)) : '' %></td>
             <% } %>
             <td><input type="text" inputmode="decimal" class="form-control pop-cislo" form="<%= formR %>" name="polozka_<%= i %>_pocet" value="<%= doPole(r.pocet) %>" maxlength="20" placeholder="1" aria-label="Řádek <%= i + 1 %>: počet" data-pocet></td>
             <td><input type="text" class="form-control pop-jednotka" form="<%= formR %>" name="polozka_<%= i %>_jednotka" value="<%= r.jednotka %>" maxlength="20" placeholder="ks" aria-label="Řádek <%= i + 1 %>: jednotka"></td>
@@ -118,7 +145,7 @@
     <% if (sCenamiR) { %><div class="pop-soucet"><%= popisSouctu %> <strong data-soucet><%= penize(soucet, menaR) %></strong></div><% } %>
     <small class="form-hint">
       Počet<%= sCenamiR ? ' a cenu' : '' %> pište s desetinnou čárkou (1,5). Prázdný počet = 1.
-      <%= sCenamiR ? 'Cenu nechte prázdnou, když ji dodavatel neuvedl. ' : 'Poptávka ceny nemá, doplníte je v přijaté nabídce. ' %>Řádek odstraníte křížkem ✕ (nebo vymazáním názvu), smaže se po uložení. Víc řádků přibude po uložení.
+      <%= sCenamiR ? 'Cenu nechte prázdnou, když ji dodavatel neuvedl. ' : 'Poptávka ceny nemá, doplníte je v přijaté nabídce. ' %><% if (katalogR) { %>Položku vyberte z katalogu e-shopu: klikněte do pole a pište název, kód dodavatele nebo SKU. Řádek odstraníte křížkem ✕, smaže se po uložení.<% } else { %>Řádek odstraníte křížkem ✕ (nebo vymazáním názvu), smaže se po uložení.<% } %> Víc řádků přibude po uložení.
     </small>
   </div>
   <script>
@@ -138,6 +165,156 @@
     if (formular) formular.addEventListener('reset', () => obal.querySelectorAll('.pop-radky tbody tr[hidden]').forEach((tr) => { tr.hidden = false; }));
   })();
   </script>
+  <% if (katalogR) { %>
+  <script>
+  // Řádky z katalogu e-shopu (src/katalog-vo.js). Katalog se načte jednou,
+  // až se otevřou úpravy (data-rezim obalu, public/js/upravy.js) nebo se
+  // poprvé sáhne na výběr, z <adresa detailu>/katalog (ETag podle verze
+  // sortimentu). Při pouhém prohlížení se nestahuje. Select řádku má
+  // jen svou volbu („=“ = původní řádek); celý katalog do něj skript vloží až
+  // při prvním dotyku, než ho public/js/vyber.js otevře (tisíce voleb v každém
+  // řádku by stránku zpomalily). Výběr zapíše název a kód do skrytých polí
+  // formuláře a ukáže kód dodavatele, štítky objednávek a Objednáno podle
+  // položek navázaných objednávek (data-podle-kodu); Skladem až po uložení.
+  (() => {
+    const obal = document.currentScript.closest('[data-radky-nakupu]');
+    const tabulka = obal && obal.querySelector('[data-katalog-vo]');
+    if (!tabulka) return;
+    const podleKodu = JSON.parse(tabulka.dataset.podleKodu || '{}');
+    const odkazy = JSON.parse(tabulka.dataset.odkazy || '{}');
+    const klic = (k) => String(k || '').trim().toUpperCase();
+    const cislo = (n) => Number(n).toLocaleString('cs-CZ', { maximumFractionDigits: 3 });
+    let katalog = null;        // [[kód, název, SKU?], …]
+    let podleKoduKatalogu = new Map();
+    const cekajici = new Set();
+    const puvodni = new WeakMap();   // buňka → původní obsah ze serveru
+
+    const popisek = ([kod, nazev, sku]) =>
+      `${nazev} · ${kod}${sku && !klic(sku).includes(klic(kod)) ? ` · ${sku}` : ''}`;
+
+    function naplnit(select) {
+      if (select.dataset.naplneno) return;
+      if (!katalog) { cekajici.add(select); nacist(); return; }
+      // Bez kódu, který select už nabízí: původní řádek, vrácená rozepsaná hodnota.
+      const ma = new Set([klic(select.closest('tr').querySelector('[data-kod-radku]').defaultValue),
+        ...[...select.options].map((o) => klic(o.value))].filter(Boolean));
+      const frag = document.createDocumentFragment();
+      for (const p of katalog) if (!ma.has(klic(p[0]))) frag.append(new Option(popisek(p), p[0]));
+      select.append(frag);
+      select.dataset.naplneno = '1';
+    }
+
+    const stitek = (c) => {
+      const el = document.createElement(odkazy[c] ? 'a' : 'span');
+      el.className = 'badge badge-neutral';
+      if (odkazy[c]) el.href = odkazy[c];
+      el.title = `Přijatá objednávka #${c}`;
+      el.textContent = `#${c}`;
+      return el;
+    };
+    const zapamatuj = (el) => { if (!puvodni.has(el)) puvodni.set(el, [...el.childNodes].map((n) => n.cloneNode(true))); };
+
+    // Kód dodavatele, štítky, Objednáno a Skladem podle skrytých polí řádku.
+    function vykreslit(tr) {
+      const nazev = tr.querySelector('[data-nazev-radku]');
+      const kod = tr.querySelector('[data-kod-radku]');
+      if (!nazev || !kod) return;
+      const k = klic(kod.value);
+      const zmenen = k !== klic(kod.defaultValue) || nazev.value !== nazev.defaultValue;
+      const polozka = nazev.value ? podleKodu[k] : null;
+      tr.querySelector('[data-kod-text]').textContent = kod.value;
+      const bunky = [
+        [tr.querySelector('[data-stitky-radku]'), () => (polozka ? polozka.objednavky.map(stitek) : [])],
+        [tr.querySelector('[data-objednano-radku]'), () => [nazev.value ? (polozka ? cislo(polozka.kusu) : '–') : '']],
+        [tr.querySelector('[data-skladem-radku]'), () => [nazev.value ? '–' : '']],
+      ];
+      for (const [el, novy] of bunky) {
+        if (!el) continue;
+        zapamatuj(el);
+        el.replaceChildren(...(zmenen ? novy() : puvodni.get(el).map((n) => n.cloneNode(true))));
+      }
+      const sklad = tr.querySelector('[data-skladem-radku]');
+      if (sklad) sklad.title = zmenen && nazev.value ? 'Stav skladu se spočítá po uložení' : '';
+    }
+
+    // Skrytá pole změněná zvenku (upravy.js vrací rozepsané hodnoty po chybě
+    // uložení a vyvolá change): výběr a buňky řádku se srovnají podle nich.
+    function srovnatVyber(tr) {
+      const select = tr.querySelector('[data-katalog-vyber]');
+      const nazev = tr.querySelector('[data-nazev-radku]');
+      const kod = tr.querySelector('[data-kod-radku]');
+      if (!nazev.value) { select.value = ''; return; }
+      if (nazev.value === nazev.defaultValue && kod.value === kod.defaultValue && select.querySelector('option[value="="]')) { select.value = '='; return; }
+      let o = [...select.options].find((x) => x.value !== '=' && x.value && klic(x.value) === klic(kod.value));
+      if (!o) { o = new Option(`${nazev.value}${kod.value ? ` · ${kod.value}` : ''}`, kod.value || nazev.value); select.append(o); }
+      select.value = o.value;
+    }
+    tabulka.addEventListener('change', (e) => {
+      if (!e.target.matches || !e.target.matches('[data-nazev-radku], [data-kod-radku]')) return;
+      const tr = e.target.closest('tr');
+      srovnatVyber(tr);
+      vykreslit(tr);
+    });
+
+    tabulka.addEventListener('change', (e) => {
+      const select = e.target.closest('[data-katalog-vyber]');
+      if (!select) return;
+      const tr = select.closest('tr');
+      const nazev = tr.querySelector('[data-nazev-radku]');
+      const kod = tr.querySelector('[data-kod-radku]');
+      if (select.value === '=') { nazev.value = nazev.defaultValue; kod.value = kod.defaultValue; }
+      else if (!select.value) { nazev.value = ''; kod.value = ''; }
+      else {
+        const p = podleKoduKatalogu.get(klic(select.value));
+        if (!p) return;
+        nazev.value = p[1]; kod.value = p[0];
+        const jednotka = tr.querySelector('input[name$="_jednotka"]');
+        if (jednotka && !jednotka.value.trim()) jednotka.value = 'ks';
+      }
+      vykreslit(tr);
+      obal.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    // Dotyk, fokus nebo klávesa přijdou dřív, než vyber.js panel otevře (klik, Enter, první znak).
+    for (const udalost of ['pointerdown', 'focusin', 'keydown']) {
+      tabulka.addEventListener(udalost, (e) => {
+        const ovladani = e.target.closest && e.target.closest('.vyber');
+        const select = ovladani && ovladani.querySelector('[data-katalog-vyber]');
+        if (select) naplnit(select);
+      }, true);
+    }
+    const formular = document.getElementById('<%= formR %>');
+    // Zrušit úpravy: reset formuláře vrátí skrytá pole, select řádku ve formuláři
+    // není (neodesílá se), srovná se podle nich.
+    if (formular) formular.addEventListener('reset', () => setTimeout(() => tabulka.querySelectorAll('tbody tr').forEach((tr) => { srovnatVyber(tr); vykreslit(tr); })));
+
+    let nacita = false;
+    function nacist() {
+      if (nacita) return;
+      nacita = true;
+      fetch(location.pathname.replace(/\/+$/, '') + '/katalog', { headers: { accept: 'application/json' }, credentials: 'same-origin' })
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+        .then((data) => {
+          katalog = Array.isArray(data.polozky) ? data.polozky : [];
+          podleKoduKatalogu = new Map(katalog.map((p) => [klic(p[0]), p]));
+          cekajici.forEach(naplnit);
+          cekajici.clear();
+        })
+        .catch(() => {
+          katalog = [];
+          tabulka.querySelectorAll('[data-katalog-vyber]').forEach((s) => {
+            s.options[0].textContent = 'Katalog se nepodařilo načíst, obnovte stránku';
+          });
+        });
+    }
+    const rezim = obal.closest('[data-rezim]');
+    if (!rezim || rezim.dataset.rezim === 'upravy') nacist();
+    else {
+      const pozor = new MutationObserver(() => { if (rezim.dataset.rezim === 'upravy') { pozor.disconnect(); nacist(); } });
+      pozor.observe(rezim, { attributes: true, attributeFilter: ['data-rezim'] });
+    }
+  })();
+  </script>
+  <% } %>
   <% if (sCenamiR) { %>
   <script>
   // Součet řádků při psaní. Jen přepočet: řádky ani pole skript nepřidává.
