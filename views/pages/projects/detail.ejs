@@ -609,7 +609,7 @@
       <tbody>
         <% faktury.forEach(f => { %>
         <tr>
-          <td><a href="/ucetnictvi/vydane-faktury/<%= f.id %>" style="font-weight:600;color:inherit;"><%= f.number || '–' %></a><%= f.type === 'proforma' ? ' (záloha)' : '' %></td>
+          <td><a href="/ucetnictvi/vydane-faktury/<%= f.id %>" style="font-weight:600;color:inherit;"><%= f.number || '–' %></a><%= f.type === 'proforma' ? ' (záloha)' : f.type === 'dobropis' ? ' (dobropis)' : '' %></td>
           <td style="white-space:nowrap;"><%= ceskeDatum(f.issue_date) || '–' %></td>
           <td style="white-space:nowrap;"><%= ceskeDatum(f.due_date) || '–' %></td>
           <td style="text-align:right;white-space:nowrap;"><%= castka(f.total_amount, f.currency) %></td>

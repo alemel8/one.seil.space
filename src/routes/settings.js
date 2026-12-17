@@ -73,8 +73,12 @@ const CHYBY_FIRMY = {
 };
 const textFirmy = (hodnota) => String(hodnota ?? '').trim();
 
-/** Doklad, jehož číslo řada přiděluje. Objednávky se nekontrolují, čísla mají v shop_orders. */
-const DOKLAD_RADY = { __proto__: null, faktura: 'issued', zalohova_faktura: 'proforma' };
+/**
+ * Doklady, jejichž čísla řada přiděluje. Objednávky se nekontrolují, čísla mají
+ * v shop_orders. Řada dobropisů (migrace 100) se hlídá i proti opravným dokladům
+ * převzatým z POHODY, které jsou vydanými fakturami s číslem RR04….
+ */
+const DOKLAD_RADY = { __proto__: null, faktura: ['issued'], zalohova_faktura: ['proforma'], dobropis: ['dobropis', 'issued'] };
 const DRUHY_RAD = ['faktura', 'zalohova_faktura', 'objednavka'];
 const ZNAKY_FORMATU = /^[A-Za-z0-9/._-]{1,30}$/;
 // Objednávka smí mít jen náhodné číslo (YYMMXXXX), doklad musí mít pořadí, ať řada nemá díry.
@@ -307,7 +311,7 @@ export default async function settingsRoutes(fastify) {
         const typDokladu = DOKLAD_RADY[rada.entity_type];
         if ((noveCislo || novyFormat) && typDokladu) {
           const cislo = renderSeriesNumber({ ...rada, format: format || null, current_number: poradi });
-          const [obsazeno] = await sql`SELECT id FROM accounting_invoices WHERE type = ${typDokladu} AND number = ${cislo} LIMIT 1`;
+          const [obsazeno] = await sql`SELECT id FROM accounting_invoices WHERE type = ANY(${typDokladu}) AND number = ${cislo} LIMIT 1`;
           if (obsazeno) return chyba('rada-obsazena');
         }
         zmeny.push({

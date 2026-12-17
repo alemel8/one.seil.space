@@ -1,0 +1,273 @@
+<%#
+  Detail dobropisu (opravného daňového dokladu, src/dobropisy.js). Bydlí na
+  adrese vydaných faktur, stav Nezaplacena = K vrácení, Zaplacena = Vráceno.
+  Úprava položek tu není: chybný dobropis se stornuje nebo smaže a vystaví nový.
+%>
+<%
+  const castka = n => Number(n || 0).toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const popisStavu = (STAVY_DOBROPISU.find(([k]) => k === dobropis.status) || [, dobropis.status])[1];
+  const kVraceni = Math.abs(Number(dobropis.total_amount));
+  const nelzeSmazat = locals.nelzeSmazat || null;
+  const odeslan = emailLog.some(e => e.status === 'odeslano');
+  const potvrzeniSmazani = `Smazat dobropis ${dobropis.number}? Akce nejde vrátit.`
+    + (odeslan ? ' Dobropis už byl odeslán zákazníkovi.' : '')
+    + (dobropis.pohoda_v_evidenci || dobropis.pohoda_exported_at ? ' Doklad zůstane v POHODĚ, tam ho smažte ručně. Jeho číslo se znovu nepoužije.' : '');
+%>
+<div class="page-header">
+  <div class="page-header-left">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+      <a href="/ucetnictvi/dobropisy" class="btn btn-ghost btn-sm" data-zpet>← Zpět</a>
+      <h1>Dobropis <%= dobropis.number %></h1>
+      <span class="badge badge-<%= tonStavu(dobropis.status) %>" style="font-size:13px;" data-stav-dobropisu="<%= dobropis.status %>"><%= popisStavu %></span>
+    </div>
+    <% if (faktura) { %><p>Opravný daňový doklad k faktuře <a href="/ucetnictvi/vydane-faktury/<%= faktura.id %>" style="color:var(--link);"><%= faktura.number %></a></p><% } %>
+  </div>
+  <div class="page-header-akce">
+    <a href="/ucetnictvi/vydane-faktury/<%= dobropis.id %>/pdf" target="_blank" class="btn btn-outline">📄 Stáhnout PDF</a>
+    <button class="btn btn-ghost" data-modal-open="modalEmail">✉️ Odeslat</button>
+    <button class="btn btn-outline" data-modal-open="modalStatus">Změnit stav</button>
+    <% if (!nelzeSmazat) { %>
+    <form method="post" action="/ucetnictvi/vydane-faktury/<%= dobropis.id %>/smazat" data-potvrdit="<%= potvrzeniSmazani %>" style="display:inline;">
+      <button type="submit" class="btn btn-outline" style="color:var(--danger);">Smazat</button>
+    </form>
+    <% } %>
+  </div>
+</div>
+
+<% if (vystaven) { %>
+<div class="hlaska hlaska-ok" role="status" data-dobropis-vystaven>
+  Dobropis je vystavený.
+  <% if (emailSent) { %>Zákazník ho dostal e-mailem.<% } else if (emailError) { %><% } else { %>E-mailem zatím neodešel, poslat ho jde tlačítkem Odeslat.<% } %>
+</div>
+<% } else if (emailSent) { %>
+<div class="hlaska hlaska-ok" role="status">Dobropis odeslán e-mailem.</div>
+<% } %>
+<% if (emailError) { %>
+<div class="hlaska hlaska-chyba" role="alert">E-mail s dobropisem se nepodařilo odeslat, důvod je v historii odeslání. Zkuste to znovu tlačítkem Odeslat.</div>
+<% } %>
+<% if (locals.chybaSmazani) { %>
+<div class="hlaska hlaska-chyba" role="alert">Doklad se nesmazal: <%= chybaSmazani %></div>
+<% } %>
+
+<%# Karty pod sebou přes celou šířku, nikdy dvě vedle sebe. %>
+<div style="display:flex;flex-direction:column;gap:20px;">
+
+  <% if (dobropis.status !== 'Storno') { %>
+  <!-- Vrácení peněz: karta ručně ve Stripe, převod z účtu firmy (rozhodnutí majitele 17. 12. 2026) -->
+  <div class="card" data-vraceni="<%= vraceni.kod %>">
+    <div class="card-header" style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;">
+      <strong>Vrácení peněz</strong>
+      <span style="font-weight:600;"><%= castka(kVraceni) %> <%= dobropis.currency %></span>
+    </div>
+    <div class="card-body" style="display:flex;flex-direction:column;gap:10px;font-size:13px;line-height:1.6;">
+      <% if (dobropis.status === 'Zaplacena') { %>
+      <p style="margin:0;" class="pole-uspech">Vráceno <%= dobropis.paid_date ? ceskeDatum(dobropis.paid_date) : '' %>: <%= vraceni.text.toLowerCase() %>.</p>
+      <% } else if (vraceni.kod === 'karta') { %>
+      <p style="margin:0;">Zákazník platil kartou, peníze se vrací na tutéž kartu přes Stripe.</p>
+      <ol style="margin:0;padding-left:20px;">
+        <li>Ve Stripe přepněte účet na <%= eshop || 'e-shop objednávky' %> a otevřete platbu objednávky<% if (order) { %> #<%= order.order_number %><% } %>.</li>
+        <li>Tlačítkem Refund vraťte <strong><%= castka(kVraceni) %> <%= dobropis.currency %></strong><%= faktura && Math.abs(Number(dobropis.total_amount)) < Number(faktura.total_amount) ? ' (jen část platby)' : '' %>.</li>
+        <li>Pak tady přepněte stav na Vráceno a vyplňte den vrácení.</li>
+      </ol>
+      <% if (stripeOdkaz) { %>
+      <div><a href="<%= stripeOdkaz %>" target="_blank" rel="noopener" class="btn btn-outline btn-sm" data-stripe-odkaz>Najít platbu ve Stripe ↗</a></div>
+      <% } %>
+      <% } else { %>
+      <p style="margin:0;">Peníze vrátíte převodem z účtu firmy na účet zákazníka. Číslo účtu zákazníka One SEIL nezná, vyžádejte si ho.</p>
+      <ol style="margin:0;padding-left:20px;">
+        <li>Pošlete <strong><%= castka(kVraceni) %> <%= dobropis.currency %></strong>, do zprávy pro příjemce uveďte číslo dobropisu <%= dobropis.number %>.</li>
+        <li>Pak tady přepněte stav na Vráceno a vyplňte den vrácení.</li>
+      </ol>
+      <% } %>
+    </div>
+  </div>
+  <% } %>
+
+  <div class="card">
+    <div class="card-header" style="display:flex;justify-content:space-between;">
+      <strong>Detail dobropisu</strong>
+      <span style="color:var(--text-muted);font-size:13px;">#<%= dobropis.id %></span>
+    </div>
+    <div class="card-body" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+      <div><div style="color:var(--text-muted);font-size:12px;">Klient</div><div style="font-weight:500;"><%= dobropis.client_name || '–' %></div></div>
+      <div><div style="color:var(--text-muted);font-size:12px;">IČO / DIČ</div><div><%= dobropis.client_ico || '–' %> / <%= dobropis.client_dic || '–' %></div></div>
+      <div><div style="color:var(--text-muted);font-size:12px;">Opravovaná faktura</div><div><% if (faktura) { %><a href="/ucetnictvi/vydane-faktury/<%= faktura.id %>" style="color:var(--link);"><%= faktura.number %></a><% } else { %>–<% } %></div></div>
+      <div><div style="color:var(--text-muted);font-size:12px;">Důvod opravy</div><div><%= duvod || '–' %></div></div>
+      <div><div style="color:var(--text-muted);font-size:12px;">Datum vystavení</div><div><%= ceskeDatum(dobropis.issue_date) %></div></div>
+      <div><div style="color:var(--text-muted);font-size:12px;">Datum uskutečnění opravy</div><div><%= ceskeDatum(dobropis.taxable_date || dobropis.issue_date) %></div></div>
+      <div><div style="color:var(--text-muted);font-size:12px;">Vrátit do</div><div><%= dobropis.due_date ? ceskeDatum(dobropis.due_date) : '–' %></div></div>
+      <% if (dobropis.paid_date) { %>
+      <div><div style="color:var(--text-muted);font-size:12px;">Vráceno</div><div class="pole-uspech"><%= ceskeDatum(dobropis.paid_date) %></div></div>
+      <% } %>
+      <% if (order) { %>
+      <div><div style="color:var(--text-muted);font-size:12px;">Objednávka</div><div><a href="/ucetnictvi/objednavky/<%= order.id %>" style="color:var(--link);">#<%= order.order_number %></a> <span class="sekundarni"><%= order.payment_method || '' %></span></div></div>
+      <% } %>
+      <% if (eshop) { %>
+      <div><div style="color:var(--text-muted);font-size:12px;">E-shop</div><div><%= eshop %></div></div>
+      <% } %>
+      <% if (dobropis.notes) { %>
+      <div style="grid-column:1/-1;"><div style="color:var(--text-muted);font-size:12px;">Poznámka</div><div><%= dobropis.notes %></div></div>
+      <% } %>
+    </div>
+  </div>
+
+  <% if (items.length) { %>
+  <div class="card">
+    <div class="card-header"><strong>Položky dobropisu</strong></div>
+    <div class="table-wrapper">
+      <table class="data-table" style="margin:0;">
+        <thead>
+          <tr><th>Popis</th><th>Množství</th><th>Jedn.</th><th style="text-align:right;">Cena/MJ</th><th style="text-align:center;">DPH%</th><th style="text-align:right;">Základ</th><th style="text-align:right;">DPH</th><th style="text-align:right;">Celkem</th></tr>
+        </thead>
+        <tbody>
+          <% items.forEach(item => { %>
+          <tr>
+            <td style="white-space:normal;"><%= item.name %></td>
+            <td><%= Number(item.quantity).toLocaleString('cs-CZ', { maximumFractionDigits: 2 }) %></td>
+            <td style="color:var(--text-muted);"><%= item.unit %></td>
+            <td style="text-align:right;"><%= castka(item.price_per_unit) %></td>
+            <td style="text-align:center;"><%= Number(item.vat_rate) %> %</td>
+            <td style="text-align:right;"><%= castka(item.amount) %></td>
+            <td style="text-align:right;"><%= castka(item.vat_amount) %></td>
+            <td style="text-align:right;font-weight:500;"><%= castka(item.total) %></td>
+          </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <% } %>
+
+  <div class="card">
+    <div class="card-header"><strong>Rekapitulace</strong></div>
+    <div class="card-body">
+      <% vatSummary.forEach(vs => { %>
+      <div style="display:flex;justify-content:space-between;padding:4px 0;font-size:13px;color:var(--text-muted);">
+        <span>Základ <%= vs.rate %>% / DPH</span>
+        <span><%= castka(vs.base) %> / <%= castka(vs.vat) %></span>
+      </div>
+      <% }) %>
+      <div style="display:flex;justify-content:space-between;padding:4px 0;">
+        <span style="color:var(--text-muted);">Základ celkem</span>
+        <span><%= castka(dobropis.amount) %> <%= dobropis.currency %></span>
+      </div>
+      <div style="display:flex;justify-content:space-between;padding:4px 0;">
+        <span style="color:var(--text-muted);">DPH celkem</span>
+        <span><%= castka(dobropis.vat_amount) %> <%= dobropis.currency %></span>
+      </div>
+      <hr style="margin:8px 0;border:0;border-top:1px solid var(--border);">
+      <div style="display:flex;justify-content:space-between;padding:6px 0;font-size:16px;font-weight:700;color:var(--text-primary);">
+        <span><%= dobropis.status === 'Zaplacena' ? 'Celkem vráceno' : 'Celkem k vrácení' %></span>
+        <span><%= castka(dobropis.total_amount) %> <%= dobropis.currency %></span>
+      </div>
+    </div>
+  </div>
+
+  <% if (bankTx) { %>
+  <div class="card" data-sparovany-pohyb>
+    <div class="card-header"><strong>Spárovaná bankovní transakce</strong></div>
+    <div class="card-body" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:14px;">
+      <div><div style="color:var(--text-muted);font-size:12px;margin-bottom:3px;">Protistrana</div><div style="font-weight:500;"><%= bankTx.counterparty_name || bankTx.message || '–' %></div></div>
+      <div><div style="color:var(--text-muted);font-size:12px;margin-bottom:3px;">Částka</div><div style="font-weight:600;"><%= castka(bankTx.amount) %> <%= bankTx.currency %></div></div>
+      <div><div style="color:var(--text-muted);font-size:12px;margin-bottom:3px;">Datum</div><div><%= ceskeDatum(bankTx.transaction_date) %></div></div>
+      <div><div style="color:var(--text-muted);font-size:12px;margin-bottom:3px;">VS</div><div class="mono"><%= bankTx.variable_symbol || '–' %></div></div>
+    </div>
+  </div>
+  <% } %>
+
+  <% if (emailLog.length) { %>
+  <div class="card">
+    <div class="card-header" style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;">
+      <strong>Historie odeslání</strong>
+      <% if (emailCelkem > emailLog.length) { %><span class="form-hint" style="font-weight:400;">Posledních <%= emailLog.length %> z <%= emailCelkem %></span><% } %>
+    </div>
+    <div class="card-body" style="display:flex;flex-direction:column;gap:10px;font-size:13px;">
+      <% emailLog.forEach(e => { %>
+      <div style="display:flex;gap:8px;align-items:flex-start;">
+        <span title="<%= e.status === 'odeslano' ? 'Odesláno' : 'Chyba' %>"><%= e.status === 'odeslano' ? '✅' : '⚠️' %></span>
+        <div>
+          <div>Dobropis → <%= e.email %></div>
+          <div style="color:var(--text-muted);font-size:12px;">
+            <%= new Date(e.sent_at).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague' }) %>
+            <% if (e.status !== 'odeslano' && e.error) { %> – <%= e.error %><% } %>
+          </div>
+        </div>
+      </div>
+      <% }) %>
+    </div>
+  </div>
+  <% } %>
+
+  <% if (nelzeSmazat) { %>
+  <p style="margin:0;font-size:12px;color:var(--text-muted);line-height:1.5;">Smazat nejde. <%= nelzeSmazat %></p>
+  <% } %>
+</div>
+
+<!-- Modal: Změna stavu -->
+<div id="modalStatus" class="modal-backdrop">
+  <div class="modal modal-sm">
+    <div class="modal-header">
+      <h2 class="modal-title">Změnit stav dobropisu</h2>
+      <button type="button" class="modal-close" data-modal-close="modalStatus" aria-label="Zavřít">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <form method="post" action="/ucetnictvi/vydane-faktury/<%= dobropis.id %>/stav" style="display:flex;flex-direction:column;min-height:0;">
+      <div class="modal-body">
+        <select name="status" class="form-select" id="stavDobropisu" aria-label="Stav dobropisu">
+          <% STAVY_DOBROPISU.forEach(([klic, popisek]) => { %>
+          <option value="<%= klic %>" <%= dobropis.status === klic ? 'selected' : '' %>><%= popisek %></option>
+          <% }) %>
+        </select>
+        <div class="form-group" id="denVraceni" style="margin-top:12px;">
+          <label class="form-label">Datum vrácení</label>
+          <input type="date" name="paid_date" class="form-control" value="<%= vychoziDenUhrady %>">
+          <small class="form-hint">Den, kdy peníze odešly zákazníkovi (refund ve Stripe nebo převod z účtu).</small>
+        </div>
+        <small class="form-hint" id="stornoDobropisu" style="display:none;margin-top:12px;">Storno platí pro dobropis vystavený omylem: přestane snižovat fakturu a do POHODY se neexportuje. Pokud už ho zákazník dostal, napište mu.</small>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-modal-close="modalStatus">Zrušit</button>
+        <button type="submit" class="btn btn-primary">Uložit</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Modal: Odeslat e-mailem -->
+<div id="modalEmail" class="modal-backdrop">
+  <div class="modal modal-sm">
+    <div class="modal-header">
+      <h2 class="modal-title">Odeslat dobropis e-mailem</h2>
+      <button type="button" class="modal-close" data-modal-close="modalEmail" aria-label="Zavřít">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <form method="post" action="/ucetnictvi/vydane-faktury/<%= dobropis.id %>/odeslat-email" style="display:flex;flex-direction:column;min-height:0;">
+      <div class="modal-body">
+        <div class="form-group">
+          <label class="form-label">E-mail příjemce *</label>
+          <input type="email" multiple name="email" class="form-control" required placeholder="zakaznik@example.com" value="<%= suggestedEmail %>">
+        </div>
+        <p style="font-size:13px;color:var(--text-muted);margin-top:8px;">Dobropis bude odeslán jako PDF příloha.</p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-modal-close="modalEmail">Zrušit</button>
+        <button type="submit" class="btn btn-primary">Odeslat</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+// Datum vrácení jen u stavu Vráceno, vysvětlení storna jen u Storna.
+{
+  const stav = document.getElementById('stavDobropisu');
+  const prepni = () => {
+    document.getElementById('denVraceni').style.display = stav.value === 'Zaplacena' ? '' : 'none';
+    document.getElementById('stornoDobropisu').style.display = stav.value === 'Storno' ? '' : 'none';
+  };
+  stav.addEventListener('change', prepni);
+  prepni();
+}
+</script>

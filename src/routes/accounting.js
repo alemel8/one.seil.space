@@ -411,7 +411,7 @@ export default async function accountingRoutes(fastify) {
         type,
         COALESCE(SUM(castka_czk(total_amount, currency, COALESCE(taxable_date, issue_date))), 0)::numeric AS v
       FROM accounting_invoices
-      WHERE issue_date >= ${sinceStr}
+      WHERE issue_date >= ${sinceStr} AND NOT (type = 'dobropis' AND status = 'Storno')
       GROUP BY 1, 2
     `;
 
@@ -428,7 +428,8 @@ export default async function accountingRoutes(fastify) {
     const map = {};
     for (const r of invoiceRows) {
       if (!map[r.month]) map[r.month] = { month: r.month, income: 0, expense: 0 };
-      if (r.type === 'issued')   map[r.month].income  += Number(r.v);
+      // Dobropis (záporná částka, migrace 100) příjem snižuje.
+      if (r.type === 'issued' || r.type === 'dobropis') map[r.month].income += Number(r.v);
       if (r.type === 'received') map[r.month].expense += Number(r.v);
     }
     for (const r of receiptRows) {

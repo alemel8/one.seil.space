@@ -130,10 +130,10 @@ export default async function projectsRoutes(fastify) {
       SELECT currency,
              COALESCE(SUM(total_amount) FILTER (WHERE status <> 'Storno'), 0) AS celkem,
              COALESCE(SUM(total_amount) FILTER (WHERE status <> 'Storno' AND issue_date >= ${rokOd}), 0) AS letos,
-             COALESCE(SUM(total_amount) FILTER (WHERE status IN ('Nezaplacena', 'Po splatnosti')), 0) AS neuhrazeno,
-             (COUNT(*) FILTER (WHERE status = 'Po splatnosti'))::int AS po_splatnosti
+             COALESCE(SUM(total_amount) FILTER (WHERE type = 'issued' AND status IN ('Nezaplacena', 'Po splatnosti')), 0) AS neuhrazeno,
+             (COUNT(*) FILTER (WHERE type = 'issued' AND status = 'Po splatnosti'))::int AS po_splatnosti
         FROM accounting_invoices
-       WHERE project_id = ${projektId} AND type = 'issued'
+       WHERE project_id = ${projektId} AND type IN ('issued', 'dobropis')
        GROUP BY currency`;
     const f = { celkem: {}, letos: {}, neuhrazeno: {}, poSplatnosti: 0 };
     for (const r of radky) {
@@ -369,7 +369,7 @@ export default async function projectsRoutes(fastify) {
            WHERE project_id = ${project.id} AND ${podprojektVRozsahu(sql, request.user, sql`id`)}
            ORDER BY created_at DESC, id`,
       sql`SELECT
-            (SELECT COUNT(*)::int FROM accounting_invoices WHERE project_id = ${project.id} AND type IN ('issued', 'proforma')) AS faktur,
+            (SELECT COUNT(*)::int FROM accounting_invoices WHERE project_id = ${project.id} AND type IN ('issued', 'proforma', 'dobropis')) AS faktur,
             (SELECT COUNT(*)::int FROM recurring_invoices WHERE project_id = ${project.id}) AS sablon,
             (SELECT COUNT(*)::int FROM tasks WHERE project_id = ${project.id} AND status <> 'done') AS ukolu,
             (SELECT COUNT(*)::int FROM crm_contracts WHERE project_id = ${project.id}) AS smluv,
@@ -443,7 +443,7 @@ export default async function projectsRoutes(fastify) {
         sablony({ projektId: project.id }),
         radyFaktur(),
         sql`SELECT f.id, f.type, f.number, f.status, f.issue_date, f.due_date, f.total_amount, f.currency, f.source, f.gdrive_file_id, f.recurring_id
-              FROM accounting_invoices f WHERE f.project_id = ${project.id} AND f.type IN ('issued', 'proforma')
+              FROM accounting_invoices f WHERE f.project_id = ${project.id} AND f.type IN ('issued', 'proforma', 'dobropis')
              ORDER BY f.issue_date DESC, f.id DESC
              LIMIT ${strany.naStranku} OFFSET ${strany.offset}`,
         sql`SELECT id, type, number, status, issue_date, total_amount, currency

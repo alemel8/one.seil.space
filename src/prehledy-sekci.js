@@ -380,6 +380,8 @@ export async function dataCrm(sql, user, query = {}, ted = new Date()) {
 
   const nic = Promise.resolve([]);
   const fakturaCzk = sql`castka_czk(f.total_amount, f.currency, COALESCE(f.taxable_date, f.issue_date))`;
+  // Tržby: vydané faktury snížené o platné dobropisy (migrace 100), jako src/finance.js.
+  const vydaneSDobropisy = sql`(f.type = 'issued' OR (f.type = 'dobropis' AND f.status <> 'Storno'))`;
   const do60 = pridejDny(dnes, 60);
 
   const [firmyKroky, [firmyPred], kontaktyKroky, [kontaktyPred], interakceKroky, [interakcePred], [vyrizeni],
@@ -407,16 +409,16 @@ export async function dataCrm(sql, user, query = {}, ted = new Date()) {
              COALESCE(SUM(${fakturaCzk}), 0)::float8 AS v, COUNT(*)::int AS n,
              COUNT(*) FILTER (WHERE ${fakturaCzk} IS NULL)::int AS bez_kurzu
         FROM accounting_invoices f
-       WHERE f.type = 'issued' AND f.crm_company_id IS NOT NULL AND f.issue_date BETWEEN ${obdobi.od} AND ${obdobi.do}
+       WHERE ${vydaneSDobropisy} AND f.crm_company_id IS NOT NULL AND f.issue_date BETWEEN ${obdobi.od} AND ${obdobi.do}
        GROUP BY 1` : nic,
     vidi.trzby ? sql`
       SELECT COALESCE(SUM(${fakturaCzk}), 0)::float8 AS v FROM accounting_invoices f
-       WHERE f.type = 'issued' AND f.crm_company_id IS NOT NULL AND f.issue_date BETWEEN ${predchozi.od} AND ${predchozi.do}` : [{}],
+       WHERE ${vydaneSDobropisy} AND f.crm_company_id IS NOT NULL AND f.issue_date BETWEEN ${predchozi.od} AND ${predchozi.do}` : [{}],
     vidi.trzby ? sql`
       SELECT c.id, c.name, c.city, COUNT(*)::int AS faktur, COALESCE(SUM(${fakturaCzk}), 0)::float8 AS v,
              MAX(f.issue_date)::text AS posledni
         FROM accounting_invoices f JOIN crm_companies c ON c.id = f.crm_company_id
-       WHERE f.type = 'issued' AND f.issue_date BETWEEN ${obdobi.od} AND ${obdobi.do}
+       WHERE ${vydaneSDobropisy} AND f.issue_date BETWEEN ${obdobi.od} AND ${obdobi.do}
        GROUP BY c.id, c.name, c.city
        ORDER BY v DESC, c.name
        LIMIT 10` : nic,

@@ -1,0 +1,166 @@
+<%#
+  Vystavení dobropisu (opravného daňového dokladu) k vydané faktuře,
+  src/dobropisy.js. Celá faktura, nebo vybrané položky a počet kusů; kolik
+  z položky zbývá, hlídá i server (polozkyKOprave, radkyDobropisu).
+%>
+<%
+  const castka = (n, mena = faktura.currency) => `${Number(n || 0).toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${mena || 'CZK'}`;
+  const kusy = n => Number(n || 0).toLocaleString('cs-CZ', { maximumFractionDigits: 2 });
+  const lzeVystavit = faktura.status !== 'Storno' && Number(faktura.total_amount) > 0 && zbyva > 0;
+  const platne = dobropisy.filter(d => d.status !== 'Storno');
+%>
+<div class="page-header">
+  <div class="page-header-left">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+      <a href="/ucetnictvi/vydane-faktury/<%= faktura.id %>" class="btn btn-ghost btn-sm" data-zpet>← Zpět</a>
+      <h1>Dobropis k faktuře <%= faktura.number %></h1>
+    </div>
+    <p>Opravný daňový doklad snižuje fakturu. Dostane číslo z řady dobropisů a jde do POHODY s vydanými fakturami.</p>
+  </div>
+</div>
+
+<% if (chyba) { %>
+<div class="hlaska hlaska-chyba" role="alert" data-chyba-dobropisu>Dobropis se nevystavil: <%= chyba %></div>
+<% } %>
+
+<%# Karty pod sebou přes celou šířku, nikdy dvě vedle sebe. %>
+<div style="display:flex;flex-direction:column;gap:20px;">
+
+  <div class="card">
+    <div class="card-header"><strong>Faktura</strong></div>
+    <div class="card-body" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:14px;">
+      <div><div style="color:var(--text-muted);font-size:12px;">Klient</div><div style="font-weight:500;"><%= faktura.client_name || '–' %></div></div>
+      <div><div style="color:var(--text-muted);font-size:12px;">Celkem faktury</div><div><%= castka(faktura.total_amount) %></div></div>
+      <div><div style="color:var(--text-muted);font-size:12px;">Už opraveno</div><div><%= castka(Number(faktura.total_amount) - zbyva) %><% if (platne.length) { %> <span class="sekundarni">(<%= platne.map(d => d.number).join(', ') %>)</span><% } %></div></div>
+      <div><div style="color:var(--text-muted);font-size:12px;">Zbývá opravit</div><div style="font-weight:600;" data-zbyva><%= castka(zbyva) %></div></div>
+      <div><div style="color:var(--text-muted);font-size:12px;">DUZP faktury</div><div><%= ceskeDatum(faktura.taxable_date || faktura.issue_date) %></div></div>
+      <% if (order) { %>
+      <div><div style="color:var(--text-muted);font-size:12px;">Objednávka</div><div><a href="/ucetnictvi/objednavky/<%= order.id %>" style="color:var(--link);">#<%= order.order_number %></a> <span class="sekundarni"><%= order.status %></span></div></div>
+      <% } %>
+      <div><div style="color:var(--text-muted);font-size:12px;">Peníze se vrátí</div><div data-zpusob-vraceni="<%= vraceni.kod %>"><%= vraceni.text %></div></div>
+    </div>
+  </div>
+
+  <% if (!lzeVystavit) { %>
+  <div class="hlaska hlaska-info" role="status" data-nelze-dobropis>
+    <%= faktura.status === 'Storno' ? 'Faktura je stornovaná, dobropis k ní nejde vystavit.' : 'Z faktury už nic nezbývá: platné dobropisy ji opravují celou.' %>
+  </div>
+  <% } else { %>
+  <form method="post" action="/ucetnictvi/vydane-faktury/<%= faktura.id %>/dobropis" class="card" id="formDobropis"
+        data-potvrdit="Vystavit dobropis k faktuře <%= faktura.number %>? Dostane další číslo z řady dobropisů."
+        data-potvrdit-ano="Vystavit dobropis">
+    <div class="card-header"><strong>Dobropis</strong></div>
+    <div class="card-body" style="display:flex;flex-direction:column;gap:16px;">
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;">
+        <div class="form-group">
+          <label class="form-label" for="duvodOpravy">Důvod opravy *</label>
+          <select name="duvod" id="duvodOpravy" class="form-select" required>
+            <option value="">Vyberte důvod</option>
+            <% Object.entries(DUVODY_OPRAVY).forEach(([klic, text]) => { %>
+            <option value="<%= klic %>" <%= duvod === klic ? 'selected' : '' %>><%= text %></option>
+            <% }) %>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="datumOpravy">Datum uskutečnění opravy *</label>
+          <input type="date" name="datum_opravy" id="datumOpravy" class="form-control" required value="<%= dnes %>">
+          <small class="form-hint">Den, kdy k opravě došlo (storno, vrácení zboží, sleva). Tiskne se na dokladu a jde do POHODY.</small>
+        </div>
+      </div>
+
+      <fieldset style="border:0;padding:0;margin:0;display:flex;flex-direction:column;gap:8px;">
+        <legend class="form-label" style="margin-bottom:6px;">Co se vrací</legend>
+        <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+          <input type="radio" name="rozsah" value="cela" checked data-rozsah>
+          Celá faktura, co z ní zbývá (<%= castka(zbyva) %>)
+        </label>
+        <% if (polozky.length) { %>
+        <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+          <input type="radio" name="rozsah" value="polozky" data-rozsah>
+          Jen vybrané položky
+        </label>
+        <% } %>
+      </fieldset>
+
+      <% if (polozky.length) { %>
+      <div class="table-wrapper" id="polozkyDobropisu">
+        <table class="data-table tesna" style="margin:0;">
+          <thead>
+            <tr><th>Položka</th><th class="num">Fakturováno</th><th class="num hide-mobile">Už vráceno</th><th class="num hide-mobile">Celkem za položku</th><th class="num">Vrátit kusů</th></tr>
+          </thead>
+          <tbody>
+            <% polozky.forEach(p => { %>
+            <tr data-polozka="<%= p.id %>">
+              <td style="white-space:normal;"><%= p.name %></td>
+              <td class="num"><%= kusy(p.quantity) %> <%= p.unit || 'ks' %></td>
+              <td class="num sekundarni hide-mobile"><%= p.vraceno_kusu ? `${kusy(p.vraceno_kusu)} ${p.unit || 'ks'}` : '–' %></td>
+              <td class="num hide-mobile"><%= castka(p.total) %></td>
+              <td class="num">
+                <input type="number" name="kusy_<%= p.id %>" class="form-control" min="0" max="<%= p.zbyva_kusu %>" step="any"
+                       value="" placeholder="0" aria-label="Vrátit kusů: <%= p.name %>" style="width:100px;margin-left:auto;text-align:right;"
+                       <%= p.zbyva_kusu > 0 ? '' : 'disabled' %>>
+                <% if (p.zbyva_kusu > 0) { %><small class="form-hint" style="display:block;">nejvýš <%= kusy(p.zbyva_kusu) %></small><% } %>
+              </td>
+            </tr>
+            <% }) %>
+          </tbody>
+        </table>
+      </div>
+      <% } %>
+
+      <div class="form-group">
+        <label class="form-label" for="poznamkaDobropisu">Poznámka</label>
+        <textarea name="poznamka" id="poznamkaDobropisu" class="form-control" rows="2" maxlength="500" placeholder="Nepovinné, uvidíte ji v One SEIL a v POHODĚ"></textarea>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+          <input type="checkbox" name="odeslat" value="on" checked id="odeslatDobropis" style="width:15px;height:15px;">
+          Hned poslat dobropis zákazníkovi e-mailem
+        </label>
+        <div class="form-group" id="emailDobropisu">
+          <label class="form-label" for="emailDobropisuPole">E-mail příjemce</label>
+          <input type="email" multiple name="email" id="emailDobropisuPole" class="form-control" value="<%= suggestedEmail %>" placeholder="zakaznik@example.com">
+        </div>
+      </div>
+
+      <div class="hlaska hlaska-info" style="margin:0;" data-pokyn-vraceni>
+        <% if (vraceni.kod === 'karta') { %>
+        Zákazník platil kartou: peníze vrátíte ve Stripe (Refund u platby objednávky). Odkaz na platbu najdete po vystavení na detailu dobropisu.
+        <% } else { %>
+        Peníze vrátíte převodem z účtu firmy. Číslo účtu zákazníka One SEIL nezná, vyžádejte si ho.
+        <% } %>
+      </div>
+    </div>
+    <div class="card-body" style="border-top:1px solid var(--border);display:flex;justify-content:flex-end;gap:8px;">
+      <a href="/ucetnictvi/vydane-faktury/<%= faktura.id %>" class="btn btn-ghost">Zrušit</a>
+      <button type="submit" class="btn btn-primary">Vystavit dobropis</button>
+    </div>
+  </form>
+  <% } %>
+</div>
+
+<% if (lzeVystavit) { %>
+<script>
+// Položky jen při volbě „Jen vybrané položky“, e-mail jen se zaškrtnutým odesláním.
+{
+  const tabulka = document.getElementById('polozkyDobropisu');
+  const volby = document.querySelectorAll('[data-rozsah]');
+  const prepniRozsah = () => {
+    const polozky = [...volby].find(v => v.checked)?.value === 'polozky';
+    if (tabulka) tabulka.style.display = polozky ? '' : 'none';
+  };
+  volby.forEach(v => v.addEventListener('change', prepniRozsah));
+  prepniRozsah();
+
+  const odeslat = document.getElementById('odeslatDobropis');
+  const email = document.getElementById('emailDobropisu');
+  const prepniEmail = () => {
+    email.style.display = odeslat.checked ? '' : 'none';
+    document.getElementById('emailDobropisuPole').required = odeslat.checked;
+  };
+  odeslat.addEventListener('change', prepniEmail);
+  prepniEmail();
+}
+</script>
+<% } %>

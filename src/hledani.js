@@ -213,16 +213,17 @@ export const SKUPINY = [
     // Vydané a zálohové faktury mají každá svůj seznam. Samé zálohové vedou na
     // Zálohové faktury, jinak Vydané: odznak záložky Zálohové tam řekne, kolik shod je u nich.
     odkazSeznam: (q, radky = []) => `${radky.length && radky.every(r => r.type === 'proforma')
-      ? '/ucetnictvi/zalohove-faktury' : '/ucetnictvi/vydane-faktury'}?q=${encodeURIComponent(q)}`,
+      ? '/ucetnictvi/zalohove-faktury'
+      : radky.length && radky.every(r => r.type === 'dobropis') ? '/ucetnictvi/dobropisy' : '/ucetnictvi/vydane-faktury'}?q=${encodeURIComponent(q)}`,
     dotaz: (sql, vzor, limit, user) => sql`
       SELECT id, number, type, status, client_name, issue_date, total_amount
         FROM accounting_invoices
-       WHERE type IN ('issued', 'proforma') AND (number ILIKE ${vzor} OR client_name ILIKE ${vzor} OR client_ico ILIKE ${vzor} OR notes ILIKE ${vzor})
+       WHERE type IN ('issued', 'proforma', 'dobropis') AND (number ILIKE ${vzor} OR client_name ILIKE ${vzor} OR client_ico ILIKE ${vzor} OR notes ILIKE ${vzor})
          AND ${vRozsahu(sql, user, sql`shop_id`)}
        ORDER BY issue_date DESC, number DESC LIMIT ${limit}`,
     polozka: (r) => ({
       titulek: r.number, popis: spoj(r.client_name, datum(r.issue_date), castka(r.total_amount)),
-      url: `/ucetnictvi/vydane-faktury/${r.id}`, stitek: r.type === 'proforma' ? 'Zálohová' : (r.status || ''),
+      url: `/ucetnictvi/vydane-faktury/${r.id}`, stitek: r.type === 'proforma' ? 'Zálohová' : r.type === 'dobropis' ? 'Dobropis' : (r.status || ''),
     }),
   },
   {

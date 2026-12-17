@@ -1098,7 +1098,11 @@ export default async function toneracekRoutes(fastify) {
     `;
     if (!order) return reply.code(404).send('Objednávka nenalezena');
     const items        = await sql`SELECT * FROM shop_order_items WHERE order_id = ${order.id} ORDER BY id`;
-    const [invoice]    = await sql`SELECT id, number FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'issued' LIMIT 1`;
+    const [invoice]    = await sql`SELECT id, number, type, status, total_amount, currency FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'issued' LIMIT 1`;
+    // Storno objednávky s fakturou nabídne dobropis na to, co z faktury zbývá
+    // (rozhodnutí majitele 17. 12. 2026, src/dobropisy.js). Bez faktury nic.
+    const { dobropisovatelnaFaktura } = await import('./invoices.js');
+    const oprava       = await dobropisovatelnaFaktura(sql, invoice);
     const [proforma]   = await sql`SELECT id, number, status, issue_date FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'proforma' LIMIT 1`;
     // Objednávka ze schválené nabídky: konečná faktura vzniká po zaplacení
     // zálohovky, ne po vyřízení (src/nabidky-po-zaplaceni.js). Jen příznak,
@@ -1153,6 +1157,8 @@ export default async function toneracekRoutes(fastify) {
       pageTitle: `Objednávka #${order.order_number}`,
       currentPath: '/ucetnictvi/objednavky', user: request.user,
       order, items, ORDER_STATUSES, invoice: invoice || null, proforma: proforma || null,
+      dobropisPriStornu: oprava && oprava.zbyva > 0 ? { zbyva: oprava.zbyva, currency: invoice.currency } : null,
+      chybaDobropisu: request.query.dobropis ? (await import('../dobropisy.js')).CHYBY_DOBROPISU[String(request.query.dobropis)] || '' : '',
       pripominka: popisPripominky({ order, proforma, pripominka }),
       shop, eshopQs: eshopParam(shop), vychoziEshop: VYCHOZI_ESHOP,
       error: request.query.error || null, saved: request.query.saved === '1',
@@ -1277,6 +1283,31 @@ export default async function toneracekRoutes(fastify) {
         });
       } catch (err) {
         fastify.log.error({ err }, 'Chyba při odesílání e-mailu o stornu objednávky');
+      }
+    }
+
+    // Storno s fakturou: dobropis na celý zbytek faktury, když ho obsluha
+    // v okně nechala zaškrtnutý. E-mailem jde se zaškrtnutým odesláním,
+    // pak rovnou detail dobropisu s postupem vrácení peněz.
+    if (status === 'Stornována' && order.status !== 'Stornována' && ['on', '1'].includes(String(request.body?.dobropis ?? ''))) {
+      const { dobropisovatelnaFaktura, vystavAOdesliDobropis } = await import('./invoices.js');
+      const { ChybaDobropisu } = await import('../dobropisy.js');
+      const [faktura] = await sql`SELECT * FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'issued' LIMIT 1`;
+      const oprava = await dobropisovatelnaFaktura(sql, faktura);
+      if (oprava && oprava.zbyva > 0) {
+        try {
+          const poslat = send_email === 'on' || send_email === '1';
+          const { dobropis, odeslani } = await vystavAOdesliDobropis(sql, {
+            invoiceId: faktura.id, duvod: 'storno', email: poslat ? null : '', uzivatelId: request.user.id, log: fastify.log,
+          });
+          fastify.log.info({ id: dobropis.id, number: dobropis.number, orderId: order.id }, 'Dobropis při stornu objednávky');
+          const q = new URLSearchParams({ vystaven: '1' });
+          if (odeslani) q.set(odeslani.ok ? 'emailSent' : 'emailError', '1');
+          return reply.redirect(`/ucetnictvi/vydane-faktury/${dobropis.id}?${q}`);
+        } catch (err) {
+          if (!(err instanceof ChybaDobropisu)) throw err;
+          return reply.redirect(`/ucetnictvi/objednavky/${order.id}?dobropis=${err.kod}`);
+        }
       }
     }
 

@@ -158,7 +158,7 @@ export const ACCESS_SECTIONS = [
             // Zálohové faktury mají vlastní adresu, ale ne vlastní právo (odkaz
             // menu níž): strážce je přes extraPaths hlídá právem Vydaných faktur.
             key: 'ucetnictvi.vydane-faktury', label: 'Vydané faktury', path: '/ucetnictvi/vydane-faktury',
-            extraPaths: ['/ucetnictvi/zalohove-faktury'], finance: true,
+            extraPaths: ['/ucetnictvi/zalohove-faktury', '/ucetnictvi/dobropisy'], finance: true,
             podprava: [
               { key: 'ucetnictvi.vydane-faktury-mazani', label: 'Hromadné mazání', adminOnly: true, defaultDeny: true,
                 popis: 'jednatel: smaže v seznamu víc vybraných faktur najednou' },
@@ -168,6 +168,9 @@ export const ACCESS_SECTIONS = [
           // položku (rozhodnutí majitele), právo i řádek matice sdílejí
           // s Vydanými fakturami.
           { odkaz: 'ucetnictvi.zalohove-faktury', label: 'Zálohové faktury', path: '/ucetnictvi/zalohove-faktury', pravo: 'ucetnictvi.vydane-faktury' },
+          // Dobropisy (opravné daňové doklady, migrace 100) jsou vydané doklady
+          // k fakturám: vlastní odkaz, právo s Vydanými fakturami.
+          { odkaz: 'ucetnictvi.dobropisy', label: 'Dobropisy', path: '/ucetnictvi/dobropisy', pravo: 'ucetnictvi.vydane-faktury' },
           { key: 'ucetnictvi.upominky', label: 'Upomínky', path: '/ucetnictvi/upominky', finance: true },
         ],
       },

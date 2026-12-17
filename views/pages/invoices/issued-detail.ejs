@@ -1,5 +1,7 @@
 <%# Zálohovka vzniká jen z objednávky a opravný doklad se záporným součtem formulář neuloží. %>
 <% const lzeDuplikovat = invoice.type === 'issued' && Number(invoice.total_amount) > 0; %>
+<%# Dobropis k vydané faktuře, dokud z ní něco zbývá (src/dobropisy.js). %>
+<% const lzeDobropis = invoice.type === 'issued' && invoice.status !== 'Storno' && Number(locals.zbyvaKOprave || 0) > 0; %>
 <%
   const nelzeSmazat = locals.nelzeSmazat || null;
   const objednavka = locals.order || null;
@@ -27,6 +29,7 @@
     <button class="btn btn-ghost" data-modal-open="modalEmail">✉️ Odeslat</button>
     <button class="btn btn-outline" data-modal-open="modalStatus">Změnit stav</button>
     <% if (lzeDuplikovat) { %><a href="/ucetnictvi/vydane-faktury?duplikovat=<%= invoice.id %>" class="btn btn-outline">Duplikovat</a><% } %>
+    <% if (lzeDobropis) { %><a href="/ucetnictvi/vydane-faktury/<%= invoice.id %>/dobropis" class="btn btn-outline" data-vystavit-dobropis>Vystavit dobropis</a><% } %>
     <% if (!nelzeSmazat) { %>
     <form method="post" action="/ucetnictvi/vydane-faktury/<%= invoice.id %>/smazat" data-potvrdit="<%= potvrzeniSmazani %>" style="display:inline;">
       <button type="submit" class="btn btn-outline" style="color:var(--danger);">Smazat</button>
@@ -214,6 +217,7 @@
         <button class="btn btn-ghost" data-modal-open="modalStatus">🔄 Změnit stav</button>
         <button class="btn btn-ghost" data-modal-open="modalEdit">✏️ Upravit fakturu</button>
         <% if (lzeDuplikovat) { %><a href="/ucetnictvi/vydane-faktury?duplikovat=<%= invoice.id %>" class="btn btn-ghost">📑 Duplikovat fakturu</a><% } %>
+        <% if (lzeDobropis) { %><a href="/ucetnictvi/vydane-faktury/<%= invoice.id %>/dobropis" class="btn btn-ghost">↩️ Vystavit dobropis</a><% } %>
         <% if (nelzeSmazat) { %>
         <p style="flex-basis:100%;margin:0;font-size:12px;color:var(--text-muted);line-height:1.5;">Smazat nejde. <%= nelzeSmazat %></p>
         <% } else { %>
@@ -223,6 +227,32 @@
         <% } %>
       </div>
     </div>
+
+    <% if (locals.dobropisy && dobropisy.length) { %>
+    <!-- Dobropisy k faktuře (opravné daňové doklady, src/dobropisy.js) -->
+    <div class="card" id="dobropisy" data-dobropisy-faktury>
+      <div class="card-header" style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;">
+        <strong>Dobropisy</strong>
+        <span class="form-hint" style="font-weight:400;"><%= Number(zbyvaKOprave) > 0 ? `Zbývá opravit ${Number(zbyvaKOprave).toLocaleString('cs-CZ', { minimumFractionDigits: 2 })} ${invoice.currency}` : 'Faktura je opravená celá' %></span>
+      </div>
+      <div class="card-body" style="padding:0;">
+        <table class="data-table" style="min-width:0;">
+          <thead><tr><th>Číslo</th><th class="hide-mobile">Vystaveno</th><th class="hide-mobile">Důvod</th><th>Stav</th><th class="num">Částka</th></tr></thead>
+          <tbody>
+            <% dobropisy.forEach(function (d) { const stav = (STAVY_DOBROPISU.find(([k]) => k === d.status) || [, d.status])[1]; %>
+            <tr data-dobropis>
+              <td class="mono"><a href="/ucetnictvi/vydane-faktury/<%= d.id %>"><%= d.number %></a></td>
+              <td class="sekundarni hide-mobile"><%= ceskeDatum(d.issue_date) %></td>
+              <td class="sekundarni hide-mobile"><%= popisDuvodu(d.duvod_opravy) %></td>
+              <td><span class="badge badge-<%= tonStavu(d.status) %>"><%= stav %></span></td>
+              <td class="num"><%= Number(d.total_amount).toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) %> <%= d.currency %></td>
+            </tr>
+            <% }) %>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <% } %>
 
     <% if (locals.interniDoklad) { %>
     <%- include('../../includes/interni-doklad-faktury', { doklad: interniDoklad, odkaz: locals.likvidaceBankou }) %>
@@ -335,6 +365,14 @@
           <% } %>
         </div>
       </div>
+      <%# Storno faktury, kterou už zákazník dostal nebo je v POHODĚ (rozhodnutí
+          majitele 17. 12. 2026): jen varovat a nabídnout dobropis, storno zůstává možné. %>
+      <% if (locals.stornoJenVarovat) { %>
+      <div class="hlaska hlaska-varovani" id="stornoVarovani" style="display:none;margin:0 24px 12px;font-size:13px;line-height:1.5;" data-storno-varovani>
+        Faktura už odešla zákazníkovi nebo je v POHODĚ. Storno ji zruší jen v One SEIL, zákazník i účetnictví ji mají dál.
+        <% if (lzeDobropis) { %>Správně je vystavit <a href="/ucetnictvi/vydane-faktury/<%= invoice.id %>/dobropis?duvod=storno" style="color:inherit;font-weight:600;">dobropis</a>.<% } %>
+      </div>
+      <% } %>
       <div class="modal-footer">
         <button type="button" class="btn btn-ghost" data-modal-close="modalStatus">Zrušit</button>
         <button type="submit" class="btn btn-primary">Uložit</button>
@@ -501,7 +539,17 @@
 {
   const stav = document.getElementById('stavFaktury');
   const denUhrady = document.getElementById('denUhrady');
-  const prepni = () => { denUhrady.style.display = stav.value === 'Zaplacena' ? '' : 'none'; };
+  const varovani = document.getElementById('stornoVarovani');
+  const formular = stav.form;
+  const prepni = () => {
+    denUhrady.style.display = stav.value === 'Zaplacena' ? '' : 'none';
+    // Odeslaná nebo exportovaná faktura: Storno jen s varováním a potvrzením.
+    if (varovani) {
+      const storno = stav.value === 'Storno' && '<%= invoice.status %>' !== 'Storno';
+      varovani.style.display = storno ? '' : 'none';
+      formular.setAttribute('data-potvrdit', storno ? 'Stornovat fakturu, kterou už zákazník dostal nebo je v POHODĚ? U zákazníka ani v účetnictví se nezruší.' : '');
+    }
+  };
   stav.addEventListener('change', prepni);
   prepni();
 }

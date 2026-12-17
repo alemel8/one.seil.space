@@ -241,7 +241,7 @@ describe('levé menu', () => {
       ['Poptávky', '/ucetnictvi/poptavky', ['Přijaté poptávky', 'Vydané poptávky']],
       ['Nabídky', '/ucetnictvi/prijate-nabidky', ['Přijaté nabídky', 'Vydané nabídky']],
       ['Objednávky', '/ucetnictvi/objednavky', ['Přijaté objednávky', 'Vydané objednávky']],
-      ['Faktury', '/ucetnictvi/prijate-faktury', ['Přijaté faktury', 'Vydané faktury', 'Zálohové faktury', 'Upomínky']],
+      ['Faktury', '/ucetnictvi/prijate-faktury', ['Přijaté faktury', 'Vydané faktury', 'Zálohové faktury', 'Dobropisy', 'Upomínky']],
       'Účtenky',
       'Banka',
       'Interní doklady',

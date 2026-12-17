@@ -733,6 +733,73 @@ export function predmetFaktury({ invoice, brand = null }) {
 }
 
 /**
+ * Předmět e-mailu s dobropisem. Jako u faktury: e-shopový nese jméno obchodu.
+ */
+export function predmetDobropisu({ dobropis, faktura, brand = null }) {
+  const zaklad = `Opravný daňový doklad ${dobropis.number} k faktuře ${faktura.number}`;
+  return brand ? `${zaklad} od ${brand.name}` : zaklad;
+}
+
+/**
+ * Dobropis zákazníkovi s PDF v příloze (src/dobropisy.js). Stejné identity
+ * jako faktura: e-shop jménem obchodu (kopie EMAIL_BCC), firma z noreply@
+ * s kopií INVOICE_BCC. `vraceni` je zpusobVraceni() z src/dobropisy.js.
+ */
+export async function sendDobropisEmail({ dobropis, faktura, issuer, brand, email, pdfBuffer, vraceni, duvod }) {
+  const subject = predmetDobropisu({ dobropis, faktura, brand });
+  const castka = Math.abs(Number(dobropis.total_amount));
+  const vraceno = dobropis.status === 'Zaplacena';
+  const uvod = `v příloze zasíláme opravný daňový doklad (dobropis) č. <strong>${esc(dobropis.number)}</strong>`
+    + ` k faktuře č. <strong>${esc(faktura.number)}</strong>.`;
+  const souhrn = [
+    infoRow('Číslo dokladu', esc(dobropis.number)),
+    infoRow('K faktuře', esc(faktura.number)),
+    duvod ? infoRow('Důvod opravy', esc(duvod)) : '',
+    infoRow(vraceno ? 'Vráceno' : 'Částka k vrácení', `<strong>${money(castka, dobropis.currency)}</strong>`),
+    vraceni ? infoRow('Způsob vrácení', esc(vraceni.text)) : '',
+  ].filter(Boolean).join('');
+  const attachments = pdfBuffer ? [{
+    filename: `dobropis-${dobropis.number}.pdf`,
+    content: Buffer.from(pdfBuffer).toString('base64'),
+  }] : undefined;
+
+  if (brand) {
+    const html = emailShell({
+      brand, issuer, title: subject,
+      bannerHtml: banner({ tone: 'blue', icon: '🧾', title: subject }),
+      body: `
+        <p style="font-size:15px;color:#334155;margin:0 0 16px">Dobrý den,</p>
+        <p style="font-size:14px;color:#475569;line-height:1.6;margin:0 0 20px">${uvod}</p>
+        ${infoBlock('Dobropis', souhrn)}
+        ${note(vraceni ? `${esc(vraceni.pdf)} Doklad naleznete v příloze tohoto e-mailu.` : 'Doklad naleznete v příloze tohoto e-mailu.')}`,
+    });
+    await deliver({
+      audience: 'customer', from: brandSender(brand), replyTo: brandReplyTo(brand),
+      to: email, subject, html, attachments,
+    });
+    return { subject };
+  }
+
+  const html = `<!DOCTYPE html>
+<html lang="cs"><head><meta charset="utf-8"><title>${esc(subject)}</title></head>
+<body style="margin:0;padding:0;background:#f1f5f9;font-family:Inter,-apple-system,sans-serif">
+<div style="max-width:560px;margin:0 auto;padding:32px 16px">
+  <div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:28px 32px">
+        <p style="font-size:15px;color:#334155;margin:0 0 16px">Dobrý den,</p>
+        <p style="font-size:14px;color:#475569;line-height:1.6;margin:0 0 20px">${uvod}</p>
+        ${infoBlock('Dobropis', souhrn)}
+    <p style="font-size:14px;color:#334155;line-height:1.6;margin:20px 0 0">S pozdravem<br><strong>${esc(issuer?.name || '')}</strong></p>
+  </div>
+</div>
+</body></html>`;
+  await deliver({
+    audience: 'company', from: companySenderFor(issuer), replyTo: companyReplyToFor(issuer),
+    bcc: skrytaKopieFaktur() || undefined, to: email, subject, html, attachments,
+  });
+  return { subject };
+}
+
+/**
  * Firemní faktura (mimo e-shop): odesílatel noreply@seil.cz se jménem firmy,
  * odpovědi na e-mail firmy, skrytá kopie na INVOICE_BCC a zdvořilý text
  * (bez přívlastku „pravidelná měsíční“ a bez věty o dotazech – přání majitele 4. 12. 2026).

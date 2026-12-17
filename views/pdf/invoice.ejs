@@ -12,6 +12,9 @@
   // sazbě to celé řekne součet vpravo („DPH 21 %“), tabulka jen při víc sazbách.
   const sazby = vatSummary || [];
   const jednaSazba = sazby.length === 1 ? sazby[0] : null;
+  // Dobropis (opravný daňový doklad, src/dobropisy.js): údaje opravované
+  // faktury, důvod a způsob vrácení nese `dobropis` z renderInvoiceHtml().
+  const dobropis = invoice.type === 'dobropis' ? (locals.dobropis || {}) : null;
 %>
 <style>
   /* Minimalistický doklad: černobílý, tenké linky, žádné barevné plochy.
@@ -109,15 +112,18 @@
       <% } %>
     </div>
     <div class="doklad">
-      <h1><%= invoice.type === 'proforma' ? 'ZÁLOHOVÁ FAKTURA' : 'FAKTURA' %></h1>
+      <h1><%= dobropis ? 'OPRAVNÝ DAŇOVÝ DOKLAD' : invoice.type === 'proforma' ? 'ZÁLOHOVÁ FAKTURA' : 'FAKTURA' %></h1>
       <div class="cislo"><%= invoice.number %></div>
+      <% if (dobropis) { %><div class="slabe">dobropis</div><% } %>
       <%# Stav řídí `uhrada` z renderInvoiceHtml() (zobrazeniUhrady() v
           src/danovy-doklad.js). Dobírka ZAPLACENO nedostane, i když je
           objednávka vyřízená: zákazník platí až při převzetí a nevyzvednutá
           zásilka by nechala „zaplacený“ doklad bez peněz. Ani PO SPLATNOSTI –
           u dobírky to znamená, že ji ještě nikdo nespároval s penězi od
           Zásilkovny, ne že zákazník dluží. %>
-      <% if (uhrada.zaplaceno) { %>
+      <% if (dobropis) { %>
+        <div class="stav <%= uhrada.zaplaceno ? 'stav-zaplaceno' : 'stav-k-uhrade' %>"><%= uhrada.zaplaceno ? 'VRÁCENO' : 'K VRÁCENÍ' %></div>
+      <% } else if (uhrada.zaplaceno) { %>
         <div class="stav stav-zaplaceno">ZAPLACENO</div>
       <% } else if (uhrada.dobirka) { %>
         <div class="stav stav-dobirka">DOBÍRKA</div>
@@ -168,6 +174,23 @@
       celým názvem potvrdil majitel s účetní (docs/moduly.md), měnit jen po
       dohodě; zalomení na dva řádky je jen kvůli šířce.
       Zálohová faktura daňovým dokladem není, `uhrada.duzp` je u ní prázdné. %>
+  <%# Opravný daňový doklad (§ 45 ZDPH): číslo opravovaného dokladu, důvod
+      opravy a datum uskutečnění opravy. Splatnost, forma platby a VS u něj
+      nejsou: peníze vrací firma zákazníkovi. %>
+  <% if (dobropis) { %>
+  <div class="udaje">
+    <div class="udaj"><div class="popis">Vystaveno</div><div class="hodnota"><%= ceskeDatum(invoice.issue_date) %></div></div>
+    <div class="udaj"><div class="popis">Datum uskutečnění<br>opravy</div><div class="hodnota"><%= ceskeDatum(uhrada.duzp) %></div></div>
+    <div class="udaj"><div class="popis">Opravovaný doklad</div><div class="hodnota"><%= dobropis.fakturaCislo || '–' %></div></div>
+    <% if (dobropis.fakturaDuzp) { %>
+    <div class="udaj"><div class="popis">DUZP opravovaného<br>dokladu</div><div class="hodnota"><%= ceskeDatum(dobropis.fakturaDuzp) %></div></div>
+    <% } %>
+    <div class="udaj"><div class="popis">Důvod opravy</div><div class="hodnota"><%= dobropis.duvod || '–' %></div></div>
+    <% if (invoice.order_number) { %>
+    <div class="udaj"><div class="popis">Číslo objednávky</div><div class="hodnota"><%= invoice.order_number %></div></div>
+    <% } %>
+  </div>
+  <% } else { %>
   <div class="udaje">
     <div class="udaj"><div class="popis">Vystaveno</div><div class="hodnota"><%= ceskeDatum(invoice.issue_date) %></div></div>
     <% if (uhrada.duzp) { %>
@@ -180,6 +203,7 @@
     <div class="udaj"><div class="popis">Číslo objednávky</div><div class="hodnota"><%= invoice.order_number %></div></div>
     <% } %>
   </div>
+  <% } %>
 
   <table class="polozky">
     <thead>
@@ -244,7 +268,7 @@
       <div class="soucet-radek"><span class="slabe"><%= jednaSazba ? `DPH ${jednaSazba.rate} %` : 'DPH' %></span><span><%= castka(invoice.vat_amount) %></span></div>
       <div class="soucet-radek celkem">
         <%# Dobírka se platí dopravci při převzetí, ne na účet do data splatnosti. %>
-        <span><%= uhrada.zaplaceno ? 'Celkem' : (uhrada.dobirka ? 'K úhradě dobírkou' : 'K úhradě') %></span>
+        <span><%= dobropis ? (uhrada.zaplaceno ? 'Celkem vráceno' : 'Celkem k vrácení') : uhrada.zaplaceno ? 'Celkem' : (uhrada.dobirka ? 'K úhradě dobírkou' : 'K úhradě') %></span>
         <span><%= castka(invoice.total_amount) %></span>
       </div>
     </div>
@@ -253,7 +277,11 @@
   <%# Zaplacený doklad platební instrukce neuvádí. Číslo účtu a variabilní
       symbol na faktuře, která je vyřízená a uhrazená, svádí k druhé platbě –
       a u dobírky k platbě, která se nespáruje, protože peníze vybere dopravce. %>
-  <% if (uhrada.dobirka) { %>
+  <%# U dobropisu peníze vrací firma: platební instrukce ani QR nemá, jen
+      větu, jak se částka vrací (zpusobVraceni() v src/dobropisy.js). %>
+  <% if (dobropis) { %>
+  <% if (dobropis.vraceni) { %><div class="platba"><div><%= dobropis.vraceni %></div></div><% } %>
+  <% } else if (uhrada.dobirka) { %>
   <div class="platba"><div>Úhrada dobírkou při převzetí zásilky</div></div>
   <% } else if (uhrada.instrukce) { %>
   <div class="platba">

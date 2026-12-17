@@ -31,6 +31,9 @@ const vKorunach = {
   platba: sql => sql`CROSS JOIN LATERAL (SELECT
     castka_czk(p.amount, p.currency, p.paid_on) AS czk, mena_kod(p.currency) AS mena) k`,
 };
+// Tržby: vydané faktury snížené o dobropisy (záporné částky, migrace 100).
+// Stornovaný dobropis je vystavený omylem a fakturu nesnižuje.
+const vydaneSDobropisy = sql => sql`(f.type = 'issued' OR (f.type = 'dobropis' AND f.status <> 'Storno'))`;
 const souhrn = sql => sql`COALESCE(SUM(k.czk),0)::float8 AS v, COUNT(*)::int AS n,
   COUNT(*) FILTER (WHERE k.mena <> 'CZK')::int AS cizi,
   COUNT(*) FILTER (WHERE k.czk IS NULL)::int AS bez_kurzu`;
@@ -75,7 +78,7 @@ export async function trzby(sql, from, to) {
   const [issued] = await sql`
     SELECT ${souhrn(sql)}
       FROM accounting_invoices f ${vKorunach.faktura(sql)}
-     WHERE f.type = 'issued' AND f.issue_date BETWEEN ${from} AND ${to}`;
+     WHERE ${vydaneSDobropisy(sql)} AND f.issue_date BETWEEN ${from} AND ${to}`;
   return { celkem: issued.v, pocet: issued.n, meny: meny(issued) };
 }
 
@@ -125,7 +128,7 @@ export async function financePoZdrojich(sql, from, to, krok = 'month', rozsah = 
           LEFT JOIN shop_orders o ON o.id = f.order_id
           LEFT JOIN shops s ON s.id = ${eshopPrijmu}
           ${vKorunach.faktura(sql)}
-         WHERE f.type = 'issued' AND f.issue_date BETWEEN ${from} AND ${to}
+         WHERE ${vydaneSDobropisy(sql)} AND f.issue_date BETWEEN ${from} AND ${to}
            ${omezeny ? sql`AND ${eshopPrijmu} = ANY(${rozsah}::int[])` : sql``}
          GROUP BY 1, 2`,
     sql`SELECT ${krokSql(sql, krok, 'f.issue_date')} AS b, ${souhrn(sql)}, ${dphFaktur(sql)}

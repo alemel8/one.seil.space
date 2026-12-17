@@ -492,10 +492,16 @@
             a zákazník dostane e-mail s fakturou. Přepnout ji můžete i ručně.
           </p>
         <% } %>
-        <form method="post" action="/ucetnictvi/objednavky/<%= order.id %>/stav">
+        <% if (locals.chybaDobropisu) { %>
+          <div class="hlaska hlaska-chyba" style="padding:10px 12px;font-size:12px;margin-bottom:12px;" data-chyba-dobropisu>
+            Objednávka je stornovaná, ale dobropis se nevystavil: <%= chybaDobropisu %>
+            <% if (invoice) { %>Vystavit ho jde z <a href="/ucetnictvi/vydane-faktury/<%= invoice.id %>/dobropis?duvod=storno">detailu faktury</a>.<% } %>
+          </div>
+        <% } %>
+        <form method="post" action="/ucetnictvi/objednavky/<%= order.id %>/stav" id="formStavObjednavky">
           <div style="margin-bottom:12px;">
             <label class="form-label" style="font-size:12px;">Nový stav</label>
-            <select name="status" class="form-select" style="max-width:320px;">
+            <select name="status" class="form-select" style="max-width:320px;" id="stavObjednavky">
               <% ORDER_STATUSES.forEach(s => { %>
                 <option value="<%= s %>" <%= order.status === s ? 'selected' : '' %>><%= s %></option>
               <% }); %>
@@ -509,8 +515,46 @@
             Platí jen pro storno. Vyřízení hlásí e-mail s fakturou a sledovacím
             číslem, přijetí objednávky potvrzuje e-shop sám.
           </p>
+          <%# Storno objednávky s fakturou nabídne dobropis na zbytek faktury
+              (rozhodnutí majitele 17. 12. 2026, src/dobropisy.js). E-mailem
+              odejde se zaškrtnutým odesláním výš. %>
+          <% if (locals.dobropisPriStornu && invoice) { %>
+          <div id="dobropisPriStornu" style="display:none;margin:0 0 14px;" data-dobropis-pri-stornu>
+            <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;margin-bottom:6px;">
+              <input type="checkbox" name="dobropis" value="on" checked disabled style="width:15px;height:15px;" id="dobropisPriStornuPole">
+              Vystavit dobropis k faktuře <%= invoice.number %> na <%= Number(dobropisPriStornu.zbyva).toLocaleString('cs-CZ', { minimumFractionDigits: 2 }) %> <%= dobropisPriStornu.currency %>
+            </label>
+            <p style="font-size:11px;color:var(--text-muted);margin:0;line-height:1.5;">
+              Objednávka už má fakturu: storno ji samo nezruší. Dobropis ji opraví a po uložení se otevře s postupem vrácení peněz.
+              Jen část vrátíte dobropisem z <a href="/ucetnictvi/vydane-faktury/<%= invoice.id %>/dobropis?duvod=storno">detailu faktury</a>.
+            </p>
+          </div>
+          <% } %>
           <button type="submit" class="btn btn-primary">Uložit stav</button>
         </form>
+        <% if (locals.dobropisPriStornu && invoice) { %>
+        <script>
+        // Volba dobropisu jen u storna; s ní potvrzovací okno (public/js/potvrzeni.js).
+        {
+          const stav = document.getElementById('stavObjednavky');
+          const blok = document.getElementById('dobropisPriStornu');
+          const pole = document.getElementById('dobropisPriStornuPole');
+          const formular = document.getElementById('formStavObjednavky');
+          const prepni = () => {
+            const storno = stav.value === 'Stornována' && '<%= order.status %>' !== 'Stornována';
+            blok.style.display = storno ? '' : 'none';
+            // Skryté pole by se odeslalo i tak: jen povolené jde se stornem.
+            pole.disabled = !storno;
+            formular.setAttribute('data-potvrdit', storno && pole.checked
+              ? 'Stornovat objednávku a vystavit dobropis k faktuře <%= invoice.number %>? S odesláním e-mailu ho zákazník dostane hned.'
+              : '');
+          };
+          stav.addEventListener('change', prepni);
+          pole.addEventListener('change', prepni);
+          prepni();
+        }
+        </script>
+        <% } %>
       </div>
     </div>
 

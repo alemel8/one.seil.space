@@ -315,6 +315,9 @@ schovaná v jeho uzávěru, a nic neotevřelo; okno teď otevírá skript strán
 |---|---|
 | `GET /ucetnictvi/vydane-faktury` | Seznam vydaných faktur; stará záložka `?typ=zalohove` přesměruje (302) na Zálohové faktury i s ostatními parametry (*Vydané a zálohové faktury* níž) |
 | `GET /ucetnictvi/zalohove-faktury` | Seznam zálohových faktur, v menu Účetnictví → Faktury → Zálohové faktury; právo Vydaných faktur |
+| `GET /ucetnictvi/dobropisy` | Seznam dobropisů, v menu Účetnictví → Faktury → Dobropisy; právo Vydaných faktur (*Dobropisy* níž) |
+| `GET /ucetnictvi/vydane-faktury/:id/dobropis` | Formulář dobropisu k vydané faktuře: celá faktura, nebo vybrané položky a kusy |
+| `POST /ucetnictvi/vydane-faktury/:id/dobropis` | Vystavit dobropis a se zaškrtnutím ho poslat zákazníkovi; chyba → `?chyba=<kód>` (`CHYBY_DOBROPISU`) |
 | `GET /ucetnictvi/vydane-faktury/nova` | Formulář nové faktury |
 | `POST /ucetnictvi/vydane-faktury/vytvorit` | Vytvořit fakturu |
 | `POST /ucetnictvi/vydane-faktury/:id/smazat` | Smazat doklad bez překážky (*Smazání vydaného dokladu* níž) |
@@ -370,6 +373,45 @@ Dřív byly zálohové záložkou `?typ=zalohove`. Ta přesměruje 302 na novou 
 i se stránkou, filtrem a hledáním, jen bez `typ`. Ne 301: trvalé přesměrování si
 prohlížeč uloží a po návratu na starší verzi by vedlo na adresu, kterou ta nezná.
 Opakovaný nebo neznámý `typ` dál otevře Vydané.
+
+### Dobropisy
+
+Dobropis je opravný daňový doklad k vydané faktuře (`type = 'dobropis'`,
+migrace 100, `src/dobropisy.js`). Rozhodnutí majitele 17. 12. 2026: dobropis jen
+k vystavené faktuře; jedna řada `YY04NNNNN` (RR04 jako opravné doklady v POHODĚ)
+pro SEIL i e-shopy (`invoice_number_series.entity_type = 'dobropis'`, Nastavení
+firmy → Číselné řady); peníze za kartu se vrací ručně ve Stripe přes odkaz
+z detailu dobropisu, platba převodem nebo QR převodem z účtu firmy.
+
+- **Částky** jsou záporné (o kolik se faktura snižuje), položky odkazují na
+  položky faktury (`opravuje_item_id`). Dobropisy po částech nevrátí víc kusů,
+  než faktura měla, a poslední zbytek položky se počítá odečtem, ať součet
+  dobropisů vyjde na haléř. Faktura bez položek (import z POHODY) jde jen celá.
+- **Stav:** Nezaplacena = K vrácení, Zaplacena = Vráceno (s datem vrácení),
+  Storno = vystavený omylem, fakturu už nesnižuje. Po splatnosti dobropis nemá.
+- **Detail** bydlí na `/ucetnictvi/vydane-faktury/:id` jako zálohovka (vlastní
+  šablona `dobropis-detail.ejs`) s kartou Vrácení peněz: u karty postup a odkaz
+  na hledání platby ve Stripe podle čísla objednávky, u převodu postup bez čísla
+  účtu zákazníka. Úprava položek není: chybný dobropis se stornuje nebo smaže.
+- **Faktura** s dobropisem má kartu Dobropisy a nejde smazat (`PROC_NELZE_SMAZAT.dobropis`).
+  Storno faktury, která už odešla e-mailem nebo je v POHODĚ, okno změny stavu
+  jen varuje a nabídne dobropis (rozhodnutí majitele, storno zůstává možné).
+- **Storno objednávky** s fakturou nabídne zaškrtávátko „Vystavit dobropis“ na
+  celý zbytek faktury s potvrzovacím oknem. Dobropis odejde e-mailem se
+  zaškrtnutým odesláním a otevře se jeho detail. Objednávka bez faktury dobropis
+  nedostane. Opakované uložení storna nový dobropis nevystaví.
+- **PDF** je šablona faktury s nadpisem Opravný daňový doklad, opravovaným
+  dokladem, důvodem a datem uskutečnění opravy (`taxable_date`), bez platebních
+  instrukcí a QR.
+- **POHODA:** export vydaných faktur bere i dobropisy jako `issuedCorrectiveTax`
+  (vydaný opravný daňový doklad CZ) se zápornými položkami, `symPar` = VS
+  opravované faktury a datem opravy v `dateTax` i `dateApplicationVAT`. Před
+  ostrým použitím ověřit zkušebním importem.
+- **Přehledy tržeb** (Finanční přehled, domovská stránka, přehled CRM, ziskovost
+  a fakturace projektu, cash flow) počítají vydané faktury snížené o platné
+  dobropisy. Neuhrazeno u projektu jen z faktur.
+- **Párování s bankou a výplatami Stripe** zatím není (etapa 2): vrácení se
+  zapíše ručně stavem Vráceno.
 
 ### Vystavení faktury
 
