@@ -13,8 +13,11 @@
 //    objednávky, Zrušit označení jen se skladem, potvrzení a připomínka
 //    platby na své záložce, bez confirm(), bez dlouhé pomlčky a bez
 //    vnořených formulářů;
+//  - storno s vydanou fakturou: okno nabídne e-mail i dobropis (skryté pole
+//    zapne až skript), hláška o nevystaveném dobropisu nad záložkami;
 //  - v prohlížeči: změna stavu s rozepsaným nákupem dopravy („Ukládám…“,
-//    bez dotazu prohlížeče), záhlaví na tabletu, dlouhý e-mail na telefonu.
+//    bez dotazu prohlížeče), záhlaví na tabletu, dlouhý e-mail na telefonu,
+//    okno storna se dvěma zaškrtávátky a odeslaný (nebo odškrtnutý) dobropis.
 //
 // E-shopy se skladem jsou nastavené tak, aby je automat běžícího serveru
 // (tikExpedice) nikdy neposlal: dny '{}', zítřejší den ve 23:59, neaktivní.
@@ -146,6 +149,15 @@ describe('detail přijaté objednávky proti serveru', { skip: PRESKOCIT }, () =
     return id;
   }
 
+  /** Vydaná faktura k objednávce (storno pak nabídne dobropis na zbytek, src/dobropisy.js). */
+  async function vydana(o, stav) {
+    const id = crypto.randomUUID();
+    await sql`INSERT INTO accounting_invoices (id, type, number, order_id, shop_id, status, total_amount, currency)
+              VALUES (${id}, 'issued', ${`FDT${o.order_number}`}, ${o.id}, ${o.shop}, ${stav}, 321, 'CZK')`;
+    uklid.invoices.push(id);
+    return id;
+  }
+
   /** Objednávka ze schválené nabídky (poptávka a nabídka s shop_order_id). */
   async function nabidka(o) {
     const id = `tst-det-${r}-${o.order_number}`;
@@ -208,6 +220,13 @@ describe('detail přijaté objednávky proti serveru', { skip: PRESKOCIT }, () =
     f.bezZalohy = await objednavka('b', { payment_method: 'Bankovní převod' });
     f.bezEmailu = await objednavka('e', { payment_method: 'Dobírka', email: '' });
     f.storno = await objednavka('s');
+    // Storno s vydanou fakturou: okno nabídne i dobropis; bez e-mailu jen dobropis; stornovaná faktura nic.
+    f.sFakturou = await objednavka('sf', { status: 'Zaplaceno', paid_at: new Date('2026-12-16T09:00:00Z') });
+    await vydana(f.sFakturou, 'Zaplacena');
+    f.sFakturouBezEmailu = await objednavka('sfe', { payment_method: 'Dobírka', email: '' });
+    await vydana(f.sFakturouBezEmailu, 'Nezaplacena');
+    f.sFakturouStorno = await objednavka('sfs');
+    await vydana(f.sFakturouStorno, 'Storno');
 
     // Stornované: na platbu se nečeká, zaplacená zůstane zaplacená.
     f.stornoKarta = await objednavka('sk', { status: 'Stornována' });
@@ -395,6 +414,51 @@ describe('detail přijaté objednávky proti serveru', { skip: PRESKOCIT }, () =
     assert.equal(storno['data-potvrdit-volba'], undefined);
     assert.equal(volby(bez.html).find((x) => x.value === 'Vyřízena')['data-potvrdit'],
       'Vystaví se faktura. Objednávka nemá e-mail, zákazníkovi se nic nepošle. Faktura bude nezaplacená, zákazník platí při převzetí.');
+  });
+
+  test('storno s vydanou fakturou: okno nabídne e-mail i dobropis, skryté pole jen se skriptem, chyba dobropisu nad záložkami', async () => {
+    const cislo = `FDT${f.sFakturou.order_number}`;
+    const t = await html(u.A, f.sFakturou);
+    const v = vyber(t);
+    // Bez skriptu je pole vypnuté (formulář ho neodešle), skript hned za ním ho zapne.
+    const pole = /<input type="checkbox" name="dobropis" value="on" checked disabled hidden data-dobropis-pri-stornu\s+aria-label="([^"]*)">\s*<script>document\.currentScript\.previousElementSibling\.disabled = false;<\/script>/.exec(v.html);
+    assert.ok(pole, 'skryté pole dobropisu a skript, který ho zapne');
+    assert.equal(pole[1], `Vystavit dobropis k faktuře ${cislo} na 321,00 CZK`);
+    const storno = volby(v.html).find((x) => x.value === 'Stornována');
+    assert.equal(storno['data-potvrdit-volba'], 'send_email dobropis');
+    assert.equal(storno['data-potvrdit'], `Faktura ${cislo} zůstane, storno ji samo nezruší. Zaškrtnutý dobropis ji opraví`
+      + ' a po uložení se otevře s postupem vrácení peněz, s odesláním e-mailu ho zákazník dostane hned.'
+      + ' Jen část vrátíte dobropisem z detailu faktury.');
+    assert.equal(volby(v.html).find((x) => x.value === 'Vyřízena')['data-potvrdit-volba'], undefined, 'dobropis jen u storna');
+
+    // Bez e-mailu jen dobropis.
+    const bez = vyber(await html(u.A, f.sFakturouBezEmailu));
+    assert.ok(!bez.html.includes('name="send_email"'));
+    assert.ok(bez.html.includes('data-dobropis-pri-stornu'));
+    const stornoBez = volby(bez.html).find((x) => x.value === 'Stornována');
+    assert.equal(stornoBez['data-potvrdit-volba'], 'dobropis');
+    assert.ok(stornoBez['data-potvrdit'].startsWith('Objednávka nemá e-mail, zákazníkovi se nic nepošle. Faktura '));
+    assert.ok(!stornoBez['data-potvrdit'].includes('s odesláním e-mailu'));
+
+    // Stornovaná faktura a objednávka bez faktury: dobropis se nenabízí.
+    for (const o of [f.sFakturouStorno, f.karta]) {
+      const x = vyber(await html(u.A, o));
+      assert.ok(!x.html.includes('name="dobropis"'), o.order_number);
+      assert.equal(volby(x.html).find((y) => y.value === 'Stornována')['data-potvrdit-volba'], 'send_email', o.order_number);
+    }
+
+    // Chyba dobropisu po stornu: hláška nad pruhem s odkazem na detail faktury, neznámý kód nic.
+    const chyba = await html(u.A, f.sFakturou, '?tab=poznamka&dobropis=rada');
+    const [idFaktury] = (await sql`SELECT id FROM accounting_invoices WHERE order_id = ${f.sFakturou.id} AND type = 'issued'`).map((x) => x.id);
+    assert.ok(chyba.includes('<div class="hlaska hlaska-chyba" role="alert" data-chyba-dobropisu>'));
+    assert.ok(chyba.includes('Objednávka je stornovaná, ale dobropis se nevystavil: Řada dobropisů není aktivní.'));
+    const odkaz = await verejna(sql, `/ucetnictvi/vydane-faktury/${idFaktury}/dobropis?duvod=storno`);
+    assert.notEqual(odkaz, `/ucetnictvi/vydane-faktury/${idFaktury}/dobropis?duvod=storno`, 'odkaz s veřejným ID');
+    assert.ok(chyba.includes(`<a href="${odkaz.replaceAll('&', '&amp;')}">detailu faktury</a>`), odkaz);
+    assert.ok(chyba.indexOf('data-chyba-dobropisu') < chyba.indexOf('aria-label="Sekce objednávky"'), 'nad pruhem záložek');
+    for (const kod of ['neznamy', 'constructor', '__proto__', '<b>']) {
+      assert.ok(!(await html(u.A, f.sFakturou, `?dobropis=${encodeURIComponent(kod)}`)).includes('data-chyba-dobropisu'), kod);
+    }
   });
 
   test('karta bez potvrzené platby po nejistém výsledku: ikona šedá, okno Vyřízena radí podat balík ikonou až po vyřízení', async () => {
@@ -767,6 +831,106 @@ describe('detail přijaté objednávky proti serveru', { skip: PRESKOCIT }, () =
       });
       assert.ok(email.pravy <= email.karta, `e-mail končí v kartě: ${JSON.stringify(email)}`);
       assert.ok(email.radku > 1, 'e-mail se zalomil');
+      assert.deepEqual(chyby, []);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  test('v prohlížeči: okno storna s e-mailem i dobropisem, odškrtnutý dobropis se neodešle', async () => {
+    const browser = await puppeteer.launch({ headless: true });
+    try {
+      const page = await browser.newPage();
+      const chyby = [];
+      const odeslano = [];
+      page.on('pageerror', (e) => chyby.push(e.message));
+      page.on('dialog', async (d) => { chyby.push(`dotaz prohlížeče: ${d.type()}`); await d.dismiss(); });
+      await page.setViewport({ width: 1366, height: 900 });
+      await page.setCookie({ name: 'sessionId', value: u.A.cookie.slice('sessionId='.length), domain: new URL(BASE).hostname, path: '/' });
+      // Odeslání změny stavu zachytit a odpovědět místo serveru: dobropis ani storno nevznikne.
+      await page.setRequestInterception(true);
+      page.on('request', async (req) => {
+        if (req.method() === 'POST' && new URL(req.url()).pathname.endsWith('/stav')) {
+          odeslano.push(new URLSearchParams(req.postData() ?? await req.fetchPostData() ?? ''));
+          req.respond({ status: 200, contentType: 'text/html; charset=utf-8', body: '<!DOCTYPE html><title>ok</title><p>zachyceno</p>' });
+        } else req.continue();
+      });
+      const zvol = async (text) => {
+        await page.click('form.obj-stav .vyber');
+        await page.waitForSelector('.vyber-panel:not([hidden])');
+        await page.evaluate((t) => [...document.querySelectorAll('.vyber-panel .vyber-volba')].find((x) => x.textContent.trim() === t).click(), text);
+        await page.waitForFunction(() => document.querySelector('dialog.potvrzeni')?.open);
+      };
+      const okno = () => page.evaluate(() => {
+        const o = document.querySelector('dialog.potvrzeni');
+        return {
+          popis: o.getAttribute('aria-describedby'),
+          volby: [...o.querySelectorAll('label.potvrzeni-volba')].filter((l) => !l.hidden)
+            .map((l) => [l.querySelector('span').id, l.querySelector('span').textContent, l.querySelector('input').checked]),
+          poradi: [...o.querySelectorAll('label.potvrzeni-volba, .potvrzeni-tlacitka')].map((x) => x.className),
+        };
+      });
+      const adresa = `${BASE}${await detail(f.sFakturou)}`;
+      const cislo = `FDT${f.sFakturou.order_number}`;
+      const obeVolby = [
+        ['potvrzeniVolba', 'Poslat zákazníkovi e-mail o stornu', true],
+        ['potvrzeniVolba2', `Vystavit dobropis k faktuře ${cislo} na 321,00 CZK`, true],
+      ];
+
+      await page.goto(adresa, { waitUntil: 'networkidle0' });
+      assert.equal(await page.evaluate(() => document.querySelector('[data-dobropis-pri-stornu]').disabled), false, 'skript pole zapnul');
+      await zvol('Stornována');
+      assert.deepEqual(await okno(), {
+        popis: 'potvrzeniText potvrzeniVolba potvrzeniVolba2', volby: obeVolby,
+        poradi: ['potvrzeni-volba', 'potvrzeni-volba', 'potvrzeni-tlacitka'],
+      });
+      // Zpět: nic se neodešle, výběr se vrátí. Okno jiné volby už dobropis nemá.
+      await page.click('dialog.potvrzeni .potvrzeni-tlacitka .btn:first-child');
+      await page.waitForFunction(() => !document.querySelector('dialog.potvrzeni').open);
+      assert.equal(await page.evaluate(() => document.querySelector('form.obj-stav select').value), 'Zaplaceno');
+      await zvol('Přijata');
+      assert.deepEqual((await okno()).volby, [], 'Přijata bez zaškrtávátek');
+      assert.equal((await okno()).popis, 'potvrzeniText');
+      await page.click('dialog.potvrzeni .potvrzeni-tlacitka .btn:first-child');
+      await page.waitForFunction(() => !document.querySelector('dialog.potvrzeni').open);
+      // Znovu storno: zase přesně dvě volby (žádná zdvojená), odškrtnout dobropis a potvrdit.
+      await zvol('Stornována');
+      assert.deepEqual((await okno()).volby, obeVolby);
+      await page.click('#potvrzeniVolba2');
+      assert.deepEqual((await okno()).volby[1], [...obeVolby[1].slice(0, 2), false]);
+      let odchod = page.waitForNavigation({ waitUntil: 'load' });
+      await page.click('dialog.potvrzeni .potvrzeni-tlacitka .btn:last-child');
+      await odchod;
+      assert.equal(odeslano.length, 1);
+      assert.equal(odeslano[0].get('status'), 'Stornována');
+      assert.equal(odeslano[0].get('send_email'), 'on');
+      assert.equal(odeslano[0].has('dobropis'), false, 'odškrtnutý dobropis se neodešle');
+
+      // Výchozí stav: e-mail i dobropis zaškrtnuté a odeslané.
+      await page.goto(adresa, { waitUntil: 'networkidle0' });
+      await zvol('Stornována');
+      assert.deepEqual((await okno()).volby, obeVolby);
+      odchod = page.waitForNavigation({ waitUntil: 'load' });
+      await page.click('dialog.potvrzeni .potvrzeni-tlacitka .btn:last-child');
+      await odchod;
+      assert.equal(odeslano.length, 2);
+      assert.equal(odeslano[1].get('status'), 'Stornována');
+      assert.equal(odeslano[1].get('send_email'), 'on');
+      assert.equal(odeslano[1].get('dobropis'), 'on');
+
+      // Bez e-mailu: v okně jen dobropis jako první volba.
+      await page.goto(`${BASE}${await detail(f.sFakturouBezEmailu)}`, { waitUntil: 'networkidle0' });
+      await zvol('Stornována');
+      assert.deepEqual(await okno(), {
+        popis: 'potvrzeniText potvrzeniVolba',
+        volby: [['potvrzeniVolba', `Vystavit dobropis k faktuře FDT${f.sFakturouBezEmailu.order_number} na 321,00 CZK`, true]],
+        poradi: ['potvrzeni-volba', 'potvrzeni-tlacitka'],
+      });
+      await page.click('dialog.potvrzeni .potvrzeni-tlacitka .btn:first-child');
+
+      // Zachycené odeslání nic nezměnilo.
+      assert.equal((await sql`SELECT status FROM shop_orders WHERE id = ${f.sFakturou.id}`)[0].status, 'Zaplaceno');
+      assert.equal((await sql`SELECT COUNT(*)::int AS n FROM accounting_invoices WHERE order_id = ${f.sFakturou.id}`)[0].n, 1);
       assert.deepEqual(chyby, []);
     } finally {
       await browser.close();

@@ -1,6 +1,6 @@
 import { getDb, generateId } from '../db.js';
 import { renderInvoicePdf } from '../pdf.js';
-import { sendInvoiceEmail, sendReminderEmail, sendSouhrnnaUpominka, predmetFaktury } from '../email.js';
+import { sendInvoiceEmail, sendReminderEmail, sendSouhrnnaUpominka, predmetFaktury, sendDobropisEmail } from '../email.js';
 import { brandForShopId } from '../brand.js';
 import { buildPohodaXml } from '../pohoda.js';
 import { historiePredkontaci, najdiVzor } from '../pohoda-vzor.js';
@@ -33,6 +33,10 @@ import { dokladFaktury, dokladyPoplatku } from '../interni-doklady.js';
 import { balikPoPripojeniPohybu } from '../balik-po-zaplaceni.js';
 import { potvrzeniPoPripojeniPohybu } from '../potvrzeni-platby.js';
 import {
+  ChybaDobropisu, CHYBY_DOBROPISU, DUVODY_OPRAVY, dobropisyFaktury, polozkyKOprave, popisDuvodu, vyberZFormulare,
+  vystavDobropis, zbyvaZFaktury, zpusobVraceni,
+} from '../dobropisy.js';
+import {
   PREKAZKY_FAKTURY_K_NAKUPU, smiNakup, penize, nakupyKFakture, nakupyKPrirazeni, polozkyNakupu, srovnaniNakupuAFaktur,
   priradFakturuKNakupum, odeberFakturuZNakupu,
 } from '../nakupni-doklady.js';
@@ -42,15 +46,21 @@ const projectRoot = path.resolve(__dirname, '../..');
 const PDFS_DIR   = path.join(projectRoot, 'data/pdfs');
 
 const STATUSES_ISSUED   = ['Nezaplacena', 'Zaplacena', 'Po splatnosti', 'Storno'];
+// Dobropis po splatnosti nebývá (peníze vrací firma): stav a jeho popisek.
+const STAVY_DOBROPISU   = [['Nezaplacena', 'K vrácení'], ['Zaplacena', 'Vráceno'], ['Storno', 'Storno']];
 const STATUSES_RECEIVED = ['Nezaplacena', 'Zaplacena', 'Po splatnosti', 'Storno'];
 
 // Záložky Vydané | Zálohové nad seznamem vydaných dokladů: [klíč, popisek, adresa].
 // Zálohové jsou řádky s type = 'proforma' a v menu mají vlastní položku
 // (src/access.js), proto i vlastní adresu. Dřívější ?typ=zalohove přesměruje.
+// Dobropisy (type = 'dobropis', migrace 100) mají v menu odkaz s vlastní adresou.
 const DRUHY_VYDANYCH = [
   ['vydane', 'Vydané', '/ucetnictvi/vydane-faktury'],
   ['zalohove', 'Zálohové', '/ucetnictvi/zalohove-faktury'],
+  ['dobropisy', 'Dobropisy', '/ucetnictvi/dobropisy'],
 ];
+/** Typ řádku accounting_invoices podle klíče z DRUHY_VYDANYCH. */
+const TYP_DRUHU = { vydane: 'issued', zalohove: 'proforma', dobropisy: 'dobropis' };
 // Záložky upomínek (?status=): klíč je hodnota sloupce status, Vše je bez podmínky.
 // Záložky importu z Disku: co ještě ve faktuřách není a co už je.
 const ZALOZKY_GDRIVE = [['nenahrane', 'Nenahrané'], ['nahrane', 'Nahrané']];
@@ -67,7 +77,7 @@ function adresaDruhu(klic) {
  * (odkazy v e-mailech, bance, CRM a projektech), v menu má ale svítit jeho seznam.
  */
 export function seznamVydanehoDokladu(invoice) {
-  return adresaDruhu(invoice?.type === 'proforma' ? 'zalohove' : 'vydane');
+  return adresaDruhu(invoice?.type === 'proforma' ? 'zalohove' : invoice?.type === 'dobropis' ? 'dobropisy' : 'vydane');
 }
 
 // Nárok na odpočet DPH: checkbox chodí z prohlížeče jen zaškrtnutý.
@@ -330,6 +340,102 @@ export async function odeslatFakturu(sql, invoice, email, { userId = null, log }
                                  status: 'chyba', error: err.message, userId });
     return { ok: false, error: err.message };
   }
+}
+
+// ── Dobropisy (opravné daňové doklady, src/dobropisy.js) ─────
+
+/**
+ * Adresa pro dobropis: jako u faktury (resolveClientEmail), u dokladu
+ * e-shopu jinak e-mail z objednávky. Faktura z e-shopu adresu neukládá,
+ * zákazníkovi ji posílá vyřízení na e-mail objednávky.
+ */
+async function emailDobropisu(sql, doklad) {
+  const email = await resolveClientEmail(sql, doklad);
+  if (email || !doklad.order_id) return email;
+  const [o] = await sql`SELECT email FROM shop_orders WHERE id = ${doklad.order_id}`;
+  return String(o?.email ?? '').trim();
+}
+
+/** Opravovaná faktura, objednávka a způsob vrácení peněz k dobropisu. */
+async function podkladyDobropisu(sql, dobropis) {
+  const [faktura] = await sql`
+    SELECT id, number, status, type, total_amount, currency, issue_date, taxable_date, order_id
+      FROM accounting_invoices WHERE id = ${dobropis.opravuje_invoice_id}`;
+  const [order] = dobropis.order_id
+    ? await sql`SELECT id, order_number, payment_method, status FROM shop_orders WHERE id = ${dobropis.order_id} LIMIT 1`
+    : [];
+  const vraceni = zpusobVraceni(order?.payment_method, { vraceno: dobropis.status === 'Zaplacena' });
+  return { faktura: faktura || null, order: order || null, vraceni };
+}
+
+/**
+ * PDF dobropisu a podklady k němu. Sdílí ho tlačítko PDF na detailu
+ * i e-mail, ať zákazník dostane přesně to, co vidí obsluha.
+ */
+export async function pdfDobropisu(sql, dobropis, items = null) {
+  const polozky = items ?? await sql`SELECT * FROM accounting_invoice_items WHERE invoice_id = ${dobropis.id} ORDER BY id`;
+  const { faktura, order, vraceni } = await podkladyDobropisu(sql, dobropis);
+  const issuer = await getIssuer(sql);
+  const brand = await brandForShopId(dobropis.shop_id);
+  const pdfBuffer = await renderInvoicePdf({
+    invoice: { ...dobropis, order_number: order?.order_number }, items: polozky, issuer,
+    vatSummary: calcVatSummary(polozky), brand,
+    dobropis: {
+      fakturaCislo: faktura?.number ?? '',
+      fakturaDuzp: faktura ? (faktura.taxable_date || faktura.issue_date) : null,
+      duvod: popisDuvodu(dobropis.duvod_opravy),
+      vraceni: dobropis.status === 'Storno' ? '' : vraceni.pdf,
+    },
+  });
+  return { pdfBuffer, faktura, order, vraceni, issuer, brand };
+}
+
+/**
+ * Pošle dobropis zákazníkovi s PDF v příloze a zapíše pokus do
+ * invoice_emails (kind 'faktura': e-mail s dokladem). Chybu nevyhazuje,
+ * vrací { ok, error } jako odeslatFakturu().
+ */
+export async function odeslatDobropis(sql, dobropis, email, { userId = null, log } = {}) {
+  let subject = `Opravný daňový doklad ${dobropis.number}`;
+  try {
+    const { pdfBuffer, faktura, vraceni, issuer, brand } = await pdfDobropisu(sql, dobropis);
+    ({ subject } = await sendDobropisEmail({
+      dobropis, faktura, issuer, brand, email, pdfBuffer, vraceni, duvod: popisDuvodu(dobropis.duvod_opravy),
+    }));
+    const pdfPath = await storeInvoicePdf(dobropis, pdfBuffer, log);
+    await sql`
+      UPDATE accounting_invoices
+         SET client_email = ${email}, pdf_path = COALESCE(${pdfPath}, pdf_path), modified_at = NOW()
+       WHERE id = ${dobropis.id}`;
+    await logInvoiceEmail(sql, { invoiceId: dobropis.id, kind: 'faktura', email, subject, status: 'odeslano', userId });
+    return { ok: true };
+  } catch (err) {
+    log?.error({ err }, 'Chyba odeslání dobropisu e-mailem');
+    await logInvoiceEmail(sql, { invoiceId: dobropis.id, kind: 'faktura', email, subject,
+                                 status: 'chyba', error: err.message, userId });
+    return { ok: false, error: err.message };
+  }
+}
+
+/**
+ * Dobropis k vydané faktuře a hned e-mailem zákazníkovi (když je adresa).
+ * Sdílí ho formulář dobropisu i storno objednávky (src/routes/toneracek.js).
+ * Chyba vystavení letí jako ChybaDobropisu, chyba e-mailu jen ve výsledku.
+ */
+export async function vystavAOdesliDobropis(sql, { invoiceId, vyber = null, duvod, poznamka = '', datumOpravy = null,
+  email = null, uzivatelId = null, log } = {}) {
+  const dobropis = await vystavDobropis(sql, { invoiceId, vyber, duvod, poznamka, datumOpravy, uzivatelId });
+  const adresa = email === null ? await emailDobropisu(sql, dobropis) : String(email).trim();
+  const odeslani = adresa ? await odeslatDobropis(sql, dobropis, adresa, { userId: uzivatelId, log }) : null;
+  return { dobropis, odeslani };
+}
+
+/** Zbývá z faktury opravit? Pro tlačítko na detailu faktury a storno objednávky. */
+export async function dobropisovatelnaFaktura(sql, invoice) {
+  if (!invoice || invoice.type !== 'issued' || invoice.status === 'Storno' || !(Number(invoice.total_amount) > 0)) return null;
+  const dobropisy = await dobropisyFaktury(sql, invoice.id);
+  const zbyva = zbyvaZFaktury(invoice, dobropisy);
+  return { dobropisy, zbyva };
 }
 
 // ── Odeslání upomínky ────────────────────────────────────────
@@ -696,6 +802,7 @@ const PROC_NELZE_SMAZAT = {
   banka:      'Doklad je spárovaný s platbou v bance. Nejdřív platbu odpárujte.',
   podklad:    'Doklad je navázaný na vydanou objednávku.',
   zalohova:   'Ze zálohové faktury už vznikla vydaná faktura.',
+  dobropis:   'K faktuře je vystavený dobropis. Nejdřív smažte dobropis.',
 };
 
 /**
@@ -710,11 +817,13 @@ async function prekazkaSmazani(sql, invoice) {
     SELECT
       EXISTS (SELECT 1 FROM accounting_bank_transactions WHERE matched_invoice_id = ${invoice.id}) AS banka,
       EXISTS (SELECT 1 FROM hr_work_reports WHERE invoice_id = ${invoice.id}) AS podklad,
-      EXISTS (SELECT 1 FROM accounting_invoices WHERE proforma_invoice_id = ${invoice.id}) AS zalohova
+      EXISTS (SELECT 1 FROM accounting_invoices WHERE proforma_invoice_id = ${invoice.id}) AS zalohova,
+      EXISTS (SELECT 1 FROM accounting_invoices WHERE opravuje_invoice_id = ${invoice.id}) AS dobropis
   `;
   if (vazby.banka || invoice.bank_transaction_id) return 'banka';
   if (vazby.podklad) return 'podklad';
   if (vazby.zalohova) return 'zalohova';
+  if (vazby.dobropis) return 'dobropis';
   return null;
 }
 
@@ -727,7 +836,7 @@ async function prekazkaSmazani(sql, invoice) {
 async function smazVydanyDoklad(sql, id, request) {
   const vysledek = await sql.begin(async tx => {
     const [invoice] = await tx`
-      SELECT * FROM accounting_invoices WHERE id = ${id} AND type IN ('issued', 'proforma') FOR UPDATE
+      SELECT * FROM accounting_invoices WHERE id = ${id} AND type IN ('issued', 'proforma', 'dobropis') FOR UPDATE
     `;
     if (!invoice) return null;
     const prekazka = await prekazkaSmazani(tx, invoice);
@@ -914,12 +1023,15 @@ export default async function invoicesRoutes(fastify) {
     const filtr        = filtrDokladu(request.query);
     const statusFilter = parametr(request.query.status);
     const zalohove = typ === 'zalohove';
+    // Formulář Nová faktura a duplikace jen na Vydaných: zálohovka vzniká
+    // z objednávky, dobropis z detailu faktury (src/dobropisy.js).
+    const vydane = typ === 'vydane';
 
     // Filtr platí pro obě záložky: odznak řekne, kolik shod je na té druhé,
     // a přechod na ni ho drží (hledání v liště vede i na zálohové faktury).
     // Omezený na e-shopy jen doklady svých e-shopů (src/rozsah-eshopu.js).
     const vidi = vRozsahu(sql, request.user, sql`shop_id`);
-    const conditions = [sql`type IN ('issued', 'proforma')`, vidi, ...podminkyFiltru(sql, filtr, {
+    const conditions = [sql`type IN ('issued', 'proforma', 'dobropis')`, vidi, ...podminkyFiltru(sql, filtr, {
       datum: 'issue_date', dodavatel: 'client_name', hledat: ['number', 'client_name', 'client_ico', 'notes'],
     })];
     if (statusFilter) conditions.push(sql`status = ${statusFilter}`);
@@ -927,21 +1039,23 @@ export default async function invoicesRoutes(fastify) {
 
     const [pocty] = await sql`
       SELECT COUNT(*) FILTER (WHERE type = 'issued')::int AS vydane,
-             COUNT(*) FILTER (WHERE type = 'proforma')::int AS zalohove
+             COUNT(*) FILTER (WHERE type = 'proforma')::int AS zalohove,
+             COUNT(*) FILTER (WHERE type = 'dobropis')::int AS dobropisy
       FROM accounting_invoices ${where}
     `;
     const strany = strankovani({
       cesta, query: request.query, celkem: pocty[typ], zachovat: [...filtr.zachovat, 'status'],
     });
     const invoices = await sql`
-      SELECT * FROM accounting_invoices ${where} AND type = ${zalohove ? 'proforma' : 'issued'}
+      SELECT *, (SELECT o.number FROM accounting_invoices o WHERE o.id = accounting_invoices.opravuje_invoice_id) AS opravuje_number
+      FROM accounting_invoices ${where} AND type = ${TYP_DRUHU[typ]}
       ORDER BY issue_date DESC, created_at DESC, id DESC
       LIMIT ${strany.naStranku} OFFSET ${strany.offset}
     `;
     // Modal Nová faktura zakládá jen vydanou fakturu, na záložce Zálohové není.
     // Řady SEIL první: podle pořadí se volí výchozí řada i shoda čísla duplikátu.
     // Omezený na e-shopy jen řady svých e-shopů: faktura bez e-shopu by mu zmizela.
-    const series = zalohove ? [] : (await sql`
+    const series = !vydane ? [] : (await sql`
       SELECT * FROM invoice_number_series
       WHERE active = TRUE AND entity_type = 'faktura' AND ${vidi}
       ORDER BY shop_id NULLS FIRST, name, id
@@ -950,7 +1064,7 @@ export default async function invoicesRoutes(fastify) {
     // Odkaz Duplikovat z detailu faktury: formulář se předvyplní, nic se nezaloží
     // a žádné číslo se nespotřebuje, dokud člověk neuloží.
     let predloha = null;
-    if (!zalohove && parametr(request.query.duplikovat)) {
+    if (vydane && parametr(request.query.duplikovat)) {
       const [zdroj] = await sql`
         SELECT * FROM accounting_invoices WHERE id = ${parametr(request.query.duplikovat)} AND type = 'issued' AND ${vidi}
       `;
@@ -972,7 +1086,7 @@ export default async function invoicesRoutes(fastify) {
     };
 
     return reply.view('pages/invoices/issued.ejs', {
-      pageTitle: zalohove ? 'Zálohové faktury' : 'Vydané faktury', currentPath: cesta,
+      pageTitle: zalohove ? 'Zálohové faktury' : typ === 'dobropisy' ? 'Dobropisy' : 'Vydané faktury', currentPath: cesta,
       user: request.user, invoices, total: pocty[typ], strany, typ, adresaZalozky,
       zalozky: DRUHY_VYDANYCH.map(([klic, popisek]) => ({ klic, popisek, pocet: pocty[klic].toLocaleString('cs-CZ') })),
       filtr, statusFilter, STATUSES_ISSUED, series, vychoziRada, predloha, dnes: prazskeDatum(new Date()),
@@ -982,7 +1096,7 @@ export default async function invoicesRoutes(fastify) {
         GROUP BY client_name ORDER BY MAX(issue_date) DESC LIMIT 500
       `).map(r => r.client_name),
       bezRadyLze: !jeOmezeny(request.user),
-      formError: zalohove ? '' : FORM_ERRORS[request.query.formError] || '',
+      formError: !vydane ? '' : FORM_ERRORS[request.query.formError] || '',
     }, { layout: 'layouts/base.ejs' });
   }
 
@@ -1003,10 +1117,12 @@ export default async function invoicesRoutes(fastify) {
   });
 
   fastify.get('/ucetnictvi/zalohove-faktury', (request, reply) => seznamVydanych(request, reply, 'zalohove'));
+  fastify.get('/ucetnictvi/dobropisy', (request, reply) => seznamVydanych(request, reply, 'dobropisy'));
 
   fastify.get('/ucetnictvi/vydane-faktury/:id', async (request, reply) => {
-    const [invoice] = await sql`SELECT * FROM accounting_invoices WHERE id = ${request.params.id} AND type IN ('issued', 'proforma')`;
+    const [invoice] = await sql`SELECT * FROM accounting_invoices WHERE id = ${request.params.id} AND type IN ('issued', 'proforma', 'dobropis')`;
     if (!invoice) return reply.code(404).send('Faktura nenalezena');
+    if (invoice.type === 'dobropis') return detailDobropisu(request, reply, invoice);
     const items = await sql`SELECT * FROM accounting_invoice_items WHERE invoice_id = ${invoice.id} ORDER BY id`;
     const vatSummary = calcVatSummary(items);
     const [order] = invoice.order_id
@@ -1055,6 +1171,13 @@ export default async function invoicesRoutes(fastify) {
         FROM hr_work_reports w LEFT JOIN users u ON u.id = w.user_id
        WHERE w.invoice_id = ${invoice.id}
        ORDER BY w.report_date, w.id` : [];
+    // Dobropisy k faktuře (src/dobropisy.js): karta a tlačítko Vystavit
+    // dobropis, dokud z faktury něco zbývá. Storno odeslané nebo exportované
+    // faktury okno změny stavu jen varuje a nabídne dobropis.
+    const oprava = await dobropisovatelnaFaktura(sql, invoice);
+    const dobropisy = oprava ? oprava.dobropisy : invoice.type === 'issued' ? await dobropisyFaktury(sql, invoice.id) : [];
+    const [odeslana] = invoice.type === 'issued'
+      ? await sql`SELECT 1 FROM invoice_emails WHERE invoice_id = ${invoice.id} AND status = 'odeslano' LIMIT 1` : [];
     return reply.view('pages/invoices/issued-detail.ejs', {
       pageTitle: `${invoice.type === 'proforma' ? 'Zálohová faktura' : 'Faktura'} ${invoice.number}`, currentPath: seznamVydanehoDokladu(invoice),
       user: request.user, invoice, items, vatSummary, STATUSES_ISSUED, order,
@@ -1067,9 +1190,95 @@ export default async function invoicesRoutes(fastify) {
       // Předvyplněný den úhrady ve změně stavu: už zapsaný, jinak pražský dnešek
       vychoziDenUhrady: denUhradyZFormulare(invoice.paid_date),
       fakturaPoZaplaceni: Boolean(poZaplaceni), retez, objednavkyPrace, PODKLAD_STAVY,
+      dobropisy, zbyvaKOprave: oprava?.zbyva ?? 0, popisDuvodu, STAVY_DOBROPISU,
+      stornoJenVarovat: invoice.type === 'issued' && Boolean(odeslana || invoice.pohoda_v_evidenci || invoice.pohoda_exported_at),
       // Data dokladu stejně jako v PDF – nezávisle na časovém pásmu procesu
       ceskeDatum,
     }, { layout: 'layouts/base.ejs' });
+  });
+
+  // ── Dobropisy (opravné daňové doklady, src/dobropisy.js) ──
+  //
+  // Detail dobropisu bydlí na adrese vydaných faktur jako zálohovka: odkazy,
+  // veřejné adresy i rozsah e-shopů (src/rozsah-eshopu.js) platí beze změny.
+
+  async function detailDobropisu(request, reply, dobropis) {
+    const items = await sql`SELECT * FROM accounting_invoice_items WHERE invoice_id = ${dobropis.id} ORDER BY id`;
+    const { faktura, order, vraceni } = await podkladyDobropisu(sql, dobropis);
+    const emailLog = await sql`
+      SELECT * FROM invoice_emails WHERE invoice_id = ${dobropis.id} ORDER BY sent_at DESC, id DESC LIMIT 10`;
+    const [{ n: emailCelkem }] = await sql`SELECT COUNT(*)::int AS n FROM invoice_emails WHERE invoice_id = ${dobropis.id}`;
+    const [bankTx] = dobropis.bank_transaction_id
+      ? await sql`SELECT * FROM accounting_bank_transactions WHERE id = ${dobropis.bank_transaction_id}`
+      : [null];
+    // Kartu vrací obsluha ručně ve Stripe (rozhodnutí majitele 17. 12. 2026):
+    // hledání podle čísla objednávky, které nese platba v metadatech.
+    const stripeOdkaz = vraceni.kod === 'karta' && order?.order_number
+      ? `https://dashboard.stripe.com/search?query=${encodeURIComponent(order.order_number)}`
+      : null;
+    const [shop] = dobropis.shop_id ? await sql`SELECT name FROM shops WHERE id = ${dobropis.shop_id}` : [];
+    return reply.view('pages/invoices/dobropis-detail.ejs', {
+      pageTitle: `Dobropis ${dobropis.number}`, currentPath: seznamVydanehoDokladu(dobropis),
+      user: request.user, dobropis, items, vatSummary: calcVatSummary(items), faktura, order, vraceni, stripeOdkaz,
+      eshop: shop?.name ?? null, duvod: popisDuvodu(dobropis.duvod_opravy), STAVY_DOBROPISU,
+      emailLog, emailCelkem, bankTx, likvidaceBankou: request.user.can('ucetnictvi.banka'),
+      emailSent: request.query.emailSent === '1', emailError: request.query.emailError === '1',
+      vystaven: request.query.vystaven === '1',
+      suggestedEmail: await emailDobropisu(sql, dobropis),
+      nelzeSmazat: PROC_NELZE_SMAZAT[await prekazkaSmazani(sql, dobropis)] || null,
+      chybaSmazani: PROC_NELZE_SMAZAT[request.query.smazatError] || null,
+      vychoziDenUhrady: denUhradyZFormulare(dobropis.paid_date),
+      ceskeDatum,
+    }, { layout: 'layouts/base.ejs' });
+  }
+
+  // Formulář dobropisu k vydané faktuře: celá faktura, nebo vybrané položky
+  // a kusy. Chyba se vrací kódem (?chyba=), text z CHYBY_DOBROPISU.
+  fastify.get('/ucetnictvi/vydane-faktury/:id/dobropis', async (request, reply) => {
+    const [faktura] = await sql`SELECT * FROM accounting_invoices WHERE id = ${request.params.id} AND type = 'issued'`;
+    if (!faktura) return reply.code(404).send('Faktura nenalezena');
+    const oprava = await dobropisovatelnaFaktura(sql, faktura);
+    const polozky = await polozkyKOprave(sql, faktura.id);
+    const [order] = faktura.order_id
+      ? await sql`SELECT id, order_number, payment_method, status FROM shop_orders WHERE id = ${faktura.order_id}` : [];
+    const duvod = DUVODY_OPRAVY[parametr(request.query.duvod)] ? parametr(request.query.duvod)
+      : order?.status === 'Stornována' ? 'storno' : '';
+    return reply.view('pages/invoices/dobropis-novy.ejs', {
+      pageTitle: `Dobropis k faktuře ${faktura.number}`, currentPath: seznamVydanehoDokladu(faktura),
+      user: request.user, faktura, polozky, order: order || null,
+      dobropisy: oprava?.dobropisy ?? await dobropisyFaktury(sql, faktura.id), zbyva: oprava?.zbyva ?? 0,
+      vraceni: zpusobVraceni(order?.payment_method), DUVODY_OPRAVY, duvod, popisDuvodu,
+      chyba: CHYBY_DOBROPISU[parametr(request.query.chyba)] || '',
+      suggestedEmail: await emailDobropisu(sql, faktura),
+      dnes: prazskeDatum(new Date()), ceskeDatum,
+    }, { layout: 'layouts/base.ejs' });
+  });
+
+  fastify.post('/ucetnictvi/vydane-faktury/:id/dobropis', async (request, reply) => {
+    const b = request.body || {};
+    const [faktura] = await sql`SELECT id FROM accounting_invoices WHERE id = ${request.params.id} AND type = 'issued'`;
+    if (!faktura) return reply.code(404).send('Faktura nenalezena');
+    const zpet = (kod) => {
+      const q = new URLSearchParams({ chyba: kod });
+      if (DUVODY_OPRAVY[parametr(b.duvod)]) q.set('duvod', parametr(b.duvod));
+      return reply.redirect(`/ucetnictvi/vydane-faktury/${faktura.id}/dobropis?${q}`);
+    };
+    const vyber = parametr(b.rozsah) === 'polozky' ? vyberZFormulare(b) : null;
+    if (vyber && !vyber.length) return zpet('polozky');
+    const odeslat = ['on', '1', 'true'].includes(String(b.odeslat ?? ''));
+    try {
+      const { dobropis, odeslani } = await vystavAOdesliDobropis(sql, {
+        invoiceId: faktura.id, vyber, duvod: parametr(b.duvod), poznamka: b.poznamka, datumOpravy: parametr(b.datum_opravy) || null,
+        email: odeslat ? String(b.email ?? '').trim() : '', uzivatelId: request.user?.id ?? null, log: request.log,
+      });
+      request.log.info({ id: dobropis.id, number: dobropis.number, fakturaId: faktura.id, userId: request.user?.id }, 'Vystaven dobropis');
+      const q = new URLSearchParams({ vystaven: '1' });
+      if (odeslani) q.set(odeslani.ok ? 'emailSent' : 'emailError', '1');
+      return reply.redirect(`/ucetnictvi/vydane-faktury/${dobropis.id}?${q}`);
+    } catch (err) {
+      if (err instanceof ChybaDobropisu) return zpet(err.kod);
+      throw err;
+    }
   });
 
   // Vytvořit vydanou fakturu manuálně
@@ -1306,6 +1515,9 @@ export default async function invoicesRoutes(fastify) {
   fastify.post('/ucetnictvi/vydane-faktury/:id/stav', async (request, reply) => {
     const { status, paid_date } = request.body || {};
     if (!STATUSES_ISSUED.includes(status)) return reply.code(400).send('Neplatný stav');
+    // Dobropis má jen K vrácení, Vráceno a Storno (STAVY_DOBROPISU).
+    const [druh] = await sql`SELECT type FROM accounting_invoices WHERE id = ${request.params.id}`;
+    if (druh?.type === 'dobropis' && !STAVY_DOBROPISU.some(([k]) => k === status)) return reply.code(400).send('Neplatný stav');
     const updates = [sql`status = ${status}`, sql`modified_at = NOW()`];
     // Den úhrady je den, kdy peníze přišly, ne den kliknutí – viz
     // denUhradyZFormulare(). Bez data z formuláře pražský dnešek, ne
@@ -1315,7 +1527,7 @@ export default async function invoicesRoutes(fastify) {
     }
     const [zmenena] = await sql`
       UPDATE accounting_invoices SET ${updates.reduce((a, b) => sql`${a}, ${b}`)}
-       WHERE id = ${request.params.id} AND type IN ('issued', 'proforma')
+       WHERE id = ${request.params.id} AND type IN ('issued', 'proforma', 'dobropis')
       RETURNING type, order_id`;
     if (!zmenena) return reply.code(404).send('Faktura nenalezena');
     // Zálohovka objednávky z nabídky: zaplacená hned dostane konečnou fakturu
@@ -1329,8 +1541,14 @@ export default async function invoicesRoutes(fastify) {
 
   // PDF endpoint
   fastify.get('/ucetnictvi/vydane-faktury/:id/pdf', async (request, reply) => {
-    const [invoice] = await sql`SELECT * FROM accounting_invoices WHERE id = ${request.params.id} AND type IN ('issued', 'proforma')`;
+    const [invoice] = await sql`SELECT * FROM accounting_invoices WHERE id = ${request.params.id} AND type IN ('issued', 'proforma', 'dobropis')`;
     if (!invoice) return reply.code(404).send('Faktura nenalezena');
+    if (invoice.type === 'dobropis') {
+      const { pdfBuffer } = await pdfDobropisu(sql, invoice);
+      reply.header('Content-Type', 'application/pdf');
+      reply.header('Content-Disposition', `${request.query.download === '1' ? 'attachment' : 'inline'}; filename="dobropis-${invoice.number}.pdf"`);
+      return reply.send(pdfBuffer);
+    }
 
     const items = await sql`SELECT * FROM accounting_invoice_items WHERE invoice_id = ${invoice.id} ORDER BY id`;
     const issuer = await getIssuer(sql);
@@ -1351,13 +1569,14 @@ export default async function invoicesRoutes(fastify) {
 
   // Odeslat fakturu emailem
   fastify.post('/ucetnictvi/vydane-faktury/:id/odeslat-email', async (request, reply) => {
-    const [invoice] = await sql`SELECT * FROM accounting_invoices WHERE id = ${request.params.id} AND type IN ('issued', 'proforma')`;
+    const [invoice] = await sql`SELECT * FROM accounting_invoices WHERE id = ${request.params.id} AND type IN ('issued', 'proforma', 'dobropis')`;
     if (!invoice) return reply.code(404).send('Faktura nenalezena');
 
     const email = (request.body?.email || '').trim();
     if (!email) return reply.redirect(`/ucetnictvi/vydane-faktury/${invoice.id}?error=noemail`);
 
-    const { ok } = await odeslatFakturu(sql, invoice, email, { userId: request.user?.id, log: fastify.log });
+    const odeslat = invoice.type === 'dobropis' ? odeslatDobropis : odeslatFakturu;
+    const { ok } = await odeslat(sql, invoice, email, { userId: request.user?.id, log: fastify.log });
     return reply.redirect(`/ucetnictvi/vydane-faktury/${invoice.id}?${ok ? 'emailSent' : 'emailError'}=1`);
   });
 
@@ -2059,9 +2278,13 @@ export default async function invoicesRoutes(fastify) {
     const ids = [].concat(request.body?.ids || []).map(String).filter(Boolean);
     // Omezený na e-shopy exportuje jen doklady svých e-shopů (src/rozsah-eshopu.js).
     const vidi = vRozsahu(sql, request.user, sql`shop_id`);
+    // Dobropisy (opravné daňové doklady, migrace 100) jdou s vydanými, s číslem
+    // opravované faktury pro párový symbol (src/pohoda.js).
+    const typy = type === 'issued' ? ['issued', 'dobropis'] : [type];
+    const sloupce = sql`*, (SELECT o.number FROM accounting_invoices o WHERE o.id = accounting_invoices.opravuje_invoice_id) AS opravuje_number`;
     const invoices = ids.length > 0
-      ? await sql`SELECT * FROM accounting_invoices WHERE type = ${type} AND id = ANY(${ids}) AND status <> 'Storno' AND ${vidi} ORDER BY issue_date DESC`
-      : await sql`SELECT * FROM accounting_invoices WHERE type = ${type} AND status <> 'Storno' AND ${vidi} ORDER BY issue_date DESC`;
+      ? await sql`SELECT ${sloupce} FROM accounting_invoices WHERE type = ANY(${typy}) AND id = ANY(${ids}) AND status <> 'Storno' AND ${vidi} ORDER BY issue_date DESC`
+      : await sql`SELECT ${sloupce} FROM accounting_invoices WHERE type = ANY(${typy}) AND status <> 'Storno' AND ${vidi} ORDER BY issue_date DESC`;
 
     const plain = txt => reply.code(400).type('text/plain; charset=utf-8').send(txt);
 

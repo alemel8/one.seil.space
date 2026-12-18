@@ -7,7 +7,7 @@
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { VOLBA_EMAILU_STORNA, VYRIZENA_CEKA_NA_PLATBU, cekaNaPlatbu, volbyStavu } from '../src/stav-objednavky.js';
+import { VOLBA_DOBROPISU, VOLBA_EMAILU_STORNA, VYRIZENA_CEKA_NA_PLATBU, cekaNaPlatbu, volbyStavu } from '../src/stav-objednavky.js';
 import { radaPoNejistem } from '../src/expedice.js';
 import { UPOZORNENI_NEJISTE } from '../src/balik-po-zaplaceni.js';
 
@@ -284,6 +284,29 @@ describe('volbyStavu', () => {
     assert.equal(v['Vyřízena'].otazka, 'Vystaví se faktura. Objednávka nemá e-mail, zákazníkovi se nic nepošle.');
     assert.equal(v['Stornována'].otazka, 'Objednávka nemá e-mail, zákazníkovi se nic nepošle.');
     assert.equal(v['Stornována'].volba, '');
+  });
+
+  test('storno s fakturou a dobropisem: okno má e-mail i dobropis, otázka dobropis vysvětlí', () => {
+    const dobropis = { zbyva: 321, dobropisy: [] };
+    const faktura = { number: 'FV26-0001' };
+    const { v } = volby(objednavka(), { invoice: faktura, dobropis });
+    assert.equal(v['Stornována'].volba, VOLBA_EMAILU_STORNA, 'skryté pole e-mailu beze změny');
+    assert.equal(v['Stornována'].volbyOkna, `${VOLBA_EMAILU_STORNA} ${VOLBA_DOBROPISU}`);
+    assert.equal(v['Stornována'].otazka, 'Faktura FV26-0001 zůstane, storno ji samo nezruší. Zaškrtnutý dobropis ji opraví'
+      + ' a po uložení se otevře s postupem vrácení peněz, s odesláním e-mailu ho zákazník dostane hned.'
+      + ' Jen část vrátíte dobropisem z detailu faktury.');
+    assert.equal(v['Vyřízena'].volbyOkna, undefined, 'dobropis jen u storna');
+    // Bez e-mailu jen dobropis a bez věty o e-mailu.
+    const bez = volby(objednavka({ email: '' }), { invoice: faktura, dobropis }).v['Stornována'];
+    assert.equal(bez.volba, '');
+    assert.equal(bez.volbyOkna, VOLBA_DOBROPISU);
+    assert.ok(bez.otazka.startsWith('Objednávka nemá e-mail, zákazníkovi se nic nepošle. Faktura FV26-0001 zůstane'));
+    assert.ok(!bez.otazka.includes('s odesláním e-mailu'));
+    // Bez dobropisu (nic nezbývá) i bez faktury jako dřív.
+    assert.equal(volby(objednavka(), { invoice: faktura }).v['Stornována'].otazka, 'Faktura FV26-0001 zůstane, storno ji nezruší.');
+    assert.equal(volby(objednavka(), { invoice: faktura }).v['Stornována'].volbyOkna, VOLBA_EMAILU_STORNA);
+    assert.equal(volby(objednavka(), { dobropis }).v['Stornována'].volbyOkna, VOLBA_EMAILU_STORNA, 'bez faktury dobropis ne');
+    assert.ok(!/\u2014/.test(JSON.stringify(v)), 'bez dlouhé pomlčky');
   });
 
   test('prázdný stav z e-shopu: první volba „Bez stavu“, vybraná a vypnutá', () => {

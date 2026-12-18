@@ -48,7 +48,7 @@ describe('strom Účetnictví', () => {
       ['poptavky', 'Poptávky', ['ucetnictvi.poptavky', 'ucetnictvi.vydane-poptavky']],
       ['nabidky', 'Nabídky', ['ucetnictvi.prijate-nabidky', 'ucetnictvi.vydane-nabidky']],
       ['objednavky', 'Objednávky', ['ucetnictvi.objednavky', 'ucetnictvi.vydane-objednavky', 'ucetnictvi.vydane-objednavky-zbozi']],
-      ['faktury', 'Faktury', ['ucetnictvi.prijate-faktury', 'ucetnictvi.vydane-faktury', 'ucetnictvi.zalohove-faktury', 'ucetnictvi.upominky']],
+      ['faktury', 'Faktury', ['ucetnictvi.prijate-faktury', 'ucetnictvi.vydane-faktury', 'ucetnictvi.zalohove-faktury', 'ucetnictvi.dobropisy', 'ucetnictvi.upominky']],
       'ucetnictvi.uctenky',
       'ucetnictvi.banka',
       'ucetnictvi.interni-doklady',
@@ -398,7 +398,7 @@ describe('katalog odpovídá skutečným routám', () => {
     // Odkaz menu v ACCESS_ITEMS není (nemá řádek v matici), menu na něj ale vede.
     const odkazy = ACCESS_SECTIONS.flatMap(s => (s.strom ?? []).flatMap(u => (druhUzlu(u) === 'skupina' ? u.items : [u])))
       .filter(u => druhUzlu(u) === 'odkaz');
-    assert.deepEqual(odkazy.map(o => o.path), ['/ucetnictvi/zalohove-faktury', '/ucetnictvi/interni-doklady']);
+    assert.deepEqual(odkazy.map(o => o.path), ['/ucetnictvi/zalohove-faktury', '/ucetnictvi/dobropisy', '/ucetnictvi/interni-doklady']);
     const chybi = odkazy.filter(o => !registrovane.has(o.path)).map(o => `${o.odkaz} → ${o.path}`);
     assert.deepEqual(chybi, [], 'menu slibuje cesty, které nikam nevedou');
   });

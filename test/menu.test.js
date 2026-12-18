@@ -93,7 +93,7 @@ describe('skladba menu', () => {
       ['nabidky', 'Nabídky', '/ucetnictvi/prijate-nabidky', ['ucetnictvi.prijate-nabidky', 'ucetnictvi.vydane-nabidky']],
       ['objednavky', 'Objednávky', '/ucetnictvi/objednavky', ['ucetnictvi.objednavky', 'ucetnictvi.vydane-objednavky']],
       ['faktury', 'Faktury', '/ucetnictvi/prijate-faktury',
-        ['ucetnictvi.prijate-faktury', 'ucetnictvi.vydane-faktury', 'ucetnictvi.zalohove-faktury', 'ucetnictvi.upominky']],
+        ['ucetnictvi.prijate-faktury', 'ucetnictvi.vydane-faktury', 'ucetnictvi.zalohove-faktury', 'ucetnictvi.dobropisy', 'ucetnictvi.upominky']],
       'ucetnictvi.uctenky',
       'ucetnictvi.banka',
       'ucetnictvi.interni-doklady',
@@ -105,7 +105,7 @@ describe('skladba menu', () => {
       ['Poptávky', ['Přijaté poptávky', 'Vydané poptávky']],
       ['Nabídky', ['Přijaté nabídky', 'Vydané nabídky']],
       ['Objednávky', ['Přijaté objednávky', 'Vydané objednávky']],
-      ['Faktury', ['Přijaté faktury', 'Vydané faktury', 'Zálohové faktury', 'Upomínky']],
+      ['Faktury', ['Přijaté faktury', 'Vydané faktury', 'Zálohové faktury', 'Dobropisy', 'Upomínky']],
       'Účtenky',
       'Banka',
       'Interní doklady',
@@ -157,6 +157,8 @@ describe('co svítí a co je rozbalené', () => {
     for (const type of ['issued', undefined]) {
       assert.deepEqual(svitici(sestavMenu(spravce(), seznamVydanehoDokladu({ type }))), ['ucetnictvi.vydane-faktury'], String(type));
     }
+    // Dobropis (migrace 100) bydlí na téže adrese, svítí odkaz Dobropisy.
+    assert.deepEqual(svitici(sestavMenu(spravce(), seznamVydanehoDokladu({ type: 'dobropis' }))), ['ucetnictvi.dobropisy']);
   });
 
   test('/ rozsvítí Přehled a nic jiného', () => {

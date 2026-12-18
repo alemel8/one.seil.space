@@ -17,7 +17,7 @@
  *   multipacky.weight     = součet hmotností náplní
  *   multipacky.colors     = barvy náplní, multipacky.printerLinks = jejich tiskárny
  *   tiskarny.name         = značka & " " & model
- * Vstupy costPrice a stock (cena a sklad TOP) dodá import dodavatele.
+ * Vstupy costPrice a stock (cena a sklad TOP) dodá import TOP (src/sortiment-top.js).
  *
  * Dílna (vzorce v Airtable od 11. 12. 2026):
  *   varianty.nakupCena        = nakupCenaDph / 1,21

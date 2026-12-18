@@ -142,23 +142,38 @@ describe('nastavení: klíče pro /api/eshop a tajemství pro balíky', () => {
     assert.equal(po.status, 401);
   });
 
-  test('Toneráčku se klíč pro /api/eshop nevydá', async () => {
-    // Veřejná adresa i stará (dřív otevřená stránka): obojí odmítne a vrátí na veřejnou.
-    for (const zaklad of [adr(ctx.toneracek), stara(ctx.toneracek)]) {
-      const res = await post(`${zaklad}/eshop-klic/vytvorit`, { label: 'nesmí' });
-      assert.equal(res.headers.get('location'), adr(ctx.toneracek, '?tab=napojeni&error=eshop-klic-toneracek'), zaklad);
-    }
-    const [{ n }] = await sql`SELECT COUNT(*)::int AS n FROM eshop_api_keys WHERE shop_id = ${ctx.toneracek.id}`;
-    assert.equal(n, 0);
+  test('Toneráčku se vydá klíč jen pro katalog webu', async () => {
+    const pred = (await sql`SELECT id FROM eshop_api_keys WHERE shop_id = ${ctx.toneracek.id}`).map((k) => k.id);
+    const res = await post(adr(ctx.toneracek, '/eshop-klic/vytvorit'), { label: 'katalog test' });
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    const klic = html.match(/<code[^>]*>([0-9a-f]{64})<\/code>/)?.[1];
+    try {
+      assert.ok(klic, 'klíč se ukáže jednou');
+      assert.ok(html.includes('jako <code>SEIL_ESHOP_API_KEY</code> (otevře jen katalog)'), 'kam klíč patří');
 
-    const detail = await get(adr(ctx.toneracek, '?tab=napojeni&error=eshop-klic-toneracek'));
-    assert.equal(detail.status, 200);
-    const html = await detail.text();
-    assert.ok(html.includes('klíč pro <code>/api/eshop</code> se mu nevydává'), 'vysvětlení místo formuláře');
-    assert.ok(!html.includes(adr(ctx.toneracek, '/eshop-klic/vytvorit')), 'bez formuláře na klíč');
-    assert.ok(!html.includes(adr(ctx.toneracek, '/webhook-secret')), 'bez formuláře na tajemství');
-    assert.doesNotMatch(html, stareId(ctx.toneracek), 'staré id e-shopu v odkazech není');
-    assert.ok(html.includes('proměnnou <code>SHOP_WEBHOOK_SECRET</code>'), 'vysvětlení, odkud Toneráček bere tajemství');
+      const h = { authorization: `Bearer ${klic}` };
+      for (const cesta of ['/api/eshop/orders?email=x@example.invalid', '/api/eshop/users?email=x@example.invalid',
+        '/api/eshop/slevove-kody/ABC', '/api/eshop/katalog', '/api/eshop/sklad']) {
+        const r = await fetch(BASE + cesta, { headers: h });
+        assert.equal(r.status, 403, cesta);
+        assert.equal((await r.json()).kod, 'jen-katalog', cesta);
+      }
+      const objednavka = await fetch(`${BASE}/api/eshop/orders`, { method: 'POST', headers: { ...h, 'content-type': 'application/json' }, body: '{}' });
+      assert.equal(objednavka.status, 403, 'objednávka přes /api/eshop neprojde');
+      const sortiment = await fetch(`${BASE}/api/eshop/sortiment`, { headers: h });
+      assert.ok(![401, 403].includes(sortiment.status), `katalog klíč pustí (${sortiment.status})`);
+
+      const detail = await (await get(adr(ctx.toneracek, '?tab=napojeni'))).text();
+      assert.ok(detail.includes('otevře <strong>jen katalog</strong>'), 'vysvětlení u klíčů');
+      assert.ok(detail.includes(`action="${adr(ctx.toneracek, '/eshop-klic/vytvorit')}"`), 'formulář na klíč');
+      assert.ok(!detail.includes(klic), 'detail klíč neukazuje');
+      assert.ok(!detail.includes(adr(ctx.toneracek, '/webhook-secret')), 'bez formuláře na tajemství');
+      assert.doesNotMatch(detail, stareId(ctx.toneracek), 'staré id e-shopu v odkazech není');
+      assert.ok(detail.includes('proměnnou <code>SHOP_WEBHOOK_SECRET</code>'), 'vysvětlení, odkud Toneráček bere tajemství');
+    } finally {
+      await sql`DELETE FROM eshop_api_keys WHERE shop_id = ${ctx.toneracek.id} AND NOT (id = ANY(${pred}::int[]))`;
+    }
   });
 
   test('Toneráčku nejde tajemství pro balíky vygenerovat, nastavit ani smazat', async () => {

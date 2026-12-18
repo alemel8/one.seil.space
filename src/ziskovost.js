@@ -32,7 +32,7 @@ export async function ziskovostProjektu(sql, projektId, obdobi = null) {
              (COUNT(*) FILTER (WHERE k.czk IS NULL))::int AS bez_kurzu
         FROM accounting_invoices f
         CROSS JOIN LATERAL (SELECT castka_czk(${platce ? sql`f.amount` : sql`f.total_amount`}, f.currency, ${denFaktury}) AS czk) k
-       WHERE f.project_id = ${projektId} AND f.type = 'issued' AND f.status <> 'Storno' ${vObdobi(denFaktury)}`,
+       WHERE f.project_id = ${projektId} AND f.type IN ('issued', 'dobropis') AND f.status <> 'Storno' ${vObdobi(denFaktury)}`,
     sql`
       SELECT COALESCE(SUM(k.czk), 0)::float8 AS czk, COUNT(*)::int AS pocet,
              (COUNT(*) FILTER (WHERE k.czk IS NULL))::int AS bez_kurzu

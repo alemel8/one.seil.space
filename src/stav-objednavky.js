@@ -42,6 +42,8 @@ export const VYRIZENA_CEKA_NA_PLATBU = 'Vyřízena (čeká na platbu)';
 
 /** Zaškrtávátko formuláře, které okno ukáže u storna (POST /stav čte send_email). */
 export const VOLBA_EMAILU_STORNA = 'send_email';
+/** Zaškrtávátko dobropisu při stornu objednávky s fakturou (src/dobropisy.js). */
+export const VOLBA_DOBROPISU = 'dobropis';
 
 const text = (v) => String(v ?? '').trim();
 const spoj = (vety) => vety.filter(Boolean).join(' ');
@@ -153,10 +155,16 @@ function otazkaVyrizeni(order, { invoice, balik, bezZbozi }) {
 }
 
 /** Vysvětlení ke Stornována (bez nadpisu a bez e-mailu, ten je zaškrtávátko v okně). */
-function otazkaStorna(order, { invoice, balik, sledovani, nakupy }) {
+function otazkaStorna(order, { invoice, balik, sledovani, nakupy, dobropis }) {
   const vety = [];
   if (!text(order.email)) vety.push('Objednávka nemá e-mail, zákazníkovi se nic nepošle.');
-  if (invoice) vety.push(`Faktura ${invoice.number} zůstane, storno ji nezruší.`);
+  // Storno s fakturou nabídne dobropis na zbytek faktury (zaškrtávátko v okně,
+  // rozhodnutí majitele 17. 12. 2026, src/dobropisy.js).
+  if (invoice && dobropis) {
+    vety.push(`Faktura ${invoice.number} zůstane, storno ji samo nezruší. Zaškrtnutý dobropis ji opraví`
+      + ` a po uložení se otevře s postupem vrácení peněz${text(order.email) ? ', s odesláním e-mailu ho zákazník dostane hned' : ''}.`
+      + ' Jen část vrátíte dobropisem z detailu faktury.');
+  } else if (invoice) vety.push(`Faktura ${invoice.number} zůstane, storno ji nezruší.`);
   const zasilka = (balik?.stav === 'stitek' && balik.zobrazeni) || text(order.tracking_number);
   if (zasilka) vety.push(`Zásilku ${zasilka} storno v One SEIL nezruší.`);
   // Bez čísla zásilky po nejistém výsledku nebo žádosti bez odpovědi mohla
@@ -209,7 +217,9 @@ function otazkaPrijeti(order, { invoice, maSklad }) {
  *   - Vyřízena u převodu bez zaplacené zálohovky a bez faktury vypnutá
  *     s popiskem „Vyřízena (čeká na platbu)“, routa ji i tak odmítne.
  * `otazka` je vysvětlení pod nadpisem okna (smí být prázdné), `volba` jméno
- * zaškrtávátka formuláře, které okno ukáže (e-mail o stornu), jinak ''.
+ * zaškrtávátka e-mailu o stornu ve formuláři, jinak ''. Storno má navíc
+ * `volbyOkna`: jména zaškrtávátek, která okno ukáže (e-mail a dobropis,
+ * oddělená mezerou, data-potvrdit-volba).
  *
  *   order      řádek objednávky se `sklad_stav` (objednavkySeStavemSkladu)
  *   stavy      stavy, na které jde přepnout (ORDER_STATUSES)
@@ -223,10 +233,12 @@ function otazkaPrijeti(order, { invoice, maSklad }) {
  *   kadence    { pristi } příští automatická expedice, bez automatu bez ní
  *   sledovani  { ceka } automat objednávku vyřídí po převzetí zásilky
  *   nakupy     vydané objednávky zboží k objednávce ({ cislo, otevrena })
+ *   dobropis   storno nabídne dobropis na zbytek faktury (dobropisovatelnaFaktura
+ *              se zbývající částkou), jinak null
  */
 export function volbyStavu(order, {
   stavy = [PRIJATA, VYRIZENA, STORNOVANA], invoice = null, proforma = null, balik = null, bezZbozi = false,
-  maSklad = false, skladPo = {}, kadence = null, sledovani = null, nakupy = [],
+  maSklad = false, skladPo = {}, kadence = null, sledovani = null, nakupy = [], dobropis = null,
 } = {}) {
   const ted = text(order?.status);
   const cislo = `#${order?.order_number ?? ''}`;
@@ -257,9 +269,11 @@ export function volbyStavu(order, {
     } else if (s === STORNOVANA) {
       volby.push({
         hodnota: s, popisek: s, vybrana: false, vypnuta: false,
-        otazka: spoj([otazkaStorna(order, { invoice, balik, sledovani, nakupy }), sklad]),
+        otazka: spoj([otazkaStorna(order, { invoice, balik, sledovani, nakupy, dobropis }), sklad]),
         nadpis: `Stornovat objednávku ${cislo}?`, ano: 'Stornovat', nebezpecne: true,
         volba: text(order.email) ? VOLBA_EMAILU_STORNA : '',
+        // Zaškrtávátka okna (data-potvrdit-volba): e-mail o stornu a dobropis.
+        volbyOkna: [text(order.email) ? VOLBA_EMAILU_STORNA : '', invoice && dobropis ? VOLBA_DOBROPISU : ''].filter(Boolean).join(' '),
       });
     } else if (s === PRIJATA) {
       const vratit = [VYRIZENA, STORNOVANA].includes(ted);

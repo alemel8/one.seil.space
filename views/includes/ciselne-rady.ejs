@@ -12,7 +12,7 @@
   a Deaktivovat jsou vlastní formuláře a vnořit se nesmí (režim úprav, docs/moduly.md).
   Názvy polí nesou id řady: POST pozná řádek a upravy.js sleduje každé pole zvlášť.
 %>
-<% const DRUHY = { faktura: 'Faktura', zalohova_faktura: 'Zálohová faktura', objednavka: 'Objednávka' }; %>
+<% const DRUHY = { faktura: 'Faktura', zalohova_faktura: 'Zálohová faktura', objednavka: 'Objednávka', dobropis: 'Dobropis' }; %>
 <form method="post" action="<%= akce %>/ulozit" id="formRady" class="upravitelne" autocomplete="off"></form>
 <div class="card">
   <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:12px;">

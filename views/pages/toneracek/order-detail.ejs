@@ -138,9 +138,18 @@
       <% if (volbaStorna) { %>
       <input type="checkbox" name="<%= volbaStorna.volba %>" value="on" checked hidden aria-label="Poslat zákazníkovi e-mail o stornu">
       <% } %>
+      <%# Storno objednávky s fakturou nabídne v okně dobropis na zbytek faktury
+          (rozhodnutí majitele 17. 12. 2026, src/dobropisy.js). Zaškrtávátko je
+          vypnuté a zapne ho až skript: bez JS (a bez okna) se dobropis nevystaví.
+          Routa ho bere jen u nového storna. %>
+      <% if (locals.dobropisPriStornu && invoice) { %>
+      <input type="checkbox" name="dobropis" value="on" checked disabled hidden data-dobropis-pri-stornu
+             aria-label="Vystavit dobropis k faktuře <%= invoice.number %> na <%= Number(dobropisPriStornu.zbyva).toLocaleString('cs-CZ', { minimumFractionDigits: 2 }) %> <%= dobropisPriStornu.currency %>">
+      <script>document.currentScript.previousElementSibling.disabled = false;</script>
+      <% } %>
       <select name="status" class="stav-vyber badge-<%= tonStavu(order.status) %>" aria-label="Stav objednávky" data-potvrdit-zmenu>
         <% volbyStavu.forEach((v) => { %>
-        <option value="<%= v.hodnota %>"<% if (v.vybrana) { %> selected<% } %><% if (v.vypnuta) { %> disabled<% } %><% if (!v.vybrana && !v.vypnuta) { %> data-potvrdit="<%= v.otazka %>" data-potvrdit-nadpis="<%= v.nadpis %>" data-potvrdit-ano="<%= v.ano %>"<% if (v.nebezpecne) { %> data-potvrdit-nebezpecne<% } %><% if (v.volba) { %> data-potvrdit-volba="<%= v.volba %>"<% } %><% } %>><%= v.popisek %></option>
+        <option value="<%= v.hodnota %>"<% if (v.vybrana) { %> selected<% } %><% if (v.vypnuta) { %> disabled<% } %><% if (!v.vybrana && !v.vypnuta) { %> data-potvrdit="<%= v.otazka %>" data-potvrdit-nadpis="<%= v.nadpis %>" data-potvrdit-ano="<%= v.ano %>"<% if (v.nebezpecne) { %> data-potvrdit-nebezpecne<% } %><% if (v.volbyOkna || v.volba) { %> data-potvrdit-volba="<%= v.volbyOkna || v.volba %>"<% } %><% } %>><%= v.popisek %></option>
         <% }) %>
       </select>
       <noscript><button type="submit" class="btn btn-outline">Změnit stav</button></noscript>
@@ -161,6 +170,14 @@
   <% if (balikHlaska.stitek && balik.stav === 'stitek') { %>
   <a href="<%= balik.adresa %>" target="_blank" rel="noopener"<% if (balik.otazka) { %> data-potvrdit="<%= balik.otazka %>" data-potvrdit-ano="<%= balik.ano %>"<% } %>>Otevřít štítek</a>
   <% } %>
+</div>
+<% } %>
+
+<%# Storno proběhlo, dobropis se ale nevystavil (?dobropis=<kód>, texty CHYBY_DOBROPISU). %>
+<% if (locals.chybaDobropisu) { %>
+<div class="hlaska hlaska-chyba" role="alert" data-chyba-dobropisu>
+  Objednávka je stornovaná, ale dobropis se nevystavil: <%= chybaDobropisu %>
+  <% if (invoice) { %>Vystavit ho jde z <a href="/ucetnictvi/vydane-faktury/<%= invoice.id %>/dobropis?duvod=storno">detailu faktury</a>.<% } %>
 </div>
 <% } %>
 

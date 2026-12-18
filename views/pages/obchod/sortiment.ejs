@@ -139,6 +139,31 @@
       <% } %>
     </div>
     <% } %>
+    <% if (n.pristupTop !== null && n.pristupTop !== undefined) { %>
+    <div class="napojeni-import" data-import-top>
+      <h3 class="pop-nadpis" style="font-size:14px;margin:16px 0 6px;">Import TOP</h3>
+      <p class="sekundarni" style="font-size:13px;margin:0 0 8px;"><% if (n.pristupTop) { %>Denně od 5:00 načte z databáze TOP nákupní cenu (cenová hladina SEIL) a sklad TOPKA k produktům podle ID dodavatele a přepočítá prodejní ceny a multipacky. Po chybě za hodinu znovu (nejvýš 3× za den), nepovedený import přijde jako push.<% } else { %>Chybí přístup do databáze TOP: v Coolify nastavte TOP_DB_HOST, TOP_DB_PORT, TOP_DB_USER a TOP_DB_PASSWORD (databáze TOP pouští jen IP serveru).<% } %><% if (shop.zdroj !== 'one-seil') { %> Do přepnutí čte web ceny a sklad z Airtable; import z Airtable je v One SEIL přepíše, po něm pusťte import TOP znovu.<% } %></p>
+      <% if (n.pristupTop) { %>
+      <form method="post" action="<%= CESTA %>/import-top" class="napojeni-import-form">
+        <input type="hidden" name="eshop" value="<%= shop.slug %>">
+        <label class="napojeni-volba"><input type="checkbox" name="ceny" value="1"> zapsat i změnu nákupní ceny o víc než 50 %</label>
+        <label class="napojeni-volba"><input type="checkbox" name="vyradit" value="1"> povolit, že cenu ztratí víc než 5 % produktů</label>
+        <button type="submit" class="btn btn-outline btn-sm" data-potvrdit="Pustit import cen a skladu TOP teď? Zaškrtnuté pojistky platí jen pro tenhle běh.">Pustit import teď</button>
+      </form>
+      <% } %>
+      <% if (n.importy.length) { %>
+      <ul class="pop-historie" style="margin-top:10px;">
+        <% n.importy.forEach(function (u) { const kdo = jmeno(u.first_name, u.last_name); %>
+        <li>
+          <span class="pop-historie-ikona" aria-hidden="true"><%= u.ok ? '↓' : '⚠' %></span>
+          <span class="mono sekundarni pop-historie-cas"><%= casPraha(u.created_at) %></span>
+          <span class="pop-historie-text"><%= u.text %><% if (kdo) { %> <span class="sekundarni">· <%= kdo %></span><% } %></span>
+        </li>
+        <% }) %>
+      </ul>
+      <% } %>
+    </div>
+    <% } %>
   </div>
 </details>
 <% } %>

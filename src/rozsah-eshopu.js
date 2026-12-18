@@ -403,6 +403,7 @@ export const PRAVIDLA_ADRES = Object.freeze({
   // Vydané faktury a upomínky
   '/ucetnictvi/vydane-faktury': KOD('seznam v rozsahu'),
   '/ucetnictvi/zalohove-faktury': KOD('seznam v rozsahu'),
+  '/ucetnictvi/dobropisy': KOD('seznam v rozsahu'),
   '/ucetnictvi/vydane-faktury/vytvorit': KOD('jen řada e-shopu v rozsahu'),
   '/ucetnictvi/vydane-faktury/smazat-vybrane': KOD('jen faktury v rozsahu'),
   '/ucetnictvi/vydane-faktury/upominky-vybrane': KOD('jen faktury v rozsahu'),
@@ -493,6 +494,7 @@ export const PRAVIDLA_ADRES = Object.freeze({
   '/obchod/katalog/sortiment/novy': KOD('e-shop jen v rozsahu'),
   '/obchod/katalog/sortiment/nastaveni': KOD('e-shop jen v rozsahu, mění jen správce'),
   '/obchod/katalog/sortiment/import-vlnahep': KOD('e-shop jen v rozsahu, spouští jen správce'),
+  '/obchod/katalog/sortiment/import-top': KOD('e-shop jen v rozsahu, spouští jen správce'),
   '/obchod/katalog/sortiment/:zid': zaznamSortimentu,
   '/obchod/katalog/:id': produktKatalogu,
   '/obchod/katalog/:id/*': produktKatalogu,

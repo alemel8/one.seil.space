@@ -3,6 +3,7 @@
 //
 // Doklad → agenda v POHODĚ:
 //   vydaná faktura              → Vydané faktury        (issuedInvoice)
+//   dobropis (migrace 100)      → Vydané faktury        (issuedCorrectiveTax)
 //   přijatá faktura             → Přijaté faktury       (receivedInvoice)
 //   účtenka placená hotově      → Pokladna, výdaj       (voucher/expense)
 //   účtenka placená kartou/převodem → Ostatní závazky   (commitment)
@@ -146,9 +147,16 @@ export function menaKod(m) {
 // vyhlášený předchozí pracovní den (5. 11. 2026 → 24,31 ze 4. 11.), stejně
 // jako účetní u dokladů zadaných ručně; přehledy One SEIL počítají s kurzem
 // ze dne dokladu (migrace 049), proto ho sem neposíláme.
+// Dobropis (src/dobropisy.js) jde jako vydaný opravný daňový doklad
+// (issuedCorrectiveTax, jen CZ verze POHODY) s vlastním číslem z řady RR04,
+// zápornými položkami a párovým symbolem = VS opravované faktury
+// (`inv.opravuje_number`). Element correctiveDocument nepoužíváme: POHODA by
+// podle něj hledala fakturu u sebe a ostatní údaje dokladu zahodila.
+// Datum uskutečnění opravy (taxable_date) jde do dateTax i dateApplicationVAT.
 function invoiceToXml(inv, items = [], idx = 1, opts = {}) {
-  const issued      = inv.type === 'issued';
-  const type        = issued ? 'issuedInvoice' : 'receivedInvoice';
+  const dobropis    = inv.type === 'dobropis';
+  const issued      = inv.type === 'issued' || dobropis;
+  const type        = dobropis ? 'issuedCorrectiveTax' : issued ? 'issuedInvoice' : 'receivedInvoice';
   const partnerName = issued ? (inv.client_name || '') : (inv.supplier || '');
   const partnerIco  = issued ? (inv.client_ico  || '') : (inv.supplier_ico || '');
   const issueDate   = fmtDate(inv.issue_date);
@@ -160,6 +168,7 @@ function invoiceToXml(inv, items = [], idx = 1, opts = {}) {
   const taxDate     = (issued && fmtDate(inv.taxable_date)) || issueDate;
   const deductible  = issued || isVatDeductible(inv);
   const vs          = symVar(inv.number);
+  const symPar      = dobropis ? symVar(inv.opravuje_number) : '';
   const country     = issued ? null : countryIds(inv.supplier_country);
   const predkontace = predkontaceOf(inv, deductible, opts,
     issued ? 'predkontaceIssued' : 'predkontaceReceived');
@@ -184,7 +193,8 @@ function invoiceToXml(inv, items = [], idx = 1, opts = {}) {
         </inv:invoiceItem>`;
 
   const fallbackText = inv.notes
-    || (issued ? 'Plnění dle faktury' : `Přijatá faktura ${inv.number || ''}`.trim());
+    || (dobropis ? `Opravný daňový doklad k faktuře ${inv.opravuje_number || ''}`.trim()
+      : issued ? 'Plnění dle faktury' : `Přijatá faktura ${inv.number || ''}`.trim());
 
   // Bez nároku na odpočet jde na doklad jediná položka v plné výši včetně DPH –
   // rozpad podle sazeb by POHODU navedl na odpočet, který u repre nelze.
@@ -236,11 +246,13 @@ function invoiceToXml(inv, items = [], idx = 1, opts = {}) {
           <typ:numberRequested>${esc(trunc(inv.number, 32))}</typ:numberRequested>
         </inv:number>` : ''}${vs ? `
         <inv:symVar>${esc(vs)}</inv:symVar>` : ''}${!issued && inv.number ? `
-        <inv:originalDocument>${esc(trunc(inv.number, 32))}</inv:originalDocument>` : ''}${issueDate ? `
+        <inv:originalDocument>${esc(trunc(inv.number, 32))}</inv:originalDocument>` : ''}${symPar ? `
+        <inv:symPar>${esc(symPar)}</inv:symPar>` : ''}${issueDate ? `
         <inv:date>${issueDate}</inv:date>` : ''}${taxDate && deductible ? `
         <inv:dateTax>${taxDate}</inv:dateTax>` : ''}${issueDate ? `
         <inv:dateAccounting>${issueDate}</inv:dateAccounting>` : ''}${(fmtDate(inv.due_date) || issueDate) ? `
-        <inv:dateDue>${fmtDate(inv.due_date) || issueDate}</inv:dateDue>` : ''}${predkontace ? `
+        <inv:dateDue>${fmtDate(inv.due_date) || issueDate}</inv:dateDue>` : ''}${dobropis && taxDate ? `
+        <inv:dateApplicationVAT>${taxDate}</inv:dateApplicationVAT>` : ''}${predkontace ? `
         <inv:accounting>
           <typ:ids>${esc(trunc(predkontace, 20))}</typ:ids>
         </inv:accounting>` : ''}${classificationVatXml('inv', inv, deductible, '        ')}

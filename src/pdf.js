@@ -58,9 +58,20 @@ export async function renderInvoiceHtml(data) {
   // VS se počítá tady, aby ho měly stejný všechny cesty k PDF i e-mailu
   const vs = data.vs || invoiceVs(data.invoice?.number);
 
-  const uhrada = zobrazeniUhrady({
-    invoice: data.invoice, paid: data.paid, paymentMethod: data.paymentMethod,
-  });
+  // Dobropis (opravný daňový doklad) se neplatí, vrací se: žádné platební
+  // instrukce ani QR, „zaplaceno“ = peníze zákazníkovi odešly, datum
+  // uskutečnění opravy nese taxable_date (src/dobropisy.js).
+  const uhrada = data.invoice?.type === 'dobropis'
+    ? {
+        zaplaceno: data.invoice.status === 'Zaplacena',
+        dobirka: false,
+        instrukce: false,
+        formaPlatby: '',
+        duzp: data.invoice.taxable_date || data.invoice.issue_date,
+      }
+    : zobrazeniUhrady({
+        invoice: data.invoice, paid: data.paid, paymentMethod: data.paymentMethod,
+      });
 
   // QR jen na dokladu, který se platí převodem. Na zaplacené faktuře ani na
   // dobírce nemá co dělat – mizí i platební instrukce, do kterých patří.
@@ -74,6 +85,7 @@ export async function renderInvoiceHtml(data) {
 
   return ejs.renderFile(templatePath, {
     brand: null,
+    dobropis: null,
     ...data,
     vs,
     qrDataUri,

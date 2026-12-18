@@ -385,6 +385,8 @@ dialog.potvrzeni[open] { animation: potvrzeni-vyjet var(--transition-base); }
   cursor: pointer;
 }
 .potvrzeni-volba[hidden] { display: none; }
+/* Druhá volba (dobropis u storna) těsně pod první. */
+.potvrzeni-volba + .potvrzeni-volba { margin-top: -12px; }
 .potvrzeni-volba input { flex-shrink: 0; width: 18px; height: 18px; margin: 0; accent-color: var(--petrol); cursor: pointer; }
 .potvrzeni-volba input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .potvrzeni-tlacitka {
@@ -1070,6 +1072,7 @@ a.strankovani-cislo:hover { background: var(--gray-100); border-color: var(--gra
   .potvrzeni-tlacitka { padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
   .potvrzeni-tlacitka .btn { flex: 1 1 0; }
   .potvrzeni-volba { min-height: 44px; margin: -12px 24px 8px 80px; }
+  .potvrzeni-volba + .potvrzeni-volba { margin-top: -8px; }
 
   /* ── Forms ────────────────────────────────────────────────── */
   .form-control,

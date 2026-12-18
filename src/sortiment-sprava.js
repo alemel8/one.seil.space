@@ -719,12 +719,16 @@ export async function nastavSortiment(tx, shopId, akce, { kdo = null } = {}) {
   return { ok: true, beze: false, prepocteno };
 }
 
+/** Zdroj událostí importu dodavatele podle schématu webu. */
+const IMPORT_DODAVATELE = Object.freeze({ dilna: 'vlnahep', toneracek: 'top' });
+
 /**
  * Stav napojení webu pro správce: klíče e-shopu (aktivní a poslední
  * použití, platí pro celé API e-shopu), posledních pět akcí napojení, počet
  * záznamů změněných od přepnutí, u e-shopu, jehož interní sklad počítá
  * sklad One SEIL, stav skladu (`sklad`: { rezim, fakturyOd, proc } nebo null)
- * a u Dílny posledních pět importů Vlna-Hep (`importy`).
+ * a posledních pět importů dodavatele (`importy`: u Dílny Vlna-Hep,
+ * u Toneráčku TOP).
  */
 export async function napojeniWebu(sql, shop) {
   const vedeSklad = Boolean(poleSkladu(schemaWebu(shop.schema_webu)));
@@ -741,11 +745,11 @@ export async function napojeniWebu(sql, shop) {
     vedeSklad
       ? sql`SELECT rezim, faktury_od, to_char(faktury_od, 'FMDD. FMMM. YYYY') AS faktury_od_text FROM shop_sklad WHERE shop_id = ${shop.id}`
       : [null],
-    shop.schema_webu === 'dilna'
+    IMPORT_DODAVATELE[shop.schema_webu]
       ? sql`
           SELECT u.text, u.created_at, COALESCE(u.detail->>'ok', 'true') = 'true' AS ok, us.first_name, us.last_name
             FROM sortiment_udalosti u LEFT JOIN users us ON us.id = u.created_by
-           WHERE u.shop_id = ${shop.id} AND u.druh = 'import' AND u.detail->>'zdroj' = 'vlnahep'
+           WHERE u.shop_id = ${shop.id} AND u.druh = 'import' AND u.detail->>'zdroj' = ${IMPORT_DODAVATELE[shop.schema_webu]}
            ORDER BY u.created_at DESC, u.id DESC LIMIT 5`
       : [],
   ]);

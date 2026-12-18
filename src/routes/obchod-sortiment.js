@@ -26,6 +26,8 @@ import { vidiEshop } from '../rozsah-eshopu.js';
 import { VZOR_ID, schemaWebu, tabulkaSchematu } from '../sortiment.js';
 import { skladSortimentu } from '../sortiment-sklad.js';
 import { adresaFeedu, spustImportVlnaHep } from '../sortiment-vlnahep-denne.js';
+import { nastaveniTop } from '../sortiment-top.js';
+import { spustImportTop } from '../sortiment-top-denne.js';
 import {
   AKCE_NASTAVENI, MAX_VOLEB_VAZBY, MAX_ZASKRTNUTI_VAZBY, PROC_AIRTABLE, eshopySortimentu, hromadneZobrazeni, klicTitulku,
   maObrazky, maZobrazeni, moznostiVazby, napojeniWebu, nastavSortiment, navrhyZaznamu, obrazkyZaznamu, poctyTabulek, procNeupravit,
@@ -60,6 +62,8 @@ const CHYBY = Object.freeze({
   'import-airtable': 'Import Vlna-Hep zapisuje One SEIL až po přepnutí Dílny. Do té doby ho dělá web Dílny do Airtable.',
   'import-bez-feedu': 'Chybí adresa feedu Vlna-Hep (proměnná VLNAHEP_FEED_URL v Coolify).',
   'import-bezi': 'Import Vlna-Hep už běží, počkejte na jeho výsledek v historii.',
+  'import-top-bez-pristupu': 'Chybí přístup do databáze TOP (proměnné TOP_DB_HOST, TOP_DB_PORT, TOP_DB_USER a TOP_DB_PASSWORD v Coolify).',
+  'import-top-bezi': 'Import TOP už běží, počkejte na jeho výsledek v historii.',
   'jedno-z': 'Položka balíčku musí mít vyplněnou Variantu (pevná položka), nebo Produkt (zákazník si vybere odstín).',
   'prepnuti-bez-skladu': 'Po přepnutí počítá interní sklad sklad One SEIL. Nejdřív inventura a v Obchod → Nastavení sklad e-shopu v režimu Evidence s datem „faktury od“.',
 });
@@ -114,6 +118,7 @@ function hlaskaUlozeni(query) {
   if (kod === 'prepnuto') return `Zdrojem pravdy je One SEIL: import z Airtable už nic nezapíše a sortiment se upravuje tady.${dovetek} Teď přepněte web, ať čte One SEIL.`;
   if (kod === 'vraceno') return 'Zdrojem pravdy je zase Airtable. Další import přepíše, co se mezitím změnilo v One SEIL.';
   if (kod === 'beze-zmen') return 'Beze změny, nic se neuložilo.';
+  if (kod === 'import-top-spusten') return 'Import TOP běží na pozadí (databáze TOP odpovídá do půl minuty). Výsledek bude v historii importů na kartě Napojení webu, obnovte stránku.';
   if (kod === 'import-spusten') return 'Import Vlna-Hep běží na pozadí (feed se stahuje až 2 minuty). Výsledek bude v historii importů na kartě Napojení webu, obnovte stránku.';
   if (kod === 'zobrazeno') return `Zobrazeno na webu: ${n} ${tvar(n, ZAZNAMU)}.${dovetek}`;
   if (kod === 'skryto') return `Skryto na webu: ${n} ${tvar(n, ZAZNAMU)}.${dovetek}`;
@@ -241,7 +246,11 @@ export default async function obchodSortimentRoutes(fastify) {
 
     // Napojení webu vidí a mění jen správce.
     const napojeni = shop && request.user.is_admin
-      ? { ...(await napojeniWebu(sql, shop)), feedVlnaHep: shop.schema_webu === 'dilna' ? Boolean(adresaFeedu()) : null }
+      ? {
+        ...(await napojeniWebu(sql, shop)),
+        feedVlnaHep: shop.schema_webu === 'dilna' ? Boolean(adresaFeedu()) : null,
+        pristupTop: shop.schema_webu === 'toneracek' ? Boolean(nastaveniTop()) : null,
+      }
       : null;
 
     return reply.view('pages/obchod/sortiment.ejs', {
@@ -315,6 +324,29 @@ export default async function obchodSortimentRoutes(fastify) {
       cenyJdou: zaskrtnuto(b.ceny), vyraditJde: zaskrtnuto(b.vyradit),
     }).finally(() => bezicimporty.delete(shop.id));
     return zpet({ saved: 'import-spusten' });
+  });
+
+  // ── Ruční import TOP (jen správce, jen Toneráček) ─────────────
+  // Běží na pozadí jako import Vlna-Hep. Zapisuje i před přepnutím webu
+  // (src/sortiment-top.js). Pojistky jde povolit zaškrtnutím pro tenhle běh.
+  const beziciTop = new Set();
+  fastify.post('/obchod/katalog/sortiment/import-top', async (request, reply) => {
+    if (!request.user.is_admin) return reply.code(403).send(CHYBY.spravce);
+    const b = request.body ?? {};
+    const slug = parametr(b.eshop).toLowerCase();
+    const shop = (await eshopy(request.user)).find((e) => e.slug === slug);
+    if (!shop || shop.schema_webu !== 'toneracek') return reply.code(404).send('E-shop nemá sortiment Toneráčku');
+    const zpet = (dotaz) => reply.redirect(`${CESTA}?${new URLSearchParams({ eshop: shop.slug, ...dotaz })}`);
+    const nastaveni = nastaveniTop();
+    if (!nastaveni) return zpet({ error: 'import-top-bez-pristupu' });
+    if (beziciTop.has(shop.id)) return zpet({ error: 'import-top-bezi' });
+    beziciTop.add(shop.id);
+    const zaskrtnuto = (v) => ['1', 'on', 'true'].includes(parametr(v));
+    void spustImportTop(sql, shop.id, {
+      nastaveni, kdo: request.user.id, rucne: true, log: request.log,
+      cenyJdou: zaskrtnuto(b.ceny), vyraditJde: zaskrtnuto(b.vyradit),
+    }).finally(() => beziciTop.delete(shop.id));
+    return zpet({ saved: 'import-top-spusten' });
   });
 
   // ── Návrhy záznamů pro výběr vazby psaním ────────────────────

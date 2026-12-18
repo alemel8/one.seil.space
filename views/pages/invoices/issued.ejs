@@ -1,7 +1,10 @@
 <%
   const zalohove = typ === 'zalohove';
+  // Dobropisy (opravné daňové doklady, migrace 100) vznikají z detailu faktury:
+  // seznam nemá formulář Nová faktura, upomínky ani hromadné mazání, jen export.
+  const dobropisove = typ === 'dobropisy';
   const sFiltrem = Boolean(filtr.aktivni || statusFilter);
-  const bezFiltru = zalohove ? '/ucetnictvi/zalohove-faktury' : '/ucetnictvi/vydane-faktury';
+  const bezFiltru = zalohove ? '/ucetnictvi/zalohove-faktury' : dobropisove ? '/ucetnictvi/dobropisy' : '/ucetnictvi/vydane-faktury';
   const tvar = (jedna, dve, pet) => total === 1 ? jedna : total >= 2 && total <= 4 ? dve : pet;
   const castka = n => Number(n).toLocaleString('cs-CZ', { minimumFractionDigits: 2 });
   const predloha = locals.predloha || null;
@@ -10,11 +13,11 @@
 %>
 <div class="page-header">
   <div class="page-header-left">
-    <h1><%= zalohove ? 'Zálohové faktury' : 'Vydané faktury' %></h1>
-    <p><%= total.toLocaleString('cs-CZ') %> <%= zalohove ? tvar('zálohová faktura', 'zálohové faktury', 'zálohových faktur') : tvar('faktura', 'faktury', 'faktur') %><%= sFiltrem ? ` ${tvar('odpovídá', 'odpovídají', 'odpovídá')} filtru` : ' celkem' %></p>
+    <h1><%= zalohove ? 'Zálohové faktury' : dobropisove ? 'Dobropisy' : 'Vydané faktury' %></h1>
+    <p><%= total.toLocaleString('cs-CZ') %> <%= zalohove ? tvar('zálohová faktura', 'zálohové faktury', 'zálohových faktur') : dobropisove ? tvar('dobropis', 'dobropisy', 'dobropisů') : tvar('faktura', 'faktury', 'faktur') %><%= sFiltrem ? ` ${tvar('odpovídá', 'odpovídají', 'odpovídá')} filtru` : ' celkem' %></p>
   </div>
   <%# Export i modal pracují jen s vydanými fakturami, zálohová není daňový doklad. %>
-  <% if (!zalohove) { %>
+  <% if (!zalohove && !dobropisove) { %>
   <div class="page-header-akce">
     <a href="/ucetnictvi/vydane-faktury/export.csv" class="btn btn-outline btn-sm">↓ CSV</a>
     <button class="btn btn-primary" data-modal-open="modalCreate">+ Nová faktura</button>
@@ -50,8 +53,10 @@
     <div id="bulkInputs"></div>
     <button type="submit" class="btn btn-primary btn-sm">↓ Export POHODA XML</button>
   </form>
+  <% if (!dobropisove) { %>
   <button type="button" class="btn btn-outline btn-sm" data-modal-open="modalUpominkyHromadne" data-hromadne-upominky>⚠️ Odeslat upomínky</button>
-  <% if (locals.mazatHromadne) { %>
+  <% } %>
+  <% if (locals.mazatHromadne && !dobropisove) { %>
   <form id="bulkSmazatForm" method="post" action="/ucetnictvi/vydane-faktury/smazat-vybrane" style="display:inline;" data-potvrdit="Opravdu smazat vybrané doklady? Akce nejde vrátit.">
     <input type="hidden" name="navrat" value="<%= navrat %>">
     <div id="bulkSmazatInputs"></div>
@@ -97,6 +102,7 @@
           <% } %>
           <td class="mono">
             <a href="/ucetnictvi/vydane-faktury/<%= inv.id %>" class="radek-odkaz"><%= inv.number %></a>
+            <% if (dobropisove && inv.opravuje_number) { %><div class="sekundarni" style="font-size:12px;">k <%= inv.opravuje_number %></div><% } %>
           </td>
           <td><span class="radek-text" title="<%= inv.client_name || '' %>"><%= inv.client_name || '–' %></span></td>
           <td class="mono sekundarni hide-mobile"><%= ceskeDatum(inv.issue_date) %></td>
@@ -106,7 +112,7 @@
           <td data-bez-prokliku>
             <a href="/ucetnictvi/vydane-faktury/<%= inv.id %>/pdf" class="doklad-thumb" style="width:28px;height:28px;"
                data-nahled
-               data-nahled-nazev="faktura-<%= inv.number %>.pdf"
+               data-nahled-nazev="<%= dobropisove ? 'dobropis' : 'faktura' %>-<%= inv.number %>.pdf"
                data-nahled-typ="application/pdf"
                title="Zobrazit PDF faktury">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
@@ -114,7 +120,7 @@
           </td>
           <td class="sekundarni hide-mobile"><%= zdrojDokladu(inv) %></td>
           <td class="hide-mobile"><%- include('../../includes/pohoda-stav', { doklad: inv }) %></td>
-          <td class="mobil"><span class="badge badge-<%= tonStavu(inv.status) %>"><%= inv.status %></span></td>
+          <td class="mobil"><span class="badge badge-<%= tonStavu(inv.status) %>"><%= dobropisove ? ({ Nezaplacena: 'K vrácení', Zaplacena: 'Vráceno' }[inv.status] || inv.status) : inv.status %></span></td>
         </tr>
         <% }) %>
       <% } else { %>
@@ -126,6 +132,9 @@
             <% } else if (zalohove) { %>
               <strong>Zatím žádné zálohové faktury</strong>
               Vznikají samy u objednávek s platbou převodem.
+            <% } else if (dobropisove) { %>
+              <strong>Zatím žádné dobropisy</strong>
+              Dobropis vystavíte na detailu vydané faktury tlačítkem Vystavit dobropis.
             <% } else { %>
               <strong>Zatím žádné vydané faktury</strong>
               Vznikají z objednávek, další založíte tlačítkem Nová faktura.
@@ -197,6 +206,7 @@ function bulkOtazkaSmazani() {
 window.addEventListener('pageshow', bulkUpdate);
 </script>
 
+<% if (!dobropisove) { %>
 <!-- Modal: Hromadné upomínky (POST /ucetnictvi/vydane-faktury/upominky-vybrane) -->
 <div id="modalUpominkyHromadne" class="modal-backdrop">
   <div class="modal modal-sm">
@@ -352,4 +362,5 @@ fetch('/api/accounting-chart').then(r => r.json()).then(list => {
   if (dl) dl.innerHTML = list.map(a => `<option value="${a.code}">${a.code} – ${a.name}</option>`).join('');
 }).catch(() => {});
 </script>
+<% } %>
 <% } %>

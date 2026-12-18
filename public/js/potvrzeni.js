@@ -16,10 +16,10 @@
 //   volby.nebezpecne   červené tlačítko (jinak podle třídy btn-danger a slov
 //                      jako smazat, zrušit, odebrat)
 //   volby.prvek        tlačítko nebo odkaz, který akci spustil
-//   volby.volba        zaškrtávátko formuláře (input type=checkbox): okno ho
-//                      ukáže pod textem se stejným popiskem (aria-label nebo
-//                      <label>) a stavem, po potvrzení stav zapíše zpět,
-//                      po Zpět ho nechá
+//   volby.volba        zaškrtávátko formuláře (input type=checkbox), nebo pole
+//                      zaškrtávátek: okno je ukáže pod textem se stejným
+//                      popiskem (aria-label nebo <label>) a stavem, po
+//                      potvrzení stav zapíše zpět, po Zpět ho nechá
 // Atributy data-potvrdit-nadpis a data-potvrdit-ano dělají totéž v šabloně.
 //
 // Výběr: <select data-potvrdit-zmenu> ve formuláři se po změně volby zeptá
@@ -27,7 +27,8 @@
 // Zpět vrátí výběr na volbu, se kterou se stránka načetla (selected).
 // Volba nese data-potvrdit (vysvětlení, smí být prázdné), data-potvrdit-nadpis,
 // data-potvrdit-ano, data-potvrdit-nebezpecne (červené tlačítko) a
-// data-potvrdit-volba (jméno zaškrtávátka formuláře pro volby.volba). Bez
+// data-potvrdit-volba (jméno zaškrtávátka formuláře pro volby.volba, víc jmen
+// oddělených mezerou, třeba e-mail o stornu a dobropis). Bez
 // data-potvrdit na volbě platí hodnota data-potvrdit-zmenu; volba bez otázky
 // i nadpisu odejde hned. Rozepsané úpravy na stránce (upravy.js) okno zmíní
 // i u volby bez otázky a po potvrzení se prohlížeč na odchod už neptá. Po
@@ -58,7 +59,7 @@
   let prvky = null;
   let vysledek = null;   // resolve čekajícího slibu
   let predtimFokus = null;
-  let cilVolby = null;   // zaškrtávátko formuláře, kam se po potvrzení zapíše volba okna
+  let cileVolby = [];    // [zaškrtávátko formuláře, zaškrtávátko okna]: po potvrzení se zapíše stav okna
   // Okno otevřené právě teď: Esc, který ho otevřel (Zrušit úpravy klávesou,
   // upravy.js), by ho prohlížeč po doběhnutí události hned zavřel jako cancel.
   let cerstve = false;
@@ -110,7 +111,7 @@
 
     okno.append(obsah, volba, tlacitka);
     document.body.append(okno);
-    prvky = { ikona, nadpis, text, volba, volbaPole, volbaText, ne, ano };
+    prvky = { ikona, nadpis, text, volba, volbaPole, volbaText, dalsiVolby: [], ne, ano };
 
     ne.addEventListener('click', () => zavri(false));
     ano.addEventListener('click', () => zavri(true));
@@ -129,7 +130,7 @@
     okno.addEventListener('keydown', e => {
       if (e.key !== 'Tab') return;
       e.preventDefault();
-      const poradi = [...(volba.hidden ? [] : [volbaPole]), ne, ano];
+      const poradi = [...(volba.hidden ? [] : [volbaPole]), ...prvky.dalsiVolby.map(v => v.pole), ne, ano];
       const i = poradi.indexOf(document.activeElement);
       const dalsi = e.shiftKey ? (i <= 0 ? poradi.length - 1 : i - 1) : (i + 1) % poradi.length;
       poradi[dalsi].focus();
@@ -151,8 +152,8 @@
     if (!okno?.open) return;
     okno.close();
     // Volba okna patří formuláři jen po potvrzení; dřív, než slib pustí odeslání.
-    if (ok && cilVolby?.isConnected) cilVolby.checked = prvky.volbaPole.checked;
-    cilVolby = null;
+    if (ok) cileVolby.forEach(([pole, vOkne]) => { if (pole.isConnected) pole.checked = vOkne.checked; });
+    cileVolby = [];
     const r = vysledek;
     vysledek = null;
     if (predtimFokus?.isConnected) predtimFokus.focus({ preventScroll: true });
@@ -186,6 +187,11 @@
     return String(pole.getAttribute('aria-label') || pole.labels?.[0]?.textContent || pole.name || '').replace(/\s+/g, ' ').trim();
   }
 
+  // Jména zaškrtávátek formuláře z data-potvrdit-volba (oddělená mezerou).
+  function jmenaVoleb(prvek) {
+    return String(prvek?.getAttribute?.('data-potvrdit-volba') || '').split(/\s+/).filter(Boolean);
+  }
+
   function seilPotvrdit(otazka, volby = {}) {
     if (typeof HTMLDialogElement !== 'function') return Promise.resolve(window.confirm(otazka));
     if (!okno) zalozOkno();
@@ -210,15 +216,32 @@
     okno.classList.toggle('potvrzeni-nebezpecne', nebezpecne);
     prvky.ikona.textContent = nebezpecne ? '!' : '?';
 
-    const pole = volby.volba instanceof HTMLInputElement && volby.volba.type === 'checkbox' ? volby.volba : null;
-    cilVolby = pole;
-    prvky.volba.hidden = !pole;
-    if (pole) {
-      prvky.volbaText.textContent = popisekVolby(pole);
-      prvky.volbaPole.checked = pole.checked;
+    // Zaškrtávátka formuláře: první do stálé volby okna, další (dobropis
+    // u storna) do voleb založených pro toto okno pod ní.
+    const pole = (Array.isArray(volby.volba) ? volby.volba : [volby.volba])
+      .filter(p => p instanceof HTMLInputElement && p.type === 'checkbox');
+    prvky.dalsiVolby.forEach(v => v.label.remove());
+    prvky.dalsiVolby = pole.slice(1).map((p, i) => {
+      const label = document.createElement('label');
+      label.className = 'potvrzeni-volba';
+      const vOkne = document.createElement('input');
+      vOkne.type = 'checkbox';
+      vOkne.checked = p.checked;
+      const popisek = document.createElement('span');
+      popisek.id = `potvrzeniVolba${i + 2}`;
+      popisek.textContent = popisekVolby(p);
+      label.append(vOkne, popisek);
+      return { label, pole: vOkne, id: popisek.id };
+    });
+    prvky.dalsiVolby.forEach(v => okno.insertBefore(v.label, prvky.ne.parentElement));
+    prvky.volba.hidden = !pole.length;
+    if (pole.length) {
+      prvky.volbaText.textContent = popisekVolby(pole[0]);
+      prvky.volbaPole.checked = pole[0].checked;
     }
-    // Popis okna pro čtečku: vysvětlení i volba (e-mail o stornu), co je vidět.
-    const popis = [text && 'potvrzeniText', pole && 'potvrzeniVolba'].filter(Boolean).join(' ');
+    cileVolby = pole.map((p, i) => [p, i === 0 ? prvky.volbaPole : prvky.dalsiVolby[i - 1].pole]);
+    // Popis okna pro čtečku: vysvětlení i volby (e-mail o stornu, dobropis), co je vidět.
+    const popis = [text && 'potvrzeniText', pole.length && 'potvrzeniVolba', ...prvky.dalsiVolby.map(v => v.id)].filter(Boolean).join(' ');
     if (popis) okno.setAttribute('aria-describedby', popis); else okno.removeAttribute('aria-describedby');
 
     predtimFokus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -326,13 +349,12 @@
       if (!nadpis) { const c = rozdel(otazka); nadpis = c.nadpis || 'Pokračovat?'; otazka = c.text; }
       otazka = [String(otazka || '').trim(), ROZEPSANO].filter(Boolean).join(' ');
     }
-    const jmenoVolby = volba.getAttribute('data-potvrdit-volba');
-    const pole = jmenoVolby ? form.elements.namedItem(jmenoVolby) : null;
+    const pole = jmenaVoleb(volba).map(j => form.elements.namedItem(j)).filter(p => p instanceof HTMLInputElement);
     seilPotvrdit(otazka, {
       nadpis: nadpis || undefined,
       ano: volba.getAttribute('data-potvrdit-ano') || undefined,
       nebezpecne: volba.hasAttribute('data-potvrdit-nebezpecne') ? true : undefined,
-      volba: pole instanceof HTMLInputElement ? pole : null,
+      volba: pole,
     }).then(ok => {
       if (!select.isConnected) return;
       if (!ok || !form.isConnected) { nastavVyber(select, puvodni.value); return; }
@@ -350,9 +372,10 @@
       const puvodni = puvodniVolba(select);
       if (puvodni) nastavVyber(select, puvodni.value);
       Array.from(select.options).forEach(o => {
-        const jmeno = o.getAttribute('data-potvrdit-volba');
-        const pole = jmeno && form ? form.elements.namedItem(jmeno) : null;
-        if (pole instanceof HTMLInputElement) pole.checked = pole.defaultChecked;
+        jmenaVoleb(o).forEach(jmeno => {
+          const pole = form ? form.elements.namedItem(jmeno) : null;
+          if (pole instanceof HTMLInputElement) pole.checked = pole.defaultChecked;
+        });
       });
     });
   });

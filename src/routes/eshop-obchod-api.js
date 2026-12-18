@@ -26,7 +26,7 @@
  */
 
 import { getDb } from '../db.js';
-import { eshopPodleKlice, zaznamenejPouziti } from '../eshop-klice.js';
+import { CESTA_KATALOGU_WEBU, JEN_KATALOG, eshopPodleKlice, klicJenKatalog, zaznamenejPouziti } from '../eshop-klice.js';
 import { branaKataloguEshopu, etagKatalogu, katalogProApi, shodaEtagu, VZOR_SOUBORU_FOTKY } from '../katalog.js';
 import { posliFotku } from '../katalog-fotky.js';
 import { dotazSortimentu, etagSortimentu, nastaveniSortimentu, otiskSkladuSortimentu, schemaWebu, sortimentProApi } from '../sortiment.js';
@@ -100,6 +100,8 @@ export default async function eshopObchodApiRoutes(fastify) {
   fastify.addHook('onRequest', async (request, reply) => {
     const shop = await eshopPodleKlice(sql, request.headers['authorization']);
     if (!shop) return reply.code(401).send({ error: 'Unauthorized' });
+    // Klíč Toneráčku otevře jen sortiment pro web (src/eshop-klice.js).
+    if (klicJenKatalog(shop) && request.routeOptions?.url !== CESTA_KATALOGU_WEBU) return reply.code(403).send(JEN_KATALOG);
     zaznamenejPouziti(sql, shop.api_key_id, request.log);
     request.eshop = shop;
   });

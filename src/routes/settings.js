@@ -4,7 +4,7 @@ import { rezimUprav } from '../upravy.js';
 import { jenDatum } from '../prazsky-cas.js';
 import { dalsiCisloRady, nahledRady, renderSeriesNumber, rokVPraze } from '../series-format.js';
 import { invalidateBrandCache, shopBrand } from '../brand.js';
-import { hashKlice, otiskKlice, vygenerujKlic } from '../eshop-klice.js';
+import { ESHOP_S_VLASTNIM_API, hashKlice, otiskKlice, vygenerujKlic } from '../eshop-klice.js';
 import { behySyncu, nactiZdroje, nastavMarketingEshopu, tajemstviZdroje, ulozZdroj, ZdrojError } from '../marketing/zdroje.js';
 import { maKlic } from '../marketing/tajemstvi.js';
 import { FeedNastaveniError, nactiFeedy, ulozFeed } from '../marketing/feedy.js';
@@ -19,12 +19,8 @@ import { DRUHY_NAKUPU, smiNakup } from '../nakupni-doklady.js';
 import { lideProPoptavky, nastaveniPoptavek, normalizujDomeny, platnyEmail, prevedPoptavkySystemu, ZAMEK_SYSTEMU_POPTAVEK } from '../poptavky.js';
 import { adresaAplikace } from '../email.js';
 
-/**
- * Toneráček jede přes /api/toneracek s klíčem z TONERACEK_API_KEY a jeho
- * účty jsou v crm_contacts. Klíč pro /api/eshop by mu založil druhou,
- * oddělenou sadu účtů, proto se pro něj nevydává.
- */
-const ESHOP_S_VLASTNIM_API = 'toneracek';
+// Toneráček (ESHOP_S_VLASTNIM_API) jede přes /api/toneracek a jeho klíč pro
+// /api/eshop otevře jen katalog pro web (src/eshop-klice.js).
 
 /**
  * Záložky detailu e-shopu (?tab=). Jediný seznam klíčů i popisků – šablona
@@ -73,8 +69,12 @@ const CHYBY_FIRMY = {
 };
 const textFirmy = (hodnota) => String(hodnota ?? '').trim();
 
-/** Doklad, jehož číslo řada přiděluje. Objednávky se nekontrolují, čísla mají v shop_orders. */
-const DOKLAD_RADY = { __proto__: null, faktura: 'issued', zalohova_faktura: 'proforma' };
+/**
+ * Doklady, jejichž čísla řada přiděluje. Objednávky se nekontrolují, čísla mají
+ * v shop_orders. Řada dobropisů (migrace 100) se hlídá i proti opravným dokladům
+ * převzatým z POHODY, které jsou vydanými fakturami s číslem RR04….
+ */
+const DOKLAD_RADY = { __proto__: null, faktura: ['issued'], zalohova_faktura: ['proforma'], dobropis: ['dobropis', 'issued'] };
 const DRUHY_RAD = ['faktura', 'zalohova_faktura', 'objednavka'];
 const ZNAKY_FORMATU = /^[A-Za-z0-9/._-]{1,30}$/;
 // Objednávka smí mít jen náhodné číslo (YYMMXXXX), doklad musí mít pořadí, ať řada nemá díry.
@@ -307,7 +307,7 @@ export default async function settingsRoutes(fastify) {
         const typDokladu = DOKLAD_RADY[rada.entity_type];
         if ((noveCislo || novyFormat) && typDokladu) {
           const cislo = renderSeriesNumber({ ...rada, format: format || null, current_number: poradi });
-          const [obsazeno] = await sql`SELECT id FROM accounting_invoices WHERE type = ${typDokladu} AND number = ${cislo} LIMIT 1`;
+          const [obsazeno] = await sql`SELECT id FROM accounting_invoices WHERE type = ANY(${typDokladu}) AND number = ${cislo} LIMIT 1`;
           if (obsazeno) return chyba('rada-obsazena');
         }
         zmeny.push({
@@ -483,7 +483,7 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
       maWebhookSecret: toneracek ? Boolean(process.env.SHOP_WEBHOOK_SECRET) : Boolean(shop.webhook_secret),
       tajemstviZProstredi: toneracek,
       otiskWebhookSecret: !toneracek && shop.webhook_secret ? otiskKlice(hashKlice(shop.webhook_secret)) : '',
-      vydavaEshopKlice: !toneracek,
+      klicJenKatalog: toneracek,
       novyEshopKlic: extra.novyEshopKlic || null,
       novyWebhookSecret: extra.novyWebhookSecret || null,
       serviceAccountEmail: serviceAccountEmail(),
@@ -555,10 +555,6 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
     if (!shopId) return reply.code(400).send('Neplatný eshop');
     const [shop] = await sql`SELECT id, slug FROM shops WHERE id = ${shopId}`;
     if (!shop) return reply.code(404).send('Eshop nenalezen');
-    if (shop.slug === ESHOP_S_VLASTNIM_API) {
-      return reply.redirect(`/nastaveni/eshopy/${shopId}?tab=napojeni&error=eshop-klic-toneracek`);
-    }
-
     const label = String(request.body?.label || '').trim().slice(0, 100);
     const { klic, hash, otisk } = vygenerujKlic();
     await sql`

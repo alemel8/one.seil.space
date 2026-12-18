@@ -328,6 +328,9 @@ schovaná v jeho uzávěru, a nic neotevřelo; okno teď otevírá skript strán
 |---|---|
 | `GET /ucetnictvi/vydane-faktury` | Seznam vydaných faktur; stará záložka `?typ=zalohove` přesměruje (302) na Zálohové faktury i s ostatními parametry (*Vydané a zálohové faktury* níž) |
 | `GET /ucetnictvi/zalohove-faktury` | Seznam zálohových faktur, v menu Účetnictví → Faktury → Zálohové faktury; právo Vydaných faktur |
+| `GET /ucetnictvi/dobropisy` | Seznam dobropisů, v menu Účetnictví → Faktury → Dobropisy; právo Vydaných faktur (*Dobropisy* níž) |
+| `GET /ucetnictvi/vydane-faktury/:id/dobropis` | Formulář dobropisu k vydané faktuře: celá faktura, nebo vybrané položky a kusy |
+| `POST /ucetnictvi/vydane-faktury/:id/dobropis` | Vystavit dobropis a se zaškrtnutím ho poslat zákazníkovi; chyba → `?chyba=<kód>` (`CHYBY_DOBROPISU`) |
 | `GET /ucetnictvi/vydane-faktury/nova` | Formulář nové faktury |
 | `POST /ucetnictvi/vydane-faktury/vytvorit` | Vytvořit fakturu |
 | `POST /ucetnictvi/vydane-faktury/:id/smazat` | Smazat doklad bez překážky (*Smazání vydaného dokladu* níž) |
@@ -383,6 +386,50 @@ Dřív byly zálohové záložkou `?typ=zalohove`. Ta přesměruje 302 na novou 
 i se stránkou, filtrem a hledáním, jen bez `typ`. Ne 301: trvalé přesměrování si
 prohlížeč uloží a po návratu na starší verzi by vedlo na adresu, kterou ta nezná.
 Opakovaný nebo neznámý `typ` dál otevře Vydané.
+
+### Dobropisy
+
+Dobropis je opravný daňový doklad k vydané faktuře (`type = 'dobropis'`,
+migrace 100, `src/dobropisy.js`). Rozhodnutí majitele 17. 12. 2026: dobropis jen
+k vystavené faktuře; jedna řada `YY04NNNNN` (RR04 jako opravné doklady v POHODĚ)
+pro SEIL i e-shopy (`invoice_number_series.entity_type = 'dobropis'`, Nastavení
+firmy → Číselné řady); peníze za kartu se vrací ručně ve Stripe přes odkaz
+z detailu dobropisu, platba převodem nebo QR převodem z účtu firmy.
+
+- **Částky** jsou záporné (o kolik se faktura snižuje), položky odkazují na
+  položky faktury (`opravuje_item_id`). Dobropisy po částech nevrátí víc kusů,
+  než faktura měla, a poslední zbytek položky se počítá odečtem, ať součet
+  dobropisů vyjde na haléř. Faktura bez položek (import z POHODY) jde jen celá.
+- **Stav:** Nezaplacena = K vrácení, Zaplacena = Vráceno (s datem vrácení),
+  Storno = vystavený omylem, fakturu už nesnižuje. Po splatnosti dobropis nemá.
+- **Detail** bydlí na `/ucetnictvi/vydane-faktury/:id` jako zálohovka (vlastní
+  šablona `dobropis-detail.ejs`) s kartou Vrácení peněz: u karty postup a odkaz
+  na hledání platby ve Stripe podle čísla objednávky, u převodu postup bez čísla
+  účtu zákazníka. Úprava položek není: chybný dobropis se stornuje nebo smaže.
+- **Faktura** s dobropisem má kartu Dobropisy a nejde smazat (`PROC_NELZE_SMAZAT.dobropis`).
+  Storno faktury, která už odešla e-mailem nebo je v POHODĚ, okno změny stavu
+  jen varuje a nabídne dobropis (rozhodnutí majitele, storno zůstává možné).
+- **Storno objednávky** s fakturou nabídne v okně storna (výběr stavu
+  v záhlaví detailu, `volbyStavu` v `src/stav-objednavky.js`) druhé zaškrtávátko
+  „Vystavit dobropis k faktuře … na …“ na celý zbytek faktury, předem
+  zaškrtnuté, pod volbou e-mailu o stornu; otázka okna to vysvětlí. Dobropis
+  odejde e-mailem se zaškrtnutým odesláním a otevře se jeho detail, chyba se
+  vrátí na detail objednávky hláškou nad záložkami (`?dobropis=<kód>`). Skryté
+  pole `dobropis` ve formuláři zapne až skript, bez JS se dobropis nevystaví.
+  Objednávka bez faktury dobropis nedostane. Opakované uložení storna nový
+  dobropis nevystaví (routa ho bere jen při přechodu na Stornována).
+- **PDF** je šablona faktury s nadpisem Opravný daňový doklad, opravovaným
+  dokladem, důvodem a datem uskutečnění opravy (`taxable_date`), bez platebních
+  instrukcí a QR.
+- **POHODA:** export vydaných faktur bere i dobropisy jako `issuedCorrectiveTax`
+  (vydaný opravný daňový doklad CZ) se zápornými položkami, `symPar` = VS
+  opravované faktury a datem opravy v `dateTax` i `dateApplicationVAT`. Před
+  ostrým použitím ověřit zkušebním importem.
+- **Přehledy tržeb** (Finanční přehled, domovská stránka, přehled CRM, ziskovost
+  a fakturace projektu, cash flow) počítají vydané faktury snížené o platné
+  dobropisy. Neuhrazeno u projektu jen z faktur.
+- **Párování s bankou a výplatami Stripe** zatím není (etapa 2): vrácení se
+  zapíše ručně stavem Vráceno.
 
 ### Vystavení faktury
 
@@ -1837,8 +1884,9 @@ logo e-shopu, objednávka bez systému faviconu SEIL (`views/includes/doklad-log
 |---|---|
 | `GET …` | Seznam: záložky podle stavu (poptávky Otevřené, Zodpovězené, Zrušené, Vše; nabídky Nové, Schválené, Odmítnuté, Vše; objednávky Otevřené, Dodané, Zrušené, Vše), hledání (`?q=` číslo dokladu i navázaného dokladu, u objednávky i číslo vydané nabídky Q a přijaté objednávky e-shopu, předmět, číslo dodavatele, název a IČO dodavatele), filtr systému (`?system=` id, `seil`), stránkování |
 | `POST …/vytvorit` | Modál Nová poptávka / nabídka / objednávka: předmět (povinný), dodavatel z CRM (`vyber.js`), systém, měna, termín. Objednávka bez dodavatele a se systémem převezme dodavatele zboží e-shopu (`shops.dodavatel_crm_company_id`). Číslo z roční řady, 303 na detail v úpravách |
-| `GET …/:id` | Detail na záložkách (od 16. 12. 2026, karty pod sebou): první záložka Poptávka / Nabídka / Objednávka (Položky, Co poptáváme / Podmínky nabídky, Dodavatel, Vyřízení, u poptávky a nabídky Navázané doklady; tužka jen tady, režim úprav otevře vždy ji), u objednávky `?tab=objednavky` Přijaté objednávky s rozpadem Do objednávek a skladu a `?tab=faktury` Přijaté faktury s Navázanými doklady, pak `?tab=prilohy` a `?tab=historie` (Historie a Smazání). Vydaná objednávka s e-shopem má v Položkách sloupce **Objednáno** (kusy řádku ze všech navázaných přijatých objednávek bez stornovaných, shoda kódu řádku s kódem dodavatele nebo SKU položky) a **Skladem** (na skladě One SEIL teď přes vazby SKU a kód karty, děleno násobkem vazby; `–` bez karty nebo když je sklad e-shopu Vypnutý), `src/radky-vo.js` |
-| `POST …/:id` | Uložení hlavičky i řádků jedním režimem úprav, pod zámkem dokladu; řádek bez názvu se neuloží, křížek ✕ u řádku ho v úpravách vyprázdní a skryje (Zrušit úpravy ho vrátí) |
+| `GET …/:id` | Detail na záložkách (od 16. 12. 2026, karty pod sebou): první záložka Poptávka / Nabídka / Objednávka (Položky, Co poptáváme / Podmínky nabídky, Dodavatel, Vyřízení, u poptávky a nabídky Navázané doklady; tužka jen tady, režim úprav otevře vždy ji), u objednávky `?tab=objednavky` Přijaté objednávky s rozpadem Do objednávek a skladu a `?tab=faktury` Přijaté faktury s Navázanými doklady, pak `?tab=prilohy` a `?tab=historie` (Historie a Smazání). Vydaná objednávka s e-shopem má v Položkách sloupce **Objednáno** (kusy řádku ze všech navázaných přijatých objednávek bez stornovaných, shoda kódu řádku s kódem dodavatele nebo SKU položky) a **Skladem** (na skladě One SEIL teď přes vazby SKU a kód karty, děleno násobkem vazby; `–` bez karty nebo když je sklad e-shopu Vypnutý), `src/radky-vo.js`. Pod názvem řádku **štítky objednávek** `#číslo` (odkaz na přijatou objednávku s právem a v rozsahu): navázané objednávky bez stornovaných, jejichž položka patří řádku (stejné párování jako Objednáno); text „obj. #…“ z poznámky řádku se pak na obrazovce ani v poli poznámky neukazuje (zadání 17. 12. 2026). **Řádky z katalogu** (zadání 17. 12. 2026, `src/katalog-vo.js`): objednávka s e-shopem, který má katalog v One SEIL (sortiment Dílny: varianty, název jako na dokladu webu „Značka Produkt - Odstín (č. 123)“; Toneráčku: produkty bez akčních kupónů), má v editoru místo názvu a kódu rozbalovací výběr s hledáním (`public/js/vyber.js`, hledá se v názvu, kódu dodavatele i SKU); kód řádku je kód dodavatele, jinak SKU (jako u Objednat u dodavatele), sloupec Kód dodavatele je jen ke čtení a po výběru se hned ukážou štítky a Objednáno. Katalog stáhne skript editoru až při otevření úprav. Původní řádek, který v katalogu není, zůstává první volbou. Objednávka bez e-shopu nebo e-shop bez katalogu píše dál volný text |
+| `POST …/:id` | Uložení hlavičky i řádků jedním režimem úprav, pod zámkem dokladu; řádek bez názvu se neuloží, křížek ✕ u řádku ho v úpravách vyprázdní a skryje (Zrušit úpravy ho vrátí). Vydaná objednávka s katalogem e-shopu (podle vybraného systému): nový řádek s kódem mimo katalog (a nový řádek bez kódu) odmítne celé uložení `?error=mimoKatalog&upravit=1` dřív, než se cokoli zapíše; řádek, který doklad už měl (stejný kód, bez kódu stejný název), projde (`radekMimoKatalog`) |
+| `GET /ucetnictvi/vydane-objednavky/zbozi/:id/katalog` | Katalog e-shopu objednávky pro výběr řádků (`katalogVo`): JSON `{ polozky: [[kód, název, SKU?], …] }` seřazený podle názvu, SKU jen když se liší od kódu; `ETag` podle verze sortimentu (`"s<shop>-<verze>-vo"`), `Cache-Control: private, no-cache`, shoda `If-None-Match` = 304; bez katalogu 404. Strážce hlídá právo zboží a rozsah |
 | `POST …/:id/prilohy`, `…/:id/prilohy/:pid/smazat` | Přílohy (PDF nabídky, ceník, specifikace), soubor pod náhodným jménem `nakup-<16 hex>`; návrat na `?tab=prilohy` |
 | `POST …/:id/smazat` | Smazání i s řádky, historií a přílohami (soubory z disku až po commitu); odmítnutí vrací na `?tab=historie&smazatError=…#smazani` |
 | `POST /ucetnictvi/prijate-nabidky/z-poptavky/:id` | „Vytvořit přijatou nabídku“ z vydané poptávky (`:id` je id poptávky) |
@@ -3500,10 +3548,52 @@ na kartě Napojení webu (`POST /obchod/katalog/sortiment/import-vlnahep`,
 volby povolit úbytek a velké změny cen, běží na pozadí, souběh odmítne);
 karta ukazuje posledních 5 importů.
 
+**Import cen a skladu TOP** (`src/sortiment-top.js`,
+`src/sortiment-top-denne.js`, `scripts/import-top.js`; zadání majitele
+17. 12. 2026): nákupní cena a sklad produktů Toneráčku přímo ze SQL databáze
+POHODY dodavatele u STORMWARE (MS SQL přes `tedious`, jen čtení, pouští jen
+IP z whitelistu). Dřív je scénář v Make zapisoval do tabulky Dodavatelé
+v Airtable, naposledy 31. 8. 2026.
+- Zásoby: sklad `= TOPKA =` s nenulovou cenou v cenové hladině `SEIL`
+  (`SkCeny`, `SKzCn.ProdejC`, bez DPH); sklad = `StavZ − Rezer`, nejméně 0.
+  17. 12. 2026 2 080 kódů, přesně ty, které vedl Make (cena seděla
+  u 2 079 z 2 080). Sklady REKLAMACE a NEPOUŽÍVAT nejsou naše; účet vidí
+  i hladiny jiných odběratelů TOP, čte se jen SEIL.
+- Párování podle `supplierCode` (bez okrajů, velkými písmeny); víc
+  produktů může sdílet kód. Kód mimo zásoby = `costPrice` [0] a `stock` [0],
+  web produkt neprodává; produkt bez kódu (kupóny) beze změny. Hodnoty mají
+  tvar vyhledávání (pole s jedním číslem), přepočet (`sPrepoctem`,
+  `prepocetToneracku`) dopočítá prodejní cenu, cenu za stránku a multipacky,
+  ruční cena zůstane. Kódy TOP bez produktu (17. 12. 2026: 182) import jen
+  počítá, nic nezakládá.
+- Pojistky: úbytek cen u víc než max(20, 5 %) produktů s cenou import
+  zastaví (jiná databáze nebo hladina); skok nákupní ceny o víc než 50 %
+  se nezapíše (sklad ano) a hlásí se. Obojí povolí tlačítko pro jeden běh
+  (`POST /obchod/katalog/sortiment/import-top`, jen správce, na pozadí)
+  nebo `--ceny`, `--vyradit` u skriptu.
+- Databáze: POHODA má databázi na rok (`StwPh_01546449_<rok>`), TOP vede
+  i rok 2026 v jednotce 2025. Bez `TOP_DB_NAME` se vezme nejnovější
+  dostupná; 3 dny bez uložení = upozornění v události a push.
+- Zapisuje i před přepnutím webu na One SEIL (Airtable ceny TOP už
+  nedostává, katalog čtou vydané objednávky). Import z Airtable je přepíše,
+  další import TOP je vrátí: při přepínání pustit po importu z Airtable
+  i import TOP.
+- Denně od 5:00 (kontrola každých 10 minut), jeden úspěšný za den, po
+  chybě za hodinu, nejvýš 3 pokusy; událost `import` s `detail.zdroj =
+  'top'` (počty, nezapsané skoky, upozornění), nepovedený nebo s upozorněním
+  push. `TOP_IMPORT=0` vypne. Karta Napojení webu ukazuje posledních 5.
+- `scripts/import-top.js` bez `--zapsat` vypíše plán proti sortimentu
+  (spárováno, kódy mimo TOP, kódy bez produktu, změny cen). Zkouška
+  17. 12. 2026 nad kopií sortimentu z Airtable: spárováno 2 083 produktů,
+  40 s kódem mimo zásoby (v Airtable už cena 0), změna nákupní ceny 5
+  (jedna o 0,30 Kč, čtyři prázdné na 0), sklad 1 205 produktů a 122
+  multipacků; zápis 0,35 s, druhý běh nic.
+
 Testy: `test/migrace-075.test.js`, `test/sortiment-import-airtable.test.js`,
 `test/sortiment-api.test.js`, `test/sortiment-vypocty.test.js`,
 `test/sortiment-vlnahep.test.js`, `test/sortiment-sprava.test.js`,
-`test/sortiment-p4b.test.js`, `test/sortiment-p5.test.js`.
+`test/sortiment-p4b.test.js`, `test/sortiment-p5.test.js`,
+`test/sortiment-top.test.js`.
 
 ## Archiv Airtable (`scripts/archiv-airtable.js`, P6)
 
