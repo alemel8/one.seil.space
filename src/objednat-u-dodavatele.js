@@ -632,13 +632,25 @@ export async function objednatUDodavatele(sql, { user, ids, firmaId = null, fetc
     const vynechaneSeSkladem = [...vynechane, ...skladem.map((x) => ({ cislo: x.cislo, duvod: 'skladem' }))];
     const zapsano = await sql.begin(async (tx) => {
       await tx`SELECT id FROM shop_orders WHERE id = ANY(${zamknout}::text[]) ORDER BY id FOR UPDATE`;
+      // Pod zámek ještě před porovnáním vazeb i nezrušené VO, na které mají
+      // objednávky běhu vazbu s celým zbožím, spolu s VO zdroje zbytku.
+      // Smazání a zrušení VO (smazNakup, uložení dokladu) zamyká jen VO, ne
+      // objednávky: bez toho by vlastní VO mohla zaniknout mezi kontrolou
+      // a zápisem zbytkové vazby a ta by vznikla bez příznaku smíšené
+      // (F2P-RA-1). Takhle smazání buď doběhne dřív (podpis nesedí, běh
+      // skončí souběhem), nebo počká na konec běhu. Pořadí zámků objednávky →
+      // VO jako u objednatZeSkladu; smazání a uložení VO objednávky nezamyká.
+      const zive = await tx`
+        SELECT id FROM nakupni_doklady
+         WHERE druh = 'vydana_objednavka' AND stav <> 'zrusena'
+           AND (id = ANY(${cilove}::text[]) OR id IN (
+                 SELECT doklad_id FROM nakupni_doklady_objednavky
+                  WHERE order_id = ANY(${zamknout}::text[]) AND cardinality(kody_zbytku) = 0))
+         ORDER BY id FOR UPDATE`;
       if (podpisVazeb(await objednaneKody(tx, zamknout), zamknout) !== podpisVazeb(objednane, zamknout)) return null;
       // VO zdroje zbytku mezitím zrušená: vazba by vedla na zboží, které nepřijde.
-      if (cilove.length) {
-        const zive = await tx`
-          SELECT id FROM nakupni_doklady WHERE id = ANY(${cilove}::text[]) AND stav <> 'zrusena' ORDER BY id FOR UPDATE`;
-        if (zive.length !== cilove.length) return null;
-      }
+      const zamcene = new Set(zive.map((x) => x.id));
+      if (cilove.some((id) => !zamcene.has(id))) return null;
       const zalozena = radky.polozky.length ? await zalozObjednavkuDodavateli(tx, {
         nazev: `Z přijatých objednávek ${ceskeDatum(datum)}`,
         datum, stav: 'rozpracovana', shopId: shop.id, firmaId: dodavatel,
@@ -658,6 +670,15 @@ export async function objednatUDodavatele(sql, { user, ids, firmaId = null, fetc
       // z dřívějška), až po zbytkyNaCele: zbytkové vazby platí jen s vlastní VO.
       await oznacSmisene(tx, zamknout);
       return { zalozena, navazano };
+    }).catch((err) => {
+      // Uváznutí (40P01): doplnění rozpadu zamkne VO a pak čeká na objednávku,
+      // kterou drží tento běh. Postgres jednu transakci vrátí; tenhle běh se
+      // pak hlásí jako souběh (zkusit znovu), ne jako chyba serveru.
+      if (err?.code === '40P01') {
+        log?.warn?.({ shopId: shop.id }, 'Objednat u dodavatele: uváznutí zámků, běh vrácen jako souběh');
+        return null;
+      }
+      throw err;
     });
     vysledek.vynechane.push(...vynechane);
     if (!zapsano) {

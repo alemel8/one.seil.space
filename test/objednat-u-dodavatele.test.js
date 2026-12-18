@@ -1065,6 +1065,186 @@ describe('objednat u dodavatele proti databázi', { skip: PRESKOCIT }, () => {
     }
   });
 
+  // ── Souběh se smazáním a zrušením vlastní VO (F2P-RA-1, kontrola 18. 12. 2026) ──
+  // Smazání (smazNakup) i zrušení VO zamyká jen VO. Běh Objednat zamkne po
+  // objednávkách i jejich vlastní VO, a to ještě před porovnáním vazeb:
+  // smazání tak doběhne dřív (běh skončí souběhem), nebo počká na konec běhu.
+  // Okno se vynutí zámkem, který drží třetí spojení.
+  /** Drží zámek z fn(tx) ve vlastní transakci, dokud se nezavolá pust() (pak rollback). */
+  function drz(db, fn) {
+    let pust;
+    const brana = new Promise((ok) => { pust = ok; });
+    let zamceno;
+    const hotovo = new Promise((ok) => { zamceno = ok; });
+    const p = db.begin(async (tx) => { await fn(tx); zamceno(); await brana; throw new Error('rollback-drz'); })
+      .catch((e) => { if (e.message !== 'rollback-drz') throw e; });
+    return { zamceno: hotovo, pust: async () => { pust(); await p; }, p };
+  }
+  /** Počká, až na zámek v této DB čeká aspoň `n` spojení (nebo doběhne `konec`). */
+  async function cekejNaZamky(db, n, konec = new Promise(() => {})) {
+    let hotovo = false;
+    konec.then(() => { hotovo = true; }, () => { hotovo = true; });
+    for (let i = 0; i < 1000 && !hotovo; i++) {
+      const [{ c }] = await db`SELECT COUNT(*)::int AS c FROM pg_stat_activity
+                                WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+      if (c >= n) return true;
+      await new Promise((ok) => setTimeout(ok, 5));
+    }
+    return hotovo;
+  }
+  const zrusVo = (db, id) => db.begin(async (tx) => {
+    await tx`SELECT id FROM nakupni_doklady WHERE id = ${id} FOR UPDATE`;
+    await tx`UPDATE nakupni_doklady SET stav = 'zrusena', modified_at = NOW() WHERE id = ${id}`;
+  });
+
+  test('souběh (F2P-RA-1): smazání i zrušení vlastní VO během běhu `uz` se zbytkem dá K objednání a zbytková vazba je smíšená', async () => {
+    const druhe = postgres(lokalniDatabaze(), { max: 3, onnotice: () => {} });
+    const o = {};
+    const vo = [];
+    try {
+      for (const [i, jm] of [[0, 'smazání'], [1, 'zrušení']]) {
+        const n = 151 + i * 2;
+        o[`zz${i}`] = await zaplacenaProd(c(String(n)), [polozka(`R${i}B`)], n);
+        o[`p${i}`] = await zaplacenaProd(c(String(n + 1)), [polozka(`R${i}A`), polozka(`R${i}B`)], n + 1);
+        odpoved = planPodle({
+          [c(String(n))]: { objednat: [radekPlanu(`R${i}B`, 10, 10)], zbytek: [{ sku: `VH-R${i}B`, kusu: 9 }] },
+          [c(String(n + 1))]: { objednat: [radekPlanu(`R${i}A`, 10, 10)], zeZbytku: [{ sku: `VH-R${i}B`, kusu: 1, zObjednavky: c(String(n)) }], zbytek: [{ sku: `VH-R${i}A`, kusu: 9 }] },
+        });
+        const [vlastni] = (await objednatUDodavatele(sql, { user: u.A, ids: [o[`p${i}`]], log })).zalozene;
+        const [zdroj] = (await objednatUDodavatele(sql, { user: u.A, ids: [o[`zz${i}`]], log })).zalozene;
+        vo.push(vlastni.id, zdroj.id);
+
+        // Běh p (`uz`, zbytek k VO zdroje) čeká na zámek VO zdroje; mezitím smazání / zrušení vlastní VO.
+        const h = drz(druhe, (tx) => tx`SELECT id FROM nakupni_doklady WHERE id = ${zdroj.id} FOR UPDATE`);
+        await h.zamceno;
+        const beh = objednatUDodavatele(sql, { user: u.A, ids: [o[`p${i}`]], log });
+        beh.catch(() => {});
+        assert.ok(await cekejNaZamky(druhe, 1, beh), `${jm}: běh čeká na zámek`);
+        const akce = i === 0 ? smazNakup(druhe, 'vydana_objednavka', vlastni.id, { uzivatelId: u.A.id }) : zrusVo(druhe, vlastni.id);
+        akce.catch(() => {});
+        // Akce doběhne hned (běh vlastní VO ještě nezamkl), nebo čeká na běh.
+        await cekejNaZamky(druhe, 2, akce);
+        await h.pust();
+        const v = await beh;
+        await akce;
+
+        const klic = `p${i}`;
+        const vazby = await vazbyVo(o, zdroj.id);
+        assert.equal((await stavySkladu(f.prod, o))[klic], 'k_objednani', `${jm}: vlastní zboží není v žádné živé VO`);
+        if (v.chyby.length) {
+          assert.deepEqual(v.chyby.map((x) => x.kod), ['soubeh'], `${jm}: běh po akci skončí souběhem`);
+          assert.equal(vazby[klic], undefined, `${jm}: po souběhu žádná zbytková vazba`);
+        } else {
+          assert.deepEqual(vazby[klic], [`R${i}B`, true], `${jm}: zbytková vazba je smíšená (akce počkala na běh)`);
+        }
+        assert.equal((await uzObjednane(sql, [o[klic]])).get(o[klic]), undefined, `${jm}: nic u dodavatele`);
+      }
+    } finally {
+      await druhe.end();
+      if (vo.length) await sql`DELETE FROM nakupni_doklady WHERE id = ANY(${vo}::text[])`;
+      await sql`DELETE FROM shop_orders WHERE id = ANY(${Object.values(o)}::text[])`;
+    }
+  });
+
+  test('souběh (F2P-RA-1): smazání i zrušení vlastní VO, zatímco běh zakládá VO zdroje (čeká na číselnou řadu), dá K objednání', async () => {
+    const druhe = postgres(lokalniDatabaze(), { max: 3, onnotice: () => {} });
+    const o = {};
+    const vo = [];
+    try {
+      for (const [i, jm] of [[0, 'smazání'], [1, 'zrušení']]) {
+        const n = 161 + i * 2;
+        o[`zz${i}`] = await zaplacenaProd(c(String(n)), [polozka(`S${i}B`)], n);
+        o[`p${i}`] = await zaplacenaProd(c(String(n + 1)), [polozka(`S${i}A`), polozka(`S${i}B`)], n + 1);
+        odpoved = planPodle({
+          [c(String(n))]: { objednat: [radekPlanu(`S${i}B`, 10, 10)], zbytek: [{ sku: `VH-S${i}B`, kusu: 9 }] },
+          [c(String(n + 1))]: { objednat: [radekPlanu(`S${i}A`, 10, 10)], zeZbytku: [{ sku: `VH-S${i}B`, kusu: 1, zObjednavky: c(String(n)) }], zbytek: [{ sku: `VH-S${i}A`, kusu: 9 }] },
+        });
+        const [vlastni] = (await objednatUDodavatele(sql, { user: u.A, ids: [o[`p${i}`]], log })).zalozene;
+        vo.push(vlastni.id);
+
+        // Běh [zz, p] zakládá VO zdroje a čeká na číselnou řadu VO, kterou drží jiné zakládání.
+        const h = drz(druhe, (tx) => tx`SELECT dalsi_interni_cislo('VO', CURRENT_DATE)`);
+        await h.zamceno;
+        const beh = objednatUDodavatele(sql, { user: u.A, ids: [o[`zz${i}`], o[`p${i}`]], log });
+        beh.catch(() => {});
+        assert.ok(await cekejNaZamky(druhe, 1, beh), `${jm}: běh čeká na číselnou řadu`);
+        const akce = i === 0 ? smazNakup(druhe, 'vydana_objednavka', vlastni.id, { uzivatelId: u.A.id }) : zrusVo(druhe, vlastni.id);
+        akce.catch(() => {});
+        // Vlastní VO drží běh: akce čeká na jeho konec.
+        assert.ok(await cekejNaZamky(druhe, 2, akce), `${jm}: akce čeká na běh`);
+        await h.pust();
+        const v = await beh;
+        await akce;
+        assert.deepEqual([v.zalozene.length, v.chyby], [1, []], `${jm}: běh založil VO zdroje`);
+        vo.push(v.zalozene[0].id);
+
+        const klic = `p${i}`;
+        assert.deepEqual((await vazbyVo(o, v.zalozene[0].id))[klic], [`S${i}B`, true], `${jm}: zbytková vazba k nové VO je smíšená`);
+        assert.equal((await stavySkladu(f.prod, o))[klic], 'k_objednani', `${jm}: vlastní zboží není v žádné živé VO`);
+        // Sériově (běh, pak akce): totéž.
+        await stavVoProd(v.zalozene[0].id, 'dodana');
+        assert.equal((await stavySkladu(f.prod, o))[klic], 'k_objednani', `${jm}: ani po Dodané VO zdroje není připravená`);
+      }
+    } finally {
+      await druhe.end();
+      if (vo.length) await sql`DELETE FROM nakupni_doklady WHERE id = ANY(${vo}::text[])`;
+      await sql`DELETE FROM shop_orders WHERE id = ANY(${Object.values(o)}::text[])`;
+    }
+  });
+
+  test('uváznutí zámků (doplnění rozpadu drží VO a čeká na objednávku): běh skončí souběhem, ne chybou', async (t) => {
+    const [{ rolsuper }] = await sql`SELECT rolsuper FROM pg_roles WHERE rolname = current_user`;
+    if (!rolsuper) { t.skip('deadlock_timeout jde nastavit jen superuživateli'); return; }
+    const druhe = postgres(lokalniDatabaze(), { max: 3, onnotice: () => {} });
+    const o = {
+      zz: await zaplacenaProd(c('171'), [polozka('TB')], 171),
+      p: await zaplacenaProd(c('172'), [polozka('TA'), polozka('TB')], 172),
+    };
+    odpoved = planPodle({
+      [c('171')]: { objednat: [radekPlanu('TB', 10, 10)], zbytek: [{ sku: 'VH-TB', kusu: 9 }] },
+      [c('172')]: { objednat: [radekPlanu('TA', 10, 10)], zeZbytku: [{ sku: 'VH-TB', kusu: 1, zObjednavky: c('171') }], zbytek: [{ sku: 'VH-TA', kusu: 9 }] },
+    });
+    const vo = [];
+    try {
+      const [vlastni] = (await objednatUDodavatele(sql, { user: u.A, ids: [o.p], log })).zalozene;
+      const [zdroj] = (await objednatUDodavatele(sql, { user: u.A, ids: [o.zz], log })).zalozene;
+      vo.push(vlastni.id, zdroj.id);
+      // Jako doplnRozpady: VO pod zámkem, pak řádek s odkazem na objednávku
+      // (FOR KEY SHARE). Uváznutí odhalí běh (kratší deadlock_timeout).
+      let pust;
+      const brana = new Promise((ok) => { pust = ok; });
+      let zamceno;
+      const hotovoZamek = new Promise((ok) => { zamceno = ok; });
+      const rozpad = druhe.begin(async (tx) => {
+        await tx`SET LOCAL deadlock_timeout = '20s'`;
+        await tx`SELECT id FROM nakupni_doklady WHERE id = ${vlastni.id} FOR UPDATE`;
+        zamceno();
+        await brana;
+        await tx`SELECT id FROM shop_orders WHERE id = ${o.p} FOR KEY SHARE`;
+      });
+      await hotovoZamek;
+      const beh = objednatUDodavatele(sql, { user: u.A, ids: [o.p], log });
+      beh.catch(() => {});
+      assert.ok(await cekejNaZamky(druhe, 1, beh), 'běh čeká na vlastní VO');
+      pust();
+      const v = await beh;
+      await rozpad;
+      assert.deepEqual(v, {
+        zalozene: [], skladem: [], chyby: [{ shopId: f.prod, eshop: `Dílna P ${r}`, kod: 'soubeh' }],
+        vynechane: [{ cislo: c('172'), duvod: 'uz', vo: `${vlastni.cislo}, ${zdroj.cislo}` }],
+      });
+      assert.equal((await vazbyVo(o, zdroj.id)).p, undefined, 'vrácený běh nic nezapsal');
+      // Zopakovaný běh doběhne.
+      const znovu = await objednatUDodavatele(sql, { user: u.A, ids: [o.p], log });
+      assert.deepEqual(znovu.chyby, []);
+      assert.deepEqual((await vazbyVo(o, zdroj.id)).p, ['TB', true]);
+    } finally {
+      await druhe.end();
+      if (vo.length) await sql`DELETE FROM nakupni_doklady WHERE id = ANY(${vo}::text[])`;
+      await sql`DELETE FROM shop_orders WHERE id = ANY(${Object.values(o)}::text[])`;
+    }
+  });
+
   test('ruční přidání k VO příznak nemění (jako v 21f1a91); další běh akce s objednávkou ho dopočítá podle stavu', async () => {
     const o = {
       zz: await zaplacenaProd(c('141'), [polozka('WA')], 141),

@@ -1986,8 +1986,14 @@ Počty:
   balení nese (vlastní řádky v ní nemá); vrátí se jako „už ve VO“ s čísly
   svých VO a starších VO zdroje (zakládaná VO v tom čísle není, navázání
   ukazuje událost `navazani` na ní). Zápis je
-  v transakci akce: zámky i těchto objednávek, VO zdroje `FOR UPDATE`, mezitím
-  zrušená VO zdroje → souběh. Objednávka, které plán webu nedá nic
+  v transakci akce: zámky i těchto objednávek, pak `FOR UPDATE` VO zdroje
+  i nezrušených VO, na které mají objednávky běhu vazbu s celým zbožím,
+  a teprve potom kontrola vazeb; mezitím zrušená VO zdroje → souběh.
+  Smazání a zrušení VO zamyká jen VO: vlastní VO tak nezanikne mezi
+  kontrolou a zápisem zbytkové vazby (ta by vznikla bez příznaku smíšené,
+  F2P-RA-1), smazání doběhne dřív (souběh) nebo počká na konec běhu.
+  Uváznutí s doplněním rozpadu (zamkne VO, pak čeká na objednávku) vrátí
+  Postgres jako 40P01 a běh skončí souběhem, ne chybou serveru. Objednávka, které plán webu nedá nic
   k objednání ani ze zbytku balení, dostane značku „skladem“ (*Zboží skladem*
   níž); zbytek ze zdroje bez VO nebo objednávka bez zboží značku nedostane.
   Plán s chybou odpisu se vezme s upozorněním (web podle něj počítá zbytky).
@@ -2085,7 +2091,8 @@ jejíž zboží už celé je ve VO („už ve VO“ s čísly VO), u plánu webu
 (nezaplacená, před 29. 11. 2026), s běžícím odpisem, s chybou bez plánu a ta,
 která nic objednat nepotřebuje. Vynechaná se nenaváže a jde vybrat znovu;
 poznámka objednávky vypíše zahrnuté i vynechané s důvodem. Web se ptá mimo
-transakci, transakce pak zamkne vybrané objednávky a znovu ověří, že se
+transakci, transakce pak zamkne vybrané objednávky (u plánu webu i jejich
+nezrušené VO s celým zbožím a VO zdroje zbytku) a znovu ověří, že se
 jejich VO mezitím nezměnily (`podpisVazeb`, jinak chyba „souběh“ a nic
 nevznikne). Seznam ukazuje ve sloupci Sklad čísla vydaných objednávek (`data-u-dodavatele`)
 a zaškrtnutí podle `data-objednat` počítá jen objednávky, které jde objednat.
