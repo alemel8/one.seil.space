@@ -303,6 +303,10 @@ export function popisDlazdiceSkladu(souhrn = {}) {
  *   kadence        kadence pro UI ({ pristi }), duvody (na detailu
  *                  duvodyNaDetailu ze src/expedice.js),
  *   sentBy, rucneOdeslano  kdo a jak objednávku do skladu poslal
+ *   kompletni      všechno zboží je v interním skladu (odznak Objednávka
+ *                  kompletní, src/skladem-objednavky.js): K objednání pak
+ *                  neříká, že je potřeba objednávat, ale jak ji označit
+ *                  Připraveno k odeslání (stav sám se nemění)
  *
  * Vrací { stav, text, ton, barva, svg, odeslat, vyzva, upozorneni }:
  * `odeslat` = patří sem tlačítko Odeslat do skladu (po nejistém výsledku
@@ -313,7 +317,7 @@ export function popisDlazdiceSkladu(souhrn = {}) {
  */
 export function popisSkladuDetail(order, {
   nakupy = [], chybejici = [], smiSklad = false, kadence = null, duvody = {},
-  sentBy = null, rucneOdeslano = false, bezZbozi = Boolean(order?.bez_zbozi),
+  sentBy = null, rucneOdeslano = false, bezZbozi = Boolean(order?.bez_zbozi), kompletni = false,
 } = {}) {
   const stav = order.sklad_stav;
   const vo = Array.isArray(nakupy) ? nakupy : [];
@@ -333,7 +337,9 @@ export function popisSkladuDetail(order, {
           + (order.tracking_number ? '' : ' – zásilka se podá až při expedici');
       break;
     case 'k_objednani':
-      text = zacatekKObjednani(order) + ' – zboží je potřeba objednat u dodavatele. Vydanou objednávku založíte v seznamu objednávek akcí Objednat u dodavatele.';
+      text = kompletni
+        ? zacatekKObjednani(order) + ' – zboží je celé skladem, objednávat nic není potřeba. Jako Připraveno k odeslání ji označí akce Objednat u dodavatele v seznamu objednávek.'
+        : zacatekKObjednani(order) + ' – zboží je potřeba objednat u dodavatele. Vydanou objednávku založíte v seznamu objednávek akcí Objednat u dodavatele.';
       break;
     case 'objednano': {
       const otevrene = vo.filter((n) => n.otevrena);

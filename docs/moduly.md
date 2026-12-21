@@ -2297,7 +2297,7 @@ má týž nadpis), na rozdíl od Vydaných objednávek výše.
 | `PATCH /api/toneracek/orders/:id/payment-method` | Změna způsobu platby po neúspěšné kartě |
 | `GET /api/toneracek/orders/:id/payment-details` | Variabilní symbol, účet a zálohová faktura pro e-shop |
 | `PATCH /api/toneracek/orders/:id/tracking` | Aktualizace tracking čísla |
-| `GET /ucetnictvi/objednavky` | Seznam objednávek: bez parametru celkový přehled všech e-shopů (logo e-shopu v prvním sloupci), `?eshop=<slug>` jeden e-shop; nahoře dlaždice e-shopů |
+| `GET /ucetnictvi/objednavky` | Seznam objednávek: bez parametru celkový přehled všech e-shopů (logo e-shopu v prvním sloupci), `?eshop=<slug>` jeden e-shop; nahoře dlaždice e-shopů. Filtry `?q=` (číslo, jméno, e-mail, telefon, číslo faktury, firma), `?produkt=` (název, SKU nebo kód dodavatele kterékoli položky, ILIKE s `%` a `_` doslova, nejvýš 200 znaků; požadavek majitele 21. 12. 2026), `?status=`, `?sklad=` |
 | `GET /ucetnictvi/objednavky/:id` | Detail objednávky se záložkami (`?tab=ekonomika`, `doklady`, `poznamka`; Základní informace bez parametru, viz *Detail přijaté objednávky*); v záhlaví ikona balíku (`stavBalikuProDetail`) a výběr stavu, `?balik=<kód>` ukáže výsledek podání balíku |
 | `POST /ucetnictvi/objednavky/:id/stav` | Změna stavu z výběru v záhlaví + automatická faktura; vrací se na záložku z těla (`tab`, ověřenou proti záložkám uživatele), `send_email` = e-mail o stornu; bez `status` (bez JavaScriptu, vybraný stav z e-shopu je vypnutá volba) beze změny zpět na detail, neznámý stav 400 |
 | `POST /ucetnictvi/objednavky/:id/poznamka` | Interní poznámka (záložka Poznámka), vrací `?tab=poznamka&saved=1` |
@@ -2378,7 +2378,35 @@ na ní (`potrebyZalozky`): řádek Sklad a potvrzení platby na Základních
 informacích, připomínku platby a Navázané doklady na Dokladech (řetěz
 dokladů s `?prevod=` na každé záložce kvůli hlášce), Ekonomiku na své.
 Záhlaví (faktura, zálohová, balík, vydané objednávky zboží, sledování, stav
-skladu po přepnutí) se počítá vždy.
+skladu po přepnutí, Skladem u položek) se počítá vždy.
+
+**Skladem u položek a Objednávka kompletní** (požadavek majitele 21. 12.
+2026, `src/skladem-objednavky.js`): u e-shopu se skladem One SEIL (sklad
+v Evidenci a výš s „faktury od“, dnes Dílna) mají Položky objednávky sloupec
+**Skladem** a v záhlaví vedle čísla objednávky svítí zelený odznak
+**Objednávka kompletní**, když je všechno zboží v interním skladu. Jen
+otevřená objednávka: ne Vyřízená ani Stornovaná, bez výdejky, bez sledování
+rezervacemi a bez faktury z doby před „faktury od“; jinak sloupec ani odznak
+nejsou (selhání výpočtu se zaloguje a stránka jde dál bez nich). Pořadí jako
+Objednat u dodavatele (`pridelKarte`) a Skladem pro web: objednávka bere
+volné kusy karty (na skladě − rezervace) až po starších živých objednávkách
+(výběr jako `kusySkladu`), objednávka, která sama sklad nedrží (Čeká na
+platbu, Platba se nezdařila), až po všech živých. Kusy kryté vydanou
+objednávkou zboží (`S.krytoNakupem`) jsou její jen po Dorazilo (výdej pod
+příjemkou); dokud nedorazily, položka pokrytá není, i kdyby volný sklad
+stačil (výdejka by je při vyřízení neodepsala). Číslo ve sloupci = kusy toho
+SKU, které má objednávka ve skladu (volno po starších + dorazilé, děleno
+násobkem vazby, u multipacku nejmenší přes karty), zeleně pokrytá položka,
+oranžově částečně, červeně nic nebo bez skladové karty; pod číslem proč
+nestačí („… ks čeká na dodávku“, „… ks drží starší objednávky“), v tooltipu
+stav na skladě a čísla starších objednávek, které kusy vzaly. Pomocné řádky
+(doprava, dobírka, sleva, práce) sloupec nemají; položka bez vazby na kartu
+kompletnost vylučuje. Na rozdíl od sloupce Skladem na vydané objednávce
+(`src/radky-vo.js`, fyzický stav karty) jde o kusy pro tuhle objednávku.
+Stav skladu objednávky se tím nemění: kompletní objednávka e-shopu bez
+skladu zůstává K objednání, dokud ji akce Objednat u dodavatele neoznačí
+Připraveno k odeslání; řádek Sklad pak jen neradí objednávat
+(`popisSkladuDetail(…, { kompletni })`).
 
 Řádek Platba v kartě Platba a doprava: zaplacená objednávka (`paid_at`,
 zaplacená zálohová) „Zaplaceno“, stornovaná jinak „Objednávka je

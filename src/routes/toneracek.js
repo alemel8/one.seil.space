@@ -37,6 +37,8 @@ import { nactiPotvrzeniPlatby, popisPotvrzeniPlatby } from '../potvrzeni-platby.
 import { adresaObjednavky, potrebyZalozky, zalozkaObjednavky, zalozkyObjednavky } from '../detail-objednavky.js';
 import { volbyStavu } from '../stav-objednavky.js';
 import { rezimUprav } from '../upravy.js';
+import { sklademKObjednavce } from '../skladem-objednavky.js';
+import { escapujLike } from '../hledani.js';
 
 const PRAZSKY_CAS = new Intl.DateTimeFormat('cs-CZ', {
   timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -965,6 +967,9 @@ export default async function toneracekRoutes(fastify) {
     if (!request.user) return reply.redirect('/prihlasit');
 
     const q            = parametr(request.query.q);
+    // Produkt (požadavek majitele 21. 12. 2026): název, SKU nebo kód
+    // dodavatele kterékoli položky objednávky, bez ohledu na velikost písmen.
+    const produkt      = parametr(request.query.produkt).slice(0, 200);
     const statusFilter = parametr(request.query.status);
     const skladZadany  = parametr(request.query.sklad);
     const skladFilter  = SKLAD_STAVY.includes(skladZadany) ? skladZadany : '';
@@ -998,6 +1003,14 @@ export default async function toneracekRoutes(fastify) {
       o.email ILIKE ${'%'+q+'%'} OR o.phone ILIKE ${'%'+q+'%'} OR
       o.invoice_number ILIKE ${'%'+q+'%'} OR o.company ILIKE ${'%'+q+'%'}
     )`);
+    if (produkt) {
+      const vzor = '%' + escapujLike(produkt) + '%';
+      conditions.push(sql`EXISTS (
+        SELECT 1 FROM shop_order_items i
+         WHERE i.order_id = o.id
+           AND (i.name ILIKE ${vzor} OR i.sku ILIKE ${vzor} OR i.supplier_code ILIKE ${vzor})
+      )`);
+    }
     if (statusFilter) conditions.push(sql`o.status = ${statusFilter}`);
 
     const where  = conditions.length ? sql`WHERE ${conditions.reduce((a, b) => sql`${a} AND ${b}`)}` : sql``;
@@ -1012,7 +1025,7 @@ export default async function toneracekRoutes(fastify) {
       cesta: '/ucetnictvi/objednavky',
       query: { ...request.query, sklad: skladFilter },
       celkem: count,
-      zachovat: ['q', 'status', 'sklad'],
+      zachovat: ['q', 'produkt', 'status', 'sklad'],
       pevne: shop ? { eshop: shop.slug } : {},
     });
     // Druh běhu kvůli tooltipu ve sloupci Sklad: ranní, nebo ruční.
@@ -1139,7 +1152,7 @@ export default async function toneracekRoutes(fastify) {
       user: request.user, orders, total: count, shop: shop ? sVzhledem(shop) : null, eshopy, nadpis, hromadneDoSkladu,
       eshopPodleId, souhrny,
       eshopQs: eshopParam(shop), strany,
-      q, statusFilter, skladFilter, statusCounts, ORDER_STATUSES, skladCounts, stavSkladu,
+      q, produkt, statusFilter, skladFilter, statusCounts, ORDER_STATUSES, skladCounts, stavSkladu,
       duvody: DUVODY_POZASTAVENI,
       expedice, preskoceno, error: request.query.error || null, normalizujCisloZasilky,
       uDodavatele, objednano, vynechano, skladem, chybyObjednani,
@@ -1175,6 +1188,16 @@ export default async function toneracekRoutes(fastify) {
     const potreba      = potrebyZalozky(tab, { prevod: request.query.prevod });
 
     const items        = await sql`SELECT * FROM shop_order_items WHERE order_id = ${order.id} ORDER BY id`;
+    // Skladem u položek a odznak Objednávka kompletní v záhlaví (požadavek
+    // majitele 21. 12. 2026, src/skladem-objednavky.js): jen e-shop se
+    // skladem One SEIL a otevřená objednávka, jinak null. Odznak je na každé
+    // záložce, proto se počítá vždy. Selhání stránku nezastaví.
+    let skladem        = null;
+    try {
+      skladem = await sklademKObjednavce(sql, { shop, order, items });
+    } catch (err) {
+      request.log.error({ err, orderId: order.id }, 'Skladem u položek objednávky se nepodařilo spočítat');
+    }
     const [invoice]    = await sql`SELECT id, number, type, status, total_amount, currency FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'issued' LIMIT 1`;
     // Storno objednávky s fakturou nabídne dobropis na to, co z faktury zbývá
     // (rozhodnutí majitele 17. 12. 2026, src/dobropisy.js). Bez faktury nic.
@@ -1276,7 +1299,7 @@ export default async function toneracekRoutes(fastify) {
     return reply.view('pages/toneracek/order-detail.ejs', {
       pageTitle: `Objednávka #${order.order_number}`,
       currentPath: '/ucetnictvi/objednavky', user: request.user,
-      order, items, invoice: invoice || null, proforma: proforma || null,
+      order, items, invoice: invoice || null, proforma: proforma || null, skladem,
       // Storno s fakturou nabídne v okně storna dobropis na zbytek faktury
       // (src/dobropisy.js, rozhodnutí majitele 17. 12. 2026).
       dobropisPriStornu: oprava && oprava.zbyva > 0 ? { zbyva: oprava.zbyva, currency: invoice.currency } : null,

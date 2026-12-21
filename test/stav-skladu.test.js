@@ -130,6 +130,11 @@ test('detail: K objednání, Objednáno se seznamem VO, Připraveno, Vyřízeno'
     'dobírka není zaplacená');
   assert.deepEqual([k.stav, k.ton, k.barva, k.odeslat, k.vyzva, k.upozorneni], ['k_objednani', 'varovani', 'var(--ton-varovani-text)', false, null, null]);
   assert.equal(k.svg, S.svgSkladu('k_objednani'));
+  // Odznak Objednávka kompletní (src/skladem-objednavky.js): stav zůstává, text neradí objednávat.
+  const kk = detail({ sklad_stav: 'k_objednani' }, { kompletni: true });
+  assert.equal(kk.text, 'Zaplaceno – zboží je celé skladem, objednávat nic není potřeba. Jako Připraveno k odeslání ji označí akce Objednat u dodavatele v seznamu objednávek.');
+  assert.deepEqual([kk.stav, kk.ton], ['k_objednani', 'varovani']);
+  assert.equal(detail({ sklad_stav: 'objednano' }, { kompletni: true }).text, 'Objednáno do skladu – čeká na zboží od dodavatele', 'jiné stavy beze změny');
 
   const o = detail({ sklad_stav: 'objednano' }, {
     nakupy: [vo(), vo({ cislo: 'VO26-0002', stav: 'dodana', stavText: 'Dodaná', otevrena: false }), vo({ cislo: 'VO26-0003', stav: 'objednana', stavText: 'Objednaná' })],

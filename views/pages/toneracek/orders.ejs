@@ -14,7 +14,7 @@
     return '/ucetnictvi/objednavky' + (p.length ? '?' + p.join('&') : '');
   };
 
-  const filtrAktivni = q || statusFilter || skladFilter;
+  const filtrAktivni = q || locals.produkt || statusFilter || skladFilter;
   const nekolik = total >= 2 && total <= 4;
   // Chip je odkaz na filtr, zvolený se pozná podle rámečku.
   const chipStyl = (aktivni) => 'display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:8px;font-size:13px;font-weight:500;text-decoration:none;'
@@ -238,6 +238,8 @@
   <% if (strany.vlastniVelikost) { %><input type="hidden" name="velikost" value="<%= strany.naStranku %>"><% } %>
   <% if (shop) { %><input type="hidden" name="eshop" value="<%= shop.slug %>"><% } %>
   <input type="text" name="q" value="<%= q || '' %>" placeholder="Číslo, jméno, e-mail…" class="form-control" aria-label="Hledat číslo, jméno, e-mail, telefon nebo firmu">
+  <%# Produkt: název, SKU nebo kód dodavatele kterékoli položky (požadavek majitele 21. 12. 2026). %>
+  <input type="text" name="produkt" value="<%= locals.produkt || '' %>" placeholder="Produkt, SKU…" class="form-control filtr-uzsi" aria-label="Produkt: název, SKU nebo kód dodavatele položky" title="Objednávky s položkou, jejíž název, SKU nebo kód dodavatele obsahuje tento text">
   <select name="status" class="form-select" aria-label="Stav">
     <option value="">Všechny stavy</option>
     <% ORDER_STATUSES.forEach(s => { %>
