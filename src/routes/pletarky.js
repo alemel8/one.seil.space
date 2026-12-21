@@ -62,7 +62,8 @@ const CHYBY = {
   'stitek-nejisty': 'Zásilkovna neodpověděla včas, není jisté, jestli zásilka vznikla. Najděte ji v klientské sekci Zásilkovny podle čísla objednávky u štítku: když tam je, zrušte ji tam; pak záznam zahoďte a vytvořte štítek znovu.',
   'stitek-pdf': 'Štítek se ze Zásilkovny nepodařilo stáhnout. Zkuste to za chvíli znovu.',
   'stitek-nejde-zrusit': 'Zásilkovna zásilku zrušit nedovolila: balík už nejspíš převzala.',
-  'stitek-zruseni': 'Zrušení zásilky se nepodařilo (Zásilkovna neodpověděla nebo odmítla). Zkuste to znovu, případně ji zrušte v klientské sekci Zásilkovny.',
+  'stitek-zruseni': 'Zásilkovna zrušení odmítla. Zkuste to znovu, případně zásilku zrušte v klientské sekci Zásilkovny.',
+  'stitek-zruseni-nejiste': 'Zásilkovna neodpověděla, není jisté, jestli zásilku zrušila. Zkuste Zrušit za chvíli znovu: když už zrušená je, štítek se tak označí.',
   'stitek-stav': 'Štítek je v jiném stavu, než stránka ukazovala. Načetl jsem aktuální stav.',
 };
 
@@ -436,13 +437,14 @@ export default async function pletarkyRoutes(fastify) {
     if (vysledek.chyba === 'nenalezen') return reply.code(404).send('Štítek nenalezen');
     if (vysledek.chyba === 'nejde-zrusit') return reply.redirect(adresaStitku(id, 'error=stitek-nejde-zrusit'));
     if (vysledek.chyba === 'zasilkovna') return reply.redirect(adresaStitku(id, 'error=stitek-zruseni'));
+    if (vysledek.chyba === 'nejiste') return reply.redirect(adresaStitku(id, 'error=stitek-zruseni-nejiste'));
     if (vysledek.chyba) return reply.redirect(adresaStitku(id, 'error=stitek-stav'));
     return reply.redirect(adresaStitku(id, 'saved=stitek-zrusen'));
   });
 
   fastify.post('/crm/pletarky/:id/stitky/:sid/zahodit', async (request, reply) => {
     const { id, sid } = request.params;
-    const vysledek = await zahoditStitek(sql, id, sid);
+    const vysledek = await zahoditStitek(sql, id, sid, { uzivatelId: request.user.id });
     if (vysledek.chyba === 'nenalezen') return reply.code(404).send('Štítek nenalezen');
     if (vysledek.chyba) return reply.redirect(adresaStitku(id, 'error=stitek-stav'));
     request.log.info({ pletarka: id, userId: request.user.id }, 'štítek pletařky: nejistý záznam zahozen');

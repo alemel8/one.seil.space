@@ -15,13 +15,15 @@
 // s jednorázovým klíčem formuláře, takže dvojí odeslání druhou zásilku
 // nezaloží. Odmítnutí Zásilkovnou řádek smaže, nejistý výsledek (odpověď
 // nepřišla) ho nechá jako nejista: jestli zásilka vznikla, ukáže klientská
-// sekce Zásilkovny podle čísla objednávky, záznam pak člověk zahodí.
+// sekce Zásilkovny podle čísla objednávky, záznam pak člověk zahodí (zůstane
+// skrytý jako zahozena a drží své číslo). Vzniklá zásilka se ze záznamu
+// nikdy nesmaže. Volání Zásilkovny neběží v transakci ani pod zámkem řádku.
 //
 // Osobní údaje: do logu jen id, nikdy jméno, e-mail ani telefon.
 
 import { randomUUID } from 'node:crypto';
 import { PRAVO_POPTAVKY, platnyEmail, radek, rozsahPoptavek } from './poptavky.js';
-import { ChybaZasilky, fetchPacketLabelPdf, vytvorZasilku, zrusZasilku } from './packeta.js';
+import { ChybaZasilky, fetchPacketLabelPdf, fetchPacketStatus, vytvorZasilku, zrusZasilku } from './packeta.js';
 
 export const LIMITY_STITKU = Object.freeze({
   jmeno: 100, prijmeni: 100, email: 254, telefon: 50, mistoId: 12, mistoNazev: 300,
@@ -42,6 +44,7 @@ export const STAVY_STITKU = Object.freeze([
   ['vytvorena', 'Vytvořena'],
   ['nejista', 'Nejisté'],
   ['zrusena', 'Zrušena'],
+  ['zahozena', 'Zahozena'],
 ]);
 
 /** Nový jednorázový klíč formuláře. */
@@ -149,7 +152,10 @@ export async function zakazkyProStitek(sql, pletarkaId, user) {
   });
 }
 
-/** Štítky pletařky od nejnovějšího, s číslem poptávky (odkaz jen s právem, rozhodne šablona). */
+/**
+ * Štítky pletařky od nejnovějšího, s číslem poptávky (odkaz jen s právem,
+ * rozhodne šablona). Zahozené záznamy ne: jsou jen pojistkou čísla objednávky.
+ */
 export async function stitkyPletarky(sql, pletarkaId) {
   return sql`
     SELECT s.id, s.public_id, s.poptavka_id, s.cislo, s.jmeno, s.prijmeni, s.misto_id, s.misto_nazev,
@@ -157,7 +163,7 @@ export async function stitkyPletarky(sql, pletarkaId) {
            p.cislo AS poptavka_cislo
       FROM pletarky_stitky s
       LEFT JOIN poptavky p ON p.id = s.poptavka_id
-     WHERE s.pletarka_id = ${String(pletarkaId)}
+     WHERE s.pletarka_id = ${String(pletarkaId)} AND s.stav <> 'zahozena'
      ORDER BY s.created_at DESC, s.id DESC
      LIMIT 200
   `;
@@ -199,8 +205,11 @@ export async function vytvorStitek(sql, { pletarkaId, udaje, user, fetchImpl, en
   // Záznam před voláním Zásilkovny. Číslo objednávky u Zásilkovny (number,
   // jen písmena a číslice, nejvýš 36 znaků): číslo poptávky bez pomlčky
   // (POP26-0003 → POP260003, druhý štítek téže poptávky POP260003S2), bez
-  // zakázky PLET<id>.
+  // zakázky PLET<id>. Pořadí jen roste: počítá se pod zámkem poptávky
+  // z nejvyššího dosavadního a zahozené záznamy své číslo drží. Uvolní ho jen
+  // řádek smazaný po odmítnutí, a taková zásilka u Zásilkovny nevznikla.
   const stitek = await sql.begin(async (tx) => {
+    if (poptavka) await tx`SELECT 1 FROM poptavky WHERE id = ${poptavka.id} FOR NO KEY UPDATE`;
     const [r] = await tx`
       INSERT INTO pletarky_stitky (pletarka_id, shop_id, poptavka_id, klic, odesilatel, jmeno, prijmeni, email, telefon,
                                    misto_id, misto_nazev, hodnota, hmotnost, created_by)
@@ -212,27 +221,22 @@ export async function vytvorStitek(sql, { pletarkaId, udaje, user, fetchImpl, en
     `;
     if (!r) return null;
     let cisloZasilky = `PLET${r.id}`;
+    let poradi = null;
     if (poptavka) {
-      const [{ poradi }] = await tx`SELECT count(*)::int AS poradi FROM pletarky_stitky WHERE poptavka_id = ${poptavka.id} AND id <= ${r.id}`;
+      [{ poradi }] = await tx`SELECT COALESCE(max(poradi), 0)::int + 1 AS poradi FROM pletarky_stitky WHERE poptavka_id = ${poptavka.id}`;
       cisloZasilky = cisloProZasilkovnu(poptavka.cislo, poradi) || cisloZasilky;
     }
-    await tx`UPDATE pletarky_stitky SET cislo = ${cisloZasilky} WHERE id = ${r.id}`;
+    await tx`UPDATE pletarky_stitky SET cislo = ${cisloZasilky}, poradi = ${poradi} WHERE id = ${r.id}`;
     return { ...r, cislo: cisloZasilky };
   });
   if (!stitek) return { duplicitni: true };
 
+  let z;
   try {
-    const z = await vytvorZasilku({
+    z = await vytvorZasilku({
       cislo: stitek.cislo, jmeno: udaje.jmeno, prijmeni: udaje.prijmeni, email: udaje.email, telefon: udaje.telefon,
       mistoId: udaje.misto_id, hodnota: udaje.hodnota, hmotnost: udaje.hmotnost, odesilatel,
     }, fetchImpl ? { fetchImpl } : {});
-    await sql`
-      UPDATE pletarky_stitky SET stav = 'vytvorena', packet_id = ${z.id}, barcode = ${z.barcode}, vytvorena_at = NOW(), chyba = ''
-       WHERE id = ${stitek.id}
-    `;
-    log?.info({ pletarka: p.id, stitek: stitek.id, poptavka: poptavka?.id ?? null, packetId: z.id, userId: user?.id ?? null },
-      'štítek pletařky: zásilka vytvořena');
-    return { ok: true, stitek: { ...stitek, packet_id: z.id, barcode: z.barcode } };
   } catch (err) {
     if (err instanceof ChybaZasilky && err.nejiste) {
       await sql`UPDATE pletarky_stitky SET stav = 'nejista', chyba = ${err.message.slice(0, 500)} WHERE id = ${stitek.id}`;
@@ -247,6 +251,24 @@ export async function vytvorStitek(sql, { pletarkaId, udaje, user, fetchImpl, en
     }
     throw err;
   }
+
+  // Zásilka vznikla: od teď se záznam nesmaže, ani když zápis selže. Zkusí se
+  // ještě jednou; když nevyjde ani to, zůstane podava_se a za dvě minuty se
+  // ukáže jako nejistý (ID zásilky je v logu).
+  const zapis = () => sql`
+    UPDATE pletarky_stitky SET stav = 'vytvorena', packet_id = ${z.id}, barcode = ${z.barcode}, vytvorena_at = NOW(), chyba = ''
+     WHERE id = ${stitek.id}
+  `;
+  try {
+    await zapis().catch(() => zapis());
+  } catch (err) {
+    log?.error({ pletarka: p.id, stitek: stitek.id, packetId: z.id, barcode: z.barcode, err: err.message },
+      'štítek pletařky: zásilka vznikla, ale záznam se nepodařilo uložit');
+    return { nejiste: true, stitek };
+  }
+  log?.info({ pletarka: p.id, stitek: stitek.id, poptavka: poptavka?.id ?? null, packetId: z.id, userId: user?.id ?? null },
+    'štítek pletařky: zásilka vytvořena');
+  return { ok: true, stitek: { ...stitek, packet_id: z.id, barcode: z.barcode } };
 }
 
 /** Názvy polí Zásilkovny řečí formuláře. */
@@ -282,37 +304,61 @@ export async function pdfStitku(sql, pletarkaId, stitekId, { fetchImpl } = {}) {
 }
 
 /**
+ * Je zásilka u Zásilkovny zrušená? true / false, null = nejde zjistit.
+ * Rozhoduje po chybě cancelPacket: požadavek mohl projít a ztratit se jen
+ * odpověď, nebo zásilku mezitím zrušilo souběžné kliknutí.
+ */
+async function zasilkaZrusena(packetId, fetchImpl) {
+  try {
+    return (await fetchPacketStatus(packetId, fetchImpl ? { fetchImpl } : {})).codeText === 'cancelled';
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Zruší zásilku u Zásilkovny a označí štítek jako zrušený. Vrací { ok } nebo
- * { chyba: nenalezen | stav | nejde-zrusit | zasilkovna }. Řádek je zamčený
- * po dobu volání, druhé zrušení počká a uvidí stav zrusena.
+ * { chyba: nenalezen | stav | nejde-zrusit | zasilkovna | nejiste }.
+ * Volání Zásilkovny běží mimo transakci (žádný zámek na desítky sekund);
+ * zápis platí jen pro štítek, který je pořád vytvorena, takže souběžné
+ * zrušení nic nezdvojí. Po chybě rozhodne stav zásilky u Zásilkovny:
+ * zrušená se zapíše jako zrušená, nezjistitelný stav vrátí nejiste.
  */
 export async function zrusitStitek(sql, pletarkaId, stitekId, { uzivatelId = null, fetchImpl, log = null } = {}) {
-  return sql.begin(async (tx) => {
-    const s = await najdiStitek(tx, pletarkaId, stitekId, { zamknout: true });
-    if (!s) return { chyba: 'nenalezen' };
-    if (s.stav !== 'vytvorena') return { chyba: 'stav' };
-    try {
-      await zrusZasilku(s.packet_id, fetchImpl ? { fetchImpl } : {});
-    } catch (err) {
-      log?.warn({ pletarka: String(pletarkaId), stitek: s.id, err: err.message }, 'štítek pletařky: zrušení zásilky selhalo');
-      return { chyba: err.nejdeZrusit ? 'nejde-zrusit' : 'zasilkovna' };
+  const s = await najdiStitek(sql, pletarkaId, stitekId);
+  if (!s) return { chyba: 'nenalezen' };
+  if (s.stav !== 'vytvorena') return { chyba: 'stav' };
+  try {
+    await zrusZasilku(s.packet_id, fetchImpl ? { fetchImpl } : {});
+  } catch (err) {
+    const zrusena = await zasilkaZrusena(s.packet_id, fetchImpl);
+    if (zrusena !== true) {
+      log?.warn({ pletarka: String(pletarkaId), stitek: s.id, err: err.message, stavZjisten: zrusena !== null },
+        'štítek pletařky: zrušení zásilky selhalo');
+      if (err.nejdeZrusit) return { chyba: 'nejde-zrusit' };
+      return { chyba: zrusena === null ? 'nejiste' : 'zasilkovna' };
     }
-    await tx`UPDATE pletarky_stitky SET stav = 'zrusena', zrusena_at = NOW(), zrusil = ${uzivatelId} WHERE id = ${s.id}`;
-    log?.info({ pletarka: String(pletarkaId), stitek: s.id, packetId: s.packet_id }, 'štítek pletařky: zásilka zrušena');
-    return { ok: true };
-  });
+  }
+  await sql`
+    UPDATE pletarky_stitky SET stav = 'zrusena', zrusena_at = NOW(), zrusil = ${uzivatelId}
+     WHERE id = ${s.id} AND stav = 'vytvorena'
+  `;
+  log?.info({ pletarka: String(pletarkaId), stitek: s.id, packetId: s.packet_id }, 'štítek pletařky: zásilka zrušena');
+  return { ok: true };
 }
 
 /**
  * Zahodí záznam s nejistým výsledkem (obsluha v klientské sekci Zásilkovny
- * zjistila, že zásilka nevznikla, nebo ji tam zrušila). Jiný stav nesmaže.
+ * zjistila, že zásilka nevznikla, nebo ji tam zrušila). Jiný stav nezahodí.
+ * Řádek zůstává jako zahozena (v seznamu skrytý), ať jeho číslo objednávky
+ * nedostane další štítek téže zakázky.
  */
-export async function zahoditStitek(sql, pletarkaId, stitekId, { now = new Date() } = {}) {
+export async function zahoditStitek(sql, pletarkaId, stitekId, { uzivatelId = null, now = new Date() } = {}) {
   return sql.begin(async (tx) => {
     const s = await najdiStitek(tx, pletarkaId, stitekId, { zamknout: true });
     if (!s) return { chyba: 'nenalezen' };
     if (!jeNejisty(s, now)) return { chyba: 'stav' };
-    await tx`DELETE FROM pletarky_stitky WHERE id = ${s.id}`;
+    await tx`UPDATE pletarky_stitky SET stav = 'zahozena', zahozena_at = NOW(), zahodil = ${uzivatelId} WHERE id = ${s.id}`;
     return { ok: true };
   });
 }

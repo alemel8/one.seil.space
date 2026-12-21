@@ -50,6 +50,15 @@ const SOAP_FAULT = (druh, text) => `<?xml version="1.0" encoding="UTF-8"?>
 <SOAP-ENV:Envelope xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/"><SOAP-ENV:Body><SOAP-ENV:Fault>
 <faultcode>SOAP-ENV:Server</faultcode><faultstring>${text}</faultstring><detail><${druh}/></detail></SOAP-ENV:Fault></SOAP-ENV:Body></SOAP-ENV:Envelope>`;
 const PDF = Buffer.from('%PDF-1.4\n%stitek\n');
+const STAV_XML = (codeText) => SOAP_OK(`<packetStatusResponse><packetStatusResult><statusCode>1</statusCode><codeText>${codeText}</codeText>`
+  + `<statusText>stav</statusText><dateTime>2026-12-21T10:00:00</dateTime></packetStatusResult></packetStatusResponse>`);
+/** fetch Zásilkovny podle metody SOAP (cancelPacket, packetStatus): tělo, nebo vyhozená chyba. */
+const podleMetody = (odpovedi) => falesnyFetch((url, init) => {
+  const metoda = String(init.headers.SOAPAction || '').split('/').pop();
+  const o = odpovedi[metoda];
+  if (o instanceof Error) throw o;
+  return o;
+});
 
 /** fetch, který vrátí dané tělo a zapamatuje si požadavky. */
 function falesnyFetch(odpoved, { status = 200 } = {}) {
@@ -317,9 +326,13 @@ describe('štítky v databázi', { skip: PRESKOCIT }, () => {
     assert.match(s.chyba, /neodpověděla/);
     assert.equal(jeNejisty(s), true);
 
-    // Nejistý jde zahodit, vytvořený ne.
-    assert.deepEqual(await zahoditStitek(sql, pletarka, s.public_id), { ok: true });
-    assert.equal(await radek(s.id), undefined);
+    // Nejistý jde zahodit (zůstane skrytý jako zahozena), vytvořený ne.
+    assert.deepEqual(await zahoditStitek(sql, pletarka, s.public_id, { uzivatelId: spravce.id }), { ok: true });
+    const zahozeny = await radek(s.id);
+    assert.equal(zahozeny.stav, 'zahozena');
+    assert.ok(zahozeny.zahozena_at);
+    assert.ok(!(await stitkyPletarky(sql, pletarka)).some((x) => x.id === s.id), 'v seznamu není');
+    assert.deepEqual(await zahoditStitek(sql, pletarka, s.public_id), { chyba: 'stav' }, 'podruhé nic');
     const [vytvoreny] = await sql`SELECT public_id FROM pletarky_stitky WHERE pletarka_id = ${pletarka} AND stav = 'vytvorena' LIMIT 1`;
     assert.deepEqual(await zahoditStitek(sql, pletarka, vytvoreny.public_id), { chyba: 'stav' });
     assert.deepEqual(await zahoditStitek(sql, 'jina-pletarka', vytvoreny.public_id), { chyba: 'nenalezen' });
@@ -367,6 +380,82 @@ describe('štítky v databázi', { skip: PRESKOCIT }, () => {
     const seznam = await stitkyPletarky(sql, pletarka);
     assert.ok(seznam.length >= 4);
     assert.equal(seznam[0].id, s.id, 'od nejnovějšího');
+  });
+
+  test('zrušení bez odpovědi: rozhodne stav zásilky u Zásilkovny', async () => {
+    const novy = async (id) => (await vytvorStitek(sql, { pletarkaId: pletarka, udaje: udaje(), user: spravce,
+      fetchImpl: falesnyFetch(OK_XML(id)), env: ENV })).stitek;
+    const vyprselo = Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+
+    // Zrušení prošlo, ztratila se jen odpověď: stav „cancelled“ → zrušená.
+    const a = await novy('6666666661');
+    const f = podleMetody({ cancelPacket: vyprselo, packetStatus: STAV_XML('cancelled') });
+    assert.deepEqual(await zrusitStitek(sql, pletarka, a.public_id, { fetchImpl: f }), { ok: true });
+    assert.deepEqual(f.pozadavky.map((x) => x.init.headers.SOAPAction.split('/').pop()), ['cancelPacket', 'packetStatus']);
+    assert.equal((await radek(a.id)).stav, 'zrusena');
+
+    // Stav nejde zjistit: nejisté, štítek zůstává vytvořený.
+    const b = await novy('6666666662');
+    assert.deepEqual(await zrusitStitek(sql, pletarka, b.public_id,
+      { fetchImpl: podleMetody({ cancelPacket: vyprselo, packetStatus: new TypeError('fetch failed') }) }), { chyba: 'nejiste' });
+    assert.equal((await radek(b.id)).stav, 'vytvorena');
+
+    // Zásilkovna odmítla a zásilka zrušená není: chyba, stav beze změny.
+    assert.deepEqual(await zrusitStitek(sql, pletarka, b.public_id,
+      { fetchImpl: podleMetody({ cancelPacket: SOAP_FAULT('PacketIdFault', 'x'), packetStatus: STAV_XML('received data') }) }), { chyba: 'zasilkovna' });
+    assert.equal((await radek(b.id)).stav, 'vytvorena');
+
+    // Druhé kliknutí po souběžném zrušení: Zásilkovna odmítne, stav řekne zrušená → hotovo.
+    assert.deepEqual(await zrusitStitek(sql, pletarka, b.public_id,
+      { fetchImpl: podleMetody({ cancelPacket: SOAP_FAULT('CancelNotAllowedFault', 'no'), packetStatus: STAV_XML('cancelled') }) }), { ok: true });
+    assert.equal((await radek(b.id)).stav, 'zrusena');
+  });
+
+  test('vzniklá zásilka se ze záznamu nesmaže, ani když selže zápis', async () => {
+    let selhani = 0;
+    const zlySql = (limit) => {
+      selhani = 0;
+      const obal = (strings, ...hodnoty) => {
+        if (Array.isArray(strings) && strings.join('?').includes("SET stav = 'vytvorena'") && selhani < limit) {
+          selhani += 1;
+          return Promise.reject(new Error('spojení s databází přerušeno'));
+        }
+        return sql(strings, ...hodnoty);
+      };
+      obal.begin = (...a) => sql.begin(...a);
+      return obal;
+    };
+
+    // Jedno selhání: druhý pokus zápis dokončí.
+    const v1 = await vytvorStitek(zlySql(1), { pletarkaId: pletarka, udaje: udaje(), user: spravce, fetchImpl: falesnyFetch(OK_XML('7777777771')), env: ENV });
+    assert.equal(v1.ok, true);
+    assert.equal(selhani, 1);
+    assert.equal((await radek(v1.stitek.id)).stav, 'vytvorena');
+
+    // Dvě selhání: záznam zůstane (podava_se → za chvíli nejistý), nesmaže se.
+    const v2 = await vytvorStitek(zlySql(2), { pletarkaId: pletarka, udaje: udaje(), user: spravce, fetchImpl: falesnyFetch(OK_XML('7777777772')), env: ENV });
+    assert.equal(v2.nejiste, true);
+    const s2 = await radek(v2.stitek.id);
+    assert.equal(s2.stav, 'podava_se');
+    assert.equal(jeNejisty(s2, new Date(Date.now() + 3 * 60_000)), true);
+  });
+
+  test('číslo objednávky se neopakuje: souběžné štítky i po zahozeném záznamu', async () => {
+    const zaklad = poptavka.cislo.replace('-', '');
+    const [{ max }] = await sql`SELECT max(poradi)::int AS max FROM pletarky_stitky WHERE poptavka_id = ${poptavka.id}`;
+    const soubezne = await Promise.all([1, 2, 3].map((i) => vytvorStitek(sql, { pletarkaId: pletarka,
+      udaje: udaje({ poptavka_id: poptavka.id }), user: spravce, fetchImpl: falesnyFetch(OK_XML(`880000000${i}`)), env: ENV })));
+    const cisla = await Promise.all(soubezne.map(async (v) => (await radek(v.stitek.id)).cislo));
+    assert.deepEqual(cisla.sort(), [max + 1, max + 2, max + 3].map((n) => `${zaklad}S${n}`).sort());
+
+    // Nejistý zahozený drží své číslo, další štítek dostane následující.
+    const nejisty = await vytvorStitek(sql, { pletarkaId: pletarka, udaje: udaje({ poptavka_id: poptavka.id }), user: spravce,
+      fetchImpl: falesnyFetch(new TypeError('fetch failed')), env: ENV });
+    assert.equal((await radek(nejisty.stitek.id)).cislo, `${zaklad}S${max + 4}`);
+    assert.deepEqual(await zahoditStitek(sql, pletarka, nejisty.stitek.public_id), { ok: true });
+    const dalsi = await vytvorStitek(sql, { pletarkaId: pletarka, udaje: udaje({ poptavka_id: poptavka.id }), user: spravce,
+      fetchImpl: falesnyFetch(OK_XML('8800000009')), env: ENV });
+    assert.equal((await radek(dalsi.stitek.id)).cislo, `${zaklad}S${max + 5}`);
   });
 });
 

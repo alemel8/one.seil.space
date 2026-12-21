@@ -1036,11 +1036,15 @@ odesílatel je host adresy e-shopu pletařky (`dilnavlnenka.cz`, stejné pole
 Zakázka (poptávka, u které je pletařka vybraná, v rozsahu uživatele a jen
 s právem k Poptávkám) předvyplní jméno, kontakt a hodnotu z objednávky; bez
 ní se příjemce vyplní ručně. Číslo objednávky u Zásilkovny je číslo poptávky
-bez pomlčky (`POP260003`, další štítek `POP260003S2`), bez zakázky `PLET<id>`.
+bez pomlčky (`POP260003`, další štítek `POP260003S2`), bez zakázky `PLET<id>`;
+pořadí jen roste (zámek poptávky, unikátní index na čísle).
 Řádek vzniká před voláním Zásilkovny s jednorázovým klíčem formuláře, takže
 dvojí odeslání druhou zásilku nezaloží. Odmítnutí řádek smaže, nejistý
 výsledek (odpověď nepřišla) ho nechá jako Nejisté: obsluha zkontroluje
-klientskou sekci Zásilkovny a záznam zahodí. PDF (A6 na A4, pletařka tiskne
+klientskou sekci Zásilkovny a záznam zahodí (zůstane skrytý jako `zahozena`
+a drží své číslo). Vzniklá zásilka se ze záznamu nesmaže, ani když selže
+zápis. Zrušení běží mimo transakci; po chybě nebo vypršení času rozhodne stav
+zásilky (`packetStatus`, `cancelled`). PDF (A6 na A4, pletařka tiskne
 doma) se jen stahuje, pletařce ho pošle obsluha. Úplné smazání profilu
 smaže i štítky (CASCADE).
 
