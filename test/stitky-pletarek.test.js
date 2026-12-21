@@ -31,7 +31,7 @@ import {
 } from '../src/packeta.js';
 import {
   cisloProZasilkovnu, jeNejisty, odesilatelEshopu, pdfStitku, popisOdmitnuti, stitkyPletarky, udajeStitkuZFormulare, vytvorStitek,
-  zahoditStitek, zakazkyProStitek, zrusitStitek,
+  vychoziHodnotyStitku, zahoditStitek, zakazkyProStitek, zrusitStitek,
 } from '../src/stitky-pletarek.js';
 
 const KLIC = () => crypto.randomUUID();
@@ -77,6 +77,21 @@ function falesnyFetch(odpoved, { status = 200 } = {}) {
 
 describe('formulář štítku', () => {
   const kod = (prepis) => udajeStitkuZFormulare({ klic: KLIC(), ...FORMULAR, ...prepis }).chyba;
+
+  test('výchozí formulář: příjemcem pletařka, místo z profilu jen platné', () => {
+    const p = { jmeno: ' Marie ', prijmeni: 'Pletená', email: 'marie@stitky-test.cz', telefon: '+420 777 000 111',
+      vydejni_misto_id: '4321', vydejni_misto: 'Jihlava, Hlavní 1 (Trafika)', ignoruj: 'x' };
+    assert.deepEqual(vychoziHodnotyStitku(p), {
+      jmeno: 'Marie', prijmeni: 'Pletená', email: 'marie@stitky-test.cz', telefon: '+420 777 000 111',
+      misto_id: '4321', misto_nazev: 'Jihlava, Hlavní 1 (Trafika)', hmotnost: 1,
+    });
+    // Neplatné nebo neúplné místo z profilu (dřívější ruční zápis) se nepředvyplní.
+    for (const [id, nazev] of [['Z-4321', 'Jihlava'], ['4321', ''], ['', 'Jihlava'], ['1234567890123', 'Dlouhé']]) {
+      const v = vychoziHodnotyStitku({ ...p, vydejni_misto_id: id, vydejni_misto: nazev });
+      assert.deepEqual([v.misto_id, v.misto_nazev], ['', ''], `${id} / ${nazev}`);
+    }
+    assert.deepEqual(vychoziHodnotyStitku({ jmeno: null }), { jmeno: '', prijmeni: '', email: '', telefon: '', misto_id: '', misto_nazev: '', hmotnost: 1 });
+  });
 
   test('platný formulář: čísla s čárkou a mezerami, hmotnost nahoru na gramy', () => {
     const { udaje } = udajeStitkuZFormulare({ klic: KLIC(), ...FORMULAR, hmotnost: '0,8004' });
@@ -574,6 +589,15 @@ describe('štítky a výběr místa proti serveru', { skip: PRESKOCIT_SERVER }, 
     assert.match(html, /Zatím žádný štítek/);
     assert.match(html, /<summary class="btn btn-primary btn-sm">Nový štítek…<\/summary>/);
     assert.ok(klicFormulare(html), 'formulář má jednorázový klíč');
+    // Formulář štítku: příjemcem pletařka, místo z jejího profilu.
+    assert.match(html, /<span class="sekundarni" style="font-size:13px;">balík pletařce<\/span>/);
+    assert.match(html, /name="jmeno" id="stJmeno" class="form-control" maxlength="100" value="Pletařka" required/);
+    assert.match(html, /name="prijmeni" id="stPrijmeni" class="form-control" maxlength="100" value="detail" required/);
+    assert.match(html, new RegExp(`name="email" id="stEmail" class="form-control" maxlength="254" value="detail-${r}@stitky-test.cz"`));
+    assert.match(html, /name="telefon" id="stTelefon" class="form-control" maxlength="50" value="\+420 777 000 111"/);
+    assert.match(html, /name="misto_id" id="stMisto-id" value="4321"/);
+    assert.match(html, /name="hodnota" id="stHodnota" class="form-control" inputmode="decimal" maxlength="12" value="" required/);
+    assert.doesNotMatch(html, /data-stitek-zakazka|data-jmeno=/, 'zakázka příjemce nepřepisuje');
     // Profil: místo jen z mapy (skrytá pole jen ke čtení), žádné ruční vstupy.
     assert.match(html, /data-vyber-mista data-klic="[^"]+"/);
     assert.match(html, /<input type="text" name="vydejni_misto_id" id="pole-vydejni-misto-id" value="4321" maxlength="\d+" data-vyber-mista-id hidden readonly tabindex="-1" aria-hidden="true" form="formPletarka">/);
@@ -581,7 +605,7 @@ describe('štítky a výběr místa proti serveru', { skip: PRESKOCIT_SERVER }, 
     assert.doesNotMatch(html, /name="vydejni_misto_id"[^>]*class="form-control/);
     assert.match(html, /<div class="pole-hodnota">Jihlava, Hlavní 1 \(Trafika\) <span class="vyber-mista-cislo">ID 4321<\/span><\/div>/);
     // Formulář štítku: povinné místo zákazníka z mapy.
-    assert.match(html, /data-vyber-mista data-klic="[^"]+" data-povinne>\s*<span class="form-label required" id="stMisto-popisek">Výdejní místo zákazníka<\/span>/);
+    assert.match(html, /data-vyber-mista data-klic="[^"]+" data-povinne>\s*<span class="form-label required" id="stMisto-popisek">Výdejní místo příjemce<\/span>/);
     assert.match(html, /<script src="\/static\/js\/vyber-mista.js"><\/script>/);
   });
 
@@ -603,7 +627,7 @@ describe('štítky a výběr místa proti serveru', { skip: PRESKOCIT_SERVER }, 
     const id = await pletarka('stitek');
     const zak = await zakazka(id);
     let html = await (await spravce.req.get(detail(id))).text();
-    assert.match(html, new RegExp(`<option value="${zak.id}" data-jmeno="Eva" data-prijmeni="Zákaznice" data-email="eva-${r}@stitky-test.cz" data-telefon="\\+420 601 000 111" data-hodnota="2490">${zak.cislo} · Eva Zákaznice</option>`));
+    assert.match(html, new RegExp(`<option value="${zak.id}">${zak.cislo} · Eva Zákaznice</option>`), 'zakázka jen s číslem a jménem zákazníka');
     packeta.rezim = 'ok';
     packeta.pozadavky.length = 0;
     const res = await spravce.req.post(`${detail(id)}/stitky`, { klic: klicFormulare(html), poptavka_id: zak.id, ...FORMULAR, hodnota: '2490' });
@@ -681,7 +705,7 @@ describe('štítky a výběr místa proti serveru', { skip: PRESKOCIT_SERVER }, 
     assert.match(await res.text(), /Vybraná zakázka už k pletařce nepatří/);
   });
 
-  test('v prohlížeči: místo z mapy, povinné místo před potvrzením, zakázka předvyplní příjemce', async () => {
+  test('v prohlížeči: místo z mapy, povinné místo před potvrzením, příjemcem pletařka i se zakázkou', async () => {
     const id = await pletarka('prohlizec');
     const zak = await zakazka(id);
     browser = await puppeteer.launch({ headless: true });
@@ -698,9 +722,11 @@ describe('štítky a výběr místa proti serveru', { skip: PRESKOCIT_SERVER }, 
     await page.click('#novy-stitek > summary');
 
     // Bez místa: hláška u výběru, potvrzovací okno se neukáže, nic neodešlo.
+    assert.equal(await page.$eval('#stPrijmeni', (el) => el.value), 'prohlizec', 'příjemcem je pletařka');
     await page.select('#stZakazka', zak.id);
-    assert.equal(await page.$eval('#stPrijmeni', (el) => el.value), 'Zákaznice', 'zakázka předvyplnila příjemce');
-    assert.equal(await page.$eval('#stHodnota', (el) => el.value), '2490');
+    assert.equal(await page.$eval('#stPrijmeni', (el) => el.value), 'prohlizec', 'zakázka příjemce nemění');
+    assert.equal(await page.$eval('#stHodnota', (el) => el.value), '', 'hodnotu obsahu zadá obsluha');
+    await page.type('#stHodnota', '350');
     await page.click('[data-stitek-formular] button[type=submit]');
     await page.waitForFunction(() => !document.querySelector('[data-stitek-formular] [data-vyber-mista-chyba]').hidden);
     assert.equal(dotazy.length, 0, 'bez místa se na potvrzení neptá');
@@ -728,7 +754,7 @@ describe('štítky a výběr místa proti serveru', { skip: PRESKOCIT_SERVER }, 
     assert.match(dotazy[0], /Vytvořit zásilku v Zásilkovně\?/);
     assert.match(page.url(), /saved=stitek#stitky$/);
     const [s] = await sql`SELECT misto_id, misto_nazev, poptavka_id, jmeno, prijmeni FROM pletarky_stitky WHERE pletarka_id = ${id}`;
-    assert.deepEqual({ ...s }, { misto_id: '23456', misto_nazev: 'Z-BOX Praha 7, Dělnická 213/12 (Trafika U Nádraží)', poptavka_id: zak.id, jmeno: 'Eva', prijmeni: 'Zákaznice' });
+    assert.deepEqual({ ...s }, { misto_id: '23456', misto_nazev: 'Z-BOX Praha 7, Dělnická 213/12 (Trafika U Nádraží)', poptavka_id: zak.id, jmeno: 'Pletařka', prijmeni: 'prohlizec' });
 
     // Profil v úpravách: změna místa z mapy a Uložit.
     await page.goto(BASE + detail(id) + '?upravit=1', { waitUntil: 'networkidle0' });

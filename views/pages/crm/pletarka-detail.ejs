@@ -200,9 +200,10 @@
     </div>
     <% } %>
 
-    <%# Štítky Zásilkovny pro hotový výrobek, který pletařka posílá zákazníkovi
-        (src/stitky-pletarek.js). Zakázky k předvyplnění jen s právem k Poptávkám
-        a v rozsahu uživatele; formulář je samostatný, v režimu úprav skrytý. %>
+    <%# Štítky Zásilkovny pro balík od e-shopu pletařce (src/stitky-pletarek.js).
+        Příjemce a místo předvyplněné z profilu pletařky. Zakázky jen s právem
+        k Poptávkám a v rozsahu uživatele; formulář je samostatný, v režimu
+        úprav skrytý. %>
     <% if (!zaznam) {
          const stavyStitku = new Map(STAVY_STITKU);
          const sf = stitekFormular;
@@ -216,7 +217,7 @@
     <div class="card" id="stitky">
       <div class="card-header plet-hlavicka">
         <h2 class="plet-nadpis">Štítky Zásilkovny</h2>
-        <span class="sekundarni" style="font-size:13px;">hotový výrobek zákazníkovi</span>
+        <span class="sekundarni" style="font-size:13px;">balík pletařce</span>
       </div>
       <div class="card-body">
         <% if (stitky.length) { %>
@@ -263,18 +264,18 @@
           <form method="post" action="<%= url %>/stitky" autocomplete="off" class="pop-prevod-form" data-stitek-formular
                 data-potvrdit="Vytvořit zásilku v Zásilkovně? Odesílatelem bude <%= p.eshop_nazev %> a Zásilkovna ji vyúčtuje podle ceníku.">
             <input type="hidden" name="klic" value="<%= sf.klic %>">
-            <p style="margin:0;font-size:13.5px;">Zásilka vznikne v Zásilkovně od e-shopu <strong><%= p.eshop_nazev %></strong>, bez dobírky. Štítek (PDF) stáhnete v seznamu a pošlete pletařce. Ta ho vytiskne, nalepí na balík a podá na kterémkoli místě Zásilkovny. Oznámení o balíku dostane příjemce.</p>
+            <p style="margin:0;font-size:13.5px;">Balík pro pletařku (příze, materiál) vznikne v Zásilkovně od e-shopu <strong><%= p.eshop_nazev %></strong>, bez dobírky. Příjemce a výdejní místo jsou předvyplněné z profilu pletařky, jde je změnit. Štítek (PDF) stáhnete v seznamu, nalepíte na balík a podáte ho na kterémkoli místě Zásilkovny. Oznámení o balíku dostane příjemce.</p>
             <div class="form-grid">
               <% if (smiPoptavky) { %>
               <div class="form-group col-span-2">
                 <label class="form-label" for="stZakazka">Zakázka</label>
-                <select name="poptavka_id" id="stZakazka" class="form-select" data-stitek-zakazka>
-                  <option value="">Bez zakázky, příjemce vyplním ručně</option>
+                <select name="poptavka_id" id="stZakazka" class="form-select">
+                  <option value="">Bez zakázky</option>
                   <% stitekZakazky.forEach(function (z) { %>
-                  <option value="<%= z.id %>" data-jmeno="<%= z.jmeno %>" data-prijmeni="<%= z.prijmeni %>" data-email="<%= z.email %>" data-telefon="<%= z.telefon %>" data-hodnota="<%= z.hodnota ?? '' %>"<%= hv('poptavka_id') === z.id ? ' selected' : '' %>><%= z.cislo %> · <%= [z.jmeno, z.prijmeni].filter(Boolean).join(' ') || 'bez jména' %></option>
+                  <option value="<%= z.id %>"<%= hv('poptavka_id') === z.id ? ' selected' : '' %>><%= z.cislo %> · <%= [z.jmeno, z.prijmeni].filter(Boolean).join(' ') || 'bez jména' %></option>
                   <% }) %>
                 </select>
-                <small class="form-hint"><%= stitekZakazky.length ? 'Poptávky, u kterých je pletařka vybraná. Výběr doplní příjemce a hodnotu z objednávky.' : 'Pletařka nemá vybranou zakázku, kterou vidíte. Příjemce vyplňte ručně.' %></small>
+                <small class="form-hint"><%= stitekZakazky.length ? 'Zakázka, ke které balík patří: číslo objednávky u Zásilkovny bude číslo poptávky. Příjemce nemění.' : 'Pletařka nemá vybranou zakázku, kterou vidíte. Štítek vznikne bez ní.' %></small>
               </div>
               <% } %>
               <div class="form-group">
@@ -295,12 +296,12 @@
               </div>
               <small class="form-hint col-span-2" style="margin-top:-8px;">Aspoň jedno z e-mailu a telefonu: na ně Zásilkovna pošle oznámení, že balík čeká.</small>
               <%- include('../../includes/vyber-mista', { misto: { nazevId: 'misto_id', nazevNazev: 'misto_nazev', prefix: 'stMisto',
-                label: 'Výdejní místo zákazníka', id: hv('misto_id'), nazev: hv('misto_nazev'), povinne: true,
+                label: 'Výdejní místo příjemce', id: hv('misto_id'), nazev: hv('misto_nazev'), povinne: true,
                 maxId: LS.mistoId, maxNazev: LS.mistoNazev, trida: 'col-span-2' } }) %>
               <div class="form-group">
                 <label class="form-label required" for="stHodnota">Hodnota zásilky (Kč)</label>
                 <input type="text" name="hodnota" id="stHodnota" class="form-control" inputmode="decimal" maxlength="12" value="<%= hv('hodnota') %>" required>
-                <small class="form-hint">Do této výše Zásilkovna ručí za ztrátu nebo poškození.</small>
+                <small class="form-hint">Cena obsahu (příze, materiál). Do této výše Zásilkovna ručí za ztrátu nebo poškození.</small>
               </div>
               <div class="form-group">
                 <label class="form-label required" for="stHmotnost">Hmotnost (kg)</label>
@@ -310,25 +311,6 @@
             </div>
             <div><button type="submit" class="btn btn-primary">Vytvořit štítek</button></div>
           </form>
-          <% if (smiPoptavky && stitekZakazky.length) { %>
-          <script>
-          // Zakázka doplní příjemce a hodnotu z objednávky (přepíše, co je ve
-          // formuláři). Výdejní místo zákazníka v objednávce není, vybírá se na mapě.
-          (() => {
-            const form = document.querySelector('[data-stitek-formular]');
-            const vyber = form && form.querySelector('[data-stitek-zakazka]');
-            if (!vyber) return;
-            vyber.addEventListener('change', () => {
-              const o = vyber.selectedOptions[0];
-              if (!o || !o.value) return;
-              [['jmeno', 'jmeno'], ['prijmeni', 'prijmeni'], ['email', 'email'], ['telefon', 'telefon'], ['hodnota', 'hodnota']].forEach(([pole, data]) => {
-                const el = form.elements.namedItem(pole);
-                if (el && o.dataset[data] !== undefined) el.value = data === 'hodnota' ? String(o.dataset[data]).replace('.', ',') : o.dataset[data];
-              });
-            });
-          })();
-          </script>
-          <% } %>
         </details>
       </div>
     </div>

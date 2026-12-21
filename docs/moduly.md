@@ -1011,7 +1011,7 @@ ručně obsluhou a importem z Airtable (níž u Poptávek).
 | `POST /crm/pletarky/:id/pozvanka` | Pozvánka k nastavení hesla (požádá e-shop) |
 | `POST /crm/pletarky/:id/prilohy` · `/prilohy/:aid/smazat` | Nahrání a smazání ukázky práce |
 | `POST /crm/pletarky/:id/smazat` | Smazání profilu, zákaznický účet zůstává |
-| `POST /crm/pletarky/:id/stitky` | Nový štítek Zásilkovny (hotový výrobek zákazníkovi); chyba nebo odmítnutí Zásilkovnou vykreslí detail s otevřeným vyplněným formulářem (400) |
+| `POST /crm/pletarky/:id/stitky` | Nový štítek Zásilkovny (balík od e-shopu pletařce); chyba nebo odmítnutí Zásilkovnou vykreslí detail s otevřeným vyplněným formulářem (400) |
 | `GET /crm/pletarky/:id/stitky/:sid/pdf` | PDF štítku (A6 na A4) ze Zásilkovny, `:sid` = veřejné ID štítku |
 | `POST /crm/pletarky/:id/stitky/:sid/zrusit` · `/zahodit` | Zrušení zásilky u Zásilkovny (jen nepřevzaté) · zahození záznamu s nejistým výsledkem |
 
@@ -1028,14 +1028,16 @@ Obsluha ji smí zkrátit, změna data za registraci + 2 roky skončí chybou
 z importu s pozdějším datem z Airtable jde dál ukládat.
 
 **Štítky Zásilkovny** (migrace 101, `src/stitky-pletarek.js`, rozhodnutí
-majitele 21. 12. 2026): pletařka posílá hotový výrobek zákazníkovi a štítek
-jí založí obsluha na kartě pletařky. One SEIL zakládá zásilku přímo
+majitele 21. 12. 2026): balík s přízí a materiálem od e-shopu pletařce, štítek
+založí obsluha na kartě pletařky (balík od pletařky zákazníkovi dává
+objednávka z nabídky). One SEIL zakládá zásilku přímo
 u Zásilkovny (`createPacket` přes REST jako web Dílny, `src/packeta.js`):
 odesílatel je host adresy e-shopu pletařky (`dilnavlnenka.cz`, stejné pole
-`eshop` jako web), příjemce zákazník, místo z mapy Zásilkovny, bez dobírky.
-Zakázka (poptávka, u které je pletařka vybraná, v rozsahu uživatele a jen
-s právem k Poptávkám) předvyplní jméno, kontakt a hodnotu z objednávky; bez
-ní se příjemce vyplní ručně. Číslo objednávky u Zásilkovny je číslo poptávky
+`eshop` jako web), bez dobírky. Příjemce (jméno, e-mail, telefon) a výdejní
+místo formulář předvyplní z profilu pletařky (`vychoziHodnotyStitku`), jdou
+přepsat, místo jen z mapy Zásilkovny. Zakázka (poptávka, u které je pletařka
+vybraná, v rozsahu uživatele a jen s právem k Poptávkám) štítek jen spojí
+s poptávkou a dá mu číslo, příjemce nemění. Číslo objednávky u Zásilkovny je číslo poptávky
 bez pomlčky (`POP260003`, další štítek `POP260003S2`), bez zakázky `PLET<id>`;
 pořadí jen roste (zámek poptávky, unikátní index na čísle).
 Řádek vzniká před voláním Zásilkovny s jednorázovým klíčem formuláře, takže

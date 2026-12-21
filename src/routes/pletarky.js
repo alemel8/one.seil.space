@@ -10,7 +10,7 @@
 // Osobní údaje: do logu jen id (pletařka, kontakt, e-shop, příloha,
 // uživatel), nikdy jméno, e-mail ani telefon.
 //
-// Štítky Zásilkovny pro hotový výrobek, který pletařka posílá zákazníkovi
+// Štítky Zásilkovny pro balík od e-shopu pletařce (příze, materiál)
 // (migrace 101, src/stitky-pletarek.js), jsou karta na detailu.
 //
 // Detail ukazuje i historii oslovení poptávkami (etapa 2, migrace 066), ale
@@ -35,8 +35,8 @@ import {
 import { poslatPozvanku, prekazkaPozvanky } from '../pletarky-pozvanka.js';
 import { rozsahEshopu, vidiEshop } from '../rozsah-eshopu.js';
 import {
-  LIMITY_STITKU, STAVY_STITKU, VYCHOZI_HMOTNOST, jeNejisty, novyKlic, pdfStitku, stitkyPletarky, udajeStitkuZFormulare,
-  vytvorStitek, zahoditStitek, zakazkyProStitek, zrusitStitek,
+  LIMITY_STITKU, STAVY_STITKU, jeNejisty, novyKlic, pdfStitku, stitkyPletarky, udajeStitkuZFormulare,
+  vychoziHodnotyStitku, vytvorStitek, zahoditStitek, zakazkyProStitek, zrusitStitek,
 } from '../stitky-pletarek.js';
 
 export const CESTA = '/crm/pletarky';
@@ -76,7 +76,7 @@ const ULOZENO = {
   ukazky: 'Ukázky práce nahrány',
   ukazka: 'Ukázka práce smazána',
   zaznam: 'Profil smazán. Zůstal jen záznam vyřazené pletařky (stav a lhůta, bez osobních údajů profilu), který brání nové registraci se slevou.',
-  stitek: 'Zásilka v Zásilkovně vytvořena. Stáhněte štítek (PDF) a pošlete ho pletařce, ať ho nalepí na balík a podá na kterémkoli místě Zásilkovny.',
+  stitek: 'Zásilka v Zásilkovně vytvořena. Stáhněte štítek (PDF), nalepte ho na balík a podejte ho na kterémkoli místě Zásilkovny.',
   'stitek-znovu': 'Tento formulář už odešel dřív, druhou zásilku jsem nezakládal. Štítek najdete v seznamu.',
   'stitek-zrusen': 'Zásilka zrušena, Zásilkovna ji nebude účtovat.',
   'stitek-zahozen': 'Záznam štítku zahozen.',
@@ -296,10 +296,10 @@ export default async function pletarkyRoutes(fastify) {
       ulozeno: stitek ? null : ULOZENO[request.query.saved] || null,
       error: stitek ? null : CHYBY[request.query.error] || null,
       pozvanka: !stitek && pozvanka ? { ton: pozvanka[0], text: pozvanka[1] } : null,
-      // Štítky Zásilkovny pro hotové výrobky (src/stitky-pletarek.js).
+      // Štítky Zásilkovny, balík pletařce (src/stitky-pletarek.js).
       stitky: zaznam ? [] : (await stitkyPletarky(sql, p.id)).map((s) => ({ ...s, nejisty: jeNejisty(s) })),
       stitekZakazky: zaznam ? [] : await zakazkyProStitek(sql, p.id, request.user),
-      stitekFormular: stitek ? { ...stitek, klic: stitek.hodnoty.klic || novyKlic() } : { hodnoty: { hmotnost: VYCHOZI_HMOTNOST }, klic: novyKlic() },
+      stitekFormular: stitek ? { ...stitek, klic: stitek.hodnoty.klic || novyKlic() } : { hodnoty: vychoziHodnotyStitku(p), klic: novyKlic() },
       STAVY_STITKU, LIMITY_STITKU,
     }, { layout: 'layouts/base.ejs' });
   }
@@ -389,7 +389,7 @@ export default async function pletarkyRoutes(fastify) {
     return reply.redirect(adresa(id, 'saved=ukazka'));
   });
 
-  // ── Štítky Zásilkovny (hotový výrobek zákazníkovi) ───────────
+  // ── Štítky Zásilkovny (balík od e-shopu pletařce) ─────────────
   // Zásilku zakládá One SEIL přímo u Zásilkovny (src/stitky-pletarek.js).
   // Chyba formuláře nebo odmítnutí Zásilkovnou: detail znovu s vyplněným
   // formulářem a hláškou (text Zásilkovny nesmí jít adresou).

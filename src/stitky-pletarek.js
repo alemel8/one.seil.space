@@ -1,15 +1,14 @@
-// Štítky Zásilkovny pro pletařky (migrace 101): pletařka posílá hotový
-// výrobek zákazníkovi a štítek jí založí obsluha na kartě pletařky v CRM
-// (rozhodnutí majitele 21. 12. 2026). Zásilka jde od odesílatele e-shopu
-// pletařky (Dílna), na jméno zákazníka a výdejní místo vybrané v mapě
-// Zásilkovny, bez dobírky (zákazník zaplatil převodem už zálohovku).
-// PDF (A6 na A4, pletařka tiskne doma) se jen stáhne, pošle ho obsluha.
+// Štítky Zásilkovny na kartě pletařky v CRM (migrace 101): balík s přízí
+// a materiálem od e-shopu pletařce (rozhodnutí majitele 21. 12. 2026; balík
+// od pletařky zákazníkovi dává objednávka z nabídky). Zásilka jde od
+// odesílatele e-shopu pletařky (Dílna), bez dobírky. Příjemce a výdejní místo
+// formulář předvyplní z profilu pletařky (vychoziHodnotyStitku), obsluha je
+// smí přepsat; místo vždy z mapy Zásilkovny. PDF (A6 na A4) se jen stáhne.
 //
-// Zákazníka jde vzít ze zakázky: poptávka, u které je pletařka vybraná
-// (poptavky_pletarky.stav = 'vybrana'), jen s právem k Poptávkám a v rozsahu
-// uživatele (rozsahPoptavek), jako karta Oslovení na detailu. Jméno, e-mail
-// a telefon dá fakturace objednávky z nabídky, hodnotu zásilky její celková
-// cena. Bez zakázky se příjemce vyplní ručně; výdejní místo vždy z mapy.
+// Zakázka (poptávka, u které je pletařka vybraná, poptavky_pletarky.stav =
+// 'vybrana', jen s právem k Poptávkám a v rozsahu uživatele, rozsahPoptavek,
+// jako karta Oslovení) jen spojí štítek s poptávkou a dá mu číslo objednávky
+// u Zásilkovny; příjemce nemění.
 //
 // Souběh a jistota: řádek vzniká před voláním Zásilkovny (stav podava_se)
 // s jednorázovým klíčem formuláře, takže dvojí odeslání druhou zásilku
@@ -46,6 +45,22 @@ export const STAVY_STITKU = Object.freeze([
   ['zrusena', 'Zrušena'],
   ['zahozena', 'Zahozena'],
 ]);
+
+/**
+ * Výchozí formulář štítku: příjemcem je pletařka. Jméno, příjmení a telefon
+ * z účtu e-shopu (jinak z kontaktu, jak je dává pletarkaDetail), e-mail
+ * z kontaktu, výdejní místo z profilu, jen když je platné.
+ */
+export function vychoziHodnotyStitku(p = {}) {
+  const mistoId = radek(p.vydejni_misto_id);
+  const mistoNazev = radek(p.vydejni_misto);
+  const misto = new RegExp(`^\\d{1,${LIMITY_STITKU.mistoId}}$`).test(mistoId) && mistoNazev;
+  return {
+    jmeno: radek(p.jmeno), prijmeni: radek(p.prijmeni), email: radek(p.email), telefon: radek(p.telefon),
+    misto_id: misto ? mistoId : '', misto_nazev: misto ? mistoNazev : '',
+    hmotnost: VYCHOZI_HMOTNOST,
+  };
+}
 
 /** Nový jednorázový klíč formuláře. */
 export const novyKlic = () => randomUUID();
@@ -120,9 +135,9 @@ export function udajeStitkuZFormulare(b = {}) {
 }
 
 /**
- * Zakázky pletařky, ze kterých jde vzít zákazníka: poptávky (ne zrušené),
- * u kterých je vybraná, v rozsahu uživatele. Bez práva k Poptávkám prázdné.
- * Jméno a kontakt z fakturace objednávky, bez objednávky z poptávky.
+ * Zakázky pletařky ke štítku: poptávky (ne zrušené), u kterých je vybraná,
+ * v rozsahu uživatele. Bez práva k Poptávkám prázdné. Jméno zákazníka
+ * (z fakturace objednávky, bez objednávky z poptávky) jen do popisku volby.
  */
 export async function zakazkyProStitek(sql, pletarkaId, user) {
   if (!user?.can?.(PRAVO_POPTAVKY)) return [];
