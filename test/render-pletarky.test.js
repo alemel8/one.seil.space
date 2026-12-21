@@ -10,6 +10,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { vykresliStranku, zkontrolujDetail, hodnotyFormulare, uzivatel } from './pomocnici/render.js';
 import { strankovani } from '../src/strankovani.js';
+import { LIMITY_STITKU, STAVY_STITKU } from '../src/stitky-pletarek.js';
 import {
   DOVEDNOSTI, KAPACITY, STAVY_PLETAREK, ZALOZKY_PLETAREK, ZDROJE_PLETAREK, KATEGORIE_PRILOH_PLETARKY,
   LIMITY_PLETARKY, LHUTA_MESICU, NOVE_DNI, NAKUPY_DNI, SLOUPCE_FORMULARE, STALE_SLOUPCE,
@@ -52,6 +53,8 @@ function detail(pletarka, prepis = {}) {
     DOVEDNOSTI, KAPACITY, STAVY_PLETAREK, ZDROJE_PLETAREK, LHUTA_MESICU, LIMITY_PLETARKY,
     KATEGORIE_PRILOH: KATEGORIE_PRILOH_PLETARKY, prekazkaPozvanky: null,
     rezimUprav: false, ulozeno: null, error: null, pozvanka: null,
+    stitky: [], stitekZakazky: [], stitekFormular: { hodnoty: { hmotnost: 1 }, klic: '00000000-0000-4000-8000-000000000000' },
+    STAVY_STITKU, LIMITY_STITKU,
     ...prepis,
   });
 }

@@ -29,7 +29,10 @@ export function uzivatel(prepis = {}) {
  * server.js přes defaultContext, tady se přidávají stejně.
  */
 export function vykresliStranku(cesta, locals) {
-  return ejs.renderFile(`${views}pages/${cesta}.ejs`, { jenDatum, ceskeDatum, prazskeDatum, tonStavu, zdrojDokladu, sestavMenu, user: uzivatel(), ...locals });
+  // packetaKlic: klíč widgetu Zásilkovny jako na serveru s PACKETA_API_PASSWORD (výběr místa z mapy).
+  return ejs.renderFile(`${views}pages/${cesta}.ejs`, {
+    jenDatum, ceskeDatum, prazskeDatum, tonStavu, zdrojDokladu, sestavMenu, packetaKlic: 'testovaciklic123', user: uzivatel(), ...locals,
+  });
 }
 
 /**

@@ -10,6 +10,9 @@
 // Osobní údaje: do logu jen id (pletařka, kontakt, e-shop, příloha,
 // uživatel), nikdy jméno, e-mail ani telefon.
 //
+// Štítky Zásilkovny pro hotový výrobek, který pletařka posílá zákazníkovi
+// (migrace 101, src/stitky-pletarek.js), jsou karta na detailu.
+//
 // Detail ukazuje i historii oslovení poptávkami (etapa 2, migrace 066), ale
 // jen tomu, kdo má právo k Poptávkám, a jen poptávky v jeho rozsahu
 // (rozsahPoptavek v src/poptavky.js, jako seznam poptávek). Záznam vyřazené
@@ -31,6 +34,10 @@ import {
 } from '../pletarky.js';
 import { poslatPozvanku, prekazkaPozvanky } from '../pletarky-pozvanka.js';
 import { rozsahEshopu, vidiEshop } from '../rozsah-eshopu.js';
+import {
+  LIMITY_STITKU, STAVY_STITKU, VYCHOZI_HMOTNOST, jeNejisty, novyKlic, pdfStitku, stitkyPletarky, udajeStitkuZFormulare,
+  vytvorStitek, zahoditStitek, zakazkyProStitek, zrusitStitek,
+} from '../stitky-pletarek.js';
 
 export const CESTA = '/crm/pletarky';
 
@@ -52,6 +59,11 @@ const CHYBY = {
   velky: 'Soubor je větší než 20 MB, nenahrál se.',
   nahrani: 'Některou ukázku se nepodařilo uložit. Zkuste to znovu.',
   existuje: 'Pletařka s tímto e-mailem už v CRM je, tady ji máte. Druhou jsem nezakládal.',
+  'stitek-nejisty': 'Zásilkovna neodpověděla včas, není jisté, jestli zásilka vznikla. Najděte ji v klientské sekci Zásilkovny podle čísla objednávky u štítku: když tam je, zrušte ji tam; pak záznam zahoďte a vytvořte štítek znovu.',
+  'stitek-pdf': 'Štítek se ze Zásilkovny nepodařilo stáhnout. Zkuste to za chvíli znovu.',
+  'stitek-nejde-zrusit': 'Zásilkovna zásilku zrušit nedovolila: balík už nejspíš převzala.',
+  'stitek-zruseni': 'Zrušení zásilky se nepodařilo (Zásilkovna neodpověděla nebo odmítla). Zkuste to znovu, případně ji zrušte v klientské sekci Zásilkovny.',
+  'stitek-stav': 'Štítek je v jiném stavu, než stránka ukazovala. Načetl jsem aktuální stav.',
 };
 
 const ULOZENO = {
@@ -63,6 +75,28 @@ const ULOZENO = {
   ukazky: 'Ukázky práce nahrány',
   ukazka: 'Ukázka práce smazána',
   zaznam: 'Profil smazán. Zůstal jen záznam vyřazené pletařky (stav a lhůta, bez osobních údajů profilu), který brání nové registraci se slevou.',
+  stitek: 'Zásilka v Zásilkovně vytvořena. Stáhněte štítek (PDF) a pošlete ho pletařce, ať ho nalepí na balík a podá na kterémkoli místě Zásilkovny.',
+  'stitek-znovu': 'Tento formulář už odešel dřív, druhou zásilku jsem nezakládal. Štítek najdete v seznamu.',
+  'stitek-zrusen': 'Zásilka zrušena, Zásilkovna ji nebude účtovat.',
+  'stitek-zahozen': 'Záznam štítku zahozen.',
+};
+
+// Štítek: hláška ve formuláři, který se po chybě otevře znovu s vyplněnými údaji.
+const CHYBY_STITKU = {
+  __proto__: null,
+  klic: 'Formulář vypršel. Zkontrolujte údaje a odešlete ho znovu.',
+  dlouhe: 'Některý údaj je příliš dlouhý.',
+  jmeno: 'Vyplňte jméno i příjmení příjemce, Zásilkovna bez příjmení zásilku nepřijme.',
+  kontakt: 'Vyplňte e-mail nebo telefon příjemce, jinak mu Zásilkovna nedá vědět, že balík čeká.',
+  email: 'E-mail příjemce nemá platný tvar.',
+  telefon: 'Telefon může mít jen číslice, mezery a znaky + ( ) / - a aspoň 9 číslic.',
+  misto: 'Vyberte výdejní místo na mapě Zásilkovny.',
+  hodnota: `Hodnota zásilky musí být kladná částka v Kč, nejvýš ${LIMITY_STITKU.hodnotaMax.toLocaleString('cs-CZ')} Kč.`,
+  hmotnost: `Hmotnost musí být kladná, v kilogramech (třeba 0,8), nejvýš ${LIMITY_STITKU.hmotnostMax} kg.`,
+  zakazka: 'Vybraná zakázka už k pletařce nepatří (nebo ji nevidíte). Vyberte jinou, nebo vyplňte příjemce ručně.',
+  odesilatel: 'E-shop pletařky nemá vyplněnou adresu (Nastavení → Eshopy → Základní), podle ní se u Zásilkovny pozná odesílatel.',
+  heslo: 'Serveru chybí PACKETA_API_PASSWORD, zásilku nejde založit.',
+  'profil-smazan': 'Profil je smazaný, štítek pro něj nejde vytvořit.',
 };
 
 /** Proč pozvánka nemůže odejít ze strany One SEIL (prekazkaPozvanky). Tlačítko na detailu to řekne místo sebe. */
@@ -229,7 +263,11 @@ export default async function pletarkyRoutes(fastify) {
     `;
   }
 
-  fastify.get('/crm/pletarky/:id', async (request, reply) => {
+  /**
+   * Detail pletařky. `stitek` = formulář štítku po chybě ({ hodnoty, chyba }):
+   * otevře se znovu s vyplněnými údaji, stránka vrátí 400.
+   */
+  async function vykresliDetail(request, reply, { stitek = null } = {}) {
     const data = await pletarkaDetail(sql, request.params.id);
     if (!data) return reply.code(404).send('Pletařka nenalezena');
     const p = data.pletarka;
@@ -253,12 +291,19 @@ export default async function pletarkyRoutes(fastify) {
       // pletařky null (karta se neukáže).
       osloveni: !zaznam && request.user.can(PRAVO_POPTAVKY) ? await osloveniPletarky(p.id, request.user) : null,
       STAVY_OSLOVENI,
-      rezimUprav: !zaznam && rezimUprav(request.query),
-      ulozeno: ULOZENO[request.query.saved] || null,
-      error: CHYBY[request.query.error] || null,
-      pozvanka: pozvanka ? { ton: pozvanka[0], text: pozvanka[1] } : null,
+      rezimUprav: !zaznam && !stitek && rezimUprav(request.query),
+      ulozeno: stitek ? null : ULOZENO[request.query.saved] || null,
+      error: stitek ? null : CHYBY[request.query.error] || null,
+      pozvanka: !stitek && pozvanka ? { ton: pozvanka[0], text: pozvanka[1] } : null,
+      // Štítky Zásilkovny pro hotové výrobky (src/stitky-pletarek.js).
+      stitky: zaznam ? [] : (await stitkyPletarky(sql, p.id)).map((s) => ({ ...s, nejisty: jeNejisty(s) })),
+      stitekZakazky: zaznam ? [] : await zakazkyProStitek(sql, p.id, request.user),
+      stitekFormular: stitek ? { ...stitek, klic: stitek.hodnoty.klic || novyKlic() } : { hodnoty: { hmotnost: VYCHOZI_HMOTNOST }, klic: novyKlic() },
+      STAVY_STITKU, LIMITY_STITKU,
     }, { layout: 'layouts/base.ejs' });
-  });
+  }
+
+  fastify.get('/crm/pletarky/:id', async (request, reply) => vykresliDetail(request, reply));
 
   // ── Uložení (karty Profil a Spolupráce) ──────────────────────
   // Zapisuje jen SLOUPCE_FORMULARE (plán A4) s kontrolou normalizujPole();
@@ -341,6 +386,67 @@ export default async function pletarkyRoutes(fastify) {
     if (!(await smazatUkazku(sql, id, aid))) return reply.code(404).send('Ukázka nenalezena');
     request.log.info({ pletarka: id, prilohaId: Number(aid), userId: request.user.id }, 'ukázka práce smazána');
     return reply.redirect(adresa(id, 'saved=ukazka'));
+  });
+
+  // ── Štítky Zásilkovny (hotový výrobek zákazníkovi) ───────────
+  // Zásilku zakládá One SEIL přímo u Zásilkovny (src/stitky-pletarek.js).
+  // Chyba formuláře nebo odmítnutí Zásilkovnou: detail znovu s vyplněným
+  // formulářem a hláškou (text Zásilkovny nesmí jít adresou).
+  const POLE_STITKU = ['klic', 'poptavka_id', 'jmeno', 'prijmeni', 'email', 'telefon', 'misto_id', 'misto_nazev', 'hodnota', 'hmotnost'];
+  const adresaStitku = (id, dotaz) => `${adresa(id, dotaz)}#stitky`;
+
+  fastify.post('/crm/pletarky/:id/stitky', async (request, reply) => {
+    const id = request.params.id;
+    const b = request.body || {};
+    const hodnoty = Object.fromEntries(POLE_STITKU.map((k) => [k, parametr(b[k])]));
+    const znovu = (chyba) => { reply.code(400); return vykresliDetail(request, reply, { stitek: { hodnoty, chyba } }); };
+
+    const { udaje, chyba } = udajeStitkuZFormulare(b);
+    if (chyba) return znovu(CHYBY_STITKU[chyba]);
+
+    const vysledek = await vytvorStitek(sql, { pletarkaId: id, udaje, user: request.user, log: request.log });
+    if (vysledek.chyba === 'nenalezena') return reply.code(404).send('Pletařka nenalezena');
+    if (vysledek.chyba === 'zasilkovna') return znovu(`Zásilkovna zásilku odmítla, nic nevzniklo: ${vysledek.zprava}`);
+    if (vysledek.chyba) return znovu(CHYBY_STITKU[vysledek.chyba] || 'Štítek se nepodařilo vytvořit.');
+    if (vysledek.duplicitni) return reply.redirect(adresaStitku(id, 'saved=stitek-znovu'));
+    if (vysledek.nejiste) return reply.redirect(adresaStitku(id, 'error=stitek-nejisty'));
+    return reply.redirect(adresaStitku(id, 'saved=stitek'));
+  });
+
+  fastify.get('/crm/pletarky/:id/stitky/:sid/pdf', async (request, reply) => {
+    const { id, sid } = request.params;
+    let vysledek;
+    try {
+      vysledek = await pdfStitku(sql, id, sid);
+    } catch (err) {
+      request.log.error({ err, pletarka: id }, 'štítek pletařky: PDF ze Zásilkovny nejde stáhnout');
+      return reply.redirect(adresaStitku(id, 'error=stitek-pdf'));
+    }
+    if (!vysledek) return reply.code(404).send('Štítek nenalezen');
+    return reply
+      .type('application/pdf')
+      .header('Content-Disposition', `attachment; filename="stitek-${vysledek.barcode.replace(/[^A-Za-z0-9-]/g, '')}.pdf"`)
+      .header('Cache-Control', 'no-store')
+      .send(vysledek.pdf);
+  });
+
+  fastify.post('/crm/pletarky/:id/stitky/:sid/zrusit', async (request, reply) => {
+    const { id, sid } = request.params;
+    const vysledek = await zrusitStitek(sql, id, sid, { uzivatelId: request.user.id, log: request.log });
+    if (vysledek.chyba === 'nenalezen') return reply.code(404).send('Štítek nenalezen');
+    if (vysledek.chyba === 'nejde-zrusit') return reply.redirect(adresaStitku(id, 'error=stitek-nejde-zrusit'));
+    if (vysledek.chyba === 'zasilkovna') return reply.redirect(adresaStitku(id, 'error=stitek-zruseni'));
+    if (vysledek.chyba) return reply.redirect(adresaStitku(id, 'error=stitek-stav'));
+    return reply.redirect(adresaStitku(id, 'saved=stitek-zrusen'));
+  });
+
+  fastify.post('/crm/pletarky/:id/stitky/:sid/zahodit', async (request, reply) => {
+    const { id, sid } = request.params;
+    const vysledek = await zahoditStitek(sql, id, sid);
+    if (vysledek.chyba === 'nenalezen') return reply.code(404).send('Štítek nenalezen');
+    if (vysledek.chyba) return reply.redirect(adresaStitku(id, 'error=stitek-stav'));
+    request.log.info({ pletarka: id, userId: request.user.id }, 'štítek pletařky: nejistý záznam zahozen');
+    return reply.redirect(adresaStitku(id, 'saved=stitek-zahozen'));
   });
 
   // ── Smazání profilu ──────────────────────────────────────────

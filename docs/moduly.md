@@ -1005,12 +1005,15 @@ ručně obsluhou a importem z Airtable (níž u Poptávek).
 |---|---|
 | `GET /crm/pletarky` | Seznam od nejnovější registrace: záložky Nové (registrace za 30 dní) / Spolupracuje / Nespolupracuje / Ke smazání (po lhůtě) / Všechny s počty, filtr dovednost, kapacita, region, „Nové (30 dní) s nákupem“ a `q` (jméno, e-mail, telefon i bez mezer, region), stránkování |
 | `POST /crm/pletarky/vytvorit` | Ruční založení (modal na seznamu); chyba vykreslí seznam s otevřeným modalem a vyplněnými údaji (400) |
-| `GET /crm/pletarky/:id` | Detail: Profil, Ukázky práce, Oslovení poptávkami (jen s právem k Poptávkám), Účet v e-shopu, Spolupráce |
+| `GET /crm/pletarky/:id` | Detail: Profil, Ukázky práce, Oslovení poptávkami (jen s právem k Poptávkám), Štítky Zásilkovny, Účet v e-shopu, Spolupráce |
 | `POST /crm/pletarky/:id` | Tužka → Uložit: jen `SLOUPCE_FORMULARE` (stav, dovednosti, kapacita, region, zkušenost, o sobě, IČO, firma z ARES, výdejní místo, smazat nejpozději, poznámka obsluhy) |
 | `POST /crm/pletarky/:id/potvrdit-email` | Ruční potvrzení e-mailu, když pletařka adresu v e-shopu potvrdila, ale hlášení do One SEIL nedorazilo; slevu v e-shopu nezapíná (tu zapíná jen potvrzení adresy v e-shopu), vypnout nejde |
 | `POST /crm/pletarky/:id/pozvanka` | Pozvánka k nastavení hesla (požádá e-shop) |
 | `POST /crm/pletarky/:id/prilohy` · `/prilohy/:aid/smazat` | Nahrání a smazání ukázky práce |
 | `POST /crm/pletarky/:id/smazat` | Smazání profilu, zákaznický účet zůstává |
+| `POST /crm/pletarky/:id/stitky` | Nový štítek Zásilkovny (hotový výrobek zákazníkovi); chyba nebo odmítnutí Zásilkovnou vykreslí detail s otevřeným vyplněným formulářem (400) |
+| `GET /crm/pletarky/:id/stitky/:sid/pdf` | PDF štítku (A6 na A4) ze Zásilkovny, `:sid` = veřejné ID štítku |
+| `POST /crm/pletarky/:id/stitky/:sid/zrusit` · `/zahodit` | Zrušení zásilky u Zásilkovny (jen nepřevzaté) · zahození záznamu s nejistým výsledkem |
 
 **Stavy** jsou jen dva: Spolupracuje (výchozí, registrovaná pletařka
 spolupracuje hned) a Nespolupracuje (bez slevy a poptávek, účet zůstává).
@@ -1023,6 +1026,34 @@ objednávek za 90 dní, bez stornovaných. **Lhůta** `smazat_po` je registrace
 Obsluha ji smí zkrátit, změna data za registraci + 2 roky skončí chybou
 `smazat-po-lhute` a nic se neuloží. Kontroluje se jen změna data: profil
 z importu s pozdějším datem z Airtable jde dál ukládat.
+
+**Štítky Zásilkovny** (migrace 101, `src/stitky-pletarek.js`, rozhodnutí
+majitele 21. 12. 2026): pletařka posílá hotový výrobek zákazníkovi a štítek
+jí založí obsluha na kartě pletařky. One SEIL zakládá zásilku přímo
+u Zásilkovny (`createPacket` přes REST jako web Dílny, `src/packeta.js`):
+odesílatel je host adresy e-shopu pletařky (`dilnavlnenka.cz`, stejné pole
+`eshop` jako web), příjemce zákazník, místo z mapy Zásilkovny, bez dobírky.
+Zakázka (poptávka, u které je pletařka vybraná, v rozsahu uživatele a jen
+s právem k Poptávkám) předvyplní jméno, kontakt a hodnotu z objednávky; bez
+ní se příjemce vyplní ručně. Číslo objednávky u Zásilkovny je číslo poptávky
+bez pomlčky (`POP260003`, další štítek `POP260003S2`), bez zakázky `PLET<id>`.
+Řádek vzniká před voláním Zásilkovny s jednorázovým klíčem formuláře, takže
+dvojí odeslání druhou zásilku nezaloží. Odmítnutí řádek smaže, nejistý
+výsledek (odpověď nepřišla) ho nechá jako Nejisté: obsluha zkontroluje
+klientskou sekci Zásilkovny a záznam zahodí. PDF (A6 na A4, pletařka tiskne
+doma) se jen stahuje, pletařce ho pošle obsluha. Úplné smazání profilu
+smaže i štítky (CASCADE).
+
+**Výdejní místo z mapy** (`views/includes/vyber-mista.ejs`,
+`public/js/vyber-mista.js`): kde se zadává výdejní místo Zásilkovny
+(profil pletařky, nová pletařka, schválení nabídky pro zákazníka
+i pletařku, štítek), vybírá se jen v mapě Zásilkovny (widget v6), ručně ne.
+Číslo a název jsou skrytá pole jen ke čtení (`type=text`, ať je
+`upravy.js` umí vrátit z rozepsaných úprav), povinné místo hlídá skript
+před potvrzovacím oknem. Nabízí výdejní místa a Z-BOXy Zásilkovny v Česku,
+místo cizího dopravce odmítne. Klíč widgetu je `packetaKlic`
+v `defaultContext` (`klicWidgetu()`: `PACKETA_API_KEY`, jinak prvních
+16 znaků `PACKETA_API_PASSWORD`); bez něj include nabídne ruční pole.
 
 **Detail** je v režimu tužka → Uložit (viz Režim úprav). Souhlas, potvrzení
 e-mailu, registrace, zdroj, pozvánka, externí ID a ID z Airtable jsou jen ke

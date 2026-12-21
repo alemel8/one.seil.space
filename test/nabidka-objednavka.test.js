@@ -165,7 +165,18 @@ describe('karta Rozhodnutí zákazníka', () => {
   test('doručení pletařce s crm.pletarky: kontakty k úpravě; bez výběru pletařky jen důvod a zákazník', async () => {
     const html = await vykresli(sDorucenim({ kontakty: KONTAKTY, smiPletarky: true }));
     assert.match(html, /name="prijemce_telefon"[^>]*value="\+420 608 000 111"[^>]*required/);
-    assert.match(html, /name="prijemce_misto_id"[^>]*pattern="\[0-9\]\{1,12\}"[^>]*value="4321"/);
+    // Výdejní místo jen z mapy Zásilkovny: skrytá pole jen ke čtení, povinný výběr.
+    assert.match(html, /data-vyber-mista data-klic="testovaciklic123" data-povinne>\s*<span class="form-label required" id="schPrMisto-popisek">Výdejní místo pletařky<\/span>/);
+    assert.match(html, /<input type="text" name="prijemce_misto_id" id="schPrMisto-id" value="4321" maxlength="12" data-vyber-mista-id hidden readonly/);
+    assert.match(html, /<input type="text" name="prijemce_misto_nazev" id="schPrMisto-nazev" value="Jihlava \(trafika\)" maxlength="300" data-vyber-mista-nazev hidden readonly/);
+    assert.doesNotMatch(html, /name="(prijemce_misto_id|vydejni_misto_id)"[^>]*class="form-control/, 'místo se ručně nezadává');
+    // Bez klíče widgetu (server bez PACKETA_API_PASSWORD) ruční pole, ať formulář jde odeslat.
+    const bezKlice = await vykresliStranku('../includes/schvaleni-nabidky', {
+      schvaleni: sDorucenim({ kontakty: KONTAKTY, smiPletarky: true }), n: N, url: '/ucetnictvi/vydane-nabidky/n1', e: { name: 'Dílna' },
+      kc: (x) => `${x} Kč`, soucet: 4589, polozky: [{}, {}], PLATBY_OBJEDNAVKY, PREKAZKY_SCHVALENI, PREKAZKY_DORUCENI, packetaKlic: '',
+    });
+    assert.match(bezKlice, /name="prijemce_misto_id"[^>]*class="form-control mono"[^>]*value="4321"[^>]*pattern="\[0-9\]\{1,12\}"[^>]*required/);
+    assert.match(bezKlice, /Mapa Zásilkovny teď nejde otevřít/);
     const bez = await vykresli(sDorucenim({ pletarka: null, duvod: 'pletarkaVyber', vychozi: 'zakaznik' }));
     assert.match(bez, /name="doruceni" value="prijemce"\s+disabled/);
     assert.ok(bez.includes(PREKAZKY_DORUCENI.pletarkaVyber));
@@ -177,7 +188,8 @@ describe('karta Rozhodnutí zákazníka', () => {
   test('bez přepínače e-shopu volba doručení chybí; bez zboží dobírka nejde', async () => {
     const vypnuto = await vykresli(sDorucenim({ zapnuto: false, pletarka: null, vychozi: 'zakaznik' }));
     assert.doesNotMatch(vypnuto, /name="doruceni"/);
-    assert.match(vypnuto, /name="vydejni_misto_id"/);
+    assert.match(vypnuto, /<input type="text" name="vydejni_misto_id" id="schMisto-id" value="" maxlength="10" data-vyber-mista-id hidden readonly/);
+    assert.match(vypnuto, /data-vyber-mista data-klic="testovaciklic123" data-povinne>\s*<span class="form-label required" id="schMisto-popisek">Výdejní místo zákazníka<\/span>/);
     const bezZbozi = await vykresli(sDorucenim({ zapnuto: false, pletarka: null, vychozi: 'zakaznik' }, { maZbozi: false }));
     assert.doesNotMatch(bezZbozi, /value="cod"/);
     assert.match(bezZbozi, /data-platba-bez-zbozi/);

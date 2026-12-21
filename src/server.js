@@ -7,6 +7,7 @@ import staticPlugin from '@fastify/static';
 import ejs from 'ejs';
 import { jenDatum, ceskeDatum, prazskeDatum } from './prazsky-cas.js';
 import { tonStavu, zdrojDokladu } from './stavy.js';
+import { klicWidgetu } from './packeta.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getDb, closeAll } from './db.js';
@@ -70,8 +71,10 @@ await fastify.register(view, {
   // prazskeDatum: den ze sloupce TIMESTAMPTZ, ceskeDatum čte hodnoty sloupců DATE;
   // tonStavu: barva odznaku stavu (src/stavy.js);
   // sestavMenu: levé menu a záložka Účetnictví ve spodní liště z katalogu
-  // přístupů (src/menu.js), layout ho volá jednou za stránku
-  defaultContext: { appName: 'one.seil.space', jenDatum, ceskeDatum, prazskeDatum, tonStavu, zdrojDokladu, sestavMenu },
+  // přístupů (src/menu.js), layout ho volá jednou za stránku;
+  // packetaKlic: klíč widgetu Zásilkovny pro výběr výdejního místa
+  // (views/includes/vyber-mista.ejs), prázdný bez PACKETA_API_PASSWORD
+  defaultContext: { appName: 'one.seil.space', jenDatum, ceskeDatum, prazskeDatum, tonStavu, zdrojDokladu, sestavMenu, packetaKlic: klicWidgetu() },
   options: { views: path.join(projectRoot, 'views') },
 });
 

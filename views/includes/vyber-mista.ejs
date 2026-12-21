@@ -1,0 +1,66 @@
+<%#
+  Výdejní místo Zásilkovny z mapy (widget Zásilkovny, public/js/vyber-mista.js).
+  Číslo a název místa jsou skrytá pole jen ke čtení, vyplní je výběr v mapě;
+  ručně se nezadávají (rozhodnutí majitele 21. 12. 2026). Server je ověří
+  jako dřív (číslice, neprázdný název).
+
+    include('../../includes/vyber-mista', { misto: { nazevId: 'vydejni_misto_id', nazevNazev: 'vydejni_misto',
+      id: p.vydejni_misto_id, nazev: p.vydejni_misto, form: F, pole: true } })
+
+  misto:
+    nazevId, nazevNazev   name= skrytých polí (číslo, název)
+    id, nazev             současná hodnota
+    label                 popisek, výchozí „Výdejní místo Zásilkovny“
+    form                  atribut form= (pole mimo <form>)
+    povinne               bez vybraného místa formulář neodejde (skript, server ověří znovu)
+    pole                  detail v režimu úprav: v zobrazení jen text, mapa až v úpravách
+    maxId, maxNazev       maxlength (výchozí 12 a 300)
+    hint                  nápověda pod výběrem
+    trida                 další třídy .form-group (např. 'col-span-2')
+    prefix                začátek id prvků (výchozí 'misto-' + nazevId)
+
+  Bez klíče widgetu (packetaKlic z defaultContext v src/server.js, prázdný
+  bez PACKETA_API_PASSWORD) mapa nejde otevřít: pak zůstanou obě pole
+  k ručnímu vyplnění s upozorněním, ať formulář jde odeslat.
+%>
+<%
+  const m = misto;
+  const klic = locals.packetaKlic || '';
+  const label = m.label || 'Výdejní místo Zásilkovny';
+  const prefix = m.prefix || ('misto-' + m.nazevId);
+  const hodnotaId = m.id == null ? '' : String(m.id);
+  const hodnotaNazev = m.nazev == null ? '' : String(m.nazev);
+  const vybrano = Boolean(hodnotaId || hodnotaNazev);
+  const maxId = m.maxId || 12;
+  const maxNazev = m.maxNazev || 300;
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const formAttr = m.form ? ` form="${esc(m.form)}"` : '';
+  const trida = ['form-group', 'vyber-mista', m.pole ? 'pole' : '', m.trida || ''].filter(Boolean).join(' ');
+%>
+<div class="<%= trida %>" data-vyber-mista<% if (klic) { %> data-klic="<%= klic %>"<% } %><% if (m.povinne) { %> data-povinne<% } %>>
+  <span class="form-label<%= m.povinne ? ' required' : '' %>" id="<%= prefix %>-popisek"><%= label %></span>
+  <% if (m.pole) { %>
+  <div class="pole-hodnota"><% if (vybrano) { %><%= hodnotaNazev || '(bez názvu)' %><% if (hodnotaId) { %> <span class="vyber-mista-cislo">ID <%= hodnotaId %></span><% } %><% } else { %><span class="pole-prazdne">–<span class="sr-only"> nevyplněno</span></span><% } %></div>
+  <% } %>
+  <% if (klic) { %>
+  <div class="vyber-mista-ovladani<%= m.pole ? ' jen-upravy' : '' %>">
+    <div class="vyber-mista-vybrane" data-vyber-mista-popis aria-live="polite"><% if (vybrano) { %><%= hodnotaNazev || '(bez názvu)' %><% if (hodnotaId) { %> <span class="vyber-mista-cislo">ID <%= hodnotaId %></span><% } %><% } else { %><span class="sekundarni">Zatím nevybráno</span><% } %></div>
+    <div class="vyber-mista-tlacitka">
+      <button type="button" class="btn btn-outline btn-sm" data-vyber-mista-otevrit aria-describedby="<%= prefix %>-popisek"><%= vybrano ? 'Změnit na mapě' : 'Vybrat na mapě' %></button>
+      <% if (!m.povinne) { %>
+      <button type="button" class="btn btn-ghost btn-sm" data-vyber-mista-odebrat<% if (!vybrano) { %> hidden<% } %>>Odebrat</button>
+      <% } %>
+    </div>
+  </div>
+  <input type="text" name="<%= m.nazevId %>" id="<%= prefix %>-id" value="<%= hodnotaId %>" maxlength="<%= maxId %>" data-vyber-mista-id hidden readonly tabindex="-1" aria-hidden="true"<%- formAttr %>>
+  <input type="text" name="<%= m.nazevNazev %>" id="<%= prefix %>-nazev" value="<%= hodnotaNazev %>" maxlength="<%= maxNazev %>" data-vyber-mista-nazev hidden readonly tabindex="-1" aria-hidden="true"<%- formAttr %>>
+  <p class="vyber-mista-chyba" data-vyber-mista-chyba role="alert" hidden></p>
+  <% if (m.hint) { %><small class="form-hint<%= m.pole ? ' jen-upravy' : '' %>"><%= m.hint %></small><% } %>
+  <% } else { %>
+  <div class="vyber-mista-rucne<%= m.pole ? ' jen-upravy' : '' %>">
+    <input type="text" name="<%= m.nazevId %>" id="<%= prefix %>-id" class="form-control mono" value="<%= hodnotaId %>" maxlength="<%= maxId %>" inputmode="numeric" pattern="[0-9]{1,<%= maxId %>}" title="Číslo výdejního místa (jen číslice)" placeholder="Číslo místa" aria-labelledby="<%= prefix %>-popisek"<%= m.povinne ? ' required' : '' %><%- formAttr %>>
+    <input type="text" name="<%= m.nazevNazev %>" id="<%= prefix %>-nazev" class="form-control" value="<%= hodnotaNazev %>" maxlength="<%= maxNazev %>" placeholder="Název místa" aria-labelledby="<%= prefix %>-popisek"<%= m.povinne ? ' required' : '' %><%- formAttr %>>
+    <small class="form-hint">Mapa Zásilkovny teď nejde otevřít (serveru chybí PACKETA_API_PASSWORD), číslo a název místa zadejte ručně.</small>
+  </div>
+  <% } %>
+</div>

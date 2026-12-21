@@ -126,9 +126,9 @@
           hint: 'Osm číslic, nebo prázdné.' } }) %>
         <%- include('../../includes/pole', { pole: { label: 'O sobě', name: 'o_sobe', typ: 'textarea', rows: 4, form: F, value: p.o_sobe, maxlength: L.oSobe, trida: 'plet-cela' } }) %>
         <%- include('../../includes/pole', { pole: { label: 'Firma z ARES', name: 'firma_ares', form: F, value: p.firma_ares, maxlength: L.firmaAres, trida: 'plet-cela' } }) %>
-        <%- include('../../includes/pole', { pole: { label: 'Výdejní místo (ID)', name: 'vydejni_misto_id', form: F, value: p.vydejni_misto_id, maxlength: L.vydejniMistoId,
-          tridaHodnoty: 'pole-mono', hint: 'Číslo pobočky Zásilkovny.' } }) %>
-        <%- include('../../includes/pole', { pole: { label: 'Výdejní místo (název)', name: 'vydejni_misto', form: F, value: p.vydejni_misto, maxlength: L.vydejniMisto } }) %>
+        <%- include('../../includes/vyber-mista', { misto: { nazevId: 'vydejni_misto_id', nazevNazev: 'vydejni_misto', prefix: 'pole-vydejni-misto',
+          label: 'Výdejní místo', id: p.vydejni_misto_id, nazev: p.vydejni_misto, form: F, pole: true, trida: 'plet-cela',
+          maxId: L.vydejniMistoId, maxNazev: L.vydejniMisto, hint: 'Sem jí půjde příze k zakázkám.' } }) %>
       </div>
     </div>
 
@@ -196,6 +196,140 @@
           </table>
         </div>
         <% } %>
+      </div>
+    </div>
+    <% } %>
+
+    <%# Štítky Zásilkovny pro hotový výrobek, který pletařka posílá zákazníkovi
+        (src/stitky-pletarek.js). Zakázky k předvyplnění jen s právem k Poptávkám
+        a v rozsahu uživatele; formulář je samostatný, v režimu úprav skrytý. %>
+    <% if (!zaznam) {
+         const stavyStitku = new Map(STAVY_STITKU);
+         const sf = stitekFormular;
+         const hs = sf.hodnoty || {};
+         const hv = k => hs[k] == null ? '' : String(hs[k]);
+         const LS = LIMITY_STITKU;
+         const kc = n => Number(n).toLocaleString('cs-CZ', { maximumFractionDigits: 2 }) + ' Kč';
+         const smiPoptavky = user.can('ucetnictvi.poptavky');
+         const sledovani = b => 'https://tracking.packeta.com/cs/' + encodeURIComponent(/^[A-Za-z]/.test(b) ? b : 'Z' + b);
+         const tonStitku = s => s.nejisty ? 'varovani' : s.stav === 'vytvorena' ? 'ok' : s.stav === 'zrusena' ? 'neutral' : 'info'; %>
+    <div class="card" id="stitky">
+      <div class="card-header plet-hlavicka">
+        <h2 class="plet-nadpis">Štítky Zásilkovny</h2>
+        <span class="sekundarni" style="font-size:13px;">hotový výrobek zákazníkovi</span>
+      </div>
+      <div class="card-body">
+        <% if (stitky.length) { %>
+        <%# Seznam, ne tabulka: na telefonu se řádek složí pod sebe a akce se vejdou. %>
+        <ul class="plet-stitky" aria-label="Štítky Zásilkovny">
+          <% stitky.forEach(function (s) { const adresaStitku = url + '/stitky/' + s.public_id; %>
+          <li class="plet-stitek">
+            <div class="plet-stitek-udaje">
+              <div class="plet-stitek-hlava">
+                <strong><%= [s.jmeno, s.prijmeni].filter(Boolean).join(' ') %></strong>
+                <span class="badge badge-<%= tonStitku(s) %>"><%= s.nejisty ? 'Nejisté' : (stavyStitku.get(s.stav) || s.stav) %></span>
+              </div>
+              <div><%= s.misto_nazev %> <span class="vyber-mista-cislo">ID <%= s.misto_id %></span></div>
+              <div class="plet-stitek-meta">
+                <% if (s.barcode) { %><a href="<%= sledovani(s.barcode) %>" target="_blank" rel="noopener noreferrer" class="plet-mono"><%= s.barcode %></a> · <% } %>č. obj. <span class="plet-mono"><%= s.cislo %></span><% if (s.poptavka_cislo) { %> · zakázka <% if (smiPoptavky) { %><a href="/ucetnictvi/poptavky/<%= encodeURIComponent(s.poptavka_id) %>" class="plet-mono"><%= s.poptavka_cislo %></a><% } else { %><span class="plet-mono"><%= s.poptavka_cislo %></span><% } %><% } %>
+                · <%= casPraha(s.created_at) %> · <%= kc(s.hodnota) %>
+              </div>
+              <% if (s.nejisty) { %><p class="plet-stitek-pozn">Není jisté, jestli zásilka vznikla. Najděte v klientské sekci Zásilkovny č. obj. <span class="plet-mono"><%= s.cislo %></span>: když tam je, zrušte ji tam. Pak záznam zahoďte a vytvořte štítek znovu.</p><% } %>
+            </div>
+            <div class="plet-stitek-akce">
+              <% if (s.stav === 'vytvorena') { %>
+              <a href="<%= adresaStitku %>/pdf" class="btn btn-outline btn-sm" download>Štítek PDF</a>
+              <form method="post" action="<%= adresaStitku %>/zrusit" data-potvrdit="Zrušit zásilku <%= s.barcode %> v Zásilkovně? Jde jen u balíku, který Zásilkovna ještě nepřevzala. Vytištěný štítek pak přestane platit.">
+                <button type="submit" class="btn btn-ghost btn-sm">Zrušit</button>
+              </form>
+              <% } else if (s.nejisty) { %>
+              <form method="post" action="<%= adresaStitku %>/zahodit" data-potvrdit="Zahodit záznam štítku <%= s.cislo %>? Jen když v klientské sekci Zásilkovny zásilka není, nebo jste ji tam zrušili.">
+                <button type="submit" class="btn btn-ghost btn-sm">Zahodit</button>
+              </form>
+              <% } %>
+            </div>
+          </li>
+          <% }) %>
+        </ul>
+        <% } else { %>
+        <p class="sekundarni" style="margin:0 0 12px;font-size:13.5px;">Zatím žádný štítek.</p>
+        <% } %>
+
+        <details class="pop-prevod jen-zobrazeni plet-novy-stitek" id="novy-stitek" <%= sf.chyba ? 'open' : '' %>>
+          <summary class="btn btn-primary btn-sm">Nový štítek…</summary>
+          <% if (sf.chyba) { %>
+          <div class="hlaska hlaska-chyba" role="alert" style="margin:0 0 12px;">⚠ <%= sf.chyba %></div>
+          <% } %>
+          <form method="post" action="<%= url %>/stitky" autocomplete="off" class="pop-prevod-form" data-stitek-formular
+                data-potvrdit="Vytvořit zásilku v Zásilkovně? Odesílatelem bude <%= p.eshop_nazev %> a Zásilkovna ji vyúčtuje podle ceníku.">
+            <input type="hidden" name="klic" value="<%= sf.klic %>">
+            <p style="margin:0;font-size:13.5px;">Zásilka vznikne v Zásilkovně od e-shopu <strong><%= p.eshop_nazev %></strong>, bez dobírky. Štítek (PDF) stáhnete v seznamu a pošlete pletařce. Ta ho vytiskne, nalepí na balík a podá na kterémkoli místě Zásilkovny. Oznámení o balíku dostane příjemce.</p>
+            <div class="form-grid">
+              <% if (smiPoptavky) { %>
+              <div class="form-group col-span-2">
+                <label class="form-label" for="stZakazka">Zakázka</label>
+                <select name="poptavka_id" id="stZakazka" class="form-select" data-stitek-zakazka>
+                  <option value="">Bez zakázky, příjemce vyplním ručně</option>
+                  <% stitekZakazky.forEach(function (z) { %>
+                  <option value="<%= z.id %>" data-jmeno="<%= z.jmeno %>" data-prijmeni="<%= z.prijmeni %>" data-email="<%= z.email %>" data-telefon="<%= z.telefon %>" data-hodnota="<%= z.hodnota ?? '' %>"<%= hv('poptavka_id') === z.id ? ' selected' : '' %>><%= z.cislo %> · <%= [z.jmeno, z.prijmeni].filter(Boolean).join(' ') || 'bez jména' %></option>
+                  <% }) %>
+                </select>
+                <small class="form-hint"><%= stitekZakazky.length ? 'Poptávky, u kterých je pletařka vybraná. Výběr doplní příjemce a hodnotu z objednávky.' : 'Pletařka nemá vybranou zakázku, kterou vidíte. Příjemce vyplňte ručně.' %></small>
+              </div>
+              <% } %>
+              <div class="form-group">
+                <label class="form-label required" for="stJmeno">Jméno příjemce</label>
+                <input type="text" name="jmeno" id="stJmeno" class="form-control" maxlength="<%= LS.jmeno %>" value="<%= hv('jmeno') %>" required>
+              </div>
+              <div class="form-group">
+                <label class="form-label required" for="stPrijmeni">Příjmení</label>
+                <input type="text" name="prijmeni" id="stPrijmeni" class="form-control" maxlength="<%= LS.prijmeni %>" value="<%= hv('prijmeni') %>" required>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="stEmail">E-mail</label>
+                <input type="email" name="email" id="stEmail" class="form-control" maxlength="<%= LS.email %>" value="<%= hv('email') %>">
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="stTelefon">Telefon</label>
+                <input type="tel" name="telefon" id="stTelefon" class="form-control" maxlength="<%= LS.telefon %>" value="<%= hv('telefon') %>">
+              </div>
+              <small class="form-hint col-span-2" style="margin-top:-8px;">Aspoň jedno z e-mailu a telefonu: na ně Zásilkovna pošle oznámení, že balík čeká.</small>
+              <%- include('../../includes/vyber-mista', { misto: { nazevId: 'misto_id', nazevNazev: 'misto_nazev', prefix: 'stMisto',
+                label: 'Výdejní místo zákazníka', id: hv('misto_id'), nazev: hv('misto_nazev'), povinne: true,
+                maxId: LS.mistoId, maxNazev: LS.mistoNazev, trida: 'col-span-2' } }) %>
+              <div class="form-group">
+                <label class="form-label required" for="stHodnota">Hodnota zásilky (Kč)</label>
+                <input type="text" name="hodnota" id="stHodnota" class="form-control" inputmode="decimal" maxlength="12" value="<%= hv('hodnota') %>" required>
+                <small class="form-hint">Do této výše Zásilkovna ručí za ztrátu nebo poškození.</small>
+              </div>
+              <div class="form-group">
+                <label class="form-label required" for="stHmotnost">Hmotnost (kg)</label>
+                <input type="text" name="hmotnost" id="stHmotnost" class="form-control" inputmode="decimal" maxlength="8" value="<%= String(hv('hmotnost')).replace('.', ',') %>" required>
+                <small class="form-hint">I s obalem, odhadem stačí.</small>
+              </div>
+            </div>
+            <div><button type="submit" class="btn btn-primary">Vytvořit štítek</button></div>
+          </form>
+          <% if (smiPoptavky && stitekZakazky.length) { %>
+          <script>
+          // Zakázka doplní příjemce a hodnotu z objednávky (přepíše, co je ve
+          // formuláři). Výdejní místo zákazníka v objednávce není, vybírá se na mapě.
+          (() => {
+            const form = document.querySelector('[data-stitek-formular]');
+            const vyber = form && form.querySelector('[data-stitek-zakazka]');
+            if (!vyber) return;
+            vyber.addEventListener('change', () => {
+              const o = vyber.selectedOptions[0];
+              if (!o || !o.value) return;
+              [['jmeno', 'jmeno'], ['prijmeni', 'prijmeni'], ['email', 'email'], ['telefon', 'telefon'], ['hodnota', 'hodnota']].forEach(([pole, data]) => {
+                const el = form.elements.namedItem(pole);
+                if (el && o.dataset[data] !== undefined) el.value = data === 'hodnota' ? String(o.dataset[data]).replace('.', ',') : o.dataset[data];
+              });
+            });
+          })();
+          </script>
+          <% } %>
+        </details>
       </div>
     </div>
     <% } %>
@@ -304,4 +438,25 @@
 .plet-osloveni .sekundarni { margin-top: 2px; font-family: var(--font-primary); }
 .plet-osloveni .plet-datum { white-space: nowrap; }
 .plet-osloveni th.plet-osloveni-cena { text-align: right; }
+.plet-stitky { list-style: none; margin: 0; padding: 0; }
+.plet-stitek { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 16px; padding: 12px 0; border-bottom: 1px solid var(--border); font-size: 13.5px; line-height: 1.5; }
+.plet-stitek:first-child { padding-top: 0; }
+.plet-stitek a { color: var(--link); }
+.plet-stitek-udaje { min-width: 0; overflow-wrap: anywhere; }
+.plet-stitek-hlava { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
+.plet-stitek-meta { color: var(--text-secondary); font-size: 12.5px; }
+.plet-mono { font-family: var(--font-mono); font-size: 12px; }
+.plet-stitek-pozn { margin: 6px 0 0; font-size: 12.5px; color: var(--text-secondary); }
+.plet-stitek-akce { display: flex; align-items: flex-start; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
+.plet-stitek-akce form { margin: 0; }
+@media (max-width: 600px) {
+  .plet-stitek { grid-template-columns: minmax(0, 1fr); }
+  .plet-stitek-akce { justify-content: flex-start; }
+}
+.plet-novy-stitek { margin-top: 16px; }
+.plet-novy-stitek > summary { list-style: none; cursor: pointer; display: inline-flex; }
+.plet-novy-stitek > summary::-webkit-details-marker { display: none; }
+.plet-novy-stitek[open] > summary { margin-bottom: 16px; }
+.plet-novy-stitek .pop-prevod-form { display: flex; flex-direction: column; gap: 14px; max-width: 760px; }
+.plet-novy-stitek .form-grid { margin: 0; }
 </style>

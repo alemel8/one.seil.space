@@ -133,15 +133,10 @@
 
     <fieldset class="pop-sada" data-doruceni-sada="zakaznik" <%= kePletarce ? 'hidden disabled' : '' %>>
     <div class="form-grid">
-      <div class="form-group">
-        <label class="form-label required" for="schMistoId">Číslo výdejního místa (ID)</label>
-        <input type="text" name="vydejni_misto_id" id="schMistoId" class="form-control mono" maxlength="10" inputmode="numeric" pattern="[0-9]{1,10}" value="<%= o.vydejni_misto_id %>" required>
-      </div>
-      <div class="form-group">
-        <label class="form-label required" for="schMistoNazev">Název výdejního místa</label>
-        <input type="text" name="vydejni_misto_nazev" id="schMistoNazev" class="form-control" maxlength="300" value="<%= o.vydejni_misto_nazev %>" required>
-      </div>
-      <small class="form-hint col-span-2">Balík podá e-shop na jméno, e-mail a telefon z fakturace. Výdejní místo, které si zákazník vybral, najdete v mapě výdejních míst na zasilkovna.cz; na detailu objednávky se už měnit nedá.</small>
+      <%- include('vyber-mista', { misto: { nazevId: 'vydejni_misto_id', nazevNazev: 'vydejni_misto_nazev', prefix: 'schMisto',
+        label: 'Výdejní místo zákazníka', id: o.vydejni_misto_id, nazev: o.vydejni_misto_nazev, povinne: true, maxId: 10, maxNazev: 300,
+        trida: 'col-span-2' } }) %>
+      <small class="form-hint col-span-2">Balík podá e-shop na jméno, e-mail a telefon z fakturace. Místo, které si zákazník přeje, vyberte v mapě Zásilkovny; na detailu objednávky se už měnit nedá.</small>
     </div>
     </fieldset>
 
@@ -165,14 +160,9 @@
         <label class="form-label" for="schPrEmail">E-mail</label>
         <input type="email" name="prijemce_email" id="schPrEmail" class="form-control" maxlength="254" value="<%= k.email %>">
       </div>
-      <div class="form-group">
-        <label class="form-label required" for="schPrMistoId">Číslo výdejního místa (ID)</label>
-        <input type="text" name="prijemce_misto_id" id="schPrMistoId" class="form-control mono" maxlength="12" inputmode="numeric" pattern="[0-9]{1,12}" value="<%= k.misto_id %>" required>
-      </div>
-      <div class="form-group">
-        <label class="form-label required" for="schPrMistoNazev">Název výdejního místa</label>
-        <input type="text" name="prijemce_misto_nazev" id="schPrMistoNazev" class="form-control" maxlength="300" value="<%= k.misto_nazev %>" required>
-      </div>
+      <%- include('vyber-mista', { misto: { nazevId: 'prijemce_misto_id', nazevNazev: 'prijemce_misto_nazev', prefix: 'schPrMisto',
+        label: 'Výdejní místo pletařky', id: k.misto_id, nazev: k.misto_nazev, povinne: true, maxId: 12, maxNazev: 300,
+        trida: 'col-span-2' } }) %>
       <small class="form-hint col-span-2">Údaje jsou z karty pletařky v CRM, změna tady platí jen pro tuto zásilku. Oznámení Zásilkovny dostane pletařka, ne zákazník; bez e-mailu jen SMS.</small>
     </div>
     <% } else { %>

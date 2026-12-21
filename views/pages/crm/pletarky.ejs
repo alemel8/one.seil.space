@@ -257,14 +257,9 @@
             <label class="form-label" for="npFirma">Firma z ARES</label>
             <input type="text" name="firma_ares" id="npFirma" class="form-control" maxlength="<%= L.firmaAres %>" value="<%= h('firma_ares') %>">
           </div>
-          <div class="form-group">
-            <label class="form-label" for="npMistoId">Výdejní místo (ID)</label>
-            <input type="text" name="vydejni_misto_id" id="npMistoId" class="form-control" maxlength="<%= L.vydejniMistoId %>" inputmode="numeric" pattern="\d*" title="Jen číslice (číslo pobočky Zásilkovny)" value="<%= h('vydejni_misto_id') %>">
-          </div>
-          <div class="form-group">
-            <label class="form-label" for="npMisto">Výdejní místo (název)</label>
-            <input type="text" name="vydejni_misto" id="npMisto" class="form-control" maxlength="<%= L.vydejniMisto %>" value="<%= h('vydejni_misto') %>">
-          </div>
+          <%- include('../../includes/vyber-mista', { misto: { nazevId: 'vydejni_misto_id', nazevNazev: 'vydejni_misto', prefix: 'npMisto',
+            id: h('vydejni_misto_id'), nazev: h('vydejni_misto'), maxId: L.vydejniMistoId, maxNazev: L.vydejniMisto, trida: 'col-span-2',
+            hint: 'Sem jí půjde příze k zakázkám. Pletařka si ho může vybrat i sama při registraci na webu.' } }) %>
           <div class="form-group col-span-2">
             <label class="form-label" for="npPoznamka">Poznámka obsluhy</label>
             <textarea name="poznamka_obsluhy" id="npPoznamka" class="form-control" rows="2" maxlength="<%= L.poznamkaObsluhy %>"><%= h('poznamka_obsluhy') %></textarea>

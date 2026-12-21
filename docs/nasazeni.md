@@ -44,7 +44,8 @@ Viz `.env.example` pro kompletní přehled. Klíčové proměnné:
 | `VAPID_PRIVATE_KEY` | Web Push private key |
 | `VAPID_EMAIL` | Kontaktní e-mail pro VAPID (`mailto:info@seil.cz`) |
 | `TONERACEK_API_KEY` | Bearer token pro webhook z Toneráček.cz |
-| `PACKETA_API_PASSWORD` | Heslo k API Zásilkovny. Bez něj se nestáhnou štítky – ranní expedice objednávky jen zadrží |
+| `PACKETA_API_PASSWORD` | Heslo k API Zásilkovny. Bez něj se nestáhnou štítky – ranní expedice objednávky jen zadrží; nejde ani vytvořit štítek pro pletařku a výběr výdejního místa z mapy spadne na ruční zadání |
+| `PACKETA_API_KEY` | Volitelný klíč widgetu Zásilkovny (výběr výdejního místa z mapy). Bez něj se bere prvních 16 znaků `PACKETA_API_PASSWORD`, u účtu SEIL to sedí (ověřeno 21. 12. 2026) |
 | `SHOP_WEBHOOK_SECRET` | Tajemství pro volání zpět do e-shopu **Toneráčku** (podání balíku), shodné s `WEBHOOK_SECRET` v jeho e-shopu. Bez něj se u převodu balík nepodá. Další e-shopy mají vlastní tajemství (detail e-shopu → záložka *Napojení e-shopu*, `shops.webhook_secret`) a tohle nikdy nedostanou |
 | `STATS_DIR` | Adresář s VPS stats (`/var/lib/vps-stats`) |
 | `GOOGLE_SERVICE_ACCOUNT_JSON` | Celý JSON klíč service accountu Googlu v jedné proměnné. Jeden účet pro import faktur z Google Disku i pro sekci Marketing (GA4, Google Ads, Search Console, Merchant); jeho e-mail se přidává jako čtenář tam, odkud má číst (`src/google-auth.js`) |

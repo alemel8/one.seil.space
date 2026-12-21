@@ -8,6 +8,23 @@
 // na HTTPS odpovídá stejně.
 
 const SOAP_ENDPOINT = 'https://www.zasilkovna.cz/api/soap';
+const REST_ENDPOINT = 'https://www.zasilkovna.cz/api/rest';
+
+/**
+ * Adresa API. Testy proti běžícímu serveru (NODE_ENV=test) ji smí přesměrovat
+ * na falešnou Zásilkovnu na 127.0.0.1 (PACKETA_SOAP_URL, PACKETA_REST_URL);
+ * jinde se proměnná ignoruje, ať heslo nikdy neodejde jinam.
+ */
+export function adresaApi(druh, env = process.env) {
+  const vychozi = druh === 'rest' ? REST_ENDPOINT : SOAP_ENDPOINT;
+  const jina = String(env[druh === 'rest' ? 'PACKETA_REST_URL' : 'PACKETA_SOAP_URL'] ?? '').trim();
+  if (!jina || env.NODE_ENV !== 'test') return vychozi;
+  try {
+    return ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(jina).hostname) ? jina : vychozi;
+  } catch {
+    return vychozi;
+  }
+}
 
 function escapeXml(s) {
   return String(s).replace(/[<>&'"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[c]));
@@ -45,7 +62,7 @@ ${telo}
   </soapenv:Body>
 </soapenv:Envelope>`;
 
-  const res = await fetchImpl(SOAP_ENDPOINT, {
+  const res = await fetchImpl(adresaApi('soap'), {
     method: 'POST',
     headers: {
       'Content-Type': 'text/xml; charset=utf-8',
@@ -69,11 +86,25 @@ ${telo}
   return xml;
 }
 
-export async function fetchPacketLabelPdf(packetId, format = 'A6 on A6') {
+/**
+ * API klíč pro widget výběru výdejního místa (Packeta.Widget.pick). Widget
+ * chce klíč, ne heslo; klíč je veřejný (e-shopy ho mají v kódu stránky).
+ * Bez PACKETA_API_KEY je to prvních 16 znaků hesla: u účtu SEIL ověřeno
+ * 21. 12. 2026 proti klíči ve webu Dílny. Prázdné = widget nejde otevřít
+ * a formuláře nabídnou ruční zadání (views/includes/vyber-mista.ejs).
+ */
+export function klicWidgetu(env = process.env) {
+  const klic = String(env.PACKETA_API_KEY ?? '').trim();
+  if (klic) return klic;
+  const heslo = String(env.PACKETA_API_PASSWORD ?? '').trim();
+  return heslo.length >= 16 ? heslo.slice(0, 16) : '';
+}
+
+export async function fetchPacketLabelPdf(packetId, format = 'A6 on A6', { fetchImpl } = {}) {
   const xml = await soapVolani('packetLabelPdf', `
       <packetId>${escapeXml(packetIdZ(packetId))}</packetId>
       <format>${escapeXml(format)}</format>
-      <offset>0</offset>`);
+      <offset>0</offset>`, { fetchImpl });
 
   const result = xml.match(/<packetLabelPdfResult>([\s\S]*?)<\/packetLabelPdfResult>/);
   if (!result) throw new Error('Packeta API: štítek se nepodařilo načíst (neočekávaná odpověď)');
@@ -122,6 +153,114 @@ export async function fetchPacketsLabelsPdf(packetIds, { format = 'A6 on A6', fe
     const zbyle = ids.filter(id => !odmitnute.includes(id));
     if (!odmitnute.length || !zbyle.length) throw err;
     return { pdf: await zavolej(zbyle), vynechane: odmitnute };
+  }
+}
+
+// ── Vytvoření a zrušení zásilky ───────────────────────────────
+// Zásilky objednávek zakládá web e-shopu (podat-balik). One SEIL zakládá jen
+// zásilky, ke kterým objednávka e-shopu není: štítek pro pletařku, která
+// posílá hotový výrobek zákazníkovi (src/stitky-pletarek.js).
+
+/**
+ * Chyba vytvoření zásilky. `nejiste`: odpověď nepřišla nebo nedává smysl,
+ * zásilka u Zásilkovny vzniknout mohla, takže se nesmí samo zkoušet znovu.
+ * Bez něj Zásilkovna požadavek odmítla a zásilka nevznikla.
+ */
+export class ChybaZasilky extends Error {
+  constructor(zprava, { nejiste = false, pole = [] } = {}) {
+    super(zprava);
+    this.name = 'ChybaZasilky';
+    this.nejiste = nejiste;
+    this.pole = pole;
+  }
+}
+
+/** Hodnota prvku z odpovědi REST API (první výskyt), bez prvku null. */
+function prvek(xml, nazev) {
+  const m = String(xml).match(new RegExp(`<${nazev}>([\\s\\S]*?)</${nazev}>`));
+  return m ? unescapeXml(m[1]).trim() : null;
+}
+
+/**
+ * Odmítnutí z REST API srozumitelně: u PacketAttributesFault vadná pole
+ * (`<attributes><fault><name>addressId</name><fault>…</fault></fault>`),
+ * jinak text chyby.
+ */
+export function chybaOdpovediRest(xml) {
+  const pole = [...String(xml).matchAll(/<fault>\s*<name>([^<]*)<\/name>\s*<fault>([^<]*)<\/fault>\s*<\/fault>/g)]
+    .map(m => ({ nazev: unescapeXml(m[1]).trim(), text: unescapeXml(m[2]).trim() }));
+  const text = prvek(xml, 'string') || 'neznámá chyba';
+  return { text, pole };
+}
+
+/**
+ * Založí zásilku na výdejní místo (createPacket, REST XML jako web Dílny,
+ * src/lib/zasilkovna.ts v jeho repu). Vrací { id, barcode }.
+ *
+ * `z`: cislo (číslo objednávky u Zásilkovny), jmeno, prijmeni, email,
+ * telefon (aspoň jedno z dvou), mistoId, hodnota (Kč), hmotnost (kg),
+ * odesilatel (označení odesílatele v klientské sekci). Dobírka žádná.
+ */
+export async function vytvorZasilku(z, { fetchImpl = fetch, timeoutMs = 30_000 } = {}) {
+  const email = String(z.email ?? '').trim();
+  const telefon = String(z.telefon ?? '').replace(/\s/g, '');
+  const xml = `<?xml version="1.0" encoding="utf-8"?>
+<createPacket>
+  <apiPassword>${escapeXml(hesloApi())}</apiPassword>
+  <packetAttributes>
+    <number>${escapeXml(z.cislo)}</number>
+    <name>${escapeXml(z.jmeno)}</name>
+    <surname>${escapeXml(z.prijmeni)}</surname>${email ? `
+    <email>${escapeXml(email)}</email>` : ''}${telefon ? `
+    <phone>${escapeXml(telefon)}</phone>` : ''}
+    <addressId>${escapeXml(String(z.mistoId))}</addressId>
+    <cod>0</cod>
+    <value>${Number(z.hodnota)}</value>
+    <weight>${Number(z.hmotnost)}</weight>
+    <eshop>${escapeXml(z.odesilatel)}</eshop>
+    <currency>CZK</currency>
+  </packetAttributes>
+</createPacket>`;
+
+  let res;
+  let text;
+  try {
+    res = await fetchImpl(adresaApi('rest'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/xml; charset=utf-8' },
+      body: xml,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    text = await res.text();
+  } catch (err) {
+    // Požadavek mohl dojít a zásilka vzniknout, jen odpověď nepřišla.
+    throw new ChybaZasilky(`Zásilkovna neodpověděla (${err?.name === 'TimeoutError' ? 'vypršel čas' : 'chyba spojení'}).`, { nejiste: true });
+  }
+
+  const stav = prvek(text, 'status');
+  if (stav === 'fault') {
+    const { text: zprava, pole } = chybaOdpovediRest(text);
+    throw new ChybaZasilky(zprava, { pole });
+  }
+  const id = prvek(text, 'id');
+  const barcode = prvek(text, 'barcode');
+  if (stav !== 'ok' || !id || !/^\d+$/.test(id)) {
+    throw new ChybaZasilky(`Zásilkovna vrátila neočekávanou odpověď (HTTP ${res.status}).`, { nejiste: true });
+  }
+  return { id, barcode: barcode || `Z${id}` };
+}
+
+/**
+ * Zruší zásilku, kterou Zásilkovna ještě fyzicky nepřevzala (cancelPacket).
+ * Převzatou odmítne chybou CancelNotAllowedFault: `err.nejdeZrusit`.
+ */
+export async function zrusZasilku(packetId, { fetchImpl } = {}) {
+  try {
+    await soapVolani('cancelPacket', `
+      <packetId>${escapeXml(packetIdZ(packetId))}</packetId>`, { fetchImpl });
+  } catch (err) {
+    if (/CancelNotAllowedFault/.test(String(err?.xml ?? ''))) err.nejdeZrusit = true;
+    throw err;
   }
 }
 
