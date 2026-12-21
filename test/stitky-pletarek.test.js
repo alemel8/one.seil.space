@@ -379,7 +379,7 @@ describe('štítky v databázi', { skip: PRESKOCIT }, () => {
     const pdf = await pdfStitku(sql, pletarka, s.public_id, { fetchImpl: f });
     assert.equal(pdf.barcode, 'Z5555555555');
     assert.deepEqual(pdf.pdf, PDF);
-    assert.match(f.pozadavky[0].init.body, /<format>A6 on A4<\/format>/, 'A6 na A4 pro domácí tiskárnu');
+    assert.match(f.pozadavky[0].init.body, /<format>A6 on A6<\/format>/, 'A6 na A6 jako štítky přijatých objednávek');
     assert.equal(await pdfStitku(sql, 'jina-pletarka', s.public_id, { fetchImpl: f }), null);
 
     assert.deepEqual(await zrusitStitek(sql, pletarka, s.public_id, { fetchImpl: falesnyFetch(SOAP_FAULT('CancelNotAllowedFault', 'no')) }),
@@ -650,7 +650,8 @@ describe('štítky a výběr místa proti serveru', { skip: PRESKOCIT_SERVER }, 
     const pdf = await spravce.req.get(pdfOdkaz);
     assert.equal(pdf.status, 200);
     assert.equal(pdf.headers.get('content-type'), 'application/pdf');
-    assert.match(pdf.headers.get('content-disposition'), new RegExp(`filename="stitek-${s.barcode}.pdf"`));
+    assert.equal(pdf.headers.get('content-disposition'), `inline; filename="stitek-${s.barcode}.pdf"`, 'otevře se v prohlížeči jako u objednávek');
+    assert.match(html, new RegExp(`<a href="${pdfOdkaz}" target="_blank" rel="noopener" class="btn btn-outline btn-sm">Štítek PDF</a>`));
     assert.deepEqual(Buffer.from(await pdf.arrayBuffer()), PDF);
 
     // Totéž odeslání formuláře znovu: nic nového.

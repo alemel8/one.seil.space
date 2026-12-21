@@ -1012,7 +1012,7 @@ ručně obsluhou a importem z Airtable (níž u Poptávek).
 | `POST /crm/pletarky/:id/prilohy` · `/prilohy/:aid/smazat` | Nahrání a smazání ukázky práce |
 | `POST /crm/pletarky/:id/smazat` | Smazání profilu, zákaznický účet zůstává |
 | `POST /crm/pletarky/:id/stitky` | Nový štítek Zásilkovny (balík od e-shopu pletařce); chyba nebo odmítnutí Zásilkovnou vykreslí detail s otevřeným vyplněným formulářem (400) |
-| `GET /crm/pletarky/:id/stitky/:sid/pdf` | PDF štítku (A6 na A4) ze Zásilkovny, `:sid` = veřejné ID štítku |
+| `GET /crm/pletarky/:id/stitky/:sid/pdf` | PDF štítku (A6 na A6, inline jako u přijatých objednávek) ze Zásilkovny, `:sid` = veřejné ID štítku |
 | `POST /crm/pletarky/:id/stitky/:sid/zrusit` · `/zahodit` | Zrušení zásilky u Zásilkovny (jen nepřevzaté) · zahození záznamu s nejistým výsledkem |
 
 **Stavy** jsou jen dva: Spolupracuje (výchozí, registrovaná pletařka
@@ -1046,8 +1046,8 @@ výsledek (odpověď nepřišla) ho nechá jako Nejisté: obsluha zkontroluje
 klientskou sekci Zásilkovny a záznam zahodí (zůstane skrytý jako `zahozena`
 a drží své číslo). Vzniklá zásilka se ze záznamu nesmaže, ani když selže
 zápis. Zrušení běží mimo transakci; po chybě nebo vypršení času rozhodne stav
-zásilky (`packetStatus`, `cancelled`). PDF (A6 na A4, pletařka tiskne
-doma) se jen stahuje, pletařce ho pošle obsluha. Úplné smazání profilu
+zásilky (`packetStatus`, `cancelled`). PDF je ve stejném formátu jako štítek
+přijaté objednávky (A6 na A6) a otevře se v novém okně. Úplné smazání profilu
 smaže i štítky (CASCADE).
 
 **Výdejní místo z mapy** (`views/includes/vyber-mista.ejs`,

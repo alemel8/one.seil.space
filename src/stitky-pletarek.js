@@ -3,7 +3,8 @@
 // od pletařky zákazníkovi dává objednávka z nabídky). Zásilka jde od
 // odesílatele e-shopu pletařky (Dílna), bez dobírky. Příjemce a výdejní místo
 // formulář předvyplní z profilu pletařky (vychoziHodnotyStitku), obsluha je
-// smí přepsat; místo vždy z mapy Zásilkovny. PDF (A6 na A4) se jen stáhne.
+// smí přepsat; místo vždy z mapy Zásilkovny. PDF jako u přijatých objednávek
+// (A6 na A6, otevře se v novém okně).
 //
 // Zakázka (poptávka, u které je pletařka vybraná, poptavky_pletarky.stav =
 // 'vybrana', jen s právem k Poptávkám a v rozsahu uživatele, rozsahPoptavek,
@@ -33,7 +34,7 @@ export const LIMITY_STITKU = Object.freeze({
 export const VYCHOZI_HMOTNOST = 1;
 
 /** Formát PDF: štítek A6 v levém horním rohu A4, pletařka tiskne na běžné tiskárně. */
-export const FORMAT_STITKU = 'A6 on A4';
+export const FORMAT_STITKU = 'A6 on A6';
 
 /** Za jak dlouho se rozběhnuté podání (stav podava_se) považuje za nejisté: server mezitím spadl. */
 const PODAVANI_NEJISTE_PO_MS = 2 * 60_000;
@@ -311,7 +312,7 @@ async function najdiStitek(db, pletarkaId, stitekId, { zamknout = false } = {}) 
   return s ?? null;
 }
 
-/** PDF štítku (A6 na A4). null = štítek není, nebo zásilka nevznikla či je zrušená. */
+/** PDF štítku (A6 na A6). null = štítek není, nebo zásilka nevznikla či je zrušená. */
 export async function pdfStitku(sql, pletarkaId, stitekId, { fetchImpl } = {}) {
   const s = await najdiStitek(sql, pletarkaId, stitekId);
   if (!s || s.stav !== 'vytvorena') return null;

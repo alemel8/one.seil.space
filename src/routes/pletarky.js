@@ -76,7 +76,7 @@ const ULOZENO = {
   ukazky: 'Ukázky práce nahrány',
   ukazka: 'Ukázka práce smazána',
   zaznam: 'Profil smazán. Zůstal jen záznam vyřazené pletařky (stav a lhůta, bez osobních údajů profilu), který brání nové registraci se slevou.',
-  stitek: 'Zásilka v Zásilkovně vytvořena. Stáhněte štítek (PDF), nalepte ho na balík a podejte ho na kterémkoli místě Zásilkovny.',
+  stitek: 'Zásilka v Zásilkovně vytvořena. Vytiskněte štítek (PDF v seznamu), nalepte ho na balík a podejte ho na kterémkoli místě Zásilkovny.',
   'stitek-znovu': 'Tento formulář už odešel dřív, druhou zásilku jsem nezakládal. Štítek najdete v seznamu.',
   'stitek-zrusen': 'Zásilka zrušena, Zásilkovna ji nebude účtovat.',
   'stitek-zahozen': 'Záznam štítku zahozen.',
@@ -426,7 +426,7 @@ export default async function pletarkyRoutes(fastify) {
     if (!vysledek) return reply.code(404).send('Štítek nenalezen');
     return reply
       .type('application/pdf')
-      .header('Content-Disposition', `attachment; filename="stitek-${vysledek.barcode.replace(/[^A-Za-z0-9-]/g, '')}.pdf"`)
+      .header('Content-Disposition', `inline; filename="stitek-${vysledek.barcode.replace(/[^A-Za-z0-9-]/g, '')}.pdf"`)
       .header('Cache-Control', 'no-store')
       .send(vysledek.pdf);
   });

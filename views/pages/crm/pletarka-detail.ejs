@@ -239,7 +239,7 @@
             </div>
             <div class="plet-stitek-akce">
               <% if (s.stav === 'vytvorena') { %>
-              <a href="<%= adresaStitku %>/pdf" class="btn btn-outline btn-sm" download>Štítek PDF</a>
+              <a href="<%= adresaStitku %>/pdf" target="_blank" rel="noopener" class="btn btn-outline btn-sm">Štítek PDF</a>
               <form method="post" action="<%= adresaStitku %>/zrusit" data-potvrdit="Zrušit zásilku <%= s.barcode %> v Zásilkovně? Jde jen u balíku, který Zásilkovna ještě nepřevzala. Vytištěný štítek pak přestane platit.">
                 <button type="submit" class="btn btn-ghost btn-sm">Zrušit</button>
               </form>
@@ -264,7 +264,7 @@
           <form method="post" action="<%= url %>/stitky" autocomplete="off" class="pop-prevod-form" data-stitek-formular
                 data-potvrdit="Vytvořit zásilku v Zásilkovně? Odesílatelem bude <%= p.eshop_nazev %> a Zásilkovna ji vyúčtuje podle ceníku.">
             <input type="hidden" name="klic" value="<%= sf.klic %>">
-            <p style="margin:0;font-size:13.5px;">Balík pro pletařku (příze, materiál) vznikne v Zásilkovně od e-shopu <strong><%= p.eshop_nazev %></strong>, bez dobírky. Příjemce a výdejní místo jsou předvyplněné z profilu pletařky, jde je změnit. Štítek (PDF) stáhnete v seznamu, nalepíte na balík a podáte ho na kterémkoli místě Zásilkovny. Oznámení o balíku dostane příjemce.</p>
+            <p style="margin:0;font-size:13.5px;">Balík pro pletařku (příze, materiál) vznikne v Zásilkovně od e-shopu <strong><%= p.eshop_nazev %></strong>, bez dobírky. Příjemce a výdejní místo jsou předvyplněné z profilu pletařky, jde je změnit. Štítek (PDF) otevřete v seznamu, vytisknete, nalepíte na balík a podáte ho na kterémkoli místě Zásilkovny. Oznámení o balíku dostane příjemce.</p>
             <div class="form-grid">
               <% if (smiPoptavky) { %>
               <div class="form-group col-span-2">
