@@ -46,7 +46,7 @@
 <div class="card obchod-karta" id="novy">
   <div class="card-header"><h2 class="obchod-nadpis">Nový slevový kód</h2></div>
   <div class="card-body">
-    <p class="obchod-text sekundarni">Kód platí od prvního do posledního dne včetně (český čas). Necháte-li pole Kód prázdné, vygeneruje se náhodný, třeba K7MQ2PXA. Kód pak nejde upravit, jen ukončit; jiné procento nebo platnost je nový kód.</p>
+    <p class="obchod-text sekundarni">Kód platí od prvního do posledního dne včetně (český čas). Necháte-li pole Kód prázdné, vygeneruje se náhodný, třeba K7MQ2PXA. Minimální cena zboží se počítá před slevou, bez dopravy a dobírky; pod ní web kód přijme, ale slevu nedá a zákazníkovi napíše, kolik chybí. Kód pak nejde upravit, jen ukončit; jiné procento, platnost nebo minimum je nový kód.</p>
     <form method="post" action="<%= CESTA %>" class="obchod-formular" data-novy-slevovy-kod>
       <input type="hidden" name="eshop" value="<%= shop.id %>">
       <label class="form-label" for="procent">Sleva (% ze zboží, 1 až <%= MAX_PROCENT %>)</label>
@@ -55,6 +55,8 @@
       <input type="date" id="platnost_od" name="platnost_od" value="<%= dnes %>" max="<%= maxDo %>" class="form-control obchod-datum">
       <label class="form-label" for="platnost_do">Platí do (včetně)</label>
       <input type="date" id="platnost_do" name="platnost_do" value="" min="<%= dnes %>" max="<%= maxDo %>" required class="form-control obchod-datum">
+      <label class="form-label" for="min_zbozi">Platí od ceny zboží (Kč bez dopravy, nepovinné; prázdné = bez omezení)</label>
+      <input type="text" inputmode="numeric" id="min_zbozi" name="min_zbozi" value="" class="form-control obchod-cislo">
       <label class="form-label" for="kod">Kód (nepovinné, 4 až 30 znaků: písmena, číslice, pomlčky)</label>
       <input type="text" id="kod" name="kod" value="" maxlength="30" autocomplete="off" spellcheck="false" placeholder="vygeneruje se" class="form-control obchod-kod">
       <label class="form-label" for="poznamka">Poznámka (nepovinné, třeba kde se kód rozdává)</label>
@@ -91,7 +93,10 @@
             <% if (k.poznamka) { %><div class="sekundarni" style="font-size:12.5px;"><%= k.poznamka %></div><% } %>
             <div class="sekundarni" style="font-size:12px;">Založeno <%= ceskyDen(k.created_at) %><%= k.vytvoril ? ', ' + k.vytvoril : '' %></div>
           </td>
-          <td class="num"><%= k.procent %> %</td>
+          <td class="num">
+            <%= k.procent %> %
+            <% if (Number(k.min_zbozi_kc) > 0) { %><div class="sekundarni" style="font-size:12px;" data-min-zbozi="<%= k.min_zbozi_kc %>">od <%= kc(k.min_zbozi_kc) %></div><% } %>
+          </td>
           <td><%= ceskeDatum(k.platnost_od_text) %> až <%= ceskeDatum(k.platnost_do_text) %></td>
           <td>
             <span class="badge <%= ton %>"><%= popisek %></span>

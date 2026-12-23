@@ -4,8 +4,9 @@
  * Obsluha napíše předmět, nadpis a text, pošle si test (výchozí na adresu
  * pro odpovědi e-shopu, u Dílny info@) a pak rozesílku spustí pro segment
  * příjemců (SEGMENTY): pletařky e-shopu ve stavu Spolupracuje, všichni
- * zákazníci a kontakty se souhlasem s novinkami (migrace 089, publikum
- * v src/emailing-publikum.js).
+ * zákazníci, kontakty se souhlasem s novinkami (migrace 089, publikum
+ * v src/emailing-publikum.js) a zákazníci s registrovanými účty bez
+ * pletařek (migrace 102).
  *
  * ## Text
  *
@@ -495,6 +496,40 @@ export const SEGMENTY = {
           UNION ALL
           SELECT k.email, TRUE FROM emailing_kontakty k WHERE k.shop_id = ${shopId} AND k.objednavek > 0
         ) x
+        GROUP BY email
+        ORDER BY email`;
+    },
+  },
+  zakaznici_a_ucty: {
+    popis: 'Zákazníci a registrovaní, bez pletařek',
+    napoveda: 'Kdo u e-shopu nakoupil (jako Všichni zákazníci) a všechny registrované účty e-shopu, i bez nákupu a bez souhlasu s novinkami. '
+      + 'Bez pletařek a pletařů e-shopu (každý profil, který není smazaný), ti mají vlastní slevu. '
+      + 'Registrovaným bez nákupu a bez souhlasu zásady e-shopu obchodní sdělení neslibují; segment vznikl na rozhodnutí majitele 23. 12. 2026.',
+    proc: (brand) => `Tento e-mail dostáváte, protože jste nakupovali na ${hostitel(brand.url) || brand.name} nebo tam máte účet.`,
+    async prijemci(sql, shopId) {
+      return sql`
+        SELECT email, BOOL_AND(nahrany) AS nahrany, TRUE AS overeno FROM (
+          SELECT LOWER(TRIM(o.email)) AS email, FALSE AS nahrany
+            FROM shop_orders o
+           WHERE o.shop_id = ${shopId} AND o.status <> ${STORNO} AND TRIM(o.email) LIKE '%_@_%'
+          UNION ALL
+          SELECT k.email, TRUE FROM emailing_kontakty k WHERE k.shop_id = ${shopId} AND k.objednavek > 0
+          UNION ALL
+          SELECT LOWER(TRIM(c.email)), FALSE
+            FROM crm_contacts c
+            JOIN shops s ON s.id = ${shopId} AND s.slug = ${ESHOP_S_UCTEM_NA_KONTAKTU}
+           WHERE c.is_registered AND c.active AND TRIM(COALESCE(c.email, '')) LIKE '%_@_%'
+          UNION ALL
+          SELECT LOWER(TRIM(c.email)), FALSE
+            FROM crm_contact_shops cs
+            JOIN crm_contacts c ON c.id = cs.contact_id
+            JOIN shops s ON s.id = cs.shop_id AND s.slug <> ${ESHOP_S_UCTEM_NA_KONTAKTU}
+           WHERE cs.shop_id = ${shopId} AND cs.is_registered AND cs.active
+             AND TRIM(COALESCE(c.email, '')) LIKE '%_@_%'
+        ) x
+        WHERE NOT EXISTS (
+          SELECT 1 FROM pletarky p JOIN crm_contacts pc ON pc.id = p.contact_id
+           WHERE p.shop_id = ${shopId} AND p.profil_smazan_at IS NULL AND LOWER(TRIM(pc.email)) = x.email)
         GROUP BY email
         ORDER BY email`;
     },

@@ -16,7 +16,7 @@ import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
 import {
-  MAX_PROCENT, VZOR_KODU, dnesPraha, formularKodu, kodProApi, normalizujKod, stavKodu, vygenerujKod,
+  MAX_MIN_ZBOZI, MAX_PROCENT, VZOR_KODU, dnesPraha, formularKodu, kodProApi, normalizujKod, stavKodu, vygenerujKod,
 } from '../src/slevove-kody.js';
 import { pridejDny } from '../src/prazsky-cas.js';
 
@@ -45,9 +45,9 @@ describe('slevové kódy bez databáze', () => {
   test('formularKodu', () => {
     const dnes = '2026-12-10';
     const ok = { procent: '5', platnost_do: '2027-01-31' };
-    assert.deepEqual(formularKodu(ok, { dnes }), { procent: 5, platnostOd: dnes, platnostDo: '2027-01-31', kod: '', poznamka: '' });
+    assert.deepEqual(formularKodu(ok, { dnes }), { procent: 5, platnostOd: dnes, platnostDo: '2027-01-31', minZbozi: 0, kod: '', poznamka: '' });
     assert.deepEqual(formularKodu({ ...ok, procent: ' 5 % ', kod: 'vlněnka5', poznamka: '  FB   leden ', platnost_od: '2026-12-20' }, { dnes }),
-      { procent: 5, platnostOd: '2026-12-20', platnostDo: '2027-01-31', kod: 'VLNENKA5', poznamka: 'FB leden' });
+      { procent: 5, platnostOd: '2026-12-20', platnostDo: '2027-01-31', minZbozi: 0, kod: 'VLNENKA5', poznamka: 'FB leden' });
     for (const p of ['0', String(MAX_PROCENT + 1), '4,5', '', 'pět']) assert.deepEqual(formularKodu({ ...ok, procent: p }, { dnes }), { chyba: 'procent' }, p);
     for (const [od, doKdy] of [['', '2026-12-09'], ['', ''], ['', '2027-02-30'], ['2027-02-01', '2027-01-31'], ['', pridejDny(dnes, 732)], ['x', '2027-01-31']]) {
       assert.deepEqual(formularKodu({ ...ok, platnost_od: od, platnost_do: doKdy }, { dnes }), { chyba: 'platnost' }, `${od}–${doKdy}`);
@@ -55,6 +55,17 @@ describe('slevové kódy bez databáze', () => {
     assert.equal(formularKodu({ ...ok, platnost_do: dnes }, { dnes }).platnostDo, dnes, 'jen dnešek jde');
     assert.deepEqual(formularKodu({ ...ok, kod: 'ab' }, { dnes }), { chyba: 'kod' });
     assert.deepEqual(formularKodu({ ...ok, poznamka: 'x'.repeat(201) }, { dnes }), { chyba: 'poznamka' });
+  });
+
+  test('formularKodu: minimální cena zboží v celých Kč, prázdná = bez omezení', () => {
+    const dnes = '2026-12-23';
+    const ok = { procent: '5', platnost_od: '2026-12-24', platnost_do: '2027-01-08' };
+    for (const [text, cekam] of [['500', 500], [' 1 000 Kč ', 1000], ['500 kč', 500], ['0', 0], ['', 0], [undefined, 0], [String(MAX_MIN_ZBOZI), MAX_MIN_ZBOZI]]) {
+      assert.equal(formularKodu({ ...ok, min_zbozi: text }, { dnes }).minZbozi, cekam, String(text));
+    }
+    for (const spatny of ['-1', '499,50', '500.5', 'pět set', String(MAX_MIN_ZBOZI + 1), '12345678']) {
+      assert.deepEqual(formularKodu({ ...ok, min_zbozi: spatny }, { dnes }), { chyba: 'min-zbozi' }, spatny);
+    }
   });
 
   test('stavKodu', () => {
@@ -66,9 +77,11 @@ describe('slevové kódy bez databáze', () => {
     assert.equal(stavKodu({ ...k, ukonceno_at: new Date() }, '2026-12-20'), 'ukoncen');
   });
 
-  test('kodProApi: jen kód, procento a poslední den', () => {
-    assert.deepEqual(kodProApi({ id: 7, kod: 'VLNENKA5', procent: 5, platnost_od_text: '2026-12-10', platnost_do_text: '2027-01-31' }),
-      { slevovyKod: 'VLNENKA5', procent: 5, platnostDo: '2027-01-31' });
+  test('kodProApi: jen kód, procento, poslední den a minimální cena zboží', () => {
+    assert.deepEqual(kodProApi({ id: 7, kod: 'VLNENKA5', procent: 5, platnost_od_text: '2026-12-10', platnost_do_text: '2027-01-31', min_zbozi_kc: 0 }),
+      { slevovyKod: 'VLNENKA5', procent: 5, platnostDo: '2027-01-31', minZbozi: 0 });
+    assert.deepEqual(kodProApi({ id: 8, kod: 'JEZISEK5', procent: 5, platnost_do_text: '2027-01-08', min_zbozi_kc: 500 }),
+      { slevovyKod: 'JEZISEK5', procent: 5, platnostDo: '2027-01-08', minZbozi: 500 });
   });
 
   test('dnesPraha je pražský den, ne UTC', () => {
@@ -198,11 +211,25 @@ describe('Obchod → Slevové kódy a API proti serveru', { skip: PRESKOCIT }, (
     assert.equal(chyba(await u.A.req.post(C, { eshop: String(f.a.id), procent: '60', platnost_do: doKdy })), 'procent');
     assert.equal(chyba(await u.A.req.post(C, { eshop: String(f.a.id), procent: '5', platnost_do: pridejDny(dnesPraha(), -1) })), 'platnost');
     assert.equal(chyba(await u.A.req.post(C, { eshop: 'x', procent: '5', platnost_do: doKdy })), 'eshop');
+    assert.equal(chyba(await u.A.req.post(C, { eshop: String(f.a.id), procent: '5', platnost_do: doKdy, min_zbozi: '-5' })), 'min-zbozi');
     assert.equal((await kody(f.a.id)).length, 2);
 
     const html = await (await u.A.req.get(`${C}?eshop=${f.a.slug}`)).text();
     assert.match(html, /data-kod="ZIMA10" data-stav="plati"/);
     assert.doesNotMatch(html, new RegExp(`Slevy b ${r}.*data-kod`), 'jen kódy vybraného e-shopu');
+    assert.match(html, /id="min_zbozi" name="min_zbozi"/);
+    assert.doesNotMatch(html, /data-min-zbozi/, 'kód bez minima žádné „od … Kč“ nemá');
+  });
+
+  test('minimální cena zboží: uloží se, stránka ji ukáže a API ji vrátí', async () => {
+    const res = await u.A.req.post(C, { eshop: String(f.b.id), procent: '5', platnost_do: pridejDny(dnesPraha(), 16), kod: 'jezisek5', min_zbozi: '500' });
+    assert.equal(misto(res).searchParams.get('kod'), 'JEZISEK5');
+    const [k] = await sql`SELECT min_zbozi_kc FROM slevove_kody WHERE shop_id = ${f.b.id} AND kod = 'JEZISEK5'`;
+    assert.equal(k.min_zbozi_kc, 500);
+    assert.match(await (await u.A.req.get(`${C}?eshop=${f.b.slug}`)).text(), /data-min-zbozi="500">od 500 Kč/);
+    const api5 = await api(f.b, '/api/eshop/slevove-kody/JEZISEK5');
+    assert.equal(api5.status, 200);
+    assert.equal(api5.body.minZbozi, 500);
   });
 
   test('API: platný kód jen v e-shopu klíče a jen v době platnosti', async () => {
@@ -210,7 +237,7 @@ describe('Obchod → Slevové kódy a API proti serveru', { skip: PRESKOCIT }, (
     assert.equal(ok.status, 200);
     assert.match(ok.cache, /no-store/);
     const [z] = await sql`SELECT to_char(platnost_do, 'YYYY-MM-DD') AS d FROM slevove_kody WHERE shop_id = ${f.a.id} AND kod = 'ZIMA10'`;
-    assert.deepEqual(ok.body, { slevovyKod: 'ZIMA10', procent: 10, platnostDo: z.d });
+    assert.deepEqual(ok.body, { slevovyKod: 'ZIMA10', procent: 10, platnostDo: z.d, minZbozi: 0 });
 
     const neplati = { error: 'Slevový kód neplatí', kod: 'kod-neplatny' };
     for (const kod of ['NEZNAMY1', 'ab', '%20']) assert.deepEqual((await api(f.a, `/api/eshop/slevove-kody/${kod}`)).body, neplati, kod);

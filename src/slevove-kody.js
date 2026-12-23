@@ -12,6 +12,11 @@
  *
  * Kód je unikátní v e-shopu navždy (i po ukončení a vypršení), takže
  * v historii objednávek znamená vždy jednu akci.
+ *
+ * Minimální cena zboží (migrace 102, `min_zbozi_kc`): kód platí jen na
+ * objednávky, kde zboží před slevou, bez dopravy a poplatku za dobírku
+ * stojí aspoň tolik. 0 = bez omezení. Hlídá ji web (pricing.ts), One SEIL
+ * ji jen vrací v API jako `minZbozi`.
  */
 
 import crypto from 'node:crypto';
@@ -26,6 +31,9 @@ export const MAX_PROCENT = 50;
 
 /** Nejdelší platnost kódu od dneška. Kód na neurčito by se zapomněl a koloval roky. */
 export const MAX_PLATNOST_DNI = 731;
+
+/** Nejvyšší minimální cena zboží v Kč (CHECK v migraci 102). */
+export const MAX_MIN_ZBOZI = 1_000_000;
 
 /** Znaky generovaného kódu: bez 0/O a 1/I/L, které se při opisování pletou. */
 const ABECEDA = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -61,7 +69,8 @@ export function dnesPraha(okamzik = new Date()) {
 
 /**
  * Nový kód z formuláře; `{ chyba }` při chybě. Prázdný kód = vygeneruje
- * se (`kod: ''`), prázdné „platí od“ = dnes.
+ * se (`kod: ''`), prázdné „platí od“ = dnes, prázdná minimální cena
+ * zboží = bez omezení (0).
  */
 export function formularKodu(b = {}, { dnes = dnesPraha() } = {}) {
   const procentText = parametr(b.procent).replace(/\s|%/g, '');
@@ -78,10 +87,14 @@ export function formularKodu(b = {}, { dnes = dnesPraha() } = {}) {
   const kod = kodText === '' ? '' : normalizujKod(kodText);
   if (kodText !== '' && !kod) return { chyba: 'kod' };
 
+  const minText = parametr(b.min_zbozi).replace(/\s|kč/gi, '');
+  const minZbozi = minText === '' ? 0 : (/^\d{1,7}$/.test(minText) ? Number(minText) : NaN);
+  if (!(minZbozi >= 0 && minZbozi <= MAX_MIN_ZBOZI)) return { chyba: 'min-zbozi' };
+
   const poznamka = parametr(b.poznamka).replace(/\s+/g, ' ');
   if (poznamka.length > 200) return { chyba: 'poznamka' };
 
-  return { procent, platnostOd, platnostDo, kod, poznamka };
+  return { procent, platnostOd, platnostDo, minZbozi, kod, poznamka };
 }
 
 /** Stav kódu k dnešku: plati, budouci, vyprsel, ukoncen. */
@@ -102,7 +115,7 @@ export async function platnyKod(sql, shopId, kod, { dnes = dnesPraha() } = {}) {
   const k = normalizujKod(kod);
   if (!k) return null;
   const [row] = await sql`
-    SELECT id, kod, procent,
+    SELECT id, kod, procent, min_zbozi_kc,
            to_char(platnost_od, 'YYYY-MM-DD') AS platnost_od_text,
            to_char(platnost_do, 'YYYY-MM-DD') AS platnost_do_text
       FROM slevove_kody
@@ -112,9 +125,12 @@ export async function platnyKod(sql, shopId, kod, { dnes = dnesPraha() } = {}) {
   return row ?? null;
 }
 
-/** Kód pro web: jen to, co pokladna potřebuje. */
+/**
+ * Kód pro web: jen to, co pokladna potřebuje. `minZbozi` = od jaké ceny
+ * zboží v Kč (před slevou, bez dopravy) kód platí, 0 = bez omezení.
+ */
 export function kodProApi(k) {
-  return { slevovyKod: k.kod, procent: Number(k.procent), platnostDo: k.platnost_do_text };
+  return { slevovyKod: k.kod, procent: Number(k.procent), platnostDo: k.platnost_do_text, minZbozi: Number(k.min_zbozi_kc ?? 0) };
 }
 
 /**
@@ -124,7 +140,7 @@ export function kodProApi(k) {
  */
 export async function kodyEshopu(sql, shopId) {
   return sql`
-    SELECT k.id, k.kod, k.procent, k.poznamka, k.ukonceno_at, k.created_at,
+    SELECT k.id, k.kod, k.procent, k.min_zbozi_kc, k.poznamka, k.ukonceno_at, k.created_at,
            to_char(k.platnost_od, 'YYYY-MM-DD') AS platnost_od_text,
            to_char(k.platnost_do, 'YYYY-MM-DD') AS platnost_do_text,
            NULLIF(btrim(concat_ws(' ', u.first_name, u.last_name)), '') AS vytvoril,
@@ -158,8 +174,8 @@ export async function zalozKod(sql, shopId, f, uid) {
   for (let pokus = 0; pokus < (generovat ? 5 : 1); pokus++) {
     const kod = generovat ? vygenerujKod() : f.kod;
     const [row] = await sql`
-      INSERT INTO slevove_kody (shop_id, kod, procent, platnost_od, platnost_do, poznamka, created_by)
-      VALUES (${shopId}, ${kod}, ${f.procent}, ${f.platnostOd}::date, ${f.platnostDo}::date, ${f.poznamka}, ${uid})
+      INSERT INTO slevove_kody (shop_id, kod, procent, platnost_od, platnost_do, min_zbozi_kc, poznamka, created_by)
+      VALUES (${shopId}, ${kod}, ${f.procent}, ${f.platnostOd}::date, ${f.platnostDo}::date, ${f.minZbozi ?? 0}, ${f.poznamka}, ${uid})
       ON CONFLICT (shop_id, kod) DO NOTHING
       RETURNING id, kod`;
     if (row) return row;

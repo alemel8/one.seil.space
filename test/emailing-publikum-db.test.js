@@ -56,6 +56,7 @@ describe('publikum nad databází', { skip: PRESKOCIT }, () => {
     if (uklid.shops.length) {
       await sql`DELETE FROM rozesilky WHERE shop_id = ANY(${uklid.shops})`;
       await sql`DELETE FROM rozesilky_adresy WHERE shop_id = ANY(${uklid.shops})`;
+      await sql`DELETE FROM pletarky WHERE shop_id = ANY(${uklid.shops})`;
       await sql`DELETE FROM crm_contact_shops WHERE shop_id = ANY(${uklid.shops})`;
     }
     if (uklid.objednavky.length) await sql`DELETE FROM shop_orders WHERE id = ANY(${uklid.objednavky})`;
@@ -190,9 +191,73 @@ describe('publikum nad databází', { skip: PRESKOCIT }, () => {
     assert.deepEqual(uJineho, [], 'souhlas Toneráčku na kontaktu neplatí pro jiný e-shop');
   });
 
+  test('segment zákazníci a registrovaní: nákupy, nahraní zákazníci a všechny účty e-shopu, bez pletařek', async () => {
+    const shopId = await eshop();
+    const jinyShop = await eshop();
+    const ucet = async (jmeno, { shop = shopId, registrovany = true, aktivni = true, pletarka = null } = {}) => {
+      const id = `tst-pub-u-${r}-${uklid.kontakty.length}`;
+      await sql`INSERT INTO crm_contacts (id, email, first_name) VALUES (${id}, ${` ${adresa(jmeno).toUpperCase()}`}, ${jmeno})`;
+      uklid.kontakty.push(id);
+      await sql`INSERT INTO crm_contact_shops (contact_id, shop_id, is_registered, active, marketing_consent)
+                VALUES (${id}, ${shop}, ${registrovany}, ${aktivni}, FALSE)`;
+      if (pletarka) {
+        await sql`INSERT INTO pletarky (id, contact_id, shop_id, smazat_po, zdroj, stav, profil_smazan_at)
+                  VALUES (${`tst-pub-p-${id}`}, ${id}, ${shop}, '2028-12-31', 'obsluha', ${pletarka.stav ?? 'spolupracuje'}, ${pletarka.smazana ? new Date() : null})`;
+      }
+    };
+    await objednavka(shopId, adresa('host'));                       // nakoupil bez registrace
+    await objednavka(shopId, adresa('storno'), 'Stornována');
+    await ucet('registrovany');                                     // účet bez nákupu a bez souhlasu
+    await ucet('ucet-a-nakup');
+    await objednavka(shopId, adresa('ucet-a-nakup'));
+    await ucet('neaktivni', { aktivni: false });
+    await ucet('bez-registrace', { registrovany: false });
+    await ucet('pletarka', { pletarka: {} });
+    await objednavka(shopId, adresa('pletarka'));                   // pletařka, která i nakoupila
+    await ucet('nespolupracuje', { pletarka: { stav: 'nespolupracuje' } });
+    await ucet('smazana-pletarka', { pletarka: { smazana: true } }); // profil smazaný, účet zůstal
+    await ucet('cizi-ucet', { shop: jinyShop });
+    await nahrajKontakty(sql, shopId, [
+      { email: adresa('stary'), jmeno: '', objednavek: 1, posledni_objednavka: '2018-01-01', souhlas_at: null, odhlaseno: false, firma: false },
+      { email: adresa('odberatel'), jmeno: '', objednavek: 0, posledni_objednavka: null, souhlas_at: '2018-05-29', odhlaseno: false, firma: false },
+      { email: adresa('pletarka'), jmeno: '', objednavek: 2, posledni_objednavka: null, souhlas_at: null, odhlaseno: false, firma: false },
+    ], { zdroj: 'Starý obchod' });
+
+    const prijemci = await SEGMENTY.zakaznici_a_ucty.prijemci(sql, shopId);
+    assert.deepEqual(emaily(prijemci),
+      [adresa('host'), adresa('registrovany'), adresa('ucet-a-nakup'), adresa('smazana-pletarka'), adresa('stary')].sort());
+    assert.equal(prijemci.find((p) => p.email === adresa('stary')).nahrany, true);
+    assert.equal(prijemci.find((p) => p.email === adresa('registrovany')).nahrany, false);
+
+    await odhlasitAdresu(sql, shopId, adresa('host'), 'pokladna');
+    assert.deepEqual(await prehledPrijemcu(sql, shopId, 'zakaznici_a_ucty'), { celkem: 5, odhlaseno: 1, neovereno: 0, nahrano: 1, budou: 4 });
+    const [x] = await sql`
+      INSERT INTO rozesilky (shop_id, segment, predmet, nadpis, text) VALUES (${shopId}, 'zakaznici_a_ucty', 'P', 'N', 'T') RETURNING id`;
+    assert.deepEqual(await spustRozeslani(sql, x.id), { pocet: 4 });
+    assert.match(SEGMENTY.zakaznici_a_ucty.proc({ name: 'Dílna', url: 'https://dilnavlnenka.cz' }), /nakupovali na dilnavlnenka\.cz nebo tam máte účet/);
+  });
+
+  test('segment zákazníci a registrovaní u Toneráčku: účet na kontaktu', async () => {
+    const [ton] = await sql`SELECT id FROM shops WHERE slug = 'toneracek'`;
+    const kontakt = async (jmeno, { registrovany = true, aktivni = true } = {}) => {
+      const id = `tst-pub-tu-${r}-${uklid.kontakty.length}`;
+      await sql`INSERT INTO crm_contacts (id, email, first_name, is_registered, active, marketing_consent)
+                VALUES (${id}, ${adresa(jmeno)}, ${jmeno}, ${registrovany}, ${aktivni}, FALSE)`;
+      uklid.kontakty.push(id);
+    };
+    await kontakt('tu-registrovany');
+    await kontakt('tu-host', { registrovany: false });
+    await kontakt('tu-neaktivni', { aktivni: false });
+    const moje = new Set([adresa('tu-registrovany'), adresa('tu-host'), adresa('tu-neaktivni')]);
+    const vybrane = (await SEGMENTY.zakaznici_a_ucty.prijemci(sql, ton.id)).filter((p) => moje.has(p.email));
+    assert.deepEqual(emaily(vybrane), [adresa('tu-registrovany')]);
+    const jiny = await eshop();
+    assert.deepEqual((await SEGMENTY.zakaznici_a_ucty.prijemci(sql, jiny)).filter((p) => moje.has(p.email)), [], 'účet Toneráčku neplatí pro jiný e-shop');
+  });
+
   test('nabídka segmentů: pletařky jen e-shopu, který je má', async () => {
     const shopId = await eshop();
-    assert.deepEqual(await dostupneSegmenty(sql, shopId), ['zakaznici', 'souhlas']);
-    assert.deepEqual(await dostupneSegmenty(sql, shopId, 'pletarky'), ['pletarky', 'zakaznici', 'souhlas'], 'uložená rozesílka si svůj segment nechá');
+    assert.deepEqual(await dostupneSegmenty(sql, shopId), ['zakaznici', 'zakaznici_a_ucty', 'souhlas']);
+    assert.deepEqual(await dostupneSegmenty(sql, shopId, 'pletarky'), ['pletarky', 'zakaznici', 'zakaznici_a_ucty', 'souhlas'], 'uložená rozesílka si svůj segment nechá');
   });
 });

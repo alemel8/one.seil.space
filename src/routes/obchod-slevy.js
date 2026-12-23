@@ -27,6 +27,7 @@ const CHYBY = Object.freeze({
   procent: `Sleva musí být celé číslo od 1 do ${MAX_PROCENT} %.`,
   platnost: 'Platnost „do“ musí být dnes nebo později, ne dřív než „od“ a nejvýš dva roky dopředu.',
   kod: 'Vlastní kód smí mít 4 až 30 znaků: písmena bez diakritiky, číslice a pomlčky uvnitř. Prázdné pole kód vygeneruje.',
+  'min-zbozi': 'Minimální cena zboží musí být celé číslo v Kč (0 až 1 000 000). Prázdné pole = bez omezení.',
   poznamka: 'Poznámka smí mít nejvýš 200 znaků.',
   'kod-obsazen': 'Tenhle kód už e-shop má (i ukončený nebo vypršelý kód zůstává obsazený). Zvolte jiný.',
   'kod-generovani': 'Kód se nepodařilo vygenerovat, zkuste to prosím znovu.',
@@ -76,7 +77,7 @@ export default async function obchodSlevyRoutes(fastify) {
     if (f.chyba) return reply.redirect(adresa(shop.slug, `error=${f.chyba}#novy`));
     const v = await zalozKod(sql, shop.id, f, request.user.id);
     if (v.chyba) return reply.redirect(adresa(shop.slug, `error=${v.chyba}#novy`));
-    request.log.info({ shopId: shop.id, kodId: v.id, procent: f.procent, platnostDo: f.platnostDo, userId: request.user.id }, 'obchod: slevový kód založen');
+    request.log.info({ shopId: shop.id, kodId: v.id, procent: f.procent, platnostDo: f.platnostDo, minZbozi: f.minZbozi, userId: request.user.id }, 'obchod: slevový kód založen');
     return reply.redirect(adresa(shop.slug, `saved=vytvoren&kod=${encodeURIComponent(v.kod)}`));
   });
 

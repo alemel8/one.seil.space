@@ -276,13 +276,15 @@ describe('vzhled e-mailu podle e-shopu', () => {
 
 describe('segmenty a výchozí texty', () => {
   test('segmenty mají popis, nápovědu a větu proč e-mail přišel', () => {
-    assert.deepEqual(Object.keys(SEGMENTY), ['pletarky', 'zakaznici', 'souhlas']);
+    assert.deepEqual(Object.keys(SEGMENTY), ['pletarky', 'zakaznici', 'zakaznici_a_ucty', 'souhlas']);
     for (const [klic, seg] of Object.entries(SEGMENTY)) {
       assert.ok(seg.popis && seg.napoveda, klic);
       assert.match(seg.proc(TONERACEK), /Toneráček|toneracek\.cz/, klic);
     }
     assert.match(SEGMENTY.zakaznici.napoveda, /§ 7 odst\. 3 zákona 480\/2004 Sb\./);
     assert.match(SEGMENTY.souhlas.proc(TONERACEK), /přihlásili k odběru novinek toneracek\.cz/);
+    assert.match(SEGMENTY.zakaznici_a_ucty.proc(TONERACEK), /nakupovali na toneracek\.cz nebo tam máte účet/);
+    assert.match(SEGMENTY.zakaznici_a_ucty.napoveda, /bez pletařek|Bez pletařek/);
   });
 
   test('Toneráček má vlastní výchozí e-mail po objednávce, ostatní ten Dílny', () => {
