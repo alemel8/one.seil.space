@@ -57,7 +57,7 @@ export async function objednanoASkladem(db, doklad, polozky) {
   if (zive.length) {
     const radky = await db`
       SELECT order_id, upper(btrim(COALESCE(sku, ''))) AS sku, upper(btrim(COALESCE(supplier_code, ''))) AS kod_dodavatele, quantity
-        FROM shop_order_items WHERE order_id = ANY(${zive.map((o) => o.id)}::text[]) AND quantity > 0`;
+        FROM shop_order_items WHERE order_id = ANY(${zive.map((o) => o.id)}::text[]) AND quantity > 0 ORDER BY id`;
     radky.sort((a, b) => poradi.get(a.order_id) - poradi.get(b.order_id));
     for (const p of radky) {
       if (jePseudoPolozka(p.sku)) continue;

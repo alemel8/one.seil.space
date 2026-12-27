@@ -173,7 +173,7 @@
 <%# Úprava položek (src/uprava-objednavky.js): výsledek poslední úpravy z databáze, chyba podle kódu v adrese. %>
 <% if (locals.upraveno) { const u = upraveno; %>
 <div class="hlaska hlaska-ok" role="status" data-hlaska data-upraveno>
-  ✓ Položky jsou upravené, celkem <%= kc(u.celkem_pred) %> Kč → <strong><%= kc(u.celkem_po) %> Kč</strong>.
+  ✓ Položky jsou upravené, <% if (Number(u.celkem_pred) === Number(u.celkem_po)) { %>celková cena zůstala <%= kc(u.celkem_po) %> Kč.<% } else { %>celkem <%= kc(u.celkem_pred) %> Kč → <strong><%= kc(u.celkem_po) %> Kč</strong>.<% } %>
   <% if (u.dobirka === 'zmenena') { %>Dobírka u Zásilkovny je změněná na novou částku, <strong>štítek vytiskněte znovu</strong> ikonou v záhlaví.<% } %>
   <% if (u.dobirka === 'nova-zasilka') { %>Zásilkovna dobírku u původní zásilky změnit nedovolila, zásilka je zrušená a balík se podává znovu. <strong>Starý štítek zahoďte</strong> a vytiskněte nový.<% } %>
 </div>

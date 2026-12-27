@@ -45,8 +45,8 @@ import crypto from 'node:crypto';
 
 export const MAX_RADKU = 100;
 export const MAX_KUSU_RADKU = 999;
-/** Prázdné řádky na konci formuláře. */
-export const NOVYCH_RADKU = 3;
+/** Skryté řádky formuláře pro nové položky, po jednom je ukazuje tlačítko Přidat položku. */
+export const NOVYCH_RADKU = 20;
 /** Web podává balík dobírky hned při vzniku objednávky; do té doby by úprava minula zásilku. */
 const ZAKLADANI_MIN = 5;
 /** Běžící expedice, která se nehlásí déle, je spadlá a úpravu nedrží. */
@@ -136,14 +136,18 @@ export function otiskObjednavky(order, polozky) {
 /**
  * Řádky z formuláře: radek_<i>_id (řádek objednávky, prázdné = nový),
  * _volba ('=' nechat, '' odebrat, jinak SKU z katalogu), _ks, _cena.
+ * `poradi` = čísla řádků, jak je člověk seřadil („0,2,1“): řádek dostane
+ * svou pozici, bez platného seznamu žádnou a pořadí se nemění.
  */
 export function radkyFormulare(b = {}) {
   const radky = [];
   const hodnota = (i, pole) => { const v = b[`radek_${i}_${pole}`]; return typeof v === 'string' ? v.trim() : ''; };
+  const poradi = typeof b.poradi === 'string' && /^\d{1,3}(,\d{1,3})*$/.test(b.poradi) ? b.poradi.split(',').map(Number) : [];
   for (let i = 0; i < MAX_RADKU + NOVYCH_RADKU; i++) {
     if (!Object.hasOwn(b, `radek_${i}_volba`)) continue;
     const id = hodnota(i, 'id');
     radky.push({ id: /^\d{1,9}$/.test(id) ? Number(id) : null, volba: hodnota(i, 'volba'), ks: hodnota(i, 'ks'), cena: hodnota(i, 'cena') });
+    if (poradi.includes(i)) radky.at(-1).pozice = poradi.indexOf(i);
   }
   return radky;
 }
@@ -152,7 +156,7 @@ export function radkyFormulare(b = {}) {
  * Nová podoba položek. `polozky` = řádky shop_order_items, `radky`
  * z radkyFormulare, `katalog` z katalogObjednavky, `celkem` = total_price.
  * Řádek objednávky, který ve formuláři chybí, zůstává (odebrat jde jen
- * výslovně). Vyhazuje ChybaUpravy. Vrací { po, celkem, zmeneno, zmenaZbozi }.
+ * výslovně); řádek bez pozice drží místo za předchozím. Vyhazuje ChybaUpravy. Vrací { po, celkem, zmeneno, zmenaZbozi }.
  */
 export function sestavUpravu({ polozky, radky, katalog, celkem }) {
   const podleSku = new Map(katalog.map((k) => [k.sku, k]));
@@ -175,8 +179,12 @@ export function sestavUpravu({ polozky, radky, katalog, celkem }) {
   };
 
   const po = [];
+  const pozice = new Map();
+  let posledni = -1;
   for (const p of polozky) {
     const r = formular.get(p.id);
+    posledni = r?.pozice ?? posledni;
+    pozice.set(p.id, posledni);
     if (!r) { po.push({ ...p }); continue; }
     if (r.volba === '') continue;
     const jiny = r.volba !== '=' && klicSku(r.volba) !== klicSku(p.sku);
@@ -195,7 +203,14 @@ export function sestavUpravu({ polozky, radky, katalog, celkem }) {
       po.push({ ...p, quantity, price });
     }
   }
-  for (const r of radky) if (r.id === null && r.volba && r.volba !== '=') po.push({ id: null, ...zKatalogu(r) });
+  for (const r of radky) {
+    if (r.id !== null || !r.volba || r.volba === '=') continue;
+    const novy = { id: null, ...zKatalogu(r) };
+    pozice.set(novy, r.pozice ?? Infinity);
+    po.push(novy);
+  }
+  const misto = (p) => pozice.get(p.id ?? p);
+  po.sort((a, b) => (misto(a) === misto(b) ? 0 : misto(a) - misto(b)));
 
   if (po.length > MAX_RADKU) throw new ChybaUpravy('radky');
   if (!zbozi(po).length) throw new ChybaUpravy('prazdna');
@@ -292,6 +307,8 @@ export function popisZmen(pred, po) {
   }
   const drive = new Set(pred.map((p) => p.id));
   for (const p of po) if (!drive.has(p.id)) texty.push(`Přidáno: ${radek(p)}`);
+  const spolecne = (a, b) => a.map((p) => p.id).filter((id) => b.some((p) => p.id === id)).join();
+  if (spolecne(pred, po) !== spolecne(po, pred)) texty.push('Změněno pořadí položek');
   return texty;
 }
 
@@ -318,6 +335,14 @@ async function zapisPolozky(tx, orderId, polozky, po) {
          WHERE id = ${p.id}`;
     } else {
       await tx`UPDATE shop_order_items SET quantity = ${p.quantity}, price = ${p.price} WHERE id = ${p.id}`;
+    }
+  }
+  // Pořadí položek je všude (doklady, e-maily, sklad, weby) pořadí id a nic
+  // na id neodkazuje: když nesedí, dostanou řádky nová id. Historie drží
+  // původní, aby se pred a po daly porovnat.
+  if (po.some((p, i) => i > 0 && p.id < po[i - 1].id)) {
+    for (const p of po) {
+      await tx`UPDATE shop_order_items SET id = nextval(pg_get_serial_sequence('shop_order_items', 'id')) WHERE id = ${p.id}`;
     }
   }
 }

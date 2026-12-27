@@ -88,6 +88,16 @@ describe('čisté funkce', () => {
     assert.deepEqual(radkyFormulare({ radek_0_id: '7', radek_0_volba: '=', radek_0_ks: ' 2 ', radek_0_cena: ['1', '2'], radek_2_id: 'x', radek_2_volba: 'A-1', radek_5_ks: '1' }),
       [{ id: 7, volba: '=', ks: '2', cena: '' }, { id: null, volba: 'A-1', ks: '', cena: '' }]);
   });
+  test('pořadí: podle pozice, bez ní na místě; nový kamkoli; stejné zboží', () => {
+    const v = sestav([{ id: 2, volba: '=', pozice: 0 }, { id: 1, volba: '=', pozice: 1 }, { volba: 'B-2', pozice: 2 }, { id: 3, volba: '=', pozice: 3 }, { id: 4, volba: '=', pozice: 4 }]);
+    assert.deepEqual(v.po.map((p) => p.sku), ['X-9', 'A-1', 'B-2', 'SLEVA-REG', 'DOPRAVA']);
+    const jen = sestav([{ id: 1, volba: '=', ks: '2', pozice: 1 }, { id: 2, volba: '=', pozice: 0 }, { id: 3, volba: '=', pozice: 2 }]);
+    assert.deepEqual([jen.po.map((p) => p.id), jen.zmeneno, jen.zmenaZbozi, jen.celkem], [[2, 1, 3, 4], true, false, 316]);
+    assert.deepEqual(popisZmen(POLOZKY, jen.po), ['Změněno pořadí položek']);
+    const f = { radek_0_id: '7', radek_0_volba: '=', radek_1_id: '8', radek_1_volba: '=' };
+    assert.deepEqual(radkyFormulare({ ...f, poradi: '1,0' }).map((x) => x.pozice), [1, 0]);
+    assert.deepEqual(radkyFormulare({ ...f, poradi: '1,x' }).map((x) => x.pozice), [undefined, undefined]);
+  });
   test('překážky: balík na cestě zpátky, odeslaná do skladu, jen se skladem', () => {
     const stav = { faktura: false, nabidka: false, expedice: false, maSklad: true, balikNejisty: false, nova: false, dobirka: true, prevod: false, zaplaceno: null };
     const o = { status: 'Přijata', currency: 'CZK', packet_status: '', tracking_number: 'Z1' };
@@ -289,8 +299,8 @@ describe('proti serveru', { skip: PRESKOCIT || (!FALESNA && 'bez PACKETA_SOAP_UR
     const res = await nacti(spravce, `${adresa(id)}/katalog`);
     const { polozky } = await res.json();
     assert.deepEqual(polozky, [
-      [sku('K'), 'Balíček zima', 900, 'u dodavatele 3 ks'],
-      [sku('A'), 'Merino S - Červená', 120, 'u dodavatele 7 ks'],
+      [sku('K'), 'Balíček zima', 900, ''],
+      [sku('A'), 'Merino S - Červená', 120, ''],
       [sku('B'), 'Merino S - Modrá', 200, 'vyprodáno'],
     ]);
     const znovu = await nacti(spravce, `${adresa(id)}/katalog`, { 'if-none-match': res.headers.get('etag') });
@@ -321,6 +331,23 @@ describe('proti serveru', { skip: PRESKOCIT || (!FALESNA && 'bez PACKETA_SOAP_UR
     assert.match(html, /data-upraveno[\s\S]*štítek vytiskněte znovu/);
     assert.match(html, /Vyměněno: Merino Červená \(2 ks po 120 Kč\) → Merino S - Modrá \(1 ks po 200 Kč\)/);
     assert.ok(!html.includes('\u2014'), 'bez dlouhé pomlčky');
+  });
+
+  test('pořadí: uloží se, nový produkt nad dopravou, Zásilkovna ani sklad se nevolá', async () => {
+    const id = await objednavka({ platba: 'Bankovní převod', zaloha: 'Nezaplacená' });
+    await uloz(id, (t) => { Object.assign(t, { radek_5_id: '', radek_5_volba: sku('B'), radek_5_ks: '1', radek_5_cena: '200', poradi: '5,0,1' }); });
+    const nazvy = async () => (await stavObj(id)).polozky.map((p) => p.sku);
+    assert.deepEqual(await nazvy(), [sku('B'), sku('A'), 'DOPRAVA']);
+    const { kam } = await uloz(id, (t) => { t.poradi = '1,0,2'; });
+    assert.match(kam, /upraveno=1/);
+    assert.deepEqual(await nazvy(), [sku('A'), sku('B'), 'DOPRAVA']);
+    const h = await posledni(id);
+    assert.deepEqual([h.celkem_pred, h.upozorneni], [h.celkem_po, []]);
+    const html = await (await spravce.get(kam)).text();
+    assert.match(html, /celková cena zůstala/);
+    assert.match(html, /<div>Změněno pořadí položek<\/div>/);
+    const zf = await sql`SELECT * FROM accounting_invoice_items WHERE invoice_id = ${`${id}zf`} ORDER BY id`;
+    assert.match(JSON.stringify(zf[0]), /Červená/);
   });
 
   test('dobírka: stejná cena Zásilkovnu nevolá; odmítnutí a výpadek nic nezmění', async () => {
@@ -476,34 +503,69 @@ describe('proti serveru', { skip: PRESKOCIT || (!FALESNA && 'bez PACKETA_SOAP_UR
     const videt = await vyber(0, 'mod');
     assert.equal(videt.length, 1, `po 3 znacích jen Modrá: ${videt}`);
     assert.match(videt[0], /Modrá · SB-.* · 200 Kč · vyprodáno/);
+    assert.match(await page.$eval('[data-radek="0"] .vyber-text', (e) => e.textContent), /^Merino S - Modrá · SB-\S+$/, 'v poli bez ceny a dostupnosti');
     assert.equal(await nove(), '509,00 Kč', '2 × 200 + 109');
-    await vyber(3, 'zima');
+    // Prázdný řádek není, dokud ho nepřidá tlačítko; to rovnou otevře hledání.
+    const videtRadky = () => page.$$eval('[data-radek]', (e) => e.filter((x) => x.offsetParent).map((x) => x.dataset.radek).join());
+    assert.equal(await videtRadky(), '0,1,2');
+    await page.click('[data-pridat]');
+    await page.waitForSelector('.vyber-panel:not([hidden])');
+    assert.equal(await videtRadky(), '0,3,1,2', 'nad dopravou');
+    await page.keyboard.type('zima');
+    assert.deepEqual(await page.$$eval('.vyber-panel [role="option"]', (e) => e.filter((x) => x.offsetParent).map((x) => x.textContent.trim())), [`Balíček zima · ${sku('K')} · 900 Kč`]);
+    await page.keyboard.press('Enter');
     assert.equal(await nove(), '1 409,00 Kč');
+    // Přesun tažením i šipkami.
+    const uchyt = async (i) => { const b = await (await page.$(`[data-radek="${i}"] [data-uchyt]`)).boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+    const [od, na] = [await uchyt(3), await uchyt(0)];
+    await page.mouse.move(...od); await page.mouse.down(); await page.mouse.move(...na, { steps: 8 });
+    if (process.env.SNIMKY) await page.screenshot({ path: `${process.env.SNIMKY}/uprava-tazeni.png` });
+    await page.mouse.up();
+    assert.equal(await videtRadky(), '3,0,1,2');
+    await page.focus('[data-radek="3"] [data-uchyt]');
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await videtRadky(), '0,3,1,2');
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await videtRadky(), '0,3,1,2', 'pod dopravu ne');
+    await page.keyboard.press('ArrowUp');
     if (process.env.SNIMKY) await page.screenshot({ path: `${process.env.SNIMKY}/uprava-pocitac.png`, fullPage: true });
-    await page.evaluate(() => document.querySelectorAll('[data-radek]')[3].querySelector('[data-odebrat]').click());
+    await page.evaluate(() => document.querySelector('[data-radek="3"] [data-odebrat]').click());
     assert.equal(await nove(), '509,00 Kč');
+    assert.equal(await videtRadky(), '0,1,2');
+    await page.click('[data-pridat]');
+    await page.waitForSelector('.vyber-panel:not([hidden])');
+    await page.keyboard.type('erven'); await page.keyboard.press('Enter');
+    await page.focus('[data-radek="3"] [data-uchyt]'); await page.keyboard.press('ArrowUp');
     // Chyba uložení vrátí rozepsaný řádek i s výběrem.
-    await page.$eval('[data-ks]', (e) => { e.value = '0'; e.dispatchEvent(new Event('input', { bubbles: true })); });
+    await page.$eval('[data-radek="0"] [data-ks]', (e) => { e.value = '0'; e.dispatchEvent(new Event('input', { bubbles: true })); });
     await uloz2();
     assert.match(page.url(), /error=polozky-pocet&upravit=1/);
-    assert.deepEqual(await page.$eval('[data-radek]', (e) => [e.querySelector('[data-volba]').value, e.querySelector('[data-ks]').value, e.querySelector('[data-cena]').value]), [sku('B'), '0', '200']);
-    await page.$eval('[data-ks]', (e) => { e.value = '1'; e.dispatchEvent(new Event('input', { bubbles: true })); });
+    assert.deepEqual(await page.$eval('[data-radek="0"]', (e) => [e.querySelector('[data-volba]').value, e.querySelector('[data-ks]').value, e.querySelector('[data-cena]').value]), [sku('B'), '0', '200']);
+    assert.equal(await videtRadky(), '3,0,1,2', 'po chybě i přidaný řádek a pořadí');
+    await page.$eval('[data-radek="0"] [data-ks]', (e) => { e.value = '1'; e.dispatchEvent(new Event('input', { bubbles: true })); });
     await uloz2();
     assert.match(page.url(), /upraveno=1/);
-    assert.equal((await stavObj(id)).celkem, 309);
+    const ulozeno = await stavObj(id);
+    assert.deepEqual([ulozeno.celkem, ulozeno.polozky.map((p) => p.sku)], [429, [sku('A'), sku('B'), 'DOPRAVA', 'DOBIRKA']]);
     if (process.env.SNIMKY) await page.screenshot({ path: `${process.env.SNIMKY}/uprava-hotovo.png`, fullPage: true });
 
     // Zrušit vrátí odebraný řádek; telefon nepřeteče.
     await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
     await otevri();
     await page.evaluate(() => document.querySelector('[data-odebrat]').click());
-    assert.equal(await page.$eval('[data-radek]', (e) => e.hidden), true);
-    assert.equal(await nove(), '109,00 Kč');
+    assert.equal(await page.$eval('[data-radek="0"]', (e) => e.hidden), true);
+    assert.equal(await nove(), '309,00 Kč');
     await page.evaluate(() => document.getElementById('formPolozky').reset());
     await new Promise((ok) => setTimeout(ok, 50));
-    assert.deepEqual([await page.$eval('[data-radek]', (e) => e.hidden), await nove()], [false, '309,00 Kč']);
+    assert.deepEqual([await page.$eval('[data-radek="0"]', (e) => e.hidden), await nove()], [false, '429,00 Kč']);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'bez vodorovného posunu');
     if (process.env.SNIMKY) await page.screenshot({ path: `${process.env.SNIMKY}/uprava-telefon.png`, fullPage: true });
+    // Přesun prstem na telefonu.
+    const [p1, p2] = [await uchyt(0), await uchyt(1)];
+    const dotyk = await page.touchscreen.touchStart(...p1);
+    for (let k = 1; k <= 6; k++) await dotyk.move(p1[0], p1[1] + ((p2[1] + 20 - p1[1]) * k) / 6);
+    await dotyk.end();
+    assert.equal(await videtRadky(), '1,0,2,3');
     assert.deepEqual(chyby, []);
   });
 });

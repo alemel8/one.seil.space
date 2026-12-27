@@ -681,7 +681,7 @@ export async function insertOrderInvoiceItems(sql, orderItems, invoiceId, vatRat
 // (src/routes/toneracek.js), nebo jako ruční záchranná akce z UI.
 
 export async function generateProformaForOrder(sql, order, { now = new Date() } = {}) {
-  const orderItems = await sql`SELECT * FROM shop_order_items WHERE order_id = ${order.id}`;
+  const orderItems = await sql`SELECT * FROM shop_order_items WHERE order_id = ${order.id} ORDER BY id`;
   // Pražský den jako u vydané faktury – objednávka po půlnoci by jinak
   // dostala zálohovku se včerejším datem a o den kratší splatností.
   const issueDate = prazskeDatum(now);
@@ -739,7 +739,7 @@ export async function generateProformaForOrder(sql, order, { now = new Date() } 
 // převzetí zásilky.
 
 export async function generateInvoiceForOrder(sql, order, { fromProforma, now = new Date() } = {}) {
-  const orderItems = await sql`SELECT * FROM shop_order_items WHERE order_id = ${order.id}`;
+  const orderItems = await sql`SELECT * FROM shop_order_items WHERE order_id = ${order.id} ORDER BY id`;
   // Pražský den, ne UTC – po půlnoci by jinak faktura nesla včerejší datum
   // a DUZP dobírky by se rozešel s datem vystavení. Z téhož okamžiku bere rok
   // i číslo z řady.

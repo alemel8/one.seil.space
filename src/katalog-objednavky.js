@@ -165,20 +165,17 @@ export async function maKatalogObjednavky(sql, shopId) {
 
 /**
  * Data pro výběr v prohlížeči: [[sku, název, cena, dostupnost], …] a ETag
- * z obsahu. Dostupnost je hotový text („skladem 3 ks“, „u dodavatele 12 ks“,
- * „vyprodáno“), '' když ji One SEIL nezná.
+ * z obsahu. Dostupnost je „vyprodáno“, jinak ''. Počty kusů (náš sklad ani
+ * dodavatel) ve výběru být nemají (majitel, 27. 12. 2026).
  */
 export async function katalogProVyber(sql, shopId) {
   const polozky = await katalogObjednavky(sql, shopId);
   const { rezim } = await nastaveniSkladu(sql, shopId);
   const skladem = rezim === 'vypnuto' ? new Map() : await dostupnostSku(sql, shopId);
   const data = polozky.map((p) => {
-    const nas = skladem.get(p.sku) ?? 0;
-    const casti = [];
-    if (nas > 0) casti.push(`skladem ${nas} ks`);
-    if (p.dodavatel > 0) casti.push(`u dodavatele ${p.dodavatel} ks`);
-    const dostupnost = casti.join(', ') || (p.dodavatel === 0 || skladem.has(p.sku) ? 'vyprodáno' : '');
-    return [p.sku, p.nazev, p.cena, dostupnost];
+    const je = (skladem.get(p.sku) ?? 0) > 0 || p.dodavatel > 0;
+    const vime = p.dodavatel === 0 || skladem.has(p.sku);
+    return [p.sku, p.nazev, p.cena, !je && vime ? 'vyprodáno' : ''];
   });
   const etag = `"ko-${crypto.createHash('sha1').update(JSON.stringify(data)).digest('hex')}"`;
   return { polozky: data, etag };

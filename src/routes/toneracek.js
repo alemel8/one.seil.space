@@ -497,7 +497,7 @@ export default async function toneracekRoutes(fastify) {
       ORDER BY o.created_at DESC LIMIT 50
     `;
     const result = await Promise.all(orders.map(async row => {
-      const items = await sql`SELECT name, quantity FROM shop_order_items WHERE order_id = ${row.id}`;
+      const items = await sql`SELECT name, quantity FROM shop_order_items WHERE order_id = ${row.id} ORDER BY id`;
       return { ...objednavkaProEshop(row), items };
     }));
     return reply.send({ orders: result });
@@ -521,7 +521,7 @@ export default async function toneracekRoutes(fastify) {
     // migrace 042) e-shopu nepatří a ven jít nesmí.
     const items = await sql`
       SELECT id, order_id, sku, name, quantity, price, product_id, multipack_id, supplier_code
-      FROM shop_order_items WHERE order_id = ${order.id}
+      FROM shop_order_items WHERE order_id = ${order.id} ORDER BY id
     `;
     return reply.send({ order: { ...order, items } });
   });

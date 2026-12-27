@@ -502,7 +502,7 @@ export async function objednatUDodavatele(sql, { user, ids, firmaId = null, fetc
     }
     const vsechnyPolozky = zive.length ? await sql`
       SELECT id, order_id, sku, supplier_code, name, quantity, cost_price, cost_price_vat_included
-        FROM shop_order_items WHERE order_id = ANY(${zive.map((o) => o.id)}::text[])` : [];
+        FROM shop_order_items WHERE order_id = ANY(${zive.map((o) => o.id)}::text[]) ORDER BY id` : [];
 
     // Objednávka s VO: dál jen zboží, které v žádné její VO ještě není.
     const kandidati = [];

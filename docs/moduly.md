@@ -2456,9 +2456,14 @@ sleva jen cenou. Uložení `POST /ucetnictvi/objednavky/:id/polozky`.
   e-shopu objednávky a server nový produkt proti němu ověří: Dílna zobrazené
   varianty a balíčky s pevným obsahem (s volbou odstínu ne), Toneráček
   zobrazené produkty a multipacky, e-shop s katalogem v One SEIL zveřejněné
-  produkty. Položka ukazuje cenu a dostupnost (skladem, u dodavatele,
-  vyprodáno) a do objednávky přenese název, SKU, kód dodavatele a u Toneráčku
+  produkty. Seznam ukazuje cenu a případně „vyprodáno“, počty kusů skladem
+  ani u dodavatele ne (majitel, 27. 12. 2026), a do objednávky přenese název, SKU, kód dodavatele a u Toneráčku
   nákupní cenu. Hledá `public/js/vyber.js`.
+- *Přidání a pořadí*: nový řádek ukáže až tlačítko Přidat položku (rovnou
+  s hledáním, nad dopravou). Produkty se přesouvají úchytem ⠿ (myš, prst,
+  šipky), pořadí nese pole `poradi`. Uložené pořadí je pořadí
+  `shop_order_items.id`: při změně dostanou řádky nová id, proto na ně nic
+  nesmí odkazovat a každé čtení položek patří s `ORDER BY id`.
 - *Kdy nejde* (`prekazkaUpravy`, důvod je v kartě): stornovaná, vyřízená,
   s fakturou nebo výdejkou, z nabídky, nezaplacená karta, odeslaná do skladu
   (nejdřív Zrušit označení), běžící expedice, balík převzatý Zásilkovnou nebo
