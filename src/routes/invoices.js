@@ -617,7 +617,7 @@ async function pickDefaultSeries(sql, shopId, entityType) {
   return series?.id || null;
 }
 
-async function insertOrderInvoiceItems(sql, orderItems, invoiceId, vatRate, totalAmount) {
+export async function insertOrderInvoiceItems(sql, orderItems, invoiceId, vatRate, totalAmount) {
   let itemsTotal = 0;
   let itemsBase  = 0;
   let itemsVat   = 0;

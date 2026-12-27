@@ -81,7 +81,7 @@
 <%# Záložky (požadavek majitele 16. 12. 2026): Základní informace, Ekonomika
     (jen s právem k vydaným objednávkám zboží), Doklady, Poznámka. Stav a balík
     jsou v záhlaví nad záložkami, hlášky pod ním na každé záložce. Režim úprav
-    (src/upravy.js) jen na Ekonomice, obal data-rezim drží celou stránku. %>
+    (src/upravy.js) na Základních informacích (položky) a na Ekonomice, obal data-rezim drží celou stránku. %>
 <div class="detail" data-rezim="<%= rezim %>">
 <div class="page-header">
   <div class="page-header-left">
@@ -168,6 +168,32 @@
 <%# ── Hlášky: nad záložkami, platí pro celou objednávku ── %>
 <% if (typeof saved !== 'undefined' && saved) { %>
 <div class="hlaska hlaska-ok" role="status" data-hlaska>✓ Uloženo</div>
+<% } %>
+
+<%# Úprava položek (src/uprava-objednavky.js): výsledek poslední úpravy z databáze, chyba podle kódu v adrese. %>
+<% if (locals.upraveno) { const u = upraveno; %>
+<div class="hlaska hlaska-ok" role="status" data-hlaska data-upraveno>
+  ✓ Položky jsou upravené, celkem <%= kc(u.celkem_pred) %> Kč → <strong><%= kc(u.celkem_po) %> Kč</strong>.
+  <% if (u.dobirka === 'zmenena') { %>Dobírka u Zásilkovny je změněná na novou částku, <strong>štítek vytiskněte znovu</strong> ikonou v záhlaví.<% } %>
+  <% if (u.dobirka === 'nova-zasilka') { %>Zásilkovna dobírku u původní zásilky změnit nedovolila, zásilka je zrušená a balík se podává znovu. <strong>Starý štítek zahoďte</strong> a vytiskněte nový.<% } %>
+</div>
+<% if (Number(u.vratit) > 0) { %>
+<div class="hlaska hlaska-varovani" role="status" data-hlaska data-vratit>
+  Zákazník zaplatil <%= kc(u.zaplaceno) %> Kč, objednávka teď stojí <%= kc(u.celkem_po) %> Kč. <strong>Vraťte mu <%= kc(u.vratit) %> Kč</strong>
+  <%= isTransfer ? 'převodem z účtu' : 've Stripe' %>, samo se to nestane. Co jste po dřívější úpravě už vrátili, odečtěte.
+</div>
+<% } %>
+<% if (isTransfer && proforma && !proformaPaid && Number(u.celkem_pred) !== Number(u.celkem_po)) { %>
+<div class="hlaska hlaska-varovani" role="status" data-hlaska data-zalohova-znovu>
+  Zálohová faktura <%= proforma.number %> má novou částku, číslo i variabilní symbol zůstaly. Zákazníkovi ji pošlete znovu z <a href="/ucetnictvi/vydane-faktury/<%= proforma.id %>">detailu zálohové faktury</a>.
+</div>
+<% } %>
+<% (u.upozorneni || []).forEach((t) => { %>
+<div class="hlaska hlaska-varovani" role="status" data-hlaska><%= t %></div>
+<% }) %>
+<% } %>
+<% if (locals.chybaUpravy) { %>
+<div class="hlaska hlaska-chyba" role="alert" data-hlaska data-chyba-upravy><%= chybaUpravy %></div>
 <% } %>
 
 <%# Výsledek podání balíku ikonou a vyřízení po nejistém výsledku, které balík
@@ -300,55 +326,8 @@
     </div>
   </div>
 
-  <!-- Položky a souhrn -->
-  <div class="card">
-    <div class="card-body">
-      <h2 class="obj-nadpis">Položky objednávky</h2>
-      <div class="obj-posun">
-      <table style="width:100%;border-collapse:collapse;font-size:13px;">
-        <thead>
-          <tr style="border-bottom:2px solid var(--border);">
-            <th style="text-align:left;padding:0 0 8px;font-weight:600;color:var(--text-muted);">Název</th>
-            <th style="text-align:center;padding:0 0 8px;font-weight:600;color:var(--text-muted);width:50px;">Ks</th>
-            <% if (locals.skladem) { %><th style="text-align:center;padding:0 0 8px;font-weight:600;color:var(--text-muted);width:96px;">Skladem</th><% } %>
-            <th style="text-align:right;padding:0 0 8px;font-weight:600;color:var(--text-muted);width:90px;">Cena/ks</th>
-            <th style="text-align:right;padding:0 0 8px;font-weight:600;color:var(--text-muted);width:100px;">Celkem</th>
-          </tr>
-        </thead>
-        <tbody>
-          <% items.forEach(item => { %>
-          <tr style="border-bottom:1px solid var(--border);">
-            <td style="padding:10px 0;">
-              <%= item.name %>
-              <% if (item.sku) { %><br><span style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);">SKU: <%= item.sku %></span><% } %>
-            </td>
-            <td style="text-align:center;padding:10px 0;"><%= item.quantity %></td>
-            <% if (locals.skladem) { const s = skladem.polozky.get(item.id); %>
-            <td style="text-align:center;padding:10px 4px;" <% if (s) { %>data-skladem="<%= s.ton %>" title="<%= s.titulek %>"<% } %>>
-              <% if (s) { %>
-                <span class="obj-skladem" style="color:var(--ton-<%= s.ton %>-text);"><%= s.kusu === null ? '–' : s.kusu.toLocaleString('cs-CZ') + ' ks' %></span>
-                <% if (s.pod) { %><span class="obj-skladem-pod" style="color:var(--ton-<%= s.ton %>-text);"><%= s.pod %></span><% } %>
-              <% } %>
-            </td>
-            <% } %>
-            <td style="text-align:right;padding:10px 0;font-variant-numeric:tabular-nums;">
-              <% if (item.price > 0) { %><%= kc(item.price) %> Kč<% } else { %>–<% } %>
-            </td>
-            <td style="text-align:right;padding:10px 0;font-weight:500;font-variant-numeric:tabular-nums;">
-              <% if (item.price > 0) { %><%= kc(item.price * item.quantity) %> Kč<% } else { %>–<% } %>
-            </td>
-          </tr>
-          <% }); %>
-        </tbody>
-      </table>
-      </div>
-      <dl class="obj-souhrn">
-        <div><dt>Doprava</dt><dd><%= order.shipping_method %></dd></div>
-        <div><dt>Platba</dt><dd><%= order.payment_method %></dd></div>
-        <div class="obj-celkem"><dt>Celkem</dt><dd style="font-variant-numeric:tabular-nums;"><%= kc(order.total_price) %> Kč</dd></div>
-      </dl>
-    </div>
-  </div>
+  <!-- Položky a souhrn (tabulka, editor a historie úprav) -->
+  <%- include('../../includes/polozky-objednavky', { order, items, skladem: locals.skladem || null, uprava, historie: historieUprav, popisZmen, kc }) %>
 
   <!-- Platba a doprava -->
   <div class="card">

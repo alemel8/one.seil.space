@@ -331,7 +331,10 @@ describe('detail přijaté objednávky proti serveru', { skip: PRESKOCIT }, () =
     assert.ok(e.includes('id="ekonomika"'), 'karty ekonomiky');
 
     for (const [tab, t] of [['zakladni', z], ['doklady', d], ['poznamka', p], ['ekonomika', e]]) {
-      zkontrolujDetail(t, { formular: tab === 'ekonomika' ? 'formEkonomika' : undefined });
+      // Tužka na Ekonomice a u položek na Základních informacích (když úprava jde).
+      const uprava = tab === 'ekonomika' ? 'formEkonomika' : t.includes('id="formPolozky"') ? 'formPolozky' : undefined;
+      if (uprava === 'formPolozky') assert.deepEqual(aktivni(t), ['Základní informace']);
+      zkontrolujDetail(t, { formular: uprava });
       assert.doesNotMatch(t, /\bconfirm\(/, `${tab}: žádný systémový confirm()`);
       assert.doesNotMatch(t, /\u2014/, `${tab}: žádná dlouhá pomlčka`);
       assert.ok(t.includes(`<input type="hidden" name="tab" value="${tab}">`), `${tab}: výběr stavu vrátí na záložku`);
@@ -502,7 +505,7 @@ describe('detail přijaté objednávky proti serveru', { skip: PRESKOCIT }, () =
     assert.ok(!t.includes('id="ekonomika"') && !t.includes('formEkonomika'));
     assert.ok(t.includes('<input type="hidden" name="tab" value="zakladni">'));
     assert.match(t, /data-rezim="zobrazeni"/);
-    assert.ok(!(await html(u.Z, f.karta, '?tab=ekonomika&upravit=1')).includes('data-rezim="upravy"'), 'bez práva ani režim úprav');
+    assert.ok(!(await html(u.Z, f.karta, '?tab=ekonomika&upravit=1')).includes('formEkonomika'), 'bez práva úpravy Ekonomiky ne (jen položky, test/uprava-objednavky.test.js)');
     assert.equal((await u.Z.http.post(`/ucetnictvi/objednavky/${f.karta.id}/ekonomika`, { doprava_nakup: '50' })).status, 403);
     assert.deepEqual(aktivni(await html(u.A, f.karta, '?tab=constructor')), ['Základní informace'], 'neznámá záložka');
     assert.match(await html(u.A, f.karta, '?tab=ekonomika&upravit=1'), /<div class="detail" data-rezim="upravy">/, 'úpravy jen na Ekonomice');

@@ -264,6 +264,60 @@ export async function zrusZasilku(packetId, { fetchImpl } = {}) {
   }
 }
 
+/**
+ * Dobírka zásilky u Zásilkovny v Kč (packetCod). Štítek se generuje až při
+ * stažení, takže po změně ukáže novou částku.
+ */
+export async function nactiDobirku(packetId, { fetchImpl, timeoutMs = 8_000 } = {}) {
+  const xml = await soapVolani('packetCod', `
+      <packetId>${escapeXml(packetIdZ(packetId))}</packetId>`, { fetchImpl, timeoutMs });
+  const m = xml.match(/<packetCodResult\b[^>]*>\s*([^<]*?)\s*<\/packetCodResult>/);
+  const castka = m && m[1] !== '' ? Number(m[1]) : NaN;
+  if (!Number.isFinite(castka)) throw new Error('Packeta API: dobírku se nepodařilo načíst (neočekávaná odpověď)');
+  return castka;
+}
+
+/**
+ * Změní dobírku podané zásilky (updatePacket) a čtením zpátky ověří, že ji
+ * Zásilkovna opravdu má: metoda je jen ve WSDL, dokumentace ji nepopisuje.
+ * Bez jisté změny vyhodí ChybaDobirky s druhem:
+ *   'pozde'    zásilku už má Zásilkovna u sebe (TooLateToUpdateCodFault)
+ *   'nejde'    tuhle zásilku měnit nejde (CodUpdateNotAllowedFault, metoda
+ *              neexistuje, nebo změnu přijala a částka zůstala stará)
+ *   'zasilka'  zásilku Zásilkovna nezná (zrušená, cizí)
+ *   'nejiste'  Zásilkovna neodpověděla nebo vrátila jinou chybu
+ */
+export async function zmenDobirku(packetId, castka, { fetchImpl, timeoutMs = 8_000 } = {}) {
+  let chyba = null;
+  try {
+    await soapVolani('updatePacket', `
+      <packetId>${escapeXml(packetIdZ(packetId))}</packetId>
+      <updateAttributes><cod>${Number(castka)}</cod></updateAttributes>`, { fetchImpl, timeoutMs });
+  } catch (err) {
+    const xml = String(err?.xml ?? '');
+    if (/TooLateToUpdateCodFault/.test(xml)) throw new ChybaDobirky('pozde', err);
+    if (/PacketIdFault/.test(xml)) throw new ChybaDobirky('zasilka', err);
+    if (/CodUpdateNotAllowedFault/.test(xml) || /not a valid method|Procedure .* not present/i.test(xml)) throw new ChybaDobirky('nejde', err);
+    chyba = err; // timeout, výpadek i jiná chyba: rozhodne čtení
+  }
+  let ted;
+  try {
+    ted = await nactiDobirku(packetId, { fetchImpl, timeoutMs });
+  } catch (err) {
+    throw new ChybaDobirky('nejiste', chyba ?? err);
+  }
+  if (Math.round(ted) !== Math.round(Number(castka))) throw new ChybaDobirky(chyba ? 'nejiste' : 'nejde', chyba);
+  return ted;
+}
+
+export class ChybaDobirky extends Error {
+  constructor(druh, puvodni = null) {
+    super(`Dobírku se nepodařilo změnit (${druh})${puvodni?.message ? `: ${puvodni.message}` : ''}`);
+    this.name = 'ChybaDobirky';
+    this.druh = druh;
+  }
+}
+
 // ── Stav zásilky ──────────────────────────────────────────────
 
 /**

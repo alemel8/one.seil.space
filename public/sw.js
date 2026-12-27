@@ -64,7 +64,8 @@
 // v52: výdejní místo Zásilkovny z mapy místo ručního zadání (vyber-mista.js, components.css), štítky pro pletařky
 // v53: inventura s průběžným ukládáním a přilepeným záhlavím (inventura.js, filtry.js, obchod.css);
 //      podle verze je zvenku vidět nasazení migrace 103
-const CACHE_NAME = 'one-seil-v53';
+// v54: úprava položek přijaté objednávky (bez změny statických souborů); podle verze je zvenku vidět nasazení migrace 104
+const CACHE_NAME = 'one-seil-v54';
 
 // Při instalaci – předcache jen statické assets
 self.addEventListener('install', event => {

@@ -2409,7 +2409,8 @@ adresy `adresaObjednavky`, výchozí záložka se do adresy nepíše):
 
 Neznámá záložka i Ekonomika bez práva otevřou Základní informace. Hlášky
 (uloženo, balík, převod z nabídky, expedice, chyby) jsou nad pruhem záložek
-na každé záložce. Režim úprav (`?upravit=1`) jen na Ekonomice, obal
+na každé záložce. Režim úprav (`?upravit=1`) na Základních
+informacích (položky) a na Ekonomice, obal
 `data-rezim` drží celou stránku. Data karet jedné záložky načítá routa jen
 na ní (`potrebyZalozky`): řádek Sklad a potvrzení platby na Základních
 informacích, připomínku platby a Navázané doklady na Dokladech (řetěz
@@ -2444,6 +2445,42 @@ Stav skladu objednávky se tím nemění: kompletní objednávka e-shopu bez
 skladu zůstává K objednání, dokud ji akce Objednat u dodavatele neoznačí
 Připraveno k odeslání; řádek Sklad pak jen neradí objednávat
 (`popisSkladuDetail(…, { kompletni })`).
+
+**Úprava položek** (požadavek majitele 27. 12. 2026,
+`src/uprava-objednavky.js`, migrace 104): tužka v kartě Položky objednávky
+otevře editor `views/includes/polozky-objednavky.ejs`. Produkt jde vyměnit,
+přidat a odebrat (✕), změnit počet i cenu za kus; doprava, dobírka a ruční
+sleva jen cenou. Uložení `POST /ucetnictvi/objednavky/:id/polozky`.
+
+- *Katalog* `GET …/:id/katalog` (`src/katalog-objednavky.js`) je vždy jen
+  e-shopu objednávky a server nový produkt proti němu ověří: Dílna zobrazené
+  varianty a balíčky s pevným obsahem (s volbou odstínu ne), Toneráček
+  zobrazené produkty a multipacky, e-shop s katalogem v One SEIL zveřejněné
+  produkty. Položka ukazuje cenu a dostupnost (skladem, u dodavatele,
+  vyprodáno) a do objednávky přenese název, SKU, kód dodavatele a u Toneráčku
+  nákupní cenu. Hledá `public/js/vyber.js`.
+- *Kdy nejde* (`prekazkaUpravy`, důvod je v kartě): stornovaná, vyřízená,
+  s fakturou nebo výdejkou, z nabídky, nezaplacená karta, odeslaná do skladu
+  (nejdřív Zrušit označení), běžící expedice, balík převzatý Zásilkovnou nebo
+  s nejistým výsledkem, dobírka do 5 minut od vzniku bez čísla zásilky.
+- *Celkem* = řádky + částka mimo řádky (starší objednávky). Procentní sleva
+  (`SLEVA-REG` s procenty v názvu, která sedí na zboží) se přepočítá sama.
+  Doprava zdarma podle hranice e-shopu se sama nemění.
+- *Zaplacená* objednávka nejde nad zaplacenou částku; při nižší ceně hláška
+  i historie říkají, kolik vrátit. Peníze vrací obsluha (Stripe, převod).
+- *Převod bez platby*: zálohová faktura se přepíše na místě (`prepisZalohovou`),
+  číslo a VS zůstanou, zákazníkovi ji znovu pošle obsluha.
+- *Dobírka s číslem zásilky*: `zmenDobirku` (`src/packeta.js`, SOAP
+  `updatePacket` a ověření přes `packetCod`) v transakci až po všech zápisech;
+  štítek se generuje při stažení, takže ho stačí vytisknout znovu. Když
+  Zásilkovna změnu u zásilky nedovolí, zásilka se zruší (`cancelPacket`)
+  a balík se podá znovu přes web e-shopu. Bez potvrzení se objednávka
+  nezmění. `updatePacket` je jen ve WSDL, dokumentace ho nepopisuje.
+- *Sklad*: kusy vydané pro objednávku při Dorazilo, které už nepotřebuje,
+  vrátí vratka; rozpad navázaných VO bez dodávky se přepočítá; značka
+  `objednavky_vykryte_skladem` se smaže; na otevřenou VO upozorní hláška.
+- *Historie* `objednavky_upravy` je pod položkami. Souběh hlídá otisk položek
+  a ceny ve formuláři. Hlídá `test/uprava-objednavky.test.js`.
 
 Řádek Platba v kartě Platba a doprava: zaplacená objednávka (`paid_at`,
 zaplacená zálohová) „Zaplaceno“, stornovaná jinak „Objednávka je

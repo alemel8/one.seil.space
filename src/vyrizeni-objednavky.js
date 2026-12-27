@@ -38,7 +38,7 @@ import { zapisUdalostNabidky } from './nabidky.js';
 import { pokrytiZalohove } from './zaplaceni-zalohove.js';
 
 /** První klíč dvouklíčového advisory locku – jmenný prostor „vyřízení objednávky“. */
-const ZAMEK_VYRIZENI = 52_001;
+export const ZAMEK_VYRIZENI = 52_001;
 
 export const VYRIZENA = 'Vyřízena';
 

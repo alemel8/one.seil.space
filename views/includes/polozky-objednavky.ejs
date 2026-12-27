@@ -1,0 +1,319 @@
+<%#
+  Karta Položky objednávky na detailu přijaté objednávky: tabulka, editor
+  (tužka → výběr produktu z katalogu e-shopu, počet, cena, ✕ → Uložit)
+  a historie úprav. Pravidla a uložení src/uprava-objednavky.js, katalog
+  z GET <detail>/katalog (src/katalog-objednavky.js).
+
+    include('../../includes/polozky-objednavky', { order, items, skladem, uprava, historie, popisZmen, kc })
+
+  Režim úprav drží data-rezim celé stránky. Editor se posílá jako
+  radek_<i>_id, _volba ('=' nechat, '' odebrat, jinak SKU), _ks, _cena.
+  Výběr sám se neodesílá, volbu nese skryté pole: jen tak ji upravy.js umí
+  vrátit po chybě uložení, kdy select volbu z katalogu ještě nemá.
+%>
+<%
+  const doPole = (n) => String(Number(n)).replace('.', ',');
+  const u = uprava;
+  const detail = '/ucetnictvi/objednavky/' + order.id;
+%>
+<style>
+.pol-hlavicka { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 16px; min-height: 37px; }
+.pol-hlavicka .obj-nadpis { margin: 0; }
+.pol-akce { display: flex; align-items: center; gap: 8px; }
+.pol-pozn { margin: 0 0 12px; font-size: 12.5px; color: var(--text-secondary); }
+.pol-radek { display: grid; grid-template-columns: minmax(0, 1fr) 76px 110px 104px 36px; gap: 8px 10px; align-items: start; padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+.pol-radek[hidden] { display: none; }
+.pol-hlava { padding: 0 0 8px; font-weight: 600; color: var(--text-muted); border-bottom-width: 2px; }
+.pol-hlava > :nth-child(n+2), .pol-castka { text-align: right; }
+.pol-radek .form-control { text-align: right; }
+.pol-radek .vyber.form-select { display: grid; width: 100%; min-width: 0; grid-template-columns: minmax(0, 1fr) auto; }
+.pol-radek .vyber.form-select .vyber-miska { display: none; }
+.pol-castka, .pol-text { padding-top: 9px; font-variant-numeric: tabular-nums; }
+.pol-text { overflow-wrap: anywhere; }
+.pol-pod { display: block; margin-top: 4px; font-size: 11.5px; color: var(--text-muted); overflow-wrap: anywhere; }
+.pol-pod[hidden], .obj-souhrn > [data-rozdil][hidden] { display: none; }
+.pol-popisek { display: none; font-size: 11.5px; color: var(--text-muted); }
+.pol-vratit { color: var(--ton-varovani-text); font-weight: 600; }
+.pol-chyba { color: var(--ton-chyba-text); font-weight: 600; }
+.pol-historie { margin-top: 16px; font-size: 13px; }
+.pol-historie summary { cursor: pointer; color: var(--text-secondary); }
+.pol-historie ul { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.pol-historie li > div { overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .pol-hlava { display: none; }
+  .pol-radek { grid-template-columns: 72px minmax(0, 1fr) minmax(0, 1fr) 40px; align-items: end; }
+  .pol-radek > .pol-nazev { grid-column: 1 / -1; }
+  .pol-radek > [data-bez-ks] { display: none; }
+  .pol-radek:has([data-bez-ks]) > .pol-cena { grid-column: 1 / 3; }
+  .pol-popisek { display: block; margin-bottom: 3px; }
+  .pol-castka { padding-bottom: 9px; }
+}
+</style>
+<div class="card" id="polozky">
+  <div class="card-body">
+    <div class="pol-hlavicka">
+      <h2 class="obj-nadpis">Položky objednávky</h2>
+      <% if (u && u.lze) { %>
+      <div class="pol-akce">
+        <%- include('./upravit', { formular: 'formPolozky', urlUpravit: detail + '?upravit=1', urlZpet: detail }) %>
+      </div>
+      <% } %>
+    </div>
+    <% if (u && !u.lze && !u.uzavrena) { %>
+    <p class="pol-pozn" data-proc-nejde-upravit>Položky teď nejde upravit. <%= u.prekazka %></p>
+    <% } %>
+
+    <div class="jen-zobrazeni">
+      <div class="obj-posun">
+      <table style="width:100%;border-collapse:collapse;font-size:13px;">
+        <thead>
+          <tr style="border-bottom:2px solid var(--border);">
+            <th style="text-align:left;padding:0 0 8px;font-weight:600;color:var(--text-muted);">Název</th>
+            <th style="text-align:center;padding:0 0 8px;font-weight:600;color:var(--text-muted);width:50px;">Ks</th>
+            <% if (skladem) { %><th style="text-align:center;padding:0 0 8px;font-weight:600;color:var(--text-muted);width:96px;">Skladem</th><% } %>
+            <th style="text-align:right;padding:0 0 8px;font-weight:600;color:var(--text-muted);width:90px;">Cena/ks</th>
+            <th style="text-align:right;padding:0 0 8px;font-weight:600;color:var(--text-muted);width:100px;">Celkem</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% items.forEach(item => { %>
+          <tr style="border-bottom:1px solid var(--border);">
+            <td style="padding:10px 0;">
+              <%= item.name %>
+              <% if (item.sku) { %><br><span style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);">SKU: <%= item.sku %></span><% } %>
+            </td>
+            <td style="text-align:center;padding:10px 0;"><%= item.quantity %></td>
+            <% if (skladem) { const s = skladem.polozky.get(item.id); %>
+            <td style="text-align:center;padding:10px 4px;" <% if (s) { %>data-skladem="<%= s.ton %>" title="<%= s.titulek %>"<% } %>>
+              <% if (s) { %>
+                <span class="obj-skladem" style="color:var(--ton-<%= s.ton %>-text);"><%= s.kusu === null ? '–' : s.kusu.toLocaleString('cs-CZ') + ' ks' %></span>
+                <% if (s.pod) { %><span class="obj-skladem-pod" style="color:var(--ton-<%= s.ton %>-text);"><%= s.pod %></span><% } %>
+              <% } %>
+            </td>
+            <% } %>
+            <td style="text-align:right;padding:10px 0;font-variant-numeric:tabular-nums;">
+              <% if (item.price > 0) { %><%= kc(item.price) %> Kč<% } else { %>–<% } %>
+            </td>
+            <td style="text-align:right;padding:10px 0;font-weight:500;font-variant-numeric:tabular-nums;">
+              <% if (item.price > 0) { %><%= kc(item.price * item.quantity) %> Kč<% } else { %>–<% } %>
+            </td>
+          </tr>
+          <% }); %>
+        </tbody>
+      </table>
+      </div>
+      <dl class="obj-souhrn">
+        <div><dt>Doprava</dt><dd><%= order.shipping_method %></dd></div>
+        <div><dt>Platba</dt><dd><%= order.payment_method %></dd></div>
+        <div class="obj-celkem"><dt>Celkem</dt><dd style="font-variant-numeric:tabular-nums;"><%= kc(order.total_price) %> Kč</dd></div>
+      </dl>
+    </div>
+
+    <% if (u && u.lze) { %>
+    <form id="formPolozky" method="post" action="<%= detail %>/polozky" class="jen-upravy upravitelne" autocomplete="off"
+          data-polozky data-celkem="<%= Number(order.total_price) %>"<% if (u.zaplaceno !== null) { %> data-zaplaceno="<%= u.zaplaceno %>"<% } %>>
+      <input type="hidden" name="otisk" value="<%= u.otisk %>">
+      <p class="pol-pozn">
+        <% if (u.katalog) { %>Klikněte na produkt a pište název nebo SKU, nabídka se zužuje. Vybírá se jen z katalogu tohoto e-shopu.<% } else { %>E-shop nemá v One SEIL katalog: položky jde jen odebrat nebo jim změnit počet a cenu.<% } %>
+        <% if (u.zaplaceno !== null) { %>Objednávka je zaplacená (<%= kc(u.zaplaceno) %> Kč), nová cena nesmí být vyšší.<% } %>
+        <% if (u.dobirka && order.tracking_number) { %>Když se změní celková cena, změní se i dobírka u Zásilkovny a štítek je potřeba vytisknout znovu.<% } %>
+        <% if (u.zalohova && u.zaplaceno === null) { %>Zálohová faktura <%= u.zalohova.number %> dostane nové položky i částku.<% } %>
+      </p>
+      <div class="pol-radek pol-hlava" aria-hidden="true"><span>Produkt</span><span>Ks</span><span>Cena/ks</span><span>Celkem</span><span></span></div>
+      <% [...u.radky, ...Array.from({ length: u.katalog ? u.novych : 0 }, () => null)].forEach((p, i) => { const cislo = i + 1; %>
+      <div class="pol-radek" data-radek<% if (p && p.sleva !== null) { %> data-sleva="<%= p.sleva %>"<% } %><% if (p && p.pomocny) { %> data-pomocny<% } %>>
+        <input type="hidden" name="radek_<%= i %>_id" value="<%= p ? p.id : '' %>">
+        <input type="text" hidden name="radek_<%= i %>_volba" value="<%= p ? '=' : '' %>" maxlength="100" data-volba>
+        <% if (p && p.pomocny) { %>
+        <div class="pol-text pol-nazev"><%= p.name %><% if (p.sleva !== null) { %><span class="pol-pod">Přepočítá se sama z ceny zboží.</span><% } %></div>
+        <span data-bez-ks></span>
+        <div class="pol-cena">
+          <% if (p.sleva !== null) { %>
+          <span data-bez-ks></span>
+          <% } else { %>
+          <label class="pol-popisek" for="polCena<%= i %>">Cena</label>
+          <input type="text" inputmode="decimal" id="polCena<%= i %>" class="form-control" name="radek_<%= i %>_cena" value="<%= doPole(p.price) %>" maxlength="12" aria-label="<%= p.name %>: cena" data-cena>
+          <% } %>
+        </div>
+        <% } else { %>
+        <div class="pol-nazev">
+          <select class="form-select" data-vyber-produktu aria-label="Řádek <%= cislo %>: produkt"<% if (!u.katalog) { %> disabled<% } %>>
+            <% if (p) { %><option value="=" selected><%= p.name %><%= p.sku ? ' · ' + p.sku : '' %></option><% } else { %><option value="">Přidat produkt…</option><% } %>
+          </select>
+          <span class="pol-pod" data-puvodne hidden><% if (p) { %>Původně: <%= p.name %><% } %></span>
+        </div>
+        <div>
+          <label class="pol-popisek" for="polKs<%= i %>">Ks</label>
+          <input type="text" inputmode="numeric" id="polKs<%= i %>" class="form-control" name="radek_<%= i %>_ks" value="<%= p ? p.quantity : '' %>" maxlength="3" aria-label="Řádek <%= cislo %>: počet kusů" data-ks>
+        </div>
+        <div class="pol-cena">
+          <label class="pol-popisek" for="polCena<%= i %>">Cena/ks s DPH</label>
+          <input type="text" inputmode="decimal" id="polCena<%= i %>" class="form-control" name="radek_<%= i %>_cena" value="<%= p ? doPole(p.price) : '' %>" maxlength="12" aria-label="Řádek <%= cislo %>: cena za kus s DPH" data-cena>
+        </div>
+        <% } %>
+        <div class="pol-castka" data-castka><%= p ? kc(p.price * p.quantity) + ' Kč' : '' %></div>
+        <% if (p && p.sleva !== null) { %><span></span><% } else { %>
+        <button type="button" class="btn btn-ghost btn-sm" data-odebrat title="Odebrat z objednávky" aria-label="Odebrat řádek <%= cislo %><%= p ? ': ' + p.name : '' %>">✕</button>
+        <% } %>
+      </div>
+      <% }) %>
+      <dl class="obj-souhrn" aria-live="polite">
+        <div><dt>Původně celkem</dt><dd style="font-variant-numeric:tabular-nums;"><%= kc(order.total_price) %> Kč</dd></div>
+        <div class="obj-celkem"><dt>Nově celkem</dt><dd style="font-variant-numeric:tabular-nums;" data-nove-celkem><%= kc(order.total_price) %> Kč</dd></div>
+        <% if (u.zaplaceno !== null) { %><div data-rozdil hidden><dt data-rozdil-popis></dt><dd data-rozdil-castka></dd></div><% } %>
+      </dl>
+      <%- include('./upravit', { formular: 'formPolozky', urlUpravit: detail + '?upravit=1', urlZpet: detail, paticka: true }) %>
+    </form>
+    <script>
+    (() => {
+      const form = document.currentScript.previousElementSibling;
+      const radky = [...form.querySelectorAll('[data-radek]')];
+      const klic = (s) => String(s || '').trim().toUpperCase();
+      const kc = (h) => (h / 100).toLocaleString('cs-CZ', { minimumFractionDigits: 2 }) + ' Kč';
+      // Haléře z pole, null když v něm číslo není.
+      const haleru = (el) => {
+        const s = String(el.value).replace(/\s/g, '').replace(',', '.');
+        return s !== '' && Number.isFinite(Number(s)) ? Math.round(Number(s) * 100) : null;
+      };
+      const pole = (r, n) => r.querySelector(`[data-${n}]`);
+      const ks = (r) => { const el = pole(r, 'ks'); return el ? (el.value.trim() === '' ? 1 : Number(el.value)) : 1; };
+      const plati = (r) => !r.hidden && pole(r, 'volba').value !== '';
+      const castka = (r) => { const c = pole(r, 'cena'); return c ? (haleru(c) || 0) * (ks(r) || 0) : 0; };
+
+      // Co objednávka nese mimo řádky (starší bez řádku dopravy), k součtu se přičte beze změny.
+      const soucet = (sleva) => radky.filter(plati).reduce((s, r) => s + (r.dataset.sleva ? sleva(r) : castka(r)), 0);
+      const mimo = Math.round(Number(form.dataset.celkem) * 100) - <%- JSON.stringify(Math.round(items.reduce((s, p) => s + Number(p.price) * p.quantity * 100, 0))) %>;
+
+      function prepocitej() {
+        const zbozi = radky.filter((r) => plati(r) && !r.hasAttribute('data-pomocny')).reduce((s, r) => s + castka(r), 0);
+        const sleva = (r) => -Math.round(zbozi / 100 * Number(r.dataset.sleva) / 100) * 100;
+        for (const r of radky) pole(r, 'castka').textContent = plati(r) ? kc(r.dataset.sleva ? sleva(r) : castka(r)) : '';
+        const celkem = soucet(sleva) + mimo;
+        form.querySelector('[data-nove-celkem]').textContent = kc(celkem);
+        const rozdil = form.querySelector('[data-rozdil]');
+        if (rozdil) {
+          const d = Math.round(Number(form.dataset.zaplaceno) * 100) - celkem;
+          rozdil.hidden = d === 0;
+          rozdil.className = d > 0 ? 'pol-vratit' : 'pol-chyba';
+          rozdil.querySelector('[data-rozdil-popis]').textContent = d > 0 ? 'Vrátit zákazníkovi' : 'Víc, než zákazník zaplatil';
+          rozdil.querySelector('[data-rozdil-castka]').textContent = kc(Math.abs(d));
+        }
+      }
+
+      // ── Katalog: stáhne se při otevření úprav, do výběru se vloží až při prvním dotyku ──
+      let katalog = null; let podleSku = new Map(); let nacita = false;
+      const cekajici = new Set();
+      const popisek = ([sku, nazev, cena, dostupnost]) => `${nazev} · ${sku} · ${cena.toLocaleString('cs-CZ')} Kč${dostupnost ? ` · ${dostupnost}` : ''}`;
+      function naplnit(select) {
+        if (select.dataset.naplneno) return;
+        if (!katalog) { cekajici.add(select); nacist(); return; }
+        const vybrano = select.value;
+        [...select.options].filter((o) => o.dataset.docasna).forEach((o) => o.remove());
+        const frag = document.createDocumentFragment();
+        for (const p of katalog) frag.append(new Option(popisek(p), p[0]));
+        select.append(frag);
+        select.dataset.naplneno = '1';
+        select.value = vybrano;
+      }
+      function nacist() {
+        if (nacita) return;
+        nacita = true;
+        fetch(location.pathname.replace(/\/+$/, '') + '/katalog', { headers: { accept: 'application/json' }, credentials: 'same-origin' })
+          .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+          .then((d) => {
+            katalog = d.polozky;
+            podleSku = new Map(katalog.map((p) => [p[0], p]));
+            cekajici.forEach(naplnit);
+            cekajici.clear();
+          })
+          .catch(() => {
+            nacita = false;
+            const pozn = form.querySelector('.pol-pozn');
+            pozn.textContent = 'Katalog e-shopu se nepodařilo načíst, obnovte stránku.';
+            pozn.classList.add('pol-chyba');
+          });
+      }
+
+      // Výběr a vzhled řádku podle skryté volby (po chybě uložení, Zrušit, ✕).
+      function srovnej(r) {
+        const volba = pole(r, 'volba');
+        r.hidden = volba.defaultValue === '=' && volba.value === '';
+        const select = r.querySelector('[data-vyber-produktu]');
+        if (!select) return;
+        if (volba.value && ![...select.options].some((o) => o.value === volba.value)) {
+          const o = new Option(volba.value, volba.value);
+          o.dataset.docasna = '1';
+          select.append(o);
+        }
+        if (volba.value || volba.defaultValue === '') select.value = volba.value;
+        const puvodne = pole(r, 'puvodne');
+        puvodne.hidden = !(volba.defaultValue === '=' && volba.value && volba.value !== '=');
+      }
+
+      form.addEventListener('change', (e) => {
+        const r = e.target.closest('[data-radek]');
+        if (!r) return;
+        if (e.target.matches('[data-vyber-produktu]')) {
+          const volba = pole(r, 'volba');
+          const cena = pole(r, 'cena');
+          volba.value = e.target.value;
+          if (volba.value === '=') cena.value = cena.defaultValue;
+          else if (!volba.value) { cena.value = ''; pole(r, 'ks').value = ''; }
+          else {
+            const p = podleSku.get(klic(volba.value));
+            if (p) cena.value = String(p[2]);
+            if (!pole(r, 'ks').value.trim()) pole(r, 'ks').value = '1';
+          }
+          srovnej(r);
+        } else if (e.target.matches('[data-volba]')) srovnej(r);
+        prepocitej();
+      });
+      form.addEventListener('input', prepocitej);
+      form.addEventListener('click', (e) => {
+        const tl = e.target.closest('[data-odebrat]');
+        if (!tl) return;
+        const r = tl.closest('[data-radek]');
+        pole(r, 'volba').value = '';
+        if (pole(r, 'volba').defaultValue === '') { pole(r, 'cena').value = ''; pole(r, 'ks').value = ''; }
+        srovnej(r);
+        prepocitej();
+      });
+      form.addEventListener('reset', () => setTimeout(() => { radky.forEach(srovnej); prepocitej(); }));
+      // Dotyk, fokus nebo klávesa přijdou dřív, než public/js/vyber.js panel otevře.
+      for (const udalost of ['pointerdown', 'focusin', 'keydown']) {
+        form.addEventListener(udalost, (e) => {
+          const select = e.target.closest?.('.vyber')?.querySelector('[data-vyber-produktu]');
+          if (select && !select.disabled) naplnit(select);
+        }, true);
+      }
+
+      <% if (u.katalog) { %>
+      const rezim = form.closest('[data-rezim]');
+      if (rezim.dataset.rezim === 'upravy') nacist();
+      else {
+        const pozor = new MutationObserver(() => { if (rezim.dataset.rezim === 'upravy') { pozor.disconnect(); nacist(); } });
+        pozor.observe(rezim, { attributes: true, attributeFilter: ['data-rezim'] });
+      }
+      <% } %>
+    })();
+    </script>
+    <% } %>
+
+    <% if (historie.length) { %>
+    <details class="pol-historie" data-historie-uprav>
+      <summary>Historie úprav položek (<%= historie.length %>)</summary>
+      <ul>
+        <% historie.forEach((h) => { %>
+        <li>
+          <strong><%= new Date(h.created_at).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague' }) %></strong><%= h.kdo ? ' · ' + h.kdo : '' %> · <%= kc(h.celkem_pred) %> Kč → <%= kc(h.celkem_po) %> Kč
+          <% popisZmen(h.pred, h.po).forEach((t) => { %><div><%= t %></div><% }) %>
+          <% if (Number(h.vratit) > 0) { %><div class="pol-vratit">Vrátit zákazníkovi <%= kc(h.vratit) %> Kč (zaplatil <%= kc(h.zaplaceno) %> Kč)</div><% } %>
+          <% if (h.dobirka) { %><div><%= h.dobirka === 'zmenena' ? 'Dobírka u Zásilkovny změněná' : 'Původní zásilka zrušená, balík podaný znovu' %></div><% } %>
+          <% (h.upozorneni || []).forEach((t) => { %><div class="sekundarni"><%= t %></div><% }) %>
+        </li>
+        <% }) %>
+      </ul>
+    </details>
+    <% } %>
+  </div>
+</div>

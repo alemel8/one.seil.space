@@ -40,6 +40,12 @@ import { K_VYRIZENI, STAVY_PREHLEDU, stavPrehleduSql } from '../stav-prehledu.js
 import { rezimUprav } from '../upravy.js';
 import { sklademKObjednavce } from '../skladem-objednavky.js';
 import { escapujLike } from '../hledani.js';
+import { katalogProVyber, maKatalogObjednavky } from '../katalog-objednavky.js';
+import { shodaEtagu } from '../katalog.js';
+import {
+  CHYBY_UPRAVY, ChybaUpravy, MAX_KUSU_RADKU, NOVYCH_RADKU, PREKAZKY_UPRAVY, automatickaSleva, historieUprav, jePomocny, otiskObjednavky,
+  popisZmen, prekazkaUpravy, radkyFormulare, stavUpravy, upravPolozky,
+} from '../uprava-objednavky.js';
 
 const PRAZSKY_CAS = new Intl.DateTimeFormat('cs-CZ', {
   timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -1299,6 +1305,26 @@ export default async function toneracekRoutes(fastify) {
       dobropis: oprava && oprava.zbyva > 0 ? oprava : null,
     });
 
+    // Úprava položek (src/uprava-objednavky.js, migrace 104): editor jen na
+    // Základních informacích, výsledek poslední úpravy je hláška nad záložkami.
+    let uprava         = null;
+    const historie     = tab === 'zakladni' ? await historieUprav(sql, order.id) : [];
+    if (tab === 'zakladni') {
+      const stav = await stavUpravy(sql, order);
+      const prekazka = prekazkaUpravy(order, stav);
+      uprava = {
+        prekazka: PREKAZKY_UPRAVY[prekazka] ?? '',
+        // U uzavřené objednávky se úprava ani důvod nenabízí.
+        uzavrena: ['stornovana', 'vyrizena'].includes(prekazka),
+        lze: !prekazka, zaplaceno: stav.zaplaceno, dobirka: stav.dobirka, zalohova: stav.zalohova,
+        katalog: await maKatalogObjednavky(sql, shop.id), otisk: otiskObjednavky(order, items),
+        radky: items.map((p) => ({ ...p, pomocny: jePomocny(p), sleva: automatickaSleva(p, items) })),
+        novych: NOVYCH_RADKU, maxKusu: MAX_KUSU_RADKU,
+      };
+    }
+    const chybaUpravy  = String(request.query.error ?? '').startsWith('polozky-')
+      ? CHYBY_UPRAVY[String(request.query.error).slice('polozky-'.length)] || 'Položky se nepodařilo upravit.' : '';
+
     return reply.view('pages/toneracek/order-detail.ejs', {
       pageTitle: `Objednávka #${order.order_number}`,
       currentPath: '/ucetnictvi/objednavky', user: request.user,
@@ -1330,7 +1356,8 @@ export default async function toneracekRoutes(fastify) {
       retez, prevod, VYSLEDKY_PREVODU,
       balik, balikHlaska, ZDROJE_BALIKU,
       zalozky, tab, adresaObjednavky, ekonomika, volbyStavu: volby, maSklad,
-      rezim: tab === 'ekonomika' && rezimUprav(request.query) ? 'upravy' : 'zobrazeni',
+      uprava, historieUprav: historie, popisZmen, chybaUpravy, upraveno: request.query.upraveno === '1' ? historie[0] ?? null : null,
+      rezim: (tab === 'ekonomika' || uprava?.lze) && rezimUprav(request.query) ? 'upravy' : 'zobrazeni',
     }, { layout: 'layouts/base.ejs' });
   });
 
@@ -1777,6 +1804,43 @@ export default async function toneracekRoutes(fastify) {
       `;
     }
     return reply.redirect(adresa('saved=1'));
+  });
+
+  // ── Admin: Úprava položek objednávky ───────────────────────
+  //
+  // Výměna, přidání a odebrání produktu, počet a cena (src/uprava-objednavky.js).
+  // Katalog je vždy jen e-shopu objednávky; načítá ho skript editoru
+  // (views/includes/polozky-objednavky.ejs) a prohlížeč ho drží podle ETagu.
+
+  fastify.get('/ucetnictvi/objednavky/:id/katalog', async (request, reply) => {
+    if (!request.user) return reply.code(401).send({ error: 'Nepřihlášeno' });
+    const shop = await shopObjednavky(sql, request.params.id);
+    if (!shop) return reply.code(404).send({ error: 'Objednávka nenalezena' });
+    const { polozky, etag } = await katalogProVyber(sql, shop.id);
+    reply.header('Cache-Control', 'private, no-cache').header('ETag', etag);
+    if (shodaEtagu(request.headers['if-none-match'], etag)) return reply.code(304).send();
+    return { polozky };
+  });
+
+  fastify.post('/ucetnictvi/objednavky/:id/polozky', async (request, reply) => {
+    if (!request.user) return reply.redirect('/prihlasit');
+    const shop = await shopObjednavky(sql, request.params.id);
+    if (!shop) return reply.code(404).send('Objednávka nenalezena');
+    const adresa = (...parametry) => adresaObjednavky(request.params.id, 'zakladni', ...parametry);
+    try {
+      const v = await upravPolozky(sql, request.log, {
+        orderId: request.params.id, shopId: shop.id, radky: radkyFormulare(request.body ?? {}),
+        otisk: String(request.body?.otisk ?? ''), uzivatelId: request.user.id,
+      });
+      if (!v.zmeneno) return reply.redirect(adresa('saved=1'));
+      request.log.info({ orderId: request.params.id, userId: request.user.id, pred: v.celkemPred, po: v.celkem, dobirka: v.dobirka }, 'Položky objednávky upraveny');
+      return reply.redirect(adresa('upraveno=1', ...(v.dobirka === 'nova-zasilka' && v.balik ? [`balik=${kodProAdresu(v.balik)}`] : [])));
+    } catch (err) {
+      if (!(err instanceof ChybaUpravy)) throw err;
+      // Po cizí změně a překážce se rozepsané řádky neotevřou, patří k jiné podobě objednávky.
+      const znovu = err.kod !== 'zmena' && !PREKAZKY_UPRAVY[err.kod];
+      return reply.redirect(adresa(`error=polozky-${err.kod}`, ...(znovu ? ['upravit=1'] : [])));
+    }
   });
 
   // ── Admin: Migrace z Airtable ──────────────────────────────

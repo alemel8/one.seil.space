@@ -384,6 +384,22 @@ objednat je co, řádek smaže; opakovaný běh ho přepíše i s časem.
 Schválně ne sloupec v `shop_orders` (API e-shopů vrací objednávky jako
 `SELECT o.*`, vzor migrace 074). Hlídá `test/migrace-099.test.js`.
 
+### `objednavky_upravy` (migrace 104)
+Historie úprav položek přijaté objednávky (`src/uprava-objednavky.js`),
+řádek na jedno uložení. Poslední stav nese `shop_order_items`.
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `id` | BIGINT PK | |
+| `order_id` | TEXT → shop_orders (CASCADE) | |
+| `pred`, `po` | JSONB | Položky před a po: `[{ id, sku, name, quantity, price }]` |
+| `celkem_pred`, `celkem_po` | NUMERIC(12,2) | Celková cena objednávky |
+| `zaplaceno` | NUMERIC(12,2) | Kolik zákazník zaplatil (u karty cena před první úpravou); NULL = nezaplaceno |
+| `vratit` | NUMERIC(12,2) | Kolik mu po úpravě vrátit celkem, bez odečtu dřív vrácených peněz |
+| `dobirka` | TEXT | `''`, `zmenena` (u Zásilkovny), `nova-zasilka` (stará zrušená) |
+| `upozorneni` | JSONB | Texty pro obsluhu (vratka do skladu, vydaná objednávka) |
+| `created_by`, `created_at` | INT, TIMESTAMPTZ | Kdo a kdy |
+
 ### `warehouse_dispatches`
 Jeden běh expedice do skladu (automatické nebo ruční). Zároveň zámek – řádek vzniká před prací.
 
