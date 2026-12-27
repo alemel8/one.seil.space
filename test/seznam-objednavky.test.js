@@ -213,7 +213,7 @@ describe('seznam objednávek', { skip: PRESKOCIT }, () => {
     assert.match(html, /<th class="num mobil">Celkem<\/th>/);
     assert.match(html, /<td class="num mobil">1\s234,50 Kč<\/td>/u);
     assert.match(html, /<span class="badge badge-info">Přijata<\/span>/);
-    assert.match(html, /<span class="badge badge-ok">Vyřízena<\/span>/);
+    assert.match(html, /<span class="badge badge-neutral">Vyřízena<\/span>/);
     assert.match(html, new RegExp(`<a href="${SEZNAM}/[0-9a-f]{32}" class="radek-odkaz">\\d+</a>`));
     assert.ok(!/class="radek-odkaz">#/.test(html), 'číslo objednávky bez #');
     assert.match(html, new RegExp(`<tr data-href="${SEZNAM}/[0-9a-f]{32}"`));
@@ -307,7 +307,7 @@ describe('seznam objednávek', { skip: PRESKOCIT }, () => {
       await sql`UPDATE shop_order_items SET quantity = 3 WHERE id = ${prvni.id}`;
       const html = await nacti(detail(ids[0]));
       // Stav je od 16. 12. 2026 výběr v záhlaví místo odznaku u nadpisu, tón nese jeho třída.
-      assert.match(html, /<select name="status" class="stav-vyber badge-ok"[^>]*>/);
+      assert.match(html, /<select name="status" class="stav-vyber badge-neutral"[^>]*>/);
       assert.match(html, /<option value="Vyřízena" selected>Vyřízena<\/option>/);
       assert.ok(html.includes(`href="${SEZNAM}?eshop=${slug}" style="color:var(--text-muted);text-decoration:none;font-size:13px;" data-zpet>`));
       assert.ok(html.indexOf('První položka') < html.indexOf('Druhá položka') && html.indexOf('Druhá položka') < html.indexOf('Třetí položka'), 'položky v pořadí podle id');

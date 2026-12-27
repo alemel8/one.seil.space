@@ -163,6 +163,12 @@ describe('navázané doklady bez databáze', () => {
     assert.equal(retez({ faktury: [zalohova({ status: 'Zaplacena' }), { ...FAKTURA, status: 'Storno' }, FAKTURA] }).dalsi, null);
   });
 
+  test('objednávka převodem ukazuje stav jako přehled (stav_prehledu)', () => {
+    const o = retez({ order: { ...OBJEDNAVKA, stav_prehledu: 'Zaplaceno' } }).doklady.find((d) => d.stavText === 'Zaplaceno');
+    assert.equal(o?.ton, 'ok');
+    assert.equal(o?.stav, 'Přijata');
+  });
+
   test('šablona: odkazy, aktuální doklad bez odkazu na sebe, omezený doklad jen se stavem, tlačítko s potvrzením', async () => {
     const r = retez({ faktury: [zalohova({ status: 'Zaplacena' })],
       problem: { text: 'Platby pokryly <b>málo</b>', detail: { druh: 'nizsi' } } }, { prava: { ...VSE, objednavka: false } });

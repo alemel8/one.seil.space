@@ -13,6 +13,8 @@ import { POPISKY_POLI, pocetKandidatu, spustitDoplneni, stavDoplneni } from '../
 import { fakturacniEmailZFormulare } from '../fakturacni-email.js';
 import { sparujFakturyFirmy } from '../parovani-faktur.js';
 import { STAVY_POPTAVEK, rozsahPoptavek } from '../poptavky.js';
+import { posledniZalohova } from '../expedice.js';
+import { stavPrehleduSql } from '../stav-prehledu.js';
 import { DOVEDNOSTI, PRAVO_PLETARKY, STAVY_PLETAREK, pletarkaKontaktu } from '../pletarky.js';
 import { eshopyKontaktu, registraceVEshopu, stavUctu, uctyKontaktu } from '../ucty-eshopu.js';
 import { firmaVRozsahu, jeOmezeny, kontaktVRozsahu, vRozsahu, vidiEshop } from '../rozsah-eshopu.js';
@@ -283,8 +285,9 @@ export default async function crmRoutes(fastify) {
     } else if (tab === 'objednavky') {
       strany = strankovani({ cesta, query: request.query, celkem: stats.totalOrders, pevne: { tab } });
       orders = await sql`
-        SELECT o.id, o.order_number, o.status, o.total_price, o.currency, o.created_at, o.first_name, o.last_name, s.name AS eshop
+        SELECT o.id, o.order_number, ${stavPrehleduSql(sql)} AS status, o.total_price, o.currency, o.created_at, o.first_name, o.last_name, s.name AS eshop
         FROM shop_orders o LEFT JOIN shops s ON s.id = o.shop_id
+        ${posledniZalohova(sql)}
         WHERE o.crm_company_id = ${company.id} AND ${vRozsahu(sql, request.user, sql`o.shop_id`)}
         ORDER BY o.created_at DESC, o.id DESC
         LIMIT ${strany.naStranku} OFFSET ${strany.offset}
@@ -536,8 +539,9 @@ export default async function crmRoutes(fastify) {
     } else if (tab === 'objednavky') {
       strany = strankovani({ cesta, query: request.query, celkem: souhrn.objednavek, pevne: { tab } });
       orders = await sql`
-        SELECT o.id, o.order_number, o.status, o.total_price, o.currency, o.created_at, s.name AS eshop
+        SELECT o.id, o.order_number, ${stavPrehleduSql(sql)} AS status, o.total_price, o.currency, o.created_at, s.name AS eshop
         FROM shop_orders o LEFT JOIN shops s ON s.id = o.shop_id
+        ${posledniZalohova(sql)}
         WHERE o.crm_contact_id = ${contact.id} AND ${vRozsahu(sql, request.user, sql`o.shop_id`)}
         ORDER BY o.created_at DESC, o.id DESC
         LIMIT ${strany.naStranku} OFFSET ${strany.offset}

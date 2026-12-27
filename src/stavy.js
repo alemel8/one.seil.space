@@ -7,7 +7,7 @@ const TONY = new Map(Object.entries({
   // Účtenky
   'Zaúčtována': 'ok', 'Nezaúčtována': 'varovani',
   // Objednávky
-  'Přijata': 'info', 'Čeká na platbu': 'varovani', Zaplaceno: 'ok', 'Vyřízena': 'ok', 'Stornována': 'chyba',
+  'Přijata': 'info', 'Čeká na platbu': 'varovani', Zaplaceno: 'ok', 'Vyřízena': 'neutral', 'Stornována': 'chyba',
   // Úkoly
   done: 'ok', in_progress: 'info', on_hold: 'neutral', todo: 'varovani',
   // Projekty a smlouvy

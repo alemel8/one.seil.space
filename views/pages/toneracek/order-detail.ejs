@@ -155,7 +155,7 @@
              aria-label="Vystavit dobropis k faktuře <%= invoice.number %> na <%= Number(dobropisPriStornu.zbyva).toLocaleString('cs-CZ', { minimumFractionDigits: 2 }) %> <%= dobropisPriStornu.currency %>">
       <script>document.currentScript.previousElementSibling.disabled = false;</script>
       <% } %>
-      <select name="status" class="stav-vyber badge-<%= tonStavu(order.status) %>" aria-label="Stav objednávky" data-potvrdit-zmenu>
+      <select name="status" class="stav-vyber badge-<%= tonStavu(order.stav_prehledu) %>" aria-label="Stav objednávky" data-potvrdit-zmenu>
         <% volbyStavu.forEach((v) => { %>
         <option value="<%= v.hodnota %>"<% if (v.vybrana) { %> selected<% } %><% if (v.vypnuta) { %> disabled<% } %><% if (!v.vybrana && !v.vypnuta) { %> data-potvrdit="<%= v.otazka %>" data-potvrdit-nadpis="<%= v.nadpis %>" data-potvrdit-ano="<%= v.ano %>"<% if (v.nebezpecne) { %> data-potvrdit-nebezpecne<% } %><% if (v.volbyOkna || v.volba) { %> data-potvrdit-volba="<%= v.volbyOkna || v.volba %>"<% } %><% } %>><%= v.popisek %></option>
         <% }) %>

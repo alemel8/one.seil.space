@@ -5,6 +5,8 @@ import { bezVzorce, radekCsv } from '../csv.js';
 import { parametr, strankovani } from '../strankovani.js';
 import { bezpecnyNavrat } from '../navrat.js';
 import { rozsahEshopu, vidiEshop, vRozsahu } from '../rozsah-eshopu.js';
+import { posledniZalohova } from '../expedice.js';
+import { stavPrehleduSql } from '../stav-prehledu.js';
 import { pripojPohybKZaplaceneFakture, ulozPohyby, vyberDokladKPlatbe, zaplatDokladPohybem } from '../banka.js';
 import { doplnHistorii, HISTORIE_OD, stahniZFio, stavFio, tokenyFio } from '../fio-banka.js';
 import { hodnotaParu, NAVRH_OD, navrhLikvidace, pohybyKDokladu, prectiPary, provedLikvidaci } from '../zpetna-likvidace.js';
@@ -501,7 +503,8 @@ export default async function accountingRoutes(fastify) {
   // ── Export objednávek CSV ─────────────────────────────────
   // Tlačítko „↓ CSV“ v Přijatých objednávkách. Sloupce jako seznam
   // (src/routes/toneracek.js): zákazník z fakturačního jména, celkem
-  // total_price, datum přijetí v pražském čase. S ?eshop= jen objednávky
+  // total_price, stav jako v seznamu (src/stav-prehledu.js), datum přijetí
+  // v pražském čase. S ?eshop= jen objednávky
   // jednoho e-shopu (dlaždice v seznamu), jinak všechny. Ostatní filtry
   // seznamu se neberou, jako u exportu faktur. Text od zákazníka jde přes
   // bezVzorce (src/csv.js), částka ne.
@@ -516,8 +519,9 @@ export default async function accountingRoutes(fastify) {
     }
     const orders = await sql`
       SELECT o.order_number, o.first_name, o.last_name, o.company, o.email, o.phone,
-             o.total_price, o.currency, o.status, o.created_at, s.name AS shop_name
+             o.total_price, o.currency, ${stavPrehleduSql(sql)} AS status, o.created_at, s.name AS shop_name
       FROM shop_orders o LEFT JOIN shops s ON o.shop_id = s.id
+      ${posledniZalohova(sql)}
       WHERE ${vRozsahu(sql, request.user, sql`o.shop_id`)}
       ${shopId ? sql`AND o.shop_id = ${shopId}` : sql``}
       ORDER BY o.created_at DESC, o.id DESC

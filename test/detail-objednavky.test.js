@@ -404,7 +404,10 @@ describe('detail přijaté objednávky proti serveru', { skip: PRESKOCIT }, () =
     // Nezaplacený převod: Vyřízena vypnutá s důvodem.
     const prevod = volby(vyber(await html(u.A, f.prevod)).html);
     assert.deepEqual(prevod.find((x) => x.value === 'Vyřízena'), { value: 'Vyřízena', disabled: true, popisek: 'Vyřízena (čeká na platbu)' });
-    assert.deepEqual(prevod.find((x) => x.value === 'Přijata'), { value: 'Přijata', selected: true, popisek: 'Přijata' });
+    assert.deepEqual(prevod.find((x) => x.value === 'Přijata'), { value: 'Přijata', selected: true, popisek: 'Čeká na platbu' });
+    const zaplaceny = (await html(u.A, f.prevodZaplaceny));
+    assert.match(zaplaceny, /class="stav-vyber badge-ok"/);
+    assert.deepEqual(volby(vyber(zaplaceny).html).find((x) => x.value === 'Přijata'), { value: 'Přijata', selected: true, popisek: 'Zaplaceno' });
 
     // Bez e-mailu: okno storna nemá zaškrtávátko, formulář skryté pole taky ne.
     const bez = vyber(await html(u.A, f.bezEmailu));

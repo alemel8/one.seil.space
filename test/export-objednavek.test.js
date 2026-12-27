@@ -113,7 +113,7 @@ describe('export objednávek proti serveru', { skip: PRESKOCIT }, () => {
     const pozde = new Date('2026-03-01T23:30:00Z');
     await vloz(shopA, '1', {
       first_name: 'Jana', last_name: 'Nováková', email: `eo-1-${r}@example.invalid`, phone: '777 123 456',
-      total_price: 1234.5, currency: 'CZK', status: 'Přijata', created_at: pozde, modified_at: pozde,
+      payment_method: 'Bankovní převod', total_price: 1234.5, currency: 'CZK', status: 'Přijata', created_at: pozde, modified_at: pozde,
     });
     await vloz(shopA, '4', {
       first_name: '  Petr ', last_name: '', email: `eo-4-${r}@example.invalid`, phone: '',
@@ -153,7 +153,7 @@ describe('export objednávek proti serveru', { skip: PRESKOCIT }, () => {
     const nazev = `Export ${r}`;
     assert.deepEqual(radky.slice(1), [
       [cislo('4'), nazev, 'Petr', `eo-4-${r}@example.invalid`, '', '10,00', 'CZK', 'Zaplaceno', '2026-03-02'],
-      [cislo('1'), nazev, 'Jana Nováková', `eo-1-${r}@example.invalid`, '777 123 456', '1234,50', 'CZK', 'Přijata', '2026-03-02'],
+      [cislo('1'), nazev, 'Jana Nováková', `eo-1-${r}@example.invalid`, '777 123 456', '1234,50', 'CZK', 'Čeká na platbu', '2026-03-02'],
       [cislo('2'), nazev, `'=HYPERLINK("http://example.invalid";"x")`, `eo-2-${r}@example.invalid`, "'+420 777 123 456", '0,00',
         'CZK', 'Vyřízena', '2026-03-01'],
       [cislo('3'), nazev, 'Firma "Uvozovky" s.r.o.', `eo-3-${r}@example.invalid`, '', '99,90', 'EUR', 'Stornována', '2026-02-28'],

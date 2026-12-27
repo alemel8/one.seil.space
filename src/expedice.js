@@ -726,15 +726,15 @@ export const posledniZalohova = (sql) => sql`
  * `bez_skladu` (e-shop bez skladu, bezSkladuSql: texty stavu skladu
  * v src/stav-skladu.js pak sklad nezmiňují), `pred_spustenim` (zaplacená
  * přijatá před spuštěním expedice, predSpustenimSql) a `skladem_at` (platná
- * značka „skladem“, sklademAtSql). `where` si dodá volající (aliasy `o`
- * a `p`).
+ * značka „skladem“, sklademAtSql) a `stav_prehledu` (zobrazený stav,
+ * src/stav-prehledu.js). `where` si dodá volající (aliasy `o` a `p`).
  */
 export function objednavkySeStavemSkladu(sql, shop, where) {
   const od = jenDatum(shop.warehouse_dispatch_since) ?? '1970-01-01';
   return sql`
     SELECT o.*, ${skladStavSql(sql, shop)} AS sklad_stav, ${bezZboziSql(sql)} AS bez_zbozi,
            ${bezSkladuSql(sql)} AS bez_skladu, ${predSpustenimSql(sql, shop.id, od)} AS pred_spustenim,
-           ${sklademAtSql(sql)} AS skladem_at
+           ${sklademAtSql(sql)} AS skladem_at, ${stavPrehleduSql(sql)} AS stav_prehledu
     FROM shop_orders o
     ${posledniZalohova(sql)}
     ${where}`;
@@ -762,8 +762,7 @@ export async function stavSkladuPoZmene(sql, shop, orderId, stavy) {
 /**
  * Totéž přes všechny e-shopy (celkový přehled objednávek). Stav skladu
  * počítá každé objednávce podle jejího e-shopu; `where` může sahat
- * i na alias `s` (shops). Navíc `stav_prehledu` do sloupce Stav
- * (src/stav-prehledu.js).
+ * i na alias `s` (shops).
  */
 export function objednavkyVsechEshopuSeStavemSkladu(sql, where) {
   return sql`

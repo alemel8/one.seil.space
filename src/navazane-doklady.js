@@ -21,6 +21,8 @@ import { CESTA_NABIDEK, OTEVRENE_STAVY, PRAVO_NABIDKY, popisStavuNabidky, zobraz
 import { PRAVO_POPTAVKY, popisStavu, rozsahPoptavek } from './poptavky.js';
 import { ceskeDatum, jenDatum, prazskeDatum } from './prazsky-cas.js';
 import { tonStavu } from './stavy.js';
+import { posledniZalohova as zalohovaObjednavky } from './expedice.js';
+import { stavPrehleduSql } from './stav-prehledu.js';
 
 export const PRAVO_OBJEDNAVKY = 'ucetnictvi.objednavky';
 export const PRAVO_FAKTURY = 'ucetnictvi.vydane-faktury';
@@ -128,7 +130,9 @@ export async function retezDokladu(sql, user, kotva, { dnes = prazskeDatum(new D
   const schvalena = nabidky.find(n => n.stav === 'schvalena') ?? null;
   const orderId = schvalena?.shop_order_id ?? p.shop_order_id ?? k.orderId;
   const [order] = orderId
-    ? await sql`SELECT id, order_number, status, payment_method, total_price, created_at FROM shop_orders WHERE id = ${orderId}`
+    ? await sql`
+        SELECT o.id, o.order_number, o.status, ${stavPrehleduSql(sql)} AS stav_prehledu, o.payment_method, o.total_price, o.created_at
+          FROM shop_orders o ${zalohovaObjednavky(sql)} WHERE o.id = ${orderId}`
     : [];
   const faktury = order
     ? await sql`
@@ -183,9 +187,10 @@ export function sestavRetez({ poptavka: p, nabidky = [], order = null, faktury =
     }),
   ];
   if (order) {
+    const stavObjednavky = order.stav_prehledu ?? order.status;
     doklady.push(doklad('objednavka', prava.objednavka, je('orderId', order.id), {
       id: order.id, cislo: `#${order.order_number}`, url: `/ucetnictvi/objednavky/${encodeURIComponent(order.id)}`,
-      stav: order.status, stavText: order.status, ton: tonStavu(order.status),
+      stav: order.status, stavText: stavObjednavky, ton: tonStavu(stavObjednavky),
       datum: ceskeDatum(prazskeDatum(order.created_at)), castka: kc(order.total_price),
     }));
   }

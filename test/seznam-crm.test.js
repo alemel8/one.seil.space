@@ -312,6 +312,25 @@ describe('CRM: seznamy a záložky', { skip: PRESKOCIT }, () => {
       req, adresa: `${adresa()}?tab=objednavky`, tokeny: obFirmy.map(tokenObjednavky), filtr: { tab: 'objednavky' },
     }));
 
+    test('objednávka převodem: stav jako v přehledu, na firmě i kontaktu', async () => {
+      const id = `op-${r}`;
+      const zalohova = `opz-${r}`;
+      const odznak = async (cesta) => /<span class="badge (badge-\S+)">(Čeká na platbu|Zaplaceno)</.exec(await nacti(`${cesta}?tab=objednavky`))?.slice(1).join(' ');
+      try {
+        await sql`INSERT INTO shop_orders ${sql({
+          id, shop_id: obchod.id, order_number: `P${r}`, status: 'Přijata', payment_method: 'Bankovní převod', email: 'o@example.invalid',
+          total_price: 1, crm_company_id: firma, crm_contact_id: kontakt, created_at: new Date(), modified_at: new Date(),
+        })}`;
+        await sql`INSERT INTO accounting_invoices (id, type, number, status, total_amount, order_id) VALUES (${zalohova}, 'proforma', ${zalohova}, 'Nezaplacena', 1, ${id})`;
+        for (const cesta of [adresa(), adresaKontaktu(kontakt)]) assert.equal(await odznak(cesta), 'badge-varovani Čeká na platbu', cesta);
+        await sql`UPDATE accounting_invoices SET status = 'Zaplacena' WHERE id = ${zalohova}`;
+        for (const cesta of [adresa(), adresaKontaktu(kontakt)]) assert.equal(await odznak(cesta), 'badge-ok Zaplaceno', cesta);
+      } finally {
+        await sql`DELETE FROM accounting_invoices WHERE id = ${zalohova}`;
+        await sql`DELETE FROM shop_orders WHERE id = ${id}`;
+      }
+    });
+
     test('záložka Faktury: shodné datum, každý řádek právě jednou, odkazy drží záložku', () => overSeznam({
       req, adresa: `${adresa()}?tab=faktury`, tokeny: fakFirmy.map(tokenDokladu), filtr: { tab: 'faktury' },
     }));

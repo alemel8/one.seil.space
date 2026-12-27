@@ -1,5 +1,6 @@
-// Stav objednávky v přehledu přijatých objednávek (požadavek majitele
-// 27. 12. 2026): u převodu a QR kódu má být vidět, co už je zaplacené.
+// Zobrazený stav přijaté objednávky (požadavek majitele 27. 12. 2026): u převodu
+// a QR kódu má být vidět, co už je zaplacené. Přehled, detail, řetěz dokladů,
+// záložky objednávek v CRM a export CSV.
 //
 // Jen zobrazení. V databázi zůstává převod „Přijata“: na uloženém stavu stojí
 // expedice, balík po zaplacení, potvrzení platby i slevové kódy a „Čeká na
@@ -20,7 +21,7 @@ export const K_VYRIZENI = 'K vyřízení';
 export const STAVY_PREHLEDU = ['Přijata', CEKA_NA_PLATBU, ZAPLACENO, 'Vyřízena', 'Stornována'];
 
 /**
- * Stav do přehledu. Převod (i QR, ukládá se stejně) ve stavu Přijata je
+ * Zobrazený stav. Převod (i QR, ukládá se stejně) ve stavu Přijata je
  * Zaplaceno se zaplacenou zálohovkou, jinak Čeká na platbu; objednávka
  * z nabídky navíc až se zaplaceno_at (jinak platby zálohovku nepokryly), jako
  * v podmínce expedice. Ostatní objednávky mají uložený stav. Aliasy `o`

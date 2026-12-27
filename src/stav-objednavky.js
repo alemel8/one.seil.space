@@ -252,7 +252,9 @@ export function volbyStavu(order, {
 
   for (const s of stavy) {
     if (s === ted) {
-      volby.push({ hodnota: s, popisek: s, vybrana: true, vypnuta: false, ...prazdna });
+      // Převod ve stavu Přijata se jmenuje jako v přehledu (Čeká na platbu, Zaplaceno;
+      // src/stav-prehledu.js), hodnota zůstává uložený stav.
+      volby.push({ hodnota: s, popisek: text(order.stav_prehledu) || s, vybrana: true, vypnuta: false, ...prazdna });
       continue;
     }
     const sklad = vetaSkladu(s, { order, maSklad, skladPo, kadence, nejisty });
