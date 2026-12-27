@@ -8,7 +8,7 @@ import { SLEDOVAT_DNI } from '../sledovani-zasilek.js';
 import { popisPripominky } from '../pripominka-platby.js';
 import {
   DUVODY_POZASTAVENI, ExpediceBeziError, duvodZadrzeni, duvodyNaDetailu, kadenceEshopu, najdiObjednavkyKExpedici, normalizujCisloZasilky,
-  objednavkySeStavemSkladu, objednavkyVsechEshopuSeStavemSkladu, popisKadence, prazskyCas, pristiExpedice,
+  objednavkySeStavemSkladu, objednavkyVsechEshopuSeStavemSkladu, popisKadence, posledniZalohova, prazskyCas, pristiExpedice,
   spustExpedici, stavSkladuPoZmene, zalozBeh,
 } from '../expedice.js';
 import { bezpecnyNavrat } from '../navrat.js';
@@ -36,6 +36,7 @@ import { nactiEkonomikuObjednavky } from '../ekonomika-objednavky.js';
 import { nactiPotvrzeniPlatby, popisPotvrzeniPlatby } from '../potvrzeni-platby.js';
 import { adresaObjednavky, potrebyZalozky, zalozkaObjednavky, zalozkyObjednavky } from '../detail-objednavky.js';
 import { volbyStavu } from '../stav-objednavky.js';
+import { K_VYRIZENI, STAVY_PREHLEDU, stavPrehleduSql } from '../stav-prehledu.js';
 import { rezimUprav } from '../upravy.js';
 import { sklademKObjednavce } from '../skladem-objednavky.js';
 import { escapujLike } from '../hledani.js';
@@ -1011,7 +1012,9 @@ export default async function toneracekRoutes(fastify) {
            AND (i.name ILIKE ${vzor} OR i.sku ILIKE ${vzor} OR i.supplier_code ILIKE ${vzor})
       )`);
     }
-    if (statusFilter) conditions.push(sql`o.status = ${statusFilter}`);
+    // Stav přehledu (src/stav-prehledu.js): převod podle zaplacené zálohovky.
+    if (statusFilter === K_VYRIZENI) conditions.push(sql`o.status = 'Přijata'`);
+    else if (statusFilter) conditions.push(sql`${stavPrehleduSql(sql)} = ${statusFilter}`);
 
     const where  = conditions.length ? sql`WHERE ${conditions.reduce((a, b) => sql`${a} AND ${b}`)}` : sql``;
     // Stav skladu podle e-shopu každé objednávky – stejná podmínka jako ranní expedice.
@@ -1059,11 +1062,11 @@ export default async function toneracekRoutes(fastify) {
     // jinak by po kliknutí na „nešlo do skladu" ostatní chipy zmizely.
     const [poStavu, poSkladu] = await Promise.all([
       sql`
-        SELECT shop_id, status, COUNT(*)::int AS n,
+        SELECT o.shop_id, ${stavPrehleduSql(sql)} AS status, COUNT(*)::int AS n,
                COUNT(*) FILTER (
-                 WHERE created_at >= (date_trunc('day', now() AT TIME ZONE 'Europe/Prague') AT TIME ZONE 'Europe/Prague')
+                 WHERE o.created_at >= (date_trunc('day', now() AT TIME ZONE 'Europe/Prague') AT TIME ZONE 'Europe/Prague')
                )::int AS dnes
-        FROM shop_orders GROUP BY shop_id, status`,
+        FROM shop_orders o ${posledniZalohova(sql)} GROUP BY 1, 2`,
       sql`
         SELECT x.shop_id, x.sklad_stav, COUNT(*)::int AS n
         FROM (${objednavkyVsechEshopuSeStavemSkladu(sql, sql``)}) x
@@ -1072,7 +1075,7 @@ export default async function toneracekRoutes(fastify) {
     const vVyberu = (r) => vidiEshop(request.user, r.shop_id) && (!shop || r.shop_id === shop.id);
     const statusMapa = new Map();
     for (const r of poStavu.filter(vVyberu)) statusMapa.set(r.status, (statusMapa.get(r.status) ?? 0) + r.n);
-    const poradi = (s) => { const i = ORDER_STATUSES.indexOf(s); return i < 0 ? ORDER_STATUSES.length : i; };
+    const poradi = (s) => { const i = STAVY_PREHLEDU.indexOf(s); return i < 0 ? STAVY_PREHLEDU.length : i; };
     const statusCounts = [...statusMapa].map(([status, n]) => ({ status, n }))
       .sort((a, b) => poradi(a.status) - poradi(b.status) || a.status.localeCompare(b.status));
     const skladCounts = {};
@@ -1152,7 +1155,7 @@ export default async function toneracekRoutes(fastify) {
       user: request.user, orders, total: count, shop: shop ? sVzhledem(shop) : null, eshopy, nadpis, hromadneDoSkladu,
       eshopPodleId, souhrny,
       eshopQs: eshopParam(shop), strany,
-      q, produkt, statusFilter, skladFilter, statusCounts, ORDER_STATUSES, skladCounts, stavSkladu,
+      q, produkt, statusFilter, skladFilter, statusCounts, stavyFiltru: [K_VYRIZENI, ...STAVY_PREHLEDU], skladCounts, stavSkladu,
       duvody: DUVODY_POZASTAVENI,
       expedice, preskoceno, error: request.query.error || null, normalizujCisloZasilky,
       uDodavatele, objednano, vynechano, skladem, chybyObjednani,

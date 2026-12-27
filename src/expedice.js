@@ -56,6 +56,7 @@ import { esc } from './email-templates.js';
 import { sendPushToAll } from './push.js';
 import { jenDatum, prazskyCas, prazskeDatum, ceskeDatum } from './prazsky-cas.js';
 import { zalozObjednavkuDodavateli, STAVY_OTEVRENE_VO } from './nakupni-doklady.js';
+import { stavPrehleduSql } from './stav-prehledu.js';
 
 // Testy a routy objednávek ho berou odsud, kde byl dřív doma.
 export { prazskyCas };
@@ -761,14 +762,15 @@ export async function stavSkladuPoZmene(sql, shop, orderId, stavy) {
 /**
  * Totéž přes všechny e-shopy (celkový přehled objednávek). Stav skladu
  * počítá každé objednávce podle jejího e-shopu; `where` může sahat
- * i na alias `s` (shops).
+ * i na alias `s` (shops). Navíc `stav_prehledu` do sloupce Stav
+ * (src/stav-prehledu.js).
  */
 export function objednavkyVsechEshopuSeStavemSkladu(sql, where) {
   return sql`
     SELECT o.*, ${stavZPodminky(sql, zaplacenoVsech(sql))} AS sklad_stav, ${bezZboziSql(sql)} AS bez_zbozi,
            ${bezSkladuSql(sql)} AS bez_skladu,
            ${predSpustenimSql(sql, sql`s.id`, sql`COALESCE(s.warehouse_dispatch_since, DATE '1970-01-01')`)} AS pred_spustenim,
-           ${sklademAtSql(sql)} AS skladem_at
+           ${sklademAtSql(sql)} AS skladem_at, ${stavPrehleduSql(sql)} AS stav_prehledu
     FROM shop_orders o
     JOIN shops s ON s.id = o.shop_id
     ${posledniZalohova(sql)}

@@ -21,7 +21,7 @@ const ESHOP = {
 
 const objednavka = (prepis) => ({
   id: 'ord-1', shop_id: ESHOP.id, order_number: '26990001', first_name: 'Jana', last_name: 'Zákaznice',
-  email: 'jana@example.invalid', total_price: 2589, payment_method: 'Bankovní převod', status: 'Přijata',
+  email: 'jana@example.invalid', total_price: 2589, payment_method: 'Bankovní převod', status: 'Přijata', stav_prehledu: 'Čeká na platbu',
   created_at: new Date('2026-12-08T09:00:00Z'), tracking_number: '', warehouse_sent_at: null,
   warehouse_hold_reason: '', sklad_stav: 'neplati', bez_zbozi: false, ...prepis,
 });
@@ -33,7 +33,7 @@ function vykresli(orders, { skladCounts = {}, souhrn = {}, skladFilter = '', esh
     eshopPodleId: Object.fromEntries(eshopy.map((e) => [e.id, e])),
     souhrny: { celkem: { ...zaklad, ...souhrn }, ...Object.fromEntries(eshopy.map((e) => [e.id, { ...zaklad, ...souhrn }])) },
     eshopQs: '', strany: strankovani({ cesta: '/ucetnictvi/objednavky', celkem: orders.length }),
-    q: '', statusFilter: '', skladFilter, statusCounts: [], ORDER_STATUSES: [], skladCounts, stavSkladu,
+    q: '', statusFilter: '', skladFilter, statusCounts: [], stavyFiltru: [], skladCounts, stavSkladu,
     duvody: {}, expedice: [], preskoceno: 0, error: null, normalizujCisloZasilky: (v) => v || '',
     kadence: shop ? { popis: 'st a ne 19:00', pristi: null } : null, aktualniAdresa: '/ucetnictvi/objednavky',
   });

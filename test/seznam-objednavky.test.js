@@ -158,6 +158,55 @@ describe('seznam objednávek', { skip: PRESKOCIT }, () => {
     assert.ok(html.indexOf(`status=${encodeURIComponent('Přijata')}"`) < html.indexOf(`status=${encodeURIComponent('Vyřízena')}"`), 'chipy jdou v pořadí stavů');
   });
 
+  test('převod: Čeká na platbu žlutě, po zaplacení zálohovky Zaplaceno zeleně, dobírka zůstává Přijata', async () => {
+    const [ceka, zaplacena, nedoplatek, karta, dobirka] = ['c', 'z', 'n', 'k', 'd'].map((x) => `SOP-${r}-${x}`);
+    const vsechny = [ceka, zaplacena, nedoplatek, karta, dobirka];
+    const [e] = await sql`INSERT INTO shops (slug, name, url, active, email_from_name, email_from_address)
+      VALUES (${`sop-${r}`}, 'Platby', 'https://example.invalid', TRUE, 'P', 'noreply@example.invalid') RETURNING *`;
+    try {
+      const prevod = 'Bankovní převod';
+      await sql`INSERT INTO shop_orders ${sql([[ceka, prevod, 'Přijata'], [zaplacena, prevod, 'Přijata'], [nedoplatek, prevod, 'Přijata'],
+        [karta, 'Platba kartou', 'Zaplaceno'], [dobirka, 'Dobírka', 'Přijata']]
+        .map(([id, payment_method, status], i) => ({ ...radek(200 + i, id, e.id), warehouse_sent_at: null, payment_method, status })))}`;
+      await zapamatuj(vsechny);
+      for (const [id, stav] of [[ceka, 'Nezaplacena'], [zaplacena, 'Zaplacena'], [nedoplatek, 'Zaplacena']]) {
+        await sql`INSERT INTO accounting_invoices (id, type, number, total_amount, currency, issue_date, status, shop_id, order_id)
+          VALUES (${`F-${id}`}, 'proforma', ${`F-${id}`}, 1234.5, 'CZK', '2026-01-15', ${stav}, ${e.id}, ${id})`;
+      }
+      await sql`INSERT INTO poptavky (id, cislo, shop_id) VALUES (${`P-${r}`}, ${`P-${r}`}, ${e.id})`;
+      await sql`INSERT INTO nabidky (id, cislo, stav, poptavka_id, shop_order_id) VALUES (${`N-${r}`}, ${`N-${r}`}, 'schvalena', ${`P-${r}`}, ${nedoplatek})`;
+
+      const adresa = `${SEZNAM}?eshop=${e.slug}`;
+      const html = await nacti(adresa);
+      const odznak = (id) => {
+        const tr = html.split('<tr data-href="').find((x) => x.startsWith(token(id)));
+        return /<td class="mobil"><span class="badge (badge-\S+)">([^<]*)</.exec(tr).slice(1).join(' ');
+      };
+      assert.equal(odznak(ceka), 'badge-varovani Čeká na platbu');
+      assert.equal(odznak(zaplacena), 'badge-ok Zaplaceno');
+      assert.equal(odznak(nedoplatek), 'badge-varovani Čeká na platbu', 'nabídka s nedoplatkem');
+      assert.equal(odznak(karta), 'badge-ok Zaplaceno');
+      assert.equal(odznak(dobirka), 'badge-info Přijata');
+
+      // Štítky s počty i filtr používají týž stav.
+      for (const [stav, cekane] of [['Čeká na platbu', [ceka, nedoplatek]], ['Zaplaceno', [zaplacena, karta]], ['Přijata', [dobirka]],
+        ['K vyřízení', [ceka, zaplacena, nedoplatek, dobirka]]]) {
+        const filtr = await nacti(`${adresa}&status=${encodeURIComponent(stav)}`);
+        assert.deepEqual(naStrance(filtr, vsechny).sort(), [...cekane].sort(), stav);
+        assert.ok(filtr.includes(`<option value="${stav}" selected>`), stav);
+        if (stav !== 'K vyřízení') assert.match(html, new RegExp(`<strong>${cekane.length}</strong> ${stav}`));
+      }
+      const [{ status }] = await sql`SELECT status FROM shop_orders WHERE id = ${zaplacena}`;
+      assert.equal(status, 'Přijata', 'uložený stav se nemění');
+    } finally {
+      await sql`DELETE FROM nabidky WHERE id = ${`N-${r}`}`;
+      await sql`DELETE FROM poptavky WHERE id = ${`P-${r}`}`;
+      await sql`DELETE FROM accounting_invoices WHERE shop_id = ${e.id}`;
+      await sql`DELETE FROM shop_orders WHERE shop_id = ${e.id}`;
+      await sql`DELETE FROM shops WHERE id = ${e.id}`;
+    }
+  });
+
   test('vzhled: logo e-shopu první, číslo bez #, Celkem vpravo a česky, stav přes tón, řádek jako skutečný odkaz', async () => {
     const html = await nacti(adresaEshopu());
     assert.match(html, /<th class="sloupec-logo"><span class="sr-only">E-shop<\/span><\/th>\s*<th>Číslo<\/th>/);

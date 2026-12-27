@@ -242,7 +242,7 @@
   <input type="text" name="produkt" value="<%= locals.produkt || '' %>" placeholder="Produkt, SKU…" class="form-control filtr-uzsi" aria-label="Produkt: název, SKU nebo kód dodavatele položky" title="Objednávky s položkou, jejíž název, SKU nebo kód dodavatele obsahuje tento text">
   <select name="status" class="form-select" aria-label="Stav">
     <option value="">Všechny stavy</option>
-    <% ORDER_STATUSES.forEach(s => { %>
+    <% stavyFiltru.forEach(s => { %>
       <option value="<%= s %>" <%= statusFilter === s ? 'selected' : '' %>><%= s %></option>
     <% }); %>
   </select>
@@ -293,7 +293,7 @@
           <td class="sekundarni hide-mobile"><%= o.email %></td>
           <td class="num mobil"><%= Number(o.total_price).toLocaleString('cs-CZ',{minimumFractionDigits:2}) %> Kč</td>
           <td class="sekundarni"><%= o.payment_method %></td>
-          <td class="mobil"><span class="badge badge-<%= tonStavu(o.status) %>"><%= o.status %></span></td>
+          <td class="mobil"><span class="badge badge-<%= tonStavu(o.stav_prehledu) %>"><%= o.stav_prehledu %></span></td>
           <td><%- skladIkona(o) %><% if (uDodavatele[o.id]) { %> <span class="badge badge-neutral" data-u-dodavatele title="U dodavatele: vydaná objednávka <%= uDodavatele[o.id] %>"><%= uDodavatele[o.id] %></span><% } %></td>
           <td class="mono sekundarni"><%= ceskeDatum(prazskeDatum(o.created_at)) %></td>
         </tr>
