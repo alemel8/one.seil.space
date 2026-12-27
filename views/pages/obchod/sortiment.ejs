@@ -2,6 +2,8 @@
   Obchod → Katalog pro e-shop se sortimentem v One SEIL (src/routes/obchod-sortiment.js,
   src/sortiment-sprava.js): přepínač e-shopů (i těch s katalogem One SEIL), záložky
   tabulek, hledání, filtr zobrazení a vazby, stránkování a hromadné zobrazení a skrytí.
+  Produkty, varianty a multipacky mají nákup, prodej, marži a cenu na trhu
+  (src/sortiment-ceny.js); ceny po obchodech ukáže okénko z public/js/obchod.js.
   U tabulky s obrázkem je před názvem náhled, při najetí myší se zvětší
   (public/js/obchod.js). Odkaz na detail nese veřejné ID záznamu.
   Správce vidí kartu Napojení webu (API pro web, klíč, interní sklad, posledních
@@ -139,6 +141,8 @@
 
 <% if (napojeni) { %><%- include('../../includes/styl-dokladu') %><% } %>
 
+<% if (konkurenti) { %><%- include('../../includes/sortiment-konkurenti', { shop, konkurenti, casPraha, cesta: CESTA, max: MAX_KONKURENTU }) %><% } %>
+
 <% if (d) { %>
 <%- include('../../includes/zalozky', {
   nazev: 'Tabulky sortimentu',
@@ -189,12 +193,18 @@
         <% d.sloupce.forEach(function (p) { %>
         <th class="<%= ['cislo', 'cena', 'vypocet'].includes(p.typ) ? 'num ' : '' %>hide-mobile"><%= p.nazev %></th>
         <% }) %>
+        <% if (d.cenove) { %>
+        <th class="num hide-mobile">Nákup bez DPH</th>
+        <th class="num hide-mobile">Prodej s DPH</th>
+        <th class="num hide-mobile" title="(prodej bez DPH − nákup) / prodej bez DPH">Marže</th>
+        <% if (d.cenove.trh) { %><th class="num hide-mobile" title="Nejnižší až nejvyšší cena s DPH u konkurentů">Cena na trhu</th><% } %>
+        <% } %>
         <% if (d.hromadne) { %><th class="mobil">Na webu</th><% } %>
       </tr>
     </thead>
     <tbody>
       <% if (!d.zaznamy.length) { %>
-      <tr><td colspan="<%= d.sloupce.length + (d.hromadne ? 3 : 1) %>">
+      <tr><td colspan="<%= d.sloupce.length + (d.hromadne ? 3 : 1) + (d.cenove ? (d.cenove.trh ? 4 : 3) : 0) %>">
         <div class="prazdno">
           <% if (d.q || d.zobrazeno || d.vazba) { %>
           <strong>Filtru neodpovídá žádný záznam</strong>
@@ -232,6 +242,29 @@
         <td class="<%= ['cislo', 'cena', 'vypocet'].includes(p.typ) ? 'num mono ' : p.klic === 'sku' || p.klic === 'slug' ? 'mono ' : '' %>sekundarni hide-mobile"><%= text || '–' %></td>
         <% } %>
         <% }) %>
+        <% if (d.cenove) { const c = d.ceny.get(z.id); %>
+        <td class="num mono sekundarni hide-mobile" data-nakup><%= textRozsahu(c.nakup) %></td>
+        <td class="num mono hide-mobile" data-prodej><%= textRozsahu(c.prodej) %></td>
+        <td class="num mono hide-mobile<%= c.marze && c.marze.od < 0 ? ' marze-zaporna' : '' %>" data-marze title="<%= c.marzeKc ? textRozsahu(c.marzeKc) + ' na kus bez DPH' : 'Chybí nákupní nebo prodejní cena' %>"><%= textRozsahu(c.marze, '%') %></td>
+        <% if (d.cenove.trh) { %>
+        <td class="num mono hide-mobile" data-trh>
+          <% if (c.trh) { %>
+          <button type="button" class="trh-cena" data-trh-cena aria-expanded="false"><%= textRozsahu(c.trh) %></button>
+          <template>
+            <ul class="trh-obchody">
+              <% c.trh.obchody.forEach(function (o) { %>
+              <li>
+                <a href="<%= o.url %>" target="_blank" rel="noopener noreferrer" title="<%= o.nazev %>"><%= o.domena %></a>
+                <span class="mono"><%= textRozsahu({ od: o.cena, do: o.do }) %></span>
+                <span class="sekundarni"><%= o.skladem === false ? 'není skladem · ' : '' %><%= new Date(o.precteno_at).toLocaleDateString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric' }) %></span>
+              </li>
+              <% }) %>
+            </ul>
+          </template>
+          <% } else { %><span class="sekundarni">–</span><% } %>
+        </td>
+        <% } %>
+        <% } %>
         <% if (d.hromadne) { %>
         <td class="mobil"><% if (z.pole.zobrazeno === true) { %><span class="badge badge-ok">Zobrazeno</span><% } else { %><span class="badge badge-neutral">Skryto</span><% } %></td>
         <% } %>

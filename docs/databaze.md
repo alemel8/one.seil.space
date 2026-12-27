@@ -857,6 +857,17 @@ sortimentu; smazání e-shopu vezme sortiment i historii.
   `text` (≤ 500), `detail` JSONB (u importu počty a nejčastěji měněná pole),
   `created_by` → users (SET NULL).
 
+Ceny konkurence (migrace 105, `src/konkurence.js`):
+
+- **`konkurence_eshopy`**: `shop_id` → sortiment_eshopu (CASCADE), `domena`
+  (UNIQUE s e-shopem), `mapa_at` čtení mapy webu, `zkuseno_at` a `chyba`
+  posledního běhu.
+- **`konkurence_stranky`**: stránky, které můžou být naše zboží: `url`,
+  `poradi` čtení, `nazev`, `znacka`, `ean`, `cena` (s DPH), `skladem`,
+  `zkuseno_at` poslední pokus, `precteno_at` poslední přečtená cena.
+- **`konkurence_vazby`** (PK `(stranka_id, zaznam_id)`): záznam sortimentu,
+  který stránka prodává, a `zpusob` `ean` / `kod` / `nazev`.
+
 ---
 
 ## Marketing

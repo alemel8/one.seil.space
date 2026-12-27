@@ -3591,6 +3591,31 @@ Testy: `test/migrace-075.test.js`, `test/sortiment-api.test.js`,
 `test/sortiment-sprava.test.js`, `test/sortiment-p4b.test.js`,
 `test/sortiment-p5.test.js`, `test/sortiment-top.test.js`.
 
+## Ceny a konkurence v Katalogu (`src/sortiment-ceny.js`, `src/konkurence.js`)
+
+Seznam produktů, variant (Dílna) a multipacků (Toneráček) ukazuje nákup bez
+DPH, prodej s DPH, marži a cenu na trhu (multipacky bez ceny na trhu).
+
+- Nákup: Dílna `nakupCenaDph` / 1,21 (feed Vlna-Hep po partnerské slevě),
+  Toneráček `costPrice` (TOP), multipack součet náplní (chybí-li jedna, nic).
+  Produkt Dílny ukazuje rozsah zobrazených variant.
+- Marže = (prodej bez DPH − nákup) / prodej bez DPH; v Kč po najetí myší.
+- Cena na trhu: nejnižší až nejvyšší cena u konkurentů, po najetí myší,
+  zaměření nebo klepnutí domény s cenou, odkazem a dnem přečtení. Z obchodu se
+  bere nejlevnější stránka zboží, cena starší 14 dní se neukazuje.
+- Konkurenty (nejvýš 5) mění správce v kartě nad seznamem
+  (`POST /obchod/katalog/sortiment/konkurence`). Výchozí založila migrace 105.
+- Čtení: mapa webu jednou týdně, jen adresy, které můžou být naše zboží;
+  spárované stránky denně, ostatní po 14 dnech, nejvýš 1 000 stránek na
+  obchod a den. Platí robots.txt i Crawl-delay (jinak 3 s), po 403, 429
+  nebo pěti chybách za sebou 6 hodin pauza. `KONKURENCE=0` vypne.
+- Párování (`src/konkurence-parovani.js`): Dílna EAN a k tomu řada nebo
+  odstín v názvu, jinak značka, řada a číslo odstínu; Toneráček kód originální
+  náplně, jen kompatibilní jednotlivé náplně, u kódu s víc barvami i barva.
+  Co není jisté, cenu na trhu nemá.
+
+Testy: `test/konkurence.test.js`, `test/migrace-105.test.js`.
+
 ## Archiv Airtable (`scripts/archiv-airtable.js`)
 
 Před vypnutím Airtable (konec roku 2026) se základny archivují. Skript

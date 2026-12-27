@@ -28,6 +28,8 @@ import { skladSortimentu } from '../sortiment-sklad.js';
 import { adresaFeedu, spustImportVlnaHep } from '../sortiment-vlnahep-denne.js';
 import { nastaveniTop } from '../sortiment-top.js';
 import { spustImportTop } from '../sortiment-top-denne.js';
+import { cenoveSloupce, cenySeznamu, textRozsahu } from '../sortiment-ceny.js';
+import { MAX_KONKURENTU, konkurentiEshopu, odeberKonkurenta, pridejKonkurenta } from '../konkurence.js';
 import {
   MAX_VOLEB_VAZBY, MAX_ZASKRTNUTI_VAZBY, eshopySortimentu, hromadneZobrazeni, klicTitulku,
   maObrazky, maZobrazeni, moznostiVazby, napojeniWebu, navrhyZaznamu, obrazkyZaznamu, poctyTabulek, procNeupravit,
@@ -48,6 +50,10 @@ const CHYBY = Object.freeze({
   __proto__: null,
   eshop: 'E-shop nemá sortiment v One SEIL.',
   nenalezeno: 'Záznam v sortimentu není.',
+  'konkurent-domena': 'Zadejte doménu cizího e-shopu, například klubkovlny.cz.',
+  'konkurent-uz-je': 'Tenhle konkurent už v seznamu je.',
+  'konkurent-strop': `Konkurentů může být nejvýš ${MAX_KONKURENTU}. Nejdřív některého odeberte.`,
+  'konkurent-neni': 'Konkurent v seznamu není.',
   soubeh: 'Záznam mezitím změnil někdo jiný nebo import. Úpravu jsme neuložili: zkontrolujte hodnoty a zopakujte ji.',
   vyber: 'Vyberte aspoň jeden záznam (nejvýš 500).',
   tabulka: 'Tahle tabulka nemá pole Zobrazeno na webu.',
@@ -106,6 +112,8 @@ function hlaskaUlozeni(query) {
     + (prepocteno ? ` Přepočteno navázaných záznamů: ${prepocteno}.` : '');
   if (kod === 'ulozeno') return `Uloženo.${dovetek}`;
   if (kod === 'zalozeno') return `Založeno.${dovetek}`;
+  if (kod === 'konkurent-pridan') return 'Konkurent je přidaný. Ceny se začnou číst do deseti minut, celý obchod projde za jeden až tři dny.';
+  if (kod === 'konkurent-odebran') return 'Konkurent je odebraný i s cenami.';
   if (kod === 'beze-zmen') return 'Beze změny, nic se neuložilo.';
   if (kod === 'import-top-spusten') return 'Import TOP běží na pozadí (databáze TOP odpovídá do půl minuty). Výsledek bude v historii importů na kartě Napojení webu, obnovte stránku.';
   if (kod === 'import-spusten') return 'Import Vlna-Hep běží na pozadí (feed se stahuje až 2 minuty). Výsledek bude v historii importů na kartě Napojení webu, obnovte stránku.';
@@ -216,11 +224,13 @@ export default async function obchodSortimentRoutes(fastify) {
         zachovat: ['q', 'zobrazeno', 'vazba'], pevne: { eshop: shop.slug, t: tabulka.klic },
       });
       const zaznamy = await sDosazenymSkladem(sql, shop, schema, tabulka, await dotaz.zaznamy(strany.offset, strany.naStranku));
-      const sloupce = sloupceTabulky(schema, tabulka);
+      const cenove = cenoveSloupce(schema, tabulka);
+      const ceny = await cenySeznamu(sql, shop.id, schema, tabulka, zaznamy);
+      const sloupce = sloupceTabulky(schema, tabulka).filter((p) => p.klic !== cenove?.pole);
       const odkazy = sloupce.filter((p) => p.typ === 'odkaz').flatMap((p) => zaznamy.flatMap((z) => z.pole[p.klic] ?? []));
       const tituly = await titulkyZaznamu(sql, shop.id, schema, odkazy);
       data = {
-        schema, tabulka, q, zobrazeno, vazba, strany, pocty, sloupce, tituly,
+        schema, tabulka, q, zobrazeno, vazba, strany, pocty, sloupce, tituly, cenove, ceny,
         obrazky: maObrazky(tabulka),
         novy: `${CESTA}/novy?eshop=${encodeURIComponent(shop.slug)}&t=${encodeURIComponent(tabulka.klic)}`,
         vazbaPopis: vazba ? `${poleVazby.nazev}: ${vazbaNazev.get(vazba.id)?.titulek ?? vazba.id}` : null,
@@ -239,9 +249,11 @@ export default async function obchodSortimentRoutes(fastify) {
       }
       : null;
 
+    const konkurenti = shop && request.user.is_admin ? await konkurentiEshopu(sql, shop.id) : null;
+
     return reply.view('pages/obchod/sortiment.ejs', {
       pageTitle: 'Katalog', currentPath: KATALOG, user: request.user,
-      shop, prepinac, data, textHodnoty, napojeni,
+      shop, prepinac, data, textHodnoty, textRozsahu, napojeni, konkurenti, MAX_KONKURENTU,
       ulozeno: hlaskaUlozeni(request.query),
       error: CHYBY[parametr(request.query.error)] || null,
       extraCss: OBCHOD_CSS, extraJs: OBCHOD_JS,
@@ -269,6 +281,23 @@ export default async function obchodSortimentRoutes(fastify) {
     const vysledek = await sql.begin((tx) => hromadneZobrazeni(tx, shop.id, parametr(b.t), ids, akce === 'zobrazit', { kdo: request.user.id }));
     if (vysledek.chyba) return reply.redirect(sDotazem({ error: vysledek.chyba }));
     return reply.redirect(sDotazem({ saved: akce === 'zobrazit' ? 'zobrazeno' : 'skryto', n: vysledek.zmeneno, prepocteno: vysledek.prepocteno }));
+  });
+
+  // ── Konkurenti pro cenu na trhu (jen správce) ────────────────
+  fastify.post('/obchod/katalog/sortiment/konkurence', async (request, reply) => {
+    if (!request.user.is_admin) return reply.code(403).send('Konkurenty mění jen správce.');
+    const b = request.body ?? {};
+    const slug = parametr(b.eshop).toLowerCase();
+    const shop = (await eshopy(request.user)).find((e) => e.slug === slug);
+    if (!shop) return reply.code(404).send('E-shop nemá sortiment v One SEIL');
+    const zpet = (dotaz) => reply.redirect(`${CESTA}?${new URLSearchParams({ eshop: shop.slug, ...dotaz })}`);
+    const akce = parametr(b.akce);
+    if (!['pridat', 'odebrat'].includes(akce)) return zpet({ error: 'akce' });
+    const vysledek = akce === 'pridat'
+      ? await sql.begin((tx) => pridejKonkurenta(tx, shop, parametr(b.domena), { kdo: request.user.id }))
+      : await odeberKonkurenta(sql, shop.id, parametr(b.konkurent));
+    if (vysledek.chyba) return zpet({ error: vysledek.chyba });
+    return zpet({ saved: akce === 'pridat' ? 'konkurent-pridan' : 'konkurent-odebran' });
   });
 
   // ── Ruční import Vlna-Hep (jen správce, jen Dílna) ───────────

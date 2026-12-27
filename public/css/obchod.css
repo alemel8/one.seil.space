@@ -160,3 +160,12 @@ dialog.zvetseni img { display: block; max-width: min(94vw, 1600px); max-height: 
 .pop-telo.obchod-pole-mrizka { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px 28px; align-items: start; }
 .obchod-pole-mrizka > p,
 .obchod-pole-mrizka > .form-group:has(.pole-hodnota-blok, textarea, .sortiment-vyber, .sortiment-volby) { grid-column: 1 / -1; }
+
+/* Cenové sloupce sortimentu: cena na trhu s okénkem po obchodech (obchod.js) */
+.sortiment-tabulka .num { white-space: nowrap; }
+.marze-zaporna { color: var(--danger); }
+.trh-cena { font: inherit; color: inherit; background: none; border: 0; border-bottom: 1px dotted var(--text-muted); padding: 0; cursor: pointer; }
+.trh-okno { position: fixed; z-index: 1000; max-width: calc(100vw - 16px); background: var(--bg-card); color: var(--text-primary); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-lg); padding: 10px 14px; font-size: 13px; text-align: left; }
+.trh-obchody { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: auto auto auto; gap: 6px 16px; }
+.trh-obchody li { display: contents; }
+.trh-obchody .mono { text-align: right; }
