@@ -3440,11 +3440,25 @@ import Vlna-Hep níž).
 `src/sortiment-sprava.js`, stránky `/obchod/katalog/sortiment`, právo
 `obchod.katalog`, data jen e-shopů v rozsahu člověka): seznam záznamů
 po tabulkách schématu (záložky s počty, hledání v názvu a textových polích
-nebo podle ID `rec…` či veřejného ID, filtr Na webu / Skryté, filtr podle
+nebo podle ID `rec…` či veřejného ID, filtry, filtr podle
 vazby z detailu, stránkování; tabulka s obrázky má před názvem náhled, který
 se najetím myší zvětší) a detail záznamu s úpravami přímo na stránce (tužka →
 pole → Uložit). Stránka Katalog posílá na sortiment e-shopy, které katalog
 v One SEIL nemají, a sortimentnímu e-shopu katalog založit nedovolí.
+
+- Seznam (od 28. 12. 2026) bez volby v adrese ukazuje jen záznamy zobrazené
+  na webu (`zobrazeno=ano`; `ne` skryté, `vse` všechno), s filtrem vazby
+  z detailu všechny. Když hledání odpovídají i skryté, napíše kolik. Filtry
+  `f_<pole>` (Toneráček výrobce, typ, barva; Dílna značka, kategorie, u variant
+  produkt; `filtryTabulky`), `sklad` (sklad dodavatele ano/ne), `ceny`
+  (dražší nebo levnější než celý trh, bez ceny na trhu, marže pod 20 %, chybí
+  nákup) a `razeni` (`nazev`, `nakup`, `prodej`, `marze`, `trh`, s mínusem
+  sestupně, kliknutím na hlavičku) jsou v `src/sortiment-ceny.js`. Filtr
+  a řazení podle cen počítají ceny celého výběru mimo databázi. Hlavička
+  tabulky drží pod horní lištou, obal tabulky proto není posuvný a v užším
+  okně vedlejší sloupce zmizí. Karty Napojení webu a Konkurenti jsou pod
+  tabulkou. Cena konkurenta pod 20 % naší prodejní ceny kusu (`PODIL_MIMO`)
+  se do rozsahu ceny na trhu nepočítá, okénko ji ukáže jako „mimo rozsah“.
 
 - Detail má adresu `/obchod/katalog/sortiment/<public_id>` (veřejné ID
   z migrace 081 určuje i e-shop, `?eshop=` netřeba). Stará adresa

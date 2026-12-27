@@ -108,19 +108,20 @@ export async function odeberKonkurenta(tx, shopId, publicId) {
 
 /**
  * Ceny konkurence k záznamům: Map id → [{ domena, url, nazev, cena, skladem,
- * precteno_at }], z každého obchodu nejlevnější stránka záznamu.
+ * precteno_at }] od nejlevnější, všechny spárované stránky. Která cena se
+ * počítá do rozsahu, rozhoduje src/sortiment-ceny.js.
  */
 export async function cenyKonkurence(sql, shopId, ids) {
   const podle = new Map();
   if (!ids.length) return podle;
   const radky = await sql`
-    SELECT DISTINCT ON (v.zaznam_id, k.id) v.zaznam_id, k.domena, s.url, s.nazev, s.cena::float8 AS cena, s.skladem, s.precteno_at
+    SELECT v.zaznam_id, k.domena, s.url, s.nazev, s.cena::float8 AS cena, s.skladem, s.precteno_at
       FROM konkurence_vazby v
       JOIN konkurence_stranky s ON s.id = v.stranka_id
       JOIN konkurence_eshopy k ON k.id = s.konkurent_id
      WHERE v.shop_id = ${shopId} AND v.zaznam_id = ANY(${ids}) AND s.cena IS NOT NULL
        AND s.precteno_at > now() - make_interval(days => ${PLATNOST_DNI})
-     ORDER BY v.zaznam_id, k.id, s.cena, s.id`;
+     ORDER BY v.zaznam_id, s.cena, s.id`;
   for (const { zaznam_id: id, ...c } of radky) podle.set(id, [...(podle.get(id) ?? []), c]);
   return podle;
 }

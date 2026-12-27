@@ -16,7 +16,7 @@ import { vlozSortiment } from './pomocnici/sortiment.js';
 import { ctiMapu, ctiProdukt, ctiRobots, ocistiDomenu } from '../src/konkurence-stranka.js';
 import { barvaNazvu, jeKompatibilni, kodyNaplne, rejstrikSortimentu } from '../src/konkurence-parovani.js';
 import { cenyKonkurence, ctiKonkurenta, stahni } from '../src/konkurence.js';
-import { marzeKusu, rozsah, textRozsahu } from '../src/sortiment-ceny.js';
+import { cenyKusu, marzeKusu, razeniCen, rozsah, seradCeny, souhrn, splnujeFiltrCen, textRozsahu } from '../src/sortiment-ceny.js';
 
 const rid = (znak, n) => `rec${znak}${String(n).padStart(13, '0')}`;
 
@@ -165,6 +165,31 @@ test('marže a texty', () => {
   assert.equal(textRozsahu(null), '–');
 });
 
+test('cena pod 20 % naší se do rozsahu nepočítá, ale zůstane vidět', () => {
+  const s = (domena, cena) => ({ domena, cena });
+  assert.deepEqual(cenyKusu([s('a.cz', 12), s('a.cz', 80), s('b.cz', 20)], 100).map((c) => [c.domena, c.cena, c.mimo]),
+    [['a.cz', 12, true], ['a.cz', 80, false], ['b.cz', 20, false]]);
+  assert.equal(cenyKusu([s('a.cz', 1)], null)[0].mimo, false, 'bez naší ceny není s čím srovnat');
+  const c = souhrn([{ nakup: 50, prodej: 100, stranky: [s('a.cz', 12), s('b.cz', 70), s('c.cz', 90)] }]);
+  assert.deepEqual(c.trh.rozsah, { od: 70, do: 90 });
+  assert.deepEqual(c.trh.obchody.map((o) => o.domena), ['b.cz', 'c.cz', 'a.cz'], 'mimo rozsah až na konci');
+  assert.equal(splnujeFiltrCen('drazsi', c), true);
+  const jen = souhrn([{ nakup: 50, prodej: 100, stranky: [s('a.cz', 4)] }]);
+  assert.equal(jen.trh.rozsah, null);
+  assert.equal(splnujeFiltrCen('bez-trhu', jen), true);
+  assert.equal(splnujeFiltrCen('drazsi', jen), false);
+});
+
+test('řazení podle cen: null vždy na konci, neznámý sloupec se neřadí', () => {
+  const radky = [30, null, 10].map((n) => ({ titulek: `x${n}`, ceny: { nakup: n === null ? null : { od: n, do: n } } }));
+  const poradi = (t) => seradCeny(radky, razeniCen({ trh: false }, t)).map((x) => x.titulek);
+  assert.deepEqual(poradi('nakup'), ['x10', 'x30', 'xnull']);
+  assert.deepEqual(poradi('-nakup'), ['x30', 'x10', 'xnull']);
+  assert.equal(razeniCen({ trh: false }, 'trh'), null);
+  assert.equal(razeniCen({ trh: true }, 'constructor'), null);
+  assert.equal(razeniCen(null, 'nakup'), null);
+});
+
 describe('proti serveru', { skip: PRESKOCIT }, () => {
   let sql;
   const r = crypto.randomBytes(4).toString('hex');
@@ -210,18 +235,35 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     await sql.end();
   });
   const strana = async (shop, t) => (await ctx.admin.req.get(`/obchod/katalog/sortiment?eshop=${shop.slug}&t=${t}`)).text();
+  const vse = (shop, t, dalsi = '') => strana(shop, `${t}&zobrazeno=vse${dalsi}`);
   const bunky = (html, jmeno) => [...html.matchAll(new RegExp(`<td[^>]*data-${jmeno}[^>]*>\\s*([^<]*)`, 'g'))].map((m) => m[1].trim().replace('\u00a0', ' '));
 
   test('nákup, prodej a marže: rozsah zobrazených variant, TOP, multipack bez jednoho nákupu', async () => {
     const d = await strana(ctx.d, 'produkty');
     assert.deepEqual([bunky(d, 'nakup'), bunky(d, 'prodej'), bunky(d, 'marze')], [['25 Kč'], ['60,50–72,60 Kč'], ['50–58 %']]);
-    const t = await strana(ctx.t, 'produkty');
+    const t = await vse(ctx.t, 'produkty');
     assert.deepEqual(bunky(t, 'nakup').sort(), ['100 Kč', '–'].sort());
     assert.ok(bunky(t, 'marze').includes('33 %'));
-    const m = await strana(ctx.t, 'multipacky');
+    const m = await vse(ctx.t, 'multipacky');
     assert.deepEqual(bunky(m, 'nakup').sort(), ['100 Kč', '–'].sort());
     assert.doesNotMatch(m, /Cena na trhu<\/th>/);
     assert.doesNotMatch(await strana(ctx.d, 'znacky'), /Marže<\/th>/);
+  });
+
+  test('výchozí jen zobrazené na webu, filtry a řazení', async () => {
+    const skus = (html) => [...html.matchAll(/sortiment-sku mono">([^<]*)/g)].map((m) => m[1].replace(r, ''));
+    assert.deepEqual(skus(await strana(ctx.d, 'varianty')), ['A', 'B']);
+    assert.deepEqual(skus(await strana(ctx.d, 'varianty&zobrazeno=ne')), ['C']);
+    assert.deepEqual(skus(await vse(ctx.d, 'varianty')), ['A', 'B', 'C']);
+    assert.deepEqual(skus(await strana(ctx.d, `varianty&vazba=produkt:${rid('P', 1)}`)), ['A', 'B', 'C'], 'odkaz z detailu i skryté');
+    assert.deepEqual(skus(await vse(ctx.d, 'varianty', '&razeni=-prodej')), ['C', 'B', 'A']);
+    assert.deepEqual(skus(await vse(ctx.d, 'varianty', '&ceny=bez-nakupu')), ['C']);
+    assert.match(await strana(ctx.d, 'varianty&q=999'), /data-skryte-shody/);
+    assert.match(await strana(ctx.t, 'produkty'), /Zobrazit i skryté/);
+    assert.deepEqual(skus(await vse(ctx.t, 'produkty', '&ceny=nizka-marze')), []);
+    for (const x of ['&razeni=nesmysl', '&ceny=x', '&sklad=x', '&f_znacka=x', '&zobrazeno=x', '&sklad=ne&razeni=trh&ceny=bez-trhu']) {
+      assert.equal(skus(await strana(ctx.d, `varianty${x}`)).length, 2, x);
+    }
   });
 
   test('konkurenti: přidat jen správce, strop, vlastní doména, odebrat', async () => {

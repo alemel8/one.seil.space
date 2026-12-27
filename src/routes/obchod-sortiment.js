@@ -28,10 +28,10 @@ import { skladSortimentu } from '../sortiment-sklad.js';
 import { adresaFeedu, spustImportVlnaHep } from '../sortiment-vlnahep-denne.js';
 import { nastaveniTop } from '../sortiment-top.js';
 import { spustImportTop } from '../sortiment-top-denne.js';
-import { cenoveSloupce, cenySeznamu, textRozsahu } from '../sortiment-ceny.js';
+import { PODIL_MIMO, cenoveSloupce, cenySeznamu, filtryCen, razeniCen, seradCeny, splnujeFiltrCen, textRozsahu } from '../sortiment-ceny.js';
 import { MAX_KONKURENTU, konkurentiEshopu, odeberKonkurenta, pridejKonkurenta } from '../konkurence.js';
 import {
-  MAX_VOLEB_VAZBY, MAX_ZASKRTNUTI_VAZBY, eshopySortimentu, hromadneZobrazeni, klicTitulku,
+  MAX_VOLEB_VAZBY, MAX_ZASKRTNUTI_VAZBY, eshopySortimentu, filtryTabulky, hromadneZobrazeni, klicTitulku,
   maObrazky, maZobrazeni, moznostiVazby, napojeniWebu, navrhyZaznamu, obrazkyZaznamu, poctyTabulek, procNeupravit,
   protejsekVazby, seznamZaznamu, sloupceTabulky, textHodnoty, titulekZaznamu, titulkyZaznamu, ulozZaznam, zalozZaznam, zpetneVazby,
 } from '../sortiment-sprava.js';
@@ -207,30 +207,61 @@ export default async function obchodSortimentRoutes(fastify) {
       const schema = schemaWebu(shop.schema_webu);
       const tabulka = tabulkaSchematu(schema, parametr(request.query.t)) ?? vychoziTabulka(schema);
       const q = parametr(request.query.q).slice(0, 100);
-      const zobrazeno = maZobrazeni(tabulka) && ['ano', 'ne'].includes(parametr(request.query.zobrazeno)) ? parametr(request.query.zobrazeno) : '';
       // Filtr vazby „pole:rec…“ (odkaz z detailu: všechny varianty produktu).
       const [vazbaPole, vazbaId] = parametr(request.query.vazba).split(':');
       const poleVazby = tabulka.pole.find((p) => p.klic === vazbaPole && p.typ === 'odkaz');
       const vazba = poleVazby && VZOR_ID.test(vazbaId ?? '') ? { pole: poleVazby.klic, id: vazbaId } : null;
 
-      const dotaz = seznamZaznamu(sql, shop.id, tabulka, { q, zobrazeno, vazba });
-      const [celkem, pocty, vazbaNazev] = await Promise.all([
-        dotaz.pocet(),
+      // Bez volby v adrese jen to, co je na webu; odkaz z detailu (všechny
+      // varianty produktu) ukáže i skryté.
+      const vychoziZobrazeno = !maZobrazeni(tabulka) ? '' : vazba ? 'vse' : 'ano';
+      const zobrazeno = vychoziZobrazeno && ['ano', 'ne', 'vse'].includes(parametr(request.query.zobrazeno))
+        ? parametr(request.query.zobrazeno) : vychoziZobrazeno;
+
+      const filtry = await filtryTabulky(sql, shop.id, schema, tabulka);
+      filtry.pole = filtry.pole.filter((f) => f.pole.klic !== vazba?.pole);
+      const hodnoty = {};
+      for (const f of filtry.pole) {
+        const h = parametr(request.query[`f_${f.pole.klic}`]);
+        if (f.volby.some(([v]) => v === h)) hodnoty[f.pole.klic] = h;
+      }
+      const sklad = filtry.sklad && ['ano', 'ne'].includes(parametr(request.query.sklad)) ? parametr(request.query.sklad) : '';
+      const cenove = cenoveSloupce(schema, tabulka);
+      filtry.ceny = filtryCen(cenove);
+      const filtrCen = filtry.ceny.some(([k]) => k === parametr(request.query.ceny)) ? parametr(request.query.ceny) : '';
+      const razeni = razeniCen(cenove, parametr(request.query.razeni));
+
+      const vyber = { q, vazba, hodnoty, sklad: sklad ? { pole: filtry.sklad[0], je: sklad === 'ano' } : null };
+      const dotaz = seznamZaznamu(sql, shop.id, tabulka, { ...vyber, zobrazeno });
+      // Ceny se počítají mimo databázi: filtr a řazení podle nich potřebují celý výběr.
+      let vsechny = null;
+      if (filtrCen || razeni) {
+        vsechny = await dotaz.vsechny();
+        const cenyVsech = filtrCen || razeni.klic !== 'nazev' ? await cenySeznamu(sql, shop.id, schema, tabulka, vsechny) : new Map();
+        vsechny = vsechny.map((z) => ({ zaznam: z, titulek: titulekZaznamu(tabulka, z), ceny: cenyVsech.get(z.id) }));
+        if (filtrCen) vsechny = vsechny.filter((z) => splnujeFiltrCen(filtrCen, z.ceny));
+        if (razeni) vsechny = seradCeny(vsechny, razeni);
+      }
+      const [celkem, skrytych, pocty, vazbaNazev] = await Promise.all([
+        vsechny ? vsechny.length : dotaz.pocet(),
+        // Hledaný kus může být skrytý: seznam na to upozorní.
+        q && zobrazeno === 'ano' && !filtrCen ? seznamZaznamu(sql, shop.id, tabulka, { ...vyber, zobrazeno: 'ne' }).pocet() : 0,
         poctyTabulek(sql, shop.id),
         vazba ? titulkyZaznamu(sql, shop.id, schema, [vazba.id]) : null,
       ]);
       const strany = strankovani({
         cesta: CESTA, query: request.query, celkem, naStranku: NA_STRANKU,
-        zachovat: ['q', 'zobrazeno', 'vazba'], pevne: { eshop: shop.slug, t: tabulka.klic },
+        zachovat: ['q', 'zobrazeno', 'vazba', ...filtry.pole.map((f) => `f_${f.pole.klic}`), 'sklad', 'ceny', 'razeni'], pevne: { eshop: shop.slug, t: tabulka.klic },
       });
-      const zaznamy = await sDosazenymSkladem(sql, shop, schema, tabulka, await dotaz.zaznamy(strany.offset, strany.naStranku));
-      const cenove = cenoveSloupce(schema, tabulka);
+      const zaznamy = await sDosazenymSkladem(sql, shop, schema, tabulka, vsechny
+        ? vsechny.slice(strany.offset, strany.offset + strany.naStranku).map((z) => z.zaznam)
+        : await dotaz.zaznamy(strany.offset, strany.naStranku));
       const ceny = await cenySeznamu(sql, shop.id, schema, tabulka, zaznamy);
-      const sloupce = sloupceTabulky(schema, tabulka).filter((p) => p.klic !== cenove?.pole);
+      const sloupce = sloupceTabulky(schema, tabulka).filter((p) => p.klic !== cenove?.pole && p.klic !== 'sku');
       const odkazy = sloupce.filter((p) => p.typ === 'odkaz').flatMap((p) => zaznamy.flatMap((z) => z.pole[p.klic] ?? []));
       const tituly = await titulkyZaznamu(sql, shop.id, schema, odkazy);
       data = {
-        schema, tabulka, q, zobrazeno, vazba, strany, pocty, sloupce, tituly, cenove, ceny,
+        schema, tabulka, q, zobrazeno, vychoziZobrazeno, vazba, filtry, hodnoty, sklad, filtrCen, razeni, skrytych, strany, pocty, sloupce, tituly, cenove, ceny,
         obrazky: maObrazky(tabulka),
         novy: `${CESTA}/novy?eshop=${encodeURIComponent(shop.slug)}&t=${encodeURIComponent(tabulka.klic)}`,
         vazbaPopis: vazba ? `${poleVazby.nazev}: ${vazbaNazev.get(vazba.id)?.titulek ?? vazba.id}` : null,
@@ -253,7 +284,7 @@ export default async function obchodSortimentRoutes(fastify) {
 
     return reply.view('pages/obchod/sortiment.ejs', {
       pageTitle: 'Katalog', currentPath: KATALOG, user: request.user,
-      shop, prepinac, data, textHodnoty, textRozsahu, napojeni, konkurenti, MAX_KONKURENTU,
+      shop, prepinac, data, textHodnoty, textRozsahu, PODIL_MIMO, napojeni, konkurenti, MAX_KONKURENTU,
       ulozeno: hlaskaUlozeni(request.query),
       error: CHYBY[parametr(request.query.error)] || null,
       extraCss: OBCHOD_CSS, extraJs: OBCHOD_JS,

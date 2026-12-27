@@ -278,7 +278,7 @@ describe('interní sklad a denní import proti databázi a serveru', { skip: PRE
     });
 
     test('seznam a detail ukazují spočítaný sklad; Skladem nejde upravit', async () => {
-      const seznam = await (await ctx.k.req.get(`/obchod/katalog/sortiment?eshop=${ctx.slug}&t=varianty`)).text();
+      const seznam = await (await ctx.k.req.get(`/obchod/katalog/sortiment?eshop=${ctx.slug}&t=varianty&zobrazeno=vse`)).text();
       assert.match(seznam, new RegExp(`VH-${R}3`));
       // Stará adresa (rec… a ?eshop=) přesměruje na veřejnou, dotaz zůstane.
       const stara = await ctx.k.req.get(`/obchod/katalog/sortiment/${rid('V', 3)}?eshop=${ctx.slug}&upravit=1`);
