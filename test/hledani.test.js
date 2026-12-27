@@ -75,8 +75,9 @@ test('skupiny se ptají jen tam, kam uživatel smí', async () => {
 
   const spravce = falesnySql();
   await hledej(spravce.sql, { is_admin: true, access: {} }, 'ab');
-  // Dotaz skupiny má LIMIT; vnořená podmínka (rozsah poptávek) se nepočítá.
-  assert.equal(spravce.zachyceno.filter((s) => s.includes('LIMIT')).length, SKUPINY.length, 'správce se ptá všech skupin');
+  // Dotaz skupiny má LIMIT; vnořené části (rozsah poptávek, poslední
+  // zálohovka objednávky) se nepočítají.
+  assert.equal(spravce.zachyceno.filter((s) => /^\s*SELECT\b[^]*LIMIT/.test(s)).length, SKUPINY.length, 'správce se ptá všech skupin');
 });
 
 test('Všechny v seznamu: samé zálohové faktury vedou na Zálohové faktury, jinak na Vydané', () => {
@@ -204,6 +205,24 @@ describe('hledání proti serveru', { skip: !process.env.DATABASE_URL && 'bez DA
     if (uklid.sids.length)  await sql`DELETE FROM session WHERE sid = ANY(${uklid.sids})`;
     if (uklid.users.length) await sql`DELETE FROM users WHERE id = ANY(${uklid.users})`;
     await sql.end();
+  });
+
+  test('objednávka převodem: stav a barva jako v přehledu', async () => {
+    const zalohova = `hz-${ctx.objednavka}`;
+    const [{ payment_method: puvodni }] = await sql`SELECT payment_method FROM shop_orders WHERE id = ${ctx.objednavka}`;
+    const odznak = async () => {
+      const html = await (await get(`/hledat?q=${encodeURIComponent(T)}`)).text();
+      return /badge (badge-\S+)">(Čeká na platbu|Zaplaceno)</.exec(html)?.slice(1).join(' ');
+    };
+    try {
+      await sql`UPDATE shop_orders SET payment_method = 'Bankovní převod' WHERE id = ${ctx.objednavka}`;
+      assert.equal(await odznak(), 'badge-varovani Čeká na platbu');
+      await sql`INSERT INTO accounting_invoices (id, type, number, status, total_amount, order_id) VALUES (${zalohova}, 'proforma', ${zalohova}, 'Zaplacena', 100, ${ctx.objednavka})`;
+      assert.equal(await odznak(), 'badge-ok Zaplaceno');
+    } finally {
+      await sql`DELETE FROM accounting_invoices WHERE id = ${zalohova}`;
+      await sql`UPDATE shop_orders SET payment_method = ${puvodni} WHERE id = ${ctx.objednavka}`;
+    }
   });
 
   test('správce najde firmu, kontakt i objednávku a odkaz do seznamu', async () => {

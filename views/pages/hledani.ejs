@@ -55,7 +55,7 @@
       <span class="hledani-titulek"><%= p.titulek %></span>
       <% if (p.popis) { %><span class="hledani-popis"><%= p.popis %></span><% } %>
     </span>
-    <% if (p.stitek) { %><span class="badge badge-reselling"><%= p.stitek %></span><% } %>
+    <% if (p.stitek) { %><span class="badge badge-<%= p.ton || 'reselling' %>"><%= p.stitek %></span><% } %>
   </a>
   <% }) %>
 </div>

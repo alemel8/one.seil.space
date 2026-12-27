@@ -19,6 +19,9 @@ import { popisStavu, rozsahPoptavek } from './poptavky.js';
 import { firmaVRozsahu, kontaktVRozsahu, projektVRozsahu, vRozsahu } from './rozsah-eshopu.js';
 import { popisStavuNabidky, rozsahNabidek, zobrazenyStav } from './nabidky.js';
 import { DRUHY_NAKUPU, hledaniNakupu, popisStavuNakupu } from './nakupni-doklady.js';
+import { posledniZalohova } from './expedice.js';
+import { stavPrehleduSql } from './stav-prehledu.js';
+import { tonStavu } from './stavy.js';
 
 export const MIN_DELKA = 2;
 export const MAX_DELKA = 100;
@@ -171,9 +174,10 @@ export const SKUPINY = [
       return `/ucetnictvi/objednavky?${p.join('&')}`;
     },
     dotaz: (sql, vzor, limit, user) => sql`
-      SELECT o.id, o.order_number, o.status, o.first_name, o.last_name, o.company, o.email,
+      SELECT o.id, o.order_number, ${stavPrehleduSql(sql)} AS status, o.first_name, o.last_name, o.company, o.email,
              o.total_price, o.created_at, s.name AS eshop, s.slug AS eshop_slug
         FROM shop_orders o JOIN shops s ON s.id = o.shop_id
+        ${posledniZalohova(sql)}
        WHERE (o.order_number ILIKE ${vzor} OR o.first_name ILIKE ${vzor} OR o.last_name ILIKE ${vzor}
           OR o.email ILIKE ${vzor} OR o.phone ILIKE ${vzor} OR o.invoice_number ILIKE ${vzor} OR o.company ILIKE ${vzor})
          AND ${vRozsahu(sql, user, sql`o.shop_id`)}
@@ -181,7 +185,7 @@ export const SKUPINY = [
     polozka: (r) => ({
       titulek: spoj(`#${r.order_number}`, r.company || jmeno(r) || r.email),
       popis: spoj(r.eshop, datum(r.created_at), castka(r.total_price)),
-      url: `/ucetnictvi/objednavky/${r.id}`, stitek: r.status || '',
+      url: `/ucetnictvi/objednavky/${r.id}`, stitek: r.status || '', ton: tonStavu(r.status),
     }),
   },
   {
