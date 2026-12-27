@@ -19,6 +19,7 @@ import { getDb } from '../db.js';
 import { parametr, strankovani } from '../strankovani.js';
 import { zalozka } from '../zalozky.js';
 import * as S from '../sklad.js';
+import * as R from '../inventura-rozpracovana.js';
 import { POMOCNE_SKU } from '../katalog.js';
 import { odesliUpozorneni } from '../obchod-upozorneni.js';
 import { konfiguraceNakupu, polozkyNakupu, popisStavuNakupu, smiNakup } from '../nakupni-doklady.js';
@@ -41,9 +42,10 @@ export const POPISY_POHYBU = Object.freeze({ prijem: 'Příjem', vydej: 'Výdej'
 export const POPISY_REZERVACE = Object.freeze({ aktivni: 'Drží kus', chybi: 'Chybí kus', vydana: 'Odesláno', uvolnena: 'Uvolněno' });
 
 const RADKU_PRIJMU = 8;
-/** Karet na stránku přehledu a nejvíc karet v jednom formuláři inventury. */
+/** Karet na stránku přehledu a inventury. */
 const KARET_NA_STRANKU = 100;
-const KARET_INVENTURY = 300;
+/** Filtr inventury podle toho, co je napočítané. */
+const STAVY_INVENTURY = Object.freeze({ zbyva: 'Zbývá napočítat', napocitane: 'Napočítané', rozdil: 'S rozdílem', zmenene: 'Ke kontrole' });
 /** Nejvíc řádků seznamu „kód;počet“ pro inventuru. */
 const MAX_SEZNAM = 500;
 const POMOCNE = Object.freeze([...POMOCNE_SKU]);
@@ -69,7 +71,8 @@ const CHYBY = Object.freeze({
   'karta-vice': 'Tenhle kód dodavatele má víc karet. Napište kód karty.',
   seznam: 'Seznam pro inventuru: na každý řádek kód karty (nebo kód dodavatele), středník a počet kusů, nejvýš 500 řádků.',
   duvod: 'Napište důvod opravy.',
-  'inventura-zmena': 'Mezitím se na některé kartě změnil stav (prodej, příjem nebo výdej). Zkontrolujte nový náhled a zaúčtujte znovu.',
+  'inventura-zmena': 'Od napočítání se u některých karet změnil stav (prodej, příjem nebo výdej), nic se nezaúčtovalo. Zkontrolujte je, potvrďte „Počet platí“ nebo opravte počet a zaúčtujte znovu.',
+  'inventura-moc': 'V jedné inventuře smí být nejvýš 2000 karet.',
   duplicita: 'Každá karta smí být v inventuře jednou.',
   znacka: 'Formulář inventury je neúplný. Načtěte ho znovu.',
   'vratka-vic': 'Nejde vrátit víc kusů, než objednávka odeslala a ještě nevrátila.',
@@ -724,28 +727,31 @@ export default async function obchodSkladRoutes(fastify) {
   });
 
   // ── Inventura ────────────────────────────────────────────────
-  // Karty formuláře: buď podle filtru (aktivní nebo s pohybem, nejvýš
-  // KARET_INVENTURY), nebo přesně `vybrane` v daném pořadí (seznam
-  // „kód;počet“, znovu vykreslený formulář po chybě).
-  const formularInventury = async (reply, request, {
-    hodnoty = {}, filtr = { q: '', eshop: null, zasoba: false }, vybrane = null, upozorneni = [], error = null,
-  } = {}) => {
-    let karty;
-    let celkem;
-    if (vybrane) {
-      karty = vybrane.length ? await sql`
-        SELECT p.id, p.kod, p.nazev, p.kod_dodavatele FROM sklad_polozky p
-         WHERE p.id = ANY(${vybrane}::int[])
-         ORDER BY array_position(${vybrane}::int[], p.id)` : [];
-      celkem = karty.length;
-    } else {
-      const podminka = sql`(p.aktivni OR EXISTS (SELECT 1 FROM sklad_pohyby h WHERE h.sklad_polozka_id = p.id)) AND ${podminkaKaret(filtr)}`;
-      [karty, [{ celkem }]] = await Promise.all([
-        sql`SELECT p.id, p.kod, p.nazev, p.kod_dodavatele FROM sklad_polozky p WHERE ${podminka}
-             ORDER BY p.nazev, p.id LIMIT ${KARET_INVENTURY}`,
-        sql`SELECT count(*)::int AS celkem FROM sklad_polozky p WHERE ${podminka}`,
-      ]);
-    }
+  // Napočítané kusy se ukládají hned po kartách do rozpracované inventury
+  // (src/inventura-rozpracovana.js), takže filtr ani stránkování nic
+  // nezahodí. Zásobu změní až zaúčtování všeho uloženého.
+  const formularInventury = async (reply, request, { query = request.query, hodnoty = {}, upozorneni = [], ulozeno = null, error = null } = {}) => {
+    const filtr = { ...filtrKaret(query), stav: Object.hasOwn(STAVY_INVENTURY, parametr(query.stav)) ? parametr(query.stav) : '' };
+    const ulozene = await R.nactiRozpracovanou(sql);
+    const idsKde = (podminka) => [...ulozene].filter(([, x]) => podminka(x)).map(([id]) => id);
+    const vse = idsKde(() => true);
+    const podleStavu = {
+      '': sql``,
+      zbyva: sql`AND NOT (p.id = ANY(${vse}::int[]))`,
+      napocitane: sql`AND p.id = ANY(${vse}::int[])`,
+      rozdil: sql`AND p.id = ANY(${idsKde((x) => x.rozdil !== 0)}::int[])`,
+      zmenene: sql`AND p.id = ANY(${idsKde((x) => x.zmeneno)}::int[])`,
+    }[filtr.stav];
+    const vyber = sql`(p.aktivni OR EXISTS (SELECT 1 FROM sklad_pohyby h WHERE h.sklad_polozka_id = p.id)
+                       OR p.id = ANY(${vse}::int[])) AND ${podminkaKaret(filtr)}`;
+    const [{ celkem, ve_vyberu: veVyberu, hotovo }] = await sql`
+      SELECT count(*) FILTER (WHERE TRUE ${podleStavu})::int AS celkem, count(*)::int AS ve_vyberu,
+             count(*) FILTER (WHERE p.id = ANY(${vse}::int[]))::int AS hotovo
+        FROM sklad_polozky p WHERE ${vyber}`;
+    const strany = strankovani({ cesta: `${CESTA}/inventura`, query, celkem, naStranku: KARET_NA_STRANKU, zachovat: ['q', 'eshop', 'zasoba', 'stav'] });
+    const karty = await sql`
+      SELECT p.id, p.kod, p.nazev, p.kod_dodavatele FROM sklad_polozky p WHERE ${vyber} ${podleStavu}
+       ORDER BY p.nazev, p.id LIMIT ${strany.naStranku} OFFSET ${strany.offset}`;
     const ids = karty.map((k) => k.id);
     const [stav, znacky, otevrene] = await Promise.all([
       S.stavKaret(sql, ids),
@@ -756,27 +762,46 @@ export default async function obchodSkladRoutes(fastify) {
          WHERE r.sklad_polozka_id = ANY(${ids}::int[]) AND r.stav IN ('aktivni','chybi')
          ORDER BY r.id` : [],
     ]);
-    return vykresli(reply, request, 'sklad-formular', {
-      pageTitle: 'Inventura', druh: 'inventura', eshopy: await eshopy(), eshop: filtr.eshop, filtr,
-      vybrane: Boolean(vybrane), celkem, maxKaret: KARET_INVENTURY, upozorneni,
-      karty: karty.map((k) => ({ ...k, ...stav.get(k.id), znacka: znacky.get(k.id), otevrene: otevrene.filter((r) => r.sklad_polozka_id === k.id) })),
-      hodnoty, klic: hodnoty.klic || novyKlic(), error,
+    return vykresli(reply, request, 'sklad-inventura', {
+      pageTitle: 'Inventura', extraCss: `${OBCHOD_CSS}<script src="/static/js/inventura.js" defer></script>`,
+      eshopy: await eshopy(), filtr, STAVY_INVENTURY, strany, upozorneni, hodnoty, ulozeno, error, klic: novyKlic(),
+      ulozenych: vse.length, zmenenych: idsKde((x) => x.zmeneno).length, veVyberu, hotovo,
+      karty: karty.map((k) => ({
+        ...k, ...stav.get(k.id), znacka: znacky.get(k.id), ulozene: ulozene.get(k.id) ?? null,
+        otevrene: otevrene.filter((r) => r.sklad_polozka_id === k.id),
+      })),
     });
   };
 
-  fastify.get('/obchod/sklad/inventura', async (request, reply) => {
-    const { q, eshop, zasoba } = filtrKaret(request.query);
-    return formularInventury(reply, request, { filtr: { q, eshop, zasoba } });
+  fastify.get('/obchod/sklad/inventura', async (request, reply) => formularInventury(reply, request, {
+    ulozeno: parametr(request.query.saved) === 'zahozeno' ? 'Rozpracovaná inventura zahozena, stav skladu se nezměnil.' : null,
+  }));
+
+  // Průběžné uložení jedné karty (public/js/inventura.js). Prázdný počet uložení zruší.
+  fastify.post('/obchod/sklad/inventura/karta', async (request, reply) => {
+    const b = request.body ?? {};
+    const kartaId = celeCislo(String(b.karta ?? ''));
+    const napocitano = pocetZFormulare(String(b.napocitano ?? ''));
+    if (!kartaId || Number.isNaN(napocitano)) return reply.code(400).send({ chyba: kartaId ? 'Počet musí být celé číslo od 0.' : CHYBY.znacka });
+    try {
+      return await R.ulozKartu(sql, {
+        kartaId, napocitano, znacka: parametr(b.znacka), uzivatelId: request.user.id,
+        odeslane: [].concat(b.odeslane ?? []).map(String).filter((x) => /^\d{1,18}$/.test(x)).slice(0, MAX_SEZNAM),
+      });
+    } catch (err) {
+      if (err instanceof S.ChybaSkladu) return reply.code(400).send({ chyba: err.kod === 'karta' ? 'Karta už neexistuje.' : (CHYBY[err.kod] ?? CHYBY.znacka) });
+      throw err;
+    }
   });
 
-  // Seznam „kód;počet“ (tabulka, export z jiného systému) předvyplní
-  // formulář inventury: zaúčtuje se až po kontrole tlačítkem dole.
+  // Seznam „kód;počet“ (tabulka, export z jiného systému) se uloží do
+  // rozpracované inventury: zaúčtuje se až po kontrole.
   fastify.post('/obchod/sklad/inventura/seznam', async (request, reply) => {
     const text = String(request.body?.seznam ?? '').replace(/\0/g, '');
     const hodnoty = { seznam: text.slice(0, 50_000) };
     const radky = text.split(/\r?\n/).map((r) => r.trim()).filter(Boolean);
     if (!radky.length || radky.length > MAX_SEZNAM) {
-      return formularInventury(reply, request, { hodnoty, vybrane: [], error: CHYBY.seznam });
+      return formularInventury(reply, request, { query: {}, hodnoty, error: CHYBY.seznam });
     }
     const pocty = new Map();
     const upozorneni = [];
@@ -795,42 +820,45 @@ export default async function obchodSkladRoutes(fastify) {
       }
       if (!karta) continue;
       if (pocty.has(karta.id)) upozorneni.push(`${karta.kod}: v seznamu víckrát, počty se sečetly.`);
-      pocty.set(karta.id, (pocty.get(karta.id) ?? 0) + Number(m[2]));
+      pocty.set(karta.id, { kod: karta.kod, pocet: (pocty.get(karta.id)?.pocet ?? 0) + Number(m[2]) });
     }
-    for (const [id, n] of pocty) hodnoty[`napocitano_${id}`] = String(n);
-    return formularInventury(reply, request, { hodnoty, vybrane: [...pocty.keys()], upozorneni });
+    const [drive, znacky] = await Promise.all([R.nactiRozpracovanou(sql), S.znackyKaret(sql, [...pocty.keys()])]);
+    let nacteno = 0;
+    for (const [id, { kod, pocet }] of pocty) {
+      if (pocet > S.MAX_KUSU) { upozorneni.push(`${kod}: počet ${pocet} je příliš vysoký.`); continue; }
+      const puvodni = drive.get(id);
+      if (puvodni && puvodni.napocitano !== pocet) upozorneni.push(`${kod}: dřív uložený počet ${puvodni.napocitano} se přepsal na ${pocet}.`);
+      await R.ulozKartu(sql, { kartaId: id, napocitano: pocet, znacka: znacky.get(id), odeslane: puvodni?.odeslane ?? [], uzivatelId: request.user.id });
+      nacteno += 1;
+    }
+    return formularInventury(reply, request, {
+      query: nacteno ? { stav: 'napocitane' } : {}, hodnoty: nacteno ? {} : hodnoty, upozorneni,
+      ulozeno: nacteno ? `Ze seznamu uloženo karet: ${nacteno}. Zkontrolujte počty a inventuru zaúčtujte.` : null,
+    });
   });
 
+  fastify.post('/obchod/sklad/inventura/zahodit', async (request, reply) => {
+    const karet = await R.zahodRozpracovanou(sql);
+    request.log.info({ karet, userId: request.user.id }, 'sklad: rozpracovaná inventura zahozena');
+    return reply.redirect(`${CESTA}/inventura?saved=zahozeno`);
+  });
+
+  // Zaúčtuje všechno uložené, bez ohledu na filtr.
   fastify.post('/obchod/sklad/inventura', async (request, reply) => {
     const b = request.body ?? {};
     const klic = /^[0-9a-f-]{36}$/.test(parametr(b.klic)) ? parametr(b.klic) : null;
-    const ids = [].concat(b.karty ?? []).map(celeCislo).filter(Boolean).slice(0, MAX_SEZNAM);
-    // Po chybě stejné karty jako ve formuláři (hodnoty patří k nim).
-    const chyba = (kod, sKlicem = true) => formularInventury(reply, request, {
-      hodnoty: { ...b, klic: sKlicem ? klic : null }, vybrane: [...new Set(ids)], error: CHYBY[kod] ?? CHYBY.prazdna,
-    });
-    const radky = [];
-    for (const id of ids) {
-      const napocitano = pocetZFormulare(b[`napocitano_${id}`]);
-      if (napocitano === null) continue;
-      if (Number.isNaN(napocitano)) return chyba('pocet');
-      radky.push({
-        kartaId: id, napocitano, znacka: parametr(b[`znacka_${id}`]),
-        odeslane: [].concat(b[`odeslane_${id}`] ?? []).map(String).filter((x) => /^\d{1,18}$/.test(x)),
-      });
-    }
-    if (!radky.length) return chyba('prazdna');
+    const poznamka = String(b.poznamka ?? '').trim().slice(0, 2000);
     try {
-      const d = await S.transakceSkladu(sql, (tx) => S.inventura(tx, {
-        radky, klic, uzivatelId: request.user.id, poznamka: String(b.poznamka ?? '').trim().slice(0, 2000),
-      }));
+      const d = await S.transakceSkladu(sql, (tx) => R.zauctuj(tx, { klic, uzivatelId: request.user.id, poznamka }));
       poZapisu(request);
-      request.log.info({ doklad: d.cislo, karet: radky.length, userId: request.user.id }, 'sklad: inventura');
+      request.log.info({ doklad: d.cislo, karet: d.karet, userId: request.user.id }, 'sklad: inventura');
       return reply.redirect(`${CESTA}?saved=${d.opakovani ? 'opakovani' : 'inventura'}&doklad=${encodeURIComponent(d.cislo)}`);
     } catch (err) {
-      // Po změně stavu nový náhled se značkami a s novým klíčem (starý formulář už neplatí).
-      if (err instanceof S.ChybaSkladu) return chyba(err.kod, err.kod !== 'inventura-zmena');
-      throw err;
+      if (!(err instanceof S.ChybaSkladu)) throw err;
+      return formularInventury(reply, request, {
+        query: err.kod === 'inventura-zmena' ? { stav: 'zmenene' } : {}, hodnoty: { poznamka },
+        error: err.kod === 'prazdna' ? 'Zatím není uložený žádný napočítaný kus.' : (CHYBY[err.kod] ?? CHYBY.prazdna),
+      });
     }
   });
 

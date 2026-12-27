@@ -1,6 +1,6 @@
 <%#
   Obchod → Sklad: formuláře dokladů (src/routes/obchod-sklad.js) podle
-  `druh`: prijem | inventura | oprava | vratka | karta | z-prodeje. Po chybě se vykreslí znovu
+  `druh`: prijem | oprava | vratka | karta | z-prodeje. Po chybě se vykreslí znovu
   s vyplněnými hodnotami (`hodnoty`). Skrytý `klic` zaručí, že druhé
   odeslání téhož formuláře doklad nezdvojí.
 %>
@@ -8,7 +8,7 @@
   const CESTA = '/obchod/sklad';
   const h = (k) => (hodnoty && hodnoty[k] !== undefined && hodnoty[k] !== null) ? String(Array.isArray(hodnoty[k]) ? hodnoty[k][0] : hodnoty[k]) : '';
   const vybrano = (k, v) => h(k) === String(v) ? ' selected' : '';
-  const NADPIS = { prijem: 'Příjem zboží', inventura: 'Inventura', oprava: 'Oprava stavu', vratka: 'Vratka', karta: 'Nová skladová karta', 'z-prodeje': 'Karty z prodaného zboží' };
+  const NADPIS = { prijem: 'Příjem zboží', oprava: 'Oprava stavu', vratka: 'Vratka', karta: 'Nová skladová karta', 'z-prodeje': 'Karty z prodaného zboží' };
   const faktura = locals.faktura || null;
   const kc = (n, mena) => Number(n).toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ' + (mena && mena !== 'CZK' ? mena : 'Kč');
   const datum = x => x ? new Date(x).toLocaleDateString('cs-CZ', { timeZone: 'Europe/Prague' }) : '–';
@@ -18,7 +18,6 @@
       : 'Naskladnění od dodavatele. Cena za kus je bez DPH; vedlejší náklady (doprava, clo) se rozpočítají podle hodnoty řádků.',
     karta: 'Karta je to, co fyzicky počítáte. SKU z e-shopu ji spojí s objednávkami: faktura objednávky pak kusy odepíše výdejkou.',
     'z-prodeje': 'Zboží, které se v e-shopu prodalo a ještě nemá skladovou kartu. Zaškrtnuté dostane kartu (kód ze SKU, název z poslední objednávky, kód dodavatele) a vazbu SKU.',
-    inventura: 'Vyplňte napočítané kusy jen u karet, které jste počítali. Prázdné pole kartu nechá být. Zaškrtněte balíky, které už fyzicky odešly: odepíšou se dřív, než se spočítá rozdíl.',
     oprava: 'Ruční pohyb mimo příjem a inventuru, s důvodem: rozbitý kus, vzorek, nalezený kus, překlep v příjmu.',
     vratka: 'Kusy, které se vrátily od zákazníka (storno po odeslání, odstoupení). Zboží se vrátí na sklad a případně ho dostane čekající objednávka.',
   };
@@ -104,74 +103,6 @@
     <label class="form-label" for="poznamka">Poznámka</label>
     <textarea id="poznamka" name="poznamka" rows="2" maxlength="2000" class="form-control"><%= h('poznamka') %></textarea>
     <div><button type="submit" class="btn btn-primary">Zaúčtovat příjem</button></div>
-  </div>
-</form>
-
-<% } else if (druh === 'inventura') { %>
-<form method="get" action="<%= CESTA %>/inventura" class="obchod-filtr obchod-filtr-karet" data-filtr data-filtr-inventury role="search">
-  <label class="form-label" for="q-inventury">Hledat kartu</label>
-  <input type="search" id="q-inventury" name="q" value="<%= filtr.q %>" maxlength="200" class="form-control" placeholder="kód, kód dodavatele, název nebo SKU">
-  <label class="form-label" for="eshop-filtr">Karty e-shopu</label>
-  <select id="eshop-filtr" name="eshop" class="form-control">
-    <option value="">Všechny karty</option>
-    <% eshopy.forEach(function (e) { %><option value="<%= e.id %>"<%= eshop === e.id ? ' selected' : '' %>><%= e.name %></option><% }) %>
-  </select>
-  <label class="obchod-zaskrtnuti"><input type="checkbox" name="zasoba" value="1"<%= filtr.zasoba ? ' checked' : '' %>> Jen se zásobou nebo rezervací</label>
-  <div><noscript><button type="submit" class="btn btn-outline btn-sm">Zobrazit</button></noscript></div>
-</form>
-<details class="card obchod-karta" data-seznam-inventury<%= vybrane && !karty.length ? ' open' : '' %>>
-  <summary class="card-body"><strong>Načíst počty ze seznamu</strong> <span class="sekundarni">(tabulka, export, převod z Airtable)</span></summary>
-  <form method="post" action="<%= CESTA %>/inventura/seznam" class="card-body obchod-formular">
-    <label class="form-label" for="seznam">Na každý řádek kód karty (nebo kód dodavatele), středník a napočítané kusy, např. <span class="mono">VH-LOFOTY7817;4</span>. Nejvýš 500 řádků.</label>
-    <textarea id="seznam" name="seznam" rows="6" class="form-control mono"><%= h('seznam') %></textarea>
-    <p class="sekundarni" style="font-size:13px;">Seznam jen předvyplní formulář. Zaúčtuje se až tlačítkem „Zaúčtovat inventuru“ po kontrole.</p>
-    <div><button type="submit" class="btn btn-outline btn-sm">Předvyplnit inventuru</button></div>
-  </form>
-</details>
-<% if (upozorneni.length) { %>
-<div class="hlaska hlaska-varovani" role="status" data-upozorneni-seznamu>
-  <strong>Některé řádky seznamu se nepoužily:</strong>
-  <ul class="obchod-seznam"><% upozorneni.slice(0, 50).forEach(function (u) { %><li><%= u %></li><% }) %></ul>
-  <% if (upozorneni.length > 50) { %><div>a dalších <%= upozorneni.length - 50 %>.</div><% } %>
-</div>
-<% } %>
-<% if (vybrane) { %>
-<p class="sekundarni" data-inventura-vybrane>Formulář obsahuje <%= karty.length %> karet ze seznamu. <a href="<%= CESTA %>/inventura">Zpět na všechny karty</a></p>
-<% } else if (celkem > karty.length) { %>
-<p class="sekundarni" data-inventura-omezeno>Zobrazeno prvních <%= karty.length %> z <%= celkem %> karet. Zužte výběr hledáním nebo e-shopem, nebo načtěte počty ze seznamu.</p>
-<% } %>
-<form method="post" action="<%= CESTA %>/inventura" class="card obchod-karta" data-formular="inventura">
-  <input type="hidden" name="klic" value="<%= klic %>">
-  <div class="card-body obchod-formular">
-    <table class="data-table" style="min-width:0;">
-      <thead><tr><th>Karta</th><th class="num">Na skladě</th><th class="num">Napočítáno</th><th>Už fyzicky odešlo</th></tr></thead>
-      <tbody>
-        <% if (!karty.length) { %><tr><td colspan="4"><div class="prazdno"><strong>Žádné karty k inventuře</strong></div></td></tr><% } %>
-        <% karty.forEach(function (k) {
-          const odeslane = [].concat((hodnoty && hodnoty['odeslane_' + k.id]) || []).map(String);
-        %>
-        <tr data-karta="<%= k.id %>">
-          <td>
-            <input type="hidden" name="karty" value="<%= k.id %>">
-            <input type="hidden" name="znacka_<%= k.id %>" value="<%= k.znacka %>">
-            <%= k.nazev %> <span class="sekundarni mono">(<%= k.kod %><%= k.kod_dodavatele && k.kod_dodavatele !== k.kod ? ' · ' + k.kod_dodavatele : '' %>)</span>
-          </td>
-          <td class="num"><%= k.naSklade %></td>
-          <td class="num"><input type="text" inputmode="numeric" name="napocitano_<%= k.id %>" value="<%= h('napocitano_' + k.id) %>" class="form-control obchod-cislo" aria-label="Napočítáno: <%= k.nazev %>"></td>
-          <td>
-            <% if (!k.otevrene.length) { %><span class="sekundarni">–</span><% } %>
-            <% k.otevrene.forEach(function (r) { %>
-            <label class="obchod-zaskrtnuti"><input type="checkbox" name="odeslane_<%= k.id %>" value="<%= r.id %>"<%= odeslane.includes(String(r.id)) ? ' checked' : '' %>> <%= cislo(r) %> · <%= r.mnozstvi %> ks<%= r.stav === 'chybi' ? ' (nekrytá)' : '' %></label>
-            <% }) %>
-          </td>
-        </tr>
-        <% }) %>
-      </tbody>
-    </table>
-    <label class="form-label" for="poznamka">Poznámka</label>
-    <textarea id="poznamka" name="poznamka" rows="2" maxlength="2000" class="form-control"><%= h('poznamka') %></textarea>
-    <p class="sekundarni" style="font-size:13px;">Když napočítáte méně, než drží rezervace, o kus přijde nejdřív nezaplacená objednávka a sklad pošle upozornění.</p>
-    <div><button type="submit" class="btn btn-primary">Zaúčtovat inventuru</button></div>
   </div>
 </form>
 

@@ -66,7 +66,7 @@
 .obchod-dorovnani-neutral { color: var(--text-muted); }
 .obchod-potvrzeni { max-width: 200px; }
 
-/* Sklad: hledání karet (přehled, inventura) */
+/* Sklad: hledání karet (přehled) */
 .obchod-filtr-karet { display: grid; grid-template-columns: auto minmax(0, 340px); gap: 6px 12px; align-items: center; max-width: 600px; margin-top: 16px; }
 .obchod-filtr-karet .form-label { margin: 0; }
 .obchod-filtr-karet > .obchod-zaskrtnuti, .obchod-filtr-karet > div { grid-column: 1 / -1; }
@@ -74,6 +74,55 @@
 [data-seznam-inventury] > summary { cursor: pointer; }
 @media (max-width: 768px) {
   .obchod-filtr-karet { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Inventura (views/pages/obchod/sklad-inventura.ejs): lišta s filtrem a hlavička
+   tabulky drží pod horní lištou aplikace. Výšku lišty měří public/js/inventura.js. */
+.inventura-lista {
+  position: sticky; top: var(--topbar-height); z-index: 20;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
+  margin-top: 16px; padding: 10px 16px;
+  background: var(--bg-card); border: 1px solid var(--border);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+.inventura-filtr { display: flex; flex: 1 1 520px; flex-wrap: wrap; align-items: center; gap: 8px; }
+.inventura-filtr > input[type="search"] { flex: 1 1 150px; width: auto; min-width: 0; }
+.inventura-filtr > select, .inventura-filtr > .vyber { flex: 0 1 150px; width: auto; min-width: 0; }
+.inventura-stav { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-left: auto; font-size: 13px; }
+/* Pod širší nabídkou by se zaškrtávátko lámalo na druhý řádek a lišta by zabrala víc místa. */
+.inventura-filtr > .obchod-zaskrtnuti { white-space: nowrap; }
+.inventura-ukladani:empty { display: none; }
+.inventura-ukladani { color: var(--text-secondary); }
+.inventura-ukladani[data-druh="chyba"], .inventura-radek-stav[data-druh="chyba"] { color: var(--danger); font-weight: 600; }
+.inventura-karty { border-top: 0; border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
+.data-table.inventura-tabulka { min-width: 0; }
+.inventura-tabulka thead th {
+  position: sticky; top: calc(var(--topbar-height) + var(--inventura-lista, 58px)); z-index: 10;
+  background: var(--gray-50); box-shadow: inset 0 -1px 0 var(--border);
+}
+[data-theme="dark"] .inventura-tabulka thead th { background: var(--sidebar-hover); }
+.inventura-kod { white-space: normal; overflow-wrap: anywhere; }
+.inventura-tabulka .obchod-cislo {
+  display: inline-block; text-align: right;
+  scroll-margin: calc(var(--topbar-height) + var(--inventura-lista, 58px) + 60px) 0 90px;
+}
+.inventura-radek-stav { display: inline-block; margin-right: 8px; font-family: var(--font-sans, inherit); font-size: 11.5px; color: var(--text-secondary); white-space: normal; }
+.inventura-tabulka tr[data-zmeneno] > td:first-child { box-shadow: inset 3px 0 0 var(--warning, #f9a825); }
+.inventura-zmena { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; font-size: 12.5px; }
+.inventura-zmena[hidden] { display: none; }
+.inventura-zahodit { margin-top: 20px; }
+@media (max-width: 768px) {
+  .inventura-lista { gap: 6px; padding: 8px 10px; }
+  .inventura-filtr { flex: 1 1 100%; gap: 6px; }
+  .inventura-filtr > input[type="search"] { flex: 1 1 50%; }
+  .inventura-filtr > .obchod-zaskrtnuti { order: 1; }
+  .inventura-filtr > input[type="search"] { order: 0; }
+  .inventura-filtr > select, .inventura-filtr > .vyber { order: 2; }
+  .inventura-radek-stav { display: block; margin: 0 0 2px; }
+  .inventura-filtr > select, .inventura-filtr > .vyber { flex: 1 1 40%; }
+  .inventura-stav { width: 100%; margin-left: 0; }
+  .inventura-stav > .btn { margin-left: auto; }
+  .data-table.inventura-tabulka th, .data-table.inventura-tabulka td { padding-left: 10px; padding-right: 10px; }
 }
 
 /* Slevové kódy (views/pages/obchod/slevove-kody.ejs) */

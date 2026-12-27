@@ -40,7 +40,9 @@ export const rezervuje = (rezim) => REZIMY_S_REZERVACI.includes(rezim);
 
 const UZAVRENE = [STAV_VYRIZENA, STAV_STORNOVANA];
 const KRYTI = ['nekryta-rezervace', 'zaplaceno-bez-zbozi'];
-const MAX_KUSU = 100_000;
+export const MAX_KUSU = 100_000;
+/** Nejvíc karet v jedné inventuře (Dílna jich má kolem 900). */
+export const MAX_KARET_INVENTURY = 2000;
 
 /** Chyba pro volajícího (route, API): `kod` jde do odpovědi nebo hlášky. */
 export class ChybaSkladu extends Error {
@@ -872,7 +874,7 @@ export async function prijem(tx, { radky, vedlejsiNaklady = 0, dodavatel = '', n
  * `radky`: [{ kartaId, napocitano, znacka, odeslane: [id rezervace] }].
  */
 export async function inventura(tx, { radky, uzivatelId = null, poznamka = '', klic = null }) {
-  if (!Array.isArray(radky) || !radky.length || radky.length > 500) throw new ChybaSkladu('prazdna');
+  if (!Array.isArray(radky) || !radky.length || radky.length > MAX_KARET_INVENTURY) throw new ChybaSkladu('prazdna');
   for (const r of radky) {
     if (!Number.isInteger(r.kartaId) || !Number.isInteger(r.napocitano) || r.napocitano < 0 || r.napocitano > MAX_KUSU) throw new ChybaSkladu('pocet');
     if (typeof r.znacka !== 'string') throw new ChybaSkladu('znacka');

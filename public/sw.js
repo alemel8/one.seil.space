@@ -62,7 +62,9 @@
 // v50: pod jménem v menu pozice ve firmě místo role, dlouhá se ořízne (layout.css)
 // v51: detail přijaté objednávky se záložkami, stav v záhlaví s potvrzením, volba v potvrzovacím okně, „Ukládám…“ a rozepsané úpravy při změně stavu (potvrzeni.js, upravy.js, components.css)
 // v52: výdejní místo Zásilkovny z mapy místo ručního zadání (vyber-mista.js, components.css), štítky pro pletařky
-const CACHE_NAME = 'one-seil-v52';
+// v53: inventura s průběžným ukládáním a přilepeným záhlavím (inventura.js, filtry.js, obchod.css);
+//      podle verze je zvenku vidět nasazení migrace 103
+const CACHE_NAME = 'one-seil-v53';
 
 // Při instalaci – předcache jen statické assets
 self.addEventListener('install', event => {

@@ -1,0 +1,110 @@
+<%#
+  Obchod → Sklad → Inventura (src/routes/obchod-sklad.js). Napočítané kusy
+  ukládá public/js/inventura.js hned po kartách do rozpracované inventury;
+  zásobu změní až „Zaúčtovat inventuru“. Lišta s filtrem i hlavička tabulky
+  zůstávají při posouvání nahoře.
+%>
+<%
+  const CESTA = '/obchod/sklad';
+  const cislo = r => r.order_number ? '#' + r.order_number : (r.order_id || '–');
+  const cas = d => new Date(d).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const rozdilText = n => n > 0 ? '+' + n : n < 0 ? '−' + Math.abs(n) : '0';
+%>
+<div class="page-header">
+  <div class="page-header-left">
+    <a href="<%= CESTA %>" class="zpet">← Sklad</a>
+    <h1>Inventura</h1>
+    <p>Napočítané kusy se ukládají samy hned po zapsání. Stav skladu se změní, až inventuru zaúčtujete. Karty s prázdným polem zůstanou beze změny.</p>
+  </div>
+</div>
+
+<% if (error) { %><div class="hlaska hlaska-chyba" role="alert" data-hlaska>⚠ <%= error %></div><% } %>
+<% if (ulozeno) { %><div class="hlaska hlaska-ok" role="status" data-hlaska><%= ulozeno %></div><% } %>
+<noscript><div class="hlaska hlaska-varovani">Inventura potřebuje zapnutý JavaScript, bez něj se počty neuloží.</div></noscript>
+<% if (upozorneni.length) { %>
+<div class="hlaska hlaska-varovani" role="status" data-upozorneni-seznamu>
+  <strong>Zkontrolujte řádky seznamu:</strong>
+  <ul class="obchod-seznam"><% upozorneni.slice(0, 50).forEach(function (u) { %><li><%= u %></li><% }) %></ul>
+  <% if (upozorneni.length > 50) { %><div>a dalších <%= upozorneni.length - 50 %>.</div><% } %>
+</div>
+<% } %>
+
+<div class="inventura-lista" data-inventura-lista>
+  <form method="get" action="<%= CESTA %>/inventura" class="inventura-filtr" data-filtr data-filtr-inventury role="search">
+    <input type="search" name="q" value="<%= filtr.q %>" maxlength="200" class="form-control" placeholder="Hledat kód, název nebo SKU" aria-label="Hledat kartu">
+    <select name="eshop" class="form-control" aria-label="Karty e-shopu">
+      <option value="">Všechny e-shopy</option>
+      <% eshopy.forEach(function (e) { %><option value="<%= e.id %>"<%= filtr.eshop === e.id ? ' selected' : '' %>><%= e.name %></option><% }) %>
+    </select>
+    <select name="stav" class="form-control" aria-label="Stav počítání">
+      <option value="">Všechny karty</option>
+      <% Object.entries(STAVY_INVENTURY).forEach(function ([k, v]) { %><option value="<%= k %>"<%= filtr.stav === k ? ' selected' : '' %>><%= v %></option><% }) %>
+    </select>
+    <label class="obchod-zaskrtnuti"><input type="checkbox" name="zasoba" value="1"<%= filtr.zasoba ? ' checked' : '' %>> Jen se zásobou</label>
+    <noscript><button type="submit" class="btn btn-outline btn-sm">Zobrazit</button></noscript>
+  </form>
+  <div class="inventura-stav">
+    <span data-inventura-postup>Napočítáno <strong data-hotovo><%= hotovo %></strong> z <%= veVyberu %></span>
+    <% if (zmenenych) { %><a href="<%= CESTA %>/inventura?stav=zmenene" data-inventura-zmenene>Ke kontrole: <%= zmenenych %></a><% } %>
+    <span class="inventura-ukladani" data-ukladani role="status"></span>
+    <button type="submit" form="zauctovani" class="btn btn-primary btn-sm" data-zauctovat<%= ulozenych ? '' : ' disabled' %>><span>Zaúčtovat (<span data-ulozenych><%= ulozenych %></span>)</span></button>
+  </div>
+</div>
+
+<div class="card inventura-karty">
+  <table class="data-table inventura-tabulka" data-inventura-tabulka>
+    <thead><tr><th>Karta</th><th class="num">Na skladě</th><th class="num">Napočítáno</th><th class="num hide-mobile">Rozdíl</th></tr></thead>
+    <tbody>
+      <% if (!karty.length) { %><tr><td colspan="4"><div class="prazdno"><strong><%= filtr.stav === 'zbyva' && veVyberu ? 'Všechno je napočítané' : 'Žádné karty neodpovídají filtru' %></strong></div></td></tr><% } %>
+      <% karty.forEach(function (k) { const u = k.ulozene; %>
+      <tr data-karta="<%= k.id %>" data-znacka="<%= k.znacka %>" data-na-sklade="<%= k.naSklade %>"<% if (u) { %> data-ulozeno<% } %><% if (u && u.zmeneno) { %> data-zmeneno<% } %>>
+        <td>
+          <%= k.nazev %> <span class="sekundarni mono inventura-kod"><%= k.kod %><%= k.kod_dodavatele && k.kod_dodavatele !== k.kod ? ' · ' + k.kod_dodavatele : '' %></span>
+          <% k.otevrene.forEach(function (r) { %>
+          <label class="obchod-zaskrtnuti"><input type="checkbox" value="<%= r.id %>" data-odeslane="<%= r.mnozstvi %>" autocomplete="off"<%= u && u.odeslane.includes(String(r.id)) ? ' checked' : '' %>> Balík <%= cislo(r) %> už odešel (<%= r.mnozstvi %> ks<%= r.stav === 'chybi' ? ', nekrytá' : '' %>)</label>
+          <% }) %>
+          <div class="inventura-zmena" data-zmena<%= u && u.zmeneno ? '' : ' hidden' %>>
+            <span data-zmena-text><% if (u && u.zmeneno) { %><%= u.puvodne !== k.naSklade ? 'Při počítání bylo na skladě ' + u.puvodne + ' ks, teď ' + k.naSklade + ' ks.' : 'Od počítání se u karty změnily pohyby nebo rezervace.' %><% } %></span>
+            <button type="button" class="btn btn-outline btn-sm" data-plati>Počet platí</button>
+          </div>
+        </td>
+        <td class="num" data-sklad><%= k.naSklade %></td>
+        <td class="num">
+          <span class="inventura-radek-stav" data-radek-stav<% if (u) { %> title="<%= [u.kdo, cas(u.kdy)].filter(Boolean).join(', ') %>"<% } %>><%= u ? 'Uloženo ✓' : '' %></span>
+          <input type="text" inputmode="numeric" maxlength="7" autocomplete="off" value="<%= u ? u.napocitano : '' %>" class="form-control obchod-cislo" data-napocitano aria-label="Napočítáno: <%= k.nazev %>">
+        </td>
+        <td class="num hide-mobile" data-rozdil><%= u ? rozdilText(u.rozdil) : '' %></td>
+      </tr>
+      <% }) %>
+    </tbody>
+  </table>
+  <%- include('../../includes/strankovani', { strany }) %>
+</div>
+
+<form method="post" action="<%= CESTA %>/inventura" id="zauctovani" class="card obchod-karta" data-formular="inventura"
+      data-potvrdit="Zaúčtovat inventuru? Stav skladu se změní u všech uložených karet (<%= ulozenych %>), i u těch, které filtr právě neukazuje." data-potvrdit-ano="Zaúčtovat">
+  <input type="hidden" name="klic" value="<%= klic %>">
+  <div class="card-body obchod-formular">
+    <label class="form-label" for="poznamka">Poznámka k inventuře</label>
+    <textarea id="poznamka" name="poznamka" rows="2" maxlength="2000" class="form-control"><%= hodnoty.poznamka || '' %></textarea>
+    <p class="sekundarni" style="font-size:13px;">Když napočítáte méně, než drží rezervace, o kus přijde nejdřív nezaplacená objednávka a sklad pošle upozornění.</p>
+    <div><button type="submit" class="btn btn-primary" data-zauctovat<%= ulozenych ? '' : ' disabled' %>>Zaúčtovat inventuru</button></div>
+  </div>
+</form>
+
+<details class="card obchod-karta" data-seznam-inventury<%= hodnoty.seznam !== undefined ? ' open' : '' %>>
+  <summary class="card-body"><strong>Načíst počty ze seznamu</strong> <span class="sekundarni">(tabulka, export)</span></summary>
+  <form method="post" action="<%= CESTA %>/inventura/seznam" class="card-body obchod-formular">
+    <label class="form-label" for="seznam">Na každý řádek kód karty (nebo kód dodavatele), středník a napočítané kusy, např. <span class="mono">VH-LOFOTY7817;4</span>. Nejvýš 500 řádků.</label>
+    <textarea id="seznam" name="seznam" rows="6" class="form-control mono"><%= hodnoty.seznam || '' %></textarea>
+    <p class="sekundarni" style="font-size:13px;">Seznam počty jen uloží do rozpracované inventury. Stav skladu se změní až zaúčtováním.</p>
+    <div><button type="submit" class="btn btn-outline btn-sm">Uložit počty ze seznamu</button></div>
+  </form>
+</details>
+
+<% if (ulozenych) { %>
+<form method="post" action="<%= CESTA %>/inventura/zahodit" class="inventura-zahodit"
+      data-potvrdit="Zahodit rozpracovanou inventuru? Smažou se všechny uložené počty. Stav skladu zůstane, jak je." data-potvrdit-ano="Zahodit">
+  <button type="submit" class="btn btn-outline btn-sm">Zahodit rozpracovanou inventuru</button>
+</form>
+<% } %>

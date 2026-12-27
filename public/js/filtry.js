@@ -19,8 +19,9 @@
 // doplní. Odkaz na tutéž stránku (Zrušit filtr, záložka, položka menu, na které
 // člověk právě je) filtr nedoplní: tak se filtr ruší.
 //
-// Rozepsaný formulář jinde na stránce (počty inventury, výběr řádků) by nové
-// načtení zahodilo, proto se filtr v tom případě nejdřív zeptá.
+// Rozepsaný formulář jinde na stránce (výběr řádků) by nové načtení zahodilo,
+// proto se filtr v tom případě nejdřív zeptá. Stránka, která ukládá průběžně,
+// dá window.seilUlozRozepsane() → Promise<boolean> (true = všechno uložené).
 //
 // data-filtr-bez-pameti: formulář filtruje okamžitě, ale nic si nepamatuje
 // (hledání uvnitř detailu).
@@ -122,7 +123,14 @@
 
   async function odesli(form, pole) {
     if (pta || !form.isConnected) return;
-    if ([...rozepsane].some(f => f.isConnected) && typeof window.seilPotvrdit === 'function') {
+    // Stránka s průběžným ukládáním (inventura) nejdřív doukládá; ptá se, jen když to nejde.
+    let neulozene = false;
+    if (typeof window.seilUlozRozepsane === 'function') {
+      pta = true;
+      neulozene = !(await window.seilUlozRozepsane());
+      pta = false;
+    }
+    if ((neulozene || [...rozepsane].some(f => f.isConnected)) && typeof window.seilPotvrdit === 'function') {
       pta = true;
       const ok = await window.seilPotvrdit('Změna filtru načte stránku znovu a vyplněné údaje nebo vybrané řádky se ztratí.', {
         nadpis: 'Zahodit rozepsané?', ano: 'Zahodit a filtrovat', nebezpecne: true,
