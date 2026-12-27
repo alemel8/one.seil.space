@@ -1,14 +1,13 @@
-// Správa sortimentu v One SEIL (etapa P3 vypnutí Airtable):
-// src/sortiment-sprava.js a src/routes/obchod-sortiment.js. Hlídá:
+// Správa sortimentu v One SEIL: src/sortiment-sprava.js
+// a src/routes/obchod-sortiment.js. Hlídá:
 //
-//  - co jde u pole upravit: do přepnutí jen pole, která vede jen One SEIL
-//    (partnerská sleva), po přepnutí vše kromě systémových a vypočtených
-//    polí (ruční cena Toneráčku ano), SKU a polí „neměnit“ (vazby
-//    s protějškem, zakládání a napojení webu hlídá test/sortiment-p4b.test.js);
-//  - převod hodnot z formuláře do tvaru Airtable a jejich kontrolu;
+//  - co jde u pole upravit: vše kromě systémových a vypočtených polí (ruční
+//    cena Toneráčku ano), SKU a polí „neměnit“ (vazby s protějškem,
+//    zakládání a napojení webu hlídá test/sortiment-p4b.test.js);
+//  - převod hodnot z formuláře do uloženého tvaru a jejich kontrolu;
 //  - přepočet po úpravě: ceny bez DPH Dílny se dopočtou, ruční cena
 //    Toneráčku zůstane, multipack se přepočte;
-//  - zápis: souběh, verze, historie, hromadné zobrazení jen po přepnutí;
+//  - zápis: souběh, verze, historie, hromadné zobrazení a skrytí;
 //  - stránky: seznam, detail, uložení, rozsah e-shopů, přesměrování
 //    z Katalogu.
 //
@@ -21,8 +20,8 @@ import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
 import { dejPodprojekty, projektSEshopy } from './pomocnici/podprojekty.js';
+import { vlozSortiment } from './pomocnici/sortiment.js';
 import { SCHEMATA, tabulkaSchematu } from '../src/sortiment.js';
-import { planImportu, zapisImport } from '../src/sortiment-import-airtable.js';
 import { vypoctiToneracek } from '../src/sortiment-vypocty.js';
 import {
   cisloZFormulare, hodnotaZFormulare, hromadneZobrazeni, procNeupravit, sPrepoctem, stejnaHodnota,
@@ -34,35 +33,28 @@ const T = SCHEMATA.toneracek;
 const r = crypto.randomBytes(4).toString('hex');
 const rid = (znak, n = 0) => `rec${znak}${String(n).padStart(13, '0')}`;
 const def = (schema, tabulka, klic) => tabulkaSchematu(schema, tabulka).pole.find((p) => p.klic === klic);
-const klice = (schema, tabulka, zdroj) => upravitelnaPole(schema, tabulkaSchematu(schema, tabulka), zdroj).map((p) => p.klic);
+const klice = (schema, tabulka) => upravitelnaPole(schema, tabulkaSchematu(schema, tabulka)).map((p) => p.klic);
 
 describe('co jde upravit', () => {
-  test('do přepnutí jen pole, která vede jen One SEIL', () => {
-    assert.deepEqual(klice(D, 'produkty', 'airtable'), ['slevaDodavatele']);
-    assert.deepEqual(klice(D, 'varianty', 'airtable'), []);
-    for (const t of T.tabulky) assert.deepEqual(klice(T, t.klic, 'airtable'), [], t.klic);
-    const proc = procNeupravit(D, tabulkaSchematu(D, 'produkty'), def(D, 'produkty', 'nazev'), 'airtable');
-    assert.match(proc, /Airtable/);
-  });
-
-  test('po přepnutí: SKU, adresa, vypočtená a systémová pole ne, ruční cena Toneráčku ano', () => {
-    const v = klice(D, 'varianty', 'one-seil');
+  test('SKU, adresa, vypočtená a systémová pole ne, ruční cena Toneráčku ano', () => {
+    const v = klice(D, 'varianty');
     for (const k of ['nazev', 'cena', 'skladDodavatele', 'produkt', 'zobrazeno']) assert.ok(v.includes(k), k);
-    // Skladem po přepnutí počítá sklad One SEIL (test/sortiment-p5.test.js).
+    // Skladem počítá sklad One SEIL (test/sortiment-p5.test.js).
     for (const k of ['sku', 'nakupCena', 'prodejCenaBezDph', 'vytvoreno', 'zmeneno', 'skladem']) assert.ok(!v.includes(k), k);
-    assert.ok(!klice(D, 'produkty', 'one-seil').includes('slug'));
-    const t = klice(T, 'produkty', 'one-seil');
+    assert.ok(!klice(D, 'produkty').includes('slug'));
+    assert.ok(klice(D, 'produkty').includes('slevaDodavatele'));
+    const t = klice(T, 'produkty');
     assert.ok(t.includes('price'), 'ruční cena má přednost');
     for (const k of ['sku', 'slug', 'stock', 'costPrice', 'pricePerPage']) assert.ok(!t.includes(k), k);
   });
 
-  test('vazba s protějškem po přepnutí ano (mění se obě strany, test/sortiment-p4b.test.js), vazba na tutéž tabulku a bez protějšku ano', () => {
-    assert.equal(procNeupravit(T, tabulkaSchematu(T, 'produkty'), def(T, 'produkty', 'printerLinks'), 'one-seil'), null);
-    assert.equal(procNeupravit(T, tabulkaSchematu(T, 'multipacky'), def(T, 'multipacky', 'productLinks'), 'one-seil'), null);
-    assert.match(procNeupravit(T, tabulkaSchematu(T, 'tiskarny'), def(T, 'tiskarny', 'productLinks'), 'airtable'), /Airtable/);
-    assert.ok(klice(D, 'kategorie', 'one-seil').includes('nadrazena'));
-    assert.ok(klice(D, 'produkty', 'one-seil').includes('souvisejici'));
-    assert.ok(klice(D, 'produkty', 'one-seil').includes('kategorie'));
+  test('vazba s protějškem (mění se obě strany, test/sortiment-p4b.test.js), na tutéž tabulku i bez protějšku ano', () => {
+    assert.equal(procNeupravit(T, tabulkaSchematu(T, 'produkty'), def(T, 'produkty', 'printerLinks')), null);
+    assert.equal(procNeupravit(T, tabulkaSchematu(T, 'multipacky'), def(T, 'multipacky', 'productLinks')), null);
+    assert.equal(procNeupravit(T, tabulkaSchematu(T, 'tiskarny'), def(T, 'tiskarny', 'productLinks')), null);
+    assert.ok(klice(D, 'kategorie').includes('nadrazena'));
+    assert.ok(klice(D, 'produkty').includes('souvisejici'));
+    assert.ok(klice(D, 'produkty').includes('kategorie'));
   });
 });
 
@@ -193,24 +185,19 @@ describe('zápis a stránky proti databázi a serveru', { skip: PRESKOCIT }, () 
   const sessions = [];
   const ctx = {};
 
-  function rec(tabulka, id, pole) {
-    const t = tabulkaSchematu(D, tabulka);
-    const fields = Object.fromEntries(Object.entries(pole).map(([k, v]) => [t.pole.find((p) => p.klic === k).airtable, v]));
-    return { id, createdTime: '2026-11-01T08:00:00.000Z', fields };
-  }
-
   async function zalozEshop(nazev) {
     const [shop] = await sql`
       INSERT INTO shops (slug, name, url, active) VALUES (${`test-sprava-${nazev}-${r}`}, ${`Test správa ${nazev} ${r}`}, 'https://example.invalid', TRUE)
       RETURNING id, slug`;
     shopy.push(shop.id);
-    const data = Object.fromEntries(D.tabulky.map((t) => [t.klic, []]));
-    data.produkty = [rec('produkty', rid('P', 1), { nazev: `Lofoty ${nazev}`, slug: `lofoty-${nazev}`, zakladniCena: 189, zobrazeno: true })];
-    data.varianty = [
-      rec('varianty', rid('V', 1), { sku: `VH-A-${nazev}`, nazev: 'Modrá', produkt: [rid('P', 1)], cena: 121, prodejCenaBezDph: 100, nakupCenaDph: 60.5, nakupCena: 50, skladem: 1, zobrazeno: true }),
-      rec('varianty', rid('V', 2), { sku: `VH-B-${nazev}`, nazev: 'Zelená', produkt: [rid('P', 1)], cena: 121, prodejCenaBezDph: 100, nakupCenaDph: 60.5, nakupCena: 50, skladem: 0 }),
-    ];
-    await sql.begin((tx) => zapisImport(tx, shop.id, 'dilna', planImportu(D, data)));
+    const ceny = { cena: 121, prodejCenaBezDph: 100, nakupCenaDph: 60.5, nakupCena: 50 };
+    await vlozSortiment(sql, shop.id, 'dilna', {
+      produkty: [{ id: rid('P', 1), pole: { nazev: `Lofoty ${nazev}`, slug: `lofoty-${nazev}`, zakladniCena: 189, zobrazeno: true } }],
+      varianty: [
+        { id: rid('V', 1), pole: { sku: `VH-A-${nazev}`, nazev: 'Modrá', produkt: [rid('P', 1)], ...ceny, skladem: 1, zobrazeno: true } },
+        { id: rid('V', 2), pole: { sku: `VH-B-${nazev}`, nazev: 'Zelená', produkt: [rid('P', 1)], ...ceny, skladem: 0 } },
+      ],
+    });
     return shop;
   }
 
@@ -233,7 +220,6 @@ describe('zápis a stránky proti databázi a serveru', { skip: PRESKOCIT }, () 
 
   const zaznam = async (shopId, id) => (await sql`SELECT pole, zmeneno::text AS verze FROM sortiment_zaznamy WHERE shop_id = ${shopId} AND id = ${id}`)[0];
   const verze = async (shopId) => Number((await sql`SELECT verze FROM sortiment_eshopu WHERE shop_id = ${shopId}`)[0].verze);
-  const prepni = (shopId) => sql`UPDATE sortiment_eshopu SET zdroj = 'one-seil', prepnuto_at = NOW() WHERE shop_id = ${shopId}`;
 
   before(async () => {
     sql = postgres(lokalniDatabaze(), { max: 2, onnotice: () => {} });
@@ -253,15 +239,15 @@ describe('zápis a stránky proti databázi a serveru', { skip: PRESKOCIT }, () 
     await sql.end();
   });
 
-  test('do přepnutí se uloží jen partnerská sleva, ostatní pole z formuláře se ignorují', async () => {
+  test('uloží se jen pole, která jdou upravit, neměnné z formuláře se ignoruje', async () => {
     const pred = await zaznam(ctx.a.id, rid('P', 1));
     const v = await verze(ctx.a.id);
-    const telo = { pole: ['slevaDodavatele', 'nazev'], p_slevaDodavatele: '20', p_nazev: 'Přepsáno', verze: pred.verze };
+    const telo = { pole: ['slevaDodavatele', 'slug'], p_slevaDodavatele: '20', p_slug: 'prepsano', verze: pred.verze };
     const res = await sql.begin((tx) => ulozZaznam(tx, ctx.a.id, rid('P', 1), telo, {}));
     assert.deepEqual(res.zmeny.map((z) => z.pole), ['slevaDodavatele']);
     const po = await zaznam(ctx.a.id, rid('P', 1));
     assert.equal(po.pole.slevaDodavatele, 20);
-    assert.equal(po.pole.nazev, 'Lofoty a');
+    assert.deepEqual([po.pole.slug, po.pole.nazev], ['lofoty-a', 'Lofoty a']);
     assert.equal(await verze(ctx.a.id), v + 1);
     const [u] = await sql`SELECT druh, text, detail FROM sortiment_udalosti WHERE shop_id = ${ctx.a.id} AND zaznam_id = ${rid('P', 1)} ORDER BY id DESC LIMIT 1`;
     assert.equal(u.druh, 'uprava');
@@ -279,12 +265,7 @@ describe('zápis a stránky proti databázi a serveru', { skip: PRESKOCIT }, () 
     assert.equal(await verze(ctx.a.id), v, 'verze beze změny');
   });
 
-  test('hromadné zobrazení do přepnutí odmítne', async () => {
-    assert.deepEqual(await sql.begin((tx) => hromadneZobrazeni(tx, ctx.a.id, 'varianty', [rid('V', 2)], true, {})), { chyba: 'airtable' });
-  });
-
-  test('po přepnutí: úprava ceny přepočte cenu bez DPH a vyplní Poslední změnu, chybná hodnota neuloží nic', async () => {
-    await prepni(ctx.a.id);
+  test('úprava ceny přepočte cenu bez DPH a vyplní Poslední změnu, chybná hodnota neuloží nic', async () => {
     const pred = await zaznam(ctx.a.id, rid('V', 1));
     const chyba = await sql.begin((tx) => ulozZaznam(tx, ctx.a.id, rid('V', 1), { pole: ['cena', 'nazev'], p_cena: 'levně', p_nazev: 'Jiná', verze: pred.verze }, {}));
     assert.deepEqual(chyba, { chyba: 'cislo', pole: 'cena' });
@@ -300,10 +281,10 @@ describe('zápis a stránky proti databázi a serveru', { skip: PRESKOCIT }, () 
     assert.equal(po.pole.sku, 'VH-A-a', 'SKU beze změny');
   });
 
-  test('po přepnutí hromadně skryje a zobrazí; záznam už ve stavu se nepočítá', async () => {
+  test('hromadně skryje a zobrazí; záznam už ve stavu se nepočítá', async () => {
     const skryt = await sql.begin((tx) => hromadneZobrazeni(tx, ctx.a.id, 'varianty', [rid('V', 1), rid('V', 2)], false, {}));
     assert.deepEqual(skryt, { zmeneno: 1, prepocteno: 0 });
-    assert.equal('zobrazeno' in (await zaznam(ctx.a.id, rid('V', 1))).pole, false, 'skryté pole chybí jako v Airtable');
+    assert.equal('zobrazeno' in (await zaznam(ctx.a.id, rid('V', 1))).pole, false, 'skryté pole chybí');
     const zobrazit = await sql.begin((tx) => hromadneZobrazeni(tx, ctx.a.id, 'varianty', [rid('V', 1), rid('V', 2)], true, {}));
     assert.deepEqual(zobrazit, { zmeneno: 2, prepocteno: 0 });
     assert.deepEqual(await sql.begin((tx) => hromadneZobrazeni(tx, ctx.a.id, 'znacky', [rid('V', 1)], true, {})), { chyba: 'tabulka' });
@@ -318,14 +299,15 @@ describe('zápis a stránky proti databázi a serveru', { skip: PRESKOCIT }, () 
       ctx.omezeny = await clovek('Omezeny', { eshopy: [ctx.b.id] });
     });
 
-    test('seznam: záložky tabulek, hledání a hlášení zdroje', async () => {
+    test('seznam: záložky tabulek, hledání a tlačítko Nový záznam', async () => {
       const res = await ctx.k.req.get(`/obchod/katalog/sortiment?eshop=${ctx.b.slug}&t=varianty&q=zelen`);
       assert.equal(res.status, 200);
       const html = await res.text();
       assert.match(html, /Tabulky sortimentu/);
       assert.match(html, /Zelená/);
       assert.doesNotMatch(html, /Modrá/, 'hledání filtruje');
-      assert.match(html, /data-zdroj-airtable/);
+      assert.match(html, /data-novy-zaznam/);
+      assert.doesNotMatch(html, /Airtable/);
       assert.equal((await ctx.k.req.get('/obchod/katalog/sortiment?eshop=neni-takovy')).status, 404);
     });
 
@@ -336,7 +318,7 @@ describe('zápis a stránky proti databázi a serveru', { skip: PRESKOCIT }, () 
       assert.equal(res.headers.get('location'), `/obchod/katalog/sortiment?eshop=${ctx.b.slug}`);
     });
 
-    test('detail a uložení: do přepnutí tužka jen u slevy, po uložení hláška', async () => {
+    test('detail a uložení: tužka u polí, která jdou upravit, po uložení hláška', async () => {
       // Stará adresa s rec… a ?eshop= přesměruje na veřejnou (public_id, 32 znaků).
       const stara = await ctx.k.req.get(`/obchod/katalog/sortiment/${rid('P', 1)}?eshop=${ctx.b.slug}`);
       assert.equal(stara.status, 302);
@@ -346,7 +328,9 @@ describe('zápis a stránky proti databázi a serveru', { skip: PRESKOCIT }, () 
       assert.equal(stara.headers.get('location'), url);
       const html = await (await ctx.k.req.get(url)).text();
       assert.match(html, /name="pole" value="slevaDodavatele"/);
-      assert.doesNotMatch(html, /name="pole" value="nazev"/);
+      assert.match(html, /name="pole" value="nazev"/);
+      assert.doesNotMatch(html, /name="pole" value="slug"/, 'adresa se nemění');
+      assert.doesNotMatch(html, /Airtable/);
       assert.match(html, /href="\/obchod\/katalog\/sortiment\/[0-9a-f]{32}\?tab=vazby"/, 'záložka Vazby');
       const vazby = await (await ctx.k.req.get(`${url}?tab=vazby`)).text();
       assert.match(vazby, /data-zpetna-vazba="varianty"/, 'varianty produktu');

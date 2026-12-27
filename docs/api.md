@@ -125,7 +125,7 @@ bez ní prázdné, i u starších objednávek, které mají v databázi uložen�
 ---
 
 `supplierCode` je nepovinný kód dodavatele, podle kterého vychystává sklad
-(v Toneráčku Airtable pole „ID Dodavatele"). Ranní expedice ho tiskne do
+(v sortimentu Toneráčku pole „ID Dodavatele“). Ranní expedice ho tiskne do
 seznamu pro sklad; když chybí, vytiskne se místo něj `sku` s poznámkou.
 **`sku` kód dodavatele není** – je to interní kód e-shopu.
 
@@ -964,14 +964,14 @@ Chyby: `400 neplatna-data`, `404 nenalezeno`, `409 mimo-pokladnu`
 (objednávka nevznikla přes pokladnu), `409 objednavka-uzavrena`,
 `409 nedostatek`.
 
-## Sortiment převzatý z Airtable (`/api/eshop/sortiment`, migrace 075)
+## Sortiment Dílny a Toneráčku (`/api/eshop/sortiment`, migrace 075)
 
 Katalogy Dílny a Toneráčku ve tvaru, který weby znají ze svého schématu
 („surové tabulky“, popis v [moduly.md](moduly.md)): záznam `{ id, pole }`
-s ID záznamu z Airtable (`rec…`) a poli podle klíčů schématu, hodnoty jako
-REST API Airtable (vazba = pole ID, příloha = pole objektů `{ url, filename,
-… }`). Prázdná pole se neposílají. Stejný plugin a klíč jako katalog výš;
-Toneráček proto bude potřebovat klíč e-shopu, `TONERACEK_API_KEY` tu neplatí.
+s ID ve tvaru `rec…` a poli podle klíčů schématu (vazba = pole ID, příloha =
+pole objektů `{ url, filename, … }`). Prázdná pole se neposílají. Stejný plugin
+a klíč jako katalog výš; `TONERACEK_API_KEY` tu neplatí, Toneráček má klíč
+e-shopu.
 E-shop bez řádku `sortiment_eshopu` nebo s vypnutým `api` dostane
 `404 { "kod": "nepodporovano" }`.
 
@@ -996,14 +996,13 @@ E-shop bez řádku `sortiment_eshopu` nebo s vypnutým `api` dostane
 - Bez filtru všechny tabulky schématu v jeho pořadí, i prázdné (Dílna:
   `znacky`, `materialy`, `kategorie`, `produkty`, `varianty`, `balicky`,
   `polozkyBalicku`; Toneráček: `produkty`, `multipacky`, `tiskarny`);
-  s `tabulka=<klíč>` jen ta jedna. Záznamy v pořadí, v jakém je vrací
-  Airtable.
-- `zdroj`: `airtable` do přepnutí (data plní import), pak `one-seil`.
-- `sklad` (P5): `one-seil`, když interní sklad (Dílna: `varianty.skladem`)
-  počítá sklad One SEIL – po přepnutí a se skladem e-shopu v režimu
-  Evidence, Souběh nebo Ostrý s datem „faktury od“; pak i `skladRezim`
-  a `skladOd` (datum `YYYY-MM-DD`). Jinak `zaznamy`: pole je uložená
-  hodnota (do přepnutí z importu). Výpočet v [moduly.md](moduly.md).
+  s `tabulka=<klíč>` jen ta jedna. Záznamy v uloženém pořadí (`poradi`).
+- `zdroj`: vždy `one-seil` (do 18. 12. 2026 i `airtable`).
+- `sklad`: `one-seil`, když interní sklad (Dílna: `varianty.skladem`)
+  počítá sklad One SEIL, tedy se skladem e-shopu v režimu Evidence, Souběh
+  nebo Ostrý s datem „faktury od“; pak i `skladRezim` a `skladOd` (datum
+  `YYYY-MM-DD`). Jinak `zaznamy`: pole je uložená hodnota. Výpočet
+  v [moduly.md](moduly.md).
 - `bez_objednavky=<ID objednávky>` (jen se `sku`): kusy skladu bez dané
   objednávky, tedy kolik bylo skladem před ní. Web Dílny z toho po
   zaplacení počítá kusy k objednání u dodavatele.

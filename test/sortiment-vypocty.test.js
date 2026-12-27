@@ -1,14 +1,13 @@
-// Výpočty sortimentu (src/sortiment-vypocty.js): pole, která v Airtable
-// Toneráčku počítají vzorce a souhrny, a ceny bez DPH Dílny. Na skutečných datech
-// je ověřuje scripts/kontrola-vypoctu-sortimentu.js; tady jsou pravidla
-// a okrajové případy, na kterých Airtable stojí.
+// Výpočty sortimentu (src/sortiment-vypocty.js): vypočtená pole Toneráčku
+// (dřív vzorce a souhrny Airtable) a ceny bez DPH Dílny, pravidla a okrajové
+// případy.
 //
 //   node --test test/sortiment-vypocty.test.js
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ciste, porovnejVypocty, prepocetDilny, prepocetToneracku, vypocetVariantyDilny, vypoctiDilnu, vypoctiToneracek, VYPOCTY, zamernaOdchylka,
+  ciste, prepocetDilny, prepocetToneracku, vypocetVariantyDilny, vypoctiDilnu, vypoctiToneracek,
 } from '../src/sortiment-vypocty.js';
 
 const produkt = (id, pole) => ({ id, pole });
@@ -88,7 +87,7 @@ describe('Toneráček', () => {
 });
 
 describe('přepočet po změně vstupů', () => {
-  /** Tabulky s vypočtenými poli doplněnými jako po importu z Airtable. */
+  /** Tabulky s doplněnými vypočtenými poli. */
   function spocitane() {
     const d = data();
     const v = vypoctiToneracek(d);
@@ -152,21 +151,6 @@ describe('přepočet po změně vstupů', () => {
   });
 });
 
-describe('srovnání s Airtable', () => {
-  test('shoda, rozdíl a záměrná odchylka', () => {
-    const d = data();
-    d.produkty[0].pole.price = 135;
-    d.produkty[1].pole.price = 999;
-    d.produkty[4].pole.pricePerPage = 'Infinity Kč / 1 x A4';
-    d.produkty[1].pole.upsell = 'C1,C3,MC1MC2';
-    const s = porovnejVypocty(d, vypoctiToneracek(d));
-    assert.deepEqual([s['produkty.price'].shod, s['produkty.price'].rozdilu], [1, 4], 'chybějící hodnota je taky rozdíl');
-    assert.deepEqual([s['produkty.pricePerPage'].rozdilu, s['produkty.pricePerPage'].zamernych], [1, 1], 'Infinity je záměrná odchylka, chybějící 0,41 rozdíl');
-    assert.equal(s['produkty.upsell'].zamernych, 1);
-    assert.equal(zamernaOdchylka('produkty.upsell', 'C1,MC1', 'C1,MC2'), null, 'jiné SKU není odchylka');
-  });
-});
-
 describe('Dílna', () => {
   test('ceny bez DPH jako vzorec Airtable: ÷ 1,21 surově, prázdné = 0', () => {
     // Hodnoty, které vrátil Airtable 12. 12. 2026 (VH-START41266).
@@ -180,7 +164,6 @@ describe('Dílna', () => {
     const v = vypoctiDilnu(d);
     assert.deepEqual([...v.keys()], ['recV1']);
     assert.equal('cena' in v.get('recV1'), false);
-    assert.equal(VYPOCTY.dilnavlnenka, vypoctiDilnu);
   });
 
   test('přepočet: nová nákupní cena změní nákupní bez DPH, prodejní cenu ne', () => {

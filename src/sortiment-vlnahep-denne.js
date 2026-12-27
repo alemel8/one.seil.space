@@ -1,7 +1,6 @@
 /**
- * Denní import feedu Vlna-Hep do sortimentu Dílny v One SEIL (P5 vypnutí
- * Airtable). Do přepnutí ho dělá web Dílny (GitHub Actions, 4:07, zapisuje
- * do Airtable); po přepnutí zdroje Dílny na One SEIL ho dělá One SEIL sám.
+ * Denní import feedu Vlna-Hep do sortimentu Dílny v One SEIL (od
+ * 18. 12. 2026, předtím ho dělal web Dílny).
  *
  *  - Adresa feedu je v proměnné VLNAHEP_FEED_URL (je v ní přístupový token
  *    dodavatele: nikam se nevypisuje, ani v chybě). Bez ní se nic nespouští.
@@ -19,7 +18,7 @@
 import { getDb } from './db.js';
 import { prazskyCas } from './prazsky-cas.js';
 import { sendPushToAll } from './push.js';
-import { ChybaImportu } from './sortiment-import-airtable.js';
+import { ChybaImportu } from './sortiment.js';
 import { nactiFeedXml, pocetZapisu, sestavKatalogZFeedu, zapisVlnaHep } from './sortiment-vlnahep.js';
 
 export const OKNO_OD_MIN = 4 * 60 + 30;
@@ -42,9 +41,9 @@ export async function stahniFeed(adresa, { fetchFn = fetch } = {}) {
   return odpoved.text();
 }
 
-/** Dílna se sortimentem přepnutým na One SEIL: [{ shop_id }]. */
+/** E-shopy se sortimentem Dílny: [{ shop_id }]. */
 const eshopyKImportu = (sql) => sql`
-  SELECT shop_id FROM sortiment_eshopu WHERE schema_webu = 'dilna' AND zdroj = 'one-seil' ORDER BY shop_id`;
+  SELECT shop_id FROM sortiment_eshopu WHERE schema_webu = 'dilna' ORDER BY shop_id`;
 
 /** Dnešní (pražské) importy Vlna-Hep e-shopu: { uspech, pokusu, posledni }. */
 export async function dnesniImporty(sql, shopId, datum) {
@@ -97,9 +96,9 @@ export async function spustImportVlnaHep(sql, shopId, { adresa, kdo = null, rucn
 }
 
 /**
- * Tik denního importu: každý e-shop se sortimentem Dílny přepnutým na
- * One SEIL, v okně od 4:30, jednou úspěšně za den, po chybě nejdřív za
- * hodinu, nejvýš POKUSU_ZA_DEN pokusů. Vrací [{ shopId, ok }] spuštěných.
+ * Tik denního importu: každý e-shop se sortimentem Dílny, v okně od 4:30,
+ * jednou úspěšně za den, po chybě nejdřív za hodinu, nejvýš POKUSU_ZA_DEN
+ * pokusů. Vrací [{ shopId, ok }] spuštěných.
  */
 export async function tikImportuVlnaHep(sql, log, { env = process.env, ted = new Date(), ...volby } = {}) {
   const adresa = adresaFeedu(env);

@@ -84,13 +84,6 @@
 <% if (error) { %>
 <div class="hlaska hlaska-chyba" role="alert" data-hlaska>⚠ <%= error %></div>
 <% } %>
-<% if (shop.zdroj !== 'one-seil' && tab === 'udaje') { %>
-<div class="hlaska hlaska-varovani" data-zdroj-airtable>
-  Do přepnutí na One SEIL se tenhle záznam upravuje v Airtable a sem ho přenáší import.
-  <%= vstupni.length ? 'Tady jdou upravit jen pole, která vede jen One SEIL.' : 'Tady jde jen prohlížet.' %>
-</div>
-<% } %>
-
 <%- include('../../includes/zalozky', {
   nazev: 'Sekce záznamu',
   zalozky: zalozky.map(([klic, popisek, pocet]) => ({ klic, popisek, pocet })),

@@ -7,7 +7,7 @@
 //  - e-shop bez sortimentu a s vypnutým API → 404 nepodporovano
 //    (bez klíče 401 hlídá test/eshop-obchod-api.test.js pro každou routu);
 //  - tvar odpovědi: všechny tabulky schématu i prázdné, záznamy { id, pole }
-//    v pořadí z Airtable;
+//    v uloženém pořadí;
 //  - ETag a 304 pro celek i jednu tabulku, výsek podle SKU a ID bez cache;
 //  - verze a data jsou z jednoho snímku (REPEATABLE READ).
 //
@@ -22,8 +22,8 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi } from './pomocnici/server.js';
-import { SCHEMATA, MAX_FILTRU, dotazSortimentu, etagSortimentu, sortimentProApi, tabulkaSchematu } from '../src/sortiment.js';
-import { planImportu, zapisImport } from '../src/sortiment-import-airtable.js';
+import { vlozSortiment } from './pomocnici/sortiment.js';
+import { SCHEMATA, MAX_FILTRU, dotazSortimentu, etagSortimentu, sortimentProApi } from '../src/sortiment.js';
 
 const D = SCHEMATA.dilna;
 const r = crypto.randomBytes(4).toString('hex');
@@ -89,34 +89,29 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     return { id: shop.id, klic };
   }
 
-  /** Záznam REST API Airtable podle klíčů schématu Dílny. */
-  function rec(tabulka, id, pole) {
-    const t = tabulkaSchematu(D, tabulka);
-    const fields = Object.fromEntries(Object.entries(pole).map(([k, v]) => [t.pole.find((p) => p.klic === k).airtable, v]));
-    return { id, createdTime: '2026-11-01T08:00:00.000Z', fields };
-  }
-
   before(async () => {
     sql = postgres(lokalniDatabaze(), { max: 2, onnotice: () => {} });
     await serverBezi();
     ctx.bez = await zalozEshop('bez');
     ctx.vyp = await zalozEshop('vyp');
-    await sql`INSERT INTO sortiment_eshopu (shop_id, schema_webu) VALUES (${ctx.vyp.id}, 'dilna')`;
+    await vlozSortiment(sql, ctx.vyp.id, 'dilna');
     ctx.ton = await zalozEshop('ton');
-    await sql`INSERT INTO sortiment_eshopu (shop_id, schema_webu, api) VALUES (${ctx.ton.id}, 'toneracek', TRUE)`;
+    await vlozSortiment(sql, ctx.ton.id, 'toneracek', {}, { api: true });
 
-    // Dílna: dva produkty, tři varianty (Airtable je vrací v pořadí V3, V1, V2), balíček.
+    // Dílna: dva produkty, tři varianty (uložené v pořadí V3, V1, V2), balíček.
     ctx.dil = await zalozEshop('dil');
-    const data = Object.fromEntries(D.tabulky.map((t) => [t.klic, []]));
-    data.produkty = [rec('produkty', rid('P', 1), { nazev: 'Lofoty', zobrazeno: true }), rec('produkty', rid('P', 2), { nazev: 'Drops Alpaca' })];
-    data.varianty = [
-      rec('varianty', rid('V', 3), { sku: 'DR-ALP-100', produkt: [rid('P', 2)], skladem: 0 }),
-      rec('varianty', rid('V', 1), { sku: 'VH-LOFOTY7817', produkt: [rid('P', 1)], skladem: 4, cena: 189 }),
-      rec('varianty', rid('V', 2), { sku: 'vh-lofoty7818 ', produkt: [rid('P', 1)], skladem: 2 }),
-    ];
-    data.balicky = [rec('balicky', rid('B', 1), { nazev: 'Začínáme', sku: 'DV-B1' })];
-    await sql.begin((tx) => zapisImport(tx, ctx.dil.id, 'dilna', planImportu(D, data)));
-    await sql`UPDATE sortiment_eshopu SET api = TRUE WHERE shop_id = ${ctx.dil.id}`;
+    await vlozSortiment(sql, ctx.dil.id, 'dilna', {
+      produkty: [
+        { id: rid('P', 1), pole: { nazev: 'Lofoty', zobrazeno: true } },
+        { id: rid('P', 2), pole: { nazev: 'Drops Alpaca' } },
+      ],
+      varianty: [
+        { id: rid('V', 3), pole: { sku: 'DR-ALP-100', produkt: [rid('P', 2)], skladem: 0 } },
+        { id: rid('V', 1), pole: { sku: 'VH-LOFOTY7817', produkt: [rid('P', 1)], skladem: 4, cena: 189 } },
+        { id: rid('V', 2), pole: { sku: 'vh-lofoty7818 ', produkt: [rid('P', 1)], skladem: 2 } },
+      ],
+      balicky: [{ id: rid('B', 1), pole: { nazev: 'Začínáme', sku: 'DV-B1' } }],
+    }, { api: true });
   });
 
   after(async () => {
@@ -133,22 +128,22 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     }
   });
 
-  test('celý sortiment: všechny tabulky schématu, záznamy v pořadí z Airtable', async () => {
+  test('celý sortiment: všechny tabulky schématu, záznamy v uloženém pořadí', async () => {
     const res = await call(ctx.dil.klic, '/api/eshop/sortiment');
     assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.match(res.headers.get('content-type'), /^application\/json; charset=utf-8/);
     assert.equal(res.headers.get('cache-control'), 'private, no-cache');
     const s = res.body;
     assert.deepEqual(Object.keys(s), ['verze', 'vygenerovano', 'schema', 'zdroj', 'sklad', 'tabulky']);
-    assert.equal(s.sklad, 'zaznamy', 'do přepnutí uložený sklad z Airtable');
-    assert.equal(s.verze, 2);
+    assert.equal(s.sklad, 'zaznamy', 'e-shop bez skladu v Evidenci: uložená hodnota');
+    assert.equal(s.verze, 1);
     assert.ok(!Number.isNaN(Date.parse(s.vygenerovano)));
-    assert.deepEqual([s.schema, s.zdroj], ['dilna', 'airtable']);
+    assert.deepEqual([s.schema, s.zdroj], ['dilna', 'one-seil']);
     assert.deepEqual(Object.keys(s.tabulky), D.tabulky.map((t) => t.klic), 'všechny tabulky schématu v jeho pořadí');
     assert.deepEqual(s.tabulky.znacky, []);
     assert.deepEqual(s.tabulky.varianty.map((z) => z.id), [rid('V', 3), rid('V', 1), rid('V', 2)]);
     assert.deepEqual(s.tabulky.varianty[1], { id: rid('V', 1), pole: { sku: 'VH-LOFOTY7817', produkt: [rid('P', 1)], skladem: 4, cena: 189 } });
-    assert.equal(res.headers.get('etag'), etagSortimentu(ctx.dil.id, 2));
+    assert.equal(res.headers.get('etag'), etagSortimentu(ctx.dil.id, 1));
   });
 
   test('Toneráček: tabulky jeho schématu, i prázdné', async () => {

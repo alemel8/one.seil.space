@@ -10,7 +10,7 @@
 // a profil přes zalozPletarku()):
 //   • registrace z formuláře e-shopu   POST /api/eshop/pletarky (registrujPletarku)
 //   • ručně obsluhou v CRM → Pletařky  (src/routes/pletarky.js)
-//   • import z Airtable                (src/pletarky-import.js)
+//   • import z Airtable                (jednorázově 7. 12. 2026, skript už není)
 //
 // One SEIL je zdroj pravdy pro pletařky. Hesla, tokeny a potvrzení adres drží
 // e-shop; potvrzení adresy pletařky nahlásí sem (potvrdEmail).
@@ -513,7 +513,6 @@ export async function registrujUcetEshopu(tx, shop, udaje, { pwdhash = null, exi
  * (účet e-shopu, prázdné NULL = z kontaktu). `zamknout` zamkne řádek kontaktu
  * (FOR UPDATE OF c): tentýž, který pak v téže transakci zamyká
  * registrujUcetEshopu(), takže druhý zámek jen projde. Null, když kontakt není.
- * Sdílí ho ruční založení obsluhou a import z Airtable.
  */
 export async function ucetPodleEmailu(sql, shopId, email, { zamknout = false } = {}) {
   const [u] = await sql`
@@ -942,8 +941,8 @@ export const nazevSouboruUkazky = () => `pletarka-${randomBytes(8).toString('hex
 
 /**
  * Uloží soubor ukázky na disk (mimo transakci). archive: true = beze změny
- * (z API e-shopu a z importu, typ ověřený podle prvních bajtů); false =
- * obrázek se zmenší jako doklady (ruční nahrání obsluhou).
+ * (z API e-shopu, typ ověřený podle prvních bajtů); false = obrázek se
+ * zmenší jako doklady (ruční nahrání obsluhou).
  * Vrací { filename, mime, size, sha }.
  */
 export async function ulozSouborUkazky(buf, mime, { log = null, archive = true } = {}) {
@@ -967,8 +966,7 @@ export async function zapisUkazku(tx, pletarkaId, soubor, { originalName = '', u
 
 /**
  * Ukázka k existujícímu profilu najednou: soubor na disk, pak řádek. Když
- * zápis do databáze selže, soubor se smaže. Pro nahrání obsluhou (archive:
- * false) a import (archive: true, airtableId).
+ * zápis do databáze selže, soubor se smaže. Pro nahrání obsluhou.
  */
 export async function pridejUkazku(sql, pletarkaId, { buf, mime, originalName = '', uzivatelId = null, airtableId = null, archive = false, log = null }) {
   const soubor = await ulozSouborUkazky(buf, mime, { log, archive });

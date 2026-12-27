@@ -1,9 +1,7 @@
 /**
  * Import nákupních cen a skladu TOP Distribution do sortimentu Toneráčku
- * (P2 vypnutí Airtable, zadání majitele 17. 12. 2026: kód, sklad a cena se
- * stahují každý den a párují s produkty, které už máme). Do 31. 8. 2026 to
- * dělal scénář v Make do tabulky Dodavatelé v Airtable; od té doby tam ceny
- * ani sklad TOP nepřibývají.
+ * (zadání majitele 17. 12. 2026: kód, sklad a cena se stahují každý den
+ * a párují s produkty, které už máme).
  *
  * Zdroj je SQL databáze POHODY dodavatele u STORMWARE (MS SQL, pouští jen IP
  * z whitelistu: VPS a kancelář), jen čtení:
@@ -11,16 +9,15 @@
  *   - cena  = cenová hladina SEIL (SkCeny.IDS 'SEIL', SKzCn.ProdejC), bez DPH
  *   - sklad = StavZ − Rezer zásoby ve skladu „= TOPKA =“ (hlavní sklad TOP)
  * Bere jen zásoby skladu TOPKA s nenulovou cenou v hladině SEIL. 17. 12. 2026
- * jich bylo 2 080 a byly to přesně ty, které Make vedl v Airtable (cena
- * sedí u 2 079 z 2 080); zásoby skladů REKLAMACE a NEPOUŽÍVAT nejsou naše.
+ * jich bylo 2 080; zásoby skladů REKLAMACE a NEPOUŽÍVAT nejsou naše.
  * Účet vidí i hladiny jiných odběratelů TOP: čte se jen SEIL.
  *
  * Párování: produkt podle kódu (bez okrajů, velkými písmeny). Víc produktů
  * může sdílet kód (T0806 LM a T0796 LM → 20094), dostanou totéž. Produkt
  * s kódem, který mezi zásobami není (cena SEIL 0, kód TOP nezná), dostane
- * cenu 0 a sklad 0, takže ho web neprodává (stejně jako dosud z Airtable).
- * Produkt bez kódu (akční kupóny) zůstane, jak je. Nákupní cena a sklad
- * mají tvar vyhledávání z Airtable (pole s jedním číslem), z nich přepočet
+ * cenu 0 a sklad 0, takže ho web neprodává. Produkt bez kódu (akční kupóny)
+ * zůstane, jak je. Nákupní cena a sklad jsou v záznamu pole s jedním číslem
+ * (vyhledávání v Airtable, odkud katalog přišel), z nich přepočet
  * (src/sortiment-vypocty.js) spočítá prodejní cenu, cenu za stránku
  * a multipacky; ruční cena má přednost.
  *
@@ -34,14 +31,10 @@
  * databázi TOP, do které má účet přístup; když se v ní STARE_DNI dní nic
  * neuložilo, upozorní (TOP nejspíš založil nový rok a účet do něj nemá
  * přístup: o ten žádá TOP u STORMWARE).
- *
- * Zapisuje i do přepnutí webu na One SEIL: Airtable ceny TOP už nedostává
- * a katalog One SEIL čtou vydané objednávky. Import z Airtable (před
- * přepnutím) je přepíše hodnotami z Airtable; další import TOP je vrátí.
  */
 
 import { limityTransakce } from './katalog.js';
-import { ChybaImportu } from './sortiment-import-airtable.js';
+import { ChybaImportu } from './sortiment.js';
 import { SCHEMA_TONERACEK } from './sortiment-schema-toneracek.js';
 import { sPrepoctem } from './sortiment-sprava.js';
 import { ciste, stejneVypocty } from './sortiment-vypocty.js';
@@ -315,7 +308,7 @@ export function textImportu(plan) {
 export async function zapisTop(tx, shopId, top, { cenyJdou = false, vyraditJde = false, kdo = null, rucne = false, ted = new Date() } = {}) {
   await limityTransakce(tx);
   await tx`SET LOCAL statement_timeout = '60s'`;
-  const [s] = await tx`SELECT schema_webu, zdroj FROM sortiment_eshopu WHERE shop_id = ${shopId} FOR UPDATE`;
+  const [s] = await tx`SELECT schema_webu FROM sortiment_eshopu WHERE shop_id = ${shopId} FOR UPDATE`;
   if (!s || s.schema_webu !== 'toneracek') throw new ChybaImportu('E-shop nevede sortiment Toneráčku.');
 
   const plan = planSPrepoctem(await sortimentToneracku(tx, shopId), top, { cenyJdou, vyraditJde });
@@ -350,5 +343,5 @@ export async function zapisTop(tx, shopId, top, { cenyJdou = false, vyraditJde =
               doNuly: plan.doNuly.slice(0, 50), velkeCeny: plan.velkeCeny.slice(0, 50), upozorneni: upozorneni.slice(0, 20),
             })},
             ${kdo})`;
-  return { ...plan, upozorneni, staraData: dni !== null && dni >= STARE_DNI ? dni : null, zdroj: s.zdroj };
+  return { ...plan, upozorneni, staraData: dni !== null && dni >= STARE_DNI ? dni : null };
 }

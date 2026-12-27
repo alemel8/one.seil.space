@@ -1,8 +1,7 @@
-// Minimální klient k Airtable REST API.
+// Minimální klient k Airtable REST API pro archiv základen
+// (scripts/archiv-airtable.js), jen čtení.
 //
-// Bez knihovny, jen fetch – stejně jako scripts/migrate-airtable-orders.js.
-// Pole se čtou přes ID (returnFieldsByFieldId=true), takže přejmenování
-// sloupce v Airtable import nerozbije.
+// Bez knihovny, jen fetch. Pole se čtou přes ID (returnFieldsByFieldId=true).
 //
 // Dvě věci, kvůli kterým to není jen wrapper nad fetch:
 //   1. URL příloh expirují po ~2 hodinách. Když stahování dojde na propadlý
@@ -21,19 +20,10 @@ async function brzda() {
   poslednich = Date.now();
 }
 
-export function jeNastaveno() {
-  return Boolean(process.env.AIRTABLE_API_KEY);
-}
-
+/** Token ze souboru, který archiv čte z --token-soubor. */
 function klic() {
   const k = process.env.AIRTABLE_API_KEY;
-  if (!k) {
-    throw new Error(
-      'Chybí AIRTABLE_API_KEY. Vytvoř si v Airtable Personal Access Token ' +
-      '(https://airtable.com/create/tokens) s právy data.records:read a ' +
-      'přístupem k oběma základnám, a vlož ho do .env.'
-    );
-  }
+  if (!k) throw new Error('Chybí token Airtable (--token-soubor).');
   return k;
 }
 
@@ -52,7 +42,7 @@ async function zavolej(url, { pokus = 0 } = {}) {
   }
   if (!res.ok) {
     const telo = await res.text().catch(() => '');
-    if (res.status === 401) throw new Error('Airtable odmítl token (401) – zkontroluj AIRTABLE_API_KEY.');
+    if (res.status === 401) throw new Error('Airtable odmítl token (401).');
     if (res.status === 403) throw new Error(`Token nemá přístup k ${url.pathname} (403) – přidej základnu do jeho scope.`);
     if (res.status === 404) throw new Error(`Airtable nenašel ${url.pathname} (404) – sedí ID základny a tabulky?`);
     throw new Error(`Airtable ${res.status}: ${telo.slice(0, 300)}`);
@@ -60,16 +50,14 @@ async function zavolej(url, { pokus = 0 } = {}) {
   return res.json();
 }
 
-/** Všechny záznamy tabulky (nebo jen ty, které projdou vzorcem), stránka po stránce. */
-export async function* zaznamy(baseId, tableId, { fieldIds, vzorec } = {}) {
+/** Všechny záznamy tabulky, stránka po stránce. */
+export async function* zaznamy(baseId, tableId) {
   let offset;
   do {
     const url = new URL(`${API}/${baseId}/${tableId}`);
     url.searchParams.set('returnFieldsByFieldId', 'true');
     url.searchParams.set('pageSize', '100');
     if (offset) url.searchParams.set('offset', offset);
-    for (const f of fieldIds ?? []) url.searchParams.append('fields[]', f);
-    if (vzorec) url.searchParams.set('filterByFormula', vzorec);
 
     const data = await zavolej(url);
     // Stránka se hned vydá ven, ať se její přílohy stáhnou dřív, než jejich
@@ -77,23 +65,6 @@ export async function* zaznamy(baseId, tableId, { fieldIds, vzorec } = {}) {
     yield* data.records;
     offset = data.offset;
   } while (offset);
-}
-
-/**
- * Hodnota jednoho pole u vybraných záznamů: Map ID → text. Čte jen to pole
- * (např. jméno pletařky, ne její e-mail a telefon), po padesáti ID.
- */
-export async function hodnotyPodleId(baseId, tableId, ids, fieldId) {
-  const mapa = new Map();
-  const platna = [...new Set(ids)].filter(id => /^rec[A-Za-z0-9]{14}$/.test(id));
-  for (let i = 0; i < platna.length; i += 50) {
-    const vzorec = `OR(${platna.slice(i, i + 50).map(id => `RECORD_ID()='${id}'`).join(',')})`;
-    for await (const rec of zaznamy(baseId, tableId, { fieldIds: [fieldId], vzorec })) {
-      const v = rec.fields?.[fieldId];
-      mapa.set(rec.id, String(typeof v === 'object' && v !== null ? (v.name ?? '') : (v ?? '')).trim());
-    }
-  }
-  return mapa;
 }
 
 /** Základny, které token vidí: [{ id, name, permissionLevel }] (archiv, P6). */
@@ -127,7 +98,7 @@ export async function zaznam(baseId, tableId, recordId) {
  * záznamu a zkusí to ještě jednou – jinak by delší běh skončil sérií
  * chyb jen proto, že mezitím uplynuly dvě hodiny.
  */
-export async function stahniPrilohu(priloha, { baseId, tableId, recordId, fieldId, bezObnovy = false }) {
+export async function stahniPrilohu(priloha, { baseId, tableId, recordId, fieldId }) {
   const zkus = async url => {
     const res = await fetch(url, { signal: AbortSignal.timeout(120_000) });
     if (!res.ok) return { ok: false, status: res.status };
@@ -139,15 +110,6 @@ export async function stahniPrilohu(priloha, { baseId, tableId, recordId, fieldI
 
   let r = await zkus(priloha.url);
   if (r.ok) return r.buf;
-
-  // Bez tokenu si čerstvý odkaz vyžádat nejde – v režimu ze souborů se dá
-  // jen říct, že export je starý a musí se udělat znovu.
-  if (bezObnovy) {
-    throw new Error(
-      `Odkaz na ${priloha.filename} propadl (${r.status}). ` +
-      'Export z Airtable je starší než dvě hodiny – udělej ho znovu.'
-    );
-  }
 
   const cerstvy = await zaznam(baseId, tableId, recordId);
   const pole = cerstvy.fields?.[fieldId] ?? [];

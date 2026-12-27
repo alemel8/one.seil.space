@@ -99,7 +99,7 @@ const CHYBY = Object.freeze({
   kolekceNeprazdna: 'Kolekci s produkty nejde smazat. Produkty nejdřív přesuňte do jiné kolekce.',
   spravce: 'Katalog pro e-shop zakládá jen správce.',
   toneracek: 'Toneráček má vlastní napojení, katalog v One SEILu nedostane.',
-  sortiment: 'E-shop má sortiment převzatý z Airtable, spravuje se na vlastní stránce katalogu.',
+  sortiment: 'E-shop má vlastní sortiment, spravuje se na jeho stránce katalogu.',
   problem: 'Problém už je vyřešený, nebo neexistuje.',
   fotka: 'Popisek fotky může mít nejvýš 200 znaků, druh vyberte ze seznamu a pořadí je celé číslo.',
   // Nahrání fotek (src/katalog-fotky.js)
@@ -390,8 +390,8 @@ export default async function obchodKatalogRoutes(fastify) {
   // ── Seznam produktů ──────────────────────────────────────────
   fastify.get('/obchod/katalog', async (request, reply) => {
     const eshopy = (await katalogyEshopu()).filter((e) => vidiEshop(request.user, e.id));
-    // E-shopy se sortimentem převzatým z Airtable (Dílna, Toneráček) mají
-    // vlastní stránku katalogu (src/routes/obchod-sortiment.js, etapa P3).
+    // E-shopy s vlastním sortimentem (Dílna, Toneráček) mají vlastní stránku
+    // katalogu (src/routes/obchod-sortiment.js).
     const sortimenty = (await eshopySortimentu(sql)).map(sVzhledem).filter((e) => vidiEshop(request.user, e.id));
     const slugEshopu = parametr(request.query.eshop).toLowerCase();
     const sortimentEshopu = sortimenty.find((e) => e.slug === slugEshopu && !eshopy.some((k) => k.id === e.id));

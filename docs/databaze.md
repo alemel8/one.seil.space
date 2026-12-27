@@ -111,7 +111,7 @@ nebo zakázka, ze které vznikla vydaná faktura. Zakládá a upravuje se v Úč
 | `invoice_id` | TEXT → accounting_invoices | vydaná faktura se odkazuje, nekopíruje |
 | `invoice_number` | TEXT | zůstává i bez vazby, aby šlo spárovat později |
 | `nabidka_id` | TEXT → nabidky, SET NULL | Vydaná nabídka zákazníkovi (Q), ze které práce vychází; předchozí krok řetězu (migrace 080) |
-| `airtable_id` | TEXT | partial UNIQUE – idempotence importu |
+| `airtable_id` | TEXT | ID záznamu u řádků převzatých z Airtable 8/2026 (partial UNIQUE) |
 
 `hr_work_report_projects` a `hr_work_report_locations` drží vícehodnotová
 čísla zakázek a lokality. Nejsou to projekty SEIL, ale **zakázková čísla
@@ -342,7 +342,7 @@ Položky objednávek.
 | `quantity` | INT | |
 | `price` | NUMERIC | Cena za kus |
 | `product_id` | TEXT | ID produktu v e-shopu |
-| `supplier_code` | TEXT | Kód dodavatele pro sklad (Airtable „ID Dodavatele"). **Není to `sku`** – to je interní kód Toneráčku. Prázdné = neznámý |
+| `supplier_code` | TEXT | Kód dodavatele pro sklad (v sortimentu Toneráčku pole „ID Dodavatele“). **Není to `sku`** – to je interní kód Toneráčku. Prázdné = neznámý |
 | `cost_price` | NUMERIC(10,2) | Nákupní cena za kus v okamžiku objednávky, na haléře (ne celé koruny jako `price`). NULL = e-shop ji neposlal (pseudo-položky, starší e-shop). **E-shopu se nikdy nevrací** – API vybírá sloupce položek výslovně (migrace 042) |
 | `cost_price_vat_included` | BOOLEAN | `TRUE` = `cost_price` s DPH, `FALSE` = bez DPH (Toneráček), NULL = neznámo |
 
@@ -468,12 +468,12 @@ ani `shop_orders` se nesahá: nastavení po e-shopech je ve vlastní tabulce 1:1
 | `crm_contact_id`, `crm_company_id` | TEXT → CRM, SET NULL | Kontakt podle e-mailu nebo ručně přiřazený a jeho firma |
 | `vyrizuje` | INT → users, SET NULL | Kdo poptávku vyřizuje; nová poptávka systému dostane člověka systému (`shop_poptavky.vyrizuje`). Kdo nevidí všechny systémy, vidí poptávky, které vyřizuje, a poptávky svých systémů |
 | `zhotovitel` | TEXT | U Dílny pletařka: výběr na kartě Pletařky sem zapíše jméno vybrané (pak je v detailu jen ke čtení), jinak volný text |
-| `nabidka_text`, `nabidka_plati_do`, `nabidka_odeslana_at` | TEXT, DATE, TIMESTAMPTZ | Nabídka odeslaná postaru (před migrací 067); píše je jen import z Airtable, detail ji ukáže ke čtení. Nové nabídky jsou v `nabidky` |
+| `nabidka_text`, `nabidka_plati_do`, `nabidka_odeslana_at` | TEXT, DATE, TIMESTAMPTZ | Nabídka odeslaná postaru (před migrací 067); nic je už nezapisuje, detail ji ukáže ke čtení. Nové nabídky jsou v `nabidky` |
 | `poznamka_obsluhy` | TEXT | Interní |
 | `smazat_po` | DATE | Lhůta uchování osobních údajů; NULL = řídí se objednávkou (záložka Ke smazání ji pak nebere) |
 | `shop_order_id` | TEXT → shop_orders, SET NULL | Objednávka z poptávky (partial UNIQUE: nejvýš jedna); od migrace 067 ji zapíše schválení nabídky, objednávka postaru ji má bez nabídky |
 | `externi_id` | TEXT | Klíč odesílatele, partial UNIQUE s `shop_id`: opakované odeslání nezdvojí |
-| `airtable_id` | TEXT | Partial UNIQUE: převzetí z Airtable se při opakování přeskočí |
+| `airtable_id` | TEXT | ID záznamu u poptávek převzatých z Airtable (partial UNIQUE) |
 | `prijato_at` | TIMESTAMPTZ | Kdy poptávka přišla (u převzatých z Airtable čas založení tam) |
 
 Indexy: `stav`, `shop_id`, `LOWER(email)`, `(prijato_at DESC, id DESC)`, kontakt a firma (partial), `vyrizuje` (partial, migrace 061: viditelnost se ptá při každém seznamu).
@@ -831,27 +831,27 @@ z 071, bez cizích klíčů:
 - `obchod_problemy.druh` navíc `faktura-smazana` (doklad, jehož faktura
   zmizela a výdejka se nemá na co přepojit).
 
-### Sortiment převzatý z Airtable (migrace 075)
-Krok 2 vypnutí Airtable (rozhodnutí majitele 10. 12. 2026): katalogy Dílny
-a Toneráčku v One SEIL ve tvaru, který weby znají ze svého schématu
-(`src/sortiment.js`). Jen nové tabulky, cizí klíče jen na `shops`, `users`
-a mezi nimi; smazání e-shopu vezme sortiment i historii.
+### Sortiment Dílny a Toneráčku (migrace 075)
+Katalogy Dílny a Toneráčku v One SEIL (rozhodnutí majitele 10. 12. 2026, dřív
+v Airtable) ve tvaru, který weby znají ze svého schématu
+(`src/sortiment.js`). Cizí klíče jen na `shops`, `users` a mezi tabulkami
+sortimentu; smazání e-shopu vezme sortiment i historii.
 
 - **`sortiment_eshopu`** (PK `shop_id` → shops, CASCADE): `schema_webu`
-  `dilna` / `toneracek`; `zdroj` `airtable` (do přepnutí: import přepisuje
-  vše, v One SEIL se needituje) / `one-seil` (zdrojem pravdy je One SEIL,
-  import odmítne zapisovat; CHECK: jen s `prepnuto_at`); `api` (GET
-  `/api/eshop/sortiment` vydává data); `verze` (ETag, roste s každou změnou
-  dat, ne s importem beze změny); `import_at` (poslední import, i beze
-  změny), `modified_by`, `modified_at`.
+  `dilna` / `toneracek`; `api` (GET `/api/eshop/sortiment` vydává data);
+  `verze` (ETag, roste s každou změnou dat, ne s importem beze změny);
+  `modified_by`, `modified_at`. Z přechodu z Airtable zbyly `zdroj`
+  (`airtable` / `one-seil`; oba e-shopy mají od 18. 12. 2026 `one-seil` a čte
+  ho už jen `src/plan-nakupu.js`), `prepnuto_at` (kdy) a `import_at` (poslední
+  import z Airtable). Nový řádek: `zdroj = 'one-seil'` a `prepnuto_at`, výchozí
+  hodnota sloupce je pořád `airtable`.
 - **`sortiment_zaznamy`** (PK `(shop_id, id)`, `shop_id` → sortiment_eshopu,
-  CASCADE): `id` ID záznamu z Airtable (CHECK `rec` + 14 znaků; nové
-  záznamy v One SEIL dostanou stejný tvar), `tabulka` klíč tabulky schématu,
-  `pole` JSON objekt podle klíčů schématu s hodnotami jako REST API Airtable
-  (CHECK objekt, nejvýš 100 000 znaků), `poradi` pořadí v Airtable (hledání
-  na webu Toneráčku na něm závisí), `vytvoreno` (`createdTime` z Airtable),
-  `zmeneno`. Indexy `(shop_id, tabulka, poradi, id)` a `(shop_id,
-  upper(btrim(pole->>'sku')))` pro živé dotazy podle SKU.
+  CASCADE): `id` ID záznamu (CHECK `rec` + 14 znaků, tvar z Airtable mají
+  i nové záznamy), `tabulka` klíč tabulky schématu, `pole` JSON objekt podle
+  klíčů schématu (CHECK objekt, nejvýš 100 000 znaků), `poradi` pořadí
+  v tabulce (hledání na webu Toneráčku na něm závisí, nové záznamy jdou na
+  konec), `vytvoreno`, `zmeneno`. Indexy `(shop_id, tabulka, poradi, id)`
+  a `(shop_id, upper(btrim(pole->>'sku')))` pro živé dotazy podle SKU.
 - **`sortiment_udalosti`**: `druh` `import` / `zalozeni` / `uprava` /
   `smazani` / `nastaveni`, `zaznam_id` bez FK (přežije smazání záznamu),
   `text` (≤ 500), `detail` JSONB (u importu počty a nejčastěji měněná pole),
@@ -1129,7 +1129,8 @@ Smazání řádku vezme kaskádou i profil pletařky v tomhle e-shopu (`pletarky
 Profil pletařky Dílny k registrovanému účtu e-shopu (migrace 065, CRM →
 Pletařky, `src/pletarky.js`), 1:1 k `crm_contact_shops`. Do `crm_contacts` se
 kvůli pletařkám nic nepíše. Zakládá ho registrace z e-shopu
-(`POST /api/eshop/pletarky`), obsluha a import z Airtable.
+(`POST /api/eshop/pletarky`) a obsluha; pět jich 7. 12. 2026 převzal import
+z Airtable.
 
 | Sloupec | Typ | Popis |
 |---|---|---|
@@ -1148,7 +1149,7 @@ kvůli pletařkám nic nepíše. Zakládá ho registrace z e-shopu
 | `pozvanka_odeslana_at` | TIMESTAMPTZ | Poslední pozvánka k nastavení hesla |
 | `zdroj` | TEXT | `formular-novy`, `formular-ucet`, `obsluha`, `import` |
 | `externi_id` | TEXT | Klíč odesílatele registrace (jeden vyplněný formulář), UNIQUE se `shop_id`; opakování vrátí tentýž profil |
-| `airtable_ids` | TEXT[] | Záznamy Airtable sloučené importem (trvale i v `pletarky_airtable`) |
+| `airtable_ids` | TEXT[] | Záznamy Airtable, ze kterých profil vznikl (trvale i v `pletarky_airtable`) |
 | `novy_ucet` | BOOL | Registrace účet v e-shopu založila nebo povýšila z hosta; vrací se i při opakování |
 | `created_by`, `modified_by` | INT → users (SET NULL) | |
 | `created_at`, `modified_at` | TIMESTAMPTZ | |
@@ -1164,13 +1165,9 @@ vezme kaskádou, záznam vyřazené pletařky je nechá; s rozpracovanou zakázk
 smazání ani odvolání neprojde (`aktivni-zakazka`).
 
 ### `pletarky_airtable`
-ID záznamů z Airtable, které převzal import pletařek
-(`src/pletarky-import.js`, migrace 065), bez osobních údajů. Řádek přežije
-smazání profilu, takže další běh importu profil smazaný v One SEIL
-(odvolání souhlasu, obsluha) znovu nezaloží a `--overit` ho vypíše zvlášť.
-Pozdější záznam se stejným e-mailem jako smazaný profil (duplicita přidaná
-do Airtable po převzetí) import zapíše rovnou bez profilu, takže profil
-z něj nevznikne ani po smazání starších záznamů v Airtable.
+ID záznamů z Airtable, které převzal import pletařek 7. 12. 2026 (migrace 065),
+bez osobních údajů. Řádek přežije smazání profilu. Import skončil a kód tabulku
+už nečte ani nezapisuje.
 
 | Sloupec | Typ | Popis |
 |---|---|---|

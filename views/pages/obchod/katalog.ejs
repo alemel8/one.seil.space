@@ -35,7 +35,7 @@
     <% } else { %>
     <p>Zatím žádný e-shop nemá katalog v One SEILu.</p>
     <% const sortimenty = (locals.prepinac || []).filter(e => e.href); if (sortimenty.length) { %>
-    <p data-odkazy-sortimentu>Sortiment převzatý z Airtable:
+    <p data-odkazy-sortimentu>Vlastní sortiment vedou:
       <% sortimenty.forEach(function (e, i) { %><%= i ? ', ' : '' %><a href="<%= e.href %>"><%= e.name %></a><% }) %></p>
     <style>[data-odkazy-sortimentu] a { color: var(--primary-dark); } [data-theme="dark"] [data-odkazy-sortimentu] a { color: var(--primary); }</style>
     <% } %>

@@ -24,7 +24,6 @@ import {
   podkladyPrehled, podkladySouhrn, podkladDetail, PODKLAD_STAVY, KATEGORIE_PRILOH,
 } from '../hr.js';
 import { addAttachment, isArchivableMime, deleteAttachment } from '../attachments.js';
-import { rozdelLokalitu } from '../airtable-map.js';
 import { rezimUprav } from '../upravy.js';
 import { jenDatum, prazskeDatum } from '../prazsky-cas.js';
 import { parametr, strankovani } from '../strankovani.js';
@@ -74,7 +73,14 @@ export function rozdelKody(text) {
   return [...new Set(String(text ?? '').split(/[,;\n]/).map(s => s.trim()).filter(Boolean))];
 }
 
-/** Řádek „Město, Země“ na lokalitu; víc lokalit = víc řádků. Dělí se na poslední čárce. */
+/** „Singapore, Singapore“ → město a země. Dělí se na poslední čárce. */
+function rozdelLokalitu(text) {
+  const s = String(text ?? '').trim();
+  const i = s.lastIndexOf(',');
+  return i === -1 ? { city: s, country: '' } : { city: s.slice(0, i).trim(), country: s.slice(i + 1).trim() };
+}
+
+/** Řádek „Město, Země“ na lokalitu; víc lokalit = víc řádků. */
 export function rozdelLokality(text) {
   const videne = new Set();
   return String(text ?? '').split(/\r?\n/)

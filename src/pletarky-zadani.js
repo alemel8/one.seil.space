@@ -40,8 +40,8 @@ import { typSouboru } from './poptavky.js';
 
 /**
  * Údaje poptávky, které pletařka vidí: [klíč v udaje, pole zadání, popisek].
- * Klíče posílá formulář Dílny „Upleteme za vás“ a stejné má import z Airtable
- * (src/airtable-map.js). Cokoli jiného z udaje (kosik, email_neplatny, …) se
+ * Klíče posílá formulář Dílny „Upleteme za vás“ a stejné mají poptávky
+ * převzaté z Airtable. Cokoli jiného z udaje (kosik, email_neplatny, …) se
  * nepřebírá.
  */
 export const UDAJE_ZADANI = Object.freeze([

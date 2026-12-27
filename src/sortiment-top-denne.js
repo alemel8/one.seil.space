@@ -9,14 +9,13 @@
  *    událost v historii sortimentu a push.
  *  - Úspěšný, který nezapsal skok nákupní ceny nebo našel stará data TOP
  *    (nový rok účetní jednotky bez přístupu), pošle push s upozorněním.
- *  - Běží pro každý e-shop se sortimentem Toneráčku, i před přepnutím webu
- *    na One SEIL (viz src/sortiment-top.js).
+ *  - Běží pro každý e-shop se sortimentem Toneráčku.
  */
 
 import { getDb } from './db.js';
 import { prazskyCas } from './prazsky-cas.js';
 import { sendPushToAll } from './push.js';
-import { ChybaImportu } from './sortiment-import-airtable.js';
+import { ChybaImportu } from './sortiment.js';
 import { nactiTop, nastaveniTop, zapisTop } from './sortiment-top.js';
 
 export const OKNO_OD_MIN = 5 * 60;

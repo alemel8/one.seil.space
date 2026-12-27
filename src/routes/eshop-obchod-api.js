@@ -4,7 +4,7 @@
  *
  *   GET  /api/eshop/katalog                       zveřejněný katalog s ETagem
  *   GET  /api/eshop/katalog/fotky/:nazev          soubor fotky zveřejněného produktu
- *   GET  /api/eshop/sortiment[?tabulka&sku|id]    sortiment převzatý z Airtable (075, Dílna a Toneráček; sklad Dílny ze skladu)
+ *   GET  /api/eshop/sortiment[?tabulka&sku|id]    sortiment Dílny a Toneráčku (075; sklad Dílny ze skladu)
  *   GET  /api/eshop/sklad[?sku=A,B]               dostupnost zboží
  *   POST /api/eshop/objednavky                    pokladna: objednávka s ověřenými cenami a rezervací
  *   POST /api/eshop/objednavky/:id/rezervace      držení kusů pro platbu kartou
@@ -136,15 +136,15 @@ export default async function eshopObchodApiRoutes(fastify) {
     return katalog;
   });
 
-  // ── Sortiment převzatý z Airtable (migrace 075) ────────────────
+  // ── Sortiment Dílny a Toneráčku (migrace 075) ──────────────────
 
   /*
    * Surové tabulky sortimentu ve tvaru, který web zná ze svého schématu
    * (src/sortiment.js). Bez filtru všechny tabulky, nebo jedna (`tabulka`),
    * s ETagem: web se ptá s If-None-Match a beze změny dostane 304. Se `sku`
    * nebo `id` živý výsek pro objednávku, bez cache (`bez_objednavky` pro
-   * odpis webu: sklad bez kusů té objednávky). Interní sklad Dílny po
-   * přepnutí počítá sklad One SEIL a ETag nese otisk kusů (src/sortiment-sklad.js).
+   * odpis webu: sklad bez kusů té objednávky). Interní sklad Dílny počítá
+   * sklad One SEIL a ETag nese otisk kusů (src/sortiment-sklad.js).
    * E-shop bez sortimentu nebo s vypnutým API dostane 404 nepodporovano.
    */
   fastify.get('/api/eshop/sortiment', { ...SKRYTO, errorHandler: chybaObchoduApi }, async (request, reply) => {

@@ -430,7 +430,6 @@ describe('mapování URL na položku katalogu', () => {
 
   test('vedlejší cesty patří ke své sekci', () => {
     assert.equal(key('/crm/smlouvy/9/smazat'), 'crm.firmy');
-    assert.equal(key('/ucetnictvi/migrace'), 'ucetnictvi.objednavky');
     // Seznam zálohových faktur hlídá právo Vydaných faktur, detail bydlí pod nimi.
     assert.equal(key('/ucetnictvi/zalohove-faktury'), 'ucetnictvi.vydane-faktury');
     assert.equal(key('/ucetnictvi/zalohove-faktury?q=ZF&page=2'), 'ucetnictvi.vydane-faktury');

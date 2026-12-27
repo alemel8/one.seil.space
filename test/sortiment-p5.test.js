@@ -1,13 +1,14 @@
-// Sortiment Dílny, etapa P5 vypnutí Airtable (src/sortiment-sklad.js,
-// src/sortiment.js, src/sortiment-vlnahep-denne.js). Hlídá:
+// Interní sklad sortimentu Dílny a denní import Vlna-Hep
+// (src/sortiment-sklad.js, src/sortiment.js, src/sortiment-vlnahep-denne.js).
+// Hlídá:
 //
-//  - interní sklad variant po přepnutí ze skladu One SEIL: na skladě minus
+//  - interní sklad variant ze skladu One SEIL: na skladě minus
 //    nevyfakturované objednávky (bez storna, čekající karty, výdejek, starých
 //    objednávek a faktur z doby před inventurou), balíček přes vazbu, SKU bez
 //    karty 0, záporný stav 0; `bez_objednavky` pro odpis webu;
 //  - ETag s otiskem kusů: beze změny 304, nová objednávka ho změní;
-//  - přepnutí Dílny chce sklad v režimu Evidence s datem „faktury od“;
-//  - správa: Skladem po přepnutí jen ke čtení, seznam a karta Napojení webu;
+//  - bez skladu v režimu Evidence s datem „faktury od“ uložená hodnota;
+//  - správa: Skladem jen ke čtení, seznam a karta Napojení webu;
 //  - položka balíčku: varianta, nebo produkt (jednoZ);
 //  - denní import Vlna-Hep: okno, pauza po chybě, nejvýš 3 pokusy, push.
 //
@@ -19,10 +20,10 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
-import { SCHEMATA, dotazSortimentu, etagSortimentu, tabulkaSchematu } from '../src/sortiment.js';
+import { vlozSortiment } from './pomocnici/sortiment.js';
+import { ChybaImportu, SCHEMATA, dotazSortimentu, etagSortimentu, tabulkaSchematu } from '../src/sortiment.js';
 import { otiskKusu, procNeniSklad } from '../src/sortiment-sklad.js';
-import { planImportu, zapisImport, ChybaImportu } from '../src/sortiment-import-airtable.js';
-import { PROC_AIRTABLE, PROC_SKLAD, nastavSortiment, procNeupravit, zalozZaznam } from '../src/sortiment-sprava.js';
+import { PROC_SKLAD, procNeupravit, zalozZaznam } from '../src/sortiment-sprava.js';
 import { POKUSU_ZA_DEN, adresaFeedu, tikImportuVlnaHep } from '../src/sortiment-vlnahep-denne.js';
 import { prazskyCas } from '../src/prazsky-cas.js';
 import * as S from '../src/sklad.js';
@@ -61,11 +62,10 @@ describe('sklad sortimentu bez databáze', () => {
     assert.equal(procNeniSklad({ rezim: 'evidence', faktury_od: '2026-12-20' }), null);
   });
 
-  test('Skladem Dílny po přepnutí počítá sklad One SEIL; Toneráčku se to netýká', () => {
-    assert.equal(procNeupravit(D, tab(D, 'varianty'), def(D, 'varianty', 'skladem'), 'one-seil'), PROC_SKLAD);
-    assert.equal(procNeupravit(D, tab(D, 'varianty'), def(D, 'varianty', 'skladem'), 'airtable'), PROC_AIRTABLE);
-    assert.equal(procNeupravit(D, tab(D, 'varianty'), def(D, 'varianty', 'skladem'), 'one-seil', { novy: true }), PROC_SKLAD);
-    assert.equal(procNeupravit(D, tab(D, 'varianty'), def(D, 'varianty', 'skladDodavatele'), 'one-seil'), null);
+  test('Skladem Dílny počítá sklad One SEIL; Toneráčku se to netýká', () => {
+    assert.equal(procNeupravit(D, tab(D, 'varianty'), def(D, 'varianty', 'skladem')), PROC_SKLAD);
+    assert.equal(procNeupravit(D, tab(D, 'varianty'), def(D, 'varianty', 'skladem'), { novy: true }), PROC_SKLAD);
+    assert.equal(procNeupravit(D, tab(D, 'varianty'), def(D, 'varianty', 'skladDodavatele')), null);
     assert.equal(T.skladZeSkladu, undefined);
   });
 
@@ -83,7 +83,7 @@ describe('sklad sortimentu bez databáze', () => {
   });
 });
 
-describe('P5 proti databázi a serveru', { skip: PRESKOCIT }, () => {
+describe('interní sklad a denní import proti databázi a serveru', { skip: PRESKOCIT }, () => {
   let sql;
   const shopy = [];
   const karty = [];
@@ -102,12 +102,6 @@ describe('P5 proti databázi a serveru', { skip: PRESKOCIT }, () => {
     let body;
     try { body = JSON.parse(text); } catch { body = text; }
     return { status: res.status, body, headers: res.headers };
-  }
-
-  function rec(tabulka, id, pole) {
-    const t = tab(D, tabulka);
-    const fields = Object.fromEntries(Object.entries(pole).map(([k, v]) => [t.pole.find((p) => p.klic === k).airtable, v]));
-    return { id, createdTime: '2026-11-01T08:00:00.000Z', fields };
   }
 
   async function karta(sku, { pocet = 1, naSklade = 0, kartaId = null } = {}) {
@@ -156,7 +150,6 @@ describe('P5 proti databázi a serveru', { skip: PRESKOCIT }, () => {
     return { id: u.id, req: pozadavky(cookie) };
   }
 
-  const nastav = (akce) => sql.begin((t) => nastavSortiment(t, ctx.shop, akce, {}));
   const skladem = (body) => Object.fromEntries(body.tabulky.varianty.map((z) => [z.pole.sku, z.pole.skladem]));
 
   before(async () => {
@@ -172,17 +165,16 @@ describe('P5 proti databázi a serveru', { skip: PRESKOCIT }, () => {
     await sql`INSERT INTO eshop_api_keys (shop_id, key_hash, label)
               VALUES (${shop.id}, ${crypto.createHash('sha256').update(ctx.klic).digest('hex')}, 'test')`;
 
-    const data = Object.fromEntries(D.tabulky.map((t) => [t.klic, []]));
-    data.produkty = [rec('produkty', rid('P', 1), { nazev: `Lofoty ${r}`, slug: `lofoty-${r}`, zobrazeno: true })];
-    data.varianty = [
-      rec('varianty', rid('V', 1), { sku: `VH-${R}1`, produkt: [rid('P', 1)], skladem: 4, cena: 189 }),
-      rec('varianty', rid('V', 2), { sku: `VH-${R}2`, produkt: [rid('P', 1)], skladem: 0, cena: 189 }),
-      rec('varianty', rid('V', 3), { sku: `VH-${R}3`, produkt: [rid('P', 1)], skladem: 7, cena: 189 }),
-    ];
-    data.balicky = [rec('balicky', rid('B', 1), { nazev: `Začínáme ${r}`, sku: `DV-${R}B1`, slug: `zaciname-${r}` })];
-    data.polozkyBalicku = [rec('polozkyBalicku', rid('L', 1), { oznaceni: 'Lofoty ×2', balicek: [rid('B', 1)], varianta: [rid('V', 1)], mnozstvi: 2 })];
-    await sql.begin((t) => zapisImport(t, shop.id, 'dilna', planImportu(D, data)));
-    await sql`UPDATE sortiment_eshopu SET api = TRUE WHERE shop_id = ${shop.id}`;
+    await vlozSortiment(sql, shop.id, 'dilna', {
+      produkty: [{ id: rid('P', 1), pole: { nazev: `Lofoty ${r}`, slug: `lofoty-${r}`, zobrazeno: true } }],
+      varianty: [
+        { id: rid('V', 1), pole: { sku: `VH-${R}1`, produkt: [rid('P', 1)], skladem: 4, cena: 189 } },
+        { id: rid('V', 2), pole: { sku: `VH-${R}2`, produkt: [rid('P', 1)], skladem: 0, cena: 189 } },
+        { id: rid('V', 3), pole: { sku: `VH-${R}3`, produkt: [rid('P', 1)], skladem: 7, cena: 189 } },
+      ],
+      balicky: [{ id: rid('B', 1), pole: { nazev: `Začínáme ${r}`, sku: `DV-${R}B1`, slug: `zaciname-${r}` } }],
+      polozkyBalicku: [{ id: rid('L', 1), pole: { oznaceni: 'Lofoty ×2', balicek: [rid('B', 1)], varianta: [rid('V', 1)], mnozstvi: 2 } }],
+    }, { api: true });
   });
 
   after(async () => {
@@ -205,24 +197,22 @@ describe('P5 proti databázi a serveru', { skip: PRESKOCIT }, () => {
     await sql.end();
   });
 
-  test('před přepnutím vydává API uložený sklad (kopie z Airtable)', async () => {
-    const res = await call('/api/eshop/sortiment');
-    assert.equal(res.status, 200, JSON.stringify(res.body));
-    assert.equal(res.body.sklad, 'zaznamy');
-    assert.equal(res.body.skladRezim, undefined);
-    assert.deepEqual(skladem(res.body), { [`VH-${R}1`]: 4, [`VH-${R}2`]: 0, [`VH-${R}3`]: 7 });
-    assert.doesNotMatch(res.headers.get('etag'), /-k/);
-  });
-
-  test('přepnutí Dílny chce sklad v režimu Evidence s datem faktur', async () => {
-    assert.deepEqual(await nastav('prepnout'), { chyba: 'prepnuti-bez-skladu' });
-    await sql`INSERT INTO shop_sklad (shop_id, rezim) VALUES (${ctx.shop}, 'vypnuto')`;
-    assert.deepEqual(await nastav('prepnout'), { chyba: 'prepnuti-bez-skladu' });
-    await sql`UPDATE shop_sklad SET rezim = 'evidence', sledovat_od = now() - interval '1 day', faktury_od = CURRENT_DATE - 1 WHERE shop_id = ${ctx.shop}`;
-    const v = await nastav('prepnout');
-    assert.equal(v.ok, true, JSON.stringify(v));
-    const [u] = await sql`SELECT text FROM sortiment_udalosti WHERE shop_id = ${ctx.shop} AND druh = 'nastaveni' ORDER BY id DESC LIMIT 1`;
-    assert.match(u.text, /přepnut na One SEIL/);
+  test('uložený sklad, dokud sklad e-shopu není v režimu Evidence s datem faktur', async () => {
+    const ulozeny = async (kdy) => {
+      const res = await call('/api/eshop/sortiment');
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      assert.equal(res.body.sklad, 'zaznamy', kdy);
+      assert.equal(res.body.skladRezim, undefined, kdy);
+      assert.deepEqual(skladem(res.body), { [`VH-${R}1`]: 4, [`VH-${R}2`]: 0, [`VH-${R}3`]: 7 }, kdy);
+      assert.doesNotMatch(res.headers.get('etag'), /-k/, kdy);
+    };
+    await ulozeny('e-shop bez skladu');
+    await sql`INSERT INTO shop_sklad (shop_id, rezim, faktury_od) VALUES (${ctx.shop}, 'vypnuto', CURRENT_DATE - 1)`;
+    await ulozeny('vypnutý sklad');
+    await sql`UPDATE shop_sklad SET rezim = 'soubeh', sledovat_od = now() - interval '1 day', faktury_od = NULL WHERE shop_id = ${ctx.shop}`;
+    await ulozeny('Souběh bez data faktur');
+    await sql`UPDATE shop_sklad SET rezim = 'evidence', faktury_od = CURRENT_DATE - 1 WHERE shop_id = ${ctx.shop}`;
+    assert.equal((await call('/api/eshop/sortiment')).body.sklad, 'one-seil');
   });
 
   test('sklad One SEIL: na skladě minus nevyfakturované objednávky', async () => {
@@ -318,19 +308,22 @@ describe('P5 proti databázi a serveru', { skip: PRESKOCIT }, () => {
     const v = (hhmm) => new Date(`${datum}T${hhmm}:00+01:00`);
     const env = { VLNAHEP_FEED_URL: 'https://feed.invalid/partnerFeed?token=TAJNE' };
     const nase = (spustene) => spustene.filter((x) => x.shopId === ctx.shop);
+    // Tik bere všechny e-shopy se sortimentem Dílny, i ze souběžných testů: počítá se jen náš.
     let pushu = 0;
-    let stazeni = 0;
     const volby = {
-      stahni: async (adresa) => { stazeni += 1; assert.equal(adresa, env.VLNAHEP_FEED_URL); throw new ChybaImportu('Feed odpověděl 503.'); },
-      push: async (zprava) => { pushu += 1; assert.doesNotMatch(JSON.stringify(zprava), /TAJNE/); },
+      stahni: async (adresa) => { assert.equal(adresa, env.VLNAHEP_FEED_URL); throw new ChybaImportu('Feed odpověděl 503.'); },
+      push: async (zprava, druh, { shopId }) => { if (shopId === ctx.shop) pushu += 1; assert.doesNotMatch(JSON.stringify(zprava), /TAJNE/); },
     };
+    const importu = async () => (await sql`
+      SELECT COUNT(*)::int AS n FROM sortiment_udalosti
+       WHERE shop_id = ${ctx.shop} AND druh = 'import' AND detail->>'zdroj' = 'vlnahep'`)[0].n;
     const tik = (hhmm, e = env) => tikImportuVlnaHep(sql, null, { env: e, ted: v(hhmm), ...volby }).then(nase);
 
     test('bez adresy, s VLNAHEP_IMPORT=0 a před 4:30 se nic nespouští', async () => {
       assert.deepEqual(await tik('05:00', {}), []);
       assert.deepEqual(await tik('05:00', { ...env, VLNAHEP_IMPORT: '0' }), []);
       assert.deepEqual(await tik('04:29'), []);
-      assert.equal(stazeni, 0);
+      assert.deepEqual([await importu(), pushu], [0, 0]);
     });
 
     test('chyba: událost a push, další pokus nejdřív za hodinu, nejvýš 3× za den', async () => {
@@ -344,7 +337,7 @@ describe('P5 proti databázi a serveru', { skip: PRESKOCIT }, () => {
       assert.deepEqual(await tik('06:40'), [{ shopId: ctx.shop, ok: false }]);
       assert.equal(POKUSU_ZA_DEN, 3);
       assert.deepEqual(await tik('09:00'), [], 'po třech pokusech už ne');
-      assert.equal(stazeni, 3);
+      assert.deepEqual([await importu(), pushu], [3, 3]);
     });
 
     test('po úspěšném importu ten den už ne', async () => {
@@ -353,7 +346,7 @@ describe('P5 proti databázi a serveru', { skip: PRESKOCIT }, () => {
         INSERT INTO sortiment_udalosti (shop_id, druh, text, detail, created_at)
         VALUES (${ctx.shop}, 'import', 'Import Vlna-Hep: založeno 0, upraveno 3, vyřazeno 0', ${sql.json({ zdroj: 'vlnahep', zalozeno: 0, upraveno: 3, vyrazeno: 0 })}, ${v('04:40')})`;
       assert.deepEqual(await tik('10:00'), []);
-      assert.equal(stazeni, 3);
+      assert.equal(await importu(), 1);
     });
   });
 });

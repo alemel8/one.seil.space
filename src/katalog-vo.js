@@ -9,8 +9,7 @@
 // odstranit. Objednávka bez e-shopu nebo e-shop bez katalogu píše dál volný
 // text.
 //
-// Katalog je sortiment e-shopu v One SEIL (sortiment_zaznamy, migrace 075),
-// i dokud ho vede Airtable (import jen čte):
+// Katalog je sortiment e-shopu v One SEIL (sortiment_zaznamy, migrace 075):
 //
 //  - Dílna (schéma dilna): varianty. Název jako na dokladu webu
 //    (nazevNaDoklad v eshop-dilnavlnenka.cz: „Značka Produkt - Odstín

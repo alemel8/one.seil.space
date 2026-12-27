@@ -39,5 +39,5 @@ poptávce ani o chybě (odpis skladu, nižší platba) nikomu nepřijde.
 
 ## 4. Později, jen se souhlasem majitele
 
-- [ ] Migrací smazat staré sloupce nabídky z `poptavky` (`nabidka_text`, `nabidka_plati_do`, `nabidka_odeslana_at`). Dnes je ještě píše import z Airtable a jeho ověření
+- [ ] Migrací smazat staré sloupce nabídky z `poptavky` (`nabidka_text`, `nabidka_plati_do`, `nabidka_odeslana_at`). Nic je už nezapisuje, čte je detail poptávky a textový návrh nabídky
 - [ ] Mimo plán, až bude potřeba: odkaz pro zákazníka ke schválení nabídky, PDF nabídky, nákupní objednávky dodavatelům

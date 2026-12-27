@@ -1,10 +1,9 @@
 /**
- * Interní sklad v sortimentu e-shopu ze skladu One SEIL (P5 vypnutí
- * Airtable, rozhodnutí majitele 10. 12. 2026, bod 4a).
+ * Interní sklad v sortimentu e-shopu ze skladu One SEIL (rozhodnutí
+ * majitele 10. 12. 2026).
  *
- * Do přepnutí vede pole „Skladem (ks)“ variant Dílny Airtable a web ho po
- * zaplacení sám odepisuje. Po přepnutí web nezapisuje nic a One SEIL ho
- * počítá ze skladových karet:
+ * Pole „Skladem (ks)“ variant Dílny web jen čte, nic do něj nezapisuje.
+ * One SEIL ho počítá ze skladových karet:
  *
  *   skladem SKU = ⌊(na skladě − otevřené rezervace − nevyfakturováno
  *                   + zbytek na cestě) / počet⌋,
@@ -28,9 +27,9 @@
  *    bez objednávky a zaniklých objednávek minus to, co z VO přišlo do
  *    skladu). Web ho ukazuje jako Skladem, bez počtu.
  *
- * Platí jen pro schéma s `skladZeSkladu` (Dílna), po přepnutí zdroje na
- * One SEIL a se skladem e-shopu v režimu Evidence, Souběh nebo Ostrý
- * s datem „faktury od“ (inventura). Jinak API vydává uloženou hodnotu.
+ * Platí jen pro schéma s `skladZeSkladu` (Dílna) a se skladem e-shopu
+ * v režimu Evidence, Souběh nebo Ostrý s datem „faktury od“ (inventura).
+ * Jinak API vydává uloženou hodnotu.
  */
 
 import { createHash } from 'node:crypto';
@@ -58,10 +57,10 @@ export function procNeniSklad(sklad) {
 
 /**
  * Jestli e-shop vydává interní sklad ze skladu One SEIL: { rezim, fakturyOd }
- * (datum jako YYYY-MM-DD) nebo null. `s` je řádek sortiment_eshopu (schema_webu, zdroj).
+ * (datum jako YYYY-MM-DD) nebo null.
  */
-export async function skladProSortiment(db, shopId, s, schema) {
-  if (!poleSkladu(schema) || s?.zdroj !== 'one-seil') return null;
+export async function skladProSortiment(db, shopId, schema) {
+  if (!poleSkladu(schema)) return null;
   const [k] = await db`SELECT rezim, to_char(faktury_od, 'YYYY-MM-DD') AS faktury_od FROM shop_sklad WHERE shop_id = ${shopId}`;
   if (procNeniSklad(k)) return null;
   return { rezim: k.rezim, fakturyOd: k.faktury_od };
@@ -163,8 +162,8 @@ export function otiskKusu(kusy) {
  * Sklad pro API sortimentu: { pole, rezim, fakturyOd, kusy, otisk } nebo null
  * (e-shop vydává uloženou hodnotu). Čte v transakci volajícího.
  */
-export async function skladSortimentu(db, shopId, s, schema, volby = {}) {
-  const k = await skladProSortiment(db, shopId, s, schema);
+export async function skladSortimentu(db, shopId, schema, volby = {}) {
+  const k = await skladProSortiment(db, shopId, schema);
   if (!k) return null;
   const kusy = await kusySkladu(db, shopId, k.fakturyOd, volby);
   return { ...poleSkladu(schema), rezim: k.rezim, fakturyOd: k.fakturyOd, kusy, otisk: otiskKusu(kusy) };

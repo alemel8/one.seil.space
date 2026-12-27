@@ -2,8 +2,8 @@
 // převzatý z webu Dílny i s jeho testy (src/__tests__/feed-vlnahep.test.ts):
 // čtení XML, rozbor popisu, mapování, ceny a plán. Nejdůležitější je, co
 // import při dalším běhu NESMÍ přepsat (od 12. 12. 2026 i prodejní cenu:
-// ceny Dílny jsou individuální). Databázová část: zápis až po
-// přepnutí na One SEIL, ověření, verze a strop.
+// ceny Dílny jsou individuální). Databázová část: zápis, ověření, verze
+// a strop.
 //
 //   DATABASE_URL=postgresql://…@127.0.0.1/… node --test test/sortiment-vlnahep.test.js
 
@@ -12,12 +12,12 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { lokalniDatabaze, PRESKOCIT } from './pomocnici/server.js';
-import { ChybaImportu } from '../src/sortiment-import-airtable.js';
+import { vlozSortiment } from './pomocnici/sortiment.js';
 import {
   jePlatneSku, materialyZeSlozeni, nactiFeedXml, nakupSeSlevou, naplanujVlnaHep, noveIdZaznamu, odvodSlevy, overVlnaHep, provedPlan, sediNaSlevu,
   rozeberPopis, sestavKatalogZFeedu, skuZKodu, slevyKZapisu, zapisSlevy, zapisVlnaHep, sortimentPodleTabulekDilny,
 } from '../src/sortiment-vlnahep.js';
-import { VZOR_ID } from '../src/sortiment.js';
+import { ChybaImportu, VZOR_ID } from '../src/sortiment.js';
 
 function polozkaXml(kod, nazev, sklad, navic = '') {
   return `<SHOPITEM>
@@ -414,7 +414,7 @@ describe('plán importu', () => {
     assert.deepEqual(plan.zalozit.map((z) => z.id), ['rec00000000009999']);
   });
 
-  test('noveIdZaznamu: tvar Airtable', () => {
+  test('noveIdZaznamu: rec a 14 znaků jako ostatní záznamy', () => {
     for (let i = 0; i < 50; i++) assert.match(noveIdZaznamu(), VZOR_ID);
   });
 
@@ -525,18 +525,21 @@ describe('zápis proti databázi', { skip: PRESKOCIT }, () => {
   const r = crypto.randomBytes(4).toString('hex');
   const xml = feed(polozkaXml('NEPAL6002', 'Nepál 6002', 10), polozkaXml('NEPAL6019', 'Nepál 6019', 0));
 
-  /** E-shop se sortimentem Dílny a výchozími kategoriemi; `prepnuto` = zdrojem je One SEIL. */
-  async function dilna(prepnuto) {
+  /** E-shop se sortimentem Dílny a výchozími kategoriemi. */
+  async function dilna() {
     const [s] = await sql`INSERT INTO shops (slug, name, url, active) VALUES (${`vh-${shopy.length}-${r}`}, ${`Vlna-Hep ${r}`}, 'https://vh.example.invalid', FALSE) RETURNING id`;
     shopy.push(s.id);
-    await sql`INSERT INTO sortiment_eshopu (shop_id, schema_webu, zdroj, prepnuto_at) VALUES (${s.id}, 'dilna', ${prepnuto ? 'one-seil' : 'airtable'}, ${prepnuto ? new Date() : null})`;
-    await sql`INSERT INTO sortiment_zaznamy (shop_id, id, tabulka, pole, poradi) VALUES
-      (${s.id}, ${KAT_PRIZE}, 'kategorie', '{"slug":"prize","nazev":"Příze"}', 1),
-      (${s.id}, ${KAT_GAL}, 'kategorie', '{"slug":"galanterie","nazev":"Galanterie"}', 2)`;
+    await vlozSortiment(sql, s.id, 'dilna', {
+      kategorie: [{ id: KAT_PRIZE, pole: { slug: 'prize', nazev: 'Příze' } }, { id: KAT_GAL, pole: { slug: 'galanterie', nazev: 'Galanterie' } }],
+    });
     return s.id;
   }
   const zapis = (shopId, x, volby = {}) => sql.begin((tx) => zapisVlnaHep(tx, shopId, katalog(x), volby));
   const verze = async (shopId) => Number((await sql`SELECT verze FROM sortiment_eshopu WHERE shop_id = ${shopId}`)[0].verze);
+  // Bez neúspěchů: ty sem může zapsat souběžný test denního importu (sortiment-p5), tik bere všechny e-shopy.
+  const udalosti = (shopId) => sql`
+    SELECT druh, text FROM sortiment_udalosti
+     WHERE shop_id = ${shopId} AND detail->>'ok' IS DISTINCT FROM 'false' ORDER BY id`;
 
   before(() => { sql = postgres(lokalniDatabaze(), { max: 2, onnotice: () => {} }); });
   after(async () => {
@@ -545,15 +548,20 @@ describe('zápis proti databázi', { skip: PRESKOCIT }, () => {
     await sql.end();
   });
 
-  test('do přepnutí na One SEIL nezapíše nic', async () => {
-    const shopId = await dilna(false);
-    await assert.rejects(zapis(shopId, xml), (e) => e instanceof ChybaImportu && /Do přepnutí/.test(e.message));
-    const [{ n }] = await sql`SELECT COUNT(*)::int AS n FROM sortiment_zaznamy WHERE shop_id = ${shopId}`;
-    assert.equal(n, 2);
+  test('jen sortiment Dílny: Toneráčku ani e-shopu bez sortimentu nic nezapíše', async () => {
+    const [bez] = await sql`INSERT INTO shops (slug, name, url, active) VALUES (${`vh-bez-${r}`}, ${`Vlna-Hep bez ${r}`}, 'https://vh.example.invalid', FALSE) RETURNING id`;
+    const [ton] = await sql`INSERT INTO shops (slug, name, url, active) VALUES (${`vh-ton-${r}`}, ${`Vlna-Hep Toneráček ${r}`}, 'https://vh.example.invalid', FALSE) RETURNING id`;
+    shopy.push(bez.id, ton.id);
+    await vlozSortiment(sql, ton.id, 'toneracek');
+    for (const { id } of [bez, ton]) {
+      await assert.rejects(zapis(id, xml), (e) => e instanceof ChybaImportu && /nevede sortiment Dílny/.test(e.message));
+    }
+    const [{ n }] = await sql`SELECT COUNT(*)::int AS n FROM sortiment_zaznamy WHERE shop_id = ANY(${[bez.id, ton.id]})`;
+    assert.equal(n, 0);
   });
 
-  test('po přepnutí založí, ověří a zvýší verzi; opakovaný běh nic nezmění', async () => {
-    const shopId = await dilna(true);
+  test('založí, ověří a zvýší verzi; opakovaný běh nic nezmění', async () => {
+    const shopId = await dilna();
     const plan = await zapis(shopId, xml);
     assert.equal(plan.zalozit.length, 6, 'značka, 2 materiály, produkt a 2 varianty');
     assert.equal(await verze(shopId), 2);
@@ -566,12 +574,11 @@ describe('zápis proti databázi', { skip: PRESKOCIT }, () => {
     const znovu = await zapis(shopId, xml);
     assert.equal(znovu.zalozit.length + znovu.upravit.length, 0);
     assert.equal(await verze(shopId), 2, 'beze změny verze stojí');
-    const udalosti = await sql`SELECT text FROM sortiment_udalosti WHERE shop_id = ${shopId} ORDER BY id`;
-    assert.deepEqual(udalosti.map((u) => u.text), ['Import Vlna-Hep: založeno 6, upraveno 0, vyřazeno 0', 'Import Vlna-Hep: založeno 0, upraveno 0, vyřazeno 0']);
+    assert.deepEqual((await udalosti(shopId)).map((u) => u.text), ['Import Vlna-Hep: založeno 6, upraveno 0, vyřazeno 0', 'Import Vlna-Hep: založeno 0, upraveno 0, vyřazeno 0']);
   });
 
   test('změna feedu přepíše jen pole feedu, ruční údaje v záznamu zůstanou', async () => {
-    const shopId = await dilna(true);
+    const shopId = await dilna();
     await zapis(shopId, xml);
     await sql`UPDATE sortiment_zaznamy SET pole = pole || '{"skladem": 4, "nazev": "Ruční", "cena": 55}'::jsonb || jsonb_build_object('prodejCenaBezDph', 55 / 1.21::float8) WHERE shop_id = ${shopId} AND pole->>'kodDodavatele' = 'NEPAL6002'`;
     const plan = await zapis(shopId, feed(polozkaXml('NEPAL6002', 'Nepál 6002', 25), polozkaXml('NEPAL6019', 'Nepál 6019', 0)));
@@ -581,8 +588,8 @@ describe('zápis proti databázi', { skip: PRESKOCIT }, () => {
     assert.equal(await verze(shopId), 3);
   });
 
-  test('partnerské slevy jdou vyplnit i do přepnutí, jednou a bez přepsání vyplněné', async () => {
-    const shopId = await dilna(false);
+  test('partnerské slevy se vyplní jednou, vyplněná se nepřepíše', async () => {
+    const shopId = await dilna();
     const P = 'recPRODUKTNEPAL01';
     await sql`INSERT INTO sortiment_zaznamy (shop_id, id, tabulka, pole, poradi) VALUES
       (${shopId}, ${P}, 'produkty', ${JSON.stringify({ nazev: 'Nepál', skupinaDodavatele: '305 NEPAL' })}::text::jsonb, 1),
@@ -595,14 +602,13 @@ describe('zápis proti databázi', { skip: PRESKOCIT }, () => {
     assert.equal(await verze(shopId), 2);
     assert.equal(await vyplnit(), 0, 'vyplněnou nepřepíše');
     assert.equal(await verze(shopId), 2);
-    const udalosti = await sql`SELECT druh, text FROM sortiment_udalosti WHERE shop_id = ${shopId}`;
-    assert.deepEqual(udalosti.map((u) => [u.druh, u.text]), [['uprava', 'Partnerské slevy z ceníku Vlna-Hep: vyplněno 1 produktů']]);
+    assert.deepEqual((await udalosti(shopId)).map((u) => [u.druh, u.text]), [['uprava', 'Partnerské slevy z ceníku Vlna-Hep: vyplněno 1 produktů']]);
   });
 
   test('nad stropem a s blokující chybou se nezapíše nic', async () => {
-    const shopId = await dilna(true);
+    const shopId = await dilna();
     await assert.rejects(zapis(shopId, xml, { strop: 3 }), /strop je 3/);
-    const jinySku = await dilna(true);
+    const jinySku = await dilna();
     await sql`INSERT INTO sortiment_zaznamy (shop_id, id, tabulka, pole) VALUES (${jinySku}, 'recJINEZBOZI00000', 'varianty', '{"sku":"VH-NEPAL6002"}')`;
     await assert.rejects(zapis(jinySku, xml), /VH-NEPAL6002/);
     const [{ n }] = await sql`SELECT COUNT(*)::int AS n FROM sortiment_zaznamy WHERE shop_id = ANY(${[shopId, jinySku]})`;

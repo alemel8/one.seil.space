@@ -127,7 +127,7 @@ export const ACCESS_SECTIONS = [
       {
         skupina: 'objednavky', label: 'Objednávky',
         items: [
-          { key: 'ucetnictvi.objednavky', label: 'Přijaté objednávky', path: '/ucetnictvi/objednavky', extraPaths: ['/ucetnictvi/migrace'], finance: true },
+          { key: 'ucetnictvi.objednavky', label: 'Přijaté objednávky', path: '/ucetnictvi/objednavky', finance: true },
           // Dřív Fakturační podklady v Lidé & Kultura (klíč lide.podklady, migrace 054).
           // Částky jsou výdělky konkrétních lidí, proto zůstává jen pro správce.
           // Od migrace 080 záložka Práce téže stránky jako zboží.

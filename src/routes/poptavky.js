@@ -4,8 +4,8 @@
 // a objednávka) mají vlastní sekci, src/routes/vydane-nabidky.js.
 //
 // Jádro (stavy, založení, dotazy seznamu a detailu) je v src/poptavky.js:
-// sdílí ho API e-shopů, veřejný formulář statických stránek i import
-// z Airtable. Tady je jen to, co patří k obrazovkám administrace.
+// sdílí ho API e-shopů i veřejný formulář statických stránek. Tady je jen
+// to, co patří k obrazovkám administrace.
 //
 // Právo na sekci hlídá strážce matice podle cesty (ucetnictvi.poptavky).
 // Které poptávky kdo vidí, hlídá tenhle plugin: seznam jen s rozsahem

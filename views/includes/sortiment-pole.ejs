@@ -4,7 +4,7 @@
 
     include('../../includes/sortiment-pole', { p, F, shop, tituly, textHodnoty, pridat })
 
-  p        { def (pole schématu), hodnota, proc (důvod zámku), hint, moznosti, hledani, protejsek }
+  p        { def (pole schématu), hodnota, proc (důvod zámku), moznosti, hledani, protejsek }
   F        id formuláře (form=)
   tituly   Map id → { titulek, publicId } záznamů ve vazbách (odkaz vede na veřejné ID)
   pridat   { klíč: text } rozepsaného pole „Přidat“ u vazby (nový záznam po chybě), nepovinné
@@ -19,7 +19,7 @@
   const def = p.def;
   const detail = (publicId) => '/obchod/katalog/sortiment/' + publicId;
   const krok = (d) => d.desetinnych === 0 ? 1 : (d.desetinnych ? Math.pow(10, -d.desetinnych) : 'any');
-  const napoveda = p.hint ? '🔒 ' + p.hint : (!p.proc && def.popis ? def.popis : '');
+  const napoveda = p.proc ? '🔒 ' + p.proc : def.popis || '';
   const vstup = () => {
     const zaklad = { label: def.nazev, name: 'p_' + def.klic, id: 'pole-' + def.klic, form: F, value: p.hodnota, required: Boolean(def.povinne) && def.typ !== 'zaskrtavaci', hint: def.popis || undefined };
     switch (def.typ) {
@@ -94,7 +94,7 @@
   label: def.nazev, name: 'p_' + def.klic, stale: true, value: p.hodnota, zobraz: textHodnoty(def, p.hodnota),
   typ: def.typ === 'url' ? 'url' : def.typ === 'dlouhyText' ? 'textarea' : 'text',
   tridaHodnoty: ['sku', 'slug', 'skupinaDodavatele'].includes(def.klic) ? 'pole-mono' : undefined,
-  hint: p.hint ? '🔒 ' + p.hint : undefined,
+  hint: '🔒 ' + p.proc,
 } }) %>
 <% } else { const v = vstup(); if (v) { %>
 <%- include('pole', { pole: v }) %>

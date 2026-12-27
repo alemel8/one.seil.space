@@ -375,7 +375,6 @@ export const PRAVIDLA_ADRES = Object.freeze({
   '/ucetnictvi/objednavky/vybrane/expedice': KOD('vybrané objednávky jen v rozsahu'),
   '/ucetnictvi/objednavky/vybrane/stitky': KOD('vybrané objednávky jen v rozsahu'),
   '/ucetnictvi/objednavky/vybrane/objednat': KOD('vybrané objednávky jen v rozsahu (objednatUDodavatele)'),
-  '/ucetnictvi/migrace': ODEPRIT('převod objednávek z Airtable'),
 
   // Poptávky a nabídky
   '/ucetnictvi/poptavky': KOD('seznam poptávek v rozsahu'),
@@ -494,7 +493,6 @@ export const PRAVIDLA_ADRES = Object.freeze({
   '/obchod/katalog/sortiment/hromadne': KOD('e-shop jen v rozsahu'),
   '/obchod/katalog/sortiment/hledat': KOD('e-shop jen v rozsahu'),
   '/obchod/katalog/sortiment/novy': KOD('e-shop jen v rozsahu'),
-  '/obchod/katalog/sortiment/nastaveni': KOD('e-shop jen v rozsahu, mění jen správce'),
   '/obchod/katalog/sortiment/import-vlnahep': KOD('e-shop jen v rozsahu, spouští jen správce'),
   '/obchod/katalog/sortiment/import-top': KOD('e-shop jen v rozsahu, spouští jen správce'),
   '/obchod/katalog/sortiment/:zid': zaznamSortimentu,

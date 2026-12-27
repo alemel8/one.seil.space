@@ -1,16 +1,13 @@
 #!/usr/bin/env node
 /**
  * Import feedu dodavatele Vlna-Hep do sortimentu Dílny v One SEIL
- * (P2 převodu katalogů). Logika je v src/sortiment-vlnahep.js, převzatá
- * z denního importu webu Dílny do Airtable.
+ * (src/sortiment-vlnahep.js; denně ho dělá server,
+ * src/sortiment-vlnahep-denne.js).
  *
  *   DATABASE_URL=… node scripts/import-vlnahep.js (--url-soubor=cesta | --soubor=feed.xml)
  *     [--zapsat --cil=<název databáze>] [--strop=300] [--vyradit] [--ceny] [--vypis=cesta.json]
  *
- * Bez --zapsat jen vypíše plán proti sortimentu (spojení jen pro čtení). Do
- * přepnutí Dílny na One SEIL je sortiment zrcadlem Airtable, kam feed denně
- * ve 4:07 zapisuje web Dílny: plán má být prázdný, jinak se pravidla One SEIL
- * od webu liší (nebo se feed od rána změnil). Zápis jde jen po přepnutí.
+ * Bez --zapsat jen vypíše plán proti sortimentu (spojení jen pro čtení).
  *
  *   --url-soubor  soubor s adresou feedu (je v ní přístupový token dodavatele:
  *                 nikam se nevypisuje, ani v chybě)
@@ -21,7 +18,7 @@
  *   --slevy       místo importu odvodí partnerské slevy produktů z dnešních
  *                 nákupních cen a ceníku ve feedu a vypíše je; s --zapsat
  *                 vyplní ty, kde sedí všechny varianty a slevu ještě nikdo
- *                 nevyplnil (pole vede jen One SEIL, jde i do přepnutí)
+ *                 nevyplnil
  *
  * Skript nenačítá .env (tam je produkce).
  */
@@ -29,7 +26,7 @@
 import fs from 'node:fs';
 import process from 'node:process';
 import postgres from 'postgres';
-import { ChybaImportu } from '../src/sortiment-import-airtable.js';
+import { ChybaImportu } from '../src/sortiment.js';
 import {
   PORADI_IMPORTU, nactiFeedXml, naplanujVlnaHep, odvodSlevy, pocetZapisu, sestavKatalogZFeedu, slevyKZapisu,
   sortimentPodleTabulekDilny, zapisSlevy, zapisVlnaHep,
@@ -109,9 +106,9 @@ async function rezimImportu(shop, katalog) {
   const plan = await db.begin(async (tx) => {
     if (!ZAPSAT) {
       await tx`SET TRANSACTION READ ONLY`;
-      const [s] = await tx`SELECT zdroj, verze FROM sortiment_eshopu WHERE shop_id = ${shop.id}`;
-      if (!s) throw new ChybaImportu('Dílna sortiment v One SEIL nevede (chybí import z Airtable).');
-      console.log(`Sortiment: verze ${s.verze}, zdroj ${s.zdroj}${s.zdroj === 'airtable' ? ' (zrcadlo Airtable: plán má být prázdný)' : ''}\n`);
+      const [s] = await tx`SELECT verze FROM sortiment_eshopu WHERE shop_id = ${shop.id}`;
+      if (!s) throw new ChybaImportu('Dílna sortiment v One SEIL nevede.');
+      console.log(`Sortiment: verze ${s.verze}\n`);
       return naplanujVlnaHep(katalog, await sortimentPodleTabulekDilny(tx, shop.id), VOLBY);
     }
     await tx`SET LOCAL lock_timeout = '5s'`;

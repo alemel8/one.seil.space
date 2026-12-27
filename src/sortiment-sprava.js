@@ -1,25 +1,22 @@
 /**
- * Správa sortimentu e-shopů v One SEIL (etapa P3 vypnutí Airtable):
- * Obchod → Katalog pro Dílnu a Toneráček (src/routes/obchod-sortiment.js).
+ * Správa sortimentu e-shopů v One SEIL: Obchod → Katalog pro Dílnu
+ * a Toneráček (src/routes/obchod-sortiment.js).
  *
  *  - Co jde u pole upravit, říká procNeupravit(): systémová a vypočtená pole
  *    ne (kromě ruční ceny Toneráčku), SKU a pole „neměnit“ ne (při založení
- *    záznamu ta povinná ano). Do přepnutí (zdroj 'airtable') jen pole, která
- *    vede jen One SEIL: ostatní by další import z Airtable přepsal.
+ *    záznamu ta povinná ano), interní sklad Dílny počítá sklad One SEIL.
  *  - Vazba s protějškem v druhé tabulce (Toneráček: produkt ↔ multipack,
- *    produkt ↔ tiskárna) se po přepnutí mění na obou stranách naráz, jako
- *    v Airtable: přidaný záznam se připíše na konec protějšku, odebraný z něj
- *    zmizí (upravyProtejsku).
- *  - Zakládat záznamy jde až po přepnutí (zalozZaznam): do té doby by je
- *    import z Airtable smazal. Nové ID má tvar rec… jako z Airtable.
- *  - Napojení webu (nastavSortiment, jen správce): API pro web zapnout
- *    a vypnout, zdroj pravdy přepnout na One SEIL a vrátit na Airtable.
- *  - Hodnoty se ukládají v podobě REST API Airtable, jak je čtou weby:
- *    prázdné pole chybí, zaškrtnuté je true, vazby jsou pole ID, volby text.
+ *    produkt ↔ tiskárna) se mění na obou stranách naráz: přidaný záznam se
+ *    připíše na konec protějšku, odebraný z něj zmizí (upravyProtejsku).
+ *  - Nový záznam (zalozZaznam) dostane ID ve tvaru rec… jako záznamy
+ *    převzaté z Airtable, weby ho čekají stejné.
+ *  - Hodnoty se ukládají v podobě, v jaké je čtou weby (REST API Airtable,
+ *    odkud katalogy přišly): prázdné pole chybí, zaškrtnuté je true, vazby
+ *    jsou pole ID, volby text.
  *  - Každý zápis je jedna transakce: zámek řádku sortiment_eshopu (stejně
- *    jako importy), kontrola souběhu u úpravy záznamu, přepočet vypočtených
- *    polí celého sortimentu (src/sortiment-vypocty.js), verze + 1 (ETag
- *    webu) a událost do historie každého změněného záznamu.
+ *    jako importy TOP a Vlna-Hep), kontrola souběhu u úpravy záznamu,
+ *    přepočet vypočtených polí celého sortimentu (src/sortiment-vypocty.js),
+ *    verze + 1 (ETag webu) a událost do historie každého změněného záznamu.
  */
 
 import crypto from 'node:crypto';
@@ -51,11 +48,9 @@ const MAX_HODNOTY_V_HISTORII = 300;
 
 const SYSTEMOVE = new Set(['vytvoreno', 'zmeneno']);
 
-/** Důvod, který platí pro všechna pole z Airtable; stránka ho říká jednou nahoře. */
-export const PROC_AIRTABLE = 'Do přepnutí na One SEIL se upravuje v Airtable.';
 export const PROC_SKLAD = 'Počítá sklad One SEIL: inventura, příjem z faktur dodavatele, výdejky a nevyfakturované objednávky (Obchod → Sklad).';
 
-/** Pole interního skladu, které po přepnutí počítá sklad One SEIL (src/sortiment-sklad.js). */
+/** Pole interního skladu, které počítá sklad One SEIL (src/sortiment-sklad.js). */
 export const jePoleSkladu = (schema, tabulka, pole) =>
   poleSkladu(schema)?.tabulka === tabulka.klic && poleSkladu(schema)?.pole === pole.klic;
 
@@ -78,27 +73,25 @@ export function protejsekVazby(schema, tabulka, pole) {
 const jeNemenne = (pole) => pole.klic === 'sku' || /neměnit/i.test(pole.popis ?? '');
 
 /**
- * Proč pole nejde v One SEIL upravit, nebo null. `tabulka` a `pole` jsou
- * definice ze schématu, `zdroj` sortimentu e-shopu ('airtable' | 'one-seil').
- * `novy`: zakládá se záznam, neměnné pole, které je povinné (SKU, adresa),
- * se vyplní teď poprvé.
+ * Proč pole nejde upravit, nebo null. `tabulka` a `pole` jsou definice ze
+ * schématu. `novy`: zakládá se záznam, neměnné pole, které je povinné (SKU,
+ * adresa), se vyplní teď poprvé.
  */
-export function procNeupravit(schema, tabulka, pole, zdroj, { novy = false } = {}) {
+export function procNeupravit(schema, tabulka, pole, { novy = false } = {}) {
   if (SYSTEMOVE.has(pole.typ)) return 'Vyplňuje systém.';
   if (pole.typ === 'vypocet' && !RUCNI_VYPOCTY[schema.nazev]?.[tabulka.klic]?.includes(pole.klic)) return 'Počítá se samo.';
-  if (zdroj === 'one-seil' && jePoleSkladu(schema, tabulka, pole)) return PROC_SKLAD;
+  if (jePoleSkladu(schema, tabulka, pole)) return PROC_SKLAD;
   if (jeNemenne(pole) && !(novy && pole.povinne)) return 'Neměnit: odkazuje se na ně web, objednávky a vyhledávače.';
   if (pole.typ === 'odkaz') {
     if (!tabulkaSchematu(schema, pole.tabulka)) return 'Neznámá tabulka vazby.';
     if (protejsekVazby(schema, tabulka, pole)?.nejasny) return 'Vazba má v cílové tabulce víc protějšků, One SEIL ji neumí upravit.';
   }
-  if (zdroj !== 'one-seil' && pole.airtable) return PROC_AIRTABLE;
   return null;
 }
 
 /** Pole tabulky, která jdou upravit (s `novy` při založení záznamu). */
-export const upravitelnaPole = (schema, tabulka, zdroj, moznosti) =>
-  tabulka.pole.filter((p) => procNeupravit(schema, tabulka, p, zdroj, moznosti) === null);
+export const upravitelnaPole = (schema, tabulka, moznosti) =>
+  tabulka.pole.filter((p) => procNeupravit(schema, tabulka, p, moznosti) === null);
 
 /** Klíč pole, které záznam pojmenovává (název, jinak první pole). */
 export function klicTitulku(tabulka) {
@@ -164,7 +157,7 @@ function platneDatum(s) {
 }
 
 /**
- * Hodnota pole z formuláře v podobě Airtable. `vstup` je hodnota z těla
+ * Hodnota pole z formuláře, jak se ukládá. `vstup` je hodnota z těla
  * (u více voleb a vazeb může být pole), `puvodni` dnešní hodnota záznamu
  * (volba mimo nabídku, kterou záznam už má, zůstane platná), `existuje`
  * (tabulka, id) → boolean pro vazby. Vrací { hodnota } (undefined = pole
@@ -246,7 +239,7 @@ export function stejneNaMista(pole, ulozene, zFormulare) {
   return Math.abs(Math.round(ulozene * m) / m - zFormulare) < 1e-9;
 }
 
-/** Shoda dvou hodnot v podobě Airtable (čísla s tolerancí plovoucí čárky). */
+/** Shoda dvou uložených hodnot (čísla s tolerancí plovoucí čárky). */
 export function stejnaHodnota(a, b) {
   const prazdna = (v) => v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0) || v === false;
   if (prazdna(a) || prazdna(b)) return prazdna(a) && prazdna(b);
@@ -362,7 +355,7 @@ async function zapis(tx, shopId, schema, zaznamy, { kdo, text }) {
       FROM jsonb_to_recordset(${tx.json(udalosti)}) AS x(zaznam_id text, druh text, text text, detail jsonb)`;
 }
 
-/** „Poslední změna“ záznamu, kterou do přepnutí vyplňoval Airtable sám. */
+/** „Poslední změna“ záznamu (pole typu zmeneno): vyplňuje ji One SEIL. */
 function oznacZmenu(tabulka, pole, ted) {
   for (const p of tabulka.pole) if (p.typ === 'zmeneno') pole[p.klic] = ted;
 }
@@ -370,7 +363,7 @@ function oznacZmenu(tabulka, pole, ted) {
 const idsVazby = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
 
 /**
- * Protějšky po změně vazeb záznamu `zaznamId` (Airtable mění obě strany
+ * Protějšky po změně vazeb záznamu `zaznamId` (obě strany se mění
  * naráz): cílový záznam nově přidaný do vazby dostane zaznamId na konec
  * svého protějšku, odebraný ho ztratí. `pred` je pole záznamu před změnou
  * ({} u nového), `po` po ní, `tabulky` dnešní stav sortimentu. Vrací Map
@@ -494,7 +487,7 @@ function rucneAVypocitat(schema, tabulka, zmeny) {
  */
 export async function ulozZaznam(tx, shopId, zaznamId, telo, { kdo = null } = {}) {
   await limityTransakce(tx);
-  const [s] = await tx`SELECT schema_webu, zdroj FROM sortiment_eshopu WHERE shop_id = ${shopId} FOR UPDATE`;
+  const [s] = await tx`SELECT schema_webu FROM sortiment_eshopu WHERE shop_id = ${shopId} FOR UPDATE`;
   if (!s) return { chyba: 'eshop' };
   const [z] = await tx`
     SELECT id, tabulka, pole, zmeneno::text AS verze FROM sortiment_zaznamy
@@ -506,13 +499,13 @@ export async function ulozZaznam(tx, shopId, zaznamId, telo, { kdo = null } = {}
   if (!tabulka) return { chyba: 'nenalezeno' };
 
   const klice = new Set(seznam(telo.pole));
-  const upravit = upravitelnaPole(schema, tabulka, s.zdroj).filter((p) => klice.has(p.klic));
+  const upravit = upravitelnaPole(schema, tabulka).filter((p) => klice.has(p.klic));
   const vstup = await poleZFormulare(tx, shopId, schema, tabulka, upravit, telo, z.pole);
   if (vstup.chyba) return vstup;
   const { pole, zmeny } = vstup;
   if (!zmeny.length) return { ok: true, zmeny: [], prepocteno: 0, protejsku: 0 };
   const ted = new Date().toISOString();
-  if (s.zdroj === 'one-seil') oznacZmenu(tabulka, pole, ted);
+  oznacZmenu(tabulka, pole, ted);
   if (JSON.stringify(pole).length > MAX_POLE_JSON) return { chyba: 'dlouhe' };
 
   const tabulky = await nactiTabulky(tx, shopId, schema);
@@ -533,7 +526,7 @@ export async function ulozZaznam(tx, shopId, zaznamId, telo, { kdo = null } = {}
 export const VZOR_SLUGU = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const ZNAKY_ID = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 
-/** Nové ID záznamu ve tvaru z Airtable: rec + 14 znaků (bajty nad 247 se zahodí, ať jsou znaky rovnoměrné). */
+/** Nové ID záznamu: rec + 14 znaků jako u záznamů z Airtable (bajty nad 247 se zahodí, ať jsou znaky rovnoměrné). */
 export function noveIdZaznamu() {
   let id = 'rec';
   while (id.length < 17) {
@@ -543,9 +536,8 @@ export function noveIdZaznamu() {
 }
 
 /**
- * Založí záznam tabulky z formuláře (jen po přepnutí na One SEIL: do té
- * doby by ho další import z Airtable smazal). Bere všechna pole, která jdou
- * při založení vyplnit; chybějící v těle = prázdné. SKU se uloží velkými
+ * Založí záznam tabulky z formuláře. Bere všechna pole, která jdou při
+ * založení vyplnit; chybějící v těle = prázdné. SKU se uloží velkými
  * písmeny a musí být volné v celém sortimentu (web hledá podle SKU napříč
  * tabulkami), adresa (slug) volná v tabulce. Vazby s protějškem se zapíšou
  * i na druhou stranu, vypočtená pole se dopočtou. Vrací { ok, id, protejsku,
@@ -553,14 +545,13 @@ export function noveIdZaznamu() {
  */
 export async function zalozZaznam(tx, shopId, tabulkaKlic, telo, { kdo = null } = {}) {
   await limityTransakce(tx);
-  const [s] = await tx`SELECT schema_webu, zdroj FROM sortiment_eshopu WHERE shop_id = ${shopId} FOR UPDATE`;
+  const [s] = await tx`SELECT schema_webu FROM sortiment_eshopu WHERE shop_id = ${shopId} FOR UPDATE`;
   if (!s) return { chyba: 'eshop' };
-  if (s.zdroj !== 'one-seil') return { chyba: 'airtable-zalozeni' };
   const schema = schemaWebu(s.schema_webu);
   const tabulka = tabulkaSchematu(schema, tabulkaKlic);
   if (!tabulka) return { chyba: 'tabulka' };
 
-  const upravit = upravitelnaPole(schema, tabulka, s.zdroj, { novy: true });
+  const upravit = upravitelnaPole(schema, tabulka, { novy: true });
   const vstup = await poleZFormulare(tx, shopId, schema, tabulka, upravit, { ...telo, p_sku: jedna(telo.p_sku).trim().toUpperCase() }, {});
   if (vstup.chyba) return vstup;
   const { pole, zmeny } = vstup;
@@ -597,7 +588,6 @@ export async function zalozZaznam(tx, shopId, tabulkaKlic, telo, { kdo = null } 
 
 /**
  * Hromadně zobrazí nebo skryje záznamy tabulky na webu (pole Zobrazeno).
- * Jen po přepnutí na One SEIL: do té doby by to import z Airtable vrátil.
  * Vrací { zmeneno, prepocteno } nebo { chyba }.
  */
 export async function hromadneZobrazeni(tx, shopId, tabulkaKlic, ids, zobrazit, { kdo = null } = {}) {
@@ -605,9 +595,8 @@ export async function hromadneZobrazeni(tx, shopId, tabulkaKlic, ids, zobrazit, 
   if (!vybrane.length) return { chyba: 'vyber' };
   if (vybrane.length > MAX_HROMADNE || vybrane.some((id) => !VZOR_ID.test(id))) return { chyba: 'vyber' };
   await limityTransakce(tx);
-  const [s] = await tx`SELECT schema_webu, zdroj FROM sortiment_eshopu WHERE shop_id = ${shopId} FOR UPDATE`;
+  const [s] = await tx`SELECT schema_webu FROM sortiment_eshopu WHERE shop_id = ${shopId} FOR UPDATE`;
   if (!s) return { chyba: 'eshop' };
-  if (s.zdroj !== 'one-seil') return { chyba: 'airtable' };
   const schema = schemaWebu(s.schema_webu);
   const tabulka = tabulkaSchematu(schema, tabulkaKlic);
   if (!tabulka || !maZobrazeni(tabulka)) return { chyba: 'tabulka' };
@@ -632,107 +621,20 @@ export async function hromadneZobrazeni(tx, shopId, tabulkaKlic, ids, zobrazit, 
 
 /* ── Napojení webu ───────────────────────────────────────────────────── */
 
-/**
- * Akce napojení webu (jen správce, routa to hlídá):
- *   api-zapnout  GET /api/eshop/sortiment začne vydávat data (web s klíčem
- *                e-shopu je může číst a srovnat s Airtable);
- *   api-vypnout  zase 404; po přepnutí na One SEIL ne, web by přišel o katalog;
- *   prepnout     zdrojem pravdy je One SEIL: import z Airtable odmítne zapisovat,
- *                úpravy, zakládání a hromadné akce jdou tady; chce zapnuté API
- *                a aspoň jeden import. Vypočtená pole se hned přepočtou podle
- *                vzorců One SEIL (záměrné odchylky od Airtable, viz
- *                zamernaOdchylka v src/sortiment-vypocty.js), ať se to nestane
- *                až při první nesouvisející úpravě; ruční ceny zůstanou.
- *                E-shop, jehož interní sklad pak počítá sklad One SEIL
- *                (Dílna), chce i sklad v režimu Evidence a výš s datem
- *                „faktury od“ (po inventuře);
- *   vratit       zpátky na Airtable: další import přepíše, co se mezitím
- *                změnilo v One SEIL (stránka to před potvrzením spočítá).
- */
-export const AKCE_NASTAVENI = Object.freeze(['api-zapnout', 'api-vypnout', 'prepnout', 'vratit']);
-
-/** Události změn sortimentu od přepnutí (úpravy, založení, přepočty): kolik by přepsal návrat na Airtable. */
-export async function zmenyOdPrepnuti(sql, shopId, prepnutoAt) {
-  if (!prepnutoAt) return 0;
-  const [{ n }] = await sql`
-    SELECT count(DISTINCT zaznam_id)::int AS n FROM sortiment_udalosti
-     WHERE shop_id = ${shopId} AND druh IN ('uprava', 'zalozeni', 'smazani') AND created_at >= ${prepnutoAt}`;
-  return n;
-}
-
-/**
- * Provede akci napojení webu v transakci `tx` pod zámkem řádku
- * sortiment_eshopu (stejným jako importy a úpravy) a zapíše událost
- * 'nastaveni'. Vrací { ok, beze, prepocteno } (beze = stav už byl takový,
- * prepocteno = záznamy přepočtené při přepnutí) nebo { chyba }.
- */
-export async function nastavSortiment(tx, shopId, akce, { kdo = null } = {}) {
-  if (!AKCE_NASTAVENI.includes(akce)) return { chyba: 'akce' };
-  await limityTransakce(tx);
-  const [s] = await tx`SELECT schema_webu, zdroj, api, import_at, prepnuto_at FROM sortiment_eshopu WHERE shop_id = ${shopId} FOR UPDATE`;
-  if (!s) return { chyba: 'eshop' };
-
-  let text;
-  let detail = {};
-  let prepocteno = 0;
-  if (akce === 'api-zapnout') {
-    if (s.api) return { ok: true, beze: true };
-    await tx`UPDATE sortiment_eshopu SET api = TRUE, modified_by = ${kdo}, modified_at = NOW() WHERE shop_id = ${shopId}`;
-    text = 'API sortimentu pro web zapnuto';
-  } else if (akce === 'api-vypnout') {
-    if (!s.api) return { ok: true, beze: true };
-    if (s.zdroj === 'one-seil') return { chyba: 'api-po-prepnuti' };
-    await tx`UPDATE sortiment_eshopu SET api = FALSE, modified_by = ${kdo}, modified_at = NOW() WHERE shop_id = ${shopId}`;
-    text = 'API sortimentu pro web vypnuto';
-  } else if (akce === 'prepnout') {
-    if (s.zdroj === 'one-seil') return { ok: true, beze: true };
-    if (!s.api) return { chyba: 'prepnuti-bez-api' };
-    if (!s.import_at) return { chyba: 'prepnuti-bez-importu' };
-    // Interní sklad po přepnutí počítá sklad One SEIL: bez inventury by web ukázal nuly.
-    if (poleSkladu(schemaWebu(s.schema_webu))) {
-      const [k] = await tx`SELECT rezim, faktury_od FROM shop_sklad WHERE shop_id = ${shopId}`;
-      if (procNeniSklad(k)) return { chyba: 'prepnuti-bez-skladu' };
-    }
-    // Verze + 1: data API nesou zdroj, web s ETagem by jinak držel starou hlavičku.
-    await tx`
-      UPDATE sortiment_eshopu SET zdroj = 'one-seil', prepnuto_at = NOW(), verze = verze + 1, modified_by = ${kdo}, modified_at = NOW()
-       WHERE shop_id = ${shopId}`;
-    const schema = schemaWebu(s.schema_webu);
-    const opravy = sPrepoctem(schema, await nactiTabulky(tx, shopId, schema), new Map())
-      .map((z) => ({ ...z, text: 'Přepočet při přepnutí na One SEIL' }));
-    await zapis(tx, shopId, schema, opravy, { kdo, text: 'Přepočet' });
-    prepocteno = opravy.length;
-    text = 'Zdroj pravdy přepnut na One SEIL';
-    detail = { import_at: s.import_at, prepocteno };
-  } else {
-    if (s.zdroj !== 'one-seil') return { ok: true, beze: true };
-    const zmen = await zmenyOdPrepnuti(tx, shopId, s.prepnuto_at);
-    await tx`
-      UPDATE sortiment_eshopu SET zdroj = 'airtable', prepnuto_at = NULL, verze = verze + 1, modified_by = ${kdo}, modified_at = NOW()
-       WHERE shop_id = ${shopId}`;
-    text = 'Zdroj pravdy vrácen na Airtable';
-    detail = { prepnuto_at: s.prepnuto_at, zmenenychZaznamu: zmen };
-  }
-  await tx`
-    INSERT INTO sortiment_udalosti (shop_id, druh, text, detail, created_by)
-    VALUES (${shopId}, 'nastaveni', ${text}, ${tx.json({ akce, ...detail })}, ${kdo})`;
-  return { ok: true, beze: false, prepocteno };
-}
-
 /** Zdroj událostí importu dodavatele podle schématu webu. */
 const IMPORT_DODAVATELE = Object.freeze({ dilna: 'vlnahep', toneracek: 'top' });
 
 /**
  * Stav napojení webu pro správce: klíče e-shopu (aktivní a poslední
- * použití, platí pro celé API e-shopu), posledních pět akcí napojení, počet
- * záznamů změněných od přepnutí, u e-shopu, jehož interní sklad počítá
- * sklad One SEIL, stav skladu (`sklad`: { rezim, fakturyOd, proc } nebo null)
- * a posledních pět importů dodavatele (`importy`: u Dílny Vlna-Hep,
- * u Toneráčku TOP).
+ * použití, platí pro celé API e-shopu), posledních pět událostí napojení
+ * (přepnutí webu na One SEIL 18. 12. 2026), u e-shopu, jehož interní sklad
+ * počítá sklad One SEIL, stav skladu (`sklad`: { rezim, fakturyOd, proc }
+ * nebo null) a posledních pět importů dodavatele (`importy`: u Dílny
+ * Vlna-Hep, u Toneráčku TOP).
  */
 export async function napojeniWebu(sql, shop) {
   const vedeSklad = Boolean(poleSkladu(schemaWebu(shop.schema_webu)));
-  const [[klice], udalosti, zmen, [sklad], importy] = await Promise.all([
+  const [[klice], udalosti, [sklad], importy] = await Promise.all([
     sql`
       SELECT count(*) FILTER (WHERE active)::int AS aktivni, max(last_used_at) FILTER (WHERE active) AS pouzito
         FROM eshop_api_keys WHERE shop_id = ${shop.id}`,
@@ -741,7 +643,6 @@ export async function napojeniWebu(sql, shop) {
         FROM sortiment_udalosti u LEFT JOIN users us ON us.id = u.created_by
        WHERE u.shop_id = ${shop.id} AND u.druh = 'nastaveni'
        ORDER BY u.created_at DESC, u.id DESC LIMIT 5`,
-    shop.zdroj === 'one-seil' ? zmenyOdPrepnuti(sql, shop.id, shop.prepnuto_at) : 0,
     vedeSklad
       ? sql`SELECT rezim, faktury_od, to_char(faktury_od, 'FMDD. FMMM. YYYY') AS faktury_od_text FROM shop_sklad WHERE shop_id = ${shop.id}`
       : [null],
@@ -754,7 +655,7 @@ export async function napojeniWebu(sql, shop) {
       : [],
   ]);
   return {
-    klice, udalosti, zmen, importy,
+    klice, udalosti, importy,
     sklad: vedeSklad ? { rezim: sklad?.rezim ?? 'vypnuto', fakturyOd: sklad?.faktury_od_text ?? null, proc: procNeniSklad(sklad) } : null,
   };
 }
@@ -770,7 +671,7 @@ export async function navrhyZaznamu(sql, shopId, tabulka, q, limit = 20) {
 /** E-shopy se sortimentem v One SEIL (pro přepínač), seřazené podle názvu. */
 export const eshopySortimentu = (sql) => sql`
   SELECT s.id, s.slug, s.name, s.url, s.active, s.logo_mark_url, s.color_primary,
-         se.schema_webu, se.zdroj, se.api, se.verze, se.import_at, se.prepnuto_at
+         se.schema_webu, se.api, se.verze
     FROM sortiment_eshopu se JOIN shops s ON s.id = se.shop_id
    ORDER BY s.name, s.id`;
 

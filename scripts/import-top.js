@@ -24,7 +24,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import postgres from 'postgres';
-import { ChybaImportu } from '../src/sortiment-import-airtable.js';
+import { ChybaImportu } from '../src/sortiment.js';
 import { PRIRAZKA_TONERACEK, ciste } from '../src/sortiment-vypocty.js';
 import { dniOdZmeny, nactiTop, nastaveniTop, planSPrepoctem, sortimentToneracku, textImportu, zapisTop } from '../src/sortiment-top.js';
 
@@ -81,10 +81,10 @@ try {
   console.log(`Databáze: ${databaze}${ZAPSAT ? ' – ZÁPIS' : ' – jen čtení'}`);
   if (ZAPSAT && argumenty.cil !== databaze) throw new Error(`Zápis chce --cil=${databaze} (zadáno: ${argumenty.cil ?? 'nic'}).`);
   const [shop] = await db`
-    SELECT s.id, e.zdroj, e.verze FROM shops s JOIN sortiment_eshopu e ON e.shop_id = s.id
+    SELECT s.id, e.verze FROM shops s JOIN sortiment_eshopu e ON e.shop_id = s.id
      WHERE s.slug = ${ESHOP} AND e.schema_webu = 'toneracek'`;
   if (!shop) throw new Error(`E-shop ${ESHOP} sortiment Toneráčku v One SEIL nevede.`);
-  console.log(`Sortiment: verze ${shop.verze}, zdroj ${shop.zdroj}`);
+  console.log(`Sortiment: verze ${shop.verze}`);
 
   const top = await nactiTop(nastaveniTop(prostrediTop()));
   const dni = dniOdZmeny(top.posledniZmena);

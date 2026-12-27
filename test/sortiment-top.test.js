@@ -21,7 +21,8 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
-import { ChybaImportu } from '../src/sortiment-import-airtable.js';
+import { vlozSortiment } from './pomocnici/sortiment.js';
+import { ChybaImportu } from '../src/sortiment.js';
 import {
   SKOK_CENY, dniOdZmeny, kanonicky, klicKodu, nactiTop, naplanujTop, nastaveniTop, planSPrepoctem, sestavZasoby,
   sortimentToneracku, vyberDatabazi, zapisTop,
@@ -160,7 +161,7 @@ describe('import TOP bez databáze', () => {
         produkt(1, { supplierCode: '100', costPrice: [100], price: 180, stock: [5], multipackLinks: [rid('M', 1)] }),
         produkt(2, { supplierCode: '200', costPrice: [50], price: 999, stock: [1], multipackLinks: [rid('M', 1)] }),
       ],
-      // Multipack sčítá ceny náplní podle vzorce, ruční cenu náplně ne (jako rollup v Airtable).
+      // Multipack sčítá ceny náplní podle vzorce, ruční cenu náplně ne.
       multipacky: [{ id: rid('M', 1), pole: { sku: 'MC1', productLinks: [rid('P', 1), rid('P', 2)], price: 243, stock: 1 } }],
       tiskarny: [],
     };
@@ -200,7 +201,7 @@ describe('import TOP proti databázi a serveru', { skip: PRESKOCIT }, () => {
       INSERT INTO shops (slug, name, url, active) VALUES (${`test-top-${schema}-${r}`}, ${`Test TOP ${r}`}, 'https://example.invalid', TRUE)
       RETURNING id, slug`;
     shopy.push(s.id);
-    await sql`INSERT INTO sortiment_eshopu (shop_id, schema_webu, import_at) VALUES (${s.id}, ${schema}, NOW())`;
+    await vlozSortiment(sql, s.id, schema);
     return s;
   }
 
@@ -247,14 +248,13 @@ describe('import TOP proti databázi a serveru', { skip: PRESKOCIT }, () => {
 
   test('zápis: ceny a sklad, přepočet, ruční cena, skok ceny nezapsán, událost; druhý běh nic', async () => {
     const [{ verze: pred }] = await sql`SELECT verze FROM sortiment_eshopu WHERE shop_id = ${ctx.shop}`;
-    const plan = await sql.begin((tx) => zapisTop(tx, ctx.shop, TOP(), { kdo: ctx.spravce.id }));
+    await sql.begin((tx) => zapisTop(tx, ctx.shop, TOP(), { kdo: ctx.spravce.id }));
     const p = await pole();
     assert.deepEqual([p[rid('P', 1)].costPrice, p[rid('P', 1)].price, p[rid('P', 1)].stock], [[110], 198, [7]]);
     assert.deepEqual([p[rid('P', 2)].costPrice, p[rid('P', 2)].price, p[rid('P', 2)].stock], [[50], 999, [2]], 'skok 50 → 200 nezapsán, ruční cena zůstane');
     assert.deepEqual([p[rid('P', 3)].costPrice, p[rid('P', 3)].price, p[rid('P', 3)].stock], [[0], 0, [0]], 'kód mimo TOP: cena i sklad 0');
     assert.deepEqual([p[rid('P', 4)].costPrice, p[rid('P', 4)].price], [[10], 18], 'bez kódu beze změny');
     assert.deepEqual([p[rid('M', 1)].price, p[rid('M', 1)].stock], [259.2, 2], '0,9 × (110 + 50) × 1,8, nejmenší sklad');
-    assert.equal(plan.zdroj, 'airtable', 'zapisuje i před přepnutím');
     const [{ verze: po }] = await sql`SELECT verze FROM sortiment_eshopu WHERE shop_id = ${ctx.shop}`;
     assert.equal(Number(po), Number(pred) + 1);
     const [u] = await sql`SELECT text, detail, created_by FROM sortiment_udalosti WHERE shop_id = ${ctx.shop} AND druh = 'import' ORDER BY id DESC LIMIT 1`;

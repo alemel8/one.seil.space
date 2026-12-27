@@ -83,7 +83,7 @@ function jeSestava(item) {
   return /[+*]/.test(String(item?.sku ?? '')) || /[+×]/.test(String(item?.supplier_code ?? ''));
 }
 
-/** Řádek zboží převzatý z Airtable: bez SKU, kódu i ceny (src/routes/toneracek.js, migrace). */
+/** Řádek zboží staré objednávky Toneráčku převzaté z Airtable: bez SKU, kódu i ceny. */
 function bezProdejniCeny(item) {
   return !String(item?.sku ?? '').trim() && !String(item?.supplier_code ?? '').trim() && !(Number(item?.price) > 0);
 }

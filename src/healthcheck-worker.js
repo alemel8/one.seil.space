@@ -295,8 +295,8 @@ export async function checkUninvoicedPaidOrders() {
   // v src/danovy-doklad.js – tytéž dny, jaké jdou na fakturu, a testované.
   //
   // Karta bez `paid_at` (zaplacená před migrací 039) jen mimo objednávky
-  // přenesené z Airtable: ty mají za `id` id záznamu Airtable („rec…“, viz
-  // migrace v routes/toneracek.js), pocházejí z doby před spuštěním e-shopu
+  // přenesené z Airtable: ty mají za `id` id záznamu Airtable („rec…“),
+  // pocházejí z doby před spuštěním e-shopu
   // a faktury k nim v Seilu nejsou ani nebudou. Náhradní den založení by je
   // jinak všechny vytáhl do upozornění. Ostatní cesty (paid_at, zálohovka,
   // expedice) historie z Airtable nemá, takže stačí podmínka tady.

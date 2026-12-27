@@ -62,7 +62,6 @@ one.seil.space/
 │   ├── poptavky.js         # Přijaté poptávky: stavy, čištění vstupu, založení (API, formulář, ručně, import), seznam a detail
 │   ├── nabidky-odeslani.js # Vydaná nabídka e-mailem: odesílatel, náhled, odeslání pod záborem
 │   ├── nabidky-objednavka.js # Zákazník schválil nabídku: objednávka e-shopu a zálohovka
-│   ├── poptavky-import.js  # Převzetí poptávek Dílny z Airtable (scripts/import-poptavky-airtable.js)
 │   └── routes/             # Fastify route pluginy (viz moduly.md)
 ├── views/                  # EJS šablony
 │   ├── layouts/base.ejs    # Hlavní layout (navbar, sidebar)

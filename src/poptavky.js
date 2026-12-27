@@ -4,11 +4,11 @@
 //   • API e-shopu   POST /api/eshop/poptavky   (src/routes/eshop-api.js)
 //   • veřejný formulář statické stránky  POST /api/formular/:klic  (src/routes/formular.js)
 //   • ručně v administraci  POST /ucetnictvi/poptavky/vytvorit  (src/routes/poptavky.js)
-// a jednorázově import z Airtable (scripts/import-poptavky-airtable.js).
+// a jednorázově import z Airtable (6. 12. 2026, skript už není).
 //
-// Opakované odeslání téže poptávky (e-shop zkusí znovu po timeoutu, import
-// běží podruhé) ji nezdvojí: odesílatel posílá externí klíč, import ID
-// z Airtable a podle nich se vrátí už uložená poptávka.
+// Opakované odeslání téže poptávky (e-shop zkusí znovu po timeoutu) ji
+// nezdvojí: odesílatel posílá externí klíč a podle něj se vrátí už uložená
+// poptávka.
 //
 // Kdo poptávku vidí, určuje rozsahPoptavek() níž: člověk přiřazený k systému
 // (e-shopu) vidí poptávky systému, každý ty, které vyřizuje, a všechny jen
@@ -656,8 +656,7 @@ export async function vyberPrijemcuPoptavky(sql, shopId) {
  * přiřazenému k systému. Když systém nikoho nemá a u poptávky bez e-shopu
  * dostanou push ti, kdo vidí všechny systémy (jednatel). Autor ruční
  * poptávky ho nedostane. Volající na něj nečeká, výsledek jde jen do logu
- * (bez jména zákazníka); vrácený promise je pro testy. Import z Airtable
- * nepushuje.
+ * (bez jména zákazníka); vrácený promise je pro testy.
  *
  * `shopId` je povinný (null = poptávka bez e-shopu): bez něj by push potichu
  * dostal jednatel místo člověka systému, proto se pak neodešle nikomu.
@@ -721,12 +720,12 @@ async function smazSoubory(ulozene) {
  * Založí poptávku i s řádky, přílohami a první událostí historie.
  *
  * data: výstup normalizujPoptavku() doplněný o shopId, zdroj, externiId,
- *       airtableId, prijatoAt, případně stav, smazatPo, zhotovitel,
- *       nabidkaPlatiDo, poznamkaObsluhy (import), udalost (text první události),
- *       predlohaPletarkam (API e-shopu, viz poptavkaZApi).
+ *       prijatoAt, udalost (text první události) a predlohaPletarkam (API
+ *       e-shopu, viz poptavkaZApi). airtableId, stav, smazatPo, zhotovitel,
+ *       nabidkaPlatiDo a poznamkaObsluhy plnil jen import z Airtable.
  * prilohy: [{ buf, mime, originalName, category, airtableId, bezeZmeny }]
- *          bezeZmeny: soubor z API e-shopu a z importu se uloží, jak přišel (typ
- *          je ověřený podle prvních bajtů); ruční nahrání se zmenšuje jako doklady.
+ *          bezeZmeny: soubor z API e-shopu se uloží, jak přišel (typ je ověřený
+ *          podle prvních bajtů); ruční nahrání se zmenšuje jako doklady.
  *
  * nahradniVyrizujici: kdo poptávku vyřizuje, když systém nikoho přiřazeného
  *          nemá (ruční zápis: autor, ať o poptávku nepřijde). Jinak ji dostane

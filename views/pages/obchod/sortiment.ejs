@@ -4,8 +4,8 @@
   tabulek, hledání, filtr zobrazení a vazby, stránkování a hromadné zobrazení a skrytí.
   U tabulky s obrázkem je před názvem náhled, při najetí myší se zvětší
   (public/js/obchod.js). Odkaz na detail nese veřejné ID záznamu.
-  Po přepnutí na One SEIL tlačítko Nový záznam. Správce vidí kartu Napojení webu
-  (API pro web, přepnutí zdroje pravdy a návrat, posledních pět akcí).
+  Správce vidí kartu Napojení webu (API pro web, klíč, interní sklad, posledních
+  pět událostí a importy TOP nebo Vlna-Hep).
   Zaškrtávátka řádků patří formuláři hromadné akce přes form=, takže výběr se odešle
   i bez JavaScriptu; skript dole jen přidá „vybrat vše“ a počet.
 %>
@@ -28,16 +28,13 @@
     <h1>Katalog</h1>
     <% if (shop) { %>
     <p>
-      <%= shop.name %> ·
-      <% if (shop.zdroj === 'one-seil') { %><span class="badge badge-ok">Upravuje se v One SEIL</span>
-      <% } else { %><span class="badge badge-neutral">Kopie z Airtable</span><% } %>
-      · API pro web <%= shop.api ? 'zapnuté' : 'vypnuté' %>
+      <%= shop.name %> · API pro web <%= shop.api ? 'zapnuté' : 'vypnuté' %>
     </p>
     <% } else { %>
     <p>Žádný e-shop, ke kterému máte přístup, nemá sortiment v One SEIL.</p>
     <% } %>
   </div>
-  <% if (d && d.novy) { %>
+  <% if (d) { %>
   <div class="page-header-akce">
     <a href="<%= d.novy %>" class="btn btn-primary" data-novy-zaznam>+ Nový záznam</a>
   </div>
@@ -59,46 +56,22 @@
 <% } %>
 
 <% if (napojeni) { const n = napojeni; const jmeno = (a, b) => [a, b].filter(Boolean).join(' '); %>
-<details class="card sortiment-napojeni" data-napojeni<%= shop.zdroj !== 'one-seil' ? ' open' : '' %>>
+<details class="card sortiment-napojeni" data-napojeni>
   <summary class="card-header">
     <h2 class="pop-nadpis">Napojení webu</h2>
     <span class="sekundarni" style="font-size:13px;">Jen správce</span>
   </summary>
   <div class="card-body">
     <dl class="pop-udaje">
-      <dt>Zdroj pravdy</dt>
-      <dd><% if (shop.zdroj === 'one-seil') { %>One SEIL od <%= casPraha(shop.prepnuto_at) %><% } else { %>Airtable · poslední import <%= casPraha(shop.import_at) %><% } %></dd>
       <dt>API pro web</dt>
       <dd><%= shop.api ? 'Zapnuté' : 'Vypnuté' %> · verze dat <%= shop.verze %></dd>
       <dt>Klíč e-shopu</dt>
       <dd><% if (n.klice.aktivni) { %>Aktivní: <%= n.klice.aktivni %> · e-shop se naposledy ptal <%= casPraha(n.klice.pouzito) %><% } else { %>Žádný aktivní: založte ho v <a href="/nastaveni/eshopy/<%= shop.id %>">Nastavení → Eshopy</a> a dejte ho webu.<% } %></dd>
       <% if (n.sklad) { %>
       <dt>Interní sklad</dt>
-      <dd data-napojeni-sklad><% if (n.sklad.proc) { %>Sklad e-shopu je <%= n.sklad.rezim === 'vypnuto' ? 'vypnutý' : 'bez data „faktury od“' %>: přepnout jde až po inventuře a režimu Evidence v <a href="/obchod/nastaveni">Obchod → Nastavení</a>.<% } else if (shop.zdroj === 'one-seil') { %>Počítá sklad One SEIL (<%= n.sklad.rezim === 'evidence' ? 'Evidence' : n.sklad.rezim %>, faktury od <%= n.sklad.fakturyOd %>): na skladě minus nevyfakturované objednávky.<% } else { %>Připravený (<%= n.sklad.rezim === 'evidence' ? 'Evidence' : n.sklad.rezim %>, faktury od <%= n.sklad.fakturyOd %>). Po přepnutí ho počítá sklad One SEIL, web ho přestane odepisovat.<% } %></dd>
+      <dd data-napojeni-sklad><% if (n.sklad.proc) { %>Sklad e-shopu je <%= n.sklad.rezim === 'vypnuto' ? 'vypnutý' : 'bez data „faktury od“' %>, web proto dostává uloženou hodnotu. Po inventuře zapněte režim Evidence v <a href="/obchod/nastaveni">Obchod → Nastavení</a>.<% } else { %>Počítá sklad One SEIL (<%= n.sklad.rezim === 'evidence' ? 'Evidence' : n.sklad.rezim %>, faktury od <%= n.sklad.fakturyOd %>): na skladě minus nevyfakturované objednávky.<% } %></dd>
       <% } %>
     </dl>
-    <div class="napojeni-akce">
-      <% const akce = (hodnota, popisek, trida, potvrdit) => ({ hodnota, popisek, trida, potvrdit }); %>
-      <% const tlacitka = [];
-         if (!shop.api) tlacitka.push(akce('api-zapnout', 'Zapnout API', 'btn-outline', 'Zapnout API sortimentu? Web s klíčem e-shopu si bude moct sortiment z One SEIL číst a srovnat ho s Airtable.'));
-         if (shop.api && shop.zdroj !== 'one-seil') tlacitka.push(akce('api-vypnout', 'Vypnout API', 'btn-ghost', 'Vypnout API sortimentu? Web, který čte One SEIL, přijde o katalog a použije poslední kopii.'));
-         if (shop.zdroj !== 'one-seil') tlacitka.push(akce('prepnout', 'Přepnout na One SEIL', 'btn-primary',
-           'Přepnout zdroj pravdy na One SEIL?\n\nPoslední import z Airtable: ' + casPraha(shop.import_at) + '. Co se v Airtable změnilo po něm, se do One SEIL už nedostane.\n\nImport z Airtable pak nic nezapíše a sortiment se bude upravovat tady. Web musí číst One SEIL (u Toneráčku KATALOG_ZDROJ=one-seil, u Dílny SORTIMENT_ZDROJ=one-seil).'
-           + (n.sklad ? '\n\nInterní sklad bude počítat sklad One SEIL (faktury od ' + (n.sklad.fakturyOd || '–') + ').' : '')));
-         if (shop.zdroj === 'one-seil') tlacitka.push(akce('vratit', 'Vrátit na Airtable', 'btn-ghost',
-           'Vrátit zdroj pravdy na Airtable?\n\nOd přepnutí se v One SEIL změnilo ' + n.zmen + ' záznamů. Další import z Airtable je přepíše a záznamy založené tady smaže.\n\nWeb přepněte zpátky na Airtable.')); %>
-      <% tlacitka.forEach(function (t) { %>
-      <form method="post" action="<%= CESTA %>/nastaveni">
-        <input type="hidden" name="eshop" value="<%= shop.slug %>">
-        <button type="submit" name="akce" value="<%= t.hodnota %>" class="btn <%= t.trida %> btn-sm" data-potvrdit="<%= t.potvrdit %>"><%= t.popisek %></button>
-      </form>
-      <% }) %>
-    </div>
-    <% if (shop.zdroj !== 'one-seil') { %>
-    <p class="sekundarni" style="font-size:13px;margin:10px 0 0;">
-      Postup: klíč e-shopu dát webu → Zapnout API → na webu srovnat zdroje (0 rozdílů) →<% if (n.sklad) { %> inventura a sklad v režimu Evidence →<% } %> těsně před přepnutím import z Airtable → Přepnout na One SEIL tady a pak na webu.
-    </p>
-    <% } %>
     <% if (n.udalosti.length) { %>
     <ul class="pop-historie" style="margin-top:12px;">
       <% n.udalosti.forEach(function (u) { const kdo = jmeno(u.first_name, u.last_name); %>
@@ -113,9 +86,6 @@
     <% if (n.feedVlnaHep !== null && n.feedVlnaHep !== undefined) { %>
     <div class="napojeni-import" data-import-vlnahep>
       <h3 class="pop-nadpis" style="font-size:14px;margin:16px 0 6px;">Import Vlna-Hep</h3>
-      <% if (shop.zdroj !== 'one-seil') { %>
-      <p class="sekundarni" style="font-size:13px;margin:0;">Do přepnutí zapisuje feed dodavatele web Dílny do Airtable (GitHub Actions, denně 4:07). Po přepnutí ho dělá One SEIL sám, denně od 4:30<%= n.feedVlnaHep ? '' : ': nejdřív ale v Coolify nastavte VLNAHEP_FEED_URL' %>; workflow na webu pak vypněte.</p>
-      <% } else { %>
       <p class="sekundarni" style="font-size:13px;margin:0 0 8px;"><% if (n.feedVlnaHep) { %>Denně od 4:30, po chybě za hodinu znovu (nejvýš 3× za den), nepovedený import přijde jako push.<% } else { %>Chybí adresa feedu: v Coolify nastavte VLNAHEP_FEED_URL, jinak se sklad dodavatele a nové barvy nenačtou.<% } %></p>
       <% if (n.feedVlnaHep) { %>
       <form method="post" action="<%= CESTA %>/import-vlnahep" class="napojeni-import-form">
@@ -124,7 +94,6 @@
         <label class="napojeni-volba"><input type="checkbox" name="ceny" value="1"> povolit změnu nákupní ceny o víc než 50 %</label>
         <button type="submit" class="btn btn-outline btn-sm" data-potvrdit="Pustit import feedu Vlna-Hep teď? Zaškrtnuté pojistky platí jen pro tenhle běh.">Pustit import teď</button>
       </form>
-      <% } %>
       <% } %>
       <% if (n.importy.length) { %>
       <ul class="pop-historie" style="margin-top:10px;">
@@ -142,7 +111,7 @@
     <% if (n.pristupTop !== null && n.pristupTop !== undefined) { %>
     <div class="napojeni-import" data-import-top>
       <h3 class="pop-nadpis" style="font-size:14px;margin:16px 0 6px;">Import TOP</h3>
-      <p class="sekundarni" style="font-size:13px;margin:0 0 8px;"><% if (n.pristupTop) { %>Denně od 5:00 načte z databáze TOP nákupní cenu (cenová hladina SEIL) a sklad TOPKA k produktům podle ID dodavatele a přepočítá prodejní ceny a multipacky. Po chybě za hodinu znovu (nejvýš 3× za den), nepovedený import přijde jako push.<% } else { %>Chybí přístup do databáze TOP: v Coolify nastavte TOP_DB_HOST, TOP_DB_PORT, TOP_DB_USER a TOP_DB_PASSWORD (databáze TOP pouští jen IP serveru).<% } %><% if (shop.zdroj !== 'one-seil') { %> Do přepnutí čte web ceny a sklad z Airtable; import z Airtable je v One SEIL přepíše, po něm pusťte import TOP znovu.<% } %></p>
+      <p class="sekundarni" style="font-size:13px;margin:0 0 8px;"><% if (n.pristupTop) { %>Denně od 5:00 načte z databáze TOP nákupní cenu (cenová hladina SEIL) a sklad TOPKA k produktům podle ID dodavatele a přepočítá prodejní ceny a multipacky. Po chybě za hodinu znovu (nejvýš 3× za den), nepovedený import přijde jako push.<% } else { %>Chybí přístup do databáze TOP: v Coolify nastavte TOP_DB_HOST, TOP_DB_PORT, TOP_DB_USER a TOP_DB_PASSWORD (databáze TOP pouští jen IP serveru).<% } %></p>
       <% if (n.pristupTop) { %>
       <form method="post" action="<%= CESTA %>/import-top" class="napojeni-import-form">
         <input type="hidden" name="eshop" value="<%= shop.slug %>">
@@ -171,13 +140,6 @@
 <% if (napojeni) { %><%- include('../../includes/styl-dokladu') %><% } %>
 
 <% if (d) { %>
-<% if (shop.zdroj !== 'one-seil') { %>
-<div class="hlaska hlaska-varovani" data-zdroj-airtable>
-  Do přepnutí na One SEIL se sortiment upravuje v Airtable a sem ho přenáší import<%= shop.import_at ? ' (naposledy ' + casPraha(shop.import_at) + ')' : '' %>.
-  Tady jdou upravit jen pole, která vede jen One SEIL, například partnerská sleva produktu.
-</div>
-<% } %>
-
 <%- include('../../includes/zalozky', {
   nazev: 'Tabulky sortimentu',
   zalozky: d.schema.tabulky.map(t => ({ klic: t.klic, popisek: t.nazev, pocet: d.pocty[t.klic] ?? 0 })),
@@ -211,10 +173,9 @@
   <input type="hidden" name="t" value="<%= d.tabulka.klic %>">
   <input type="hidden" name="zpet" value="<%= d.strany.aktualni %>">
   <strong data-hromadne-pocet>Vybrané záznamy</strong>
-  <span class="sekundarni" style="margin-right:auto;">Výběr platí jen pro tuto stránku<%= d.hromadneJde ? '' : '. Hromadně měnit jde až po přepnutí na One SEIL' %>.</span>
-  <% const zamceno = !d.hromadneJde; const titul = zamceno ? 'Až po přepnutí sortimentu na One SEIL' : ''; %>
-  <button type="submit" name="akce" value="zobrazit" class="btn btn-outline btn-sm"<%= zamceno ? ' disabled' : '' %> title="<%= titul %>">Zobrazit na webu</button>
-  <button type="submit" name="akce" value="skryt" class="btn btn-outline btn-sm"<%= zamceno ? ' disabled' : '' %> title="<%= titul %>"
+  <span class="sekundarni" style="margin-right:auto;">Výběr platí jen pro tuto stránku.</span>
+  <button type="submit" name="akce" value="zobrazit" class="btn btn-outline btn-sm">Zobrazit na webu</button>
+  <button type="submit" name="akce" value="skryt" class="btn btn-outline btn-sm"
           data-potvrdit="Skrýt vybrané záznamy na webu? Zákazníci je přestanou vidět.">Skrýt na webu</button>
 </form>
 <% } %>
@@ -292,7 +253,6 @@
 .sortiment-napojeni:not([open]) > summary::after { content: '▸'; }
 .sortiment-napojeni a { color: var(--primary-dark); }
 [data-theme="dark"] .sortiment-napojeni a { color: var(--primary); }
-.napojeni-akce { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 [data-theme="dark"] .sortiment-tabulka td a:not(.radek-odkaz) { color: var(--primary); }
 </style>
 

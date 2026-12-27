@@ -1,21 +1,22 @@
 /**
- * Sortiment e-shopů převzatý z Airtable (migrace 075, krok 2 vypnutí
- * Airtable): katalogy Dílny a Toneráčku v One SEIL.
+ * Sortiment e-shopů (migrace 075): katalogy Dílny a Toneráčku v One SEIL.
  *
  * Weby si katalog drží ve snímku v paměti a skládají ho ze „surových
- * tabulek“: záznam `{ id, pole }`, pole podle klíčů jejich schématu,
- * hodnoty v podobě REST API Airtable. One SEIL vydává přesně tohle
- * (GET /api/eshop/sortiment), se stejnými ID záznamů, takže se na webech
- * mění jen zdroj snímku a stránky, feedy, hledání ani pokladna ne.
+ * tabulek“: záznam `{ id, pole }`, pole podle klíčů jejich schématu.
+ * Katalogy přišly z Airtable (One SEIL je vede od 18. 12. 2026), proto mají
+ * záznamy ID ve tvaru rec… a hodnoty v podobě jeho REST API: prázdné pole
+ * chybí, zaškrtnuté je true, vazba je pole ID. Takhle je One SEIL vydává
+ * (GET /api/eshop/sortiment) a weby na tom stojí.
  *
- *  - Schémata jsou v kódu: src/sortiment-schema-dilna.js (vygenerované ze
- *    schématu webu Dílny) a src/sortiment-schema-toneracek.js.
- *  - Do přepnutí (zdroj = 'airtable') data plní jen import
- *    (scripts/import-sortiment-airtable.js, src/sortiment-import-airtable.js).
+ *  - Schémata jsou v kódu: src/sortiment-schema-dilna.js
+ *    a src/sortiment-schema-toneracek.js.
+ *  - Data upravuje správa (src/sortiment-sprava.js) a denní importy
+ *    dodavatelů: Vlna-Hep pro Dílnu (src/sortiment-vlnahep.js), TOP pro
+ *    Toneráček (src/sortiment-top.js).
  *  - Data pro API se skládají v jedné transakci REPEATABLE READ READ ONLY,
  *    takže verze i data jsou z jednoho snímku a ETag nikdy neoznačí stará
  *    data novou verzí. JSON skládá Postgres, server ho jen spojí.
- *  - Interní sklad variant Dílny vydává po přepnutí sklad One SEIL
+ *  - Interní sklad variant Dílny vydává sklad One SEIL
  *    (src/sortiment-sklad.js): hodnota se dosadí při skládání a ETag nese
  *    otisk kusů, takže web pozná změnu stavu i beze změny verze katalogu.
  */
@@ -27,7 +28,10 @@ import { SCHEMA_TONERACEK } from './sortiment-schema-toneracek.js';
 
 export const SCHEMATA = Object.freeze({ dilna: SCHEMA_DILNA, toneracek: SCHEMA_TONERACEK });
 
-/** ID záznamu: z Airtable, nové záznamy v One SEIL dostanou ID stejného tvaru. */
+/** Chyba importu do sortimentu (TOP, Vlna-Hep) s hláškou, kterou smí vidět obsluha. */
+export class ChybaImportu extends Error {}
+
+/** ID záznamu: převzaté z Airtable, nové záznamy dostanou ID stejného tvaru. */
 export const VZOR_ID = /^rec[A-Za-z0-9]{14}$/;
 /** SKU v dotazu (po převedení na velká písmena), stejné jako BEZPECNE_SKU webu Dílny. */
 export const VZOR_SKU = /^[A-Z0-9][A-Z0-9._-]{0,39}$/;
@@ -44,7 +48,7 @@ export const tabulkaSchematu = (schema, klic) => schema.tabulky.find((t) => t.kl
 
 export async function nastaveniSortimentu(sql, shopId) {
   const [s] = await sql`
-    SELECT shop_id, schema_webu, zdroj, api, verze, import_at, prepnuto_at
+    SELECT shop_id, schema_webu, api, verze
       FROM sortiment_eshopu WHERE shop_id = ${shopId}`;
   return s ? { ...s, verze: Number(s.verze) } : null;
 }
@@ -100,28 +104,29 @@ export function dotazSortimentu(schema, query = {}) {
  * Pro kontrolu If-None-Match před skládáním dat.
  */
 export async function otiskSkladuSortimentu(sql, shopId) {
-  const [s] = await sql`SELECT schema_webu, zdroj FROM sortiment_eshopu WHERE shop_id = ${shopId}`;
+  const [s] = await sql`SELECT schema_webu FROM sortiment_eshopu WHERE shop_id = ${shopId}`;
   if (!s) return null;
-  return (await skladSortimentu(sql, shopId, s, schemaWebu(s.schema_webu)))?.otisk ?? null;
+  return (await skladSortimentu(sql, shopId, schemaWebu(s.schema_webu)))?.otisk ?? null;
 }
 
 /**
  * Data sortimentu pro API jako hotový JSON text:
  *   { verze, vygenerovano, schema, zdroj, sklad, tabulky: { <klíč>: [{ id, pole }] } }
  * Tabulky jsou vždy všechny ze schématu (s `tabulka` jen ta jedna), i prázdné;
- * záznamy v pořadí, v jakém je vrací Airtable. `sklad` říká, odkud je
- * interní sklad: 'one-seil' (spočítaný, `skladRezim`, `skladOd`) nebo
- * 'zaznamy' (uložená hodnota). Vrací { verze, otisk, text }, nebo null,
- * když e-shop sortiment nevydává.
+ * záznamy v pořadí `poradi` (výsledky hledání na webu Toneráčku na něm
+ * závisí). `zdroj` je vždy 'one-seil' (do přepnutí webů tu bylo i
+ * 'airtable'). `sklad` říká, odkud je interní sklad: 'one-seil' (spočítaný,
+ * `skladRezim`, `skladOd`) nebo 'zaznamy' (uložená hodnota). Vrací
+ * { verze, otisk, text }, nebo null, když e-shop sortiment nevydává.
  */
 export async function sortimentProApi(sql, shopId, dotaz) {
   return sql.begin('isolation level repeatable read read only', async (tx) => {
     await limityTransakce(tx);
-    const [s] = await tx`SELECT schema_webu, zdroj, api, verze FROM sortiment_eshopu WHERE shop_id = ${shopId}`;
+    const [s] = await tx`SELECT schema_webu, api, verze FROM sortiment_eshopu WHERE shop_id = ${shopId}`;
     if (!s?.api) return null;
     const schema = schemaWebu(s.schema_webu);
     const tabulky = dotaz.tabulka ? [dotaz.tabulka] : schema.tabulky.map((t) => t.klic);
-    const sklad = await skladSortimentu(tx, shopId, s, schema, { bezObjednavky: dotaz.bezObjednavky });
+    const sklad = await skladSortimentu(tx, shopId, schema, { bezObjednavky: dotaz.bezObjednavky });
     const skladSku = sklad ? [...sklad.kusy.keys()] : [];
     const skladKusu = sklad ? [...sklad.kusy.values()] : [];
     // Interní sklad ze skladu One SEIL: SKU bez vazby na kartu má 0 kusů.
@@ -148,7 +153,7 @@ export async function sortimentProApi(sql, shopId, dotaz) {
       `"verze":${verze}`,
       `"vygenerovano":${JSON.stringify(new Date().toISOString())}`,
       `"schema":${JSON.stringify(s.schema_webu)}`,
-      `"zdroj":${JSON.stringify(s.zdroj)}`,
+      '"zdroj":"one-seil"',
       `"sklad":${JSON.stringify(sklad ? 'one-seil' : 'zaznamy')}`,
       ...(sklad ? [`"skladRezim":${JSON.stringify(sklad.rezim)}`, `"skladOd":${JSON.stringify(sklad.fakturyOd)}`] : []),
     ];

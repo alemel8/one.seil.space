@@ -201,12 +201,10 @@ describe('co svítí a co je rozbalené', () => {
 
   test('vedlejší adresy strážce (extraPaths) nesvítí, sekci drží rozbalenou její cesta', () => {
     // Jejich stránky posílají adresu rodiče; request.url posílají jen stránky 403, 404 a 500.
-    for (const [cesta, klic] of [['/ucetnictvi/migrace', 'ucetnictvi'], ['/crm/smlouvy/9', 'crm']]) {
-      const menu = sestavMenu(spravce(), cesta);
-      assert.deepEqual(svitici(menu), [], cesta);
-      assert.deepEqual(otevrene(menu), [klic], `${cesta}: rozbalená sekce, skupiny zavřené`);
-      assert.equal(sekce(menu, klic).aktivni, false, `${cesta}: záložka ve spodní liště nesvítí`);
-    }
+    const smlouva = sestavMenu(spravce(), '/crm/smlouvy/9');
+    assert.deepEqual(svitici(smlouva), []);
+    assert.deepEqual(otevrene(smlouva), ['crm'], 'rozbalená sekce, skupiny zavřené');
+    assert.equal(sekce(smlouva, 'crm').aktivni, false, 'záložka ve spodní liště nesvítí');
     // Healthchecky patří Monitoringu, adresa je pod Nastavením: rozbalené obě jako dosud.
     const menu = sestavMenu(spravce(), '/nastaveni/healthchecky');
     assert.deepEqual(svitici(menu), ['monitoring.healthchecky']);

@@ -996,10 +996,11 @@ majitele 6. 12. 2026). Pletařka je registrovaný účet e-shopu
 `crm_contacts` se kvůli ní nic nepíše. Pletařky má jen e-shop se zapnutými
 výrobními kroky poptávek (`shop_poptavky.vyrobni_kroky`, dnes Dílna). One SEIL
 je pro pletařky zdroj pravdy, hesla, tokeny a potvrzení adres drží e-shop.
-Profil vzniká třemi cestami, všechny zakládají účet přes `registrujUcetEshopu()`
-(sdílí ji i `POST /api/eshop/users`) a profil přes `zalozPletarku()`:
-registrace z formuláře e-shopu (`POST /api/eshop/pletarky`, [api.md](api.md)),
-ručně obsluhou a importem z Airtable (níž u Poptávek).
+Profil vzniká registrací z formuláře e-shopu (`POST /api/eshop/pletarky`,
+[api.md](api.md)) nebo ručně obsluhou; obojí zakládá účet přes
+`registrujUcetEshopu()` (sdílí ji i `POST /api/eshop/users`) a profil přes
+`zalozPletarku()`. Pletařky převzaté z Airtable mají zdroj `import` (níž
+u Poptávek).
 
 | Route | Popis |
 |---|---|
@@ -1565,7 +1566,7 @@ ukáže, ale další krok pak chce novou fakturu.
 
 **Přílohy**: kategorie Předloha, Podklad, Ostatní, soubory s náhodnou částí jména;
 otevírají se jen přes `/doklady/priloha/:id`, a to s právem `ucetnictvi.poptavky`
-(jinak 403, i pro správce bez toho práva). Z API a z převzetí z Airtable se ukládají
+(jinak 403, i pro správce bez toho práva). Z API se ukládají
 beze změny (typ podle prvních bajtů: JPEG, PNG, WebP, PDF), ručně nahrané se
 zmenšují jako doklady.
 
@@ -1580,8 +1581,8 @@ právem. Do logu jdou jen identifikátory, nikdy jméno ani e-mail.
 5. 12. 2026): poptávku vyřizuje člověk z týmu přiřazený k systému (e-shopu nebo
 webu), ze kterého přišla, jeden na systém: Nastavení → Eshopy → detail →
 Poptávky, pole „Kdo poptávky vyřizuje“ (`shop_poptavky.vyrizuje`). Nová poptávka
-systému ho dostane rovnou jako Vyřizuje (API, veřejný formulář, převzetí
-z Airtable i ruční zápis). Vybrat jde jen aktivního člověka s právem Přijaté poptávky;
+systému ho dostane rovnou jako Vyřizuje (API, veřejný formulář i ruční
+zápis). Vybrat jde jen aktivního člověka s právem Přijaté poptávky;
 kdo je neaktivní nebo právo ztratil, platí jako nikdo a výběr to u něj napíše.
 Ručně zapsanou poptávku do SEIL dostane jako Vyřizuje autor, který nevidí
 všechny systémy (jinak by ji po uložení neviděl); kdo vidí všechny systémy, ji
@@ -1625,7 +1626,7 @@ příjemců) dostane člověk systému se zapnutou volbou v profilu; když syst�
 nikoho nemá (nebo je jeho člověk neaktivní či bez práva Přijaté poptávky) a u poptávky
 bez e-shopu ti, kdo vidí všechny systémy. Za vypnutou
 volbu nebo chybějící zařízení člověka systému ho jednatel nedostane. Autor ručně
-zapsané poptávky push nedostane, převzetí z Airtable nikdy.
+zapsané poptávky push nedostane.
 
 **Nastavení po e-shopech** (detail e-shopu, záložka Poptávky, tabulka
 `shop_poptavky`): kdo poptávky vyřizuje (viz výš; po výměně hláška s počtem
@@ -1790,90 +1791,17 @@ pletařek a počty, jména doplní detail při vykreslení (po zrušení registr
   (`ODPOVED_BODY_LIMIT`, 413 `prilis-velke`), plán počítal s limitem jako
   u poptávek. Pletařka, která mezitím přestala spolupracovat, dostane 409.
 
-### Převzetí poptávek Dílny z Airtable (`scripts/import-poptavky-airtable.js`)
+### Převzetí poptávek a pletařek Dílny z Airtable (hotovo)
 
-Do 12/2026 ukládal web Dílny poptávky do Airtable (základna `appvGZ7FkCrmJXYvg`,
-tabulky Poptávky a Položky nabídky). `npm run import:poptavky` je převezme:
-nanečisto (výchozí) vypíše, co vznikne, `--ulozit` založí chybějící přes
-`zalozPoptavku()` (`airtable_id`, bez pushe; stav, datum přijetí a lhůta
-z Airtable; pletařka jako zhotovitel; Cena za upletení jako řádek „Upletení“;
-údaje jako u poptávky z webu), `--overit` porovná každé převzaté pole, řádky
-i soubory (otisk proti čerstvě staženému) a vypíše záznamy, které lze v Airtable
-smazat. Záznam se převezme celý, nebo vůbec (nestažená příloha = další pokus
-při dalším běhu); opakovaný běh nic nezdvojí. Výpis nese jen identifikátory
-a počty. Mapování `mapujPoptavku()` v `src/airtable-map.js`, jádro
-`src/poptavky-import.js`.
+Do 12/2026 ukládal web Dílny poptávky i registrace pletařek do Airtable. One
+SEIL převzal dvě poptávky 6. 12. 2026 a pět pletařek 7. 12. 2026, záznamy
+v Airtable se 13. 12. 2026 smazaly. Skripty převodu
+(`import-poptavky-airtable.js`, `import-pletarky-airtable.js`) se 27. 12. 2026
+odstranily, jsou v historii gitu (`475e208`). V datech po převodu zůstává:
 
-Spouští se v produkčním kontejneru (přílohy na `/app/data`) s jednorázovým
-tokenem jen pro čtení základny Dílny, předaným proměnnou, ne v příkazu:
-
-```bash
-read -rs AIRTABLE_API_KEY && export AIRTABLE_API_KEY
-docker exec -e AIRTABLE_API_KEY <kontejner> node scripts/import-poptavky-airtable.js
-docker exec -e AIRTABLE_API_KEY <kontejner> node scripts/import-poptavky-airtable.js --ulozit
-docker exec -e AIRTABLE_API_KEY <kontejner> node scripts/import-poptavky-airtable.js --overit
-```
-
-Přechod Dílny, se souhlasem majitele: tabulky Poptávky a Položky nabídky
-v Airtable jen pro čtení → import (nanečisto, `--ulozit`, `--overit`) → nasazení
-webu Dílny s ukládáním do One SEIL → import znovu (poptávky z mezidobí) →
-kontrola majitele v One SEIL (údaje, příloha se otevře) → smazání převzatých
-záznamů v Airtable (jen ID, která `--overit` vypsal). Tabulky v Airtable
-zůstanou. Pletařky se převádějí do CRM → Pletařky (převzetí níž); slevu pro
-ně bere e-shop z Airtable, dokud se nenasadí jeho verze napojená na One SEIL
-(`GET /api/eshop/pletarky/seznam`).
-
-### Převzetí pletařek Dílny z Airtable (`scripts/import-pletarky-airtable.js`)
-
-Do 12/2026 ukládal web Dílny registrace pletařek do Airtable (tabulka
-Registrované pletařky v téže základně). `npm run import:pletarky` je převezme
-do CRM → Pletařky stejným postupem jako poptávky: nanečisto (výchozí, nic
-nestáhne ani nezapíše), `--ulozit`, `--overit` (porovná profil, účet
-i soubory ukázek a vypíše záznamy, které lze v Airtable smazat; zvlášť ty,
-jejichž profil byl v One SEIL smazán), `--eshop=<slug>`
-(výchozí `dilnavlnenka`). Mapování `mapujPletarku()` v `src/airtable-map.js`,
-jádro `src/pletarky-import.js`.
-
-- Víc záznamů na jeden e-mail se sloučí do jednoho profilu: základem je
-  nejnovější záznam, prázdná pole doplní starší, ukázky práce se vezmou ze
-  všech a ID všech záznamů jdou do `airtable_ids`.
-- Stav: o něm rozhoduje nejnovější záznam se stavem Spolupracuje nebo
-  Nespolupracuje, jinak `spolupracuje` (Nová a Kontaktovaná také). E-mail je
-  potvrzený (čas importu), když je některý záznam Spolupracuje nebo
-  Kontaktovaná; u Nové ho doplní až nastavení hesla z pozvánky.
-- Dovednosti a kapacita z popisků na kódy; neznámý popisek, neplatný
-  telefon nebo IČO výpis ohlásí a hodnotu nepřevezme, příliš dlouhý text se
-  zkrátí. `--overit` to hlásí jako nepřenesené, takový záznam mezi
-  smazatelné nejde.
-- Jméno se dělí na poslední mezeře, souhlas se převezme celý a jeho čas se
-  vyčte z textu „udělen <ISO>“ (jinak vytvoření záznamu). Smazat nejpozději
-  → `smazat_po` (jinak registrace + 2 roky), Poznámka → `poznamka_obsluhy`.
-- Účet: k registrovanému účtu e-shopu se jen připojí profil (heslo ani jméno
-  se nemění, telefon se doplní jen do prázdného). Jinak vznikne registrovaný
-  účet bez hesla; host z objednávky si nechá své údaje a z Airtable se doplní
-  jen prázdné. Zdroj `import`, pozvánky import neposílá.
-- Ukázky práce se stáhnou beze změny (jen JPEG, PNG a WebP podle prvních
-  bajtů) pod náhodným jménem. Záznam se převede celý, nebo vůbec; opakovaný
-  běh přeskočí profil, který k účtu už existuje.
-- Převzatá ID záznamů si One SEIL pamatuje v `pletarky_airtable` (bez
-  osobních údajů). Další běh proto přeskočí i profil, který byl v One SEIL
-  smazán (odvolání souhlasu nebo obsluha, i jen se záznamem vyřazené
-  pletařky), a vypíše ho jen podle ID. Pozdější záznam se stejným e-mailem
-  (duplicita přidaná do Airtable po převzetí) se k takovému profilu
-  nepřevezme: výpis ho vyjmenuje a `--ulozit` ho zapíše jako smazaný, takže
-  profil z něj nevznikne ani po smazání starších záznamů v Airtable
-  a `--overit` ho vrátí mezi smazanými.
-
-Běží jen v produkčním kontejneru (ukázky musí přistát ve svazku médií)
-s jednorázovým tokenem jen pro čtení základny Dílny, předaným proměnnou
-jako u poptávek (`docker exec -e AIRTABLE_API_KEY <kontejner> node
-scripts/import-pletarky-airtable.js [--ulozit | --overit]`), a jen se souhlasem
-majitele. Nanečisto musí ukázat přesně 2 pletařky. Od prvního `--ulozit` se
-pletařky v Airtable needitují, změny jen v One SEIL: další běh existující
-profil přeskočí a profil smazaný v One SEIL znovu nezaloží. Záznamy
-v Airtable se mažou až po týdnu provozu, novém `--overit` a kontrole
-majitele (shodné i smazané v One SEIL, ty `--overit` vypíše zvlášť a samy
-návratový kód 1 nezpůsobí); pak se token zruší.
+- poptávka: `airtable_id`; automatika pletařkám takovou neposílá;
+- pletařka: zdroj `import`, `airtable_ids` a řádek v `pletarky_airtable`. Místo
+  ID záznamu mají značku `vlozeno-<čas>`, údaje se převzaly z vložené tabulky.
 
 ---
 
@@ -1892,7 +1820,7 @@ e-mail skladu je zároveň objednávka u dodavatele, a tak vzniká rovnou jako
 Objednaná. Faktury dodavatele se k objednávkám přiřazují od migrace 083
 (níže), hromadná akce Objednat u dodavatele v Přijatých objednávkách od
 etapy E2 (níže). Dílnu ze skladu One SEIL (E5) popisuje
-`.claude/plany/vydane-objednavky-dodavatelum.md`.
+hlavička `src/plan-nakupu.js`.
 
 Data jsou ve vlastní tabulce `nakupni_doklady` s druhem, oddělená od poptávek
 a nabídek zákazníků (API e-shopů, souhlasy, lhůty mazání, rozsah po systémech).
@@ -1992,8 +1920,9 @@ nic není potřeba – Připraveno k odeslání: #…“), jen ty, které značk
 Počty:
 
 - E-shop se schématem sortimentu Dílny (`sortiment_eshopu.schema_webu =
-  'dilna'`) bere do přepnutí skladu Dílny do One SEILu (E5) plán balení
-  z webu: `POST ${url}/api/orders/plan-objednavky` s `x-webhook-secret`
+  'dilna'`) bral do přepnutí skladu do One SEILu plán balení z webu. Dílna
+  jde od 18. 12. 2026 dalším bodem a tahle cesta se odstraní spolu s plánem
+  zbytků na webu: `POST ${url}/api/orders/plan-objednavky` s `x-webhook-secret`
   (`shops.webhook_secret`) a `{ orderNumbers }`, jen čtení (web Dílny
   `src/app/api/orders/plan-objednavky/route.ts`, commit 617cc30, nasazeno
   13. 12. 2026; v Cloudflare ve výjimce Skip vedle `odepsat-sklad`). Řádky `objednat` (celá balení) se sečtou po kódu
@@ -2347,7 +2276,6 @@ má týž nadpis), na rozdíl od Vydaných objednávek výše.
 | `POST /ucetnictvi/objednavky/vybrane/stitky` | Hromadná akce: štítky vybraných objednávek v jednom PDF (volá se fetchem, `X-Bez-Stitku` = objednávky bez štítku) |
 | `POST /ucetnictvi/objednavky/vybrane/objednat` | Hromadná akce Objednat u dodavatele (E2): rozpracovaná vydaná objednávka zboží za každý e-shop pro dodavatele z výběru `dodavatel` (firma CRM v rozsahu, prázdný = dodavatel e-shopu, neplatný `?error=objednat-dodavatel`), Dílna podle plánu balení webu; potřebuje i `ucetnictvi.vydane-objednavky-zbozi` (jinak 403) |
 | `POST /ucetnictvi/objednavky/:id/sklad` | Zrušit označení odeslání do skladu (`akce=zrusit`, jiná akce 400), jen u e-shopu s adresou skladu (jinak 400); zpět `?saved=1` na Základní informace |
-| `GET /ucetnictvi/migrace` | Migrace dat z Airtable (jednorázové) |
 
 **Export CSV** má sloupce Číslo, Eshop, Zákazník, Email, Telefon, Celkem,
 Měna, Stav a Datum (středník, uvozovky, BOM jako u faktur). Zákazník je
@@ -3296,35 +3224,21 @@ hlášky se do adresy dávají jen jako kód.
   s datem „faktury od“ = den inventury → Inventura (`?eshop=`) → Naskladnit
   z faktur dodavatele od toho dne.
 
-**Převod karet z Airtable** (`src/sklad-import-airtable.js`,
-`scripts/import-skladove-karty-airtable.js`; rozhodnutí majitele 10. 12. 2026,
-Airtable se na konci roku vypíná):
+**Karty Dílny a Toneráčku** převzal 10. 12. 2026 jednorázový převod
+z Airtable (skript odstraněný 27. 12. 2026, v historii gitu `475e208`). Podle
+čeho karty vznikly:
 
 - Karta je fyzické zboží. Dílna: karta na variantu (SKU, kód dodavatele
-  varianty, název „produkt – varianta“). Toneráček: karta na položku
-  dodavatele (ID Dodavatele = kód TOP, náhradně z odkazu na tabulku
-  Dodavatelé); víc SKU se stejným kódem = jedna karta a víc vazeb, kód karty
-  dá viditelné a nejstarší SKU. Multipack (MC/MT) = vazby na karty náplní.
-  Kupony, ukázková data a zdvojená SKU se vynechají. Balíčky Dílny jen na
-  vyžádání (`--balicky`) a jen s pevnými položkami.
-- Kód karty = SKU, takže katalog One SEIL při „Vést skladem“ kartu převezme
-  a pozdější převod katalogů nic nezdvojí.
-- Zápis je idempotentní: existující karta se převezme (vazbou SKU nebo
-  kódem), dostane jen chybějící kód dodavatele; SKU svázané jinak, karta
-  jiného e-shopu nebo víc kandidátů je konflikt. S konfliktem se zápis
-  e-shopu vrátí celý (nezapíše se nic), vypíše se a řeší ručně. Nové vazby
-  vyřeší otevřené `neznamy-sku`. Zápis zamkne `sklad_polozky` a
-  `sklad_vazby` (SHARE ROW EXCLUSIVE, čtení běží dál).
-- Stav zásoby se nepřevádí. Dílna: `--inventura-soubor` zapíše „kód;počet“
-  z pole Skladem pro Inventura → Načíst počty ze seznamu. Toneráček: Stav
-  skladu v Airtable je sklad dodavatele.
-- Skript nenačítá `.env`; bez `--zapsat` jen vypíše plán a porovnání (transakce
-  jen pro čtení), zápis chce `--cil=<název databáze>`. Token Airtable jen pro
-  čtení z `--token-soubor`.
+  varianty, název „produkt – varianta“), balíček s pevnými položkami = vazby na
+  karty variant. Toneráček: karta na položku dodavatele (ID Dodavatele = kód
+  TOP); víc SKU se stejným kódem = jedna karta a víc vazeb, kód karty dá
+  viditelné a nejstarší SKU. Multipack (MC/MT) = vazby na karty náplní. Kupony,
+  ukázková data a zdvojená SKU kartu nedostaly.
+- Kód karty = SKU, takže katalog One SEIL při „Vést skladem“ kartu převezme.
+- Stav zásoby se nepřevedl, u Dílny ho zapsala inventura.
 
 Žádná routa skladu není pod `/api`; cesty jsou zapsané doslova kvůli strážci
-a testu katalogu přístupů. Testy: `test/obchod-sklad.test.js`,
-`test/sklad-import-airtable.test.js`.
+a testu katalogu přístupů. Testy: `test/obchod-sklad.test.js`.
 
 ## Obchod → Nastavení (`src/routes/obchod-nastaveni.js`)
 
@@ -3444,79 +3358,60 @@ vznikne problém `dorovnani-selhalo`, po prvním úspěchu se vyřeší. Testy v
 `tikObchodu(sql, log, { jenEshopy, odeslat: false, ted })` přímo
 (`test/obchod-dorovnani.test.js`).
 
-## Obchod: sortiment převzatý z Airtable (`src/sortiment.js`)
+## Obchod: sortiment Dílny a Toneráčku (`src/sortiment.js`)
 
-Krok 2 vypnutí Airtable (rozhodnutí majitele 10. 12. 2026): katalogy Dílny
-a Toneráčku se stěhují do One SEIL (migrace 075). Oba weby si katalog drží
-ve snímku v paměti a skládají ho ze „surových tabulek“ (záznam `{ id, pole }`,
-pole podle klíčů jejich schématu, hodnoty jako REST API Airtable). One SEIL
-vydává přesně tohle se stejnými ID záznamů (GET `/api/eshop/sortiment`,
-[api.md](api.md)), takže se na webech mění jen zdroj snímku.
+Katalogy Dílny a Toneráčku vede One SEIL (migrace 075), weby je od 18. 12. 2026
+čtou odsud, dřív z Airtable. Oba weby si katalog drží ve snímku v paměti
+a skládají ho ze „surových tabulek“: záznam `{ id, pole }`, pole podle klíčů
+jejich schématu (GET `/api/eshop/sortiment`, [api.md](api.md)). ID záznamů
+(`rec…`) a tvar hodnot zůstaly z Airtable a weby na nich stojí: prázdné pole
+chybí, zaškrtnuté je `true`, vazba je pole ID.
 
-- **Schémata v kódu**: `src/sortiment-schema-dilna.js` (vygenerované ze
-  `schema.ts` a `schema.generated.ts` webu Dílny: 7 tabulek, klíče, typy,
-  ID polí v Airtable, vazby, volby) a `src/sortiment-schema-toneracek.js`
-  (ručně podle `PRODUCT_FIELDS`, `MULTIPACK_FIELDS` a `PRINTER_FIELDS` webu
-  Toneráčku: produkty, multipacky, tiskárny). Pole `typ: 'vypocet'` jsou
-  v Airtable vzorce a souhrny (cena ×1,8, cena multipacku, upsell, název
-  tiskárny); do přepnutí se přebírají hotové hodnoty, po něm je bude počítat
-  One SEIL (`vzorec` popisuje pravidlo).
-- **Import** (`src/sortiment-import-airtable.js`,
-  `scripts/import-sortiment-airtable.js --eshop=dilna|toneracek`): do
-  přepnutí zrcadlí Airtable celý: nové založí, změněné přepíše (porovnání
-  kanonického JSON, nezávisí na pořadí klíčů z jsonb), v Airtable smazané
-  smaže. Opakovaný běh beze změn nic nezapíše ani nezvýší verzi. Pole bez
-  `airtable` ve schématu vede jen One SEIL (partnerská sleva produktu
-  Dílny) a import je u existujícího záznamu nechá. Zápis
-  zamkne řádek `sortiment_eshopu`, rozdíl počítá až po zámku. Pojistky:
-  tabulka, ze které Airtable nevrátil nic, a smazání víc než max(20, 5 %)
-  záznamů tabulky zastaví celý zápis (pustí `--povolit-mazani`); po
-  přepnutí (`zdroj = 'one-seil'`) a s jiným schématem import odmítne.
-  Kontroly (duplicitní SKU bez ohledu na velikost písmen, vazby na chybějící
-  záznamy) zápis nezastaví, jen se vypíšou.
-- Skript nenačítá `.env`; bez `--zapsat` jen vypíše porovnání (spojení
-  i transakce jen pro čtení), zápis chce `--cil=<název databáze>`. Token
-  Airtable jen pro čtení z `--token-soubor`. Zkouška 10. 12. 2026 nad
-  lokální databází: Toneráček 9 775 záznamů (~24 s stažení), Dílna 2 918
-  (~10 s), 0 duplicitních SKU, 0 chybějících vazeb, druhý běh beze změny.
-- API je pro e-shop vypnuté (`sortiment_eshopu.api`), dokud ho správce
-  nezapne v kartě *Napojení webu* (odstavec Správa sortimentu níž).
+- **Schémata v kódu**: `src/sortiment-schema-dilna.js` (7 tabulek)
+  a `src/sortiment-schema-toneracek.js` (produkty, multipacky, tiskárny):
+  klíče, typy, vazby, volby a nápovědy. Pole `typ: 'vypocet'` počítá One SEIL
+  (cena ×1,8, cena multipacku, upsell, název tiskárny; `vzorec` popisuje
+  pravidlo).
+- **Data plní** správa sortimentu a denní importy dodavatelů (Vlna-Hep u Dílny,
+  TOP u Toneráčku), obojí níž. Každý zápis zamkne řádek `sortiment_eshopu`
+  a při změně zvýší verzi.
+- API vydává data jen se zapnutým `sortiment_eshopu.api`; oba e-shopy ho mají
+  zapnuté a v administraci se nevypíná.
+- Import z Airtable, přepnutí zdroje a návrat na Airtable se 27. 12. 2026
+  odstranily (v historii gitu `475e208`). Ze sloupce `sortiment_eshopu.zdroj`
+  čte už jen `src/plan-nakupu.js`, viz [databaze.md](databaze.md).
 
 **Ceny a vypočtená pole** (`src/sortiment-vypocty.js`; cenotvorba je v One
 SEIL, rozhodnutí majitele 10. 12. 2026):
 
-- Toneráček: vzorce, vyhledávání a souhrny přečtené ze schématu Airtable
+- Toneráček: pravidla převzatá ze vzorců a souhrnů Airtable
   (cena = nákupní TOP × 1,8 surově, web zaokrouhlí; cena za stránku jen
   u kategorie „Tonery“; upsell; multipack 0,9 × součet cen náplní, nejmenší
   sklad náplní se skladem, součet hmotností, barvy a tiskárny náplní; název
-  tiskárny). `scripts/kontrola-vypoctu-sortimentu.js --eshop=toneracek|dilna`
-  je srovná s hodnotami z Airtable v zrcadle (jen čte). Zkouška 10. 12. 2026:
-  shoda u všech 9 775 záznamů kromě čtyř záměrných odchylek
-  (`zamernaOdchylka`): T02118 bez kapacity (Airtable píše „Infinity Kč /
-  1 x A4“, One SEIL nic) a upsell tří náplní ve dvou multipackách (Airtable
-  slepí „MC0109MC0110“, One SEIL odděluje čárkou).
+  tiskárny). Zkouška 10. 12. 2026 proti hodnotám z Airtable: shoda u všech
+  9 775 záznamů kromě čtyř záměrných odchylek: T02118 bez kapacity (Airtable
+  psal „Infinity Kč / 1 x A4“, One SEIL nic) a upsell tří náplní ve dvou
+  multipackách (Airtable slepil „MC0109MC0110“, One SEIL odděluje čárkou).
 - `prepocetToneracku(pred, po)`: po změně vstupů (cena a sklad TOP, vazby)
   vrátí záznamy s novými vypočtenými poli. Ruční cena má přednost: cena
   produktu nebo multipacku, která už před změnou neseděla na vzorec, zůstane
   (stejně jako u Dílny). Ostatní vypočtená pole se přepočítají vždy.
 - Dílna: ceny jsou individuální (rozhodnutí majitele 12. 12. 2026),
   prodejní cenu s DPH nastavuje člověk; pravidlo „nákup + 10 % + DPH“
-  skončilo 11. 12. 2026. Vypočtená jsou jen pole bez DPH jako vzorce
-  v Airtable (`vypoctiDilnu`): nákupní bez DPH = nákupní s DPH / 1,21,
-  prodejní bez DPH = prodejní s DPH / 1,21, prázdné = 0. Zkouška
-  12. 12. 2026: shoda u všech 2 522 variant. `prepocetDilny` je přepočítá
-  vždy, ruční je jen vstup (cena).
+  skončilo 11. 12. 2026. Vypočtená jsou jen pole bez DPH (`vypoctiDilnu`):
+  nákupní bez DPH = nákupní s DPH / 1,21, prodejní bez DPH = prodejní s DPH
+  / 1,21, prázdné = 0. `prepocetDilny` je přepočítá vždy, ruční je jen vstup
+  (cena).
 
 **Import feedu Vlna-Hep** (`src/sortiment-vlnahep.js`,
-`scripts/import-vlnahep.js`): převzatý z webu Dílny i s testy
-(`feed-vlnahep.ts`, denní import do Airtable ve 4:07 z GitHub Actions).
+`scripts/import-vlnahep.js`): převzatý 12/2026 z webu Dílny i s testy.
 Feed = skupiny (produkty) a položky (varianty); u existujících záznamů mění
 jen pole feedu (sklad dodavatele, balení, nákupní cena s DPH a z ní nákupní
 bez DPH, lhůta, odkaz, fotky, EAN), prodejní cenu, náš sklad, zaškrtnutí ani
 texty ne. Feed dává ceník: nákupní cena s DPH = ceník × (1 − partnerská
 sleva produktu `slevaDodavatele`) na desetníky, bez slevy ceník na haléře
-(tak je vede Airtable; slevy u Vlna-Hep 0, 20 a 30 % podle řady, potvrdil
-majitel 12. 12. 2026). Hranici x,x5 Kč vede Airtable oběma směry (Perlovka
+(slevy u Vlna-Hep 0, 20 a 30 % podle řady, potvrdil
+majitel 12. 12. 2026). Hranici x,x5 Kč mají uložené ceny oběma směry (Perlovka
 19,95 → 20, Školní příze 29,75 → 29,7): platné zaokrouhlení import
 nepřepisuje. Produkt bez vyplněné slevy
 nákupní ceny existujících variant nemění, nové dostanou ceníkovou a import
@@ -3535,12 +3430,11 @@ její varianta už u jiného produktu (ponožky 36-37 přidané ručně
 k Pleteným ponožkám 12. 12. 2026), patří k němu a import mění jen
 variantu. Zastaví ho úbytek víc než 5 % položek (`--vyradit`),
 změna nákupní ceny s DPH o víc než 50 % (`--ceny`) a strop zápisů (`--strop`,
-výchozí 300). Do přepnutí jen porovnává (zrcadlo Airtable: plán má být
-prázdný), zápis (`zapisVlnaHep`) jde až se `zdroj = 'one-seil'`: zamkne
-sortiment, naplánuje po zámku, zapíše, ověří čtením a zvýší verzi. Adresa
-feedu nese přístupový token dodavatele: skript ji bere jen ze souboru
-(`--url-soubor`) a nevypisuje ji. Po přepnutí Dílny běží import denně v One
-SEIL (odstavec Denní import Vlna-Hep níž).
+výchozí 300). Skript bez `--zapsat` jen vypíše plán; zápis (`zapisVlnaHep`)
+zamkne sortiment, naplánuje po zámku, zapíše, ověří čtením a zvýší verzi.
+Adresa feedu nese přístupový token dodavatele: skript ji bere jen ze souboru
+(`--url-soubor`) a nevypisuje ji. Denně import dělá server (odstavec Denní
+import Vlna-Hep níž).
 
 **Správa sortimentu** (`src/routes/obchod-sortiment.js`,
 `src/sortiment-sprava.js`, stránky `/obchod/katalog/sortiment`, právo
@@ -3564,15 +3458,14 @@ v One SEIL nemají, a sortimentnímu e-shopu katalog založit nedovolí.
   ručního přepsání a systémová pole), **Historie** (`historie`, posledních
   30 událostí). Před názvem náhled prvního obrázku, kliknutím se zvětší.
 
-- Co jde upravit (`procNeupravit`): do přepnutí (`zdroj = 'airtable'`) jen
-  pole, která vede jen One SEIL (partnerská sleva produktu Dílny), zbytek
-  by další import přepsal. Po přepnutí všechno kromě systémových polí,
+- Co jde upravit (`procNeupravit`): všechno kromě systémových polí,
   vypočtených polí (výjimka: cena produktu a multipacku Toneráčku jde
-  přepsat ručně; prázdné pole ceny = zpátky podle vzorce) a SKU a polí
-  s „Neměnit“ v popisu (slug, skupina dodavatele).
+  přepsat ručně; prázdné pole ceny = zpátky podle vzorce), interního skladu
+  Dílny, SKU a polí s „Neměnit“ v popisu (slug, skupina dodavatele). Důvod
+  zámku je u pole napsaný.
 - Vazby s protějškem v druhé tabulce (Toneráček: produkt ↔ multipack,
   produkt ↔ tiskárna; `protejsekVazby`, `upravyProtejsku`) se mění na obou
-  stranách naráz jako v Airtable: přidaný záznam se připíše na konec
+  stranách naráz: přidaný záznam se připíše na konec
   protějšku (u tiskárny pořadí rozhoduje, které náplně web ukáže první),
   odebraný z něj zmizí; protějšek dostane událost „Změna vazby u …“.
   Vazby Dílny protějšek nemají. Výběr vazby podle velikosti cílové tabulky:
@@ -3585,42 +3478,33 @@ v One SEIL nemají, a sortimentnímu e-shopu katalog založit nedovolí.
   vypočtená pole celé tabulky (`prepocetDilny`, `prepocetToneracku`), pole,
   které člověk právě změnil, přepočet nepřepíše. Číslo se porovnává na
   tolik míst, kolik formulář ukládá (`stejneNaMista`): cena ze vzorce
-  134,982 se uložením jiného pole nezmění na ruční 134,98. Po přepnutí
-  vyplní i pole poslední změny (typ `zmeneno`), které do té doby píše
-  Airtable. Každý zapsaný záznam (i přepočtený a protějšek) dostane událost
+  134,982 se uložením jiného pole nezmění na ruční 134,98. Vyplní i pole
+  poslední změny (typ `zmeneno`). Každý zapsaný záznam (i přepočtený
+  a protějšek) dostane událost
   v `sortiment_udalosti` se změnami bylo → bude; detail ukazuje posledních 30.
-- Nový záznam (`/obchod/katalog/sortiment/novy`, `zalozZaznam`) jen po
-  přepnutí, jinak by ho další import smazal. Vyplnit jde i neměnná pole,
-  která jsou povinná (SKU, adresa Dílny). SKU se uloží velkými písmeny
-  a musí být volné v celém sortimentu, slug malými písmeny a volný
-  v tabulce; záznam bez názvu (tiskárna bez značky a modelu) neprojde.
-  Nové ID má tvar `rec…` jako z Airtable, záznam jde na konec tabulky,
-  protějšky a vypočtená pole se zapíšou hned, událost `zalozeni`. Po
-  chybě se formulář vrátí s vyplněnými hodnotami (422). Mazat záznamy One
-  SEIL neumí, záznam se skryje na webu.
-- Hromadně (zaškrtnuté řádky, nejvýš 500) jde jen zobrazit a skrýt na webu,
-  a to až po přepnutí.
-- **Napojení webu** (karta nad seznamem, jen správce; `nastavSortiment`,
-  `POST /obchod/katalog/sortiment/nastaveni`, události `nastaveni`):
-  zdroj pravdy a poslední import, API a verze dat, aktivní klíče e-shopu
-  a kdy se e-shop naposledy ptal. *Zapnout API* a *Vypnout API* (po
-  přepnutí vypnout nejde, web by přišel o katalog). *Přepnout na One SEIL*
-  chce zapnuté API a aspoň jeden import; vypočtená pole hned přepočte
-  podle vzorců One SEIL (záměrné odchylky od Airtable, ruční ceny zůstanou)
-  a zvýší verzi. *Vrátit na Airtable* předem řekne, kolik záznamů se od
-  přepnutí změnilo: další import je přepíše a založené smaže. Postup
-  přepnutí Toneráčku popisuje `docs/environment.md` webu Toneráčku, Dílny
-  `docs/airtable.md` webu Dílny (§ 9). Dílnu přepnout jde jen se skladem
-  e-shopu v režimu Evidence, Souběh nebo Ostrý s datem „faktury od“
-  (`prepnuti-bez-skladu`), karta ukazuje řádek *Interní sklad*.
+- Nový záznam (`/obchod/katalog/sortiment/novy`, `zalozZaznam`): vyplnit jde i
+  neměnná pole, která jsou povinná (SKU, adresa Dílny). SKU se uloží velkými
+  písmeny a musí být volné v celém sortimentu, slug malými písmeny a volný v
+  tabulce; záznam bez názvu (tiskárna bez značky a modelu) neprojde. Nové ID má
+  tvar `rec…` jako ostatní, záznam jde na konec tabulky, protějšky a vypočtená
+  pole se zapíšou hned, událost `zalozeni`. Po chybě se formulář vrátí s
+  vyplněnými hodnotami (422). Mazat záznamy One SEIL neumí, záznam se skryje na
+  webu.
+- Hromadně (zaškrtnuté řádky, nejvýš 500) jde jen zobrazit a skrýt na webu.
+- **Napojení webu** (karta nad seznamem, jen správce, `napojeniWebu`): stav
+  API a verze dat, aktivní klíče e-shopu a kdy se e-shop naposledy ptal,
+  u Dílny řádek *Interní sklad* (režim a datum „faktury od“, nebo proč web
+  dostává uloženou hodnotu), posledních 5 událostí `nastaveni` (přepnutí
+  z Airtable) a posledních 5 importů dodavatele s tlačítkem *Pustit import
+  teď*. Nastavení na straně webu popisuje `docs/environment.md` webu
+  Toneráčku a `docs/sortiment.md` webu Dílny (§ 7).
 - Položka balíčku Dílny musí mít variantu, nebo produkt (`jednoZ` ve
   schématu, chyba `jedno-z`); kontroluje se jen při úpravě těchto polí.
 
 **Interní sklad Dílny ze skladu One SEIL** (`src/sortiment-sklad.js`,
-P5, rozhodnutí majitele 10. 12. 2026, bod 4a): do přepnutí vede pole
-*Skladem (ks)* variant Airtable a web ho po zaplacení sám odepisuje. Po
-přepnutí web sklad nezapisuje a One SEIL pole počítá při každém čtení
-sortimentu (schéma `skladZeSkladu`: varianty, `skladem`):
+rozhodnutí majitele 10. 12. 2026): web pole *Skladem (ks)* variant nezapisuje,
+One SEIL ho počítá při každém čtení sortimentu (schéma `skladZeSkladu`:
+varianty, `skladem`):
 
 - skladem SKU = ⌊(na skladě − otevřené rezervace − nevyfakturováno + zbytek
   na cestě) / počet⌋, nejmenší přes vazby karet, nejméně 0; SKU bez vazby má 0.
@@ -3639,8 +3523,8 @@ sortimentu (schéma `skladZeSkladu`: varianty, `skladem`):
   který ještě nedorazil (řádky rozpadu bez objednávky a zaniklých objednávek
   minus kusy z VO, které už přišly do skladu). Web Dílny ukazuje jen Skladem,
   bez počtu (rozhodnutí majitele 14. 12. 2026).
-- Platí jen po přepnutí a se skladem e-shopu v režimu Evidence, Souběh
-  nebo Ostrý s datem „faktury od“; jinak API vydává uloženou hodnotu.
+- Platí jen se skladem e-shopu v režimu Evidence, Souběh nebo Ostrý
+  s datem „faktury od“; jinak API vydává uloženou hodnotu.
   Hlavička odpovědi API říká `sklad: "one-seil"` (se `skladRezim`
   a `skladOd`), nebo `"zaznamy"`. ETag nese i otisk kusů (`otiskKusu`),
   takže nová objednávka nebo pohyb skladu změní odpověď, i když se
@@ -3648,12 +3532,12 @@ sortimentu (schéma `skladZeSkladu`: varianty, `skladem`):
 - `bez_objednavky=<id>` (jen se `sku`) spočítá kusy bez dané objednávky:
   web tak po zaplacení zjistí, kolik bylo skladem před ní, a pošle
   e-mail „Objednat u dodavatele“ na chybějící kusy.
-- V administraci je pole po přepnutí jen ke čtení (`PROC_SKLAD`), seznam
+- V administraci je pole jen ke čtení (`PROC_SKLAD`), seznam
   i detail ukazují spočítanou hodnotu.
 
 **Denní import Vlna-Hep v One SEIL** (`src/sortiment-vlnahep-denne.js`,
-start v `src/server.js`): po přepnutí Dílny ho dělá One SEIL místo
-GitHub Actions webu. Adresa feedu z `VLNAHEP_FEED_URL` (jen https, nese
+start v `src/server.js`): od 18. 12. 2026 ho dělá One SEIL, dřív GitHub
+Actions webu. Adresa feedu z `VLNAHEP_FEED_URL` (jen https, nese
 token dodavatele, nevypisuje se ani v chybě), `VLNAHEP_IMPORT=0` denní běh
 vypne. Kontrola každých 10 minut, okno od 4:30 pražského času, jeden
 úspěšný import za den, nepovedený znovu po hodině, nejvýš 3 pokusy
@@ -3691,10 +3575,6 @@ v Airtable, naposledy 31. 8. 2026.
 - Databáze: POHODA má databázi na rok (`StwPh_01546449_<rok>`), TOP vede
   i rok 2026 v jednotce 2025. Bez `TOP_DB_NAME` se vezme nejnovější
   dostupná; 3 dny bez uložení = upozornění v události a push.
-- Zapisuje i před přepnutím webu na One SEIL (Airtable ceny TOP už
-  nedostává, katalog čtou vydané objednávky). Import z Airtable je přepíše,
-  další import TOP je vrátí: při přepínání pustit po importu z Airtable
-  i import TOP.
 - Denně od 5:00 (kontrola každých 10 minut), jeden úspěšný za den, po
   chybě za hodinu, nejvýš 3 pokusy; událost `import` s `detail.zdroj =
   'top'` (počty, nezapsané skoky, upozornění), nepovedený nebo s upozorněním
@@ -3706,13 +3586,12 @@ v Airtable, naposledy 31. 8. 2026.
   (jedna o 0,30 Kč, čtyři prázdné na 0), sklad 1 205 produktů a 122
   multipacků; zápis 0,35 s, druhý běh nic.
 
-Testy: `test/migrace-075.test.js`, `test/sortiment-import-airtable.test.js`,
-`test/sortiment-api.test.js`, `test/sortiment-vypocty.test.js`,
-`test/sortiment-vlnahep.test.js`, `test/sortiment-sprava.test.js`,
-`test/sortiment-p4b.test.js`, `test/sortiment-p5.test.js`,
-`test/sortiment-top.test.js`.
+Testy: `test/migrace-075.test.js`, `test/sortiment-api.test.js`,
+`test/sortiment-vypocty.test.js`, `test/sortiment-vlnahep.test.js`,
+`test/sortiment-sprava.test.js`, `test/sortiment-p4b.test.js`,
+`test/sortiment-p5.test.js`, `test/sortiment-top.test.js`.
 
-## Archiv Airtable (`scripts/archiv-airtable.js`, P6)
+## Archiv Airtable (`scripts/archiv-airtable.js`)
 
 Před vypnutím Airtable (konec roku 2026) se základny archivují. Skript
 jen čte: pro každou základnu složka `<cíl>/<datum>/<název>__<appId>/`
@@ -3733,7 +3612,15 @@ nenačítá. Archiv obsahuje osobní údaje: složky jen pro vlastníka (umask
 077), mimo git. API nedá komentáře, historii změn, automatizace, rozhraní
 ani nastavení pohledů. Zkouška 13. 12. 2026: Toneráček celý 12 780 záznamů
 za 31 s, katalog Dílny 2 928 záznamů za 8 s. Pomocné funkce
-`scripts/lib/archiv-airtable.js`, testy `test/archiv-airtable.test.js`.
+`scripts/lib/archiv-airtable.js` a `scripts/lib/airtable.js`, testy
+`test/archiv-airtable.test.js` a `test/airtable-klient.test.js`.
+
+Stav 27. 12. 2026: Dílna a Toneráček jsou v archivu z 13. 12. a z 27. 12. 2026
+(`.claude/archiv-airtable/<datum>/`, mimo git). Starší se nemaže, jen v něm jsou
+poptávky a pletařky smazané v Airtable 13. 12. Tabulky Toneráčku Dodavatelé,
+Návrhy produktů a SKU One SEIL nepřevzal, zůstávají jen v archivu. Ostatní
+základny účtu (i personální, převzaté 8/2026) v archivu nejsou; až budou, skript
+se smaže.
 
 ## API e-shopů
 
@@ -4076,48 +3963,17 @@ veřejných cest, takže kdo znal název souboru, stáhl si doklad bez přihlá�
 
 ---
 
-## Migrace z Airtable (`scripts/migrate-airtable-hr.js`)
+## Personální agenda z Airtable (hotovo)
 
-Poptávky Dílny Vlněnky (jiná základna) převádí `scripts/import-poptavky-airtable.js`, viz Přijaté poptávky výš.
+Podklady, mzdy, platby, dokumenty, úkoly a měření času převzal 22. 8. 2026
+jednorázový skript ze dvou základen (odstraněný 27. 12. 2026, v historii gitu
+`475e208`). Řádky i soubory z převodu mají `airtable_id`. Co v datech překvapí:
 
-Jednorázový přenos personální agendy. Jádro převodu je v `src/airtable-map.js`
-jako čisté funkce, takže se dá otestovat na skutečných odpovědích z API
-(`test/fixtures/airtable.json`).
-
-Přenáší dvě základny. Fáze první (`podklady`, `mzdy`, `extra`, `dokumenty`)
-patří Trojkovi a potřebují `--trojek=<e-mail>`; fáze druhé (`ukoly`, `cas`,
-`payroll`) si uživatele najdou samy podle e-mailu v tabulce Users.
-
-```
-npm run import:airtable -- --dry-run --trojek=luke3ova@email.cz
-npm run import:airtable -- --trojek=luke3ova@email.cz
-npm run import:airtable -- --jen=ukoly,cas,payroll     # jen druhá základna
-npm run import:airtable -- --overit
-```
-
-Vyžaduje `AIRTABLE_API_KEY` v `.env`. **Pouštět v kontejneru**, ne lokálně
-přes tunel – soubory musí přistát na persistent volume `/app/data`. Když token
-k základně nemá práva, jde ji vyexportovat jinudy a skript pustit nad soubory:
-`--z-souboru=<adresář>` čte `<tabulka>.json` místo API (odkazy na přílohy
-v exportu ale platí jen dvě hodiny).
-
-`--overit` kontroluje součty vázané na člověka, ne na tabulku – jakmile
-v tabulkách sedí víc zaměstnanců, globální součet by hlásil chybu i u bezvadné
-migrace. Trojek: příjmy 1 488 721,70 / výdaje 1 036 044 / platby 433 045,47 /
-zůstatek 19 632,23. Heřík: 434,95 h / odměna 217 475 / hrubá 136 800 /
-hotovost 83 500 / nákupy 29 310,78 / 366 měření / 467 úkolů.
-
-Mzdová tabulka druhé základny mísila mzdu za odpracované hodiny s proplaceným
-nákupem (tablet, sluchátka, tarif). Rozhoduje se podle dat, ne podle seznamu
-názvů, a rozpadá se to do `hr_payroll_runs` a `hr_payroll_items`. U pěti měsíců
-jsou dva mzdové řádky – jeden s hodinami, druhý jen s hrubou mzdou. **Nesluč
-je:** součty jsou tak, jak jsou, správné a slučování by rozbilo idempotenci
-(dvě `airtable_id` na jeden řádek).
-
-Idempotence stojí na `airtable_id` u řádku i u každého souboru; opakovaný běh
-nic nezdvojí a nestahuje znovu. Odkazy na přílohy v Airtable expirují po dvou
-hodinách, takže se stránka záznamů zpracuje hned a při propadlém odkazu si
-klient vyžádá čerstvý záznam.
+- Mzdová tabulka jedné ze základen mísila mzdu za odpracované hodiny
+  s proplaceným nákupem (tablet, sluchátka, tarif). Převod to rozdělil podle dat
+  do `hr_payroll_runs` a `hr_payroll_items`.
+- U pěti měsíců jsou dva mzdové řádky, jeden s hodinami, druhý jen s hrubou
+  mzdou. **Neslučovat:** součty jsou tak, jak jsou, správné.
 
 ---
 

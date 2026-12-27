@@ -570,7 +570,7 @@ export async function dataObchod(sql, user, query = {}, ted = new Date()) {
        LIMIT 10` : nic,
     vidi.katalog ? sql`
       SELECT s.id, s.slug, s.name, s.logo_mark_url, s.color_primary,
-             k.aktivni AS katalog_zapnut, se.zdroj AS sortiment_zdroj,
+             k.aktivni AS katalog_zapnut, se.shop_id IS NOT NULL AS ma_sortiment,
              (SELECT COUNT(*)::int FROM katalog_produkty p WHERE p.shop_id = s.id) AS produktu,
              (SELECT COUNT(*)::int FROM katalog_produkty p WHERE p.shop_id = s.id AND p.zverejneno) AS zverejneno,
              (SELECT COUNT(*)::int FROM sortiment_zaznamy z WHERE z.shop_id = s.id AND z.tabulka = 'produkty') AS sortiment,
@@ -639,7 +639,7 @@ export async function dataObchod(sql, user, query = {}, ted = new Date()) {
     tabulky.vydavane = vydavane;
   }
   if (vidi.katalog) {
-    const radky = katalogy.map(e => ({ ...sVzhledem({ ...e }), ...e, druh: e.sortiment_zdroj ? 'Sortiment' : 'Katalog' }));
+    const radky = katalogy.map(e => ({ ...sVzhledem({ ...e }), ...e, druh: e.ma_sortiment ? 'Sortiment' : 'Katalog' }));
     tabulky.katalogy = radky;
     const produktu = soucet(radky.map(e => e.produktu));
     const zverejneno = soucet(radky.map(e => e.zverejneno));

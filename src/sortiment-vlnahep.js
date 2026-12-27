@@ -1,16 +1,13 @@
 /**
  * Feed dodavatele Vlna-Hep (XML ve formátu Heureky) → sortiment Dílny
- * v One SEIL (P2 převodu katalogů). Převzato z webu Dílny
- * (src/lib/sortiment/feed-vlnahep.ts, denní import do Airtable ve 4:07
- * z GitHub Actions); pravidla jsou stejná, mění se jen cíl: místo Airtable
- * záznamy sortiment_zaznamy se stejnými ID a klíči polí.
+ * v One SEIL (sortiment_zaznamy). Pravidla jsou převzatá z původního
+ * importu na webu Dílny (do 18. 12. 2026).
  *
  *   - ITEMGROUP_ID = produkt (řada příze, model jehlic), SHOPITEM = varianta;
  *   - PRICE_VAT je ceníková cena s DPH; nákupní cena s DPH (nakupCenaDph) je
  *     z ní po partnerské slevě produktu (slevaDodavatele, potvrzeno majitelem
  *     12. 12. 2026); produkt bez slevy nákupní ceny existujících variant
- *     nemění. Ceny bez DPH dopočítá vypocetVariantyDilny (÷ 1,21, vzorce
- *     v Airtable od 11. 12. 2026);
+ *     nemění. Ceny bez DPH dopočítá vypocetVariantyDilny (÷ 1,21);
  *   - prodejní cenu (cena) nastavuje člověk, ceny Dílny jsou individuální
  *     (rozhodnutí majitele 12. 12. 2026): import ji u existující varianty
  *     nemění; novou variantu ocení cenou variant téhož produktu se stejnou
@@ -21,19 +18,14 @@
  * Import u existujícího záznamu přepisuje jen POLE_FEEDU; všechno ostatní
  * (zobrazeno, skladem, název, popis, slug…) zapíše jen při založení. Co
  * z feedu zmizí, se nemaže, jen dostane nulový sklad dodavatele.
- *
- * Do přepnutí (sortiment_eshopu.zdroj = 'airtable') plní Airtable import
- * webu Dílny a One SEIL jen porovnává (naplanujVlnaHep nad zrcadlem Airtable
- * má dávat prázdný plán); zapisVlnaHep zapisuje až po přepnutí.
  */
 
 import crypto from 'node:crypto';
 import { ciste, stejneVypocty, vypocetVariantyDilny } from './sortiment-vypocty.js';
 import { SCHEMA_DILNA } from './sortiment-schema-dilna.js';
-import { VZOR_ID, tabulkaSchematu } from './sortiment.js';
-import { ChybaImportu } from './sortiment-import-airtable.js';
+import { ChybaImportu, VZOR_ID, tabulkaSchematu } from './sortiment.js';
 
-/* ── Pomocníci převzatí z webu Dílny (ciselniky.ts, mapovani.ts, airtable-plan.ts) ── */
+/* ── Pomocníci převzatí z webu Dílny ─────────────────────────────────── */
 
 export const REZERVOVANA_SKU = ['SLEVA-REG', 'DOPRAVA', 'DOBIRKA'];
 
@@ -64,7 +56,7 @@ export const jePlatneSku = (sku) => /^[A-Z0-9][A-Z0-9._-]{1,39}$/.test(sku) && /
 const typPole = (tabulka, klic) => tabulkaSchematu(SCHEMA_DILNA, tabulka)?.pole.find((p) => p.klic === klic)?.typ;
 const retezce = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
 
-/** Rovnost hodnot tak, jak je vrací Airtable (nezaškrtnuté a prázdné pole chybí). */
+/** Rovnost uložených hodnot (nezaškrtnuté a prázdné pole v záznamu chybí). */
 export function stejnaHodnota(typ, a, b) {
   switch (typ) {
     case 'zaskrtavaci':
@@ -414,7 +406,7 @@ function slevaProduktu(produkt) {
 
 /**
  * Nákupní cena s DPH: ceníková z feedu po partnerské slevě, na desetníky;
- * bez slevy ceník na haléře. Tak je vede Airtable Dílny (12. 12. 2026:
+ * bez slevy ceník na haléře. Tak je měl i dosavadní katalog (12. 12. 2026:
  * 1 454 z 1 460 zlevněných variant, všech 683 nezlevněných).
  */
 export function nakupSeSlevou(cenaDph, sleva) {
@@ -427,7 +419,7 @@ export const TOLERANCE_SLEVY = 0.05;
 
 /**
  * Je nákupní cena ceník po slevě zaokrouhlený jako v nakupSeSlevou? Hranici
- * x,x5 Kč vede Airtable oběma směry (Perlovka 19,95 → 20, Školní příze
+ * x,x5 Kč má katalog oběma směry (Perlovka 19,95 → 20, Školní příze
  * 29,75 → 29,7), obojí sedí. Bez slevy musí sedět na haléř.
  */
 export function sediNaSlevu(nakup, cenaDph, sleva) {
@@ -437,7 +429,7 @@ export function sediNaSlevu(nakup, cenaDph, sleva) {
 export const PORADI_IMPORTU = ['znacky', 'materialy', 'kategorie', 'produkty', 'varianty'];
 
 const ZNAKY_ID = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-/** Nové ID záznamu ve tvaru Airtable (rec + 14 znaků), aby ho weby braly stejně. */
+/** Nové ID záznamu (rec + 14 znaků jako u ostatních), aby ho weby braly stejně. */
 export function noveIdZaznamu() {
   return `rec${Array.from({ length: 14 }, () => ZNAKY_ID[crypto.randomInt(ZNAKY_ID.length)]).join('')}`;
 }
@@ -446,8 +438,8 @@ export function noveIdZaznamu() {
 const klicMapy = (tabulka, klic) => `${tabulka}:${klic}`;
 const textPole = (v) => (typeof v === 'string' ? v.trim() : '');
 
-/** Bez prázdných hodnot a nezaškrtnutých polí: tak záznam vrací Airtable. */
-export function tvarAirtable(tabulka, pole) {
+/** Bez prázdných hodnot a nezaškrtnutých polí: tak se záznamy ukládají a weby je tak čtou. */
+function tvarZaznamu(tabulka, pole) {
   return Object.fromEntries(Object.entries(pole).filter(([k, v]) => v !== undefined && v !== null && v !== ''
     && !(typPole(tabulka, k) === 'zaskrtavaci' && v === false) && !(Array.isArray(v) && v.length === 0)));
 }
@@ -763,7 +755,7 @@ export function naplanujVlnaHep(katalog, tabulky, { vyraditJde = false, cenyJdou
     }
   }
   for (const z of plan.zalozit) {
-    z.pole = tvarAirtable(z.tabulka, z.pole);
+    z.pole = tvarZaznamu(z.tabulka, z.pole);
     if (!VZOR_ID.test(z.id)) plan.blokujici.push(`Nové ID ${z.id} nemá tvar rec…`);
   }
   return plan;
@@ -806,13 +798,11 @@ export const pocetZapisu = (plan) => plan.zalozit.length + plan.upravit.length;
 /**
  * Zapíše import Vlna-Hep do sortimentu Dílny v transakci `tx`: zamkne řádek
  * sortiment_eshopu, načte záznamy a naplánuje až po zámku, zapíše, ověří
- * čtením a zvýší verzi. Do přepnutí (zdroj = 'airtable') odmítne: data
- * plní Airtable a zrcadlí je import z Airtable. Vrací plán.
+ * čtením a zvýší verzi. Vrací plán.
  */
 export async function zapisVlnaHep(tx, shopId, katalog, { vyraditJde = false, cenyJdou = false, strop = 300, kdo = null, noveId } = {}) {
-  const [s] = await tx`SELECT schema_webu, zdroj FROM sortiment_eshopu WHERE shop_id = ${shopId} FOR UPDATE`;
+  const [s] = await tx`SELECT schema_webu FROM sortiment_eshopu WHERE shop_id = ${shopId} FOR UPDATE`;
   if (!s || s.schema_webu !== 'dilna') throw new ChybaImportu('E-shop nevede sortiment Dílny.');
-  if (s.zdroj !== 'one-seil') throw new ChybaImportu('Do přepnutí plní sortiment Dílny Airtable (denní import webu Dílny); One SEIL feed jen porovnává.');
 
   const tabulky = await sortimentPodleTabulekDilny(tx, shopId);
   const plan = naplanujVlnaHep(katalog, tabulky, { vyraditJde, cenyJdou, ...(noveId ? { noveId } : {}) });
@@ -821,7 +811,7 @@ export async function zapisVlnaHep(tx, shopId, katalog, { vyraditJde = false, ce
 
   const poradi = {};
   for (const [t, zaznamy] of Object.entries(tabulky)) poradi[t] = zaznamy.reduce((m, z) => Math.max(m, z.poradi ?? 0), 0);
-  // Čas vzniku a poslední změny (v Airtable je vyplňoval sám): jen do zápisu, ověření je nečte.
+  // Čas vzniku a poslední změny: jen do zápisu, ověření je nečte.
   const ted = new Date().toISOString();
   const casy = (tabulka, typy) => Object.fromEntries((tabulkaSchematu(SCHEMA_DILNA, tabulka)?.pole ?? [])
     .filter((p) => typy.includes(p.typ)).map((p) => [p.klic, ted]));
@@ -901,9 +891,8 @@ export function odvodSlevy(katalog, tabulky) {
 export const slevyKZapisu = (slevy) => slevy.filter((s) => s.stavajici === undefined && s.nesedi.length === 0 && s.sleva >= 0 && s.sleva < 100);
 
 /**
- * Vyplní partnerské slevy produktů (slevyKZapisu z odvodSlevy). Pole vede jen
- * One SEIL, takže zápis jde i do přepnutí; vyplněnou slevu nepřepíše.
- * Vrací počet vyplněných produktů.
+ * Vyplní partnerské slevy produktů (slevyKZapisu z odvodSlevy), vyplněnou
+ * slevu nepřepíše. Vrací počet vyplněných produktů.
  */
 export async function zapisSlevy(tx, shopId, slevy, { kdo = null } = {}) {
   const [s] = await tx`SELECT schema_webu FROM sortiment_eshopu WHERE shop_id = ${shopId} FOR UPDATE`;
