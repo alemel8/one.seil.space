@@ -1887,8 +1887,11 @@ o odpovědi.
    ručně.
 3. U provedených zakázek si nechte e-maily s cenou a termínem a doklad
    o platbě. Zrušením registrace nabídky a dotazy z One SEILu zmizí.
-4. Pletařka chce skončit a má rozpracovanou zakázku: přepněte ji na
-   Nespolupracuje, zakázku dokončete nebo poptávku zrušte, potom profil smažte.
+4. Pletařka chce skončit a má rozpracovanou zakázku: hned ji přepněte na
+   Nespolupracuje (nové poptávky jí přestanou chodit), zakázku dokončete nebo
+   poptávku zrušte, potom ji vraťte na Spolupracuje a hned smažte profil. Bez
+   vrácení po ní zůstane záznam vyřazené a do konce lhůty se znovu
+   nezaregistruje. Napravit to už nejde.
 
 ### Převzetí poptávek a pletařek Dílny z Airtable (hotovo)
 
