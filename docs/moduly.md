@@ -2622,8 +2622,8 @@ a neposílá push o zadržených. Štítky se stahují po jednom
 (`packetLabelPdf`, nejvýš čtyři najednou), každý do vlastního souboru
 `stitek-<číslo objednávky>-Z<zásilka>.pdf` ve formátu A6 na šířku: Zásilkovna je
 vrací na výšku s textem naležato, `otocStitekNaSirku` (src/packeta.js) změní
-natočení stránky. Štítek jedné objednávky z detailu, štítky pro sklad v e-mailu
-a štítky pletařek zůstávají, jak je Zásilkovna pošle. Když Zásilkovna některou
+natočení stránky. Na šířku je i štítek jedné objednávky z detailu, štítky pro
+sklad v e-mailu a štítky pletařek zůstávají, jak je Zásilkovna pošle. Když Zásilkovna některou
 zásilku odmítne, stáhnou se ostatní a lišta vypíše, ke kterým objednávkám štítek
 chybí. Prohlížeč se při prvním stažení více souborů může zeptat na povolení. Objednávka bez zásilky se jen vynechá – stažení štítků nic nepodává.
 

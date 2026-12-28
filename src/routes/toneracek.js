@@ -3,7 +3,7 @@ import { sendOrderCancelledEmail } from '../email.js';
 import { brandForShopId } from '../brand.js';
 import { sendPushToAll } from '../push.js';
 import { renderSeriesNumber } from '../series-format.js';
-import { fetchPacketLabelPdf, fetchPacketLabelsNaSirku, jePrevzataDopravcem, popisStavuZasilky } from '../packeta.js';
+import { fetchPacketLabelPdf, fetchPacketLabelsNaSirku, otocStitekNaSirku, jePrevzataDopravcem, popisStavuZasilky } from '../packeta.js';
 import { SLEDOVAT_DNI } from '../sledovani-zasilek.js';
 import { popisPripominky } from '../pripominka-platby.js';
 import {
@@ -1379,7 +1379,8 @@ export default async function toneracekRoutes(fastify) {
     }
 
     try {
-      const pdf = await fetchPacketLabelPdf(cislo);
+      const { pdf, naSirku } = otocStitekNaSirku(await fetchPacketLabelPdf(cislo));
+      if (!naSirku) fastify.log.warn({ zasilka: cislo }, 'Štítek Zásilkovny nešlo otočit na šířku, PDF má jinou stavbu');
       reply.header('Content-Type', 'application/pdf');
       reply.header('Content-Disposition', `inline; filename="stitek-${cislo}.pdf"`);
       return reply.send(pdf);

@@ -212,6 +212,14 @@ describe('hromadné akce a kadence expedice', { skip: PRESKOCIT }, () => {
         assert.match(pdf, /\/Rotate 90\//, 'na šířku');
         assert.ok(pdf.includes(`(${z})`), 'štítek patří ke své objednávce');
       }
+
+      // Štítek z detailu jedné objednávky je na šířku taky.
+      const detail = await req.get(await verejna(sql, `${SEZNAM}/${o1.id}/stitek`));
+      assert.equal(detail.status, 200);
+      assert.equal(detail.headers.get('content-type'), 'application/pdf');
+      const pdf = Buffer.from(await detail.arrayBuffer()).toString('latin1');
+      assert.match(pdf, /\/Rotate 90\//, 'detail na šířku');
+      assert.ok(pdf.includes(`(${z1})`));
     } finally {
       await browser?.close();
       await new Promise(ok => zasilkovna.close(ok));
