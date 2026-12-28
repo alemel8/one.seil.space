@@ -50,7 +50,7 @@
 
 import { getDb } from './db.js';
 import { brandForShopId } from './brand.js';
-import { fetchPacketLabelPdf } from './packeta.js';
+import { fetchPacketLabelPdf, otocStitekNaSirku } from './packeta.js';
 import { sendExpediceEmail } from './email.js';
 import { esc } from './email-templates.js';
 import { sendPushToAll } from './push.js';
@@ -1199,8 +1199,11 @@ async function provedExpedici(sql, log, { shop, dispatch, stahniStitek = fetchPa
 
   for (const { order, norm } of pripravene) {
     try {
-      const pdf = await stahniStitek(norm);
-      prilohy.push({ filename: `stitek-${norm}.pdf`, content: Buffer.from(pdf).toString('base64') });
+      // A6 na šířku jako štítky stažené v One SEIL. Když otočit nejde, odejde
+      // tak, jak ho Zásilkovna poslala: kvůli orientaci se balík nezdrží.
+      const { pdf, naSirku } = otocStitekNaSirku(Buffer.from(await stahniStitek(norm)));
+      if (!naSirku) log?.warn?.({ zasilka: norm }, 'Štítek Zásilkovny nešlo otočit na šířku, PDF má jinou stavbu');
+      prilohy.push({ filename: `stitek-${norm}.pdf`, content: pdf.toString('base64') });
       kExpedici.push({ order, norm });
     } catch (err) {
       log?.error?.({ err, order: order.order_number, zasilka: norm },

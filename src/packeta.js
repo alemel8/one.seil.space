@@ -113,47 +113,62 @@ export async function fetchPacketLabelPdf(packetId, format = 'A6 on A6', { fetch
 }
 
 /**
- * Čísla zásilek, která Zásilkovna v chybě `PacketIdsFault` odmítla
- * (neexistují, patří jinému odesílateli, zrušené). Bez takové chyby prázdné.
+ * Otočí štítek A6 na šířku. Zásilkovna ho vrací na výšku s textem naležato
+ * (`/Rotate 0`), takže stačí změnit značku natočení stránky, obsah zůstává.
+ * Náhrada má stejnou délku („ 0 /“ → „ 90/“), aby v PDF dál seděly pozice
+ * objektů. Štítek, který už na šířku je, vrátí beze změny.
+ *
+ * `naSirku: false` = PDF má jinou stavbu, než jakou Zásilkovna posílá.
+ * Vrátí se neotočené, volající to má říct obsluze.
  */
-export function odmitnuteZasilky(xml) {
-  const detail = String(xml ?? '').match(/<(?:[\w-]+:)?PacketIdsFault\b[\s\S]*?<\/(?:[\w-]+:)?PacketIdsFault>/)?.[0];
-  if (!detail) return [];
-  return [...detail.matchAll(/<(?:[\w-]+:)?packetId\b[^>]*>\s*([^<]*?)\s*</g)]
-    .map(m => m[1].replace(/\D/g, '')).filter(Boolean);
+export function otocStitekNaSirku(pdf) {
+  const text = pdf.toString('latin1'); // 1 znak = 1 bajt, binární obsah přežije
+  const stranky = [...text.matchAll(/<<\s*\/Type\s*\/Page\b[\s\S]*?\bendobj\b/g)];
+  if (stranky.length !== 1) return { pdf, naSirku: false };
+
+  const [slovnik] = stranky[0];
+  const rozmer = slovnik.match(/\/MediaBox\s*\[\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\]/);
+  const natoceni = slovnik.match(/\/Rotate (\d+)/);
+  if (!rozmer) return { pdf, naSirku: false };
+  const [x0, y0, x1, y1] = rozmer.slice(1).map(Number);
+  const otocena = Number(natoceni?.[1] ?? 0) % 180 !== 0;
+  if ((x1 - x0 > y1 - y0) !== otocena) return { pdf, naSirku: true };
+
+  const misto = slovnik.search(/\/Rotate 0 \//);
+  if (misto < 0) return { pdf, naSirku: false };
+  const kopie = Buffer.from(pdf);
+  kopie.write('/Rotate 90/', stranky[0].index + misto, 'latin1');
+  return { pdf: kopie, naSirku: true };
 }
 
 /**
- * Štítky víc zásilek v jednom PDF (packetsLabelsPdf), v pořadí čísel
- * zásilek, jak přišla. Formát stejný jako u jednoho štítku, ať jde tisknout
- * na tutéž tiskárnu.
- *
- * Jedna vadná zásilka by jinak shodila celý soubor: když Zásilkovna odmítne
- * jen některé, zkusí se zbytek ještě jednou bez nich a odmítnuté se vrátí
- * ve `vynechane` (čísla zásilek bez „Z“), ať je obsluha vidí.
+ * Štítky víc zásilek, každý jako samostatné PDF A6 na šířku, v pořadí čísel
+ * zásilek, jak přišla. Stahuje se po jednom (nejvýš `soubezne` najednou),
+ * takže vadná zásilka neshodí ostatní: skončí v `chyby`. Když se nestáhne
+ * ani jeden štítek, vyhodí první chybu (špatné heslo, výpadek).
  */
-export async function fetchPacketsLabelsPdf(packetIds, { format = 'A6 on A6', fetchImpl } = {}) {
+export async function fetchPacketLabelsNaSirku(packetIds, { fetchImpl, soubezne = 4 } = {}) {
   const ids = [...new Set(packetIds.map(packetIdZ))];
   if (!ids.length) throw new Error('Není žádná zásilka, ke které stáhnout štítek');
 
-  const zavolej = async (seznam) => {
-    const xml = await soapVolani('packetsLabelsPdf', `
-      <packetIds>${seznam.map(id => `<id>${escapeXml(id)}</id>`).join('')}</packetIds>
-      <format>${escapeXml(format)}</format>
-      <offset>0</offset>`, { fetchImpl, timeoutMs: 60_000 });
-    const result = xml.match(/<packetsLabelsPdfResult>([\s\S]*?)<\/packetsLabelsPdfResult>/);
-    if (!result) throw new Error('Packeta API: štítky se nepodařilo načíst (neočekávaná odpověď)');
-    return Buffer.from(result[1], 'base64');
+  const vysledky = new Array(ids.length);
+  let dalsi = 0;
+  const pracuj = async () => {
+    while (dalsi < ids.length) {
+      const i = dalsi++;
+      try {
+        vysledky[i] = { id: ids[i], ...otocStitekNaSirku(await fetchPacketLabelPdf(ids[i], 'A6 on A6', { fetchImpl })) };
+      } catch (err) {
+        vysledky[i] = { id: ids[i], err };
+      }
+    }
   };
+  await Promise.all(Array.from({ length: Math.min(soubezne, ids.length) }, pracuj));
 
-  try {
-    return { pdf: await zavolej(ids), vynechane: [] };
-  } catch (err) {
-    const odmitnute = odmitnuteZasilky(err.xml).filter(id => ids.includes(id));
-    const zbyle = ids.filter(id => !odmitnute.includes(id));
-    if (!odmitnute.length || !zbyle.length) throw err;
-    return { pdf: await zavolej(zbyle), vynechane: odmitnute };
-  }
+  const stitky = vysledky.filter(v => !v.err);
+  const chyby = vysledky.filter(v => v.err);
+  if (!stitky.length) throw chyby[0].err;
+  return { stitky, chyby };
 }
 
 // ── Vytvoření a zrušení zásilky ───────────────────────────────

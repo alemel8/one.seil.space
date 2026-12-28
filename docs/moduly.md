@@ -1017,7 +1017,7 @@ u Poptávek).
 | `POST /crm/pletarky/:id/reference/:ref/smazat` | Smazání práce z účtu i s fotkami, `:ref` = veřejné ID práce |
 | `POST /crm/pletarky/:id/smazat` | Smazání profilu, zákaznický účet zůstává |
 | `POST /crm/pletarky/:id/stitky` | Nový štítek Zásilkovny (balík od e-shopu pletařce); chyba nebo odmítnutí Zásilkovnou vykreslí detail s otevřeným vyplněným formulářem (400) |
-| `GET /crm/pletarky/:id/stitky/:sid/pdf` | PDF štítku (A6 na A6, inline jako u přijatých objednávek) ze Zásilkovny, `:sid` = veřejné ID štítku |
+| `GET /crm/pletarky/:id/stitky/:sid/pdf` | PDF štítku (A6 na šířku, inline jako u přijatých objednávek) ze Zásilkovny, `:sid` = veřejné ID štítku |
 | `POST /crm/pletarky/:id/stitky/:sid/zrusit` · `/zahodit` | Zrušení zásilky u Zásilkovny (jen nepřevzaté) · zahození záznamu s nejistým výsledkem |
 
 **Stavy** jsou jen dva: Spolupracuje (výchozí, registrovaná pletařka
@@ -2635,7 +2635,7 @@ má týž nadpis), na rozdíl od Vydaných objednávek výše.
 | `GET /ucetnictvi/objednavky/export.csv` | Export CSV (tlačítko „↓ CSV“ v hlavičce seznamu): s `?eshop=<slug>` objednávky jednoho e-shopu, bez něj všech; ostatní filtry seznamu se neberou, jako u exportu faktur. Route je v `src/routes/accounting.js` |
 | `POST /ucetnictvi/objednavky/expedice` | Ruční spuštění expedice do skladu; tlačítko „Odeslat expedici teď“ v seznamu jen u e-shopu s adresou skladu (Dílna ho od 16. 12. 2026 nemá) |
 | `POST /ucetnictvi/objednavky/vybrane/expedice` | Hromadná akce: vybrané objednávky do skladu, jeden běh (a e-mail) na e-shop; `zpet` = adresa seznamu, kam se vrátit |
-| `POST /ucetnictvi/objednavky/vybrane/stitky` | Hromadná akce: štítky vybraných objednávek v jednom PDF (volá se fetchem, `X-Bez-Stitku` = objednávky bez štítku) |
+| `POST /ucetnictvi/objednavky/vybrane/stitky` | Hromadná akce: štítky vybraných objednávek, každý jako samostatné PDF A6 na šířku (volá se fetchem, JSON `stitky` se jménem souboru a PDF v base64, `bezStitku` = objednávky bez štítku) |
 | `POST /ucetnictvi/objednavky/vybrane/objednat` | Hromadná akce Objednat u dodavatele (E2): rozpracovaná vydaná objednávka zboží za každý e-shop pro dodavatele z výběru `dodavatel` (firma CRM v rozsahu, prázdný = dodavatel e-shopu, neplatný `?error=objednat-dodavatel`), Dílna podle plánu balení webu; potřebuje i `ucetnictvi.vydane-objednavky-zbozi` (jinak 403) |
 | `POST /ucetnictvi/objednavky/:id/sklad` | Zrušit označení odeslání do skladu (`akce=zrusit`, jiná akce 400), jen u e-shopu s adresou skladu (jinak 400); zpět `?saved=1` na Základní informace |
 
@@ -2981,10 +2981,14 @@ Odeslání je ruční běh s výběrem (`warehouse_dispatches.order_ids`, migrac
 jeden na e-shop: odejde jen to, co by šlo i automaticky (zaplacené, ještě ne ve
 skladu), zbytek se přeskočí a hláška řekne kolik. Výběr ani jedna objednávka
 z detailu (`order_id`) neposouvá začátek období příštího automatického e-mailu
-a neposílá push o zadržených. Štítky stahuje jedno volání Zásilkovny
-(`packetsLabelsPdf`, formát A6 jako u jednoho štítku); když Zásilkovna některou
+a neposílá push o zadržených. Štítky se stahují po jednom
+(`packetLabelPdf`, nejvýš čtyři najednou), každý do vlastního souboru
+`stitek-<číslo objednávky>-Z<zásilka>.pdf` ve formátu A6 na šířku: Zásilkovna je
+vrací na výšku s textem naležato, `otocStitekNaSirku` (src/packeta.js) změní
+natočení stránky. Na šířku je i štítek jedné objednávky z detailu, štítky
+v e-mailu pro sklad a štítky pletařek. Když Zásilkovna některou
 zásilku odmítne, stáhnou se ostatní a lišta vypíše, ke kterým objednávkám štítek
-chybí. Objednávka bez zásilky se jen vynechá – stažení štítků nic nepodává.
+chybí. Prohlížeč se při prvním stažení více souborů může zeptat na povolení. Objednávka bez zásilky se jen vynechá – stažení štítků nic nepodává.
 
 **Vydaná objednávka dodavateli** (migrace 082). E-shop se zapnutým přepínačem
 *Objednávka u dodavatele* (`shops.expedice_objednavka`, zapnutý jen Toneráček)

@@ -509,6 +509,7 @@ export default async function pletarkyRoutes(fastify) {
       return reply.redirect(adresaStitku(id, 'error=stitek-pdf'));
     }
     if (!vysledek) return reply.code(404).send('Štítek nenalezen');
+    if (!vysledek.naSirku) request.log.warn({ pletarka: id, stitek: sid }, 'štítek pletařky: PDF nešlo otočit na šířku, má jinou stavbu');
     return reply
       .type('application/pdf')
       .header('Content-Disposition', `inline; filename="stitek-${vysledek.barcode.replace(/[^A-Za-z0-9-]/g, '')}.pdf"`)

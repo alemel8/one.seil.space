@@ -33,6 +33,7 @@ import {
   cisloProZasilkovnu, jeNejisty, odesilatelEshopu, pdfStitku, popisOdmitnuti, stitkyPletarky, udajeStitkuZFormulare, vytvorStitek,
   vychoziHodnotyStitku, zahoditStitek, zakazkyProStitek, zrusitStitek,
 } from '../src/stitky-pletarek.js';
+import { stitekPdf } from './pomocnici/stitek-pdf.js';
 
 const KLIC = () => crypto.randomUUID();
 const FORMULAR = {
@@ -49,7 +50,9 @@ const SOAP_OK = (vysledek = '') => `<?xml version="1.0" encoding="UTF-8"?>
 const SOAP_FAULT = (druh, text) => `<?xml version="1.0" encoding="UTF-8"?>
 <SOAP-ENV:Envelope xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/"><SOAP-ENV:Body><SOAP-ENV:Fault>
 <faultcode>SOAP-ENV:Server</faultcode><faultstring>${text}</faultstring><detail><${druh}/></detail></SOAP-ENV:Fault></SOAP-ENV:Body></SOAP-ENV:Envelope>`;
-const PDF = Buffer.from('%PDF-1.4\n%stitek\n');
+const PDF = stitekPdf();
+/** Týž štítek otočený na šířku, jak ho dostane obsluha. */
+const PDF_NA_SIRKU = Buffer.from(PDF.toString('latin1').replace('/Rotate 0 /', '/Rotate 90/'), 'latin1');
 const STAV_XML = (codeText) => SOAP_OK(`<packetStatusResponse><packetStatusResult><statusCode>1</statusCode><codeText>${codeText}</codeText>`
   + `<statusText>stav</statusText><dateTime>2026-12-21T10:00:00</dateTime></packetStatusResult></packetStatusResponse>`);
 /** fetch Zásilkovny podle metody SOAP (cancelPacket, packetStatus): tělo, nebo vyhozená chyba. */
@@ -378,7 +381,7 @@ describe('štítky v databázi', { skip: PRESKOCIT }, () => {
     const f = falesnyFetch(SOAP_OK(`<packetLabelPdfResponse><packetLabelPdfResult>${PDF.toString('base64')}</packetLabelPdfResult></packetLabelPdfResponse>`));
     const pdf = await pdfStitku(sql, pletarka, s.public_id, { fetchImpl: f });
     assert.equal(pdf.barcode, 'Z5555555555');
-    assert.deepEqual(pdf.pdf, PDF);
+    assert.deepEqual([pdf.pdf, pdf.naSirku], [PDF_NA_SIRKU, true]);
     assert.match(f.pozadavky[0].init.body, /<format>A6 on A6<\/format>/, 'A6 na A6 jako štítky přijatých objednávek');
     assert.equal(await pdfStitku(sql, 'jina-pletarka', s.public_id, { fetchImpl: f }), null);
 
@@ -652,7 +655,7 @@ describe('štítky a výběr místa proti serveru', { skip: PRESKOCIT_SERVER }, 
     assert.equal(pdf.headers.get('content-type'), 'application/pdf');
     assert.equal(pdf.headers.get('content-disposition'), `inline; filename="stitek-${s.barcode}.pdf"`, 'otevře se v prohlížeči jako u objednávek');
     assert.match(html, new RegExp(`<a href="${pdfOdkaz}" target="_blank" rel="noopener" class="btn btn-outline btn-sm">Štítek PDF</a>`));
-    assert.deepEqual(Buffer.from(await pdf.arrayBuffer()), PDF);
+    assert.deepEqual(Buffer.from(await pdf.arrayBuffer()), PDF_NA_SIRKU);
 
     // Totéž odeslání formuláře znovu: nic nového.
     const znovu = await spravce.req.post(`${detail(id)}/stitky`, { klic: s.klic, ...FORMULAR });
