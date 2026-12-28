@@ -106,3 +106,54 @@
   });
   window.addEventListener('scroll', skryj, { passive: true, capture: true });
 })();
+
+// Cena na trhu (Katalog Dílny a Toneráčku): po najetí myší, zaměření nebo
+// klepnutí ukáže ceny po obchodech ze šablony vedle tlačítka. Okénko plave
+// nad stránkou, ať ho neořízne posuvný obal tabulky, a dá se do něj najet.
+(function () {
+  let okno = null;
+  let zdroj = null;
+  let casovac = 0;
+  function skryj() {
+    clearTimeout(casovac);
+    if (okno) okno.remove();
+    if (zdroj) zdroj.setAttribute('aria-expanded', 'false');
+    okno = null;
+    zdroj = null;
+  }
+  function ukaz(prvek) {
+    clearTimeout(casovac);
+    if (prvek === zdroj) return;
+    skryj();
+    zdroj = prvek;
+    okno = document.createElement('div');
+    okno.className = 'trh-okno';
+    okno.append(prvek.parentElement.querySelector('template').content.cloneNode(true));
+    // Hned za tlačítkem, ať se na odkazy dostane i klávesnice.
+    prvek.after(okno);
+    prvek.setAttribute('aria-expanded', 'true');
+    const r = prvek.getBoundingClientRect();
+    const nahore = r.bottom + 4 + okno.offsetHeight > window.innerHeight - 8 ? r.top - 4 - okno.offsetHeight : r.bottom + 4;
+    okno.style.left = Math.max(8, Math.min(r.right - okno.offsetWidth, window.innerWidth - okno.offsetWidth - 8)) + 'px';
+    okno.style.top = Math.max(8, nahore) + 'px';
+  }
+  const cil = (e) => e.target.closest && e.target.closest('[data-trh-cena], .trh-okno');
+  document.addEventListener('mouseover', function (e) {
+    const prvek = cil(e);
+    if (!prvek) return;
+    if (prvek === okno) clearTimeout(casovac);
+    else ukaz(prvek);
+  });
+  document.addEventListener('mouseout', function (e) {
+    if (cil(e) && okno) { clearTimeout(casovac); casovac = setTimeout(skryj, 250); }
+  });
+  for (const udalost of ['focusin', 'click']) {
+    document.addEventListener(udalost, function (e) {
+      const prvek = cil(e);
+      if (!prvek) skryj();
+      else if (prvek !== okno) ukaz(prvek);
+    });
+  }
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') skryj(); });
+  window.addEventListener('scroll', skryj, { passive: true, capture: true });
+})();

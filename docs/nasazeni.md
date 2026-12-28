@@ -60,6 +60,7 @@ Viz `.env.example` pro kompletní přehled. Klíčové proměnné:
 | `TOP_DB_HOST`, `TOP_DB_PORT`, `TOP_DB_USER`, `TOP_DB_PASSWORD` | Přístup do SQL databáze POHODY dodavatele TOP Distribution u STORMWARE (MS SQL, jen čtení): `46.234.101.177`, port `2982`, uživatel `topdistri`, heslo jen do Coolify. S nimi One SEIL denně od 5:00 načte nákupní cenu (cenová hladina SEIL) a sklad TOPKA k produktům Toneráčku podle ID dodavatele (`src/sortiment-top-denne.js`): jeden úspěšný běh za den, nepovedený znovu po hodině, nejvýš 3×, chyba je událost v historii sortimentu a push. Databáze TOP pouští jen IP z whitelistu (VPS 89.221.219.220 a kancelář 212.20.115.127), jinak spojení vyprší. Bez nich nejde ani tlačítko *Pustit import teď* |
 | `TOP_DB_NAME` | Volitelné: databáze TOP (`StwPh_01546449_2025`). Bez ní import vezme nejnovější `StwPh_01546449_<rok>`, do které má účet přístup; když se v ní 3 dny nic neuložilo, upozorní (TOP založil nový rok a přístup do něj musí u STORMWARE zařídit TOP) |
 | `TOP_IMPORT` | `0` vypne denní import TOP; ruční tlačítko jde dál. V produkci nenastavovat |
+| `KONKURENCE` | `0` vypne čtení cen konkurence (sloupec Cena na trhu v Katalogu, `src/konkurence.js`). V produkci nenastavovat |
 | `MARKETING_SECRETS_KEY` | 64 hex znaků pro šifrování tokenů Sklik / Heureka / Meta a přihlášení Googlu pro zápis na Disk v databázi (AES-256-GCM); bez něj nejde v nastavení e-shopu uložit token Skliku, Heureky ani Mety. Generuje se `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
 
 ### Generování VAPID klíčů (jednorázové)

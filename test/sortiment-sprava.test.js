@@ -300,7 +300,7 @@ describe('zápis a stránky proti databázi a serveru', { skip: PRESKOCIT }, () 
     });
 
     test('seznam: záložky tabulek, hledání a tlačítko Nový záznam', async () => {
-      const res = await ctx.k.req.get(`/obchod/katalog/sortiment?eshop=${ctx.b.slug}&t=varianty&q=zelen`);
+      const res = await ctx.k.req.get(`/obchod/katalog/sortiment?eshop=${ctx.b.slug}&t=varianty&zobrazeno=vse&q=zelen`);
       assert.equal(res.status, 200);
       const html = await res.text();
       assert.match(html, /Tabulky sortimentu/);

@@ -1,0 +1,41 @@
+<%# Konkurenti e-shopu pro sloupec Cena na trhu (jen správce, src/konkurence.js). %>
+<details class="card sortiment-napojeni" data-konkurenti>
+  <summary class="card-header">
+    <h2 class="pop-nadpis">Konkurenti pro cenu na trhu</h2>
+    <span class="sekundarni" style="font-size:13px;">Jen správce · <%= konkurenti.length %> z <%= max %></span>
+  </summary>
+  <div class="card-body">
+    <p class="sekundarni" style="font-size:13px;margin:0 0 10px;">Spárované ceny se čtou jednou denně. Nový obchod projde za jeden až tři dny.</p>
+    <% if (konkurenti.length) { %>
+    <div class="table-wrapper">
+      <table class="data-table" style="min-width:0;">
+        <thead><tr><th>E-shop</th><th class="num">Spárováno</th><th class="num hide-mobile">Přečteno stránek</th><th class="hide-mobile">Poslední cena</th><th></th></tr></thead>
+        <tbody>
+          <% konkurenti.forEach(function (k) { %>
+          <tr>
+            <td><a href="https://www.<%= k.domena %>/" target="_blank" rel="noopener noreferrer"><%= k.domena %></a><% if (k.chyba) { %><br><span class="sekundarni" style="font-size:12.5px;">⚠ <%= k.chyba %>, další pokus do 6 hodin</span><% } %></td>
+            <td class="num mono"><%= k.sparovano %></td>
+            <td class="num mono hide-mobile"><%= k.prectenych %> z <%= k.stranek %></td>
+            <td class="sekundarni hide-mobile"><%= k.posledni ? casPraha(k.posledni) : 'zatím nic' %></td>
+            <td class="num">
+              <form method="post" action="<%= cesta %>/konkurence">
+                <input type="hidden" name="eshop" value="<%= shop.slug %>">
+                <input type="hidden" name="konkurent" value="<%= k.public_id %>">
+                <button type="submit" name="akce" value="odebrat" class="btn btn-ghost btn-sm" data-potvrdit="Odebrat <%= k.domena %>? Zmizí i jeho přečtené ceny.">Odebrat</button>
+              </form>
+            </td>
+          </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+    <% } %>
+    <% if (konkurenti.length < max) { %>
+    <form method="post" action="<%= cesta %>/konkurence" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;">
+      <input type="hidden" name="eshop" value="<%= shop.slug %>">
+      <input type="text" name="domena" class="form-control" style="max-width:280px;" placeholder="doména, např. obchod.cz" aria-label="Doména konkurenta" required maxlength="300">
+      <button type="submit" name="akce" value="pridat" class="btn btn-outline">Přidat konkurenta</button>
+    </form>
+    <% } %>
+  </div>
+</details>

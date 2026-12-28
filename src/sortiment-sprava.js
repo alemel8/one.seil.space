@@ -680,11 +680,13 @@ const vzorHledani = (q) => `%${q.replace(/[\\%_]/g, '\\$&')}%`;
 /**
  * Záznamy jedné tabulky pro seznam: hledání (`q` v titulku a krátkých
  * textech, nebo přesné ID rec… či veřejné ID), filtr zobrazení ('ano' | 'ne') a vazby
- * (`vazba`: { pole, id } = záznamy, jejichž vazba obsahuje id). Vrací
+ * (`vazba`: { pole, id } = záznamy, jejichž vazba obsahuje id), hodnoty polí
+ * (`hodnoty`: { klíč: volba nebo ID vazby }) a sklad dodavatele (`sklad`:
+ * { pole, je }). `vsechny()` = celý výběr bez dlouhých vazeb pro řazení a filtr podle cen. Vrací
  * { pocet(), zaznamy(offset, limit) → [{ id, public_id, pole }] }: stránkování
  * potřebuje počet dřív, než ví, kterou stránku načíst.
  */
-export function seznamZaznamu(sql, shopId, tabulka, { q = '', zobrazeno = '', vazba = null } = {}) {
+export function seznamZaznamu(sql, shopId, tabulka, { q = '', zobrazeno = '', vazba = null, hodnoty = {}, sklad = null } = {}) {
   const podminky = () => {
     const casti = [sql`shop_id = ${shopId}`, sql`tabulka = ${tabulka.klic}`];
     if (q && VZOR_ID.test(q)) casti.push(sql`id = ${q}`);
@@ -697,12 +699,54 @@ export function seznamZaznamu(sql, shopId, tabulka, { q = '', zobrazeno = '', va
     if (zobrazeno === 'ano') casti.push(sql`(pole ->> 'zobrazeno') = 'true'`);
     if (zobrazeno === 'ne') casti.push(sql`(pole ->> 'zobrazeno') IS DISTINCT FROM 'true'`);
     if (vazba) casti.push(sql`(pole -> ${vazba.pole}) ? ${vazba.id}`);
+    for (const [klic, h] of Object.entries(hodnoty)) {
+      const p = tabulka.pole.find((x) => x.klic === klic);
+      casti.push(p.typ === 'odkaz' ? sql`(pole -> ${klic}) ? ${h}` : sql`(pole ->> ${klic}) = ${h}`);
+    }
+    // Sklad je číslo, nebo pole čísel (sklad TOP): kladné aspoň jedno.
+    if (sklad) {
+      const je = sql`jsonb_path_exists(pole -> ${sklad.pole}, '$[*] ? (@ > 0)')`;
+      casti.push(sklad.je ? je : sql`${je} IS NOT TRUE`);
+    }
     return casti.reduce((a, b) => sql`${a} AND ${b}`);
   };
   return {
     pocet: async () => (await sql`SELECT count(*)::int AS celkem FROM sortiment_zaznamy WHERE ${podminky()}`)[0].celkem,
     zaznamy: (offset, limit) => sql`SELECT id, public_id, pole FROM sortiment_zaznamy WHERE ${podminky()} ORDER BY poradi, id LIMIT ${limit} OFFSET ${offset}`,
+    vsechny: () => sql`SELECT id, public_id, pole - 'printerLinks' AS pole FROM sortiment_zaznamy WHERE ${podminky()} ORDER BY poradi, id`,
   };
+}
+
+/** Filtry seznamu podle hodnoty pole a pole skladu dodavatele s popisky. */
+const FILTRY = Object.freeze({
+  dilna: {
+    produkty: { pole: ['znacka', 'kategorie'] },
+    varianty: { pole: ['produkt'], sklad: ['skladDodavatele', 'Skladem u dodavatele', 'Není u dodavatele'] },
+  },
+  toneracek: {
+    produkty: { pole: ['manufacturer', 'type', 'color'], sklad: ['stock', 'Skladem v TOP', 'Není skladem v TOP'] },
+    multipacky: { pole: ['manufacturer', 'type'], sklad: ['stock', 'Skladem v TOP', 'Není skladem v TOP'] },
+    tiskarny: { pole: ['brand'] },
+  },
+});
+
+/**
+ * Filtry tabulky: { pole: [{ pole, volby: [[hodnota, popisek]] }], sklad }.
+ * Nabízí jen hodnoty, které v tabulce opravdu jsou.
+ */
+export async function filtryTabulky(sql, shopId, schema, tabulka) {
+  const f = FILTRY[schema.nazev]?.[tabulka.klic] ?? { pole: [] };
+  const pole = await Promise.all(f.pole.map(async (klic) => {
+    const p = tabulka.pole.find((x) => x.klic === klic);
+    const hodnoty = p.typ === 'odkaz'
+      ? await sql`SELECT DISTINCT v.h FROM sortiment_zaznamy z, jsonb_array_elements_text(CASE jsonb_typeof(z.pole -> ${klic}) WHEN 'array' THEN z.pole -> ${klic} ELSE '[]'::jsonb END) AS v(h) WHERE z.shop_id = ${shopId} AND z.tabulka = ${tabulka.klic}`
+      : await sql`SELECT DISTINCT pole ->> ${klic} AS h FROM sortiment_zaznamy WHERE shop_id = ${shopId} AND tabulka = ${tabulka.klic} AND pole ->> ${klic} <> ''`;
+    const klice = hodnoty.map((r) => r.h);
+    const tituly = p.typ === 'odkaz' ? await titulkyZaznamu(sql, shopId, schema, klice) : null;
+    const volby = klice.filter((h) => !tituly || tituly.has(h)).map((h) => [h, tituly ? tituly.get(h).titulek : h]);
+    return { pole: p, volby: volby.sort((a, b) => a[1].localeCompare(b[1], 'cs', { numeric: true })) };
+  }));
+  return { pole: pole.filter((x) => x.volby.length > 1), sklad: f.sklad ?? null };
 }
 
 /** Počty záznamů po tabulkách e-shopu. */

@@ -432,6 +432,15 @@ try {
   startImportTop(fastify.log);
 }
 
+// ── Background: ceny konkurence (Cena na trhu v Katalogu) ─────
+//
+// Pomalé čtení produktových stránek konkurentů Dílny a Toneráčku, spárované
+// ceny jednou denně. KONKURENCE=0 vypne. Viz src/konkurence.js.
+{
+  const { startKonkurence } = await import('./konkurence.js');
+  startKonkurence(fastify.log);
+}
+
 // ── Background: sledování zásilek odeslaných do skladu ───────
 //
 // Každých 5 minut se ptá Zásilkovny na zásilky, které odešly do skladu;

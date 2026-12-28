@@ -3521,11 +3521,25 @@ import Vlna-Hep níž).
 `src/sortiment-sprava.js`, stránky `/obchod/katalog/sortiment`, právo
 `obchod.katalog`, data jen e-shopů v rozsahu člověka): seznam záznamů
 po tabulkách schématu (záložky s počty, hledání v názvu a textových polích
-nebo podle ID `rec…` či veřejného ID, filtr Na webu / Skryté, filtr podle
+nebo podle ID `rec…` či veřejného ID, filtry, filtr podle
 vazby z detailu, stránkování; tabulka s obrázky má před názvem náhled, který
 se najetím myší zvětší) a detail záznamu s úpravami přímo na stránce (tužka →
 pole → Uložit). Stránka Katalog posílá na sortiment e-shopy, které katalog
 v One SEIL nemají, a sortimentnímu e-shopu katalog založit nedovolí.
+
+- Seznam (od 28. 12. 2026) bez volby v adrese ukazuje jen záznamy zobrazené
+  na webu (`zobrazeno=ano`; `ne` skryté, `vse` všechno), s filtrem vazby
+  z detailu všechny. Když hledání odpovídají i skryté, napíše kolik. Filtry
+  `f_<pole>` (Toneráček výrobce, typ, barva; Dílna značka, kategorie, u variant
+  produkt; `filtryTabulky`), `sklad` (sklad dodavatele ano/ne), `ceny`
+  (dražší nebo levnější než celý trh, bez ceny na trhu, marže pod 20 %, chybí
+  nákup) a `razeni` (`nazev`, `nakup`, `prodej`, `marze`, `trh`, s mínusem
+  sestupně, kliknutím na hlavičku) jsou v `src/sortiment-ceny.js`. Filtr
+  a řazení podle cen počítají ceny celého výběru mimo databázi. Hlavička
+  tabulky drží pod horní lištou, obal tabulky proto není posuvný a v užším
+  okně vedlejší sloupce zmizí. Karty Napojení webu a Konkurenti jsou pod
+  tabulkou. Cena konkurenta pod 20 % naší prodejní ceny kusu (`PODIL_MIMO`)
+  se do rozsahu ceny na trhu nepočítá, okénko ji ukáže jako „mimo rozsah“.
 
 - Detail má adresu `/obchod/katalog/sortiment/<public_id>` (veřejné ID
   z migrace 081 určuje i e-shop, `?eshop=` netřeba). Stará adresa
@@ -3671,6 +3685,31 @@ Testy: `test/migrace-075.test.js`, `test/sortiment-api.test.js`,
 `test/sortiment-vypocty.test.js`, `test/sortiment-vlnahep.test.js`,
 `test/sortiment-sprava.test.js`, `test/sortiment-p4b.test.js`,
 `test/sortiment-p5.test.js`, `test/sortiment-top.test.js`.
+
+## Ceny a konkurence v Katalogu (`src/sortiment-ceny.js`, `src/konkurence.js`)
+
+Seznam produktů, variant (Dílna) a multipacků (Toneráček) ukazuje nákup bez
+DPH, prodej s DPH, marži a cenu na trhu (multipacky bez ceny na trhu).
+
+- Nákup: Dílna `nakupCenaDph` / 1,21 (feed Vlna-Hep po partnerské slevě),
+  Toneráček `costPrice` (TOP), multipack součet náplní (chybí-li jedna, nic).
+  Produkt Dílny ukazuje rozsah zobrazených variant.
+- Marže = (prodej bez DPH − nákup) / prodej bez DPH; v Kč po najetí myší.
+- Cena na trhu: nejnižší až nejvyšší cena u konkurentů, po najetí myší,
+  zaměření nebo klepnutí domény s cenou, odkazem a dnem přečtení. Z obchodu se
+  bere nejlevnější stránka zboží, cena starší 14 dní se neukazuje.
+- Konkurenty (nejvýš 5) mění správce v kartě nad seznamem
+  (`POST /obchod/katalog/sortiment/konkurence`). Výchozí založila migrace 105.
+- Čtení: mapa webu jednou týdně, jen adresy, které můžou být naše zboží;
+  spárované stránky denně, ostatní po 14 dnech, nejvýš 1 000 stránek na
+  obchod a den. Platí robots.txt i Crawl-delay (jinak 3 s), po 403, 429
+  nebo pěti chybách za sebou 6 hodin pauza. `KONKURENCE=0` vypne.
+- Párování (`src/konkurence-parovani.js`): Dílna EAN a k tomu řada nebo
+  odstín v názvu, jinak značka, řada a číslo odstínu; Toneráček kód originální
+  náplně, jen kompatibilní jednotlivé náplně, u kódu s víc barvami i barva.
+  Co není jisté, cenu na trhu nemá.
+
+Testy: `test/konkurence.test.js`, `test/migrace-105.test.js`.
 
 ## Archiv Airtable (`scripts/archiv-airtable.js`)
 
