@@ -463,7 +463,7 @@ export default async function pletarkyRoutes(fastify) {
     // Záznam vyřazené pletařky se maže jen celý, a to až po lhůtě (tlačítko
     // na detailu je jen tehdy); dřív by se jen znovu zapsal týž záznam.
     if (p.profil_smazan_at && !uplne) return reply.redirect(adresa(id, 'error=zaznam-lhuta'));
-    const vysledek = await smazatPletarku(sql, p.id, { uplne, uzivatelId: request.user.id });
+    const vysledek = await smazatPletarku(sql, p.id, { uplne, uzivatelId: request.user.id, log: request.log });
     if (!vysledek) return reply.code(404).send('Pletařka nenalezena');
     if (vysledek.chyba) return reply.redirect(adresa(id, `error=${vysledek.chyba}`));
     request.log.info({ pletarka: p.id, contactId: p.contact_id, shopId: p.shop_id, zachovanZaznam: vysledek.zachovanZaznam,

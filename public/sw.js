@@ -65,7 +65,10 @@
 // v53: inventura s průběžným ukládáním a přilepeným záhlavím (inventura.js, filtry.js, obchod.css);
 //      podle verze je zvenku vidět nasazení migrace 103
 // v54: úprava položek přijaté objednávky (bez změny statických souborů); podle verze je zvenku vidět nasazení migrace 104
-const CACHE_NAME = 'one-seil-v54';
+// v55: Katalog s nákupem, marží a cenou na trhu (obchod.js, obchod.css); podle verze je zvenku vidět nasazení migrace 105
+// v56: Katalog s filtry, řazením a drženou hlavičkou tabulky (obchod.css)
+// v57: dotazy pletařek k zakázkám na kartě poptávky (bez změny statických souborů); podle verze je zvenku vidět nasazení migrace 106
+const CACHE_NAME = 'one-seil-v57';
 
 // Při instalaci – předcache jen statické assets
 self.addEventListener('install', event => {

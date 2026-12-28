@@ -46,6 +46,9 @@
   const kVyberu = typeof eshopyKVyberu !== 'undefined' ? eshopyKVyberu : vsechny;
   const ciziSystem = shop && !kVyberu.some(e => e.id === shop.id) ? shop : null;
   const sloupcu = tab === 'ke-smazani' ? 9 : 8;
+  // Dotazy pletařek čekající na odpověď (poptavkySDotazem v src/poptavky.js), na každé záložce.
+  const sDotazem = locals.sDotazem || [];
+  const DOTAZU_NEJVYS = 20;
 %>
 
 <div class="page-header">
@@ -70,6 +73,13 @@
 <% } %>
 <% if (error) { %>
 <div class="hlaska hlaska-chyba" role="alert" data-hlaska>Poptávka se nezaložila: <%= error %></div>
+<% } %>
+
+<% if (sDotazem.length) { %>
+<div class="hlaska hlaska-varovani" data-cekaji-dotazy>
+  Na odpověď čekají dotazy pletařek:
+  <% sDotazem.slice(0, DOTAZU_NEJVYS).forEach(function (d, i) { %><%= i ? ', ' : '' %><a href="<%= CESTA %>/<%= d.id %>#pletarky"><%= d.cislo %></a><% }) %><%= sDotazem.length > DOTAZU_NEJVYS ? ` a další (${sDotazem.length - DOTAZU_NEJVYS})` : '' %>
+</div>
 <% } %>
 
 <% if (eshopy.length) { %>
@@ -154,7 +164,7 @@
         <td class="sloupec-logo"><%- include('../../includes/eshop-logo', { eshop: e, velikost: 'sm' }) %></td>
         <td class="mono"><a href="<%= CESTA %>/<%= p.id %>" class="radek-odkaz"><%= p.cislo %></a></td>
         <td class="mono sekundarni hide-mobile"><%= ceskeDatum(prazskeDatum(p.prijato_at)) %></td>
-        <td><span class="radek-text" title="<%= p.nazev %>"><%= p.nazev || '–' %></span></td>
+        <td><span class="radek-text" title="<%= p.nazev %>"><%= p.nazev || '–' %></span><% if (p.ceka_dotaz) { %><span class="badge badge-varovani">Dotaz pletařky</span><% } %></td>
         <td class="sekundarni hide-mobile"><span class="radek-text" title="<%= kdo %>"><%= kdo || '–' %><% if (p.jmeno && p.firma) { %> · <%= p.firma %><% } %></span></td>
         <td class="sekundarni hide-mobile"><%= p.typ || '–' %><% if (p.zdroj === 'rucne') { %> <span title="Zapsáno ručně">✎</span><% } %></td>
         <td class="mobil"><span class="badge badge-<%= tonStavu(p.stav) %>"><%= stavy.get(p.stav) || p.stav %></span></td>

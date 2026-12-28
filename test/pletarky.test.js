@@ -228,7 +228,7 @@ describe('jádro pletařek nad databází', { skip: PRESKOCIT }, () => {
 
     // Smazání profilu ze stavu Spolupracuje: řádek i soubory pryč, účet zůstává.
     const v = await smazatPletarku(sql, p.id);
-    assert.deepEqual(v, { ok: true, zachovanZaznam: false, priloh: 1 });
+    assert.deepEqual(v, { ok: true, zachovanZaznam: false, priloh: 1, poptavky: [] });
     assert.equal(existsSync(path.join(MEDIA_DIR, u2.path)), false);
     assert.equal((await sql`SELECT COUNT(*)::int AS n FROM crm_contact_shops WHERE contact_id = ${p.contact_id} AND shop_id = ${shop.id} AND is_registered`)[0].n, 1);
     assert.equal(await smazatPletarku(sql, p.id), null);
@@ -238,7 +238,7 @@ describe('jádro pletařek nad databází', { skip: PRESKOCIT }, () => {
     const p = await pletarka('smazani', { stav: 'nespolupracuje', poznamkaObsluhy: 'Zneužila slevu', externiId: `ext-${r}-smazani`, souhlasText: 'udělen' });
     await pridejUkazku(sql, p.id, { buf: Buffer.concat([PNG, crypto.randomBytes(8)]), mime: 'image/png', archive: true });
     let v = await smazatPletarku(sql, p.id);
-    assert.deepEqual(v, { ok: true, zachovanZaznam: true, priloh: 1 });
+    assert.deepEqual(v, { ok: true, zachovanZaznam: true, priloh: 1, poptavky: [] });
     const [radek] = await sql`SELECT * FROM pletarky WHERE id = ${p.id}`;
     assert.ok(radek.profil_smazan_at instanceof Date);
     assert.deepEqual([radek.region, radek.poznamka_obsluhy, radek.souhlas_text, radek.externi_id], ['', '', '', null]);
@@ -248,7 +248,7 @@ describe('jádro pletařek nad databází', { skip: PRESKOCIT }, () => {
     assert.equal(await potvrdEmail(sql, p.id), false);
 
     v = await smazatPletarku(sql, p.id, { uplne: true });
-    assert.deepEqual(v, { ok: true, zachovanZaznam: false, priloh: 0 });
+    assert.deepEqual(v, { ok: true, zachovanZaznam: false, priloh: 0, poptavky: [] });
     assert.equal((await sql`SELECT COUNT(*)::int AS n FROM pletarky WHERE id = ${p.id}`)[0].n, 0);
   });
 });

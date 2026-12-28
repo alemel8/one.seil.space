@@ -48,20 +48,29 @@
 // zrušená). Oslovení, jehož e-mail neodešel, pletařka nevidí (nedostala ho).
 // Po rozhodnutí (vybraná jiná, poptávka uzavřená, nebo oslovení nevybrané či
 // zrušené) dostane nevybraná jen číslo, druh a výsledek, bez zadání
-// a předlohy. Výslovné seznamy polí jsou v zakazkaProApi() a docs/api.md.
+// a předlohy. Podmínky jsou v src/pletarky-podminky.js, dotazy k zakázkám
+// v src/pletarky-otazky.js. Výslovné seznamy polí jsou v zakazkaProApi(),
+// zakazkaDetailProApi() a docs/api.md.
 
 import path from 'node:path';
 import { open } from 'node:fs/promises';
 import { MEDIA_DIR, loadSharp } from './attachments.js';
 import { sendEmailPletarce } from './email.js';
-import { esc } from './email-templates.js';
+import { cta, esc } from './email-templates.js';
 import { ceskeDatum, jenDatum, prazskeDatum } from './prazsky-cas.js';
 import { LIMITY, pridejMesice, text, typSouboru, zapisUdalost } from './poptavky.js';
 import { ODSTUP_MS, pushObsluze, textChyby, zamkniPoptavku, znackaProPletarky } from './pletarky-rozeslani.js';
 import {
-  TYPY_PREDLOHY, blokZadani, citliveUdaje, nazevPredlohy, obalkaEmailuPletarce, predlohaPodleId, predlohaProPletarky,
-  predlohyPoptavky, vetaOPredloze, vycistiText, zadaniProPletarku,
+  LZE_ODPOVEDET, UZAVRENE, cekaNaDilnuSql, ciselneId, dotazOsloveniSql, jeRozhodnuto, jeVeHre, jeZuzena, jinaVybranaSql,
+  maPlnyPristup, novaOdpovedSql, viditelnaSql,
+} from './pletarky-podminky.js';
+import { otazkyProApi, zapsatOtazku } from './pletarky-otazky.js';
+import {
+  TYPY_PREDLOHY, blokZadani, citliveUdaje, nazevPredlohy, obalkaEmailuPletarce, odkazDoUctu, predlohaPodleId,
+  predlohaProPletarky, predlohyPoptavky, predmetZakazky, upresneniPoptavky, vetaOPredloze, vycistiText, zadaniProPletarku,
 } from './pletarky-zadani.js';
+
+export { ciselneId };
 
 /** Cena za práci v celých Kč: od 1 do MAX_CENA_PRACE. */
 export const MAX_CENA_PRACE = 100_000;
@@ -69,10 +78,6 @@ export const MAX_CENA_PRACE = 100_000;
 export const MAX_ZPRAVA_ODPOVEDI = 2000;
 /** Termín pletařky nejvýš tolik měsíců od dneška (pražské datum). */
 export const TERMIN_NEJVYS_MESICU = 12;
-
-const UZAVRENE = Object.freeze(['hotova', 'zrusena']);
-/** Na tyhle stavy oslovení jde odpovědět (a odpověď změnit), dokud nikdo není vybraný. */
-const LZE_ODPOVEDET = Object.freeze(['odeslano', 'nabidla', 'odmitla']);
 
 /** Věty k chybám odpovědi podle pole (formulář na kartě poptávky). */
 export const CHYBY_ODPOVEDI = Object.freeze({
@@ -95,10 +100,16 @@ const pockej = (ms) => new Promise((res) => setTimeout(res, ms));
 const jednoradkove = (hodnota) => String(hodnota ?? '').replace(/\s+/g, ' ').trim();
 const iso = (d) => (d ? new Date(d).toISOString() : null);
 
-/** Id oslovení nebo přílohy z adresy: jen kladné celé číslo zapsané číslicemi, jinak null. */
-export function ciselneId(hodnota) {
-  const s = String(hodnota ?? '');
-  return /^[1-9]\d{0,14}$/.test(s) ? Number(s) : null;
+/**
+ * Změnila pletařka odpověď od chvíle, kdy obsluha kartu otevřela? `videna` je
+ * odpoved_at, jak ho karta vykreslila (ISO), '' = karta ukazovala „bez
+ * odpovědi“, undefined = karta nic neposlala a nekontroluje se. Porovnává se
+ * na milisekundy, víc jich karta neukáže; nečitelná hodnota je neshoda.
+ */
+function odpovedZmenena(videna, odpovedAt) {
+  if (videna === undefined) return false;
+  if (videna === null || videna === '') return odpovedAt !== null;
+  return odpovedAt === null || Date.parse(videna) !== new Date(odpovedAt).getTime();
 }
 
 // ── Odpověď: kontrola vstupu ───────────────────────────────────
@@ -198,16 +209,17 @@ function textOdpovedi(stav, cena, termin, zmena) {
  *
  * Parametry: osloveniId (povinné), poptavkaId (karta: musí sedět),
  * pletarkaId (API: oslovení musí být její), zajem, cena, termin, zprava,
- * zapsal (id uživatele obsluhy, z API null), now, push (výchozí
- * pushObsluze), log.
+ * videnaOdpoved (karta: odpoved_at, jak ho vykreslila, viz odpovedZmenena();
+ * jiná uložená odpověď = 'zmenena' a nic se nezapíše), zapsal (id uživatele
+ * obsluhy, z API null), now, push (výchozí pushObsluze), log.
  *
  * Vrací { ok: true, osloveni: { id, pletarka_id, stav, cena_prace, termin
  * (YYYY-MM-DD nebo null), zprava, odpoved_at, zapsal }, zmena, bezeZmeny }, nebo
  * { chyba: 'neplatna-data', chyby: { pole: kód } } | { chyba: 'nenalezeno' }
- * | { chyba: 'konflikt', duvod: 'uzavrena' | 'vybrana' | 'stav' | 'nespolupracuje' }.
+ * | { chyba: 'konflikt', duvod: 'uzavrena' | 'vybrana' | 'stav' | 'nespolupracuje' | 'zmenena' }.
  */
 export async function zapsatOdpoved(sql, {
-  osloveniId, poptavkaId = null, pletarkaId = null, zajem, cena, termin, zprava,
+  osloveniId, poptavkaId = null, pletarkaId = null, zajem, cena, termin, zprava, videnaOdpoved,
   zapsal = null, now = new Date(), push = pushObsluze, log = null,
 } = {}) {
   const oid = ciselneId(osloveniId);
@@ -239,6 +251,8 @@ export async function zapsatOdpoved(sql, {
     if (pred.stav === stav && pred.cena_prace === data.cena && jenDatum(pred.termin) === data.termin && pred.zprava === data.zprava) {
       return { p, radek: pred, bezeZmeny: true };
     }
+    // Až po shodě výš: dvojklik na kartě nese pořád původní čas, ale zapsal už totéž.
+    if (odpovedZmenena(videnaOdpoved, pred.odpoved_at)) return { chyba: 'konflikt', duvod: 'zmenena' };
     const [radek] = await tx`
       UPDATE poptavky_pletarky o
          SET stav = ${stav}, cena_prace = ${data.cena}, termin = ${data.termin}, zprava = ${data.zprava},
@@ -282,10 +296,11 @@ const odstavec = (html, styl = 'font-size:14px;color:#334155;line-height:1.6;mar
 export function predmetRozhodnuti(druh, zadani = {}) {
   const nazev = DRUHY_EMAILU[druh]?.nazev;
   if (!nazev) throw new Error(`Neznámý druh e-mailu pletařce: ${druh}`);
-  const co = jednoradkove(zadani.coUplest).slice(0, 80);
-  const cislo = jednoradkove(zadani.cislo);
-  return co ? `${nazev}: ${co} (${cislo})` : `${nazev} (${cislo})`;
+  return predmetZakazky(nazev, zadani);
 }
+
+/** Předmět a nadpis e-mailu vybrané, když e-shop má stránky pro pletařky: do zaplacení jde o rezervaci. */
+const NAZEV_VYBRANE_S_UCTEM = 'Vybrali jsme vás';
 
 /** Věta o předloze pro vybranou: už ji má, nebo podle toho, co se přiložilo. */
 export function vetaPredlohyVybrane(predloha = {}) {
@@ -295,24 +310,39 @@ export function vetaPredlohyVybrane(predloha = {}) {
 
 /**
  * E-mail pletařce po rozhodnutí. Čistá funkce (testy, náhled).
- *   druh 'vybrana'    – „Zakázka je vaše“: další kroky, zadání, věta o předloze
- *                       (predloha: { uzMa } nebo výsledek predlohaProPletarky());
+ *   druh 'vybrana'    – „Zakázka je vaše“: další kroky, zadání s upřesněními
+ *                       (`doplneni`), věta o předloze (predloha: { uzMa }
+ *                       nebo výsledek predlohaProPletarky()); s `odkaz`
+ *                       (odkazDoUctu()) „Vybrali jsme vás“: zakázku držíme,
+ *                       závazná je až po zaplacení, a tlačítko na zakázku
+ *                       `osloveniId`;
  *   druh 'nevybrana'  – „Zakázku jsme zadali jinde“;
  *   druh 'neaktualni' – „Poptávka už není aktuální“ (zrušená, pletařka nevybraná);
  *   druh 'zrusena'    – „Zakázka byla zrušena“ (zrušená, pletařka vybraná).
- * Jen zadání z bílého seznamu, žádné ceny. Vrací { subject, html }.
+ * Ostatní druhy `odkaz` ani `doplneni` nemění. Jen zadání z bílého seznamu,
+ * žádné ceny. Vrací { subject, html }.
  */
-export function emailRozhodnuti(druh, { brand, zadani = {}, predloha = {} } = {}) {
-  const subject = predmetRozhodnuti(druh, zadani);
+export function emailRozhodnuti(druh, { brand, zadani = {}, predloha = {}, odkaz = '', osloveniId = null, doplneni = [] } = {}) {
+  const sUctem = druh === 'vybrana' && Boolean(odkaz);
+  const subject = sUctem ? predmetZakazky(NAZEV_VYBRANE_S_UCTEM, zadani) : predmetRozhodnuti(druh, zadani);
   const cislo = jednoradkove(zadani.cislo);
   const co = jednoradkove(zadani.coUplest);
   const zakazka = `<strong>${esc(cislo)}</strong>${co ? ` (${esc(co)})` : ''}`;
   const casti = [odstavec('Dobrý den,', 'font-size:15px;color:#334155;margin:0 0 12px')];
-  if (druh === 'vybrana') {
+  if (sUctem) {
+    casti.push(
+      odstavec(`zakázku <strong>${esc(cislo)}</strong> pro vás držíme. Závazná bude, až ji zákazník zaplatí. Potom se vám ozveme a domluvíme, jak k vám dorazí příze.`),
+      odstavec('Do té doby prosím nic nekupujte a nezačínejte plést.'),
+      blokZadani(zadani, { doplneni }),
+      odstavec(esc(vetaPredlohyVybrane(predloha))),
+      cta(brand, `${odkaz}/${osloveniId}`, 'Otevřít zakázku'),
+      odstavec('Když máte dotaz nebo si to rozmyslíte, napište nám v účtu, nebo odpovězte na tento e-mail.'),
+    );
+  } else if (druh === 'vybrana') {
     casti.push(
       odstavec(`zakázku ${zakazka} jsme se rozhodli zadat vám. Děkujeme!`),
       odstavec('<strong>Co bude dál:</strong> ozveme se vám s dalšími kroky a domluvíme, jak k vám dorazí příze. Plést můžete začít, až ji budete mít.'),
-      blokZadani(zadani),
+      blokZadani(zadani, { doplneni }),
       odstavec(esc(vetaPredlohyVybrane(predloha))),
       odstavec('Kdybyste zakázku nakonec nemohla vzít, nebo máte k zadání dotaz, odpovězte prosím na tento e-mail.'),
     );
@@ -334,7 +364,9 @@ export function emailRozhodnuti(druh, { brand, zadani = {}, predloha = {} } = {}
     );
   }
   const d = DRUHY_EMAILU[druh];
-  const html = obalkaEmailuPletarce({ brand, subject, nadpis: d.nazev, podnadpis: cislo, telo: casti.join('\n'), ton: d.ton });
+  const html = obalkaEmailuPletarce({
+    brand, subject, nadpis: sUctem ? NAZEV_VYBRANE_S_UCTEM : d.nazev, podnadpis: cislo, telo: casti.join('\n'), ton: d.ton,
+  });
   return { subject, html };
 }
 
@@ -362,8 +394,9 @@ async function udalostPoCommitu(sql, poptavkaId, textUdalosti, detail, uzivatelI
 /**
  * Pošle e-maily po rozhodnutí podle řádků z UPDATE … RETURNING, po jednom
  * s odstupem. zpravy: [{ osloveniId, pletarkaId, druh, ocekavany?, prilohy?,
- * predloha? }]. S `ocekavany` se těsně před odesláním přečte stav oslovení
- * a jiný stav e-mail vynechá (mezitím zrušeno nebo znovu osloveno).
+ * predloha?, odkaz?, doplneni? }]. S `ocekavany` se těsně před odesláním
+ * přečte stav oslovení a jiný stav e-mail vynechá (mezitím zrušeno nebo znovu
+ * osloveno).
  * Neodeslané zapíše do historie (jedna událost na druh) a vrátí.
  * Vrací { odeslano, chyby: [{ osloveniId, pletarkaId, druh, chyba }],
  * odeslane: [osloveniId], vynechane: [osloveniId] }.
@@ -392,7 +425,9 @@ async function rozesliRozhodnuti(sql, poptavkaId, zpravy, {
     if (!to) chyba = 'pletařka nemá e-mail';
     else {
       try {
-        const { subject, html } = emailRozhodnuti(z.druh, { brand, zadani, predloha: z.predloha });
+        const { subject, html } = emailRozhodnuti(z.druh, {
+          brand, zadani, predloha: z.predloha, odkaz: z.odkaz, osloveniId: z.osloveniId, doplneni: z.doplneni,
+        });
         await posli({ brand, to, subject, html, attachments: z.prilohy?.length ? z.prilohy : undefined });
       } catch (err) {
         chyba = textChyby(err);
@@ -448,21 +483,24 @@ async function jmenoPletarky(sql, pletarkaId) {
  * = jméno pletařky, událost historie. Odmítnuté, chybové ani zrušené
  * oslovení se nemění; stav poptávky ani nabídka zákazníkovi také ne.
  * Po commitu e-maily podle vrácených řádků: vybraná „Zakázka je vaše“
- * (s předlohou, pokud ji ještě nemá celou; pak predloha_odeslana), nevybrané
- * „Zakázku jsme zadali jinde“.
+ * (s předlohou, pokud ji ještě nemá celou; pak predloha_odeslana; když má
+ * e-shop stránky pro pletařky, „Vybrali jsme vás“ s tlačítkem do účtu),
+ * nevybrané „Zakázku jsme zadali jinde“.
  *
- * Parametry: poptavkaId (karta: musí sedět), osloveniId, uzivatelId,
- * posli (výchozí sendEmailPletarce), znacka, nacti (sharp), log, odstupMs,
- * cekej.
+ * Parametry: poptavkaId (karta: musí sedět), osloveniId, videnaOdpoved
+ * (odpoved_at, jak ho karta vykreslila, viz odpovedZmenena(): vybírá se podle
+ * ceny a termínu na kartě, a když je pletařka mezitím změnila, nevybere se
+ * nikdo a vrátí se 'zmenena'), uzivatelId, posli (výchozí sendEmailPletarce),
+ * znacka, nacti (sharp), log, odstupMs, cekej.
  *
  * Vrací { ok: true, vybrana: { id, pletarkaId }, nevybrane: [pletarkaId],
  * zhotovitel, emaily: { odeslano, chyby: [{ osloveniId, pletarkaId, druh,
  * chyba }] }, predloha: { pocet, prilozeno } | null }, nebo
  * { chyba: 'nenalezeno' } | { chyba: 'znacka', chybi } |
- * { chyba: 'konflikt', duvod: 'uzavrena' | 'vybrana' | 'stav' }.
+ * { chyba: 'konflikt', duvod: 'uzavrena' | 'vybrana' | 'stav' | 'zmenena' }.
  */
 export async function vybratPletarku(sql, {
-  osloveniId, poptavkaId = null, uzivatelId = null,
+  osloveniId, poptavkaId = null, videnaOdpoved, uzivatelId = null,
   posli = sendEmailPletarce, znacka = znackaProPletarky, nacti = loadSharp, log = null,
   odstupMs = ODSTUP_MS, cekej = pockej,
 } = {}) {
@@ -479,6 +517,15 @@ export async function vybratPletarku(sql, {
     const p = await zamkniPoptavku(tx, o.poptavka_id);
     if (!p) return { chyba: 'nenalezeno' };
     if (UZAVRENE.includes(p.stav)) return { chyba: 'konflikt', duvod: 'uzavrena' };
+    if (videnaOdpoved !== undefined) {
+      const [pred] = await tx`
+        SELECT o.stav, o.odpoved_at, ${jinaVybranaSql(tx)} AS jina_vybrana FROM poptavky_pletarky o WHERE o.id = ${oid} FOR UPDATE
+      `;
+      // Jen dokud jde odpovědět: uzavřené oslovení a jinou vybranou řeší podmínka UPDATE níž.
+      if (pred && LZE_ODPOVEDET.includes(pred.stav) && !pred.jina_vybrana && odpovedZmenena(videnaOdpoved, pred.odpoved_at)) {
+        return { chyba: 'konflikt', duvod: 'zmenena' };
+      }
+    }
     const [vybrana] = await tx`
       UPDATE poptavky_pletarky o SET stav = 'vybrana', rozhodnuto_at = NOW()
        WHERE o.id = ${oid} AND o.poptavka_id = ${p.id} AND o.stav IN ('odeslano', 'nabidla')
@@ -532,8 +579,14 @@ export async function vybratPletarku(sql, {
       prilohy = pr.prilohy;
       vysledek.predloha = { pocet: pr.pocet, prilozeno: pr.prilohy.length };
     }
+    const odkaz = await odkazDoUctu(sql, p.shop_id);
+    // Vždycky: pletařce, která zakázku nejdřív odmítla, upřesnění zvlášť nepřišlo.
+    const doplneni = await upresneniPoptavky(sql, p.id);
     const zpravy = [
-      { osloveniId: Number(vybrana.id), pletarkaId: vybrana.pletarka_id, druh: 'vybrana', ocekavany: 'vybrana', prilohy, predloha },
+      {
+        osloveniId: Number(vybrana.id), pletarkaId: vybrana.pletarka_id, druh: 'vybrana', ocekavany: 'vybrana',
+        prilohy, predloha, odkaz, doplneni,
+      },
       ...nevybrane.map((r) => ({ osloveniId: Number(r.id), pletarkaId: r.pletarka_id, druh: 'nevybrana', ocekavany: 'nevybrana' })),
     ];
     const emaily = await rozesliRozhodnuti(sql, p.id, zpravy, {
@@ -659,39 +712,34 @@ const STAV_ZAKAZKY = Object.freeze({
 export const stavZakazky = (stavPoptavky) => STAV_ZAKAZKY[stavPoptavky] ?? 'ceka';
 
 /** 'plny' = Spolupracuje s potvrzenou adresou; jinak 'vybrana' (jen rozpracovaná vybraná zakázka). */
-export function pristupKZakazkam(p) {
-  return p?.stav === 'spolupracuje' && p.email_overen_at ? 'plny' : 'vybrana';
-}
+export const pristupKZakazkam = (p) => (maPlnyPristup(p) ? 'plny' : 'vybrana');
 
 /**
- * Oslovení pletařky viditelná v administraci (bez zámku). p = profil
- * z pletarkaProEshop(). Údaje zákazníka se čtou jen kvůli čištění zadání,
- * ven nejdou (zakazkaProApi).
+ * Oslovení pletařky viditelná v administraci (bez zámku), i s počtem odpovědí
+ * na dotazy, které si ještě nezobrazila, a s tím, jestli její dotaz čeká na
+ * odpověď. p = profil z pletarkaProEshop(). Údaje zákazníka se čtou jen kvůli
+ * čištění zadání, ven nejdou (zakazkaProApi). Stejnou viditelnost má
+ * kVyrizeni v poctyZakazek() (src/pletarky.js).
  */
 async function radkyZakazek(sql, p, shopId, { rid = null } = {}) {
-  const plny = pristupKZakazkam(p) === 'plny';
   return sql`
-    SELECT o.id, o.poptavka_id, o.stav, o.cena_prace, o.termin, o.zprava, o.odeslano_at, o.odpoved_at,
+    SELECT o.id, o.poptavka_id, o.stav, o.cena_prace, o.termin, o.zprava, o.zapsal, o.odeslano_at, o.odpoved_at,
            q.cislo, q.stav AS stav_poptavky, q.jmeno, q.email, q.telefon, q.firma, q.ico,
            q.zprava AS zprava_zakaznika, q.udaje,
            COALESCE(r.predloha_pletarkam, FALSE) AS predloha_pletarkam,
-           EXISTS (SELECT 1 FROM poptavky_pletarky v
-                    WHERE v.poptavka_id = o.poptavka_id AND v.stav = 'vybrana' AND v.id <> o.id) AS jina_vybrana
+           ${jinaVybranaSql(sql)} AS jina_vybrana,
+           (SELECT COUNT(*)::int FROM poptavky_otazky t
+             WHERE ${dotazOsloveniSql(sql)} AND ${novaOdpovedSql(sql)}) AS nove_odpovedi,
+           ${cekaNaDilnuSql(sql)} AS ceka_na_dilnu
       FROM poptavky_pletarky o
       JOIN poptavky q                ON q.id = o.poptavka_id
       LEFT JOIN poptavky_rozeslani r ON r.poptavka_id = o.poptavka_id
-     WHERE o.pletarka_id = ${p.id} AND q.shop_id = ${shopId} AND o.odeslano_at IS NOT NULL
+     WHERE o.pletarka_id = ${p.id} AND q.shop_id = ${shopId} AND ${viditelnaSql(sql, maPlnyPristup(p))}
        ${rid !== null ? sql`AND o.id = ${rid}` : sql``}
-       ${plny ? sql`` : sql`AND o.stav = 'vybrana' AND q.stav <> ALL(${UZAVRENE})`}
      ORDER BY o.odeslano_at DESC, o.id DESC
   `;
 }
 
-/** Rozhodnuto: pletařka vybraná, nevybraná nebo zrušená, vybraná je jiná, nebo je poptávka uzavřená. */
-const jeRozhodnuto = (r) => ['vybrana', 'nevybrana', 'zrusena'].includes(r.stav) || r.jina_vybrana
-  || UZAVRENE.includes(r.stav_poptavky);
-/** Po rozhodnutí nevybraná (i odmítnutá a zrušená) dostane jen číslo, druh a výsledek. */
-const jeZuzena = (r) => r.stav !== 'vybrana' && jeRozhodnuto(r);
 /** Předloha smí: poptávka není zrušená a oslovení je vybrané, nebo (s predloha_pletarkam) ještě nerozhodnuté. */
 const smiPredlohu = (r) => r.stav_poptavky !== 'zrusena'
   && (r.stav === 'vybrana' || (r.predloha_pletarkam && LZE_ODPOVEDET.includes(r.stav) && !jeRozhodnuto(r)));
@@ -708,10 +756,13 @@ function zadaniRadku(r, polozky = []) {
  *   zúžená (po rozhodnutí bez výběru): { id, cislo, coUplest, stavRozeslani, rozhodnuto: true };
  *   plná: { id, cislo, coUplest, termin (termín zákazníka ze zadání, text),
  *           stavRozeslani, stavZakazky (jen u vybrané, jinak null), rozhodnuto,
- *           lzeOdpovedet, odeslano (ISO), odpoved: { zajem, cena, termin, zprava, kdy } | null }.
- * Zpráva k odpovědi se čistí jako zadání (vycistiText: bez kontaktů, jména
- * zákazníka a částek s měnou). `zadani` (z detailu) se jen předá dál, ať se
- * nečistí dvakrát.
+ *           lzeOdpovedet, odeslano (ISO), noveOdpovedi (kolik odpovědí na
+ *           dotazy si ještě nezobrazila), cekaNaDilnu (její dotaz čeká na odpověď),
+ *           odpoved: { zajem, cena, termin, zprava, kdy, zapsalaDilna } | null }.
+ * Zprávu, kterou k odpovědi napsala sama, dostane v původním znění. Zapsanou
+ * obsluhou (zapsalaDilna) vyčištěnou jako zadání (vycistiText: bez kontaktů,
+ * jména zákazníka a částek s měnou). `zadani` (z detailu) se jen předá dál, ať
+ * se nečistí dvakrát.
  */
 export function zakazkaProApi(r, zadani = zadaniRadku(r)) {
   const zakladni = { id: Number(r.id), cislo: r.cislo, coUplest: zadani.coUplest, stavRozeslani: r.stav };
@@ -724,13 +775,16 @@ export function zakazkaProApi(r, zadani = zadaniRadku(r)) {
     rozhodnuto,
     lzeOdpovedet: LZE_ODPOVEDET.includes(r.stav) && !rozhodnuto,
     odeslano: iso(r.odeslano_at),
+    noveOdpovedi: r.nove_odpovedi,
+    cekaNaDilnu: r.ceka_na_dilnu,
     odpoved: r.odpoved_at ? {
       zajem: r.cena_prace !== null,
       cena: r.cena_prace,
       termin: jenDatum(r.termin),
-      // Zprávu mohla zapsat i obsluha za pletařku: čistí se jako zadání.
-      zprava: vycistiText(r.zprava ?? '', citliveUdaje(r)),
+      // Vlastní zpráva beze změny: web ji předvyplní do formuláře a vrátí zpátky.
+      zprava: r.zapsal === null ? r.zprava ?? '' : vycistiText(r.zprava ?? '', citliveUdaje(r)),
       kdy: iso(r.odpoved_at),
+      zapsalaDilna: r.zapsal !== null,
     } : null,
   };
 }
@@ -767,8 +821,10 @@ export async function zakazkyProApi(sql, p, shopId) {
  * Detail zakázky (GET …/:userId/poptavky/:rid). Zúžená položka zůstane
  * zúžená (bez zadání). Plná navíc nese zadani (zadaniProPletarku: cislo,
  * coUplest, velikost, prize, termin, poznamka, zbozi [{ nazev, pocet }]),
- * predlohy [{ id, nazev, typ }] ke stažení (jen obrázky, které jde poslat)
- * a predlohaPoVyberu (předlohu dostane až vybraná). Null = nenalezeno.
+ * predlohy [{ id, nazev, typ }] ke stažení (jen obrázky, které jde poslat),
+ * predlohaPoVyberu (předlohu dostane až vybraná), predlohaZvlast (předlohu
+ * smí dostat, ale některou nejde vydat jako obrázek, dostane ji zvlášť),
+ * lzeSePtat (oslovení je ve hře) a otazky (otazkyProApi()). Null = nenalezeno.
  */
 export async function zakazkaDetailProApi(sql, p, shopId, rid) {
   const oid = ciselneId(rid);
@@ -790,6 +846,9 @@ export async function zakazkaDetailProApi(sql, p, shopId, rid) {
     zadani,
     predlohy,
     predlohaPoVyberu: radkyPredloh.length > 0 && !smiPredlohu(r),
+    predlohaZvlast: smiPredlohu(r) && predlohy.length < radkyPredloh.length,
+    lzeSePtat: jeVeHre({ ...r, pletarka_stav: p.stav, profil_smazan_at: p.profil_smazan_at }),
+    otazky: await otazkyProApi(sql, r),
   };
 }
 
@@ -830,4 +889,47 @@ export async function odpovedZApi(sql, p, shopId, rid, telo, { now = new Date(),
   if (v.chyba) return v;
   const zakazka = await zakazkaDetailProApi(sql, p, shopId, oid);
   return zakazka ? { ok: true, zakazka } : { chyba: 'nenalezeno' };
+}
+
+/**
+ * Dotaz z administrace (POST …/:rid/otazky): oslovení musí být viditelné
+ * pletařce v e-shopu klíče, pak zapsatOtazku() (src/pletarky-otazky.js) s ID
+ * odeslání z těla { externiId, text }.
+ * Vrací { ok: true, nova, zakazka: detail } | chyby zapsatOtazku() (nenalezeno,
+ * neplatna-data s `chyby`, externi-id-obsazeno, konflikt).
+ */
+export async function otazkaZApi(sql, p, shopId, rid, telo, { push = pushObsluze, log = null } = {}) {
+  const oid = ciselneId(rid);
+  const [r] = oid ? await radkyZakazek(sql, p, shopId, { rid: oid }) : [];
+  if (!r) return { chyba: 'nenalezeno' };
+  const t = telo && typeof telo === 'object' && !Array.isArray(telo) ? telo : {};
+  const v = await zapsatOtazku(sql, {
+    osloveniId: oid, pletarkaId: p.id, text: t.text, externiId: t.externiId, zUctu: true, push, log,
+  });
+  if (v.chyba) return v;
+  const zakazka = await zakazkaDetailProApi(sql, p, shopId, oid);
+  return zakazka ? { ok: true, nova: v.nova, zakazka } : { chyba: 'nenalezeno' };
+}
+
+const CAS_ISO = /^([12]\d{3}-\d{2}-\d{2})T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+
+/**
+ * Pletařka si zobrazila odpovědi do času `do` včetně (POST …/:rid/otazky/videno,
+ * tělo { do: ISO čas nejnovější zobrazené odpovědi }). Jde u každé plné
+ * zakázky, i hotové. Čas se jen posouvá dopředu a nejvýš na teď: opožděný
+ * požadavek nevrátí štítek a nová odpověď se neschová dřív, než přijde.
+ * Slouží jen štítku v účtu pletařky, One SEIL ho nikde neukazuje.
+ * Vrací { ok: true } | { chyba: 'nenalezeno' | 'neplatna-data', chyby }.
+ */
+export async function videnoZApi(sql, p, shopId, rid, telo) {
+  const oid = ciselneId(rid);
+  const [r] = oid ? await radkyZakazek(sql, p, shopId, { rid: oid }) : [];
+  if (!r || jeZuzena(r)) return { chyba: 'nenalezeno' };
+  const cas = typeof telo?.do === 'string' ? CAS_ISO.exec(telo.do) : null;
+  // Date.parse() by 31. února posunul na březen, jenDatum() takový den nepustí.
+  if (!cas || !jenDatum(cas[1]) || Number.isNaN(Date.parse(telo.do))) return { chyba: 'neplatna-data', chyby: { do: 'neplatne' } };
+  await sql`
+    UPDATE poptavky_pletarky SET otazky_videno_at = GREATEST(otazky_videno_at, LEAST(${new Date(telo.do)}, NOW())) WHERE id = ${oid}
+  `;
+  return { ok: true };
 }

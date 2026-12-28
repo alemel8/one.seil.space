@@ -135,6 +135,18 @@ z kroku 4 a v záložce **Poptávky** nic nepotřebuje, kromě těchto voleb:
   E-maily pletařkám odcházejí za identitu e-mailů e-shopu (krok 2, včetně
   adresy pro odpovědi), nikdy za SEIL: bez ní se nerozesílá. Vypnuté
   rozesílání nechá jen tlačítko Rozeslat pletařkám na kartě poptávky.
+- **Odkaz do účtu pletařky** (jen u e-shopu s výrobními kroky, výchozí
+  prázdný): adresa zakázek v účtu na webu e-shopu, třeba
+  `https://dilnavlnenka.cz/muj-ucet/zakazky`. Jen `https://` stránka na doméně
+  e-shopu (na www nezáleží), bez hesla, dotazu a kotvy. S ním dostanou e-maily
+  pletařkám tlačítko do účtu, kde pletařka nabídne cenu a termín, zeptá se,
+  nebo zakázku odmítne. Vyplňte ho až po spuštění těch stránek na webu;
+  vymazáním se e-maily vrátí k podobě bez tlačítka.
+  Než ty stránky na webu spustíte, projděte zprávy, které za pletařky zapsala
+  obsluha (`poptavky_pletarky`, `zapsal` není NULL a `zprava` není prázdná):
+  pletařky je ve svém účtu uvidí, vybraná i po dokončení zakázky, ostatní do
+  výběru. Poznámky pro obsluhu a jména zákazníků z nich odstraňte: na kartě
+  poptávky to jde, dokud není nikdo vybraný, potom jen v databázi.
 - **Uchovat poptávku bez objednávky**: kolik měsíců od přijetí (výchozí 12),
   potom se poptávka ukáže v záložce Ke smazání.
 

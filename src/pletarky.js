@@ -25,7 +25,9 @@
 // profilu) a změnu na Nespolupracuje, která pletařce uzavře otevřená
 // oslovení. Pořadí zámků: kód tady zamyká profil pletařky (K) a řádky jejích
 // oslovení, nikdy řádek poptávky; události historie k poptávkám píše až po
-// commitu (hlavička src/pletarky-rozeslani.js).
+// commitu (hlavička src/pletarky-rozeslani.js). Dotazy pletařky k zakázkám
+// (migrace 106, src/pletarky-otazky.js) mizí s profilem, společná upřesnění
+// poptávky, která z nich vznikla, zůstávají.
 
 import { randomBytes, createHash } from 'node:crypto';
 import { generateId } from './db.js';
@@ -34,6 +36,9 @@ import { prazskeDatum, jenDatum } from './prazsky-cas.js';
 import { normalizujIco } from './ares.js';
 import { escapujLike, normalizujDotaz } from './hledani.js';
 import { pridejMesice, radek, text, platnyEmail, typSouboru, zapisUdalost } from './poptavky.js';
+import {
+  LZE_ODPOVEDET, UZAVRENE, cekaNaDilnuSql, dotazOsloveniSql, novaOdpovedSql, plnyPristupSql, viditelnaSql, zuzenaSql,
+} from './pletarky-podminky.js';
 
 // ── Číselníky ──────────────────────────────────────────────────
 
@@ -152,7 +157,8 @@ export const popisStavuPletarky = (stav) => (STAVY_PLETAREK.find(([k]) => k === 
 /** Stejná pravidla jako telefon ve formulářích e-shopu: číslice, mezery, + ( ) / - a aspoň 9 číslic. */
 const TELEFON = /^[+0-9 ()/-]+$/;
 const BCRYPT = /^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/;
-const EXTERNI_ID = /^[A-Za-z0-9_-]{8,100}$/;
+/** ID odeslání z prohlížeče (registrace, dotaz k zakázce): druhé odeslání téhož nic nezdvojí. */
+export const EXTERNI_ID = /^[A-Za-z0-9_-]{8,100}$/;
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 
 // ── Čištění vstupu ─────────────────────────────────────────────
@@ -198,7 +204,7 @@ const TEXTOVA_POLE = Object.freeze({
  *    v pořadí číselníku. Prázdné hodnoty se vynechají: formulář posílá
  *    vedle zaškrtávátek skryté prázdné pole téhož jména, aby šel uložit
  *    i prázdný výběr (nezaškrtnuté pole v těle chybí úplně).
- *  - kapacita: kód z KAPACITY; prázdná jen s `prazdnaKapacita` (obsluha).
+ *  - kapacita: kód z KAPACITY, nebo prázdná; tu jde zakázat (`prazdnaKapacita: false`).
  *  - ico: 8 číslic s platným kontrolním součtem, nebo prázdné.
  *  - vydejni_misto_id: jen číslice (ID výdejního místa Zásilkovny), nebo prázdné.
  *  - stav, smazat_po (platné datum), texty s limity LIMITY_PLETARKY.
@@ -288,8 +294,8 @@ export function sloupceZProfiluApi(profil, { castecne = false } = {}) {
   return vstup;
 }
 
-/** Pravidla profilu z API: aspoň jedna dovednost a kapacita z číselníku. */
-export const PRAVIDLA_API = Object.freeze({ povolene: SLOUPCE_PROFILU, minDovednosti: 1, prazdnaKapacita: false });
+/** Pravidla profilu z API: aspoň jedna dovednost, kapacita z číselníku nebo prázdná (web se na ni už neptá). */
+export const PRAVIDLA_API = Object.freeze({ povolene: SLOUPCE_PROFILU, minDovednosti: 1, prazdnaKapacita: true });
 
 /** Vadná pole jako cesty v těle API („profil.oSobe“) pro text chyby. */
 export function polaApi(chyby, predpona = 'profil.') {
@@ -715,9 +721,6 @@ export async function poctyPletarek(sql, filtry = {}, dnes = prazskeDatum(new Da
   return { nove: r.nove, spolupracuje: r.spolupracuje, nespolupracuje: r.nespolupracuje, 'ke-smazani': r.ke_smazani, vse: r.vse };
 }
 
-/** Poptávka „není hotová ani zrušená“ = stav mimo tyhle dva. */
-const UZAVRENE_POPTAVKY = Object.freeze(['hotova', 'zrusena']);
-
 /**
  * Změna stavu v transakci volajícího (řádek profilu už zamčený, `p` =
  * { id, stav }). Přechod na Nespolupracuje uzavře otevřená oslovení pletařky
@@ -854,7 +857,7 @@ export async function potvrdEmail(sql, id, { uzivatelId = null } = {}) {
 export async function maAktivniZakazku(sql, pletarkaId) {
   const [r] = await sql`
     SELECT 1 FROM poptavky_pletarky o JOIN poptavky q ON q.id = o.poptavka_id
-     WHERE o.pletarka_id = ${String(pletarkaId)} AND o.stav = 'vybrana' AND q.stav <> ALL(${UZAVRENE_POPTAVKY})
+     WHERE o.pletarka_id = ${String(pletarkaId)} AND o.stav = 'vybrana' AND q.stav <> ALL(${UZAVRENE})
      LIMIT 1
   `;
   return Boolean(r);
@@ -864,9 +867,13 @@ export async function maAktivniZakazku(sql, pletarkaId) {
  * Počty zakázek pro administraci pletařky v e-shopu (GET …/:userId) i detail
  * v CRM: cekaNaOdpoved = oslovení odeslano u poptávky, která není hotová
  * ani zrušená a nemá vybranou pletařku; rozpracovane = vybraná u poptávky,
- * která není hotová ani zrušená.
+ * která není hotová ani zrušená; kVyrizeni = zakázky, na které má pletařka
+ * odpovědět (a nečeká u nich na odpověď Dílny) nebo u nich má novou odpověď
+ * na dotaz. Počítá jen ty, které v účtu vidí celé: stejné podmínky má seznam
+ * zakázek v API (radkyZakazek a zakazkaProApi v src/pletarky-zakazky.js).
  */
 export async function poctyZakazek(sql, pletarkaId) {
+  const id = String(pletarkaId);
   const [r] = await sql`
     SELECT COUNT(*) FILTER (
              WHERE o.stav = 'odeslano'
@@ -875,9 +882,47 @@ export async function poctyZakazek(sql, pletarkaId) {
            COUNT(*) FILTER (WHERE o.stav = 'vybrana')::int AS rozpracovane
       FROM poptavky_pletarky o
       JOIN poptavky q ON q.id = o.poptavka_id
-     WHERE o.pletarka_id = ${String(pletarkaId)} AND q.stav <> ALL(${UZAVRENE_POPTAVKY})
+     WHERE o.pletarka_id = ${id} AND q.stav <> ALL(${UZAVRENE})
   `;
-  return { cekaNaOdpoved: r.ceka, rozpracovane: r.rozpracovane };
+  const [v] = await sql`
+    SELECT COUNT(*)::int AS k_vyrizeni
+      FROM poptavky_pletarky o
+      JOIN pletarky p ON p.id = o.pletarka_id
+      JOIN poptavky q ON q.id = o.poptavka_id AND q.shop_id = p.shop_id
+     WHERE o.pletarka_id = ${id} AND ${viditelnaSql(sql, plnyPristupSql(sql))} AND NOT ${zuzenaSql(sql)}
+       AND ((o.stav = ANY(${LZE_ODPOVEDET}) AND o.odpoved_at IS NULL AND NOT ${cekaNaDilnuSql(sql)})
+            OR EXISTS (SELECT 1 FROM poptavky_otazky t WHERE ${dotazOsloveniSql(sql)} AND ${novaOdpovedSql(sql)}))
+  `;
+  return { cekaNaOdpoved: r.ceka, rozpracovane: r.rozpracovane, kVyrizeni: v.k_vyrizeni };
+}
+
+/**
+ * Otevřené poptávky (ne hotové ani zrušené), ve kterých pletařka má oslovení,
+ * i s tím, co jí v nich smazáním profilu zmizí: `nabidka` (nabídla cenu
+ * a termín), `dotaz` (její dotaz čeká na odpověď). Tvar řádku bere pushObsluze().
+ */
+const otevrenePoptavky = async (tx, pletarkaId) => [...await tx`
+  SELECT q.id, q.cislo, q.shop_id, q.vyrizuje, o.stav = 'nabidla' AS nabidka, ${cekaNaDilnuSql(tx)} AS dotaz
+    FROM poptavky_pletarky o JOIN poptavky q ON q.id = o.poptavka_id
+   WHERE o.pletarka_id = ${pletarkaId} AND q.stav <> ALL(${UZAVRENE})
+   ORDER BY o.id
+`];
+
+/**
+ * Po commitu smazání profilu: událost historie ke každé otevřené poptávce,
+ * ať obsluha ví, proč na kartě pletařka chybí. Bez jména a bez pletarka_ids:
+ * z těch by karta jméno dohledávala. Selhání jen do logu.
+ */
+async function zapisSmazaniProfilu(sql, pletarkaId, poptavky, { uzivatelId, log }) {
+  const kdo = uzivatelId === null ? 'Pletařka zrušila registraci' : 'Profil pletařky je smazaný';
+  for (const p of poptavky) {
+    try {
+      await zapisUdalost(sql, p.id, 'pletarky', `${kdo}, její oslovení už neplatí`,
+        { akce: 'smazani-profilu', pletarka: pletarkaId, nabidka: p.nabidka, dotaz: p.dotaz }, uzivatelId);
+    } catch (err) {
+      log?.error?.({ poptavka: p.id, pletarka: pletarkaId, chyba: err?.code || err?.name }, 'Událost o smazání profilu pletařky se nezapsala');
+    }
+  }
 }
 
 /**
@@ -885,27 +930,40 @@ export async function poctyZakazek(sql, pletarkaId) {
  * účet zůstává. Soubory ukázek se mažou z disku až po commitu, a jen ty, na
  * které už nic neukazuje (postup jako smazání poptávky, src/routes/poptavky.js).
  *
- *  - Stav Spolupracuje (nebo `uplne`): řádek zmizí celý, přílohy kaskádou.
+ *  - Stav Spolupracuje (nebo `uplne`): řádek zmizí celý, přílohy, oslovení
+ *    a dotazy k zakázkám kaskádou.
  *  - Stav Nespolupracuje: zůstane záznam jen se stavem, lhůtou
  *    a profil_smazan_at, bez osobních údajů profilu. Nová registrace účtu
  *    pak skončí 409 uz-pletarka. `uplne` (obsluha po lhůtě) smaže i záznam.
+ *    Z oslovení zůstane stav, cena a termín; zpráva k odpovědi a dotazy, tedy
+ *    co pletařka napsala, se smažou ve stejné transakci.
+ *  - Společná upřesnění poptávky (odpovědi obsluhy pro všechny) zůstávají.
  *  - S rozpracovanou zakázkou { chyba: 'aktivni-zakazka' } a nic se nesmaže.
  *    Po zámku profilu zamkne i řádky oslovení pletařky a kontroluje až pak:
  *    souběžný výběr (zámek poptávky a řádek oslovení) buď doběhne dřív
  *    a smazání vybranou uvidí, nebo počká a smazaný řádek už nevybere.
+ *    Totéž dotaz a odpověď na něj (src/pletarky-otazky.js).
  *
- * Vrací { ok: true, zachovanZaznam, priloh }, { chyba }, nebo null (nenalezena).
+ * Do historie otevřených poptávek, kde měla oslovení, se po commitu zapíše
+ * událost (`log` dostane jen selhání). Vrací { ok: true, zachovanZaznam,
+ * priloh, poptavky: [{ id, cislo, shop_id, vyrizuje, nabidka, dotaz }] }
+ * (ty otevřené poptávky, pro pushZrusenaRegistrace()), { chyba }, nebo null
+ * (nenalezena).
  */
-export async function smazatPletarku(sql, id, { uplne = false, uzivatelId = null } = {}) {
+export async function smazatPletarku(sql, id, { uplne = false, uzivatelId = null, log = null } = {}) {
   const vysledek = await sql.begin(async (tx) => {
-    const [p] = await tx`SELECT id, stav FROM pletarky WHERE id = ${String(id)} FOR UPDATE`;
+    const [p] = await tx`SELECT id, stav, profil_smazan_at FROM pletarky WHERE id = ${String(id)} FOR UPDATE`;
     if (!p) return null;
     await tx`SELECT id FROM poptavky_pletarky WHERE pletarka_id = ${p.id} ORDER BY id FOR UPDATE`;
     if (await maAktivniZakazku(tx, p.id)) return { chyba: 'aktivni-zakazka' };
     const soubory = (await tx`SELECT path FROM attachments WHERE pletarka_id = ${p.id}`).map((x) => x.path);
+    // Záznam po odvolání už v historii poptávek je, jeho pozdější smazání tam nic nového neřekne.
+    const poptavky = p.profil_smazan_at ? [] : await otevrenePoptavky(tx, p.id);
     const zachovat = p.stav === 'nespolupracuje' && !uplne;
     if (zachovat) {
       await tx`DELETE FROM attachments WHERE pletarka_id = ${p.id}`;
+      await tx`DELETE FROM poptavky_otazky WHERE osloveni_id IN (SELECT id FROM poptavky_pletarky WHERE pletarka_id = ${p.id})`;
+      await tx`UPDATE poptavky_pletarky SET zprava = '' WHERE pletarka_id = ${p.id} AND zprava <> ''`;
       await tx`
         UPDATE pletarky SET
           dovednosti = '{}', kapacita = '', region = '', zkusenost = '', o_sobe = '', ico = '',
@@ -917,16 +975,20 @@ export async function smazatPletarku(sql, id, { uplne = false, uzivatelId = null
          WHERE id = ${p.id}
       `;
     } else {
-      // Přílohy jdou s profilem (ON DELETE CASCADE).
+      // Přílohy, oslovení i dotazy jdou s profilem (ON DELETE CASCADE).
       await tx`DELETE FROM pletarky WHERE id = ${p.id}`;
     }
     // Soubor, na který ještě něco ukazuje, zůstane.
     const drzene = new Set((await tx`SELECT path FROM attachment_files WHERE path = ANY(${soubory})`).map((x) => x.path));
-    return { zachovanZaznam: zachovat, soubory: soubory.filter((c) => !drzene.has(c)), priloh: soubory.length };
+    return {
+      pletarkaId: p.id, zachovanZaznam: zachovat, soubory: soubory.filter((c) => !drzene.has(c)), priloh: soubory.length, poptavky,
+    };
   });
   if (!vysledek || vysledek.chyba) return vysledek;
+  const { pletarkaId, zachovanZaznam, priloh, poptavky } = vysledek;
   for (const cesta of vysledek.soubory) await deleteAttachment(cesta);
-  return { ok: true, zachovanZaznam: vysledek.zachovanZaznam, priloh: vysledek.priloh };
+  await zapisSmazaniProfilu(sql, pletarkaId, poptavky, { uzivatelId, log });
+  return { ok: true, zachovanZaznam, priloh, poptavky };
 }
 
 // ── Ukázky práce ───────────────────────────────────────────────
@@ -1028,7 +1090,7 @@ export async function pletarkaProEshop(sql, shopId, userId) {
  * GET /api/eshop/pletarky/:userId: výslovný seznam polí. Nikdy
  * poznamka_obsluhy, airtable_ids, externi_id, created_by, modified_by ani souhlas.
  */
-export function pletarkaProApi(p, pocty = { cekaNaOdpoved: 0, rozpracovane: 0 }) {
+export function pletarkaProApi(p, pocty = { cekaNaOdpoved: 0, rozpracovane: 0, kVyrizeni: 0 }) {
   return {
     id: p.id,
     stav: p.stav,
@@ -1046,7 +1108,7 @@ export function pletarkaProApi(p, pocty = { cekaNaOdpoved: 0, rozpracovane: 0 })
       vydejniMistoId: p.vydejni_misto_id,
       vydejniMisto: p.vydejni_misto,
     },
-    pocty: { cekaNaOdpoved: pocty.cekaNaOdpoved, rozpracovane: pocty.rozpracovane },
+    pocty: { cekaNaOdpoved: pocty.cekaNaOdpoved, rozpracovane: pocty.rozpracovane, kVyrizeni: pocty.kVyrizeni },
   };
 }
 

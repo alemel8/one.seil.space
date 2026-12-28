@@ -447,7 +447,7 @@ se nemění, weby čtou objednávku jako `o.*`. Bez vlastního id, záznam s adr
 
 ## Přijaté poptávky
 
-Účetnictví → Poptávky → Přijaté poptávky (migrace 058, 061 a 066,
+Účetnictví → Poptávky → Přijaté poptávky (migrace 058, 061, 066 a 106,
 `src/poptavky.js`, popis v [moduly.md](moduly.md), sekce Přijaté poptávky). Do `shops`
 ani `shop_orders` se nesahá: nastavení po e-shopech je ve vlastní tabulce 1:1.
 
@@ -488,10 +488,12 @@ První nabídka k poptávce z nich převezme řádky.
 Historie na detailu: `druh` (`prijata`, `stav`, `nabidka`, `objednavka`,
 `kontakt`, `upozorneni`, `vyrizuje`, `pletarky`; `vyrizuje` z migrace 061 pro
 změnu, kdo poptávku vyřizuje, `detail` = `{z, na}` s id uživatelů; `pletarky`
-z migrace 066 pro rozeslání, odpovědi, výběr, zrušení a e-maily pletařkám,
-`detail` nese jen `pletarka_ids`, počty a kódy, jména doplní detail při
-vykreslení), `text`, `detail` JSONB, `created_by`, `created_at`. CHECK druhů
-se mění výměnou pod stejným jménem `poptavky_udalosti_druh_check`.
+z migrace 066 pro rozeslání, odpovědi, výběr, zrušení, dotazy, e-maily
+pletařkám a smazaný profil, `detail` nese jen `pletarka_ids`, počty, kódy
+a veřejné id dotazu, nikdy text dotazu ani odpovědi; jména doplní detail při
+vykreslení, u smazaného profilu není žádné), `text`, `detail` JSONB,
+`created_by`, `created_at`. CHECK druhů se mění výměnou pod stejným jménem
+`poptavky_udalosti_druh_check`.
 
 ### `shop_poptavky`
 Nastavení poptávek e-shopu, 1:1 se `shops` (CASCADE). Řádek nemusí existovat,
@@ -509,7 +511,11 @@ rozešle pletařkám od 8 do 20 h; ukládá se jen s `vyrobni_kroky`),
 `zakazky_z_nabidky` (BOOL, FALSE, migrace 069: web e-shopu umí balík jinému
 příjemci a odpis skladu po zaplacení, takže schválení nabídky nabídne balík
 pletařce a One SEIL po zaplacení žádá odpis; zapíná se až po nasazení takového
-webu, ukládá se jen s `vyrobni_kroky`).
+webu, ukládá se jen s `vyrobni_kroky`),
+`pletarky_odkaz` (TEXT, `''`, migrace 106: adresa zakázek pletařky na webu
+e-shopu; vyplněná přidá do e-mailů pletařkám tlačítko do účtu a vybrané napíše
+„Vybrali jsme vás“, s prázdnou jsou e-maily bez tlačítka; společná upřesnění
+má e-mail se zadáním i vybrané vždy; platí jen s `vyrobni_kroky`).
 
 ### `poptavky_rozeslani`
 Příznaky rozeslání pletařkám, 1:1 k poptávce (migrace 066,
@@ -541,14 +547,41 @@ odpovědi, zrušení i Poslat znovu se řadí zámkem řádku poptávky.
 | `stav` | TEXT | `odeslano` → `nabidla` / `odmitla` (odpověď) → `vybrana` / `nevybrana` (výběr); `chyba` = e-mail neodešel, `zrusena` = poptávka zrušena nebo hotová bez vybrané pletařky, nebo pletařka už nespolupracuje; tlačítko Rozeslat pletařkám může zrušené oslovení po návratu poptávky do práce vrátit na `odeslano` (stejné id, odpověď a rozhodnutí vynulované) |
 | `cena_prace` | INT | Cena za práci v celých Kč (bez příze), > 0 |
 | `termin` | DATE | Termín pletařky |
-| `zprava` | TEXT | Zpráva k odpovědi |
+| `zprava` | TEXT | Zpráva k odpovědi; smazání profilu pletařky ji vyprázdní, i když řádek zůstane |
 | `predloha_odeslana` | BOOL | Pletařka dostala předlohu celou (přeuložené obrázky) |
 | `odeslano_at`, `odpoved_at`, `rozhodnuto_at` | TIMESTAMPTZ | E-mail se zadáním, poslední odpověď, výběr nebo zrušení (nové oslovení po zrušení je vynuluje a `odeslano_at` nastaví znovu) |
 | `zapsal` | INT → users (SET NULL) | Kdo z obsluhy zapsal odpověď za pletařku; NULL = odpověděla sama přes API, nebo zatím neodpověděla |
 | `chyba` | TEXT | Proč e-mail neodešel, bez osobních údajů |
+| `otazky_videno_at` | TIMESTAMPTZ | Čas nejnovější odpovědi na dotaz, kterou si pletařka v účtu e-shopu zobrazila (migrace 106); jen dopředu a nejvýš na teď. Slouží štítku nové odpovědi na webu, v One SEIL se neukazuje |
 | `created_at` | TIMESTAMPTZ | |
 
 Indexy: partial UNIQUE `(poptavka_id) WHERE stav = 'vybrana'`, `(pletarka_id, stav)`.
+
+### `poptavky_otazky`
+Dotazy pletařek k zakázkám a společná upřesnění (migrace 106,
+`src/pletarky-otazky.js`). **Dotaz** patří k oslovení (`osloveni_id`) a zmizí
+s ním, tedy i se zrušenou registrací. **Společné upřesnění** je řádek bez
+oslovení: dotaz ve znění pro ostatní s odpovědí, kterou obsluha dala všem. Vidí
+ho všechny oslovené, pletařky oslovené později ho dostanou se zadáním
+a smazání profilu té, která se ptala, přežije. Komu jde dotaz zapsat
+a odpovědět, rozhoduje podmínka „ve hře“ v `src/pletarky-podminky.js`.
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `id` | BIGINT PK | `GENERATED ALWAYS AS IDENTITY` |
+| `public_id` | TEXT UNIQUE | V API e-shopu `otazky[].id`, na kartě Pletařky ve formulářích |
+| `poptavka_id` | TEXT → poptavky (CASCADE) | |
+| `osloveni_id` | BIGINT → poptavky_pletarky (CASCADE) | Čí je dotaz; NULL = společné upřesnění (CHECK: jen s odpovědí) |
+| `externi_id` | TEXT | ID odeslání z prohlížeče, UNIQUE s `osloveni_id`; patří k přesnému textu, druhé odeslání téhož dotaz nezdvojí |
+| `text` | TEXT | Původní znění, neprázdné. Čistí se až pro příjemce; u společného upřesnění znění pro ostatní |
+| `z_uctu` | BOOL | TRUE = napsala pletařka v účtu e-shopu a dostane text v původním znění; FALSE = zapsala obsluha, v účtu i v e-mailu je bez údajů zákazníka |
+| `zapsal` | INT → users (SET NULL) | Kdo z obsluhy dotaz zapsal |
+| `polozena_at` | TIMESTAMPTZ | Kdy dotaz přišel; u společného upřesnění čas odpovědi |
+| `zakaznikovi_text`, `zakaznikovi_at`, `zakaznikovi_poslal` | TEXT, TIMESTAMPTZ, INT → users (SET NULL) | Co obchod k dotazu napsal zákazníkovi, kdy a kdo; nejvýš jednou (CHECK: text a čas jen spolu) |
+| `odpoved`, `odpoved_at`, `odpovedel` | TEXT, TIMESTAMPTZ, INT → users (SET NULL) | Odpověď obsluhy; čas na celé milisekundy, podle něj se pozná nová odpověď (CHECK: text a čas jen spolu) |
+| `spolecna_id` | BIGINT → poptavky_otazky (SET NULL) | Společné upřesnění, které z odpovědi na dotaz vzniklo; NULL = odpověď dostala jen ta, která se ptala |
+
+Indexy: UNIQUE `(osloveni_id, externi_id)`, `(poptavka_id, id)`, `(spolecna_id)`.
 
 Push: `user_notification_prefs.notify_nova_poptavka` (výchozí TRUE). Přístup:
 klíč `ucetnictvi.poptavky` v `user_access`, seed z `ucetnictvi.objednavky`;
@@ -1160,9 +1193,10 @@ jméno souboru má náhodnou část (`pletarka-<16 hex>`). Indexy: partial UNIQU
 
 Přístup: klíč `crm.pletarky` v `user_access`, seed z `crm.kontakty`
 (`ON CONFLICT DO NOTHING`). Oslovení pletařky poptávkami je
-v `poptavky_pletarky` (migrace 066, u Poptávek). Smazaný řádek profilu je
-vezme kaskádou, záznam vyřazené pletařky je nechá; s rozpracovanou zakázkou
-smazání ani odvolání neprojde (`aktivni-zakazka`).
+v `poptavky_pletarky` (migrace 066, u Poptávek), její dotazy k zakázkám
+v `poptavky_otazky` (migrace 106). Smazaný řádek profilu je vezme kaskádou,
+záznam vyřazené pletařky nechá oslovení bez textu zpráv a dotazy smaže;
+s rozpracovanou zakázkou smazání ani odvolání neprojde (`aktivni-zakazka`).
 
 ### `pletarky_airtable`
 ID záznamů z Airtable, které převzal import pletařek 7. 12. 2026 (migrace 065),

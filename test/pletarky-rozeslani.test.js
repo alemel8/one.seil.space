@@ -98,7 +98,8 @@ function bezUdajuZakaznika(text, popis) {
     assert.ok(!slozeny.includes(zakazane), `${popis}: obsahuje „${zakazane}“`);
   }
   assert.ok(!/kč|czk/i.test(puvodni), `${popis}: obsahuje Kč`);
-  for (const cena of ['1 134', '2 000', '189']) assert.ok(!puvodni.includes(cena), `${popis}: obsahuje cenu ${cena}`);
+  // Jen samostatné číslo: 189 může být i v čísle poptávky nebo v náhodné příponě testovací adresy.
+  for (const cena of ['1 134', '2 000', '189']) assert.ok(!new RegExp(`(?<![\\da-f])${cena}(?![\\da-f])`, 'i').test(puvodni), `${popis}: obsahuje cenu ${cena}`);
 }
 
 // ── Bez databáze ───────────────────────────────────────────────
@@ -367,17 +368,24 @@ describe('odpověď pletařky, e-maily po rozhodnutí a položka pro API', () =>
       zprava: 'Jana Nováková volala, 777 123 456, 1 500 Kč.', odeslano_at: new Date('2026-12-07T09:00:00Z'),
       odpoved_at: new Date('2026-12-07T10:00:00Z'), cislo: 'POP26-0042', stav_poptavky: 'nova', ...ZAKAZNIK,
       zprava_zakaznika: ZPRAVA, udaje: UDAJE, predloha_pletarkam: false, jina_vybrana: false,
+      zapsal: 7, nove_odpovedi: 0, ceka_na_dilnu: false,
     };
     const plna = zakazkaProApi(zaklad);
     assert.deepEqual(Object.keys(plna).sort(),
-      ['cislo', 'coUplest', 'id', 'lzeOdpovedet', 'odeslano', 'odpoved', 'rozhodnuto', 'stavRozeslani', 'stavZakazky', 'termin']);
+      ['cekaNaDilnu', 'cislo', 'coUplest', 'id', 'lzeOdpovedet', 'noveOdpovedi', 'odeslano', 'odpoved', 'rozhodnuto',
+        'stavRozeslani', 'stavZakazky', 'termin']);
     assert.deepEqual({ ...plna, odpoved: { ...plna.odpoved, zprava: '' } }, {
       id: 17, cislo: 'POP26-0042', coUplest: 'Svetr', stavRozeslani: 'nabidla', termin: 'do 20. 12. 2026',
       stavZakazky: null, rozhodnuto: false, lzeOdpovedet: true, odeslano: '2026-12-07T09:00:00.000Z',
-      odpoved: { zajem: true, cena: 1500, termin: '2026-12-20', zprava: '', kdy: '2026-12-07T10:00:00.000Z' },
+      noveOdpovedi: 0, cekaNaDilnu: false,
+      odpoved: { zajem: true, cena: 1500, termin: '2026-12-20', zprava: '', kdy: '2026-12-07T10:00:00.000Z', zapsalaDilna: true },
     });
     assert.ok(plna.odpoved.zprava.includes('volala'), plna.odpoved.zprava);
     bezUdajuZakaznika(JSON.stringify(plna), 'položka');
+    // Zprávu, kterou napsala sama, dostane v původním znění: web ji předvyplní do formuláře.
+    const vlastni = zakazkaProApi({ ...zaklad, zapsal: null, zprava: 'Za 1 500 Kč to zvládnu.', nove_odpovedi: 2, ceka_na_dilnu: true });
+    assert.deepEqual([vlastni.odpoved.zprava, vlastni.odpoved.zapsalaDilna, vlastni.noveOdpovedi, vlastni.cekaNaDilnu],
+      ['Za 1 500 Kč to zvládnu.', false, 2, true]);
 
     const zuzena = { id: 17, cislo: 'POP26-0042', coUplest: 'Svetr', stavRozeslani: 'nabidla', rozhodnuto: true };
     assert.deepEqual(zakazkaProApi({ ...zaklad, jina_vybrana: true }), zuzena, 'vybraná je jiná');
@@ -390,7 +398,8 @@ describe('odpověď pletařky, e-maily po rozhodnutí a položka pro API', () =>
     const ceka = zakazkaProApi({ ...zaklad, stav: 'odeslano', cena_prace: null, termin: null, zprava: '', odpoved_at: null });
     assert.deepEqual([ceka.odpoved, ceka.lzeOdpovedet, ceka.rozhodnuto], [null, true, false]);
     const odmitla = zakazkaProApi({ ...zaklad, stav: 'odmitla', cena_prace: null, termin: null, zprava: '' });
-    assert.deepEqual(odmitla.odpoved, { zajem: false, cena: null, termin: null, zprava: '', kdy: '2026-12-07T10:00:00.000Z' });
+    assert.deepEqual(odmitla.odpoved,
+      { zajem: false, cena: null, termin: null, zprava: '', kdy: '2026-12-07T10:00:00.000Z', zapsalaDilna: true });
     assert.equal(odmitla.lzeOdpovedet, true, 'odmítnutá může názor změnit, dokud nikdo není vybraný');
   });
 });
@@ -1605,7 +1614,10 @@ describe('zakázky pletařek nad databází', { skip: PRESKOCIT }, () => {
       assert.ok(await ceka(mazaniS.pid), 'výběr čeká na řádek oslovení, který drží smazání');
       await drzitel.pustit();
       const [s, v] = await Promise.all([smazani, vyber]);
-      assert.deepEqual(s, { ok: true, zachovanZaznam: false, priloh: 0 });
+      assert.deepEqual(s, {
+        ok: true, zachovanZaznam: false, priloh: 0,
+        poptavky: [{ id: p.id, cislo: p.cislo, shop_id: shop.soubeh.id, vyrizuje: null, nabidka: true, dotaz: false }],
+      });
       assert.deepEqual(v, { chyba: 'nenalezeno' });
       assert.equal(posta.odeslane.length, 0, '„Zakázka je vaše“ neodešla');
       assert.equal(await radek(o), undefined);
@@ -1691,7 +1703,7 @@ describe('zakázky pletařek nad databází', { skip: PRESKOCIT }, () => {
       pp.push({ p, o: await osloveni(p, 'd', stav), stav });
     }
     const [odeslano, , chyba, vybrana, odmitla] = pp;
-    assert.deepEqual(await poctyZakazek(sql, d.id), { cekaNaOdpoved: 1, rozpracovane: 1 });
+    assert.deepEqual(await poctyZakazek(sql, d.id), { cekaNaOdpoved: 1, rozpracovane: 1, kVyrizeni: 1 });
 
     assert.deepEqual(await nastavStav(sql, d.id, 'nespolupracuje', { uzivatelId: autor }), { zmeneno: true, zruseno: 3 });
     const stavy = [];
@@ -1703,7 +1715,7 @@ describe('zakázky pletařek nad databází', { skip: PRESKOCIT }, () => {
       assert.deepEqual((await udalosti(x.p.id)).map((e) => [e.text, e.detail, e.created_by]), ceka, x.stav);
     }
     assert.equal(await maAktivniZakazku(sql, d.id), true);
-    assert.deepEqual(await poctyZakazek(sql, d.id), { cekaNaOdpoved: 0, rozpracovane: 1 });
+    assert.deepEqual(await poctyZakazek(sql, d.id), { cekaNaOdpoved: 0, rozpracovane: 1, kVyrizeni: 0 });
     assert.deepEqual(await smazatPletarku(sql, d.id), { chyba: 'aktivni-zakazka' });
     assert.deepEqual(await nastavStav(sql, d.id, 'nespolupracuje'), { zmeneno: false });
     assert.deepEqual(await poslatZnovu(sql, chyba.o, { now: NOW, posli: postak().posli, push: pushe().push }),
@@ -1722,7 +1734,7 @@ describe('zakázky pletařek nad databází', { skip: PRESKOCIT }, () => {
     // Poptávka hotová: zakázka skončila, nic nebrání.
     await sql`UPDATE poptavky SET stav = 'hotova' WHERE id = ${vybrana.p.id}`;
     assert.equal(await maAktivniZakazku(sql, d.id), false);
-    assert.deepEqual(await poctyZakazek(sql, d.id), { cekaNaOdpoved: 0, rozpracovane: 0 });
+    assert.deepEqual(await poctyZakazek(sql, d.id), { cekaNaOdpoved: 0, rozpracovane: 0, kVyrizeni: 0 });
     assert.equal(await zakazkyProApi(sql, profil, shop.nesp.id), null);
 
     // Totéž přes uložení formuláře detailu (ulozPletarku).
@@ -1781,7 +1793,8 @@ describe('zakázky pletařek nad databází', { skip: PRESKOCIT }, () => {
         // Odpověď už přepsala řádek oslovení a stojí na zápisu události.
         drzitel = await drzet((tx) => tx`LOCK TABLE poptavky_udalosti IN SHARE MODE`);
         behy.push(odpovedet(cesta, odpS.s, p, o, profil));
-        assert.ok(await ceka(drzitel.pid), `${cesta}: odpověď čeká uprostřed transakce`);
+        // Zámek celé tabulky zdrží i souběžné soubory testů, proto právě spojení odpovědi.
+        assert.ok(await cekajiVsechna([odpS.pid]), `${cesta}: odpověď čeká uprostřed transakce`);
         behy.push(nastavStav(stavS.s, k.id, 'nespolupracuje', { uzivatelId: autor }));
         assert.ok(await ceka(odpS.pid), `${cesta}: Nespolupracuje čeká na řádek oslovení, který drží odpověď`);
         await drzitel.pustit();
@@ -1947,7 +1960,7 @@ describe('zakázky pletařek nad databází', { skip: PRESKOCIT }, () => {
   test('počty zakázek: čeká jen bez vybrané, rozpracovaná jen u poptávky, která není hotová ani zrušená', async () => {
     const x = await pletarka(shop.soubeh, 'pocty');
     const y = await pletarka(shop.soubeh, 'pocty2');
-    assert.deepEqual(await poctyZakazek(sql, x.id), { cekaNaOdpoved: 0, rozpracovane: 0 });
+    assert.deepEqual(await poctyZakazek(sql, x.id), { cekaNaOdpoved: 0, rozpracovane: 0, kVyrizeni: 0 });
     const nova = async (radky, stav = null) => {
       const p = await poptavka(shop.soubeh);
       for (const [k, s] of radky) await osloveni(p, k, s);
@@ -1960,8 +1973,8 @@ describe('zakázky pletařek nad databází', { skip: PRESKOCIT }, () => {
     await nova([['pocty', 'vybrana']]);
     await nova([['pocty', 'odeslano']], 'hotova');
     await nova([['pocty', 'vybrana']], 'zrusena');
-    assert.deepEqual(await poctyZakazek(sql, x.id), { cekaNaOdpoved: 1, rozpracovane: 1 });
-    assert.deepEqual(await poctyZakazek(sql, y.id), { cekaNaOdpoved: 0, rozpracovane: 1 });
+    assert.deepEqual(await poctyZakazek(sql, x.id), { cekaNaOdpoved: 1, rozpracovane: 1, kVyrizeni: 1 });
+    assert.deepEqual(await poctyZakazek(sql, y.id), { cekaNaOdpoved: 0, rozpracovane: 1, kVyrizeni: 0 });
   });
 
   test('data pro administraci: seznam, detail, předloha a odpověď jen v rozsahu pletařky a e-shopu', async () => {

@@ -69,6 +69,7 @@
 .pop-historie-upozorneni .pop-historie-text { color: var(--ton-varovani-text); }
 @media (max-width: 600px) { .pop-historie li { grid-template-columns: 22px minmax(0, 1fr); } .pop-historie-cas { grid-column: 2; } .pop-historie-text { grid-column: 2; } }
 /* Karta Pletařky v detailu poptávky (views/pages/accounting/poptavka.ejs). */
+#pletarky { scroll-margin-top: calc(var(--topbar-height) + 12px); }
 .pop-historie-jmena { color: var(--text-muted); }
 .pop-pletarky-stav { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13.5px; }
 .pop-pletarky-chyba { color: var(--ton-varovani-text); }
@@ -93,4 +94,24 @@
 .pop-odpoved-zajem label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
 .pop-rozeslat { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 13px; }
 .pop-rozeslat form { margin: 0; }
+/* Dotazy pletařek: čekající nahoře v kartě (zvýrazněné), upřesnění pro všechny, vyřízené u oslovení. */
+.pop-dotazy, .pop-upresneni { display: flex; flex-direction: column; gap: 10px; font-size: 13.5px; }
+.pop-dotazy { padding: 14px 16px; border: 1px solid var(--border); border-left: 4px solid var(--ton-varovani-text); border-radius: 8px; }
+.pop-dotazy-nadpis { font-size: 14px; font-weight: 600; margin: 0; }
+.pop-dotazy-seznam { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.pop-dotaz { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.pop-dotazy .pop-dotaz + .pop-dotaz { padding-top: 14px; border-top: 1px solid var(--border); }
+.pop-dotaz-odpoved { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; padding-left: 10px; border-left: 3px solid var(--ton-ok-text); }
+.pop-dotaz-zakaznik { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; border-radius: 6px; background: var(--ton-info-bg); color: var(--ton-info-text); }
+.pop-dotaz-bez-emailu { align-self: center; }
+.pop-dotazy-hotove { padding-left: 14px; margin-top: 4px; }
+.pop-odpoved-form [aria-invalid="true"] { border-color: var(--danger); }
+/* Předvyplněný text je vidět celý: obsluha ho má zkontrolovat, než odejde. */
+.pop-dotazy textarea { field-sizing: content; min-height: 88px; max-height: 60vh; }
+/* Znění pro ostatní jen s volbou „Všem“. Prohlížeč bez :has() ho ukáže vždy. */
+.pop-odpoved-form:has(input[name="komu"][value="vsem"]:not(:checked)) .pop-vsem { display: none; }
+.pop-neproslo { display: flex; flex-direction: column; gap: 6px; }
+.pop-neproslo:focus { outline: none; }
+.pop-neproslo .pop-osloveni-zprava, .pop-dotaz-zakaznik .pop-osloveni-zprava { border-left-color: currentColor; }
+.pop-nalezy { margin: 0; padding-left: 18px; list-style: disc; overflow-wrap: anywhere; }
 </style>

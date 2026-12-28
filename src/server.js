@@ -544,8 +544,12 @@ try {
 
 // ── Graceful shutdown ─────────────────────────────────────────
 
+const { dokoncitUpresneni } = await import('./pletarky-otazky.js');
+
 const shutdown = async (signal) => {
   fastify.log.info(`Přijat ${signal}, vypínám…`);
+  // Upřesnění zakázky, která pletařkám ještě neodešla, se zapíšou do historie poptávky, dokud běží databáze.
+  await dokoncitUpresneni();
   await closeAll();
   await fastify.close();
   process.exit(0);

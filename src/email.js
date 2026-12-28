@@ -1217,6 +1217,68 @@ export async function sendNabidkaEmail({ nabidka, polozky, odesilatel }) {
   return { id: id || '', subject };
 }
 
+// ── Dotaz zákazníkovi k poptávce (src/pletarky-otazky.js) ────
+
+const TEXTY_DOTAZU = {
+  cs: {
+    nadpis: 'Dotaz k vaší poptávce', pozdrav: 'Dobrý den,', uvod: 'k vaší poptávce potřebujeme upřesnit:',
+    zaver: 'Odpovězte prosím na tento e-mail. Vaše upřesnění předáme těm, kterým zakázku nabízíme, bez vašeho jména a kontaktu.',
+  },
+  en: {
+    nadpis: 'A question about your request', pozdrav: 'Hello,', uvod: 'we need to clarify one thing about your request:',
+    zaver: 'Please reply to this e-mail. We will pass your answer on to the people we offer the job to, without your name or contact details.',
+  },
+};
+
+/**
+ * Předmět a tělo dotazu, kterým si obchod nechá od zákazníka upřesnit
+ * poptávku. Čistá funkce, odesílá sendDotazZakaznikovi(). Že se ptá
+ * pletařka, se zákazník nedozví, jen že upřesnění půjde bez jeho jména
+ * a kontaktu dál. Jazyk podle poptávky jako u nabídky (jazykNabidky).
+ *
+ * poptavka: { cislo, jazyk }; text = znění od obsluhy.
+ */
+export function emailDotazuZakaznikovi({ brand, issuer = {}, poptavka, text }) {
+  const jazyk = jazykNabidky(poptavka?.jazyk);
+  const t = TEXTY_DOTAZU[jazyk];
+  const subject = `${t.nadpis} ${poptavka?.cislo ?? ''}`.trim();
+  const html = emailShell({
+    brand, issuer, title: subject,
+    bannerHtml: banner({ tone: 'blue', icon: '💬', title: t.nadpis, subtitle: poptavka?.cislo ?? '' }),
+    body: `
+        <p style="font-size:15px;color:#334155;margin:0 0 12px">${esc(t.pozdrav)}</p>
+        <p style="font-size:14px;color:#334155;line-height:1.6;margin:0 0 16px">${esc(t.uvod)}</p>
+        <div style="background:#f4f4f5;border-radius:10px;padding:16px 20px;margin-bottom:20px;font-size:14px;color:#18181b;line-height:1.6">${escRadky(String(text ?? '').trim())}</div>
+        <p style="font-size:14px;color:#334155;line-height:1.6;margin:0">${esc(t.zaver)}</p>`,
+  });
+  return { subject, html: jazyk === 'cs' ? html : html.replace('<html lang="cs">', `<html lang="${jazyk}">`), jazyk };
+}
+
+/**
+ * Parametry pro deliver() u dotazu zákazníkovi. Čistá funkce kvůli testům.
+ *
+ * Zákaznická pošta za značku e-shopu, nikdy za SEIL (bez identity e-shopu
+ * chyba, náhradní odesílatel jako u nabídky tu není). Odpověď i skrytá kopie
+ * jdou do schránky obchodu, ať v ní obsluha vedle odpovědi zákazníka vidí
+ * i to, na co se ho ptala. Vždy jediná adresa.
+ */
+export function zpravaDotazuZakaznikovi({ brand, issuer, poptavka, text }) {
+  if (!brand?.email_from_address) throw new Error('Dotaz zákazníkovi: chybí značka e-shopu');
+  const replyTo = brandReplyTo(brand);
+  if (!replyTo) throw new Error('Dotaz zákazníkovi: e-shop nemá adresu pro odpovědi');
+  const prijemci = rozdelAdresy(poptavka?.email);
+  if (prijemci.length !== 1) throw new Error('Dotaz zákazníkovi jde vždy na jedinou adresu');
+  const { subject, html } = emailDotazuZakaznikovi({ brand, issuer, poptavka, text });
+  return { audience: 'customer', from: brandSender(brand), replyTo, to: prijemci[0], bcc: replyTo, subject, html };
+}
+
+/** Pošle dotaz zákazníkovi (zpravaDotazuZakaznikovi). Vrací { id, subject }. */
+export async function sendDotazZakaznikovi(zprava) {
+  const parametry = zpravaDotazuZakaznikovi(zprava);
+  const id = await deliver(parametry);
+  return { id: id || '', subject: parametry.subject };
+}
+
 // ── Pletařky (src/pletarky-rozeslani.js) ─────────────────────
 
 /**

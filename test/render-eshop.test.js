@@ -32,7 +32,8 @@ const shop = {
 const firmyDodavatele = [{ id: 'f-top', name: 'TOP Distribution s.r.o.', ico: '01546449' }, { id: 'f-vlna', name: 'VLNA - HEP <s.r.o.>', ico: '18383254' }];
 
 const nastaveniPoptavek = { vyrobni_kroky: true, pletarky_automaticky: false, uchovani_mesicu: 3, formular_aktivni: true, formular_klic: 'Klic_formulare-0123456789',
-  povolene_domeny: ['https://isvana.example.invalid', 'http://isvana.example.invalid'], email_upozorneni: 'info@example.invalid' };
+  povolene_domeny: ['https://isvana.example.invalid', 'http://isvana.example.invalid'], email_upozorneni: 'info@example.invalid',
+  pletarky_odkaz: 'https://web.example.invalid/muj-ucet/zakazky' };
 
 function vykresli(tab, prepis = {}) {
   return vykresliStranku('settings/shop-detail', {
@@ -57,7 +58,7 @@ const SLOUPCE = {
               'tagline', 'claim', 'logo_mark_url', 'logo_wordmark_url', 'color_primary', 'color_primary_dark', 'color_primary_light', 'color_on_primary_soft',
               'potvrzeni_platby', 'ma_potvrzeni_platby'],
   expedice:  ['warehouse_email', 'warehouse_email_bcc', 'warehouse_dispatch_since', 'warehouse_dispatch_days', 'warehouse_dispatch_time', 'expedice_objednavka', 'balik_po_zaplaceni'],
-  poptavky:  ['vyrizuje', 'vyrobni_kroky', 'pletarky_automaticky', 'uchovani_mesicu', 'formular_aktivni', 'povolene_domeny', 'email_upozorneni'],
+  poptavky:  ['vyrizuje', 'vyrobni_kroky', 'pletarky_automaticky', 'pletarky_odkaz', 'uchovani_mesicu', 'formular_aktivni', 'povolene_domeny', 'email_upozorneni'],
   marketing: ['marketing_margin_pct', 'marketing_pno_alert_pct', 'marketing_target_pno_pct', 'marketing_monthly_budget'],
   rady:      ['name_3', 'format_3', 'dalsi_3'],
 };

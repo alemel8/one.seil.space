@@ -468,9 +468,10 @@ přihlásit adresu může obsluha v Marketing → Emailing → Odhlášené adre
 
 Registrace pletařky z formuláře e-shopu (Dílna: `/pro-pletarky`), seznam pro
 slevu pro pletařky, potvrzení e-mailu, profil pro administraci, odvolání
-souhlasu a zakázky k upletení (rozeslané poptávky a odpovědi na ně). One SEIL
-je pro pletařky zdroj pravdy (CRM → Pletařky, `src/pletarky.js`, zakázky
-`src/pletarky-zakazky.js`); hesla, tokeny a potvrzení adres drží e-shop.
+souhlasu a zakázky k upletení (rozeslané poptávky, odpovědi na ně a dotazy
+k nim). One SEIL je pro pletařky zdroj pravdy (CRM → Pletařky,
+`src/pletarky.js`, zakázky `src/pletarky-zakazky.js`, dotazy
+`src/pletarky-otazky.js`); hesla, tokeny a potvrzení adres drží e-shop.
 
 Společná pravidla:
 
@@ -487,9 +488,9 @@ Společná pravidla:
   odvolání), jinak `404 pletarka-nenalezena` (i pro id s bílými nebo
   řídicími znaky). E-shop ho bere jen z ověřené relace, nikdy z adresy nebo
   těla od uživatele.
-- Tělo zápisových rout má limit: registrace 8 MB, odpověď na zakázku 64 KB,
-  ostatní 1 MB. Nad limitem `413 prilis-velke` dřív, než se tělo čte
-  (`error` limit uvede).
+- Tělo zápisových rout má limit: registrace 8 MB, odpověď na zakázku
+  a dotaz k ní 64 KB, ostatní 1 MB. Nad limitem `413 prilis-velke` dřív, než
+  se tělo čte (`error` limit uvede).
 - Odpovědi mají výslovný seznam polí níže. Poznámka obsluhy, ID z Airtable,
   `externiId`, kdo profil založil nebo změnil ani souhlas v nich nikdy nejsou.
 
@@ -505,6 +506,8 @@ Společná pravidla:
 | `GET /api/eshop/pletarky/:userId/poptavky/:rid` | `200` zakázka | `404 pletarka-nenalezena \| zakazka-nenalezena` |
 | `GET /api/eshop/pletarky/:userId/poptavky/:rid/prilohy/:aid` | `200` soubor předlohy | `404 pletarka-nenalezena \| zakazka-nenalezena \| priloha-nenalezena` |
 | `POST /api/eshop/pletarky/:userId/poptavky/:rid/odpoved` | `200` zakázka | `400 neplatna-data`, `404`, `409 zakazka-uzavrena`, `413 prilis-velke`, `415` |
+| `POST /api/eshop/pletarky/:userId/poptavky/:rid/otazky` | `201` nový dotaz, `200` opakování; zakázka | `400 neplatna-data`, `404`, `409 zakazka-uzavrena \| mnoho-otazek \| externi-id-obsazeno`, `413 prilis-velke`, `415` |
+| `POST /api/eshop/pletarky/:userId/poptavky/:rid/otazky/videno` | `200 { "ok": true }` | `400 neplatna-data`, `404`, `413`, `415` |
 
 #### POST /api/eshop/pletarky
 
@@ -548,11 +551,12 @@ Přihlášená zákaznice (`"varianta": "ucet"`) místo objektu `ucet` posílá
   `ponozky`, `saly`, `amigurumi`, `detske` (aspoň jeden, bez opakování),
   `kapacita` je `1`, `2-3` nebo `4+` (číselníky `DOVEDNOSTI` a `KAPACITY`
   v `src/pletarky.js`, kopie `src/content/formulare.ts` e-shopu; neznámý kód
-  `400`). Nepovinné `region` (100 znaků), `zkusenost` (100), `oSobe` (2000),
-  `ico` (8 číslic s platným kontrolním součtem), `firmaAres` (200),
-  `vydejniMistoId` (jen číslice, 12) a `vydejniMisto` (300) smí být `null`
-  nebo chybět. Jméno a příjmení nejvýš 100 znaků, e-mail 254, telefon 30
-  (číslice, mezery, `+ ( ) / -`, aspoň 9 číslic).
+  `400`). Prázdná nebo chybějící `kapacita` projde a uloží se prázdná: web se
+  na ni ptát nemusí. Nepovinné `region` (100 znaků), `zkusenost` (100),
+  `oSobe` (2000), `ico` (8 číslic s platným kontrolním součtem), `firmaAres`
+  (200), `vydejniMistoId` (jen číslice, 12) a `vydejniMisto` (300) smí být
+  `null` nebo chybět. Jméno a příjmení nejvýš 100 znaků, e-mail 254, telefon
+  30 (číslice, mezery, `+ ( ) / -`, aspoň 9 číslic).
 - **Souhlas**: `text` (nejvýš 2000 znaků) a `cas` (ISO) jsou povinné
   a ukládají se k profilu. `zdrojUrl` se přijme, ale neukládá.
 - **Ukázka práce** (nepovinná): jeden obrázek JPEG, PNG nebo WebP do 5 MB,
@@ -598,7 +602,7 @@ nemění) a vrátí `200 { "ok": true }`.
     "dovednosti": ["svetry"], "kapacita": "2-3", "region": "", "zkusenost": "", "oSobe": "",
     "ico": "", "firmaAres": "", "vydejniMistoId": "", "vydejniMisto": ""
   },
-  "pocty": { "cekaNaOdpoved": 0, "rozpracovane": 0 }
+  "pocty": { "cekaNaOdpoved": 0, "rozpracovane": 0, "kVyrizeni": 0 }
 }
 ```
 
@@ -607,15 +611,19 @@ vidí). Prázdná nepovinná pole jsou `""`. `pocty` jsou zakázky k upletení
 (stejný výpočet jako detail pletařky v CRM): `cekaNaOdpoved` = oslovení
 čekající na odpověď (`odeslano`) u poptávky, která není hotová ani zrušená
 a nemá vybranou pletařku; `rozpracovane` = vybrané zakázky, jejichž poptávka
-není hotová ani zrušená.
+není hotová ani zrušená; `kVyrizeni` = u kolika zakázek má pletařka co udělat.
+Jsou to zakázky, na které má odpovědět a nečeká na odpověď Dílny
+(`lzeOdpovedet`, `odpoved: null`, `cekaNaDilnu: false`), a zakázky s novou
+odpovědí na dotaz (`noveOdpovedi` větší než 0). Zakázka s obojím se počítá
+jednou. Číslo sedí se seznamem zakázek, zúžené položky se nepočítají.
 
 #### PATCH /api/eshop/pletarky/:userId
 
 Tělo `{ "profil": { … } }` s libovolnou podmnožinou polí profilu a stejnou
-kontrolou jako registrace (`dovednosti` aspoň jedna, `kapacita` z číselníku,
-`null` = prázdné nepovinné pole). Jiné klíče (stav, lhůta, poznámka, ukázky)
-se ignorují, ty mění jen obsluha. Odpověď `200` jako `GET`; vadné pole
-`400 neplatna-data` a nic se neuloží.
+kontrolou jako registrace (`dovednosti` aspoň jedna, `kapacita` z číselníku
+nebo prázdná, `null` = prázdné nepovinné pole). Jiné klíče (stav, lhůta,
+poznámka, ukázky) se ignorují, ty mění jen obsluha. Odpověď `200` jako
+`GET`; vadné pole `400 neplatna-data` a nic se neuloží.
 
 #### POST /api/eshop/pletarky/:userId/odvolat
 
@@ -630,6 +638,11 @@ Odvolání souhlasu („Zrušit registraci pletařky“), tělo `{}` →
 - S rozpracovanou zakázkou (vybraná, poptávka není hotová ani zrušená)
   `409 aktivni-zakazka` a nic se nesmaže. Profil půjde smazat, až bude
   poptávka hotová nebo zrušená.
+- V obou případech zmizí text jejích dotazů i zpráv k odpovědím. Společné
+  upřesnění, které vzniklo z odpovědi na její dotaz, zůstane ostatním: její
+  údaje v něm nejsou. K otevřeným poptávkám, na které byla oslovená, se do
+  historie zapíše, že její oslovení už neplatí, a kde měla nabídku nebo dotaz
+  bez odpovědi, dostane obsluha push. Jméno pletařky v historii ani v pushi není.
 
 Proč takhle:
 
@@ -656,9 +669,13 @@ Zakázky k upletení pro administraci pletařky v e-shopu
   existuje. Oslovení, jehož e-mail neodešel, pletařka nevidí.
 - **Nikdy** v odpovědích nejsou údaje zákazníka (jméno, e-mail, telefon,
   firma, IČO, adresa), název poptávky, poznámka obsluhy, historie ani ceny
-  zboží. Volné texty (poznámka zákazníka, údaje zadání, zpráva k odpovědi)
-  jsou čištěné stejně jako v e-mailu: e-maily, telefony, údaje zákazníka
-  a částky s měnou nahradí „…“.
+  zboží. Poznámka zákazníka a údaje zadání jsou čištěné stejně jako v e-mailu:
+  e-maily, telefony, údaje zákazníka a částky s měnou nahradí „…“.
+- **Co pletařka napsala sama v účtu** (zpráva k odpovědi, dotaz), dostane
+  v původním znění: e-shop to předvyplní do formuláře a posílá zpátky. Co za
+  ni zapsala obsluha (`zapsalaDilna: true`), je čištěné jako zadání.
+- O jiných pletařkách se nedozví nic: jejich dotazy v odpovědích nejsou
+  a společné upřesnění neříká, že se ptal někdo jiný.
 
 `stavRozeslani` je stav oslovení:
 
@@ -682,15 +699,21 @@ Zakázky k upletení pro administraci pletařky v e-shopu
 {
   "id": 17, "cislo": "POP26-0007", "coUplest": "Svetr s copánky", "stavRozeslani": "nabidla",
   "termin": "do Vánoc", "stavZakazky": null, "rozhodnuto": false, "lzeOdpovedet": true,
-  "odeslano": "2026-12-07T09:00:00.000Z",
-  "odpoved": { "zajem": true, "cena": 1800, "termin": "2026-12-20", "zprava": "", "kdy": "2026-12-07T10:00:00.000Z" }
+  "odeslano": "2026-12-07T09:00:00.000Z", "noveOdpovedi": 0, "cekaNaDilnu": false,
+  "odpoved": {
+    "zajem": true, "cena": 1800, "termin": "2026-12-20", "zprava": "", "kdy": "2026-12-07T10:00:00.000Z", "zapsalaDilna": false
+  }
 }
 ```
 
 - `termin` je termín zákazníka ze zadání (text), `odpoved.termin` termín
   pletařky (`YYYY-MM-DD`). `odpoved` je `null`, dokud neodpověděla.
   `odpoved.cena` je cena za práci v celých korunách (číslo bez měny),
-  u nezájmu `null`.
+  u nezájmu `null`. `odpoved.zapsalaDilna: true` = odpověď za ni zapsala
+  obsluha (třeba z e-mailu).
+- `noveOdpovedi`: kolik odpovědí na její dotazy a společných upřesnění si
+  ještě nezobrazila (`…/otazky/videno`). `cekaNaDilnu`: aspoň jeden její
+  dotaz čeká na odpověď.
 - `rozhodnuto`: obsluha vybrala pletařku (ji nebo jinou), nebo je poptávka
   hotová či zrušená. `lzeOdpovedet`: odpověď jde zapsat nebo změnit.
 - **Po rozhodnutí bez výběru** (`nevybrana`, `zrusena`, a také `odeslano`,
@@ -714,7 +737,11 @@ Položka jako v seznamu a navíc:
     "termin": "do Vánoc", "poznamka": "…", "zbozi": [{ "nazev": "Merino 50 g", "pocet": 6 }]
   },
   "predlohy": [{ "id": 41, "nazev": "predloha-1.jpg", "typ": "image/jpeg" }],
-  "predlohaPoVyberu": false
+  "predlohaPoVyberu": false, "predlohaZvlast": false, "lzeSePtat": true,
+  "otazky": [{
+    "id": "4f1c9f6a0d5b4c7e8a2b3c4d5e6f7a8b", "text": "Jak dlouhý má být rukáv?", "polozena": "2026-12-07T11:00:00.000Z",
+    "vlastni": true, "zapsalaDilna": false, "odpoved": "Do zápěstí.", "odpovezeno": "2026-12-07T12:30:00.000Z", "nova": true
+  }]
 }
 ```
 
@@ -725,9 +752,24 @@ Položka jako v seznamu a navíc:
   odeslané s `predlohaPletarkam` i každá oslovená, dokud není rozhodnuto.
   Jinak `[]`.
 - `predlohaPoVyberu: true`: poptávka předlohu má, pletařka ji ale dostane až
-  po výběru.
-- Zúžená položka (po rozhodnutí bez výběru) zůstane zúžená, bez `zadani`
-  a předloh.
+  po výběru. `predlohaZvlast: true`: předlohu dostat smí, některá část ale
+  není obrázek, který jde vydat (třeba PDF), a pošle ji obchod zvlášť.
+- `otazky` jsou její dotazy a společná upřesnění podle času položení.
+  `odpoved` a `odpovezeno` jsou `null`, dokud dotaz čeká. `nova` = odpověď,
+  kterou si ještě nezobrazila.
+  - `vlastni: true` je její dotaz. `zapsalaDilna: true` = poslala ho e-mailem
+    a zapsala ho obsluha.
+  - `vlastni: false` je **společné upřesnění**: odpověď, kterou obsluha dala
+    všem. `text` je dotaz ve znění pro ostatní a `polozena` je čas odpovědi.
+    Dotaz, ze kterého upřesnění vzniklo, má ta, která se ptala, v seznamu
+    jen jednou, jako vlastní.
+  - Upřesnění starší než její oslovení dostala už v e-mailu se zadáním:
+    v seznamu je, `nova` není. Nové není ani na zakázce, kterou odmítla.
+- `lzeSePtat`: dotaz jde poslat (`POST …/otazky`). Platí i pro vybranou, dokud
+  poptávka není hotová nebo zrušená, a pro tu, která odmítla. Limit počtu
+  dotazů v něm není.
+- Zúžená položka (po rozhodnutí bez výběru) zůstane zúžená, bez `zadani`,
+  předloh a dotazů.
 
 #### GET /api/eshop/pletarky/:userId/poptavky/:rid/prilohy/:aid
 
@@ -762,6 +804,45 @@ která není zrušená, a pro přílohu, která je předlohou té poptávky. Jin
 | `409` | `zakazka-uzavrena`: pletařka už je vybraná (ona nebo jiná), poptávka je hotová nebo zrušená, oslovení je uzavřené, nebo pletařka mezitím přestala spolupracovat |
 | `413` | `prilis-velke`: tělo nad 64 KB (před čtením těla) |
 | `415` | `nepodporovany-typ`: jiný `Content-Type` než `application/json` |
+
+#### POST /api/eshop/pletarky/:userId/poptavky/:rid/otazky
+
+Dotaz pletařky k zakázce. Obsluha dostane push (jen číslo poptávky) a odpoví
+na kartě Pletařky v detailu poptávky: jen jí, nebo všem osloveným, které se
+ještě rozhodují. Odpověď přijde e-mailem a je v detailu zakázky.
+
+```json
+{ "externiId": "3f2b8c1e-5d7a-4e0b-9c41-7a6d2f8e1b90", "text": "Jak dlouhý má být rukáv?" }
+```
+
+- `text` je povinný, nejvýš 2000 znaků (konce řádků se sjednotí, mezery na
+  krajích oříznou). Celé tělo nejvýš 64 KB.
+- **`externiId`** (`^[A-Za-z0-9_-]{8,100}$`) vzniká v e-shopu jednou na dotaz
+  a patří k jeho přesnému textu. Opakování téhož vrátí `200` a nic
+  nezdvojí, i když se zakázka mezitím rozhodla (pak je v těle zúžená
+  položka). Jiný text pod stejným `externiId` je `409 externi-id-obsazeno`:
+  po změně textu je potřeba nové. Platí v rámci zakázky.
+- `201` i `200` vrátí zakázku jako `GET …/:rid`.
+
+| Stav | `kod` |
+|---|---|
+| `400` | `neplatna-data`: `error` vyjmenuje vadná pole („Neplatný dotaz: text, externiId“), nebo tělo není platný JSON |
+| `404` | `pletarka-nenalezena`, `zakazka-nenalezena` |
+| `409` | `zakazka-uzavrena`: ptát se už nejde (`lzeSePtat: false`); `mnoho-otazek`: na odpověď čeká už 5 dotazů k té zakázce; `externi-id-obsazeno` |
+| `413` | `prilis-velke`: tělo nad 64 KB (před čtením těla) |
+| `415` | `nepodporovany-typ`: jiný `Content-Type` než `application/json` |
+
+#### POST /api/eshop/pletarky/:userId/poptavky/:rid/otazky/videno
+
+Pletařka si odpovědi zobrazila: `{ "do": "2026-12-07T12:30:00.000Z" }`, kde
+`do` je nejnovější `odpovezeno` ze zobrazeného detailu (ISO 8601 s časovým
+pásmem). Odpovědi do toho času včetně přestanou být nové. Čas se jen posouvá
+dopředu a nejvýš na teď, takže opožděné volání nic nepokazí a odpověď, která
+přišla po načtení stránky, zůstane nová. Slouží jen štítku v účtu pletařky,
+One SEIL ho nikde neukazuje.
+
+Jde u každé plné zakázky, i hotové. `200 { "ok": true }`; neplatný čas
+`400 neplatna-data`, cizí nebo zúžená zakázka `404 zakazka-nenalezena`.
 
 #### Opačným směrem: pozvánka k heslu
 

@@ -39,6 +39,10 @@
 // → INSERT řádku oslovení (u zrušeného podmíněný UPDATE … AND stav =
 // 'zrusena') ve STEJNÉ transakci → commit. Dvojklik tlačítka tak zrušenou
 // pletařku osloví jednou: druhý průchod po zámku P najde řádek odeslano.
+// Společná upřesnění do zadání se čtou až pod zámkem P, který bere i odpověď
+// všem (src/pletarky-otazky.js): pletařka je má buď v zadání, nebo už je
+// oslovená a dostane je zvlášť. I odeslano_at je čas po zámku
+// (clock_timestamp), aby co přišlo v zadání, nebylo v účtu nové.
 // Dvojímu e-mailu brání zámek s novou kontrolou, UNIQUE jen dvojímu řádku;
 // pád mezi e-mailem a commitem zopakuje nejvýš jeden e-mail. Řádek se
 // píše tímtéž spojením: kontrola cizího klíče z jiného spojení by čekala na
@@ -76,8 +80,9 @@ import { sendPushOpravnenym } from './push.js';
 import { loadSharp } from './attachments.js';
 import { prazskeDatum, prazskyCas } from './prazsky-cas.js';
 import { PRAVO_POPTAVKY, vyberPrijemcuPoptavky, zapisUdalost } from './poptavky.js';
+import { UZAVRENE } from './pletarky-podminky.js';
 import {
-  zadaniProPletarku, emailZadaniPletarce, predlohaProPletarky, predlohyPoptavky, vycistiText,
+  zadaniProPletarku, emailZadaniPletarce, odkazDoUctu, predlohaProPletarky, predlohyPoptavky, upresneniPoptavky, vycistiText,
 } from './pletarky-zadani.js';
 
 /** Okno automatiky v pražském čase: od 8:00 do 19:59 (rozhodnutí v plánu). */
@@ -91,7 +96,6 @@ export const STARI_DNI = 7;
 export const ODSTUP_MS = 600;
 
 const TIK_MS = 5 * 60_000;
-const UZAVRENE = Object.freeze(['hotova', 'zrusena']);
 
 /** Stavy oslovení (CHECK v migraci 066) a popisky pro kartu. */
 export const STAVY_OSLOVENI = Object.freeze([
@@ -262,6 +266,19 @@ export async function pushObsluze(sql, poptavka, { body = '' } = {}, { log = nul
   }
 }
 
+/**
+ * Po zrušení registrace z účtu e-shopu: push ke každé poptávce, u které tím
+ * zmizela nabídka nebo dotaz bez odpovědi. `poptavky` vrací smazatPletarku()
+ * (src/pletarky.js). Nikdy nevyhodí; vrací počet poptávek, ke kterým push šel.
+ */
+export async function pushZrusenaRegistrace(sql, poptavky = [], { push = pushObsluze, log = null } = {}) {
+  const dotcene = poptavky.filter((p) => p.nabidka || p.dotaz);
+  for (const p of dotcene) {
+    await push(sql, p, { body: 'Pletařka zrušila registraci, její nabídka nebo dotaz u zakázky už neplatí.' }, { log });
+  }
+  return dotcene.length;
+}
+
 // ── Pomocné ────────────────────────────────────────────────────
 
 /** Text chyby odeslání do řádku oslovení a logu: bez adres a telefonů, nejvýš 300 znaků. */
@@ -318,21 +335,27 @@ function cekaNaAutomatiku(s, now) {
 }
 
 /**
- * Předmět, HTML a přílohy e-mailu se zadáním (stejné pro všechny pletařky
- * jednoho průchodu). Předloha se přikládá jen u poptávky s predloha_pletarkam.
+ * Zadání a přílohy e-mailu pletařkám, jednou za průchod a předem: převod
+ * předlohy trvá nejdéle. Přikládá se jen u poptávky s predloha_pletarkam.
+ * Se zadáním odejdou i společná upřesnění poptávky, ať je má i pletařka
+ * oslovená později, a tlačítko do účtu, když ho e-shop má (odkazDoUctu).
+ * `email(tx)` proto složí předmět a HTML až v transakci se zámkem poptávky.
  */
 async function pripravObsah(sql, poptavkaId, { brand, povolena, nacti }) {
   const [poptavka] = await sql`
-    SELECT id, cislo, jmeno, email, telefon, firma, ico, zprava, udaje FROM poptavky WHERE id = ${poptavkaId}
+    SELECT id, cislo, shop_id, jmeno, email, telefon, firma, ico, zprava, udaje FROM poptavky WHERE id = ${poptavkaId}
   `;
   const polozky = await sql`SELECT nazev, pocet FROM poptavky_polozky WHERE poptavka_id = ${poptavkaId} ORDER BY poradi, id`;
   const zadani = zadaniProPletarku(poptavka, polozky);
   const predloha = povolena
     ? await predlohaProPletarky(sql, poptavkaId, { nacti })
     : { pocet: (await predlohyPoptavky(sql, poptavkaId)).length, prilohy: [], vynechano: [] };
-  const { subject, html } = emailZadaniPletarce({ brand, zadani, predloha: { ...predloha, povolena } });
+  const odkaz = await odkazDoUctu(sql, poptavka.shop_id);
   return {
-    subject, html, prilohy: predloha.prilohy,
+    email: async (tx) => emailZadaniPletarce({
+      brand, zadani, predloha: { ...predloha, povolena }, odkaz, doplneni: await upresneniPoptavky(tx, poptavkaId),
+    }),
+    prilohy: predloha.prilohy,
     // predloha_odeslana: pletařka dostala celou předlohu (část B ji vybrané už neposílá).
     kompletni: povolena && predloha.pocet > 0 && predloha.prilohy.length === predloha.pocet,
     predloha: { pocet: predloha.pocet, prilozeno: predloha.prilohy.length, vynechano: predloha.vynechano.map((v) => v.duvod) },
@@ -423,9 +446,10 @@ export async function rozeslatPoptavku(sql, poptavkaId, {
       // Řádek oslovení už je: znovu jen zrušené a jen tlačítkem.
       if (uz && !(rucne && uz.stav === 'zrusena')) return {};
 
+      const { subject, html } = await obsah.email(tx);
       let chyba = '';
       try {
-        await posli({ brand, to: pletarka.email, subject: obsah.subject, html: obsah.html, attachments: obsah.prilohy });
+        await posli({ brand, to: pletarka.email, subject, html, attachments: obsah.prilohy });
       } catch (err) {
         chyba = textChyby(err);
       }
@@ -434,7 +458,7 @@ export async function rozeslatPoptavku(sql, poptavkaId, {
         const [radek] = await tx`
           UPDATE poptavky_pletarky
              SET stav = ${chyba ? 'chyba' : 'odeslano'}, chyba = ${chyba},
-                 odeslano_at = CASE WHEN ${Boolean(chyba)}::boolean THEN NULL ELSE NOW() END,
+                 odeslano_at = CASE WHEN ${Boolean(chyba)}::boolean THEN NULL ELSE clock_timestamp() END,
                  predloha_odeslana = ${!chyba && obsah.kompletni},
                  cena_prace = NULL, termin = NULL, zprava = '', odpoved_at = NULL, rozhodnuto_at = NULL, zapsal = NULL
            WHERE id = ${uz.id} AND stav = 'zrusena'
@@ -445,7 +469,7 @@ export async function rozeslatPoptavku(sql, poptavkaId, {
       const [radek] = await tx`
         INSERT INTO poptavky_pletarky (poptavka_id, pletarka_id, stav, predloha_odeslana, odeslano_at, chyba)
         VALUES (${id}, ${k.id}, ${chyba ? 'chyba' : 'odeslano'}, ${!chyba && obsah.kompletni},
-                CASE WHEN ${Boolean(chyba)}::boolean THEN NULL ELSE NOW() END, ${chyba})
+                CASE WHEN ${Boolean(chyba)}::boolean THEN NULL ELSE clock_timestamp() END, ${chyba})
         ON CONFLICT (poptavka_id, pletarka_id) DO NOTHING
         RETURNING pletarka_id, stav
       `;
@@ -546,9 +570,10 @@ export async function poslatZnovu(sql, osloveniId, {
     const [radek] = await tx`SELECT id FROM poptavky_pletarky WHERE id = ${oid} AND stav = 'chyba' FOR UPDATE`;
     if (!radek) return { stop: 'neni-chyba' };
 
+    const { subject, html } = await obsah.email(tx);
     let chyba = '';
     try {
-      await posli({ brand: z.brand, to: pletarka.email, subject: obsah.subject, html: obsah.html, attachments: obsah.prilohy });
+      await posli({ brand: z.brand, to: pletarka.email, subject, html, attachments: obsah.prilohy });
     } catch (err) {
       chyba = textChyby(err);
     }
@@ -557,7 +582,7 @@ export async function poslatZnovu(sql, osloveniId, {
     } else {
       await tx`
         UPDATE poptavky_pletarky
-           SET stav = 'odeslano', chyba = '', odeslano_at = NOW(), predloha_odeslana = ${obsah.kompletni}
+           SET stav = 'odeslano', chyba = '', odeslano_at = clock_timestamp(), predloha_odeslana = ${obsah.kompletni}
          WHERE id = ${oid}
       `;
     }
@@ -583,6 +608,14 @@ export async function poslatZnovu(sql, osloveniId, {
 // plánovač). Druhý průchod téže poptávky v jednom procesu by jen čekal na
 // zámky; mezi kontejnery řadí zámek řádku poptávky.
 const rozpracovane = new Set();
+
+/**
+ * Rozesílá teď tenhle proces poptávku pletařkám? Odpověď všem
+ * (src/pletarky-otazky.js) proto počká: její e-maily by odcházely souběžně se
+ * zadáním a překročily by tempo ODSTUP_MS. Kdo má upřesnění v zadání a komu
+ * jde zvlášť, rozhoduje zámek řádku poptávky, i mezi dvěma kontejnery.
+ */
+export const rozesilaSe = (poptavkaId) => rozpracovane.has(String(poptavkaId));
 
 /**
  * Rozeslání na pozadí (tlačítko na kartě s rucne: true, okamžité rozeslání po

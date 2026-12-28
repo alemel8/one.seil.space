@@ -427,7 +427,7 @@ describe('karta Pletařky', () => {
     for (const id of [15, 16, 17]) assert.ok(!nesp.includes(`/pletarky/${id}/`), `bez akcí ${id}`);
     assert.ok(nesp.includes('/pletarky/11/vybrat"') && nesp.includes('/pletarky/11/odpoved"'));
     assert.equal((nesp.match(/už nespolupracuje/g) || []).length, 3);
-    assert.match(k, /pletarky\/11\/vybrat" data-potvrdit="Vybrat pletařku Anna &lt;i&gt;Pletařka&lt;\/i&gt;\? Ostatní, které čekají \(1\), dostanou e-mail „Zakázku jsme zadali jinde“\. Výběr nejde vrátit\.">/);
+    assert.match(k, /pletarky\/11\/vybrat" data-potvrdit="Vybrat pletařku Anna &lt;i&gt;Pletařka&lt;\/i&gt;\? Cena za práci 1\s500 Kč, termín 20\. 1\. 2027\. Ostatní, které čekají \(1\), dostanou e-mail „Zakázku jsme zadali jinde“\. Výběr nejde vrátit\.">/);
     assert.match(k, /pletarky\/12\/vybrat" data-potvrdit="Vybrat pletařku Pletařka 12\? Zatím neodpověděla\./);
     assert.match(k, new RegExp(`action="${CESTA}/pop1/pletarky/rozeslat"\\s+data-potvrdit="Rozeslat poptávku POP26-0007 pletařkám, které ji ještě nedostaly \\(2\\)\\?`));
     assert.ok(k.includes('Rozeslat pletařkám (2)'));
@@ -712,12 +712,12 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
   });
 
   test('ruční založení bez e-mailu i telefonu nic nezaloží', async () => {
-    const [{ n: pred }] = await sql`SELECT COUNT(*)::int AS n FROM poptavky`;
     const res = await multipart(ctx.admin.cookie, `${CESTA}/vytvorit`, { jmeno: `Bez kontaktu ${r}`, zpet: `${CESTA}?tab=vse` });
     assert.equal(res.status, 302);
     assert.equal(res.headers.get('location'), `${CESTA}?tab=vse&error=kontakt`);
-    const [{ n: po }] = await sql`SELECT COUNT(*)::int AS n FROM poptavky`;
-    assert.equal(po, pred);
+    // Jen vlastní jméno: v téže databázi zakládají poptávky i souběžné soubory testů.
+    const [{ n }] = await sql`SELECT COUNT(*)::int AS n FROM poptavky WHERE jmeno = ${`Bez kontaktu ${r}`}`;
+    assert.equal(n, 0);
     const zpet = await multipart(ctx.admin.cookie, `${CESTA}/vytvorit`, { jmeno: 'X', email: 'x@example.invalid', zpet: 'https://zly.example/' + CESTA, prijato: '2999-01-01' });
     assert.equal(zpet.headers.get('location'), `${CESTA}?error=budoucnost`, 'návrat jen na seznam poptávek');
   });
@@ -1187,7 +1187,9 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal(res.headers.get('location'), na('error=pletarky-zakazka-vybrana'));
     k = karta(await stranka(ctx.admin, '?error=pletarky-vybrana'));
     assert.ok(k.includes('⚠ Pletařka už je vybraná.'));
-    assert.ok(!k.includes('<form'), 'po výběru karta nic nenabízí');
+    // Zůstane jen Zapsat dotaz: vybraná zakázku plete a ptát se smí dál.
+    assert.deepEqual([...k.matchAll(/<form method="post" action="([^"]+)"/g)].map((m) => m[1]), [`${url}/pletarky/otazka#pletarky`],
+      'po výběru karta nabízí jen dotaz vybrané');
     assert.ok(k.includes('Vybraná je <strong>Karta Pletařka a</strong>, další pletařky se už neobesílají.'));
 
     // E-shop bez výrobních kroků: karta není a akce vrátí hlášku nahoru.

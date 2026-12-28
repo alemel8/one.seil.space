@@ -22,6 +22,7 @@ import { normalizujIco } from './ares.js';
 import { sendPushOpravnenym } from './push.js';
 import { isAllowed } from './access.js';
 import { jeOmezeny, vRozsahu, vidiEshop } from './rozsah-eshopu.js';
+import { cekaDotazSql } from './pletarky-podminky.js';
 
 // ── Stavy ──────────────────────────────────────────────────────
 
@@ -119,6 +120,9 @@ export const VYCHOZI_NASTAVENI = Object.freeze({
   // Web e-shopu umí balík pletařce a odpis skladu po zaplacení (migrace 069,
   // src/nabidky-objednavka.js, src/nabidky-po-zaplaceni.js).
   zakazky_z_nabidky: false,
+  // Adresa zakázek v účtu pletařky pro tlačítko v e-mailech (migrace 106,
+  // src/pletarky-zadani.js). Prázdná = e-maily bez tlačítka.
+  pletarky_odkaz: '',
 });
 
 // Sloupce vyjmenované: připravený dotaz se SELECT * by po přidání sloupce
@@ -128,7 +132,8 @@ export async function nastaveniPoptavek(sql, shopId) {
   if (!shopId) return { ...VYCHOZI_NASTAVENI };
   const [radek] = await sql`
     SELECT shop_id, vyrobni_kroky, uchovani_mesicu, formular_aktivni, formular_klic,
-           povolene_domeny, email_upozorneni, vyrizuje, pletarky_automaticky, zakazky_z_nabidky, modified_at
+           povolene_domeny, email_upozorneni, vyrizuje, pletarky_automaticky, zakazky_z_nabidky,
+           pletarky_odkaz, modified_at
       FROM shop_poptavky WHERE shop_id = ${shopId}
   `;
   return radek ? { ...VYCHOZI_NASTAVENI, ...radek } : { ...VYCHOZI_NASTAVENI, shop_id: shopId };
@@ -292,6 +297,37 @@ export function normalizujDomeny(vstup) {
     if (!domeny.includes(origin)) domeny.push(origin);
   }
   return domeny.length > MAX_DOMEN ? null : domeny;
+}
+
+/** Nejvýš tolik znaků odkazu do účtu pletařky. */
+export const MAX_ODKAZ_PLETAREK = 300;
+
+/** Doména adresy webu bez www, nebo '' (prázdná nebo neplatná adresa). */
+const domenaWebu = (adresa) => {
+  try { return new URL(adresa).hostname.replace(/^www\./, ''); } catch { return ''; }
+};
+
+/**
+ * Odkaz do účtu pletařky z formuláře nastavení (pletarky_odkaz, tlačítko
+ * v e-mailech pletařkám): prázdný, nebo adresa stránky (s cestou) na https://
+ * bez hesla, dotazu a kotvy; lomítko na konci se odřízne. S adresou e-shopu
+ * (`web`, shops.url) musí mít stejnou doménu, na www nezáleží: s překlepem by
+ * tlačítko vedlo na cizí web. Mimo produkci projde i http:// na tenhle
+ * počítač, aby šel vyzkoušet místní web. Neplatný → null, nic se neuloží.
+ */
+export function normalizujOdkazPletarek(vstup, { produkce = process.env.NODE_ENV === 'production', web = '' } = {}) {
+  const text = String(Array.isArray(vstup) ? vstup[0] : vstup ?? '').trim();
+  if (!text) return '';
+  if (!/^https?:\/\/[^/]/i.test(text) || /[\s?#]/.test(text)) return null;
+  let u;
+  try { u = new URL(text); } catch { return null; }
+  if (u.username || u.password) return null;
+  const mistni = !produkce && ['localhost', '127.0.0.1'].includes(u.hostname);
+  if (u.protocol !== 'https:' && !mistni) return null;
+  const domena = domenaWebu(web);
+  if (domena && !mistni && domenaWebu(u) !== domena) return null;
+  const odkaz = (u.origin + u.pathname).replace(/\/+$/, '');
+  return odkaz === u.origin || odkaz.length > MAX_ODKAZ_PLETAREK ? null : odkaz;
 }
 
 // ── Data ───────────────────────────────────────────────────────
@@ -908,16 +944,39 @@ export async function poctyZalozek(sql, filtry, dnes) {
   return { nove: r.nove, rozpracovane: r.rozpracovane, uzavrene: r.uzavrene, 'ke-smazani': r.ke_smazani, vse: r.vse };
 }
 
+/**
+ * Čeká u poptávky (alias p) dotaz pletařky, na který jde z karty odpovědět?
+ * Oslovení musí být ve hře (src/pletarky-podminky.js) a e-shop mít výrobní
+ * kroky: bez nich detail kartu Pletařky nemá a upozornění by nevedlo nikam.
+ */
+const cekaDotazPletarky = (sql) => sql`(${cekaDotazSql(sql, sql`p.id`)}
+  AND p.shop_id IN (SELECT n.shop_id FROM shop_poptavky n WHERE n.vyrobni_kroky))`;
+
 /** Stránka seznamu. ORDER BY končí id, jinak by stránkování mohlo řádek přeskočit. */
 export async function poptavkyPrehled(sql, filtry, { zalozka, dnes, limit, offset }) {
   return sql`
     SELECT p.id, p.cislo, p.shop_id, p.zdroj, p.typ, p.nazev, p.stav, p.jmeno, p.email,
            p.telefon, p.firma, p.prijato_at, p.smazat_po, p.shop_order_id,
-           (SELECT COUNT(*)::int FROM attachments a WHERE a.poptavka_id = p.id) AS priloh
+           (SELECT COUNT(*)::int FROM attachments a WHERE a.poptavka_id = p.id) AS priloh,
+           ${cekaDotazPletarky(sql)} AS ceka_dotaz
       FROM poptavky p
       ${kde(sql, [...podminkaPoptavek(sql, filtry), podminkaZalozky(sql, zalozka, dnes)])}
      ORDER BY p.prijato_at DESC, p.id DESC
      LIMIT ${limit} OFFSET ${offset}
+  `;
+}
+
+/**
+ * Poptávky s dotazem pletařky, který čeká na odpověď, od nejstarší: řádek nad
+ * seznamem na každé záložce. Jen v rozsahu uživatele, na filtru nezáleží,
+ * jinak by dotaz schoval. Vrací [{ id, cislo }].
+ */
+export async function poptavkySDotazem(sql, uzivatel) {
+  return sql`
+    SELECT p.id, p.cislo
+      FROM poptavky p
+     WHERE ${rozsahPoptavek(sql, uzivatel)} AND ${cekaDotazPletarky(sql)}
+     ORDER BY p.prijato_at, p.id
   `;
 }
 

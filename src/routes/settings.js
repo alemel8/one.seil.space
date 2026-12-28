@@ -16,7 +16,10 @@ import { isConfigured as maSchranku, nastaveni as nastaveniSchranky } from '../s
 import { zalozka } from '../zalozky.js';
 import { DNY_EXPEDICE, kadenceEshopu, kadenceZFormulare, popisKadence, pristiExpedice, zalozObjednavkuZExpedice } from '../expedice.js';
 import { DRUHY_NAKUPU, smiNakup } from '../nakupni-doklady.js';
-import { lideProPoptavky, nastaveniPoptavek, normalizujDomeny, platnyEmail, prevedPoptavkySystemu, ZAMEK_SYSTEMU_POPTAVEK } from '../poptavky.js';
+import {
+  lideProPoptavky, nastaveniPoptavek, normalizujDomeny, normalizujOdkazPletarek, platnyEmail, prevedPoptavkySystemu,
+  ZAMEK_SYSTEMU_POPTAVEK,
+} from '../poptavky.js';
 import { adresaAplikace } from '../email.js';
 
 // Toneráček (ESHOP_S_VLASTNIM_API) jede přes /api/toneracek a jeho klíč pro
@@ -777,7 +780,7 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
     const b = request.body || {};
     const chyba = (kod) => reply.redirect(`/nastaveni/eshopy/${shopId}?tab=poptavky&error=${kod}&upravit=1`);
 
-    const [shop] = await sql`SELECT id FROM shops WHERE id = ${shopId}`;
+    const [shop] = await sql`SELECT id, url FROM shops WHERE id = ${shopId}`;
     if (!shop) return reply.code(404).send('Eshop nenalezen');
 
     const mesicu = Number(String(b.uchovani_mesicu ?? '').trim());
@@ -799,6 +802,10 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
     // Balík pletařce a odpis skladu taky jen s výrobními kroky (pletařky má
     // jen e-shop s nimi); vypnutím se doručení pletařce přestane nabízet.
     const zakazkyZNabidky = vyrobniKroky && zapnout(b.zakazky_z_nabidky);
+    // Odkaz do účtu pletařky má formulář jen s výrobními kroky. Když v těle chybí
+    // (bez nich nebo stránka otevřená přes nasazení), uložený zůstane.
+    const pletarkyOdkaz = Object.hasOwn(b, 'pletarky_odkaz') ? normalizujOdkazPletarek(b.pletarky_odkaz, { web: shop.url }) : undefined;
+    if (pletarkyOdkaz === null) return chyba('poptavky-odkaz');
 
     const novyKlic = crypto.randomBytes(18).toString('base64url');
     const neplatnyClovek = new Error('poptavky-vyrizuje');
@@ -822,14 +829,15 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
         }
 
         await tx`
-          INSERT INTO shop_poptavky (shop_id, vyrobni_kroky, pletarky_automaticky, zakazky_z_nabidky, uchovani_mesicu,
+          INSERT INTO shop_poptavky (shop_id, vyrobni_kroky, pletarky_automaticky, zakazky_z_nabidky, pletarky_odkaz, uchovani_mesicu,
                                      formular_aktivni, formular_klic, povolene_domeny, email_upozorneni, vyrizuje, modified_at)
-          VALUES (${shopId}, ${vyrobniKroky}, ${pletarkyAutomaticky}, ${zakazkyZNabidky}, ${mesicu},
+          VALUES (${shopId}, ${vyrobniKroky}, ${pletarkyAutomaticky}, ${zakazkyZNabidky}, ${pletarkyOdkaz ?? ''}, ${mesicu},
                   ${aktivni}, ${aktivni ? novyKlic : null}, ${domeny}, ${email}, ${na}, NOW())
           ON CONFLICT (shop_id) DO UPDATE SET
             vyrobni_kroky    = EXCLUDED.vyrobni_kroky,
             pletarky_automaticky = EXCLUDED.pletarky_automaticky,
             zakazky_z_nabidky = EXCLUDED.zakazky_z_nabidky,
+            pletarky_odkaz   = ${pletarkyOdkaz === undefined ? tx`shop_poptavky.pletarky_odkaz` : tx`EXCLUDED.pletarky_odkaz`},
             uchovani_mesicu  = EXCLUDED.uchovani_mesicu,
             formular_aktivni = EXCLUDED.formular_aktivni,
             formular_klic    = COALESCE(shop_poptavky.formular_klic, EXCLUDED.formular_klic),

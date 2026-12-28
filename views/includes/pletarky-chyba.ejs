@@ -1,0 +1,57 @@
+<%#
+  Proč neprošel formulář karty Pletařky (detail poptávky): `otazka`
+  z vykresliDetail() v src/routes/poptavky.js. V otevřeném formuláři jen hláška
+  s nálezy kontroly textu; s jenText i to, co je místo toho uložené, a co
+  obsluha napsala, jen ke čtení: formulář už nabídnout nejde.
+
+    include('../../includes/pletarky-chyba', { n, cas: casPraha, jenText: true })
+
+  n        otazka: { co, chyba, hodnoty, nalezy, kontakt, pole, stav }
+  cas      datum a čas pro obsluhu
+  doplnek  věta za hláškou navíc (třeba současná odpověď pletařky)
+%>
+<%
+  const NADPISY = { zapsat: 'Dotaz se nezapsal.', odpoved: 'Odpověď neodešla.', zakaznikovi: 'Dotaz zákazníkovi neodešel.', zmena: 'Odpověď pletařky se nezapsala.' };
+  const KDE = { odpoved: 'V odpovědi', textOstatnim: 'Ve znění pro ostatní', text: 'V textu' };
+  // Druhy nálezů z nalezyOtazky() v src/pletarky-otazky.js.
+  const NALEZY = {
+    email: 'je e-mail', telefon: 'vypadá jako telefon', udaj: 'je jméno nebo jiný údaj zákazníka či pletařky', castka: 'je částka',
+    adresa: 'je webová adresa', prezdivka: 'vypadá jako přezdívka nebo profil', vynechavka: 'zůstalo po vynechaném údaji, doplňte ho nebo smažte',
+  };
+  const nalezy = n.nalezy || [];
+  const stav = n.stav || {};
+  const h = n.hodnoty || {};
+  // Kde kontakt je, má smysl říct jen u odpovědi všem: ta má pole dvě.
+  const kdeKontakt = n.kontakt && n.co === 'odpoved' && h.komu === 'vsem' ? n.pole.map(k => KDE[k].toLowerCase()).join(' i ') : '';
+  const napsano = !locals.jenText ? [] : n.co === 'odpoved' ? [['Vaše odpověď', h.odpoved], h.komu === 'vsem' ? ['Znění dotazu pro ostatní', h.textOstatnim] : null]
+    : n.co === 'zmena' ? [['Co jste zapisovali', [{ ano: 'Má zájem', ne: 'Zakázku nechce' }[h.zajem], h.cena ? 'cena za práci ' + h.cena : '', h.termin ? 'termín ' + h.termin : ''].filter(Boolean).join(', ')],
+      ['Zpráva od pletařky', h.zprava]]
+      : [['Váš text', h.text]];
+%>
+<div class="hlaska <%= nalezy.length ? 'hlaska-varovani' : 'hlaska-chyba' %> pop-hlaska pop-neproslo" role="alert" tabindex="-1" data-neproslo>
+  <div>⚠ <strong><%= NADPISY[n.co] %></strong> <%= n.chyba %><%= kdeKontakt ? ` Najdete je ${kdeKontakt}.` : '' %><%= locals.doplnek ? ' ' + doplnek : '' %></div>
+  <% if (nalezy.length) { %>
+  <ul class="pop-nalezy">
+    <% nalezy.forEach(function (x) { %>
+    <li><%= KDE[x.pole] || 'V textu' %>: <% if (x.text) { %><strong>„<%= x.text %>“</strong> <%= NALEZY[x.druh] || 'vypadá jako kontakt' %><% } else { %>něco vypadá jako kontakt<% } %></li>
+    <% }) %>
+  </ul>
+  <% if (n.co === 'odpoved' && nalezy.some(x => x.druh === 'castka')) { %>
+  <div>Cenu zboží ani rozpočet zákazníka neposílejte, cenu za práci si pletařky určují samy.</div>
+  <% } %>
+  <% } %>
+  <% if (locals.jenText) { %>
+  <% if (stav.odpoved) { %>
+  <div>Uložená odpověď (<%= [stav.kdo, cas(stav.kdy), stav.iOstatnim ? 'poslaná i ostatním' : ''].filter(Boolean).join(', ') %>):</div>
+  <div class="pop-osloveni-zprava"><%= stav.odpoved %></div>
+  <div>Když ji chcete opravit, zapište nový dotaz s opravou a odpovězte na něj.</div>
+  <% } else if (stav.text) { %>
+  <div>Zákazníkovi odešlo <%= cas(stav.kdy) %>:</div>
+  <div class="pop-osloveni-zprava"><%= stav.text %></div>
+  <% } %>
+  <% napsano.filter(x => x && x[1]).forEach(function ([popisek, text]) { %>
+  <div><%= popisek %>, jen ke čtení:</div>
+  <div class="pop-osloveni-zprava" data-napsano><%= text %></div>
+  <% }) %>
+  <% } %>
+</div>
