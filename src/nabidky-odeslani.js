@@ -8,12 +8,14 @@
 // vidět i v poště. Rozhodnutí majitele z 4. 12. 2026.
 //
 // Postup bez dvojího odeslání a bez přepsání rozhodnutí (plán etapy 2a):
-//   1. kontrola v procesu (dvojklik v jednom procesu, docs/nasazeni.md);
+//   1. kontrola v procesu (dvojklik v jednom procesu, docs/nasazeni.md)
+//      a stažení přílohy k zakázce na míru (src/priloha-nabidky.js). Čeká
+//      se na web, proto mimo transakci a před záborem;
 //   2. pod zámkem poptávky a jejích nabídek (zamkniNabidky) stav, překážky
 //      a zábor odesila_od; zábor mladší než minuta nebo odeslání před
 //      chvílí vrátí „brzy“. Během záboru nabídku nejde upravit, schválit,
 //      odmítnout ani zrušit, takže zákazník dostane přesně to, co se pak
-//      schválí;
+//      schválí. Jestli je to pořád zakázka na míru, se rozhodne znovu tady;
 //   3. e-mail mimo transakci, zámek poptávky se při něm nedrží;
 //   4. pod zámkem dokončení: stav se přepne podmíněně (jen z Rozpracované
 //      nebo Odeslané), snímek odeslaného obsahu jde do historie, poptávka
@@ -25,19 +27,22 @@
 
 import { BrandIncompleteError, brandForShopId, brandReplyTo, brandSender } from './brand.js';
 import { companyReplyToFor, companySenderFor, emailNabidky, sendNabidkaEmail } from './email.js';
-import { prazskeDatum } from './prazsky-cas.js';
+import { jenDatum, prazskeDatum } from './prazsky-cas.js';
 import {
   nastaveniPoptavek, popisStavu, posunStavu, smazatPoPoZprave, soucetRadku, zapisUdalost,
 } from './poptavky.js';
 import {
-  nabidkaDetail, odesilaSe as zaborBezi, popisStavuNabidky, smiAkci, snimekRadku, zamkniNabidky, zapisUdalostNabidky,
+  nabidkaDetail, odesilaSe as zaborBezi, popisStavuNabidky, smiAkci, snimekRadku, vetyKPraci, zakazkaNabidky,
+  zamkniNabidky, zapisUdalostNabidky,
 } from './nabidky.js';
+import { JMENO_PRILOHY, nactiPrilohu } from './priloha-nabidky.js';
 
 /** Proč nabídka odejít nemůže; texty pro detail i náhled. */
 export const PREKAZKY_ODESLANI = Object.freeze({
   stav: 'Nabídka je uzavřená (schválená, odmítnutá nebo zrušená), znovu se neposílá.',
   email: 'Nabídka nemá e-mail zákazníka. Doplňte ho tužkou v kartě Zákazník.',
   radky: 'Nabídka nemá žádný řádek. Doplňte řádky tužkou.',
+  priloha: 'Podmínky v PDF se nepodařilo stáhnout z webu. Zkuste to za chvíli, nebo přílohu vypněte v nastavení e-shopu.',
 });
 
 export function prekazkaOdeslani(n, polozky) {
@@ -75,15 +80,36 @@ export async function odesilatelNabidky(sql, { shop_id: shopId }) {
   };
 }
 
-/** Všechno pro stránku náhledu: detail, odesílatel, předmět, HTML a případná překážka. */
-export async function nahledNabidky(sql, id) {
+/** Jdou s nabídkou přiložené obchodní podmínky? Jen u zakázky na míru a s adresou v nastavení e-shopu. */
+const maPrilohu = ({ naMiru, nastaveni }) => naMiru && nastaveni.nabidka_priloha !== '';
+
+/** Přiložené podmínky, null = nestáhly se. `n` je řádek nabidkaDetail(). */
+const stahniPrilohu = (zakazka, n, log) => nactiPrilohu(zakazka.nastaveni.nabidka_priloha, { web: n.eshop_url, log });
+
+/**
+ * Všechno pro stránku náhledu: detail, odesílatel, předmět, HTML a případná
+ * překážka. U zakázky na míru navíc jméno přílohy (jinak ''), věty k práci
+ * pletařky (vetyKPraci(), částky jen se `smiCastky`) a jestli jí před
+ * odesláním chybí termín dodání.
+ */
+export async function nahledNabidky(sql, id, { smiCastky = false, log = null } = {}) {
   const data = await nabidkaDetail(sql, id);
   if (!data) return null;
-  const odesilatel = await odesilatelNabidky(sql, data.nabidka);
+  const { nabidka, polozky } = data;
+  const odesilatel = await odesilatelNabidky(sql, nabidka);
+  const zakazka = await zakazkaNabidky(sql, { nabidka, shopId: nabidka.shop_id, polozky });
+  const priloha = maPrilohu(zakazka);
   const { subject, html } = emailNabidky({
-    nabidka: data.nabidka, polozky: data.polozky, brand: odesilatel.brand, issuer: odesilatel.issuer,
+    nabidka, polozky, brand: odesilatel.brand, issuer: odesilatel.issuer, naMiru: zakazka.naMiru, priloha,
   });
-  return { ...data, odesilatel, subject, html, prekazka: prekazkaOdeslani(data.nabidka, data.polozky) };
+  let prekazka = prekazkaOdeslani(nabidka, polozky);
+  if (!prekazka && priloha && !(await stahniPrilohu(zakazka, nabidka, log))) prekazka = 'priloha';
+  return {
+    ...data, odesilatel, subject, html, prekazka,
+    priloha: priloha ? JMENO_PRILOHY : '',
+    cenaPrace: await vetyKPraci(sql, { nabidka, polozky, zakazka, smiCastky }),
+    bezTerminu: zakazka.naMiru && !nabidka.dodani_do && smiAkci(nabidka.stav, 'odeslat'),
+  };
 }
 
 // Běží jeden proces (docs/nasazeni.md): souběžné odeslání téže nabídky
@@ -103,6 +129,17 @@ export async function odeslatNabidku(sql, id, { uzivatelId = null, log = null } 
   if (odesilaSeVProcesu.has(id)) return { chyba: 'brzy' };
   odesilaSeVProcesu.add(id);
   try {
+    // 1. Příloha předem. Nabídku, která odejít nemůže, odmítne až zábor.
+    let priloha = null;
+    const detail = await nabidkaDetail(sql, id);
+    if (detail && !prekazkaOdeslani(detail.nabidka, detail.polozky)) {
+      const zakazka = await zakazkaNabidky(sql, { nabidka: detail.nabidka, shopId: detail.nabidka.shop_id, polozky: detail.polozky });
+      if (maPrilohu(zakazka)) {
+        priloha = await stahniPrilohu(zakazka, detail.nabidka, log);
+        if (!priloha) return { chyba: 'priloha' };
+      }
+    }
+
     // 2. Zábor pod zámkem.
     const zabor = await sql.begin(async (tx) => {
       const zamceno = await zamkniNabidky(tx, { nabidkaId: id });
@@ -114,11 +151,15 @@ export async function odeslatNabidku(sql, id, { uzivatelId = null, log = null } 
       if (prekazka) return { chyba: prekazka };
       if (zaborBezi(n)) return { chyba: 'brzy' };
       if (n.odeslana_at && Date.now() - new Date(n.odeslana_at).getTime() < PRED_CHVILI_MS) return { chyba: 'brzy' };
+      // Výběr pletařky i nastavení se mohly během stahování změnit.
+      const zakazka = await zakazkaNabidky(tx, { nabidka: n, shopId: zamceno.poptavka.shop_id, polozky });
+      const sPrilohou = maPrilohu(zakazka);
+      if (sPrilohou && priloha?.adresa !== zakazka.nastaveni.nabidka_priloha) return { chyba: 'priloha' };
       await tx`UPDATE nabidky SET odesila_od = NOW() WHERE id = ${id}`;
-      return { n, polozky, poptavka: zamceno.poptavka };
+      return { n, polozky, poptavka: zamceno.poptavka, naMiru: zakazka.naMiru, sPrilohou };
     });
     if (!zabor.n) return zabor;
-    const { n, polozky, poptavka: p } = zabor;
+    const { n, polozky, poptavka: p, naMiru, sPrilohou } = zabor;
 
     // 3. E-mail mimo transakci.
     const cislaNabidky = { ...n, poptavka_cislo: p.cislo };
@@ -126,7 +167,10 @@ export async function odeslatNabidku(sql, id, { uzivatelId = null, log = null } 
     let vysledek;
     try {
       odesilatel = await odesilatelNabidky(sql, { shop_id: p.shop_id });
-      vysledek = await sendNabidkaEmail({ nabidka: cislaNabidky, polozky, odesilatel });
+      vysledek = await sendNabidkaEmail({
+        nabidka: cislaNabidky, polozky, odesilatel, naMiru,
+        priloha: sPrilohou ? { filename: JMENO_PRILOHY, content: priloha.obsah } : null,
+      });
     } catch (err) {
       // 5. Selhání: zábor pryč, důvod do historie nabídky.
       log?.error({ err, nabidka: id }, 'Nabídku se nepodařilo odeslat');
@@ -142,6 +186,8 @@ export async function odeslatNabidku(sql, id, { uzivatelId = null, log = null } 
     const snimek = {
       komu: n.email, od: odesilatel.from, kopie: odesilatel.bcc || null, predmet: vysledek.subject,
       radky: snimekRadku(polozky), soucet, text: n.text, plati_do: n.plati_do, jazyk: n.jazyk, zprava: vysledek.id || null,
+      // Co zákazník dostal navíc u zakázky na míru: termín dodání (zmenaDodani) a otisk přílohy.
+      ...(naMiru ? { na_miru: true, dodani_do: jenDatum(n.dodani_do), priloha: sPrilohou ? priloha.otisk : null } : {}),
     };
     const dnes = prazskeDatum(new Date());
     const konec = await sql.begin(async (tx) => {

@@ -1,0 +1,210 @@
+<%#
+  Zakázka vybrané pletařky na kartě Pletařky (views/pages/accounting/poptavka.ejs):
+  pruh kroků, rámeček Co teď a sbalené Další možnosti. Bez vybrané jen rámeček:
+  zaplacená zakázka čeká na pletařku.
+
+  Co v tu chvíli jde, spočítala zakazkaNaKarte() v src/pletarky-karta.js, tady se
+  to jen vykreslí. Každá akce je vlastní malý formulář a je buď v rámečku, nebo
+  v Dalších možnostech, nikdy na obou místech. Krok, jehož tlačítko není
+  v TLACITKA, ukáže jen větu.
+
+    include('../../includes/pletarky-zakazka', { krok, prace, vybrana, jmeno, url, cekajicich, nevybranych, neodeslano, cas: casPraha })
+
+  krok         co teď (dalsiKrok() v src/pletarky-postup.js)
+  prace        zakázka vybrané ze zakazkaNaKarte(), nebo null
+  vybrana      řádek jejího oslovení, nebo null; jmeno = jak se jí na kartě říká
+  url          adresa detailu poptávky
+  cekajicich   kolik oslovených čeká na rozhodnutí (zrušení poptávky jim pošle e-mail)
+  nevybranych  kolik oslovených vrácení nebo výměna zase otevře
+  neodeslano   formulář zakázky, který neprošel, s napsaným textem, nebo null
+  cas          datum a čas pro obsluhu
+%>
+<%
+  const cestaKarty = url + '/pletarky';
+  const cestaZakazky = prace ? cestaKarty + '/' + prace.id : '';
+  const kartaVCrm = locals.smiPletarky && vybrana && !vybrana.profil_smazan_at ? '/crm/pletarky/' + encodeURIComponent(vybrana.pletarka_id) : '';
+  const kc = n => Number(n || 0).toLocaleString('cs-CZ') + ' Kč';
+  const dnes = prazskeDatum(new Date());
+  const neprosel = co => neodeslano && neodeslano.co === co ? neodeslano : null;
+  const chybne = (n, pole) => n && (n.pole || []).includes(pole) ? 'aria-invalid="true"' : '';
+
+  // Klíče jsou kódy tlačítek z dalsiKrok(). `trida` = vzhled: v rámečku hlavní, v Dalších možnostech obrysové.
+  const TLACITKA = {
+    'zrusit-poptavku': (trida) => {
+      const komu = vybrana ? `Pletařka ${jmeno} dostane e-mail, že zakázka končí. `
+        : cekajicich ? `Pletařky, které čekají (${cekajicich}), dostanou e-mail, že zakázka končí. ` : '';
+%>
+          <form method="post" action="<%= cestaKarty %>/zrusit" data-potvrdit="Zrušit poptávku <%= poptavka.cislo %>? <%= komu %>Zákazníkovi se nic neposílá.">
+            <button type="submit" class="btn <%= trida %> btn-sm">Zrušit poptávku</button>
+          </form>
+<%  },
+    nastaveni: (trida) => {
+      if (locals.smiNastaveniEshopu) { %>
+          <a class="btn <%= trida %> btn-sm" href="/nastaveni/eshopy/<%= poptavka.shop_id %>?tab=poptavky">Otevřít nastavení</a>
+<%    } else { %>
+          <span class="sekundarni">Odkaz doplní ten, kdo má přístup do Nastavení → Eshopy.</span>
+<%    }
+    },
+    'zapsat-souhlas': (trida) => {
+      if (kartaVCrm) { %>
+          <a class="btn <%= trida %> btn-sm" href="<%= kartaVCrm %>#podminky">Zapsat souhlas z e-mailu</a>
+<%    } else if (!vybrana.profil_smazan_at) { %>
+          <span class="sekundarni">Souhlas zapíše ten, kdo má přístup k Pletařkám v CRM.</span>
+<%    }
+    },
+    prodlouzit: (trida) => { %>
+          <form method="post" action="<%= cestaZakazky %>/plati-dal" data-potvrdit="Platí nabídka pletařky <%= jmeno %> dál? Zapište to, jen když vám to sama potvrdila. Nabídka <%= kc(prace.cena) %> s termínem <%= ceskeDatum(prace.termin) %> bude platit do <%= ceskeDatum(prace.platiDal.do) %>.<%= prace.platiDal.hned ? ' Hned jí odejde závazné potvrzení a vznikne smlouva.' : '' %>">
+            <button type="submit" class="btn <%= trida %> btn-sm">Nabídka platí dál</button>
+          </form>
+<%  },
+    dohoda: (trida) => {
+      const n = neprosel('dohoda');
+      const h = n ? n.hodnoty : { cena: prace.cena ?? '', termin: prace.termin ?? '' };
+      const nasledek = prace.dohoda.poPotvrzeni ? 'Smlouva s pletařkou se tím změní a dostane o tom e-mail.'
+        : 'Nabídka pletařky bude platit dalších 30 dnů.' + (prace.dohoda.hned ? ' Když termín vyjde, odejde jí hned závazné potvrzení a vznikne smlouva.' : '');
+%>
+          <details class="pop-odpoved" <%= n ? 'open' : '' %>>
+            <summary class="btn <%= trida %> btn-sm">Zapsat jinou cenu nebo termín…</summary>
+            <form method="post" action="<%= cestaZakazky %>/dohoda#pletarky" class="pop-odpoved-form" autocomplete="off" data-potvrdit="Zapsat jinou cenu nebo termín? <%= nasledek %>" <%= n ? 'data-neodeslano' : '' %>>
+              <% if (n) { %><%- include('./pletarky-chyba', { n, cas }) %><% } %>
+              <div class="pop-dvojice">
+                <div class="form-group">
+                  <label class="form-label" for="dohodaCena">Cena za práci (Kč)</label>
+                  <input type="number" name="cena" id="dohodaCena" class="form-control" min="1" max="100000" step="1" inputmode="numeric" required value="<%= h.cena %>" <%- chybne(n, 'cena') %>>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="dohodaTermin">Předá dopravci do</label>
+                  <input type="date" name="termin" id="dohodaTermin" class="form-control" min="<%= dnes %>" required value="<%= h.termin %>" <%- chybne(n, 'termin') %>>
+                </div>
+              </div>
+              <small class="form-hint">Jen to, na čem jste se s pletařkou domluvili. Cena pro zákazníka se nezmění.</small>
+              <div><button type="submit" class="btn btn-primary btn-sm">Zapsat</button></div>
+            </form>
+          </details>
+<%  },
+    'poslat-potvrzeni': (trida) => {
+      const n = neprosel('potvrzeni');
+      const pred = prace.potvrzeni;
+      const h = n ? n.hodnoty : { prize: pred.prize, prizeDo: pred.prizeDo };
+%>
+          <details class="pop-odpoved" <%= n ? 'open' : '' %>>
+            <summary class="btn <%= trida %> btn-sm">Poslat závazné potvrzení…</summary>
+            <form method="post" action="<%= cestaZakazky %>/potvrzeni#pletarky" class="pop-odpoved-form" autocomplete="off" data-potvrdit="Poslat závazné potvrzení? Pletařka <%= jmeno %> dostane e-mail a vznikne tím smlouva: <%= kc(prace.cena) %> za práci, předat dopravci do <%= ceskeDatum(prace.termin) %>." <%= n ? 'data-neodeslano' : '' %>>
+              <% if (n) { %><%- include('./pletarky-chyba', { n, cas }) %><% } %>
+              <div class="form-group">
+                <label class="form-label" for="potvrzeniPrize">Jakou přízi jí pošleme</label>
+                <% if (pred.prizeKontrola) { %><small class="form-hint pop-pletarky-chyba">Z nabídky nejde poznat, co všechno je příze. Nechte tu jen tu, kterou pletařka dostane, a tři tečky (…) doplňte, nebo smažte.</small><% } %>
+                <textarea name="prize" id="potvrzeniPrize" class="form-control" rows="3" maxlength="<%= locals.MAX_PRIZE %>" required <%- chybne(n, 'prize') %>><%= h.prize %></textarea>
+                <small class="form-hint">Předvyplněné z nabídky pro zákazníka. Jeho jméno ani kontakt sem nepište.</small>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="potvrzeniPrizeDo">Příze k ní dorazí do</label>
+                <input type="date" name="prize_do" id="potvrzeniPrizeDo" class="form-control" min="<%= pred.prizeOd %>" max="<%= pred.prizeDo %>" required value="<%= h.prizeDo %>" <%- chybne(n, 'prizeDo') %>>
+                <small class="form-hint">Tenhle den jí v potvrzení slíbíme.</small>
+              </div>
+              <% if (pred.terminTesny) { %>
+              <div>
+                <label class="pop-souhlas"><input type="checkbox" name="termin_overen" value="1" <%= h.terminOveren ? 'checked' : '' %>> Pletařka termín potvrdila</label>
+                <small class="form-hint">Od příze do termínu zbývá málo času, zeptejte se jí, jestli to stihne.</small>
+              </div>
+              <% } %>
+              <% if (pred.dobirka) { %>
+              <label class="pop-souhlas"><input type="checkbox" name="dobirka" value="1" <%= h.dobirka ? 'checked' : '' %>> Zákazník platí dobírkou</label>
+              <% } %>
+              <% if (n && n.nalezy) { %>
+              <input type="hidden" name="nalezy" value="<%= n.klic %>">
+              <label class="pop-souhlas"><input type="checkbox" name="potvrzeno" value="1"> Text je v pořádku, odeslat</label>
+              <% } %>
+              <div><button type="submit" class="btn btn-primary btn-sm">Poslat závazné potvrzení</button></div>
+            </form>
+          </details>
+<%  },
+    stitek: (trida) => {
+      if (kartaVCrm) { %>
+          <a class="btn <%= trida %> btn-sm" href="<%= kartaVCrm %>#stitky">Vytvořit štítek Zásilkovny</a>
+<%    } else if (!vybrana.profil_smazan_at) { %>
+          <span class="sekundarni">Štítek vytvoří ten, kdo má přístup k Pletařkám v CRM.</span>
+<%    }
+    },
+    'prize-odeslana': (trida) => { %>
+          <form method="post" action="<%= cestaKarty %>/prize-odeslana" data-potvrdit="Příze už je na cestě? Stav poptávky se změní na Příze odeslaná.<%= prace.bezPotvrzeni ? ' ' + prace.bezPotvrzeni : '' %>">
+            <button type="submit" class="btn <%= trida %> btn-sm">Příze odeslaná</button>
+          </form>
+<%  },
+  };
+
+  // Vrátit výběr, nebo vyměnit pletařku: moznostiVyberu() pustí nejvýš jedno.
+  const formularVyberu = (trida) => {
+    const { akce, duvody, varovani, varovaniDuvodu } = prace.vyber;
+    const [popis, proc, nasledek] = akce === 'vratit'
+      ? ['Vrátit výběr', 'Proč výběr vracíte', `Vrátit výběr pletařky ${jmeno}? Zakázka bude zase volná. Když jste ji vybrali omylem, dostane omluvný e-mail.`]
+      : ['Vyměnit pletařku', 'Proč pletařku měníte', `Vyměnit pletařku ${jmeno}? Zakázka pro ni končí a dostane o tom e-mail. Potom hned vyberte jinou.`];
+%>
+          <details class="pop-odpoved">
+            <summary class="btn <%= trida %> btn-sm"><%= popis %>…</summary>
+            <form method="post" action="<%= cestaZakazky %>/<%= akce %>" class="pop-odpoved-form" data-potvrdit="<%= nasledek %>">
+              <% varovani.forEach(function (v) { %><div class="pop-pletarky-chyba"><%= v %></div><% }) %>
+              <fieldset class="pop-odpoved-zajem pop-duvody">
+                <legend class="form-label"><%= proc %></legend>
+                <% Object.entries(duvody).forEach(function ([kod, text]) { %>
+                <label><input type="radio" name="duvod" value="<%= kod %>" required> <%= text %></label>
+                <% if (varovaniDuvodu[kod]) { %><small class="form-hint pop-pletarky-chyba"><%= varovaniDuvodu[kod] %></small><% } %>
+                <% }) %>
+              </fieldset>
+              <% if (nevybranych) { %>
+              <label class="pop-souhlas"><input type="checkbox" name="napsat_ostatnim" value="1"> Napsat ostatním, že je zakázka zase volná</label>
+              <small class="form-hint">Jejich nabídky už skončily. Než některou vyberete, ověřte, že platí dál.</small>
+              <% } %>
+              <% if (akce === 'vymenit') { %><small class="form-hint">Zákazníkovi se nic neposílá a cena pro něj zůstává.</small><% } %>
+              <div><button type="submit" class="btn btn-primary btn-sm"><%= popis %></button></div>
+            </form>
+          </details>
+<%
+  };
+  const potvrzeniZnovu = (trida) => { %>
+          <form method="post" action="<%= cestaZakazky %>/potvrzeni" data-potvrdit="Poslat závazné potvrzení znovu? Pletařka dostane stejný e-mail jako poprvé, na smlouvě se nic nemění.">
+            <input type="hidden" name="znovu" value="1">
+            <button type="submit" class="btn <%= trida %> btn-sm">Poslat závazné potvrzení znovu</button>
+          </form>
+<%
+  };
+
+  const vRamecku = prace ? prace.tlacitko : krok.tlacitko && krok.tlacitko.kod;
+  const mimoRamecek = kod => vRamecku !== kod && TLACITKA[kod];
+  const moznosti = prace ? [
+    prace.vyber.akce && formularVyberu,
+    prace.dohoda && mimoRamecek('dohoda'),
+    prace.platiDal && mimoRamecek('prodlouzit'),
+    prace.potvrzeni && mimoRamecek('poslat-potvrzeni'),
+    prace.potvrzeno && potvrzeniZnovu,
+  ].filter(Boolean) : [];
+  // Formulář, který neprošel, nesmí zůstat sbalený.
+  const otevrit = Boolean(neodeslano) && { dohoda: 'dohoda', potvrzeni: 'poslat-potvrzeni' }[neodeslano.co] !== vRamecku;
+
+  // Věta, co udělat dřív: u zakázky rozjeté bez potvrzení patří k poznámce nad krokem, jinak ke kroku.
+  const nejdriv = () => {
+    if (!prace || !prace.nejdriv) return;
+%> <%= prace.nejdriv.text %><% if (prace.nejdriv.tlacitko === 'zapsat-souhlas' && vRamecku !== 'zapsat-souhlas' && kartaVCrm) { %> <a href="<%= kartaVCrm %>#podminky">Zapsat souhlas z e-mailu</a><% } %><%
+  };
+%>
+<% if (prace) { %>
+      <ol class="pop-kroky" aria-label="Postup zakázky">
+        <% prace.kroky.forEach(function (k) { %>
+        <li class="pop-krok-<%= k.stav %>"<%- k.stav === 'ted' ? ' aria-current="step"' : '' %>><%= k.nazev %><% if (k.stav === 'hotovo') { %><span class="sr-only"> (hotovo)</span><% } %></li>
+        <% }) %>
+      </ol>
+<% } %>
+      <div class="pop-co-ted<%= krok.naliehave ? ' pop-co-ted-hned' : '' %>">
+        <h3 class="pop-dotazy-nadpis">Co teď</h3>
+        <% if (krok.poznamka) { %><div class="sekundarni"><%= krok.poznamka %><% nejdriv(); %></div><% } %>
+        <div class="pop-co-ted-text"><%= krok.text %><% if (!krok.poznamka) nejdriv(); %></div>
+        <% if (TLACITKA[vRamecku]) { %>
+        <div class="pop-osloveni-akce"><% TLACITKA[vRamecku]('btn-primary'); %></div>
+        <% } %>
+      </div>
+<% if (moznosti.length) { %>
+      <details class="pop-odpoved" <%= otevrit ? 'open' : '' %>>
+        <summary class="btn btn-outline btn-sm">Další možnosti…</summary>
+        <div class="pop-osloveni-akce"><% moznosti.forEach(ukaz => ukaz('btn-outline')); %></div>
+      </details>
+<% } %>

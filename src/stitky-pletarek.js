@@ -47,6 +47,9 @@ export const STAVY_STITKU = Object.freeze([
   ['zahozena', 'Zahozena'],
 ]);
 
+/** Stavy štítku, se kterým příze k pletařce jde nebo může jít. Zrušený a zahozený se nepočítá. */
+export const STAVY_PLATNEHO_STITKU = Object.freeze(['podava_se', 'vytvorena', 'nejista']);
+
 /**
  * Výchozí formulář štítku: příjemcem je pletařka. Jméno, příjmení a telefon
  * z účtu e-shopu (jinak z kontaktu, jak je dává pletarkaDetail), e-mail
@@ -225,7 +228,15 @@ export async function vytvorStitek(sql, { pletarkaId, udaje, user, fetchImpl, en
   // z nejvyššího dosavadního a zahozené záznamy své číslo drží. Uvolní ho jen
   // řádek smazaný po odmítnutí, a taková zásilka u Zásilkovny nevznikla.
   const stitek = await sql.begin(async (tx) => {
-    if (poptavka) await tx`SELECT 1 FROM poptavky WHERE id = ${poptavka.id} FOR NO KEY UPDATE`;
+    if (poptavka) {
+      await tx`SELECT 1 FROM poptavky WHERE id = ${poptavka.id} FOR NO KEY UPDATE`;
+      // Mezi čtením výš a zámkem mohla obsluha výběr vrátit, pletařku vyměnit nebo poptávku zrušit:
+      // balík s přízí by šel té, která už zakázku nemá.
+      const [vybrana] = await tx`
+        SELECT 1 FROM poptavky_pletarky WHERE poptavka_id = ${poptavka.id} AND pletarka_id = ${p.id} AND stav = 'vybrana'
+      `;
+      if (!vybrana) return { chyba: 'zakazka' };
+    }
     const [r] = await tx`
       INSERT INTO pletarky_stitky (pletarka_id, shop_id, poptavka_id, klic, odesilatel, jmeno, prijmeni, email, telefon,
                                    misto_id, misto_nazev, hodnota, hmotnost, created_by)
@@ -246,6 +257,7 @@ export async function vytvorStitek(sql, { pletarkaId, udaje, user, fetchImpl, en
     return { ...r, cislo: cisloZasilky };
   });
   if (!stitek) return { duplicitni: true };
+  if (stitek.chyba) return stitek;
 
   let z;
   try {

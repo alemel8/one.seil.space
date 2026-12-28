@@ -24,6 +24,9 @@ import postgres from 'postgres';
 import sharp from 'sharp';
 import { PRESKOCIT, lokalniDatabaze, pozadavky, prihlas, serverBezi } from './pomocnici/server.js';
 import { hodnotyFormulare, vykresliStranku } from './pomocnici/render.js';
+import {
+  DILNA, QID, SEIL, alert, dekoduj, detail, dot, formular, formulare, jenKeCteni, karta, kdy, odpovezeny, osl, vKarte,
+} from './pomocnici/karta-pletarek.js';
 import { verejna } from './pomocnici/verejne.js';
 import { dejPodprojekty, projektSEshopy } from './pomocnici/podprojekty.js';
 import { JAZYKY } from '../src/routes/poptavky.js';
@@ -31,12 +34,8 @@ import { STAVY_OSLOVENI } from '../src/pletarky-rozeslani.js';
 import { pletarkaProEshop, pridejUkazku, registrujUcetEshopu, smazatPletarku, zalozPletarku } from '../src/pletarky.js';
 import { pridatFotku, zalozPraci } from '../src/pletarky-reference.js';
 import {
-  KATEGORIE_PRILOH_POPTAVKY, KANALY, MAX_ODKAZ_PLETAREK, STAVY_POPTAVEK, ZALOZKY_POPTAVEK, ZDROJE_POPTAVEK,
-  normalizujOdkazPletarek, zalozPoptavku,
+  KANALY, MAX_ODKAZ_PLETAREK, STAVY_POPTAVEK, ZALOZKY_POPTAVEK, ZDROJE_POPTAVEK, normalizujOdkazPletarek, zalozPoptavku,
 } from '../src/poptavky.js';
-import { PREKAZKY_ZALOZENI } from '../src/nabidky.js';
-import { sestavRetez } from '../src/navazane-doklady.js';
-import { sVzhledem } from '../src/eshop-vzhled.js';
 import { strankovani } from '../src/strankovani.js';
 import { prazskeDatum, pridejDny } from '../src/prazsky-cas.js';
 import { deleteAttachment } from '../src/attachments.js';
@@ -47,99 +46,8 @@ const VYNECHALI = 'Tři tečky (…) jsou místo údaje, který vypadal jako jm�
   + 'Porovnejte text s dotazem nahoře, chybějící čísla doplňte a zbylé tři tečky smažte.';
 const ZMENENA = 'Pletařka mezitím odpověď změnila. Zkontrolujte ji a potvrďte znovu.';
 
-/** Text z HTML zpátky: entity, které píše EJS. */
-const dekoduj = (s) => s.replace(/&(amp|lt|gt|#34|#39);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', '#34': '"', '#39': "'" }[e]));
-
-/** Karta Pletařky v detailu: od jejího id po Historii. */
-function vKarte(html) {
-  const od = html.indexOf('id="pletarky"');
-  return od < 0 ? '' : html.slice(od, html.indexOf('>Historie</h2>', od));
-}
-
-/** Formuláře stránky: [{ akce, html, hodnoty (co prohlížeč odešle), otevreny (<details open>) }]. */
-function formulare(html) {
-  return [...html.matchAll(/<form\b[^>]*\baction="([^"]*)"[^>]*>[\s\S]*?<\/form>/g)].map((m) => {
-    const pred = html.slice(0, m.index);
-    const details = pred.slice(pred.lastIndexOf('<details'));
-    return {
-      akce: m[1], html: m[0],
-      hodnoty: hodnotyFormulare(`<form id="f">${m[0].replace(/^<form\b[^>]*>/, '')}`, 'f'),
-      otevreny: !details.includes('</details>') && /^<details\b[^>]*\bopen\b/.test(details),
-    };
-  });
-}
-/** Jediný formulář, jehož adresa končí na `konec`; undefined, když není. */
-function formular(html, konec) {
-  const nalezene = formulare(html).filter((f) => f.akce.endsWith(konec));
-  assert.ok(nalezene.length <= 1, `formulář ${konec} je na stránce ${nalezene.length}×`);
-  return nalezene[0];
-}
-/** Obsah hlášky (role="alert") jako text. */
-const alert = (html) => dekoduj([...html.matchAll(/role="alert"[^>]*>([\s\S]*?)(?=<div class="form-group">|<fieldset|<form|<section|<ul class="pop-pletarky-stav"|<\/form>)/g)]
-  .map((m) => m[1]).join(' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')).trim();
-/** Text jen ke čtení, který obsluha napsala a formulář už nabídnout nejde. */
-const jenKeCteni = (html) => [...html.matchAll(/data-napsano>([\s\S]*?)<\/div>/g)].map((m) => dekoduj(m[1]));
-
 // ── A) Šablony ─────────────────────────────────────────────────
 
-const SEIL = sVzhledem({ id: null, slug: '', name: 'SEIL', color_primary: null, logo_mark_url: null });
-const DILNA = sVzhledem({ id: 2, slug: 'dilnavlnenka', name: 'Dílna Vlněnka', active: true, color_primary: '#B5536B', logo_mark_url: '' });
-const kdy = (den, hodina = 9) => new Date(Date.UTC(2026, 11, den, hodina));
-const QID = (n) => String(n).padStart(32, '0');
-
-/** Detail poptávky bez proměnných karty Pletařky (jako ho vykreslují starší testy). */
-function detail({ poptavka: p = {}, ...prepis } = {}) {
-  const radek = {
-    id: 'pop1', cislo: 'POP26-0007', shop_id: 2, zdroj: 'eshop', typ: 'Upletení', nazev: 'Svetr', stav: 'nova',
-    jmeno: 'Jana Nováková', email: 'jana@pletarky-test.cz', telefon: '', firma: '', ico: '', jazyk: 'cs', zprava: 'Dobrý den', udaje: [],
-    zdroj_url: '', souhlas_text: '', souhlas_at: null, crm_contact_id: null, crm_company_id: null, vyrizuje: null, zhotovitel: '',
-    nabidka_text: '', nabidka_plati_do: null, nabidka_odeslana_at: null, poznamka_obsluhy: '', smazat_po: new Date('2027-12-01T00:00:00Z'),
-    shop_order_id: null, prijato_at: kdy(1), eshop_nazev: 'Dílna Vlněnka', eshop_slug: 'dilnavlnenka', eshop_aktivni: true,
-    vyrobni_kroky: true, uchovani_mesicu: 12, kontakt_jmeno: null, kontakt_prijmeni: null, kontakt_email: null, crm_firma: null,
-    objednavka_cislo: null, objednavka_stav: null, vyrizuje_jmeno: null, vyrizuje_prijmeni: null, vyrizuje_public_id: null, ...p,
-  };
-  return vykresliStranku('accounting/poptavka', {
-    poptavka: radek, polozky: [], soubory: [], udalosti: [], eshop: DILNA, vsechny: [DILNA], SEIL, lide: [],
-    JAZYKY, KATEGORIE_PRILOH_POPTAVKY, ZDROJE_POPTAVEK, STAVY_POPISKY: STAVY_POPTAVEK, stavy: STAVY_POPTAVEK, soucet: 0, eshopLzeMenit: false,
-    smiCrm: true, hledatKontakt: '', nalezeneKontakty: [], nelzeSmazat: null, chybaSmazani: null, ulozeno: null, error: null,
-    rezimUprav: false, kartaHlasky: null, nabidky: [],
-    retez: sestavRetez({ poptavka: radek, nabidky: [], order: null }, {
-      prava: { poptavka: true, nabidky: true, objednavka: true, faktury: true }, kotva: { poptavkaId: radek.id },
-    }),
-    ridiSeNabidkou: false, smiNabidky: true, prekazkaNabidky: null, PREKAZKY_ZALOZENI, nabidkaPostaru: false,
-    ...prepis,
-  });
-}
-
-/** Oslovení jako z osloveniPoptavky(). */
-const osl = (id, stav, prepis = {}) => ({
-  id, pletarka_id: `pl${id}`, stav, cena_prace: stav === 'nabidla' ? 1500 : null, termin: stav === 'nabidla' ? new Date('2027-01-20T00:00:00Z') : null,
-  zprava: '', predloha_odeslana: false, odeslano_at: kdy(2), odpoved_at: ['nabidla', 'odmitla'].includes(stav) ? kdy(3) : null, rozhodnuto_at: null,
-  zapsal: null, chyba: '', created_at: kdy(2), profil_smazan_at: null, pletarka_stav: 'spolupracuje', jmeno: `Pletařka ${id}`, ...prepis,
-});
-/** Dotaz jako z kartaOtazek(): čeká na odpověď. */
-const dot = (n, osloveniId, prepis = {}) => ({
-  id: QID(n), osloveni_id: osloveniId, pletarka_id: `pl${osloveniId}`, jmeno: `Pletařka ${osloveniId}`, ve_hre: true, text: 'Jak dlouhý má být rukáv?',
-  z_uctu: true, polozena_at: kdy(4), zapsal_jmeno: null, zakaznikovi_text: '', zakaznikovi_at: null, zakaznikovi_jmeno: null,
-  odpoved: '', odpoved_at: null, odpovedel_jmeno: null, i_ostatnim: false, lze_vsem: true, ostatnich: 1,
-  navrh_ostatnim: prepis.text ?? 'Jak dlouhý má být rukáv?', navrh_zakaznikovi: prepis.text ?? 'Jak dlouhý má být rukáv?', ...prepis,
-});
-const odpovezeny = (n, osloveniId, prepis = {}) => dot(n, osloveniId, {
-  odpoved: 'Dlouhý, 62 cm.', odpoved_at: kdy(5), odpovedel_jmeno: 'Olga Obsluhová', lze_vsem: undefined, ostatnich: undefined, ...prepis,
-});
-
-/** Karta s daty z routy (kartaPletarek): dva dotazy čekají, tři pletařky jsou ve hře. */
-function karta({ poptavka: p = {}, otazky = [dot(1, 12), dot(2, 11)], spolecne = [], veHre = [11, 12, 13], ...prepis } = {}) {
-  return detail({
-    poptavka: p, osloveni: [osl(11, 'nabidla'), osl(12, 'odeslano'), osl(13, 'odmitla')],
-    rozeslani: { rozeslat: false, predloha_pletarkam: false, rozeslano_at: kdy(2) }, kandidatu: 0, znackaPletarek: null, automatikaPletarek: false,
-    predlohaPletarek: { pocet: 0, rucne: 0, chybi: 0 }, STAVY_OSLOVENI, STARI_DNI: 7, smiPletarky: true,
-    dotazy: { ceka: otazky.filter((t) => t.ve_hre && !t.odpoved_at).length, veHre, otazky, spolecne },
-    dotazZakaznikovi: { email: 'jana@pletarky-test.cz', kopie: 'obchod@pletarky-test.cz', anglicky: false },
-    externiIdDotazu: '0f9d3a52-0000-4000-8000-000000000001', LIMITY_DOTAZU: { otazka: 2000, odpoved: 4000 },
-    ...prepis,
-  });
-}
 const odpoved = (n) => `/otazky/${QID(n)}/odpoved#pletarky`;
 const zakaznikovi = (n) => `/otazky/${QID(n)}/zakaznikovi#pletarky`;
 const ZAPSAT = '/pletarky/otazka#pletarky';
@@ -153,13 +61,11 @@ describe('karta Pletařky: dotazy v šabloně', () => {
     const k = vKarte(html);
     for (const nove of ['Zapsat dotaz…', 'Upřesnění pro všechny', 'Zeptat se zákazníka', 'data-neproslo', 'data-napsano']) assert.ok(!k.includes(nove), nove);
     assert.ok(!html.includes('Čeká na odpověď'));
-    assert.deepEqual(formulare(k).map((f) => f.akce), ['11/vybrat', '11/odpoved', '12/vybrat', '12/odpoved'].map((a) => `${CESTA}/pop1/pletarky/${a}`));
+    assert.deepEqual(formulare(k).map((f) => f.akce), ['11/vybrat', '11/odpoved', '12/odpoved'].map((a) => `${CESTA}/pop1/pletarky/${a}`));
     assert.ok(formulare(k).every((f) => !f.otevreny));
     // Odpověď, jak ji karta ukázala, nese Vybrat i Změnit odpověď.
-    for (const co of ['vybrat', 'odpoved']) {
-      assert.equal(formular(k, `/11/${co}`).hodnoty.videna_odpoved, kdy(3).toISOString(), co);
-      assert.equal(formular(k, `/12/${co}`).hodnoty.videna_odpoved, '', `${co}: bez odpovědi prázdné`);
-    }
+    for (const co of ['vybrat', 'odpoved']) assert.equal(formular(k, `/11/${co}`).hodnoty.videna_odpoved, kdy(3).toISOString(), co);
+    assert.equal(formular(k, '/12/odpoved').hodnoty.videna_odpoved, '', 'bez odpovědi prázdné');
   });
 
   test('pod záhlavím počet čekajících s odkazem na kartu, jen když nějaké čekají', async () => {
@@ -390,17 +296,22 @@ describe('karta Pletařky: formulář, který neprošel', () => {
   });
 
   test('změna odpovědi pletařky: napsané hodnoty a vedle nich, co platí teď', async () => {
-    const zmena = await karta({ otazka: { co: 'zmena', oid: 11, chyba: ZMENENA, pole: ['cena'], hodnoty: { zajem: 'ano', cena: '1 200', termin: '2027-02-01', zprava: 'Ranní <b>e-mail</b>' } } });
+    const zmena = await karta({ otazka: { co: 'zmena', oid: 11, chyba: ZMENENA, pole: ['cena'], hodnoty: {
+      zajem: 'ano', cena: '1 200', termin: '2027-02-01', odpovedDne: '2026-12-02', platiDo: '2027-01-15', zprava: 'Ranní <b>e-mail</b>',
+    } } });
     const f = formular(zmena, '/11/odpoved');
     assert.ok(f.otevreny && !formular(zmena, '/12/odpoved').otevreny);
-    assert.deepEqual(f.hodnoty, { videna_odpoved: kdy(3).toISOString(), zajem: 'ano', cena: '1 200', termin: '2027-02-01', zprava: 'Ranní <b>e-mail</b>' });
+    assert.deepEqual(f.hodnoty, {
+      videna_odpoved: kdy(3).toISOString(), zajem: 'ano', cena: '1 200', termin: '2027-02-01', odpoved_dne: '2026-12-02', plati_do: '2027-01-15',
+      zprava: 'Ranní <b>e-mail</b>',
+    });
     // Zpráva zapsaná za pletařku je v jejím účtu, není to místo pro poznámky obsluhy.
     assert.ok(f.html.includes('Pletařka ji uvidí ve svém účtu. Jméno zákazníka ani vlastní poznámky do ní nepište.'));
     assert.match(alert(f.html), /Odpověď pletařky se nezapsala\. Pletařka mezitím odpověď změnila\. Zkontrolujte ji a potvrďte znovu\. Uloženo teď: má zájem, cena za práci 1\s500 Kč, termín 20\. 1\. 2027\./);
     // Po výběru už změnit nejde, napsané zůstane ke čtení.
     const pozde = await karta({ osloveni: [osl(11, 'vybrana', { cena_prace: 1500 })], veHre: [11], otazky: [],
-      otazka: { co: 'zmena', oid: 11, chyba: 'x', pole: [], hodnoty: { zajem: 'ano', cena: '1200', termin: '2027-02-01', zprava: 'Ranní e-mail' } } });
-    assert.deepEqual(jenKeCteni(pozde), ['Má zájem, cena za práci 1200, termín 2027-02-01', 'Ranní e-mail']);
+      otazka: { co: 'zmena', oid: 11, chyba: 'x', pole: [], hodnoty: { zajem: 'ano', cena: '1200', termin: '2027-02-01', odpovedDne: '', platiDo: '2027-01-15', zprava: 'Ranní e-mail' } } });
+    assert.deepEqual(jenKeCteni(pozde), ['Má zájem, cena za práci 1200, termín 2027-02-01, nabídka platí do 2027-01-15', 'Ranní e-mail']);
     // Vybrat ze staré karty: hláška řekne, co platí teď.
     const vyber = vKarte(await karta({ kartaHlasky: 'pletarky', error: ZMENENA, zmenenaOdpoved: 11 }));
     assert.match(alert(vyber), /potvrďte znovu\. Pletařka 11 teď: má zájem, cena za práci 1\s500 Kč, termín 20\. 1\. 2027 \./);
@@ -893,13 +804,14 @@ describe('dotazy pletařek proti serveru', { skip: PRESKOCIT }, () => {
     await presmeruje(await u.vse.post(adresa, cerstva.hodnoty), p, 'saved=pletarky-vyber');
     assert.equal((await oslov(o)).stav, 'vybrana');
 
-    // Karta bez odpovědi, pletařka mezitím odpověděla; a stránka otevřená přes nasazení (bez pole) jako dřív.
+    // Dokud neodpověděla, Vybrat na kartě není. Stránka otevřená přes nasazení ho ještě má: s prázdnou
+    // odpovědí, když pletařka mezitím odpověděla, a ještě starší bez pole, jako dřív.
     const q = await poptavka();
     const o2 = await osloveni(q, 'a');
-    const bezOdpovedi = formular(await detailHtml(q), `/${o2}/vybrat`).hodnoty;
-    assert.equal(bezOdpovedi.videna_odpoved, '');
+    assert.equal(formular(await detailHtml(q), `/${o2}/vybrat`), undefined);
+    await presmeruje(await u.vse.post(`${q.url}/pletarky/${o2}/vybrat`, { videna_odpoved: '' }), q, 'error=pletarky-zakazka-bez-nabidky');
     await sql`UPDATE poptavky_pletarky SET stav = 'nabidla', cena_prace = 900, termin = ${TERMIN}, odpoved_at = NOW() WHERE id = ${o2}`;
-    await presmeruje(await u.vse.post(`${q.url}/pletarky/${o2}/vybrat`, bezOdpovedi), q, `error=pletarky-zakazka-zmenena&vyber=${o2}`);
+    await presmeruje(await u.vse.post(`${q.url}/pletarky/${o2}/vybrat`, { videna_odpoved: '' }), q, `error=pletarky-zakazka-zmenena&vyber=${o2}`);
     assert.equal((await oslov(o2)).stav, 'nabidla');
     await presmeruje(await u.vse.post(`${q.url}/pletarky/${o2}/vybrat`), q, 'saved=pletarky-vyber');
     assert.equal((await oslov(o2)).stav, 'vybrana');
@@ -1187,6 +1099,11 @@ describe('dotazy pletařek proti serveru', { skip: PRESKOCIT }, () => {
     let html = await stranka('&upravit=1');
     assert.ok(html.includes('name="pletarky_odkaz"') && html.includes('Vyplňte až po spuštění stránek na webu. E-maily pletařkám pak dostanou tlačítko do účtu.'));
     assert.ok(html.includes('placeholder="https://www.pletarky-test.cz/muj-ucet/zakazky"'), 'ukázka z adresy e-shopu');
+    const NA_MIRU = 'Zakázku na míru jde zaplatit jen předem: příze jde pletařce a balík zákazníkovi vznikne, až poptávku přepnete na Poslat zákazníkovi.';
+    assert.ok(html.includes(NA_MIRU), 'nápověda přepínače Zakázky z nabídky');
+    const expedice = async () => (await u.vse.get(`${adr}?tab=expedice`)).text();
+    const BALIK = 'Balík zákazníkovi ze zakázky na míru vznikne, až poptávku přepnete na Poslat zákazníkovi. Starší zaplacené objednávky';
+    assert.ok((await expedice()).includes(BALIK), 'nápověda přepínače Balík po zaplacení převodem');
 
     assert.equal(await uloz({ pletarky_odkaz: ` ${ODKAZ}/ ` }), `${adr}?tab=poptavky&saved=1`);
     assert.equal((await nastaveni()).pletarky_odkaz, ODKAZ);
@@ -1210,7 +1127,10 @@ describe('dotazy pletařek proti serveru', { skip: PRESKOCIT }, () => {
     assert.deepEqual([(await nastaveni()).pletarky_odkaz, (await nastaveni()).uchovani_mesicu], [ODKAZ, 18]);
     await uloz({ vyrobni_kroky: '' });
     assert.deepEqual([(await nastaveni()).pletarky_odkaz, (await nastaveni()).vyrobni_kroky], [ODKAZ, false]);
-    assert.ok(!(await stranka('&upravit=1')).includes('name="pletarky_odkaz"'), 'bez výrobních kroků pole není');
+    html = await stranka('&upravit=1');
+    assert.ok(!html.includes('name="pletarky_odkaz"') && !html.includes(NA_MIRU), 'bez výrobních kroků pole ani nápověda není');
+    html = await expedice();
+    assert.ok(html.includes('se balík nepodá nikdy. Starší zaplacené objednávky') && !html.includes('zakázky na míru'), 'ani výjimka u balíku');
     await uloz({ vyrobni_kroky: '1' });
     // Vymazání vrátí e-maily k podobě bez tlačítka.
     await uloz({ pletarky_odkaz: '' });
@@ -1225,6 +1145,70 @@ describe('dotazy pletařek proti serveru', { skip: PRESKOCIT }, () => {
     uklid.shops.push(novy.id);
     const adrNovy = await verejna(sql, `/nastaveni/eshopy/${novy.id}`);
     assert.equal((await u.vse.post(`${adrNovy}/poptavky`, { uchovani_mesicu: '12', povolene_domeny: '', email_upozorneni: '' })).status, 302);
-    assert.equal((await sql`SELECT pletarky_odkaz FROM shop_poptavky WHERE shop_id = ${novy.id}`)[0].pletarky_odkaz, '');
+    const VYCHOZI = { pletarky_odkaz: '', prirazka_prace: 0, zakazek_bez_ico: 2, podminky_odkaz: '', nabidka_priloha: '', stitek_v_emailu: true };
+    assert.deepEqual({ ...(await sql`SELECT pletarky_odkaz, prirazka_prace, zakazek_bez_ico, podminky_odkaz, nabidka_priloha, stitek_v_emailu FROM shop_poptavky WHERE shop_id = ${novy.id}`)[0] }, VYCHOZI);
+  });
+
+  test('nastavení práce pletařek: přirážka, zakázky bez IČO, podmínky, příloha a štítek; chybné neuloží nic, chybějící nechá uložené', async () => {
+    const adr = await verejna(sql, `/nastaveni/eshopy/${shop.neuplna.id}`);
+    const POLE = ['prirazka_prace', 'zakazek_bez_ico', 'podminky_odkaz', 'nabidka_priloha', 'stitek_v_emailu'];
+    const nastaveni = async () => ({ ...(await sql`SELECT prirazka_prace, zakazek_bez_ico, podminky_odkaz, nabidka_priloha, stitek_v_emailu, uchovani_mesicu FROM shop_poptavky WHERE shop_id = ${shop.neuplna.id}`)[0] });
+    const stranka = async (dotazAdresy = '') => (await u.vse.get(`${adr}?tab=poptavky${dotazAdresy}`)).text();
+    const uloz = async (pole) => {
+      const telo = { uchovani_mesicu: '12', povolene_domeny: '', email_upozorneni: '', vyrizuje: '', vyrobni_kroky: '1', ...pole };
+      const res = await u.vse.post(`${adr}/poptavky`, Object.entries(telo).flatMap(([k, v]) => [v].flat().map((x) => [k, x])));
+      assert.equal(res.status, 302);
+      return res.headers.get('location');
+    };
+    const ulozeno = `${adr}?tab=poptavky&saved=1`;
+    const WEB = 'https://www.pletarky-test.cz';
+    const dobre = { prirazka_prace: 25, zakazek_bez_ico: 3, podminky_odkaz: `${WEB}/podminky-spoluprace`, nabidka_priloha: `${WEB}/dokumenty/obchodni-podminky.pdf`, stitek_v_emailu: false, uchovani_mesicu: 12 };
+
+    await uloz({});
+    let html = await stranka();
+    for (const text of ['Nevyplněný: závazné potvrzení zakázky pletařkám neodchází', 'Nevyplněná: nabídka odchází bez přílohy', 'V příloze e-mailu s číslem zásilky', 'Nejvýš 2', '0 %']) assert.ok(html.includes(text), text);
+    html = await stranka('&upravit=1');
+    for (const text of ['Přirážka k práci pletařky (%)', 'Zakázek bez IČO za 12 měsíců', 'Změna čísla znamená i nové znění podmínek a text na webu.', 'Odkaz na podmínky spolupráce', 'Příloha nabídky (PDF)', 'Podací štítek posílat pletařce e-mailem']) {
+      assert.ok(html.includes(text), text);
+    }
+    const h = hodnotyFormulare(html, 'formPoptavky');
+    assert.deepEqual([h.prirazka_prace, h.zakazek_bez_ico, h.podminky_odkaz, h.nabidka_priloha, h.stitek_v_emailu], ['0', '2', '', '', '1']);
+
+    // Vypnutý přepínač pošle jen skryté prázdné pole, zapnutý obojí.
+    assert.equal(await uloz({ prirazka_prace: ' 25 ', zakazek_bez_ico: '3', podminky_odkaz: `${WEB}/podminky-spoluprace/`, nabidka_priloha: dobre.nabidka_priloha, stitek_v_emailu: '' }), ulozeno);
+    assert.deepEqual(await nastaveni(), dobre);
+    html = await stranka();
+    for (const text of ['25 %', 'Nejvýš 3', dobre.podminky_odkaz, dobre.nabidka_priloha, 'Neposílá se, v e-mailu je jen číslo zásilky']) assert.ok(html.includes(text), text);
+    assert.equal(hodnotyFormulare(await stranka('&upravit=1'), 'formPoptavky').stitek_v_emailu, '', 'vypnutý přepínač formulář pošle, ne vynechá');
+
+    const CIZI = [`http://www.pletarky-test.cz/x`, `${WEB}/x?a=1`, `${WEB}/x#y`, 'https://a:b@www.pletarky-test.cz/x', 'https://www.pletarky-tset.cz/x', WEB, 'podminky'];
+    for (const [pole, kod, spatne, text] of [
+      ['prirazka_prace', 'prirazka', ['', '-1', '501', '12,5', '1e2', 'x'], 'Přirážka k práci pletařky musí být celé číslo od 0 do 500. Nic se neuložilo.'],
+      ['zakazek_bez_ico', 'bez-ico', ['', '-1', '51', '2.5'], 'Zakázek bez IČO za 12 měsíců musí být celé číslo od 0 do 50. Nic se neuložilo.'],
+      ['podminky_odkaz', 'podminky', CIZI, 'Odkaz na podmínky spolupráce musí začínat https:// a vést na stránku na webu e-shopu'],
+      ['nabidka_priloha', 'priloha', CIZI, 'Adresa přílohy nabídky musí začínat https:// a vést na PDF na webu e-shopu'],
+    ]) {
+      for (const hodnota of spatne) {
+        assert.equal(await uloz({ [pole]: hodnota, uchovani_mesicu: '24' }), `${adr}?tab=poptavky&error=poptavky-${kod}&upravit=1`, `${pole}: ${hodnota}`);
+      }
+      assert.ok((await stranka(`&error=poptavky-${kod}&upravit=1`)).includes(text), kod);
+    }
+    assert.deepEqual(await nastaveni(), dobre, 'chybné neuloží ani ostatní pole');
+    for (const [pole, krajni] of [['prirazka_prace', ['0', '500']], ['zakazek_bez_ico', ['0', '50']]]) {
+      for (const hodnota of krajni) { assert.equal(await uloz({ [pole]: hodnota }), ulozeno); assert.equal((await nastaveni())[pole], Number(hodnota)); }
+    }
+
+    // Bez polí v těle (stránka otevřená přes nasazení, vypnuté výrobní kroky) zůstane uložené.
+    await uloz({ ...dobre, stitek_v_emailu: ['', '1'] });
+    const vse = { ...dobre, stitek_v_emailu: true };
+    assert.deepEqual(await nastaveni(), vse);
+    await uloz({ uchovani_mesicu: '18' });
+    await uloz({ uchovani_mesicu: '18', vyrobni_kroky: '' });
+    assert.deepEqual(await nastaveni(), { ...vse, uchovani_mesicu: 18 });
+    html = await stranka('&upravit=1');
+    for (const pole of POLE) assert.ok(!html.includes(`name="${pole}"`), `bez výrobních kroků ${pole} není`);
+    // Adresy jde smazat.
+    await uloz({ podminky_odkaz: '', nabidka_priloha: '' });
+    assert.deepEqual([(await nastaveni()).podminky_odkaz, (await nastaveni()).nabidka_priloha], ['', '']);
   });
 });

@@ -9,6 +9,11 @@
   const url = '/ucetnictvi/vydane-nabidky/' + encodeURIComponent(n.id);
   const o = odesilatel;
   const potvrzeni = `Odeslat nabídku ${n.cislo} na ${n.email}?`;
+  // Zakázka na míru: co nevychází na práci pletařky a chybějící termín dodání.
+  const varovani = [
+    ...(locals.cenaPrace ? cenaPrace.varovani : []),
+    ...(locals.bezTerminu ? ['Bez termínu platí ze zákona 30 dnů od objednávky.'] : []),
+  ];
 %>
 <div class="page-header">
   <div class="page-header-left">
@@ -33,6 +38,10 @@
 
 <% if (prekazka) { %>
 <div class="hlaska hlaska-chyba" role="alert">Nabídka teď odejít nemůže: <%= PREKAZKY_ODESLANI[prekazka] %></div>
+<% } %><% if (varovani.length) { %>
+<ul class="hlaska hlaska-varovani" style="padding-left:28px;" data-varovani-nabidky>
+  <% varovani.forEach(function (v) { %><li><%= v %></li><% }) %>
+</ul>
 <% } %>
 
 <div class="card" style="margin-bottom:20px;">
@@ -42,7 +51,8 @@
       <dt>Komu</dt><dd><%= n.email || '–' %></dd>
       <dt>Odpovědi na</dt><dd><%= o.replyTo || '–' %></dd>
       <dt>Skrytá kopie</dt><dd><%= o.bcc || 'bez kopie' %></dd>
-      <dt>Předmět</dt><dd><%= subject %></dd>
+      <dt>Předmět</dt><dd><%= subject %></dd><% if (locals.priloha) { %>
+      <dt>Příloha</dt><dd data-priloha><%= priloha %></dd><% } %>
     </dl>
     <% if (o.duvod) { %>
     <p class="sekundarni" style="font-size:13px;margin:12px 0 0;">Odejde jako <strong><%= o.jmeno %></strong>, protože <%= o.duvod %>.

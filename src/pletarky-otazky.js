@@ -138,7 +138,7 @@ async function vTransakci(sql, prace) {
  * rovinu (uříznuté emoji) se nahradí hned, jako by to udělala databáze, ať
  * opakované odeslání porovnává totéž. Vrací { hodnota } | { chyba: 'povinne' | 'neplatne' | 'dlouhe' }.
  */
-function poleTextu(vstup, nejvic) {
+export function poleTextu(vstup, nejvic) {
   if (vstup === undefined || vstup === null) return { chyba: 'povinne' };
   if (typeof vstup !== 'string') return { chyba: 'neplatne' };
   const hodnota = normalizuj(vstup).toWellFormed();
@@ -243,7 +243,7 @@ const citliveOsob = (osoby) => [...new Set(osoby.flatMap((o) => citliveUdaje(o))
  * (smí odejít), { chyba: 'kontakt', pole: [pole] }, nebo bez potvrzení
  * { chyba: 'zkontrolujte', nalezy: [{ pole, druh, text }], navrh: { pole: vyčištěný text } }.
  */
-function zkontrolujTexty(texty, osoby, potvrzeno) {
+export function zkontrolujTexty(texty, osoby, potvrzeno) {
   const pole = Object.keys(texty);
   const sKontaktem = pole.filter((k) => osoby.some((o) => obsahujeKontakt(texty[k], o)));
   if (sKontaktem.length) return { chyba: 'kontakt', pole: sKontaktem };

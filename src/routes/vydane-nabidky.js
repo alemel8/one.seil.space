@@ -15,13 +15,13 @@
 
 import { getDb } from '../db.js';
 import { rezimUprav } from '../upravy.js';
-import { jenDatum, prazskeDatum } from '../prazsky-cas.js';
+import { ceskeDatum, jenDatum, prazskeDatum } from '../prazsky-cas.js';
 import { parametr, strankovani } from '../strankovani.js';
 import { zalozka } from '../zalozky.js';
 import { sVzhledem } from '../eshop-vzhled.js';
 import { vidiEshop } from '../rozsah-eshopu.js';
 import {
-  LIMITY, normalizujPoptavku, radek, smazatPoPoZprave, soucetRadku, vidiVsechnyPoptavky,
+  LIMITY, PRAVO_POPTAVKY, nastaveniPoptavek, normalizujPoptavku, radek, smazatPoPoZprave, soucetRadku, vidiVsechnyPoptavky,
   zapisUdalost,
 } from '../poptavky.js';
 import { PREKAZKY_ODESLANI, nahledNabidky, odesilatelNabidky, odeslatNabidku, prekazkaOdeslani } from '../nabidky-odeslani.js';
@@ -35,8 +35,8 @@ import {
 import {
   CESTA_NABIDEK as CESTA, STAVY_NABIDEK, ZALOZKY_NABIDEK, KONECNE_STAVY,
   nabidkaDetail, nabidkaViditelna, nabidkyPrehled, odesilaSe, poctyZalozekNabidek, popisStavuNabidky,
-  radkyNabidky, smiAkci, souhrnyEshopuNabidek, zamkniNabidky, zapisRadkyNabidky, zapisUdalostNabidky,
-  zmenaOdOdeslani, zobrazenyStav, jePoPlatnosti,
+  radkyNabidky, smiAkci, souhrnyEshopuNabidek, vetyKPraci, zakazkaNabidky, zamkniNabidky, zapisRadkyNabidky,
+  zapisUdalostNabidky, zmenaOdOdeslani, zobrazenyStav, jePoPlatnosti,
 } from '../nabidky.js';
 
 export { CESTA };
@@ -70,6 +70,7 @@ const CHYBY = {
   brzy: 'Nabídka se právě odesílá nebo odešla před chvílí. Zkontrolujte historii, než ji pošlete znovu.',
   odeslani: 'E-mail se nepodařilo odeslat. Důvod je v historii nabídky, zkuste to znovu.',
   bezEmailu: PREKAZKY_ODESLANI.email,
+  priloha: PREKAZKY_ODESLANI.priloha,
   nizsi: 'Fakturu z nižší platby teď vystavit nejde: zálohová faktura není zaplacená, nebo faktura už existuje.',
   nizsiPravo: 'Přijmout nižší platbu smí jen ten, kdo má přístup k Vydaným fakturám.',
   // Zálohová faktura z karty Navázané doklady.
@@ -94,6 +95,7 @@ const CHYBY_SCHVALENI = {
   misto: 'Vyplňte číslo výdejního místa (jen číslice) a jeho název.',
   platba: 'Vyberte platbu převodem, nebo dobírkou.',
   potvrzeni: 'Řádky nebo cena se od odeslání změnily. Zaškrtněte, že zákazník souhlasí s aktuálními položkami a cenou.',
+  'potvrzeni-termin': 'Řádky, cena nebo termín dodání se od odeslání změnily. Zaškrtněte, že zákazník souhlasí s aktuálními položkami, cenou a termínem dodání.',
 };
 
 /** Výsledek schválení na nabídce (?saved=schvalena&vysledek=…), texty jako u objednávky. */
@@ -195,6 +197,10 @@ export default async function vydaneNabidkyRoutes(fastify) {
     // Za koho nabídka odejde, jen dokud ji jde poslat.
     const odesilatel = smiAkci(n.stav, 'odeslat') ? await odesilatelNabidky(sql, n) : null;
     const prekazka = prekazkaOdeslani(n, data.polozky);
+    const zakazka = await zakazkaNabidky(sql, { nabidka: n, shopId: n.shop_id, polozky: data.polozky });
+    const cenaPrace = await vetyKPraci(sql, {
+      nabidka: n, polozky: data.polozky, zakazka, smiCastky: request.user.can(PRAVO_POPTAVKY),
+    });
     const kodChyby = parametr(request.query.error);
     const kodUlozeni = parametr(request.query.saved);
     const chybaSchvaleni = kodChyby.startsWith('schvaleni-') ? CHYBY_SCHVALENI[kodChyby.slice('schvaleni-'.length)] || null : null;
@@ -205,6 +211,8 @@ export default async function vydaneNabidkyRoutes(fastify) {
       prekazka: await prekazkaSchvaleni(n, { shop_order_id: n.poptavka_objednavka_id }, data.polozky, eshopRadek,
         await sql`SELECT id, stav FROM nabidky WHERE poptavka_id = ${n.poptavka_id}`),
       upozorneni: upozorneniSchvaleni(n, data.polozky, data.posledniOdeslani, dnes),
+      bezPletarky: zakazka.naMiru && !zakazka.vybrana,
+      varovaniPrace: cenaPrace?.varovani ?? [],
       udaje: vychoziUdajeObjednavky(n),
       otevrit: Boolean(chybaSchvaleni),
     } : null;
@@ -212,7 +220,7 @@ export default async function vydaneNabidkyRoutes(fastify) {
     // s přepínačem Zakázky z nabídky). Kontakty pletařky jen s crm.pletarky.
     if (schvaleni?.rezim === 'objednavka' && !schvaleni.prekazka) {
       const smiPletarky = request.user.can('crm.pletarky');
-      schvaleni.doruceni = { ...await doruceniKFormulari(sql, n, { smiPletarky }), smiPletarky };
+      schvaleni.doruceni = { ...await doruceniKFormulari(sql, n, { smiPletarky, polozky: data.polozky }), smiPletarky };
       schvaleni.maZbozi = data.polozky.some(jeRadekZbozi);
       schvaleni.bezSku = data.polozky.some(r => !String(r.sku ?? '').trim());
     }
@@ -226,7 +234,7 @@ export default async function vydaneNabidkyRoutes(fastify) {
       STAVY_NABIDEK, popisStavuNabidky, zobrazenyStav,
       poPlatnosti: jePoPlatnosti(n, dnes),
       lzeUpravit, smiAkci, odesilaSe: odesilaSe(n),
-      zmenenaPoOdeslani: zmenaOdOdeslani(data.polozky, data.posledniOdeslani),
+      zmenenaPoOdeslani: zmenaOdOdeslani(data.polozky, data.posledniOdeslani, n.dodani_do), cenaPrace,
       odesilatel, prekazkaOdeslani: prekazka ? PREKAZKY_ODESLANI[prekazka] : null,
       schvaleni, chybaSchvaleni, vysledkySchvaleni: vysledky, PLATBY_OBJEDNAVKY, PREKAZKY_SCHVALENI, PREKAZKY_DORUCENI, DORUCENI, retez,
       ulozeno: KODY_NAVAZANE.has(kodUlozeni) ? null : ULOZENO[kodUlozeni] || null,
@@ -240,7 +248,7 @@ export default async function vydaneNabidkyRoutes(fastify) {
   // ── Náhled a odeslání e-mailem ───────────────────────────────
   // Náhled je přesně ten e-mail, který odejde; Odeslat jde až z něj.
   fastify.get('/ucetnictvi/vydane-nabidky/:id/nahled', async (request, reply) => {
-    const data = await nahledNabidky(sql, request.params.id);
+    const data = await nahledNabidky(sql, request.params.id, { smiCastky: request.user.can(PRAVO_POPTAVKY), log: request.log });
     if (!data) return reply.code(404).send('Nabídka nenalezena');
     return reply.view('pages/accounting/nabidka-nahled.ejs', {
       pageTitle: `Náhled nabídky ${data.nabidka.cislo}`, currentPath: CESTA,
@@ -260,7 +268,7 @@ export default async function vydaneNabidkyRoutes(fastify) {
   // ── Uložení (hlavička, zákazník a řádky naráz) ───────────────
   // Jeden režim úprav pro celou nabídku (docs/moduly.md). Odeslanou nabídku
   // jde upravit taky: schválení pak chce potvrzení, že zákazník souhlasí
-  // s aktuálními řádky a cenou, a úprava se zapíše do historie.
+  // s aktuálními řádky, cenou a termínem dodání, a úprava se zapíše do historie.
   fastify.post('/ucetnictvi/vydane-nabidky/:id', async (request, reply) => {
     const id = request.params.id;
     const b = request.body || {};
@@ -282,6 +290,10 @@ export default async function vydaneNabidkyRoutes(fastify) {
     const zadano = parametr(b.plati_do);
     const platiDo = zadano ? jenDatum(zadano) : null;
     if (zadano && !platiDo) return chyba('datum');
+    // Termín dodání má jen formulář e-shopu s výrobními kroky; bez pole se nemění.
+    const zadanoDodani = parametr(b.dodani_do);
+    const dodaniDo = zadanoDodani ? jenDatum(zadanoDodani) : null;
+    if (zadanoDodani && !dodaniDo) return chyba('datum');
     const textNabidky = viceradkovy(b.text);
     const poznamka = viceradkovy(b.poznamka_obsluhy);
     if (textNabidky.length > MAX_TEXT || poznamka.length > MAX_TEXT) return chyba('dlouhe');
@@ -294,10 +306,13 @@ export default async function vydaneNabidkyRoutes(fastify) {
       if (odesilaSe(n)) return { chyba: 'odesilaSe' };
 
       const predtim = await tx`SELECT sku, nazev, pocet, cena_za_kus FROM nabidky_polozky WHERE nabidka_id = ${id} ORDER BY poradi, id`;
+      const dodaniPred = jenDatum(n.dodani_do);
+      const { vyrobni_kroky: vyrobniKroky } = await nastaveniPoptavek(tx, zamceno.poptavka.shop_id);
+      const dodaniPo = vyrobniKroky && Object.hasOwn(b, 'dodani_do') ? dodaniDo : dodaniPred;
       await tx`
         UPDATE nabidky SET ${tx({
           nazev, jmeno: data.jmeno, email: data.email, telefon: data.telefon, firma: data.firma, ico: data.ico,
-          jazyk: data.jazyk, plati_do: platiDo, text: textNabidky, poznamka_obsluhy: poznamka,
+          jazyk: data.jazyk, plati_do: platiDo, dodani_do: dodaniPo, text: textNabidky, poznamka_obsluhy: poznamka,
           modified_by: request.user.id,
         })}, modified_at = NOW()
          WHERE id = ${id}
@@ -309,10 +324,17 @@ export default async function vydaneNabidkyRoutes(fastify) {
         const po = soucetRadku(radky.polozky);
         const zmenaRadku = JSON.stringify(predtim.map(r => [r.sku, r.nazev, Number(r.pocet), Number(r.cena_za_kus)]))
           !== JSON.stringify(radky.polozky.map(r => [r.sku, r.nazev, r.pocet, r.cenaZaKus]));
-        if (zmenaRadku) {
+        const zmenaTerminu = dodaniPo !== dodaniPred;
+        if (zmenaRadku || zmenaTerminu) {
+          const den = (d) => ceskeDatum(d) || 'bez termínu';
+          const zmeny = [
+            zmenaRadku && pred !== po && `součet ${pred.toLocaleString('cs-CZ')} → ${po.toLocaleString('cs-CZ')} Kč`,
+            zmenaTerminu && `dodání ${den(dodaniPred)} → ${den(dodaniPo)}`,
+          ].filter(Boolean);
+          const co = !zmenaTerminu ? 'Řádky upravené' : zmenaRadku ? 'Řádky i termín dodání upravené' : 'Termín dodání upravený';
           await zapisUdalostNabidky(tx, id, 'uprava',
-            `Řádky upravené po odeslání${pred !== po ? ` (součet ${pred.toLocaleString('cs-CZ')} → ${po.toLocaleString('cs-CZ')} Kč)` : ''}. Zákazník má v poště předchozí verzi.`,
-            { soucetPred: pred, soucetPo: po }, request.user.id);
+            `${co} po odeslání${zmeny.length ? ` (${zmeny.join(', ')})` : ''}. Zákazník má v poště předchozí verzi.`,
+            { soucetPred: pred, soucetPo: po, ...(zmenaTerminu ? { dodaniPred, dodaniPo } : {}) }, request.user.id);
         }
       }
       return { ok: true };
@@ -383,6 +405,9 @@ export default async function vydaneNabidkyRoutes(fastify) {
     } catch (err) {
       request.log.error({ err, orderId: n.shop_order_id }, 'Balík po přijetí nižší platby selhal');
     }
+    // A závazné potvrzení pletařce. Nikdy nevyhodí.
+    const { zpracujZakazky } = await import('../pletarky-postup.js');
+    await zpracujZakazky(sql, { orderId: n.shop_order_id, log: request.log });
     return reply.redirect(adresa(id, `saved=${v.email === 'odeslan' ? 'faktura' : 'fakturaBezEmailu'}`) + '#navazane');
   });
 

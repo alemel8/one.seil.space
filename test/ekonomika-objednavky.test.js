@@ -19,6 +19,7 @@ import { klicPolozky, spoctiEkonomikuObjednavky } from '../src/ekonomika-objedna
 import { marzeObjednavek } from '../src/marketing/kpi.js';
 
 const ZDROJ = readFileSync(new URL('../src/ekonomika-objednavky.js', import.meta.url), 'utf8');
+const DOHODA = readFileSync(new URL('../src/pletarky-dohoda.js', import.meta.url), 'utf8');
 const EXPEDICE = readFileSync(new URL('../src/expedice.js', import.meta.url), 'utf8').replace(/\s+/g, ' ');
 const ROZPAD = readFileSync(new URL('../src/rozpad-nakupu.js', import.meta.url), 'utf8').replace(/\s+/g, ' ');
 
@@ -37,11 +38,16 @@ function souctySedi(e) {
 }
 
 describe('čistý modul', () => {
-  test('importuje jen sazbu a pseudo řádky z Marketingu a zaokrouhlení', () => {
-    const importy = ZDROJ.split('\n').filter((r) => /^import\b/.test(r));
-    assert.deepEqual(importy, [
+  test('importuje jen sazbu a pseudo řádky z Marketingu, zaokrouhlení a dohodu s pletařkou, ani ta netáhne databázi', () => {
+    const importy = (zdroj) => zdroj.split('\n').filter((r) => /^import\b/.test(r));
+    assert.deepEqual(importy(ZDROJ), [
       "import { SAZBA_DPH, jePseudoPolozka } from './marketing/kpi.js';",
       "import { zaokrouhli2 } from './marketing/normalizace.js';",
+      "import { platnaDohoda } from './pletarky-dohoda.js';",
+    ]);
+    assert.deepEqual(importy(DOHODA), [
+      "import { jenDatum, prazskeDatum, pridejDny } from './prazsky-cas.js';",
+      "import { rozdilDni } from './marketing/obdobi.js';",
     ]);
     assert.ok(!ZDROJ.includes('\u2014'), 'bez dlouhé pomlčky');
   });

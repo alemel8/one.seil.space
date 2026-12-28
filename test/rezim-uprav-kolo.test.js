@@ -47,9 +47,10 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
     [f.shop] = await sql`INSERT INTO shops (slug, name, url, active, email_from_name, email_from_address, email_reply_to, support_email, support_phone, support_phone_link, tagline, claim, logo_mark_url, logo_wordmark_url, color_primary, color_primary_dark, color_primary_light, color_on_primary_soft, warehouse_email, warehouse_email_bcc, warehouse_dispatch_since, marketing_margin_pct, marketing_pno_alert_pct)
       VALUES (${`kolo-${r}`}, ${`Kolo ${r}`}, 'https://kolo.example.invalid', TRUE, 'Od', 'od@kolo.example.invalid', 'rep@kolo.example.invalid', 'sup@kolo.example.invalid', '+420 1', 'tel:1', 'Tag', 'Claim', 'https://kolo.example.invalid/m.png', 'https://kolo.example.invalid/w.png', '#111111', '#222222', '#333333', '#444444', 'sklad@kolo.example.invalid', 'kopie@kolo.example.invalid', '2026-03-05', 33.33, 12.5) RETURNING id`;
     // Člověk systému je neaktivní správce: výběr ho musí nabídnout, jinak by ho Uložit beze změny vymazal.
-    // Automatické rozesílání pletařkám i zakázky z nabídky zapnuté: Uložit beze změny je nesmí vypnout. Odkaz do účtu taky zůstane.
-    await sql`INSERT INTO shop_poptavky (shop_id, vyrobni_kroky, pletarky_automaticky, zakazky_z_nabidky, pletarky_odkaz, uchovani_mesicu, formular_aktivni, formular_klic, povolene_domeny, email_upozorneni, vyrizuje)
-      VALUES (${f.shop.id}, TRUE, TRUE, TRUE, 'https://kolo.example.invalid/muj-ucet/zakazky', 18, TRUE, ${`kolo-klic-${r}-0000000000`}, ${['https://kolo.example.invalid', 'http://kolo.example.invalid']}, 'pop@kolo.example.invalid', ${f.clen2.id})`;
+    // Automatické rozesílání pletařkám i zakázky z nabídky zapnuté: Uložit beze změny je nesmí vypnout. Odkazy, čísla k práci
+    // pletařek a vypnutý štítek v e-mailu taky zůstanou.
+    await sql`INSERT INTO shop_poptavky (shop_id, vyrobni_kroky, pletarky_automaticky, zakazky_z_nabidky, pletarky_odkaz, prirazka_prace, zakazek_bez_ico, podminky_odkaz, nabidka_priloha, stitek_v_emailu, uchovani_mesicu, formular_aktivni, formular_klic, povolene_domeny, email_upozorneni, vyrizuje)
+      VALUES (${f.shop.id}, TRUE, TRUE, TRUE, 'https://kolo.example.invalid/muj-ucet/zakazky', 35, 4, 'https://kolo.example.invalid/podminky-spoluprace', 'https://kolo.example.invalid/podminky.pdf', FALSE, 18, TRUE, ${`kolo-klic-${r}-0000000000`}, ${['https://kolo.example.invalid', 'http://kolo.example.invalid']}, 'pop@kolo.example.invalid', ${f.clen2.id})`;
     [f.shop2] = await sql`INSERT INTO shops (slug, name, url, active, email_from_name, email_from_address) VALUES (${`kolo2-${r}`}, ${`Kolo2 ${r}`}, 'https://kolo2.example.invalid', FALSE, 'Od', 'od2@kolo.example.invalid') RETURNING id`;
     f.firma = `kolof${r}`; f.firma2 = `kolog${r}`; f.kontakt = `kolok${r}`; f.projekt = `kolop${r}`; f.item = `koloi${r}`; f.fak = `kolofak${r}`; f.fak2 = `kolofag${r}`;
     await sql`INSERT INTO crm_companies (id, name, company_type, ico, dic, country, city, zip, address, email, phone, website, notes, legal_form, founded_date, registration_info, company_status)
@@ -105,11 +106,11 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
       VALUES (${f.pk}, ${`kolo-pletarka-${r}@pletarky-test.cz`}, 'Testovací', 'Pletařka'), (${f.pk2}, ${`kolo-pletarka2-${r}@pletarky-test.cz`}, 'Testovací', 'Prázdná')`;
     await sql`INSERT INTO crm_contact_shops (contact_id, shop_id, is_registered, password_backup)
       VALUES (${f.pk}, ${f.shop.id}, TRUE, 'PWDHASH:x'), (${f.pk2}, ${f.shop.id}, TRUE, '')`;
-    await sql`INSERT INTO pletarky (id, contact_id, shop_id, stav, email_overen_at, dovednosti, kapacita, region, zkusenost, o_sobe, ico, firma_ares,
+    await sql`INSERT INTO pletarky (id, contact_id, shop_id, stav, email_overen_at, dovednosti, kapacita, region, zkusenost, o_sobe, ico, firma_ares, platce_dph,
                                     vydejni_misto_id, vydejni_misto, souhlas_text, souhlas_at, registrovana_at, smazat_po, poznamka_obsluhy,
                                     pozvanka_odeslana_at, zdroj, externi_id, airtable_ids, novy_ucet)
       VALUES (${f.plet}, ${f.pk}, ${f.shop.id}, 'nespolupracuje', '2026-02-03T08:00:00Z', ${['svetry', 'cepice', 'amigurumi']}, '4+', 'Vysočina', 'Pletu 10 let',
-              ${'O mně 1\nO mně 2'}, '12345679', 'Testovací Pletařka s.r.o.', '1234', 'Z-BOX Testov', 'Souhlas z formuláře', '2026-02-01T10:00:00Z',
+              ${'O mně 1\nO mně 2'}, '12345679', 'Testovací Pletařka s.r.o.', TRUE, '1234', 'Z-BOX Testov', 'Souhlas z formuláře', '2026-02-01T10:00:00Z',
               '2026-02-01T10:00:00Z', '2028-02-29', ${'Pozn 1\nPozn 2'}, '2026-02-04T09:00:00Z', 'import', ${`ext-${r}`}, ${['recKolo1', 'recKolo2']}, TRUE)`;
     await sql`INSERT INTO pletarky (id, contact_id, shop_id, zdroj, smazat_po) VALUES (${f.plet2}, ${f.pk2}, ${f.shop.id}, 'formular-novy', '2027-02-01')`;
     // Plná má i ukázku práce a práci z účtu s fotkou. Soubory na disku jsou, ať jejich formuláře na stránce opravdu leží.
@@ -125,9 +126,9 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
     // a doprava) a prázdná rozpracovaná jen s e-mailem. Jdou s poptávkou (ON DELETE CASCADE).
     f.nab = `kolonab${r}`; f.nab2 = `kolonac${r}`;
     await sql`INSERT INTO nabidky (id, cislo, poptavka_id, stav, nazev, jmeno, email, telefon, firma, ico, jazyk, crm_contact_id, crm_company_id,
-                                   text, plati_do, odeslana_at, poznamka_obsluhy)
+                                   text, plati_do, dodani_do, odeslana_at, poznamka_obsluhy)
       VALUES (${f.nab}, ${`KQ-${r}`}, ${f.pop}, 'odeslana', 'Nazev', 'Jmeno Prijmeni', 'Pop@Kolo.example.invalid', '+420 777 000 333', 'Firma', '12345679', 'de',
-              ${f.kontakt}, ${f.firma2}, ${'Text 1\nText 2'}, '2026-03-31', '2026-02-02T09:00:00Z', ${'Pozn 1\nPozn 2'})`;
+              ${f.kontakt}, ${f.firma2}, ${'Text 1\nText 2'}, '2026-03-31', '2026-04-15', '2026-02-02T09:00:00Z', ${'Pozn 1\nPozn 2'})`;
     await sql`INSERT INTO nabidky_polozky (nabidka_id, poradi, sku, nazev, pocet, cena_za_kus, poznamka)
       VALUES (${f.nab}, 0, 'SKU-1', 'Polozka', 3, 1250, 'P'), (${f.nab}, 1, 'DOPRAVA', 'Doprava', 1, 89, ''), (${f.nab}, 2, '', 'Sleva', 1, -100, 'S')`;
     await sql`INSERT INTO nabidky (id, cislo, poptavka_id, email) VALUES (${f.nab2}, ${`KR-${r}`}, ${f.pop2}, 'web@kolo.example.invalid')`;

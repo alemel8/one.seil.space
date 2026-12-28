@@ -317,6 +317,21 @@ describe('skladem u objednávky nad databází a na detailu', { skip: PRESKOCIT 
       assert.match(html, /zboží je potřeba objednat u dodavatele/);
     });
 
+    test('zakázka na míru: odznak kompletní nenabízí vyskladnění, příze jde pletařce', async () => {
+      const id = `TEST-SO-Q-${r}`;
+      await sql`INSERT INTO poptavky (id, cislo, shop_id) VALUES (${id}, ${`SOQ${R}`}, ${shop.id})`;
+      await sql`INSERT INTO nabidky (id, cislo, poptavka_id, stav, shop_order_id, na_miru)
+                VALUES (${`${id}-n`}, ${`SON${R}`}, ${id}, 'schvalena', ${o.prvni.id}, TRUE)`;
+      const titulek = async () => /data-kompletni title="([^"]*)"/.exec(await (await req.get(detail(o.prvni))).text())?.[1];
+      try {
+        assert.equal(await titulek(), 'Všechno zboží objednávky je v interním skladu. Příze jde pletařce.');
+        await sql`UPDATE nabidky SET na_miru = FALSE WHERE poptavka_id = ${id}`;
+        assert.equal(await titulek(), 'Všechno zboží objednávky je v interním skladu, objednávku jde rovnou vyskladnit.');
+      } finally {
+        await sql`DELETE FROM poptavky WHERE id = ${id}`;
+      }
+    });
+
     test('detail bez skladu: e-shop bez skladu a vyřízená bez sloupce i odznaku', async () => {
       for (const order of [o.bez, o.vyrizena]) {
         const html = await (await req.get(detail(order))).text();

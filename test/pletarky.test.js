@@ -20,10 +20,10 @@ import { PRESKOCIT, lokalniDatabaze } from './pomocnici/server.js';
 import {
   registrujUcetEshopu, zalozPletarku, pletarkaDetail, seznamPletarek, poctyPletarek, ulozPletarku,
   nastavStav, potvrdEmail, smazatPletarku, pridejUkazku, smazatUkazku, ulozSouborUkazky, seznamProEshop,
-  UzRegistrovan, UzPletarka, LHUTA_MESICU, nazevSouboruUkazky,
+  prodluzLhutu, UzRegistrovan, UzPletarka, LHUTA_MESICU, SLOUPCE_PROFILU, nazevSouboruUkazky,
 } from '../src/pletarky.js';
 import { pridejMesice } from '../src/poptavky.js';
-import { prazskeDatum, jenDatum } from '../src/prazsky-cas.js';
+import { prazskeDatum, jenDatum, pridejDny } from '../src/prazsky-cas.js';
 import { MEDIA_DIR, deleteAttachment } from '../src/attachments.js';
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
@@ -223,6 +223,57 @@ describe('jádro pletařek nad databází', { skip: PRESKOCIT }, () => {
     assert.ok((await pletarkaDetail(sql, p.id)).pletarka.email_overen_at instanceof Date);
   });
 
+  test('plátce DPH: zaškrtne ho obsluha jen s IČO; bez IČO se vrátí na ne, i když ho smaže pletařka v účtu', async () => {
+    const p = await pletarka('dph');
+    const platce = async () => (await pletarkaDetail(sql, p.id)).pletarka.platce_dph;
+    const uloz = (zmeny, volby) => ulozPletarku(sql, p.id, zmeny, volby);
+    assert.equal(await platce(), false);
+    assert.equal((await uloz({ platce_dph: ['', '1'] })).ok, true);
+    assert.equal(await platce(), false, 'bez IČO nejde');
+    await uloz({ ico: '27082440', platce_dph: ['', '1'] });
+    assert.equal(await platce(), true);
+    await uloz({ region: 'Brno' });
+    assert.equal(await platce(), true, 'formulář bez políčka ho nechá');
+    await uloz({ platce_dph: false }, { povolene: SLOUPCE_PROFILU });
+    assert.equal(await platce(), true, 'z účtu ho pletařka nemění');
+    assert.deepEqual(await uloz({ platce_dph: 'možná', region: 'Nemá se uložit' }), { chyby: { platce_dph: 'neplatne' } });
+    await uloz({ platce_dph: '' });
+    assert.equal(await platce(), false, 'odškrtnuté');
+    await uloz({ platce_dph: 'on' });
+    assert.deepEqual((await uloz({ ico: '' }, { povolene: SLOUPCE_PROFILU })).ok, true);
+    assert.equal(await platce(), false, 'bez IČO plátcem není');
+  });
+
+  test('lhůta uchování: po souhlasu s podmínkami na 2 roky ode dneška, bez něj nikdy; ručně nejvýš do uložené', async () => {
+    const now = new Date('2026-12-28T23:30:00Z');
+    const nova = '2028-12-29'; // V Praze už je 29. 12.
+    const registrovanaAt = new Date('2026-02-01T10:00:00Z');
+    const [bez, s, smazana] = [
+      await pletarka('lhuta-bez', { registrovanaAt }), await pletarka('lhuta-s', { registrovanaAt }), await pletarka('lhuta-smazana', { registrovanaAt }),
+    ];
+    const lhuta = async (p) => (await sql`SELECT smazat_po::text AS d FROM pletarky WHERE id = ${p.id}`)[0].d;
+    for (const p of [s, smazana]) {
+      await sql`INSERT INTO pletarky_podminky (pletarka_id, verze, zdroj, vlastnictvi) VALUES (${p.id}, '2026-12-01', 'ucet', TRUE)`;
+    }
+    await sql`UPDATE pletarky SET profil_smazan_at = NOW() WHERE id = ${smazana.id}`;
+    const upravena = async () => (await sql`SELECT modified_at, modified_by FROM pletarky WHERE id = ${s.id}`)[0];
+    const pred = await upravena();
+    for (const p of [bez, s, smazana, { id: 'neexistuje' }]) await prodluzLhutu(sql, p.id, { now });
+    assert.deepEqual([await lhuta(bez), await lhuta(s), await lhuta(smazana)], ['2028-02-01', nova, '2028-02-01']);
+    assert.deepEqual(await upravena(), pred, 'není to úprava profilu');
+    await prodluzLhutu(sql, s.id, { now: new Date('2026-06-01T10:00:00Z') });
+    assert.equal(await lhuta(s), nova, 'nikdy zpátky');
+
+    // Formulář posílá i nezměněné datum. Ručně jde lhůta zkrátit, ne posunout dál.
+    assert.equal((await ulozPletarku(sql, s.id, { smazat_po: nova, region: 'Brno' })).ok, true);
+    assert.deepEqual(await ulozPletarku(sql, s.id, { smazat_po: pridejDny(nova, 1) }), { chyby: { smazat_po: 'po-lhute' } });
+    assert.equal((await ulozPletarku(sql, s.id, { smazat_po: '2028-10-01' })).ok, true, 'mezi registrací + 2 roky a uloženou');
+    assert.deepEqual(await ulozPletarku(sql, s.id, { smazat_po: nova }), { chyby: { smazat_po: 'po-lhute' } }, 'zkrácená se nevrátí');
+    assert.equal((await ulozPletarku(sql, s.id, { smazat_po: '2027-01-01' })).ok, true);
+    assert.equal((await ulozPletarku(sql, s.id, { smazat_po: '2028-02-01' })).ok, true, 'registrace + 2 roky jde vždycky');
+    assert.deepEqual(await ulozPletarku(sql, s.id, { smazat_po: '2028-02-02' }), { chyby: { smazat_po: 'po-lhute' } });
+  });
+
   test('ukázky práce: náhodné jméno souboru, kategorie ukazka, smazání jen vlastní ukázky; fotky prací mezi nimi nejsou', async () => {
     const p = await pletarka('ukazky');
     const jina = await pletarka('ukazky-jina');
@@ -292,6 +343,7 @@ describe('jádro pletařek nad databází', { skip: PRESKOCIT }, () => {
 
   test('smazání vyřazené pletařky nechá záznam bez osobních údajů; úplné smazání ho vezme taky', async () => {
     const p = await pletarka('smazani', { stav: 'nespolupracuje', poznamkaObsluhy: 'Zneužila slevu', externiId: `ext-${r}-smazani`, souhlasText: 'udělen' });
+    await ulozPletarku(sql, p.id, { ico: '27082440', platce_dph: true });
     await pridejUkazku(sql, p.id, { buf: Buffer.concat([PNG, crypto.randomBytes(8)]), mime: 'image/png', archive: true });
     const fotka = await praceSFotkou(p);
     let v = await smazatPletarku(sql, p.id);
@@ -299,7 +351,7 @@ describe('jádro pletařek nad databází', { skip: PRESKOCIT }, () => {
     assert.deepEqual([await pocetPraci(p), existsSync(path.join(MEDIA_DIR, fotka.path))], [0, false], 'práce z účtu zmizí i tady');
     const [radek] = await sql`SELECT * FROM pletarky WHERE id = ${p.id}`;
     assert.ok(radek.profil_smazan_at instanceof Date);
-    assert.deepEqual([radek.region, radek.poznamka_obsluhy, radek.souhlas_text, radek.externi_id], ['', '', '', null]);
+    assert.deepEqual([radek.region, radek.poznamka_obsluhy, radek.souhlas_text, radek.externi_id, radek.ico, radek.platce_dph], ['', '', '', null, '', false]);
     assert.equal((await seznamProEshop(sql, shop.id)).some((x) => x.email === email('smazani')), false);
     assert.deepEqual(await ulozPletarku(sql, p.id, { region: 'x' }), { chyba: 'profil-smazan' });
     assert.deepEqual(await nastavStav(sql, p.id, 'spolupracuje'), { chyba: 'profil-smazan' });

@@ -307,12 +307,17 @@ describe('poptávky po systémech proti serveru', { skip: PRESKOCIT }, () => {
       ['nahrát přílohu', () => multipart(u.R.cookie, `${CESTA}/${b}/prilohy`, { category: 'podklad' })],
       ['smazat přílohu', () => u.R.req.post(`${CESTA}/${b}/prilohy/${pop.b.priloha}/smazat`)],
       ['smazat poptávku', () => u.R.req.post(`${CESTA}/${b}/smazat`)],
+      ['živnost pletařek', async () => u.R.req.get(await verejna(sql, `${CESTA}/${b}/pletarky/zivnost`))],
+      ...['vybrat', 'vratit', 'vymenit', 'vratit-zakazku', 'prize-zpet', 'plati-dal', 'dohoda', 'potvrzeni']
+        .map((x) => [`pletařka: ${x}`, () => u.R.req.post(`${CESTA}/${b}/pletarky/1/${x}`, { duvod: 'omyl', cena: '1', termin: '2030-01-01', prize: 'X', prize_do: '2030-01-01' })]),
+      ...['zrusit', 'prize-odeslana'].map((x) => [`zakázka: ${x}`, () => u.R.req.post(`${CESTA}/${b}/pletarky/${x}`)]),
     ];
     for (const [nazev, pokus] of pokusy) assert.equal((await pokus()).status, 404, nazev);
 
     const po = await poptavka(b);
     assert.ok(po, 'poptávka zůstala');
     assert.equal(po.vyrizuje, null, 'sobě ji nepřidělil');
+    assert.equal(po.stav, pop.b.stav ?? 'nova', 'stav zůstal');
     assert.equal(po.crm_contact_id, sys.kontakt, 'vazba na kontakt zůstala');
     const [{ n }] = await sql`SELECT COUNT(*)::int AS n FROM attachments WHERE poptavka_id = ${b}`;
     assert.equal(n, 1, 'příloha zůstala');

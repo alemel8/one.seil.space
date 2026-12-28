@@ -1037,9 +1037,11 @@ export default async function toneracekRoutes(fastify) {
       zachovat: ['q', 'produkt', 'status', 'sklad'],
       pevne: shop ? { eshop: shop.slug } : {},
     });
-    // Druh běhu kvůli tooltipu ve sloupci Sklad: ranní, nebo ruční.
+    // Druh běhu kvůli tooltipu ve sloupci Sklad: ranní, nebo ruční. Zakázka
+    // na míru kvůli němu taky: její příze nejde zákazníkovi, ale pletařce.
     const orders = await sql`
-      SELECT x.*, d.kind AS sklad_beh
+      SELECT x.*, d.kind AS sklad_beh,
+             EXISTS (SELECT 1 FROM nabidky n WHERE n.shop_order_id = x.id AND n.na_miru) AS na_miru
       FROM (${zaklad}) x
       LEFT JOIN warehouse_dispatches d ON d.id = x.warehouse_dispatch_id
       ${skladWhere}
@@ -1216,7 +1218,9 @@ export default async function toneracekRoutes(fastify) {
     // Objednávka ze schválené nabídky: konečná faktura vzniká po zaplacení
     // zálohovky, ne po vyřízení (src/nabidky-po-zaplaceni.js). Jen příznak,
     // číslo nabídky a odkaz ukazuje karta řetězu podle práv.
-    const [zNabidky]   = await sql`SELECT zaplaceno_at, doruceni FROM nabidky WHERE shop_order_id = ${order.id} LIMIT 1`;
+    const [zNabidky]   = await sql`SELECT zaplaceno_at, doruceni, na_miru FROM nabidky WHERE shop_order_id = ${order.id} LIMIT 1`;
+    // Zakázka na míru: příze jde pletařce, texty o skladu a balíku jsou jiné.
+    order.na_miru      = Boolean(zNabidky?.na_miru);
     // Připomínka platby převodem (src/pripominka-platby.js, karta Faktura na
     // Dokladech): poslední pokus z historie zálohovky, jinak den, kdy odejde sama.
     const [pripominka] = potreba.pripominka && proforma

@@ -157,6 +157,30 @@ test('detail: K objednání, Objednáno se seznamem VO, Připraveno, Vyřízeno'
   assert.deepEqual([v.text, v.ton, v.odeslat], ['Vyřízeno.', 'neutral', false]);
 });
 
+test('zakázka na míru (na_miru): připravené zboží nejde zákazníkovi, ale pletařce', () => {
+  const nakupy = [vo({ stav: 'dodana', stavText: 'Dodaná', otevrena: false })];
+  const texty = (prepis) => [
+    S.popisSkladuSeznam(objednavka({ sklad_stav: 'naskladneno', ...prepis })),
+    S.popisSkladuSeznam(objednavka({ sklad_stav: 'naskladneno', skladem_at: '2026-12-17T05:49:00Z', ...prepis })),
+    S.popisSkladuDetail(objednavka({ sklad_stav: 'naskladneno', ...prepis }), { nakupy }).text,
+    S.popisSkladuDetail(objednavka({ sklad_stav: 'naskladneno', skladem_at: '2026-12-17T05:49:00Z', ...prepis }), { nakupy }).text,
+  ];
+  assert.deepEqual(texty({ na_miru: true }), [
+    'Zboží od dodavatele dorazilo – příze jde pletařce',
+    'Zboží je skladem (zjištěno při Objednat u dodavatele 17. 12. v 6:49) – příze jde pletařce',
+    'Zboží od dodavatele dorazilo (VO26-0001) – příze jde pletařce.',
+    'Zboží je skladem (zjištěno při Objednat u dodavatele 17. 12. v 6:49) – příze jde pletařce.',
+  ]);
+  for (const jinak of [{}, { na_miru: false }, { na_miru: null }]) {
+    for (const t of texty(jinak)) assert.match(t, / – připraveno k odeslání zákazníkovi\.?$/);
+  }
+  // Ostatní stavy jsou stejné, ať je objednávka na míru, nebo ne.
+  for (const stav of VSECHNY.filter((x) => x !== 'naskladneno')) {
+    const popis = (na_miru) => { const o = objednavka({ sklad_stav: stav, warehouse_sent_at: ODESLANO, na_miru }); return [S.popisSkladuSeznam(o), S.popisSkladuDetail(o)]; };
+    assert.deepEqual(popis(true), popis(false), stav);
+  }
+});
+
 test('detail: výzva k Dorazilo jen u Objednáno s přiřazenou fakturou bez příjemky, odkaz jen s právem Sklad', () => {
   const ceka = vo({ cislo: 'VO26-0007', stav: 'objednana', stavText: 'Objednaná', fakturaId: 'F/1 a', fakturaCislo: 'PF26-0012', cekaNaDorazilo: true });
   const s = S.popisSkladuDetail(objednavka({ sklad_stav: 'objednano' }), { nakupy: [vo(), ceka], smiSklad: true });

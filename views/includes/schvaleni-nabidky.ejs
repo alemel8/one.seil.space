@@ -13,8 +13,14 @@
   server z evidence. Skript jen přepíná viditelnost a disabled sad polí;
   všechno ověří server znovu pod zámkem.
 
+  Zakázka na míru (doruceni.naMiru) se platí jen předem a příze z ní jde
+  pletařce, texty o skladu a dobírka pro ni proto neplatí. Upozornění navíc:
+  bez vybrané pletařky (bezPletarky) a co nevychází na práci (varovaniPrace,
+  src/prace-v-nabidce.js).
+
   Parametry: schvaleni { rezim, prekazka, upozorneni, udaje, otevrit,
-  doruceni { zapnuto, pletarka, duvod, kontakty, vychozi, smiPletarky },
+  bezPletarky, varovaniPrace,
+  doruceni { naMiru, zapnuto, pletarka, duvod, kontakty, vychozi, smiPletarky },
   maZbozi, bezSku }, n, url, e (e-shop nebo SEIL), kc, soucet, polozky,
   PLATBY_OBJEDNAVKY, PREKAZKY_SCHVALENI, PREKAZKY_DORUCENI.
 %>
@@ -23,12 +29,14 @@
   const u = s.upozorneni || {};
   const o = s.udaje || {};
   const souhlas = u.zmena;
+  const souhlasi = 'Zákazník souhlasí s aktuálními položkami' + (u.dodani ? ', cenou a termínem dodání' : ' a cenou');
   const d = s.doruceni || { zapnuto: false };
   const lzePletarce = d.zapnuto && d.pletarka && !d.duvod;
   const kePletarce = lzePletarce && d.vychozi === 'prijemce';
   const k = d.kontakty || {};
+  const naMiru = Boolean(d.naMiru);
   // Bez zboží (jen práce a doprava) dobírka nejde, balík by nebyl.
-  const lzeDobirku = s.maZbozi !== false;
+  const lzeDobirku = s.maZbozi !== false && !naMiru;
   const platba = !lzeDobirku || kePletarce ? 'transfer' : o.platba;
 %>
 <% if (s.prekazka) { %>
@@ -39,7 +47,9 @@
   <% const varovani = [
        u.neodeslana && 'Nabídka zákazníkovi zatím neodešla. Schvalte ji jen tehdy, když zákazník souhlasil jinak (telefonem, osobně).',
        u.poPlatnosti && 'Nabídka je po platnosti. Schvalte ji, jen když cenu pořád držíte.',
-       u.zmena && 'Řádky nebo součet se od posledního odeslání změnily. Zákazník má v poště předchozí verzi.',
+       u.zmena && (u.dodani ? 'Řádky, součet nebo termín dodání' : 'Řádky nebo součet') + ' se od posledního odeslání změnily. Zákazník má v poště předchozí verzi.',
+       s.bezPletarky && 'Poptávka nemá vybranou pletařku. Vyberte ji, jinak po zaplacení nebude mít kdo plést.',
+       ...(s.varovaniPrace || []),
      ].filter(Boolean); %>
   <% if (varovani.length) { %>
   <ul class="hlaska hlaska-varovani pop-hlaska" data-schvaleni-varovani style="margin:12px 0 0;padding-left:28px;">
@@ -55,7 +65,7 @@
       Zapíše se jen, že ji zákazník schválil za <strong><%= kc(soucet) %></strong>. Fakturu pak vystavte ručně ve Vydaných fakturách.
     </p>
     <% if (souhlas) { %>
-    <label class="pop-souhlas"><input type="checkbox" name="souhlas" value="1" required> Zákazník souhlasí s aktuálními položkami a cenou</label>
+    <label class="pop-souhlas"><input type="checkbox" name="souhlas" value="1" required> <%= souhlasi %></label>
     <% } %>
     <div><button type="submit" class="btn btn-primary">Zaznamenat schválení</button></div>
   </form>
@@ -136,7 +146,7 @@
       <%- include('vyber-mista', { misto: { nazevId: 'vydejni_misto_id', nazevNazev: 'vydejni_misto_nazev', prefix: 'schMisto',
         label: 'Výdejní místo zákazníka', id: o.vydejni_misto_id, nazev: o.vydejni_misto_nazev, povinne: true, maxId: 10, maxNazev: 300,
         trida: 'col-span-2' } }) %>
-      <small class="form-hint col-span-2">Balík podá e-shop na jméno, e-mail a telefon z fakturace. Místo, které si zákazník přeje, vyberte v mapě Zásilkovny; na detailu objednávky se už měnit nedá.</small>
+      <small class="form-hint col-span-2">Balík podá e-shop na jméno, e-mail a telefon z fakturace<%= naMiru ? ', až poptávku přepnete na Poslat zákazníkovi' : '' %>. Místo, které si zákazník přeje, vyberte v mapě Zásilkovny; na detailu objednávky se už měnit nedá.</small>
     </div>
     </fieldset>
 
@@ -174,23 +184,25 @@
     <h3 class="pop-podnadpis">Platba</h3>
     <div class="pop-platby">
       <label><input type="radio" name="platba" value="transfer" <%= platba === 'transfer' ? 'checked' : '' %>>
-        <span><strong><%= PLATBY_OBJEDNAVKY.transfer %></strong><span class="sekundarni"> – zákazníkovi hned odejde zálohová faktura na celou částku s QR kódem. Po zaplacení dostane fakturu a objednávka půjde do skladu.</span></span></label>
+        <span><strong><%= PLATBY_OBJEDNAVKY.transfer %></strong><span class="sekundarni"> – zákazníkovi hned odejde zálohová faktura na celou částku s QR kódem. Po zaplacení dostane fakturu a <%= naMiru ? 'příze půjde pletařce' : 'objednávka půjde do skladu' %>.</span></span></label>
       <% if (lzeDobirku) { %>
       <label data-platba-dobirka <%= kePletarce ? 'hidden' : '' %>><input type="radio" name="platba" value="cod" <%= platba === 'cod' ? 'checked' : '' %> <%= kePletarce ? 'disabled' : '' %>>
         <span><strong><%= PLATBY_OBJEDNAVKY.cod %></strong><span class="sekundarni"> – do skladu půjde při nejbližší expedici e-shopu; zákazník od nás e-mail nedostane, potvrzením byla nabídka.</span></span></label>
+      <% } else if (naMiru) { %>
+      <p class="sekundarni" style="margin:0;font-size:13px;" data-platba-na-miru><%= PREKAZKY_DORUCENI['dobirka-zakazka'] %></p>
       <% } else { %>
       <p class="sekundarni" style="margin:0;font-size:13px;" data-platba-bez-zbozi>Dobírka nejde: nabídka nemá řádek zboží (jen práci nebo dopravu), takže se žádný balík nepodá.</p>
       <% } %>
     </div>
 
     <% if (souhlas) { %>
-    <label class="pop-souhlas"><input type="checkbox" name="souhlas" value="1" required> Zákazník souhlasí s aktuálními položkami a cenou</label>
+    <label class="pop-souhlas"><input type="checkbox" name="souhlas" value="1" required> <%= souhlasi %></label>
     <% } %>
 
     <ul class="pop-prevod-pozn sekundarni">
       <li>Vznikne běžná objednávka e-shopu ve stavu Přijata mezi ostatními objednávkami e-shopu.</li>
       <% if (d.zapnuto) { %>
-      <li>Po zaplacení (u dobírky hned) One SEIL požádá web e-shopu o odpis skladu, vlastní potvrzení e-shop nepošle.</li>
+      <li>Po zaplacení<%= naMiru ? '' : ' (u dobírky hned)' %> One SEIL požádá web e-shopu o odpis skladu, vlastní potvrzení e-shop nepošle.</li>
       <% } else { %>
       <li>E-shop o ní neví, takže neodepíše sklad a nepošle vlastní potvrzení.</li>
       <% } %>

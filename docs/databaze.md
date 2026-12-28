@@ -206,6 +206,13 @@ oblouk**, vlastníkem není, takže se pro něj nemění CHECK ani pravidla sta�
 pozná druhé nahrání téže fotky. Partial index
 `(pletarka_reference_id, sort_order)`.
 
+Fotky hotového kusu od pletařky patří poptávce (`poptavka_id`) a sloupec
+`osloveni_id` (migrace 113, cizí klíč na `poptavky_pletarky`, SET NULL) k nim
+říká, od které pletařky jsou: po výměně jich u jedné poptávky může být víc. Také
+stojí **mimo oblouk**. Když oslovení zmizí se zrušenou registrací, fotka
+u poptávky zůstane a přijde jen o vazbu. Partial index
+`(osloveni_id, sort_order)`.
+
 Nový sloupec vlastníka potřebuje kromě `ATTACHMENT_OWNERS` i pravidlo stažení
 v `PRAVIDLA_STAZENI_PRILOHY` (`src/attachments.js`) a místo v SELECTu
 `/doklady/priloha/:id`. Bez nich se jeho přílohy nevydají nikomu (404), viz
@@ -499,11 +506,11 @@ Historie na detailu: `druh` (`prijata`, `stav`, `nabidka`, `objednavka`,
 `kontakt`, `upozorneni`, `vyrizuje`, `pletarky`; `vyrizuje` z migrace 061 pro
 změnu, kdo poptávku vyřizuje, `detail` = `{z, na}` s id uživatelů; `pletarky`
 z migrace 066 pro rozeslání, odpovědi, výběr, zrušení, dotazy, e-maily
-pletařkám a smazaný profil, `detail` nese jen `pletarka_ids`, počty, kódy
-a veřejné id dotazu, nikdy text dotazu ani odpovědi; jména doplní detail při
-vykreslení, u smazaného profilu není žádné), `text`, `detail` JSONB,
-`created_by`, `created_at`. CHECK druhů se mění výměnou pod stejným jménem
-`poptavky_udalosti_druh_check`.
+pletařkám, platnost nabídky, domluvenou cenu a termín a smazaný profil, `detail`
+nese jen `pletarka_ids`, počty, kódy, dny a veřejné id dotazu, nikdy text dotazu
+ani odpovědi; jména doplní detail při vykreslení, u smazaného profilu není
+žádné), `text`, `detail` JSONB, `created_by`, `created_at`. CHECK druhů se mění
+výměnou pod stejným jménem `poptavky_udalosti_druh_check`.
 
 ### `shop_poptavky`
 Nastavení poptávek e-shopu, 1:1 se `shops` (CASCADE). Řádek nemusí existovat,
@@ -526,6 +533,16 @@ webu, ukládá se jen s `vyrobni_kroky`),
 e-shopu; vyplněná přidá do e-mailů pletařkám tlačítko do účtu a vybrané napíše
 „Vybrali jsme vás“, s prázdnou jsou e-maily bez tlačítka; společná upřesnění
 má e-mail se zadáním i vybrané vždy; platí jen s `vyrobni_kroky`).
+
+K práci pletařek (migrace 110), také jen s `vyrobni_kroky`:
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `prirazka_prace` | INT | O kolik procent je doporučená cena práce v nabídce zákazníkovi vyšší než cena pletařky s DPH; 0 (0–500) |
+| `zakazek_bez_ico` | INT | Nejvíc zakázek pletařky bez IČO za 12 měsíců; 2 (0–50). Jen varuje. Totéž číslo stojí v podmínkách spolupráce a na webu |
+| `podminky_odkaz` | TEXT | Adresa podmínek spolupráce na webu e-shopu; `''` = závazná potvrzení pletařkám neodcházejí |
+| `nabidka_priloha` | TEXT | Adresa PDF, které jde zákazníkovi s nabídkou na míru; `''` = nabídka bez přílohy |
+| `stitek_v_emailu` | BOOL | Podací štítek k hotovému kusu jde pletařce v příloze e-mailu; TRUE. FALSE = dostane jen číslo zásilky |
 
 ### `poptavky_rozeslani`
 Příznaky rozeslání pletařkám, 1:1 k poptávce (migrace 066,
@@ -554,8 +571,8 @@ odpovědi, zrušení i Poslat znovu se řadí zámkem řádku poptávky.
 | `id` | BIGSERIAL PK | V API e-shopu `:rid` zakázky |
 | `poptavka_id` | TEXT → poptavky (CASCADE) | |
 | `pletarka_id` | TEXT → pletarky (CASCADE) | |
-| `stav` | TEXT | `odeslano` → `nabidla` / `odmitla` (odpověď) → `vybrana` / `nevybrana` (výběr); `chyba` = e-mail neodešel, `zrusena` = poptávka zrušena nebo hotová bez vybrané pletařky, nebo pletařka už nespolupracuje; tlačítko Rozeslat pletařkám může zrušené oslovení po návratu poptávky do práce vrátit na `odeslano` (stejné id, odpověď a rozhodnutí vynulované) |
-| `cena_prace` | INT | Cena za práci v celých Kč (bez příze), > 0 |
+| `stav` | TEXT | `odeslano` → `nabidla` / `odmitla` (odpověď) → `vybrana` / `nevybrana` (výběr); `chyba` = e-mail neodešel, `zrusena` = poptávka zrušena nebo hotová bez vybrané pletařky, pletařka už nespolupracuje, nebo se u zakázky vyměnila (`duvod_zruseni`). Žádný stav není konečný: tlačítko Rozeslat pletařkám může po návratu poptávky do práce vrátit zrušené i nevybrané oslovení na `odeslano` (stejné id, odpověď, rozhodnutí a průběh zakázky vynulované), vrácení výběru a návrat zakázky ho otevřou i s odpovědí (`src/pletarky-vraceni.js`) |
+| `cena_prace` | INT | Cena za práci v celých Kč (bez příze), > 0. Kolik platí po závazném potvrzení, řekne `platnaDohoda()` (`src/pletarky-dohoda.js`), stejně tak termín |
 | `termin` | DATE | Termín pletařky |
 | `zprava` | TEXT | Zpráva k odpovědi; smazání profilu pletařky ji vyprázdní, i když řádek zůstane |
 | `predloha_odeslana` | BOOL | Pletařka dostala předlohu celou (přeuložené obrázky) |
@@ -563,9 +580,41 @@ odpovědi, zrušení i Poslat znovu se řadí zámkem řádku poptávky.
 | `zapsal` | INT → users (SET NULL) | Kdo z obsluhy zapsal odpověď za pletařku; NULL = odpověděla sama přes API, nebo zatím neodpověděla |
 | `chyba` | TEXT | Proč e-mail neodešel, bez osobních údajů |
 | `otazky_videno_at` | TIMESTAMPTZ | Čas nejnovější odpovědi na dotaz, kterou si pletařka v účtu e-shopu zobrazila (migrace 106); jen dopředu a nejvýš na teď. Slouží štítku nové odpovědi na webu, v One SEIL se neukazuje |
+| `podminky_verze` | DATE | Znění podmínek spolupráce, se kterým nabídku poslala. NULL = bez znění (zapsala obsluha, starší nabídka); doplní se při závazném potvrzení a potom se už nemění |
+| `plati_do` | DATE | Do kdy nabídka platí; NULL = 30 dnů ode dne odpovědi (`platiDo()`) |
+| `potvrdit_samo` | BOOL | FALSE = zakázka rozjetá před migrací 111 (zaplacená, nebo už s přízí): závazné potvrzení jí smí poslat jen obsluha |
+| `potvrzeni`, `potvrzeno_at` | JSONB, TIMESTAMPTZ | Snímek smlouvy, jak odešel v závazném potvrzení, a kdy odešel. Nemění se a nenese jméno ani kontakt zákazníka |
+| `zmeny` | JSONB | Změny domluvené po potvrzení od nejstarší, `[{ kdy, kdo, cena, termin }]`; platí poslední |
+| `zivnost` | JSONB | Živnost podle ARES ve chvíli výběru, `{ ico, stav, zjisteno }`; NULL = bez IČO, nebo výběr skončil jeho vrácením |
+| `prize_prijata_dne` | DATE | Den, kdy jí dorazila příze. O kolik je pozdější než den v potvrzení, o tolik se posouvá termín |
+| `upleteno_at` | TIMESTAMPTZ | Kdy oznámila, že má upleteno; po vrácení k doplnění zase NULL |
+| `doplnit_text`, `doplnit_at` | TEXT, TIMESTAMPTZ | Co má u hotového kusu doplnit a kdy jí ho obsluha vrátila; `''` = nic |
+| `zasilka_cislo` | TEXT | Číslo zásilky s hotovým kusem zapsané ručně, jen u doručení pletařce (tam je balík objednávky příze) |
+| `predano_at`, `doruceno_at` | TIMESTAMPTZ | Kdy kus předala dopravci a kdy ho převzal zákazník, ze sledování zásilky nebo ručně |
+| `duvod_zruseni` | TEXT | Proč zakázku dostala jiná pletařka (kód z `DUVODY_VYMENY`); `''` = nevyměněná |
+| `prize_zpet_at` | TIMESTAMPTZ | Kdy se od ní vrátila příze po výměně nebo zrušení |
 | `created_at` | TIMESTAMPTZ | |
 
-Indexy: partial UNIQUE `(poptavka_id) WHERE stav = 'vybrana'`, `(pletarka_id, stav)`.
+Sloupce od `podminky_verze` po `prize_zpet_at` přidala migrace 111. Indexy:
+partial UNIQUE `(poptavka_id) WHERE stav = 'vybrana'`, `(pletarka_id, stav)`.
+
+### `pletarky_zpravy`
+E-maily k zakázce, které musí pletařce odejít právě jednou (migrace 111). Řádek
+vznikne dřív než e-mail, odesílá se jen z uloženého obsahu a po neúspěchu se
+zkouší znovu. Zámky vždy v pořadí poptávka → oslovení → zpráva.
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `id` | BIGINT PK | `GENERATED ALWAYS AS IDENTITY` |
+| `public_id` | TEXT UNIQUE | |
+| `osloveni_id` | BIGINT → poptavky_pletarky (CASCADE) | |
+| `druh` | TEXT | `potvrzeni` (závazné potvrzení), `zbyva` (co k němu chybí), `kod` (číslo zásilky k hotovému kusu); CHECK |
+| `klic` | TEXT | Která zpráva téhož druhu to je (co chybí, číslo zásilky, pořadí); UNIQUE s `osloveni_id` a `druh` |
+| `data` | JSONB | Obsah e-mailu |
+| `pokus_at`, `pokusu` | TIMESTAMPTZ, SMALLINT | Začátek posledního pokusu a kolik jich bylo. Pokus mladší než 10 minut bez chyby = právě se odesílá, po třetím neúspěchu dál jen ručně |
+| `chyba` | TEXT | Proč poslední pokus neprošel, bez adresy; `''` = bez chyby |
+| `odeslano_at` | TIMESTAMPTZ | Kdy odešla; NULL = ještě ne |
+| `created_at` | TIMESTAMPTZ | |
 
 ### `poptavky_otazky`
 Dotazy pletařek k zakázkám a společná upřesnění (migrace 106,
@@ -625,6 +674,8 @@ a e-shop, rozsah práv, lhůta uchování i kdo vyřizuje se řídí poptávkou.
 | `prijemce_pletarka_id` | TEXT → pletarky, SET NULL | Kterou pletařku obsluha poslala |
 | `prijemce_jmeno`, `prijemce_prijmeni`, `prijemce_telefon`, `prijemce_email` | TEXT | Snímek příjemce balíku ze schválení; CHECK: u `prijemce` jsou jméno, příjmení a telefon vyplněné. Zásilka drží údaje, i když se profil pletařky změní nebo smaže. API e-shopu je posílá jako `prijemce` |
 | `sklad_vyzadan_at` | TIMESTAMPTZ | Kdy web e-shopu potvrdil odpis skladu (po zaplacení, u dobírky po schválení) |
+| `na_miru` | BOOL | Zakázka na míru: e-shop má výrobní kroky a kus plete vybraná pletařka, nebo má nabídka řádek PRACE (migrace 112, `jeNaMiru()` v `src/na-miru.js`). Zapisuje se při schválení a po něm při výběru pletařky (když objednávka ještě nemá číslo zásilky), dál platí jen tohle; do schválení FALSE |
+| `dodani_do` | DATE | Do kdy zákazníkovi dodáme hotový kus (migrace 112); NULL = nabídka termín neuvádí |
 | `created_by`, `modified_by` | INT → users, SET NULL | Audit |
 
 Indexy: `poptavka_id`, `stav`, `(created_at DESC, id DESC)`.
@@ -637,7 +688,8 @@ přepíše celé.
 
 ### `nabidky_udalosti`
 Historie: `druh` (`zalozena`, `uprava`, `odeslana` se snímkem předmětu, adresy,
-řádků, součtu, textu a platnosti, `rozhodnuti`, `objednavka`, `platba`,
+řádků, součtu, textu a platnosti, u zakázky na míru i `na_miru`, `dodani_do`
+a otisku přiloženého PDF v `priloha`, `rozhodnuti`, `objednavka`, `platba`,
 `upozorneni`; upozornění po zaplacení zálohovky nese `detail.poZaplaceni`
 a `detail.druh` `nizsi`, `storno`, `email`, `chyba` nebo `odpis`; potvrzený
 odpis skladu je `objednavka` s `detail.odpisSkladu`), `text`, `detail` JSONB,
@@ -1195,9 +1247,10 @@ z Airtable.
 | `dovednosti` | TEXT[] | Kódy číselníku `DOVEDNOSTI` (kopie e-shopu) |
 | `kapacita` | TEXT | Kód `1`, `2-3`, `4+` (`KAPACITY`) |
 | `region`, `zkusenost`, `o_sobe`, `ico`, `firma_ares`, `vydejni_misto_id`, `vydejni_misto` | TEXT | Profil z formuláře e-shopu, `''` = nevyplněno |
-| `souhlas_text`, `souhlas_at` | TEXT, TIMESTAMPTZ | Jak a kdy pletařka dala souhlas |
+| `platce_dph` | BOOL | Plátce DPH, cena práce je bez daně (migrace 109). Zaškrtává obsluha, jen s IČO, bez něj vždy FALSE |
+| `souhlas_text`, `souhlas_at` | TEXT, TIMESTAMPTZ | Jak a kdy pletařka dala souhlas s registrací (podmínky spolupráce jsou v `pletarky_podminky`) |
 | `registrovana_at` | TIMESTAMPTZ | Registrace profilu |
-| `smazat_po` | DATE | Lhůta uchování: registrace + 2 roky, aktivitou se neposouvá; obsluha ji smí zkrátit, posunout za registraci + 2 roky ne |
+| `smazat_po` | DATE | Lhůta uchování: registrace + 2 roky. Pletařce, která odsouhlasila podmínky spolupráce, ji souhlas, výběr a dokončení zakázky posunou na 2 roky od toho dne (`prodluzLhutu()`), nikdy zpátky. Obsluha ji smí zkrátit, posunout za registraci + 2 roky a zároveň za uložené datum ne |
 | `profil_smazan_at` | TIMESTAMPTZ | Záznam vyřazené pletařky po odvolání souhlasu: zůstane jen stav a lhůta, bez osobních údajů profilu; nová registrace účtu skončí `409 uz-pletarka` |
 | `poznamka_obsluhy` | TEXT | Jen pro obsluhu, do e-shopu nikdy |
 | `pozvanka_odeslana_at` | TIMESTAMPTZ | Poslední pozvánka k nastavení hesla |
@@ -1215,10 +1268,54 @@ jméno souboru má náhodnou část (`pletarka-<16 hex>`). Indexy: partial UNIQU
 Přístup: klíč `crm.pletarky` v `user_access`, seed z `crm.kontakty`
 (`ON CONFLICT DO NOTHING`). Oslovení pletařky poptávkami je
 v `poptavky_pletarky` (migrace 066, u Poptávek), její dotazy k zakázkám
-v `poptavky_otazky` (migrace 106) a práce uložené v účtu
-v `pletarky_reference` (migrace 107). Smazaný řádek profilu je vezme kaskádou,
+v `poptavky_otazky` (migrace 106), práce uložené v účtu
+v `pletarky_reference` (migrace 107) a souhlasy s podmínkami spolupráce
+v `pletarky_podminky` (migrace 109). Smazaný řádek profilu je vezme kaskádou,
 záznam vyřazené pletařky nechá oslovení bez textu zpráv, dotazy a práce smaže;
 s rozpracovanou zakázkou smazání ani odvolání neprojde (`aktivni-zakazka`).
+
+### `pletarky_podminky`
+Souhlasy pletařek s Podmínkami spolupráce (migrace 109,
+`src/pletarky-smlouva.js`). Řádky se jen připisují a nikdy nemění: totéž znění
+smí mít pletařka vícekrát, prohlášení bez IČO se opakuje každý rok. Platí
+poslední podle `potvrzeno_at` a `id`. Texty všech vydaných znění drží web
+e-shopu. Zápis zamyká řádek profilu (`FOR UPDATE`) a nic dalšího.
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `id` | BIGINT PK | `GENERATED ALWAYS AS IDENTITY` |
+| `public_id` | TEXT UNIQUE | |
+| `pletarka_id` | TEXT → pletarky (CASCADE) | |
+| `verze` | DATE | Datum znění podmínek |
+| `potvrzeno_at` | TIMESTAMPTZ | Kdy souhlas dala; u souhlasu z e-mailu den e-mailu, ne den zápisu |
+| `zdroj` | TEXT | `ucet` = odsouhlasila v účtu e-shopu, `email` = zapsala obsluha podle e-mailu (CHECK) |
+| `zapsal` | INT | Kdo z obsluhy souhlas zapsal, `users.id` schválně bez cizího klíče; NULL = souhlas z účtu |
+| `vlastnictvi` | BOOL | Souhlas s tím, že příze i kus patří po celou dobu obchodu (bod 4.2) |
+| `prohlaseni` | BOOL | Prohlášení pletařky bez IČO (bod 13.2), platí 12 měsíců; s IČO vždy FALSE |
+| `ico`, `jmeno`, `email` | TEXT | Opis z chvíle souhlasu, pozdější změna profilu je nemění |
+| `created_at` | TIMESTAMPTZ | |
+
+Index `(pletarka_id, potvrzeno_at DESC, id DESC)`.
+
+### `pletarky_archiv`
+Smlouvy, nabídky, odmítnutí a souhlasy pletařek, jejichž profil nebo poptávka už
+zmizely (migrace 109). Jeden řádek na skutečnost. Bez cizích klíčů: má přežít
+smazání profilu, poptávky i kontaktu.
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `id` | BIGINT PK | `GENERATED ALWAYS AS IDENTITY` |
+| `public_id` | TEXT UNIQUE | |
+| `druh` | TEXT | `souhlas`, `smlouva` (potvrzená zakázka), `nabidka`, `odmitnuti` (CHECK) |
+| `shop_id`, `pletarka_id`, `contact_id` | INT, TEXT, TEXT | Čí řádek je, jen k dohledání, na nic neukazují |
+| `jmeno`, `email`, `ico` | TEXT | Opis z profilu |
+| `poptavka_cislo` | TEXT | Číslo poptávky, u souhlasu `''` |
+| `kdy` | TIMESTAMPTZ | Potvrzení smlouvy, odpověď nebo souhlas |
+| `data` | JSONB | Snímek podle druhu, bez textů zpráv a bez fotek |
+| `uchovat_do` | DATE | Do kterého dne řádek smazat nejde: smlouva 10 let od konce roku, nabídka a odmítnutí 5 let |
+| `created_at` | TIMESTAMPTZ | |
+
+Indexy: `(uchovat_do)`, partial `(shop_id, poptavka_cislo) WHERE druh = 'smlouva'`.
 
 ### `pletarky_reference`
 Práce pletařek: co už upletly, jak si to samy uložily v účtu e-shopu

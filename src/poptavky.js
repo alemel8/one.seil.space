@@ -123,6 +123,15 @@ export const VYCHOZI_NASTAVENI = Object.freeze({
   // Adresa zakázek v účtu pletařky pro tlačítko v e-mailech (migrace 106,
   // src/pletarky-zadani.js). Prázdná = e-maily bez tlačítka.
   pletarky_odkaz: '',
+  // Práce pletařek (migrace 110), jen u e-shopu s výrobními kroky: přirážka
+  // k ceně práce v procentech, zakázek bez IČO za 12 měsíců, adresa podmínek
+  // spolupráce (prázdná = závazná potvrzení neodcházejí), adresa PDF k nabídce
+  // na míru a podací štítek v e-mailu pletařce.
+  prirazka_prace: 0,
+  zakazek_bez_ico: 2,
+  podminky_odkaz: '',
+  nabidka_priloha: '',
+  stitek_v_emailu: true,
 });
 
 // Sloupce vyjmenované: připravený dotaz se SELECT * by po přidání sloupce
@@ -133,7 +142,8 @@ export async function nastaveniPoptavek(sql, shopId) {
   const [radek] = await sql`
     SELECT shop_id, vyrobni_kroky, uchovani_mesicu, formular_aktivni, formular_klic,
            povolene_domeny, email_upozorneni, vyrizuje, pletarky_automaticky, zakazky_z_nabidky,
-           pletarky_odkaz, modified_at
+           pletarky_odkaz, prirazka_prace, zakazek_bez_ico, podminky_odkaz, nabidka_priloha,
+           stitek_v_emailu, modified_at
       FROM shop_poptavky WHERE shop_id = ${shopId}
   `;
   return radek ? { ...VYCHOZI_NASTAVENI, ...radek } : { ...VYCHOZI_NASTAVENI, shop_id: shopId };
@@ -308,24 +318,33 @@ const domenaWebu = (adresa) => {
 };
 
 /**
- * Odkaz do účtu pletařky z formuláře nastavení (pletarky_odkaz, tlačítko
- * v e-mailech pletařkám): prázdný, nebo adresa stránky (s cestou) na https://
- * bez hesla, dotazu a kotvy; lomítko na konci se odřízne. S adresou e-shopu
- * (`web`, shops.url) musí mít stejnou doménu, na www nezáleží: s překlepem by
- * tlačítko vedlo na cizí web. Mimo produkci projde i http:// na tenhle
- * počítač, aby šel vyzkoušet místní web. Neplatný → null, nic se neuloží.
+ * Adresa na webu e-shopu jako URL, jinak null: https:// bez hesla, s doménou
+ * jako `web` (shops.url), na www nezáleží; bez `web` se doména neporovnává.
+ * Mimo produkci projde i http:// na tenhle počítač, aby šel vyzkoušet místní web.
  */
-export function normalizujOdkazPletarek(vstup, { produkce = process.env.NODE_ENV === 'production', web = '' } = {}) {
+export function adresaNaWebu(adresa, { produkce = process.env.NODE_ENV === 'production', web = '' } = {}) {
+  let u;
+  try { u = new URL(adresa); } catch { return null; }
+  if (u.username || u.password) return null;
+  const mistni = !produkce && ['http:', 'https:'].includes(u.protocol) && ['localhost', '127.0.0.1'].includes(u.hostname);
+  if (u.protocol !== 'https:' && !mistni) return null;
+  const domena = domenaWebu(web);
+  return !domena || mistni || domenaWebu(u) === domena ? u : null;
+}
+
+/**
+ * Odkaz do účtu pletařky z formuláře nastavení (pletarky_odkaz, tlačítko
+ * v e-mailech pletařkám): prázdný, nebo adresa stránky (s cestou) na webu
+ * e-shopu (adresaNaWebu) bez dotazu a kotvy; lomítko na konci se odřízne.
+ * Na cizí doméně neprojde: s překlepem by tlačítko vedlo na cizí web.
+ * Neplatný → null, nic se neuloží.
+ */
+export function normalizujOdkazPletarek(vstup, { produkce, web } = {}) {
   const text = String(Array.isArray(vstup) ? vstup[0] : vstup ?? '').trim();
   if (!text) return '';
   if (!/^https?:\/\/[^/]/i.test(text) || /[\s?#]/.test(text)) return null;
-  let u;
-  try { u = new URL(text); } catch { return null; }
-  if (u.username || u.password) return null;
-  const mistni = !produkce && ['localhost', '127.0.0.1'].includes(u.hostname);
-  if (u.protocol !== 'https:' && !mistni) return null;
-  const domena = domenaWebu(web);
-  if (domena && !mistni && domenaWebu(u) !== domena) return null;
+  const u = adresaNaWebu(text, { produkce, web });
+  if (!u) return null;
   const odkaz = (u.origin + u.pathname).replace(/\/+$/, '');
   return odkaz === u.origin || odkaz.length > MAX_ODKAZ_PLETAREK ? null : odkaz;
 }

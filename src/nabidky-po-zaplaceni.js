@@ -33,7 +33,10 @@
 //      v src/balik-po-zaplaceni.js) pro všechny objednávky e-shopů se
 //      zapnutým přepínačem, ne jen z nabídek; samostatný krok v
 //      poZaplaceniBezChyby (balikyPoZaplaceni), až po faktuře a potvrzení
-//      platby, ať e-mail zákazníkovi na web e-shopu nečeká.
+//      platby, ať e-mail zákazníkovi na web e-shopu nečeká;
+//   5. zakázka pletařky (zpracujZakazky v src/pletarky-postup.js), jen
+//      u e-shopu s výrobními kroky: vybraná dostane závazné potvrzení, nebo
+//      zprávu, co k němu ještě chybí. Až nakonec, sama nikdy nevyhodí.
 //
 // Když platby nepokryjí zálohovku, faktura nevznikne a objednávka nejde do
 // skladu (podminka v src/expedice.js hlídá zaplaceno_at). Obsluha dostane
@@ -50,6 +53,8 @@ import { zapisUdalostNabidky } from './nabidky.js';
 import { podZamkemObjednavky, vystavFakturuPoZaplaceni } from './vyrizeni-objednavky.js';
 import { podejBalikyNaPozadi, podejBalikyPoZaplaceni } from './balik-po-zaplaceni.js';
 import { potvrdPlatbyBezChyby } from './potvrzeni-platby.js';
+import { pushObsluze } from './pletarky-rozeslani.js';
+import { zpracujZakazky } from './pletarky-postup.js';
 
 const kc = (n) => `${Number(n || 0).toLocaleString('cs-CZ')} Kč`;
 
@@ -303,9 +308,9 @@ export async function poZruseniParovani(sql, log, invoiceId, { uzivatelId = null
  * Bezpečné volání z míst, kde zálohovka mohla zaplacenou právě stát
  * (párování, ruční stav, stažení z banky): chyba jde jen do logu. Vrací pole
  * faktur ze zpracujZaplaceneNabidky. Další kroky: potvrzení platby (s `now`
- * volajícího, `odeslatPotvrzeni` podstrčí odeslání v testech) a balík po
+ * volajícího, `odeslatPotvrzeni` podstrčí odeslání v testech), balík po
  * zaplacení (balikyPoZaplaceni, volby `baliky`, `nowBaliku`, `pozadejBalik`
- * viz tam; `now` balík nebere).
+ * viz tam; `now` balík nebere) a zakázka pletařky (zakazkyPoZaplaceni).
  */
 export async function poZaplaceniBezChyby(sql, log, opts = {}) {
   let faktury = [];
@@ -324,6 +329,8 @@ export async function poZaplaceniBezChyby(sql, log, opts = {}) {
   }
   // Balík Zásilkovny po zaplacení (bod 4), až po faktuře a potvrzení platby.
   await balikyPoZaplaceni(sql, log, opts);
+  // Závazné potvrzení pletařce (bod 5): zaplaceno_at zapsala faktura výš.
+  await zakazkyPoZaplaceni(sql, log, opts);
   return faktury;
 }
 
@@ -348,4 +355,15 @@ async function balikyPoZaplaceni(sql, log, opts) {
   } catch (err) {
     chyba(err);
   }
+}
+
+/**
+ * Zakázka pletařky po zaplacení (src/pletarky-postup.js). Nevyhodí.
+ * Připomínka obsluze jde lidem s právem Poptávky, v testech přes `notify`.
+ */
+function zakazkyPoZaplaceni(sql, log, { orderId = null, now, notify }) {
+  const push = notify ? (db, poptavka, zprava, volby) => pushObsluze(db, poptavka, zprava, {
+    ...volby, odeslat: (_komu, payload) => notify(payload, 'nova_poptavka'),
+  }) : undefined;
+  return zpracujZakazky(sql, { orderId, now, push, log });
 }

@@ -1,9 +1,9 @@
 // CRM → Pletařky proti běžícímu serveru a lokální databázi: práva, seznam
 // (záložky, filtry, nákupy se slevou za 90 dní), ruční založení, uložení
 // detailu (jen sloupce formuláře), ruční potvrzení e-mailu, ukázky práce
-// (převod, náhledy, čí příloha to je), práce z účtu a jejich mazání, smazání
-// profilu (i s rozpracovanou zakázkou) a záložka Pletařka s odznaky
-// v Kontaktech.
+// (převod, náhledy, čí příloha to je), práce z účtu a jejich mazání, souhlas
+// s podmínkami spolupráce z e-mailu, smazání profilu (i s rozpracovanou
+// zakázkou) a záložka Pletařka s odznaky v Kontaktech.
 //
 // Pozvánku k heslu s falešným e-shopem testuje test/pletarky-pozvanka.test.js,
 // šablony bez serveru test/render-pletarky.test.js, práce samotné
@@ -22,11 +22,12 @@ import postgres from 'postgres';
 import sharp from 'sharp';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
 import { verejna } from './pomocnici/verejne.js';
+import { alert, formular } from './pomocnici/karta-pletarek.js';
 import { LHUTA_MESICU, pridejUkazku } from '../src/pletarky.js';
 import { pridatFotku, zalozPraci } from '../src/pletarky-reference.js';
 import { prevedFotku } from '../src/pletarky-fotky.js';
 import { pridejMesice, zalozPoptavku } from '../src/poptavky.js';
-import { prazskeDatum } from '../src/prazsky-cas.js';
+import { prazskeDatum, pridejDny } from '../src/prazsky-cas.js';
 import { MEDIA_DIR, deleteAttachment, saveAttachment } from '../src/attachments.js';
 import { upsertCustomerToCRM } from '../src/routes/eshop-api.js';
 import { closeAll } from '../src/db.js';
@@ -131,6 +132,10 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal(fotky.length, fotek);
     return { ref: ulozena.id, fotky };
   }
+  /** Uložené souhlasy pletařky s podmínkami, od nejstaršího. */
+  const souhlasy = (id) => sql`
+    SELECT verze::text AS verze, (potvrzeno_at AT TIME ZONE 'Europe/Prague')::date::text AS den, zdroj, zapsal, vlastnictvi, prohlaseni, ico, jmeno, email
+      FROM pletarky_podminky WHERE pletarka_id = ${id} ORDER BY id`;
   const pocetPriloh = async (id) => (await sql`SELECT COUNT(*)::int AS n FROM attachments WHERE pletarka_id = ${id}`)[0].n;
 
   before(async () => {
@@ -172,7 +177,7 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
     for (const cesta of ['/crm/pletarky', `/crm/pletarky?tab=vse&q=${r}`, ...adresy.flatMap((d) => [d, `${d}?upravit=1`, `${d}/prilohy/1/nahled`])]) {
       assert.equal((await get(cesta)).status, 403, cesta);
     }
-    for (const cesta of ['/crm/pletarky/vytvorit', ...adresy.flatMap((d) => [d, `${d}/potvrdit-email`, `${d}/pozvanka`,
+    for (const cesta of ['/crm/pletarky/vytvorit', ...adresy.flatMap((d) => [d, `${d}/potvrdit-email`, `${d}/pozvanka`, `${d}/podminky`,
       `${d}/smazat`, `${d}/prilohy/1/smazat`, `${d}/reference/${'0'.repeat(32)}/smazat`])]) {
       assert.equal((await post(cesta, { region: 'Jinde', email: email('prava-nova'), jmeno: 'X', souhlas_text: 'x' })).status, 403, cesta);
     }
@@ -180,6 +185,7 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
     assert.ok(ulozena, 'profil zůstal');
     assert.equal(ulozena.region, 'Vysočina');
     assert.equal(ulozena.email_overen_at, null);
+    assert.equal((await souhlasy(p.id)).length, 0);
     assert.equal((await sql`SELECT COUNT(*)::int AS n FROM crm_contacts WHERE email = ${`prava-nova-${r}@pletarky-test.cz`}`)[0].n, 0);
 
     let html = await (await get(`${kontaktAdr(p.contactId)}?tab=pletarka`)).text();
@@ -463,6 +469,16 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
       assert.deepEqual(u[sloupec], pred1[sloupec], `${sloupec} se nezměnil`);
     }
 
+    // Plátce DPH: zaškrtnuté, nezaškrtnuté (jen skryté prázdné pole) a bez IČO.
+    assert.equal(u.platce_dph, false);
+    for (const [telo, ma] of [
+      [[['platce_dph', ''], ['platce_dph', '1']], true], [[['region', 'Jižní Morava']], true], [[['platce_dph', '']], false],
+      [[['platce_dph', ''], ['platce_dph', '1'], ['ico', '']], false], [[['ico', '12345679']], false],
+    ]) {
+      assert.equal((await post(detail(p.id), telo)).headers.get('location'), `${detail(p.id)}?saved=1`);
+      assert.equal((await radek(p.id)).platce_dph, ma, JSON.stringify(telo));
+    }
+
     // Prázdný výběr dovedností (jen skryté prázdné pole) a prázdná kapacita.
     res = await post(detail(p.id), [['dovednosti', ''], ['kapacita', '']]);
     assert.equal(res.headers.get('location'), `${detail(p.id)}?saved=1`);
@@ -486,7 +502,7 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal((await post('/crm/pletarky/neexistuje', { region: 'x' })).status, 404);
   });
 
-  test('detail: lhůta uchování jde zkrátit, ne posunout za registraci + 2 roky', async () => {
+  test('detail: lhůta uchování jde zkrátit, ne posunout za registraci + 2 roky ani za uložené datum', async () => {
     const registrovana = pred(100);
     const nejpozdeji = pridejMesice(prazskeDatum(registrovana), LHUTA_MESICU);
     // Datum za lhůtou, jaké může přinést import z Airtable.
@@ -506,10 +522,15 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal(res.headers.get('location'), `${detail(p.id)}?error=smazat-po-lhute&upravit=1`);
     assert.deepEqual(await radek(p.id), ulozena, 'řádek se nezměnil');
     const html = await (await get(res.headers.get('location'))).text();
-    assert.ok(html.includes('Smazat nejpozději může být nejvýš 2 roky od registrace, lhůta se neposouvá. Nic se neuložilo.'));
+    assert.ok(html.includes('Smazat nejpozději může být nejvýš 2 roky od registrace, nebo datum, které je uložené teď. Nic se neuložilo.'));
     assert.ok(html.includes('data-rezim="upravy"'));
 
-    // Zkrácení projde, přesně registrace + 2 roky také.
+    // Zkrácení projde, i mezi registraci + 2 roky a uložené datum, a přesně
+    // registrace + 2 roky také.
+    const mezi = pridejDny(nejpozdeji, 3);
+    res = await post(detail(p.id), { smazat_po: mezi });
+    assert.equal(res.headers.get('location'), `${detail(p.id)}?saved=1`);
+    assert.equal((await radek(p.id)).smazat_po_text, mezi);
     const kratsi = pridejMesice(prazskeDatum(registrovana), 12);
     res = await post(detail(p.id), { smazat_po: kratsi });
     assert.equal(res.headers.get('location'), `${detail(p.id)}?saved=1`);
@@ -769,6 +790,118 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
     assert.ok(html.includes('✓ Práce smazána i s fotkami') && !html.includes('copánky') && html.includes('Zimní čepice'));
     assert.deepEqual([await pocetPriloh(p.id), naDisku(svetr.fotky[1])], [1, false], 'zbyla jen ukázka');
     assert.equal((await post(`${url}/reference/${svetr.ref}/smazat`)).status, 404, 'podruhé už není co');
+  });
+
+  // Souhlas z e-mailu odesílá kopii: e-shop v tomhle souboru identitu e-mailů nemá, test si ji na chvíli vyplní.
+  const sIdentitou = async (prace) => {
+    await sql`UPDATE shops SET email_from_name = 'Test Dílna', email_from_address = 'noreply@pletarky-test.cz', email_reply_to = 'dilna@pletarky-test.cz' WHERE id = ${shop.id}`;
+    try { return await prace(); } finally {
+      await sql`UPDATE shops SET email_from_name = '', email_from_address = '', email_reply_to = '' WHERE id = ${shop.id}`;
+    }
+  };
+
+  test('souhlas s podmínkami z e-mailu: zapíše se s dnem e-mailu a kdo ho zapsal, lhůta profilu se posune a odejde kopie', async () => {
+    const p = await pletarka('souhlas', { registrovana: pred(100), smazatPo: pridejMesice(denPred(100), LHUTA_MESICU) });
+    const { get, post } = spravce.req;
+    const adr = `${detail(p.id)}/podminky`;
+    const formularSouhlasu = async () => formular(await (await get(detail(p.id))).text(), '/podminky');
+    const f = await formularSouhlasu();
+    assert.equal(f.akce, adr);
+    // Adresa se starým id v odpovědi není.
+    assert.ok(!f.html.includes(p.id));
+
+    const telo = { ...f.hodnoty, verze_den: denPred(9), kdy: denPred(3), podminky: '1', vlastnictvi: '1', prohlaseni: '1' };
+    let res = await sIdentitou(() => post(adr, telo));
+    assert.equal(res.headers.get('location'), `${detail(p.id)}?saved=podminky`);
+    const jmeno = 'Testovací Pletařka souhlas';
+    assert.deepEqual((await souhlasy(p.id)).map((x) => ({ ...x })), [{
+      verze: denPred(9), den: denPred(3), zdroj: 'email', zapsal: spravce.id, vlastnictvi: true, prohlaseni: true, ico: '', jmeno, email: p.email,
+    }]);
+    assert.equal((await radek(p.id)).smazat_po_text, pridejMesice(prazskeDatum(new Date()), LHUTA_MESICU));
+    const html = await (await get(res.headers.get('location'))).text();
+    assert.ok(html.includes('Souhlas s podmínkami je zapsaný, pletařce odešla kopie e-mailem.'));
+
+    // Zapsaný souhlas z e-mailu znění na výběr nedá, to jde jen z účtu.
+    assert.ok(!(await formularSouhlasu()).html.includes('name="verze"'));
+    const jina = await pletarka('souhlas-z-uctu');
+    await sql`INSERT INTO pletarky_podminky (pletarka_id, verze, potvrzeno_at, zdroj, vlastnictvi, prohlaseni) VALUES (${jina.id}, ${denPred(5)}, NOW(), 'ucet', TRUE, TRUE)`;
+    assert.ok((await formularSouhlasu()).html.includes(`<option value="${denPred(5)}">`));
+    // Znění vybrané ze seznamu, datum vedle něj se nečte; s IČO bez prohlášení.
+    await sql`UPDATE pletarky SET ico = '12345679' WHERE id = ${p.id}`;
+    res = await sIdentitou(() => post(adr, { verze: denPred(5), verze_den: denPred(200), kdy: denPred(0), podminky: '1', vlastnictvi: '1' }));
+    assert.equal(res.headers.get('location'), `${detail(p.id)}?saved=podminky`);
+    const druhy = (await souhlasy(p.id))[1];
+    assert.deepEqual([druhy.verze, druhy.den, druhy.prohlaseni, druhy.ico], [denPred(5), denPred(0), false, '12345679']);
+    // Jiné datum u výběru.
+    res = await sIdentitou(() => post(adr, { verze: 'jine', verze_den: denPred(4), kdy: denPred(0), podminky: '1', vlastnictvi: '1' }));
+    assert.equal(res.headers.get('location'), `${detail(p.id)}?saved=podminky`);
+    assert.equal((await souhlasy(p.id))[2].verze, denPred(4));
+  });
+
+  test('souhlas z e-mailu, který neprošel: stránka 400 s otevřeným formulářem, vyplněným a s důvodem; nic se nezapíše', async () => {
+    const p = await pletarka('souhlas-chyby');
+    const { post } = spravce.req;
+    const adr = `${detail(p.id)}/podminky`;
+    const dobre = { verze_den: denPred(9), kdy: denPred(3), podminky: '1', vlastnictvi: '1', prohlaseni: '1' };
+    const POLICKA = '⚠ Souhlas platí, jen když v e-mailu potvrzuje všechno, co je ve formuláři. Když něco chybí, napište jí, ať to doplní.';
+    const KDY = '⚠ Vyplňte den jejího e-mailu, nejpozději dnešní.';
+    const VERZE = '⚠ Vyplňte, které znění podmínek odsouhlasila. Nemůže být novější než její e-mail.';
+    for (const [zmena, hlaska] of [
+      [{ podminky: '' }, POLICKA], [{ vlastnictvi: '' }, POLICKA], [{ prohlaseni: '' }, POLICKA], [{ podminky: 'ano' }, POLICKA],
+      [{ kdy: '' }, KDY], [{ kdy: pridejDny(prazskeDatum(new Date()), 1) }, KDY],
+      [{ verze_den: '' }, VERZE], [{ verze_den: denPred(2) }, VERZE], [{ verze: 'jine', verze_den: '' }, VERZE],
+      // Ze dvou chyb nejdřív den e-mailu, znění se řídí jím.
+      [{ kdy: '', verze_den: '', podminky: '' }, KDY],
+    ]) {
+      const telo = { ...dobre, ...zmena };
+      const res = await post(adr, telo);
+      assert.equal(res.status, 400, JSON.stringify(zmena));
+      const html = await res.text();
+      const f = formular(html, '/podminky');
+      assert.equal(f.otevreny, true);
+      assert.equal(alert(html.slice(html.indexOf('id="souhlas-z-emailu"'), html.indexOf('</form>', html.indexOf('id="souhlas-z-emailu"')))), hlaska, JSON.stringify(zmena));
+      assert.deepEqual([f.hodnoty.verze_den, f.hodnoty.kdy, f.hodnoty.vlastnictvi], [telo.verze_den, telo.kdy, telo.vlastnictvi || undefined]);
+      assert.ok(!html.includes('data-rezim="upravy"') && html.includes(`action="${adr}"`));
+    }
+    assert.equal((await souhlasy(p.id)).length, 0);
+
+    // Starší znění, než jaké už odsouhlasila.
+    await sql`INSERT INTO pletarky_podminky (pletarka_id, verze, potvrzeno_at, zdroj, vlastnictvi, prohlaseni) VALUES (${p.id}, ${denPred(8)}, ${pred(8)}, 'ucet', TRUE, TRUE)`;
+    const res = await post(adr, dobre);
+    assert.equal(res.status, 400);
+    assert.ok((await res.text()).includes('Pletařka už odsouhlasila novější znění, starší zapsat nejde.'));
+    assert.equal((await souhlasy(p.id)).length, 1);
+  });
+
+  test('souhlas z e-mailu: kopie neodešla, smazaný profil, e-shop bez výrobních kroků, neznámá pletařka', async () => {
+    const p = await pletarka('souhlas-kopie');
+    const { get, post } = spravce.req;
+    const telo = { verze_den: denPred(9), kdy: denPred(3), podminky: '1', vlastnictvi: '1', prohlaseni: '1' };
+    const zapsat = (id) => post(`${detail(id)}/podminky`, telo);
+    // Adresu na .invalid odesílatel odmítne.
+    await sql`UPDATE crm_contacts SET email = ${`nejde-${r}@pletarky-test.invalid`} WHERE id = ${p.contactId}`;
+    let res = await sIdentitou(() => zapsat(p.id));
+    assert.equal(res.headers.get('location'), `${detail(p.id)}?error=podminky-kopie`);
+    assert.equal((await souhlasy(p.id)).length, 1, 'souhlas platí i bez kopie');
+    assert.ok((await (await get(res.headers.get('location'))).text()).includes('Souhlas je zapsaný, ale e-mail s kopií pletařce neodešel.'));
+
+    const smazana = await pletarka('souhlas-smazana', { stav: 'nespolupracuje', profilSmazan: new Date() });
+    assert.ok(!(await (await get(detail(smazana.id))).text()).includes('id="podminky"'));
+    res = await zapsat(smazana.id);
+    assert.equal(res.headers.get('location'), `${detail(smazana.id)}?error=profil-smazan`);
+    assert.equal((await souhlasy(smazana.id)).length, 0);
+
+    await sql`UPDATE shop_poptavky SET vyrobni_kroky = FALSE WHERE shop_id = ${shop.id}`;
+    try {
+      assert.ok(!(await (await get(detail(p.id))).text()).includes('id="podminky"'));
+      res = await zapsat(p.id);
+      assert.equal(res.headers.get('location'), `${detail(p.id)}?error=bez-pletarek`);
+      assert.ok((await (await get(res.headers.get('location'))).text()).includes('E-shop nemá zapnuté pletařky'));
+    } finally {
+      await sql`UPDATE shop_poptavky SET vyrobni_kroky = TRUE WHERE shop_id = ${shop.id}`;
+    }
+    assert.equal((await souhlasy(p.id)).length, 1);
+    assert.equal((await post('/crm/pletarky/neexistuje/podminky', telo)).status, 404);
   });
 
   test('smazání profilu: spolupracující zmizí celá, vyřazená nechá záznam, záznam se smaže až po lhůtě', async () => {

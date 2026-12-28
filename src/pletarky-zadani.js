@@ -41,6 +41,7 @@ import { MEDIA_DIR, loadSharp } from './attachments.js';
 import { STROP_PRILOH_B } from './email.js';
 import { banner, cta, emailShell, esc, infoBlock, infoRow, sectionLabel } from './email-templates.js';
 import { typSouboru } from './poptavky.js';
+import { PLATNOST_NABIDKY_DNU } from './pletarky-dohoda.js';
 
 // ── Bílý seznam ────────────────────────────────────────────────
 
@@ -268,7 +269,7 @@ export function obsahujeKontakt(text, { email = '', telefon = '', ico = '' } = {
 
 // ── Zadání ─────────────────────────────────────────────────────
 
-const jednoradkove = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
+export const jednoradkove = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
 
 /**
  * Zadání zakázky pro pletařku (e-mail i API) podle bílého seznamu.
@@ -320,6 +321,12 @@ export async function upresneniPoptavky(sql, poptavkaId) {
   return vsechna.map((r) => ({ dotaz: r.text, odpoved: r.odpoved }));
 }
 
+/** Adresa stránky e-shopu z nastavení: bez lomítka na konci, jen http(s), jinak ''. */
+export function adresaStranky(hodnota) {
+  const odkaz = String(hodnota ?? '').trim().replace(/\/+$/, '');
+  return /^https?:\/\//i.test(odkaz) ? odkaz : '';
+}
+
 /**
  * Adresa zakázek v účtu pletařky (Nastavení → Eshopy → Poptávky,
  * shop_poptavky.pletarky_odkaz) bez lomítka na konci, nebo ''. Prázdná
@@ -327,8 +334,13 @@ export async function upresneniPoptavky(sql, poptavkaId) {
  */
 export async function odkazDoUctu(sql, shopId) {
   const [r] = await sql`SELECT pletarky_odkaz FROM shop_poptavky WHERE shop_id = ${shopId ?? null} AND vyrobni_kroky`;
-  const odkaz = String(r?.pletarky_odkaz ?? '').trim().replace(/\/+$/, '');
-  return /^https?:\/\//i.test(odkaz) ? odkaz : '';
+  return adresaStranky(r?.pletarky_odkaz);
+}
+
+/** Adresa Podmínek spolupráce na webu e-shopu (shop_poptavky.podminky_odkaz), nebo ''. Znění má adresu `<odkaz>/<verze>`. */
+export async function odkazNaPodminky(sql, shopId) {
+  const [r] = await sql`SELECT podminky_odkaz FROM shop_poptavky WHERE shop_id = ${shopId ?? null} AND vyrobni_kroky`;
+  return adresaStranky(r?.podminky_odkaz);
 }
 
 // ── Předloha ───────────────────────────────────────────────────
@@ -431,9 +443,13 @@ export async function predlohaPodleId(sql, poptavkaId, prilohaId, { nacti = load
 
 // ── E-mail ─────────────────────────────────────────────────────
 
-const odstavec = (html, styl = 'font-size:14px;color:#334155;line-height:1.6;margin:0 0 16px') =>
+/** Odstavec e-mailu; `html` je hotové (volající escapuje). */
+export const odstavec = (html, styl = 'font-size:14px;color:#334155;line-height:1.6;margin:0 0 16px') =>
   `<p style="${styl}">${html}</p>`;
-const radky = (text) => esc(text).replace(/\n/g, '<br>');
+/** Odkaz uvnitř věty e-mailu v barvě značky. */
+export const odkazVeVete = (brand, adresa, text) => `<a href="${esc(adresa)}" style="color:${brand.color_primary}">${esc(text)}</a>`;
+/** Text člověka do e-mailu: escapovaný, zalomení řádků zůstanou. */
+export const radky = (text) => esc(text).replace(/\n/g, '<br>');
 /** Šedý blok e-mailu s nadpisem; `html` je hotové (volající escapuje). */
 const blok = (nadpis, html) => `<div style="background:#f4f4f5;border-radius:10px;padding:16px 20px;margin-bottom:20px">
           ${sectionLabel(nadpis)}
@@ -510,13 +526,26 @@ export function vetaOPredloze(predloha = {}) {
 }
 
 /**
+ * Souhlas, který do odpovědi opíše pletařka bez účtu: všechno, co bez něj nejde
+ * uložit (ulozSouhlas()), tedy podmínky, komu patří příze a kus, a bez IČO
+ * i prohlášení. `zneni` upřesní, které podmínky (' ze dne …').
+ */
+export const souhlasKOdepsani = ({ zneni = '', bezIco = false } = {}) =>
+  `Souhlasím s Podmínkami spolupráce${zneni} a s tím, že příze i kus patří SEIL s.r.o. (bod 4.2)${bezIco ? ', a potvrzuji prohlášení z bodu 13.2' : ''}.`;
+
+/**
  * E-mail se zadáním zakázky pro pletařku. Čistá funkce (testy, náhled);
  * odesílá ho sendEmailPletarce() v src/email.js. S `odkaz` (odkazDoUctu())
  * nese tlačítko na seznam zakázek v účtu: id oslovení se v té chvíli teprve
- * zapisuje. `doplneni` = společná upřesnění. Bez obojího beze změny.
+ * zapisuje. `doplneni` = společná upřesnění. S `podminkyOdkaz`
+ * (odkazNaPodminky()) k tomu řekne, do kdy nabídka platí, co je termín a jak
+ * odsouhlasit podmínky, pletařce bez IČO (`bezIco`) i s prohlášením. Bez toho
+ * všeho beze změny.
  * Vrací { subject, html }.
  */
-export function emailZadaniPletarce({ brand, zadani, predloha = {}, odkaz = '', doplneni = [] }) {
+export function emailZadaniPletarce({
+  brand, zadani, predloha = {}, odkaz = '', doplneni = [], podminkyOdkaz = '', bezIco = false,
+}) {
   const subject = predmetZadani(zadani);
   const telo = [
     odstavec('Dobrý den,', 'font-size:15px;color:#334155;margin:0 0 12px'),
@@ -526,6 +555,10 @@ export function emailZadaniPletarce({ brand, zadani, predloha = {}, odkaz = '', 
     ...(odkaz ? [
       odstavec('<strong>Máte o zakázku zájem?</strong> Ve svém účtu nabídnete cenu za práci a termín, zeptáte se na podrobnosti, nebo zakázku odmítnete. Můžete také odpovědět na tento e-mail.'),
       tlacitkoDoUctu(brand, odkaz, 'Otevřít moje zakázky'),
+      ...(podminkyOdkaz ? [
+        odstavec(`Nabídka platí ${PLATNOST_NABIDKY_DNU} dnů. Termín je den, kdy kus předáte dopravci.`),
+        odstavec(`Před první nabídkou prosím odsouhlaste ${odkazVeVete(brand, podminkyOdkaz, 'Podmínky spolupráce')} v účtu, nebo do odpovědi připište: <strong>${esc(souhlasKOdepsani({ bezIco }))}</strong>`),
+      ] : []),
     ] : [
       odstavec('<strong>Máte o zakázku zájem?</strong> Prosíme, odpovězte na tento e-mail cenou za práci a termínem, nebo napište, že zakázku nechcete.'),
     ]),

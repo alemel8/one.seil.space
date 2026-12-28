@@ -158,13 +158,15 @@ describe('detail přijaté objednávky proti serveru', { skip: PRESKOCIT }, () =
     return id;
   }
 
-  /** Objednávka ze schválené nabídky (poptávka a nabídka s shop_order_id). */
-  async function nabidka(o) {
+  /** Objednávka ze schválené nabídky (poptávka a nabídka s shop_order_id), případně zakázka na míru. */
+  async function nabidka(o, { naMiru = false, doruceni = 'zakaznik' } = {}) {
     const id = `tst-det-${r}-${o.order_number}`;
     await sql`INSERT INTO poptavky (id, cislo, shop_id) VALUES (${`${id}-q`}, ${`TQ${o.order_number}`}, ${o.shop})`;
     uklid.poptavky.push(`${id}-q`);
-    await sql`INSERT INTO nabidky (id, cislo, poptavka_id, stav, shop_order_id)
-              VALUES (${`${id}-n`}, ${`TN${o.order_number}`}, ${`${id}-q`}, 'schvalena', ${o.id})`;
+    const prijemce = doruceni === 'prijemce';
+    await sql`INSERT INTO nabidky (id, cislo, poptavka_id, stav, shop_order_id, na_miru, doruceni, prijemce_jmeno, prijemce_prijmeni, prijemce_telefon)
+              VALUES (${`${id}-n`}, ${`TN${o.order_number}`}, ${`${id}-q`}, 'schvalena', ${o.id}, ${naMiru}, ${doruceni},
+                      ${prijemce ? 'Petra' : ''}, ${prijemce ? 'Pletařová' : ''}, ${prijemce ? '+420777000111' : ''})`;
   }
 
   const detail = (o, dotaz = '') => verejna(sql, `/ucetnictvi/objednavky/${o.id}${dotaz}`);
@@ -264,6 +266,21 @@ describe('detail přijaté objednávky proti serveru', { skip: PRESKOCIT }, () =
     f.nabidkaPrace = await objednavka('np', { payment_method: 'Bankovní převod', polozky: [['PRACE', 'Pletení', 1, 1210], ['DOPRAVA', 'Doprava', 1, 79]] });
     await zalohova(f.nabidkaPrace, 'Nezaplacena');
     await nabidka(f.nabidkaPrace);
+
+    // Zaplacené ze schválené nabídky, zboží je skladem a balík zatím není: zakázka na míru
+    // (balík zákazníkovi a balík pletařce) a nabídka jen se zbožím.
+    const placena = { status: 'Zaplaceno', paid_at: new Date('2026-12-16T09:00:00Z') };
+    const PRACE = [['DT-1', 'Testovací příze', 2, 121], ['PRACE', 'Práce pletařky', 1, 968]];
+    f.miru = await objednavka('nm', { ...placena, polozky: PRACE });
+    await nabidka(f.miru, { naMiru: true });
+    f.miruPletarce = await objednavka('nmp', { ...placena, polozky: PRACE });
+    await nabidka(f.miruPletarce, { naMiru: true, doruceni: 'prijemce' });
+    f.zbozi = await objednavka('nz', placena);
+    await nabidka(f.zbozi);
+    for (const o of [f.miru, f.miruPletarce, f.zbozi]) {
+      await sql`UPDATE shop_orders SET pickup_point_id = '1234', pickup_point_name = 'Brno, trafika' WHERE id = ${o.id}`;
+      await sql`INSERT INTO objednavky_vykryte_skladem (order_id, zdroj, created_at) VALUES (${o.id}, 'plan-webu', '2026-12-16T09:30:00Z')`;
+    }
 
     // Potvrzení platby a připomínka u převodu (smažou se kaskádou s objednávkou a zálohovou).
     // U f.prevod je zálohová teď nezaplacená (jako po zrušeném spárování), u f.prevodZaplaceny zaplacená.
@@ -645,6 +662,25 @@ describe('detail přijaté objednávky proti serveru', { skip: PRESKOCIT }, () =
     assert.equal(await veta(f.nabidkaDilna), `${zacatek} Zboží u dodavatele objednáte až potom.`);
     assert.equal(await veta(f.nabidkaSklad), `${zacatek} Do skladu objednávka půjde až potom.`);
     assert.equal(await veta(f.nabidkaPrace), zacatek, 'jen práce a doprava: nic se neobjednává ani neposílá');
+  });
+
+  test('zakázka na míru: příze jde pletařce, balík zákazníkovi až po přepnutí poptávky', async () => {
+    const skladem = 'Zboží je skladem (zjištěno při Objednat u dodavatele 16. 12. v 10:30) – ';
+    const IKONOU = 'Zatím nepodaný. Podáte ho ikonou balíku v záhlaví.';
+    const seznam = await (await u.A.http.get(`/ucetnictvi/objednavky?eshop=det-${r}`)).text();
+    for (const [popis, o, kam, balik] of [
+      ['na míru, balík zákazníkovi', f.miru, 'příze jde pletařce', 'Zatím nepodaný. Balík se podá, až poptávku přepnete na Poslat zákazníkovi.'],
+      ['na míru, balík s přízí pletařce', f.miruPletarce, 'příze jde pletařce', IKONOU],
+      ['nabídka jen se zbožím', f.zbozi, 'připraveno k odeslání zákazníkovi', IKONOU],
+    ]) {
+      const t = await html(u.A, o);
+      const radek = (atribut) => new RegExp(`<dd[^>]* ${atribut}>([\\s\\S]*?)</dd>`).exec(t)?.[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+      assert.equal(radek('data-sklad-stav="naskladneno"'), `${skladem}${kam}.`, `${popis}: řádek Sklad`);
+      assert.equal(radek('data-balik-stav="podat"'), balik, `${popis}: řádek Balík`);
+      // Bublina ikony ve sloupci Sklad seznamu objednávek.
+      const vSeznamu = seznam.slice(seznam.indexOf(`class="radek-odkaz">${o.order_number}<`)).split('</tr>')[0];
+      assert.ok(vSeznamu.includes(`${skladem}${kam}`), `${popis}: seznam objednávek`);
+    }
   });
 
   test('potvrzení platby jen na Základních informacích, připomínka a řetěz dokladů na Dokladech', async () => {

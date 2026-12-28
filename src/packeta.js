@@ -352,6 +352,9 @@ export const STAVY_PREVZATO = Object.freeze([
 /** Stavy, po kterých se už nic nezmění a sledování nemá smysl. */
 export const STAVY_KONECNE = Object.freeze(['cancelled', 'returned']);
 
+/** Zpáteční cesta: zásilka jde od zákazníka zpátky k odesílateli, nebo už u něj je. */
+export const STAVY_ZPET = Object.freeze(['posted back', 'returned', 'rejected by recipient', 'reverse packet arrived']);
+
 /** Stav Zásilkovny řečí obsluhy. `statusText` z API je jen záloha pro neznámé kódy. */
 const POPISY_STAVU = {
   'received data':          'Zásilkovna má jen data, balík zatím nepřevzala',

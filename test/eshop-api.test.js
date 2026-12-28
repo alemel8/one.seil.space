@@ -360,6 +360,30 @@ describe('objednávky po e-shopech', () => {
     }
   });
 
+  test('zakázka na míru: na_miru jen u ní, u jiné objednávky pole chybí', async () => {
+    const adresa = `/api/eshop/orders/by-number/${ctx.oA.orderNumber}?email=${encodeURIComponent(ctx.mailA)}`;
+    const detail = async () => (await call(ctx.a.klic, 'GET', adresa)).body.order;
+    const seznam = async () => (await call(ctx.a.klic, 'GET', `/api/eshop/orders?email=${encodeURIComponent(ctx.mailA)}`)).body.orders;
+    const bez = async (popis) => {
+      for (const o of [await detail(), ...await seznam()]) assert.ok(!Object.hasOwn(o, 'na_miru'), popis);
+    };
+    await bez('běžná objednávka');
+
+    const pid = `apim${r}`;
+    await sql`INSERT INTO poptavky (id, cislo, shop_id, zdroj, jmeno, email, prijato_at, smazat_po)
+              VALUES (${pid}, ${`APIM${r}`}, ${ctx.a.id}, 'rucne', 'Jana', ${ctx.mailA}, NOW(), CURRENT_DATE + 30)`;
+    try {
+      await sql`INSERT INTO nabidky (id, cislo, poptavka_id, stav, shop_order_id)
+                VALUES (${`apim${r}n`}, ${`QAPM${r}`}, ${pid}, 'schvalena', ${ctx.oA.orderId})`;
+      await bez('objednávka z nabídky jen se zbožím');
+      await sql`UPDATE nabidky SET na_miru = TRUE WHERE poptavka_id = ${pid}`;
+      assert.equal((await detail()).na_miru, true);
+      assert.deepEqual((await seznam()).map((o) => [o.id === ctx.oA.orderId, o.na_miru]).sort(), [[false, undefined], [true, true]]);
+    } finally {
+      await sql`DELETE FROM poptavky WHERE id = ${pid}`;
+    }
+  });
+
   test('zdroj objednávky a nákupní cena: by-number vrací atribuci, cost_price nikdy neopustí One SEIL', async () => {
     await overZdrojANakupniCenu('/api/eshop', ctx.a.klic, email('atribuce'));
   });

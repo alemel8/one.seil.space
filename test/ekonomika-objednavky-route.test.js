@@ -100,6 +100,14 @@ describe('načtení ekonomiky nad databází', { skip: PRESKOCIT }, () => {
       assert.equal(e.vysledek.uplny, true);
       assert.equal(e.platce, true);
 
+      // Po závazném potvrzení platí cena z něj a po pozdější dohodě ta dohodnutá, ne nabídka.
+      const nakupPrace = async () => (await nacti({ smiPrace: true })).prace.nakup;
+      await tx`UPDATE poptavky_pletarky SET potvrzeni = ${tx.json({ cena: 850, termin: '2027-02-01', prizeDo: '2027-01-10' })}, potvrzeno_at = NOW() WHERE poptavka_id = ${`${r}q`}`;
+      assert.equal(await nakupPrace(), 850);
+      await tx`UPDATE poptavky_pletarky SET zmeny = ${tx.json([{ cena: 870, termin: '2027-02-01' }, { cena: 900, termin: '2027-02-10' }])} WHERE poptavka_id = ${`${r}q`}`;
+      assert.equal(await nakupPrace(), 900);
+      await tx`UPDATE poptavky_pletarky SET potvrzeni = NULL, potvrzeno_at = NULL, zmeny = '[]' WHERE poptavka_id = ${`${r}q`}`;
+
       const bezPrava = await nacti({ smiPrace: false });
       assert.equal(bezPrava.prace.skryto, true);
       assert.equal(bezPrava.prace.nakup, null, 'cena pletařky se bez práva nevrátí');

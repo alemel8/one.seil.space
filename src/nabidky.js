@@ -9,6 +9,10 @@
 // (src/nabidky-odeslani.js), schválení zákazníkem (src/nabidky-objednavka.js),
 // odmítnutí a zrušení. „Po platnosti“ se odvozuje z plati_do.
 //
+// U e-shopu s výrobními kroky může být nabídka zakázkou na míru (src/na-miru.js):
+// kus plete vybraná pletařka. Co z toho pro nabídku plyne, říká
+// zakazkaNabidky(), cenu práce a termín dodání počítá src/prace-v-nabidce.js.
+//
 // Kdo nabídku vidí: právo Vydané nabídky a rozsah její poptávky
 // (rozsahPoptavek v src/poptavky.js). Podprávo Všechny systémy platí pro
 // obojí.
@@ -23,8 +27,12 @@ import { isAllowed } from './access.js';
 import { prazskeDatum, jenDatum } from './prazsky-cas.js';
 import { parametr } from './strankovani.js';
 import {
-  LIMITY, radek, rozsahPoptavek, soucetRadku, vidiPoptavkyBezOmezeni, zapisUdalost,
+  LIMITY, nastaveniPoptavek, radek, rozsahPoptavek, soucetRadku, vidiPoptavkyBezOmezeni, zapisUdalost,
 } from './poptavky.js';
+import { SKU_PRACE, jeNaMiru, jePrace } from './na-miru.js';
+import { osloveniPoptavky } from './pletarky-rozeslani.js';
+import { platnaDohoda } from './pletarky-dohoda.js';
+import { cenyPrace, praceVNabidce, terminDodani, varovaniUPletarky } from './prace-v-nabidce.js';
 
 export const PRAVO_NABIDKY = 'ucetnictvi.vydane-nabidky';
 export const CESTA_NABIDEK = '/ucetnictvi/vydane-nabidky';
@@ -228,14 +236,63 @@ export function snimekRadku(polozky) {
 }
 
 /**
- * Změnily se od posledního odeslání řádky nebo součet? `snimek` je detail
- * poslední události 'odeslana' ({ radky, soucet }). Bez odeslání false.
+ * Změnil se od posledního odeslání termín dodání (nabidky.dodani_do)? Snímek
+ * ho má jen u zakázky na míru, jinému zákazníkovi v e-mailu žádný nepřišel.
+ * Nabídka odeslaná dřív, než termín v nabídkách byl, se proto bere jako beze změny.
  */
-export function zmenaOdOdeslani(polozky, snimek) {
+export function zmenaDodani(dodaniDo, snimek) {
+  return Boolean(snimek) && Object.hasOwn(snimek, 'dodani_do') && jenDatum(snimek.dodani_do) !== jenDatum(dodaniDo);
+}
+
+/**
+ * Změnily se od posledního odeslání řádky, součet nebo termín dodání? `snimek`
+ * je detail poslední události 'odeslana' ({ radky, soucet, dodani_do }). Bez
+ * odeslání false.
+ */
+export function zmenaOdOdeslani(polozky, snimek, dodaniDo = null) {
   if (!snimek) return false;
   const ted = snimekRadku(polozky).map(({ sku, nazev, pocet, cena }) => ({ sku, nazev, pocet, cena }));
   const tehdy = (snimek.radky || []).map(({ sku = '', nazev, pocet, cena }) => ({ sku, nazev, pocet: Number(pocet), cena: Number(cena) }));
-  return Number(snimek.soucet) !== soucetRadku(polozky) || JSON.stringify(ted) !== JSON.stringify(tehdy);
+  return Number(snimek.soucet) !== soucetRadku(polozky) || JSON.stringify(ted) !== JSON.stringify(tehdy)
+    || zmenaDodani(dodaniDo, snimek);
+}
+
+// ── Zakázka na míru ────────────────────────────────────────────
+
+/**
+ * Co u nabídky plyne z práce pletařky: { nastaveni, vybrana, naMiru }.
+ *   nastaveni – nastaveniPoptavek() e-shopu poptávky;
+ *   vybrana   – řádek vybrané pletařky (osloveniPoptavky()), nebo null. Bez
+ *               výrobních kroků vždy null, takový e-shop pletařky nemá;
+ *   naMiru    – je to zakázka na míru? U schválené nabídky to, co se zapsalo při
+ *               schválení, jinak podle pravidla jeNaMiru().
+ * Rozhoduje-li se podle toho zápis, volat pod zámkem poptávky: výběr pletařky
+ * ji zamyká taky.
+ */
+export async function zakazkaNabidky(db, { nabidka: n, shopId, polozky }) {
+  const nastaveni = await nastaveniPoptavek(db, shopId);
+  const vybrana = nastaveni.vyrobni_kroky
+    ? (await osloveniPoptavky(db, n.poptavka_id)).find((o) => o.stav === 'vybrana') ?? null
+    : null;
+  return { nastaveni, vybrana, naMiru: n.stav === 'schvalena' ? n.na_miru : jeNaMiru({ nastaveni, radky: polozky, vybrana }) };
+}
+
+/** Je SEIL plátce DPH? Bez nastavení firmy ano, jako v src/ziskovost.js. */
+export async function seilPlatce(db) {
+  const [firma] = await db`SELECT vat_payer FROM company_settings LIMIT 1`;
+  return firma?.vat_payer !== false;
+}
+
+/**
+ * Věty pro obsluhu k práci pletařky v nabídce (praceVNabidce()), null
+ * u uzavřené nabídky a bez vybrané pletařky. `zakazka` je zakazkaNabidky().
+ */
+export async function vetyKPraci(db, { nabidka: n, polozky, zakazka, smiCastky }) {
+  if (!zakazka.vybrana || !smiAkci(n.stav, 'upravit')) return null;
+  return praceVNabidce({
+    vybrana: zakazka.vybrana, radky: polozky, platnost: n.plati_do,
+    prirazka: zakazka.nastaveni.prirazka_prace, seilPlatce: await seilPlatce(db), smiCastky,
+  });
 }
 
 // ── Založení z poptávky ────────────────────────────────────────
@@ -269,6 +326,10 @@ export function maNabidkuPostaru(p, nabidky) {
  * nabídky řádky poptávky (košík z webu, případně nabídka odeslaná postaru)
  * a text i budoucí platnost nabídky postaru; u další řádky a text poslední
  * nabídky téže poptávky.
+ *
+ * S vybranou pletařkou první nabídka dostane řádek práce s doporučenou cenou,
+ * když ho poptávka nemá. Termín dodání se u každé nabídky počítá znovu
+ * z termínu pletařky, z předchozí nabídky se nepřebírá.
  */
 export async function zalozNabidku(sql, poptavkaId, { uzivatelId = null, log = null } = {}) {
   const vysledek = await sql.begin(async tx => {
@@ -294,6 +355,12 @@ export async function zalozNabidku(sql, poptavkaId, { uzivatelId = null, log = n
       const platnost = jenDatum(p.nabidka_plati_do);
       if (platnost && platnost >= dnes) platiDo = platnost;
     }
+    const { nastaveni, vybrana } = await zakazkaNabidky(tx, { nabidka: { poptavka_id: p.id }, shopId: p.shop_id, polozky: radky });
+    const dohoda = vybrana && platnaDohoda(vybrana);
+    if (!posledni && dohoda?.cena && !radky.some(jePrace)) {
+      const { doporucena } = cenyPrace(dohoda.cena, { prirazka: nastaveni.prirazka_prace, seilPlatce: await seilPlatce(tx) });
+      radky = [...radky, { sku: SKU_PRACE, nazev: 'Práce pletařky', pocet: 1, cena_za_kus: doporucena }];
+    }
 
     const [{ cislo }] = await tx`SELECT dalsi_interni_cislo('Q', ${dnes}::date) AS cislo`;
     const id = generateId();
@@ -303,7 +370,7 @@ export async function zalozNabidku(sql, poptavkaId, { uzivatelId = null, log = n
         nazev: p.nazev || '', jmeno: p.jmeno || '', email: p.email || '', telefon: p.telefon || '',
         firma: p.firma || '', ico: p.ico || '', jazyk: p.jazyk || 'cs',
         crm_contact_id: p.crm_contact_id, crm_company_id: p.crm_company_id,
-        text: textNabidky, plati_do: platiDo,
+        text: textNabidky, plati_do: platiDo, dodani_do: terminDodani(dohoda?.termin, dnes),
         created_by: uzivatelId, modified_by: uzivatelId,
       })}
     `;
@@ -427,7 +494,7 @@ export async function nabidkaDetail(sql, id) {
     SELECT n.*,
            p.cislo AS poptavka_cislo, p.stav AS poptavka_stav, p.shop_id, p.nazev AS poptavka_nazev,
            p.vyrizuje, p.smazat_po AS poptavka_smazat_po, p.shop_order_id AS poptavka_objednavka_id,
-           s.name AS eshop_nazev, s.slug AS eshop_slug, s.active AS eshop_aktivni,
+           s.name AS eshop_nazev, s.slug AS eshop_slug, s.url AS eshop_url, s.active AS eshop_aktivni,
            COALESCE(sp.uchovani_mesicu, 12) AS uchovani_mesicu,
            COALESCE(sp.vyrobni_kroky, FALSE) AS vyrobni_kroky, COALESCE(sp.zakazky_z_nabidky, FALSE) AS zakazky_z_nabidky,
            c.first_name AS kontakt_jmeno, c.last_name AS kontakt_prijmeni, c.email AS kontakt_email,
@@ -461,8 +528,34 @@ export async function nabidkaDetail(sql, id) {
 export async function nabidkyPoptavky(sql, poptavkaId) {
   return sql`
     SELECT n.id, n.cislo, n.stav, n.plati_do, n.odeslana_at, n.odesila_od, n.created_at, n.shop_order_id, n.zaplaceno_at,
+           n.dodani_do,
            (SELECT COALESCE(SUM(r.pocet * r.cena_za_kus), 0)::bigint FROM nabidky_polozky r WHERE r.nabidka_id = n.id) AS soucet
       FROM nabidky n WHERE n.poptavka_id = ${poptavkaId}
      ORDER BY n.created_at DESC, n.id DESC
   `;
+}
+
+/** Stavy poptávky, ve kterých už kus jde zákazníkovi. */
+const KUS_NA_CESTE = new Set(['poslat_zakaznikovi', 'odeslana_zakaznikovi']);
+
+/**
+ * Věty o nabídce zákazníkovi k pletařkám na kartě poptávky:
+ * { [id oslovení]: [věta] } (varovaniUPletarky()), u uzavřené poptávky {}.
+ *
+ * Cena se porovnává se schválenou nabídkou. Termín s tím, co jsme zákazníkovi
+ * slíbili: ve schválené nabídce, jinak v poslední odeslané. Kusu, který už
+ * jde zákazníkovi, se slib netýká.
+ *
+ * nabidky  – nabidkyPoptavky(), osloveni – osloveniPoptavky()
+ */
+export async function vetyKPletarkam(sql, { poptavka: p, nabidky, osloveni }) {
+  const schvalena = nabidky.find((n) => n.stav === 'schvalena');
+  const platna = schvalena ?? nabidky.find((n) => n.stav === 'odeslana');
+  if (!platna || p.stav === 'hotova' || p.stav === 'zrusena') return {};
+  const volby = {
+    radky: schvalena ? await sql`SELECT sku, pocet, cena_za_kus FROM nabidky_polozky WHERE nabidka_id = ${schvalena.id}` : [],
+    slibeno: KUS_NA_CESTE.has(p.stav) ? null : jenDatum(platna.dodani_do),
+    seilPlatce: await seilPlatce(sql),
+  };
+  return Object.fromEntries(osloveni.map((o) => [o.id, varovaniUPletarky(o, volby)]).filter(([, vety]) => vety.length));
 }

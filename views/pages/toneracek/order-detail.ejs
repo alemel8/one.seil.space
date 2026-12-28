@@ -58,7 +58,11 @@
     ? ' Objednávka je už vyřízená: balík podejte, jen když opravdu odchází Zásilkovnou.' : '');
   let textBaliku = '';
   // Po nejistém výsledku (web balík nepotvrdil) „zatím nepodaný“ neplatí: zásilka mohla vzniknout.
-  if (balik.stav === 'podat') textBaliku = balik.upozorneni || 'Zatím nepodaný. Podáte ho ikonou balíku v záhlaví.';
+  // Balík zákazníkovi ze zakázky na míru je až hotový kus od pletařky. Balík s přízí pro ni jde hned.
+  if (balik.stav === 'podat') {
+    textBaliku = balik.upozorneni || 'Zatím nepodaný. ' + (order.na_miru && !prijemcePletarka
+      ? 'Balík se podá, až poptávku přepnete na Poslat zákazníkovi.' : 'Podáte ho ikonou balíku v záhlaví.');
+  }
   else if (balik.stav !== 'stitek') textBaliku = balik.titulek + (balik.upozorneni ? ' ' + balik.upozorneni : '');
   // Slib jen tam, kde automat po zaplacení objednávku opravdu vezme (poZaplaceni):
   // po nejistém výsledku, odmítnutí webem nebo posledním pokusu ne.
@@ -91,7 +95,7 @@
       <h1 style="margin:0;">Objednávka #<%= order.order_number %></h1>
       <%# Všechno zboží je v interním skladu (src/skladem-objednavky.js, požadavek majitele 21. 12. 2026). %>
       <% if (locals.skladem && skladem.kompletni) { %>
-        <span class="badge badge-ok obj-kompletni" data-kompletni title="Všechno zboží objednávky je v interním skladu, objednávku jde rovnou vyskladnit.">
+        <span class="badge badge-ok obj-kompletni" data-kompletni title="Všechno zboží objednávky je v interním skladu<%= order.na_miru ? '. Příze jde pletařce.' : ', objednávku jde rovnou vyskladnit.' %>">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
           Objednávka kompletní
         </span>

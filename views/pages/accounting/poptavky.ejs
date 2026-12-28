@@ -49,6 +49,8 @@
   // Dotazy pletařek čekající na odpověď (poptavkySDotazem v src/poptavky.js), na každé záložce.
   const sDotazem = locals.sDotazem || [];
   const DOTAZU_NEJVYS = 20;
+  // Kde je s vybranou pletařkou na tahu obsluha (znackyPoptavek v src/pletarky-karta.js).
+  const znacky = locals.znacky || {};
 %>
 
 <div class="page-header">
@@ -164,7 +166,7 @@
         <td class="sloupec-logo"><%- include('../../includes/eshop-logo', { eshop: e, velikost: 'sm' }) %></td>
         <td class="mono"><a href="<%= CESTA %>/<%= p.id %>" class="radek-odkaz"><%= p.cislo %></a></td>
         <td class="mono sekundarni hide-mobile"><%= ceskeDatum(prazskeDatum(p.prijato_at)) %></td>
-        <td><span class="radek-text" title="<%= p.nazev %>"><%= p.nazev || '–' %></span><% if (p.ceka_dotaz) { %><span class="badge badge-varovani">Dotaz pletařky</span><% } %></td>
+        <td><span class="radek-text" title="<%= p.nazev %>"><%= p.nazev || '–' %></span><% if (p.ceka_dotaz) { %><span class="badge badge-varovani">Dotaz pletařky</span><% } %><% if (znacky[p.id]) { %> <span class="badge badge-varovani"<% if (p.ceka_dotaz) { %> style="margin-top:3px;"<% } %> title="<%= znacky[p.id].veta %>"><%= znacky[p.id].znacka %></span><% } %></td>
         <td class="sekundarni hide-mobile"><span class="radek-text" title="<%= kdo %>"><%= kdo || '–' %><% if (p.jmeno && p.firma) { %> · <%= p.firma %><% } %></span></td>
         <td class="sekundarni hide-mobile"><%= p.typ || '–' %><% if (p.zdroj === 'rucne') { %> <span title="Zapsáno ručně">✎</span><% } %></td>
         <td class="mobil"><span class="badge badge-<%= tonStavu(p.stav) %>"><%= stavy.get(p.stav) || p.stav %></span></td>

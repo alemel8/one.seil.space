@@ -139,7 +139,10 @@ describe('navázané doklady bez databáze', () => {
     const d = retez(data).dalsi;
     assert.equal(d.duvod, problem.text);
     assert.deepEqual([d.akce.klic, d.akce.metoda, d.akce.url], ['prijmout-nizsi', 'post', '/ucetnictvi/vydane-nabidky/n1/prijmout-nizsi']);
-    assert.ok(d.akce.potvrdit);
+    const otazka = 'Vystavit konečnou fakturu, i když platby nepokryly celou zálohovou fakturu? ';
+    assert.equal(d.akce.potvrdit, `${otazka}Objednávka pak půjde do skladu.`);
+    const naMiru = retez({ ...data, nabidky: [nabidka({ na_miru: true })] }).dalsi;
+    assert.equal(naMiru.akce.potvrdit, `${otazka}Příze pak půjde pletařce.`, 'zakázka na míru');
     const bezFaktur = retez(data, { prava: { ...VSE, faktury: false } }).dalsi;
     assert.deepEqual([bezFaktur.duvod, bezFaktur.akce], [DUVODY_KROKU.nizsiBezPrava, null], 'bez Vydaných faktur jen druh potíže, bez čísla a tlačítka');
     const bezNabidek = retez(data, { prava: { ...VSE, nabidky: false } }).dalsi;
@@ -274,6 +277,17 @@ describe('navázané doklady s databází', { skip: PRESKOCIT }, () => {
     assert.deepEqual(retezy.map(x => x.doklady.find(d => d.aktualni)?.krok), ['poptavka', 'nabidka', 'objednavka', 'zalohova']);
     assert.equal(retezy[0].dalsi.krok, 'faktura');
     assert.match(retezy[0].dalsi.duvod, /Čeká se na platbu zálohové faktury/);
+  });
+
+  test('přijetí nižší platby u zakázky na míru: otázka o přízi, ne o skladu', async () => {
+    const { n, proforma } = await schvalena('nizsi');
+    await sql`UPDATE accounting_invoices SET status = 'Zaplacena' WHERE id = ${proforma.id}`;
+    await sql`INSERT INTO nabidky_udalosti (nabidka_id, druh, text, detail)
+              VALUES (${n.id}, 'upozorneni', 'Platby pokryly méně.', ${sql.json({ poZaplaceni: true, druh: 'nizsi' })})`;
+    const otazka = async () => (await retezDokladu(sql, spravce, { nabidkaId: n.id })).dalsi.akce.potvrdit;
+    assert.ok((await otazka()).endsWith(' Objednávka pak půjde do skladu.'));
+    await sql`UPDATE nabidky SET na_miru = TRUE WHERE id = ${n.id}`;
+    assert.ok((await otazka()).endsWith(' Příze pak půjde pletařce.'));
   });
 
   test('karta na objednávce a zálohovce jen u napojené objednávky; běžná objednávka a faktura z webu beze změny', async () => {

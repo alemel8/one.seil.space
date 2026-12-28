@@ -78,6 +78,16 @@ export function pridejDny(datum, dny) {
   return d.toISOString().slice(0, 10);
 }
 
+/** Den o `dny` pracovních dnů později. Vynechává jen víkendy, svátky nezná. */
+export function pridejPracovniDny(datum, dny) {
+  let den = datum;
+  for (let zbyva = dny; zbyva > 0;) {
+    den = pridejDny(den, 1);
+    if (![0, 6].includes(new Date(`${den}T00:00:00Z`).getUTCDay())) zbyva -= 1;
+  }
+  return den;
+}
+
 /**
  * „2026-10-01“ → „1. 10. 2026“. Tentýž tvar jako toLocaleDateString('cs-CZ'),
  * jen nezávislý na časovém pásmu procesu.

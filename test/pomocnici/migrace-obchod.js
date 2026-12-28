@@ -83,3 +83,56 @@ export async function novyUzivatel(tx, email, { admin = false, aktivni = true } 
     VALUES (${email}, 'x', ${admin}, ${aktivni}) RETURNING id`;
   return u.id;
 }
+
+/** Podoba tabulky v tom schématu, které je zrovna první: sloupce, omezení, indexy a popisy. */
+export async function podobaTabulky(tx, tabulka) {
+  const radky = (vysledek) => vysledek.map((x) => ({ ...x }));
+  return {
+    sloupce: radky(await tx`
+      SELECT column_name, data_type, is_nullable, column_default, is_identity FROM information_schema.columns
+       WHERE table_schema = current_schema() AND table_name = ${tabulka} ORDER BY ordinal_position`),
+    omezeni: radky(await tx`
+      SELECT conname, pg_get_constraintdef(oid) AS definice FROM pg_constraint
+       WHERE conrelid = ${tabulka}::regclass AND contype <> 'n' ORDER BY conname`),
+    indexy: (await tx`
+      SELECT indexname, indexdef, schemaname FROM pg_indexes
+       WHERE schemaname = current_schema() AND tablename = ${tabulka} ORDER BY indexname`)
+      .map((x) => [x.indexname, x.indexdef.replace(` ON ${x.schemaname}.`, ' ON ')]),
+    popisy: radky(await tx`
+      SELECT a.attname, d.description FROM pg_description d JOIN pg_attribute a ON a.attrelid = d.objoid AND a.attnum = d.objsubid
+       WHERE d.objoid = ${tabulka}::regclass AND d.classoid = 'pg_class'::regclass ORDER BY a.attname`),
+  };
+}
+
+/**
+ * Migrace naživo proti rozjeté aplikaci: vlastní uložené schéma s náhradami
+ * tabulek a tři spojení (správa, aplikace, start serveru), na konci se smaže.
+ * `telo` dostane { sprava, aplikace, spustit, ceka }: spustit() pustí migraci
+ * v transakci jako server, ceka() řekne, jestli na někoho čeká.
+ */
+export async function nazivo({ schema, nahrady, obsah }, telo) {
+  assert.ok(['127.0.0.1', 'localhost'].includes(new URL(DATABASE_URL).hostname), 'jen lokální databáze');
+  const spoj = () => postgres(DATABASE_URL, { max: 1, onnotice: () => {}, connection: { search_path: schema, lock_timeout: 10_000 } });
+  const [sprava, aplikace, start] = [spoj(), spoj(), spoj()];
+  try {
+    await sprava.unsafe(`CREATE SCHEMA ${schema}; ${nahrady}`);
+    const [{ pid }] = await start`SELECT pg_backend_pid() AS pid`;
+    const ceka = async () => {
+      for (let i = 0; i < 40; i++) {
+        const [x] = await sprava`SELECT cardinality(pg_blocking_pids(${pid})) AS n`;
+        if (x.n > 0) return true;
+        await new Promise((res) => setTimeout(res, 25));
+      }
+      return false;
+    };
+    const spustit = () => {
+      const migrace = start.begin((m) => m.unsafe(obsah));
+      migrace.catch(() => {});
+      return migrace;
+    };
+    await telo({ sprava, aplikace, spustit, ceka });
+  } finally {
+    await sprava.unsafe(`DROP SCHEMA IF EXISTS ${schema} CASCADE`).catch(() => {});
+    await Promise.all([sprava, aplikace, start].map((s) => s.end({ timeout: 5 })));
+  }
+}

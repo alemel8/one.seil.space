@@ -400,6 +400,17 @@ describe('karta Pletařky', () => {
     assert.ok(k.includes('4 oslovené'));
   });
 
+  test('věty u pletařky (cena pod nejnižší, slíbené dodání) jen u té, které se týkají, a escapované', async () => {
+    const bez = await karta();
+    assert.ok(!bez.includes('data-veta-pletarky'));
+    assert.equal(await karta({ vetyPletarek: {} }), bez);
+    const k = vKarte(await karta({ vetyPletarek: { 12: ['Zákazníkovi jsme slíbili 20. 1. 2027, napište mu.', 'Druhá <b>věta</b>'] } }));
+    assert.deepEqual([...k.matchAll(/data-veta-pletarky>([^<]*)<\/div>/g)].map((m) => m[1]),
+      ['Zákazníkovi jsme slíbili 20. 1. 2027, napište mu.', 'Druhá &lt;b&gt;věta&lt;/b&gt;']);
+    const [prvni, druha, treti] = ['Anna &lt;i&gt;', 'Pletařka 12', 'Pletařka 13'].map((x) => k.indexOf(x));
+    assert.ok(prvni < druha && druha < k.indexOf('data-veta-pletarky') && k.lastIndexOf('data-veta-pletarky') < treti, 'v řádku pletařky 12');
+  });
+
   test('odkaz do CRM jen s právem crm.pletarky, smazaná pletařka bez odkazu', async () => {
     const k = vKarte(await karta());
     assert.ok(k.includes('href="/crm/pletarky/pl11"') && k.includes('href="/crm/pletarky/pl12"'));
@@ -444,8 +455,11 @@ describe('karta Pletařky', () => {
   test('akce podle stavu: Vybrat, Poslat znovu, Zapsat odpověď a Rozeslat s počtem', async () => {
     const k = vKarte(await karta());
     const akce = (id, co) => k.includes(`action="${CESTA}/pop1/pletarky/${id}/${co}"`);
-    assert.ok(akce(11, 'vybrat') && akce(12, 'vybrat'), 'vybrat jde čekající');
-    assert.ok(!akce(13, 'vybrat') && !akce(14, 'vybrat'));
+    assert.ok(akce(11, 'vybrat'), 'vybrat jde ta, která nabídla cenu a termín');
+    assert.ok(!akce(12, 'vybrat') && !akce(13, 'vybrat') && !akce(14, 'vybrat'));
+    // U té, která ještě neodpověděla, karta řekne, co je potřeba nejdřív. Jinde ne.
+    assert.equal(k.split('Vybrat jde až po zapsání ceny a termínu.').length, 2);
+    assert.ok(k.indexOf('Vybrat jde až po') > k.indexOf('/pletarky/12/odpoved"') && k.indexOf('Vybrat jde až po') < k.indexOf('/pletarky/13/znovu"'));
     assert.ok(akce(13, 'znovu') && !akce(11, 'znovu'), 'Poslat znovu jen u chyby');
     for (const id of [11, 12]) assert.ok(akce(id, 'odpoved'), `odpověď ${id}`);
     assert.ok(!akce(13, 'odpoved'), 'pletařce, které e-mail neodešel, odpověď nezapisujeme');
@@ -460,16 +474,16 @@ describe('karta Pletařky', () => {
     for (const id of [15, 16, 17]) assert.ok(!nesp.includes(`/pletarky/${id}/`), `bez akcí ${id}`);
     assert.ok(nesp.includes('/pletarky/11/vybrat"') && nesp.includes('/pletarky/11/odpoved"'));
     assert.equal((nesp.match(/už nespolupracuje/g) || []).length, 3);
-    assert.match(k, /pletarky\/11\/vybrat" data-potvrdit="Vybrat pletařku Anna &lt;i&gt;Pletařka&lt;\/i&gt;\? Cena za práci 1\s500 Kč, termín 20\. 1\. 2027\. Ostatní, které čekají \(1\), dostanou e-mail „Zakázku jsme zadali jinde“\. Výběr nejde vrátit\.">/);
-    assert.match(k, /pletarky\/12\/vybrat" data-potvrdit="Vybrat pletařku Pletařka 12\? Zatím neodpověděla\./);
+    assert.match(k, /pletarky\/11\/vybrat" data-potvrdit="Vybrat pletařku Anna &lt;i&gt;Pletařka&lt;\/i&gt;\? Cena za práci 1\s500 Kč, termín 20\. 1\. 2027\. Ostatní, které čekají \(1\), dostanou e-mail „Zakázku jsme zadali jinde“\.">/);
     assert.match(k, new RegExp(`action="${CESTA}/pop1/pletarky/rozeslat"\\s+data-potvrdit="Rozeslat poptávku POP26-0007 pletařkám, které ji ještě nedostaly \\(2\\)\\?`));
     assert.ok(k.includes('Rozeslat pletařkám (2)'));
     // Potvrzení nezamlčí hranici čištění poznámky (obsluha ji má zkontrolovat).
     assert.ok(k.includes('(2)? E-mail se zadáním odejde hned. Z poznámky zákazníka odstraníme e-maily, telefony a jeho údaje napsané jako v poptávce; jméno v jiném tvaru (třeba Novákové) nepoznáme, poznámku proto nejdřív zkontrolujte."'));
-    assert.ok(!k.includes('nebo jim byla zrušena'));
-    // Poptávka vrácená do práce: tlačítko osloví i pletařky se zrušeným oslovením.
+    assert.ok(!k.includes('byla jim zrušena') && k.includes('Jen těm, které poptávku ještě nedostaly. Rozesílá se'));
+    // Poptávka vrácená do práce nebo vrácený výběr: tlačítko osloví i pletařky, kterým jsme řekli, že o zakázku přišly.
     const znovu = vKarte(await karta({ kandidatu: 3, kandidatuZrusenych: 2 }));
-    assert.match(znovu, /data-potvrdit="Rozeslat poptávku POP26-0007 pletařkám, které ji ještě nedostaly nebo jim byla zrušena \(3\)\? E-mail se zadáním odejde hned\./);
+    assert.match(znovu, /data-potvrdit="Rozeslat poptávku POP26-0007 pletařkám, které ji ještě nedostaly, byla jim zrušena nebo jsme ji zadali jinde \(3\)\? E-mail se zadáním odejde hned\./);
+    assert.ok(znovu.includes('Jen těm, které poptávku ještě nedostaly, byla jim zrušena nebo jsme ji zadali jinde. Rozesílá se'));
 
     const bez = vKarte(await karta({ kandidatu: 0 }));
     assert.ok(!bez.includes('/pletarky/rozeslat'));
@@ -1192,6 +1206,13 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
     let pole = hodnotyFormulare(await stranka(ctx.admin, '?upravit=1'), 'formPoptavka');
     assert.ok('zhotovitel' in pole);
 
+    // Bez ceny a termínu vybrat nejde: B odmítla, C ještě neodpověděla.
+    for (const kdo of ['b', 'c']) {
+      res = await ctx.admin.req.post(`${url}/pletarky/${o[kdo].id}/vybrat`);
+      assert.equal(res.headers.get('location'), na('error=pletarky-zakazka-bez-nabidky'), kdo);
+    }
+    assert.ok(karta(await stranka(ctx.admin, '?error=pletarky-zakazka-bez-nabidky')).includes('⚠ Nejdřív zapište její cenu a termín.'));
+
     // Výběr: vybraná, nevybraná (C odešlo znovu), odmítnutá zůstane; zhotovitel = jméno vybrané.
     res = await ctx.admin.req.post(`${url}/pletarky/${o.a.id}/vybrat`);
     assert.match(res.headers.get('location'), new RegExp(`^${re(url)}\\?saved=pletarky-vyber(-predloha)?#pletarky$`));
@@ -1211,7 +1232,7 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
     const po = await poptavkaZDb(id);
     assert.deepEqual([po.zhotovitel, po.poznamka_obsluhy], ['Karta Pletařka a', 'Po výběru']);
 
-    // Po výběru: odpověď ani rozeslání neprojdou, karta nic nenabízí.
+    // Po výběru: odpověď, další výběr ani rozeslání neprojdou.
     res = await ctx.admin.req.post(`${url}/pletarky/${o.b.id}/odpoved`, { zajem: 'ano', cena: '900', termin });
     assert.equal(res.headers.get('location'), na('error=pletarky-zakazka-vybrana'));
     res = await ctx.admin.req.post(`${url}/pletarky/rozeslat`);
@@ -1220,9 +1241,9 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal(res.headers.get('location'), na('error=pletarky-zakazka-vybrana'));
     k = karta(await stranka(ctx.admin, '?error=pletarky-vybrana'));
     assert.ok(k.includes('⚠ Pletařka už je vybraná.'));
-    // Zůstane jen Zapsat dotaz: vybraná zakázku plete a ptát se smí dál.
-    assert.deepEqual([...k.matchAll(/<form method="post" action="([^"]+)"/g)].map((m) => m[1]), [`${url}/pletarky/otazka#pletarky`],
-      'po výběru karta nabízí jen dotaz vybrané');
+    // Ostatním už nic: vybrané jde výběr vrátit a změnit cenu nebo termín, a zapsat její dotaz.
+    assert.deepEqual([...k.matchAll(/<form method="post" action="([^"]+)"/g)].map((m) => m[1]),
+      [`${url}/pletarky/${o.a.id}/vratit`, `${url}/pletarky/${o.a.id}/dohoda#pletarky`, `${url}/pletarky/otazka#pletarky`], 'po výběru jde jen o vybranou');
     assert.ok(k.includes('Vybraná je <strong>Karta Pletařka a</strong>, další pletařky se už neobesílají.'));
 
     // E-shop bez výrobních kroků: karta není a akce vrátí hlášku nahoru.
@@ -1315,7 +1336,7 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
     };
     let k = await karta();
     assert.ok(k.includes('Rozeslat pletařkám (1)'), 'počet na kartě: zrušená, ne odmítnutá');
-    assert.ok(k.includes('pletařkám, které ji ještě nedostaly nebo jim byla zrušena (1)?'));
+    assert.ok(k.includes('pletařkám, které ji ještě nedostaly, byla jim zrušena nebo jsme ji zadali jinde (1)?'));
     let res = await ctx.admin.req.post(`${url}/pletarky/rozeslat`);
     assert.equal(res.headers.get('location'), `${url}?saved=pletarky-rozesila#pletarky`);
     let odeslano = false;

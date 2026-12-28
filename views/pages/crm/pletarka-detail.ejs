@@ -21,6 +21,7 @@
   const ucetAktivni = Boolean(p.ucet_registrovany && p.ucet_aktivni);
   const obrazky = ukazky.filter(f => !f.missing && /^image\/(jpeg|png|webp|gif)$/.test(f.mime || ''));
   const prace = locals.prace || [];
+  const podminky = locals.podminky || null;
   const smiKontakty = user.can('crm.kontakty');
 
   // Co s profilem zmizí: jen to, co pletařka má.
@@ -128,9 +129,13 @@
         </div>
         <%- include('../../includes/pole', { pole: { label: 'Kapacita za měsíc', name: 'kapacita', typ: 'select', form: F, moznosti: KAPACITY, prazdna: 'Neuvedeno', value: p.kapacita } }) %>
         <%- include('../../includes/pole', { pole: { label: 'Region', name: 'region', form: F, value: p.region, maxlength: L.region } }) %>
-        <%- include('../../includes/pole', { pole: { label: 'Zkušenost', name: 'zkusenost', form: F, value: p.zkusenost, maxlength: L.zkusenost } }) %>
         <%- include('../../includes/pole', { pole: { label: 'IČO', name: 'ico', form: F, value: p.ico, maxlength: 12, tridaHodnoty: 'pole-mono',
           hint: 'Osm číslic, nebo prázdné.' } }) %>
+        <%# Skryté prázdné pole téhož jména pošle i nezaškrtnuté, jako u dovedností. %>
+        <input type="hidden" name="platce_dph" value="" form="<%= F %>">
+        <%- include('../../includes/pole', { pole: { label: 'Plátce DPH', name: 'platce_dph', typ: 'checkbox', form: F, value: p.platce_dph, popisek: 'Ano',
+          hint: 'Jen s IČO, bez něj se neuloží.' } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Zkušenost', name: 'zkusenost', form: F, value: p.zkusenost, maxlength: L.zkusenost } }) %>
         <%- include('../../includes/pole', { pole: { label: 'O sobě', name: 'o_sobe', typ: 'textarea', rows: 4, form: F, value: p.o_sobe, maxlength: L.oSobe, trida: 'plet-cela' } }) %>
         <%- include('../../includes/pole', { pole: { label: 'Firma z ARES', name: 'firma_ares', form: F, value: p.firma_ares, maxlength: L.firmaAres, trida: 'plet-cela' } }) %>
         <%- include('../../includes/vyber-mista', { misto: { nazevId: 'vydejni_misto_id', nazevNazev: 'vydejni_misto', prefix: 'pole-vydejni-misto',
@@ -329,6 +334,9 @@
                   <% }) %>
                 </select>
                 <small class="form-hint"><%= stitekZakazky.length ? 'Zakázka, ke které balík patří: číslo objednávky u Zásilkovny bude číslo poptávky. Příjemce nemění.' : 'Pletařka nemá vybranou zakázku, kterou vidíte. Štítek vznikne bez ní.' %></small>
+                <% stitekZakazky.filter(z => podminky && podminky.bezPotvrzeni[z.id]).forEach(function (z) { %>
+                <small class="form-hint plet-varovani"><%= z.cislo %>: <%= podminky.bezPotvrzeni[z.id] %></small>
+                <% }) %>
               </div>
               <% } %>
               <div class="form-group">
@@ -412,7 +420,7 @@
         <%- include('../../includes/pole', { pole: { label: 'Stav', name: 'stav', typ: 'select', form: F, moznosti: STAVY_PLETAREK, value: p.stav,
           hint: 'Nespolupracuje zruší slevu i poptávky, zákaznický účet zůstává.' } }) %>
         <%- include('../../includes/pole', { pole: { label: 'Smazat nejpozději', name: 'smazat_po', typ: 'date', form: F, required: true, value: p.smazat_po,
-          tridaHodnoty: poLhute ? 'pole-varovani' : '', hint: `Registrace a ${LHUTA_MESICU / 12} roky, aktivitou se neposouvá. Po lhůtě profil smažte.` } }) %>
+          tridaHodnoty: poLhute ? 'pole-varovani' : '', hint: `Registrace a ${LHUTA_MESICU / 12} roky. Souhlas s podmínkami spolupráce a každá další zakázka lhůtu prodlouží na ${LHUTA_MESICU / 12} roky od té chvíle. Po lhůtě profil smažte.` } }) %>
         <%- include('../../includes/pole', { pole: { label: 'E-mail potvrzen', name: 'email_overen_zobrazeni', stale: true,
           value: p.email_overen_at ? 'Ano, ' + casPraha(p.email_overen_at) : 'Ne', tridaHodnoty: p.email_overen_at ? '' : 'pole-varovani', trida: 'plet-cela' } }) %>
         <% if (!p.email_overen_at) { %>
@@ -441,6 +449,76 @@
         <% } %>
       </div>
     </div>
+
+    <%# Podmínky spolupráce (podminkyVCrm() v src/pletarky-karta.js). Souhlas dává
+        pletařka v účtu, ten z e-mailu zapíše obsluha. Žádné políčko není předem zaškrtnuté. %>
+    <% if (podminky) {
+         const { souhlas } = podminky;
+         const so = locals.souhlasFormular || { hodnoty: {} };
+         const hs = so.hodnoty;
+         const zaskrtnuto = k => hs[k] ? ' checked' : '';
+         const nasledek = 'Pletařce odejde e-mail s kopií, co a kdy odsouhlasila.'
+           + (podminky.poSouhlasu ? ' Hned potom jí odejde i závazné potvrzení zakázky, která na souhlas čeká, a vznikne smlouva.' : '')
+           + ' Zapsaný souhlas nejde smazat.'; %>
+    <div class="card" id="podminky">
+      <div class="card-header"><h2 class="plet-nadpis">Podmínky spolupráce</h2></div>
+      <div class="card-body plet-telo">
+        <%- include('../../includes/pole', { pole: { label: 'Poslední souhlas', name: 'podminky_zobrazeni', stale: true,
+          value: souhlas ? ceskeDatum(prazskeDatum(souhlas.potvrzeno)) : 'Zatím neodsouhlasila' } }) %>
+        <% if (souhlas) { %>
+        <%- include('../../includes/pole', { pole: { label: 'Znění podmínek', name: 'zneni_zobrazeni', stale: true, value: 'ze dne ' + ceskeDatum(souhlas.verze) } }) %>
+        <% if (!p.ico) { %>
+        <%- include('../../includes/pole', { pole: { label: 'Prohlášení o práci bez IČO', name: 'prohlaseni_zobrazeni', stale: true, trida: 'plet-cela',
+          value: souhlas.prohlaseniDo ? (podminky.chybi ? 'Platilo do ' : 'Platí do ') + ceskeDatum(souhlas.prohlaseniDo) : 'Chybí', tridaHodnoty: podminky.chybi ? 'pole-varovani' : '' } }) %>
+        <% } %>
+        <% } %>
+        <div class="plet-cela jen-zobrazeni">
+          <p class="form-hint plet-prekazka">Podmínky odsouhlasí pletařka v účtu, než pošle nabídku. Když souhlas pošle e-mailem, zapište ho tady.</p>
+          <details class="pop-prevod plet-novy-stitek" id="souhlas-z-emailu" <%= so.chyba ? 'open' : '' %>>
+            <summary class="btn btn-outline btn-sm">Zapsat souhlas z e-mailu…</summary>
+            <% if (so.chyba) { %>
+            <div class="hlaska hlaska-chyba" role="alert" tabindex="-1" autofocus style="margin:0 0 12px;outline:none;">⚠ <%= so.chyba %></div>
+            <% } %>
+            <form method="post" action="<%= url %>/podminky" autocomplete="off" class="pop-prevod-form" data-potvrdit="Zapsat souhlas? <%= nasledek %>">
+              <div class="form-grid">
+                <% if (podminky.zneni.length) { %>
+                <div class="form-group">
+                  <label class="form-label required" for="soVerze">Znění podmínek</label>
+                  <select name="verze" id="soVerze" class="form-select" required>
+                    <option value="">Vyberte</option>
+                    <% podminky.zneni.forEach(function (v) { %>
+                    <option value="<%= v %>"<%= hs.verze === v ? ' selected' : '' %>>ze dne <%= ceskeDatum(v) %></option>
+                    <% }) %>
+                    <option value="jine"<%= hs.verze === 'jine' ? ' selected' : '' %>>jiné datum</option>
+                  </select>
+                </div>
+                <% } %>
+                <div class="form-group<%= podminky.zneni.length ? ' plet-jine-zneni' : '' %>">
+                  <label class="form-label required" for="soVerzeDen">Znění podmínek ze dne</label>
+                  <input type="date" name="verze_den" id="soVerzeDen" class="form-control" max="<%= dnes %>" value="<%= hs.verze_den %>"<%= podminky.zneni.length ? '' : ' required' %>>
+                </div>
+                <div class="form-group">
+                  <label class="form-label required" for="soKdy">Den jejího e-mailu</label>
+                  <input type="date" name="kdy" id="soKdy" class="form-control" max="<%= dnes %>" value="<%= hs.kdy %>" required>
+                </div>
+                <small class="form-hint col-span-2" style="margin-top:-8px;">Když datum znění v e-mailu není, je to to, které platilo v den e-mailu.<% if (podminky.odkaz) { %> <a href="<%= podminky.odkaz %>" target="_blank" rel="noopener">Otevřít podmínky na webu</a><% } %></small>
+              </div>
+              <fieldset class="plet-policka">
+                <legend class="form-label required">V e-mailu píše, že</legend>
+                <label><input type="checkbox" name="podminky" value="1" required<%= zaskrtnuto('podminky') %>> souhlasí s Podmínkami spolupráce</label>
+                <label><input type="checkbox" name="vlastnictvi" value="1" required<%= zaskrtnuto('vlastnictvi') %>> příze, rozpracovaný i hotový kus patří po celou dobu společnosti SEIL s.r.o. (bod 4.2)</label>
+                <% if (!p.ico) { %>
+                <label><input type="checkbox" name="prohlaseni" value="1" required<%= zaskrtnuto('prohlaseni') %>> potvrzuje prohlášení z bodu 13.2 (práce bez IČO)</label>
+                <% } %>
+              </fieldset>
+              <small class="form-hint">Když něco z toho v e-mailu chybí, napište jí, ať to doplní.</small>
+              <div><button type="submit" class="btn btn-primary">Zapsat souhlas</button></div>
+            </form>
+          </details>
+        </div>
+      </div>
+    </div>
+    <% } %>
   </div>
 </div>
 
@@ -504,4 +582,12 @@
 .plet-novy-stitek[open] > summary { margin-bottom: 16px; }
 .plet-novy-stitek .pop-prevod-form { display: flex; flex-direction: column; gap: 14px; max-width: 760px; }
 .plet-novy-stitek .form-grid { margin: 0; }
+.plet-varovani { color: var(--ton-varovani-text); }
+.plet-novy-stitek .form-hint a { color: var(--link); }
+/* Datum znění ručně jen s volbou „jiné datum“. Prohlížeč bez :has() ho ukáže vždy. */
+.plet-novy-stitek .pop-prevod-form:has(option[value="jine"]:not(:checked)) .plet-jine-zneni { display: none; }
+.plet-policka { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.plet-policka legend { padding: 0; margin-bottom: 6px; }
+.plet-policka label { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; cursor: pointer; }
+.plet-policka input { margin-top: 3px; flex: 0 0 auto; }
 </style>

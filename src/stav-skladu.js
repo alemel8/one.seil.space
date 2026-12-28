@@ -16,7 +16,8 @@
 //                zboží (Rozpracovaná, Objednaná), čeká na zboží od dodavatele
 //   naskladneno  e-shop bez skladu: vydaná objednávka je Dodaná, nebo Objednat
 //                u dodavatele zjistilo, že je zboží skladem (`skladem_at`);
-//                odeslat zákazníkovi
+//                odeslat zákazníkovi, u zakázky na míru příze jde pletařce
+//                (`na_miru`, doplní routa z nabídky objednávky)
 //   ceka         zaplaceno, čeká na expedici do skladu (automat nebo ručně);
 //                po nejistém výsledku balíku (`balik_nejisty`) ale nepůjde,
 //                dokud balík nepodá ikona
@@ -222,13 +223,16 @@ function popisMimoSkladu(o, { bezZbozi = Boolean(o?.bez_zbozi) } = {}) {
 const DEN_SKLADEM = new Intl.DateTimeFormat('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric' });
 const CAS_SKLADEM = new Intl.DateTimeFormat('cs-CZ', { timeZone: 'Europe/Prague', hour: 'numeric', minute: '2-digit' });
 
+/** Kam jde zboží, které už máme: zákazníkovi, ze zakázky na míru (`o.na_miru`) pletařce. */
+const kamZbozi = (o) => (o.na_miru ? 'příze jde pletařce' : 'připraveno k odeslání zákazníkovi');
+
 /**
  * Připraveno k odeslání podle značky „skladem“ (`o.skladem_at`, sklademAtSql
  * v src/expedice.js): kdy to Objednat u dodavatele zjistilo, pražským časem.
  */
 function textSkladem(o) {
   const d = new Date(o.skladem_at);
-  return `Zboží je skladem (zjištěno při Objednat u dodavatele ${DEN_SKLADEM.format(d)} v ${CAS_SKLADEM.format(d)}) – připraveno k odeslání zákazníkovi`;
+  return `Zboží je skladem (zjištěno při Objednat u dodavatele ${DEN_SKLADEM.format(d)} v ${CAS_SKLADEM.format(d)}) – ${kamZbozi(o)}`;
 }
 
 /**
@@ -237,7 +241,8 @@ function textSkladem(o) {
  * (DUVODY_POZASTAVENI ze src/expedice.js), klíč textu `o.duvod_skladu`
  * (textDuvoduSkladu), po nejistém výsledku balíku `o.balik_nejisty`, e-shop
  * bez skladu `o.bez_skladu` a stará zaplacená `o.pred_spustenim`
- * (popisMimoSkladu), zboží skladem `o.skladem_at` (textSkladem).
+ * (popisMimoSkladu), zboží skladem `o.skladem_at` (textSkladem), zakázka
+ * na míru `o.na_miru` (kamZbozi).
  */
 export function popisSkladuSeznam(o, { eshop = null, duvody = {} } = {}) {
   switch (o.sklad_stav) {
@@ -255,7 +260,7 @@ export function popisSkladuSeznam(o, { eshop = null, duvody = {} } = {}) {
     }
     case 'k_objednani': return zacatekKObjednani(o) + ' – zboží je potřeba objednat u dodavatele';
     case 'objednano':   return 'Objednáno do skladu – čeká na zboží od dodavatele';
-    case 'naskladneno': return o.skladem_at ? textSkladem(o) : 'Zboží od dodavatele dorazilo – připraveno k odeslání zákazníkovi';
+    case 'naskladneno': return o.skladem_at ? textSkladem(o) : `Zboží od dodavatele dorazilo – ${kamZbozi(o)}`;
     case 'vyrizeno':    return 'Vyřízeno';
     default: return popisMimoSkladu(o);
   }
@@ -291,7 +296,7 @@ export function popisDlazdiceSkladu(souhrn = {}) {
  *
  *   order          řádek s `sklad_stav`, `bez_zbozi`, `pred_spustenim`
  *                  a `skladem_at` (objednavkySeStavemSkladu), případně
- *                  s `duvod_skladu` (textDuvoduSkladu) a `balik_nejisty`
+ *                  s `na_miru` (kamZbozi), `duvod_skladu` (textDuvoduSkladu) a `balik_nejisty`
  *                  (po nejistém výsledku balíku: text bez slibu expedice
  *                  a bez tlačítka Odeslat do skladu)
  *   nakupy         vydané objednávky zboží k objednávce (nakupyKObjednavce
@@ -354,7 +359,7 @@ export function popisSkladuDetail(order, {
       }
       const dodane = vo.filter((n) => n.stav === 'dodana');
       text = 'Zboží od dodavatele dorazilo' + (dodane.length ? ' (' + dodane.map((n) => n.cislo).join(', ') + ')' : '')
-        + ' – připraveno k odeslání zákazníkovi.';
+        + ` – ${kamZbozi(order)}.`;
       break;
     }
     case 'vyrizeno':

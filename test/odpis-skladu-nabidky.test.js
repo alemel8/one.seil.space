@@ -21,6 +21,7 @@ import { zalozNabidku } from '../src/nabidky.js';
 import { zalozPoptavku } from '../src/poptavky.js';
 import { objednavkySeStavemSkladu, objednavkyVsechEshopuSeStavemSkladu, pozadejEshopOOdpisSkladu } from '../src/expedice.js';
 import { closeAll } from '../src/db.js';
+import { closeBrowser } from '../src/pdf.js';
 
 describe('odpis skladu po zaplacení', { skip: PRESKOCIT }, () => {
   const r = crypto.randomBytes(4).toString('hex');
@@ -96,6 +97,8 @@ describe('odpis skladu po zaplacení', { skip: PRESKOCIT }, () => {
     await sql`DELETE FROM shops WHERE id = ANY(${uklid.shops})`;
     await sql.end();
     await closeAll();
+    // Záchranná síť bere i zaplacené nabídky ostatních souborů, jejich faktura otevře prohlížeč.
+    await closeBrowser();
   });
 
   test('požadavek na web: bez tajemství e-shopu se nevolá, s ním POST s číslem a e-mailem', async () => {

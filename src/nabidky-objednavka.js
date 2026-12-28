@@ -27,6 +27,10 @@
 // Balík pletařce jde jen převodem (dobírku by platila pletařka) a každý
 // řádek potřebuje SKU (sklad balí zboží, PRACE a DOPRAVA přeskočí).
 //
+// Zakázka na míru (src/na-miru.js) se platí jen předem a doručuje se obvykle
+// zákazníkovi: balík je hotový kus od pletařky, příze jí jde zvlášť. Schválení
+// zapíše nabidky.na_miru a dál se zakázka pozná už jen podle něj.
+//
 // Jméno i příjmení příjemce jsou povinné (Zásilkovna bez příjmení balík
 // nepřijme). Výdejní místo je povinné: na detailu objednávky se doplnit
 // nedá a expedice by objednávku bez něj jen držela.
@@ -43,8 +47,8 @@ import { issueProformaForOrder, prideleneCisloObjednavky, upsertCustomerToCRM } 
 import { platnyEmail, popisStavu, posunStavu, radek, soucetRadku, zapisUdalost } from './poptavky.js';
 import { prazskeDatum } from './prazsky-cas.js';
 import {
-  OTEVRENE_STAVY, jePoPlatnosti, odesilaSe, popisStavuNabidky, smiAkci, zamkniNabidky, zapisUdalostNabidky,
-  zmenaOdOdeslani,
+  OTEVRENE_STAVY, jePoPlatnosti, odesilaSe, popisStavuNabidky, smiAkci, zakazkaNabidky, zamkniNabidky,
+  zapisUdalostNabidky, zmenaDodani, zmenaOdOdeslani,
 } from './nabidky.js';
 import { podZamkemObjednavky } from './vyrizeni-objednavky.js';
 import { PSEUDO_SKU } from './expedice.js';
@@ -78,6 +82,7 @@ export const PREKAZKY_DORUCENI = Object.freeze({
   pletarkaDobirka: 'Balík pletařce jde jen bankovním převodem, dobírku by platila pletařka.',
   pletarkaSku: 'Každý řádek nabídky potřebuje SKU: doplňte SKU zboží, nebo PRACE u práce pletařky.',
   dobirkaBezZbozi: 'Nabídka nemá žádný řádek zboží (jen práci nebo dopravu). Dobírka potřebuje balík, zvolte převod.',
+  'dobirka-zakazka': 'Zakázku na míru jde zaplatit jen předem.',
   doruceni: 'Vyberte, komu balík půjde.',
 });
 
@@ -112,15 +117,18 @@ export function rezimSchvaleni(eshop) {
 
 /**
  * Upozornění před schválením (karta je ukáže, server je ověří znovu):
- * { neodeslana, poPlatnosti, zmena }. `zmena` (řádky nebo součet jiné
- * než při posledním odeslání) chce zaškrtnout souhlas zákazníka
- * s aktuálními položkami a cenou.
+ * { neodeslana, poPlatnosti, zmena }. `zmena` (řádky, součet nebo termín
+ * dodání jiné než při posledním odeslání) chce zaškrtnout souhlas zákazníka
+ * s aktuálními položkami a cenou. Když se změnil termín dodání, je tu navíc
+ * `dodani: true` a souhlas je i s ním.
  */
 export function upozorneniSchvaleni(n, polozky, posledniOdeslani, dnes = prazskeDatum(new Date())) {
+  const odeslana = n.stav === 'odeslana';
   return {
     neodeslana: n.stav === 'rozpracovana',
-    poPlatnosti: n.stav === 'odeslana' && jePoPlatnosti(n, dnes),
-    zmena: n.stav === 'odeslana' && zmenaOdOdeslani(polozky, posledniOdeslani),
+    poPlatnosti: odeslana && jePoPlatnosti(n, dnes),
+    zmena: odeslana && zmenaOdOdeslani(polozky, posledniOdeslani, n.dodani_do),
+    ...(odeslana && zmenaDodani(n.dodani_do, posledniOdeslani) ? { dodani: true } : {}),
   };
 }
 
@@ -246,19 +254,20 @@ export async function zakazkyZNabidky(db, shopId) {
 
 /**
  * Volba doručení pro formulář schválení (server ji při schválení ověří
- * znovu pod zámkem): { zapnuto, pletarka, duvod, kontakty, vychozi }.
+ * znovu pod zámkem): { naMiru, zapnuto, pletarka, duvod, kontakty, vychozi }.
+ *  - naMiru: zakázka na míru, dobírka se nenabízí;
  *  - zapnuto: e-shop poptávky má přepínač Zakázky z nabídky;
  *  - pletarka: { id, jmeno } vybrané pletařky, nebo null;
  *  - duvod: proč balík pletařce teď nejde (kód PREKAZKY_DORUCENI), nebo null.
  *    Chybějící údaje blokují jen uživatele bez crm.pletarky, kdo právo má,
  *    doplní je ve formuláři;
  *  - kontakty: údaje pletařky pro formulář, jen s `smiPletarky`;
- *  - vychozi: 'prijemce', když pletařka jde, jinak 'zakaznik'.
- * `n` je řádek nabidkaDetail (shop_id a poptavka_id z poptávky).
+ *  - vychozi: 'zakaznik'. Jen mimo zakázku na míru 'prijemce', když pletařka jde.
+ * `n` je řádek nabidkaDetail (shop_id a poptavka_id z poptávky), `polozky` její řádky.
  */
-export async function doruceniKFormulari(db, n, { smiPletarky = false } = {}) {
-  const zapnuto = Boolean(n.shop_id) && await zakazkyZNabidky(db, n.shop_id);
-  if (!zapnuto) return { zapnuto: false, pletarka: null, duvod: null, kontakty: null, vychozi: 'zakaznik' };
+export async function doruceniKFormulari(db, n, { smiPletarky = false, polozky = [] } = {}) {
+  const { nastaveni, naMiru } = await zakazkaNabidky(db, { nabidka: n, shopId: n.shop_id, polozky });
+  if (!nastaveni.zakazky_z_nabidky) return { naMiru, zapnuto: false, pletarka: null, duvod: null, kontakty: null, vychozi: 'zakaznik' };
   const pl = await pletarkaProDoruceni(db, n.poptavka_id);
   let duvod = null;
   if (!pl) duvod = 'pletarkaVyber';
@@ -267,24 +276,27 @@ export async function doruceniKFormulari(db, n, { smiPletarky = false } = {}) {
   else if (!smiPletarky && !udajePletarkyUplne(pl)) duvod = 'pletarkaUdaje';
   const jmeno = pl ? (`${pl.jmeno} ${pl.prijmeni}`.trim() || 'Pletařka') : '';
   return {
-    zapnuto,
+    naMiru,
+    zapnuto: true,
     pletarka: pl ? { id: pl.id, jmeno } : null,
     duvod,
     kontakty: pl && smiPletarky && !duvod
       ? { jmeno: pl.jmeno, prijmeni: pl.prijmeni, telefon: pl.telefon, email: pl.email, misto_id: pl.misto_id, misto_nazev: pl.misto_nazev }
       : null,
-    vychozi: pl && !duvod ? 'prijemce' : 'zakaznik',
+    vychozi: pl && !duvod && !naMiru ? 'prijemce' : 'zakaznik',
   };
 }
 
 /**
  * Doručení pod zámkem nabídek: { prijemce } (null = zákazník), nebo { chyba }
- * (kódy PREKAZKY_DORUCENI). Pletařku ověří znovu: pořád vybraná, profil
- * nesmazaný, e-shop poptávky. Stav Nespolupracuje se nehlídá, vybranou
+ * (kódy PREKAZKY_DORUCENI). Dobírku u zakázky na míru odmítne vždycky,
+ * nepřevzatý kus by nešlo prodat jinému. Pletařku ověří znovu: pořád vybraná,
+ * profil nesmazaný, e-shop poptávky. Stav Nespolupracuje se nehlídá, vybranou
  * zakázku pletařka dokončí. Údaje vezme z formuláře (udaje.prijemce, jen
  * s crm.pletarky), jinak z evidence.
  */
-async function doruceniPodZamkem(tx, { p, eshop, udaje, polozky }) {
+async function doruceniPodZamkem(tx, { p, eshop, udaje, polozky, naMiru }) {
+  if (naMiru && udaje.platba === 'cod') return { chyba: 'dobirka-zakazka' };
   if (udaje.doruceni !== 'prijemce') {
     if (udaje.platba === 'cod' && !polozky.some(jeRadekZbozi)) return { chyba: 'dobirkaBezZbozi' };
     return { prijemce: null };
@@ -349,7 +361,11 @@ async function poptavkaPoSchvaleni(tx, p, { orderId = null, text, detail }, uziv
   }
 }
 
-/** Společné kontroly pod zámkem. Vrací { n, p, eshop, polozky, upozorneni } nebo { chyba } / { nenalezena }. */
+/**
+ * Společné kontroly pod zámkem. Vrací { n, p, eshop, polozky, upozorneni, naMiru }
+ * nebo { chyba } / { nenalezena }. Výběr pletařky zamyká poptávku taky, takže
+ * `naMiru` platí až do commitu.
+ */
 async function kontrolaPodZamkem(tx, zamceno, { potvrzeno, rezim }) {
   const n = zamceno.nabidka;
   const p = zamceno.poptavka;
@@ -365,8 +381,9 @@ async function kontrolaPodZamkem(tx, zamceno, { potvrzeno, rezim }) {
      ORDER BY created_at DESC, id DESC LIMIT 1
   `;
   const upozorneni = upozorneniSchvaleni(n, polozky, posledni?.detail ?? null);
-  if (upozorneni.zmena && !potvrzeno) return { chyba: 'potvrzeni' };
-  return { n, p, eshop, polozky, upozorneni };
+  if (upozorneni.zmena && !potvrzeno) return { chyba: upozorneni.dodani ? 'potvrzeni-termin' : 'potvrzeni' };
+  const { naMiru } = await zakazkaNabidky(tx, { nabidka: n, shopId: p.shop_id, polozky });
+  return { n, p, eshop, polozky, upozorneni, naMiru };
 }
 
 /** Věta do historie o tom, s jakým upozorněním se schvalovalo. */
@@ -374,14 +391,15 @@ function vetaUpozorneni(u) {
   const casti = [];
   if (u.neodeslana) casti.push('nabídka zákazníkovi neodešla');
   if (u.poPlatnosti) casti.push('nabídka byla po platnosti');
-  if (u.zmena) casti.push('obsluha potvrdila, že zákazník souhlasí s aktuálními položkami a cenou');
+  if (u.zmena) casti.push(`obsluha potvrdila, že zákazník souhlasí s aktuálními položkami${u.dodani ? ', cenou a termínem dodání' : ' a cenou'}`);
   return casti.length ? ` (${casti.join('; ')})` : '';
 }
 
 /**
  * Zákazník schválil nabídku aktivního e-shopu: objednávka z řádků nabídky.
  * Vrací { ok, orderId, orderNumber, upozorneni }, { nenalezena: true }, nebo
- * { chyba: kód } (PREKAZKY_SCHVALENI, 'potvrzeni'; u 'objednavka' i orderId).
+ * { chyba: kód } (PREKAZKY_SCHVALENI, PREKAZKY_DORUCENI, 'potvrzeni',
+ * 'potvrzeni-termin'; u 'objednavka' i orderId).
  *
  * Číslo z řady e-shopu se při chybě vrátí s celou transakcí. CRM a zálohovka
  * jdou až po commitu: jejich chyba objednávku nezruší, jen skončí
@@ -397,8 +415,8 @@ export async function schvalitNabidku(sql, id, udaje, {
     if (!zamceno) return { nenalezena: true };
     const k = await kontrolaPodZamkem(tx, zamceno, { potvrzeno, rezim: 'objednavka' });
     if (!k.n) return k;
-    const { n, p, eshop, polozky, upozorneni } = k;
-    const d = await doruceniPodZamkem(tx, { p, eshop, udaje, polozky });
+    const { n, p, eshop, polozky, upozorneni, naMiru } = k;
+    const d = await doruceniPodZamkem(tx, { p, eshop, udaje, polozky, naMiru });
     if (d.chyba) return d;
     const { prijemce } = d;
 
@@ -444,6 +462,7 @@ export async function schvalitNabidku(sql, id, udaje, {
              doruceni = ${prijemce ? 'prijemce' : 'zakaznik'}, prijemce_pletarka_id = ${prijemce?.pletarkaId ?? null},
              prijemce_jmeno = ${prijemce?.jmeno ?? ''}, prijemce_prijmeni = ${prijemce?.prijmeni ?? ''},
              prijemce_telefon = ${prijemce?.telefon ?? ''}, prijemce_email = ${prijemce?.email ?? ''},
+             na_miru = ${naMiru},
              modified_by = ${uzivatelId}, modified_at = NOW()
        WHERE id = ${n.id}
     `;
@@ -567,10 +586,10 @@ export async function zaznamenatSchvaleni(sql, id, { uzivatelId = null, potvrzen
     if (!zamceno) return { nenalezena: true };
     const k = await kontrolaPodZamkem(tx, zamceno, { potvrzeno, rezim: 'zaznamenat' });
     if (!k.n) return k;
-    const { n, p, polozky, upozorneni } = k;
+    const { n, p, polozky, upozorneni, naMiru } = k;
     const celkem = soucetRadku(polozky);
     await tx`
-      UPDATE nabidky SET stav = 'schvalena', rozhodnuto_at = NOW(), odesila_od = NULL,
+      UPDATE nabidky SET stav = 'schvalena', rozhodnuto_at = NOW(), odesila_od = NULL, na_miru = ${naMiru},
              modified_by = ${uzivatelId}, modified_at = NOW()
        WHERE id = ${n.id}
     `;

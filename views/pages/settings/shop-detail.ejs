@@ -97,6 +97,10 @@
     'poptavky-formular': 'Veřejný formulář jde zapnout jen s aspoň jednou povolenou doménou a e-mailem pro upozornění.',
     'poptavky-vyrizuje': 'Vybraný člověk poptávky vyřizovat nemůže: není aktivní nebo nemá v Přístupech Přijaté poptávky.',
     'poptavky-odkaz':    'Odkaz do účtu pletařky musí začínat https:// a vést na stránku na webu e-shopu, nesmí obsahovat heslo, otazník, křížek ani mezeru a má nejvýš 300 znaků. Nic se neuložilo.',
+    'poptavky-podminky': 'Odkaz na podmínky spolupráce musí začínat https:// a vést na stránku na webu e-shopu, nesmí obsahovat heslo, otazník, křížek ani mezeru a má nejvýš 300 znaků. Nic se neuložilo.',
+    'poptavky-priloha':  'Adresa přílohy nabídky musí začínat https:// a vést na PDF na webu e-shopu, nesmí obsahovat heslo, otazník, křížek ani mezeru a má nejvýš 300 znaků. Nic se neuložilo.',
+    'poptavky-prirazka': 'Přirážka k práci pletařky musí být celé číslo od 0 do 500. Nic se neuložilo.',
+    'poptavky-bez-ico':  'Zakázek bez IČO za 12 měsíců musí být celé číslo od 0 do 50. Nic se neuložilo.',
   };
 %>
 <% if (typeof error !== 'undefined' && chybyPoptavek[error]) { %>
@@ -492,7 +496,9 @@
                 zobraz: shop.balik_po_zaplaceni
                   ? (balikOd ? 'Ano, u plateb přijatých od ' + balikOd : 'Ano')
                   : 'Ne, balík vzniká až při expedici nebo vyřízení',
-                hint: 'Zásilka Zásilkovny vznikne hned po přijetí platby převodem nebo QR platbou. Platí i bez e-mailu skladu (e-shop balí sám). Nezaplacené objednávce se balík nepodá nikdy. Starší zaplacené objednávky podejte ikonou na detailu objednávky.' } }) %>
+                hint: 'Zásilka Zásilkovny vznikne hned po přijetí platby převodem nebo QR platbou. Platí i bez e-mailu skladu (e-shop balí sám). Nezaplacené objednávce se balík nepodá nikdy. '
+                  + (locals.vyrobniKroky ? 'Balík zákazníkovi ze zakázky na míru vznikne, až poptávku přepnete na Poslat zákazníkovi. ' : '')
+                  + 'Starší zaplacené objednávky podejte ikonou na detailu objednávky.' } }) %>
               <% if (shop.balik_po_zaplaceni && !maWebhookSecret) { %>
               <div class="hlaska hlaska-varovani" style="padding:10px 12px;font-size:12px;margin:8px 0 0;">
                 <% if (tajemstviZProstredi) { %>Bez <code>SHOP_WEBHOOK_SECRET</code> se balík po zaplacení nepodá.<% } else { %>Bez tajemství pro volání e-shopu (<a href="<%= urlDetailu %>?tab=napojeni">Napojení e-shopu</a>) se balík po zaplacení nepodá.<% } %>
@@ -627,11 +633,31 @@
             <%- include('../../includes/pole', { pole: { label: 'Zakázky z nabídky', name: 'zakazky_z_nabidky', typ: 'toggle', value: np.zakazky_z_nabidky,
               popisek: 'Balík pletařce a odpis skladu po zaplacení',
               zobraz: np.zakazky_z_nabidky ? 'Zapnuto: balík pletařce, odpis skladu' : 'Vypnuto: balík jen zákazníkovi',
-              hint: 'Zapněte až po nasazení webu e-shopu, který umí balík jinému příjemci a odpis skladu. Pak jde při schválení vydané nabídky poslat balík pletařce vybrané u poptávky (jen převodem) a web e-shopu po zaplacení zálohové faktury odepíše sklad a pošle e-mail Objednat u dodavatele, u dobírky hned po schválení. Starší web by balík podal na jméno pletařky s e-mailem zákazníka a sklad by neodepsal.' } }) %>
+              hint: 'Zapněte až po nasazení webu e-shopu, který umí balík jinému příjemci a odpis skladu. Pak jde při schválení vydané nabídky poslat balík pletařce vybrané u poptávky (jen převodem) a web e-shopu po zaplacení zálohové faktury odepíše sklad a pošle e-mail Objednat u dodavatele, u dobírky hned po schválení. Zakázku na míru jde zaplatit jen předem: příze jde pletařce a balík zákazníkovi vznikne, až poptávku přepnete na Poslat zákazníkovi. Starší web by balík podal na jméno pletařky s e-mailem zákazníka a sklad by neodepsal.' } }) %>
             <%- include('../../includes/pole', { pole: { label: 'Odkaz do účtu pletařky', name: 'pletarky_odkaz', typ: 'url', value: np.pletarky_odkaz,
               maxlength: 300, placeholder: (shop.url || 'https://www.example.cz').replace(/\/+$/, '') + '/muj-ucet/zakazky',
               zobraz: np.pletarky_odkaz ? undefined : 'Nevyplněný: e-maily pletařkám jsou bez tlačítka do účtu',
               hint: 'Vyplňte až po spuštění stránek na webu. E-maily pletařkám pak dostanou tlačítko do účtu.' } }) %>
+            <%- include('../../includes/pole', { pole: { label: 'Přirážka k práci pletařky (%)', name: 'prirazka_prace', typ: 'number', value: np.prirazka_prace,
+              min: 0, max: 500, step: 1, required: true, zobraz: `${np.prirazka_prace} %`,
+              hint: 'O kolik je doporučená cena práce v nabídce zákazníkovi vyšší než cena pletařky s DPH. Uložené nabídky se nezmění.' } }) %>
+            <%- include('../../includes/pole', { pole: { label: 'Zakázek bez IČO za 12 měsíců', name: 'zakazek_bez_ico', typ: 'number', value: np.zakazek_bez_ico,
+              min: 0, max: 50, step: 1, required: true, zobraz: `Nejvýš ${np.zakazek_bez_ico}`,
+              hint: 'Při další zakázce vás karta Pletařky upozorní, vybrat pletařku půjde dál. Změna čísla znamená i nové znění podmínek a text na webu.' } }) %>
+            <%- include('../../includes/pole', { pole: { label: 'Odkaz na podmínky spolupráce', name: 'podminky_odkaz', typ: 'url', value: np.podminky_odkaz,
+              maxlength: 300, placeholder: (shop.url || 'https://www.example.cz').replace(/\/+$/, '') + '/podminky-spoluprace',
+              zobraz: np.podminky_odkaz ? undefined : 'Nevyplněný: závazné potvrzení zakázky pletařkám neodchází',
+              hint: 'Vyplňte až po spuštění stránky s podmínkami na webu. Závazné potvrzení pak pletařce odejde samo, jakmile zákazník zaplatí.' } }) %>
+            <%- include('../../includes/pole', { pole: { label: 'Příloha nabídky (PDF)', name: 'nabidka_priloha', typ: 'url', value: np.nabidka_priloha,
+              maxlength: 300, placeholder: (shop.url || 'https://www.example.cz').replace(/\/+$/, '') + '/dokumenty/obchodni-podminky.pdf',
+              zobraz: np.nabidka_priloha ? undefined : 'Nevyplněná: nabídka odchází bez přílohy',
+              hint: 'Obchodní podmínky v PDF na webu e-shopu, dostane je zákazník s nabídkou zakázky na míru. Když se PDF z webu nepodaří stáhnout, nabídka neodejde.' } }) %>
+            <%# Skryté prázdné pole téhož jména pošle i vypnutý přepínač. Bez něj by vypnuté vypadalo, jako že v těle chybí. %>
+            <input type="hidden" name="stitek_v_emailu" value="">
+            <%- include('../../includes/pole', { pole: { label: 'Podací štítek', name: 'stitek_v_emailu', typ: 'toggle', value: np.stitek_v_emailu,
+              popisek: 'Podací štítek posílat pletařce e-mailem',
+              zobraz: np.stitek_v_emailu ? 'V příloze e-mailu s číslem zásilky' : 'Neposílá se, v e-mailu je jen číslo zásilky',
+              hint: 'Štítek na balík s hotovým kusem. Bez něj pletařce v Zásilkovně stačí číslo zásilky.' } }) %>
             <% } %>
             <%- include('../../includes/pole', { pole: { label: 'Uchovat poptávku bez objednávky', name: 'uchovani_mesicu', typ: 'number', value: np.uchovani_mesicu,
               min: 1, max: 120, step: 1, required: true, zobraz: `${np.uchovani_mesicu} ${mesice(np.uchovani_mesicu)}`,

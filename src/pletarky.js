@@ -41,6 +41,7 @@ import { pridejMesice, radek, text, platnyEmail, typSouboru, zapisUdalost } from
 import {
   LZE_ODPOVEDET, UZAVRENE, cekaNaDilnuSql, dotazOsloveniSql, novaOdpovedSql, plnyPristupSql, viditelnaSql, zuzenaSql,
 } from './pletarky-podminky.js';
+import { podminkyProApi } from './pletarky-dohoda.js';
 import { prevedFotku } from './pletarky-fotky.js';
 
 // ── Číselníky ──────────────────────────────────────────────────
@@ -110,7 +111,11 @@ export const LIMITY_PLETARKY = Object.freeze({
   ukazka: 5 * 1024 * 1024,
 });
 
-/** Lhůta uchování profilu: registrace + 2 roky, aktivitou se neposouvá. */
+/**
+ * Lhůta uchování profilu: registrace + 2 roky. Jen pletařce, která odsouhlasila
+ * podmínky spolupráce, ji souhlas, výběr a dokončení zakázky posunou na dva roky
+ * od té chvíle (prodluzLhutu); ostatním zásady slíbily dva roky od registrace.
+ */
 export const LHUTA_MESICU = 24;
 
 /** Záložka Nové a filtr „Nové s nákupem“: registrace za posledních tolik dní. */
@@ -133,7 +138,7 @@ export const SLOUPCE_PROFILU = Object.freeze([
 ]);
 
 /** Co zapisuje formulář detailu v One SEIL (plán A4). Ostatní sloupce jsou jen ke čtení. */
-export const SLOUPCE_FORMULARE = Object.freeze([...SLOUPCE_PROFILU, 'stav', 'smazat_po', 'poznamka_obsluhy']);
+export const SLOUPCE_FORMULARE = Object.freeze([...SLOUPCE_PROFILU, 'platce_dph', 'stav', 'smazat_po', 'poznamka_obsluhy']);
 
 /** Na detailu jen ke čtení (`stale`): routa uložení je nečte. */
 export const STALE_SLOUPCE = Object.freeze([
@@ -210,6 +215,8 @@ const TEXTOVA_POLE = Object.freeze({
  *  - kapacita: kód z KAPACITY, nebo prázdná; tu jde zakázat (`prazdnaKapacita: false`).
  *  - ico: 8 číslic s platným kontrolním součtem, nebo prázdné.
  *  - vydejni_misto_id: jen číslice (ID výdejního místa Zásilkovny), nebo prázdné.
+ *  - platce_dph: zaškrtávátko ('1' nebo 'on') se skrytým prázdným polem jako
+ *    u dovedností, nebo true/false. Že je bez IČO vždy FALSE, hlídá ulozPletarku().
  *  - stav, smazat_po (platné datum), texty s limity LIMITY_PLETARKY.
  *
  * Vrací { data: { sloupec: hodnota }, chyby: { sloupec: kód } }.
@@ -256,6 +263,12 @@ export function normalizujPole(vstup, { povolene = SLOUPCE_FORMULARE, minDovedno
         else if (t.length > LIMITY_PLETARKY.vydejniMistoId) chyby.vydejni_misto_id = 'dlouhe';
         else if (t && !/^\d+$/.test(t)) chyby.vydejni_misto_id = 'jen-cislice';
         else data.vydejni_misto_id = t;
+        break;
+      }
+      case 'platce_dph': {
+        const vyplneno = (Array.isArray(hodnota) ? hodnota : [hodnota]).filter((x) => x !== null && x !== '' && x !== false);
+        if (vyplneno.every((x) => x === true || x === '1' || x === 'on')) data.platce_dph = vyplneno.length > 0;
+        else chyby.platce_dph = 'neplatne';
         break;
       }
       case 'stav':
@@ -555,7 +568,7 @@ export const druhUctu = (u) => (!u ? 'novy' : !u.ma_ucet ? 'kontakt' : u.registr
 // migrací za běhu skončil chybou „cached plan must not change result type“.
 const SLOUPCE_PLETARKY = Object.freeze([
   'id', 'contact_id', 'shop_id', 'stav', 'email_overen_at', 'dovednosti', 'kapacita', 'region',
-  'zkusenost', 'o_sobe', 'ico', 'firma_ares', 'vydejni_misto_id', 'vydejni_misto', 'souhlas_text',
+  'zkusenost', 'o_sobe', 'ico', 'firma_ares', 'platce_dph', 'vydejni_misto_id', 'vydejni_misto', 'souhlas_text',
   'souhlas_at', 'registrovana_at', 'smazat_po', 'profil_smazan_at', 'poznamka_obsluhy',
   'pozvanka_odeslana_at', 'zdroj', 'externi_id', 'airtable_ids', 'novy_ucet',
   'created_by', 'modified_by', 'created_at', 'modified_at',
@@ -801,10 +814,13 @@ export async function nastavStav(sql, id, stav, { uzivatelId = null, log = null 
  * normalizujPole(). Změna stavu jde přes tutéž logiku jako nastavStav().
  * Záznam po odvolání souhlasu se neupravuje.
  *
- * Lhůta uchování se neposouvá: změněné smazat_po smí být nejvýš registrace
- * + LHUTA_MESICU (zásady slibují nejvýš 2 roky od registrace), jinak chyba
- * smazat_po 'po-lhute'. Kontroluje se jen změna data: záznam z importu může
- * mít z Airtable pozdější datum a ostatní pole musí jít uložit dál.
+ * Lhůtu uchování ručně posunout dál nejde: smazat_po smí být nejvýš pozdější
+ * z registrace + LHUTA_MESICU a uložené hodnoty, jinak chyba 'po-lhute'.
+ * Uložená může být pozdější, posunula ji prodluzLhutu() nebo přišla z importu,
+ * a formulář ji posílá s každým uložením.
+ *
+ * Plátce DPH je jen pletařka s IČO: bez něj se uloží FALSE, i když IČO smazala
+ * ona sama v účtu.
  *
  * Vrací { ok: true, zmeneno: [sloupce] }, { chyby: { sloupec: kód } } (vadná
  * pole, nic se neuložilo), { chyba: 'profil-smazan' } (záznam po odvolání),
@@ -818,15 +834,15 @@ export async function ulozPletarku(sql, id, zmeny, {
   if (Object.keys(chyby).length) return { chyby };
   const vysledek = await sql.begin(async (tx) => {
     const [p] = await tx`
-      SELECT id, stav, profil_smazan_at, registrovana_at, smazat_po FROM pletarky WHERE id = ${String(id)} FOR UPDATE
+      SELECT id, stav, ico, platce_dph, profil_smazan_at, registrovana_at, smazat_po FROM pletarky WHERE id = ${String(id)} FOR UPDATE
     `;
     if (!p) return null;
     if (p.profil_smazan_at) return { chyba: 'profil-smazan' };
-    if (data.smazat_po !== undefined && data.smazat_po !== jenDatum(p.smazat_po)
-        && data.smazat_po > pridejMesice(prazskeDatum(p.registrovana_at), LHUTA_MESICU)) {
+    if (data.smazat_po > pridejMesice(prazskeDatum(p.registrovana_at), LHUTA_MESICU) && data.smazat_po > jenDatum(p.smazat_po)) {
       return { chyby: { smazat_po: 'po-lhute' } };
     }
     const { stav, ...sloupce } = data;
+    if (!(sloupce.ico ?? p.ico) && (sloupce.platce_dph || p.platce_dph)) sloupce.platce_dph = false;
     const zmeneno = Object.keys(sloupce);
     const zruseno = stav === undefined ? null : await zmenStav(tx, p, stav, uzivatelId);
     if (zruseno) zmeneno.push('stav');
@@ -841,6 +857,23 @@ export async function ulozPletarku(sql, id, zmeny, {
   if (!vysledek?.ok) return vysledek;
   if (vysledek.zruseno.length) await zapisUzavreniOsloveni(sql, vysledek.pletarkaId, vysledek.zruseno, { uzivatelId, log });
   return { ok: true, zmeneno: vysledek.zmeneno };
+}
+
+/**
+ * Posune lhůtu uchování profilu na dva roky ode dneška, zpátky nikdy. Jen
+ * pletařce, která odsouhlasila podmínky spolupráce: řekly jí, že smlouvy
+ * a doklady držíme déle. Ostatním platí dva roky od registrace.
+ *
+ * Volá se po souhlasu, po výběru a po dokončení zakázky. Kromě souhlasu, který
+ * profil sám zamyká, vždy až po commitu: transakce, která drží poptávku nebo
+ * oslovení, na profil psát nesmí (hlavička modulu).
+ */
+export async function prodluzLhutu(sql, pletarkaId, { now = new Date() } = {}) {
+  await sql`
+    UPDATE pletarky p SET smazat_po = GREATEST(p.smazat_po, ${pridejMesice(prazskeDatum(now), LHUTA_MESICU)}::date)
+     WHERE p.id = ${String(pletarkaId)} AND p.profil_smazan_at IS NULL
+       AND EXISTS (SELECT 1 FROM pletarky_podminky s WHERE s.pletarka_id = p.id)
+  `;
 }
 
 /**
@@ -869,16 +902,21 @@ export async function maAktivniZakazku(sql, pletarkaId) {
   return Boolean(r);
 }
 
+/** Kroky vybrané zakázky, ve kterých je na tahu pletařka (krokProPletarku()). */
+const KROKY_K_VYRIZENI = Object.freeze(['souhlas', 'platnost', 'termin', 'doplnit', 'poslat']);
+
 /**
  * Počty zakázek pro administraci pletařky v e-shopu (GET …/:userId) i detail
  * v CRM: cekaNaOdpoved = oslovení odeslano u poptávky, která není hotová
  * ani zrušená a nemá vybranou pletařku; rozpracovane = vybraná u poptávky,
  * která není hotová ani zrušená; kVyrizeni = zakázky, na které má pletařka
- * odpovědět (a nečeká u nich na odpověď Dílny) nebo u nich má novou odpověď
- * na dotaz. Počítá jen ty, které v účtu vidí celé: stejné podmínky má seznam
- * zakázek v API (radkyZakazek a zakazkaProApi v src/pletarky-zakazky.js).
+ * odpovědět (a nečeká u nich na odpověď Dílny), u nich má novou odpověď na
+ * dotaz, nebo je vybraná a krokProPletarku() (src/pletarky-postup.js) čeká na
+ * ni (KROKY_K_VYRIZENI). Každá jednou. Počítá jen ty, které v účtu vidí celé:
+ * stejné podmínky má seznam zakázek v API (radkyZakazek a zakazkaProApi
+ * v src/pletarky-zakazky.js).
  */
-export async function poctyZakazek(sql, pletarkaId) {
+export async function poctyZakazek(sql, pletarkaId, { now = new Date() } = {}) {
   const id = String(pletarkaId);
   const [r] = await sql`
     SELECT COUNT(*) FILTER (
@@ -890,16 +928,23 @@ export async function poctyZakazek(sql, pletarkaId) {
       JOIN poptavky q ON q.id = o.poptavka_id
      WHERE o.pletarka_id = ${id} AND q.stav <> ALL(${UZAVRENE})
   `;
-  const [v] = await sql`
-    SELECT COUNT(*)::int AS k_vyrizeni
+  const zakazky = await sql`
+    SELECT o.id, o.stav = 'vybrana' AND q.stav <> ALL(${UZAVRENE}) AS rozpracovana,
+           ((o.stav = ANY(${LZE_ODPOVEDET}) AND o.odpoved_at IS NULL AND NOT ${cekaNaDilnuSql(sql)})
+            OR EXISTS (SELECT 1 FROM poptavky_otazky t WHERE ${dotazOsloveniSql(sql)} AND ${novaOdpovedSql(sql)})) AS k_vyrizeni
       FROM poptavky_pletarky o
       JOIN pletarky p ON p.id = o.pletarka_id
       JOIN poptavky q ON q.id = o.poptavka_id AND q.shop_id = p.shop_id
      WHERE o.pletarka_id = ${id} AND ${viditelnaSql(sql, plnyPristupSql(sql))} AND NOT ${zuzenaSql(sql)}
-       AND ((o.stav = ANY(${LZE_ODPOVEDET}) AND o.odpoved_at IS NULL AND NOT ${cekaNaDilnuSql(sql)})
-            OR EXISTS (SELECT 1 FROM poptavky_otazky t WHERE ${dotazOsloveniSql(sql)} AND ${novaOdpovedSql(sql)}))
   `;
-  return { cekaNaOdpoved: r.ceka, rozpracovane: r.rozpracovane, kVyrizeni: v.k_vyrizeni };
+  // Až tady: ten modul bere pravidla odsud.
+  const { krokProPletarku, nactiZakazky } = await import('./pletarky-postup.js');
+  const vybrane = zakazky.filter((z) => z.rozpracovana && !z.k_vyrizeni).map((z) => z.id);
+  const naTahu = (vybrane.length ? await nactiZakazky(sql, { osloveniIds: vybrane }) : [])
+    .filter((z) => KROKY_K_VYRIZENI.includes(krokProPletarku(z, { now })));
+  return {
+    cekaNaOdpoved: r.ceka, rozpracovane: r.rozpracovane, kVyrizeni: zakazky.filter((z) => z.k_vyrizeni).length + naTahu.length,
+  };
 }
 
 /**
@@ -976,7 +1021,7 @@ export async function smazatPletarku(sql, id, { uplne = false, uzivatelId = null
       await tx`
         UPDATE pletarky SET
           dovednosti = '{}', kapacita = '', region = '', zkusenost = '', o_sobe = '', ico = '',
-          firma_ares = '', vydejni_misto_id = '', vydejni_misto = '', souhlas_text = '',
+          firma_ares = '', platce_dph = FALSE, vydejni_misto_id = '', vydejni_misto = '', souhlas_text = '',
           souhlas_at = NULL, email_overen_at = NULL, poznamka_obsluhy = '', pozvanka_odeslana_at = NULL,
           externi_id = NULL, airtable_ids = '{}',
           profil_smazan_at = COALESCE(profil_smazan_at, NOW()),
@@ -1111,9 +1156,11 @@ export async function pletarkaProEshop(sql, shopId, userId) {
 
 /**
  * GET /api/eshop/pletarky/:userId: výslovný seznam polí. Nikdy
- * poznamka_obsluhy, airtable_ids, externi_id, created_by, modified_by ani souhlas.
+ * poznamka_obsluhy, airtable_ids, externi_id, created_by, modified_by ani text
+ * souhlasu z registrace. `souhlas` = souhlas s podmínkami spolupráce (hodnota
+ * ze stavPodminek()).
  */
-export function pletarkaProApi(p, pocty = { cekaNaOdpoved: 0, rozpracovane: 0, kVyrizeni: 0 }) {
+export function pletarkaProApi(p, pocty = { cekaNaOdpoved: 0, rozpracovane: 0, kVyrizeni: 0 }, souhlas = null) {
   return {
     id: p.id,
     stav: p.stav,
@@ -1132,6 +1179,7 @@ export function pletarkaProApi(p, pocty = { cekaNaOdpoved: 0, rozpracovane: 0, k
       vydejniMisto: p.vydejni_misto,
     },
     pocty: { cekaNaOdpoved: pocty.cekaNaOdpoved, rozpracovane: pocty.rozpracovane, kVyrizeni: pocty.kVyrizeni },
+    podminky: podminkyProApi(p, souhlas),
   };
 }
 

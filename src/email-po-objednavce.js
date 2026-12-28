@@ -36,6 +36,7 @@
 import { getDb } from './db.js';
 import { shopBrand } from './brand.js';
 import { sendEmailRozesilky } from './email.js';
+import { STAVY_ZPET } from './packeta.js';
 import { prazskyCas } from './prazsky-cas.js';
 import { ZPRAVA_BEZ_ODHLASENI, chybyObsahu, maOdhlaseniNaWebu, sestavEmail } from './rozesilky.js';
 
@@ -51,7 +52,7 @@ const TIK_MS = 15 * 60_000;
 const ZAMEK = 52_003;
 
 /** Stavy zásilky, po kterých zboží k zákazníkovi nedorazilo (src/packeta.js). */
-const ZASILKA_NEDORUCENA = ['cancelled', 'returned', 'posted back', 'rejected by recipient', 'reverse packet arrived'];
+const ZASILKA_NEDORUCENA = ['cancelled', ...STAVY_ZPET];
 
 /** Výchozí text pro e-shop, který ho ještě neuložil (Dílna a e-shopy bez vlastního). */
 export const VYCHOZI = Object.freeze({

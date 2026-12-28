@@ -26,10 +26,11 @@
  * Navíc proti Toneráčku je POST /api/eshop/poptavky (Účetnictví →
  * Poptávky → Přijaté poptávky, src/poptavky.js) a /api/eshop/pletarky…
  * (CRM → Pletařky, src/pletarky.js): registrace pletařky, seznam pro slevu,
- * potvrzení e-mailu, profil a odvolání souhlasu, a zakázky pro administraci
- * pletařky (src/pletarky-zakazky.js): seznam a detail oslovení, předloha
- * a odpověď cenou za práci a termínem, a její hotové práce s fotkami
- * (src/pletarky-reference.js). Pletařky má jen e-shop se zapnutými
+ * potvrzení e-mailu, profil a odvolání souhlasu, souhlas s podmínkami
+ * spolupráce (src/pletarky-smlouva.js), a zakázky pro administraci
+ * pletařky (src/pletarky-zakazky.js): seznam a detail oslovení, předloha,
+ * odpověď cenou za práci a termínem a prodloužení nabídky, a její hotové práce
+ * s fotkami (src/pletarky-reference.js). Pletařky má jen e-shop se zapnutými
  * výrobními kroky poptávek (shop_poptavky.vyrobni_kroky, Dílna), ostatní
  * dostanou 404. Toneráček poptávky ani pletařky neposílá.
  *
@@ -61,6 +62,8 @@ import {
 import {
   zakazkyProApi, zakazkaDetailProApi, predlohaZakazkyProApi, odpovedZApi, otazkaZApi, videnoZApi,
 } from '../pletarky-zakazky.js';
+import { podminkyProApi, stavPodminek } from '../pletarky-dohoda.js';
+import { prodlouzitZApi, ulozSouhlas } from '../pletarky-smlouva.js';
 import { MAX_NEZODPOVEZENYCH } from '../pletarky-otazky.js';
 import {
   LIMITY_PRACE, praceProApi, fotkaPraceProApi, zalozPraci, upravitPraci, smazatPraci, pridatFotku, smazatFotkuPrace,
@@ -93,11 +96,16 @@ const SKRYTO = { schema: { hide: true } };
  * (nabidky.doruceni = 'prijemce', src/nabidky-objednavka.js), jinak null.
  * Web podá balík na příjemce a e-mail zákazníka Zásilkovně nepošle; pozná
  * to jen podle tohoto pole, nikdy podle shipping_* (ty One SEIL plní
- * i u běžné objednávky). Kopie v routes/toneracek.js pole nemá schválně:
- * Toneráček balík jinému příjemci neumí a nabídky nemá.
+ * i u běžné objednávky). `na_miru: true` má jen zakázka na míru
+ * (nabidky.na_miru, src/na-miru.js), u jiné objednávky pole chybí: web podle
+ * něj nenabízí odstoupení bez udání důvodu. Kopie v routes/toneracek.js obě
+ * pole nemá schválně: Toneráček balík jinému příjemci neumí a nabídky nemá.
  */
-function objednavkaProEshop({ vydana_faktura, prijemce_nabidky, ...objednavka }) {
-  return { ...objednavka, invoice_number: vydana_faktura ?? '', prijemce: prijemce_nabidky ?? null };
+function objednavkaProEshop({ vydana_faktura, prijemce_nabidky, na_miru, ...objednavka }) {
+  return {
+    ...objednavka, invoice_number: vydana_faktura ?? '', prijemce: prijemce_nabidky ?? null,
+    ...(na_miru ? { na_miru: true } : {}),
+  };
 }
 
 // ── Účty po e-shopech ──────────────────────────────────────────
@@ -391,6 +399,9 @@ const CHYBY_PLETAREK = Object.freeze({
   'zakazka-nenalezena':  'Zakázka nenalezena',
   'priloha-nenalezena':  'Příloha nenalezena',
   'zakazka-uzavrena':    'Na zakázku už nejde odpovědět (pletařka je vybraná nebo poptávka uzavřená)',
+  'podminky':            'S tímhle zněním podmínek spolupráce pletařka nesouhlasila, nebo jí chybí platné prohlášení',
+  'podminky-starsi':     'Pletařka už odsouhlasila novější znění podmínek spolupráce',
+  'termin-uplynul':      'Termín z nabídky už uběhl, nabídka potřebuje nový',
   'mnoho-otazek':        `Na odpověď čeká už ${MAX_NEZODPOVEZENYCH} dotazů`,
   'reference-nenalezena': 'Práce nenalezena',
   'reference-zamcene':    'Práce přidává a mění jen spolupracující pletařka s potvrzeným e-mailem',
@@ -539,12 +550,15 @@ export default async function eshopApiRoutes(fastify) {
      LIMIT 1
   )`;
 
+  // Zakázka na míru (viz objednavkaProEshop).
+  const naMiruSql = () => sql`EXISTS (SELECT 1 FROM nabidky n WHERE n.shop_order_id = o.id AND n.na_miru)`;
+
   fastify.get('/api/eshop/orders', SKRYTO, async (request, reply) => {
     const email = (request.query.email || '').trim().toLowerCase();
     if (!email) return reply.code(400).send({ error: 'email required' });
 
     const orders = await sql`
-      SELECT o.*, ${vydanaFakturaSql()} AS vydana_faktura, ${prijemceSql()} AS prijemce_nabidky
+      SELECT o.*, ${vydanaFakturaSql()} AS vydana_faktura, ${prijemceSql()} AS prijemce_nabidky, ${naMiruSql()} AS na_miru
       FROM shop_orders o
       WHERE o.shop_id = ${request.eshop.id} AND LOWER(o.email) = ${email}
       ORDER BY o.created_at DESC LIMIT 50
@@ -561,7 +575,7 @@ export default async function eshopApiRoutes(fastify) {
     const email = (request.query.email || '').trim().toLowerCase();
 
     const [row] = await sql`
-      SELECT o.*, ${vydanaFakturaSql()} AS vydana_faktura, ${prijemceSql()} AS prijemce_nabidky
+      SELECT o.*, ${vydanaFakturaSql()} AS vydana_faktura, ${prijemceSql()} AS prijemce_nabidky, ${naMiruSql()} AS na_miru
       FROM shop_orders o
       WHERE o.shop_id = ${request.eshop.id} AND o.order_number = ${orderNumber} LIMIT 1
     `;
@@ -889,10 +903,13 @@ export default async function eshopApiRoutes(fastify) {
     return reply.send({ ok: true });
   });
 
+  const profilProApi = async (p) =>
+    pletarkaProApi(p, await poctyZakazek(sql, p.id), (await stavPodminek(sql, [p.id])).get(p.id));
+
   fastify.get('/api/eshop/pletarky/:userId', PLETARKY_CTENI, async (request, reply) => {
     const p = await pletarkaProEshop(sql, request.eshop.id, request.params.userId);
     if (!p) return chybaPletarky(reply, 404, 'pletarka-nenalezena');
-    return reply.send(pletarkaProApi(p, await poctyZakazek(sql, p.id)));
+    return reply.send(await profilProApi(p));
   });
 
   // Úprava profilu z administrace e-shopu: jen pole profilu (dovednosti,
@@ -912,7 +929,25 @@ export default async function eshopApiRoutes(fastify) {
     const po = vysledek?.ok ? await pletarkaProEshop(sql, shopId, request.params.userId) : null;
     if (!po) return chybaPletarky(reply, 404, 'pletarka-nenalezena');
     request.log.info({ pletarka: p.id, shop: request.eshop.slug, zmeneno: vysledek.zmeneno }, 'Pletařka upravila profil v e-shopu');
-    return reply.send(pletarkaProApi(po, await poctyZakazek(sql, p.id)));
+    return reply.send(await profilProApi(po));
+  });
+
+  // Souhlas s Podmínkami spolupráce z účtu. Které znění zrovna platí, ví jen
+  // e-shop; tady se jen nesmí odsouhlasit starší než to poslední. Závazná
+  // potvrzení, která na souhlas čekala, odejdou na pozadí po odpovědi.
+  fastify.post('/api/eshop/pletarky/:userId/podminky', { ...PLETARKY_ZAPIS, bodyLimit: ODPOVED_BODY_LIMIT }, async (request, reply) => {
+    const p = await pletarkaProEshop(sql, request.eshop.id, request.params.userId);
+    if (!p) return chybaPletarky(reply, 404, 'pletarka-nenalezena');
+    const { verze, podminky, vlastnictvi, prohlaseni } = request.body ?? {};
+    const v = await ulozSouhlas(sql, p, { verze, podminky, vlastnictvi, prohlaseni }, { zdroj: 'ucet', log: request.log });
+    if (v.chyba === 'neplatna-data') {
+      return reply.code(400).send({ error: `Neplatný souhlas: ${Object.keys(v.chyby).join(', ')}`, kod: 'neplatna-data' });
+    }
+    if (v.chyba) {
+      request.log.info({ pletarka: p.id, shop: request.eshop.slug, kod: v.chyba }, 'Souhlas pletařky z e-shopu odmítnut');
+      return chybaPletarky(reply, v.chyba === 'podminky-starsi' ? 409 : 404, v.chyba);
+    }
+    return reply.send({ podminky: podminkyProApi(p, v.podminky) });
   });
 
   // Odvolání souhlasu („Zrušit registraci pletařky“). Zákaznický účet zůstává;
@@ -972,6 +1007,7 @@ export default async function eshopApiRoutes(fastify) {
 
   // Odpověď pletařky: zájem s cenou za práci a termínem, nebo nezájem.
   // Změnit ji jde, dokud obsluha nikoho nevybrala; pak 409 zakazka-uzavrena.
+  // Se zněním podmínek, které pletařka neodsouhlasila, 409 podminky.
   fastify.post('/api/eshop/pletarky/:userId/poptavky/:rid/odpoved', { ...PLETARKY_ZAPIS, bodyLimit: ODPOVED_BODY_LIMIT }, async (request, reply) => {
     const p = await pletarkaProEshop(sql, request.eshop.id, request.params.userId);
     if (!p) return chybaPletarky(reply, 404, 'pletarka-nenalezena');
@@ -981,6 +1017,20 @@ export default async function eshopApiRoutes(fastify) {
     }
     if (v.chyba) {
       request.log.info({ pletarka: p.id, shop: request.eshop.slug, kod: v.chyba, duvod: v.duvod }, 'Odpověď pletařky z e-shopu odmítnuta');
+      if (v.chyba === 'podminky') return chybaPletarky(reply, 409, 'podminky');
+      return v.chyba === 'konflikt' ? chybaPletarky(reply, 409, 'zakazka-uzavrena') : chybaPletarky(reply, 404, 'zakazka-nenalezena');
+    }
+    return reply.send(v.zakazka);
+  });
+
+  // „Nabídka platí dál“: ode dneška dalších 30 dnů (lzeProdlouzit v detailu).
+  fastify.post('/api/eshop/pletarky/:userId/poptavky/:rid/prodlouzit', { ...PLETARKY_ZAPIS, bodyLimit: ODPOVED_BODY_LIMIT }, async (request, reply) => {
+    const p = await pletarkaProEshop(sql, request.eshop.id, request.params.userId);
+    if (!p) return chybaPletarky(reply, 404, 'pletarka-nenalezena');
+    const v = await prodlouzitZApi(sql, p, request.eshop.id, request.params.rid, { log: request.log });
+    if (v.chyba) {
+      request.log.info({ pletarka: p.id, shop: request.eshop.slug, kod: v.chyba, duvod: v.duvod }, 'Prodloužení nabídky z e-shopu odmítnuto');
+      if (v.chyba === 'termin-uplynul') return chybaPletarky(reply, 409, 'termin-uplynul');
       return v.chyba === 'konflikt' ? chybaPletarky(reply, 409, 'zakazka-uzavrena') : chybaPletarky(reply, 404, 'zakazka-nenalezena');
     }
     return reply.send(v.zakazka);

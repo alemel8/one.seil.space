@@ -15,6 +15,9 @@
 // Štítky Zásilkovny pro balík od e-shopu pletařce (příze, materiál)
 // (migrace 101, src/stitky-pletarek.js), jsou karta na detailu.
 //
+// Souhlas s Podmínkami spolupráce dává pletařka v účtu e-shopu. Když ho pošle
+// e-mailem, zapíše ho obsluha v kartě Podmínky spolupráce (src/pletarky-smlouva.js).
+//
 // Detail ukazuje i historii oslovení poptávkami (etapa 2, migrace 066), ale
 // jen tomu, kdo má právo k Poptávkám, a jen poptávky v jeho rozsahu
 // (rozsahPoptavek v src/poptavky.js, jako seznam poptávek). Záznam vyřazené
@@ -31,11 +34,13 @@ import { parametr, strankovani } from '../strankovani.js';
 import { zalozka } from '../zalozky.js';
 import { PRAVO_POPTAVKY, rozsahPoptavek, typSouboru } from '../poptavky.js';
 import { STAVY_OSLOVENI } from '../pletarky-rozeslani.js';
+import { podminkyVCrm } from '../pletarky-karta.js';
+import { ulozSouhlas } from '../pletarky-smlouva.js';
 import {
   DOVEDNOSTI, KAPACITY, STAVY_PLETAREK, ZALOZKY_PLETAREK, ZDROJE_PLETAREK, KATEGORIE_PRILOH_PLETARKY,
   TYPY_UKAZKY, LIMITY_PLETARKY, LHUTA_MESICU, NOVE_DNI, NAKUPY_DNI,
   seznamPletarek, poctyPletarek, pletarkaDetail, ulozPletarku, potvrdEmail, smazatPletarku,
-  pridejUkazku, smazatUkazku, eshopyPletarek, zalozeniZFormulare, zalozPletarkuObsluhou, poctyZakazek,
+  pridejUkazku, smazatUkazku, eshopyPletarek, zalozeniZFormulare, zalozPletarkuObsluhou, poctyZakazek, maPletarky,
 } from '../pletarky.js';
 import { ciselneId } from '../pletarky-podminky.js';
 import { nahledFotky } from '../pletarky-fotky.js';
@@ -59,7 +64,7 @@ const CHYBY = {
   ico: 'IČO neprošlo kontrolou (osm číslic s kontrolní číslicí). Nic se neuložilo.',
   'vydejni-misto': 'ID výdejního místa jsou jen číslice (číslo pobočky Zásilkovny). Nic se neuložilo.',
   'smazat-po': 'Vyplňte, do kdy se má profil smazat. Bez data by nikdy nepřišel na řadu. Nic se neuložilo.',
-  'smazat-po-lhute': 'Smazat nejpozději může být nejvýš 2 roky od registrace, lhůta se neposouvá. Nic se neuložilo.',
+  'smazat-po-lhute': 'Smazat nejpozději může být nejvýš 2 roky od registrace, nebo datum, které je uložené teď. Nic se neuložilo.',
   ciselnik: 'Vybraná dovednost, kapacita nebo stav není v nabídce. Nic se neuložilo.',
   dlouhe: 'Některý údaj je příliš dlouhý. Nic se neuložilo.',
   neplatne: 'Některý údaj má neplatný tvar. Nic se neuložilo.',
@@ -71,6 +76,8 @@ const CHYBY = {
   velky: 'Soubor je větší než 20 MB, nenahrál se.',
   necitelny: 'Některý obrázek nejde přečíst nebo má příliš velké rozlišení, neuložil se. Uložte ho jako JPG a nahrajte znovu.',
   nahrani: 'Některou ukázku se nepodařilo uložit. Zkuste to znovu.',
+  'bez-pletarek': 'E-shop nemá zapnuté pletařky (Nastavení → Eshopy → Poptávky → Výrobní kroky). Nic se neuložilo.',
+  'podminky-kopie': 'Souhlas je zapsaný, ale e-mail s kopií pletařce neodešel. Zapište ho za chvíli stejně ještě jednou, kopie se jí pošle znovu.',
   existuje: 'Pletařka s tímto e-mailem už v CRM je, tady ji máte. Druhou jsem nezakládal.',
   'stitek-nejisty': 'Zásilkovna neodpověděla včas, není jisté, jestli zásilka vznikla. Najděte ji v klientské sekci Zásilkovny podle čísla objednávky u štítku: když tam je, zrušte ji tam; pak záznam zahoďte a vytvořte štítek znovu.',
   'stitek-pdf': 'Štítek se ze Zásilkovny nepodařilo stáhnout. Zkuste to za chvíli znovu.',
@@ -90,6 +97,7 @@ const ULOZENO = {
   ukazka: 'Fotka smazána',
   prace: 'Práce smazána i s fotkami',
   zaznam: 'Profil smazán. Zůstal jen záznam vyřazené pletařky (stav a lhůta, bez osobních údajů profilu), který brání nové registraci se slevou.',
+  podminky: 'Souhlas s podmínkami je zapsaný, pletařce odešla kopie e-mailem.',
   stitek: 'Zásilka v Zásilkovně vytvořena. Vytiskněte štítek (PDF v seznamu), nalepte ho na balík a podejte ho na kterémkoli místě Zásilkovny.',
   'stitek-znovu': 'Tento formulář už odešel dřív, druhou zásilku jsem nezakládal. Štítek najdete v seznamu.',
   'stitek-zrusen': 'Zásilka zrušena, Zásilkovna ji nebude účtovat.',
@@ -112,6 +120,15 @@ const CHYBY_STITKU = {
   odesilatel: 'E-shop pletařky nemá vyplněnou adresu (Nastavení → Eshopy → Základní), podle ní se u Zásilkovny pozná odesílatel.',
   heslo: 'Serveru chybí PACKETA_API_PASSWORD, zásilku nejde založit.',
   'profil-smazan': 'Profil je smazaný, štítek pro něj nejde vytvořit.',
+};
+
+// Souhlas z e-mailu: hláška ve formuláři, který se po chybě otevře znovu s vyplněnými údaji.
+const CHYBY_SOUHLASU = {
+  __proto__: null,
+  verze: 'Vyplňte, které znění podmínek odsouhlasila. Nemůže být novější než její e-mail.',
+  kdy: 'Vyplňte den jejího e-mailu, nejpozději dnešní.',
+  policka: 'Souhlas platí, jen když v e-mailu potvrzuje všechno, co je ve formuláři. Když něco chybí, napište jí, ať to doplní.',
+  starsi: 'Pletařka už odsouhlasila novější znění, starší zapsat nejde.',
 };
 
 /** Proč pozvánka nemůže odejít ze strany One SEIL (prekazkaPozvanky). Tlačítko na detailu to řekne místo sebe. */
@@ -279,10 +296,11 @@ export default async function pletarkyRoutes(fastify) {
   }
 
   /**
-   * Detail pletařky. `stitek` = formulář štítku po chybě ({ hodnoty, chyba }):
-   * otevře se znovu s vyplněnými údaji, stránka vrátí 400.
+   * Detail pletařky. `stitek` a `souhlas` = formulář štítku, nebo souhlasu
+   * z e-mailu po chybě ({ hodnoty, chyba }): otevře se znovu s vyplněnými
+   * údaji, stránka vrátí 400.
    */
-  async function vykresliDetail(request, reply, { stitek = null } = {}) {
+  async function vykresliDetail(request, reply, { stitek = null, souhlas = null } = {}) {
     const data = await pletarkaDetail(sql, request.params.id);
     if (!data) return reply.code(404).send('Pletařka nenalezena');
     const p = data.pletarka;
@@ -290,6 +308,7 @@ export default async function pletarkyRoutes(fastify) {
     const dnes = prazskeDatum(new Date());
     const prekazka = zaznam ? null : await prekazkaPozvanky(sql, p.shop_id, request.log);
     const pozvanka = POZVANKA[request.query.pozvanka] || null;
+    const poChybe = Boolean(stitek || souhlas);
 
     return reply.view('pages/crm/pletarka-detail.ejs', {
       pageTitle: [p.jmeno, p.prijmeni].filter(Boolean).join(' ') || p.email || 'Pletařka',
@@ -306,10 +325,13 @@ export default async function pletarkyRoutes(fastify) {
       // pletařky null (karta se neukáže).
       osloveni: !zaznam && request.user.can(PRAVO_POPTAVKY) ? await osloveniPletarky(p.id, request.user) : null,
       STAVY_OSLOVENI,
-      rezimUprav: !zaznam && !stitek && rezimUprav(request.query),
-      ulozeno: stitek ? null : ULOZENO[request.query.saved] || null,
-      error: stitek ? null : CHYBY[request.query.error] || null,
-      pozvanka: !stitek && pozvanka ? { ton: pozvanka[0], text: pozvanka[1] } : null,
+      rezimUprav: !zaznam && !poChybe && rezimUprav(request.query),
+      ulozeno: poChybe ? null : ULOZENO[request.query.saved] || null,
+      error: poChybe ? null : CHYBY[request.query.error] || null,
+      pozvanka: !poChybe && pozvanka ? { ton: pozvanka[0], text: pozvanka[1] } : null,
+      // Podmínky spolupráce: null (karta se neukáže) u záznamu vyřazené pletařky a u e-shopu bez výrobních kroků.
+      podminky: zaznam ? null : await podminkyVCrm(sql, p),
+      souhlasFormular: souhlas ?? { hodnoty: {} },
       // Štítky Zásilkovny, balík pletařce (src/stitky-pletarek.js).
       stitky: zaznam ? [] : (await stitkyPletarky(sql, p.id)).map((s) => ({ ...s, nejisty: jeNejisty(s) })),
       stitekZakazky: zaznam ? [] : await zakazkyProStitek(sql, p.id, request.user),
@@ -345,6 +367,30 @@ export default async function pletarkyRoutes(fastify) {
     }
     request.log.info({ pletarka: id, userId: request.user.id }, 'e-mail pletařky potvrzen ručně');
     return reply.redirect(adresa(id, 'saved=email'));
+  });
+
+  // ── Souhlas s podmínkami z e-mailu ───────────────────────────
+  // Zapíše se nový souhlas, dřívější zůstávají. Pletařce odejde kopie a její
+  // vybrané zakázky, které na souhlas čekaly, dostanou závazné potvrzení.
+  const POLE_SOUHLASU = ['verze', 'verze_den', 'kdy', 'podminky', 'vlastnictvi', 'prohlaseni'];
+
+  fastify.post('/crm/pletarky/:id/podminky', async (request, reply) => {
+    const id = request.params.id;
+    const [p] = await sql`SELECT shop_id FROM pletarky WHERE id = ${String(id)}`;
+    if (!p) return reply.code(404).send('Pletařka nenalezena');
+    if (!(await maPletarky(sql, p.shop_id))) return reply.redirect(adresa(id, 'error=bez-pletarek'));
+    const b = request.body || {};
+    const hodnoty = Object.fromEntries(POLE_SOUHLASU.map((k) => [k, parametr(b[k])]));
+    const znovu = (chyba) => { reply.code(400); return vykresliDetail(request, reply, { souhlas: { hodnoty, chyba } }); };
+
+    const vysledek = await ulozSouhlas(sql, { id }, {
+      verze: ['', 'jine'].includes(hodnoty.verze) ? hodnoty.verze_den : hodnoty.verze,
+      podminky: hodnoty.podminky === '1', vlastnictvi: hodnoty.vlastnictvi === '1', prohlaseni: hodnoty.prohlaseni === '1',
+    }, { zdroj: 'email', zapsal: request.user.id, kdy: hodnoty.kdy, log: request.log });
+    if (vysledek.chyba === 'neplatna-data') return znovu(CHYBY_SOUHLASU[['kdy', 'verze'].find((k) => vysledek.chyby[k]) ?? 'policka']);
+    if (vysledek.chyba === 'podminky-starsi') return znovu(CHYBY_SOUHLASU.starsi);
+    if (vysledek.chyba) return reply.redirect(adresa(id, 'error=profil-smazan'));
+    return reply.redirect(adresa(id, vysledek.kopie ? 'saved=podminky' : 'error=podminky-kopie'));
   });
 
   // ── Pozvánka k nastavení hesla ───────────────────────────────

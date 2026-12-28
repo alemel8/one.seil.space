@@ -19,6 +19,8 @@
   const DRUH_UDALOSTI = { zalozena: '📝', uprava: '✎', odeslana: '✉️', rozhodnuti: '🔁', objednavka: '🛒', platba: '💳', upozorneni: '⚠' };
   const odesilatel = locals.odesilatel || null;
   const prekazkaOdeslani = locals.prekazkaOdeslani || null;
+  // Změnil se od odeslání i termín dodání zakázky na míru?
+  const sTerminem = Boolean(locals.schvaleni && schvaleni.upozorneni.dodani);
 %>
 
 <form method="post" action="<%= url %>" id="<%= F %>" class="upravitelne" autocomplete="off"></form>
@@ -57,7 +59,7 @@
 <div class="hlaska hlaska-varovani jen-zobrazeni" data-po-platnosti>Platnost nabídky skončila <%= ceskeDatum(n.plati_do) %>. Když zákazník pořád chce, posuňte datum tužkou a pošlete nabídku znovu, nebo zapište jeho rozhodnutí.</div>
 <% } %>
 <% if (otevrena && zmenenaPoOdeslani) { %>
-<div class="hlaska hlaska-varovani jen-zobrazeni" data-zmena-po-odeslani>Řádky nebo součet se od posledního odeslání změnily, zákazník má v poště předchozí verzi. Pošlete nabídku znovu, nebo při schválení potvrďte, že zákazník souhlasí s aktuálními položkami a cenou.</div>
+<div class="hlaska hlaska-varovani jen-zobrazeni" data-zmena-po-odeslani><%= sTerminem ? 'Řádky, součet nebo termín dodání' : 'Řádky nebo součet' %> se od posledního odeslání změnily, zákazník má v poště předchozí verzi. Pošlete nabídku znovu, nebo při schválení potvrďte, že zákazník souhlasí s aktuálními položkami<%= sTerminem ? ', cenou a termínem dodání' : ' a cenou' %>.</div>
 <% } %>
 
 <div class="pop-sloupec">
@@ -68,7 +70,7 @@
         <span class="sekundarni jen-zobrazeni" style="font-size:13px;"><%= polozky.length %> <%= polozky.length === 1 ? 'řádek' : polozky.length >= 2 && polozky.length <= 4 ? 'řádky' : 'řádků' %></span>
       </div>
       <div class="card-body">
-        <%- include('../../includes/radky-nabidky', { polozky, soucet, form: lzeUpravit ? F : null, prace: n.vyrobni_kroky,
+        <%- include('../../includes/radky-nabidky', { polozky, soucet, form: lzeUpravit ? F : null, prace: n.vyrobni_kroky, cenaPrace: locals.cenaPrace,
           prazdne: lzeUpravit ? 'Nabídka zatím nemá řádky. Doplníte je tužkou.' : 'Bez řádků.' }) %>
       </div>
     </div>
@@ -126,7 +128,10 @@
             tridaHodnoty: poPlatnosti ? 'pole-varovani' : '', hint: 'Prázdné = bez omezení.' } }) %>
           <%- include('../../includes/pole', { pole: { label: 'Odeslána zákazníkovi', name: 'odeslana_zobrazeni', stale: true,
             value: n.odeslana_at ? casPraha(n.odeslana_at) : '', zobraz: n.odeslana_at ? casPraha(n.odeslana_at) : 'zatím ne' } }) %>
-        </div>
+        </div><% if (n.vyrobni_kroky) { %>
+        <%- include('../../includes/pole', { pole: { label: 'Dodáme nejpozději do', name: 'dodani_do', typ: 'date', form: F, value: n.dodani_do,
+          zobraz: n.dodani_do ? undefined : 'bez termínu',
+          hint: 'Nepovinné. U zakázky na míru datum uvidí zákazník v e-mailu.' } }) %><% } %>
         <%- include('../../includes/pole', { pole: { label: 'Poznámka obsluhy', name: 'poznamka_obsluhy', typ: 'textarea', rows: 3, form: F,
           value: n.poznamka_obsluhy, maxlength: 10000, hint: 'Jen pro vás, zákazník ji neuvidí.' } }) %>
         <p class="sekundarni jen-zobrazeni" style="margin:0;font-size:12.5px;">E-shop a kdo vyřizuje se řídí poptávkou <a href="<%= urlPoptavky %>" class="mono"><%= n.poptavka_cislo %></a>.</p>

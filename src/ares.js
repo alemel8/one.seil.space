@@ -10,12 +10,22 @@
  *
  * Chyby nesou kód: `neplatne` (IČO bez platné kontrolní číslice),
  * `nenalezeno` (ARES subjekt nezná) a `nedostupne` (výpadek, časový limit).
+ *
+ * U pletařky s IČO se ARES ptá jen na dvě věci: jestli jí běží volná živnost
+ * (nactiZivnost) a jestli je plátce DPH (nactiPlatceDph). Obojí je pomůcka,
+ * proto nikdy nevyhodí a na odpověď čeká kratší dobu. Výpis z živnostenského
+ * rejstříku nese osoby a adresy: drží se z něj jen stav a den, nic jiného se
+ * neukládá ani nezapisuje do logu.
  */
+
+import { prazskeDatum } from './prazsky-cas.js';
 
 // ARES_URL jen pro testy: napodobenina ARES (test/crm-ares.test.js), produkce ho nenastavuje.
 const ZAKLAD = process.env.ARES_URL || 'https://ares.gov.cz/ekonomicke-subjekty-v-be/rest';
 const CASOVY_LIMIT = 10_000;
+const LIMIT_OVERENI = 5_000;
 const DEN = 24 * 60 * 60 * 1000;
+const PET_MINUT = 5 * 60 * 1000;
 
 export class AresChyba extends Error {
   constructor(kod, zprava) {
@@ -209,12 +219,18 @@ export function prevedZAres(zaklad, { vr = null, pravniFormy: formy = ZALOZNI_FO
   };
 }
 
-async function dotaz(fetchImpl, cesta) {
+/**
+ * Testovací server bez napodobeniny na skutečný ARES nechodí: přijaté faktury
+ * z testů by jinak zakládaly ve Firmách skutečné dodavatele (src/dodavatel-faktury.js).
+ */
+const vypnutyVTestech = (fetchImpl) => process.env.NODE_ENV === 'test' && !process.env.ARES_URL && fetchImpl === globalThis.fetch;
+
+async function dotaz(fetchImpl, cesta, limit = CASOVY_LIMIT) {
   let res;
   try {
     res = await fetchImpl(`${ZAKLAD}${cesta}`, {
       headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(CASOVY_LIMIT),
+      signal: AbortSignal.timeout(limit),
     });
   } catch (err) {
     const zprava = err?.name === 'TimeoutError' ? 'ARES neodpověděl včas' : 'ARES je nedostupný';
@@ -238,11 +254,7 @@ async function dotaz(fetchImpl, cesta) {
 export async function nactiFirmu(vstup, { fetchImpl = fetch } = {}) {
   const ico = normalizujIco(vstup);
   if (!ico) throw new AresChyba('neplatne', 'IČO nemá platnou kontrolní číslici');
-  // Testovací server bez napodobeniny na skutečný ARES nechodí: přijaté faktury
-  // z testů by jinak zakládaly ve Firmách skutečné dodavatele (src/dodavatel-faktury.js).
-  if (process.env.NODE_ENV === 'test' && !process.env.ARES_URL && fetchImpl === globalThis.fetch) {
-    throw new AresChyba('nedostupne', 'ARES je v testech vypnutý (chybí ARES_URL)');
-  }
+  if (vypnutyVTestech(fetchImpl)) throw new AresChyba('nedostupne', 'ARES je v testech vypnutý (chybí ARES_URL)');
   const zaklad = await dotaz(fetchImpl, `/ekonomicke-subjekty/${ico}`);
   if (!zaklad) throw new AresChyba('nenalezeno', 'Subjekt s tímto IČO v ARES není');
   const vOr = ['AKTIVNI', 'HISTORICKY'].includes(zaklad.seznamRegistraci?.stavZdrojeVr);
@@ -257,4 +269,71 @@ export async function nactiFirmu(vstup, { fetchImpl = fetch } = {}) {
 /** HTTP status pro chybu z nactiFirmu. */
 export function statusChyby(err) {
   return { neplatne: 400, nenalezeno: 404 }[err?.kod] ?? 502;
+}
+
+// ── Živnost a plátce DPH ───────────────────────────────────────
+
+// Co už ARES řekl: 'zivnost:<IČO>' a 'dph:<IČO>' → { vysledek, zjisteno, platiDo }.
+const overeno = new Map();
+
+/** Jen pro testy: zapomene zjištěné živnosti a plátce DPH. */
+export function zapomenOvereni() {
+  overeno.clear();
+}
+
+/**
+ * Zeptá se ARES na jednu věc o IČO. `precti` dostane tělo odpovědi (null = ARES
+ * záznam nemá, 404) a pražský den a vrátí výsledek, nebo null, když odpověď
+ * nemá čekaný tvar. Vrací { vysledek (null = nezjištěno), zjisteno (den) }.
+ *
+ * Výsledek platí den, neúspěch pět minut, ať se po výpadku nečeká na ARES při
+ * každém otevření stránky.
+ */
+async function over(druh, vstup, cesta, precti, { fetchImpl = fetch, now = new Date() } = {}) {
+  const dnes = prazskeDatum(now);
+  const ico = normalizujIco(vstup);
+  if (!ico || vypnutyVTestech(fetchImpl)) return { vysledek: null, zjisteno: dnes };
+  const klic = `${druh}:${ico}`;
+  const drivejsi = overeno.get(klic);
+  if (drivejsi && drivejsi.platiDo > now.getTime()) return drivejsi;
+  let vysledek = null;
+  try {
+    vysledek = precti(await dotaz(fetchImpl, `/${cesta}/${ico}`, LIMIT_OVERENI), dnes);
+  } catch { /* výpadek nebo neznámý tvar odpovědi: nezjištěno */ }
+  const nove = { vysledek, zjisteno: dnes, platiDo: now.getTime() + (vysledek === null ? PET_MINUT : DEN) };
+  overeno.set(klic, nove);
+  return nove;
+}
+
+/** Stav jedné živnosti ke dni `dnes`. */
+function stavJedneZivnosti(z, dnes) {
+  if (z.datumZaniku && z.datumZaniku <= dnes) return 'zanikla';
+  const prerusena = (z.preruseniZivnosti ?? []).some((p) => p.platnostOd <= dnes && (!p.platnostDo || p.platnostDo >= dnes));
+  return prerusena ? 'prerusena' : 'plati';
+}
+
+/** Volná živnost (druh L) z výpisu živnostenského rejstříku. Subjekt jich může mít víc, stačí jedna běžící. */
+function stavVolneZivnosti(rzp, dnes) {
+  const seznamy = rzp.zaznamy.map((z) => z.zivnosti).filter(Array.isArray);
+  if (!seznamy.length) return null;
+  const stavy = seznamy.flat().filter((z) => z.druhZivnosti === 'L').map((z) => stavJedneZivnosti(z, dnes));
+  return ['plati', 'prerusena', 'zanikla'].find((s) => stavy.includes(s)) ?? 'neni';
+}
+
+/**
+ * Běží subjektu s tímhle IČO volná živnost? { stav, zjisteno (pražský den) },
+ * stav 'plati' | 'prerusena' | 'zanikla' | 'neni' (i bez záznamu v živnostenském
+ * rejstříku), nebo 'nezjisteno' po výpadku. Nikdy nevyhodí.
+ */
+export async function nactiZivnost(ico, volby) {
+  const { vysledek, zjisteno } = await over('zivnost', ico, 'ekonomicke-subjekty-rzp',
+    (rzp, dnes) => (rzp ? stavVolneZivnosti(rzp, dnes) : 'neni'), volby);
+  return { stav: vysledek ?? 'nezjisteno', zjisteno };
+}
+
+/** Je subjekt s tímhle IČO podle ARES plátce DPH? Null = nezjištěno. Nikdy nevyhodí. */
+export async function nactiPlatceDph(ico, volby) {
+  const { vysledek } = await over('dph', ico, 'ekonomicke-subjekty',
+    (zaznam) => (zaznam?.seznamRegistraci ? zaznam.seznamRegistraci.stavZdrojeDph === 'AKTIVNI' : null), volby);
+  return vysledek;
 }

@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import {
   AKCE, STAVY_NABIDEK, KONECNE_STAVY, OTEVRENE_STAVY, ZALOZKY_NABIDEK, PREKAZKY_ZALOZENI, ZABOR_MS,
   smiAkci, jePoPlatnosti, zobrazenyStav, popisStavuNabidky, odesilaSe, radkyNabidky, celeCislo,
-  snimekRadku, zmenaOdOdeslani, prekazkaZalozeni, maNabidkuPostaru, podminkaNabidek,
+  snimekRadku, zmenaDodani, zmenaOdOdeslani, prekazkaZalozeni, maNabidkuPostaru, podminkaNabidek,
 } from '../src/nabidky.js';
 import { eshopLzeMenit, prekazkaSmazani, ridiSeNabidkou } from '../src/routes/poptavky.js';
 import { LIMITY } from '../src/poptavky.js';
@@ -113,6 +113,23 @@ test('změna od posledního odeslání: řádky i součet proti snímku', () => 
   assert.equal(zmenaOdOdeslani([polozky[1], polozky[0]], snimek), true, 'jiné pořadí je jiná nabídka');
   // Snímek z JSONB: čísla můžou přijít jako řetězce.
   assert.equal(zmenaOdOdeslani(polozky, { radky: snimek.radky.map(r => ({ ...r, cena: String(r.cena) })), soucet: '1139' }), false);
+});
+
+test('změna od posledního odeslání: termín dodání proti snímku', () => {
+  const polozky = [{ sku: 'PRACE', nazev: 'Práce pletařky', pocet: 1, cena_za_kus: 968, poznamka: '' }];
+  const snimek = { radky: snimekRadku(polozky), soucet: 968 };
+  const zmena = (dodaniDo, s) => [zmenaDodani(dodaniDo, s), zmenaOdOdeslani(polozky, s, dodaniDo)];
+  assert.deepEqual(zmena('2027-01-20', { ...snimek, dodani_do: '2027-01-20' }), [false, false]);
+  // Sloupec DATE přichází jako Date o půlnoci UTC.
+  assert.deepEqual(zmena(new Date('2027-01-20T00:00:00Z'), { ...snimek, dodani_do: '2027-01-20' }), [false, false]);
+  assert.deepEqual(zmena('2027-01-21', { ...snimek, dodani_do: '2027-01-20' }), [true, true]);
+  assert.deepEqual(zmena(null, { ...snimek, dodani_do: '2027-01-20' }), [true, true], 'smazaný termín');
+  assert.deepEqual(zmena('2027-01-20', { ...snimek, dodani_do: null }), [true, true], 'zákazník dostal nabídku bez termínu');
+  assert.deepEqual(zmena(null, { ...snimek, dodani_do: null }), [false, false]);
+  // Snímek bez termínu: odeslaná dřív, než v nabídkách byl, jiný e-shop nebo jen zboží.
+  assert.deepEqual(zmena('2027-01-20', snimek), [false, false]);
+  assert.deepEqual(zmena('2027-01-20', null), [false, false], 'bez odeslání žádná změna');
+  assert.equal(zmenaOdOdeslani([{ ...polozky[0], cena_za_kus: 1 }], { ...snimek, dodani_do: '2027-01-20' }, '2027-01-20'), true, 'řádky hlídá dál');
 });
 
 test('překážky založení a nabídka postaru', () => {

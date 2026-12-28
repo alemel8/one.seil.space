@@ -147,6 +147,14 @@ z kroku 4 a v záložce **Poptávky** nic nepotřebuje, kromě těchto voleb:
   pletařky je ve svém účtu uvidí, vybraná i po dokončení zakázky, ostatní do
   výběru. Poznámky pro obsluhu a jména zákazníků z nich odstraňte: na kartě
   poptávky to jde, dokud není nikdo vybraný, potom jen v databázi.
+- **Práce pletařek** (jen u e-shopu s výrobními kroky): přirážka k ceně pletařky
+  v procentech (výchozí 0), nejvíc zakázek bez IČO za 12 měsíců (výchozí 2,
+  stejné číslo je v podmínkách a na webu), odkaz na podmínky spolupráce, příloha
+  nabídky v PDF a podací štítek v e-mailu (výchozí zapnutý). Obě adresy mají
+  stejná pravidla jako odkaz do účtu a vyplňují se, až stránka i PDF na webu
+  jsou: bez odkazu na podmínky neodchází závazné potvrzení
+  ([moduly.md](moduly.md)) a nabídka zakázky na míru s přílohou, která nejde
+  stáhnout, neodejde.
 - **Uchovat poptávku bez objednávky**: kolik měsíců od přijetí (výchozí 12),
   potom se poptávka ukáže v záložce Ke smazání.
 

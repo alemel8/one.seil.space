@@ -1,8 +1,8 @@
 // CRM → Pletařky vykreslené bez serveru a databáze: detail v režimu tužka →
 // pole → Uložit (formulář píše jen SLOUPCE_FORMULARE, ostatní jsou jen ke
 // čtení), ukázky práce a práce z účtu (celé jen přes /doklady/priloha, na
-// stránce zmenšené), akce na detailu a seznam se záložkami, filtry a modalem
-// ručního založení.
+// stránce zmenšené), Podmínky spolupráce a souhlas z e-mailu, akce na detailu
+// a seznam se záložkami, filtry a modalem ručního založení.
 // Routy, práva a zápisy proti databázi: test/pletarky-ui.test.js.
 //
 //   node --test test/render-pletarky.test.js
@@ -10,6 +10,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { vykresliStranku, zkontrolujDetail, hodnotyFormulare, uzivatel } from './pomocnici/render.js';
+import { alert, dekoduj, formular } from './pomocnici/karta-pletarek.js';
 import { strankovani } from '../src/strankovani.js';
 import { LIMITY_STITKU, STAVY_STITKU } from '../src/stitky-pletarek.js';
 import {
@@ -24,7 +25,7 @@ const plna = {
   id: 'pletarka01', contact_id: 'kontakt01', shop_id: 7, stav: 'nespolupracuje',
   email_overen_at: new Date('2026-11-02T09:15:00Z'),
   dovednosti: ['svetry', 'cepice', 'detske'], kapacita: '2-3', region: 'Jihomoravský kraj', zkusenost: 'Pokročilá',
-  o_sobe: 'Pletu od dětství.\nNejradši svetry <b>s copánky</b>.', ico: '12345679', firma_ares: 'Testovací Pletařka s.r.o.',
+  o_sobe: 'Pletu od dětství.\nNejradši svetry <b>s copánky</b>.', ico: '12345679', firma_ares: 'Testovací Pletařka s.r.o.', platce_dph: true,
   vydejni_misto_id: '12345', vydejni_misto: 'Z-BOX Brno, Testovací 1',
   souhlas_text: 'Souhlasím se zpracováním údajů pro spolupráci.', souhlas_at: new Date('2026-11-01T10:00:00Z'),
   registrovana_at: new Date('2026-11-01T10:00:00Z'), smazat_po: new Date('2028-11-01T00:00:00Z'), profil_smazan_at: null,
@@ -36,7 +37,7 @@ const plna = {
 };
 const prazdna = {
   ...plna, id: 'pletarka02', stav: 'spolupracuje', email_overen_at: null, dovednosti: [], kapacita: '', region: '', zkusenost: '',
-  o_sobe: '', ico: '', firma_ares: '', vydejni_misto_id: '', vydejni_misto: '', souhlas_text: '', souhlas_at: null,
+  o_sobe: '', ico: '', firma_ares: '', platce_dph: false, vydejni_misto_id: '', vydejni_misto: '', souhlas_text: '', souhlas_at: null,
   poznamka_obsluhy: '', pozvanka_odeslana_at: null, zdroj: 'obsluha', externi_id: null, airtable_ids: [], ma_heslo: false,
 };
 const zaznamPoOdvolani = {
@@ -92,6 +93,7 @@ describe('detail pletařky', () => {
     assert.equal(h.o_sobe, plna.o_sobe);
     assert.equal(h.ico, '12345679');
     assert.equal(h.firma_ares, 'Testovací Pletařka s.r.o.');
+    assert.equal(h.platce_dph, '1');
     assert.equal(h.vydejni_misto_id, '12345');
     assert.equal(h.vydejni_misto, 'Z-BOX Brno, Testovací 1');
     assert.equal(h.stav, 'nespolupracuje');
@@ -108,6 +110,7 @@ describe('detail pletařky', () => {
     const h = hodnotyFormulare(html, F);
     assert.equal(h.kapacita, '', 'prázdná kapacita se Uložit beze změny nepřepíše první volbou');
     assert.equal(h.dovednosti, '', 'jen skryté prázdné pole');
+    assert.equal(h.platce_dph, '', 'nezaškrtnuté se pošle jako prázdné, ne že chybí');
     assert.match(html, /<option value="" selected>Neuvedeno<\/option>/);
     assert.ok(html.includes('pole-prazdne'));
   });
@@ -342,6 +345,114 @@ describe('detail pletařky', () => {
   test('ruční potvrzení e-mailu: nápověda řekne, že bez potvrzení poptávky nechodí', async () => {
     const html = await detail(prazdna);
     assert.ok(html.includes('Bez potvrzení tady nedostane poptávky.'));
+  });
+});
+
+// Podmínky spolupráce: `podminky` posílá routa z podminkyVCrm() (src/pletarky-karta.js).
+describe('podmínky spolupráce na detailu pletařky', () => {
+  const SOUHLAS = { verze: '2027-01-10', potvrzeno: new Date('2027-01-14T23:30:00Z'), prohlaseni: true, prohlaseniDo: '2028-01-15' };
+  const podminky = (prepis = {}) => ({ souhlas: null, chybi: true, odkaz: 'https://dilna.pletarky-test.cz/podminky-pletarek', zneni: [], poSouhlasu: false, bezPotvrzeni: {}, ...prepis });
+  const FORMULAR = '/podminky';
+  /** Text karty Podmínky spolupráce bez značek, formulář zvlášť. */
+  const karta = (html) => dekoduj(html.slice(html.indexOf('id="podminky"'), html.indexOf('id="souhlas-z-emailu"')).replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ');
+  const pole = (f) => [...f.html.matchAll(/<(?:input|select)\b[^>]*\bname="(\w+)"/g)].map((m) => m[1]);
+  const potvrzeni = (f) => dekoduj(/data-potvrdit="([^"]*)"/.exec(f.html)[1]);
+
+  test('karta jen u e-shopu s pletařkami; záznam vyřazené pletařky ji nemá', async () => {
+    for (const html of [await detail(plna), await detail(plna, { podminky: null })]) {
+      assert.ok(!html.includes('id="podminky"') && !html.includes('souhlas-z-emailu'));
+    }
+    assert.ok((await detail(plna, { podminky: podminky() })).includes('id="podminky"'));
+  });
+
+  test('poslední souhlas a jeho znění; prohlášení o práci bez IČO jen u pletařky bez IČO', async () => {
+    assert.match(karta(await detail(plna, { podminky: podminky() })), /Poslední souhlas Zatím neodsouhlasila/);
+
+    // 23.30 UTC je v Praze už další den.
+    const sIco = karta(await detail(plna, { podminky: podminky({ souhlas: SOUHLAS, chybi: false }) }));
+    assert.match(sIco, /Poslední souhlas 15\. 1\. 2027/);
+    assert.match(sIco, /Znění podmínek ze dne 10\. 1\. 2027/);
+    assert.ok(!sIco.includes('Prohlášení'), 'živnostnice prohlášení nedává');
+
+    const bezIco = async (souhlas, chybi) => detail(prazdna, { podminky: podminky({ souhlas: { ...SOUHLAS, ...souhlas }, chybi }) });
+    const plati = await bezIco({}, false);
+    assert.match(karta(plati), /Prohlášení o práci bez IČO Platí do 15\. 1\. 2028/);
+    assert.ok(!plati.slice(plati.indexOf('id="podminky"')).includes('pole-varovani'));
+    const proslo = await bezIco({ prohlaseniDo: '2026-12-01' }, true);
+    assert.match(karta(proslo), /Prohlášení o práci bez IČO Platilo do 1\. 12\. 2026/);
+    assert.ok(proslo.slice(proslo.indexOf('id="podminky"')).includes('pole-varovani'), 'prošlé prohlášení je vidět na první pohled');
+    assert.match(karta(await bezIco({ prohlaseni: false, prohlaseniDo: null }, true)), /Prohlášení o práci bez IČO Chybí/);
+  });
+
+  test('souhlas z e-mailu: sbalený, mimo režim úprav, nic není předem vyplněné ani zaškrtnuté', async () => {
+    const html = await detail(plna, { podminky: podminky({ souhlas: SOUHLAS, chybi: false }), rezimUprav: true });
+    const f = formular(html, FORMULAR);
+    assert.equal(f.akce, '/crm/pletarky/pletarka01/podminky');
+    assert.equal(f.otevreny, false);
+    assert.deepEqual(f.hodnoty, { verze_den: '', kdy: '' });
+    assert.ok(!f.html.includes('checked') && !f.html.includes(' form="'), 'formulář záznamu se s ním neplete');
+    assert.match(html, /<div class="plet-cela jen-zobrazeni">\s*<p class="form-hint plet-prekazka">Podmínky odsouhlasí pletařka v účtu, než pošle nabídku\. Když souhlas pošle e-mailem, zapište ho tady\.<\/p>\s*<details class="pop-prevod plet-novy-stitek" id="souhlas-z-emailu" >/);
+    assert.ok(html.includes('<summary class="btn btn-outline btn-sm">Zapsat souhlas z e-mailu…</summary>'));
+    // Se zaškrtnutím všeho projde, bez některého ho prohlížeč nepustí.
+    assert.deepEqual(pole(f), ['verze_den', 'kdy', 'podminky', 'vlastnictvi']);
+    for (const m of f.html.matchAll(/<input\b[^>]*>/g)) assert.match(m[0], /\brequired\b/, m[0]);
+    assert.equal((f.html.match(/max="2026-12-07"/g) || []).length, 2, 'znění ani e-mail nejsou z budoucnosti');
+  });
+
+  test('pletařka bez IČO potvrzuje i prohlášení z bodu 13.2', async () => {
+    const f = formular(await detail(prazdna, { podminky: podminky() }), FORMULAR);
+    assert.deepEqual(pole(f), ['verze_den', 'kdy', 'podminky', 'vlastnictvi', 'prohlaseni']);
+    assert.ok(f.html.includes('potvrzuje prohlášení z bodu 13.2 (práce bez IČO)'));
+    assert.match(f.html, /<input type="checkbox" name="prohlaseni" value="1" required>/);
+  });
+
+  test('znění na výběr z těch, která už někdo odsouhlasil v účtu, nebo jiné datum; odkaz na stránku podmínek', async () => {
+    const html = await detail(plna, { podminky: podminky({ zneni: ['2027-02-01', '2027-01-10'] }) });
+    const f = formular(html, FORMULAR);
+    assert.deepEqual(pole(f).slice(0, 3), ['verze', 'verze_den', 'kdy']);
+    const volby = [...f.html.matchAll(/<option value="([^"]*)"([^>]*)>([^<]*)</g)].map((m) => [m[1], m[2], m[3].trim()]);
+    assert.deepEqual(volby, [['', '', 'Vyberte'], ['2027-02-01', '', 'ze dne 1. 2. 2027'], ['2027-01-10', '', 'ze dne 10. 1. 2027'], ['jine', '', 'jiné datum']]);
+    assert.match(f.html, /<select name="verze"[^>]* required>/);
+    assert.ok(!/name="verze_den"[^>]*required/.test(f.html), 'datum ručně je povinné, jen když není z čeho vybrat');
+    const bezVyberu = formular(await detail(plna, { podminky: podminky() }), FORMULAR).html;
+    assert.ok(f.html.includes('plet-jine-zneni') && !bezVyberu.includes('plet-jine-zneni'), 'pole pro jiné datum se skrývá, jen když je co vybrat');
+    assert.ok(f.html.includes('<a href="https://dilna.pletarky-test.cz/podminky-pletarek" target="_blank" rel="noopener">Otevřít podmínky na webu</a>'));
+    assert.ok(!formular(await detail(plna, { podminky: podminky({ odkaz: '' }) }), FORMULAR).html.includes('Otevřít podmínky na webu'));
+    assert.ok(formular(await detail(plna, { podminky: podminky({ odkaz: 'https://dilna.pletarky-test.cz/"><b>x' }) }), FORMULAR).html.includes('&#34;&gt;&lt;b&gt;x'), 'adresa z nastavení se escapuje');
+  });
+
+  test('potvrzení řekne následek: kopie e-mailem a závazné potvrzení zakázky, která na souhlas čeká', async () => {
+    const bez = potvrzeni(formular(await detail(plna, { podminky: podminky() }), FORMULAR));
+    assert.equal(bez, 'Zapsat souhlas? Pletařce odejde e-mail s kopií, co a kdy odsouhlasila. Zapsaný souhlas nejde smazat.');
+    const ceka = potvrzeni(formular(await detail(plna, { podminky: podminky({ poSouhlasu: true }) }), FORMULAR));
+    assert.equal(ceka, 'Zapsat souhlas? Pletařce odejde e-mail s kopií, co a kdy odsouhlasila. '
+      + 'Hned potom jí odejde i závazné potvrzení zakázky, která na souhlas čeká, a vznikne smlouva. Zapsaný souhlas nejde smazat.');
+  });
+
+  test('co neprošlo, je otevřené s hláškou a vyplněnými údaji', async () => {
+    const hodnoty = { verze: 'jine', verze_den: '2026-12-05', kdy: '"><b>x', podminky: '1', vlastnictvi: '', prohlaseni: '1' };
+    const html = await detail(prazdna, { podminky: podminky({ zneni: ['2027-01-10'] }), souhlasFormular: { hodnoty, chyba: 'Vyplňte den <b>e-mailu</b>.' } });
+    const f = formular(html, FORMULAR);
+    assert.equal(f.otevreny, true);
+    assert.equal(alert(html.slice(html.indexOf('id="souhlas-z-emailu"'))), '⚠ Vyplňte den <b>e-mailu</b>.');
+    assert.deepEqual(f.hodnoty, { verze: 'jine', verze_den: '2026-12-05', kdy: '"><b>x', podminky: '1', prohlaseni: '1' });
+    assert.ok(!html.includes('"><b>x'), 'vyplněné se escapuje');
+    const vybrane = formular(await detail(prazdna, { podminky: podminky({ zneni: ['2027-02-01', '2027-01-10'] }), souhlasFormular: { hodnoty: { ...hodnoty, verze: '2027-01-10', verze_den: '' }, chyba: 'x' } }), FORMULAR);
+    assert.equal(vybrane.hodnoty.verze, '2027-01-10', 'vybrané znění zůstane');
+  });
+
+  test('formulář štítku: zakázka zaplacená bez závazného potvrzení řekne předem proč, nic nezakáže', async () => {
+    const stitekZakazky = [{ id: 'p1', cislo: 'POP26-0007' }, { id: 'p2', cislo: 'POP26-0009' }];
+    const stitekZaklad = { stitekZakazky, stitekPrekazka: null };
+    const veta = 'Závazné potvrzení ještě neodešlo: chybí souhlas s podmínkami.';
+    const formularStitku = (html) => formular(html, '/stitky');
+    const s = formularStitku(await detail(prazdna, { ...stitekZaklad, podminky: podminky({ bezPotvrzeni: { p2: veta } }) }));
+    assert.ok(s.html.includes(`<small class="form-hint plet-varovani">POP26-0009: ${veta}</small>`));
+    assert.equal((s.html.match(/plet-varovani/g) || []).length, 1);
+    assert.match(s.html, /<button type="submit"(?![^>]*disabled)/, 'štítek vytvořit jde');
+    for (const jine of [null, podminky()]) {
+      assert.ok(!formularStitku(await detail(prazdna, { ...stitekZaklad, podminky: jine })).html.includes('plet-varovani'));
+    }
   });
 });
 

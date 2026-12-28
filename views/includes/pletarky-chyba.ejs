@@ -11,8 +11,11 @@
   doplnek  věta za hláškou navíc (třeba současná odpověď pletařky)
 %>
 <%
-  const NADPISY = { zapsat: 'Dotaz se nezapsal.', odpoved: 'Odpověď neodešla.', zakaznikovi: 'Dotaz zákazníkovi neodešel.', zmena: 'Odpověď pletařky se nezapsala.' };
-  const KDE = { odpoved: 'V odpovědi', textOstatnim: 'Ve znění pro ostatní', text: 'V textu' };
+  const NADPISY = {
+    zapsat: 'Dotaz se nezapsal.', odpoved: 'Odpověď neodešla.', zakaznikovi: 'Dotaz zákazníkovi neodešel.', zmena: 'Odpověď pletařky se nezapsala.',
+    dohoda: 'Cena ani termín se nezměnily.', potvrzeni: 'Závazné potvrzení neodešlo.',
+  };
+  const KDE = { odpoved: 'V odpovědi', textOstatnim: 'Ve znění pro ostatní', text: 'V textu', prize: 'V textu o přízi' };
   // Druhy nálezů z nalezyOtazky() v src/pletarky-otazky.js.
   const NALEZY = {
     email: 'je e-mail', telefon: 'vypadá jako telefon', udaj: 'je jméno nebo jiný údaj zákazníka či pletařky', castka: 'je částka',
@@ -23,10 +26,15 @@
   const h = n.hodnoty || {};
   // Kde kontakt je, má smysl říct jen u odpovědi všem: ta má pole dvě.
   const kdeKontakt = n.kontakt && n.co === 'odpoved' && h.komu === 'vsem' ? n.pole.map(k => KDE[k].toLowerCase()).join(' i ') : '';
-  const napsano = !locals.jenText ? [] : n.co === 'odpoved' ? [['Vaše odpověď', h.odpoved], h.komu === 'vsem' ? ['Znění dotazu pro ostatní', h.textOstatnim] : null]
-    : n.co === 'zmena' ? [['Co jste zapisovali', [{ ano: 'Má zájem', ne: 'Zakázku nechce' }[h.zajem], h.cena ? 'cena za práci ' + h.cena : '', h.termin ? 'termín ' + h.termin : ''].filter(Boolean).join(', ')],
-      ['Zpráva od pletařky', h.zprava]]
-      : [['Váš text', h.text]];
+  const cenaTermin = [h.cena ? 'cena za práci ' + h.cena : '', h.termin ? 'termín ' + h.termin : ''];
+  const NAPSANO = {
+    odpoved: () => [['Vaše odpověď', h.odpoved], h.komu === 'vsem' ? ['Znění dotazu pro ostatní', h.textOstatnim] : null],
+    zmena: () => [['Co jste zapisovali', [{ ano: 'Má zájem', ne: 'Zakázku nechce' }[h.zajem], ...cenaTermin,
+      h.odpovedDne ? 'odpověděla dne ' + h.odpovedDne : '', h.platiDo ? 'nabídka platí do ' + h.platiDo : ''].filter(Boolean).join(', ')], ['Zpráva od pletařky', h.zprava]],
+    dohoda: () => [['Co jste zapisovali', cenaTermin.filter(Boolean).join(', ')]],
+    potvrzeni: () => [['Příze', h.prize]],
+  };
+  const napsano = locals.jenText ? (NAPSANO[n.co] || (() => [['Váš text', h.text]]))() : [];
 %>
 <div class="hlaska <%= nalezy.length ? 'hlaska-varovani' : 'hlaska-chyba' %> pop-hlaska pop-neproslo" role="alert" tabindex="-1" data-neproslo>
   <div>⚠ <strong><%= NADPISY[n.co] %></strong> <%= n.chyba %><%= kdeKontakt ? ` Najdete je ${kdeKontakt}.` : '' %><%= locals.doplnek ? ' ' + doplnek : '' %></div>

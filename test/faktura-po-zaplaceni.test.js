@@ -10,7 +10,7 @@
 // člověka, souběh s vyřízením a ručním „Vystavit fakturu“, sledování zásilek
 // (vyřízení bez druhé faktury a bez e-mailu) a objednávky mimo nabídky beze
 // změny. Část C proti serveru: ruční párování, ruční stav a přijmout nižší
-// platbu přes routy.
+// platbu přes routy, po ní i závazné potvrzení vybrané pletařce.
 //
 //   DATABASE_URL=postgresql://…@127.0.0.1/… TEST_BASE_URL=http://127.0.0.1:4022 \
 //   SESSION_SECRET=<stejný jako server> node --test --test-concurrency=1 test/faktura-po-zaplaceni.test.js
@@ -26,6 +26,8 @@ import { schvalitNabidku, udajeObjednavkyZFormulare } from '../src/nabidky-objed
 import { poZruseniParovani, zpracujZaplaceneNabidky } from '../src/nabidky-po-zaplaceni.js';
 import { zalozNabidku } from '../src/nabidky.js';
 import { zalozPoptavku } from '../src/poptavky.js';
+import { registrujUcetEshopu, zalozPletarku } from '../src/pletarky.js';
+import { prazskeDatum, pridejDny } from '../src/prazsky-cas.js';
 import { stahniZFio } from '../src/fio-banka.js';
 import { objednavkySeStavemSkladu } from '../src/expedice.js';
 import { tikSledovaniZasilek } from '../src/sledovani-zasilek.js';
@@ -407,6 +409,22 @@ describe('faktura po zaplacení přes routy', { skip: PRESKOCIT }, () => {
     return { n, orderId: v.orderId, proforma };
   }
   const faktury = (orderId) => sql`SELECT id FROM accounting_invoices WHERE order_id = ${orderId} AND type = 'issued'`;
+  /** K nabídce vybraná pletařka, které závaznému potvrzení po zaplacení nic nebrání: id oslovení. */
+  async function vybranaPletarka(n) {
+    const den = (kolik) => pridejDny(prazskeDatum(new Date()), kolik);
+    await sql`
+      INSERT INTO shop_poptavky (shop_id, vyrobni_kroky, pletarky_odkaz, podminky_odkaz)
+      VALUES (${eshop.id}, TRUE, 'https://routy.example.invalid/zakazky', 'https://routy.example.invalid/podminky')`;
+    const pletarka = await sql.begin(async (tx) => {
+      const { contactId } = await registrujUcetEshopu(tx, eshop, { email: email('pletarka'), jmeno: 'Drahomíra', prijmeni: 'Smyšlená', telefon: '+420 608 000 111' });
+      return zalozPletarku(tx, { contactId, shopId: eshop.id, zdroj: 'obsluha', emailOverenAt: new Date() });
+    });
+    await sql`INSERT INTO pletarky_podminky (pletarka_id, verze, zdroj, vlastnictvi, prohlaseni) VALUES (${pletarka.id}, ${den(-1)}, 'ucet', TRUE, TRUE)`;
+    const [o] = await sql`
+      INSERT INTO poptavky_pletarky (poptavka_id, pletarka_id, stav, cena_prace, termin, odpoved_at, rozhodnuto_at)
+      SELECT poptavka_id, ${pletarka.id}, 'vybrana', 1500, ${den(40)}, NOW(), NOW() FROM nabidky WHERE id = ${n.id} RETURNING id`;
+    return o.id;
+  }
 
   before(async () => {
     sql = postgres(lokalniDatabaze(), { max: 3, onnotice: () => {} });
@@ -487,8 +505,10 @@ describe('faktura po zaplacení přes routy', { skip: PRESKOCIT }, () => {
     assert.equal((await faktury(orderId)).length, 0);
   });
 
-  test('přijmout nižší platbu: bez práva Vydané faktury ne, s ním faktura', async () => {
+  test('přijmout nižší platbu: bez práva Vydané faktury ne, s ním faktura a pletařce závazné potvrzení', async () => {
     const { n, orderId, proforma } = await schvalena('nizsi');
+    const osloveni = await vybranaPletarka(n);
+    const potvrzeno = async () => (await sql`SELECT potvrzeno_at FROM poptavky_pletarky WHERE id = ${osloveni}`)[0].potvrzeno_at;
     await sql`
       INSERT INTO accounting_bank_transactions (bank_account_id, external_id, type, amount, currency, transaction_date, matched_invoice_id, matched_at)
       VALUES (${ucet.id}, ${`fpzr-${r}-2`}, 'credit', 1500, 'CZK', '2026-12-02', ${proforma.id}, NOW())`;
@@ -498,8 +518,10 @@ describe('faktura po zaplacení přes routy', { skip: PRESKOCIT }, () => {
     const nabidka = await verejna(sql, `/ucetnictvi/vydane-nabidky/${n.id}`);
     assert.equal((await bezFaktur.req.post(cesta)).headers.get('location'), `${nabidka}?error=nizsiPravo#navazane`);
     assert.equal((await faktury(orderId)).length, 0);
+    assert.equal(await potvrzeno(), null);
     assert.equal((await spravce.req.post(cesta)).headers.get('location'), `${nabidka}?saved=faktura#navazane`);
     assert.equal((await faktury(orderId)).length, 1);
+    assert.ok(await potvrzeno(), 'potvrzení odejde hned, ne až s plánovačem');
     assert.equal((await spravce.req.post(cesta)).headers.get('location'), `${nabidka}?error=nizsi#navazane`, 'podruhé už není co');
   });
 });

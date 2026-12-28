@@ -123,7 +123,7 @@ export async function retezDokladu(sql, user, kotva, { dnes = prazskeDatum(new D
   if (!p) return null;
 
   const nabidky = await sql`
-    SELECT n.id, n.cislo, n.stav, n.plati_do, n.created_at, n.shop_order_id, n.zaplaceno_at,
+    SELECT n.id, n.cislo, n.stav, n.plati_do, n.created_at, n.shop_order_id, n.zaplaceno_at, n.na_miru,
            (SELECT COALESCE(SUM(r.pocet * r.cena_za_kus), 0)::bigint FROM nabidky_polozky r WHERE r.nabidka_id = n.id) AS soucet
       FROM nabidky n WHERE n.poptavka_id = ${p.id}
      ORDER BY n.created_at, n.id`;
@@ -261,7 +261,8 @@ function dalsiKrok({ p, nabidky, order, vydane, posledniZalohova, problem, prava
   return krok('faktura', duvod, nizsi && celyDuvod ? {
     klic: 'prijmout-nizsi', text: 'Přijmout nižší platbu a vystavit fakturu', metoda: 'post',
     url: `${CESTA_NABIDEK}/${encodeURIComponent(schvalena.id)}/prijmout-nizsi`,
-    potvrdit: 'Vystavit konečnou fakturu, i když platby nepokryly celou zálohovou fakturu? Objednávka pak půjde do skladu.',
+    potvrdit: 'Vystavit konečnou fakturu, i když platby nepokryly celou zálohovou fakturu? '
+      + (schvalena.na_miru ? 'Příze pak půjde pletařce.' : 'Objednávka pak půjde do skladu.'),
   } : null);
 }
 

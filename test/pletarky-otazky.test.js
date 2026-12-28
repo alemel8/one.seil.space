@@ -198,7 +198,8 @@ describe('dotazy pletařek nad databází', { skip: PRESKOCIT }, () => {
 
   /** Zakázky k vyřízení spočtené nad seznamem z API, jak je popisuje docs/api.md. */
   const zeSeznamu = (zakazky) => (zakazky ?? []).filter((z) => 'odpoved' in z)
-    .filter((z) => (z.lzeOdpovedet && z.odpoved === null && !z.cekaNaDilnu) || z.noveOdpovedi > 0).length;
+    .filter((z) => (z.lzeOdpovedet && z.odpoved === null && !z.cekaNaDilnu) || z.noveOdpovedi > 0
+      || ['souhlas', 'platnost', 'termin', 'doplnit', 'poslat'].includes(z.krok)).length;
   /** Počet k vyřízení z profilu; hlídá, že sedí se seznamem zakázek. */
   async function kVyrizeni(klic) {
     const seznam = await zakazkyProApi(sql, await profil(klic), pl[klic].shopId);
@@ -888,7 +889,10 @@ describe('dotazy pletařek nad databází', { skip: PRESKOCIT }, () => {
     assert.deepEqual(await poslat(oA, 'text'), { chyba: 'neplatna-data', chyby: { text: 'povinne', externiId: 'povinne' } });
     await sql`UPDATE poptavky_pletarky SET stav = 'vybrana' WHERE id = ${oB}`;
     v = await poslat(oA);
-    assert.deepEqual([v.ok, v.nova, v.zakazka], [true, false, { id: oA, cislo: p.cislo, coUplest: 'Svetr', stavRozeslani: 'odeslano', rozhodnuto: true }]);
+    assert.deepEqual([v.ok, v.nova, v.zakazka], [true, false, {
+      id: oA, cislo: p.cislo, coUplest: 'Svetr', stavRozeslani: 'odeslano', rozhodnuto: true, krok: null, nabidkaPlatiDo: null, jeZavazna: false,
+      podminky: { verze: null, potvrzeno: null, prohlaseni: false, prohlaseniDo: null, bezIco: false, platceDph: false }, lzeProdlouzit: false, zavazna: null,
+    }]);
   });
 
   test('vlastní zpráva s částkou přežije změnu termínu a odeslání beze změny nepošle push', async () => {
@@ -952,6 +956,7 @@ describe('dotazy pletařek nad databází', { skip: PRESKOCIT }, () => {
   test('k vyřízení i nové odpovědi sedí se seznamem a detailem pro všechny kombinace stavů', () => vTransakci(async (tx) => {
     const znak = `vyr${Date.now().toString(36)}`;
     const shopId = await novyEshop(tx, znak);
+    await tx`INSERT INTO shop_poptavky (shop_id, vyrobni_kroky) VALUES (${shopId}, TRUE)`;
     const min = (m) => new Date(Date.UTC(2026, 11, 20, 10, m));
     const profily = {
       ano: { stav: 'spolupracuje', email_overen_at: new Date() },
@@ -973,10 +978,16 @@ describe('dotazy pletařek nad databází', { skip: PRESKOCIT }, () => {
     for (const klic of Object.keys(profily)) for (const [stav] of STAVY_OSLOVENI) for (const stavPoptavky of ['nova', 'objednana', 'hotova', 'zrusena']) for (const jina of [false, true]) for (const dotazy of DOTAZY) {
       if (!(jina && stav === 'vybrana')) kombinace.push({ id: `${znak}q${kombinace.length}`, klic, stav, stavPoptavky, jina, dotazy });
     }
+    // Průběh zakázky vybrané: kroky, ve kterých je na tahu ona, a k nim nová odpověď Dílny (počítá se jednou).
+    const PRUBEH = { platnost: { plati_do: '2026-01-05' }, termin: { termin: '2026-01-05' }, doplnit: { doplnit_text: 'Zašít konce.' }, poslat: { zasilka_cislo: 'Z1234567890' } };
+    for (const klic of Object.keys(profily)) for (const stavPoptavky of ['nova', 'prize_odeslana', 'poslat_zakaznikovi', 'hotova', 'zrusena']) for (const prubeh of Object.values(PRUBEH)) for (const dotazy of [DOTAZY[0], DOTAZY[2]]) {
+      kombinace.push({ id: `${znak}q${kombinace.length}`, klic, stav: 'vybrana', stavPoptavky, jina: false, dotazy, prubeh });
+    }
     await tx`INSERT INTO poptavky ${tx(kombinace.map((k) => ({ id: k.id, cislo: `T${k.id}`, shop_id: shopId, stav: k.stavPoptavky })))}`;
     const oslovene = await tx`INSERT INTO poptavky_pletarky ${tx(kombinace.map((k) => ({
       poptavka_id: k.id, pletarka_id: `${kontakt(k.klic)}p`, stav: k.stav, odeslano_at: k.stav === 'chyba' ? null : min(10),
       odpoved_at: ['nabidla', 'odmitla', 'vybrana'].includes(k.stav) ? min(12) : null, otazky_videno_at: k.dotazy[2],
+      plati_do: null, termin: null, doplnit_text: '', zasilka_cislo: '', ...k.prubeh,
     })))} RETURNING id, poptavka_id`;
     const podle = new Map(oslovene.map((o) => [o.poptavka_id, o.id]));
     await tx`INSERT INTO poptavky_pletarky ${tx(kombinace.filter((k) => k.jina).map((k) => ({
@@ -1005,14 +1016,19 @@ describe('dotazy pletařek nad databází', { skip: PRESKOCIT }, () => {
       pocty[klic] = n;
       for (const z of seznam) {
         const d = await zakazkaDetailProApi(tx, p, shopId, z.id);
-        assert.deepEqual(d, 'odpoved' in z ? { ...d, ...z } : z, 'seznam a detail se neliší');
-        if (!d.otazky) continue;
+        assert.deepEqual(d, { ...d, ...z }, 'seznam a detail se neliší');
+        if (!d.otazky) {
+          assert.deepEqual(Object.keys(d).filter((k) => !(k in z)).sort(), ['lzeProdlouzit', 'podminky', 'zavazna'], 'zúžená ani v detailu zadání nemá');
+          continue;
+        }
         assert.equal(d.otazky.filter((t) => t.nova).length, z.noveOdpovedi, `nové odpovědi ${z.cislo}`);
         assert.equal(d.otazky.some((t) => t.vlastni && t.odpoved === null), z.cekaNaDilnu, `čeká na Dílnu ${z.cislo}`);
       }
     }
     assert.ok(pocty.ano > pocty.neoverena && pocty.neoverena > 0 && pocty.neoverena === pocty.ne,
       `bez plného přístupu jen rozpracovaná vybraná: ${JSON.stringify(pocty)}`);
+    const kroky = new Set((await zakazkyProApi(tx, await pletarkaProEshop(tx, shopId, kontakt('ne')), shopId)).map((z) => z.krok));
+    assert.deepEqual(Object.keys(PRUBEH).filter((k) => !kroky.has(k)), [], 'všechny kroky v seznamu byly');
   }));
 
   // ── Zastaralá karta, výběr s odkazem do účtu ─────────────────
@@ -1056,14 +1072,16 @@ describe('dotazy pletařek nad databází', { skip: PRESKOCIT }, () => {
     assert.equal((await vybratPletarku(sql, { osloveniId: bezPole, uzivatelId: autor, posli: posta.posli, ...rychle })).ok, true);
     const w = await poptavka();
     const bezOdpovedi = await osloveni(w, 'a');
-    assert.equal((await vybratPletarku(sql, { osloveniId: bezOdpovedi, videnaOdpoved: '', uzivatelId: autor, posli: posta.posli, ...rychle })).ok, true);
+    assert.deepEqual(await vybratPletarku(sql, { osloveniId: bezOdpovedi, videnaOdpoved: '', uzivatelId: autor, posli: posta.posli, ...rychle }),
+      { chyba: 'konflikt', duvod: 'bez-nabidky' }, 'bez ceny a termínu se nevybírá');
+    assert.equal((await radek(bezOdpovedi)).stav, 'odeslano');
     // Odmítla mezitím: řekne, že se odpověď změnila, ne že je oslovení uzavřené.
     const z = await poptavka();
     const odmitla = await osloveni(z, 'a', 'nabidla');
     const kdy = (await radek(odmitla)).odpoved_at.toISOString();
     await zapis(odmitla, { zajem: false });
     assert.deepEqual(await vybratPletarku(sql, { osloveniId: odmitla, videnaOdpoved: kdy, posli: posta.posli, ...rychle }), ZMENENA);
-    assert.deepEqual(await vybratPletarku(sql, { osloveniId: odmitla, posli: posta.posli, ...rychle }), { chyba: 'konflikt', duvod: 'stav' });
+    assert.deepEqual(await vybratPletarku(sql, { osloveniId: odmitla, posli: posta.posli, ...rychle }), { chyba: 'konflikt', duvod: 'bez-nabidky' });
   });
 
   test('e-shop s odkazem do účtu: zadání, odpověď i výběr mají tlačítko, vybraná „Vybrali jsme vás“ s upřesněním', async () => {
@@ -1082,6 +1100,7 @@ describe('dotazy pletařek nad databází', { skip: PRESKOCIT }, () => {
     assert.deepEqual(posta.odeslane.map((e) => [e.to, e.html.includes(`href="${ODKAZ}/${o.o1}"`), e.html.includes(`href="${ODKAZ}/${o.o2}"`)]),
       [[pl.o1.email, true, false], [pl.o2.email, false, true]], 'každé na její zakázku');
 
+    assert.equal((await zapsatOdpoved(sql, { osloveniId: o.o1, zajem: true, cena: 1500, termin: TERMIN, now: NOW, push: pushe().push })).ok, true);
     posta.odeslane.length = 0;
     assert.equal((await vybratPletarku(sql, { osloveniId: o.o1, uzivatelId: autor, posli: posta.posli, ...rychle })).ok, true);
     const [vybrana, nevybrana] = posta.odeslane;

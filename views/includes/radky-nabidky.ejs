@@ -12,6 +12,8 @@
   prazdne   text, když řádky nejsou (výchozí „Bez řádků.“)
   prace     tlačítko „Přidat práci pletařky“ (e-shop s výrobními kroky): vyplní
             první prázdný řádek názvem, SKU PRACE a počtem 1, cenu doplní obsluha
+  cenaPrace co za práci chce vybraná pletařka a co nevychází: { cena, varovani }
+            z vetyKPraci() (src/nabidky.js), jen na detailu nabídky
 %>
 <%
   const kcR = n => Number(n || 0).toLocaleString('cs-CZ') + ' Kč';
@@ -20,7 +22,13 @@
     ? [...polozky, ...Array.from({ length: 3 }, () => ({ nazev: '', sku: '', pocet: 1, cena_za_kus: '', poznamka: '' }))]
     : [];
 %>
-<div class="radky-nabidky" data-radky-nabidky>
+<div class="radky-nabidky" data-radky-nabidky><% if (locals.cenaPrace) { %>
+  <% if (cenaPrace.cena) { %><p class="sekundarni" style="margin:0 0 12px;font-size:13.5px;" data-cena-prace><%= cenaPrace.cena %></p><% } %>
+  <% if (cenaPrace.varovani.length) { %>
+  <ul class="hlaska hlaska-varovani pop-hlaska" style="margin:0 0 12px;padding-left:28px;" data-varovani-prace>
+    <% cenaPrace.varovani.forEach(function (v) { %><li><%= v %></li><% }) %>
+  </ul>
+  <% } %><% } %>
   <div class="<%= formR ? 'jen-zobrazeni' : '' %>">
     <% if (!polozky.length) { %>
       <div class="sekundarni" style="font-size:13.5px;"><%= locals.prazdne || 'Bez řádků.' %></div>

@@ -1099,6 +1099,9 @@ const TEXTY_NABIDKY = {
     nadpis: 'Nabídka', pozdrav: 'Dobrý den,', uvod: 'děkujeme za poptávku, posíláme nabídku.',
     polozka: 'Položka', celkem: 'Celkem', soucet: 'Celkem s DPH',
     platnost: (d) => `Nabídka platí do ${d}.`, odpoved: 'Na tento e-mail můžete rovnou odpovědět.',
+    dodani: (d) => `Hotový kus vám dodáme nejpozději do ${d}.`,
+    naMiru: 'Kus zhotovíme podle vašich požadavků, proto od smlouvy nejde do 14 dnů odstoupit bez udání důvodu. Práva z vad vám zůstávají.',
+    priloha: 'Platí pro něj část 11 přiložených obchodních podmínek. Poučení a formulář k odstoupení v příloze se týkají zboží z e-shopu, ne tohoto kusu.',
     kc: (n) => `${Number(n).toLocaleString('cs-CZ')} Kč`,
     datum: (d) => ceskeDatum(isoDen(d)),
   },
@@ -1107,6 +1110,9 @@ const TEXTY_NABIDKY = {
     nadpis: 'Quote', pozdrav: 'Hello,', uvod: 'thank you for your inquiry, please find our quote below.',
     polozka: 'Item', celkem: 'Total', soucet: 'Total incl. VAT',
     platnost: (d) => `This quote is valid until ${d}.`, odpoved: 'You can reply directly to this email.',
+    dodani: (d) => `We will deliver the finished piece by ${d}.`,
+    naMiru: 'The piece is made to your specifications, so you cannot withdraw from the contract within 14 days without giving a reason. Your rights in case of defects remain unaffected.',
+    priloha: 'Section 11 of the attached terms applies to it. The withdrawal instructions and form in the attachment concern goods from the shop, not this piece.',
     kc: (n) => `CZK ${Number(n).toLocaleString('en-GB')}`,
     datum: (d) => {
       const den = isoDen(d);
@@ -1132,10 +1138,13 @@ export function jazykNabidky(jazyk) {
  * Rozpis má dva sloupce (počet × cena za kus je pod názvem), aby se vešel
  * i na telefon. Vyplněný text nabídky nahrazuje celý úvod včetně oslovení.
  *
- * nabidka: { cislo, poptavka_cislo, jazyk, text, plati_do }
+ * nabidka: { cislo, poptavka_cislo, jazyk, text, plati_do, dodani_do }
  * polozky:  [{ nazev, pocet, cena_za_kus, poznamka }]
+ * naMiru:   zakázka na míru (src/na-miru.js, rozhodl volající): pod platnost
+ *           přidá termín dodání a poučení, že od smlouvy nejde odstoupit
+ * priloha:  k zakázce na míru jdou přiložené obchodní podmínky
  */
-export function emailNabidky({ nabidka: n, polozky, brand = null, issuer = {} }) {
+export function emailNabidky({ nabidka: n, polozky, brand = null, issuer = {}, naMiru = false, priloha = false }) {
   const jazyk = jazykNabidky(n.jazyk);
   const t = TEXTY_NABIDKY[jazyk];
   const od = brand?.name || issuer?.name || 'SEIL';
@@ -1169,6 +1178,9 @@ export function emailNabidky({ nabidka: n, polozky, brand = null, issuer = {} })
 
   const text = String(n.text || '').trim();
   const platiDo = n.plati_do ? t.datum(n.plati_do) : '';
+  const zakazka = naMiru ? `${n.dodani_do ? `
+        <p style="font-size:14px;color:#334155;margin:0 0 12px"><strong>${esc(t.dodani(t.datum(n.dodani_do)))}</strong></p>` : ''}
+        <p style="font-size:14px;color:#475569;line-height:1.6;margin:0 0 12px">${esc(priloha ? `${t.naMiru} ${t.priloha}` : t.naMiru)}</p>` : '';
   const uvod = text
     ? `<p style="font-size:15px;color:#334155;line-height:1.6;margin:0 0 20px">${escRadky(text)}</p>`
     : `<p style="font-size:15px;color:#334155;margin:0 0 16px">${esc(t.pozdrav)}</p>
@@ -1176,7 +1188,7 @@ export function emailNabidky({ nabidka: n, polozky, brand = null, issuer = {} })
   const body = `
         ${uvod}
         ${tabulka}
-        ${platiDo ? `<p style="font-size:14px;color:#334155;margin:0 0 12px"><strong>${esc(t.platnost(platiDo))}</strong></p>` : ''}
+        ${platiDo ? `<p style="font-size:14px;color:#334155;margin:0 0 12px"><strong>${esc(t.platnost(platiDo))}</strong></p>` : ''}${zakazka}
         <p style="font-size:13px;color:#64748b;margin:0">${esc(t.odpoved)}</p>`;
 
   if (brand) {
@@ -1205,14 +1217,18 @@ ${body}
 /**
  * Pošle nabídku zákazníkovi za odesílatele z odesilatelNabidky()
  * (src/nabidky-odeslani.js): e-shop jako zákaznickou poštu, SEIL jako
- * firemní. Skrytá kopie jde do schránky, kam chodí odpovědi.
+ * firemní. Skrytá kopie jde do schránky, kam chodí odpovědi. `priloha` je
+ * { filename, content: Buffer }, nebo null.
  * Vrací { id, subject }.
  */
-export async function sendNabidkaEmail({ nabidka, polozky, odesilatel }) {
-  const { subject, html } = emailNabidky({ nabidka, polozky, brand: odesilatel.brand, issuer: odesilatel.issuer });
+export async function sendNabidkaEmail({ nabidka, polozky, odesilatel, naMiru = false, priloha = null }) {
+  const { subject, html } = emailNabidky({
+    nabidka, polozky, brand: odesilatel.brand, issuer: odesilatel.issuer, naMiru, priloha: Boolean(priloha),
+  });
   const id = await deliver({
     audience: odesilatel.audience, from: odesilatel.from, replyTo: odesilatel.replyTo || undefined,
     to: nabidka.email, bcc: odesilatel.bcc || undefined, subject, html,
+    attachments: priloha ? [{ filename: priloha.filename, content: priloha.content.toString('base64') }] : undefined,
   });
   return { id: id || '', subject };
 }
@@ -1291,8 +1307,10 @@ export async function sendDotazZakaznikovi(zprava) {
  * výslovně žádnou kopii): e-maily pletařkám do schránky obchodu nechodí,
  * záznam o odeslání je na kartě poptávky. Adresa je vždy jedna, ať pletařky
  * nevidí jedna druhou. Reply-To je obchod ze značky, odpověď pletařky jde tam.
+ * `idempotencyKey` (nepovinný) dostane deliver(): opakovaný pokus téže zprávy
+ * jí nepřijde dvakrát.
  */
-export function zpravaPletarce({ brand, to, subject, html, attachments }) {
+export function zpravaPletarce({ brand, to, subject, html, attachments, idempotencyKey }) {
   if (!brand?.email_from_address) throw new Error('E-mail pletařce: chybí značka e-shopu');
   const replyTo = brandReplyTo(brand);
   if (!replyTo) throw new Error('E-mail pletařce: e-shop nemá adresu pro odpovědi');
@@ -1304,6 +1322,7 @@ export function zpravaPletarce({ brand, to, subject, html, attachments }) {
     audience: 'customer', from: brandSender(brand), replyTo,
     to: prijemci[0], bcc: '', subject, html,
     attachments: attachments?.length ? attachments : undefined,
+    ...(idempotencyKey ? { idempotencyKey } : {}),
   };
 }
 

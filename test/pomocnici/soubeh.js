@@ -1,0 +1,70 @@
+// Skutečný souběh nad lokální databází: zámek drží jedna transakce a práce
+// na vlastních spojeních se za ní postaví do fronty.
+
+import assert from 'node:assert/strict';
+import postgres from 'postgres';
+import { lokalniDatabaze } from './server.js';
+
+const vlastniSpojeni = () => postgres(lokalniDatabaze(), { max: 1, onnotice: () => {} });
+
+/** Počká, až všechna daná spojení stojí na nějakém zámku (nejvýš 10 vteřin). */
+async function cekaji(sql, pids) {
+  for (let i = 0; i < 200; i++) {
+    const [x] = await sql`
+      SELECT COUNT(*)::int AS n FROM pg_stat_activity WHERE pid = ANY(${pids}) AND cardinality(pg_blocking_pids(pid)) > 0`;
+    if (x.n === pids.length) return true;
+    await new Promise((res) => setTimeout(res, 50));
+  }
+  return false;
+}
+
+/**
+ * Drží zámek ve vlastní transakci. Vrací { tx, pustit, konec }: přes `tx` může
+ * test v téže transakci pokračovat, `pustit` ji potvrdí, `konec` patří do finally.
+ */
+export async function drzet(zamknout) {
+  const s = vlastniSpojeni();
+  let pust;
+  const drzeno = new Promise((res) => { pust = res; });
+  let ohlas;
+  const zamceno = new Promise((res) => { ohlas = res; });
+  const transakce = s.begin(async (tx) => {
+    await zamknout(tx);
+    ohlas(tx);
+    await drzeno;
+  });
+  transakce.catch(() => ohlas(null));
+  const tx = await zamceno;
+  assert.ok(tx, 'zámek drží');
+  return {
+    tx,
+    pustit: async () => { pust(); await transakce; },
+    konec: async () => { pust(); await transakce.catch(() => {}); await s.end({ timeout: 5 }); },
+  };
+}
+
+/**
+ * `zamknout` drží zámek, na kterém uvázne první práce, další se postaví za ni;
+ * pak se zámek pustí. Práce dostane vlastní spojení, vrací se výsledky v pořadí.
+ * Uváznutí (deadlock) by některou práci vyhodilo.
+ */
+export async function soubeh(sql, zamknout, prace) {
+  const spojeni = [];
+  const behy = [];
+  const drzitel = await drzet(zamknout);
+  try {
+    for (const udelej of prace) {
+      const s = vlastniSpojeni();
+      const [{ pid }] = await s`SELECT pg_backend_pid() AS pid`;
+      spojeni.push({ s, pid });
+      behy.push(udelej(s));
+      assert.ok(await cekaji(sql, spojeni.map((x) => x.pid)), `práce ${spojeni.length} čeká na zámek`);
+    }
+    await drzitel.pustit();
+    return await Promise.all(behy);
+  } finally {
+    await drzitel.konec();
+    await Promise.allSettled(behy);
+    for (const { s } of spojeni) await s.end({ timeout: 5 });
+  }
+}

@@ -2,12 +2,13 @@
 //
 // Část A jde bez serveru a databáze: šablona e-mailu CZ/EN v obálce e-shopu
 // i jako SEIL, číslo nabídky v předmětu i záhlaví, escapování, součet
-// a platnost; překážky odeslání; stránka náhledu. Část B s lokální
+// a platnost, u zakázky na míru termín dodání a poučení o odstoupení;
+// překážky odeslání; stránka náhledu. Část B s lokální
 // databází: za koho nabídka odejde, odeslání (v procesu testu, bez
 // RESEND_API_KEY jde jen [DEV EMAIL]) se snímkem v historii, stavem
 // poptávky jen dopředu a delší lhůtou; zábor minuty, dvojklik, e-mail po
 // uzavření a uvolnění záboru po chybě. Část C proti běžícímu serveru:
-// náhled a odeslání přes routy.
+// náhled a odeslání přes routy. Přílohu hlídá test/priloha-nabidky.test.js.
 //
 //   DATABASE_URL=postgresql://…@127.0.0.1/… TEST_BASE_URL=http://127.0.0.1:4022 \
 //   SESSION_SECRET=<stejný jako server> node --test --test-concurrency=1 test/nabidka-odeslani.test.js
@@ -19,8 +20,9 @@ import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
 import { verejna, idZAdresy } from './pomocnici/verejne.js';
 import { vykresliStranku } from './pomocnici/render.js';
+import { PRACE, zakazkyKTestu } from './pomocnici/na-miru.js';
 import { emailNabidky, jazykNabidky } from '../src/email.js';
-import { PREKAZKY_ODESLANI, prekazkaOdeslani, odesilatelNabidky, odeslatNabidku } from '../src/nabidky-odeslani.js';
+import { PREKAZKY_ODESLANI, nahledNabidky, prekazkaOdeslani, odesilatelNabidky, odeslatNabidku } from '../src/nabidky-odeslani.js';
 import { zalozNabidku } from '../src/nabidky.js';
 import { zalozPoptavku, pridejMesice } from '../src/poptavky.js';
 import { prazskeDatum } from '../src/prazsky-cas.js';
@@ -90,6 +92,55 @@ describe('e-mail s nabídkou', () => {
     const { html } = emailNabidky({ nabidka: { ...n, plati_do: null }, polozky: POLOZKY, issuer: {} });
     assert.doesNotMatch(html, /platí do/);
     assert.deepEqual(['cs', 'sk', 'CS', undefined, '', 'en', 'de'].map(jazykNabidky), ['cs', 'cs', 'cs', 'cs', 'cs', 'en', 'en']);
+  });
+
+  /** Znění pro zákazníka podle jazyka, v pořadí, v jakém v e-mailu stojí. */
+  const NA_MIRU = {
+    cs: {
+      platnost: 'Nabídka platí do 31. 12. 2026.',
+      dodani: 'Hotový kus vám dodáme nejpozději do 20. 1. 2027.',
+      pouceni: 'Kus zhotovíme podle vašich požadavků, proto od smlouvy nejde do 14 dnů odstoupit bez udání důvodu. Práva z vad vám zůstávají.',
+      priloha: 'Platí pro něj část 11 přiložených obchodních podmínek. Poučení a formulář k odstoupení v příloze se týkají zboží z e-shopu, ne tohoto kusu.',
+      odpoved: 'Na tento e-mail můžete rovnou odpovědět.',
+    },
+    en: {
+      platnost: 'This quote is valid until 31 December 2026.',
+      dodani: 'We will deliver the finished piece by 20 January 2027.',
+      pouceni: 'The piece is made to your specifications, so you cannot withdraw from the contract within 14 days without giving a reason. Your rights in case of defects remain unaffected.',
+      priloha: 'Section 11 of the attached terms applies to it. The withdrawal instructions and form in the attachment concern goods from the shop, not this piece.',
+      odpoved: 'You can reply directly to this email.',
+    },
+  };
+  /** Odstavce pod rozpisem bez značek, až po poslední větu nabídky. */
+  const podRozpisem = (html, { odpoved }) => {
+    const odstavce = [...html.slice(html.lastIndexOf('</table>', html.indexOf(odpoved))).matchAll(/<p[^>]*>([\s\S]*?)<\/p>/g)].map((x) => x[1].replace(/<[^>]+>/g, '').trim());
+    return odstavce.slice(0, odstavce.indexOf(odpoved) + 1);
+  };
+
+  test('zakázka na míru: pod platností termín dodání a poučení, s přílohou i kde v ní hledat', () => {
+    for (const [jazyk, t] of Object.entries(NA_MIRU)) {
+      for (const brand of [ZNACKA, null]) {
+        const pod = (prepis, volby) => podRozpisem(emailNabidky({
+          nabidka: { ...n, jazyk, dodani_do: new Date('2027-01-20T00:00:00Z'), ...prepis }, polozky: POLOZKY, brand, issuer: { name: 'SEIL s.r.o.' }, ...volby,
+        }).html, t);
+        assert.deepEqual(pod({}, { naMiru: true }), [t.platnost, t.dodani, t.pouceni, t.odpoved], jazyk);
+        assert.deepEqual(pod({}, { naMiru: true, priloha: true }), [t.platnost, t.dodani, `${t.pouceni} ${t.priloha}`, t.odpoved], jazyk);
+        assert.deepEqual(pod({ dodani_do: null }, { naMiru: true }), [t.platnost, t.pouceni, t.odpoved], 'bez termínu o něm ani slovo');
+        assert.deepEqual(pod({ plati_do: null }, { naMiru: true }), [t.dodani, t.pouceni, t.odpoved]);
+        assert.deepEqual(pod({}, {}), [t.platnost, t.odpoved], 'jen zboží');
+      }
+    }
+  });
+
+  test('nabídka jen se zbožím se termínem dodání ani přílohou nezmění', () => {
+    for (const jazyk of ['cs', 'en']) {
+      for (const brand of [ZNACKA, null]) {
+        const zaklad = { polozky: POLOZKY, brand, issuer: { name: 'SEIL s.r.o.' } };
+        const bez = emailNabidky({ ...zaklad, nabidka: { ...n, jazyk } });
+        assert.deepEqual(emailNabidky({ ...zaklad, nabidka: { ...n, jazyk, dodani_do: '2027-01-20' } }), bez);
+        assert.deepEqual(emailNabidky({ ...zaklad, nabidka: { ...n, jazyk, dodani_do: '2027-01-20' }, naMiru: false, priloha: true }), bez);
+      }
+    }
   });
 
   test('překážky odeslání podle stavu, e-mailu a řádků', () => {
@@ -245,6 +296,23 @@ describe('odeslání nabídky', { skip: PRESKOCIT }, () => {
     assert.deepEqual(await odeslatNabidku(sql, n.id), { chyba: 'brzy' });
     await sql`UPDATE nabidky SET odesila_od = NOW() - interval '2 minutes' WHERE id = ${n.id}`;
     assert.deepEqual(await odeslatNabidku(sql, n.id), { ok: true }, 'opuštěný zábor nevadí');
+  });
+
+  test('zakázka na míru bez termínu dodání: náhled to připomene, dokud ji jde poslat', async () => {
+    const z = zakazkyKTestu(sql);
+    try {
+      const { n } = await z.nabidka(await z.eshop({ vyrobni_kroky: true }), { polozky: [PRACE] });
+      const bezTerminu = async (sloupce) => {
+        await sql`UPDATE nabidky SET ${sql(sloupce)} WHERE id = ${n.id}`;
+        return (await nahledNabidky(sql, n.id)).bezTerminu;
+      };
+      assert.equal(await bezTerminu({ dodani_do: null }), true);
+      assert.equal(await bezTerminu({ dodani_do: '2099-01-20' }), false);
+      assert.equal(await bezTerminu({ dodani_do: null, stav: 'odeslana' }), true, 'znovu ji poslat jde');
+      assert.equal(await bezTerminu({ stav: 'zrusena' }), false);
+    } finally {
+      await z.uklid();
+    }
   });
 
   test('poptávka jen dopředu: uzavřenou ani objednanou nevrací', async () => {

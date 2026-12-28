@@ -72,6 +72,18 @@ const CHYBY_FIRMY = {
 };
 const textFirmy = (hodnota) => String(hodnota ?? '').trim();
 
+const zapnuto = (v) => v === '1' || v === 'on';
+const cisloDo = (nejvys) => (v) => (/^\d{1,3}$/.test(String(v).trim()) && Number(v) <= nejvys ? Number(v) : null);
+/** Práce pletařek v záložce Poptávky: [pole i sloupec, převod hodnoty z formuláře (null = neplatná), kód chyby]. */
+const POLE_PLETAREK = [
+  ['pletarky_odkaz',  normalizujOdkazPletarek,        'poptavky-odkaz'],
+  ['prirazka_prace',  cisloDo(500),                   'poptavky-prirazka'],
+  ['zakazek_bez_ico', cisloDo(50),                    'poptavky-bez-ico'],
+  ['podminky_odkaz',  normalizujOdkazPletarek,        'poptavky-podminky'],
+  ['nabidka_priloha', normalizujOdkazPletarek,        'poptavky-priloha'],
+  ['stitek_v_emailu', (v) => [v].flat().some(zapnuto), null],
+];
+
 /**
  * Doklady, jejichž čísla řada přiděluje. Objednávky se nekontrolují, čísla mají
  * v shop_orders. Řada dobropisů (migrace 100) se hlídá i proti opravným dokladům
@@ -400,7 +412,7 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
     // (nový klíč, tajemství, ověření), které nemají query string.
     const tab = zalozka(ZALOZKY_ESHOPU, extra.tab ?? request.query.tab);
     const data = { checks: [], channels: [], rules: [], eshopKlice: [], expedice: [], kadence: null, marketingZdroje: [], marketingBehy: [], marketingFeedy: [], rady: [],
-      poptavkyNastaveni: null, adresaFormulare: '', firmyDodavatele: [], dodavatelZbozi: null, cestaObjednavekZbozi: null };
+      poptavkyNastaveni: null, adresaFormulare: '', firmyDodavatele: [], dodavatelZbozi: null, cestaObjednavekZbozi: null, vyrobniKroky: false };
 
     // Dodavatel zboží (migrace 080): firma z CRM pro vydané objednávky zboží.
     if (tab === 'zakladni') data.firmyDodavatele = await sql`SELECT id, name, ico FROM crm_companies ORDER BY name, id`;
@@ -450,6 +462,8 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
       data.cestaObjednavekZbozi = smiNakup(request.user, 'vydana_objednavka') ? DRUHY_NAKUPU.vydana_objednavka.cesta : null;
       const kadence = kadenceEshopu(shop);
       data.kadence = { ...kadence, popis: popisKadence(kadence), pristi: pristiExpedice(kadence), DNY: DNY_EXPEDICE };
+      // E-shop se zakázkami na míru má u balíku po zaplacení výjimku (src/na-miru.js).
+      data.vyrobniKroky = (await nastaveniPoptavek(sql, shop.id)).vyrobni_kroky;
     }
     if (tab === 'poptavky') {
       // Bez řádku v shop_poptavky platí výchozí hodnoty; klíč formuláře je
@@ -792,20 +806,23 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
     const email = String(b.email_upozorneni ?? '').trim().toLowerCase();
     if (email && !platnyEmail(email)) return chyba('poptavky-email');
 
-    const zapnout = (v) => v === '1' || v === 'on';
-    const aktivni = zapnout(b.formular_aktivni);
+    const aktivni = zapnuto(b.formular_aktivni);
     if (aktivni && (!domeny.length || !email)) return chyba('poptavky-formular');
     // Automatické rozesílání pletařkám jen s výrobními kroky: jejich vypnutí
     // vypne i poptávky pletařek (src/pletarky-rozeslani.js).
-    const vyrobniKroky = zapnout(b.vyrobni_kroky);
-    const pletarkyAutomaticky = vyrobniKroky && zapnout(b.pletarky_automaticky);
+    const vyrobniKroky = zapnuto(b.vyrobni_kroky);
+    const pletarkyAutomaticky = vyrobniKroky && zapnuto(b.pletarky_automaticky);
     // Balík pletařce a odpis skladu taky jen s výrobními kroky (pletařky má
     // jen e-shop s nimi); vypnutím se doručení pletařce přestane nabízet.
-    const zakazkyZNabidky = vyrobniKroky && zapnout(b.zakazky_z_nabidky);
-    // Odkaz do účtu pletařky má formulář jen s výrobními kroky. Když v těle chybí
-    // (bez nich nebo stránka otevřená přes nasazení), uložený zůstane.
-    const pletarkyOdkaz = Object.hasOwn(b, 'pletarky_odkaz') ? normalizujOdkazPletarek(b.pletarky_odkaz, { web: shop.url }) : undefined;
-    if (pletarkyOdkaz === null) return chyba('poptavky-odkaz');
+    const zakazkyZNabidky = vyrobniKroky && zapnuto(b.zakazky_z_nabidky);
+    // Pole k práci pletařek má formulář jen s výrobními kroky. Když některé v těle
+    // chybí (bez nich nebo stránka otevřená přes nasazení), uložené zůstane.
+    const prace = {};
+    for (const [pole, prevod, kod] of POLE_PLETAREK) {
+      if (!Object.hasOwn(b, pole)) continue;
+      prace[pole] = prevod(b[pole], { web: shop.url });
+      if (prace[pole] === null) return chyba(kod);
+    }
 
     const novyKlic = crypto.randomBytes(18).toString('base64url');
     const neplatnyClovek = new Error('poptavky-vyrizuje');
@@ -829,15 +846,14 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
         }
 
         await tx`
-          INSERT INTO shop_poptavky (shop_id, vyrobni_kroky, pletarky_automaticky, zakazky_z_nabidky, pletarky_odkaz, uchovani_mesicu,
+          INSERT INTO shop_poptavky (shop_id, vyrobni_kroky, pletarky_automaticky, zakazky_z_nabidky, uchovani_mesicu,
                                      formular_aktivni, formular_klic, povolene_domeny, email_upozorneni, vyrizuje, modified_at)
-          VALUES (${shopId}, ${vyrobniKroky}, ${pletarkyAutomaticky}, ${zakazkyZNabidky}, ${pletarkyOdkaz ?? ''}, ${mesicu},
+          VALUES (${shopId}, ${vyrobniKroky}, ${pletarkyAutomaticky}, ${zakazkyZNabidky}, ${mesicu},
                   ${aktivni}, ${aktivni ? novyKlic : null}, ${domeny}, ${email}, ${na}, NOW())
           ON CONFLICT (shop_id) DO UPDATE SET
             vyrobni_kroky    = EXCLUDED.vyrobni_kroky,
             pletarky_automaticky = EXCLUDED.pletarky_automaticky,
             zakazky_z_nabidky = EXCLUDED.zakazky_z_nabidky,
-            pletarky_odkaz   = ${pletarkyOdkaz === undefined ? tx`shop_poptavky.pletarky_odkaz` : tx`EXCLUDED.pletarky_odkaz`},
             uchovani_mesicu  = EXCLUDED.uchovani_mesicu,
             formular_aktivni = EXCLUDED.formular_aktivni,
             formular_klic    = COALESCE(shop_poptavky.formular_klic, EXCLUDED.formular_klic),
@@ -846,6 +862,7 @@ const BARVA_ESHOPU = /^#[0-9a-fA-F]{3,8}$/;
             vyrizuje         = EXCLUDED.vyrizuje,
             modified_at      = NOW()
         `;
+        if (Object.keys(prace).length) await tx`UPDATE shop_poptavky SET ${tx(prace)} WHERE shop_id = ${shopId}`;
         const pocet = await prevedPoptavkySystemu(tx, { shopId, z, na, uzivatelId: request.user?.id ?? null });
         return { pocet, zmena: z !== na };
       });

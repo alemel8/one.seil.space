@@ -28,7 +28,8 @@
 // Neplátce DPH (company_settings.vat_payer) počítá všude s DPH: prodej se
 // nedělí, nákup bez DPH se násobí 1,21 (vzor src/ziskovost.js).
 //
-// Čistý modul: importuje jen sazbu a pseudo řádky z Marketingu a zaokrouhlení.
+// Čistý modul: importuje jen sazbu a pseudo řádky z Marketingu, zaokrouhlení
+// a pravidlo, jaká cena s pletařkou platí (src/pletarky-dohoda.js).
 // expedice.js, objednat-u-dodavatele.js ani rozpad-nakupu.js ne: test by přes
 // ně natáhl db.js (důvod v src/marketing/kpi.js). Kód řádku je proto kopie
 // (klicPolozky), test hlídá, že se od expedice neliší. Načtení dat
@@ -36,6 +37,7 @@
 
 import { SAZBA_DPH, jePseudoPolozka } from './marketing/kpi.js';
 import { zaokrouhli2 } from './marketing/normalizace.js';
+import { platnaDohoda } from './pletarky-dohoda.js';
 
 const MENA = 'CZK';
 const SAZBA = 1 + SAZBA_DPH / 100;
@@ -411,7 +413,7 @@ export async function nactiEkonomikuObjednavky(sql, { order, items, shop = null 
        WHERE order_id = ${order.id}
        GROUP BY doklad_id, kod`,
     sql`
-      SELECT n.poptavka_id, pp.cena_prace
+      SELECT n.poptavka_id, pp.cena_prace, pp.termin, pp.potvrzeni, pp.zmeny, pp.prize_prijata_dne
         FROM nabidky n
         JOIN poptavky_pletarky pp ON pp.poptavka_id = n.poptavka_id AND pp.stav = 'vybrana'
        WHERE n.shop_order_id = ${order.id} AND n.stav = 'schvalena'
@@ -446,7 +448,8 @@ export async function nactiEkonomikuObjednavky(sql, { order, items, shop = null 
     })),
     rozpad: rozpad.map((r) => ({ dokladId: r.doklad_id, kod: r.kod, kusu: r.kusu })),
     cenyKatalogu,
-    nakupPrace: vybrana ? (vidiPraci ? vybrana.cena_prace : 'skryto') : null,
+    // Cena ze závazného potvrzení nebo z pozdější dohody, bez nich z nabídky pletařky.
+    nakupPrace: vybrana ? (vidiPraci ? platnaDohoda(vybrana).cena : 'skryto') : null,
     dopravaNakup: rucne ? rucne.doprava_nakup : null,
     platce: nastaveni ? nastaveni.vat_payer !== false : true,
   });

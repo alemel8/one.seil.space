@@ -409,4 +409,94 @@ describe('vydané nabídky proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal(res.headers.get('location'), `${POPTAVKY}?smazano=1`);
     assert.equal(await nabidka(nid), undefined, 'nabídka odešla kaskádou');
   });
+
+  test('termín dodání: pole jen s výrobními kroky, bez pole se nemění, změna po odeslání jde do historie i ke schválení', async () => {
+    const [kroky] = await sql`
+      INSERT INTO shops (slug, name, url, active, email_from_name, email_from_address)
+      VALUES (${`vnk-${r}`}, ${`Kroky ${r}`}, 'https://vn.example.invalid', TRUE, 'Kroky', 'noreply@vn.example.invalid') RETURNING id`;
+    uklid.shops.push(kroky.id);
+    await sql`INSERT INTO shop_poptavky (shop_id, vyrobni_kroky) VALUES (${kroky.id}, TRUE)`;
+    const PRACE = { sku: 'PRACE', nazev: 'Práce pletařky', pocet: 1, cena: 968 };
+
+    /** Nabídka k nové poptávce: její stránka, uložení (vrátí konec adresy), uložený termín a poslední událost. */
+    const zaloz = async (pripona, shop) => {
+      const p = await vloz(pripona, { shop, kosik: [...KOSIK, PRACE] });
+      const id = await idZAdresy(await u.P.req.post(`${POPTAVKY}/${p.id}/vytvorit-nabidku`));
+      const adresa = await verejna(sql, `${CESTA}/${id}`);
+      const formular = {
+        jmeno: 'Jana Nováková', firma: '', ico: '', jazyk: 'cs', email: `vn-${pripona}-${r}@nabidka-test.cz`, telefon: '',
+        nazev: `Svetr ${r}`, plati_do: '', text: '', poznamka_obsluhy: '',
+        ...Object.fromEntries([...KOSIK, PRACE].flatMap((x, i) => [
+          [`polozka_${i}_nazev`, x.nazev], [`polozka_${i}_sku`, x.sku], [`polozka_${i}_pocet`, String(x.pocet)], [`polozka_${i}_cena`, String(x.cena)],
+        ])),
+      };
+      return {
+        id,
+        stranka: async (dotaz = '') => (await u.P.req.get(adresa + dotaz)).text(),
+        uloz: async (zmena = {}) => (await u.P.req.post(`${CESTA}/${id}`, { ...formular, ...zmena })).headers.get('location').replace(adresa, ''),
+        posli: async (akce, telo) => (await u.P.req.post(`${CESTA}/${id}/${akce}`, telo)).headers.get('location').replace(adresa, ''),
+        termin: async () => (await sql`SELECT dodani_do::text AS den FROM nabidky WHERE id = ${id}`)[0].den,
+        udalost: async () => (await sql`SELECT druh, text, detail FROM nabidky_udalosti WHERE nabidka_id = ${id} ORDER BY id DESC LIMIT 1`)[0],
+      };
+    };
+
+    // E-shop bez výrobních kroků: pole není a poslaná hodnota se nezapíše.
+    const bez = await zaloz('bezkroku', sys.A.id);
+    assert.ok(!(await bez.stranka('?upravit=1')).includes('dodani_do'));
+    assert.equal(await bez.uloz({ dodani_do: '2099-02-15' }), '?saved=1');
+    assert.equal(await bez.termin(), null);
+
+    const n = await zaloz('kroky', kroky.id);
+    const html = await n.stranka('?upravit=1');
+    assert.ok(html.includes('Dodáme nejpozději do') && /<input[^>]* name="dodani_do"/.test(html), 'pole ve formuláři');
+    assert.equal(await n.uloz({ dodani_do: '2099-02-15' }), '?saved=1');
+    assert.equal(await n.termin(), '2099-02-15');
+    assert.ok((await n.stranka()).includes('15. 2. 2099'), 'datum v zobrazení');
+    assert.equal(await n.uloz({ dodani_do: '2099-02-30', text: 'Nemá se uložit' }), '?error=datum&upravit=1');
+    assert.deepEqual([await n.termin(), (await nabidka(n.id)).text], ['2099-02-15', ''], 'neplatné datum neuloží nic');
+    assert.equal(await n.uloz(), '?saved=1');
+    assert.equal(await n.termin(), '2099-02-15', 'stránka otevřená bez pole ho nesmaže');
+    assert.equal(await n.uloz({ dodani_do: '' }), '?saved=1');
+    assert.equal(await n.termin(), null, 'prázdné pole ho smaže');
+    assert.equal((await n.udalost()).druh, 'zalozena', 'rozpracovaná úpravu do historie nepíše');
+
+    // Server bez RESEND_API_KEY e-mail jen vypíše, odeslání se povede.
+    await n.uloz({ dodani_do: '2099-02-15' });
+    assert.equal(await n.posli('odeslat'), '?saved=odeslana#odeslani');
+    const ZMENA = 'data-zmena-po-odeslani';
+    assert.equal(await n.uloz({ dodani_do: '2099-02-15' }), '?saved=1');
+    assert.equal((await n.udalost()).druh, 'odeslana', 'stejný termín do historie nejde');
+    assert.ok(!(await n.stranka()).includes(ZMENA));
+
+    // Jen termín, řádky i termín, jen řádky.
+    const uprava = async (zmena) => {
+      await n.uloz(zmena);
+      const x = await n.udalost();
+      assert.equal(x.druh, 'uprava');
+      return [x.text.replace(/\u00a0/g, ' '), x.detail];
+    };
+    assert.deepEqual(await uprava({ dodani_do: '2099-02-20' }), [
+      'Termín dodání upravený po odeslání (dodání 15. 2. 2099 → 20. 2. 2099). Zákazník má v poště předchozí verzi.',
+      { soucetPred: 2107, soucetPo: 2107, dodaniPred: '2099-02-15', dodaniPo: '2099-02-20' },
+    ]);
+    const zmenena = await n.stranka();
+    assert.ok(zmenena.includes('Řádky, součet nebo termín dodání se od posledního odeslání změnily, zákazník má v poště předchozí verzi.'), 'hláška nad nabídkou');
+    assert.ok(zmenena.includes('potvrďte, že zákazník souhlasí s aktuálními položkami, cenou a termínem dodání.'));
+    assert.equal(zmenena.split('Zákazník souhlasí s aktuálními položkami, cenou a termínem dodání').length, 2, 'zaškrtnutí ve schválení');
+    assert.equal(await n.posli('schvalit', {
+      jmeno: 'Jana', prijmeni: 'Nováková', email: `vn-kroky-${r}@nabidka-test.cz`, telefon: '777000111',
+      adresa: 'Lipová 1', mesto: 'Brno', psc: '60200', vydejni_misto_id: '1234', vydejni_misto_nazev: 'Brno, trafika', platba: 'transfer',
+    }), '?error=schvaleni-potvrzeni-termin#rozhodnuti');
+    assert.ok((await n.stranka('?error=schvaleni-potvrzeni-termin')).includes(
+      'Řádky, cena nebo termín dodání se od odeslání změnily. Zaškrtněte, že zákazník souhlasí s aktuálními položkami, cenou a termínem dodání.'));
+    assert.equal((await nabidka(n.id)).stav, 'odeslana');
+
+    assert.deepEqual(await uprava({ dodani_do: '', polozka_0_pocet: '4' }), [
+      'Řádky i termín dodání upravené po odeslání (součet 2 107 → 2 457 Kč, dodání 20. 2. 2099 → bez termínu). Zákazník má v poště předchozí verzi.',
+      { soucetPred: 2107, soucetPo: 2457, dodaniPred: '2099-02-20', dodaniPo: null },
+    ]);
+    assert.deepEqual(await uprava({ dodani_do: '' }), [
+      'Řádky upravené po odeslání (součet 2 457 → 2 107 Kč). Zákazník má v poště předchozí verzi.', { soucetPred: 2457, soucetPo: 2107 },
+    ]);
+  });
 });

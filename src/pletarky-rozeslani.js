@@ -24,9 +24,12 @@
 //     registrované později. Chybějící řádek poptavky_rozeslani založí
 //     s rozeslat = FALSE a predloha_pletarkam = FALSE. Jen tlačítko osloví
 //     znovu i pletařky, jejichž oslovení je zrusena (poptávka zrušená nebo
-//     hotová bez výběru a vrácená do práce, rozhodnutí majitele 7. 12. 2026):
-//     řádek se vrátí na odeslano se stejným id a bez odpovědi. Automatika
-//     oslovuje jen pletařky bez řádku oslovení.
+//     hotová bez výběru a vrácená do práce, rozhodnutí majitele 7. 12. 2026),
+//     a když vybraný nikdo není, i nevybrana (výběr skončil zrušením
+//     poptávky): řádek se vrátí na odeslano se stejným id, bez odpovědi
+//     a jako nový. Zakázku se závazným potvrzením nebo s důvodem výměny ne,
+//     nové zadání by přepsalo smlouvu; tu vrací src/pletarky-vraceni.js.
+//     Automatika oslovuje jen pletařky bez řádku oslovení.
 //
 // ## Souběh: krátké transakce pod zámkem řádku poptávky
 //
@@ -35,10 +38,11 @@
 // transakci: zámek řádku poptávky (P, FOR NO KEY UPDATE) → zámek profilu
 // pletařky (K, FOR SHARE) → nová kontrola (poptávka není hotová ani zrušená
 // a nemá vybranou pletařku, pletařka pořád splňuje podmínky a řádek oslovení
-// pro ni ještě není, u ručního rozeslání nanejvýš ve stavu zrusena) → e-mail
-// → INSERT řádku oslovení (u zrušeného podmíněný UPDATE … AND stav =
-// 'zrusena') ve STEJNÉ transakci → commit. Dvojklik tlačítka tak zrušenou
-// pletařku osloví jednou: druhý průchod po zámku P najde řádek odeslano.
+// pro ni ještě není, u ručního rozeslání nanejvýš uzavřený, který smí dostat
+// zadání znovu, zadaniZnovuSql) → e-mail → INSERT řádku oslovení (u uzavřeného
+// UPDATE s toutéž podmínkou) ve STEJNÉ transakci → commit. Dvojklik tlačítka
+// tak zrušenou pletařku osloví jednou: druhý průchod po zámku P najde řádek
+// odeslano.
 // Společná upřesnění do zadání se čtou až pod zámkem P, který bere i odpověď
 // všem (src/pletarky-otazky.js): pletařka je má buď v zadání, nebo už je
 // oslovená a dostane je zvlášť. I odeslano_at je čas po zámku
@@ -46,9 +50,11 @@
 // Dvojímu e-mailu brání zámek s novou kontrolou, UNIQUE jen dvojímu řádku;
 // pád mezi e-mailem a commitem zopakuje nejvýš jeden e-mail. Řádek se
 // píše tímtéž spojením: kontrola cizího klíče z jiného spojení by čekala na
-// zámek, který drží tahle transakce. Tohle je jediné místo, které drží P i K
-// (v tomto pořadí); kód, který zamyká profil pletařky (nastavStav, smazání,
-// odvolání), poptávku nezamyká. Nový advisory zámek se nepřidává.
+// zámek, který drží tahle transakce. V pořadí P, potom K na profil sahá
+// i vrácení výběru a výměna (src/pletarky-vraceni.js) a přes cizí klíč
+// schválení nabídky s doručením Pletařce a štítek Zásilkovny; kód, který
+// zamyká profil pletařky (nastavStav, smazání, odvolání, souhlas
+// s podmínkami), poptávku nezamyká. Nový advisory zámek se nepřidává.
 //
 // Konec průchodu pod týmž zámkem překlopí rozeslano_at (UPDATE … WHERE
 // rozeslano_at IS NULL RETURNING). Událost historie „pletarky“ zapíše jen
@@ -80,9 +86,10 @@ import { sendPushOpravnenym } from './push.js';
 import { loadSharp } from './attachments.js';
 import { prazskeDatum, prazskyCas } from './prazsky-cas.js';
 import { PRAVO_POPTAVKY, vyberPrijemcuPoptavky, zapisUdalost } from './poptavky.js';
-import { UZAVRENE } from './pletarky-podminky.js';
+import { UZAVRENE, jinaVybranaSql } from './pletarky-podminky.js';
 import {
-  zadaniProPletarku, emailZadaniPletarce, odkazDoUctu, predlohaProPletarky, predlohyPoptavky, upresneniPoptavky, vycistiText,
+  zadaniProPletarku, emailZadaniPletarce, odkazDoUctu, odkazNaPodminky, predlohaProPletarky, predlohyPoptavky, upresneniPoptavky,
+  vycistiText,
 } from './pletarky-zadani.js';
 
 /** Okno automatiky v pražském čase: od 8:00 do 19:59 (rozhodnutí v plánu). */
@@ -138,12 +145,20 @@ const podminkyPletarky = (sql, dnes) => sql`
   AND p.smazat_po >= ${dnes}::date AND cs.is_registered AND cs.active AND COALESCE(c.email, '') <> ''`;
 
 /**
+ * Smí uzavřené oslovení (alias o) dostat zadání znovu? Zrušené, a když není
+ * vybraná jiná, i nevybrané. Se závazným potvrzením nebo s důvodem výměny
+ * nikdy. Jediné místo s tou podmínkou: seznam, kontrola pod zámkem i UPDATE.
+ */
+const zadaniZnovuSql = (sql) => sql`(o.potvrzeno_at IS NULL AND o.duvod_zruseni = ''
+  AND (o.stav = 'zrusena' OR (o.stav = 'nevybrana' AND NOT ${jinaVybranaSql(sql)})))`;
+
+/**
  * Pletařky, kterým poptávka může odejít a ještě neodešla: [{ id, znovu }] od
  * nejstarší registrace. Bez zámku (počet na kartě, seznam průchodu); každá se
  * před odesláním kontroluje znovu pod zámkem. E-shop poptávky musí mít
  * výrobní kroky, jinak nikdo. `now` určuje pražské datum lhůty smazat_po.
- * `vcetneZrusenych` (jen ruční rozeslání tlačítkem): i pletařky s oslovením
- * zrusena, ty mají znovu = true.
+ * `vcetneZrusenych` (jen ruční rozeslání tlačítkem): i pletařky s uzavřeným
+ * oslovením, které smí dostat zadání znovu (zadaniZnovuSql), ty mají znovu = true.
  */
 export async function kandidati(sql, poptavkaId, { now = new Date(), vcetneZrusenych = false } = {}) {
   return sql`
@@ -155,7 +170,7 @@ export async function kandidati(sql, poptavkaId, { now = new Date(), vcetneZruse
       JOIN crm_contacts c       ON c.id = p.contact_id
       LEFT JOIN poptavky_pletarky o ON o.poptavka_id = q.id AND o.pletarka_id = p.id
      WHERE q.id = ${String(poptavkaId)} AND ${podminkyPletarky(sql, prazskeDatum(now))}
-       AND (o.id IS NULL OR (${Boolean(vcetneZrusenych)}::boolean AND o.stav = 'zrusena'))
+       AND (o.id IS NULL OR (${Boolean(vcetneZrusenych)}::boolean AND ${zadaniZnovuSql(sql)}))
      ORDER BY p.registrovana_at, p.id
   `;
 }
@@ -172,10 +187,10 @@ export async function zamkniPoptavku(tx, poptavkaId) {
   return p ?? null;
 }
 
-/** Profil pletařky pod zámkem FOR SHARE (K), jen když pořád splňuje „Komu“: { id, email }, nebo null. */
+/** Profil pletařky pod zámkem FOR SHARE (K), jen když pořád splňuje „Komu“: { id, ico, email }, nebo null. */
 async function zamkniPletarku(tx, pletarkaId, shopId, dnes) {
   const [k] = await tx`
-    SELECT p.id, c.email
+    SELECT p.id, p.ico, c.email
       FROM pletarky p
       JOIN crm_contact_shops cs ON cs.contact_id = p.contact_id AND cs.shop_id = p.shop_id
       JOIN crm_contacts c       ON c.id = p.contact_id
@@ -338,8 +353,9 @@ function cekaNaAutomatiku(s, now) {
  * Zadání a přílohy e-mailu pletařkám, jednou za průchod a předem: převod
  * předlohy trvá nejdéle. Přikládá se jen u poptávky s predloha_pletarkam.
  * Se zadáním odejdou i společná upřesnění poptávky, ať je má i pletařka
- * oslovená později, a tlačítko do účtu, když ho e-shop má (odkazDoUctu).
- * `email(tx)` proto složí předmět a HTML až v transakci se zámkem poptávky.
+ * oslovená později, tlačítko do účtu, když ho e-shop má (odkazDoUctu),
+ * a podmínky spolupráce (odkazNaPodminky). `email(tx, pletarka)` proto složí
+ * předmět a HTML až v transakci se zámkem poptávky a profilu.
  */
 async function pripravObsah(sql, poptavkaId, { brand, povolena, nacti }) {
   const [poptavka] = await sql`
@@ -351,9 +367,11 @@ async function pripravObsah(sql, poptavkaId, { brand, povolena, nacti }) {
     ? await predlohaProPletarky(sql, poptavkaId, { nacti })
     : { pocet: (await predlohyPoptavky(sql, poptavkaId)).length, prilohy: [], vynechano: [] };
   const odkaz = await odkazDoUctu(sql, poptavka.shop_id);
+  const podminkyOdkaz = await odkazNaPodminky(sql, poptavka.shop_id);
   return {
-    email: async (tx) => emailZadaniPletarce({
+    email: async (tx, pletarka) => emailZadaniPletarce({
       brand, zadani, predloha: { ...predloha, povolena }, odkaz, doplneni: await upresneniPoptavky(tx, poptavkaId),
+      podminkyOdkaz, bezIco: !pletarka.ico,
     }),
     prilohy: predloha.prilohy,
     // predloha_odeslana: pletařka dostala celou předlohu (část B ji vybrané už neposílá).
@@ -433,6 +451,8 @@ export async function rozeslatPoptavku(sql, poptavkaId, {
   }
 
   const dnes = prazskeDatum(now);
+  // Až tady: ten modul bere zámek poptávky a push odsud.
+  const { odesilaSePotvrzeni, zapomenZpravy } = await import('./pletarky-postup.js');
   const moje = [];
   let zastaveno = null;
   for (const [i, k] of seznam.entries()) {
@@ -442,11 +462,14 @@ export async function rozeslatPoptavku(sql, poptavkaId, {
       if (proc) return { stop: proc };
       const pletarka = await zamkniPletarku(tx, k.id, p.shop_id, dnes);
       if (!pletarka) return {};
-      const [uz] = await tx`SELECT id, stav FROM poptavky_pletarky WHERE poptavka_id = ${id} AND pletarka_id = ${k.id}`;
-      // Řádek oslovení už je: znovu jen zrušené a jen tlačítkem.
-      if (uz && !(rucne && uz.stav === 'zrusena')) return {};
+      const [uz] = await tx`
+        SELECT o.id, ${zadaniZnovuSql(tx)} AS znovu FROM poptavky_pletarky o WHERE o.poptavka_id = ${id} AND o.pletarka_id = ${k.id}
+      `;
+      // Řádek oslovení už je: znovu jen tlačítkem a jen uzavřené, které smí. Potvrzení, které
+      // se právě posílá, z něj za chvíli udělá smlouvu.
+      if (uz && !(rucne && uz.znovu && !await odesilaSePotvrzeni(tx, uz.id))) return {};
 
-      const { subject, html } = await obsah.email(tx);
+      const { subject, html } = await obsah.email(tx, pletarka);
       let chyba = '';
       try {
         await posli({ brand, to: pletarka.email, subject, html, attachments: obsah.prilohy });
@@ -454,16 +477,20 @@ export async function rozeslatPoptavku(sql, poptavkaId, {
         chyba = textChyby(err);
       }
       if (uz) {
-        // Stejné id (:rid v API), odpověď i rozhodnutí se nulují: pletařka odpovídá znovu.
+        // Stejné id (:rid v API), odpověď, rozhodnutí i průběh zakázky se nulují: pletařka začíná znovu.
         const [radek] = await tx`
-          UPDATE poptavky_pletarky
+          UPDATE poptavky_pletarky o
              SET stav = ${chyba ? 'chyba' : 'odeslano'}, chyba = ${chyba},
                  odeslano_at = CASE WHEN ${Boolean(chyba)}::boolean THEN NULL ELSE clock_timestamp() END,
                  predloha_odeslana = ${!chyba && obsah.kompletni},
-                 cena_prace = NULL, termin = NULL, zprava = '', odpoved_at = NULL, rozhodnuto_at = NULL, zapsal = NULL
-           WHERE id = ${uz.id} AND stav = 'zrusena'
-          RETURNING pletarka_id, stav
+                 cena_prace = NULL, termin = NULL, zprava = '', odpoved_at = NULL, rozhodnuto_at = NULL, zapsal = NULL,
+                 podminky_verze = NULL, plati_do = NULL, potvrdit_samo = TRUE, zivnost = NULL,
+                 prize_prijata_dne = NULL, prize_zpet_at = NULL, upleteno_at = NULL, doplnit_text = '', doplnit_at = NULL,
+                 zasilka_cislo = '', predano_at = NULL, doruceno_at = NULL
+           WHERE o.id = ${uz.id} AND ${zadaniZnovuSql(tx)}
+          RETURNING o.pletarka_id, o.stav
         `;
+        if (radek) await zapomenZpravy(tx, uz.id);
         return { pokus: true, radek: radek ? { ...radek, znovu: true } : null, chyba };
       }
       const [radek] = await tx`
@@ -570,7 +597,7 @@ export async function poslatZnovu(sql, osloveniId, {
     const [radek] = await tx`SELECT id FROM poptavky_pletarky WHERE id = ${oid} AND stav = 'chyba' FOR UPDATE`;
     if (!radek) return { stop: 'neni-chyba' };
 
-    const { subject, html } = await obsah.email(tx);
+    const { subject, html } = await obsah.email(tx, pletarka);
     let chyba = '';
     try {
       await posli({ brand: z.brand, to: pletarka.email, subject, html, attachments: obsah.prilohy });
@@ -702,8 +729,31 @@ export async function tikRozeslani(log, {
   }
 }
 
+let beziZakazky = false;
+
+/**
+ * Jeden tik nad zakázkami vybraných pletařek (zpracujZakazky()
+ * v src/pletarky-postup.js): co přinese jen čas (další pokus o zprávu, prošlá
+ * nabídka, uběhlý termín) a co po změně nedoběhlo. Běží v každou hodinu, okno
+ * pro připomínky si hlídá sám. `volby` pro testy. Import až tady: ten modul
+ * bere zámek poptávky a push odsud.
+ */
+export async function tikZakazek(log, { sql = getDb(), ...volby } = {}) {
+  if (beziZakazky) return;
+  beziZakazky = true;
+  try {
+    const { zpracujZakazky } = await import('./pletarky-postup.js');
+    await zpracujZakazky(sql, { ...volby, log });
+  } finally {
+    beziZakazky = false;
+  }
+}
+
 export function startRozeslaniScheduler(log) {
-  const tik = () => tikRozeslani(log).catch((err) => log?.error?.({ err }, 'rozeslání pletařkám tick error'));
+  const tik = async () => {
+    await tikRozeslani(log).catch((err) => log?.error?.({ err }, 'rozeslání pletařkám tick error'));
+    await tikZakazek(log).catch((err) => log?.error?.({ err }, 'zakázky pletařek tick error'));
+  };
   setTimeout(tik, 120_000);
   setInterval(tik, TIK_MS);
 }
@@ -723,13 +773,17 @@ export async function rozeslaniPoptavky(sql, poptavkaId) {
  * Oslovení poptávky pro kartu, v pořadí odeslání. `jmeno` je z účtu e-shopu
  * nebo kontaktu (jako jinde v CRM), u záznamu po odvolání null.
  * `pletarka_stav` je stav profilu: pletařce, která už nespolupracuje, karta
- * nenabídne odpověď, výběr ani Poslat znovu.
+ * nenabídne odpověď, výběr ani Poslat znovu. Cenu a termín, které platí po
+ * závazném potvrzení, vezme z řádku platnaDohoda(), platnost nabídky platiDo()
+ * (src/pletarky-dohoda.js).
  */
 export async function osloveniPoptavky(sql, poptavkaId) {
   return sql`
     SELECT o.id, o.pletarka_id, o.stav, o.cena_prace, o.termin, o.zprava, o.predloha_odeslana,
            o.odeslano_at, o.odpoved_at, o.rozhodnuto_at, o.zapsal, o.chyba, o.created_at,
-           p.profil_smazan_at, p.stav AS pletarka_stav,
+           o.podminky_verze, o.plati_do, o.zivnost, o.potvrzeni, o.potvrzeno_at, o.zmeny, o.prize_prijata_dne,
+           o.duvod_zruseni, o.prize_zpet_at,
+           p.profil_smazan_at, p.stav AS pletarka_stav, p.ico,
            CASE WHEN p.profil_smazan_at IS NULL THEN
              NULLIF(TRIM(COALESCE(cs.first_name, c.first_name, '') || ' ' || COALESCE(cs.last_name, c.last_name, '')), '')
            END AS jmeno
