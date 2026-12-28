@@ -4,7 +4,7 @@
 // odesílatele e-shopu pletařky (Dílna), bez dobírky. Příjemce a výdejní místo
 // formulář předvyplní z profilu pletařky (vychoziHodnotyStitku), obsluha je
 // smí přepsat; místo vždy z mapy Zásilkovny. PDF jako u přijatých objednávek
-// (A6 na A6, otevře se v novém okně).
+// (A6 na šířku, otevře se v novém okně).
 //
 // Zakázka (poptávka, u které je pletařka vybraná, poptavky_pletarky.stav =
 // 'vybrana', jen s právem k Poptávkám a v rozsahu uživatele, rozsahPoptavek,
@@ -23,7 +23,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { PRAVO_POPTAVKY, platnyEmail, radek, rozsahPoptavek } from './poptavky.js';
-import { ChybaZasilky, fetchPacketLabelPdf, fetchPacketStatus, vytvorZasilku, zrusZasilku } from './packeta.js';
+import { ChybaZasilky, fetchPacketLabelPdf, fetchPacketStatus, otocStitekNaSirku, vytvorZasilku, zrusZasilku } from './packeta.js';
 
 export const LIMITY_STITKU = Object.freeze({
   jmeno: 100, prijmeni: 100, email: 254, telefon: 50, mistoId: 12, mistoNazev: 300,
@@ -33,7 +33,7 @@ export const LIMITY_STITKU = Object.freeze({
 /** Výchozí hmotnost v kg: svetr nebo šála s obalem. */
 export const VYCHOZI_HMOTNOST = 1;
 
-/** Formát PDF: štítek A6 v levém horním rohu A4, pletařka tiskne na běžné tiskárně. */
+/** Formát PDF ze Zásilkovny: stránka A6 (na šířku ji otočí pdfStitku). */
 export const FORMAT_STITKU = 'A6 on A6';
 
 /** Za jak dlouho se rozběhnuté podání (stav podava_se) považuje za nejisté: server mezitím spadl. */
@@ -312,11 +312,12 @@ async function najdiStitek(db, pletarkaId, stitekId, { zamknout = false } = {}) 
   return s ?? null;
 }
 
-/** PDF štítku (A6 na A6). null = štítek není, nebo zásilka nevznikla či je zrušená. */
+/** PDF štítku (A6 na šířku, `naSirku: false` = otočit nešlo). null = štítek není, nebo zásilka nevznikla či je zrušená. */
 export async function pdfStitku(sql, pletarkaId, stitekId, { fetchImpl } = {}) {
   const s = await najdiStitek(sql, pletarkaId, stitekId);
   if (!s || s.stav !== 'vytvorena') return null;
-  return { pdf: await fetchPacketLabelPdf(s.packet_id, FORMAT_STITKU, { fetchImpl }), barcode: s.barcode || `Z${s.packet_id}` };
+  const stitek = otocStitekNaSirku(await fetchPacketLabelPdf(s.packet_id, FORMAT_STITKU, { fetchImpl }));
+  return { ...stitek, barcode: s.barcode || `Z${s.packet_id}` };
 }
 
 /**
