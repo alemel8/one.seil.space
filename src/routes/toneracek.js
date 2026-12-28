@@ -3,7 +3,7 @@ import { sendOrderCancelledEmail } from '../email.js';
 import { brandForShopId } from '../brand.js';
 import { sendPushToAll } from '../push.js';
 import { renderSeriesNumber } from '../series-format.js';
-import { fetchPacketLabelPdf, fetchPacketsLabelsPdf, jePrevzataDopravcem, popisStavuZasilky } from '../packeta.js';
+import { fetchPacketLabelPdf, fetchPacketLabelsNaSirku, jePrevzataDopravcem, popisStavuZasilky } from '../packeta.js';
 import { SLEDOVAT_DNI } from '../sledovani-zasilek.js';
 import { popisPripominky } from '../pripominka-platby.js';
 import {
@@ -1675,12 +1675,13 @@ export default async function toneracekRoutes(fastify) {
     }));
   });
 
-  // ── Admin: Štítky vybraných objednávek v jednom PDF ────────
+  // ── Admin: Štítky vybraných objednávek, každý zvlášť ───────
   //
-  // Volá se fetchem z lišty hromadných akcí: soubor se stáhne a lišta ukáže,
-  // ke kterým objednávkám štítek chybí (hlavička X-Bez-Stitku). Štítky jsou
-  // v pořadí výběru, zásilka sdílená víc objednávkami jen jednou. Nic se tu
-  // nepodává ani neodesílá – objednávka bez zásilky se jen vynechá.
+  // Volá se fetchem z lišty hromadných akcí. Vrací JSON se štítky (PDF A6 na
+  // šířku v base64), lišta každý uloží do vlastního souboru a ukáže, ke kterým
+  // objednávkám štítek chybí (`bezStitku`). Štítky jsou v pořadí výběru,
+  // zásilka sdílená víc objednávkami jen jednou. Nic se tu nepodává ani
+  // neodesílá – objednávka bez zásilky se jen vynechá.
 
   fastify.post('/ucetnictvi/objednavky/vybrane/stitky', async (request, reply) => {
     if (!request.user) return reply.code(401).send({ error: 'Přihlášení vypršelo, načtěte stránku znovu.' });
@@ -1706,17 +1707,24 @@ export default async function toneracekRoutes(fastify) {
     }
 
     try {
-      const { pdf, vynechane } = await fetchPacketsLabelsPdf([...zasilky.keys()]);
-      for (const id of vynechane) bezStitku.push(...(zasilky.get(id) ?? []));
-      if (vynechane.length) {
-        fastify.log.warn({ vynechane }, 'Zásilkovna odmítla štítky některých zásilek, stáhly se ostatní');
+      const { stitky, chyby } = await fetchPacketLabelsNaSirku([...zasilky.keys()]);
+      for (const { id, err } of chyby) {
+        bezStitku.push(...zasilky.get(id));
+        fastify.log.warn({ err, zasilka: id }, 'Štítek zásilky se nepodařilo stáhnout, ostatní se stáhly');
       }
-      reply.header('Content-Type', 'application/pdf');
-      reply.header('Content-Disposition', `attachment; filename="stitky-zasilkovna-${prazskyCas().datum}.pdf"`);
+      const neotocene = stitky.filter(s => !s.naSirku);
+      if (neotocene.length) {
+        fastify.log.warn({ zasilky: neotocene.map(s => s.id) }, 'Štítky Zásilkovny nešlo otočit na šířku, PDF má jinou stavbu');
+      }
       reply.header('Cache-Control', 'no-store');
-      reply.header('X-Stitku', String(zasilky.size - vynechane.length));
-      reply.header('X-Bez-Stitku', encodeURIComponent(bezStitku.join(',')));
-      return reply.send(pdf);
+      return reply.send({
+        stitky: stitky.map(({ id, pdf }) => {
+          const cisla = zasilky.get(id).map(c => String(c).replace(/[^\w-]/g, '')).join('_');
+          return { soubor: `stitek-${cisla}-Z${id}.pdf`, pdf: pdf.toString('base64') };
+        }),
+        bezStitku,
+        neotoceno: neotocene.length,
+      });
     } catch (err) {
       fastify.log.error({ err }, 'Štítky vybraných objednávek se nepodařilo stáhnout');
       return reply.code(502).send({ error: `Štítky se nepodařilo stáhnout ze Zásilkovny: ${err.message}` });

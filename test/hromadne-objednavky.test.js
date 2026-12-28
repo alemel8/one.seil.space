@@ -1,22 +1,33 @@
 // Hromadné akce v Přijatých objednávkách (odeslání vybraných do skladu, štítky
-// v jednom PDF) a kadence expedice v nastavení e-shopu – proti běžícímu
+// každý v samostatném PDF) a kadence expedice v nastavení e-shopu – proti běžícímu
 // serveru a lokální databázi. Ven nejde nic: odesílané objednávky nemají
 // výdejní místo, takže se zadrží dřív, než by se volal e-shop, Zásilkovna
 // nebo Resend. Nastavení e-shopu má v adrese veřejné ID (src/verejne-adresy.js).
 //
 //   DATABASE_URL=… TEST_BASE_URL=… SESSION_SECRET=… node --test test/hromadne-objednavky.test.js
+//
+// Stažení štítků v prohlížeči potřebuje falešnou Zásilkovnu: server i test
+// s PACKETA_SOAP_URL na 127.0.0.1 (server i s NODE_ENV=test a libovolným
+// PACKETA_API_PASSWORD), test ji na té adrese spustí sám. Jinak se přeskočí.
 
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import postgres from 'postgres';
-import { PRESKOCIT, lokalniDatabaze, prihlas, pozadavky, serverBezi } from './pomocnici/server.js';
+import puppeteer from 'puppeteer';
+import { stitekPdf } from './pomocnici/stitek-pdf.js';
+import { BASE, PRESKOCIT, lokalniDatabaze, prihlas, pozadavky, serverBezi } from './pomocnici/server.js';
 import { verejna } from './pomocnici/verejne.js';
 
 const SEZNAM = '/ucetnictvi/objednavky';
+const FALESNA = process.env.PACKETA_SOAP_URL ? new URL(process.env.PACKETA_SOAP_URL) : null;
 
 describe('hromadné akce a kadence expedice', { skip: PRESKOCIT }, () => {
   const r = Math.random().toString(36).slice(2, 9);
-  let sql; let sid; let req; let uzivatel; let shop; let bezSkladu;
+  let sql; let sid; let req; let uzivatel; let shop; let bezSkladu; let cookie;
   const id = (k) => `HO-${r}-${k}`;
 
   async function objednavka(k, over = {}, eshop = shop) {
@@ -48,7 +59,8 @@ describe('hromadné akce a kadence expedice', { skip: PRESKOCIT }, () => {
     [uzivatel] = await sql`INSERT INTO users (email, password_hash, is_active, is_admin) VALUES (${`ho-${r}@example.invalid`}, 'x', TRUE, TRUE) RETURNING id`;
     const prihlaseni = await prihlas(sql, uzivatel.id);
     sid = prihlaseni.sid;
-    req = pozadavky(prihlaseni.cookie);
+    cookie = prihlaseni.cookie;
+    req = pozadavky(cookie);
 
     [shop] = await sql`
       INSERT INTO shops (slug, name, url, active, warehouse_email, warehouse_dispatch_since,
@@ -150,6 +162,61 @@ describe('hromadné akce a kadence expedice', { skip: PRESKOCIT }, () => {
 
     const prazdny = await req.post(`${SEZNAM}/vybrane/stitky`, []);
     assert.equal(prazdny.status, 400);
+  });
+
+  test('štítky: každý se v prohlížeči uloží do vlastního souboru na šířku', { skip: !FALESNA && 'bez PACKETA_SOAP_URL' }, async () => {
+    const s = Math.random().toString(36).slice(2, 7);
+    const cislo = () => String(Math.floor(1e9 + Math.random() * 8e9));
+    const [z1, z2, vadna] = [cislo(), cislo(), cislo()];
+    const o1 = await objednavka('PDF-1', { last_name: `Pdf${s}`, tracking_number: `Z${z1}` });
+    const o2 = await objednavka('PDF-2', { last_name: `Pdf${s}`, tracking_number: `Z${z2}` });
+    const o3 = await objednavka('PDF-VADNA', { last_name: `Pdf${s}`, tracking_number: `Z${vadna}` });
+
+    const zasilkovna = http.createServer(async (pozadavek, res) => {
+      let telo = '';
+      for await (const kus of pozadavek) telo += kus;
+      const id = telo.match(/<packetId>(\d+)</)?.[1];
+      res.end(id === vadna
+        ? '<Fault><faultstring>Invalid packet id</faultstring></Fault>'
+        : `<packetLabelPdfResult>${stitekPdf({ text: id }).toString('base64')}</packetLabelPdfResult>`);
+    });
+    await new Promise((ok, ne) => zasilkovna.once('error', ne).listen(Number(FALESNA.port), FALESNA.hostname, ok));
+    const slozka = await fs.mkdtemp(path.join(os.tmpdir(), 'stitky-'));
+    let browser;
+    try {
+      browser = await puppeteer.launch({ headless: true });
+      const page = await browser.newPage();
+      const cdp = await browser.target().createCDPSession();
+      await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: slozka });
+      await page.setCookie({ name: 'sessionId', value: cookie.slice('sessionId='.length), domain: new URL(BASE).hostname, path: '/' });
+      await page.goto(`${BASE}${SEZNAM}?eshop=${shop.slug}&q=Pdf${s}`, { waitUntil: 'load' });
+      await page.click('#vyberVse');
+      assert.match(await page.$eval('#vyberStitky', b => b.textContent), /\(3\)/);
+      await page.click('#vyberStitky');
+      await page.waitForFunction(() => document.getElementById('vyberZprava').textContent, { timeout: 15_000 });
+
+      const zprava = await page.$eval('#vyberZprava', z => z.textContent);
+      assert.match(zprava, /^Staženo 2 štítky, každý v samostatném souboru\./);
+      assert.ok(zprava.includes(`nepodařilo stáhnout k objednávkám #${o3.order_number}.`), zprava);
+
+      const cekane = [`stitek-${o1.order_number}-Z${z1}.pdf`, `stitek-${o2.order_number}-Z${z2}.pdf`].sort();
+      let soubory = [];
+      for (let i = 0; i < 50; i++) {
+        soubory = (await fs.readdir(slozka)).sort();
+        if (soubory.join() === cekane.join()) break;
+        await new Promise(ok => setTimeout(ok, 100));
+      }
+      assert.deepEqual(soubory, cekane);
+      for (const [soubor, z] of [[`stitek-${o1.order_number}-Z${z1}.pdf`, z1], [`stitek-${o2.order_number}-Z${z2}.pdf`, z2]]) {
+        const pdf = await fs.readFile(path.join(slozka, soubor), 'latin1');
+        assert.match(pdf, /\/Rotate 90\//, 'na šířku');
+        assert.ok(pdf.includes(`(${z})`), 'štítek patří ke své objednávce');
+      }
+    } finally {
+      await browser?.close();
+      await new Promise(ok => zasilkovna.close(ok));
+      await fs.rm(slozka, { recursive: true, force: true });
+    }
   });
 
   test('kadence se ukládá z nastavení e-shopu a ukáže se řečí obsluhy', async () => {
