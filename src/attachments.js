@@ -226,7 +226,12 @@ export async function saveAttachment(buf, mime, baseName, { log, archive = false
       await writeFile(path.join(MEDIA_DIR, filename), finalBuf, { flag: 'wx' });
       return { filename, mime: finalMime, size: finalBuf.length, originalSize: buf.length };
     } catch (err) {
-      if (err.code !== 'EEXIST') throw err;
+      if (err.code !== 'EEXIST') {
+        // Zápis selhal uprostřed (plný disk): nedopsaný soubor nikdo jiný
+        // neuklidí. Když selhalo už otevření, soubor toho jména by byl cizí.
+        if (err.syscall !== 'open') await deleteAttachment(filename);
+        throw err;
+      }
       if (poradi >= 50) throw new Error('Nepodařilo se najít volný název souboru pro přílohu.');
     }
   }
@@ -403,13 +408,17 @@ export function rozhodniStazeniPrilohy(user, row) {
   return odeprit(404, `příloha s neznámým pravidlem ${kdo}`, 'warn');
 }
 
-/** Přílohy jednoho záznamu, v pořadí, v jakém se mají zobrazit. */
+/**
+ * Přílohy jednoho záznamu, v pořadí, v jakém se mají zobrazit. U pletařky jen
+ * ukázky: fotky jejích prací z účtu (pletarka_reference_id, migrace 108) čte
+ * src/pletarky-reference.js. Ostatní vlastníci mají ten sloupec vždy prázdný.
+ */
 export async function loadAttachments(sql, owner, ownerId) {
   const col = ownerColumn(owner);
   const rows = await sql`
     SELECT id, path, original_name, mime, size, category, sort_order, created_at
       FROM attachments
-     WHERE ${sql(col)} = ${ownerId}
+     WHERE ${sql(col)} = ${ownerId} AND pletarka_reference_id IS NULL
      ORDER BY sort_order, id
   `;
   return markMissingFiles(rows);

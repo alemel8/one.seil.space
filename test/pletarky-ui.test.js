@@ -1,12 +1,14 @@
 // CRM → Pletařky proti běžícímu serveru a lokální databázi: práva, seznam
 // (záložky, filtry, nákupy se slevou za 90 dní), ruční založení, uložení
-// detailu (jen sloupce formuláře), ruční potvrzení e-mailu, ukázky práce,
-// smazání profilu (i s rozpracovanou zakázkou) a záložka Pletařka s odznaky
+// detailu (jen sloupce formuláře), ruční potvrzení e-mailu, ukázky práce
+// (převod, náhledy, čí příloha to je), práce z účtu a jejich mazání, smazání
+// profilu (i s rozpracovanou zakázkou) a záložka Pletařka s odznaky
 // v Kontaktech.
 //
 // Pozvánku k heslu s falešným e-shopem testuje test/pletarky-pozvanka.test.js,
-// šablony bez serveru test/render-pletarky.test.js. Data jsou smyšlená
-// (adresy na pletarky-test.cz) a test je po sobě uklidí i se soubory ukázek.
+// šablony bez serveru test/render-pletarky.test.js, práce samotné
+// test/pletarky-reference.test.js. Data jsou smyšlená (adresy na
+// pletarky-test.cz) a test je po sobě uklidí i se soubory ukázek a fotek.
 //
 //   DATABASE_URL=postgresql://…@127.0.0.1/… TEST_BASE_URL=http://127.0.0.1:3999 \
 //   SESSION_SECRET=<stejný jako server> node --test test/pletarky-ui.test.js
@@ -14,15 +16,18 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import postgres from 'postgres';
+import sharp from 'sharp';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
 import { verejna } from './pomocnici/verejne.js';
-import { LHUTA_MESICU } from '../src/pletarky.js';
+import { LHUTA_MESICU, pridejUkazku } from '../src/pletarky.js';
+import { pridatFotku, zalozPraci } from '../src/pletarky-reference.js';
+import { prevedFotku } from '../src/pletarky-fotky.js';
 import { pridejMesice, zalozPoptavku } from '../src/poptavky.js';
 import { prazskeDatum } from '../src/prazsky-cas.js';
-import { MEDIA_DIR, deleteAttachment } from '../src/attachments.js';
+import { MEDIA_DIR, deleteAttachment, saveAttachment } from '../src/attachments.js';
 import { upsertCustomerToCRM } from '../src/routes/eshop-api.js';
 import { closeAll } from '../src/db.js';
 
@@ -32,10 +37,13 @@ const DEN = 86_400_000;
 const pred = (dni) => new Date(Date.now() - dni * DEN);
 const denPred = (dni) => prazskeDatum(pred(dni));
 const BADGE_PLETARKA = />Pletařka<\/span>/;
+/** Fotka s náhodnými body: každá je jiná i po převodu. */
+const fotka = (width = 48, height = 32) => sharp(crypto.randomBytes(width * height * 3), { raw: { width, height, channels: 3 } }).jpeg().toBuffer();
+const naDisku = (a) => existsSync(path.join(MEDIA_DIR, a.path));
 
 describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
   const r = crypto.randomBytes(4).toString('hex');
-  const uklid = { users: [], sids: [], kontakty: [], emaily: [] };
+  const uklid = { users: [], sids: [], kontakty: [], emaily: [], soubory: [] };
   let sql; let shop; let spravce; let bezPrava;
 
   const email = (jmeno) => {
@@ -112,6 +120,19 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
     return fetch(`${BASE}${detail(id)}/prilohy`, { method: 'POST', headers: { cookie: spravce.cookie }, body: fd, redirect: 'manual' });
   };
 
+  /** Práce uložená z účtu e-shopu (profil s potvrzenou adresou): { ref: veřejné ID, fotky: [{ id, path }] }. */
+  async function prace(id, { fotek = 0, ...udaje } = {}) {
+    const p = await radek(id);
+    const { prace: ulozena } = await zalozPraci(sql, p, { externiId: crypto.randomUUID(), nazev: 'Svetr', druh: 'svetry', rok: 2025, popis: '', ...udaje });
+    for (let i = 0; i < fotek; i++) await pridatFotku(sql, p, ulozena.id, { obsahBase64: (await fotka()).toString('base64') });
+    const fotky = await sql`
+      SELECT a.id, a.path FROM attachments a JOIN pletarky_reference w ON w.id = a.pletarka_reference_id
+       WHERE w.public_id = ${ulozena.id} ORDER BY a.sort_order, a.id`;
+    assert.equal(fotky.length, fotek);
+    return { ref: ulozena.id, fotky };
+  }
+  const pocetPriloh = async (id) => (await sql`SELECT COUNT(*)::int AS n FROM attachments WHERE pletarka_id = ${id}`)[0].n;
+
   before(async () => {
     sql = postgres(lokalniDatabaze(), { max: 3, onnotice: () => {} });
     await serverBezi();
@@ -135,6 +156,8 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
       await sql`DELETE FROM shops WHERE id = ${shop.id}`;
       for (const { path: soubor } of soubory) await deleteAttachment(soubor).catch(() => {});
     }
+    for (const soubor of uklid.soubory) await deleteAttachment(soubor).catch(() => {});
+    if (uklid.users.length) await sql`DELETE FROM hr_payroll_runs WHERE user_id = ANY(${uklid.users})`;
     if (uklid.sids.length) await sql`DELETE FROM session WHERE sid = ANY(${uklid.sids})`;
     if (uklid.users.length) await sql`DELETE FROM users WHERE id = ANY(${uklid.users})`;
     await sql.end();
@@ -146,11 +169,11 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
     const { get, post } = bezPrava.req;
     // Stará i veřejná adresa: 403, žádné přesměrování na veřejné ID.
     const adresy = [stara(p.id), detail(p.id)];
-    for (const cesta of ['/crm/pletarky', `/crm/pletarky?tab=vse&q=${r}`, ...adresy.flatMap((d) => [d, `${d}?upravit=1`])]) {
+    for (const cesta of ['/crm/pletarky', `/crm/pletarky?tab=vse&q=${r}`, ...adresy.flatMap((d) => [d, `${d}?upravit=1`, `${d}/prilohy/1/nahled`])]) {
       assert.equal((await get(cesta)).status, 403, cesta);
     }
     for (const cesta of ['/crm/pletarky/vytvorit', ...adresy.flatMap((d) => [d, `${d}/potvrdit-email`, `${d}/pozvanka`,
-      `${d}/smazat`, `${d}/prilohy/1/smazat`])]) {
+      `${d}/smazat`, `${d}/prilohy/1/smazat`, `${d}/reference/${'0'.repeat(32)}/smazat`])]) {
       assert.equal((await post(cesta, { region: 'Jinde', email: email('prava-nova'), jmeno: 'X', souhlas_text: 'x' })).status, 403, cesta);
     }
     const ulozena = await radek(p.id);
@@ -519,24 +542,24 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal((await post('/crm/pletarky/neexistuje/potvrdit-email')).status, 404);
   });
 
-  test('ukázky práce: obrázek se nahraje pod náhodným jménem, jiný typ ne, smazání smaže i soubor', async () => {
+  test('ukázky práce: obrázek se uloží jako JPEG pod náhodným jménem, jiný typ ne, smazání smaže i soubor', async () => {
     const p = await pletarka('ukazky');
     const { get, post } = spravce.req;
     let res = await nahraj(p.id, [{ buf: PNG, mime: 'image/png', nazev: 'svetr.png' }]);
     assert.equal(res.headers.get('location'), `${detail(p.id)}?saved=ukazky`);
     const [a] = await sql`SELECT * FROM attachments WHERE pletarka_id = ${p.id}`;
-    assert.match(a.path, /^pletarka-[0-9a-f]{16}_\d+(-\d+)?\.png$/, 'jméno souboru nejde uhodnout');
-    assert.deepEqual([a.category, a.original_name, a.uploaded_by], ['ukazka', 'svetr.png', spravce.id]);
+    assert.match(a.path, /^pletarka-[0-9a-f]{16}_\d+(-\d+)?\.jpg$/, 'jméno souboru nejde uhodnout');
+    assert.deepEqual([a.category, a.mime, a.original_name, a.uploaded_by], ['ukazka', 'image/jpeg', 'svetr.png', spravce.id]);
     assert.ok(existsSync(path.join(MEDIA_DIR, a.path)));
 
     let html = await (await get(detail(p.id))).text();
     const prilohaUrl = await verejna(sql, `/doklady/priloha/${a.id}`);
     assert.match(prilohaUrl, /^\/doklady\/priloha\/[0-9a-f]{32}$/);
-    assert.ok(html.includes(prilohaUrl));
-    assert.ok(!html.includes(`/media/${a.path}`), 'náhled jen přes /doklady/priloha');
+    assert.ok(html.includes(`href="${prilohaUrl}"`) && html.includes(`src="${detail(p.id)}/prilohy/${a.id}/nahled"`));
+    assert.ok(!html.includes(`/media/${a.path}`), 'soubor ani náhled přes /media/');
     res = await get(prilohaUrl);
     assert.equal(res.status, 200);
-    assert.match(res.headers.get('content-type') || '', /^image\/png/);
+    assert.match(res.headers.get('content-type') || '', /^image\/jpeg/);
     assert.equal((await bezPrava.req.get(`/doklady/priloha/${a.id}`)).status, 403);
 
     res = await nahraj(p.id, [{ buf: PDF, mime: 'image/png', nazev: 'podvrh.png' }]);
@@ -556,6 +579,196 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal(res.headers.get('location'), `${detail(p.id)}?saved=ukazka`);
     assert.equal((await sql`SELECT COUNT(*)::int AS n FROM attachments WHERE id = ${a.id}`)[0].n, 0);
     assert.ok(!existsSync(path.join(MEDIA_DIR, a.path)), 'soubor se smazal z disku');
+  });
+
+  test('nahrání obsluhou: poloha a údaje o telefonu zmizí i z malého JPEG, PNG a WebP', async () => {
+    const ZNACKA = 'POLOHA-49-195';
+    const vstupy = await Promise.all(['jpeg', 'png', 'webp'].map((format) => sharp({ create: { width: 60, height: 40, channels: 3, background: '#aa3322' } })
+      .withExif({
+        IFD0: { Make: ZNACKA },
+        IFD3: { GPSLatitudeRef: 'N', GPSLatitude: '49/1 11/1 42/1', GPSLongitudeRef: 'E', GPSLongitude: '16/1 36/1 30/1' },
+      })
+      .toFormat(format).toBuffer()));
+    for (const buf of vstupy) assert.ok((await sharp(buf).metadata()).exif.includes(ZNACKA), 'nahraná fotka polohu má');
+
+    const p = await pletarka('poloha');
+    const res = await nahraj(p.id, vstupy.map((buf, i) => ({ buf, mime: 'image/jpeg', nazev: `${i}.jpg` })));
+    assert.equal(res.headers.get('location'), `${detail(p.id)}?saved=ukazky`);
+    const ulozene = await sql`SELECT path, mime, size::int AS size, category FROM attachments WHERE pletarka_id = ${p.id}`;
+    assert.equal(ulozene.length, 3);
+    for (const a of ulozene) {
+      const obsah = readFileSync(path.join(MEDIA_DIR, a.path));
+      const { format, exif, xmp } = await sharp(obsah).metadata();
+      assert.deepEqual([path.extname(a.path), a.mime, a.category, a.size, format, exif, xmp],
+        ['.jpg', 'image/jpeg', 'ukazka', obsah.length, 'jpeg', undefined, undefined]);
+      assert.ok(!obsah.includes(ZNACKA));
+    }
+  });
+
+  test('nahrání obsluhou: nečitelný obrázek se neuloží, ostatní ano, a hláška řekne proč', async () => {
+    const p = await pletarka('necitelna');
+    const dobra = { buf: PNG, mime: 'image/png', nazev: 'dobra.png' };
+    const uriznuta = { buf: (await fotka()).subarray(0, 200), mime: 'image/jpeg', nazev: 'uriznuta.jpg' };
+    const podvrh = { buf: PDF, mime: 'image/jpeg', nazev: 'podvrh.jpg' };
+    for (const [soubory, dotaz, celkem] of [
+      [[uriznuta], 'error=necitelny', 0],
+      [[uriznuta, dobra], 'saved=ukazky&error=necitelny', 1],
+      [[podvrh, uriznuta], 'error=necitelny', 1],
+      [[dobra, podvrh], 'saved=ukazky&error=typ', 2],
+    ]) {
+      const res = await nahraj(p.id, soubory);
+      assert.deepEqual([res.headers.get('location'), await pocetPriloh(p.id)], [`${detail(p.id)}?${dotaz}`, celkem]);
+    }
+    const html = await (await spravce.req.get(`${detail(p.id)}?error=necitelny`)).text();
+    assert.ok(html.includes('Některý obrázek nejde přečíst nebo má příliš velké rozlišení, neuložil se. Uložte ho jako JPG a nahrajte znovu.'));
+  });
+
+  test('nahrání obsluhou: profil smazaný během převodu ukázku nedostane a soubor nezůstane', async () => {
+    const p = await pletarka('smazana-behem', { stav: 'nespolupracuje' });
+    const buf = await fotka();
+    const { buf: ulozena } = await prevedFotku(buf);
+    // Jména ostatních souborů se můžou měnit pod rukama, jiné testy je mažou.
+    const zapsana = () => readdirSync(MEDIA_DIR).some((jmeno) => {
+      try {
+        return jmeno.startsWith('pletarka-') && readFileSync(path.join(MEDIA_DIR, jmeno)).equals(ulozena);
+      } catch {
+        return false;
+      }
+    });
+    const drzitel = postgres(lokalniDatabaze(), { max: 1, onnotice: () => {} });
+    let nahrani;
+    try {
+      // Smazání profilu drží jeho řádek, dokud nahrání nepřevede obrázek a nečeká na něj.
+      await drzitel.begin(async (tx) => {
+        const [{ pid }] = await tx`SELECT pg_backend_pid() AS pid`;
+        await tx`UPDATE pletarky SET profil_smazan_at = NOW() WHERE id = ${p.id}`;
+        nahrani = nahraj(p.id, [{ buf, mime: 'image/jpeg', nazev: 'pozde.jpg' }]);
+        let ceka = false;
+        for (let i = 0; i < 100 && !ceka; i++) {
+          await new Promise((res) => setTimeout(res, 50));
+          [{ ceka }] = await sql`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE ${pid} = ANY(pg_blocking_pids(pid))) AS ceka`;
+        }
+        assert.deepEqual([ceka, zapsana()], [true, true], 'soubor je na disku a nahrání čeká na profil');
+      });
+      assert.equal((await nahrani).headers.get('location'), `${detail(p.id)}?error=profil-smazan`);
+    } finally {
+      await nahrani?.catch(() => {});
+      await drzitel.end({ timeout: 5 });
+    }
+    assert.deepEqual([await pocetPriloh(p.id), zapsana()], [0, false]);
+  });
+
+  test('náhled: JPEG do 480 px, jen z příloh téhle pletařky; cizí číslo je 404 i správci se všemi právy', async () => {
+    const vse = await uzivatel('nahled-vse', { admin: true });
+    for (const klic of ['ucetnictvi.poptavky-vse', 'lide.mzdy']) {
+      await sql`INSERT INTO user_access (user_id, access_key, allowed) VALUES (${vse.id}, ${klic}, TRUE)`;
+    }
+    const p = await pletarka('nahled', { overen: new Date() });
+    const jina = await pletarka('nahled-jina');
+    const nahled = (aid) => vse.req.get(`${detail(p.id)}/prilohy/${aid}/nahled`);
+    const velikost = async (res) => {
+      const { format, width, height } = await sharp(Buffer.from(await res.arrayBuffer())).metadata();
+      return [format, width, height];
+    };
+
+    // Ukázka z registrace je na disku tak, jak přišla, tedy i velká. Malá fotka se nezvětší.
+    const velka = await pridejUkazku(sql, p.id, { buf: await fotka(1200, 800), mime: 'image/jpeg', originalName: 'velka.jpg', archive: true });
+    const { fotky: [zPrace] } = await prace(p.id, { fotek: 1 });
+    for (const [a, rozmer] of [[velka, [480, 320]], [zPrace, [48, 32]]]) {
+      const res = await nahled(a.id);
+      assert.deepEqual([res.status, res.headers.get('content-type'), res.headers.get('cache-control'), res.headers.get('x-content-type-options')],
+        [200, 'image/jpeg', 'private, max-age=86400', 'nosniff']);
+      assert.deepEqual(await velikost(res), ['jpeg', ...rozmer]);
+    }
+
+    // Obrázky, které tenhle správce otevřít smí, jen ne přes adresu téhle pletařky.
+    const ukazkaJine = await pridejUkazku(sql, jina.id, { buf: PNG, mime: 'image/png', archive: true });
+    const q = await zalozPoptavku(sql, {
+      shopId: shop.id, zdroj: 'rucne', prijatoAt: pred(30), typ: 'Upletení', nazev: 'Svetr', jmeno: 'Testovací Zákaznice', email: email('nahled-zakaznice'),
+    }, { prilohy: [{ buf: PNG, mime: 'image/png', originalName: 'predloha.png', category: 'predloha' }] });
+    const [predloha] = await sql`SELECT id, path FROM attachments WHERE poptavka_id = ${q.id}`;
+    const soubor = await saveAttachment(PNG, 'image/png', `test-paska-${r}`, { archive: true });
+    uklid.soubory.push(predloha.path, soubor.filename);
+    const mzda = `test_plet_mzda_${r}`;
+    await sql`INSERT INTO hr_payroll_runs (id, user_id, period, gross, net) VALUES (${mzda}, ${bezPrava.id}, DATE '2026-01-01', 1000, 900)`;
+    const [paska] = await sql`
+      INSERT INTO attachments (path, original_name, mime, size, category, payroll_run_id)
+      VALUES (${soubor.filename}, 'paska.png', 'image/png', ${PNG.length}, 'vyplatni_paska', ${mzda}) RETURNING id`;
+    for (const [co, a] of [['ukázka jiné pletařky', ukazkaJine], ['příloha poptávky', predloha], ['výplatní páska', paska]]) {
+      const cela = await vse.req.get(await verejna(sql, `/doklady/priloha/${a.id}`));
+      assert.deepEqual([cela.status, (await nahled(a.id)).status], [200, 404], co);
+    }
+
+    const [{ public_id: verejneId }] = await sql`SELECT public_id FROM attachments WHERE id = ${velka.id}`;
+    for (const aid of ['0', `-${velka.id}`, `0${velka.id}`, `${velka.id}.0`, `${velka.id}x`, `%20${velka.id}`, '1e3', '9'.repeat(15), '9'.repeat(40), 'x', '%00', verejneId]) {
+      assert.equal((await nahled(aid)).status, 404, aid);
+    }
+    assert.equal((await vse.req.get(`/crm/pletarky/neexistuje/prilohy/${velka.id}/nahled`)).status, 404);
+
+    // Soubor, ze kterého náhled udělat nejde: prohlížeč dostane celý a přesměrování si nepamatuje.
+    const vadna = await pridejUkazku(sql, p.id, { buf: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), crypto.randomBytes(64)]), mime: 'image/jpeg', archive: true });
+    const res = await nahled(vadna.id);
+    assert.deepEqual([res.status, res.headers.get('location'), res.headers.get('cache-control')],
+      [302, await verejna(sql, `/doklady/priloha/${vadna.id}`), 'no-store']);
+
+    // Soubor, který na disku chybí: 404 a stránka náhled nekreslí.
+    const obrazek = (a) => `src="${detail(p.id)}/prilohy/${a.id}/nahled"`;
+    const stranka = async () => (await vse.req.get(detail(p.id))).text();
+    let html = await stranka();
+    assert.ok(html.includes(obrazek(velka)) && html.includes(obrazek(zPrace)));
+    for (const a of [velka, zPrace]) {
+      await deleteAttachment(a.path);
+      assert.equal((await nahled(a.id)).status, 404);
+    }
+    html = await stranka();
+    assert.ok(!html.includes(obrazek(velka)) && !html.includes(obrazek(zPrace)) && html.includes(obrazek(vadna)));
+  });
+
+  test('práce z účtu: karta na detailu, smazání fotky i celé práce se soubory; práce jiné pletařky je 404', async () => {
+    const { get, post } = spravce.req;
+    const p = await pletarka('prace', { overen: new Date() });
+    const jina = await pletarka('prace-jina', { overen: new Date() });
+    const url = detail(p.id);
+    await nahraj(p.id, [{ buf: PNG, mime: 'image/png', nazev: 'ukazka.png' }]);
+    let html = await (await get(url)).text();
+    assert.ok(!html.includes('Práce z účtu') && html.includes('i s ukázkami práce (1)?'));
+
+    const svetr = await prace(p.id, { nazev: 'Svetr <b>s copánky</b>', rok: 2024, popis: 'Merino.\nVelikost M.', fotek: 2 });
+    await prace(p.id, { nazev: 'Zimní čepice', druh: 'cepice', rok: null });
+    const cizi = await prace(jina.id, { nazev: 'Cizí ponožky', druh: 'ponozky', fotek: 1 });
+    html = await (await get(url)).text();
+    assert.ok(html.includes('Práce z účtu') && !html.includes('Cizí ponožky') && !html.includes(p.id));
+    assert.ok(html.includes('Svetr &lt;b&gt;s copánky&lt;/b&gt;') && html.includes('>Svetr · 2024</div>') && html.includes('Merino.\nVelikost M.'));
+    assert.ok(html.indexOf('Zimní čepice') < html.indexOf('copánky'), 'od nejnovější');
+    assert.ok(html.includes('1 obrázek</span>'), 'fotky prací se mezi ukázky nepočítají');
+    assert.ok(html.includes('i s ukázkami práce (1) a pracemi z účtu (2)?'), 'potvrzení smazání profilu');
+    for (const f of svetr.fotky) {
+      assert.ok(html.includes(`href="${await verejna(sql, `/doklady/priloha/${f.id}`)}"`) && html.includes(`src="${url}/prilohy/${f.id}/nahled"`));
+    }
+
+    // Cizí, neplatné ani neexistující ID nic nesmaže, stejně jako číslo fotky jiné pletařky.
+    for (const ref of [cizi.ref, svetr.ref.toUpperCase(), '0'.repeat(32), 'x', String(svetr.fotky[0].id)]) {
+      assert.equal((await post(`${url}/reference/${ref}/smazat`)).status, 404, ref);
+    }
+    assert.equal((await post(`${detail(jina.id)}/reference/${svetr.ref}/smazat`)).status, 404);
+    assert.equal((await post(`/crm/pletarky/neexistuje/reference/${svetr.ref}/smazat`)).status, 404);
+    assert.equal((await post(`${url}/prilohy/${cizi.fotky[0].id}/smazat`)).status, 404);
+    assert.deepEqual([await pocetPriloh(p.id), await pocetPriloh(jina.id), naDisku(cizi.fotky[0])], [3, 1, true]);
+
+    let res = await post(`${url}/prilohy/${svetr.fotky[0].id}/smazat`);
+    assert.equal(res.headers.get('location'), `${url}?saved=ukazka`);
+    html = await (await get(`${url}?saved=ukazka`)).text();
+    assert.ok(html.includes('✓ Fotka smazána') && html.includes('copánky'), 'práce zůstala');
+    assert.deepEqual(svetr.fotky.map(naDisku), [false, true]);
+    res = await post(`${url}/prilohy/${svetr.fotky[0].id}/smazat`);
+    assert.deepEqual([res.status, await res.text()], [404, 'Fotka nenalezena'], 'podruhé už není co');
+
+    res = await post(`${url}/reference/${svetr.ref}/smazat`);
+    assert.equal(res.headers.get('location'), `${url}?saved=prace`);
+    html = await (await get(`${url}?saved=prace`)).text();
+    assert.ok(html.includes('✓ Práce smazána i s fotkami') && !html.includes('copánky') && html.includes('Zimní čepice'));
+    assert.deepEqual([await pocetPriloh(p.id), naDisku(svetr.fotky[1])], [1, false], 'zbyla jen ukázka');
+    assert.equal((await post(`${url}/reference/${svetr.ref}/smazat`)).status, 404, 'podruhé už není co');
   });
 
   test('smazání profilu: spolupracující zmizí celá, vyřazená nechá záznam, záznam se smaže až po lhůtě', async () => {

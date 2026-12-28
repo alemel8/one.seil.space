@@ -62,6 +62,7 @@ import {
   zeptatSeZakaznika,
 } from '../pletarky-otazky.js';
 import { TYPY_PREDLOHY } from '../pletarky-zadani.js';
+import { ukazkyPletarek } from '../pletarky-reference.js';
 
 export const CESTA = '/ucetnictvi/poptavky';
 
@@ -533,6 +534,7 @@ export default async function poptavkyRoutes(fastify) {
       jmenaPletarek(data.udalosti),
     ]);
     const karta = p.shop_id && p.vyrobni_kroky ? await kartaPletarek(p, soubory) : null;
+    const smiPletarky = request.user.can('crm.pletarky');
     const hlaskaKarty = otazka ? 'pletarky' : kartaHlasky(dotaz);
     const otevritOsloveni = ciselneId(parametr(dotaz.osloveni));
     const proc = prekazkaSmazani(p, nabidky, { otevreneOsloveni: await maOtevreneOsloveni(sql, p.id) });
@@ -544,7 +546,9 @@ export default async function poptavkyRoutes(fastify) {
       ...karta, STAVY_OSLOVENI, STARI_DNI, otevritOsloveni, otazka,
       // Vybrat ze staré karty: hláška rovnou ukáže, co pletařka odpověděla teď.
       zmenenaOdpoved: ciselneId(parametr(dotaz.vyber)),
-      smiPletarky: request.user.can('crm.pletarky'), smiNastaveniEshopu: request.user.can('nastaveni.eshopy'),
+      smiPletarky, smiNastaveniEshopu: request.user.can('nastaveni.eshopy'),
+      // Fotky prací a ukázky u pletařek, které jde vybrat, jen s právem na Pletařky.
+      ukazkyOslovenych: karta && smiPletarky ? await ukazkyPletarek(sql, osloveni.map(o => o.pletarka_id)) : null,
       eshop, vsechny: eshopyKVyberu, SEIL, lide, JAZYKY, KATEGORIE_PRILOH_POPTAVKY, ZDROJE_POPTAVEK, STAVY_POPISKY: STAVY_POPTAVEK,
       stavy: stavyProEshop({ vyrobni_kroky: p.vyrobni_kroky }),
       soucet: soucetRadku(data.polozky),

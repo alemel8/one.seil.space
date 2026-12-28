@@ -8,8 +8,12 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import path from 'node:path';
+import { unlink } from 'node:fs/promises';
 import postgres from 'postgres';
 import puppeteer from 'puppeteer';
+import sharp from 'sharp';
+import { MEDIA_DIR } from '../src/attachments.js';
 import { odpovidatNaPotvrzeni } from './pomocnici/potvrzeni.js';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi, prihlas } from './pomocnici/server.js';
 
@@ -108,6 +112,15 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
               ${'O mně 1\nO mně 2'}, '12345679', 'Testovací Pletařka s.r.o.', '1234', 'Z-BOX Testov', 'Souhlas z formuláře', '2026-02-01T10:00:00Z',
               '2026-02-01T10:00:00Z', '2028-02-29', ${'Pozn 1\nPozn 2'}, '2026-02-04T09:00:00Z', 'import', ${`ext-${r}`}, ${['recKolo1', 'recKolo2']}, TRUE)`;
     await sql`INSERT INTO pletarky (id, contact_id, shop_id, zdroj, smazat_po) VALUES (${f.plet2}, ${f.pk2}, ${f.shop.id}, 'formular-novy', '2027-02-01')`;
+    // Plná má i ukázku práce a práci z účtu s fotkou. Soubory na disku jsou, ať jejich formuláře na stránce opravdu leží.
+    const [prace] = await sql`INSERT INTO pletarky_reference (pletarka_id, externi_id, nazev, druh, rok, popis)
+      VALUES (${f.plet}, ${`prace-${r}`}, 'Testovací svetr', 'svetry', 2025, ${'Popis 1\nPopis 2'}) RETURNING id`;
+    f.soubory = [`kolo-ukazka-${r}.jpg`, `kolo-fotka-${r}.jpg`];
+    for (const [i, soubor] of f.soubory.entries()) {
+      await sharp({ create: { width: 40, height: 30, channels: 3, background: '#b45309' } }).jpeg().toFile(path.join(MEDIA_DIR, soubor));
+      await sql`INSERT INTO attachments (path, original_name, mime, size, category, sort_order, pletarka_id, pletarka_reference_id)
+        VALUES (${soubor}, 'fotka.jpg', 'image/jpeg', 700, ${i ? 'reference' : 'ukazka'}, ${i}, ${f.plet}, ${i ? prace.id : null})`;
+    }
     // Vydané nabídky: odeslaná se vším vyplněným (jazyk mimo nabídku, kontakt cizí firmy, sleva
     // a doprava) a prázdná rozpracovaná jen s e-mailem. Jdou s poptávkou (ON DELETE CASCADE).
     f.nab = `kolonab${r}`; f.nab2 = `kolonac${r}`;
@@ -155,6 +168,7 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
 
   after(async () => {
     await browser?.close();
+    for (const soubor of f.soubory ?? []) await unlink(path.join(MEDIA_DIR, soubor)).catch(() => {});
     if (!sql) return;
     if (nastaveni) await sql`UPDATE company_settings SET ${sql(nastaveni, ...FIRMA_SLOUPCE, 'updated_at')} WHERE id = ${nastaveni.id}`;
     else if (f.novaNastaveni) await sql`DELETE FROM company_settings WHERE id = ${f.novaNastaveni.id}`;
@@ -252,7 +266,16 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
   test('přijatá nabídka schválená: ceny s DPH, desetinné počty a ceny, řádek bez ceny', () => kolo(`/ucetnictvi/prijate-nabidky/${f.pn}?upravit=1`, nakup(f.pn)));
   test('přijatá nabídka prázdná', () => kolo(`/ucetnictvi/prijate-nabidky/${f.pn2}?upravit=1`, nakup(f.pn2)));
   // Pletařka: formulář zapisuje jen sloupce SLOUPCE_FORMULARE, ostatní jsou jen ke čtení a musí zůstat.
-  test('pletařka plná: vyřazená, dovednosti, kapacita a všechny sloupce profilu', () => kolo(`/crm/pletarky/${f.plet}?upravit=1`, radek('pletarky', f.plet)));
+  // Ukázky a práce z účtu mají na stránce svoje formuláře mezi poli, Uložit záznamu na ně nesahá.
+  const pletarka = (id) => async () => ({
+    ...(await radek('pletarky', id)()),
+    prace: [...await sql`SELECT * FROM pletarky_reference WHERE pletarka_id = ${id} ORDER BY id`],
+    prilohy: [...await sql`SELECT * FROM attachments WHERE pletarka_id = ${id} ORDER BY sort_order, id`],
+  });
+  test('pletařka plná: vyřazená, dovednosti, kapacita, všechny sloupce profilu, ukázka i práce z účtu', async () => {
+    await kolo(`/crm/pletarky/${f.plet}?upravit=1`, pletarka(f.plet));
+    assert.equal(await page.$$eval('#prace form', (formulare) => formulare.length), 2, 'smazání práce a fotky na stránce je');
+  });
   test('pletařka prázdná: bez dovedností a kapacity', () => kolo(`/crm/pletarky/${f.plet2}?upravit=1`, radek('pletarky', f.plet2)));
   test('Můj profil', () => kolo('/profil?upravit=1', radek('users', f.admin.id), { tlacitko: '.card-header-akce .upravit-ulozit' }));
   // Detail přijaté objednávky, záložka Ekonomika: Uložit beze změny nechá nákup dopravy NULL (řádek nevznikne)

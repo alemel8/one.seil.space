@@ -430,6 +430,9 @@ describe('mapování URL na položku katalogu', () => {
 
   test('vedlejší cesty patří ke své sekci', () => {
     assert.equal(key('/crm/smlouvy/9/smazat'), 'crm.firmy');
+    // Fotky a práce pletařky hlídá právo na Pletařky, i když je odkazuje karta poptávky.
+    assert.equal(key('/crm/pletarky/9/prilohy/7/nahled'), 'crm.pletarky');
+    assert.equal(key(`/crm/pletarky/9/reference/${'0'.repeat(32)}/smazat`), 'crm.pletarky');
     // Seznam zálohových faktur hlídá právo Vydaných faktur, detail bydlí pod nimi.
     assert.equal(key('/ucetnictvi/zalohove-faktury'), 'ucetnictvi.vydane-faktury');
     assert.equal(key('/ucetnictvi/zalohove-faktury?q=ZF&page=2'), 'ucetnictvi.vydane-faktury');

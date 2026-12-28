@@ -68,7 +68,8 @@
 // v55: Katalog s nákupem, marží a cenou na trhu (obchod.js, obchod.css); podle verze je zvenku vidět nasazení migrace 105
 // v56: Katalog s filtry, řazením a drženou hlavičkou tabulky (obchod.css)
 // v57: dotazy pletařek k zakázkám na kartě poptávky (bez změny statických souborů); podle verze je zvenku vidět nasazení migrace 106
-const CACHE_NAME = 'one-seil-v57';
+// v58: práce pletařek na jejich kartě a na kartě poptávky (bez změny statických souborů); podle verze je zvenku vidět nasazení migrací 107 a 108
+const CACHE_NAME = 'one-seil-v58';
 
 // Při instalaci – předcache jen statické assets
 self.addEventListener('install', event => {

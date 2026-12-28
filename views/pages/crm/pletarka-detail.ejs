@@ -20,15 +20,22 @@
   const textDovednosti = vybrane.map(k => dovednosti.get(k) || k).join(', ');
   const ucetAktivni = Boolean(p.ucet_registrovany && p.ucet_aktivni);
   const obrazky = ukazky.filter(f => !f.missing && /^image\/(jpeg|png|webp|gif)$/.test(f.mime || ''));
+  const prace = locals.prace || [];
   const smiKontakty = user.can('crm.kontakty');
 
+  // Co s profilem zmizí: jen to, co pletařka má.
+  const zmizi = [
+    ukazky.length ? `ukázkami práce (${ukazky.length})` : '',
+    prace.length ? `pracemi z účtu (${prace.length})` : '',
+  ].filter(Boolean).join(' a ');
+  const iSCim = zmizi ? ` i s ${zmizi}` : '';
   const potvrzeniSmazani = zaznam
     ? 'Smazat záznam vyřazené pletařky? Pak se může z účtu znovu registrovat. Zákaznický účet v e-shopu zůstane. Akce nejde vrátit.'
     : (poLhute
-      ? 'Lhůta uchování uplynula. Smazat profil celý' + (ukazky.length ? ` i s ukázkami práce (${ukazky.length})` : '') + ', bez záznamu? Pletařka se pak může z účtu registrovat znovu. Zákaznický účet v e-shopu zůstane. Akce nejde vrátit.'
+      ? 'Lhůta uchování uplynula. Smazat profil celý' + iSCim + ', bez záznamu? Pletařka se pak může z účtu registrovat znovu. Zákaznický účet v e-shopu zůstane. Akce nejde vrátit.'
       : (p.stav === 'nespolupracuje'
-        ? 'Smazat profil' + (ukazky.length ? ` i s ukázkami práce (${ukazky.length})` : '') + '? Pletařka je vyřazená, proto po ní zůstane záznam se stavem a lhůtou, bez osobních údajů profilu, a novou registraci se slevou nedostane. Zákaznický účet v e-shopu zůstane. Akce nejde vrátit.'
-        : 'Smazat profil pletařky' + (ukazky.length ? ` i s ukázkami práce (${ukazky.length})` : '') + '? Zákaznický účet v e-shopu zůstane. Akce nejde vrátit.'));
+        ? 'Smazat profil' + iSCim + '? Pletařka je vyřazená, proto po ní zůstane záznam se stavem a lhůtou, bez osobních údajů profilu, a novou registraci se slevou nedostane. Zákaznický účet v e-shopu zůstane. Akce nejde vrátit.'
+        : 'Smazat profil pletařky' + iSCim + '? Zákaznický účet v e-shopu zůstane. Akce nejde vrátit.'));
   const potvrzeniPozvanky = `Poslat na ${p.email} e-mail s odkazem k nastavení hesla? Odkaz platí 14 dní, dřívější odkazy přestanou platit.`;
 %>
 
@@ -142,7 +149,7 @@
         <div class="plet-nahledy">
           <% obrazky.forEach(function (f) { %>
           <a href="/doklady/priloha/<%= f.id %>" target="_blank" rel="noopener" title="<%= f.original_name %>">
-            <img src="/doklady/priloha/<%= f.id %>" alt="<%= f.original_name %>" loading="lazy" decoding="async" width="96" height="96">
+            <img src="<%= url %>/prilohy/<%= f.id %>/nahled" alt="<%= f.original_name %>" loading="lazy" decoding="async" width="96" height="96">
           </a>
           <% }) %>
         </div>
@@ -157,6 +164,52 @@
         </form>
       </div>
     </div>
+
+    <%# Práce, které si pletařka ukládá v účtu e-shopu. Obsluha je nemění, jen maže. %>
+    <% if (prace.length) { %>
+    <div class="card" id="prace">
+      <div class="card-header plet-hlavicka">
+        <h2 class="plet-nadpis">Práce z účtu</h2>
+        <span class="sekundarni" style="font-size:13px;"><%= prace.length %></span>
+      </div>
+      <div class="card-body">
+        <ul class="plet-prace" aria-label="Práce z účtu">
+          <% prace.forEach(function (r) { const fotky = r.fotky.filter(f => !f.missing); %>
+          <li>
+            <div class="plet-prace-hlava">
+              <div class="plet-stitek-udaje">
+                <strong><%= r.nazev %></strong>
+                <div class="plet-stitek-meta"><%= [r.druh, r.rok].filter(Boolean).join(' · ') %></div>
+              </div>
+              <form method="post" action="<%= url %>/reference/<%= r.id %>/smazat" class="jen-zobrazeni"
+                    data-potvrdit-nadpis="Smazat práci „<%= r.nazev %>“<%= r.fotky.length ? ' i s fotkami' : '' %>?"
+                    data-potvrdit="Zmizí i pletařce v účtu. Akce nejde vrátit.">
+                <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);">Smazat práci</button>
+              </form>
+            </div>
+            <% if (r.popis) { %><p class="plet-prace-popis"><%= r.popis %></p><% } %>
+            <% if (fotky.length) { %>
+            <div class="plet-nahledy">
+              <% fotky.forEach(function (f, i) { %>
+              <div class="plet-fotka">
+                <a href="/doklady/priloha/<%= f.id %>" target="_blank" rel="noopener">
+                  <img src="<%= url %>/prilohy/<%= f.id %>/nahled" alt="<%= r.nazev %>, fotka <%= i + 1 %>" loading="lazy" decoding="async" width="96" height="96">
+                </a>
+                <form method="post" action="<%= url %>/prilohy/<%= f.id %>/smazat" class="jen-zobrazeni"
+                      data-potvrdit-nadpis="Smazat fotku práce „<%= r.nazev %>“?"
+                      data-potvrdit="Zmizí i pletařce v účtu. Akce nejde vrátit.">
+                  <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);" aria-label="Smazat fotku <%= i + 1 %> práce <%= r.nazev %>">Smazat</button>
+                </form>
+              </div>
+              <% }) %>
+            </div>
+            <% } %>
+          </li>
+          <% }) %>
+        </ul>
+      </div>
+    </div>
+    <% } %>
 
     <% } %>
 
@@ -416,6 +469,16 @@
 .plet-nahledy img { width: 96px; height: 96px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); background: var(--gray-50); display: block; }
 .plet-nahrat { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
 .plet-nahrat .form-control { flex: 1 1 200px; min-width: 0; }
+.plet-prace { list-style: none; margin: 0; padding: 0; font-size: 13.5px; line-height: 1.5; }
+.plet-prace > li { padding: 14px 0; border-bottom: 1px solid var(--border); }
+.plet-prace > li:first-child { padding-top: 0; }
+.plet-prace > li:last-child { padding-bottom: 0; border-bottom: 0; }
+.plet-prace form { margin: 0; }
+.plet-prace-hlava { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.plet-prace-hlava form { flex: none; }
+.plet-prace-popis { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.plet-prace .plet-nahledy { margin: 10px 0 0; }
+.plet-fotka { display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .plet-osloveni a { color: var(--link); }
 .plet-osloveni .sekundarni { margin-top: 2px; font-family: var(--font-primary); }
 .plet-osloveni .plet-datum { white-space: nowrap; }

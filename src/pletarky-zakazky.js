@@ -49,7 +49,9 @@
 // Po rozhodnutí (vybraná jiná, poptávka uzavřená, nebo oslovení nevybrané či
 // zrušené) dostane nevybraná jen číslo, druh a výsledek, bez zadání
 // a předlohy. Podmínky jsou v src/pletarky-podminky.js, dotazy k zakázkám
-// v src/pletarky-otazky.js. Výslovné seznamy polí jsou v zakazkaProApi(),
+// v src/pletarky-otazky.js. Upletenou zakázku si pletařka smí uložit mezi svoje
+// práce (src/pletarky-reference.js); detail jen řekne, jestli to jde, nebo
+// která práce to je. Výslovné seznamy polí jsou v zakazkaProApi(),
 // zakazkaDetailProApi() a docs/api.md.
 
 import path from 'node:path';
@@ -711,15 +713,23 @@ const STAV_ZAKAZKY = Object.freeze({
 });
 export const stavZakazky = (stavPoptavky) => STAV_ZAKAZKY[stavPoptavky] ?? 'ceka';
 
+/**
+ * Upletla pletařka tuhle zakázku (je vybraná a zakázka je Upleteno nebo
+ * Hotovo)? Jen takovou si smí uložit mezi svoje práce. Bere řádek oslovení
+ * se stavem poptávky { stav, stav_poptavky }.
+ */
+export const jeUpletena = (r) => r.stav === 'vybrana' && ['upleteno', 'hotovo'].includes(stavZakazky(r.stav_poptavky));
+
 /** 'plny' = Spolupracuje s potvrzenou adresou; jinak 'vybrana' (jen rozpracovaná vybraná zakázka). */
 export const pristupKZakazkam = (p) => (maPlnyPristup(p) ? 'plny' : 'vybrana');
 
 /**
  * Oslovení pletařky viditelná v administraci (bez zámku), i s počtem odpovědí
- * na dotazy, které si ještě nezobrazila, a s tím, jestli její dotaz čeká na
- * odpověď. p = profil z pletarkaProEshop(). Údaje zákazníka se čtou jen kvůli
- * čištění zadání, ven nejdou (zakazkaProApi). Stejnou viditelnost má
- * kVyrizeni v poctyZakazek() (src/pletarky.js).
+ * na dotazy, které si ještě nezobrazila, s tím, jestli její dotaz čeká na
+ * odpověď, a s id práce, kterou si ze zakázky uložila. p = profil
+ * z pletarkaProEshop(). Údaje zákazníka se čtou jen kvůli čištění zadání, ven
+ * nejdou (zakazkaProApi). Stejnou viditelnost má kVyrizeni v poctyZakazek()
+ * (src/pletarky.js).
  */
 async function radkyZakazek(sql, p, shopId, { rid = null } = {}) {
   return sql`
@@ -730,7 +740,8 @@ async function radkyZakazek(sql, p, shopId, { rid = null } = {}) {
            ${jinaVybranaSql(sql)} AS jina_vybrana,
            (SELECT COUNT(*)::int FROM poptavky_otazky t
              WHERE ${dotazOsloveniSql(sql)} AND ${novaOdpovedSql(sql)}) AS nove_odpovedi,
-           ${cekaNaDilnuSql(sql)} AS ceka_na_dilnu
+           ${cekaNaDilnuSql(sql)} AS ceka_na_dilnu,
+           (SELECT w.public_id FROM pletarky_reference w WHERE w.osloveni_id = o.id) AS prace
       FROM poptavky_pletarky o
       JOIN poptavky q                ON q.id = o.poptavka_id
       LEFT JOIN poptavky_rozeslani r ON r.poptavka_id = o.poptavka_id
@@ -824,7 +835,9 @@ export async function zakazkyProApi(sql, p, shopId) {
  * predlohy [{ id, nazev, typ }] ke stažení (jen obrázky, které jde poslat),
  * predlohaPoVyberu (předlohu dostane až vybraná), predlohaZvlast (předlohu
  * smí dostat, ale některou nejde vydat jako obrázek, dostane ji zvlášť),
- * lzeSePtat (oslovení je ve hře) a otazky (otazkyProApi()). Null = nenalezeno.
+ * lzeSePtat (oslovení je ve hře), otazky (otazkyProApi()) a jen u vybrané
+ * reference (id práce, kterou si z ní uložila, jinak null) a lzeReference
+ * (smí si ji mezi práce uložit). Null = nenalezeno.
  */
 export async function zakazkaDetailProApi(sql, p, shopId, rid) {
   const oid = ciselneId(rid);
@@ -849,6 +862,8 @@ export async function zakazkaDetailProApi(sql, p, shopId, rid) {
     predlohaZvlast: smiPredlohu(r) && predlohy.length < radkyPredloh.length,
     lzeSePtat: jeVeHre({ ...r, pletarka_stav: p.stav, profil_smazan_at: p.profil_smazan_at }),
     otazky: await otazkyProApi(sql, r),
+    reference: r.stav === 'vybrana' ? r.prace : null,
+    lzeReference: jeUpletena(r) && maPlnyPristup(p) && r.prace === null,
   };
 }
 

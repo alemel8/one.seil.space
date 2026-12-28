@@ -81,11 +81,12 @@ export function podZamkemFotek(fn) {
 let sharpNastaven = false;
 
 /**
- * sharp pro fotky katalogu, nebo null. Při prvním použití nastaví jedno
- * vlákno a vypne cache; nastavení je globální, compressImage() příloh tím
- * jen zpomalí, což je na sdíleném VPS v pořádku.
+ * sharp pro fotky katalogu a prací pletařek (src/pletarky-fotky.js), nebo
+ * null. Při prvním použití nastaví jedno vlákno a vypne cache; nastavení je
+ * globální, compressImage() příloh tím jen zpomalí, což je na sdíleném VPS
+ * v pořádku.
  */
-async function sharpProFotky() {
+export async function sharpProFotky() {
   const sharp = await loadSharp();
   if (sharp && !sharpNastaven) {
     sharp.concurrency(1);

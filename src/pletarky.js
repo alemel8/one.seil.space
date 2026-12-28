@@ -17,7 +17,8 @@
 //
 // Osobní údaje: do logu jen id, nikdy jméno, e-mail ani telefon. Ukázky
 // práce mají v názvu souboru náhodnou část (nazevSouboruUkazky) a stahují se
-// jen přes /doklady/priloha s právem crm.pletarky (pravidlo v src/attachments.js).
+// jen s právem crm.pletarky: celé přes /doklady/priloha (pravidlo
+// v src/attachments.js), zmenšené jako náhled na detailu (src/routes/pletarky.js).
 //
 // Etapa 2 (migrace 066, rozesílání poptávek, src/pletarky-rozeslani.js
 // a src/pletarky-zakazky.js) sem přidává oslovení pletařky: počty zakázek
@@ -27,7 +28,8 @@
 // oslovení, nikdy řádek poptávky; události historie k poptávkám píše až po
 // commitu (hlavička src/pletarky-rozeslani.js). Dotazy pletařky k zakázkám
 // (migrace 106, src/pletarky-otazky.js) mizí s profilem, společná upřesnění
-// poptávky, která z nich vznikla, zůstávají.
+// poptávky, která z nich vznikla, zůstávají. S profilem mizí i práce, které si
+// pletařka uložila v účtu (migrace 107, src/pletarky-reference.js).
 
 import { randomBytes, createHash } from 'node:crypto';
 import { generateId } from './db.js';
@@ -39,6 +41,7 @@ import { pridejMesice, radek, text, platnyEmail, typSouboru, zapisUdalost } from
 import {
   LZE_ODPOVEDET, UZAVRENE, cekaNaDilnuSql, dotazOsloveniSql, novaOdpovedSql, plnyPristupSql, viditelnaSql, zuzenaSql,
 } from './pletarky-podminky.js';
+import { prevedFotku } from './pletarky-fotky.js';
 
 // ── Číselníky ──────────────────────────────────────────────────
 
@@ -157,9 +160,9 @@ export const popisStavuPletarky = (stav) => (STAVY_PLETAREK.find(([k]) => k === 
 /** Stejná pravidla jako telefon ve formulářích e-shopu: číslice, mezery, + ( ) / - a aspoň 9 číslic. */
 const TELEFON = /^[+0-9 ()/-]+$/;
 const BCRYPT = /^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/;
-/** ID odeslání z prohlížeče (registrace, dotaz k zakázce): druhé odeslání téhož nic nezdvojí. */
+/** ID odeslání z prohlížeče (registrace, dotaz k zakázce, práce): druhé odeslání téhož nic nezdvojí. */
 export const EXTERNI_ID = /^[A-Za-z0-9_-]{8,100}$/;
-const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+export const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 
 // ── Čištění vstupu ─────────────────────────────────────────────
 
@@ -170,7 +173,7 @@ const objekt = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : nul
  * Cokoli jiného (objekt, pole, boolean) je null = neplatné. Jednořádkové
  * pole bez řídicích znaků a se sbalenými mezerami, víceřádkové s \n.
  */
-function textPole(v, { viceradkove = false } = {}) {
+export function textPole(v, { viceradkove = false } = {}) {
   if (v === null || v === undefined) return '';
   const s = typeof v === 'number' && Number.isFinite(v) ? String(v) : v;
   if (typeof s !== 'string') return null;
@@ -596,7 +599,10 @@ export async function zalozPletarku(tx, {
   return radek;
 }
 
-/** Profil podle id se vším, co detail ukazuje: { pletarka, ukazky }, nebo null. */
+/**
+ * Profil podle id: { pletarka, ukazky }, nebo null. Ukázky jsou bez fotek
+ * prací z účtu, ty čte praceProObsluhu() (src/pletarky-reference.js).
+ */
 export async function pletarkaDetail(sql, id) {
   const [pletarka] = await sql`
     SELECT ${sloupceP(sql)},
@@ -927,11 +933,12 @@ async function zapisSmazaniProfilu(sql, pletarkaId, poptavky, { uzivatelId, log 
 
 /**
  * Smazání profilu (odvolání souhlasu z e-shopu, nebo obsluha). Zákaznický
- * účet zůstává. Soubory ukázek se mažou z disku až po commitu, a jen ty, na
- * které už nic neukazuje (postup jako smazání poptávky, src/routes/poptavky.js).
+ * účet zůstává. Práce z účtu, jejich fotky i ukázky práce zmizí vždy. Soubory
+ * se mažou z disku až po commitu, a jen ty, na které už nic neukazuje (postup
+ * jako smazání poptávky, src/routes/poptavky.js).
  *
- *  - Stav Spolupracuje (nebo `uplne`): řádek zmizí celý, přílohy, oslovení
- *    a dotazy k zakázkám kaskádou.
+ *  - Stav Spolupracuje (nebo `uplne`): řádek zmizí celý, přílohy, práce,
+ *    oslovení a dotazy k zakázkám kaskádou.
  *  - Stav Nespolupracuje: zůstane záznam jen se stavem, lhůtou
  *    a profil_smazan_at, bez osobních údajů profilu. Nová registrace účtu
  *    pak skončí 409 uz-pletarka. `uplne` (obsluha po lhůtě) smaže i záznam.
@@ -946,9 +953,9 @@ async function zapisSmazaniProfilu(sql, pletarkaId, poptavky, { uzivatelId, log 
  *
  * Do historie otevřených poptávek, kde měla oslovení, se po commitu zapíše
  * událost (`log` dostane jen selhání). Vrací { ok: true, zachovanZaznam,
- * priloh, poptavky: [{ id, cislo, shop_id, vyrizuje, nabidka, dotaz }] }
- * (ty otevřené poptávky, pro pushZrusenaRegistrace()), { chyba }, nebo null
- * (nenalezena).
+ * priloh (ukázky i fotky prací), poptavky: [{ id, cislo, shop_id, vyrizuje,
+ * nabidka, dotaz }] } (ty otevřené poptávky, pro pushZrusenaRegistrace()),
+ * { chyba }, nebo null (nenalezena).
  */
 export async function smazatPletarku(sql, id, { uplne = false, uzivatelId = null, log = null } = {}) {
   const vysledek = await sql.begin(async (tx) => {
@@ -956,12 +963,14 @@ export async function smazatPletarku(sql, id, { uplne = false, uzivatelId = null
     if (!p) return null;
     await tx`SELECT id FROM poptavky_pletarky WHERE pletarka_id = ${p.id} ORDER BY id FOR UPDATE`;
     if (await maAktivniZakazku(tx, p.id)) return { chyba: 'aktivni-zakazka' };
+    // Ukázky i fotky prací: vlastníkem obojích je pletařka.
     const soubory = (await tx`SELECT path FROM attachments WHERE pletarka_id = ${p.id}`).map((x) => x.path);
     // Záznam po odvolání už v historii poptávek je, jeho pozdější smazání tam nic nového neřekne.
     const poptavky = p.profil_smazan_at ? [] : await otevrenePoptavky(tx, p.id);
     const zachovat = p.stav === 'nespolupracuje' && !uplne;
     if (zachovat) {
       await tx`DELETE FROM attachments WHERE pletarka_id = ${p.id}`;
+      await tx`DELETE FROM pletarky_reference WHERE pletarka_id = ${p.id}`;
       await tx`DELETE FROM poptavky_otazky WHERE osloveni_id IN (SELECT id FROM poptavky_pletarky WHERE pletarka_id = ${p.id})`;
       await tx`UPDATE poptavky_pletarky SET zprava = '' WHERE pletarka_id = ${p.id} AND zprava <> ''`;
       await tx`
@@ -975,7 +984,7 @@ export async function smazatPletarku(sql, id, { uplne = false, uzivatelId = null
          WHERE id = ${p.id}
       `;
     } else {
-      // Přílohy, oslovení i dotazy jdou s profilem (ON DELETE CASCADE).
+      // Přílohy, práce, oslovení i dotazy jdou s profilem (ON DELETE CASCADE).
       await tx`DELETE FROM pletarky WHERE id = ${p.id}`;
     }
     // Soubor, na který ještě něco ukazuje, zůstane.
@@ -1003,12 +1012,16 @@ export const nazevSouboruUkazky = () => `pletarka-${randomBytes(8).toString('hex
 
 /**
  * Uloží soubor ukázky na disk (mimo transakci). archive: true = beze změny
- * (z API e-shopu, typ ověřený podle prvních bajtů); false = obrázek se
- * zmenší jako doklady (ruční nahrání obsluhou).
- * Vrací { filename, mime, size, sha }.
+ * (z API e-shopu, typ ověřený podle prvních bajtů, metadata odstranil web);
+ * false = nový JPEG bez metadat jako u fotek prací (ruční nahrání obsluhou,
+ * src/pletarky-fotky.js), k originálu se nevrací. Otisk je z přijatých dat.
+ * `sharp` jde předat (test bez knihovny).
+ * Vrací { filename, mime, size, sha }, u převodu i { chyba } z prevedFotku().
  */
-export async function ulozSouborUkazky(buf, mime, { log = null, archive = true } = {}) {
-  const saved = await saveAttachment(buf, mime, nazevSouboruUkazky(), { log, archive });
+export async function ulozSouborUkazky(buf, mime, { log = null, archive = true, sharp } = {}) {
+  const prevod = archive ? { buf } : await prevedFotku(buf, { sharp });
+  if (prevod.chyba) return prevod;
+  const saved = await saveAttachment(prevod.buf, archive ? mime : 'image/jpeg', nazevSouboruUkazky(), { log, archive: true });
   return { ...saved, sha: createHash('sha256').update(buf).digest('hex') };
 }
 
@@ -1027,17 +1040,27 @@ export async function zapisUkazku(tx, pletarkaId, soubor, { originalName = '', u
 }
 
 /**
- * Ukázka k existujícímu profilu najednou: soubor na disk, pak řádek. Když
- * zápis do databáze selže, soubor se smaže. Pro nahrání obsluhou.
+ * Ukázka k existujícímu profilu najednou: soubor na disk, pak řádek. Pro
+ * nahrání obsluhou. Převod trvá i sekundy, proto se profil zamkne a ověří až
+ * po něm: když ho mezitím někdo smazal, zbyl z něj třeba jen záznam a cizí
+ * klíč by ukázku nezastavil. Když se řádek nezapíše, soubor se smaže; když
+ * spadne spojení až při potvrzení transakce, zůstane, řádek v databázi být může.
+ * Vrací řádek přílohy, nebo { chyba }: 'profil-smazan', nebo kód převodu
+ * z ulozSouborUkazky().
  */
-export async function pridejUkazku(sql, pletarkaId, { buf, mime, originalName = '', uzivatelId = null, airtableId = null, archive = false, log = null }) {
-  const soubor = await ulozSouborUkazky(buf, mime, { log, archive });
+export async function pridejUkazku(sql, pletarkaId, { buf, mime, originalName = '', uzivatelId = null, airtableId = null, archive = false, sharp, log = null }) {
+  const soubor = await ulozSouborUkazky(buf, mime, { log, archive, sharp });
+  if (soubor.chyba) return soubor;
+  let ukazka = null;
   try {
-    return await zapisUkazku(sql, pletarkaId, soubor, { originalName, uzivatelId, airtableId });
-  } catch (err) {
-    await deleteAttachment(soubor.filename).catch(() => {});
-    throw err;
+    await sql.begin(async (tx) => {
+      const [p] = await tx`SELECT profil_smazan_at FROM pletarky WHERE id = ${pletarkaId} FOR UPDATE`;
+      if (p && !p.profil_smazan_at) ukazka = await zapisUkazku(tx, pletarkaId, soubor, { originalName, uzivatelId, airtableId });
+    });
+  } finally {
+    if (!ukazka) await deleteAttachment(soubor.filename);
   }
+  return ukazka ?? { chyba: 'profil-smazan' };
 }
 
 /** Smaže jednu ukázku pletařky (jen její vlastní) a po zápisu i soubor. Vrací true, když byla. */

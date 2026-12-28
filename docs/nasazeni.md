@@ -104,6 +104,16 @@ Každý `git push origin main` → automatický redeploy (a migrace nad živou
 databází při startu). Postup pro změnu, na které visí Toneráček – záloha,
 kouřový test, návrat – je v [druhy-eshop.md](druhy-eshop.md#nasazení-na-živý-one-seil-servisní-okno).
 
+Práce pletařek (migrace 107 a 108):
+
+- Nenasazovat během rozesílání poptávky pletařkám: 107 čeká na transakci, která
+  drží profil po dobu odesílání e-mailu, a nad 2 s start spadne a zkusí se
+  znovu.
+- V Coolify ověřit, že starý kontejner běží, dokud nový neprojde healthcheckem.
+- Po návratu na starší verzi smazání vyřazené pletařky nechá texty jejích prací
+  v databázi, starý kód tabulku nezná. Dorovná to
+  `DELETE FROM pletarky_reference r USING pletarky p WHERE p.id = r.pletarka_id AND p.profil_smazan_at IS NOT NULL`.
+
 ---
 
 ## ⚠ Persistent volume na /app/data
@@ -116,7 +126,7 @@ deploy zahodí i s obsahem. Týká se to:
 
 | Cesta | Obsah | Odkaz v DB |
 |---|---|---|
-| `/app/data/media` | doklady účtenek a přijatých faktur, profilové fotky | `receipts.attachment_path`, `accounting_invoices.attachment_path`, `users.photo` |
+| `/app/data/media` | doklady účtenek a přijatých faktur, přílohy záznamů (i ukázky a fotky prací pletařek), profilové fotky | `receipts.attachment_path`, `accounting_invoices.attachment_path`, `attachments.path`, `users.photo` |
 | `/app/data/pdfs` | archiv odeslaných faktur v PDF | `accounting_invoices.pdf_path` |
 | `/app/data/katalog` | fotky katalogu e-shopů: `master/` (zmenšený originál) a `fotky/` (velikosti pro web) | `katalog_fotky.master`, `katalog_fotky_soubory.nazev` |
 

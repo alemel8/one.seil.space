@@ -1,7 +1,9 @@
 // Dotazy pletařek na obrazovkách One SEILu: karta Pletařky v detailu poptávky
 // (views/pages/accounting/poptavka.ejs, src/routes/poptavky.js), upozornění
-// v seznamu poptávek a odkaz do účtu pletařky v nastavení e-shopu. Jádro
-// dotazů hlídá test/pletarky-otazky.test.js, kartu bez nich test/poptavky.test.js.
+// v seznamu poptávek a odkaz do účtu pletařky v nastavení e-shopu. K tomu
+// ukázky prací u pletařek, ze kterých obsluha vybírá. Jádro dotazů hlídá
+// test/pletarky-otazky.test.js, prací test/pletarky-reference.test.js, kartu
+// bez dotazů test/poptavky.test.js.
 //
 //   A) bez databáze: šablony (co obsluha vidí a co jí karta nabídne, otevřený
 //      formulář po neúspěchu) a kontrola odkazu z nastavení;
@@ -19,13 +21,15 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import postgres from 'postgres';
+import sharp from 'sharp';
 import { PRESKOCIT, lokalniDatabaze, pozadavky, prihlas, serverBezi } from './pomocnici/server.js';
 import { hodnotyFormulare, vykresliStranku } from './pomocnici/render.js';
 import { verejna } from './pomocnici/verejne.js';
 import { dejPodprojekty, projektSEshopy } from './pomocnici/podprojekty.js';
 import { JAZYKY } from '../src/routes/poptavky.js';
 import { STAVY_OSLOVENI } from '../src/pletarky-rozeslani.js';
-import { registrujUcetEshopu, smazatPletarku, zalozPletarku } from '../src/pletarky.js';
+import { pletarkaProEshop, pridejUkazku, registrujUcetEshopu, smazatPletarku, zalozPletarku } from '../src/pletarky.js';
+import { pridatFotku, zalozPraci } from '../src/pletarky-reference.js';
 import {
   KATEGORIE_PRILOH_POPTAVKY, KANALY, MAX_ODKAZ_PLETAREK, STAVY_POPTAVEK, ZALOZKY_POPTAVEK, ZDROJE_POPTAVEK,
   normalizujOdkazPletarek, zalozPoptavku,
@@ -35,6 +39,7 @@ import { sestavRetez } from '../src/navazane-doklady.js';
 import { sVzhledem } from '../src/eshop-vzhled.js';
 import { strankovani } from '../src/strankovani.js';
 import { prazskeDatum, pridejDny } from '../src/prazsky-cas.js';
+import { deleteAttachment } from '../src/attachments.js';
 import { closeAll } from '../src/db.js';
 
 const CESTA = '/ucetnictvi/poptavky';
@@ -607,6 +612,7 @@ describe('dotazy pletařek proti serveru', { skip: PRESKOCIT }, () => {
 
   after(async () => {
     if (!sql) return;
+    const soubory = await sql`SELECT a.path FROM attachments a JOIN pletarky p ON p.id = a.pletarka_id WHERE p.shop_id = ANY(${uklid.shops})`;
     await sql`DELETE FROM poptavky WHERE shop_id = ANY(${uklid.shops})`;
     await sql`DELETE FROM session WHERE sid = ANY(${uklid.sids})`;
     if (uklid.kontakty.length) await sql`DELETE FROM crm_contacts WHERE id = ANY(${uklid.kontakty})`;
@@ -615,6 +621,7 @@ describe('dotazy pletařek proti serveru', { skip: PRESKOCIT }, () => {
     await sql`DELETE FROM projects WHERE company_id = ${`karta-${r}`}`;
     await sql`DELETE FROM crm_companies WHERE id = ${`karta-${r}`}`;
     await sql`DELETE FROM shops WHERE id = ANY(${uklid.shops})`;
+    for (const { path: soubor } of soubory) await deleteAttachment(soubor);
     await sql.end();
     await closeAll();
   });
@@ -1050,6 +1057,63 @@ describe('dotazy pletařek proti serveru', { skip: PRESKOCIT }, () => {
     assert.deepEqual([await pocet(p), (await radek(qid)).odpoved_at, (await radek(qid)).zakaznikovi_at], [1, null, null]);
     // Člověk systému c smí.
     assert.equal((await u.vyrizuje.post(`${p.url}/otazky/${qid}/odpoved`, { odpoved: 'Odpověď', komu: 'ji' })).status, 302);
+  });
+
+  // ── Ukázky prací při výběru ──────────────────────────────────
+
+  test('Ukázky prací: z prací i ukázek pletařky, jen co je na disku, jen s právem k Pletařkám a dokud jde vybírat', async () => {
+    const fotka = () => sharp(crypto.randomBytes(48 * 32 * 3), { raw: { width: 48, height: 32, channels: 3 } }).jpeg().toBuffer();
+    await pletarka(shop.b, 'prace', 'Alena');
+    await uzivatel('bezPletarek', { vse: true, admin: true, zakazat: ['crm.pletarky'] });
+    const p = await poptavka();
+    await osloveni(p, 'prace');
+    const druha = await osloveni(p, 'a', 'nabidla');
+    /** [počet v závorce, adresy náhledů, popisky] u každé pletařky, která ukázky má. */
+    const ukazky = (html) => [...vKarte(html).matchAll(/<summary[^>]*>Ukázky prací \((\d+)\)<\/summary>([\s\S]*?)<\/details>/g)]
+      .map((m) => [Number(m[1]), [...m[2].matchAll(/<img src="([^"]+)"/g)].map((x) => x[1]), [...m[2].matchAll(/<span>([^<]*)<\/span>/g)].map((x) => dekoduj(x[1]))]);
+    assert.deepEqual(ukazky(await detailHtml(p)), [], 'bez obrázku se nic nekreslí');
+
+    // Starší práce se dvěma fotkami (jedna na disku chybí), novější s jednou a ukázka od obsluhy.
+    const profil = await pletarkaProEshop(sql, shop.b.id, pl.prace.contact_id);
+    for (const [nazev, fotek] of [['Svetr <b>s copánky</b>', 2], ['Zimní čepice', 1]]) {
+      const { prace } = await zalozPraci(sql, profil, { externiId: crypto.randomUUID(), nazev, druh: 'jine', rok: null, popis: '' });
+      for (let i = 0; i < fotek; i++) await pridatFotku(sql, profil, prace.id, { obsahBase64: (await fotka()).toString('base64') });
+    }
+    const ukazka = await pridejUkazku(sql, pl.prace.id, { buf: await fotka(), mime: 'image/jpeg' });
+    const fotky = await sql`SELECT id, path FROM attachments WHERE pletarka_id = ${pl.prace.id} AND category = 'reference' ORDER BY id`;
+    await deleteAttachment(fotky[1].path);
+    const naKarte = await verejna(sql, `/crm/pletarky/${pl.prace.id}`);
+    const nahled = (id) => `${naKarte}/prilohy/${id}/nahled`;
+
+    const html = await detailHtml(p);
+    const ocekavane = [[3, [fotky[2].id, fotky[0].id, ukazka.id].map(nahled), ['Zimní čepice', 'Svetr <b>s copánky</b>']]];
+    assert.deepEqual(ukazky(html), ocekavane, 'práce od nejnovější s názvem, potom ukázky');
+    assert.ok(vKarte(html).includes(`<a href="${naKarte}">Karta pletařky →</a>`) && !html.includes(pl.prace.id));
+    for (const adresa of ocekavane[0][1]) {
+      const res = await u.vse.get(adresa);
+      assert.deepEqual([res.status, res.headers.get('content-type')], [200, 'image/jpeg'], adresa);
+    }
+    // Formulář, který neprošel, vykreslí kartu znovu i s nimi.
+    const neulozeno = await neprosel(await u.vse.post(`${p.url}/pletarky/otazka`, { osloveni: '', text: 'Dotaz', externi_id: crypto.randomUUID() }), p);
+    assert.deepEqual(ukazky(neulozeno), ocekavane);
+
+    // Bez práva k Pletařkám kartu vidí, ukázky ne, a neotevře je ani přímo.
+    const bezPrava = await detailHtml(p, u.bezPletarek);
+    assert.ok(vKarte(bezPrava).includes('Alena Pletařka prace') && !bezPrava.includes('Ukázky prací') && !bezPrava.includes('/nahled'));
+    assert.equal((await u.bezPletarek.get(nahled(ukazka.id))).status, 403);
+    // Omezený na e-shop b: ukázka pletařky z e-shopu c pro něj není, svoji otevře.
+    const jinde = await pridejUkazku(sql, pl.c.id, { buf: await fotka(), mime: 'image/jpeg' });
+    const cizi = `${await verejna(sql, `/crm/pletarky/${pl.c.id}`)}/prilohy/${jinde.id}/nahled`;
+    const stavy = async (adresa) => [(await u.omezeny.get(adresa)).status, (await u.vse.get(adresa)).status];
+    assert.deepEqual([await stavy(nahled(ukazka.id)), await stavy(cizi)], [[200, 200], [404, 200]]);
+
+    // Víc než dvanáct obrázků: počet je celý, náhledů jen dvanáct.
+    for (let i = 0; i < 12; i++) await pridejUkazku(sql, pl.prace.id, { buf: await fotka(), mime: 'image/jpeg', archive: true });
+    const [[celkem, nahledy]] = ukazky(await detailHtml(p));
+    assert.deepEqual([celkem, nahledy.length, nahledy.slice(0, 3)], [15, 12, ocekavane[0][1]]);
+
+    await sql`UPDATE poptavky_pletarky SET stav = 'vybrana' WHERE id = ${druha}`;
+    assert.deepEqual(ukazky(await detailHtml(p)), [], 'po výběru už není z čeho vybírat');
   });
 
   // ── Seznam ───────────────────────────────────────────────────

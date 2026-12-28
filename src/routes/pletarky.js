@@ -1,14 +1,16 @@
 // CRM → Pletařky: seznam se záložkami a filtry, ruční založení, detail
-// v režimu tužka → pole → Uložit, ukázky práce, ruční potvrzení e-mailu,
-// pozvánka k nastavení hesla a smazání profilu.
+// v režimu tužka → pole → Uložit, ukázky práce a práce z účtu, ruční
+// potvrzení e-mailu, pozvánka k nastavení hesla a smazání profilu.
 //
-// Jádro (číselníky, dotazy, zápisy) je v src/pletarky.js, pozvánka
-// v src/pletarky-pozvanka.js. Tady je jen to, co patří k obrazovkám.
+// Jádro (číselníky, dotazy, zápisy) je v src/pletarky.js, práce z účtu
+// v src/pletarky-reference.js, pozvánka v src/pletarky-pozvanka.js. Tady je
+// jen to, co patří k obrazovkám.
 //
-// Právo crm.pletarky hlídá strážce matice podle cesty (src/access.js),
-// ukázky práce se stahují jen přes /doklady/priloha se stejným právem.
-// Osobní údaje: do logu jen id (pletařka, kontakt, e-shop, příloha,
-// uživatel), nikdy jméno, e-mail ani telefon.
+// Právo crm.pletarky hlídá strážce matice podle cesty (src/access.js). Celé
+// ukázky a fotky prací se stahují přes /doklady/priloha se stejným právem,
+// na stránkách jsou jejich zmenšené náhledy (…/prilohy/:aid/nahled).
+// Osobní údaje: do logu jen id (pletařka, kontakt, e-shop, příloha, práce,
+// uživatel), nikdy jméno, e-mail, telefon ani text práce.
 //
 // Štítky Zásilkovny pro balík od e-shopu pletařce (příze, materiál)
 // (migrace 101, src/stitky-pletarek.js), jsou karta na detailu.
@@ -19,7 +21,10 @@
 // pletařky (profil smazaný) ji nemá: historie poptávky u ní místo jména píše
 // „pletařka zrušila registraci“, jméno záznamu se k poptávkám nesmí dohledat.
 
+import path from 'node:path';
+import { existsSync } from 'node:fs';
 import { getDb } from '../db.js';
+import { MEDIA_DIR } from '../attachments.js';
 import { rezimUprav } from '../upravy.js';
 import { jenDatum, prazskeDatum } from '../prazsky-cas.js';
 import { parametr, strankovani } from '../strankovani.js';
@@ -32,7 +37,11 @@ import {
   seznamPletarek, poctyPletarek, pletarkaDetail, ulozPletarku, potvrdEmail, smazatPletarku,
   pridejUkazku, smazatUkazku, eshopyPletarek, zalozeniZFormulare, zalozPletarkuObsluhou, poctyZakazek,
 } from '../pletarky.js';
+import { ciselneId } from '../pletarky-podminky.js';
+import { nahledFotky } from '../pletarky-fotky.js';
+import { praceProObsluhu, smazatPraci } from '../pletarky-reference.js';
 import { poslatPozvanku, prekazkaPozvanky } from '../pletarky-pozvanka.js';
+import { posliSoubor } from './documents.js';
 import { rozsahEshopu, vidiEshop } from '../rozsah-eshopu.js';
 import {
   LIMITY_STITKU, STAVY_STITKU, jeNejisty, novyKlic, pdfStitku, stitkyPletarky, udajeStitkuZFormulare,
@@ -40,6 +49,9 @@ import {
 } from '../stitky-pletarek.js';
 
 export const CESTA = '/crm/pletarky';
+
+/** Delší strana náhledu fotky na stránkách (políčko 96 px, i na jemném displeji). */
+const HRANA_NAHLEDU = 480;
 
 // Text hlášky nikdy nejde z adresy, jen kód.
 const CHYBY = {
@@ -57,6 +69,7 @@ const CHYBY = {
   soubor: 'Vyberte aspoň jeden obrázek.',
   typ: 'Ukázka práce musí být obrázek JPEG, PNG nebo WebP. Jiné soubory se nenahrály.',
   velky: 'Soubor je větší než 20 MB, nenahrál se.',
+  necitelny: 'Některý obrázek nejde přečíst nebo má příliš velké rozlišení, neuložil se. Uložte ho jako JPG a nahrajte znovu.',
   nahrani: 'Některou ukázku se nepodařilo uložit. Zkuste to znovu.',
   existuje: 'Pletařka s tímto e-mailem už v CRM je, tady ji máte. Druhou jsem nezakládal.',
   'stitek-nejisty': 'Zásilkovna neodpověděla včas, není jisté, jestli zásilka vznikla. Najděte ji v klientské sekci Zásilkovny podle čísla objednávky u štítku: když tam je, zrušte ji tam; pak záznam zahoďte a vytvořte štítek znovu.',
@@ -74,7 +87,8 @@ const ULOZENO = {
   'zalozeno-ucet': 'Pletařka založena k účtu, který už v e-shopu byl. Jméno, telefon i heslo zůstaly podle účtu; když heslo nemá, pošlete jí pozvánku k heslu.',
   email: 'E-mail potvrzen ručně',
   ukazky: 'Ukázky práce nahrány',
-  ukazka: 'Ukázka práce smazána',
+  ukazka: 'Fotka smazána',
+  prace: 'Práce smazána i s fotkami',
   zaznam: 'Profil smazán. Zůstal jen záznam vyřazené pletařky (stav a lhůta, bez osobních údajů profilu), který brání nové registraci se slevou.',
   stitek: 'Zásilka v Zásilkovně vytvořena. Vytiskněte štítek (PDF v seznamu), nalepte ho na balík a podejte ho na kterémkoli místě Zásilkovny.',
   'stitek-znovu': 'Tento formulář už odešel dřív, druhou zásilku jsem nezakládal. Štítek najdete v seznamu.',
@@ -280,7 +294,7 @@ export default async function pletarkyRoutes(fastify) {
     return reply.view('pages/crm/pletarka-detail.ejs', {
       pageTitle: [p.jmeno, p.prijmeni].filter(Boolean).join(' ') || p.email || 'Pletařka',
       currentPath: CESTA, user: request.user,
-      pletarka: p, ukazky: data.ukazky, zaznam, dnes,
+      pletarka: p, ukazky: data.ukazky, prace: zaznam ? [] : await praceProObsluhu(sql, p.id), zaznam, dnes,
       poLhute: jenDatum(p.smazat_po) <= dnes,
       DOVEDNOSTI, KAPACITY, STAVY_PLETAREK, ZDROJE_PLETAREK, LHUTA_MESICU, LIMITY_PLETARKY,
       KATEGORIE_PRILOH: KATEGORIE_PRILOH_PLETARKY,
@@ -343,9 +357,9 @@ export default async function pletarkyRoutes(fastify) {
     return reply.redirect(adresa(id, `pozvanka=${encodeURIComponent(kod)}`));
   });
 
-  // ── Ukázky práce ─────────────────────────────────────────────
-  // Jen obrázky (typ podle prvních bajtů), zmenšené jako doklady. Jméno
-  // souboru má náhodnou část (pridejUkazku → nazevSouboruUkazky).
+  // ── Ukázky práce a práce z účtu ──────────────────────────────
+  // Nahrání jen ukázek: obrázky (typ podle prvních bajtů) uložené jako nový
+  // JPEG bez metadat, jméno souboru má náhodnou část (pridejUkazku).
   fastify.post('/crm/pletarky/:id/prilohy', async (request, reply) => {
     const id = request.params.id;
     const [p] = await sql`SELECT id, profil_smazan_at FROM pletarky WHERE id = ${String(id)}`;
@@ -354,22 +368,24 @@ export default async function pletarkyRoutes(fastify) {
     if (!request.isMultipart()) return reply.redirect(adresa(id, 'error=soubor'));
 
     let ulozeno = 0;
-    let jinyTyp = 0;
-    let selhalo = 0;
+    const neulozeno = new Set(); // kódy hlášek
     try {
       for await (const part of request.parts()) {
         if (part.type !== 'file') continue;
         const buf = await part.toBuffer();
         if (!buf.length) continue;
         const mime = typSouboru(buf);
-        if (!TYPY_UKAZKY.includes(mime)) { jinyTyp++; continue; }
+        if (!TYPY_UKAZKY.includes(mime)) { neulozeno.add('typ'); continue; }
         try {
-          await pridejUkazku(sql, p.id, {
-            buf, mime, originalName: part.filename, uzivatelId: request.user.id, archive: false, log: request.log,
+          const { chyba } = await pridejUkazku(sql, p.id, {
+            buf, mime, originalName: part.filename, uzivatelId: request.user.id, log: request.log,
           });
-          ulozeno++;
+          if (!chyba) ulozeno++;
+          else if (chyba === 'obrazek-nejde') neulozeno.add('necitelny');
+          else if (chyba === 'profil-smazan') neulozeno.add(chyba);
+          else throw new Error(chyba);
         } catch (err) {
-          selhalo++;
+          neulozeno.add('nahrani');
           request.log.error({ err, pletarka: p.id }, 'ukázku práce se nepodařilo uložit');
         }
       }
@@ -378,15 +394,38 @@ export default async function pletarkyRoutes(fastify) {
       return reply.redirect(adresa(id, ulozeno ? 'saved=ukazky&error=velky' : 'error=velky'));
     }
     if (ulozeno) request.log.info({ pletarka: p.id, ukazek: ulozeno, userId: request.user.id }, 'ukázky práce nahrány');
-    const chyba = selhalo ? 'nahrani' : jinyTyp ? 'typ' : ulozeno ? '' : 'soubor';
+    // Se smazaným profilem zmizely i ukázky, které se stihly uložit.
+    if (neulozeno.has('profil-smazan')) return reply.redirect(adresa(id, 'error=profil-smazan'));
+    const chyba = ['nahrani', 'necitelny', 'typ'].find((kod) => neulozeno.has(kod)) ?? (ulozeno ? '' : 'soubor');
     return reply.redirect(adresa(id, [ulozeno ? 'saved=ukazky' : '', chyba ? `error=${chyba}` : ''].filter(Boolean).join('&')));
   });
 
   fastify.post('/crm/pletarky/:id/prilohy/:aid/smazat', async (request, reply) => {
     const { id, aid } = request.params;
-    if (!(await smazatUkazku(sql, id, aid))) return reply.code(404).send('Ukázka nenalezena');
+    if (!(await smazatUkazku(sql, id, aid))) return reply.code(404).send('Fotka nenalezena');
     request.log.info({ pletarka: id, prilohaId: Number(aid), userId: request.user.id }, 'ukázka práce smazána');
     return reply.redirect(adresa(id, 'saved=ukazka'));
+  });
+
+  // Zmenšený náhled ukázky i fotky práce. Strážce ověřil právo a pletařku, ne
+  // přílohu: čísla příloh jdou po sobě, proto se hledá jen mezi jejími.
+  fastify.get('/crm/pletarky/:id/prilohy/:aid/nahled', async (request, reply) => {
+    const cislo = ciselneId(request.params.aid);
+    const [a] = cislo ? await sql`SELECT path FROM attachments WHERE id = ${cislo} AND pletarka_id = ${request.params.id}` : [];
+    const full = a ? path.join(MEDIA_DIR, path.basename(a.path)) : null;
+    if (!full || !existsSync(full)) return reply.code(404).send('Fotka nenalezena');
+    const buf = await nahledFotky(full, HRANA_NAHLEDU);
+    if (!buf) return reply.header('Cache-Control', 'no-store').redirect(`/doklady/priloha/${cislo}`);
+    return posliSoubor(reply, { full, buf, name: 'nahled.jpg', mime: 'image/jpeg', cache: 'private, max-age=86400' });
+  });
+
+  // Celá práce i s fotkami, jednu fotku smaže routa ukázek výš. Zmizí i pletařce v účtu.
+  fastify.post('/crm/pletarky/:id/reference/:ref/smazat', async (request, reply) => {
+    const { id, ref } = request.params;
+    const vysledek = await smazatPraci(sql, id, ref);
+    if (vysledek.chyba) return reply.code(404).send('Práce nenalezena');
+    request.log.info({ pletarka: id, prace: ref, fotek: vysledek.fotek, userId: request.user.id }, 'práce pletařky smazána');
+    return reply.redirect(adresa(id, 'saved=prace'));
   });
 
   // ── Štítky Zásilkovny (balík od e-shopu pletařce) ─────────────

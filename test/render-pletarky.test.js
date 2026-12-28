@@ -1,7 +1,8 @@
 // CRM → Pletařky vykreslené bez serveru a databáze: detail v režimu tužka →
 // pole → Uložit (formulář píše jen SLOUPCE_FORMULARE, ostatní jsou jen ke
-// čtení), ukázky práce jen přes /doklady/priloha, akce na detailu a seznam
-// se záložkami, filtry a modalem ručního založení.
+// čtení), ukázky práce a práce z účtu (celé jen přes /doklady/priloha, na
+// stránce zmenšené), akce na detailu a seznam se záložkami, filtry a modalem
+// ručního založení.
 // Routy, práva a zápisy proti databázi: test/pletarky-ui.test.js.
 //
 //   node --test test/render-pletarky.test.js
@@ -45,6 +46,14 @@ const ukazky = [
   { id: 41, path: 'pletarka-0123456789abcdef.jpg', original_name: 'svetr <b>.jpg', mime: 'image/jpeg', size: 120_000, category: 'ukazka', sort_order: 0, missing: false },
   { id: 42, path: 'pletarka-fedcba9876543210.png', original_name: 'cepice.png', mime: 'image/png', size: 80_000, category: 'ukazka', sort_order: 1, missing: true },
 ];
+/** Práce z účtu jako z praceProObsluhu(): id práce je veřejné, id fotky číslo přílohy. */
+const PRACE_1 = 'a'.repeat(32);
+const PRACE_2 = 'b'.repeat(32);
+const prace = [
+  { id: PRACE_1, nazev: 'Svetr <i>s "copánky"</i>', druh: 'Svetr na zip nebo cardigan', rok: 2025, popis: 'Merino, 400 g.\nVelikost <b>M</b>.',
+    fotky: [{ id: 51, missing: false }, { id: 52, missing: true }, { id: 53, missing: false }] },
+  { id: PRACE_2, nazev: 'Čepice? Spíš čelenka', druh: 'Čepice', rok: null, popis: '', fotky: [] },
+];
 
 function detail(pletarka, prepis = {}) {
   return vykresliStranku('crm/pletarka-detail', {
@@ -63,7 +72,7 @@ describe('detail pletařky', () => {
   for (const [nazev, p] of [['plná', plna], ['prázdná', prazdna]]) {
     for (const rezim of ['zobrazeni', 'upravy']) {
       test(`${nazev}, ${rezim}: tužka na formulář záznamu, všechny zapisované sloupce, nic navíc`, async () => {
-        const html = await detail(p, { rezimUprav: rezim === 'upravy', ukazky });
+        const html = await detail(p, { rezimUprav: rezim === 'upravy', ukazky, prace });
         zkontrolujDetail(html, { formular: F, sloupce: SLOUPCE_FORMULARE, rezim });
         const pole = Object.keys(hodnotyFormulare(html, F));
         assert.deepEqual(pole.sort(), [...SLOUPCE_FORMULARE].sort(), 'formulář posílá právě sloupce z plánu A4');
@@ -117,14 +126,91 @@ describe('detail pletařky', () => {
     assert.ok(html.includes('Souhlasím se zpracováním údajů pro spolupráci.'));
     assert.ok(html.includes('Nastavené'), 'heslo podle zálohy');
     assert.ok(!html.includes('/media/'), 'ukázky nikdy přes /media/');
-    assert.ok(html.includes('<img src="/doklady/priloha/41"'), 'náhled přes /doklady/priloha');
-    assert.ok(!html.includes('<img src="/doklady/priloha/42"'), 'chybějící soubor bez náhledu');
+    assert.match(html, /<a href="\/doklady\/priloha\/41" target="_blank" rel="noopener"[^>]*>\s*<img src="\/crm\/pletarky\/pletarka01\/prilohy\/41\/nahled"/,
+      'zmenšený náhled, klik otevře celou ukázku');
+    assert.ok(!html.includes('/prilohy/42/nahled'), 'chybějící soubor bez náhledu');
+    assert.ok(!html.includes('<img src="/doklady/priloha/'), 'celá fotka se do náhledu nestahuje');
     assert.ok(html.includes('chybí soubor'));
     assert.ok(html.includes('svetr &lt;b&gt;.jpg') && !html.includes('svetr <b>.jpg'), 'název souboru se escapuje');
     assert.ok(html.includes('action="/crm/pletarky/pletarka01/prilohy/41/smazat"'), 'smazání ukázky vlastní routou');
     assert.match(html, /<form method="post" action="\/crm\/pletarky\/pletarka01\/prilohy" enctype="multipart\/form-data" class="jen-zobrazeni plet-nahrat">/);
     assert.ok(html.includes('accept="image/jpeg,image/png,image/webp"'));
     assert.ok(html.includes('href="/crm/kontakty/kontakt01"'), 'odkaz na kontakt s právem ke kontaktům');
+  });
+
+  /** Karta Práce z účtu: od jejího id po další kartu. */
+  const kartaPraci = (html) => {
+    const od = html.indexOf('id="prace"');
+    return od < 0 ? '' : html.slice(od, html.indexOf('<div class="card"', od));
+  };
+
+  test('práce z účtu: název, druh, rok, popis a náhledy pod Ukázkami práce, text pletařky se escapuje', async () => {
+    const html = await detail(plna, { ukazky, prace });
+    const karta = kartaPraci(html);
+    assert.match(karta, /<h2 class="plet-nadpis">Práce z účtu<\/h2>\s*<span class="sekundarni"[^>]*>2<\/span>/);
+    assert.ok(html.indexOf('>Ukázky práce</h2>') < html.indexOf('id="prace"') && html.indexOf('id="prace"') < html.indexOf('id="stitky"'), 'hned pod ukázkami');
+    assert.match(html, /Ukázky práce<\/h2>\s*<span class="sekundarni"[^>]*>2 obrázky<\/span>/, 'počet ukázek je bez fotek prací');
+
+    assert.ok(karta.includes('<strong>Svetr &lt;i&gt;s &#34;copánky&#34;&lt;/i&gt;</strong>') && !html.includes('<i>s '), 'název se escapuje');
+    assert.ok(karta.includes('Merino, 400 g.\nVelikost &lt;b&gt;M&lt;/b&gt;.</p>') && !html.includes('<b>M</b>'), 'popis se escapuje a drží řádky');
+    assert.ok(karta.includes('>Svetr na zip nebo cardigan · 2025</div>'));
+    assert.ok(karta.includes('>Čepice</div>'), 'bez roku jen druh');
+    assert.equal((karta.match(/class="plet-prace-popis"/g) || []).length, 1, 'prázdný popis se nekreslí');
+
+    assert.deepEqual([...karta.matchAll(/<img src="([^"]+)"/g)].map((m) => m[1]),
+      ['/crm/pletarky/pletarka01/prilohy/51/nahled', '/crm/pletarky/pletarka01/prilohy/53/nahled'], 'fotka, která na disku chybí, se nekreslí');
+    assert.match(karta, /<a href="\/doklady\/priloha\/51" target="_blank" rel="noopener">\s*<img src="[^"]+" alt="Svetr &lt;i&gt;[^"]*, fotka 1" loading="lazy"/);
+    assert.ok(!karta.includes('/prilohy/52/') && !karta.includes('/priloha/52'));
+    assert.ok(!html.includes('/media/'));
+  });
+
+  test('práce z účtu: obsluha jen maže, s potvrzením, že to zmizí i pletařce, a mimo režim úprav', async () => {
+    const karta = kartaPraci(await detail(plna, { prace }));
+    const nazev = 'Svetr &lt;i&gt;s &#34;copánky&#34;&lt;/i&gt;';
+    // Nadpis okna je zvlášť: z jedné otázky by ho okno uťalo už za otazníkem v názvu.
+    const formulare = [...karta.matchAll(/<form method="post" action="([^"]+)" class="jen-zobrazeni"\s+data-potvrdit-nadpis="([^"]+)"\s+data-potvrdit="([^"]+)">/g)]
+      .map((m) => m.slice(1));
+    const url = '/crm/pletarky/pletarka01';
+    const zmizi = 'Zmizí i pletařce v účtu. Akce nejde vrátit.';
+    assert.deepEqual(formulare, [
+      [`${url}/reference/${PRACE_1}/smazat`, `Smazat práci „${nazev}“ i s fotkami?`, zmizi],
+      [`${url}/prilohy/51/smazat`, `Smazat fotku práce „${nazev}“?`, zmizi],
+      [`${url}/prilohy/53/smazat`, `Smazat fotku práce „${nazev}“?`, zmizi],
+      [`${url}/reference/${PRACE_2}/smazat`, 'Smazat práci „Čepice? Spíš čelenka“?', zmizi],
+    ]);
+    assert.equal((karta.match(/<form\b/g) || []).length, formulare.length, 'jiný formulář karta nemá');
+    assert.ok(!/<(?:input|textarea|select)\b/.test(karta), 'práce obsluha neupravuje');
+    assert.equal((karta.match(/>Smazat práci<\/button>/g) || []).length, 2);
+    assert.ok(karta.includes(`aria-label="Smazat fotku 2 práce ${nazev}">Smazat</button>`), 'tlačítko fotky říká, kterou');
+  });
+
+  test('práce z účtu: bez prací karta není, u záznamu vyřazené pletařky také ne', async () => {
+    for (const [popis, html] of [
+      ['bez údaje', await detail(plna, { ukazky })],
+      ['žádná práce', await detail(plna, { ukazky, prace: [] })],
+      ['záznam po odvolání', await detail(zaznamPoOdvolani, { prace })],
+    ]) {
+      assert.ok(!html.includes('id="prace"') && !html.includes('Práce z účtu'), popis);
+    }
+  });
+
+  test('potvrzení smazání profilu jmenuje právě to, co pletařka má: ukázky, práce, obojí, nebo nic', async () => {
+    const pripady = [
+      ['spolupracuje', prazdna, {}, (s) => `Smazat profil pletařky${s}? Zákaznický účet v e-shopu zůstane.`],
+      ['vyřazená', plna, {}, (s) => `Smazat profil${s}? Pletařka je vyřazená`],
+      ['po lhůtě', plna, { poLhute: true }, (s) => `Lhůta uchování uplynula. Smazat profil celý${s}, bez záznamu?`],
+    ];
+    for (const [popis, p, stav, text] of pripady) {
+      for (const [ma, cim] of [
+        [{}, ''],
+        [{ ukazky }, ' i s ukázkami práce (2)'],
+        [{ prace }, ' i s pracemi z účtu (2)'],
+        [{ ukazky, prace }, ' i s ukázkami práce (2) a pracemi z účtu (2)'],
+      ]) {
+        const html = await detail(p, { ...stav, ...ma });
+        assert.ok(html.includes(`action="/crm/pletarky/${p.id}/smazat" class="jen-zobrazeni" data-potvrdit="${text(cim)}`), `${popis}:${cim || ' bez ničeho'}`);
+      }
+    }
   });
 
   test('bez práva ke kontaktům odkaz na kontakt není', async () => {
@@ -380,6 +466,6 @@ describe('seznam pletařek', () => {
 
   test('smazaný profil: hláška na seznamu', async () => {
     const html = await seznam({ smazano: true });
-    assert.ok(html.includes('Profil pletařky byl smazán i s ukázkami práce. Zákaznický účet v e-shopu zůstal.'));
+    assert.ok(html.includes('Profil pletařky byl smazán i s ukázkami práce a pracemi z účtu. Zákaznický účet v e-shopu zůstal.'));
   });
 });

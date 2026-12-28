@@ -468,10 +468,11 @@ přihlásit adresu může obsluha v Marketing → Emailing → Odhlášené adre
 
 Registrace pletařky z formuláře e-shopu (Dílna: `/pro-pletarky`), seznam pro
 slevu pro pletařky, potvrzení e-mailu, profil pro administraci, odvolání
-souhlasu a zakázky k upletení (rozeslané poptávky, odpovědi na ně a dotazy
-k nim). One SEIL je pro pletařky zdroj pravdy (CRM → Pletařky,
-`src/pletarky.js`, zakázky `src/pletarky-zakazky.js`, dotazy
-`src/pletarky-otazky.js`); hesla, tokeny a potvrzení adres drží e-shop.
+souhlasu, zakázky k upletení (rozeslané poptávky, odpovědi na ně a dotazy
+k nim) a hotové práce s fotkami. One SEIL je pro pletařky zdroj pravdy (CRM →
+Pletařky, `src/pletarky.js`, zakázky `src/pletarky-zakazky.js`, dotazy
+`src/pletarky-otazky.js`, práce `src/pletarky-reference.js`); hesla, tokeny
+a potvrzení adres drží e-shop.
 
 Společná pravidla:
 
@@ -481,16 +482,16 @@ Společná pravidla:
   (`shop_poptavky.vyrobni_kroky`, Nastavení → Eshopy → detail → Poptávky).
   Jiný e-shop dostane na všech cestách `404 { "error", "kod": "nepodporovano" }`
   dřív, než se čte tělo. Vypnutím výrobních kroků se vypne i registrace,
-  sleva, profil a zakázky pletařek.
+  sleva, profil, zakázky a práce pletařek.
 - Chyby jsou vždy `{ "error": "<česká věta>", "kod": "<kód>" }`.
 - `:userId` = `crm_contacts.id` (`id` z `/api/eshop/users`) registrovaného
   a aktivního účtu tohoto e-shopu s profilem pletařky (ne záznamem po
   odvolání), jinak `404 pletarka-nenalezena` (i pro id s bílými nebo
   řídicími znaky). E-shop ho bere jen z ověřené relace, nikdy z adresy nebo
   těla od uživatele.
-- Tělo zápisových rout má limit: registrace 8 MB, odpověď na zakázku
-  a dotaz k ní 64 KB, ostatní 1 MB. Nad limitem `413 prilis-velke` dřív, než
-  se tělo čte (`error` limit uvede).
+- Tělo zápisových rout má limit: registrace a fotka práce 8 MB, odpověď na
+  zakázku, dotaz k ní a ostatní zápisy prací 64 KB, zbytek 1 MB. Nad limitem
+  `413 prilis-velke` dřív, než se tělo čte (`error` limit uvede).
 - Odpovědi mají výslovný seznam polí níže. Poznámka obsluhy, ID z Airtable,
   `externiId`, kdo profil založil nebo změnil ani souhlas v nich nikdy nejsou.
 
@@ -508,6 +509,13 @@ Společná pravidla:
 | `POST /api/eshop/pletarky/:userId/poptavky/:rid/odpoved` | `200` zakázka | `400 neplatna-data`, `404`, `409 zakazka-uzavrena`, `413 prilis-velke`, `415` |
 | `POST /api/eshop/pletarky/:userId/poptavky/:rid/otazky` | `201` nový dotaz, `200` opakování; zakázka | `400 neplatna-data`, `404`, `409 zakazka-uzavrena \| mnoho-otazek \| externi-id-obsazeno`, `413 prilis-velke`, `415` |
 | `POST /api/eshop/pletarky/:userId/poptavky/:rid/otazky/videno` | `200 { "ok": true }` | `400 neplatna-data`, `404`, `413`, `415` |
+| `GET /api/eshop/pletarky/:userId/reference` | `200 { "reference": [ … ], "lzeMenit" }` | `404 pletarka-nenalezena` |
+| `POST /api/eshop/pletarky/:userId/reference` | `201` nová práce, `200` opakování | `400`, `404 pletarka-nenalezena \| zakazka-nenalezena`, `409 reference-zamcene \| zakazka-ma-referenci \| reference-plno`, `413`, `415` |
+| `PATCH /api/eshop/pletarky/:userId/reference/:ref` | `200` práce | `400`, `404 pletarka-nenalezena \| reference-nenalezena`, `409 reference-zamcene`, `413`, `415` |
+| `POST /api/eshop/pletarky/:userId/reference/:ref/smazat` | `200 { "ok": true }` | `404 pletarka-nenalezena \| reference-nenalezena`, `413`, `415` |
+| `POST /api/eshop/pletarky/:userId/reference/:ref/fotky` | `201` nová fotka, `200` opakování; práce | `400`, `404 pletarka-nenalezena \| reference-nenalezena`, `409 reference-zamcene \| fotky-plno`, `413`, `415 nepodporovany-typ \| obrazek-nejde`, `503 obrazky-nedostupne` |
+| `POST /api/eshop/pletarky/:userId/reference/:ref/fotky/:fid/smazat` | `200` práce | `404 pletarka-nenalezena \| reference-nenalezena \| priloha-nenalezena`, `413`, `415` |
+| `GET /api/eshop/pletarky/:userId/reference/:ref/fotky/:fid` | `200` JPEG | `404 pletarka-nenalezena \| reference-nenalezena \| priloha-nenalezena` |
 
 #### POST /api/eshop/pletarky
 
@@ -638,7 +646,8 @@ Odvolání souhlasu („Zrušit registraci pletařky“), tělo `{}` →
 - S rozpracovanou zakázkou (vybraná, poptávka není hotová ani zrušená)
   `409 aktivni-zakazka` a nic se nesmaže. Profil půjde smazat, až bude
   poptávka hotová nebo zrušená.
-- V obou případech zmizí text jejích dotazů i zpráv k odpovědím. Společné
+- V obou případech zmizí práce uložené v účtu i s fotkami, ukázky práce
+  a text jejích dotazů i zpráv k odpovědím. Společné
   upřesnění, které vzniklo z odpovědi na její dotaz, zůstane ostatním: její
   údaje v něm nejsou. K otevřeným poptávkám, na které byla oslovená, se do
   historie zapíše, že její oslovení už neplatí, a kde měla nabídku nebo dotaz
@@ -738,6 +747,7 @@ Položka jako v seznamu a navíc:
   },
   "predlohy": [{ "id": 41, "nazev": "predloha-1.jpg", "typ": "image/jpeg" }],
   "predlohaPoVyberu": false, "predlohaZvlast": false, "lzeSePtat": true,
+  "reference": null, "lzeReference": false,
   "otazky": [{
     "id": "4f1c9f6a0d5b4c7e8a2b3c4d5e6f7a8b", "text": "Jak dlouhý má být rukáv?", "polozena": "2026-12-07T11:00:00.000Z",
     "vlastni": true, "zapsalaDilna": false, "odpoved": "Do zápěstí.", "odpovezeno": "2026-12-07T12:30:00.000Z", "nova": true
@@ -768,8 +778,13 @@ Položka jako v seznamu a navíc:
 - `lzeSePtat`: dotaz jde poslat (`POST …/otazky`). Platí i pro vybranou, dokud
   poptávka není hotová nebo zrušená, a pro tu, která odmítla. Limit počtu
   dotazů v něm není.
+- `reference` je id práce, kterou si z téhle zakázky uložila (`…/reference`
+  níž), nebo `null`. `lzeReference: true` = uložit si ji mezi práce může:
+  zakázka je její a upletená (`stavZakazky` `upleteno` nebo `hotovo`), práce
+  z ní ještě není a pletařka spolupracuje s potvrzenou adresou. Jiné než
+  `null` a `false` jsou jen u vybrané. V seznamu zakázek tahle pole nejsou.
 - Zúžená položka (po rozhodnutí bez výběru) zůstane zúžená, bez `zadani`,
-  předloh a dotazů.
+  předloh, dotazů a obou polí o práci.
 
 #### GET /api/eshop/pletarky/:userId/poptavky/:rid/prilohy/:aid
 
@@ -843,6 +858,100 @@ One SEIL ho nikde neukazuje.
 
 Jde u každé plné zakázky, i hotové. `200 { "ok": true }`; neplatný čas
 `400 neplatna-data`, cizí nebo zúžená zakázka `404 zakazka-nenalezena`.
+
+#### Práce pletařky: `…/:userId/reference`
+
+Fotky a popis toho, co pletařka upletla, uložené v jejím účtu
+(`src/pletarky-reference.js`, tabulka `pletarky_reference`). Vidí je jen ona
+a obsluha u pletařky a při výběru, komu zakázku dát. E-shop je nesmí ukázat
+nikomu jinému, ani zákazníkovi v nabídce.
+
+```json
+{
+  "reference": [{
+    "id": "4f1c9f6a0d5b4c7e8a2b3c4d5e6f7a8b", "nazev": "Dětský svetr s kruhovým sedlem", "druh": "detske",
+    "rok": 2026, "popis": "Merino, velikost 98.", "fotky": ["9b2e7d1c4a5f4e0b8c3d2a1f0e9d8c7b"]
+  }],
+  "lzeMenit": true
+}
+```
+
+- Práce jsou od nejnovější. `id` práce je `:ref`, `fotky` jsou `:fid` v pořadí
+  přidání. Nevyplněný `rok` je `null`, prázdný `popis` je `""`. Práce bez fotky
+  je v pořádku.
+- **Kdo co smí**: číst a mazat každá pletařka s profilem, i vyřazená. Přidávat
+  a měnit jen ta, která spolupracuje a má potvrzenou adresu (`lzeMenit`),
+  jinak `409 reference-zamcene`. Počet prací v `lzeMenit` není.
+- `:ref` a `:fid` cizí pletařky nebo jiného tvaru než 32 malých hex znaků jsou
+  `404`.
+- Se smazáním profilu (`/odvolat`, nebo obsluha) zmizí práce i s fotkami,
+  samotné vyřazení nemaže nic.
+
+**`POST …/reference`** založí práci:
+
+```json
+{
+  "externiId": "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f", "nazev": "Dětský svetr s kruhovým sedlem",
+  "druh": "detske", "rok": 2026, "popis": "Merino, velikost 98.", "zakazka": 17
+}
+```
+
+- `nazev` je povinný, jeden řádek, nejvýš 120 znaků. `druh` je kód `svetry`,
+  `cardigany`, `cepice`, `ponozky`, `saly`, `amigurumi`, `detske` nebo `jine`
+  (`DRUHY_PRACE`, kopie ve `src/content/formulare.ts` e-shopu). `rok` je celé
+  číslo (ne text) od 1950 do letoška podle pražského času, nebo `null`.
+  `popis` smí mít víc řádků, nejvýš 1000 znaků, nebo je `""`. Všechna pole
+  musí přijít.
+- `zakazka` je nepovinná: `:rid` její vybrané zakázky, která je upletená
+  (`lzeReference: true`). Jinak `404 zakazka-nenalezena`. Z jedné zakázky je
+  nejvýš jedna práce, další `409 zakazka-ma-referenci`. Vazba se zapisuje jen
+  při založení. Když zakázka později zmizí, práce zůstane.
+- **`externiId`** (`^[A-Za-z0-9_-]{8,100}$`) vzniká v e-shopu jednou na
+  vyplněný formulář, platí v rámci pletařky a v odpovědích není. Opakování
+  vrátí `200` s uloženou prací, i když je mezitím plno nebo pletařka
+  nespolupracuje. Přijde-li s ním jiný text, práce se přepíše tím, co přišlo
+  (bere se jako úprava, takže jen s `lzeMenit`), vazba na zakázku se nemění.
+- Nejvýš 20 prací, další `409 reference-plno`. Smazáním se místo uvolní.
+
+**`PATCH …/reference/:ref`** přepíše `nazev`, `druh`, `rok` a `popis`, posílají
+se vždy všechny. Fotky ani zakázku nemění.
+
+**`POST …/reference/:ref/smazat`** a **`POST …/reference/:ref/fotky/:fid/smazat`**
+mají tělo `{}` (`POST`, ne `DELETE`, ze stejného důvodu jako `/odvolat`).
+Smazané jsou napořád i se soubory, podruhé `404`.
+
+**`POST …/reference/:ref/fotky`** přidá jednu fotku: `{ "obsahBase64": "…" }`.
+
+- JPEG, PNG nebo WebP podle prvních bajtů, nejvýš 5 MB po dekódování a 50 Mpx.
+  Uloží se vždycky jako nový JPEG bez metadat (tedy i bez polohy), otočený
+  podle EXIF, s delší stranou nejvýš 2400 px a průhledným místem bílým. Když
+  převod nejde, neuloží se nic. Převod běží po jednom, odpověď může trvat
+  i desítky sekund.
+- Táž fotka u téže práce podruhé nepřibude, `200`. Nejvýš 6 fotek, další
+  `409 fotky-plno`.
+- `201` i `200` vrátí celou práci, nová fotka je v `fotky` poslední.
+
+**`GET …/reference/:ref/fotky/:fid`** pošle uloženou fotku
+(`Content-Type: image/jpeg`, ostatní hlavičky jako u předlohy, jméno
+`fotka.jpg`). S `?velikost=nahled` zmenšenou na delší stranu nejvýš 720 px;
+když náhled nejde udělat, pošle se celá. Chybějící soubor je
+`404 priloha-nenalezena`.
+
+| Stav | `kod` |
+|---|---|
+| `400` | `neplatna-data`: `error` vyjmenuje vadná pole („Neplatná data práce: nazev, rok“), nebo tělo není platný JSON |
+| `404` | `pletarka-nenalezena`; `reference-nenalezena`; `priloha-nenalezena`; `zakazka-nenalezena`: zakázka není její, není vybraná, nebo ještě není upletená |
+| `409` | `reference-zamcene`, `zakazka-ma-referenci`, `reference-plno`, `fotky-plno` |
+| `413` | `prilis-velke`: tělo nad limitem routy (před čtením těla), nebo fotka nad 5 MB po dekódování |
+| `415` | `nepodporovany-typ`: jiný `Content-Type` než `application/json`; `obrazek-nejde`: obsah není JPEG, PNG ani WebP, nejde přečíst, nebo má přes 50 Mpx |
+| `503` | `obrazky-nedostupne`: fotky teď nejde zpracovat, zkusit později |
+
+Když neprojde víc věcí naráz, platí první z tohohle pořadí: limit těla,
+`Content-Type` a platný JSON; pletařka a práce (`404`); vadná pole, velikost
+a typ fotky (`400`, `413`, `415`); opakování (`200`); `reference-zamcene`;
+zakázka (`zakazka-nenalezena`, `zakazka-ma-referenci`); počet
+(`reference-plno`, `fotky-plno`); převod fotky (`obrazek-nejde`,
+`obrazky-nedostupne`).
 
 #### Opačným směrem: pozvánka k heslu
 

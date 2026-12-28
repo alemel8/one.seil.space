@@ -10,6 +10,8 @@
 //  - objednávky zboží (nakupni_doklady) mají vlastní adresu pod adresou
 //    práce (hr_work_reports): seznam ani statické adresy se nečtou jako
 //    práce s id „zbozi“, faktury k objednávce jdou přes veřejné i staré id;
+//  - náhled fotky a smazání práce pletařky jdou přes veřejné i staré id
+//    pletařky, na jejím detailu je jen veřejné;
 //  - doklad účtenky a přijaté faktury má adresu podle záznamu, stará adresa
 //    podle jména souboru jen přesměruje (a jen tomu, kdo na doklad smí).
 
@@ -19,6 +21,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { writeFile, unlink } from 'node:fs/promises';
 import postgres from 'postgres';
+import sharp from 'sharp';
 import { MEDIA_DIR } from '../src/attachments.js';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
 import { dejPodprojekty, projektSEshopy } from './pomocnici/podprojekty.js';
@@ -43,6 +46,8 @@ describe('vzory adres', () => {
     assert.equal(adresaVzoru('/crm/firmy/:id/interakce/:iid/smazat')?.tabulka, 'crm_companies');
     assert.equal(adresaVzoru('/crm/firmy/doplnit-z-ares/stav'), null);
     assert.equal(adresaVzoru('/crm/pletarky/:id/prilohy/:aid/smazat')?.tabulka, 'pletarky');
+    assert.equal(adresaVzoru('/crm/pletarky/:id/prilohy/:aid/nahled')?.param, 'id', ':aid zůstává číslo přílohy');
+    assert.equal(adresaVzoru('/crm/pletarky/:id/reference/:ref/smazat')?.tabulka, 'pletarky');
     assert.equal(adresaVzoru('/projekty/:id/interakce/:iid/smazat')?.tabulka, 'projects');
     assert.equal(adresaVzoru('/projekty/podprojekty/:id/healthcheck')?.tabulka, 'project_items');
     assert.equal(adresaVzoru('/projekty/sablony/:sid/vystavit')?.param, 'sid');
@@ -159,6 +164,18 @@ describe('veřejné adresy detailů proti serveru', { skip: PRESKOCIT }, () => {
     f.pletarka = `va-ple-${r}`;
     await sql`INSERT INTO crm_contact_shops (contact_id, shop_id, is_registered) VALUES (${f.kontakt}, ${f.a}, TRUE)`;
     await sql`INSERT INTO pletarky (id, contact_id, shop_id, smazat_po, zdroj) VALUES (${f.pletarka}, ${f.kontakt}, ${f.a}, '2099-01-01', 'obsluha')`;
+    // Práce z účtu s fotkou: v adrese smazání má veřejné ID práce, v náhledu číslo přílohy.
+    const [prace] = await sql`
+      INSERT INTO pletarky_reference (pletarka_id, externi_id, nazev, druh)
+      VALUES (${f.pletarka}, ${`va-prace-${r}`}, ${`Práce VA ${r}`}, 'svetry') RETURNING id, public_id`;
+    f.prace = prace.public_id;
+    f.soubor_fotka = `va-fotka-${r}.jpg`;
+    soubory.push(f.soubor_fotka);
+    await sharp({ create: { width: 40, height: 30, channels: 3, background: '#b45309' } }).jpeg().toFile(path.join(MEDIA_DIR, f.soubor_fotka));
+    const [fotka] = await sql`
+      INSERT INTO attachments (path, original_name, mime, size, category, pletarka_id, pletarka_reference_id)
+      VALUES (${f.soubor_fotka}, 'fotka.jpg', 'image/jpeg', 700, 'reference', ${f.pletarka}, ${prace.id}) RETURNING id`;
+    f.fotka = fotka.id;
     // Projekt a podprojekt založil omezenému pomocník projektSEshopy (firma tst-va-…).
     f.projekt = `tst-va-${r}-projekt`;
     f.podprojekt = `tst-va-${r}-pp-${f.a}`;
@@ -394,6 +411,27 @@ describe('veřejné adresy detailů proti serveru', { skip: PRESKOCIT }, () => {
     }
     assert.deepEqual(nalezy, []);
   });
+
+  // Maže práci, proto až za testem, který detail pletařky i s prací prochází.
+  test('práce pletařky: náhled a smazání přes veřejné i staré id, na detailu jen veřejné', async () => {
+    const PL = '/crm/pletarky';
+    const v = await verejne('pletarky', f.pletarka);
+    const nahled = (id) => `${PL}/${id}/prilohy/${f.fotka}/nahled`;
+    const detail = await (await admin.req.get(`${PL}/${v}`)).text();
+    assert.ok(detail.includes(`src="${nahled(v)}"`), 'náhled');
+    assert.ok(detail.includes(`href="/doklady/priloha/${await verejne('attachments', f.fotka)}"`), 'celá fotka');
+    assert.ok(detail.includes(`action="${PL}/${v}/prilohy/${f.fotka}/smazat"`), 'smazání fotky');
+    assert.ok(detail.includes(`action="${PL}/${v}/reference/${f.prace}/smazat"`), 'smazání práce');
+    assert.ok(!detail.includes(`${PL}/${f.pletarka}`), 'staré id na detailu není');
+
+    assert.equal(misto(await admin.req.get(nahled(f.pletarka))), nahled(v));
+    const obrazek = await admin.req.get(nahled(v));
+    assert.deepEqual([obrazek.status, obrazek.headers.get('content-type')], [200, 'image/jpeg']);
+    const res = await admin.req.post(`${PL}/${f.pletarka}/reference/${f.prace}/smazat`);
+    assert.equal(misto(res), `${PL}/${v}?saved=prace`);
+    assert.equal((await sql`SELECT 1 FROM pletarky_reference WHERE public_id = ${f.prace}`).length, 0);
+  });
+
   describe('soubory dokladů', () => {
     const PF = '/ucetnictvi/prijate-faktury';
     const sHlavickou = (cookie, p, hlavicky = {}) => fetch(BASE + p, { headers: { cookie, ...hlavicky }, redirect: 'manual' });

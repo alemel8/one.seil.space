@@ -1,23 +1,25 @@
 // Jádro pletařek (src/pletarky.js) přímo nad lokální databází, bez HTTP:
 // založení účtu a profilu, seznam CRM → Pletařky s filtry a počty, detail,
 // uložení formuláře obsluhy, stav, potvrzení e-mailu, ukázky práce
-// a smazání profilu. API pro e-shop hlídá test/pletarky-api.test.js.
+// a smazání profilu i s pracemi z účtu. API pro e-shop hlídá
+// test/pletarky-api.test.js, práce samotné test/pletarky-reference.test.js.
 //
 // Jen smyšlené údaje na doméně pletarky-test.cz; po sobě uklidí řádky
-// i soubory ukázek.
+// i soubory ukázek a fotek.
 //
 //   DATABASE_URL=postgresql://…@127.0.0.1/… node --test test/pletarky.test.js
 
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import postgres from 'postgres';
+import sharp from 'sharp';
 import { PRESKOCIT, lokalniDatabaze } from './pomocnici/server.js';
 import {
   registrujUcetEshopu, zalozPletarku, pletarkaDetail, seznamPletarek, poctyPletarek, ulozPletarku,
-  nastavStav, potvrdEmail, smazatPletarku, pridejUkazku, smazatUkazku, seznamProEshop,
+  nastavStav, potvrdEmail, smazatPletarku, pridejUkazku, smazatUkazku, ulozSouborUkazky, seznamProEshop,
   UzRegistrovan, UzPletarka, LHUTA_MESICU, nazevSouboruUkazky,
 } from '../src/pletarky.js';
 import { pridejMesice } from '../src/poptavky.js';
@@ -55,6 +57,19 @@ describe('jádro pletařek nad databází', { skip: PRESKOCIT }, () => {
       return { ...p, ucet };
     });
   }
+
+  /** Práce z účtu s jednou fotkou, rovnou v tabulkách. Vrací řádek fotky. */
+  async function praceSFotkou(p) {
+    const soubor = await ulozSouborUkazky(Buffer.concat([PNG, crypto.randomBytes(8)]), 'image/png');
+    const [prace] = await sql`
+      INSERT INTO pletarky_reference (pletarka_id, externi_id, nazev, druh) VALUES (${p.id}, ${crypto.randomUUID()}, 'Svetr', 'svetry') RETURNING id`;
+    const [fotka] = await sql`
+      INSERT INTO attachments (path, original_name, mime, size, sha256, category, pletarka_id, pletarka_reference_id)
+      VALUES (${soubor.filename}, 'fotka.jpg', ${soubor.mime}, ${soubor.size}, ${soubor.sha}, 'reference', ${p.id}, ${prace.id})
+      RETURNING id, path`;
+    return fotka;
+  }
+  const pocetPraci = async (p) => (await sql`SELECT COUNT(*)::int AS n FROM pletarky_reference WHERE pletarka_id = ${p.id}`)[0].n;
 
   before(async () => {
     sql = postgres(lokalniDatabaze(), { max: 2, onnotice: () => {} });
@@ -208,7 +223,7 @@ describe('jádro pletařek nad databází', { skip: PRESKOCIT }, () => {
     assert.ok((await pletarkaDetail(sql, p.id)).pletarka.email_overen_at instanceof Date);
   });
 
-  test('ukázky práce: náhodné jméno souboru, kategorie ukazka, smazání jen vlastní ukázky', async () => {
+  test('ukázky práce: náhodné jméno souboru, kategorie ukazka, smazání jen vlastní ukázky; fotky prací mezi nimi nejsou', async () => {
     const p = await pletarka('ukazky');
     const jina = await pletarka('ukazky-jina');
     const u1 = await pridejUkazku(sql, p.id, { buf: Buffer.concat([PNG, crypto.randomBytes(8)]), mime: 'image/png', originalName: 'svetr.png', archive: true });
@@ -218,6 +233,8 @@ describe('jádro pletařek nad databází', { skip: PRESKOCIT }, () => {
     assert.equal(u1.original_name, 'svetr.png');
     assert.equal(u2.original_name, u2.path, 'bez názvu jméno souboru');
     assert.deepEqual([u1.sort_order, u2.sort_order], [0, 1]);
+    const fotka = await praceSFotkou(p);
+    const druhaFotka = await praceSFotkou(p);
     assert.deepEqual((await pletarkaDetail(sql, p.id)).ukazky.map((u) => u.id), [u1.id, u2.id]);
 
     assert.equal(await smazatUkazku(sql, jina.id, u1.id), false, 'cizí ukázku nesmaže');
@@ -225,20 +242,61 @@ describe('jádro pletařek nad databází', { skip: PRESKOCIT }, () => {
     assert.equal(await smazatUkazku(sql, p.id, u1.id), true);
     assert.equal(existsSync(path.join(MEDIA_DIR, u1.path)), false);
     assert.equal(await smazatUkazku(sql, p.id, 'x'), false);
+    // Obsluha maže fotku práce stejně jako ukázku, práce zůstane.
+    assert.equal(await smazatUkazku(sql, p.id, fotka.id), true);
+    assert.deepEqual([existsSync(path.join(MEDIA_DIR, fotka.path)), await pocetPraci(p)], [false, 2]);
 
-    // Smazání profilu ze stavu Spolupracuje: řádek i soubory pryč, účet zůstává.
+    // Smazání profilu ze stavu Spolupracuje: řádek, práce i soubory pryč, účet zůstává.
     const v = await smazatPletarku(sql, p.id);
-    assert.deepEqual(v, { ok: true, zachovanZaznam: false, priloh: 1, poptavky: [] });
-    assert.equal(existsSync(path.join(MEDIA_DIR, u2.path)), false);
+    assert.deepEqual(v, { ok: true, zachovanZaznam: false, priloh: 2, poptavky: [] });
+    for (const soubor of [u2.path, druhaFotka.path]) assert.equal(existsSync(path.join(MEDIA_DIR, soubor)), false, soubor);
+    assert.equal(await pocetPraci(p), 0);
     assert.equal((await sql`SELECT COUNT(*)::int AS n FROM crm_contact_shops WHERE contact_id = ${p.contact_id} AND shop_id = ${shop.id} AND is_registered`)[0].n, 1);
     assert.equal(await smazatPletarku(sql, p.id), null);
+  });
+
+  test('ukázka od obsluhy se uloží jako nový JPEG; bez převodu nebo bez profilu se neuloží nic', async () => {
+    const p = await pletarka('obsluha');
+    const zaznam = await pletarka('obsluha-zaznam', { stav: 'nespolupracuje' });
+    await smazatPletarku(sql, zaznam.id);
+    const buf = await sharp(crypto.randomBytes(192), { raw: { width: 8, height: 8, channels: 3 } }).png().toBuffer();
+    const u = await pridejUkazku(sql, p.id, { buf, mime: 'image/png', originalName: 'svetr.png' });
+    const obsah = readFileSync(path.join(MEDIA_DIR, u.path));
+    assert.match(u.path, /^pletarka-[0-9a-f]{16}_\d+(-\d+)?\.jpg$/);
+    assert.deepEqual([u.mime, u.category, u.original_name, Number(u.size)], ['image/jpeg', 'ukazka', 'svetr.png', obsah.length]);
+    assert.deepEqual([...obsah.subarray(0, 3)], [0xff, 0xd8, 0xff]);
+
+    // Jiné testy si do složky zapisují a mažou svoje soubory, počítají se jen kopie téhle náhodné ukázky.
+    const kopii = () => readdirSync(MEDIA_DIR).filter((jmeno) => {
+      try {
+        return jmeno.startsWith('pletarka-') && [buf, obsah].some((x) => x.equals(readFileSync(path.join(MEDIA_DIR, jmeno))));
+      } catch {
+        return false;
+      }
+    }).length;
+    assert.equal(kopii(), 1);
+    for (const [id, volby, chyba] of [
+      [p.id, { sharp: null }, 'obrazky-nedostupne'],
+      [p.id, { buf: buf.subarray(0, 60) }, 'obrazek-nejde'],
+      [zaznam.id, {}, 'profil-smazan'],
+      [zaznam.id, { archive: true }, 'profil-smazan'],
+      [`neexistuje-${r}`, {}, 'profil-smazan'],
+    ]) {
+      assert.deepEqual(await pridejUkazku(sql, id, { buf, mime: 'image/png', ...volby }), { chyba });
+      assert.equal(kopii(), 1, chyba);
+    }
+    assert.deepEqual((await pletarkaDetail(sql, p.id)).ukazky.map((x) => x.id), [u.id]);
+    assert.equal((await sql`SELECT COUNT(*)::int AS n FROM attachments WHERE pletarka_id = ${zaznam.id}`)[0].n, 0);
+    await smazatPletarku(sql, p.id);
   });
 
   test('smazání vyřazené pletařky nechá záznam bez osobních údajů; úplné smazání ho vezme taky', async () => {
     const p = await pletarka('smazani', { stav: 'nespolupracuje', poznamkaObsluhy: 'Zneužila slevu', externiId: `ext-${r}-smazani`, souhlasText: 'udělen' });
     await pridejUkazku(sql, p.id, { buf: Buffer.concat([PNG, crypto.randomBytes(8)]), mime: 'image/png', archive: true });
+    const fotka = await praceSFotkou(p);
     let v = await smazatPletarku(sql, p.id);
-    assert.deepEqual(v, { ok: true, zachovanZaznam: true, priloh: 1, poptavky: [] });
+    assert.deepEqual(v, { ok: true, zachovanZaznam: true, priloh: 2, poptavky: [] });
+    assert.deepEqual([await pocetPraci(p), existsSync(path.join(MEDIA_DIR, fotka.path))], [0, false], 'práce z účtu zmizí i tady');
     const [radek] = await sql`SELECT * FROM pletarky WHERE id = ${p.id}`;
     assert.ok(radek.profil_smazan_at instanceof Date);
     assert.deepEqual([radek.region, radek.poznamka_obsluhy, radek.souhlas_text, radek.externi_id], ['', '', '', null]);

@@ -5,7 +5,9 @@
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import fsp, { readFile, readdir } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import sharp from 'sharp';
 import {
@@ -156,6 +158,28 @@ describe('přílohy dokladů', () => {
     } finally {
       await Promise.all(dohromady.map(v => deleteAttachment(v.filename)));
     }
+  });
+
+  test('zápis, který selže uprostřed (plný disk), po sobě uklidí; soubor, který nezaložil, nechá být', async () => {
+    const zaklad = `nedopsany-${randomBytes(6).toString('hex')}`;
+    const zapis = fsp.writeFile;
+    /** Soubory, které zbudou po uložení, když zápis skončí danou chybou. Na disku v tu chvíli pod jeho jménem něco je. */
+    const poChybe = async (code, syscall) => {
+      fsp.writeFile = async (cesta) => { await zapis(cesta, 'dok'); throw Object.assign(new Error(code), { code, syscall }); };
+      syncBuiltinESMExports();
+      try {
+        await assert.rejects(saveAttachment(Buffer.from('doklad'), 'application/pdf', zaklad, { archive: true }), { code });
+      } finally {
+        fsp.writeFile = zapis;
+        syncBuiltinESMExports();
+      }
+      const zbylo = (await readdir(MEDIA_DIR)).filter((jmeno) => jmeno.startsWith(zaklad));
+      for (const jmeno of zbylo) await deleteAttachment(jmeno);
+      return zbylo;
+    };
+    assert.deepEqual(await poChybe('ENOSPC', 'write'), [], 'nedopsaný soubor');
+    // Došly popisovače souborů: selhalo už otevření, takže soubor toho jména je cizí.
+    assert.equal((await poChybe('EMFILE', 'open')).length, 1, 'cizí soubor');
   });
 
   test('název souboru se očistí od cizích znaků', async () => {

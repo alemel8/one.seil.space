@@ -619,6 +619,8 @@
         const lzeVybrat = rozhodovat && !znackaP && spolupracuje && (o.stav === 'odeslano' || o.stav === 'nabidla');
         const lzeZnovu = rozhodovat && !znackaP && spolupracuje && o.stav === 'chyba';
         const lzeOdpovedet = lzeZapsatOdpoved(o);
+        // Bez práva na Pletařky se neposílají, pletařka bez obrázku v nich není (ukazkyPletarek).
+        const ukazky = lzeVybrat && locals.ukazkyOslovenych ? locals.ukazkyOslovenych.get(o.pletarka_id) : null;
         // Čekající dotazy jsou nahoře. Tady zodpovězené, a co zůstalo bez odpovědi, když se o oslovení rozhodlo.
         const jejiDotazy = dotazy.otazky.filter(t => t.osloveni_id === Number(o.id) && (t.odpoved_at || !t.ve_hre));
         const ostatni = cekaji.filter(x => x.id !== o.id).length;
@@ -704,6 +706,20 @@
               <small class="form-hint">Se zájmem vyplňte cenu za práci a termín. Odpověď jde měnit, dokud nikdo není vybraný.</small>
               <div><button type="submit" class="btn btn-primary btn-sm" formaction="<%= url %>/pletarky/<%= o.id %>/odpoved#pletarky">Zapsat odpověď</button></div>
             </form>
+          </details>
+          <% } %>
+          <% if (ukazky) { const urlPletarky = '/crm/pletarky/' + encodeURIComponent(o.pletarka_id); %>
+          <details class="pop-odpoved">
+            <summary class="btn btn-ghost btn-sm">Ukázky prací (<%= ukazky.pocet %>)</summary>
+            <div class="pop-nahledy pop-ukazky">
+              <% ukazky.obrazky.forEach(function (f) { %>
+              <a href="/doklady/priloha/<%= f.id %>" target="_blank" rel="noopener" title="<%= f.nazev || 'Ukázka práce' %>">
+                <img src="<%= urlPletarky %>/prilohy/<%= f.id %>/nahled" alt="<%= f.nazev ? '' : 'Ukázka práce' %>" loading="lazy" decoding="async" width="96" height="96">
+                <% if (f.nazev) { %><span><%= f.nazev %></span><% } %>
+              </a>
+              <% }) %>
+            </div>
+            <a href="<%= urlPletarky %>">Karta pletařky →</a>
           </details>
           <% } %>
         </div>

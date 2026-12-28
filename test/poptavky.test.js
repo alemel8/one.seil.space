@@ -408,6 +408,39 @@ describe('karta Pletařky', () => {
     assert.ok(vKarte(await karta({ smiPletarky: false })).includes('Pletařka 12'));
   });
 
+  test('Ukázky prací: zavřené u pletařky, kterou jde vybrat, s názvem práce a odkazem na její kartu', async () => {
+    // Jako z ukazkyPletarek(): práce s názvem, ukázky práce bez něj, náhledů může být míň než obrázků.
+    const ukazky = (pocet, ...obrazky) => ({ pocet, obrazky: obrazky.map(([id, nazev = '']) => ({ id, nazev })) });
+    const ukazkyOslovenych = new Map([
+      ['pl11', ukazky(14, [51, 'Svetr <i>s "copánky"</i>'], [52, 'Čepice'], [53])], ['pl12', ukazky(1, [61])],
+      ['pl13', ukazky(1, [71])], ['pl14', ukazky(1, [81])],
+    ]);
+    const k = vKarte(await karta({ ukazkyOslovenych }));
+    const bloky = [...k.matchAll(/<details class="pop-odpoved">\s*<summary class="btn btn-ghost btn-sm">Ukázky prací \((\d+)\)<\/summary>([\s\S]*?)<\/details>/g)];
+    assert.deepEqual(bloky.map((m) => m[1]), ['14', '1'], 'zavřené, u Neodešlo a Odmítla nejsou');
+    assert.equal((k.match(/Ukázky prací/g) || []).length, 2);
+
+    const nazev = 'Svetr &lt;i&gt;s &#34;copánky&#34;&lt;/i&gt;';
+    const obrazky = [...bloky[0][2].matchAll(/<a href="([^"]+)" target="_blank" rel="noopener" title="([^"]+)">\s*<img src="([^"]+)" alt="([^"]*)" loading="lazy"[^>]*>([\s\S]*?)<\/a>/g)];
+    assert.deepEqual(obrazky.map((m) => [m[1], m[2], m[3], m[4], m[5].trim()]), [
+      ['/doklady/priloha/51', nazev, '/crm/pletarky/pl11/prilohy/51/nahled', '', `<span>${nazev}</span>`],
+      ['/doklady/priloha/52', 'Čepice', '/crm/pletarky/pl11/prilohy/52/nahled', '', '<span>Čepice</span>'],
+      ['/doklady/priloha/53', 'Ukázka práce', '/crm/pletarky/pl11/prilohy/53/nahled', 'Ukázka práce', ''],
+    ]);
+    assert.ok(bloky[0][2].includes('<a href="/crm/pletarky/pl11">Karta pletařky →</a>') && bloky[1][2].includes('<a href="/crm/pletarky/pl12">'));
+
+    const vybrana = osl(11, 'vybrana');
+    for (const [popis, prepis] of [
+      ['starší data', {}],
+      ['bez práva k Pletařkám', { ukazkyOslovenych: null }],
+      ['žádný obrázek', { ukazkyOslovenych: new Map() }],
+      ['po výběru', { ukazkyOslovenych, osloveni: [vybrana, osl(12, 'nevybrana')], vybranaPletarka: vybrana }],
+      ['hotová poptávka', { ukazkyOslovenych, poptavka: { stav: 'hotova' } }],
+      ['e-shop bez identity e-mailů', { ukazkyOslovenych, znackaPletarek: { chybi: ['email_reply_to'] } }],
+      ['už nespolupracuje', { ukazkyOslovenych, osloveni: [osl(11, 'nabidla', { pletarka_stav: 'nespolupracuje' })] }],
+    ]) assert.ok(!(await karta(prepis)).includes('Ukázky prací'), popis);
+  });
+
   test('akce podle stavu: Vybrat, Poslat znovu, Zapsat odpověď a Rozeslat s počtem', async () => {
     const k = vKarte(await karta());
     const akce = (id, co) => k.includes(`action="${CESTA}/pop1/pletarky/${id}/${co}"`);

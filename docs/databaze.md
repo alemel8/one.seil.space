@@ -196,6 +196,16 @@ Ukázky práce pletařky (`pletarka_id`, kategorie `ukazka`) stáhne přes
 (`src/routes/documents.js`). Přílohy nákupních dokladů (`nakupni_doklad_id`)
 stáhne jen ten, kdo má právo agendy podle druhu dokladu, i správce.
 
+Fotky prací z účtu pletařky (kategorie `reference`, vždy JPEG bez metadat) mají
+vlastníka `pletarka_id` a k tomu `pletarka_reference_id` (migrace 108): složený
+cizí klíč `(pletarka_reference_id, pletarka_id)` na `pletarky_reference`
+(CASCADE) zaručí, že fotka nepatří k práci jiné pletařky. Sloupec je **mimo
+oblouk**, vlastníkem není, takže se pro něj nemění CHECK ani pravidla stažení.
+`loadAttachments()` ho vynechává: ukázky práce jsou jen řádky, kde je prázdný.
+`sha256` u nich je otisk nahraného souboru, ne uloženého JPEGu; podle něj se
+pozná druhé nahrání téže fotky. Partial index
+`(pletarka_reference_id, sort_order)`.
+
 Nový sloupec vlastníka potřebuje kromě `ATTACHMENT_OWNERS` i pravidlo stažení
 v `PRAVIDLA_STAZENI_PRILOHY` (`src/attachments.js`) a místo v SELECTu
 `/doklady/priloha/:id`. Bez nich se jeho přílohy nevydají nikomu (404), viz
@@ -1205,9 +1215,35 @@ jméno souboru má náhodnou část (`pletarka-<16 hex>`). Indexy: partial UNIQU
 Přístup: klíč `crm.pletarky` v `user_access`, seed z `crm.kontakty`
 (`ON CONFLICT DO NOTHING`). Oslovení pletařky poptávkami je
 v `poptavky_pletarky` (migrace 066, u Poptávek), její dotazy k zakázkám
-v `poptavky_otazky` (migrace 106). Smazaný řádek profilu je vezme kaskádou,
-záznam vyřazené pletařky nechá oslovení bez textu zpráv a dotazy smaže;
+v `poptavky_otazky` (migrace 106) a práce uložené v účtu
+v `pletarky_reference` (migrace 107). Smazaný řádek profilu je vezme kaskádou,
+záznam vyřazené pletařky nechá oslovení bez textu zpráv, dotazy a práce smaže;
 s rozpracovanou zakázkou smazání ani odvolání neprojde (`aktivni-zakazka`).
+
+### `pletarky_reference`
+Práce pletařek: co už upletly, jak si to samy uložily v účtu e-shopu
+(migrace 107, `src/pletarky-reference.js`, API `…/pletarky/:userId/reference`).
+Vidí je jen obsluha, na web ani k zákazníkovi nejdou. Pletařka jich má nejvýš
+20, fotky jsou v `attachments` (`pletarka_reference_id`), nejvýš 6 na práci.
+Limity, druhy i to, kdo smí co, hlídá aplikace.
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `id` | BIGINT IDENTITY PK | |
+| `public_id` | TEXT | ID v API a v adresách, 32 malých hex znaků; UNIQUE |
+| `pletarka_id` | TEXT → pletarky (CASCADE) | |
+| `osloveni_id` | BIGINT → poptavky_pletarky (SET NULL) | Zakázka, ze které práce vznikla (její vybraná a upletená), zapisuje se jen při založení; UNIQUE = z jedné zakázky nejvýš jedna práce. `NULL` = bez zakázky, nebo zakázka zmizela |
+| `externi_id` | TEXT | ID odeslání z prohlížeče, UNIQUE s `pletarka_id`; opakování práci nezdvojí, jen přepíše text |
+| `nazev` | TEXT | Neprázdný (CHECK) |
+| `druh` | TEXT | Kód z `DRUHY_PRACE`: dovednosti pletařky, nebo `jine` |
+| `rok` | SMALLINT | `NULL` = nevyplněný |
+| `popis` | TEXT | `''` = nevyplněný |
+| `created_at`, `modified_at` | TIMESTAMPTZ | `modified_at` = poslední změna textu, fotky ho nemění |
+
+`UNIQUE (id, pletarka_id)` je cíl složeného cizího klíče z `attachments`.
+Každá transakce, která sem píše, začíná zámkem řádku profilu (`pletarky`
+`FOR UPDATE`), potom jdou práce a nakonec přílohy. Název a popis jsou text
+pletařky, do logu ani historie nepatří.
 
 ### `pletarky_airtable`
 ID záznamů z Airtable, které převzal import pletařek 7. 12. 2026 (migrace 065),

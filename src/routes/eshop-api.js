@@ -28,7 +28,8 @@
  * (CRM → Pletařky, src/pletarky.js): registrace pletařky, seznam pro slevu,
  * potvrzení e-mailu, profil a odvolání souhlasu, a zakázky pro administraci
  * pletařky (src/pletarky-zakazky.js): seznam a detail oslovení, předloha
- * a odpověď cenou za práci a termínem. Pletařky má jen e-shop se zapnutými
+ * a odpověď cenou za práci a termínem, a její hotové práce s fotkami
+ * (src/pletarky-reference.js). Pletařky má jen e-shop se zapnutými
  * výrobními kroky poptávek (shop_poptavky.vyrobni_kroky, Dílna), ostatní
  * dostanou 404. Toneráček poptávky ani pletařky neposílá.
  *
@@ -61,6 +62,10 @@ import {
   zakazkyProApi, zakazkaDetailProApi, predlohaZakazkyProApi, odpovedZApi, otazkaZApi, videnoZApi,
 } from '../pletarky-zakazky.js';
 import { MAX_NEZODPOVEZENYCH } from '../pletarky-otazky.js';
+import {
+  LIMITY_PRACE, praceProApi, fotkaPraceProApi, zalozPraci, upravitPraci, smazatPraci, pridatFotku, smazatFotkuPrace,
+} from '../pletarky-reference.js';
+import { maPlnyPristup } from '../pletarky-podminky.js';
 import { posliSoubor } from './documents.js';
 import { kodProApi, platnyKod, zapisPouziti } from '../slevove-kody.js';
 import { odhlasitAdresu, odhlasitTokenem, stavTokenu } from '../rozesilky.js';
@@ -366,10 +371,11 @@ function chybaPoptavkyApi(err, request, reply) {
 
 // ── Pletařky ───────────────────────────────────────────────────
 
-// Ukázka práce do 5 MB je v base64 asi 6,7 MB; zbytek je rezerva na text.
+// Ukázka při registraci a fotka práce do 5 MB je v base64 asi 6,7 MB; zbytek
+// je rezerva na text.
 const PLETARKA_BODY_LIMIT = 8 * 1024 * 1024;
-// Odpověď na zakázku a dotaz k ní: text má nejvýš 2000 znaků a i celý poslaný
-// jako \uXXXX dá tělo kolem 12 KB; 64 KB je rezerva.
+// Odpověď na zakázku, dotaz k ní a údaje práce: text má nejvýš 2000 znaků a i
+// celý poslaný jako \uXXXX dá tělo kolem 12 KB; 64 KB je rezerva.
 const ODPOVED_BODY_LIMIT = 64 * 1024;
 
 /** Texty chyb pletařek podle kódu (smlouva s e-shopem v docs/api.md). */
@@ -383,9 +389,24 @@ const CHYBY_PLETAREK = Object.freeze({
   'aktivni-zakazka':     'Pletařka má rozpracovanou zakázku',
   'zakazky-nedostupne':  'Zakázky vidí jen spolupracující pletařka s potvrzeným e-mailem',
   'zakazka-nenalezena':  'Zakázka nenalezena',
-  'priloha-nenalezena':  'Předloha nenalezena',
+  'priloha-nenalezena':  'Příloha nenalezena',
   'zakazka-uzavrena':    'Na zakázku už nejde odpovědět (pletařka je vybraná nebo poptávka uzavřená)',
   'mnoho-otazek':        `Na odpověď čeká už ${MAX_NEZODPOVEZENYCH} dotazů`,
+  'reference-nenalezena': 'Práce nenalezena',
+  'reference-zamcene':    'Práce přidává a mění jen spolupracující pletařka s potvrzeným e-mailem',
+  'reference-plno':       `Pletařka už má ${LIMITY_PRACE.praci} prací, víc jich být nemůže`,
+  'fotky-plno':           `Práce už má ${LIMITY_PRACE.fotek} fotek, víc jich být nemůže`,
+  'zakazka-ma-referenci': 'K zakázce už práce uložená je',
+  'prilis-velke':         'Fotka je větší než 5 MB',
+  'obrazek-nejde':        'Obrázek nejde přečíst (jen JPEG, PNG a WebP do 50 Mpx)',
+  'obrazky-nedostupne':   'Obrázky teď nejde zpracovat',
+});
+
+/** Stav odpovědi podle kódu odmítnutého čtení nebo zápisu práce (src/pletarky-reference.js). */
+const STAVY_PRACI = Object.freeze({
+  'pletarka-nenalezena': 404, 'reference-nenalezena': 404, 'priloha-nenalezena': 404, 'zakazka-nenalezena': 404,
+  'reference-zamcene': 409, 'reference-plno': 409, 'fotky-plno': 409, 'zakazka-ma-referenci': 409,
+  'prilis-velke': 413, 'obrazek-nejde': 415, 'obrazky-nedostupne': 503,
 });
 
 /**
@@ -395,7 +416,7 @@ const CHYBY_PLETAREK = Object.freeze({
  */
 function chybaPletarkyApi(err, request, reply) {
   if (err.statusCode === 413) {
-    // Limit té routy (registrace 8 MB, odpověď a dotaz 64 KB, jinak výchozí 1 MB Fastify).
+    // Limit té routy (registrace a fotka práce 8 MB, odpověď, dotaz a práce 64 KB, jinak výchozí 1 MB Fastify).
     const limit = request.routeOptions?.bodyLimit ?? 0;
     const kolik = limit >= 1024 * 1024 ? `${Math.round(limit / (1024 * 1024))} MB` : `${Math.round(limit / 1024)} KB`;
     return reply.code(413).send({ error: `Požadavek je příliš velký (nejvýš ${kolik})`, kod: 'prilis-velke' });
@@ -991,6 +1012,90 @@ export default async function eshopApiRoutes(fastify) {
     if (v.chyba === 'neplatna-data') return reply.code(400).send({ error: 'Neplatný čas: do', kod: 'neplatna-data' });
     if (v.chyba) return chybaPletarky(reply, 404, 'zakazka-nenalezena');
     return reply.send({ ok: true });
+  });
+
+  // ── Práce pletařky (administrace v e-shopu) ──────────────────
+  //
+  // Jádro je v src/pletarky-reference.js. Číst a mazat je smí každá pletařka
+  // s profilem, přidávat a měnit jen ta, která spolupracuje a má potvrzenou
+  // adresu (lzeMenit). `:ref` a `:fid` jsou veřejná ID práce a fotky, jen
+  // v rámci `:userId` a e-shopu klíče, jinak 404. Do logu jen id a kódy, nikdy
+  // název ani popis práce.
+
+  /** Odmítnutá práce nebo fotka: stav podle kódu, vadná pole jen v textu chyby. */
+  const chybaPrace = (request, reply, p, v) => {
+    if (v.chyba === 'neplatna-data') {
+      return reply.code(400).send({ error: `Neplatná data práce: ${Object.keys(v.chyby).join(', ')}`, kod: 'neplatna-data' });
+    }
+    request.log.info({ pletarka: p.id, shop: request.eshop.slug, kod: v.chyba }, 'Práce pletařky z e-shopu odmítnuta');
+    return chybaPletarky(reply, STAVY_PRACI[v.chyba], v.chyba);
+  };
+
+  fastify.get('/api/eshop/pletarky/:userId/reference', PLETARKY_CTENI, async (request, reply) => {
+    const p = await pletarkaProEshop(sql, request.eshop.id, request.params.userId);
+    if (!p) return chybaPletarky(reply, 404, 'pletarka-nenalezena');
+    return reply.send({ reference: await praceProApi(sql, p.id), lzeMenit: maPlnyPristup(p) });
+  });
+
+  // `externiId` je ID odeslání z prohlížeče: opakování práci nezdvojí (200),
+  // jen přepíše text, když se mezitím změnil. `zakazka` = :rid upletené zakázky.
+  fastify.post('/api/eshop/pletarky/:userId/reference', { ...PLETARKY_ZAPIS, bodyLimit: ODPOVED_BODY_LIMIT }, async (request, reply) => {
+    const p = await pletarkaProEshop(sql, request.eshop.id, request.params.userId);
+    if (!p) return chybaPletarky(reply, 404, 'pletarka-nenalezena');
+    const v = await zalozPraci(sql, p, request.body);
+    if (v.chyba) return chybaPrace(request, reply, p, v);
+    request.log.info({ pletarka: p.id, shop: request.eshop.slug, prace: v.prace.id, nova: v.nova }, 'Práce pletařky z e-shopu');
+    return reply.code(v.nova ? 201 : 200).send({ reference: v.prace });
+  });
+
+  fastify.patch('/api/eshop/pletarky/:userId/reference/:ref', { ...PLETARKY_ZAPIS, bodyLimit: ODPOVED_BODY_LIMIT }, async (request, reply) => {
+    const p = await pletarkaProEshop(sql, request.eshop.id, request.params.userId);
+    if (!p) return chybaPletarky(reply, 404, 'pletarka-nenalezena');
+    const v = await upravitPraci(sql, p, request.params.ref, request.body);
+    if (v.chyba) return chybaPrace(request, reply, p, v);
+    request.log.info({ pletarka: p.id, shop: request.eshop.slug, prace: v.prace.id }, 'Pletařka upravila práci v e-shopu');
+    return reply.send({ reference: v.prace });
+  });
+
+  // Smazání práce i s fotkami. POST s tělem {}, ne DELETE, jako odvolat.
+  fastify.post('/api/eshop/pletarky/:userId/reference/:ref/smazat', { ...PLETARKY_ZAPIS, bodyLimit: ODPOVED_BODY_LIMIT }, async (request, reply) => {
+    const p = await pletarkaProEshop(sql, request.eshop.id, request.params.userId);
+    if (!p) return chybaPletarky(reply, 404, 'pletarka-nenalezena');
+    const v = await smazatPraci(sql, p.id, request.params.ref);
+    if (v.chyba) return chybaPrace(request, reply, p, v);
+    request.log.info({ pletarka: p.id, shop: request.eshop.slug, prace: request.params.ref, fotek: v.fotek }, 'Pletařka smazala práci v e-shopu');
+    return reply.send({ ok: true });
+  });
+
+  // Fotka v base64. Uloží se vždycky jako nový JPEG bez metadat; táž fotka
+  // u téže práce podruhé nepřibude (200).
+  fastify.post('/api/eshop/pletarky/:userId/reference/:ref/fotky', { ...PLETARKY_ZAPIS, bodyLimit: PLETARKA_BODY_LIMIT }, async (request, reply) => {
+    const p = await pletarkaProEshop(sql, request.eshop.id, request.params.userId);
+    if (!p) return chybaPletarky(reply, 404, 'pletarka-nenalezena');
+    const v = await pridatFotku(sql, p, request.params.ref, request.body, { log: request.log });
+    if (v.chyba) return chybaPrace(request, reply, p, v);
+    request.log.info({
+      pletarka: p.id, shop: request.eshop.slug, prace: v.prace.id, fotek: v.prace.fotky.length, nova: v.nova,
+    }, 'Fotka práce pletařky z e-shopu');
+    return reply.code(v.nova ? 201 : 200).send({ reference: v.prace });
+  });
+
+  fastify.post('/api/eshop/pletarky/:userId/reference/:ref/fotky/:fid/smazat', { ...PLETARKY_ZAPIS, bodyLimit: ODPOVED_BODY_LIMIT }, async (request, reply) => {
+    const p = await pletarkaProEshop(sql, request.eshop.id, request.params.userId);
+    if (!p) return chybaPletarky(reply, 404, 'pletarka-nenalezena');
+    const v = await smazatFotkuPrace(sql, p, request.params.ref, request.params.fid);
+    if (v.chyba) return chybaPrace(request, reply, p, v);
+    request.log.info({ pletarka: p.id, shop: request.eshop.slug, prace: v.prace.id, fotek: v.prace.fotky.length }, 'Pletařka smazala fotku práce v e-shopu');
+    return reply.send({ reference: v.prace });
+  });
+
+  // Fotka práce, s ?velikost=nahled zmenšená. Hlavičky jako předloha (posliSoubor).
+  fastify.get('/api/eshop/pletarky/:userId/reference/:ref/fotky/:fid', PLETARKY_CTENI, async (request, reply) => {
+    const p = await pletarkaProEshop(sql, request.eshop.id, request.params.userId);
+    if (!p) return chybaPletarky(reply, 404, 'pletarka-nenalezena');
+    const v = await fotkaPraceProApi(sql, p, request.params.ref, request.params.fid, { nahled: request.query.velikost === 'nahled' });
+    if (v.chyba) return chybaPrace(request, reply, p, v);
+    return posliSoubor(reply, { ...v.soubor, download: false });
   });
 
   // ── Objednávky: změny ────────────────────────────────────────

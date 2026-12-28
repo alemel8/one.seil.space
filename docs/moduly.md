@@ -815,10 +815,11 @@ Soubory chodí dvěma cestami:
 | Cesta | Kdo se dostane | K čemu |
 |---|---|---|
 | `GET /ucetnictvi/uctenky/:id/soubor`, `GET /ucetnictvi/prijate-faktury/:id/soubor` | kdo má právo na Účtenky / Přijaté faktury | doklad účtenky a přijaté faktury |
-| `GET /doklady/priloha/:id` | rozhoduje se podle záznamu v DB | mzdy, platby, dokumenty, rozpisy prací, přílohy úkolů a poptávek, ukázky práce pletařek |
+| `GET /doklady/priloha/:id` | rozhoduje se podle záznamu v DB | mzdy, platby, dokumenty, rozpisy prací, přílohy úkolů a poptávek, ukázky a fotky prací pletařek (na stránkách jen zmenšený náhled, `GET /crm/pletarky/:id/prilohy/:aid/nahled`) |
 
 V adrese je veřejné ID záznamu nebo přílohy (`src/verejne-adresy.js`), ne jméno
-souboru ani pořadové číslo. Doklad má adresu stejnou i po nahrání nového
+souboru ani pořadové číslo. Jen zmenšený náhled v ní má číslo přílohy a hledá se
+jen mezi přílohami té pletařky. Doklad má adresu stejnou i po nahrání nového
 souboru, proto jde s `ETag` a `Cache-Control: private, no-cache` (nezměněný
 doklad prohlížeč dostane jako 304). Stará adresa `/doklady/soubor/:filename`
 jen přesměruje na doklad účtenky nebo přijaté faktury, a to jen člověku
@@ -1006,11 +1007,13 @@ u Poptávek).
 |---|---|
 | `GET /crm/pletarky` | Seznam od nejnovější registrace: záložky Nové (registrace za 30 dní) / Spolupracuje / Nespolupracuje / Ke smazání (po lhůtě) / Všechny s počty, filtr dovednost, kapacita, region, „Nové (30 dní) s nákupem“ a `q` (jméno, e-mail, telefon i bez mezer, region), stránkování |
 | `POST /crm/pletarky/vytvorit` | Ruční založení (modal na seznamu); chyba vykreslí seznam s otevřeným modalem a vyplněnými údaji (400) |
-| `GET /crm/pletarky/:id` | Detail: Profil, Ukázky práce, Oslovení poptávkami (jen s právem k Poptávkám), Štítky Zásilkovny, Účet v e-shopu, Spolupráce |
+| `GET /crm/pletarky/:id` | Detail: Profil, Ukázky práce, Práce z účtu (jen když nějaká je), Oslovení poptávkami (jen s právem k Poptávkám), Štítky Zásilkovny, Účet v e-shopu, Spolupráce |
 | `POST /crm/pletarky/:id` | Tužka → Uložit: jen `SLOUPCE_FORMULARE` (stav, dovednosti, kapacita, region, zkušenost, o sobě, IČO, firma z ARES, výdejní místo, smazat nejpozději, poznámka obsluhy) |
 | `POST /crm/pletarky/:id/potvrdit-email` | Ruční potvrzení e-mailu, když pletařka adresu v e-shopu potvrdila, ale hlášení do One SEIL nedorazilo; slevu v e-shopu nezapíná (tu zapíná jen potvrzení adresy v e-shopu), vypnout nejde |
 | `POST /crm/pletarky/:id/pozvanka` | Pozvánka k nastavení hesla (požádá e-shop) |
-| `POST /crm/pletarky/:id/prilohy` · `/prilohy/:aid/smazat` | Nahrání a smazání ukázky práce |
+| `POST /crm/pletarky/:id/prilohy` · `/prilohy/:aid/smazat` | Nahrání ukázky práce · smazání ukázky i jedné fotky práce |
+| `GET /crm/pletarky/:id/prilohy/:aid/nahled` | Zmenšený náhled ukázky i fotky práce (JPEG do 480 px), `:aid` = číslo přílohy; příloha, která téhle pletařce nepatří, je 404 |
+| `POST /crm/pletarky/:id/reference/:ref/smazat` | Smazání práce z účtu i s fotkami, `:ref` = veřejné ID práce |
 | `POST /crm/pletarky/:id/smazat` | Smazání profilu, zákaznický účet zůstává |
 | `POST /crm/pletarky/:id/stitky` | Nový štítek Zásilkovny (balík od e-shopu pletařce); chyba nebo odmítnutí Zásilkovnou vykreslí detail s otevřeným vyplněným formulářem (400) |
 | `GET /crm/pletarky/:id/stitky/:sid/pdf` | PDF štítku (A6 na A6, inline jako u přijatých objednávek) ze Zásilkovny, `:sid` = veřejné ID štítku |
@@ -1066,10 +1069,21 @@ v `defaultContext` (`klicWidgetu()`: `PACKETA_API_KEY`, jinak prvních
 e-mailu, registrace, zdroj, pozvánka, externí ID a ID z Airtable jsou jen ke
 čtení a routa je nečte. **Ukázky práce** jsou přílohy s kategorií `ukazka`
 (`attachments.pletarka_id`); soubor má vždy jméno s náhodnou částí
-(`pletarka-<16 hex>`), aby nešel uhodnout. Otevřou se jen přes `/doklady/priloha/:id` s právem
-`crm.pletarky` (jinak 403, i pro správce). Vždy jen JPEG, PNG a WebP (typ
-podle prvních bajtů); z registrace a importu se ukládají beze změny, od
-obsluhy (do 20 MB na soubor) zmenšené jako doklady.
+(`pletarka-<16 hex>`), aby nešel uhodnout. Celé se otevřou jen přes
+`/doklady/priloha/:id` s právem `crm.pletarky` (jinak 403, i pro správce),
+stránky kreslí zmenšené náhledy se stejným právem. Vždy jen JPEG, PNG a WebP
+(typ podle prvních bajtů); z registrace (metadata z ní odstraní už web
+e-shopu) a importu se ukládají beze změny, od obsluhy (do 20 MB na soubor)
+jako nový JPEG do 2400 px bez metadat, tedy i bez polohy
+(`src/pletarky-fotky.js`). Co převést nejde, se neuloží.
+
+**Práce z účtu** (migrace 107 a 108, `src/pletarky-reference.js`): co pletařka
+upletla a uložila si v účtu e-shopu, nejvýš 20 prací po 6 fotkách (název,
+druh, rok, popis; API v [api.md](api.md)). Karta je jen u pletařky, která
+nějakou má. Obsluha práce nemění, jen maže, celou nebo po jedné fotce, a zmizí
+i pletařce v účtu. Na web ani k zákazníkovi nejdou. Fotky mají stejného
+vlastníka i právo jako ukázky práce, v kartě Ukázky práce ani v jejím počtu
+nejsou. Název a popis jsou text pletařky: do logu jen id.
 
 **Pozvánka k heslu** (`src/pletarky-pozvanka.js`): One SEIL pošle
 `POST {shops.url}/api/auth/pozvanka` s `{ email }` a tajemstvím e-shopu
@@ -1097,11 +1111,11 @@ Má-li účet profil, vede založení na jeho detail.
 
 **Smazání profilu** (i odvolání souhlasu z e-shopu, `POST
 /api/eshop/pletarky/:userId/odvolat`): profil ve stavu Spolupracuje zmizí
-i s ukázkami, soubory se mažou až po zápisu. Po stavu Nespolupracuje zůstane
-záznam vyřazené pletařky jen se stavem a lhůtou (`profil_smazan_at`), bez
-osobních údajů profilu. Brání nové registraci se slevou (`409 uz-pletarka`),
-nemá formulář ani tužku a smazat jde až po lhůtě. Obsluha po lhůtě maže
-profil i záznam celý.
+i s ukázkami a pracemi z účtu, soubory se mažou až po zápisu. Po stavu
+Nespolupracuje zůstane záznam vyřazené pletařky jen se stavem a lhůtou
+(`profil_smazan_at`), bez osobních údajů profilu, ukázek a prací. Brání nové
+registraci se slevou (`409 uz-pletarka`), nemá formulář ani tužku a smazat
+jde až po lhůtě. Obsluha po lhůtě maže profil i záznam celý.
 
 **Kontakty**: detail kontaktu má záložku **Pletařka** (jen ke čtení: stav,
 e-mail potvrzen, heslo podle zálohy, dovednosti, region a odkaz na detail
@@ -1744,6 +1758,10 @@ s rozepsaným textem se zeptá.
   i odpověď za pletařku nesou čas odpovědi, kterou karta ukazovala
   (`videna_odpoved`): když ji pletařka mezitím v účtu změnila, nic se nezapíše
   a karta ukáže, co platí teď;
+- **Ukázky prací (N)** u pletařky, kterou jde vybrat, jen s právem
+  `crm.pletarky`: v `<details>` nejvýš 12 náhledů (práce z účtu od nejnovější
+  s názvem, potom ukázky práce) a odkaz na její kartu. Počítají se jen
+  obrázky, které jsou na disku, bez nich se nekreslí (`ukazkyPletarek`);
 - **Poslat znovu** u Neodešlo
   a **Rozeslat pletařkám** s počtem neoslovených (a zrušených) v potvrzení;
   potvrzení připomene, že jméno zákazníka v jiném tvaru čištění nepozná
@@ -4064,7 +4082,7 @@ smí) a rozhoduje čistá funkce `rozhodniStazeniPrilohy()`; routa
 | osobní dokument (`document_id`) | vlastník, kterýkoli správce |
 | úkol (`task_id`) | kdo úkol vidí (`src/ukoly.js`): správce a podprávo Všechny úkoly hned, ostatním routa ověří rozsah úkolu, cizí 404 |
 | poptávka (`poptavka_id`) | kdo má `ucetnictvi.poptavky` (i správce jen s ním) a poptávku smí vidět: svůj systém, nebo ji vyřizuje; jinak 404 jako detail poptávky, aby postupně zkoušená id nic neprozradila |
-| ukázka práce pletařky (`pletarka_id`) | kdo má `crm.pletarky` (i správce jen s ním), bez dalšího rozsahu; jinak 403 |
+| ukázka práce i fotka práce z účtu pletařky (`pletarka_id`) | kdo má `crm.pletarky` (i správce jen s ním), bez dalšího rozsahu; jinak 403 |
 | nákupní doklad (`nakupni_doklad_id`) | podle druhu dokladu (`PRAVA_PRILOH_NAKUPU`): vydaná poptávka s `ucetnictvi.vydane-poptavky`, přijatá nabídka s `ucetnictvi.prijate-nabidky`, vydaná objednávka s `ucetnictvi.vydane-objednavky-zbozi`, i správce jen s ním; jinak 403. Druh bere SELECT z `nakupni_doklady`, neznámý druh 404 |
 
 Řádek bez žádného sloupce z tabulky, tedy vlastník, o kterém kód neví,
@@ -4401,7 +4419,7 @@ Zvláštnosti jednotlivých stránek:
   Odkaz „Upravit fakturu“ v kartě Akce je `?upravit=1` s `data-upravit-otevrit`.
 - **Pletařka**: stejně prázdný formulář `formPletarka` nad stránkou, pole
   karet Profil a Spolupráce na něj míří `form=` (mezi nimi leží formuláře
-  ukázek práce, pozvánky a potvrzení e-mailu). Dovednosti jsou zaškrtávátka
+  ukázek práce, prací z účtu, pozvánky a potvrzení e-mailu). Dovednosti jsou zaškrtávátka
   se stejným `name` a skrytým prázdným polem téhož jména, takže jde uložit
   i prázdný výběr (`{}`). Nahrání ukázek je jen v zobrazení, aby nezmizely
   rozepsané úpravy. Záznam vyřazené pletařky formulář ani tužku nemá.
