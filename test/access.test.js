@@ -436,7 +436,9 @@ describe('mapování URL na položku katalogu', () => {
     assert.equal(key('/crm/pletarky/9/podminky'), 'crm.pletarky');
     for (const cesta of ['', '?q=novak', `/${'0'.repeat(32)}/smazat`]) assert.equal(key(`/crm/pletarky/archiv${cesta}`), 'crm.pletarky', cesta);
     // Zakázku pletařky mění ten, kdo má Přijaté poptávky.
-    for (const cesta of ['zivnost', 'zrusit', 'prize-odeslana', '3/vymenit', '3/potvrzeni']) assert.equal(key(`/ucetnictvi/poptavky/9/pletarky/${cesta}`), 'ucetnictvi.poptavky', cesta);
+    for (const cesta of ['pletarky/zivnost', 'pletarky/zrusit', 'pletarky/prize-odeslana', 'pletarky/3/vymenit', 'pletarky/3/potvrzeni', 'prilohy/7/nahled', 'stitek-vyrobku']) {
+      assert.equal(key(`/ucetnictvi/poptavky/9/${cesta}`), 'ucetnictvi.poptavky', cesta);
+    }
     // Seznam zálohových faktur hlídá právo Vydaných faktur, detail bydlí pod nimi.
     assert.equal(key('/ucetnictvi/zalohove-faktury'), 'ucetnictvi.vydane-faktury');
     assert.equal(key('/ucetnictvi/zalohove-faktury?q=ZF&page=2'), 'ucetnictvi.vydane-faktury');

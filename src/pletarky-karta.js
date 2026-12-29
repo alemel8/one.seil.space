@@ -18,13 +18,15 @@ import { PLATNOST_NABIDKY_DNU, kc, maSouhlas, platiDo, platnaDohoda, stavPodmine
 import { OTAZKA_PODANI, kusNaKarte, lzePoslat, lzeZapsatCislo, lzeZmenitMisto, videnaZakazka } from './pletarky-kus.js';
 import {
   PRED_POSLANIM, ZNACKY_KROKU, balikNeseKus, cekaSeNaPrizi, cisloKusu, dalsiKrok, fotkyKusu, jdePoslatCislo, jeNaCeste, jeRucne,
-  nactiZakazky, podkladyPotvrzeni, postupZakazky, prekazkaKusu, prekazkaRucne, procNeniBalik, vetaBezPotvrzeni,
+  nactiZakazky, podkladyPotvrzeni, postupZakazky, prekazkaKusu, prekazkaRucne, prevzalDopravce, procNeniBalik, vetaBezPotvrzeni,
 } from './pletarky-postup.js';
+import { UZAVRENE } from './pletarky-podminky.js';
 import { lzeVratitZakazku, moznostiVyberu } from './pletarky-vraceni.js';
 import { odkazNaPodminky } from './pletarky-zadani.js';
 import { zakazekBezIco } from './pletarky-zivnost.js';
 import { VYROBNI_STAVY } from './poptavky.js';
 
+const veta = (...casti) => casti.filter(Boolean).join(' ');
 const udaj = (text, varovani = false) => ({ text, varovani });
 const zakazek = (n) => `${n} ${n === 1 ? 'zakázku' : n < 5 ? 'zakázky' : 'zakázek'}`;
 
@@ -82,11 +84,33 @@ function nabidka(z, { dnes, now, bezIco, limit }) {
   };
 }
 
-/** Pletařka, která už zakázku nemá: jde jí vrátit, na čem jsme byli domluvení, čeká se od ní příze a co už poslala na fotkách? */
-const zrusena = (z, maVybranou, fotky) => ({
-  vratit: lzeVratitZakazku(z, maVybranou), potvrzeno: z.potvrzeno_at !== null, dohoda: platnaDohoda(z), cekaNaPrizi: cekaSeNaPrizi(z),
-  fotky: kusNaKarte(z, fotky).fotky,
-});
+/** Pletařka, která už zakázku nemá: jde jí vrátit, na čem jsme byli domluvení, čeká se od ní příze, co už poslala na fotkách a kdy kus předala? */
+function zrusena(z, maVybranou, { fotky, now }) {
+  const kus = kusNaKarte(z, fotky, { now });
+  return {
+    vratit: lzeVratitZakazku(z, maVybranou), potvrzeno: z.potvrzeno_at !== null, dohoda: platnaDohoda(z), cekaNaPrizi: cekaSeNaPrizi(z),
+    fotky: kus.fotky, dny: dnyKusu(z, kus),
+  };
+}
+
+/**
+ * Kdy kus předala a kdy ho zákazník převzal: `text` ke čtení, i když už zapsat nic nejde
+ * ('' = nic), a pro formuláře predano a prevzato z kusNaKarte(). `prevzalPodle` je den
+ * převzetí podle dopravce, platí i bez zápisu u zakázky. Po výměně pletařky se nebere,
+ * v balíku objednávky jede kus od jiné.
+ */
+function dnyKusu(z, { predano, prevzato }) {
+  const predal = prazskeDatum(z.predano_at);
+  const prevzalPodle = !z.duvod_zruseni && balikNeseKus(z) && jeNaCeste(z) ? prazskeDatum(z.prevzato_at) : null;
+  const prevzal = prazskeDatum(z.doruceno_at) ?? prevzalPodle;
+  return {
+    predano, prevzato, prevzalPodle,
+    text: veta(
+      predal && `Pletařka kus předala dopravci ${ceskeDatum(predal)}.`,
+      prevzal && `Zákazník ${predal ? 'ho' : 'kus'} převzal ${ceskeDatum(prevzal)}${prevzal === prevzalPodle ? ' podle Zásilkovny' : ''}.`,
+    ),
+  };
+}
 
 /** Co udělat dřív, než obsluha pošle závazné potvrzení sama: kód z prekazkaRucne() → věta a tlačítko (kódy z dalsiKrok()). */
 const NEJDRIV = Object.freeze({
@@ -108,13 +132,28 @@ function tlacitkoKroku(krok, { prekazka, lzeProdluzit }) {
   return { nejdriv: krok.poznamka ? nejdriv : null, tlacitko: kod };
 }
 
+/** Druhé tlačítko rámečku vedle toho, které nese krok, nebo null: 'doplnit' | 'stitek-vyrobku' | 'dny'. */
+function druheTlacitko(z, krok, kus) {
+  switch (krok.kod) {
+    case 'kontrola': return kus.doplnit ? 'doplnit' : null;
+    case 'poslat-prizi':
+    case 'odeslat-prizi': return 'stitek-vyrobku';
+    // Dny zapíše sledování zásilek, jen když je kus v balíku objednávky a dopravce ho má.
+    case 'podani': return kus.predano && !balikNeseKus(z) ? 'dny' : null;
+    case 'na-ceste': return kus.predano && !(z.predano_at && balikNeseKus(z) && prevzalDopravce(z)) ? 'dny' : null;
+    default: return null;
+  }
+}
+
 /** Vybraná pletařka: kde zakázka je a co s ní jde udělat. */
-function vybranaZakazka(z, krok, { dnes, now, fotky }) {
+function vybranaZakazka(z, krok, { dnes, now, fotky = [] }) {
   const { cena, termin } = platnaDohoda(z);
-  const zaklad = {
-    id: z.osloveni_id, cena, termin, potvrzeno: z.potvrzeno_at, udaje: [], zivnost: false, kus: kusNaKarte(z, fotky, { now }),
-  };
-  if (!krok) return zaklad;
+  const kus = kusNaKarte(z, fotky, { now });
+  const zaklad = { id: z.osloveni_id, cena, termin, potvrzeno: z.potvrzeno_at, udaje: [], zivnost: false, kus, dny: dnyKusu(z, kus) };
+  // U uzavřené poptávky mluví krok o objednávce, se zakázkou už se nic nedělá.
+  if (!krok || UZAVRENE.includes(z.stav_poptavky)) return zaklad;
+  // Dokud pletařka po vrácení k doplnění znovu neoznámí, že má upleteno, je nová fotka jediné, z čeho to jde poznat.
+  if (krok.kod === 'doplnit') kus.fotky = kus.fotky.map((f, i) => ({ ...f, poVraceni: fotky[i].created_at > z.doplnit_at }));
   // U rozjeté zakázky nabídka a souhlas nic neřeší, dokud jí obsluha nechce poslat potvrzení ručně.
   const rezervace = !z.potvrzeno_at && !jeRucne(z);
   const prekazka = prekazkaRucne(z, { now });
@@ -125,7 +164,7 @@ function vybranaZakazka(z, krok, { dnes, now, fotky }) {
     kroky: postupZakazky(z),
     udaje: rezervace ? udajeNabidky(z, dnes) : [],
     zivnost: rezervace && z.ico !== '',
-    ...tlacitkoKroku(krok, { prekazka, lzeProdluzit }),
+    ...tlacitkoKroku(krok, { prekazka, lzeProdluzit }), druhe: druheTlacitko(z, krok, kus),
     vyber: moznostiVyberu(z, { now }),
     // Cenu a termín jde měnit, dokud kus nemá dopravce. Jestli nový termín vyjde, se ještě neví.
     dohoda: jeNaCeste(z) ? null : {
@@ -148,7 +187,6 @@ const S_BALIKEM = [...PRED_POSLANIM, 'poslat_zakaznikovi', 'odeslana_zakaznikovi
 /** Výsledky, po kterých poptávka zůstala, jak byla (poslatZakaznikovi()). */
 const NEPREPNULO_SE = ['storno', 'poptavka-uzavrena', 'zmenila-se'];
 
-const veta = (...casti) => casti.filter(Boolean).join(' ');
 
 /** Co říká řádek Balík: proč číslo zásilky není, nebo co bude s číslem z doby před upletením. '' = stačí číslo samo. */
 function textBaliku(z, { cislo, krok, now }) {
@@ -228,11 +266,13 @@ async function balikNaKarte(sql, z, { krok, kod, now }) {
 
 /**
  * Data karty nad řádky z osloveniPoptavky():
- *   krok     – co teď (dalsiKrok()), i u zaplacené zakázky bez pletařky; null
- *              u uzavřené poptávky a dokud nikdo není vybraný;
+ *   krok     – co teď (dalsiKrok()), i u zaplacené zakázky bez pletařky a u uzavřené
+ *              poptávky, jejíž objednávka zůstala otevřená; null, dokud nikdo není
+ *              vybraný, a když není co dělat;
  *   vybrana  – { id, cena, termin (co platí teď), potvrzeno, udaje, zivnost, kus
- *              (kusNaKarte()) } a u otevřené poptávky i kroky (postupZakazky()), tlacitko
- *              a nejdriv (tlacitkoKroku()), vyber (moznostiVyberu()), dohoda,
+ *              (kusNaKarte(), u kroku doplnit s poVraceni u fotek, které přibyly potom),
+ *              dny (dnyKusu()) } a u otevřené poptávky i kroky (postupZakazky()), tlacitko a nejdriv
+ *              (tlacitkoKroku()), druhe (druheTlacitko()), vyber (moznostiVyberu()), dohoda,
  *              platiDal, potvrzeni (podkladyPotvrzeni()), cisloZnovu (jde poslat
  *              číslo zásilky znovu) a bezPotvrzeni; co nejde, je null. Bez
  *              vybrané null;
@@ -243,7 +283,7 @@ async function balikNaKarte(sql, z, { krok, kod, now }) {
  *              varovani }], zivnost (má IČO, doplní ji skript), poVyberu (věty do
  *              potvrzení výběru), hned (výběrem by hned odešlo závazné potvrzení)
  *              a platiDal; u zrušené vratit, potvrzeno, dohoda (platnaDohoda()),
- *              cekaNaPrizi a fotky (jako v kusNaKarte()).
+ *              cekaNaPrizi, fotky (kusNaKarte()) a dny (dnyKusu()).
  *
  * `limitBezIco` je shop_poptavky.zakazek_bez_ico, `balik` kód výsledku podání
  * balíku z adresy.
@@ -270,18 +310,18 @@ export async function zakazkaNaKarte(sql, { poptavkaId, osloveni, limitBezIco, b
     hlaskaBaliku: radekBaliku ? null : hlaskaBaliku(balik, { misto: 'poptavka' }),
     pletarky: Object.fromEntries(zakazky.map((z) => [
       z.osloveni_id,
-      z.stav === 'nabidla' ? nabidka(z, { dnes, now, bezIco, limit: limitBezIco }) : zrusena(z, maVybranou, fotky.get(z.osloveni_id)),
+      z.stav === 'nabidla' ? nabidka(z, { dnes, now, bezIco, limit: limitBezIco }) : zrusena(z, maVybranou, { fotky: fotky.get(z.osloveni_id), now }),
     ])),
   };
 }
 
 /**
  * Značky do seznamu poptávek: { [id poptávky]: { znacka, veta } } u těch, kde je
- * na tahu obsluha (naléhavý krok, stejný jako v rámečku Co teď). Celá stránka
- * seznamu jedním čtením.
+ * na tahu obsluha (naléhavý krok, stejný jako v rámečku Co teď, i u uzavřené
+ * s otevřenou objednávkou). Celá stránka seznamu jedním čtením.
  */
 export async function znackyPoptavek(sql, poptavkaIds, { now = new Date() } = {}) {
-  const zakazky = poptavkaIds.length ? await nactiZakazky(sql, { poptavkaIds }) : [];
+  const zakazky = poptavkaIds.length ? await nactiZakazky(sql, { poptavkaIds, iNezaplacene: true }) : [];
   return Object.fromEntries(zakazky
     .map((z) => [z.poptavka_id, dalsiKrok(z, { now })])
     .filter(([, krok]) => krok?.naliehave)

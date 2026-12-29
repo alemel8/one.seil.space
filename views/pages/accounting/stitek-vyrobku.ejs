@@ -1,0 +1,140 @@
+<%#
+  Štítek na výrobek k vytištění (/ucetnictvi/poptavky/:id/stitek-vyrobku): složení, péče,
+  číslo zakázky a výrobce. Obsluha složení opíše z obalu příze, štítek vytiskne na bavlnu
+  a přibalí k přízi, pletařka ho přišije do kusu. Nic se neukládá ani neposílá: pole pro
+  příze, výpočet, náhled i tisk dělá public/js/stitek-vyrobku.js.
+
+  poptavka     { id, cislo, znacka }, znacka = název e-shopu
+  prize        řádky příze zakázky („název × počet“)
+  vyrobce      řádky o výrobci na štítek
+  firmaChybi   v Nastavení firmy není celý název a adresa; smiFirmu = může je doplnit
+%>
+<div class="page-header">
+  <div class="page-header-left">
+    <h1>Štítek na výrobek</h1>
+    <p>Zakázka <span class="mono"><%= poptavka.cislo %></span>. Vyplňte ho podle obalu příze, vytiskněte a přibalte pletařce k přízi.</p>
+  </div>
+  <div class="page-header-akce">
+    <a href="/ucetnictvi/poptavky/<%= poptavka.id %>#pletarky" class="btn btn-outline">← Zpět na poptávku</a>
+  </div>
+</div>
+
+<% if (firmaChybi) { %>
+<div class="hlaska hlaska-varovani" role="alert">Na štítku musí být název a adresa výrobce a v Nastavení firmy nejsou celé.
+  <% if (smiFirmu) { %><a href="/nastaveni/firma">Doplnit název a adresu</a><% } else { %>Doplní je ten, kdo má do Nastavení firmy přístup.<% } %></div>
+<% } else { %>
+<div class="stitek-sloupce" id="stitekVyrobku" data-udaje="<%= JSON.stringify({ znacka: poptavka.znacka, vyrobce }) %>">
+  <form id="stitekFormular" novalidate autocomplete="off">
+    <div id="stitekChyby" class="hlaska hlaska-chyba" role="alert" hidden></div>
+
+    <div class="card">
+      <div class="card-header"><h2 class="stitek-nadpis">Složení</h2></div>
+      <div class="card-body stitek-telo">
+        <% if (prize.length) { %>
+        <div>Příze k téhle zakázce:
+          <ul class="stitek-prize">
+            <% prize.forEach(function (r) { %><li><%= r %></li><% }) %>
+          </ul>
+        </div>
+        <% } %>
+        <div class="sekundarni">Opište procenta z obalu příze. Názvy vláken jsou úřední, jiné se na štítek psát nesmějí.</div>
+        <div id="stitekRezim" role="radiogroup" aria-label="Z čeho kus je">
+          <label class="stitek-volba"><input type="radio" name="rezim" value="jedna" checked> Celý kus je z jedné příze</label>
+          <label class="stitek-volba"><input type="radio" name="rezim" value="dohromady"> Je ze dvou přízí pletených dohromady</label>
+          <label class="stitek-volba"><input type="radio" name="rezim" value="casti"> Má dvě části, každou z jiné příze, třeba podšívku</label>
+        </div>
+        <div id="stitekPrize1"></div>
+        <div id="stitekPrize2" hidden></div>
+        <label class="stitek-volba"><input type="checkbox" id="stitekZvirata"> Má knoflíky nebo ozdoby z kůže, rohoviny, kosti nebo perleti</label>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header"><h2 class="stitek-nadpis">Péče</h2></div>
+      <div class="card-body stitek-telo">
+        <div class="sekundarni">Také podle obalu. U dvou přízí platí ta citlivější.</div>
+        <div id="stitekPece"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-body stitek-telo">
+        <div class="form-group">
+          <label class="form-label" for="stitekZakazka">Číslo zakázky</label>
+          <input type="text" id="stitekZakazka" class="form-control mono" maxlength="30" value="<%= poptavka.cislo %>">
+          <small class="form-hint">Podle čísla se kus pozná, kdyby se řešila reklamace.</small>
+        </div>
+      </div>
+    </div>
+  </form>
+
+  <div class="stitek-nahled">
+    <div class="stitek-ukazka"><div class="stitek" id="stitekUkazka"></div></div>
+    <div id="stitekPreteka" class="hlaska hlaska-chyba" role="alert" hidden>Text se na štítek nevejde. Vyberte méně pokynů k péči.</div>
+    <div class="card">
+      <div class="card-body stitek-telo">
+        <div class="form-group">
+          <label class="form-label" for="stitekPocet">Kolik štítků vytisknout</label>
+          <input type="number" id="stitekPocet" class="form-control" min="1" max="16" value="1" inputmode="numeric">
+          <small class="form-hint">Na jednu A4 se jich vejde 16.</small>
+        </div>
+        <button type="button" class="btn btn-primary" id="stitekVytisknout">Vytisknout</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header"><h2 class="stitek-nadpis">Jak na to</h2></div>
+      <div class="card-body stitek-telo">
+        <ol class="stitek-postup">
+          <li>Tiskněte na potisknutelnou bavlnu A4 (prodává se pro inkoustové tiskárny), ne na papír. Štítek musí být trvanlivý. V nastavení tisku nechte velikost 100 %.</li>
+          <li>První kus zkuste vyprat, jestli text drží.</li>
+          <li>Pletařka přišije horní proužek nad tečkovanou čárou do švu a štítek vyfotí.</li>
+        </ol>
+        <div class="sekundarni"><strong>Hračky pro děti do 14 let</strong> potřebují navíc posouzení bezpečnosti a značku CE. Tenhle štítek na ně nestačí.</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<style>
+.stitek-sloupce { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; align-items: start; font-size: 13.5px; line-height: 1.5; }
+.stitek-sloupce .card { margin-bottom: 16px; }
+.stitek-nadpis { font-size: 14px; margin: 0; }
+.stitek-telo { display: flex; flex-direction: column; gap: 12px; }
+.stitek-telo .form-group { margin: 0; }
+.stitek-prize, .stitek-postup { margin: 4px 0 0; padding-left: 20px; }
+.stitek-postup li { margin-bottom: 6px; }
+.stitek-volba { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; cursor: pointer; }
+.stitek-volba input { flex: 0 0 auto; width: 18px; height: 18px; margin: 1px 0 0; }
+.stitek-cast { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.stitek-cast h3 { font-size: 13.5px; margin: 4px 0 0; }
+.stitek-cast .form-group { max-width: 220px; }
+.stitek-vlakno { display: grid; grid-template-columns: minmax(0, 1fr) 96px 40px; gap: 8px; align-items: center; width: 100%; max-width: 520px; }
+.stitek-procenta { position: relative; }
+.stitek-procenta input { padding-right: 28px; }
+.stitek-procenta span { position: absolute; right: 11px; top: 50%; transform: translateY(-50%); color: var(--text-secondary); pointer-events: none; }
+#stitekFormular [aria-invalid="true"], #stitekFormular .vyber:has([aria-invalid="true"]) { border-color: var(--danger); }
+.stitek-nahled { position: sticky; top: calc(var(--topbar-height) + 16px); }
+.stitek-ukazka { display: grid; justify-items: center; padding: 18px; margin-bottom: 16px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--gray-100); }
+/* Štítek má na obrazovce i na papíře stejnou velikost: 48 × 70 mm. Bílý zůstává i v tmavém režimu. */
+.stitek { width: 48mm; height: 70mm; padding: 0 3.2mm 2mm; overflow: hidden; border: 0.2mm dashed #9a9a9a; background: #fff; color: #000; font: 9pt/1.26 Arial, Helvetica, sans-serif; text-align: center; }
+.stitek-svest { height: 9mm; border-bottom: 0.2mm dotted #9a9a9a; margin: 0 -3.2mm 2mm; }
+.stitek p { margin: 0 0 1.5mm; }
+.stitek .stitek-znacka { font-size: 1.3em; font-weight: 700; line-height: 1.15; }
+.stitek-tisk { display: none; }
+@media (max-width: 1000px) {
+  .stitek-sloupce { grid-template-columns: minmax(0, 1fr); }
+  .stitek-nahled { position: static; }
+}
+@media (max-width: 520px) {
+  .stitek-vlakno { grid-template-columns: minmax(0, 1fr) 44px; margin-bottom: 8px; }
+  .stitek-vlakno > :first-child { grid-column: 1 / -1; }
+}
+@page { size: A4 portrait; margin: 8mm; }
+@media print {
+  body.app-body { min-height: 0; background: #fff; }
+  body > :not(.stitek-tisk) { display: none !important; }
+  .stitek-tisk { display: grid; grid-template-columns: repeat(4, 48mm); grid-auto-rows: 70mm; }
+  .stitek-tisk .stitek { break-inside: avoid; }
+}
+</style>
+<% } %>

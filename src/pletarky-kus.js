@@ -61,8 +61,8 @@ import { textChyby, zamkniPoptavku } from './pletarky-rozeslani.js';
 import { denZeVstupu } from './pletarky-dohoda.js';
 import { poleTextu, zkontrolujTexty } from './pletarky-otazky.js';
 import {
-  AKCE_CISLO, FOTKY_KUSU, PRED_POSLANIM, VETA_BALIK_NEJISTY, balikNeseKus, cisloKusu, fotkyKusu, jeNaCeste, lzeHlasitPraci, nactiZakazky,
-  odeselDriv, podavaSeBalik, prekazkaKusu, prevzalDopravce, stitekPovinny, zpracujZakazky,
+  AKCE_CISLO, FOTKY_KUSU, PRED_POSLANIM, VETA_BALIK_NEJISTY, balikNeseKus, cisloKusu, fotkyKusu, jeNaCeste, konecZakazky, lzeHlasitPraci,
+  nactiZakazky, odeselDriv, podavaSeBalik, prekazkaKusu, prevzalDopravce, stitekPovinny, zpracujZakazky,
 } from './pletarky-postup.js';
 import { rozesliRozhodnuti, viditelneOsloveni, zakazkaDetailProApi } from './pletarky-zakazky.js';
 import { prevedFotku } from './pletarky-fotky.js';
@@ -89,6 +89,13 @@ async function zamkniZakazku(tx, poptavkaId) {
 async function zamkniVybranou(tx, poptavkaId, osloveniId) {
   const z = await zamkniZakazku(tx, poptavkaId);
   return z?.osloveni_id && z.osloveni_id === Number(osloveniId) ? z : null;
+}
+
+/** Zamkne poptávku a přečte zakázku téhle pletařky, i když už skončila. Cizí oslovení je null. */
+async function zamkniOsloveni(tx, poptavkaId, osloveniId) {
+  const p = await zamkniPoptavku(tx, poptavkaId);
+  const [z] = p ? await nactiZakazky(tx, { osloveniIds: [osloveniId] }) : [];
+  return z && z.poptavka_id === p.id ? z : null;
 }
 
 /** Přepne zamčenou poptávku na `stav` a zapíše to do historie. */
@@ -119,8 +126,12 @@ const kdoZapsal = (uzivatelId) => (uzivatelId === null ? '' : ', zapsala obsluha
 
 // ── Příze u pletařky ───────────────────────────────────────────
 
-/** Od kdy má pletařka zakázku (YYYY-MM-DD). Návrat zrušené zakázky den výběru přepíše, potom platí starší závazné potvrzení. */
-const odVyberu = (z) => [z.rozhodnuto_at, z.potvrzeno_at].filter(Boolean).map((d) => prazskeDatum(d)).sort()[0] ?? '';
+/**
+ * Od kdy má pletařka zakázku (YYYY-MM-DD). Návrat zrušené zakázky den výběru přepíše, potom platí starší závazné potvrzení.
+ * U zrušené je v rozhodnuto_at den zrušení: dřív, než zakázku nabídla, kus předat nemohla.
+ */
+const odVyberu = (z) => [z.stav === 'zrusena' ? z.odpoved_at : z.rozhodnuto_at, z.potvrzeno_at]
+  .filter(Boolean).map((d) => prazskeDatum(d)).sort()[0] ?? '';
 
 /** Od kdy mohla příze dorazit. Když smlouva slibuje den, odešla až po závazném potvrzení, jinak mohla už dřív. */
 const prizeOd = (z) => (z.potvrzeni?.prizeDo ? prazskeDatum(z.potvrzeno_at) : odVyberu(z));
@@ -668,8 +679,19 @@ export async function zmenitVydejniMisto(sql, poptavkaId, { mistoId, mistoNazev,
 /** Stavy poptávky, ve kterých kus může být v balíku. V dřívějších tam není, i když balík objednávky dopravce už má. */
 const V_BALIKU = Object.freeze([POSLAT, ODESLANA]);
 
-/** Jde zapsat, kdy pletařka kus předala a kdy ho zákazník převzal? */
-export const lzeZapsatPredani = (z) => z.stav === 'vybrana' && V_BALIKU.includes(z.stav_poptavky);
+/** Pokračuje zakázka po předání dál? U hotové a u zrušené se jen zapíše den. */
+const pokracujePredanim = (z) => z.stav === 'vybrana' && V_BALIKU.includes(z.stav_poptavky);
+
+/**
+ * Jde zapsat, kdy pletařka kus předala a kdy ho zákazník převzal? Podle těch dnů se
+ * počítá odměna, proto i u hotové zakázky a u zrušené, když kus předala nebo dostala
+ * číslo zásilky.
+ */
+export function lzeZapsatPredani(z) {
+  if (z.stav !== 'zrusena') return pokracujePredanim(z) || (z.stav === 'vybrana' && z.stav_poptavky === 'hotova');
+  const { kod, predano } = konecZakazky(z);
+  return kod || predano;
+}
 
 /** Okamžik k zapsanému dni: dnešek teď, dřívější den v poledne, ať je to v Praze pořád on. */
 const okamzik = (den, now) => (den === prazskeDatum(now) ? now : new Date(`${den}T12:00:00Z`));
@@ -679,14 +701,16 @@ async function zapsatDenKusu(sql, poptavkaId, { sloupec, akce, zapsano, zruseno 
   osloveniId, dne, videno, uzivatelId = null, now = new Date(), log = null, zpracuj = zpracujZakazky, ...volby
 } = {}) {
   const krok = await sql.begin(async (tx) => {
-    const z = await zamkniVybranou(tx, poptavkaId, osloveniId);
+    const z = await zamkniOsloveni(tx, poptavkaId, osloveniId);
     if (!z || !lzeZapsatPredani(z)) return { chyba: 'zmenila-se' };
     const { den, chyba } = denDoDneska(dne, odVyberu(z), now);
     if (chyba) return { chyba };
     const zapsany = prazskeDatum(z[sloupec]);
-    const stav = den ? posunStavu(z.stav_poptavky, ODESLANA) : z.stav_poptavky;
+    const stav = den && pokracujePredanim(z) ? posunStavu(z.stav_poptavky, ODESLANA) : z.stav_poptavky;
     if (den === zapsany && stav === z.stav_poptavky) return { z, bezeZmeny: true };
     if (!sediDen(videno, zapsany)) return { chyba: 'zmenila-se' };
+    const dny = { predano_at: prazskeDatum(z.predano_at), doruceno_at: prazskeDatum(z.doruceno_at), [sloupec]: den };
+    if (den && dny.predano_at && dny.doruceno_at && dny.doruceno_at < dny.predano_at) return { chyba: 'poradi' };
     // Týž den nechá přesný čas od dopravce.
     if (den !== zapsany) await tx`UPDATE poptavky_pletarky SET ${tx({ [sloupec]: den && okamzik(den, now) })} WHERE id = ${z.osloveni_id}`;
     await zapisUdalost(tx, z.poptavka_id, 'pletarky', `${den ? `${zapsano} ${ceskeDatum(den)}` : zruseno}${kdoZapsal(uzivatelId)}`,
@@ -698,20 +722,22 @@ async function zapsatDenKusu(sql, poptavkaId, { sloupec, akce, zapsano, zruseno 
   const { z, den, bezeZmeny } = krok;
   if (bezeZmeny) return { ok: true, bezeZmeny };
   log?.info?.({ poptavka: z.poptavka_id, osloveni: z.osloveni_id, akce, dne: den, userId: uzivatelId }, 'Den předání nebo převzetí kusu zapsán');
-  await pokracuj(sql, z, { zpracuj, now, log, ...volby });
+  if (pokracujePredanim(z)) await pokracuj(sql, z, { zpracuj, now, log, ...volby });
   return { ok: true, bezeZmeny };
 }
 
 /**
  * Obsluha zapíše, kdy pletařka kus předala dopravci: u zásilky, kterou nesledujeme
  * (doručení Pletařce), nebo když sledování selže. Poptávka Poslat zákazníkovi
- * přejde na Odeslaná zákazníkovi, zrušený zápis ji nevrací.
+ * přejde na Odeslaná zákazníkovi, zrušený zápis ji nevrací. U hotové a u zrušené
+ * zakázky se zapíše jen den: stav poptávky zůstane a nic se neposílá.
  *
- * Parametry: osloveniId (vybraná), dne (YYYY-MM-DD od výběru po dnešek, null
- * zápis zruší), videno (den, který ukazovala stránka, '' = žádný), uzivatelId, now,
- * log, zpracuj a volby zpracujZakazky().
+ * Parametry: osloveniId (lzeZapsatPredani()), dne (YYYY-MM-DD od výběru po dnešek,
+ * null zápis zruší), videno (den, který ukazovala stránka, '' = žádný), uzivatelId,
+ * now, log, zpracuj a volby zpracujZakazky().
  *
- * Vrací { ok: true, bezeZmeny } nebo { chyba: 'neplatne' | 'zmenila-se' }.
+ * Vrací { ok: true, bezeZmeny } nebo { chyba }: 'neplatne' (den nesedí), 'poradi'
+ * (převzetí by bylo před předáním), 'zmenila-se'.
  */
 export const zapsatPredani = (sql, poptavkaId, volby) => zapsatDenKusu(sql, poptavkaId, {
   sloupec: 'predano_at', akce: 'predano', zapsano: 'Kus předaný dopravci', zruseno: 'Den předání kusu zrušený',

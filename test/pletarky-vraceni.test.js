@@ -77,18 +77,17 @@ const OBJEDNANA = Object.freeze({ stav_poptavky: 'objednana', nabidka_id: 'n1', 
 
 describe('co jde s výběrem', () => {
   const moznosti = (data) => moznostiVyberu(zakazka(data), { now: NOW });
-  /** Akce, nebo kód překážky, když nejde nic. */
-  const co = (data) => { const m = moznosti(data); return m.akce ?? m.prekazka; };
+  const co = (data) => moznosti(data).akce;
 
   test('výběr jde vrátit, dokud na něm nic nestojí; potom už jen pletařku vyměnit', () => {
     assert.deepEqual(moznosti({}), {
-      akce: 'vratit', prekazka: null, duvody: { omyl: 'Vybrali jsme ji omylem', 'vzala-zpet': 'Nabídku vzala zpět' }, varovani: [], varovaniDuvodu: {},
+      akce: 'vratit', duvody: { omyl: 'Vybrali jsme ji omylem', 'vzala-zpet': 'Nabídku vzala zpět' }, varovani: [], varovaniDuvodu: {},
     });
     for (const stav of ['domlouva_se', 'nabidka_odeslana', 'objednana']) assert.equal(co({ stav_poptavky: stav }), 'vratit', stav);
     for (const [popis, data] of Object.entries({
       objednávka: { order_id: 'o1' }, 'schválená nabídka': { nabidka_id: 'n1' }, 'odeslaná příze': { stav_poptavky: 'prize_odeslana' },
       'hotový kus': { stav_poptavky: 'poslat_zakaznikovi' }, štítek: { stitek_poptavky: true }, 'závazné potvrzení': POTVRZENA,
-    })) assert.deepEqual([co(data), moznosti(data).prekazka], ['vymenit', null], popis);
+    })) assert.equal(co(data), 'vymenit', popis);
   });
 
   test('výměna má důvod ze seznamu; vzít nabídku zpět jde jen do závazného potvrzení', () => {
@@ -100,25 +99,25 @@ describe('co jde s výběrem', () => {
   });
 
   test('nejde ani jedno: uzavřená poptávka, jiná než vybraná a kus, který už jede k zákazníkovi', () => {
-    const nic = (prekazka) => ({ akce: null, prekazka, duvody: {}, varovani: [], varovaniDuvodu: {} });
-    for (const stav of ['hotova', 'zrusena']) assert.deepEqual(moznosti({ ...OBJEDNANA, stav_poptavky: stav }), nic('uzavrena'), stav);
-    for (const stav of ['odeslano', 'chyba', 'nabidla', 'odmitla', 'nevybrana', 'zrusena']) assert.deepEqual(moznosti({ ...OBJEDNANA, stav }), nic('bez-vyberu'), stav);
+    const NIC = { akce: null, duvody: {}, varovani: [], varovaniDuvodu: {} };
+    for (const stav of ['hotova', 'zrusena']) assert.deepEqual(moznosti({ ...OBJEDNANA, stav_poptavky: stav }), NIC, stav);
+    for (const stav of ['odeslano', 'chyba', 'nabidla', 'odmitla', 'nevybrana', 'zrusena']) assert.deepEqual(moznosti({ ...OBJEDNANA, stav }), NIC, stav);
 
     const sCislem = { ...OBJEDNANA, tracking_number: CISLO_ZASILKY };
-    assert.deepEqual(moznosti(sCislem), nic('balik'));
+    assert.deepEqual(moznosti(sCislem), NIC);
     assert.equal(co({ ...sCislem, packet_status: 'cancelled' }), 'vymenit', 'zrušená zásilka nikam nejede');
     const podava = (min) => ({ ...OBJEDNANA, podani_kod: 'bez-odpovedi', podani_at: new Date(NOW.getTime() - min * 60_000) });
-    assert.equal(co(podava(1)), 'balik', 'balík se právě podává');
+    assert.equal(co(podava(1)), null, 'balík se právě podává');
     assert.equal(co(podava(60)), 'vymenit', 'podání už nikdo nečeká');
     // V tomhle balíku hotový kus není: jde v něm příze pletařce, nebo odešel ještě před výběrem.
     assert.equal(co({ ...sCislem, doruceni: 'prijemce', prijemce_pletarka_id: 'p1' }), 'vymenit');
     assert.equal(co({ ...podava(1), doruceni: 'prijemce' }), 'vymenit');
     assert.equal(co({ ...sCislem, na_miru: false }), 'vymenit');
     assert.equal(co({ ...sCislem, packet_status: 'departed' }), 'vymenit', 'balík odešel před upletením, hotový kus v něm není');
-    assert.equal(co({ ...sCislem, packet_status: 'departed', cislo_rucne: true }), 'balik', 'číslo zapsané ručně patří hotovému kusu');
+    assert.equal(co({ ...sCislem, packet_status: 'departed', cislo_rucne: true }), null, 'číslo zapsané ručně patří hotovému kusu');
 
     for (const data of [{ stav_poptavky: 'odeslana_zakaznikovi' }, { predano_at: kdy(-1) }, { zasilka_cislo: CISLO_ZASILKY }]) {
-      assert.deepEqual(moznosti({ ...OBJEDNANA, ...data }), nic('odeslana'), JSON.stringify(data));
+      assert.deepEqual(moznosti({ ...OBJEDNANA, ...data }), NIC, JSON.stringify(data));
     }
     assert.equal(co({ ...OBJEDNANA, zasilka_cislo: ' ' }), 'vymenit', 'prázdné číslo není zásilka');
     assert.equal(co({ ...OBJEDNANA, stav_poptavky: 'poslat_zakaznikovi' }), 'vymenit', 'hotový kus bez čísla má pořád u sebe');

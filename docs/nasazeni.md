@@ -116,11 +116,58 @@ Práce pletařek (migrace 107 a 108):
 
 Zakázky na míru (migrace 112):
 
-- Nasazovat, když nikdo nepracuje s nabídkami a poptávkami. Starému kontejneru
-  uložení nabídky po migraci skončí chybou, i víckrát po sobě; nic se nezapíše
-  napůl.
+- Před nasazením, ještě ve staré verzi, projděte Rozpracované poptávky ve stavu
+  Poslat zákazníkovi, jejichž objednávka má číslo zásilky. Když kus už odešel,
+  přepněte poptávku na Odeslaná zákazníkovi, vyřízenou na Hotová. U zbylých
+  pošle One SEIL do pár minut po startu pletařce sám e-mail „Kus můžete poslat“
+  s číslem zásilky a se štítkem zákazníka. Po nasazení je pozdě.
+- Dávno zaplacené zakázky označte jako Hotové, taky ještě před nasazením. Jinak
+  hned po něm přijdou výzvy zaplatit odměnu.
+- Před nasazením projděte i odeslané a hotové zakázky na míru, jejichž objednávka
+  není vyřízená, a vyřiďte je ručně. Po nasazení se do pár minut vyřídí samy ty,
+  jejichž balík už dopravce převzal a není starší než 60 dnů. Když objednávka
+  nemá vydanou fakturu, vystaví se přitom a zákazník ji dostane e-mailem. Starší
+  se samy nevyřídí.
+- Nasazovat, když nikdo nepracuje s nabídkami a poptávkami. Rozdělané úpravy
+  poptávek před nasazením uložte a stránky zavřete. Starému kontejneru uložení
+  nabídky po migraci skončí chybou, i víckrát po sobě; nic se nezapíše napůl.
 - Hned po nasazení, dřív než někdo vybere pletařku, zopakovat UPDATE `na_miru`
   z migrace. Doplní nabídky, které starý kontejner schválil až po ní.
+
+Po nasazení téhož dne, v tomhle pořadí:
+
+1. **Nastavení → Nastavení firmy**: vyplněný název a celá adresa. Bez nich nejde
+   vytisknout štítek na výrobek.
+2. **Nastavení → Eshopy → Dílna Vlněnka → Poptávky**: zapnuté Podací štítek
+   posílat pletařce e-mailem. Odkaz na podmínky spolupráce a Přílohu nabídky
+   (PDF) vyplňte, až bude nasazený i web a obě adresy na něm půjdou otevřít. Bez
+   odkazu na podmínky závazná potvrzení neodcházejí.
+3. **Příze, které už odešly.** U zakázek rozjetých dřív, ke kterým jste přízi už
+   podali, klepněte na kartě na Příze odeslaná.
+4. **Kusy, které už odešly.** Poptávky Příze odeslaná, u kterých hotový kus už
+   odešel, přepněte na Odeslaná zákazníkovi a na kartě opravte den předání.
+   U poptávek Odeslaná zákazníkovi bez dne předání ho zapište ručně (Kus předán
+   a převzat dne…). Počítá se z něj, do kdy zaplatit odměnu.
+5. **Kus v jiném balíku, než má objednávka.** Když balík objednávky odešel dřív
+   s jiným zbožím, zapište číslo zásilky, ve které jede kus, dřív než poptávku
+   přepnete na Odeslaná zákazníkovi. Jinak se za převzetí kusu počítá převzetí
+   toho dřívějšího balíku.
+6. **Hotové a zrušené poptávky z dřívějška.** V seznamu na záložce Uzavřené má
+   značku „Vyřídit objednávku“ hotová zakázka, jejíž objednávka ještě není
+   Vyřízena, a „Stornovat objednávku“ zrušená, jejíž objednávka pořád platí.
+   Otevřete je a udělejte, co říká karta. Dokud je objednávka otevřená, zůstává
+   příze ve skladu rezervovaná.
+
+Sledování zásilek si samo dohledá balíky s hotovým kusem u objednávek mladších
+60 dnů a zapíše k nim předání a převzetí. Hned potom proto může přijít
+i připomínka zaplatit odměnu.
+
+**Návrat na starší verzi.** Stará verze zakázky na míru nezná a hned v prvním kole
+podá balík všem, které čekají na hotový kus a jsou zaplacené do 14 dnů. Než se
+vrátíte, vypněte v Nastavení → Eshopy → Dílna Vlněnka → Expedice do skladu Balík
+po zaplacení převodem, nebo takové zakázky projděte. Totéž hrozí krátce při
+výměně verzí, dokud běží i stará. Po novém zapnutí bere automat jen platby
+zapsané od té chvíle, ostatní balíky podejte ikonou na objednávce.
 
 ---
 
