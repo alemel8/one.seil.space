@@ -133,19 +133,19 @@
           const vzor = typeof vzorPohody !== 'undefined' ? vzorPohody : null;
           const zVzoru = (zkratka) => zkratka ? `${zkratka} (jako ${vzor.cislo})` : undefined;
         %>
-        <%- include('../../includes/pole', { pole: { label: 'Předkontace v POHODĚ', name: 'pohoda_predkontace', value: invoice.pohoda_predkontace, maxlength: 20,
+        <%- include('../../includes/pole', { pole: { label: 'Předkontace v POHODĚ', name: 'pohoda_predkontace', value: invoice.pohoda_predkontace, maxlength: 19,
           placeholder: vzor && vzor.predkontace ? vzor.predkontace : 'např. 11Fp', tridaHodnoty: 'pole-mono', form: formular,
           zobraz: !invoice.pohoda_predkontace && vzor ? zVzoru(vzor.predkontace) : undefined,
-          hint: 'Zkratka předkontace z POHODY. Doplní ji import exportu z POHODY. Prázdné = export vezme zkratku z poslední faktury téhož dodavatele, jinak výchozí z Nastavení firmy.' } }) %>
-        <%- include('../../includes/pole', { pole: { label: 'Členění DPH v POHODĚ', name: 'pohoda_cleneni_dph', value: invoice.pohoda_cleneni_dph, maxlength: 20,
+          hint: 'Zkratka předkontace z POHODY. Doplní ji import exportu z POHODY. Prázdné = export vezme zkratku z poslední faktury téhož dodavatele, přednostně pro stejný e-shop, a když žádná není, výchozí z Nastavení firmy.' } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Členění DPH v POHODĚ', name: 'pohoda_cleneni_dph', value: invoice.pohoda_cleneni_dph, maxlength: 19,
           placeholder: vzor && vzor.cleneni ? vzor.cleneni : 'např. PD', tridaHodnoty: 'pole-mono', form: formular,
           zobraz: !invoice.pohoda_cleneni_dph && !invoice.pohoda_predkontace && vzor && invoice.vat_deductible !== false ? zVzoru(vzor.cleneni) : undefined,
-          hint: 'Zkratka členění DPH z POHODY (PD, bez…). Prázdné = jako u poslední faktury téhož dodavatele, jinak tuzemské plnění, u faktury ze zahraničí bez DPH „nezahrnovat do přiznání“.' } }) %>
+          hint: 'Zkratka členění DPH z POHODY (PD, bez…). Prázdné = jako u poslední faktury téhož dodavatele, jinak PD u faktury s odpočtem DPH a „bez“ (nezahrnovat do přiznání) u ostatních.' } }) %>
         <%- include('../../includes/pole', { pole: { label: 'MD (má dáti)', name: 'account_debit', value: invoice.account_debit, placeholder: '518', tridaHodnoty: 'pole-mono', form: formular } }) %>
         <%- include('../../includes/pole', { pole: { label: 'D (dal)', name: 'account_credit', value: invoice.account_credit, placeholder: '321', tridaHodnoty: 'pole-mono', form: formular } }) %>
         <%- include('../../includes/pole', { pole: { label: 'Odpočet DPH', name: 'vat_deductible', typ: 'checkbox', value: invoice.vat_deductible !== false, hodnotaVstupu: 'on', form: formular,
           popisek: 'Uplatnit nárok na odpočet DPH', zobraz: invoice.vat_deductible !== false ? 'Uplatněn' : 'Bez nároku', styl: 'grid-column:1/-1',
-          hint: 'Vypněte u reprezentace a pohoštění (§ 72 odst. 4 ZDPH) – do POHODY pak jde celá částka včetně DPH do nákladů a členění DPH „Nezahrnovat do DPH“.' } }) %>
+          hint: 'Vypněte u reprezentace a pohoštění (§ 72 ZDPH) – do POHODY pak jde celá částka včetně DPH do nákladů a členění DPH „Nezahrnovat do DPH“.' } }) %>
       </div>
     </div>
 
@@ -469,7 +469,7 @@
         <button type="button" class="btn btn-ghost jen-zobrazeni" data-modal-open="modalLikvidaceBankou" data-likvidovat-bankou>🏦 Zlikvidovat bankou</button>
         <% } %>
         <form method="post" action="/ucetnictvi/prijate-faktury/pohoda-xml" target="_blank"
-              <% if (invoice.pohoda_v_evidenci || invoice.pohoda_exported_at) { %>data-potvrdit="<%= invoice.pohoda_v_evidenci ? 'Faktura už v POHODĚ je.' : 'Fakturu už jste jednou exportovali (' + fmtD(invoice.pohoda_exported_at) + ').' %> Opakovaný import ji v POHODĚ založí znovu. Pokračovat?" data-potvrdit-ano="Stáhnout XML"<% } %>>
+              <% if (invoice.pohoda_v_evidenci || invoice.pohoda_exported_at) { %>data-potvrdit="<%= invoice.pohoda_v_evidenci ? 'Faktura už v POHODĚ je.' : 'Fakturu už jste jednou exportovali (' + fmtD(invoice.pohoda_exported_at) + ').' %> Bez zatržené Kontroly duplicity dávek ji import založí znovu, fakturu zadanou přímo v POHODĚ i s ní. Pokračovat?" data-potvrdit-ano="Stáhnout XML"<% } %>>
           <input type="hidden" name="ids" value="<%= invoice.id %>">
           <button type="submit" class="btn btn-ghost">↓ POHODA XML</button>
         </form>

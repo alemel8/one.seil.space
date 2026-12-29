@@ -625,7 +625,7 @@
     if (dl) dl.innerHTML = list.map(a => `<option value="${a.code}">${a.code} – ${a.name}</option>`).join('');
   }).catch(() => {});
 
-  // Reprezentace nárok na odpočet DPH nemá (§ 72 odst. 4 ZDPH) a doklad placený
+  // Reprezentace a stravné jdou bez odpočtu DPH (NO_VAT_CATEGORIES) a doklad placený
   // kartou nepatří do pokladny – obojí ukážeme rovnou při zakládání účtenky.
   const RC_NO_VAT   = <%- JSON.stringify(NO_VAT_CATEGORIES) %>;
   const RC_PAYMENTS = <%- JSON.stringify(PAYMENT_METHODS) %>;
@@ -640,7 +640,7 @@
     if (RC_NO_VAT.includes(cat)) {
       vat.checked  = false;
       vat.disabled = true;
-      rows.push('Reprezentace – odpočet DPH nelze uplatnit, celá částka jde do nákladů.');
+      rows.push('U reprezentace a stravného se odpočet DPH neuplatňuje, celá částka jde do nákladů.');
     } else {
       vat.disabled = false;
       if (!vat.checked) rows.push('Celá částka včetně DPH půjde do nákladů.');
@@ -668,7 +668,7 @@
     const parts = [];
     if (cash) parts.push(`${cash} do pokladny`);
     if (cbs.length - cash) parts.push(`${cbs.length - cash} do ostatních závazků`);
-    if (exported) parts.push(`⚠ ${exported} už se exportovalo, import ho založí znovu`);
+    if (exported) parts.push(`⚠ ${exported} už se exportovalo, bez Kontroly duplicity dávek je import založí znovu, ručně zadané i s ní`);
     document.getElementById('bulkSplit').textContent = parts.join(' · ');
     bar.style.display = cbs.length > 0 ? 'flex' : 'none';
     const allCbs = document.querySelectorAll('.bulk-cb');

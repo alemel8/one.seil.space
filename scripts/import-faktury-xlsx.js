@@ -465,7 +465,7 @@ async function importReceived(icoToCompany, today) {
         stats.receivedZero++;
         warnings.push(
           `${f.number} (${f.name}): v POHODĚ s nulovou částkou, tady ${zOneSeil.number} na ` +
-          `${num(zOneSeil.total_amount)} ${zOneSeil.currency} – nepropojeno, doklad v POHODĚ smazat a vyexportovat znovu`
+          `${num(zOneSeil.total_amount)} ${zOneSeil.currency} – nepropojeno, doklad v POHODĚ smazat a vyexportovat znovu (import bez Kontroly duplicity dávek)`
         );
         continue;
       }

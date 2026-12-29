@@ -3,8 +3,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { kSamovymereni, zahranicniDodavatel } from '../src/pohoda.js';
-import { chybiUdaje, prehledSamovymereni, zarazeni } from '../src/samovymereni.js';
+import { kSamovymereni, zahranicniDodavatel } from '../src/pohoda-uctovani.js';
+import { chybiUdaje, prehledSamovymereni, vymereni, zarazeni } from '../src/samovymereni.js';
 
 test('zahraniční dodavatel: stát, pak DIČ, pak české IČO, nakonec neznámý stát a měna', () => {
   for (const [d, ceka] of [
@@ -66,4 +66,13 @@ test('přehled připomene členění na faktuře, jen když s ním do přiznán�
   const { doklady, zaklad, dan } = prehledSamovymereni([null, '', 'bez', 'pn', 'PD'].map((pohoda_cleneni_dph) => ({ ...d, pohoda_cleneni_dph })));
   assert.deepEqual(doklady.map((r) => r.vlastni), ['', '', '', '', 'PD']);
   assert.deepEqual([zaklad, dan], [5000, 1050]);
+  assert.deepEqual(doklady.map((r) => r.kVymereni), [true, true, true, true, false], 'Vyměření DPH k ní by základ počítalo dvakrát');
+});
+
+test('Vyměření DPH: základ a daň v korunách, jen k faktuře s úplnými údaji a odpočtem', () => {
+  const d = { type: 'received', vat_amount: 0, supplier_dic: 'IE1234567AB', _czk: 8000.59 };
+  assert.deepEqual(vymereni(d), { zaklad: 8000.59, dan: 1680.12, cleneni: ['DDslRegEU', 'PDslRegEU'] });
+  assert.deepEqual(vymereni({ ...d, supplier_dic: '', supplier_country: 'USA' }).cleneni, ['DDosDan', 'PDosDan']);
+  for (const prepis of [{ _czk: null }, { supplier_dic: '', supplier_country: 'Irsko' }, { vat_deductible: false }, { pohoda_cleneni_dph: 'PD' },
+    { vat_amount: 21 }, { type: 'issued' }]) assert.equal(vymereni({ ...d, ...prepis }), null, JSON.stringify(prepis));
 });
