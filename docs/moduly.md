@@ -494,6 +494,11 @@ Výchozí je předchozí měsíc.
   faktury a dobropisy, účtenky (hotovost do Pokladny, ostatní do Ostatních
   závazků). Měsíc určuje DUZP, u dobropisu pozdější z opravy a vystavení, u účtenky
   její datum. Storno a doklady, které už v POHODĚ jsou, se vynechají.
+- **Odměny pletařkám** jdou s ostatními doklady: Doklad o odměně mezi ostatní
+  závazky pod symbolem, kterým se platí (99…, `symbolOdmenySql()`), vyúčtování
+  a vlastní faktura pletařky mezi přijaté faktury. XML je stejné jako ve vybraném
+  exportu. Odměnu zrušenou až po vytvoření souboru ukáže kontrola mezi změněnými
+  jako „(storno)“ a nový doklad odejde v dalším souboru.
 - **Co nenese:** zálohové faktury, interní doklady a pohyby v bance. DPH neovlivní
   a bez předkontací účetní by se zaúčtovaly špatně.
 - **Opozdilé doklady** z posledních tří měsíců jdou taky. Přijatá faktura uplatní
@@ -889,7 +894,8 @@ jinak podle názvu, kde stačí, že jeden začíná druhým („Anthropic, PBC�
 a „Anthropic, PBC @anthropic548…“), a u přijatých podle předpony čísla ze
 Stripe (`IM69EW9T-0034`). Členění se převezme, jen když oba doklady DPH mají,
 nebo oba nemají. Vzor se k dokladu neukládá; detail přijaté faktury ukáže,
-co export použije.
+co export použije. Vyúčtování odměny pletařky vzorem není, zkratky má z Nastavení
+e-shopu a na jinou její fakturu by se nehodily.
 
 **Doklad v cizí měně** jde s částkami v té měně (`inv:foreignCurrency`
 v položkách i v souhrnu, bez `homeCurrency`). Kurz a koruny doplní POHODA ze
@@ -2062,7 +2068,8 @@ s rozepsaným textem se zeptá.
   a karta ukáže, co platí teď;
 - **Nabídka platí dál** u prošlé nabídky, když to pletařka sama potvrdila;
 - u zrušené **Vrátit zakázku téže pletařce** (dokud ji nemá jiná) a „Čeká se na
-  vrácení příze“ s tlačítkem **Příze je zpátky**;
+  vrácení příze“, u hotového kusu „Čeká se na kus a zbytek příze“, s tlačítkem
+  **Příze je zpátky**;
 - **Ukázky prací (N)** u pletařky, která čeká na výběr, jen s právem
   `crm.pletarky`: v `<details>` nejvýš 12 náhledů (práce z účtu od nejnovější
   s názvem, potom ukázky práce) a odkaz na její kartu. Počítají se jen
@@ -2530,7 +2537,8 @@ zapíšete za ni:
   chyba.
 - **Pletařka zakázku nedodělá.** **Další možnosti → Vyměnit pletařku…** a důvod.
   Dostane e-mail, co s odměnou a s přízí, a vy hned vyberete jinou. U původní
-  svítí „Čeká se na vrácení příze“: až přijde, klepněte na **Příze je zpátky**.
+  svítí „Čeká se na vrácení příze“, a když má kus hotový, „Čeká se na kus a zbytek
+  příze“: až přijde, klepněte na **Příze je zpátky**.
   Výměnu omylem vrátí **Vrátit zakázku téže pletařce**.
 - **Zákazník zakázku ruší.** Stornujte objednávku, a když zaplatil, vraťte mu
   peníze. Co teď pak nabídne **Zrušit poptávku** a pletařka dostane e-mail, že

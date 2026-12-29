@@ -771,8 +771,8 @@
         <% if (u.cekaNaPrizi || u.vratit) { %>
         <div class="pop-osloveni-akce">
           <% if (u.cekaNaPrizi) { %>
-          <span class="pop-pletarky-chyba pop-veta">Čeká se na vrácení příze</span>
-          <form method="post" action="<%= url %>/pletarky/<%= o.id %>/prize-zpet" data-potvrdit="Vrátila pletařka <%= jmeno %> přízi? Zapíše se to k zakázce, nikomu nic neodejde.">
+          <span class="pop-pletarky-chyba pop-veta"><%= u.cekaNaKus ? 'Čeká se na kus a zbytek příze' : 'Čeká se na vrácení příze' %></span>
+          <form method="post" action="<%= url %>/pletarky/<%= o.id %>/prize-zpet" data-potvrdit="Vrátila pletařka <%= jmeno %> <%= u.cekaNaKus ? 'kus a zbytek příze' : 'přízi' %>? Zapíše se to k zakázce, nikomu nic neodejde.">
             <button type="submit" class="btn btn-outline btn-sm">Příze je zpátky</button>
           </form>
           <% } %>

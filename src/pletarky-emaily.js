@@ -25,7 +25,7 @@
 
 import { cta, esc, infoBlock, infoRow } from './email-templates.js';
 import { ceskeDatum } from './prazsky-cas.js';
-import { kc, vyporadani } from './pletarky-dohoda.js';
+import { kc, maHotovyKus, vyporadani } from './pletarky-dohoda.js';
 import {
   blokTextu, blokZadani, jednoradkove, obalkaEmailuPletarce, odkazVeVete, odstavec, predmetZakazky, radky, souhlasKOdepsani,
   tlacitkoDoUctu, vetaOPredloze,
@@ -248,7 +248,7 @@ const VETY_ODMENY = Object.freeze({
 const VETA_CISLO_NEPLATI = 'Číslo zásilky, které jsme vám poslali, už nepoužívejte.';
 /** Příze a rozpracovaný kus zpátky k nám (body 7.2 a 8.2). */
 const VETA_PRIZE_ZPET = 'Přízi a rozpracovaný kus nám prosím pošlete zpět na naše náklady. Odpovězte na tento e-mail a domluvíme se, jak.';
-/** Totéž, když má upleteno. */
+/** Totéž, když má hotový kus (maHotovyKus()). */
 const VETA_KUS_ZPET = 'Kus a zbytek příze nám prosím pošlete na naše náklady. Odpovězte na tento e-mail a domluvíme se, jak.';
 
 /** „Vybrali jsme vás“ s pravidly podmínek: zakázku držíme, závazná bude až potvrzením (body 2.3 až 2.5). */
@@ -281,11 +281,15 @@ function teloRezervace({
   ];
 }
 
-/** Zakázku dostane jiná: proč, co s odměnou a s přízí (body 7.1, 7.2, 8.1 a 8.2). */
-function teloVymeny({ brand, zadani, podminkyOdkaz, duvod, potvrzeno, poLhute, kod, upleteno, prize }) {
+/**
+ * Zakázku dostane jiná: proč, co s odměnou a s přízí (body 7.1, 7.2, 8.1 a 8.2).
+ * Za předaný kus jí odměna patří i bez závazného potvrzení, stejně jako po zrušení.
+ */
+function teloVymeny({ brand, zadani, podminkyOdkaz, duvod, potvrzeno, poLhute, kod, predano, upleteno, doplnuje, prize, maOdmenu }) {
   const zakazka = oznaceni(zadani);
   const nepracujte = 'Prosíme, dál na ní nepracujte.';
-  const { odmena, vratitPrizi } = vyporadani({ duvod, poLhute, kod, upleteno, prize });
+  const { odmena, vratitPrizi } = vyporadani({ duvod, poLhute, kod, predano, upleteno, doplnuje, prize });
+  const oOdmene = maOdmenu ? 'rozhodnuto' : (potvrzeno || predano) && odmena;
   let uvod;
   if (potvrzeno && duvod === 'neozyva' && poLhute) {
     const podminek = podminkyOdkaz ? odkazVeVete(brand, podminkyOdkaz, 'podmínek') : 'podmínek';
@@ -301,19 +305,19 @@ function teloVymeny({ brand, zadani, podminkyOdkaz, duvod, potvrzeno, poLhute, k
   }
   return [
     odstavec(`${uvod} ${duvod === 'chyba' ? 'Je to naše chyba, omlouváme se. ' : ''}${nepracujte}`),
-    ...(kod ? [odstavec(VETA_CISLO_NEPLATI)] : []),
-    ...(potvrzeno && odmena ? [odstavec(VETY_ODMENY[odmena])] : []),
-    ...(vratitPrizi ? [odstavec(upleteno ? VETA_KUS_ZPET : VETA_PRIZE_ZPET)] : []),
+    ...(kod && !predano ? [odstavec(VETA_CISLO_NEPLATI)] : []),
+    ...(oOdmene ? [odstavec(VETY_ODMENY[oOdmene])] : []),
+    ...(vratitPrizi && !maOdmenu ? [odstavec(maHotovyKus({ kod, upleteno, doplnuje }) ? VETA_KUS_ZPET : VETA_PRIZE_ZPET)] : []),
   ];
 }
 
 /**
- * Zrušená poptávka, pletařka má závazné potvrzení: odměna a příze (body 7.1
- * a 7.2), po předání jen odměna. Když už je o odměně rozhodnuto (maOdmenu),
- * nic dalšího se neslibuje ani nechce.
+ * Zrušená poptávka, pletařka má závazné potvrzení nebo kus předala: odměna
+ * a příze (body 7.1 a 7.2), po předání jen odměna. Když už je o odměně
+ * rozhodnuto (maOdmenu), nic dalšího se neslibuje ani nechce.
  */
-function teloZruseniSmlouvy({ zadani, kod, predano, upleteno, prize, maOdmenu }) {
-  const { odmena, vratitPrizi } = vyporadani({ kod, predano, upleteno, prize });
+function teloZruseniSmlouvy({ zadani, kod, predano, upleteno, doplnuje, prize, maOdmenu }) {
+  const { odmena, vratitPrizi } = vyporadani({ kod, predano, upleteno, doplnuje, prize });
   const zrusena = `zakázka ${oznaceni(zadani)}, kterou jsme vám zadali, byla zrušena.`;
   if (maOdmenu) return [odstavec(zrusena), odstavec(VETY_ODMENY.rozhodnuto)];
   if (upleteno && !kod && vratitPrizi) return [odstavec(zrusena), odstavec(`${VETY_ODMENY[odmena]} ${VETA_KUS_ZPET}`)];
@@ -328,6 +332,7 @@ function teloZruseniSmlouvy({ zadani, kod, predano, upleteno, prize, maOdmenu })
     odstavec(`${zrusena} Prosíme, dál na ní nepracujte.`),
     odstavec(VETY_ODMENY.cast),
     ...(vratitPrizi ? [odstavec(VETA_PRIZE_ZPET)] : []),
+    ...(kod ? [odstavec(VETA_CISLO_NEPLATI)] : []),
   ];
 }
 
@@ -345,16 +350,17 @@ function teloZruseniSmlouvy({ zadani, kod, predano, upleteno, prize, maOdmenu })
  *   'neaktualni' – „Poptávka už není aktuální“ (zrušená, pletařka nevybraná);
  *   'zrusena'    – „Zakázka byla zrušena“ (zrušená, pletařka vybraná);
  *                  potvrzeno (má závazné potvrzení) a k němu kod, predano,
- *                  upleteno a prize jako ve vyporadani(), maOdmenu (o její
- *                  odměně už je rozhodnuto);
+ *                  upleteno, doplnuje a prize jako ve vyporadani(), maOdmenu
+ *                  (o její odměně už je rozhodnuto);
  *   'omylem'     – „Zakázka zatím není zadaná“ (výběr byl omyl);
  *   'volna'      – „Zakázka je zase volná“ ostatním po vrácení nebo výměně:
  *                  odkaz, osloveniId, nabidla (poslala nabídku, má ji jen potvrdit);
  *   'vymenena'   – „Zakázku zadáme jinde“ původní vybrané po výměně: duvod
  *                  ('vratila', 'neozyva', 'dohoda', 'chyba', 'vzala-zpet'),
  *                  potvrzeno, poLhute (dnes už smíme odstoupit, odstoupitOd()),
- *                  kod, upleteno a prize jako u zrušení, podminkyOdkaz (znění,
- *                  kterým se smlouva řídí: potvrzeni.podminkyOdkaz);
+ *                  kod, predano, upleteno, doplnuje, prize a maOdmenu jako
+ *                  u zrušení, podminkyOdkaz (znění, kterým se smlouva řídí:
+ *                  potvrzeni.podminkyOdkaz);
  *   'pokracuje'  – „Zakázka pokračuje“ po vrácení zrušené: odkaz, osloveniId;
  *   'doplnit'    – „Ještě jedna věc ke kusu“, když na fotkách něco chybí: text
  *                  obsluhy (doplnit), odkaz, osloveniId.
@@ -363,8 +369,8 @@ function teloZruseniSmlouvy({ zadani, kod, predano, upleteno, prize, maOdmenu })
 export function emailRozhodnuti(druh, {
   brand, zadani = {}, predloha = {}, odkaz = '', osloveniId = null, doplneni = [], podminkyOdkaz = '',
   zaplaceno = false, platiDo = null, vyprsela = false, chybiSouhlas = false, bezIco = false,
-  potvrzeno = false, duvod = '', poLhute = false, kod = false, predano = false, upleteno = false, prize = false, maOdmenu = false,
-  nabidla = true, doplnit = '',
+  potvrzeno = false, duvod = '', poLhute = false, kod = false, predano = false, upleteno = false, doplnuje = false, prize = false,
+  maOdmenu = false, nabidla = true, doplnit = '',
 } = {}) {
   const sUctem = druh === 'vybrana' && Boolean(odkaz);
   const sPodminkami = Boolean(odkaz && podminkyOdkaz);
@@ -414,7 +420,9 @@ export function emailRozhodnuti(druh, {
       ...(nabidla ? [odstavec(`${odkaz ? 'Bez účtu stačí odepsat' : 'Stačí odepsat na tento e-mail'}: <strong>Nabídka platí dál.</strong>`)] : []),
     );
   } else if (druh === 'vymenena') {
-    casti.push(...teloVymeny({ brand, zadani, podminkyOdkaz, duvod, potvrzeno, poLhute, kod, upleteno, prize }));
+    casti.push(...teloVymeny({
+      brand, zadani, podminkyOdkaz, duvod, potvrzeno, poLhute, kod, predano, upleteno, doplnuje, prize, maOdmenu,
+    }));
   } else if (druh === 'pokracuje') {
     casti.push(
       odstavec(`zakázka ${zakazka} platí dál podle závazného potvrzení. Předchozí e-mail o zrušení prosím neberte v úvahu, omlouváme se.`),
@@ -432,10 +440,10 @@ export function emailRozhodnuti(druh, {
     );
   } else {
     casti.push(
-      ...(potvrzeno ? teloZruseniSmlouvy({ zadani, kod, predano, upleteno, prize, maOdmenu }) : [
+      ...(potvrzeno || predano || maOdmenu ? teloZruseniSmlouvy({ zadani, kod, predano, upleteno, doplnuje, prize, maOdmenu }) : [
         odstavec(`zakázka ${zakazka}, kterou jsme vám zadali, byla zrušena. Prosíme, dál na ní nepracujte.`),
         odstavec(`Pokud ${sPodminkami ? 'už pletete' : 'jste už začala plést'} nebo vám přišla příze, odpovězte prosím na tento e-mail a domluvíme se, co dál.`),
-        ...(kod && !predano ? [odstavec(VETA_CISLO_NEPLATI)] : []),
+        ...(kod ? [odstavec(VETA_CISLO_NEPLATI)] : []),
       ]),
       odstavec('Omlouváme se za komplikace a děkujeme za pochopení.'),
     );

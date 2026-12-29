@@ -67,13 +67,16 @@ const ICO = '27082440';
 /** Řádek nactiZakazky(), jen co o výběru rozhoduje: vybraná u poptávky, na které ještě nic nestojí. */
 const zakazka = (data = {}) => ({
   stav_poptavky: 'nova', stav: 'vybrana', pletarka_id: 'p1', cena_prace: 1500, termin: den(40), potvrzeni: null, potvrzeno_at: null, zmeny: [],
-  prize_prijata_dne: null, upleteno_at: null, zasilka_cislo: '', predano_at: null, pletarka_stav: 'spolupracuje', profil_smazan_at: null,
+  prize_prijata_dne: null, upleteno_at: null, doplnit_text: '', zasilka_cislo: '', predano_at: null, doruceno_at: null, duvod_zruseni: '',
+  rozhodnuto_at: kdy(-4), zpravy: [], odmena: null, pletarka_stav: 'spolupracuje', profil_smazan_at: null,
   nabidka_id: null, na_miru: null, doruceni: null, prijemce_pletarka_id: null, nabidka_odeslana: false,
   order_id: null, tracking_number: null, packet_status: null, podani_kod: null, podani_at: null, ma_stitek: false, stitek_poptavky: false,
   ...data,
 });
 const POTVRZENA = Object.freeze({ potvrzeno_at: kdy(-1), potvrzeni: { cena: 1500, termin: den(40), prizeDo: den(9) } });
 const OBJEDNANA = Object.freeze({ stav_poptavky: 'objednana', nabidka_id: 'n1', na_miru: true, doruceni: 'zakaznik', order_id: 'o1' });
+/** Číslo zásilky pro zákazníka už jí odešlo. */
+const S_CISLEM = Object.freeze({ zpravy: [{ druh: 'kod', odeslano_at: kdy(-1), pokus_at: kdy(-1), chyba: '' }] });
 
 describe('co jde s výběrem', () => {
   const moznosti = (data) => moznostiVyberu(zakazka(data), { now: NOW });
@@ -142,6 +145,9 @@ describe('co jde s výběrem', () => {
     assert.deepEqual(varovani({ ...OBJEDNANA, doruceni: 'prijemce', prijemce_pletarka_id: 'p1', tracking_number: CISLO_ZASILKY }), [prize, naJmeno]);
     const kus = 'Kus už má upletený. V e-mailu ji požádáme, ať ho i se zbytkem příze pošle nám.';
     assert.deepEqual(varovani({ ...OBJEDNANA, stav_poptavky: 'prize_odeslana', upleteno_at: kdy(-1) }), [kus]);
+    assert.deepEqual(varovani({ ...OBJEDNANA, stav_poptavky: 'poslat_zakaznikovi', ...S_CISLEM }), [kus], 'číslo zásilky dostane jen za hotový kus');
+    assert.deepEqual(varovani({ ...OBJEDNANA, stav_poptavky: 'prize_odeslana', ...S_CISLEM, doplnit_text: 'Chybí foto.' }), [prize], 'vrácený k doplnění hotový není');
+    assert.deepEqual(varovani({ ...OBJEDNANA, stav_poptavky: 'poslat_zakaznikovi', ma_stitek: true, stitek_poptavky: true, doruceno_at: kdy(-1) }), [], 'kus má zákazník, nic po ní nechceme');
   });
 
   test('se závazným potvrzením řekne, co e-mail slíbí o odměně, a u té, která se neozývá, od kdy jde odstoupit podle platného termínu', () => {
@@ -163,6 +169,14 @@ describe('co jde s výběrem', () => {
       vratila: domluva, dohoda: domluva, chyba: celou, neozyva: `Podle podmínek můžete odstoupit až od ${ceskeDatum(den(55))}. ${celou}`,
     });
     assert.deepEqual(duvodu({ ...upleteno, ...smlouva(den(-15)) }), { vratila: domluva, dohoda: domluva, chyba: celou }, 'po odstoupení e-mail nic neslíbí');
+
+    // S číslem zásilky nebo převzatým kusem je odměna celá při každém důvodu, i po lhůtě a bez potvrzení.
+    const vsude = { vratila: celou, neozyva: celou, dohoda: celou, chyba: celou };
+    assert.deepEqual(duvodu({ ...S_CISLEM, ...smlouva(den(-15)) }), vsude);
+    assert.deepEqual(duvodu(S_CISLEM), { ...vsude, neozyva: `Podle podmínek můžete odstoupit až od ${ceskeDatum(den(55))}. ${celou}` });
+    assert.deepEqual(duvodu({ ...S_CISLEM, doplnit_text: 'Chybí foto.' }), cekame(55), 'vrácený k doplnění hotový není');
+    assert.deepEqual(duvodu({ potvrzeno_at: null, potvrzeni: null, doruceno_at: kdy(-1) }), { ...vsude, 'vzala-zpet': celou });
+    assert.deepEqual(duvodu({ doruceno_at: kdy(-1), odmena: { id: 1 } }), {}, 'o odměně už je rozhodnuto');
   });
 
   test('zrušenou zakázku jde vrátit téže pletařce, dokud ji nemá jiná', () => {
@@ -803,6 +817,7 @@ describe('výběr, vrácení a výměna nad databází', { skip: PRESKOCIT }, ()
 
   test('výměna podle důvodu: co původní řekne e-mail o smlouvě, odměně a přízi', async () => {
     const PRIZE = 'Přízi a rozpracovaný kus nám prosím pošlete zpět na naše náklady.';
+    const KUS = 'Kus a zbytek příze nám prosím pošlete na naše náklady.';
     const CAST = 'Zaplatíme vám část odměny podle toho, jakou část kusu máte hotovou';
     const obsah = async (z, duvod) => {
       const s = schranka();
@@ -838,10 +853,10 @@ describe('výběr, vrácení a výměna nad databází', { skip: PRESKOCIT }, ()
     // Číslo zásilky už dostala: kus je hotový, odměnu dostane celou.
     const sCislem = await potvrzena({ poptavka: { stav: 'poslat_zakaznikovi' } });
     await zprava(sCislem.o, 'kod', { odeslano_at: kdy(-1) });
-    ma((await obsah(sCislem, 'chyba')).t, ['Odměnu vám zaplatíme celou.', PRIZE], [CAST]);
+    ma((await obsah(sCislem, 'chyba')).t, ['Odměnu vám zaplatíme celou.', KUS], [CAST, PRIZE]);
     // Má upleteno a číslo ještě ne: taky celou, a hotový kus patří nám.
     const upletla = await potvrzena({ poptavka: { stav: 'prize_odeslana' }, upleteno_at: kdy(-1) });
-    ma((await obsah(upletla, 'chyba')).t, ['Odměnu vám zaplatíme celou.', 'Kus a zbytek příze nám prosím pošlete na naše náklady.'], [CAST, PRIZE]);
+    ma((await obsah(upletla, 'chyba')).t, ['Odměnu vám zaplatíme celou.', KUS], [CAST, PRIZE]);
     const [konec] = await nactiZakazky(sql, { osloveniIds: [upletla.o] });
     assert.deepEqual([narokNaOdmenu(konec), cekaSeNaPrizi(konec)], ['cela', true], 'odměna i karta počítají s tím, co jí slíbil e-mail');
     const vUctu = await zakazkaDetailProApi(sql, await pletarkaProEshop(sql, shop.b.id, upletla.pl.contact_id), shop.b.id, upletla.o);

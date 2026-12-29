@@ -687,8 +687,9 @@ export async function vybratPletarku(sql, {
  * Vrací [{ id, pletarkaId, puvodni }] pro poZruseniPoptavky() po commitu,
  * u vybrané navíc potvrzeno, kod, predano, upleteno a prize (konecZakazky(): má
  * závazné potvrzení, dostala číslo zásilky, předala kus, má upleteno, odešla jí
- * příze) a maOdmenu: true, když je o její odměně už rozhodnuto. Podle nich
- * e-mail řekne, co bude s odměnou a s přízí.
+ * příze), doplnuje: true, když jsme jí kus vrátili k doplnění, a maOdmenu: true,
+ * když je o její odměně už rozhodnuto. Podle nich e-mail řekne, co bude
+ * s odměnou a s přízí.
  */
 export async function zrusitOsloveni(tx, poptavkaId, { uzivatelId = null, duvod = 'zruseni' } = {}) {
   const id = String(poptavkaId);
@@ -723,8 +724,10 @@ export async function zrusitOsloveni(tx, poptavkaId, { uzivatelId = null, duvod 
   return puvodni.map((r) => {
     const zrusena = { id: Number(r.id), pletarkaId: r.pletarka_id, puvodni: r.stav };
     if (!zakazka || r !== vybrana) return zrusena;
-    const { potvrzeno, kod, predano, upleteno, prize } = konecZakazky(zakazka);
-    return { ...zrusena, potvrzeno, kod, predano, upleteno, prize, ...(zakazka.odmena ? { maOdmenu: true } : {}) };
+    const { potvrzeno, kod, predano, upleteno, doplnuje, prize } = konecZakazky(zakazka);
+    return {
+      ...zrusena, potvrzeno, kod, predano, upleteno, prize, ...(doplnuje ? { doplnuje } : {}), ...(zakazka.odmena ? { maOdmenu: true } : {}),
+    };
   });
 }
 

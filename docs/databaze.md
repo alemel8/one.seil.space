@@ -1447,7 +1447,7 @@ místo, `vyplacenoSql()`. Stav Zaplacena ani den úhrady z POHODY platba nejsou.
 | `predmet` | TEXT | Za co odměna je, jak stojí na dokladu |
 | `predano` | DATE | Den předání kusu dopravci, bez něj den převzetí zákazníkem |
 | `vystaveno`, `splatnost` | DATE | |
-| `prijemce` | JSONB | Snímek příjemce v den schválení, vždycky aspoň `jmeno`; pozdější změna údajů ho nemění. U dokladů, které vystavuje systém, i `smlouva`: den závazného potvrzení (`potvrzena`), bez něj den, kdy zakázku dostala (`dohodnuto`) |
+| `prijemce` | JSONB | Snímek příjemce v den schválení, vždycky aspoň `jmeno`; pozdější změna údajů ho nemění. U dokladů, které vystavuje systém, i `smlouva`: den závazného potvrzení (`potvrzena`), bez něj den, kdy zakázku dostala (`dohodnuto`). U dokladů a u vlastní faktury i `dohoda` `{ cena, termin, verze }`: co platilo naposled a znění podmínek ze závazného potvrzení, stejně jako v `pletarky_archiv` |
 | `receipt_id` | INT → receipts (RESTRICT) | Účtenka s nákladem odměny (klíč v migraci 115) |
 | `invoice_id` | TEXT → accounting_invoices (RESTRICT) | Přijatá faktura s nákladem odměny (klíč v migraci 116) |
 | `vyplaceno_dne`, `vyplaceno_duvod` | DATE, TEXT | Den platby, kterou s dokladem spárovat nejde, a proč; u `drive` den vždycky |

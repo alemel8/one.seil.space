@@ -494,7 +494,9 @@ const mohloOdejitCislo = (m) => m.druh === 'kod' && (m.odeslano_at !== null || (
  * vstup vyporadani() a k němu `potvrzeno`. Stejně z toho odpoví e-mail i účet.
  * Bere řádek nactiZakazky(). Poptávka se po rozhodnutí hýbe dál, proto
  * rozhoduje její stav před ním. Kus předala i ta, u které den předání nikdo
- * nezapsal, ale zákazník ho má nebo poptávka byla Odeslaná či Hotová.
+ * nezapsal, ale zákazník ho má nebo poptávka byla Odeslaná či Hotová. `doplnuje`
+ * (jen když platí) = kus jsme jí vrátili k doplnění, i když číslo zásilky už
+ * dostala. Obsluha ho pustila k zákazníkovi i bez nových fotek: už nedoplňuje.
  */
 export function konecZakazky(z) {
   const stav = z.stav === 'vybrana' ? z.stav_poptavky : z.stav_pred;
@@ -506,6 +508,7 @@ export function konecZakazky(z) {
     kod: z.zpravy.some(mohloOdejitCislo),
     predano: z.predano_at !== null || z.doruceno_at !== null || ['odeslana_zakaznikovi', 'hotova'].includes(stav),
     upleteno: z.upleteno_at !== null,
+    ...(z.doplnit_text && !z.upleteno_at && !PO_POSLANI.includes(stav) ? { doplnuje: true } : {}),
     prize: z.ma_stitek || prizeOdesla(z, stav),
   };
 }
@@ -1493,12 +1496,15 @@ export function narokNaOdmenu(z) {
 /**
  * Od kterého dne jde odměnu schválit (YYYY-MM-DD). Vybrané od převzetí, bez
  * něj od 16. dne po předání: převzetí do té doby by zkrátilo splatnost, která
- * už stojí na dokladu. Bez obojího null, den předání se napřed zapíše. Po
- * zrušení a výměně hned. Jestli má pletařka nárok, řekne narokNaOdmenu().
+ * už stojí na dokladu. Bez obojího null, den předání se napřed zapíše. Null je
+ * i tehdy, když den předání zapsaný je, ale dopravce balík nemá: karta se na něj
+ * ptá a o odměně taky mlčí. U Hotové už se nikdo ptát nebude. Po zrušení
+ * a výměně hned. Jestli má pletařka nárok, řekne narokNaOdmenu().
  */
 export function schvalitOd(z) {
   if (z.stav === 'zrusena') return prazskeDatum(z.rozhodnuto_at);
   const prevzal = kdyPrevzal(z);
   if (prevzal) return prazskeDatum(prevzal);
-  return z.predano_at && pridejDny(prazskeDatum(z.predano_at), NEDORUCENY_PO_DNECH);
+  if (!z.predano_at || (z.stav_poptavky !== 'hotova' && nemaDopravce(z))) return null;
+  return pridejDny(prazskeDatum(z.predano_at), NEDORUCENY_PO_DNECH);
 }
