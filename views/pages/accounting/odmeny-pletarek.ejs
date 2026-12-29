@@ -8,7 +8,7 @@
   const pocet = (n, jeden, par, mnoho) => `${n} ${n === 1 ? jeden : (n >= 2 && n <= 4 ? par : mnoho)}`;
   const nejde = (r) => ({
     udaje: `Chybí, kam odměnu poslat. Zapište údaje za pletařku, nebo jí napište, ať je vyplní v účtu na webu.`,
-    predani: 'Zapište na kartě zakázky, kdy pletařka kus předala.',
+    predani: 'Zapište na kartě zakázky, kdy pletařka kus předala, nebo kdy ho zákazník převzal.',
     ceka: `Půjde schválit ${ceskeDatum(r.schvalitOd)}, nebo hned, jak zákazník balík převezme.`,
     faktura: 'Fakturu vystaví pletařka sama. Až přijde, přiřaďte ji.',
   })[r.co];

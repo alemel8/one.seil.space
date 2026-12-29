@@ -875,7 +875,7 @@ export function krokOdmeny(z, { now = new Date() } = {}) {
   if (!narok) return null;
   const od = schvalitOd(z);
   const otevrena = z.stav === 'vybrana' && !UZAVRENE.includes(z.stav_poptavky);
-  if (!od && !otevrena) return krokSOdmenou('odmena-predani', 'Zapište, kdy pletařka kus předala.', SCHVALIT_ODMENU);
+  if (!od && !otevrena) return krokSOdmenou('odmena-predani', 'Zapište, kdy pletařka kus předala, nebo kdy ho zákazník převzal.', SCHVALIT_ODMENU);
   if (!od || (!kdyPrevzal(z) && od > prazskeDatum(now))) return null;
 
   if (narok !== 'cela') return krokSOdmenou('odmena-cast', 'Domluvte se na části odměny a schvalte ji.', SCHVALIT_ODMENU);

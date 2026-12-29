@@ -210,7 +210,7 @@ describe('Odměny pletařkám proti serveru', { skip: PRESKOCIT }, () => {
       const radek = (x) => text(new RegExp(`<tr data-ke-schvaleni="${x.o}"[^>]*>[\\s\\S]*?</tr>`).exec(html)[0]);
       assert.ok(radek(udaje).includes('Chybí, kam odměnu poslat. Zapište údaje za pletařku, nebo jí napište, ať je vyplní v účtu na webu.'));
       assert.ok(radek(bezCeny).includes('Cena za práci chybí. Domluvte se na ní a odměnu schvalte.') && !radek(bezCeny).includes('Kč'));
-      assert.ok(radek(predani).includes('Zapište na kartě zakázky, kdy pletařka kus předala.'));
+      assert.ok(radek(predani).includes('Zapište na kartě zakázky, kdy pletařka kus předala, nebo kdy ho zákazník převzal.'));
       assert.match(radek(ceka), /Půjde schválit \d+\. \d+\. \d{4}, nebo hned, jak zákazník balík převezme\./);
       assert.ok(radek(cast).includes('Domluvte se na části odměny a schvalte ji.') && radek(cast).includes(' podle domluvy ') && !radek(cast).includes('Kč'));
       assert.ok(radek(faktura).includes('Fakturu vystaví pletařka sama. Až přijde, přiřaďte ji.'));

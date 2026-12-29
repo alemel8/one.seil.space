@@ -214,7 +214,7 @@ describe('co teď s odměnou', () => {
       assert.equal(krokOdmeny(z, { now: NOW })?.kod, kod, popis);
       if (popis.startsWith('hotová') || z.stav === 'zrusena') assert.equal(krok(z), null, popis);
     }
-    assert.equal(krokOdmeny(zakazka(UZAVRENE[1][1]), { now: NOW }).text, 'Zapište, kdy pletařka kus předala.');
+    assert.equal(krokOdmeny(zakazka(UZAVRENE[1][1]), { now: NOW }).text, 'Zapište, kdy pletařka kus předala, nebo kdy ho zákazník převzal.');
     assert.equal(krokOdmeny(zakazka(UZAVRENE[4][1]), { now: NOW }).text, 'Domluvte se na části odměny a schvalte ji.');
     // Hotová s otevřenou objednávkou mluví jen o ní.
     assert.equal(krok(zakazka({ stav_poptavky: 'hotova' })).kod, 'objednavka-nevyrizena');
