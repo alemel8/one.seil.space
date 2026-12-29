@@ -302,7 +302,8 @@ describe('co o odměně ví zakázka', { skip: PRESKOCIT }, () => {
     ids.uctenky.push(uctenka.id);
     const { id, public_id: publicId } = await odmena(x, { receipt_id: uctenka.id });
     const ceka = {
-      id: Number(id), public_id: publicId, stav: 'schvalena', druh: 'doklad', k_vyplate: 800, splatnost: '2027-04-01', zaplaceno: null, jiny_ucet: false, nesouhlas: false,
+      id: Number(id), public_id: publicId, stav: 'schvalena', druh: 'doklad', k_vyplate: 800, splatnost: '2027-04-01', zaplaceno: null, jiny_ucet: false,
+      vedena_zaplacena: false, nesouhlas: false,
     };
     assert.deepEqual((await nacti(x)).odmena, ceka);
 
@@ -317,7 +318,8 @@ describe('co o odměně ví zakázka', { skip: PRESKOCIT }, () => {
     const bezOdmeny = await zadana(await pletarka(), { stav: 'zrusena', potvrzeno_at: kdy(-9) }, 'zrusena');
     const neni = await odmena(bezOdmeny, { stav: 'neni', druh: null, castka: 0, k_vyplate: 0, splatnost: null });
     assert.deepEqual((await nacti(bezOdmeny)).odmena, {
-      id: Number(neni.id), public_id: neni.public_id, stav: 'neni', druh: null, k_vyplate: 0, splatnost: null, zaplaceno: null, jiny_ucet: false, nesouhlas: false,
+      id: Number(neni.id), public_id: neni.public_id, stav: 'neni', druh: null, k_vyplate: 0, splatnost: null, zaplaceno: null, jiny_ucet: false,
+      vedena_zaplacena: false, nesouhlas: false,
     });
   });
 

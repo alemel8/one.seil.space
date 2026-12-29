@@ -635,7 +635,8 @@ describe('co teď pro obsluhu', () => {
       zakazka({ zaplaceno_at: null, payment_method: 'Dobírka' }), zakazka({ zpravy: [zprava('potvrzeni', '', { pokusu: 3, chyba: 'výpadek' })] }),
       potvrzena({ predano_at: kdy(-20) }), potvrzena({ ma_stitek: true, potvrzeni: { ...SNIMEK, prizeDo: den(4) } }), potvrzena({ ...kZakaznikovi, zpravy: [zprava('kod', CISLO_ZASILKY, { pokusu: 3, chyba: 'výpadek' })] }),
       potvrzena({ ...kZakaznikovi, zpravy: [zprava('kod', CISLO_ZASILKY, { odeslano_at: kdy(-7) })] }), potvrzena({ doplnit_text: 'Zapošijte prosím konce.', doplnit_at: kdy(-7) }),
-      ...[{ udaje_chybi: [] }, odmena(), odmena({ jiny_ucet: true }), odmena({ nesouhlas: true }), odmena({ zaplaceno: DNES })].map((data) => potvrzena({ doruceno_at: kdy(-3), ...data })),
+      ...[{ udaje_chybi: [] }, odmena(), odmena({ jiny_ucet: true }), odmena({ vedena_zaplacena: true }), odmena({ nesouhlas: true }),
+        odmena({ zaplaceno: DNES })].map((data) => potvrzena({ doruceno_at: kdy(-3), ...data })),
     ].map((z) => dalsiKrok(z, { now: NOW, smiOdmeny: true })).filter((k) => k.naliehave);
     assert.deepEqual([...new Set(kroky.map((k) => k.kod))].sort(), Object.keys(ZNACKY_KROKU).sort(), 'každý naléhavý krok má značku a žádná nezbývá');
     for (const [kod, znacka] of Object.entries(ZNACKY_KROKU)) assert.ok(znacka.length > 0 && znacka.length <= 25 && !/[.\u2014]/.test(znacka), `${kod}: ${znacka}`);

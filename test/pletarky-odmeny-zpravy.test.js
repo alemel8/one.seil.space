@@ -35,6 +35,7 @@ const NEVYPLNILA = 'Pletařka ještě nevyplnila, kam peníze poslat.';
 const DOMLUVTE = 'Domluvte se na části odměny a schvalte ji.';
 const PREDANI = 'Zapište, kdy pletařka kus předala.';
 const NESEDI = 'Pletařka píše, že v dokladu něco nesedí.';
+const OVERTE = 'Faktura je vedená jako zaplacená, platba v bance ale chybí. Než zaplatíte, ověřte, jestli peníze už neodešly.';
 const ZMENILA_UCET = 'Pletařka mezitím změnila číslo účtu. Ověřte ho s ní, zrušte doklad a schvalte odměnu znovu.';
 const schvalte = (splatnost) => `Schvalte odměnu, zaplatit ji máte do ${ceskeDatum(splatnost)}.`;
 const zaplatte = (splatnost) => `Zaplaťte odměnu do ${ceskeDatum(splatnost)}. QR kód je u odměny.`;
@@ -249,6 +250,16 @@ describe('plánovač odměn', { skip: PRESKOCIT }, () => {
     await tik(shop, s, { now: kdy(14) });
     assert.deepEqual([ke(a), ke(b), ke(c)], [[pripominka(oa), pripominka(oa)], [], [pripominka(oc)]]);
     assert.deepEqual((await zapsane(a)).map(([klic]) => klic), [`pred:${den(14)}`, `den:${den(14)}`], 'schválit už není co');
+  });
+
+  test('faktura vedená jako zaplacená, platba nikde: připomínka chce ověřit, jestli peníze už neodešly', async () => {
+    const shop = await eshop();
+    const s = naoko();
+    const v = vChvili(shop, s);
+    const x = await od.zakazka(shop, { ...NA_CESTE, ...S_VYUCTOVANIM });
+    const { id } = await od.schval(x);
+    await sql`UPDATE accounting_invoices SET status = 'Zaplacena' WHERE id = ${(await od.odmena(id)).invoice_id}`;
+    assert.deepEqual([await v(kdy(11)), await v(kdy(14))], [[OVERTE], [OVERTE]]);
   });
 
   test('doklad nesedí nebo se změnil účet: připomínka k platbě nevybízí, po vyřízení ano', async () => {
