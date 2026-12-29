@@ -66,12 +66,14 @@ export const DRUHY_DOKLADU = Object.freeze({
   zasilkovna: 'Výplata dobírek Zásilkovna',
   stripe: 'Výplata Stripe',
   jine: 'Interní doklad',
+  zapocet: 'Zápočet dobropisu',
 });
 
-/** Řádky: vydana (+), prijata (−) s dokladem, poplatek a jine bez dokladu. */
+/** Řádky: vydana (+), prijata a dobropis (−) s dokladem, poplatek a jine bez dokladu. */
 export const DRUHY_RADKU = Object.freeze({
   vydana: 'Vydaná faktura',
   prijata: 'Přijatá faktura',
+  dobropis: 'Dobropis',
   poplatek: 'Poplatek',
   jine: 'Jiné',
 });
@@ -112,6 +114,8 @@ export function druhPohybu(t) {
   if (STRIPE.test(t?.counterparty_name ?? '') || STRIPE.test(t?.message ?? '')) return 'stripe';
   return 'jine';
 }
+
+const DRUH_FAKTURY = Object.freeze({ issued: 'vydana', received: 'prijata', dobropis: 'dobropis' });
 
 /** Částka pohybu se znaménkem: příjem kladně, výdaj záporně. */
 export const castkaPohybu = (t) => (t.type === 'debit' ? -1 : 1) * Number(t.amount);
@@ -192,14 +196,15 @@ export async function zalozInterniDoklad(sql, { txId, radky, popis = '', automat
       if (!r.invoiceId) return { druh: r.druh, invoiceId: null, cisloDokladu: '', popis: r.popis, castkaH: r.castkaH, zaplatit: false, obdobi: r.obdobi };
       const f = podleId.get(r.invoiceId);
       if (!f) throw new ChybaDokladu('faktura');
-      if (!['issued', 'received'].includes(f.type)) throw new ChybaDokladu('druh-faktury');
+      if (!['issued', 'received', 'dobropis'].includes(f.type)) throw new ChybaDokladu('druh-faktury');
       if (f.status === 'Storno') throw new ChybaDokladu('storno');
       if ((f.currency || 'CZK') !== mena) throw new ChybaDokladu('mena');
       if (f.bank_transaction_id != null) throw new ChybaDokladu('faktura-zlikvidovana');
-      const druh = f.type === 'issued' ? 'vydana' : 'prijata';
+      const druh = DRUH_FAKTURY[f.type];
       return {
         druh, invoiceId: f.id, cisloDokladu: cisloFaktury(f), popis: r.popis || f.nazev,
-        castkaH: (druh === 'vydana' ? 1 : -1) * halere(f.total_amount), zaplatit: f.status !== 'Zaplacena',
+        // Dobropis má částku zápornou sám.
+        castkaH: (druh === 'prijata' ? -1 : 1) * halere(f.total_amount), zaplatit: f.status !== 'Zaplacena',
       };
     });
 
@@ -239,6 +244,53 @@ export async function zalozInterniDoklad(sql, { txId, radky, popis = '', automat
        WHERE id = ${t.id}`;
     return doklad;
   });
+}
+
+/**
+ * Zápočet dobropisu s nezaplacenou fakturou, kterou celou ruší (nevyzvednutá
+ * dobírka, storno neuhrazené faktury): peníze se nehýbou, oba doklady se
+ * vyrovnají interním dokladem bez pohybu v bance. Volá ho vystavDobropis()
+ * ve své transakci. Vrací doklad, nebo null, když se započítat nemá: faktura
+ * má platbu, dobropis je jen na část, nebo dobírku zákazník převzal (peníze
+ * má Zásilkovna a pošle je, vrácení je pak skutečná platba).
+ */
+export async function zapoctiDobropis(tx, { faktura, dobropis, uzivatelId = null }) {
+  if (faktura.status === 'Zaplacena' || faktura.status === 'Storno' || faktura.bank_transaction_id != null) return null;
+  if (halere(faktura.total_amount) + halere(dobropis.total_amount) !== 0) return null;
+  const [prevzata] = faktura.order_id
+    ? await tx`SELECT 1 FROM shop_orders WHERE id = ${faktura.order_id} AND payment_method = 'Dobírka' AND doruceno_at IS NOT NULL` : [];
+  const [jinde] = await tx`SELECT 1 FROM interni_doklady_radky WHERE invoice_id = ${faktura.id} AND platny`;
+  // Částečná platba spárovaná bez odkazu na faktuře.
+  const [pohyb] = await tx`SELECT 1 FROM accounting_bank_transactions WHERE matched_invoice_id = ${faktura.id}`;
+  if (prevzata || jinde || pohyb) return null;
+
+  const [{ cislo }] = await tx`SELECT dalsi_interni_cislo('ID', ${dobropis.issue_date}::date) AS cislo`;
+  const [doklad] = await tx`
+    INSERT INTO interni_doklady ${tx({
+      cislo, druh: 'zapocet', bank_transaction_id: null, datum: dobropis.issue_date, castka: 0,
+      mena: faktura.currency || 'CZK', popis: `Zápočet faktury ${faktura.number} s dobropisem ${dobropis.number}`,
+      automaticky: true, created_by: uzivatelId,
+    })} RETURNING id, public_id, cislo`;
+  for (const [i, d] of [faktura, dobropis].entries()) {
+    await tx`
+      INSERT INTO interni_doklady_radky ${tx({
+        doklad_id: doklad.id, poradi: i + 1, druh: DRUH_FAKTURY[d.type], invoice_id: d.id, cislo_dokladu: d.number,
+        popis: d.client_name || '', castka: zHaleru(halere(d.total_amount)), zaplatil: true,
+      })}`;
+  }
+  await tx`
+    UPDATE accounting_invoices SET status = 'Zaplacena', paid_date = ${dobropis.issue_date}, modified_at = NOW()
+     WHERE id IN (${faktura.id}, ${dobropis.id})`;
+  await tx`UPDATE invoice_reminders SET status = 'zrusena' WHERE invoice_id = ${faktura.id} AND status = 'ceka'`;
+  return doklad;
+}
+
+/** Platný zápočet dobropisu ({ id, public_id, cislo }), nebo null. */
+export async function zapocetDobropisu(sql, dobropisId) {
+  const [d] = await sql`
+    SELECT d.id, d.public_id, d.cislo FROM interni_doklady d JOIN interni_doklady_radky r ON r.doklad_id = d.id
+     WHERE r.invoice_id = ${dobropisId} AND r.platny AND d.druh = 'zapocet' AND d.zrusen_at IS NULL`;
+  return d ?? null;
 }
 
 /**

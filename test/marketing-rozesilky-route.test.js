@@ -189,6 +189,9 @@ describe('Rozesílky proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal(spustit.status, 302);
     assert.equal(spustit.headers.get('location'), `${ZAKLAD}/${id}?spusteno=2`);
     await pockejNaOdeslani(id);
+    // Výsledek (src/rozesilky-vysledky.js): bez objednávek nuly, v seznamu sloupec Objednávky.
+    assert.match((await text(await ctx.admin.http.get(`${ZAKLAD}/${id}`))).body, /data-vysledek[\s\S]*Objednávky z e-mailu/);
+    assert.match((await text(await ctx.admin.http.get(`${ZAKLAD}?eshop=${ctx.shop.slug}`))).body, />Objednávky<\/th>/);
     // Příjemci ve vyhrazené doméně: chyba u každého, nic neodešlo.
     const prijemci = await sql`
       SELECT p.email, p.stav, p.chyba FROM rozesilky_prijemci p JOIN rozesilky x ON x.id = p.rozesilka_id

@@ -165,7 +165,7 @@ export default async function settingsRoutes(fastify) {
 
   fastify.post('/nastaveni/firma/pohoda', async (request, reply) => {
     const b = request.body || {};
-    const pole = ['pohoda_cash_account', 'pohoda_predkontace', 'pohoda_predkontace_prijate', 'pohoda_predkontace_repre'];
+    const pole = ['pohoda_cash_account', 'pohoda_predkontace', 'pohoda_predkontace_prijate', 'pohoda_predkontace_repre', 'pohoda_predkontace_vydane', 'pohoda_predkontace_zalohy'];
     if (neuplne(b, pole)) return reply.code(400).send('Neúplný formulář');
     await ulozFirmu({
       ...Object.fromEntries(pole.map(k => [k, textFirmy(b[k])])),

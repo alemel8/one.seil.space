@@ -46,7 +46,7 @@ test('databáze: stávající kódy bez omezení, meze minima, segmenty, dvakrá
     // Stav před migrací (transakce se na konci vrátí): sloupec není, výčet je z 089.
     await tx`ALTER TABLE slevove_kody DROP COLUMN IF EXISTS min_zbozi_kc`;
     await tx`ALTER TABLE rozesilky DROP CONSTRAINT IF EXISTS rozesilky_segment_check`;
-    await tx`DELETE FROM rozesilky WHERE segment = 'zakaznici_a_ucty'`;
+    await tx`DELETE FROM rozesilky WHERE segment IN ('zakaznici_a_ucty', 'vsichni')`;
     await tx`ALTER TABLE rozesilky ADD CONSTRAINT rozesilky_segment_check CHECK (segment IN ('pletarky', 'zakaznici', 'souhlas'))`;
     const shop = await novyEshop(tx, r);
     await tx`INSERT INTO slevove_kody (shop_id, kod, procent, platnost_od, platnost_do) VALUES (${shop}, 'STARY5', 5, '2026-12-01', '2027-01-31')`;
@@ -65,7 +65,7 @@ test('databáze: stávající kódy bez omezení, meze minima, segmenty, dvakrá
     for (const segment of ['pletarky', 'zakaznici', 'souhlas', 'zakaznici_a_ucty']) {
       assert.equal(await pokus(tx, (sp) => sp`INSERT INTO rozesilky (shop_id, segment) VALUES (${shop}, ${segment})`), 'projde', segment);
     }
-    assert.equal(await pokus(tx, (sp) => sp`INSERT INTO rozesilky (shop_id, segment) VALUES (${shop}, 'vsichni')`), '23514');
+    assert.equal(await pokus(tx, (sp) => sp`INSERT INTO rozesilky (shop_id, segment) VALUES (${shop}, 'kdokoli')`), '23514');
 
     await tx.unsafe(OBSAH);
     assert.equal(await minimum('JEZISEK5'), 500, 'opakované spuštění minimum nemění');

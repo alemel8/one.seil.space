@@ -276,7 +276,7 @@ describe('vzhled e-mailu podle e-shopu', () => {
 
 describe('segmenty a výchozí texty', () => {
   test('segmenty mají popis, nápovědu a větu proč e-mail přišel', () => {
-    assert.deepEqual(Object.keys(SEGMENTY), ['pletarky', 'zakaznici', 'zakaznici_a_ucty', 'souhlas']);
+    assert.deepEqual(Object.keys(SEGMENTY), ['pletarky', 'zakaznici', 'zakaznici_a_ucty', 'vsichni', 'souhlas']);
     for (const [klic, seg] of Object.entries(SEGMENTY)) {
       assert.ok(seg.popis && seg.napoveda, klic);
       assert.match(seg.proc(TONERACEK), /Toneráček|toneracek\.cz/, klic);

@@ -97,6 +97,7 @@ describe('skladba menu', () => {
       'ucetnictvi.uctenky',
       'ucetnictvi.banka',
       'ucetnictvi.interni-doklady',
+      'ucetnictvi.uzaverka',
     ]);
     // Popisky stránek jsou plné, ne zkrácené podle skupiny: týž popisek ukazuje
     // matice Přístupů, hledání stránek i stránka 403, kde skupina chybí.
@@ -109,6 +110,7 @@ describe('skladba menu', () => {
       'Účtenky',
       'Banka',
       'Interní doklady',
+      'Uzávěrka pro POHODU',
     ]);
     for (const s of stranky({ polozky: [ucetnictvi] })) {
       const list = accessItem(s.klic);
@@ -123,7 +125,7 @@ describe('skladba menu', () => {
       label: 'Zálohové faktury', odkaz: '/ucetnictvi/zalohove-faktury', aktivni: false,
     });
     // Interní doklady (migrace 097) jsou odkaz menu s právem Banky, vlastní řádek v matici nemají.
-    assert.deepEqual(ucetnictvi.polozky.at(-1), {
+    assert.deepEqual(ucetnictvi.polozky.at(-2), {
       typ: 'stranka', klic: 'ucetnictvi.interni-doklady', pravo: 'ucetnictvi.banka',
       label: 'Interní doklady', odkaz: '/ucetnictvi/interni-doklady', aktivni: false,
     });

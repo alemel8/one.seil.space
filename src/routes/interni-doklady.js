@@ -38,10 +38,10 @@ async function navrhStripe(sql, t, log) {
 
 /** Řádek formuláře z faktury: stejný tvar, jaký skládá skript stránky. */
 function radekFaktury(f) {
-  const vydana = f.type === 'issued';
+  const prijata = f.type === 'received';
   return {
-    invoiceId: f.id, druh: vydana ? 'vydana' : 'prijata', cislo: cisloFaktury(f),
-    popis: f.nazev || '', castka: (vydana ? 1 : -1) * Number(f.total_amount), stav: f.status,
+    invoiceId: f.id, druh: prijata ? 'prijata' : f.type === 'dobropis' ? 'dobropis' : 'vydana', cislo: cisloFaktury(f),
+    popis: f.nazev || '', castka: (prijata ? -1 : 1) * Number(f.total_amount), stav: f.status,
     doruceno: f.doruceno ?? null, objednavka: f.order_number ?? null,
   };
 }

@@ -19,11 +19,12 @@ import { parametr, strankovani } from '../strankovani.js';
 import { jeVerejneId } from '../verejne-id.js';
 import {
   ChybaRozesilky, LIMITY, SEGMENTY, chybyObsahu, dorucCekajici, dostupneSegmenty, nahledEmailu, normalizujEmail, obsahZFormulare,
-  odhlasitAdresu, podkladNahledu, poctyPrijemcu, posliTest, prehledPrijemcu, prihlasitAdresu, spustRozeslani, testAktualni, zkusitZnovu,
+  kampanRozesilky, odhlasitAdresu, podkladNahledu, poctyPrijemcu, posliTest, prehledPrijemcu, prihlasitAdresu, spustRozeslani, testAktualni, zkusitZnovu,
 } from '../rozesilky.js';
 import {
   DO_HODINY, OD_HODINY, OKNO_DNI, ROZESTUP_DNI, nastaveniPoObjednavce, prehledPoObjednavce, procPoObjednavce, ulozNastaveni, vychoziPro,
 } from '../email-po-objednavce.js';
+import { OKNO_DNI as OKNO_VYSLEDKU_DNI, vysledekRozesilky, vysledkyRozesilek } from '../rozesilky-vysledky.js';
 import { MAX_ZDROJ, kontaktyZCsv, nahrajKontakty, normalizujZdroj, prehledPublika, smazNahrani } from '../emailing-publikum.js';
 
 const ZAKLAD = '/marketing/rozesilky';
@@ -132,6 +133,7 @@ export default async function rozesilkyRoutes(fastify) {
     let odhlaseno = 0;
     let nabidka = {};
     let publikum = null;
+    let vysledky = new Map();
     if (shop) {
       nabidka = await nabidkaSegmentu(shop.id);
       publikum = await prehledPublika(sql, shop.id);
@@ -148,13 +150,14 @@ export default async function rozesilkyRoutes(fastify) {
          GROUP BY r.id
          ORDER BY r.created_at DESC, r.id DESC
          LIMIT ${strany.naStranku} OFFSET ${strany.offset}`;
+      vysledky = await vysledkyRozesilek(sql, shop.id);
       poObjednavce = await nastaveniPoObjednavce(sql, shop.id);
       [{ odhlaseno }] = await sql`
         SELECT COUNT(*)::int AS odhlaseno FROM rozesilky_adresy WHERE shop_id = ${shop.id} AND odhlaseno_at IS NOT NULL`;
     }
     return reply.view('pages/marketing/rozesilky.ejs', {
       pageTitle: 'Emailing', ...spolecne(request, shop, eshopy),
-      rozesilky, strany, poObjednavce, odhlaseno, segmenty: SEGMENTY, nabidka, publikum, smazano: request.query.smazano === '1',
+      rozesilky, vysledky, oknoVysledku: OKNO_VYSLEDKU_DNI, strany, poObjednavce, odhlaseno, segmenty: SEGMENTY, nabidka, publikum, smazano: request.query.smazano === '1',
     }, { layout: 'layouts/base.ejs' });
   });
 
@@ -346,10 +349,11 @@ export default async function rozesilkyRoutes(fastify) {
     const { eshopy, shop } = await eshopZDotazu(r.shop_slug, request.user);
     const brand = await znacka(r.shop_id);
     const koncept = r.stav === 'koncept';
-    const [prehled, pocty, nabidka] = await Promise.all([
+    const [prehled, pocty, nabidka, vysledek] = await Promise.all([
       koncept ? prehledPrijemcu(sql, r.shop_id, r.segment) : null,
       koncept ? null : poctyPrijemcu(sql, r.id),
       koncept ? nabidkaSegmentu(r.shop_id, r.segment) : {},
+      koncept ? null : vysledekRozesilky(sql, { id: r.id, shopId: r.shop_id }),
     ]);
     let prijemci = [];
     let strany = null;
@@ -364,7 +368,7 @@ export default async function rozesilkyRoutes(fastify) {
     const nahledHtml = brand ? nahledEmailu({ brand, issuer: await vystavovatel(), obsah: r, proc: SEGMENTY[r.segment].proc(brand) }) : '';
     return reply.view('pages/marketing/rozesilka.ejs', {
       pageTitle: r.predmet || 'Nová rozesílka', ...spolecne(request, shop, eshopy),
-      r, koncept, prehled, pocty, prijemci, strany, segmenty: SEGMENTY, nabidka, maZnacku: Boolean(brand), nahledHtml, testAktualni: testAktualni(r),
+      r, koncept, prehled, pocty, vysledek, oknoVysledku: OKNO_VYSLEDKU_DNI, prijemci, strany, segmenty: SEGMENTY, nabidka, maZnacku: Boolean(brand), nahledHtml, testAktualni: testAktualni(r),
       podklad: podkladNahledu(brand ?? { slug: r.shop_slug }),
       adresaTestu: vychoziAdresaTestu(brand, request.user),
       testOdeslan: parametr(request.query.test), spusteno: parametr(request.query.spusteno),
@@ -393,7 +397,7 @@ export default async function rozesilkyRoutes(fastify) {
     const brand = await znacka(r.shop_id);
     if (!brand) return zpet({ error: 'znacka' });
     try {
-      await posliTest(sql, { shopId: r.shop_id, obsah: r, proc: SEGMENTY[r.segment].proc(brand), adresa: request.body?.adresa });
+      await posliTest(sql, { shopId: r.shop_id, obsah: r, proc: SEGMENTY[r.segment].proc(brand), adresa: request.body?.adresa, kampan: kampanRozesilky(r, { test: true }) });
     } catch (err) {
       if (err instanceof ChybaRozesilky) return zpet({ error: err.kod });
       request.log.error({ err, rozesilka: r.id }, 'Testovací rozesílka neodešla');

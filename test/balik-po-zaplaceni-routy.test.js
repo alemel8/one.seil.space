@@ -347,7 +347,8 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
     // Okno Vyřízena to řekne předem (priVyrizeni ze stavBalikuProDetail), storno varuje před zásilkou bez čísla.
     const pred = await (await spravce.get(await kam(o, 'tab=zakladni'))).text();
     assert.equal(otazkaVolby(pred, 'Vyřízena'), VYRIZENI_PO_NEJISTEM);
-    assert.equal(otazkaVolby(pred, 'Stornována'), STORNO_PO_NEJISTEM);
+    // Zaplacená karta bez faktury: storno navíc nabídne doklad k přijaté platbě a dobropis.
+    assert.equal(otazkaVolby(pred, 'Stornována'), `Objednávka je zaplacená a nemá fakturu. Zaškrtnutá volba vystaví daňový doklad k přijaté platbě a hned dobropis, DPH se tak vyrovná. Peníze pak vraťte zákazníkovi, postup se otevře po uložení. ${STORNO_PO_NEJISTEM}`);
 
     const res = await spravce.post(`/ucetnictvi/objednavky/${o.id}/stav`, { status: 'Vyřízena' });
     assert.equal(res.status, 302);

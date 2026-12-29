@@ -221,9 +221,9 @@
         const vhodne = rows.filter(r => r.doc_type !== 'proforma' && (r.currency || 'CZK') === data.mena);
         if (!vhodne.length) { vysledky.textContent = 'Nic nenalezeno (zálohové faktury a jiné měny se nenabízejí).'; return; }
         vysledky.innerHTML = `<table class="data-table" style="min-width:0;"><tbody>${vhodne.map(r => {
-          const vydana = r.doc_type === 'issued';
-          const radek = { invoiceId: r.id, druh: vydana ? 'vydana' : 'prijata', cislo: r.number, popis: r.name || '',
-            castka: (vydana ? 1 : -1) * Number(r.total_amount), stav: r.status };
+          const prijata = r.doc_type === 'received';
+          const radek = { invoiceId: r.id, druh: prijata ? 'prijata' : r.doc_type === 'dobropis' ? 'dobropis' : 'vydana', cislo: r.number, popis: r.name || '',
+            castka: (prijata ? -1 : 1) * Number(r.total_amount), stav: r.status };
           return `<tr><td class="mono">${esc(r.number)}${r.cislo_dodavatele ? `<div class="sekundarni" style="font-size:12px;">${esc(r.cislo_dodavatele)}</div>` : ''}</td>
             <td class="hide-mobile">${esc(r.name || '–')}${r.status === 'Zaplacena' ? ' <span class="badge badge-ok">Zaplacená</span>' : ''}</td>
             <td class="num">${znamenko(halere(radek.castka))}</td>

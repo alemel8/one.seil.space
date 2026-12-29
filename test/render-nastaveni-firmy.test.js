@@ -24,7 +24,7 @@ const ZALOZKY = [
 const SLOUPCE_ZALOZKY = {
   zakladni:  ['name', 'ico', 'dic', 'address', 'city', 'zip', 'country', 'phone', 'email'],
   fakturace: ['bank_account', 'bank_name', 'iban', 'swift', 'vat_payer', 'invoice_note'],
-  pohoda:    ['pohoda_cash_account', 'pohoda_predkontace', 'pohoda_predkontace_prijate', 'pohoda_predkontace_repre'],
+  pohoda:    ['pohoda_cash_account', 'pohoda_predkontace', 'pohoda_predkontace_prijate', 'pohoda_predkontace_repre', 'pohoda_predkontace_vydane', 'pohoda_predkontace_zalohy'],
   disk:      ['gdrive_root_folder_id'],
 };
 const SLOUPCE = Object.values(SLOUPCE_ZALOZKY).flat();
@@ -34,7 +34,7 @@ const company = {
   country: 'Česká republika', phone: '+420 777 123 456', email: 'info@example.invalid',
   bank_account: '2800828200/2010', bank_name: 'Fio banka', iban: '', swift: '',
   vat_payer: true, invoice_note: '', pohoda_cash_account: '', pohoda_predkontace: '3Vd',
-  pohoda_predkontace_prijate: '', pohoda_predkontace_repre: '', gdrive_root_folder_id: '',
+  pohoda_predkontace_prijate: '', pohoda_predkontace_repre: '', pohoda_predkontace_vydane: '', pohoda_predkontace_zalohy: '', gdrive_root_folder_id: '',
 };
 
 function vykresli(prepis = {}) {
@@ -47,9 +47,9 @@ function vykresli(prepis = {}) {
   });
 }
 
-test('sloupce záložek pokrývají všech 20 sloupců a žádný není dvakrát', () => {
-  assert.equal(SLOUPCE.length, 20);
-  assert.equal(new Set(SLOUPCE).size, 20);
+test('sloupce záložek pokrývají všech 22 sloupců a žádný není dvakrát', () => {
+  assert.equal(SLOUPCE.length, 22);
+  assert.equal(new Set(SLOUPCE).size, 22);
 });
 
 for (const [tab, , formular] of ZALOZKY) {
@@ -106,7 +106,7 @@ test('POHODA: IČO jen pro čtení bez vstupu, box „Kam který doklad spadne�
   const box = html.lastIndexOf('<div class="form-group', html.indexOf('Kam který doklad spadne'));
   assert.ok(!html.slice(box, box + 60).includes('jen-'), 'box je vidět v obou režimech');
   const hinty = html.match(/<small class="form-hint jen-upravy">[^]*?<\/small>/g) || [];
-  assert.equal(hinty.length, 5, 'IČO, pokladna a tři předkontace');
+  assert.equal(hinty.length, 7, 'IČO, pokladna a pět předkontací');
   assert.ok(hinty.every(h => !h.includes('<code>')), 'nápovědy jsou prostý text');
   assert.ok(!(await vykresli({ tab: 'zakladni' })).includes('Kam který doklad spadne'), 'box patří jen na svou záložku');
 });
@@ -167,7 +167,7 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
   const naplnene = (platce) => ({
     name: `Firma ${r}`, ico: `I${r}`, dic: `D${r}`, address: `A${r}`, city: `C${r}`, zip: `Z${r}`, country: `S${r}`, phone: `P${r}`, email: `e${r}@example.invalid`,
     bank_account: `U${r}`, bank_name: `B${r}`, iban: `CZ${r}`, swift: `SW${r}`, vat_payer: platce, invoice_note: `N${r}`,
-    pohoda_cash_account: `K${r}`, pohoda_predkontace: `1${r}`, pohoda_predkontace_prijate: `2${r}`, pohoda_predkontace_repre: `3${r}`,
+    pohoda_cash_account: `K${r}`, pohoda_predkontace: `1${r}`, pohoda_predkontace_prijate: `2${r}`, pohoda_predkontace_repre: `3${r}`, pohoda_predkontace_vydane: `4${r}`, pohoda_predkontace_zalohy: `5${r}`,
     gdrive_root_folder_id: `slozka${r}`,
   });
   const radek = async () => (await sql`SELECT * FROM company_settings WHERE id = ${id}`)[0];
@@ -299,7 +299,7 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
   });
 
   test('pohoda: prázdná pokladna je Pokladna; disk: celá adresa složky se zkrátí na ID', async () => {
-    await req.post('/nastaveni/firma/pohoda', { pohoda_cash_account: '  ', pohoda_predkontace: '', pohoda_predkontace_prijate: '', pohoda_predkontace_repre: '' });
+    await req.post('/nastaveni/firma/pohoda', { pohoda_cash_account: '  ', pohoda_predkontace: '', pohoda_predkontace_prijate: '', pohoda_predkontace_repre: '', pohoda_predkontace_vydane: '', pohoda_predkontace_zalohy: '' });
     assert.equal((await radek()).pohoda_cash_account, 'Pokladna');
     await req.post('/nastaveni/firma/disk', { gdrive_root_folder_id: 'https://drive.google.com/drive/folders/0B8Cw_a-b?resourcekey=1' });
     assert.equal((await radek()).gdrive_root_folder_id, '0B8Cw_a-b');

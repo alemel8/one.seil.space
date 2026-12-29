@@ -60,7 +60,9 @@
       <span style="font-weight:600;"><%= castka(kVraceni) %> <%= dobropis.currency %></span>
     </div>
     <div class="card-body" style="display:flex;flex-direction:column;gap:10px;font-size:13px;line-height:1.6;">
-      <% if (dobropis.status === 'Zaplacena') { %>
+      <% if (locals.zapocet) { %>
+      <p style="margin:0;" data-zapocet>Faktura nebyla zaplacená, dobropis se s ní vyrovnal interním dokladem <a href="/ucetnictvi/interni-doklady/<%= zapocet.public_id %>" style="color:var(--link);"><%= zapocet.cislo %></a>. Peníze se nevrací.</p>
+      <% } else if (dobropis.status === 'Zaplacena') { %>
       <p style="margin:0;" class="pole-uspech">Vráceno <%= dobropis.paid_date ? ceskeDatum(dobropis.paid_date) : '' %>: <%= vraceni.text.toLowerCase() %>.</p>
       <% } else if (vraceni.kod === 'karta') { %>
       <p style="margin:0;">Zákazník platil kartou, peníze se vrací na tutéž kartu přes Stripe.</p>
@@ -75,8 +77,8 @@
       <% } else { %>
       <p style="margin:0;">Peníze vrátíte převodem z účtu firmy na účet zákazníka. Číslo účtu zákazníka One SEIL nezná, vyžádejte si ho.</p>
       <ol style="margin:0;padding-left:20px;">
-        <li>Pošlete <strong><%= castka(kVraceni) %> <%= dobropis.currency %></strong>, do zprávy pro příjemce uveďte číslo dobropisu <%= dobropis.number %>.</li>
-        <li>Pak tady přepněte stav na Vráceno a vyplňte den vrácení.</li>
+        <li>Pošlete <strong><%= castka(kVraceni) %> <%= dobropis.currency %></strong> s variabilním symbolem <strong class="mono"><%= dobropis.number %></strong><% if (faktura && faktura.doklad_k_platbe) { %>, nejlépe ještě <%= ceskeDatum(dobropis.taxable_date || dobropis.issue_date).replace(/\s?\d{4}$/, '') %> (den opravy na dobropisu), jinak v tomtéž měsíci<% } %>.</li>
+        <li>Odchozí platba se s dobropisem spáruje sama po stažení z banky a přepne ho na Vráceno. Bez variabilního symbolu ji spárujete v Bance ručně.</li>
       </ol>
       <% } %>
     </div>

@@ -112,9 +112,9 @@
       <% } %>
     </div>
     <div class="doklad">
-      <h1><%= dobropis ? 'OPRAVNÝ DAŇOVÝ DOKLAD' : invoice.type === 'proforma' ? 'ZÁLOHOVÁ FAKTURA' : 'FAKTURA' %></h1>
+      <h1><%= dobropis ? 'OPRAVNÝ DAŇOVÝ DOKLAD' : invoice.type === 'proforma' ? 'ZÁLOHOVÁ FAKTURA' : invoice.doklad_k_platbe ? 'DAŇOVÝ DOKLAD' : 'FAKTURA' %></h1>
       <div class="cislo"><%= invoice.number %></div>
-      <% if (dobropis) { %><div class="slabe">dobropis</div><% } %>
+      <% if (dobropis) { %><div class="slabe">dobropis</div><% } else if (invoice.doklad_k_platbe) { %><div class="slabe">k přijaté platbě</div><% } %>
       <%# Stav řídí `uhrada` z renderInvoiceHtml() (zobrazeniUhrady() v
           src/danovy-doklad.js). Dobírka ZAPLACENO nedostane, i když je
           objednávka vyřízená: zákazník platí až při převzetí a nevyzvednutá
