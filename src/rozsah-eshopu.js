@@ -374,6 +374,7 @@ export const PRAVIDLA_ADRES = Object.freeze({
   '/ucetnictvi/objednavky/:id/polozky': objednavka,
   '/ucetnictvi/objednavky/:id/generovat-zalohovou-fakturu': objednavka,
   '/ucetnictvi/objednavky/:id/generovat-fakturu': objednavka,
+  '/ucetnictvi/objednavky/:id/doklad-k-platbe': objednavka,
   '/ucetnictvi/objednavky/expedice': KOD('hromadné odeslání do skladu jen objednávek v rozsahu'),
   '/ucetnictvi/objednavky/vybrane/expedice': KOD('vybrané objednávky jen v rozsahu'),
   '/ucetnictvi/objednavky/vybrane/stitky': KOD('vybrané objednávky jen v rozsahu'),

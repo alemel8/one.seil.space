@@ -173,6 +173,10 @@ function otazkaStorna(order, { invoice, balik, sledovani, nakupy, dobropis, popt
     vety.push(`Faktura ${invoice.number} zůstane, storno ji samo nezruší. Zaškrtnutý dobropis ji opraví`
       + ` a po uložení se otevře s postupem vrácení peněz${text(order.email) ? ', s odesláním e-mailu ho zákazník dostane hned' : ''}.`
       + ' Jen část vrátíte dobropisem z detailu faktury.');
+  } else if (dobropis?.kPlatbe) {
+    // Zaplaceno předem, faktura ještě není (src/doklad-k-platbe.js).
+    vety.push('Objednávka je zaplacená a nemá fakturu. Zaškrtnutá volba vystaví daňový doklad k přijaté platbě a hned dobropis,'
+      + ' DPH se tak vyrovná. Peníze pak vraťte zákazníkovi, postup se otevře po uložení.');
   } else if (invoice) vety.push(`Faktura ${invoice.number} zůstane, storno ji nezruší.`);
   const zasilka = (balik?.stav === 'stitek' && balik.zobrazeni) || text(order.tracking_number);
   if (zasilka) vety.push(`Zásilku ${zasilka} storno v One SEIL nezruší.`);
@@ -288,7 +292,7 @@ export function volbyStavu(order, {
         nadpis: `Stornovat objednávku ${cislo}?`, ano: 'Stornovat', nebezpecne: true,
         volba: text(order.email) ? VOLBA_EMAILU_STORNA : '',
         // Zaškrtávátka okna (data-potvrdit-volba): e-mail o stornu a dobropis.
-        volbyOkna: [text(order.email) ? VOLBA_EMAILU_STORNA : '', invoice && dobropis ? VOLBA_DOBROPISU : ''].filter(Boolean).join(' '),
+        volbyOkna: [text(order.email) ? VOLBA_EMAILU_STORNA : '', (invoice && dobropis) || dobropis?.kPlatbe ? VOLBA_DOBROPISU : ''].filter(Boolean).join(' '),
       });
     } else if (s === PRIJATA) {
       const vratit = [VYRIZENA, STORNOVANA].includes(ted);

@@ -424,8 +424,9 @@ describe('detail přijaté objednávky proti serveru', { skip: PRESKOCIT }, () =
         'data-potvrdit-nadpis': `Vyřídit objednávku #${cislo}?`, 'data-potvrdit-ano': 'Vyřídit', popisek: 'Vyřízena',
       },
       {
-        value: 'Stornována', 'data-potvrdit': '', 'data-potvrdit-nadpis': `Stornovat objednávku #${cislo}?`, 'data-potvrdit-ano': 'Stornovat',
-        'data-potvrdit-nebezpecne': true, 'data-potvrdit-volba': 'send_email', popisek: 'Stornována',
+        // Zaplaceno kartou a bez faktury: storno nabídne doklad k přijaté platbě a dobropis.
+        value: 'Stornována', 'data-potvrdit': 'Objednávka je zaplacená a nemá fakturu. Zaškrtnutá volba vystaví daňový doklad k přijaté platbě a hned dobropis, DPH se tak vyrovná. Peníze pak vraťte zákazníkovi, postup se otevře po uložení.', 'data-potvrdit-nadpis': `Stornovat objednávku #${cislo}?`, 'data-potvrdit-ano': 'Stornovat',
+        'data-potvrdit-nebezpecne': true, 'data-potvrdit-volba': 'send_email dobropis', popisek: 'Stornována',
       },
     ]);
 
@@ -471,8 +472,8 @@ describe('detail přijaté objednávky proti serveru', { skip: PRESKOCIT }, () =
     assert.ok(stornoBez['data-potvrdit'].startsWith('Objednávka nemá e-mail, zákazníkovi se nic nepošle. Faktura '));
     assert.ok(!stornoBez['data-potvrdit'].includes('s odesláním e-mailu'));
 
-    // Stornovaná faktura a objednávka bez faktury: dobropis se nenabízí.
-    for (const o of [f.sFakturouStorno, f.karta]) {
+    // Stornovaná faktura a nezaplacená objednávka bez faktury: dobropis se nenabízí.
+    for (const o of [f.sFakturouStorno, f.prevod]) {
       const x = vyber(await html(u.A, o));
       assert.ok(!x.html.includes('name="dobropis"'), o.order_number);
       assert.equal(volby(x.html).find((y) => y.value === 'Stornována')['data-potvrdit-volba'], 'send_email', o.order_number);

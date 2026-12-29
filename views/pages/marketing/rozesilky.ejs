@@ -36,10 +36,10 @@
   </div>
   <div class="table-wrapper" style="border:none;border-radius:0;">
     <table class="data-table">
-      <thead><tr><th>Předmět</th><th class="hide-mobile">Komu</th><th>Stav</th><th class="num">Odesláno</th><th class="hide-mobile">Spuštěno</th></tr></thead>
+      <thead><tr><th>Předmět</th><th class="hide-mobile">Komu</th><th>Stav</th><th class="num">Odesláno</th><th class="num" title="Objednávky z prokliku a od příjemců do <%= oknoVysledku %> dnů po odeslání, tržby s DPH">Objednávky</th><th class="hide-mobile">Spuštěno</th></tr></thead>
       <tbody>
         <% if (!rozesilky.length) { %>
-        <tr><td colspan="5"><div class="prazdno"><strong>Zatím žádná rozesílka</strong>Založte první tlačítkem Nová rozesílka.</div></td></tr>
+        <tr><td colspan="6"><div class="prazdno"><strong>Zatím žádná rozesílka</strong>Založte první tlačítkem Nová rozesílka.</div></td></tr>
         <% } %>
         <% rozesilky.forEach(r => { const [popis, ton] = STAVY[r.stav] || [r.stav, 'neutral']; %>
         <tr>
@@ -47,6 +47,7 @@
           <td class="sekundarni hide-mobile"><%= segmenty[r.segment] ? segmenty[r.segment].popis : r.segment %></td>
           <td><span class="badge badge-<%= ton %>"><%= popis %></span></td>
           <td class="num"><% if (r.stav === 'koncept') { %>–<% } else { %><%= r.odeslano %> / <%= r.prijemcu %><% if (r.chyb) { %> <span class="badge badge-chyba"><%= r.chyb %> chyb</span><% } %><% } %></td>
+          <td class="num"><% const v = vysledky.get(r.id); %><% if (r.stav === 'koncept') { %>–<% } else if (!v) { %>0<% } else { %><%= v.objednavek %><div class="sekundarni" style="font-size:12px;"><%= Math.round(v.trzby).toLocaleString('cs-CZ') %> Kč</div><% } %></td>
           <td class="mono sekundarni hide-mobile"><%= datum(r.rozeslano_at) %></td>
         </tr>
         <% }) %>

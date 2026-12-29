@@ -43,6 +43,7 @@ import { K_VYRIZENI, STAVY_PREHLEDU, stavPrehleduSql } from '../stav-prehledu.js
 import { rezimUprav } from '../upravy.js';
 import { sklademKObjednavce } from '../skladem-objednavky.js';
 import { escapujLike } from '../hledani.js';
+import { rozesilkaObjednavky } from '../rozesilky-vysledky.js';
 import { katalogProVyber, maKatalogObjednavky } from '../katalog-objednavky.js';
 import { shodaEtagu } from '../katalog.js';
 import {
@@ -1218,12 +1219,15 @@ export default async function toneracekRoutes(fastify) {
     } catch (err) {
       request.log.error({ err, orderId: order.id }, 'Skladem u položek objednávky se nepodařilo spočítat');
     }
-    const [invoice]    = await sql`SELECT id, number, type, status, total_amount, currency FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'issued' LIMIT 1`;
+    const [invoice]    = await sql`SELECT id, number, type, status, total_amount, currency, doklad_k_platbe FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'issued' ORDER BY doklad_k_platbe, created_at LIMIT 1`;
     // Storno objednávky s fakturou nabídne dobropis na to, co z faktury zbývá
     // (rozhodnutí majitele 17. 12. 2026, src/dobropisy.js). Bez faktury nic.
     const { dobropisovatelnaFaktura } = await import('./invoices.js');
     const oprava       = await dobropisovatelnaFaktura(sql, invoice);
-    const [proforma]   = await sql`SELECT id, number, status, issue_date FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'proforma' LIMIT 1`;
+    const [proforma]   = await sql`SELECT id, number, status, issue_date, paid_date FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'proforma' LIMIT 1`;
+    // Zaplaceno předem a bez faktury: storno nabídne doklad k přijaté platbě a dobropis.
+    const { prijataPlatba, CHYBY_DOKLADU_K_PLATBE } = await import('../doklad-k-platbe.js');
+    const platba       = prijataPlatba(order, { invoice, proforma });
     // Objednávka ze schválené nabídky: konečná faktura vzniká po zaplacení
     // zálohovky, ne po vyřízení (src/nabidky-po-zaplaceni.js). Jen příznak,
     // číslo nabídky a odkaz ukazuje karta řetězu podle práv.
@@ -1327,7 +1331,7 @@ export default async function toneracekRoutes(fastify) {
     const volby        = volbyStavu(order, {
       stavy: ORDER_STATUSES, invoice: invoice || null, proforma: proforma || null, balik,
       bezZbozi: Boolean(order.bez_zbozi), maSklad, skladPo, kadence, sledovani, nakupy,
-      dobropis: oprava && oprava.zbyva > 0 ? oprava : null, poptavka,
+      dobropis: oprava && oprava.zbyva > 0 ? oprava : platba ? { kPlatbe: true } : null, poptavka,
     });
 
     // Úprava položek (src/uprava-objednavky.js, migrace 104): editor jen na
@@ -1354,10 +1358,14 @@ export default async function toneracekRoutes(fastify) {
       pageTitle: `Objednávka #${order.order_number}`,
       currentPath: '/ucetnictvi/objednavky', user: request.user,
       order, items, invoice: invoice || null, proforma: proforma || null, skladem,
+      // Ze které rozesílky objednávka přišla (src/rozesilky-vysledky.js), v záhlaví.
+      zEmailu: await rozesilkaObjednavky(sql, order.id),
       // Storno s fakturou nabídne v okně storna dobropis na zbytek faktury
       // (src/dobropisy.js, rozhodnutí majitele 17. 12. 2026).
-      dobropisPriStornu: oprava && oprava.zbyva > 0 ? { zbyva: oprava.zbyva, currency: invoice.currency } : null,
-      chybaDobropisu: request.query.dobropis ? (await import('../dobropisy.js')).CHYBY_DOBROPISU[String(request.query.dobropis)] || '' : '',
+      dobropisPriStornu: oprava && oprava.zbyva > 0 ? { zbyva: oprava.zbyva, currency: invoice.currency }
+        : platba ? { zbyva: platba.castka, currency: platba.mena, kPlatbe: true } : null,
+      platbaBezDokladu: order.status === 'Stornována' ? platba : null,
+      chybaDobropisu: request.query.dobropis ? (await import('../dobropisy.js')).CHYBY_DOBROPISU[String(request.query.dobropis)] || CHYBY_DOKLADU_K_PLATBE[String(request.query.dobropis)] || '' : '',
       pripominka: potreba.pripominka ? popisPripominky({ order, proforma, pripominka }) : null,
       // Potvrzení přijaté platby zákazníkovi (src/potvrzeni-platby.js, migrace 094).
       potvrzeniPlatby,
@@ -1518,18 +1526,23 @@ export default async function toneracekRoutes(fastify) {
       const { ChybaDobropisu } = await import('../dobropisy.js');
       const [faktura] = await sql`SELECT * FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'issued' LIMIT 1`;
       const oprava = await dobropisovatelnaFaktura(sql, faktura);
-      if (oprava && oprava.zbyva > 0) {
+      const [zalohova] = faktura ? [] : await sql`
+        SELECT status, paid_date FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'proforma' AND status <> 'Storno' LIMIT 1`;
+      const { ChybaDokladuKPlatbe, prijataPlatba, vystavDokladySeStornem } = await import('../doklad-k-platbe.js');
+      const kPlatbe = !faktura && prijataPlatba(order, { proforma: zalohova });
+      if (kPlatbe || (oprava && oprava.zbyva > 0)) {
         try {
           const poslat = send_email === 'on' || send_email === '1';
-          const { dobropis, odeslani } = await vystavAOdesliDobropis(sql, {
-            invoiceId: faktura.id, duvod: 'storno', email: poslat ? null : '', uzivatelId: request.user.id, log: fastify.log,
-          });
+          const spolecne = { email: poslat ? null : '', uzivatelId: request.user.id, log: fastify.log };
+          const { dobropis, odeslani } = kPlatbe
+            ? await vystavDokladySeStornem(sql, { order, ...spolecne })
+            : await vystavAOdesliDobropis(sql, { invoiceId: faktura.id, duvod: 'storno', ...spolecne });
           fastify.log.info({ id: dobropis.id, number: dobropis.number, orderId: order.id }, 'Dobropis při stornu objednávky');
           const q = new URLSearchParams({ vystaven: '1' });
           if (odeslani) q.set(odeslani.ok ? 'emailSent' : 'emailError', '1');
           return reply.redirect(`/ucetnictvi/vydane-faktury/${dobropis.id}?${q}`);
         } catch (err) {
-          if (!(err instanceof ChybaDobropisu)) throw err;
+          if (!(err instanceof ChybaDobropisu) && !(err instanceof ChybaDokladuKPlatbe)) throw err;
           return reply.redirect(adresaObjednavky(order.id, tab, `dobropis=${encodeURIComponent(err.kod)}`));
         }
       }

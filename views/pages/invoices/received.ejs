@@ -322,12 +322,16 @@ window.addEventListener('pageshow', bulkUpdate);
               </div>
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
                 <div class="form-group">
-                  <label class="form-label">Datum přijetí</label>
+                  <label class="form-label">Datum vystavení</label>
                   <input type="date" name="issue_date" id="rfIssueDate" class="form-control" value="<%= new Date().toISOString().split('T')[0] %>">
                 </div>
                 <div class="form-group">
                   <label class="form-label">Splatnost</label>
                   <input type="date" name="due_date" id="rfDueDate" class="form-control">
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="rfTaxableDate">DUZP</label>
+                  <input type="date" name="taxable_date" id="rfTaxableDate" class="form-control" title="Datum zdanitelného plnění, prázdné = datum vystavení">
                 </div>
               </div>
               <div class="form-group">
@@ -580,6 +584,8 @@ window.addEventListener('pageshow', bulkUpdate);
       setVal('rfVat',         data.vat_amount  != null ? String(data.vat_amount)   : '');
       setVal('rfTotal',       data.total_amount != null ? String(data.total_amount) : '');
       setVal('rfIssueDate',   data.issue_date);
+      setVal('rfTaxableDate', data.taxable_date);
+      setVal('rfSupplierDic', data.supplier_dic);
       setVal('rfDueDate',     data.due_date);
       setVal('rfNotes',       data.notes);
       if (data.currency) document.getElementById('rfCurrency').value = data.currency;

@@ -101,7 +101,9 @@
     <div class="card">
       <div class="card-header"><strong>Termíny a platba</strong></div>
       <div class="card-body" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;">
-        <%- include('../../includes/pole', { pole: { label: 'Datum přijetí', name: 'issue_date', typ: 'date', value: invoice.issue_date, form: formular, required: true } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Datum vystavení', name: 'issue_date', typ: 'date', value: invoice.issue_date, form: formular, required: true } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'DUZP', name: 'taxable_date', typ: 'date', value: invoice.taxable_date, form: formular,
+          zobraz: invoice.taxable_date ? undefined : ceskeDatum(invoice.issue_date) + ' (podle vystavení)', hint: 'Datum zdanitelného plnění z dokladu. Určuje měsíc DPH, prázdné = datum vystavení.' } }) %>
         <%- include('../../includes/pole', { pole: { label: 'Datum splatnosti', name: 'due_date', typ: 'date', value: invoice.due_date, form: formular,
           zobraz: isOverdue ? ceskeDatum(invoice.due_date) + ' ⚠' : undefined, tridaHodnoty: isOverdue ? 'pole-varovani' : undefined } }) %>
         <% if (invoice.paid_date) { %>

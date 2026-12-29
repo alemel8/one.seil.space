@@ -161,9 +161,37 @@ export async function najdiPrijatouKPlatbe(sql, { vs, castka, mena }) {
   return vyberDokladKPlatbe(kandidati)?.id ?? null;
 }
 
-/** Doklad k pohybu: příjem k vydané faktuře nebo zálohovce, výdaj k přijaté faktuře. */
-export function najdiDokladKPohybu(sql, { type, vs, castka, mena }) {
-  return type === 'credit' ? najdiDokladKPlatbe(sql, vs) : najdiPrijatouKPlatbe(sql, { vs, castka, mena });
+/**
+ * Dobropis, který vrací odchozí platba, nebo null: VS je číslo dobropisu,
+ * opravované faktury nebo objednávky a sedí přesná částka i měna.
+ */
+export async function najdiDobropisKPlatbe(sql, { vs, castka, mena }) {
+  const klic = klicVs(vs);
+  if (!klic || !(castka > 0)) return null;
+  const kandidati = await sql`
+    SELECT i.id FROM accounting_invoices i
+      LEFT JOIN accounting_invoices f ON f.id = i.opravuje_invoice_id
+      LEFT JOIN shop_orders o ON o.id = i.order_id
+    WHERE i.type = 'dobropis' AND i.status != 'Storno' AND i.bank_transaction_id IS NULL
+      AND i.currency = ${mena || 'CZK'} AND -i.total_amount = ROUND(${castka}::numeric, 2)
+      AND NOT EXISTS (SELECT 1 FROM interni_doklady_radky r WHERE r.invoice_id = i.id AND r.platny)
+      AND ${klic} IN (
+        LTRIM(RIGHT(REGEXP_REPLACE(i.number, '[^0-9]', '', 'g'), 10), '0'),
+        LTRIM(RIGHT(REGEXP_REPLACE(COALESCE(f.number, ''), '[^0-9]', '', 'g'), 10), '0'),
+        LTRIM(RIGHT(REGEXP_REPLACE(COALESCE(o.order_number, ''), '[^0-9]', '', 'g'), 10), '0'))
+  `;
+  return vyberDokladKPlatbe(kandidati)?.id ?? null;
+}
+
+/**
+ * Doklad k pohybu: příjem k vydané faktuře nebo zálohovce, výdaj k přijaté
+ * faktuře nebo dobropisu. Výdaj, který sedí na obojí, nechá obsluze.
+ */
+export async function najdiDokladKPohybu(sql, { type, vs, castka, mena }) {
+  if (type === 'credit') return najdiDokladKPlatbe(sql, vs);
+  const prijata = await najdiPrijatouKPlatbe(sql, { vs, castka, mena });
+  const dobropis = await najdiDobropisKPlatbe(sql, { vs, castka, mena });
+  return prijata && dobropis ? null : prijata ?? dobropis;
 }
 
 /** Zapíše likvidaci pohybu dokladem: nezaplacený zaplatí ke dni pohybu, zaplacenému jen připojí pohyb. */

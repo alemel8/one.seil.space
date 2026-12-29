@@ -416,20 +416,68 @@ z detailu dobropisu, platba převodem nebo QR převodem z účtu firmy.
   odejde e-mailem se zaškrtnutým odesláním a otevře se jeho detail, chyba se
   vrátí na detail objednávky hláškou nad záložkami (`?dobropis=<kód>`). Skryté
   pole `dobropis` ve formuláři zapne až skript, bez JS se dobropis nevystaví.
-  Objednávka bez faktury dobropis nedostane. Opakované uložení storna nový
+  Zaplacená objednávka bez faktury dostane doklad k přijaté platbě a dobropis
+  (níž), nezaplacená nic. Opakované uložení storna nový
   dobropis nevystaví (routa ho bere jen při přechodu na Stornována).
 - **PDF** je šablona faktury s nadpisem Opravný daňový doklad, opravovaným
   dokladem, důvodem a datem uskutečnění opravy (`taxable_date`), bez platebních
   instrukcí a QR.
 - **POHODA:** export vydaných faktur bere i dobropisy jako `issuedCorrectiveTax`
   (vydaný opravný daňový doklad CZ) se zápornými položkami, `symPar` = VS
-  opravované faktury a datem opravy v `dateTax` i `dateApplicationVAT`. Před
+  opravované faktury, datem opravy v `dateTax` a pozdějším z data opravy
+  a vystavení v `dateApplicationVAT` (§ 42 odst. 6 ZDPH). Před
   ostrým použitím ověřit zkušebním importem.
 - **Přehledy tržeb** (Finanční přehled, domovská stránka, přehled CRM, ziskovost
   a fakturace projektu, cash flow) počítají vydané faktury snížené o platné
   dobropisy. Neuhrazeno u projektu jen z faktur.
-- **Párování s bankou a výplatami Stripe** zatím není (etapa 2): vrácení se
-  zapíše ručně stavem Vráceno.
+- **Párování s bankou:** odchozí platba s přesnou částkou a VS dobropisu, faktury
+  nebo objednávky ho označí za vrácený (`najdiDobropisKPlatbe` v `src/banka.js`),
+  když nesedí i na přijatou fakturu. Vrácení přes Stripe se zapíše ručně.
+- **Zápočet:** dobropis na celou nezaplacenou fakturu (nedoručená dobírka) ji
+  hned zlikviduje interním dokladem druhu `zapocet` (`zapoctiDobropis`
+  v `src/interni-doklady.js`). Peníze se nevrací. Smazat dobropis jde až po
+  zrušení interního dokladu.
+
+### Daňový doklad k přijaté platbě
+
+Objednávka zaplacená převodem nebo kartou a stornovaná dřív, než dostala fakturu
+(`src/doklad-k-platbe.js`, migrace 120). DPH vznikla přijetím peněz (§ 20a odst. 2
+ZDPH) a k zálohové faktuře dobropis vystavit nejde. Storno proto vystaví dva
+doklady: vydanou fakturu s příznakem `doklad_k_platbe` (DUZP = den platby, číslo
+z řady e-shopu) a k ní dobropis na celou částku. DPH obou je dohromady nula, když
+se peníze vrátí v témže měsíci. Zákazníkovi jdou v jednom e-mailu.
+
+- Dobírky se to netýká, bez faktury za ni nikdo nezaplatil.
+- U dříve stornované objednávky je tlačítko na záložce Doklady
+  (`POST /ucetnictvi/objednavky/:id/doklad-k-platbe`).
+- Když se přijaté platby liší od částky objednávky o víc než 1 Kč, nic nevznikne
+  a doklad se vystaví ručně.
+- Doklad neodepisuje sklad a neblokuje fakturu obnovené objednávky.
+
+### Uzávěrka pro POHODU
+
+`/ucetnictvi/uzaverka` (`src/uzaverka.js`, `src/routes/uzaverka.js`, migrace 120):
+jeden soubor XML za měsíc se všemi doklady pro přiznání k DPH a kontrolní hlášení.
+Výchozí je předchozí měsíc.
+
+- **Co nese:** vydané faktury, doklady k přijaté platbě, dobropisy, přijaté
+  faktury a dobropisy, účtenky (hotovost do Pokladny, ostatní do Ostatních
+  závazků). Měsíc určuje DUZP, u dobropisu pozdější z opravy a vystavení, u účtenky
+  její datum. Storno a doklady, které už v POHODĚ jsou, se vynechají.
+- **Co nenese:** zálohové faktury, interní doklady a pohyby v bance. DPH neovlivní
+  a bez předkontací účetní by se zaúčtovaly špatně.
+- **Opozdilé doklady** z posledních tří měsíců jdou taky. Přijatá faktura uplatní
+  odpočet v měsíci uzávěrky (`dateTax`), do hlášení jde s původním DUZP
+  (`dateKHDPH`). Vydaná zůstává ve svém měsíci a stránka upozorní na dodatečné přiznání.
+- **Kontroly** mají úroveň chyba (soubor vznikne jen s potvrzením) a varování:
+  DIČ a číslo dokladu nad 10 000 Kč, součty, DUZP, zahraniční dodavatelé, zaplacené
+  objednávky bez faktury, storna bez dobropisu, nevrácené peníze, nespárované
+  pohyby a doklady změněné po odeslání.
+- **Vytvoření** soubor uloží a doklady označí `pohoda_exported_at`. Stáhnout jde
+  kdykoli znovu beze změny. Další soubor téhož měsíce nese jen nové doklady.
+  Zrušení vrátí doklady mezi neodeslané, patří jen k souboru, který v POHODĚ není.
+- **Právo** `ucetnictvi.uzaverka`; migrace ho zavřela lidem bez Vydaných faktur,
+  Přijatých faktur nebo Účtenek, omezený na podprojekty stránku nevidí.
 
 ### Vystavení faktury
 

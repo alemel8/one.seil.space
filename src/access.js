@@ -179,6 +179,8 @@ export const ACCESS_SECTIONS = [
       { key: 'ucetnictvi.banka',   label: 'Banka',   path: '/ucetnictvi/banka', extraPaths: ['/api/banka', '/ucetnictvi/interni-doklady'], bezEshopu: true, finance: true },
       // Interní doklady (migrace 097) likvidují pohyby v bance, právo sdílejí s Bankou.
       { odkaz: 'ucetnictvi.interni-doklady', label: 'Interní doklady', path: '/ucetnictvi/interni-doklady', pravo: 'ucetnictvi.banka' },
+      // Uzávěrka (migrace 120) nese všechny doklady firmy: vlastní právo, omezený na e-shopy ji nevidí.
+      { key: 'ucetnictvi.uzaverka', label: 'Uzávěrka pro POHODU', path: '/ucetnictvi/uzaverka', bezEshopu: true, finance: true },
     ],
   },
   {
