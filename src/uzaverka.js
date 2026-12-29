@@ -103,8 +103,9 @@ const PORADI = Object.keys(DRUHY);
 async function sPolozkami(sql, faktury) {
   if (!faktury.length) return [];
   const polozky = await sql`SELECT * FROM accounting_invoice_items WHERE invoice_id = ANY(${faktury.map((f) => f.id)}) ORDER BY id`;
-  const podle = Map.groupBy(polozky, (p) => p.invoice_id);
-  return faktury.map((f) => ({ ...f, _items: podle.get(f.id) ?? [] }));
+  const podle = new Map(faktury.map((f) => [f.id, []]));
+  for (const p of polozky) podle.get(p.invoice_id).push(p);
+  return faktury.map((f) => ({ ...f, _items: podle.get(f.id) }));
 }
 
 /** Doklady měsíce a opozdilé ze starších měsíců, které ještě neodešly. */
