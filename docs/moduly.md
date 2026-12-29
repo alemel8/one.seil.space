@@ -1520,7 +1520,7 @@ z formuláře) vrátí už uloženou poptávku, bez nového čísla, souborů a 
 | `POST /ucetnictvi/poptavky/:id/pletarky/poslat-zakaznikovi` | Poslat zákazníkovi i Zkusit znovu: přepne poptávku, podá balík a pletařce pošle číslo zásilky. Výsledek podání je v adrese (`?balik=`). `videno` = zakázka, jakou stránka ukazovala, `nejisty_pokus` = nejistý pokus o balík, před kterým varovala |
 | `POST /ucetnictvi/poptavky/:id/pletarky/cislo-zasilky` · `/vydejni-misto` | Číslo zásilky zapsané ručně (`cislo`) · výdejní místo zákazníka (`misto_id`, `misto_nazev`), dokud balík nevznikl |
 | `POST /ucetnictvi/poptavky/:id/pletarky/:oid/poslat-cislo` | Poslat pletařce číslo zásilky, které jí nepřišlo |
-| `POST /ucetnictvi/poptavky/:id/pletarky/:oid/prize` · `/predano` · `/prevzato` | Kdy k ní dorazila příze · kdy kus předala dopravci · kdy ho zákazník převzal (`dne`, prázdné zapsaný den smaže). `videno` = den, který stránka ukazovala: když ho mezitím změnila pletařka nebo dopravce, nic se nezapíše |
+| `POST /ucetnictvi/poptavky/:id/pletarky/:oid/prize` · `/predano` · `/prevzato` | Kdy k ní dorazila příze · kdy kus předala dopravci · kdy ho zákazník převzal (`dne`, prázdné zapsaný den smaže; `druhy_dne` a `druhy_videno` = i ten druhý den z předání a převzetí, zapíšou se oba, nebo žádný). `videno` = den, který stránka ukazovala: když ho mezitím změnila pletařka nebo dopravce, nic se nezapíše |
 | `POST /ucetnictvi/poptavky/:id/pletarky/:oid/upleteno` | Zapsat upleteno za pletařku (multipart, `fotky_kusu` a `fotky_stitku`) |
 | `POST /ucetnictvi/poptavky/:id/pletarky/:oid/fotky/:fid/smazat` | Smazat fotku hotového kusu, dokud pletařka nemá upleteno |
 | `POST /ucetnictvi/poptavky/:id/pletarky/:oid/doplnit` | Vrátit kus k doplnění (`text`, `videno`); text se kontroluje jako odpověď na dotaz (`potvrzeno`, `nalezy`) |
@@ -2496,6 +2496,8 @@ zapíšete za ni:
 - **Pletařka zakázku nedodělá.** **Další možnosti → Vyměnit pletařku…** a důvod.
   Dostane e-mail, co s odměnou a s přízí, a vy hned vyberete jinou. U původní
   svítí „Čeká se na vrácení příze“: až přijde, klepněte na **Příze je zpátky**.
+  Když už má balík číslo zásilky, napřed zásilku zrušte v Zásilkovně. Tlačítko se
+  na kartě objeví, jakmile to Zásilkovna nahlásí.
   Výměnu omylem vrátí **Vrátit zakázku téže pletařce**.
 - **Zákazník zakázku ruší.** Stornujte objednávku, a když zaplatil, vraťte mu
   peníze. Co teď pak nabídne **Zrušit poptávku** a pletařka dostane e-mail, že

@@ -104,7 +104,10 @@ describe('co jde s výběrem', () => {
     for (const stav of ['odeslano', 'chyba', 'nabidla', 'odmitla', 'nevybrana', 'zrusena']) assert.deepEqual(moznosti({ ...OBJEDNANA, stav }), NIC, stav);
 
     const sCislem = { ...OBJEDNANA, tracking_number: CISLO_ZASILKY };
-    assert.deepEqual(moznosti(sCislem), NIC);
+    const { proc, ...bezVety } = moznosti(sCislem);
+    assert.deepEqual(bezVety, NIC);
+    assert.match(proc, /^Pletařku teď nejde vyměnit .+ Napřed zásilku zrušte v Zásilkovně/, 'řekne, jak z toho ven');
+    assert.deepEqual(moznosti({ ...sCislem, packet_status: 'departed', cislo_rucne: true }), NIC, 'balík na cestě už zrušit nejde');
     assert.equal(co({ ...sCislem, packet_status: 'cancelled' }), 'vymenit', 'zrušená zásilka nikam nejede');
     const podava = (min) => ({ ...OBJEDNANA, podani_kod: 'bez-odpovedi', podani_at: new Date(NOW.getTime() - min * 60_000) });
     assert.equal(co(podava(1)), null, 'balík se právě podává');

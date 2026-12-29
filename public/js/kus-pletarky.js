@@ -4,7 +4,8 @@
 // Chybu řekne hned u pole. U fotek hotového kusu hlídá počet (data-nejvic = kolik se jich
 // vejde), typ, velikost a rozměr a jménem řekne, která neprošla a proč: server by až po
 // nahrání všech řekl jen, že některá. U dnů hlídá, že zákazník kus nepřevzal dřív, než ho
-// pletařka předala (data-ne-pred, data-ne-po). Dokud je co opravit, formulář neodejde.
+// pletařka předala, a když obsluha vyplní oba dny a potvrdí jeden, pošle je oba (.pop-dny).
+// Dokud je co opravit, formulář neodejde.
 // Totéž kontroluje i server (src/pletarky-kus.js).
 (function () {
   const TYPY = ['image/jpeg', 'image/png', 'image/webp'];
@@ -54,14 +55,36 @@
     });
   }
 
-  function hlidejPoradi(pole) {
-    const { nePred, nePo } = pole.dataset;
-    pole.addEventListener('input', () => {
-      const spatne = pole.value && ((nePred && pole.value < nePred) || (nePo && pole.value > nePo));
-      pole.setCustomValidity(spatne ? 'Zákazník nemohl kus převzít dřív, než ho pletařka předala. Zkontrolujte oba dny.' : '');
+  function hlidejDny(obal) {
+    const [predano, prevzato] = obal.querySelectorAll('input[type="date"]');
+    if (!prevzato) return;
+    const puvodne = new Map([predano, prevzato].map((pole) => [pole, pole.value]));
+    const zmeneny = (pole) => Boolean(pole.value) && pole.value !== puvodne.get(pole);
+    const skryte = (form, name, value) => {
+      form.querySelector(`input[name="${name}"]`)?.remove();
+      if (value !== null) form.append(Object.assign(document.createElement('input'), { type: 'hidden', name, value }));
+    };
+    const otazky = new Map([predano, prevzato].map((pole) => [pole, pole.form.dataset.potvrdit]));
+    const srovnej = () => {
+      const obracene = predano.value && prevzato.value && prevzato.value < predano.value;
+      for (const [pole, druhy] of [[predano, prevzato], [prevzato, predano]]) {
+        pole.setCustomValidity(obracene && (zmeneny(pole) || zmeneny(druhy)) ? 'Zákazník nemohl kus převzít dřív, než ho pletařka předala. Zkontrolujte oba dny.' : '');
+        const oba = zmeneny(druhy);
+        skryte(pole.form, 'druhy_dne', oba ? druhy.value : null);
+        skryte(pole.form, 'druhy_videno', oba ? puvodne.get(druhy) : null);
+        const otazka = otazky.get(pole);
+        pole.form.dataset.potvrdit = oba ? `Zapsat oba dny?${otazka.slice(otazka.indexOf('?') + 1)}` : otazka;
+        pole.form.querySelector('button[type="submit"]').textContent = oba ? 'Zapsat oba dny' : 'Zapsat den';
+      }
+    };
+    obal.addEventListener('input', srovnej);
+    // Druhý formulář už odchází s tímhle: ať se prohlížeč neptá, jestli rozepsaný zahodit.
+    obal.addEventListener('submit', (e) => {
+      const druhy = [predano, prevzato].find((pole) => pole.form !== e.target);
+      if ([predano, prevzato].some((pole) => pole.form === e.target) && !e.defaultPrevented) druhy.value = puvodne.get(druhy);
     });
   }
 
   document.querySelectorAll('input[type="file"][data-nejvic]').forEach(hlidejFotky);
-  document.querySelectorAll('input[data-ne-pred], input[data-ne-po]').forEach(hlidejPoradi);
+  document.querySelectorAll('.pop-dny').forEach(hlidejDny);
 })();

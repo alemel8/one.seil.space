@@ -112,9 +112,13 @@ async function prepniPoptavku(tx, z, stav, uzivatelId) {
     { z: z.stav_poptavky, na: stav }, uzivatelId);
 }
 
-/** Číslo, které pletařka už dostala, jí odejde znovu. Volat pod zámkem poptávky, zprávu potom pošle zpracujZakazky(). */
+/**
+ * Číslo, které pletařka už dostala, jí odejde znovu. Dřívější zpráva zůstane pod jiným
+ * klíčem (číslo|id): kdyby nová neodešla, po výměně nebo s jiným číslem jí pořád musíme
+ * říct, že tohle neplatí. Volat pod zámkem poptávky, zprávu potom pošle zpracujZakazky().
+ */
 export const zapomenCislo = (tx, z, cislo = cisloKusu(z)) => tx`
-  DELETE FROM pletarky_zpravy WHERE osloveni_id = ${z.osloveni_id} AND druh = 'kod' AND klic = ${cislo}
+  UPDATE pletarky_zpravy SET klic = klic || '|' || id WHERE osloveni_id = ${z.osloveni_id} AND druh = 'kod' AND klic = ${cislo}
 `;
 
 /** Zakázka objednávky, která ji má z nabídky (řádek nactiZakazky(), i nezaplacená a bez vybrané pletařky), nebo null. */
@@ -719,35 +723,47 @@ export function lzeZapsatPredani(z) {
 /** Okamžik k zapsanému dni: dnešek teď, dřívější den v poledne, ať je to v Praze pořád on. */
 const okamzik = (den, now) => (den === prazskeDatum(now) ? now : new Date(`${den}T12:00:00Z`));
 
-/** Zápis dne předání nebo převzetí obsluhou. `sloupec` = predano_at | doruceno_at, zbytek do historie. */
-async function zapsatDenKusu(sql, poptavkaId, { sloupec, akce, zapsano, zruseno }, {
-  osloveniId, dne, videno, uzivatelId = null, now = new Date(), log = null, zpracuj = zpracujZakazky, ...volby
+const PREDANI = Object.freeze({ sloupec: 'predano_at', akce: 'predano', zapsano: 'Kus předaný dopravci', zruseno: 'Den předání kusu zrušený' });
+const PREVZETI = Object.freeze({ sloupec: 'doruceno_at', akce: 'prevzato', zapsano: 'Zákazník kus převzal', zruseno: 'Den převzetí kusu zákazníkem zrušený' });
+
+/**
+ * Zápis dne předání a převzetí obsluhou, jednoho nebo obou najednou: buď všechno, nebo nic.
+ * `dny` = [{ co: PREDANI | PREVZETI, dne, videno }].
+ */
+async function zapsatDnyKusu(sql, poptavkaId, dny, {
+  osloveniId, uzivatelId = null, now = new Date(), log = null, zpracuj = zpracujZakazky, ...volby
 } = {}) {
   const krok = await sql.begin(async (tx) => {
     const z = await zamkniOsloveni(tx, poptavkaId, osloveniId);
     if (!z || !lzeZapsatPredani(z)) return { chyba: 'zmenila-se' };
-    const { den, chyba } = denDoDneska(dne, odVyberu(z), now);
-    if (chyba) return { chyba };
-    const zapsany = prazskeDatum(z[sloupec]);
-    const stav = den && pokracujePredanim(z) ? posunStavu(z.stav_poptavky, ODESLANA) : z.stav_poptavky;
-    if (den === zapsany && stav === z.stav_poptavky) return { z, bezeZmeny: true };
-    if (!sediDen(videno, zapsany)) return { chyba: 'zmenila-se' };
-    const dny = { predano_at: prazskeDatum(z.predano_at), doruceno_at: prazskeDatum(z.doruceno_at), [sloupec]: den };
-    if (den && dny.predano_at && dny.doruceno_at && dny.doruceno_at < dny.predano_at) return { chyba: 'poradi' };
-    // Týž den nechá přesný čas od dopravce.
-    if (den !== zapsany) {
-      await tx`UPDATE poptavky_pletarky SET ${tx({ [sloupec]: den && okamzik(den, now) })} WHERE id = ${z.osloveni_id}`;
+    const zapisy = dny.map(({ co, dne, videno }) => ({ co, videno, zapsany: prazskeDatum(z[co.sloupec]), ...denDoDneska(dne, odVyberu(z), now) }));
+    const vadny = zapisy.find((d) => d.chyba);
+    if (vadny) return { chyba: vadny.chyba };
+    const stav = zapisy.some((d) => d.den) && pokracujePredanim(z) ? posunStavu(z.stav_poptavky, ODESLANA) : z.stav_poptavky;
+    const meni = zapisy.filter((d) => d.den !== d.zapsany);
+    if (!meni.length && stav === z.stav_poptavky) return { z, bezeZmeny: true };
+    // Týž den nechá přesný čas od dopravce. Jeden den, který jen posune stav, se do historie zapíše taky.
+    const zapsat = meni.length ? meni : zapisy;
+    if (zapsat.some((d) => !sediDen(d.videno, d.zapsany))) return { chyba: 'zmenila-se' };
+    const potom = { predano_at: prazskeDatum(z.predano_at), doruceno_at: prazskeDatum(z.doruceno_at), ...Object.fromEntries(zapisy.map((d) => [d.co.sloupec, d.den])) };
+    if (zapsat.some((d) => d.den) && potom.predano_at && potom.doruceno_at && potom.doruceno_at < potom.predano_at) return { chyba: 'poradi' };
+    if (meni.length) {
+      await tx`UPDATE poptavky_pletarky SET ${tx(Object.fromEntries(meni.map((d) => [d.co.sloupec, d.den && okamzik(d.den, now)])))} WHERE id = ${z.osloveni_id}`;
       if (z.profil_smazan_at) await doplnSmlouvu(tx, z.osloveni_id);
     }
-    await zapisUdalost(tx, z.poptavka_id, 'pletarky', `${den ? `${zapsano} ${ceskeDatum(den)}` : zruseno}${kdoZapsal(uzivatelId)}`,
-      { akce, pletarka_ids: [z.pletarka_id], dne: den, zapsala_obsluha: uzivatelId !== null }, uzivatelId);
+    for (const { co, den } of zapsat) {
+      await zapisUdalost(tx, z.poptavka_id, 'pletarky', `${den ? `${co.zapsano} ${ceskeDatum(den)}` : co.zruseno}${kdoZapsal(uzivatelId)}`,
+        { akce: co.akce, pletarka_ids: [z.pletarka_id], dne: den, zapsala_obsluha: uzivatelId !== null }, uzivatelId);
+    }
     if (stav !== z.stav_poptavky) await prepniPoptavku(tx, z, stav, uzivatelId);
-    return { z, den, bezeZmeny: false };
+    return { z, zapsat, bezeZmeny: false };
   });
   if (krok.chyba) return krok;
-  const { z, den, bezeZmeny } = krok;
+  const { z, zapsat, bezeZmeny } = krok;
   if (bezeZmeny) return { ok: true, bezeZmeny };
-  log?.info?.({ poptavka: z.poptavka_id, osloveni: z.osloveni_id, akce, dne: den, userId: uzivatelId }, 'Den předání nebo převzetí kusu zapsán');
+  for (const { co, den } of zapsat) {
+    log?.info?.({ poptavka: z.poptavka_id, osloveni: z.osloveni_id, akce: co.akce, dne: den, userId: uzivatelId }, 'Den předání nebo převzetí kusu zapsán');
+  }
   if (pokracujePredanim(z)) await pokracuj(sql, z, { zpracuj, now, log, ...volby });
   return { ok: true, bezeZmeny };
 }
@@ -765,14 +781,14 @@ async function zapsatDenKusu(sql, poptavkaId, { sloupec, akce, zapsano, zruseno 
  * Vrací { ok: true, bezeZmeny } nebo { chyba }: 'neplatne' (den nesedí), 'poradi'
  * (převzetí by bylo před předáním), 'zmenila-se'.
  */
-export const zapsatPredani = (sql, poptavkaId, volby) => zapsatDenKusu(sql, poptavkaId, {
-  sloupec: 'predano_at', akce: 'predano', zapsano: 'Kus předaný dopravci', zruseno: 'Den předání kusu zrušený',
-}, volby);
+export const zapsatPredani = (sql, poptavkaId, { dne, videno, ...volby } = {}) => zapsatDnyKusu(sql, poptavkaId, [{ co: PREDANI, dne, videno }], volby);
 
 /** Totéž pro den, kdy zákazník kus převzal: od něj běží lhůta na odměnu. */
-export const zapsatPrevzeti = (sql, poptavkaId, volby) => zapsatDenKusu(sql, poptavkaId, {
-  sloupec: 'doruceno_at', akce: 'prevzato', zapsano: 'Zákazník kus převzal', zruseno: 'Den převzetí kusu zákazníkem zrušený',
-}, volby);
+export const zapsatPrevzeti = (sql, poptavkaId, { dne, videno, ...volby } = {}) => zapsatDnyKusu(sql, poptavkaId, [{ co: PREVZETI, dne, videno }], volby);
+
+/** Oba dny najednou, když je obsluha vyplní na kartě spolu: `predano` a `prevzato` = { dne, videno }. Zapíšou se oba, nebo žádný. */
+export const zapsatObaDny = (sql, poptavkaId, { predano, prevzato, ...volby } = {}) => zapsatDnyKusu(sql, poptavkaId,
+  [{ co: PREDANI, ...predano }, { co: PREVZETI, ...prevzato }], volby);
 
 /**
  * První hlášení dopravce o balíku `cislo`: doplní den, který ještě není, a zapíše ho

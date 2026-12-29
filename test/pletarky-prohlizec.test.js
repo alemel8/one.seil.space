@@ -202,6 +202,51 @@ describe('zakázka pletařky v prohlížeči', { skip: PRESKOCIT }, () => {
     assert.equal(await hlaskaPole(`predano-${z.o}`), '');
   });
 
+  test('oba dny vyplněné naráz: otázka i tlačítko to řeknou a zapíšou se oba bez dotazu prohlížeče na odchod', async () => {
+    const z = await zakazka({ poptavka: { stav: 'odeslana_zakaznikovi' }, upleteno_at: cas(-5) });
+    await jdi(z.url);
+    await klepni('Kus předán a převzat dne…');
+    const tlacitko = (co) => page.$eval(`#${co}-${z.o}`, (el) => el.form.querySelector('button[type="submit"]').textContent);
+    await page.click('h1');
+    await napis(`predano-${z.o}`, den(-4));
+    assert.deepEqual([await tlacitko('predano'), await tlacitko('prevzato')], ['Zapsat den', 'Zapsat oba dny']);
+    await napis(`prevzato-${z.o}`, den(-2));
+    assert.equal(await tlacitko('predano'), 'Zapsat oba dny');
+    const dialogy = [];
+    naDialog = (dialog) => { dialogy.push(dialog.type()); return dialog.accept(); };
+    await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.$eval(`#predano-${z.o}`, (el) => el.form.requestSubmit())]);
+    naDialog = odejit;
+    assert.deepEqual(dialogy, []);
+    assert.ok(page.url().includes('saved=pletarky-dny'), page.url());
+    assert.match(potvrzene.join(), /Zapsat oba dny\?/);
+    const [o] = await sql`SELECT predano_at, doruceno_at FROM poptavky_pletarky WHERE id = ${z.o}`;
+    assert.deepEqual([prazskeDatum(o.predano_at), prazskeDatum(o.doruceno_at)], [den(-4), den(-2)]);
+  });
+
+  test('stav změněný tužkou: Poslat zákazníkovi a Zrušená se před uložením zeptají, ostatní ne', async () => {
+    const z = await zakazka();
+    await jdi(z.url);
+    const zeptaSe = (stav) => page.evaluate((v) => {
+      const form = document.querySelector('form.upravitelne[autocomplete="off"]');
+      const pole = form.elements.stav;
+      pole.disabled = false;
+      pole.value = v;
+      // Otázku nastaví posluchač na window; dál ať událost nejde a nic se neuloží.
+      const stop = (e) => { e.preventDefault(); e.stopImmediatePropagation(); };
+      window.addEventListener('submit', stop, true);
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      window.removeEventListener('submit', stop, true);
+      return [form.dataset.potvrditNadpis ?? null, form.dataset.potvrdit ?? null, pole.value];
+    }, stav);
+    const [nadpis, otazka] = await zeptaSe('poslat_zakaznikovi');
+    assert.equal(nadpis, 'Poslat kus zákazníkovi?');
+    assert.match(otazka, /^Pletařka ještě neoznámila, že má upleteno\. Opravdu má kus poslat\?/);
+    const zruseni = await zeptaSe('zrusena');
+    assert.deepEqual(zruseni, ['Zrušit poptávku?', 'Pletařce hned odejde e-mail, že zakázka končí a že jí zaplatíme, co má hotové.', 'zrusena']);
+    assert.deepEqual(await zeptaSe('objednana'), [null, null, 'objednana']);
+    assert.deepEqual(await zeptaSe('prize_odeslana'), [null, null, 'prize_odeslana'], 'beze změny');
+  });
+
   // ── Štítek na výrobek ────────────────────────────────────────
 
   const stitek = async () => mezery(await page.$eval('#stitekUkazka', (el) => el.innerText)).split('\n').map((r) => r.trim()).filter(Boolean);
@@ -219,23 +264,25 @@ describe('zakázka pletařky v prohlížeči', { skip: PRESKOCIT }, () => {
 
   test('štítek: co chybí, řekne a netiskne; vyplněný se vytiskne ve skutečné velikosti, šestnáct na jednu A4', async () => {
     const z = await zakazka();
+    const PECE = 'Zaškrtněte, jak se má kus prát. Najdete to na obalu příze.';
     await jdi(`${z.url}/stitek-vyrobku`);
     assert.ok((await stitek()).includes('Složení: …'), 'dokud není celé, složení na něm není');
     assert.deepEqual(await vytiskni(), [0, 0]);
-    assert.deepEqual(await chybi(), ['Ještě to doplňte:', 'Vyberte vlákno u příze.', 'Procenta u příze dávají 0, musí jich být 100.']);
+    assert.deepEqual(await chybi(), ['Ještě to doplňte:', 'Vyberte vlákno u příze.', 'Procenta u příze dávají 0, musí jich být 100.', PECE]);
     // Fokus má ovládání seznamu (public/js/vyber.js), pole samo je pod ním schované.
     assert.equal(await page.evaluate(() => document.activeElement.querySelector('select')?.id), 'vlakno-0-0');
 
     await prize(0, [['vlna', 80], ['polyamid', 15]]);
-    assert.deepEqual(await chybi(), ['Ještě to doplňte:', 'Procenta u příze dávají 95, musí jich být 100.'], 'seznam se zkracuje, jak obsluha doplňuje');
+    assert.deepEqual(await chybi(), ['Ještě to doplňte:', 'Procenta u příze dávají 95, musí jich být 100.', PECE], 'seznam se zkracuje, jak obsluha doplňuje');
     // Vlákno bez procent: na štítku by bylo, i když ho v přízi nikdo nespočítal.
     await napis('procent-0-0', '100');
     await napis('procent-0-1', '');
-    assert.deepEqual(await chybi(), ['Ještě to doplňte:', 'Doplňte procenta u příze.']);
+    assert.deepEqual(await chybi(), ['Ještě to doplňte:', 'Doplňte procenta u příze.', PECE]);
     await napis('procent-0-0', '80');
     await napis('procent-0-1', '20');
-    assert.equal(await chybi(), null);
+    assert.deepEqual(await chybi(), ['Ještě to doplňte:', PECE]);
     for (const i of [0, 3]) await zaskrtni(`pece-${i}`);
+    assert.equal(await chybi(), null);
     const TEXT = [
       shop.name, 'Složení: 80 % vlna, 20 % polyamid', 'Péče: Perte ručně ve vlažné vodě. Nebělte.', `Zakázka: ${z.p.cislo}`,
       'Výrobce: Vzorová dílna s.r.o.', 'Krátká 1', '110 00 Praha', shop.email_reply_to,
@@ -262,6 +309,7 @@ describe('zakázka pletařky v prohlížeči', { skip: PRESKOCIT }, () => {
   test('štítek ze dvou přízí: dohromady podle gramů, u dvou částí každá zvlášť; součet je vždycky sto', async () => {
     const z = await zakazka();
     await jdi(`${z.url}/stitek-vyrobku`);
+    await zaskrtni('pece-0');
     await rezim('dohromady');
     await prize(0, [['vlna', 100]]);
     await prize(1, [['mohér', 70], ['hedvábí', 30]]);

@@ -105,6 +105,8 @@ const kratce = (k) => k && {
 const krok = (z, now = NOW) => dalsiKrok(z, { now });
 /** Krok, jak ho čeká test: co neřekne, je „nic“. */
 const ceka = (kod, text, data = {}) => ({ kod, text, naliehave: false, tlacitko: null, zprava: null, pripominka: null, ...data });
+/** Zásilka založená až po předání: dopravce o ní ještě nic neřekl. */
+const NOVE = ceka('na-ceste', 'Nové číslo zásilky je zapsané, čekáme, až balík převezme Zásilkovna. Jestli ho podává pletařka, pošlete jí číslo i štítek.');
 
 // ── Co teď: obsluha ────────────────────────────────────────────
 
@@ -349,13 +351,14 @@ describe('co teď pro obsluhu', () => {
     assert.deepEqual(jede({ predano_at: kdy(-15) }), klid);
     const odmena = 'dostane ji i tak.';
     assert.deepEqual(jede({ predano_at: kdy(-16) }), ceka('na-ceste', `Zákazník balík nepřevzal ani po 16 dnech. Odměnu 1 500 Kč zaplaťte do 24. 3. 2026, ${odmena}`,
-      { naliehave: true, pripominka: 'nedoruceny' }));
+      { naliehave: true, pripominka: `nedoruceny:${CISLO_ZASILKY}` }));
     // Nová zásilka místo vrácené a opravené číslo počítají znovu, i když den předání zůstal.
-    assert.deepEqual(jede({ predano_at: kdy(-20), cislo_od: kdy(-15) }), klid);
-    assert.equal(jede({ predano_at: kdy(-20), cislo_od: kdy(-16) }).pripominka, 'nedoruceny');
+    assert.deepEqual(jede({ predano_at: kdy(-20), cislo_od: kdy(-15) }), NOVE);
+    assert.deepEqual(jede({ predano_at: kdy(-20), cislo_od: kdy(-15), packet_status: 'departed' }), klid);
+    assert.equal(jede({ predano_at: kdy(-20), cislo_od: kdy(-16) }).pripominka, `nedoruceny:${CISLO_ZASILKY}`);
     for (const stav of ['posted back', 'returned', 'rejected by recipient', 'reverse packet arrived']) {
-      assert.deepEqual(jede({ packet_status: stav }), ceka('na-ceste', `Balík se od zákazníka vrací. Odměnu 1 500 Kč zaplaťte do 7. 4. 2026, ${odmena}`,
-        { naliehave: true, pripominka: 'vraceny' }), stav);
+      assert.deepEqual(jede({ packet_status: stav }), ceka('na-ceste', `Balík se od zákazníka vrací. Domluvte se s ním, a když kus pošlete znovu, zapište nové číslo zásilky. Odměnu 1 500 Kč zaplaťte do 7. 4. 2026, ${odmena}`,
+        { naliehave: true, pripominka: `vraceny:${CISLO_ZASILKY}` }), stav);
     }
     // Bez čísla (kus šel jinak) se dopravce nikdo neptá, takže nikdo neví, jestli ho zákazník převzal.
     const zjistit = ceka('na-ceste', `Zjistěte, jestli zákazník balík převzal, a zapište ten den na kartě. Odměnu 1 500 Kč zaplaťte do 24. 3. 2026, ${odmena}`,
@@ -450,7 +453,7 @@ describe('co teď pro obsluhu', () => {
     assert.equal(jeNaCeste(poslano({ packet_status: 'cancelled', prevzato_at: kdy(-1) })), false, 'zrušená zásilka nikam nejede');
     for (const bezKusu of [{ na_miru: false }, { doruceni: 'prijemce' }]) assert.equal(jeNaCeste(poslano({ ...bezKusu, packet_status: 'arrived' })), false, 'v tom balíku kus není');
     // Vrací se od zákazníka: na cestě je, ale obsluha o tom musí vědět.
-    assert.deepEqual([krok(poslano({ packet_status: 'posted back' }))].map((k) => [k.kod, k.pripominka?.klic]), [['na-ceste', 'vraceny']]);
+    assert.deepEqual([krok(poslano({ packet_status: 'posted back' }))].map((k) => [k.kod, k.pripominka?.klic]), [['na-ceste', `vraceny:${CISLO_ZASILKY}`]]);
     assert.equal(krokProPletarku(poslano({ packet_status: 'arrived' }), { now: NOW }), 'na-ceste');
   });
 
@@ -509,7 +512,7 @@ describe('co teď pro obsluhu', () => {
     for (const [popis, data, cekam] of [
       ['6. den po předání', { predano_at: kdy(-6) }, klid], ['7. den', { predano_at: kdy(-7) }, zkontrolovat('na-ceste')], ['16. den', { predano_at: kdy(-16) }, zkontrolovat('na-ceste')],
       ['bez dne předání, číslo má 6 dnů', { cislo_od: kdy(-6) }, klid], ['a 7 dnů', { cislo_od: kdy(-7) }, zkontrolovat('na-ceste')],
-      ['číslo opravené po předání počítá znovu', { predano_at: kdy(-12), cislo_od: kdy(-6) }, klid],
+      ['číslo opravené po předání počítá znovu', { predano_at: kdy(-12), cislo_od: kdy(-6) }, NOVE],
       ['dopravce ji zná', { predano_at: kdy(-7), packet_status: 'departed' }, klid], ['nikdo se ho nezeptal', { predano_at: kdy(-7), packet_checked_at: null }, klid],
       ['neznámý stav', { predano_at: kdy(-7), packet_status: 'unknown' }, zkontrolovat('na-ceste')],
       ['v balíku kus není', { predano_at: kdy(-7), doruceni: 'prijemce' }, klid], ['bez pletařky', { osloveni_id: null, cislo_od: kdy(-7) }, klid],

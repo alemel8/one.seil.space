@@ -12,6 +12,7 @@
 
 import { ceskeDatum, prazskeDatum, pridejDny } from './prazsky-cas.js';
 import { formatujCisloZasilky } from './expedice.js';
+import { STAVY_ZPET } from './packeta.js';
 import { hlaskaBaliku, stavBalikuProDetail, textPrekazky } from './balik-po-zaplaceni.js';
 import { maPletarky } from './pletarky.js';
 import { PLATNOST_NABIDKY_DNU, kc, maSouhlas, platiDo, platnaDohoda, stavPodminek, zneniZUctu } from './pletarky-dohoda.js';
@@ -19,6 +20,7 @@ import { OTAZKA_PODANI, kusNaKarte, lzePoslat, lzeZapsatCislo, lzeZmenitMisto, v
 import {
   PRED_POSLANIM, ZNACKY_KROKU, balikNeseKus, cekaSeNaPrizi, cisloKusu, dalsiKrok, fotkyKusu, jdePoslatCislo, jeNaCeste, jeRucne,
   nactiZakazky, podkladyPotvrzeni, postupZakazky, prekazkaKusu, prekazkaRucne, prevzalDopravce, procNeniBalik, vetaBezPotvrzeni,
+  vyrabiSe,
 } from './pletarky-postup.js';
 import { UZAVRENE } from './pletarky-podminky.js';
 import { lzeVratitZakazku, moznostiVyberu } from './pletarky-vraceni.js';
@@ -193,13 +195,20 @@ function textBaliku(z, { cislo, krok, now }) {
   const predem = PRED_POSLANIM.includes(z.stav_poptavky);
   if (cislo) {
     if (z.stav_poptavky === 'zrusena' && !prevzalDopravce(z)) return 'Zakázka je zrušená. Jestli zásilka ještě neodešla, zrušte ji v Zásilkovně.';
-    return predem ? 'Zásilka je založená předem, kus v ní zatím není. Pletařka dostane její číslo, až poptávku přepnete na Poslat zákazníkovi.' : '';
+    if (!predem) return '';
+    // Po vrácení k doplnění pletařka číslo i štítek v e-mailu už má.
+    return z.zpravy.some((m) => m.druh === 'kod' && m.klic === cisloKusu(z) && m.odeslano_at)
+      ? 'Kus v zásilce zatím není. Pletařka její číslo už má. Když kus ještě nemá odejít, napište jí to.'
+      : 'Zásilka je založená předem, kus v ní zatím není. Pletařka dostane její číslo, až poptávku přepnete na Poslat zákazníkovi.';
   }
   if (z.order_status === 'Stornována') return textPrekazky('storno', z);
   // Důvod už říká rámeček Co teď hned nad řádkem.
   if (krok?.kod === 'balik') return 'Zatím bez čísla zásilky.';
   if (z.stav_poptavky === 'poslat_zakaznikovi') return procNeniBalik(z, now).text;
-  if (!predem) return 'Číslo zásilky není zapsané.';
+  if (!predem) {
+    const stare = balikNeseKus(z) && STAVY_ZPET.includes(z.packet_status) && z.tracking_number.trim();
+    return stare ? `Zásilka ${formatujCisloZasilky(stare)} se vrací.` : 'Číslo zásilky není zapsané.';
+  }
   const prekazka = prekazkaKusu(z) || (balikNeseKus(z) && z.tracking_number.trim() ? 'neplatne-cislo' : 'ceka-na-kus');
   return textPrekazky(prekazka, z)
     .replace('založte ručně a zapište její číslo.', 'založíte ručně, až bude kus hotový.');
@@ -207,7 +216,8 @@ function textBaliku(z, { cislo, krok, now }) {
 
 /** Co se stane s balíkem, když obsluha poptávku přepne na Poslat zákazníkovi. */
 function coUdelaPoslani(z, { cislo, stav }) {
-  if (cislo) return z.osloveni_id ? 'Pletařka dostane číslo zásilky, balík už je podaný.' : 'Balík už je podaný.';
+  // Balík, který dopravce už má, je na cestě: číslo pletařka nepotřebuje a neodejde.
+  if (cislo) return z.osloveni_id && !(balikNeseKus(z) && prevzalDopravce(z)) ? 'Pletařka dostane číslo zásilky, balík už je podaný.' : 'Balík už je podaný.';
   if (prekazkaKusu(z)) return 'Zásilku na jméno zákazníka potom založte ručně a zapište její číslo.';
   if (stav.stav === 'nelze') return `Balík se zatím nepodá. ${stav.titulek}`;
   return `Založí se zásilka na jméno zákazníka${z.osloveni_id ? ' a pletařka dostane její číslo' : ''}.`;
@@ -215,7 +225,8 @@ function coUdelaPoslani(z, { cislo, stav }) {
 
 /** Co se po zapsání čísla zásilky stane s pletařkou. */
 function poZapsaniCisla(z) {
-  if (!z.osloveni_id || jeNaCeste(z)) return '';
+  if (!z.osloveni_id) return '';
+  if (jeNaCeste(z)) return 'Pletařce se nic nepošle. Jestli balík podává ona, pošlete jí číslo i štítek sami.';
   return z.stav_poptavky === 'poslat_zakaznikovi' ? 'Pletařce hned odejde e-mail s tímhle číslem.'
     : 'Pletařka ho dostane, až poptávku přepnete na Poslat zákazníkovi.';
 }
@@ -231,7 +242,8 @@ function poZapsaniCisla(z) {
  *   zapsatCislo – { oprava, nasledek }, když jde číslo zapsat ručně, jinak null;
  *   poslat, zkusit – { otazka, videno, nejistyPokus } pro tlačítka Poslat
  *                 zákazníkovi a Zkusit znovu, nebo null;
- *   napoveda    – co udělá stav Poslat zákazníkovi zvolený v úpravě záznamu, nebo ''.
+ *   napoveda    – co udělá stav Poslat zákazníkovi zvolený v úpravě záznamu, nebo '';
+ *   otazkaStavu – totéž jako otázka, než se úprava uloží, nebo ''.
  */
 async function balikNaKarte(sql, z, { krok, kod, now }) {
   const cislo = cisloKusu(z);
@@ -241,11 +253,12 @@ async function balikNaKarte(sql, z, { krok, kod, now }) {
     lzeZmenitMisto(z, now) ? sql`SELECT pickup_point_id AS id, pickup_point_name AS nazev FROM shop_orders WHERE id = ${z.order_id}` : [],
   ]);
   const zapsat = lzeZapsatCislo(z);
-  const { predchozi } = stav;
+  // Prvních pět minut po žádosti bez odpovědi stav o předchozím pokusu mlčí. Stránka otevřená teď ale balík podá i potom.
+  const predchozi = stav.stav === 'probiha' ? 'Na předchozí žádost web e-shopu ještě neodpověděl. Pokud balík v Zásilkovně už vznikl, nový nezakládejte.' : stav.predchozi;
   const pole = { videno: videnaZakazka(z), nejistyPokus: stav.nejistyPokus };
   const hlaska = hlaskaBaliku(kod, { cislo, chyba: stav.posledni?.chyba, order: z, misto: 'poptavka' });
   // Zakázka, na kterou se teprve čeká (platba, závazné potvrzení), kus ještě nemá.
-  const lze = (!z.osloveni_id || z.potvrzeno_at || jeRucne(z)) && lzePoslat(z);
+  const lze = (!z.osloveni_id || vyrabiSe(z)) && lzePoslat(z);
   // Výběrem stavu v úpravě jde poslat i zakázka, které tlačítko karta ještě nenabízí.
   const coSeStane = lzePoslat(z) ? coUdelaPoslani(z, { cislo, stav }) : '';
   const neupleteno = z.osloveni_id && !z.upleteno_at && 'Pletařka ještě neoznámila, že má upleteno.';
@@ -262,7 +275,8 @@ async function balikNaKarte(sql, z, { krok, kod, now }) {
       ? { ...pole, otazka: veta(neupleteno, neupleteno && 'Opravdu má kus poslat?', coSeStane, predchozi) } : null,
     zkusit: z.stav_poptavky === 'poslat_zakaznikovi' && !cislo && z.order_status !== 'Stornována' && procNeniBalik(z, now).tlacitko?.kod === 'podat-balik'
       ? { ...pole, otazka: veta(OTAZKA_PODANI, predchozi) } : null,
-    napoveda: coSeStane && veta(`Když zvolíte Poslat zákazníkovi, ${coSeStane[0].toLowerCase()}${coSeStane.slice(1)}`, neupleteno),
+    napoveda: coSeStane && veta(`Když zvolíte Poslat zákazníkovi, ${coSeStane[0].toLowerCase()}${coSeStane.slice(1)}`, neupleteno, predchozi),
+    otazkaStavu: coSeStane && veta(neupleteno, neupleteno && 'Opravdu má kus poslat?', coSeStane, predchozi),
   };
 }
 

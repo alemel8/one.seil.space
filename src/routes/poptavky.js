@@ -70,7 +70,7 @@ import {
 } from '../pletarky-postup.js';
 import {
   MAX_DOPLNIT, oznamitUpleteno, poslatZakaznikovi, prekazkaPoslani, pridatFotkuKusu, smazatFotkuKusu, vratitKDoplneni, zapsatCisloZasilky,
-  zapomenCislo, zapsatPredani, zapsatPrevzeti, zapsatPrizi, zmenitVydejniMisto,
+  zapomenCislo, zapsatPredani, zapsatObaDny, zapsatPrevzeti, zapsatPrizi, zmenitVydejniMisto,
 } from '../pletarky-kus.js';
 import { PREKAZKY_VYBERU, prizeJeZpatky, vratitVyber, vratitZakazku, vymenitPletarku } from '../pletarky-vraceni.js';
 import { prodlouzitNabidku, zapsatDohodu } from '../pletarky-smlouva.js';
@@ -141,7 +141,7 @@ const CHYBY = {
   'pletarky-den': 'Den se nezapsal. Může být nejdřív ten, kdy pletařka zakázku dostala, a nejpozději dnešek.',
   'pletarky-poradi-dnu': 'Zákazník nemohl kus převzít dřív, než ho pletařka předala. Zkontrolujte oba dny.',
   'pletarky-fotky-chybi': 'Upleteno se nezapsalo. Přidejte aspoň jednu fotku hotového kusu.',
-  'pletarky-fotky-nejde': 'Upleteno se nezapsalo, některou fotku nejde uložit. Nahrajte ji jako JPG nebo PNG. Když už taková je, zmenšete ji, třeba na polovinu. Ostatní fotky uložené jsou.',
+  'pletarky-fotky-nejde': 'Upleteno se nezapsalo, některou fotku nejde uložit, může být poškozená. Fotky, které vidíte dole u Hotového kusu, uložené jsou. Tu, která chybí, uložte znovu jako JPG, velkou zmenšete, a nahrajte ji.',
   'pletarky-fotky-velke': 'Upleteno se nezapsalo a žádná fotka se neuložila. Některá je moc velká, nejvýš může mít 20 MB.',
   'pletarky-fotky-plno': `Upleteno se nezapsalo, fotek je moc. K zakázce patří nejvýš ${FOTKY_KUSU.kus.nejvic} fotek hotového kusu a ${FOTKY_KUSU.stitek.nejvic} fotky štítku.`,
   'pletarky-fotky-nedostupne': 'Upleteno se nezapsalo, fotky teď nejde uložit. Zkuste to za chvíli.',
@@ -241,13 +241,14 @@ const ULOZENO = {
   'pletarky-hotova': 'Zakázka je hotová.',
   // Hotový kus (src/pletarky-kus.js).
   'pletarky-den': 'Den je zapsaný.',
+  'pletarky-dny': 'Oba dny jsou zapsané.',
   'pletarky-den-zruseny': 'Zapsaný den je smazaný.',
   'pletarky-den-stejny': 'Den je stejný jako uložený, nic se nezměnilo.',
   'pletarky-upleteno': 'Zapsáno, pletařka má upleteno.',
   'pletarky-upleteno-stejne': 'Upleteno už zapsané je, nic se nezměnilo.',
   'pletarky-fotka': 'Fotka je smazaná.',
   'pletarky-doplnit': 'Kus je vrácený k doplnění a pletařce odešel e-mail.',
-  'pletarky-doplnit-stejne': 'Kus už je vrácený k doplnění, podruhé se nic neposlalo.',
+  'pletarky-doplnit-stejne': 'Kus už je vrácený k doplnění se stejným textem, e-mail se znovu neposlal. Jestli ho pletařka nedostala, napište jí sami.',
   'pletarky-cislo': 'Číslo zásilky je zapsané.',
   'pletarky-cislo-stejne': 'Tohle číslo už zapsané je, nic se nezměnilo.',
   'pletarky-cislo-poslano': 'E-mail s číslem zásilky pletařce odešel.',
@@ -840,7 +841,8 @@ export default async function poptavkyRoutes(fastify) {
         if (meniStav && stav === 'poslat_zakaznikovi') {
           const [zakazka] = await nactiZakazky(tx, { poptavkaIds: [id], iNezaplacene: true });
           prekazka = zakazka ? prekazkaPoslani(zakazka) : '';
-          podatBalik = Boolean(zakazka) && !prekazka;
+          // Návrat z Odeslané, Hotové nebo Zrušené je oprava stavu: balík potom podá až tlačítko na kartě, které se zeptá.
+          podatBalik = Boolean(zakazka) && !prekazka && PRED_POSLANIM.includes(ted.stav);
           if (prekazka) meniStav = false;
           // Zpátky z Příze odeslaná: pletařka dostane číslo znovu, stejně jako tlačítkem na kartě.
           else if (zakazka && PRED_POSLANIM.includes(ted.stav)) await zapomenCislo(tx, zakazka);
@@ -1307,9 +1309,14 @@ export default async function poptavkyRoutes(fastify) {
       if (!p) return reply;
       const b = request.body || {};
       const dne = b.dne === undefined ? undefined : parametr(b.dne) || null;
-      const v = await zapsat(sql, p.id, { osloveniId: p.oid, dne, videno: videnoZPole(b.videno), uzivatelId: request.user.id, log: request.log });
+      const kdo = { osloveniId: p.oid, uzivatelId: request.user.id, log: request.log };
+      const ten = { dne, videno: videnoZPole(b.videno) };
+      // Druhý den, který obsluha vyplnila ve vedlejším formuláři a neodeslala (public/js/kus-pletarky.js).
+      const druhy = cesta !== 'prize' && dne && parametr(b.druhy_dne) ? { dne: parametr(b.druhy_dne), videno: videnoZPole(b.druhy_videno) } : null;
+      const v = druhy ? await zapsatObaDny(sql, p.id, { ...kdo, ...(cesta === 'predano' ? { predano: ten, prevzato: druhy } : { predano: druhy, prevzato: ten }) })
+        : await zapsat(sql, p.id, { ...kdo, ...ten });
       const dotaz = v.chyba ? `error=pletarky-${{ neplatne: 'den', poradi: 'poradi-dnu' }[v.chyba] ?? v.chyba}`
-        : `saved=pletarky-den${v.bezeZmeny ? '-stejny' : dne ? '' : '-zruseny'}`;
+        : `saved=pletarky-d${druhy && !v.bezeZmeny ? 'ny' : `en${v.bezeZmeny ? '-stejny' : dne ? '' : '-zruseny'}`}`;
       return reply.redirect(naKartuPletarek(p.id, dotaz));
     });
   }
@@ -1465,7 +1472,7 @@ export default async function poptavkyRoutes(fastify) {
       return reply.send(pdf);
     } catch (err) {
       request.log.error({ err, poptavka: z.poptavka_id }, 'Štítek balíku zákazníkovi se nepodařilo stáhnout');
-      return reply.code(502).send(`Štítek se nepodařilo stáhnout: ${err.message}`);
+      return reply.code(502).send('Štítek se nepodařilo stáhnout. Zkuste to za chvíli. Když jste zásilku založili jinde než v našem účtu Zásilkovny, stáhněte ho tam.');
     }
   });
 

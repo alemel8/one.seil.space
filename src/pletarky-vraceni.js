@@ -44,7 +44,7 @@ import { UZAVRENE, ciselneId } from './pletarky-podminky.js';
 import { zamkniPoptavku } from './pletarky-rozeslani.js';
 import { odstoupitOd } from './pletarky-dohoda.js';
 import {
-  balikNeseKus, cekaSeNaPrizi, cisloKusu, jeNaCeste, konecZakazky, nactiZakazky, odesilaSePotvrzeni, podavaSeBalik, prizeOdesla,
+  balikNeseKus, cekaSeNaPrizi, cisloKusu, jeNaCeste, konecZakazky, nactiZakazky, odesilaSePotvrzeni, podavaSeBalik, prevzalDopravce, prizeOdesla,
   zacniZnovu,
 } from './pletarky-postup.js';
 import { jmenoPletarky, rozesliRozhodnuti } from './pletarky-zakazky.js';
@@ -138,6 +138,7 @@ const duvodyVymeny = (z) => Object.fromEntries(Object.entries(DUVODY_VYMENY).fil
  * Co jde udělat s výběrem, pro kartu poptávky. Čistá funkce nad řádkem
  * nactiZakazky(). Nikdy nejde vrátit i vyměnit najednou. Vrací
  *   akce     – 'vratit' | 'vymenit' | null (nejde ani jedno);
+ *   proc     – věta, proč teď ani vyměnit nejde, když to jde napravit, jinak chybí;
  *   duvody   – nabídka důvodů { kód: text };
  *   varovani – věty, které má obsluha vidět, než akci potvrdí;
  *   varovaniDuvodu – { kód důvodu: věta }, co platí jen pro ten důvod.
@@ -151,6 +152,7 @@ export function moznostiVyberu(z, { now = new Date() } = {}) {
       varovani: z.nabidka_odeslana ? ['Nabídku má zákazník u sebe. Vyberte jinou pletařku dřív, než ji schválí.'] : [],
     };
   }
+  if (prekazka === 'balik' && cisloKusu(z) && !prevzalDopravce(z)) return { ...nic, akce: null, proc: 'Pletařku teď nejde vyměnit ani jí kus vrátit k doplnění, balík už má číslo zásilky. Napřed zásilku zrušte v Zásilkovně, tlačítka se tu objeví, jakmile to nahlásí.' };
   if (prekazka) return { ...nic, akce: null };
 
   const varovani = [];

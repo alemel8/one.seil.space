@@ -534,7 +534,8 @@ describe('kus k zákazníkovi nad databází', { skip: PRESKOCIT }, () => {
       assert.deepEqual([v.vysledek, v.posunuto, v.cislo, web.kolik(x.cislo)], ['uz-ma', true, cislo, 1], popis);
       assert.deepEqual([s.odeslane.map((z) => z.attachments[0].filename), new Set(s.odeslane.map((z) => z.idempotencyKey)).size],
         [Array(2).fill(`stitek-${cislo}.pdf`), 2], popis);
-      assert.deepEqual(await zpravy(x), [{ klic: cislo, pokusu: 1, odeslana: true }], popis);
+      const [driv, ted, ...dalsi] = await zpravy(x);
+      assert.deepEqual([driv.klic.replace(/\d+$/, 'id'), ted, dalsi], [`${cislo}|id`, { klic: cislo, pokusu: 1, odeslana: true }, []], popis);
       assert.deepEqual([(await poslat(x, s)).vysledek, s.odeslane.length], ['uz-ma', 2], `${popis}: další klepnutí nic nepošle`);
     }
   });
@@ -689,7 +690,7 @@ describe('kus k zákazníkovi nad databází', { skip: PRESKOCIT }, () => {
       const NEPLATI = 'Číslo zásilky, které jsme vám poslali dřív, už nepoužívejte.';
       assert.deepEqual(s.odeslane.map((z) => z.html.includes(NEPLATI)), [false, true, true], popis);
       assert.equal(new Set(s.odeslane.map((z) => z.idempotencyKey)).size, 3, popis);
-      assert.deepEqual((await zpravy(x)).map((m) => [m.klic, m.odeslana]), [[druhe, true], [prvni, true]], popis);
+      assert.deepEqual((await zpravy(x)).map((m) => [m.klic.replace(/\|\d+$/, '|id'), m.odeslana]), [[`${prvni}|id`, true], [druhe, true], [prvni, true]], popis);
       assert.deepEqual([await zapsat(x, s, prvni), s.odeslane.length], [{ ok: true, bezeZmeny: true }, 3], popis);
     }
   });

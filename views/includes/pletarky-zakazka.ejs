@@ -384,7 +384,7 @@
    if (prace && (prace.kus.kdy || prace.kus.fotky.length)) { const { kdy, fotky, upleteno } = prace.kus; %>
       <div class="pop-kus">
         <h3 class="pop-dotazy-nadpis">Hotový kus</h3>
-        <% if (kdy || upleteno) { %><div><%= kdy ? `Pletařka oznámila, že má upleteno, ${cas(kdy)}.` : 'Pletařka ještě neoznámila, že má upleteno.' %></div><% } %>
+        <% if (kdy || upleteno) { %><div><%= kdy ? `Pletařka oznámila, že má upleteno, ${cas(kdy)}.` : prace.kus.doplnit?.text ? 'Pletařka zatím znovu neoznámila, že má upleteno.' : 'Pletařka ještě neoznámila, že má upleteno.' %></div><% } %>
         <% if (fotky.length) { %><%- include('./pletarky-fotky', { fotky, url, mazat: upleteno ? cestaZakazky : '', sbalene: !otevrena }) %><% } %>
       </div>
 <% }
@@ -392,5 +392,6 @@
       <details class="pop-odpoved" <%= otevrit ? 'open' : '' %>>
         <summary class="btn btn-outline btn-sm">Další možnosti…</summary>
         <div class="pop-osloveni-akce"><% moznosti.forEach(ukaz => ukaz('btn-outline')); %></div>
+        <% if (prace.vyber.proc) { %><div class="sekundarni"><%= prace.vyber.proc %></div><% } %>
       </details>
 <% } %>
