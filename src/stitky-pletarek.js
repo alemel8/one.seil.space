@@ -237,6 +237,9 @@ export async function vytvorStitek(sql, { pletarkaId, udaje, user, fetchImpl, en
       `;
       if (!vybrana) return { chyba: 'zakazka' };
     }
+    // Profil, který se mezitím smazal, by jinak dostal zpátky štítek se jménem a telefonem.
+    const [profil] = await tx`SELECT 1 FROM pletarky WHERE id = ${p.id} AND profil_smazan_at IS NULL FOR SHARE`;
+    if (!profil) return { chyba: 'profil-smazan' };
     const [r] = await tx`
       INSERT INTO pletarky_stitky (pletarka_id, shop_id, poptavka_id, klic, odesilatel, jmeno, prijmeni, email, telefon,
                                    misto_id, misto_nazev, hodnota, hmotnost, created_by)

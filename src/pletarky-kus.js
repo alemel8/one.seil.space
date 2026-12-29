@@ -67,6 +67,7 @@ import {
 import { rozesliRozhodnuti, viditelneOsloveni, zakazkaDetailProApi } from './pletarky-zakazky.js';
 import { prevedFotku } from './pletarky-fotky.js';
 import { fotkaZTela, souborFotky } from './pletarky-reference.js';
+import { doplnSmlouvu } from './pletarky-archiv.js';
 
 const STORNO = 'Stornována';
 const POSLAT = 'poslat_zakaznikovi';
@@ -91,11 +92,17 @@ async function zamkniVybranou(tx, poptavkaId, osloveniId) {
   return z?.osloveni_id && z.osloveni_id === Number(osloveniId) ? z : null;
 }
 
-/** Zamkne poptávku a přečte zakázku téhle pletařky, i když už skončila. Cizí oslovení je null. */
+/**
+ * Zamkne poptávku a oslovení a přečte zakázku téhle pletařky, i když už skončila. Cizí
+ * oslovení je null. Smazání profilu (src/pletarky.js) bere i zakázky, které skončily,
+ * a poptávku nezamyká: bez zámku oslovení by se zapsalo do řádku, který zrovna zmizel.
+ */
 async function zamkniOsloveni(tx, poptavkaId, osloveniId) {
   const p = await zamkniPoptavku(tx, poptavkaId);
-  const [z] = p ? await nactiZakazky(tx, { osloveniIds: [osloveniId] }) : [];
-  return z && z.poptavka_id === p.id ? z : null;
+  if (!p) return null;
+  await tx`SELECT 1 FROM poptavky_pletarky WHERE id = ${osloveniId} AND poptavka_id = ${p.id} FOR UPDATE`;
+  const [z] = await nactiZakazky(tx, { osloveniIds: [osloveniId] });
+  return z?.poptavka_id === p.id ? z : null;
 }
 
 /** Přepne zamčenou poptávku na `stav` a zapíše to do historie. */
@@ -728,7 +735,10 @@ async function zapsatDenKusu(sql, poptavkaId, { sloupec, akce, zapsano, zruseno 
     const dny = { predano_at: prazskeDatum(z.predano_at), doruceno_at: prazskeDatum(z.doruceno_at), [sloupec]: den };
     if (den && dny.predano_at && dny.doruceno_at && dny.doruceno_at < dny.predano_at) return { chyba: 'poradi' };
     // Týž den nechá přesný čas od dopravce.
-    if (den !== zapsany) await tx`UPDATE poptavky_pletarky SET ${tx({ [sloupec]: den && okamzik(den, now) })} WHERE id = ${z.osloveni_id}`;
+    if (den !== zapsany) {
+      await tx`UPDATE poptavky_pletarky SET ${tx({ [sloupec]: den && okamzik(den, now) })} WHERE id = ${z.osloveni_id}`;
+      if (z.profil_smazan_at) await doplnSmlouvu(tx, z.osloveni_id);
+    }
     await zapisUdalost(tx, z.poptavka_id, 'pletarky', `${den ? `${zapsano} ${ceskeDatum(den)}` : zruseno}${kdoZapsal(uzivatelId)}`,
       { akce, pletarka_ids: [z.pletarka_id], dne: den, zapsala_obsluha: uzivatelId !== null }, uzivatelId);
     if (stav !== z.stav_poptavky) await prepniPoptavku(tx, z, stav, uzivatelId);

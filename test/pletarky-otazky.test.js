@@ -1193,7 +1193,7 @@ describe('dotazy pletařek nad databází', { skip: PRESKOCIT }, () => {
       // Z účtu maže pletařka (bez uživatele), záznam po Nespolupracuje obsluha.
       const uzivatelId = vetev === 'zaznam' ? autor : null;
       const v = await smazatPletarku(sql, x.id, { uzivatelId });
-      const dotcena = (p, nabidka, dotazCeka) => ({ id: p.id, cislo: p.cislo, shop_id: shop.b.id, vyrizuje: null, nabidka, dotaz: dotazCeka });
+      const dotcena = (p, nabidka, dotazCeka) => ({ id: p.id, cislo: p.cislo, shop_id: shop.b.id, vyrizuje: null, nabidka, dotaz: dotazCeka, prize: false });
       assert.deepEqual(v, {
         ok: true, zachovanZaznam: vetev === 'zaznam', archivovano: false, priloh: 0,
         poptavky: [dotcena(nabidla, vetev === 'cela', true), dotcena(odpovezena, false, false), dotcena(bezDotazu, false, false)],
@@ -1212,7 +1212,7 @@ describe('dotazy pletařek nad databází', { skip: PRESKOCIT }, () => {
       const kdo = vetev === 'cela' ? 'Pletařka zrušila registraci' : 'Profil pletařky je smazaný';
       for (const q of v.poptavky) {
         assert.deepEqual((await akce(q, 'smazani-profilu')).map((u) => [u.text, u.detail, u.created_by]), [[
-          `${kdo}, její oslovení už neplatí`, { akce: 'smazani-profilu', pletarka: x.id, nabidka: q.nabidka, dotaz: q.dotaz }, uzivatelId,
+          `${kdo}, její oslovení už neplatí`, { akce: 'smazani-profilu', pletarka: x.id, nabidka: q.nabidka, dotaz: q.dotaz, prize: false }, uzivatelId,
         ]]);
         assert.ok(!JSON.stringify(await udalosti(q)).includes('Mizející'), 'v historii není jméno');
       }

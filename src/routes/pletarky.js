@@ -79,7 +79,7 @@ const CHYBY = {
   neplatne: 'Některý údaj má neplatný tvar. Nic se neuložilo.',
   'profil-smazan': 'Profil je smazaný, zůstal jen záznam vyřazené pletařky. Upravit ani doplnit ho nejde.',
   'zaznam-lhuta': 'Záznam vyřazené pletařky půjde smazat až po lhůtě uchování. Do té doby brání nové registraci se slevou.',
-  'aktivni-zakazka': 'Pletařka má rozpracovanou zakázku nebo nevyplacenou odměnu. Profil půjde smazat, až bude zakázka hotová a odměna vyplacená.',
+  'aktivni-zakazka': 'Pletařka má rozpracovanou zakázku nebo nevyplacenou odměnu. Profil půjde smazat, až bude poptávka hotová nebo zrušená a odměna vyplacená. Když už to tak je, zkuste to za 10 minut, dokončuje se ještě doklad nebo závazné potvrzení.',
   soubor: 'Vyberte aspoň jeden obrázek.',
   typ: 'Ukázka práce musí být obrázek JPEG, PNG nebo WebP. Jiné soubory se nenahrály.',
   velky: 'Soubor je větší než 20 MB, nenahrál se.',

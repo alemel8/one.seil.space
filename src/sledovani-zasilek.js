@@ -181,6 +181,29 @@ export async function najdiZakazkyKVyrizeni(sql, { now = new Date(), prevzate = 
     LIMIT ${davka}`;
 }
 
+/**
+ * Doplní zakázkám na míru (`na_miru`) údaje pro texty detailu a seznamu, u ostatních
+ * objednávek nic nečte ani nemění:
+ *   nese_kus          automat ji vyřídí sám, až dopravce převezme balík s hotovým kusem.
+ *                     Totéž co najdiZakazkyKVyrizeni(), jen dopředu: ne po zrušení
+ *                     poptávky, když kus odešel jinak (Odeslaná zákazníkovi nebo Hotová
+ *                     bez čísla zásilky) a déle než DORUCENI_KUSU_DNI po doručení;
+ *   poptavka_zrusena  poptávka je zrušená: objednávka, která pořád platí, se má stornovat.
+ */
+export async function doplnZakazky(sql, objednavky) {
+  const ids = objednavky.filter((o) => o.na_miru).map((o) => o.id);
+  if (!ids.length) return;
+  const zakazky = await sql`
+    SELECT o.id, q.stav = 'zrusena' AS poptavka_zrusena,
+           ${zakazkaPletarkySql(sql)} AND q.stav <> 'zrusena'
+             AND (btrim(o.tracking_number) <> '' OR q.stav NOT IN ('odeslana_zakaznikovi', 'hotova'))
+             AND (o.doruceno_at IS NULL OR o.doruceno_at > NOW() - make_interval(days => ${DORUCENI_KUSU_DNI})) AS nese_kus
+      FROM shop_orders o JOIN nabidky n ON n.shop_order_id = o.id JOIN poptavky q ON q.id = n.poptavka_id
+     WHERE o.id = ANY(${ids}::text[])`;
+  const podleId = new Map(zakazky.map((z) => [z.id, z]));
+  for (const o of objednavky) Object.assign(o, podleId.get(o.id));
+}
+
 /** Zapíše stav zásilky a u doručené i den doručení (doruceno_at se nepřepisuje). */
 async function zapisStav(sql, id, stav, now) {
   const doruceno = stav.codeText === 'delivered' && !stav.isReturning ? (stav.dateTime ?? now) : null;

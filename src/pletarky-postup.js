@@ -722,8 +722,8 @@ function krokNaCeste(z, now) {
   if (vraciSe(z)) return { kod, text: 'Balík se od zákazníka vrací.', naliehave: true, klicPripominky: 'vraceny' };
   if (nemaDopravce(z) && z.packet_status === 'cancelled') {
     return {
-      kod, text: 'Zásilkovna zásilku zrušila, balík k zákazníkovi nejede. Založte novou, zapište její číslo a pošlete ho pletařce.', naliehave: true,
-      tlacitko: ZAPSAT_CISLO, klicPripominky: klicZrusene(z),
+      kod, text: 'Zásilkovna zásilku zrušila. Když kus ještě neodešel, smažte den předání, vraťte poptávku na Poslat zákazníkovi a zapište číslo nové zásilky, pletařce odejde samo. Když ho poslala jinak, zapište na kartě, kdy ho zákazník převzal.',
+      naliehave: true, tlacitko: ZAPSAT_CISLO, klicPripominky: klicZrusene(z),
     };
   }
   const neznama = krokNezname(z, kod, z.predano_at, now);
@@ -735,18 +735,20 @@ function krokNaCeste(z, now) {
       naliehave: true, klicPripominky: 'bez-predani',
     };
   }
-  const od = z.predano_at ?? (balikNeseKus(z) ? z.packet_status_at : null);
+  // Číslo zapsané až po předání (nová zásilka místo vrácené, opravený překlep) počítá znovu.
+  const den = z.predano_at ?? (balikNeseKus(z) ? z.packet_status_at : null);
+  const od = den && balikNeseKus(z) && z.cislo_od > den ? z.cislo_od : den;
   const uz = (dnu) => Boolean(od) && prazskeDatum(now) >= pridejDny(prazskeDatum(od), dnu);
   if (nemaDopravce(z)) {
     const dlouho = uz(NEPODANY_PO_DNECH);
     return {
       kod, text: 'Zásilkovna balík zatím nemá. Zeptejte se pletařky, jestli ho podala. Když kus poslala jinak, zapište na kartě, kdy ho zákazník převzal.',
-      naliehave: dlouho, klicPripominky: dlouho && `nepodano:${cisloObjednavky(z)}`,
+      naliehave: dlouho, klicPripominky: dlouho && `nema:${cisloObjednavky(z)}`,
     };
   }
   if (uz(NEDORUCENY_PO_DNECH)) {
     return {
-      kod, text: balikNeseKus(z) ? `Zákazník balík nepřevzal ani po ${NEDORUCENY_PO_DNECH} dnech.`
+      kod, text: balikNeseKus(z) && (cisloObjednavky(z) || !z.osloveni_id) ? `Zákazník balík nepřevzal ani po ${NEDORUCENY_PO_DNECH} dnech.`
         : 'Zjistěte, jestli zákazník balík převzal, a zapište ten den na kartě.',
       naliehave: true, klicPripominky: 'nedoruceny',
     };
@@ -910,7 +912,7 @@ function krokVyroby(z, now, smiOdmeny) {
     const podruhe = dnes >= pridejPracovniDny(upleteno, 1);
     return {
       kod: 'kontrola',
-      text: `Zkontrolujte fotky a napište, jestli kus může odeslat. Slíbili jsme to do ${ceskeDatum(pridejPracovniDny(upleteno, ODPOVED_NA_FOTKY_DNU))}.`,
+      text: `Prohlédněte si fotky. Když je kus v pořádku, pošlete ho zákazníkovi, jinak ho vraťte k doplnění. Pletařce jsme odpověď slíbili do ${ceskeDatum(pridejPracovniDny(upleteno, ODPOVED_NA_FOTKY_DNU))}.`,
       naliehave: true, klicPripominky: `kontrola:${z.upleteno_at.toISOString()}${podruhe ? ':znovu' : ''}`,
       // Dokud v balíku objednávky kus být nemůže, posun by neprošel: nejdřív číslo nové zásilky (řádek Balík na kartě).
       tlacitko: PRED_POSLANIM.includes(z.stav_poptavky) && !odeselDriv(z)
@@ -1303,20 +1305,20 @@ async function odesli(sql, z, m, { posli, znacka, sablony, stitek = podaciStitek
   try {
     const { brand, duvod } = await znacka(z.shop_id);
     if (duvod) return 'e-shop nemá vyplněnou identitu e-mailů';
+    const jeKod = m.druh === 'kod';
+    const email = {
+      ...await sablony[m.druh]({ brand, ...m.data }), ...(jeKod && m.data.stitek ? await prilohaStitku(m.data.zasilka, { stitek, log }) : {}),
+    };
+    // Štítek se stahuje i desítky sekund: zakázku mezitím mohl někdo zrušit, vrátit, opravit jí číslo nebo pletařce adresu.
+    if (jeKod) {
+      const [ted] = await nactiZakazky(sql, { osloveniIds: [z.osloveni_id] });
+      if (!ted || !jdePoslatCislo(dalsiKrok(ted)) || cisloKusu(ted) !== m.data.zasilka) return 'zakázka se mezitím změnila';
+    }
     const [pletarka] = await sql`
       SELECT c.email, p.profil_smazan_at FROM pletarky p JOIN crm_contacts c ON c.id = p.contact_id WHERE p.id = ${z.pletarka_id}
     `;
     if (pletarka?.profil_smazan_at) return 'pletařka zrušila registraci';
     if (!pletarka?.email) return 'pletařka nemá e-mail';
-    const jeKod = m.druh === 'kod';
-    const email = {
-      ...await sablony[m.druh]({ brand, ...m.data }), ...(jeKod && m.data.stitek ? await prilohaStitku(m.data.zasilka, { stitek, log }) : {}),
-    };
-    // Štítek se stahuje i desítky sekund: zakázku mezitím mohl někdo zrušit, vrátit nebo jí opravit číslo.
-    if (jeKod) {
-      const [ted] = await nactiZakazky(sql, { osloveniIds: [z.osloveni_id] });
-      if (!ted || !jdePoslatCislo(dalsiKrok(ted)) || cisloKusu(ted) !== m.data.zasilka) return 'zakázka se mezitím změnila';
-    }
     // Štítek se příště může lišit a týž klíč s jiným obsahem by Resend odmítl. Poslané znovu by pod ním neodešlo vůbec.
     const klic = `pletarka-zprava-${m.id}-${otiskAdresy(pletarka.email)}${jeKod ? `-${m.pokusu}` : ''}`;
     await posli({ brand, to: pletarka.email, ...email, idempotencyKey: klic });

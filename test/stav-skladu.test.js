@@ -253,6 +253,10 @@ test('e-shop bez skladu (bez_skladu): texty mimo stavy skladu sklad nezmiňují,
     for (const rucne of [{ auto_fulfilled_at: ODESLANO }, { nese_kus: false }]) {
       assert.equal(kus(rucne), 'Bez zboží (jen práce nebo doprava), Vyřízenou ji označte ručně', JSON.stringify(rucne));
     }
+    const zrusena = { nese_kus: false, poptavka_zrusena: true };
+    assert.equal(kus(zrusena), 'Bez zboží (jen práce nebo doprava), poptávka je zrušená, stornujte i objednávku');
+    assert.equal(kus({ ...zrusena, status: 'Vyřízena' }), 'Bez zboží (jen práce nebo doprava)');
+    assert.equal(kus({ ...zrusena, status: 'Stornována' }), 'Stornováno');
   }
   assert.equal(S.ikonaSkladuSeznam(objednavka({ bez_skladu: true }), { eshop }),
     '<span title="Nezaplaceno – čeká na platbu" style="color:var(--text-muted);">–</span>');

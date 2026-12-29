@@ -417,6 +417,18 @@ describe('kus k zákazníkovi nad databází', { skip: PRESKOCIT }, () => {
     }
   });
 
+  test('adresa opravená nebo registrace zrušená, zatímco se stahoval štítek: číslo odejde na novou, nebo vůbec', async () => {
+    for (const [popis, zmena, komu] of [
+      ['adresa', (x) => sql`UPDATE crm_contacts c SET email = ${`nova-${x.pl.email}`} FROM pletarky p WHERE c.id = p.contact_id AND p.id = ${x.pl.id}`, (x) => [`nova-${x.pl.email}`]],
+      ['registrace', (x) => sql`UPDATE pletarky SET profil_smazan_at = NOW() WHERE id = ${x.pl.id}`, () => []],
+    ]) {
+      const x = await pripad();
+      const s = schranka();
+      await poslat(x, s, { stitek: async () => { await zmena(x); return Buffer.from('%PDF'); } });
+      assert.deepEqual(s.odeslane.map((z) => z.to), komu(x), popis);
+    }
+  });
+
   test('po nejistém výsledku se balík podá jen ze stránky, která před druhou zásilkou varovala', async () => {
     const x = await pripad();
     const s = schranka();
@@ -1138,7 +1150,7 @@ describe('kus k zákazníkovi nad databází', { skip: PRESKOCIT }, () => {
     const [u, ...dalsi] = await doplnky(x);
     assert.deepEqual([u.text, u.detail, u.created_by, dalsi.length], ['Pletařka má upleteno (fotek kusu 2, štítku 1)',
       { akce: 'upleteno', pletarka_ids: [x.pl.id], fotek_kusu: 2, fotek_stitku: 1, zapsala_obsluha: false }, null, 0]);
-    assert.deepEqual([await pripominky(x), pushe.length, pushe[0].startsWith('Zkontrolujte fotky a napište, jestli kus může odeslat.')], [[`kontrola:${kdy.toISOString()}`], 1, true]);
+    assert.deepEqual([await pripominky(x), pushe.length, pushe[0].startsWith('Prohlédněte si fotky. Když je kus v pořádku, pošlete ho zákazníkovi, jinak ho vraťte k doplnění.')], [[`kontrola:${kdy.toISOString()}`], 1, true]);
 
     const znovu = await klepnout();
     await znovu.pozadi;

@@ -438,7 +438,7 @@ describe('smlouva s pletařkou nad databází', { skip: PRESKOCIT }, () => {
     bezOsob(zapsano, bez, 'log');
   });
 
-  test('souhlas posune lhůtu profilu na dva roky ode dneška, nikdy ji nezkrátí', async () => {
+  test('souhlas posune lhůtu profilu na dva roky od něj, nikdy ji nezkrátí', async () => {
     const lhuta = async (pl) => jenDatum((await sql`SELECT smazat_po FROM pletarky WHERE id = ${pl.id}`)[0].smazat_po);
     const davno = new Date(NOW.getTime() - 400 * 86_400_000);
     const [stara, delsi] = [await pletarka({ registrovanaAt: davno }), await pletarka({ smazatPo: pridejMesice(DNES, 30) })];
@@ -449,6 +449,10 @@ describe('smlouva s pletařkou nad databází', { skip: PRESKOCIT }, () => {
     assert.equal(await lhuta(stara), pridejMesice(DNES, 24));
     await souhlas(delsi);
     assert.equal(await lhuta(delsi), pridejMesice(DNES, 30));
+    // Souhlas z e-mailu, který obsluha zapsala až po čase: dva roky běží od e-mailu.
+    const zMailu = await pletarka({ registrovanaAt: davno });
+    await souhlas(zMailu, { verze: den(-100) }, { zdroj: 'email', zapsal: autor, kdy: den(-90) });
+    assert.equal(await lhuta(zMailu), pridejMesice(den(-90), 24));
   });
 
   test('po souhlasu se zpracují jen její vybrané bez potvrzení; z účtu se na to nečeká, z e-mailu ano; do poptávky nepíše nic', async () => {

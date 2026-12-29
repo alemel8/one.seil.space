@@ -127,7 +127,8 @@ export async function ulozSouhlas(sql, pletarka, { verze, podminky, vlastnictvi,
       VALUES (${p.id}, ${zneni}, ${den === dnes ? now : tx`((${den}::date + TIME '12:00') AT TIME ZONE 'Europe/Prague')`},
               ${zdroj}, ${zapsal}, TRUE, ${!p.ico}, ${p.ico}, ${p.jmeno}, ${p.email})
     `;
-    await prodluzLhutu(tx, p.id, { now });
+    // Ode dne souhlasu: ten z e-mailu mohla obsluha zapsat až po čase.
+    await prodluzLhutu(tx, p.id, { now: new Date(`${den}T12:00:00Z`) });
     return { p, podminky: (await stavPodminek(tx, [p.id])).get(p.id) };
   });
   if (krok.chyba) return krok;

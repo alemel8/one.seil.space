@@ -666,9 +666,9 @@
       <% if (neodeslo && rozhodovat) { %>
       <li class="pop-pletarky-chyba"><%= neodeslo === 1 ? 'E-mail neodešel 1 pletařce' : `E-mail neodešel ${neodeslo} pletařkám` %>, pošlete ho znovu tlačítkem u pletařky.</li>
       <% } %>
-      <% if (!predlohaP.pocet) { %>
+      <% if (!predlohaP.pocet && rozhodovat) { %>
       <li>Poptávka nemá předlohu, pletařky dostanou jen zadání.</li>
-      <% } else { %>
+      <% } else if (predlohaP.pocet) { %>
       <li><%= rozeslani && rozeslani.predloha_pletarkam ? 'Předlohu dostanou všechny oslovené pletařky v příloze e-mailu se zadáním.' : 'Předlohu dostane až vybraná pletařka.' %><% if (predlohaRucne) { %> <span class="pop-pletarky-chyba"><%= predlohaRucne %></span><% } %></li>
       <% } %>
       <% if (uzavrena) { %>

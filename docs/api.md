@@ -735,7 +735,8 @@ Odvolání souhlasu („Zrušit registraci pletařky“), tělo `{}` →
   upřesnění, které vzniklo z odpovědi na její dotaz, zůstane ostatním: její
   údaje v něm nejsou. K otevřeným poptávkám, na které byla oslovená, se do
   historie zapíše, že její oslovení už neplatí, a kde měla nabídku nebo dotaz
-  bez odpovědi, dostane obsluha push. Jméno pletařky v historii ani v pushi není.
+  bez odpovědi, dostane obsluha push. Totéž u poptávky, i uzavřené, od které má
+  u sebe naši přízi: řekne to historie i push. Jméno pletařky v nich není.
 
 Proč takhle:
 

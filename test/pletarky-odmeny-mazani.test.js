@@ -30,7 +30,7 @@ import { vratitVyber, vratitZakazku } from '../src/pletarky-vraceni.js';
 
 const POPTAVKY = '/ucetnictvi/poptavky';
 const CRM = '/crm/pletarky';
-const HLASKA_CRM = 'Pletařka má rozpracovanou zakázku nebo nevyplacenou odměnu. Profil půjde smazat, až bude zakázka hotová a odměna vyplacená.';
+const HLASKA_CRM = 'Pletařka má rozpracovanou zakázku nebo nevyplacenou odměnu. Profil půjde smazat, až bude poptávka hotová nebo zrušená a odměna vyplacená. Když už to tak je, zkuste to za 10 minut, dokončuje se ještě doklad nebo závazné potvrzení.';
 const HLASKA_POPTAVKY = 'K poptávce patří nevyřízená odměna pletařce. Nejdřív ji vyřiďte v Účetnictví → Odměny pletařkám.';
 const NEJDE = { chyba: 'aktivni-zakazka' };
 const DUVOD = 'Domluveno po telefonu';

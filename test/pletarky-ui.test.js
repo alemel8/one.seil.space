@@ -819,7 +819,7 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
     assert.deepEqual((await souhlasy(p.id)).map((x) => ({ ...x })), [{
       verze: denPred(9), den: denPred(3), zdroj: 'email', zapsal: spravce.id, vlastnictvi: true, prohlaseni: true, ico: '', jmeno, email: p.email,
     }]);
-    assert.equal((await radek(p.id)).smazat_po_text, pridejMesice(prazskeDatum(new Date()), LHUTA_MESICU));
+    assert.equal((await radek(p.id)).smazat_po_text, pridejMesice(denPred(3), LHUTA_MESICU), 'dva roky od e-mailu, ne od zápisu');
     const html = await (await get(res.headers.get('location'))).text();
     assert.ok(html.includes('Souhlas s podmínkami je zapsaný, pletařce odešla kopie e-mailem.'));
 
@@ -977,7 +977,7 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
     let res = await post(`${detail(n.id)}/smazat`);
     assert.equal(res.headers.get('location'), `${detail(n.id)}?error=aktivni-zakazka`);
     assert.equal((await radek(n.id)).profil_smazan_at, null, 'nic se nesmazalo');
-    assert.ok((await (await get(`${detail(n.id)}?error=aktivni-zakazka`)).text()).includes('Pletařka má rozpracovanou zakázku nebo nevyplacenou odměnu. Profil půjde smazat, až bude zakázka hotová a odměna vyplacená.'));
+    assert.ok((await (await get(`${detail(n.id)}?error=aktivni-zakazka`)).text()).includes('Pletařka má rozpracovanou zakázku nebo nevyplacenou odměnu. Profil půjde smazat, až bude poptávka hotová nebo zrušená a odměna vyplacená. Když už to tak je, zkuste to za 10 minut, dokončuje se ještě doklad nebo závazné potvrzení.'));
 
     // Hotová poptávka: hláška zmizí. Smazat jde, až když je vyřízená odměna, a vyřazená pletařka se smaže na záznam.
     await sql`UPDATE poptavky SET stav = 'hotova' WHERE id = ${q.id}`;

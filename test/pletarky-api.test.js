@@ -1645,7 +1645,7 @@ describe('API pletařek /api/eshop/pletarky', { skip: PRESKOCIT }, () => {
     const [u] = await sql`
       SELECT text, detail, created_by FROM poptavky_udalosti WHERE poptavka_id = ${q.id} AND druh = 'pletarky' ORDER BY id DESC LIMIT 1`;
     assert.deepEqual([u.text, u.detail, u.created_by], [
-      'Pletařka zrušila registraci, její oslovení už neplatí', { akce: 'smazani-profilu', pletarka: pid, nabidka: true, dotaz: true }, null,
+      'Pletařka zrušila registraci, její oslovení už neplatí', { akce: 'smazani-profilu', pletarka: pid, nabidka: true, dotaz: true, prize: false }, null,
     ]);
     res = await api(dilna, 'POST', `/${userId}/poptavky/${o}/otazky`, novyDotaz('Dotaz'));
     assert.deepEqual([res.status, res.body.kod], [404, 'pletarka-nenalezena']);

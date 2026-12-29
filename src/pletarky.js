@@ -958,28 +958,29 @@ export async function poctyZakazek(sql, pletarkaId, { now = new Date() } = {}) {
 }
 
 /**
- * Otevřené poptávky (ne hotové ani zrušené), ve kterých pletařka má oslovení,
- * i s tím, co jí v nich smazáním profilu zmizí: `nabidka` (nabídla cenu
- * a termín), `dotaz` (její dotaz čeká na odpověď). Tvar řádku bere pushObsluze().
+ * Poptávky, kterých se smazání profilu týká: otevřené (ne hotové ani zrušené), ve
+ * kterých má pletařka oslovení, a uzavřené, od kterých má u sebe naši přízi (`sPrizi`,
+ * id oslovení). K tomu, co se smazáním ztratí z očí: `nabidka` (nabídla cenu a termín),
+ * `dotaz` (její dotaz čeká na odpověď) a `prize`. Tvar řádku bere pushObsluze().
  */
-const otevrenePoptavky = async (tx, pletarkaId) => [...await tx`
-  SELECT q.id, q.cislo, q.shop_id, q.vyrizuje, o.stav = 'nabidla' AS nabidka, ${cekaNaDilnuSql(tx)} AS dotaz
+const dotcenePoptavky = async (tx, pletarkaId, sPrizi) => [...await tx`
+  SELECT q.id, q.cislo, q.shop_id, q.vyrizuje, o.stav = 'nabidla' AS nabidka, ${cekaNaDilnuSql(tx)} AS dotaz, o.id = ANY(${sPrizi}) AS prize
     FROM poptavky_pletarky o JOIN poptavky q ON q.id = o.poptavka_id
-   WHERE o.pletarka_id = ${pletarkaId} AND q.stav <> ALL(${UZAVRENE})
+   WHERE o.pletarka_id = ${pletarkaId} AND (q.stav <> ALL(${UZAVRENE}) OR o.id = ANY(${sPrizi}))
    ORDER BY o.id
 `];
 
 /**
- * Po commitu smazání profilu: událost historie ke každé otevřené poptávce,
- * ať obsluha ví, proč na kartě pletařka chybí. Bez jména a bez pletarka_ids:
- * z těch by karta jméno dohledávala. Selhání jen do logu.
+ * Po commitu smazání profilu: událost historie ke každé dotčené poptávce,
+ * ať obsluha ví, proč na kartě pletařka chybí a jestli má ještě naši přízi. Bez
+ * jména a bez pletarka_ids: z těch by karta jméno dohledávala. Selhání jen do logu.
  */
 async function zapisSmazaniProfilu(sql, pletarkaId, poptavky, { uzivatelId, log }) {
   const kdo = uzivatelId === null ? 'Pletařka zrušila registraci' : 'Profil pletařky je smazaný';
   for (const p of poptavky) {
     try {
-      await zapisUdalost(sql, p.id, 'pletarky', `${kdo}, její oslovení už neplatí`,
-        { akce: 'smazani-profilu', pletarka: pletarkaId, nabidka: p.nabidka, dotaz: p.dotaz }, uzivatelId);
+      await zapisUdalost(sql, p.id, 'pletarky', `${kdo}, její oslovení už neplatí${p.prize ? '. Naši přízi má ještě u sebe' : ''}`,
+        { akce: 'smazani-profilu', pletarka: pletarkaId, nabidka: p.nabidka, dotaz: p.dotaz, prize: p.prize }, uzivatelId);
     } catch (err) {
       log?.error?.({ poptavka: p.id, pletarka: pletarkaId, chyba: err?.code || err?.name }, 'Událost o smazání profilu pletařky se nezapsala');
     }
@@ -1015,15 +1016,15 @@ async function zapisSmazaniProfilu(sql, pletarkaId, poptavky, { uzivatelId, log 
  *    a smazání vybranou uvidí, nebo počká a smazaný řádek už nevybere.
  *    Totéž dotaz a odpověď na něj (src/pletarky-otazky.js).
  *
- * Do historie otevřených poptávek, kde měla oslovení, se po commitu zapíše
- * událost (`log` dostane jen selhání). Vrací { ok: true, zachovanZaznam,
- * archivovano (teď se něco uložilo do archivu), priloh (ukázky i fotky prací),
- * poptavky: [{ id, cislo, shop_id, vyrizuje, nabidka, dotaz }] } (ty otevřené
- * poptávky, pro pushZrusenaRegistrace()), { chyba }, nebo null (nenalezena).
+ * Do historie otevřených poptávek, kde měla oslovení, a těch, od kterých má u sebe
+ * naši přízi, se po commitu zapíše událost (`log` dostane jen selhání). Vrací
+ * { ok: true, zachovanZaznam, archivovano (teď se něco uložilo do archivu), priloh
+ * (ukázky i fotky prací), poptavky: [{ id, cislo, shop_id, vyrizuje, nabidka, dotaz,
+ * prize }] } (ty poptávky, pro pushZrusenaRegistrace()), { chyba }, nebo null (nenalezena).
  */
 export async function smazatPletarku(sql, id, { uplne = false, uzivatelId = null, now = new Date(), log = null } = {}) {
   // Až tady: ty moduly berou pravidla odsud.
-  const { odesilaSePotvrzeni } = await import('./pletarky-postup.js');
+  const { cekaSeNaPrizi, nactiZakazky, odesilaSePotvrzeni } = await import('./pletarky-postup.js');
   const { archivujProfil } = await import('./pletarky-archiv.js');
   const vysledek = await sql.begin(async (tx) => {
     const [p] = await tx`SELECT id, stav, profil_smazan_at FROM pletarky WHERE id = ${String(id)} FOR UPDATE`;
@@ -1033,8 +1034,9 @@ export async function smazatPletarku(sql, id, { uplne = false, uzivatelId = null
     if (await maAktivniZakazku(tx, p.id) || await odesilaSePotvrzeni(tx, osloveni.map((o) => o.id))) return { chyba: 'aktivni-zakazka' };
     // Ukázky i fotky prací: vlastníkem obojích je pletařka.
     const soubory = (await tx`SELECT path FROM attachments WHERE pletarka_id = ${p.id}`).map((x) => x.path);
+    const sPrizi = (await nactiZakazky(tx, { osloveniIds: osloveni.map((o) => o.id), iVypnute: true })).filter(cekaSeNaPrizi).map((z) => z.osloveni_id);
     // Záznam po odvolání už v historii poptávek je, jeho pozdější smazání tam nic nového neřekne.
-    const poptavky = p.profil_smazan_at ? [] : await otevrenePoptavky(tx, p.id);
+    const poptavky = p.profil_smazan_at ? [] : await dotcenePoptavky(tx, p.id, sPrizi);
     const archivovano = await archivujProfil(tx, p.id, { now });
     const zachovat = p.stav === 'nespolupracuje' && !uplne;
     if (zachovat) {
