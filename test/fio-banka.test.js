@@ -17,6 +17,7 @@ import {
 } from '../src/fio-banka.js';
 import { klicVs, sparujNezlikvidovane, ulozPohyby } from '../src/banka.js';
 import { strankovani } from '../src/strankovani.js';
+import { closeBrowser } from '../src/pdf.js';
 import { lokalniDatabaze } from './pomocnici/server.js';
 import { vykresliStranku } from './pomocnici/render.js';
 
@@ -349,6 +350,7 @@ describe('uložení a párování v databázi', { skip: !process.env.DATABASE_UR
     await sql`DELETE FROM accounting_bank_accounts WHERE id = ${ucetId}`;
     await sql`DELETE FROM shops WHERE id = ${shopId}`;
     await sql.end();
+    await closeBrowser(); // stažení může vystavit fakturu cizí zálohovce v téže databázi a PDF drží prohlížeč
   });
 
   test('jednoznačná shoda se spáruje, doklad je zaplacený dnem pohybu a nese odkaz na pohyb', async () => {
