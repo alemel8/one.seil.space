@@ -949,6 +949,9 @@ function zasilkaProApi(z) {
   return zasilka ? { cislo: zasilka.cislo, predano: iso(zasilka.predano), doruceno: iso(zasilka.doruceno) } : null;
 }
 
+/** Co je s odměnou, o které už se rozhodlo: 'schvalena', 'zaplacena', 'neni' (žádná nebude), jinak null. */
+const odmenaStavProApi = (z) => (z?.odmena?.zaplaceno ? 'zaplacena' : z?.odmena?.stav ?? null);
+
 /** Jak zakázka se závazným potvrzením skončila pletařce, která ji už nemá: stejně jako v e-mailu. Jinak {}. */
 function konecProApi(z) {
   if (z?.stav !== 'zrusena') return {};
@@ -958,9 +961,10 @@ function konecProApi(z) {
 /**
  * Detail zakázky (GET …/:userId/poptavky/:rid). Zúžená položka zůstane
  * zúžená (bez zadání). Každá navíc nese podminky (podminkyProApi()),
- * lzeProdlouzit (nabídka má platnost a termín ještě neuběhl) a zavazna
- * (zavaznaProApi()); zrušená se závazným potvrzením i duvodZruseni ('vymena',
- * 'zruseni'), odmena a vratitPrizi (vyporadani(), po vrácení příze false).
+ * lzeProdlouzit (nabídka má platnost a termín ještě neuběhl), zavazna
+ * (zavaznaProApi()) a odmenaStav (odmenaStavProApi(): jakmile není null, neplatí
+ * věta, že odměnu teprve pošleme); zrušená se závazným potvrzením i duvodZruseni
+ * ('vymena', 'zruseni'), odmena a vratitPrizi (vyporadani(), po vrácení příze false).
  * Plná navíc nese prizePrijata (den), upleteno (ISO), doplnit (co má ke kusu
  * doplnit, ''), fotky hotového kusu ([{ id, druh: 'kus' | 'stitek' }], jen
  * u vybrané), stitekPovinny (k Mám upleteno je nutná i fotka štítku,
@@ -982,7 +986,8 @@ export async function zakazkaDetailProApi(sql, p, shopId, rid, { now = new Date(
   const [r] = await seZakazkou(sql, [videna]);
   const z = r.zakazka;
   const smlouva = {
-    podminky: podminkyProApi(p, (await stavPodminek(sql, [p.id])).get(p.id)), lzeProdlouzit: false, zavazna: zavaznaProApi(z), ...konecProApi(z),
+    podminky: podminkyProApi(p, (await stavPodminek(sql, [p.id])).get(p.id)), lzeProdlouzit: false, zavazna: zavaznaProApi(z),
+    odmenaStav: odmenaStavProApi(z), ...konecProApi(z),
   };
   if (jeZuzena(r)) return { ...zakazkaProApi(r, { now }), ...smlouva };
   const polozky = await sql`SELECT nazev, pocet FROM poptavky_polozky WHERE poptavka_id = ${r.poptavka_id} ORDER BY poradi, id`;

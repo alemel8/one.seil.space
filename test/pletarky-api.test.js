@@ -23,6 +23,7 @@
 // Práce pletařky (src/pletarky-reference.js): sedm rout, chyby a stropy těl,
 // fotka a náhled, práce ze zakázky, kdo smí co a odvolání s pracemi; pravidla
 // a souběhy hlídá test/pletarky-reference.test.js.
+// Peněženka (src/pletarky-penezenka.js) má vlastní test/pletarky-penezenka.test.js.
 //
 //   DATABASE_URL=postgresql://…@127.0.0.1/… TEST_BASE_URL=http://127.0.0.1:3999 \
 //   node --test test/pletarky-api.test.js
@@ -56,7 +57,7 @@ const ted = () => new Date().toISOString();
 /** Souhlas v profilu a v detailu zakázky u pletařky bez IČO, která podmínky ještě neodsouhlasila. */
 const BEZ_SOUHLASU = Object.freeze({ verze: null, potvrzeno: null, prohlaseni: false, prohlaseniDo: null, bezIco: true, platceDph: false });
 /** Co má detail zakázky navíc i po rozhodnutí bez výběru. */
-const BEZ_SMLOUVY = Object.freeze({ podminky: BEZ_SOUHLASU, lzeProdlouzit: false, zavazna: null });
+const BEZ_SMLOUVY = Object.freeze({ podminky: BEZ_SOUHLASU, lzeProdlouzit: false, zavazna: null, odmenaStav: null });
 
 /** Platné tělo registrace (varianta novy), `over` přepíše klíče nejvyšší úrovně. */
 function teloNove(mail, over = {}) {
@@ -777,7 +778,7 @@ describe('API pletařek /api/eshop/pletarky', { skip: PRESKOCIT }, () => {
     assert.equal(res.body.pletarky.some((x) => x.email === email('izolace')), false);
   });
 
-  test(':userId s bajtem NUL: všech 24 rout vrátí 404 pletarka-nenalezena, ne 500', async () => {
+  test(':userId s bajtem NUL: všech 24 rout k profilu vrátí 404 pletarka-nenalezena, ne 500', async () => {
     for (const [method, cesta, telo] of [
       ['GET', '/%00'], ['GET', '/%00/poptavky'], ['GET', '/%00/poptavky/1'], ['GET', '/%00/poptavky/1/prilohy/1'],
       ['POST', '/%00/poptavky/1/odpoved', { zajem: false }],
@@ -825,7 +826,7 @@ describe('API pletařek /api/eshop/pletarky', { skip: PRESKOCIT }, () => {
   }
   const POLE_ZAKAZKY = ['cekaNaDilnu', 'cislo', 'coUplest', 'id', 'jeZavazna', 'krok', 'lzeOdpovedet', 'nabidkaPlatiDo', 'noveOdpovedi', 'odeslano',
     'odpoved', 'rozhodnuto', 'stavRozeslani', 'stavZakazky', 'termin'];
-  const POLE_DETAILU = [...POLE_ZAKAZKY, 'doplnit', 'fotky', 'lzePrize', 'lzeProdlouzit', 'lzeReference', 'lzeSePtat', 'lzeUpleteno', 'otazky',
+  const POLE_DETAILU = [...POLE_ZAKAZKY, 'doplnit', 'fotky', 'lzePrize', 'lzeProdlouzit', 'lzeReference', 'lzeSePtat', 'lzeUpleteno', 'odmenaStav', 'otazky',
     'podminky', 'predlohaPoVyberu', 'predlohaZvlast', 'predlohy', 'prizePrijata', 'reference', 'splatnost', 'stitekPovinny', 'upleteno', 'zadani',
     'zasilka', 'zavazna'].sort();
   /** Nic o zákazníkovi, žádné ceny zboží ani Kč, žádné klíče s údaji, poznámkou obsluhy nebo historií. */
@@ -1259,7 +1260,7 @@ describe('API pletařek /api/eshop/pletarky', { skip: PRESKOCIT }, () => {
       id: o, cislo: q.cislo, coUplest: 'Svetr', stavRozeslani: 'zrusena', rozhodnuto: true, lzeOdpovedet: false, krok: 'zruseno', nabidkaPlatiDo: null, jeZavazna: true,
     };
     const detail = {
-      ...polozka, podminky: BEZ_SOUHLASU, lzeProdlouzit: false,
+      ...polozka, podminky: BEZ_SOUHLASU, lzeProdlouzit: false, odmenaStav: null,
       zavazna: {
         kdy: potvrzeno.toISOString(), cena: 1500, termin: den(20), terminPosunuty: false, terminDomluveny: false,
         prize: 'Merino šedá 100 g × 6', prizeDo: den(5), verze: ZNENI,

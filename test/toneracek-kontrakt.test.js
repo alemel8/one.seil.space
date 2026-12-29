@@ -1,5 +1,5 @@
 // Kontrakt API Toneráčku: odpovědi /api/toneracek/* se nesmí změnit
-// a /api/eshop/* musí odpovídat úplně stejně.
+// a /api/eshop/* musí odpovídat úplně stejně, jen u účtu má navíc maOdmeny.
 //
 // Jeden scénář (uživatelé, objednávky, platby, platební údaje, chyby) projde
 // oběma API. Odpovědi se znormalizují – id, čísla objednávek a dokladů, časy
@@ -251,6 +251,11 @@ describe('kontrakt /api/eshop', { skip: ZAPSAT && 'main /api/eshop nemá' }, () 
 
     const vysledek = normalizuj(await scenar('/api/eshop', klic, crypto.randomBytes(4).toString('hex')));
     const vzor = JSON.parse(readFileSync(VZOR, 'utf8'));
+    // Zákazník, který pro e-shop neplete, má vždycky false.
+    for (const { krok, body } of vysledek.filter(({ body }) => body?.souhlasGdpr !== undefined)) {
+      assert.equal(body.maOdmeny, false, krok);
+      delete body.maOdmeny;
+    }
     assert.deepEqual(vysledek, vzor);
   });
 });

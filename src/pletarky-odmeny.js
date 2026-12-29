@@ -255,7 +255,7 @@ export async function ulozVyuctovani(sql, pletarkaId, { souhlas, zneni } = {}, {
 // ── Pod zámkem ─────────────────────────────────────────────────
 
 /** Doklady, které vystavuje systém. Jen k nim patří PDF, e-mail a „Nesedí to“. */
-const NASE_DOKLADY = Object.freeze(['doklad', 'vyuctovani']);
+export const NASE_DOKLADY = Object.freeze(['doklad', 'vyuctovani']);
 
 /**
  * Zamkne zakázku (hlavička) a nad tím, co pod zámkem přečte, spustí
@@ -1307,6 +1307,9 @@ async function podkladyPdf(sql, odm) {
   };
 }
 
+/** Pod jakým jménem PDF dokladu přijde e-mailem a stáhne se z Peněženky. */
+export const nazevPdf = ({ druh, cislo }) => `${druh === 'doklad' ? 'Doklad-o-odmene' : 'Vyuctovani'}-${cislo}.pdf`;
+
 /** Jméno souboru s PDF dokladu, nebo undefined / null (ještě není). */
 const souborPdf = async (sql, odm) => (odm.receipt_id !== null
   ? await sql`SELECT attachment_path FROM receipts WHERE id = ${odm.receipt_id}`
@@ -1443,7 +1446,7 @@ export async function dokoncitDoklad(sql, id, {
       // Po nejistém pokusu totéž co minule: jiný obsah pod stejným klíčem by pošta odmítla.
       zaplaceno: odm.nejisty ? null : odm.zaplaceno,
     }),
-    attachments: [{ filename: `${odm.druh === 'doklad' ? 'Doklad-o-odmene' : 'Vyuctovani'}-${odm.cislo}.pdf`, content: soubor.toString('base64') }],
+    attachments: [{ filename: nazevPdf(odm), content: soubor.toString('base64') }],
     idempotencyKey: `odmena-${odm.cislo}-${otiskAdresy(email)}`,
   }), { posli, znacka });
 

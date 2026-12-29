@@ -1406,9 +1406,10 @@ pletařky, do logu ani historie nepatří.
 ### `pletarky_vyplatni_udaje`
 Kam a na koho poslat pletařce odměnu, nejvýš jeden řádek na profil (migrace 114,
 `udajeKVyplate()`, `ulozUdaje()` a `ulozVyuctovani()` v `src/pletarky-odmeny.js`).
-Vyplní je pletařka v účtu e-shopu, nebo obsluha. Nic z nich nepatří do logu,
-historie, adresy stránky ani do chybové hlášky. Zápis zamyká profil jen
-`FOR SHARE`, aby nečekal na rozesílání poptávek, a potom tenhle řádek.
+Vyplní je pletařka v účtu e-shopu (API `…/pletarky/:userId/penezenka`), nebo
+obsluha. Nic z nich nepatří do logu, historie, adresy stránky ani do chybové
+hlášky. Zápis zamyká profil jen `FOR SHARE`, aby nečekal na rozesílání poptávek,
+a potom tenhle řádek.
 
 | Sloupec | Typ | Popis |
 |---|---|---|
@@ -1441,7 +1442,7 @@ místo, `vyplacenoSql()`. Stav Zaplacena ani den úhrady z POHODY platba nejsou.
 |---|---|---|
 | `id` | BIGINT PK | `GENERATED ALWAYS AS IDENTITY` |
 | `public_id` | TEXT UNIQUE | |
-| `shop_id`, `contact_id` | INT, TEXT | E-shop a účet na webu, podle nich hledá odměny Peněženka, i po zrušení registrace |
+| `shop_id`, `contact_id` | INT, TEXT | E-shop a účet na webu, podle nich hledá odměny Peněženka (`src/pletarky-penezenka.js`), i po zrušení registrace |
 | `pletarka_id`, `osloveni_id`, `poptavka_id` | TEXT, BIGINT, TEXT | Jen k dohledání |
 | `poptavka_cislo`, `nazev` | TEXT | Číslo poptávky a co uplést |
 | `stav` | TEXT | `schvalena`, `storno` (zrušená, zakázka může dostat novou), `neni` (pletařka za zakázku nic nedostane); CHECK |

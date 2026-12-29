@@ -30,8 +30,9 @@
  * spolupráce (src/pletarky-smlouva.js), a zakázky pro administraci
  * pletařky (src/pletarky-zakazky.js): seznam a detail oslovení, předloha,
  * odpověď cenou za práci a termínem a prodloužení nabídky, příchod příze,
- * fotky hotového kusu a Mám upleteno (src/pletarky-kus.js), a její hotové práce
- * s fotkami (src/pletarky-reference.js). Pletařky má jen e-shop se zapnutými
+ * fotky hotového kusu a Mám upleteno (src/pletarky-kus.js), její hotové práce
+ * s fotkami (src/pletarky-reference.js) a Peněženka s odměnami a údaji k výplatě
+ * (src/pletarky-penezenka.js). Pletařky má jen e-shop se zapnutými
  * výrobními kroky poptávek (shop_poptavky.vyrobni_kroky, Dílna), ostatní
  * dostanou 404. Toneráček poptávky ani pletařky neposílá.
  *
@@ -72,6 +73,7 @@ import {
   LIMITY_PRACE, praceProApi, fotkaPraceProApi, zalozPraci, upravitPraci, smazatPraci, pridatFotku, smazatFotkuPrace,
 } from '../pletarky-reference.js';
 import { maPlnyPristup } from '../pletarky-podminky.js';
+import { dokladProApi, penezenkaProApi, ulozNesouhlasZApi, ulozUdajeZApi, ulozVyuctovaniZApi } from '../pletarky-penezenka.js';
 import { posliSoubor } from './documents.js';
 import { kodProApi, platnyKod, zapisPouziti } from '../slevove-kody.js';
 import { odhlasitAdresu, odhlasitTokenem, stavTokenu } from '../rozesilky.js';
@@ -114,7 +116,8 @@ function objednavkaProEshop({ vydana_faktura, prijemce_nabidky, na_miru, ...obje
 // ── Účty po e-shopech ──────────────────────────────────────────
 
 /**
- * Účet tak, jak ho zná /api/toneracek (mapContact), jen z řádku e-shopu.
+ * Účet tak, jak ho zná /api/toneracek (mapContact), jen z řádku e-shopu
+ * a navíc s `maOdmeny`: má v e-shopu aspoň jednu odměnu pletařky, i dávno vyplacenou.
  * Profil: hodnota e-shopu, jinak sdílená z kontaktu. Poznámka (záložní
  * hash hesla) jen na vyžádání – viz mapContact() v routes/toneracek.js.
  */
@@ -136,6 +139,8 @@ function mapUser(row, { includeNote = false } = {}) {
     souhlasNotifikace:!!row.notifications_consent,
     souhlasGdpr:      !!row.gdpr_consent_at,
     aktivni:          row.active !== false,
+    // Doklady o odměnách najde v Peněžence, i když registraci pletařky zrušila.
+    maOdmeny:         row.ma_odmeny,
   };
   if (includeNote) user.poznamka = row.password_backup || null;
   return user;
@@ -153,7 +158,9 @@ function ucetSql(sql, shopId, kde) {
            COALESCE(cs.city,         c.city)         AS city,
            COALESCE(cs.zip,          c.zip)          AS zip,
            cs.registered_at, cs.marketing_consent, cs.notifications_consent,
-           cs.gdpr_consent_at, cs.active, cs.password_backup
+           cs.gdpr_consent_at, cs.active, cs.password_backup,
+           EXISTS (SELECT 1 FROM pletarky_odmeny odm
+                    WHERE odm.contact_id = c.id AND odm.shop_id = cs.shop_id AND odm.stav = 'schvalena') AS ma_odmeny
     FROM crm_contacts c
     JOIN crm_contact_shops cs ON cs.contact_id = c.id AND cs.shop_id = ${shopId}
     WHERE cs.is_registered = TRUE AND ${kde}
@@ -385,8 +392,8 @@ function chybaPoptavkyApi(err, request, reply) {
 // Ukázka při registraci, fotka práce a hotového kusu do 5 MB je v base64 asi
 // 6,7 MB; zbytek je rezerva na text.
 const PLETARKA_BODY_LIMIT = 8 * 1024 * 1024;
-// Odpověď na zakázku, dotaz k ní a údaje práce: text má nejvýš 2000 znaků a i
-// celý poslaný jako \uXXXX dá tělo kolem 12 KB; 64 KB je rezerva.
+// Odpověď na zakázku, dotaz k ní, údaje práce a zápisy Peněženky: text má nejvýš
+// 2000 znaků a i celý poslaný jako \uXXXX dá tělo kolem 12 KB; 64 KB je rezerva.
 const ODPOVED_BODY_LIMIT = 64 * 1024;
 
 /** Texty chyb pletařek podle kódu (smlouva s e-shopem v docs/api.md). */
@@ -415,6 +422,9 @@ const CHYBY_PLETAREK = Object.freeze({
   'prilis-velke':         'Fotka je větší než 5 MB',
   'obrazek-nejde':        'Obrázek nejde přečíst (jen JPEG, PNG a WebP do 50 Mpx)',
   'obrazky-nedostupne':   'Obrázky teď nejde zpracovat',
+  'odmena-nenalezena':    'Odměna nenalezena',
+  'odmena-vyplacena':     'Odměna už je vyplacená',
+  'ucet-neplatny':        'Číslo účtu nesedí',
 });
 
 /** Stav odpovědi podle kódu odmítnutého čtení nebo zápisu práce (src/pletarky-reference.js). */
@@ -431,6 +441,11 @@ const STAVY_KUSU = Object.freeze({
   'prilis-velke': 413, 'obrazek-nejde': 415, 'obrazky-nedostupne': 503,
 });
 
+/** Totéž u Peněženky (src/pletarky-penezenka.js). */
+const STAVY_PENEZENKY = Object.freeze({
+  'ucet-nenalezen': 404, 'pletarka-nenalezena': 404, 'odmena-nenalezena': 404, 'odmena-vyplacena': 409, 'ucet-neplatny': 400,
+});
+
 /** Texty hotového kusu tam, kde by text z CHYBY_PLETAREK mluvil o něčem jiném. */
 const CHYBY_KUSU = Object.freeze({
   'zakazka-uzavrena': 'U zakázky už to nejde (pletařka ji nemá, kus je upletený nebo je poptávka uzavřená)',
@@ -444,7 +459,7 @@ const CHYBY_KUSU = Object.freeze({
  */
 function chybaPletarkyApi(err, request, reply) {
   if (err.statusCode === 413) {
-    // Limit té routy (registrace a fotky 8 MB, odpověď, dotaz, příze a práce 64 KB, jinak výchozí 1 MB Fastify).
+    // Limit té routy (registrace a fotky 8 MB, odpověď, dotaz, příze, práce a Peněženka 64 KB, jinak výchozí 1 MB Fastify).
     const limit = request.routeOptions?.bodyLimit ?? 0;
     const kolik = limit >= 1024 * 1024 ? `${Math.round(limit / (1024 * 1024))} MB` : `${Math.round(limit / 1024)} KB`;
     return reply.code(413).send({ error: `Požadavek je příliš velký (nejvýš ${kolik})`, kod: 'prilis-velke' });
@@ -1220,6 +1235,51 @@ export default async function eshopApiRoutes(fastify) {
     const v = await fotkaPraceProApi(sql, p, request.params.ref, request.params.fid, { nahled: request.query.velikost === 'nahled' });
     if (v.chyba) return chybaPrace(request, reply, p, v);
     return posliSoubor(reply, { ...v.soubor, download: false });
+  });
+
+  // ── Peněženka (administrace v e-shopu) ───────────────────────
+  //
+  // Jádro je v src/pletarky-penezenka.js. `:userId` je tu registrovaný a aktivní
+  // účet, profil pletařky mít nemusí: odměny vidí i ta, která registraci zrušila
+  // nebo přestala spolupracovat. `:id` je veřejné ID odměny, jen v rámci účtu
+  // a e-shopu klíče, jinak 404. Každý zápis vrací totéž co čtení. Do logu jen kódy,
+  // nikdy číslo účtu, údaje, částka ani text pletařky.
+
+  // Odpověď s penězi, datem narození a adresou si po cestě nesmí nikdo uložit.
+  const neukladat = async (request, reply) => { reply.header('Cache-Control', 'no-store'); };
+  const PENEZENKA_CTENI = { ...PLETARKY_CTENI, onRequest: [neukladat, ...PLETARKY_CTENI.onRequest] };
+  const PENEZENKA_ZAPIS = { ...PLETARKY_ZAPIS, onRequest: [neukladat, ...PLETARKY_ZAPIS.onRequest], bodyLimit: ODPOVED_BODY_LIMIT };
+
+  /** Odmítnuté čtení nebo zápis Peněženky: stav podle kódu, vadná pole jen v textu chyby. */
+  const chybaPenezenky = (request, reply, v) => {
+    if (v.chyba === 'neplatna-data') {
+      return reply.code(400).send({ error: `Neplatná data Peněženky: ${Object.keys(v.chyby).join(', ')}`, kod: 'neplatna-data' });
+    }
+    request.log.info({ shop: request.eshop.slug, kod: v.chyba }, 'Požadavek na Peněženku z e-shopu odmítnut');
+    return chybaPletarky(reply, STAVY_PENEZENKY[v.chyba], v.chyba);
+  };
+  const posliPenezenku = (request, reply, v) => (v.chyba ? chybaPenezenky(request, reply, v) : reply.send(v.penezenka));
+
+  fastify.get('/api/eshop/pletarky/:userId/penezenka', PENEZENKA_CTENI, async (request, reply) => {
+    const penezenka = await penezenkaProApi(sql, request.eshop, request.params.userId);
+    return penezenka ? reply.send(penezenka) : chybaPenezenky(request, reply, { chyba: 'ucet-nenalezen' });
+  });
+
+  // Kam odměny posílat a co patří na doklad. Změna čísla účtu jí pošle e-mail, na ten se nečeká.
+  fastify.post('/api/eshop/pletarky/:userId/penezenka/udaje', PENEZENKA_ZAPIS, async (request, reply) =>
+    posliPenezenku(request, reply, await ulozUdajeZApi(sql, request.eshop, request.params.userId, request.body, { log: request.log })));
+
+  // Souhlas, ať za ni SEIL vystavuje vyúčtování, nebo jeho zrušení. Znění drží e-shop.
+  fastify.post('/api/eshop/pletarky/:userId/penezenka/vyuctovani', PENEZENKA_ZAPIS, async (request, reply) =>
+    posliPenezenku(request, reply, await ulozVyuctovaniZApi(sql, request.eshop, request.params.userId, request.body, { log: request.log })));
+
+  // „Nesedí to“ k nezaplacenému dokladu od nás. Obsluha dostane upozornění.
+  fastify.post('/api/eshop/pletarky/:userId/penezenka/:id/nesouhlas', PENEZENKA_ZAPIS, async (request, reply) =>
+    posliPenezenku(request, reply, await ulozNesouhlasZApi(sql, request.eshop, request.params.userId, request.params.id, request.body, { log: request.log })));
+
+  fastify.get('/api/eshop/pletarky/:userId/penezenka/:id/pdf', PENEZENKA_CTENI, async (request, reply) => {
+    const v = await dokladProApi(sql, request.eshop, request.params.userId, request.params.id);
+    return v.chyba ? chybaPenezenky(request, reply, v) : posliSoubor(reply, { ...v.soubor, download: false, cache: 'private, no-store' });
   });
 
   // ── Objednávky: změny ────────────────────────────────────────
