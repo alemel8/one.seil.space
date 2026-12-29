@@ -862,9 +862,9 @@ function krokRozhodnute({ stav, zaplaceno, k_vyplate: naUcet, splatnost, jiny_uc
  * `textPripominky` je bez částky, upozornění svítí i na zamčeném telefonu.
  * Naléhavé je, co má udělat obsluha, jinak se čeká na pletařku.
  *
- * Null = odměna na řadě není: pletařka na ni nemá nárok, ještě ji nejde schválit
- * (schvalitOd()), nebo u otevřené zakázky chybí den předání či dopravce balík
- * nemá, a to už obsluze říká krok na-ceste.
+ * Null = odměna na řadě není: pletařka na ni nemá nárok, nebo ji ještě nejde
+ * schválit (schvalitOd()). Když u otevřené zakázky chybí den předání nebo
+ * dopravce balík nemá, říká to obsluze krok na-ceste.
  */
 export function krokOdmeny(z, { now = new Date() } = {}) {
   if (z.odmena) return krokRozhodnute(z.odmena);
@@ -873,7 +873,7 @@ export function krokOdmeny(z, { now = new Date() } = {}) {
   const od = schvalitOd(z);
   const otevrena = z.stav === 'vybrana' && !UZAVRENE.includes(z.stav_poptavky);
   if (!od && !otevrena) return krokSOdmenou('odmena-predani', 'Zapište, kdy pletařka kus předala.', SCHVALIT_ODMENU);
-  if (!od || (!kdyPrevzal(z) && (od > prazskeDatum(now) || (otevrena && nemaDopravce(z))))) return null;
+  if (!od || (!kdyPrevzal(z) && od > prazskeDatum(now))) return null;
 
   if (narok !== 'cela') return krokSOdmenou('odmena-cast', 'Domluvte se na části odměny a schvalte ji.', SCHVALIT_ODMENU);
   if (z.udaje_chybi.length) {

@@ -7,6 +7,7 @@
 //  - kartu bez práva na odměny: žádná částka, pokyn ani tlačítko;
 //  - e-mail „Kam máme poslat odměnu?“ a e-mail s číslem zásilky s tím, co
 //    v Peněžence chybí a kdo posílá fakturu;
+//  - e-mail po zrušení a výměně s tím, co z odměny v Peněžence zbylo;
 //  - slib v detailu zakázky pro účet s tím, co je v Peněžence.
 //
 // Potřebuje místní databázi a server, nic neodesílá a po sobě uklidí.
@@ -19,8 +20,8 @@ import assert from 'node:assert/strict';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, serverBezi } from './pomocnici/server.js';
 import { DNES, ICO, JINY_UCET, NOW, S_VYUCTOVANIM, UCET, UDAJE, den, kdy, odmenyKTestu, smlouva } from './pomocnici/odmeny.js';
-import { dalsiKrok, krokOdmeny, narokNaOdmenu, nactiZakazky, schvalitOd, zpravaUdaje } from '../src/pletarky-postup.js';
-import { SABLONY_ZPRAV } from '../src/pletarky-emaily.js';
+import { dalsiKrok, konecZakazky, krokOdmeny, narokNaOdmenu, nactiZakazky, schvalitOd, zpravaUdaje } from '../src/pletarky-postup.js';
+import { SABLONY_ZPRAV, emailRozhodnuti } from '../src/pletarky-emaily.js';
 import { UZAVRENE } from '../src/pletarky-podminky.js';
 import { penezenkaProApi } from '../src/pletarky-penezenka.js';
 import { zakazkaDetailProApi } from '../src/pletarky-zakazky.js';
@@ -32,11 +33,12 @@ const PLATCE = Object.freeze({ profil: { ico: ICO, platce_dph: true }, udaje: { 
 
 /** Pletařky podle dokladu, který by dostaly, a vyplněných údajů. */
 const PLETARKY = { doklad: {}, 'nic nevyplnila': { udaje: null }, vyuctovani: S_VYUCTOVANIM, faktura: PLATCE };
-/** Kde zakázka je. `zrusenaZ` = stav poptávky před zrušením, `duvod` = pletařku někdo vyměnil. */
+/** Kde zakázka je. `zrusenaZ` = stav poptávky před zrušením, `duvod` = pletařku někdo vyměnil, `termin`, když není před 10 dny. */
 const KDE = {
   plete: { stav: 'prize_odeslana' }, poslat: { stav: 'poslat_zakaznikovi' }, odeslana: { stav: 'odeslana_zakaznikovi' }, hotova: { stav: 'hotova' },
   'zrušená před odesláním': { stav: 'zrusena', zrusenaZ: 'poslat_zakaznikovi' }, 'zrušená odeslaná': { stav: 'zrusena', zrusenaZ: 'odeslana_zakaznikovi' },
   'vyměněná po dohodě': { stav: 'prize_odeslana', duvod: 'dohoda' }, 'vyměněná, neozývala se': { stav: 'prize_odeslana', duvod: 'neozyva' },
+  'vyměněná, neozývala se ani po lhůtě': { stav: 'prize_odeslana', duvod: 'neozyva', termin: den(-30) },
 };
 /** Kdy kus předala a kdy si ho zákazník převzal. */
 const DNY = { nepředaná: [null, null], 'předaná teď': [-3, null], 'předaná dávno': [-20, null], převzatá: [-20, -1], 'převzatá, předání nikdo nezapsal': [null, -1] };
@@ -56,6 +58,12 @@ const kombinace = Object.keys(KDE).flatMap((kde) => Object.keys(DNY).flatMap((dn
 const mezery = (text) => text.replace(/\u00A0/g, ' ');
 const castka = (n) => mezery(kc(n));
 const vidi = (html) => mezery(html.replace(/<style[\s\S]*?<\/style>|<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ')).replace(/\s+/g, ' ');
+
+/** Co z odměny jí nechá e-mail po zrušení nebo výměně. */
+const SLIBY = {
+  'Odměnu vám zaplatíme celou': 'celá', 'Zaplatíme vám část odměny': 'domluva', 'platí tak, jak jsme se domluvili': 'domluva',
+  'Na domluvě o odměně se tím nic nemění': 'rozhodnuto',
+};
 
 /** Kde má být zakázka v Peněžence a v jakém stavu, když karta chce tohle. */
 const V_PENEZENCE = {
@@ -134,7 +142,7 @@ describe('karta, Peněženka a e-maily říkají totéž', { skip: PRESKOCIT }, 
     const osloveni = await sql`INSERT INTO poptavky_pletarky ${sql(radky.map((k) => ({
       poptavka_id: k.id, pletarka_id: pl.id, stav: zrusena(k) ? 'zrusena' : 'vybrana', duvod_zruseni: k.duvod ?? '', cena_prace: 800, termin: den(-10),
       odeslano_at: kdy(-46), odpoved_at: kdy(-45), rozhodnuto_at: zrusena(k) ? kdy(-2) : kdy(-44), potvrdit_samo: true,
-      potvrzeno_at: kdy(-40), potvrzeni: sql.json(smlouva({ pletarkaPlatceDph: doklad === 'faktura' }).potvrzeni),
+      potvrzeno_at: kdy(-40), potvrzeni: sql.json(smlouva({ pletarkaPlatceDph: doklad === 'faktura', termin: k.termin ?? den(-10) }).potvrzeni),
       predano_at: den0(DNY[k.dny][0]), doruceno_at: den0(DNY[k.dny][1]), upleteno_at: KUS[k.kus], zasilka_cislo: ZASILKY[k.zasilka] === null ? 'Z1234567890' : '',
     })))} RETURNING id, poptavka_id`;
     const idcka = new Map(osloveni.map((o) => [o.poptavka_id, Number(o.id)]));
@@ -193,6 +201,16 @@ describe('karta, Peněženka a e-maily říkají totéž', { skip: PRESKOCIT }, 
           const rekne = [/kam máme odměnu poslat/.test(mail), mail.includes(`Fakturu nám prosím pošlete na ${penezenka.fakturaKam} `), /Vyúčtování vystavíme za vás/.test(mail)];
           if (String(rekne) !== String([chybi, doklad === 'faktura', doklad === 'vyuctovani'])) chyby.push(`e-mail s číslem zásilky: ${rekne}`);
         }
+        // Kdo o zakázku přišel, dozví se z e-mailu totéž, co je v Peněžence. Co už je rozhodnuté, tím neplatí jinak.
+        if (z.stav === 'zrusena') {
+          const mail = vidi(emailRozhodnuti(z.duvod_zruseni ? 'vymenena' : 'zrusena', {
+            brand: shop, zadani: { cislo: z.cislo }, ...konecZakazky(z), ...(z.odmena ? { maOdmenu: true } : {}),
+          }).html);
+          const slibuje = Object.entries(SLIBY).filter(([veta]) => mail.includes(veta)).map(([, co]) => co);
+          const zbylo = z.odmena ? 'rozhodnuto' : w && (w.stav === 'domluva' ? 'domluva' : 'celá');
+          potkane.add(`po zrušení ${zbylo ?? 'nic'}`);
+          if (String(slibuje) !== (zbylo ?? '')) chyby.push(`e-mail po zrušení: ${slibuje.join() || 'nic'}, Peněženka ${w?.stav}`);
+        }
         // Detail pro účet se čte po jednom, stačí každý sedmý.
         if (i % 7 === 0) {
           const d = await zakazkaDetailProApi(sql, profil, shop.id, z.osloveni_id, { now: NOW });
@@ -212,7 +230,8 @@ describe('karta, Peněženka a e-maily říkají totéž', { skip: PRESKOCIT }, 
   test('v kombinacích se potkal každý krok odměny a každý stav Peněženky', () => {
     assert.deepEqual([...potkane].sort(), [
       'kVyplate/domluva', 'kVyplate/faktura', 'kVyplate/platba', 'kVyplate/schvaleni', 'kVyplate/udaje', 'kod', 'nic', 'nikde', 'odmena', 'odmena-cast', 'odmena-faktura',
-      'odmena-nesouhlas', 'odmena-platba', 'odmena-predani', 'odmena-ucet', 'odmena-udaje', 'odmena-zaplacena', 'rozpracovano/rozpracovana', 'vyplaceno/vyplacena',
+      'odmena-nesouhlas', 'odmena-platba', 'odmena-predani', 'odmena-ucet', 'odmena-udaje', 'odmena-zaplacena', 'po zrušení celá', 'po zrušení domluva',
+      'po zrušení nic', 'po zrušení rozhodnuto', 'rozpracovano/rozpracovana', 'vyplaceno/vyplacena',
     ]);
   });
 });
