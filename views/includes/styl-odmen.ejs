@@ -12,12 +12,13 @@
 .odm-co-ted-hotovo { border-left-color: var(--ton-ok-text); }
 .odm-co-ted-klid { border-left-color: var(--border-strong); }
 .odm-co-ted h2 { font-size: 13px; font-weight: 600; color: var(--text-muted); margin: 0; }
-.odm-co-ted p { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
-.odm-veta { font-size: 17px; font-weight: 600; }
+.odm-co-ted p, .odm-telo p, .odm-form p, .odm-doklady p { margin: 0; font-size: 14.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.odm-co-ted .odm-veta { font-size: 17px; font-weight: 600; }
+.odm-co-ted .sekundarni, .odm-telo .sekundarni, .odm-doklady .sekundarni, .odm-pata { font-size: 13.5px; line-height: 1.5; color: var(--text-secondary); }
+.odm-pata { margin: 0; }
 .odm-co-ted .hlaska, .odm-telo .hlaska { margin: 0; line-height: 1.5; }
 .odm-co-ted form, .odm-telo form { margin: 0; }
 .odm-telo { display: flex; flex-direction: column; gap: 14px; }
-.odm-telo p { margin: 0; line-height: 1.5; }
 .odm-akce { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .odm-hlaska-akce { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .odm-hlaska-akce .btn { color: inherit; border-color: currentColor; font-weight: 500; }
@@ -26,7 +27,7 @@
 .odm-co-ted:has(.odm-jina[open]) .odm-hlavni { display: none; }
 .odm-chyba-pole { font-size: 12.5px; color: var(--ton-chyba-text); }
 .odm-form [aria-invalid="true"] { border-color: var(--danger); }
-.odm-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; padding-left: 12px; border-left: 3px solid var(--ton-varovani-text); }
+.odm-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14.5px; line-height: 1.5; margin-top: 4px; padding-left: 12px; border-left: 3px solid var(--ton-varovani-text); }
 /* K zaplacení: vlevo QR kód, vpravo totéž k opsání. Kód je i v tmavém režimu na bílé a s okrajem, bez něj ho čtečka nenajde. */
 .odm-platba { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 20px 28px; align-items: start; }
 .odm-qr { background: #fff; padding: 24px; border-radius: var(--radius-md); border: 1px solid var(--border); max-width: 100%; box-sizing: border-box; }
@@ -37,19 +38,28 @@
 @media (max-width: 760px) { .odm-platba { grid-template-columns: minmax(0, 1fr); } .odm-qr { justify-self: center; } }
 /* Tabulky přehledu a dokladů. */
 .odm-poznamka { font-size: 12.5px; line-height: 1.45; margin-top: 4px; white-space: normal; }
-.odm-poznamka-stop { color: var(--ton-varovani-text); }
+.odm-poznamka-stop, .data-table td.odm-poznamka-stop { color: var(--ton-varovani-text); }
+.odm-cele { white-space: nowrap; }
 .data-table td.odm-zalamuje { white-space: normal; }
 .odm-pletarka { border-top: 1px solid var(--border); }
-.odm-pletarka > summary { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; padding: 14px 20px; cursor: pointer; }
+.odm-pletarka > summary { padding: 14px 20px; font-size: 14.5px; cursor: pointer; }
+/* Vedle trojúhelníku rozbalení, aby bylo poznat, že se řádek otevírá. */
+.odm-pletarka-radek { display: inline-flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; width: calc(100% - 24px); vertical-align: top; }
 .odm-jen-mobil { display: none; }
-@media (max-width: 768px) { .odm-jen-mobil { display: block; } .odm-pletarka > summary { padding: 14px 16px; } }
+@media (max-width: 768px) {
+  .odm-jen-mobil { display: block; }
+  .odm-pletarka > summary { padding: 14px 16px; }
+  .odm-seznam th, .odm-seznam td { padding-left: 6px; padding-right: 6px; }
+  .odm-seznam th:first-child, .odm-seznam td:first-child { padding-left: 16px; }
+  .odm-seznam th:last-child, .odm-seznam td:last-child { padding-right: 16px; }
+}
 /* Doklady k výběru, jeden pod druhým. */
 .odm-doklady { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .odm-doklady > li { display: flex; flex-direction: column; gap: 8px; padding: 16px 20px; border-top: 1px solid var(--border); }
 .odm-ostatni { border-top: 1px solid var(--border); }
-.odm-ostatni > summary { padding: 14px 20px; cursor: pointer; }
+.odm-ostatni > summary { padding: 14px 20px; font-size: 14.5px; cursor: pointer; }
 @media (max-width: 768px) { .odm-doklady > li { padding: 14px 16px; } .odm-ostatni > summary { padding: 14px 16px; } }
-.odm-doklad-hlava { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 16px; }
+.odm-doklad-hlava { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 16px; font-size: 15px; }
 .odm-doklad-hlava > :last-child { font-weight: 600; white-space: nowrap; }
 .odm-stitky { display: flex; flex-wrap: wrap; gap: 6px; }
 </style>

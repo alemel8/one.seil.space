@@ -23,7 +23,7 @@
   const lzeJinak = kZaplaceni;
   const lzeZpet = rucne;
   const lzeZrusit = odm.stav === 'neni' || (plati && (drive || !odm.zaplaceno));
-  // Když se platit nesmí, je nahoře místo QR kódu rovnou to, čím se to vyřeší.
+  // Když se platit nesmí, je nahoře místo QR kódu to, čím se to vyřeší.
   const hlavni = neplatit.includes('ucet') ? 'zrusit' : neplatit.includes('zaplacena') ? 'jinak' : '';
   const neprosel = (co) => poChybe && poChybe.co === co ? poChybe : null;
   const uFormulare = Boolean((neprosel('jinak') && lzeJinak) || (neprosel('zrusit') && lzeZrusit));
@@ -41,8 +41,8 @@
 <% } };
 
   const formularJinak = () => { const n = neprosel('jinak'); %>
-      <details class="pop-odpoved" data-jinak <%= n || hlavni === 'jinak' ? 'open' : '' %>>
-        <summary class="btn btn-outline btn-sm">Zaplaceno jinak…</summary>
+      <details class="pop-odpoved" data-jinak <%= n ? 'open' : '' %>>
+        <summary class="btn <%= hlavni === 'jinak' ? 'btn-primary' : 'btn-outline btn-sm' %>">Zaplaceno jinak…</summary>
         <form method="post" action="<%= cesta %>/zaplaceno-jinak" class="pop-odpoved-form odm-form" autocomplete="off"
               data-potvrdit="Zapsat odměnu <%= castka %> jako zaplacenou? Pletařka <%= jmeno %> už dostala celou částku. Nic se tím neplatí ani neposílá, jen zmizí výzva k zaplacení." data-potvrdit-ano="Zapsat">
 <% chybaFormulare(n); %>
@@ -76,8 +76,8 @@
     text: '',
   };
   const formularZruseni = () => { const n = neprosel('zrusit'); %>
-      <details class="pop-odpoved" data-zruseni <%= n || hlavni === 'zrusit' ? 'open' : '' %>>
-        <summary class="btn btn-outline btn-sm"><%= ZRUSENI.tlacitko %></summary>
+      <details class="pop-odpoved" data-zruseni <%= n ? 'open' : '' %>>
+        <summary class="btn <%= hlavni === 'zrusit' ? 'btn-primary' : 'btn-outline btn-sm' %>"><%= ZRUSENI.tlacitko %></summary>
         <form method="post" action="<%= cesta %>/zrusit" class="pop-odpoved-form odm-form" autocomplete="off" data-potvrdit="<%= ZRUSENI.otazka %>" data-potvrdit-ano="<%= ZRUSENI.ano %>">
 <% chybaFormulare(n); %>
           <% if (kZaplaceni) { %><p><strong>Neodešla už platba?</strong> Když ano, <%= faktura ? 'odměnu' : 'doklad' %> nerušte a počkejte, až se spáruje.</p><% } %>
@@ -102,8 +102,8 @@
       </dl>
     </div>
     <% if (faktura) { %><p class="odm-poznamka-stop" data-ucet-na-fakture>Je na faktuře jiný účet? Neplaťte a zeptejte se pletařky.<% if (doklad.soubor) { %> <a href="<%= cesta %>/soubor" target="_blank" rel="noopener" style="color:var(--link);">Otevřít fakturu</a><% } %></p><% } %>
-    <% if (platceDph) { %><p class="odm-poznamka-stop" data-platce>Než zaplatíte, ověřte v <a href="https://adisspr.mfcr.cz/dpr/DphReg" target="_blank" rel="noopener noreferrer" style="color:var(--link);">registru plátců</a>, že není nespolehlivý a že má zveřejněný tenhle účet.</p><% } %>
-    <p class="sekundarni" data-po-zaplaceni>Každou odměnu plaťte zvlášť. Zaplaťte jen jednou. Na Vyplaceno se přepne, až banka platbu zaúčtuje a One SEIL ji stáhne. Když se to ani další pracovní den nestane, přiřaďte platbu v <% if (odkazy.banka) { %><a href="<%= odkazy.banka %>" style="color:var(--link);">Bance</a><% } else { %>Bance<% } %>.</p>
+    <% if (platceDph) { %><p class="odm-poznamka-stop" data-platce>Než zaplatíte, ověřte v <a href="https://adisspr.mfcr.cz/dpr/DphReg" target="_blank" rel="noopener noreferrer" style="color:var(--link);">registru plátců DPH</a>, že pletařka není nespolehlivý plátce a že má zveřejněný tenhle účet. Když něco z toho nesedí, neplaťte a zeptejte se účetní.</p><% } %>
+    <p data-po-zaplaceni>Každou odměnu plaťte zvlášť. Zaplaťte jen jednou. Na Vyplaceno se přepne, až banka platbu zaúčtuje a One SEIL ji stáhne. Když se to ani další pracovní den nestane, přiřaďte platbu v <% if (odkazy.banka) { %><a href="<%= odkazy.banka %>" style="color:var(--link);">Bance</a><% } else { %>Bance<% } %>.</p>
 <% };
   const upozorneni = (u, znacka) => { %>
     <div class="hlaska hlaska-varovani" <%- znacka %>><%= u.text %><% if (u.odkaz) { %> <a href="<%= u.odkaz %>">Najít platbu v Bance</a><% } %></div>
@@ -145,7 +145,7 @@
       </div>
       <% } %>
       <% if (hlavni === 'jinak') { %>
-      <p>Když peníze ještě neodešly, <% if (odkazy.doklad) { %><a href="<%= odkazy.doklad %>" style="color:var(--link);">otevřete fakturu</a> a změňte její stav<% } else { %>požádejte toho, kdo má Přijaté faktury, ať změní stav faktury<% } %> na Nezaplacená. QR kód se tu potom objeví.</p>
+      <p>Když už pletařka peníze má, zapište to přes Zaplaceno jinak. Když peníze ještě neodešly, <% if (odkazy.doklad) { %><a href="<%= odkazy.doklad %>" style="color:var(--link);">otevřete fakturu</a> a změňte její stav<% } else { %>požádejte toho, kdo má Přijaté faktury, ať změní stav faktury<% } %> na Nezaplacená. QR kód se tu potom objeví.</p>
 <% formularJinak(); } else if (hlavni === 'zrusit') { formularZruseni(); } %>
       <% if (platba && neplatit.includes('platba')) { %>
       <p>Když jsou to peníze za tuhle odměnu, přiřaďte platbu v Bance k dokladu <%= odm.cislo %> a znovu neplaťte.</p>
@@ -224,7 +224,7 @@
     </div>
   </section>
   <% } else if (plati && !drive && odm.vBance) { %>
-  <p class="sekundarni">Zaplacenou odměnu už zrušit nejde. Jen když je k ní omylem přiřazená cizí platba, zrušte párování v Bance.</p>
+  <p class="odm-pata">Zaplacenou odměnu už zrušit nejde. Jen když je k ní omylem přiřazená cizí platba, zrušte párování v Bance.</p>
   <% } %>
 </div>
 <%- include('../../includes/styl-odmen') %>

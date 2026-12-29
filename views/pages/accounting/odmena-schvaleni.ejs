@@ -22,6 +22,8 @@
   // Odměnu jde hned vyřídit: schválit, nebo k ní přiřadit fakturu.
   const kSchvaleni = ['schvalit', 'faktura'].includes(p.co);
   const adresaBydliste = [udaje.ulice, [udaje.psc.replace(/^(\d{3})(\d{2})$/, '$1 $2'), udaje.mesto].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+  // Doklad, který u zakázky už je, má svoje dvě tlačítka v upozornění. Dole by byla podruhé.
+  const nabidnuta = { faktura: Boolean(z.ico) && p.doklady.some(d => d.typ === 'faktura'), vyplaceno: p.doklady.length > 0 };
   const coSeStane = `Pletařka ${p.jmeno} dostane e-mailem doklad. Peníze tím neodejdou, pošlete je potom vy.`;
 
   const VETY = {
@@ -75,7 +77,7 @@
     <p class="odm-veta"><%= VETY[p.co] ?? proc %></p>
     <% if (p.co === 'udaje') { %><p>Pletařka je vyplní v účtu na webu, nebo je zapište za ni.</p><% } %>
     <% if (p.co === 'faktura' && fakturaDo) { %><p><%= fakturaDo < dnes ? `Měla ji poslat do ${ceskeDatum(fakturaDo)}, napište jí.` : `Má ji poslat do ${ceskeDatum(fakturaDo)}.` %></p><% } %>
-    <% if (poLhute && p.co !== 'narok') { %><p class="odm-poznamka-stop"><strong>Lhůta byla do <%= ceskeDatum(p.splatnost) %>, zaplaťte hned.</strong></p><% } %>
+    <% if (poLhute && p.co !== 'narok') { %><p class="odm-poznamka-stop"><strong>Lhůta byla do <%= ceskeDatum(p.splatnost) %>, <%= p.co === 'schvalit' ? 'zaplaťte' : 'vyřiďte to' %> hned.</strong></p><% } %>
 
     <% if (p.co !== 'narok') { %>
     <% if (platbyZrusenych) { %><div class="hlaska hlaska-varovani" data-platby-zrusenych><%= platbyZrusenych.text %><% if (platbyZrusenych.odkaz) { %> <a href="<%= platbyZrusenych.odkaz %>">Najít platbu v Bance</a><% } %></div><% } %>
@@ -137,8 +139,8 @@
 <% formularCastky(jina); %>
       </details>
       <% } %>
-      <% if (z.ico && !vlastni && ['schvalit', 'udaje'].includes(p.co)) { %><a href="<%= cesta %>/faktura" class="btn btn-outline btn-sm">Přiřadit fakturu</a><% } %>
-      <a href="<%= cesta %>/vyplaceno" class="btn btn-outline btn-sm">Už vyplaceno</a>
+      <% if (z.ico && !vlastni && !nabidnuta.faktura && ['schvalit', 'udaje'].includes(p.co)) { %><a href="<%= cesta %>/faktura" class="btn btn-outline btn-sm">Přiřadit fakturu</a><% } %>
+      <% if (!nabidnuta.vyplaceno) { %><a href="<%= cesta %>/vyplaceno" class="btn btn-outline btn-sm">Už vyplaceno</a><% } %>
       <details class="pop-odpoved" <%= bez ? 'open' : '' %>>
         <summary class="btn btn-outline btn-sm">Bez odměny…</summary>
         <form method="post" action="<%= cesta %>/bez-odmeny" class="pop-odpoved-form odm-form" autocomplete="off" data-bez-odmeny

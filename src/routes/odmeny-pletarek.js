@@ -37,7 +37,7 @@ import {
   uzVyplaceno, vyriditNesouhlas, vzitPlatbuZpet, zapsatPlatbu, zrusitOdmenu,
 } from '../pletarky-odmeny.js';
 import {
-  VETY_NEPLATIT, coSOdmenou, kc, nactiOdmenu, odkazDoBanky, odmenyKVyplate, platbyNavic, platbyZaZrusene, procNeplatit, ukonceneOdmeny,
+  VETY_NEPLATIT, coSOdmenou, datum, kc, nactiOdmenu, odkazDoBanky, odmenyKVyplate, pevne, platbyNavic, platbyZaZrusene, procNeplatit, ukonceneOdmeny,
   vetaJinehoUctu, vetaPlateb, vetaPlatebZaZrusene, vetaPrehledu, vyplaceneOdmeny, zakazkyKeSchvaleni, zpravaPlatby,
 } from '../odmeny-prehled.js';
 import { posliSoubor } from './documents.js';
@@ -120,7 +120,7 @@ export default async function odmenyPletarekRoutes(fastify) {
   const sql = getDb();
 
   const stranka = (request, reply, sablona, nadpis, data) => reply.header('Cache-Control', 'no-store').view(`pages/accounting/${sablona}.ejs`, {
-    pageTitle: nadpis, currentPath: CESTA, user: request.user, kc, dnes: prazskeDatum(new Date()), ...data,
+    pageTitle: nadpis, currentPath: CESTA, user: request.user, kc, ceskeDatum: datum, dnes: prazskeDatum(new Date()), ...data,
   }, { layout: 'layouts/base.ejs' });
 
   /** Kam smí odkaz na zakázku: jen kdo poptávku vidí, jinak ''. */
@@ -176,9 +176,9 @@ export default async function odmenyPletarekRoutes(fastify) {
       // Účty se můžou lišit jen předčíslím, konec by potom vypadal stejně.
       stejnyKonec: p.ucetPosledne !== null && konecUctu(ctiUcet(p.udaje.ucet)) === p.ucetPosledne,
       zivnost: zivnost ? `${zivnost} ${zivnost === VETY_ZIVNOSTI.nezjisteno ? 'Schválit jde i tak.' : 'Než schválíte, zeptejte se na to pletařky.'}` : '',
-      proc: PROC_NEJDE[p.co] ? procOdmenaNejde({
+      proc: PROC_NEJDE[p.co] ? pevne(procOdmenaNejde({
         chyba: 'konflikt', duvod: PROC_NEJDE[p.co], chybi: p.chybi.filter((pole) => pole !== 'faktura'), schvalitOd: p.schvalitOd,
-      }) : '',
+      })) : '',
       platbyZrusenych: await platbyZrusenych(request, p.z.osloveni_id),
     });
   }
@@ -237,7 +237,7 @@ export default async function odmenyPletarekRoutes(fastify) {
     return stranka(request, reply, 'odmena-doklady', vyplaceno ? 'Už vyplaceno' : 'Přiřadit fakturu', {
       p, ucel, hledat, poChybe, CHYBY_POLI, NEUHRAZENA: procOdmenaNejde({ chyba: 'konflikt', duvod: 'neuhrazena' }), UHRAZENA: procOdmenaNejde({ chyba: 'konflikt', duvod: 'uhrazena' }),
       doklady: prekazka ? [] : await nabidkaDokladu(sql, p.z.osloveni_id, { uctenky: vyplaceno, hledat }),
-      prekazka: prekazka && procOdmenaNejde({ chyba: 'konflikt', ...prekazka }),
+      prekazka: prekazka && pevne(procOdmenaNejde({ chyba: 'konflikt', ...prekazka })),
       smi: { faktura: request.user.can('ucetnictvi.prijate-faktury'), uctenka: request.user.can('ucetnictvi.uctenky') },
     });
   }
@@ -303,7 +303,7 @@ export default async function odmenyPletarekRoutes(fastify) {
       odesel: nas && dokladOdesel(odm),
       hlaska: (!poChybe && hlaska(parametr(request.query.saved), odm)) || null,
       chyba: poChybe ? poChybe.chyba : CHYBY[parametr(request.query.error)] ?? '',
-      platbyNavic: upozorneniNaPlatby(request, navic, vetaPlateb(navic, { zrusena: odm.stav === 'storno' })), platbyZrusenych: zaZrusene,
+      platbyNavic: upozorneniNaPlatby(request, navic, vetaPlateb(navic, kZaplaceni ? 'nezaplacena' : odm.stav === 'storno' ? 'zrusena' : 'zaplacena')), platbyZrusenych: zaZrusene,
       jinyProtiucet: odm.zaplaceno && odm.vBance ? vetaJinehoUctu(protiucet, prijemce.ucet) : null,
       odkazy: {
         zakazka, karta: odm.bezRegistrace ? '' : odkazKarty(request, odm.pletarka_id), schvaleni: adresaSchvaleni(odm.osloveni_id),

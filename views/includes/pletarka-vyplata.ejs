@@ -17,7 +17,7 @@
   const adresa = [udaje.ulice, [udaje.psc.replace(/^(\d{3})(\d{2})$/, '$1 $2'), udaje.mesto].filter(Boolean).join(' ')].filter(Boolean).join(', ');
   const DOKLADY = {
     doklad: 'Doklad o odměně, vystaví ho One SEIL', faktura: 'Fakturu vystaví sama',
-    vyuctovani: `Vyúčtování, vystaví ho One SEIL. Souhlasí s tím od ${ceskeDatum(prazskeDatum(udaje.vyuctovani_at))}`,
+    vyuctovani: `Vyúčtování, vystaví ho One SEIL. Souhlasí s tím od ${ceskeDatum(prazskeDatum(udaje.vyuctovani_at)).replace(/ /g, '\u00a0')}`,
   };
   const pole = (nazev, popisek, atributy, trida = '') => { const povinne = potreba.includes(['ulice', 'mesto', 'psc'].includes(nazev) ? 'adresa' : nazev); %>
             <div class="form-group <%= trida %>">
@@ -36,7 +36,7 @@
     <% if (!p.ico) { %><%- include('./pole', { pole: { label: 'Datum narození', name: 'vyplata_narozeni', stale: true, value: udaje.narozeni ? ceskeDatum(udaje.narozeni) : '' } }) %><% } %>
     <%- include('./pole', { pole: { label: 'Číslo účtu', name: 'vyplata_ucet', stale: true, value: udaje.ucet, tridaHodnoty: 'pole-mono' } }) %>
     <% } else { %>
-    <p class="plet-cela" style="margin:0 0 12px;">Zatím je nevyplnila, odměnu není kam poslat.</p>
+    <p class="plet-cela" style="margin:0 0 12px;font-size:14px;">Zatím je nevyplnila, odměnu není kam poslat.</p>
     <% } %>
     <%- include('./pole', { pole: { label: 'Doklad k odměně', name: 'vyplata_doklad', stale: true, trida: 'plet-cela', value: DOKLADY[doklad] } }) %>
     <div class="plet-cela jen-zobrazeni">

@@ -473,7 +473,7 @@ const NEJVYS_DOKLADU = 50;
  * `pouzito*` = kolik z něj odměny mají. `t` = jeho pohyb v bance.
  */
 const dokladySql = (sql, { ico, jmena, castka, uctenky }) => sql`(
-  SELECT 'faktura' AS typ, d.id, COALESCE(NULLIF(d.supplier_number, ''), d.number) AS cislo, d.internal_number,
+  SELECT 'faktura' AS typ, d.id, COALESCE(NULLIF(d.supplier_number, ''), d.number) AS cislo, d.number, d.internal_number,
          d.supplier AS dodavatel, d.total_amount - d.vat_amount AS bez_dph, d.total_amount AS celkem, d.issue_date AS den,
          d.status = 'Zaplacena' AS uhrazena, d.paid_date, d.bank_transaction_id AS pohyb, d.notes AS poznamka,
          COALESCE(ico_klic(d.supplier_ico) = ico_klic(${ico}), FALSE) AS sedi_ico,
@@ -484,7 +484,7 @@ const dokladySql = (sql, { ico, jmena, castka, uctenky }) => sql`(
                           FROM pletarky_odmeny x WHERE x.invoice_id = d.id AND x.stav = 'schvalena') odm
    WHERE d.type = 'received' AND d.status <> 'Storno' AND d.currency = 'CZK'
   UNION ALL
-  SELECT 'uctenka', d.id::text, COALESCE(d.number, ''), d.internal_number,
+  SELECT 'uctenka', d.id::text, COALESCE(d.number, ''), d.number, d.internal_number,
          d.vendor, d.total_amount - d.vat_amount, d.total_amount, d.receipt_date,
          FALSE, NULL, d.bank_tx_id, COALESCE(d.notes, ''),
          COALESCE(ico_klic(d.vendor_ico) = ico_klic(${ico}), FALSE),
@@ -583,9 +583,10 @@ export async function podkladySchvaleni(sql, osloveniId, { now = new Date(), are
 /**
  * Doklady, ze kterých obsluha vybírá u Přiřadit fakturu a Už vyplaceno: v Kč
  * a bez odměny za posledních 90 dnů, nahoře ty, které sedí na IČO, jméno
- * a částku. S `hledat` (číslo dokladu nebo jeho část, i interní) bez ohledu na
- * stáří a u Už vyplaceno i ty, které už nesou jinou zakázku, dokud z nich něco
- * zbývá. `uctenky` = nabídnout i účtenky (Už vyplaceno). Tvar nactiDoklady().
+ * a částku. S `hledat` (číslo od dodavatele, číslo ze seznamu faktur, interní
+ * číslo, nebo jen jeho část) bez ohledu na stáří a u Už vyplaceno i ty, které už
+ * nesou jinou zakázku, dokud z nich něco zbývá. `uctenky` = nabídnout i účtenky
+ * (Už vyplaceno). Tvar nactiDoklady().
  */
 export async function nabidkaDokladu(sql, osloveniId, { uctenky = false, hledat = '', now = new Date() } = {}) {
   const nacteno = await nactiKeSchvaleni(sql, osloveniId);
@@ -594,7 +595,7 @@ export async function nabidkaDokladu(sql, osloveniId, { uctenky = false, hledat 
   const podobne = `%${escapujLike(cislo ?? '')}%`;
   return nactiDoklady(sql, { ...await hledaneDoklady(sql, nacteno.r, nacteno.udaje), uctenky }, {
     podminka: cislo
-      ? sql`(n.cislo ILIKE ${podobne} OR n.internal_number ILIKE ${podobne})
+      ? sql`(n.cislo ILIKE ${podobne} OR n.number ILIKE ${podobne} OR n.internal_number ILIKE ${podobne})
             AND (n.u_odmeny IS NULL OR (${uctenky}::boolean AND n.u_odmeny = 'drive' AND n.celkem > n.pouzito_celkem))`
       : sql`n.u_odmeny IS NULL AND n.den >= ${pridejDny(prazskeDatum(now), -DOKLADY_DNU)}`,
     poradi: sql`(n.sedi_ico::int + n.sedi_jmeno::int + n.sedi_castka::int) DESC`, limit: NEJVYS_DOKLADU,

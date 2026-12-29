@@ -137,12 +137,14 @@ describe('Odměny pletařkám proti serveru', { skip: PRESKOCIT }, () => {
   const zaplacena = async (o, dne = pred(1)) => { await od.zaplat({ receipt_id: o.o.receipt_id, invoice_id: o.o.invoice_id }, { dne }); return o; };
 
   const naSchvaleni = (x, konec = '') => `${CESTA}/schvalit/${x.o}${konec}`;
+  /** Dny a částky mají na stránce pevné mezery. V testu na nich nezáleží a hledaný den by se s nimi nenašel. */
+  const html = async (res) => (await res.text()).replace(/\u00a0/g, ' ');
   /** Stránka jako HTML, čeká 200. */
   async function stranka(url, kdo = ucetni) {
     const res = await kdo.get(url);
     assert.equal(res.status, 200, `${url}: ${res.status}`);
     assert.equal(res.headers.get('cache-control'), 'no-store', 'stránka s údaji se v prohlížeči neukládá');
-    return res.text();
+    return html(res);
   }
 
   /** Formulář stránky, jak ho prohlížeč odešle: { akce, pole: [[jméno, hodnota]], potvrzeni, html, otevreny }. */
@@ -160,10 +162,10 @@ describe('Odměny pletařkám proti serveru', { skip: PRESKOCIT }, () => {
   /** Zápis neprošel: 422, důvod v hlášce, nic dalšího. Vrací HTML. */
   async function neproslo(res, duvod) {
     assert.equal(res.status, 422);
-    const html = await res.text();
-    const hlaska = znacka(html, 'data-neproslo');
+    const obsah = await html(res);
+    const hlaska = znacka(obsah, 'data-neproslo');
     assert.ok(hlaska?.includes(duvod), `hláška: ${hlaska}`);
-    return html;
+    return obsah;
   }
   /** Celý řádek odměny, jejího dokladu a počty okolo. Dvě porovnání po sobě: nezměnilo se nic. */
   const vse = async (o) => ({
@@ -209,7 +211,7 @@ describe('Odměny pletařkám proti serveru', { skip: PRESKOCIT }, () => {
       assert.ok(radek(bezCeny).includes('Cena za práci chybí. Domluvte se na ní a odměnu schvalte.') && !radek(bezCeny).includes('Kč'));
       assert.ok(radek(predani).includes('Zapište na kartě zakázky, kdy pletařka kus předala.'));
       assert.match(radek(ceka), /Půjde schválit \d+\. \d+\. \d{4}, nebo hned, jak zákazník balík převezme\./);
-      assert.ok(radek(cast).includes('Domluvte se na části odměny a schvalte ji.') && !radek(cast).includes('Kč'));
+      assert.ok(radek(cast).includes('Domluvte se na části odměny a schvalte ji.') && radek(cast).includes(' podle domluvy ') && !radek(cast).includes('Kč'));
       assert.ok(radek(faktura).includes('Fakturu vystaví pletařka sama. Až přijde, přiřaďte ji.'));
       for (const x of [udaje, predani, ceka, faktura]) assert.ok(radek(x).endsWith('Otevřít'), 'tlačítko neslibuje schválení');
     });
@@ -450,6 +452,27 @@ describe('Odměny pletařkám proti serveru', { skip: PRESKOCIT }, () => {
       assert.ok(znacka(html, 'data-existujici-doklad').startsWith(`U téhle zakázky už je doklad HOT-${od.r} na 800 Kč. Nejde o tutéž odměnu?`));
       assert.ok(html.includes(`href="${naSchvaleni(x)}/vyplaceno?hledat=HOT-${od.r}"`) && !html.includes(`/faktura?hledat=HOT-${od.r}"`), 'účtenku nejde přiřadit jako fakturu');
       assert.ok(html.includes('Schválit a vystavit doklad'), 'neblokuje');
+      assert.equal(text(html).split('Už vyplaceno').length, 2, 'tlačítko je na stránce jednou, dole by bylo podruhé');
+
+      // Faktura jde i přiřadit. U pletařky, která fakturu posílá sama, je Přiřadit fakturu i hlavní krok.
+      const sIco = await zakazka(VYUCTOVANI);
+      await fakturaOd({ supplier_number: `SAMA-${od.r}` });
+      const uVyuctovani = await stranka(naSchvaleni(sIco));
+      assert.ok(uVyuctovani.includes(`href="${naSchvaleni(sIco)}/faktura?hledat=SAMA-${od.r}"`) && !uVyuctovani.includes(`href="${naSchvaleni(sIco)}/faktura"`));
+      const sama = await zakazka(VLASTNI);
+      const uVlastni = await stranka(naSchvaleni(sama));
+      assert.ok(uVlastni.includes(`href="${naSchvaleni(sama)}/faktura?hledat=SAMA-${od.r}"`) && uVlastni.includes(`href="${naSchvaleni(sama)}/faktura" class="btn btn-primary"`));
+    });
+
+    test('po lhůtě: schválit jde a zaplatit se má hned, co schválit nejde, se má hned vyřídit', async () => {
+      const DAVNO = { predano_at: kdyPred(45), doruceno_at: kdyPred(40) };
+      const lhuta = ceskeDatum(pridejDny(pred(40), 14));
+      const kSchvaleni = await stranka(naSchvaleni(await zakazka({ osloveni: DAVNO })));
+      assert.ok(text(kSchvaleni).includes(`Lhůta byla do ${lhuta}, zaplaťte hned.`) && kSchvaleni.includes('Schválit a vystavit doklad'));
+      for (const volby of [{ udaje: null }, VLASTNI]) {
+        const t = text(await stranka(naSchvaleni(await zakazka({ ...volby, osloveni: DAVNO }))));
+        assert.ok(t.includes(`Lhůta byla do ${lhuta}, vyřiďte to hned.`) && !t.includes('zaplaťte hned'), t);
+      }
     });
 
     test('platba za zrušenou odměnu téže zakázky: upozorní dřív, než odejde podruhé', async () => {
@@ -595,7 +618,7 @@ describe('Odměny pletařkám proti serveru', { skip: PRESKOCIT }, () => {
     test('pletařka bez IČO fakturu nemá, stránka to řekne a doklady nenabízí', async () => {
       const x = await zakazka();
       const html = await stranka(naSchvaleni(x, '/faktura'));
-      assert.ok(znacka(html, 'data-prekazka').startsWith('Pletařka nemá IČO.') && !html.includes('data-doklad='));
+      assert.ok(znacka(html, 'data-prekazka').startsWith('Pletařka nemá IČO.') && !html.includes('data-doklad=') && !html.includes('<dt>'));
       assert.ok(!(await stranka(naSchvaleni(x))).includes(`href="${naSchvaleni(x)}/faktura"`), 'ani na stránce schválení');
     });
 
@@ -604,6 +627,11 @@ describe('Odměny pletařkám proti serveru', { skip: PRESKOCIT }, () => {
       const stara = await fakturaOd({ supplier_number: `STARA-${od.r}`, issue_date: pred(200) });
       assert.ok(!(await stranka(naSchvaleni(x, '/faktura'))).includes(stara.id));
       assert.ok((await stranka(naSchvaleni(x, `/faktura?hledat=stara-${od.r}`))).includes(stara.id));
+      // V seznamu Přijatých faktur stojí číslo z POHODY nebo interní číslo, ne číslo od dodavatele.
+      const zPohody = await fakturaOd({ number: `POH-${od.r}`, internal_number: `INT-${od.r}` });
+      for (const cislo of [`POH-${od.r}`, `int-${od.r}`, zPohody.supplier_number]) {
+        assert.ok((await stranka(naSchvaleni(x, `/faktura?hledat=${cislo}`))).includes(zPohody.id), cislo);
+      }
       const html = await stranka(naSchvaleni(x, `/faktura?hledat=${encodeURIComponent('"><script>x</script>')}`));
       assert.ok(!html.includes('<script>x</script>') && text(html).includes('Žádný doklad s tímhle číslem'));
     });
@@ -660,6 +688,9 @@ describe('Odměny pletařkám proti serveru', { skip: PRESKOCIT }, () => {
       const li = new RegExp(`<li data-doklad="faktura:${f.id}">[\\s\\S]*?</li>`).exec(html)[0];
       assert.ok(text(li).includes(VETA) && !li.includes('<form') && li.includes(`href="${naSchvaleni(x)}/faktura?hledat=${f.supplier_number}"`));
       assert.ok(li.includes(`href="/ucetnictvi/prijate-faktury/${f.public_id}"`), 'odkaz na fakturu');
+      const bezIco = await zakazka();
+      const uBezIco = new RegExp(`<li data-doklad="faktura:${f.id}">[\\s\\S]*?</li>`).exec(await stranka(naSchvaleni(bezIco, '/vyplaceno')))[0];
+      assert.ok(text(uBezIco).endsWith('přiřaďte k ní platbu v Bance, nebo ji označte jako zaplacenou.'), 'bez IČO fakturu přiřadit nejde a stránka to nenabízí');
       const zpet = await neproslo(await ucetni.post(naSchvaleni(x, '/vyplaceno'), { typ: 'faktura', id: f.id, k_vyplate: '800', dne: pred(1) }), VETA);
       assert.equal(text(new RegExp(`<li data-doklad="faktura:${f.id}">[\\s\\S]*?</li>`).exec(zpet)[0]).split(VETA).length, 2, 'důvod je u dokladu jednou');
       assert.deepEqual([(await od.odmeny(x)).length, (await od.fakturaPodleId(f.id)).status], [0, 'Nezaplacena']);
@@ -723,7 +754,8 @@ describe('Odměny pletařkám proti serveru', { skip: PRESKOCIT }, () => {
       const html = await stranka(o.url);
       assert.ok(html.includes(await qrPlatbaDataUri({ iban: IBAN, amount: 968, variableSymbol: o.o.vs, message: `Odměna ${o.o.cislo}` })));
       assert.ok(text(html).includes('Zaplaťte 968 Kč do') && text(html).includes('Odměna 968 Kč (800 Kč + DPH)'));
-      assert.equal(znacka(html, 'data-platce'), 'Než zaplatíte, ověřte v registru plátců, že není nespolehlivý a že má zveřejněný tenhle účet.');
+      assert.equal(znacka(html, 'data-platce'),
+        'Než zaplatíte, ověřte v registru plátců DPH, že pletařka není nespolehlivý plátce a že má zveřejněný tenhle účet. Když něco z toho nesedí, neplaťte a zeptejte se účetní.');
     });
 
     test('faktura bez číslic v čísle: symbol žádný, a účet, který QR kód nesvede, jde opsat', async () => {
@@ -785,10 +817,14 @@ describe('Odměny pletařkám proti serveru', { skip: PRESKOCIT }, () => {
         bezUctu(html, veta);
         assert.ok(!html.includes('data-platba') && !text(html).includes('Zaplaťte'), veta);
         assert.equal(text(html).includes('Zaplacenou odměnu už zrušit nejde. Jen když je k ní omylem přiřazená cizí platba, zrušte párování v Bance.'), o === zBanky);
-        if (hlavni) assert.ok(formular(html, hlavni).otevreny, 'čím se to vyřeší, je rovnou otevřené');
+        if (!hlavni) continue;
+        assert.equal(formulare(html).filter((f) => f.akce === o.url + hlavni).length, 1, 'na stránce jednou');
+        const nahore = html.slice(html.indexOf('data-veta'), html.indexOf('id="oOdmene"'));
+        assert.match(nahore, /<summary class="btn btn-primary">/, 'čím se to vyřeší, je hned pod větou');
+        assert.ok(nahore.includes(`action="${o.url}${hlavni}"`) && !formular(html, hlavni).otevreny);
       }
       const html = await stranka(vedena.url);
-      assert.ok(text(html).includes('Když peníze ještě neodešly, otevřete fakturu a změňte její stav na Nezaplacená. QR kód se tu potom objeví.'));
+      assert.ok(text(html).includes('Když už pletařka peníze má, zapište to přes Zaplaceno jinak. Když peníze ještě neodešly, otevřete fakturu a změňte její stav na Nezaplacená. QR kód se tu potom objeví.'));
       assert.ok(html.includes(`href="/ucetnictvi/prijate-faktury/${(await od.fakturaPodleId(vedena.o.invoice_id)).public_id}"`));
       assert.ok(text(await stranka(vedena.url, jen)).includes('Když peníze ještě neodešly, požádejte toho, kdo má Přijaté faktury, ať změní stav faktury na Nezaplacená.'));
     });
@@ -798,7 +834,7 @@ describe('Odměny pletařkám proti serveru', { skip: PRESKOCIT }, () => {
       await od.pohyb({ variable_symbol: o.o.vs, transaction_date: '2018-05-14' });
       const html = await stranka(o.url);
       assert.equal(znacka(html, 'data-veta'), 'V bance už je za tuhle zakázku platba. Než zaplatíte, podívejte se na ni.');
-      assert.ok(znacka(html, 'data-platby-navic').startsWith('V bance je k téhle odměně ještě jiná platba: 800 Kč z 14. 5. 2018. Nešly peníze dvakrát, nebo se nevrátily?'));
+      assert.ok(znacka(html, 'data-platby-navic').startsWith('V bance je platba se stejným variabilním symbolem a částkou: 800 Kč z 14. 5. 2018. K téhle odměně ale přiřazená není.'));
       assert.match(html, new RegExp(`href="/ucetnictvi/banka\\?q=${o.o.vs}(&(amp;)?ucet=\\d+)?"`));
       assert.ok(html.indexOf('data-presto') < html.indexOf('data-platba>') && !/data-presto open/.test(html));
       assert.ok(text(html).includes(`Když jsou to peníze za tuhle odměnu, přiřaďte platbu v Bance k dokladu ${o.o.cislo} a znovu neplaťte.`));

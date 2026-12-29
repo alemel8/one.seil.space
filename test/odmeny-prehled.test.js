@@ -20,7 +20,7 @@ import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze } from './pomocnici/server.js';
 import { DNES, IBAN, ICO, JINY_IBAN, JINY_UCET, NOW, S_VYUCTOVANIM, UCET, UDAJE, den, kdy, odmenyKTestu } from './pomocnici/odmeny.js';
 import {
-  VETY_NEPLATIT, coSOdmenou, kc, nactiOdmenu, odkazDoBanky, odmenyKVyplate, platbyNavic, platbyZaZrusene, procNeplatit, ukonceneOdmeny,
+  VETY_NEPLATIT, coSOdmenou, datum, kc, nactiOdmenu, odkazDoBanky, odmenyKVyplate, pevne, platbyNavic, platbyZaZrusene, procNeplatit, ukonceneOdmeny,
   vetaJinehoUctu, vetaPlateb, vetaPlatebZaZrusene, vetaPrehledu, vyplaceneOdmeny, zakazkyKeSchvaleni, zpravaPlatby,
 } from '../src/odmeny-prehled.js';
 import { bezOdmeny, dokoncitDoklad, priraditFakturu, ulozNesouhlas, uzVyplaceno, vyriditNesouhlas, zapsatPlatbu, zrusitOdmenu } from '../src/pletarky-odmeny.js';
@@ -38,15 +38,24 @@ describe('věty o penězích', () => {
     assert.deepEqual(['1500.00', 800, '968.50', '0.05', '1234567'].map((n) => mezery(kc(n))), ['1 500 Kč', '800 Kč', '968,50 Kč', '0,05 Kč', '1 234 567 Kč']);
   });
 
-  test('platba navíc: u schválené a u zrušené jiná věta, bez platby žádná', () => {
-    assert.equal(vetaPlateb([]), null);
-    assert.equal(mezery(vetaPlateb([platba('1500.00', '2027-04-01')])),
+  test('den a částka se na telefonu nerozdělí na dva řádky', () => {
+    assert.deepEqual([kc('1500'), datum('2027-04-01'), datum(null)], ['1\u00a0500\u00a0Kč', '1.\u00a04.\u00a02027', '']);
+    assert.equal(pevne('Půjde schválit 12. 1. 2027, nebo hned. Bylo to 800 Kč.'), 'Půjde schválit 12.\u00a01.\u00a02027, nebo hned. Bylo to 800\u00a0Kč.');
+  });
+
+  test('platba navíc: u zaplacené, nezaplacené a zrušené jiná věta, bez platby žádná', () => {
+    for (const stav of ['zaplacena', 'nezaplacena', 'zrusena']) assert.equal(vetaPlateb([], stav), null);
+    assert.equal(mezery(vetaPlateb([platba('1500.00', '2027-04-01')], 'zaplacena')),
       'V bance je k téhle odměně ještě jiná platba: 1 500 Kč z 1. 4. 2027. Nešly peníze dvakrát, nebo se nevrátily?');
-    assert.equal(mezery(vetaPlateb([platba('800', '2027-04-01'), platba('800', '2027-04-02')])),
+    assert.equal(mezery(vetaPlateb([platba('800', '2027-04-01'), platba('800', '2027-04-02')], 'zaplacena')),
       'V bance jsou k téhle odměně ještě jiné platby: 800 Kč z 1. 4. 2027, 800 Kč z 2. 4. 2027. Nešly peníze dvakrát, nebo se nevrátily?');
-    assert.equal(mezery(vetaPlateb([platba('1500.00', '2027-04-01')], { zrusena: true })),
+    assert.equal(mezery(vetaPlateb([platba('800', '2027-04-01')], 'nezaplacena')),
+      'V bance je platba se stejným variabilním symbolem a částkou: 800 Kč z 1. 4. 2027. K téhle odměně ale přiřazená není.');
+    assert.equal(mezery(vetaPlateb([platba('800', '2027-04-01'), platba('800', '2027-04-02')], 'nezaplacena')),
+      'V bance jsou platby se stejným variabilním symbolem a částkou: 800 Kč z 1. 4. 2027, 800 Kč z 2. 4. 2027. K téhle odměně ale přiřazené nejsou.');
+    assert.equal(mezery(vetaPlateb([platba('1500.00', '2027-04-01')], 'zrusena')),
       'Odměna je zrušená, ale v bance je za ni platba 1 500 Kč z 1. 4. 2027. Než pošlete novou, ověřte, jestli peníze už neodešly.');
-    assert.equal(mezery(vetaPlateb([platba('800', '2027-04-01'), platba('800', '2027-04-02')], { zrusena: true })),
+    assert.equal(mezery(vetaPlateb([platba('800', '2027-04-01'), platba('800', '2027-04-02')], 'zrusena')),
       'Odměna je zrušená, ale v bance jsou za ni platby 800 Kč z 1. 4. 2027, 800 Kč z 2. 4. 2027. Než pošlete novou, ověřte, jestli peníze už neodešly.');
   });
 
@@ -92,7 +101,7 @@ describe('věty o penězích', () => {
   });
 
   test('žádná věta nemá dlouhou pomlčku', () => {
-    const vety = [...Object.values(VETY_NEPLATIT), vetaPlateb([platba('1', '2027-04-01')]), vetaPlateb([platba('1', '2027-04-01')], { zrusena: true }), vetaJinehoUctu(JINY_UCET, UCET)];
+    const vety = [...Object.values(VETY_NEPLATIT), ...['zaplacena', 'nezaplacena', 'zrusena'].map((stav) => vetaPlateb([platba('1', '2027-04-01')], stav)), vetaJinehoUctu(JINY_UCET, UCET)];
     assert.ok(vety.every((v) => !v.includes('\u2014')));
   });
 });
@@ -117,7 +126,8 @@ describe('co se zakázkou bez odměny', () => {
 describe('věta nad přehledem', () => {
   const zakazky = (...co) => co.map((k) => ({ co: k, schvalitOd: den(5) }));
   const odmena = (splatnost, neplatit = []) => ({ splatnost, neplatit });
-  const veta = (kSchvaleni, kVyplate) => vetaPrehledu({ kSchvaleni, kVyplate, dnes: DNES });
+  const poLhute = (...co) => co.map((k) => ({ co: k, schvalitOd: den(-20), splatnost: den(-1) }));
+  const veta = (kSchvaleni, kVyplate) => mezery(vetaPrehledu({ kSchvaleni, kVyplate, dnes: DNES }));
 
   test('nic: řekne to, a co se čeká', () => {
     assert.equal(veta([], []), 'Teď není co schvalovat ani platit.');
@@ -140,8 +150,22 @@ describe('věta nad přehledem', () => {
     assert.equal(veta([], [odmena(den(-2)), odmena(den(-1)), odmena(den(3))]), '3 odměny k zaplacení. U 2 už lhůta uplynula, zaplaťte je hned.');
   });
 
+  test('po lhůtě je i to, co ještě nikdo neschválil nebo co je potřeba vyřešit', () => {
+    assert.equal(veta(poLhute('schvalit'), []), '1 odměna ke schválení. Lhůta byla do 9. 3. 2027, vyřiďte ji hned.');
+    assert.equal(veta(poLhute('udaje'), []), 'U 1 odměny je potřeba něco doplnit nebo vyřešit. Lhůta byla do 9. 3. 2027, vyřiďte ji hned.');
+    assert.equal(veta(poLhute('schvalit'), [odmena('2027-04-01')]), '1 odměna ke schválení, 1 k zaplacení do 1. 4. 2027. U 1 už lhůta uplynula, vyřiďte ji hned.');
+    assert.equal(veta(poLhute('schvalit'), [odmena(den(-2)), odmena(den(3))]), '1 odměna ke schválení, 2 k zaplacení. U 2 už lhůta uplynula, vyřiďte je hned.');
+    assert.equal(veta(poLhute('schvalit', 'faktura'), []), '1 odměna ke schválení. U 2 už lhůta uplynula, vyřiďte je hned.');
+  });
+
+  test('faktura od pletařky, která nepřišla včas: napsat si o ni', () => {
+    assert.equal(veta(poLhute('faktura'), []), 'Teď není co schvalovat ani platit. Čekáme na 1 fakturu od pletařek. U 1 už lhůta k zaplacení uplynula, napište si o ni.');
+    assert.equal(veta([...poLhute('faktura', 'faktura'), ...zakazky('faktura')], []),
+      'Teď není co schvalovat ani platit. Čekáme na 3 faktury od pletařek. U 2 už lhůta k zaplacení uplynula, napište si o ně.');
+  });
+
   test('co se platit nesmí, se mezi zaplacení nepočítá, ani když je po lhůtě', () => {
-    assert.equal(veta([], [odmena(den(-1), ['platba'])]), 'U 1 odměny je potřeba něco doplnit nebo vyřešit.');
+    assert.equal(veta([], [odmena(den(-1), ['platba'])]), 'U 1 odměny je potřeba něco doplnit nebo vyřešit. Lhůta byla do 9. 3. 2027, vyřiďte ji hned.');
     assert.equal(veta(zakazky('udaje', 'predani'), [odmena(den(2), ['ucet'])]), 'U 3 odměn je potřeba něco doplnit nebo vyřešit.');
     assert.equal(veta(zakazky('schvalit', 'udaje'), [odmena(den(2), ['ucet']), odmena(den(3))]),
       '1 odměna ke schválení, 1 k zaplacení do 13. 3. 2027, u 2 dalších je potřeba něco doplnit nebo vyřešit.');

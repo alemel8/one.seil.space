@@ -18,6 +18,9 @@
   // Co sedí aspoň v něčem, je vidět hned, zbytek firemních dokladů je sbalený. Hledání ukáže všechno, co našlo.
   const sedi = doklady.filter(d => hledat || d.sedi.ico || d.sedi.jmeno || d.sedi.castka);
   const ostatni = doklady.filter(d => !sedi.includes(d));
+  // Název tlačítka je ve větě rovnou odkaz. Věty jsou pevné, nic od lidí v nich není.
+  const odkaz = (nazev, kam) => `<a href="${kam}" style="color:var(--link);">${nazev}</a>`;
+  const sOdkazem = (veta, nazev, kam) => veta.replace(nazev, () => odkaz(nazev, kam));
   const klicChyby = poChybe && doklady.some(d => `${d.typ}:${d.id}` === poChybe.doklad) ? poChybe.doklad : '';
 
   // Co na faktuře nesedí: [kód pro server, věta].
@@ -51,10 +54,12 @@
     <p class="odm-veta">Vyberte fakturu, kterou pletařka za tuhle zakázku poslala.</p>
     <p>Odměna se tím schválí a zaplatíte ji potom podle faktury na účet <span class="mono"><%= udaje.ucet %></span>. Pletařce nic neodejde.</p>
     <% } %>
+    <% if (!prekazka) { %>
     <dl class="pop-udaje">
       <dt>Odměna</dt><dd><%= p.kVyplate !== null ? kc(p.kVyplate) + (p.kVyplate !== p.cena ? ` (${kc(p.cena)} + DPH)` : '') : 'podle domluvy' + (p.cena !== null ? `, za celý kus měla být ${kc(p.cena)}` : '') %></dd>
       <% if (z.ico) { %><dt>IČO pletařky</dt><dd><%= z.ico %></dd><% } %>
     </dl>
+    <% } %>
   </div>
 
   <% if (!prekazka) { %>
@@ -88,8 +93,10 @@
           <% if (d.typ === 'faktura') { %><span class="badge badge-neutral"><%= d.vBance ? `Zaplacená z banky ${ceskeDatum(d.vyplacenoDne)}` : d.uhrazena ? 'Vedená jako zaplacená' : 'Nezaplacená' %></span><% } else if (d.vBance) { %><span class="badge badge-neutral">Zaplacená z banky <%= ceskeDatum(d.vyplacenoDne) %></span><% } %>
         </div>
         <% if (n) { %><div class="hlaska hlaska-chyba" role="alert" tabindex="-1" data-neproslo><strong>Nic se nezapsalo.</strong> <%= n.chyba %></div><% } %>
-        <% if (vyplaceno && d.typ === 'faktura' && !d.uhrazena && !d.vBance) { %>
-        <p class="sekundarni"><%= n?.chyba === NEUHRAZENA ? '' : NEUHRAZENA %><% if (z.ico) { %> <a href="<%= odkazy.schvaleni %>/faktura?hledat=<%= encodeURIComponent(d.cislo) %>" style="color:var(--link);">Přiřadit fakturu</a><% } %></p>
+        <% if (vyplaceno && d.typ === 'faktura' && !d.uhrazena && !d.vBance) {
+             // Bez IČO přiřadit fakturu nejde, věta o tom tam nebude.
+             const priradit = `${odkazy.schvaleni}/faktura?hledat=${encodeURIComponent(d.cislo)}`; const uzRekla = n?.chyba === NEUHRAZENA; %>
+        <p class="sekundarni"><%- !z.ico ? (uzRekla ? '' : NEUHRAZENA.replace(' Jestli ne, použijte Přiřadit fakturu.', '')) : uzRekla ? odkaz('Přiřadit fakturu', priradit) : sOdkazem(NEUHRAZENA, 'Přiřadit fakturu', priradit) %></p>
         <% } else if (vyplaceno) { %>
         <details class="pop-odpoved" <%= n || doklady.length === 1 ? 'open' : '' %>>
           <summary class="btn btn-outline btn-sm">Vybrat…</summary>
@@ -125,8 +132,8 @@
             <div><button type="submit" class="btn btn-primary btn-sm">Zapsat jako vyplacené</button></div>
           </form>
         </details>
-        <% } else if (d.uhrazena && !d.vBance) { %>
-        <p class="sekundarni"><%= n?.chyba === UHRAZENA ? '' : UHRAZENA %> <a href="<%= odkazy.schvaleni %>/vyplaceno?hledat=<%= encodeURIComponent(d.cislo) %>" style="color:var(--link);">Už vyplaceno</a></p>
+        <% } else if (d.uhrazena && !d.vBance) { const uz = `${odkazy.schvaleni}/vyplaceno?hledat=${encodeURIComponent(d.cislo)}`; %>
+        <p class="sekundarni"><%- n?.chyba === UHRAZENA ? odkaz('Už vyplaceno', uz) : sOdkazem(UHRAZENA, 'Už vyplaceno', uz) %></p>
         <% } else { const chybaDuvodu = chybaPole(n, 'duvod', 'duvod'); %>
         <% nesedi.forEach(([kod, veta]) => { %><p class="odm-poznamka-stop" data-rozdil="<%= kod %>"><%= veta %></p><% }) %>
         <% const formular = () => { %>

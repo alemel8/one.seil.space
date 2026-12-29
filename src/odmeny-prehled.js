@@ -18,10 +18,16 @@ import { ZABOR_PLATI } from './pletarky-postup.js';
 import { vyplacenoSql } from './pletarky-vyplata.js';
 import { jmenoPletarky } from './pletarky-zakazky.js';
 
+/** Text, ve kterém se den ani částka nerozdělí na dva řádky: „1. 4. 2027“ a „1 500 Kč“ mají pevné mezery. */
+export const pevne = (text) => text.replace(/(\d\.) (?=\d)|(\d) (?=Kč)/g, '$1$2\u00a0');
+
+/** Den pro obsluhu: „1. 4. 2027“. */
+export const datum = (den) => pevne(ceskeDatum(den));
+
 /** Částka pro obsluhu: „1 500 Kč“, s haléři „968,50 Kč“. */
 export function kc(castka) {
   const n = Number(castka);
-  return `${n.toLocaleString('cs-CZ', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 })} Kč`;
+  return pevne(`${n.toLocaleString('cs-CZ', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 })} Kč`);
 }
 
 /** „1 odměna“, „2 odměny“, „5 odměn“. */
@@ -96,15 +102,18 @@ export function platbyZaZrusene(sql, osloveniId) {
   `;
 }
 
-const vyjmenuj = (platby) => platby.map((p) => `${kc(p.castka)} z ${ceskeDatum(p.den)}`).join(', ');
+const vyjmenuj = (platby) => platby.map((p) => `${kc(p.castka)} z ${datum(p.den)}`).join(', ');
 
 const NEZ_POSLETE = 'Než pošlete novou, ověřte, jestli peníze už neodešly.';
 
-/** Upozornění na platby z platbyNavic(), `zrusena` = odměna je zrušená. Bez plateb null. */
-export function vetaPlateb(platby, { zrusena = false } = {}) {
+/** Upozornění na platby z platbyNavic(), `stav` odměny = 'zaplacena' | 'nezaplacena' | 'zrusena'. Bez plateb null. */
+export function vetaPlateb(platby, stav) {
   if (!platby.length) return null;
   const jedna = platby.length === 1;
-  if (zrusena) return `Odměna je zrušená, ale v bance ${jedna ? 'je za ni platba' : 'jsou za ni platby'} ${vyjmenuj(platby)}. ${NEZ_POSLETE}`;
+  if (stav === 'zrusena') return `Odměna je zrušená, ale v bance ${jedna ? 'je za ni platba' : 'jsou za ni platby'} ${vyjmenuj(platby)}. ${NEZ_POSLETE}`;
+  if (stav === 'nezaplacena') {
+    return `V bance ${jedna ? 'je platba' : 'jsou platby'} se stejným variabilním symbolem a částkou: ${vyjmenuj(platby)}. K téhle odměně ale ${jedna ? 'přiřazená není' : 'přiřazené nejsou'}.`;
+  }
   return `V bance ${jedna ? 'je k téhle odměně ještě jiná platba' : 'jsou k téhle odměně ještě jiné platby'}: ${vyjmenuj(platby)}. Nešly peníze dvakrát, nebo se nevrátily?`;
 }
 
@@ -260,18 +269,20 @@ export async function zakazkyKeSchvaleni(sql, dnes) {
  * Věta nad přehled: co je teď potřeba, s lhůtou, která už uplynula, dvě.
  * `kSchvaleni` = zakazkyKeSchvaleni(), `kVyplate` = odmenyKVyplate(). K zaplacení
  * se počítá jen odměna, u které zaplacení nic nebrání, ostatní jsou mezi těmi,
- * u kterých je napřed potřeba něco doplnit nebo vyřešit.
+ * u kterých je napřed potřeba něco doplnit nebo vyřešit. Lhůta se hlídá u všech,
+ * i u těch, které ještě nikdo neschválil.
  */
 export function vetaPrehledu({ kSchvaleni, kVyplate, dnes }) {
   const kolik = (...co) => kSchvaleni.filter((r) => co.includes(r.co)).length;
   const schvalit = kolik('schvalit');
   const zaplatit = kVyplate.filter((odm) => !odm.neplatit.length);
-  const poLhute = zaplatit.filter((odm) => odm.splatnost < dnes);
+  const poLhute = [...kSchvaleni, ...kVyplate].filter((r) => r.splatnost && r.splatnost < dnes);
+  const faktury = kolik('faktura');
   const resit = kolik('udaje', 'predani') + kVyplate.length - zaplatit.length;
 
   const casti = schvalit ? [`${pocet(schvalit, 'odměna', 'odměny', 'odměn')} ke schválení`] : [];
   if (zaplatit.length) {
-    const doKdy = poLhute.length ? '' : `${zaplatit.length > 1 ? ', nejbližší' : ''} do ${ceskeDatum(zaplatit[0].splatnost)}`;
+    const doKdy = zaplatit[0].splatnost < dnes ? '' : `${zaplatit.length > 1 ? ', nejbližší' : ''} do ${datum(zaplatit[0].splatnost)}`;
     casti.push(`${schvalit ? zaplatit.length : pocet(zaplatit.length, 'odměna', 'odměny', 'odměn')} k zaplacení${doKdy}`);
   }
   if (resit) {
@@ -281,14 +292,15 @@ export function vetaPrehledu({ kSchvaleni, kVyplate, dnes }) {
 
   if (!casti.length) {
     const [ceka] = kSchvaleni.filter((r) => r.co === 'ceka');
-    const faktury = kolik('faktura');
     const dal = faktury ? ` Čekáme na ${pocet(faktury, 'fakturu', 'faktury', 'faktur')} od pletařek.`
-      : ceka ? ` Nejbližší odměna půjde schválit ${ceskeDatum(ceka.schvalitOd)}.` : '';
-    return `Teď není co schvalovat ani platit.${dal}`;
+      : ceka ? ` Nejbližší odměna půjde schválit ${datum(ceka.schvalitOd)}.` : '';
+    const napsat = poLhute.length ? ` U ${poLhute.length} už lhůta k zaplacení uplynula, napište si o ${poLhute.length === 1 ? 'ni' : 'ně'}.` : '';
+    return `Teď není co schvalovat ani platit.${dal}${napsat}`;
   }
+  const udelat = poLhute.every((r) => zaplatit.includes(r)) ? 'zaplaťte' : 'vyřiďte';
   const hned = !poLhute.length ? ''
-    : zaplatit.length === 1 ? ` Lhůta byla do ${ceskeDatum(poLhute[0].splatnost)}, zaplaťte ji hned.`
-      : ` U ${poLhute.length} už lhůta uplynula, zaplaťte ${poLhute.length === 1 ? 'ji' : 'je'} hned.`;
+    : schvalit + zaplatit.length + resit + faktury === 1 ? ` Lhůta byla do ${datum(poLhute[0].splatnost)}, ${udelat} ji hned.`
+      : ` U ${poLhute.length} už lhůta uplynula, ${udelat} ${poLhute.length === 1 ? 'ji' : 'je'} hned.`;
   return `${casti.join(', ')}.${hned}`;
 }
 

@@ -33,7 +33,7 @@
     <div class="card-header"><h2 class="pop-nadpis" id="keSchvaleni">Ke schválení</h2></div>
     <% if (kSchvaleni.length) { %>
     <div class="table-wrapper" style="border:none;">
-      <table class="data-table" style="min-width:0;">
+      <table class="data-table odm-seznam" style="min-width:0;">
         <thead><tr><th>Zakázka</th><th class="hide-mobile">Pletařka</th><th class="num mobil">Odměna</th><th class="hide-mobile">Zaplatit do</th><th class="mobil" aria-label="Akce"></th></tr></thead>
         <tbody>
           <% kSchvaleni.forEach(r => {
@@ -50,7 +50,7 @@
               <% if (r.splatnost) { %><div class="odm-jen-mobil odm-poznamka<%= poLhute ? ' odm-poznamka-stop' : '' %>"><%= poLhute ? 'Lhůta byla do' : 'Zaplatit do' %> <%= ceskeDatum(r.splatnost) %></div><% } %>
             </td>
             <td class="hide-mobile"><%= r.jmeno %></td>
-            <td class="num mobil"><%= r.kVyplate === null ? 'domluvte se' : kc(r.kVyplate) %></td>
+            <td class="num mobil"><%= r.kVyplate === null ? 'podle domluvy' : kc(r.kVyplate) %></td>
             <td class="hide-mobile<%= poLhute ? ' odm-poznamka-stop' : '' %>"><%= r.splatnost ? `${poLhute ? 'lhůta byla do ' : ''}${ceskeDatum(r.splatnost)}` : '–' %></td>
             <td class="mobil"><a href="<%= cesta %>" class="btn <%= r.co === 'schvalit' ? 'btn-primary' : 'btn-outline' %> btn-sm" aria-label="<%= r.co === 'schvalit' ? 'Schválit' : 'Otevřít' %> odměnu za zakázku <%= r.z.cislo %>"><%= r.co === 'schvalit' ? 'Schválit…' : 'Otevřít' %></a></td>
           </tr>
@@ -67,7 +67,7 @@
     <div class="card-header"><h2 class="pop-nadpis" id="kVyplate">K výplatě</h2></div>
     <% if (kVyplate.length) { %>
     <div class="table-wrapper" style="border:none;">
-      <table class="data-table" style="min-width:0;">
+      <table class="data-table odm-seznam" style="min-width:0;">
         <thead><tr><th>Doklad</th><th class="hide-mobile">Pletařka</th><th class="num mobil">Odměna</th><th class="hide-mobile">Zaplatit do</th><th class="mobil" aria-label="Akce"></th></tr></thead>
         <tbody>
           <% kVyplate.forEach(odm => {
@@ -110,14 +110,14 @@
     <% if (vyplacene.pletarky.length) { %>
       <% vyplacene.pletarky.forEach(p => { %>
       <details class="odm-pletarka"<%= vyplacene.pletarky.length === 1 ? ' open' : '' %>>
-        <summary><strong><%= p.jmeno %></strong><span data-soucet><%= pocet(p.odmeny.length, 'odměna', 'odměny', 'odměn') %>, <%= kc(p.celkem) %></span></summary>
+        <summary><span class="odm-pletarka-radek"><strong><%= p.jmeno %></strong><span data-soucet><%= pocet(p.odmeny.length, 'odměna', 'odměny', 'odměn') %>, <%= kc(p.celkem) %></span></span></summary>
         <div class="table-wrapper" style="border:none;">
-          <table class="data-table" style="min-width:0;">
+          <table class="data-table odm-seznam" style="min-width:0;">
             <thead><tr><th>Zaplaceno</th><th class="hide-mobile">Doklad</th><th class="hide-mobile">Zakázka</th><th class="num mobil">Odměna</th><th class="mobil" aria-label="Akce"></th></tr></thead>
             <tbody>
               <% p.odmeny.forEach(odm => { %>
               <tr data-vyplacena="<%= odm.public_id %>">
-                <td class="odm-zalamuje"><%= ceskeDatum(odm.den) %><div class="odm-jen-mobil sekundarni"><%= odm.cislo || DRUHY[odm.druh] %>, <%= odm.poptavka_cislo %></div></td>
+                <td class="odm-zalamuje"><%= ceskeDatum(odm.den) %><div class="odm-jen-mobil sekundarni"><span class="odm-cele"><%= odm.cislo || DRUHY[odm.druh] %></span>, <span class="odm-cele"><%= odm.poptavka_cislo %></span></div></td>
                 <td class="hide-mobile"><span class="mono"><%= odm.cislo || '–' %></span></td>
                 <td class="hide-mobile odm-zalamuje"><%= odm.poptavka_cislo %><%= odm.nazev ? `, ${odm.nazev}` : '' %></td>
                 <td class="num mobil"><%= kc(odm.k_vyplate) %></td>
@@ -138,7 +138,7 @@
   <details class="card" data-ukoncene>
     <summary class="card-header" style="cursor:pointer;"><span class="pop-nadpis">Bez odměny a zrušené (<%= ukoncene.length %>)</span></summary>
     <div class="table-wrapper" style="border:none;">
-      <table class="data-table" style="min-width:0;">
+      <table class="data-table odm-seznam" style="min-width:0;">
         <thead><tr><th>Zakázka</th><th class="hide-mobile">Pletařka</th><th class="hide-mobile">Dne</th><th class="mobil">Stav</th><th class="mobil" aria-label="Akce"></th></tr></thead>
         <tbody>
           <% ukoncene.forEach(odm => { %>
