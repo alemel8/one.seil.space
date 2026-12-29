@@ -21,7 +21,7 @@ import { PRESKOCIT, lokalniDatabaze } from './pomocnici/server.js';
 import { DNES, IBAN, ICO, JINY_IBAN, JINY_UCET, NOW, S_VYUCTOVANIM, UCET, UDAJE, den, kdy, odmenyKTestu } from './pomocnici/odmeny.js';
 import {
   VETY_NEPLATIT, coSOdmenou, datum, kc, nactiOdmenu, odkazDoBanky, odmenyKVyplate, pevne, platbyNavic, platbyZaZrusene, procNeplatit, ukonceneOdmeny,
-  vetaJinehoUctu, vetaPlateb, vetaPlatebZaZrusene, vetaPrehledu, vyplaceneOdmeny, zakazkyKeSchvaleni, zpravaPlatby,
+  vetaJinehoUctu, vetaPlateb, vetaPlatebZaZrusene, vetaPrehledu, vyplaceneOdmeny, zakazkyKeSchvaleni, zaplaceneSNesouhlasem, zpravaPlatby,
 } from '../src/odmeny-prehled.js';
 import { bezOdmeny, dokoncitDoklad, priraditFakturu, ulozNesouhlas, uzVyplaceno, vyriditNesouhlas, zapsatPlatbu, zrusitOdmenu } from '../src/pletarky-odmeny.js';
 import { NEJISTE } from '../src/pletarky-postup.js';
@@ -323,6 +323,22 @@ describe('čtení pro obrazovky', { skip: PRESKOCIT }, () => {
       assert.deepEqual((await vRadku(nesouhlas)).neplatit, []);
       await sql`DELETE FROM pletarky_vyplatni_udaje WHERE pletarka_id = ${ucet.x.pl.id}`;
       assert.deepEqual((await vRadku(ucet)).neplatit, [], 'platí účet z dokladu');
+    });
+
+    test('nevyřízená zpráva pletařky k zaplacené odměně nezapadne; u nezaplacené, zrušené a vyřízené se nehlásí', async () => {
+      const [zBanky, jinakZaplacena, nezaplacena, zrusena, vyrizena, bezZpravy] = [await odmena(), await odmena('vyuctovani'), await odmena(), await odmena(), await odmena(), await odmena()];
+      const vsechny = [zBanky, jinakZaplacena, nezaplacena, zrusena, vyrizena];
+      for (const o of vsechny) {
+        const v = await ulozNesouhlas(sql, { shopId: shop.id, contactId: o.x.pl.contact_id, publicId: o.o.public_id, text: 'Nesedí částka.', now: NOW });
+        assert.equal(v.ok, true);
+      }
+      for (const o of [zBanky, vyrizena, bezZpravy]) await plat(o, { sparovat: true });
+      await jinak(jinakZaplacena);
+      await zrus(zrusena);
+      assert.equal((await vyriditNesouhlas(sql, { id: vyrizena.id })).ok, true);
+      const moje = new Set([...vsechny, bezZpravy].map((o) => Number(o.id)));
+      const radky = (await zaplaceneSNesouhlasem(sql)).filter((r) => moje.has(Number(r.id)));
+      assert.deepEqual(radky.map((r) => [Number(r.id), r.public_id, r.cislo, r.jmeno]), [zBanky, jinakZaplacena].map((o) => [Number(o.id), o.o.public_id, o.o.cislo, UDAJE.jmeno]));
     });
 
     test('jestli pletařka doklad dostala', async () => {

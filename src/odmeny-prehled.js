@@ -215,6 +215,19 @@ export async function vyplaceneOdmeny(sql, { rok = null } = {}) {
   };
 }
 
+/**
+ * Zaplacené odměny, ke kterým pletařka napsala, že v dokladu něco nesedí, a nikdo
+ * to nevyřídil. Zaplacením její zpráva nezmizí, na odpověď čeká dál.
+ */
+export function zaplaceneSNesouhlasem(sql) {
+  return sql`
+    SELECT odm.id, odm.public_id, odm.cislo, odm.prijemce->>'jmeno' AS jmeno
+      FROM pletarky_odmeny odm
+     WHERE odm.stav = 'schvalena' AND odm.nesouhlas_at IS NOT NULL AND ${vyplacenoSql(sql)} IS NOT NULL
+     ORDER BY odm.nesouhlas_at, odm.id
+  `;
+}
+
 const NEJVYS_UKONCENYCH = 100;
 
 /**

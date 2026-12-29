@@ -152,7 +152,7 @@ describe('Odměny pletařkám v prohlížeči', { skip: PRESKOCIT }, () => {
     await druha.odejde(() => druha.page.click('[data-schvalit] button[type=submit]'));
     const o = await jedina(x);
     assert.deepEqual([await prvni.url(), await druha.url()], [`${CESTA}/${o.public_id}?saved=schvaleno`, `${CESTA}/${o.public_id}?saved=uz`]);
-    assert.ok((await druha.text()).includes('Tahle zakázka už je vyřízená, tady je, jak to dopadlo. Podruhé se nic nezapsalo.'));
+    assert.ok((await druha.text()).includes('Odměna za tuhle zakázku už je schválená. Podruhé se nic nezapsalo.'));
     await prvni.page.close();
     await druha.page.close();
   });

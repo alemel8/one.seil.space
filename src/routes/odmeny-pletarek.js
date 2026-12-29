@@ -38,7 +38,7 @@ import {
 } from '../pletarky-odmeny.js';
 import {
   VETY_NEPLATIT, coSOdmenou, datum, kc, nactiOdmenu, odkazDoBanky, odmenyKVyplate, pevne, platbyNavic, platbyZaZrusene, procNeplatit, ukonceneOdmeny,
-  vetaJinehoUctu, vetaPlateb, vetaPlatebZaZrusene, vetaPrehledu, vyplaceneOdmeny, zakazkyKeSchvaleni, zpravaPlatby,
+  vetaJinehoUctu, vetaPlateb, vetaPlatebZaZrusene, vetaPrehledu, vyplaceneOdmeny, zakazkyKeSchvaleni, zaplaceneSNesouhlasem, zpravaPlatby,
 } from '../odmeny-prehled.js';
 import { posliSoubor } from './documents.js';
 
@@ -82,12 +82,13 @@ function hlaska(kod, odm) {
     odesel: 'Doklad pletařce odešel e-mailem.', posila: 'Doklad se pletařce právě posílá.', mozna: 'E-mail s dokladem možná neodešel, podívejte se níž.',
     neodesel: 'E-mail s dokladem ale neodešel, podívejte se níž.',
   }[odm.odeslani];
+  const uz = odm.stav === 'neni' ? 'Tahle zakázka už je zapsaná bez odměny.' : plati && `Odměna za tuhle zakázku už je ${odm.zaplaceno ? 'vyplacená' : 'schválená'}.`;
   switch (kod) {
     case 'schvaleno': return plati && ['ok', `Odměna je schválená. ${odeslani ?? ''}`.trim()];
     case 'prirazeno': return plati && ['ok', 'Faktura je přiřazená a odměna schválená. Pletařce se nic neposílalo.'];
     case 'vyplaceno': return plati && ['ok', 'Odměna je zapsaná jako vyplacená. Nic se neplatí ani neposílá.'];
     case 'bez': return odm.stav === 'neni' && ['ok', 'Zapsáno, zakázka je bez odměny.'];
-    case 'uz': return ['info', 'Tahle zakázka už je vyřízená, tady je, jak to dopadlo. Podruhé se nic nezapsalo.'];
+    case 'uz': return uz && ['info', `${uz} Podruhé se nic nezapsalo.`];
     case 'vyrizeno': return plati && ['ok', 'Zapsáno, doklad platí.'];
     case 'jinak': return plati && odm.zaplaceno && ['ok', 'Zapsáno, odměna je zaplacená.'];
     case 'zpet': return plati && odm.vyplaceno_dne === null && ['ok', odm.zaplaceno ? 'Vráceno. Odměna je dál vyplacená, platí podle platby v bance.' : 'Vráceno, odměna je zase k zaplacení.'];
@@ -139,11 +140,11 @@ export default async function odmenyPletarekRoutes(fastify) {
 
   fastify.get('/ucetnictvi/odmeny-pletarek', async (request, reply) => {
     const dnes = prazskeDatum(new Date());
-    const [kSchvaleni, kVyplate, vyplacene, ukoncene] = await Promise.all([
-      zakazkyKeSchvaleni(sql, dnes), odmenyKVyplate(sql), vyplaceneOdmeny(sql, { rok: Number(parametr(request.query.rok)) }), ukonceneOdmeny(sql),
+    const [kSchvaleni, kVyplate, vyplacene, ukoncene, nesouhlasy] = await Promise.all([
+      zakazkyKeSchvaleni(sql, dnes), odmenyKVyplate(sql), vyplaceneOdmeny(sql, { rok: Number(parametr(request.query.rok)) }), ukonceneOdmeny(sql), zaplaceneSNesouhlasem(sql),
     ]);
     return stranka(request, reply, 'odmeny-pletarek', 'Odměny pletařkám', {
-      kSchvaleni, kVyplate, vyplacene, ukoncene, veta: vetaPrehledu({ kSchvaleni, kVyplate, dnes }), VETY_NEPLATIT,
+      kSchvaleni, kVyplate, vyplacene, ukoncene, nesouhlasy, veta: vetaPrehledu({ kSchvaleni, kVyplate, dnes }), VETY_NEPLATIT,
     });
   });
 

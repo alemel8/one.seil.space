@@ -105,6 +105,21 @@
     <% if (platceDph) { %><p class="odm-poznamka-stop" data-platce>Než zaplatíte, ověřte v <a href="https://adisspr.mfcr.cz/dpr/DphReg" target="_blank" rel="noopener noreferrer" style="color:var(--link);">registru plátců DPH</a>, že pletařka není nespolehlivý plátce a že má zveřejněný tenhle účet. Když něco z toho nesedí, neplaťte a zeptejte se účetní.</p><% } %>
     <p data-po-zaplaceni>Každou odměnu plaťte zvlášť. Zaplaťte jen jednou. Na Vyplaceno se přepne, až banka platbu zaúčtuje a One SEIL ji stáhne. Když se to ani další pracovní den nestane, přiřaďte platbu v <% if (odkazy.banka) { %><a href="<%= odkazy.banka %>" style="color:var(--link);">Bance</a><% } else { %>Bance<% } %>.</p>
 <% };
+  // Zpráva pletařky, že v dokladu něco nesedí. Zaplacením nezmizí, dokud ji někdo nevyřídí. Po změně účtu doklad neplatí, zruší se.
+  const zpravaPletarky = () => { %>
+      <div class="odm-telo" data-nesouhlas>
+        <div><span class="sekundarni">Pletařka napsala <%= den(odm.nesouhlas_at) %>:</span><div class="odm-text"><%= odm.nesouhlas_text %></div></div>
+        <p><%= kZaplaceni ? 'Než zaplatíte, domluvte se s pletařkou. Když píše o jiném účtu, neměňte ho podle zprávy: změní si ho sama v účtu, nebo ho zapište až po zavolání na číslo, které máte z dřívějška.'
+          : 'Peníze už odešly. Domluvte se s pletařkou, a když doklad opravdu nesedí, zeptejte se účetní, jak ho opravit.' %></p>
+        <% if (hlavni !== 'zrusit') { %>
+        <form method="post" action="<%= cesta %>/vyrizeno" class="odm-akce" data-potvrdit="Platí doklad <%= odm.cislo %> na <%= castka %> beze změny? Zapište to, až když jste se s pletařkou <%= jmeno %> domluvili. Upozornění potom zmizí<%= neplatit.length === 1 ? ' a odměna půjde zaplatit' : '' %>." data-potvrdit-ano="Doklad platí">
+          <input type="hidden" name="videno" value="<%= odm.nesouhlas %>">
+          <button type="submit" class="btn btn-primary">Vyřízeno, doklad platí</button>
+          <% if (kZaplaceni) { %><span class="sekundarni">Když doklad nesedí, zrušte ho dole a schvalte odměnu znovu.</span><% } %>
+        </form>
+        <% } %>
+      </div>
+<% };
   const upozorneni = (u, znacka) => { %>
     <div class="hlaska hlaska-varovani" <%- znacka %>><%= u.text %><% if (u.odkaz) { %> <a href="<%= u.odkaz %>">Najít platbu v Bance</a><% } %></div>
 <% }; -%>
@@ -123,7 +138,7 @@
 <% if (chyba && !uFormulare) { %><div class="hlaska hlaska-chyba" role="alert" tabindex="-1" data-neproslo><%= chyba %></div><% } %>
 
 <div class="pop-sloupec">
-  <div class="odm-co-ted<%= kZaplaceni ? ' odm-co-ted-hned' : plati ? ' odm-co-ted-hotovo' : ' odm-co-ted-klid' %>">
+  <div class="odm-co-ted<%= kZaplaceni || (plati && odm.nesouhlas_at) ? ' odm-co-ted-hned' : plati ? ' odm-co-ted-hotovo' : ' odm-co-ted-klid' %>">
     <h2><%= kZaplaceni ? 'Co teď' : 'Jak to dopadlo' %></h2>
     <% if (kZaplaceni) { %>
       <% if (!neplatit.length) { %>
@@ -133,17 +148,7 @@
       <% }) } %>
       <% if (platbyNavic) upozorneni(platbyNavic, 'data-platby-navic'); %>
       <% if (platbyZrusenych) upozorneni(platbyZrusenych, 'data-platby-zrusenych'); %>
-      <% if (odm.nesouhlas_at) { %>
-      <div class="odm-telo" data-nesouhlas>
-        <div><span class="sekundarni">Pletařka napsala <%= den(odm.nesouhlas_at) %>:</span><div class="odm-text"><%= odm.nesouhlas_text %></div></div>
-        <p>Než zaplatíte, domluvte se s pletařkou. Když píše o jiném účtu, neměňte ho podle zprávy: změní si ho sama v účtu, nebo ho zapište až po zavolání na číslo, které máte z dřívějška.</p>
-        <form method="post" action="<%= cesta %>/vyrizeno" class="odm-akce" data-potvrdit="Platí doklad <%= odm.cislo %> na <%= castka %> beze změny? Zapište to, až když jste se s pletařkou <%= jmeno %> domluvili. Upozornění potom zmizí a odměna půjde zaplatit." data-potvrdit-ano="Doklad platí">
-          <input type="hidden" name="videno" value="<%= odm.nesouhlas %>">
-          <button type="submit" class="btn btn-primary">Vyřízeno, doklad platí</button>
-          <span class="sekundarni">Když doklad nesedí, zrušte ho dole a schvalte odměnu znovu.</span>
-        </form>
-      </div>
-      <% } %>
+      <% if (odm.nesouhlas_at) zpravaPletarky(); %>
       <% if (hlavni === 'jinak') { %>
       <p>Když už pletařka peníze má, zapište to přes Zaplaceno jinak. Když peníze ještě neodešly, <% if (odkazy.doklad) { %><a href="<%= odkazy.doklad %>" style="color:var(--link);">otevřete fakturu</a> a změňte její stav<% } else { %>požádejte toho, kdo má Přijaté faktury, ať změní stav faktury<% } %> na Nezaplacená. QR kód se tu potom objeví.</p>
 <% formularJinak(); } else if (hlavni === 'zrusit') { formularZruseni(); } %>
@@ -162,6 +167,9 @@
       <% if (rucne) { %><p data-jak>Zapsáno jako Zaplaceno jinak: <%= odm.vyplaceno_duvod %></p><% } %>
       <% if (platbyNavic) upozorneni(platbyNavic, 'data-platby-navic'); %>
       <% if (jinyProtiucet) { %><div class="hlaska hlaska-varovani" data-jiny-protiucet><%= jinyProtiucet %></div><% } %>
+      <% if (odm.nesouhlas_at) { %>
+      <p class="odm-poznamka-stop" data-veta="nesouhlas">Pletařka píše, že v dokladu něco nesedí.</p>
+<% zpravaPletarky(); } %>
     <% } else if (odm.stav === 'neni') { %>
       <p class="odm-veta" data-veta>Pletařka za tuhle zakázku nic nedostane.</p>
       <p>Zapsáno <%= den(odm.schvaleno_at) %><%= odm.schvalil_jmeno ? `, ${odm.schvalil_jmeno}` : '' %>. Důvod: <%= odm.duvod %></p>
@@ -212,7 +220,7 @@
         <% } %>
       </div>
       <% } %>
-      <% if (odm.nesouhlas_text && !odm.nesouhlas_at) { %><div data-vyrizeny-nesouhlas><span class="sekundarni">Pletařka k dokladu psala, je to vyřízené:</span><div class="odm-text"><%= odm.nesouhlas_text %></div></div><% } %>
+      <% if (odm.nesouhlas_text && !(plati && odm.nesouhlas_at)) { %><div data-vyrizeny-nesouhlas><span class="sekundarni">Pletařka k dokladu psala<%= odm.nesouhlas_at ? '' : ', je to vyřízené' %>:</span><div class="odm-text"><%= odm.nesouhlas_text %></div></div><% } %>
     </div>
   </section>
 

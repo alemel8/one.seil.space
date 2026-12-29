@@ -24,9 +24,12 @@
 </div>
 
 <div class="pop-sloupec">
-  <div class="odm-co-ted<%= kSchvaleni.some(r => r.co === 'schvalit') || kVyplate.length ? ' odm-co-ted-hned' : ' odm-co-ted-klid' %>">
+  <div class="odm-co-ted<%= kSchvaleni.some(r => ['schvalit', 'udaje', 'predani'].includes(r.co)) || kVyplate.length || nesouhlasy.length ? ' odm-co-ted-hned' : ' odm-co-ted-klid' %>">
     <h2>Co teď</h2>
     <p class="odm-veta" data-veta><%= veta %></p>
+    <% nesouhlasy.forEach(odm => { %>
+    <p data-nesouhlas="<%= odm.public_id %>">Pletařka <%= odm.jmeno %> píše, že v zaplaceném dokladu <%= odm.cislo %> něco nesedí. <a href="<%= url %>/<%= odm.public_id %>" style="color:var(--link);">Přečíst zprávu</a></p>
+    <% }) %>
   </div>
 
   <section class="card" aria-labelledby="keSchvaleni">
