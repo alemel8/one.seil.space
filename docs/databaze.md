@@ -624,7 +624,7 @@ registrací řádky mizí, i když po pletařce zůstane záznam.
 | `id` | BIGINT PK | `GENERATED ALWAYS AS IDENTITY` |
 | `public_id` | TEXT UNIQUE | |
 | `osloveni_id` | BIGINT → poptavky_pletarky (CASCADE) | |
-| `druh` | TEXT | `potvrzeni` (závazné potvrzení), `zbyva` (co k němu chybí), `kod` (číslo zásilky k hotovému kusu); CHECK |
+| `druh` | TEXT | `potvrzeni` (závazné potvrzení), `zbyva` (co k němu chybí, s klíčem `udaje` kam poslat odměnu), `kod` (číslo zásilky k hotovému kusu); CHECK |
 | `klic` | TEXT | Která zpráva téhož druhu to je (co chybí, číslo zásilky, pořadí); UNIQUE s `osloveni_id` a `druh` |
 | `data` | JSONB | Obsah e-mailu |
 | `pokus_at`, `pokusu` | TIMESTAMPTZ, SMALLINT | Začátek posledního pokusu a kolik jich bylo. Pokus mladší než 10 minut bez chyby = právě se odesílá, po třetím neúspěchu dál jen ručně |
@@ -1293,8 +1293,11 @@ Záznam vyřazené pletařky nechá jen oslovení bez textů a bez snímku smlou
 ostatní smaže taky. Smlouvy, nabídky, odmítnutí a souhlasy té, která podmínky
 odsouhlasila, předtím uloží `pletarky_archiv`. Profil se proto maže jen přes
 `smazatPletarku()`: smazaný účet (`crm_contact_shops`) by ho vzal kaskádou bez
-archivu. S rozpracovanou zakázkou, nebo když zrovna odchází závazné potvrzení,
-smazání ani odvolání neprojde (`aktivni-zakazka`).
+archivu. S rozpracovanou zakázkou, s nevyřízenou odměnou, nebo když zrovna
+odchází závazné potvrzení, smazání ani odvolání neprojde (`aktivni-zakazka`).
+Nevyřízená je odměna, na kterou má pletařka nárok a nikdo o ní nerozhodl, a schválená
+a nezaplacená (`maNevyrizenouOdmenu()` v `src/pletarky-odmeny.js`, stejně brání smazat
+poptávku), a taky náš doklad, i zaplacený, dokud k němu nevzniklo PDF.
 
 Odměny (`pletarky_odmeny`, migrace 114) profil přežijí i se snímkem údajů
 a dokladem v Účetnictví. Kromě nich a archivu po smazaném profilu zůstane
@@ -1426,7 +1429,9 @@ historie, adresy stránky ani do chybové hlášky. Zápis zamyká profil jen
 Odměny za zakázky, jeden řádek na zakázku: jedna částka, jeden doklad, jedna
 platba (migrace 114, pravidla v `src/pletarky-vyplata.js`). Doklad se drží deset
 let a má přežít profil, oslovení, poptávku i kontakt, proto na ně řádek ukazuje
-bez cizích klíčů a nese opis všeho, co na dokladu stojí.
+bez cizích klíčů a nese opis všeho, co na dokladu stojí. Když se zrušená zakázka
+vrátí téže pletařce (`vratitZakazku()`), `neni` u ní přestane platit (`storno`),
+schválená odměna návratu brání.
 
 Že je odměna zaplacená, v řádku nestojí: den platby se čte z pohybu v bance, se
 kterým je doklad spárovaný, a teprve bez něj z `vyplaceno_dne`. Ví to jediné
@@ -1464,6 +1469,10 @@ zakázku; UNIQUE `(cislo)` u dokladů, které vystavuje systém (`doklad`,
 jeden doklad patří jedné odměně, jen doklad z doby před Peněženkou smí nést víc
 zakázek; `(receipt_id)` a `(invoice_id)` i se zrušenými, podle nich se pozná, že
 doklad k odměně patří; `(contact_id, shop_id)`, `(poptavka_id)`.
+
+Připomínky obsluze (`tikOdmen()`) se nedvojí přes `notification_log`
+(`event_type` `pletarky_odmena`, klíč `odmena:<osloveni_id>:` a `schvalit`,
+`predani`, `pred:<splatnost>` nebo `den:<splatnost>`). Text je bez částky.
 
 ### `pletarky_airtable`
 ID záznamů z Airtable, které převzal import pletařek 7. 12. 2026 (migrace 065),

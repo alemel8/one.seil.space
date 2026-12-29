@@ -711,12 +711,14 @@ Odvolání souhlasu („Zrušit registraci pletařky“), tělo `{}` →
   osobních údajů profilu. Nová registrace téhož účtu pak skončí
   `409 uz-pletarka`, dokud záznam po lhůtě nesmaže obsluha.
 - S rozpracovanou zakázkou (vybraná, poptávka není hotová ani zrušená)
-  `409 aktivni-zakazka` a nic se nesmaže. Profil půjde smazat, až bude
-  poptávka hotová nebo zrušená. Stejně to skončí, když jí zrovna odchází
-  závazné potvrzení.
+  nebo s odměnou, kterou jsme jí ještě nezaplatili, `409 aktivni-zakazka`
+  a nic se nesmaže. Profil půjde smazat, až bude poptávka hotová nebo
+  zrušená a odměna vyplacená. Stejně to skončí, když jí zrovna odchází
+  závazné potvrzení nebo k jejímu dokladu ještě nevzniklo PDF.
 - V obou případech zmizí práce uložené v účtu i s fotkami, ukázky práce,
   text jejích dotazů i zpráv k odpovědím, souhlasy s podmínkami, zprávy
-  k zakázkám a štítky s přízí. Dotaz zodpovězený před závazným potvrzením
+  k zakázkám, štítky s přízí a údaje k výplatě. Odměny a doklady k nim
+  zůstanou, v Peněžence je účet uvidí dál. Dotaz zodpovězený před závazným potvrzením
   zůstane v archivu, protože je součástí toho potvrzení. Společné
   upřesnění, které vzniklo z odpovědi na její dotaz, zůstane ostatním: její
   údaje v něm nejsou. K otevřeným poptávkám, na které byla oslovená, se do

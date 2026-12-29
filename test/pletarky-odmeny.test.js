@@ -505,6 +505,7 @@ describe('odměny', { skip: PRESKOCIT }, () => {
     test('kdo se zaregistruje podruhé, dostane novou řadu a staré odměny zůstanou', async () => {
       const x = await od.zakazka(shop, { ...S_VYUCTOVANIM, stav: 'hotova' });
       const { id, cislo } = await od.schval(x);
+      await od.vyrid(id);
       assert.equal((await smazatPletarku(sql, x.pl.id, { uplne: true })).ok, true);
       const o = await od.odmena(id);
       assert.deepEqual([o.cislo, o.prijemce.jmeno, o.contact_id], [cislo, UDAJE.jmeno, x.pl.contact_id], 'odměna profil přežije');
@@ -898,8 +899,11 @@ describe('odměny', { skip: PRESKOCIT }, () => {
     test('odměna bez profilu a bez poptávky: zapsat i zrušit jde, jen bez události', async () => {
       const x = await od.zakazka(shop, { stav: 'hotova' });
       const { id } = await od.schval(x);
-      await smazatPletarku(sql, x.pl.id, { uplne: true });
+      const platba = await od.vyrid(id);
+      assert.equal((await smazatPletarku(sql, x.pl.id, { uplne: true })).ok, true);
       await sql`DELETE FROM poptavky WHERE id = ${x.p.id}`;
+      // Platbu někdo odpojí, až když profil ani poptávka nejsou.
+      await od.odpojPlatbu(platba);
       assert.equal((await zapsatPlatbu(sql, { id, dne: DNES, duvod: DUVOD, now: NOW })).ok, true);
       assert.equal((await vzitPlatbuZpet(sql, { id })).ok, true);
       assert.equal((await zrus(id)).ok, true);
@@ -912,11 +916,12 @@ describe('odměny', { skip: PRESKOCIT }, () => {
       for (const [popis, stav, zbude] of [['profil smazaný', 'spolupracuje', false], ['zbyl záznam', 'nespolupracuje', true]]) {
         const x = await od.zakazka(shop, { stav: 'hotova' });
         const { id } = await od.schval(x);
+        const platba = await od.vyrid(id);
         const neni = await bezOdmeny(sql, { osloveniId: (await od.zakazka(shop, { pl: x.pl, stav: 'hotova' })).o, duvod: DUVOD, now: NOW });
         await sql`UPDATE pletarky SET stav = ${stav} WHERE id = ${x.pl.id}`;
         const { ok, zachovanZaznam } = await smazatPletarku(sql, x.pl.id);
         assert.deepEqual([ok, zachovanZaznam], [true, zbude], popis);
-        await sql`DELETE FROM pletarky_vyplatni_udaje WHERE pletarka_id = ${x.pl.id}`;
+        await od.odpojPlatbu(platba);
         assert.deepEqual(await zrus(id), { ok: true, id, bezeZmeny: false, email: null, ...bezRegistrace }, popis);
         assert.deepEqual(await zrus(id), { ok: true, id, bezeZmeny: true, email: null, ...bezRegistrace }, `${popis}, druhé klepnutí`);
         assert.deepEqual(await zrus(neni.id), { ok: true, id: neni.id, bezeZmeny: false, email: null, ...bezRegistrace }, `${popis}, bez odměny`);
@@ -1255,22 +1260,22 @@ describe('odměny', { skip: PRESKOCIT }, () => {
       assert.deepEqual(vysledky.map((v) => v.ok ?? v.duvod), [true, 'nad-doklad']);
     });
 
-    test('schválení a mazání profilu na sebe počkají: doklad je celý, nebo není', async () => {
+    test('schválení a mazání profilu na sebe počkají, ať přijde dřív cokoli: odměna vznikne celá a profil zůstane', async () => {
       const zamekProfilu = (x) => (tx) => tx`SELECT 1 FROM pletarky WHERE id = ${x.pl.id} FOR UPDATE`;
-      const napred = await od.zakazka(shop, { stav: 'hotova' });
-      const [schvaleno, smazano] = await soubeh(sql, zamekProfilu(napred), [(s) => od.schval(napred, {}, s), (s) => smazatPletarku(s, napred.pl.id, { uplne: true })]);
-      assert.deepEqual([schvaleno.ok, smazano.ok], [true, true]);
-      assert.deepEqual((await od.odmena(schvaleno.id)).prijemce.ucet, UCET);
-
-      const potom = await od.zakazka(shop, { stav: 'hotova' });
-      const pred = await od.pocty();
-      const { zmeneno } = await od.stranka(potom);
-      const [smazana, neschvaleno] = await soubeh(sql, zamekProfilu(potom), [
-        (s) => smazatPletarku(s, potom.pl.id, { uplne: true }), (s) => schvalitOdmenu(s, { osloveniId: potom.o, castka: 800, druh: 'doklad', zmeneno, now: NOW }),
-      ]);
-      assert.deepEqual([smazana.ok, neschvaleno], [true, { chyba: 'nenalezeno' }]);
-      const po = await od.pocty();
-      assert.deepEqual([po.odmeny, po.uctenky], [pred.odmeny, pred.uctenky]);
+      for (const driv of ['schvaleni', 'smazani']) {
+        const x = await od.zakazka(shop, { stav: 'hotova' });
+        const { zmeneno } = await od.stranka(x);
+        const prace = {
+          schvaleni: (s) => schvalitOdmenu(s, { osloveniId: x.o, castka: 800, druh: 'doklad', zmeneno, now: NOW }),
+          smazani: (s) => smazatPletarku(s, x.pl.id, { uplne: true }),
+        };
+        const poradi = driv === 'schvaleni' ? ['schvaleni', 'smazani'] : ['smazani', 'schvaleni'];
+        const vysledky = await soubeh(sql, zamekProfilu(x), poradi.map((co) => prace[co]));
+        const { schvaleni, smazani } = Object.fromEntries(poradi.map((co, i) => [co, vysledky[i]]));
+        assert.deepEqual([schvaleni.ok, smazani], [true, { chyba: 'aktivni-zakazka' }], driv);
+        assert.equal((await od.odmena(schvaleni.id)).prijemce.ucet, UCET, driv);
+        assert.equal((await sql`SELECT ucet FROM pletarky_vyplatni_udaje WHERE pletarka_id = ${x.pl.id}`)[0].ucet, UCET, driv);
+      }
     });
 
     test('schválení a změna účtu: zaplatí se podle toho, co obsluha viděla, nebo se zeptá znovu', async () => {

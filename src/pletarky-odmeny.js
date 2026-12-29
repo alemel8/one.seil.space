@@ -79,8 +79,8 @@ import { jednoradkove } from './pletarky-zadani.js';
 import { cenaPrace, jmenoPletarky } from './pletarky-zakazky.js';
 import { SABLONY_ZPRAV, emailDokladu, emailZmenyUctu, emailZrusenehoDokladu } from './pletarky-emaily.js';
 import {
-  MAX_POKUSU, NEJISTE, ZABOR_PLATI, jeNejiste, kdyPrevzal, krokOdmeny, nactiZakazky, narokNaOdmenu, otiskAdresy, poslanePripominky,
-  schvalitOd, splatnostOdmeny, zapisPripominku, zpracujZakazku, zpravaUdaje,
+  MAX_POKUSU, NEJISTE, UDALOST_ODMENY, ZABOR_PLATI, jeNejiste, kdyPrevzal, klicPripominkyOdmeny, krokOdmeny, nactiZakazky, narokNaOdmenu,
+  otiskAdresy, poslanePripominky, schvalitOd, splatnostOdmeny, zapisPripominku, zapomenPripominkyOdmeny, zpracujZakazku, zpravaUdaje,
 } from './pletarky-postup.js';
 
 // ── Údaje k výplatě ────────────────────────────────────────────
@@ -1228,6 +1228,51 @@ export async function zrusitOdmenu(sql, {
   return { ok: true, id: Number(odm.id), bezeZmeny, email: napsat ? !chyba : null, ...(odm.bezRegistrace ? { bezRegistrace: true } : {}) };
 }
 
+// ── Mazání a návrat zakázky ────────────────────────────────────
+
+/**
+ * Čeká u pletařky (pletarkaId) nebo u poptávky (poptavkaId) odměna na vyřízení?
+ * Má na ni nárok (narokNaOdmenu()) a nikdo o ní nerozhodl, nebo je schválená
+ * a nezaplacená. Do té doby profil ani poptávka smazat nejde. Platí i u e-shopu,
+ * který výrobní kroky vypnul: dluh tím nezmizí.
+ */
+export async function maNevyrizenouOdmenu(sql, { pletarkaId = null, poptavkaId = null }) {
+  const [sloupec, id] = pletarkaId === null ? ['poptavka_id', String(poptavkaId)] : ['pletarka_id', String(pletarkaId)];
+  const [nezaplacena] = await sql`SELECT 1 FROM pletarky_odmeny odm WHERE odm.${sql(sloupec)} = ${id} AND ${kVyplaceniSql(sql)} LIMIT 1`;
+  if (nezaplacena) return true;
+  const osloveni = await sql`SELECT id FROM poptavky_pletarky WHERE ${sql(sloupec)} = ${id} AND stav IN ('vybrana', 'zrusena')`;
+  if (!osloveni.length) return false;
+  const zakazky = await nactiZakazky(sql, { osloveniIds: osloveni.map((o) => o.id), iVypnute: true });
+  return zakazky.some((z) => !z.odmena && narokNaOdmenu(z) !== null);
+}
+
+/** Je mezi platnými doklady pletařky, i zaplacenými, takový, ke kterému ještě nevzniklo PDF? Vlastní faktury se to netýká. */
+export async function chybiPdfDokladu(sql, pletarkaId) {
+  const [r] = await sql`
+    SELECT 1 FROM pletarky_odmeny odm
+      LEFT JOIN receipts u ON u.id = odm.receipt_id
+      LEFT JOIN accounting_invoices f ON f.id = odm.invoice_id
+     WHERE odm.pletarka_id = ${String(pletarkaId)} AND odm.stav = 'schvalena' AND odm.druh = ANY(${NASE_DOKLADY})
+       AND COALESCE(u.attachment_path, f.attachment_path, '') = ''
+     LIMIT 1
+  `;
+  return Boolean(r);
+}
+
+/**
+ * Zakázka se vrátila téže pletařce a dokončí ji: „bez odměny“ u ní přestane
+ * platit a připomínky k odměně začnou znovu. Volat v transakci, která drží
+ * poptávku a oslovení. Schválená odměna návratu brání (vratitZakazku()).
+ */
+export async function zakazkaPokracuje(tx, z, { uzivatelId = null, now = new Date() } = {}) {
+  await zapomenPripominkyOdmeny(tx, z.osloveni_id);
+  const [neni] = await tx`
+    UPDATE pletarky_odmeny SET stav = 'storno', zrusil = ${uzivatelId}, zruseno_at = ${now}, duvod_zruseni = 'Zakázka vrácená téže pletařce'
+     WHERE osloveni_id = ${z.osloveni_id} AND stav = 'neni' RETURNING id
+  `;
+  if (neni) await zapisKOdmene(tx, z, neni.id, 'Zakázka je zase s odměnou', 'storno', uzivatelId);
+}
+
 // ── PDF a e-mail ───────────────────────────────────────────────
 
 /**
@@ -1519,8 +1564,6 @@ export async function oznamNesouhlas(sql, id, { push = sendPushOpravnenym, log =
 
 // ── Plánovač ───────────────────────────────────────────────────
 
-/** Druh připomínky v notification_log (event_type), klíč skládá klicPripominky(). */
-const UDALOST_ODMENY = 'pletarky_odmena';
 /** Kolik dnů předem připomenout splatnost. */
 const PRED_SPLATNOSTI_DNU = 3;
 /** Jak dlouho si pošta pamatuje klíč opakování (hodin). Potom by druhý stejný e-mail doručila. */
@@ -1529,8 +1572,6 @@ const KLIC_POSTY_HODIN = 24;
 const SCHVALENI_MINUT = 2;
 
 const pockej = (ms) => new Promise((res) => setTimeout(res, ms));
-
-const klicPripominky = (z, co) => `odmena:${z.osloveni_id}:${co}`;
 
 /**
  * Co už mělo být u odměny připomenuto, od nejdřívějšího: konce klíčů. Schválit
@@ -1614,14 +1655,16 @@ export async function tikOdmen(log, {
     }, ({ id }) => ({ odmena: Number(id) }));
 
     if (!jeCasRozesilat(now)) return;
-    const cekajici = (await najdiCekajici(sql, { shopId })).map((z) => ({ z, klice: pripominkyOdmeny(z, now).map((co) => klicPripominky(z, co)) }));
+    const cekajici = (await najdiCekajici(sql, { shopId })).map((z) => ({ z, klice: pripominkyOdmeny(z, now).map((co) => klicPripominkyOdmeny(z.osloveni_id, co)) }));
     const poslane = await poslanePripominky(sql, cekajici.flatMap((c) => c.klice), { udalost: UDALOST_ODMENY });
     const kVyrizeni = cekajici.filter(({ z, klice }) => zpravaUdaje(z, { now }) || klice.some((klic) => !poslane.has(klic)));
     await postupne(kVyrizeni, (kandidat) => zpracujZakazku(sql, kandidat.z, {
       rozhodni: async (tx, z) => {
         const veta = krokOdmeny(z, { now })?.textPripominky;
         let nova = false;
-        for (const co of pripominkyOdmeny(z, now)) if (await zapisPripominku(tx, klicPripominky(z, co), veta, { udalost: UDALOST_ODMENY })) nova = true;
+        for (const co of pripominkyOdmeny(z, now)) {
+          if (await zapisPripominku(tx, klicPripominkyOdmeny(z.osloveni_id, co), veta, { udalost: UDALOST_ODMENY })) nova = true;
+        }
         return { zprava: zpravaUdaje(z, { now }), pripominka: nova && veta };
       },
       upozorni: (z, veta) => upozorniNaOdmenu({ cislo: z.cislo, osloveniId: z.osloveni_id, publicId: z.odmena?.public_id }, veta, { push, log }),

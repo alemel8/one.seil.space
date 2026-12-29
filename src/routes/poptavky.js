@@ -75,6 +75,7 @@ import {
 import { PREKAZKY_VYBERU, prizeJeZpatky, vratitVyber, vratitZakazku, vymenitPletarku } from '../pletarky-vraceni.js';
 import { prodlouzitNabidku, zapsatDohodu } from '../pletarky-smlouva.js';
 import { archivujPoptavku, smlouvaPoptavkyDo } from '../pletarky-archiv.js';
+import { maNevyrizenouOdmenu } from '../pletarky-odmeny.js';
 import { zivnostiOslovenych } from '../pletarky-zivnost.js';
 import { zakazkaNaKarte, znackyPoptavek } from '../pletarky-karta.js';
 import {
@@ -267,6 +268,7 @@ const PROC_NELZE_SMAZAT = {
   nabidkaSchvalena: 'Zákazník schválil nabídku k této poptávce a poptávka se teď řídí jí. Smazat nejde.',
   nabidkaOdeslana: 'Poptávka má odeslanou nabídku. Nejdřív ji uzavřete: zrušte ji, nebo zapište, že ji zákazník odmítl.',
   nabidkaOdesilaSe: 'Nabídka k poptávce se právě odesílá zákazníkovi. Zkuste to za chvíli.',
+  odmena: 'K poptávce patří nevyřízená odměna pletařce. Nejdřív ji vyřiďte v Účetnictví → Odměny pletařkám.',
   pletarky: 'Poptávka byla rozeslána pletařkám a některá z nich na ni čeká nebo ji plete. Nejdřív ji zrušte (stav Zrušená), pletařky dostanou zprávu.',
 };
 
@@ -283,14 +285,17 @@ const procNelzeSmazat = (kod, smlouvaDo) => (kod === 'smlouva'
  * nabídka bez e-shopu je jediný záznam dohodnuté ceny pro ruční fakturu,
  * kaskáda by ji smazala; odeslanou má zákazník v poště. smlouvaDo
  * (smlouvaPoptavkyDo v src/pletarky-archiv.js): k poptávce patří smlouva
- * s pletařkou, na zrušení poptávky nezáleží. otevreneOsloveni
- * (maOtevreneOsloveni v src/pletarky-zakazky.js): pletařka na poptávku čeká
- * nebo ji plete, nejdřív se poptávka zruší a pletařky dostanou zprávu.
+ * s pletařkou, na zrušení poptávky nezáleží. odmena (maNevyrizenouOdmenu
+ * v src/pletarky-odmeny.js): pletařka za ni ještě nedostala zaplaceno. Před
+ * otevreneOsloveni (maOtevreneOsloveni v src/pletarky-zakazky.js: pletařka na
+ * poptávku čeká nebo ji plete), které radí poptávku zrušit: zakázka, ze které
+ * je kus předaný, se neruší.
  */
-export function prekazkaSmazani(p, nabidky = [], { otevreneOsloveni = false, smlouvaDo = null } = {}) {
+export function prekazkaSmazani(p, nabidky = [], { otevreneOsloveni = false, smlouvaDo = null, odmena = false } = {}) {
   if (p.shop_order_id) return 'objednavka';
   if (nabidky.some(n => n.stav === 'schvalena')) return 'nabidkaSchvalena';
   if (smlouvaDo) return 'smlouva';
+  if (odmena) return 'odmena';
   if (nabidky.some(n => n.stav === 'odeslana')) return 'nabidkaOdeslana';
   if (nabidky.some(n => odesilaSe(n))) return 'nabidkaOdesilaSe';
   if (otevreneOsloveni) return 'pletarky';
@@ -679,7 +684,9 @@ export default async function poptavkyRoutes(fastify) {
     const hlaskaKarty = otazka ? 'pletarky' : kartaHlasky(dotaz);
     const otevritOsloveni = ciselneId(parametr(dotaz.osloveni));
     const smlouvaDo = await smlouvaPoptavkyDo(sql, p);
-    const proc = prekazkaSmazani(p, nabidky, { otevreneOsloveni: await maOtevreneOsloveni(sql, p.id), smlouvaDo });
+    const proc = prekazkaSmazani(p, nabidky, {
+      otevreneOsloveni: await maOtevreneOsloveni(sql, p.id), smlouvaDo, odmena: await maNevyrizenouOdmenu(sql, { poptavkaId: p.id }),
+    });
 
     return reply.view('pages/accounting/poptavka.ejs', {
       pageTitle: `Poptávka ${p.cislo}`, currentPath: CESTA,
@@ -1642,10 +1649,10 @@ export default async function poptavkyRoutes(fastify) {
   //
   // Potom oslovení, dřív než přílohy: smazání profilu pletařky je drží taky a kvůli
   // cizímu klíči přepisuje fotky jejího kusu, opačné pořadí by se s ním zablokovalo.
-  // Poptávku, kterou drží objednávka, nabídka nebo smlouva, odmítne ještě před nimi:
+  // Poptávku, kterou drží objednávka, nabídka, smlouva nebo odměna, odmítne ještě před nimi:
   // schválená nabídka může mít pletařku za příjemce balíku a smazání profilu pak čeká
-  // na ni. Smlouva vzniká jen pod zámkem poptávky, takže mezitím nepřibude, a smazání
-  // profilu ji nejvýš přesune do archivu. Tam jdou nejdřív i odpovědi ostatních
+  // na ni. Smlouva i odměna vznikají jen pod zámkem poptávky, takže mezitím nepřibudou,
+  // a smazání profilu smlouvu nejvýš přesune do archivu. Tam jdou nejdřív i odpovědi ostatních
   // pletařek, které odsouhlasily podmínky spolupráce.
   fastify.post('/ucetnictvi/poptavky/:id/smazat', async (request, reply) => {
     const id = request.params.id;
@@ -1653,7 +1660,9 @@ export default async function poptavkyRoutes(fastify) {
       const [p] = await tx`SELECT id, cislo, shop_id, shop_order_id FROM poptavky WHERE id = ${id} FOR UPDATE`;
       if (!p) return null;
       const nabidky = await tx`SELECT id, stav, odesila_od FROM nabidky WHERE poptavka_id = ${id} ORDER BY id FOR UPDATE`;
-      const prekazka = prekazkaSmazani(p, nabidky, { smlouvaDo: await smlouvaPoptavkyDo(tx, p) });
+      const prekazka = prekazkaSmazani(p, nabidky, {
+        smlouvaDo: await smlouvaPoptavkyDo(tx, p), odmena: await maNevyrizenouOdmenu(tx, { poptavkaId: id }),
+      });
       if (prekazka) return { prekazka };
       await tx`SELECT id FROM poptavky_pletarky WHERE poptavka_id = ${id} ORDER BY id FOR UPDATE`;
       // Pletařka na poptávku čeká nebo ji plete: nejdřív zrušit (dostanou zprávu).

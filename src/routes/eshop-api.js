@@ -397,7 +397,7 @@ const CHYBY_PLETAREK = Object.freeze({
   'externi-id-obsazeno': 'Tohle externiId už je použité',
   'ucet-nenalezen':      'Registrovaný a aktivní účet e-shopu nenalezen',
   'pletarka-nenalezena': 'Pletařka nenalezena',
-  'aktivni-zakazka':     'Pletařka má rozpracovanou zakázku',
+  'aktivni-zakazka':     'Pletařka má rozpracovanou zakázku nebo nevyplacenou odměnu',
   'zakazky-nedostupne':  'Zakázky vidí jen spolupracující pletařka s potvrzeným e-mailem',
   'zakazka-nenalezena':  'Zakázka nenalezena',
   'priloha-nenalezena':  'Příloha nenalezena',

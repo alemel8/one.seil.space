@@ -23,6 +23,7 @@ import sharp from 'sharp';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
 import { verejna } from './pomocnici/verejne.js';
 import { alert, formular } from './pomocnici/karta-pletarek.js';
+import { bezOdmen } from './pomocnici/odmeny.js';
 import { LHUTA_MESICU, pridejUkazku } from '../src/pletarky.js';
 import { pridatFotku, zalozPraci } from '../src/pletarky-reference.js';
 import { prevedFotku } from '../src/pletarky-fotky.js';
@@ -156,6 +157,7 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
       const soubory = await sql`
         SELECT a.path FROM attachments a JOIN pletarky p ON p.id = a.pletarka_id WHERE p.shop_id = ${shop.id}`;
       await sql`DELETE FROM shop_orders WHERE shop_id = ${shop.id}`;
+      await sql`DELETE FROM pletarky_odmeny WHERE shop_id = ${shop.id}`;
       await sql`DELETE FROM poptavky WHERE shop_id = ${shop.id}`;
       await sql`DELETE FROM crm_contacts WHERE id = ANY(${uklid.kontakty}) OR LOWER(email) = ANY(${uklid.emaily})`;
       await sql`DELETE FROM shops WHERE id = ${shop.id}`;
@@ -960,7 +962,7 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal((await post('/crm/pletarky/neexistuje/smazat')).status, 404);
   });
 
-  test('Nespolupracuje s rozpracovanou zakázkou: detail na ni upozorní, profil se smaže až po dokončení poptávky', async () => {
+  test('Nespolupracuje s rozpracovanou zakázkou: detail na ni upozorní, profil se smaže až po dokončení poptávky a vyřízení odměny', async () => {
     const { get, post } = spravce.req;
     const HLASKA = 'Pletařka už nespolupracuje, ale má rozpracovanou zakázku.';
     const n = await pletarka('zakazka', { stav: 'nespolupracuje' });
@@ -975,11 +977,14 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
     let res = await post(`${detail(n.id)}/smazat`);
     assert.equal(res.headers.get('location'), `${detail(n.id)}?error=aktivni-zakazka`);
     assert.equal((await radek(n.id)).profil_smazan_at, null, 'nic se nesmazalo');
-    assert.ok((await (await get(`${detail(n.id)}?error=aktivni-zakazka`)).text()).includes('Pletařka má rozpracovanou zakázku.'));
+    assert.ok((await (await get(`${detail(n.id)}?error=aktivni-zakazka`)).text()).includes('Pletařka má rozpracovanou zakázku nebo nevyplacenou odměnu. Profil půjde smazat, až bude zakázka hotová a odměna vyplacená.'));
 
-    // Hotová poptávka: hláška zmizí a vyřazená pletařka se smaže na záznam.
+    // Hotová poptávka: hláška zmizí. Smazat jde, až když je vyřízená odměna, a vyřazená pletařka se smaže na záznam.
     await sql`UPDATE poptavky SET stav = 'hotova' WHERE id = ${q.id}`;
     assert.ok(!(await (await get(detail(n.id))).text()).includes(HLASKA));
+    res = await post(`${detail(n.id)}/smazat`);
+    assert.equal(res.headers.get('location'), `${detail(n.id)}?error=aktivni-zakazka`);
+    await bezOdmen(sql, n.id);
     res = await post(`${detail(n.id)}/smazat`);
     assert.equal(res.headers.get('location'), `${detail(n.id)}?saved=zaznam`);
     assert.ok((await radek(n.id)).profil_smazan_at instanceof Date);

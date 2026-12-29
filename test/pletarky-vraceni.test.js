@@ -173,9 +173,12 @@ describe('co jde s výběrem', () => {
     for (const stav of ['hotova', 'zrusena']) assert.equal(lze({ stav_poptavky: stav }), false, stav);
     for (const stav of ['odeslano', 'chyba', 'nabidla', 'odmitla', 'vybrana', 'nevybrana']) assert.equal(lze({ stav }), false, stav);
     assert.equal(lze({ cena_prace: null, termin: null }), false, 'nic nenabídla');
-    for (const [popis, data] of Object.entries({ předala: { predano_at: kdy(-1) }, 'zákazník převzal': { doruceno_at: kdy(-1) }, odměna: { odmena: { id: 1 } } })) {
+    const BEZ_ODMENY = { odmena: { id: 1, stav: 'neni' } };
+    for (const [popis, data] of Object.entries({ předala: { predano_at: kdy(-1) }, 'zákazník převzal': { doruceno_at: kdy(-1) }, 'bez odměny': BEZ_ODMENY })) {
       assert.deepEqual([lze(data), lze({ ...data, ...POTVRZENA })], [false, true], `${popis}: jen se smlouvou`);
     }
+    const SCHVALENA = { odmena: { id: 1, stav: 'schvalena' } };
+    assert.deepEqual([lze(SCHVALENA), lze({ ...SCHVALENA, ...POTVRZENA })], [false, false], 'schválená odměna: ani se smlouvou');
     // Smlouvu dokončí i ta, která už nespolupracuje. Nabídku od ní nepřijmeme.
     assert.equal(lze({ pletarka_stav: 'nespolupracuje' }), false);
     assert.equal(lze({ pletarka_stav: 'nespolupracuje', ...POTVRZENA }), true);

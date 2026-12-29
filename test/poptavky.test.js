@@ -22,6 +22,7 @@ import postgres from 'postgres';
 import { vykresliStranku, zkontrolujDetail, hodnotyFormulare } from './pomocnici/render.js';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
 import { verejna, verejne, idZAdresy as idZVerejneAdresy } from './pomocnici/verejne.js';
+import { bezOdmen } from './pomocnici/odmeny.js';
 import {
   STAVY_POPTAVEK, VYROBNI_STAVY, ZALOZKY_POPTAVEK, ZDROJE_POPTAVEK, KANALY, KATEGORIE_PRILOH_POPTAVKY, KATEGORIE_FOTEK_KUSU, LIMITY,
   stavyProEshop, posunStavu, pridejMesice, smazatPoPoZprave, normalizujPoptavku, typSouboru, bezpecnaUrl,
@@ -705,6 +706,7 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
     if (uklid.firmy.length) await sql`DELETE FROM crm_companies WHERE id = ANY(${uklid.firmy})`;
     if (uklid.sids.length) await sql`DELETE FROM session WHERE sid = ANY(${uklid.sids})`;
     if (uklid.users.length) await sql`DELETE FROM users WHERE id = ANY(${uklid.users})`;
+    await sql`DELETE FROM pletarky_odmeny WHERE shop_id = ANY(${uklid.shops})`;
     if (uklid.shops.length) await sql`DELETE FROM shops WHERE id = ANY(${uklid.shops})`;
     await sql.end();
   });
@@ -1050,11 +1052,14 @@ describe('poptávky proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal(await poptavkaZDb(id), undefined);
     assert.equal((await sql`SELECT COUNT(*)::int AS n FROM poptavky_pletarky WHERE id = ${o}`)[0].n, 0);
 
-    // Vybraná pletařka: smazat nejde, dokud poptávka není hotová (zakázka skončila).
+    // Vybraná pletařka: smazat nejde, dokud poptávka není hotová (zakázka skončila) a její odměna vyřízená.
     const hotova = await rucniPoptavka({ jmeno: `Hotová ${r}` });
     await oslov(hotova, 'vybrana');
     assert.equal((await smazat(hotova)).headers.get('location'), await verejna(sql, `${CESTA}/${hotova}?smazatError=pletarky`));
     await sql`UPDATE poptavky SET stav = 'hotova' WHERE id = ${hotova}`;
+    assert.equal(await maSmazat(hotova), false);
+    assert.equal((await smazat(hotova)).headers.get('location'), await verejna(sql, `${CESTA}/${hotova}?smazatError=odmena`));
+    await bezOdmen(sql, pletarka.id);
     assert.equal(await maSmazat(hotova), true);
     assert.equal((await smazat(hotova)).headers.get('location'), `${CESTA}?smazano=1`);
   });

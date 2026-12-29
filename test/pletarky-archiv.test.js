@@ -34,6 +34,7 @@ import { PRESKOCIT, lokalniDatabaze, pozadavky, prihlas, serverBezi } from './po
 import { drzet, frontaZa, soubeh } from './pomocnici/soubeh.js';
 import { dekoduj, formular } from './pomocnici/karta-pletarek.js';
 import { fotkyKTestu } from './pomocnici/fotky-kusu.js';
+import { bezOdmen } from './pomocnici/odmeny.js';
 import { hodnotyFormulare } from './pomocnici/render.js';
 import { verejna } from './pomocnici/verejne.js';
 import { dejPodprojekty, projektSEshopy } from './pomocnici/podprojekty.js';
@@ -434,6 +435,7 @@ describe('archiv nad databází a proti serveru', { skip: PRESKOCIT }, () => {
       for (const [co, text] of Object.entries(jejiUdaje)) assert.notDeepEqual(await kdeJe(text), [], `${co}: před smazáním tam je`);
       assert.equal(await zustaneVArchivu(sql, pl.id), true);
 
+      await bezOdmen(sql, pl.id);
       const v = await smazatPletarku(sql, pl.id, { uzivatelId: u.spravce.id, now: PO_ZAKAZCE });
       assert.deepEqual([v.ok, v.zachovanZaznam, v.archivovano, v.priloh], [true, zachovat, true, 2]);
 
@@ -471,8 +473,8 @@ describe('archiv nad databází a proti serveru', { skip: PRESKOCIT }, () => {
         [1500, den(40), x.hotova.cislo, '2026-08-20', [{ dotaz: T.dotaz, odpoved: 'Do véčka.' }]]);
       assert.deepEqual([hotova.zivnost.ico, hotova.zivnost.stav, hotova.zmeny.length], [x.ico, 'plati', 1]);
 
-      // Kde všude po ní něco zůstalo: účet v e-shopu, archiv a u zakázky, ke které byla
-      // vybraná, doklad o tom, kdo ji pletl a komu šel balík s přízí (objednávka, nabídka
+      // Kde všude po ní něco zůstalo: účet v e-shopu, archiv, odměny a u zakázky, ke které
+      // byla vybraná, doklad o tom, kdo ji pletl a komu šel balík s přízí (objednávka, nabídka
       // a věta o schválení v historii).
       const zaznam = zachovat ? ['pletarky', 'poptavky_pletarky'] : [];
       const kde = {};
@@ -483,11 +485,11 @@ describe('archiv nad databází a proti serveru', { skip: PRESKOCIT }, () => {
         ...Object.fromEntries(Object.keys(T).map((k) => [k, []])),
         dotaz: ['pletarky_archiv'],
         misto: ['shop_orders'],
-        jmeno: [...ucet, 'nabidky', ...historie, 'pletarky_archiv', 'poptavky', 'shop_orders'].sort(),
+        jmeno: [...ucet, 'nabidky', ...historie, 'pletarky_archiv', 'pletarky_odmeny', 'poptavky', 'shop_orders'].sort(),
         email: ['crm_contacts', 'nabidky', 'pletarky_archiv'],
         telefon: [...ucet, 'nabidky', 'shop_orders'],
         ico: ['pletarky_archiv'],
-        id: [...(zachovat ? ['nabidky'] : []), ...historie, 'pletarky_archiv', ...zaznam].sort(),
+        id: [...(zachovat ? ['nabidky'] : []), ...historie, 'pletarky_archiv', 'pletarky_odmeny', ...zaznam].sort(),
       });
 
       // O zákaznici v archivu není nic a u poptávky se nic nezměnilo.
@@ -507,7 +509,7 @@ describe('archiv nad databází a proti serveru', { skip: PRESKOCIT }, () => {
       if (!zachovat) return assert.equal(znovu, null);
       assert.deepEqual([znovu.ok, znovu.zachovanZaznam, znovu.archivovano], [true, false, false]);
       assert.deepEqual([...await archiv(pl)], vArchivu);
-      assert.deepEqual(await kdeJe(pl.id), ['nabidky_udalosti', 'pletarky_archiv', 'poptavky_udalosti']);
+      assert.deepEqual(await kdeJe(pl.id), ['nabidky_udalosti', 'pletarky_archiv', 'pletarky_odmeny', 'poptavky_udalosti']);
     });
   }
 
@@ -527,6 +529,7 @@ describe('archiv nad databází a proti serveru', { skip: PRESKOCIT }, () => {
         return { cena, termin };
       };
       assert.deepEqual(await plati(), dohoda, popis);
+      await bezOdmen(sql, pl.id);
       assert.equal((await smazatPletarku(sql, pl.id)).zachovanZaznam, true);
       assert.deepEqual(await plati(), dohoda, `${popis}: po smazání profilu`);
       const [x] = await sql`SELECT cena_prace, termin, potvrzeni, zmeny FROM poptavky_pletarky WHERE id = ${o}`;
@@ -545,6 +548,7 @@ describe('archiv nad databází a proti serveru', { skip: PRESKOCIT }, () => {
       const { order } = await zaplacena(p);
       await fotky.pridej(o);
       await sql`UPDATE poptavky SET stav = 'hotova' WHERE id = ${p.id}`;
+      await bezOdmen(sql, pl.id);
       assert.equal((await smazatPletarku(sql, pl.id)).ok, true);
       for (const kde of ['hotova', 'objednana', 'prize_odeslana', 'poslat_zakaznikovi', 'odeslana_zakaznikovi', 'zrusena']) {
         await sql`UPDATE poptavky SET stav = ${kde} WHERE id = ${p.id}`;
@@ -560,8 +564,9 @@ describe('archiv nad databází a proti serveru', { skip: PRESKOCIT }, () => {
 
   // ── Kdo tam patří a do kdy ───────────────────────────────────
 
-  /** Smaže profil po zakázce a vrátí, jestli se něco uložilo a co. */
+  /** Smaže profil po zakázce, za kterou už odměnu nečeká, a vrátí, jestli se něco uložilo a co. */
   const smaz = async (pl, data = {}) => {
+    await bezOdmen(sql, pl.id);
     const v = await smazatPletarku(sql, pl.id, { now: PO_ZAKAZCE, ...data });
     assert.equal(v.ok, true);
     return [v.archivovano, await strucne(pl)];
@@ -608,6 +613,7 @@ describe('archiv nad databází a proti serveru', { skip: PRESKOCIT }, () => {
     const vypnuty = await pletarka({ s: shop.b });
     const p3 = await poptavka({ s: shop.b, stav: 'hotova' });
     await osloveni(p3, vypnuty, smlouva({ potvrzeno_at: D('2026-10-05T09:00:00Z') }));
+    await bezOdmen(sql, vypnuty.id);
     await sql`UPDATE shop_poptavky SET vyrobni_kroky = FALSE WHERE shop_id = ${shop.b.id}`;
     try {
       assert.equal(await smlouvaPoptavkyDo(sql, { ...p3, shop_id: shop.b.id }), '2036-12-31');
@@ -659,6 +665,7 @@ describe('archiv nad databází a proti serveru', { skip: PRESKOCIT }, () => {
     const osud = async (sloupce) => {
       const [pl, p] = [await pletarka(), await poptavka({ stav: 'zrusena' })];
       await osloveni(p, pl, smlouva({ stav: 'zrusena', prize_prijata_dne: '2026-10-14', ...sloupce }));
+      await bezOdmen(sql, pl.id);
       assert.equal((await smazatPletarku(sql, pl.id)).archivovano, true);
       const { data } = (await archiv(pl)).find((z) => z.druh === 'smlouva');
       return [data.cekaSeNaPrizi, data.prizeZpet];
@@ -774,6 +781,7 @@ describe('archiv nad databází a proti serveru', { skip: PRESKOCIT }, () => {
     await osloveni(p, pl, smlouva({ stav: 'zrusena', potvrzeno_at: letos, rozhodnuto_at: letos }));
     await nejdeSmazat(p, 'smlouva', drzime(konecRoku(10)));
 
+    await bezOdmen(sql, pl.id);
     assert.equal((await smazatPletarku(sql, pl.id)).archivovano, true);
     assert.equal((await sql`SELECT 1 FROM poptavky_pletarky WHERE poptavka_id = ${p.id}`).length, 0, 'oslovení zmizelo s profilem');
     await nejdeSmazat(p, 'smlouva', drzime(konecRoku(10)));
@@ -797,6 +805,7 @@ describe('archiv nad databází a proti serveru', { skip: PRESKOCIT }, () => {
       const [prvni, druha, q] = [await pletarka(), await pletarka(), await poptavka({ stav: 'zrusena' })];
       await osloveni(q, prvni, smlouvaZRoku(vArchivu));
       await osloveni(q, druha, smlouvaZRoku(uOsloveni));
+      await bezOdmen(sql, prvni.id);
       assert.equal((await smazatPletarku(sql, prvni.id)).archivovano, true);
       assert.equal(await smlouvaPoptavkyDo(sql, { id: q.id, shop_id: shop.a.id, cislo: q.cislo }), konecRoku(10));
     }
@@ -806,6 +815,7 @@ describe('archiv nad databází a proti serveru', { skip: PRESKOCIT }, () => {
     const davno = D(`${ROK - 11}-06-15T10:00:00Z`);
     const drive = await pletarka();
     await osloveni(stara, drive, smlouva({ stav: 'zrusena', potvrzeno_at: davno, rozhodnuto_at: davno }));
+    await bezOdmen(sql, drive.id);
     await jdeSmazat(stara);
     assert.deepEqual(await strucne(drive), []);
   });
@@ -903,6 +913,7 @@ describe('archiv nad databází a proti serveru', { skip: PRESKOCIT }, () => {
         await zaplacena(p, { prijemce: pl });
         await sql`UPDATE poptavky SET stav = 'zrusena', shop_order_id = NULL WHERE id = ${p.id}`;
       }
+      await bezOdmen(sql, pl.id);
       const drzitel = await drzet((tx) => tx`SELECT id FROM poptavky_pletarky WHERE id = ${o} FOR UPDATE`);
       const vlastni = postgres(lokalniDatabaze(), { max: 1, onnotice: () => {} });
       let cas;

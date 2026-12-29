@@ -102,6 +102,8 @@ const VYBER_MINUT = 2;
 
 /** Druh záznamu v notification_log: jedna připomínka na zakázku a klíč. */
 const UDALOST_PRIPOMINKY = 'pletarky_zakazka';
+/** Totéž pro připomínky k odměně, posílá je tikOdmen() v src/pletarky-odmeny.js. */
+export const UDALOST_ODMENY = 'pletarky_odmena';
 
 const STORNO = 'Stornována';
 const VYRIZENA = 'Vyřízena';
@@ -1205,6 +1207,15 @@ export async function odesilaSePotvrzeni(tx, osloveni) {
 async function zapomenZpravy(tx, osloveniId) {
   await tx`DELETE FROM pletarky_zpravy WHERE osloveni_id = ${osloveniId}`;
   await tx`DELETE FROM notification_log WHERE event_type = ${UDALOST_PRIPOMINKY} AND event_key LIKE ${`zakazka:${osloveniId}:%`}`;
+  await zapomenPripominkyOdmeny(tx, osloveniId);
+}
+
+/** Klíč připomínky k odměně za zakázku (event_key), `co` = konec klíče. */
+export const klicPripominkyOdmeny = (osloveniId, co) => `odmena:${osloveniId}:${co}`;
+
+/** Zapomene, co se obsluze k odměně za zakázku připomnělo, ať to přijde znovu. */
+export async function zapomenPripominkyOdmeny(tx, osloveniId) {
+  await tx`DELETE FROM notification_log WHERE event_type = ${UDALOST_ODMENY} AND event_key LIKE ${klicPripominkyOdmeny(osloveniId, '%')}`;
 }
 
 /**

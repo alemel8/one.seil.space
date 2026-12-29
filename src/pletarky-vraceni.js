@@ -27,7 +27,7 @@
 //
 // ## Zámky
 //
-// Poptávka (zamkniPoptavku) → profily pletařek FOR SHARE → oslovení podle id.
+// Poptávka (zamkniPoptavku) → profily pletařek FOR SHARE → oslovení podle id → odměna.
 // Profily proto, že nový stav oslovení závisí na tom, jestli pletařka ještě
 // spolupracuje. Přepnutí na Nespolupracuje (src/pletarky.js) zamyká profil,
 // zavře její otevřená oslovení a na nevybraná se nedívá: bez zámku by se vrácená
@@ -43,6 +43,7 @@ import { VYROBNI_STAVY, popisStavu, zapisUdalost } from './poptavky.js';
 import { UZAVRENE, ciselneId } from './pletarky-podminky.js';
 import { zamkniPoptavku } from './pletarky-rozeslani.js';
 import { odstoupitOd } from './pletarky-dohoda.js';
+import { zakazkaPokracuje } from './pletarky-odmeny.js';
 import {
   balikNeseKus, cekaSeNaPrizi, cisloKusu, jeNaCeste, konecZakazky, nactiZakazky, odesilaSePotvrzeni, podavaSeBalik, prizeOdesla,
   zacniZnovu,
@@ -89,6 +90,7 @@ export const PREKAZKY_VYBERU = Object.freeze({
   pletarka: 'Pletařka už nespolupracuje, zakázku jí vrátit nejde.',
   prize: 'Od téhle pletařky se žádná příze nečeká.',
   predano: 'Za tuhle poptávku už kus předala. Na další kus založte novou poptávku.',
+  odmena: 'Za tuhle zakázku už je odměna. Nezaplacenou zrušte v Odměnách pletařkám, po zaplacené založte novou poptávku.',
 });
 
 /** Kód překážky, která neříká „nejde ani vyměnit“. */
@@ -130,14 +132,16 @@ function prekazkaVymeny(z, now) {
 
 /**
  * Co brání vrátit zrušenou zakázku téže pletařce. Se závazným potvrzením ji dokončí, i když už nespolupracuje.
- * Bez něj by se z ní stala jen nabídka, za předaný kus ('predano') by odměnu nedostala.
+ * Bez něj by se z ní stala jen nabídka, za předaný kus ('predano') by odměnu nedostala. Schválená odměna
+ * ('odmena') až nakonec: zrušení dokladu, který pletařka má, má smysl, jen když nic dalšího nebrání.
  */
 function prekazkaNavratu(z, maVybranou) {
   if (UZAVRENE.includes(z.stav_poptavky)) return 'uzavrena';
   if (maVybranou) return 'vybrana';
   if (z.stav !== 'zrusena' || z.cena_prace === null) return 'stav';
   if (!z.potvrzeno_at && odvedla(z)) return 'predano';
-  return z.profil_smazan_at || (!z.potvrzeno_at && z.pletarka_stav !== 'spolupracuje') ? 'pletarka' : null;
+  if (z.profil_smazan_at || (!z.potvrzeno_at && z.pletarka_stav !== 'spolupracuje')) return 'pletarka';
+  return z.odmena?.stav === 'schvalena' ? 'odmena' : null;
 }
 
 // Co po výměně slíbí e-mail pletařce se závaznou smlouvou (vyporadani() v src/pletarky-dohoda.js).
@@ -374,14 +378,16 @@ export async function vymenitPletarku(sql, {
  * Bez potvrzení je zpátky mezi nabídkami, vybere se znovu, nic se neposílá a co
  * k zakázce zapsala nebo vyfotila, se zahodí (zacniZnovu). Příze, kterou mezitím
  * vrátila, u ní už není.
+ * Když u zakázky bylo rozhodnuto, že za ni nic nedostane, přestane to platit.
  *
- * Parametry: poptavkaId (karta: musí sedět), osloveniId, uzivatelId, now (jen
- * předá dál) a volby rozesliRozhodnuti().
+ * Parametry: poptavkaId (karta: musí sedět), osloveniId, uzivatelId, now
+ * a volby rozesliRozhodnuti().
  *
  * Vrací { ok: true, vybrana, emaily }, nebo { chyba: 'nenalezeno' } | { chyba: 'bezi' }
- * | { chyba: 'konflikt', duvod: 'uzavrena' | 'vybrana' | 'stav' | 'pletarka' }.
+ * | { chyba: 'konflikt', duvod: 'uzavrena' | 'vybrana' | 'stav' | 'predano' | 'pletarka'
+ * | 'odmena' (už schválená) }.
  */
-export async function vratitZakazku(sql, { poptavkaId = null, osloveniId, uzivatelId = null, log = null, ...volby } = {}) {
+export async function vratitZakazku(sql, { poptavkaId = null, osloveniId, uzivatelId = null, now = new Date(), log = null, ...volby } = {}) {
   const krok = await podZamkem(sql, { poptavkaId, osloveniId }, async (tx, z) => {
     const ostatni = await tx`SELECT id, pletarka_id, stav FROM poptavky_pletarky WHERE poptavka_id = ${z.poptavka_id} AND id <> ${z.osloveni_id} ORDER BY id`;
     const prekazka = prekazkaNavratu(z, ostatni.some((r) => r.stav === 'vybrana'));
@@ -414,6 +420,7 @@ export async function vratitZakazku(sql, { poptavkaId = null, osloveniId, uzivat
              prize_prijata_dne = CASE WHEN prize_zpet_at IS NULL THEN prize_prijata_dne END, prize_zpet_at = NULL
        WHERE id = ${z.osloveni_id}
     `;
+    await zakazkaPokracuje(tx, z, { uzivatelId, now });
     await zapisUdalost(tx, z.poptavka_id, 'pletarky',
       `Zakázka vrácená téže pletařce, ${vybrana ? 'platí dál závazné potvrzení' : 'zase čeká její nabídka'}${fotky.length ? `, smazané fotky kusu: ${fotky.length}` : ''}`,
       { akce: 'navrat', pletarka_ids: [z.pletarka_id], potvrzeno: vybrana }, uzivatelId);

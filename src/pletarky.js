@@ -897,7 +897,8 @@ export async function potvrdEmail(sql, id, { uzivatelId = null } = {}) {
 
 /**
  * Má pletařka rozpracovanou zakázku (vybrané oslovení, poptávka není hotová
- * ani zrušená)? Brání smazání profilu a odvolání souhlasu.
+ * ani zrušená), odměnu, kterou jsme jí ještě nezaplatili, nebo doklad, ke
+ * kterému ještě nevzniklo PDF? Brání smazání profilu a odvolání souhlasu.
  */
 export async function maAktivniZakazku(sql, pletarkaId) {
   const [r] = await sql`
@@ -905,7 +906,10 @@ export async function maAktivniZakazku(sql, pletarkaId) {
      WHERE o.pletarka_id = ${String(pletarkaId)} AND o.stav = 'vybrana' AND q.stav <> ALL(${UZAVRENE})
      LIMIT 1
   `;
-  return Boolean(r);
+  if (r) return true;
+  // Až tady: ten modul bere pravidla odsud.
+  const { chybiPdfDokladu, maNevyrizenouOdmenu } = await import('./pletarky-odmeny.js');
+  return await maNevyrizenouOdmenu(sql, { pletarkaId }) || chybiPdfDokladu(sql, pletarkaId);
 }
 
 /** Kroky vybrané zakázky, ve kterých je na tahu pletařka (krokProPletarku()). */
@@ -992,18 +996,20 @@ async function zapisSmazaniProfilu(sql, pletarkaId, poptavky, { uzivatelId, log 
  *    archivu smlouvy, nabídky, odmítnutí a souhlasy (archivujProfil()
  *    v src/pletarky-archiv.js), ať se maže odkudkoli a jakkoli.
  *  - Stav Spolupracuje (nebo `uplne`): řádek zmizí celý, přílohy, práce,
- *    souhlasy, štítky s přízí, oslovení, dotazy a zprávy k zakázkám kaskádou.
+ *    souhlasy, štítky s přízí, údaje k výplatě, oslovení, dotazy a zprávy
+ *    k zakázkám kaskádou.
  *  - Stav Nespolupracuje: zůstane záznam jen se stavem, lhůtou
  *    a profil_smazan_at, bez osobních údajů profilu. Nová registrace účtu
  *    pak skončí 409 uz-pletarka. `uplne` (obsluha po lhůtě) smaže i záznam.
  *    Z oslovení zůstane stav a dny zakázky, cena a termín, jak platily
  *    naposled (platnaDohoda()). Co pletařka napsala (zpráva k odpovědi,
  *    dotazy), snímek smlouvy, živnost, souhlasy, zprávy k zakázkám i štítky
- *    s její adresou se smažou ve stejné transakci.
+ *    s její adresou a údaje k výplatě se smažou ve stejné transakci.
  *  - Společná upřesnění poptávky (odpovědi obsluhy pro všechny) zůstávají.
- *  - S rozpracovanou zakázkou { chyba: 'aktivni-zakazka' } a nic se nesmaže,
- *    a stejně, když zrovna odchází závazné potvrzení: smlouva by zmizela dřív,
- *    než se zapíše.
+ *  - Odměny s doklady (pletarky_odmeny) zůstávají vždycky, i se snímkem údajů.
+ *  - S rozpracovanou zakázkou nebo nevyřízenou odměnou (maAktivniZakazku())
+ *    { chyba: 'aktivni-zakazka' } a nic se nesmaže, a stejně, když zrovna
+ *    odchází závazné potvrzení: smlouva by zmizela dřív, než se zapíše.
  *    Po zámku profilu zamkne i řádky oslovení pletařky a kontroluje až pak:
  *    souběžný výběr (zámek poptávky a řádek oslovení) buď doběhne dřív
  *    a smazání vybranou uvidí, nebo počká a smazaný řádek už nevybere.
@@ -1036,6 +1042,7 @@ export async function smazatPletarku(sql, id, { uplne = false, uzivatelId = null
       await tx`DELETE FROM pletarky_reference WHERE pletarka_id = ${p.id}`;
       await tx`DELETE FROM pletarky_podminky WHERE pletarka_id = ${p.id}`;
       await tx`DELETE FROM pletarky_stitky WHERE pletarka_id = ${p.id}`;
+      await tx`DELETE FROM pletarky_vyplatni_udaje WHERE pletarka_id = ${p.id}`;
       await tx`DELETE FROM poptavky_otazky WHERE osloveni_id IN (SELECT id FROM poptavky_pletarky WHERE pletarka_id = ${p.id})`;
       await tx`DELETE FROM pletarky_zpravy WHERE osloveni_id IN (SELECT id FROM poptavky_pletarky WHERE pletarka_id = ${p.id})`;
       for (const o of osloveni.filter((x) => x.potvrzeni)) {
@@ -1054,7 +1061,7 @@ export async function smazatPletarku(sql, id, { uplne = false, uzivatelId = null
          WHERE id = ${p.id}
       `;
     } else {
-      // Přílohy, práce, souhlasy, štítky, oslovení, dotazy i zprávy jdou s profilem (ON DELETE CASCADE).
+      // Přílohy, práce, souhlasy, štítky, údaje k výplatě, oslovení, dotazy i zprávy jdou s profilem (ON DELETE CASCADE).
       await tx`DELETE FROM pletarky WHERE id = ${p.id}`;
     }
     // Soubor, na který ještě něco ukazuje, zůstane.

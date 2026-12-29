@@ -36,6 +36,7 @@ import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze } from './pomocnici/server.js';
 import { fotkyKTestu } from './pomocnici/fotky-kusu.js';
+import { bezOdmen } from './pomocnici/odmeny.js';
 import {
   jeCasRozesilat, kandidati, rozeslatPoptavku, poslatZnovu, poPrijetiPoptavky, najdiKRozeslani, tikRozeslani,
   znackaProPletarky, pushObsluze, vyberPrijemcePushe, textChyby, osloveniPoptavky, rozeslaniPoptavky,
@@ -1801,8 +1802,10 @@ describe('zakázky pletařek nad databází', { skip: PRESKOCIT }, () => {
     assert.deepEqual(await odpovedZApi(sql, profil, shop.nesp.id, odmitla.o, { zajem: true, cena: 100, termin: TERMIN }, { now: NOW, push: pushe().push }),
       { chyba: 'nenalezeno' });
 
-    // Poptávka hotová: zakázka skončila, nic nebrání.
+    // Poptávka hotová: brání už jen odměna, o které nikdo nerozhodl.
     await sql`UPDATE poptavky SET stav = 'hotova' WHERE id = ${vybrana.p.id}`;
+    assert.equal(await maAktivniZakazku(sql, d.id), true);
+    await bezOdmen(sql, d.id);
     assert.equal(await maAktivniZakazku(sql, d.id), false);
     assert.deepEqual(await pocty(), { cekaNaOdpoved: 0, rozpracovane: 0, kVyrizeni: 0 });
     assert.equal(await zakazkyProApi(sql, profil, shop.nesp.id), null);

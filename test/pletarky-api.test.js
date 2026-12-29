@@ -37,6 +37,7 @@ import postgres from 'postgres';
 import bcrypt from 'bcryptjs';
 import sharp from 'sharp';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi } from './pomocnici/server.js';
+import { bezOdmen } from './pomocnici/odmeny.js';
 import { registraceZApi, normalizujPole, nastavStav, LIMITY_PLETARKY, DOVEDNOSTI, KAPACITY, LHUTA_MESICU } from '../src/pletarky.js';
 import { pridejMesice, zalozPoptavku, typSouboru } from '../src/poptavky.js';
 import { odpovedetNaOtazku, MAX_OTAZKA, MAX_NEZODPOVEZENYCH } from '../src/pletarky-otazky.js';
@@ -357,6 +358,7 @@ describe('API pletařek /api/eshop/pletarky', { skip: PRESKOCIT }, () => {
     // Poptávky zakázek dřív než e-shopy (poptavky.shop_id je ON DELETE SET NULL, samy by zůstaly).
     const souboryPoptavek = await sql`
       SELECT a.path FROM attachments a JOIN poptavky q ON q.id = a.poptavka_id WHERE q.shop_id = ANY(${shops})`;
+    await sql`DELETE FROM pletarky_odmeny WHERE shop_id = ANY(${shops})`;
     await sql`DELETE FROM poptavky WHERE shop_id = ANY(${shops})`;
     await sql`DELETE FROM pletarky_archiv WHERE shop_id = ANY(${shops})`;
     await sql`DELETE FROM shop_orders WHERE shop_id = ANY(${shops})`;
@@ -1016,11 +1018,14 @@ describe('API pletařek /api/eshop/pletarky', { skip: PRESKOCIT }, () => {
     const profil = await profilDb(dilna, userId);
     assert.ok(profil.souhlas_at && !profil.profil_smazan_at, 'nic se nesmazalo');
 
-    // Poptávka hotová: zakázky nejsou a odvolání projde.
+    // Poptávka hotová: zakázky nejsou, odvolání projde, až když je vyřízená i odměna.
     await sql`UPDATE poptavky SET stav = 'hotova' WHERE id = ${q2.id}`;
     res = await api(dilna, 'GET', `/${userId}/poptavky`);
     assert.deepEqual([res.status, res.body.kod], [404, 'zakazky-nedostupne']);
     assert.deepEqual((await api(dilna, 'GET', `/${userId}`)).body.pocty, { cekaNaOdpoved: 0, rozpracovane: 0, kVyrizeni: 0 });
+    res = await api(dilna, 'POST', `/${userId}/odvolat`, {});
+    assert.deepEqual([res.status, res.body], [409, { error: 'Pletařka má rozpracovanou zakázku nebo nevyplacenou odměnu', kod: 'aktivni-zakazka' }]);
+    await bezOdmen(sql, pid);
     res = await api(dilna, 'POST', `/${userId}/odvolat`, {});
     assert.deepEqual([res.status, res.body], [200, { ok: true, archivovano: false }]);
   });
