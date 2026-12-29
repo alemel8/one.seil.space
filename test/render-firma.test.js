@@ -49,7 +49,7 @@ function vykresli(tab, prepis = {}) {
     contacts: [], orders: [], invoices: [], contracts: [], projects: [], osa: [], krok: null, DRUHY_INTERAKCI, popisDruhu,
     poptavky: [], POPISKY_STAVU_POPTAVEK: new Map(STAVY_POPTAVEK),
     stats: { totalInvoiced: 0, paidInvoices: 0, openOrders: 0, totalOrders: 0, totalInvoices: 0, totalContacts: 0 },
-    creator: null, editor: null, saved: false, tab, rezimUprav: false,
+    creator: null, editor: null, saved: false, sparovano: 0, doplneno: 0, prepsano: 0, jineDic: [], dicFirmy: company.dic, tab, rezimUprav: false,
     zalozky: ZALOZKY.map(klic => ({ klic, popisek: klic })),
     strany: strankovani({ cesta: `/crm/firmy/${company.id}`, celkem: 0, pevne: { tab } }),
     ...prepis,
@@ -92,8 +92,15 @@ test('karta Poznámky je vidět i bez poznámky, hláška Uloženo se v úpravá
   const html = await vykresli('zakladni', { company: { ...company, notes: '', ares_synced_at: new Date('2026-09-09T08:00:00Z') }, saved: true });
   assert.match(html, /<strong>Poznámky<\/strong>/, 'karta je vždy – jinak by poznámka nešla poprvé vyplnit');
   assert.match(html, /<div class="pole-hodnota pole-hodnota-blok"><span class="pole-prazdne">–/, 'prázdná poznámka ukáže pomlčku');
-  assert.match(html, /class="jen-zobrazeni"[^>]*>✓ Uloženo</, 'banner Uloženo je jen pro režim zobrazení');
+  assert.match(html, /class="[^"]*\bjen-zobrazeni\b[^"]*"[^>]*>✓ Uloženo</, 'banner Uloženo je jen pro režim zobrazení');
   assert.ok(html.includes('Údaje naposledy ověřeny v ARES: 9. 9. 2026'), 'řádek s datem ověření v ARES zůstal');
+});
+
+test('údaje do faktur: hláška s počty, DIČ bez předpony varuje', async () => {
+  const html = await vykresli('zakladni', { saved: true, doplneno: 3, company: { ...company, dic: '12345678' }, dicFirmy: '' });
+  assert.match(html, /✓ Uloženo\. Chybějící DIČ nebo adresa se doplnily do přijatých faktur: 3/);
+  assert.match(html, /class="pole-hodnota pole-mono pole-varovani">12345678 ⚠ do faktur se nepropíše</);
+  assert.doesNotMatch(await vykresli('zakladni'), /pole-varovani/);
 });
 
 test('záložka poznámky: vlastní routa, jen textarea, žádná hidden pole', async () => {
@@ -212,7 +219,7 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal(f.name, `Firma test ${r}`, 'název se nemění');
     assert.equal(f.modified_by, ctx.userId);
     const html = await detail('?tab=poznamky&saved=1');
-    assert.ok(html.includes(`Nová poznámka ${r}`) && /class="jen-zobrazeni"[^>]*>✓ Uloženo/.test(html), 'detail ukáže novou poznámku a hlášku');
+    assert.ok(html.includes(`Nová poznámka ${r}`) && /class="[^"]*\bjen-zobrazeni\b[^"]*"[^>]*>✓ Uloženo/.test(html), 'detail ukáže novou poznámku a hlášku');
   });
 
   test('POST /crm/firmy/:id/poznamky bez pole notes poznámky nesmaže', async () => {

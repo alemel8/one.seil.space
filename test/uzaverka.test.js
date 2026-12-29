@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import postgres from 'postgres';
 import {
-  denDph, kontrolyDokladu, obdobiMesice, otiskDokladu, predchoziMesic, xmlUzaverky, zahranicniDodavatel,
+  denDph, kontrolyDokladu, obdobiMesice, otiskDokladu, predchoziMesic, pripravUzaverku, xmlUzaverky,
 } from '../src/uzaverka.js';
 import { prijataPlatba } from '../src/doklad-k-platbe.js';
 import { PRESKOCIT, lokalniDatabaze, prihlas, pozadavky, serverBezi } from './pomocnici/server.js';
@@ -34,22 +34,35 @@ describe('bez databáze', () => {
   });
 
   test('kontroly pro kontrolní hlášení: limit 10 000 Kč, DIČ, číslo, DUZP, zahraničí', () => {
-    const prijata = { id: 'p', type: 'received', number: 'F1', amount: 10000, vat_amount: 2100, total_amount: 12100, currency: 'CZK', issue_date: '2026-12-01', taxable_date: '2026-12-01', supplier_dic: 'CZ1', supplier_ico: '12345678' };
+    const prijata = { id: 'p', type: 'received', number: 'F1', amount: 10000, vat_amount: 2100, total_amount: 12100, currency: 'CZK', issue_date: '2026-12-01', taxable_date: '2026-12-01', supplier_dic: 'CZ12345678', supplier_ico: '12345678' };
     assert.deepEqual(kody([prijata]), []);
-    assert.deepEqual(kody([{ ...prijata, supplier_dic: '' }]), ['chyba:dic-dodavatele']);
+    for (const supplier_dic of ['', 'neplátce', '12345678']) assert.deepEqual(kody([{ ...prijata, supplier_dic }]), ['chyba:dic-dodavatele'], supplier_dic);
     assert.deepEqual(kody([{ ...prijata, number: '' }]), ['chyba:cislo-dodavatele']);
     assert.deepEqual(kody([{ ...prijata, taxable_date: null }]), ['varovani:duzp']);
     assert.deepEqual(kody([{ ...prijata, total_amount: 13000 }]), ['chyba:soucet']);
     assert.deepEqual(kody([{ ...prijata, supplier_dic: '', vat_deductible: false }]), [], 'bez odpočtu do hlášení nejde');
+    assert.deepEqual(kody([{ ...prijata, supplier_dic: '', amount: -10000, vat_amount: -2100, total_amount: -12100 }]), ['chyba:dic-dodavatele'], 'přijatý dobropis');
+    const uctenka = { id: 1, _type: 'receipt', amount: 10000, vat_amount: 2100, total_amount: 12100, currency: 'CZK', payment_method: 'Platební karta' };
+    for (const [vendor_dic, ceka] of [['CZ12345678', []], ['', ['chyba:dic-dodavatele']], ['neplátce', ['chyba:dic-dodavatele']]]) assert.deepEqual(kody([{ ...uctenka, vendor_dic }]), ceka, `účtenka ${vendor_dic}`);
     // Přesně 10 000 Kč ještě DIČ nepotřebuje.
     assert.deepEqual(kody([{ ...prijata, supplier_dic: '', amount: 8264.46, vat_amount: 1735.54, total_amount: 10000 }]), []);
+    // Limit je v korunách, ne v měně dokladu.
+    assert.deepEqual(kody([{ ...prijata, supplier_dic: '', currency: 'EUR', amount: 400, vat_amount: 84, total_amount: 484, _czk: 12100 }]), ['chyba:dic-dodavatele']);
     const vydana = { id: 'v', type: 'issued', number: '1', amount: 10000, vat_amount: 2100, total_amount: 12100, currency: 'CZK', issue_date: '2026-12-01', client_ico: '12345678' };
     assert.deepEqual(kody([vydana]), ['varovani:dic-odberatele']);
     const cizi = { id: 'z', type: 'received', number: 'A', amount: 20, vat_amount: 0, total_amount: 20, currency: 'USD', issue_date: '2026-12-01' };
     assert.deepEqual(kody([cizi]), ['varovani:zahranici']);
-    assert.deepEqual(kody([{ ...cizi, pohoda_cleneni_dph: 'PDslRC' }]), []);
-    assert.equal(zahranicniDodavatel({ supplier_dic: 'IE 123', currency: 'CZK' }), true);
-    assert.equal(zahranicniDodavatel({ supplier_country: 'Česká republika', currency: 'CZK' }), false);
+    assert.deepEqual(kody([{ ...cizi, supplier_country: 'Irsko' }]), ['varovani:zahranici']);
+    for (const udaje of [{ supplier_country: 'USA' }, { supplier_dic: 'IE1234567AB' }]) assert.deepEqual(kody([{ ...cizi, ...udaje }]), [], JSON.stringify(udaje));
+    // Cizí DPH se neodečítá, česká od zahraniční firmy s DIČ CZ ano.
+    const sDph = { ...cizi, amount: 20, vat_amount: 4.2, total_amount: 24.2, taxable_date: '2026-12-01' };
+    for (const udaje of [{ supplier_dic: 'IE1234567AB' }, { supplier_dic: 'EU 372 000 063', currency: 'CZK' }, { supplier_country: 'Irsko' }]) assert.deepEqual(kody([{ ...sDph, ...udaje }]), ['chyba:cizi-dph'], JSON.stringify(udaje));
+    for (const udaje of [{ supplier_dic: 'CZ12345678' }, { supplier_dic: 'CZ12345678', supplier_country: 'Irsko' }, { supplier_dic: 'IE1234567AB', vat_deductible: false }]) assert.deepEqual(kody([{ ...sDph, ...udaje }]), [], JSON.stringify(udaje));
+    // Jeden dodavatel = jeden odkaz na firmu, která údaje do dokladů propíše. Doklad bez ní nebo pod jiným názvem má svůj.
+    const [{ odkazy }] = kontrolyDokladu([{ ...cizi, supplier: 'Cloud', _firma: 'f1' }, { ...cizi, id: 'z2', supplier: 'Cloud, Ltd', _firma: 'f1' },
+      { ...cizi, id: 'z3', supplier: 'Jiný', number: 'B' }, { ...cizi, id: 'z4', supplier: 'Cloud Inc.', number: 'C', crm_company_id: 'f1' }]);
+    assert.deepEqual(odkazy, [{ popis: 'Cloud (2×)', url: '/crm/firmy/f1?upravit=1', doklad: '/ucetnictvi/prijate-faktury/z' },
+      { popis: 'Jiný B', url: '/ucetnictvi/prijate-faktury/z3' }, { popis: 'Cloud Inc. C', url: '/ucetnictvi/prijate-faktury/z4' }]);
     assert.deepEqual(kody([{ id: 1, _type: 'receipt', amount: 10, vat_amount: 0, total_amount: 10, currency: 'EUR', payment_method: 'Hotovost' }]), ['chyba:hotove-cizi']);
   });
 
@@ -58,6 +71,9 @@ describe('bez databáze', () => {
     const o = otiskDokladu(d);
     assert.equal(otiskDokladu({ ...d, total_amount: 121, issue_date: new Date('2026-12-01T00:00:00Z'), status: 'Zaplacena', paid_date: '2026-12-02' }), o);
     for (const z of [{ total_amount: 122 }, { taxable_date: '2026-12-02' }, { client_dic: 'CZ1' }, { _items: [] }]) assert.notEqual(otiskDokladu({ ...d, ...z }), o);
+    // DIČ dodavatele tak, jak jde do XML: nepoužitelné jako žádné.
+    const [bezDic, ...dalsi] = ['', 'neplátce', '12345678', 'CZ 12345678'].map((supplier_dic) => otiskDokladu({ ...d, type: 'received', supplier_dic }));
+    assert.deepEqual(dalsi.map((x) => x === bezDic), [true, true, false]);
   });
 
   test('přijatá platba bez faktury: převod podle zálohové, karta podle paid_at, dobírka nikdy', () => {
@@ -123,6 +139,8 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
       VALUES (${`uz-${r}`}, 'Test UZ', 'https://uzaverka-test.cz', TRUE, 'Test UZ', 'obchod@uzaverka-test.cz') RETURNING id`;
     [{ id: ucet }] = await sql`INSERT INTO accounting_bank_accounts (name) VALUES (${`UZ ${r}`}) RETURNING id`;
     rady = await sql`SELECT id, current_number FROM invoice_number_series`;
+    // Smyšlená měna: 1 XUZ = 25 Kč v době dokladů, dnes 30 Kč.
+    await sql`INSERT INTO kurzy_cnb (mena, datum, kurz) SELECT 'XUZ', d::date, CASE WHEN d < '2025-01-01' THEN 25 ELSE 30 END FROM generate_series('2024-01-01'::date, NOW(), '7 days') d`;
     [firma] = await sql`SELECT id, ico FROM company_settings LIMIT 1`;
     if (firma) await sql`UPDATE company_settings SET ico = '12345678' WHERE id = ${firma.id}`;
     else await sql`INSERT INTO company_settings (name, ico) VALUES ('Test', '12345678')`;
@@ -139,6 +157,7 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     await sql`DELETE FROM accounting_invoices WHERE id = ANY(${ids}) AND opravuje_invoice_id IS NOT NULL`;
     await sql`DELETE FROM accounting_invoices WHERE id = ANY(${ids})`;
     await sql`DELETE FROM receipts WHERE id = ANY(${uctenky})`;
+    await sql`DELETE FROM kurzy_cnb WHERE mena = 'XUZ'`;
     await sql`DELETE FROM shop_orders WHERE id = ANY(${objednavky})`;
     await sql`DELETE FROM shops WHERE id = ${shopId}`;
     for (const x of rady) await sql`UPDATE invoice_number_series SET current_number = ${x.current_number} WHERE id = ${x.id}`;
@@ -199,6 +218,89 @@ describe('proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal(await exportovano(v.id), null);
     assert.ok(await exportovano(novy.id), 'druhá uzávěrka platí dál');
     assert.equal((await req.post(`/ucetnictvi/uzaverka/${uz.public_id}/zrusit`)).status, 404);
+  });
+
+  test('zahraniční služba: údaje doplněné u firmy ukončí varování, faktura jde mimo přiznání a zůstane v přehledu samovyměření', async () => {
+    const m = '2024-02';
+    const firmaId = `uz${r}`;
+    await sql`INSERT INTO crm_companies (id, name, company_type) VALUES (${firmaId}, ${`Cloud ${r}`}, 'Dodavatel')`;
+    try {
+      const f = await faktura({ type: 'received', supplier: `Cloud ${r}`, crm_company_id: firmaId, currency: 'EUR',
+        issue_date: '2024-02-10', taxable_date: '2024-02-10', amount: 40, vat_amount: 0, total_amount: 40 });
+      const stranka = async () => (await req.get(`/ucetnictvi/uzaverka?mesic=${m}`)).text();
+      const radek = (html) => html.match(/data-samovymereni[\s\S]*?<\/table>/)[0].replace(/\s+/g, ' ');
+      const [{ public_id: firmaVerejna }] = await sql`SELECT public_id FROM crm_companies WHERE id = ${firmaId}`;
+      const pred = await stranka();
+      assert.match(pred, new RegExp(`data-kontrola="zahranici"[\\s\\S]*?href="/crm/firmy/${firmaVerejna}\\?upravit=1"[^>]*>Cloud ${r}<`));
+      assert.match(radek(pred), /chybí stát/);
+
+      await req.post(`/crm/firmy/${firmaId}`, { name: `Cloud ${r}`, company_type: 'Dodavatel', dic: 'IE1234567AB', country: 'Irsko' });
+      const po = await stranka();
+      assert.doesNotMatch(po, /data-kontrola="zahranici"/);
+      for (const t of [f.number, 'IE1234567AB', '10. 2. 2024', '40,00 EUR', 'ř. 5 a 43', 'DDslRegEU / PDslRegEU']) assert.ok(radek(po).includes(t), t);
+
+      await req.post('/ucetnictvi/uzaverka', { mesic: m });
+      const [{ xml }] = await sql`SELECT xml FROM uzaverky WHERE mesic = ${`${m}-01`}`;
+      assert.match(xml, /<inv:classificationVAT>\s*<typ:classificationVATType>nonSubsume</);
+      assert.match(xml, /<typ:country>\s*<typ:ids>IE<\/typ:ids>/);
+      assert.match(await stranka(), /data-samovymereni/, 'i po odeslání, účetní ho potřebuje až po importu');
+    } finally {
+      await sql`DELETE FROM accounting_invoices WHERE crm_company_id = ${firmaId}`;
+      await sql`DELETE FROM crm_companies WHERE id = ${firmaId}`;
+    }
+  });
+
+  test('opozdilá faktura ze zahraničí se uplatní v měsíci souboru a v jeho přehledu zůstane i po vytvoření', async () => {
+    const irska = { type: 'received', supplier: `Cloud ${r}`, supplier_dic: 'IE1234567AB', currency: 'XUZ', amount: 40, vat_amount: 0, total_amount: 40 };
+    const zRijna = await faktura({ ...irska, issue_date: '2024-10-28' });
+    const zListopadu = await faktura({ ...irska, issue_date: '2024-11-10' });
+    const bezOdpoctu = await faktura({ ...irska, issue_date: '2024-10-29', vat_deductible: false });
+    const ceska = await faktura({ type: 'received', supplier: `Dodavatel ${r}`, supplier_dic: 'CZ12345678', issue_date: '2024-10-20', taxable_date: '2024-10-20' });
+    const stav = async (mesic) => {
+      const p = await pripravUzaverku(sql, obdobiMesice(mesic));
+      const nase = p.samovymereni.doklady.filter((x) => faktury.includes(x.doklad.id));
+      return { karta: nase.map((x) => x.doklad.id), dan: nase.reduce((s, x) => s + x.dan, 0), odpocet: p.dph.odpocet };
+    };
+    const pred = await stav('2024-11');
+    assert.deepEqual(pred, { karta: [zRijna.id, zListopadu.id], dan: 420, odpocet: 42 });
+    assert.deepEqual((await stav('2024-10')).karta, [zRijna.id, bezOdpoctu.id], 'dokud neodešla, je i ve svém měsíci');
+
+    await req.post('/ucetnictvi/uzaverka', { mesic: '2024-11', presto: '1' });
+    const [{ xml }] = await sql`SELECT xml FROM uzaverky WHERE mesic = '2024-11-01'`;
+    const doklad = (f) => xml.split('<dat:dataPackItem').find((x) => x.includes(f.number));
+    for (const [f, den] of [[zRijna, '2024-10-28'], [ceska, '2024-10-20']]) {
+      assert.match(doklad(f), /<inv:dateTax>2024-11-01</);
+      assert.match(doklad(f), new RegExp(`<inv:dateKHDPH>${den}<`));
+    }
+    assert.deepEqual(await stav('2024-11'), pred, 'po vytvoření souboru se přehled ani součet nezmění');
+    const rijen = await stav('2024-10');
+    assert.deepEqual(rijen, { karta: [bezOdpoctu.id], dan: 210, odpocet: 0 }, 'uplatněné v listopadu už do října nepatří, faktura bez odpočtu ano');
+    await sql`UPDATE accounting_invoices SET taxable_date = '2024-07-31' WHERE id = ${ceska.id}`;
+    assert.equal((await stav('2024-11')).odpocet, 42, 'ani s DUZP opraveným po odeslání o víc měsíců zpátky se neztratí');
+  });
+
+  test('údaje doplněné až po odeslání se hlásí jen u dokladu, kterému v POHODĚ chybí', async () => {
+    const m = '2024-03';
+    const prijata = (prepis) => faktura({ type: 'received', supplier: `Dodavatel ${r}`, issue_date: '2024-03-10', taxable_date: '2024-03-10', ...prepis });
+    const mala = await prijata();
+    const velka = await prijata({ amount: 10000, vat_amount: 2100, total_amount: 12100 });
+    const velkaVMene = await prijata({ currency: 'XUZ', supplier_ico: '87654321', amount: 400, vat_amount: 84, total_amount: 484 });
+    const zmenena = await prijata();
+    const zahranicni = await prijata({ currency: 'XUZ', supplier_country: 'Irsko', amount: 40, vat_amount: 0, total_amount: 40 });
+    const bezDph = { vat_amount: 0, total_amount: 200, amount: 200 };
+    const [zCiziny, zTuzemska] = [await prijata(bezDph), await prijata({ ...bezDph, currency: 'XUZ' })];
+    await req.post('/ucetnictvi/uzaverka', { mesic: m, presto: '1' });
+    await sql`UPDATE accounting_invoices SET supplier_dic = 'CZ12345678' WHERE id = ANY(${[mala.id, velka.id, velkaVMene.id, zmenena.id]})`;
+    await sql`UPDATE accounting_invoices SET supplier_dic = 'IE1234567AB' WHERE id = ${zahranicni.id}`;
+    await sql`UPDATE accounting_invoices SET total_amount = 243 WHERE id = ${zmenena.id}`;
+    await sql`UPDATE accounting_invoices SET supplier_country = 'Irsko' WHERE id = ${zCiziny.id}`;
+    await sql`UPDATE accounting_invoices SET supplier_dic = 'CZ12345678' WHERE id = ${zTuzemska.id}`;
+    const html = await (await req.get(`/ucetnictvi/uzaverka?mesic=${m}`)).text();
+    const nalez = html.match(/data-kontrola="zmenene"[\s\S]*?<\/div>\s*<\/div>/)[0];
+    for (const f of [velka, velkaVMene, zmenena]) assert.ok(nalez.includes(f.number), f.id);
+    assert.ok(nalez.includes(zahranicni.number), 'v části A.2 limit není');
+    for (const f of [zCiziny, zTuzemska]) assert.ok(nalez.includes(f.number), 'k samovyměření nově patří, nebo už nepatří');
+    assert.ok(!nalez.includes(mala.number), 'malému dokladu DIČ v hlášení nechybí');
   });
 
   test('chyba kontroly soubor nepustí bez potvrzení', async () => {

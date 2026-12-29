@@ -56,6 +56,7 @@ import { fileURLToPath } from 'node:url';
 import postgres from 'postgres';
 import { readSheet } from './lib/xlsx-lite.js';
 import { sparujFaktury } from '../src/parovani-faktur.js';
+import { propisUdaje } from '../src/udaje-dodavatele.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT      = path.resolve(__dirname, '..');
@@ -515,11 +516,13 @@ async function importReceived(icoToCompany, today) {
         warnings.push(`${f.number}: v POHODĚ "${f.status}", ale úhradu potvrzuje bankovní pohyb – ponecháno "Zaplacena"`);
       }
       if (!DRY_RUN) {
+        // Co POHODA o dodavateli nemá, zůstane: DIČ a adresu mohla doplnit firma z CRM.
+        const maAdresu = Boolean(f.street || f.city || f.zip);
         await sql`
           UPDATE accounting_invoices SET
             number = ${f.number}, supplier_number = ${f.doklad}, status = ${zaplaceno ? underVs.status : f.status}, currency = 'CZK',
-            supplier = ${f.name}, supplier_ico = ${f.ico}, supplier_dic = ${f.dic},
-            supplier_address = ${f.street}, supplier_city = ${f.city}, supplier_zip = ${f.zip},
+            supplier = ${f.name}, supplier_ico = COALESCE(NULLIF(${f.ico}, ''), supplier_ico), supplier_dic = COALESCE(NULLIF(${f.dic}, ''), supplier_dic),
+            ${maAdresu ? sql`supplier_address = ${f.street}, supplier_city = ${f.city}, supplier_zip = ${f.zip},` : sql``}
             crm_company_id = COALESCE(crm_company_id, ${f.ico ? icoToCompany.get(f.ico) ?? null : null}),
             issue_date = ${f.issueDate}, due_date = ${f.dueDate}, paid_date = ${zaplaceno ? underVs.paid_date : f.paidDate},
             amount = ${f.amount}, vat_amount = ${f.vat}, total_amount = ${f.total},
@@ -645,6 +648,8 @@ try {
   // IČO v jiném zápisu, firma založená až po dřívějším importu) dopáruje
   // src/parovani-faktur.js stejně jako po založení firmy v CRM.
   const sparovano = DRY_RUN ? null : await sparujFaktury(sql);
+  // A do přijatých doplní DIČ a adresu, které POHODA nemá a firma v CRM ano.
+  const doplneno = DRY_RUN ? null : await propisUdaje(sql);
 
   if (warnings.length) {
     console.log('\n━━━ Ke kontrole ━━━');
@@ -659,8 +664,9 @@ try {
   console.log(`Číslo dodavatele doplněno u ${stats.dokladDoplnen} přijatých faktur`);
   console.log(`Nově označeno V POHODĚ: ${oznacit.length}`);
   console.log(sparovano === null
-    ? 'Párování vydaných faktur k firmám: v dry-run se nespouští'
-    : `Párování vydaných faktur k firmám: ${sparovano.celkem} (podle IČO ${sparovano.podleIco}, podle DIČ ${sparovano.podleDic})`);
+    ? 'Párování faktur k firmám: v dry-run se nespouští'
+    : `Párování faktur k firmám: ${sparovano.celkem} (podle IČO ${sparovano.podleIco}, podle DIČ ${sparovano.podleDic}, podle názvu ${sparovano.podleNazvu}), ` +
+      `údaje firmy doplněny do ${doplneno.length} přijatých faktur`);
   console.log(zkratkyZmeneny === null
     ? 'Předkontace a členění DPH: databáze nemá sloupce (migrace 050 neproběhla), nic nezapsáno – spustit znovu po nasazení'
     : `Předkontace a členění DPH: ${zkratkyZmeneny} dokladů doplněno nebo změněno` +

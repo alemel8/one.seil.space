@@ -31,7 +31,7 @@
         <strong><%= k.uroven === 'chyba' ? 'Chyba:' : 'Zkontrolujte:' %></strong> <%= k.text %>
         <% if (k.odkazy.length) { %>
         <div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:4px 12px;">
-          <% k.odkazy.slice(0, NA_NAHLED).forEach((o) => { %><% if (o.url) { %><a href="<%= o.url %>" class="mono" style="color:inherit;"><%= o.popis %></a><% } else { %><span class="mono"><%= o.popis %></span><% } %><% }) %>
+          <% k.odkazy.slice(0, NA_NAHLED).forEach((o) => { %><% if (o.url) { %><a href="<%= o.doklad && !user.can('crm.firmy') ? o.doklad : o.url %>" class="<%= o.doklad ? '' : 'mono' %>" style="color:inherit;"><%= o.popis %></a><% } else { %><span class="mono"><%= o.popis %></span><% } %><% }) %>
           <% if (k.odkazy.length > NA_NAHLED) { %><span>a dalších <%= k.odkazy.length - NA_NAHLED %></span><% } %>
         </div>
         <% } %>
@@ -54,12 +54,42 @@
       </table>
     </div>
     <div class="card-body" style="font-size:13px;line-height:1.6;">
-      <p style="margin:0 0 6px;" data-dph>DPH orientačně: na výstupu <strong><%= castka(p.dph.vystup) %> Kč</strong>, odpočet <strong><%= castka(p.dph.odpocet) %> Kč</strong>, <%= p.dph.rozdil >= 0 ? 'k úhradě' : 'nadměrný odpočet' %> <strong><%= castka(Math.abs(p.dph.rozdil)) %> Kč</strong>. Bez přenesené daně ze zahraničí, závazný je výpočet v POHODĚ.<% if (p.dph.bezKurzu) { %> Doklady bez kurzu ČNB nejsou započtené: <%= p.dph.bezKurzu %>.<% } %></p>
+      <p style="margin:0 0 6px;" data-dph>DPH orientačně: na výstupu <strong><%= castka(p.dph.vystup) %> Kč</strong>, odpočet <strong><%= castka(p.dph.odpocet) %> Kč</strong>, <%= p.dph.rozdil >= 0 ? 'k úhradě' : 'nadměrný odpočet' %> <strong><%= castka(Math.abs(p.dph.rozdil)) %> Kč</strong>. Bez samovyměření DPH ze zahraničí, závazný je výpočet v POHODĚ.<% if (p.dph.bezKurzu) { %> Doklady bez kurzu ČNB nejsou započtené: <%= p.dph.bezKurzu %>.<% } %></p>
       <% if (p.mimo.zalohove || p.mimo.interni) { %>
       <p style="margin:0;color:var(--text-muted);">V souboru nejsou zálohové faktury (<%= p.mimo.zalohove %>) a interní doklady (<%= p.mimo.interni %>), DPH neovlivní.</p>
       <% } %>
     </div>
   </div>
+
+  <% if (p.samovymereni.doklady.length) { %>
+  <div class="card" data-samovymereni>
+    <div class="card-header"><strong>Samovyměření DPH ze zahraničí</strong></div>
+    <div class="card-body" style="font-size:13px;line-height:1.6;">
+      <p style="margin:0 0 6px;">Na těchto fakturách DPH není, přiznává ji SEIL a zároveň si ji odečte, výsledek je 0 Kč (bez nároku na odpočet se daň zaplatí). Faktury do POHODY přijdou mimo přiznání a účetní k nim daň doplní: Záznam → Operace → Vyměření DPH. V kontrolním hlášení mají být všechny v části A.2, bez ohledu na částku.<% if (p.samovymereni.doklady.some((r) => r.vlastni)) { %> Faktura s poznámkou „na faktuře“ má vlastní členění a do přiznání vstupuje už sama. Účetní ho má změnit na „nezahrnovat“, jinak by se základ počítal dvakrát.<% } %></p>
+      <p style="margin:0;color:var(--text-muted);">Platí pro služby. Zboží a osvobozené služby, třeba poplatky platební brány, účetní zařadí jinak. Rozhoduje den poskytnutí služby nebo dřívější platby, na faktuře ho jde doplnit jako DUZP.</p>
+    </div>
+    <div class="table-wrapper">
+      <table class="data-table" style="margin:0;">
+        <thead><tr><th>Doklad</th><th>Dodavatel</th><th>Den</th><th class="num">Částka</th><th class="num">Základ v Kč</th><th class="num">DPH 21 %</th><th>Přiznání</th><th>Členění</th></tr></thead>
+        <tbody>
+          <% p.samovymereni.doklady.forEach((r) => { const d = r.doklad; %>
+          <tr>
+            <td><a href="/ucetnictvi/prijate-faktury/<%= d.id %>" class="radek-odkaz"><%= d.internal_number || d.number %></a></td>
+            <td style="white-space:normal;"><%= d.supplier %><% if (d.supplier_dic) { %> <span class="mono" style="color:var(--text-muted);"><%= d.supplier_dic %></span><% } %></td>
+            <td style="white-space:nowrap;"><%= ceskeDatum(d._den) %></td>
+            <td class="num"><%= castka(d.total_amount) %> <%= d.currency || 'CZK' %></td>
+            <td class="num"><%= r.zaklad === null ? 'bez kurzu' : castka(r.zaklad) %></td>
+            <td class="num"><%= r.dan === null ? '–' : castka(r.dan) %></td>
+            <td><%= r.radky || 'chybí stát' %></td>
+            <td class="mono"><%= r.cleneni.join(' / ') || '–' %><% if (r.vlastni) { %><br>na faktuře <%= r.vlastni %><% } %></td>
+          </tr>
+          <% }) %>
+        </tbody>
+        <tfoot><tr><td colspan="4"><strong>Celkem</strong></td><td class="num"><strong><%= castka(p.samovymereni.zaklad) %></strong></td><td class="num"><strong><%= castka(p.samovymereni.dan) %></strong></td><td colspan="2"></td></tr></tfoot>
+      </table>
+    </div>
+  </div>
+  <% } %>
 
   <% if (celkem) { %>
   <div class="card">
