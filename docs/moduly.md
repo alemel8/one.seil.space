@@ -2561,7 +2561,7 @@ a napíše, co se stane. Když ho zavřete, nestane se nic.
     Vyřízena, taky sama.
 11. **Zaplaťte odměnu.** Co teď řekne kolik a do kdy: do 14 dnů od převzetí
     zákazníkem, nejpozději do 30 dnů od předání dopravci. Jak na to, je níž
-    (Výplata, dokud není spuštěná Peněženka). Až je zaplaceno, klepněte na
+    (Odměny pletařkám). Až je zaplaceno, klepněte na
     **Označit jako hotovou**.
 
 #### Když pletařka nepoužívá účet
@@ -2596,8 +2596,8 @@ zapíšete za ni:
   Výměnu omylem vrátí **Vrátit zakázku téže pletařce**.
 - **Zákazník zakázku ruší.** Stornujte objednávku, a když zaplatil, vraťte mu
   peníze. Co teď pak nabídne **Zrušit poptávku** a pletařka dostane e-mail, že
-  zakázka končí a co bude s odměnou. Tu jí zaplaťte sami, karta ji u zrušené
-  zakázky nepřipomene. Když zákazník odmítne dřív, než nabídku schválí, přepněte
+  zakázka končí a co bude s odměnou. Když na ni má nárok, čeká v Účetnictví →
+  Odměny pletařkám: celou schvalte, na části se napřed domluvte. Když zákazník odmítne dřív, než nabídku schválí, přepněte
   poptávku tužkou na **Zrušená**. Pletařky, které čekají, i ta vybraná dostanou
   e-mail. Zrušená poptávka objednávku nestornuje: dokud platí, karta to nahoře
   připomíná.
@@ -2651,16 +2651,43 @@ kartě a co s tím:
 Omyl v zapsaném dni opravíte tam, kde jste ho zapsali: vyplňte jiný den, nebo ho
 smažte. Fotku smažete tlačítkem pod ní, dokud pletařka nemá upleteno.
 
-#### Výplata, dokud není spuštěná Peněženka
+#### Odměny pletařkám (Účetnictví → Odměny pletařkám)
 
-Podmínky spolupráce musí mít odsouhlasené každá pletařka, i ta s IČO.
+Stránku i tlačítka na kartě vidí jen lidé s právem *Odměny pletařkám*. Předem ho
+nemá nikdo, ani správce. Kdo ho nemá, uvidí na kartě jen, že odměnu vyřizuje
+účetnictví. Celý postup:
 
-- **S IČO** pošle fakturu. Zapište ji do Přijatých faktur a zaplaťte převodem.
-- **Bez IČO** potřebujete podepsaný doklad o odměně. Zaplaťte převodem a doklad
-  zapište do Účtenek s platbou Převodem.
+1. **Údaje k výplatě** vyplní pletařka v Peněžence: číslo účtu, jméno a adresu, bez
+   IČO i datum narození. Když je pošle e-mailem, zapište je v CRM na její kartě
+   a e-mail potom smažte.
+2. **Schválení.** Zakázka je v Ke schválení, jakmile kus předala. Schválit ji jde,
+   když ho zákazník převzal, nejpozději 16. den po předání. Zkontrolujte částku
+   a účet a klepněte na **Schválit a vystavit doklad**. Pletařce odejde e-mail
+   s dokladem.
+3. **Zaplacení.** V K výplatě klepněte na **Zaplatit…** a načtěte QR kód v mobilní
+   bance. Každou odměnu plaťte zvlášť a částku ani variabilní symbol neměňte.
+   One SEIL sám nic neposílá.
+4. **Vyplaceno** se ukáže samo, až se platba stáhne z Fio, i v Peněžence.
 
-Ke každé platbě napište číslo poptávky, podle něj se později doplní do Peněženky.
-Zaplaťte do dne, který píše Co teď, a poptávku potom označte jako hotovou.
+Jaký doklad vznikne, se rozhodne samo:
+
+| Pletařka | Doklad |
+|---|---|
+| bez IČO | Doklad o odměně (OD27-0001), v Účtenkách |
+| s IČO, neplátkyně DPH, souhlasila s vyúčtováním | Vyúčtování s číslem z její řady, v Přijatých fakturách |
+| s IČO bez souhlasu a plátkyně DPH | Pošle vlastní fakturu. Zapište ji do Přijatých faktur a přiřaďte přes **Přiřadit fakturu** |
+
+| Co se stalo | Co udělat |
+|---|---|
+| Domluvili jste se na jiné částce | **Jiná částka…** a důvod |
+| Nic nedostane | **Bez odměny…** a důvod. Jde to vzít zpět |
+| Zaplaceno dřív, než odměny byly v One SEILu | **Už vyplaceno**: vyberte účtenku nebo fakturu, kterou jste tehdy zapsali |
+| Doklad má chybu a ještě není zaplacený | **Zrušit doklad…** a schvalte znovu, dostane nové číslo. Když už je v POHODĚ, zrušte ho i tam |
+| Pletařka píše, že něco nesedí | Neplaťte. Přečtěte si zprávu a doklad opravte, nebo klepněte na **Vyřízeno, doklad platí** |
+| Banka platbu nespárovala | Spárujte ji v Bance ručně. Když to nejde, **Zaplaceno jinak…** |
+| Stránka píše, ať neplatíte | Napřed vyřešte důvod, který uvádí |
+
+Profil ani poptávku nejde smazat, dokud odměna není vyřízená.
 
 #### Co si nechat
 

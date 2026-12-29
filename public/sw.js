@@ -72,7 +72,8 @@
 // v59: zakázka pletařky od závazného potvrzení po předání kusu na kartě poptávky (kus-pletarky.js, zivnost.js, upravy.js) a štítek na výrobek
 //      (stitek-vyrobku.js); podle verze je zvenku vidět nasazení migrací 109 až 113
 // v60: odměny pletařkám a jejich doklady v účetnictví (bez změny statických souborů); podle verze je zvenku vidět nasazení migrací 114 až 117
-const CACHE_NAME = 'one-seil-v60';
+// v61: obrazovky Účetnictví → Odměny pletařkám, oba dny předání a převzetí naráz (kus-pletarky.js), tisk štítku na výrobek z nabídky prohlížeče (stitek-vyrobku.js)
+const CACHE_NAME = 'one-seil-v61';
 
 // Při instalaci – předcache jen statické assets
 self.addEventListener('install', event => {

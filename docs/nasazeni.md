@@ -172,6 +172,35 @@ po zaplacení převodem, nebo takové zakázky projděte. Totéž hrozí krátce
 výměně verzí, dokud běží i stará. Po novém zapnutí bere automat jen platby
 zapsané od té chvíle, ostatní balíky podejte ikonou na objednávce.
 
+Odměny pletařkám (migrace 114 až 117):
+
+- Nasazovat až po zakázkách na míru (109 až 113), nebo spolu s nimi, a dřív než
+  web s Peněženkou.
+- Nenasazovat, když někdo páruje banku nebo zapisuje účtenky: 115 a 116 na okamžik
+  zamknou účtenky a přijaté faktury. Když čekají přes 2 s, start spadne a zkusí se
+  znovu.
+
+Po nasazení, v tomhle pořadí:
+
+1. **Lidé & Kultura → Přístupy:** zapněte *Odměny pletařkám* sobě, účetní
+   a jednomu zástupci. Předem je vypnuté všem, i správcům.
+2. **Nastavení → Eshopy → Dílna Vlněnka → Poptávky:** E-mail pro faktury pletařek
+   a podle účetní Předkontace a Členění DPH odměn v POHODĚ. Platí jen pro nové
+   doklady.
+3. **Odměny zaplacené dřív.** V Účetnictví → Odměny pletařkám otevřete každou
+   zakázku v Ke schválení, kterou jste už zaplatili, a zapište ji přes Už
+   vyplaceno. Jinak by se zaplatila podruhé.
+4. **Web s Peněženkou.** Nasaďte ho a ověřte, že jde po přihlášení otevřít.
+5. **Odkaz do Peněženky** vyplňte až nakonec. Do té doby e-maily o Peněžence
+   nemluví a žádné výzvy ani připomínky odměn neodcházejí. Brzy po vyplnění
+   dostanou výzvu pletařky, kterým chybí údaje k výplatě.
+6. U první odměny sledujte, že se platba po stažení z Fio sama spárovala.
+
+**Návrat na starší verzi.** Napřed vymažte Odkaz do Peněženky a vraťte web, potom
+One SEIL. Vystavené doklady zůstanou v Účtenkách a Přijatých fakturách. Stará
+verze o odměnách neví: doklad u nich nechrání a platbu Dokladu o odměně sama
+nespáruje. Než se vrátíte k nové, nic z nich nemažte.
+
 ---
 
 ## ⚠ Persistent volume na /app/data

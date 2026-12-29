@@ -150,7 +150,7 @@ describe('co teď s odměnou', () => {
     assert.equal(krok(naCeste({ predano_at: kdy(-15) })).tlacitko, null);
     assert.equal(text({ predano_at: kdy(-16) }), `Zákazník balík nepřevzal ani po 16 dnech. ${veta}`);
 
-    const vraci = 'Balík se od zákazníka vrací.';
+    const vraci = 'Balík se od zákazníka vrací. Domluvte se s ním, a když kus pošlete znovu, zapište nové číslo zásilky.';
     assert.equal(text({ packet_status: 'returned' }), `${vraci} Odměnu dostane i tak, schválit ji půjde ${cesky(den(10))}.`);
     assert.equal(krok(naCeste({ packet_status: 'returned' })).tlacitko, null, 'schválit ještě nejde');
     assert.equal(text({ packet_status: 'returned' }, { smiOdmeny: false }), vraci);
@@ -158,7 +158,7 @@ describe('co teď s odměnou', () => {
     assert.equal(text({ packet_status: 'returned', odmena: odmena({ zaplaceno: den(-1) }) }), vraci, 'po zaplacení už nic');
     assert.equal(text({ packet_status: 'returned', odmena: odmena({ stav: 'neni', splatnost: null }) }), vraci);
     assert.equal(text({ packet_status: 'returned', predano_at: null }), vraci, 'bez dne předání není od čeho počítat');
-    assert.deepEqual(krok(naCeste({ packet_status: 'returned' })).pripominka, { klic: 'vraceny', text: vraci });
+    assert.deepEqual(krok(naCeste({ packet_status: 'returned' })).pripominka, { klic: `vraceny:${CISLO_ZASILKY}`, text: vraci });
 
     // Schválit jde i tak (převzetí se jen nezapsalo) a zaplatit se musí, i když je balík klidně na cestě.
     const klid = krok(naCeste({ predano_at: kdy(-2), odmena: odmena() }));
