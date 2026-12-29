@@ -349,7 +349,8 @@ function splatnostSchvalene(z, dnes) {
  *   splatnost  – do kdy zaplatit, i když už lhůta uplynula. Null u zrušené bez
  *                předání, tam ji určí až den schválení. Zrušená s předaným kusem
  *                může mít na dokladu dřívější (splatnostSchvalene());
- *   schvalitOd – od kterého dne to jde, null = není zapsané předání;
+ *   schvalitOd – od kterého dne to jde, null = není zapsané předání, nebo dopravce
+ *                balík nemá (schvalitOd() v src/pletarky-postup.js);
  *   chybi      – co ještě brání: 'jmeno', 'adresa', 'narozeni', 'ucet' (údaje),
  *                'faktura' (pošle ji sama), 'predani'.
  */
@@ -410,7 +411,7 @@ export function procOdmenaNejde({ chyba, duvod, chybi = [], schvalitOd: od, zaka
   if (chyba === 'bezi') return 'Doklad se právě posílá. Zkuste to za chvíli.';
   if (chyba === 'neplatna-data') return 'Zkontrolujte vyplněná pole.';
   if (duvod === 'chybi') {
-    if (chybi.includes('predani')) return 'Zapište na kartě zakázky, kdy pletařka kus předala.';
+    if (chybi.includes('predani')) return 'Zapište na kartě zakázky, kdy pletařka kus předala, nebo kdy ho zákazník převzal.';
     return `Chybí, kam odměnu poslat: ${chybi.map((pole) => NAZVY_UDAJU[pole]).join(', ')}.`;
   }
   if (duvod === 'brzy') return `Půjde schválit ${ceskeDatum(od)}, nebo hned, jak zákazník balík převezme.`;
@@ -623,12 +624,23 @@ function predmetOdmeny(z, narok) {
   return `Upletení kusu z příze objednatele: ${co ? `${co}, 1 kus` : podleZakazky}`;
 }
 
+/**
+ * Na čem jsme byli domluvení, do snímku: cena a termín, které platily naposled,
+ * a znění podmínek ze závazného potvrzení, bez něj null. Totéž drží archiv
+ * smluv (src/pletarky-archiv.js), odměna ale přežije i jeho lhůtu.
+ */
+function dohodaDoSnimku(z) {
+  const { cena, termin } = platnaDohoda(z);
+  return { cena, termin, verze: z.potvrzeni?.verze ?? null };
+}
+
 /** Snímek příjemce v den schválení. Pozdější změna údajů ho nemění, platí se podle něj. */
 const snimekPrijemce = (z, udaje, { druh, jmeno, zivnost = null }) => ({
   jmeno, ulice: udaje.ulice, mesto: udaje.mesto, psc: udaje.psc,
   narozeni: druh === 'doklad' ? udaje.narozeni : null,
   ico: z.ico, platceDph: z.platce_dph, ucet: udaje.ucet, iban: udaje.iban, zivnost,
   ujednano: druh === 'vyuctovani' ? { kdy: udaje.vyuctovani_at, zneni: udaje.vyuctovani_zneni } : null,
+  dohoda: dohodaDoSnimku(z),
 });
 
 /** Čím se zakázka řídí, do snímku pro náš doklad: den závazného potvrzení, bez něj den, kdy ji pletařka dostala, nebo null. */

@@ -471,11 +471,35 @@ describe('výměna, vrácení a zrušení', () => {
     }
   });
 
-  test('zrušení bez potvrzení: dnešní text bez rodu, o odměně nic', () => {
-    const t = text('zrusena', { ...OBE, prize: true, kod: true, predano: true });
+  test('zrušení bez potvrzení: dnešní text bez rodu, o odměně nic, dokud kus nepředala', () => {
+    const t = text('zrusena', { ...OBE, prize: true, kod: true, upleteno: true });
     vPoradi(t, [`byla zrušena. ${NEPRACUJTE}`, 'Pokud už pletete nebo vám přišla příze, odpovězte prosím na tento e-mail a domluvíme se, co dál.',
       'Omlouváme se za komplikace a děkujeme za pochopení.']);
     assert.ok(!ODMENY.test(t) && !t.includes('začala'), t);
+  });
+
+  test('bez potvrzení, ale předala: odměna je její celá, na zakázce už pracovat nemůže', () => {
+    const zruseni = text('zrusena', { ...OBE, prize: true, kod: true, predano: true });
+    vPoradi(zruseni, ['kterou jsme vám zadali, byla zrušena.', 'Odměnu vám zaplatíme celou.', 'Omlouváme se za komplikace a děkujeme za pochopení.']);
+    for (const duvod of ['vratila', 'neozyva', 'dohoda', 'chyba', 'vzala-zpet']) {
+      const vymena = text('vymenena', { ...OBE, duvod, prize: true, kod: true, predano: true, poLhute: true });
+      assert.ok(vymena.includes('Odměnu vám zaplatíme celou.') && !/příz|pošlete/i.test(vymena) && !vymena.includes(CISLO), `${duvod}: ${vymena}`);
+    }
+    assert.ok(!/příz|pošlete|nepracujte|domluvíme/i.test(zruseni) && !zruseni.includes(CISLO), zruseni);
+  });
+
+  test('kus vrácený k doplnění hotový není, i když číslo zásilky už má: část odměny a rozpracovaný kus zpátky', () => {
+    const doplnuje = { ...OBE, potvrzeno: true, prize: true, kod: true, doplnuje: true };
+    vPoradi(text('zrusena', doplnuje), [`byla zrušena. ${NEPRACUJTE}`, CAST, PRIZE, CISLO]);
+    vPoradi(text('vymenena', { ...doplnuje, duvod: 'chyba' }), [NEPRACUJTE, CISLO, CAST, PRIZE]);
+    vPoradi(text('vymenena', { ...doplnuje, duvod: 'vratila' }), [CISLO, 'Odměna za hotovou část platí tak, jak jsme se domluvili.', PRIZE]);
+    assert.ok(!ODMENY.test(text('vymenena', { ...doplnuje, duvod: 'neozyva', poLhute: true })), 'odstoupení');
+  });
+
+  test('výměna, když už je o odměně rozhodnuto: nic dalšího neslibuje ani nechce', () => {
+    const t = text('vymenena', { ...OBE, podminkyOdkaz: SNIMEK.podminkyOdkaz, duvod: 'chyba', potvrzeno: true, prize: true, predano: true, maOdmenu: true });
+    vPoradi(t, ['rušíme.', 'Na domluvě o odměně se tím nic nemění.']);
+    assert.ok(!/zaplatíme|fotku|příz|pošlete/i.test(t), t);
   });
 
   test('výměna s potvrzením: odstoupení, zrušení, nebo dohoda', () => {
@@ -490,7 +514,7 @@ describe('výměna, vrácení a zrušení', () => {
 
     vPoradi(po('neozyva', { prize: true }), [`zakázku POP26-0042 (Svetr <s límcem>) rušíme. ${NEPRACUJTE}`, CAST, PRIZE]);
     vPoradi(po('chyba', { poLhute: true }), ['rušíme. Je to naše chyba, omlouváme se.', NEPRACUJTE, CAST]);
-    vPoradi(po('chyba', { kod: true }), [NEPRACUJTE, 'Odměnu vám zaplatíme celou.', PRIZE]);
+    vPoradi(po('chyba', { kod: true }), [NEPRACUJTE, 'Odměnu vám zaplatíme celou.', KUS]);
     for (const duvod of ['vratila', 'dohoda']) {
       const t = po(duvod, { poLhute: true, prize: true });
       vPoradi(t, ['smlouvu ukončujeme dohodou.', NEPRACUJTE, 'Odměna za hotovou část platí tak, jak jsme se domluvili.', PRIZE]);

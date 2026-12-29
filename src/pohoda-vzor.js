@@ -14,7 +14,12 @@
  * druhým. Faktury ze Stripe mají číslo „PŘEDPONA-pořadí“ s předponou za
  * dodavatele a odběratele (IM69EW9T-0034, 9BF0758D-12647992), ta spojí
  * i doklady, u kterých se název změnil (Anthropic, PBC → Anthropic Ireland).
+ *
+ * Vyúčtování odměny pletařky vzorem není: zkratky má z nastavení e-shopu, ne od
+ * účetní, a jménem nebo IČO by je předalo faktuře za něco jiného.
  */
+
+import { vazbaFakturySql } from './doklad-odmeny.js';
 
 const str = (v) => String(v ?? '').trim();
 
@@ -78,13 +83,13 @@ export function najdiVzor(doc, historie) {
   return null;
 }
 
-/** Doklady daného typu, které zkratky z POHODY mají, od nejnovějšího. */
+/** Doklady daného typu, které zkratky z POHODY mají, od nejnovějšího. Bez vyúčtování odměn. */
 export function historiePredkontaci(sql, type) {
   return sql`
     SELECT id, type, number, internal_number, supplier_number, supplier, supplier_ico,
            client_name, client_ico, vat_amount, pohoda_predkontace, pohoda_cleneni_dph
     FROM accounting_invoices
-    WHERE type = ${type} AND pohoda_predkontace <> ''
+    WHERE type = ${type} AND pohoda_predkontace <> '' AND ${vazbaFakturySql(sql, sql`accounting_invoices.id`)} IS DISTINCT FROM 'nas'
     ORDER BY issue_date DESC NULLS LAST, created_at DESC
   `;
 }

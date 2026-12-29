@@ -14,11 +14,12 @@ import { ceskeDatum, prazskeDatum, pridejDny } from './prazsky-cas.js';
 import { formatujCisloZasilky } from './expedice.js';
 import { hlaskaBaliku, stavBalikuProDetail, textPrekazky } from './balik-po-zaplaceni.js';
 import { maPletarky } from './pletarky.js';
-import { PLATNOST_NABIDKY_DNU, kc, maSouhlas, platiDo, platnaDohoda, stavPodminek, zneniZUctu } from './pletarky-dohoda.js';
+import { PLATNOST_NABIDKY_DNU, kc, maHotovyKus, maSouhlas, platiDo, platnaDohoda, stavPodminek, zneniZUctu } from './pletarky-dohoda.js';
 import { OTAZKA_PODANI, kusNaKarte, lzePoslat, lzeZapsatCislo, lzeZmenitMisto, videnaZakazka } from './pletarky-kus.js';
 import {
   PRED_POSLANIM, ZNACKY_KROKU, balikNeseKus, cekaSeNaPrizi, cisloKusu, dalsiKrok, fotkyKusu, jdePoslatCislo, jeNaCeste, jeRucne,
-  nactiZakazky, podkladyPotvrzeni, postupZakazky, prekazkaKusu, prekazkaRucne, prevzalDopravce, procNeniBalik, vetaBezPotvrzeni,
+  kdyPrevzal, konecZakazky, nactiZakazky, podkladyPotvrzeni, postupZakazky, prekazkaKusu, prekazkaRucne, prevzalDopravce, procNeniBalik,
+  vetaBezPotvrzeni,
 } from './pletarky-postup.js';
 import { UZAVRENE } from './pletarky-podminky.js';
 import { lzeVratitZakazku, moznostiVyberu } from './pletarky-vraceni.js';
@@ -87,8 +88,10 @@ function nabidka(z, { dnes, now, bezIco, limit }) {
 /** Pletařka, která už zakázku nemá: jde jí vrátit, na čem jsme byli domluvení, čeká se od ní příze, co už poslala na fotkách a kdy kus předala? */
 function zrusena(z, maVybranou, { fotky, now }) {
   const kus = kusNaKarte(z, fotky, { now });
+  const cekaNaPrizi = cekaSeNaPrizi(z);
   return {
-    vratit: lzeVratitZakazku(z, maVybranou), potvrzeno: z.potvrzeno_at !== null, dohoda: platnaDohoda(z), cekaNaPrizi: cekaSeNaPrizi(z),
+    vratit: lzeVratitZakazku(z, maVybranou), potvrzeno: z.potvrzeno_at !== null, dohoda: platnaDohoda(z), cekaNaPrizi,
+    ...(cekaNaPrizi && maHotovyKus(konecZakazky(z)) ? { cekaNaKus: true } : {}),
     fotky: kus.fotky, dny: dnyKusu(z, kus),
   };
 }
@@ -96,12 +99,13 @@ function zrusena(z, maVybranou, { fotky, now }) {
 /**
  * Kdy kus předala a kdy ho zákazník převzal: `text` ke čtení, i když už zapsat nic nejde
  * ('' = nic), a pro formuláře predano a prevzato z kusNaKarte(). `prevzalPodle` je den
- * převzetí podle dopravce, platí i bez zápisu u zakázky. Po výměně pletařky se nebere,
- * v balíku objednávky jede kus od jiné.
+ * převzetí podle dopravce, platí i bez zápisu u zakázky. Řídí se týmž pravidlem jako
+ * odměna (kdyPrevzal()): po výměně pletařky se nebere, v balíku objednávky jede kus od
+ * jiné, po zrušené poptávce ano.
  */
 function dnyKusu(z, { predano, prevzato }) {
   const predal = prazskeDatum(z.predano_at);
-  const prevzalPodle = !z.duvod_zruseni && balikNeseKus(z) && jeNaCeste(z) ? prazskeDatum(z.prevzato_at) : null;
+  const prevzalPodle = prazskeDatum(kdyPrevzal({ ...z, doruceno_at: null }));
   const prevzal = prazskeDatum(z.doruceno_at) ?? prevzalPodle;
   return {
     predano, prevzato, prevzalPodle,
@@ -285,7 +289,8 @@ async function balikNaKarte(sql, z, { krok, kod, now }) {
  *              varovani }], zivnost (má IČO, doplní ji skript), poVyberu (věty do
  *              potvrzení výběru), hned (výběrem by hned odešlo závazné potvrzení)
  *              a platiDal; u zrušené vratit, potvrzeno, dohoda (platnaDohoda()),
- *              cekaNaPrizi, fotky (kusNaKarte()) a dny (dnyKusu()).
+ *              cekaNaPrizi (s hotovým kusem i cekaNaKus: true), fotky (kusNaKarte())
+ *              a dny (dnyKusu()).
  *
  * `limitBezIco` je shop_poptavky.zakazek_bez_ico, `balik` kód výsledku podání
  * balíku z adresy.

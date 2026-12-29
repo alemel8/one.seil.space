@@ -46,6 +46,13 @@ export const vazbaUctenkySql = (sql, id) => vazbaSql(sql, sql`odm.receipt_id = $
 /** Totéž u přijaté faktury. */
 export const vazbaFakturySql = (sql, id) => vazbaSql(sql, sql`odm.invoice_id = ${id}`);
 
+/**
+ * Symbol, pod kterým se platí Doklad o odměně, u jiné účtenky NULL. Sloupec
+ * `vs_odmeny` pro XML do POHODY (src/pohoda.js): ve vybraném exportu účtenek
+ * i v měsíční uzávěrce musí být stejný, jinak by platba z banky nesedla.
+ */
+export const symbolOdmenySql = (sql, id) => sql`(SELECT odm.vs FROM pletarky_odmeny odm WHERE odm.receipt_id = ${id} AND odm.druh = 'doklad')`;
+
 /** Čím je účtenka u odměny. V transakci, která účtenku napřed zamkla, to do jejího konce platí. */
 export async function vazbaUctenky(sql, id) {
   const [{ vazba }] = await sql`SELECT ${vazbaUctenkySql(sql, id)} AS vazba`;

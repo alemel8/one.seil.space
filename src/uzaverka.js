@@ -29,6 +29,7 @@ import { buildPohodaXml, isCashReceipt, isVatDeductible, menaKod } from './pohod
 import { historiePredkontaci, najdiVzor } from './pohoda-vzor.js';
 import { jenDatum, prazskeDatum, pridejDny } from './prazsky-cas.js';
 import { STAVY_ZAPLACENE_KARTY } from './danovy-doklad.js';
+import { symbolOdmenySql } from './doklad-odmeny.js';
 
 /** Kolik měsíců zpátky se hledají opozdilé doklady. */
 export const OPOZDENE_MESICU = 3;
@@ -121,7 +122,7 @@ export async function dokladyMesice(sql, obdobi) {
        AND ${den} BETWEEN ${obdobi.opozdeneOd}::date AND ${obdobi.do}::date
      ORDER BY ${den}, i.created_at, i.id`);
   const uctenky = await sql`
-    SELECT r.*, r.pohoda_exported_at IS NOT NULL AS _odeslany FROM receipts r
+    SELECT r.*, ${symbolOdmenySql(sql, sql`r.id`)} AS vs_odmeny, r.pohoda_exported_at IS NOT NULL AS _odeslany FROM receipts r
      WHERE r.status <> 'Storno' AND r.receipt_date BETWEEN ${obdobi.opozdeneOd}::date AND ${obdobi.do}::date
      ORDER BY r.receipt_date, r.id`;
   const vse = [...faktury, ...uctenky.map((r) => ({ ...r, _type: 'receipt' }))]

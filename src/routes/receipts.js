@@ -8,7 +8,7 @@ import { bezpecnyNavrat } from '../navrat.js';
 import { bezVzorce, bunkaCsv } from '../csv.js';
 import { filtrDokladu, podminkyFiltru } from '../filtr-dokladu.js';
 import {
-  KATEGORIE_ODMEN, KODY_DOKLADU_ODMENY, STAVY_UCTENKY_ODMENY, VETY_DOKLADU_ODMENY, meniZamcene, vazbaUctenky, vazbaUctenkySql,
+  KATEGORIE_ODMEN, KODY_DOKLADU_ODMENY, STAVY_UCTENKY_ODMENY, VETY_DOKLADU_ODMENY, meniZamcene, symbolOdmenySql, vazbaUctenky, vazbaUctenkySql,
 } from '../doklad-odmeny.js';
 import { zkratkaPohody } from './invoices.js';
 import Anthropic from '@anthropic-ai/sdk';
@@ -398,7 +398,7 @@ Kategorie PHM použij u nákupu pohonných hmot, Reprezentace u pohoštění, ob
   fastify.post('/ucetnictvi/uctenky/pohoda-xml', async (request, reply) => {
     const ids = [].concat(request.body?.ids || []).map(Number).filter(Boolean);
     // Doklad o odměně pletařky se platí pod symbolem odměny, ne pod svým číslem.
-    const sloupce = sql`*, (SELECT odm.vs FROM pletarky_odmeny odm WHERE odm.receipt_id = receipts.id AND odm.druh = 'doklad') AS vs_odmeny`;
+    const sloupce = sql`*, ${symbolOdmenySql(sql, sql`receipts.id`)} AS vs_odmeny`;
     const receipts = ids.length > 0
       ? await sql`SELECT ${sloupce} FROM receipts WHERE id = ANY(${ids}) AND status <> 'Storno' ORDER BY receipt_date DESC`
       : await sql`SELECT ${sloupce} FROM receipts WHERE status <> 'Storno' ORDER BY receipt_date DESC`;

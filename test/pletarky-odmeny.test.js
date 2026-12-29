@@ -53,7 +53,7 @@ describe('proč to nejde', () => {
       [konflikt('zaplacena-jinak'), 'Nejdřív vezměte zpět Zaplaceno jinak.'],
       [konflikt('brzy', { schvalitOd: '2027-04-01' }), 'Půjde schválit 1. 4. 2027, nebo hned, jak zákazník balík převezme.'],
       [konflikt('chybi', { chybi: ['jmeno', 'adresa', 'narozeni', 'ucet'] }), 'Chybí, kam odměnu poslat: jméno, adresa, datum narození, číslo účtu.'],
-      [konflikt('chybi', { chybi: ['ucet', 'predani'] }), 'Zapište na kartě zakázky, kdy pletařka kus předala.'],
+      [konflikt('chybi', { chybi: ['ucet', 'predani'] }), 'Zapište na kartě zakázky, kdy pletařka kus předala, nebo kdy ho zákazník převzal.'],
       [{ chyba: 'bezi' }, 'Doklad se právě posílá. Zkuste to za chvíli.'],
     ]) assert.equal(procOdmenaNejde(vysledek), veta);
   });
@@ -142,7 +142,9 @@ describe('odměny', { skip: PRESKOCIT }, () => {
         shop_id: shop.id, contact_id: x.pl.contact_id, pletarka_id: x.pl.id, osloveni_id: String(x.o), poptavka_id: x.p.id, poptavka_cislo: x.p.cislo,
         nazev: 'Čepice', stav: 'schvalena', druh: 'doklad', cislo, vs, castka: '800.00', k_vyplate: '800.00', duvod: '',
         predmet: 'Upletení kusu z příze objednatele: čepice, 1 kus', predano: den(-20), vystaveno: DNES, splatnost: DNES,
-        prijemce: { ...UDAJE, ico: '', platceDph: false, zivnost: null, ujednano: null, smlouva: { potvrzena: den(-40) } },
+        prijemce: {
+          ...UDAJE, ico: '', platceDph: false, zivnost: null, ujednano: null, smlouva: { potvrzena: den(-40) }, dohoda: { cena: 800, termin: den(-10), verze: null },
+        },
         invoice_id: null, vyplaceno_dne: null, vyplaceno_duvod: '', nesouhlas_text: '', nesouhlas_at: null, schvalil: kdo, schvaleno_at: NOW,
         zrusil: null, zruseno_at: null, duvod_zruseni: '', odeslano_at: null, pokus_at: null, pokusu: 0, chyba: '',
       }, 'splatnost podle převzetí uplynula, na dokladu je dnešek');
@@ -177,7 +179,7 @@ describe('odměny', { skip: PRESKOCIT }, () => {
       assert.equal(o.vs.length, 10, 'symbol má nejvýš 10 číslic');
       assert.deepEqual(o.prijemce, {
         ...UDAJE, narozeni: null, ico: ICO, platceDph: false, zivnost: 'plati', ujednano: { kdy: kdy(-50).toISOString(), zneni: '2026-12-28' },
-        smlouva: { potvrzena: den(-40) },
+        smlouva: { potvrzena: den(-40) }, dohoda: { cena: 800, termin: den(-10), verze: null },
       });
       const f = await od.fakturaPodleId(o.invoice_id);
       assert.deepEqual({
@@ -532,6 +534,7 @@ describe('odměny', { skip: PRESKOCIT }, () => {
       const [{ jmeno }] = await sql`SELECT first_name || ' ' || last_name AS jmeno FROM crm_contacts WHERE id = ${x.pl.contact_id}`;
       assert.deepEqual(o.prijemce, {
         ...UDAJE, jmeno, ulice: '', mesto: '', psc: '', narozeni: null, ico: ICO, platceDph: false, zivnost: null, ujednano: null,
+        dohoda: { cena: 800, termin: den(-10), verze: null },
       }, 'jméno z účtu na webu');
       const { modified_at: _, shop_id: shopId, ...po } = await od.fakturaPodleId(f.id);
       const { modified_at: __, shop_id: ___, ...predtim } = pred;

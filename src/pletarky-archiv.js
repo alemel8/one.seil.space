@@ -59,11 +59,11 @@ const druhRadku = (z) => (z.potvrzeno_at ? 'smlouva' : z.cena_prace === null ? '
 const kdyZrusena = (z) => (z.stav === 'zrusena' ? z.rozhodnuto_at : null);
 
 /**
- * Kdy její kus převzal zákazník. U zrušené jen podle zápisu u ní: balíkem
- * objednávky mohl jet kus té, která ji vystřídala. U hotové i podle balíku, který
- * dopravce ohlásil až po ní, k zakázce se to už nezapisuje (zapsatStavZasilky()).
+ * Kdy její kus převzal zákazník: stejně jako na kartě a u odměny (kdyPrevzal(), po
+ * výměně jen podle zápisu u ní). U hotové i podle balíku, který dopravce ohlásil
+ * až po ní, k zakázce se to už nezapisuje (zapsatStavZasilky()).
  */
-const kdyPrevzalJeji = (z) => (z.stav === 'zrusena' ? z.doruceno_at : kdyPrevzal(z) ?? (balikNeseKus(z) ? z.prevzato_at : null));
+const kdyPrevzalJeji = (z) => kdyPrevzal(z) ?? (z.stav !== 'zrusena' && balikNeseKus(z) ? z.prevzato_at : null);
 
 /** Do kterého dne se smlouva nebo odpověď drží (YYYY-MM-DD). Bere řádek nactiZakazky(). */
 function uchovatDo(z) {
