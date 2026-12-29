@@ -395,8 +395,19 @@
     objednatTl.textContent = 'Zakládám objednávku…';
   });
 
-  // Štítky jdou fetchem: soubor se stáhne a lišta řekne, ke kterým
-  // objednávkám štítek chybí (hlavička X-Bez-Stitku).
+  // Štítky jdou fetchem: každý se uloží do vlastního souboru a lišta řekne,
+  // ke kterým objednávkám štítek chybí.
+  function ulozStitek({ soubor, pdf }) {
+    const bajty = Uint8Array.from(atob(pdf), z => z.charCodeAt(0));
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([bajty], { type: 'application/pdf' }));
+    a.download = soubor;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+  }
+
   stitkyTl.addEventListener('click', async () => {
     const telo = new URLSearchParams();
     vybrane().filter(c => c.dataset.stitek).forEach(c => telo.append('ids', c.value));
@@ -405,27 +416,25 @@
     ukazZpravu('');
     try {
       const res = await fetch('/ucetnictvi/objednavky/vybrane/stitky', {
-        method: 'POST', body: telo, headers: { accept: 'application/pdf, application/json' },
+        method: 'POST', body: telo, headers: { accept: 'application/json' },
       });
       const typ = res.headers.get('content-type') || '';
-      if (!res.ok || !typ.includes('application/pdf')) {
-        const data = typ.includes('json') ? await res.json().catch(() => ({})) : {};
+      const data = typ.includes('json') ? await res.json().catch(() => ({})) : {};
+      if (!res.ok || !data.stitky) {
         throw new Error(data.error || (res.redirected ? 'Přihlášení vypršelo, načtěte stránku znovu.' : 'Štítky se nepodařilo stáhnout (HTTP ' + res.status + ').'));
       }
-      const soubor = await res.blob();
-      const jmeno = (res.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || 'stitky.pdf';
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(soubor);
-      a.download = jmeno;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+      const { stitky, bezStitku, neotoceno } = data;
+      for (const [i, stitek] of stitky.entries()) {
+        // Prohlížeč při rychlém sledu stahování některé soubory zahodí.
+        if (i) await new Promise(hotovo => setTimeout(hotovo, 300));
+        ulozStitek(stitek);
+      }
 
-      const stitku = Number(res.headers.get('x-stitku')) || 0;
-      const bez = decodeURIComponent(res.headers.get('x-bez-stitku') || '').split(',').filter(Boolean);
-      ukazZpravu('Staženo ' + stitku + ' ' + (stitku === 1 ? 'štítek' : stitku >= 2 && stitku <= 4 ? 'štítky' : 'štítků')
-        + (bez.length ? '. Zásilkovna nevrátila štítek k objednávkám ' + bez.map(n => '#' + n).join(', ') + '.' : '.'), bez.length > 0);
+      const n = stitky.length;
+      ukazZpravu('Staženo ' + n + ' ' + (n === 1 ? 'štítek' : n >= 2 && n <= 4 ? 'štítky' : 'štítků')
+        + (n > 1 ? ', každý v samostatném souboru. Pokud se uložil jen první, povolte v prohlížeči stahování více souborů.' : '.')
+        + (bezStitku.length ? ' Štítek se nepodařilo stáhnout k objednávkám ' + bezStitku.map(c => '#' + c).join(', ') + '.' : '')
+        + (neotoceno ? ' Počet štítků, které nešlo otočit na šířku: ' + neotoceno + '.' : ''), bezStitku.length > 0 || neotoceno > 0);
     } catch (err) {
       ukazZpravu(err.message, true);
     } finally {

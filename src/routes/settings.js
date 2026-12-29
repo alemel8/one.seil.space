@@ -193,6 +193,9 @@ export default async function settingsRoutes(fastify) {
     if (!maKlic()) return reply.redirect(chybaDisku('google-klic'));
     const stav = novyStav();
     request.session.googleDiskStav = stav;
+    // Uložit výslovně: za proxy je spojení http a kvůli COOKIE_SECURE se relace na
+    // konci požadavku sama neuloží, návrat by pak vždy skončil chybou google-stav.
+    await request.session.save();
     return reply.redirect(adresaPrihlaseni(stav));
   });
 
@@ -200,6 +203,7 @@ export default async function settingsRoutes(fastify) {
     const { code, state, error } = request.query || {};
     const ocekavany = request.session.googleDiskStav;
     request.session.googleDiskStav = undefined;
+    await request.session.save(); // stav platí jen na jedno použití
     const shodaStavu = typeof state === 'string' && typeof ocekavany === 'string' && state.length === ocekavany.length
       && crypto.timingSafeEqual(Buffer.from(state), Buffer.from(ocekavany));
     if (!shodaStavu) return reply.redirect(chybaDisku('google-stav'));

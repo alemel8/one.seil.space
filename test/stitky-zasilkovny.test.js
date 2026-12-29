@@ -1,30 +1,47 @@
-// Štítky víc zásilek v jednom PDF (hromadná akce v seznamu objednávek) –
-// bez sítě, odpovědi Zásilkovny jsou podvržené přes fetchImpl:
+// Štítky víc zásilek (hromadná akce v seznamu objednávek), každý zvlášť a na
+// šířku – bez sítě, odpovědi Zásilkovny jsou podvržené přes fetchImpl:
 //
 //   node --test test/stitky-zasilkovny.test.js
 //
-// Hlídá, že jedna vadná zásilka neshodí celý soubor: Zásilkovna ji vrátí
-// v chybě PacketIdsFault, zbytek se stáhne napodruhé a vadná se nahlásí.
+// Hlídá, že jedna vadná zásilka neshodí ostatní a že se otočí jen stránka,
+// ne stavba PDF (pozice objektů v xref musí dál sedět).
 
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { fetchPacketsLabelsPdf, odmitnuteZasilky } from '../src/packeta.js';
+import { fetchPacketLabelsNaSirku, otocStitekNaSirku } from '../src/packeta.js';
+import { stitekPdf } from './pomocnici/stitek-pdf.js';
 
-const PDF = Buffer.from('%PDF-1.4 test');
-
-const odpoved = (pdf = PDF) => `<?xml version="1.0" encoding="UTF-8"?>
+const odpoved = (pdf) => `<?xml version="1.0" encoding="UTF-8"?>
 <SOAP-ENV:Envelope xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/"><SOAP-ENV:Body>
-<ns1:packetsLabelsPdfResponse><packetsLabelsPdfResult>${pdf.toString('base64')}</packetsLabelsPdfResult></ns1:packetsLabelsPdfResponse>
+<ns1:packetLabelPdfResponse><packetLabelPdfResult>${pdf.toString('base64')}</packetLabelPdfResult></ns1:packetLabelPdfResponse>
 </SOAP-ENV:Body></SOAP-ENV:Envelope>`;
+const chyba = (text) => `<Fault><faultstring>${text}</faultstring></Fault>`;
+const zasilkaVTele = (telo) => telo.match(/<packetId>(\d+)<\/packetId>/)[1];
 
-const chyba = (ids) => `<?xml version="1.0" encoding="UTF-8"?>
-<SOAP-ENV:Envelope xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/"><SOAP-ENV:Body><SOAP-ENV:Fault>
-<faultcode>SOAP-ENV:Server</faultcode><faultstring>Invalid packet ids</faultstring>
-<detail><ns1:PacketIdsFault><ids>${ids.map(id => `<packetId>${id}</packetId>`).join('')}</ids></ns1:PacketIdsFault></detail>
-</SOAP-ENV:Fault></SOAP-ENV:Body></SOAP-ENV:Envelope>`;
+describe('otočení štítku na šířku', () => {
+  test('A6 na výšku otočí, délka i ostatní bajty zůstanou', () => {
+    const puvodni = stitekPdf();
+    const { pdf, naSirku } = otocStitekNaSirku(puvodni);
+    assert.equal(naSirku, true);
+    assert.equal(pdf.length, puvodni.length);
+    assert.match(pdf.toString('latin1'), /\/Rotate 90\/Group/);
+    assert.equal(pdf.toString('latin1').replace('/Rotate 90/', '/Rotate 0 /'), puvodni.toString('latin1'));
+    assert.match(puvodni.toString('latin1'), /\/Rotate 0 \//, 'vstup se nemění');
+  });
 
-/** Čísla zásilek z obálky požadavku. */
-const zasilkyVTele = (telo) => [...telo.matchAll(/<id>(\d+)<\/id>/g)].map(m => m[1]);
+  test('štítek, který už na šířku je, nechá být', () => {
+    for (const pdf of [stitekPdf({ natoceni: 90 }), stitekPdf({ sirka: 419.527559, vyska: 297.637795 })]) {
+      const v = otocStitekNaSirku(pdf);
+      assert.equal(v.naSirku, true);
+      assert.deepEqual(v.pdf, pdf);
+    }
+  });
+
+  test('neznámou stavbu PDF vrátí beze změny a řekne to', () => {
+    const pdf = Buffer.from('%PDF-1.4 test');
+    assert.deepEqual(otocStitekNaSirku(pdf), { pdf, naSirku: false });
+  });
+});
 
 describe('štítky víc zásilek', () => {
   const puvodniHeslo = process.env.PACKETA_API_PASSWORD;
@@ -34,49 +51,49 @@ describe('štítky víc zásilek', () => {
     else process.env.PACKETA_API_PASSWORD = puvodniHeslo;
   });
 
-  test('jedno volání, zásilky bez „Z“ a bez duplicit, formát jako u jednoho štítku', async () => {
+  test('každá zásilka zvlášť, bez duplicit, v pořadí výběru, A6 a nejvýš čtyři najednou', async () => {
     const volani = [];
-    const fetchImpl = async (_url, opts) => { volani.push(opts.body); return { text: async () => odpoved() }; };
-    const { pdf, vynechane } = await fetchPacketsLabelsPdf(['Z1234567890', 'Z 123 456 7890', 'Z2222222222'], { fetchImpl });
-
-    assert.equal(volani.length, 1);
-    assert.match(volani[0], /<tns:packetsLabelsPdf>/);
-    assert.deepEqual(zasilkyVTele(volani[0]), ['1234567890', '2222222222']);
-    assert.match(volani[0], /<format>A6 on A6<\/format>/);
-    assert.deepEqual(pdf, PDF);
-    assert.deepEqual(vynechane, []);
-  });
-
-  test('odmítnutou zásilku vynechá a zbytek stáhne napodruhé', async () => {
-    const volani = [];
-    const fetchImpl = async (_url, opts) => {
-      volani.push(zasilkyVTele(opts.body));
-      return { text: async () => (volani.length === 1 ? chyba(['2222222222']) : odpoved()) };
+    let bezi = 0; let nejvic = 0;
+    const fetchImpl = async (_url, { body }) => {
+      volani.push(body);
+      nejvic = Math.max(nejvic, ++bezi);
+      // První odpovídá nejpomaleji: pořadí nesmí záviset na rychlosti odpovědí.
+      await new Promise(r => setTimeout(r, volani.length === 1 ? 30 : 5));
+      bezi--;
+      return { text: async () => odpoved(stitekPdf({ text: zasilkaVTele(body) })) };
     };
-    const { pdf, vynechane } = await fetchPacketsLabelsPdf(['Z1111111111', 'Z2222222222', 'Z3333333333'], { fetchImpl });
+    const cisla = ['1111111111', '2222222222', '3333333333', '4444444444', '5555555555', '6666666666'];
+    const { stitky, chyby } = await fetchPacketLabelsNaSirku([...cisla.map(c => `Z${c}`), 'Z 111 111 1111'], { fetchImpl });
 
-    assert.deepEqual(volani, [['1111111111', '2222222222', '3333333333'], ['1111111111', '3333333333']]);
-    assert.deepEqual(vynechane, ['2222222222']);
-    assert.deepEqual(pdf, PDF);
+    assert.equal(volani.length, 6);
+    assert.equal(nejvic, 4);
+    for (const telo of volani) assert.match(telo, /<format>A6 on A6<\/format>/);
+    assert.deepEqual(stitky.map(s => s.id), cisla);
+    for (const s of stitky) {
+      assert.equal(s.naSirku, true);
+      assert.ok(s.pdf.toString('latin1').includes(`(${s.id})`), 'PDF patří ke své zásilce');
+    }
+    assert.deepEqual(chyby, []);
   });
 
-  test('když vadí všechny nebo jiná chyba, vyhodí ji', async () => {
-    const vsechny = async () => ({ text: async () => chyba(['1111111111']) });
-    await assert.rejects(fetchPacketsLabelsPdf(['Z1111111111'], { fetchImpl: vsechny }), /Invalid packet ids/);
+  test('vadná zásilka skončí v chybách, ostatní se stáhnou', async () => {
+    const fetchImpl = async (_url, { body }) => ({
+      text: async () => (zasilkaVTele(body) === '2222222222' ? chyba('Invalid packet id') : odpoved(stitekPdf())),
+    });
+    const { stitky, chyby } = await fetchPacketLabelsNaSirku(['Z1111111111', 'Z2222222222', 'Z3333333333'], { fetchImpl });
+    assert.deepEqual(stitky.map(s => s.id), ['1111111111', '3333333333']);
+    assert.deepEqual(chyby.map(c => c.id), ['2222222222']);
+    assert.match(chyby[0].err.message, /Invalid packet id/);
+  });
 
-    const jina = async () => ({ text: async () => '<Fault><faultstring>Incorrect API password</faultstring></Fault>' });
-    await assert.rejects(fetchPacketsLabelsPdf(['Z1111111111', 'Z2222222222'], { fetchImpl: jina }), /Incorrect API password/);
+  test('když se nestáhne nic, vyhodí chybu', async () => {
+    const fetchImpl = async () => ({ text: async () => chyba('Incorrect API password') });
+    await assert.rejects(fetchPacketLabelsNaSirku(['Z1111111111', 'Z2222222222'], { fetchImpl }), /Incorrect API password/);
   });
 
   test('bez zásilek se Zásilkovny neptá', async () => {
     let volano = false;
-    await assert.rejects(fetchPacketsLabelsPdf([], { fetchImpl: async () => { volano = true; } }), /Není žádná zásilka/);
+    await assert.rejects(fetchPacketLabelsNaSirku([], { fetchImpl: async () => { volano = true; } }), /Není žádná zásilka/);
     assert.equal(volano, false);
-  });
-
-  test('odmítnuté zásilky se čtou jen z PacketIdsFault', () => {
-    assert.deepEqual(odmitnuteZasilky(chyba(['111', '222'])), ['111', '222']);
-    assert.deepEqual(odmitnuteZasilky('<faultstring>Packet ID is not valid</faultstring>'), []);
-    assert.deepEqual(odmitnuteZasilky(undefined), []);
   });
 });
