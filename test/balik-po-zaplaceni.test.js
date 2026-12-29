@@ -15,6 +15,8 @@
 // volání webu (rozhodnutí majitele 16. 12. 2026). Rada je všude stejná:
 // vzniklou zásilku zrušit v Zásilkovně a balík podat ikonou; s číslem
 // zásilky ji další ranní expedice pošle se štítkem, i vyřízenou.
+// Zakázka na míru (Dílna Vlněnka): zaplacení, vyřízení ani expedice balík
+// nepodají, podá ho jen člověk. Příze jen na jméno pletařky, která zakázku má.
 // Nikdy Toneráček, nikdy skutečný web, Zásilkovna ani Resend.
 //
 //   DATABASE_URL=postgresql://…@127.0.0.1/… node --test --test-concurrency=1 test/balik-po-zaplaceni.test.js
@@ -26,6 +28,7 @@ import http from 'node:http';
 import { readFileSync } from 'node:fs';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze } from './pomocnici/server.js';
+import { zakazkyKTestu } from './pomocnici/na-miru.js';
 import {
   HLASKY_BALIKU, MAX_AUTO_POKUSU, MAX_SOUBEZNYCH_PODANI, PREKAZKY_BALIKU, UDALOST_PUSH, UPOZORNENI_NEJISTE, ZAMEK_BALIKU,
   hlaskaBaliku, kodProAdresu, podejBalik, podejBalikyPoZaplaceni, sMistemPodani, stavBalikuProDetail, stavSoubeznychPodani,
@@ -176,6 +179,35 @@ describe('texty a pravidla bez databáze', () => {
     assert.deepEqual(hlaskaBaliku('nedoplaceno', { order: { payment_method: 'Bankovní převod' } }), { ton: 'chyba', text: nedoplaceno, stitek: false });
   });
 
+  test('zakázka na míru: vlastní překážky s radou, ruční zásilka není chyba', () => {
+    assert.equal(PREKAZKY_BALIKU['ceka-na-kus'], 'Balík se podá, až poptávku přepnete na Poslat zákazníkovi.');
+    assert.equal(PREKAZKY_BALIKU['odesel-driv'], 'Balík z objednávky už odešel dřív a hotový kus v něm není. Nejdřív zapište číslo nové zásilky.');
+    const tony = Object.fromEntries(['bez-objednavky', 'jde-pletarce', 'neni-zakazka', 'poptavka-uzavrena', 'jina-pletarka', 'ceka-na-kus', 'odesel-driv', 'zasilka-zrusena', 'zmenila-se']
+      .map((kod) => [kod, hlaskaBaliku(kod).ton]));
+    assert.deepEqual(tony, {
+      'bez-objednavky': 'varovani', 'jde-pletarce': 'varovani', 'neni-zakazka': 'varovani', 'poptavka-uzavrena': 'chyba', 'jina-pletarka': 'chyba',
+      'ceka-na-kus': 'chyba', 'odesel-driv': 'chyba', 'zasilka-zrusena': 'chyba', 'zmenila-se': 'chyba',
+    });
+    // Kde balík z objednávky kus nenese, text řekne, co udělat.
+    for (const kod of ['bez-objednavky', 'jde-pletarce', 'neni-zakazka', 'zasilka-zrusena']) assert.match(PREKAZKY_BALIKU[kod], /ručně a zapište její číslo\.$/, kod);
+  });
+
+  test('hlášky na kartě poptávky radí tlačítkem místo ikony, v seznamu poptávek bez čísla a bez chyby', () => {
+    const na = (kod, misto) => hlaskaBaliku(kod, { cislo: 'Z1234567890', chyba: NEJISTA_CHYBA, misto }).text;
+    assert.equal(na('nejiste', 'poptavka'), `Web e-shopu balík nepotvrdil: ${NEJISTA_CHYBA}. Zásilka mohla v Zásilkovně vzniknout: ${SAMY_NEPODAJI}. Zkontrolujte Zásilkovnu: když zásilka nevznikla, podejte balík tlačítkem Zkusit znovu; když vznikla, zrušte ji v Zásilkovně a pak podejte balík tlačítkem Zkusit znovu.`);
+    for (const kod of Object.keys(HLASKY_BALIKU)) {
+      const [detail, poptavka, seznam] = ['detail', 'poptavka', 'seznam'].map((misto) => na(kod, misto));
+      assert.equal(detail, hlaskaBaliku(kod, { cislo: 'Z1234567890', chyba: NEJISTA_CHYBA }).text, `${kod}: bez místa je to detail objednávky`);
+      assert.equal(poptavka, detail.replace(/ikonou( v záhlaví)?/g, 'tlačítkem Zkusit znovu'), `${kod}: jinak je stejná`);
+      for (const text of [poptavka, seznam]) assert.ok(!/ikon|záhlaví/.test(text), `${kod}: ${text}`);
+      // Hodnoty z databáze v seznamu nejsou, věta drží pohromadě i bez nich.
+      assert.ok(!seznam.includes('Z 123') && !seznam.includes(NEJISTA_CHYBA) && !/[{}]|\s[.,]|\(\)|\.\./.test(seznam), `${kod}: ${seznam}`);
+    }
+    assert.equal(na('podano', 'poptavka'), 'Balík je podaný, číslo zásilky Z 123 456 7890.');
+    assert.equal(na('podano', 'seznam'), 'Balík je podaný.');
+    assert.equal(na('odmitnuto', 'seznam'), 'Web e-shopu balík odmítl.');
+  });
+
   test('kód do adresy ze všech tvarů výsledku', () => {
     assert.equal(kodProAdresu({ vysledek: 'podano' }), 'podano');
     assert.equal(kodProAdresu({ vysledek: 'uz-ma' }), 'uz-ma');
@@ -266,7 +298,7 @@ describe('balík po zaplacení proti databázi', { skip: PRESKOCIT }, () => {
   const r = crypto.randomBytes(4).toString('hex');
   const TAJEMSTVI = `tajemstvi-${r}`;
   const uklid = { shops: [], orders: [], poptavky: [] };
-  let sql; let ucet; let web; let zavrenyPort;
+  let sql; let ucet; let web; let zavrenyPort; let zk;
   let zap; let vyp; let sklad; let skladBezTajemstvi; let skladBezZnacky; let skladBezWebu; let bezZnacky;
   let poradi = 0;
   const logy = [];
@@ -383,8 +415,8 @@ describe('balík po zaplacení proti databázi', { skip: PRESKOCIT }, () => {
     return o;
   }
 
-  /** Objednávka ze schválené nabídky (zakázka Dílny). */
-  async function zNabidky(shop, { zbozi = true, zaplaceno = true } = {}) {
+  /** Objednávka ze schválené nabídky (zakázka Dílny). `nabidka` = sloupce nabídky navíc. */
+  async function zNabidky(shop, { zbozi = true, zaplaceno = true, nabidka = {} } = {}) {
     const p = await zalozPoptavku(sql, {
       shopId: shop.id, zdroj: 'rucne', typ: 'Upletení', nazev: `Balík ${r}`, jmeno: 'Jana Balíková',
       email: email('nabidka'), telefon: '', firma: '', ico: '', jazyk: 'cs', zprava: '', udaje: [],
@@ -393,9 +425,10 @@ describe('balík po zaplacení proti databázi', { skip: PRESKOCIT }, () => {
     uklid.poptavky.push(p.id);
     const n = await zalozNabidku(sql, p.id);
     const o = await objednavka(shop, { zbozi, mail: email('nabidka') });
-    await sql`UPDATE nabidky SET stav = 'schvalena', rozhodnuto_at = NOW(), shop_order_id = ${o.id},
-                     zaplaceno_at = ${zaplaceno ? new Date() : null} WHERE id = ${n.id}`;
-    return { o, n };
+    await sql`UPDATE nabidky SET ${sql({
+      stav: 'schvalena', rozhodnuto_at: new Date(), shop_order_id: o.id, zaplaceno_at: zaplaceno ? new Date() : null, ...nabidka,
+    })} WHERE id = ${n.id}`;
+    return { o, n, p };
   }
 
   const zaznam = async (o) => (await sql`SELECT * FROM podani_baliku WHERE order_id = ${o.id}`)[0];
@@ -419,6 +452,7 @@ describe('balík po zaplacení proti databázi', { skip: PRESKOCIT }, () => {
     skladBezWebu = await eshop('sklad-bw', { balik: false, sklad: 'sklad@balik-test.cz', url: `http://127.0.0.1:${zavrenyPort}` });
     bezZnacky = await eshop('bz', { balik: false, identita: false });
     [ucet] = await sql`INSERT INTO accounting_bank_accounts (name, account_number, currency) VALUES (${`Bpz ${r}`}, ${`bpz${r}`}, 'CZK') RETURNING id`;
+    zk = zakazkyKTestu(sql);
   });
 
   after(async () => {
@@ -436,6 +470,7 @@ describe('balík po zaplacení proti databázi', { skip: PRESKOCIT }, () => {
       await sql`DELETE FROM shop_orders WHERE id = ANY(${ids})`;
     }
     await sql`DELETE FROM crm_contacts WHERE email LIKE ${`%-${r}@balik-test.cz`}`;
+    await zk?.uklid();
     await sql`DELETE FROM shops WHERE id = ANY(${uklid.shops})`;
     await sql.end();
     await closeAll();
@@ -1469,6 +1504,105 @@ describe('balík po zaplacení proti databázi', { skip: PRESKOCIT }, () => {
     assert.equal(druhy.nejistyPokus, '2');
     assert.equal((await podejBalik(sql, log, o.id, { cekat: true, zdroj: 'rucne', potvrzenyNejisty: druhy.nejistyPokus })).vysledek, 'podano');
     assert.equal(web.kolik(o), 3);
+  });
+
+  // ── Zakázky na míru ──
+
+  /** E-shop, který balíky po zaplacení podává a posílá do skladu; `kroky` = výrobní kroky zakázek na míru. */
+  const dilna = (kroky = true) => zk.eshop({ vyrobni_kroky: kroky }, {
+    url: web.url, webhook_secret: TAJEMSTVI, balik_po_zaplaceni: true, balik_po_zaplaceni_od: new Date(Date.now() - 60 * MIN),
+    warehouse_email: 'sklad@balik-test.cz', warehouse_dispatch_days: '{}',
+  });
+  /** Zaplacená zakázka na míru; `zbozi` = v objednávce je i zboží, `platba` přepíše způsob platby. */
+  async function naMiru(shop, { platba = '', ...volby } = {}) {
+    const x = await zNabidky(shop, { zbozi: false, ...volby, nabidka: { na_miru: true, ...volby.nabidka } });
+    await zalohova(x.o);
+    if (platba) await sql`UPDATE shop_orders SET payment_method = ${platba} WHERE id = ${x.o.id}`;
+    return x;
+  }
+
+  test('zakázka na míru: zaplacení, vyřízení ani expedice balík nepodají a nic nehlásí, podá ho jen člověk', async () => {
+    const shop = await dilna();
+    for (const [popis, volby] of [['jen práce', {}], ['i se zbožím', { zbozi: true }], ['na dobírku', { zbozi: true, platba: 'Dobírka' }]]) {
+      const { o } = await naMiru(shop, volby);
+      assert.deepEqual(await automat(o), [], `${popis}: automat ji nebere`);
+      for (const zdroj of ['automat', 'vyrizeni', 'expedice']) {
+        const v = await podejBalik(sql, log, o.id, { cekat: true, zdroj });
+        assert.deepEqual([v.vysledek, v.prekazka, v.kod], ['prekazka', 'ceka-na-kus', ''], `${popis}: ${zdroj}`);
+      }
+      assert.deepEqual([web.kolik(o), await zaznam(o), pusheK(o).length], [0, undefined, 0], `${popis}: bez volání, bez záznamu, bez pushe`);
+      const s = await stavBalikuProDetail(sql, o);
+      assert.deepEqual([s.stav, s.priVyrizeni, s.prekazkaVyrizeni, s.poZaplaceni], ['podat', 'nelze', 'ceka-na-kus', false], popis);
+      const v = await podejBalik(sql, log, o.id, { cekat: true, zdroj: 'rucne' });
+      assert.deepEqual([v.vysledek, web.kolik(o), (await zaznam(o)).zdroj], ['podano', 1, 'rucne'], popis);
+    }
+    // Beze změny: objednávka z nabídky, která na míru není. Bez zboží balík nedostane, se zbožím hned po zaplacení.
+    const { o: jina } = await zNabidky(shop);
+    await zalohova(jina);
+    assert.equal((await automat(jina))[0]?.vysledek, 'podano');
+    const { o: bezZbozi } = await zNabidky(shop, { zbozi: false });
+    await zalohova(bezZbozi);
+    assert.equal((await podejBalik(sql, log, bezZbozi.id, { cekat: true, zdroj: 'rucne' })).prekazka, 'bez-zbozi');
+    // Schválená nabídka přestane být na míru: balík se podá jako každý jiný.
+    const zmenena = await naMiru(shop, { zbozi: true, nabidka: { na_miru: false } });
+    assert.equal((await automat(zmenena.o))[0]?.vysledek, 'podano');
+  });
+
+  test('zakázka na míru po přijetí platby: faktura vznikne, balík ne, ani opakovaně', async () => {
+    const { o } = await naMiru(await dilna(), { zaplaceno: false });
+    const faktury = await poZaplaceniBezChyby(sql, log, { orderId: o.id, notify, odesliFakturu: posta });
+    assert.deepEqual(faktury.map((f) => [f.orderId, f.vysledek]), [[o.id, 'vystavena']]);
+    for (const volby of [{ orderId: o.id }, {}]) await poZaplaceniBezChyby(sql, log, { ...volby, notify, odesliFakturu: posta });
+    assert.deepEqual([web.kolik(o), await cislo(o), await zaznam(o), pusheK(o).length], [0, '', undefined, 0]);
+  });
+
+  test('zakázka na míru se vyřídí bez balíku a expedice ji zadrží, dokud ho nepodá člověk', async () => {
+    const shop = await dilna();
+    const { o: vyrizovana } = await naMiru(shop);
+    assert.equal((await vyridObjednavku(sql, log, vyrizovana.id, { odesliFakturu: posta })).vysledek, 'vyrizena');
+    assert.deepEqual([web.kolik(vyrizovana), await cislo(vyrizovana)], [0, '']);
+    assert.equal((await podejBalik(sql, log, vyrizovana.id, { cekat: true, zdroj: 'rucne' })).vysledek, 'podano', 'i vyřízené');
+
+    const { o: doSkladu } = await naMiru(shop, { zbozi: true });
+    let v = await expedice(shop, doSkladu);
+    assert.deepEqual([v.status, v.orderCount, v.heldCount], ['prazdno', 0, 1], 'trvalé zadržení, další běh by dopadl stejně');
+    assert.deepEqual([(await duvod(doSkladu)).warehouse_hold_reason, web.kolik(doSkladu)], ['balik-nepodan', 0]);
+    assert.equal((await podejBalik(sql, log, doSkladu.id, { cekat: true, zdroj: 'rucne' })).vysledek, 'podano');
+    v = await expedice(shop, doSkladu);
+    assert.deepEqual([v.status, v.orderCount, web.kolik(doSkladu)], ['odeslano', 1, 1]);
+  });
+
+  test('balík s přízí jde jen pletařce, která zakázku má: po výměně, vrácení výběru ani po smazání profilu ho nepodá nikdo', async () => {
+    const vybrana = { cena_prace: 1500, potvrzeni: null };
+    for (const [popis, zmena, jde] of [
+      ['vybraná je příjemce', async () => {}, true],
+      ['výměna', async (x) => { await sql`UPDATE poptavky_pletarky SET stav = 'zrusena' WHERE id = ${x.osloveni}`; await zk.oslov(x.p, await zk.pletarka(x.shop), vybrana); }, false],
+      ['vrácený výběr', (x) => sql`UPDATE poptavky_pletarky SET stav = 'nabidla' WHERE id = ${x.osloveni}`, false],
+      ['smazaný profil', async (x) => { await sql`DELETE FROM pletarky WHERE id = ${x.pl.id}`; await zk.oslov(x.p, await zk.pletarka(x.shop), vybrana); }, false],
+    ]) {
+      // E-shopu bez výrobních kroků se podmínka netýká, balík jde jako dřív.
+      for (const kroky of [true, false]) {
+        const shop = await dilna(kroky);
+        const pl = await zk.pletarka(shop);
+        const x = { shop, pl, ...await naMiru(shop, {
+          zbozi: true, nabidka: { doruceni: 'prijemce', prijemce_pletarka_id: pl.id, prijemce_jmeno: 'Marie', prijemce_prijmeni: 'Smyšlená', prijemce_telefon: '+420608000111' },
+        }) };
+        x.osloveni = await zk.oslov(x.p, pl, vybrana);
+        await zmena(x);
+        const podaSe = jde || !kroky;
+        const kde = `${popis}, výrobní kroky ${kroky}`;
+        const s = await stavBalikuProDetail(sql, x.o);
+        assert.deepEqual([s.stav, s.prekazka, s.prekazkaVyrizeni, s.poZaplaceni], podaSe ? ['podat', '', '', true] : ['nelze', 'jina-pletarka', 'jina-pletarka', false], kde);
+        const naraz = await automat(x.o);
+        assert.deepEqual(naraz.map((v) => v.vysledek), podaSe ? ['podano'] : [], kde);
+        if (podaSe) continue;
+        for (const zdroj of ['automat', 'vyrizeni', 'expedice', 'rucne']) {
+          assert.equal((await podejBalik(sql, log, x.o.id, { cekat: true, zdroj })).prekazka, 'jina-pletarka', `${kde}: ${zdroj}`);
+        }
+        assert.deepEqual([web.kolik(x.o), await zaznam(x.o), pusheK(x.o).length], [0, undefined, 0], kde);
+        assert.deepEqual([(await expedice(shop, x.o)).status, (await duvod(x.o)).warehouse_hold_reason], ['prazdno', 'balik-nepodan'], kde);
+      }
+    }
   });
 
   test('bez odpovědi beze změny: do 5 minut vyřízení web nevolá, po nich expedice i vyřízení ano', async () => {

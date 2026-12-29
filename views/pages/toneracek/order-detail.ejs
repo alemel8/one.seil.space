@@ -58,12 +58,10 @@
     ? ' Objednávka je už vyřízená: balík podejte, jen když opravdu odchází Zásilkovnou.' : '');
   let textBaliku = '';
   // Po nejistém výsledku (web balík nepotvrdil) „zatím nepodaný“ neplatí: zásilka mohla vzniknout.
-  // Balík zákazníkovi ze zakázky na míru je až hotový kus od pletařky. Balík s přízí pro ni jde hned.
-  if (balik.stav === 'podat') {
-    textBaliku = balik.upozorneni || 'Zatím nepodaný. ' + (order.na_miru && !prijemcePletarka
-      ? 'Balík se podá, až poptávku přepnete na Poslat zákazníkovi.' : 'Podáte ho ikonou balíku v záhlaví.');
-  }
+  // Balík zákazníkovi ze zakázky na míru je až hotový kus od pletařky (balikZakazky v src/pletarky-kus.js).
+  if (balik.stav === 'podat') textBaliku = balik.upozorneni || 'Zatím nepodaný. ' + (balik.cekaNaKus || 'Podáte ho ikonou balíku v záhlaví.');
   else if (balik.stav !== 'stitek') textBaliku = balik.titulek + (balik.upozorneni ? ' ' + balik.upozorneni : '');
+  if (balik.stav === 'nelze' && balik.cekaNaKus) textBaliku += ' ' + balik.cekaNaKus;
   // Slib jen tam, kde automat po zaplacení objednávku opravdu vezme (poZaplaceni):
   // po nejistém výsledku, odmítnutí webem nebo posledním pokusu ne.
   if (balik.stav === 'nelze' && balik.prekazka === 'nezaplaceno' && balik.poZaplaceni) {
@@ -208,6 +206,13 @@
   <% if (balikHlaska.stitek && balik.stav === 'stitek') { %>
   <a href="<%= balik.adresa %>" target="_blank" rel="noopener"<% if (balik.otazka) { %> data-potvrdit="<%= balik.otazka %>" data-potvrdit-ano="<%= balik.ano %>"<% } %>>Otevřít štítek</a>
   <% } %>
+</div>
+<% } %>
+
+<%# Storno objednávky poptávku nezruší (vetaZrusteIPoptavku v src/stav-objednavky.js), odkaz jen s právem k poptávce. %>
+<% if (locals.zrusitPoptavku) { %>
+<div class="hlaska hlaska-varovani" role="alert" data-zrusit-poptavku>
+  ⚠ <%= zrusitPoptavku.veta %><% if (zrusitPoptavku.adresa) { %> <a href="<%= zrusitPoptavku.adresa %>">Otevřít poptávku</a><% } %>
 </div>
 <% } %>
 

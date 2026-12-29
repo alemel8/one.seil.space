@@ -268,10 +268,12 @@ describe('detail přijaté objednávky proti serveru', { skip: PRESKOCIT }, () =
     await nabidka(f.nabidkaPrace);
 
     // Zaplacené ze schválené nabídky, zboží je skladem a balík zatím není: zakázka na míru
-    // (balík zákazníkovi a balík pletařce) a nabídka jen se zbožím.
+    // (balík zákazníkovi u e-shopu s výrobními kroky a balík pletařce) a nabídka jen se zbožím.
     const placena = { status: 'Zaplaceno', paid_at: new Date('2026-12-16T09:00:00Z') };
     const PRACE = [['DT-1', 'Testovací příze', 2, 121], ['PRACE', 'Práce pletařky', 1, 968]];
-    f.miru = await objednavka('nm', { ...placena, polozky: PRACE });
+    f.sKroky = await eshop('kroky');
+    await sql`INSERT INTO shop_poptavky (shop_id, vyrobni_kroky) VALUES (${f.sKroky.id}, TRUE)`;
+    f.miru = await objednavka('nm', { ...placena, polozky: PRACE, shop: f.sKroky.id });
     await nabidka(f.miru, { naMiru: true });
     f.miruPletarce = await objednavka('nmp', { ...placena, polozky: PRACE });
     await nabidka(f.miruPletarce, { naMiru: true, doruceni: 'prijemce' });
@@ -666,17 +668,17 @@ describe('detail přijaté objednávky proti serveru', { skip: PRESKOCIT }, () =
 
   test('zakázka na míru: příze jde pletařce, balík zákazníkovi až po přepnutí poptávky', async () => {
     const skladem = 'Zboží je skladem (zjištěno při Objednat u dodavatele 16. 12. v 10:30) – ';
-    const IKONOU = 'Zatím nepodaný. Podáte ho ikonou balíku v záhlaví.';
-    const seznam = await (await u.A.http.get(`/ucetnictvi/objednavky?eshop=det-${r}`)).text();
-    for (const [popis, o, kam, balik] of [
-      ['na míru, balík zákazníkovi', f.miru, 'příze jde pletařce', 'Zatím nepodaný. Balík se podá, až poptávku přepnete na Poslat zákazníkovi.'],
-      ['na míru, balík s přízí pletařce', f.miruPletarce, 'příze jde pletařce', IKONOU],
-      ['nabídka jen se zbožím', f.zbozi, 'připraveno k odeslání zákazníkovi', IKONOU],
+    const IKONOU = ['podat', 'Zatím nepodaný. Podáte ho ikonou balíku v záhlaví.'];
+    for (const [popis, o, kam, [stavBaliku, balik], eshop] of [
+      ['na míru, balík zákazníkovi', f.miru, 'příze jde pletařce', ['nelze', 'Balík se podá, až poptávku přepnete na Poslat zákazníkovi.'], f.sKroky.slug],
+      ['na míru, balík s přízí pletařce', f.miruPletarce, 'příze jde pletařce', IKONOU, `det-${r}`],
+      ['nabídka jen se zbožím', f.zbozi, 'připraveno k odeslání zákazníkovi', IKONOU, `det-${r}`],
     ]) {
+      const seznam = await (await u.A.http.get(`/ucetnictvi/objednavky?eshop=${eshop}`)).text();
       const t = await html(u.A, o);
       const radek = (atribut) => new RegExp(`<dd[^>]* ${atribut}>([\\s\\S]*?)</dd>`).exec(t)?.[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
       assert.equal(radek('data-sklad-stav="naskladneno"'), `${skladem}${kam}.`, `${popis}: řádek Sklad`);
-      assert.equal(radek('data-balik-stav="podat"'), balik, `${popis}: řádek Balík`);
+      assert.equal(radek(`data-balik-stav="${stavBaliku}"`), balik, `${popis}: řádek Balík`);
       // Bublina ikony ve sloupci Sklad seznamu objednávek.
       const vSeznamu = seznam.slice(seznam.indexOf(`class="radek-odkaz">${o.order_number}<`)).split('</tr>')[0];
       assert.ok(vSeznamu.includes(`${skladem}${kam}`), `${popis}: seznam objednávek`);

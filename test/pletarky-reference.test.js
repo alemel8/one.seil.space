@@ -1022,7 +1022,7 @@ describe('práce pletařek nad databází', { skip: PRESKOCIT }, () => {
         await vyrad(p);
         assert.deepEqual([await pocetPraci(p), await pocetPriloh(p), cesty.every((c) => existsSync(c))], [3, 4, true], 'přepnutí nesmaže nic');
       }
-      assert.deepEqual(await smazatPletarku(sql, p.id), { ok: true, zachovanZaznam: zachovat, priloh: 4, poptavky: [] });
+      assert.deepEqual(await smazatPletarku(sql, p.id), { ok: true, zachovanZaznam: zachovat, archivovano: false, priloh: 4, poptavky: [] });
       assert.equal((await sql`SELECT COUNT(*)::int AS n FROM pletarky WHERE id = ${p.id}`)[0].n, zachovat ? 1 : 0);
       assert.deepEqual([await pocetPraci(p), await pocetPriloh(p)], [0, 0], klic);
       assert.equal(cesty.some((c) => existsSync(c)), false, klic);
@@ -1092,7 +1092,7 @@ describe('práce pletařek nad databází', { skip: PRESKOCIT }, () => {
         const zamkni = zachovat ? (tx) => tx`UPDATE pletarky SET stav = 'nespolupracuje' WHERE id = ${p.id}` : zamekProfilu(p);
         const vysledky = await soubeh(zamkni, driv === 'smazani' ? [smaz, pridej, zaloz] : [pridej, smaz]);
 
-        const smazano = (priloh) => ({ ok: true, zachovanZaznam: zachovat, priloh, poptavky: [] });
+        const smazano = (priloh) => ({ ok: true, zachovanZaznam: zachovat, archivovano: false, priloh, poptavky: [] });
         const neni = { chyba: 'pletarka-nenalezena' };
         if (driv === 'smazani') assert.deepEqual(vysledky, [smazano(1), neni, neni], klic);
         else if (zachovat) assert.deepEqual(vysledky, [{ chyba: 'reference-zamcene' }, smazano(1)], klic);
@@ -1113,7 +1113,7 @@ describe('práce pletařek nad databází', { skip: PRESKOCIT }, () => {
         const smazPraci = (s) => smazatPraci(s, p.id, w.id);
         // Držená druhá fotka zastaví prvního uprostřed: má už první fotku a na druhou čeká.
         const vysledky = await soubeh(zamekFotky(w.fotky[1]), driv === 'profil' ? [smazProfil, smazPraci] : [smazPraci, smazProfil]);
-        const smazano = (priloh) => ({ ok: true, zachovanZaznam: zachovat, priloh, poptavky: [] });
+        const smazano = (priloh) => ({ ok: true, zachovanZaznam: zachovat, archivovano: false, priloh, poptavky: [] });
         assert.deepEqual(vysledky, driv === 'profil'
           ? [smazano(2), { chyba: 'pletarka-nenalezena' }] : [{ ok: true, fotek: 2 }, smazano(0)], klic);
         assert.deepEqual([await pocetPraci(p), await pocetPriloh(p), await ulozena(vstupy[0]), await ulozena(vstupy[1])], [0, 0, 0, 0], klic);

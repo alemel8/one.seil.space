@@ -38,7 +38,8 @@ export function zalozkaObjednavky(hodnota, seznam = ZALOZKY_OBJEDNAVKY) {
  * Co detail načítá jen kvůli jedné záložce (GET detailu v
  * src/routes/toneracek.js). Záhlaví (výběr stavu, ikona balíku) a hlášky nad
  * záložkami potřebují svá data na každé záložce: fakturu, zálohovou, balík,
- * vydané objednávky zboží, sledování zásilky a stav skladu po přepnutí.
+ * vydané objednávky zboží, sledování zásilky, stav skladu po přepnutí a u
+ * e-shopu s výrobními kroky poptávku, podle které pletařka plete.
  * Karty jen na své:
  *
  *   sklad            řádek Sklad (běh expedice, kdo poslal, chybějící kusy) – Základní informace

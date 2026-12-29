@@ -1007,6 +1007,8 @@ u Poptávek).
 |---|---|
 | `GET /crm/pletarky` | Seznam od nejnovější registrace: záložky Nové (registrace za 30 dní) / Spolupracuje / Nespolupracuje / Ke smazání (po lhůtě) / Všechny s počty, filtr dovednost, kapacita, region, „Nové (30 dní) s nákupem“ a `q` (jméno, e-mail, telefon i bez mezer, region), stránkování |
 | `POST /crm/pletarky/vytvorit` | Ruční založení (modal na seznamu); chyba vykreslí seznam s otevřeným modalem a vyplněnými údaji (400) |
+| `GET /crm/pletarky/archiv` | Archiv smluv: co zůstalo po smazaných profilech a poptávkách, od naposled uložených. Jméno, druh, poptávka, den, uchovat do a rozbalené údaje; `q` hledá podle jména, stránkování |
+| `POST /crm/pletarky/archiv/:id/smazat` | Smazání záznamu archivu, `:id` = veřejné ID. Jde, až uplyne den Uchovat do, dřív `?error=lhuta` |
 | `GET /crm/pletarky/:id` | Detail: Profil, Ukázky práce, Práce z účtu (jen když nějaká je), Oslovení poptávkami (jen s právem k Poptávkám), Štítky Zásilkovny, Účet v e-shopu, Spolupráce, Podmínky spolupráce. `?stitek=<číslo poptávky>` (odkaz z Co teď) otevře nový štítek s vybranou zakázkou |
 | `POST /crm/pletarky/:id` | Tužka → Uložit: jen `SLOUPCE_FORMULARE` (stav, dovednosti, kapacita, region, zkušenost, o sobě, IČO, plátce DPH, firma z ARES, výdejní místo, smazat nejpozději, poznámka obsluhy) |
 | `POST /crm/pletarky/:id/potvrdit-email` | Ruční potvrzení e-mailu, když pletařka adresu v e-shopu potvrdila, ale hlášení do One SEIL nedorazilo; slevu v e-shopu nezapíná (tu zapíná jen potvrzení adresy v e-shopu), vypnout nejde |
@@ -1055,8 +1057,8 @@ klientskou sekci Zásilkovny a záznam zahodí (zůstane skrytý jako `zahozena`
 a drží své číslo). Vzniklá zásilka se ze záznamu nesmaže, ani když selže
 zápis. Zrušení běží mimo transakci; po chybě nebo vypršení času rozhodne stav
 zásilky (`packetStatus`, `cancelled`). PDF je ve stejném formátu jako štítek
-přijaté objednávky (A6 na A6) a otevře se v novém okně. Úplné smazání profilu
-smaže i štítky (CASCADE). U zakázky, kterou zákazník zaplatil a pletařka k ní
+přijaté objednávky (A6 na A6) a otevře se v novém okně. Se smazáním profilu
+zmizí i štítky. U zakázky, kterou zákazník zaplatil a pletařka k ní
 ještě nemá závazné potvrzení, to formulář řekne i s důvodem, štítek ale vytvořit
 jde.
 
@@ -1136,7 +1138,22 @@ i s ukázkami a pracemi z účtu, soubory se mažou až po zápisu. Po stavu
 Nespolupracuje zůstane záznam vyřazené pletařky jen se stavem a lhůtou
 (`profil_smazan_at`), bez osobních údajů profilu, ukázek a prací. Brání nové
 registraci se slevou (`409 uz-pletarka`), nemá formulář ani tužku a smazat
-jde až po lhůtě. Obsluha po lhůtě maže profil i záznam celý.
+jde až po lhůtě. Obsluha po lhůtě maže profil i záznam celý. Oboje smaže
+i souhlasy s podmínkami, dotazy, zprávy k zakázkám a štítky; z oslovení
+u zachovaného záznamu zůstane stav, dny, cena a termín.
+
+**Archiv smluv** (migrace 109, `src/pletarky-archiv.js`): pletařce, která
+odsouhlasila podmínky spolupráce, se před smazáním profilu, ať se maže odkudkoli,
+uloží smlouvy (zakázky se závazným potvrzením, i zrušené a vyměněné), nabídky,
+odmítnutí a souhlasy. Kdo podmínky neodsouhlasil nebo na nic neodpověděl, po tom
+v archivu nic není. Záznam nese jméno, e-mail, IČO, číslo poptávky, cenu, termín
+a u smlouvy závazné potvrzení a průběh zakázky, nikdy text zprávy, fotku ani údaj
+zákazníka. Drží se podle bodu 14.2 podmínek: smlouva 10 let od konce roku, ve
+kterém zakázka skončila, nabídka a odmítnutí 5 let od konce roku, ve kterém
+přišly, souhlas nejdéle z nich. Pak ho smaže obsluha, samo nezmizí nic. Smazat ho
+smí, kdo má `crm.pletarky`, jen u svých e-shopů. Otázka před smazáním profilu
+i hláška po něm říkají, že smlouvy a nabídky v archivu zůstaly, a stejně to
+e-shopu řekne `archivovano` v odpovědi na odvolání.
 
 **Kontakty**: detail kontaktu má záložku **Pletařka** (jen ke čtení: stav,
 e-mail potvrzen, heslo podle zálohy, dovednosti, region a odkaz na detail
@@ -1162,7 +1179,8 @@ to říká. **Rozpracovaná zakázka** (vybraná u poptávky, která není hotov
 zrušená): Nespolupracuje uzavře jen otevřená oslovení, zakázku pletařka
 dokončí a detail na ni upozorní. Smazání profilu ani odvolání souhlasu
 s rozpracovanou zakázkou neprojde (`aktivni-zakazka`), dokud poptávka není
-hotová nebo zrušená. Počty zakázek (`cekaNaOdpoved`, `rozpracovane`) vrací
+hotová nebo zrušená, a taky chvíli, kdy jí zrovna odchází závazné potvrzení.
+Počty zakázek (`cekaNaOdpoved`, `rozpracovane`) vrací
 i API e-shopu.
 
 ---
@@ -1406,7 +1424,7 @@ z formuláře) vrátí už uloženou poptávku, bez nového čísla, souborů a 
 | `POST /ucetnictvi/poptavky/:id/otazky/:qid/zakaznikovi` | Zeptat se zákazníka (`text`) |
 | `POST /ucetnictvi/poptavky/:id/kontakt` | Přiřadit nebo odebrat existující kontakt CRM (právo `crm.kontakty`, výběr přes `vyber.js`) |
 | `POST /ucetnictvi/poptavky/:id/prilohy` · `/prilohy/:pid/smazat` | Nahrání a smazání přílohy |
-| `POST /ucetnictvi/poptavky/:id/smazat` | Smazání i se soubory; nejde s napojenou objednávkou, se schválenou nebo odeslanou nabídkou a s nabídkou, která se právě odesílá (zábor `odesila_od`), ani když na ni pletařka čeká nebo ji plete (nejdřív zrušit); detail řekne proč |
+| `POST /ucetnictvi/poptavky/:id/smazat` | Smazání i se soubory; nejde s napojenou objednávkou, se schválenou nebo odeslanou nabídkou a s nabídkou, která se právě odesílá (zábor `odesila_od`), se smlouvou s pletařkou, kterou ještě držíme, ani když na ni pletařka čeká nebo ji plete (nejdřív zrušit); detail řekne proč. Odpovědi pletařek s odsouhlasenými podmínkami předtím uloží do archivu |
 
 E-shop poptávky (jen u ručně zapsané nebo bez e-shopu) nejde změnit, když má
 nabídku odeslanou, schválenou nebo právě odesílanou: zákazník nabídku dostal
@@ -1973,7 +1991,15 @@ odchází: když ho obsluha mezitím zrušila nebo oslovila znovu, e-mail se
 vynechá (jen do logu).
 **Smazat** nejde poptávku, na kterou pletařka čeká nebo ji plete (oslovení
 Odesláno, Nabídla nebo Vybraná a poptávka není hotová ani zrušená): detail
-Smazat nenabídne a řekne, ať ji obsluha nejdřív zruší. Hotovou smazat jde.
+Smazat nenabídne a řekne, ať ji obsluha nejdřív zruší. Nejde ani poptávka, ke
+které patří smlouva s pletařkou (závazné potvrzení, i u zrušené nebo vyměněné):
+10 let od konce roku, ve kterém zakázka skončila, detail píše „K poptávce patří
+smlouva s pletařkou, držíme ji do …“. Platí to i po zrušené registraci, kdy je
+smlouva už jen v archivu (`smlouvaPoptavkyDo()`). Ostatní hotové a zrušené smazat
+jde. Nabídky a odmítnutí pletařek, které odsouhlasily podmínky, se předtím uloží
+do Archivu smluv (CRM → Pletařky), souhlasy zůstanou u jejich profilů. Transakce
+zamyká poptávku, nabídky a oslovení a teprve potom čte a maže přílohy, jinak by
+se zablokovala se smazáním profilu.
 Pletařka přepnutá v CRM na Nespolupracuje ztratí otevřená oslovení (Odesláno,
 Nabídla, Neodešlo → Zrušeno, bez e-mailu, s událostí v historii poptávky),
 vybranou zakázku dokončí.

@@ -23,7 +23,7 @@ import { vykresliStranku, zkontrolujDetail, hodnotyFormulare } from './pomocnici
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
 import { verejna, verejne, idZAdresy as idZVerejneAdresy } from './pomocnici/verejne.js';
 import {
-  STAVY_POPTAVEK, VYROBNI_STAVY, ZALOZKY_POPTAVEK, ZDROJE_POPTAVEK, KANALY, KATEGORIE_PRILOH_POPTAVKY, LIMITY,
+  STAVY_POPTAVEK, VYROBNI_STAVY, ZALOZKY_POPTAVEK, ZDROJE_POPTAVEK, KANALY, KATEGORIE_PRILOH_POPTAVKY, KATEGORIE_FOTEK_KUSU, LIMITY,
   stavyProEshop, posunStavu, pridejMesice, smazatPoPoZprave, normalizujPoptavku, typSouboru, bezpecnaUrl,
   zalozPoptavku,
 } from '../src/poptavky.js';
@@ -209,7 +209,7 @@ function detail({ poptavka: p = {}, nabidky = [], ...prepis } = {}) {
     udalosti: [{ id: 1, druh: 'prijata', text: 'Poptávka přijata', detail: {}, created_at: new Date('2026-12-01T10:00:00Z') }],
     eshop: radek.shop_id ? DILNA : null, vsechny: [DILNA], SEIL,
     lide: [{ public_id: 'eva123456789', first_name: 'Eva', last_name: 'Pletařka', is_active: true }],
-    JAZYKY, KATEGORIE_PRILOH_POPTAVKY, ZDROJE_POPTAVEK, STAVY_POPISKY: STAVY_POPTAVEK,
+    JAZYKY, KATEGORIE_PRILOH_POPTAVKY, KATEGORIE_FOTEK_KUSU, ZDROJE_POPTAVEK, STAVY_POPISKY: STAVY_POPTAVEK,
     stavy: stavyProEshop({ vyrobni_kroky: radek.vyrobni_kroky }), soucet: 378, eshopLzeMenit: eshopLzeMenit(radek, nabidky),
     smiCrm: true, hledatKontakt: '', nalezeneKontakty: [],
     nelzeSmazat: radek.shop_order_id ? 'objednávka' : null, chybaSmazani: null, ulozeno: null, error: null,

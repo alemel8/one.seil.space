@@ -555,6 +555,33 @@ export function bezZboziSql(sql) {
                            WHERE i.order_id = o.id AND upper(btrim(i.sku)) <> ALL(${PSEUDO_SKU}::text[])))`;
 }
 
+/**
+ * Zakázka na míru, jejíž hotový kus jede k zákazníkovi v balíku objednávky.
+ * Alias `o`. Balík jí nepodá zaplacení, vyřízení ani expedice, kus ještě není
+ * upletený: podá ho až poptávka (poslatZakaznikovi v src/pletarky-kus.js).
+ * `na_miru` zapisuje schválení nabídky jen u e-shopu s výrobními kroky. Na
+ * přepínač zakazky_z_nabidky se neptá, vypnutí rozjeté zakázky nemění.
+ */
+export function zakazkaPletarkySql(sql) {
+  return sql`EXISTS (SELECT 1 FROM nabidky n
+                      WHERE n.shop_order_id = o.id AND n.stav = 'schvalena' AND n.na_miru AND n.doruceni = 'zakaznik')`;
+}
+
+/**
+ * Balík objednávky je na jméno pletařky (doruceni 'prijemce') a ta zakázku už
+ * nemá: vyměnila se, výběr skončil nebo její profil zmizel (příjemce je pak
+ * NULL). Příze by odešla té, která ji plést nebude. Alias `o`, jen e-shop
+ * s výrobními kroky.
+ */
+export function prizeJineSql(sql) {
+  return sql`EXISTS (SELECT 1 FROM nabidky n
+                       JOIN shop_poptavky sp ON sp.shop_id = o.shop_id AND sp.vyrobni_kroky
+                      WHERE n.shop_order_id = o.id AND n.stav = 'schvalena' AND n.doruceni = 'prijemce'
+                        AND NOT EXISTS (SELECT 1 FROM poptavky_pletarky v
+                                         WHERE v.poptavka_id = n.poptavka_id AND v.stav = 'vybrana'
+                                           AND v.pletarka_id = n.prijemce_pletarka_id))`;
+}
+
 // ── Vydané objednávky zboží ve stavu skladu (rozhodnutí 16. 12. 2026) ──
 //
 // Alias `o`. Příznaky e-shopu se čtou v SQL podle `o.shop_id`, nikdy
@@ -879,19 +906,26 @@ export async function pozadejEshopOPodaniBaliku(log, brand, order, { fetchImpl =
  * překážka 'nezaplaceno' neplatí (třeba Stripe webhook nedošel). Hned po
  * vyřízení má objednávka stav Vyřízena a balík by pustila ikona i expedice.
  * Převod hlídá vyřízení samo přes zálohovku.
+ *
+ * Zakázka na míru (zakazkaPletarkySql) balík dostane i bez zboží, jede v něm
+ * hotový kus. `samo` = balík žádá automat, vyřízení nebo expedice, ne člověk:
+ * u zakázky pak vrátí 'ceka-na-kus'. 'jina-pletarka' platí vždycky
+ * (prizeJineSql).
  */
-export function prekazkaBalikuSql(sql, { vyrizeni = false } = {}) {
+export function prekazkaBalikuSql(sql, { vyrizeni = false, samo = false } = {}) {
   const kartaPriVyrizeni = () => (vyrizeni ? sql`o.payment_method = 'Platba kartou'` : sql`FALSE`);
   return sql`(CASE
       WHEN o.status = 'Stornována' THEN 'storno'
       WHEN o.status IN ('Čeká na platbu', 'Platba se nezdařila') AND NOT ${kartaPriVyrizeni()} THEN 'nezaplaceno'
-      WHEN ${bezZboziSql(sql)} THEN 'bez-zbozi'
+      WHEN ${bezZboziSql(sql)} AND NOT ${zakazkaPletarkySql(sql)} THEN 'bez-zbozi'
       WHEN o.payment_method = 'Bankovní převod' AND p.status IS DISTINCT FROM 'Zaplacena' THEN 'nezaplaceno'
       WHEN o.payment_method = 'Bankovní převod'
        AND EXISTS (SELECT 1 FROM nabidky n WHERE n.shop_order_id = o.id AND n.zaplaceno_at IS NULL) THEN 'nedoplaceno'
       WHEN o.payment_method = 'Platba kartou' AND o.status NOT IN ('Zaplaceno', 'Vyřízena') AND o.paid_at IS NULL
        AND NOT ${kartaPriVyrizeni()} THEN 'nezaplaceno'
       WHEN o.payment_method NOT IN ('Bankovní převod', 'Platba kartou', 'Dobírka') THEN 'neznama-platba'
+      WHEN ${samo ? zakazkaPletarkySql(sql) : sql`FALSE`} THEN 'ceka-na-kus'
+      WHEN ${prizeJineSql(sql)} THEN 'jina-pletarka'
       WHEN btrim(o.pickup_point_id) = '' THEN 'bez-vydejniho-mista'
       WHEN btrim(o.email) = '' THEN 'bez-emailu'
       ELSE ''
@@ -1307,8 +1341,12 @@ async function provedExpedici(sql, log, { shop, dispatch, stahniStitek = fetchPa
  * (rozhodnutí majitele 16. 12. 2026): zásilka mohla vzniknout a znovu ji
  * podá jen ikona na detailu, expedici podejBalik web nezavolá. V databázi
  * 'balik-nepodan', `duvod` je klíč textu pro obsluhu (duvodZadrzeni).
+ *
+ * Zakázka na míru a balík na jméno pletařky, která ji už nemá, jsou trvalé taky:
+ * další běh by dopadl stejně, důvod je v řádku Balík na detailu.
  */
 function duvodNepodanehoBaliku(vysledek) {
+  if (['ceka-na-kus', 'jina-pletarka'].includes(vysledek.prekazka)) return { reason: 'balik-nepodan', prechodne: false };
   if (vysledek.prekazka === 'bez-vydejniho-mista') return { reason: 'bez-vydejniho-mista', prechodne: false };
   if (vysledek.prekazka === 'neplatne-cislo') return { reason: 'neplatne-cislo-zasilky', prechodne: false };
   if (vysledek.prekazka === 'bez-emailu') return { reason: 'balik-nepodan', prechodne: false };

@@ -104,6 +104,16 @@ export const KATEGORIE_PRILOH_POPTAVKY = {
   jine:     'Ostatní',
 };
 
+/**
+ * Fotky hotového kusu od pletařky (src/pletarky-kus.js) a jejich popisky.
+ * Zvlášť od druhů nahoře: ty nabízí výběr při nahrání a bere je i příjem
+ * poptávky z API, a fotku kusu smí přidat jen zakázka pletařky.
+ */
+export const KATEGORIE_FOTEK_KUSU = Object.freeze({
+  'hotovy-kus':    'Hotový kus',
+  'hotovy-stitek': 'Přišitý štítek',
+});
+
 // ── Nastavení po e-shopech ─────────────────────────────────────
 
 /** Výchozí hodnoty, když e-shop řádek v shop_poptavky nemá (a pro poptávky bez e-shopu). */
@@ -971,12 +981,15 @@ export async function poctyZalozek(sql, filtry, dnes) {
 const cekaDotazPletarky = (sql) => sql`(${cekaDotazSql(sql, sql`p.id`)}
   AND p.shop_id IN (SELECT n.shop_id FROM shop_poptavky n WHERE n.vyrobni_kroky))`;
 
-/** Stránka seznamu. ORDER BY končí id, jinak by stránkování mohlo řádek přeskočit. */
+/**
+ * Stránka seznamu. ORDER BY končí id, jinak by stránkování mohlo řádek přeskočit.
+ * Fotky hotového kusu se mezi přílohy nepočítají, dokud patří k oslovení: ukazuje je karta pletařky.
+ */
 export async function poptavkyPrehled(sql, filtry, { zalozka, dnes, limit, offset }) {
   return sql`
     SELECT p.id, p.cislo, p.shop_id, p.zdroj, p.typ, p.nazev, p.stav, p.jmeno, p.email,
            p.telefon, p.firma, p.prijato_at, p.smazat_po, p.shop_order_id,
-           (SELECT COUNT(*)::int FROM attachments a WHERE a.poptavka_id = p.id) AS priloh,
+           (SELECT COUNT(*)::int FROM attachments a WHERE a.poptavka_id = p.id AND a.osloveni_id IS NULL) AS priloh,
            ${cekaDotazPletarky(sql)} AS ceka_dotaz
       FROM poptavky p
       ${kde(sql, [...podminkaPoptavek(sql, filtry), podminkaZalozky(sql, zalozka, dnes)])}
@@ -1014,7 +1027,11 @@ export async function souhrnyEshopu(sql, uzivatel) {
   return souhrny;
 }
 
-/** Jedna poptávka se vším, co detail ukazuje. Null, když neexistuje. */
+/**
+ * Jedna poptávka se vším, co detail ukazuje. Null, když neexistuje. V `soubory`
+ * nejsou fotky hotového kusu, které patří k oslovení (ukazuje je karta
+ * pletařky); ty, o jejichž oslovení zrušená registrace připravila, tam jsou.
+ */
 export async function poptavkaDetail(sql, id) {
   const [poptavka] = await sql`
     SELECT p.*,
@@ -1039,7 +1056,7 @@ export async function poptavkaDetail(sql, id) {
     sql`SELECT id, poradi, sku, nazev, pocet, cena_za_kus, poznamka
           FROM poptavky_polozky WHERE poptavka_id = ${id} ORDER BY poradi, id`,
     sql`SELECT id, path, original_name, mime, size, category, sort_order
-          FROM attachments WHERE poptavka_id = ${id} ORDER BY sort_order, id`,
+          FROM attachments WHERE poptavka_id = ${id} AND osloveni_id IS NULL ORDER BY sort_order, id`,
     sql`SELECT u.id, u.druh, u.text, u.detail, u.created_at,
                k.first_name AS kdo_jmeno, k.last_name AS kdo_prijmeni
           FROM poptavky_udalosti u LEFT JOIN users k ON k.id = u.created_by

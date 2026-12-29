@@ -20,7 +20,7 @@ const NAJEDNOU = 2;
 /** Limit zakázek bez IČO se počítá za tolik měsíců zpátky (bod 13.1 podmínek spolupráce). */
 const BEZ_ICO_MESICU = 12;
 
-const VETY_ZIVNOSTI = Object.freeze({
+export const VETY_ZIVNOSTI = Object.freeze({
   plati: 'Volná živnost podle ARES platí.',
   prerusena: 'Volná živnost je podle ARES přerušená.',
   zanikla: 'Volná živnost podle ARES skončila.',

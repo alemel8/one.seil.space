@@ -1195,7 +1195,7 @@ describe('dotazy pletařek nad databází', { skip: PRESKOCIT }, () => {
       const v = await smazatPletarku(sql, x.id, { uzivatelId });
       const dotcena = (p, nabidka, dotazCeka) => ({ id: p.id, cislo: p.cislo, shop_id: shop.b.id, vyrizuje: null, nabidka, dotaz: dotazCeka });
       assert.deepEqual(v, {
-        ok: true, zachovanZaznam: vetev === 'zaznam', priloh: 0,
+        ok: true, zachovanZaznam: vetev === 'zaznam', archivovano: false, priloh: 0,
         poptavky: [dotcena(nabidla, vetev === 'cela', true), dotcena(odpovezena, false, false), dotcena(bezDotazu, false, false)],
       }, 'jen otevřené poptávky');
 
@@ -1225,7 +1225,7 @@ describe('dotazy pletařek nad databází', { skip: PRESKOCIT }, () => {
 
       // Smazání záznamu po lhůtě: v historii už to jednou je.
       if (vetev === 'zaznam') {
-        assert.deepEqual(await smazatPletarku(sql, x.id, { uplne: true, uzivatelId: autor }), { ok: true, zachovanZaznam: false, priloh: 0, poptavky: [] });
+        assert.deepEqual(await smazatPletarku(sql, x.id, { uplne: true, uzivatelId: autor }), { ok: true, zachovanZaznam: false, archivovano: false, priloh: 0, poptavky: [] });
         assert.equal((await akce(nabidla, 'smazani-profilu')).length, 1);
       }
     }

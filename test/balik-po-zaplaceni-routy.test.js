@@ -18,6 +18,8 @@
 // Pohyb přiřazený k ručně zaplacené zálohovce automat bere jako platbu
 // zapsanou teď: zpětná likvidace, okno Zlikvidovat bankou i Spárovat v Bance
 // to u nedávné úhrady řeknou a neslibují, že se přiřadí jen pohyb.
+// Zakázka na míru: ikona čeká na hotový kus a s balíkem přepne i poptávku,
+// storno objednávky připomene poptávku, podle které pletařka plete dál.
 //
 // Falešný web e-shopu běží v procesu testu na 127.0.0.1 a server ho volá
 // podle shops.url s tajemstvím z shops.webhook_secret; číslo zásilky zapíše
@@ -36,6 +38,7 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import postgres from 'postgres';
 import { BASE, PRESKOCIT, lokalniDatabaze, pozadavky, prihlas, serverBezi } from './pomocnici/server.js';
+import { zakazkyKTestu } from './pomocnici/na-miru.js';
 import { dejPodprojekty, projektSEshopy } from './pomocnici/podprojekty.js';
 import { verejna } from './pomocnici/verejne.js';
 import { hashKlice } from '../src/eshop-klice.js';
@@ -93,7 +96,7 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
   const TAJEMSTVI = `tajemstvi-routy-${r}`;
   const FIRMA = `tst-bpr-pf-${r}`;
   const uklid = { users: [], sids: [], orders: [], shops: [], poptavky: [], ucty: [], faktury: [] };
-  let sql; let web; let shop; let ucet;
+  let sql; let web; let shop; let ucet; let zk; let dilna;
   let spravce; let omezeny; let sEshopem;
   let poradi = 0;
   /** E-shopy testu, kterým falešný web zapisuje číslo zásilky. */
@@ -162,6 +165,15 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
     return o;
   }
 
+  /** Zaplacená objednávka zakázky na míru, kterou plete vybraná pletařka: objednavka() a k ní `poptavka` a `osloveni`. */
+  async function zakazka({ stavPoptavky = 'prize_odeslana', upleteno = true, ...volby } = {}) {
+    const o = await objednavka({ eshop: dilna, platba: 'Platba kartou', stav: 'Zaplaceno', zaloha: null, ...volby });
+    const { p, n, o: osloveni } = await zk.nabidka(dilna, { osloveni: { cena_prace: 1500, upleteno_at: upleteno ? new Date() : null } });
+    await sql`UPDATE nabidky SET stav = 'schvalena', rozhodnuto_at = NOW(), zaplaceno_at = NOW(), shop_order_id = ${o.id}, na_miru = TRUE WHERE id = ${n.id}`;
+    await sql`UPDATE poptavky SET stav = ${stavPoptavky} WHERE id = ${p.id}`;
+    return { ...o, poptavka: p, osloveni };
+  }
+
   const zaznam = async (o) => (await sql`SELECT * FROM podani_baliku WHERE order_id = ${o.id}`)[0];
   const cislo = async (o) => (await sql`SELECT tracking_number FROM shop_orders WHERE id = ${o.id}`)[0].tracking_number;
   /** Formulář ikony míří na veřejnou adresu (prepisOdpovedi), stará adresa POSTem projde taky. */
@@ -180,6 +192,9 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
               '', '{}', FALSE)
       RETURNING *`;
     eshopyWebu.push(shop.id);
+    zk = zakazkyKTestu(sql);
+    dilna = await zk.eshop({ vyrobni_kroky: true }, { url: web.url, webhook_secret: TAJEMSTVI });
+    eshopyWebu.push(dilna.id);
     const { podprojekt } = await projektSEshopy(sql, { firmaId: FIRMA, nazev: `Balík routy ${r}`, eshopy: [shop.id] });
     spravce = await clovek('spravce', { admin: true });
     omezeny = await clovek('omezeny', { eshopy: [] });
@@ -196,6 +211,7 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
       await sql`DELETE FROM accounting_bank_accounts WHERE id = ANY(${ucty})`;
     }
     if (uklid.faktury.length) await sql`DELETE FROM accounting_invoices WHERE id = ANY(${uklid.faktury})`;
+    await zk?.uklid();
     if (uklid.orders.length) {
       await sql`DELETE FROM notification_log WHERE event_type IN ('balik_po_zaplaceni', 'nabidka_po_zaplaceni')
                   AND event_key LIKE ANY(${uklid.orders.map((i) => `${i}:%`)})`;
@@ -1184,6 +1200,84 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
       assert.deepEqual(await radek(o), ['podat', RADEK_PO_NEJISTEM], 'po zaplacení podá jen ikona');
     } finally {
       await sql`UPDATE shops SET balik_po_zaplaceni = FALSE WHERE id = ${sPrepinacem.id}`;
+    }
+  });
+
+  test('zakázka na míru: ikona čeká na hotový kus, pak podá balík a přepne i poptávku', async () => {
+    const CEKA = 'Balík se podá, až poptávku přepnete na Poslat zákazníkovi.';
+    const stavPoptavky = async (o) => (await sql`SELECT stav FROM poptavky WHERE id = ${o.poptavka.id}`)[0].stav;
+    const detail = async (o) => (await spravce.get(await kam(o, 'tab=zakladni'))).text();
+    const radekBaliku = (t) => t.match(/data-balik-stav="([a-z]+)">([\s\S]*?)<\/dd>/).slice(1).map((x) => x.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim());
+
+    const nehotova = await zakazka({ upleteno: false });
+    let t = await detail(nehotova);
+    assert.deepEqual(radekBaliku(t), ['nelze', CEKA], 'řádek Balík ani neslibuje balík po zaplacení, ani neposílá na ikonu');
+    assert.match(t, /<div class="obj-balik" data-balik="nelze">/);
+    assert.ok(!t.includes('/podat-balik'), 'ikona nic neodešle');
+    assert.equal(otazkaVolby(t, 'Vyřízena'), 'Vystaví se faktura a zákazník ji dostane e-mailem, bez sledovacího čísla zásilky.', 'okno Vyřízena balík neslibuje');
+    // Stránka, která ikonu ještě měla (vrácený kus, starší verze): nic se nestane.
+    assert.equal((await podat(spravce, nehotova)).headers.get('location'), await kam(nehotova, 'balik=ceka-na-kus'));
+    await spravce.post(`/ucetnictvi/objednavky/${nehotova.id}/stav`, { status: 'Vyřízena' });
+    assert.deepEqual([web.kolik(nehotova), await cislo(nehotova), await stavPoptavky(nehotova), await zaznam(nehotova)], [0, '', 'prize_odeslana', undefined]);
+
+    const hotova = await zakazka();
+    t = await detail(hotova);
+    assert.deepEqual(radekBaliku(t), ['podat', `Zatím nepodaný. ${CEKA}`]);
+    assert.ok(t.includes('data-potvrdit="Založí se zásilka na jméno zákazníka. Je kus upletený?"'));
+    web.chovani.set(hotova.order_number, { status: 502, chyba: NEJISTA });
+    assert.equal((await podat(spravce, hotova)).headers.get('location'), await kam(hotova, 'balik=nejiste'));
+    web.chovani.delete(hotova.order_number);
+    assert.deepEqual([await stavPoptavky(hotova), web.kolik(hotova)], ['poslat_zakaznikovi', 1], 'chyba balíku stav nevrací');
+    // Podruhé jen ze stránky, která před druhou zásilkou varovala.
+    t = await detail(hotova);
+    assert.match(t, /data-potvrdit="Založí se zásilka na jméno zákazníka\. Je kus upletený\? Předchozí pokus \([^)]*\) skončil chybou: /);
+    assert.ok(t.includes(OKNO_PO_NEJISTEM));
+    assert.equal((await podat(spravce, hotova)).headers.get('location'), await kam(hotova, 'balik=nejiste-mezitim'));
+    assert.equal((await podat(spravce, hotova, { nejisty_pokus: nejistyPokus(t) })).headers.get('location'), await kam(hotova, 'balik=podano'));
+    assert.match(await cislo(hotova), /^Z\d{10}$/);
+    assert.deepEqual([web.kolik(hotova), (await zaznam(hotova)).zdroj, (await zaznam(hotova)).uzivatel_id], [2, 'rucne', spravce.id]);
+    const udalosti = await sql`SELECT detail, created_by FROM poptavky_udalosti WHERE poptavka_id = ${hotova.poptavka.id} AND druh = 'stav'`;
+    assert.deepEqual(udalosti.map((u) => [u.detail, u.created_by]), [[{ z: 'prize_odeslana', na: 'poslat_zakaznikovi' }, spravce.id]]);
+    // Co balíku brání i bez toho, je vidět dál. Že se podá sám, jakmile platba dorazí, tu neplatí.
+    const bezMista = await zakazka();
+    await sql`UPDATE shop_orders SET pickup_point_id = '' WHERE id = ${bezMista.id}`;
+    assert.deepEqual(radekBaliku(await detail(bezMista)), ['nelze', `Objednávka nemá výdejní místo Zásilkovny, balík nejde podat. ${CEKA}`]);
+    const nezaplacena = await zakazka({ platba: 'Bankovní převod', stav: 'Přijata', zaloha: 'Nezaplacena' });
+    assert.deepEqual(radekBaliku(await detail(nezaplacena)), ['nelze', `Štítek až po zaplacení: zálohová faktura není zaplacená. ${CEKA}`]);
+    // Hotový kus odeslaný bez oznámení pletařky: přepnutá poptávka stačí.
+    const prepnuta = await zakazka({ upleteno: false, stavPoptavky: 'poslat_zakaznikovi' });
+    assert.deepEqual(radekBaliku(await detail(prepnuta)), ['podat', 'Zatím nepodaný. Podáte ho ikonou balíku v záhlaví.']);
+    assert.equal((await podat(spravce, prepnuta)).headers.get('location'), await kam(prepnuta, 'balik=podano'));
+  });
+
+  test('storno zakázky, kterou plete pletařka: okno i detail připomenou poptávku, její číslo a odkaz jen tomu, kdo ji vidí', async () => {
+    const jednatel = await clovek('jednatel', { admin: true, pristupy: ['ucetnictvi.poptavky-vse'] });
+    const bezPoptavek = await clovek('bez-poptavek', { admin: true, zakazy: ['ucetnictvi.poptavky'], pristupy: ['ucetnictvi.poptavky-vse'] });
+    const detail = async (kdo, o) => (await kdo.get(await kam(o, 'tab=zakladni'))).text();
+    const hlaska = (t) => t.match(/data-zrusit-poptavku>([\s\S]*?)<\/div>/)?.[1].replace(/\s+/g, ' ').trim();
+    const BEZ_CISLA = 'Zrušte i poptávku, jinak pletařka plete dál.';
+    const o = await zakazka();
+    const veta = `Zrušte i poptávku ${o.poptavka.cislo}, jinak pletařka plete dál.`;
+    const t = await detail(jednatel, o);
+    assert.ok(otazkaVolby(t, 'Stornována').includes(veta));
+    assert.equal(hlaska(t), undefined, 'před stornem jen v okně');
+    // Bez práva k poptávkám, nebo s právem, ale poptávku vyřizuje někdo jiný (správce testu).
+    for (const kdo of [bezPoptavek, spravce]) assert.ok(otazkaVolby(await detail(kdo, o), 'Stornována').includes(BEZ_CISLA));
+
+    await spravce.post(`/ucetnictvi/objednavky/${o.id}/stav`, { status: 'Stornována' });
+    assert.equal((await sql`SELECT stav FROM poptavky WHERE id = ${o.poptavka.id}`)[0].stav, 'prize_odeslana', 'storno poptávku nezruší');
+    const adresa = await verejna(sql, `/ucetnictvi/poptavky/${o.poptavka.id}`);
+    assert.equal(hlaska(await detail(jednatel, o)), `⚠ ${veta} <a href="${adresa}#pletarky">Otevřít poptávku</a>`);
+    for (const kdo of [bezPoptavek, spravce]) assert.equal(hlaska(await detail(kdo, o)), `⚠ ${BEZ_CISLA}`);
+
+    // Uzavřená poptávka, zakázka bez vybrané pletařky a běžná objednávka nic nepřipomínají.
+    await sql`UPDATE poptavky SET stav = 'zrusena' WHERE id = ${o.poptavka.id}`;
+    const bezPletarky = await zakazka();
+    await sql`UPDATE poptavky_pletarky SET stav = 'zrusena' WHERE id = ${bezPletarky.osloveni}`;
+    for (const jina of [o, bezPletarky, await objednavka()]) {
+      if (jina !== o) assert.ok(!otazkaVolby(await detail(jednatel, jina), 'Stornována').includes('pletařka'));
+      await spravce.post(`/ucetnictvi/objednavky/${jina.id}/stav`, { status: 'Stornována' });
+      assert.equal(hlaska(await detail(jednatel, jina)), undefined);
     }
   });
 

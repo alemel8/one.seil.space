@@ -8,14 +8,17 @@
 // data, která nevytvořil.
 // Hlídá dvě věci, které by v provozu bolely nejvíc: aby se skladu neposlala
 // nezaplacená objednávka, a aby dva souběžné běhy nikdy neodeslaly totéž
-// dvakrát.
+// dvakrát. A že zakázku na míru expedice vybírá jako každou jinou, jen její
+// balík čeká na hotový kus.
 
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import postgres from 'postgres';
+import { zakazkyKTestu } from './pomocnici/na-miru.js';
 import {
-  ExpediceBeziError, najdiObjednavkyKExpedici, prevezmiBeh, spustExpedici, zalozBeh,
+  ExpediceBeziError, bezZboziSql, najdiObjednavkyKExpedici, posledniZalohova, prekazkaBalikuSql, prevezmiBeh, prizeJineSql,
+  spustExpedici, zakazkaPletarkySql, zalozBeh,
 } from '../src/expedice.js';
 import { closeAll } from '../src/db.js';
 
@@ -239,5 +242,56 @@ describe('odeslání vybraných objednávek ze seznamu', () => {
       SELECT 1 FROM notification_log
       WHERE event_type = 'expedice_blokovana' AND event_key = ANY(${[bezMista, neplatna]})`;
     assert.equal(push.length, 0, 'push by na týden umlčel ten automatický');
+  });
+});
+
+describe('zakázka na míru', () => {
+  const zk = zakazkyKTestu(sql);
+  let dilna;
+  before(async () => { dilna = await zk.eshop({ vyrobni_kroky: true }, { warehouse_email: 'sklad@example.invalid', warehouse_dispatch_since: '2026-01-01' }); });
+  after(() => zk.uklid());
+
+  /** Objednávka ze schválené nabídky s vybranou pletařkou; `zbozi` = je v ní i zboží, `nabidka` = sloupce nabídky navíc. */
+  async function zNabidky({ zbozi = false, nabidka = {} } = {}) {
+    const x = await zk.nabidka(dilna, { osloveni: { cena_prace: 1500 } });
+    const id = `kus-${x.n.id}`;
+    await sql`
+      INSERT INTO shop_orders (id, shop_id, order_number, status, payment_method, email, pickup_point_id)
+      VALUES (${id}, ${dilna.id}, ${id}, 'Zaplaceno', 'Platba kartou', 'jana@example.invalid', '123')`;
+    for (const sku of zbozi ? ['PRACE', 'C123'] : ['PRACE', 'DOPRAVA']) {
+      await sql`INSERT INTO shop_order_items (order_id, sku, name, quantity, price) VALUES (${id}, ${sku}, ${sku}, 1, 100)`;
+    }
+    await sql`UPDATE nabidky SET ${sql({ stav: 'schvalena', rozhodnuto_at: new Date(), zaplaceno_at: new Date(), shop_order_id: id, na_miru: true, ...nabidka })} WHERE id = ${x.n.id}`;
+    return { ...x, id };
+  }
+  const podminky = async (id) => (await sql`
+    SELECT ${zakazkaPletarkySql(sql)} AS zakazka, ${prizeJineSql(sql)} AS jine, ${bezZboziSql(sql)} AS bez_zbozi,
+           ${prekazkaBalikuSql(sql)} AS clovek, ${prekazkaBalikuSql(sql, { samo: true })} AS samo
+      FROM shop_orders o ${posledniZalohova(sql)} WHERE o.id = ${id}`)[0];
+
+  test('hotový kus v balíku objednávky: jen nabídka na míru, kterou zákazník chce domů', async () => {
+    const prijemce = (id) => ({ doruceni: 'prijemce', prijemce_pletarka_id: id, prijemce_jmeno: 'Marie', prijemce_prijmeni: 'Smyšlená', prijemce_telefon: '+420608000111' });
+    const CEKA = { zakazka: true, jine: false, clovek: '', samo: 'ceka-na-kus' };
+    const pripady = [
+      ['jen práce a doprava', {}, { ...CEKA, bez_zbozi: true }], ['i se zbožím', { zbozi: true }, { ...CEKA, bez_zbozi: false }],
+      ['není na míru', { nabidka: { na_miru: false } }, { zakazka: false, jine: false, clovek: 'bez-zbozi', samo: 'bez-zbozi', bez_zbozi: true }],
+      ['není na míru, se zbožím', { zbozi: true, nabidka: { na_miru: false } }, { zakazka: false, jine: false, clovek: '', samo: '', bez_zbozi: false }],
+      ['balík s přízí pletařce, která ji nemá plést', { zbozi: true, nabidka: prijemce(null) }, { zakazka: false, jine: true, clovek: 'jina-pletarka', samo: 'jina-pletarka', bez_zbozi: false }],
+    ];
+    for (const [popis, volby, cekam] of pripady) assert.deepEqual({ ...await podminky((await zNabidky(volby)).id) }, cekam, popis);
+    const sPrizi = await zNabidky({ zbozi: true });
+    await sql`UPDATE nabidky SET ${sql(prijemce(sPrizi.pl.id))} WHERE id = ${sPrizi.n.id}`;
+    assert.deepEqual({ ...await podminky(sPrizi.id) }, { zakazka: false, jine: false, clovek: '', samo: '', bez_zbozi: false }, 'příze jde vybrané pletařce');
+    // Vypnuté zakázky z nabídky rozjetou zakázku nemění.
+    const rozjeta = await zNabidky();
+    await sql`UPDATE shop_poptavky SET zakazky_z_nabidky = FALSE WHERE shop_id = ${dilna.id}`;
+    assert.deepEqual({ ...await podminky(rozjeta.id) }, { ...CEKA, bez_zbozi: true });
+    await sql`UPDATE shop_poptavky SET zakazky_z_nabidky = TRUE WHERE shop_id = ${dilna.id}`;
+  });
+
+  test('výběr do expedice beze změny: se zbožím patří do skladu, jen práce ne', async () => {
+    const [sZbozim, jenPrace] = [await zNabidky({ zbozi: true }), await zNabidky()];
+    const vybrane = (await najdiObjednavkyKExpedici(sql, dilna, { orderIds: [sZbozim.id, jenPrace.id] })).map((o) => o.id);
+    assert.deepEqual(vybrane, [sZbozim.id]);
   });
 });

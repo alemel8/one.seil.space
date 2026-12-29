@@ -456,6 +456,16 @@ export async function removeAttachment(sql, id) {
   return Boolean(row);
 }
 
+/**
+ * Které z těchhle souborů už v databázi nic nedrží a můžou z disku. Volá se
+ * ve stejné transakci po smazání řádků, soubory se mažou až po jejím potvrzení.
+ */
+export async function volneSoubory(sql, soubory) {
+  if (!soubory.length) return [];
+  const drzene = new Set((await sql`SELECT path FROM attachment_files WHERE path = ANY(${soubory})`).map((x) => x.path));
+  return soubory.filter((s) => !drzene.has(s));
+}
+
 /** Označí řádky příloh, kterým chybí soubor na disku (sloupec path). */
 export function markMissingFiles(rows) {
   for (const row of rows) {

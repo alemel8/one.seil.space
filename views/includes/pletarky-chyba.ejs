@@ -13,7 +13,8 @@
 <%
   const NADPISY = {
     zapsat: 'Dotaz se nezapsal.', odpoved: 'Odpověď neodešla.', zakaznikovi: 'Dotaz zákazníkovi neodešel.', zmena: 'Odpověď pletařky se nezapsala.',
-    dohoda: 'Cena ani termín se nezměnily.', potvrzeni: 'Závazné potvrzení neodešlo.',
+    dohoda: 'Cena ani termín se nezměnily.', potvrzeni: 'Závazné potvrzení neodešlo.', cislo: 'Číslo zásilky se nezapsalo.',
+    doplnit: 'Kus se k doplnění nevrátil.',
   };
   const KDE = { odpoved: 'V odpovědi', textOstatnim: 'Ve znění pro ostatní', text: 'V textu', prize: 'V textu o přízi' };
   // Druhy nálezů z nalezyOtazky() v src/pletarky-otazky.js.
@@ -33,6 +34,7 @@
       h.odpovedDne ? 'odpověděla dne ' + h.odpovedDne : '', h.platiDo ? 'nabídka platí do ' + h.platiDo : ''].filter(Boolean).join(', ')], ['Zpráva od pletařky', h.zprava]],
     dohoda: () => [['Co jste zapisovali', cenaTermin.filter(Boolean).join(', ')]],
     potvrzeni: () => [['Příze', h.prize]],
+    cislo: () => [['Číslo zásilky', h.cislo]],
   };
   const napsano = locals.jenText ? (NAPSANO[n.co] || (() => [['Váš text', h.text]]))() : [];
 %>

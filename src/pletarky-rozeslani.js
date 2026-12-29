@@ -26,8 +26,8 @@
 //     znovu i pletařky, jejichž oslovení je zrusena (poptávka zrušená nebo
 //     hotová bez výběru a vrácená do práce, rozhodnutí majitele 7. 12. 2026),
 //     a když vybraný nikdo není, i nevybrana (výběr skončil zrušením
-//     poptávky): řádek se vrátí na odeslano se stejným id, bez odpovědi
-//     a jako nový. Zakázku se závazným potvrzením nebo s důvodem výměny ne,
+//     poptávky): řádek se vrátí na odeslano se stejným id, bez odpovědi, bez
+//     fotek hotového kusu a jako nový. Zakázku se závazným potvrzením nebo s důvodem výměny ne,
 //     nové zadání by přepsalo smlouvu; tu vrací src/pletarky-vraceni.js.
 //     Automatika oslovuje jen pletařky bez řádku oslovení.
 //
@@ -83,7 +83,7 @@ import { isAllowed } from './access.js';
 import { BrandIncompleteError, brandReplyTo, brandSender, shopBrand } from './brand.js';
 import { sendEmailPletarce } from './email.js';
 import { sendPushOpravnenym } from './push.js';
-import { loadSharp } from './attachments.js';
+import { deleteAttachment, loadSharp } from './attachments.js';
 import { prazskeDatum, prazskyCas } from './prazsky-cas.js';
 import { PRAVO_POPTAVKY, vyberPrijemcuPoptavky, zapisUdalost } from './poptavky.js';
 import { UZAVRENE, jinaVybranaSql } from './pletarky-podminky.js';
@@ -452,7 +452,7 @@ export async function rozeslatPoptavku(sql, poptavkaId, {
 
   const dnes = prazskeDatum(now);
   // Až tady: ten modul bere zámek poptávky a push odsud.
-  const { odesilaSePotvrzeni, zapomenZpravy } = await import('./pletarky-postup.js');
+  const { odesilaSePotvrzeni, zacniZnovu } = await import('./pletarky-postup.js');
   const moje = [];
   let zastaveno = null;
   for (const [i, k] of seznam.entries()) {
@@ -477,21 +477,19 @@ export async function rozeslatPoptavku(sql, poptavkaId, {
         chyba = textChyby(err);
       }
       if (uz) {
-        // Stejné id (:rid v API), odpověď, rozhodnutí i průběh zakázky se nulují: pletařka začíná znovu.
+        // Stejné id (:rid v API), odpověď, rozhodnutí i průběh zakázky (zacniZnovu) se nulují: pletařka začíná znovu.
         const [radek] = await tx`
           UPDATE poptavky_pletarky o
              SET stav = ${chyba ? 'chyba' : 'odeslano'}, chyba = ${chyba},
                  odeslano_at = CASE WHEN ${Boolean(chyba)}::boolean THEN NULL ELSE clock_timestamp() END,
                  predloha_odeslana = ${!chyba && obsah.kompletni},
                  cena_prace = NULL, termin = NULL, zprava = '', odpoved_at = NULL, rozhodnuto_at = NULL, zapsal = NULL,
-                 podminky_verze = NULL, plati_do = NULL, potvrdit_samo = TRUE, zivnost = NULL,
-                 prize_prijata_dne = NULL, prize_zpet_at = NULL, upleteno_at = NULL, doplnit_text = '', doplnit_at = NULL,
-                 zasilka_cislo = '', predano_at = NULL, doruceno_at = NULL
+                 podminky_verze = NULL, plati_do = NULL, potvrdit_samo = TRUE, zivnost = NULL
            WHERE o.id = ${uz.id} AND ${zadaniZnovuSql(tx)}
           RETURNING o.pletarka_id, o.stav
         `;
-        if (radek) await zapomenZpravy(tx, uz.id);
-        return { pokus: true, radek: radek ? { ...radek, znovu: true } : null, chyba };
+        const fotky = radek ? await zacniZnovu(tx, uz.id) : [];
+        return { pokus: true, radek: radek ? { ...radek, znovu: true } : null, chyba, fotky };
       }
       const [radek] = await tx`
         INSERT INTO poptavky_pletarky (poptavka_id, pletarka_id, stav, predloha_odeslana, odeslano_at, chyba)
@@ -507,6 +505,7 @@ export async function rozeslatPoptavku(sql, poptavkaId, {
       break;
     }
     if (!krok.pokus) continue;
+    for (const soubor of krok.fotky ?? []) await deleteAttachment(soubor);
     if (krok.radek) moje.push(krok.radek);
     else log?.warn?.({ poptavka: id, pletarka: k.id }, 'Oslovení pletařky už mezitím zapsal jiný průchod');
     if (krok.chyba) log?.warn?.({ poptavka: id, pletarka: k.id, chyba: krok.chyba }, 'E-mail pletařce neodešel');

@@ -13,7 +13,8 @@
 //               odpovědi: e-mail pak odejde bez čísla zásilky. Co vyřízení
 //               s balíkem udělá, říká stavBalikuProDetail (`priVyrizeni`).
 //   Stornována  POST /stav (src/routes/toneracek.js): jen stav a e-mail
-//               o stornu, když je zaškrtnutý a objednávka má e-mail
+//               o stornu, když je zaškrtnutý a objednávka má e-mail.
+//               Poptávku ani pletařku, která podle ní plete, nezruší
 //   Přijata     jen stav, zákazníkovi nic
 //
 // Dopad na expedici do skladu (podminka v src/expedice.js, stav po přepnutí
@@ -154,8 +155,14 @@ function otazkaVyrizeni(order, { invoice, balik, bezZbozi }) {
   return spoj(vety);
 }
 
+/**
+ * Zakázku z poptávky už má pletařka a storno objednávky ji nezastaví: věta do
+ * okna Stornována a po stornu na detail. `cislo` poptávky jen pro toho, kdo ji vidí.
+ */
+export const vetaZrusteIPoptavku = (cislo = '') => `Zrušte i poptávku${cislo && ` ${cislo}`}, jinak pletařka plete dál.`;
+
 /** Vysvětlení ke Stornována (bez nadpisu a bez e-mailu, ten je zaškrtávátko v okně). */
-function otazkaStorna(order, { invoice, balik, sledovani, nakupy, dobropis }) {
+function otazkaStorna(order, { invoice, balik, sledovani, nakupy, dobropis, poptavka }) {
   const vety = [];
   if (!text(order.email)) vety.push('Objednávka nemá e-mail, zákazníkovi se nic nepošle.');
   // Storno s fakturou nabídne dobropis na zbytek faktury (zaškrtávátko v okně,
@@ -182,6 +189,7 @@ function otazkaStorna(order, { invoice, balik, sledovani, nakupy, dobropis }) {
       ? `Vydaná objednávka ${otevrene[0]} u dodavatele zůstane.`
       : `Vydané objednávky ${otevrene.join(', ')} u dodavatele zůstanou.`);
   }
+  if (poptavka) vety.push(vetaZrusteIPoptavku(poptavka.cislo));
   return spoj(vety);
 }
 
@@ -235,10 +243,12 @@ function otazkaPrijeti(order, { invoice, maSklad }) {
  *   nakupy     vydané objednávky zboží k objednávce ({ cislo, otevrena })
  *   dobropis   storno nabídne dobropis na zbytek faktury (dobropisovatelnaFaktura
  *              se zbývající částkou), jinak null
+ *   poptavka   { cislo } otevřené poptávky s vybranou pletařkou ('' = uživatel ji
+ *              nevidí), jinak null
  */
 export function volbyStavu(order, {
   stavy = [PRIJATA, VYRIZENA, STORNOVANA], invoice = null, proforma = null, balik = null, bezZbozi = false,
-  maSklad = false, skladPo = {}, kadence = null, sledovani = null, nakupy = [], dobropis = null,
+  maSklad = false, skladPo = {}, kadence = null, sledovani = null, nakupy = [], dobropis = null, poptavka = null,
 } = {}) {
   const ted = text(order?.status);
   const cislo = `#${order?.order_number ?? ''}`;
@@ -271,7 +281,7 @@ export function volbyStavu(order, {
     } else if (s === STORNOVANA) {
       volby.push({
         hodnota: s, popisek: s, vybrana: false, vypnuta: false,
-        otazka: spoj([otazkaStorna(order, { invoice, balik, sledovani, nakupy, dobropis }), sklad]),
+        otazka: spoj([otazkaStorna(order, { invoice, balik, sledovani, nakupy, dobropis, poptavka }), sklad]),
         nadpis: `Stornovat objednávku ${cislo}?`, ano: 'Stornovat', nebezpecne: true,
         volba: text(order.email) ? VOLBA_EMAILU_STORNA : '',
         // Zaškrtávátka okna (data-potvrdit-volba): e-mail o stornu a dobropis.

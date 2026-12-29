@@ -229,6 +229,9 @@ const nabidka = zaznam((sql, ids) => sql`
   SELECT p.shop_id FROM nabidky n JOIN poptavky p ON p.id = n.poptavka_id WHERE n.id = ANY(${ids})`);
 const nakupniDoklad = zaznam((sql, ids) => sql`SELECT shop_id FROM nakupni_doklady WHERE id = ANY(${ids})`);
 const pletarka = zaznam((sql, ids) => sql`SELECT shop_id FROM pletarky WHERE id = ANY(${ids})`);
+const archivPletarek = zaznam((sql, ids) => sql`SELECT shop_id FROM pletarky_archiv WHERE id = ANY(${ids}::bigint[])`, {
+  cislo: true, verejne: (sql, x) => sql`SELECT shop_id FROM pletarky_archiv WHERE public_id = ${x}`,
+});
 const upominka = zaznam((sql, ids) => sql`
   SELECT i.shop_id FROM invoice_reminders r JOIN accounting_invoices i ON i.id = r.invoice_id
    WHERE r.id = ANY(${ids}::int[])`, { cislo: true });
@@ -447,6 +450,8 @@ export const PRAVIDLA_ADRES = Object.freeze({
   '/crm/kontakty/:id/*': kontakt,
   '/crm/pletarky': KOD('seznam pletařek v rozsahu'),
   '/crm/pletarky/vytvorit': KOD('jen pro e-shop v rozsahu'),
+  '/crm/pletarky/archiv': KOD('jen záznamy e-shopů v rozsahu'),
+  '/crm/pletarky/archiv/:id/smazat': archivPletarek,
   '/crm/pletarky/:id': pletarka,
   '/crm/pletarky/:id/*': pletarka,
   '/api/ares/:ico': NEUTRALNI('veřejný rejstřík ARES'),
