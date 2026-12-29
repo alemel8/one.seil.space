@@ -405,22 +405,22 @@ function slevaProduktu(produkt) {
 }
 
 /**
- * Nákupní cena s DPH: ceníková z feedu po partnerské slevě, na desetníky;
- * bez slevy ceník na haléře. Tak je měl i dosavadní katalog (12. 12. 2026:
- * 1 454 z 1 460 zlevněných variant, všech 683 nezlevněných).
+ * Nákupní cena s DPH: ceníková z feedu po partnerské slevě, na dvě desetinná
+ * místa jako feed (rozhodnutí majitele 29. 12. 2026). Do té doby byly ceny se
+ * slevou na desetníky.
  */
 export function nakupSeSlevou(cenaDph, sleva) {
-  const presne = ciste(cenaDph * (1 - sleva / 100));
-  return sleva > 0 ? Math.round(presne * 10) / 10 : Math.round(presne * 100) / 100;
+  return Math.round(ciste(cenaDph * (1 - sleva / 100) * 100)) / 100;
 }
 
-/** Odchylka nákupní ceny od přesného ceníku po slevě, která ještě „sedí“ (zaokrouhlení na desetníky). Bez slevy haléř. */
+/** Odchylka nákupní ceny od přesného ceníku po slevě, která ještě „sedí“ (starší ceny na desetníky). Bez slevy haléř. */
 export const TOLERANCE_SLEVY = 0.05;
 
 /**
- * Je nákupní cena ceník po slevě zaokrouhlený jako v nakupSeSlevou? Hranici
- * x,x5 Kč má katalog oběma směry (Perlovka 19,95 → 20, Školní příze
- * 29,75 → 29,7), obojí sedí. Bez slevy musí sedět na haléř.
+ * Odpovídá nákupní cena ceníku po slevě? Jen pro odvození slevy z uložených
+ * cen (odvodSlevy): sedí i starší cena na desetníky, hranice x,x5 Kč oběma
+ * směry (Perlovka 19,95 → 20, Školní příze 29,75 → 29,7). Bez slevy musí
+ * sedět na haléř. Import porovnává přímo s nakupSeSlevou.
  */
 export function sediNaSlevu(nakup, cenaDph, sleva) {
   const odchylka = Math.abs(nakup - cenaDph * (1 - sleva / 100));
@@ -664,9 +664,7 @@ export function naplanujVlnaHep(katalog, tabulky, { vyraditJde = false, cenyJdou
         const hodnoty = poleVariantyZFeedu(v);
         const produkt = produktPodleSkupiny.get(p.skupina) ?? puvodni;
         const staraNakupni = Number(z.pole.nakupCenaDph);
-        let nakup = nakupniCena(produkt, { ...v, produkt: p.nazev }, false);
-        // Platné zaokrouhlení (i hranici x,x5 Kč opačným směrem) import nepřepisuje.
-        if (nakup !== undefined && staraNakupni > 0 && sediNaSlevu(staraNakupni, v.polozka.cenaDph, slevaProduktu(produkt))) nakup = undefined;
+        const nakup = nakupniCena(produkt, { ...v, produkt: p.nazev }, false);
         if (nakup === undefined) delete hodnoty.nakupCenaDph;
         else hodnoty.nakupCenaDph = nakup;
         Object.assign(hodnoty, vypocetVariantyDilny({ ...z.pole, ...hodnoty }));
