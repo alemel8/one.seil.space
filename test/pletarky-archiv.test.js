@@ -687,6 +687,7 @@ describe('archiv nad databází a proti serveru', { skip: PRESKOCIT }, () => {
     const o = await osloveni(hotova, pl, smlouva({ ...RIJEN, predano_at: D('2026-12-29T07:15:00Z') }));
     const oz = await osloveni(zrusena, pl, smlouva({ ...RIJEN, stav: 'zrusena', rozhodnuto_at: D('2026-11-02T09:00:00Z'), prize_prijata_dne: '2026-10-14' }));
     await osloveni(jina, pl, { odpoved_at: D('2026-06-01T09:00:00Z') });
+    await bezOdmen(sql, pl.id);
     assert.equal((await smazatPletarku(sql, pl.id, { now: PO_ZAKAZCE })).zachovanZaznam, true);
 
     // Smlouvy podle čísla poptávky, ostatní řádky podle druhu.
@@ -722,6 +723,7 @@ describe('archiv nad databází a proti serveru', { skip: PRESKOCIT }, () => {
       const pl = await pletarka({ stav: vyrazena ? 'nespolupracuje' : 'spolupracuje' });
       const p = await poptavka({ stav: 'hotova' });
       const o = await osloveni(p, pl, smlouva({ rozhodnuto_at: kdy(-10), potvrzeno_at: kdy(-9) }));
+      await bezOdmen(sql, pl.id);
       const prace = {
         den: (db) => zapsatPredani(db, p.id, { osloveniId: o, dne: den(-2), uzivatelId: u.spravce.id, now: NOW, zpracuj: async () => {} }),
         profil: (db) => smazatPletarku(db, pl.id),
@@ -749,6 +751,7 @@ describe('archiv nad databází a proti serveru', { skip: PRESKOCIT }, () => {
       await osloveni(vracena, pl, { ...konec, prize_zpet_at: kdy(-1) });
       await osloveni(jina, pl, { stav: 'zrusena' });
       await zeStavu(zrusena, 'zrusena');
+      await bezOdmen(sql, pl.id);
       const v = await smazatPletarku(sql, pl.id);
       assert.deepEqual(v.poptavky.map((p) => [p.cislo, p.prize]), [[vymenena.cislo, true], [zrusena.cislo, true], [vracena.cislo, false]], stav);
       const historie = async (p) => (await sql`SELECT text FROM poptavky_udalosti WHERE poptavka_id = ${p.id} AND detail->>'akce' = 'smazani-profilu'`).map((x) => x.text);
