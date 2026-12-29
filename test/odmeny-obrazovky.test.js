@@ -407,7 +407,7 @@ describe('Odměny pletařkám proti serveru', { skip: PRESKOCIT }, () => {
       const PRIPADY = [
         [{ udaje: null }, 'Chybí, kam odměnu poslat: jméno, adresa, datum narození, číslo účtu.', 'udaje'],
         [{ udaje: { ucet: '', iban: '' } }, 'Chybí, kam odměnu poslat: číslo účtu.', 'udaje'],
-        [{ stav: 'hotova', osloveni: { predano_at: null, doruceno_at: null } }, 'Zapište na kartě zakázky, kdy pletařka kus předala.', 'predani'],
+        [{ stav: 'hotova', osloveni: { predano_at: null, doruceno_at: null } }, 'Zapište na kartě zakázky, kdy pletařka kus předala, nebo kdy ho zákazník převzal.', 'predani'],
         [{ osloveni: { predano_at: kdyPred(1), doruceno_at: null } }, 'nebo hned, jak zákazník balík převezme.', 'ceka'],
       ];
       for (const [volby, veta, co] of PRIPADY) {

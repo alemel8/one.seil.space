@@ -168,7 +168,7 @@ describe('co teď s odměnou', () => {
     assert.equal(neznama.tlacitko.kod, 'schvalit-odmenu');
     const zrusena = krok(zakazka({ doruceno_at: null, tracking_number: CISLO_ZASILKY, packet_status: 'cancelled', odmena: odmena() }));
     assert.equal(zrusena.tlacitko.kod, 'cislo-zasilky');
-    assert.match(mezery(zrusena.text), /pošlete ho pletařce\. Zaplaťte 1 500 Kč do /);
+    assert.match(mezery(zrusena.text), /kdy ho zákazník převzal\. Zaplaťte 1 500 Kč do /);
   });
 
   test('odměna není na řadě: bez nároku, bez dne předání, před 16. dnem a u balíku, který dopravce nemá', () => {
