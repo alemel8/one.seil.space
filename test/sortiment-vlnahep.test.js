@@ -242,36 +242,54 @@ describe('plán importu', () => {
     return baze;
   }
 
-  test('nákupní cena se slevou: ceník × (1 − sleva) na desetníky, bez slevy ceník na haléře', () => {
+  test('nákupní cena: ceník × (1 − sleva) na dvě desetinná místa jako feed, se slevou i bez', () => {
     assert.equal(nakupSeSlevou(36.3, 0), 36.3);
     assert.equal(nakupSeSlevou(54.99, 0), 54.99);
-    assert.equal(nakupSeSlevou(36.3, 20), 29);
-    assert.equal(nakupSeSlevou(45.98, 20), 36.8);
-    assert.equal(nakupSeSlevou(8.3, 30), 5.8);
-    assert.equal(nakupSeSlevou(8.4, 30), 5.9);
-    assert.equal(nakupSeSlevou(28.5, 30), 20, 'hranice nahoru (28,5 × 0,7 = 19,949999…)');
-    assert.equal(nakupSeSlevou(42.5, 30), 29.8, 'hranice nahoru (42,5 × 0,7 = 29,749999…)');
+    assert.equal(nakupSeSlevou(36.3, 20), 29.04);
+    assert.equal(nakupSeSlevou(45.98, 20), 36.78);
+    assert.equal(nakupSeSlevou(8.3, 30), 5.81);
+    assert.equal(nakupSeSlevou(8.4, 30), 5.88);
+    assert.equal(nakupSeSlevou(28.5, 30), 19.95);
+    assert.equal(nakupSeSlevou(42.5, 30), 29.75);
+    assert.equal(nakupSeSlevou(8.35, 30), 5.85, 'polovina haléře nahoru (8,35 × 0,7 = 5,845)');
   });
 
-  test('zaokrouhlení na hranici x,x5 Kč sedí oběma směry, víc ne', () => {
+  test('zaokrouhlení na haléř je přesné u každé ceny do 1 000 Kč', () => {
+    // V celých číslech: ceník v haléřích × (100 − sleva) jsou setiny haléře, polovina nahoru.
+    for (const sleva of [0, 20, 30, 33]) {
+      for (let haleru = 1; haleru <= 100_000; haleru++) {
+        const presne = Math.floor((haleru * (100 - sleva) + 50) / 100) / 100;
+        const vyslo = nakupSeSlevou(haleru / 100, sleva);
+        if (vyslo !== presne) assert.fail(`ceník ${haleru / 100} Kč, sleva ${sleva} %: ${vyslo} místo ${presne}`);
+      }
+    }
+  });
+
+  test('na slevu sedí cena na haléře i starší na desetníky, hranice x,x5 Kč oběma směry, víc ne', () => {
+    assert.equal(sediNaSlevu(29.75, 42.5, 30), true);
     assert.equal(sediNaSlevu(29.7, 42.5, 30), true);
     assert.equal(sediNaSlevu(29.8, 42.5, 30), true);
     assert.equal(sediNaSlevu(20, 28.5, 30), true);
     assert.equal(sediNaSlevu(19.9, 28.5, 30), true);
-    assert.equal(sediNaSlevu(29.6, 42.5, 30), false);
+    assert.equal(sediNaSlevu(29.69, 42.5, 30), false);
+    assert.equal(sediNaSlevu(29.81, 42.5, 30), false);
     assert.equal(sediNaSlevu(36.7, 45.98, 20), false);
     assert.equal(sediNaSlevu(54.99, 54.99, 0), true);
     assert.equal(sediNaSlevu(55, 54.99, 0), false, 'bez slevy na haléř');
   });
 
-  test('platnou hranici zaokrouhlenou dolů import nepřepíše, jinou opraví', () => {
+  test('starší cenu na desetníky i špatnou cenu import srovná na haléře, další import už nic nemění', () => {
     const baze = bazeSCenami(xml, 55, 30);
     const v = varianta(baze, 'NEPAL6002');
     const x = feed(sCenou('42.50'), polozkaXml('NEPAL6019', 'Nepál 6019', 0));
-    Object.assign(v.pole, { nakupCenaDph: 29.7, nakupCena: 29.7 / 1.21 });
-    assert.deepEqual(planuj(x, baze).upravit, [], '42,5 × 0,7 = 29,75: 29,7 sedí');
-    Object.assign(v.pole, { nakupCenaDph: 29.6, nakupCena: 29.6 / 1.21 });
-    assert.deepEqual(planuj(x, baze).upravit.map((u) => u.pole.nakupCenaDph), [29.8]);
+    for (const stara of [29.7, 29.8, 29.6, 29.74, 29.76]) {
+      Object.assign(v.pole, { nakupCenaDph: stara, nakupCena: stara / 1.21 });
+      const plan = planuj(x, baze);
+      assert.deepEqual(plan.upravit.map((u) => [u.klic, u.pole]), [['NEPAL6002', { nakupCenaDph: 29.75, nakupCena: 29.75 / 1.21 }]], `${stara} (42,5 × 0,7 = 29,75), prodejní cena zůstane`);
+      const po = provedPlan(baze, plan);
+      assert.deepEqual(overVlnaHep(plan, po), []);
+      assert.deepEqual(planuj(x, po).upravit, []);
+    }
   });
 
   test('nová nákupní cena přepočítá nákupní bez DPH, prodejní cenu nechá', () => {
@@ -285,7 +303,7 @@ describe('plán importu', () => {
     const baze = bazeSCenami(xml, 55, 20);
     assert.deepEqual(planuj(xml, baze).upravit, []);
     const plan = planuj(feed(sCenou('38.72'), polozkaXml('NEPAL6019', 'Nepál 6019', 0)), baze);
-    assert.deepEqual(plan.upravit.map((u) => u.pole.nakupCenaDph), [31]);
+    assert.deepEqual(plan.upravit.map((u) => u.pole.nakupCenaDph), [30.98], '38,72 × 0,8 = 30,976');
   });
 
   test('produkt bez partnerské slevy: nákupní ceny nemění a upozorní', () => {
@@ -326,7 +344,7 @@ describe('plán importu', () => {
 
     test('se slevou porovná nákupní cenu po slevě', () => {
       const v = nova(planuj(sNovou('36.30'), bazeSCenami(xml, 55, 20)));
-      assert.deepEqual([v.pole.nakupCenaDph, v.pole.cena, v.pole.zobrazeno], [29, 55, true]);
+      assert.deepEqual([v.pole.nakupCenaDph, v.pole.cena, v.pole.zobrazeno], [29.04, 55, true]);
     });
 
     test('s jinou nákupní cenou zůstane skrytá bez ceny a import upozorní', () => {
@@ -359,13 +377,23 @@ describe('plán importu', () => {
       assert.equal(slevyKZapisu([s]).length, 1);
     });
 
+    test('ze starších cen na desetníky odvodí tutéž slevu', () => {
+      for (const [cenik, ulozena] of [['36.30', 29], ['45.98', 36.8]]) {
+        const x = xml.replaceAll('<PRICE_VAT>36.30', `<PRICE_VAT>${cenik}`);
+        const baze = bezSlevy(20, x);
+        for (const v of baze.varianty) v.pole.nakupCenaDph = ulozena;
+        const [s] = odvodSlevy(katalog(x), baze);
+        assert.deepEqual([s.sleva, s.nesedi, slevyKZapisu([s]).length], [20, [], 1], cenik);
+      }
+    });
+
     test('varianta mimo slevu se vypíše a produkt se nevyplní', () => {
       const tri = feed(polozkaXml('NEPAL6002', 'Nepál 6002', 10), polozkaXml('NEPAL6019', 'Nepál 6019', 0), polozkaXml('NEPAL7000', 'Nepál 7000', 3));
       const baze = bezSlevy(30, tri);
       varianta(baze, 'NEPAL6019').pole.nakupCenaDph = 30;
       const [s] = odvodSlevy(katalog(tri), baze);
       assert.deepEqual([s.sleva, s.sedi, s.variant], [30, 2, 3]);
-      assert.deepEqual(s.nesedi.map((n) => [n.kod, n.nakup, n.poSleve]), [['NEPAL6019', 30, 25.4]]);
+      assert.deepEqual(s.nesedi.map((n) => [n.kod, n.nakup, n.poSleve]), [['NEPAL6019', 30, 25.41]]);
       assert.deepEqual(slevyKZapisu([s]), []);
     });
 
@@ -575,6 +603,23 @@ describe('zápis proti databázi', { skip: PRESKOCIT }, () => {
     assert.equal(znovu.zalozit.length + znovu.upravit.length, 0);
     assert.equal(await verze(shopId), 2, 'beze změny verze stojí');
     assert.deepEqual((await udalosti(shopId)).map((u) => u.text), ['Import Vlna-Hep: založeno 6, upraveno 0, vyřazeno 0', 'Import Vlna-Hep: založeno 0, upraveno 0, vyřazeno 0']);
+  });
+
+  test('ceny se slevou uložené na desetníky se zapíšou na haléře, prodejní cena zůstane a druhý běh nic nemění', async () => {
+    const shopId = await dilna();
+    await zapis(shopId, xml);
+    await sql`UPDATE sortiment_zaznamy SET pole = pole || '{"slevaDodavatele": 20}'::jsonb WHERE shop_id = ${shopId} AND tabulka = 'produkty'`;
+    await sql`UPDATE sortiment_zaznamy SET pole = pole || '{"nakupCenaDph": 29, "cena": 79}'::jsonb || jsonb_build_object('nakupCena', 29 / 1.21::float8, 'prodejCenaBezDph', 79 / 1.21::float8)
+               WHERE shop_id = ${shopId} AND tabulka = 'varianty'`;
+    const pred = await verze(shopId);
+    const plan = await zapis(shopId, xml);
+    assert.deepEqual(plan.upravit.map((u) => [u.tabulka, u.pole]), [['varianty', { nakupCenaDph: 29.04, nakupCena: 29.04 / 1.21 }], ['varianty', { nakupCenaDph: 29.04, nakupCena: 29.04 / 1.21 }]]);
+    const { varianty } = await sortimentPodleTabulekDilny(sql, shopId);
+    assert.deepEqual(varianty.map((v) => [v.pole.nakupCenaDph, v.pole.nakupCena, v.pole.cena]), [[29.04, 29.04 / 1.21, 79], [29.04, 29.04 / 1.21, 79]]);
+    assert.equal(await verze(shopId), pred + 1);
+    const znovu = await zapis(shopId, xml);
+    assert.equal(znovu.zalozit.length + znovu.upravit.length, 0);
+    assert.equal(await verze(shopId), pred + 1);
   });
 
   test('změna feedu přepíše jen pole feedu, ruční údaje v záznamu zůstanou', async () => {
