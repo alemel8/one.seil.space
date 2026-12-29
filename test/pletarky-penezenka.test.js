@@ -338,6 +338,7 @@ describe('Peněženka v účtu pletařky', { skip: PRESKOCIT }, () => {
     assert.equal((await nastavStav(sql, pl.id, 'nespolupracuje')).zmeneno, true);
     assert.deepEqual(await rid(), [otevrena.o, null, null, null], 'vyřazená vidí jen rozdělanou, o odměny nepřijde');
     for (const o of await rid()) if (o) assert.equal((await api.get(`/pletarky/${pl.contact_id}/poptavky/${o}`)).status, 200);
+    assert.equal((await uloz({ pl }, '/udaje', { mesto: 'Nová Ves' })).udaje.mesto, 'Nová Ves', 'kam odměnu poslat, si upraví i vyřazená');
   });
 
   test('po zrušené registraci zbydou odměny a doklady, údaje a zápis údajů už ne', async () => {
@@ -405,6 +406,33 @@ describe('Peněženka v účtu pletařky', { skip: PRESKOCIT }, () => {
     assert.deepEqual((await nacti(cizi)).kVyplate.map((o) => [o.zakazka, o.stav]), [[cizi.p.cislo, 'platba']]);
     await odmitne(jineApi.get(cesta(druhy, `/${id}/pdf`)), 404, 'odmena-nenalezena');
     await odmitne(jineApi.post(cesta(druhy, `/${id}/nesouhlas`), { text: 'Nesedí' }), 404, 'odmena-nenalezena');
+  });
+
+  test('jiný účet se stejnou adresou její odměny nevidí, ani když si ho někdo založí po ní', async () => {
+    const jeji = await od.zakazka(shop);
+    const id = await sPdf(jeji);
+    const nevidi = async (contactId, profil) => {
+      const pl = { contact_id: contactId };
+      const p = await nacti({ pl });
+      assert.deepEqual([p.profil, p.rozpracovano, p.kVyplate, p.vyplaceno], [profil, [], [], []]);
+      await odmitne(api.get(cesta(pl, `/${id}/pdf`)), 404, 'odmena-nenalezena');
+      await odmitne(api.post(cesta(pl, `/${id}/nesouhlas`), { text: 'Nesedí' }), 404, 'odmena-nenalezena');
+    };
+    const adresa = jeji.pl.email;
+    // Druhý účet s adresou, která se liší jen velikostí písmen.
+    const druhy = `dvojnik-${od.r}`;
+    await sql`INSERT INTO crm_contacts (id, email) VALUES (${druhy}, ${adresa.replace('pletarka', 'Pletarka')})`;
+    await sql`INSERT INTO crm_contact_shops (contact_id, shop_id, is_registered, active) VALUES (${druhy}, ${shop.id}, TRUE, TRUE)`;
+    await nevidi(druhy, false);
+
+    // Oba mezitím adresu změnili a na tu původní se zaregistruje někdo jiný.
+    for (const contactId of [jeji.pl.contact_id, druhy]) await sql`UPDATE crm_contacts SET email = ${`${contactId}-${od.r}@na-miru-test.cz`} WHERE id = ${contactId}`;
+    const { contactId } = await sql.begin((tx) => registrujUcetEshopu(tx, shop, { email: adresa, jmeno: 'Eva' }));
+    await sql.begin((tx) => zalozPletarku(tx, { contactId, shopId: shop.id, zdroj: 'obsluha', emailOverenAt: new Date(), profil: {} }));
+    assert.ok(![jeji.pl.contact_id, druhy].includes(contactId));
+    await nevidi(contactId, true);
+    assert.equal((await api.get(`/users?email=${encodeURIComponent(adresa)}`)).telo.maOdmeny, false);
+    assert.equal((await nacti(jeji)).kVyplate[0].id, id, 'ona je pod novou adresou vidí dál');
   });
 
   test('e-shop bez výrobních kroků ji nemá, bez klíče ani s klíčem jiného e-shopu nic', async () => {
