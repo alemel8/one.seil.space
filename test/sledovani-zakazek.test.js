@@ -274,7 +274,7 @@ describe('sledování balíků s hotovým kusem', { skip: PRESKOCIT }, () => {
     for (const kod of ['departed', 'posted back', 'arrived']) {
       await tik({ [x.cislo]: hlaseni(kod, DORUCENA, true) });
       assert.deepEqual([await casy(x), await stav(x)], [[PREVZATA.toISOString(), null], ODESLANA]);
-      assert.equal(dalsiKrok(await zakazkaZDb(x), { now: NOW }).pripominka?.klic, 'vraceny', `${kod}: obsluha se dozví, že se vrací, a karta to říká pořád`);
+      assert.equal(dalsiKrok(await zakazkaZDb(x), { now: NOW }).pripominka?.klic, `vraceny:${x.cislo}`, `${kod}: obsluha se dozví, že se vrací, a karta to říká pořád`);
     }
   });
 
@@ -396,12 +396,12 @@ describe('sledování balíků s hotovým kusem', { skip: PRESKOCIT }, () => {
     assert.deepEqual(od, [cas(-20), cas(-3), cas(-4), null]);
 
     const x = await zakazka({ stav: ODESLANA, packet_status: 'returned', osloveni: { predano_at: cas(-10) } });
-    assert.deepEqual(await krok(x, 0), ['na-ceste', 'vraceny']);
+    assert.deepEqual(await krok(x, 0), ['na-ceste', `vraceny:${x.cislo}`]);
     const cislo = noveCislo();
     assert.deepEqual(await zapsatCisloZasilky(sql, x.p.id, { cislo, now: NOW, zpracuj: async () => {} }), { ok: true, bezeZmeny: false });
     for (const [popis, odpoved, dnu, klic] of [
       ['dopravce ho nezná', new Error('Packeta API: PacketIdFault'), 7, `neznama-zasilka:${cislo}`], ['balík zatím nemá', hlaseni('received data', NOW), 7, `nema:${cislo}`],
-      ['balík má', hlaseni('arrived', NOW), 16, 'nedoruceny'],
+      ['balík má', hlaseni('arrived', NOW), 16, `nedoruceny:${cislo}`],
     ]) {
       await tik({ [cislo]: odpoved });
       assert.deepEqual([await krok(x, dnu - 1), await krok(x, dnu)], [['na-ceste', null], ['na-ceste', klic]], popis);
