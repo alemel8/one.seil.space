@@ -138,7 +138,6 @@ const duvodyVymeny = (z) => Object.fromEntries(Object.entries(DUVODY_VYMENY).fil
  * Co jde udělat s výběrem, pro kartu poptávky. Čistá funkce nad řádkem
  * nactiZakazky(). Nikdy nejde vrátit i vyměnit najednou. Vrací
  *   akce     – 'vratit' | 'vymenit' | null (nejde ani jedno);
- *   prekazka – když nejde nic, proč (klíč PREKAZKY_VYBERU), jinak null;
  *   duvody   – nabídka důvodů { kód: text };
  *   varovani – věty, které má obsluha vidět, než akci potvrdí;
  *   varovaniDuvodu – { kód důvodu: věta }, co platí jen pro ten důvod.
@@ -148,11 +147,11 @@ export function moznostiVyberu(z, { now = new Date() } = {}) {
   const prekazka = prekazkaVymeny(z, now);
   if (prekazka === 'vratit') {
     return {
-      ...nic, akce: 'vratit', prekazka: null, duvody: DUVODY_VRACENI,
+      ...nic, akce: 'vratit', duvody: DUVODY_VRACENI,
       varovani: z.nabidka_odeslana ? ['Nabídku má zákazník u sebe. Vyberte jinou pletařku dřív, než ji schválí.'] : [],
     };
   }
-  if (prekazka) return { ...nic, akce: null, prekazka };
+  if (prekazka) return { ...nic, akce: null };
 
   const varovani = [];
   if (prizeOdesla(z)) varovani.push('Příze už k ní odešla. V e-mailu ji požádáme, ať ji pošle zpět.');
@@ -161,7 +160,7 @@ export function moznostiVyberu(z, { now = new Date() } = {}) {
   const smime = odstoupitOd(z);
   const brzy = smime && smime > prazskeDatum(now);
   return {
-    ...nic, akce: 'vymenit', prekazka: null, duvody: duvodyVymeny(z), varovani,
+    ...nic, akce: 'vymenit', duvody: duvodyVymeny(z), varovani,
     varovaniDuvodu: z.potvrzeno_at ? {
       vratila: PODLE_DOMLUVY, dohoda: PODLE_DOMLUVY, chyba: SLIBIME_CAST,
       ...(brzy ? { neozyva: `Podle podmínek můžete odstoupit až od ${ceskeDatum(smime)}. ${SLIBIME_CAST}` } : {}),
@@ -207,7 +206,11 @@ const otevrenyStavSql = (sql) => sql`CASE
   WHEN o.odpoved_at IS NOT NULL THEN 'odmitla'
   ELSE 'odeslano' END`;
 
-/** Otevře oslovení, která výběr uzavřel. Volat před změnou řádku vybrané (hlavička). Vrací [{ id, pletarka_id, stav }]. */
+/**
+ * Otevře oslovení, která výběr uzavřel. Volat před změnou řádku vybrané
+ * (hlavička). Vrací [{ id, pletarka_id, stav }] v pořadí oslovení, v něm
+ * odcházejí i zprávy.
+ */
 async function vratOstatni(tx, z, dnes) {
   return [...await tx`
     UPDATE poptavky_pletarky o
@@ -217,7 +220,7 @@ async function vratOstatni(tx, z, dnes) {
      WHERE p.id = o.pletarka_id AND o.poptavka_id = ${z.poptavka_id} AND o.stav = 'nevybrana'
        AND o.rozhodnuto_at = (SELECT v.rozhodnuto_at FROM poptavky_pletarky v WHERE v.id = ${z.osloveni_id})
     RETURNING o.id, o.pletarka_id, o.stav
-  `];
+  `].sort((a, b) => Number(a.id) - Number(b.id));
 }
 
 /** „Zakázka je zase volná“ těm, které o ni můžou stát: nabídly, nebo ještě neodpověděly. */

@@ -295,11 +295,11 @@ export async function nactiZakazky(sql, {
 
 /**
  * Fotky hotového kusu u těchhle oslovení, v pořadí, jak přibývaly:
- * Map(id oslovení → [{ id (číslo přílohy), public_id, druh, path }]).
+ * Map(id oslovení → [{ id (číslo přílohy), public_id, druh, path, created_at }]).
  */
 export async function fotkyKusu(sql, osloveniIds) {
   const radky = osloveniIds.length ? await sql`
-    SELECT osloveni_id, id, public_id, category, path FROM attachments
+    SELECT osloveni_id, id, public_id, category, path, created_at FROM attachments
      WHERE osloveni_id = ANY(${osloveniIds.map(String)}) ORDER BY sort_order, id
   ` : [];
   const fotky = new Map();
@@ -837,16 +837,40 @@ function najdiKrok(z, now) {
 }
 
 /**
+ * Uzavřená poptávka, jejíž objednávka v e-shopu zůstala otevřená. U zrušené pořád
+ * platí a zákazník čeká na kus, který nikdo neplete. U hotové se sama nevyřídila,
+ * protože kus jel mimo její balík, a příze zůstává ve skladu rezervovaná. Jen
+ * říká, co udělat na detailu objednávky. Jinak null, je hotovo.
+ */
+function krokUzavrene(z) {
+  if (!z.order_id || z.order_status === STORNO) return null;
+  if (z.stav_poptavky === 'zrusena') {
+    return {
+      kod: 'objednavka-plati', naliehave: true,
+      text: z.zaplaceno_at ? `Objednávka ${z.order_number} je zaplacená a pořád platí. Stornujte ji a vraťte zákazníkovi peníze.`
+        : `Objednávka ${z.order_number} pořád platí. Stornujte ji.`,
+    };
+  }
+  if (z.order_status === VYRIZENA) return null;
+  return {
+    kod: 'objednavka-nevyrizena', naliehave: true,
+    text: `Objednávka ${z.order_number} ještě není vyřízená. Otevřete ji a přepněte na Vyřízena.`,
+  };
+}
+
+/**
  * Co se má u zakázky stát teď. Čistá funkce nad řádkem nactiZakazky(), první
  * shoda vyhrává: storno, nikdo není vybraný, co brání závaznému potvrzení a po
- * něm (nebo u zakázky rozjeté bez něj) výroba od příze po odměnu.
+ * něm (nebo u zakázky rozjeté bez něj) výroba od příze po odměnu. U uzavřené
+ * poptávky jen objednávka, která zůstala otevřená: bez připomínky a bez tlačítka.
  *
- * Vrací null u uzavřené poptávky, u nezaplacené bez vybrané a u pletařky, která
+ * Vrací null, když není co dělat, u nezaplacené bez vybrané a u pletařky, která
  * není vybraná, jinak
  *   kod        – krok (stornovana, bez-pletarky, nabidka, ceka-zaplaceni,
  *                nespolupracuje, nastaveni, souhlas, platnost, termin, prize,
  *                potvrzeni, odmena, na-ceste, balik, kod-neodesel, podani,
- *                kontrola, doplnit, poslat-prizi, odeslat-prizi, po-terminu, plete);
+ *                kontrola, doplnit, poslat-prizi, odeslat-prizi, po-terminu, plete,
+ *                u uzavřené objednavka-plati, objednavka-nevyrizena);
  *   text       – věta pro obsluhu;
  *   naliehave  – je na tahu obsluha (značka v seznamu poptávek);
  *   tlacitko   – { kod, text } hlavní akce, nebo null;
@@ -856,10 +880,13 @@ function najdiKrok(z, now) {
  *                nenese nic, co napsal člověk nebo vrátil cizí server.
  */
 export function dalsiKrok(z, { now = new Date() } = {}) {
-  if (UZAVRENE.includes(z.stav_poptavky) || (z.osloveni_id ? z.stav !== 'vybrana' : !z.zaplaceno_at)) return null;
-  const { kod, text, naliehave = false, tlacitko = null, zprava = null, klicPripominky, textPripominky = text } = najdiKrok(z, now);
+  const uzavrena = UZAVRENE.includes(z.stav_poptavky);
+  if (z.osloveni_id ? z.stav !== 'vybrana' : !uzavrena && !z.zaplaceno_at) return null;
+  const krok = uzavrena ? krokUzavrene(z) : najdiKrok(z, now);
+  if (!krok) return null;
+  const { kod, text, naliehave = false, tlacitko = null, zprava = null, klicPripominky, textPripominky = text } = krok;
   return {
-    kod, text, naliehave, tlacitko, poznamka: poznamkaRucne(z), zprava,
+    kod, text, naliehave, tlacitko, poznamka: uzavrena ? '' : poznamkaRucne(z), zprava,
     pripominka: klicPripominky ? { klic: klicPripominky, text: textPripominky } : null,
   };
 }
@@ -914,6 +941,8 @@ export const ZNACKY_KROKU = Object.freeze({
   'poslat-prizi': 'Poslat přízi',
   'odeslat-prizi': 'Odeslat přízi',
   'po-terminu': 'Po termínu',
+  'objednavka-plati': 'Stornovat objednávku',
+  'objednavka-nevyrizena': 'Vyřídit objednávku',
 });
 
 /** Kroky zakázky, jak jdou za sebou: [název, má ho za sebou?]. */

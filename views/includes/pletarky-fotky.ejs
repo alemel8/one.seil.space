@@ -1,0 +1,37 @@
+<%#
+  Fotky hotového kusu na kartě Pletařky (detail poptávky): zmenšené, klepnutím se
+  v nové záložce otevře celá, na které je vidět i vada. Data z kusNaKarte()
+  v src/pletarky-kus.js.
+
+    include('./pletarky-fotky', { fotky, url, mazat, sbalene })
+
+  fotky    [{ id, verejneId, popis, missing, poVraceni }], aspoň jedna
+  url      adresa detailu poptávky
+  mazat    adresa zakázky (…/pletarky/:oid), dokud fotky jde smazat, jinak ''
+  sbalene  true = jen tlačítko, které je rozbalí (zakázka, která už skončila)
+%>
+<% if (sbalene) { %>
+<details class="pop-odpoved">
+  <summary class="btn btn-ghost btn-sm">Fotky hotového kusu (<%= fotky.length %>)</summary>
+<% } %>
+<ul class="pop-fotky">
+  <% fotky.forEach(function (f) { %>
+  <li>
+    <% if (f.missing) { %>
+    <span class="pop-fotka-chybi">Soubor chybí</span>
+    <% } else { %>
+    <a href="/doklady/priloha/<%= f.id %>" target="_blank" rel="noopener" title="Otevřít celou fotku"><img src="<%= url %>/prilohy/<%= f.id %>/nahled" alt="<%= f.popis %>" loading="lazy" decoding="async" width="132" height="132"></a>
+    <% } %>
+    <span><%= f.popis %></span>
+    <% if (f.poVraceni) { %><strong class="pop-pletarky-chyba">Přibylo po vrácení</strong><% } %>
+    <% if (mazat) { %>
+    <form method="post" action="<%= mazat %>/fotky/<%= f.verejneId %>/smazat" data-potvrdit="Smazat fotku? Nejde vrátit. Zmizí i pletařce v účtu.">
+      <button type="submit" class="btn btn-ghost btn-sm" aria-label="Smazat fotku: <%= f.popis %>">Smazat</button>
+    </form>
+    <% } %>
+  </li>
+  <% }) %>
+</ul>
+<% if (sbalene) { %>
+</details>
+<% } %>

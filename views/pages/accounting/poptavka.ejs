@@ -44,8 +44,8 @@
   const tvar = (n, jedna, dve, pet) => n === 1 ? jedna : n >= 2 && n <= 4 ? dve : pet;
   // Zaplacená zakázka bez závazného potvrzení: říct to dřív, než obsluha přepne na Příze odeslaná.
   const bezPotvrzeni = locals.zakazka?.vybrana?.bezPotvrzeni || null;
-  // Po závazném potvrzení má Zrušená následky pro pletařku, tužka se na ně neptá. Poslat zákazníkovi hned podá balík.
-  const poZruseni = locals.zakazka?.krok && locals.zakazka.vybrana?.potvrzeno
+  // Po závazném potvrzení má Zrušená následky pro pletařku, tužka se na ně neptá (u hotové poptávky už žádné nejsou). Poslat zákazníkovi hned podá balík.
+  const poZruseni = locals.zakazka?.vybrana?.kroky && locals.zakazka.vybrana.potvrzeno
     ? 'Když zvolíte Zrušená, pletařce hned odejde e-mail, že zakázka končí a že jí zaplatíme, co má hotové.' : null;
   const poVyberuStavu = [bezPotvrzeni || poZruseni, locals.zakazka?.balik?.napoveda].filter(Boolean).join(' ') || null;
   // Dotazy pletařek a společná upřesnění (kartaOtazek v src/pletarky-otazky.js).
@@ -161,18 +161,21 @@
         <span class="sekundarni" style="font-size:13px;"><%= soubory.length %> <%= soubory.length === 1 ? 'soubor' : soubory.length >= 2 && soubory.length <= 4 ? 'soubory' : 'souborů' %></span>
       </div>
       <div class="card-body">
-        <% const vypisPriloh = (seznam, smazat) => {
-          const obrazky = seznam.filter(f => !f.missing && /^image\/(jpeg|png|webp|gif)$/.test(f.mime || '')); %>
+        <%_ const vypisPriloh = (seznam, smazat) => {
+          const obrazky = seznam.filter(f => !f.missing && /^image\/(jpeg|png|webp|gif)$/.test(f.mime || '')); _%>
         <% if (obrazky.length) { %>
         <div class="pop-nahledy">
           <% obrazky.forEach(function (f) { %>
           <a href="/doklady/priloha/<%= f.id %>" target="_blank" rel="noopener" title="<%= f.original_name %>">
-            <img src="/doklady/priloha/<%= f.id %>" alt="<%= f.original_name %>" loading="lazy" decoding="async" width="96" height="96">
+            <img src="<%= KATEGORIE_FOTEK_KUSU[f.category] ? `${url}/prilohy/${f.id}/nahled` : `/doklady/priloha/${f.id}` %>" alt="<%= f.original_name %>" loading="lazy" decoding="async" width="96" height="96">
           </a>
           <% }) %>
         </div>
         <% } %>
 
+        <% if (!soubory.length) { %>
+        <div class="sekundarni" style="font-size:13.5px;">Bez příloh.</div>
+        <% } %>
         <ul class="pop-prilohy">
           <% seznam.forEach(function (f) { %>
           <li>
@@ -184,25 +187,21 @@
               <a href="/doklady/priloha/<%= f.id %>" target="_blank" rel="noopener" class="btn btn-ghost btn-sm">Zobrazit</a>
               <a href="/doklady/priloha/<%= f.id %>?download=1" class="btn btn-ghost btn-sm" title="Stáhnout" aria-label="Stáhnout <%= f.original_name %>">↓</a>
             <% } %>
-            <% if (smazat) { %>
+            <%_ if (smazat) { _%>
             <form method="post" action="<%= url %>/prilohy/<%= f.id %>/smazat" class="jen-zobrazeni"
                   data-potvrdit="Smazat přílohu <%= f.original_name %>? Akce nejde vrátit.">
               <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);" aria-label="Smazat přílohu <%= f.original_name %>" title="Smazat">✕</button>
             </form>
-            <% } %>
+            <%_ } _%>
           </li>
           <% }) %>
         </ul>
-        <% }; %>
-
-        <% if (!soubory.length) { %>
-        <div class="sekundarni" style="font-size:13.5px;">Bez příloh.</div>
-        <% } %>
-        <% vypisPriloh(soubory.filter(f => !fotkyKusu.includes(f)), true); %>
-        <% if (fotkyKusu.length) { %>
+        <%_ };
+          vypisPriloh(soubory.filter(f => !fotkyKusu.includes(f)), true);
+          if (fotkyKusu.length) { _%>
         <h3 class="pop-dotazy-nadpis" style="margin:16px 0 8px;">Hotový kus (pletařka zrušila registraci)</h3>
-        <% vypisPriloh(fotkyKusu, false); %>
-        <% } %>
+        <%_ vypisPriloh(fotkyKusu, false);
+          } _%>
 
         <%# Samostatný formulář, ne součást formuláře záznamu: nahrání stránku načte
             znovu, proto jen v zobrazení, ať nezmizí rozepsané úpravy. %>
@@ -437,6 +436,7 @@
     zmena: () => osloveni.some(o => Number(o.id) === neodeslano.oid && lzeZapsatOdpoved(o)),
     dohoda: () => Boolean(prace && prace.dohoda) && prace.id === neodeslano.oid,
     potvrzeni: () => Boolean(prace && prace.potvrzeni) && prace.id === neodeslano.oid,
+    doplnit: () => Boolean(prace && prace.kus.doplnit) && prace.id === neodeslano.oid,
     cislo: () => Boolean(balik && balik.zapsatCislo),
   })[neodeslano.co]?.();
   const chybne = (n, pole) => n && (n.pole || []).includes(pole) ? 'aria-invalid="true"' : '';
@@ -530,7 +530,7 @@
     <% if (neodeslano && !formularZnovu) { %>
     <%- include('../../includes/pletarky-chyba', { n: neodeslano, cas: casPraha, jenText: true }) %>
     <% } %>
-    <% if (znackaP && (rozhodovat || krok || cekajiDotazy.length)) { %>
+    <% if (znackaP && (rozhodovat || (krok && !uzavrena) || cekajiDotazy.length)) { %>
     <div class="hlaska hlaska-varovani pop-hlaska">
       Pletařkám teď nic neodejde: e-shop nemá vyplněnou identitu e-mailů<%= znackaP.chybi.length ? ' (chybí ' + znackaP.chybi.map(k => POPIS_CHYBI[k] || k).join(', ') + ')' : '' %>.
       Doplňte ji v <% if (locals.smiNastaveniEshopu) { %><a href="/nastaveni/eshopy/<%= p.shop_id %>?tab=identita">Nastavení → Eshopy</a><% } else { %>Nastavení → Eshopy<% } %>, do té doby <%= vybrana ? 'neodejde ani závazné potvrzení' : 'nejde rozeslat, vybrat ani poslat znovu' %>.<%= cekajiDotazy.length ? ' Nejde ani odpovědět na dotazy.' : '' %>
@@ -543,8 +543,9 @@
       <% if (krok || balik) { %>
       <%- include('../../includes/pletarky-zakazka', {
         krok, prace, balik, vybrana, jmeno: vybrana ? jmenoPletarky(vybrana) : '', url, cekajicich: cekaji.length,
+        objednavka: (locals.retez && locals.retez.doklady.find(d => d.krok === 'objednavka')?.url) || '',
         nevybranych: dalsi.filter(o => o.stav === 'nevybrana' && vybrana && Number(o.rozhodnuto_at) === Number(vybrana.rozhodnuto_at)).length,
-        neodeslano: formularZnovu && ['dohoda', 'potvrzeni', 'cislo'].includes(neodeslano.co) ? neodeslano : null, cas: casPraha,
+        neodeslano: formularZnovu && ['dohoda', 'potvrzeni', 'cislo', 'doplnit'].includes(neodeslano.co) ? neodeslano : null, cas: casPraha,
       }) %>
       <% } %>
       <% if (vybrana) { podrobnostiPletarky(vybrana, prace || {}); dotazyPletarky(vybrana); } %>
@@ -782,6 +783,13 @@
           <% } %>
         </div>
         <% } %>
+        <% if (u.dny && u.dny.text) { %><div class="pop-osloveni-casy sekundarni"><%= u.dny.text %></div><% } %>
+        <% if (u.dny && (u.fotky.length || u.dny.predano)) { %>
+        <div class="pop-osloveni-akce">
+          <% if (u.fotky.length) { %><%- include('../../includes/pletarky-fotky', { fotky: u.fotky, url, mazat: '', sbalene: true }) %><% } %>
+          <% if (u.dny.predano) { %><%- include('../../includes/pletarky-dny', { dny: u.dny, cesta: `${url}/pletarky/${o.id}`, trida: 'btn-ghost', stav: 'skoncila' }) %><% } %>
+        </div>
+        <% } %>
         <% if (lzeVybrat || lzeProdlouzit || lzeZnovu || lzeOdpovedet) { %>
         <div class="pop-osloveni-akce">
           <% if (lzeProdlouzit) { %>
@@ -914,7 +922,7 @@
 <%- include('../../includes/styl-dokladu') %>
 <% if (kartaPletarek) { %>
 <style>
-/* Zakázka vybrané pletařky: pruh kroků, Co teď, balík zákazníkovi a Další možnosti (includes/pletarky-zakazka.ejs). */
+/* Zakázka vybrané pletařky: pruh kroků, Co teď, balík zákazníkovi, fotky kusu a Další možnosti (includes/pletarky-zakazka.ejs). */
 .pop-zakazka { display: flex; flex-direction: column; gap: 12px; font-size: 13.5px; }
 .pop-kroky { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; font-size: 12.5px; }
 .pop-kroky li { padding-top: 6px; border-top: 4px solid var(--border-strong); color: var(--text-muted); }
@@ -923,12 +931,19 @@
 .pop-co-ted { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid var(--border); border-left: 4px solid var(--ton-info-text); border-radius: 8px; }
 .pop-co-ted-hned { border-left-color: var(--ton-varovani-text); }
 .pop-co-ted-text { font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
-.pop-balik { display: flex; flex-direction: column; gap: 6px; line-height: 1.5; overflow-wrap: anywhere; }
+.pop-balik, .pop-kus { display: flex; flex-direction: column; gap: 6px; line-height: 1.5; overflow-wrap: anywhere; }
 .pop-balik-cislo a { color: var(--link); }
 .pop-zakazka form[data-dlouhe] [type="submit"]:disabled { opacity: .6; cursor: progress; }
 .pop-osloveni-udaje { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .pop-duvody { flex-direction: column; }
 .pop-veta { align-self: center; }
+.pop-dny { display: flex; flex-direction: column; gap: 8px; }
+/* Fotky, které nejde nahrát: každá na svém řádku. */
+#fotky_kusuChyba, #fotky_stitkuChyba { white-space: pre-line; overflow-wrap: anywhere; }
+/* Fotky hotového kusu: na kartě výřez, celá se otevře klepnutím. */
+.pop-fotky { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 12px; }
+.pop-fotky li { width: 132px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; font-size: 12.5px; line-height: 1.35; }
+.pop-fotky img, .pop-fotka-chybi { display: grid; place-items: center; width: 132px; height: 132px; object-fit: cover; border: 1px solid var(--border); border-radius: 8px; background: var(--gray-50); color: var(--text-secondary); }
 @media (max-width: 700px) { .pop-kroky { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 </style>
 <% } -%>
@@ -943,6 +958,9 @@
 <% if (kartaPletarek && (locals.zakazka?.vybrana?.zivnost || Object.values(locals.zakazka?.pletarky || {}).some(u => u.zivnost))) { %>
 <script src="/static/js/zivnost.js" defer></script>
 <% } -%>
+<% if (kartaPletarek && (locals.zakazka?.vybrana?.kus?.upleteno || [locals.zakazka?.vybrana, ...Object.values(locals.zakazka?.pletarky || {})].some(x => x?.dny?.predano))) { %>
+<script src="/static/js/kus-pletarky.js" defer></script>
+<% } -%>
 <% if (kartaPletarek) { %>
 <script>
 (() => {
@@ -952,7 +970,7 @@
   // formuláře ne, rozepsaný text v jiném ano.
   const karta = document.getElementById('pletarky');
   const formulare = [...karta.querySelectorAll('.pop-odpoved-form')];
-  const textova = 'textarea, input[type="number"], input[type="date"]';
+  const textova = 'textarea, input[type="number"], input[type="date"], input[type="file"]';
   // data-neodeslano: server formulář vrátil s textem, který ještě nikam neodešel.
   const rozepsany = (form) => [...form.elements].some((el) => el.matches(textova)
     && (el.value !== el.defaultValue || ('neodeslano' in form.dataset && el.value.trim() !== '')));

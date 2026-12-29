@@ -1539,4 +1539,19 @@ describe('kus k zákazníkovi nad databází', { skip: PRESKOCIT }, () => {
       await bezUdaju(x, s);
     }
   });
+
+  test('převzetí před předáním neprojde ani u jednoho z obou dnů; týž den a smazání ano', async () => {
+    const s = schranka();
+    const x = await pripad({ stav: 'odeslana_zakaznikovi', predano_at: cas(-3) });
+    assert.deepEqual(await prevzato(x, s, den(-4)), { chyba: 'poradi' });
+    assert.deepEqual(await prevzato(x, s, den(-4), { videno: den(-1) }), { chyba: 'zmenila-se' }, 'stará stránka se dozví, že je stará');
+    assert.deepEqual([(await osloveni(x)).doruceno_at, (await udalosti(x)).length], [null, 0]);
+    assert.equal((await prevzato(x, s, den(-3))).ok, true);
+    assert.deepEqual(await predano(x, s, den(-2)), { chyba: 'poradi' });
+    assert.equal((await predano(x, s, null)).ok, true);
+    assert.equal((await predano(x, s, den(-3))).ok, true);
+    // Převzetí od dopravce může patřit dřívějšímu balíku objednávky: zápisu nebrání.
+    const driv = await pripad({ stav: 'odeslana_zakaznikovi', objednavka: { doruceno_at: cas(-5) } });
+    assert.equal((await predano(driv, s, den(-1))).ok, true);
+  });
 });

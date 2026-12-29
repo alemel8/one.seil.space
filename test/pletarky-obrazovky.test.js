@@ -33,7 +33,7 @@ import { BASE, PRESKOCIT, lokalniDatabaze, pozadavky, prihlas, serverBezi } from
 import { fotkyKTestu } from './pomocnici/fotky-kusu.js';
 import { PRACE, zakazkyKTestu } from './pomocnici/na-miru.js';
 import {
-  DILNA, SEIL, alert, dekoduj, detail, formular, formulare, jenKeCteni, karta, kdy, odpovezeny, osl, vKarte,
+  DILNA, QID, SEIL, alert, dekoduj, detail, formular, formulare, jenKeCteni, karta, kdy, odpovezeny, osl, vKarte,
 } from './pomocnici/karta-pletarek.js';
 import { dejPodprojekty, projektSEshopy } from './pomocnici/podprojekty.js';
 import { hodnotyFormulare, vykresliStranku } from './pomocnici/render.js';
@@ -48,6 +48,7 @@ import { MAX_PRIZE, nactiZakazky, zpracujZakazky } from '../src/pletarky-postup.
 import { prodlouzitNabidku, ulozSouhlas, zapsatDohodu } from '../src/pletarky-smlouva.js';
 import { osloveniPoptavky } from '../src/pletarky-rozeslani.js';
 import { vybratPletarku } from '../src/pletarky-zakazky.js';
+import { sestavRetez } from '../src/navazane-doklady.js';
 import { KANALY, STAVY_POPTAVEK, ZALOZKY_POPTAVEK, ZDROJE_POPTAVEK } from '../src/poptavky.js';
 import { formatujCisloZasilky } from '../src/expedice.js';
 import { ceskeDatum, jenDatum, prazskeDatum, pridejDny } from '../src/prazsky-cas.js';
@@ -70,11 +71,14 @@ const jenText = (html) => mezery(dekoduj(html.replace(/<style[\s\S]*?<\/style>/g
 const potvrzeni = (f) => mezery(dekoduj(/data-potvrdit="([^"]*)"/.exec(f.html)?.[1] ?? ''));
 
 const KROKY = ['Rezervace', 'Závazně potvrzeno', 'Příze', 'Upleteno', 'Balík', 'Doručeno'];
+/** Hotový kus (kusNaKarte()) a dny předání a převzetí (dnyKusu()): pletařka zatím nic neoznámila a obsluha nemá co zapsat. */
+const KUS = Object.freeze({ kdy: null, fotky: [], prize: null, upleteno: null, doplnit: null });
+const DNY = Object.freeze({ predano: null, prevzato: null, prevzalPodle: null, text: '' });
 /** Zakázka vybrané ze zakazkaNaKarte(): vybraná u poptávky, na které ještě nic nestojí. */
 const prace = (prepis = {}) => ({
   id: 11, cena: 1500, termin: '2027-01-20', potvrzeno: null, udaje: [], zivnost: false,
-  kroky: KROKY.map((nazev, i) => ({ nazev, stav: ['hotovo', 'ted'][i] ?? 'ceka' })), tlacitko: null, nejdriv: null,
-  vyber: { akce: 'vratit', prekazka: null, duvody: DUVODY_VRACENI, varovani: [], varovaniDuvodu: {} },
+  kus: KUS, dny: DNY, kroky: KROKY.map((nazev, i) => ({ nazev, stav: ['hotovo', 'ted'][i] ?? 'ceka' })), tlacitko: null, druhe: null, nejdriv: null,
+  vyber: { akce: 'vratit', duvody: DUVODY_VRACENI, varovani: [], varovaniDuvodu: {} },
   dohoda: { poPotvrzeni: false, hned: false }, platiDal: null, potvrzeni: null, bezPotvrzeni: '', ...prepis,
 });
 /** Krok z dalsiKrok(). */
@@ -92,14 +96,19 @@ const balik = (prepis = {}) => ({
 /** Karta s vybranou pletařkou 11. `z` a `k` přepíšou její zakázku a krok, `b` řádek Balík (null = není), zbytek proměnné stránky. */
 const vybrana = ({ z = {}, k = {}, b = null, o = {}, pletarky = {}, osloveni = [], ...prepis } = {}) => karta({
   osloveni: [osl(11, 'vybrana', { cena_prace: 900, termin: new Date('2027-01-05T00:00:00Z'), rozhodnuto_at: kdy(5), ...o }), ...osloveni], otazky: [], veHre: [],
-  zakazka: { krok: k && krok(k), vybrana: z && prace(z), balik: b && balik(b), hlaskaBaliku: null, pletarky }, smiNastaveniEshopu: true, MAX_PRIZE, ...prepis,
+  zakazka: { krok: k && krok(k), vybrana: z && prace(z), balik: b && balik(b), hlaskaBaliku: null, pletarky }, smiNastaveniEshopu: true, MAX_PRIZE, MAX_DOPLNIT, ...prepis,
 });
 const DALSI_MOZNOSTI = '<details class="pop-odpoved" *(?:open)?>\\s*<summary class="btn btn-outline btn-sm">Další možnosti';
-/** Rámeček Co teď, řádek Balík zákazníkovi pod ním, a co je pod nimi sbalené v Dalších možnostech. */
-const ramecek = (html) => new RegExp(`<div class="pop-co-ted[^"]*">([\\s\\S]*?)(?=<div class="pop-balik"|${DALSI_MOZNOSTI}|</section>)`).exec(html)?.[1] ?? '';
-const vBaliku = (html) => new RegExp(`<div class="pop-balik" data-balik-zakaznikovi>([\\s\\S]*?)(?=${DALSI_MOZNOSTI}|</section>)`).exec(html)?.[1] ?? '';
+/** Rámeček Co teď, pod ním řádek Balík zákazníkovi a Hotový kus, a co je pod nimi sbalené v Dalších možnostech. */
+const ramecek = (html) => new RegExp(`<div class="pop-co-ted[^"]*">([\\s\\S]*?)(?=<div class="pop-balik"|<div class="pop-kus"|${DALSI_MOZNOSTI}|</section>)`).exec(html)?.[1] ?? '';
+const vBaliku = (html) => new RegExp(`<div class="pop-balik" data-balik-zakaznikovi>([\\s\\S]*?)(?=<div class="pop-kus"|${DALSI_MOZNOSTI}|</section>)`).exec(html)?.[1] ?? '';
+const uKusu = (html) => new RegExp(`<div class="pop-kus">([\\s\\S]*?)(?=${DALSI_MOZNOSTI}|</section>)`).exec(html)?.[1] ?? '';
 const moznosti = (html) => /<summary class="btn btn-outline btn-sm">Další možnosti…<\/summary>([\s\S]*?)<\/section>/.exec(html)?.[1] ?? '';
 const akce = (html) => formulare(html).map((f) => f.akce.replace(`${URL_P}/pletarky/`, '').replace(/#pletarky$/, ''));
+/** Akce karty podle toho, kde leží: v rámečku, v řádku Balík a v Dalších možnostech. */
+const kdeJe = (k) => [akce(ramecek(k)), akce(vBaliku(k)), akce(moznosti(k))];
+/** Zakázka, u které výběr vrátit, vyměnit ani jinak domluvit nejde: na kartě zbude jen to, o co v testu jde. */
+const BEZ_VYBERU = { vyber: { akce: null, duvody: {}, varovani: [], varovaniDuvodu: {} }, dohoda: null };
 
 describe('karta Pletařky: zakázka vybrané', () => {
   test('nahoře jméno, cena a termín, které platí teď, pruh kroků a Co teď; zbytek sbalený', async () => {
@@ -134,7 +143,7 @@ describe('karta Pletařky: zakázka vybrané', () => {
     const bez = vKarte(await vybrana({ z: vse }));
     assert.deepEqual([akce(ramecek(bez)), akce(moznosti(bez))], [[], ['11/vratit', '11/dohoda', '11/plati-dal', '11/potvrzeni']]);
     // Jen to, co v tu chvíli jde.
-    const nic = vKarte(await vybrana({ z: { dohoda: null, vyber: { akce: null, prekazka: 'odeslana', duvody: {}, varovani: [], varovaniDuvodu: {} } } }));
+    const nic = vKarte(await vybrana({ z: { dohoda: null, vyber: { akce: null, duvody: {}, varovani: [], varovaniDuvodu: {} } } }));
     assert.ok(!nic.includes('Další možnosti') && !akce(nic).length);
   });
 
@@ -173,7 +182,7 @@ describe('karta Pletařky: zakázka vybrané', () => {
   test('vrátit výběr, nebo vyměnit pletařku, nikdy obojí; důvod vybírá obsluha', async () => {
     const vratit = vKarte(await vybrana());
     assert.ok(formular(vratit, '/11/vratit') && !formular(vratit, '/11/vymenit'));
-    const vymena = { akce: 'vymenit', prekazka: null, duvody: DUVODY_VYMENY, varovani: ['Příze už k ní odešla.', 'Balík s <přízí>.'], varovaniDuvodu: { neozyva: 'Podle podmínek můžete odstoupit až od 4. 2. 2027.' } };
+    const vymena = { akce: 'vymenit', duvody: DUVODY_VYMENY, varovani: ['Příze už k ní odešla.', 'Balík s <přízí>.'], varovaniDuvodu: { neozyva: 'Podle podmínek můžete odstoupit až od 4. 2. 2027.' } };
     const k = vKarte(await vybrana({ z: { vyber: vymena } }));
     assert.ok(formular(k, '/11/vymenit') && !formular(k, '/11/vratit'));
 
@@ -283,7 +292,8 @@ describe('karta Pletařky: zakázka vybrané', () => {
     const PO_ZRUSENI = 'Když zvolíte Zrušená, pletařce hned odejde e-mail, že zakázka končí a že jí zaplatíme, co má hotové.';
     assert.ok(uStavu(await vybrana({ z: { potvrzeno: kdy(6) } })).includes(PO_ZRUSENI));
     const bezKarty = await detail({ poptavka: { vyrobni_kroky: false } });
-    for (const html of [await vybrana(), await vybrana({ z: { potvrzeno: kdy(6) }, k: null }), await karta(), bezKarty]) assert.ok(!uStavu(html).includes('Když zvolíte Zrušená'));
+    const hotova = await vybrana({ z: { potvrzeno: kdy(6), kroky: undefined }, k: { kod: 'objednavka-nevyrizena', naliehave: true } });
+    for (const html of [await vybrana(), hotova, await karta(), bezKarty]) assert.ok(!uStavu(html).includes('Když zvolíte Zrušená'));
   });
 
   test('naléhavé Co teď je i nahoře na stránce a vede na kartu; klidné ne', async () => {
@@ -335,7 +345,7 @@ describe('karta Pletařky: zakázka vybrané', () => {
       o: { jmeno: ZLO }, k: { text: `Čekáme na doplnění: ${ZLO}`, poznamka: ZLO }, osloveni: [osl(12, 'zrusena', { jmeno: ZLO })], pletarky: { 12: { vratit: true, potvrzeno: true, cekaNaPrizi: true } },
       z: {
         tlacitko: 'poslat-potvrzeni', platiDal: { do: '2027-01-27', hned: true }, potvrzeni: { ...PODKLADY, prize: `</textarea>${ZLO}` }, udaje: [{ text: ZLO, varovani: true }],
-        vyber: { akce: 'vymenit', prekazka: null, duvody: DUVODY_VYMENY, varovani: [ZLO], varovaniDuvodu: { neozyva: ZLO } },
+        vyber: { akce: 'vymenit', duvody: DUVODY_VYMENY, varovani: [ZLO], varovaniDuvodu: { neozyva: ZLO } },
       },
     });
     assert.ok(!html.includes('<img src=x') && !html.includes('</textarea><img'));
@@ -352,8 +362,6 @@ describe('karta Pletařky: balík zákazníkovi', () => {
   const podani = (otazka, prepis = {}) => ({ otazka, videno: VIDENO, nejistyPokus: '', ...prepis });
   const ZAPSAT = { oprava: false, nasledek: 'Pletařce hned odejde e-mail s tímhle číslem.' };
   const MISTO = { id: '12345', nazev: 'Brno, trafika U Lípy' };
-  const kdeJe = (k) => [akce(ramecek(k)), akce(vBaliku(k)), akce(moznosti(k))];
-  const BEZ_VYBERU = { vyber: { akce: null, prekazka: 'balik', duvody: {}, varovani: [], varovaniDuvodu: {} }, dohoda: null };
 
   test('řádek je mezi Co teď a Dalšími možnostmi: důvod, výdejní místo; kde balík není, není ani řádek', async () => {
     const k = vKarte(await vybrana({ b: { misto: MISTO } }));
@@ -450,7 +458,7 @@ describe('karta Pletařky: balík zákazníkovi', () => {
 
   test('uzavřená poptávka a zakázka bez vybrané pletařky mají z balíku jen řádek', async () => {
     const b = balik({ cislo: 'Z 123 456 7890', text: '', stitek: true });
-    const hotova = vKarte(await vybrana({ poptavka: { stav: 'hotova' }, k: null, b, z: { cisloZnovu: false } }));
+    const hotova = vKarte(await vybrana({ poptavka: { stav: 'hotova' }, k: null, b, z: { kroky: undefined } }));
     assert.ok(vBaliku(hotova).includes('Z 123 456 7890') && !hotova.includes('Co teď') && !hotova.includes('Další možnosti') && !hotova.includes('pop-kroky'));
     const bez = vKarte(await karta({ otazky: [], veHre: [], osloveni: [osl(11, 'zrusena')], zakazka: { krok: null, vybrana: null, balik: b, hlaskaBaliku: null, pletarky: {} } }));
     assert.ok(vBaliku(bez).includes('Z 123 456 7890') && !bez.includes('Další možnosti'));
@@ -504,6 +512,247 @@ describe('karta Pletařky: balík zákazníkovi', () => {
   });
 });
 
+describe('karta Pletařky: hotový kus a co za pletařku zapisuje obsluha', () => {
+  const MEZE = { od: '2026-12-10', do: '2026-12-29' };
+  const PRIZE = { den: null, ...MEZE, slibeno: '2026-12-20' };
+  const DOPLNIT = { videno: '2026-12-20T09:00:00.000Z|', text: '' };
+  const fotka = (id, druh = 'kus', prepis = {}) => ({ id, verejneId: QID(id), druh, popis: { kus: 'Hotový kus', stitek: 'Přišitý štítek' }[druh], missing: false, ...prepis });
+  /** Dny předání a převzetí, které jde zapsat (dnyKusu()). */
+  const dny = (predano = null, prevzato = null, prepis = {}) => ({ predano: { den: predano, ...MEZE }, prevzato: { den: prevzato, ...MEZE }, prevzalPodle: null, text: '', ...prepis });
+  /** Karta, na které jde jen to, co je v `kus` a `z`. */
+  const sKusem = async (kus = {}, prepis = {}) => vKarte(await vybrana({ ...prepis, z: { ...BEZ_VYBERU, kus: { ...KUS, ...kus }, ...prepis.z } }));
+  /** Tlačítka a odkazy: [vzhled, text]. */
+  const tlacitka = (html) => [...html.matchAll(/<(?:summary|a|button)\b[^>]*\bclass="btn (btn-\w+) btn-sm"[^>]*>([^<]+)</g)].map((m) => [m[1], m[2]]);
+  const nasledkyDnu = (html) => formulare(html).map((f) => potvrzeni(f));
+
+  test('druhé tlačítko kroku je v rámečku vedle hlavního a obrysové, podruhé v Dalších možnostech není', async () => {
+    const kontrola = await sKusem({ doplnit: DOPLNIT }, {
+      k: { naliehave: true }, b: { poslat: { otazka: 'Má jít?', videno: '11|', nejistyPokus: '' } }, z: { tlacitko: 'poslat-zakaznikovi', druhe: 'doplnit' },
+    });
+    assert.deepEqual(kdeJe(kontrola), [['poslat-zakaznikovi', '11/doplnit'], [], []]);
+    assert.deepEqual(tlacitka(ramecek(kontrola)).slice(0, 2), [['btn-primary', 'Poslat zákazníkovi'], ['btn-outline', 'Vrátit k doplnění…']]);
+
+    const prize = ramecek(await sKusem({}, { k: { naliehave: true }, z: { tlacitko: 'stitek', druhe: 'stitek-vyrobku' } }));
+    assert.deepEqual(tlacitka(prize), [['btn-primary', 'Vytvořit štítek Zásilkovny'], ['btn-outline', 'Štítek na výrobek (tisk)']]);
+    assert.ok(prize.includes(`href="${URL_P}/stitek-vyrobku" target="_blank" rel="noopener"`), 'tiskne se v nové záložce');
+
+    // Dny předání: hlavní je, jen když je na tahu obsluha a jiné tlačítko tu není.
+    for (const [naliehave, tlacitko, vzhled] of [[false, null, 'btn-outline'], [true, null, 'btn-primary'], [true, 'cislo-zasilky', 'btn-outline']]) {
+      const k = await sKusem({}, { k: { naliehave }, b: { zapsatCislo: tlacitko && { oprava: false, nasledek: '' } }, z: { tlacitko, dny: dny(), druhe: 'dny' } });
+      assert.deepEqual(kdeJe(k), [[...(tlacitko ? ['cislo-zasilky'] : []), '11/predano', '11/prevzato'], [], []]);
+      assert.deepEqual(tlacitka(ramecek(k)).find(([, text]) => text.startsWith('Kus předán')), [vzhled, 'Kus předán a převzat dne…'], `${naliehave} ${tlacitko}`);
+    }
+  });
+
+  test('Další možnosti: co obsluha zapisuje za pletařku je před výměnou; co nejde, tam není', async () => {
+    const vse = await sKusem({ upleteno: { kus: 6, stitek: 2 }, prize: PRIZE, doplnit: DOPLNIT }, {
+      b: { poslat: { otazka: 'Má jít?', videno: '11|', nejistyPokus: '' } },
+      z: { vyber: { akce: 'vymenit', duvody: DUVODY_VYMENY, varovani: [], varovaniDuvodu: {} }, dohoda: { poPotvrzeni: true, hned: false }, dny: dny(), potvrzeno: kdy(6) },
+    });
+    assert.deepEqual(kdeJe(vse), [[], [], ['poslat-zakaznikovi', '11/upleteno', '11/prize', '11/doplnit', '11/predano', '11/prevzato', '11/vymenit', '11/dohoda', '11/potvrzeni']]);
+    assert.ok(tlacitka(moznosti(vse)).filter(([vzhled]) => vzhled === 'btn-primary').every(([, text]) => !text.endsWith('…')), 'rozbalovací tlačítka jsou obrysová');
+    assert.deepEqual(kdeJe(await sKusem()), [[], [], []]);
+    assert.ok(!(await sKusem()).includes('Další možnosti'));
+  });
+
+  test('příze dorazila dne: meze, den, který stránka ukazuje, a potvrzení s následkem pro termín a stav', async () => {
+    const f = async (prize, p = {}) => formular(await sKusem({ prize: { ...PRIZE, ...prize } }, { poptavka: p }), '/11/prize');
+    const prvni = await f();
+    assert.deepEqual([prvni.hodnoty, prvni.otevreny], [{ videno: '', dne: '' }, false]);
+    assert.match(prvni.html, /<label class="form-label" for="prize-11">Příze k pletařce dorazila dne<\/label>\s*<input type="date" name="dne" id="prize-11"[^>]*min="2026-12-10" max="2026-12-29" required/);
+    assert.ok(prvni.html.includes('Slíbili jsme ji do 20. 12. 2026. Když dorazila později, posune se o tolik dnů i termín.'));
+    const NASLEDEK = 'Zapsat, kdy příze k pletařce dorazila? Když to bylo po 20. 12. 2026, posune se jí o tolik dnů termín.';
+    assert.equal(potvrzeni(await f({}, { stav: 'objednana' })), `${NASLEDEK} Stav poptávky se změní na Příze odeslaná. Pletařce nic neodejde.`);
+    assert.equal(potvrzeni(await f({}, { stav: 'prize_odeslana' })), `${NASLEDEK} Pletařce nic neodejde.`);
+    const bezSlibu = await f({ slibeno: null }, { stav: 'prize_odeslana' });
+    assert.ok(potvrzeni(bezSlibu) === 'Zapsat, kdy příze k pletařce dorazila? Pletařce nic neodejde.' && !bezSlibu.html.includes('form-hint'), 'rozjetá bez potvrzení: nic jsme neslíbili');
+
+    // Zapsaný den jde opravit i smazat, obojí nese den, který stránka ukázala.
+    const zapsany = formulare(await sKusem({ prize: { ...PRIZE, den: '2026-12-22' } }));
+    assert.deepEqual(zapsany.map((x) => [x.akce, x.hodnoty]), [
+      [`${URL_P}/pletarky/11/prize`, { videno: '2026-12-22', dne: '2026-12-22' }], [`${URL_P}/pletarky/11/prize#pletarky`, { videno: '2026-12-22', dne: '' }],
+    ]);
+    assert.equal(potvrzeni(zapsany[1]), 'Smazat den, kdy příze dorazila? Termín bude zase takový, jaký jste domluvili.');
+  });
+
+  test('zapsat upleteno: fotky kusu i štítku, kolik se jich ještě vejde; povinná je jen první fotka kusu', async () => {
+    const f = async (kus, stitek, fotky = []) => formular(await sKusem({ upleteno: { kus, stitek }, fotky }), '/11/upleteno');
+    const pole = ({ html }) => [...html.matchAll(/<input type="file" name="(\w+)"([^>]*)>/g)].map((m) => [m[1], / required\b/.test(m[2]), /data-nejvic="(\d+)"/.exec(m[2])[1]]);
+    const prvni = await f(6, 2);
+    assert.match(prvni.html, /^<form method="post"[^>]* enctype="multipart\/form-data"/);
+    assert.ok(prvni.html.includes('data-dlouhe="Nahrávám fotky…"') && prvni.html.includes('accept="image/jpeg,image/png,image/webp" multiple'));
+    assert.deepEqual(pole(prvni), [['fotky_kusu', true, '6'], ['fotky_stitku', false, '2']]);
+    assert.equal(potvrzeni(prvni), 'Zapsat, že má pletařka upleteno? Pletařce nic neodejde. Potom fotky zkontrolujte a pošlete kus zákazníkovi, nebo ho vraťte k doplnění.');
+    // Hlášku, která fotka neprošla, píše skript k poli.
+    for (const name of ['fotky_kusu', 'fotky_stitku']) assert.ok(prvni.html.includes(`aria-describedby="${name}Chyba"`) && prvni.html.includes(`id="${name}Chyba" role="alert" hidden></div>`), name);
+    assert.deepEqual([...prvni.html.matchAll(/Vejde se sem ([^,]+),/g)].map((m) => m[1]), ['6 fotek', '2 fotky']);
+
+    const sFotkou = await f(5, 1, [fotka(1), fotka(2, 'stitek')]);
+    assert.deepEqual(pole(sFotkou), [['fotky_kusu', false, '5'], ['fotky_stitku', false, '1']], 'jednu už tu má');
+    assert.deepEqual(pole(await f(6, 1, [fotka(2, 'stitek')])), [['fotky_kusu', true, '6'], ['fotky_stitku', false, '1']], 'štítek fotku kusu nenahradí');
+    const plno = await f(0, 0, [1, 2, 3, 4, 5, 6].map((id) => fotka(id)));
+    assert.deepEqual([pole(plno), jenText(plno.html).includes('Fotky hotového kusu: víc se jich nevejde. Fotky přišitého štítku: víc se jich nevejde.')], [[], true]);
+  });
+
+  test('vrátit k doplnění: co stránka ukázala, předvyplněný předchozí text a potvrzení, co se stane se stavem', async () => {
+    const strana = (doplnit, stav = 'prize_odeslana') => sKusem({ doplnit: { ...DOPLNIT, ...doplnit } }, { poptavka: { stav } });
+    const prvni = await strana({});
+    const f = formular(prvni, '/11/doplnit#pletarky');
+    assert.deepEqual([f.hodnoty, f.otevreny], [{ videno: DOPLNIT.videno, text: '' }, false]);
+    assert.match(f.html, new RegExp(`name="text"[^>]*maxlength="${MAX_DOPLNIT}" required`));
+    assert.equal(potvrzeni(f), 'Vrátit kus k doplnění? Pletařka Pletařka 11 dostane e-mail s tím, co má doplnit.');
+    assert.ok(tlacitka(moznosti(prvni)).some(([, text]) => text === 'Vrátit k doplnění…'));
+    assert.equal(potvrzeni(formular(await strana({}, 'poslat_zakaznikovi'), '/11/doplnit#pletarky')),
+      'Vrátit kus k doplnění? Pletařka Pletařka 11 dostane e-mail s tím, co má doplnit. Stav poptávky se vrátí na Příze odeslaná.');
+    const podruhe = await strana({ text: 'Vyfoťte manžetu.' });
+    assert.equal(formular(podruhe, '/11/doplnit#pletarky').hodnoty.text, 'Vyfoťte manžetu.');
+    assert.ok(tlacitka(moznosti(podruhe)).some(([, text]) => text === 'Změnit, co má doplnit…'));
+  });
+
+  test('kus předán a převzat dne: pořadí dnů, odkud je den převzetí a co se zapsáním stane', async () => {
+    const strana = (d, stav = 'poslat_zakaznikovi') => sKusem({}, { poptavka: { stav }, b: {}, z: { dny: d } });
+    const prazdne = moznosti(await strana(dny()));
+    assert.deepEqual(formulare(prazdne).map((f) => [f.akce, f.hodnoty]), ['predano', 'prevzato'].map((co) => [`${URL_P}/pletarky/11/${co}`, { videno: '', dne: '' }]));
+    assert.deepEqual([...prazdne.matchAll(/<label class="form-label" for="[^"]+">([^<]+)</g)].map((m) => m[1]), ['Pletařka kus předala dopravci dne', 'Zákazník kus převzal dne']);
+    const POTOM = 'Podle toho dne se počítá, do kdy zaplatit odměnu.';
+    const NIC = 'Pletařce ani zákazníkovi nic neodejde.';
+    assert.deepEqual(nasledkyDnu(prazdne), [
+      `Zapsat, kdy pletařka kus předala? ${POTOM} Stav poptávky se změní na Odeslaná zákazníkovi. ${NIC}`,
+      `Zapsat, kdy zákazník kus převzal? ${POTOM} Stav poptávky se změní na Odeslaná zákazníkovi. ${NIC}`,
+    ]);
+    assert.equal(nasledkyDnu(moznosti(await strana(dny(), 'odeslana_zakaznikovi')))[0], `Zapsat, kdy pletařka kus předala? ${POTOM} ${NIC}`, 'stav už sedí');
+
+    const oba = formulare(moznosti(await strana(dny('2026-12-20', '2026-12-22'))));
+    assert.deepEqual(oba.map((f) => [f.akce.replace(`${URL_P}/pletarky/11/`, ''), f.hodnoty]), [
+      ['predano', { videno: '2026-12-20', dne: '2026-12-20' }], ['predano#pletarky', { videno: '2026-12-20', dne: '' }],
+      ['prevzato', { videno: '2026-12-22', dne: '2026-12-22' }], ['prevzato#pletarky', { videno: '2026-12-22', dne: '' }],
+    ]);
+    assert.deepEqual([oba[0], oba[2]].map((f) => [/data-ne-pred="([^"]+)"/.exec(f.html)?.[1], /data-ne-po="([^"]+)"/.exec(f.html)?.[1]]), [[undefined, '2026-12-22'], ['2026-12-20', undefined]],
+      'předání nejde po převzetí a převzetí před předáním');
+    assert.ok(!prazdne.includes('data-ne-p'), 'bez druhého dne není s čím porovnat');
+    assert.deepEqual([potvrzeni(oba[1]), potvrzeni(oba[3])], [
+      'Smazat den, kdy pletařka kus předala? Do kdy zaplatit odměnu se pak spočítá jen z převzetí zákazníkem. Stav poptávky se nezmění.',
+      'Smazat den, kdy zákazník kus převzal? Do kdy zaplatit odměnu se pak spočítá jen z předání. Stav poptávky se nezmění.',
+    ]);
+
+    // Den od Zásilkovny platí i bez zápisu: karta řekne, odkud je, a smazat ho nejde. Ručně zapsaný jiný den ano.
+    const odDopravce = moznosti(await strana(dny('2026-12-20', '2026-12-22', { prevzalPodle: '2026-12-22' })));
+    assert.ok(odDopravce.includes('Podle Zásilkovny ho převzal 22. 12. 2026.</small>') && formulare(odDopravce).filter((f) => f.akce.includes('/prevzato')).length === 1);
+    const rucne = moznosti(await strana(dny('2026-12-20', '2026-12-24', { prevzalPodle: '2026-12-22' })));
+    assert.ok(rucne.includes('Podle Zásilkovny ho převzal 22. 12. 2026. Jiný den zapište, jen když víte, že to bylo jinak.'));
+    assert.equal(potvrzeni(formular(rucne, '/11/prevzato#pletarky')), 'Smazat den, kdy zákazník kus převzal? Zůstane den podle Zásilkovny, 22. 12. 2026. Stav poptávky se nezmění.');
+  });
+
+  test('hotový kus: kdy ho oznámila a zmenšené fotky, celá se otevře v nové záložce; smazat jde jen do oznámení', async () => {
+    const FOTKY = [fotka(5), fotka(6, 'stitek'), fotka(7, 'kus', { missing: true })];
+    const k = await sKusem({ kdy: kdy(20), fotky: FOTKY }, { b: {}, z: { dny: dny() } });
+    const poradi = ['>Co teď</h3>', '>Balík zákazníkovi</h3>', '>Hotový kus</h3>', '>Další možnosti…</summary>'].map((x) => k.indexOf(x));
+    assert.ok(poradi.every((x, i) => x > (poradi[i - 1] ?? -1)), JSON.stringify(poradi));
+    const kus = uKusu(k);
+    assert.ok(jenText(kus).startsWith('Hotový kus Pletařka oznámila, že má upleteno, 20. 12. 2026 10:00.'), jenText(kus));
+    for (const [id, popis] of [[5, 'Hotový kus'], [6, 'Přišitý štítek']]) {
+      assert.ok(kus.includes(`<a href="/doklady/priloha/${id}" target="_blank" rel="noopener" title="Otevřít celou fotku"><img src="${URL_P}/prilohy/${id}/nahled" alt="${popis}" loading="lazy"`), popis);
+    }
+    assert.ok(kus.includes('<span class="pop-fotka-chybi">Soubor chybí</span>') && !kus.includes('/prilohy/7/') && !kus.includes('priloha/7"'));
+    assert.deepEqual([akce(kus), kus.includes('<details')], [[], false], 'po oznámení se fotky nemažou a jsou vidět rovnou');
+
+    const pred = uKusu(await sKusem({ fotky: FOTKY, upleteno: { kus: 4, stitek: 1 } }));
+    assert.ok(jenText(pred).startsWith('Hotový kus Pletařka ještě neoznámila, že má upleteno.'));
+    assert.deepEqual(akce(pred), [5, 6, 7].map((id) => `11/fotky/${QID(id)}/smazat`), 'i ta, které chybí soubor');
+    assert.equal(potvrzeni(formulare(pred)[0]), 'Smazat fotku? Nejde vrátit. Zmizí i pletařce v účtu.');
+    assert.ok(!(await sKusem()).includes('Hotový kus'), 'bez fotek a bez oznámení oddíl není');
+  });
+
+  test('vrácené k doplnění: fotka, která přibyla potom, je označená', async () => {
+    const kus = uKusu(await sKusem({ fotky: [fotka(5, 'kus', { poVraceni: false }), fotka(6, 'stitek', { poVraceni: true })], upleteno: { kus: 5, stitek: 1 } }));
+    const [stara, nova] = kus.split('<li>').slice(1);
+    assert.deepEqual([stara, nova].map((x) => x.includes('<strong class="pop-pletarky-chyba">Přibylo po vrácení</strong>')), [false, true]);
+  });
+
+  /** Řetěz dokladů poptávky s objednávkou; `smi` = právo na Přijaté objednávky. */
+  const sObjednavkou = (smi = true) => sestavRetez(
+    { poptavka: { id: 'pop1', cislo: 'POP26-0007', stav: 'zrusena', prijato_at: kdy(1) }, order: { id: 'obj1', order_number: '2600123', status: 'Zaplaceno', payment_method: 'Platba kartou', created_at: kdy(2) } },
+    { prava: { poptavka: true, nabidky: true, objednavka: smi, faktury: true }, kotva: { poptavkaId: 'pop1' } },
+  );
+
+  test('zrušená poptávka s otevřenou objednávkou: nahoře věta a odkaz na objednávku, pod ní dál, co se čeká od pletařky', async () => {
+    const TEXT = 'Objednávka 2600123 je zaplacená a pořád platí. Stornujte ji a vraťte zákazníkovi peníze.';
+    const strana = (prepis = {}) => karta({
+      poptavka: { stav: 'zrusena' }, osloveni: [osl(11, 'zrusena')], otazky: [], veHre: [], retez: sObjednavkou(),
+      zakazka: { krok: krok({ kod: 'objednavka-plati', text: TEXT, naliehave: true }), vybrana: null, balik: null, hlaskaBaliku: null,
+        pletarky: { 11: { vratit: false, potvrzeno: true, cekaNaPrizi: true, fotky: [], dny: DNY } } }, ...prepis,
+    });
+    const html = await strana();
+    const k = vKarte(html);
+    assert.equal(jenText(ramecek(k)), `Co teď ${TEXT} Otevřít objednávku`);
+    assert.ok(ramecek(k).includes('<a class="btn btn-primary btn-sm" href="/ucetnictvi/objednavky/obj1">') && k.includes('pop-co-ted-hned'));
+    assert.ok(k.includes('Čeká se na vrácení příze') && html.includes(`<a href="#pletarky">Co teď: ${TEXT}</a>`));
+    const bezPrava = ramecek(vKarte(await strana({ retez: sObjednavkou(false) })));
+    assert.ok(!bezPrava.includes('<a ') && bezPrava.includes('Objednávku otevře ten, kdo má přístup k Přijatým objednávkám.'));
+    assert.ok(!vKarte(await strana({ znackaPletarek: { chybi: ['email_reply_to'] } })).includes('Pletařkám teď nic neodejde'), 'u uzavřené už nic odejít nemá');
+  });
+
+  test('hotová poptávka: jen objednávka, dny u balíku a sbalené fotky; žádné kroky ani Další možnosti', async () => {
+    const TEXT = 'Objednávka 2600123 ještě není vyřízená. Otevřete ji a přepněte na Vyřízena.';
+    const VETA = 'Pletařka kus předala dopravci 20. 12. 2026.';
+    const k = vKarte(await vybrana({
+      poptavka: { stav: 'hotova' }, retez: sObjednavkou(), k: { kod: 'objednavka-nevyrizena', text: TEXT, naliehave: true }, b: { cislo: 'Z 123 456 7890', text: '' },
+      z: { ...BEZ_VYBERU, kroky: undefined, dny: dny('2026-12-20', null, { text: VETA }), kus: { ...KUS, kdy: kdy(18), fotky: [fotka(5)] } },
+    }));
+    assert.equal(jenText(ramecek(k)), `Co teď ${TEXT} Otevřít objednávku`);
+    assert.ok(!k.includes('class="pop-kroky"') && !k.includes('Další možnosti'));
+    assert.ok(jenText(vBaliku(k)).startsWith(`Balík zákazníkovi Číslo zásilky Z 123 456 7890 ${VETA} Kus předán a převzat dne…`), jenText(vBaliku(k)));
+    assert.equal(nasledkyDnu(vBaliku(k))[0], 'Zapsat, kdy pletařka kus předala? Podle toho dne se počítá, do kdy zaplatit odměnu. Stav poptávky se nezmění. Pletařce ani zákazníkovi nic neodejde.');
+    assert.match(uKusu(k), /<details class="pop-odpoved">\s*<summary class="btn btn-ghost btn-sm">Fotky hotového kusu \(1\)<\/summary>/);
+    const bez = vKarte(await vybrana({ poptavka: { stav: 'hotova' }, k: null, b: { cislo: 'Z 123 456 7890', text: '' }, z: { kroky: undefined, dny: DNY } }));
+    assert.deepEqual([bez.includes('Co teď'), akce(bez)], [false, []], 'kus nikdy nepředala: den není k čemu');
+  });
+
+  test('pletařka, která už zakázku nemá: kdy kus předala, její fotky sbalené a dny k zapsání', async () => {
+    const VETA = 'Pletařka kus předala dopravci 20. 12. 2026. Zákazník ho převzal 22. 12. 2026 podle Zásilkovny.';
+    const radek = async (u) => vKarte(await karta({
+      osloveni: [osl(11, 'zrusena')], otazky: [], veHre: [], zakazka: { krok: null, vybrana: null, pletarky: { 11: { vratit: false, potvrzeno: true, cekaNaPrizi: false, fotky: [], dny: DNY, ...u } } },
+    }));
+    const k = await radek({ fotky: [fotka(5), fotka(6, 'stitek')], dny: dny('2026-12-20', '2026-12-22', { prevzalPodle: '2026-12-22', text: VETA }) });
+    assert.ok(k.indexOf('>Pletařka 11</a>') < k.indexOf(VETA) && k.indexOf(VETA) < k.indexOf('Fotky hotového kusu (2)</summary>'));
+    assert.ok(k.includes(`<img src="${URL_P}/prilohy/5/nahled"`) && !akce(k).some((x) => x.includes('/smazat')));
+    assert.deepEqual(akce(k), ['11/predano', '11/predano', '11/prevzato']);
+    assert.ok(formulare(k).every((f) => !f.otevreny) && nasledkyDnu(k)[0].includes('Stav poptávky se nezmění.'));
+    const nic = await radek({});
+    assert.ok(!nic.includes('Fotky hotového kusu') && !akce(nic).length);
+  });
+
+  test('přílohy poptávky: fotka kusu po zrušené registraci je zmenšená, ostatní zůstaly, jak byly', async () => {
+    const soubor = (id, category) => ({ id, category, original_name: `s${id}.jpg`, mime: 'image/jpeg', size: 1000, missing: false });
+    const html = await karta({ soubory: [soubor(1, 'podklad'), soubor(2, 'hotovy-kus')] });
+    assert.deepEqual([...html.matchAll(/<img src="([^"]*(?:priloh)[^"]*)"/g)].map((m) => m[1]), ['/doklady/priloha/1', `${URL_P}/prilohy/2/nahled`]);
+  });
+
+  test('skript, který hlídá fotky a dny, je na stránce, jen když má co hlídat', async () => {
+    const SKRIPT = '<script src="/static/js/kus-pletarky.js" defer></script>';
+    const sPletarkou = (u) => karta({ zakazka: { krok: null, vybrana: null, pletarky: { 11: u } } });
+    for (const html of [
+      await vybrana({ z: { kus: { ...KUS, upleteno: { kus: 6, stitek: 2 } } } }), await vybrana({ z: { dny: dny() } }),
+      await sPletarkou({ vratit: false, potvrzeno: true, cekaNaPrizi: false, fotky: [], dny: dny('2026-12-20') }),
+    ]) assert.equal(html.split(SKRIPT).length, 2);
+    for (const html of [
+      await vybrana(), await vybrana({ z: { kus: { ...KUS, prize: PRIZE, doplnit: DOPLNIT } } }), await karta(), await detail(), await detail({ poptavka: { vyrobni_kroky: false } }),
+      await sPletarkou({ udaje: [], zivnost: false, poVyberu: [], platiDal: false }),
+    ]) assert.ok(!html.includes('kus-pletarky.js'));
+  });
+
+  test('text k doplnění a jméno pletařky jsou escapované i v potvrzeních', async () => {
+    const ZLO = '</textarea><img src=x onerror=alert(1)>"\'';
+    const html = await vybrana({
+      o: { jmeno: ZLO }, z: { kus: { ...KUS, fotky: [fotka(5)], upleteno: { kus: 5, stitek: 2 }, prize: PRIZE, doplnit: { videno: ZLO, text: ZLO } }, dny: dny('2026-12-20', '2026-12-22') },
+    });
+    assert.ok(!html.includes('<img src=x') && !html.includes('</textarea><img'));
+    assert.deepEqual(formular(vKarte(html), '/11/doplnit#pletarky').hodnoty, { videno: ZLO, text: ZLO });
+    assert.ok(potvrzeni(formular(vKarte(html), '/11/doplnit#pletarky')).includes(`Pletařka ${ZLO} dostane e-mail`));
+    for (const m of vKarte(html).matchAll(/data-potvrdit="([^"]*)"([^>]*)>/g)) assert.match(m[2], /^(?: data-neodeslano| )*$/, m[0].slice(0, 200));
+  });
+});
+
 describe('karta Pletařky: formulář zakázky, který neprošel', () => {
   const STAV = { kdo: null, kdy: null };
   const otazka = (co, prepis = {}) => ({ co, oid: 11, chyba: 'Vyplňte cenu.', pole: [], hodnoty: {}, ...STAV, ...prepis });
@@ -540,6 +789,26 @@ describe('karta Pletařky: formulář zakázky, který neprošel', () => {
     const spatnyDen = formular(vKarte(await vybrana({ z: { potvrzeni: PODKLADY }, otazka: otazka('potvrzeni', { pole: ['prizeDo'], hodnoty }) })), '/11/potvrzeni#pletarky').html;
     assert.deepEqual(chybna(spatnyDen), ['prize_do']);
     assert.ok(!spatnyDen.includes('name="nalezy"') && !spatnyDen.includes('Text je v pořádku'), 'bez nálezů není co potvrzovat');
+  });
+
+  test('co má pletařka doplnit: otevřený tam, kde je, s napsaným textem a políčkem k nálezům; když už to nejde, jen ke čtení', async () => {
+    const doplnit = { videno: 'v2', text: 'starý text' };
+    const o = otazka('doplnit', { chyba: '', pole: ['text'], hodnoty: { text: 'Zavolejte na 608 111 222.' }, nalezy: [{ pole: 'text', druh: 'telefon', text: '608 111 222' }], klic: 'otisk2' });
+    for (const druhe of ['doplnit', null]) {
+      const k = vKarte(await vybrana({ z: { kus: { ...KUS, doplnit }, druhe }, otazka: o }));
+      const f = formular(k, '/11/doplnit#pletarky');
+      assert.ok(f.otevreny, `druhé tlačítko ${druhe}`);
+      assert.deepEqual(f.hodnoty, { videno: 'v2', text: 'Zavolejte na 608 111 222.', nalezy: 'otisk2' }, 'co obsluha napsala, ne co je uložené; co ukazuje stránka, je nové');
+      assert.ok(alert(f.html).includes('Kus se k doplnění nevrátil.') && /name="text"[^>]*aria-invalid="true"/.test(f.html) && /data-neodeslano/.test(f.html), alert(f.html));
+      assert.ok(f.html.includes('name="potvrzeno" value="1"> Text je v pořádku, odeslat</label>'));
+      assert.equal(/<details class="pop-odpoved" open>\s*<summary class="btn btn-outline btn-sm">Další možnosti/.test(k), druhe === null);
+      assert.deepEqual(jenKeCteni(k), []);
+    }
+    for (const prepis of [{ z: { kus: KUS } }, { z: { id: 99, kus: { ...KUS, doplnit } }, o: { id: 99 } }]) {
+      const k = vKarte(await vybrana({ ...prepis, otazka: { ...o, nalezy: undefined, chyba: 'Zakázka se mezitím změnila.' } }));
+      assert.ok(!formulare(k).some((f) => f.html.includes('data-neodeslano')) && alert(k).includes('Zakázka se mezitím změnila.'));
+      assert.deepEqual(jenKeCteni(k), ['Zavolejte na 608 111 222.']);
+    }
   });
 
   test('když už formulář nabídnout nejde: proč, a co obsluha napsala, jen ke čtení', async () => {
@@ -907,7 +1176,7 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
     const { podprojekt } = await projektSEshopy(sql, { firmaId: `obr-${zk.r}`, nazev: `Projekt ${zk.r}`, eshopy: [shop.c.id] });
     await uzivatel('vse', { vse: true });
     await uzivatel('bezPrava', { zakazat: ['ucetnictvi.poptavky'] });
-    await uzivatel('bezPletarek', { vse: true, zakazat: ['crm.pletarky', 'nastaveni.eshopy'] });
+    await uzivatel('bezPletarek', { vse: true, zakazat: ['crm.pletarky', 'nastaveni.eshopy', 'nastaveni.firma'] });
     await uzivatel('bezObjednavek', { zakazat: ['ucetnictvi.objednavky'] });
     await uzivatel('cizi');
     await uzivatel('omezeny', { podprojekty: [podprojekt.get(shop.c.id)] });
@@ -1080,8 +1349,8 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
     ]) assert.equal((await naKarte((await potvrzena(data)).p)).vybrana.dohoda, null, popis);
     await sql`UPDATE poptavky SET stav = 'hotova' WHERE id = ${p.id}`;
     const hotova = await naKarte(p);
-    assert.deepEqual([hotova.krok, hotova.vybrana.cena, hotova.vybrana.termin, hotova.vybrana.udaje], [null, 1800, den(50), []]);
-    assert.ok(!('vyber' in hotova.vybrana) && !('kroky' in hotova.vybrana), 'uzavřená: jen co platilo');
+    assert.deepEqual([hotova.krok.kod, hotova.vybrana.cena, hotova.vybrana.termin, hotova.vybrana.udaje], ['objednavka-nevyrizena', 1800, den(50), []]);
+    assert.ok(!('vyber' in hotova.vybrana) && !('kroky' in hotova.vybrana), 'uzavřená: jen co platilo, krok mluví o objednávce');
   });
 
   test('živnost a nabídka u vybrané jen do závazného potvrzení; rozjetá zakázka je neřeší', async () => {
@@ -1093,6 +1362,68 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
     const bez = async (data) => { const v = (await naKarte((await pripad({ ...VYBRANA, ...data })).p)).vybrana; return [v.udaje.map((x) => x.text), v.platiDal, v.zivnost]; };
     assert.deepEqual(await bez({ cena_prace: null, termin: null, odpoved_at: null }), [[`Podmínky odsouhlasila ${ceskeDatum(den(-20))}`], null, false], 'bez IČO není co ověřovat');
     assert.equal((await bez({ cena_prace: null }))[1], null, 'bez ceny');
+  });
+
+  test('druhé tlačítko podle kroku; dny předání jen tam, kde je nezapíše sledování zásilek', async () => {
+    const kus = (stavPoptavky) => ({ poptavka: { stav: stavPoptavky }, upleteno_at: cas(-2) });
+    const sCislem = (data = {}) => ({ objednavka: { tracking_number: CISLO_ZASILKY, ...data } });
+    const VLASTNI = { nabidka: { zaplaceno_at: cas(-1), ...PLETARCE }, zasilka_cislo: CISLO_ZASILKY };
+    for (const [popis, { stitekSPrizi, ...data }, kod, druhe] of [
+      ['příze se má poslat', {}, 'poslat-prizi', 'stitek-vyrobku'],
+      ['štítek s přízí je vytvořený', { stitekSPrizi: true }, 'odeslat-prizi', 'stitek-vyrobku'],
+      ['plete', { poptavka: { stav: 'prize_odeslana' } }, 'plete', null],
+      ['fotky ke kontrole', kus('prize_odeslana'), 'kontrola', 'doplnit'],
+      ['balík zatím není', kus('poslat_zakaznikovi'), 'balik', null],
+      ['číslo má, kus jede v balíku objednávky', { ...kus('poslat_zakaznikovi'), ...sCislem() }, 'podani', null],
+      ['číslo má, zásilku založila obsluha', { ...kus('poslat_zakaznikovi'), ...VLASTNI }, 'podani', 'dny'],
+      ['na cestě, balík objednávky převzal dopravce', { ...kus('odeslana_zakaznikovi'), ...sCislem({ packet_status: 'departed', packet_status_at: cas(-1) }), predano_at: cas(-1) }, 'na-ceste', null],
+      ['na cestě, dopravce o balíku neví', { ...kus('odeslana_zakaznikovi'), ...sCislem(), predano_at: cas(-1) }, 'na-ceste', 'dny'],
+      ['na cestě, den předání chybí', kus('odeslana_zakaznikovi'), 'na-ceste', 'dny'],
+      ['na cestě v zásilce, kterou založila obsluha', { ...kus('odeslana_zakaznikovi'), ...VLASTNI, predano_at: cas(-1) }, 'na-ceste', 'dny'],
+      ['zákazník kus převzal', { ...kus('odeslana_zakaznikovi'), doruceno_at: cas(-1) }, 'odmena', null],
+    ]) {
+      const { p, pl, o } = await potvrzena(data);
+      if (stitekSPrizi) await stitek(p, pl);
+      if (kod === 'podani') await sql`INSERT INTO pletarky_zpravy (osloveni_id, druh, klic, data, pokusu, odeslano_at) VALUES (${o}, 'kod', ${CISLO_ZASILKY}, '{}', 1, NOW())`;
+      const { krok: k, vybrana: v } = await naKarte(p);
+      assert.deepEqual([k.kod, v.druhe], [kod, druhe], popis);
+      if (druhe === 'doplnit') assert.ok(v.kus.doplnit, popis);
+      if (druhe === 'dny') assert.ok(v.dny.predano && v.dny.prevzato, popis);
+    }
+  });
+
+  test('kdy kus předala a kdy ho zákazník převzal: věta na kartě, odkud den je, a co jde zapsat i po skončení', async () => {
+    const kus = (stavPoptavky, data = {}) => ({ poptavka: { stav: stavPoptavky }, upleteno_at: cas(-4), ...data });
+    const DORUCENO = { objednavka: { tracking_number: CISLO_ZASILKY, packet_status: 'delivered', packet_status_at: cas(-2), doruceno_at: cas(-2) } };
+    const dny = async (data) => { const { p, o } = await potvrzena(data); const k = await naKarte(p); return (k.vybrana ?? k.pletarky[o]).dny; };
+    const [predala, D1, D2, D3] = [`Pletařka kus předala dopravci ${ceskeDatum(den(-3))}.`, den(-1), den(-2), den(-3)];
+    const zapis = (dne) => ({ den: dne, od: den(-4), do: DNES });
+
+    assert.deepEqual(await dny(kus('prize_odeslana')), DNY, 'kus ještě nesmí k zákazníkovi');
+    assert.deepEqual(await dny(kus('poslat_zakaznikovi')), { ...DNY, predano: zapis(null), prevzato: zapis(null) });
+    assert.deepEqual(await dny(kus('odeslana_zakaznikovi', { ...DORUCENO, predano_at: cas(-3) })),
+      { predano: zapis(D3), prevzato: zapis(null), prevzalPodle: D2, text: `${predala} Zákazník ho převzal ${ceskeDatum(D2)} podle Zásilkovny.` }, 'u zakázky zapsaný není, karta ho přesto ukáže');
+    assert.deepEqual(await dny(kus('odeslana_zakaznikovi', { ...DORUCENO, predano_at: cas(-3), doruceno_at: cas(-1) })),
+      { predano: zapis(D3), prevzato: zapis(D1), prevzalPodle: D2, text: `${predala} Zákazník ho převzal ${ceskeDatum(D1)}.` }, 'ručně zapsaný den platí před Zásilkovnou');
+    assert.equal((await dny(kus('odeslana_zakaznikovi', { doruceno_at: cas(-1) }))).text, `Zákazník kus převzal ${ceskeDatum(D1)}.`);
+    assert.deepEqual(await dny(kus('hotova', { predano_at: cas(-3) })), { ...DNY, predano: zapis(D3), prevzato: zapis(null), text: predala });
+    // Zrušená, u které kus předala: dny jde opravit, v balíku objednávky po výměně jede kus od jiné.
+    const skoncila = { stav: 'zrusena', rozhodnuto_at: cas(-1), predano_at: cas(-3) };
+    const zrusena = await dny(kus('zrusena', { ...DORUCENO, ...skoncila }));
+    assert.deepEqual([zrusena.predano.den, zrusena.prevzalPodle, zrusena.text], [D3, D2, `${predala} Zákazník ho převzal ${ceskeDatum(D2)} podle Zásilkovny.`]);
+    const vymenena = await dny(kus('objednana', { ...DORUCENO, ...skoncila, duvod_zruseni: 'vratila' }));
+    assert.deepEqual([vymenena.predano.den, vymenena.prevzalPodle, vymenena.text], [D3, null, predala]);
+    assert.deepEqual(await dny(kus('zrusena', { stav: 'zrusena', rozhodnuto_at: cas(-1) })), DNY, 'kus nepředala ani nedostala číslo zásilky');
+  });
+
+  test('vrácené k doplnění: karta pozná fotku, která přibyla potom; po novém Mám upleteno už nic neoznačí', async () => {
+    const x = await potvrzena({ poptavka: { stav: 'prize_odeslana' }, doplnit_text: 'Vyfoťte manžetu.', doplnit_at: cas(-1) });
+    const [stara, nova] = [await fotky.pridej(x.o), await fotky.pridej(x.o, 'stitek')];
+    await sql`UPDATE attachments SET created_at = ${cas(-3)} WHERE id = ${stara.id}`;
+    const naKusu = async () => { const { krok: k, vybrana: v } = await naKarte(x.p); return [k.kod, v.kus.fotky.map((f) => [f.id, f.poVraceni ?? false])]; };
+    assert.deepEqual(await naKusu(), ['doplnit', [[stara.id, false], [nova.id, true]]]);
+    await sql`UPDATE poptavky_pletarky SET upleteno_at = NOW() WHERE id = ${x.o}`;
+    assert.deepEqual(await naKusu(), ['kontrola', [[stara.id, false], [nova.id, false]]]);
   });
 
   test('řádek Balík v každém stavu zakázky: číslo, proč není, a co s ním jde udělat', async () => {
@@ -1154,7 +1485,7 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
     assert.deepEqual([bez.vybrana, bez.balik.text, bez.balik.poslat, bez.balik.zapsatCislo], [null, 'Balík se podá, až poptávku přepnete na Poslat zákazníkovi.', null, { oprava: false, nasledek: '' }]);
     const nezaplacena = await naKarte((await pripad({ ...NEZAPLACENA, stav: 'zrusena', rozhodnuto_at: cas(-1) })).p);
     assert.deepEqual([nezaplacena.krok, nezaplacena.balik.text], [null, bez.balik.text], 'řádek je i u nezaplacené');
-    const zrusena = await naKarte((await pripad({ ...ZAPLACENA, stav: 'zrusena', rozhodnuto_at: cas(-1), poptavka: { stav: 'zrusena' }, objednavka: { tracking_number: CISLO_ZASILKY } })).p);
+    const zrusena = await naKarte((await pripad({ ...ZAPLACENA, stav: 'zrusena', rozhodnuto_at: cas(-1), poptavka: { stav: 'zrusena' }, objednavka: { tracking_number: CISLO_ZASILKY, status: 'Stornována' } })).p);
     assert.deepEqual([zrusena.krok, zrusena.balik.cislo, zrusena.balik.zapsatCislo], [null, 'Z 123 456 7890', null], 'číslo zásilky je vidět i po zrušení');
     assert.equal(zrusena.balik.text, 'Zakázka je zrušená. Jestli zásilka ještě neodešla, zrušte ji v Zásilkovně.');
     for (const prevzata of [{ packet_status: 'departed' }, { packet_status: 'delivered', doruceno_at: cas(-1) }, { packet_status: 'posted back' }]) {
@@ -1247,17 +1578,17 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
     const { p, o } = await pripad({ ...ZAPLACENA, stav: 'zrusena', rozhodnuto_at: cas(-1), duvod_zruseni: 'vratila', potvrzeni: snimek(), potvrzeno_at: cas(-3), prize_prijata_dne: den(-2) });
     const bez = await naKarte(p);
     const dohoda = { cena: 1500, termin: den(40), posunuty: false };
-    assert.deepEqual([bez.krok.kod, bez.vybrana, bez.pletarky], ['bez-pletarky', null, { [o]: { vratit: true, potvrzeno: true, dohoda, cekaNaPrizi: true, fotky: [] } }]);
+    assert.deepEqual([bez.krok.kod, bez.vybrana, bez.pletarky], ['bez-pletarky', null, { [o]: { vratit: true, potvrzeno: true, dohoda, cekaNaPrizi: true, fotky: [], dny: DNY } }]);
     const zmena = { cena: 1800, termin: den(50) };
     await sql`UPDATE poptavky_pletarky SET zmeny = ${sql.json([{ kdy: cas(-2).toISOString(), kdo: null, ...zmena }])} WHERE id = ${o}`;
     const nova = await dalsi(p, VYBRANA);
     const s = await naKarte(p);
-    assert.deepEqual([s.vybrana.id, s.pletarky], [nova.o, { [o]: { vratit: false, potvrzeno: true, dohoda: { ...zmena, posunuty: false }, cekaNaPrizi: true, fotky: [] } }],
+    assert.deepEqual([s.vybrana.id, s.pletarky], [nova.o, { [o]: { vratit: false, potvrzeno: true, dohoda: { ...zmena, posunuty: false }, cekaNaPrizi: true, fotky: [], dny: DNY } }],
       'zakázku má jiná, od původní se pořád čeká příze a platí, na čem jsme se domluvili naposled');
     await sql`UPDATE poptavky_pletarky SET prize_zpet_at = NOW() WHERE id = ${o}`;
     assert.equal((await naKarte(p)).pletarky[o].cekaNaPrizi, false);
     const nepotvrzena = await pripad({ ...ZAPLACENA, stav: 'zrusena', rozhodnuto_at: cas(-1), duvod_zruseni: 'neozyva' });
-    assert.deepEqual((await naKarte(nepotvrzena.p)).pletarky, { [nepotvrzena.o]: { vratit: true, potvrzeno: false, dohoda, cekaNaPrizi: false, fotky: [] } });
+    assert.deepEqual((await naKarte(nepotvrzena.p)).pletarky, { [nepotvrzena.o]: { vratit: true, potvrzeno: false, dohoda, cekaNaPrizi: false, fotky: [], dny: DNY } });
   });
 
   test('výběr změněný během načítání karty: rámeček nemluví o jiné pletařce, než která na kartě je', async () => {
@@ -1275,17 +1606,22 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
 
   // ── Seznam a CRM ─────────────────────────────────────────────
 
-  test('značky do seznamu: jen kde je na tahu obsluha, celá stránka stejným počtem dotazů', async () => {
+  test('značky do seznamu: jen kde je na tahu obsluha, i u uzavřené s otevřenou objednávkou; celá stránka stejným počtem dotazů', async () => {
     const chybiSouhlas = await pripad({ ...ZAPLACENA, ...VYBRANA, profil: { souhlas: null } });
     const ceka = await pripad({ ...NEZAPLACENA, ...VYBRANA });
     const bezPletarky = await pripad({ ...ZAPLACENA });
-    const hotova = await potvrzena({ poptavka: { stav: 'hotova' } });
+    const hotova = await potvrzena({ poptavka: { stav: 'hotova' }, objednavka: { status: 'Vyřízena' } });
+    const nevyrizena = await potvrzena({ poptavka: { stav: 'hotova' } });
+    const zrusena = await pripad({ ...NEZAPLACENA, stav: 'zrusena', rozhodnuto_at: cas(-1), poptavka: { stav: 'zrusena' } });
     const jinde = await pripad({ ...ZAPLACENA, ...VYBRANA, s: shop.bezKroku });
     const prize = await potvrzena();
-    const vse = [chybiSouhlas, ceka, bezPletarky, hotova, jinde, prize].map((x) => x.p.id);
+    const vse = [chybiSouhlas, ceka, bezPletarky, hotova, nevyrizena, zrusena, jinde, prize].map((x) => x.p.id);
+    const objednavky = Object.fromEntries((await sql`SELECT id, order_number FROM shop_orders WHERE id = ANY(${[nevyrizena.order, zrusena.order]})`).map((x) => [x.id, x.order_number]));
     assert.deepEqual(await znackyPoptavek(sql, vse), {
       [chybiSouhlas.p.id]: { znacka: 'Chybí souhlas pletařky', veta: 'Zákazník zaplatil, chybí ale souhlas pletařky s podmínkami.' },
       [bezPletarky.p.id]: { znacka: 'Vybrat pletařku', veta: 'Zakázka je zaplacená a nemá pletařku. Vyberte ji, a když není z koho, poptávku rozešlete.' },
+      [nevyrizena.p.id]: { znacka: 'Vyřídit objednávku', veta: `Objednávka ${objednavky[nevyrizena.order]} ještě není vyřízená. Otevřete ji a přepněte na Vyřízena.` },
+      [zrusena.p.id]: { znacka: 'Stornovat objednávku', veta: `Objednávka ${objednavky[zrusena.order]} pořád platí. Stornujte ji.` },
       [prize.p.id]: { znacka: 'Poslat přízi', veta: `Pošlete přízi, ať dorazí do ${ceskeDatum(den(6))}. Přibalte štítek na výrobek.` },
     });
     let dotazu = 0;
@@ -1293,8 +1629,8 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
     const kolik = async (ids) => { dotazu = 0; await znackyPoptavek(pocitany, ids); return dotazu; };
     try {
       await kolik([chybiSouhlas.p.id]);
-      const [jedna, sest, zadna] = [await kolik([chybiSouhlas.p.id]), await kolik(vse), await kolik([])];
-      assert.ok(jedna > 0 && sest === jedna, `jedna poptávka ${jedna}, šest ${sest}`);
+      const [jedna, osm, zadna] = [await kolik([chybiSouhlas.p.id]), await kolik(vse), await kolik([])];
+      assert.ok(jedna > 0 && osm === jedna, `jedna poptávka ${jedna}, osm ${osm}`);
       assert.equal(zadna, 0, 'prázdná stránka se neptá');
     } finally {
       await pocitany.end();
@@ -1809,7 +2145,7 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
     const x = await potvrzena({ smlouva: { prizeDo: den(-2) }, potvrzeno_at: cas(-3) });
     const cesta = `pletarky/${x.o}/prize`;
     assert.deepEqual((await kusNaKarte(x.p)).prize, { den: null, od: den(-3), do: DNES, slibeno: den(-2) });
-    assert.equal(await posli(x.p, cesta, { dne: DNES, videno: '' }), ulozeno('den'));
+    assert.equal(await odesli(x.p, `/${x.o}/prize`, { dne: DNES }), ulozeno('den'));
     assert.equal(await hlaska(x.p, ulozeno('den')), '✓ Den je zapsaný.');
     assert.deepEqual([(await kusNaKarte(x.p)).prize.den, (await zaznam(x.p)).stav, (await naKarte(x.p)).vybrana.termin], [DNES, 'prize_odeslana', den(42)], 'o dva dny později, než jsme slíbili');
     assert.deepEqual(await historie(x.p, 'prize-dorazila'), [[`Příze dorazila k pletařce ${ceskeDatum(DNES)}, zapsala obsluha`, 'true', u.vse.id]]);
@@ -1822,7 +2158,7 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
     }
     assert.equal(await hlaska(x.p, chyba('den')), '⚠ Den se nezapsal. Může být nejdřív ten, kdy pletařka zakázku dostala, a nejpozději dnešek.');
     assert.equal((await kusNaKarte(x.p)).prize.den, DNES, 'neúplný požadavek nic nesmazal');
-    assert.equal(await posli(x.p, cesta, { dne: '', videno: DNES }), ulozeno('den-zruseny'));
+    assert.equal(await odesli(x.p, `/${x.o}/prize#pletarky`), ulozeno('den-zruseny'));
     assert.equal(await hlaska(x.p, ulozeno('den-zruseny')), '✓ Zapsaný den je smazaný.');
     assert.deepEqual([(await kusNaKarte(x.p)).prize.den, (await historie(x.p, 'prize-dorazila')).length], [null, 2]);
     await sql`UPDATE poptavky_pletarky SET upleteno_at = NOW() WHERE id = ${x.o}`;
@@ -1831,6 +2167,7 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
 
   test('upleteno s fotkami z e-mailu: fotka štítku je nepovinná; co nejde uložit, se řekne a dobré fotky zůstanou', async () => {
     const x = await potvrzena({ poptavka: { stav: 'prize_odeslana' } });
+    assert.equal(formular(await kartaHtml(x.p), `/${x.o}/upleteno`).akce, `${x.p.url}/pletarky/${x.o}/upleteno`);
     const [prvni, druha, stitek] = [await obrazek(), await obrazek('png'), await obrazek('webp')];
     assert.equal(await zapisUpleteno(x), chyba('fotky-chybi'));
     assert.equal(await hlaska(x.p, chyba('fotky-chybi')), '⚠ Upleteno se nezapsalo. Přidejte aspoň jednu fotku hotového kusu.');
@@ -1911,7 +2248,7 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
     for (const [kdo, status] of [['cizi', 404], ['omezeny', 404], ['bezPrava', 403]]) assert.equal((await smazat(kus.public_id, u[kdo])).status, status, kdo);
     assert.equal(await fotky.vDatabazi(kus), true);
     const [{ verejneId }] = (await kusNaKarte(x.p)).fotky;
-    assert.equal(await posli(x.p, `pletarky/${x.o}/fotky/${verejneId}/smazat`), ulozeno('fotka'));
+    assert.equal(await odesli(x.p, `/${x.o}/fotky/${verejneId}/smazat`), ulozeno('fotka'));
     assert.equal(await hlaska(x.p, ulozeno('fotka')), '✓ Fotka je smazaná.');
     assert.deepEqual([await fotky.vDatabazi(kus), fotky.naDisku(kus), await fotky.vDatabazi(stitek)], [false, false, true]);
     await sql`UPDATE poptavky_pletarky SET upleteno_at = NOW() WHERE id = ${x.o}`;
@@ -1929,6 +2266,33 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
     assert.equal((await u.vse.post(`${x.p.url}/prilohy/${nahrana.id}/smazat`)).headers.get('location'), `${x.p.url}?saved=priloha`);
   });
 
+  test('náhled fotky kusu: zmenšený, jen fotka kusu téhle poptávky a jen pro toho, kdo na ni smí', async () => {
+    const x = await potvrzena({ poptavka: { stav: 'prize_odeslana' } });
+    const velka = await sharp({ create: { width: 1600, height: 1200, channels: 3, background: '#8a5a44' } }).jpeg().toBuffer();
+    assert.equal(await zapisUpleteno(x, { fotky_kusu: [velka] }), ulozeno('upleteno'));
+    const [f] = await fotkyDb(x.o);
+    const nahled = async (id, { kdo = u.vse, p = x.p } = {}) => { const res = await kdo.get(`${p.url}/prilohy/${id}/nahled`); return { status: res.status, cache: res.headers.get('cache-control'), typ: res.headers.get('content-type'), telo: Buffer.from(await res.arrayBuffer()) }; };
+    assert.ok(uKusu(await kartaHtml(x.p)).includes(`<a href="/doklady/priloha/${f.public_id}" target="_blank" rel="noopener" title="Otevřít celou fotku"><img src="${x.p.url}/prilohy/${f.id}/nahled"`));
+    const maly = await nahled(f.id);
+    const { width, height } = await sharp(maly.telo).metadata();
+    assert.deepEqual([maly.status, maly.typ, maly.cache, width, height], [200, 'image/jpeg', 'private, max-age=86400', 720, 540]);
+    for (const [kdo, status] of [['bezObjednavek', 404], ['cizi', 404], ['omezeny', 404], ['bezPrava', 403]]) assert.equal((await nahled(f.id, { kdo: u[kdo] })).status, status, kdo);
+
+    const [podklad, bezSouboru] = [await fotky.pridej(x.o), await fotky.pridej(x.o)];
+    await sql`UPDATE attachments SET category = 'podklad', osloveni_id = NULL WHERE id = ${podklad.id}`;
+    await deleteAttachment(bezSouboru.path);
+    for (const [popis, id, p] of [
+      ['cizí poptávka', f.id, (await potvrzena()).p], ['jiná příloha poptávky', podklad.id, x.p], ['soubor na disku chybí', bezSouboru.id, x.p], ['neplatné číslo', 'x', x.p], ['neexistuje', 999_999_999, x.p],
+    ]) {
+      const { status, telo } = await nahled(id, { p });
+      assert.deepEqual([status, telo.toString()], [404, 'Fotka nenalezena'], popis);
+    }
+    // Náhled, který zrovna nejde udělat: přijde celá a prohlížeč si ji neuloží.
+    const cela = await nahled((await fotky.pridej(x.o)).id);
+    assert.deepEqual([cela.status, cela.cache], [200, 'no-store']);
+    await uklidFotek(x.o);
+  });
+
   test('vrátit k doplnění: e-mail pletařce, poptávka zpátky z Poslat zákazníkovi; co neprojde, zůstane napsané', async () => {
     const TEXT = 'Vyfoťte ještě přišitý štítek.\nStačí jedna fotka.';
     const x = await potvrzena({ poptavka: { stav: 'poslat_zakaznikovi' }, upleteno_at: cas(-1) });
@@ -1940,8 +2304,10 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
       ['cizí telefon', 'Zavolejte na 608 111 222.', 'V textu je něco, co vypadá jako kontakt, jméno nebo cena. Zkontrolujte ho a potvrďte.'],
     ]) {
       const k = await neprosel(x.p, cesta, { text, videno });
-      assert.ok(mezery(alert(k)).includes(`Kus se k doplnění nevrátil. ${proc}`), `${popis}: ${alert(k)}`);
-      assert.deepEqual(jenKeCteni(k), text.trim() ? [text] : ['  '], popis);
+      const f = formular(k, `/${x.o}/doplnit#pletarky`);
+      assert.ok(f.otevreny && mezery(alert(f.html)).includes(`Kus se k doplnění nevrátil. ${proc}`), `${popis}: ${alert(k)}`);
+      const { nalezy, ...vyplneno } = f.hodnoty;
+      assert.deepEqual([vyplneno, Boolean(nalezy), jenKeCteni(k)], [{ videno, text }, popis === 'cizí telefon', []], popis);
     }
     assert.ok((await radek(x.o)).upleteno_at, 'nic se nezapsalo');
     // Potvrdit jde jen nález, který obsluha viděla.
@@ -1957,14 +2323,14 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
     // Podruhé, než pletařka odpoví, s jiným textem; stejný text podruhé nic nepošle.
     const { videno: ted, text: posledni } = (await kusNaKarte(x.p)).doplnit;
     assert.equal(posledni, 'Zavolejte na 608 111 222.');
-    assert.equal(await posli(x.p, cesta, { text: TEXT.replace('\n', '\r\n'), videno: ted }), ulozeno('doplnit'));
+    assert.equal(await odesli(x.p, `/${x.o}/doplnit#pletarky`, { text: TEXT.replace('\n', '\r\n') }), ulozeno('doplnit'));
     assert.equal(await posli(x.p, cesta, { text: TEXT, videno: ted }), ulozeno('doplnit-stejne'));
     assert.equal(await hlaska(x.p, ulozeno('doplnit-stejne')), '✓ Kus už je vrácený k doplnění, podruhé se nic neposlalo.');
     assert.equal((await radek(x.o)).doplnit_text, TEXT);
     assert.deepEqual((await historie(x.p, 'doplnit')).map(([text, , kdo]) => [text, kdo]), [['Kus vrácený pletařce k doplnění', u.vse.id], ['Kus vrácený pletařce k doplnění', u.vse.id]]);
 
     const nejde = await potvrzena({ poptavka: { stav: 'prize_odeslana' }, upleteno_at: cas(-1), profil: { email: `nejde-${++poradi}-${zk.r}@na-miru-test.invalid` } });
-    assert.equal(await posli(nejde.p, `pletarky/${nejde.o}/doplnit`, { text: TEXT }), chyba('doplnit-email'));
+    assert.equal(await odesli(nejde.p, `/${nejde.o}/doplnit#pletarky`, { text: TEXT }), chyba('doplnit-email'), 'u kontroly fotek je v rámečku');
     assert.equal(await hlaska(nejde.p, chyba('doplnit-email')), '⚠ Kus je vrácený k doplnění, ale e-mail pletařce neodešel. Napište jí prosím sami.');
     assert.equal((await radek(nejde.o)).doplnit_text, TEXT, 'uložené to je');
   });
@@ -1975,15 +2341,17 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
     const NEZAPSANO = { den: null, od: den(-4), do: DNES };
     assert.deepEqual([(await kusNaKarte(x.p)).predano, (await kusNaKarte(x.p)).prevzato], [NEZAPSANO, NEZAPSANO]);
     assert.equal(await zapis('predano', den(-5)), chyba('den'), 'před výběrem');
-    assert.equal(await zapis('predano', den(-1)), ulozeno('den'));
+    assert.equal(await odesli(x.p, `/${x.o}/predano`, { dne: den(-1) }), ulozeno('den'));
     assert.equal((await zaznam(x.p)).stav, 'odeslana_zakaznikovi');
-    assert.equal(await zapis('prevzato', DNES), ulozeno('den'));
+    assert.equal(await zapis('prevzato', den(-2)), chyba('poradi-dnu'));
+    assert.equal(await hlaska(x.p, chyba('poradi-dnu')), '⚠ Zákazník nemohl kus převzít dřív, než ho pletařka předala. Zkontrolujte oba dny.');
+    assert.equal(await odesli(x.p, `/${x.o}/prevzato`, { dne: DNES }), ulozeno('den'));
     let k = await kusNaKarte(x.p);
     assert.deepEqual([k.predano.den, k.prevzato.den], [den(-1), DNES]);
     assert.equal(await zapis('predano', den(-2)), chyba('zmenila-se'), 'stará karta');
     assert.equal(await zapis('predano', den(-2), den(-1)), ulozeno('den'));
     assert.equal(await zapis('predano', den(-2), den(-2)), ulozeno('den-stejny'));
-    assert.equal(await zapis('prevzato', '', DNES), ulozeno('den-zruseny'));
+    assert.equal(await odesli(x.p, `/${x.o}/prevzato#pletarky`), ulozeno('den-zruseny'));
     k = await kusNaKarte(x.p);
     assert.deepEqual([k.predano.den, k.prevzato.den, (await zaznam(x.p)).stav], [den(-2), null, 'odeslana_zakaznikovi']);
     assert.deepEqual((await historie(x.p, 'predano')).map(([, , kdo]) => kdo), [u.vse.id, u.vse.id]);
@@ -2007,6 +2375,78 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
     assert.equal(await posli(drive.p, `pletarky/${drive.o}/predano`, { dne: DNES }), chyba('zmenila-se'), 'zrušená dřív, než kus předala');
   });
 
+  test('kus předán a převzat dne u hotové a zrušené zakázky: dny se zapíšou z karty, stav zůstane a nikomu nic neodejde', async () => {
+    const hotova = await potvrzena({ poptavka: { stav: 'hotova' }, upleteno_at: cas(-3) });
+    const zrusena = await potvrzena({ poptavka: { stav: 'zrusena' }, stav: 'zrusena', potvrzeno_at: cas(-9), rozhodnuto_at: cas(-1), upleteno_at: cas(-3), predano_at: cas(-3) });
+    for (const [x, stavy] of [[hotova, ['hotova', 'vybrana']], [zrusena, ['zrusena', 'zrusena']]]) {
+      assert.equal(await odesli(x.p, `/${x.o}/predano`, { dne: den(-2) }), ulozeno('den'));
+      assert.equal(await odesli(x.p, `/${x.o}/prevzato`, { dne: den(-1) }), ulozeno('den'));
+      const k = await kartaHtml(x.p);
+      assert.ok(k.includes(`Pletařka kus předala dopravci ${ceskeDatum(den(-2))}. Zákazník ho převzal ${ceskeDatum(den(-1))}.`), stavy[0]);
+      assert.ok(potvrzeni(formular(k, `/${x.o}/predano`)).includes('Stav poptávky se nezmění.'));
+      assert.equal(await odesli(x.p, `/${x.o}/prevzato#pletarky`), ulozeno('den-zruseny'));
+      const r = await radek(x.o);
+      assert.deepEqual([prazskeDatum(r.predano_at), r.doruceno_at, (await zaznam(x.p)).stav, r.stav], [den(-2), null, ...stavy]);
+      assert.equal((await sql`SELECT COUNT(*)::int AS n FROM pletarky_zpravy WHERE osloveni_id = ${x.o}`)[0].n, 0);
+    }
+  });
+
+  test('uzavřená poptávka s otevřenou objednávkou: karta na ni odkáže a po stornu nebo vyřízení mlčí', async () => {
+    const zrusena = await potvrzena({ poptavka: { stav: 'zrusena', vyrizuje: u.bezObjednavek.id }, stav: 'zrusena', rozhodnuto_at: cas(-1) });
+    const hotova = await potvrzena({ poptavka: { stav: 'hotova' } });
+    for (const [x, veta, stavObjednavky] of [
+      [zrusena, (c) => `Objednávka ${c} je zaplacená a pořád platí. Stornujte ji a vraťte zákazníkovi peníze.`, 'Stornována'],
+      [hotova, (c) => `Objednávka ${c} ještě není vyřízená. Otevřete ji a přepněte na Vyřízena.`, 'Vyřízena'],
+    ]) {
+      const [o] = await sql`SELECT order_number FROM shop_orders WHERE id = ${x.order}`;
+      const objednavka = await verejna(sql, `/ucetnictvi/objednavky/${x.order}`);
+      const co = ramecek(await kartaHtml(x.p));
+      assert.equal(jenText(co), `Co teď ${veta(o.order_number)} Otevřít objednávku`);
+      assert.ok(co.includes(`href="${objednavka}"`) && (await u.vse.get(objednavka)).status === 200);
+      await sql`UPDATE shop_orders SET status = ${stavObjednavky} WHERE id = ${x.order}`;
+      assert.equal(ramecek(await kartaHtml(x.p)), '', stavObjednavky);
+      await sql`UPDATE shop_orders SET status = 'Přijata' WHERE id = ${x.order}`;
+    }
+    const bezPrava = ramecek(await kartaHtml(zrusena.p, '', u.bezObjednavek));
+    assert.ok(!bezPrava.includes('<a ') && bezPrava.includes('Objednávku otevře ten, kdo má přístup k Přijatým objednávkám.'));
+  });
+
+  test('štítek na výrobek: příze zakázky a výrobce z nastavení firmy; bez adresy řekne, co doplnit', async () => {
+    const FIRMA = { name: 'Vzorová "Dílna" s.r.o.', address: 'Krátká 1', zip: '11000', city: 'Praha' };
+    const [puvodni] = await sql`SELECT name, address, zip, city FROM company_settings LIMIT 1`;
+    const nastav = (data) => sql`UPDATE company_settings SET ${sql(data)}`;
+    const stranka = async (x, kdo = u.vse) => { const res = await kdo.get(`${x.p.url}/stitek-vyrobku`); return [res.status, await res.text()]; };
+    const udaje = (html) => JSON.parse(dekoduj(/data-udaje="([^"]*)"/.exec(html)[1]));
+    const radkyPrize = (html) => [...(/<ul class="stitek-prize">([\s\S]*?)<\/ul>/.exec(html)?.[1] ?? '').matchAll(/<li>([^<]*)</g)].map((m) => dekoduj(m[1]));
+    const x = await potvrzena({ smlouva: { prize: 'Merino <šedá> 50 g × 6\n\nAlpaka × 2' } });
+    try {
+      await nastav(FIRMA);
+      assert.ok(ramecek(await kartaHtml(x.p)).includes(`href="${x.p.url}/stitek-vyrobku" target="_blank"`), 'odkaz z karty');
+      const [status, html] = await stranka(x);
+      const cislo = html.match(/id="stitekZakazka"[^>]*value="([^"]*)"/)[1];
+      assert.deepEqual([status, cislo, radkyPrize(html)], [200, x.p.cislo, ['Merino <šedá> 50 g × 6', 'Alpaka × 2']]);
+      assert.deepEqual(udaje(html), { znacka: shop.b.name, vyrobce: [FIRMA.name, 'Krátká 1', '110 00 Praha', shop.b.email_reply_to] });
+      assert.ok(html.includes('<script src="/static/js/stitek-vyrobku.js"></script>') && html.includes(`href="${x.p.url}#pletarky"`));
+      // Bez závazného potvrzení je příze z nabídky, bez pletařky a nabídky se stránka otevře taky.
+      assert.deepEqual(radkyPrize((await stranka(await pripad({ ...ZAPLACENA, ...VYBRANA })))[1]), ['Merino šedá 100 g × 6']);
+      assert.deepEqual(radkyPrize((await stranka(await pripad()))[1]), []);
+
+      assert.equal((await stranka(x, u.bezPrava))[0], 403);
+      for (const kdo of ['cizi', 'omezeny']) assert.equal((await stranka(x, u[kdo]))[0], 404, kdo);
+      assert.deepEqual(await stranka(await potvrzena({ s: shop.bezKroku })), [404, 'Štítek nenalezen']);
+
+      for (const chybi of Object.keys(FIRMA)) {
+        await nastav({ ...FIRMA, [chybi]: '' });
+        const [, bez] = await stranka(x);
+        assert.ok(bez.includes('Na štítku musí být název a adresa výrobce') && bez.includes('<a href="/nastaveni/firma">') && !bez.includes('id="stitekVyrobku"'), chybi);
+      }
+      const [, nesmi] = await stranka(x, u.bezPletarek);
+      assert.ok(nesmi.includes('Doplní je ten, kdo má do Nastavení firmy přístup.') && !nesmi.includes('href="/nastaveni/firma"'));
+    } finally {
+      await nastav(puvodni);
+    }
+  });
+
   test('fotky, které zůstaly: po výměně pletařky u ní, po zrušené registraci mezi přílohami pod vlastním nadpisem a bez smazání', async () => {
     const x = await potvrzena({ poptavka: { stav: 'prize_odeslana' } });
     const [kus, stitek] = [await fotky.pridej(x.o), await fotky.pridej(x.o, 'stitek')];
@@ -2021,6 +2461,8 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
     assert.deepEqual([nikdo, ostatni[x.o].fotky.map((f) => [f.id, f.druh])], [null, [[kus.id, 'kus'], [stitek.id, 'stitek']]]);
     const prilohy = async () => { const html = await detailHtml(x.p); return html.slice(html.indexOf('>Přílohy</h2>'), html.indexOf('>Zákazník</h2>')); };
     assert.ok(!(await prilohy()).includes('fotka.jpg'));
+    const uNi = await kartaHtml(x.p);
+    assert.ok(uNi.includes('Fotky hotového kusu (2)</summary>') && uNi.includes(`<a href="/doklady/priloha/${stitek.public_id}"`) && uNi.includes(`<img src="${x.p.url}/prilohy/${stitek.id}/nahled"`), 'sbalené u jejího jména');
 
     // Se zrušenou registrací oslovení zmizí a fotky zůstanou bez něj (ON DELETE SET NULL).
     await sql`DELETE FROM poptavky_pletarky WHERE id = ${x.o}`;
@@ -2029,7 +2471,7 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
     const [obecne, poNi] = html.split('Hotový kus (pletařka zrušila registraci)');
     assert.ok(!obecne.includes('fotka.jpg'), 'mezi obecnými přílohami ne');
     const popisy = [...poNi.matchAll(/pop-priloha-druh">([^<]*)</g)].map((m) => m[1]);
-    assert.deepEqual([popisy, poNi.includes(`href="/doklady/priloha/${kus.public_id}"`), poNi.includes(`<img src="/doklady/priloha/${stitek.public_id}"`)], [['Hotový kus', 'Přišitý štítek'], true, true]);
+    assert.deepEqual([popisy, poNi.includes(`href="/doklady/priloha/${kus.public_id}"`), poNi.includes(`<img src="${x.p.url}/prilohy/${stitek.id}/nahled"`)], [['Hotový kus', 'Přišitý štítek'], true, true]);
     assert.ok(!formulare(html).some((f) => f.akce.includes('/smazat')), 'smazat nejde');
     assert.equal(await vSeznamu(), '📎 2');
     assert.equal((await u.vse.post(`${x.p.url}/prilohy/${kus.id}/smazat`)).status, 404);

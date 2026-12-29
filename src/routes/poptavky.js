@@ -56,6 +56,7 @@ import {
 import { retezDokladu } from '../navazane-doklady.js';
 import { hlaskaBaliku, kodProAdresu } from '../balik-po-zaplaceni.js';
 import { podaciStitek } from '../packeta.js';
+import { formatPsc } from '../ares.js';
 import {
   CHYBY_ODPOVEDI, DUVODY_ZAKAZEK, ciselneId, maOtevreneOsloveni, odpovedZFormulare, poDokonceniPoptavky, poZruseniPoptavky,
   vybratPletarku, zapsatOdpoved, zrusitOsloveni,
@@ -81,7 +82,8 @@ import {
   zeptatSeZakaznika,
 } from '../pletarky-otazky.js';
 import { TYPY_PREDLOHY } from '../pletarky-zadani.js';
-import { ukazkyPletarek } from '../pletarky-reference.js';
+import { souborFotky, ukazkyPletarek } from '../pletarky-reference.js';
+import { posliSoubor } from './documents.js';
 
 export const CESTA = '/ucetnictvi/poptavky';
 
@@ -137,6 +139,7 @@ const CHYBY = {
   'pletarky-zmena-email': 'Nová cena a termín jsou zapsané, ale e-mail pletařce neodešel. Napište jí prosím sami.',
   // Hotový kus (src/pletarky-kus.js), když pletařka píše e-mailem.
   'pletarky-den': 'Den se nezapsal. Může být nejdřív ten, kdy pletařka zakázku dostala, a nejpozději dnešek.',
+  'pletarky-poradi-dnu': 'Zákazník nemohl kus převzít dřív, než ho pletařka předala. Zkontrolujte oba dny.',
   'pletarky-fotky-chybi': 'Upleteno se nezapsalo. Přidejte aspoň jednu fotku hotového kusu.',
   'pletarky-fotky-nejde': 'Upleteno se nezapsalo, některou fotku nejde uložit. Nahrajte ji jako JPG nebo PNG. Když už taková je, zmenšete ji, třeba na polovinu. Ostatní fotky uložené jsou.',
   'pletarky-fotky-velke': 'Upleteno se nezapsalo a žádná fotka se neuložila. Některá je moc velká, nejvýš může mít 20 MB.',
@@ -464,7 +467,7 @@ export default async function poptavkyRoutes(fastify) {
     return {
       rozeslani,
       zakazka: await zakazkaNaKarte(sql, { poptavkaId: p.id, osloveni, limitBezIco: nastaveni?.zakazek_bez_ico, balik }),
-      MAX_PRIZE,
+      MAX_PRIZE, MAX_DOPLNIT,
       // Tlačítko Rozeslat pletařkám osloví i ty, jejichž oslovení je zrušené (poptávka vrácená do práce).
       kandidatu: kandidatu.length,
       kandidatuZrusenych: kandidatu.filter(k => k.znovu).length,
@@ -1305,7 +1308,7 @@ export default async function poptavkyRoutes(fastify) {
       const b = request.body || {};
       const dne = b.dne === undefined ? undefined : parametr(b.dne) || null;
       const v = await zapsat(sql, p.id, { osloveniId: p.oid, dne, videno: videnoZPole(b.videno), uzivatelId: request.user.id, log: request.log });
-      const dotaz = v.chyba ? `error=pletarky-${v.chyba === 'neplatne' ? 'den' : v.chyba}`
+      const dotaz = v.chyba ? `error=pletarky-${{ neplatne: 'den', poradi: 'poradi-dnu' }[v.chyba] ?? v.chyba}`
         : `saved=pletarky-den${v.bezeZmeny ? '-stejny' : dne ? '' : '-zruseny'}`;
       return reply.redirect(naKartuPletarek(p.id, dotaz));
     });
@@ -1342,6 +1345,20 @@ export default async function poptavkyRoutes(fastify) {
     const v = await smazatFotkuKusu(sql, p.id, { osloveniId: p.oid, fotka: request.params.fid, uzivatelId: request.user.id, log: request.log });
     if (v.chyba === 'nenalezeno') return reply.code(404).send('Fotka nenalezena');
     return reply.redirect(naKartuPletarek(p.id, v.chyba ? `error=pletarky-${v.chyba}` : 'saved=pletarky-fotka'));
+  });
+
+  // Zmenšená fotka kusu na kartu: celá (/doklady/priloha/:pid) má i dva megabajty a bývá
+  // jich osm. Strážce ověřil právo a poptávku, ne přílohu: čísla příloh jdou po sobě,
+  // proto se hledá jen mezi fotkami kusu téhle poptávky.
+  fastify.get('/ucetnictvi/poptavky/:id/prilohy/:pid/nahled', async (request, reply) => {
+    const [f] = await sql`
+      SELECT path FROM attachments
+       WHERE id = ${ciselneId(request.params.pid) ?? 0} AND poptavka_id = ${request.params.id} AND category = ANY(${Object.keys(KATEGORIE_FOTEK_KUSU)})
+    `;
+    const soubor = f ? await souborFotky(f.path, { nahled: true }) : null;
+    if (!soubor) return reply.code(404).send('Fotka nenalezena');
+    // Náhled zrovna nejde udělat a jde celá: příště se to zkusí znovu.
+    return posliSoubor(reply, { ...soubor, cache: soubor.buf ? 'private, max-age=86400' : 'no-store' });
   });
 
   // Co má pletařka doplnit, napsal člověk, proto s kontrolou textu jako u dotazů.
@@ -1409,6 +1426,29 @@ export default async function poptavkyRoutes(fastify) {
     if (v.chyba === 'nenalezeno') return reply.code(404).send('Oslovení nenalezeno');
     const dotaz = v.chyba === 'konflikt' ? 'error=pletarky-zmenila-se' : v.chyba ? `error=pletarky-cislo-${v.chyba}` : 'saved=pletarky-cislo-poslano';
     return reply.redirect(naKartuPletarek(p.id, dotaz));
+  });
+
+  // Štítek na výrobek k vytištění: složení, péče, číslo zakázky a výrobce. Dává se k přízi
+  // a pletařka ho přišije do kusu. Stránka nic neukládá ani neposílá, složení vyplní obsluha.
+  fastify.get('/ucetnictvi/poptavky/:id/stitek-vyrobku', async (request, reply) => {
+    const [[p], [firma = {}], [z]] = await Promise.all([
+      sql`
+        SELECT p.id, p.cislo, s.name AS znacka, s.email_reply_to, s.support_email
+          FROM poptavky p JOIN shop_poptavky e ON e.shop_id = p.shop_id AND e.vyrobni_kroky JOIN shops s ON s.id = p.shop_id
+         WHERE p.id = ${request.params.id}
+      `,
+      sql`SELECT name, address, zip, city FROM company_settings LIMIT 1`,
+      nactiZakazky(sql, { poptavkaIds: [request.params.id], iNezaplacene: true }),
+    ]);
+    if (!p) return reply.code(404).send('Štítek nenalezen');
+    return reply.view('pages/accounting/stitek-vyrobku.ejs', {
+      pageTitle: `Štítek na výrobek ${p.cislo}`, currentPath: CESTA, user: request.user, poptavka: p,
+      // Příze ze závazného potvrzení, jinak z nabídky: název × počet, řádek na každou.
+      prize: (z?.potvrzeni?.prize ?? z?.prize?.text ?? '').split('\n').map(r => r.trim()).filter(Boolean),
+      firmaChybi: !(firma.name && firma.address && firma.zip && firma.city), smiFirmu: request.user.can('nastaveni.firma'),
+      vyrobce: [firma.name, firma.address, [formatPsc(firma.zip), firma.city].filter(Boolean).join(' '), brandReplyTo(p)].filter(Boolean),
+      extraJs: '<script src="/static/js/stitek-vyrobku.js"></script>',
+    }, { layout: 'layouts/base.ejs' });
   });
 
   // Podací štítek balíku s hotovým kusem, A6 na šířku. Štítek objednávky leží pod

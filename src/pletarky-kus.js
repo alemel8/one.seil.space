@@ -725,6 +725,8 @@ async function zapsatDenKusu(sql, poptavkaId, { sloupec, akce, zapsano, zruseno 
     const stav = den && pokracujePredanim(z) ? posunStavu(z.stav_poptavky, ODESLANA) : z.stav_poptavky;
     if (den === zapsany && stav === z.stav_poptavky) return { z, bezeZmeny: true };
     if (!sediDen(videno, zapsany)) return { chyba: 'zmenila-se' };
+    const dny = { predano_at: prazskeDatum(z.predano_at), doruceno_at: prazskeDatum(z.doruceno_at), [sloupec]: den };
+    if (den && dny.predano_at && dny.doruceno_at && dny.doruceno_at < dny.predano_at) return { chyba: 'poradi' };
     // Týž den nechá přesný čas od dopravce.
     if (den !== zapsany) await tx`UPDATE poptavky_pletarky SET ${tx({ [sloupec]: den && okamzik(den, now) })} WHERE id = ${z.osloveni_id}`;
     await zapisUdalost(tx, z.poptavka_id, 'pletarky', `${den ? `${zapsano} ${ceskeDatum(den)}` : zruseno}${kdoZapsal(uzivatelId)}`,
@@ -750,7 +752,8 @@ async function zapsatDenKusu(sql, poptavkaId, { sloupec, akce, zapsano, zruseno 
  * null zápis zruší), videno (den, který ukazovala stránka, '' = žádný), uzivatelId,
  * now, log, zpracuj a volby zpracujZakazky().
  *
- * Vrací { ok: true, bezeZmeny } nebo { chyba: 'neplatne' | 'zmenila-se' }.
+ * Vrací { ok: true, bezeZmeny } nebo { chyba }: 'neplatne' (den nesedí), 'poradi'
+ * (převzetí by bylo před předáním), 'zmenila-se'.
  */
 export const zapsatPredani = (sql, poptavkaId, volby) => zapsatDenKusu(sql, poptavkaId, {
   sloupec: 'predano_at', akce: 'predano', zapsano: 'Kus předaný dopravci', zruseno: 'Den předání kusu zrušený',
