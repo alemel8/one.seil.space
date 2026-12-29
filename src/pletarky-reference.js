@@ -48,7 +48,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { MEDIA_DIR, deleteAttachment, markMissingFiles, saveAttachment } from './attachments.js';
+import { MEDIA_DIR, deleteAttachment, markMissingFiles, saveAttachment, volneSoubory } from './attachments.js';
 import { prazskeDatum } from './prazsky-cas.js';
 import { jeVerejneId } from './verejne-id.js';
 import { typSouboru } from './poptavky.js';
@@ -118,8 +118,12 @@ export function normalizujPraci(vstup, { now = new Date() } = {}) {
   return { data, chyby };
 }
 
-/** Fotka z těla API { obsahBase64 }: { buf }, nebo { chyba } (neplatna-data, prilis-velke, obrazek-nejde). */
-function fotkaZTela(telo) {
+/**
+ * Fotka z těla API { obsahBase64 }: { buf }, nebo { chyba } (neplatna-data
+ * s `chyby`, prilis-velke, obrazek-nejde). Stejně ji posílají i fotky hotového
+ * kusu (src/pletarky-kus.js).
+ */
+export function fotkaZTela(telo) {
   const { obsahBase64 } = objekt(telo);
   const obsah = typeof obsahBase64 === 'string' ? obsahBase64.replace(/^data:[^,]*;base64,/, '').replace(/\s+/g, '') : '';
   const buf = obsah && BASE64.test(obsah) ? Buffer.from(obsah, 'base64') : null;
@@ -159,8 +163,20 @@ async function cisloPrace(sql, pletarkaId, ref) {
 }
 
 /**
- * Soubor fotky (GET …/reference/:ref/fotky/:fid) pro posliSoubor(): náhled
- * z paměti, jinak celý soubor z disku. Když náhled nejde udělat, pošle se celý.
+ * Uložená fotka (attachments.path) pro posliSoubor(): náhled z paměti, jinak
+ * celý soubor z disku. Když náhled nejde udělat, pošle se celý.
+ * Vrací { buf, full, name, mime }, nebo null, když na disku není.
+ */
+export async function souborFotky(cesta, { nahled = false, sharp } = {}) {
+  const full = cesta ? path.join(MEDIA_DIR, path.basename(cesta)) : null;
+  if (!full || !existsSync(full)) return null;
+  const buf = nahled ? await nahledFotky(full, HRANA_NAHLEDU, { sharp }) : null;
+  // Než na náhled ve frontě přišla řada, mohl fotku někdo smazat.
+  return buf || existsSync(full) ? { buf, full, name: 'fotka.jpg', mime: 'image/jpeg' } : null;
+}
+
+/**
+ * Soubor fotky (GET …/reference/:ref/fotky/:fid) ze souborFotky().
  * Vrací { soubor: { buf, full, name, mime } } | { chyba }.
  */
 export async function fotkaPraceProApi(sql, p, ref, fid, { nahled = false, sharp } = {}) {
@@ -173,12 +189,8 @@ export async function fotkaPraceProApi(sql, p, ref, fid, { nahled = false, sharp
      WHERE r.public_id = ${ref} AND r.pletarka_id = ${p.id}
   `;
   if (!f) return { chyba: 'reference-nenalezena' };
-  const full = f.path ? path.join(MEDIA_DIR, path.basename(f.path)) : null;
-  if (!full || !existsSync(full)) return { chyba: 'priloha-nenalezena' };
-  const buf = nahled ? await nahledFotky(full, HRANA_NAHLEDU, { sharp }) : null;
-  // Než na náhled ve frontě přišla řada, mohl fotku někdo smazat.
-  if (!buf && !existsSync(full)) return { chyba: 'priloha-nenalezena' };
-  return { soubor: { buf, full, name: 'fotka.jpg', mime: 'image/jpeg' } };
+  const soubor = await souborFotky(f.path, { nahled, sharp });
+  return soubor ? { soubor } : { chyba: 'priloha-nenalezena' };
 }
 
 /**
@@ -320,13 +332,6 @@ export async function upravitPraci(sql, p, ref, telo, { now = new Date() } = {})
     await prepisPraci(tx, id, data);
     return { ok: true, prace: await jednaPrace(tx, p.id, ref) };
   });
-}
-
-/** Které z těchhle souborů už nic nedrží a můžou z disku. */
-async function volneSoubory(sql, soubory) {
-  if (!soubory.length) return [];
-  const drzene = new Set((await sql`SELECT path FROM attachment_files WHERE path = ANY(${soubory})`).map((x) => x.path));
-  return soubory.filter((s) => !drzene.has(s));
 }
 
 /**

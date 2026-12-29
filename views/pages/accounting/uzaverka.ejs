@@ -1,0 +1,104 @@
+<%# Měsíční uzávěrka pro POHODU (src/uzaverka.js, src/routes/uzaverka.js). %>
+<%
+  const castka = (n) => Number(n).toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const chyby = p.kontroly.filter((k) => k.uroven === 'chyba');
+  const NA_NAHLED = 12;
+%>
+<div class="page-header">
+  <div class="page-header-left">
+    <h1>Uzávěrka pro POHODU</h1>
+    <p>Jeden soubor XML se všemi doklady měsíce pro přiznání k DPH a kontrolní hlášení</p>
+  </div>
+</div>
+
+<form method="get" class="filtr-lista">
+  <input type="month" name="mesic" value="<%= p.obdobi.mesic %>" class="form-control" style="max-width:200px;" aria-label="Měsíc" onchange="if (this.value) this.form.submit()">
+  <noscript><button type="submit" class="btn btn-outline">Zobrazit</button></noscript>
+</form>
+
+<% if (chyba) { %><div class="hlaska hlaska-chyba" role="alert" data-chyba><%= chyba %></div><% } %>
+<% if (hotovo && uzaverky[0]) { %><div class="hlaska hlaska-ok" role="status" data-hlaska>✓ Soubor je připravený. <a href="/ucetnictvi/uzaverka/<%= uzaverky[0].public_id %>/xml" style="color:inherit;font-weight:600;">Stáhnout XML</a></div><% } %>
+<% if (zruseno) { %><div class="hlaska hlaska-ok" role="status" data-hlaska>✓ Uzávěrka je zrušená, její doklady jsou zase neodeslané.</div><% } %>
+
+<div style="display:flex;flex-direction:column;gap:20px;">
+
+  <div class="card">
+    <div class="card-header"><strong>Kontroly</strong></div>
+    <div class="card-body" style="display:flex;flex-direction:column;gap:12px;">
+      <% if (!p.kontroly.length) { %><p style="margin:0;" class="pole-uspech">Kontroly nic nenašly.</p><% } %>
+      <% p.kontroly.forEach((k) => { %>
+      <div class="hlaska hlaska-<%= k.uroven === 'chyba' ? 'chyba' : 'varovani' %>" style="margin:0;" data-kontrola="<%= k.kod %>" data-uroven="<%= k.uroven %>">
+        <strong><%= k.uroven === 'chyba' ? 'Chyba:' : 'Zkontrolujte:' %></strong> <%= k.text %>
+        <% if (k.odkazy.length) { %>
+        <div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:4px 12px;">
+          <% k.odkazy.slice(0, NA_NAHLED).forEach((o) => { %><% if (o.url) { %><a href="<%= o.url %>" class="mono" style="color:inherit;"><%= o.popis %></a><% } else { %><span class="mono"><%= o.popis %></span><% } %><% }) %>
+          <% if (k.odkazy.length > NA_NAHLED) { %><span>a dalších <%= k.odkazy.length - NA_NAHLED %></span><% } %>
+        </div>
+        <% } %>
+      </div>
+      <% }) %>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header"><strong>Doklady</strong></div>
+    <div class="table-wrapper">
+      <table class="data-table" style="margin:0;min-width:0;">
+        <thead><tr><th>Druh</th><th class="num">Do souboru</th><th class="num">Ze starších měsíců</th><th class="num">Už odeslané</th></tr></thead>
+        <tbody>
+          <% pocty.forEach((r) => { %>
+          <tr><td style="white-space:normal;"><%= r.popis %></td><td class="num"><%= r.nove %></td><td class="num"><%= r.opozdene || '–' %></td><td class="num"><%= r.odeslane || '–' %></td></tr>
+          <% }) %>
+          <% if (!pocty.length) { %><tr><td colspan="4"><div class="prazdno"><strong>V měsíci není žádný doklad</strong></div></td></tr><% } %>
+        </tbody>
+      </table>
+    </div>
+    <div class="card-body" style="font-size:13px;line-height:1.6;">
+      <p style="margin:0 0 6px;" data-dph>DPH orientačně: na výstupu <strong><%= castka(p.dph.vystup) %> Kč</strong>, odpočet <strong><%= castka(p.dph.odpocet) %> Kč</strong>, <%= p.dph.rozdil >= 0 ? 'k úhradě' : 'nadměrný odpočet' %> <strong><%= castka(Math.abs(p.dph.rozdil)) %> Kč</strong>. Bez přenesené daně ze zahraničí, závazný je výpočet v POHODĚ.<% if (p.dph.bezKurzu) { %> Doklady bez kurzu ČNB nejsou započtené: <%= p.dph.bezKurzu %>.<% } %></p>
+      <% if (p.mimo.zalohove || p.mimo.interni) { %>
+      <p style="margin:0;color:var(--text-muted);">V souboru nejsou zálohové faktury (<%= p.mimo.zalohove %>) a interní doklady (<%= p.mimo.interni %>), DPH neovlivní.</p>
+      <% } %>
+    </div>
+  </div>
+
+  <% if (celkem) { %>
+  <div class="card">
+    <div class="card-header"><strong>Vytvořit soubor</strong></div>
+    <form method="post" action="/ucetnictvi/uzaverka" class="card-body" data-potvrdit="Doklady se označí jako odeslané a do dalšího souboru už nepůjdou. Uzávěrku jde zrušit." data-potvrdit-nadpis="Vytvořit soubor pro POHODU?" data-potvrdit-ano="Vytvořit">
+      <input type="hidden" name="mesic" value="<%= p.obdobi.mesic %>">
+      <% if (chyby.length) { %>
+      <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-bottom:12px;"><input type="checkbox" name="presto" value="1" required> Chyby v kontrolách znám a soubor chci přesto</label>
+      <% } %>
+      <button type="submit" class="btn btn-primary">Vytvořit XML (<%= celkem %>)</button>
+    </form>
+  </div>
+  <% } %>
+
+  <% if (uzaverky.length) { %>
+  <div class="card">
+    <div class="card-header"><strong>Vytvořené soubory</strong></div>
+    <div class="table-wrapper">
+      <table class="data-table" style="margin:0;min-width:0;">
+        <thead><tr><th>Soubor</th><th class="num">Dokladů</th><th class="hide-mobile">Vytvořil</th><th></th></tr></thead>
+        <tbody>
+          <% uzaverky.forEach((u) => { %>
+          <tr data-uzaverka="<%= u.poradi %>">
+            <td><%= u.poradi %>. soubor <span class="sekundarni"><%= ceskeDatum(prazskeDatum(u.created_at)) %></span><% if (u.zrusena_at) { %> <span class="badge badge-chyba">Zrušený</span><% } %></td>
+            <td class="num"><%= u.pocet %></td>
+            <td class="hide-mobile sekundarni"><%= u.kdo || '–' %></td>
+            <td style="text-align:right;">
+              <a href="/ucetnictvi/uzaverka/<%= u.public_id %>/xml" class="btn btn-outline btn-sm">Stáhnout</a>
+              <% if (!u.zrusena_at) { %>
+              <form method="post" action="/ucetnictvi/uzaverka/<%= u.public_id %>/zrusit" style="display:inline;" data-potvrdit="Zrušte ji jen tehdy, když soubor v POHODĚ není. Doklady se vrátí mezi neodeslané a příští soubor by je tam založil podruhé." data-potvrdit-nadpis="Zrušit uzávěrku?" data-potvrdit-ano="Zrušit uzávěrku" data-potvrdit-nebezpecne>
+                <button type="submit" class="btn btn-ghost btn-sm">Zrušit</button>
+              </form>
+              <% } %>
+            </td>
+          </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <% } %>
+</div>

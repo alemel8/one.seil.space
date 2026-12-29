@@ -378,7 +378,9 @@ describe('dokončení dokladu', { skip: PRESKOCIT }, () => {
       const { id } = await od.schval(x, { uzivatelId: kdo });
       const s = naoko();
       await dokonci(id, s);
-      await unlink(path.join(MEDIA_DIR, (await priloha(await od.odmena(id))).soubor));
+      const o = await od.odmena(id);
+      await unlink(path.join(MEDIA_DIR, (await priloha(o)).soubor));
+      await od.zaplat(o);
       assert.equal((await smazatPletarku(sql, x.pl.id, { uplne: true })).ok, true);
       await sql`DELETE FROM poptavky WHERE id = ${x.p.id}`;
       assert.deepEqual(await dokonci(id, s, { znovu: true }), { ok: true, bezeZmeny: false });

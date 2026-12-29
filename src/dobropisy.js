@@ -18,6 +18,7 @@
 // Řada: jedna pro SEIL i e-shopy, RR04NNNNN jako opravné doklady v POHODĚ
 // (invoice_number_series.entity_type = 'dobropis').
 
+import { zapoctiDobropis } from './interni-doklady.js';
 import { generateId } from './db.js';
 import { dalsiCisloRady } from './series-format.js';
 import { jenDatum, prazskeDatum, pridejDny } from './prazsky-cas.js';
@@ -61,7 +62,11 @@ const halere = (n) => Math.round(Number(n) * 100);
  * Jak se peníze vrátí, podle způsobu platby objednávky (rozhodnutí majitele
  * 17. 12. 2026). Faktura mimo e-shop se vrací převodem.
  */
-export function zpusobVraceni(paymentMethod, { vraceno = false } = {}) {
+export function zpusobVraceni(paymentMethod, { vraceno = false, zapocet = false } = {}) {
+  // Faktura nebyla zaplacená: dobropis se s ní započetl (src/interni-doklady.js).
+  if (zapocet) {
+    return { kod: 'zapocet', text: 'Nevrací se, započteno s nezaplacenou fakturou', pdf: 'Faktura nebyla uhrazena, částka dobropisu se s ní započítává.' };
+  }
   if (paymentMethod === 'Platba kartou') {
     return {
       kod: 'karta', text: 'Na platební kartu, kterou zákazník platil',
@@ -219,7 +224,11 @@ export async function vystavDobropis(sql, {
         VALUES (${id}, ${r.name}, ${r.quantity}, ${r.unit}, ${-r.pricePerUnit}, ${r.vatRate},
                 ${-r.amount}, ${-r.vatAmount}, ${-r.total}, ${r.itemId})`;
     }
-    return dobropis;
+    // Nezaplacená faktura se s dobropisem rovnou vyrovná, nic se nevrací.
+    const zapocet = await zapoctiDobropis(tx, { faktura, dobropis, uzivatelId });
+    if (!zapocet) return dobropis;
+    const [zapocteny] = await tx`SELECT * FROM accounting_invoices WHERE id = ${dobropis.id}`;
+    return zapocteny;
   });
 }
 

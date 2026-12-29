@@ -5,7 +5,21 @@ import assert from 'node:assert/strict';
 import postgres from 'postgres';
 import { lokalniDatabaze } from './server.js';
 
-const vlastniSpojeni = () => postgres(lokalniDatabaze(), { max: 1, onnotice: () => {} });
+const vlastniSpojeni = (max = 1) => postgres(lokalniDatabaze(), { max, onnotice: () => {} });
+
+/**
+ * Sledování zásilek bere objednávky z celé databáze, i ty, které založil jiný
+ * soubor testů. Soubory, které ho pouštějí, proto jedou jeden po druhém: další
+ * tady počká. Vrácenou funkci zavolat v `after`.
+ */
+export async function sledovaniPoJednom(sql) {
+  const spojeni = await sql.reserve();
+  await spojeni`SELECT pg_advisory_lock(hashtext('test-sledovani-zasilek'))`;
+  return async () => {
+    await spojeni`SELECT pg_advisory_unlock(hashtext('test-sledovani-zasilek'))`;
+    spojeni.release();
+  };
+}
 
 /** Počká, až všechna daná spojení stojí na nějakém zámku (nejvýš 10 vteřin). */
 async function cekaji(sql, pids) {
@@ -19,8 +33,27 @@ async function cekaji(sql, pids) {
 }
 
 /**
- * Drží zámek ve vlastní transakci. Vrací { tx, pustit, konec }: přes `tx` může
- * test v téže transakci pokračovat, `pustit` ji potvrdí, `konec` patří do finally.
+ * Počká, až za zámkem spojení `pid` stojí aspoň `kolik` jiných, i postavených za
+ * sebou (nejvýš 5 vteřin). Pozná i požadavky na server, jejichž spojení test nezná.
+ */
+export async function frontaZa(sql, pid, kolik = 1) {
+  for (let i = 0; i < 100; i++) {
+    const [x] = await sql`
+      WITH RECURSIVE fronta AS (
+        SELECT pid FROM pg_stat_activity WHERE ${pid}::int = ANY(pg_blocking_pids(pid))
+        UNION
+        SELECT a.pid FROM pg_stat_activity a JOIN fronta f ON f.pid = ANY(pg_blocking_pids(a.pid))
+      ) SELECT COUNT(*)::int AS n FROM fronta`;
+    if (x.n >= kolik) return true;
+    await new Promise((res) => setTimeout(res, 50));
+  }
+  return false;
+}
+
+/**
+ * Drží zámek ve vlastní transakci. Vrací { tx, pid, pustit, konec }: přes `tx` může
+ * test v téže transakci pokračovat, `pid` je pro frontaZa(), `pustit` ji potvrdí,
+ * `konec` patří do finally.
  */
 export async function drzet(zamknout) {
   const s = vlastniSpojeni();
@@ -36,8 +69,9 @@ export async function drzet(zamknout) {
   transakce.catch(() => ohlas(null));
   const tx = await zamceno;
   assert.ok(tx, 'zámek drží');
+  const [{ pid }] = await tx`SELECT pg_backend_pid() AS pid`;
   return {
-    tx,
+    tx, pid,
     pustit: async () => { pust(); await transakce; },
     konec: async () => { pust(); await transakce.catch(() => {}); await s.end({ timeout: 5 }); },
   };
@@ -46,15 +80,16 @@ export async function drzet(zamknout) {
 /**
  * `zamknout` drží zámek, na kterém uvázne první práce, další se postaví za ni;
  * pak se zámek pustí. Práce dostane vlastní spojení, vrací se výsledky v pořadí.
- * Uváznutí (deadlock) by některou práci vyhodilo.
+ * Uváznutí (deadlock) by některou práci vyhodilo. `max`: kolik spojení práce
+ * potřebuje; podání balíku drží zámek na jednom a pracuje na druhém.
  */
-export async function soubeh(sql, zamknout, prace) {
+export async function soubeh(sql, zamknout, prace, { max = 1 } = {}) {
   const spojeni = [];
   const behy = [];
   const drzitel = await drzet(zamknout);
   try {
     for (const udelej of prace) {
-      const s = vlastniSpojeni();
+      const s = vlastniSpojeni(max);
       const [{ pid }] = await s`SELECT pg_backend_pid() AS pid`;
       spojeni.push({ s, pid });
       behy.push(udelej(s));

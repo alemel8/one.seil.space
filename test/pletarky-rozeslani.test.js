@@ -35,6 +35,8 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze } from './pomocnici/server.js';
+import { fotkyKTestu } from './pomocnici/fotky-kusu.js';
+import { bezOdmen } from './pomocnici/odmeny.js';
 import {
   jeCasRozesilat, kandidati, rozeslatPoptavku, poslatZnovu, poPrijetiPoptavky, najdiKRozeslani, tikRozeslani,
   znackaProPletarky, pushObsluze, vyberPrijemcePushe, textChyby, osloveniPoptavky, rozeslaniPoptavky,
@@ -323,7 +325,7 @@ describe('odpověď pletařky, e-maily po rozhodnutí a položka pro API', () =>
 
   test('e-maily po rozhodnutí: druh, co uplést a číslo v předmětu; bez údajů zákazníka a bez Kč', () => {
     const zadani = zadaniProPletarku({ cislo: 'POP26-0042', ...ZAKAZNIK, zprava: ZPRAVA, udaje: UDAJE }, POLOZKY);
-    assert.deepEqual(Object.keys(DRUHY_EMAILU), ['vybrana', 'nevybrana', 'neaktualni', 'zrusena', 'omylem', 'volna', 'vymenena', 'pokracuje']);
+    assert.deepEqual(Object.keys(DRUHY_EMAILU), ['vybrana', 'nevybrana', 'neaktualni', 'zrusena', 'omylem', 'volna', 'vymenena', 'pokracuje', 'doplnit']);
     for (const [druh, { nazev }] of Object.entries(DRUHY_EMAILU)) {
       const e = emailRozhodnuti(druh, { brand: ZNACKA, zadani, predloha: { uzMa: true } });
       assert.equal(e.subject, `${nazev}: Svetr (POP26-0042)`, druh);
@@ -1136,6 +1138,7 @@ describe('zakázky pletařek nad databází', { skip: PRESKOCIT }, () => {
   const shop = {};
   const pl = {};
   let sql;
+  let fotky;
   let autor;
 
   // Přijaté 30 dní zpátky a e-shopy bez automatiky: plánovač testovacího serveru je nevezme.
@@ -1297,6 +1300,7 @@ describe('zakázky pletařek nad databází', { skip: PRESKOCIT }, () => {
 
   before(async () => {
     sql = postgres(lokalniDatabaze(), { max: 4, onnotice: () => {} });
+    fotky = fotkyKTestu(sql);
     await eshop('b');
     await eshop('neuplna', { identita: false });
     await eshop('nesp');
@@ -1322,6 +1326,7 @@ describe('zakázky pletařek nad databází', { skip: PRESKOCIT }, () => {
     await sql`DELETE FROM shops WHERE id = ANY(${shopIds})`;
     if (uzivatele.length) await sql`DELETE FROM users WHERE id = ANY(${uzivatele})`;
     for (const { path: soubor } of soubory) await deleteAttachment(soubor).catch(() => {});
+    await fotky.uklid();
     await sql.end();
     await closeAll();
   });
@@ -1680,7 +1685,7 @@ describe('zakázky pletařek nad databází', { skip: PRESKOCIT }, () => {
       await drzitel.pustit();
       const [s, v] = await Promise.all([smazani, vyber]);
       assert.deepEqual(s, {
-        ok: true, zachovanZaznam: false, priloh: 0,
+        ok: true, zachovanZaznam: false, archivovano: false, priloh: 0,
         poptavky: [{ id: p.id, cislo: p.cislo, shop_id: shop.soubeh.id, vyrizuje: null, nabidka: true, dotaz: false }],
       });
       assert.deepEqual(v, { chyba: 'nenalezeno' });
@@ -1797,8 +1802,10 @@ describe('zakázky pletařek nad databází', { skip: PRESKOCIT }, () => {
     assert.deepEqual(await odpovedZApi(sql, profil, shop.nesp.id, odmitla.o, { zajem: true, cena: 100, termin: TERMIN }, { now: NOW, push: pushe().push }),
       { chyba: 'nenalezeno' });
 
-    // Poptávka hotová: zakázka skončila, nic nebrání.
+    // Poptávka hotová: brání už jen odměna, o které nikdo nerozhodl.
     await sql`UPDATE poptavky SET stav = 'hotova' WHERE id = ${vybrana.p.id}`;
+    assert.equal(await maAktivniZakazku(sql, d.id), true);
+    await bezOdmen(sql, d.id);
     assert.equal(await maAktivniZakazku(sql, d.id), false);
     assert.deepEqual(await pocty(), { cekaNaOdpoved: 0, rozpracovane: 0, kVyrizeni: 0 });
     assert.equal(await zakazkyProApi(sql, profil, shop.nesp.id), null);
@@ -2023,12 +2030,16 @@ describe('zakázky pletařek nad databází', { skip: PRESKOCIT }, () => {
              doplnit_text = 'Zašít konce.', doplnit_at = NOW(), zasilka_cislo = 'Z1234567890'
        WHERE id = ${o}`;
     await sql`INSERT INTO pletarky_zpravy (osloveni_id, druh, klic, data, pokusu, pokus_at, odeslano_at) VALUES (${o}, 'zbyva', 'souhlas', '{}', 1, NOW(), NOW())`;
+    const zMinula = [await fotky.pridej(o), await fotky.pridej(o, 'stitek')];
+    const jinde = await fotky.pridej(await osloveni(await poptavka(s), 'oa', 'vybrana'));
     const v = await rozeslatPoptavku(sql, p.id, { now: NOW, rucne: true, uzivatelId: autor, posli: postak().posli, push: pushe().push, ...rychle });
     assert.deepEqual([v.odeslano, v.znovu, v.pletarkaIds], [2, 1, [stara.id, nova.id]]);
     const [prvni] = await sql`SELECT * FROM poptavky_pletarky WHERE poptavka_id = ${p.id} AND pletarka_id = ${nova.id}`;
     const spolecne = ({ id, public_id, pletarka_id, odeslano_at, created_at, ...zbytek }) => zbytek;
     assert.deepEqual(spolecne(await radek(o)), spolecne(prvni), 'nový sloupec oslovení patří i do nového zadání');
     assert.equal((await sql`SELECT 1 FROM pletarky_zpravy WHERE osloveni_id = ${o}`).length, 0, 'po dalším výběru zase odejde, co chybí');
+    for (const f of zMinula) assert.deepEqual([await fotky.vDatabazi(f), fotky.naDisku(f)], [false, false], 'fotka hotového kusu z minula');
+    assert.deepEqual([await fotky.vDatabazi(jinde), fotky.naDisku(jinde)], [true, true], 'fotky její jiné zakázky zůstanou');
   });
 
   // Co nové zadání nesmí přepsat. Hlídá to seznam, kontrola pod zámkem i zápis, každé zvlášť.

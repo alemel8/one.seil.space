@@ -1,16 +1,16 @@
 // CRM → Pletařky: seznam se záložkami a filtry, ruční založení, detail
 // v režimu tužka → pole → Uložit, ukázky práce a práce z účtu, ruční
-// potvrzení e-mailu, pozvánka k nastavení hesla a smazání profilu.
+// potvrzení e-mailu, pozvánka k nastavení hesla, smazání profilu a Archiv smluv.
 //
 // Jádro (číselníky, dotazy, zápisy) je v src/pletarky.js, práce z účtu
-// v src/pletarky-reference.js, pozvánka v src/pletarky-pozvanka.js. Tady je
-// jen to, co patří k obrazovkám.
+// v src/pletarky-reference.js, pozvánka v src/pletarky-pozvanka.js, archiv
+// v src/pletarky-archiv.js. Tady je jen to, co patří k obrazovkám.
 //
 // Právo crm.pletarky hlídá strážce matice podle cesty (src/access.js). Celé
 // ukázky a fotky prací se stahují přes /doklady/priloha se stejným právem,
 // na stránkách jsou jejich zmenšené náhledy (…/prilohy/:aid/nahled).
 // Osobní údaje: do logu jen id (pletařka, kontakt, e-shop, příloha, práce,
-// uživatel), nikdy jméno, e-mail, telefon ani text práce.
+// záznam archivu, uživatel), nikdy jméno, e-mail, telefon ani text práce.
 //
 // Štítky Zásilkovny pro balík od e-shopu pletařce (příze, materiál)
 // (migrace 101, src/stitky-pletarek.js), jsou karta na detailu.
@@ -35,6 +35,7 @@ import { MEDIA_DIR } from '../attachments.js';
 import { rezimUprav } from '../upravy.js';
 import { jenDatum, prazskeDatum } from '../prazsky-cas.js';
 import { parametr, strankovani } from '../strankovani.js';
+import { jeVerejneId } from '../verejne-id.js';
 import { zalozka } from '../zalozky.js';
 import { PRAVO_POPTAVKY, rozsahPoptavek, typSouboru } from '../poptavky.js';
 import { STAVY_OSLOVENI } from '../pletarky-rozeslani.js';
@@ -42,6 +43,7 @@ import { podminkyVCrm } from '../pletarky-karta.js';
 import { posliZmenuUctu, procOdmenaNejde, udajeKVyplate, ulozUdaje } from '../pletarky-odmeny.js';
 import { ulozSouhlas } from '../pletarky-smlouva.js';
 import { chybiUdaje, druhDokladu } from '../pletarky-vyplata.js';
+import { DRUHY_ARCHIVU, pocetArchivu, seznamArchivu, smazatZArchivu, zustaneVArchivu } from '../pletarky-archiv.js';
 import {
   DOVEDNOSTI, KAPACITY, STAVY_PLETAREK, ZALOZKY_PLETAREK, ZDROJE_PLETAREK, KATEGORIE_PRILOH_PLETARKY,
   TYPY_UKAZKY, LIMITY_PLETARKY, LHUTA_MESICU, NOVE_DNI, NAKUPY_DNI,
@@ -60,6 +62,7 @@ import {
 } from '../stitky-pletarek.js';
 
 export const CESTA = '/crm/pletarky';
+const ARCHIV = `${CESTA}/archiv`;
 
 /** Delší strana náhledu fotky na stránkách (políčko 96 px, i na jemném displeji). */
 const HRANA_NAHLEDU = 480;
@@ -76,7 +79,7 @@ const CHYBY = {
   neplatne: 'Některý údaj má neplatný tvar. Nic se neuložilo.',
   'profil-smazan': 'Profil je smazaný, zůstal jen záznam vyřazené pletařky. Upravit ani doplnit ho nejde.',
   'zaznam-lhuta': 'Záznam vyřazené pletařky půjde smazat až po lhůtě uchování. Do té doby brání nové registraci se slevou.',
-  'aktivni-zakazka': 'Pletařka má rozpracovanou zakázku. Profil půjde smazat, až bude poptávka hotová nebo zrušená.',
+  'aktivni-zakazka': 'Pletařka má rozpracovanou zakázku nebo nevyplacenou odměnu. Profil půjde smazat, až bude zakázka hotová a odměna vyplacená.',
   soubor: 'Vyberte aspoň jeden obrázek.',
   typ: 'Ukázka práce musí být obrázek JPEG, PNG nebo WebP. Jiné soubory se nenahrály.',
   velky: 'Soubor je větší než 20 MB, nenahrál se.',
@@ -103,6 +106,7 @@ const ULOZENO = {
   ukazka: 'Fotka smazána',
   prace: 'Práce smazána i s fotkami',
   zaznam: 'Profil smazán. Zůstal jen záznam vyřazené pletařky (stav a lhůta, bez osobních údajů profilu), který brání nové registraci se slevou.',
+  'zaznam-archiv': 'Profil smazán. Zůstal jen záznam vyřazené pletařky (stav a lhůta, bez osobních údajů profilu), který brání nové registraci se slevou. Smlouvy a nabídky jsou v Archivu smluv.',
   podminky: 'Souhlas s podmínkami je zapsaný, pletařce odešla kopie e-mailem.',
   stitek: 'Zásilka v Zásilkovně vytvořena. Vytiskněte štítek (PDF v seznamu), nalepte ho na balík a podejte ho na kterémkoli místě Zásilkovny.',
   'stitek-znovu': 'Tento formulář už odešel dřív, druhou zásilku jsem nezakládal. Štítek najdete v seznamu.',
@@ -264,7 +268,7 @@ export default async function pletarkyRoutes(fastify) {
       pageTitle: 'Pletařky', currentPath: CESTA, user: request.user,
       pletarky, pocty, tab, filtry, strany, total: pocty[tab], eshopy, dnes,
       DOVEDNOSTI, KAPACITY, STAVY_PLETAREK, ZALOZKY_PLETAREK, NOVE_DNI, NAKUPY_DNI, LIMITY_PLETARKY,
-      smazano: !novaPletarka && request.query.smazano === '1',
+      smazano: novaPletarka ? '' : ['1', 'archiv'].find((k) => k === request.query.smazano) ?? '',
       novaPletarka,
     }, { layout: 'layouts/base.ejs' });
   }
@@ -298,6 +302,30 @@ export default async function pletarkyRoutes(fastify) {
     request.log.info({ pletarka: vysledek.id, contactId: vysledek.contactId, shopId: shop.id,
       novyUcet: vysledek.novyUcet, userId: request.user.id }, 'pletařka založena ručně');
     return reply.redirect(adresa(vysledek.id, vysledek.novyUcet ? 'saved=zalozeno' : 'saved=zalozeno-ucet'));
+  });
+
+  // ── Archiv smluv ─────────────────────────────────────────────
+  // Co zůstalo po smazaných profilech a poptávkách. Před /crm/pletarky/:id,
+  // ať se „archiv“ nebere jako id pletařky. Smazat jde záznam až po dni, do
+  // kterého ho držíme. V adrese jen veřejné id, pořadové nikam nevede.
+  fastify.get(ARCHIV, async (request, reply) => {
+    const filtr = { user: request.user, hledani: parametr(request.query.q).slice(0, 200) };
+    const strany = strankovani({ cesta: ARCHIV, query: request.query, celkem: await pocetArchivu(sql, filtr), zachovat: ['q'] });
+    return reply.view('pages/crm/pletarky-archiv.ejs', {
+      pageTitle: 'Archiv smluv', currentPath: CESTA, user: request.user,
+      zaznamy: await seznamArchivu(sql, filtr, { limit: strany.naStranku, offset: strany.offset }),
+      hledani: filtr.hledani, strany, DRUHY_ARCHIVU,
+      smazano: request.query.smazano === '1', lhuta: request.query.error === 'lhuta',
+    }, { layout: 'layouts/base.ejs' });
+  });
+
+  fastify.post(`${ARCHIV}/:id/smazat`, async (request, reply) => {
+    const { id } = request.params;
+    const vysledek = jeVerejneId(id) ? await smazatZArchivu(sql, id) : null;
+    if (!vysledek) return reply.code(404).send('Záznam nenalezen');
+    if (vysledek.chyba) return reply.redirect(`${ARCHIV}?error=${vysledek.chyba}`);
+    request.log.info({ zaznam: vysledek.id, druh: vysledek.druh, userId: request.user.id }, 'záznam archivu smluv smazán');
+    return reply.redirect(`${ARCHIV}?smazano=1`);
   });
 
   // ── Detail ───────────────────────────────────────────────────
@@ -359,6 +387,8 @@ export default async function pletarkyRoutes(fastify) {
       pageTitle: [p.jmeno, p.prijmeni].filter(Boolean).join(' ') || p.email || 'Pletařka',
       currentPath: CESTA, user: request.user,
       pletarka: p, ukazky: data.ukazky, prace: zaznam ? [] : await praceProObsluhu(sql, p.id), zaznam, dnes,
+      // Co po smazání profilu zůstane: otázka před smazáním to řekne.
+      vArchivu: !zaznam && await zustaneVArchivu(sql, p.id),
       poLhute: jenDatum(p.smazat_po) <= dnes,
       DOVEDNOSTI, KAPACITY, STAVY_PLETAREK, ZDROJE_PLETAREK, LHUTA_MESICU, LIMITY_PLETARKY,
       KATEGORIE_PRILOH: KATEGORIE_PRILOH_PLETARKY,
@@ -610,7 +640,8 @@ export default async function pletarkyRoutes(fastify) {
   // ── Smazání profilu ──────────────────────────────────────────
   // Zákaznický účet zůstává. Vyřazená pletařka (Nespolupracuje) po sobě
   // nechá záznam se stavem a lhůtou, který brání nové registraci se slevou;
-  // po lhůtě uchování se maže celý (smazatPletarku s uplne).
+  // po lhůtě uchování se maže celý (smazatPletarku s uplne). Smlouvy, nabídky
+  // a odmítnutí té, která odsouhlasila podmínky, se přesunou do archivu.
   fastify.post('/crm/pletarky/:id/smazat', async (request, reply) => {
     const id = request.params.id;
     const [p] = await sql`SELECT id, contact_id, shop_id, smazat_po, profil_smazan_at FROM pletarky WHERE id = ${String(id)}`;
@@ -623,8 +654,8 @@ export default async function pletarkyRoutes(fastify) {
     if (!vysledek) return reply.code(404).send('Pletařka nenalezena');
     if (vysledek.chyba) return reply.redirect(adresa(id, `error=${vysledek.chyba}`));
     request.log.info({ pletarka: p.id, contactId: p.contact_id, shopId: p.shop_id, zachovanZaznam: vysledek.zachovanZaznam,
-      priloh: vysledek.priloh, userId: request.user.id }, 'profil pletařky smazán');
-    if (vysledek.zachovanZaznam) return reply.redirect(adresa(id, 'saved=zaznam'));
-    return reply.redirect(`${CESTA}?smazano=1`);
+      archivovano: vysledek.archivovano, priloh: vysledek.priloh, userId: request.user.id }, 'profil pletařky smazán');
+    if (vysledek.zachovanZaznam) return reply.redirect(adresa(id, vysledek.archivovano ? 'saved=zaznam-archiv' : 'saved=zaznam'));
+    return reply.redirect(`${CESTA}?smazano=${vysledek.archivovano ? 'archiv' : '1'}`);
   });
 }

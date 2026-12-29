@@ -31,7 +31,7 @@ import postgres from 'postgres';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi } from './pomocnici/server.js';
 import { behem } from './pomocnici/soubeh.js';
 import { verejna } from './pomocnici/verejne.js';
-import { ICO, NOW, S_VYUCTOVANIM, den, odmenyKTestu } from './pomocnici/odmeny.js';
+import { ICO, NOW, S_VYUCTOVANIM, den, odmenyKTestu, smlouva } from './pomocnici/odmeny.js';
 import { MEDIA_DIR } from '../src/attachments.js';
 import { importujSoubor } from '../src/gdrive-import.js';
 import { zalozInterniDoklad, zrusInterniDoklad } from '../src/interni-doklady.js';
@@ -678,6 +678,28 @@ describe('doklad k odměně v účetnictví', { skip: PRESKOCIT }, () => {
         assert.equal(nove.length, 1, odkud);
         const { gdrive_file_id: _, attachment_mime: __, attachment_size: ___, ...jine } = await zmeneno(id, pred);
         assert.deepEqual(jine, { attachment_path: nove[0] }, odkud);
+      }
+    });
+
+    test('faktura plátkyně DPH: DUZP a DIČ, které se z dokladu přečetly, zůstanou i po přiřazení a jdou opravit', async () => {
+      for (const odkud of ['disk', 'schranka']) {
+        const ico = String(randomInt(1e7, 9e7));
+        const x = await od.zakazka(shop, { profil: { ico, platce_dph: true }, udaje: { narozeni: null }, osloveni: smlouva({ pletarkaPlatceDph: true }) });
+        const data = {
+          number: `DPH-${ico}`, supplier: 'Drahomíra Smyšlená', supplier_ico: ico, supplier_dic: ` CZ${ico} `, amount: 800, vat_amount: 168, total_amount: 968,
+          currency: 'CZK', issue_date: den(-1), taxable_date: den(-20),
+        };
+        const { invoiceId: id, pribylo: nove } = odkud === 'disk' ? await zDisku(null, data) : await zeSchranky(data, `plátkyně ${ico}`);
+        soubory.push(...nove);
+        const v = await priraditFakturu(sql, { osloveniId: x.o, invoiceId: id, now: NOW });
+        assert.equal(v.ok, true, JSON.stringify(v));
+        const pred = await radek(id);
+        assert.deepEqual([pred.taxable_date, pred.supplier_dic, pred.vat_amount], [den(-20), `CZ${ico}`, 168], odkud);
+        // Zamčené jsou jen částky a měna, údaje pro kontrolní hlášení opravit jde.
+        const oprava = await sCislem(id, data.number, { due_date: '', notes: pred.notes, taxable_date: den(-19), supplier_dic: 'CZ99999999' });
+        assert.equal(kam(await uloz(id, oprava)), await adresa(id, '?saved=1'), odkud);
+        const { crm_company_id: _, ...jine } = await zmeneno(id, pred);
+        assert.deepEqual(jine, { taxable_date: den(-19), supplier_dic: 'CZ99999999' }, odkud);
       }
     });
 

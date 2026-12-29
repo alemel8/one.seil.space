@@ -17,6 +17,7 @@ import postgres from 'postgres';
 import { najdiSledovaneZasilky, tikSledovaniZasilek } from '../src/sledovani-zasilek.js';
 import { vyridObjednavku } from '../src/vyrizeni-objednavky.js';
 import { closeAll } from '../src/db.js';
+import { sledovaniPoJednom } from './pomocnici/soubeh.js';
 
 const url = process.env.DATABASE_URL ?? '';
 if (!/@(127\.0\.0\.1|localhost)[:/]/.test(url)) {
@@ -31,6 +32,7 @@ const HODINA = 3_600_000;
 // chybou, takže tik nevyřídí objednávku, kterou test nezaložil.
 const PREFIX_ZASILKY = `Z${String(parseInt(r, 16) % 1_000_000).padStart(6, '0')}`;
 let shop;
+let uvolnit;
 let poradi = 0;
 
 /** Objednávka odeslaná do skladu; `over` přepíše, co je potřeba. */
@@ -103,6 +105,7 @@ async function vybraneIds() {
 }
 
 before(async () => {
+  uvolnit = await sledovaniPoJednom(sql);
   [shop] = await sql`
     INSERT INTO shops (slug, name, url, active, warehouse_email, warehouse_dispatch_since)
     VALUES (${SLUG}, 'Test zásilky', 'https://example.invalid', TRUE, 'sklad@example.invalid', '2026-01-01')
@@ -122,6 +125,7 @@ after(async () => {
   await sql`DELETE FROM accounting_invoices WHERE shop_id = ${shop.id}`;
   await sql`DELETE FROM shop_orders WHERE shop_id = ${shop.id}`;
   await sql`DELETE FROM shops WHERE id = ${shop.id}`;
+  await uvolnit();
   await sql.end();
   await closeAll();
 });

@@ -97,6 +97,7 @@ describe('skladba menu', () => {
       'ucetnictvi.uctenky',
       'ucetnictvi.banka',
       'ucetnictvi.interni-doklady',
+      'ucetnictvi.uzaverka',
     ]);
     // Popisky stránek jsou plné, ne zkrácené podle skupiny: týž popisek ukazuje
     // matice Přístupů, hledání stránek i stránka 403, kde skupina chybí.
@@ -109,6 +110,7 @@ describe('skladba menu', () => {
       'Účtenky',
       'Banka',
       'Interní doklady',
+      'Uzávěrka pro POHODU',
     ]);
     for (const s of stranky({ polozky: [ucetnictvi] })) {
       const list = accessItem(s.klic);
@@ -123,7 +125,7 @@ describe('skladba menu', () => {
       label: 'Zálohové faktury', odkaz: '/ucetnictvi/zalohove-faktury', aktivni: false,
     });
     // Interní doklady (migrace 097) jsou odkaz menu s právem Banky, vlastní řádek v matici nemají.
-    assert.deepEqual(ucetnictvi.polozky.at(-1), {
+    assert.deepEqual(ucetnictvi.polozky.at(-2), {
       typ: 'stranka', klic: 'ucetnictvi.interni-doklady', pravo: 'ucetnictvi.banka',
       label: 'Interní doklady', odkaz: '/ucetnictvi/interni-doklady', aktivni: false,
     });
@@ -293,14 +295,18 @@ describe('práva', () => {
     assert.deepEqual(svitici(spravceBezZbozi), [], 'na stránce 403 zboží nesvítí ani práce');
   });
 
-  test('Odměny pletařkám: bez uloženého práva je nevidí ani správce, s ním jsou za Interními doklady', () => {
+  test('Odměny pletařkám: bez uloženého práva je nevidí ani správce, s ním jsou v Účetnictví poslední', () => {
     const ODMENY = 'ucetnictvi.odmeny-pletarek';
     assert.ok(!stranky(sestavMenu(spravce(), '/')).some(s => s.klic === ODMENY));
     const menu = sestavMenu(uzivatel({ access: { [ODMENY]: true } }), '/ucetnictvi/odmeny-pletarek/schvalit/5');
-    assert.deepEqual(sekce(menu, 'ucetnictvi').polozky.slice(-2), [
+    assert.deepEqual(sekce(menu, 'ucetnictvi').polozky.slice(-3), [
       {
         typ: 'stranka', klic: 'ucetnictvi.interni-doklady', pravo: 'ucetnictvi.banka',
         label: 'Interní doklady', odkaz: '/ucetnictvi/interni-doklady', aktivni: false,
+      },
+      {
+        typ: 'stranka', klic: 'ucetnictvi.uzaverka', pravo: 'ucetnictvi.uzaverka',
+        label: 'Uzávěrka pro POHODU', odkaz: '/ucetnictvi/uzaverka', aktivni: false,
       },
       { typ: 'stranka', klic: ODMENY, pravo: ODMENY, label: 'Odměny pletařkám', odkaz: '/ucetnictvi/odmeny-pletarek', aktivni: true },
     ]);

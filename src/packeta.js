@@ -142,6 +142,16 @@ export function otocStitekNaSirku(pdf) {
 }
 
 /**
+ * Podací štítek jedné zásilky, A6 na šířku. Když otočit nejde, vrátí ho tak,
+ * jak ho Zásilkovna poslala, a řekne to do logu. `stahni` jde podstrčit v testech.
+ */
+export async function podaciStitek(cislo, { stahni = fetchPacketLabelPdf, log = null } = {}) {
+  const { pdf, naSirku } = otocStitekNaSirku(Buffer.from(await stahni(cislo)));
+  if (!naSirku) log?.warn?.({ zasilka: cislo }, 'Štítek Zásilkovny nešlo otočit na šířku, PDF má jinou stavbu');
+  return pdf;
+}
+
+/**
  * Štítky víc zásilek, každý jako samostatné PDF A6 na šířku, v pořadí čísel
  * zásilek, jak přišla. Stahuje se po jednom (nejvýš `soubezne` najednou),
  * takže vadná zásilka neshodí ostatní: skončí v `chyby`. Když se nestáhne

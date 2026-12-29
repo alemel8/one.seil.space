@@ -9,6 +9,10 @@
 // X neaktivní. Systémy A (člověk R), B a C (nikdo). Poptávka i nastavení
 // e-shopu mají v adrese veřejné ID (src/verejne-adresy.js).
 //
+// Uložení poptávky u e-shopu s výrobními kroky: stav zapíše jen ten, kdo ho na
+// stránce změnil (pred_stav), a jen jeho změna spustí balík zákazníkovi. Web
+// e-shopu je falešný na 127.0.0.1 (test/pomocnici/web-eshopu.js).
+//
 //   DATABASE_URL=postgresql://…@127.0.0.1/… TEST_BASE_URL=http://127.0.0.1:3999 \
 //   SESSION_SECRET=<stejný jako server> node --test test/poptavky-systemy.test.js
 
@@ -21,8 +25,12 @@ import postgres from 'postgres';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
 import { hodnotyFormulare } from './pomocnici/render.js';
 import { verejna, verejne, idZAdresy } from './pomocnici/verejne.js';
+import { zakazkyKTestu } from './pomocnici/na-miru.js';
+import { frontaZa } from './pomocnici/soubeh.js';
+import { webEshopu } from './pomocnici/web-eshopu.js';
 import { MEDIA_DIR } from '../src/attachments.js';
 import { prijemciPushe } from '../src/push.js';
+import { dalsiKrok, nactiZakazky } from '../src/pletarky-postup.js';
 import {
   rozsahPoptavek, vidiVsechnyPoptavky, vyberPrijemcuPoptavky, zalozPoptavku, pushNovaPoptavka, PRAVO_POPTAVKY,
   ZAMEK_SYSTEMU_POPTAVEK,
@@ -129,16 +137,7 @@ describe('poptávky po systémech proti serveru', { skip: PRESKOCIT }, () => {
     assert.ok(!(await res.text()).includes(nova.split(/[/?]/)[3]), `${popis}: bez veřejného ID`);
     assert.equal((await kdo.req.get(nova)).status, status, `${popis} (veřejná adresa)`);
   }
-  // Čeká, až na zámek spojení s daným pid začne čekat jiné spojení. Pid je v clusteru
-  // jedinečný, takže souběžné běhy v jiných testovacích databázích nepletou.
-  const ceka = async (pid) => {
-    for (let i = 0; i < 100; i++) {
-      const [x] = await sql`SELECT COUNT(*)::int AS n FROM pg_stat_activity WHERE ${pid}::int = ANY(pg_blocking_pids(pid))`;
-      if (x.n) return true;
-      await new Promise(res => setTimeout(res, 50));
-    }
-    return false;
-  };
+  const ceka = (pid, kolik) => frontaZa(sql, pid, kolik);
   // Drží transakci v samostatném spojení: zamkne, provede `uvnitr`, ohlásí pid a čeká na pust().
   // `pak` běží až po pust(), ještě v transakci (změna, kterou čekající uvidí po commitu).
   async function drzet(zamknout, { uvnitr = async () => {}, pak = async () => {} } = {}) {
@@ -308,9 +307,12 @@ describe('poptávky po systémech proti serveru', { skip: PRESKOCIT }, () => {
       ['smazat přílohu', () => u.R.req.post(`${CESTA}/${b}/prilohy/${pop.b.priloha}/smazat`)],
       ['smazat poptávku', () => u.R.req.post(`${CESTA}/${b}/smazat`)],
       ['živnost pletařek', async () => u.R.req.get(await verejna(sql, `${CESTA}/${b}/pletarky/zivnost`))],
-      ...['vybrat', 'vratit', 'vymenit', 'vratit-zakazku', 'prize-zpet', 'plati-dal', 'dohoda', 'potvrzeni']
-        .map((x) => [`pletařka: ${x}`, () => u.R.req.post(`${CESTA}/${b}/pletarky/1/${x}`, { duvod: 'omyl', cena: '1', termin: '2030-01-01', prize: 'X', prize_do: '2030-01-01' })]),
-      ...['zrusit', 'prize-odeslana'].map((x) => [`zakázka: ${x}`, () => u.R.req.post(`${CESTA}/${b}/pletarky/${x}`)]),
+      ...['vybrat', 'vratit', 'vymenit', 'vratit-zakazku', 'prize-zpet', 'plati-dal', 'dohoda', 'potvrzeni',
+        'prize', 'upleteno', `fotky/${'0'.repeat(32)}/smazat`, 'doplnit', 'predano', 'prevzato', 'poslat-cislo']
+        .map((x) => [`pletařka: ${x}`, () => u.R.req.post(`${CESTA}/${b}/pletarky/1/${x}`,
+          { duvod: 'omyl', cena: '1', termin: '2030-01-01', prize: 'X', prize_do: '2030-01-01', dne: '2026-12-01', text: 'X' })]),
+      ...['zrusit', 'prize-odeslana', 'hotova', 'poslat-zakaznikovi', 'cislo-zasilky', 'vydejni-misto']
+        .map((x) => [`zakázka: ${x}`, () => u.R.req.post(`${CESTA}/${b}/pletarky/${x}`)]),
     ];
     for (const [nazev, pokus] of pokusy) assert.equal((await pokus()).status, 404, nazev);
 
@@ -527,6 +529,279 @@ describe('poptávky po systémech proti serveru', { skip: PRESKOCIT }, () => {
     assert.deepEqual(udalosti.filter(x => x.druh === 'vyrizuje').map(x => x.detail), [{ z: u.P.id, na: u.S.id }],
       'od zamčené hodnoty, ne od načtení na začátku požadavku');
     assert.deepEqual(udalosti.filter(x => x.druh === 'stav').map(x => x.detail), [{ z: 'domlouva_se', na: 'hotova' }]);
+  });
+
+  describe('uložení poptávky u e-shopu s výrobními kroky', () => {
+    let zk;
+    let web;
+    let dilna;
+    let poradiZakazek = 0;
+
+    before(async () => {
+      zk = zakazkyKTestu(sql);
+      web = await webEshopu(sql);
+      dilna = await zk.eshop({ vyrobni_kroky: true, stitek_v_emailu: false, vyrizuje: u.R.id }, web.sloupce);
+    });
+    after(async () => {
+      await zk.uklid();
+      await web.konec();
+    });
+
+    /** Zaplacená zakázka na míru s vybranou pletařkou a balíkem, který jde podat; `objednavka` = sloupce objednávky navíc. */
+    async function zakazka({ stav = 'prize_odeslana', objednavka = {}, ...osloveni } = {}) {
+      const x = await zk.nabidka(dilna, { osloveni: { cena_prace: 1500, upleteno_at: new Date(), ...osloveni } });
+      const order = `ulo-${zk.r}-${++poradiZakazek}`;
+      await sql`INSERT INTO shop_orders ${sql({
+        id: order, shop_id: dilna.id, order_number: order, status: 'Zaplaceno', payment_method: 'Platba kartou', email: `ulo-${zk.r}@na-miru-test.cz`,
+        pickup_point_id: '12345', pickup_point_name: 'Brno', ...objednavka,
+      })}`;
+      await sql`UPDATE nabidky SET stav = 'schvalena', rozhodnuto_at = NOW(), zaplaceno_at = NOW(), shop_order_id = ${order}, na_miru = TRUE WHERE id = ${x.n.id}`;
+      await sql`UPDATE poptavky SET stav = ${stav} WHERE id = ${x.p.id}`;
+      return { ...x, id: x.p.id, order };
+    }
+    /** Otevřená úprava poptávky: kam formulář posílá a co v něm je. */
+    async function stranka(x, kdo = u.R) {
+      const html = await (await kdo.req.get(await verejna(sql, `${CESTA}/${x.id}?upravit=1`))).text();
+      return { akce: /<form method="post" action="([^"]+)" id="formPoptavka"/.exec(html)?.[1], pole: hodnotyFormulare(html, 'formPoptavka') };
+    }
+    const uloz = async ({ akce, pole }, zmeny = {}, kdo = u.R) => (await kdo.req.post(akce, { ...pole, ...zmeny })).headers.get('location');
+    const kam = (x, dotaz) => verejna(sql, `${CESTA}/${x.id}?${dotaz}`);
+    const zmeny = async (x) => (await sql`SELECT detail, created_by FROM poptavky_udalosti WHERE poptavka_id = ${x.id} AND druh = 'stav' ORDER BY id`).map((z) => [z.detail.z, z.detail.na, z.created_by]);
+    const mezitim = (x, stav) => sql`UPDATE poptavky SET stav = ${stav} WHERE id = ${x.id}`;
+
+    test('poznámka ze staré stránky nevrátí stav, který mezitím změnilo tlačítko, výměna, zrušení ani dopravce', async () => {
+      for (const jiny of ['objednana', 'poslat_zakaznikovi', 'odeslana_zakaznikovi', 'hotova', 'zrusena']) {
+        const x = await zakazka();
+        const otevrena = await stranka(x);
+        assert.equal(otevrena.pole.pred_stav, 'prize_odeslana');
+        await mezitim(x, jiny);
+        await sql`UPDATE poptavky SET zhotovitel = 'Marie Nová' WHERE id = ${x.id}`;
+        assert.equal(await uloz(otevrena, { poznamka_obsluhy: `volat ${jiny}` }), await kam(x, 'saved=1'), jiny);
+        const po = await poptavka(x.id);
+        assert.deepEqual([po.stav, po.poznamka_obsluhy, po.zhotovitel], [jiny, `volat ${jiny}`, 'Marie Nová'], 'ani stav, ani jméno pletařky');
+        assert.deepEqual([await zmeny(x), web.kolik(x.order)], [[], 0], `${jiny}: změna, kterou člověk neudělal, balík nespustí`);
+      }
+    });
+
+    test('poznámka ze staré stránky uzavřené poptávky nezavře oslovení, když ji mezitím někdo vrátil do práce', async () => {
+      for (const uzavrena of ['zrusena', 'hotova']) {
+        const { p, o } = await zk.poptavka(dilna, { osloveni: { stav: 'nabidla', cena_prace: 1500 } });
+        await mezitim(p, uzavrena);
+        const otevrena = await stranka(p);
+        await mezitim(p, 'domlouva_se');
+        assert.equal(await uloz(otevrena, { poznamka_obsluhy: 'volat' }), await kam(p, 'saved=1'));
+        const [osloveni] = await sql`SELECT stav FROM poptavky_pletarky WHERE id = ${o}`;
+        assert.deepEqual([(await poptavka(p.id)).stav, osloveni.stav], ['domlouva_se', 'nabidla'], uzavrena);
+      }
+    });
+
+    test('stav změnil člověk a mezitím i někdo jiný: neuloží se nic a věta řekne proč; na totéž uložení projde bez další změny', async () => {
+      const x = await zakazka();
+      const otevrena = await stranka(x);
+      await mezitim(x, 'odeslana_zakaznikovi');
+      const poslano = await uloz(otevrena, { stav: 'poslat_zakaznikovi', poznamka_obsluhy: 'rozepsaná' });
+      assert.equal(poslano, await kam(x, 'error=stavJinak&upravit=1'));
+      const po = await poptavka(x.id);
+      assert.deepEqual([po.stav, po.poznamka_obsluhy, web.kolik(x.order), await zmeny(x)], ['odeslana_zakaznikovi', '', 0, []]);
+      assert.ok((await (await u.R.req.get(poslano)).text()).includes('Stav poptávky se mezitím změnil, proto se nic neuložilo. Podívejte se, jaký je teď, a uložte změny znovu.'));
+
+      const druha = await zakazka();
+      const stara = await stranka(druha);
+      await mezitim(druha, 'poslat_zakaznikovi');
+      assert.equal(await uloz(stara, { stav: 'poslat_zakaznikovi', poznamka_obsluhy: 'taky' }), await kam(druha, 'saved=1'));
+      assert.deepEqual([(await poptavka(druha.id)).poznamka_obsluhy, web.kolik(druha.order), await zmeny(druha)], ['taky', 0, []], 'balík spouští jen změna, kterou udělal on');
+    });
+
+    test('Poslat zákazníkovi výběrem stavu podá balík a výsledek ukáže karta; uložení bez změny stavu ho nepodá', async () => {
+      const x = await zakazka();
+      const otevrena = await stranka(x);
+      const poslano = await uloz(otevrena, { stav: 'poslat_zakaznikovi', poznamka_obsluhy: 'obojí naráz' });
+      assert.equal(poslano, `${await kam(x, 'saved=1&balik=podano')}#pletarky`);
+      const { tracking_number: cislo } = (await sql`SELECT tracking_number FROM shop_orders WHERE id = ${x.order}`)[0];
+      assert.match(cislo, /^Z\d{10}$/);
+      assert.deepEqual([(await poptavka(x.id)).poznamka_obsluhy, web.kolik(x.order), await zmeny(x)], ['obojí naráz', 1, [['prize_odeslana', 'poslat_zakaznikovi', u.R.id]]]);
+      const html = await (await u.R.req.get(poslano)).text();
+      assert.match(html, /data-balik-hlaska>✓ Balík je podaný, číslo zásilky Z \d{3} \d{3} \d{4}\./);
+      assert.ok(html.indexOf('✓ Uloženo</div>') > html.indexOf('id="pletarky"'), 'stránka skočí na kartu, Uloženo je v ní');
+      // Druhé klepnutí na Uložit z téže stránky i uložení poznámky potom.
+      assert.equal(await uloz(otevrena, { stav: 'poslat_zakaznikovi' }), await kam(x, 'saved=1'));
+      const bezBaliku = await zakazka({ stav: 'poslat_zakaznikovi' });
+      assert.equal(await uloz(await stranka(bezBaliku), { poznamka_obsluhy: 'jen poznámka' }), await kam(bezBaliku, 'saved=1'));
+      assert.deepEqual([web.kolik(x.order), web.kolik(bezBaliku.order), (await zmeny(x)).length], [1, 0, 1]);
+      // Chyba webu: stav platí a karta řekne, co s balíkem.
+      const chyba = await zakazka();
+      web.chovani.set(chyba.order, { status: 502, chyba: 'Zásilkovna neodpovídá.' });
+      assert.equal(await uloz(await stranka(chyba), { stav: 'poslat_zakaznikovi' }), `${await kam(chyba, 'saved=1&balik=chyba-webu')}#pletarky`);
+      assert.equal((await poptavka(chyba.id)).stav, 'poslat_zakaznikovi');
+    });
+
+    test('po stornu a s balíkem, který odešel dřív, se uloží zbytek, stav zůstane a karta řekne proč', async () => {
+      for (const [kod, objednavka, text] of [
+        ['storno', { status: 'Stornována' }, 'Objednávka je stornovaná, balík se nepodává.'],
+        ['odesel-driv', { tracking_number: `Z${zk.r.replace(/\D/g, '')}123456`, packet_status: 'departed' }, 'Balík z objednávky už odešel dřív a hotový kus v něm není. Nejdřív zapište číslo nové zásilky.'],
+      ]) {
+        const x = await zakazka({ objednavka });
+        const poslano = await uloz(await stranka(x), { stav: 'poslat_zakaznikovi', poznamka_obsluhy: 'zbytek' });
+        assert.equal(poslano, `${await kam(x, `saved=bez-stavu&balik=${kod}`)}#pletarky`);
+        const po = await poptavka(x.id);
+        assert.deepEqual([po.stav, po.poznamka_obsluhy, web.kolik(x.order), await zmeny(x)], ['prize_odeslana', 'zbytek', 0, []], kod);
+        const html = await (await u.R.req.get(poslano)).text();
+        assert.ok(html.includes('Uloženo, jen stav poptávky zůstal, jak byl.') && html.includes(text), kod);
+      }
+    });
+
+    test('stránka bez pred_stav (otevřená před nasazením) se porovná se stavem na začátku požadavku', async () => {
+      const x = await zakazka();
+      const { akce, pole: { pred_stav: _, ...pole } } = await stranka(x);
+      assert.equal(await uloz({ akce, pole }, { poznamka_obsluhy: 'stará stránka' }), await kam(x, 'saved=1'));
+      assert.deepEqual([(await poptavka(x.id)).stav, await zmeny(x)], ['prize_odeslana', []]);
+      assert.equal(await uloz({ akce, pole }, { stav: 'hotova' }), await kam(x, 'saved=1'));
+      assert.deepEqual([(await poptavka(x.id)).stav, await zmeny(x)], ['hotova', [['prize_odeslana', 'hotova', u.R.id]]]);
+      // Stav se změnil až mezi načtením a zámkem: nic se nepřepíše.
+      const y = await zakazka();
+      const stara = await stranka(y);
+      delete stara.pole.pred_stav;
+      for (const [zmena, cekam] of [[{ poznamka_obsluhy: 'jen poznámka' }, 'saved=1'], [{ stav: 'domlouva_se' }, 'error=stavJinak&upravit=1']]) {
+        await mezitim(y, 'prize_odeslana');
+        const drzitel = await drzet((tx) => tx`SELECT 1 FROM poptavky WHERE id = ${y.id} FOR UPDATE`, { pak: (tx) => tx`UPDATE poptavky SET stav = 'odeslana_zakaznikovi' WHERE id = ${y.id}` });
+        try {
+          const ulozeni = uloz(stara, zmena);
+          assert.equal(await ceka(drzitel.pid), true, 'uložení čeká na zámek');
+          await drzitel.pustit();
+          assert.equal(await ulozeni, await kam(y, cekam));
+        } finally {
+          await drzitel.konec();
+        }
+        assert.equal((await poptavka(y.id)).stav, 'odeslana_zakaznikovi', cekam);
+      }
+    });
+
+    test('uložení × tlačítko Poslat zákazníkovi naráz: jeden balík a jeden posun, druhý nic nepřepíše', async () => {
+      for (const tlacitkoPrvni of [true, false]) {
+        const x = await zakazka();
+        const otevrena = await stranka(x);
+        const videno = (await (await u.P.req.get(await verejna(sql, `${CESTA}/${x.id}`))).text()).match(/name="videno" value="([^"]+)"/)[1];
+        const klep = async () => (await u.P.req.post(`${CESTA}/${x.id}/pletarky/poslat-zakaznikovi`, { videno })).headers.get('location');
+        const ulozeni = () => uloz(otevrena, { stav: 'poslat_zakaznikovi', poznamka_obsluhy: 'souběh' });
+        // Poptávku drží jiné spojení, obě akce se na serveru postaví za něj v daném pořadí.
+        const drzitel = await drzet((tx) => tx`SELECT 1 FROM poptavky WHERE id = ${x.id} FOR UPDATE`);
+        let vysledky;
+        try {
+          const prvni = tlacitkoPrvni ? klep() : ulozeni();
+          assert.ok(await ceka(drzitel.pid), 'první stojí na zámku');
+          const druhy = tlacitkoPrvni ? ulozeni() : klep();
+          assert.ok(await ceka(drzitel.pid, 2), 'druhý stojí za ním');
+          await drzitel.pustit();
+          vysledky = await Promise.all([prvni, druhy]);
+        } finally {
+          await drzitel.konec();
+        }
+        // Uložení, které stav posunulo, podává až po commitu: balík mohlo mezitím podat tlačítko.
+        const dotazy = vysledky.map((v) => v.split('?')[1]);
+        if (tlacitkoPrvni) assert.deepEqual(dotazy, ['balik=podano#pletarky', 'saved=1']);
+        else assert.ok(['saved=1&balik=podano#pletarky balik=uz-ma#pletarky', 'saved=1&balik=uz-ma#pletarky balik=podano#pletarky'].includes(dotazy.join(' ')), dotazy.join(' '));
+        const po = await poptavka(x.id);
+        assert.deepEqual([po.stav, po.poznamka_obsluhy, web.kolik(x.order), (await zmeny(x)).length], ['poslat_zakaznikovi', 'souběh', 1, 1]);
+      }
+    });
+
+    test('ručně na Odeslaná zákazníkovi: vybrané se doplní den předání, uložený zůstane, bez změny stavu nic', async () => {
+      const predano = async (x) => (await sql`SELECT predano_at FROM poptavky_pletarky WHERE id = ${x.o}`)[0].predano_at;
+      const x = await zakazka({ stav: 'poslat_zakaznikovi' });
+      const jina = await zk.oslov(x.p, await zk.pletarka(dilna), { stav: 'nevybrana' });
+      await uloz(await stranka(x), { stav: 'odeslana_zakaznikovi' });
+      assert.ok(Math.abs(Date.now() - await predano(x)) < 60_000);
+      assert.equal((await sql`SELECT predano_at FROM poptavky_pletarky WHERE id = ${jina}`)[0].predano_at, null, 'nevybrané ne');
+      const drive = new Date('2026-12-01T08:00:00Z');
+      const zapsane = await zakazka({ stav: 'poslat_zakaznikovi', predano_at: drive });
+      await uloz(await stranka(zapsane), { stav: 'odeslana_zakaznikovi' });
+      assert.deepEqual(await predano(zapsane), drive);
+      const bezZmeny = await zakazka({ stav: 'odeslana_zakaznikovi' });
+      await uloz(await stranka(bezZmeny), { poznamka_obsluhy: 'x' });
+      assert.equal(await predano(bezZmeny), null);
+    });
+
+    /** Obsluha vybere v úpravě stav a uloží. */
+    async function vyber(x, stav) {
+      const poslano = await uloz(await stranka(x), { stav });
+      assert.equal((await poptavka(x.id)).stav, stav);
+      return poslano;
+    }
+
+    test('vrácená z Odeslaná zákazníkovi před předání: den, který zapsala jen tahle volba, zmizí; ostatní dny zůstanou', async () => {
+      const den = async (x) => (await sql`SELECT predano_at FROM poptavky_pletarky WHERE id = ${x.o}`)[0].predano_at;
+      for (const zpatky of ['objednana', 'prize_odeslana', 'poslat_zakaznikovi']) {
+        for (const pres of [[], ['hotova']]) {
+          const x = await zakazka({ stav: 'poslat_zakaznikovi' });
+          await vyber(x, 'odeslana_zakaznikovi');
+          const prvni = await den(x);
+          for (const stav of pres) await vyber(x, stav);
+          assert.deepEqual(await den(x), prvni, 'Hotová den nechá');
+          await vyber(x, zpatky);
+          assert.equal(await den(x), null, [...pres, zpatky].join(' → '));
+          await vyber(x, 'odeslana_zakaznikovi');
+          assert.ok(await den(x) > prvni, 'nové předání má nový den');
+        }
+      }
+      // Den z karty nebo od dopravce není z volby stavu, ani když se poptávka přepnula ve stejnou chvíli.
+      const drive = new Date('2026-12-01T08:00:00Z');
+      const zapsane = await zakazka({ stav: 'poslat_zakaznikovi', predano_at: drive });
+      await vyber(zapsane, 'odeslana_zakaznikovi');
+      await vyber(zapsane, 'poslat_zakaznikovi');
+      assert.deepEqual(await den(zapsane), drive);
+      // Kus má zákazník: předaný byl, i když den zapsala volba stavu.
+      const prevzate = await zakazka({ stav: 'poslat_zakaznikovi' });
+      await vyber(prevzate, 'odeslana_zakaznikovi');
+      const predane = await den(prevzate);
+      await sql`UPDATE poptavky_pletarky SET doruceno_at = NOW() WHERE id = ${prevzate.o}`;
+      await vyber(prevzate, 'poslat_zakaznikovi');
+      assert.deepEqual(await den(prevzate), predane);
+    });
+
+    test('podruhé Poslat zákazníkovi výběrem stavu: balík zůstane jeden a pletařka dostane číslo znovu; po návratu z Odeslaná ho má', async () => {
+      const kod = async (x) => (await sql`SELECT id, klic, odeslano_at IS NOT NULL AS odeslana FROM pletarky_zpravy WHERE osloveni_id = ${x.o} AND druh = 'kod'`).map((m) => ({ ...m }));
+      const x = await zakazka();
+      await vyber(x, 'poslat_zakaznikovi');
+      const [prvni] = await kod(x);
+      assert.equal(prvni.odeslana, true);
+      await vyber(x, 'prize_odeslana');
+      assert.deepEqual(await kod(x), [prvni], 'zpátky nic neposílá ani nemaže');
+      assert.equal(await vyber(x, 'poslat_zakaznikovi'), `${await kam(x, 'saved=1&balik=uz-ma')}#pletarky`);
+      const [druha, ...dalsi] = await kod(x);
+      assert.deepEqual([druha.klic, druha.odeslana, druha.id === prvni.id, dalsi.length, web.kolik(x.order)], [prvni.klic, true, false, 0, 1]);
+      await vyber(x, 'odeslana_zakaznikovi');
+      await vyber(x, 'poslat_zakaznikovi');
+      assert.deepEqual(await kod(x), [druha], 'kus jen ještě neodešel, číslo zná');
+      assert.equal(dalsiKrok((await nactiZakazky(sql, { poptavkaIds: [x.id] }))[0]).kod, 'podani');
+    });
+
+    test('předaná jinému zároveň s Poslat zákazníkovi: balík se podá a výsledek řekne seznam, bez čísla zásilky', async () => {
+      const x = await zakazka();
+      const bez = await sql`UPDATE shop_poptavky SET vyrizuje = ${u.S.id} WHERE shop_id = ${dilna.id} RETURNING shop_id`;
+      assert.equal(bez.length, 1);
+      await sql`UPDATE poptavky SET vyrizuje = ${u.R.id} WHERE id = ${x.id}`;
+      try {
+        const poslano = await uloz(await stranka(x), { stav: 'poslat_zakaznikovi', vyrizuje: u.S.public_id });
+        assert.equal(poslano, `${CESTA}?presunuto=1&balik=podano`);
+        assert.equal(web.kolik(x.order), 1);
+        const html = await (await u.R.req.get(poslano)).text();
+        assert.match(html, /data-balik-hlaska>✓ Balík je podaný\.<\/div>/);
+        const { tracking_number: cislo } = (await sql`SELECT tracking_number FROM shop_orders WHERE id = ${x.order}`)[0];
+        assert.ok(!html.includes(cislo) && !html.includes(cislo.slice(1, 4) + ' ' + cislo.slice(4, 7)), 'poptávku už nevidí');
+        assert.ok(!(await (await u.R.req.get(`${CESTA}?balik=podano`)).text()).includes('data-balik-hlaska'), 'jen po uložení mimo rozsah');
+      } finally {
+        await sql`UPDATE shop_poptavky SET vyrizuje = ${u.R.id} WHERE shop_id = ${dilna.id}`;
+      }
+    });
+
+    test('e-shop bez výrobních kroků: pole pred_stav nic neznamená, zapíše se stav z formuláře', async () => {
+      const x = await vloz('zp', { shop: sys.A.id, vyrizuje: u.R.id });
+      const { akce, pole } = await stranka(x);
+      assert.ok(!('pred_stav' in pole));
+      await mezitim(x, 'domlouva_se');
+      assert.match(await uloz({ akce, pole }, { pred_stav: 'nova', poznamka_obsluhy: 'x' }), /\?saved=1$/);
+      assert.deepEqual([(await poptavka(x.id)).stav, await zmeny(x)], ['nova', [['domlouva_se', 'nova', u.R.id]]]);
+    });
   });
 
   test('založení poptávky a uložení nastavení systému drží týž zámek systému a čtou až po něm', async () => {

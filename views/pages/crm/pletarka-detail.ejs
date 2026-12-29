@@ -30,13 +30,15 @@
     prace.length ? `pracemi z účtu (${prace.length})` : '',
   ].filter(Boolean).join(' a ');
   const iSCim = zmizi ? ` i s ${zmizi}` : '';
+  // Co po ní zůstane, když odsouhlasila podmínky spolupráce a na něco odpověděla.
+  const vArchivu = locals.vArchivu ? ' Smlouvy a nabídky zůstanou v Archivu smluv.' : '';
   const potvrzeniSmazani = zaznam
     ? 'Smazat záznam vyřazené pletařky? Pak se může z účtu znovu registrovat. Zákaznický účet v e-shopu zůstane. Akce nejde vrátit.'
     : (poLhute
-      ? 'Lhůta uchování uplynula. Smazat profil celý' + iSCim + ', bez záznamu? Pletařka se pak může z účtu registrovat znovu. Zákaznický účet v e-shopu zůstane. Akce nejde vrátit.'
+      ? 'Lhůta uchování uplynula. Smazat profil celý' + iSCim + ', bez záznamu?' + vArchivu + ' Pletařka se pak může z účtu registrovat znovu. Zákaznický účet v e-shopu zůstane. Akce nejde vrátit.'
       : (p.stav === 'nespolupracuje'
-        ? 'Smazat profil' + iSCim + '? Pletařka je vyřazená, proto po ní zůstane záznam se stavem a lhůtou, bez osobních údajů profilu, a novou registraci se slevou nedostane. Zákaznický účet v e-shopu zůstane. Akce nejde vrátit.'
-        : 'Smazat profil pletařky' + iSCim + '? Jestli má u sebe naši přízi, počkejte, až ji vrátí: s profilem zmizí i záznam o ní. Zákaznický účet v e-shopu zůstane. Akce nejde vrátit.'));
+        ? 'Smazat profil' + iSCim + '? Pletařka je vyřazená, proto po ní zůstane záznam se stavem a lhůtou, bez osobních údajů profilu, a novou registraci se slevou nedostane.' + vArchivu + ' Zákaznický účet v e-shopu zůstane. Akce nejde vrátit.'
+        : 'Smazat profil pletařky' + iSCim + '? Jestli má u sebe naši přízi, počkejte, až ji vrátí' + (vArchivu ? '.' + vArchivu : ': s profilem zmizí i záznam o ní.') + ' Zákaznický účet v e-shopu zůstane. Akce nejde vrátit.'));
   const potvrzeniPozvanky = `Poslat na ${p.email} e-mail s odkazem k nastavení hesla? Odkaz platí 14 dní, dřívější odkazy přestanou platit.`;
 %>
 

@@ -47,7 +47,7 @@ const MAX_ZA_KONTROLU = 25;
 // Částky za celý doklad: konečná faktura s odečtenou zálohou (WEDOS) má „k úhradě 0 Kč“,
 // ale v účetnictví je to faktura na plnou částku.
 const EXTRACT_PROMPT = `Z tohoto dokladu vyextrahuj data přijaté faktury. Částky ber za celý doklad: amount = základ bez DPH, vat_amount = DPH, total_amount = celková částka dokladu včetně DPH, i když je už uhrazená (kreditem, zálohou, kartou) a k úhradě zbývá 0. Vrať POUZE platný JSON objekt bez markdown bloků ani dalšího textu:
-{"number":"číslo faktury od dodavatele","supplier":"název dodavatele","supplier_ico":"IČO dodavatele, ne odběratele, nebo null","amount":základ_bez_DPH_číslo,"vat_amount":DPH_číslo,"total_amount":celková_částka_číslo,"currency":"CZK","issue_date":"YYYY-MM-DD nebo null","due_date":"YYYY-MM-DD nebo null","notes":"předmět plnění nebo null"}`;
+{"number":"číslo faktury od dodavatele","supplier":"název dodavatele","supplier_ico":"IČO dodavatele, ne odběratele, nebo null","supplier_dic":"DIČ dodavatele, ne odběratele, nebo null","amount":základ_bez_DPH_číslo,"vat_amount":DPH_číslo,"total_amount":celková_částka_číslo,"currency":"CZK","issue_date":"YYYY-MM-DD datum vystavení nebo null","taxable_date":"YYYY-MM-DD datum uskutečnění zdanitelného plnění (DUZP), jen když je na dokladu, jinak null","due_date":"YYYY-MM-DD nebo null","notes":"předmět plnění nebo null"}`;
 
 export async function extractInvoiceData(buf, mimeType, log) {
   const apiKey = process.env.ANTHROPIC_API_KEY;
@@ -214,17 +214,19 @@ export async function importujSoubor(sql, log, fileId, { extract = extractInvoic
       const eshop = await cilPrijateFaktury(sql, { ico, dodavatel: supplier, text: d.notes });
       await sql`
         INSERT INTO accounting_invoices
-          (id, type, shop_id, number, supplier, supplier_ico, amount, vat_amount, total_amount,
-           currency, status, issue_date, due_date, notes,
+          (id, type, shop_id, number, supplier, supplier_ico, supplier_dic, amount, vat_amount, total_amount,
+           currency, status, issue_date, taxable_date, due_date, notes,
            attachment_path, attachment_mime, attachment_size, gdrive_file_id, source)
         VALUES (
           ${id}, 'received', ${eshop},
           ${cisloFaktury},
           ${supplier},
           ${ico || null},
+          ${String(d.supplier_dic || '').replace(/\s+/g, '').slice(0, 20)},
           ${amount}, ${vatAmount}, ${totalAmount},
           ${d.currency || 'CZK'}, 'Nezaplacena',
           ${datum || new Date().toISOString().split('T')[0]},
+          ${jenDatum(d.taxable_date)},
           ${jenDatum(d.due_date)},
           ${poznamka},
           ${saved.filename}, ${saved.mime}, ${saved.size}, ${fileId}, 'gdrive'

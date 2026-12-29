@@ -132,8 +132,8 @@ export async function verzeSmlouvy(sql, osloveni) {
 
 // ── Nabídka a dohoda ───────────────────────────────────────────
 
-/** Cena za práci pro lidi: celé koruny. */
-export const kc = (castka) => `${castka.toLocaleString('cs-CZ')} Kč`;
+/** Částka pro lidi: celé koruny bez haléřů, jiná (odměna s DPH) na dvě místa. */
+export const kc = (castka) => `${castka.toLocaleString('cs-CZ', Number.isInteger(castka) ? {} : { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Kč`;
 
 /**
  * Do kdy nabídka pletařky platí (YYYY-MM-DD, ten den ještě ano). Null, když
@@ -180,25 +180,37 @@ export function odstoupitOd(o) {
 }
 
 /**
+ * Má pletařka hotový kus? Oznámila, že má upleteno, nebo od nás dostala číslo
+ * zásilky. Kus, který jsme jí potom vrátili k doplnění, hotový zase není.
+ * Bere totéž co vyporadani().
+ */
+export const maHotovyKus = ({ kod = false, upleteno = false, doplnuje = false }) => upleteno || (kod && !doplnuje);
+
+/**
  * Na čem jsme s pletařkou, když závazně potvrzená zakázka skončí výměnou nebo
  * zrušením: { odmena, vratitPrizi }.
  *   odmena      – 'cela' (kus je hotový: má upleteno, má číslo zásilky nebo ho
  *                 předala), 'cast' (podle toho, jakou část kusu má hotovou, bod
  *                 7.1), 'dohoda' (jak jsme se domluvili), null (odstoupení pro
  *                 prodlení, podmínky odměnu neslibují, bod 8.2). Dohodu ani
- *                 odstoupení samo Upleteno nepřebije, číslo zásilky a předání ano;
+ *                 odstoupení samo Upleteno nepřebije, číslo zásilky a předání ano,
+ *                 číslo jen dokud jsme jí kus nevrátili k doplnění;
  *   vratitPrizi – má nám poslat zpátky přízi a co z ní je; po předání nikdy.
+ *                 Hotový kus od rozpracovaného rozliší maHotovyKus().
  *
  * duvod    – důvod výměny, '' = zrušená poptávka
  * poLhute  – uběhlo už CEKANI_PO_TERMINU_DNU dnů od termínu?
  * kod      – odešlo jí číslo zásilky pro zákazníka?
  * predano  – předala kus dopravci?
  * upleteno – oznámila, že má upleteno?
+ * doplnuje – vrátili jsme jí kus k doplnění a znovu Mám upleteno zatím neoznámila?
  * prize    – odešla jí příze?
  */
-export function vyporadani({ duvod = '', poLhute = false, kod = false, predano = false, upleteno = false, prize = false } = {}) {
+export function vyporadani({
+  duvod = '', poLhute = false, kod = false, predano = false, upleteno = false, doplnuje = false, prize = false,
+} = {}) {
   let odmena = 'cast';
-  if (predano || kod) odmena = 'cela';
+  if (predano || (kod && !doplnuje)) odmena = 'cela';
   else if (duvod === 'vratila' || duvod === 'dohoda') odmena = 'dohoda';
   else if (duvod === 'neozyva' && poLhute) odmena = null;
   else if (upleteno) odmena = 'cela';

@@ -5,8 +5,9 @@
 //   • dokud e-shop nemá účet pletařky i podmínky spolupráce, zůstávají dnešní
 //     e-maily byte po bytu stejné (otisky HTML);
 //   • výběr: do závazného potvrzení je zakázka jen rezervace, co k němu zbývá;
-//   • závazné potvrzení, „zbývá jedna věc“, kopie souhlasu;
+//   • závazné potvrzení, „zbývá jedna věc“, číslo zásilky, kopie souhlasu;
 //   • výměna a zrušení: odměna a příze podle toho, jak daleko zakázka došla;
+//   • kus k doplnění: co obsluha napsala a jak poslat další fotky;
 //   • všechny dohromady: bez rodu, bez dlouhé pomlčky, vždycky s cestou i bez
 //     účtu, odkazy jen na web e-shopu, text ze zadání se escapuje.
 //
@@ -16,7 +17,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import {
-  DRUHY_EMAILU, PROHLASENI_BEZ_ICO, SABLONY_ZPRAV, emailKopieSouhlasu, emailPotvrzeni, emailRozhodnuti, emailZbyva,
+  DRUHY_EMAILU, PROHLASENI_BEZ_ICO, SABLONY_ZPRAV, emailKod, emailKopieSouhlasu, emailPotvrzeni, emailRozhodnuti, emailZbyva,
 } from '../src/pletarky-emaily.js';
 import { VETA_PRIHLASENI, adresaStranky, emailZadaniPletarce, souhlasKOdepsani, zadaniProPletarku } from '../src/pletarky-zadani.js';
 import { emailZmenyZakazky } from '../src/pletarky-smlouva.js';
@@ -40,6 +41,7 @@ const PREDLOHA = Object.freeze({ povolena: true, pocet: 2, prilohy: [{}], vynech
 const DOPLNENI = Object.freeze([{ dotaz: 'Jak dlouhý má být rukáv?', odpoved: 'Dlouhý, 62 cm.\n<do zápěstí>' }]);
 const ODKAZ = 'https://www.pletarky-test.cz/muj-ucet/zakazky';
 const PODMINKY = 'https://www.pletarky-test.cz/podminky-pletarky';
+const PENEZENKA = 'https://www.pletarky-test.cz/muj-ucet/zakazky/penezenka';
 /** Vybraná a ostatní druhy tak, jak je volá e-shop s účtem i podmínkami. */
 const OBE = Object.freeze({ odkaz: ODKAZ, podminkyOdkaz: PODMINKY });
 
@@ -75,6 +77,11 @@ const SNIMEK = Object.freeze({
   pletarkaPlatceDph: false, kdo: null, odkaz: `${ODKAZ}/17`,
 });
 const potvrzeni = (data = {}) => emailPotvrzeni({ brand: ZNACKA, ...SNIMEK, ...data });
+/** Zpráva s číslem zásilky, jak ji skládá dalsiKrok(). */
+const cisloZasilky = (data = {}) => emailKod({
+  brand: ZNACKA, cislo: 'POP26-0042', coUplest: 'Svetr <s límcem>', zasilka: 'Z1234567890', upleteno: true, stitek: true, bezIco: true,
+  odkaz: `${ODKAZ}/17`, jineCislo: false, ...data,
+});
 
 // ── Bez podmínek beze změny ────────────────────────────────────
 
@@ -192,8 +199,8 @@ describe('výběr s podmínkami', () => {
 // ── Zprávy k potvrzení ─────────────────────────────────────────
 
 describe('zprávy, které musí odejít právě jednou', () => {
-  test('šablony mají jen potvrzení a zbývá', () => {
-    assert.deepEqual(SABLONY_ZPRAV, { potvrzeni: emailPotvrzeni, zbyva: emailZbyva });
+  test('šablonu má potvrzení, zbývá i číslo zásilky', () => {
+    assert.deepEqual(SABLONY_ZPRAV, { potvrzeni: emailPotvrzeni, zbyva: emailZbyva, kod: emailKod });
   });
 
   test('závazné potvrzení: cena, termín, příze, znění podmínek, zadání a co bude dál', () => {
@@ -270,6 +277,37 @@ describe('zprávy, které musí odejít právě jednou', () => {
     assert.ok(!bez.includes('Vaše nabídka:') && !bez.includes('null'), 'cena chybí: nabídku nezopakuje');
   });
 
+  test('číslo zásilky: kus může odejít, kde ho podat, štítek z přílohy a co čekáme potom', () => {
+    const e = cisloZasilky();
+    assert.equal(e.subject, 'Kus můžete poslat: Svetr <s límcem> (POP26-0042)');
+    vPoradi(holyText(e.html), [
+      'píšeme vám k zakázce POP26-0042 (Svetr <s límcem>). Na fotkách nevidíme zjevnou vadu, kus můžete poslat.',
+      'Podejte ho prosím v Zásilkovně. Číslo zásilky: Z1234567890',
+      'Podací štítek je v příloze, vytiskněte ho a nalepte na balík. Je na něm jméno zákazníka, použijte ho jen k odeslání.',
+      'Dopravu platíme my. Zbytek příze prosím přibalte. Když chcete, přidejte kartičku se svým jménem.',
+      'Odměnu pošleme převodem. Napište nám prosím v odpovědi jméno, adresu, datum narození a číslo účtu.',
+      'Otevřít zakázku', VETA_PRIHLASENI, 'Když něco nesedí, stačí odepsat na tento e-mail.',
+    ]);
+    assert.ok(e.html.includes(`href="${ODKAZ}/17"`));
+    // E-mail může výjimečně přijít dvakrát, druhý nesmí vypadat jako jiná zásilka.
+    assert.ok(!/nov(?:á|é|ou)(?!\p{L})|jin(?:á|é|ou)(?!\p{L})|dřív|nepoužívejte/iu.test(holyText(e.html)), holyText(e.html));
+    assert.equal(e.attachments, undefined, 'štítek přidá až odeslání');
+  });
+
+  test('číslo zásilky: bez fotek, bez štítku, s IČO a bez účtu', () => {
+    const bezFotek = holyText(cisloZasilky({ upleteno: false }).html);
+    assert.ok(bezFotek.includes('(Svetr <s límcem>). Kus můžete poslat. ') && !bezFotek.includes('fotk'), bezFotek);
+    assert.ok(!/štítek|příloz|jméno zákazníka/.test(holyText(cisloZasilky({ stitek: false }).html)), 'nic, co v e-mailu není');
+    const sIco = holyText(cisloZasilky({ bezIco: false }).html);
+    assert.ok(sIco.includes('Fakturu nám prosím pošlete do 15 dnů od předání kusu.') && !/datum narození|převodem/.test(sIco), sIco);
+    const bezUctu = holyText(cisloZasilky({ odkaz: '' }).html);
+    assert.ok(!bezUctu.includes('Otevřít zakázku') && bezUctu.includes('stačí odepsat na tento e-mail'), bezUctu);
+  });
+
+  test('číslo zásilky: když jí mohlo dřív přijít jiné, řekne, že neplatí', () => {
+    vPoradi(holyText(cisloZasilky({ jineCislo: true }).html), ['Číslo zásilky: Z1234567890', 'Číslo zásilky, které jsme vám poslali dřív, už nepoužívejte.', 'Podací štítek']);
+  });
+
   test('kopie souhlasu zapsaného obsluhou: co, kdy, znění a odkaz na ně', () => {
     const e = emailKopieSouhlasu({ brand: ZNACKA, den: '2027-01-05', verze: '2027-01-02', podminkyOdkaz: PODMINKY, prohlaseni: true });
     assert.equal(e.subject, 'Kopie vašeho souhlasu');
@@ -286,6 +324,90 @@ describe('zprávy, které musí odejít právě jednou', () => {
   });
 });
 
+// ── Peněženka ──────────────────────────────────────────────────
+
+describe('co e-maily říkají o odměně', () => {
+  const DOKLADY = ['doklad', 'vyuctovani', 'faktura'];
+  const ODEPSAT = {
+    doklad: 'Bez účtu stačí odepsat jméno, adresu, datum narození a číslo účtu.',
+    vyuctovani: 'Bez účtu stačí odepsat jméno, sídlo a číslo účtu.',
+    faktura: 'Bez účtu stačí odepsat číslo účtu.',
+  };
+  /** Kolikrát je v e-mailu tlačítko na adresu. */
+  const tlacitek = (html, adresa) => html.split(`href="${adresa}"`).length - 1;
+
+  test('bez odkazu do Peněženky odcházejí potvrzení a číslo zásilky byte po bytu jako dřív', () => {
+    // Otisky z doby, než e-maily o Peněžence věděly.
+    const DRIV = [
+      ['1f4a152bb498be00416314778e3a437ae7d03563bb89d5cd08f621add3e9e487', (d) => potvrzeni(d)],
+      ['660f326fb7b99b2b3001dc767552e05596c1c632a519c913f15a076fd881f756', (d) => potvrzeni({ odkaz: '', ...d })],
+      ['606382ac458deb9245072acc4d21b573e43be19c33555d1ddb2fd0f56c1571fe', (d) => cisloZasilky(d)],
+      ['edef7eba1d68908a83752751412f8b7c3269c721752963414a591516fc5d0b60', (d) => cisloZasilky({ bezIco: false, ...d })],
+      ['9113f9b4a5c7125936c4d209a6a8bda357bed6f4a21ce0f454169efbaebdc8a3',
+        (d) => cisloZasilky({ odkaz: '', upleteno: false, stitek: false, jineCislo: true, ...d })],
+    ];
+    for (const [otisk, slozit] of DRIV) {
+      assert.equal(sha(slozit({}).html), otisk);
+      for (const doklad of DOKLADY) {
+        for (const udajeChybi of [true, false]) {
+          assert.equal(sha(slozit({ doklad, udajeChybi, penezenka: '', fakturaKam: 'faktury@pletarky-test.cz' }).html), otisk, `${doklad}, chybí: ${udajeChybi}`);
+        }
+      }
+    }
+  });
+
+  test('kam poslat odměnu: vlastní e-mail, nic o nabídce ani o pletení', () => {
+    for (const doklad of DOKLADY) {
+      const e = emailZbyva({ brand: ZNACKA, duvod: 'udaje', cislo: 'POP26-0042', coUplest: 'Svetr <s límcem>', doklad, udajeChybi: true, penezenka: PENEZENKA });
+      assert.equal(e.subject, 'Kam máme poslat odměnu?');
+      const t = holyText(e.html);
+      vPoradi(t, [
+        'Kam máme poslat odměnu?', 'POP26-0042', 'Dobrý den,',
+        'odměna za zakázku POP26-0042 (Svetr <s límcem>) je na řadě. Vyplňte si prosím v účtu, kam ji máme poslat.',
+        'Otevřít Peněženku', VETA_PRIHLASENI, ODEPSAT[doklad],
+      ]);
+      for (const jiny of DOKLADY.filter((d) => d !== doklad)) assert.ok(!t.includes(ODEPSAT[jiny]), `${doklad}: ${jiny}`);
+      assert.equal(tlacitek(e.html, PENEZENKA), 1);
+      assert.ok(!e.html.includes('<s límcem>'));
+      assert.doesNotMatch(t, /nabídk|nekupujte|nezačínejte|zákazník|závazn|Kč/i);
+    }
+  });
+
+  test('číslo zásilky s Peněženkou: co chybí vyplnit, kdo vystaví doklad a kam poslat fakturu', () => {
+    const DOPRAVA = 'Když chcete, přidejte kartičku se svým jménem.';
+    const VYPLNIT = 'Vyplňte si prosím v účtu, kam máme odměnu poslat.';
+    const VETY = {
+      doklad: [],
+      vyuctovani: ['Vyúčtování vystavíme za vás, vlastní fakturu neposílejte.'],
+      faktura: ['Fakturu nám prosím pošlete na faktury@pletarky-test.cz do 15 dnů od předání kusu, na každou zakázku zvlášť.'],
+    };
+    const NEKONCI = ['Otevřít zakázku', VETA_PRIHLASENI, 'Když něco nesedí, stačí odepsat na tento e-mail.'];
+    const kod = (data) => cisloZasilky({ penezenka: PENEZENKA, fakturaKam: 'faktury@pletarky-test.cz', bezIco: data.doklad === 'doklad', ...data });
+    for (const doklad of DOKLADY) {
+      const chybi = kod({ doklad, udajeChybi: true });
+      const t = holyText(chybi.html);
+      assert.ok(t.includes([DOPRAVA, VYPLNIT, 'Otevřít Peněženku', ODEPSAT[doklad], ...VETY[doklad], ...NEKONCI].join(' ')), `${doklad}: ${t}`);
+      assert.deepEqual([tlacitek(chybi.html, PENEZENKA), tlacitek(chybi.html, `${ODKAZ}/17`)], [1, 1]);
+      const maVse = kod({ doklad, udajeChybi: false });
+      assert.ok(holyText(maVse.html).includes([DOPRAVA, ...VETY[doklad], ...NEKONCI].join(' ')), `${doklad}: ${holyText(maVse.html)}`);
+      assert.equal(tlacitek(maVse.html, PENEZENKA), 0, 'co je vyplněné, znovu nechce');
+      for (const e of [chybi, maVse]) assert.doesNotMatch(holyText(e.html), /Odměnu pošleme převodem|Napište nám prosím v odpovědi/);
+    }
+    // Bez adresy zakázek je v e-mailu jediné tlačítko a pod ním, jak se přihlásit.
+    const bezZakazek = holyText(kod({ doklad: 'doklad', udajeChybi: true, odkaz: '' }).html);
+    assert.ok(bezZakazek.includes([VYPLNIT, 'Otevřít Peněženku', VETA_PRIHLASENI, ODEPSAT.doklad, NEKONCI[2]].join(' ')), bezZakazek);
+    // Bez e-mailu pro faktury adresa pro odpovědi e-shopu.
+    assert.ok(holyText(kod({ doklad: 'faktura', fakturaKam: '' }).html).includes('Fakturu nám prosím pošlete na obchod@pletarky-test.cz do 15 dnů'));
+  });
+
+  test('závazné potvrzení s Peněženkou: připomene údaje, jen dokud chybí', () => {
+    const e = potvrzeni({ doklad: 'doklad', udajeChybi: true, penezenka: PENEZENKA });
+    vPoradi(holyText(e.html), ['Otevřít zakázku', VETA_PRIHLASENI, 'Vyplňte si prosím v účtu, kam odměnu poslat.', 'Když v potvrzení něco nesedí']);
+    assert.ok(e.html.includes(`<a href="${PENEZENKA}"`) && e.html.includes('>v účtu</a>, kam odměnu poslat.'));
+    assert.deepEqual(potvrzeni({ doklad: 'faktura', udajeChybi: false, penezenka: PENEZENKA }), potvrzeni());
+  });
+});
+
 // ── Konec zakázky ──────────────────────────────────────────────
 
 describe('výměna, vrácení a zrušení', () => {
@@ -293,6 +415,7 @@ describe('výměna, vrácení a zrušení', () => {
   const CAST = 'Zaplatíme vám část odměny podle toho, jakou část kusu máte hotovou, za dokončený kus celou. Pošlete nám prosím fotku v odpovědi na tento e-mail.';
   const PRIZE = 'Přízi a rozpracovaný kus nám prosím pošlete zpět na naše náklady. Odpovězte na tento e-mail a domluvíme se, jak.';
   const KUS = 'Kus a zbytek příze nám prosím pošlete na naše náklady. Odpovězte na tento e-mail a domluvíme se, jak.';
+  const CISLO = 'Číslo zásilky, které jsme vám poslali, už nepoužívejte.';
   const ODMENY = /odměn/i;
 
   test('zrušení po potvrzení: část odměny, příze jen když odešla; s číslem zásilky celá a kus k nám; po předání jen celá', () => {
@@ -334,11 +457,49 @@ describe('výměna, vrácení a zrušení', () => {
     }
   });
 
-  test('zrušení bez potvrzení: dnešní text bez rodu, o odměně nic', () => {
-    const t = text('zrusena', { ...OBE, prize: true, kod: true, predano: true });
+  test('číslo zásilky, které dostala, už nemá použít: výměna i zrušení, dokud kus nepředala', () => {
+    for (const potvrzeno of [true, false]) {
+      const zrusena = (data) => text('zrusena', { ...OBE, potvrzeno, ...data });
+      assert.ok(zrusena({ kod: true }).includes(CISLO), `zrušení, potvrzeno ${potvrzeno}`);
+      assert.ok(!zrusena({ kod: true, predano: true }).includes(CISLO), 'kus už má dopravce');
+      assert.ok(!zrusena({ prize: true }).includes(CISLO), 'číslo jí neodešlo');
+      for (const duvod of ['vratila', 'neozyva', 'dohoda', 'chyba', 'vzala-zpet']) {
+        const vymena = (data) => text('vymenena', { ...OBE, podminkyOdkaz: SNIMEK.podminkyOdkaz, duvod, potvrzeno, poLhute: true, ...data });
+        assert.ok(vymena({ kod: true, prize: true }).includes(CISLO), `výměna ${duvod}, potvrzeno ${potvrzeno}`);
+        assert.ok(!vymena({ prize: true }).includes(CISLO), duvod);
+      }
+    }
+  });
+
+  test('zrušení bez potvrzení: dnešní text bez rodu, o odměně nic, dokud kus nepředala', () => {
+    const t = text('zrusena', { ...OBE, prize: true, kod: true, upleteno: true });
     vPoradi(t, [`byla zrušena. ${NEPRACUJTE}`, 'Pokud už pletete nebo vám přišla příze, odpovězte prosím na tento e-mail a domluvíme se, co dál.',
       'Omlouváme se za komplikace a děkujeme za pochopení.']);
     assert.ok(!ODMENY.test(t) && !t.includes('začala'), t);
+  });
+
+  test('bez potvrzení, ale předala: odměna je její celá, na zakázce už pracovat nemůže', () => {
+    const zruseni = text('zrusena', { ...OBE, prize: true, kod: true, predano: true });
+    vPoradi(zruseni, ['kterou jsme vám zadali, byla zrušena.', 'Odměnu vám zaplatíme celou.', 'Omlouváme se za komplikace a děkujeme za pochopení.']);
+    for (const duvod of ['vratila', 'neozyva', 'dohoda', 'chyba', 'vzala-zpet']) {
+      const vymena = text('vymenena', { ...OBE, duvod, prize: true, kod: true, predano: true, poLhute: true });
+      assert.ok(vymena.includes('Odměnu vám zaplatíme celou.') && !/příz|pošlete/i.test(vymena) && !vymena.includes(CISLO), `${duvod}: ${vymena}`);
+    }
+    assert.ok(!/příz|pošlete|nepracujte|domluvíme/i.test(zruseni) && !zruseni.includes(CISLO), zruseni);
+  });
+
+  test('kus vrácený k doplnění hotový není, i když číslo zásilky už má: část odměny a rozpracovaný kus zpátky', () => {
+    const doplnuje = { ...OBE, potvrzeno: true, prize: true, kod: true, doplnuje: true };
+    vPoradi(text('zrusena', doplnuje), [`byla zrušena. ${NEPRACUJTE}`, CAST, PRIZE, CISLO]);
+    vPoradi(text('vymenena', { ...doplnuje, duvod: 'chyba' }), [NEPRACUJTE, CISLO, CAST, PRIZE]);
+    vPoradi(text('vymenena', { ...doplnuje, duvod: 'vratila' }), [CISLO, 'Odměna za hotovou část platí tak, jak jsme se domluvili.', PRIZE]);
+    assert.ok(!ODMENY.test(text('vymenena', { ...doplnuje, duvod: 'neozyva', poLhute: true })), 'odstoupení');
+  });
+
+  test('výměna, když už je o odměně rozhodnuto: nic dalšího neslibuje ani nechce', () => {
+    const t = text('vymenena', { ...OBE, podminkyOdkaz: SNIMEK.podminkyOdkaz, duvod: 'chyba', potvrzeno: true, prize: true, predano: true, maOdmenu: true });
+    vPoradi(t, ['rušíme.', 'Na domluvě o odměně se tím nic nemění.']);
+    assert.ok(!/zaplatíme|fotku|příz|pošlete/i.test(t), t);
   });
 
   test('výměna s potvrzením: odstoupení, zrušení, nebo dohoda', () => {
@@ -353,7 +514,7 @@ describe('výměna, vrácení a zrušení', () => {
 
     vPoradi(po('neozyva', { prize: true }), [`zakázku POP26-0042 (Svetr <s límcem>) rušíme. ${NEPRACUJTE}`, CAST, PRIZE]);
     vPoradi(po('chyba', { poLhute: true }), ['rušíme. Je to naše chyba, omlouváme se.', NEPRACUJTE, CAST]);
-    vPoradi(po('chyba', { kod: true }), [NEPRACUJTE, 'Odměnu vám zaplatíme celou.', PRIZE]);
+    vPoradi(po('chyba', { kod: true }), [NEPRACUJTE, 'Odměnu vám zaplatíme celou.', KUS]);
     for (const duvod of ['vratila', 'dohoda']) {
       const t = po(duvod, { poLhute: true, prize: true });
       vPoradi(t, ['smlouvu ukončujeme dohodou.', NEPRACUJTE, 'Odměna za hotovou část platí tak, jak jsme se domluvili.', PRIZE]);
@@ -402,6 +563,22 @@ describe('výměna, vrácení a zrušení', () => {
   });
 });
 
+// ── Hotový kus ─────────────────────────────────────────────────
+
+test('kus k doplnění: co obsluha napsala, tlačítko do účtu a fotky i odpovědí; bez účtu jen odpovědí', () => {
+  const e = rozhodnuti('doplnit', { ...OBE, doplnit: 'Chybí fotka štítku.\nA prosím <rukáv> zblízka.' });
+  assert.equal(e.subject, 'Ještě jedna věc ke kusu: Svetr <s límcem> (POP26-0042)');
+  vPoradi(holyText(e.html), [
+    'než kus ze zakázky POP26-0042 (Svetr <s límcem>) pošlete zákazníkovi, potřebujeme ještě jednu věc:', 'Co je potřeba doplnit',
+    'Chybí fotka štítku.', 'A prosím <rukáv> zblízka.', 'Otevřít zakázku', VETA_PRIHLASENI,
+    'Až to doplníte, klepněte v účtu znovu na Mám upleteno, nebo nám fotky pošlete v odpovědi na tento e-mail.',
+  ]);
+  assert.ok(e.html.includes('Chybí fotka štítku.<br>A prosím &lt;rukáv&gt; zblízka.'), 'řádky zůstanou, text se escapuje');
+  assert.ok(e.html.includes(`href="${ODKAZ}/17"`));
+  const bezUctu = text('doplnit', { doplnit: 'Chybí fotka štítku.' });
+  assert.ok(!bezUctu.includes('Otevřít zakázku') && !bezUctu.includes('Mám upleteno') && bezUctu.includes('Fotky můžete poslat v odpovědi na tento e-mail.'), bezUctu);
+});
+
 // ── Všechny dohromady ──────────────────────────────────────────
 
 describe('každý e-mail', () => {
@@ -413,6 +590,7 @@ describe('každý e-mail', () => {
     ...stavy.map((s, i) => [`výběr ${i + 1}`, rozhodnuti('vybrana', { ...OBE, ...s })]),
     ...['nevybrana', 'neaktualni', 'omylem', 'volna', 'pokracuje', 'zrusena'].map((druh) => [druh, rozhodnuti(druh, OBE)]),
     ['volná bez účtu', rozhodnuti('volna')], ['volná bez nabídky', rozhodnuti('volna', { ...OBE, nabidla: false })],
+    ...[OBE, {}].map((s) => ['k doplnění', rozhodnuti('doplnit', { ...s, doplnit: 'Chybí fotka štítku.' })]),
     ...[{}, { prize: true }, { kod: true }, { predano: true }, { upleteno: true }, { predano: true, maOdmenu: true }].map((s, i) => [
       `zrušení ${i + 1}`, rozhodnuti('zrusena', { ...OBE, potvrzeno: true, ...s }),
     ]),
@@ -422,6 +600,12 @@ describe('každý e-mail', () => {
     ['výměna s hotovým kusem', rozhodnuti('vymenena', { ...OBE, duvod: 'chyba', potvrzeno: true, upleteno: true })],
     ['potvrzení', potvrzeni()], ['potvrzení bez účtu', potvrzeni({ odkaz: '', pletarkaPlatceDph: true })],
     ...['souhlas', 'platnost'].flatMap((duvod) => ['', `${ODKAZ}/17`].map((odkaz) => [`zbývá ${duvod}`, emailZbyva({ ...ZPRAVA_ZBYVA, duvod, odkaz, bezIco: true })])),
+    ...['doklad', 'vyuctovani', 'faktura'].flatMap((doklad) => [
+      [`kam poslat odměnu, ${doklad}`, emailZbyva({ ...ZPRAVA_ZBYVA, duvod: 'udaje', doklad, penezenka: PENEZENKA })],
+      ...[true, false].map((udajeChybi) => [`číslo zásilky s Peněženkou, ${doklad}`, cisloZasilky({ doklad, udajeChybi, penezenka: PENEZENKA })]),
+    ]),
+    ['potvrzení s Peněženkou', potvrzeni({ udajeChybi: true, penezenka: PENEZENKA })],
+    ['číslo zásilky', cisloZasilky()], ['číslo zásilky bez účtu', cisloZasilky({ odkaz: '', upleteno: false, stitek: false, bezIco: false, jineCislo: true })],
     ['změna', emailZmenyZakazky({ brand: ZNACKA, zadani: ZADANI, cena: 1500, termin: '2027-02-20', odkaz: ODKAZ, osloveniId: 17 })],
     ['kopie souhlasu', emailKopieSouhlasu({ brand: ZNACKA, den: '2027-01-05', verze: '2027-01-02', podminkyOdkaz: PODMINKY, prohlaseni: true })],
   ];
@@ -440,7 +624,7 @@ describe('každý e-mail', () => {
 
   test('má číslo zakázky v předmětu i v textu, ale nic, co by zákazníka prozradilo', () => {
     for (const [popis, { subject, html }] of vsechny.filter(([p]) => p !== 'kopie souhlasu')) {
-      assert.ok(subject.endsWith(': Svetr <s límcem> (POP26-0042)'), `${popis}: ${subject}`);
+      if (!popis.startsWith('kam poslat odměnu')) assert.ok(subject.endsWith(': Svetr <s límcem> (POP26-0042)'), `${popis}: ${subject}`);
       assert.ok(holyText(html).includes('POP26-0042'), popis);
       assert.ok(!html.includes('<s límcem>'), `${popis}: text zákazníka se escapuje`);
     }
@@ -460,7 +644,7 @@ describe('každý e-mail', () => {
   test('druhy po rozhodnutí: každý má nadpis, neznámý vyhodí', () => {
     assert.deepEqual(Object.values(DRUHY_EMAILU).map((d) => d.nazev), [
       'Zakázka je vaše', 'Zakázku jsme zadali jinde', 'Poptávka už není aktuální', 'Zakázka byla zrušena',
-      'Zakázka zatím není zadaná', 'Zakázka je zase volná', 'Zakázku zadáme jinde', 'Zakázka pokračuje',
+      'Zakázka zatím není zadaná', 'Zakázka je zase volná', 'Zakázku zadáme jinde', 'Zakázka pokračuje', 'Ještě jedna věc ke kusu',
     ]);
     for (const [druh, { nazev }] of Object.entries(DRUHY_EMAILU)) assert.ok(text(druh).includes(nazev), druh);
     assert.throws(() => rozhodnuti('jiny'), /Neznámý druh/);

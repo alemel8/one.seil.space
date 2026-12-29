@@ -2,8 +2,9 @@
 //
 //  - narokNaOdmenu() pro každý krok z krokProPletarku() a každý konec
 //    z vyporadani(), i u zakázek rozjetých bez závazného potvrzení;
-//  - schvalitOd(): od převzetí, bez něj od 16. dne po předání, po zrušení hned.
-//    Splatnost, která v ten den platí, už pozdější převzetí nezkrátí;
+//  - schvalitOd(): od převzetí, bez něj od 16. dne po předání, které potvrdil
+//    i dopravce, po zrušení hned. Splatnost, která v ten den platí, už pozdější
+//    převzetí nezkrátí;
 //  - po výměně neřídí odměnu té původní balík s kusem nové pletařky, po zrušené
 //    poptávce balík s jejím kusem ano;
 //  - fakturaDo(): 15 dnů od předání, po zrušení souhlasu nejdřív od něj;
@@ -19,7 +20,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze } from './pomocnici/server.js';
-import { kdyPrevzal, krokProPletarku, nactiZakazky, narokNaOdmenu, schvalitOd, splatnostOdmeny } from '../src/pletarky-postup.js';
+import { dalsiKrok, kdyPrevzal, krokProPletarku, nactiZakazky, narokNaOdmenu, schvalitOd, splatnostOdmeny } from '../src/pletarky-postup.js';
 import { fakturaDo } from '../src/pletarky-vyplata.js';
 import { registrujUcetEshopu, zalozPletarku } from '../src/pletarky.js';
 import { zalozPoptavku } from '../src/poptavky.js';
@@ -101,6 +102,9 @@ describe('nárok na odměnu', () => {
     ['zrušená poptávka', {}, 'cast'],
     ['zrušená, příze u ní', { stav_pred: 'prize_odeslana' }, 'cast'],
     ['zrušená, číslo zásilky už měla', { zpravy: KOD }, 'cela'],
+    ['zrušená, číslo zásilky měla, ale kus jsme jí vrátili k doplnění', { stav_pred: 'prize_odeslana', zpravy: KOD, doplnit_text: 'Zapošijte konce.' }, 'cast'],
+    ['zrušená, kus po vrácení znovu upletený', { stav_pred: 'prize_odeslana', zpravy: KOD, doplnit_text: 'Zapošijte konce.', upleteno_at: kdy(-2) }, 'cela'],
+    ['zrušená, vrácený kus obsluha pustila k zákazníkovi', { stav_pred: 'poslat_zakaznikovi', zpravy: KOD, doplnit_text: 'Zapošijte konce.' }, 'cela'],
     ['zrušená, kus už jel k zákazníkovi', { stav_pred: 'odeslana_zakaznikovi' }, 'cela', 'cela'],
     ['zrušená hotová', { stav_pred: 'hotova' }, 'cela', 'cela'],
     ['zrušená, zákazník kus převzal', { doruceno_at: kdy(-3) }, 'cela', 'cela'],
@@ -135,6 +139,25 @@ describe('nárok na odměnu', () => {
       assert.equal(narokNaOdmenu({ ...z, predano_at: kdy(-3) }), 'cela', 'kus předala, se smlouvou');
     });
   }
+
+  test('zapsané předání nestačí, dokud balík nemá dopravce: karta se na něj ptá a odměnu taky nechce', () => {
+    const predano = { ...SMLOUVA, osloveni_id: 1, stav_poptavky: 'odeslana_zakaznikovi', predano_at: kdy(-20), tracking_number: CISLO_ZASILKY, packet_checked_at: kdy(-1) };
+    const co = (data) => {
+      const z = zakazka({ ...predano, ...data });
+      return [narokNaOdmenu(z), schvalitOd(z)];
+    };
+    for (const packet_status of ['received data', 'cancelled']) {
+      assert.deepEqual(co({ packet_status }), ['cela', null], packet_status);
+      const { kod, text } = dalsiKrok(zakazka({ ...predano, packet_status }), { now: NOW });
+      assert.ok(kod === 'na-ceste' && !/odměn/i.test(text), text);
+      assert.deepEqual(co({ packet_status, doruceno_at: kdy(-3) }), ['cela', den(-3)], `${packet_status}: zákazník kus má`);
+      assert.deepEqual(co({ packet_status, stav_poptavky: 'hotova' }), ['cela', den(-4)], `${packet_status}: Hotová, na balík už se nikdo neptá`);
+    }
+    // Balík, který dopravce veze, vrací, nebo ho nesledujeme.
+    for (const data of [{ packet_status: 'departed' }, { packet_status: 'posted back' }, { packet_status: 'returned' }, { na_miru: false, zasilka_cislo: CISLO_ZASILKY }]) {
+      assert.deepEqual(co(data), ['cela', den(-4)], JSON.stringify(data));
+    }
+  });
 
   test('den rozhodnutí i převzetí je pražský', () => {
     const pozde = new Date('2027-03-10T23:30:00Z');
@@ -301,7 +324,10 @@ describe('co o odměně ví zakázka', { skip: PRESKOCIT }, () => {
     const [uctenka] = await sql`INSERT INTO receipts (vendor, receipt_date, amount, total_amount) VALUES ('Pletařka', '2027-03-20', 800, 800) RETURNING id`;
     ids.uctenky.push(uctenka.id);
     const { id, public_id: publicId } = await odmena(x, { receipt_id: uctenka.id });
-    const ceka = { id: Number(id), public_id: publicId, stav: 'schvalena', druh: 'doklad', k_vyplate: 800, splatnost: '2027-04-01', zaplaceno: null };
+    const ceka = {
+      id: Number(id), public_id: publicId, stav: 'schvalena', druh: 'doklad', k_vyplate: 800, splatnost: '2027-04-01', zaplaceno: null, jiny_ucet: false,
+      vedena_zaplacena: false, nesouhlas: false,
+    };
     assert.deepEqual((await nacti(x)).odmena, ceka);
 
     const [pohyb] = await sql`
@@ -315,7 +341,8 @@ describe('co o odměně ví zakázka', { skip: PRESKOCIT }, () => {
     const bezOdmeny = await zadana(await pletarka(), { stav: 'zrusena', potvrzeno_at: kdy(-9) }, 'zrusena');
     const neni = await odmena(bezOdmeny, { stav: 'neni', druh: null, castka: 0, k_vyplate: 0, splatnost: null });
     assert.deepEqual((await nacti(bezOdmeny)).odmena, {
-      id: Number(neni.id), public_id: neni.public_id, stav: 'neni', druh: null, k_vyplate: 0, splatnost: null, zaplaceno: null,
+      id: Number(neni.id), public_id: neni.public_id, stav: 'neni', druh: null, k_vyplate: 0, splatnost: null, zaplaceno: null, jiny_ucet: false,
+      vedena_zaplacena: false, nesouhlas: false,
     });
   });
 

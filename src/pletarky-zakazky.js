@@ -80,7 +80,8 @@ import {
 } from './pletarky-zadani.js';
 import { DRUHY_EMAILU, emailRozhodnuti } from './pletarky-emaily.js';
 import {
-  cekaSeNaPrizi, cisloObjednavky, konecZakazky, krokProPletarku, nactiZakazky, podavaSeBalik, splatnostOdmeny, udajeVyberu, zpracujZakazky,
+  cekaSeNaPrizi, cisloObjednavky, fotkyKusu, konecZakazky, krokProPletarku, lzeHlasitPraci, nactiZakazky, podavaSeBalik, splatnostOdmeny,
+  stitekPovinny, udajeVyberu, zasilkaKusu, zpracujZakazky,
 } from './pletarky-postup.js';
 import { prodluzLhutu } from './pletarky.js';
 import { zivnostProVyber } from './pletarky-zivnost.js';
@@ -686,8 +687,9 @@ export async function vybratPletarku(sql, {
  * Vrací [{ id, pletarkaId, puvodni }] pro poZruseniPoptavky() po commitu,
  * u vybrané navíc potvrzeno, kod, predano, upleteno a prize (konecZakazky(): má
  * závazné potvrzení, dostala číslo zásilky, předala kus, má upleteno, odešla jí
- * příze) a maOdmenu: true, když je o její odměně už rozhodnuto. Podle nich
- * e-mail řekne, co bude s odměnou a s přízí.
+ * příze), doplnuje: true, když jsme jí kus vrátili k doplnění, a maOdmenu: true,
+ * když je o její odměně už rozhodnuto. Podle nich e-mail řekne, co bude
+ * s odměnou a s přízí.
  */
 export async function zrusitOsloveni(tx, poptavkaId, { uzivatelId = null, duvod = 'zruseni' } = {}) {
   const id = String(poptavkaId);
@@ -722,8 +724,10 @@ export async function zrusitOsloveni(tx, poptavkaId, { uzivatelId = null, duvod 
   return puvodni.map((r) => {
     const zrusena = { id: Number(r.id), pletarkaId: r.pletarka_id, puvodni: r.stav };
     if (!zakazka || r !== vybrana) return zrusena;
-    const { potvrzeno, kod, predano, upleteno, prize } = konecZakazky(zakazka);
-    return { ...zrusena, potvrzeno, kod, predano, upleteno, prize, ...(zakazka.odmena ? { maOdmenu: true } : {}) };
+    const { potvrzeno, kod, predano, upleteno, doplnuje, prize } = konecZakazky(zakazka);
+    return {
+      ...zrusena, potvrzeno, kod, predano, upleteno, prize, ...(doplnuje ? { doplnuje } : {}), ...(zakazka.odmena ? { maOdmenu: true } : {}),
+    };
   });
 }
 
@@ -739,6 +743,19 @@ export async function poZruseniPoptavky(sql, poptavkaId, zrusene = [], volby = {
     // oslovit znovu (zrusena → odeslano); po nové zakázce už „není aktuální“ nepřijde.
     .map(({ id, puvodni, ...r }) => ({ ...r, osloveniId: id, druh: puvodni === 'vybrana' ? 'zrusena' : 'neaktualni', ocekavany: 'zrusena' }));
   return rozesliRozhodnuti(sql, poptavkaId, zpravy, volby);
+}
+
+/**
+ * Po commitu přepnutí poptávky na hotovou, ať se stalo odkudkoli: vybrané
+ * pletařce se posune lhůta profilu (prodluzLhutu). Nikdy nevyhodí, hotová už je.
+ */
+export async function poDokonceniPoptavky(sql, poptavkaId, { log = null } = {}) {
+  try {
+    const [o] = await sql`SELECT pletarka_id FROM poptavky_pletarky WHERE poptavka_id = ${String(poptavkaId)} AND stav = 'vybrana'`;
+    if (o) await prodluzLhutu(sql, o.pletarka_id);
+  } catch (err) {
+    log?.error?.({ poptavka: poptavkaId, chyba: err?.code || err?.name }, 'Lhůta profilu pletařky se po dokončení zakázky neposunula');
+  }
 }
 
 /**
@@ -805,6 +822,16 @@ async function radkyZakazek(sql, p, shopId, { rid = null } = {}) {
        ${rid !== null ? sql`AND o.id = ${rid}` : sql``}
      ORDER BY o.odeslano_at DESC, o.id DESC
   `;
+}
+
+/**
+ * Jedno oslovení, které pletařka v účtu vidí (řádek radkyZakazek()), nebo null.
+ * `rid` je :rid z adresy. Ptá se na něj každý zápis z účtu.
+ */
+export async function viditelneOsloveni(sql, p, shopId, rid) {
+  const oid = ciselneId(rid);
+  const [r] = oid ? await radkyZakazek(sql, p, shopId, { rid: oid }) : [];
+  return r ?? null;
 }
 
 /**
@@ -919,6 +946,15 @@ function zavaznaProApi(z) {
   };
 }
 
+/** Zásilka s hotovým kusem pro účet (zasilkaKusu()), časy ISO. Nikdy jméno, výdejní místo ani štítek zákazníka. */
+function zasilkaProApi(z) {
+  const zasilka = z && zasilkaKusu(z);
+  return zasilka ? { cislo: zasilka.cislo, predano: iso(zasilka.predano), doruceno: iso(zasilka.doruceno) } : null;
+}
+
+/** Co je s odměnou, o které už se rozhodlo: 'schvalena', 'zaplacena', 'neni' (žádná nebude), jinak null. */
+const odmenaStavProApi = (z) => (z?.odmena?.zaplaceno ? 'zaplacena' : z?.odmena?.stav ?? null);
+
 /** Jak zakázka se závazným potvrzením skončila pletařce, která ji už nemá: stejně jako v e-mailu. Jinak {}. */
 function konecProApi(z) {
   if (z?.stav !== 'zrusena') return {};
@@ -928,13 +964,18 @@ function konecProApi(z) {
 /**
  * Detail zakázky (GET …/:userId/poptavky/:rid). Zúžená položka zůstane
  * zúžená (bez zadání). Každá navíc nese podminky (podminkyProApi()),
- * lzeProdlouzit (nabídka má platnost a termín ještě neuběhl) a zavazna
- * (zavaznaProApi()); zrušená se závazným potvrzením i duvodZruseni ('vymena',
- * 'zruseni'), odmena a vratitPrizi (vyporadani(), po vrácení příze false).
+ * lzeProdlouzit (nabídka má platnost a termín ještě neuběhl), zavazna
+ * (zavaznaProApi()) a odmenaStav (odmenaStavProApi(): jakmile není null, neplatí
+ * věta, že odměnu teprve pošleme); zrušená se závazným potvrzením i duvodZruseni
+ * ('vymena', 'zruseni'), odmena a vratitPrizi (vyporadani(), po vrácení příze false).
  * Plná navíc nese prizePrijata (den), upleteno (ISO), doplnit (co má ke kusu
- * doplnit, ''), stitekPovinny (fotka štítku je nutná: s potvrzením jí štítek
- * přišel), splatnost (den, do kdy dostane odměnu), zadani (zadaniProPletarku: cislo,
- * coUplest, velikost, prize, termin, poznamka, zbozi [{ nazev, pocet }]),
+ * doplnit, ''), fotky hotového kusu ([{ id, druh: 'kus' | 'stitek' }], jen
+ * u vybrané), stitekPovinny (k Mám upleteno je nutná i fotka štítku,
+ * stitekPovinny()), splatnost (den, do kdy dostane odměnu), zasilka ({ cislo,
+ * predano, doruceno }, časy ISO, nebo null, zasilkaKusu()), lzePrize a lzeUpleteno
+ * (smí zapsat příchod příze; přidat a smazat fotky a oznámit upleteno), zadani
+ * (zadaniProPletarku: cislo, coUplest, velikost, prize, termin, poznamka,
+ * zbozi [{ nazev, pocet }]),
  * predlohy [{ id, nazev, typ }] ke stažení (jen obrázky, které jde poslat),
  * predlohaPoVyberu (předlohu dostane až vybraná), predlohaZvlast (předlohu
  * smí dostat, ale některou nejde vydat jako obrázek, dostane ji zvlášť),
@@ -943,12 +984,13 @@ function konecProApi(z) {
  * (smí si ji mezi práce uložit). Null = nenalezeno.
  */
 export async function zakazkaDetailProApi(sql, p, shopId, rid, { now = new Date() } = {}) {
-  const oid = ciselneId(rid);
-  const [r] = oid ? await seZakazkou(sql, await radkyZakazek(sql, p, shopId, { rid: oid })) : [];
-  if (!r) return null;
+  const videna = await viditelneOsloveni(sql, p, shopId, rid);
+  if (!videna) return null;
+  const [r] = await seZakazkou(sql, [videna]);
   const z = r.zakazka;
   const smlouva = {
-    podminky: podminkyProApi(p, (await stavPodminek(sql, [p.id])).get(p.id)), lzeProdlouzit: false, zavazna: zavaznaProApi(z), ...konecProApi(z),
+    podminky: podminkyProApi(p, (await stavPodminek(sql, [p.id])).get(p.id)), lzeProdlouzit: false, zavazna: zavaznaProApi(z),
+    odmenaStav: odmenaStavProApi(z), ...konecProApi(z),
   };
   if (jeZuzena(r)) return { ...zakazkaProApi(r, { now }), ...smlouva };
   const polozky = await sql`SELECT nazev, pocet FROM poptavky_polozky WHERE poptavka_id = ${r.poptavka_id} ORDER BY poradi, id`;
@@ -962,6 +1004,8 @@ export async function zakazkaDetailProApi(sql, p, shopId, rid, { now = new Date(
     }
   }
   const polozka = zakazkaProApi(r, { zadani, now });
+  const fotky = r.stav === 'vybrana' ? (await fotkyKusu(sql, [r.id])).get(Number(r.id)) ?? [] : [];
+  const hlasi = Boolean(z && lzeHlasitPraci(z));
   return {
     ...polozka,
     ...smlouva,
@@ -969,8 +1013,12 @@ export async function zakazkaDetailProApi(sql, p, shopId, rid, { now = new Date(
     prizePrijata: z?.prize_prijata_dne ?? null,
     upleteno: iso(z?.upleteno_at),
     doplnit: z?.doplnit_text ?? '',
-    stitekPovinny: polozka.jeZavazna,
+    fotky: fotky.map((f) => ({ id: f.public_id, druh: f.druh })),
+    stitekPovinny: Boolean(z && stitekPovinny(z)),
     splatnost: z && splatnostOdmeny(z),
+    zasilka: zasilkaProApi(z),
+    lzePrize: hlasi,
+    lzeUpleteno: hlasi,
     zadani,
     predlohy,
     predlohaPoVyberu: radkyPredloh.length > 0 && !smiPredlohu(r),
@@ -991,8 +1039,7 @@ export async function zakazkaDetailProApi(sql, p, shopId, rid, { now = new Date(
  * Vrací { soubor: { filename, mime, buf } } | { chyba: 'zakazka-nenalezena' | 'priloha-nenalezena' }.
  */
 export async function predlohaZakazkyProApi(sql, p, shopId, rid, aid, { nacti = loadSharp } = {}) {
-  const oid = ciselneId(rid);
-  const [r] = oid ? await radkyZakazek(sql, p, shopId, { rid: oid }) : [];
+  const r = await viditelneOsloveni(sql, p, shopId, rid);
   if (!r) return { chyba: 'zakazka-nenalezena' };
   const prilohaId = ciselneId(aid);
   if (!prilohaId || !smiPredlohu(r)) return { chyba: 'priloha-nenalezena' };
@@ -1009,16 +1056,15 @@ export async function predlohaZakazkyProApi(sql, p, shopId, rid, aid, { nacti = 
  * neplatna-data s `chyby`, podminky, konflikt).
  */
 export async function odpovedZApi(sql, p, shopId, rid, telo, { now = new Date(), push = pushObsluze, log = null } = {}) {
-  const oid = ciselneId(rid);
-  const [r] = oid ? await radkyZakazek(sql, p, shopId, { rid: oid }) : [];
+  const r = await viditelneOsloveni(sql, p, shopId, rid);
   if (!r) return { chyba: 'nenalezeno' };
   const t = telo && typeof telo === 'object' && !Array.isArray(telo) ? telo : {};
   const v = await zapsatOdpoved(sql, {
-    osloveniId: oid, pletarkaId: p.id, zajem: t.zajem, cena: t.cena, termin: t.termin, zprava: t.zprava, podminky: t.podminky,
+    osloveniId: r.id, pletarkaId: p.id, zajem: t.zajem, cena: t.cena, termin: t.termin, zprava: t.zprava, podminky: t.podminky,
     zapsal: null, now, push, log,
   });
   if (v.chyba) return v;
-  const zakazka = await zakazkaDetailProApi(sql, p, shopId, oid, { now });
+  const zakazka = await zakazkaDetailProApi(sql, p, shopId, r.id, { now });
   return zakazka ? { ok: true, zakazka } : { chyba: 'nenalezeno' };
 }
 
@@ -1030,15 +1076,14 @@ export async function odpovedZApi(sql, p, shopId, rid, telo, { now = new Date(),
  * neplatna-data s `chyby`, externi-id-obsazeno, konflikt).
  */
 export async function otazkaZApi(sql, p, shopId, rid, telo, { push = pushObsluze, log = null } = {}) {
-  const oid = ciselneId(rid);
-  const [r] = oid ? await radkyZakazek(sql, p, shopId, { rid: oid }) : [];
+  const r = await viditelneOsloveni(sql, p, shopId, rid);
   if (!r) return { chyba: 'nenalezeno' };
   const t = telo && typeof telo === 'object' && !Array.isArray(telo) ? telo : {};
   const v = await zapsatOtazku(sql, {
-    osloveniId: oid, pletarkaId: p.id, text: t.text, externiId: t.externiId, zUctu: true, push, log,
+    osloveniId: r.id, pletarkaId: p.id, text: t.text, externiId: t.externiId, zUctu: true, push, log,
   });
   if (v.chyba) return v;
-  const zakazka = await zakazkaDetailProApi(sql, p, shopId, oid);
+  const zakazka = await zakazkaDetailProApi(sql, p, shopId, r.id);
   return zakazka ? { ok: true, nova: v.nova, zakazka } : { chyba: 'nenalezeno' };
 }
 
@@ -1053,14 +1098,13 @@ const CAS_ISO = /^([12]\d{3}-\d{2}-\d{2})T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+
  * Vrací { ok: true } | { chyba: 'nenalezeno' | 'neplatna-data', chyby }.
  */
 export async function videnoZApi(sql, p, shopId, rid, telo) {
-  const oid = ciselneId(rid);
-  const [r] = oid ? await radkyZakazek(sql, p, shopId, { rid: oid }) : [];
+  const r = await viditelneOsloveni(sql, p, shopId, rid);
   if (!r || jeZuzena(r)) return { chyba: 'nenalezeno' };
   const cas = typeof telo?.do === 'string' ? CAS_ISO.exec(telo.do) : null;
   // Date.parse() by 31. února posunul na březen, jenDatum() takový den nepustí.
   if (!cas || !jenDatum(cas[1]) || Number.isNaN(Date.parse(telo.do))) return { chyba: 'neplatna-data', chyby: { do: 'neplatne' } };
   await sql`
-    UPDATE poptavky_pletarky SET otazky_videno_at = GREATEST(otazky_videno_at, LEAST(${new Date(telo.do)}, NOW())) WHERE id = ${oid}
+    UPDATE poptavky_pletarky SET otazky_videno_at = GREATEST(otazky_videno_at, LEAST(${new Date(telo.do)}, NOW())) WHERE id = ${r.id}
   `;
   return { ok: true };
 }

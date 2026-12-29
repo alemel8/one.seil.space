@@ -309,6 +309,11 @@ nikdy podle `shipping_*`: One SEIL je u běžné objednávky plní z fakturace.
 `/api/toneracek` ho nemá nikdy. Web podle něj nenabízí odstoupení bez udání
 důvodu: kus vzniká podle požadavků zákazníka.
 
+`maOdmeny` (`true` nebo `false`) má každý účet ve všech čtyřech odpovědích
+`/users`: v tomhle e-shopu má aspoň jednu platnou odměnu pletařky, i dávno
+vyplacenou. Web podle něj nechá v účtu [Peněženku](#peněženka-useridpenezenka)
+i té, která registraci pletařky zrušila. `/api/toneracek` pole nemá.
+
 **Volání webu e-shopu z One SEIL** (hlavička `x-webhook-secret` s tajemstvím
 e-shopu, tělo `{ orderNumber, email }`):
 
@@ -317,7 +322,7 @@ e-shopu, tělo `{ orderNumber, email }`):
 | `POST /api/orders/podat-balik` | balík Zásilkovny: automat po zaplacení převodem (e-shop s přepínačem *Balík po zaplacení převodem*), ikona na detailu objednávky (`POST /ucetnictvi/objednavky/:id/podat-balik`), expedice do skladu a vyřízení objednávky, vždy přes `podejBalik` (`src/balik-po-zaplaceni.js`) a jen u zaplacené objednávky | `200 { ok, tracking, uzPodano }`; číslo zásilky web zapíše `PATCH …/tracking` ještě před odpovědí a One SEIL ho po odpovědi čte z databáze. 400, 401, 403, 404 a 422 automat neopakuje, ostatní stavy a timeout (30 s) zkusí znovu |
 | `POST /api/orders/odepsat-sklad` | objednávka z nabídky po zaplacení (dobírka po schválení), jen e-shop s přepínačem Zakázky z nabídky | `200 { ok, uzOdepsano }` i u už odepsané; jiný stav One SEIL hlásí a zkusí znovu |
 
-Rozdíly proti `/api/toneracek` (kromě polí `prijemce` a `na_miru` výš žádný nemění tvar odpovědi):
+Rozdíly proti `/api/toneracek` (kromě polí `prijemce`, `na_miru` a `maOdmeny` výš žádný nemění tvar odpovědi):
 
 - **E-shop se bere z klíče** a každý dotaz je omezený na jeho `shop_id`,
   včetně uživatelů a platebních údajů. Cizí objednávka nebo účet vrací `404`.
@@ -474,12 +479,13 @@ přihlásit adresu může obsluha v Marketing → Emailing → Odhlášené adre
 Registrace pletařky z formuláře e-shopu (Dílna: `/pro-pletarky`), seznam pro
 slevu pro pletařky, potvrzení e-mailu, profil pro administraci, odvolání
 souhlasu, souhlas s podmínkami spolupráce, zakázky k upletení (rozeslané
-poptávky, odpovědi na ně, prodloužení nabídky a dotazy k nim) a hotové práce
-s fotkami. One SEIL je pro pletařky zdroj pravdy (CRM → Pletařky,
-`src/pletarky.js`, podmínky a platnost nabídky `src/pletarky-smlouva.js`,
-zakázky `src/pletarky-zakazky.js`, dotazy `src/pletarky-otazky.js`, práce
-`src/pletarky-reference.js`); hesla, tokeny, potvrzení adres a znění podmínek
-drží e-shop.
+poptávky, odpovědi na ně, prodloužení nabídky a dotazy k nim), hotové práce
+s fotkami a Peněženka s odměnami. One SEIL je pro pletařky zdroj pravdy (CRM →
+Pletařky, `src/pletarky.js`, podmínky a platnost nabídky
+`src/pletarky-smlouva.js`, zakázky `src/pletarky-zakazky.js`, dotazy
+`src/pletarky-otazky.js`, práce `src/pletarky-reference.js`, Peněženka
+`src/pletarky-penezenka.js`); hesla, tokeny, potvrzení adres a znění podmínek
+i souhlasu s vyúčtováním drží e-shop.
 
 Společná pravidla:
 
@@ -489,16 +495,17 @@ Společná pravidla:
   (`shop_poptavky.vyrobni_kroky`, Nastavení → Eshopy → detail → Poptávky).
   Jiný e-shop dostane na všech cestách `404 { "error", "kod": "nepodporovano" }`
   dřív, než se čte tělo. Vypnutím výrobních kroků se vypne i registrace,
-  sleva, profil, zakázky a práce pletařek.
+  sleva, profil, zakázky, práce a Peněženka pletařek, i s doklady.
 - Chyby jsou vždy `{ "error": "<česká věta>", "kod": "<kód>" }`.
 - `:userId` = `crm_contacts.id` (`id` z `/api/eshop/users`) registrovaného
   a aktivního účtu tohoto e-shopu s profilem pletařky (ne záznamem po
   odvolání), jinak `404 pletarka-nenalezena` (i pro id s bílými nebo
   řídicími znaky). E-shop ho bere jen z ověřené relace, nikdy z adresy nebo
-  těla od uživatele.
+  těla od uživatele. Peněženka profil nepotřebuje, stačí jí účet: jinak
+  `404 ucet-nenalezen`.
 - Tělo zápisových rout má limit: registrace a fotka práce 8 MB, souhlas
-  s podmínkami, odpověď na zakázku, prodloužení nabídky, dotaz a ostatní zápisy
-  prací 64 KB, zbytek 1 MB. Nad limitem `413 prilis-velke` dřív, než se tělo
+  s podmínkami, odpověď na zakázku, prodloužení nabídky, dotaz, ostatní zápisy
+  prací a zápisy Peněženky 64 KB, zbytek 1 MB. Nad limitem `413 prilis-velke` dřív, než se tělo
   čte (`error` limit uvede).
 - Odpovědi mají výslovný seznam polí níže. Poznámka obsluhy, ID z Airtable,
   `externiId`, kdo profil založil nebo změnil ani text souhlasu z registrace
@@ -512,7 +519,7 @@ Společná pravidla:
 | `GET /api/eshop/pletarky/:userId` | `200` profil | `404` |
 | `PATCH /api/eshop/pletarky/:userId` | `200` profil | `400`, `404`, `413`, `415` |
 | `POST /api/eshop/pletarky/:userId/podminky` | `200 { "podminky": { … } }` | `400`, `404`, `413`, `415` |
-| `POST /api/eshop/pletarky/:userId/odvolat` | `200 { "ok": true }` | `404`, `409 aktivni-zakazka`, `413`, `415` |
+| `POST /api/eshop/pletarky/:userId/odvolat` | `200 { "ok": true, "archivovano" }` | `404`, `409 aktivni-zakazka`, `413`, `415` |
 | `GET /api/eshop/pletarky/:userId/poptavky` | `200 { "zakazky": [ … ] }` | `404 pletarka-nenalezena \| zakazky-nedostupne` |
 | `GET /api/eshop/pletarky/:userId/poptavky/:rid` | `200` zakázka | `404 pletarka-nenalezena \| zakazka-nenalezena` |
 | `GET /api/eshop/pletarky/:userId/poptavky/:rid/prilohy/:aid` | `200` soubor předlohy | `404 pletarka-nenalezena \| zakazka-nenalezena \| priloha-nenalezena` |
@@ -520,6 +527,11 @@ Společná pravidla:
 | `POST /api/eshop/pletarky/:userId/poptavky/:rid/prodlouzit` | `200` zakázka | `404`, `409 zakazka-uzavrena \| termin-uplynul`, `413`, `415` |
 | `POST /api/eshop/pletarky/:userId/poptavky/:rid/otazky` | `201` nový dotaz, `200` opakování; zakázka | `400 neplatna-data`, `404`, `409 zakazka-uzavrena \| mnoho-otazek \| externi-id-obsazeno`, `413 prilis-velke`, `415` |
 | `POST /api/eshop/pletarky/:userId/poptavky/:rid/otazky/videno` | `200 { "ok": true }` | `400 neplatna-data`, `404`, `413`, `415` |
+| `POST /api/eshop/pletarky/:userId/poptavky/:rid/prize` | `200` zakázka | `400 neplatna-data`, `404 pletarka-nenalezena \| zakazka-nenalezena`, `409 zakazka-uzavrena`, `413`, `415` |
+| `POST /api/eshop/pletarky/:userId/poptavky/:rid/fotky` | `201` nová fotka, `200` opakování; zakázka | `400 neplatna-data`, `404 pletarka-nenalezena \| zakazka-nenalezena`, `409 zakazka-uzavrena \| fotky-plno`, `413 prilis-velke`, `415 nepodporovany-typ \| obrazek-nejde`, `503 obrazky-nedostupne` |
+| `POST /api/eshop/pletarky/:userId/poptavky/:rid/fotky/:fid/smazat` | `200` zakázka | `404 pletarka-nenalezena \| zakazka-nenalezena \| nenalezeno`, `409 zakazka-uzavrena`, `413`, `415` |
+| `GET /api/eshop/pletarky/:userId/poptavky/:rid/fotky/:fid` | `200` JPEG | `404 pletarka-nenalezena \| zakazka-nenalezena \| nenalezeno` |
+| `POST /api/eshop/pletarky/:userId/poptavky/:rid/upleteno` | `200` zakázka | `404 pletarka-nenalezena \| zakazka-nenalezena`, `409 zakazka-uzavrena \| fotky-chybi`, `413`, `415` |
 | `GET /api/eshop/pletarky/:userId/reference` | `200 { "reference": [ … ], "lzeMenit" }` | `404 pletarka-nenalezena` |
 | `POST /api/eshop/pletarky/:userId/reference` | `201` nová práce, `200` opakování | `400`, `404 pletarka-nenalezena \| zakazka-nenalezena`, `409 reference-zamcene \| zakazka-ma-referenci \| reference-plno`, `413`, `415` |
 | `PATCH /api/eshop/pletarky/:userId/reference/:ref` | `200` práce | `400`, `404 pletarka-nenalezena \| reference-nenalezena`, `409 reference-zamcene`, `413`, `415` |
@@ -527,6 +539,11 @@ Společná pravidla:
 | `POST /api/eshop/pletarky/:userId/reference/:ref/fotky` | `201` nová fotka, `200` opakování; práce | `400`, `404 pletarka-nenalezena \| reference-nenalezena`, `409 reference-zamcene \| fotky-plno`, `413`, `415 nepodporovany-typ \| obrazek-nejde`, `503 obrazky-nedostupne` |
 | `POST /api/eshop/pletarky/:userId/reference/:ref/fotky/:fid/smazat` | `200` práce | `404 pletarka-nenalezena \| reference-nenalezena \| priloha-nenalezena`, `413`, `415` |
 | `GET /api/eshop/pletarky/:userId/reference/:ref/fotky/:fid` | `200` JPEG | `404 pletarka-nenalezena \| reference-nenalezena \| priloha-nenalezena` |
+| `GET /api/eshop/pletarky/:userId/penezenka` | `200` Peněženka | `404 ucet-nenalezen` |
+| `POST /api/eshop/pletarky/:userId/penezenka/udaje` | `200` Peněženka | `400 neplatna-data \| ucet-neplatny`, `404 ucet-nenalezen \| pletarka-nenalezena`, `413`, `415` |
+| `POST /api/eshop/pletarky/:userId/penezenka/vyuctovani` | `200` Peněženka | `400 neplatna-data`, `404 ucet-nenalezen \| pletarka-nenalezena`, `413`, `415` |
+| `POST /api/eshop/pletarky/:userId/penezenka/:id/nesouhlas` | `200` Peněženka | `400 neplatna-data`, `404 ucet-nenalezen \| odmena-nenalezena`, `409 odmena-vyplacena`, `413`, `415` |
+| `GET /api/eshop/pletarky/:userId/penezenka/:id/pdf` | `200` PDF | `404 ucet-nenalezen \| odmena-nenalezena` |
 
 #### POST /api/eshop/pletarky
 
@@ -689,7 +706,16 @@ Souhlas s podmínkami spolupráce z účtu pletařky:
 #### POST /api/eshop/pletarky/:userId/odvolat
 
 Odvolání souhlasu („Zrušit registraci pletařky“), tělo `{}` →
-`200 { "ok": true }`. Zákaznický účet zůstává.
+`200 { "ok": true, "archivovano": true }`. Zákaznický účet zůstává.
+
+- `archivovano`: uložily se její smlouvy, nabídky nebo odmítnutí do archivu
+  (`pletarky_archiv`)? `true` jen u pletařky, která odsouhlasila podmínky
+  spolupráce a na nějakou poptávku odpověděla. Archiv drží její jméno, e-mail,
+  IČO, cenu, termín a u smlouvy závazné potvrzení a průběh zakázky, ne text
+  jejích zpráv ani fotky: smlouvy 10 let od konce roku, ve kterém zakázka
+  skončila, nabídky a odmítnutí 5 let od konce roku, kdy je poslala, souhlasy
+  s podmínkami stejně dlouho jako to poslední z nich. `false` = po registraci
+  v archivu nezůstalo nic.
 
 - Profil ve stavu `spolupracuje` zmizí i s ukázkami práce (soubory se smažou
   až po zápisu); pletařka se pak může z účtu registrovat znovu.
@@ -697,10 +723,15 @@ Odvolání souhlasu („Zrušit registraci pletařky“), tělo `{}` →
   osobních údajů profilu. Nová registrace téhož účtu pak skončí
   `409 uz-pletarka`, dokud záznam po lhůtě nesmaže obsluha.
 - S rozpracovanou zakázkou (vybraná, poptávka není hotová ani zrušená)
-  `409 aktivni-zakazka` a nic se nesmaže. Profil půjde smazat, až bude
-  poptávka hotová nebo zrušená.
-- V obou případech zmizí práce uložené v účtu i s fotkami, ukázky práce
-  a text jejích dotazů i zpráv k odpovědím. Společné
+  nebo s odměnou, kterou jsme jí ještě nezaplatili, `409 aktivni-zakazka`
+  a nic se nesmaže. Profil půjde smazat, až bude poptávka hotová nebo
+  zrušená a odměna vyplacená. Stejně to skončí, když jí zrovna odchází
+  závazné potvrzení nebo k jejímu dokladu ještě nevzniklo PDF.
+- V obou případech zmizí práce uložené v účtu i s fotkami, ukázky práce,
+  text jejích dotazů i zpráv k odpovědím, souhlasy s podmínkami, zprávy
+  k zakázkám, štítky s přízí a údaje k výplatě. Odměny a doklady k nim
+  zůstanou, v Peněžence je účet uvidí dál. Dotaz zodpovězený před závazným potvrzením
+  zůstane v archivu, protože je součástí toho potvrzení. Společné
   upřesnění, které vzniklo z odpovědi na její dotaz, zůstane ostatním: její
   údaje v něm nejsou. K otevřeným poptávkám, na které byla oslovená, se do
   historie zapíše, že její oslovení už neplatí, a kde měla nabídku nebo dotaz
@@ -837,7 +868,10 @@ Položka jako v seznamu a navíc:
     "kdy": "2027-01-12T08:30:00.000Z", "cena": 1800, "termin": "2027-02-15", "terminPosunuty": false, "terminDomluveny": false,
     "prize": "Merino 50 g × 6", "prizeDo": "2027-01-22", "verze": "2027-01-04"
   },
-  "prizePrijata": null, "upleteno": null, "doplnit": "", "stitekPovinny": true, "splatnost": null,
+  "odmenaStav": null,
+  "prizePrijata": "2027-01-21", "upleteno": null, "doplnit": "",
+  "fotky": [{ "id": "2c7e9a1b4d5f4a6e8b3c0d1e2f3a4b5c", "druh": "kus" }], "stitekPovinny": true,
+  "zasilka": null, "splatnost": null, "lzePrize": true, "lzeUpleteno": true,
   "otazky": [{
     "id": "4f1c9f6a0d5b4c7e8a2b3c4d5e6f7a8b", "text": "Jak dlouhý má být rukáv?", "polozena": "2026-12-07T11:00:00.000Z",
     "vlastni": true, "zapsalaDilna": false, "odpoved": "Do zápěstí.", "odpovezeno": "2026-12-07T12:30:00.000Z", "nova": true
@@ -883,14 +917,38 @@ Položka jako v seznamu a navíc:
   nezruší. `kdy` je čas potvrzení (ISO), `prize` text s řádky oddělenými `\n`,
   `prizeDo` den, do kdy příze dorazí (`null`, když už před potvrzením odešla),
   `verze` znění podmínek, kterým se zakázka řídí.
+- `odmenaStav` říká, jestli už o odměně za zakázku někdo rozhodl: `null` = ještě
+  ne, `schvalena` (doklad je vystavený, peníze odejdou do splatnosti),
+  `zaplacena`, nebo `neni` (rozhodli jsme, že za ni odměna není). Jakmile není
+  `null`, nesmí e-shop u zakázky slibovat, že odměnu teprve pošleme nebo že se
+  na ní domluvíme, ani podle `odmena` u zrušené (níž): kolik to je a kdy, má
+  Peněženka. Má ho každý detail. Jiné než `null` je jen u vybrané a u zrušené se
+  závazným potvrzením, zrušený doklad ho vrátí na `null`.
 - `prizePrijata` je den, kdy příze dorazila, `upleteno` čas, kdy kus dokončila
   (ISO), `doplnit` text od Dílny, co má ke kusu doplnit (`""`, když nic).
-  `stitekPovinny`: na kusu musí být štítek na výrobek, u zakázky bez závazného
-  potvrzení nemusí. `splatnost` je den, do kdy dostane odměnu: 14 dnů od
-  převzetí zákazníkem, nejpozději 30 dnů od předání dopravci.
+  `splatnost` je den, do kdy dostane odměnu: 14 dnů od převzetí zákazníkem,
+  nejpozději 30 dnů od předání dopravci.
+- `fotky` jsou fotky hotového kusu (`druh: "kus"`) a přišitého štítku na výrobek
+  (`"stitek"`) v pořadí přidání, `id` je `:fid`. Jen u vybrané, jinak `[]`.
+  `stitekPovinny: true` = k Mám upleteno je potřeba i fotka štítku, protože jsme
+  ho slíbili přibalit k přízi (závazné potvrzení s `prizeDo`). U zakázky bez
+  potvrzení, nebo když příze odešla už před ním, potřeba není.
+- `lzePrize`: jde zapsat příchod příze. `lzeUpleteno`: jde přidat a smazat fotky
+  a oznámit, že je upleteno. Obojí jen u vybrané, která má závazné potvrzení,
+  nebo má přízi už na cestě (poptávka Příze odeslaná; u zakázky rozjeté před
+  zavedením potvrzení stačí platný štítek s přízí nebo číslo balíku objednávky,
+  který jde přímo k ní), i když mezitím přestala spolupracovat. Po Mám upleteno
+  jsou `false`, a když obsluha kus vrátí k doplnění, zase `true` a `upleteno`
+  je `null`.
+- `zasilka` je zásilka, ve které kus jede k zákazníkovi: `{ "cislo", "predano",
+  "doruceno" }`, časy ISO nebo `null`. `null` = kus k zákazníkovi ještě nesmí,
+  nebo číslo zásilky nemá. Číslo balíku s přízí to není nikdy. Jméno zákazníka,
+  jeho výdejní místo ani podací štítek v odpovědích nejsou, štítek chodí
+  pletařce e-mailem.
 - Zúžená položka (po rozhodnutí bez výběru) zůstane zúžená, bez `zadani`,
-  předloh, dotazů, obou polí o práci i toho, co se týká kusu. Navíc proti
-  seznamu má jen `podminky`, `lzeProdlouzit: false` a `zavazna`. Zrušená se
+  předloh, dotazů, obou polí o práci i toho, co se týká kusu (příze, fotky,
+  zásilka, `lzePrize`, `lzeUpleteno`). Navíc proti
+  seznamu má jen `podminky`, `lzeProdlouzit: false`, `zavazna` a `odmenaStav`. Zrušená se
   závazným potvrzením k tomu nese, jak jsme skončili, stejně jako v e-mailu:
   - `duvodZruseni`: `vymena` (zakázku zadáme jinde), nebo `zruseni` (zrušila se
     celá poptávka);
@@ -993,6 +1051,78 @@ One SEIL ho nikde neukazuje.
 Jde u každé plné zakázky, i hotové. `200 { "ok": true }`; neplatný čas
 `400 neplatna-data`, cizí nebo zúžená zakázka `404 zakazka-nenalezena`.
 
+#### POST /api/eshop/pletarky/:userId/poptavky/:rid/prize
+
+Příze dorazila (`src/pletarky-kus.js`): `{ "dne": "2027-01-21" }`.
+
+- `dne` je den (`YYYY-MM-DD`) od závazného potvrzení po dnešek, pražské datum.
+  Bez potvrzení, nebo když příze odešla už před ním (`prizeDo` je `null`),
+  platí od výběru pletařky. `null` zapsaný den zruší.
+- O kolik dnů příze dorazila později než `prizeDo`, o tolik se posune termín
+  (`zavazna.termin`, `terminPosunuty`), i po změně jen ceny. Termín domluvený
+  po potvrzení zůstane.
+- Poptávka Objednaná přejde na Příze odeslaná. Zrušený zápis ji nevrátí.
+- Jde za podmínek `lzePrize`. `200` vrátí zakázku jako `GET …/:rid`. Zápis je
+  v historii poptávky, týž den podruhé nic nezmění.
+
+| Stav | `kod` |
+|---|---|
+| `400` | `neplatna-data`: `error` vyjmenuje vadná pole („Neplatná data zakázky: dne“), nebo tělo není platný JSON |
+| `404` | `pletarka-nenalezena`, `zakazka-nenalezena` |
+| `409` | `zakazka-uzavrena`: vybraná není, závazné potvrzení ještě nemá, kus už je upletený, nebo smí k zákazníkovi |
+| `413` | `prilis-velke`: tělo nad 64 KB (před čtením těla) |
+| `415` | `nepodporovany-typ`: jiný `Content-Type` než `application/json` |
+
+#### Fotky hotového kusu: `…/poptavky/:rid/fotky`
+
+Fotky, které k zakázce posílá vybraná pletařka, než oznámí, že má upleteno.
+Vidí je jen ona a obsluha na kartě poptávky. Když zakázku dostane jiná, starou
+sadu nová nevidí a té původní se přestane vydávat.
+
+**`POST …/fotky`** přidá jednu fotku: `{ "druh": "kus", "obsahBase64": "…" }`.
+
+- `druh` je `kus` (hotový kus) nebo `stitek` (přišitý štítek). Nejvýš 6 fotek
+  kusu a 2 štítku, další `409 fotky-plno`.
+- JPEG, PNG nebo WebP podle prvních bajtů, nejvýš 5 MB po dekódování a 50 Mpx,
+  celé tělo nejvýš 8 MB. Uloží se jako nový JPEG bez metadat (tedy i bez polohy)
+  stejně jako fotka práce níž, odpověď může trvat i desítky sekund.
+- Táž fotka téhož druhu podruhé nepřibude, `200`, i když je mezitím plno nebo
+  je kus upletený. U kusu i u štítku zároveň být smí.
+- Jde za podmínek `lzeUpleteno`. `201` i `200` vrátí zakázku jako `GET …/:rid`.
+
+**`POST …/fotky/:fid/smazat`**, tělo `{}`, smaže fotku i se souborem a vrátí
+zakázku. Jde za podmínek `lzeUpleteno`, podruhé `404 nenalezeno`.
+
+**`GET …/fotky/:fid`** pošle uloženou fotku, s `?velikost=nahled` zmenšenou,
+se stejnými hlavičkami jako fotka práce. Jen dokud je zakázka její
+(`stavRozeslani: "vybrana"`), jinak `404`.
+
+| Stav | `kod` |
+|---|---|
+| `400` | `neplatna-data`: `error` vyjmenuje vadná pole („Neplatná data zakázky: druh, obsahBase64“), nebo tělo není platný JSON |
+| `404` | `pletarka-nenalezena`, `zakazka-nenalezena`; `nenalezeno`: fotka u zakázky není, nebo chybí její soubor |
+| `409` | `zakazka-uzavrena`: vybraná není, závazné potvrzení ještě nemá, kus už je upletený, nebo smí k zákazníkovi; `fotky-plno` |
+| `413` | `prilis-velke`: tělo nad 8 MB, u smazání nad 64 KB (před čtením těla), nebo fotka nad 5 MB po dekódování |
+| `415` | `nepodporovany-typ`: jiný `Content-Type` než `application/json`; `obrazek-nejde`: obsah není JPEG, PNG ani WebP, nejde přečíst, nebo má přes 50 Mpx |
+| `503` | `obrazky-nedostupne`: fotky teď nejde zpracovat, zkusit později |
+
+#### POST /api/eshop/pletarky/:userId/poptavky/:rid/upleteno
+
+Mám upleteno, tělo `{}`. Potřebuje aspoň jednu fotku kusu, a když je
+`stitekPovinny: true`, i jednu štítku. Obsluze přijde upozornění, ať fotky
+zkontroluje. Potom kus vrátí k doplnění (`krok` `doplnit`, pletařka dostane
+e-mail), nebo ho pošle zákazníkovi a pletařka dostane e-mailem číslo zásilky.
+
+`200` vrátí zakázku jako `GET …/:rid`. Oznámení je v historii poptávky, druhé
+klepnutí nic nezmění.
+
+| Stav | `kod` |
+|---|---|
+| `404` | `pletarka-nenalezena`, `zakazka-nenalezena` |
+| `409` | `zakazka-uzavrena`: vybraná není, závazné potvrzení ještě nemá, nebo kus smí k zákazníkovi i bez oznámení; `fotky-chybi`: chybí fotka kusu nebo štítku |
+| `413` | `prilis-velke`: tělo nad 64 KB (před čtením těla) |
+| `415` | `nepodporovany-typ`: jiný `Content-Type` než `application/json` |
+
 #### Práce pletařky: `…/:userId/reference`
 
 Fotky a popis toho, co pletařka upletla, uložené v jejím účtu
@@ -1086,6 +1216,158 @@ a typ fotky (`400`, `413`, `415`); opakování (`200`); `reference-zamcene`;
 zakázka (`zakazka-nenalezena`, `zakazka-ma-referenci`); počet
 (`reference-plno`, `fotky-plno`); převod fotky (`obrazek-nejde`,
 `obrazky-nedostupne`).
+
+#### Peněženka: `…/:userId/penezenka`
+
+Co pletařka plete, kolik a kdy dostane, co už přišlo a kam peníze poslat
+(`src/pletarky-penezenka.js`, tabulky `pletarky_odmeny`
+a `pletarky_vyplatni_udaje`).
+
+- `:userId` je registrovaný a aktivní účet tohoto e-shopu, jinak
+  `404 ucet-nenalezen`. Odměny patří k účtu: vidí je i pletařka, která
+  registraci zrušila nebo s námi přestala spolupracovat. Z jiného e-shopu ani
+  k jinému účtu tu nic není.
+- Všechny odpovědi mají `Cache-Control: no-store`, soubor PDF `private, no-store`.
+- Číslo účtu odchází jen jako konec s bankou (`5399/0800`). Celé číslo, IBAN,
+  údaje zákazníka, kdo odměnu schválil ani důvod psaný pro obsluhu v odpovědi
+  nikdy nejsou.
+- Dny jsou `YYYY-MM-DD` v pražském čase, částky čísla v Kč, i s haléři.
+
+**`GET …/penezenka`**
+
+```json
+{
+  "profil": true,
+  "udaje": {
+    "jmeno": "Jana Vymyšlená", "ulice": "Dlouhá 12", "mesto": "Jihlava", "psc": "58601", "narozeni": "1958-03-12",
+    "ucetKonec": "5399/0800", "ico": "", "platceDph": false, "vyuctovani": null, "vyuctovaniZneni": null,
+    "doklad": "doklad", "chybi": []
+  },
+  "fakturaKam": "info@example.cz",
+  "rozpracovano": [],
+  "kVyplate": [{
+    "id": "4f1c9f6a0d5b4c7e8a2b3c4d5e6f7a8b", "rid": 41, "zakazka": "POP27-0012", "nazev": "Čepice",
+    "castka": 800, "kVyplate": 800, "stav": "platba", "splatnost": "2027-04-01", "fakturaDo": null, "vyplaceno": null,
+    "cislo": "OD27-0001", "ucetKonec": "5399/0800", "pdf": true, "nesouhlas": false
+  }],
+  "vyplaceno": [{ "rok": 2027, "soucet": 1600, "polozky": [ … ] }]
+}
+```
+
+- `profil`: má registraci pletařky. Bez ní je `udaje` `null`, `rozpracovano`
+  prázdné a zbydou odměny, které už vznikly. Účet, který pletařkou nikdy nebyl,
+  má `profil: false` a tři prázdné seznamy, ne chybu.
+- `udaje` jsou údaje k výplatě. Nevyplněný text je `""`, `narozeni`
+  a `ucetKonec` `null`. `ico` a `platceDph` jsou z profilu a mění se jinde.
+  - `doklad` je druh, který by dostala teď: `doklad` (Doklad o odměně, bez
+    IČO), `vyuctovani` (vystavíme ho za ni, s IČO a jejím souhlasem), nebo
+    `faktura` (vlastní, bez souhlasu a každý plátce DPH).
+  - `chybi` je, co k němu ještě potřebujeme: `jmeno`, `adresa`, `narozeni`,
+    `ucet`. Prázdné = nic.
+  - `vyuctovani` je den souhlasu s vyúčtováním a `vyuctovaniZneni` datum znění,
+    se kterým souhlasila. Bez platného souhlasu jsou obě `null`.
+- `fakturaKam` je adresa pro vlastní faktury: E-mail pro faktury z nastavení
+  e-shopu, jinak jeho adresa pro odpovědi. `null` = e-shop nemá ani jednu.
+- `rozpracovano`: zakázky se závazným potvrzením, na kterých pracuje, než kus
+  předá dopravci. Rezervace tu nejsou. `kVyplate`: odměny, na které má nárok
+  a ještě nepřišly, i před schválením, podle `splatnosti`, bez dne na konci.
+  `vyplaceno`: po letech podle dne platby, nejnovější první, `soucet` je to, co
+  přišlo na účet (`kVyplate`).
+- Každá zakázka je nejvýš v jednom seznamu. Za co odměna není (`neni`) a co se
+  zrušilo, tu není vůbec.
+
+Položka má ve všech seznamech stejná pole, co není známé, je `null`:
+
+| Pole | Co to je |
+|---|---|
+| `id` | odměna, pro `…/:id/pdf` a `…/:id/nesouhlas`. Má ho jen schválená |
+| `rid` | zakázka pro `…/poptavky/:rid`, jen když ji pletařka v účtu otevře |
+| `zakazka`, `nazev` | číslo zakázky a co upletla |
+| `castka`, `kVyplate` | odměna bez DPH a kolik přijde na účet. Obojí `null`, dokud se na částce teprve domluvíme (`domluva`) |
+| `stav` | viz níž |
+| `splatnost` | do kdy odměna přijde |
+| `fakturaDo` | do kdy má poslat vlastní fakturu, jen než ji máme |
+| `vyplaceno` | den, kdy peníze odešly |
+| `cislo` | číslo dokladu |
+| `ucetKonec` | účet z dokladu; dokud doklad není, ten z údajů |
+| `pdf` | doklad jde stáhnout |
+| `nesouhlas` | napsala, že v dokladu něco nesedí, a ještě jsme to nevyřídili |
+
+`stav`, platí první řádek, který sedí:
+
+| `stav` | Kdy |
+|---|---|
+| `vyplacena` | zaplaceno |
+| `platba` | schválená, doklad je vystavený |
+| `rozpracovana` | kus ještě nepředala |
+| `domluva` | po zrušení nebo výměně se o části odměny teprve domluvíme |
+| `udaje` | v `udaje.chybi` něco je |
+| `faktura` | čekáme na její fakturu |
+| `schvaleni` | doklad teprve připravíme |
+
+Schválená odměna (`platba`, `vyplacena`) má částky, `splatnost`, `cislo`
+i `ucetKonec` ze svého dokladu, ne z dnešních údajů. Když se u stavu `platba`
+liší `ucetKonec` položky od `udaje.ucetKonec`, změnila si pletařka účet až po
+vystavení dokladu: peníze na něj neodejdou, dokud to s ní nevyřídíme.
+
+**Zápisy** (`POST`, tělo do 64 KB) vracejí celou Peněženku stejně jako `GET`.
+E-mail ani upozornění obsluze na odpověď nečekají.
+
+**`POST …/penezenka/udaje`** uloží údaje k výplatě:
+
+```json
+{ "jmeno": "Jana Vymyšlená", "ulice": "Dlouhá 12", "mesto": "Jihlava", "psc": "586 01", "narozeni": "1958-03-12", "ucet": "19-2000145399/0800" }
+```
+
+- Pole, které v těle chybí, zůstane uložené. Beze změny účtu se `ucet` neposílá:
+  e-shop zná jen jeho konec.
+- Po uložení musí být vyplněné všechno, co chce její `doklad`, jinak
+  `400 neplatna-data` a neuloží se nic. S IČO se datum narození neukládá.
+- `ucet` je české číslo účtu nebo český IBAN, i s mezerami
+  ([pravidla](#české-číslo-účtu)). Jinak `400 ucet-neplatny`.
+- Když se vyplněný účet změní na jiný, pletařka dostane e-mail „Změnilo se číslo
+  účtu pro výplatu“. Týž účet podruhé ani první vyplnění nic neposílá.
+- Bez registrace pletařky `404 pletarka-nenalezena`.
+
+**`POST …/penezenka/vyuctovani`** `{ "souhlas": true, "zneni": "2026-12-28" }`:
+souhlas, ať vyúčtování vystavujeme za ni. `zneni` je datum znění, které měla před
+sebou; které právě platí, hlídá e-shop. `{ "souhlas": false }` ho zruší. Platí
+pro další doklady, vystavené se nemění. Bez IČO a u plátce DPH
+`400 neplatna-data`, bez registrace `404 pletarka-nenalezena`.
+
+**`POST …/penezenka/:id/nesouhlas`** `{ "text": "Adresa je stará." }`: v dokladu
+něco nesedí. 1 až 1000 znaků, smí mít víc řádků. Jen doklad od nás, který ještě
+není zaplacený: zaplacený je `409 odmena-vyplacena`, vlastní faktura
+`404 odmena-nenalezena`. Nový text přepíše starý a obsluha dostane upozornění,
+stejný text podruhé ne. Text samotný Peněženka nevrací.
+
+**`GET …/penezenka/:id/pdf`** pošle doklad (`Content-Type: application/pdf`,
+`Content-Disposition: inline` se jménem `Doklad-o-odmene-OD27-0001.pdf` nebo
+`Vyuctovani-2027-012-003.pdf`). Cizí, zrušený, bez PDF a vlastní faktura jsou
+`404 odmena-nenalezena`, jde to poznat předem z `pdf`.
+
+| Stav | `kod` |
+|---|---|
+| `400` | `neplatna-data`: `error` vyjmenuje vadná pole („Neplatná data Peněženky: psc, ucet“), nebo tělo není platný JSON; `ucet-neplatny` |
+| `404` | `ucet-nenalezen`; `pletarka-nenalezena`: zápis chce registraci pletařky; `odmena-nenalezena` |
+| `409` | `odmena-vyplacena` |
+| `413` | `prilis-velke`: tělo nad 64 KB (před čtením těla) |
+| `415` | `nepodporovany-typ`: jiný `Content-Type` než `application/json` |
+
+##### České číslo účtu
+
+Pravidla jsou v `src/cislo-uctu.js`, web e-shopu má svoji kopii a obě mají
+v testu stejné příklady. Kdyby se rozešly, platí One SEIL: peníze odcházejí
+podle něj. Bere se předčíslí (nepovinné, nejvýš 6 číslic), číslo (2 až 10
+číslic) a kód banky (4 číslice), nebo český IBAN, obojí i s mezerami. Překlep
+a prohozené číslice kontrola pozná, špatný kód banky ne. Konec účtu se proto
+všude ukazuje i s bankou, ať si chyby všimne člověk.
+
+| Vstup | Výsledek |
+|---|---|
+| `19-2000145399/0800`, ` 19 - 2000145399 / 0800 `, `000019-2000145399/0800`, `CZ65 0800 0000 1920 0014 5399` | `19-2000145399/0800`, IBAN `CZ6508000000192000145399`, konec `5399/0800` |
+| `2000145399/0800` | `2000145399/0800`, IBAN `CZ7908000000002000145399`, konec `5399/0800` |
+| `19-2000145398/0800` (překlep), `19-2000154399/0800` (prohozené číslice), `2000000003/2010`, `0/0800`, `19-2000145399/800`, `CZ66 0800 0000 1920 0014 5399`, `DE89 3704 0044 0532 0130 00`, `20001453990800`, prázdné | `400 ucet-neplatny`, prázdné `400 neplatna-data` |
 
 #### Opačným směrem: pozvánka k heslu
 

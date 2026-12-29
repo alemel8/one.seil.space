@@ -4,7 +4,7 @@ import { brandForShopId } from '../brand.js';
 import { sendPushToAll } from '../push.js';
 import { renderSeriesNumber } from '../series-format.js';
 import { fetchPacketLabelPdf, fetchPacketLabelsNaSirku, otocStitekNaSirku, jePrevzataDopravcem, popisStavuZasilky } from '../packeta.js';
-import { SLEDOVAT_DNI } from '../sledovani-zasilek.js';
+import { DORUCENI_KUSU_DNI, SLEDOVAT_DNI } from '../sledovani-zasilek.js';
 import { popisPripominky } from '../pripominka-platby.js';
 import {
   DUVODY_POZASTAVENI, ExpediceBeziError, duvodZadrzeni, duvodyNaDetailu, kadenceEshopu, najdiObjednavkyKExpedici, normalizujCisloZasilky,
@@ -35,11 +35,15 @@ import { PRAVO_POPTAVKY, poptavkaViditelna } from '../poptavky.js';
 import { nactiEkonomikuObjednavky } from '../ekonomika-objednavky.js';
 import { nactiPotvrzeniPlatby, popisPotvrzeniPlatby } from '../potvrzeni-platby.js';
 import { adresaObjednavky, potrebyZalozky, zalozkaObjednavky, zalozkyObjednavky } from '../detail-objednavky.js';
-import { volbyStavu } from '../stav-objednavky.js';
+import { vetaZrusteIPoptavku, volbyStavu } from '../stav-objednavky.js';
+import { balikZakazky, poslatZakaznikovi, zakazkaObjednavky } from '../pletarky-kus.js';
+import { UZAVRENE } from '../pletarky-podminky.js';
+import { balikNeseKus } from '../pletarky-postup.js';
 import { K_VYRIZENI, STAVY_PREHLEDU, stavPrehleduSql } from '../stav-prehledu.js';
 import { rezimUprav } from '../upravy.js';
 import { sklademKObjednavce } from '../skladem-objednavky.js';
 import { escapujLike } from '../hledani.js';
+import { rozesilkaObjednavky } from '../rozesilky-vysledky.js';
 import { katalogProVyber, maKatalogObjednavky } from '../katalog-objednavky.js';
 import { shodaEtagu } from '../katalog.js';
 import {
@@ -56,18 +60,21 @@ const PRAZSKY_CAS = new Intl.DateTimeFormat('cs-CZ', {
  * detailu. `ceka` = automat ji vyřídí sám, až Zásilkovna převezme balík.
  * Stejné pravidlo jako najdiSledovaneZasilky(): faktura u nevyřízené
  * objednávky automat zastaví, kromě objednávky z nabídky, která fakturu
- * dostává už po zaplacení zálohovky.
+ * dostává už po zaplacení zálohovky. Zakázka na míru (`nese_kus`) do skladu
+ * nejde, vyřídí ji balík s hotovým kusem (najdiZakazkyKVyrizeni()).
  */
 function sledovaniZasilky(order, { maFakturu, zNabidky = false, now = new Date() }) {
   const sledovanaDo = order.warehouse_sent_at
     ? new Date(order.warehouse_sent_at).getTime() + SLEDOVAT_DNI * 86_400_000
     : 0;
+  const sBalikem = order.nese_kus
+    ? !order.doruceno_at || now.getTime() < new Date(order.doruceno_at).getTime() + DORUCENI_KUSU_DNI * 86_400_000
+    : Boolean(order.warehouse_sent_at && order.tracking_number) && (!maFakturu || zNabidky) && now.getTime() < sledovanaDo;
   return {
     stav: order.packet_status ? popisStavuZasilky(order.packet_status, order.packet_status_text) : '',
     kdy: order.packet_status_at ? PRAZSKY_CAS.format(new Date(order.packet_status_at)) : '',
     prevzato: jePrevzataDopravcem({ codeText: order.packet_status }),
-    ceka: Boolean(order.warehouse_sent_at && order.tracking_number) && (!maFakturu || zNabidky) && !order.auto_fulfilled_at
-      && !['Vyřízena', 'Stornována'].includes(order.status) && now.getTime() < sledovanaDo,
+    ceka: sBalikem && !order.auto_fulfilled_at && !['Vyřízena', 'Stornována'].includes(order.status),
     vyrizenoAutomaticky: order.auto_fulfilled_at ? PRAZSKY_CAS.format(new Date(order.auto_fulfilled_at)) : '',
     chyba: order.auto_fulfill_error || '',
   };
@@ -1038,10 +1045,13 @@ export default async function toneracekRoutes(fastify) {
       pevne: shop ? { eshop: shop.slug } : {},
     });
     // Druh běhu kvůli tooltipu ve sloupci Sklad: ranní, nebo ruční. Zakázka
-    // na míru kvůli němu taky: její příze nejde zákazníkovi, ale pletařce.
+    // na míru kvůli němu taky: její příze nejde zákazníkovi, ale pletařce,
+    // a s hotovým kusem v balíku (jako zakazkaPletarkySql) se vyřídí sama.
     const orders = await sql`
       SELECT x.*, d.kind AS sklad_beh,
-             EXISTS (SELECT 1 FROM nabidky n WHERE n.shop_order_id = x.id AND n.na_miru) AS na_miru
+             EXISTS (SELECT 1 FROM nabidky n WHERE n.shop_order_id = x.id AND n.na_miru) AS na_miru,
+             EXISTS (SELECT 1 FROM nabidky n
+                      WHERE n.shop_order_id = x.id AND n.stav = 'schvalena' AND n.na_miru AND n.doruceni = 'zakaznik') AS nese_kus
       FROM (${zaklad}) x
       LEFT JOIN warehouse_dispatches d ON d.id = x.warehouse_dispatch_id
       ${skladWhere}
@@ -1209,18 +1219,32 @@ export default async function toneracekRoutes(fastify) {
     } catch (err) {
       request.log.error({ err, orderId: order.id }, 'Skladem u položek objednávky se nepodařilo spočítat');
     }
-    const [invoice]    = await sql`SELECT id, number, type, status, total_amount, currency FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'issued' LIMIT 1`;
+    const [invoice]    = await sql`SELECT id, number, type, status, total_amount, currency, doklad_k_platbe FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'issued' ORDER BY doklad_k_platbe, created_at LIMIT 1`;
     // Storno objednávky s fakturou nabídne dobropis na to, co z faktury zbývá
     // (rozhodnutí majitele 17. 12. 2026, src/dobropisy.js). Bez faktury nic.
     const { dobropisovatelnaFaktura } = await import('./invoices.js');
     const oprava       = await dobropisovatelnaFaktura(sql, invoice);
-    const [proforma]   = await sql`SELECT id, number, status, issue_date FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'proforma' LIMIT 1`;
+    const [proforma]   = await sql`SELECT id, number, status, issue_date, paid_date FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'proforma' LIMIT 1`;
+    // Zaplaceno předem a bez faktury: storno nabídne doklad k přijaté platbě a dobropis.
+    const { prijataPlatba, CHYBY_DOKLADU_K_PLATBE } = await import('../doklad-k-platbe.js');
+    const platba       = prijataPlatba(order, { invoice, proforma });
     // Objednávka ze schválené nabídky: konečná faktura vzniká po zaplacení
     // zálohovky, ne po vyřízení (src/nabidky-po-zaplaceni.js). Jen příznak,
     // číslo nabídky a odkaz ukazuje karta řetězu podle práv.
-    const [zNabidky]   = await sql`SELECT zaplaceno_at, doruceni, na_miru FROM nabidky WHERE shop_order_id = ${order.id} LIMIT 1`;
+    const [zNabidky]   = await sql`
+      SELECT zaplaceno_at, doruceni, na_miru, stav = 'schvalena' AND na_miru AND doruceni = 'zakaznik' AS nese_kus,
+             EXISTS (SELECT 1 FROM shop_poptavky sp WHERE sp.shop_id = ${order.shop_id} AND sp.vyrobni_kroky) AS vyrobni_kroky
+        FROM nabidky WHERE shop_order_id = ${order.id} LIMIT 1`;
     // Zakázka na míru: příze jde pletařce, texty o skladu a balíku jsou jiné.
     order.na_miru      = Boolean(zNabidky?.na_miru);
+    order.nese_kus     = Boolean(zNabidky?.nese_kus);
+    // Vybraná pletařka plete i po stornu objednávky, dokud někdo nezruší poptávku.
+    // Číslo a odkaz jen pro toho, kdo poptávku vidí. Jen e-shop s výrobními kroky.
+    const zakazka      = zNabidky?.vyrobni_kroky ? await zakazkaObjednavky(sql, order.id) : null;
+    const sPletarkou   = Boolean(zakazka?.osloveni_id) && !UZAVRENE.includes(zakazka.stav_poptavky);
+    const vidiPoptavku = sPletarkou && isAllowed(request.user, PRAVO_POPTAVKY)
+      && await poptavkaViditelna(sql, request.user, zakazka.poptavka_id);
+    const poptavka     = sPletarkou ? { cislo: vidiPoptavku ? zakazka.cislo : '', upleteno: zakazka.upleteno_at !== null } : null;
     // Připomínka platby převodem (src/pripominka-platby.js, karta Faktura na
     // Dokladech): poslední pokus z historie zálohovky, jinak den, kdy odejde sama.
     const [pripominka] = potreba.pripominka && proforma
@@ -1263,7 +1287,8 @@ export default async function toneracekRoutes(fastify) {
     // balíku, nebo proč nejde. Výsledek podání (?balik=<kód>) jen jako kód,
     // číslo zásilky a text chyby z databáze. S číslem zásilky už chybová
     // hláška neplatí (souběh: číslo dorazilo PATCHem webu po chybě).
-    const balik        = await stavBalikuProDetail(sql, order);
+    // U zakázky na míru se balík podá, až je kus hotový (src/pletarky-kus.js).
+    const balik        = balikZakazky(zakazka, await stavBalikuProDetail(sql, order));
     let balikHlaska    = request.query.balik
       ? hlaskaBaliku(String(request.query.balik), { cislo: order.tracking_number, chyba: balik.posledni?.chyba, order })
       : null;
@@ -1306,7 +1331,7 @@ export default async function toneracekRoutes(fastify) {
     const volby        = volbyStavu(order, {
       stavy: ORDER_STATUSES, invoice: invoice || null, proforma: proforma || null, balik,
       bezZbozi: Boolean(order.bez_zbozi), maSklad, skladPo, kadence, sledovani, nakupy,
-      dobropis: oprava && oprava.zbyva > 0 ? oprava : null,
+      dobropis: oprava && oprava.zbyva > 0 ? oprava : platba ? { kPlatbe: true } : null, poptavka,
     });
 
     // Úprava položek (src/uprava-objednavky.js, migrace 104): editor jen na
@@ -1333,10 +1358,14 @@ export default async function toneracekRoutes(fastify) {
       pageTitle: `Objednávka #${order.order_number}`,
       currentPath: '/ucetnictvi/objednavky', user: request.user,
       order, items, invoice: invoice || null, proforma: proforma || null, skladem,
+      // Ze které rozesílky objednávka přišla (src/rozesilky-vysledky.js), v záhlaví.
+      zEmailu: await rozesilkaObjednavky(sql, order.id),
       // Storno s fakturou nabídne v okně storna dobropis na zbytek faktury
       // (src/dobropisy.js, rozhodnutí majitele 17. 12. 2026).
-      dobropisPriStornu: oprava && oprava.zbyva > 0 ? { zbyva: oprava.zbyva, currency: invoice.currency } : null,
-      chybaDobropisu: request.query.dobropis ? (await import('../dobropisy.js')).CHYBY_DOBROPISU[String(request.query.dobropis)] || '' : '',
+      dobropisPriStornu: oprava && oprava.zbyva > 0 ? { zbyva: oprava.zbyva, currency: invoice.currency }
+        : platba ? { zbyva: platba.castka, currency: platba.mena, kPlatbe: true } : null,
+      platbaBezDokladu: order.status === 'Stornována' ? platba : null,
+      chybaDobropisu: request.query.dobropis ? (await import('../dobropisy.js')).CHYBY_DOBROPISU[String(request.query.dobropis)] || CHYBY_DOKLADU_K_PLATBE[String(request.query.dobropis)] || '' : '',
       pripominka: potreba.pripominka ? popisPripominky({ order, proforma, pripominka }) : null,
       // Potvrzení přijaté platby zákazníkovi (src/potvrzeni-platby.js, migrace 094).
       potvrzeniPlatby,
@@ -1353,9 +1382,11 @@ export default async function toneracekRoutes(fastify) {
       cestaObjednavekZbozi: smiNakup(request.user, 'vydana_objednavka') ? DRUHY_NAKUPU.vydana_objednavka.cesta : null,
       sledovani,
       zNabidky: zNabidky || null,
+      zrusitPoptavku: poptavka && order.status === 'Stornována'
+        ? { veta: vetaZrusteIPoptavku(poptavka.cislo, poptavka), adresa: vidiPoptavku ? `/ucetnictvi/poptavky/${zakazka.poptavka_id}#pletarky` : '' } : null,
       // Z nabídky bez řádku zboží (jen práce a doprava): do skladu nejde,
-      // Vyřízenou ji označí obsluha. Táž podmínka jako expedice a seznam
-      // (bezZboziSql v src/expedice.js).
+      // Vyřízenou ji označí obsluha, zakázku na míru sledování zásilek. Táž
+      // podmínka jako expedice a seznam (bezZboziSql v src/expedice.js).
       bezZbozi: Boolean(order.bez_zbozi),
       retez, prevod, VYSLEDKY_PREVODU,
       balik, balikHlaska, ZDROJE_BALIKU,
@@ -1402,6 +1433,8 @@ export default async function toneracekRoutes(fastify) {
   // objednávky, záznam pokusu). Nezaplacené objednávce se balík nepodá,
   // kontrola pokrytí zálohovky platbami tu není (rozhoduje obsluha).
   // Výsledek jde do ?balik=<kód> (HLASKY_BALIKU), otevřená záložka se drží.
+  // Zakázce na míru jde v balíku hotový kus: ikona přepne i poptávku na Poslat
+  // zákazníkovi a pletařce odejde číslo zásilky (src/pletarky-kus.js).
 
   fastify.post('/ucetnictvi/objednavky/:id/podat-balik', async (request, reply) => {
     if (!request.user) return reply.redirect('/prihlasit');
@@ -1410,9 +1443,13 @@ export default async function toneracekRoutes(fastify) {
 
     // Po nejistém výsledku jen s pořadím pokusu, před kterým okno varovalo
     // (skryté pole formuláře, stavBalikuProDetail.nejistyPokus).
-    const v = await podejBalik(sql, request.log, request.params.id, {
-      zdroj: 'rucne', uzivatelId: request.user.id, cekat: true, potvrzenyNejisty: request.body?.nejisty_pokus,
-    });
+    const nejistyPokus = request.body?.nejisty_pokus;
+    const zakazka = await zakazkaObjednavky(sql, request.params.id);
+    const v = zakazka && balikNeseKus(zakazka)
+      ? await poslatZakaznikovi(sql, zakazka.poptavka_id, { uzivatelId: request.user.id, nejistyPokus, jenUpletene: true, log: request.log })
+      : await podejBalik(sql, request.log, request.params.id, {
+        zdroj: 'rucne', uzivatelId: request.user.id, cekat: true, potvrzenyNejisty: nejistyPokus,
+      });
     return reply.redirect(adresaPoPodaniBaliku(request.params.id, request.body?.tab, kodProAdresu(v), request.user));
   });
 
@@ -1489,18 +1526,23 @@ export default async function toneracekRoutes(fastify) {
       const { ChybaDobropisu } = await import('../dobropisy.js');
       const [faktura] = await sql`SELECT * FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'issued' LIMIT 1`;
       const oprava = await dobropisovatelnaFaktura(sql, faktura);
-      if (oprava && oprava.zbyva > 0) {
+      const [zalohova] = faktura ? [] : await sql`
+        SELECT status, paid_date FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'proforma' AND status <> 'Storno' LIMIT 1`;
+      const { ChybaDokladuKPlatbe, prijataPlatba, vystavDokladySeStornem } = await import('../doklad-k-platbe.js');
+      const kPlatbe = !faktura && prijataPlatba(order, { proforma: zalohova });
+      if (kPlatbe || (oprava && oprava.zbyva > 0)) {
         try {
           const poslat = send_email === 'on' || send_email === '1';
-          const { dobropis, odeslani } = await vystavAOdesliDobropis(sql, {
-            invoiceId: faktura.id, duvod: 'storno', email: poslat ? null : '', uzivatelId: request.user.id, log: fastify.log,
-          });
+          const spolecne = { email: poslat ? null : '', uzivatelId: request.user.id, log: fastify.log };
+          const { dobropis, odeslani } = kPlatbe
+            ? await vystavDokladySeStornem(sql, { order, ...spolecne })
+            : await vystavAOdesliDobropis(sql, { invoiceId: faktura.id, duvod: 'storno', ...spolecne });
           fastify.log.info({ id: dobropis.id, number: dobropis.number, orderId: order.id }, 'Dobropis při stornu objednávky');
           const q = new URLSearchParams({ vystaven: '1' });
           if (odeslani) q.set(odeslani.ok ? 'emailSent' : 'emailError', '1');
           return reply.redirect(`/ucetnictvi/vydane-faktury/${dobropis.id}?${q}`);
         } catch (err) {
-          if (!(err instanceof ChybaDobropisu)) throw err;
+          if (!(err instanceof ChybaDobropisu) && !(err instanceof ChybaDokladuKPlatbe)) throw err;
           return reply.redirect(adresaObjednavky(order.id, tab, `dobropis=${encodeURIComponent(err.kod)}`));
         }
       }

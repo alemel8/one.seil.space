@@ -8,12 +8,13 @@
 //   const { id, cislo } = await od.schval(x);               // Doklad o odměně
 //   after(() => od.uklid());
 
+import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { MEDIA_DIR } from '../../src/attachments.js';
 import { pridejDny } from '../../src/prazsky-cas.js';
-import { podkladySchvaleni, schvalitOdmenu, udajeKVyplate } from '../../src/pletarky-odmeny.js';
+import { bezOdmeny, odpojPlatbuOdFaktury, podkladySchvaleni, schvalitOdmenu, udajeKVyplate } from '../../src/pletarky-odmeny.js';
 import { zakazkyKTestu } from './na-miru.js';
 import { pozadavky, prihlas } from './server.js';
 
@@ -56,6 +57,21 @@ export function aresNaoko({ stav = 'plati', platce = false } = {}) {
     return odpoved(200, { zaznamy: [{ zivnosti: [{ druhZivnosti: 'L', ...(stav === 'zanikla' ? { datumZaniku: '2020-01-01' } : {}) }] }] });
   };
   return { dotazy, fetchImpl };
+}
+
+/**
+ * U zakázek pletařky, o jejichž odměně ještě nikdo nerozhodl, zapíše, že za ně
+ * nic nedostane. Do té doby jí profil ani poptávku smazat nejde. Kdo to použije,
+ * uklidí po sobě i pletarky_odmeny.
+ */
+export async function bezOdmen(sql, pletarkaId) {
+  const osloveni = await sql`
+    SELECT id FROM poptavky_pletarky o WHERE pletarka_id = ${pletarkaId} AND stav IN ('vybrana', 'zrusena')
+       AND NOT EXISTS (SELECT 1 FROM pletarky_odmeny odm WHERE odm.osloveni_id = o.id AND odm.stav <> 'storno') ORDER BY id`;
+  for (const { id } of osloveni) {
+    const v = await bezOdmeny(sql, { osloveniId: id, duvod: 'Zkouška' });
+    assert.ok(v.ok || v.duvod === 'narok', JSON.stringify(v));
+  }
 }
 
 export function odmenyKTestu(sql) {
@@ -211,6 +227,23 @@ export function odmenyKTestu(sql) {
     return t.id;
   }
 
+  /** Schválená odměna je vyřízená: doklad má PDF (jen cestu k němu) a je zaplacený. Vrací id pohybu v bance. */
+  async function vyrid(id) {
+    const { receipt_id: uctenkaId, invoice_id: fakturaId, k_vyplate: castka } = await odmena(id);
+    const pdf = `odmena-${r}-${++poradi}.pdf`;
+    if (uctenkaId) await sql`UPDATE receipts SET attachment_path = ${pdf} WHERE id = ${uctenkaId}`;
+    if (fakturaId) await sql`UPDATE accounting_invoices SET attachment_path = ${pdf} WHERE id = ${fakturaId}`;
+    return zaplat({ receipt_id: uctenkaId, invoice_id: fakturaId }, { castka });
+  }
+
+  /** Zruší párování pohybu s dokladem jako stránka Banka: odměna je zase nezaplacená. */
+  const odpojPlatbu = (pohybId) => sql.begin(async (tx) => {
+    const [t] = await tx`SELECT matched_receipt_id, matched_invoice_id FROM accounting_bank_transactions WHERE id = ${pohybId} FOR UPDATE`;
+    if (t.matched_invoice_id) await odpojPlatbuOdFaktury(tx, t.matched_invoice_id, pohybId);
+    if (t.matched_receipt_id) await tx`UPDATE receipts SET bank_tx_id = NULL WHERE id = ${t.matched_receipt_id}`;
+    await tx`UPDATE accounting_bank_transactions SET matched_receipt_id = NULL, matched_invoice_id = NULL WHERE id = ${pohybId}`;
+  });
+
   async function uklid() {
     const vlastni = await sql`SELECT receipt_id, invoice_id FROM pletarky_odmeny WHERE shop_id = ANY(${shopIds})`;
     uctenky.push(...vlastni.map((o) => o.receipt_id).filter(Boolean));
@@ -235,6 +268,6 @@ export function odmenyKTestu(sql) {
 
   return {
     r, eshop, uzivatel, clovek, pletarka, zakazka, dalsi, schval, stranka, odmena, odmeny, udalosti, pocty, uctenka, faktura, uctenkaPodleId, fakturaPodleId,
-    ucetVBance, pohyb, zaplat, uklid,
+    ucetVBance, pohyb, zaplat, vyrid, odpojPlatbu, uklid,
   };
 }

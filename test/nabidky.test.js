@@ -152,6 +152,14 @@ test('poptávka a její nabídky: smazání, lhůta a změna e-shopu', () => {
   assert.equal(prekazkaSmazani(p, [{ stav: 'odeslana' }]), 'nabidkaOdeslana');
   assert.equal(prekazkaSmazani(p, [{ stav: 'odeslana' }, { stav: 'schvalena' }]), 'nabidkaSchvalena');
   assert.equal(prekazkaSmazani({ ...p, shop_order_id: 'o1' }, []), 'objednavka');
+  // Nevyřízená odměna pletařce: přednost má jen to, s čím smazat nepůjde nikdy. Zrušit poptávku ani nabídku by nepomohlo.
+  const odmena = { odmena: true, otevreneOsloveni: true };
+  assert.equal(prekazkaSmazani(p, [], odmena), 'odmena');
+  assert.equal(prekazkaSmazani(p, [{ stav: 'odeslana' }], odmena), 'odmena');
+  assert.equal(prekazkaSmazani(p, [{ stav: 'schvalena' }], odmena), 'nabidkaSchvalena');
+  assert.equal(prekazkaSmazani(p, [], { ...odmena, smlouvaDo: '2036-12-31' }), 'smlouva');
+  assert.equal(prekazkaSmazani({ ...p, shop_order_id: 'o1' }, [], odmena), 'objednavka');
+  assert.equal(prekazkaSmazani(p, [], { otevreneOsloveni: true }), 'pletarky');
   // Rozpracovaná nabídka, která se právě odesílá: e-mail možná už odešel.
   const odesila = { stav: 'rozpracovana', odesila_od: new Date() };
   assert.equal(prekazkaSmazani(p, [odesila]), 'nabidkaOdesilaSe');

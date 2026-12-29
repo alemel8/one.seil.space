@@ -1,0 +1,31 @@
+<%#
+  Den, který k zakázce pletařky zapisuje obsluha (příze dorazila, kus předán, zákazník
+  převzal): formulář s datem a u zapsaného dne i tlačítko, které ho smaže. Pole videno
+  nese den, který stránka ukazuje: mezitím ho mohl zapsat dopravce nebo pletařka.
+
+    include('./pletarky-den', { adresa, den, od, dokdy, popisek, napoveda, otazka, smazat, nePred, nePo })
+
+  adresa        kam se den posílá (…/pletarky/:oid/<co>)
+  den           zapsaný den (YYYY-MM-DD), nebo null; od, dokdy = meze, které pustí server
+  popisek, napoveda   text u pole; nápověda '' = žádná
+  otazka        potvrzení zápisu
+  smazat        potvrzení smazání, '' = den smazat nejde
+  nePred, nePo  den, se kterým se nesmí předběhnout, nebo null (public/js/kus-pletarky.js)
+%>
+<% const pole = adresa.split('/').slice(-2).reverse().join('-'); %>
+<form method="post" action="<%= adresa %>" class="pop-odpoved-form" autocomplete="off" data-potvrdit="<%= otazka %>">
+  <input type="hidden" name="videno" value="<%= den ?? '' %>">
+  <div class="form-group">
+    <label class="form-label" for="<%= pole %>"><%= popisek %></label>
+    <input type="date" name="dne" id="<%= pole %>" class="form-control" min="<%= od %>" max="<%= dokdy %>" required value="<%= den ?? '' %>"<% if (nePred) { %> data-ne-pred="<%= nePred %>"<% } %><% if (nePo) { %> data-ne-po="<%= nePo %>"<% } %>>
+    <% if (napoveda) { %><small class="form-hint"><%= napoveda %></small><% } %>
+  </div>
+  <div><button type="submit" class="btn btn-primary btn-sm">Zapsat den</button></div>
+</form>
+<% if (den && smazat) { %>
+<form method="post" action="<%= adresa %>#pletarky" data-potvrdit="<%= smazat %>">
+  <input type="hidden" name="videno" value="<%= den %>">
+  <input type="hidden" name="dne" value="">
+  <button type="submit" class="btn btn-ghost btn-sm">Smazat zapsaný den</button>
+</form>
+<% } %>

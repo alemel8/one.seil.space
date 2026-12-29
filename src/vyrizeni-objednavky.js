@@ -254,7 +254,7 @@ async function provedVyrizeni(sql, log, orderId, { automat, odesliFakturu, tx })
   }
 
   const [existujici] = await sql`
-    SELECT * FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'issued' LIMIT 1`;
+    SELECT * FROM accounting_invoices WHERE order_id = ${order.id} AND type = 'issued' AND NOT doklad_k_platbe LIMIT 1`;
 
   let faktura = existujici ?? null;
   let email = 'neposilal';

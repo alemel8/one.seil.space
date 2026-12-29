@@ -245,6 +245,7 @@ describe('levé menu', () => {
       'Účtenky',
       'Banka',
       'Interní doklady',
+      'Uzávěrka pro POHODU',
       'Odměny pletařkám',
     ]);
     // Do hloubky: odkaz sekce je první stránka, i když první položkou je skupina.

@@ -25,7 +25,8 @@
 //                důvodu podle duvod_skladu, viz textDuvoduSkladu)
 //   odeslano     sklad objednávku dostal (warehouse_sent_at)
 //   vyrizeno     e-shop bez skladu: objednávka je Vyřízená
-//   neplati      do skladu nepatří: nezaplacená, stornovaná, bez zboží,
+//   neplati      do skladu nepatří: nezaplacená, stornovaná, bez zboží (zakázku
+//                na míru vyřídí sledování zásilek, `nese_kus` z routy),
 //                zaplacená přijatá před začátkem expedice (`pred_spustenim`)
 //
 // E-shop bez skladu = nemá adresu skladu a jeho sklad není dodavatel
@@ -199,7 +200,9 @@ const zacatekKObjednani = (o) => (o?.payment_method === 'Dobírka' ? 'Dobírka' 
 /**
  * Text objednávky, která do stavů skladu nepatří (neplati), pro seznam
  * i detail: stornovaná, bez zboží (z nabídky jen s prací a dopravou,
- * bezZboziSql v src/expedice.js: sklad nemá co balit), zaplacená přijatá
+ * bezZboziSql v src/expedice.js: sklad nemá co balit; zakázka na míru, které
+ * v balíku objednávky jede hotový kus, `o.nese_kus`, se vyřídí sama, pokud ji
+ * automat už jednou nevyřídil), zaplacená přijatá
  * před spuštěním expedice (`o.pred_spustenim` ze SQL, predSpustenimSql
  * v src/expedice.js: pražská půlnoc a táž podmínka zaplacení), jinak
  * nezaplacená, i když je stará. E-shop bez skladu (`o.bez_skladu`) do
@@ -211,8 +214,9 @@ function popisMimoSkladu(o, { bezZbozi = Boolean(o?.bez_zbozi) } = {}) {
   const doSkladu = bezSkladu ? '' : ' – do skladu nejde';
   if (o.status === 'Stornována') return 'Stornováno' + doSkladu;
   if (bezZbozi) {
-    return 'Bez zboží (jen práce nebo doprava)' + doSkladu
-      + (o.status === 'Vyřízena' ? '' : ', Vyřízenou ji označte ručně');
+    const vyrizeni = o.nese_kus && !o.auto_fulfilled_at
+      ? 'vyřídí se sama, až Zásilkovna převezme balík s hotovým kusem' : 'Vyřízenou ji označte ručně';
+    return 'Bez zboží (jen práce nebo doprava)' + doSkladu + (o.status === 'Vyřízena' ? '' : `, ${vyrizeni}`);
   }
   if (o?.pred_spustenim) {
     return 'Přijata před spuštěním expedice – ' + (bezSkladu ? 'Vyřízenou ji označte ručně' : 'sklad ji dostal ručně');
