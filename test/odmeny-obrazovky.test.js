@@ -469,6 +469,7 @@ describe('Odměny pletařkám proti serveru', { skip: PRESKOCIT }, () => {
       const lhuta = ceskeDatum(pridejDny(pred(40), 14));
       const kSchvaleni = await stranka(naSchvaleni(await zakazka({ osloveni: DAVNO })));
       assert.ok(text(kSchvaleni).includes(`Lhůta byla do ${lhuta}, zaplaťte hned.`) && kSchvaleni.includes('Schválit a vystavit doklad'));
+      assert.ok(!kSchvaleni.includes('Zaplatit do'), 'na dokladu bude dnešní den, starý by mátl');
       for (const volby of [{ udaje: null }, VLASTNI]) {
         const t = text(await stranka(naSchvaleni(await zakazka({ ...volby, osloveni: DAVNO }))));
         assert.ok(t.includes(`Lhůta byla do ${lhuta}, vyřiďte to hned.`) && !t.includes('zaplaťte hned'), t);

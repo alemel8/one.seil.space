@@ -97,8 +97,7 @@
     <dl class="pop-udaje" data-udaje>
       <dt>Odměna</dt>
       <dd><% if (p.kVyplate !== null) { %><strong><%= kc(p.kVyplate) %></strong><%= p.kVyplate !== p.cena ? ` (${kc(p.cena)} + DPH)` : '' %><% } else { %>podle domluvy<%= p.cena !== null ? `, za celý kus měla být ${kc(p.cena)}` : '' %><% } %></dd>
-      <dt>Zaplatit do</dt>
-      <dd><%= p.splatnost ? ceskeDatum(p.splatnost) : 'určí se při schválení' %></dd>
+      <% if (!poLhute) { %><dt>Zaplatit do</dt><dd><%= p.splatnost ? ceskeDatum(p.splatnost) : 'určí se při schválení' %></dd><% } %>
       <% if (kSchvaleni) { %>
       <dt>Doklad</dt><dd><%= DOKLADY[p.doklad] %></dd>
       <% if (!vlastni) { %>
