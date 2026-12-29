@@ -245,6 +245,7 @@ describe('levé menu', () => {
       'Účtenky',
       'Banka',
       'Interní doklady',
+      'Uzávěrka pro POHODU',
     ]);
     // Do hloubky: odkaz sekce je první stránka, i když první položkou je skupina.
     const prvni = polozky => (polozky[0].polozky ? prvni(polozky[0].polozky) : polozky[0].odkaz);

@@ -851,23 +851,26 @@ export function predmetDobropisu({ dobropis, faktura, brand = null }) {
  * jako faktura: e-shop jménem obchodu (kopie EMAIL_BCC), firma z noreply@
  * s kopií INVOICE_BCC. `vraceni` je zpusobVraceni() z src/dobropisy.js.
  */
-export async function sendDobropisEmail({ dobropis, faktura, issuer, brand, email, pdfBuffer, vraceni, duvod }) {
+export async function sendDobropisEmail({ dobropis, faktura, issuer, brand, email, pdfBuffer, vraceni, duvod, pdfDokladu = null }) {
   const subject = predmetDobropisu({ dobropis, faktura, brand });
   const castka = Math.abs(Number(dobropis.total_amount));
   const vraceno = dobropis.status === 'Zaplacena';
   const uvod = `v příloze zasíláme opravný daňový doklad (dobropis) č. <strong>${esc(dobropis.number)}</strong>`
-    + ` k faktuře č. <strong>${esc(faktura.number)}</strong>.`;
+    + ` k ${faktura.doklad_k_platbe ? 'daňovému dokladu k přijaté platbě' : 'faktuře'} č. <strong>${esc(faktura.number)}</strong>.${pdfDokladu ? ' Přikládáme i ten.' : ''}`;
   const souhrn = [
     infoRow('Číslo dokladu', esc(dobropis.number)),
-    infoRow('K faktuře', esc(faktura.number)),
+    infoRow(faktura.doklad_k_platbe ? 'K dokladu' : 'K faktuře', esc(faktura.number)),
     duvod ? infoRow('Důvod opravy', esc(duvod)) : '',
-    infoRow(vraceno ? 'Vráceno' : 'Částka k vrácení', `<strong>${money(castka, dobropis.currency)}</strong>`),
+    infoRow(vraceni?.kod === 'zapocet' ? 'Částka dobropisu' : vraceno ? 'Vráceno' : 'Částka k vrácení', `<strong>${money(castka, dobropis.currency)}</strong>`),
     vraceni ? infoRow('Způsob vrácení', esc(vraceni.text)) : '',
   ].filter(Boolean).join('');
   const attachments = pdfBuffer ? [{
     filename: `dobropis-${dobropis.number}.pdf`,
     content: Buffer.from(pdfBuffer).toString('base64'),
-  }] : undefined;
+  }, ...(pdfDokladu ? [{
+    filename: `doklad-k-platbe-${faktura.number}.pdf`,
+    content: Buffer.from(pdfDokladu).toString('base64'),
+  }] : [])] : undefined;
 
   if (brand) {
     const html = emailShell({

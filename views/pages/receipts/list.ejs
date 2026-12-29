@@ -249,6 +249,10 @@
                 <label class="form-label">IČO dodavatele</label>
                 <input type="text" name="vendor_ico" id="rcVendorIco" class="form-control" placeholder="Nepovinné">
               </div>
+              <div class="form-group">
+                <label class="form-label" for="rcVendorDic">DIČ dodavatele</label>
+                <input type="text" name="vendor_dic" id="rcVendorDic" class="form-control" placeholder="Nad 10 000 Kč povinné">
+              </div>
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
                 <div class="form-group">
                   <label class="form-label">Základ bez DPH</label>
@@ -533,6 +537,7 @@
       setVal('rcNumber',    data.number);
       setVal('rcVendor',    data.vendor);
       setVal('rcVendorIco', data.vendor_ico);
+      setVal('rcVendorDic', data.vendor_dic);
       setVal('rcAmount',    data.amount != null ? String(data.amount) : '');
       setVal('rcVat',       data.vat_amount != null ? String(data.vat_amount) : '');
       setVal('rcTotal',     data.total_amount != null ? String(data.total_amount) : '');

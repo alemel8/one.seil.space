@@ -52,6 +52,7 @@ describe('strom Účetnictví', () => {
       'ucetnictvi.uctenky',
       'ucetnictvi.banka',
       'ucetnictvi.interni-doklady',
+      'ucetnictvi.uzaverka',
     ]);
   });
 
@@ -66,7 +67,7 @@ describe('strom Účetnictví', () => {
       'ucetnictvi.prehled', 'ucetnictvi.poptavky', 'ucetnictvi.vydane-poptavky', 'ucetnictvi.prijate-nabidky', 'ucetnictvi.vydane-nabidky',
       'ucetnictvi.objednavky', 'ucetnictvi.vydane-objednavky', 'ucetnictvi.vydane-objednavky-zbozi',
       'ucetnictvi.prijate-faktury', 'ucetnictvi.vydane-faktury', 'ucetnictvi.upominky',
-      'ucetnictvi.uctenky', 'ucetnictvi.banka',
+      'ucetnictvi.uctenky', 'ucetnictvi.banka', 'ucetnictvi.uzaverka',
     ]);
   });
 
@@ -88,8 +89,9 @@ describe('strom Účetnictví', () => {
     // (prace.prehled, monitoring.prehled, crm.prehled, obchod.prehled, bez migrace),
     // marketing.rozesilky (práva z Přehledu, migrace 088),
     // ucetnictvi.vydane-objednavky-zbozi (práva z Přijatých faktur, migrace 080),
-    // prace.ukoly-vse (podprávo Všechny úkoly, defaultDeny, bez migrace).
-    assert.equal(VERZE_KATALOGU, 'fa87d764346b');
+    // prace.ukoly-vse (podprávo Všechny úkoly, defaultDeny, bez migrace),
+    // ucetnictvi.uzaverka (zavřená, kdo nevidí faktury nebo účtenky, migrace 120).
+    assert.equal(VERZE_KATALOGU, '47d81b3fda9e');
   });
 
   test('žádné zpětné odkazy: list ve skupině nese jen její klíč a popisek', () => {
@@ -137,7 +139,7 @@ describe('strom Účetnictví', () => {
     assert.deepEqual(FINANCNI_KLICE, [
       'ucetnictvi.prehled', 'ucetnictvi.objednavky', 'ucetnictvi.vydane-objednavky',
       'ucetnictvi.prijate-faktury', 'ucetnictvi.vydane-faktury', 'ucetnictvi.upominky',
-      'ucetnictvi.uctenky', 'ucetnictvi.banka',
+      'ucetnictvi.uctenky', 'ucetnictvi.banka', 'ucetnictvi.uzaverka',
     ]);
     assert.ok(!FINANCNI_KLICE.includes('ucetnictvi.poptavky'));
     assert.ok(!FINANCNI_KLICE.includes('ucetnictvi.vydane-nabidky'), 'nabídky Finanční přehled neotevřou');

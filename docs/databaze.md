@@ -1470,6 +1470,31 @@ Bankovní pohyby.
 
 ---
 
+## Uzávěrky pro POHODU
+
+### `uzaverky`
+
+Soubor XML za měsíc (migrace 120, `src/uzaverka.js`).
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `mesic`, `poradi` | DATE, INT | První den měsíce a pořadí souboru v něm, dvojice je unikátní |
+| `xml`, `pocet` | TEXT, INT | Soubor tak, jak odešel, a počet dokladů |
+| `kontroly` | JSONB | Nálezy kontrol při vytvoření |
+| `created_by`, `zrusena_at`, `zrusil` | | Kdo vytvořil, kdy a kdo zrušil |
+
+### `uzaverky_doklady`
+
+Doklady souboru: `invoice_id` nebo `receipt_id` (právě jedno, bez cizího klíče,
+smazaný doklad zůstane vidět), `druh`, `cislo` a `otisk` údajů pro POHODU, podle
+kterého se pozná pozdější změna.
+
+Migrace 120 dál přidala `accounting_invoices.doklad_k_platbe`, `receipts.vendor_dic`,
+`company_settings.pohoda_predkontace_vydane` a `pohoda_predkontace_zalohy`, druh
+interního dokladu `zapocet` a druh jeho řádku `dobropis`.
+
+---
+
 ## Účtenky
 
 ### `receipts`

@@ -223,7 +223,7 @@ async function vydejkyPodleFaktur(sql, log, v, { jenEshopy = null } = {}) {
       FROM accounting_invoices i
       JOIN shop_orders o ON o.id = i.order_id
       JOIN shop_sklad s ON s.shop_id = o.shop_id AND s.rezim <> 'vypnuto' AND s.faktury_od IS NOT NULL
-     WHERE i.type = 'issued' AND i.issue_date >= s.faktury_od
+     WHERE i.type = 'issued' AND NOT i.doklad_k_platbe AND i.issue_date >= s.faktury_od
        AND NOT EXISTS (SELECT 1 FROM sklad_doklady d WHERE d.druh = 'vydej' AND d.order_id = i.order_id)
        ${omez(sql, 'o.shop_id', jenEshopy)}
      ORDER BY i.issue_date, i.created_at, i.id
@@ -248,7 +248,7 @@ async function kontrolaSmazanychFaktur(sql, log, v, { jenEshopy = null } = {}) {
   const doklady = await sql`
     SELECT d.id, d.cislo, d.druh, d.order_id, d.faktura_id, o.shop_id, o.order_number,
            (SELECT i.id FROM accounting_invoices i
-             WHERE d.druh = 'vydej' AND i.order_id = d.order_id AND i.type = 'issued'
+             WHERE d.druh = 'vydej' AND i.order_id = d.order_id AND i.type = 'issued' AND NOT i.doklad_k_platbe
              ORDER BY i.created_at DESC, i.id DESC LIMIT 1) AS nova_faktura
       FROM sklad_doklady d
       LEFT JOIN shop_orders o ON o.id = d.order_id
