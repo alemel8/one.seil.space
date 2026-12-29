@@ -73,6 +73,9 @@
 <% if (typeof presunuto !== 'undefined' && presunuto) { %>
 <div class="hlaska hlaska-ok" role="status" data-hlaska>Uloženo. Poptávku teď vyřizuje někdo jiný nebo patří do systému, ke kterému nejste přiřazení, proto ji v seznamu už nevidíte.</div>
 <% } %>
+<%_ if (locals.hlaskaBaliku) { _%>
+<%- include('../../includes/pletarky-podani', { hlaska: hlaskaBaliku, stitek: '' }) %>
+<%_ } _%>
 <% if (error) { %>
 <div class="hlaska hlaska-chyba" role="alert" data-hlaska>Poptávka se nezaložila: <%= error %></div>
 <% } %>

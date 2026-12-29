@@ -37,7 +37,7 @@ import { textChyby, zamkniPoptavku, znackaProPletarky } from './pletarky-rozesla
 import { normalizujOdpoved, nactiZadani, udalostPoCommitu, zakazkaDetailProApi } from './pletarky-zakazky.js';
 import { obalkaEmailuPletarce, odkazDoUctu, odkazNaPodminky, odstavec, predmetZakazky, tlacitkoDoUctu } from './pletarky-zadani.js';
 import { emailKopieSouhlasu } from './pletarky-emaily.js';
-import { odesilaSePotvrzeni, zpracujZakazky } from './pletarky-postup.js';
+import { jeNaCeste, nactiZakazky, odesilaSePotvrzeni, zpracujZakazky } from './pletarky-postup.js';
 import { PLATNOST_NABIDKY_DNU, denZeVstupu, kc, platiDo, platnaDohoda, stavPodminek } from './pletarky-dohoda.js';
 
 export {
@@ -280,9 +280,12 @@ async function posliZmenu(sql, o, { brand, dohoda, poradi, platceDph, posli }) {
  * nejde: 'bezi', za chvíli to půjde zapsat jako změnu.
  *
  * Po potvrzení se připíše ke změnám (zmeny), snímek smlouvy se nemění
- * a pletařka dostane e-mail „Změna zakázky“. Jen do předání kusu dopravci.
- * Tatáž dohoda podruhé nic nepřipíše, jen zkusí poslat e-mail, který neodešel
- * (stejný klíč, do 24 hodin dvakrát nepřijde).
+ * a pletařka dostane e-mail „Změna zakázky“. Tatáž dohoda podruhé nic
+ * nepřipíše, jen zkusí poslat e-mail, který neodešel (stejný klíč, do 24 hodin
+ * dvakrát nepřijde).
+ *
+ * Jakmile kus jede k zákazníkovi (jeNaCeste v src/pletarky-postup.js), nemění
+ * se už nic: 'predano'.
  *
  * Parametry: osloveniId, poptavkaId (karta: musí sedět), cena, termin (jako
  * v odpovědi pletařky), videna (karta: „cena|termín“, které ukazovala; když
@@ -316,6 +319,8 @@ export async function zapsatDohodu(sql, {
     const tataz = plati.cena === dohoda.cena && plati.termin === dohoda.termin;
     // Stará karta má předvyplněnou dřívější cenu i termín, přepsala by novější. Dvojklik projde, zapsal už totéž.
     if (videna !== undefined && videna !== `${plati.cena ?? ''}|${plati.termin ?? ''}` && !tataz) return { chyba: 'konflikt', duvod: 'zmenena' };
+    const [zakazka] = await nactiZakazky(tx, { osloveniIds: [r.id] });
+    if (r.predano_at || (zakazka && jeNaCeste(zakazka))) return { chyba: 'konflikt', duvod: 'predano' };
 
     if (!r.potvrzeno_at) {
       if (r.cena_prace === dohoda.cena && jenDatum(r.termin) === dohoda.termin && platiDo(r) >= dnes) return { bezeZmeny: true };
@@ -331,7 +336,6 @@ export async function zapsatDohodu(sql, {
       return { bezeZmeny: false };
     }
 
-    if (r.predano_at) return { chyba: 'konflikt', duvod: 'predano' };
     if (z.duvod) return { chyba: 'znacka', chybi: z.chybi || [] };
     const stejna = tataz && !plati.posunuty;
     const smlouva = { poPotvrzeni: true, bezeZmeny: stejna, platceDph: Boolean(r.potvrzeni?.pletarkaPlatceDph) };

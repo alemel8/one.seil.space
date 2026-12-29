@@ -206,12 +206,14 @@ oblouk**, vlastníkem není, takže se pro něj nemění CHECK ani pravidla sta�
 pozná druhé nahrání téže fotky. Partial index
 `(pletarka_reference_id, sort_order)`.
 
-Fotky hotového kusu od pletařky patří poptávce (`poptavka_id`) a sloupec
-`osloveni_id` (migrace 113, cizí klíč na `poptavky_pletarky`, SET NULL) k nim
-říká, od které pletařky jsou: po výměně jich u jedné poptávky může být víc. Také
-stojí **mimo oblouk**. Když oslovení zmizí se zrušenou registrací, fotka
-u poptávky zůstane a přijde jen o vazbu. Partial index
-`(osloveni_id, sort_order)`.
+Fotky hotového kusu od pletařky (kategorie `hotovy-kus` a `hotovy-stitek`, vždy
+JPEG bez metadat, `sha256` je zase otisk nahraného souboru) patří poptávce
+(`poptavka_id`) a sloupec `osloveni_id` (migrace 113, cizí klíč na
+`poptavky_pletarky`, SET NULL) k nim říká, od které pletařky jsou: po výměně jich
+u jedné poptávky může být víc. Také stojí **mimo oblouk**. Dokud je vyplněný,
+fotka není mezi přílohami poptávky, ale u zakázky na kartě Pletařky. Když
+oslovení zmizí se zrušenou registrací, fotka u poptávky zůstane a přijde jen
+o vazbu. Partial index `(osloveni_id, sort_order)`.
 
 Nový sloupec vlastníka potřebuje kromě `ATTACHMENT_OWNERS` i pravidlo stažení
 v `PRAVIDLA_STAZENI_PRILOHY` (`src/attachments.js`) a místo v SELECTu
@@ -597,7 +599,7 @@ odpovědi, zrušení i Poslat znovu se řadí zámkem řádku poptávky.
 | `prize_prijata_dne` | DATE | Den, kdy jí dorazila příze. O kolik je pozdější než den v potvrzení, o tolik se posouvá termín, dokud jsme se nedomluvili na jiném |
 | `upleteno_at` | TIMESTAMPTZ | Kdy oznámila, že má upleteno; po vrácení k doplnění zase NULL |
 | `doplnit_text`, `doplnit_at` | TEXT, TIMESTAMPTZ | Co má u hotového kusu doplnit a kdy jí ho obsluha vrátila; `''` = nic |
-| `zasilka_cislo` | TEXT | Číslo zásilky s hotovým kusem zapsané ručně, jen u doručení pletařce (tam je balík objednávky příze) |
+| `zasilka_cislo` | TEXT | Číslo zásilky s hotovým kusem zapsané ručně, jen když kus nejede v balíku objednávky: u doručení pletařce (v něm je příze) a u nabídky, která není na míru. Jinak je to číslo objednávky |
 | `predano_at`, `doruceno_at` | TIMESTAMPTZ | Kdy kus předala dopravci a kdy ho převzal zákazník, ze sledování zásilky nebo ručně |
 | `duvod_zruseni` | TEXT | Proč zakázku dostala jiná pletařka (kód z `DUVODY_VYMENY`); `''` = nevyměněná |
 | `prize_zpet_at` | TIMESTAMPTZ | Kdy se od ní vrátila příze po výměně nebo zrušení |
@@ -606,10 +608,16 @@ odpovědi, zrušení i Poslat znovu se řadí zámkem řádku poptávky.
 Sloupce od `podminky_verze` po `prize_zpet_at` přidala migrace 111. Indexy:
 partial UNIQUE `(poptavka_id) WHERE stav = 'vybrana'`, `(pletarka_id, stav)`.
 
+Když pletařka zruší registraci a zůstane po ní záznam (`pletarky.profil_smazan_at`),
+z oslovení zůstane stav, dny, verze podmínek, číslo zásilky a cena s termínem, jak
+platily naposled. `zprava`, `potvrzeni`, `zmeny`, `zivnost` a `doplnit_text` se
+vyprázdní, celá smlouva je v `pletarky_archiv`.
+
 ### `pletarky_zpravy`
 E-maily k zakázce, které musí pletařce odejít právě jednou (migrace 111). Řádek
 vznikne dřív než e-mail, odesílá se jen z uloženého obsahu a po neúspěchu se
-zkouší znovu. Zámky vždy v pořadí poptávka → oslovení → zpráva.
+zkouší znovu. Zámky vždy v pořadí poptávka → oslovení → zpráva. Se zrušenou
+registrací řádky mizí, i když po pletařce zůstane záznam.
 
 | Sloupec | Typ | Popis |
 |---|---|---|
@@ -1279,17 +1287,32 @@ v `poptavky_pletarky` (migrace 066, u Poptávek), její dotazy k zakázkám
 v `poptavky_otazky` (migrace 106), práce uložené v účtu
 v `pletarky_reference` (migrace 107), souhlasy s podmínkami spolupráce
 v `pletarky_podminky` (migrace 109) a údaje k výplatě
-v `pletarky_vyplatni_udaje` (migrace 114). Smazaný řádek profilu je vezme kaskádou,
-záznam vyřazené pletařky nechá oslovení bez textu zpráv, dotazy a práce smaže;
-s rozpracovanou zakázkou smazání ani odvolání neprojde (`aktivni-zakazka`).
-Odměny (`pletarky_odmeny`, migrace 114) profil přežijí.
+v `pletarky_vyplatni_udaje` (migrace 114). Smazaný řádek profilu je vezme kaskádou
+i se štítky (`pletarky_stitky`) a zprávami k zakázkám (`pletarky_zpravy`).
+Záznam vyřazené pletařky nechá jen oslovení bez textů a bez snímku smlouvy,
+ostatní smaže taky. Smlouvy, nabídky, odmítnutí a souhlasy té, která podmínky
+odsouhlasila, předtím uloží `pletarky_archiv`. Profil se proto maže jen přes
+`smazatPletarku()`: smazaný účet (`crm_contact_shops`) by ho vzal kaskádou bez
+archivu. S rozpracovanou zakázkou, nebo když zrovna odchází závazné potvrzení,
+smazání ani odvolání neprojde (`aktivni-zakazka`).
+
+Odměny (`pletarky_odmeny`, migrace 114) profil přežijí i se snímkem údajů
+a dokladem v Účetnictví. Kromě nich a archivu po smazaném profilu zůstane
+zákaznický účet, adresa v rozesílkách
+(`rozesilky_adresy`, `rozesilky_prijemci`) a u zakázky, ke které byla pletařka
+vybraná, kdo ji pletl a komu šel balík s přízí: `poptavky.zhotovitel`, příjemce
+v `nabidky` a `shop_orders` a věta o schválení v `nabidky_udalosti`
+a `poptavky_udalosti`. Jinde nic, hlídá to `test/pletarky-archiv.test.js`, který po
+smazání prohledá všechny tabulky.
 
 ### `pletarky_podminky`
 Souhlasy pletařek s Podmínkami spolupráce (migrace 109,
 `src/pletarky-smlouva.js`). Řádky se jen připisují a nikdy nemění: totéž znění
 smí mít pletařka vícekrát, prohlášení bez IČO se opakuje každý rok. Platí
 poslední podle `potvrzeno_at` a `id`. Texty všech vydaných znění drží web
-e-shopu. Zápis zamyká řádek profilu (`FOR UPDATE`) a nic dalšího.
+e-shopu (`<odkaz na podmínky>/<verze>`). Zápis zamyká řádek profilu (`FOR UPDATE`)
+a nic dalšího. Se zrušenou registrací řádky mizí, i když po pletařce zůstane záznam;
+co dokládají, je i s nimi v `pletarky_archiv`.
 
 | Sloupec | Typ | Popis |
 |---|---|---|
@@ -1309,8 +1332,22 @@ Index `(pletarka_id, potvrzeno_at DESC, id DESC)`.
 
 ### `pletarky_archiv`
 Smlouvy, nabídky, odmítnutí a souhlasy pletařek, jejichž profil nebo poptávka už
-zmizely (migrace 109). Jeden řádek na skutečnost. Bez cizích klíčů: má přežít
-smazání profilu, poptávky i kontaktu.
+zmizely (migrace 109, `src/pletarky-archiv.js`, CRM → Pletařky → Archiv smluv).
+Jeden řádek na skutečnost. Bez cizích klíčů: má přežít smazání profilu, poptávky
+i kontaktu.
+
+Řádky vznikají v transakci mazání, dřív než se cokoli smaže, jen za pletařku,
+která odsouhlasila podmínky spolupráce:
+
+- **smazání profilu** (`archivujProfil()`): všechny její smlouvy, nabídky
+  a odmítnutí, a když nějaké jsou, i souhlasy. Záznam po smazaném profilu se
+  podruhé neukládá;
+- **smazání poptávky** (`archivujPoptavku()`): odpovědi na ni. Poptávku se
+  smlouvou smazat nejde, dokud smlouvu držíme, ať je u oslovení, nebo už tady
+  (`smlouvaPoptavkyDo()`, podle `shop_id` a `poptavka_cislo`).
+
+Co má lhůtu za sebou, se neuloží. Samo odsud nemizí nic, řádek po `uchovat_do`
+smaže obsluha.
 
 | Sloupec | Typ | Popis |
 |---|---|---|
@@ -1321,9 +1358,20 @@ smazání profilu, poptávky i kontaktu.
 | `jmeno`, `email`, `ico` | TEXT | Opis z profilu |
 | `poptavka_cislo` | TEXT | Číslo poptávky, u souhlasu `''` |
 | `kdy` | TIMESTAMPTZ | Potvrzení smlouvy, odpověď nebo souhlas |
-| `data` | JSONB | Snímek podle druhu, bez textů zpráv a bez fotek |
-| `uchovat_do` | DATE | Do kterého dne řádek smazat nejde: smlouva 10 let od konce roku, nabídka a odmítnutí 5 let |
+| `data` | JSONB | Údaje podle druhu (níž), bez textu zpráv, bez fotek a bez údajů zákazníka |
+| `uchovat_do` | DATE | Do kterého dne řádek smazat nejde, vždy 31. 12.: smlouva 10 let od roku, ve kterém zakázka skončila (poslední z potvrzení, předání, převzetí a zrušení), nabídka a odmítnutí 5 let od roku odpovědi, souhlas nejpozdější z jejích ostatních řádků |
 | `created_at` | TIMESTAMPTZ | |
+
+`data` podle druhu:
+
+- `smlouva`: `potvrzeni` (snímek ze závazného potvrzení i se zodpovězenými
+  dotazy, viz `poptavky_pletarky.potvrzeni`), `zmeny`, `dohoda` `{ cena, termin }`
+  (co platilo naposled), `vybrana`, `zivnost`, `objednavka` (číslo), `prizePrijata`,
+  `upleteno`, `predano`, `prevzato`, `zruseno`, `duvod` (kód z `DUVODY_VYMENY`),
+  `prizeZpet`, `cekaSeNaPrizi` (má nám vrátit přízi). Stejně i u zrušené a vyměněné;
+- `nabidka`: `cena`, `termin`; `odmitnuti`: nic;
+- `souhlas`: `verze`, `vlastnictvi`, `prohlaseni`, `zdroj`, `zapsal`, jako
+  v `pletarky_podminky`. Jméno, e-mail a IČO jsou z chvíle souhlasu.
 
 Indexy: `(uchovat_do)`, partial `(shop_id, poptavka_cislo) WHERE druh = 'smlouva'`.
 
@@ -1709,6 +1757,31 @@ Bankovní pohyby.
 | `matched_interni_doklad_id` | INT → interni_doklady | Interní doklad, který pohyb zlikvidoval (výplata Zásilkovny, Stripe; `src/interni-doklady.js`, migrace 097) |
 | `matched_by` | INT → users | Kdo pohyb ručně spároval nebo zlikvidoval interním dokladem; bez dokladu kdo párování nebo interní doklad zrušil: takový pohyb dodatečné párování po stažení z Fio (`sparujNezlikvidovane`, `sparujOdmeny`) přeskočí, spárovat jde jen ručně. Pohyb se zrušeným interním dokladem přeskočí i bez značky (zrušení skriptem bez uživatele) |
 | `import_id` | INT → accounting_bank_imports | |
+
+---
+
+## Uzávěrky pro POHODU
+
+### `uzaverky`
+
+Soubor XML za měsíc (migrace 120, `src/uzaverka.js`).
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `mesic`, `poradi` | DATE, INT | První den měsíce a pořadí souboru v něm, dvojice je unikátní |
+| `xml`, `pocet` | TEXT, INT | Soubor tak, jak odešel, a počet dokladů |
+| `kontroly` | JSONB | Nálezy kontrol při vytvoření |
+| `created_by`, `zrusena_at`, `zrusil` | | Kdo vytvořil, kdy a kdo zrušil |
+
+### `uzaverky_doklady`
+
+Doklady souboru: `invoice_id` nebo `receipt_id` (právě jedno, bez cizího klíče,
+smazaný doklad zůstane vidět), `druh`, `cislo` a `otisk` údajů pro POHODU, podle
+kterého se pozná pozdější změna.
+
+Migrace 120 dál přidala `accounting_invoices.doklad_k_platbe`, `receipts.vendor_dic`,
+`company_settings.pohoda_predkontace_vydane` a `pohoda_predkontace_zalohy`, druh
+interního dokladu `zapocet` a druh jeho řádku `dobropis`.
 
 ---
 

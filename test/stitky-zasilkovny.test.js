@@ -8,7 +8,7 @@
 
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { fetchPacketLabelsNaSirku, otocStitekNaSirku } from '../src/packeta.js';
+import { fetchPacketLabelsNaSirku, otocStitekNaSirku, podaciStitek } from '../src/packeta.js';
 import { stitekPdf } from './pomocnici/stitek-pdf.js';
 
 const odpoved = (pdf) => `<?xml version="1.0" encoding="UTF-8"?>
@@ -40,6 +40,26 @@ describe('otočení štítku na šířku', () => {
   test('neznámou stavbu PDF vrátí beze změny a řekne to', () => {
     const pdf = Buffer.from('%PDF-1.4 test');
     assert.deepEqual(otocStitekNaSirku(pdf), { pdf, naSirku: false });
+  });
+});
+
+describe('podací štítek jedné zásilky', () => {
+  const varovani = [];
+  const log = { warn: (...x) => varovani.push(x) };
+
+  test('A6 na šířku; z čísla zásilky se nic jiného do logu nedostane', async () => {
+    const stazene = [];
+    const pdf = await podaciStitek('Z1234567890', { stahni: async (cislo) => { stazene.push(cislo); return new Uint8Array(stitekPdf()); }, log });
+    assert.ok(Buffer.isBuffer(pdf));
+    assert.match(pdf.toString('latin1'), /\/Rotate 90\//);
+    assert.deepEqual([stazene, varovani], [['Z1234567890'], []]);
+  });
+
+  test('neznámou stavbu vydá, jak přišla, a varuje jen s číslem; chybu Zásilkovny nechá projít', async () => {
+    const pdf = await podaciStitek('Z1234567890', { stahni: async () => Buffer.from('%PDF-1.4 Jana Zákaznice'), log });
+    assert.equal(pdf.toString(), '%PDF-1.4 Jana Zákaznice');
+    assert.deepEqual(varovani, [[{ zasilka: 'Z1234567890' }, 'Štítek Zásilkovny nešlo otočit na šířku, PDF má jinou stavbu']]);
+    await assert.rejects(podaciStitek('Z1234567890', { stahni: async () => { throw new Error('Invalid packet id'); }, log }), /Invalid packet id/);
   });
 });
 

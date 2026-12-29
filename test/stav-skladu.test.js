@@ -242,6 +242,18 @@ test('e-shop bez skladu (bez_skladu): texty mimo stavy skladu sklad nezmiňují,
     assert.equal(popis({ ...stara, status: 'Stornována' }), 'Stornováno', `${nazev}: storno má přednost`);
   }
   assert.equal(detail({}, { bezZbozi: true }), 'Bez zboží (jen práce nebo doprava), Vyřízenou ji označte ručně', 'bezZbozi z routy');
+  // Zakázka na míru s hotovým kusem v balíku (nese_kus) se vyřídí sama, podruhé už ne.
+  const sama = 'vyřídí se sama, až Zásilkovna převezme balík s hotovým kusem';
+  for (const popis of [seznam, detail]) {
+    const kus = (prepis = {}) => popis({ bez_zbozi: true, na_miru: true, nese_kus: true, ...prepis });
+    assert.equal(kus(), `Bez zboží (jen práce nebo doprava), ${sama}`);
+    assert.equal(kus({ bez_skladu: false }), `Bez zboží (jen práce nebo doprava) – do skladu nejde, ${sama}`);
+    assert.equal(kus({ status: 'Vyřízena' }), 'Bez zboží (jen práce nebo doprava)');
+    assert.equal(kus({ status: 'Stornována' }), 'Stornováno');
+    for (const rucne of [{ auto_fulfilled_at: ODESLANO }, { nese_kus: false }]) {
+      assert.equal(kus(rucne), 'Bez zboží (jen práce nebo doprava), Vyřízenou ji označte ručně', JSON.stringify(rucne));
+    }
+  }
   assert.equal(S.ikonaSkladuSeznam(objednavka({ bez_skladu: true }), { eshop }),
     '<span title="Nezaplaceno – čeká na platbu" style="color:var(--text-muted);">–</span>');
   for (const t of [seznam({}), seznam({ status: 'Stornována' }), seznam({ bez_zbozi: true }), seznam(stara), detail(stara)]) {

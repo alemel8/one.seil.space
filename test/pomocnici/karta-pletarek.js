@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { hodnotyFormulare, vykresliStranku } from './render.js';
 import { JAZYKY } from '../../src/routes/poptavky.js';
 import { STAVY_OSLOVENI } from '../../src/pletarky-rozeslani.js';
-import { KATEGORIE_PRILOH_POPTAVKY, STAVY_POPTAVEK, ZDROJE_POPTAVEK } from '../../src/poptavky.js';
+import { KATEGORIE_FOTEK_KUSU, KATEGORIE_PRILOH_POPTAVKY, STAVY_POPTAVEK, ZDROJE_POPTAVEK } from '../../src/poptavky.js';
 import { PREKAZKY_ZALOZENI } from '../../src/nabidky.js';
 import { sestavRetez } from '../../src/navazane-doklady.js';
 import { sVzhledem } from '../../src/eshop-vzhled.js';
@@ -70,7 +70,8 @@ export function detail({ poptavka: p = {}, ...prepis } = {}) {
   };
   return vykresliStranku('accounting/poptavka', {
     poptavka: radek, polozky: [], soubory: [], udalosti: [], eshop: DILNA, vsechny: [DILNA], SEIL, lide: [],
-    JAZYKY, KATEGORIE_PRILOH_POPTAVKY, ZDROJE_POPTAVEK, STAVY_POPISKY: STAVY_POPTAVEK, stavy: STAVY_POPTAVEK, soucet: 0, eshopLzeMenit: false,
+    JAZYKY, KATEGORIE_PRILOH_POPTAVKY, KATEGORIE_FOTEK_KUSU, ZDROJE_POPTAVEK, STAVY_POPISKY: STAVY_POPTAVEK, stavy: STAVY_POPTAVEK, soucet: 0,
+    eshopLzeMenit: false,
     smiCrm: true, hledatKontakt: '', nalezeneKontakty: [], nelzeSmazat: null, chybaSmazani: null, ulozeno: null, error: null,
     rezimUprav: false, kartaHlasky: null, nabidky: [],
     retez: sestavRetez({ poptavka: radek, nabidky: [], order: null }, {

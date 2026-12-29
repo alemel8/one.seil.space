@@ -648,7 +648,7 @@ export async function vydejka(tx, fakturaId, { uzivatelId = null } = {}) {
       FROM accounting_invoices i
       JOIN shop_orders o ON o.id = i.order_id
       JOIN shop_sklad s ON s.shop_id = o.shop_id
-     WHERE i.id = ${fakturaId} AND i.type = 'issued'
+     WHERE i.id = ${fakturaId} AND i.type = 'issued' AND NOT i.doklad_k_platbe
        AND s.rezim <> 'vypnuto' AND s.faktury_od IS NOT NULL AND i.issue_date >= s.faktury_od`;
   if (!f) return null;
   await zamkniObjednavku(tx, f.order_id);

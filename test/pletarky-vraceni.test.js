@@ -13,6 +13,8 @@
 //   • výměna: smlouva u původní zůstane, poptávka je zpátky na Objednaná a jinou
 //     jde vybrat hned; co původní řekne e-mail;
 //   • návrat téže pletařce se závazným potvrzením i bez něj; příze zpátky;
+//   • co pletařka k zakázce zapsala a vyfotila: se smlouvou zůstane, mezi
+//     nabídkami začíná znovu;
 //   • souběhy: výběr × vrácení, výběr × souhlas, vrácení × Nespolupracuje, výměna
 //     × zrušení poptávky, výměna × odesílané potvrzení, výměna × návrat, štítek
 //     × vrácení i výměna, výběr jiné × návrat, dvojklik.
@@ -30,6 +32,7 @@ import crypto from 'node:crypto';
 import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze } from './pomocnici/server.js';
 import { drzet, soubeh } from './pomocnici/soubeh.js';
+import { fotkyKTestu } from './pomocnici/fotky-kusu.js';
 import {
   DUVODY_VRACENI, DUVODY_VYMENY, PREKAZKY_VYBERU, lzeVratitZakazku, moznostiVyberu, prizeJeZpatky, vratitVyber, vratitZakazku, vymenitPletarku,
 } from '../src/pletarky-vraceni.js';
@@ -74,20 +77,19 @@ const OBJEDNANA = Object.freeze({ stav_poptavky: 'objednana', nabidka_id: 'n1', 
 
 describe('co jde s výběrem', () => {
   const moznosti = (data) => moznostiVyberu(zakazka(data), { now: NOW });
-  /** Akce, nebo kód překážky, když nejde nic. */
-  const co = (data) => { const m = moznosti(data); return m.akce ?? m.prekazka; };
+  const co = (data) => moznosti(data).akce;
 
   test('výběr jde vrátit, dokud na něm nic nestojí; potom už jen pletařku vyměnit', () => {
     assert.deepEqual(moznosti({}), {
-      akce: 'vratit', prekazka: null, duvody: { omyl: 'Vybrali jsme ji omylem', 'vzala-zpet': 'Nabídku vzala zpět' }, varovani: [], varovaniDuvodu: {},
+      akce: 'vratit', duvody: { omyl: 'Vybrali jsme ji omylem', 'vzala-zpet': 'Nabídku vzala zpět' }, varovani: [], varovaniDuvodu: {},
     });
     for (const stav of ['domlouva_se', 'nabidka_odeslana', 'objednana']) assert.equal(co({ stav_poptavky: stav }), 'vratit', stav);
     for (const [popis, data] of Object.entries({
       objednávka: { order_id: 'o1' }, 'schválená nabídka': { nabidka_id: 'n1' }, 'odeslaná příze': { stav_poptavky: 'prize_odeslana' },
       'hotový kus': { stav_poptavky: 'poslat_zakaznikovi' }, štítek: { stitek_poptavky: true }, 'závazné potvrzení': POTVRZENA,
       'zákazník kus převzal': { doruceno_at: kdy(-1) }, odměna: { odmena: { id: 1 } },
-    })) assert.deepEqual([co(data), moznosti(data).prekazka], ['vymenit', null], popis);
-    assert.equal(co({ predano_at: kdy(-1) }), 'odeslana', 'předaný kus nejde vrátit ani vyměnit');
+    })) assert.equal(co(data), 'vymenit', popis);
+    assert.equal(co({ predano_at: kdy(-1) }), null, 'předaný kus nejde vrátit ani vyměnit');
   });
 
   test('výměna má důvod ze seznamu; vzít nabídku zpět jde jen do závazného potvrzení', () => {
@@ -99,23 +101,25 @@ describe('co jde s výběrem', () => {
   });
 
   test('nejde ani jedno: uzavřená poptávka, jiná než vybraná a kus, který už jede k zákazníkovi', () => {
-    const nic = (prekazka) => ({ akce: null, prekazka, duvody: {}, varovani: [], varovaniDuvodu: {} });
-    for (const stav of ['hotova', 'zrusena']) assert.deepEqual(moznosti({ ...OBJEDNANA, stav_poptavky: stav }), nic('uzavrena'), stav);
-    for (const stav of ['odeslano', 'chyba', 'nabidla', 'odmitla', 'nevybrana', 'zrusena']) assert.deepEqual(moznosti({ ...OBJEDNANA, stav }), nic('bez-vyberu'), stav);
+    const NIC = { akce: null, duvody: {}, varovani: [], varovaniDuvodu: {} };
+    for (const stav of ['hotova', 'zrusena']) assert.deepEqual(moznosti({ ...OBJEDNANA, stav_poptavky: stav }), NIC, stav);
+    for (const stav of ['odeslano', 'chyba', 'nabidla', 'odmitla', 'nevybrana', 'zrusena']) assert.deepEqual(moznosti({ ...OBJEDNANA, stav }), NIC, stav);
 
     const sCislem = { ...OBJEDNANA, tracking_number: CISLO_ZASILKY };
-    assert.deepEqual(moznosti(sCislem), nic('balik'));
+    assert.deepEqual(moznosti(sCislem), NIC);
     assert.equal(co({ ...sCislem, packet_status: 'cancelled' }), 'vymenit', 'zrušená zásilka nikam nejede');
     const podava = (min) => ({ ...OBJEDNANA, podani_kod: 'bez-odpovedi', podani_at: new Date(NOW.getTime() - min * 60_000) });
-    assert.equal(co(podava(1)), 'balik', 'balík se právě podává');
+    assert.equal(co(podava(1)), null, 'balík se právě podává');
     assert.equal(co(podava(60)), 'vymenit', 'podání už nikdo nečeká');
     // V tomhle balíku hotový kus není: jde v něm příze pletařce, nebo odešel ještě před výběrem.
     assert.equal(co({ ...sCislem, doruceni: 'prijemce', prijemce_pletarka_id: 'p1' }), 'vymenit');
     assert.equal(co({ ...podava(1), doruceni: 'prijemce' }), 'vymenit');
     assert.equal(co({ ...sCislem, na_miru: false }), 'vymenit');
+    assert.equal(co({ ...sCislem, packet_status: 'departed' }), 'vymenit', 'balík odešel před upletením, hotový kus v něm není');
+    assert.equal(co({ ...sCislem, packet_status: 'departed', cislo_rucne: true }), null, 'číslo zapsané ručně patří hotovému kusu');
 
     for (const data of [{ stav_poptavky: 'odeslana_zakaznikovi' }, { predano_at: kdy(-1) }, { zasilka_cislo: CISLO_ZASILKY }]) {
-      assert.deepEqual(moznosti({ ...OBJEDNANA, ...data }), nic('odeslana'), JSON.stringify(data));
+      assert.deepEqual(moznosti({ ...OBJEDNANA, ...data }), NIC, JSON.stringify(data));
     }
     assert.equal(co({ ...OBJEDNANA, zasilka_cislo: ' ' }), 'vymenit', 'prázdné číslo není zásilka');
     assert.equal(co({ ...OBJEDNANA, stav_poptavky: 'poslat_zakaznikovi' }), 'vymenit', 'hotový kus bez čísla má pořád u sebe');
@@ -199,6 +203,7 @@ describe('výběr, vrácení a výměna nad databází', { skip: PRESKOCIT }, ()
   const uzivatele = [];
   const shop = {};
   let sql;
+  let fotky;
   let obsluha;
   let poradi = 0;
   let zarazka;
@@ -304,6 +309,9 @@ describe('výběr, vrácení a výměna nad databází', { skip: PRESKOCIT }, ()
   const odmena = (z) => sql`
     INSERT INTO pletarky_odmeny (shop_id, contact_id, pletarka_id, osloveni_id, poptavka_id, stav, druh, castka, k_vyplate)
     SELECT shop_id, contact_id, id, ${z.o}, ${z.p.id}, 'schvalena', 'drive', 1500, 1500 FROM pletarky WHERE id = ${z.pl.id}`;
+
+  /** Fotky zakázky: má je databáze i disk? Každá dvojice [řádek, soubor]. */
+  const kdeJsou = (ff) => Promise.all(ff.map(async (f) => [await fotky.vDatabazi(f), fotky.naDisku(f)]));
   const stitek = async (p, pl, sloupce = {}) => (await sql`
     INSERT INTO pletarky_stitky ${sql({
       pletarka_id: pl.id, shop_id: p.s.id, poptavka_id: p.id, klic: crypto.randomUUID(), odesilatel: 'pletarky-test.cz', stav: 'vytvorena',
@@ -373,6 +381,7 @@ describe('výběr, vrácení a výměna nad databází', { skip: PRESKOCIT }, ()
 
   before(async () => {
     sql = postgres(lokalniDatabaze(), { max: 6, onnotice: () => {} });
+    fotky = fotkyKTestu(sql);
     await eshop('b');
     await eshop('bezKroku', { kroky: false });
     const [u] = await sql`
@@ -387,6 +396,7 @@ describe('výběr, vrácení a výměna nad databází', { skip: PRESKOCIT }, ()
   after(async () => {
     if (!sql) return;
     await zarazka?.konec();
+    await fotky.uklid();
     const zakazky = await sql`SELECT o.id, q.id AS poptavka_id FROM poptavky q LEFT JOIN poptavky_pletarky o ON o.poptavka_id = q.id WHERE q.shop_id = ANY(${shopIds})`;
     await sql`
       DELETE FROM notification_log
@@ -505,7 +515,10 @@ describe('výběr, vrácení a výměna nad databází', { skip: PRESKOCIT }, ()
   // ── Vrácení výběru ───────────────────────────────────────────
 
   test('vybraná omylem: ostatní se otevřou podle toho, jak odpověděly, a s jejich nabídkou do včerejška', async () => {
-    const z = await pripad({ plati_do: den(25), zivnost: sql.json({ ico: ICO, stav: 'plati', zjisteno: DNES }), potvrdit_samo: false });
+    const z = await pripad({
+      plati_do: den(25), zivnost: sql.json({ ico: ICO, stav: 'plati', zjisteno: DNES }), potvrdit_samo: false,
+      upleteno_at: kdy(-2), doplnit_text: 'Zašít konce.', doplnit_at: kdy(-1),
+    });
     const nabidla = await nevybrana(z.p, { plati_do: den(20) });
     const bezOdpovedi = await nevybrana(z.p, { ...BEZ_ODPOVEDI, stav: 'nevybrana' });
     const odmitla = await nevybrana(z.p, { ...BEZ_ODPOVEDI, stav: 'nevybrana', odpoved_at: kdy(-5) });
@@ -524,6 +537,8 @@ describe('výběr, vrácení a výměna nad databází', { skip: PRESKOCIT }, ()
     // Zákazník mezitím zaplatil a zase stornoval: „zbývá jedna věc“ už dostala, potvrzení se třikrát nepovedlo poslat.
     await zprava(z.o, 'zbyva', { odeslano_at: kdy(-1) });
     await zprava(z.o, 'potvrzeni', { pokusu: 3, chyba: 'Resend error: 500' });
+    const jeji = [await fotky.pridej(z.o), await fotky.pridej(z.o, 'stitek')];
+    const cizi = [await fotky.pridej(drivejsi.o)];
 
     const s = schranka();
     const v = await vrat(z, 'omyl', s, { napsatOstatnim: true });
@@ -539,6 +554,8 @@ describe('výběr, vrácení a výměna nad databází', { skip: PRESKOCIT }, ()
     assert.deepEqual(await stavy(sama.o, chyba.o, zrusena.o, jinde.o), ['odmitla', 'chyba', 'zrusena', 'nevybrana']);
     const vybrana = await radek(z.o);
     assert.deepEqual([vybrana.zivnost, vybrana.potvrdit_samo, await zpravy(z.o)], [null, true, []], 'příští výběr začne znovu');
+    assert.deepEqual([vybrana.upleteno_at, vybrana.doplnit_text, vybrana.doplnit_at], [null, '', null]);
+    assert.deepEqual([await kdeJsou(jeji), await kdeJsou(cizi)], [[[false, false], [false, false]], [[true, true]]], 'jen její fotky, i s řádkem');
 
     assert.deepEqual(await zaznam(z.p), { stav: 'domlouva_se', zhotovitel: '', modified_by: obsluha });
     assert.deepEqual(await udalosti(z.p), [[
@@ -883,12 +900,29 @@ describe('výběr, vrácení a výměna nad databází', { skip: PRESKOCIT }, ()
     const s = schranka();
     assert.equal((await vymen(prijemce, 'chyba', s)).ok, true);
     assert.ok(mail(s).includes('Přízi a rozpracovaný kus nám prosím pošlete zpět'), 'příze k ní jela balíkem objednávky');
+    // Balík vznikl hned po zaplacení a dopravce ho převzal: kus v něm není a měnit jde dál.
+    const odeslany = await potvrzena({ objednavka: { tracking_number: CISLO_ZASILKY, packet_status: 'departed' } });
+    assert.equal((await vymen(odeslany, 'chyba', schranka())).ok, true);
+
+    // Zrušený balík, jehož číslo pletařka má: e-mail řekne, ať ho už nepoužívá, i když o jeho odeslání nevíme jistě.
+    const NEPOUZIVEJTE = 'Číslo zásilky, které jsme vám poslali, už nepoužívejte.';
+    for (const [data, vetou] of [[{ odeslano_at: kdy(-1) }, true], [{ pokus_at: kdy(-1), chyba: 'pošta neodpověděla, e-mail možná odešel' }, true], [{ pokus_at: kdy(-1), chyba: 'výpadek' }, false]]) {
+      const zruseny = await potvrzena({ poptavka: { stav: 'poslat_zakaznikovi' }, objednavka: { tracking_number: CISLO_ZASILKY, packet_status: 'cancelled' } });
+      await zprava(zruseny.o, 'kod', { klic: CISLO_ZASILKY, ...data });
+      const posta = schranka();
+      assert.equal((await vymen(zruseny, 'chyba', posta)).ok, true);
+      assert.equal(mail(posta).includes(NEPOUZIVEJTE), vetou, JSON.stringify(data));
+    }
   });
 
   // ── Návrat zakázky ───────────────────────────────────────────
 
   test('výměna omylem: se závazným potvrzením je zase vybraná, smlouva beze změny a čekající jsou nevybrané ve stejném čase', async () => {
-    const z = await potvrzena({ profil: { prijmeni: 'Původní' }, zivnost: sql.json({ ico: ICO, stav: 'plati', zjisteno: DNES }) });
+    const z = await potvrzena({
+      profil: { prijmeni: 'Původní' }, zivnost: sql.json({ ico: ICO, stav: 'plati', zjisteno: DNES }),
+      prize_prijata_dne: den(-1), upleteno_at: kdy(-1), doplnit_text: 'Zašít konce.', doplnit_at: kdy(-1),
+    });
+    const vyfocene = [await fotky.pridej(z.o), await fotky.pridej(z.o, 'stitek')];
     const nabidla = await nevybrana(z.p, {}, { prijmeni: 'Druhá' });
     const mlcela = await nevybrana(z.p, { ...BEZ_ODPOVEDI, stav: 'nevybrana' }, { prijmeni: 'Třetí' });
     const drive = await nevybrana(z.p, { rozhodnuto_at: kdy(-9) }, { prijmeni: 'Čtvrtá' });
@@ -903,6 +937,7 @@ describe('výběr, vrácení a výměna nad databází', { skip: PRESKOCIT }, ()
     assert.deepEqual(await navrat(z, s), { ok: true, vybrana: true, emaily: { odeslano: 3, chyby: [] } });
     const po = await radek(z.o);
     assert.deepEqual(po, { ...pred, rozhodnuto_at: po.rozhodnuto_at });
+    assert.deepEqual(await kdeJsou(vyfocene), [[true, true], [true, true]]);
     assert.deepEqual(await zaznam(z.p), { stav: 'objednana', zhotovitel: 'Drahomíra Původní', modified_by: obsluha });
     assert.deepEqual(await stavy(z.o, nabidla.o, mlcela.o, drive.o, odmitla.o), ['vybrana', 'nevybrana', 'nevybrana', 'nevybrana', 'odmitla']);
     assert.deepEqual(await zpravy(z.o), ['potvrzeni'], 'potvrzení už odešlo, znovu nemá');
@@ -920,12 +955,17 @@ describe('výběr, vrácení a výměna nad databází', { skip: PRESKOCIT }, ()
   });
 
   test('návrat bez závazného potvrzení: jen zpátky mezi nabídky, nic se neposílá a po novém výběru odejde potvrzení samo', async () => {
-    const z = await pripad({ ...ZAPLACENA, profil: { prijmeni: 'Původní' }, zivnost: sql.json({ ico: ICO, stav: 'plati', zjisteno: DNES }), potvrdit_samo: false });
+    const z = await pripad({
+      ...ZAPLACENA, profil: { prijmeni: 'Původní' }, zivnost: sql.json({ ico: ICO, stav: 'plati', zjisteno: DNES }), potvrdit_samo: false,
+      prize_prijata_dne: den(-3), upleteno_at: kdy(-2), doplnit_text: 'Zašít konce.', doplnit_at: kdy(-1),
+    });
+    const vyfocene = [await fotky.pridej(z.o), await fotky.pridej(z.o, 'stitek')];
     const jina = await nevybrana(z.p, {}, { prijmeni: 'Druhá' });
     // Potvrzení se třikrát nepovedlo poslat a „zbývá jedna věc“ už dostala.
     await zprava(z.o, 'potvrzeni', { pokusu: 3, chyba: 'Resend error: 500' });
     await zprava(z.o, 'zbyva', { odeslano_at: kdy(-1) });
     await vymen(z, 'vratila');
+    assert.deepEqual(await kdeJsou(vyfocene), [[true, true], [true, true]], 'výměna fotky nemaže, obsluha je u původní vidí');
     const s = schranka();
     const neposila = { znacka: async () => { throw new Error('nemá co poslat'); } };
     assert.deepEqual(await navrat(z, s, neposila), { ok: true, vybrana: false, emaily: { odeslano: 0, chyby: [] } });
@@ -933,23 +973,32 @@ describe('výběr, vrácení a výměna nad databází', { skip: PRESKOCIT }, ()
     assert.deepEqual(await stav(z.o), ['nabidla', 1500, den(40), null, false, '']);
     const o = await radek(z.o);
     assert.deepEqual([o.zivnost, o.potvrdit_samo, await zpravy(z.o)], [null, true, []], 'jako nabídka, kterou ještě nikdo nevybral');
+    assert.deepEqual([o.prize_prijata_dne, o.upleteno_at, o.doplnit_text, o.doplnit_at], [null, null, '', null]);
+    assert.deepEqual(await kdeJsou(vyfocene), [[false, false], [false, false]]);
     assert.deepEqual([await stavy(jina.o), (await zaznam(z.p)).zhotovitel, s.odeslane.length], [['nabidla'], '', 0], 'nikdo není vybraný');
     assert.deepEqual((await udalosti(z.p)).at(-1).slice(0, 2), [
-      'Zakázka vrácená téže pletařce, zase čeká její nabídka', { akce: 'navrat', pletarka_ids: [z.pl.id], potvrzeno: false },
+      'Zakázka vrácená téže pletařce, zase čeká její nabídka, smazané fotky kusu: 2', { akce: 'navrat', pletarka_ids: [z.pl.id], potvrzeno: false },
     ]);
     const znovu = schranka();
     await vyber(z, znovu);
     assert.deepEqual(dostaly(znovu, z.pl, jina.pl), ['Původní: Vybrali jsme vás', 'Druhá: Zakázku jsme zadali jinde', 'Původní: Závazné potvrzení']);
   });
 
-  test('poptávka zrušená překlikem: po návratu do práce jde zakázka zpátky téže pletařce', async () => {
-    const z = await potvrzena({ profil: { prijmeni: 'Původní' } });
+  test('poptávka zrušená překlikem: po návratu do práce jde zakázka zpátky téže pletařce, i s tím, co k ní bylo zapsané', async () => {
+    const z = await potvrzena({
+      profil: { prijmeni: 'Původní' }, prize_prijata_dne: den(-1), upleteno_at: kdy(-1), doplnit_at: kdy(-1),
+      zasilka_cislo: CISLO_ZASILKY, predano_at: kdy(-1), doruceno_at: kdy(0),
+    });
+    const vyfocene = [await fotky.pridej(z.o)];
+    const pred = await radek(z.o);
     await zrusPoptavku(z.p);
     assert.deepEqual(await navrat(z), konflikt('uzavrena'));
     await sql`UPDATE poptavky SET stav = 'objednana' WHERE id = ${z.p.id}`;
     const s = schranka();
     assert.equal((await navrat(z, s)).vybrana, true);
     assert.deepEqual([await stavy(z.o), dostaly(s, z.pl)], [['vybrana'], ['Původní: Zakázka pokračuje']]);
+    const po = await radek(z.o);
+    assert.deepEqual([po, await kdeJsou(vyfocene)], [{ ...pred, rozhodnuto_at: po.rozhodnuto_at }, [[true, true]]]);
   });
 
   test('výměna omylem, když přízi už má: návrat vrátí i stav poptávky; bez odeslané příze, po vrácené a po zrušené poptávce ne', async () => {

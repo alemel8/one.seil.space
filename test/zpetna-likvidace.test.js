@@ -4,7 +4,8 @@
 // balík po zaplacení z src/balik-po-zaplaceni.js) a u zrušeného párování;
 // balík při provedení jen u platby za posledních OKNO_DNI dní, i když se už
 // zaplacené zálohovce pohyb jen přiřadí (podle dne její úhrady); web e-shopu
-// je podvržená funkce (pozadejBalik), nic se nevolá.
+// je podvržená funkce (pozadejBalik), nic se nevolá. Zakázce na míru balík
+// po zaplacení nevznikne, návrh o něm proto mlčí.
 //
 // Část s databází jede proti DATABASE_URL (lokální testovací DB), Fio je
 // podvržený fetch. Stránky a routy proti běžícímu serveru (TEST_BASE_URL)
@@ -23,6 +24,8 @@ import { OKNO_DNI, balikPoPripojeniPohybu, podejBalikyPoZaplaceni } from '../src
 import { closeAll } from '../src/db.js';
 import { klicPrijemce, stupenPodleDni } from '../src/routes/invoices.js';
 import { souhrnnaUpominka } from '../src/email.js';
+import { zalozNabidku } from '../src/nabidky.js';
+import { zalozPoptavku } from '../src/poptavky.js';
 import { prazskeDatum, pridejDny } from '../src/prazsky-cas.js';
 import { PRESKOCIT, lokalniDatabaze, prihlas, pozadavky, serverBezi } from './pomocnici/server.js';
 
@@ -75,7 +78,7 @@ describe('v databázi', { skip: !process.env.DATABASE_URL && 'chybí DATABASE_UR
   // Náhodná čísla, ať se nepotkají s doklady jiných testů.
   const cislo = () => String(1_000_000_000 + crypto.randomInt(0, 999_999_999)).slice(1);
   let shopId, ucetId;
-  const ids = { faktury: [], objednavky: [], eshopy: [], uzivatele: [] };
+  const ids = { faktury: [], objednavky: [], eshopy: [], uzivatele: [], poptavky: [] };
 
   const faktura = async (prepis) => {
     const id = `zl-${r}-${ids.faktury.length}`;
@@ -125,6 +128,7 @@ describe('v databázi', { skip: !process.env.DATABASE_URL && 'chybí DATABASE_UR
     await sql`DELETE FROM accounting_invoices WHERE id = ANY(${ids.faktury})`;
     await sql`DELETE FROM podani_baliku WHERE order_id = ANY(${ids.objednavky})`;
     await sql`DELETE FROM shop_order_items WHERE order_id = ANY(${ids.objednavky})`;
+    await sql`DELETE FROM poptavky WHERE id = ANY(${ids.poptavky})`;
     await sql`DELETE FROM shop_orders WHERE id = ANY(${ids.objednavky})`;
     await sql`DELETE FROM accounting_bank_accounts WHERE id = ${ucetId}`;
     await sql`DELETE FROM shops WHERE id = ANY(${[shopId, ...ids.eshopy]})`;
@@ -301,6 +305,35 @@ describe('v databázi', { skip: !process.env.DATABASE_URL && 'chybí DATABASE_UR
       // Okno automatu se posouvá s dnem: za 13 dní je i dnešní-2 platba mimo.
       const pozdeji = await paryPohybu(new Date(Date.now() + (OKNO_DNI - 1) * 86_400_000));
       assert.deepEqual([pozdeji(p.balik).varovani, pozdeji(p.balik).zaskrtnout], [[], true]);
+    });
+
+    test('zakázka na míru: balík po platbě nečeká a nepodá se, návrh nevaruje a pár je zaškrtnutý', async () => {
+      const zakazka = async () => {
+        const x = await prevod(e.balik);
+        const poptavka = await zalozPoptavku(sql, {
+          shopId: e.balik, zdroj: 'rucne', typ: 'Upletení', nazev: `ZL ${r}`, jmeno: 'Jana', email: `zl-${r}@example.invalid`, telefon: '', firma: '', ico: '',
+          jazyk: 'cs', zprava: '', udaje: [], polozky: [{ sku: 'PRACE', nazev: 'Práce pletařky', pocet: 1, cenaZaKus: 1000, poznamka: '' }],
+        });
+        ids.poptavky.push(poptavka.id);
+        const n = await zalozNabidku(sql, poptavka.id);
+        await sql`UPDATE nabidky SET stav = 'schvalena', rozhodnuto_at = NOW(), zaplaceno_at = NOW(), shop_order_id = ${x.oid}, na_miru = TRUE WHERE id = ${n.id}`;
+        return x;
+      };
+      const nezaplacena = await zakazka();
+      const zaplacena = await zakazka();
+      await sql`UPDATE accounting_invoices SET status = 'Zaplacena', paid_date = ${nedavno} WHERE id = ${zaplacena.zf}`;
+      const par = await paryPohybu();
+      for (const [x, akce] of [[nezaplacena, 'zaplati'], [zaplacena, 'pripoji']]) {
+        assert.deepEqual([par(x)?.akce, par(x).varovani, par(x).zaskrtnout, par(x).balik], [akce, [], true, false], akce);
+      }
+      assert.deepEqual([...await balikPoPripojeniPohybu(sql, [zaplacena.zf])], []);
+      const volani = [];
+      await provedLikvidaci(sql, {
+        pary: [nezaplacena, zaplacena].map((x) => ({ txId: x.tx, docId: x.zf })),
+        poZaplaceni: { pozadejBalik: async (_log, _brand, order) => { volani.push(order.order_number); return { ok: true, httpStatus: 200 }; }, notify: async () => {} },
+      });
+      assert.equal((await doklad(nezaplacena.zf)).status, 'Zaplacena');
+      assert.deepEqual(volani, []);
     });
 
     test('pohyb se zrušeným párováním je v návrhu nezaškrtnutý s varováním', async () => {

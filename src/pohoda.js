@@ -5,6 +5,7 @@
 //   vydaná faktura              → Vydané faktury        (issuedInvoice)
 //   dobropis (migrace 100)      → Vydané faktury        (issuedCorrectiveTax)
 //   přijatá faktura             → Přijaté faktury       (receivedInvoice)
+//   přijatý dobropis (záporný)  → Přijaté faktury       (receivedCorrectiveTax)
 //   účtenka placená hotově      → Pokladna, výdaj       (voucher/expense)
 //   účtenka placená kartou/převodem → Ostatní závazky   (commitment)
 //
@@ -133,6 +134,13 @@ export function menaKod(m) {
   return v;
 }
 
+/** Adresa odběratele „ulice, PSČ město“ na části; jiný tvar zůstane celý v ulici. */
+function rozdelAdresu(text) {
+  const s = String(text || '').replace(/\s+/g, ' ').trim();
+  const m = s.match(/^(.*?),?\s*(\d{3} ?\d{2})[ ,]+(\D.*)$/);
+  return m ? { ulice: m[1], psc: m[2], mesto: m[3] } : { ulice: s };
+}
+
 // ── Faktura (vydaná i přijatá) → POHODA XML ──────────────────
 //
 // Pozn.: u přijaté faktury evidenční číslo nepředáváme – přiděluje ho POHODA
@@ -152,28 +160,40 @@ export function menaKod(m) {
 // zápornými položkami a párovým symbolem = VS opravované faktury
 // (`inv.opravuje_number`). Element correctiveDocument nepoužíváme: POHODA by
 // podle něj hledala fakturu u sebe a ostatní údaje dokladu zahodila.
-// Datum uskutečnění opravy (taxable_date) jde do dateTax i dateApplicationVAT.
+// Datum uskutečnění opravy (taxable_date) jde do dateTax, do dateApplicationVAT
+// pozdější z něj a vystavení (§ 42 odst. 6 ZDPH).
 function invoiceToXml(inv, items = [], idx = 1, opts = {}) {
   const dobropis    = inv.type === 'dobropis';
   const issued      = inv.type === 'issued' || dobropis;
-  const type        = dobropis ? 'issuedCorrectiveTax' : issued ? 'issuedInvoice' : 'receivedInvoice';
+  const total = Number(inv.total_amount || 0)
+    || Number(inv.amount || 0) + Number(inv.vat_amount || 0);
+  const type        = dobropis ? 'issuedCorrectiveTax' : issued ? 'issuedInvoice'
+    : total < 0 ? 'receivedCorrectiveTax' : 'receivedInvoice';
   const partnerName = issued ? (inv.client_name || '') : (inv.supplier || '');
   const partnerIco  = issued ? (inv.client_ico  || '') : (inv.supplier_ico || '');
+  // DIČ odběratele i dodavatele potřebuje kontrolní hlášení (A.4, B.2).
+  const partnerDic  = String((issued ? inv.client_dic : inv.supplier_dic) || '').replace(/\s/g, '');
+  const adresa      = issued ? rozdelAdresu(inv.client_address)
+    : { ulice: inv.supplier_address, mesto: inv.supplier_city, psc: inv.supplier_zip };
   const issueDate   = fmtDate(inv.issue_date);
   // DUZP vydané faktury k objednávce je den přijetí úplaty, ne den vystavení
   // (`taxable_date`, migrace 039). Do přiznání musí jít tentýž den, který
   // tiskne PDF – karta zaplacená 30. 9. s fakturou vystavenou 7. 10. patří
   // do zářijového DPH. Starší a ruční doklady ho nemají a zůstávají u data
   // vystavení.
-  const taxDate     = (issued && fmtDate(inv.taxable_date)) || issueDate;
+  // Přijatá faktura uplatněná až v pozdějším měsíci (došla po uzávěrce) nese
+  // v dateTax den uplatnění odpočtu (`_uplatnit`, src/uzaverka.js) a skutečné
+  // DUZP v dateKHDPH: do kontrolního hlášení patří datum z dokladu.
+  const duzp        = fmtDate(inv.taxable_date) || issueDate;
+  const uplatnit    = !issued && inv._uplatnit ? fmtDate(inv._uplatnit) : '';
+  const taxDate     = uplatnit || duzp;
   const deductible  = issued || isVatDeductible(inv);
   const vs          = symVar(inv.number);
   const symPar      = dobropis ? symVar(inv.opravuje_number) : '';
   const country     = issued ? null : countryIds(inv.supplier_country);
   const predkontace = predkontaceOf(inv, deductible, opts,
-    issued ? 'predkontaceIssued' : 'predkontaceReceived');
-  const total = Number(inv.total_amount || 0)
-    || Number(inv.amount || 0) + Number(inv.vat_amount || 0);
+    issued && (inv.doklad_k_platbe || inv.opravuje_platbu) && opts.predkontaceAdvance ? 'predkontaceAdvance'
+      : issued ? 'predkontaceIssued' : 'predkontaceReceived');
   const mena    = menaKod(inv.currency);
   const cizi    = mena !== 'CZK';
   const castky  = cizi ? 'inv:foreignCurrency' : 'inv:homeCurrency';
@@ -250,9 +270,10 @@ function invoiceToXml(inv, items = [], idx = 1, opts = {}) {
         <inv:symPar>${esc(symPar)}</inv:symPar>` : ''}${issueDate ? `
         <inv:date>${issueDate}</inv:date>` : ''}${taxDate && deductible ? `
         <inv:dateTax>${taxDate}</inv:dateTax>` : ''}${issueDate ? `
-        <inv:dateAccounting>${issueDate}</inv:dateAccounting>` : ''}${(fmtDate(inv.due_date) || issueDate) ? `
+        <inv:dateAccounting>${issueDate}</inv:dateAccounting>` : ''}${uplatnit && deductible ? `
+        <inv:dateKHDPH>${duzp}</inv:dateKHDPH>` : ''}${(fmtDate(inv.due_date) || issueDate) ? `
         <inv:dateDue>${fmtDate(inv.due_date) || issueDate}</inv:dateDue>` : ''}${dobropis && taxDate ? `
-        <inv:dateApplicationVAT>${taxDate}</inv:dateApplicationVAT>` : ''}${predkontace ? `
+        <inv:dateApplicationVAT>${taxDate > issueDate ? taxDate : issueDate}</inv:dateApplicationVAT>` : ''}${predkontace ? `
         <inv:accounting>
           <typ:ids>${esc(trunc(predkontace, 20))}</typ:ids>
         </inv:accounting>` : ''}${classificationVatXml('inv', inv, deductible, '        ')}
@@ -260,11 +281,11 @@ function invoiceToXml(inv, items = [], idx = 1, opts = {}) {
         <inv:partnerIdentity>
           <typ:address>
             <typ:company>${esc(trunc(partnerName, 255))}</typ:company>${partnerIco ? `
-            <typ:ico>${esc(trunc(partnerIco, 15))}</typ:ico>` : ''}${!issued && inv.supplier_dic ? `
-            <typ:dic>${esc(trunc(inv.supplier_dic, 18))}</typ:dic>` : ''}${!issued && inv.supplier_address ? `
-            <typ:street>${esc(trunc(inv.supplier_address, 64))}</typ:street>` : ''}${!issued && inv.supplier_city ? `
-            <typ:city>${esc(trunc(inv.supplier_city, 45))}</typ:city>` : ''}${!issued && inv.supplier_zip ? `
-            <typ:zip>${esc(trunc(inv.supplier_zip, 15))}</typ:zip>` : ''}${country ? `
+            <typ:ico>${esc(trunc(partnerIco, 15))}</typ:ico>` : ''}${partnerDic ? `
+            <typ:dic>${esc(trunc(partnerDic, 18))}</typ:dic>` : ''}${adresa.ulice ? `
+            <typ:street>${esc(trunc(adresa.ulice, 64))}</typ:street>` : ''}${adresa.mesto ? `
+            <typ:city>${esc(trunc(adresa.mesto, 45))}</typ:city>` : ''}${adresa.psc ? `
+            <typ:zip>${esc(trunc(adresa.psc, 15))}</typ:zip>` : ''}${country ? `
             <typ:country>
               <typ:ids>${esc(country)}</typ:ids>
             </typ:country>` : ''}
@@ -347,7 +368,8 @@ function receiptToXml(r, idx = 1, opts = {}) {
         <vou:partnerIdentity>
           <typ:address>
             <typ:company>${esc(trunc(r.vendor, 96))}</typ:company>${r.vendor_ico ? `
-            <typ:ico>${esc(trunc(r.vendor_ico, 15))}</typ:ico>` : ''}
+            <typ:ico>${esc(trunc(r.vendor_ico, 15))}</typ:ico>` : ''}${r.vendor_dic ? `
+            <typ:dic>${esc(trunc(r.vendor_dic, 18))}</typ:dic>` : ''}
           </typ:address>
         </vou:partnerIdentity>` : ''}
       </vou:voucherHeader>
@@ -374,6 +396,9 @@ function receiptToCommitmentXml(r, idx = 1, opts = {}) {
 
   const itemBase = rate === 'none' ? total : base;
   const itemVat  = rate === 'none' ? 0     : vat;
+  // Cizí měna jako u faktur: částky ve foreignCurrency, kurz doplní POHODA.
+  const mena     = menaKod(r.currency);
+  const castky   = mena === 'CZK' ? 'inv:homeCurrency' : 'inv:foreignCurrency';
 
   const sumXml = rate === 'none'
     ? `\n          <typ:priceNone>${fmtNum(total)}</typ:priceNone>`
@@ -402,7 +427,8 @@ function receiptToCommitmentXml(r, idx = 1, opts = {}) {
         <inv:partnerIdentity>
           <typ:address>
             <typ:company>${esc(trunc(r.vendor, 255))}</typ:company>${r.vendor_ico ? `
-            <typ:ico>${esc(trunc(r.vendor_ico, 15))}</typ:ico>` : ''}
+            <typ:ico>${esc(trunc(r.vendor_ico, 15))}</typ:ico>` : ''}${r.vendor_dic ? `
+            <typ:dic>${esc(trunc(r.vendor_dic, 18))}</typ:dic>` : ''}
           </typ:address>
         </inv:partnerIdentity>` : ''}
         <inv:paymentType>
@@ -416,17 +442,22 @@ function receiptToCommitmentXml(r, idx = 1, opts = {}) {
           <inv:unit>ks</inv:unit>
           <inv:payVAT>false</inv:payVAT>
           <inv:rateVAT>${rate}</inv:rateVAT>
-          <inv:homeCurrency>
+          <${castky}>
             <typ:unitPrice>${fmtNum(itemBase)}</typ:unitPrice>
             <typ:price>${fmtNum(itemBase)}</typ:price>
             <typ:priceVAT>${fmtNum(itemVat)}</typ:priceVAT>
-          </inv:homeCurrency>
+          </${castky}>
         </inv:invoiceItem>
       </inv:invoiceDetail>
       <inv:invoiceSummary>
-        <inv:roundingDocument>none</inv:roundingDocument>
+        <inv:roundingDocument>none</inv:roundingDocument>${mena === 'CZK' ? `
         <inv:homeCurrency>${sumXml}
-        </inv:homeCurrency>
+        </inv:homeCurrency>` : `
+        <inv:foreignCurrency>
+          <typ:currency>
+            <typ:ids>${esc(trunc(mena, 3))}</typ:ids>
+          </typ:currency>
+        </inv:foreignCurrency>`}
       </inv:invoiceSummary>
     </inv:invoice>
   </dat:dataPackItem>`;
@@ -438,6 +469,7 @@ function receiptToCommitmentXml(r, idx = 1, opts = {}) {
 // opts.predkontace         – předkontace účtenek v pokladně
 // opts.predkontaceReceived – předkontace přijatých faktur a ostatních závazků
 // opts.predkontaceIssued   – předkontace vydaných faktur
+// opts.predkontaceAdvance  – předkontace dokladů k přijaté platbě a jejich dobropisů
 // opts.predkontaceNoVat    – předkontace dokladů bez nároku na odpočet (repre)
 export function buildPohodaXml(items, opts = {}) {
   const header = `<?xml version="1.0" encoding="UTF-8"?>

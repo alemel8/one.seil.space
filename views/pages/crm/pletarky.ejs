@@ -38,6 +38,7 @@
     <p><%= total.toLocaleString('cs-CZ') %> <%= tvar(total, 'pletařka', 'pletařky', 'pletařek') %><%= maFiltr ? (total >= 2 && total <= 4 ? ' odpovídají filtru' : ' odpovídá filtru') : '' %> na záložce <%= nazevZalozky %></p>
   </div>
   <div class="page-header-akce">
+    <a href="<%= CESTA %>/archiv" class="btn btn-outline">Archiv smluv</a>
     <button type="button" class="btn btn-primary" data-modal-open="modalNovaPletarka">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
       Přidat pletařku
@@ -46,7 +47,7 @@
 </div>
 
 <% if (smazano) { %>
-<div class="hlaska hlaska-ok" role="status" data-hlaska>Profil pletařky byl smazán i s ukázkami práce a pracemi z účtu. Zákaznický účet v e-shopu zůstal.</div>
+<div class="hlaska hlaska-ok" role="status" data-hlaska>Profil pletařky byl smazán i s ukázkami práce a pracemi z účtu.<% if (smazano === 'archiv') { %> Smlouvy a nabídky jsou v Archivu smluv.<% } %> Zákaznický účet v e-shopu zůstal.</div>
 <% } %>
 
 <%- include('../../includes/zalozky', { nazev: 'Pletařky podle stavu', zalozky, tab, adresa: k => odkaz({ tab: k === vychoziZalozka ? '' : k }) }) %>

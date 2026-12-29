@@ -1,10 +1,11 @@
 // E-maily pletařce o zakázce, kterou jsme jí zadali, a o jejím souhlasu. Jen
 // čisté funkce: z hotových údajů složí { subject, html }, nic nečtou a neposílají.
 //
-//   • po rozhodnutí obsluhy (výběr, vrácení, výměna, zrušení) emailRozhodnuti(),
-//     posílá src/pletarky-zakazky.js;
-//   • zprávy, které musí odejít právě jednou (závazné potvrzení a to, co mu
-//     brání), SABLONY_ZPRAV, posílá src/pletarky-postup.js;
+//   • po rozhodnutí obsluhy (výběr, vrácení, výměna, zrušení, co ke kusu ještě
+//     doplnit) emailRozhodnuti(), posílá src/pletarky-zakazky.js;
+//   • zprávy, které musí odejít právě jednou (závazné potvrzení, to, co mu
+//     brání, a číslo zásilky pro hotový kus), SABLONY_ZPRAV, posílá
+//     src/pletarky-postup.js;
 //   • kopie souhlasu, který zapsala obsluha, posílá src/pletarky-smlouva.js;
 //   • doklad o odměně, jeho zrušení a změna účtu pro výplatu, posílá
 //     src/pletarky-odmeny.js.
@@ -26,8 +27,8 @@ import { cta, esc, infoBlock, infoRow } from './email-templates.js';
 import { ceskeDatum } from './prazsky-cas.js';
 import { kc, vyporadani } from './pletarky-dohoda.js';
 import {
-  blokZadani, jednoradkove, obalkaEmailuPletarce, odkazVeVete, odstavec, predmetZakazky, radky, souhlasKOdepsani, tlacitkoDoUctu,
-  vetaOPredloze,
+  blokTextu, blokZadani, jednoradkove, obalkaEmailuPletarce, odkazVeVete, odstavec, predmetZakazky, radky, souhlasKOdepsani,
+  tlacitkoDoUctu, vetaOPredloze,
 } from './pletarky-zadani.js';
 
 const POZDRAV = odstavec('Dobrý den,', 'font-size:15px;color:#334155;margin:0 0 12px');
@@ -94,6 +95,7 @@ export function emailKopieSouhlasu({ brand, den, verze, podminkyOdkaz = '', proh
 
 const NAZEV_POTVRZENI = 'Závazné potvrzení';
 const NAZEV_ZBYVA = 'Zákazník zaplatil, zbývá jedna věc';
+const NAZEV_KOD = 'Kus můžete poslat';
 
 /**
  * Závazné potvrzení. Bere jen snímek smlouvy (poptavky_pletarky.potvrzeni)
@@ -168,11 +170,41 @@ export function emailZbyva({
 }
 
 /**
- * Šablony zpráv z tabulky pletarky_zpravy: druh → funkce, která z { brand,
- * …data zprávy } složí { subject, html, attachments? } (i asynchronně). Druh
- * bez šablony zpracujZakazky() nezapíše ani neposílá.
+ * Hotový kus může k zákazníkovi: číslo zásilky a co k němu patří (body 4.5, 5.2
+ * až 5.5, 6.3, 6.6 a 12.1 podmínek). `upleteno` = fotky jsme viděli, bez nich
+ * o nich nic. `stitek` = podací štítek je v příloze, přidá ho až odeslání.
+ * `jineCislo` = dřív jí mohlo odejít jiné číslo. E-mail může výjimečně přijít
+ * dvakrát, proto nikde neříká, že jde o novou zásilku.
  */
-export const SABLONY_ZPRAV = Object.freeze({ potvrzeni: emailPotvrzeni, zbyva: emailZbyva });
+export function emailKod({
+  brand, cislo, coUplest = '', zasilka, upleteno = false, stitek = false, bezIco = false, odkaz = '', jineCislo = false,
+}) {
+  const zadani = { cislo, coUplest };
+  const subject = predmetZakazky(NAZEV_KOD, zadani);
+  const telo = [
+    POZDRAV,
+    odstavec(`píšeme vám k zakázce ${oznaceni(zadani)}. ${upleteno ? 'Na fotkách nevidíme zjevnou vadu, kus můžete poslat.' : 'Kus můžete poslat.'}`),
+    odstavec(`Podejte ho prosím v Zásilkovně. Číslo zásilky: <strong>${esc(zasilka)}</strong>`),
+    ...(jineCislo ? [odstavec('Číslo zásilky, které jsme vám poslali dřív, už nepoužívejte.')] : []),
+    ...(stitek ? [
+      odstavec('Podací štítek je v příloze, vytiskněte ho a nalepte na balík. Je na něm jméno zákazníka, použijte ho jen k odeslání.'),
+    ] : []),
+    odstavec('Dopravu platíme my. Zbytek příze prosím přibalte. Když chcete, přidejte kartičku se svým jménem.'),
+    odstavec(bezIco
+      ? 'Odměnu pošleme převodem. Napište nám prosím v odpovědi jméno, adresu, datum narození a číslo účtu.'
+      : 'Fakturu nám prosím pošlete do 15 dnů od předání kusu.'),
+    ...(odkaz ? [tlacitkoDoUctu(brand, odkaz, 'Otevřít zakázku')] : []),
+    odstavec('Když něco nesedí, stačí odepsat na tento e-mail.'),
+  ].join('\n');
+  return { subject, html: obalkaEmailuPletarce({ brand, subject, nadpis: NAZEV_KOD, podnadpis: cislo, telo, ton: 'green' }) };
+}
+
+/**
+ * Šablony zpráv z tabulky pletarky_zpravy: druh → funkce, která z { brand,
+ * …data zprávy } složí { subject, html } (i asynchronně). Druh bez šablony
+ * zpracujZakazky() nezapíše ani neposílá.
+ */
+export const SABLONY_ZPRAV = Object.freeze({ potvrzeni: emailPotvrzeni, zbyva: emailZbyva, kod: emailKod });
 
 // ── Po rozhodnutí obsluhy ──────────────────────────────────────
 
@@ -186,6 +218,7 @@ export const DRUHY_EMAILU = Object.freeze({
   volna:      Object.freeze({ nazev: 'Zakázka je zase volná', ton: 'blue' }),
   vymenena:   Object.freeze({ nazev: 'Zakázku zadáme jinde', ton: 'amber' }),
   pokracuje:  Object.freeze({ nazev: 'Zakázka pokračuje', ton: 'green' }),
+  doplnit:    Object.freeze({ nazev: 'Ještě jedna věc ke kusu', ton: 'amber' }),
 });
 
 /** Předmět: druh, co uplést a číslo; nikdy název poptávky (nese jméno zákazníka). */
@@ -211,6 +244,8 @@ const VETY_ODMENY = Object.freeze({
   dohoda: 'Odměna za hotovou část platí tak, jak jsme se domluvili.',
   rozhodnuto: 'Na domluvě o odměně se tím nic nemění.',
 });
+/** Kus k zákazníkovi už nepůjde, ale číslo zásilky má: balík pod ním je zrušený, nebo ho pošle někdo jiný. */
+const VETA_CISLO_NEPLATI = 'Číslo zásilky, které jsme vám poslali, už nepoužívejte.';
 /** Příze a rozpracovaný kus zpátky k nám (body 7.2 a 8.2). */
 const VETA_PRIZE_ZPET = 'Přízi a rozpracovaný kus nám prosím pošlete zpět na naše náklady. Odpovězte na tento e-mail a domluvíme se, jak.';
 /** Totéž, když má upleteno. */
@@ -266,6 +301,7 @@ function teloVymeny({ brand, zadani, podminkyOdkaz, duvod, potvrzeno, poLhute, k
   }
   return [
     odstavec(`${uvod} ${duvod === 'chyba' ? 'Je to naše chyba, omlouváme se. ' : ''}${nepracujte}`),
+    ...(kod ? [odstavec(VETA_CISLO_NEPLATI)] : []),
     ...(potvrzeno && odmena ? [odstavec(VETY_ODMENY[odmena])] : []),
     ...(vratitPrizi ? [odstavec(upleteno ? VETA_KUS_ZPET : VETA_PRIZE_ZPET)] : []),
   ];
@@ -285,6 +321,7 @@ function teloZruseniSmlouvy({ zadani, kod, predano, upleteno, prize, maOdmenu })
     return [
       odstavec(zrusena),
       odstavec(`${VETY_ODMENY.cela}${vratitPrizi ? ' Kus zákazníkovi už neposílejte, pošlete ho na naše náklady nám. Odpovězte na tento e-mail a domluvíme se, jak.' : ''}`),
+      ...(kod && !predano ? [odstavec(VETA_CISLO_NEPLATI)] : []),
     ];
   }
   return [
@@ -318,13 +355,16 @@ function teloZruseniSmlouvy({ zadani, kod, predano, upleteno, prize, maOdmenu })
  *                  potvrzeno, poLhute (dnes už smíme odstoupit, odstoupitOd()),
  *                  kod, upleteno a prize jako u zrušení, podminkyOdkaz (znění,
  *                  kterým se smlouva řídí: potvrzeni.podminkyOdkaz);
- *   'pokracuje'  – „Zakázka pokračuje“ po vrácení zrušené: odkaz, osloveniId.
+ *   'pokracuje'  – „Zakázka pokračuje“ po vrácení zrušené: odkaz, osloveniId;
+ *   'doplnit'    – „Ještě jedna věc ke kusu“, když na fotkách něco chybí: text
+ *                  obsluhy (doplnit), odkaz, osloveniId.
  * Údaj navíc druh nezmění. Bez cen. Vrací { subject, html }.
  */
 export function emailRozhodnuti(druh, {
   brand, zadani = {}, predloha = {}, odkaz = '', osloveniId = null, doplneni = [], podminkyOdkaz = '',
   zaplaceno = false, platiDo = null, vyprsela = false, chybiSouhlas = false, bezIco = false,
-  potvrzeno = false, duvod = '', poLhute = false, kod = false, predano = false, upleteno = false, prize = false, maOdmenu = false, nabidla = true,
+  potvrzeno = false, duvod = '', poLhute = false, kod = false, predano = false, upleteno = false, prize = false, maOdmenu = false,
+  nabidla = true, doplnit = '',
 } = {}) {
   const sUctem = druh === 'vybrana' && Boolean(odkaz);
   const sPodminkami = Boolean(odkaz && podminkyOdkaz);
@@ -381,11 +421,21 @@ export function emailRozhodnuti(druh, {
       ...(odkaz ? [tlacitkoDoUctu(brand, `${odkaz}/${osloveniId}`, 'Otevřít zakázku')] : []),
       odstavec('Když máte dotaz, stačí odepsat na tento e-mail.'),
     );
+  } else if (druh === 'doplnit') {
+    casti.push(
+      odstavec(`než kus ze zakázky ${zakazka} pošlete zákazníkovi, potřebujeme ještě jednu věc:`),
+      blokTextu('Co je potřeba doplnit', doplnit),
+      ...(odkaz ? [tlacitkoDoUctu(brand, `${odkaz}/${osloveniId}`, 'Otevřít zakázku')] : []),
+      odstavec(odkaz
+        ? 'Až to doplníte, klepněte v účtu znovu na Mám upleteno, nebo nám fotky pošlete v odpovědi na tento e-mail.'
+        : 'Fotky můžete poslat v odpovědi na tento e-mail.'),
+    );
   } else {
     casti.push(
       ...(potvrzeno ? teloZruseniSmlouvy({ zadani, kod, predano, upleteno, prize, maOdmenu }) : [
         odstavec(`zakázka ${zakazka}, kterou jsme vám zadali, byla zrušena. Prosíme, dál na ní nepracujte.`),
         odstavec(`Pokud ${sPodminkami ? 'už pletete' : 'jste už začala plést'} nebo vám přišla příze, odpovězte prosím na tento e-mail a domluvíme se, co dál.`),
+        ...(kod && !predano ? [odstavec(VETA_CISLO_NEPLATI)] : []),
       ]),
       odstavec('Omlouváme se za komplikace a děkujeme za pochopení.'),
     );

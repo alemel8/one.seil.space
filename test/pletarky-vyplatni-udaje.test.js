@@ -398,7 +398,7 @@ describe('údaje k výplatě', { skip: PRESKOCIT }, () => {
   test('mazání profilu a zápis: buď zmizí s profilem, nebo už není kam psát', async () => {
     const napred = await pletarka();
     assert.deepEqual(await soubeh(sql, zamekProfilu(napred), [(s) => smazatPletarku(s, napred.id), (s) => uloz(napred, VSE, {}, s)]), [
-      { ok: true, zachovanZaznam: false, priloh: 0, poptavky: [] }, { chyba: 'pletarka-nenalezena' },
+      { ok: true, zachovanZaznam: false, archivovano: false, priloh: 0, poptavky: [] }, { chyba: 'pletarka-nenalezena' },
     ]);
     const potom = await pletarka();
     await uloz(potom, VSE);

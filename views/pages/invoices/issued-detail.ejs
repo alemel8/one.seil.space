@@ -1,5 +1,5 @@
 <%# Zálohovka vzniká jen z objednávky a opravný doklad se záporným součtem formulář neuloží. %>
-<% const lzeDuplikovat = invoice.type === 'issued' && Number(invoice.total_amount) > 0; %>
+<% const lzeDuplikovat = invoice.type === 'issued' && !invoice.doklad_k_platbe && Number(invoice.total_amount) > 0; %>
 <%# Dobropis k vydané faktuře, dokud z ní něco zbývá (src/dobropisy.js). %>
 <% const lzeDobropis = invoice.type === 'issued' && invoice.status !== 'Storno' && Number(locals.zbyvaKOprave || 0) > 0; %>
 <%
@@ -18,7 +18,7 @@
   <div class="page-header-left">
     <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
       <a href="<%= invoice.type === 'proforma' ? '/ucetnictvi/zalohove-faktury' : '/ucetnictvi/vydane-faktury' %>" class="btn btn-ghost btn-sm" data-zpet>← Zpět</a>
-      <h1><%= invoice.type === 'proforma' ? 'Zálohová faktura' : 'Faktura' %> <%= invoice.number %></h1>
+      <h1><%= invoice.type === 'proforma' ? 'Zálohová faktura' : invoice.doklad_k_platbe ? 'Daňový doklad k přijaté platbě' : 'Faktura' %> <%= invoice.number %></h1>
       <span class="badge badge-<%= tonStavu(invoice.status) %>" style="font-size:13px;"><%= invoice.status %></span>
     </div>
   </div>

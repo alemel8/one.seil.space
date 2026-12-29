@@ -1,0 +1,10 @@
+<%#
+  Výsledek podání balíku zákazníkovi na poptávce (?balik=<kód>), text skládá
+  hlaskaBaliku() v src/balik-po-zaplaceni.js.
+
+    include('../../includes/pletarky-podani', { hlaska, stitek })
+
+  hlaska   { ton, text, stitek }
+  stitek   adresa podacího štítku pro odkaz Otevřít štítek, nebo ''
+%>
+<div class="hlaska hlaska-<%= hlaska.ton %> pop-hlaska" role="<%= hlaska.ton === 'ok' ? 'status' : 'alert' %>" data-balik-hlaska><%= hlaska.ton === 'ok' ? '✓' : '⚠' %> <%= hlaska.text %><% if (hlaska.stitek && stitek) { %> <a href="<%= stitek %>" target="_blank" rel="noopener">Otevřít štítek</a><% } %></div>

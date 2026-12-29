@@ -21,6 +21,9 @@ export const CATEGORIES = ['Kancelář', 'Cestovné', 'PHM', 'Stravné', 'Reprez
 // (§ 72 odst. 4 ZDPH – náklady na reprezentaci, pohoštění, dary).
 export const NO_VAT_CATEGORIES = ['Reprezentace'];
 
+/** DIČ dodavatele z formuláře bez mezer, prázdné = null. */
+const dicZ = (b) => String(b.vendor_dic || '').replace(/\s+/g, '').toUpperCase().slice(0, 18) || null;
+
 // Hlášky detailu účtenky podle ?error=. Text nikdy nejde z adresy,
 // odkaz by jinak přihlášenému mohl podstrčit vymyšlenou systémovou zprávu.
 const CHYBY_DETAILU = {
@@ -175,7 +178,7 @@ export default async function receiptsRoutes(fastify) {
             {
               type: 'text',
               text: `Z tohoto dokladu (účtenka/paragon) vyextrahuj data. Vrať POUZE platný JSON objekt bez markdown bloků:
-{"number":"číslo dokladu nebo null","vendor":"název prodejce/dodavatele","vendor_ico":"IČO nebo null","amount":základ_bez_DPH_číslo_nebo_0,"vat_amount":DPH_číslo_nebo_0,"total_amount":celková_částka_číslo,"currency":"CZK","receipt_date":"YYYY-MM-DD nebo null","category":"jedna z: Kancelář|Cestovné|PHM|Stravné|Reprezentace|IT & Software|Marketing|Provoz|Ostatní","payment_method":"jedna z: Hotovost|Karta|Převodem podle údaje o platbě na dokladu (PLATBA KARTOU/CARD → Karta, HOTOVOST/CASH → Hotovost, jinak null)","notes":"předmět nákupu nebo null"}
+{"number":"číslo dokladu nebo null","vendor":"název prodejce/dodavatele","vendor_ico":"IČO nebo null","vendor_dic":"DIČ prodejce nebo null","amount":základ_bez_DPH_číslo_nebo_0,"vat_amount":DPH_číslo_nebo_0,"total_amount":celková_částka_číslo,"currency":"CZK","receipt_date":"YYYY-MM-DD nebo null","category":"jedna z: Kancelář|Cestovné|PHM|Stravné|Reprezentace|IT & Software|Marketing|Provoz|Ostatní","payment_method":"jedna z: Hotovost|Karta|Převodem podle údaje o platbě na dokladu (PLATBA KARTOU/CARD → Karta, HOTOVOST/CASH → Hotovost, jinak null)","notes":"předmět nákupu nebo null"}
 
 Kategorie PHM použij u nákupu pohonných hmot, Reprezentace u pohoštění, občerstvení pro obchodní partnery a darů.`,
             },
@@ -213,7 +216,7 @@ Kategorie PHM použij u nákupu pohonných hmot, Reprezentace u pohoštění, ob
     const totalAmount = b.total_amount ? parseFloat(b.total_amount) : (amount + vatAmount);
 
     const [row] = await sql`
-      INSERT INTO receipts (number, vendor, vendor_ico, amount, vat_amount, total_amount,
+      INSERT INTO receipts (number, vendor, vendor_ico, vendor_dic, amount, vat_amount, total_amount,
                             currency, receipt_date, category, notes, status,
                             payment_method, vat_deductible,
                             account_debit, account_credit,
@@ -221,7 +224,7 @@ Kategorie PHM použij u nákupu pohonných hmot, Reprezentace u pohoštění, ob
       VALUES (
         ${(b.number   || '').trim() || null},
         ${(b.vendor   || '').trim()},
-        ${(b.vendor_ico || '').trim() || null},
+        ${(b.vendor_ico || '').trim() || null}, ${dicZ(b)},
         ${amount}, ${vatAmount}, ${totalAmount},
         ${b.currency || 'CZK'},
         ${b.receipt_date || new Date().toISOString().split('T')[0]},
@@ -287,6 +290,7 @@ Kategorie PHM použij u nákupu pohonných hmot, Reprezentace u pohoštění, ob
           number         = ${(b.number || '').trim() || null},
           vendor         = ${(b.vendor || '').trim()},
           vendor_ico     = ${(b.vendor_ico || '').trim() || null},
+          ${b.vendor_dic !== undefined ? tx`vendor_dic = ${dicZ(b)},` : tx``}
           amount         = ${amount},
           vat_amount     = ${vatAmount},
           total_amount   = ${totalAmount},

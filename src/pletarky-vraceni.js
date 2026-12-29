@@ -37,14 +37,15 @@
 // E-maily až po commitu (rozesliRozhodnuti). Do logu a historie jen id, počty
 // a kódy, nikdy jméno ani adresa.
 
+import { deleteAttachment } from './attachments.js';
 import { ceskeDatum, prazskeDatum, pridejDny } from './prazsky-cas.js';
 import { VYROBNI_STAVY, popisStavu, zapisUdalost } from './poptavky.js';
 import { UZAVRENE, ciselneId } from './pletarky-podminky.js';
 import { zamkniPoptavku } from './pletarky-rozeslani.js';
 import { odstoupitOd } from './pletarky-dohoda.js';
 import {
-  balikNeseKus, cekaSeNaPrizi, cisloObjednavky, jeNaCeste, konecZakazky, nactiZakazky, odesilaSePotvrzeni, podavaSeBalik, prizeOdesla,
-  zapomenZpravy,
+  balikNeseKus, cekaSeNaPrizi, cisloKusu, jeNaCeste, konecZakazky, nactiZakazky, odesilaSePotvrzeni, podavaSeBalik, prizeOdesla,
+  zacniZnovu,
 } from './pletarky-postup.js';
 import { jmenoPletarky, rozesliRozhodnuti } from './pletarky-zakazky.js';
 
@@ -116,13 +117,14 @@ function prekazkaVraceni(z) {
 /**
  * Co brání vyměnit pletařku. Dokud jde výběr vrátit, vrací se ('vratit'). Potom
  * jde měnit, dokud hotový kus nejede k zákazníkovi: balík objednávky, který ho
- * nenese (příze pro pletařku, zboží odeslané před výběrem), nebrání.
+ * nenese (příze pro pletařku, zboží odeslané před výběrem, balík, který odešel
+ * před upletením), nebrání.
  */
 function prekazkaVymeny(z, now) {
   const vraceni = prekazkaVraceni(z);
   if (jePred(vraceni)) return vraceni;
   if (!vraceni) return 'vratit';
-  if (balikNeseKus(z) && (cisloObjednavky(z) || podavaSeBalik(z, now))) return 'balik';
+  if (balikNeseKus(z) && (cisloKusu(z) || podavaSeBalik(z, now))) return 'balik';
   return jeNaCeste(z) || z.zasilka_cislo.trim() ? 'odeslana' : null;
 }
 
@@ -149,7 +151,6 @@ const duvodyVymeny = (z) => Object.fromEntries(Object.entries(DUVODY_VYMENY).fil
  * Co jde udělat s výběrem, pro kartu poptávky. Čistá funkce nad řádkem
  * nactiZakazky(). Nikdy nejde vrátit i vyměnit najednou. Vrací
  *   akce     – 'vratit' | 'vymenit' | null (nejde ani jedno);
- *   prekazka – když nejde nic, proč (klíč PREKAZKY_VYBERU), jinak null;
  *   duvody   – nabídka důvodů { kód: text };
  *   varovani – věty, které má obsluha vidět, než akci potvrdí;
  *   varovaniDuvodu – { kód důvodu: věta }, co platí jen pro ten důvod.
@@ -159,11 +160,11 @@ export function moznostiVyberu(z, { now = new Date() } = {}) {
   const prekazka = prekazkaVymeny(z, now);
   if (prekazka === 'vratit') {
     return {
-      ...nic, akce: 'vratit', prekazka: null, duvody: DUVODY_VRACENI,
+      ...nic, akce: 'vratit', duvody: DUVODY_VRACENI,
       varovani: z.nabidka_odeslana ? ['Nabídku má zákazník u sebe. Vyberte jinou pletařku dřív, než ji schválí.'] : [],
     };
   }
-  if (prekazka) return { ...nic, akce: null, prekazka };
+  if (prekazka) return { ...nic, akce: null };
 
   const varovani = [];
   if (z.upleteno_at) varovani.push('Kus už má upletený. V e-mailu ji požádáme, ať ho i se zbytkem příze pošle nám.');
@@ -174,7 +175,7 @@ export function moznostiVyberu(z, { now = new Date() } = {}) {
   const brzy = smime && smime > prazskeDatum(now);
   const slibime = z.upleteno_at ? SLIBIME_CELOU : SLIBIME_CAST;
   return {
-    ...nic, akce: 'vymenit', prekazka: null, duvody: duvodyVymeny(z), varovani,
+    ...nic, akce: 'vymenit', duvody: duvodyVymeny(z), varovani,
     varovaniDuvodu: z.potvrzeno_at ? {
       vratila: PODLE_DOMLUVY, dohoda: PODLE_DOMLUVY, chyba: slibime,
       ...(brzy ? { neozyva: `Podle podmínek můžete odstoupit až od ${ceskeDatum(smime)}. ${slibime}` } : {}),
@@ -220,7 +221,11 @@ const otevrenyStavSql = (sql) => sql`CASE
   WHEN o.odpoved_at IS NOT NULL THEN 'odmitla'
   ELSE 'odeslano' END`;
 
-/** Otevře oslovení, která výběr uzavřel. Volat před změnou řádku vybrané (hlavička). Vrací [{ id, pletarka_id, stav }]. */
+/**
+ * Otevře oslovení, která výběr uzavřel. Volat před změnou řádku vybrané
+ * (hlavička). Vrací [{ id, pletarka_id, stav }] v pořadí oslovení, v něm
+ * odcházejí i zprávy.
+ */
 async function vratOstatni(tx, z, dnes) {
   return [...await tx`
     UPDATE poptavky_pletarky o
@@ -230,7 +235,7 @@ async function vratOstatni(tx, z, dnes) {
      WHERE p.id = o.pletarka_id AND o.poptavka_id = ${z.poptavka_id} AND o.stav = 'nevybrana'
        AND o.rozhodnuto_at = (SELECT v.rozhodnuto_at FROM poptavky_pletarky v WHERE v.id = ${z.osloveni_id})
     RETURNING o.id, o.pletarka_id, o.stav
-  `];
+  `].sort((a, b) => Number(a.id) - Number(b.id));
 }
 
 /** „Zakázka je zase volná“ těm, které o ni můžou stát: nabídly, nebo ještě neodpověděly. */
@@ -268,7 +273,7 @@ export async function vratitVyber(sql, {
     if (prekazka) return { chyba: 'konflikt', duvod: prekazka };
     if (await odesilaSePotvrzeni(tx, z.osloveni_id)) return { chyba: 'bezi' };
     const ostatni = await vratOstatni(tx, z, prazskeDatum(now));
-    await zapomenZpravy(tx, z.osloveni_id);
+    const fotky = await zacniZnovu(tx, z.osloveni_id);
     if (duvod === 'omyl') {
       await tx`
         UPDATE poptavky_pletarky o SET stav = ${otevrenyStavSql(tx)}, rozhodnuto_at = NULL, zivnost = NULL, potvrdit_samo = TRUE
@@ -285,11 +290,12 @@ export async function vratitVyber(sql, {
     await tx`UPDATE poptavky SET zhotovitel = '', modified_by = ${uzivatelId}, modified_at = NOW() WHERE id = ${z.poptavka_id}`;
     await zapisUdalost(tx, z.poptavka_id, 'pletarky', `Výběr pletařky vrácený: ${male(DUVODY_VRACENI[duvod])}${oOstatnich(ostatni)}`,
       { akce: 'vraceni', duvod, pletarka_ids: [z.pletarka_id], otevreno: ostatni.length }, uzivatelId);
-    return { z, ostatni };
+    return { z, ostatni, fotky };
   });
   if (krok.chyba) return krok;
 
-  const { z, ostatni } = krok;
+  const { z, ostatni, fotky } = krok;
+  for (const soubor of fotky) await deleteAttachment(soubor);
   log?.info?.({ poptavka: z.poptavka_id, osloveni: z.osloveni_id, duvod, otevreno: ostatni.length, userId: uzivatelId }, 'Výběr pletařky vrácený');
   const emaily = await rozesliRozhodnuti(sql, z.poptavka_id, [
     // Dokud ji nebo jinou zase nevybrali, neplatí „zatím ji nemá nikdo“.
@@ -365,8 +371,9 @@ export async function vymenitPletarku(sql, {
  * „Zakázka pokračuje“. Po výměně se vrátí i stav poptávky, když přízi pořád má.
  * Oslovení, která mezitím čekala, jsou nevybraná jako po výběru, a to všechna ve
  * stejném čase: jinak by je další výměna nenašla.
- * Bez potvrzení je zpátky mezi nabídkami, vybere se znovu a nic se neposílá.
- * Příze, kterou mezitím vrátila, u ní už není.
+ * Bez potvrzení je zpátky mezi nabídkami, vybere se znovu, nic se neposílá a co
+ * k zakázce zapsala nebo vyfotila, se zahodí (zacniZnovu). Příze, kterou mezitím
+ * vrátila, u ní už není.
  *
  * Parametry: poptavkaId (karta: musí sedět), osloveniId, uzivatelId, now (jen
  * předá dál) a volby rozesliRozhodnuti().
@@ -382,6 +389,7 @@ export async function vratitZakazku(sql, { poptavkaId = null, osloveniId, uzivat
     if (await odesilaSePotvrzeni(tx, z.osloveni_id)) return { chyba: 'bezi' };
 
     const vybrana = z.potvrzeno_at !== null;
+    let fotky = [];
     if (vybrana) {
       await tx`
         UPDATE poptavky_pletarky SET stav = 'nevybrana', rozhodnuto_at = NOW()
@@ -398,7 +406,7 @@ export async function vratitZakazku(sql, { poptavkaId = null, osloveniId, uzivat
         await zapisUdalost(tx, z.poptavka_id, 'stav', `Stav: ${popisStavu(z.stav_poptavky)} → ${popisStavu(stav)}`,
           { z: z.stav_poptavky, na: stav }, uzivatelId);
       }
-    } else await zapomenZpravy(tx, z.osloveni_id);
+    } else fotky = await zacniZnovu(tx, z.osloveni_id);
     await tx`
       UPDATE poptavky_pletarky
          SET stav = ${vybrana ? 'vybrana' : 'nabidla'}, duvod_zruseni = '', rozhodnuto_at = ${vybrana ? tx`NOW()` : null},
@@ -407,13 +415,14 @@ export async function vratitZakazku(sql, { poptavkaId = null, osloveniId, uzivat
        WHERE id = ${z.osloveni_id}
     `;
     await zapisUdalost(tx, z.poptavka_id, 'pletarky',
-      `Zakázka vrácená téže pletařce, ${vybrana ? 'platí dál závazné potvrzení' : 'zase čeká její nabídka'}`,
+      `Zakázka vrácená téže pletařce, ${vybrana ? 'platí dál závazné potvrzení' : 'zase čeká její nabídka'}${fotky.length ? `, smazané fotky kusu: ${fotky.length}` : ''}`,
       { akce: 'navrat', pletarka_ids: [z.pletarka_id], potvrzeno: vybrana }, uzivatelId);
-    return { z, vybrana, cekaly: ostatni.filter((r) => r.stav === 'odeslano' || r.stav === 'nabidla') };
+    return { z, vybrana, fotky, cekaly: ostatni.filter((r) => r.stav === 'odeslano' || r.stav === 'nabidla') };
   });
   if (krok.chyba) return krok;
 
   const { z, vybrana, cekaly } = krok;
+  for (const soubor of krok.fotky) await deleteAttachment(soubor);
   log?.info?.({ poptavka: z.poptavka_id, osloveni: z.osloveni_id, vybrana, userId: uzivatelId }, 'Zakázka vrácená téže pletařce');
   const emaily = await rozesliRozhodnuti(sql, z.poptavka_id, vybrana ? [
     { osloveniId: z.osloveni_id, pletarkaId: z.pletarka_id, druh: 'pokracuje', ocekavany: 'vybrana' },

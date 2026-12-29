@@ -884,6 +884,8 @@ describe('smlouva s pletařkou nad databází', { skip: PRESKOCIT }, () => {
     const pred = await radek(o);
     assert.deepEqual(await dohodni(o), konflikt('predano'));
     await sql`UPDATE poptavky_pletarky SET predano_at = NULL WHERE id = ${o}`;
+    await sql`UPDATE poptavky SET stav = 'odeslana_zakaznikovi' WHERE id = ${p.id}`;
+    assert.deepEqual(await dohodni(o), konflikt('predano'), 'kus jede k zákazníkovi, i když den předání nikdo nezapsal');
     await sql`UPDATE poptavky SET stav = 'hotova' WHERE id = ${p.id}`;
     assert.deepEqual(await dohodni(o), konflikt('uzavrena'));
     await sql`UPDATE poptavky SET stav = 'objednana' WHERE id = ${p.id}`;

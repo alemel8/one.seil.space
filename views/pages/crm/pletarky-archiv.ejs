@@ -1,0 +1,102 @@
+<%
+  // Co zůstalo po smazaných profilech pletařek a poptávkách (src/pletarky-archiv.js):
+  // řádek seznamu a pod ním jeho údaje k rozbalení. Tlačítko Smazat je až po dni,
+  // do kterého záznam držíme; server to hlídá sám.
+  const CESTA = '/crm/pletarky/archiv';
+  const tvar = (n, jedna, dve, pet) => n === 1 ? jedna : n >= 2 && n <= 4 ? dve : pet;
+%>
+<div class="page-header">
+  <div class="page-header-left">
+    <h1>Archiv smluv</h1>
+    <p><%= strany.celkem.toLocaleString('cs-CZ') %> <%= tvar(strany.celkem, 'záznam', 'záznamy', 'záznamů') %><%= hledani ? (strany.celkem >= 2 && strany.celkem <= 4 ? ' odpovídají hledání' : ' odpovídá hledání') : '' %></p>
+  </div>
+  <div class="page-header-akce">
+    <a href="/crm/pletarky" class="btn btn-outline" data-zpet>← Pletařky</a>
+  </div>
+</div>
+
+<% if (smazano) { %>
+<div class="hlaska hlaska-ok" role="status" data-hlaska>Záznam je z archivu smazaný.</div>
+<% } %>
+<% if (lhuta) { %>
+<div class="hlaska hlaska-chyba" role="alert" data-hlaska>Záznam se nesmazal, ještě ho držíme. Smazat půjde, až uplyne den Uchovat do.</div>
+<% } %>
+
+<p class="sekundarni archiv-uvod">Smlouvy, nabídky, odmítnutí a souhlasy pletařek, jejichž profil nebo poptávka už jsou smazané. Samo odsud nic nezmizí. Smazat záznam jde, až uplyne den Uchovat do.</p>
+
+<form method="get" action="<%= CESTA %>" class="filtr-lista">
+  <% if (strany.vlastniVelikost) { %><input type="hidden" name="velikost" value="<%= strany.naStranku %>"><% } %>
+  <input type="text" name="q" value="<%= hledani %>" placeholder="Hledat jméno…" class="form-control" aria-label="Hledat jméno">
+  <noscript><button type="submit" class="btn btn-outline">Hledat</button></noscript>
+  <% if (hledani) { %><a href="<%= CESTA %>" class="btn btn-ghost">Zrušit hledání</a><% } %>
+</form>
+
+<div class="table-wrapper">
+  <table class="data-table tesna archiv-tabulka" style="min-width:0;">
+    <thead>
+      <tr>
+        <th>Jméno</th>
+        <th class="mobil">Druh</th>
+        <th class="hide-mobile">Poptávka</th>
+        <th class="hide-mobile">Den</th>
+        <th class="hide-mobile">Uchovat do</th>
+        <th aria-label="Akce"></th>
+      </tr>
+    </thead>
+    <tbody>
+      <% if (!zaznamy.length) { %>
+      <tr><td colspan="6"><div class="prazdno"><strong><%= hledani ? 'Hledání neodpovídá žádný záznam' : 'Archiv je zatím prázdný' %></strong></div></td></tr>
+      <% } %>
+      <% zaznamy.forEach(function (z) {
+        const kdy = ceskeDatum(prazskeDatum(z.kdy));
+        const uchovat = ceskeDatum(z.uchovatDo);
+      %>
+      <tr class="archiv-zaznam">
+        <td>
+          <strong><%= z.jmeno || '(bez jména)' %></strong>
+          <span class="sekundarni archiv-na-telefonu"><%= [z.cislo, kdy, `uchovat do ${uchovat}`].filter(Boolean).map(x => x.replaceAll(' ', '\u00a0')).join(' · ') %></span>
+        </td>
+        <td class="mobil"><%= DRUHY_ARCHIVU[z.druh] %></td>
+        <td class="mono sekundarni hide-mobile"><%= z.cislo || '–' %></td>
+        <td class="mono sekundarni hide-mobile"><%= kdy %></td>
+        <td class="mono sekundarni hide-mobile"><%= uchovat %></td>
+        <td class="archiv-akce">
+          <% if (z.lzeSmazat) { %>
+          <form method="post" action="<%= CESTA %>/<%= z.public_id %>/smazat" data-potvrdit="Smazat záznam z archivu (<%= DRUHY_ARCHIVU[z.druh] %>, <%= z.jmeno || 'bez jména' %>)? Akce nejde vrátit.">
+            <button type="submit" class="btn btn-ghost btn-sm">Smazat</button>
+          </form>
+          <% } %>
+        </td>
+      </tr>
+      <tr class="archiv-udaje">
+        <td colspan="6" class="mobil">
+          <details class="pop-prevod">
+            <summary class="btn btn-ghost btn-sm">Údaje</summary>
+            <dl class="pop-udaje">
+              <% z.udaje.forEach(({ nazev, text, odkaz }) => { %>
+              <dt><%= nazev %></dt>
+              <dd><% if (odkaz) { %><a href="<%= odkaz %>" target="_blank" rel="noopener" style="color:var(--link);"><%= text %></a><% } else { %><%= text %><% } %></dd>
+              <% }) %>
+            </dl>
+          </details>
+        </td>
+      </tr>
+      <% }) %>
+    </tbody>
+  </table>
+</div>
+<%- include('../../includes/strankovani', { strany }) %>
+
+<%- include('../../includes/styl-dokladu') %>
+<style>
+.archiv-uvod { margin: 0 0 16px; font-size: 13.5px; max-width: 760px; }
+.archiv-na-telefonu { display: none; }
+@media (max-width: 768px) { .archiv-na-telefonu { display: block; } }
+.archiv-akce { text-align: right; }
+.archiv-akce form { margin: 0; }
+/* Záznam a jeho údaje patří k sobě: čára je až pod údaji a řádek pod myší se nebarví. */
+.data-table.archiv-tabulka tbody tr:hover { background: none; }
+.data-table .archiv-zaznam td { border-bottom: 0; padding-bottom: 0; }
+.data-table .archiv-udaje td { padding-top: 4px; }
+.archiv-udaje .pop-udaje { padding: 0 0 8px 12px; max-width: 760px; }
+</style>

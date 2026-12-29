@@ -39,7 +39,7 @@ describe('strom Účetnictví', () => {
   const listyStromu = strom => strom.flatMap(u => (druhUzlu(u) === 'skupina' ? u.items : [u]))
     .filter(u => druhUzlu(u) === 'list');
 
-  test('menu má tři úrovně: Finanční přehled, Poptávky, Nabídky, Objednávky, Faktury, Účtenky, Banka, Interní doklady, Odměny pletařkám', () => {
+  test('menu má tři úrovně: Finanční přehled, Poptávky, Nabídky, Objednávky, Faktury, Účtenky, Banka, Interní doklady, Uzávěrka, Odměny pletařkám', () => {
     const tvar = ucetnictvi.strom.map(u => (druhUzlu(u) === 'skupina'
       ? [u.skupina, u.label, u.items.map(v => v.key ?? v.odkaz)]
       : u.key ?? u.odkaz));
@@ -52,6 +52,7 @@ describe('strom Účetnictví', () => {
       'ucetnictvi.uctenky',
       'ucetnictvi.banka',
       'ucetnictvi.interni-doklady',
+      'ucetnictvi.uzaverka',
       'ucetnictvi.odmeny-pletarek',
     ]);
   });
@@ -67,7 +68,7 @@ describe('strom Účetnictví', () => {
       'ucetnictvi.prehled', 'ucetnictvi.poptavky', 'ucetnictvi.vydane-poptavky', 'ucetnictvi.prijate-nabidky', 'ucetnictvi.vydane-nabidky',
       'ucetnictvi.objednavky', 'ucetnictvi.vydane-objednavky', 'ucetnictvi.vydane-objednavky-zbozi',
       'ucetnictvi.prijate-faktury', 'ucetnictvi.vydane-faktury', 'ucetnictvi.upominky',
-      'ucetnictvi.uctenky', 'ucetnictvi.banka', 'ucetnictvi.odmeny-pletarek',
+      'ucetnictvi.uctenky', 'ucetnictvi.banka', 'ucetnictvi.uzaverka', 'ucetnictvi.odmeny-pletarek',
     ]);
   });
 
@@ -90,8 +91,9 @@ describe('strom Účetnictví', () => {
     // marketing.rozesilky (práva z Přehledu, migrace 088),
     // ucetnictvi.vydane-objednavky-zbozi (práva z Přijatých faktur, migrace 080),
     // prace.ukoly-vse (podprávo Všechny úkoly, defaultDeny, bez migrace),
+    // ucetnictvi.uzaverka (zavřená, kdo nevidí faktury nebo účtenky, migrace 120),
     // ucetnictvi.odmeny-pletarek (defaultDeny, bez migrace).
-    assert.equal(VERZE_KATALOGU, '16a19f0564cc');
+    assert.equal(VERZE_KATALOGU, '0b589ab74edb');
   });
 
   test('žádné zpětné odkazy: list ve skupině nese jen její klíč a popisek', () => {
@@ -139,7 +141,7 @@ describe('strom Účetnictví', () => {
     assert.deepEqual(FINANCNI_KLICE, [
       'ucetnictvi.prehled', 'ucetnictvi.objednavky', 'ucetnictvi.vydane-objednavky',
       'ucetnictvi.prijate-faktury', 'ucetnictvi.vydane-faktury', 'ucetnictvi.upominky',
-      'ucetnictvi.uctenky', 'ucetnictvi.banka',
+      'ucetnictvi.uctenky', 'ucetnictvi.banka', 'ucetnictvi.uzaverka',
     ]);
     assert.ok(!FINANCNI_KLICE.includes('ucetnictvi.poptavky'));
     assert.ok(!FINANCNI_KLICE.includes('ucetnictvi.vydane-nabidky'), 'nabídky Finanční přehled neotevřou');
@@ -454,8 +456,11 @@ describe('mapování URL na položku katalogu', () => {
     assert.equal(key('/crm/pletarky/9/prilohy/7/nahled'), 'crm.pletarky');
     assert.equal(key(`/crm/pletarky/9/reference/${'0'.repeat(32)}/smazat`), 'crm.pletarky');
     assert.equal(key('/crm/pletarky/9/podminky'), 'crm.pletarky');
+    for (const cesta of ['', '?q=novak', `/${'0'.repeat(32)}/smazat`]) assert.equal(key(`/crm/pletarky/archiv${cesta}`), 'crm.pletarky', cesta);
     // Zakázku pletařky mění ten, kdo má Přijaté poptávky.
-    for (const cesta of ['zivnost', 'zrusit', 'prize-odeslana', '3/vymenit', '3/potvrzeni']) assert.equal(key(`/ucetnictvi/poptavky/9/pletarky/${cesta}`), 'ucetnictvi.poptavky', cesta);
+    for (const cesta of ['pletarky/zivnost', 'pletarky/zrusit', 'pletarky/prize-odeslana', 'pletarky/3/vymenit', 'pletarky/3/potvrzeni', 'prilohy/7/nahled', 'stitek-vyrobku']) {
+      assert.equal(key(`/ucetnictvi/poptavky/9/${cesta}`), 'ucetnictvi.poptavky', cesta);
+    }
     // Seznam zálohových faktur hlídá právo Vydaných faktur, detail bydlí pod nimi.
     assert.equal(key('/ucetnictvi/zalohove-faktury'), 'ucetnictvi.vydane-faktury');
     assert.equal(key('/ucetnictvi/zalohove-faktury?q=ZF&page=2'), 'ucetnictvi.vydane-faktury');

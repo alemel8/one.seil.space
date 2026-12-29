@@ -20,11 +20,14 @@
 // (rozeslání, Poslat znovu), src/pletarky-zakazky.js (odpověď za
 // pletařku, výběr), src/pletarky-vraceni.js (vrácení, výměna a návrat
 // zakázky), src/pletarky-smlouva.js (platnost nabídky, jiná cena nebo termín),
-// src/pletarky-postup.js (co teď, závazné potvrzení) a src/pletarky-otazky.js
-// (dotazy pletařek a odpovědi na ně); tady jsou jen formuláře, hlášky a data
-// karty. Dotazy mají i routy /ucetnictvi/poptavky/:id/otazky/:qid/…, :qid je
-// veřejné id dotazu. Co obsluha do karty napsala, neúspěch nezahodí: POST
-// vykreslí detail znovu (vykresliDetail) se stavem 422, přesměruje jen po úspěchu.
+// src/pletarky-postup.js (co teď, závazné potvrzení), src/pletarky-kus.js (hotový
+// kus a balík zákazníkovi), src/pletarky-otazky.js (dotazy pletařek a odpovědi
+// na ně) a src/pletarky-archiv.js (co z odpovědí zůstane po smazání poptávky); tady
+// jsou jen formuláře, hlášky a data karty. Dotazy mají i routy
+// /ucetnictvi/poptavky/:id/otazky/:qid/…, :qid je veřejné id dotazu. Co obsluha
+// do karty napsala, neúspěch nezahodí: POST vykreslí detail znovu
+// (vykresliDetail) se stavem 422, přesměruje jen po úspěchu. Výsledek podání
+// balíku nese adresa jako kód (?balik=), text skládá hlaskaBaliku().
 
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { getDb } from '../db.js';
@@ -32,7 +35,7 @@ import { addAttachment, removeAttachment, deleteAttachment, markMissingFiles } f
 import { rezimUprav } from '../upravy.js';
 import { brandReplyTo } from '../brand.js';
 import { jazykNabidky } from '../email.js';
-import { jenDatum, prazskeDatum } from '../prazsky-cas.js';
+import { ceskeDatum, jenDatum, prazskeDatum } from '../prazsky-cas.js';
 import { parametr, strankovani } from '../strankovani.js';
 import { jeVerejneId } from '../verejne-id.js';
 import { zalozka } from '../zalozky.js';
@@ -40,7 +43,7 @@ import { sVzhledem } from '../eshop-vzhled.js';
 import { escapujLike } from '../hledani.js';
 import { jeOmezeny, vidiEshop } from '../rozsah-eshopu.js';
 import {
-  STAVY_POPTAVEK, ZALOZKY_POPTAVEK, ZDROJE_POPTAVEK, KANALY, KATEGORIE_PRILOH_POPTAVKY, LIMITY,
+  STAVY_POPTAVEK, ZALOZKY_POPTAVEK, ZDROJE_POPTAVEK, KANALY, KATEGORIE_PRILOH_POPTAVKY, KATEGORIE_FOTEK_KUSU, LIMITY,
   stavyProEshop, jeStav, popisStavu, normalizujPoptavku, zalozPoptavku, zapisUdalost, pushNovaPoptavka,
   poctyZalozek, poptavkyPrehled, poptavkySDotazem, souhrnyEshopu, poptavkaDetail, soucetRadku, kontaktPodleEmailu,
   radek, typSouboru,
@@ -51,17 +54,27 @@ import {
   vetyKPletarkam, zalozNabidku,
 } from '../nabidky.js';
 import { retezDokladu } from '../navazane-doklady.js';
+import { hlaskaBaliku, kodProAdresu } from '../balik-po-zaplaceni.js';
+import { podaciStitek } from '../packeta.js';
+import { formatPsc } from '../ares.js';
 import {
-  CHYBY_ODPOVEDI, DUVODY_ZAKAZEK, ciselneId, maOtevreneOsloveni, odpovedZFormulare, poZruseniPoptavky, vybratPletarku,
-  zapsatOdpoved, zrusitOsloveni,
+  CHYBY_ODPOVEDI, DUVODY_ZAKAZEK, ciselneId, maOtevreneOsloveni, odpovedZFormulare, poDokonceniPoptavky, poZruseniPoptavky,
+  vybratPletarku, zapsatOdpoved, zrusitOsloveni,
 } from '../pletarky-zakazky.js';
 import {
   DUVODY_ROZESLANI, STARI_DNI, STAVY_OSLOVENI, kandidati, osloveniPoptavky, poslatZnovu, rozeslaniPoptavky, rozeslatNaPozadi,
   zamkniPoptavku, znackaProPletarky,
 } from '../pletarky-rozeslani.js';
-import { MAX_PRIZE, dalsiKrok, nactiZakazky, potvrditRucne } from '../pletarky-postup.js';
+import {
+  FOTKY_KUSU, MAX_PRIZE, PRED_POSLANIM, balikNeseKus, cisloKusu, dalsiKrok, nactiZakazky, poslatCisloZnovu, potvrditRucne,
+} from '../pletarky-postup.js';
+import {
+  MAX_DOPLNIT, oznamitUpleteno, poslatZakaznikovi, prekazkaPoslani, pridatFotkuKusu, smazatFotkuKusu, vratitKDoplneni, zapsatCisloZasilky,
+  zapomenCislo, zapsatPredani, zapsatPrevzeti, zapsatPrizi, zmenitVydejniMisto,
+} from '../pletarky-kus.js';
 import { PREKAZKY_VYBERU, prizeJeZpatky, vratitVyber, vratitZakazku, vymenitPletarku } from '../pletarky-vraceni.js';
 import { prodlouzitNabidku, zapsatDohodu } from '../pletarky-smlouva.js';
+import { archivujPoptavku, smlouvaPoptavkyDo } from '../pletarky-archiv.js';
 import { zivnostiOslovenych } from '../pletarky-zivnost.js';
 import { zakazkaNaKarte, znackyPoptavek } from '../pletarky-karta.js';
 import {
@@ -69,7 +82,8 @@ import {
   zeptatSeZakaznika,
 } from '../pletarky-otazky.js';
 import { TYPY_PREDLOHY } from '../pletarky-zadani.js';
-import { ukazkyPletarek } from '../pletarky-reference.js';
+import { souborFotky, ukazkyPletarek } from '../pletarky-reference.js';
+import { posliSoubor } from './documents.js';
 
 export const CESTA = '/ucetnictvi/poptavky';
 
@@ -97,6 +111,7 @@ const CHYBY = {
   stav: 'Neznámý stav poptávky.',
   vyrizuje: 'Vybraný člověk poptávky vyřizovat nemůže: není aktivní nebo nemá přístup k Přijatým poptávkám.',
   eshopNabidka: 'E-shop poptávky jde změnit jen bez odeslané nebo schválené nabídky: zákazník dostal nabídku za dosavadní e-shop.',
+  stavJinak: 'Stav poptávky se mezitím změnil, proto se nic neuložilo. Podívejte se, jaký je teď, a uložte změny znovu.',
   soubor: 'Vyberte aspoň jeden soubor.',
   kontaktCrm: 'Vybraný kontakt v CRM už neexistuje.',
   // Stará karta Nabídka a Objednávka (formulář otevřený přes nasazení): nic se nezapsalo.
@@ -122,6 +137,20 @@ const CHYBY = {
   'pletarky-termin-uplynul': 'Termín pletařky už uběhl. Domluvte nový a zapište ho.',
   'pletarky-predano': 'Kus už má dopravce. Cenu ani termín teď nejde změnit.',
   'pletarky-zmena-email': 'Nová cena a termín jsou zapsané, ale e-mail pletařce neodešel. Napište jí prosím sami.',
+  // Hotový kus (src/pletarky-kus.js), když pletařka píše e-mailem.
+  'pletarky-den': 'Den se nezapsal. Může být nejdřív ten, kdy pletařka zakázku dostala, a nejpozději dnešek.',
+  'pletarky-poradi-dnu': 'Zákazník nemohl kus převzít dřív, než ho pletařka předala. Zkontrolujte oba dny.',
+  'pletarky-fotky-chybi': 'Upleteno se nezapsalo. Přidejte aspoň jednu fotku hotového kusu.',
+  'pletarky-fotky-nejde': 'Upleteno se nezapsalo, některou fotku nejde uložit. Nahrajte ji jako JPG nebo PNG. Když už taková je, zmenšete ji, třeba na polovinu. Ostatní fotky uložené jsou.',
+  'pletarky-fotky-velke': 'Upleteno se nezapsalo a žádná fotka se neuložila. Některá je moc velká, nejvýš může mít 20 MB.',
+  'pletarky-fotky-plno': `Upleteno se nezapsalo, fotek je moc. K zakázce patří nejvýš ${FOTKY_KUSU.kus.nejvic} fotek hotového kusu a ${FOTKY_KUSU.stitek.nejvic} fotky štítku.`,
+  'pletarky-fotky-nedostupne': 'Upleteno se nezapsalo, fotky teď nejde uložit. Zkuste to za chvíli.',
+  'pletarky-doplnit-email': 'Kus je vrácený k doplnění, ale e-mail pletařce neodešel. Napište jí prosím sami.',
+  // Balík zákazníkovi (src/pletarky-kus.js) a číslo zásilky pro pletařku.
+  'pletarky-balik-probiha': 'Balík se právě podává, nic se nezměnilo. Zkuste to za pár minut.',
+  'pletarky-misto-neplatne': 'Výdejní místo se nezměnilo. Vyberte ho na mapě.',
+  'pletarky-cislo-bezi': 'Číslo zásilky se pletařce právě posílá, chvíli počkejte.',
+  'pletarky-cislo-email': 'E-mail s číslem zásilky pletařce neodešel. Zkuste to za chvíli, nebo jí číslo napište sami.',
   // Odpověď na dotaz se uložila, ale e-mail té, která se ptala, neodešel (src/pletarky-otazky.js).
   'pletarky-dotaz-email': 'Odpověď je uložená, ale e-mail pletařce neodešel. Napište jí prosím sami.',
   'pletarky-dotaz-email-vsem': 'Odpověď je uložená, ale e-mail pletařce neodešel. Napište jí prosím sami. Ostatním e-maily odcházejí.',
@@ -148,6 +177,24 @@ const CHYBY_POTVRZENI = {
   kontakt: DUVODY_OTAZEK.kontakt,
 };
 
+/** Proč se kus nevrátil k doplnění (vratitKDoplneni v src/pletarky-kus.js). */
+const CHYBY_DOPLNENI = {
+  povinne: 'Napište, co má pletařka doplnit.',
+  dlouhe: `Text může mít nejvýš ${MAX_DOPLNIT.toLocaleString('cs-CZ')} znaků.`,
+  neplatne: 'Text obsahuje znaky, které nejde uložit.',
+  probiha: CHYBY['pletarky-balik-probiha'],
+  'zmenila-se': CHYBY['pletarky-zmenila-se'],
+};
+
+/** Proč se nezapsalo číslo zásilky z karty (zapsatCisloZasilky v src/pletarky-kus.js). */
+const CHYBY_CISLA = {
+  neplatne: 'Tohle není číslo zásilky ze Zásilkovny. Vypadá třeba takhle: Z 123 456 7890.',
+  neplati: 'Zásilka s tímhle číslem už neplatí. Zapište číslo nové.',
+  obsazene: 'Tohle číslo už má jiná zásilka. Zkontrolujte ho.',
+  probiha: CHYBY['pletarky-balik-probiha'],
+  'zmenila-se': CHYBY['pletarky-zmenila-se'],
+};
+
 /**
  * Hláška, ke které stránka skočí na kartu (Navázané doklady, Pletařky), se
  * ukáže v té kartě, ne nahoře: nahoře by ji po skoku nikdo neviděl.
@@ -155,7 +202,7 @@ const CHYBY_POTVRZENI = {
 function kartaHlasky(query) {
   const kod = parametr(query.error) || parametr(query.saved);
   if (kod.startsWith('nabidka-') || kod === 'presunuto') return 'navazane';
-  if (kod.startsWith('pletarky-')) return 'pletarky';
+  if (kod.startsWith('pletarky-') || parametr(query.balik)) return 'pletarky';
   return null;
 }
 
@@ -165,6 +212,7 @@ const PORADI_CHYB = ['jmeno', 'kontakt', 'email', 'ico', 'dlouhe'];
 const ULOZENO = {
   __proto__: null,
   1: 'Uloženo',
+  'bez-stavu': 'Uloženo, jen stav poptávky zůstal, jak byl.',
   zalozeno: 'Poptávka založena',
   prilohy: 'Přílohy nahrány',
   priloha: 'Příloha smazána',
@@ -190,6 +238,21 @@ const ULOZENO = {
   'pletarky-potvrzeni-stejne': 'Závazné potvrzení už mezitím odešlo, podruhé se nic neposlalo.',
   'pletarky-prize-odeslana': 'Zapsáno, příze je odeslaná.',
   'pletarky-zruseno': 'Poptávka je zrušená.',
+  'pletarky-hotova': 'Zakázka je hotová.',
+  // Hotový kus (src/pletarky-kus.js).
+  'pletarky-den': 'Den je zapsaný.',
+  'pletarky-den-zruseny': 'Zapsaný den je smazaný.',
+  'pletarky-den-stejny': 'Den je stejný jako uložený, nic se nezměnilo.',
+  'pletarky-upleteno': 'Zapsáno, pletařka má upleteno.',
+  'pletarky-upleteno-stejne': 'Upleteno už zapsané je, nic se nezměnilo.',
+  'pletarky-fotka': 'Fotka je smazaná.',
+  'pletarky-doplnit': 'Kus je vrácený k doplnění a pletařce odešel e-mail.',
+  'pletarky-doplnit-stejne': 'Kus už je vrácený k doplnění, podruhé se nic neposlalo.',
+  'pletarky-cislo': 'Číslo zásilky je zapsané.',
+  'pletarky-cislo-stejne': 'Tohle číslo už zapsané je, nic se nezměnilo.',
+  'pletarky-cislo-poslano': 'E-mail s číslem zásilky pletařce odešel.',
+  'pletarky-misto': 'Výdejní místo je změněné.',
+  'pletarky-misto-stejne': 'Výdejní místo je stejné jako uložené, nic se nezměnilo.',
   // Dotazy pletařek (src/pletarky-otazky.js). „-stejna“ = druhé odeslání téhož (dvojklik).
   'pletarky-dotaz': 'Dotaz zapsán.',
   'pletarky-dotaz-odpoved': 'Odpověď je uložená a e-mail odešel.',
@@ -208,15 +271,26 @@ const PROC_NELZE_SMAZAT = {
 };
 
 /**
- * Proč poptávku nejde smazat (kód z PROC_NELZE_SMAZAT), nebo null. Schválená
+ * Věta k překážce smazání, nebo null, když taková není. `smlouvaDo` = do kdy
+ * držíme smlouvu s pletařkou (smlouvaPoptavkyDo()), bez něj smlouva nebrání.
+ */
+const procNelzeSmazat = (kod, smlouvaDo) => (kod === 'smlouva'
+  ? smlouvaDo && `K poptávce patří smlouva s pletařkou, držíme ji do ${ceskeDatum(smlouvaDo)}.`
+  : PROC_NELZE_SMAZAT[kod] ?? null);
+
+/**
+ * Proč poptávku nejde smazat (kód pro procNelzeSmazat()), nebo null. Schválená
  * nabídka bez e-shopu je jediný záznam dohodnuté ceny pro ruční fakturu,
- * kaskáda by ji smazala; odeslanou má zákazník v poště. otevreneOsloveni
+ * kaskáda by ji smazala; odeslanou má zákazník v poště. smlouvaDo
+ * (smlouvaPoptavkyDo v src/pletarky-archiv.js): k poptávce patří smlouva
+ * s pletařkou, na zrušení poptávky nezáleží. otevreneOsloveni
  * (maOtevreneOsloveni v src/pletarky-zakazky.js): pletařka na poptávku čeká
  * nebo ji plete, nejdřív se poptávka zruší a pletařky dostanou zprávu.
  */
-export function prekazkaSmazani(p, nabidky = [], { otevreneOsloveni = false } = {}) {
+export function prekazkaSmazani(p, nabidky = [], { otevreneOsloveni = false, smlouvaDo = null } = {}) {
   if (p.shop_order_id) return 'objednavka';
   if (nabidky.some(n => n.stav === 'schvalena')) return 'nabidkaSchvalena';
+  if (smlouvaDo) return 'smlouva';
   if (nabidky.some(n => n.stav === 'odeslana')) return 'nabidkaOdeslana';
   if (nabidky.some(n => odesilaSe(n))) return 'nabidkaOdesilaSe';
   if (otevreneOsloveni) return 'pletarky';
@@ -288,13 +362,22 @@ export default async function poptavkyRoutes(fastify) {
     if (!request.isMultipart()) return { fields: request.body || {}, soubory: [] };
     const fields = {};
     const soubory = [];
-    for await (const part of request.parts()) {
-      if (part.type === 'file') {
-        const buf = await part.toBuffer();
-        if (buf.length) soubory.push({ buf, mime: typSouboru(buf) || part.mimetype || 'application/octet-stream', originalName: part.filename });
-      } else if (!(part.fieldname in fields)) {
-        fields[part.fieldname] = part.value;
+    try {
+      for await (const part of request.parts()) {
+        if (part.type === 'file') {
+          const buf = await part.toBuffer();
+          if (buf.length) {
+            soubory.push({ pole: part.fieldname, buf, mime: typSouboru(buf) || part.mimetype || 'application/octet-stream', originalName: part.filename });
+          }
+        } else if (!(part.fieldname in fields)) {
+          fields[part.fieldname] = part.value;
+        }
       }
+    } catch (err) {
+      // Nedočtený zbytek formuláře zahodit: jinak spojení zůstane ucpané a další stránka se po něm přes minutu neotevře.
+      request.raw.unpipe();
+      request.raw.resume();
+      throw err;
     }
     return { fields, soubory };
   }
@@ -369,9 +452,10 @@ export default async function poptavkyRoutes(fastify) {
    * se jen obrázky JPEG, PNG a WebP (src/pletarky-zadani.js). K tomu dotazy
    * pletařek a společná upřesnění (kartaOtazek), kam odejde dotaz
    * zákazníkovi: jeho adresa, když je platná, a schránka obchodu s kopií,
-   * a zakázka vybrané i to, co jde s ostatními (zakazkaNaKarte).
+   * a zakázka vybrané, balík zákazníkovi i to, co jde s ostatními
+   * (zakazkaNaKarte, `balik` = kód výsledku podání z adresy).
    */
-  async function kartaPletarek(p, soubory, osloveni) {
+  async function kartaPletarek(p, soubory, osloveni, balik) {
     const [rozeslani, kandidatu, znacka, [nastaveni], dotazy] = await Promise.all([
       rozeslaniPoptavky(sql, p.id),
       kandidati(sql, p.id, { vcetneZrusenych: true }),
@@ -382,8 +466,8 @@ export default async function poptavkyRoutes(fastify) {
     const predlohy = soubory.filter(f => f.category === 'predloha');
     return {
       rozeslani,
-      zakazka: await zakazkaNaKarte(sql, { poptavkaId: p.id, osloveni, limitBezIco: nastaveni?.zakazek_bez_ico }),
-      MAX_PRIZE,
+      zakazka: await zakazkaNaKarte(sql, { poptavkaId: p.id, osloveni, limitBezIco: nastaveni?.zakazek_bez_ico, balik }),
+      MAX_PRIZE, MAX_DOPLNIT,
       // Tlačítko Rozeslat pletařkám osloví i ty, jejichž oslovení je zrušené (poptávka vrácená do práce).
       kandidatu: kandidatu.length,
       kandidatuZrusenych: kandidatu.filter(k => k.znovu).length,
@@ -485,6 +569,7 @@ export default async function poptavkyRoutes(fastify) {
       typy: typy.map(t => t.typ), dnes,
       smazano: request.query.smazano === '1',
       presunuto: request.query.presunuto === '1',
+      hlaskaBaliku: request.query.presunuto === '1' ? hlaskaBaliku(parametr(request.query.balik), { misto: 'seznam' }) : null,
       error: CHYBY[request.query.error] || null,
       extraCss: '<link rel="stylesheet" href="/static/css/prehledy.css">',
       extraJs: '<script src="/static/js/prehledy.js"></script>',
@@ -551,7 +636,8 @@ export default async function poptavkyRoutes(fastify) {
    *
    * otazka: { co: 'zapsat' | 'odpoved' | 'zakaznikovi' (formuláře dotazů)
    *   | 'zmena' (odpověď za pletařku) | 'dohoda' (jiná cena nebo termín)
-   *   | 'potvrzeni' (závazné potvrzení), qid nebo oid, hodnoty (co přišlo
+   *   | 'potvrzeni' (závazné potvrzení) | 'doplnit' (kus zpátky k doplnění)
+   *   | 'cislo' (číslo zásilky zákazníkovi), qid nebo oid, hodnoty (co přišlo
    *   z formuláře), chyba (věta), pole: [chybná pole], nalezy: [{ pole, druh,
    *   text }], klic (otisk nálezů pro potvrzení), kontakt, stav (co je
    *   uložené: kdo, kdy, odpoved, iOstatnim, text) }.
@@ -583,11 +669,12 @@ export default async function poptavkyRoutes(fastify) {
       p.shop_id ? osloveniPoptavky(sql, p.id) : [],
       jmenaPletarek(data.udalosti),
     ]);
-    const karta = p.shop_id && p.vyrobni_kroky ? await kartaPletarek(p, soubory, osloveni) : null;
+    const karta = p.shop_id && p.vyrobni_kroky ? await kartaPletarek(p, soubory, osloveni, parametr(dotaz.balik)) : null;
     const smiPletarky = request.user.can('crm.pletarky');
     const hlaskaKarty = otazka ? 'pletarky' : kartaHlasky(dotaz);
     const otevritOsloveni = ciselneId(parametr(dotaz.osloveni));
-    const proc = prekazkaSmazani(p, nabidky, { otevreneOsloveni: await maOtevreneOsloveni(sql, p.id) });
+    const smlouvaDo = await smlouvaPoptavkyDo(sql, p);
+    const proc = prekazkaSmazani(p, nabidky, { otevreneOsloveni: await maOtevreneOsloveni(sql, p.id), smlouvaDo });
 
     return reply.view('pages/accounting/poptavka.ejs', {
       pageTitle: `Poptávka ${p.cislo}`, currentPath: CESTA,
@@ -601,13 +688,14 @@ export default async function poptavkyRoutes(fastify) {
       ukazkyOslovenych: karta && smiPletarky ? await ukazkyPletarek(sql, osloveni.map(o => o.pletarka_id)) : null,
       // Co u které pletařky nesedí s nabídkou pro zákazníka.
       vetyPletarek: karta ? await vetyKPletarkam(sql, { poptavka: p, nabidky, osloveni }) : null,
-      eshop, vsechny: eshopyKVyberu, SEIL, lide, JAZYKY, KATEGORIE_PRILOH_POPTAVKY, ZDROJE_POPTAVEK, STAVY_POPISKY: STAVY_POPTAVEK,
+      eshop, vsechny: eshopyKVyberu, SEIL, lide, JAZYKY, KATEGORIE_PRILOH_POPTAVKY, KATEGORIE_FOTEK_KUSU, ZDROJE_POPTAVEK,
+      STAVY_POPISKY: STAVY_POPTAVEK,
       stavy: stavyProEshop({ vyrobni_kroky: p.vyrobni_kroky }),
       soucet: soucetRadku(data.polozky),
       eshopLzeMenit: eshopLzeMenit(p, nabidky), bezEshopuLze: !jeOmezeny(request.user),
       smiCrm, hledatKontakt, nalezeneKontakty,
-      nelzeSmazat: proc ? PROC_NELZE_SMAZAT[proc] : null,
-      chybaSmazani: PROC_NELZE_SMAZAT[dotaz.smazatError] || null,
+      nelzeSmazat: procNelzeSmazat(proc, smlouvaDo),
+      chybaSmazani: procNelzeSmazat(dotaz.smazatError, smlouvaDo),
       ulozeno: ULOZENO[dotaz.saved] || null,
       error: CHYBY[dotaz.error] || null,
       rezimUprav: rezimUprav(dotaz),
@@ -630,7 +718,8 @@ export default async function poptavkyRoutes(fastify) {
   fastify.post('/ucetnictvi/poptavky/:id', async (request, reply) => {
     const id = request.params.id;
     const [puvodni] = await sql`
-      SELECT id, cislo, shop_id, zdroj, email, stav, vyrizuje, shop_order_id, crm_contact_id
+      SELECT id, cislo, shop_id, zdroj, email, stav, vyrizuje, shop_order_id, crm_contact_id,
+             EXISTS (SELECT 1 FROM shop_poptavky sp WHERE sp.shop_id = poptavky.shop_id AND sp.vyrobni_kroky) AS vyrobni_kroky
         FROM poptavky WHERE id = ${id}
     `;
     if (!puvodni) return reply.code(404).send('Poptávka nenalezena');
@@ -651,6 +740,11 @@ export default async function poptavkyRoutes(fastify) {
 
     const stav = parametr(b.stav);
     if (!jeStav(stav)) return chyba('stav');
+    // E-shop s výrobními kroky: kdo na výběr stavu nesáhl, stav nemění (pred_stav = jaký
+    // byl při vykreslení). Mezitím ho mohlo posunout tlačítko karty, výměna pletařky nebo
+    // dopravce a starší stránka by ho vrátila. Bez pole se porovná s načtením nahoře.
+    // Jinde se zapíše stav z formuláře.
+    const predStav = !puvodni.vyrobni_kroky ? null : b.pred_stav === undefined ? puvodni.stav : parametr(b.pred_stav);
 
     let shopId = puvodni.shop_id;
     if (eshopLzeMenit(puvodni, nabidkyPred)) {
@@ -724,7 +818,12 @@ export default async function poptavkyRoutes(fastify) {
     // pod stejným zámkem) nebo převod na objednávku.
     const ZMIZELA = new Error('poptavka-zmizela');
     const ESHOP_NABIDKA = new Error('eshop-nabidka');
+    const STAV_JINAK = new Error('stav-jinak');
     let zrusene = [];
+    // Poslat zákazníkovi: co zakázku drží (stav se pak nezmění), nebo že se po zápisu podá balík.
+    let prekazka = '';
+    let podatBalik = false;
+    let dokoncena = false;
     try {
       zrusene = await sql.begin(async tx => {
         const [ted] = await tx`
@@ -735,6 +834,18 @@ export default async function poptavkyRoutes(fastify) {
         // (zamkniNabidky v src/nabidky.js), takže se mezitím nezmění.
         const nabidkyTed = await tx`SELECT stav, odesila_od FROM nabidky WHERE poptavka_id = ${id}`;
         const zapsat = { ...hodnoty };
+        // Stav změnil člověk, ale mezitím i někdo jiný: ať se nejdřív podívá, na co ho mění.
+        let meniStav = stav !== predStav && stav !== ted.stav;
+        if (meniStav && predStav !== null && ted.stav !== predStav) throw STAV_JINAK;
+        if (meniStav && stav === 'poslat_zakaznikovi') {
+          const [zakazka] = await nactiZakazky(tx, { poptavkaIds: [id], iNezaplacene: true });
+          prekazka = zakazka ? prekazkaPoslani(zakazka) : '';
+          podatBalik = Boolean(zakazka) && !prekazka;
+          if (prekazka) meniStav = false;
+          // Zpátky z Příze odeslaná: pletařka dostane číslo znovu, stejně jako tlačítkem na kartě.
+          else if (zakazka && PRED_POSLANIM.includes(ted.stav)) await zapomenCislo(tx, zakazka);
+        }
+        if (!meniStav) delete zapsat.stav;
         // Vyřizujícího zapíše jen ten, kdo ho ve formuláři změnil (chceZmenit výš),
         // a jen když se liší od uloženého; historie začíná u hodnoty, kterou přepíše.
         const meniVyrizujiciho = chceZmenit && vyrizuje !== ted.vyrizuje;
@@ -758,9 +869,23 @@ export default async function poptavkyRoutes(fastify) {
           UPDATE poptavky SET ${tx({ ...zapsat, modified_by: request.user.id })}, modified_at = NOW()
            WHERE id = ${id}
         `;
-        if (stav !== ted.stav) {
+        if (meniStav) {
           await zapisUdalost(tx, id, 'stav', `Stav: ${popisStavu(ted.stav)} → ${popisStavu(stav)}`,
             { z: ted.stav, na: stav }, request.user.id);
+        }
+        // Od předání dopravci běží splatnost odměny. Den jde potom na kartě opravit.
+        if (meniStav && stav === 'odeslana_zakaznikovi') {
+          await tx`UPDATE poptavky_pletarky SET predano_at = NOW() WHERE poptavka_id = ${id} AND stav = 'vybrana' AND predano_at IS NULL`;
+        }
+        // Vrácená před předání: den, který předtím zapsala jen volba Odeslaná zákazníkovi, neplatí. Den od dopravce a z karty zůstane.
+        if (meniStav && [...PRED_POSLANIM, 'poslat_zakaznikovi'].includes(stav)) {
+          await tx`
+            UPDATE poptavky_pletarky o SET predano_at = NULL
+             WHERE o.poptavka_id = ${id} AND o.stav = 'vybrana' AND o.doruceno_at IS NULL
+               AND EXISTS (SELECT 1 FROM poptavky_udalosti u
+                            WHERE u.poptavka_id = o.poptavka_id AND u.druh = 'stav' AND u.created_at = o.predano_at
+                              AND u.detail->>'na' = 'odeslana_zakaznikovi')
+          `;
         }
         if (meniVyrizujiciho) {
           // Člověk, kterému ji mezitím předalo nastavení systému, ve výběru být nemusí.
@@ -776,24 +901,29 @@ export default async function poptavkyRoutes(fastify) {
         // Zrušení uzavře oslovení pletařek v téže transakci (src/pletarky-zakazky.js),
         // hotová bez vybrané pletařky taky (odmítnutá zůstanou); e-maily jim
         // odejdou až po commitu.
-        if (stav !== ted.stav && (stav === 'zrusena' || stav === 'hotova')) {
-          return zrusitOsloveni(tx, id, { uzivatelId: request.user.id, duvod: stav === 'hotova' ? 'hotova' : 'zruseni' });
+        if (meniStav && (stav === 'zrusena' || stav === 'hotova')) {
+          dokoncena = stav === 'hotova';
+          return zrusitOsloveni(tx, id, { uzivatelId: request.user.id, duvod: dokoncena ? 'hotova' : 'zruseni' });
         }
         return [];
       });
     } catch (err) {
       if (err === ZMIZELA) return reply.code(404).send('Poptávka nenalezena');
       if (err === ESHOP_NABIDKA) return chyba('eshopNabidka');
+      if (err === STAV_JINAK) return chyba('stavJinak');
       throw err;
     }
+    if (dokoncena) await poDokonceniPoptavky(sql, id, { log: request.log });
     if (zrusene.length) await poZruseniPoptavky(sql, id, zrusene, { log: request.log, uzivatelId: request.user.id });
+    const balik = podatBalik ? kodProAdresu(await poslatZakaznikovi(sql, id, { uzivatelId: request.user.id, log: request.log })) : prekazka;
+    const sBalikem = balik && `&balik=${balik}`;
     // Předaná jinému člověku nebo přesunutá do cizího systému: uživatel ji
     // už nevidí, detail by mu ukázal „nenalezena“.
     if (!vidiPoptavkyBezOmezeni(request.user) && !(await poptavkaViditelna(sql, request.user, id))) {
       request.log.info({ poptavka: id, userId: request.user.id }, 'poptávka předána mimo rozsah uživatele');
-      return reply.redirect(`${CESTA}?presunuto=1`);
+      return reply.redirect(`${CESTA}?presunuto=1${sBalikem}`);
     }
-    return reply.redirect(adresa(id, 'saved=1'));
+    return reply.redirect(adresa(id, `saved=${prekazka ? 'bez-stavu' : '1'}${sBalikem}`) + (balik ? '#pletarky' : ''));
   });
 
   // ── Vytvořit nabídku ─────────────────────────────────────────
@@ -1130,6 +1260,7 @@ export default async function poptavkyRoutes(fastify) {
   const POSUNY = [
     { cesta: 'zrusit', tlacitko: 'zrusit-poptavku', stav: 'zrusena', hlaska: 'zruseno' },
     { cesta: 'prize-odeslana', tlacitko: 'prize-odeslana', stav: 'prize_odeslana', hlaska: 'prize-odeslana' },
+    { cesta: 'hotova', tlacitko: 'hotova', stav: 'hotova', hlaska: 'hotova' },
   ];
   for (const { cesta, tlacitko, stav, hlaska } of POSUNY) {
     fastify.post(`/ucetnictvi/poptavky/:id/pletarky/${cesta}`, async (request, reply) => {
@@ -1146,10 +1277,197 @@ export default async function poptavkyRoutes(fastify) {
       });
       if (!zrusene) return reply.redirect(naKartuPletarek(p.id, 'error=pletarky-zmenila-se'));
       request.log.info({ poptavka: p.id, stav, userId: uzivatelId }, 'stav poptávky posunut z karty Pletařky');
+      if (stav === 'hotova') await poDokonceniPoptavky(sql, p.id, { log: request.log });
       if (zrusene.length) await poZruseniPoptavky(sql, p.id, zrusene, { log: request.log, uzivatelId });
       return reply.redirect(naKartuPletarek(p.id, `saved=pletarky-${hlaska}`));
     });
   }
+
+  // ── Hotový kus ───────────────────────────────────────────────
+  // Jádro src/pletarky-kus.js: co jinak zapisuje pletařka v účtu, když píše
+  // e-mailem, vrácení k doplnění a dny, které nezapsalo sledování zásilek. Co
+  // stránka ukazovala, nese skryté pole videno (kusNaKarte()).
+
+  /** Poptávka a oslovení, které k ní patří: poptávka s `oid`, nebo null (odpověděno). Jestli je pořád vybrané, ověří jádro. */
+  async function akceKusu(request, reply) {
+    const p = await akceKarty(request, reply);
+    if (!p) return null;
+    const oid = ciselneId(request.params.oid);
+    if (await pletarkaOsloveni(p.id, oid)) return { ...p, oid };
+    reply.code(404).send('Oslovení nenalezeno');
+    return null;
+  }
+  const videnoZPole = (hodnota) => (hodnota === undefined ? undefined : parametr(hodnota));
+
+  // Příze dorazila dne, kus předán dne, zákazník převzal dne. Prázdný den zápis zruší,
+  // chybějící pole ne: neúplný požadavek nic nesmaže.
+  for (const [cesta, zapsat] of [['prize', zapsatPrizi], ['predano', zapsatPredani], ['prevzato', zapsatPrevzeti]]) {
+    fastify.post(`/ucetnictvi/poptavky/:id/pletarky/:oid/${cesta}`, async (request, reply) => {
+      const p = await akceKusu(request, reply);
+      if (!p) return reply;
+      const b = request.body || {};
+      const dne = b.dne === undefined ? undefined : parametr(b.dne) || null;
+      const v = await zapsat(sql, p.id, { osloveniId: p.oid, dne, videno: videnoZPole(b.videno), uzivatelId: request.user.id, log: request.log });
+      const dotaz = v.chyba ? `error=pletarky-${{ neplatne: 'den', poradi: 'poradi-dnu' }[v.chyba] ?? v.chyba}`
+        : `saved=pletarky-den${v.bezeZmeny ? '-stejny' : dne ? '' : '-zruseny'}`;
+      return reply.redirect(naKartuPletarek(p.id, dotaz));
+    });
+  }
+
+  // Zapsat upleteno i s fotkami z e-mailu (pole fotky_kusu a fotky_stitku). Když se některá
+  // nepovede, upleteno se nezapíše, uložené fotky zůstanou a podruhé se nahrát nemusí.
+  const FOTKY_Z_EMAILU = { __proto__: null, fotky_kusu: 'kus', fotky_stitku: 'stitek' };
+  fastify.post('/ucetnictvi/poptavky/:id/pletarky/:oid/upleteno', async (request, reply) => {
+    const p = await akceKusu(request, reply);
+    if (!p) return reply;
+    const zpet = (dotaz) => reply.redirect(naKartuPletarek(p.id, dotaz));
+    let soubory;
+    try {
+      ({ soubory } = await nactiFormular(request));
+    } catch (err) {
+      if (err?.code !== 'FST_REQ_FILE_TOO_LARGE') throw err;
+      return zpet('error=pletarky-fotky-velke');
+    }
+    const kdo = { osloveniId: p.oid, uzivatelId: request.user.id, log: request.log };
+    const chyby = [];
+    for (const { pole, buf } of soubory.filter(s => FOTKY_Z_EMAILU[s.pole])) {
+      const { chyba } = await pridatFotkuKusu(sql, p.id, { ...kdo, druh: FOTKY_Z_EMAILU[pole], buf });
+      if (chyba) chyby.push(chyba);
+    }
+    const v = chyby.length ? { chyba: chyby[0] } : await oznamitUpleteno(sql, p.id, kdo);
+    if (v.chyba) return zpet(`error=pletarky-${{ 'obrazek-nejde': 'fotky-nejde', 'obrazky-nedostupne': 'fotky-nedostupne' }[v.chyba] ?? v.chyba}`);
+    return zpet(`saved=pletarky-upleteno${v.bezeZmeny ? '-stejne' : ''}`);
+  });
+
+  fastify.post('/ucetnictvi/poptavky/:id/pletarky/:oid/fotky/:fid/smazat', async (request, reply) => {
+    const p = await akceKusu(request, reply);
+    if (!p) return reply;
+    const v = await smazatFotkuKusu(sql, p.id, { osloveniId: p.oid, fotka: request.params.fid, uzivatelId: request.user.id, log: request.log });
+    if (v.chyba === 'nenalezeno') return reply.code(404).send('Fotka nenalezena');
+    return reply.redirect(naKartuPletarek(p.id, v.chyba ? `error=pletarky-${v.chyba}` : 'saved=pletarky-fotka'));
+  });
+
+  // Zmenšená fotka kusu na kartu: celá (/doklady/priloha/:pid) má i dva megabajty a bývá
+  // jich osm. Strážce ověřil právo a poptávku, ne přílohu: čísla příloh jdou po sobě,
+  // proto se hledá jen mezi fotkami kusu téhle poptávky.
+  fastify.get('/ucetnictvi/poptavky/:id/prilohy/:pid/nahled', async (request, reply) => {
+    const [f] = await sql`
+      SELECT path FROM attachments
+       WHERE id = ${ciselneId(request.params.pid) ?? 0} AND poptavka_id = ${request.params.id} AND category = ANY(${Object.keys(KATEGORIE_FOTEK_KUSU)})
+    `;
+    const soubor = f ? await souborFotky(f.path, { nahled: true }) : null;
+    if (!soubor) return reply.code(404).send('Fotka nenalezena');
+    // Náhled zrovna nejde udělat a jde celá: příště se to zkusí znovu.
+    return posliSoubor(reply, { ...soubor, cache: soubor.buf ? 'private, max-age=86400' : 'no-store' });
+  });
+
+  // Co má pletařka doplnit, napsal člověk, proto s kontrolou textu jako u dotazů.
+  fastify.post('/ucetnictvi/poptavky/:id/pletarky/:oid/doplnit', async (request, reply) => {
+    const p = await akceKarty(request, reply, { vyrobniKroky: false });
+    if (!p) return reply;
+    const b = request.body || {};
+    const oid = ciselneId(request.params.oid);
+    const hodnoty = { text: textPole(b.text) };
+    const znovu = (chyba, stav) => neproslo(request, reply, { co: 'doplnit', oid, hodnoty, ...chyba }, stav);
+    if (!p.vyrobni_kroky) return znovu({ chyba: CHYBY['pletarky-bez-pletarek'] });
+    if (!await pletarkaOsloveni(p.id, oid)) return znovu({ chyba: CHYBY_DOPLNENI['zmenila-se'] }, 404);
+    const v = await sPotvrzenim(b, (potvrzeno) => vratitKDoplneni(sql, p.id, {
+      osloveniId: oid, ...hodnoty, potvrzeno, videno: videnoZPole(b.videno), uzivatelId: request.user.id, log: request.log,
+    }));
+    if (v.chyba === 'zkontrolujte' || v.chyba === 'kontakt') return znovu(chybaDotazu(v));
+    if (v.chyba) return znovu({ chyba: CHYBY_DOPLNENI[v.chyby?.text ?? v.chyba], pole: v.chyby ? ['text'] : [] });
+    const zpet = (dotaz) => reply.redirect(naKartuPletarek(p.id, dotaz));
+    if (v.emaily.chyby.length) return zpet('error=pletarky-doplnit-email');
+    return zpet(`saved=pletarky-doplnit${v.bezeZmeny ? '-stejne' : ''}`);
+  });
+
+  // ── Balík zákazníkovi ────────────────────────────────────────
+  // Jádro src/pletarky-kus.js. Podání čeká na web e-shopu až půl minuty.
+
+  // Poslat zákazníkovi i Zkusit znovu. Po nejistém výsledku podá balík jen s pořadím
+  // pokusu, před kterým okno varovalo (nejisty_pokus).
+  fastify.post('/ucetnictvi/poptavky/:id/pletarky/poslat-zakaznikovi', async (request, reply) => {
+    const p = await akceKarty(request, reply, { sOslovenim: false });
+    if (!p) return reply;
+    const b = request.body || {};
+    const v = await poslatZakaznikovi(sql, p.id, {
+      videno: parametr(b.videno), nejistyPokus: b.nejisty_pokus, uzivatelId: request.user.id, log: request.log,
+    });
+    return reply.redirect(naKartuPletarek(p.id, `balik=${kodProAdresu(v)}`));
+  });
+
+  fastify.post('/ucetnictvi/poptavky/:id/pletarky/cislo-zasilky', async (request, reply) => {
+    const p = await akceKarty(request, reply, { sOslovenim: false, vyrobniKroky: false });
+    if (!p) return reply;
+    const hodnoty = { cislo: parametr(request.body?.cislo).replace(/\0/g, '') };
+    const znovu = (chyba) => neproslo(request, reply, { co: 'cislo', hodnoty, chyba, pole: ['cislo'] });
+    if (!p.vyrobni_kroky) return znovu(CHYBY['pletarky-bez-pletarek']);
+    const v = await zapsatCisloZasilky(sql, p.id, { ...hodnoty, uzivatelId: request.user.id, log: request.log });
+    if (v.chyba) return znovu(CHYBY_CISLA[v.chyba]);
+    return reply.redirect(naKartuPletarek(p.id, `saved=pletarky-cislo${v.bezeZmeny ? '-stejne' : ''}`));
+  });
+
+  fastify.post('/ucetnictvi/poptavky/:id/pletarky/vydejni-misto', async (request, reply) => {
+    const p = await akceKarty(request, reply, { sOslovenim: false });
+    if (!p) return reply;
+    const b = request.body || {};
+    const v = await zmenitVydejniMisto(sql, p.id, {
+      mistoId: parametr(b.misto_id), mistoNazev: parametr(b.misto_nazev), uzivatelId: request.user.id, log: request.log,
+    });
+    const dotaz = v.chyba ? `error=pletarky-${{ neplatne: 'misto-neplatne', probiha: 'balik-probiha' }[v.chyba] ?? v.chyba}`
+      : `saved=pletarky-misto${v.bezeZmeny ? '-stejne' : ''}`;
+    return reply.redirect(naKartuPletarek(p.id, dotaz));
+  });
+
+  fastify.post('/ucetnictvi/poptavky/:id/pletarky/:oid/poslat-cislo', async (request, reply) => {
+    const p = await akceKarty(request, reply);
+    if (!p) return reply;
+    const v = await poslatCisloZnovu(sql, request.params.oid, { poptavkaId: p.id, log: request.log });
+    if (v.chyba === 'nenalezeno') return reply.code(404).send('Oslovení nenalezeno');
+    const dotaz = v.chyba === 'konflikt' ? 'error=pletarky-zmenila-se' : v.chyba ? `error=pletarky-cislo-${v.chyba}` : 'saved=pletarky-cislo-poslano';
+    return reply.redirect(naKartuPletarek(p.id, dotaz));
+  });
+
+  // Štítek na výrobek k vytištění: složení, péče, číslo zakázky a výrobce. Dává se k přízi
+  // a pletařka ho přišije do kusu. Stránka nic neukládá ani neposílá, složení vyplní obsluha.
+  fastify.get('/ucetnictvi/poptavky/:id/stitek-vyrobku', async (request, reply) => {
+    const [[p], [firma = {}], [z]] = await Promise.all([
+      sql`
+        SELECT p.id, p.cislo, s.name AS znacka, s.email_reply_to, s.support_email
+          FROM poptavky p JOIN shop_poptavky e ON e.shop_id = p.shop_id AND e.vyrobni_kroky JOIN shops s ON s.id = p.shop_id
+         WHERE p.id = ${request.params.id}
+      `,
+      sql`SELECT name, address, zip, city FROM company_settings LIMIT 1`,
+      nactiZakazky(sql, { poptavkaIds: [request.params.id], iNezaplacene: true }),
+    ]);
+    if (!p) return reply.code(404).send('Štítek nenalezen');
+    return reply.view('pages/accounting/stitek-vyrobku.ejs', {
+      pageTitle: `Štítek na výrobek ${p.cislo}`, currentPath: CESTA, user: request.user, poptavka: p,
+      // Příze ze závazného potvrzení, jinak z nabídky: název × počet, řádek na každou.
+      prize: (z?.potvrzeni?.prize ?? z?.prize?.text ?? '').split('\n').map(r => r.trim()).filter(Boolean),
+      firmaChybi: !(firma.name && firma.address && firma.zip && firma.city), smiFirmu: request.user.can('nastaveni.firma'),
+      vyrobce: [firma.name, firma.address, [formatPsc(firma.zip), firma.city].filter(Boolean).join(' '), brandReplyTo(p)].filter(Boolean),
+      extraJs: '<script src="/static/js/stitek-vyrobku.js"></script>',
+    }, { layout: 'layouts/base.ejs' });
+  });
+
+  // Podací štítek balíku s hotovým kusem, A6 na šířku. Štítek objednávky leží pod
+  // objednávkami, kam obsluha poptávek nemusí mít právo; tady platí právo a rozsah
+  // poptávky a vydá se jen u zakázky na míru.
+  fastify.get('/ucetnictvi/poptavky/:id/stitek', async (request, reply) => {
+    const [z] = await nactiZakazky(sql, { poptavkaIds: [request.params.id], iNezaplacene: true });
+    const cislo = z && balikNeseKus(z) ? cisloKusu(z) : '';
+    if (!cislo) return reply.code(404).send('Štítek nenalezen');
+    try {
+      const pdf = await podaciStitek(cislo, { log: request.log });
+      reply.header('Content-Type', 'application/pdf');
+      reply.header('Content-Disposition', `inline; filename="stitek-${cislo}.pdf"`);
+      return reply.send(pdf);
+    } catch (err) {
+      request.log.error({ err, poptavka: z.poptavka_id }, 'Štítek balíku zákazníkovi se nepodařilo stáhnout');
+      return reply.code(502).send(`Štítek se nepodařilo stáhnout: ${err.message}`);
+    }
+  });
 
   // ── Dotazy pletařek ──────────────────────────────────────────
   // Jádro src/pletarky-otazky.js: kdo se smí ptát a komu jde odpovědět, hlídá
@@ -1302,7 +1620,10 @@ export default async function poptavkyRoutes(fastify) {
     const id = request.params.id;
     const pid = Number(request.params.pid);
     if (!Number.isInteger(pid) || pid <= 0) return reply.code(400).send('Neplatné ID přílohy.');
-    const [priloha] = await sql`SELECT id FROM attachments WHERE id = ${pid} AND poptavka_id = ${id}`;
+    // Fotky hotového kusu patří k zakázce pletařky, ne mezi přílohy. Maže je jen smazatFotkuKusu().
+    const [priloha] = await sql`
+      SELECT id FROM attachments WHERE id = ${pid} AND poptavka_id = ${id} AND category <> ALL(${Object.keys(KATEGORIE_FOTEK_KUSU)})
+    `;
     if (!priloha) return reply.code(404).send('Příloha nenalezena');
     await removeAttachment(sql, pid);
     request.log.info({ poptavka: id, prilohaId: pid, userId: request.user.id }, 'příloha poptávky smazána');
@@ -1313,18 +1634,29 @@ export default async function poptavkyRoutes(fastify) {
   // Kontrola a mazání pod zámkem poptávky a jejích nabídek (zamkniNabidky
   // pořadí): souběžné schválení nebo odeslání počká a po smazání už nic
   // nenajde. Soubory příloh až po úspěšném zápisu.
+  //
+  // Potom oslovení, dřív než přílohy: smazání profilu pletařky je drží taky a kvůli
+  // cizímu klíči přepisuje fotky jejího kusu, opačné pořadí by se s ním zablokovalo.
+  // Poptávku, kterou drží objednávka, nabídka nebo smlouva, odmítne ještě před nimi:
+  // schválená nabídka může mít pletařku za příjemce balíku a smazání profilu pak čeká
+  // na ni. Smlouva vzniká jen pod zámkem poptávky, takže mezitím nepřibude, a smazání
+  // profilu ji nejvýš přesune do archivu. Tam jdou nejdřív i odpovědi ostatních
+  // pletařek, které odsouhlasily podmínky spolupráce.
   fastify.post('/ucetnictvi/poptavky/:id/smazat', async (request, reply) => {
     const id = request.params.id;
     const vysledek = await sql.begin(async tx => {
       const [p] = await tx`SELECT id, cislo, shop_id, shop_order_id FROM poptavky WHERE id = ${id} FOR UPDATE`;
       if (!p) return null;
       const nabidky = await tx`SELECT id, stav, odesila_od FROM nabidky WHERE poptavka_id = ${id} ORDER BY id FOR UPDATE`;
-      // Pletařka na poptávku čeká nebo ji plete: nejdřív zrušit (dostanou zprávu).
-      const prekazka = prekazkaSmazani(p, nabidky, { otevreneOsloveni: await maOtevreneOsloveni(tx, id) });
+      const prekazka = prekazkaSmazani(p, nabidky, { smlouvaDo: await smlouvaPoptavkyDo(tx, p) });
       if (prekazka) return { prekazka };
+      await tx`SELECT id FROM poptavky_pletarky WHERE poptavka_id = ${id} ORDER BY id FOR UPDATE`;
+      // Pletařka na poptávku čeká nebo ji plete: nejdřív zrušit (dostanou zprávu).
+      if (await maOtevreneOsloveni(tx, id)) return { prekazka: 'pletarky' };
+      await archivujPoptavku(tx, id);
       const soubory = (await tx`SELECT path FROM attachments WHERE poptavka_id = ${id}`).map(x => x.path);
-      // Přílohy, řádky košíku, rozpracované a uzavřené nabídky i historie jdou
-      // s poptávkou (ON DELETE CASCADE).
+      // Přílohy, řádky košíku, rozpracované a uzavřené nabídky, oslovení i historie
+      // jdou s poptávkou (ON DELETE CASCADE).
       await tx`DELETE FROM poptavky WHERE id = ${id}`;
       // Soubor, na který ještě něco ukazuje, zůstane.
       const drzene = new Set((await tx`SELECT path FROM attachment_files WHERE path = ANY(${soubory})`).map(x => x.path));

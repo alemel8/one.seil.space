@@ -86,6 +86,10 @@
         hint: 'Volitelné. Prázdné = POHODA nastaví „Nevím“.' } }) %>
       <%- include('../../includes/pole', { pole: { label: 'Předkontace přijatých faktur a závazků', name: 'pohoda_predkontace_prijate', value: company.pohoda_predkontace_prijate, maxlength: 20, placeholder: 'např. 1Pf',
         hint: 'Pro přijaté faktury a účtenky placené kartou nebo převodem (agenda Ostatní závazky). Předkontace z dokladu má přednost.' } }) %>
+      <%- include('../../includes/pole', { pole: { label: 'Předkontace vydaných faktur', name: 'pohoda_predkontace_vydane', value: company.pohoda_predkontace_vydane, maxlength: 20, placeholder: 'např. 5Fv',
+        hint: 'Pro faktury a dobropisy, u kterých One SEIL nemá vzor z předchozího dokladu zákazníka (hlavně e-shopy).' } }) %>
+      <%- include('../../includes/pole', { pole: { label: 'Předkontace dokladů k přijaté platbě', name: 'pohoda_predkontace_zalohy', value: company.pohoda_predkontace_zalohy, maxlength: 20, placeholder: 'účet záloh 324',
+        hint: 'Doklady ke zrušeným zaplaceným objednávkám a jejich dobropisy. Zkratku sdělí účetní, prázdné = jako vydané faktury.' } }) %>
       <%- include('../../includes/pole', { pole: { label: 'Předkontace bez nároku na odpočet DPH', name: 'pohoda_predkontace_repre', value: company.pohoda_predkontace_repre, maxlength: 20, placeholder: 'např. 513Repre',
         hint: 'Doklady na reprezentaci (§ 72 odst. 4 ZDPH) jdou do exportu s členěním „Nezahrnovat do DPH“ v plné výši včetně DPH; tahle předkontace je přebije, typicky na 513.' } }) %>
 

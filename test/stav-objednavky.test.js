@@ -7,7 +7,7 @@
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { VOLBA_DOBROPISU, VOLBA_EMAILU_STORNA, VYRIZENA_CEKA_NA_PLATBU, cekaNaPlatbu, volbyStavu } from '../src/stav-objednavky.js';
+import { VOLBA_DOBROPISU, VOLBA_EMAILU_STORNA, VYRIZENA_CEKA_NA_PLATBU, cekaNaPlatbu, vetaZrusteIPoptavku, volbyStavu } from '../src/stav-objednavky.js';
 import { radaPoNejistem } from '../src/expedice.js';
 import { UPOZORNENI_NEJISTE } from '../src/balik-po-zaplaceni.js';
 
@@ -243,6 +243,9 @@ describe('volbyStavu', () => {
     assert.equal(v['Vyřízena'].otazka, 'Vystaví se faktura a zákazník ji dostane e-mailem se sledovacím číslem zásilky.');
     assert.equal(v['Stornována'].otazka, 'Zásilku Z 123 456 7890 storno v One SEIL nezruší. Po převzetí zásilky se už sama nevyřídí.');
     assert.equal(v['Přijata'].otazka, 'Zákazníkovi se nic nepošle.', 'se zásilkou se karta počítá jako zaplacená dál');
+    // Zakázka na míru se vyřídí sama, i když balík ještě nemá: o převzetí zásilky pak storno nemluví.
+    const bezZasilky = volby(objednavka({ status: 'Zaplaceno' }), { balik: NELZE, sledovani: { ceka: true } });
+    assert.doesNotMatch(bezZasilky.v['Stornována'].otazka, /převzetí/);
     // Číslo, které štítek neumí (volný text), storno zmíní tak, jak je uložené.
     const jine = volby(objednavka({ tracking_number: 'ručně 12' }), { balik: NELZE });
     assert.match(jine.v['Stornována'].otazka, /^Zásilku ručně 12 storno v One SEIL nezruší\.$/);
@@ -318,6 +321,21 @@ describe('volbyStavu', () => {
   test('vydané objednávky u dodavatele: storno vyjmenuje jen otevřené', () => {
     const { v } = volby(objednavka(), { nakupy: [{ cislo: 'VO26-0001', otevrena: true }, { cislo: 'VO26-0002', otevrena: true }, { cislo: 'VO26-0009', otevrena: false }] });
     assert.equal(v['Stornována'].otazka, 'Vydané objednávky VO26-0001, VO26-0002 u dodavatele zůstanou.');
+  });
+
+  test('zakázka, kterou plete pletařka: storno připomene poptávku, ostatní volby ne; bez ní beze změny', () => {
+    const balik = { ...NELZE, priVyrizeni: 'nelze', prekazkaVyrizeni: 'ceka-na-kus' };
+    const nakupy = [{ cislo: 'VO26-0001', otevrena: true }];
+    const { v } = volby(objednavka({ status: 'Zaplaceno' }), { balik, nakupy, poptavka: { cislo: 'P26-0012' } });
+    assert.equal(v['Stornována'].otazka, 'Vydaná objednávka VO26-0001 u dodavatele zůstane. Zrušte i poptávku P26-0012, jinak pletařka plete dál.');
+    assert.equal(v['Vyřízena'].otazka, 'Vystaví se faktura a zákazník ji dostane e-mailem, bez sledovacího čísla zásilky.');
+    // Kdo poptávku nevidí, dostane větu bez čísla.
+    assert.equal(volby(objednavka(), { poptavka: { cislo: '' } }).v['Stornována'].otazka, vetaZrusteIPoptavku());
+    assert.equal(vetaZrusteIPoptavku(), 'Zrušte i poptávku, jinak pletařka plete dál.');
+    // Hotový kus pletařka dál neplete, poptávku je ale potřeba zrušit i tak.
+    assert.equal(volby(objednavka(), { poptavka: { cislo: 'P26-0012', upleteno: true } }).v['Stornována'].otazka, 'Zrušte i poptávku P26-0012.');
+    assert.equal(vetaZrusteIPoptavku('', { upleteno: true }), 'Zrušte i poptávku.');
+    for (const poptavka of [null, undefined]) assert.ok(!volby(objednavka(), { nakupy, poptavka }).v['Stornována'].otazka.includes('poptávku'));
   });
 
   test('e-shop bez skladu (Dílna): o skladu ani slovo, i když stav skladu po přepnutí je', () => {

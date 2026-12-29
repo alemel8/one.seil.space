@@ -59,9 +59,14 @@ test('pokrytí adres: nová adresa s daty bez pravidla zastaví start, cizí sek
   assert.throws(() => overPokrytiAdres(['/ucetnictvi/nova-stranka/:id']), /nova-stranka/);
   assert.throws(() => overPokrytiAdres(['/crm/novinka']), /novinka/);
   assert.equal(pravidloAdresy('/ucetnictvi/poptavky/:id/prilohy').druh, 'zaznam', 'hvězdička pod poptávkou');
-  for (const vzor of ['/ucetnictvi/poptavky/:id/pletarky/zivnost', '/ucetnictvi/poptavky/:id/pletarky/:oid/vymenit', '/ucetnictvi/poptavky/:id/pletarky/zrusit', '/crm/pletarky/:id/podminky']) {
+  for (const vzor of ['/ucetnictvi/poptavky/:id/pletarky/zivnost', '/ucetnictvi/poptavky/:id/pletarky/:oid/vymenit', '/ucetnictvi/poptavky/:id/pletarky/zrusit',
+    '/ucetnictvi/poptavky/:id/prilohy/:pid/nahled', '/ucetnictvi/poptavky/:id/stitek-vyrobku', '/crm/pletarky/:id/podminky']) {
     assert.equal(pravidloAdresy(vzor)?.druh, 'zaznam', vzor);
   }
+  // Archiv smluv má vlastní pravidla, id v adrese není pletařka.
+  assert.equal(pravidloAdresy('/crm/pletarky/archiv').druh, 'kod');
+  assert.equal(pravidloAdresy('/crm/pletarky/archiv/:id/smazat').druh, 'zaznam');
+  assert.notEqual(pravidloAdresy('/crm/pletarky/archiv/:id/smazat'), pravidloAdresy('/crm/pletarky/:id/smazat'));
   assert.equal(pravidloAdresy('/api/cashflow').druh, 'odeprit');
   for (const [vzor, pravidlo] of Object.entries(PRAVIDLA_ADRES)) {
     assert.ok(['zaznam', 'odeprit', 'kod', 'neutralni'].includes(pravidlo.druh), vzor);

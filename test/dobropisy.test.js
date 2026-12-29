@@ -71,7 +71,8 @@ describe('bez databáze', () => {
     assert.match(xml, /<typ:numberRequested>260400007<\/typ:numberRequested>/);
     assert.match(xml, /<inv:symPar>2025000123<\/inv:symPar>/);
     assert.match(xml, /<inv:dateTax>2026-12-15<\/inv:dateTax>/);
-    assert.match(xml, /<inv:dateApplicationVAT>2026-12-15<\/inv:dateApplicationVAT>/);
+    // Snížení daně platí nejdřív dnem, kdy doklad vznikl a odešel (§ 42 odst. 6 ZDPH).
+    assert.match(xml, /<inv:dateApplicationVAT>2026-12-17<\/inv:dateApplicationVAT>/);
     assert.match(xml, /<typ:priceHigh>-100\.00<\/typ:priceHigh>/);
     assert.match(xml, /<typ:priceHighVAT>-21\.00<\/typ:priceHighVAT>/);
     assert.match(xml, /Opravný daňový doklad k faktuře 2025000123/);

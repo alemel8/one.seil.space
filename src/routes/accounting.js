@@ -386,7 +386,7 @@ export default async function accountingRoutes(fastify) {
     const [doklad] = await sql`
       SELECT i.id, i.type, i.number, i.supplier_number, i.total_amount, i.currency, o.order_number
         FROM accounting_invoices i LEFT JOIN shop_orders o ON o.id = i.order_id
-       WHERE i.id = ${parametr(request.query.doklad)} AND i.type IN ('issued', 'proforma', 'received')`;
+       WHERE i.id = ${parametr(request.query.doklad)} AND i.type IN ('issued', 'proforma', 'received', 'dobropis')`;
     if (!doklad) return reply.code(404).send({ error: 'Doklad nenalezen' });
     const pohyby = await pohybyKDokladu(sql, { doklad, q: parametr(request.query.q) });
     return reply.send({ pohyby });
@@ -411,7 +411,7 @@ export default async function accountingRoutes(fastify) {
 
     // Záložky okna: vydané (se zálohovkami), přijaté; invoice = obojí. Dřív byly
     // v jednom seznamu a 20 nejnovějších zaplnily vydané z e-shopů.
-    const typy = { issued: ['issued', 'proforma'], received: ['received'] }[type] ?? ['issued', 'proforma', 'received'];
+    const typy = { issued: ['issued', 'proforma'], received: ['received', 'dobropis'] }[type] ?? ['issued', 'proforma', 'received', 'dobropis'];
     // I zaplacené faktury bez pohybu (z POHODY, ručně, kartou) jdou zlikvidovat,
     // v nabídce jsou až za nezaplacenými. Přijatá se ukazuje jako v seznamu
     // přijatých: interní číslo, pod ním číslo od dodavatele. `balik`: zaplacená

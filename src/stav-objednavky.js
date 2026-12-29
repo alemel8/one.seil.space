@@ -13,7 +13,8 @@
 //               odpovědi: e-mail pak odejde bez čísla zásilky. Co vyřízení
 //               s balíkem udělá, říká stavBalikuProDetail (`priVyrizeni`).
 //   Stornována  POST /stav (src/routes/toneracek.js): jen stav a e-mail
-//               o stornu, když je zaškrtnutý a objednávka má e-mail
+//               o stornu, když je zaškrtnutý a objednávka má e-mail.
+//               Poptávku ani pletařku, která podle ní plete, nezruší
 //   Přijata     jen stav, zákazníkovi nic
 //
 // Dopad na expedici do skladu (podminka v src/expedice.js, stav po přepnutí
@@ -154,8 +155,16 @@ function otazkaVyrizeni(order, { invoice, balik, bezZbozi }) {
   return spoj(vety);
 }
 
+/**
+ * Zakázku z poptávky už má pletařka a storno objednávky ji nezastaví: věta do
+ * okna Stornována a po stornu na detail. `cislo` poptávky jen pro toho, kdo ji
+ * vidí, `upleteno` = kus už je hotový, takže dál neplete.
+ */
+export const vetaZrusteIPoptavku = (cislo = '', { upleteno = false } = {}) =>
+  `Zrušte i poptávku${cislo && ` ${cislo}`}${upleteno ? '' : ', jinak pletařka plete dál'}.`;
+
 /** Vysvětlení ke Stornována (bez nadpisu a bez e-mailu, ten je zaškrtávátko v okně). */
-function otazkaStorna(order, { invoice, balik, sledovani, nakupy, dobropis }) {
+function otazkaStorna(order, { invoice, balik, sledovani, nakupy, dobropis, poptavka }) {
   const vety = [];
   if (!text(order.email)) vety.push('Objednávka nemá e-mail, zákazníkovi se nic nepošle.');
   // Storno s fakturou nabídne dobropis na zbytek faktury (zaškrtávátko v okně,
@@ -164,6 +173,10 @@ function otazkaStorna(order, { invoice, balik, sledovani, nakupy, dobropis }) {
     vety.push(`Faktura ${invoice.number} zůstane, storno ji samo nezruší. Zaškrtnutý dobropis ji opraví`
       + ` a po uložení se otevře s postupem vrácení peněz${text(order.email) ? ', s odesláním e-mailu ho zákazník dostane hned' : ''}.`
       + ' Jen část vrátíte dobropisem z detailu faktury.');
+  } else if (dobropis?.kPlatbe) {
+    // Zaplaceno předem, faktura ještě není (src/doklad-k-platbe.js).
+    vety.push('Objednávka je zaplacená a nemá fakturu. Zaškrtnutá volba vystaví daňový doklad k přijaté platbě a hned dobropis,'
+      + ' DPH se tak vyrovná. Peníze pak vraťte zákazníkovi, postup se otevře po uložení.');
   } else if (invoice) vety.push(`Faktura ${invoice.number} zůstane, storno ji nezruší.`);
   const zasilka = (balik?.stav === 'stitek' && balik.zobrazeni) || text(order.tracking_number);
   if (zasilka) vety.push(`Zásilku ${zasilka} storno v One SEIL nezruší.`);
@@ -175,13 +188,15 @@ function otazkaStorna(order, { invoice, balik, sledovani, nakupy, dobropis }) {
     vety.push('Zásilka mohla v Zásilkovně vzniknout (poslední podání balíku nemá jistý výsledek) a storno v One SEIL ji nezruší:'
       + ' zkontrolujte Zásilkovnu a vzniklou zásilku zrušte.');
   }
-  if (sledovani?.ceka) vety.push('Po převzetí zásilky se už sama nevyřídí.');
+  // Zakázka na míru se vyřídí sama taky, zásilku ale ještě mít nemusí.
+  if (sledovani?.ceka && order.tracking_number) vety.push('Po převzetí zásilky se už sama nevyřídí.');
   const otevrene = (Array.isArray(nakupy) ? nakupy : []).filter((n) => n?.otevrena).map((n) => n.cislo);
   if (otevrene.length) {
     vety.push(otevrene.length === 1
       ? `Vydaná objednávka ${otevrene[0]} u dodavatele zůstane.`
       : `Vydané objednávky ${otevrene.join(', ')} u dodavatele zůstanou.`);
   }
+  if (poptavka) vety.push(vetaZrusteIPoptavku(poptavka.cislo, poptavka));
   return spoj(vety);
 }
 
@@ -235,10 +250,12 @@ function otazkaPrijeti(order, { invoice, maSklad }) {
  *   nakupy     vydané objednávky zboží k objednávce ({ cislo, otevrena })
  *   dobropis   storno nabídne dobropis na zbytek faktury (dobropisovatelnaFaktura
  *              se zbývající částkou), jinak null
+ *   poptavka   { cislo } otevřené poptávky s vybranou pletařkou ('' = uživatel ji
+ *              nevidí), jinak null
  */
 export function volbyStavu(order, {
   stavy = [PRIJATA, VYRIZENA, STORNOVANA], invoice = null, proforma = null, balik = null, bezZbozi = false,
-  maSklad = false, skladPo = {}, kadence = null, sledovani = null, nakupy = [], dobropis = null,
+  maSklad = false, skladPo = {}, kadence = null, sledovani = null, nakupy = [], dobropis = null, poptavka = null,
 } = {}) {
   const ted = text(order?.status);
   const cislo = `#${order?.order_number ?? ''}`;
@@ -271,11 +288,11 @@ export function volbyStavu(order, {
     } else if (s === STORNOVANA) {
       volby.push({
         hodnota: s, popisek: s, vybrana: false, vypnuta: false,
-        otazka: spoj([otazkaStorna(order, { invoice, balik, sledovani, nakupy, dobropis }), sklad]),
+        otazka: spoj([otazkaStorna(order, { invoice, balik, sledovani, nakupy, dobropis, poptavka }), sklad]),
         nadpis: `Stornovat objednávku ${cislo}?`, ano: 'Stornovat', nebezpecne: true,
         volba: text(order.email) ? VOLBA_EMAILU_STORNA : '',
         // Zaškrtávátka okna (data-potvrdit-volba): e-mail o stornu a dobropis.
-        volbyOkna: [text(order.email) ? VOLBA_EMAILU_STORNA : '', invoice && dobropis ? VOLBA_DOBROPISU : ''].filter(Boolean).join(' '),
+        volbyOkna: [text(order.email) ? VOLBA_EMAILU_STORNA : '', (invoice && dobropis) || dobropis?.kPlatbe ? VOLBA_DOBROPISU : ''].filter(Boolean).join(' '),
       });
     } else if (s === PRIJATA) {
       const vratit = [VYRIZENA, STORNOVANA].includes(ted);
