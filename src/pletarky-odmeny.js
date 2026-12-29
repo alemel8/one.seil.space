@@ -415,7 +415,7 @@ const NAZVY_UDAJU = Object.freeze({ jmeno: 'jméno', adresa: 'adresa', narozeni:
 const PREKAZKY_ODMEN = Object.freeze({
   odmena: 'Tahle zakázka už odměnu má.',
   narok: 'Za tuhle zakázku pletařka odměnu nedostane.',
-  zmeneno: 'Údaje se mezitím změnily. Zkontrolujte je a potvrďte to znovu.',
+  zmeneno: 'Údaje se mezitím změnily. Zkontrolujte je prosím znovu.',
   faktura: 'Fakturu vystaví pletařka sama. Až přijde, přiřaďte ji.',
   'platce-dph': 'Podle ARES je plátce DPH. Zaškrtněte to na její kartě, fakturu vystaví sama.',
   'bez-ico': 'Pletařka nemá IČO. Fakturu od ní přiřadit nejde, schvalte odměnu a doklad vystaví One SEIL.',

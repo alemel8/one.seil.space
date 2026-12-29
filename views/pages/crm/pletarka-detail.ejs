@@ -520,6 +520,9 @@
       </div>
     </div>
     <% } %>
+    <% if (locals.vyplata) { %>
+    <%- include('../../includes/pletarka-vyplata', { vyplata, p, url, jmeno, dnes }) %>
+    <% } %>
   </div>
 </div>
 

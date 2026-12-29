@@ -85,9 +85,12 @@ export default async function accountingRoutes(fastify) {
              i.number AS matched_invoice_number,
              i.type   AS matched_invoice_type,
              d.cislo  AS interni_doklad_cislo,
-             d.public_id AS interni_doklad_public_id
+             d.public_id AS interni_doklad_public_id,
+             odm.cislo     AS odmena_cislo,
+             odm.public_id AS odmena_public_id
       FROM accounting_bank_transactions t
       LEFT JOIN accounting_invoices i ON t.matched_invoice_id = i.id
+      LEFT JOIN pletarky_odmeny odm ON odm.receipt_id = t.matched_receipt_id AND odm.druh = 'doklad'
       LEFT JOIN interni_doklady d ON d.id = t.matched_interni_doklad_id
       ${where}
       ORDER BY t.transaction_date DESC, t.id DESC

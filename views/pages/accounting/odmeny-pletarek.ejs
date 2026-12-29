@@ -1,0 +1,159 @@
+<%#
+  Odměny pletařkám (src/routes/odmeny-pletarek.js): co čeká na schválení, co na
+  zaplacení a co už je vyplacené, po letech a pletařkách. Číslo účtu ani jiné
+  údaje k výplatě tu nejsou.
+%>
+<%
+  const url = '/ucetnictvi/odmeny-pletarek';
+  const pocet = (n, jeden, par, mnoho) => `${n} ${n === 1 ? jeden : (n >= 2 && n <= 4 ? par : mnoho)}`;
+  const nejde = (r) => ({
+    udaje: `Chybí, kam odměnu poslat. Zapište údaje za pletařku, nebo jí napište, ať je vyplní v účtu na webu.`,
+    predani: 'Zapište na kartě zakázky, kdy pletařka kus předala.',
+    ceka: `Půjde schválit ${ceskeDatum(r.schvalitOd)}, nebo hned, jak zákazník balík převezme.`,
+    faktura: 'Fakturu vystaví pletařka sama. Až přijde, přiřaďte ji.',
+  })[r.co];
+  // U části odměny a zakázky bez ceny se částka teprve domluví.
+  const domluvit = (r) => r.narok !== 'cela' ? 'Domluvte se na části odměny a schvalte ji.' : r.kVyplate === null ? 'Cena za práci chybí. Domluvte se na ní a odměnu schvalte.' : '';
+  const odeslani = { mozna: 'E-mail s dokladem možná odešel.', neodesel: 'Doklad pletařce zatím neodešel.' };
+  const DRUHY = { doklad: 'Doklad o odměně', vyuctovani: 'Vyúčtování', faktura: 'Faktura od pletařky', drive: 'Zaplaceno dřív' };
+%>
+<div class="page-header">
+  <div class="page-header-left">
+    <h1>Odměny pletařkám</h1>
+  </div>
+</div>
+
+<div class="pop-sloupec">
+  <div class="odm-co-ted<%= kSchvaleni.some(r => r.co === 'schvalit') || kVyplate.length ? ' odm-co-ted-hned' : ' odm-co-ted-klid' %>">
+    <h2>Co teď</h2>
+    <p class="odm-veta" data-veta><%= veta %></p>
+  </div>
+
+  <section class="card" aria-labelledby="keSchvaleni">
+    <div class="card-header"><h2 class="pop-nadpis" id="keSchvaleni">Ke schválení</h2></div>
+    <% if (kSchvaleni.length) { %>
+    <div class="table-wrapper" style="border:none;">
+      <table class="data-table" style="min-width:0;">
+        <thead><tr><th>Zakázka</th><th class="hide-mobile">Pletařka</th><th class="num mobil">Odměna</th><th class="hide-mobile">Zaplatit do</th><th class="mobil" aria-label="Akce"></th></tr></thead>
+        <tbody>
+          <% kSchvaleni.forEach(r => {
+            const cesta = `${url}/schvalit/${r.z.osloveni_id}`;
+            const poLhute = r.splatnost && r.splatnost < dnes;
+          %>
+          <tr data-ke-schvaleni="<%= r.z.osloveni_id %>" data-co="<%= r.co %>">
+            <td class="odm-zalamuje">
+              <span class="mono"><%= r.z.cislo %></span> <%= r.z.zadani.coUplest || '' %>
+              <div class="odm-jen-mobil sekundarni"><%= r.jmeno %></div>
+              <% if (domluvit(r)) { %><div class="odm-poznamka"><%= domluvit(r) %></div><% } %>
+              <% if (nejde(r)) { %><div class="odm-poznamka<%= ['udaje', 'predani'].includes(r.co) ? ' odm-poznamka-stop' : '' %>"><%= nejde(r) %></div><% } %>
+              <% if (r.co === 'ceka' && r.z.udaje_chybi.length) { %><div class="odm-poznamka odm-poznamka-stop">Chybí, kam odměnu poslat. Zapište to předem.</div><% } %>
+              <% if (r.splatnost) { %><div class="odm-jen-mobil odm-poznamka<%= poLhute ? ' odm-poznamka-stop' : '' %>"><%= poLhute ? 'Lhůta byla do' : 'Zaplatit do' %> <%= ceskeDatum(r.splatnost) %></div><% } %>
+            </td>
+            <td class="hide-mobile"><%= r.jmeno %></td>
+            <td class="num mobil"><%= r.kVyplate === null ? 'domluvte se' : kc(r.kVyplate) %></td>
+            <td class="hide-mobile<%= poLhute ? ' odm-poznamka-stop' : '' %>"><%= r.splatnost ? `${poLhute ? 'lhůta byla do ' : ''}${ceskeDatum(r.splatnost)}` : '–' %></td>
+            <td class="mobil"><a href="<%= cesta %>" class="btn <%= r.co === 'schvalit' ? 'btn-primary' : 'btn-outline' %> btn-sm" aria-label="<%= r.co === 'schvalit' ? 'Schválit' : 'Otevřít' %> odměnu za zakázku <%= r.z.cislo %>"><%= r.co === 'schvalit' ? 'Schválit…' : 'Otevřít' %></a></td>
+          </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+    <% } else { %>
+    <div class="prazdno"><strong>Nic nečeká na schválení</strong>Zakázka se tu objeví sama, jakmile pletařka předá hotový kus.</div>
+    <% } %>
+  </section>
+
+  <section class="card" aria-labelledby="kVyplate">
+    <div class="card-header"><h2 class="pop-nadpis" id="kVyplate">K výplatě</h2></div>
+    <% if (kVyplate.length) { %>
+    <div class="table-wrapper" style="border:none;">
+      <table class="data-table" style="min-width:0;">
+        <thead><tr><th>Doklad</th><th class="hide-mobile">Pletařka</th><th class="num mobil">Odměna</th><th class="hide-mobile">Zaplatit do</th><th class="mobil" aria-label="Akce"></th></tr></thead>
+        <tbody>
+          <% kVyplate.forEach(odm => {
+            const poLhute = odm.splatnost < dnes;
+            const stop = odm.neplatit.length > 0;
+          %>
+          <tr data-k-vyplate="<%= odm.public_id %>">
+            <td class="odm-zalamuje">
+              <span class="mono"><%= odm.cislo || 'Faktura bez čísla' %></span>
+              <div class="sekundarni"><%= odm.poptavka_cislo %><%= odm.nazev ? `, ${odm.nazev}` : '' %></div>
+              <div class="odm-jen-mobil sekundarni"><%= odm.jmeno %></div>
+              <% odm.neplatit.forEach(kod => { %><div class="odm-poznamka odm-poznamka-stop"><%= VETY_NEPLATIT[kod] %></div><% }) %>
+              <% if (odeslani[odm.odeslani]) { %><div class="odm-poznamka"><%= odeslani[odm.odeslani] %></div><% } %>
+              <div class="odm-jen-mobil odm-poznamka<%= poLhute ? ' odm-poznamka-stop' : '' %>"><%= poLhute ? 'Lhůta byla do' : 'Zaplatit do' %> <%= ceskeDatum(odm.splatnost) %></div>
+            </td>
+            <td class="hide-mobile"><%= odm.jmeno %></td>
+            <td class="num mobil"><%= kc(odm.k_vyplate) %></td>
+            <td class="hide-mobile<%= poLhute ? ' odm-poznamka-stop' : '' %>"><%= poLhute ? 'lhůta byla do ' : '' %><%= ceskeDatum(odm.splatnost) %></td>
+            <td class="mobil"><a href="<%= url %>/<%= odm.public_id %>" class="btn <%= stop ? 'btn-outline' : 'btn-primary' %> btn-sm" aria-label="<%= stop ? 'Otevřít' : 'Zaplatit' %> odměnu <%= odm.cislo %>"><%= stop ? 'Otevřít' : 'Zaplatit…' %></a></td>
+          </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+    <% } else { %>
+    <div class="prazdno"><strong>Nic k zaplacení</strong>Odměna sem přejde, jakmile ji schválíte.</div>
+    <% } %>
+  </section>
+
+  <section class="card" id="vyplacene" aria-labelledby="vyplaceneNadpis">
+    <div class="card-header pop-hlavicka">
+      <h2 class="pop-nadpis" id="vyplaceneNadpis">Vyplacené<%= vyplacene.rok ? ` v roce ${vyplacene.rok}` : '' %></h2>
+      <% if (vyplacene.rok) { %><span class="sekundarni" data-celkem-rok><%= kc(vyplacene.celkem) %></span><% } %>
+    </div>
+    <% if (vyplacene.roky.length > 1) { %>
+    <div style="padding:0 20px;">
+      <%- include('../../includes/zalozky', { nazev: 'Rok', zalozky: vyplacene.roky.map(r => [r, r]), tab: vyplacene.rok, adresa: r => `${url}?rok=${r}#vyplacene` }) %>
+    </div>
+    <% } %>
+    <% if (vyplacene.pletarky.length) { %>
+      <% vyplacene.pletarky.forEach(p => { %>
+      <details class="odm-pletarka"<%= vyplacene.pletarky.length === 1 ? ' open' : '' %>>
+        <summary><strong><%= p.jmeno %></strong><span data-soucet><%= pocet(p.odmeny.length, 'odměna', 'odměny', 'odměn') %>, <%= kc(p.celkem) %></span></summary>
+        <div class="table-wrapper" style="border:none;">
+          <table class="data-table" style="min-width:0;">
+            <thead><tr><th>Zaplaceno</th><th class="hide-mobile">Doklad</th><th class="hide-mobile">Zakázka</th><th class="num mobil">Odměna</th><th class="mobil" aria-label="Akce"></th></tr></thead>
+            <tbody>
+              <% p.odmeny.forEach(odm => { %>
+              <tr data-vyplacena="<%= odm.public_id %>">
+                <td class="odm-zalamuje"><%= ceskeDatum(odm.den) %><div class="odm-jen-mobil sekundarni"><%= odm.cislo || DRUHY[odm.druh] %>, <%= odm.poptavka_cislo %></div></td>
+                <td class="hide-mobile"><span class="mono"><%= odm.cislo || '–' %></span></td>
+                <td class="hide-mobile odm-zalamuje"><%= odm.poptavka_cislo %><%= odm.nazev ? `, ${odm.nazev}` : '' %></td>
+                <td class="num mobil"><%= kc(odm.k_vyplate) %></td>
+                <td class="mobil"><a href="<%= url %>/<%= odm.public_id %>" class="btn btn-ghost btn-sm" aria-label="Otevřít odměnu za zakázku <%= odm.poptavka_cislo %>">Otevřít</a></td>
+              </tr>
+              <% }) %>
+            </tbody>
+          </table>
+        </div>
+      </details>
+      <% }) %>
+    <% } else { %>
+    <div class="prazdno"><strong>Zatím žádná vyplacená odměna</strong>Odměna sem přejde sama, až banka platbu zaúčtuje a One SEIL ji stáhne.</div>
+    <% } %>
+  </section>
+
+  <% if (ukoncene.length) { %>
+  <details class="card" data-ukoncene>
+    <summary class="card-header" style="cursor:pointer;"><span class="pop-nadpis">Bez odměny a zrušené (<%= ukoncene.length %>)</span></summary>
+    <div class="table-wrapper" style="border:none;">
+      <table class="data-table" style="min-width:0;">
+        <thead><tr><th>Zakázka</th><th class="hide-mobile">Pletařka</th><th class="hide-mobile">Dne</th><th class="mobil">Stav</th><th class="mobil" aria-label="Akce"></th></tr></thead>
+        <tbody>
+          <% ukoncene.forEach(odm => { %>
+          <tr data-ukoncena="<%= odm.public_id %>">
+            <td class="odm-zalamuje"><span class="mono"><%= odm.poptavka_cislo %></span> <%= odm.nazev %><div class="odm-jen-mobil sekundarni"><%= odm.jmeno %>, <%= ceskeDatum(prazskeDatum(odm.kdy)) %></div></td>
+            <td class="hide-mobile"><%= odm.jmeno %></td>
+            <td class="hide-mobile"><%= ceskeDatum(prazskeDatum(odm.kdy)) %></td>
+            <td class="mobil odm-zalamuje"><% if (odm.stav === 'neni') { %><span class="badge badge-neutral">Bez odměny</span><% } else { %><span class="badge badge-chyba">Zrušená</span><% if (odm.cislo) { %> <span class="mono sekundarni"><%= odm.cislo %></span><% } %><% } %></td>
+            <td class="mobil"><a href="<%= url %>/<%= odm.public_id %>" class="btn btn-ghost btn-sm" aria-label="Otevřít odměnu za zakázku <%= odm.poptavka_cislo %>">Otevřít</a></td>
+          </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+  </details>
+  <% } %>
+</div>
+<%- include('../../includes/styl-odmen') %>

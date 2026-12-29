@@ -409,9 +409,7 @@ describe('katalog odpovídá skutečným routám', () => {
     const chybi = ACCESS_ITEMS
       .filter(i => !registrovane.has(i.path))
       .map(i => `${i.key} → ${i.path}`);
-    // Právo na odměny už potřebuje PDF Dokladu o odměně v Účtenkách, stránka zatím
-    // nestojí. S její routou patří sem zase prázdný seznam.
-    assert.deepEqual(chybi, ['ucetnictvi.odmeny-pletarek → /ucetnictvi/odmeny-pletarek'], 'katalog slibuje cesty, které nikam nevedou');
+    assert.deepEqual(chybi, [], 'katalog slibuje cesty, které nikam nevedou');
   });
 
   test('každý odkaz menu má registrovanou routu', () => {

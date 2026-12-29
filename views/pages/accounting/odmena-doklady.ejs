@@ -1,0 +1,180 @@
+<%#
+  Výběr dokladu k odměně pletařky (src/routes/odmeny-pletarek.js):
+
+    ucel 'faktura'    přiřadí fakturu, kterou poslala sama, a teprve se podle ní zaplatí
+    ucel 'vyplaceno'  zapíše odměnu, která už zaplacená je, a kterým dokladem
+
+  Nahoře jsou doklady, které sedí na IČO, jméno a částku. Co nesedí, je u dokladu
+  napsané a chce důvod. Formulář nese částku a rozdíly, jak je stránka ukázala.
+%>
+<%
+  const { z, udaje, odkazy } = p;
+  const cesta = `${odkazy.schvaleni}/${ucel}`;
+  const vyplaceno = ucel === 'vyplaceno';
+  const nadpis = vyplaceno ? 'Už vyplaceno' : 'Přiřadit fakturu';
+  const cislo = (d) => d.cislo || 'bez čísla';
+  const desetinne = (n) => n.toFixed(2).replace('.', ',').replace(/,00$/, '');
+  const chybaPole = (n, pole, vety) => n && n.chyby[pole] ? (CHYBY_POLI[vety][n.chyby[pole]] || 'Zkontrolujte tohle pole.') : '';
+  // Co sedí aspoň v něčem, je vidět hned, zbytek firemních dokladů je sbalený. Hledání ukáže všechno, co našlo.
+  const sedi = doklady.filter(d => hledat || d.sedi.ico || d.sedi.jmeno || d.sedi.castka);
+  const ostatni = doklady.filter(d => !sedi.includes(d));
+  const klicChyby = poChybe && doklady.some(d => `${d.typ}:${d.id}` === poChybe.doklad) ? poChybe.doklad : '';
+
+  // Co na faktuře nesedí: [kód pro server, věta].
+  const rozdily = (d) => [
+    d.sedi.ico ? null : ['ico', 'IČO na faktuře je jiné než u pletařky.'],
+    d.sedi.castka ? null : ['castka', p.kVyplate !== null ? `Na faktuře je ${kc(d.kVyplate)}, domluvených bylo ${kc(p.kVyplate)}.`
+      : `Na faktuře je ${kc(d.kVyplate)}. Ověřte, že jste se na tolika domluvili${p.cena !== null ? `, za celý kus měla být ${kc(p.cena)}` : ''}.`],
+  ].filter(Boolean);
+%>
+<div class="page-header">
+  <div class="page-header-left">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+      <a href="<%= odkazy.schvaleni %>" class="btn btn-ghost btn-sm">← Schválit odměnu</a>
+      <h1><%= nadpis %></h1>
+    </div>
+    <p><%= p.jmeno %>, zakázka <%= z.cislo %><%= z.zadani.coUplest ? `, ${z.zadani.coUplest}` : '' %></p>
+  </div>
+</div>
+
+<div class="pop-sloupec">
+  <div class="odm-co-ted">
+    <% if (poChybe && !klicChyby) { %><div class="hlaska hlaska-chyba" role="alert" tabindex="-1" data-neproslo><strong>Nic se nezapsalo.</strong> <%= poChybe.chyba %></div><% } %>
+    <h2>Co teď</h2>
+    <% if (prekazka) { %>
+    <p class="odm-veta" data-prekazka><%= prekazka %></p>
+    <div class="odm-akce"><a href="<%= odkazy.schvaleni %>" class="btn btn-primary">Zpět na schválení</a></div>
+    <% } else if (vyplaceno) { %>
+    <p class="odm-veta">Vyberte doklad, kterým už pletařka odměnu dostala.</p>
+    <p>Jen se zapíše, že je zaplacená. Žádný doklad nevznikne, nic se neplatí a pletařce nic neodejde.</p>
+    <% } else { %>
+    <p class="odm-veta">Vyberte fakturu, kterou pletařka za tuhle zakázku poslala.</p>
+    <p>Odměna se tím schválí a zaplatíte ji potom podle faktury na účet <span class="mono"><%= udaje.ucet %></span>. Pletařce nic neodejde.</p>
+    <% } %>
+    <dl class="pop-udaje">
+      <dt>Odměna</dt><dd><%= p.kVyplate !== null ? kc(p.kVyplate) + (p.kVyplate !== p.cena ? ` (${kc(p.cena)} + DPH)` : '') : 'podle domluvy' + (p.cena !== null ? `, za celý kus měla být ${kc(p.cena)}` : '') %></dd>
+      <% if (z.ico) { %><dt>IČO pletařky</dt><dd><%= z.ico %></dd><% } %>
+    </dl>
+  </div>
+
+  <% if (!prekazka) { %>
+  <section class="card">
+    <div class="card-header"><h2 class="pop-nadpis"><%= hledat ? `Doklady s číslem „${hledat}“` : vyplaceno ? 'Faktury a účtenky za posledních 90 dnů' : 'Přijaté faktury za posledních 90 dnů' %></h2></div>
+    <div class="card-body">
+      <form method="get" action="<%= cesta %>" class="odm-akce" role="search">
+        <input type="search" name="hledat" value="<%= hledat %>" class="form-control" style="flex:1 1 200px;max-width:320px;" aria-label="Číslo dokladu" placeholder="Číslo dokladu">
+        <button type="submit" class="btn btn-outline">Hledat</button>
+        <% if (hledat) { %><a href="<%= cesta %>" class="btn btn-ghost">Zrušit hledání</a><% } %>
+      </form>
+      <p class="form-hint" style="margin-top:8px;">Starší doklad najdete podle čísla.</p>
+    </div>
+    <% const radek = (d) => {
+        const i = doklady.indexOf(d);
+        const klic = `${d.typ}:${d.id}`;
+        const n = klicChyby === klic ? poChybe : null;
+        const nesedi = rozdily(d);
+        const sDph = d.castka !== d.kVyplate;
+      %>
+      <li data-doklad="<%= klic %>">
+        <div class="odm-doklad-hlava">
+          <span><strong><%= d.typ === 'faktura' ? 'Faktura' : 'Účtenka' %> <% if (smi[d.typ]) { %><a href="<%= d.cesta %>" class="mono" style="color:var(--link);"><%= cislo(d) %></a><% } else { %><span class="mono"><%= cislo(d) %></span><% } %></strong>
+            <span class="sekundarni"><%= [d.dodavatel, ceskeDatum(d.den)].filter(Boolean).join(', ') %></span></span>
+          <span><%= kc(d.kVyplate) %></span>
+        </div>
+        <div class="odm-stitky">
+          <% if (d.sedi.ico) { %><span class="badge badge-ok">Sedí IČO</span><% } %>
+          <% if (d.sedi.jmeno) { %><span class="badge badge-ok">Sedí jméno</span><% } %>
+          <% if (d.sedi.castka) { %><span class="badge badge-ok">Sedí částka</span><% } %>
+          <% if (d.typ === 'faktura') { %><span class="badge badge-neutral"><%= d.vBance ? `Zaplacená z banky ${ceskeDatum(d.vyplacenoDne)}` : d.uhrazena ? 'Vedená jako zaplacená' : 'Nezaplacená' %></span><% } else if (d.vBance) { %><span class="badge badge-neutral">Zaplacená z banky <%= ceskeDatum(d.vyplacenoDne) %></span><% } %>
+        </div>
+        <% if (n) { %><div class="hlaska hlaska-chyba" role="alert" tabindex="-1" data-neproslo><strong>Nic se nezapsalo.</strong> <%= n.chyba %></div><% } %>
+        <% if (vyplaceno && d.typ === 'faktura' && !d.uhrazena && !d.vBance) { %>
+        <p class="sekundarni"><%= n?.chyba === NEUHRAZENA ? '' : NEUHRAZENA %><% if (z.ico) { %> <a href="<%= odkazy.schvaleni %>/faktura?hledat=<%= encodeURIComponent(d.cislo) %>" style="color:var(--link);">Přiřadit fakturu</a><% } %></p>
+        <% } else if (vyplaceno) { %>
+        <details class="pop-odpoved" <%= n || doklady.length === 1 ? 'open' : '' %>>
+          <summary class="btn btn-outline btn-sm">Vybrat…</summary>
+          <form method="post" action="<%= cesta %>" class="pop-odpoved-form odm-form" autocomplete="off" data-uz-vyplaceno
+                data-potvrdit="Zapsat odměnu jako vyplacenou? Pletařka <%= p.jmeno %> už ji dostala dokladem <%= cislo(d) %>." data-potvrdit-castka="Zapsat {castka} jako vyplacenou odměnu? Pletařka <%= p.jmeno %> už je dostala dokladem <%= cislo(d) %>. Nic se neplatí ani neposílá." data-potvrdit-ano="Zapsat">
+            <input type="hidden" name="typ" value="<%= d.typ %>">
+            <input type="hidden" name="id" value="<%= d.id %>">
+            <input type="hidden" name="hledat" value="<%= hledat %>">
+            <% const chybaUcet = chybaPole(n, 'kVyplate', 'naUcet'); %>
+            <div class="form-group">
+              <label class="form-label" for="naUcet<%= i %>">Kolik pletařka za tuhle zakázku dostala (Kč)</label>
+              <input type="text" name="k_vyplate" id="naUcet<%= i %>" class="form-control" inputmode="decimal" required data-castka value="<%= n ? n.hodnoty.k_vyplate : desetinne(Math.min(p.kVyplate ?? d.kVyplate, d.kVyplate)) %>" <%- chybaUcet ? 'aria-invalid="true"' : '' %>>
+              <% if (chybaUcet) { %><span class="odm-chyba-pole"><%= chybaUcet %></span><% } %>
+              <small class="form-hint">Doklad může být za víc zakázek, napište jen díl za tuhle. Zbývá na něm <%= kc(d.kVyplate) %>.</small>
+            </div>
+            <% if (sDph) { const chybaBez = chybaPole(n, 'castka', 'bezDph'); %>
+            <div class="form-group">
+              <label class="form-label" for="bezDph<%= i %>">Z toho bez DPH (Kč)</label>
+              <input type="text" name="castka" id="bezDph<%= i %>" class="form-control" inputmode="decimal" required value="<%= n ? n.hodnoty.castka : desetinne(Math.min(p.cena ?? d.castka, d.castka)) %>" <%- chybaBez ? 'aria-invalid="true"' : '' %>>
+              <% if (chybaBez) { %><span class="odm-chyba-pole"><%= chybaBez %></span><% } %>
+            </div>
+            <% } %>
+            <% if (d.vBance) { %>
+            <p>Peníze odešly <%= ceskeDatum(d.vyplacenoDne) %>, podle banky.</p>
+            <% } else { const chybaDne = chybaPole(n, 'vyplacenoDne', 'dne'); %>
+            <div class="form-group">
+              <label class="form-label" for="dne<%= i %>">Kdy peníze odešly</label>
+              <input type="date" name="dne" id="dne<%= i %>" class="form-control" max="<%= dnes %>" required value="<%= n ? n.hodnoty.dne : d.vyplacenoDne ?? '' %>" <%- chybaDne ? 'aria-invalid="true"' : '' %>>
+              <% if (chybaDne) { %><span class="odm-chyba-pole"><%= chybaDne %></span><% } %>
+              <small class="form-hint">Doklad je z <%= ceskeDatum(d.den) %>. Podle dne platby se počítá, kolik pletařka za rok dostala.</small>
+            </div>
+            <% } %>
+            <div><button type="submit" class="btn btn-primary btn-sm">Zapsat jako vyplacené</button></div>
+          </form>
+        </details>
+        <% } else if (d.uhrazena && !d.vBance) { %>
+        <p class="sekundarni"><%= n?.chyba === UHRAZENA ? '' : UHRAZENA %> <a href="<%= odkazy.schvaleni %>/vyplaceno?hledat=<%= encodeURIComponent(d.cislo) %>" style="color:var(--link);">Už vyplaceno</a></p>
+        <% } else { const chybaDuvodu = chybaPole(n, 'duvod', 'duvod'); %>
+        <% nesedi.forEach(([kod, veta]) => { %><p class="odm-poznamka-stop" data-rozdil="<%= kod %>"><%= veta %></p><% }) %>
+        <% const formular = () => { %>
+          <form method="post" action="<%= cesta %>" class="<%= nesedi.length ? 'pop-odpoved-form odm-form' : '' %>" autocomplete="off" data-priradit
+                data-potvrdit="Přiřadit fakturu <%= cislo(d) %> na <%= kc(d.kVyplate) %>? Odměna pro pletařku <%= p.jmeno %> bude <%= d.vBance ? 'rovnou vyplacená, faktura už je zaplacená' : 'schválená a zaplatíte ji podle téhle faktury' %>. Pletařce nic neodejde." data-potvrdit-ano="Přiřadit">
+            <input type="hidden" name="id" value="<%= d.id %>">
+            <input type="hidden" name="zmeneno" value="<%= udaje.zmeneno ?? '' %>">
+            <input type="hidden" name="celkem" value="<%= d.kVyplate.toFixed(2) %>">
+            <input type="hidden" name="hledat" value="<%= hledat %>">
+            <% if (nesedi.length) { %>
+            <% nesedi.forEach(([kod]) => { %><input type="hidden" name="rozdily" value="<%= kod %>"><% }) %>
+            <input type="hidden" name="potvrzeno" value="1">
+            <div class="form-group">
+              <label class="form-label" for="duvod<%= i %>">Proč faktura k téhle zakázce patří, i když nesedí</label>
+              <input type="text" name="duvod" id="duvod<%= i %>" class="form-control" maxlength="500" required value="<%= n ? n.hodnoty.duvod : '' %>" <%- chybaDuvodu ? 'aria-invalid="true"' : '' %>>
+              <% if (chybaDuvodu) { %><span class="odm-chyba-pole"><%= chybaDuvodu %></span><% } %>
+              <small class="form-hint">Vidí ho jen obsluha, pletařka ne.</small>
+            </div>
+            <% } %>
+            <div><button type="submit" class="btn btn-primary btn-sm">Přiřadit fakturu</button></div>
+          </form>
+        <% }; %>
+        <% if (nesedi.length) { %>
+        <details class="pop-odpoved" <%= n ? 'open' : '' %>>
+          <summary class="btn btn-outline btn-sm">Přesto přiřadit…</summary>
+          <% formular(); %>
+        </details>
+        <% } else { formular(); } %>
+        <% } %>
+      </li>
+    <% }; %>
+    <% if (doklady.length) { %>
+    <% if (sedi.length) { %><ul class="odm-doklady"><% sedi.forEach(radek) %></ul><% } %>
+    <% if (ostatni.length) { %>
+    <details class="odm-ostatni" data-ostatni <%= !sedi.length || ostatni.some(d => `${d.typ}:${d.id}` === klicChyby) ? 'open' : '' %>>
+      <summary><%= sedi.length ? 'Ostatní doklady' : 'Žádný doklad nesedí na IČO, jméno ani částku' %> (<%= ostatni.length %>)</summary>
+      <ul class="odm-doklady"><% ostatni.forEach(radek) %></ul>
+    </details>
+    <% } %>
+    <% } else { %>
+    <div class="prazdno">
+      <strong><%= hledat ? 'Žádný doklad s tímhle číslem' : 'Za posledních 90 dnů tu žádný volný doklad není' %></strong>
+      <%= vyplaceno ? 'Účtenku nebo fakturu napřed zapište do Účetnictví, potom se tu objeví.' : 'Fakturu od pletařky napřed zapište do Přijatých faktur, potom se tu objeví.' %>
+      <% if (smi.faktura) { %><br><a href="/ucetnictvi/prijate-faktury" class="btn btn-outline btn-sm">Přijaté faktury</a><% } %>
+    </div>
+    <% } %>
+  </section>
+  <% } %>
+</div>
+<%- include('../../includes/styl-odmen') %>
+<%- include('../../includes/skript-odmen', { zpet: poChybe ? cesta + (hledat ? `?hledat=${encodeURIComponent(hledat)}` : '') : '' }) %>

@@ -1,0 +1,63 @@
+<%#
+  Karta Údaje k výplatě na detailu pletařky: podle nich se vystaví doklad a odejde
+  odměna. Vyplňuje je pletařka v účtu na webu, obsluha je zapíše, když je pošle
+  jinak. Jen s právem na Odměny pletařkám, bez něj karta na stránce není.
+
+    include('../../includes/pletarka-vyplata', { vyplata, p, url, jmeno, dnes })
+
+  vyplata   { udaje (udajeKVyplate()), doklad (druhDokladu()), potreba (co doklad chce),
+            hlaska: [tón, text] nebo null, formular: { hodnoty, chyba, chyby } po chybě, jinak null }
+%>
+<%
+  const { udaje, doklad, potreba, hlaska, formular } = vyplata;
+  // Řádek může nést jen souhlas s vyúčtováním, vyplněné to potom není.
+  const vyplneno = ['jmeno', 'ulice', 'mesto', 'psc', 'narozeni', 'ucet'].some((k) => udaje[k]);
+  const h = formular ? formular.hodnoty : { ...udaje, narozeni: udaje.narozeni ?? '' };
+  const chyby = formular ? formular.chyby : {};
+  const adresa = [udaje.ulice, [udaje.psc.replace(/^(\d{3})(\d{2})$/, '$1 $2'), udaje.mesto].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+  const DOKLADY = {
+    doklad: 'Doklad o odměně, vystaví ho One SEIL', faktura: 'Fakturu vystaví sama',
+    vyuctovani: `Vyúčtování, vystaví ho One SEIL. Souhlasí s tím od ${ceskeDatum(prazskeDatum(udaje.vyuctovani_at))}`,
+  };
+  const pole = (nazev, popisek, atributy, trida = '') => { const povinne = potreba.includes(['ulice', 'mesto', 'psc'].includes(nazev) ? 'adresa' : nazev); %>
+            <div class="form-group <%= trida %>">
+              <label class="form-label<%= povinne ? ' required' : '' %>" for="vy-<%= nazev %>"><%= popisek %></label>
+              <input name="<%= nazev %>" id="vy-<%= nazev %>" class="form-control" <%- atributy %><%= povinne ? ' required' : '' %> value="<%= h[nazev] %>" <%- chyby[nazev] ? 'aria-invalid="true" style="border-color:var(--danger);"' : '' %>>
+              <% if (chyby[nazev]) { %><small class="form-hint plet-varovani" data-chyba-pole="<%= nazev %>"><%= chyby[nazev] %></small><% } %>
+            </div>
+<% }; %>
+<div class="card" id="vyplata" style="scroll-margin-top:calc(var(--topbar-height) + 12px);">
+  <div class="card-header plet-hlavicka"><h2 class="plet-nadpis">Údaje k výplatě</h2><a href="/ucetnictvi/odmeny-pletarek" class="btn btn-ghost btn-sm">Odměny pletařkám</a></div>
+  <div class="card-body plet-telo">
+    <% if (hlaska) { %><div class="hlaska hlaska-<%= hlaska[0] %> plet-cela" role="status" style="margin:0 0 12px;"><%= hlaska[1] %></div><% } %>
+    <% if (vyplneno) { %>
+    <%- include('./pole', { pole: { label: 'Jméno na doklad', name: 'vyplata_jmeno', stale: true, value: udaje.jmeno } }) %>
+    <%- include('./pole', { pole: { label: p.ico ? 'Sídlo' : 'Bydliště', name: 'vyplata_adresa', stale: true, value: adresa } }) %>
+    <% if (!p.ico) { %><%- include('./pole', { pole: { label: 'Datum narození', name: 'vyplata_narozeni', stale: true, value: udaje.narozeni ? ceskeDatum(udaje.narozeni) : '' } }) %><% } %>
+    <%- include('./pole', { pole: { label: 'Číslo účtu', name: 'vyplata_ucet', stale: true, value: udaje.ucet, tridaHodnoty: 'pole-mono' } }) %>
+    <% } else { %>
+    <p class="plet-cela" style="margin:0 0 12px;">Zatím je nevyplnila, odměnu není kam poslat.</p>
+    <% } %>
+    <%- include('./pole', { pole: { label: 'Doklad k odměně', name: 'vyplata_doklad', stale: true, trida: 'plet-cela', value: DOKLADY[doklad] } }) %>
+    <div class="plet-cela jen-zobrazeni">
+      <p class="form-hint plet-prekazka">Pletařka je vyplní v účtu na webu. Když je pošle e-mailem nebo řekne do telefonu, zapište je tady.</p>
+      <details class="pop-prevod plet-novy-stitek" <%= formular ? 'open' : '' %>>
+        <summary class="btn btn-outline btn-sm"><%= vyplneno ? 'Změnit údaje…' : 'Zapsat údaje za ni…' %></summary>
+        <% if (formular) { %>
+        <div class="hlaska hlaska-chyba" role="alert" tabindex="-1" autofocus style="margin:0 0 12px;outline:none;"><%= formular.chyba %></div>
+        <% } %>
+        <form method="post" action="<%= url %>/vyplata" autocomplete="off" class="pop-prevod-form"
+              data-potvrdit="Uložit údaje k výplatě? Odměny pro pletařku <%= jmeno %> půjdou na zapsané číslo účtu. Když ho měníte, odejde jí o tom e-mail. Už vystavené doklady se nezmění." data-potvrdit-ano="Uložit">
+          <input type="hidden" name="zmeneno" value="<%= udaje.zmeneno ?? '' %>">
+          <p class="hlaska hlaska-varovani" style="margin:0;">Jiné číslo účtu zapište až po zavolání na číslo, které máte z dřívějška. E-mail, ze kterého údaje opisujete, potom smažte.</p>
+          <div class="form-grid">
+<% pole('jmeno', 'Jméno a příjmení', 'type="text" maxlength="100"', 'col-span-2'); pole('ulice', p.ico ? 'Ulice a číslo sídla' : 'Ulice a číslo', 'type="text" maxlength="200"', 'col-span-2');
+   pole('mesto', 'Obec', 'type="text" maxlength="100"'); pole('psc', 'PSČ', 'type="text" inputmode="numeric" maxlength="6"');
+   if (!p.ico) pole('narozeni', 'Datum narození', `type="date" min="1900-01-01" max="${dnes}"`); pole('ucet', 'Číslo účtu', 'type="text" placeholder="19-2000145399/0800"'); %>
+          </div>
+          <div><button type="submit" class="btn btn-primary">Uložit údaje</button></div>
+        </form>
+      </details>
+    </div>
+  </div>
+</div>

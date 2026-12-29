@@ -229,7 +229,8 @@ export function odmenyKTestu(sql) {
     await z.uklid();
     if (sezeni.length) await sql`DELETE FROM session WHERE sid = ANY(${sezeni})`;
     if (uzivatele.length) await sql`DELETE FROM users WHERE id = ANY(${uzivatele})`;
-    for (const soubor of soubory) await unlink(path.join(MEDIA_DIR, soubor)).catch(() => {});
+    // Jen jméno, stejně jako přílohu čte aplikace: cesta v databázi nesmí smazat nic mimo složku s doklady.
+    for (const soubor of soubory) await unlink(path.join(MEDIA_DIR, path.basename(soubor))).catch(() => {});
   }
 
   return {

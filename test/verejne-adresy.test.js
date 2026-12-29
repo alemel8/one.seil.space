@@ -132,8 +132,8 @@ describe('veřejné adresy detailů proti serveru', { skip: PRESKOCIT }, () => {
     const [u] = await sql`
       INSERT INTO receipts (vendor, total_amount, receipt_date, number) VALUES (${`Prodejce VA ${r}`}, 50, CURRENT_DATE, ${`VAU${r}`}) RETURNING id`;
     f.uctenka = u.id;
-    // Mzdy, Ekonomika a Sklad jsou defaultDeny: ani správce je bez výslovného povolení nevidí.
-    admin = await clovek('Admin', { admin: true, povolit: ['lide.mzdy', 'lide.ekonomika', 'obchod.sklad'] });
+    // Mzdy, Ekonomika, Sklad a Odměny pletařkám jsou defaultDeny: ani správce je bez výslovného povolení nevidí.
+    admin = await clovek('Admin', { admin: true, povolit: ['lide.mzdy', 'lide.ekonomika', 'obchod.sklad', 'ucetnictvi.odmeny-pletarek'] });
     omezeny = await clovek('Omezeny', { povolit: ['ucetnictvi.vydane-faktury'], eshopy: [f.a] });
     // Po jednom záznamu za každou adresu ze seznamu (test „každá adresa…“).
     f.prijata = `va-fp-${r}`;
@@ -164,6 +164,11 @@ describe('veřejné adresy detailů proti serveru', { skip: PRESKOCIT }, () => {
     f.pletarka = `va-ple-${r}`;
     await sql`INSERT INTO crm_contact_shops (contact_id, shop_id, is_registered) VALUES (${f.kontakt}, ${f.a}, TRUE)`;
     await sql`INSERT INTO pletarky (id, contact_id, shop_id, smazat_po, zdroj) VALUES (${f.pletarka}, ${f.kontakt}, ${f.a}, '2099-01-01', 'obsluha')`;
+    const [odmena] = await sql`
+      INSERT INTO pletarky_odmeny (shop_id, contact_id, pletarka_id, poptavka_id, poptavka_cislo, osloveni_id, stav, castka, k_vyplate, duvod, schvaleno_at)
+      SELECT ${f.a}, ${f.kontakt}, ${f.pletarka}, ${f.poptavka}, ${`VAPOP${r}`}, nextval(pg_get_serial_sequence('poptavky_pletarky', 'id')), 'neni', 0, 0, 'Vzorek', NOW()
+      RETURNING id`;
+    f.odmena = odmena.id;
     // Práce z účtu s fotkou: v adrese smazání má veřejné ID práce, v náhledu číslo přílohy.
     const [prace] = await sql`
       INSERT INTO pletarky_reference (pletarka_id, externi_id, nazev, druh)
@@ -219,6 +224,7 @@ describe('veřejné adresy detailů proti serveru', { skip: PRESKOCIT }, () => {
     await sql`DELETE FROM hr_payroll_runs WHERE id = ${f.mzda ?? ''}`;
     await sql`DELETE FROM tasks WHERE id = ${f.ukol ?? ''}`;
     if (f.sablona) await sql`DELETE FROM recurring_invoices WHERE id = ${f.sablona}`;
+    if (f.odmena) await sql`DELETE FROM pletarky_odmeny WHERE id = ${f.odmena}`;
     await sql`DELETE FROM pletarky WHERE id = ${f.pletarka ?? ''}`;
     await sql`DELETE FROM crm_contracts WHERE id = ${f.smlouva ?? ''}`;
     await sql`DELETE FROM crm_contacts WHERE id = ${f.kontakt ?? ''}`;
@@ -278,6 +284,7 @@ describe('veřejné adresy detailů proti serveru', { skip: PRESKOCIT }, () => {
     '/nastaveni/eshopy/:id': f.a,
     '/doklady/priloha/:id': f.priloha,
     '/ucetnictvi/interni-doklady/:id': f.interni,
+    '/ucetnictvi/odmeny-pletarek/:id': f.odmena,
   });
 
   test('každá adresa ze seznamu: stará přesměruje na veřejnou a ta otevře detail', async () => {

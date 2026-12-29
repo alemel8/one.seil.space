@@ -18,6 +18,10 @@
 // Souhlas s Podmínkami spolupráce dává pletařka v účtu e-shopu. Když ho pošle
 // e-mailem, zapíše ho obsluha v kartě Podmínky spolupráce (src/pletarky-smlouva.js).
 //
+// Údaje k výplatě (adresa, datum narození, číslo účtu, src/pletarky-odmeny.js)
+// vidí a zapisuje jen ten, kdo má právo na Odměny pletařkám. Do logu, adresy ani
+// hlášky nejdou.
+//
 // Detail ukazuje i historii oslovení poptávkami (etapa 2, migrace 066), ale
 // jen tomu, kdo má právo k Poptávkám, a jen poptávky v jeho rozsahu
 // (rozsahPoptavek v src/poptavky.js, jako seznam poptávek). Záznam vyřazené
@@ -35,7 +39,9 @@ import { zalozka } from '../zalozky.js';
 import { PRAVO_POPTAVKY, rozsahPoptavek, typSouboru } from '../poptavky.js';
 import { STAVY_OSLOVENI } from '../pletarky-rozeslani.js';
 import { podminkyVCrm } from '../pletarky-karta.js';
+import { posliZmenuUctu, procOdmenaNejde, udajeKVyplate, ulozUdaje } from '../pletarky-odmeny.js';
 import { ulozSouhlas } from '../pletarky-smlouva.js';
+import { chybiUdaje, druhDokladu } from '../pletarky-vyplata.js';
 import {
   DOVEDNOSTI, KAPACITY, STAVY_PLETAREK, ZALOZKY_PLETAREK, ZDROJE_PLETAREK, KATEGORIE_PRILOH_PLETARKY,
   TYPY_UKAZKY, LIMITY_PLETARKY, LHUTA_MESICU, NOVE_DNI, NAKUPY_DNI,
@@ -129,6 +135,23 @@ const CHYBY_SOUHLASU = {
   kdy: 'Vyplňte den jejího e-mailu, nejpozději dnešní.',
   policka: 'Souhlas platí, jen když v e-mailu potvrzuje všechno, co je ve formuláři. Když něco chybí, napište jí, ať to doplní.',
 };
+
+const PRAVO_ODMENY = 'ucetnictvi.odmeny-pletarek';
+
+/** Výsledek zápisu údajů k výplatě podle ?vyplata=: [tón hlášky, text]. */
+const VYPLATA = {
+  __proto__: null,
+  ulozeno: ['ok', 'Údaje k výplatě jsou uložené.'],
+  email: ['ok', 'Údaje k výplatě jsou uložené. Pletařce odešel e-mail, že se změnilo číslo účtu.'],
+  'bez-emailu': ['varovani', 'Údaje k výplatě jsou uložené, ale e-mail o změně čísla účtu pletařce neodešel. Dejte jí o změně vědět sami.'],
+};
+
+/** Údaje k výplatě: co je u pole špatně, podle kódu z ulozUdaje(). */
+const CHYBY_UDAJU = {
+  povinne: { jmeno: 'Napište jméno a příjmení.', ulice: 'Napište ulici a číslo.', mesto: 'Napište obec.', psc: 'Napište PSČ.', narozeni: 'Vyplňte datum narození.', ucet: 'Napište číslo účtu.' },
+  neplatne: { psc: 'PSČ má pět číslic.', narozeni: 'Vyplňte skutečné datum narození.', ucet: 'Tohle číslo účtu neexistuje, je v něm překlep. Opište ho znovu i s kódem banky, třeba 19-2000145399/0800.' },
+};
+const chybaUdaje = (pole, kod) => (kod === 'dlouhe' ? 'Je to moc dlouhé, zkraťte to.' : CHYBY_UDAJU[kod]?.[pole] ?? 'Zkontrolujte tohle pole.');
 
 /** Proč pozvánka nemůže odejít ze strany One SEIL (prekazkaPozvanky). Tlačítko na detailu to řekne místo sebe. */
 const PREKAZKY_POZVANKY = {
@@ -295,11 +318,26 @@ export default async function pletarkyRoutes(fastify) {
   }
 
   /**
-   * Detail pletařky. `stitek` a `souhlas` = formulář štítku, nebo souhlasu
-   * z e-mailu po chybě ({ hodnoty, chyba }): otevře se znovu s vyplněnými
-   * údaji, stránka vrátí 400.
+   * Karta Údaje k výplatě, nebo null: bez práva na Odměny, u záznamu vyřazené
+   * pletařky a u e-shopu bez výrobních kroků (`podminky` null) na stránce není.
    */
-  async function vykresliDetail(request, reply, { stitek = null, souhlas = null } = {}) {
+  async function vyplataVCrm(request, p, podminky, formular) {
+    if (!podminky || !request.user.can(PRAVO_ODMENY)) return null;
+    const udaje = await udajeKVyplate(sql, p.id);
+    const doklad = druhDokladu({ ico: p.ico, platceDph: p.platce_dph, vyuctovaniAt: udaje.vyuctovani_at });
+    return {
+      udaje, doklad, potreba: chybiUdaje(doklad, null), hlaska: formular ? null : VYPLATA[parametr(request.query.vyplata)] ?? null,
+      // Bez hodnot z formuláře (údaje mezitím změnil někdo jiný) se ukážou dnešní.
+      formular: formular && { ...formular, hodnoty: formular.hodnoty ?? { ...udaje, narozeni: udaje.narozeni ?? '' } },
+    };
+  }
+
+  /**
+   * Detail pletařky. `stitek`, `souhlas` a `vyplata` = formulář štítku, souhlasu
+   * z e-mailu, nebo údajů k výplatě po chybě ({ hodnoty, chyba }): otevře se
+   * znovu s vyplněnými údaji, stránka vrátí 400.
+   */
+  async function vykresliDetail(request, reply, { stitek = null, souhlas = null, vyplata = null } = {}) {
     const data = await pletarkaDetail(sql, request.params.id);
     if (!data) return reply.code(404).send('Pletařka nenalezena');
     const p = data.pletarka;
@@ -307,10 +345,15 @@ export default async function pletarkyRoutes(fastify) {
     const dnes = prazskeDatum(new Date());
     const prekazka = zaznam ? null : await prekazkaPozvanky(sql, p.shop_id, request.log);
     const pozvanka = POZVANKA[request.query.pozvanka] || null;
-    const poChybe = Boolean(stitek || souhlas);
+    const poChybe = Boolean(stitek || souhlas || vyplata);
     // Odkaz z karty poptávky (?stitek=číslo): formulář štítku je otevřený a zakázka v něm vybraná.
     const stitekZakazky = zaznam ? [] : await zakazkyProStitek(sql, p.id, request.user);
     const proZakazku = stitekZakazky.find((z) => z.cislo === parametr(request.query.stitek));
+    // Podmínky spolupráce: null (karta se neukáže) u záznamu vyřazené pletařky a u e-shopu bez výrobních kroků.
+    const podminky = zaznam ? null : await podminkyVCrm(sql, p);
+    const kartaVyplaty = await vyplataVCrm(request, p, podminky, vyplata);
+    // S číslem účtu a datem narození se stránka v prohlížeči neukládá.
+    if (kartaVyplaty) reply.header('Cache-Control', 'no-store');
 
     return reply.view('pages/crm/pletarka-detail.ejs', {
       pageTitle: [p.jmeno, p.prijmeni].filter(Boolean).join(' ') || p.email || 'Pletařka',
@@ -331,9 +374,7 @@ export default async function pletarkyRoutes(fastify) {
       ulozeno: poChybe ? null : ULOZENO[request.query.saved] || null,
       error: poChybe ? null : CHYBY[request.query.error] || null,
       pozvanka: !poChybe && pozvanka ? { ton: pozvanka[0], text: pozvanka[1] } : null,
-      // Podmínky spolupráce: null (karta se neukáže) u záznamu vyřazené pletařky a u e-shopu bez výrobních kroků.
-      podminky: zaznam ? null : await podminkyVCrm(sql, p),
-      souhlasFormular: souhlas ?? { hodnoty: {} },
+      podminky, souhlasFormular: souhlas ?? { hodnoty: {} }, vyplata: kartaVyplaty,
       // Štítky Zásilkovny, balík pletařce (src/stitky-pletarek.js).
       stitky: zaznam ? [] : (await stitkyPletarky(sql, p.id)).map((s) => ({ ...s, nejisty: jeNejisty(s) })),
       stitekZakazky,
@@ -393,6 +434,33 @@ export default async function pletarkyRoutes(fastify) {
     if (vysledek.chyba === 'neplatna-data') return znovu(CHYBY_SOUHLASU[['kdy', 'verze'].find((k) => vysledek.chyby[k]) ?? 'policka']);
     if (vysledek.chyba) return reply.redirect(adresa(id, 'error=profil-smazan'));
     return reply.redirect(adresa(id, vysledek.kopie ? 'saved=podminky' : 'error=podminky-kopie'));
+  });
+
+  // ── Údaje k výplatě ──────────────────────────────────────────
+  // Strážce hlídá v téhle cestě jen Pletařky, právo na Odměny se ověří tady.
+  const POLE_VYPLATY = ['jmeno', 'ulice', 'mesto', 'psc', 'narozeni', 'ucet'];
+
+  fastify.post('/crm/pletarky/:id/vyplata', async (request, reply) => {
+    const id = request.params.id;
+    if (!request.user.can(PRAVO_ODMENY)) return reply.code(403).send('Údaje k výplatě vidí a zapisuje jen ten, kdo má přístup k Odměnám pletařkám.');
+    const [p] = await sql`SELECT shop_id FROM pletarky WHERE id = ${String(id)}`;
+    if (!p) return reply.code(404).send('Pletařka nenalezena');
+    if (!(await maPletarky(sql, p.shop_id))) return reply.redirect(adresa(id, 'error=bez-pletarek'));
+    const b = request.body || {};
+    const vstup = Object.fromEntries(POLE_VYPLATY.filter((k) => b[k] !== undefined).map((k) => [k, b[k]]));
+
+    const v = await ulozUdaje(sql, id, vstup, { uzivatelId: request.user.id, zmeneno: String(b.zmeneno ?? ''), log: request.log });
+    if (v.chyba === 'pletarka-nenalezena') return reply.redirect(adresa(id, 'error=profil-smazan'));
+    if (v.chyba) {
+      reply.code(400);
+      return vykresliDetail(request, reply, { vyplata: {
+        chyba: `Nic se neuložilo. ${v.chyba === 'konflikt' ? procOdmenaNejde(v) : 'Opravte označená pole.'}`,
+        chyby: Object.fromEntries(Object.entries(v.chyby ?? {}).map(([pole, kod]) => [pole, chybaUdaje(pole, kod)])),
+        hodnoty: v.chyba === 'konflikt' ? null : Object.fromEntries(POLE_VYPLATY.map((k) => [k, parametr(b[k])])),
+      } });
+    }
+    const kod = !v.ucetZmenen ? 'ulozeno' : await posliZmenuUctu(sql, id, { log: request.log }) ? 'email' : 'bez-emailu';
+    return reply.redirect(`${adresa(id, `vyplata=${kod}`)}#vyplata`);
   });
 
   // ── Pozvánka k nastavení hesla ───────────────────────────────

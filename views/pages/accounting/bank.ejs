@@ -139,8 +139,8 @@
           const pairHref = isInterni ? `/ucetnictvi/interni-doklady/${t.interni_doklad_public_id}`
             : isInvoice
             ? (t.matched_invoice_type === 'received' ? `/ucetnictvi/prijate-faktury/${t.matched_invoice_id}` : `/ucetnictvi/vydane-faktury/${t.matched_invoice_id}`)
-            : null;
-          const pairLabel = isInterni ? t.interni_doklad_cislo : isInvoice ? t.matched_invoice_number : (t.matched_receipt_id ? ('Účtenka #' + t.matched_receipt_id) : null);
+            : t.odmena_public_id && user.can('ucetnictvi.odmeny-pletarek') ? `/ucetnictvi/odmeny-pletarek/${t.odmena_public_id}` : null;
+          const pairLabel = isInterni ? t.interni_doklad_cislo : isInvoice ? t.matched_invoice_number : t.odmena_cislo || (t.matched_receipt_id ? ('Účtenka #' + t.matched_receipt_id) : null);
           const pairTon = isInterni ? 'badge-info' : isInvoice && t.matched_invoice_type === 'issued' ? 'badge-ok' : isInvoice ? 'badge-varovani' : 'badge-info';
           const castkaText = `${prijem ? '+' : '-'}${Number(t.amount).toLocaleString('cs-CZ',{minimumFractionDigits:2})} ${t.currency}`;
           const popisPohybu = t.message || t.counterparty_name || '';

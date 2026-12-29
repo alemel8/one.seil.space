@@ -1,0 +1,163 @@
+<%#
+  Schválení odměny pletařky (src/routes/odmeny-pletarek.js), jedna stránka pro
+  všechny druhy dokladu i pro zakázky, kde ještě něco chybí.
+
+  Nahoře je, co teď, čím se to udělá a co přijde na doklad. Upozornění schválení
+  nebrání. Údaje k výplatě jsou celé: podle nich vznikne doklad a odejdou peníze.
+  Formulář nese, co na stránce bylo (druh dokladu, verze údajů, IČO a cena), a server
+  podle toho pozná starou stránku.
+%>
+<%
+  const { z, udaje, odkazy } = p;
+  const cesta = odkazy.schvaleni;
+  const vlastni = p.doklad === 'faktura';
+  const cast = p.narok !== 'cela';
+  const domluvenaCena = !cast && p.cena !== null;
+  const DOKLADY = { doklad: 'Doklad o odměně', vyuctovani: 'Vyúčtování (s jejím souhlasem ho vystavíme my)', faktura: 'Faktura, kterou pošle pletařka' };
+  const neprosel = (co) => poChybe && poChybe.co === co ? poChybe : null;
+  const jina = neprosel('jina');
+  const bez = neprosel('bez');
+  const chybaPole = (n, pole) => n && n.chyby[pole] ? (CHYBY_POLI[pole][n.chyby[pole]] || 'Zkontrolujte tohle pole.') : '';
+  const poLhute = p.splatnost && p.splatnost < dnes;
+  // Odměnu jde hned vyřídit: schválit, nebo k ní přiřadit fakturu.
+  const kSchvaleni = ['schvalit', 'faktura'].includes(p.co);
+  const adresaBydliste = [udaje.ulice, [udaje.psc.replace(/^(\d{3})(\d{2})$/, '$1 $2'), udaje.mesto].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+  const coSeStane = `Pletařka ${p.jmeno} dostane e-mailem doklad. Peníze tím neodejdou, pošlete je potom vy.`;
+
+  const VETY = {
+    schvalit: cast ? 'Domluvte se na části odměny a schvalte ji.' : domluvenaCena ? 'Zkontrolujte údaje a odměnu schvalte.' : 'Cena za práci chybí. Domluvte se na ní s pletařkou a odměnu schvalte.',
+    faktura: 'Fakturu vystaví pletařka sama. Až přijde, přiřaďte ji.',
+    narok: z.stav === 'vybrana' ? 'Zakázka ještě není hotová. Odměnu půjde schválit, až pletařka kus předá.' : 'Za tuhle zakázku pletařka odměnu nedostane.',
+  };
+
+  const skryta = () => { %>
+              <input type="hidden" name="druh" value="<%= p.doklad %>">
+              <input type="hidden" name="zmeneno" value="<%= udaje.zmeneno ?? '' %>">
+              <input type="hidden" name="ico" value="<%= z.ico %>">
+<% };
+  const poleDuvod = (n, id, vychozi) => { const chyba = chybaPole(n, 'duvod'); %>
+              <div class="form-group">
+                <label class="form-label" for="<%= id %>">Důvod</label>
+                <input type="text" name="duvod" id="<%= id %>" class="form-control" maxlength="500" required value="<%= n ? n.hodnoty.duvod : vychozi %>" <%- chyba ? 'aria-invalid="true"' : '' %>>
+                <% if (chyba) { %><span class="odm-chyba-pole"><%= chyba %></span><% } %>
+                <small class="form-hint">Vidí ho jen obsluha, pletařka ne.</small>
+              </div>
+<% };
+  const formularCastky = (n) => { const chyba = chybaPole(n, 'castka'); %>
+            <form method="post" action="<%= cesta %>" class="pop-odpoved-form odm-form" autocomplete="off" data-schvalit-jinou
+                  data-potvrdit="Schválit odměnu? <%= coSeStane %>" data-potvrdit-castka="Schválit odměnu {castka}? <%= coSeStane %>" data-potvrdit-ano="Schválit">
+<% skryta(); %>
+              <div class="form-group">
+                <label class="form-label" for="odmenaCastka">Kolik pletařka dostane (Kč)</label>
+                <input type="text" name="castka" id="odmenaCastka" class="form-control" inputmode="numeric" required data-castka value="<%= n ? n.hodnoty.castka : '' %>" <%- chyba ? 'aria-invalid="true"' : '' %>>
+                <% if (chyba) { %><span class="odm-chyba-pole"><%= chyba %></span><% } %>
+                <% if (p.cena !== null) { %><small class="form-hint">Domluvená cena byla <%= kc(p.cena) %>.</small><% } %>
+              </div>
+<% poleDuvod(n, 'odmenaDuvod', { cast: 'hotová část kusu', dohoda: 'podle domluvy' }[p.narok] || ''); %>
+              <div><button type="submit" class="btn btn-primary">Schválit a vystavit doklad</button></div>
+              <small class="form-hint">Pletařce odejde e-mail s dokladem. Peníze pošlete vy.</small>
+            </form>
+<% }; -%>
+<div class="page-header">
+  <div class="page-header-left">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+      <a href="/ucetnictvi/odmeny-pletarek" class="btn btn-ghost btn-sm">← Odměny pletařkám</a>
+      <h1>Schválit odměnu</h1>
+    </div>
+    <p><%= p.jmeno %>, zakázka <%= z.cislo %><%= z.zadani.coUplest ? `, ${z.zadani.coUplest}` : '' %></p>
+  </div>
+</div>
+
+<div class="pop-sloupec">
+  <div class="odm-co-ted<%= ['ceka', 'narok', 'faktura'].includes(p.co) && !poLhute ? ' odm-co-ted-klid' : ' odm-co-ted-hned' %>" data-co="<%= p.co %>">
+    <% if (poChybe) { %><div class="hlaska hlaska-chyba" role="alert" tabindex="-1" data-neproslo><strong>Nic se nezapsalo.</strong> <%= poChybe.chyba %></div><% } %>
+    <h2>Co teď</h2>
+    <p class="odm-veta"><%= VETY[p.co] ?? proc %></p>
+    <% if (p.co === 'udaje') { %><p>Pletařka je vyplní v účtu na webu, nebo je zapište za ni.</p><% } %>
+    <% if (p.co === 'faktura' && fakturaDo) { %><p><%= fakturaDo < dnes ? `Měla ji poslat do ${ceskeDatum(fakturaDo)}, napište jí.` : `Má ji poslat do ${ceskeDatum(fakturaDo)}.` %></p><% } %>
+    <% if (poLhute && p.co !== 'narok') { %><p class="odm-poznamka-stop"><strong>Lhůta byla do <%= ceskeDatum(p.splatnost) %>, zaplaťte hned.</strong></p><% } %>
+
+    <% if (p.co !== 'narok') { %>
+    <% if (platbyZrusenych) { %><div class="hlaska hlaska-varovani" data-platby-zrusenych><%= platbyZrusenych.text %><% if (platbyZrusenych.odkaz) { %> <a href="<%= platbyZrusenych.odkaz %>">Najít platbu v Bance</a><% } %></div><% } %>
+    <% p.doklady.forEach(d => { %>
+    <div class="hlaska hlaska-varovani" data-existujici-doklad>
+      U téhle zakázky už je doklad <%= d.cislo || `z ${ceskeDatum(d.den)}` %> na <%= kc(d.kVyplate) %>. Nejde o tutéž odměnu?
+      <div class="odm-hlaska-akce">
+        <% if (d.typ === 'faktura' && z.ico) { %><a href="<%= cesta %>/faktura?hledat=<%= encodeURIComponent(d.cislo) %>" class="btn btn-outline btn-sm">Přiřadit fakturu</a><% } %>
+        <a href="<%= cesta %>/vyplaceno?hledat=<%= encodeURIComponent(d.cislo) %>" class="btn btn-outline btn-sm">Už vyplaceno</a>
+      </div>
+    </div>
+    <% }) %>
+    <% if (kSchvaleni && p.ucetPosledne) { %><div class="hlaska hlaska-varovani" data-jiny-ucet>Číslo účtu je jiné než posledně, <%= stejnyKonec ? 'liší se číslicemi před pomlčkou' : `tehdy končilo ${p.ucetPosledne}` %>. Než schválíte, zavolejte pletařce na číslo, které máte z dřívějška, a ověřte ho.</div><% } %>
+    <% if (kSchvaleni && p.ucetZmenen) { %><div class="hlaska hlaska-varovani" data-zmeneny-ucet>Číslo účtu se <%= ceskeDatum(p.ucetZmenen) %> změnilo a ještě jsme na něj nic neposílali. Než schválíte, zavolejte pletařce na číslo, které máte z dřívějška, a ověřte ho.</div><% } %>
+    <% if (kSchvaleni && zivnost) { %><div class="hlaska hlaska-varovani" data-zivnost><%= zivnost %></div><% } %>
+
+    <dl class="pop-udaje" data-udaje>
+      <dt>Odměna</dt>
+      <dd><% if (p.kVyplate !== null) { %><strong><%= kc(p.kVyplate) %></strong><%= p.kVyplate !== p.cena ? ` (${kc(p.cena)} + DPH)` : '' %><% } else { %>podle domluvy<%= p.cena !== null ? `, za celý kus měla být ${kc(p.cena)}` : '' %><% } %></dd>
+      <dt>Zaplatit do</dt>
+      <dd><%= p.splatnost ? ceskeDatum(p.splatnost) : 'určí se při schválení' %></dd>
+      <% if (kSchvaleni) { %>
+      <dt>Doklad</dt><dd><%= DOKLADY[p.doklad] %></dd>
+      <% if (!vlastni) { %>
+      <dt>Jméno</dt><dd><%= udaje.jmeno %></dd>
+      <dt><%= z.ico ? 'Sídlo' : 'Bydliště' %></dt><dd><%= adresaBydliste %></dd>
+      <% if (p.doklad === 'doklad') { %><dt>Datum narození</dt><dd><%= ceskeDatum(udaje.narozeni) %></dd><% } %>
+      <% } %>
+      <% if (z.ico) { %><dt>IČO</dt><dd><%= z.ico %></dd><% } %>
+      <dt>Číslo účtu</dt><dd class="mono"><%= udaje.ucet %></dd>
+      <% } %>
+    </dl>
+    <% if (p.letos > 0) { %><p class="sekundarni">Letos už dostala <%= kc(p.letos) %>.</p><% } %>
+    <% } %>
+
+    <% if (p.co === 'schvalit' && domluvenaCena) { %>
+    <form method="post" action="<%= cesta %>" class="odm-hlavni odm-telo" data-schvalit
+          data-potvrdit="Schválit odměnu <%= kc(p.cena) %>? <%= coSeStane %>" data-potvrdit-ano="Schválit">
+<% skryta(); %>
+      <input type="hidden" name="cena" value="<%= p.cena %>">
+      <div><button type="submit" class="btn btn-primary">Schválit a vystavit doklad</button></div>
+      <p class="sekundarni">Pletařce odejde e-mail s dokladem. Peníze pošlete vy.</p>
+    </form>
+    <% } else if (p.co === 'schvalit') { formularCastky(jina); } else if (p.co === 'faktura') { %>
+    <div class="odm-akce"><a href="<%= cesta %>/faktura" class="btn btn-primary">Přiřadit fakturu</a></div>
+    <% } else if (p.co === 'predani') { %>
+    <div class="odm-akce"><% if (odkazy.zakazka) { %><a href="<%= odkazy.zakazka %>" class="btn btn-primary">Otevřít zakázku</a><% } else { %><span class="sekundarni">Zapíše to ten, kdo zakázku vyřizuje.</span><% } %></div>
+    <% } else if (p.co === 'udaje') { %>
+    <div class="odm-akce"><% if (odkazy.karta && !z.profil_smazan_at) { %><a href="<%= odkazy.karta %>#vyplata" class="btn btn-primary">Zapsat údaje za ni</a><% } else { %><span class="sekundarni"><%= z.profil_smazan_at ? 'Registraci už zrušila, údaje k výplatě proto nemáme.' : 'Zapíše je ten, kdo má přístup k Pletařkám v CRM.' %></span><% } %></div>
+    <% } else if (p.co === 'platce') { %>
+    <div class="odm-akce"><% if (odkazy.karta) { %><a href="<%= odkazy.karta %>" class="btn btn-primary">Otevřít kartu pletařky</a><% } else { %><span class="sekundarni">Zaškrtne to ten, kdo má přístup k Pletařkám v CRM.</span><% } %></div>
+    <% } %>
+
+    <% if (p.co !== 'narok') { %>
+    <div class="odm-jinak">
+      <% if (p.co === 'schvalit' && domluvenaCena) { %>
+      <details class="pop-odpoved odm-jina" <%= jina ? 'open' : '' %>>
+        <summary class="btn btn-outline btn-sm">Jiná částka…</summary>
+<% formularCastky(jina); %>
+      </details>
+      <% } %>
+      <% if (z.ico && !vlastni && ['schvalit', 'udaje'].includes(p.co)) { %><a href="<%= cesta %>/faktura" class="btn btn-outline btn-sm">Přiřadit fakturu</a><% } %>
+      <a href="<%= cesta %>/vyplaceno" class="btn btn-outline btn-sm">Už vyplaceno</a>
+      <details class="pop-odpoved" <%= bez ? 'open' : '' %>>
+        <summary class="btn btn-outline btn-sm">Bez odměny…</summary>
+        <form method="post" action="<%= cesta %>/bez-odmeny" class="pop-odpoved-form odm-form" autocomplete="off" data-bez-odmeny
+              data-potvrdit="Zapsat zakázku <%= z.cislo %> bez odměny? Pletařka <%= p.jmeno %> za tuhle zakázku nic nedostane. Nic se jí neposílá." data-potvrdit-ano="Zapsat bez odměny">
+          <strong>Pletařka za tuhle zakázku nic nedostane.</strong>
+<% poleDuvod(bez, 'bezDuvod', ''); %>
+          <div><button type="submit" class="btn btn-primary btn-sm">Zapsat bez odměny</button></div>
+        </form>
+      </details>
+    </div>
+    <% } %>
+  </div>
+
+  <% if (odkazy.zakazka || odkazy.karta) { %>
+  <div class="odm-akce">
+    <% if (odkazy.zakazka && p.co !== 'predani') { %><a href="<%= odkazy.zakazka %>" class="btn btn-ghost btn-sm">Otevřít zakázku</a><% } %>
+    <% if (odkazy.karta && kSchvaleni) { %><a href="<%= odkazy.karta %>#vyplata" class="btn btn-ghost btn-sm">Změnit údaje k výplatě</a><% } %>
+  </div>
+  <% } %>
+</div>
+<%- include('../../includes/styl-odmen') %>
+<%- include('../../includes/skript-odmen', { zpet: poChybe ? cesta : '' }) %>

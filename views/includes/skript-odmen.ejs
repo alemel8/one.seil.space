@@ -1,0 +1,48 @@
+<%#
+  Skript formulářů na stránkách Odměny pletařkám:
+
+    include('../../includes/skript-odmen', { zpet: adresa stránky přes GET, nebo '' })
+
+  zpet = stránka je vykreslená rovnou z formuláře, který neprošel: v okně by
+  zůstala jeho adresa a obnovení stránky by ho odeslalo znovu.
+%>
+<script>
+(() => {
+  const zpet = <%- JSON.stringify(zpet || '').replace(/</g, '\\u003c') %>;
+  if (zpet) history.replaceState(history.state, '', zpet);
+
+  // Po odeslání tlačítko řekne, že se něco děje, a druhé klepnutí nic neudělá: PDF dokladu a e-mail
+  // chvíli trvají. Druhé odeslání by poznal i server, tohle šetří zmatek.
+  const ZAMEK_MS = 20000;
+  let odeslany = null;
+  const pust = () => {
+    if (!odeslany) return;
+    clearTimeout(odeslany.casovac);
+    if (odeslany.tlacitko) odeslany.tlacitko.textContent = odeslany.popisek;
+    odeslany = null;
+  };
+  document.addEventListener('submit', (e) => {
+    if (e.defaultPrevented || e.target.method !== 'post') return;
+    if (odeslany) { e.preventDefault(); return; }
+    const tlacitko = e.submitter ?? e.target.querySelector('button[type="submit"]');
+    odeslany = { tlacitko, popisek: tlacitko?.textContent, casovac: setTimeout(pust, ZAMEK_MS) };
+    if (tlacitko) tlacitko.textContent = 'Chvilku…';
+  });
+  window.addEventListener('pageshow', pust);
+
+  // Otázka v potvrzovacím okně řekne částku, kterou obsluha právě napsala.
+  document.querySelectorAll('form[data-potvrdit-castka]').forEach((form) => {
+    const pole = form.querySelector('[data-castka]');
+    const doplnit = () => {
+      const n = Number(pole.value.replace(/\s/g, '').replace(',', '.'));
+      const castka = pole.value.trim() !== '' && Number.isFinite(n)
+        ? `${n.toLocaleString('cs-CZ', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 })} Kč` : pole.value;
+      form.setAttribute('data-potvrdit', form.dataset.potvrditCastka.replace('{castka}', () => castka));
+    };
+    pole.addEventListener('input', doplnit);
+    doplnit();
+  });
+
+  document.querySelector('[data-neproslo]')?.focus();
+})();
+</script>

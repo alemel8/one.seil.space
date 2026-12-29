@@ -43,6 +43,7 @@ export const VEREJNE_ADRESY = Object.freeze([
   { vzor: '/ucetnictvi/prijate-faktury/:id', tabulka: 'accounting_invoices' },
   { vzor: '/ucetnictvi/uctenky/:id', tabulka: 'receipts', cislo: true },
   { vzor: '/ucetnictvi/interni-doklady/:id', tabulka: 'interni_doklady', cislo: true },
+  { vzor: '/ucetnictvi/odmeny-pletarek/:id', tabulka: 'pletarky_odmeny', cislo: true },
   { vzor: '/ucetnictvi/objednavky/:id', tabulka: 'shop_orders' },
   { vzor: '/ucetnictvi/vydane-objednavky/zbozi/:id', tabulka: 'nakupni_doklady' },
   { vzor: '/ucetnictvi/vydane-objednavky/:id', tabulka: 'hr_work_reports' },
