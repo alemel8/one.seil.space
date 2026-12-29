@@ -397,7 +397,7 @@ export async function vratitZakazku(sql, { poptavkaId = null, osloveniId, uzivat
        WHERE id = ${z.osloveni_id}
     `;
     await zapisUdalost(tx, z.poptavka_id, 'pletarky',
-      `Zakázka vrácená téže pletařce, ${vybrana ? 'platí dál závazné potvrzení' : 'zase čeká její nabídka'}`,
+      `Zakázka vrácená téže pletařce, ${vybrana ? 'platí dál závazné potvrzení' : 'zase čeká její nabídka'}${fotky.length ? `, smazané fotky kusu: ${fotky.length}` : ''}`,
       { akce: 'navrat', pletarka_ids: [z.pletarka_id], potvrzeno: vybrana }, uzivatelId);
     return { z, vybrana, fotky, cekaly: ostatni.filter((r) => r.stav === 'odeslano' || r.stav === 'nabidla') };
   });

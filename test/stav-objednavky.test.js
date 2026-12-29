@@ -243,6 +243,9 @@ describe('volbyStavu', () => {
     assert.equal(v['Vyřízena'].otazka, 'Vystaví se faktura a zákazník ji dostane e-mailem se sledovacím číslem zásilky.');
     assert.equal(v['Stornována'].otazka, 'Zásilku Z 123 456 7890 storno v One SEIL nezruší. Po převzetí zásilky se už sama nevyřídí.');
     assert.equal(v['Přijata'].otazka, 'Zákazníkovi se nic nepošle.', 'se zásilkou se karta počítá jako zaplacená dál');
+    // Zakázka na míru se vyřídí sama, i když balík ještě nemá: o převzetí zásilky pak storno nemluví.
+    const bezZasilky = volby(objednavka({ status: 'Zaplaceno' }), { balik: NELZE, sledovani: { ceka: true } });
+    assert.doesNotMatch(bezZasilky.v['Stornována'].otazka, /převzetí/);
     // Číslo, které štítek neumí (volný text), storno zmíní tak, jak je uložené.
     const jine = volby(objednavka({ tracking_number: 'ručně 12' }), { balik: NELZE });
     assert.match(jine.v['Stornována'].otazka, /^Zásilku ručně 12 storno v One SEIL nezruší\.$/);
@@ -329,6 +332,9 @@ describe('volbyStavu', () => {
     // Kdo poptávku nevidí, dostane větu bez čísla.
     assert.equal(volby(objednavka(), { poptavka: { cislo: '' } }).v['Stornována'].otazka, vetaZrusteIPoptavku());
     assert.equal(vetaZrusteIPoptavku(), 'Zrušte i poptávku, jinak pletařka plete dál.');
+    // Hotový kus pletařka dál neplete, poptávku je ale potřeba zrušit i tak.
+    assert.equal(volby(objednavka(), { poptavka: { cislo: 'P26-0012', upleteno: true } }).v['Stornována'].otazka, 'Zrušte i poptávku P26-0012.');
+    assert.equal(vetaZrusteIPoptavku('', { upleteno: true }), 'Zrušte i poptávku.');
     for (const poptavka of [null, undefined]) assert.ok(!volby(objednavka(), { nakupy, poptavka }).v['Stornována'].otazka.includes('poptávku'));
   });
 

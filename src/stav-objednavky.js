@@ -157,9 +157,11 @@ function otazkaVyrizeni(order, { invoice, balik, bezZbozi }) {
 
 /**
  * Zakázku z poptávky už má pletařka a storno objednávky ji nezastaví: věta do
- * okna Stornována a po stornu na detail. `cislo` poptávky jen pro toho, kdo ji vidí.
+ * okna Stornována a po stornu na detail. `cislo` poptávky jen pro toho, kdo ji
+ * vidí, `upleteno` = kus už je hotový, takže dál neplete.
  */
-export const vetaZrusteIPoptavku = (cislo = '') => `Zrušte i poptávku${cislo && ` ${cislo}`}, jinak pletařka plete dál.`;
+export const vetaZrusteIPoptavku = (cislo = '', { upleteno = false } = {}) =>
+  `Zrušte i poptávku${cislo && ` ${cislo}`}${upleteno ? '' : ', jinak pletařka plete dál'}.`;
 
 /** Vysvětlení ke Stornována (bez nadpisu a bez e-mailu, ten je zaškrtávátko v okně). */
 function otazkaStorna(order, { invoice, balik, sledovani, nakupy, dobropis, poptavka }) {
@@ -182,14 +184,15 @@ function otazkaStorna(order, { invoice, balik, sledovani, nakupy, dobropis, popt
     vety.push('Zásilka mohla v Zásilkovně vzniknout (poslední podání balíku nemá jistý výsledek) a storno v One SEIL ji nezruší:'
       + ' zkontrolujte Zásilkovnu a vzniklou zásilku zrušte.');
   }
-  if (sledovani?.ceka) vety.push('Po převzetí zásilky se už sama nevyřídí.');
+  // Zakázka na míru se vyřídí sama taky, zásilku ale ještě mít nemusí.
+  if (sledovani?.ceka && order.tracking_number) vety.push('Po převzetí zásilky se už sama nevyřídí.');
   const otevrene = (Array.isArray(nakupy) ? nakupy : []).filter((n) => n?.otevrena).map((n) => n.cislo);
   if (otevrene.length) {
     vety.push(otevrene.length === 1
       ? `Vydaná objednávka ${otevrene[0]} u dodavatele zůstane.`
       : `Vydané objednávky ${otevrene.join(', ')} u dodavatele zůstanou.`);
   }
-  if (poptavka) vety.push(vetaZrusteIPoptavku(poptavka.cislo));
+  if (poptavka) vety.push(vetaZrusteIPoptavku(poptavka.cislo, poptavka));
   return spoj(vety);
 }
 

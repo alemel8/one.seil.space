@@ -58,10 +58,19 @@
  * co je o balíku známé: založení mohlo skončit bez odpovědi a u zakázek rozjetých
  * dřív vzniklo číslo už po zaplacení, týdny před hotovým kusem. Chyba u zakázky
  * ostatní zásilky nezdrží.
+ *
+ * Převzetím se objednávka vyřídí jako ta ze skladu, ale jen když je poptávka
+ * Odeslaná zákazníkovi nebo Hotová: balík, který odešel dřív než kus, ji
+ * nevyřídí. Fakturu má zákazník od zaplacení, vyřízení tedy jen přepne stav;
+ * u dobírky ji teprve vystaví a pošle, jako u běžné objednávky. Stornovanou,
+ * ani tu, kterou automat vyřídil a člověk ji vrátil, nechá být. Nepovedené
+ * vyřízení se zkusí znovu při dalším dotazu na dopravce, u doručeného balíku,
+ * na který se už neptá, po INTERVAL_DORUCENI_MIN a nejdéle DORUCENI_KUSU_DNI
+ * od doručení. Doručení se sleduje dál i u vyřízené.
  */
 
 import { getDb } from './db.js';
-import { fetchPacketStatus, jePrevzataDopravcem, STAVY_KONECNE } from './packeta.js';
+import { fetchPacketStatus, jePrevzataDopravcem, STAVY_KONECNE, STAVY_PREVZATO } from './packeta.js';
 import { normalizujCisloZasilky, zakazkaPletarkySql } from './expedice.js';
 import { vyridObjednavku } from './vyrizeni-objednavky.js';
 import { textChyby } from './pletarky-rozeslani.js';
@@ -147,6 +156,28 @@ export async function najdiZakazkyPletarek(sql, { now = new Date(), davka = DAVK
              WHERE n.shop_order_id = o.id AND m.druh = 'kod'
           )) > ${now}::timestamptz - make_interval(days => ${DORUCENI_KUSU_DNI})
     ORDER BY o.packet_checked_at NULLS FIRST, o.created_at
+    LIMIT ${davka}`;
+}
+
+/**
+ * Nevyřízené zakázky na míru, jejichž kus už odešel (viz hlavička): ty, u kterých
+ * dopravce převzetí hlásí právě teď (`prevzate` = id objednávek), a doručené, na
+ * které se už neptá, nejvýš jednou za INTERVAL_DORUCENI_MIN.
+ */
+export async function najdiZakazkyKVyrizeni(sql, { now = new Date(), prevzate = [], davka = DAVKA } = {}) {
+  return sql`
+    SELECT o.id, o.order_number, o.shop_id, o.tracking_number, o.packet_status, TRUE AS zakazka
+    FROM shop_orders o
+    WHERE ${zakazkaPletarkySql(sql)}
+      AND EXISTS (SELECT 1 FROM nabidky n JOIN poptavky q ON q.id = n.poptavka_id
+                   WHERE n.shop_order_id = o.id AND n.stav = 'schvalena' AND q.stav IN ('odeslana_zakaznikovi', 'hotova'))
+      AND o.status NOT IN ('Vyřízena', 'Stornována')
+      AND o.auto_fulfilled_at IS NULL
+      AND lower(btrim(o.packet_status)) = ANY(${STAVY_PREVZATO}::text[])
+      AND (o.id = ANY(${prevzate}::text[])
+           OR (o.doruceno_at > ${now}::timestamptz - make_interval(days => ${DORUCENI_KUSU_DNI})
+               AND o.packet_checked_at <= ${now}::timestamptz - make_interval(mins => ${INTERVAL_DORUCENI_MIN})))
+    ORDER BY o.packet_checked_at, o.created_at
     LIMIT ${davka}`;
 }
 
@@ -246,6 +277,32 @@ async function oznamProblemy(sql, problemy, log, notify) {
   }, 'expedice').catch(err => log?.warn?.({ err }, 'Push o nevyřízených objednávkách neodešel'));
 }
 
+/**
+ * Vyřídí objednávku, jejíž balík dopravce převzal, a zapíše, jak to dopadlo, do
+ * `vyrizene` a `problemy`. `stav` = kód stavu zásilky do logu. Nevyhazuje.
+ */
+async function vyridPoPrevzeti(sql, zasilka, stav, { vyrid, log, vyrizene, problemy }) {
+  let vysledek;
+  try {
+    vysledek = await vyrid(sql, log, zasilka.id, { automat: true });
+  } catch (err) {
+    // Chyba databáze nese i data řádku, u zakázky na míru patří do logu jen její text.
+    log?.error?.({ ...(zasilka.zakazka ? { chyba: textChyby(err) } : { err }), order: zasilka.order_number },
+      'Vyřízení objednávky po převzetí zásilky spadlo');
+    vysledek = { vysledek: 'chyba', chyba: err.message };
+    await sql`
+      UPDATE shop_orders SET auto_fulfill_error = ${`Vyřízení spadlo: ${err.message}`.slice(0, 500)}
+      WHERE id = ${zasilka.id}`;
+  }
+
+  if (vysledek.vysledek === 'vyrizena') {
+    vyrizene.push(zasilka.order_number);
+    log?.info?.({ order: zasilka.order_number, zasilka: normalizujCisloZasilky(zasilka.tracking_number), stav, email: vysledek.email },
+      'Objednávka vyřízena po převzetí zásilky Zásilkovnou');
+  }
+  if (vysledek.chyba) problemy.push({ zasilka, chyba: vysledek.chyba });
+}
+
 let bezi = false;
 
 /**
@@ -289,23 +346,7 @@ export async function tikSledovaniZasilek(log, {
 
       if (!jePrevzataDopravcem(stav)) continue;
 
-      let vysledek;
-      try {
-        vysledek = await vyrid(sql, log, zasilka.id, { automat: true });
-      } catch (err) {
-        log?.error?.({ err, order: zasilka.order_number }, 'Vyřízení objednávky po převzetí zásilky spadlo');
-        vysledek = { vysledek: 'chyba', chyba: err.message };
-        await sql`
-          UPDATE shop_orders SET auto_fulfill_error = ${`Vyřízení spadlo: ${err.message}`.slice(0, 500)}
-          WHERE id = ${zasilka.id}`;
-      }
-
-      if (vysledek.vysledek === 'vyrizena') {
-        vyrizene.push(zasilka.order_number);
-        log?.info?.({ order: zasilka.order_number, zasilka: norm, stav: stav.codeText, email: vysledek.email },
-          'Objednávka vyřízena po převzetí zásilky Zásilkovnou');
-      }
-      if (vysledek.chyba) problemy.push({ zasilka, chyba: vysledek.chyba });
+      await vyridPoPrevzeti(sql, zasilka, stav.codeText, { vyrid, log, vyrizene, problemy });
     }
 
     await oznamProblemy(sql, problemy, log, notify);
@@ -324,10 +365,24 @@ export async function tikSledovaniZasilek(log, {
 
     // Balíky s hotovým kusem se vejdou jen do zbytku dávky, ostatní počkají na další tik.
     const zakazky = await najdiZakazkyPletarek(sql, { now, davka: Math.max(0, DAVKA - zasilky.length - dobirky.length) });
-    for (const z of zakazky) await zjistiDoruceni(sql, z, volby, 'Stav balíku s hotovým kusem se nepodařilo zjistit');
+    const prevzate = [];
+    for (const z of zakazky) {
+      const stav = await zjistiDoruceni(sql, z, volby, 'Stav balíku s hotovým kusem se nepodařilo zjistit');
+      if (jePrevzataDopravcem(stav)) prevzate.push(z.id);
+    }
+
+    // Právě převzaté, u kterých kus odešel, a doručené, které se minule vyřídit nepovedlo.
+    const problemyZakazek = [];
+    for (const z of await najdiZakazkyKVyrizeni(sql, { now, prevzate })) {
+      // Čas pokusu, ať se další zkusí až za hodinu. Převzaté ho mají od dotazu.
+      if (!prevzate.includes(z.id)) await sql`UPDATE shop_orders SET packet_checked_at = ${now} WHERE id = ${z.id}`;
+      await vyridPoPrevzeti(sql, z, z.packet_status, { vyrid, log, vyrizene, problemy: problemyZakazek });
+    }
+    await oznamProblemy(sql, problemyZakazek, log, notify);
 
     return {
-      zkontrolovano: zasilky.length, vyrizene, problemy: problemy.length, dobirky: dobirky.length, doruceno, zakazky: zakazky.length,
+      zkontrolovano: zasilky.length, vyrizene, problemy: problemy.length + problemyZakazek.length,
+      dobirky: dobirky.length, doruceno, zakazky: zakazky.length,
     };
   } finally {
     bezi = false;

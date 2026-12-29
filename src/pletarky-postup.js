@@ -48,7 +48,7 @@ import { sendEmailPletarce } from './email.js';
 import { ceskeDatum, jenDatum, prazskeDatum, pridejDny, pridejPracovniDny } from './prazsky-cas.js';
 import { VYROBNI_STAVY, zapisUdalost } from './poptavky.js';
 import { VETA_BEZ_POUCENI, jePraceSql } from './na-miru.js';
-import { jePseudoPolozka, normalizujCisloZasilky, posledniZalohova, prekazkaBalikuSql } from './expedice.js';
+import { formatujCisloZasilky, jePseudoPolozka, normalizujCisloZasilky, posledniZalohova, prekazkaBalikuSql } from './expedice.js';
 import { CEKANI_PO_TIMEOUTU_MIN, textPrekazky } from './balik-po-zaplaceni.js';
 import { STAVY_KONECNE, STAVY_ZPET, jePrevzataDopravcem, podaciStitek } from './packeta.js';
 import { STAVY_PLATNEHO_STITKU } from './stitky-pletarek.js';
@@ -74,6 +74,10 @@ const ODMENA_PO_PREVZETI_DNU = 14;
 const ODMENA_PO_PREDANI_DNU = 30;
 /** Balík, který zákazník ani tolik dnů po předání nepřevzal, se připomene obsluze. */
 const NEDORUCENY_PO_DNECH = 16;
+/** Balík, který ani tolik dnů po odeslání čísla zásilky pletařce nemá dopravce, se připomene obsluze. */
+const NEPODANY_PO_DNECH = 7;
+/** Doplnění, které ani tolik dnů po vrácení kusu nepřišlo, se připomene obsluze. */
+const NEDOPLNENO_PO_DNECH = 7;
 /** Kolik dnů před koncem platnosti nabídky to obsluha uvidí. */
 const PLATNOST_BRZY_DNU = 7;
 /** Kolik dnů před tím, než má příze dorazit, se neodeslaná připomene podruhé, a s připraveným štítkem poprvé. */
@@ -168,6 +172,8 @@ function prizeZNabidky(radky, citlive) {
  *   stitek_poptavky – platný štítek k poptávce, po výměně i pro jinou pletařku;
  *   prekazka_baliku – kód z prekazkaBalikuSql() u Poslat zákazníkovi, jinak '';
  *   cislo_rucne – číslo zásilky objednávky zapsala obsluha na kartě poptávky;
+ *   cislo_od   – od kdy ho objednávka má: poslední podání nebo ruční zápis, bez nich
+ *                založení objednávky; null bez čísla;
  *   zadani     – { cislo, coUplest, velikost, poznamka } z bílého seznamu;
  *   zpravy     – její řádky pletarky_zpravy bez data;
  *   prize (prizeZNabidky()), doplneni ([{ dotaz, odpoved }]) a predlohy
@@ -184,7 +190,7 @@ export async function nactiZakazky(sql, {
            q.jmeno, q.email, q.telefon, q.firma, q.ico AS ico_zakaznika, q.zprava, q.udaje,
            e.pletarky_odkaz, e.podminky_odkaz, e.stitek_v_emailu,
            o.id AS osloveni_id, o.pletarka_id, o.stav, o.cena_prace, o.termin, o.plati_do, o.odpoved_at, o.rozhodnuto_at,
-           o.potvrdit_samo, o.potvrzeni, o.potvrzeno_at, o.zmeny, o.prize_prijata_dne, o.upleteno_at, o.doplnit_text,
+           o.potvrdit_samo, o.potvrzeni, o.potvrzeno_at, o.zmeny, o.prize_prijata_dne, o.upleteno_at, o.doplnit_text, o.doplnit_at,
            o.zasilka_cislo, o.predano_at, o.doruceno_at, o.duvod_zruseni, o.prize_zpet_at, ${verzeSmlouvySql(sql)} AS verze,
            (SELECT u.detail->>'z' FROM poptavky_udalosti u
              WHERE u.poptavka_id = q.id AND u.druh = 'stav' AND u.created_at = o.rozhodnuto_at
@@ -200,7 +206,8 @@ export async function nactiZakazky(sql, {
               FROM nabidky x JOIN nabidky_udalosti u ON u.nabidka_id = x.id AND u.druh = 'odeslana'
              WHERE x.poptavka_id = q.id AND x.stav = 'odeslana' ORDER BY u.created_at DESC, u.id DESC LIMIT 1) AS nabidka_chybi,
            s.id AS order_id, s.order_number, s.status AS order_status, s.payment_method, s.tracking_number,
-           s.packet_status, s.packet_status_at, s.doruceno_at AS prevzato_at,
+           s.packet_status, s.packet_status_at, s.packet_checked_at, s.doruceno_at AS prevzato_at,
+           CASE WHEN btrim(s.tracking_number) <> '' THEN GREATEST(s.created_at, b.podano_at, b.posledni_pokus_at) END AS cislo_od,
            EXISTS (SELECT 1 FROM poptavky_udalosti c
              WHERE c.poptavka_id = q.id AND c.druh = 'pletarky' AND c.detail->>'akce' = ${AKCE_CISLO} AND c.detail->>'zasilka' = s.tracking_number) AS cislo_rucne,
            b.kod AS podani_kod, b.chyba AS podani_chyba, b.posledni_pokus_at AS podani_at,
@@ -330,10 +337,12 @@ export const jeNaCeste = (z) => z.predano_at !== null || z.stav_poptavky === 'od
  * a dopravce ho převzal, ale poptávka ještě není Poslat zákazníkovi. Dokud ho
  * dopravce nemá, je jeho číslo platné i pro hotový kus. Bez zpráv od dopravce
  * rozhodne vyřízená objednávka. Číslo, které zapsala obsluha, patří hotovému kusu.
+ * Číslo, které už pletařka dostala, patří hotovému kusu taky.
  */
 export const odeselDriv = (z) => balikNeseKus(z) && !z.cislo_rucne && cisloObjednavky(z) !== ''
   && z.stav_poptavky !== 'poslat_zakaznikovi' && !UZAVRENE.includes(z.stav_poptavky) && !jeNaCeste(z)
-  && (prevzalDopravce(z) || (!z.packet_status && z.order_status === VYRIZENA));
+  && (prevzalDopravce(z) || (!z.packet_status && z.order_status === VYRIZENA
+    && !z.zpravy?.some((m) => m.druh === 'kod' && m.klic === cisloObjednavky(z))));
 
 /** Číslo zásilky, ve které jde hotový kus zákazníkovi, nebo ''. Když v balíku objednávky není, je to číslo zapsané obsluhou. */
 export const cisloKusu = (z) => {
@@ -372,12 +381,13 @@ export function zasilkaKusu(z) {
 /**
  * Smí se u zakázky teď zapsat, jak jde práce: příchod příze, fotky hotového
  * kusu a Mám upleteno? Jen vybraná pletařka se závazným potvrzením nebo
- * s rozjetou zakázkou, než upletení ohlásí a než kus smí k zákazníkovi. Když
- * mezitím přestala spolupracovat, rozpletené dokončí. Totéž platí pro obsluhu,
- * která to zapisuje za ni.
+ * s rozjetou zakázkou, ke které už jde příze (krokProPletarku() „plete“), než
+ * upletení ohlásí a než kus smí k zákazníkovi. Když mezitím přestala
+ * spolupracovat, rozpletené dokončí. Totéž platí pro obsluhu, která to
+ * zapisuje za ni.
  */
 export const lzeHlasitPraci = (z) => z.stav === 'vybrana' && PRED_POSLANIM.includes(z.stav_poptavky) && !z.upleteno_at
-  && Boolean(z.potvrzeno_at || z.stav_poptavky === 'prize_odeslana');
+  && Boolean(z.potvrzeno_at || z.stav_poptavky === 'prize_odeslana' || (!z.potvrdit_samo && maPrizi(z)));
 
 /** Musí být k Mám upleteno i fotka štítku? Jen když jsme ho slíbili přibalit k přízi: závazné potvrzení s dnem, kdy dorazí. */
 export const stitekPovinny = (z) => Boolean(z.potvrzeno_at && z.potvrzeni?.prizeDo);
@@ -629,6 +639,27 @@ function vetaOdmeny(z, jak = '') {
   ].filter(Boolean).join(' ');
 }
 
+/** Předání zapsala obsluha, ale dopravce balík nemá: zná jen data zásilky, nebo ji zrušil. */
+const nemaDopravce = (z) => Boolean(z.osloveni_id) && balikNeseKus(z) && ['received data', 'cancelled'].includes(z.packet_status);
+
+/** Na zásilku s kusem se dopravce ptáme a ještě nikdy neřekl, co s ní je: číslo nezná, nebo na něj neumí odpovědět. */
+const neznaDopravce = (z) => Boolean(z.osloveni_id) && balikNeseKus(z) && cisloObjednavky(z) !== '' && Boolean(z.packet_checked_at)
+  && ['', 'unknown'].includes(z.packet_status);
+
+/** Krok zásilky, o které dopravce nic neví ani týden od `od` (pletařka dostala číslo, předání) a od zápisu čísla, nebo null. */
+function krokNezname(z, kod, od, now) {
+  const posledni = [od, z.cislo_od].filter(Boolean).map((d) => prazskeDatum(d)).sort().at(-1);
+  if (!neznaDopravce(z) || !posledni || prazskeDatum(now) < pridejDny(posledni, NEPODANY_PO_DNECH)) return null;
+  const cislo = cisloObjednavky(z);
+  return {
+    kod, text: `Zásilkovna o zásilce ${formatujCisloZasilky(cislo)} nic neví. Zkontrolujte číslo.`,
+    naliehave: true, klicPripominky: `neznama-zasilka:${cislo}`,
+  };
+}
+
+/** Klíč připomínky zrušené zásilky, jejíž číslo už pletařka má. */
+const klicZrusene = (z) => `zrusena-zasilka:${normalizujCisloZasilky(z.tracking_number)}`;
+
 /** Hotový kus jede k zákazníkovi a ještě ho nepřevzal; bez pletařky i když převzal, odměnu nikdo nečeká. */
 function krokNaCeste(z, now) {
   const kod = 'na-ceste';
@@ -637,11 +668,34 @@ function krokNaCeste(z, now) {
   if (balikNeseKus(z) && STAVY_ZPET.includes(z.packet_status)) {
     return { kod, text: `Balík se od zákazníka vrací.${odmena}`, naliehave: true, klicPripominky: 'vraceny' };
   }
-  const od = z.predano_at ?? (balikNeseKus(z) ? z.packet_status_at : null);
-  if (od && prazskeDatum(now) >= pridejDny(prazskeDatum(od), NEDORUCENY_PO_DNECH)) {
+  if (nemaDopravce(z) && z.packet_status === 'cancelled') {
     return {
-      kod, text: `Zákazník balík nepřevzal ani po ${NEDORUCENY_PO_DNECH} dnech.${odmena}`, naliehave: true, klicPripominky: 'nedoruceny',
+      kod, text: 'Zásilkovna zásilku zrušila, balík k zákazníkovi nejede. Založte novou, zapište její číslo a pošlete ho pletařce.', naliehave: true,
+      tlacitko: ZAPSAT_CISLO, klicPripominky: klicZrusene(z),
     };
+  }
+  const neznama = krokNezname(z, kod, z.predano_at, now);
+  if (neznama) return neznama;
+  // Den obsluha smazala, nebo ho sledování nemá odkud vzít. Dopravce, kterého se ještě nikdo nezeptal, ho doplnit může.
+  if (z.osloveni_id && !z.predano_at && !(balikNeseKus(z) && cisloObjednavky(z) && !z.packet_status)) {
+    return {
+      kod, text: 'Chybí den, kdy pletařka kus předala. Zjistěte ho a zapište na kartě, podle něj se počítá, do kdy zaplatit odměnu. Když kus ještě neodešel, vraťte poptávku na Poslat zákazníkovi.',
+      naliehave: true, klicPripominky: 'bez-predani',
+    };
+  }
+  const od = z.predano_at ?? (balikNeseKus(z) ? z.packet_status_at : null);
+  const uz = (dnu) => Boolean(od) && prazskeDatum(now) >= pridejDny(prazskeDatum(od), dnu);
+  if (nemaDopravce(z)) {
+    const dlouho = uz(NEPODANY_PO_DNECH);
+    return {
+      kod, text: 'Zásilkovna balík zatím nemá. Zeptejte se pletařky, jestli ho podala. Když kus poslala jinak, zapište na kartě, kdy ho zákazník převzal.',
+      naliehave: dlouho, klicPripominky: dlouho && `nepodano:${cisloObjednavky(z)}`,
+    };
+  }
+  if (uz(NEDORUCENY_PO_DNECH)) {
+    const text = balikNeseKus(z) ? `Zákazník balík nepřevzal ani po ${NEDORUCENY_PO_DNECH} dnech.`
+      : 'Zjistěte, jestli zákazník balík převzal, a zapište ten den na kartě.';
+    return { kod, text: `${text}${odmena}`, naliehave: true, klicPripominky: 'nedoruceny' };
   }
   return { kod, text: 'Balík je na cestě k zákazníkovi.' };
 }
@@ -660,7 +714,7 @@ export function procNeniBalik(z, now = new Date()) {
   if (z.prekazka_baliku) return { text: textPrekazky(z.prekazka_baliku, z), tlacitko: ZKUSIT_ZNOVU };
   if (podavaSeBalik(z, now)) return { text: 'Balík zákazníkovi se právě podává. Za pár minut stránku obnovte.' };
   if (['bez-odpovedi', 'nejiste'].includes(z.podani_kod)) {
-    return { text: VETA_BALIK_NEJISTY, tlacitko: ZKUSIT_ZNOVU };
+    return { text: `${VETA_BALIK_NEJISTY} Když tam není, zkontrolujte výdejní místo zákazníka, mohlo mezitím zaniknout.`, tlacitko: ZKUSIT_ZNOVU };
   }
   return { text: z.podani_chyba ? `Balík zákazníkovi se nepodal: ${z.podani_chyba}` : 'Balík zákazníkovi ještě nevznikl.', tlacitko: ZKUSIT_ZNOVU };
 }
@@ -668,9 +722,21 @@ export function procNeniBalik(z, now = new Date()) {
 /** Hotový kus smí k zákazníkovi: balík, číslo zásilky pro pletařku, předání. */
 function krokBaliku(z, now) {
   const cislo = cisloKusu(z);
-  if (!cislo) return { kod: 'balik', naliehave: true, ...procNeniBalik(z, now) };
+  if (!cislo) {
+    // Zrušit zásilku může dopravce i dny potom, co její číslo pletařka dostala.
+    const zrusena = prekazkaKusu(z) === 'zasilka-zrusena' && z.zpravy.some(mohloOdejitCislo);
+    return { kod: 'balik', naliehave: true, ...procNeniBalik(z, now), klicPripominky: zrusena && klicZrusene(z) };
+  }
   const m = najdiZpravu(z, 'kod', cislo);
-  if (m?.odeslano_at) return { kod: 'podani', text: 'Pletařka má číslo zásilky, čekáme, až balík podá.' };
+  if (m?.odeslano_at) {
+    const neznama = krokNezname(z, 'podani', m.odeslano_at, now);
+    if (neznama) return neznama;
+    const dostala = prazskeDatum(m.odeslano_at);
+    const dlouho = prazskeDatum(now) >= pridejDny(dostala, NEPODANY_PO_DNECH);
+    const text = !balikNeseKus(z) ? 'Pletařka má číslo zásilky. Tuhle zásilku nesledujeme: zeptejte se jí, kdy balík podala, a zapište ten den na kartě.'
+      : dlouho ? `Pletařka má číslo zásilky od ${ceskeDatum(dostala)} a balík ještě nepodala. Ozvěte se jí.` : 'Pletařka má číslo zásilky, čekáme, až balík podá.';
+    return { kod: 'podani', text, naliehave: dlouho, klicPripominky: dlouho && `nepodano:${cislo}` };
+  }
   const data = {
     cislo: z.cislo, coUplest: z.zadani.coUplest, zasilka: cislo, upleteno: z.upleteno_at !== null,
     stitek: z.stitek_v_emailu && balikNeseKus(z), bezIco: !z.ico, odkaz: adresaZakazky(z),
@@ -681,7 +747,7 @@ function krokBaliku(z, now) {
     ...stavZpravy(m, now, {
       ceka: 'Pletařka ještě nemá číslo zásilky.', chyba: 'Číslo zásilky se zatím nepodařilo poslat',
       tlacitko: { kod: 'poslat-cislo', text: 'Poslat číslo znovu' },
-      pripominka: 'Číslo zásilky se pletařce nepodařilo poslat. Pošlete ho znovu.',
+      pripominka: 'Číslo zásilky se pletařce nepodařilo poslat. Pošlete ho znovu, nebo jí ho napište sami.',
     }),
   };
 }
@@ -689,7 +755,7 @@ function krokBaliku(z, now) {
 /** Závazně potvrzená zakázka, nebo rozjetá bez potvrzení: od příze po odměnu. */
 function krokVyroby(z, now) {
   const dnes = prazskeDatum(now);
-  if (kdyPrevzal(z) || (z.predano_at && dnes >= pridejDny(prazskeDatum(z.predano_at), ODMENA_PO_PREDANI_DNU))) {
+  if (kdyPrevzal(z) || (z.predano_at && !nemaDopravce(z) && dnes >= pridejDny(prazskeDatum(z.predano_at), ODMENA_PO_PREDANI_DNU))) {
     return {
       kod: 'odmena', text: `${vetaOdmeny(z, 'převodem')}. Potom poptávku označte jako Hotovou.`, naliehave: true, klicPripominky: 'odmena',
       tlacitko: { kod: 'hotova', text: 'Označit jako hotovou' },
@@ -709,7 +775,13 @@ function krokVyroby(z, now) {
         ? { kod: 'poslat-zakaznikovi', text: 'Poslat zákazníkovi' } : null,
     };
   }
-  if (z.doplnit_text) return { kod: 'doplnit', text: `Čekáme na doplnění: ${z.doplnit_text}` };
+  if (z.doplnit_text) {
+    const od = prazskeDatum(z.doplnit_at);
+    return od && dnes >= pridejDny(od, NEDOPLNENO_PO_DNECH) ? {
+      kod: 'doplnit', text: `Na doplnění čekáme už od ${ceskeDatum(od)}. Ozvěte se pletařce.`,
+      naliehave: true, klicPripominky: `doplnit:${z.doplnit_at.toISOString()}`,
+    } : { kod: 'doplnit', text: `Čekáme na doplnění: ${z.doplnit_text}` };
+  }
   const { termin } = platnaDohoda(z);
   if (!VYROBNI_STAVY.has(z.stav_poptavky) && !z.prize_prijata_dne) {
     // Bez potvrzení není den, do kdy jsme přízi slíbili, ani od čeho počítat připomínky.
@@ -745,12 +817,17 @@ function poznamkaRucne(z) {
 function najdiKrok(z, now) {
   if (z.order_status === STORNO) {
     return {
-      kod: 'stornovana', text: `Objednávka je stornovaná. Zrušte i poptávku${z.osloveni_id ? ', jinak pletařka plete dál' : ''}.`,
+      kod: 'stornovana', text: `Objednávka je stornovaná. Zrušte i poptávku${z.osloveni_id && !z.upleteno_at ? ', jinak pletařka plete dál' : ''}.`,
       naliehave: true, tlacitko: { kod: 'zrusit-poptavku', text: 'Zrušit poptávku' }, klicPripominky: 'stornovana',
     };
   }
   if (!z.osloveni_id) {
     if (jeNaCeste(z)) return krokNaCeste(z, now);
+    // Balík už jde k zákazníkovi, pletařku není komu vybírat.
+    if (z.stav_poptavky === 'poslat_zakaznikovi' && balikNeseKus(z)) {
+      return cisloKusu(z) ? { kod: 'podani', text: 'Balík zákazníkovi je podaný, čekáme, až ho převezme dopravce.' }
+        : { kod: 'balik', naliehave: true, ...procNeniBalik(z, now) };
+    }
     return {
       kod: 'bez-pletarky', text: 'Zakázka je zaplacená a nemá pletařku. Vyberte ji, a když není z koho, poptávku rozešlete.',
       naliehave: true, klicPripominky: 'bez-pletarky',
@@ -831,7 +908,9 @@ export const ZNACKY_KROKU = Object.freeze({
   'na-ceste': 'Balík nepřevzatý',
   balik: 'Balík zákazníkovi',
   'kod-neodesel': 'Číslo zásilky neodešlo',
+  podani: 'Balík nepodaný',
   kontrola: 'Zkontrolovat fotky',
+  doplnit: 'Doplnění nepřišlo',
   'poslat-prizi': 'Poslat přízi',
   'odeslat-prizi': 'Odeslat přízi',
   'po-terminu': 'Po termínu',
@@ -1044,6 +1123,11 @@ async function odesli(sql, z, m, { posli, znacka, sablony, stitek = podaciStitek
     const email = {
       ...await sablony[m.druh]({ brand, ...m.data }), ...(jeKod && m.data.stitek ? await prilohaStitku(m.data.zasilka, { stitek, log }) : {}),
     };
+    // Štítek se stahuje i desítky sekund: zakázku mezitím mohl někdo zrušit, vrátit nebo jí opravit číslo.
+    if (jeKod) {
+      const [ted] = await nactiZakazky(sql, { osloveniIds: [z.osloveni_id] });
+      if (!ted || !jdePoslatCislo(dalsiKrok(ted)) || cisloKusu(ted) !== m.data.zasilka) return 'zakázka se mezitím změnila';
+    }
     // Štítek se příště může lišit a týž klíč s jiným obsahem by Resend odmítl. Poslané znovu by pod ním neodešlo vůbec.
     const klic = `pletarka-zprava-${m.id}-${otiskAdresy(pletarka.email)}${jeKod ? `-${m.pokusu}` : ''}`;
     await posli({ brand, to: pletarka.email, ...email, idempotencyKey: klic });

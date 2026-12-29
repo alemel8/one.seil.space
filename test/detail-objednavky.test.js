@@ -279,6 +279,12 @@ describe('detail přijaté objednávky proti serveru', { skip: PRESKOCIT }, () =
     await nabidka(f.miruPletarce, { naMiru: true, doruceni: 'prijemce' });
     f.zbozi = await objednavka('nz', placena);
     await nabidka(f.zbozi);
+    // Zakázky na míru jen s prací: hotový kus jede k zákazníkovi v balíku objednávky.
+    const JEN_PRACE = [['PRACE', 'Pletení', 1, 1210]];
+    f.miruPrace = await objednavka('nmw', { ...placena, polozky: JEN_PRACE, shop: f.sKroky.id });
+    await nabidka(f.miruPrace, { naMiru: true });
+    f.miruDobirka = await objednavka('nmd', { payment_method: 'Dobírka', polozky: JEN_PRACE, shop: f.sKroky.id });
+    await nabidka(f.miruDobirka, { naMiru: true });
     for (const o of [f.miru, f.miruPletarce, f.zbozi]) {
       await sql`UPDATE shop_orders SET pickup_point_id = '1234', pickup_point_name = 'Brno, trafika' WHERE id = ${o.id}`;
       await sql`INSERT INTO objednavky_vykryte_skladem (order_id, zdroj, created_at) VALUES (${o.id}, 'plan-webu', '2026-12-16T09:30:00Z')`;
@@ -683,6 +689,50 @@ describe('detail přijaté objednávky proti serveru', { skip: PRESKOCIT }, () =
       const vSeznamu = seznam.slice(seznam.indexOf(`class="radek-odkaz">${o.order_number}<`)).split('</tr>')[0];
       assert.ok(vSeznamu.includes(`${skladem}${kam}`), `${popis}: seznam objednávek`);
     }
+  });
+
+  test('zakázka na míru se vyřídí sama, až dopravce převezme balík s hotovým kusem: detail, seznam i okno storna', async () => {
+    const cisty = (t) => t.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    const cti = async (o) => {
+      const t = await html(u.A, o);
+      const radek = (atribut) => cisty(new RegExp(`<dd[^>]* ${atribut}[^>]*>([\\s\\S]*?)</dd>`).exec(t)?.[1] ?? '');
+      const storno = volby(vyber(t).html).find((x) => x.value === 'Stornována')?.['data-potvrdit'] ?? '';
+      return { vyrizeni: radek('data-vyrizeni-sledovani'), sklad: radek('data-sklad-stav'), storno };
+    };
+    const SAMA = 'Jakmile Zásilkovna převezme balík s hotovým kusem, objednávka se vyřídí sama';
+    const RUCNE = 'Stav můžete přepnout i ručně v záhlaví.';
+    const SKLAD = 'Bez zboží (jen práce nebo doprava), vyřídí se sama, až Zásilkovna převezme balík s hotovým kusem';
+    const SKLAD_RUCNE = 'Bez zboží (jen práce nebo doprava), Vyřízenou ji označte ručně';
+
+    assert.equal((await cti(f.miru)).vyrizeni, `${SAMA}. ${RUCNE}`, 'se zbožím');
+    const prace = await cti(f.miruPrace);
+    assert.deepEqual([prace.vyrizeni, prace.sklad], [`${SAMA}. ${RUCNE}`, SKLAD], 'jen práce');
+    assert.doesNotMatch(prace.storno, /převzetí/, 'balík ještě není');
+    assert.equal((await cti(f.miruDobirka)).vyrizeni, `${SAMA} a zákazník dostane e-mail s fakturou. ${RUCNE}`, 'dobírka: faktura vznikne až vyřízením');
+    for (const [popis, o] of [['balík s přízí pletařce', f.miruPletarce], ['nabídka jen se zbožím', f.zbozi], ['práce, ale ne na míru', f.nabidkaPrace]]) {
+      assert.equal((await cti(o)).vyrizeni, '', popis);
+    }
+    assert.equal((await cti(f.nabidkaPrace)).sklad, SKLAD_RUCNE, 'práce, ale ne na míru');
+
+    // Bublina ve sloupci Sklad seznamu objednávek.
+    const vSeznamu = async (o) => {
+      const t = await (await u.A.http.get(`/ucetnictvi/objednavky?eshop=${f.sKroky.slug}`)).text();
+      return t.slice(t.indexOf(`class="radek-odkaz">${o.order_number}<`)).split('</tr>')[0];
+    };
+    assert.ok((await vSeznamu(f.miruPrace)).includes(`title="${SKLAD}"`), 'seznam');
+
+    // S číslem zásilky storno řekne, že ji převzetí už nevyřídí.
+    await sql`UPDATE shop_orders SET tracking_number = 'Z1234567890' WHERE id = ${f.miruPrace.id}`;
+    assert.match((await cti(f.miruPrace)).storno, /Po převzetí zásilky se už sama nevyřídí\./);
+    // Dávno doručený balík ji už nevyřídí a tu, kterou automat vyřídil a člověk vrátil, taky ne.
+    await sql`UPDATE shop_orders SET doruceno_at = NOW() - INTERVAL '61 days' WHERE id = ${f.miruPrace.id}`;
+    assert.equal((await cti(f.miruPrace)).vyrizeni, '', 'doručená před víc než 60 dny');
+    await sql`UPDATE shop_orders SET doruceno_at = NOW(), auto_fulfilled_at = '2026-12-16T09:00:00Z' WHERE id = ${f.miruPrace.id}`;
+    const vracena = await cti(f.miruPrace);
+    assert.match(vracena.vyrizeni, /^Vyřízena automaticky 16\. 12\. 2026/);
+    assert.equal(vracena.sklad, SKLAD_RUCNE);
+    assert.doesNotMatch(vracena.storno, /převzetí/);
+    assert.ok((await vSeznamu(f.miruPrace)).includes(`title="${SKLAD_RUCNE}"`), 'seznam');
   });
 
   test('potvrzení platby jen na Základních informacích, připomínka a řetěz dokladů na Dokladech', async () => {

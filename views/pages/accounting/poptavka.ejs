@@ -761,6 +761,7 @@
           `Vrátit zakázku pletařce ${jmeno}?`,
           u.potvrzeno ? `Závazné potvrzení platí dál a pletařka dostane e-mail, že zakázka pokračuje. ${zadamJinde}`
             : 'Její nabídka se zase otevře, potom pletařku znovu vyberte.',
+          !u.potvrzeno && u.fotky && u.fotky.length ? `Fotky hotového kusu, které u zakázky už jsou (${u.fotky.length}), se tím natrvalo smažou.` : '',
         ].join(' ').trim();
       %>
       <li class="pop-osloveni-radek">

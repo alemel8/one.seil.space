@@ -30,6 +30,7 @@ import { frontaZa } from './pomocnici/soubeh.js';
 import { webEshopu } from './pomocnici/web-eshopu.js';
 import { MEDIA_DIR } from '../src/attachments.js';
 import { prijemciPushe } from '../src/push.js';
+import { dalsiKrok, nactiZakazky } from '../src/pletarky-postup.js';
 import {
   rozsahPoptavek, vidiVsechnyPoptavky, vyberPrijemcuPoptavky, zalozPoptavku, pushNovaPoptavka, PRAVO_POPTAVKY,
   ZAMEK_SYSTEMU_POPTAVEK,
@@ -718,6 +719,60 @@ describe('poptávky po systémech proti serveru', { skip: PRESKOCIT }, () => {
       const bezZmeny = await zakazka({ stav: 'odeslana_zakaznikovi' });
       await uloz(await stranka(bezZmeny), { poznamka_obsluhy: 'x' });
       assert.equal(await predano(bezZmeny), null);
+    });
+
+    /** Obsluha vybere v úpravě stav a uloží. */
+    async function vyber(x, stav) {
+      const poslano = await uloz(await stranka(x), { stav });
+      assert.equal((await poptavka(x.id)).stav, stav);
+      return poslano;
+    }
+
+    test('vrácená z Odeslaná zákazníkovi před předání: den, který zapsala jen tahle volba, zmizí; ostatní dny zůstanou', async () => {
+      const den = async (x) => (await sql`SELECT predano_at FROM poptavky_pletarky WHERE id = ${x.o}`)[0].predano_at;
+      for (const zpatky of ['objednana', 'prize_odeslana', 'poslat_zakaznikovi']) {
+        for (const pres of [[], ['hotova']]) {
+          const x = await zakazka({ stav: 'poslat_zakaznikovi' });
+          await vyber(x, 'odeslana_zakaznikovi');
+          const prvni = await den(x);
+          for (const stav of pres) await vyber(x, stav);
+          assert.deepEqual(await den(x), prvni, 'Hotová den nechá');
+          await vyber(x, zpatky);
+          assert.equal(await den(x), null, [...pres, zpatky].join(' → '));
+          await vyber(x, 'odeslana_zakaznikovi');
+          assert.ok(await den(x) > prvni, 'nové předání má nový den');
+        }
+      }
+      // Den z karty nebo od dopravce není z volby stavu, ani když se poptávka přepnula ve stejnou chvíli.
+      const drive = new Date('2026-12-01T08:00:00Z');
+      const zapsane = await zakazka({ stav: 'poslat_zakaznikovi', predano_at: drive });
+      await vyber(zapsane, 'odeslana_zakaznikovi');
+      await vyber(zapsane, 'poslat_zakaznikovi');
+      assert.deepEqual(await den(zapsane), drive);
+      // Kus má zákazník: předaný byl, i když den zapsala volba stavu.
+      const prevzate = await zakazka({ stav: 'poslat_zakaznikovi' });
+      await vyber(prevzate, 'odeslana_zakaznikovi');
+      const predane = await den(prevzate);
+      await sql`UPDATE poptavky_pletarky SET doruceno_at = NOW() WHERE id = ${prevzate.o}`;
+      await vyber(prevzate, 'poslat_zakaznikovi');
+      assert.deepEqual(await den(prevzate), predane);
+    });
+
+    test('podruhé Poslat zákazníkovi výběrem stavu: balík zůstane jeden a pletařka dostane číslo znovu; po návratu z Odeslaná ho má', async () => {
+      const kod = async (x) => (await sql`SELECT id, klic, odeslano_at IS NOT NULL AS odeslana FROM pletarky_zpravy WHERE osloveni_id = ${x.o} AND druh = 'kod'`).map((m) => ({ ...m }));
+      const x = await zakazka();
+      await vyber(x, 'poslat_zakaznikovi');
+      const [prvni] = await kod(x);
+      assert.equal(prvni.odeslana, true);
+      await vyber(x, 'prize_odeslana');
+      assert.deepEqual(await kod(x), [prvni], 'zpátky nic neposílá ani nemaže');
+      assert.equal(await vyber(x, 'poslat_zakaznikovi'), `${await kam(x, 'saved=1&balik=uz-ma')}#pletarky`);
+      const [druha, ...dalsi] = await kod(x);
+      assert.deepEqual([druha.klic, druha.odeslana, druha.id === prvni.id, dalsi.length, web.kolik(x.order)], [prvni.klic, true, false, 0, 1]);
+      await vyber(x, 'odeslana_zakaznikovi');
+      await vyber(x, 'poslat_zakaznikovi');
+      assert.deepEqual(await kod(x), [druha], 'kus jen ještě neodešel, číslo zná');
+      assert.equal(dalsiKrok((await nactiZakazky(sql, { poptavkaIds: [x.id] }))[0]).kod, 'podani');
     });
 
     test('předaná jinému zároveň s Poslat zákazníkovi: balík se podá a výsledek řekne seznam, bez čísla zásilky', async () => {

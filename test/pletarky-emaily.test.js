@@ -438,12 +438,13 @@ test('kus k doplnění: co obsluha napsala, tlačítko do účtu a fotky i odpov
   assert.equal(e.subject, 'Ještě jedna věc ke kusu: Svetr <s límcem> (POP26-0042)');
   vPoradi(holyText(e.html), [
     'než kus ze zakázky POP26-0042 (Svetr <s límcem>) pošlete zákazníkovi, potřebujeme ještě jednu věc:', 'Co je potřeba doplnit',
-    'Chybí fotka štítku.', 'A prosím <rukáv> zblízka.', 'Otevřít zakázku', VETA_PRIHLASENI, 'Fotky můžete poslat i v odpovědi na tento e-mail.',
+    'Chybí fotka štítku.', 'A prosím <rukáv> zblízka.', 'Otevřít zakázku', VETA_PRIHLASENI,
+    'Až to doplníte, klepněte v účtu znovu na Mám upleteno, nebo nám fotky pošlete v odpovědi na tento e-mail.',
   ]);
   assert.ok(e.html.includes('Chybí fotka štítku.<br>A prosím &lt;rukáv&gt; zblízka.'), 'řádky zůstanou, text se escapuje');
   assert.ok(e.html.includes(`href="${ODKAZ}/17"`));
   const bezUctu = text('doplnit', { doplnit: 'Chybí fotka štítku.' });
-  assert.ok(!bezUctu.includes('Otevřít zakázku') && bezUctu.includes('Fotky můžete poslat v odpovědi na tento e-mail.'), bezUctu);
+  assert.ok(!bezUctu.includes('Otevřít zakázku') && !bezUctu.includes('Mám upleteno') && bezUctu.includes('Fotky můžete poslat v odpovědi na tento e-mail.'), bezUctu);
 });
 
 // ── Všechny dohromady ──────────────────────────────────────────

@@ -4,7 +4,7 @@ import { brandForShopId } from '../brand.js';
 import { sendPushToAll } from '../push.js';
 import { renderSeriesNumber } from '../series-format.js';
 import { fetchPacketLabelPdf, fetchPacketLabelsNaSirku, otocStitekNaSirku, jePrevzataDopravcem, popisStavuZasilky } from '../packeta.js';
-import { SLEDOVAT_DNI } from '../sledovani-zasilek.js';
+import { DORUCENI_KUSU_DNI, SLEDOVAT_DNI } from '../sledovani-zasilek.js';
 import { popisPripominky } from '../pripominka-platby.js';
 import {
   DUVODY_POZASTAVENI, ExpediceBeziError, duvodZadrzeni, duvodyNaDetailu, kadenceEshopu, najdiObjednavkyKExpedici, normalizujCisloZasilky,
@@ -59,18 +59,21 @@ const PRAZSKY_CAS = new Intl.DateTimeFormat('cs-CZ', {
  * detailu. `ceka` = automat ji vyřídí sám, až Zásilkovna převezme balík.
  * Stejné pravidlo jako najdiSledovaneZasilky(): faktura u nevyřízené
  * objednávky automat zastaví, kromě objednávky z nabídky, která fakturu
- * dostává už po zaplacení zálohovky.
+ * dostává už po zaplacení zálohovky. Zakázka na míru (`nese_kus`) do skladu
+ * nejde, vyřídí ji balík s hotovým kusem (najdiZakazkyKVyrizeni()).
  */
 function sledovaniZasilky(order, { maFakturu, zNabidky = false, now = new Date() }) {
   const sledovanaDo = order.warehouse_sent_at
     ? new Date(order.warehouse_sent_at).getTime() + SLEDOVAT_DNI * 86_400_000
     : 0;
+  const sBalikem = order.nese_kus
+    ? !order.doruceno_at || now.getTime() < new Date(order.doruceno_at).getTime() + DORUCENI_KUSU_DNI * 86_400_000
+    : Boolean(order.warehouse_sent_at && order.tracking_number) && (!maFakturu || zNabidky) && now.getTime() < sledovanaDo;
   return {
     stav: order.packet_status ? popisStavuZasilky(order.packet_status, order.packet_status_text) : '',
     kdy: order.packet_status_at ? PRAZSKY_CAS.format(new Date(order.packet_status_at)) : '',
     prevzato: jePrevzataDopravcem({ codeText: order.packet_status }),
-    ceka: Boolean(order.warehouse_sent_at && order.tracking_number) && (!maFakturu || zNabidky) && !order.auto_fulfilled_at
-      && !['Vyřízena', 'Stornována'].includes(order.status) && now.getTime() < sledovanaDo,
+    ceka: sBalikem && !order.auto_fulfilled_at && !['Vyřízena', 'Stornována'].includes(order.status),
     vyrizenoAutomaticky: order.auto_fulfilled_at ? PRAZSKY_CAS.format(new Date(order.auto_fulfilled_at)) : '',
     chyba: order.auto_fulfill_error || '',
   };
@@ -1041,10 +1044,13 @@ export default async function toneracekRoutes(fastify) {
       pevne: shop ? { eshop: shop.slug } : {},
     });
     // Druh běhu kvůli tooltipu ve sloupci Sklad: ranní, nebo ruční. Zakázka
-    // na míru kvůli němu taky: její příze nejde zákazníkovi, ale pletařce.
+    // na míru kvůli němu taky: její příze nejde zákazníkovi, ale pletařce,
+    // a s hotovým kusem v balíku (jako zakazkaPletarkySql) se vyřídí sama.
     const orders = await sql`
       SELECT x.*, d.kind AS sklad_beh,
-             EXISTS (SELECT 1 FROM nabidky n WHERE n.shop_order_id = x.id AND n.na_miru) AS na_miru
+             EXISTS (SELECT 1 FROM nabidky n WHERE n.shop_order_id = x.id AND n.na_miru) AS na_miru,
+             EXISTS (SELECT 1 FROM nabidky n
+                      WHERE n.shop_order_id = x.id AND n.stav = 'schvalena' AND n.na_miru AND n.doruceni = 'zakaznik') AS nese_kus
       FROM (${zaklad}) x
       LEFT JOIN warehouse_dispatches d ON d.id = x.warehouse_dispatch_id
       ${skladWhere}
@@ -1222,18 +1228,19 @@ export default async function toneracekRoutes(fastify) {
     // zálohovky, ne po vyřízení (src/nabidky-po-zaplaceni.js). Jen příznak,
     // číslo nabídky a odkaz ukazuje karta řetězu podle práv.
     const [zNabidky]   = await sql`
-      SELECT zaplaceno_at, doruceni, na_miru,
+      SELECT zaplaceno_at, doruceni, na_miru, stav = 'schvalena' AND na_miru AND doruceni = 'zakaznik' AS nese_kus,
              EXISTS (SELECT 1 FROM shop_poptavky sp WHERE sp.shop_id = ${order.shop_id} AND sp.vyrobni_kroky) AS vyrobni_kroky
         FROM nabidky WHERE shop_order_id = ${order.id} LIMIT 1`;
     // Zakázka na míru: příze jde pletařce, texty o skladu a balíku jsou jiné.
     order.na_miru      = Boolean(zNabidky?.na_miru);
+    order.nese_kus     = Boolean(zNabidky?.nese_kus);
     // Vybraná pletařka plete i po stornu objednávky, dokud někdo nezruší poptávku.
     // Číslo a odkaz jen pro toho, kdo poptávku vidí. Jen e-shop s výrobními kroky.
     const zakazka      = zNabidky?.vyrobni_kroky ? await zakazkaObjednavky(sql, order.id) : null;
     const sPletarkou   = Boolean(zakazka?.osloveni_id) && !UZAVRENE.includes(zakazka.stav_poptavky);
     const vidiPoptavku = sPletarkou && isAllowed(request.user, PRAVO_POPTAVKY)
       && await poptavkaViditelna(sql, request.user, zakazka.poptavka_id);
-    const poptavka     = sPletarkou ? { cislo: vidiPoptavku ? zakazka.cislo : '' } : null;
+    const poptavka     = sPletarkou ? { cislo: vidiPoptavku ? zakazka.cislo : '', upleteno: zakazka.upleteno_at !== null } : null;
     // Připomínka platby převodem (src/pripominka-platby.js, karta Faktura na
     // Dokladech): poslední pokus z historie zálohovky, jinak den, kdy odejde sama.
     const [pripominka] = potreba.pripominka && proforma
@@ -1368,10 +1375,10 @@ export default async function toneracekRoutes(fastify) {
       sledovani,
       zNabidky: zNabidky || null,
       zrusitPoptavku: poptavka && order.status === 'Stornována'
-        ? { veta: vetaZrusteIPoptavku(poptavka.cislo), adresa: vidiPoptavku ? `/ucetnictvi/poptavky/${zakazka.poptavka_id}#pletarky` : '' } : null,
+        ? { veta: vetaZrusteIPoptavku(poptavka.cislo, poptavka), adresa: vidiPoptavku ? `/ucetnictvi/poptavky/${zakazka.poptavka_id}#pletarky` : '' } : null,
       // Z nabídky bez řádku zboží (jen práce a doprava): do skladu nejde,
-      // Vyřízenou ji označí obsluha. Táž podmínka jako expedice a seznam
-      // (bezZboziSql v src/expedice.js).
+      // Vyřízenou ji označí obsluha, zakázku na míru sledování zásilek. Táž
+      // podmínka jako expedice a seznam (bezZboziSql v src/expedice.js).
       bezZbozi: Boolean(order.bez_zbozi),
       retez, prevod, VYSLEDKY_PREVODU,
       balik, balikHlaska, ZDROJE_BALIKU,

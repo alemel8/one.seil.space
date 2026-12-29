@@ -65,11 +65,11 @@ import {
   zamkniPoptavku, znackaProPletarky,
 } from '../pletarky-rozeslani.js';
 import {
-  FOTKY_KUSU, MAX_PRIZE, balikNeseKus, cisloKusu, dalsiKrok, nactiZakazky, poslatCisloZnovu, potvrditRucne,
+  FOTKY_KUSU, MAX_PRIZE, PRED_POSLANIM, balikNeseKus, cisloKusu, dalsiKrok, nactiZakazky, poslatCisloZnovu, potvrditRucne,
 } from '../pletarky-postup.js';
 import {
   MAX_DOPLNIT, oznamitUpleteno, poslatZakaznikovi, prekazkaPoslani, pridatFotkuKusu, smazatFotkuKusu, vratitKDoplneni, zapsatCisloZasilky,
-  zapsatPredani, zapsatPrevzeti, zapsatPrizi, zmenitVydejniMisto,
+  zapomenCislo, zapsatPredani, zapsatPrevzeti, zapsatPrizi, zmenitVydejniMisto,
 } from '../pletarky-kus.js';
 import { PREKAZKY_VYBERU, prizeJeZpatky, vratitVyber, vratitZakazku, vymenitPletarku } from '../pletarky-vraceni.js';
 import { prodlouzitNabidku, zapsatDohodu } from '../pletarky-smlouva.js';
@@ -138,7 +138,7 @@ const CHYBY = {
   // Hotový kus (src/pletarky-kus.js), když pletařka píše e-mailem.
   'pletarky-den': 'Den se nezapsal. Může být nejdřív ten, kdy pletařka zakázku dostala, a nejpozději dnešek.',
   'pletarky-fotky-chybi': 'Upleteno se nezapsalo. Přidejte aspoň jednu fotku hotového kusu.',
-  'pletarky-fotky-nejde': 'Upleteno se nezapsalo, některou fotku nejde uložit. Nahrajte ji jako JPG nebo PNG. Ostatní fotky uložené jsou.',
+  'pletarky-fotky-nejde': 'Upleteno se nezapsalo, některou fotku nejde uložit. Nahrajte ji jako JPG nebo PNG. Když už taková je, zmenšete ji, třeba na polovinu. Ostatní fotky uložené jsou.',
   'pletarky-fotky-velke': 'Upleteno se nezapsalo a žádná fotka se neuložila. Některá je moc velká, nejvýš může mít 20 MB.',
   'pletarky-fotky-plno': `Upleteno se nezapsalo, fotek je moc. K zakázce patří nejvýš ${FOTKY_KUSU.kus.nejvic} fotek hotového kusu a ${FOTKY_KUSU.stitek.nejvic} fotky štítku.`,
   'pletarky-fotky-nedostupne': 'Upleteno se nezapsalo, fotky teď nejde uložit. Zkuste to za chvíli.',
@@ -359,15 +359,22 @@ export default async function poptavkyRoutes(fastify) {
     if (!request.isMultipart()) return { fields: request.body || {}, soubory: [] };
     const fields = {};
     const soubory = [];
-    for await (const part of request.parts()) {
-      if (part.type === 'file') {
-        const buf = await part.toBuffer();
-        if (buf.length) {
-          soubory.push({ pole: part.fieldname, buf, mime: typSouboru(buf) || part.mimetype || 'application/octet-stream', originalName: part.filename });
+    try {
+      for await (const part of request.parts()) {
+        if (part.type === 'file') {
+          const buf = await part.toBuffer();
+          if (buf.length) {
+            soubory.push({ pole: part.fieldname, buf, mime: typSouboru(buf) || part.mimetype || 'application/octet-stream', originalName: part.filename });
+          }
+        } else if (!(part.fieldname in fields)) {
+          fields[part.fieldname] = part.value;
         }
-      } else if (!(part.fieldname in fields)) {
-        fields[part.fieldname] = part.value;
       }
+    } catch (err) {
+      // Nedočtený zbytek formuláře zahodit: jinak spojení zůstane ucpané a další stránka se po něm přes minutu neotevře.
+      request.raw.unpipe();
+      request.raw.resume();
+      throw err;
     }
     return { fields, soubory };
   }
@@ -832,6 +839,8 @@ export default async function poptavkyRoutes(fastify) {
           prekazka = zakazka ? prekazkaPoslani(zakazka) : '';
           podatBalik = Boolean(zakazka) && !prekazka;
           if (prekazka) meniStav = false;
+          // Zpátky z Příze odeslaná: pletařka dostane číslo znovu, stejně jako tlačítkem na kartě.
+          else if (zakazka && PRED_POSLANIM.includes(ted.stav)) await zapomenCislo(tx, zakazka);
         }
         if (!meniStav) delete zapsat.stav;
         // Vyřizujícího zapíše jen ten, kdo ho ve formuláři změnil (chceZmenit výš),
@@ -864,6 +873,16 @@ export default async function poptavkyRoutes(fastify) {
         // Od předání dopravci běží splatnost odměny. Den jde potom na kartě opravit.
         if (meniStav && stav === 'odeslana_zakaznikovi') {
           await tx`UPDATE poptavky_pletarky SET predano_at = NOW() WHERE poptavka_id = ${id} AND stav = 'vybrana' AND predano_at IS NULL`;
+        }
+        // Vrácená před předání: den, který předtím zapsala jen volba Odeslaná zákazníkovi, neplatí. Den od dopravce a z karty zůstane.
+        if (meniStav && [...PRED_POSLANIM, 'poslat_zakaznikovi'].includes(stav)) {
+          await tx`
+            UPDATE poptavky_pletarky o SET predano_at = NULL
+             WHERE o.poptavka_id = ${id} AND o.stav = 'vybrana' AND o.doruceno_at IS NULL
+               AND EXISTS (SELECT 1 FROM poptavky_udalosti u
+                            WHERE u.poptavka_id = o.poptavka_id AND u.druh = 'stav' AND u.created_at = o.predano_at
+                              AND u.detail->>'na' = 'odeslana_zakaznikovi')
+          `;
         }
         if (meniVyrizujiciho) {
           // Člověk, kterému ji mezitím předalo nastavení systému, ve výběru být nemusí.

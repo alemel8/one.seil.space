@@ -18,7 +18,7 @@ import { PLATNOST_NABIDKY_DNU, kc, maSouhlas, platiDo, platnaDohoda, stavPodmine
 import { OTAZKA_PODANI, kusNaKarte, lzePoslat, lzeZapsatCislo, lzeZmenitMisto, videnaZakazka } from './pletarky-kus.js';
 import {
   PRED_POSLANIM, ZNACKY_KROKU, balikNeseKus, cekaSeNaPrizi, cisloKusu, dalsiKrok, fotkyKusu, jdePoslatCislo, jeNaCeste, jeRucne,
-  nactiZakazky, podkladyPotvrzeni, postupZakazky, prekazkaKusu, prekazkaRucne, procNeniBalik, vetaBezPotvrzeni,
+  nactiZakazky, podkladyPotvrzeni, postupZakazky, prekazkaKusu, prekazkaRucne, prevzalDopravce, procNeniBalik, vetaBezPotvrzeni,
 } from './pletarky-postup.js';
 import { lzeVratitZakazku, moznostiVyberu } from './pletarky-vraceni.js';
 import { odkazNaPodminky } from './pletarky-zadani.js';
@@ -154,6 +154,7 @@ const veta = (...casti) => casti.filter(Boolean).join(' ');
 function textBaliku(z, { cislo, krok, now }) {
   const predem = PRED_POSLANIM.includes(z.stav_poptavky);
   if (cislo) {
+    if (z.stav_poptavky === 'zrusena' && !prevzalDopravce(z)) return 'Zakázka je zrušená. Jestli zásilka ještě neodešla, zrušte ji v Zásilkovně.';
     return predem ? 'Zásilka je založená předem, kus v ní zatím není. Pletařka dostane její číslo, až poptávku přepnete na Poslat zákazníkovi.' : '';
   }
   if (z.order_status === 'Stornována') return textPrekazky('storno', z);
@@ -207,7 +208,8 @@ async function balikNaKarte(sql, z, { krok, kod, now }) {
   const hlaska = hlaskaBaliku(kod, { cislo, chyba: stav.posledni?.chyba, order: z, misto: 'poptavka' });
   // Zakázka, na kterou se teprve čeká (platba, závazné potvrzení), kus ještě nemá.
   const lze = (!z.osloveni_id || z.potvrzeno_at || jeRucne(z)) && lzePoslat(z);
-  const coSeStane = lze ? coUdelaPoslani(z, { cislo, stav }) : '';
+  // Výběrem stavu v úpravě jde poslat i zakázka, které tlačítko karta ještě nenabízí.
+  const coSeStane = lzePoslat(z) ? coUdelaPoslani(z, { cislo, stav }) : '';
   const neupleteno = z.osloveni_id && !z.upleteno_at && 'Pletařka ještě neoznámila, že má upleteno.';
   return {
     cislo: formatujCisloZasilky(cislo),

@@ -413,7 +413,9 @@ export function emailRozhodnuti(druh, {
       odstavec(`než kus ze zakázky ${zakazka} pošlete zákazníkovi, potřebujeme ještě jednu věc:`),
       blokTextu('Co je potřeba doplnit', doplnit),
       ...(odkaz ? [tlacitkoDoUctu(brand, `${odkaz}/${osloveniId}`, 'Otevřít zakázku')] : []),
-      odstavec(`Fotky můžete poslat ${odkaz ? 'i ' : ''}v odpovědi na tento e-mail.`),
+      odstavec(odkaz
+        ? 'Až to doplníte, klepněte v účtu znovu na Mám upleteno, nebo nám fotky pošlete v odpovědi na tento e-mail.'
+        : 'Fotky můžete poslat v odpovědi na tento e-mail.'),
     );
   } else {
     casti.push(

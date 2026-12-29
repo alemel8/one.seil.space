@@ -1223,7 +1223,7 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
     const hotova = await zakazka();
     t = await detail(hotova);
     assert.deepEqual(radekBaliku(t), ['podat', `Zatím nepodaný. ${CEKA}`]);
-    assert.ok(t.includes('data-potvrdit="Založí se zásilka na jméno zákazníka. Je kus upletený?"'));
+    assert.ok(t.includes('data-potvrdit="Založí se zásilka na jméno zákazníka, poptávka se přepne na Poslat zákazníkovi a pletařka hned dostane číslo zásilky. Je kus upletený a zkontrolovaný?"'));
     web.chovani.set(hotova.order_number, { status: 502, chyba: NEJISTA });
     assert.equal((await podat(spravce, hotova)).headers.get('location'), await kam(hotova, 'balik=nejiste'));
     web.chovani.delete(hotova.order_number);
@@ -1250,13 +1250,36 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal((await podat(spravce, prepnuta)).headers.get('location'), await kam(prepnuta, 'balik=podano'));
   });
 
+  test('příze na jméno pletařky: ikona ji po výpadku webu podá a poptávku nepřepne', async () => {
+    const o = await zakazka({ stavPoptavky: 'objednana', upleteno: false });
+    await sql`
+      UPDATE nabidky SET doruceni = 'prijemce', prijemce_jmeno = 'M', prijemce_prijmeni = 'S', prijemce_telefon = '+420608000111',
+             prijemce_pletarka_id = (SELECT pletarka_id FROM poptavky_pletarky WHERE id = ${o.osloveni})
+       WHERE shop_order_id = ${o.id}`;
+    web.chovani.set(o.order_number, { status: 502 });
+    assert.equal((await podat(spravce, o)).headers.get('location'), await kam(o, 'balik=chyba-webu'));
+    web.chovani.delete(o.order_number);
+    assert.equal((await podat(spravce, o)).headers.get('location'), await kam(o, 'balik=podano'));
+    assert.match(await cislo(o), /^Z\d{10}$/);
+    assert.equal(web.kolik(o), 2);
+    assert.equal((await sql`SELECT stav FROM poptavky WHERE id = ${o.poptavka.id}`)[0].stav, 'objednana', 'kus se teprve uplete');
+  });
+
+  test('dvojklik na ikonu běžné objednávky: web se zavolá jednou, druhé klepnutí počká na výsledek', async () => {
+    const o = await objednavka();
+    web.chovani.set(o.order_number, { status: 200, zdrzeni: 300 });
+    const adresy = (await Promise.all([podat(spravce, o), podat(spravce, o)])).map((res) => res.headers.get('location'));
+    assert.deepEqual(adresy.sort(), [await kam(o, 'balik=podano'), await kam(o, 'balik=uz-ma')]);
+    assert.equal(web.kolik(o), 1);
+  });
+
   test('storno zakázky, kterou plete pletařka: okno i detail připomenou poptávku, její číslo a odkaz jen tomu, kdo ji vidí', async () => {
     const jednatel = await clovek('jednatel', { admin: true, pristupy: ['ucetnictvi.poptavky-vse'] });
     const bezPoptavek = await clovek('bez-poptavek', { admin: true, zakazy: ['ucetnictvi.poptavky'], pristupy: ['ucetnictvi.poptavky-vse'] });
     const detail = async (kdo, o) => (await kdo.get(await kam(o, 'tab=zakladni'))).text();
     const hlaska = (t) => t.match(/data-zrusit-poptavku>([\s\S]*?)<\/div>/)?.[1].replace(/\s+/g, ' ').trim();
     const BEZ_CISLA = 'Zrušte i poptávku, jinak pletařka plete dál.';
-    const o = await zakazka();
+    const o = await zakazka({ upleteno: false });
     const veta = `Zrušte i poptávku ${o.poptavka.cislo}, jinak pletařka plete dál.`;
     const t = await detail(jednatel, o);
     assert.ok(otazkaVolby(t, 'Stornována').includes(veta));
@@ -1269,6 +1292,12 @@ describe('ikona balíku a štítek proti serveru', { skip: PRESKOCIT }, () => {
     const adresa = await verejna(sql, `/ucetnictvi/poptavky/${o.poptavka.id}`);
     assert.equal(hlaska(await detail(jednatel, o)), `⚠ ${veta} <a href="${adresa}#pletarky">Otevřít poptávku</a>`);
     for (const kdo of [bezPoptavek, spravce]) assert.equal(hlaska(await detail(kdo, o)), `⚠ ${BEZ_CISLA}`);
+    // Kus je hotový: poptávku je potřeba zrušit, ale nikdo už neplete.
+    const hotova = await zakazka();
+    assert.ok(otazkaVolby(await detail(jednatel, hotova), 'Stornována').endsWith(`Zrušte i poptávku ${hotova.poptavka.cislo}.`));
+    await spravce.post(`/ucetnictvi/objednavky/${hotova.id}/stav`, { status: 'Stornována' });
+    assert.ok(hlaska(await detail(jednatel, hotova)).startsWith(`⚠ Zrušte i poptávku ${hotova.poptavka.cislo}. <a `));
+    assert.equal(hlaska(await detail(spravce, hotova)), '⚠ Zrušte i poptávku.');
 
     // Uzavřená poptávka, zakázka bez vybrané pletařky a běžná objednávka nic nepřipomínají.
     await sql`UPDATE poptavky SET stav = 'zrusena' WHERE id = ${o.poptavka.id}`;

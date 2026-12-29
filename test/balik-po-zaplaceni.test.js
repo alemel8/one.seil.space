@@ -1172,6 +1172,20 @@ describe('balík po zaplacení proti databázi', { skip: PRESKOCIT }, () => {
     assert.deepEqual([(await duvod(o)).warehouse_hold_reason, Boolean((await duvod(o)).warehouse_sent_at)], ['', true]);
   });
 
+  test('podmínka jenKdyz se ptá až se zámkem balíku: když neplatí, web se nevolá a nic se nezapíše', async () => {
+    const o = await zaplacena(vyp);
+    const zamekVolny = [];
+    const jenKdyz = (plati) => async () => {
+      const [{ volny }] = await sql`SELECT pg_try_advisory_xact_lock(${ZAMEK_BALIKU}, hashtext(${o.id})) AS volny`;
+      zamekVolny.push(volny);
+      return plati;
+    };
+    const ne = await podejBalik(sql, log, o.id, { cekat: true, zdroj: 'rucne', jenKdyz: jenKdyz(false) });
+    assert.deepEqual([ne.vysledek, ne.prekazka, web.kolik(o), await zaznam(o)], ['prekazka', 'zmenila-se', 0, undefined]);
+    const ano = await podejBalik(sql, log, o.id, { cekat: true, zdroj: 'rucne', jenKdyz: jenKdyz(true) });
+    assert.deepEqual([ano.vysledek, web.kolik(o), zamekVolny], ['podano', 1, [false, false]]);
+  });
+
   test('ranní expedice po nejistém výsledku automatu: web nevolá, zadrží s důvodem pro obsluhu, po ikoně další běh pošle', async () => {
     // Vlastní e-shop se skladem a přepínačem: ranní běh vezme jen tuhle objednávku.
     const shop = await eshop('sklad-nej', { sklad: 'sklad@balik-test.cz' });

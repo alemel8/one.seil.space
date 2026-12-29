@@ -575,9 +575,13 @@ async function ohlasNepodanyBalik(sql, log, notify, o, { kod, chyba }) {
  * okno ikony varovalo (stavBalikuProDetail.nejistyPokus, pole formuláře
  * nejisty_pokus). Po nejistém výsledku ikona web zavolá, jen když sedí na
  * poslední pokus.
+ *
+ * `jenKdyz` (jen Poslat zákazníkovi): funkce (tx) => Boolean, zavolaná až se
+ * zámkem balíku. Na místo se čeká bez zámku a zakázka se mezitím mohla změnit:
+ * když nevrátí true, je překážka 'zmenila-se' a web se nevolá.
  */
 export async function podejBalik(sql, log, orderId, {
-  automat = false, cekat = false, zdroj, uzivatelId = null, now, transakce = null, potvrzenyNejisty = null,
+  automat = false, cekat = false, zdroj, uzivatelId = null, now, transakce = null, potvrzenyNejisty = null, jenKdyz = null,
   pozadej = pozadejEshopOPodaniBaliku, znacka = brandForShopId, notify = sendPushToAll,
 } = {}) {
   const id = String(orderId ?? '').trim();
@@ -594,6 +598,7 @@ export async function podejBalik(sql, log, orderId, {
       const [{ zamek }] = await tx`SELECT pg_try_advisory_xact_lock(${ZAMEK_BALIKU}, hashtext(${id})) AS zamek`;
       if (!zamek) return vysledek('probiha');
     }
+    if (jenKdyz && !await jenKdyz(tx)) return vysledek('prekazka', { prekazka: 'zmenila-se' });
     // Práce jde přes pool (vlastní spojení): pokus je zapsaný hned, i když
     // volání webu trvá, a zámek drží jen transakce.
     return provedPodani(sql, log, id, volby);

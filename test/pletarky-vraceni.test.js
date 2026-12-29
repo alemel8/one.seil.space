@@ -944,7 +944,7 @@ describe('výběr, vrácení a výměna nad databází', { skip: PRESKOCIT }, ()
     assert.deepEqual(await kdeJsou(vyfocene), [[false, false], [false, false]]);
     assert.deepEqual([await stavy(jina.o), (await zaznam(z.p)).zhotovitel, s.odeslane.length], [['nabidla'], '', 0], 'nikdo není vybraný');
     assert.deepEqual((await udalosti(z.p)).at(-1).slice(0, 2), [
-      'Zakázka vrácená téže pletařce, zase čeká její nabídka', { akce: 'navrat', pletarka_ids: [z.pl.id], potvrzeno: false },
+      'Zakázka vrácená téže pletařce, zase čeká její nabídka, smazané fotky kusu: 2', { akce: 'navrat', pletarka_ids: [z.pl.id], potvrzeno: false },
     ]);
     const znovu = schranka();
     await vyber(z, znovu);

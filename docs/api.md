@@ -913,9 +913,11 @@ Položka jako v seznamu a navíc:
   potvrzení, nebo když příze odešla už před ním, potřeba není.
 - `lzePrize`: jde zapsat příchod příze. `lzeUpleteno`: jde přidat a smazat fotky
   a oznámit, že je upleteno. Obojí jen u vybrané, která má závazné potvrzení,
-  nebo má přízi už na cestě (poptávka Příze odeslaná), i když mezitím přestala
-  spolupracovat. Po Mám upleteno jsou `false`, a když obsluha kus vrátí
-  k doplnění, zase `true` a `upleteno` je `null`.
+  nebo má přízi už na cestě (poptávka Příze odeslaná; u zakázky rozjeté před
+  zavedením potvrzení stačí platný štítek s přízí nebo číslo balíku objednávky,
+  který jde přímo k ní), i když mezitím přestala spolupracovat. Po Mám upleteno
+  jsou `false`, a když obsluha kus vrátí k doplnění, zase `true` a `upleteno`
+  je `null`.
 - `zasilka` je zásilka, ve které kus jede k zákazníkovi: `{ "cislo", "predano",
   "doruceno" }`, časy ISO nebo `null`. `null` = kus k zákazníkovi ještě nesmí,
   nebo číslo zásilky nemá. Číslo balíku s přízí to není nikdy. Jméno zákazníka,

@@ -413,6 +413,9 @@
         <dd style="line-height:1.5;" data-vyrizeni-sledovani>
           <% if (sledovani.vyrizenoAutomaticky) { %>
           Vyřízena automaticky <%= sledovani.vyrizenoAutomaticky %>, když Zásilkovna převzala zásilku.
+          <% } else if (order.nese_kus) { %>
+          Jakmile Zásilkovna převezme balík s hotovým kusem, objednávka se vyřídí sama<%= !invoice && order.payment_method === 'Dobírka' ? ' a zákazník dostane e-mail s fakturou' : '' %>.
+          Stav můžete přepnout i ručně v záhlaví.
           <% } else { %>
           Jakmile Zásilkovna převezme zásilku od skladu, objednávka se vyřídí sama<%= invoice ? '' : ' a zákazník dostane e-mail s fakturou' %>.
           Stav můžete přepnout i ručně v záhlaví.

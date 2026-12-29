@@ -26,6 +26,7 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import http from 'node:http';
 import postgres from 'postgres';
 import sharp from 'sharp';
 import { BASE, PRESKOCIT, lokalniDatabaze, pozadavky, prihlas, serverBezi } from './pomocnici/server.js';
@@ -649,6 +650,10 @@ describe('karta Pletařky: než je vybraná', () => {
     assert.ok(navrat.html.includes('>Vrátit zakázku téže pletařce</button>'));
     assert.ok(!(await zrusena({ vratit: true })).includes('Čeká se na vrácení příze'));
     assert.equal(potvrzeni(navrat), 'Vrátit zakázku pletařce Pletařka 11? Její nabídka se zase otevře, potom pletařku znovu vyberte.');
+    const sFotkami = { vratit: true, fotky: [1, 2, 3].map((id) => ({ id, verejneId: String(id).padStart(32, '0'), druh: 'kus', popis: 'Hotový kus', missing: false })) };
+    assert.equal(potvrzeni(formular(await zrusena(sFotkami), '/11/vratit-zakazku')),
+      'Vrátit zakázku pletařce Pletařka 11? Její nabídka se zase otevře, potom pletařku znovu vyberte. Fotky hotového kusu, které u zakázky už jsou (3), se tím natrvalo smažou.');
+    assert.ok(!potvrzeni(formular(await zrusena({ ...sFotkami, potvrzeno: true }), '/11/vratit-zakazku')).includes('smažou'), 'se závazným potvrzením zůstanou');
     assert.equal(potvrzeni(formular(await zrusena({ vratit: true, potvrzeno: true }), '/11/vratit-zakazku')),
       'Vrátit zakázku pletařce Pletařka 11? Závazné potvrzení platí dál a pletařka dostane e-mail, že zakázka pokračuje. Ostatní, které čekají (1), dostanou e-mail „Zakázku jsme zadali jinde“.');
     assert.equal(potvrzeni(formular(await zrusena({ vratit: true, potvrzeno: true }, []), '/11/vratit-zakazku')),
@@ -1151,6 +1156,11 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
     assert.deepEqual([nezaplacena.krok, nezaplacena.balik.text], [null, bez.balik.text], 'řádek je i u nezaplacené');
     const zrusena = await naKarte((await pripad({ ...ZAPLACENA, stav: 'zrusena', rozhodnuto_at: cas(-1), poptavka: { stav: 'zrusena' }, objednavka: { tracking_number: CISLO_ZASILKY } })).p);
     assert.deepEqual([zrusena.krok, zrusena.balik.cislo, zrusena.balik.zapsatCislo], [null, 'Z 123 456 7890', null], 'číslo zásilky je vidět i po zrušení');
+    assert.equal(zrusena.balik.text, 'Zakázka je zrušená. Jestli zásilka ještě neodešla, zrušte ji v Zásilkovně.');
+    for (const prevzata of [{ packet_status: 'departed' }, { packet_status: 'delivered', doruceno_at: cas(-1) }, { packet_status: 'posted back' }]) {
+      const { balik } = await naKarte((await pripad({ ...ZAPLACENA, ...VYBRANA, poptavka: { stav: 'zrusena' }, objednavka: { tracking_number: CISLO_ZASILKY, ...prevzata } })).p);
+      assert.deepEqual([balik.cislo, balik.text], ['Z 123 456 7890', ''], `${prevzata.packet_status}: zrušit už nejde`);
+    }
   });
 
   test('co se po zapsání čísla stane s pletařkou a co slíbí nápověda u výběru stavu', async () => {
@@ -1166,7 +1176,16 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
     assert.equal(await napoveda({ upleteno_at: cas(-1), objednavka: { tracking_number: CISLO_ZASILKY } }), 'Když zvolíte Poslat zákazníkovi, pletařka dostane číslo zásilky, balík už je podaný.');
     assert.equal(await napoveda({ upleteno_at: cas(-1), nabidka: { zaplaceno_at: cas(-1), ...PLETARCE } }), 'Když zvolíte Poslat zákazníkovi, zásilku na jméno zákazníka potom založte ručně a zapište její číslo.');
     assert.equal(await napoveda({ upleteno_at: cas(-1), objednavka: { pickup_point_id: '' } }), 'Když zvolíte Poslat zákazníkovi, balík se zatím nepodá. Objednávka nemá výdejní místo Zásilkovny, balík nejde podat.');
-    for (const stavPoptavky of ['poslat_zakaznikovi', 'odeslana_zakaznikovi']) assert.equal(await napoveda({ poptavka: { stav: stavPoptavky } }), '', stavPoptavky);
+    for (const stavPoptavky of ['poslat_zakaznikovi', 'odeslana_zakaznikovi', 'hotova']) assert.equal(await napoveda({ poptavka: { stav: stavPoptavky } }), '', stavPoptavky);
+    // Tlačítko karta zakázce bez platby nebo závazného potvrzení nenabízí, výběrem stavu ji ale poslat jde.
+    const NEPOTVRZENA = { potvrzeni: null, potvrzeno_at: null };
+    for (const [popis, data, veta] of [
+      ['nepotvrzená', NEPOTVRZENA, 'založí se zásilka na jméno zákazníka a pletařka dostane její číslo.'],
+      ['nezaplacená s číslem', { ...NEZAPLACENA, ...NEPOTVRZENA, objednavka: { tracking_number: CISLO_ZASILKY } }, 'pletařka dostane číslo zásilky, balík už je podaný.'],
+    ]) {
+      const b = await radekBaliku(data);
+      assert.deepEqual([b.poslat, b.napoveda], [null, `Když zvolíte Poslat zákazníkovi, ${veta}${NEUPLETENO}`], popis);
+    }
   });
 
   test('výsledek podání na kartě: chyba se ukáže, dokud číslo není; mezitím dorazilo, takže už neplatí', async () => {
@@ -1817,7 +1836,7 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
     assert.equal(await hlaska(x.p, chyba('fotky-chybi')), '⚠ Upleteno se nezapsalo. Přidejte aspoň jednu fotku hotového kusu.');
     assert.equal(await zapisUpleteno(x, { fotky_stitku: [stitek] }), chyba('fotky-chybi'), 'jen štítek nestačí');
     assert.equal(await zapisUpleteno(x, { fotky_kusu: [Buffer.from('%PDF-1.4 tohle fotka není'), prvni] }), chyba('fotky-nejde'));
-    assert.equal(await hlaska(x.p, chyba('fotky-nejde')), '⚠ Upleteno se nezapsalo, některou fotku nejde uložit. Nahrajte ji jako JPG nebo PNG. Ostatní fotky uložené jsou.');
+    assert.equal(await hlaska(x.p, chyba('fotky-nejde')), '⚠ Upleteno se nezapsalo, některou fotku nejde uložit. Nahrajte ji jako JPG nebo PNG. Když už taková je, zmenšete ji, třeba na polovinu. Ostatní fotky uložené jsou.');
     assert.equal(await zapisUpleteno(x, { fotky_kusu: [druha, Buffer.alloc(21 * 1024 * 1024, 1)] }), chyba('fotky-velke'));
     assert.equal(await hlaska(x.p, chyba('fotky-velke')), '⚠ Upleteno se nezapsalo a žádná fotka se neuložila. Některá je moc velká, nejvýš může mít 20 MB.');
     let k = await kusNaKarte(x.p);
@@ -1855,6 +1874,26 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
     assert.deepEqual([(await fotkyDb(plno.o)).length, (await radek(plno.o)).upleteno_at], [6, null]);
     assert.equal(await zapisUpleteno(plno), ulozeno('upleteno'), 'fotky už uložené jsou');
     await uklidFotek(plno.o);
+  });
+
+  test('moc velká fotka a za ní další: hláška přijde hned a po tomtéž spojení jde otevřít další stránka', async () => {
+    const x = await potvrzena({ poptavka: { stav: 'prize_odeslana' } });
+    // Jedno udržované spojení jako v prohlížeči.
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+    const pozadavek = (method, cesta, typ, telo) => new Promise((hotovo, chybuj) => {
+      const rq = http.request(`${BASE}${cesta}`, { method, agent, timeout: 10_000, headers: { cookie: u.vse.cookie, ...(typ && { 'content-type': typ }) } },
+        (rs) => { rs.resume().on('end', () => hotovo([rs.statusCode, rs.headers.location ?? null])); });
+      rq.on('timeout', () => rq.destroy(new Error(`${method} ${cesta}: bez odpovědi`))).on('error', chybuj).end(telo);
+    });
+    const telo = new FormData();
+    for (const mb of [21, 1]) telo.append('fotky_kusu', new Blob([Buffer.alloc(mb * 1024 * 1024, 1)]), 'IMG.jpg');
+    const formular = new Response(telo);
+    try {
+      const v = await pozadavek('POST', `${x.p.url}/pletarky/${x.o}/upleteno`, formular.headers.get('content-type'), Buffer.from(await formular.arrayBuffer()));
+      assert.deepEqual(v, [302, `${x.p.url}${chyba('fotky-velke')}`]);
+      assert.equal((await pozadavek('GET', x.p.url))[0], 200);
+    } finally { agent.destroy(); }
+    assert.equal((await fotkyDb(x.o)).length, 0);
   });
 
   test('smazat fotku kusu: jen do upletení a jen odsud; obecné smazání a nahrání příloh ji nepustí', async () => {
@@ -1951,6 +1990,21 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
     assert.deepEqual((await historie(x.p, 'prevzato')).map(([text]) => text), [`Zákazník kus převzal ${ceskeDatum(DNES)}, zapsala obsluha`, 'Den převzetí kusu zákazníkem zrušený, zapsala obsluha']);
     const drive = await potvrzena({ poptavka: { stav: 'prize_odeslana' }, upleteno_at: cas(-2) });
     assert.equal(await posli(drive.p, `pletarky/${drive.o}/predano`, { dne: DNES }), chyba('zmenila-se'), 'kus ještě nesmí k zákazníkovi');
+
+    // Zakázka skončila, odměna se z těch dnů počítá pořád.
+    await sql`UPDATE poptavky SET stav = 'hotova' WHERE id = ${x.p.id}`;
+    assert.equal(await zapis('prevzato', DNES), ulozeno('den'));
+    assert.deepEqual([(await kusNaKarte(x.p)).prevzato.den, (await zaznam(x.p)).stav], [DNES, 'hotova']);
+    const zrus = async ({ p, o }) => {
+      await sql`UPDATE poptavky SET stav = 'zrusena' WHERE id = ${p.id}`;
+      await sql`UPDATE poptavky_pletarky SET stav = 'zrusena', rozhodnuto_at = NOW() WHERE id = ${o}`;
+    };
+    await zrus(x);
+    assert.equal(await zapis('predano', den(-1), den(-2)), ulozeno('den'));
+    assert.equal(await hlaska(x.p, ulozeno('den')), '✓ Den je zapsaný.');
+    assert.deepEqual([prazskeDatum((await radek(x.o)).predano_at), (await zaznam(x.p)).stav], [den(-1), 'zrusena']);
+    await zrus(drive);
+    assert.equal(await posli(drive.p, `pletarky/${drive.o}/predano`, { dne: DNES }), chyba('zmenila-se'), 'zrušená dřív, než kus předala');
   });
 
   test('fotky, které zůstaly: po výměně pletařky u ní, po zrušené registraci mezi přílohami pod vlastním nadpisem a bez smazání', async () => {
