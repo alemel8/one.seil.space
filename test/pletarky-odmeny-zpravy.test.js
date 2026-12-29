@@ -27,7 +27,7 @@ import { DNES, JINY_IBAN, JINY_UCET, NOW, S_VYUCTOVANIM, UDAJE, den, kdy, odmeny
 import {
   bezOdmeny, dokoncitDoklad, oznamNesouhlas, tikOdmen, ulozNesouhlas, vyriditNesouhlas, zapsatPlatbu, zrusitOdmenu,
 } from '../src/pletarky-odmeny.js';
-import { NEJISTE, krokOdmeny, nactiZakazky } from '../src/pletarky-postup.js';
+import { NEJISTE, krokOdmeny, nactiZakazky, zpravaUdaje } from '../src/pletarky-postup.js';
 import { ceskeDatum, prazskeDatum } from '../src/prazsky-cas.js';
 
 const PENEZENKA = 'https://www.na-miru-test.cz/muj-ucet/penezenka';
@@ -91,7 +91,8 @@ describe('plánovač odměn', { skip: PRESKOCIT }, () => {
   const zapsane = async (x) => (await sql`
     SELECT event_key, message FROM notification_log WHERE event_type = 'pletarky_odmena' AND event_key LIKE ${`odmena:${x.o}:%`} ORDER BY id`)
     .map((r) => [r.event_key.slice(`odmena:${x.o}:`.length), r.message]);
-  const krok = async (x) => krokOdmeny((await nactiZakazky(sql, { osloveniIds: [x.o] }))[0], { now: NOW });
+  const radek = async (x) => (await nactiZakazky(sql, { osloveniIds: [x.o] }))[0];
+  const krok = async (x) => krokOdmeny(await radek(x), { now: NOW });
   /** Druhý server: tentýž kód s vlastním příznakem, že tik běží. */
   const druhyServer = async (jmeno) => (await import(`../src/pletarky-odmeny.js?${jmeno}`)).tikOdmen;
   /** Čeká na schválení od 10. 3., zaplatit do 24. 3. Zákazník balík ještě nepřevzal. */
@@ -114,6 +115,7 @@ describe('plánovač odměn', { skip: PRESKOCIT }, () => {
     assert.ok(text(html).includes(`odměna za zakázku ${x.p.cislo} (Čepice) je na řadě. Vyplňte si prosím v účtu, kam ji máme poslat. Otevřít Peněženku`), text(html));
     assert.ok(html.includes(`href="${PENEZENKA}"`));
     assert.equal((await krok(x)).text, `${NEVYPLNILA} Napsali jsme jí o tom ${ceskeDatum(prazskeDatum(m.odeslano_at))}.`);
+    assert.equal(zpravaUdaje(await radek(x), { now: NOW }), null, 'co odešlo, na řadě už není');
 
     await tik(shop, s);
     await tik(shop, s, {}, await druhyServer('po-restartu'));
@@ -180,11 +182,12 @@ describe('plánovač odměn', { skip: PRESKOCIT }, () => {
 
   test('na jednom serveru se tiky nepotkají', async () => {
     const shop = await eshop();
-    await od.zakazka(shop, { udaje: null });
+    for (let i = 0; i < 2; i++) await od.zakazka(shop, { udaje: null });
     let uvnitr = 0;
+    // Druhý tik začne, když první posílá první e-mail. Pustit ho, pošle ten druhý.
     const s = naoko({ pred: async () => { await tik(shop, s, { posli: async () => { uvnitr += 1; } }); } });
     await tik(shop, s);
-    assert.deepEqual([s.zpravy.length, uvnitr], [1, 0]);
+    assert.deepEqual([s.zpravy.length, uvnitr], [2, 0]);
     // Po chybě uprostřed příští tik zase běží.
     await assert.rejects(tikOdmen(s.log, { sql: null }));
     await od.zakazka(shop, { udaje: null });
@@ -395,7 +398,7 @@ describe('plánovač odměn', { skip: PRESKOCIT }, () => {
     // Pokus bez výsledku (spadlý server) po deseti minutách dokončí.
     await sql`UPDATE pletarky_odmeny SET pokus_at = NOW() - INTERVAL '11 minutes' WHERE id = ${posilaSe.id}`;
     await tik(shop, s, { now: pozdeji });
-    assert.equal(s.zpravy.length, 1);
+    assert.deepEqual([s.zpravy.length, s.pauzy], [1, 0], 'na ten třikrát zkoušený se už ani nesahá');
   });
 
   // ── Nesedí to ────────────────────────────────────────────────

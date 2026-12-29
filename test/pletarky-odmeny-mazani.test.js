@@ -7,8 +7,8 @@
 //  - jakmile je vyřízená, smazat jde. Odměna, doklad a snímek zůstanou, údaje
 //    k výplatě zmizí, i když po vyřazené pletařce zůstane záznam;
 //  - poptávka totéž, i když profil nebo oslovení už nejsou;
-//  - návrat zakázky zruší „bez odměny“ a připomínky začnou znovu. Se schválenou
-//    odměnou se zakázka nevrátí;
+//  - návrat zakázky zruší „bez odměny“ a připomínky začnou znovu, stejně jako po
+//    vráceném výběru. Se schválenou odměnou se zakázka nevrátí;
 //  - mazání a návrat proti schválení, Už vyplaceno a Bez odměny: odměna se neztratí.
 //
 // Potřebuje místní databázi a běžící server, pošta je naoko. Po sobě uklidí.
@@ -26,7 +26,7 @@ import { verejna } from './pomocnici/verejne.js';
 import { DNES, NOW, S_VYUCTOVANIM, UDAJE, den, kdy, odmenyKTestu, smlouva } from './pomocnici/odmeny.js';
 import { bezOdmeny, priraditFakturu, schvalitOdmenu, uzVyplaceno, zapsatPlatbu, zrusitOdmenu } from '../src/pletarky-odmeny.js';
 import { nastavStav, smazatPletarku } from '../src/pletarky.js';
-import { vratitZakazku } from '../src/pletarky-vraceni.js';
+import { vratitVyber, vratitZakazku } from '../src/pletarky-vraceni.js';
 
 const POPTAVKY = '/ucetnictvi/poptavky';
 const CRM = '/crm/pletarky';
@@ -279,6 +279,14 @@ describe('odměna a mazání', { skip: PRESKOCIT }, () => {
     await sql`UPDATE poptavky_pletarky SET predano_at = ${kdy(-20)}, doruceno_at = ${kdy(-16)} WHERE id = ${x.o}`;
     await sql`UPDATE poptavky SET stav = 'odeslana_zakaznikovi' WHERE id = ${x.p.id}`;
     assert.equal((await od.schval(x)).ok, true);
+  });
+
+  test('výběr vrácený mezi nabídky: připomínky k odměně začnou znovu, i když ji potom vyberou zase', async () => {
+    const x = await od.zakazka(shop, { stav: 'objednana', osloveni: { ...BEZ_SMLOUVY, predano_at: null, doruceno_at: null } });
+    // Předaný kus tu někdo zapsal omylem, připomínka odešla a zápis se opravil.
+    await sql`INSERT INTO notification_log (event_type, event_key, message) VALUES ('pletarky_odmena', ${`odmena:${x.o}:schvalit`}, 'Schvalte odměnu.')`;
+    const v = await vratitVyber(sql, { osloveniId: x.o, duvod: 'omyl', now: NOW, ...posta() });
+    assert.deepEqual([v.ok, await stavOsloveni(x), await pripominky(x)], [true, 'nabidla', []], JSON.stringify(v));
   });
 
   test('se schválenou odměnou se zakázka nevrátí, ani po zaplacení; po zrušení dokladu ano', async () => {
