@@ -6,11 +6,15 @@ import { jenDatum } from '../prazsky-cas.js';
 import { parametr, strankovani } from '../strankovani.js';
 import { bezpecnyNavrat } from '../navrat.js';
 import { filtrDokladu, podminkyFiltru } from '../filtr-dokladu.js';
+import {
+  KATEGORIE_ODMEN, KODY_DOKLADU_ODMENY, STAVY_UCTENKY_ODMENY, VETY_DOKLADU_ODMENY, meniZamcene, vazbaUctenky, vazbaUctenkySql,
+} from '../doklad-odmeny.js';
+import { zkratkaPohody } from './invoices.js';
 import Anthropic from '@anthropic-ai/sdk';
 
 export const STATUSES = ['Nezaúčtována', 'Zaúčtována', 'Storno'];
 export const CATEGORIES = ['Kancelář', 'Cestovné', 'PHM', 'Stravné', 'Reprezentace',
-                    'IT & Software', 'Marketing', 'Provoz', 'Ostatní'];
+                    'IT & Software', 'Marketing', 'Provoz', KATEGORIE_ODMEN, 'Ostatní'];
 
 // Kategorie, u kterých zákon nárok na odpočet DPH nepřipouští
 // (§ 72 odst. 4 ZDPH – náklady na reprezentaci, pohoštění, dary).
@@ -21,6 +25,8 @@ export const NO_VAT_CATEGORIES = ['Reprezentace'];
 const CHYBY_DETAILU = {
   __proto__: null,
   datum: 'Vyplňte platné datum dokladu.',
+  [KODY_DOKLADU_ODMENY.nas]:       VETY_DOKLADU_ODMENY.nas,
+  [KODY_DOKLADU_ODMENY.prirazeny]: VETY_DOKLADU_ODMENY.prirazeny,
 };
 
 // Nárok na odpočet: u reprezentace ho nelze uplatnit, jinak rozhoduje uživatel.
@@ -33,6 +39,25 @@ function vatDeductibleFrom(body) {
 function paymentMethodFrom(body) {
   const m = (body.payment_method || '').trim();
   return PAYMENT_METHODS.includes(m) ? m : 'Hotovost';
+}
+
+/**
+ * Uloží úpravu účtenky, kterou vystavil systém k odměně pletařky: zapíše jen
+ * předkontaci, členění DPH, poznámku a u nezrušené stav. Ostatní pole z těla
+ * nebere, chybějící nechá. Jiný stav než Nezaúčtována a Zaúčtována odmítne celý
+ * zápis. Vrací kód chyby, nebo null.
+ */
+async function ulozUctenkuOdmeny(tx, id, ted, b) {
+  const zmeny = {};
+  if (ted.status !== 'Storno' && b.status !== undefined) {
+    if (!STAVY_UCTENKY_ODMENY.includes(b.status)) return KODY_DOKLADU_ODMENY.nas;
+    zmeny.status = b.status;
+  }
+  for (const pole of ['account_debit', 'account_credit']) if (b[pole] !== undefined) zmeny[pole] = String(b[pole] ?? '').trim();
+  if (b.pohoda_cleneni_dph !== undefined) zmeny.pohoda_cleneni_dph = zkratkaPohody(b.pohoda_cleneni_dph);
+  if (b.notes !== undefined) zmeny.notes = String(b.notes ?? '').trim() || null;
+  await tx`UPDATE receipts SET ${tx({ ...zmeny, updated_at: new Date() })} WHERE id = ${id}`;
+  return null;
 }
 
 export default async function receiptsRoutes(fastify) {
@@ -76,7 +101,7 @@ export default async function receiptsRoutes(fastify) {
     const [{ count }] = await sql`SELECT COUNT(*)::int AS count FROM receipts ${where}`;
     const strany = strankovani({ cesta: '/ucetnictvi/uctenky', query: request.query, celkem: count, zachovat: [...filtr.zachovat, 'status', 'platba'] });
     const receipts = await sql`
-      SELECT * FROM receipts ${where}
+      SELECT *, ${vazbaUctenkySql(sql, sql`receipts.id`)} AS vazba_odmeny FROM receipts ${where}
       ORDER BY receipt_date DESC, id DESC
       LIMIT ${strany.naStranku} OFFSET ${strany.offset}
     `;
@@ -86,7 +111,7 @@ export default async function receiptsRoutes(fastify) {
       pageTitle: 'Účtenky', currentPath: '/ucetnictvi/uctenky',
       user: request.user, receipts, total: count, strany,
       filtr, statusFilter, paymentFilter, STATUSES, CATEGORIES, PAYMENT_METHODS,
-      NO_VAT_CATEGORIES,
+      NO_VAT_CATEGORIES, STAVY_UCTENKY_ODMENY,
       dodavatele: (await sql`
         SELECT vendor FROM receipts WHERE vendor <> '' GROUP BY vendor ORDER BY vendor LIMIT 500
       `).map(r => r.vendor),
@@ -100,7 +125,7 @@ export default async function receiptsRoutes(fastify) {
     const id = parseInt(request.params.id, 10);
     if (!Number.isInteger(id)) return reply.code(404).send('Účtenka nenalezena');
 
-    const [receipt] = await sql`SELECT * FROM receipts WHERE id = ${id}`;
+    const [receipt] = await sql`SELECT *, ${vazbaUctenkySql(sql, sql`receipts.id`)} AS vazba_odmeny FROM receipts WHERE id = ${id}`;
     if (!receipt) return reply.code(404).send('Účtenka nenalezena');
     markMissingAttachments([receipt]);
 
@@ -108,7 +133,8 @@ export default async function receiptsRoutes(fastify) {
       pageTitle: `Účtenka ${receipt.internal_number || receipt.number || '#' + receipt.id}`,
       currentPath: '/ucetnictvi/uctenky',
       user: request.user, receipt, STATUSES, CATEGORIES, PAYMENT_METHODS,
-      NO_VAT_CATEGORIES,
+      NO_VAT_CATEGORIES, STAVY_UCTENKY_ODMENY,
+      vetaOdmeny: VETY_DOKLADU_ODMENY[receipt.vazba_odmeny] ?? null,
       saved: request.query.saved === '1',
       error: CHYBY_DETAILU[request.query.error] || null,
       rezimUprav: rezimUprav(request.query),
@@ -212,6 +238,11 @@ Kategorie PHM použij u nákupu pohonných hmot, Reprezentace u pohoštění, ob
   });
 
   // ── Upravit účtenku ──────────────────────────────────────────
+  //
+  // Doklad u odměny pletařky (src/doklad-odmeny.js): u našeho se zapíše jen
+  // předkontace, členění DPH, poznámka a stav, u přiřazeného nejde změnit částka
+  // ani měna a nejde stornovat. Čím u odměny je, se zjistí až pod zámkem řádku:
+  // odměna si doklad zamyká, než si ho přiřadí.
   fastify.post('/ucetnictvi/uctenky/:id/upravit', async (request, reply) => {
     let form;
     try {
@@ -221,62 +252,71 @@ Kategorie PHM použij u nákupu pohonných hmot, Reprezentace u pohoštění, ob
     }
 
     const b = form.fields;
-    // Sloupec je NOT NULL a postgres.js datum převádí přes Date: prázdné nebo
-    // s překlepem v roce by skončilo chybou 500. jenDatum odmítne i 30. 2.
-    const datum = jenDatum(b.receipt_date);
-    if (!datum) {
-      if (form.attachment) await deleteAttachment(form.attachment.filename);
-      if ((request.headers.accept || '').includes('text/html')) {
-        return reply.redirect(`/ucetnictvi/uctenky/${request.params.id}?error=datum&upravit=1`);
+    const { chyba, vazba, replaced } = await sql.begin(async (tx) => {
+      const [ted] = await tx`
+        SELECT amount, vat_amount, total_amount, currency, status, attachment_path FROM receipts WHERE id = ${request.params.id} FOR UPDATE
+      `;
+      const vazba = ted ? await vazbaUctenky(tx, request.params.id) : null;
+      if (vazba === 'nas') return { vazba, chyba: await ulozUctenkuOdmeny(tx, request.params.id, ted, b) };
+
+      // Sloupec je NOT NULL a postgres.js datum převádí přes Date: prázdné nebo
+      // s překlepem v roce by skončilo chybou 500. jenDatum odmítne i 30. 2.
+      const datum = jenDatum(b.receipt_date);
+      if (!datum) return { chyba: 'datum' };
+      // Zamčená pole formulář přiřazeného dokladu neposílá, platí uložené hodnoty.
+      if (vazba) for (const pole of ['amount', 'vat_amount', 'total_amount', 'currency']) b[pole] ??= ted[pole];
+      const amount      = parseFloat(b.amount      || 0);
+      const vatAmount   = parseFloat(b.vat_amount  || 0);
+      const totalAmount = b.total_amount ? parseFloat(b.total_amount) : (amount + vatAmount);
+      const currency    = String(b.currency || 'CZK');
+      const status      = String(b.status || 'Nezaúčtována');
+      if (vazba && meniZamcene(ted, { amount, vat_amount: vatAmount, total_amount: totalAmount, currency, status })) {
+        return { chyba: KODY_DOKLADU_ODMENY[vazba] };
       }
-      return reply.code(400).send({ error: CHYBY_DETAILU.datum });
-    }
-    const amount      = parseFloat(b.amount      || 0);
-    const vatAmount   = parseFloat(b.vat_amount  || 0);
-    const totalAmount = b.total_amount ? parseFloat(b.total_amount) : (amount + vatAmount);
 
-    // Přílohu přepisujeme jen když nějaká přišla – jinak zůstává původní.
+      // Přílohu přepisujeme jen když nějaká přišla – jinak zůstává původní.
+      const attachmentSet = form.attachment ? tx`
+          attachment_path = ${form.attachment.filename},
+          attachment_mime = ${form.attachment.mime},
+          attachment_size = ${form.attachment.size},` : tx``;
+
+      await tx`
+        UPDATE receipts SET
+          ${attachmentSet}
+          number         = ${(b.number || '').trim() || null},
+          vendor         = ${(b.vendor || '').trim()},
+          vendor_ico     = ${(b.vendor_ico || '').trim() || null},
+          amount         = ${amount},
+          vat_amount     = ${vatAmount},
+          total_amount   = ${totalAmount},
+          currency       = ${currency},
+          receipt_date   = ${datum},
+          category       = ${b.category || 'Ostatní'},
+          notes          = ${(b.notes || '').trim() || null},
+          status         = ${status},
+          payment_method = ${paymentMethodFrom(b)},
+          vat_deductible = ${vatDeductibleFrom(b)},
+          account_debit  = ${(b.account_debit  || '').trim()},
+          account_credit = ${(b.account_credit || '').trim()},
+          updated_at     = NOW()
+        WHERE id = ${request.params.id}
+      `;
+      return { replaced: form.attachment ? ted?.attachment_path : null };
+    });
+
+    // Nahraný soubor se nepoužil: uložení neprošlo, nebo jde o PDF dokladu o odměně, které se nemění.
+    if (form.attachment && (chyba || vazba === 'nas')) await deleteAttachment(form.attachment.filename);
     // Starý soubor mažeme až po úspěšném zápisu, ať o doklad nepřijdeme.
-    let replaced = null;
-    let attachmentSet = sql``;
-    if (form.attachment) {
-      const [prev] = await sql`SELECT attachment_path FROM receipts WHERE id = ${request.params.id}`;
-      replaced = prev?.attachment_path || null;
-      attachmentSet = sql`
-        attachment_path = ${form.attachment.filename},
-        attachment_mime = ${form.attachment.mime},
-        attachment_size = ${form.attachment.size},`;
-    }
-
-    await sql`
-      UPDATE receipts SET
-        ${attachmentSet}
-        number         = ${(b.number || '').trim() || null},
-        vendor         = ${(b.vendor || '').trim()},
-        vendor_ico     = ${(b.vendor_ico || '').trim() || null},
-        amount         = ${amount},
-        vat_amount     = ${vatAmount},
-        total_amount   = ${totalAmount},
-        currency       = ${b.currency || 'CZK'},
-        receipt_date   = ${datum},
-        category       = ${b.category || 'Ostatní'},
-        notes          = ${(b.notes || '').trim() || null},
-        status         = ${b.status || 'Nezaúčtována'},
-        payment_method = ${paymentMethodFrom(b)},
-        vat_deductible = ${vatDeductibleFrom(b)},
-        account_debit  = ${(b.account_debit  || '').trim()},
-        account_credit = ${(b.account_credit || '').trim()},
-        updated_at     = NOW()
-      WHERE id = ${request.params.id}
-    `;
-
     if (replaced) await deleteAttachment(replaced);
 
     // Detail posílá klasický formulář (Accept: text/html) a čeká přesměrování,
     // ostatní klienti dostanou JSON.
-    if ((request.headers.accept || '').includes('text/html')) {
-      return reply.redirect(`/ucetnictvi/uctenky/${request.params.id}?saved=1`);
+    const html = (request.headers.accept || '').includes('text/html');
+    if (chyba) {
+      if (html) return reply.redirect(`/ucetnictvi/uctenky/${request.params.id}?error=${chyba}&upravit=1`);
+      return reply.code(chyba === 'datum' ? 400 : 409).send({ error: CHYBY_DETAILU[chyba] });
     }
+    if (html) return reply.redirect(`/ucetnictvi/uctenky/${request.params.id}?saved=1`);
     return reply.code(200).send({ id: Number(request.params.id) });
   });
 
@@ -287,6 +327,8 @@ Kategorie PHM použij u nákupu pohonných hmot, Reprezentace u pohoštění, ob
 
     const mime = data.mimetype || '';
     if (!isSupportedMime(mime)) return reply.code(400).send({ error: 'Podporujeme jen PDF nebo obrázek.' });
+    // Doklad o odměně má i pletařka, jeho PDF se nemění.
+    if (await vazbaUctenky(sql, request.params.id) === 'nas') return reply.code(409).send({ error: VETY_DOKLADU_ODMENY.nas });
 
     const buf = await data.toBuffer();
     let saved;
@@ -311,17 +353,33 @@ Kategorie PHM použij u nákupu pohonných hmot, Reprezentace u pohoštění, ob
   });
 
   // ── Smazat účtenku ───────────────────────────────────────────
+  // Účtenku u odměny pletařky ne: obsluha skončí na jejím detailu s větou proč.
   fastify.post('/ucetnictvi/uctenky/:id/smazat', async (request, reply) => {
-    const [prev] = await sql`SELECT attachment_path FROM receipts WHERE id = ${request.params.id}`;
-    await sql`DELETE FROM receipts WHERE id = ${request.params.id}`;
-    if (prev?.attachment_path) await deleteAttachment(prev.attachment_path);
+    const { chyba, soubor } = await sql.begin(async (tx) => {
+      const [prev] = await tx`SELECT attachment_path FROM receipts WHERE id = ${request.params.id} FOR UPDATE`;
+      const vazba = prev ? await vazbaUctenky(tx, request.params.id) : null;
+      if (vazba) return { chyba: KODY_DOKLADU_ODMENY[vazba] };
+      await tx`DELETE FROM receipts WHERE id = ${request.params.id}`;
+      return { soubor: prev?.attachment_path };
+    });
+    if (chyba) return reply.redirect(`/ucetnictvi/uctenky/${request.params.id}?error=${chyba}`);
+    if (soubor) await deleteAttachment(soubor);
     return reply.redirect(bezpecnyNavrat(request.body?.redirect_to, '/ucetnictvi/uctenky'));
   });
 
   // ── Stav účtenky (inline) ────────────────────────────────────
+  // U účtenky od odměny pletařky ne Storno, u naší jen Nezaúčtována a Zaúčtována, u zrušené nic.
   fastify.post('/ucetnictvi/uctenky/:id/stav', async (request, reply) => {
-    const { status } = request.body || {};
-    if (status) await sql`UPDATE receipts SET status = ${status}, updated_at = NOW() WHERE id = ${request.params.id}`;
+    const status = String(request.body?.status || '');
+    const chyba = status ? await sql.begin(async (tx) => {
+      const [ted] = await tx`SELECT status FROM receipts WHERE id = ${request.params.id} FOR UPDATE`;
+      const vazba = ted ? await vazbaUctenky(tx, request.params.id) : null;
+      const nejde = vazba === 'nas' ? ted.status === 'Storno' || !STAVY_UCTENKY_ODMENY.includes(status) : vazba && status === 'Storno';
+      if (nejde) return KODY_DOKLADU_ODMENY[vazba];
+      await tx`UPDATE receipts SET status = ${status}, updated_at = NOW() WHERE id = ${request.params.id}`;
+      return null;
+    }) : null;
+    if (chyba) return reply.redirect(`/ucetnictvi/uctenky/${request.params.id}?error=${chyba}`);
     return reply.redirect(bezpecnyNavrat(request.body?.redirect_to, '/ucetnictvi/uctenky'));
   });
 

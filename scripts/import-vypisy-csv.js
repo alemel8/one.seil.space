@@ -25,7 +25,8 @@
  *   nebo proforma, výdaj → přijatá faktura). Páruje se jen na jednoznačnou
  *   shodu; nejednoznačné případy zůstanou nespárované pro ruční dohledání
  *   v /ucetnictvi/banka. Rozdíl v částce se spáruje, ale zapíše do varování
- *   (částečná úhrada, poplatek).
+ *   (částečná úhrada, poplatek). Faktura u odměny pletařky zůstane nespárovaná:
+ *   platba na ni musí přesně sedět a to hlídá jen párování v Bance.
  */
 
 import './lib/load-env.js';   // musí být první – plní process.env z .env
@@ -103,7 +104,7 @@ async function resolveAccount(cache, statement) {
 
 /**
  * Najde fakturu k transakci podle VS. Vrací { id, number, total, status }
- * nebo null. Nejednoznačné shody nepáruje.
+ * nebo null. Nejednoznačné shody ani faktury u odměn pletařek nepáruje.
  */
 function findInvoice(invoiceIndex, tx) {
   const vs = normalizeVs(tx.vs);
@@ -118,6 +119,10 @@ function findInvoice(invoiceIndex, tx) {
         `(${candidates.map(c => c.number).join(', ')}) – nespárováno, dohledat ručně`
       );
     }
+    return null;
+  }
+  if (candidates[0].odmena) {
+    warnings.push(`VS ${tx.vs} (${tx.date}): faktura ${candidates[0].number} patří k odměně pletařky – nespárováno, spárovat v Bance`);
     return null;
   }
   return candidates[0];
@@ -294,14 +299,15 @@ try {
   const invoiceIndex = new Map();
   if (!NO_MATCH) {
     const invoices = await sql`
-      SELECT id, type, number, status, total_amount
+      SELECT id, type, number, status, total_amount,
+             EXISTS (SELECT 1 FROM pletarky_odmeny odm WHERE odm.invoice_id = accounting_invoices.id AND odm.druh <> 'drive') AS odmena
       FROM accounting_invoices
       WHERE number <> '' AND type IN ('issued', 'proforma', 'received')
     `;
     for (const i of invoices) {
       const key = normalizeVs(i.number);
       if (!key) continue;
-      const entry = { id: i.id, type: i.type, number: i.number, status: i.status, total: i.total_amount };
+      const entry = { id: i.id, type: i.type, number: i.number, status: i.status, total: i.total_amount, odmena: i.odmena };
       invoiceIndex.set(key, [...(invoiceIndex.get(key) ?? []), entry]);
     }
     console.log(`Faktur k párování: ${invoices.length}`);

@@ -39,6 +39,10 @@
 <%- include('../../includes/zalozky', { nazev: 'Bankovní účty', zalozky: zalozkyUctu, tab: String(ucet.id), adresa: adresaZalozky }) %>
 <% } %>
 
+<% if (locals.nesediOdmena) { %>
+<%- include('../../includes/nesedi-odmena', { odmena: nesediOdmena, odkaz: user.can('ucetnictvi.odmeny-pletarek') }) %>
+<% } %>
+
 <% if (fioVysledek) { %>
   <% if (fioVysledek.stav === 'ok') { %>
   <div class="hlaska hlaska-ok" role="status">
@@ -47,6 +51,7 @@
     <% } else { %>Z Fio nepřibyl žádný nový pohyb.<% } %>
     <% if (fioVysledek.interni) { %><%= fioVysledek.interni === 1 ? 'Výplata' : 'Výplaty' %> dobírek od Zásilkovny <%= fioVysledek.interni === 1 ? 'se zlikvidovala' : 'se zlikvidovaly' %> interním dokladem (<%= fioVysledek.interni %>), viz <a href="/ucetnictvi/interni-doklady">Interní doklady</a>.<% } %>
     <% if (fioVysledek.dodatecne) { %>Dodatečně <%= fioVysledek.dodatecne === 1 ? 'se spároval' : (fioVysledek.dodatecne <= 4 ? 'se spárovaly' : 'se spárovalo') %> <%= tvar(fioVysledek.dodatecne, 'starší pohyb', 'starší pohyby', 'starších pohybů') %>, faktura k <%= fioVysledek.dodatecne === 1 ? 'němu' : 'nim' %> přišla až po platbě.<% } %>
+    <% if (fioVysledek.odmeny) { %>S <%= fioVysledek.odmeny === 1 ? 'odměnou pletařce' : 'odměnami pletařkám' %> <%= fioVysledek.odmeny === 1 ? 'se spárovala' : (fioVysledek.odmeny <= 4 ? 'se spárovaly' : 'se spárovalo') %> <%= tvar(fioVysledek.odmeny, 'platba', 'platby', 'plateb') %>.<% } %>
   </div>
   <% } else if (fioVysledek.stav === 'pockat') { %>
   <div class="hlaska hlaska-info" role="status">Fio dovolí stáhnout jednou za 30 sekund a před chvílí se stahovalo. Zkuste to za půl minuty.</div>
@@ -82,7 +87,7 @@
   <%# Chyby všech tokenů jsou vidět na každém účtu, ať se vypršelý token eurového účtu nepřehlédne. %>
   <% fioTohotoUctu.filter(t => !t.chyba).forEach(t => { %>
   <p class="form-hint" style="margin-bottom:16px;">
-    Pohyby z Fio se stahují samy každých 10 minut a podle variabilního symbolu se párují s doklady: příjmy s vydanými, výdaje s přijatými fakturami (tam musí sedět i částka).
+    Pohyby z Fio se stahují samy každých 10 minut a podle variabilního symbolu se párují s doklady: příjmy s vydanými, výdaje s přijatými fakturami a odměnami pletařkám (tam musí sedět i částka).
     <% if (t.posledni_uspech_at) { %>Naposledy staženo <%= cas(t.posledni_uspech_at) %>.<% } %>
   </p>
   <% }) %>

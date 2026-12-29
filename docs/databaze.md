@@ -544,6 +544,14 @@ K práci pletařek (migrace 110), také jen s `vyrobni_kroky`:
 | `nabidka_priloha` | TEXT | Adresa PDF, které jde zákazníkovi s nabídkou na míru; `''` = nabídka bez přílohy |
 | `stitek_v_emailu` | BOOL | Podací štítek k hotovému kusu jde pletařce v příloze e-mailu; TRUE. FALSE = dostane jen číslo zásilky |
 
+K odměnám pletařek (migrace 117), také jen s `vyrobni_kroky`:
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `penezenka_odkaz` | TEXT | Adresa Peněženky v účtu pletařky na webu e-shopu, pro tlačítka v e-mailech. Zároveň vypínač: `''` = e-maily o Peněžence nemluví a neodchází výzva k údajům ani připomínky odměn |
+| `faktury_email` | TEXT | Kam má pletařka posílat vlastní fakturu; `''` = adresa pro odpovědi e-shopu |
+| `odmeny_predkontace`, `odmeny_cleneni_dph` | TEXT | Zkratky z POHODY pro doklady o odměně, nejvýš 20 znaků; `''` = jako ostatní doklady. Platí pro nové doklady, vystavené se nezmění |
+
 ### `poptavky_rozeslani`
 Příznaky rozeslání pletařkám, 1:1 k poptávce (migrace 066,
 `src/pletarky-rozeslani.js`). Do `poptavky` kvůli pletařkám nepřibyl žádný
@@ -1269,10 +1277,12 @@ Přístup: klíč `crm.pletarky` v `user_access`, seed z `crm.kontakty`
 (`ON CONFLICT DO NOTHING`). Oslovení pletařky poptávkami je
 v `poptavky_pletarky` (migrace 066, u Poptávek), její dotazy k zakázkám
 v `poptavky_otazky` (migrace 106), práce uložené v účtu
-v `pletarky_reference` (migrace 107) a souhlasy s podmínkami spolupráce
-v `pletarky_podminky` (migrace 109). Smazaný řádek profilu je vezme kaskádou,
+v `pletarky_reference` (migrace 107), souhlasy s podmínkami spolupráce
+v `pletarky_podminky` (migrace 109) a údaje k výplatě
+v `pletarky_vyplatni_udaje` (migrace 114). Smazaný řádek profilu je vezme kaskádou,
 záznam vyřazené pletařky nechá oslovení bez textu zpráv, dotazy a práce smaže;
 s rozpracovanou zakázkou smazání ani odvolání neprojde (`aktivni-zakazka`).
+Odměny (`pletarky_odmeny`, migrace 114) profil přežijí.
 
 ### `pletarky_podminky`
 Souhlasy pletařek s Podmínkami spolupráce (migrace 109,
@@ -1341,6 +1351,70 @@ Limity, druhy i to, kdo smí co, hlídá aplikace.
 Každá transakce, která sem píše, začíná zámkem řádku profilu (`pletarky`
 `FOR UPDATE`), potom jdou práce a nakonec přílohy. Název a popis jsou text
 pletařky, do logu ani historie nepatří.
+
+### `pletarky_vyplatni_udaje`
+Kam a na koho poslat pletařce odměnu, nejvýš jeden řádek na profil (migrace 114,
+`udajeKVyplate()`, `ulozUdaje()` a `ulozVyuctovani()` v `src/pletarky-odmeny.js`).
+Vyplní je pletařka v účtu e-shopu, nebo obsluha. Nic z nich nepatří do logu,
+historie, adresy stránky ani do chybové hlášky. Zápis zamyká profil jen
+`FOR SHARE`, aby nečekal na rozesílání poptávek, a potom tenhle řádek.
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `pletarka_id` | TEXT PK → pletarky (CASCADE) | |
+| `jmeno` | TEXT | Jméno na doklad |
+| `ulice`, `mesto`, `psc` | TEXT | Bez IČO bydliště, s IČO sídlo; `psc` = pět číslic bez mezery |
+| `narozeni` | DATE | Datum narození na Doklad o odměně; s IČO se neukládá |
+| `ucet` | TEXT | Český účet v jednom tvaru bez zbytečných nul, třeba `19-2000145399/0800` (`src/cislo-uctu.js`) |
+| `iban` | TEXT | Týž účet jako IBAN bez mezer, pro QR platbu |
+| `vyuctovani_at` | TIMESTAMPTZ | Od kdy za ni SEIL vystavuje vyúčtování. NULL = souhlas neplatí, bez ohledu na ostatní sloupce |
+| `vyuctovani_zneni` | TEXT | Datum znění souhlasu (`YYYY-MM-DD`), texty drží web e-shopu. Zůstává i po zrušení |
+| `vyuctovani_zruseno_at` | TIMESTAMPTZ | Kdy souhlas naposled zrušila; lhůta na vlastní fakturu běží nejdřív od toho dne (`fakturaDo()`) |
+| `ucet_zmenen_at` | TIMESTAMPTZ | Kdy se vyplněné číslo účtu naposled změnilo na jiné. První vyplnění ani totéž číslo změna není, NULL = nikdy |
+| `rada` | INT UNIQUE | Číslo pletařky v řadě vyúčtování ze sekvence `pletarky_rada_seq`, dostane ho s prvním vyúčtováním. Vydané číslo se nevrací: kdo se zaregistruje podruhé, dostane nové |
+| `zmeneno_at` | TIMESTAMPTZ | Poslední změna řádku. Podle ní se pozná stránka, která ukazovala starší údaje, proto se porovnává jako text i s mikrosekundami |
+
+### `pletarky_odmeny`
+Odměny za zakázky, jeden řádek na zakázku: jedna částka, jeden doklad, jedna
+platba (migrace 114, pravidla v `src/pletarky-vyplata.js`). Doklad se drží deset
+let a má přežít profil, oslovení, poptávku i kontakt, proto na ně řádek ukazuje
+bez cizích klíčů a nese opis všeho, co na dokladu stojí.
+
+Že je odměna zaplacená, v řádku nestojí: den platby se čte z pohybu v bance, se
+kterým je doklad spárovaný, a teprve bez něj z `vyplaceno_dne`. Ví to jediné
+místo, `vyplacenoSql()`. Stav Zaplacena ani den úhrady z POHODY platba nejsou.
+
+| Sloupec | Typ | Popis |
+|---|---|---|
+| `id` | BIGINT PK | `GENERATED ALWAYS AS IDENTITY` |
+| `public_id` | TEXT UNIQUE | |
+| `shop_id`, `contact_id` | INT, TEXT | E-shop a účet na webu, podle nich hledá odměny Peněženka, i po zrušení registrace |
+| `pletarka_id`, `osloveni_id`, `poptavka_id` | TEXT, BIGINT, TEXT | Jen k dohledání |
+| `poptavka_cislo`, `nazev` | TEXT | Číslo poptávky a co uplést |
+| `stav` | TEXT | `schvalena`, `storno` (zrušená, zakázka může dostat novou), `neni` (pletařka za zakázku nic nedostane); CHECK |
+| `druh` | TEXT | `doklad` (Doklad o odměně), `vyuctovani`, `faktura` (její vlastní), `drive` (zaplacená mimo Peněženku); NULL jen u řádku, který vznikl jako `neni` (CHECK) |
+| `cislo`, `vs` | TEXT | Číslo dokladu a variabilní symbol. Číst odsud, číslo faktury import z POHODY přepisuje |
+| `castka`, `k_vyplate` | NUMERIC(12,2) | Odměna bez DPH a kolik přijde na účet, u plátce DPH i s daní; CHECK: ne záporné |
+| `duvod` | TEXT | Proč jiná částka nebo nic. Jen pro obsluhu, do e-shopu nikdy |
+| `predmet` | TEXT | Za co odměna je, jak stojí na dokladu |
+| `predano` | DATE | Den předání kusu dopravci, bez něj den převzetí zákazníkem |
+| `vystaveno`, `splatnost` | DATE | |
+| `prijemce` | JSONB | Snímek příjemce v den schválení, vždycky aspoň `jmeno`; pozdější změna údajů ho nemění |
+| `receipt_id` | INT → receipts (RESTRICT) | Účtenka s nákladem odměny (klíč v migraci 115) |
+| `invoice_id` | TEXT → accounting_invoices (RESTRICT) | Přijatá faktura s nákladem odměny (klíč v migraci 116) |
+| `vyplaceno_dne`, `vyplaceno_duvod` | DATE, TEXT | Den platby, kterou s dokladem spárovat nejde, a proč; u `drive` den vždycky |
+| `nesouhlas_text`, `nesouhlas_at` | TEXT, TIMESTAMPTZ | Co podle pletařky v dokladu nesedí; čas NULL = nic, nebo je to vyřízené |
+| `schvalil`, `schvaleno_at` | INT, TIMESTAMPTZ | Kdo řádek založil a kdy, i u `drive` a `neni`; `users.id` bez cizího klíče |
+| `zrusil`, `zruseno_at`, `duvod_zruseni` | INT, TIMESTAMPTZ, TEXT | |
+| `odeslano_at` | TIMESTAMPTZ | Kdy odešel e-mail s dokladem |
+| `pokus_at`, `pokusu`, `chyba` | TIMESTAMPTZ, SMALLINT, TEXT | Pokusy dokončit doklad (PDF a e-mail); `pokus_at` je zároveň zábor |
+| `created_at` | TIMESTAMPTZ | |
+
+Indexy: UNIQUE `(osloveni_id)` mimo `storno` = nejvýš jedna platná odměna na
+zakázku; UNIQUE `(cislo)` u dokladů, které vystavuje systém (`doklad`,
+`vyuctovani`); UNIQUE `(receipt_id)` a `(invoice_id)` mimo `storno` a `drive` =
+jeden doklad patří jedné odměně, jen doklad z doby před Peněženkou smí nést víc
+zakázek; `(contact_id, shop_id)`, `(poptavka_id)`.
 
 ### `pletarky_airtable`
 ID záznamů z Airtable, které převzal import pletařek 7. 12. 2026 (migrace 065),
@@ -1469,11 +1543,11 @@ IČO index nezná, hlídá ji aplikace, viz `docs/moduly.md`.
 
 | Sloupec | Typ | Popis |
 |---|---|---|
-| `druh` | TEXT | `PF` přijaté faktury, `UC` účtenky |
+| `druh` | TEXT | `PF` přijaté faktury, `UC` účtenky, `OD` Doklady o odměně, `VU<číslo pletařky>` její vyúčtování (`src/pletarky-odmeny.js`) |
 | `rok` | INT | Poslední dvě číslice roku z data dokladu |
 | `posledni` | INT | Poslední přidělené pořadí |
 
-Číslo přiděluje trigger při INSERT a při opravě data na dokladu bez čísla, takže ho dostane každá cesta založení (Disk, formulář, importní skripty). Čítač se mění ve stejné transakci jako doklad, nepovedené založení číslo nespotřebuje. Přidělené číslo se opravou data nemění. Doklady starší než 1. 1. 2026 číslo nemají.
+Číslo `PF` a `UC` přiděluje trigger při INSERT a při opravě data na dokladu bez čísla, takže ho dostane každá cesta založení (Disk, formulář, importní skripty). Čítač se mění ve stejné transakci jako doklad, nepovedené založení číslo nespotřebuje. Přidělené číslo se opravou data nemění. Doklady starší než 1. 1. 2026 číslo nemají.
 
 ### `gdrive_soubory`
 Doklady, které automatický import viděl na Google Disku (`src/gdrive-import.js`).
@@ -1632,7 +1706,7 @@ Bankovní pohyby.
 | `matched_invoice_id` | INT → accounting_invoices | Spárovaná faktura |
 | `matched_receipt_id` | INT → receipts | Spárovaná účtenka |
 | `matched_interni_doklad_id` | INT → interni_doklady | Interní doklad, který pohyb zlikvidoval (výplata Zásilkovny, Stripe; `src/interni-doklady.js`, migrace 097) |
-| `matched_by` | INT → users | Kdo pohyb ručně spároval nebo zlikvidoval interním dokladem; bez dokladu kdo párování nebo interní doklad zrušil: takový pohyb dodatečné párování po stažení z Fio (`sparujNezlikvidovane`) přeskočí, spárovat jde jen ručně. Pohyb se zrušeným interním dokladem přeskočí i bez značky (zrušení skriptem bez uživatele) |
+| `matched_by` | INT → users | Kdo pohyb ručně spároval nebo zlikvidoval interním dokladem; bez dokladu kdo párování nebo interní doklad zrušil: takový pohyb dodatečné párování po stažení z Fio (`sparujNezlikvidovane`, `sparujOdmeny`) přeskočí, spárovat jde jen ručně. Pohyb se zrušeným interním dokladem přeskočí i bez značky (zrušení skriptem bez uživatele) |
 | `import_id` | INT → accounting_bank_imports | |
 
 ---
@@ -1655,6 +1729,7 @@ Bankovní pohyby.
 | `payment_method` | TEXT | Hotovost / Karta / Převodem – určuje agendu v POHODĚ |
 | `vat_deductible` | BOOL | Nárok na odpočet DPH; u reprezentace vždy `FALSE` |
 | `pohoda_exported_at` | TIMESTAMPTZ | Poslední export do POHODY (ochrana před duplicitou) |
+| `pohoda_cleneni_dph` | TEXT | Zkratka členění DPH z POHODY jako u faktur (migrace 115), z nastavení odměn e-shopu; `''` = export ji neposílá. Předkontaci nese `account_debit` |
 | `internal_number` | TEXT UNIQUE | Interní číslo `UC26-0001`, viz `interni_rady` |
 | `attachment_path` | TEXT | Foto / PDF dokladu v `data/media/` (viz `src/attachments.js`) |
 | `attachment_mime` | TEXT | `image/jpeg`, `application/pdf`, … |

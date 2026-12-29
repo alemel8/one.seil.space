@@ -17,6 +17,7 @@ import { extractInvoiceData, importujSoubor, MAX_POKUSU } from '../gdrive-import
 import { nahratBrzy, stavNahrani } from '../gdrive-nahravani.js';
 import { shodaBezIco } from '../prijata-faktura.js';
 import { parametr, strankovani, VELIKOSTI } from '../strankovani.js';
+import { jeVerejneId } from '../verejne-id.js';
 import { bezpecnyNavrat } from '../navrat.js';
 import { zalozka } from '../zalozky.js';
 import { filtrDokladu, podminkyFiltru } from '../filtr-dokladu.js';
@@ -30,6 +31,7 @@ import { eshopyVRozsahu, jeOmezeny, rozsahEshopu, vidiEshop, vRozsahu } from '..
 import { cilPrijateFaktury, popisPravidel } from '../cil-prijate-faktury.js';
 import { doplnDodavateleTise, zmenaDodavatele } from '../dodavatel-faktury.js';
 import { dokladFaktury, dokladyPoplatku } from '../interni-doklady.js';
+import { KODY_DOKLADU_ODMENY, VETY_DOKLADU_ODMENY, meniZamcene, vazbaFaktury, vazbaFakturySql } from '../doklad-odmeny.js';
 import { balikPoPripojeniPohybu } from '../balik-po-zaplaceni.js';
 import { potvrzeniPoPripojeniPohybu } from '../potvrzeni-platby.js';
 import {
@@ -91,9 +93,15 @@ function vatDeductibleFrom(body) {
 // stejně zkrátí na 20 znaků (src/pohoda.js), tak ať detail ukazuje, co odejde.
 // Routy ji ukládají jen, když ji formulář posílá: starší formulář bez pole
 // ji nesmí smazat.
-function zkratkaPohody(v) {
+export function zkratkaPohody(v) {
   return String(v ?? '').trim().slice(0, 20);
 }
+
+// Faktura u odměny pletařky (src/doklad-odmeny.js): kód do adresy → věta.
+const FAKTURA_ODMENY = {
+  [KODY_DOKLADU_ODMENY.nas]:       VETY_DOKLADU_ODMENY.nas,
+  [KODY_DOKLADU_ODMENY.prirazeny]: VETY_DOKLADU_ODMENY.prirazeny,
+};
 
 // Hlášky detailu přijaté faktury podle ?error=. Text nikdy nejde z adresy.
 const CHYBY_PRIJATE = {
@@ -101,6 +109,7 @@ const CHYBY_PRIJATE = {
   duplicita: 'Faktura s tímto číslem už v systému je, a to od stejného dodavatele. Zkontrolujte číslo a IČO nebo název dodavatele.',
   datum: 'Vyplňte platné datum přijetí a splatnosti.',
   eshop: 'Vyberte e-shop, ke kterému faktura patří (jen z vašich e-shopů).',
+  ...FAKTURA_ODMENY,
   // Vydané objednávky zboží k faktuře (migrace 083).
   ...PREKAZKY_FAKTURY_K_NAKUPU,
 };
@@ -803,6 +812,7 @@ const PROC_NELZE_SMAZAT = {
   podklad:    'Doklad je navázaný na vydanou objednávku.',
   zalohova:   'Ze zálohové faktury už vznikla vydaná faktura.',
   dobropis:   'K faktuře je vystavený dobropis. Nejdřív smažte dobropis.',
+  ...FAKTURA_ODMENY,
 };
 
 /**
@@ -810,7 +820,8 @@ const PROC_NELZE_SMAZAT = {
  * nejsou (rozhodnutí 5. 12. 2026): doklady vznikají v One SEIL, do POHODY jde jen XML
  * a smazání v POHODĚ si hlídá majitel; objednávka zůstane a fakturu k ní jde vystavit
  * znovu. Potvrzení na detailu na obojí upozorní. Spárovanou platbu nebo podklad by
- * cizí klíč potichu odvázal a zůstaly by vést k dokladu, který není.
+ * cizí klíč potichu odvázal a zůstaly by vést k dokladu, který není. Faktura
+ * u odměny pletařky je první: vyúčtování nejde smazat nikdy, ani po odpárování.
  */
 async function prekazkaSmazani(sql, invoice) {
   const [vazby] = await sql`
@@ -818,8 +829,10 @@ async function prekazkaSmazani(sql, invoice) {
       EXISTS (SELECT 1 FROM accounting_bank_transactions WHERE matched_invoice_id = ${invoice.id}) AS banka,
       EXISTS (SELECT 1 FROM hr_work_reports WHERE invoice_id = ${invoice.id}) AS podklad,
       EXISTS (SELECT 1 FROM accounting_invoices WHERE proforma_invoice_id = ${invoice.id}) AS zalohova,
-      EXISTS (SELECT 1 FROM accounting_invoices WHERE opravuje_invoice_id = ${invoice.id}) AS dobropis
+      EXISTS (SELECT 1 FROM accounting_invoices WHERE opravuje_invoice_id = ${invoice.id}) AS dobropis,
+      ${vazbaFakturySql(sql, invoice.id)} AS odmena
   `;
+  if (vazby.odmena) return KODY_DOKLADU_ODMENY[vazby.odmena];
   if (vazby.banka || invoice.bank_transaction_id) return 'banka';
   if (vazby.podklad) return 'podklad';
   if (vazby.zalohova) return 'zalohova';
@@ -938,6 +951,7 @@ function vysledekMazani(request) {
   return {
     smazano: pocetZAdresy(request.query.smazano),
     nesmazano: pocetZAdresy(request.query.nesmazano),
+    uOdmeny: pocetZAdresy(request.query.uOdmeny),
     mazatHromadne: Boolean(request.user?.can(pravo)),
     navrat: request.url,
     // Hromadné upomínky (POST …/upominky-vybrane): počty pro hlášku.
@@ -946,13 +960,13 @@ function vysledekMazani(request) {
   };
 }
 
-/** Adresa seznamu s počty po hromadném smazání; filtr a stránka zůstanou. */
-function sVysledkem(navrat, { smazano, nesmazano }) {
+/** Adresa seznamu s počty po hromadném smazání (uOdmeny = kolik z nesmazaných drží odměna pletařky); filtr a stránka zůstanou. */
+function sVysledkem(navrat, { smazano, nesmazano, uOdmeny = 0 }) {
   const url = new URL(navrat, 'http://seznam.invalid');
-  url.searchParams.delete('smazano');
-  url.searchParams.delete('nesmazano');
-  if (smazano) url.searchParams.set('smazano', String(smazano));
-  if (nesmazano) url.searchParams.set('nesmazano', String(nesmazano));
+  for (const [nazev, pocet] of Object.entries({ smazano, nesmazano, uOdmeny })) {
+    url.searchParams.delete(nazev);
+    if (pocet) url.searchParams.set(nazev, String(pocet));
+  }
   return url.pathname + url.search;
 }
 
@@ -1725,7 +1739,9 @@ export default async function invoicesRoutes(fastify) {
 
   // ── Detail přijaté faktury ───────────────────────────────────
   fastify.get('/ucetnictvi/prijate-faktury/:id', async (request, reply) => {
-    const [invoice] = await sql`SELECT * FROM accounting_invoices WHERE id = ${request.params.id} AND type = 'received'`;
+    const [invoice] = await sql`
+      SELECT *, ${vazbaFakturySql(sql, sql`accounting_invoices.id`)} AS vazba_odmeny
+        FROM accounting_invoices WHERE id = ${request.params.id} AND type = 'received'`;
     if (!invoice) return reply.code(404).send('Faktura nenalezena');
     markMissingAttachments([invoice]);
     // Firma dodavatele v CRM (src/dodavatel-faktury.js), odkaz jen s právem na Firmy.
@@ -1776,6 +1792,9 @@ export default async function invoicesRoutes(fastify) {
       error: CHYBY_PRIJATE[request.query.error] || null,
       nelzeSmazat: PROC_NELZE_SMAZAT[await prekazkaSmazani(sql, invoice)] || null,
       chybaSmazani: PROC_NELZE_SMAZAT[request.query.smazatError] || null,
+      vetaOdmeny: VETY_DOKLADU_ODMENY[invoice.vazba_odmeny] ?? null,
+      // Zlikvidovat bankou platbou, která na odměnu nesedí (src/routes/accounting.js).
+      nesediOdmena: jeVerejneId(parametr(request.query.nesedi)) ? parametr(request.query.nesedi) : null,
       rezimUprav: rezimUprav(request.query),
       // Druhý směr synchronizace s Diskem (src/gdrive-nahravani.js).
       naDisk: stavNahrani(invoice, (await sql`SELECT gdrive_nahravat_od FROM company_settings LIMIT 1`)[0]),
@@ -1818,11 +1837,18 @@ export default async function invoicesRoutes(fastify) {
     return reply.redirect(navratNaObjednavky(invoice.id, 'saved=1'));
   });
 
+  // Faktura u odměny pletařky (src/doklad-odmeny.js): u vyúčtování se uloží jen
+  // předkontace, členění DPH a poznámka, u přiřazené nejde změnit částka ani měna.
   fastify.post('/ucetnictvi/prijate-faktury/:id/upravit', async (request, reply) => {
     const b = request.body || {};
-    const amount      = parseFloat(b.amount     || 0);
-    const vatAmount   = parseFloat(b.vat_amount || 0);
-    const totalAmount = b.total_amount ? parseFloat(b.total_amount) : (amount + vatAmount);
+    // Vyúčtováním faktura je od založení, na zámek se čekat nemusí.
+    if (await vazbaFaktury(sql, request.params.id) === 'nas') {
+      const zmeny = {};
+      for (const pole of ['pohoda_predkontace', 'pohoda_cleneni_dph']) if (b[pole] !== undefined) zmeny[pole] = zkratkaPohody(b[pole]);
+      for (const pole of ['account_debit', 'account_credit', 'notes']) if (b[pole] !== undefined) zmeny[pole] = String(b[pole] ?? '').trim();
+      await sql`UPDATE accounting_invoices SET ${sql({ ...zmeny, modified_at: new Date() })} WHERE id = ${request.params.id} AND type = 'received'`;
+      return reply.redirect(`/ucetnictvi/prijate-faktury/${request.params.id}?saved=1`);
+    }
     const zpetSChybou = (kod) => reply.redirect(`/ucetnictvi/prijate-faktury/${request.params.id}?error=${kod}&upravit=1`);
     // Prázdné nebo s překlepem v roce by postgres.js odmítl chybou 500 a tichá
     // náhrada dneškem by zkreslila účetní datum. jenDatum odmítne i 30. 2.
@@ -1846,34 +1872,50 @@ export default async function invoicesRoutes(fastify) {
     // Jiné IČO nebo DIČ je jiný dodavatel: firma v CRM se určí znovu (níž).
     const jinyDodavatel = Boolean(pred) && zmenaDodavatele(pred, { ico, dic: b.supplier_dic });
     try {
-      await sql`
-        UPDATE accounting_invoices SET
-          ${jinyDodavatel ? sql`crm_company_id = NULL,` : sql``}
-          number           = ${cislo},
-          supplier         = ${dodavatel},
-          supplier_ico     = ${ico || null},
-          supplier_dic     = ${(b.supplier_dic||'').trim()},
-          supplier_address = ${(b.supplier_address||'').trim()},
-          supplier_city    = ${(b.supplier_city||'').trim()},
-          supplier_zip     = ${(b.supplier_zip||'').trim()},
-          supplier_country = ${(b.supplier_country||'Česká republika').trim()},
-          amount           = ${amount},
-          vat_amount       = ${vatAmount},
-          total_amount     = ${totalAmount},
-          currency         = ${b.currency || 'CZK'},
-          issue_date       = ${issueDate},
-          due_date         = ${b.due_date || null},
-          notes            = ${(b.notes||'').trim()},
-          account_debit    = ${(b.account_debit||'').trim()},
-          account_credit   = ${(b.account_credit||'').trim()},
-          ${b.pohoda_predkontace !== undefined ? sql`pohoda_predkontace = ${zkratkaPohody(b.pohoda_predkontace)},` : sql``}
-          ${b.pohoda_cleneni_dph !== undefined ? sql`pohoda_cleneni_dph = ${zkratkaPohody(b.pohoda_cleneni_dph)},` : sql``}
-          vat_deductible   = ${vatDeductibleFrom(b)},
-          ${projekt !== undefined ? sql`project_id = ${projekt},` : sql``}
-          ${eshop !== undefined ? sql`shop_id = ${eshop},` : sql``}
-          modified_at      = NOW()
-        WHERE id = ${request.params.id} AND type = 'received'
-      `;
+      const chyba = await sql.begin(async (tx) => {
+        // Jestli je u odměny, se zjistí až pod zámkem: ta si fakturu zamyká, než si ji přiřadí.
+        const [ted] = await tx`
+          SELECT amount, vat_amount, total_amount, currency, status FROM accounting_invoices WHERE id = ${request.params.id} AND type = 'received' FOR UPDATE
+        `;
+        const vazba = ted ? await vazbaFaktury(tx, request.params.id) : null;
+        // Zamčená pole formulář přiřazené faktury neposílá, platí uložené hodnoty.
+        if (vazba) for (const pole of ['amount', 'vat_amount', 'total_amount', 'currency']) b[pole] ??= ted[pole];
+        const amount      = parseFloat(b.amount     || 0);
+        const vatAmount   = parseFloat(b.vat_amount || 0);
+        const totalAmount = b.total_amount ? parseFloat(b.total_amount) : (amount + vatAmount);
+        const currency    = String(b.currency || 'CZK');
+        if (vazba && meniZamcene(ted, { amount, vat_amount: vatAmount, total_amount: totalAmount, currency })) return KODY_DOKLADU_ODMENY[vazba];
+        await tx`
+          UPDATE accounting_invoices SET
+            ${jinyDodavatel ? tx`crm_company_id = NULL,` : tx``}
+            number           = ${cislo},
+            supplier         = ${dodavatel},
+            supplier_ico     = ${ico || null},
+            supplier_dic     = ${(b.supplier_dic||'').trim()},
+            supplier_address = ${(b.supplier_address||'').trim()},
+            supplier_city    = ${(b.supplier_city||'').trim()},
+            supplier_zip     = ${(b.supplier_zip||'').trim()},
+            supplier_country = ${(b.supplier_country||'Česká republika').trim()},
+            amount           = ${amount},
+            vat_amount       = ${vatAmount},
+            total_amount     = ${totalAmount},
+            currency         = ${currency},
+            issue_date       = ${issueDate},
+            due_date         = ${b.due_date || null},
+            notes            = ${(b.notes||'').trim()},
+            account_debit    = ${(b.account_debit||'').trim()},
+            account_credit   = ${(b.account_credit||'').trim()},
+            ${b.pohoda_predkontace !== undefined ? tx`pohoda_predkontace = ${zkratkaPohody(b.pohoda_predkontace)},` : tx``}
+            ${b.pohoda_cleneni_dph !== undefined ? tx`pohoda_cleneni_dph = ${zkratkaPohody(b.pohoda_cleneni_dph)},` : tx``}
+            vat_deductible   = ${vatDeductibleFrom(b)},
+            ${projekt !== undefined ? tx`project_id = ${projekt},` : tx``}
+            ${eshop !== undefined ? tx`shop_id = ${eshop},` : tx``}
+            modified_at      = NOW()
+          WHERE id = ${request.params.id} AND type = 'received'
+        `;
+        return null;
+      });
+      if (chyba) return zpetSChybou(chyba);
     } catch (err) {
       if (err.code === '23505') return zpetSChybou('duplicita'); // unique_violation: číslo a dodavatel, migrace 045
       throw err;
@@ -1904,10 +1946,11 @@ export default async function invoicesRoutes(fastify) {
                      AND ${vRozsahu(sql, request.user, sql`shop_id`)}`
       : [];
     faktury.sort((a, b) => String(b.internal_number ?? '').localeCompare(String(a.internal_number ?? ''), 'cs', { numeric: true }));
-    const pocty = { smazano: 0, nesmazano: 0 };
+    const pocty = { smazano: 0, nesmazano: 0, uOdmeny: 0 };
     for (const f of faktury) {
       const v = await smazPrijatouFakturu(sql, f.id, request);
       if (v) pocty[v.prekazka ? 'nesmazano' : 'smazano']++;
+      if (v?.prekazka in FAKTURA_ODMENY) pocty.uOdmeny++;
     }
     return reply.redirect(sVysledkem(bezpecnyNavrat(request.body?.navrat, '/ucetnictvi/prijate-faktury'), pocty));
   });
@@ -1928,7 +1971,7 @@ export default async function invoicesRoutes(fastify) {
     const [{ count }] = await sql`SELECT COUNT(*)::int AS count FROM accounting_invoices ${where}`;
     const strany = strankovani({ cesta: '/ucetnictvi/prijate-faktury', query: request.query, celkem: count, zachovat: [...filtr.zachovat, 'status'] });
     const invoices = await sql`
-      SELECT * FROM accounting_invoices ${where}
+      SELECT *, ${vazbaFakturySql(sql, sql`accounting_invoices.id`)} AS vazba_odmeny FROM accounting_invoices ${where}
       ORDER BY issue_date DESC, created_at DESC, id DESC
       LIMIT ${strany.naStranku} OFFSET ${strany.offset}
     `;
@@ -2191,6 +2234,8 @@ export default async function invoicesRoutes(fastify) {
     if (!data) return reply.code(400).send({ error: 'Žádný soubor nebyl nahrán.' });
     const mime = data.mimetype || '';
     if (!isSupportedMime(mime)) return reply.code(400).send({ error: 'Podporujeme jen PDF nebo obrázek.' });
+    // Vyúčtování má i pletařka, jeho PDF se nemění.
+    if (await vazbaFaktury(sql, request.params.id) === 'nas') return reply.code(409).send({ error: VETY_DOKLADU_ODMENY.nas });
 
     const buf = await data.toBuffer();
     let saved;
@@ -2259,13 +2304,22 @@ export default async function invoicesRoutes(fastify) {
     return reply.send('﻿' + header + '\n' + rows);
   });
 
+  // U vyúčtování k odměně pletařky je stav úhrada: mění ho jen Odměny a banka.
+  // Přiřazená faktura nejde stornovat, dokud u odměny je.
   fastify.post('/ucetnictvi/prijate-faktury/:id/stav', async (request, reply) => {
     const { status, redirect_to } = request.body || {};
     if (!STATUSES_RECEIVED.includes(status)) return reply.code(400).send('Neplatný stav');
-    const updates = [sql`status = ${status}`, sql`modified_at = NOW()`];
-    if (status === 'Zaplacena') updates.push(sql`paid_date = CURRENT_DATE`);
-    // Jen přijatá: podle id by šlo přepnout i vydanou nebo zálohovku.
-    await sql`UPDATE accounting_invoices SET ${updates.reduce((a, b) => sql`${a}, ${b}`)} WHERE id = ${request.params.id} AND type = 'received'`;
+    const chyba = await sql.begin(async (tx) => {
+      const [ted] = await tx`SELECT id FROM accounting_invoices WHERE id = ${request.params.id} AND type = 'received' FOR UPDATE`;
+      const vazba = ted ? await vazbaFaktury(tx, ted.id) : null;
+      if (vazba === 'nas' || (vazba && status === 'Storno')) return KODY_DOKLADU_ODMENY[vazba];
+      const updates = [tx`status = ${status}`, tx`modified_at = NOW()`];
+      if (status === 'Zaplacena') updates.push(tx`paid_date = CURRENT_DATE`);
+      // Jen přijatá: podle id by šlo přepnout i vydanou nebo zálohovku.
+      await tx`UPDATE accounting_invoices SET ${updates.reduce((a, b) => tx`${a}, ${b}`)} WHERE id = ${request.params.id} AND type = 'received'`;
+      return null;
+    });
+    if (chyba) return reply.redirect(`/ucetnictvi/prijate-faktury/${request.params.id}?error=${chyba}`);
     return reply.redirect(bezpecnyNavrat(redirect_to, `/ucetnictvi/prijate-faktury/${request.params.id}`));
   });
 

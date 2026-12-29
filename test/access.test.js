@@ -39,7 +39,7 @@ describe('strom Účetnictví', () => {
   const listyStromu = strom => strom.flatMap(u => (druhUzlu(u) === 'skupina' ? u.items : [u]))
     .filter(u => druhUzlu(u) === 'list');
 
-  test('menu má tři úrovně: Finanční přehled, Poptávky, Nabídky, Objednávky, Faktury, Účtenky, Banka, Interní doklady', () => {
+  test('menu má tři úrovně: Finanční přehled, Poptávky, Nabídky, Objednávky, Faktury, Účtenky, Banka, Interní doklady, Odměny pletařkám', () => {
     const tvar = ucetnictvi.strom.map(u => (druhUzlu(u) === 'skupina'
       ? [u.skupina, u.label, u.items.map(v => v.key ?? v.odkaz)]
       : u.key ?? u.odkaz));
@@ -52,6 +52,7 @@ describe('strom Účetnictví', () => {
       'ucetnictvi.uctenky',
       'ucetnictvi.banka',
       'ucetnictvi.interni-doklady',
+      'ucetnictvi.odmeny-pletarek',
     ]);
   });
 
@@ -66,7 +67,7 @@ describe('strom Účetnictví', () => {
       'ucetnictvi.prehled', 'ucetnictvi.poptavky', 'ucetnictvi.vydane-poptavky', 'ucetnictvi.prijate-nabidky', 'ucetnictvi.vydane-nabidky',
       'ucetnictvi.objednavky', 'ucetnictvi.vydane-objednavky', 'ucetnictvi.vydane-objednavky-zbozi',
       'ucetnictvi.prijate-faktury', 'ucetnictvi.vydane-faktury', 'ucetnictvi.upominky',
-      'ucetnictvi.uctenky', 'ucetnictvi.banka',
+      'ucetnictvi.uctenky', 'ucetnictvi.banka', 'ucetnictvi.odmeny-pletarek',
     ]);
   });
 
@@ -88,8 +89,9 @@ describe('strom Účetnictví', () => {
     // (prace.prehled, monitoring.prehled, crm.prehled, obchod.prehled, bez migrace),
     // marketing.rozesilky (práva z Přehledu, migrace 088),
     // ucetnictvi.vydane-objednavky-zbozi (práva z Přijatých faktur, migrace 080),
-    // prace.ukoly-vse (podprávo Všechny úkoly, defaultDeny, bez migrace).
-    assert.equal(VERZE_KATALOGU, 'fa87d764346b');
+    // prace.ukoly-vse (podprávo Všechny úkoly, defaultDeny, bez migrace),
+    // ucetnictvi.odmeny-pletarek (defaultDeny, bez migrace).
+    assert.equal(VERZE_KATALOGU, '16a19f0564cc');
   });
 
   test('žádné zpětné odkazy: list ve skupině nese jen její klíč a popisek', () => {
@@ -143,6 +145,7 @@ describe('strom Účetnictví', () => {
     assert.ok(!FINANCNI_KLICE.includes('ucetnictvi.vydane-nabidky'), 'nabídky Finanční přehled neotevřou');
     assert.ok(!FINANCNI_KLICE.includes('ucetnictvi.vydane-poptavky'), 'nákup Finanční přehled neotevře');
     assert.ok(!FINANCNI_KLICE.includes('ucetnictvi.prijate-nabidky'), 'nákup Finanční přehled neotevře');
+    assert.ok(!FINANCNI_KLICE.includes('ucetnictvi.odmeny-pletarek'), 'odměny Finanční přehled neotevřou');
   });
 
   test('seznam poptávek se jmenuje Přijaté poptávky ve skupině Poptávky, klíč i adresa zůstaly', () => {
@@ -307,6 +310,21 @@ describe('vyhodnocení práv', () => {
     assert.equal(isAllowed(uzivatel({ 'lide.mzdy': true }), 'lide.mzdy'), false);
   });
 
+  test('Odměny pletařkám vidí jen člověk s uloženým právem, omezený na podprojekty ani s ním', () => {
+    const odmeny = 'ucetnictvi.odmeny-pletarek';
+    // Výdělky, účty a data narození: ani správce je nevidí jen proto, že je správce.
+    for (const kdo of [spravce(), uzivatel(), uzivatel({ 'ucetnictvi.uctenky': true }), null]) assert.equal(isAllowed(kdo, odmeny), false);
+    for (const kdo of [spravce, uzivatel]) {
+      assert.equal(isAllowed(kdo({ [odmeny]: true }), odmeny), true);
+      assert.equal(isAllowed(kdo({ [odmeny]: false }), odmeny), false);
+    }
+    assert.equal(isAllowed({ ...uzivatel({ [odmeny]: true }), jen_vybrane_eshopy: true }, odmeny), false);
+    // Strážce rout hlídá tímtéž právem i všechno pod seznamem.
+    for (const cesta of ['/ucetnictvi/odmeny-pletarek', '/ucetnictvi/odmeny-pletarek/abc/soubor', '/ucetnictvi/odmeny-pletarek/schvalit/5']) {
+      assert.equal(matchAccessItem(cesta)?.key, odmeny, cesta);
+    }
+  });
+
   test('podpráva platí jen se svou položkou, jen pro správce a jen vědomě zaškrtnutá', () => {
     const vse = 'ucetnictvi.poptavky-vse';
     // Všechny systémy (jednatel): bez uloženého záznamu je nemá ani správce.
@@ -391,7 +409,9 @@ describe('katalog odpovídá skutečným routám', () => {
     const chybi = ACCESS_ITEMS
       .filter(i => !registrovane.has(i.path))
       .map(i => `${i.key} → ${i.path}`);
-    assert.deepEqual(chybi, [], 'katalog slibuje cesty, které nikam nevedou');
+    // Právo na odměny už potřebuje PDF Dokladu o odměně v Účtenkách, stránka zatím
+    // nestojí. S její routou patří sem zase prázdný seznam.
+    assert.deepEqual(chybi, ['ucetnictvi.odmeny-pletarek → /ucetnictvi/odmeny-pletarek'], 'katalog slibuje cesty, které nikam nevedou');
   });
 
   test('každý odkaz menu má registrovanou routu', () => {

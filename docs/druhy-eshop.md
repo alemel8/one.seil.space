@@ -155,6 +155,19 @@ z kroku 4 a v záložce **Poptávky** nic nepotřebuje, kromě těchto voleb:
   jsou: bez odkazu na podmínky neodchází závazné potvrzení
   ([moduly.md](moduly.md)) a nabídka zakázky na míru s přílohou, která nejde
   stáhnout, neodejde.
+- **Odměny pletařkám** (jen u e-shopu s výrobními kroky, všechno výchozí
+  prázdné):
+  - **Odkaz do Peněženky**: stránka v účtu pletařky na webu e-shopu, třeba
+    `https://dilnavlnenka.cz/muj-ucet/penezenka`, se stejnými pravidly jako
+    odkaz do účtu. Je to zároveň vypínač: dokud je prázdný, e-maily o Peněžence
+    nemluví a neodchází výzva k údajům ani připomínky odměn. Vyplňte ho až
+    nakonec, když je Peněženka na webu a odměny zaplacené dřív jsou zapsané
+    přes Už vyplaceno. Vymazáním se e-maily vrátí k podobě bez Peněženky.
+  - **E-mail pro faktury pletařek**: kam posílají fakturu ty, které si ji
+    vystavují samy. Prázdný znamená adresu pro odpovědi e-shopu.
+  - **Předkontace a členění DPH odměn v POHODĚ**: zkratky, které řekne účetní,
+    nejvýš 20 znaků. Dostanou je nové doklady o odměně, vystavené se nezmění.
+    Prázdné znamená jako u ostatních dokladů.
 - **Uchovat poptávku bez objednávky**: kolik měsíců od přijetí (výchozí 12),
   potom se poptávka ukáže v záložce Ke smazání.
 

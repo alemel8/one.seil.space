@@ -12,6 +12,9 @@ import { doplnHistorii, HISTORIE_OD, stahniZFio, stavFio, tokenyFio } from '../f
 import { hodnotaParu, NAVRH_OD, navrhLikvidace, pohybyKDokladu, prectiPary, provedLikvidaci } from '../zpetna-likvidace.js';
 import { balikPoPripojeniPohybu } from '../balik-po-zaplaceni.js';
 import { potvrzeniPoPripojeniPohybu } from '../potvrzeni-platby.js';
+import { nesediSOdmenou, odpojPlatbuOdFaktury } from '../pletarky-odmeny.js';
+import { zrusenaOdmenaSql } from '../doklad-odmeny.js';
+import { jeVerejneId } from '../verejne-id.js';
 
 // Pozn: vydané a přijaté faktury jsou v src/routes/invoices.js
 // Tento soubor spravuje bankovní záznamy, manuální položky, webhook banky
@@ -45,6 +48,13 @@ export const vybranyUcet = (ucty, hodnota) => ucty.find(u => String(u.id) === St
 
 /** Adresa seznamu účtu: výchozí účet bez parametru, ať staré odkazy vedou tamtéž. */
 export const adresaUctu = (ucty, ucet) => (ucet.id === ucty[0].id ? '/ucetnictvi/banka' : `/ucetnictvi/banka?ucet=${ucet.id}`);
+
+/** Návrat z párování, když platba nesedí s odměnou pletařky (public_id): stránka k ní ukáže views/includes/nesedi-odmena.ejs. */
+function sOdmenou(navrat, odmena) {
+  const url = new URL(navrat, 'http://seznam.invalid');
+  url.searchParams.set('nesedi', odmena);
+  return url.pathname + url.search;
+}
 
 export default async function accountingRoutes(fastify) {
   const sql = getDb();
@@ -92,6 +102,7 @@ export default async function accountingRoutes(fastify) {
       sparovano: Math.max(0, parseInt(request.query.sparovano, 10) || 0),
       dodatecne: Math.max(0, parseInt(request.query.dodatecne, 10) || 0),
       interni: Math.max(0, parseInt(request.query.interni, 10) || 0),
+      odmeny: Math.max(0, parseInt(request.query.odmeny, 10) || 0),
     } : null;
 
     // Výsledek „Doplnit starší pohyby“ (POST níž), stejně přes adresu.
@@ -107,6 +118,7 @@ export default async function accountingRoutes(fastify) {
       user: request.user, transactions, total: count, strany,
       q, typeFilter, likvidace, fio: await stavFio(sql), fioVysledek, historie, HISTORIE_OD,
       ucty, ucet, adresaUctu: adresaUctu(ucty, ucet),
+      nesediOdmena: jeVerejneId(parametr(request.query.nesedi)) ? parametr(request.query.nesedi) : null,
     }, { layout: 'layouts/base.ejs' });
   });
 
@@ -115,16 +127,17 @@ export default async function accountingRoutes(fastify) {
     if (!tokenyFio().length) return reply.redirect('/ucetnictvi/banka');
     // dodatecne: starší pohyby, ke kterým faktura přišla až po platbě (sparujNezlikvidovane).
     // interni: výplaty Zásilkovny zlikvidované interním dokladem (src/interni-doklady.js).
+    // odmeny: platby spárované s Dokladem o odměně pletařky (sparujOdmeny).
     // Balík po zaplacení na pozadí jako u webhooku banky: s pomalým webem
     // e-shopu by požadavek čekal minuty a Cloudflare ho po 100 s utne.
-    const { bezi, vysledky, dodatecne = 0, interni } = await stahniZFio(sql, { log: request.log, poZaplaceni: { baliky: 'na-pozadi' } });
+    const { bezi, vysledky, dodatecne = 0, interni, odmeny = 0 } = await stahniZFio(sql, { log: request.log, poZaplaceni: { baliky: 'na-pozadi' } });
     let stav = 'ok', nove = 0, sparovano = 0;
     if (bezi || vysledky.some(v => v.preskoceno || v.prechodna)) stav = 'pockat';
     if (vysledky.some(v => v.chyba && !v.prechodna)) stav = 'chyba';
     for (const v of vysledky) { nove += v.imported || 0; sparovano += v.matched || 0; }
     const ucet = /^\d+$/.test(String(request.body?.ucet ?? '')) ? `&ucet=${request.body.ucet}` : '';
     const zalozeno = interni?.zalozeno?.length || 0;
-    return reply.redirect(`/ucetnictvi/banka?fio=${stav}&nove=${nove}&sparovano=${sparovano}${dodatecne ? `&dodatecne=${dodatecne}` : ''}${zalozeno ? `&interni=${zalozeno}` : ''}${ucet}`);
+    return reply.redirect(`/ucetnictvi/banka?fio=${stav}&nove=${nove}&sparovano=${sparovano}${dodatecne ? `&dodatecne=${dodatecne}` : ''}${zalozeno ? `&interni=${zalozeno}` : ''}${odmeny ? `&odmeny=${odmeny}` : ''}${ucet}`);
   });
 
   // Doplnění starších pohybů z Fio od zadaného dne (src/fio-banka.js,
@@ -199,7 +212,8 @@ export default async function accountingRoutes(fastify) {
     return reply.redirect(bezpecnyNavrat(b.redirect_to, '/ucetnictvi/banka'));
   });
 
-  // Párování transakce s fakturou nebo účtenkou
+  // Párování transakce s fakturou nebo účtenkou. K dokladu, který patří k odměně
+  // pletařky, jde připojit jen platba, která na ni přesně sedí (nesediSOdmenou).
   fastify.post('/ucetnictvi/banka/:id/parovat', async (request, reply) => {
     const { document_type, document_id, invoice_id, redirect_to } = request.body || {};
     const txId = parseInt(request.params.id, 10);
@@ -209,36 +223,47 @@ export default async function accountingRoutes(fastify) {
     const docType = document_type || 'invoice';
     const docId   = document_id   || invoice_id;
     if (!docId) return reply.redirect(navrat);
-    // Pohyb, který mezitím zlikvidoval někdo jiný (otevřené okno na detailu
-    // faktury, druhá karta), se nepřepisuje.
-    const [volny] = await sql`
-      SELECT 1 FROM accounting_bank_transactions
-       WHERE id = ${txId} AND matched_invoice_id IS NULL AND matched_receipt_id IS NULL AND matched_interni_doklad_id IS NULL`;
-    if (!volny) return reply.redirect(navrat);
+    const uctenka = docType === 'receipt' ? parseInt(docId, 10) : null;
+    const vysledek = await sql.begin(async (tx) => {
+      // Pohyb, který mezitím zlikvidoval někdo jiný (otevřené okno na detailu
+      // faktury, druhá karta), se nepřepisuje.
+      const [pohyb] = await tx`
+        SELECT type, amount, currency FROM accounting_bank_transactions
+         WHERE id = ${txId} AND matched_invoice_id IS NULL AND matched_receipt_id IS NULL AND matched_interni_doklad_id IS NULL
+         FOR UPDATE`;
+      if (!pohyb) return { sparovano: false };
+      const odmena = await nesediSOdmenou(tx, uctenka === null ? { invoiceId: docId } : { receiptId: uctenka }, pohyb);
+      if (odmena) return { sparovano: false, odmena };
 
-    if (docType === 'receipt') {
-      await sql`
-        UPDATE accounting_bank_transactions
-        SET matched_receipt_id = ${parseInt(docId, 10)}, matched_invoice_id = NULL,
-            matched_at = NOW(), matched_by = ${request.user.id}
-        WHERE id = ${txId}
-      `;
-      await sql`
-        UPDATE receipts
-        SET status = 'Zaúčtována', bank_tx_id = ${txId}, updated_at = NOW()
-        WHERE id = ${parseInt(docId, 10)}
-      `;
-    } else {
-      await sql`
-        UPDATE accounting_bank_transactions
-        SET matched_invoice_id = ${docId}, matched_receipt_id = NULL,
-            matched_at = NOW(), matched_by = ${request.user.id}
-        WHERE id = ${txId}
-      `;
-      // Zaplacená faktura dostane odkaz na pohyb, den úhrady se nemění.
-      await pripojPohybKZaplaceneFakture(sql, { docId, txId });
-      // Den úhrady = den pohybu na účtu, viz zaplatDokladPohybem()
-      await zaplatDokladPohybem(sql, { docId, txId });
+      if (uctenka !== null) {
+        await tx`
+          UPDATE accounting_bank_transactions
+          SET matched_receipt_id = ${uctenka}, matched_invoice_id = NULL,
+              matched_at = NOW(), matched_by = ${request.user.id}
+          WHERE id = ${txId}
+        `;
+        await tx`
+          UPDATE receipts
+          SET status = 'Zaúčtována', bank_tx_id = ${txId}, updated_at = NOW()
+          WHERE id = ${uctenka}
+        `;
+      } else {
+        await tx`
+          UPDATE accounting_bank_transactions
+          SET matched_invoice_id = ${docId}, matched_receipt_id = NULL,
+              matched_at = NOW(), matched_by = ${request.user.id}
+          WHERE id = ${txId}
+        `;
+        // Zaplacená faktura dostane odkaz na pohyb, den úhrady se nemění.
+        await pripojPohybKZaplaceneFakture(tx, { docId, txId });
+        // Den úhrady = den pohybu na účtu, viz zaplatDokladPohybem()
+        await zaplatDokladPohybem(tx, { docId, txId });
+      }
+      return { sparovano: true };
+    });
+    if (vysledek.odmena) return reply.redirect(sOdmenou(navrat, vysledek.odmena));
+
+    if (vysledek.sparovano && uctenka === null) {
       // Zálohovka objednávky (i už zaplacená, které se pohyb jen přiřadil):
       // z nabídky hned konečná faktura, převod balík po zaplacení a potvrzení
       // přijaté platby (po commitu párování). Přiřazený pohyb automat i potvrzení
@@ -311,40 +336,46 @@ export default async function accountingRoutes(fastify) {
     return reply.send({ ok: true, imported, skipped, matched });
   });
 
-  // Zrušení párování (faktura nebo účtenka)
+  // Zrušení párování (faktura nebo účtenka). Faktura odměny pletařky je pak zase
+  // nezaplacená (odpojPlatbuOdFaktury), ostatním se jen vezme odkaz na pohyb.
   fastify.post('/ucetnictvi/banka/:id/zrusit-parovani', async (request, reply) => {
-    const [tx] = await sql`
-      SELECT t.matched_invoice_id, t.matched_receipt_id, d.public_id AS interni_doklad
-      FROM accounting_bank_transactions t
-      LEFT JOIN interni_doklady d ON d.id = t.matched_interni_doklad_id
-      WHERE t.id = ${request.params.id}
-    `;
+    const pohyb = await sql.begin(async (tx) => {
+      const [t] = await tx`
+        SELECT t.id, t.matched_invoice_id, t.matched_receipt_id, d.public_id AS interni_doklad
+        FROM accounting_bank_transactions t
+        LEFT JOIN interni_doklady d ON d.id = t.matched_interni_doklad_id
+        WHERE t.id = ${request.params.id} FOR UPDATE OF t
+      `;
+      if (!t || t.interni_doklad) return t;
+      if (t.matched_invoice_id && !await odpojPlatbuOdFaktury(tx, t.matched_invoice_id, t.id)) {
+        await tx`UPDATE accounting_invoices SET bank_transaction_id = NULL, modified_at = NOW() WHERE id = ${t.matched_invoice_id}`;
+      }
+      if (t.matched_receipt_id) {
+        await tx`UPDATE receipts SET bank_tx_id = NULL, updated_at = NOW() WHERE id = ${t.matched_receipt_id}`;
+      }
+      // Pohyb si pamatuje, kdo párování zrušil (matched_by bez dokladu):
+      // dodatečné párování po stažení z Fio (sparujNezlikvidovane v src/banka.js,
+      // sparujOdmeny v src/pletarky-odmeny.js) ho přeskočí, jinak by ho podle VS
+      // spárovalo zpátky, nejčastěji k téže zálohovce, a zrušení by se do 10 minut
+      // tiše vrátilo. Ručně spárovat jde dál, /parovat značku přepíše.
+      // Nespárovaného pohybu se to netýká.
+      await tx`
+        UPDATE accounting_bank_transactions
+        SET matched_invoice_id = NULL, matched_receipt_id = NULL, matched_at = NULL, matched_by = ${request.user.id}
+        WHERE id = ${t.id} AND (matched_invoice_id IS NOT NULL OR matched_receipt_id IS NOT NULL)
+      `;
+      return t;
+    });
     // Pohyb zlikvidovaný interním dokladem se uvolní zrušením dokladu: to vrátí
     // i jeho faktury (src/interni-doklady.js). Tady by zůstaly zaplacené bez pohybu.
-    if (tx?.interni_doklad) return reply.redirect(`/ucetnictvi/interni-doklady/${tx.interni_doklad}`);
-    if (tx?.matched_invoice_id) {
-      await sql`UPDATE accounting_invoices SET bank_transaction_id = NULL, modified_at = NOW() WHERE id = ${tx.matched_invoice_id}`;
-    }
-    if (tx?.matched_receipt_id) {
-      await sql`UPDATE receipts SET bank_tx_id = NULL, updated_at = NOW() WHERE id = ${tx.matched_receipt_id}`;
-    }
-    // Pohyb si pamatuje, kdo párování zrušil (matched_by bez dokladu):
-    // dodatečné párování po stažení z Fio (sparujNezlikvidovane v src/banka.js)
-    // ho přeskočí, jinak by ho podle VS spárovalo zpátky, nejčastěji k téže
-    // zálohovce, a zrušení by se do 10 minut tiše vrátilo. Ručně spárovat jde
-    // dál, /parovat značku přepíše. Nespárovaného pohybu se to netýká.
-    await sql`
-      UPDATE accounting_bank_transactions
-      SET matched_invoice_id = NULL, matched_receipt_id = NULL, matched_at = NULL, matched_by = ${request.user.id}
-      WHERE id = ${request.params.id} AND (matched_invoice_id IS NOT NULL OR matched_receipt_id IS NOT NULL)
-    `;
+    if (pohyb?.interni_doklad) return reply.redirect(`/ucetnictvi/interni-doklady/${pohyb.interni_doklad}`);
     // Zálohovka objednávky bez spárované platby a bez konečné faktury se vrací
     // na Nezaplacena (poZruseniParovani): jinak by platila jako ruční úhrada,
     // automat by podal balík a u nabídky vystavil fakturu bez peněz. Pohyb se
     // k ní sám znovu nespáruje (značka výš).
-    if (tx?.matched_invoice_id) {
+    if (pohyb?.matched_invoice_id) {
       const { poZruseniParovani } = await import('../nabidky-po-zaplaceni.js');
-      await poZruseniParovani(sql, request.log, tx.matched_invoice_id, { uzivatelId: request.user.id });
+      await poZruseniParovani(sql, request.log, pohyb.matched_invoice_id, { uzivatelId: request.user.id });
     }
     return reply.redirect(bezpecnyNavrat(request.body?.redirect_to, '/ucetnictvi/banka'));
   });
@@ -419,8 +450,8 @@ export default async function accountingRoutes(fastify) {
         TO_CHAR(DATE_TRUNC('month', issue_date), 'YYYY-MM') AS month,
         type,
         COALESCE(SUM(castka_czk(total_amount, currency, COALESCE(taxable_date, issue_date))), 0)::numeric AS v
-      FROM accounting_invoices
-      WHERE issue_date >= ${sinceStr} AND NOT (type = 'dobropis' AND status = 'Storno')
+      FROM accounting_invoices f
+      WHERE issue_date >= ${sinceStr} AND NOT (type = 'dobropis' AND status = 'Storno') AND NOT ${zrusenaOdmenaSql.faktura(sql)}
       GROUP BY 1, 2
     `;
 
@@ -428,8 +459,8 @@ export default async function accountingRoutes(fastify) {
       SELECT
         TO_CHAR(DATE_TRUNC('month', receipt_date), 'YYYY-MM') AS month,
         COALESCE(SUM(castka_czk(total_amount, currency, receipt_date)), 0)::numeric AS v
-      FROM receipts
-      WHERE receipt_date >= ${sinceStr}
+      FROM receipts r
+      WHERE receipt_date >= ${sinceStr} AND NOT ${zrusenaOdmenaSql.uctenka(sql)}
       GROUP BY 1
     `;
 

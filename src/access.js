@@ -179,6 +179,10 @@ export const ACCESS_SECTIONS = [
       { key: 'ucetnictvi.banka',   label: 'Banka',   path: '/ucetnictvi/banka', extraPaths: ['/api/banka', '/ucetnictvi/interni-doklady'], bezEshopu: true, finance: true },
       // Interní doklady (migrace 097) likvidují pohyby v bance, právo sdílejí s Bankou.
       { odkaz: 'ucetnictvi.interni-doklady', label: 'Interní doklady', path: '/ucetnictvi/interni-doklady', pravo: 'ucetnictvi.banka' },
+      // Odměny pletařkám (migrace 114): výdělky, čísla účtů a data narození konkrétních lidí.
+      // Bez uloženého práva je nevidí ani správce a neotevře ani PDF Dokladu o odměně
+      // u účtenky (src/routes/documents.js). Finance ne.
+      { key: 'ucetnictvi.odmeny-pletarek', label: 'Odměny pletařkám', path: '/ucetnictvi/odmeny-pletarek', bezEshopu: true, defaultDeny: true, finance: false },
     ],
   },
   {

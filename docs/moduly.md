@@ -152,8 +152,8 @@ Trigramové indexy (`pg_trgm`) až kdyby data nebo logy ukázaly potřebu;
 |---|---|
 | `GET /ucetnictvi/banka` | Seznam bankovních transakcí účtu; víc aktivních účtů = záložky, `?ucet=<id>` (bez parametru první účet podle id, neznámý nebo neaktivní taky); `?likvidace=ano\|ne` jen zlikvidované (pohyb má fakturu, účtenku nebo interní doklad) nebo nezlikvidované |
 | `POST /ucetnictvi/banka/vytvorit` | Manuální transakce do účtu z `bank_account_id` (jinak do prvního), měna podle účtu |
-| `POST /ucetnictvi/banka/:id/parovat` | Spárovat s fakturou nebo účtenkou; už spárovaný pohyb odmítne (nejdřív zrušit párování), `redirect_to` vrací na detail faktury. Zálohovka objednávky, i už zaplacená, pak hned projde `poZaplaceniBezChyby` (konečná faktura z nabídky, balík po zaplacení v požadavku) |
-| `POST /ucetnictvi/banka/:id/zrusit-parovani` | Zrušit párování (faktura nebo účtenka), `redirect_to` vrací na detail faktury nebo do seznamu; pohyb si zapamatuje, kdo párování zrušil (`matched_by` bez dokladu, *Dodatečné párování* níž), zálohovka objednávky se vrátí na Nezaplacena (`poZruseniParovani`, viz *Zrušené párování* u nabídek). Pohyb s interním dokladem přesměruje na doklad, zrušit jde jen celý doklad |
+| `POST /ucetnictvi/banka/:id/parovat` | Spárovat s fakturou nebo účtenkou; už spárovaný pohyb odmítne (nejdřív zrušit párování), `redirect_to` vrací na detail faktury. K dokladu odměny pletařky jen platbu, která na ni přesně sedí, jinak se vrátí s `?nesedi=` (*Platba odměny pletařce* níž). Zálohovka objednávky, i už zaplacená, pak hned projde `poZaplaceniBezChyby` (konečná faktura z nabídky, balík po zaplacení v požadavku) |
+| `POST /ucetnictvi/banka/:id/zrusit-parovani` | Zrušit párování (faktura nebo účtenka), `redirect_to` vrací na detail faktury nebo do seznamu; pohyb si zapamatuje, kdo párování zrušil (`matched_by` bez dokladu, *Dodatečné párování* níž), zálohovka objednávky se vrátí na Nezaplacena (`poZruseniParovani`, viz *Zrušené párování* u nabídek), faktura odměny pletařky taky. Pohyb s interním dokladem přesměruje na doklad, zrušit jde jen celý doklad |
 | `POST /ucetnictvi/banka/fio` | Stáhnout pohyby z Fio hned (jinak každých 10 minut samo), výsledek v `?fio=ok\|pockat\|chyba&nove=&sparovano=` |
 | `POST /ucetnictvi/banka/fio-historie` | Doplnit starší pohyby z Fio od `od` (výchozí 1. 1. 2026) do dneška, jen uložit, výsledek v `?historie=ok\|odemknout\|pockat\|chyba&nove=&od=` (*Starší pohyby* níž) |
 | `GET /ucetnictvi/banka/zpetna-likvidace` | Návrh zpětné likvidace od `?od=` (výchozí 1. 1. 2026), výsledek v `?hotovo=1&zaplaceno=&pripojeno=&preskoceno=` (*Zpětná likvidace* níž) |
@@ -289,6 +289,28 @@ skriptem nemá uživatele, `zrusInterniDoklad` bez `uzivatelId`), stejně jako
 ho dál nebere automat výplat Zásilkovny. Takový pohyb jde zlikvidovat jen
 ručně (Zlikvidovat, nový interní doklad, Zpětná likvidace s varováním),
 `parovat` značku přepíše. Ruční stažení počet hlásí zvlášť (`?dodatecne=`).
+
+**Platba odměny pletařce.** Doklad o odměně je účtenka a tu `src/banka.js`
+nehledá. S platbou ho spáruje `sparujOdmeny()` (`src/pletarky-odmeny.js`) po
+každém stažení z Fio. Bere tytéž pohyby jako dodatečné párování, jen odchozí
+v Kč, i platbu, která přišla dřív, než se odměna schválila. Musí sedět
+variabilní symbol i částka na haléř a taková nezaplacená odměna musí být jen
+jedna, jinak pohyb zůstane na obsluze. Vyúčtování a vlastní fakturu pletařky
+páruje `najdiPrijatouKPlatbe()` jako každou přijatou. Ruční stažení počet
+hlásí zvlášť (`?odmeny=`).
+
+Ručně jde k dokladu odměny připojit jen odchozí platba v Kč přesně na částku
+k výplatě, dokud odměna zaplacená není a doklad není zrušený
+(`nesediSOdmenou()`, pod zámkem pohybu a dokladu). Jinak se nic nezapíše
+a stránka řekne „Platba nesedí s odměnou. Zapište ji u odměny jako Zaplaceno
+jinak.“ (`?nesedi=<veřejné ID odměny>`). Víc faktur a vyúčtování jednou platbou
+rozepíše interní doklad, účtenky ne. Import výpisů z CSV fakturu u odměny
+nespáruje a vypíše ji ke kontrole. Doklad z Už vyplaceno se páruje jako každý jiný.
+
+Zrušené párování vrátí odměnu mezi K výplatě, protože den platby se čte
+z pohybu (`vyplacenoSql()`). Vyúčtování a přiřazená faktura je zase Nezaplacená
+(`odpojPlatbuOdFaktury()`), stejně po zrušení interního dokladu. Odměna zapsaná
+přes Zaplaceno jinak nebo Už vyplaceno zůstane zaplacená.
 
 **Zrušení interního dokladu** (`zrusInterniDoklad` v `src/interni-doklady.js`,
 tlačítko na detailu dokladu; z Banky vede Zrušit párování pohybu s interním
@@ -697,7 +719,7 @@ v `notification_log` (`faktura_lhuta`, klíč = pražské datum). Jen interní p
 AI analýza extrahuje z obrázku/PDF: prodejce, datum, celkovou částku, DPH, kategorii.
 
 Kategorie: Kancelář, Cestovné, PHM, Stravné, Reprezentace, IT & Software, Marketing,
-Provoz, Ostatní.
+Provoz, Odměny pletařkám, Ostatní.
 
 Každá účtenka nese **formu úhrady** (Hotovost / Karta / Převodem) a příznak
 **nároku na odpočet DPH**. Obojí řídí, kam a jak doklad odejde do POHODY –
@@ -707,6 +729,35 @@ Modal v seznamu účtenku **jen zakládá** (upload → vytěžení → kontrola
 Úpravy má detail: vlevo doklad ve velkém, vpravo formulář. `/:id/upravit`
 rozlišuje klienta: formulář z detailu (`Accept: text/html`) dostane
 přesměrování zpět na detail, ostatní klienti JSON. Modal na tuhle routu nevolá.
+
+### Doklad u odměny pletařky (`src/doklad-odmeny.js`)
+
+Náklad odměny nese účtenka nebo přijatá faktura, ukazuje na ni řádek
+`pletarky_odmeny` (`receipt_id`, `invoice_id`). Co s ní v účetnictví jde:
+
+| Doklad | Jde | Nejde |
+|---|---|---|
+| Doklad o odměně (účtenka) a vyúčtování (přijatá faktura), vystavil je systém. Napořád, i zrušené | předkontace, členění DPH a poznámka, u nezrušené účtenky stav Nezaúčtována a Zaúčtována, spárovat s platbou, která přesně sedí (*Platba odměny pletařce* u Banky) | změnit cokoli jiného, vyměnit PDF, smazat, přiřadit k projektu. Storno jen zrušením odměny |
+| Vlastní faktura pletařky a doklad z Už vyplaceno, dokud u odměny jsou | všechno ostatní, i vyměnit přílohu | smazat, stornovat, změnit částku nebo měnu |
+
+Proč to nejde, řekne věta z `VETY_DOKLADU_ODMENY`: na stránce přes
+`?error=odmena` nebo `odmena-prirazena` (u smazání faktury `?smazatError=`),
+v JSON jako 409. Formulář zamčená pole jen ukáže, routa je nezapíše, ani když
+přijdou. Čím doklad u odměny je, se zjišťuje až pod jeho zámkem
+(`vazbaUctenky()`, `vazbaFaktury()`): odměna si doklad zamyká, než si ho přiřadí.
+
+PDF Dokladu o odměně nese adresu a datum narození pletařky. Vydá se jen s právem
+*Odměny pletařkám*, bez něj je to 404 a v Účtenkách na něj nevede odkaz.
+Vyúčtování má jen to, co každá přijatá faktura, a zvláštní právo nechce.
+
+Soubor z Google Disku ani ze schránky na faktury vyúčtování nezmění, jen na něj
+odkáže. Import z POHODY mu přepíše číslo a doplní předkontaci a členění DPH, nic
+víc; číslo dokladu se proto čte z `pletarky_odmeny.cislo`. Přiřazené faktuře
+nechá částku a měnu a nestornuje ji. Rozdíl oproti POHODĚ vypíše ke kontrole.
+
+Zrušený doklad odměny se nepočítá do nákladů (*Náklady firmy*). Vyúčtování se na
+Google Disk nahraje, až když je zaplacené: do té doby jde zrušit a v archivu by
+zůstal doklad, který neplatí (`fakturyKNahrani()`).
 
 ---
 
@@ -814,7 +865,7 @@ Soubory chodí dvěma cestami:
 
 | Cesta | Kdo se dostane | K čemu |
 |---|---|---|
-| `GET /ucetnictvi/uctenky/:id/soubor`, `GET /ucetnictvi/prijate-faktury/:id/soubor` | kdo má právo na Účtenky / Přijaté faktury | doklad účtenky a přijaté faktury |
+| `GET /ucetnictvi/uctenky/:id/soubor`, `GET /ucetnictvi/prijate-faktury/:id/soubor` | kdo má právo na Účtenky / Přijaté faktury, k Dokladu o odměně pletařky navíc na Odměny pletařkám | doklad účtenky a přijaté faktury |
 | `GET /doklady/priloha/:id` | rozhoduje se podle záznamu v DB | mzdy, platby, dokumenty, rozpisy prací, přílohy úkolů a poptávek, ukázky a fotky prací pletařek (na stránkách jen zmenšený náhled, `GET /crm/pletarky/:id/prilohy/:aid/nahled`) |
 
 V adrese je veřejné ID záznamu nebo přílohy (`src/verejne-adresy.js`), ne jméno
@@ -2934,8 +2985,8 @@ Zápis objednávky z e-shopů ani jejich API se nemění, nic se nepředpočít�
 - **Kdo**: záložku vidí a nákup dopravy zapisuje, kdo má právo
   `ucetnictvi.vydane-objednavky-zbozi` (ceny dodavatelů vidí, kdo vidí jejich
   faktury). Bez něj záložka není a `POST …/ekonomika` vrátí 403, objednávku
-  mimo rozsah e-shopů odmítne strážce rozsahu s 404. Cenu práce vybrané
-  pletařky ukáže jen tomu, kdo vidí její poptávku: právo `ucetnictvi.poptavky`
+  mimo rozsah e-shopů odmítne strážce rozsahu s 404. Cenu práce pletařek
+  ukáže jen tomu, kdo vidí jejich poptávku: právo `ucetnictvi.poptavky`
   a poptávka v jeho rozsahu (`rozsahPoptavek`: vyřizuje ji, je přiřazený
   k systému, nebo má Všechny systémy), stejně jako karta Navázané doklady
   a oslovení v CRM pletařky (`volbyEkonomiky` v `src/routes/toneracek.js`).
@@ -2970,12 +3021,15 @@ Zápis objednávky z e-shopů ani jejich API se nemění, nic se nepředpočít�
   vzniká až prvním ručním zápisem, chybějící pole ve formuláři je chyba,
   ne smazání.
 - **Čistý zisk** = marže zboží (jen známé ceny) + sleva + (práce − cena
-  pletařky, když je známá) + (prodej − nákup dopravy); procento ze známých
-  tržeb (bez zboží a práce bez nákupu). Cena pletařky je ta, která s ní platí
-  teď (`platnaDohoda()`): z poslední dohody, jinak ze závazného potvrzení, jinak
-  z její nabídky. Nezahrnuje reklamu, platební poplatky, obaly ani režii. Řádky
-  se počítají nezaokrouhleně, zaokrouhluje se až výsledek; marže zboží se samými
-  snímky sedí s Marketingem (`marzeObjednavek`) na haléř.
+  pletařek, když je známá) + (prodej − nákup dopravy); procento ze známých
+  tržeb (bez zboží a práce bez nákupu). Cena pletařek (`nakladPrace()`) jsou
+  odměny, které k poptávce ze schválené nabídky jsou, bez DPH a mimo zrušené,
+  i pletařky, kterou nahradila jiná. U vybrané, která odměnu ještě nemá, k nim
+  patří cena, která s ní platí teď (`platnaDohoda()`): z poslední dohody, jinak
+  ze závazného potvrzení, jinak z její nabídky. Nezahrnuje reklamu, platební
+  poplatky, obaly ani režii. Řádky se počítají nezaokrouhleně, zaokrouhluje se
+  až výsledek; marže zboží se samými snímky sedí s Marketingem
+  (`marzeObjednavek`) na haléř.
 - **Spočítat nelze** u objednávky v cizí měně, u objednávky bez položek
   a u objednávky převzaté z Airtable (položky bez SKU a ceny). Stornovaná
   objednávka má poznámku, že čísla jsou jen pro kontrolu.
@@ -4374,6 +4428,7 @@ vešel se vzorec do šablony; se čtyřmi zdroji by se kopie rozešly.
 | mzdy (`company_cost`) | ano |
 | proplacené nákupy zaměstnancům | ano |
 | **zálohy zaměstnanci** | **ne** – je to pohledávka (335), ne náklad |
+| **zrušený doklad odměny pletařky** | **ne** – nikdo ho nezaplatí a nové schválení vystaví nový (`zrusenaOdmenaSql`). Ostatní stornované doklady se počítají |
 
 Do cashflow se nepřidává nic: mzdy i zálohy z účtu už odešly a banka je vidí,
 takže by se počítaly dvakrát. Mzda se řadí do měsíce, **za který je**, ne podle
@@ -4537,13 +4592,13 @@ S dokladem zmizí položky, historie e-mailů a upomínky. Když byl poslední v
 
 ### Smazání přijaté faktury
 
-Stejné tlačítko a potvrzení jako u vydaných, v hlavičce detailu i v kartě Akce (v režimu úprav skryté). Drží ji jen spárovaná platba; faktura z POHODY se smaže a potvrzení řekne, že v POHODĚ zůstane. Poslední interní číslo PF se vrátí (`interni_rady`), soubor přílohy se smaže, jen když na něj neukazuje jiný záznam (`attachment_files`). Soubor z Google Disku zůstane v `gdrive_soubory` jako `naimportovano` bez faktury: automatika ho znovu nenačte a stránka Disku ho ukáže jako Faktura smazána, nepředvybraný.
+Stejné tlačítko a potvrzení jako u vydaných, v hlavičce detailu i v kartě Akce (v režimu úprav skryté). Drží ji jen spárovaná platba a odměna pletařky (viz Doklad u odměny pletařky); faktura z POHODY se smaže a potvrzení řekne, že v POHODĚ zůstane. Poslední interní číslo PF se vrátí (`interni_rady`), soubor přílohy se smaže, jen když na něj neukazuje jiný záznam (`attachment_files`). Soubor z Google Disku zůstane v `gdrive_soubory` jako `naimportovano` bez faktury: automatika ho znovu nenačte a stránka Disku ho ukáže jako Faktura smazána, nepředvybraný.
 
 ### Hromadné mazání faktur
 
 V liště hromadného výběru seznamu Vydaných a Přijatých faktur je tlačítko Smazat vybrané, jen pro toho, kdo má podpráva *Hromadné mazání* (`ucetnictvi.vydane-faktury-mazani`, `ucetnictvi.prijate-faktury-mazani` v `src/access.js`). Jsou jen pro správce a bez uloženého záznamu neplatí; podle rozhodnutí majitele 5. 12. 2026 patří jednateli. Migrace 063 je při nasazení dala aktivním správcům s aktivním úvazkem Jednatel nebo pozicí CEO či jednatel, dalším je zaškrtne majitel v Lidé & Kultura → Přístupy. Zálohové faktury hromadný výběr nemají.
 
-Před smazáním se prohlížeč vždy zeptá a řekne, kolik vybraných je v POHODĚ a kolik patří k objednávkám e-shopu. Server každý doklad maže stejnou funkcí jako detail (`smazVydanyDoklad()`, `smazPrijatouFakturu()`), takže platí stejné překážky; doklad s překážkou zůstane a seznam ukáže, kolik se smazalo a kolik ne. Maže se od nejvyššího čísla, aby se po smazání posledních faktur řady vrátila všechna jejich čísla. Výběr platí pro jednu stránku seznamu, nejvýš 100 dokladů; po smazání se vrátí na tutéž stránku i s filtrem.
+Před smazáním se prohlížeč vždy zeptá a řekne, kolik vybraných je v POHODĚ a kolik patří k objednávkám e-shopu. Server každý doklad maže stejnou funkcí jako detail (`smazVydanyDoklad()`, `smazPrijatouFakturu()`), takže platí stejné překážky; doklad s překážkou zůstane a seznam ukáže, kolik se smazalo, kolik ne a kolik z nich drží odměna pletařky. Maže se od nejvyššího čísla, aby se po smazání posledních faktur řady vrátila všechna jejich čísla. Výběr platí pro jednu stránku seznamu, nejvýš 100 dokladů; po smazání se vrátí na tutéž stránku i s filtrem.
 
 ### Stránkování seznamů
 
@@ -5025,6 +5080,11 @@ node --env-file=.env scripts/import-faktury-xlsx.js --sync-status # + srovnání
    varuje; VS rovný číslu jiného dokladu v tomtéž exportu se neslučuje, je to samostatný
    doklad POHODY; řádek bez data se přeskočí s varováním,
 3. kontrolní shoda dodavatel + datum + částka → jen varování do logu.
+
+Faktura u odměny pletařky si nechá částku a měnu, viz Doklad u odměny pletařky
+u Účtenek. Vyúčtování, které k odměně vystavil One SEIL, se v kroku 2 najde
+i podle variabilního symbolu (číslo bez pomlček), aby se nezaložilo podruhé,
+když ho do POHODY někdo zapíše ručně.
 
 **Mapování částek:** `amount` je součet všech sazeb (`Kč 0`, `Kč snížená`,
 `Kč základní`, `Kč 2 snížená`), `vat_amount` součet všech DPH sazeb.

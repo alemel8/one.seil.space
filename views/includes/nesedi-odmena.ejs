@@ -1,0 +1,7 @@
+<%#
+  Hláška, když ruční párování v Bance (POST /ucetnictvi/banka/:id/parovat) platbu
+  k dokladu odměny pletařky nepřipojilo: nesedí směr, měna nebo částka, nebo už
+  odměna zaplacená či zrušená je. Nic se nespárovalo.
+  Parametry: odmena (public_id), odkaz (smí uživatel odměnu otevřít).
+%>
+<div data-hlaska class="hlaska hlaska-chyba" role="alert" data-nesedi-odmena>Platba nesedí s odměnou. Zapište ji u odměny jako Zaplaceno jinak.<% if (odkaz) { %> <a href="/ucetnictvi/odmeny-pletarek/<%= odmena %>">Otevřít odměnu</a><% } %></div>

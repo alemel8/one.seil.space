@@ -14,6 +14,8 @@ import postgres from 'postgres';
 import puppeteer from 'puppeteer';
 import sharp from 'sharp';
 import { MEDIA_DIR } from '../src/attachments.js';
+import { priraditFakturu, uzVyplaceno, zrusitOdmenu } from '../src/pletarky-odmeny.js';
+import { ICO, NOW, S_VYUCTOVANIM, den, odmenyKTestu } from './pomocnici/odmeny.js';
 import { odpovidatNaPotvrzeni } from './pomocnici/potvrzeni.js';
 import { BASE, PRESKOCIT, lokalniDatabaze, serverBezi, prihlas } from './pomocnici/server.js';
 
@@ -48,9 +50,9 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
       VALUES (${`kolo-${r}`}, ${`Kolo ${r}`}, 'https://kolo.example.invalid', TRUE, 'Od', 'od@kolo.example.invalid', 'rep@kolo.example.invalid', 'sup@kolo.example.invalid', '+420 1', 'tel:1', 'Tag', 'Claim', 'https://kolo.example.invalid/m.png', 'https://kolo.example.invalid/w.png', '#111111', '#222222', '#333333', '#444444', 'sklad@kolo.example.invalid', 'kopie@kolo.example.invalid', '2026-03-05', 33.33, 12.5) RETURNING id`;
     // Člověk systému je neaktivní správce: výběr ho musí nabídnout, jinak by ho Uložit beze změny vymazal.
     // Automatické rozesílání pletařkám i zakázky z nabídky zapnuté: Uložit beze změny je nesmí vypnout. Odkazy, čísla k práci
-    // pletařek a vypnutý štítek v e-mailu taky zůstanou.
-    await sql`INSERT INTO shop_poptavky (shop_id, vyrobni_kroky, pletarky_automaticky, zakazky_z_nabidky, pletarky_odkaz, prirazka_prace, zakazek_bez_ico, podminky_odkaz, nabidka_priloha, stitek_v_emailu, uchovani_mesicu, formular_aktivni, formular_klic, povolene_domeny, email_upozorneni, vyrizuje)
-      VALUES (${f.shop.id}, TRUE, TRUE, TRUE, 'https://kolo.example.invalid/muj-ucet/zakazky', 35, 4, 'https://kolo.example.invalid/podminky-spoluprace', 'https://kolo.example.invalid/podminky.pdf', FALSE, 18, TRUE, ${`kolo-klic-${r}-0000000000`}, ${['https://kolo.example.invalid', 'http://kolo.example.invalid']}, 'pop@kolo.example.invalid', ${f.clen2.id})`;
+    // pletařek, vypnutý štítek v e-mailu a nastavení odměn taky zůstanou.
+    await sql`INSERT INTO shop_poptavky (shop_id, vyrobni_kroky, pletarky_automaticky, zakazky_z_nabidky, pletarky_odkaz, prirazka_prace, zakazek_bez_ico, podminky_odkaz, nabidka_priloha, stitek_v_emailu, penezenka_odkaz, faktury_email, odmeny_predkontace, odmeny_cleneni_dph, uchovani_mesicu, formular_aktivni, formular_klic, povolene_domeny, email_upozorneni, vyrizuje)
+      VALUES (${f.shop.id}, TRUE, TRUE, TRUE, 'https://kolo.example.invalid/muj-ucet/zakazky', 35, 4, 'https://kolo.example.invalid/podminky-spoluprace', 'https://kolo.example.invalid/podminky.pdf', FALSE, 'https://kolo.example.invalid/muj-ucet/penezenka', 'faktury@kolo.example.invalid', '5Od', 'UN', 18, TRUE, ${`kolo-klic-${r}-0000000000`}, ${['https://kolo.example.invalid', 'http://kolo.example.invalid']}, 'pop@kolo.example.invalid', ${f.clen2.id})`;
     [f.shop2] = await sql`INSERT INTO shops (slug, name, url, active, email_from_name, email_from_address) VALUES (${`kolo2-${r}`}, ${`Kolo2 ${r}`}, 'https://kolo2.example.invalid', FALSE, 'Od', 'od2@kolo.example.invalid') RETURNING id`;
     f.firma = `kolof${r}`; f.firma2 = `kolog${r}`; f.kontakt = `kolok${r}`; f.projekt = `kolop${r}`; f.item = `koloi${r}`; f.fak = `kolofak${r}`; f.fak2 = `kolofag${r}`;
     await sql`INSERT INTO crm_companies (id, name, company_type, ico, dic, country, city, zip, address, email, phone, website, notes, legal_form, founded_date, registration_info, company_status)
@@ -231,6 +233,32 @@ describe('kolo: Uložit beze změny nechá řádek být', { skip: PRESKOCIT }, (
   test('účtenka, Reprezentace a forma mimo nabídku: route přepíše formu i odpočet', () => kolo(`/ucetnictvi/uctenky/${f.uct2.id}?upravit=1`, radek('receipts', f.uct2.id), { ocekavane: { payment_method: 'Hotovost', vat_deductible: false } }));
   test('přijatá faktura', () => kolo(`/ucetnictvi/prijate-faktury/${f.fak}?upravit=1`, radek('accounting_invoices', f.fak)));
   test('přijatá faktura s prázdným státem', () => kolo(`/ucetnictvi/prijate-faktury/${f.fak2}?upravit=1`, radek('accounting_invoices', f.fak2), { ocekavane: { supplier_country: 'Česká republika' } }));
+
+  // Zamčená pole formulář jen ukáže a neposílá (src/doklad-odmeny.js), uložení je nesmí vymazat.
+  describe('doklad k odměně pletařky', () => {
+    let od;
+    const ids = {};
+    before(async () => {
+      od = odmenyKTestu(sql);
+      const shop = await od.eshop({ odmeny_predkontace: '518100', odmeny_cleneni_dph: 'UN' });
+      const odmena = async (v) => { assert.equal(v.ok, true, JSON.stringify(v)); return od.odmena(v.id); };
+      ids.doklad = (await odmena(await od.schval(await od.zakazka(shop)))).receipt_id;
+      const zrusena = await odmena(await od.schval(await od.zakazka(shop)));
+      await odmena(await zrusitOdmenu(sql, { id: zrusena.id, duvod: 'Omyl', now: NOW }));
+      ids.zruseny = zrusena.receipt_id;
+      ids.vyuctovani = (await odmena(await od.schval(await od.zakazka(shop, S_VYUCTOVANIM)))).invoice_id;
+      const faktura = await od.faktura({ amount: 661.16, vat_amount: 138.84, notes: 'Poznámka', supplier_country: 'Česká republika' });
+      ids.vlastni = (await odmena(await priraditFakturu(sql, { osloveniId: (await od.zakazka(shop, { profil: { ico: ICO }, udaje: { narozeni: null } })).o, invoiceId: faktura.id, now: NOW }))).invoice_id;
+      const uctenka = await od.uctenka({ vat_amount: 0, notes: 'Poznámka', vendor_ico: '87654321' });
+      ids.driv = (await odmena(await uzVyplaceno(sql, { osloveniId: (await od.zakazka(shop)).o, receiptId: uctenka.id, castka: 800, kVyplate: 800, vyplacenoDne: den(-3), now: NOW }))).receipt_id;
+    });
+    after(() => od?.uklid());
+    test('Doklad o odměně', () => kolo(`/ucetnictvi/uctenky/${ids.doklad}?upravit=1`, radek('receipts', ids.doklad)));
+    test('zrušený Doklad o odměně', () => kolo(`/ucetnictvi/uctenky/${ids.zruseny}?upravit=1`, radek('receipts', ids.zruseny)));
+    test('vyúčtování', () => kolo(`/ucetnictvi/prijate-faktury/${ids.vyuctovani}?upravit=1`, radek('accounting_invoices', ids.vyuctovani)));
+    test('vlastní faktura pletařky', () => kolo(`/ucetnictvi/prijate-faktury/${ids.vlastni}?upravit=1`, radek('accounting_invoices', ids.vlastni)));
+    test('účtenka z Už vyplaceno', () => kolo(`/ucetnictvi/uctenky/${ids.driv}?upravit=1`, radek('receipts', ids.driv)));
+  });
   const objednavka = (id) => async () => ({
     ...(await radek('hr_work_reports', id)()),
     kody: (await sql`SELECT project_code FROM hr_work_report_projects WHERE report_id = ${id} ORDER BY project_code`).map(x => x.project_code),

@@ -68,3 +68,36 @@ export async function soubeh(sql, zamknout, prace) {
     for (const { s } of spojeni) await s.end({ timeout: 5 });
   }
 }
+
+/** Transakce, do které jde pustit i práce, která si otevírá vlastní: uvnitř ní je to savepoint. */
+export const uvnitr = (tx) => new Proxy(tx, { get: (cil, klic) => (klic === 'begin' ? (prace) => cil.savepoint(prace) : cil[klic]) });
+
+/**
+ * Zapíše `zapis(tx)`, ale transakci ještě nepotvrdí, a pošle požadavky na server.
+ * Potvrdí ji, až když všechny čekají na její zámek (i jeden za druhým). Vrací
+ * odpovědi v pořadí `pozadavky` (funkce, které vracejí Promise).
+ */
+export async function behem(sql, zapis, pozadavky) {
+  const drzitel = await drzet((tx) => zapis(uvnitr(tx)));
+  try {
+    const [{ pid }] = await drzitel.tx`SELECT pg_backend_pid() AS pid`;
+    const odpovedi = [];
+    for (const posli of pozadavky) {
+      odpovedi.push(posli());
+      let ceka = 0;
+      for (let i = 0; i < 200 && ceka < odpovedi.length; i++) {
+        if (i) await new Promise((res) => setTimeout(res, 50));
+        [{ ceka }] = await sql`
+          WITH RECURSIVE fronta AS (
+            SELECT pid FROM pg_stat_activity WHERE ${pid}::int = ANY(pg_blocking_pids(pid))
+            UNION SELECT a.pid FROM pg_stat_activity a JOIN fronta f ON f.pid = ANY(pg_blocking_pids(a.pid)))
+          SELECT COUNT(*)::int AS ceka FROM fronta`;
+      }
+      assert.equal(ceka, odpovedi.length, `požadavek ${odpovedi.length} čeká na zámek`);
+    }
+    await drzitel.pustit();
+    return await Promise.all(odpovedi);
+  } finally {
+    await drzitel.konec();
+  }
+}

@@ -296,8 +296,8 @@ export function objednavkaProEshop({ vydana_faktura, ...objednavka }) {
 /**
  * Volby načtení ekonomiky objednávky (nactiEkonomikuObjednavky,
  * src/ekonomika-objednavky.js) pro uživatele: katalog Dílny, odkazy na
- * vydané objednávky zboží a cena práce vybrané pletařky jen tomu, kdo vidí
- * její poptávku – právo Přijaté poptávky a poptávka v jeho rozsahu
+ * vydané objednávky zboží a cena práce pletařek jen tomu, kdo vidí
+ * poptávku zakázky – právo Přijaté poptávky a poptávka v jeho rozsahu
  * (rozsahPoptavek, rozhodnutí majitele 5. 12. 2026), stejně jako karta
  * Navázané doklady a oslovení v CRM pletařky. Ostatním „skryto“.
  */

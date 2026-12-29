@@ -135,7 +135,12 @@ function odpovedZmenena(videna, odpovedAt) {
 
 const jePrazdne = (hodnota) => hodnota === null || hodnota === undefined || hodnota === '';
 
-function cenaPrace(hodnota) {
+/**
+ * Cena za práci v celých Kč (1 až MAX_CENA_PRACE) ze vstupu: číslo, nebo
+ * číslice s mezerami. Vrací { hodnota }, nebo { chyba: 'povinne' | 'neplatne'
+ * | 'mimo-rozsah' }.
+ */
+export function cenaPrace(hodnota) {
   if (jePrazdne(hodnota)) return { chyba: 'povinne' };
   let n;
   if (typeof hodnota === 'number') n = hodnota;

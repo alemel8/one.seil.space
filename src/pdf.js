@@ -6,7 +6,8 @@ import { existsSync } from 'node:fs';
 import { invoiceVs } from './series-format.js';
 import { qrPlatbaDataUri } from './qr-platba.js';
 import { zobrazeniUhrady } from './danovy-doklad.js';
-import { ceskeDatum } from './prazsky-cas.js';
+import { ceskeDatum, prazskeDatum } from './prazsky-cas.js';
+import { formatPsc } from './ares.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(__dirname, '..');
@@ -94,10 +95,8 @@ export async function renderInvoiceHtml(data) {
   });
 }
 
-/** PDF faktury. Parametry viz renderInvoiceHtml(). */
-export async function renderInvoicePdf(data) {
-  const html = await renderInvoiceHtml(data);
-
+/** Hotové HTML na PDF (A4), společné pro všechny doklady. */
+async function htmlNaPdf(html) {
   const browser = await getBrowser();
   const page = await browser.newPage();
   try {
@@ -113,6 +112,31 @@ export async function renderInvoicePdf(data) {
   } finally {
     await page.close();
   }
+}
+
+/** PDF faktury. Parametry viz renderInvoiceHtml(). */
+export async function renderInvoicePdf(data) {
+  return htmlNaPdf(await renderInvoiceHtml(data));
+}
+
+/**
+ * HTML dokladu o odměně pletařky: Doklad o odměně (`odmena.druh` 'doklad'), nebo
+ * Vyúčtování, které za ni vystavuje SEIL ('vyuctovani'). Bere:
+ *   issuer   – objednatel (company_settings);
+ *   odmena   – řádek pletarky_odmeny: druh, cislo, vs, castka, predmet,
+ *              poptavka_cislo, prijemce (snímek) a dny predano, vystaveno,
+ *              splatnost (YYYY-MM-DD, předání smí chybět);
+ *   smlouva  – { potvrzena | dohodnuto: YYYY-MM-DD }, nebo null (den neznáme);
+ *   ucetKonec – konec účtu, celé číslo na dokladu není;
+ *   schvalil – jméno a čas schválení jako hotový text.
+ */
+export async function renderOdmenaHtml(data) {
+  return ejs.renderFile(path.join(projectRoot, 'views/pdf/odmena.ejs'), { ...data, ceskeDatum, prazskeDatum, formatPsc });
+}
+
+/** PDF dokladu o odměně. Parametry viz renderOdmenaHtml(). */
+export async function renderOdmenaPdf(data) {
+  return htmlNaPdf(await renderOdmenaHtml(data));
 }
 
 export async function closeBrowser() {

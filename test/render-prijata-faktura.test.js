@@ -138,6 +138,15 @@ test('předkontace z POHODY: vlastní zkratka, jinak vzor z předchozí faktury 
   assert.ok(html.includes('placeholder="např. 11Fp"'), 'bez vzoru jen příklad');
 });
 
+test('Google Disk: karta přílohy řekne, jestli tam faktura je, nebo na co čeká', async () => {
+  const veta = async (naDisk, prepis = {}) => (await vykresli({ naDisk, invoice: { ...invoice, ...prepis } })).match(/☁[^<]*/)?.[0].trim() ?? null;
+  assert.equal(await veta(null), null, 'na Disk nepatří');
+  assert.equal(await veta('nahrano', { gdrive_file_id: 'soubor' }), '☁ Na Google Disku');
+  assert.equal(await veta('ceka'), '☁ Čeká na nahrání na Google Disk');
+  assert.equal(await veta('po-zaplaceni'), '☁ Na Google Disk se nahraje po zaplacení', 'vyúčtování odměny pletařky');
+  assert.equal(await veta('chyba', { gdrive_nahravani_chyba: 'plný Disk' }), '☁ Na Google Disk se nenahrála: plný Disk');
+});
+
 // ── Proti běžícímu serveru a lokální databázi ──────────────────
 // Detail má v adrese veřejné ID (src/verejne-adresy.js): GET se starým id jen
 // přesměruje a přesměrování po uložení míří na veřejnou adresu, proto verejna().

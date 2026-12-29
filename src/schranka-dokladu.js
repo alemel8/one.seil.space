@@ -31,6 +31,7 @@ import { jenDatum } from './prazsky-cas.js';
 import { nahratBrzy } from './gdrive-nahravani.js';
 import { cilPrijateFaktury } from './cil-prijate-faktury.js';
 import { doplnDodavateleTise } from './dodavatel-faktury.js';
+import { vazbaFaktury } from './doklad-odmeny.js';
 
 /** Po tolika neúspěšných pokusech se příloha nechá být, dál jen tlačítkem na stránce. */
 export const MAX_POKUSU = 5;
@@ -251,8 +252,9 @@ export async function zpracujPrilohu(sql, log, radek, buf, { extract = vytezDokl
 
   const pripojit = async (stejne) => {
     const [stejna] = stejne;
-    // Příloha se doplní, jen když faktura žádnou nemá nebo její soubor chybí.
-    if (!stejna.attachment_path || attachmentMissing(stejna.attachment_path)) {
+    // Příloha se doplní, jen když faktura žádnou nemá nebo její soubor chybí. Vyúčtování k odměně
+    // pletařky ne: vystavil ho One SEIL a jeho PDF má i ona.
+    if ((!stejna.attachment_path || attachmentMissing(stejna.attachment_path)) && await vazbaFaktury(sql, stejna.id) !== 'nas') {
       const saved = await saveAttachment(buf, mime, 'inv_recv_mail', { log });
       const [puvodni] = await sql`
         UPDATE accounting_invoices SET attachment_path = ${saved.filename}, attachment_mime = ${saved.mime},

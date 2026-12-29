@@ -10,6 +10,8 @@
 //   mzdy              ano, ale „náklady firmy" (hrubá + odvody zaměstnavatele),
 //                     ne to, co odešlo z účtu
 //   zálohy zaměstnanci NE – je to pohledávka za zaměstnancem (335), ne náklad
+//   zrušená odměna    NE – stornovaný doklad pletařky (zrusenaOdmenaSql()),
+//                     ostatní stornované doklady ano
 //
 // A do cashflow se nepřidává nic: mzdy i zálohy z účtu už odešly a banka
 // je vidí, takže by se započítaly dvakrát.
@@ -19,6 +21,8 @@
 // src/kurzy-cnb.js). Doklad, ke kterému kurz ještě není, se do součtu
 // nepřičte – eura sečtená jako koruny jsou horší než chybějící částka –
 // a ohlásí se v poli `meny`, ať přehled neříká, že je úplný.
+
+import { zrusenaOdmenaSql } from './doklad-odmeny.js';
 
 // Částka řádku v korunách (`k.czk`) a kód jeho měny (`k.mena`). Každá tabulka
 // má měnu a den dokladu jinde; mzdové listy měnu nemají, jsou v korunách.
@@ -52,10 +56,10 @@ export async function naklady(sql, from, to) {
   const [[faktury], [uctenky], [mzdy], [platby]] = await Promise.all([
     sql`SELECT ${souhrn(sql)}
           FROM accounting_invoices f ${vKorunach.faktura(sql)}
-         WHERE f.type = 'received' AND f.issue_date BETWEEN ${from} AND ${to}`,
+         WHERE f.type = 'received' AND f.issue_date BETWEEN ${from} AND ${to} AND NOT ${zrusenaOdmenaSql.faktura(sql)}`,
     sql`SELECT ${souhrn(sql)}
           FROM receipts r ${vKorunach.uctenka(sql)}
-         WHERE r.receipt_date BETWEEN ${from} AND ${to}`,
+         WHERE r.receipt_date BETWEEN ${from} AND ${to} AND NOT ${zrusenaOdmenaSql.uctenka(sql)}`,
     sql`SELECT COALESCE(SUM(company_cost),0)::float8 AS v, COUNT(*)::int AS n
           FROM hr_payroll_runs WHERE period BETWEEN ${from} AND ${to}`,
     sql`SELECT ${souhrn(sql)}
@@ -133,12 +137,12 @@ export async function financePoZdrojich(sql, from, to, krok = 'month', rozsah = 
          GROUP BY 1, 2`,
     sql`SELECT ${krokSql(sql, krok, 'f.issue_date')} AS b, ${souhrn(sql)}, ${dphFaktur(sql)}
           FROM accounting_invoices f ${vKorunach.faktura(sql)}
-         WHERE f.type = 'received' AND f.issue_date BETWEEN ${from} AND ${to}
+         WHERE f.type = 'received' AND f.issue_date BETWEEN ${from} AND ${to} AND NOT ${zrusenaOdmenaSql.faktura(sql)}
            ${omezeny ? sql`AND f.shop_id = ANY(${rozsah}::int[])` : sql``}
          GROUP BY 1`,
     omezeny ? zadne : sql`SELECT ${krokSql(sql, krok, 'r.receipt_date')} AS b, ${souhrn(sql)}
           FROM receipts r ${vKorunach.uctenka(sql)}
-         WHERE r.receipt_date BETWEEN ${from} AND ${to}
+         WHERE r.receipt_date BETWEEN ${from} AND ${to} AND NOT ${zrusenaOdmenaSql.uctenka(sql)}
          GROUP BY 1`,
     omezeny ? zadne : sql`SELECT ${krokSql(sql, krok, 'period')} AS b, COALESCE(SUM(company_cost),0)::float8 AS v, COUNT(*)::int AS n
           FROM hr_payroll_runs WHERE period BETWEEN ${from} AND ${to}

@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="UTF-8">
+<%
+  // Doklad o odměně pletařky bez IČO, nebo vyúčtování, které za pletařku s IČO
+  // vystavuje SEIL jako odběratel. Všechno kromě smlouvy je z řádku odměny
+  // (snímek v den schválení), takže doklad vyjde pokaždé stejně.
+  const p = odmena.prijemce;
+  const vyuctovani = odmena.druh === 'vyuctovani';
+  const nazev = vyuctovani ? 'Vyúčtování' : 'Doklad o odměně za dílo';
+  const haleru = Math.round(Number(odmena.castka) * 100);
+  const castka = (haleru / 100).toLocaleString('cs-CZ', { minimumFractionDigits: haleru % 100 ? 2 : 0 }) + ' Kč';
+%>
+<title><%= nazev %> <%= odmena.cislo %></title>
+<style>
+  /* Stejný střídmý vzhled jako faktura (invoice.ejs): černobílý, tenké linky. */
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body { background:#fff; }
+  body { font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; font-size:9.5pt; line-height:1.5;
+         color:#111; font-variant-numeric: tabular-nums; }
+  .page { padding-bottom:22mm; }
+
+  .popis { font-size:7.5pt; letter-spacing:0.08em; text-transform:uppercase; color:#888; margin-bottom:3px; }
+
+  .header { display:flex; justify-content:space-between; align-items:flex-start; gap:32px; margin-bottom:44px; }
+  .vystavitel { font-size:13pt; font-weight:600; letter-spacing:-0.01em; }
+  .doklad { text-align:right; }
+  .doklad h1 { font-size:12pt; font-weight:500; line-height:1.3; }
+  .doklad h1 span { display:block; font-size:20pt; font-weight:300; letter-spacing:-0.01em; line-height:1.2; }
+
+  /* Jméno a adresa píše pletařka sama, dlouhé slovo se proto smí zlomit kdekoli. */
+  .strany { display:flex; gap:48px; margin-bottom:32px; }
+  .strana { flex:1 1 0; min-width:0; overflow-wrap:anywhere; }
+  .strana .nazev { font-weight:600; font-size:10.5pt; margin-bottom:2px; }
+  .strana .identifikace { margin-top:6px; color:#666; font-size:8.5pt; }
+
+  .udaje { width:100%; border-collapse:collapse; table-layout:fixed; margin-bottom:24px; border-top:0.5pt solid #111; }
+  .udaje tr { break-inside:avoid; }
+  .udaje th, .udaje td { padding:9px 0; border-bottom:0.5pt solid #e5e5e5; text-align:left; vertical-align:top; }
+  .udaje th { width:32%; padding-right:16px; font-weight:400; color:#666; }
+  .udaje td { overflow-wrap:anywhere; }
+  .udaje .castka { font-size:14pt; font-weight:600; letter-spacing:-0.01em; line-height:1.2; }
+
+  .poznamky p { margin-bottom:4px; }
+
+  .footer { position:fixed; bottom:0; left:0; right:0; font-size:7.5pt; color:#999; background:#fff; }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <div class="header">
+    <div class="vystavitel"><%= issuer.name %></div>
+    <div class="doklad">
+      <h1><%= nazev %> <span><%= odmena.cislo %></span></h1>
+    </div>
+  </div>
+
+  <div class="strany">
+    <div class="strana">
+      <div class="popis"><%= vyuctovani ? 'Objednatel (odběratel)' : 'Objednatel' %></div>
+      <div class="nazev"><%= issuer.name %></div>
+      <div>
+        <% if (issuer.address) { %><%= issuer.address %><br><% } %>
+        <% if (issuer.zip || issuer.city) { %><%= issuer.zip %> <%= issuer.city %><br><% } %>
+        <%= issuer.country || 'Česká republika' %>
+      </div>
+      <div class="identifikace">
+        <% if (issuer.ico) { %>IČO <%= issuer.ico %><% if (issuer.dic) { %> · DIČ <%= issuer.dic %><% } %><br><% } %>
+        <%# Údaj o zápisu musí firma uvádět na svých listinách (§ 435 občanského zákoníku). %>
+        zapsaná v obchodním rejstříku vedeném Městským soudem v Praze, oddíl C, vložka 244721
+      </div>
+    </div>
+
+    <div class="strana">
+      <div class="popis"><%= vyuctovani ? 'Zhotovitel (dodavatel)' : 'Zhotovitel' %></div>
+      <div class="nazev"><%= p.jmeno %></div>
+      <div>
+        <%= p.ulice %><br>
+        <%= formatPsc(p.psc) %> <%= p.mesto %>
+      </div>
+      <div class="identifikace">
+        <% if (vyuctovani) { %>
+          IČO <%= p.ico %><br>
+          <%# Když ARES u zápisu řekl, že živnost není, věta by na dokladu lhala. %>
+          <% if (p.zivnost !== 'zanikla' && p.zivnost !== 'neni') { %>Fyzická osoba zapsaná v živnostenském rejstříku<br><% } %>
+          Dodavatel není plátcem DPH
+        <% } else { %>
+          Datum narození <%= ceskeDatum(p.narozeni) %>
+        <% } %>
+      </div>
+    </div>
+  </div>
+
+  <table class="udaje">
+    <tr>
+      <th>Zakázka</th>
+      <td><%= odmena.poptavka_cislo %><% if (smlouva && smlouva.potvrzena) { %>, smlouva potvrzená <%= ceskeDatum(smlouva.potvrzena) %><% } else if (smlouva && smlouva.dohodnuto) { %>, dohodnuto <%= ceskeDatum(smlouva.dohodnuto) %><% } %></td>
+    </tr>
+    <tr><th>Předmět</th><td><%= odmena.predmet %></td></tr>
+    <tr><th>Částka</th><td class="castka"><%= castka %></td></tr>
+    <% if (odmena.predano) { %>
+    <tr><th>Dílo předáno</th><td><%= ceskeDatum(odmena.predano) %></td></tr>
+    <% } %>
+    <tr><th>Vystaveno</th><td><%= ceskeDatum(odmena.vystaveno) %></td></tr>
+    <tr><th>Splatnost</th><td><%= ceskeDatum(odmena.splatnost) %></td></tr>
+    <%# Celé číslo účtu na doklad nepatří, stačí jeho konec. %>
+    <tr><th>Platba</th><td>převodem na účet zhotovitele končící <%= ucetKonec %>, variabilní symbol <%= odmena.vs %></td></tr>
+    <tr><th>Schválil a zaúčtoval</th><td><%= schvalil %></td></tr>
+  </table>
+
+  <div class="poznamky">
+    <% if (vyuctovani) { %>
+    <p>Doklad vystavil odběratel na základě ujednání ze dne <%= ceskeDatum(prazskeDatum(p.ujednano.kdy)) %>.</p>
+    <% } else { %>
+    <p>Zhotovitel nejedná jako podnikatel. Z odměny se nesráží daň ani pojistné.</p>
+    <% } %>
+  </div>
+
+  <div class="footer">
+    <%= issuer.name %><% if (issuer.ico) { %> · IČO <%= issuer.ico %><% } %><% if (issuer.dic) { %> · DIČ <%= issuer.dic %><% } %>
+  </div>
+
+</div>
+</body>
+</html>

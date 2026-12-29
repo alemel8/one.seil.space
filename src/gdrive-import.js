@@ -33,6 +33,7 @@ import { downloadFile, findReceivedInvoices, getFile, isConfigured, ROK_CHYBI } 
 import { shodaBezCisla, shodaBezIco, shodaCislaDataCastky, shodaCislaDodavatele } from './prijata-faktura.js';
 import { cilPrijateFaktury } from './cil-prijate-faktury.js';
 import { doplnDodavateleTise } from './dodavatel-faktury.js';
+import { vazbaFaktury } from './doklad-odmeny.js';
 
 /** Po tolika neúspěšných pokusech se soubor nechá být, dál jen ručně ze stránky. */
 export const MAX_POKUSU = 5;
@@ -178,15 +179,17 @@ export async function importujSoubor(sql, log, fileId, { extract = extractInvoic
       || (!cisloDokladu && await shodaBezCisla(sql, { supplier, ico, datum, celkem: totalAmount }))
     )) throw duplicita();
 
+    // Vyúčtování k odměně pletařky vystavil One SEIL a jeho PDF má i ona: soubor k němu jen odkáže, nic mu nezapíše.
+    const zamcena = Boolean(stejna) && await vazbaFaktury(sql, stejna.id) === 'nas';
     // Příloha se nepřepisuje, když ji stejná faktura už má a soubor je na disku.
-    const maPrilohu = Boolean(stejna?.attachment_path) && !attachmentMissing(stejna.attachment_path);
+    const maPrilohu = zamcena || (Boolean(stejna?.attachment_path) && !attachmentMissing(stejna.attachment_path));
     const saved = maPrilohu
       ? null
       : await saveAttachment(buf, mime, 'inv_recv_gd', { log });
 
     try {
       if (stejna) {
-        await sql`
+        if (!zamcena) await sql`
           UPDATE accounting_invoices SET
             gdrive_file_id  = ${fileId},
             attachment_path = COALESCE(${saved?.filename ?? null}, attachment_path),

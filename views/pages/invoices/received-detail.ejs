@@ -11,6 +11,11 @@
   const MAX_CASTKA = 9999999999.99; // sloupce DECIMAL(12,2): větší číslo by skončilo chybou databáze
   // Smazání: tlačítko jen bez překážky (src/routes/invoices.js, prekazkaSmazani), vždy s potvrzením.
   const nelzeSmazat = locals.nelzeSmazat || null;
+  // Faktura u odměny pletařky (src/doklad-odmeny.js). Vyúčtování (naše) je zamčené: pole jen
+  // ukáže, jde předkontace, členění DPH a poznámka. U přiřazené je zamčená částka a měna a nejde Storno.
+  const vetaOdmeny = locals.vetaOdmeny || null;
+  const nasDoklad  = invoice.vazba_odmeny === 'nas';
+  const zamcenaCastka = Boolean(vetaOdmeny);
   const potvrzeniSmazani = `Opravdu smazat přijatou fakturu ${invoice.internal_number || invoice.number}`
     + (invoice.supplier ? ` od ${invoice.supplier}` : '') + ` na ${fmt(invoice.total_amount)} ${invoice.currency}?`
     + (invoice.attachment_path ? ' Smaže se i příloha.' : '')
@@ -36,7 +41,9 @@
        data-nahled-typ="<%= invoice.attachment_mime || '' %>"
        data-nahled-velikost="<%= invoice.attachment_size || 0 %>">📄 Zobrazit přílohu</a>
     <% } %>
+    <% if (!nasDoklad) { %>
     <button class="btn btn-outline" data-modal-open="modalStatus">🔄 Stav</button>
+    <% } %>
     <% if (!nelzeSmazat) { %>
     <form method="post" action="/ucetnictvi/prijate-faktury/<%= invoice.id %>/smazat" class="jen-zobrazeni" data-potvrdit="<%= potvrzeniSmazani %>">
       <button type="submit" class="btn btn-outline" style="color:var(--danger);">🗑 Smazat</button>
@@ -56,8 +63,13 @@
 <% if (locals.chybaSmazani) { %>
 <div data-hlaska class="hlaska hlaska-chyba" role="alert">Faktura se nesmazala: <%= chybaSmazani %></div>
 <% } %>
+<% if (locals.nesediOdmena) { %>
+<%- include('../../includes/nesedi-odmena', { odmena: nesediOdmena, odkaz: user.can('ucetnictvi.odmeny-pletarek') }) %>
+<% } %>
 <% if (locals.error) { %>
 <div data-hlaska style="background:var(--danger-bg);color:var(--danger);padding:10px 16px;border-radius:8px;margin-bottom:16px;">⚠ <%= error %></div>
+<% } else if (vetaOdmeny && !locals.chybaSmazani) { %>
+<div class="hlaska hlaska-info"><%= vetaOdmeny %></div>
 <% } %>
 
 <%# Karty pod sebou přes celou šířku, nikdy dvě vedle sebe. %>
@@ -82,17 +94,17 @@
       <div class="card-body">
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
           <%# Starý doklad bez interního čísla má číslo faktury v nadpisu stránky, ostatní tady. %>
-          <%- include('../../includes/pole', { pole: { label: 'Číslo faktury', name: 'number', value: invoice.number, required: true, form: formular, trida: invoice.internal_number ? '' : 'jen-upravy', styl: 'grid-column:1/-1' } }) %>
+          <%- include('../../includes/pole', { pole: { label: 'Číslo faktury', name: 'number', value: invoice.number, required: !nasDoklad, stale: nasDoklad, form: formular, trida: invoice.internal_number ? '' : 'jen-upravy', styl: 'grid-column:1/-1' } }) %>
           <% if (invoice.supplier_number) { %>
           <div class="form-group jen-zobrazeni" style="grid-column:1/-1;"><span class="form-label">Číslo od dodavatele</span><div class="mono"><%= invoice.supplier_number %></div></div>
           <% } %>
-          <%- include('../../includes/pole', { pole: { label: 'Název dodavatele', name: 'supplier', value: invoice.supplier, required: true, form: formular, styl: 'grid-column:1/-1' } }) %>
-          <%- include('../../includes/pole', { pole: { label: 'IČO', name: 'supplier_ico', value: invoice.supplier_ico, form: formular } }) %>
-          <%- include('../../includes/pole', { pole: { label: 'DIČ', name: 'supplier_dic', value: invoice.supplier_dic, placeholder: 'CZ12345678', form: formular } }) %>
-          <%- include('../../includes/pole', { pole: { label: 'Ulice', name: 'supplier_address', value: invoice.supplier_address, form: formular } }) %>
-          <%- include('../../includes/pole', { pole: { label: 'Město', name: 'supplier_city', value: invoice.supplier_city, form: formular } }) %>
-          <%- include('../../includes/pole', { pole: { label: 'PSČ', name: 'supplier_zip', value: invoice.supplier_zip, form: formular } }) %>
-          <%- include('../../includes/pole', { pole: { label: 'Stát', name: 'supplier_country', value: invoice.supplier_country, vychozi: 'Česká republika', form: formular } }) %>
+          <%- include('../../includes/pole', { pole: { label: 'Název dodavatele', name: 'supplier', value: invoice.supplier, required: !nasDoklad, stale: nasDoklad, form: formular, styl: 'grid-column:1/-1' } }) %>
+          <%- include('../../includes/pole', { pole: { label: 'IČO', name: 'supplier_ico', value: invoice.supplier_ico, stale: nasDoklad, form: formular } }) %>
+          <%- include('../../includes/pole', { pole: { label: 'DIČ', name: 'supplier_dic', value: invoice.supplier_dic, placeholder: 'CZ12345678', stale: nasDoklad, form: formular } }) %>
+          <%- include('../../includes/pole', { pole: { label: 'Ulice', name: 'supplier_address', value: invoice.supplier_address, stale: nasDoklad, form: formular } }) %>
+          <%- include('../../includes/pole', { pole: { label: 'Město', name: 'supplier_city', value: invoice.supplier_city, stale: nasDoklad, form: formular } }) %>
+          <%- include('../../includes/pole', { pole: { label: 'PSČ', name: 'supplier_zip', value: invoice.supplier_zip, stale: nasDoklad, form: formular } }) %>
+          <%- include('../../includes/pole', { pole: { label: 'Stát', name: 'supplier_country', value: invoice.supplier_country, vychozi: 'Česká republika', stale: nasDoklad, form: formular } }) %>
         </div>
       </div>
     </div>
@@ -101,8 +113,8 @@
     <div class="card">
       <div class="card-header"><strong>Termíny a platba</strong></div>
       <div class="card-body" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;">
-        <%- include('../../includes/pole', { pole: { label: 'Datum přijetí', name: 'issue_date', typ: 'date', value: invoice.issue_date, form: formular, required: true } }) %>
-        <%- include('../../includes/pole', { pole: { label: 'Datum splatnosti', name: 'due_date', typ: 'date', value: invoice.due_date, form: formular,
+        <%- include('../../includes/pole', { pole: { label: 'Datum přijetí', name: 'issue_date', typ: 'date', value: invoice.issue_date, form: formular, required: !nasDoklad, stale: nasDoklad } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Datum splatnosti', name: 'due_date', typ: 'date', value: invoice.due_date, stale: nasDoklad, form: formular,
           zobraz: isOverdue ? ceskeDatum(invoice.due_date) + ' ⚠' : undefined, tridaHodnoty: isOverdue ? 'pole-varovani' : undefined } }) %>
         <% if (invoice.paid_date) { %>
         <div class="form-group pole pole-stale">
@@ -110,7 +122,7 @@
           <div class="pole-hodnota pole-uspech"><%= ceskeDatum(invoice.paid_date) %></div>
         </div>
         <% } %>
-        <%- include('../../includes/pole', { pole: { label: 'Měna', name: 'currency', typ: 'select', value: invoice.currency || 'CZK', moznosti: ['CZK', 'EUR', 'USD'], form: formular } }) %>
+        <%- include('../../includes/pole', { pole: { label: 'Měna', name: 'currency', typ: 'select', value: invoice.currency || 'CZK', moznosti: ['CZK', 'EUR', 'USD'], stale: zamcenaCastka, form: formular } }) %>
       </div>
     </div>
 
@@ -141,9 +153,9 @@
           hint: 'Zkratka členění DPH z POHODY (PD, bez, PDosDan…). Prázdné = jako u poslední faktury téhož dodavatele, jinak tuzemské plnění.' } }) %>
         <%- include('../../includes/pole', { pole: { label: 'MD (má dáti)', name: 'account_debit', value: invoice.account_debit, placeholder: '518', tridaHodnoty: 'pole-mono', form: formular } }) %>
         <%- include('../../includes/pole', { pole: { label: 'D (dal)', name: 'account_credit', value: invoice.account_credit, placeholder: '321', tridaHodnoty: 'pole-mono', form: formular } }) %>
-        <%- include('../../includes/pole', { pole: { label: 'Odpočet DPH', name: 'vat_deductible', typ: 'checkbox', value: invoice.vat_deductible !== false, hodnotaVstupu: 'on', form: formular,
+        <%- include('../../includes/pole', { pole: { label: 'Odpočet DPH', name: 'vat_deductible', typ: 'checkbox', value: invoice.vat_deductible !== false, hodnotaVstupu: 'on', stale: nasDoklad, form: formular,
           popisek: 'Uplatnit nárok na odpočet DPH', zobraz: invoice.vat_deductible !== false ? 'Uplatněn' : 'Bez nároku', styl: 'grid-column:1/-1',
-          hint: 'Vypněte u reprezentace a pohoštění (§ 72 odst. 4 ZDPH) – do POHODY pak jde celá částka včetně DPH do nákladů a členění DPH „Nezahrnovat do DPH“.' } }) %>
+          hint: nasDoklad ? null : 'Vypněte u reprezentace a pohoštění (§ 72 odst. 4 ZDPH) – do POHODY pak jde celá částka včetně DPH do nákladů a členění DPH „Nezahrnovat do DPH“.' } }) %>
       </div>
     </div>
 
@@ -155,11 +167,11 @@
         <%
           const eshopFaktury = (locals.vsechnyEshopy || locals.eshopy).find(e => e.id === invoice.shop_id);
         %>
-        <%- include('../../includes/pole', { pole: { label: 'E-shop', name: 'shop_id', typ: 'select', value: invoice.shop_id == null ? '' : String(invoice.shop_id), form: formular, skrytyPopisek: true,
+        <%- include('../../includes/pole', { pole: { label: 'E-shop', name: 'shop_id', typ: 'select', value: invoice.shop_id == null ? '' : String(invoice.shop_id), stale: nasDoklad, form: formular, skrytyPopisek: true,
           moznosti: locals.eshopy.map(e => [String(e.id), e.name + (e.active ? '' : ' (neaktivní)')]),
           prazdna: locals.bezEshopuLze ? 'SEIL (bez e-shopu)' : null,
           zobraz: eshopFaktury ? eshopFaktury.name : 'SEIL (bez e-shopu)',
-          hint: 'Faktura dodavatele pro e-shop. Lidé omezení na e-shopy vidí jen faktury svých e-shopů.' } }) %>
+          hint: nasDoklad ? null : 'Faktura dodavatele pro e-shop. Lidé omezení na e-shopy vidí jen faktury svých e-shopů.' } }) %>
       </div>
     </div>
     <% } %>
@@ -172,10 +184,10 @@
         <%
           const projektFaktury = (locals.projekty || []).find(p => p.id === invoice.project_id);
         %>
-        <%- include('../../includes/pole', { pole: { label: 'Projekt', name: 'project_id', typ: 'select', value: invoice.project_id, form: formular, skrytyPopisek: true,
+        <%- include('../../includes/pole', { pole: { label: 'Projekt', name: 'project_id', typ: 'select', value: invoice.project_id, stale: nasDoklad, form: formular, skrytyPopisek: true,
           moznosti: (locals.projekty || []).map(p => [p.id, `${p.company_name} · ${p.name}`]), prazdna: '– bez projektu –',
           zobraz: projektFaktury ? `${projektFaktury.company_name} · ${projektFaktury.name}` : 'Bez projektu',
-          hint: 'Faktura se započte do nákladů projektu na záložce Fakturace (ziskovost).' } }) %>
+          hint: nasDoklad ? null : 'Faktura se započte do nákladů projektu na záložce Fakturace (ziskovost).' } }) %>
         <% if (projektFaktury) { %><a href="/projekty/<%= projektFaktury.id %>?tab=fakturace" class="jen-zobrazeni" style="font-size:12px;color:var(--link);">Ziskovost projektu →</a><% } %>
       </div>
     </div>
@@ -197,8 +209,9 @@
         <div style="background:var(--danger-bg);color:var(--danger);border:1px dashed var(--danger);border-radius:var(--radius-md);padding:14px;font-size:13px;margin-bottom:12px;">
           <strong>Doklad chybí.</strong>
           Záznam odkazuje na soubor <code><%= invoice.attachment_path %></code>, který na serveru není.
-          Nahrajte jej prosím znovu níže.
+          <% if (!nasDoklad) { %>Nahrajte jej prosím znovu níže.<% } %>
         </div>
+        <% if (!nasDoklad) { %>
         <form method="post" action="/ucetnictvi/prijate-faktury/<%= invoice.id %>/priloha" enctype="multipart/form-data">
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
             <label style="cursor:pointer;">
@@ -212,6 +225,7 @@
             <span id="prilohaInfo" style="font-size:12px;color:var(--text-muted);"></span>
           </div>
         </form>
+        <% } %>
         <% } else if (invoice.attachment_path) { %>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
           <a href="/ucetnictvi/prijate-faktury/<%= invoice.id %>/soubor"
@@ -240,14 +254,18 @@
                data-nahled-nazev="<%= invoice.attachment_path %>"
                data-nahled-typ="<%= invoice.attachment_mime || '' %>"
                data-nahled-velikost="<%= invoice.attachment_size || 0 %>">Zobrazit</a>
+            <% if (!nasDoklad) { %>
             <form method="post" action="/ucetnictvi/prijate-faktury/<%= invoice.id %>/priloha" enctype="multipart/form-data" style="display:inline;">
               <label style="cursor:pointer;">
                 <input type="file" name="file" accept="application/pdf,image/*" style="display:none;" onchange="prilohaSubmit(this)">
                 <span class="btn btn-ghost btn-sm">Nahradit</span>
               </label>
             </form>
+            <% } %>
           </div>
         </div>
+        <% } else if (nasDoklad) { %>
+        <p style="font-size:12px;color:var(--text-muted);margin:0;">Žádná příloha</p>
         <% } else { %>
         <form method="post" action="/ucetnictvi/prijate-faktury/<%= invoice.id %>/priloha" enctype="multipart/form-data">
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
@@ -276,6 +294,8 @@
           <a href="https://drive.google.com/file/d/<%= encodeURIComponent(invoice.gdrive_file_id) %>/view" target="_blank" rel="noopener" style="color:var(--link);">Otevřít ↗</a>
           <% } else if (naDisk === 'ceka') { %>
           <span>☁ Čeká na nahrání na Google Disk<%= invoice.gdrive_nahravani_chyba ? `, poslední pokus selhal: ${invoice.gdrive_nahravani_chyba}` : '' %></span>
+          <% } else if (naDisk === 'po-zaplaceni') { %>
+          <span>☁ Na Google Disk se nahraje po zaplacení</span>
           <% } else { %>
           <span style="color:var(--danger);overflow-wrap:anywhere;">☁ Na Google Disk se nenahrála: <%= invoice.gdrive_nahravani_chyba || 'neznámá chyba' %></span>
           <form method="post" action="/ucetnictvi/prijate-faktury/<%= invoice.id %>/disk-znovu" style="display:inline;">
@@ -424,9 +444,9 @@
         <%# V úpravách místo rekapitulace vstupy částek (display řídí CSS, proto mřížka až uvnitř). %>
         <div class="jen-upravy">
           <div style="display:grid;gap:14px;">
-            <%- include('../../includes/pole', { pole: { label: 'Základ bez DPH', name: 'amount', typ: 'number', step: '0.01', max: MAX_CASTKA, value: invoice.amount, form: formular, zobraz: fmt(invoice.amount) + ' ' + invoice.currency } }) %>
-            <%- include('../../includes/pole', { pole: { label: 'DPH', name: 'vat_amount', typ: 'number', step: '0.01', max: MAX_CASTKA, value: invoice.vat_amount, form: formular, zobraz: fmt(invoice.vat_amount) + ' ' + invoice.currency } }) %>
-            <%- include('../../includes/pole', { pole: { label: 'Celková částka', name: 'total_amount', typ: 'number', step: '0.01', max: MAX_CASTKA, value: invoice.total_amount, form: formular, zobraz: fmt(invoice.total_amount) + ' ' + invoice.currency } }) %>
+            <%- include('../../includes/pole', { pole: { label: 'Základ bez DPH', name: 'amount', typ: 'number', step: '0.01', max: MAX_CASTKA, value: invoice.amount, stale: zamcenaCastka, form: formular, zobraz: fmt(invoice.amount) + ' ' + invoice.currency } }) %>
+            <%- include('../../includes/pole', { pole: { label: 'DPH', name: 'vat_amount', typ: 'number', step: '0.01', max: MAX_CASTKA, value: invoice.vat_amount, stale: zamcenaCastka, form: formular, zobraz: fmt(invoice.vat_amount) + ' ' + invoice.currency } }) %>
+            <%- include('../../includes/pole', { pole: { label: 'Celková částka', name: 'total_amount', typ: 'number', step: '0.01', max: MAX_CASTKA, value: invoice.total_amount, stale: zamcenaCastka, form: formular, zobraz: fmt(invoice.total_amount) + ' ' + invoice.currency } }) %>
           </div>
         </div>
       </div>
@@ -462,7 +482,9 @@
         <% } %>
         <a href="/obchod/sklad/prijem?faktura=<%= encodeURIComponent(invoice.id) %>" class="btn btn-ghost jen-zobrazeni" data-naskladnit>📦 Naskladnit<%= dorazilo ? ' ručně' : prijemky.length ? ' další' : '' %></a>
         <% } %>
+        <% if (!nasDoklad) { %>
         <button class="btn btn-ghost" data-modal-open="modalStatus">🔄 Změnit stav</button>
+        <% } %>
         <% if (locals.likvidaceBankou && !bankTx && !(locals.dokladyPoplatku && dokladyPoplatku.length) && invoice.status !== 'Storno') { %>
         <button type="button" class="btn btn-ghost jen-zobrazeni" data-modal-open="modalLikvidaceBankou" data-likvidovat-bankou>🏦 Zlikvidovat bankou</button>
         <% } %>
@@ -502,6 +524,7 @@
 </div>
 </div>
 
+<% if (!nasDoklad) { %>
 <!-- Modal: Změna stavu -->
 <div id="modalStatus" class="modal-backdrop" onclick="if(event.target===this)this.classList.remove('open')">
   <div class="modal modal-sm">
@@ -515,7 +538,7 @@
       <input type="hidden" name="redirect_to" value="/ucetnictvi/prijate-faktury/<%= invoice.id %>">
       <div class="modal-body">
         <select name="status" class="form-select">
-          <% STATUSES_RECEIVED.forEach(s => { %>
+          <% STATUSES_RECEIVED.filter(s => !vetaOdmeny || s !== 'Storno').forEach(s => { %>
           <option value="<%= s %>" <%= invoice.status===s?'selected':'' %>><%= s %></option>
           <% }) %>
         </select>
@@ -527,6 +550,7 @@
     </form>
   </div>
 </div>
+<% } %>
 
 <% if (locals.likvidaceBankou && !bankTx && invoice.status !== 'Storno') { %>
 <%- include('../../includes/likvidace-bankou', { invoice: { ...invoice, number: invoice.internal_number || invoice.number }, navrat: `/ucetnictvi/prijate-faktury/${invoice.id}` }) %>

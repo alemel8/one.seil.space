@@ -16,7 +16,8 @@
 <div class="hlaska hlaska-ok" role="status"><%= smazano === 1 && !locals.nesmazano ? 'Faktura byla smazána.' : `Smazáno: ${pocetSTvarem(smazano, 'faktura', 'faktury', 'faktur')}.` %></div>
 <% } %>
 <% if (locals.nesmazano) { %>
-<div class="hlaska hlaska-chyba" role="alert">Nesmazáno: <%= pocetSTvarem(nesmazano, 'faktura', 'faktury', 'faktur') %>. Brání tomu spárovaná platba, nejdřív zrušte párování.</div>
+<% const odmen = Math.min(locals.uOdmeny || 0, nesmazano); %>
+<div class="hlaska hlaska-chyba" role="alert">Nesmazáno: <%= pocetSTvarem(nesmazano, 'faktura', 'faktury', 'faktur') %>.<% if (nesmazano > odmen) { %> Brání tomu spárovaná platba, nejdřív zrušte párování.<% } %><% if (odmen) { %> K odměně pletařky patří <%= pocetSTvarem(odmen, 'faktura', 'faktury', 'faktur') %>, víc najdete v Účetnictví → Odměny pletařkám.<% } %></div>
 <% } %>
 
 <!-- Bulk action bar -->
@@ -86,7 +87,7 @@
           <td class="num mobil"><%= Number(inv.total_amount).toLocaleString('cs-CZ',{minimumFractionDigits:2}) %> <%= inv.currency %></td>
           <td data-bez-prokliku>
             <% if (inv.attachment_path && inv.attachment_missing) { %>
-              <span class="doklad-thumb doklad-thumb-missing" title="Doklad chybí – soubor <%= inv.attachment_path %> na serveru není. Nahrajte jej prosím znovu.">
+              <span class="doklad-thumb doklad-thumb-missing" title="Doklad chybí – soubor <%= inv.attachment_path %> na serveru není.<%= inv.vazba_odmeny === 'nas' ? '' : ' Nahrajte jej prosím znovu.' %>">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
               </span>
             <% } else if (inv.attachment_path) { %>
@@ -109,12 +110,17 @@
           <td class="sekundarni hide-mobile"><%= zdrojDokladu(inv) %></td>
           <td class="hide-mobile"><%- include('../../includes/pohoda-stav', { doklad: inv }) %></td>
           <td class="mobil" data-bez-prokliku>
+            <%# Faktura u odměny pletařky (src/doklad-odmeny.js): stav vyúčtování mění Odměny a banka, přiřazená nejde stornovat. %>
+            <% if (inv.vazba_odmeny === 'nas') { %>
+            <span class="badge badge-<%= tonStavu(inv.status) %>"><%= inv.status %></span>
+            <% } else { %>
             <form method="post" action="/ucetnictvi/prijate-faktury/<%= inv.id %>/stav" style="display:inline;">
               <input type="hidden" name="redirect_to" value="<%= strany.aktualni %>">
               <select name="status" class="stav-vyber badge-<%= tonStavu(inv.status) %>" aria-label="Stav faktury <%= inv.number %>" onchange="this.form.submit()">
-                <% STATUSES_RECEIVED.forEach(s => { %><option value="<%= s %>" <%= inv.status===s?'selected':'' %>><%= s %></option><% }) %>
+                <% STATUSES_RECEIVED.filter(s => !inv.vazba_odmeny || s !== 'Storno').forEach(s => { %><option value="<%= s %>" <%= inv.status===s?'selected':'' %>><%= s %></option><% }) %>
               </select>
             </form>
+            <% } %>
           </td>
         </tr>
         <% }) %>

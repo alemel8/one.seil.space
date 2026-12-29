@@ -40,6 +40,11 @@
  *      Doklad, který do POHODY poslal export XML z One SEIL (pohoda_exported_at),
  *      se jen propojí: převezme číslo POHODY, údaje zůstanou. Když ho POHODA
  *      má s nulou (cizí měna před opravou exportu), nepropojí se a hlásí se.
+ *      Faktura u odměny pletařky (src/doklad-odmeny.js) si nechá částku a měnu
+ *      a nestornuje se. Vyúčtování, které k odměně vystavil One SEIL, se najde
+ *      i podle symbolu, převezme vždycky jen číslo a jeho stav se nesrovnává:
+ *      úhradu a storno řídí Odměny pletařkám a banka. Rozdíl oproti POHODĚ
+ *      se vypíše.
  *   3. Kontrolně dodavatel+datum+částka – jen varování do logu.
  *
  * Každý doklad nalezený v exportu dostane příznak pohoda_v_evidenci (seznamy
@@ -56,6 +61,7 @@ import { fileURLToPath } from 'node:url';
 import postgres from 'postgres';
 import { readSheet } from './lib/xlsx-lite.js';
 import { sparujFaktury } from '../src/parovani-faktur.js';
+import { vazbaFakturySql } from '../src/doklad-odmeny.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT      = path.resolve(__dirname, '..');
@@ -279,6 +285,16 @@ async function syncStatus(existing, f) {
   const paidDbe = existing.paid_date ?? null;
   if (existing.status === f.status && paidDbe === f.paidDate) return;
 
+  // Faktura u odměny pletařky: stav vyúčtování mění jen Odměny a banka, přiřazená nejde stornovat.
+  if (existing.vazba_odmeny === 'nas' || (existing.vazba_odmeny && f.status === 'Storno')) {
+    stats.statusDrift++;
+    warnings.push(
+      `${f.number}: patří k odměně pletařky, v POHODĚ "${f.status}", tady "${existing.status}" – ` +
+      'ponecháno, stav se mění v Účetnictví → Odměny pletařkám'
+    );
+    return;
+  }
+
   // Navázaný bankovní pohyb je tvrdší důkaz než POHODA: platba na účtu
   // prokazatelně přišla, v POHODĚ jen chybí likvidace. Takovou fakturu
   // nikdy neshazujeme zpátky na nezaplacenou, ani s --sync-status.
@@ -378,7 +394,8 @@ async function importReceived(icoToCompany, today) {
 
   const dbRows = await sql`
     SELECT id, number, supplier, supplier_ico, supplier_number, status, issue_date::text AS issue_date,
-           paid_date::text AS paid_date, total_amount, currency, bank_transaction_id, pohoda_exported_at
+           paid_date::text AS paid_date, total_amount, currency, bank_transaction_id, pohoda_exported_at,
+           ${vazbaFakturySql(sql, sql`accounting_invoices.id`)} AS vazba_odmeny
     FROM accounting_invoices WHERE type = 'received'
   `;
   const byNumber = new Map();
@@ -444,16 +461,24 @@ async function importReceived(icoToCompany, today) {
 
     // 2) doklad vedený tady pod číslem dodavatele, které má POHODA v poli Doklad.
     // Rozhoduje se stejně jako u VS (posudVs): stejný dodavatel a datum nebo částka.
-    const podleDokl = f.doklad ? posudVs(podleDokladu(f.doklad), f) : { akce: 'zadna' };
+    let podleDokl = f.doklad ? posudVs(podleDokladu(f.doklad), f) : { akce: 'zadna' };
+    let hledano = `doklad ${f.doklad}`;
+    // Vyúčtování k odměně pletařky se pozná i podle symbolu, má ho z čísla bez pomlček.
+    // Zapsané v POHODĚ ručně bez pole Doklad by se jinak založilo podruhé a náklad by byl dvakrát.
+    if (podleDokl.akce === 'zadna' && f.varsym) {
+      podleDokl = posudVs(podleDokladu(f.varsym).filter(r => r.vazba_odmeny === 'nas'), f);
+      hledano = `VS ${f.varsym}`;
+    }
     if (podleDokl.akce === 'nejiste') {
       stats.receivedSkip++;
-      warnings.push(`${f.number} (${f.name}): doklad ${f.doklad} má ${seznam(podleDokl.radky)}, dodavatele nejde rozlišit – přeskočeno, zkontrolovat ručně`);
+      warnings.push(`${f.number} (${f.name}): ${hledano} má ${seznam(podleDokl.radky)}, dodavatele nejde rozlišit – přeskočeno, zkontrolovat ručně`);
       continue;
     }
 
-    // 2a) Do POHODY ho poslal export XML z One SEIL. Údaje tedy pocházejí odsud
-    // a POHODA je má z nich, převezme se jen její číslo a předkontace.
-    const zOneSeil = podleDokl.radek?.pohoda_exported_at ? podleDokl.radek : null;
+    // 2a) Do POHODY ho poslal export XML z One SEIL, nebo je to vyúčtování k odměně
+    // pletařky, které One SEIL vystavil. Údaje tedy pocházejí odsud a POHODA je má
+    // z nich, převezme se jen její číslo a předkontace.
+    const zOneSeil = podleDokl.radek?.pohoda_exported_at || podleDokl.radek?.vazba_odmeny === 'nas' ? podleDokl.radek : null;
     if (zOneSeil) {
       pouzite.add(zOneSeil.id);
       // Nulu dávala POHODA dokladům v cizí měně z exportu před listopadem 2026.
@@ -481,7 +506,7 @@ async function importReceived(icoToCompany, today) {
       zapamatujZkratky(zOneSeil.id, f);
       pridej(f.number, { ...zOneSeil, number: f.number });
       stats.receivedLinked++;
-      console.log(`  = ${f.number} | propojeno s ${zOneSeil.number}, do POHODY šel exportem z One SEIL`);
+      console.log(`  = ${f.number} | propojeno s ${zOneSeil.number}, ${zOneSeil.pohoda_exported_at ? 'do POHODY šel exportem z One SEIL' : 'vystavil ho One SEIL'}`);
       await syncStatus(zOneSeil, f);
       continue;
     }
@@ -514,21 +539,33 @@ async function importReceived(icoToCompany, today) {
         stats.statusProtected++;
         warnings.push(`${f.number}: v POHODĚ "${f.status}", ale úhradu potvrzuje bankovní pohyb – ponecháno "Zaplacena"`);
       }
+      // Faktura přiřazená k odměně pletařky (src/doklad-odmeny.js): částka ani měna se
+      // nemění a nestornuje se, dokud u odměny je.
+      const uOdmeny = Boolean(underVs.vazba_odmeny);
+      const stav = zaplaceno || (uOdmeny && f.status === 'Storno') ? underVs : { status: f.status, paid_date: f.paidDate };
+      if (uOdmeny && (f.status === 'Storno' || f.total.toFixed(2) !== num(underVs.total_amount).toFixed(2))) {
+        warnings.push(
+          `${f.number}: patří k odměně pletařky, ponechána částka ${num(underVs.total_amount)} ${underVs.currency} a stav "${stav.status}", ` +
+          `v POHODĚ je ${f.total} Kč a "${f.status}"`
+        );
+      }
       if (!DRY_RUN) {
         await sql`
           UPDATE accounting_invoices SET
-            number = ${f.number}, supplier_number = ${f.doklad}, status = ${zaplaceno ? underVs.status : f.status}, currency = 'CZK',
+            number = ${f.number}, supplier_number = ${f.doklad}, status = ${stav.status},
             supplier = ${f.name}, supplier_ico = ${f.ico}, supplier_dic = ${f.dic},
             supplier_address = ${f.street}, supplier_city = ${f.city}, supplier_zip = ${f.zip},
             crm_company_id = COALESCE(crm_company_id, ${f.ico ? icoToCompany.get(f.ico) ?? null : null}),
-            issue_date = ${f.issueDate}, due_date = ${f.dueDate}, paid_date = ${zaplaceno ? underVs.paid_date : f.paidDate},
-            amount = ${f.amount}, vat_amount = ${f.vat}, total_amount = ${f.total},
+            issue_date = ${f.issueDate}, due_date = ${f.dueDate}, paid_date = ${stav.paid_date},
+            ${uOdmeny ? sql`` : sql`currency = 'CZK', amount = ${f.amount}, vat_amount = ${f.vat}, total_amount = ${f.total},`}
             notes = ${f.notes}, pohoda_v_evidenci = TRUE, modified_at = NOW()
           WHERE id = ${underVs.id}
         `;
       }
       byNumber.set(underVs.number, byNumber.get(underVs.number).filter(r => r !== underVs));
-      pridej(f.number, { ...underVs, number: f.number, supplier: f.name, supplier_ico: f.ico, issue_date: f.issueDate, total_amount: f.total });
+      pridej(f.number, {
+        ...underVs, number: f.number, supplier: f.name, supplier_ico: f.ico, issue_date: f.issueDate, total_amount: uOdmeny ? underVs.total_amount : f.total,
+      });
       stats.receivedMerged++;
       warnings.push(
         `${f.number}: sloučeno s existujícím záznamem "${underVs.number}" ` +

@@ -21,6 +21,8 @@ import {
   ZAMEK_SYSTEMU_POPTAVEK,
 } from '../poptavky.js';
 import { adresaAplikace } from '../email.js';
+import { maEmail } from '../pletarky-otazky.js';
+import { zkratkaPohody } from './invoices.js';
 
 // Toneráček (ESHOP_S_VLASTNIM_API) jede přes /api/toneracek a jeho klíč pro
 // /api/eshop otevře jen katalog pro web (src/eshop-klice.js).
@@ -74,6 +76,11 @@ const textFirmy = (hodnota) => String(hodnota ?? '').trim();
 
 const zapnuto = (v) => v === '1' || v === 'on';
 const cisloDo = (nejvys) => (v) => (/^\d{1,3}$/.test(String(v).trim()) && Number(v) <= nejvys ? Number(v) : null);
+/** Jedna e-mailová adresa malými písmeny, nebo '' (nevyplněná); neplatná dá null. */
+const emailNeboNic = (v) => {
+  const email = String(v ?? '').trim().toLowerCase();
+  return !email || maEmail(email) ? email : null;
+};
 /** Práce pletařek v záložce Poptávky: [pole i sloupec, převod hodnoty z formuláře (null = neplatná), kód chyby]. */
 const POLE_PLETAREK = [
   ['pletarky_odkaz',  normalizujOdkazPletarek,        'poptavky-odkaz'],
@@ -82,6 +89,11 @@ const POLE_PLETAREK = [
   ['podminky_odkaz',  normalizujOdkazPletarek,        'poptavky-podminky'],
   ['nabidka_priloha', normalizujOdkazPletarek,        'poptavky-priloha'],
   ['stitek_v_emailu', (v) => [v].flat().some(zapnuto), null],
+  // Odměny pletařkám (migrace 117). Zkratky pro POHODU neplatnou hodnotu nemají, jen se zkrátí.
+  ['penezenka_odkaz',    normalizujOdkazPletarek,     'poptavky-penezenka'],
+  ['faktury_email',      emailNeboNic,                'poptavky-faktury'],
+  ['odmeny_predkontace', zkratkaPohody,               null],
+  ['odmeny_cleneni_dph', zkratkaPohody,               null],
 ];
 
 /**

@@ -116,7 +116,8 @@ ve tvaru sousedních (`12. Prosinec` vedle `11. Listopad`, bez háčků jako na 
 Nahrávají se jen faktury založené po prvním připojení účtu; starší na Disku většinou
 jsou, jen bez vazby, a vznikly by kopie. Vyměněná příloha jde jako nová verze téhož
 souboru, ale jen u souboru, který nahrál One SEIL. Smazaná faktura soubor na Disku
-nechá. Stav je na detailu faktury u přílohy, po 6 neúspěšných pokusech přijde push
+nechá. Vyúčtování odměny pletařky se nahraje, až když je zaplacené, do té doby jde
+zrušit. Stav je na detailu faktury u přílohy, po 6 neúspěšných pokusech přijde push
 a tlačítko Zkusit znovu.
 
 Kontrola Disku nahraný soubor nevezme jako nový doklad: ID se vyhradí předem

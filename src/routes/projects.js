@@ -26,6 +26,7 @@ import { hostitel } from '../aplikace.js';
 import { ZDROJE_FAKTURACNIHO_EMAILU, fakturacniEmailZFormulare, nactiPodklady, vyberFakturacniEmail } from '../fakturacni-email.js';
 import { skrytaKopieFaktur } from '../email.js';
 import { jeOmezeny, omezeniSPodprojektem, podprojektVRozsahu, projektVRozsahu } from '../rozsah-eshopu.js';
+import { vazbaFakturySql } from '../doklad-odmeny.js';
 
 // Typy podprojektů – jediné místo pravdy pro label/ikonu/barvu, sdílené routami i views.
 // Typy podprojektů mají vlastní modul: logo podprojektu u úkolů (src/ukoly.js) je potřebuje taky.
@@ -122,6 +123,9 @@ export default async function projectsRoutes(fastify) {
        WHERE p.id = ${id}`;
     return p ?? null;
   };
+
+  /** Vyúčtování k odměně pletařky je zamčené (src/doklad-odmeny.js), k projektu se nepřiřazuje. */
+  const neniVyuctovani = () => sql`${vazbaFakturySql(sql, sql`accounting_invoices.id`)} IS DISTINCT FROM 'nas'`;
 
   /** Fakturace projektu po měnách: vystaveno celkem, letos, neuhrazeno, počet po splatnosti. */
   const financeProjektu = async (projektId) => {
@@ -464,7 +468,7 @@ export default async function projectsRoutes(fastify) {
         // Nabídka pro přiřazení nákladu: přijaté faktury posledního roku bez projektu.
         sql`SELECT id, number, internal_number, supplier, issue_date, total_amount, currency
               FROM accounting_invoices
-             WHERE type = 'received' AND project_id IS NULL AND issue_date >= ${dnes}::date - 365
+             WHERE type = 'received' AND project_id IS NULL AND issue_date >= ${dnes}::date - 365 AND ${neniVyuctovani()}
              ORDER BY issue_date DESC, id DESC LIMIT 150`,
       ]);
       Object.assign(data, {
@@ -644,7 +648,7 @@ export default async function projectsRoutes(fastify) {
     if (!project) return reply.code(404).send('Projekt nenalezen');
     await sql`
       UPDATE accounting_invoices SET project_id = ${project.id}, modified_at = NOW()
-       WHERE id = ${request.params.fid} AND crm_company_id = ${project.company_id} AND project_id IS NULL`;
+       WHERE id = ${request.params.fid} AND crm_company_id = ${project.company_id} AND project_id IS NULL AND ${neniVyuctovani()}`;
     return reply.redirect(`/projekty/${project.id}?tab=fakturace`);
   });
 
@@ -693,7 +697,7 @@ export default async function projectsRoutes(fastify) {
     const fid = orez(request.body?.invoice_id);
     if (fid) {
       await sql`UPDATE accounting_invoices SET project_id = ${project.id}, modified_at = NOW()
-                 WHERE id = ${fid} AND type = 'received' AND project_id IS NULL`;
+                 WHERE id = ${fid} AND type = 'received' AND project_id IS NULL AND ${neniVyuctovani()}`;
     }
     return reply.redirect(`/projekty/${project.id}?tab=fakturace`);
   });

@@ -178,8 +178,9 @@ function cenaZKatalogu(katalog, item) {
  *   rozpad        kusy této objednávky v rozpadu VO: { dokladId, kod, kusu }
  *   cenyKatalogu  Map klíč (SKU nebo kód dodavatele, velkými) → { cena, sDph }
  *                 z cenyZKatalogu (src/objednat-u-dodavatele.js)
- *   nakupPrace    cena práce vybrané pletařky (Kč, celá, bez odpočtu DPH),
- *                 null = neznámá, 'skryto' = člověk bez práva k poptávkám
+ *   nakupPrace    kolik stojí práce pletařek na zakázce (Kč bez DPH, viz
+ *                 nakladPrace()), null = neznámé, 'skryto' = člověk bez práva
+ *                 k poptávkám
  *   dopravaNakup  ruční nákup dopravy v Kč bez DPH, null = stejně jako prodej
  *   platce        SEIL je plátce DPH (výchozí ano)
  *
@@ -374,6 +375,18 @@ export function spoctiEkonomikuObjednavky({
 // ── Načtení dat ────────────────────────────────────────────────
 
 /**
+ * Kolik stojí práce na zakázce: odměny, které k poptávce jsou (i pletařky, kterou
+ * nahradila jiná), a u vybrané, která odměnu ještě nemá, cena ze závazného
+ * potvrzení nebo z pozdější dohody, bez nich z její nabídky. Bez DPH, stejně jako
+ * odměny. `p` je řádek dotazu níž. Null = na zakázce nikdo není, nebo cena
+ * vybrané chybí: součet bez ní by vypadal jako celý náklad.
+ */
+function nakladPrace(p) {
+  const cena = p.vybrana ? platnaDohoda(p).cena : 0;
+  return cena == null ? null : (Math.round(Number(p.odmeny) * 100) + Math.round(Number(cena) * 100)) / 100;
+}
+
+/**
  * Data pro výpočet a výsledek s údaji o ruční úpravě. Dotazy běží jen tady,
  * routa detailu loader volá jen na záložce Ekonomika.
  *
@@ -383,7 +396,7 @@ export function spoctiEkonomikuObjednavky({
  *                 je routa a předá ve volbách smiPrace a cestaVo
  *   cenyZKatalogu funkce z src/objednat-u-dodavatele.js (podstrčí routa, čistý
  *                 modul ji importovat nesmí)
- *   smiPrace      vidí cenu práce vybrané pletařky: true/false, nebo funkce
+ *   smiPrace      vidí cenu práce pletařek: true/false, nebo funkce
  *                 (poptavkaId) → boolean | Promise<boolean>, která dostane
  *                 poptávku zakázky. Routa dává funkci: cenu vidí jen ten, kdo
  *                 vidí poptávku (právo Přijaté poptávky a rozsahPoptavek,
@@ -399,7 +412,7 @@ export async function nactiEkonomikuObjednavky(sql, { order, items, shop = null 
   const mena = String(order?.currency || MENA).trim().toUpperCase();
   if (mena !== MENA) return { ...spoctiEkonomikuObjednavky({ totalPrice: order?.total_price, mena, polozky }), uprava: null };
 
-  const [radkyVo, rozpad, [vybrana], [rucne], [nastaveni]] = await Promise.all([
+  const [radkyVo, rozpad, [prace], [rucne], [nastaveni]] = await Promise.all([
     sql`
       SELECT d.id AS doklad_id, d.cislo, d.ceny_s_dph, d.mena, p.kod, p.jednotka, p.cena_za_jednotku::float8 AS cena
         FROM nakupni_doklady_objednavky v
@@ -412,10 +425,16 @@ export async function nactiEkonomikuObjednavky(sql, { order, items, shop = null 
         FROM nakupni_doklady_rozpad
        WHERE order_id = ${order.id}
        GROUP BY doklad_id, kod`,
+    // Poptávka je ze schválené nabídky, ne přes vybranou pletařku: ta už na zakázce být nemusí, její odměna ano.
     sql`
-      SELECT n.poptavka_id, pp.cena_prace, pp.termin, pp.potvrzeni, pp.zmeny, pp.prize_prijata_dne
+      SELECT n.poptavka_id, odm.odmen, odm.odmeny, pp.id IS NOT NULL AS vybrana,
+             pp.cena_prace, pp.termin, pp.potvrzeni, pp.zmeny, pp.prize_prijata_dne
         FROM nabidky n
-        JOIN poptavky_pletarky pp ON pp.poptavka_id = n.poptavka_id AND pp.stav = 'vybrana'
+        CROSS JOIN LATERAL (
+          SELECT COUNT(*)::int AS odmen, COALESCE(SUM(castka), 0) AS odmeny
+            FROM pletarky_odmeny WHERE poptavka_id = n.poptavka_id AND stav <> 'storno') odm
+        LEFT JOIN poptavky_pletarky pp ON pp.poptavka_id = n.poptavka_id AND pp.stav = 'vybrana'
+          AND NOT EXISTS (SELECT 1 FROM pletarky_odmeny x WHERE x.osloveni_id = pp.id AND x.stav <> 'storno')
        WHERE n.shop_order_id = ${order.id} AND n.stav = 'schvalena'
        LIMIT 1`,
     sql`
@@ -434,8 +453,9 @@ export async function nactiEkonomikuObjednavky(sql, { order, items, shop = null 
     ? await cenyZKatalogu(sql, shop.id, bezSnimku.flatMap((p) => [p.sku, p.supplier_code]))
     : new Map();
   // Cena pletařky je údaj poptávky: kdo poptávku nevidí, dostane jen „skryto“.
-  const vidiPraci = vybrana
-    ? Boolean(typeof smiPrace === 'function' ? await smiPrace(vybrana.poptavka_id) : smiPrace)
+  const maPraci = Boolean(prace && (prace.vybrana || prace.odmen));
+  const vidiPraci = maPraci
+    ? Boolean(typeof smiPrace === 'function' ? await smiPrace(prace.poptavka_id) : smiPrace)
     : false;
 
   const vysledek = spoctiEkonomikuObjednavky({
@@ -448,8 +468,7 @@ export async function nactiEkonomikuObjednavky(sql, { order, items, shop = null 
     })),
     rozpad: rozpad.map((r) => ({ dokladId: r.doklad_id, kod: r.kod, kusu: r.kusu })),
     cenyKatalogu,
-    // Cena ze závazného potvrzení nebo z pozdější dohody, bez nich z nabídky pletařky.
-    nakupPrace: vybrana ? (vidiPraci ? platnaDohoda(vybrana).cena : 'skryto') : null,
+    nakupPrace: maPraci ? (vidiPraci ? nakladPrace(prace) : 'skryto') : null,
     dopravaNakup: rucne ? rucne.doprava_nakup : null,
     platce: nastaveni ? nastaveni.vat_payer !== false : true,
   });

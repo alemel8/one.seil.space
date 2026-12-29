@@ -34,8 +34,9 @@
  *
  * ## Co s nimi
  *
- * Uložení a párování dělá src/banka.js stejně jako pro webhook. Chyba
- * stažení se zapíše do fio_stahovani a stránka Banka ji ukáže, dokud se
+ * Uložení a párování dělá src/banka.js stejně jako pro webhook, platby
+ * s Doklady o odměně pletařkám páruje sparujOdmeny() v src/pletarky-odmeny.js.
+ * Chyba stažení se zapíše do fio_stahovani a stránka Banka ji ukáže, dokud se
  * další stažení nepovede.
  */
 
@@ -382,7 +383,9 @@ export async function doplnHistorii(sql = getDb(), {
 /**
  * Stáhne nové pohyby ze všech tokenů. Vrací { vysledky: [{ otisk, imported,
  * skipped, matched } | { otisk, chyba } | { otisk, preskoceno }] }, nebo
- * { bezi: true }, když stahování už běží.
+ * { bezi: true }, když stahování už běží. Vedle `vysledky` i to, co proběhlo po
+ * stažení: dodatecne (starší pohyby spárované s fakturou), odmeny (platby
+ * spárované s odměnou pletařky), interni (interní doklady) a faktury.
  */
 export async function stahniZFio(sql = getDb(), { tokeny = tokenyFio(), now = new Date(), fetchImpl = fetch, log, poZaplaceni = {} } = {}) {
   if (bezi) return { bezi: true, vysledky: [] };
@@ -416,12 +419,20 @@ export async function stahniZFio(sql = getDb(), { tokeny = tokenyFio(), now = ne
     } catch (err) {
       log?.error?.({ err }, 'Fio: interní doklady k výplatám Stripe selhaly');
     }
+    // Odměny pletařkám: Doklad o odměně je účtenka, src/banka.js ji nehledá.
+    let odmeny = 0;
+    try {
+      const { sparujOdmeny } = await import('./pletarky-odmeny.js');
+      odmeny = await sparujOdmeny(sql, { now, log });
+    } catch (err) {
+      log?.error?.({ chyba: err?.code || err?.name }, 'Fio: párování odměn pletařkám selhalo');
+    }
     // Zaplacené zálohovky objednávek z nabídek: konečná faktura. Pro všechny
     // objednávky, ať se zálohovka zaplatila jakkoli (i skriptem CSV výpisů).
     // Chyba nezastaví stahování, jde jen do logu a historie nabídky.
     const { poZaplaceniBezChyby } = await import('./nabidky-po-zaplaceni.js');
     const faktury = await poZaplaceniBezChyby(sql, log, { now, ...poZaplaceni });
-    return { vysledky, dodatecne, faktury, interni };
+    return { vysledky, dodatecne, faktury, interni, odmeny };
   } finally {
     bezi = false;
   }

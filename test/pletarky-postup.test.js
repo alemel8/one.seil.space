@@ -81,7 +81,8 @@ const zakazka = (data = {}) => ({
   osloveni_id: 17, pletarka_id: 'p1', stav: 'vybrana', cena_prace: 1500, termin: den(40), plati_do: null, odpoved_at: kdy(-5), rozhodnuto_at: kdy(-4),
   potvrdit_samo: true, potvrzeni: null, potvrzeno_at: null, zmeny: [], prize_prijata_dne: null, upleteno_at: null, doplnit_text: '',
   zasilka_cislo: '', predano_at: null, doruceno_at: null, duvod_zruseni: '', prize_zpet_at: null, verze: ZNENI, stav_pred: null,
-  pletarka_stav: 'spolupracuje', profil_smazan_at: null, ico: '', platce_dph: false,
+  pletarka_stav: 'spolupracuje', profil_smazan_at: null, ico: '', platce_dph: false, contact_id: 'k1', vyuctovani_zruseno_at: null,
+  doklad: 'doklad', udaje_chybi: ['jmeno', 'adresa', 'narozeni', 'ucet'], odmena: null,
   nabidka_id: 'n1', na_miru: true, doruceni: 'zakaznik', prijemce_pletarka_id: null, zaplaceno_at: kdy(-1), nabidka_odeslana: false, nabidka_chybi: null,
   order_id: 'o1', order_number: '2600123', order_status: 'Přijata', payment_method: 'Bankovní převod', tracking_number: '',
   packet_status: '', packet_status_at: null, prevzato_at: null, podani_kod: null, podani_chyba: null, podani_at: null, ma_stitek: false, stitek_poptavky: false,
@@ -853,7 +854,7 @@ describe('zakázky nad databází', { skip: PRESKOCIT }, () => {
     const radky = await nactiZakazky(sql, { osloveniIds: [o] });
     assert.deepEqual(radky, [zakazka({
       poptavka_id: p.id, cislo: p.cislo, shop_id: shop.b.id, osloveni_id: o, pletarka_id: pl.id, nabidka_id: n, order_id: order, order_number: cislo,
-      zadani: { ...SNIMEK.zadani, cislo: p.cislo },
+      zadani: { ...SNIMEK.zadani, cislo: p.cislo }, contact_id: pl.contact_id,
     })]);
     const [bez] = await nactiZakazky(sql, { osloveniIds: [(await zadanaPotvrzena()).o] });
     assert.deepEqual([bez.prize, bez.doplneni, bez.predlohy], [null, null, null], 'co je ve snímku, se podruhé nečte');

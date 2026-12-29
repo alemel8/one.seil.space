@@ -293,6 +293,20 @@ describe('práva', () => {
     assert.deepEqual(svitici(spravceBezZbozi), [], 'na stránce 403 zboží nesvítí ani práce');
   });
 
+  test('Odměny pletařkám: bez uloženého práva je nevidí ani správce, s ním jsou za Interními doklady', () => {
+    const ODMENY = 'ucetnictvi.odmeny-pletarek';
+    assert.ok(!stranky(sestavMenu(spravce(), '/')).some(s => s.klic === ODMENY));
+    const menu = sestavMenu(uzivatel({ access: { [ODMENY]: true } }), '/ucetnictvi/odmeny-pletarek/schvalit/5');
+    assert.deepEqual(sekce(menu, 'ucetnictvi').polozky.slice(-2), [
+      {
+        typ: 'stranka', klic: 'ucetnictvi.interni-doklady', pravo: 'ucetnictvi.banka',
+        label: 'Interní doklady', odkaz: '/ucetnictvi/interni-doklady', aktivni: false,
+      },
+      { typ: 'stranka', klic: ODMENY, pravo: ODMENY, label: 'Odměny pletařkám', odkaz: '/ucetnictvi/odmeny-pletarek', aktivni: true },
+    ]);
+    assert.deepEqual(otevrene(menu), ['ucetnictvi']);
+  });
+
   test('člen týmu bez role správce: nic adminOnly', () => {
     const menu = sestavMenu(uzivatel(), '/');
     assert.ok(!stranky(menu).some(s => ['monitoring.healthchecky', 'ucetnictvi.vydane-objednavky'].includes(s.pravo)));

@@ -101,6 +101,8 @@
     'poptavky-priloha':  'Adresa přílohy nabídky musí začínat https:// a vést na PDF na webu e-shopu, nesmí obsahovat heslo, otazník, křížek ani mezeru a má nejvýš 300 znaků. Nic se neuložilo.',
     'poptavky-prirazka': 'Přirážka k práci pletařky musí být celé číslo od 0 do 500. Nic se neuložilo.',
     'poptavky-bez-ico':  'Zakázek bez IČO za 12 měsíců musí být celé číslo od 0 do 50. Nic se neuložilo.',
+    'poptavky-penezenka': 'Odkaz do Peněženky musí začínat https:// a vést na stránku na webu e-shopu, nesmí obsahovat heslo, otazník, křížek ani mezeru a má nejvýš 300 znaků. Nic se neuložilo.',
+    'poptavky-faktury':  'E-mail pro faktury pletařek musí být jedna platná adresa. Nic se neuložilo.',
   };
 %>
 <% if (typeof error !== 'undefined' && chybyPoptavek[error]) { %>
@@ -658,6 +660,20 @@
               popisek: 'Podací štítek posílat pletařce e-mailem',
               zobraz: np.stitek_v_emailu ? 'V příloze e-mailu s číslem zásilky' : 'Neposílá se, v e-mailu je jen číslo zásilky',
               hint: 'Štítek na balík s hotovým kusem. Vypněte, až bude jisté, že pletařce v Zásilkovně stačí číslo zásilky.' } }) %>
+            <%# Odměny pletařkám (migrace 117). %>
+            <%- include('../../includes/pole', { pole: { label: 'Odkaz do Peněženky', name: 'penezenka_odkaz', typ: 'url', value: np.penezenka_odkaz,
+              maxlength: 300, placeholder: (shop.url || 'https://www.example.cz').replace(/\/+$/, '') + '/muj-ucet/penezenka',
+              zobraz: np.penezenka_odkaz ? undefined : 'Nevyplněný: e-maily pletařkám o Peněžence nemluví a připomínky odměn neodcházejí',
+              hint: 'Vyplňte až nakonec: Peněženka už je na webu a odměny zaplacené dřív jsou zapsané přes Už vyplaceno. Pletařky pak dostanou výzvu, ať vyplní, kam odměnu poslat, a vám začnou chodit připomínky odměn.' } }) %>
+            <%- include('../../includes/pole', { pole: { label: 'E-mail pro faktury pletařek', name: 'faktury_email', typ: 'email', value: np.faktury_email,
+              zobraz: np.faktury_email ? undefined : 'Nevyplněný: faktury chodí na adresu pro odpovědi e-shopu',
+              hint: 'Sem posílají fakturu pletařky, které si ji vystavují samy. Prázdné pole znamená adresu pro odpovědi e-shopu.' } }) %>
+            <%- include('../../includes/pole', { pole: { label: 'Předkontace odměn v POHODĚ', name: 'odmeny_predkontace', value: np.odmeny_predkontace, maxlength: 20,
+              zobraz: np.odmeny_predkontace ? undefined : 'Nevyplněná: jako ostatní doklady',
+              hint: 'Zkratka z POHODY pro doklady o odměně, řekne ji účetní. Platí pro nové doklady, vystavené se nezmění.' } }) %>
+            <%- include('../../includes/pole', { pole: { label: 'Členění DPH odměn v POHODĚ', name: 'odmeny_cleneni_dph', value: np.odmeny_cleneni_dph, maxlength: 20,
+              zobraz: np.odmeny_cleneni_dph ? undefined : 'Nevyplněné: jako ostatní doklady',
+              hint: 'Zkratka z POHODY pro doklady o odměně, řekne ji účetní. Platí pro nové doklady, vystavené se nezmění.' } }) %>
             <% } %>
             <%- include('../../includes/pole', { pole: { label: 'Uchovat poptávku bez objednávky', name: 'uchovani_mesicu', typ: 'number', value: np.uchovani_mesicu,
               min: 1, max: 120, step: 1, required: true, zobraz: `${np.uchovani_mesicu} ${mesice(np.uchovani_mesicu)}`,

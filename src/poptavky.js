@@ -132,6 +132,14 @@ export const VYCHOZI_NASTAVENI = Object.freeze({
   podminky_odkaz: '',
   nabidka_priloha: '',
   stitek_v_emailu: true,
+  // Odměny pletařkám (migrace 117), jen u e-shopu s výrobními kroky: adresa
+  // Peněženky v účtu na webu (prázdná = e-maily o ní nemluví, výzva k údajům
+  // ani připomínky odměn neodcházejí), e-mail pro jejich faktury (prázdný =
+  // adresa pro odpovědi e-shopu) a zkratky z POHODY pro doklady o odměně.
+  penezenka_odkaz: '',
+  faktury_email: '',
+  odmeny_predkontace: '',
+  odmeny_cleneni_dph: '',
 });
 
 // Sloupce vyjmenované: připravený dotaz se SELECT * by po přidání sloupce
@@ -143,7 +151,8 @@ export async function nastaveniPoptavek(sql, shopId) {
     SELECT shop_id, vyrobni_kroky, uchovani_mesicu, formular_aktivni, formular_klic,
            povolene_domeny, email_upozorneni, vyrizuje, pletarky_automaticky, zakazky_z_nabidky,
            pletarky_odkaz, prirazka_prace, zakazek_bez_ico, podminky_odkaz, nabidka_priloha,
-           stitek_v_emailu, modified_at
+           stitek_v_emailu, penezenka_odkaz, faktury_email, odmeny_predkontace, odmeny_cleneni_dph,
+           modified_at
       FROM shop_poptavky WHERE shop_id = ${shopId}
   `;
   return radek ? { ...VYCHOZI_NASTAVENI, ...radek } : { ...VYCHOZI_NASTAVENI, shop_id: shopId };

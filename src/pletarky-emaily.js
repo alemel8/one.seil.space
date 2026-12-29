@@ -5,7 +5,9 @@
 //     posílá src/pletarky-zakazky.js;
 //   • zprávy, které musí odejít právě jednou (závazné potvrzení a to, co mu
 //     brání), SABLONY_ZPRAV, posílá src/pletarky-postup.js;
-//   • kopie souhlasu, který zapsala obsluha, posílá src/pletarky-smlouva.js.
+//   • kopie souhlasu, který zapsala obsluha, posílá src/pletarky-smlouva.js;
+//   • doklad o odměně, jeho zrušení a změna účtu pro výplatu, posílá
+//     src/pletarky-odmeny.js.
 //
 // E-mail se zadáním nové zakázky je v src/pletarky-zadani.js.
 //
@@ -383,4 +385,49 @@ export function emailRozhodnuti(druh, {
     brand, subject, nadpis: sUctem ? NAZEV_VYBRANE_S_UCTEM : d.nazev, podnadpis: cislo, telo: casti.join('\n'), ton: d.ton,
   });
   return { subject, html };
+}
+
+// ── Odměna ─────────────────────────────────────────────────────
+
+/**
+ * Doklad k odměně, který vystavil systém: Doklad o odměně (`druh` 'doklad'),
+ * nebo vyúčtování. PDF přikládá volající. zakazka = číslo poptávky, splatnost
+ * YYYY-MM-DD, ucetKonec z konecUctu(), penezenka = adresa Peněženky v účtu;
+ * '' = účet ji zatím nemá a e-mail o ní nemluví. Vrací { subject, html }.
+ */
+export function emailDokladu({ brand, druh, cislo, zakazka, kVyplate, splatnost, ucetKonec, penezenka = '' }) {
+  const nadpis = druh === 'vyuctovani' ? 'Vyúčtování' : 'Doklad o odměně';
+  const subject = `${nadpis} ${cislo}`;
+  const telo = [
+    POZDRAV,
+    odstavec(`odměnu <strong>${esc(kc(kVyplate))}</strong> za zakázku <strong>${esc(zakazka)}</strong> vám pošleme do <strong>${esc(ceskeDatum(splatnost))}</strong> na účet končící <strong>${esc(ucetKonec)}</strong>. Doklad je v příloze.`),
+    ...(penezenka ? [tlacitkoDoUctu(brand, penezenka, 'Otevřít Peněženku')] : []),
+    odstavec(`Když něco nesedí, napište nám${penezenka ? ' nebo klepněte v účtu na Nesedí to' : ''}.`),
+  ].join('\n');
+  return { subject, html: obalkaEmailuPletarce({ brand, subject, nadpis, podnadpis: cislo, telo, ton: 'green' }) };
+}
+
+/**
+ * Pletařka má v účtu jiné číslo účtu než dřív, ať ho změnila ona, nebo obsluha.
+ * ucetKonec = konec nového účtu, maDoklad = má schválenou odměnu, která ještě
+ * není zaplacená. Vrací { subject, html }.
+ */
+export function emailZmenyUctu({ brand, ucetKonec, maDoklad = false }) {
+  const subject = 'Změnilo se číslo účtu pro výplatu';
+  const telo = [
+    POZDRAV,
+    odstavec(`odměny teď budeme posílat na účet končící <strong>${esc(ucetKonec)}</strong>. Když o téhle změně nevíte, hned nám prosím napište.`),
+    ...(maDoklad ? [odstavec('U odměny, na kterou už doklad máte, se vám napřed ozveme.')] : []),
+  ].join('\n');
+  return { subject, html: obalkaEmailuPletarce({ brand, subject, nadpis: subject, telo, ton: 'amber' }) };
+}
+
+/** Doklad, který pletařka dostala, už neplatí. Vrací { subject, html }. */
+export function emailZrusenehoDokladu({ brand, cislo }) {
+  const subject = `Doklad ${cislo} jsme zrušili`;
+  const telo = [
+    POZDRAV,
+    odstavec('tenhle doklad už neplatí. Nový vám pošleme, nemusíte nic dělat.'),
+  ].join('\n');
+  return { subject, html: obalkaEmailuPletarce({ brand, subject, nadpis: subject, telo, ton: 'blue' }) };
 }

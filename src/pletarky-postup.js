@@ -51,6 +51,7 @@ import {
   PRIZE_DORAZI_DNU, REZERVA_PLETENI_DNU, denZeVstupu, kc, maSouhlas, odstoupitOd, platiDo, platnaDohoda, stavPodminek,
   verzeSmlouvySql, vyporadani,
 } from './pletarky-dohoda.js';
+import { chybiUdaje, druhDokladu, vyplacenoSql } from './pletarky-vyplata.js';
 import {
   ODSTUP_MS, jeCasRozesilat, pushObsluze, textChyby, zamkniPoptavku, znackaProPletarky,
 } from './pletarky-rozeslani.js';
@@ -76,10 +77,10 @@ const PRIZE_ZNOVU_DNU = 4;
 const ODPOVED_NA_FOTKY_DNU = 2;
 
 /** Kolikrát se zpráva sama zkusí poslat. */
-const MAX_POKUSU = 3;
+export const MAX_POKUSU = 3;
 /** Zpráva, která se odesílá déle, už se neodesílá: proces mezitím skončil. */
 const ZABOR_MINUT = 10;
-const ZABOR_PLATI = `${ZABOR_MINUT} minutes`;
+export const ZABOR_PLATI = `${ZABOR_MINUT} minutes`;
 /** Tak dlouho po výběru nechává plánovač zakázku na něm: potvrzení nesmí předběhnout e-mail o výběru. */
 const VYBER_MINUT = 2;
 
@@ -141,9 +142,15 @@ function prizeZNabidky(radky, citlive) {
  *   prekazka_baliku – kód z prekazkaBalikuSql() u Poslat zákazníkovi, jinak '';
  *   zadani     – { cislo, coUplest, velikost, poznamka } z bílého seznamu;
  *   zpravy     – její řádky pletarky_zpravy bez data;
+ *   doklad     – jaký doklad by k odměně dostala dnes (druhDokladu()), bez
+ *                pletařky null;
+ *   udaje_chybi – co k němu v údajích k výplatě chybí (chybiUdaje());
+ *   odmena     – její odměna, která není zrušená: { id, public_id, stav, druh,
+ *                k_vyplate, splatnost, zaplaceno (den platby nebo null) }, jinak null;
  *   prize (prizeZNabidky()), doplneni ([{ dotaz, odpoved }]) a predlohy
  *   ({ pocet, otisky }) – jen u nepotvrzené se schválenou nabídkou, jinak null.
- * Údaje zákazníka se čtou jen kvůli čištění textů a ven nejdou.
+ * Údaje zákazníka se čtou jen kvůli čištění textů a ven nejdou, z údajů
+ * k výplatě se řekne jen, co v nich chybí.
  */
 export async function nactiZakazky(sql, { osloveniIds = null, orderId = null, poptavkaIds = null } = {}) {
   const vsechny = !osloveniIds && !orderId && !poptavkaIds;
@@ -161,7 +168,11 @@ export async function nactiZakazky(sql, { osloveniIds = null, orderId = null, po
                  SELECT 1 FROM poptavky_udalosti w
                   WHERE w.poptavka_id = q.id AND w.druh = 'pletarky' AND w.created_at = u.created_at AND w.detail->>'vybrana' = o.pletarka_id))
              LIMIT 1) AS stav_pred,
-           p.stav AS pletarka_stav, p.profil_smazan_at, p.ico, p.platce_dph,
+           p.stav AS pletarka_stav, p.profil_smazan_at, p.ico, p.platce_dph, p.contact_id,
+           v.vyuctovani_at, v.vyuctovani_zruseno_at, jsonb_build_object('jmeno', v.jmeno, 'ulice', v.ulice, 'mesto', v.mesto,
+             'psc', v.psc, 'narozeni', v.narozeni, 'ucet', v.ucet) AS vyplatni_udaje,
+           CASE WHEN odm.id IS NOT NULL THEN jsonb_build_object('id', odm.id, 'public_id', odm.public_id, 'stav', odm.stav, 'druh', odm.druh,
+             'k_vyplate', odm.k_vyplate, 'splatnost', odm.splatnost, 'zaplaceno', ${vyplacenoSql(sql)}) END AS odmena,
            n.id AS nabidka_id, n.na_miru, n.doruceni, n.prijemce_pletarka_id, ${zaplaceno} AS zaplaceno_at,
            EXISTS (SELECT 1 FROM nabidky x WHERE x.poptavka_id = q.id AND x.stav = 'odeslana') AS nabidka_odeslana,
            (SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM nabidky_polozky y WHERE y.nabidka_id = x.id AND ${jePraceSql(sql, sql`y.sku`)}) THEN 'prace'
@@ -180,6 +191,8 @@ export async function nactiZakazky(sql, { osloveniIds = null, orderId = null, po
       LEFT JOIN poptavky_pletarky o ON o.poptavka_id = q.id
             AND ${osloveniIds ? sql`o.id = ANY(${osloveniIds.map(String)})` : sql`o.stav = 'vybrana'`}
       LEFT JOIN pletarky p          ON p.id = o.pletarka_id
+      LEFT JOIN pletarky_vyplatni_udaje v ON v.pletarka_id = p.id
+      LEFT JOIN pletarky_odmeny odm ON odm.osloveni_id = o.id AND odm.stav <> 'storno'
       LEFT JOIN LATERAL (
         SELECT id, shop_order_id, na_miru, doruceni, prijemce_pletarka_id, zaplaceno_at
           FROM nabidky WHERE poptavka_id = q.id AND stav = 'schvalena'
@@ -226,12 +239,15 @@ export async function nactiZakazky(sql, { osloveniIds = null, orderId = null, po
     `, 'poptavka_id'),
   ] : [];
 
-  return radky.map(({ jmeno, email, telefon, firma, ico_zakaznika: ico, zprava, udaje, pletarky_odkaz: odkaz, ...z }) => {
+  return radky.map(({
+    jmeno, email, telefon, firma, ico_zakaznika: ico, zprava, udaje, pletarky_odkaz: odkaz, vyplatni_udaje: vyplatni, vyuctovani_at: vyuctovaniAt, ...z
+  }) => {
     const citlive = citliveUdaje({ jmeno, email, telefon, firma, ico });
     // Termín a přízi v zadání si přál zákazník; s pletařkou platí to, co je v potvrzení.
     const { cislo, coUplest, velikost, poznamka } = zadaniProPletarku({ cislo: z.cislo, jmeno, email, telefon, firma, ico, zprava, udaje });
     const nepotvrzena = Boolean(z.osloveni_id && !z.potvrzeno_at && z.nabidka_id);
     const fotky = nepotvrzena ? predlohy.get(z.poptavka_id) ?? [] : [];
+    const doklad = z.pletarka_id && druhDokladu({ ico: z.ico, platceDph: z.platce_dph, vyuctovaniAt });
     return {
       ...z,
       osloveni_id: z.osloveni_id && Number(z.osloveni_id),
@@ -244,6 +260,8 @@ export async function nactiZakazky(sql, { osloveniIds = null, orderId = null, po
       prekazka_baliku: prekazky.get(z.order_id) ?? '',
       zadani: { cislo, coUplest, velikost, poznamka },
       zpravy: zpravy.get(z.osloveni_id) ?? [],
+      doklad,
+      udaje_chybi: doklad ? chybiUdaje(doklad, vyplatni) : [],
       prize: nepotvrzena ? prizeZNabidky(polozky.get(z.nabidka_id) ?? [], citlive) : null,
       doplneni: nepotvrzena
         ? (otazky.get(z.osloveni_id) ?? []).map((t) => ({ dotaz: t.vlastni ? zneniProPletarku(t, citlive) : t.text, odpoved: t.odpoved }))
@@ -273,8 +291,12 @@ export const cisloKusu = (z) => (balikNeseKus(z) ? cisloObjednavky(z) : (z.zasil
 /** Jede už hotový kus k zákazníkovi? */
 export const jeNaCeste = (z) => z.predano_at !== null || z.stav_poptavky === 'odeslana_zakaznikovi';
 
-/** Kdy zákazník kus převzal: zapsané u zakázky, jinak podle objednávky, když jel v jejím balíku. Jinak null. */
-const kdyPrevzal = (z) => z.doruceno_at ?? (jeNaCeste(z) && balikNeseKus(z) ? z.prevzato_at : null);
+/**
+ * Kdy zákazník kus převzal: zapsané u zakázky, jinak podle objednávky, když jel
+ * v jejím balíku. Jinak null. Po výměně jede v balíku kus nové pletařky, té
+ * původní nic neříká.
+ */
+export const kdyPrevzal = (z) => z.doruceno_at ?? (jeNaCeste(z) && balikNeseKus(z) && !z.duvod_zruseni ? z.prevzato_at : null);
 
 /** Jde balík objednávky přímo k ní, takže je v něm příze? Po výměně pletařky ne, je na jméno té původní. */
 const balikNesePrizi = (z) => z.doruceni === 'prijemce' && z.prijemce_pletarka_id === z.pletarka_id;
@@ -883,11 +905,11 @@ async function zaberZpravu(tx, osloveniId, { druh, klic, data }) {
 }
 
 /** Chyba, po které nevíme, jestli zpráva odešla: pošta neodpověděla nebo selhala u sebe a e-mail mohla i tak přijmout. */
-const NEJISTE = 'pošta neodpověděla, e-mail možná odešel';
-const jeNejiste = (err) => err?.resendName !== undefined && (err.statusCode === null || err.statusCode >= 500);
+export const NEJISTE = 'pošta neodpověděla, e-mail možná odešel';
+export const jeNejiste = (err) => err?.resendName !== undefined && (err.statusCode === null || err.statusCode >= 500);
 
 /** Otisk adresy do klíče opakování: po opravě adresy musí zpráva odejít znovu. */
-const otiskAdresy = (email) => createHash('sha256').update(email.trim().toLowerCase()).digest('hex').slice(0, 12);
+export const otiskAdresy = (email) => createHash('sha256').update(email.trim().toLowerCase()).digest('hex').slice(0, 12);
 
 /** Složí e-mail ze zapsaných dat a pošle ho. Vrací text chyby, nebo '' (odešel). Nevyhodí. */
 async function odesli(sql, z, m, { posli, znacka, sablony }) {
@@ -1138,4 +1160,33 @@ export async function potvrditRucne(sql, osloveniId, {
   if (krok.bezeZmeny) return { ok: true, znovu: false, bezeZmeny: true };
   const chyba = await posliZabranou(sql, krok.z, krok.zabrana, { kdo: uzivatelId, posli, push, znacka, sablony, log });
   return chyba ? { chyba: 'email', text: chyba } : { ok: true, znovu: krok.znovu, bezeZmeny: false };
+}
+
+// ── Odměna ─────────────────────────────────────────────────────
+
+/**
+ * Na jakou odměnu má pletařka ze zakázky nárok: 'cela', 'cast' (podle hotové
+ * části), 'dohoda' (jak se domluvili), nebo null. Čistá funkce nad řádkem
+ * nactiZakazky(). Druh dokladu, částka ani to, jestli už odměnu má, tu nerozhodují.
+ *
+ * Vybraná od chvíle, kdy kus předala nebo ho zákazník má, u Hotové poptávky
+ * vždycky. Po zrušení a výměně ta, která měla závazné potvrzení nebo kus
+ * předala, podle vyporadani().
+ */
+export function narokNaOdmenu(z) {
+  if (z.stav === 'zrusena') return z.potvrzeno_at || z.predano_at ? vyporadani(konecZakazky(z)).odmena : null;
+  return ['na-ceste', 'doruceno', 'hotovo'].includes(krokProPletarku(z)) ? 'cela' : null;
+}
+
+/**
+ * Od kterého dne jde odměnu schválit (YYYY-MM-DD). Vybrané od převzetí, bez
+ * něj od 16. dne po předání: převzetí do té doby by zkrátilo splatnost, která
+ * už stojí na dokladu. Bez obojího null, den předání se napřed zapíše. Po
+ * zrušení a výměně hned. Jestli má pletařka nárok, řekne narokNaOdmenu().
+ */
+export function schvalitOd(z) {
+  if (z.stav === 'zrusena') return prazskeDatum(z.rozhodnuto_at);
+  const prevzal = kdyPrevzal(z);
+  if (prevzal) return prazskeDatum(prevzal);
+  return z.predano_at && pridejDny(prazskeDatum(z.predano_at), NEDORUCENY_PO_DNECH);
 }

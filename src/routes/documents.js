@@ -4,6 +4,7 @@
 //   /ucetnictvi/uctenky/:id/soubor,
 //   /ucetnictvi/prijate-faktury/:id/soubor – doklad účtenky a faktury podle
 //                                záznamu, právo na Účtenky / Přijaté faktury
+//                                (Doklad o odměně pletařky navíc Odměny pletařkám)
 //   /doklady/priloha/:id       – přílohy záznamů (attachments), rozhoduje vlastník
 //   /media/:nazev              – jen profilové fotky (users.photo), kdokoli přihlášený
 //
@@ -22,6 +23,7 @@ import { createReadStream, existsSync, statSync } from 'node:fs';
 import { MEDIA_DIR, mimeForFile, rozhodniStazeniPrilohy } from '../attachments.js';
 import { getDb } from '../db.js';
 import { isAllowed, matchAccessItem } from '../access.js';
+import { vazbaUctenkySql } from '../doklad-odmeny.js';
 import { poptavkaViditelna, vidiPoptavkyBezOmezeni } from '../poptavky.js';
 
 // Co prohlížeč umí bezpečně ukázat. Zbytek se nabídne ke stažení – XML ani
@@ -67,12 +69,18 @@ const DOKLADY = Object.freeze({
  * Pošle doklad záznamu. Adresa po nahrání nového dokladu zůstává stejná
  * (jméno souboru v ní není), proto místo hodinové cache ETag podle souboru
  * a no-cache: prohlížeč se zeptá a nezměněný doklad dostane jako 304.
+ *
+ * Doklad o odměně pletařky, i zrušený, nese její datum narození a adresu:
+ * bez práva na Odměny pletařkám jako by nebyl.
  */
 async function posliDoklad(sql, druh, request, reply) {
   const [r] = druh === 'faktura'
     ? await sql`SELECT attachment_path FROM accounting_invoices WHERE id = ${String(request.params.id)} AND type = 'received'`
-    : await sql`SELECT attachment_path FROM receipts WHERE id = ${/^\d{1,10}$/.test(request.params.id) ? Number(request.params.id) : 0}`;
+    : await sql`
+        SELECT attachment_path, ${vazbaUctenkySql(sql, sql`receipts.id`)} AS vazba_odmeny
+          FROM receipts WHERE id = ${/^\d{1,10}$/.test(request.params.id) ? Number(request.params.id) : 0}`;
   if (!r?.attachment_path) return reply.code(404).send('Soubor nenalezen.');
+  if (r.vazba_odmeny === 'nas' && !isAllowed(request.user, 'ucetnictvi.odmeny-pletarek')) return reply.code(404).send('Soubor nenalezen.');
 
   const name = path.basename(String(r.attachment_path));
   const full = path.join(MEDIA_DIR, name);

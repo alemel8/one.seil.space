@@ -57,6 +57,10 @@
           const agenda = hotove ? 'Pokladna' : 'Ostatní závazky';
           const bezDph = r.vat_deductible === false;
           const nazev = r.internal_number || r.number || '#' + r.id;
+          // Doklad u odměny pletařky (src/doklad-odmeny.js): náš jen ukázat, PDF jen s právem
+          // na odměny; smazat ani stornovat nejde žádný. Proč, řekne detail.
+          const nas = r.vazba_odmeny === 'nas';
+          const stavy = nas ? STAVY_UCTENKY_ODMENY : STATUSES.filter(s => !r.vazba_odmeny || s !== 'Storno');
         %>
         <tr data-href="/ucetnictvi/uctenky/<%= r.id %>">
           <td data-bez-prokliku>
@@ -80,8 +84,10 @@
           <td class="hide-mobile"><%- include('../../includes/pohoda-stav', { doklad: r }) %></td>
           <td class="num mobil"><%= Number(r.total_amount).toLocaleString('cs-CZ',{minimumFractionDigits:2}) %> <%= r.currency %></td>
           <td class="mobil" data-bez-prokliku>
-            <% if (r.attachment_path && r.attachment_missing) { %>
-              <span class="doklad-thumb doklad-thumb-missing" title="Doklad chybí – soubor <%= r.attachment_path %> na serveru není. Nahrajte jej prosím znovu.">
+            <% if (nas && (!r.attachment_path || !user.can('ucetnictvi.odmeny-pletarek'))) { %>
+              <span class="sekundarni" title="Doklad patří k odměně pletařky">–</span>
+            <% } else if (r.attachment_path && r.attachment_missing) { %>
+              <span class="doklad-thumb doklad-thumb-missing" title="Doklad chybí – soubor <%= r.attachment_path %> na serveru není.<%= nas ? '' : ' Nahrajte jej prosím znovu.' %>">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
               </span>
             <% } else if (r.attachment_path) { %>
@@ -107,20 +113,26 @@
             <% } %>
           </td>
           <td class="mobil" data-bez-prokliku>
+            <% if (nas && r.status === 'Storno') { %>
+            <span class="badge badge-<%= tonStavu(r.status) %>"><%= r.status %></span>
+            <% } else { %>
             <form method="post" action="/ucetnictvi/uctenky/<%= r.id %>/stav" style="display:inline;">
               <input type="hidden" name="redirect_to" value="<%= strany.aktualni %>">
               <select name="status" class="stav-vyber badge-<%= tonStavu(r.status) %>" aria-label="Stav účtenky <%= nazev %>" onchange="this.form.submit()">
-                <% STATUSES.forEach(s => { %><option value="<%= s %>" <%= r.status===s?'selected':'' %>><%= s %></option><% }) %>
+                <% stavy.forEach(s => { %><option value="<%= s %>" <%= r.status===s?'selected':'' %>><%= s %></option><% }) %>
               </select>
             </form>
+            <% } %>
           </td>
           <td class="hide-mobile" data-bez-prokliku>
+            <% if (!r.vazba_odmeny) { %>
             <form method="post" action="/ucetnictvi/uctenky/<%= r.id %>/smazat" data-potvrdit="Smazat tuto účtenku?" style="display:inline;">
               <input type="hidden" name="redirect_to" value="<%= strany.aktualni %>">
               <button type="submit" class="btn btn-ghost btn-sm" title="Smazat" aria-label="Smazat účtenku <%= nazev %>" style="color:var(--danger);">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
               </button>
             </form>
+            <% } %>
           </td>
         </tr>
         <% }) %>
