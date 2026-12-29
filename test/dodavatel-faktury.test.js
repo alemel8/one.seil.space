@@ -213,6 +213,17 @@ describe('doplnDodavatele proti databázi', { skip: PRESKOCIT }, () => {
     assert.deepEqual([f.supplier_address, f.supplier_city, f.supplier_zip], ['Vlněná 5', 'Jihlava', '586 01']);
   });
 
+  test('ARES odpoví bez DIČ: vezme se z firmy, kde ho někdo doplnil, adresa a stát zůstanou z ARES', async () => {
+    const ico = noveIco();
+    const id0 = await firma('k0', { ico, dic: `CZ${ico}`, address: 'Jinde 1', city: 'Košice' });
+    await sql`UPDATE crm_companies SET country = 'Slovensko' WHERE id = ${id0}`;
+    const { nacti } = falesnyAres(new Map([[ico, zaznam(ico, { dic: undefined })]]));
+    const id = await faktura('k1', { ico });
+    assert.equal((await doplnDodavatele(sql, id, { nacti })).firmaId, id0);
+    const f = await nactiFakturu(id);
+    assert.deepEqual([f.supplier_dic, f.supplier_city, f.supplier_country], [`CZ${ico}`, 'Brno', 'Česká republika']);
+  });
+
   test('dvě firmy se stejným IČO: faktura žádnou nedostane a nová nevznikne', async () => {
     const ico = noveIco();
     await firma('g1', { ico });

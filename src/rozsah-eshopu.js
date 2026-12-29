@@ -442,6 +442,7 @@ export const PRAVIDLA_ADRES = Object.freeze({
   '/crm/firmy/doplnit-z-ares/stav': ODEPRIT('hromadné doplnění všech firem'),
   '/crm/firmy/:id': firma,
   '/crm/firmy/:id/smlouvy/vytvorit': ODEPRIT('smlouvy SEILu nepatří e-shopu'),
+  '/crm/firmy/:id/dic-do-faktur': ODEPRIT('přepisuje faktury všech e-shopů'),
   '/crm/firmy/:id/*': firma,
   '/crm/smlouvy/:id': ODEPRIT('smlouvy SEILu nepatří e-shopu'),
   '/crm/smlouvy/:id/*': ODEPRIT('smlouvy SEILu nepatří e-shopu'),

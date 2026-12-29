@@ -11,7 +11,9 @@ import { nactiFirmu, normalizujIco, statusChyby } from '../ares.js';
 import { isAllowed } from '../access.js';
 import { POPISKY_POLI, pocetKandidatu, spustitDoplneni, stavDoplneni } from '../ares-doplneni.js';
 import { fakturacniEmailZFormulare } from '../fakturacni-email.js';
-import { sparujFakturyFirmy } from '../parovani-faktur.js';
+import { sparujFaktury } from '../parovani-faktur.js';
+import { fakturySJinymDic, prepisDic, propisUdaje } from '../udaje-dodavatele.js';
+import { dicNaDoklad } from '../staty.js';
 import { STAVY_POPTAVEK, rozsahPoptavek } from '../poptavky.js';
 import { posledniZalohova } from '../expedice.js';
 import { stavPrehleduSql } from '../stav-prehledu.js';
@@ -69,6 +71,9 @@ const CHYBY_SEZNAMU = {
   'ares-nenalezeno': 'Firmu s tímto IČO se z ARES nepodařilo načíst a název nebyl vyplněný, takže se nezaložila. Vyplňte název, nebo to zkuste znovu.',
   nazev: 'Vyplňte název firmy, nebo IČO, podle kterého se údaje načtou z ARES.',
 };
+
+/** Přepsat DIČ na přijatých fakturách firmy: chce právo k nim a omezený na e-shopy nesmí, faktury jsou všech e-shopů. */
+const smiPrepsatDic = (user) => user.can('ucetnictvi.prijate-faktury') && !jeOmezeny(user);
 
 /** Záložky s počtem řádků v odznaku; záložka bez počtu odznak nemá. */
 const sPocty = (seznam, pocty) => seznam.map(([klic, popisek]) => ({ klic, popisek, pocet: pocty[klic] }));
@@ -140,15 +145,19 @@ export default async function crmRoutes(fastify) {
     }, { layout: 'layouts/base.ejs' });
   });
 
-  // Po založení nebo uložení firmy se k ní přiřadí dřívější vydané faktury se
-  // stejným IČO, u firmy nebo faktury bez IČO se stejným DIČ
-  // (src/parovani-faktur.js), a detail ukáže kolik.
-  // Firma je v tu chvíli uložená: chyba párování ji neshodí, jen se zapíše do logu.
-  const sparovat = async (request, firmaId) => {
-    try { return await sparujFakturyFirmy(sql, firmaId); }
-    catch (err) { request.log.error({ err, firmaId }, 'Párování faktur k firmě'); return 0; }
+  // Po založení nebo uložení firmy se k ní přiřadí dřívější faktury, které ještě
+  // žádnou nemají, a do jejích přijatých faktur se doplní chybějící DIČ a adresa
+  // (src/udaje-dodavatele.js). Detail ukáže kolik, log které.
+  // Firma je v tu chvíli uložená: chyba ji neshodí, jen se zapíše do logu.
+  const doDokladu = async (request, firmaId, puvodniStat = '') => {
+    try {
+      const { celkem: sparovano } = await sparujFaktury(sql, { firmaId });
+      const doplneno = await propisUdaje(sql, { firmaId, puvodniStat });
+      if (sparovano || doplneno.length) request.log.info({ firmaId, sparovano, doplneno, userId: request.user.id }, 'Údaje firmy do faktur');
+      return { sparovano, doplneno: doplneno.length };
+    } catch (err) { request.log.error({ err, firmaId }, 'Údaje firmy do faktur'); return {}; }
   };
-  const poUlozeni = (id, sparovano) => `/crm/firmy/${id}?saved=1${sparovano ? `&sparovano=${sparovano}` : ''}`;
+  const poUlozeni = (id, pocty) => `/crm/firmy/${encodeURIComponent(id)}?saved=1${Object.entries(pocty).map(([k, n]) => (n ? `&${k}=${n}` : '')).join('')}`;
 
   // Nová firma. S IČO se údaje doplní z ARES: co vyplnil uživatel, má přednost,
   // prázdná pole a údaje, které formulář nemá (právní forma, spisová značka,
@@ -189,7 +198,7 @@ export default async function crmRoutes(fastify) {
         created_by: request.user?.id || null, modified_by: request.user?.id || null,
       })}
     `;
-    return reply.redirect(poUlozeni(id, await sparovat(request, id)));
+    return reply.redirect(poUlozeni(id, await doDokladu(request, id)));
   });
 
   // Hromadné doplnění prázdných údajů z ARES (src/ares-doplneni.js). Běží na
@@ -250,9 +259,12 @@ export default async function crmRoutes(fastify) {
     const cesta = `/crm/firmy/${company.id}`;
     const osoba = async (id) => (id ? (await sql`SELECT first_name, last_name, email FROM users WHERE id = ${id}`)[0] || null : null);
     let contacts = [], orders = [], invoices = [], contracts = [], strany = null, creator = null, editor = null;
-    let projects = [], osa = [], krok = null, poptavky = [];
+    let projects = [], osa = [], krok = null, poptavky = [], jineDic = [];
     if (tab === 'zakladni') {
-      [creator, editor] = await Promise.all([osoba(company.created_by), osoba(company.modified_by)]);
+      [creator, editor, jineDic] = await Promise.all([
+        osoba(company.created_by), osoba(company.modified_by),
+        dicNaDoklad(company.dic) && smiPrepsatDic(request.user) ? fakturySJinymDic(sql, company.id) : [],
+      ]);
     } else if (tab === 'projekty') {
       // Aplikace = podprojekt s kontejnerem, healthcheckem nebo produkční URL (src/aplikace.js).
       projects = await sql`
@@ -314,8 +326,8 @@ export default async function crmRoutes(fastify) {
       creator, editor, projects, osa, krok, DRUHY_INTERAKCI, popisDruhu, poptavky, POPISKY_STAVU_POPTAVEK,
       chyba: CHYBY_DETAILU[request.query.error] ?? null,
       saved: request.query.saved === '1',
-      sparovano: Math.max(0, Number.parseInt(request.query.sparovano, 10) || 0),
-      tab,
+      ...Object.fromEntries(['sparovano', 'doplneno', 'prepsano'].map((k) => [k, Math.max(0, Number.parseInt(request.query[k], 10) || 0)])),
+      jineDic, dicFirmy: dicNaDoklad(company.dic), tab,
       zalozky: sPocty(zalozkyFirmy, {
         projekty: stats.totalProjects, interakce: stats.totalInteractions, kontakty: stats.totalContacts,
         poptavky: stats.totalInquiries, objednavky: stats.totalOrders, faktury: stats.totalInvoices, smlouvy: stats.totalContracts,
@@ -341,6 +353,7 @@ export default async function crmRoutes(fastify) {
       try { ares = await nactiFirmu(aresIco); }
       catch (err) { request.log.warn({ err, ico }, 'ARES při uložení firmy'); }
     }
+    const [pred] = await sql`SELECT country FROM crm_companies WHERE id = ${request.params.id}`;
     await sql`
       UPDATE crm_companies SET
         name              = ${(b.name             ||'').trim()},
@@ -366,10 +379,19 @@ export default async function crmRoutes(fastify) {
         modified_at       = NOW()
       WHERE id = ${request.params.id}
     `;
-    // Párovat při každém uložení, ne jen při změně IČO nebo DIČ: bere jen doklady
-    // bez firmy, takže opakování nic nepokazí, a chytí i údaje doplněné dřív, než
-    // párování existovalo. Firma bez IČO i DIČ nespáruje nic.
-    return reply.redirect(poUlozeni(request.params.id, await sparovat(request, request.params.id)));
+    // Při každém uložení, ne jen při změně IČO, DIČ nebo adresy: bere jen doklady
+    // bez firmy a prázdné údaje, takže opakování nic nepokazí a chytí i to, co
+    // bylo ve Firmách vyplněné dřív.
+    return reply.redirect(poUlozeni(request.params.id, await doDokladu(request, request.params.id, pred?.country)));
+  });
+
+  // Jiné DIČ na přijatých fakturách se přepíše jen tady, na výslovné tlačítko.
+  // Mění doklady, chce proto i právo k Přijatým fakturám.
+  fastify.post('/crm/firmy/:id/dic-do-faktur', async (request, reply) => {
+    if (!smiPrepsatDic(request.user)) return reply.code(403).send('Přijaté faktury smí měnit jen člověk s právem k nim.');
+    const faktury = await prepisDic(sql, request.params.id);
+    request.log.info({ firmaId: request.params.id, faktury, userId: request.user.id }, 'DIČ firmy přepsáno na přijatých fakturách');
+    return reply.redirect(poUlozeni(request.params.id, { prepsano: faktury.length }));
   });
 
   // Záložka Poznámky má formulář jen s textarea. Přes POST /crm/firmy/:id, který

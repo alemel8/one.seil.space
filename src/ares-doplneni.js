@@ -11,6 +11,8 @@
  * město, PSČ nebo ulici a nesedí se sídlem v ARES (CRM má pobočku nebo
  * doručovací adresu), nedoplní se z adresy nic – smíchaná adresa by
  * skončila na faktuře. Taková firma je ve výsledku pod „adresa nesedí“.
+ * Doplněné DIČ a adresa se propíšou i do jejích přijatých faktur
+ * (src/udaje-dodavatele.js).
  *
  * Běh je jeden na proces. Stav se průběžně ukládá do tabulky
  * `ares_doplneni` (migrace 060), takže výsledek přežije restart serveru
@@ -19,7 +21,9 @@
  * dotazy po jednom s pauzou, ať se nenarazí na limit.
  */
 
+import { adresaSedi } from './adresa-sedi.js';
 import { nactiFirmu, normalizujIco } from './ares.js';
+import { udajeDoFaktur } from './udaje-dodavatele.js';
 
 /** Pole, která doplnění plní (sloupce crm_companies). */
 export const POLE_DOPLNENI = ['name', 'dic', 'address', 'city', 'zip', 'country', 'legal_form',
@@ -39,25 +43,6 @@ const PRERUSENO_RESTARTEM = 'Doplňování přerušil restart serveru (třeba no
 
 const text = (v) => (v === null || v === undefined ? '' : String(v).trim());
 const prazdne = (v) => (v instanceof Date ? false : text(v) === '');
-const normalizuj = (s) => text(s).toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/\s+/g, ' ');
-
-/** Město bez čísla obvodu: „Praha 7“ i „Praha“ jsou Praha, „Brno-střed“ patří k Brnu. */
-function stejneMesto(a, b) {
-  const zaklad = (s) => normalizuj(s).replace(/\s+\d+$/, '');
-  const x = zaklad(a), y = zaklad(b);
-  return x === y || x.startsWith(`${y}-`) || y.startsWith(`${x}-`);
-}
-
-/** Název ulice bez čísla: „Jankovcova 1522/53“ → „jankovcova“. */
-const ulice = (s) => normalizuj(s).replace(/\s*(c\. ?ev\. ?)?\d.*$/, '').replace(/[,.]$/, '').trim();
-
-/** Sedí to, co firma z adresy už má, se sídlem v ARES? */
-function adresaSedi(firma, z) {
-  if (!prazdne(firma.zip) && text(firma.zip).replace(/\D/g, '') !== text(z.zip).replace(/\D/g, '')) return false;
-  if (!prazdne(firma.city) && !stejneMesto(firma.city, z.city)) return false;
-  if (!prazdne(firma.address) && ulice(firma.address) !== ulice(z.address)) return false;
-  return true;
-}
 
 /**
  * Co doplnit firmě z údajů ARES: `{ zmeny, adresaNesedi }`. `zmeny` jsou jen
@@ -210,6 +195,8 @@ export async function spustitDoplneni(sql, { userId = null, nacti = nactiFirmu, 
           if (adresaNesedi) poznamenej(beh.nesedi, firma, `CRM: ${[firma.address, firma.zip, firma.city].map(text).filter(Boolean).join(', ')} · ARES: ${[udaje.address, udaje.zip, udaje.city].filter(Boolean).join(', ')}`);
           if (Object.keys(zmeny).length) {
             await zapsat(sql, firma.id, zmeny, userId);
+            // Firma je uložená, chyba u jejích faktur nesmí zastavit zbytek běhu.
+            await udajeDoFaktur(sql, firma.id).catch((err) => log?.error({ err, firmaId: firma.id }, 'údaje firmy do faktur'));
             beh.doplneno += 1;
             for (const k of Object.keys(zmeny)) beh.pole[k] += 1;
           } else {

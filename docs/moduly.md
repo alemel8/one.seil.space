@@ -467,12 +467,27 @@ Výchozí je předchozí měsíc.
 - **Co nenese:** zálohové faktury, interní doklady a pohyby v bance. DPH neovlivní
   a bez předkontací účetní by se zaúčtovaly špatně.
 - **Opozdilé doklady** z posledních tří měsíců jdou taky. Přijatá faktura uplatní
-  odpočet v měsíci uzávěrky (`dateTax`), do hlášení jde s původním DUZP
-  (`dateKHDPH`). Vydaná zůstává ve svém měsíci a stránka upozorní na dodatečné přiznání.
+  odpočet, ze zahraničí celé samovyměření, v měsíci uzávěrky (`dateTax`), do
+  hlášení jde s původním DUZP (`dateKHDPH`) a v přehledech toho měsíce zůstane
+  i po odeslání. Vydaná a přijatá bez odpočtu zůstávají ve svém měsíci a stránka
+  upozorní na dodatečné přiznání.
 - **Kontroly** mají úroveň chyba (soubor vznikne jen s potvrzením) a varování:
-  DIČ a číslo dokladu nad 10 000 Kč, součty, DUZP, zahraniční dodavatelé, zaplacené
-  objednávky bez faktury, storna bez dobropisu, nevrácené peníze, nespárované
-  pohyby a doklady změněné po odeslání.
+  DIČ a číslo dokladu nad 10 000 Kč (cizí měna po přepočtu), součty, DUZP,
+  odpočet cizí DPH, zahraniční dodavatel bez státu nebo DIČ (odkaz vede na jeho
+  firmu, když do dokladu údaje propíše, jinak na doklad), zaplacené objednávky
+  bez faktury, storna bez dobropisu, nevrácené peníze, nespárované pohyby
+  a doklady změněné po odeslání. Samo doplněné DIČ se jako změna hlásí jen
+  u dokladu, který ho v kontrolním hlášení potřebuje: s odpočtem nad 10 000 Kč
+  a u každého, který patří k samovyměření, nebo k němu patřil při odeslání.
+- **Samovyměření DPH ze zahraničí** (`src/samovymereni.js`): přijaté faktury od
+  zahraničních dodavatelů bez DPH (Google, Meta, Twilio, Anthropic). Daň z nich
+  přiznává SEIL a zároveň si ji odečte, v kontrolním hlášení jsou všechny v části
+  A.2. Do POHODY jdou mimo přiznání a účetní k nim daň doplní průvodcem Záznam →
+  Operace → Vyměření DPH. Karta na stránce je jeho seznam: základ v Kč kurzem ČNB,
+  daň, řádky přiznání a zkratky členění. Zůstává i po vytvoření souboru, protože
+  se vyměřuje až po importu. Počítá se službami; zboží a osvobozené služby
+  zařadí účetní. Interní doklady o vyměření One SEIL neposílá: POHODA
+  by k nim z XML neměla vazbu na fakturu a daň by šla vyměřit dvakrát.
 - **Vytvoření** soubor uloží a doklady označí `pohoda_exported_at`. Stáhnout jde
   kdykoli znovu beze změny. Další soubor téhož měsíce nese jen nové doklady.
   Zrušení vrátí doklady mezi neodeslané, patří jen k souboru, který v POHODĚ není.
@@ -792,6 +807,15 @@ DPH jako `priceNone`, bez `dateTax` a s členěním DPH `nonSubsume`
 („Nezahrnovat do DPH“). Předkontaci takového dokladu lze přebít nastavením
 *Předkontace bez nároku na odpočet DPH* (typicky 513).
 
+**Přijatá faktura ze zahraničí bez DPH** (`kSamovymereni`) jde bez zkratky
+z POHODY taky jako `nonSubsume`: sama daň nenese, tu mají až interní doklady
+o vyměření (viz Uzávěrka pro POHODU). Zahraničního dodavatele pozná stát nebo
+předpona DIČ, a když nerozhodnou, u dodavatele bez českého IČO cizí měna nebo
+DIČ s cizí předponou v neplatném tvaru (překlep). Stát jde do XML jako kód ISO
+(`src/staty.js` zná české i anglické názvy). DIČ dodavatele se posílá, jen když
+má tvar pro kontrolní hlášení (`dicDoHlaseni`: české nebo z EU, ne „neplátce“,
+číslo OSS „EU…“ ani britské).
+
 Doklady ve stavu Storno se do balíčku nedostanou. Po exportu se zapíše
 `pohoda_exported_at` – seznam pak u dokladu ukáže datum a hromadná lišta
 varuje, že opakovaný import doklad v POHODĚ založí znovu.
@@ -801,7 +825,7 @@ Předkontace se berou v pořadí: zkratka z POHODY na dokladu
 → vzor z posledního dokladu téhož partnera → předkontace z Nastavení firmy
 (záložka Export do POHODY) → nic (POHODA nastaví „Nevím“). Členění DPH jde
 jako zkratka (`<typ:ids>bez</typ:ids>`) z dokladu nebo ze vzoru, bez ní jen
-`nonSubsume` u dokladu bez nároku na odpočet.
+`nonSubsume` u dokladu bez nároku na odpočet a u faktury ze zahraničí bez DPH.
 
 **Vzor partnera** (`src/pohoda-vzor.js`): zkratky předkontace a členění DPH
 doplňuje k dokladům import exportu z POHODY. Doklad bez nich je při exportu
@@ -809,8 +833,9 @@ převezme z nejnovějšího dokladu téhož dodavatele nebo odběratele: podle I
 jinak podle názvu, kde stačí, že jeden začíná druhým („Anthropic, PBC“
 a „Anthropic, PBC @anthropic548…“), a u přijatých podle předpony čísla ze
 Stripe (`IM69EW9T-0034`). Členění se převezme, jen když oba doklady DPH mají,
-nebo oba nemají. Vzor se k dokladu neukládá; detail přijaté faktury ukáže,
-co export použije.
+nebo oba nemají, a faktuře ze zahraničí bez DPH jen „bez“ nebo PN (členění pro
+odpočet patří až na interní doklad o vyměření). Vzor se k dokladu neukládá; detail
+přijaté faktury ukáže zkratky, které z něj export vezme.
 
 **Doklad v cizí měně** jde s částkami v té měně (`inv:foreignCurrency`
 v položkách i v souhrnu, bez `homeCurrency`). Kurz a koruny doplní POHODA ze
@@ -924,8 +949,9 @@ pod náhledem.
 |---|---|
 | `GET /crm/firmy` | Seznam firem |
 | `GET /crm/firmy/:id` | Detail firmy (kontakty, objednávky, faktury) |
-| `POST /crm/firmy/vytvorit` | Nová firma; s IČO doplní zbytek z ARES, druhou firmu se stejným IČO nezaloží; přiřadí jí dřívější vydané faktury (IČO, bez IČO podle DIČ) |
-| `POST /crm/firmy/:id` | Úprava firmy (celý řádek, formulář záznamu na záložce Základní informace); `?ares=IČO` zapíše datum ověření v ARES; přiřadí nespárované vydané faktury (IČO, bez IČO podle DIČ) |
+| `POST /crm/firmy/vytvorit` | Nová firma; s IČO doplní zbytek z ARES, druhou firmu se stejným IČO nezaloží; přiřadí jí dřívější faktury a doplní do přijatých její údaje (viz Párování faktur a Údaje firmy na přijatých fakturách) |
+| `POST /crm/firmy/:id` | Úprava firmy (celý řádek, formulář záznamu na záložce Základní informace); `?ares=IČO` zapíše datum ověření v ARES; s fakturami udělá totéž co založení |
+| `POST /crm/firmy/:id/dic-do-faktur` | Přepíše DIČ firmy na jejích přijatých fakturách, které mají jiné a ještě neodešly do POHODY |
 | `POST /crm/firmy/:id/poznamky` | Jen poznámky – formulář na záložce Poznámky, zbytek řádku nechává |
 | `POST /crm/firmy/doplnit-z-ares` | Hromadně doplní z ARES prázdné údaje firem s IČO (na pozadí, jeden běh naráz) |
 | `GET /crm/firmy/doplnit-z-ares/stav` | Průběh a výsledek hromadného doplnění (JSON pro seznam firem) |
@@ -964,25 +990,46 @@ systém, nebo je vyřizuje; viz Přijaté poptávky).
 **Párování faktur** (`src/parovani-faktur.js`): vydaná faktura dostane firmu
 při vystavení (IČO, DIČ, přesný název) nebo importu z POHODY (přesné IČO),
 přijatá při vzniku (viz Dodavatel přijaté faktury níž), jen když firma už
-existuje. Po založení firmy, po každém uložení firmy a na konci importu
-z POHODY se proto k firmám přiřadí doklady, které zatím žádnou firmu nemají:
+existuje. Po založení firmy, po každém uložení firmy, po jejím doplnění z ARES
+a na konci importu z POHODY se proto k firmám přiřadí doklady, které zatím žádnou
+firmu nemají:
 vydané (i dobropisy) podle odběratele, přijaté podle dodavatele (od 13. 12.
 2026, migrace 090 přiřadila dosavadní). Podle IČO (`ico_klic`), a když IČO
 chybí u firmy nebo u faktury, podle DIČ (zahraniční firma bez českého IČO).
 Mají-li IČO obě strany, DIČ nerozhoduje (skupinové DIČ sdílí víc firem).
-Doklad jiné firmy se nepřepisuje a při duplicitním IČO nebo DIČ ve Firmách se
-podle něj nepáruje nic. Detail po uložení ukáže, kolik dokladů přibylo
-(`?sparovano=`). Karta firmy sčítá v „Celkem fakturováno“ jen vydané doklady,
-přijaté mají vlastní dlaždici „Přijaté faktury od firmy“.
+Přijatý doklad bez českého IČO a DIČ (potvrzení o platbě od zahraniční služby)
+podle přesného názvu, jen k firmě bez českého IČO. Text bez číslic („neplátce“)
+klíčem není, číslo OSS „EU…“ a číslo z cizího rejstříku párování podle názvu
+nebrání. Doklad jiné firmy se nepřepisuje a při duplicitním IČO nebo názvu se
+nepáruje nic, u stejného DIČ (a vždy u skupiny DPH, CZ699…) rozhodne název.
+Detail po uložení ukáže, kolik dokladů přibylo (`?sparovano=`). Karta firmy sčítá
+v „Celkem fakturováno“ jen vydané doklady, přijaté mají vlastní dlaždici „Přijaté
+faktury od firmy“.
+
+**Údaje firmy na přijatých fakturách** (`src/udaje-dodavatele.js`, zadání
+majitele 29. 12. 2026): faktura si údaje dodavatele drží sama a z nich jde XML
+pro POHODU. Po uložení firmy, doplnění z ARES a importu z POHODY se proto do
+přijatých faktur, které jí patří (stejné IČO, jinak DIČ nebo název), doplní, co
+chybí: DIČ, prázdné části adresy, když zbytek sedí, a u firmy z ciziny stát.
+Opravený stát firmy nahradí na neodeslaných dokladech ten, který z ní přišel.
+Po smazání a novém vyplnění už ho nepozná, tam se stát opraví na dokladu.
+Doplní se i doklady, které už v POHODĚ jsou, tam údaje dopíše účetní. Hláška po
+uložení řekne kolik (`?doplneno=`), log které. DIČ musí mít předponu státu
+a její tvar čísla, jinak detail firmy varuje „do faktur se nepropíše“. Jiné DIČ
+na faktuře se samo nepřepíše (dodavatel mohl vstoupit do skupiny DPH): detail
+firmy na něj upozorní a tlačítko ho přepíše na dokladech, které do POHODY ještě
+neodešly
+(`POST /crm/firmy/:id/dic-do-faktur`, chce právo `ucetnictvi.prijate-faktury`
+a neomezený přístup k e-shopům). Vydané faktury se nemění nikdy.
 
 **Dodavatel přijaté faktury** (`src/dodavatel-faktury.js`, rozhodnutí majitele
 13. 12. 2026): když vznikne přijatá faktura (import z Disku, schránka invoice@,
 ruční formulář) nebo se na detailu změní IČO či DIČ dodavatele, stáhnou se
 podle IČO údaje z ARES a faktura dostane firmu v CRM: podle IČO, bez IČO podle
-DIČ, jinak se firma z ARES založí jako Dodavatel se zdrojem „Přijatá faktura“
-(a vezme si i dřívější doklady téhož IČO). Na faktuře se doplní jen prázdné DIČ
-a adresa jako celek, název zůstává z dokladu; bez odpovědi ARES poslouží údaje
-firmy v CRM. Vlastní IČO z Nastavení firmy se přeskočí (vytěžení spletlo
+DIČ, bez obojího podle názvu, jinak se firma z ARES založí jako Dodavatel se
+zdrojem „Přijatá faktura“ (a vezme si i dřívější doklady téhož IČO). Na faktuře
+se doplní jen prázdné údaje, z ARES, a když neodpoví nebo DIČ nemá, z firmy
+v CRM, název zůstává z dokladu. Vlastní IČO z Nastavení firmy se přeskočí (vytěžení spletlo
 odběratele), zahraniční dodavatel bez IČO se nezakládá. Detail přijaté faktury
 odkazuje „Firma v CRM“. Testovací server (`NODE_ENV=test`) bez `ARES_URL` na
 skutečný ARES nechodí.
@@ -5338,9 +5385,10 @@ Doklady v cizí měně mají v POHODĚ korunový ekvivalent – ukládá se ten
 `--jen-uhrazene` je `--sync-status`, který zapíše jen faktury uhrazené v POHODĚ a tady ne a zruší jejich čekající upomínky; faktury z e-shopu zaplacené jen tady nechá. Přijatým fakturám import doplňuje `supplier_number` ze sloupce Doklad, jen prázdné.
 
 **Firma v CRM:** nová faktura dostane firmu podle přesného IČO. Na konci importu
-(ne v `--dry-run`) se nespárované vydané doklady dopárují jako po založení firmy
-(`src/parovani-faktur.js`: IČO v jakémkoli zápisu, bez IČO podle DIČ) a výpis
-řekne kolik.
+(ne v `--dry-run`) se nespárované doklady dopárují jako po založení firmy
+(`src/parovani-faktur.js`), do přijatých se doplní chybějící údaje firem
+(`src/udaje-dodavatele.js`) a výpis řekne kolik. IČO, DIČ ani adresu, kterou
+faktura má a POHODA ne, import nesmaže.
 
 **Stav:** `K likvidaci = 0` → Zaplacena (`paid_date` = datum likvidace),
 jinak po splatnosti / nezaplacena podle `Splatno`. `--sync-status` srovná

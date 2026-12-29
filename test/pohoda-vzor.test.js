@@ -55,6 +55,14 @@ test('členění se nepřevezme, když jeden doklad DPH má a druhý ne', () => 
   assert.deepEqual([bezDph.predkontace, bezDph.cleneni], ['13Fp', '']);
 });
 
+test('faktura ze zahraničí bez DPH převezme jen členění, které ji nechá mimo přiznání', () => {
+  const nova = prijata('Meta Platforms Ireland Limited', 'FBADS-1', { supplier_dic: 'IE1234567AB' });
+  for (const [cleneni, prevezme] of [['bez', 'bez'], ['PN', 'PN'], ['PD', ''], ['PKslRegEU', '']]) {
+    const vzor = najdiVzor(nova, [zPohody(nova.supplier, '261100200', 'X', '7Fp', cleneni)]);
+    assert.deepEqual(vzor, { predkontace: '7Fp', cleneni: prevezme, cislo: '261100200' }, cleneni);
+  }
+});
+
 test('vydaná faktura hledá podle odběratele a jen mezi vydanými', () => {
   const vydane = [
     { id: 'a', type: 'issued', number: '21260020', client_name: 'LASVIT s.r.o.', client_ico: '27129121', vat_amount: 0, pohoda_predkontace: 'L', pohoda_cleneni_dph: 'UDA4' },

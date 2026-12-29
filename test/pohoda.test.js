@@ -245,6 +245,14 @@ describe('předkontace a členění DPH z POHODY', () => {
     assert.doesNotMatch(xml, /classificationVAT/);
   });
 
+  test('faktura ze zahraničí bez DPH se do přiznání nezahrnuje, zkratka z POHODY má přednost', () => {
+    const cizi = { amount: 20, vat_amount: 0, total_amount: 20, supplier_ico: '', supplier_dic: 'IE1234567AB' };
+    assert.match(cleneni(buildPohodaXml([faktura(cizi)], {})), /^\s*<typ:classificationVATType>nonSubsume<\/typ:classificationVATType>\s*$/);
+    assert.match(cleneni(buildPohodaXml([faktura({ ...cizi, _vzor: vzor })], {})), /^\s*<typ:ids>bez<\/typ:ids>\s*$/);
+    assert.equal(cleneni(buildPohodaXml([faktura({ ...cizi, amount: 100, vat_amount: 21, total_amount: 121 })], {})), null, 's českou DPH je to běžná přijatá faktura');
+    assert.equal(cleneni(buildPohodaXml([faktura({ ...cizi, supplier_ico: '12345678', supplier_dic: '' })], {})), null, 'tuzemský neplátce');
+  });
+
   test('reprezentace si drží svou předkontaci a nezahrnutí do DPH i proti vzoru', () => {
     const xml = buildPohodaXml([faktura({ vat_deductible: false, _vzor: { predkontace: '11Fp', cleneni: 'PD' } })],
       { predkontaceNoVat: '513Repre' });
