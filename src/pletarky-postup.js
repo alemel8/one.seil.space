@@ -63,7 +63,7 @@ import {
   PRIZE_DORAZI_DNU, REZERVA_PLETENI_DNU, denZeVstupu, kc, maSouhlas, odstoupitOd, platiDo, platnaDohoda, stavPodminek,
   verzeSmlouvySql, vyporadani,
 } from './pletarky-dohoda.js';
-import { chybiUdaje, druhDokladu, kVyplate, vyplacenoSql } from './pletarky-vyplata.js';
+import { VETY_NEPLATIT, chybiUdaje, druhDokladu, kVyplate, platbaVBanceSql, vyplacenoSql } from './pletarky-vyplata.js';
 import {
   ODSTUP_MS, jeCasRozesilat, pushObsluze, textChyby, zamkniPoptavku, znackaProPletarky,
 } from './pletarky-rozeslani.js';
@@ -192,8 +192,9 @@ function prizeZNabidky(radky, citlive) {
  *                k_vyplate, splatnost, zaplaceno (den platby nebo null), jiny_ucet
  *                (v údajích k výplatě má jiné číslo účtu, než na jaké se odměna
  *                schválila), vedena_zaplacena (její faktura je Zaplacená, o platbě
- *                ale nic nevíme), nesouhlas (píše, že v dokladu něco nesedí, a nikdo
- *                to ještě nevyřídil) }, jinak null;
+ *                ale nic nevíme), platba_v_bance (u nezaplacené, platbaVBanceSql()),
+ *                nesouhlas (píše, že v dokladu něco nesedí, a nikdo to ještě
+ *                nevyřídil) }, jinak null;
  *   prize (prizeZNabidky()), doplneni ([{ dotaz, odpoved }]) a predlohy
  *   ({ pocet, otisky }) – jen u nepotvrzené se schválenou nabídkou, jinak null.
  * Údaje zákazníka se čtou jen kvůli čištění textů a ven nejdou, z údajů
@@ -224,7 +225,8 @@ export async function nactiZakazky(sql, {
              'k_vyplate', odm.k_vyplate, 'splatnost', odm.splatnost, 'zaplaceno', ${vyplacenoSql(sql)},
              'jiny_ucet', COALESCE(v.ucet <> '' AND v.ucet <> odm.prijemce->>'ucet', FALSE), 'nesouhlas', odm.nesouhlas_at IS NOT NULL,
              'vedena_zaplacena', odm.vyplaceno_dne IS NULL AND EXISTS (SELECT 1 FROM accounting_invoices i
-               WHERE i.id = odm.invoice_id AND i.status = 'Zaplacena' AND i.bank_transaction_id IS NULL)) END AS odmena,
+               WHERE i.id = odm.invoice_id AND i.status = 'Zaplacena' AND i.bank_transaction_id IS NULL),
+             'platba_v_bance', CASE WHEN odm.stav = 'schvalena' AND ${vyplacenoSql(sql)} IS NULL THEN ${platbaVBanceSql(sql)} ELSE FALSE END) END AS odmena,
            n.id AS nabidka_id, n.na_miru, n.doruceni, n.prijemce_pletarka_id, ${zaplaceno} AS zaplaceno_at,
            EXISTS (SELECT 1 FROM nabidky x WHERE x.poptavka_id = q.id AND x.stav = 'odeslana') AS nabidka_odeslana,
            (SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM nabidky_polozky y WHERE y.nabidka_id = x.id AND ${jePraceSql(sql, sql`y.sku`)}) THEN 'prace'
@@ -836,18 +838,17 @@ const krokSOdmenou = (kod, text, tlacitko, { bezCastky = text, naliehave = true 
   ({ kod, text, textPripominky: bezCastky, naliehave, tlacitko });
 
 /** Co s odměnou, o které už je rozhodnuto. Dokud něco nesedí, k platbě nevybízí. */
-function krokRozhodnute({ stav, zaplaceno, k_vyplate: naUcet, splatnost, jiny_ucet: jinyUcet, vedena_zaplacena: vedenaZaplacena, nesouhlas }) {
+function krokRozhodnute({
+  stav, zaplaceno, k_vyplate: naUcet, splatnost, jiny_ucet: jinyUcet, vedena_zaplacena: vedenaZaplacena, platba_v_bance: platbaVBance, nesouhlas,
+}) {
   if (stav === 'neni' || zaplaceno) {
     return krokSOdmenou('odmena-zaplacena',
       `${stav === 'neni' ? 'Zakázka je bez odměny.' : 'Odměna je zaplacená.'} Označte poptávku jako Hotovou.`, OZNACIT_HOTOVOU);
   }
-  if (jinyUcet) {
-    return krokSOdmenou('odmena-ucet', 'Pletařka mezitím změnila číslo účtu. Ověřte ho s ní, zrušte doklad a schvalte odměnu znovu.', OTEVRIT_ODMENU);
-  }
-  // Fakturu mohl jako zaplacenou označit člověk nebo import. K druhé platbě se nevybízí.
-  if (vedenaZaplacena) {
-    return krokSOdmenou('odmena-overit', 'Faktura je vedená jako zaplacená, platba v bance ale chybí. Než zaplatíte, ověřte, jestli peníze už neodešly.', OTEVRIT_ODMENU);
-  }
+  if (jinyUcet) return krokSOdmenou('odmena-ucet', VETY_NEPLATIT.ucet, OTEVRIT_ODMENU);
+  // Fakturu mohl jako zaplacenou označit člověk nebo import, platba v bance se mohla nespárovat. K druhé platbě se nevybízí.
+  if (vedenaZaplacena) return krokSOdmenou('odmena-overit', VETY_NEPLATIT.zaplacena, OTEVRIT_ODMENU);
+  if (platbaVBance) return krokSOdmenou('odmena-overit', VETY_NEPLATIT.platba, OTEVRIT_ODMENU);
   const doKdy = ceskeDatum(splatnost);
   if (nesouhlas) {
     const nesedi = 'Pletařka píše, že v dokladu něco nesedí.';

@@ -1,13 +1,13 @@
 <%#
   Zakázka vybrané pletařky na kartě Pletařky (views/pages/accounting/poptavka.ejs):
-  pruh kroků, rámeček Co teď, řádek Balík zákazníkovi, fotky hotového kusu a sbalené
-  Další možnosti. Bez vybrané jen rámeček (zaplacená zakázka čeká na pletařku) a balík.
+  pruh kroků, rámeček Co teď, řádky Balík zákazníkovi a Odměna, fotky hotového kusu
+  a sbalené Další možnosti. Bez vybrané jen rámeček (zaplacená zakázka čeká na pletařku) a balík.
   U uzavřené poptávky mluví rámeček jen o objednávce, která zůstala otevřená, a Další
   možnosti nejsou: kdy kus předala a kdy ho zákazník převzal, jde zapsat u balíku.
 
   Co v tu chvíli jde, spočítala zakazkaNaKarte() v src/pletarky-karta.js, tady se
   to jen vykreslí. Každá akce je vlastní malý formulář a je buď v rámečku (nejvýš dvě),
-  nebo v řádku Balík či v Dalších možnostech, nikdy na dvou místech. Krok, jehož
+  nebo v řádku Balík, Odměna či v Dalších možnostech, nikdy na dvou místech. Krok, jehož
   tlačítko není v TLACITKA, ukáže jen větu. Formulář s data-dlouhe čeká na dopravce
   nebo nahrává fotky i půl minuty, skript karty tlačítko na tu dobu vypne.
 
@@ -200,11 +200,26 @@
           <span class="sekundarni">Objednávku otevře ten, kdo má přístup k Přijatým objednávkám.</span>
 <%    }
     },
+    // Detail odměny, nebo její schválení. Kdo na Odměny pletařkám nesmí, tyhle dva kroky nedostane.
+    odmena: (trida) => odkazNaOdmenu(trida),
+    'schvalit-odmenu': (trida) => odkazNaOdmenu(trida),
+    'udaje-vyplaty': (trida) => {
+      if (kartaVCrm) { %>
+          <a class="btn <%= trida %> btn-sm" href="<%= kartaVCrm %>#vyplata"><%= krok.tlacitko.text %></a>
+<%    } else if (!vybrana.profil_smazan_at) { %>
+          <span class="sekundarni">Údaje zapíše ten, kdo má přístup k Pletařkám v CRM.</span>
+<%    }
+    },
     hotova: (trida) => { %>
-          <form method="post" action="<%= cestaKarty %>/hotova" data-potvrdit="Označit zakázku jako hotovou? Odměna <%= prace.cena === null ? '' : kc(prace.cena) + ' ' %>už musí být zaplacená.">
+          <form method="post" action="<%= cestaKarty %>/hotova" data-potvrdit="Označit zakázku jako hotovou? Pletařce ani zákazníkovi nic neodejde.">
             <button type="submit" class="btn <%= trida %> btn-sm">Označit jako hotovou</button>
           </form>
 <%  },
+  };
+
+  const odkazNaOdmenu = (trida) => { %>
+          <a class="btn <%= trida %> btn-sm" href="<%= prace.odmena.adresa %>"><%= krok.tlacitko.text %></a>
+<%
   };
 
   // Přepnutí na Poslat zákazníkovi a další pokus o balík: tatáž cesta, jen jinak nazvaná.
@@ -380,6 +395,9 @@
         <div class="pop-osloveni-akce"><% vBaliku.forEach(ukaz => ukaz('btn-ghost')); %></div>
         <% } %>
       </div>
+<% }
+   if (prace && prace.odmena) { %>
+      <%- include('./pletarky-odmena', { odmena: prace.odmena, nadpis: true, odkaz: !vRamecku.includes('odmena') && !vRamecku.includes('schvalit-odmenu') }) %>
 <% }
    if (prace && (prace.kus.kdy || prace.kus.fotky.length)) { const { kdy, fotky, upleteno } = prace.kus; %>
       <div class="pop-kus">

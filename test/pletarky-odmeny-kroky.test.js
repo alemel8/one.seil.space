@@ -3,8 +3,9 @@
 //
 //  - každý krok: věta, tlačítko a jestli je na tahu obsluha, po převzetí i u kusu
 //    na cestě, a co z toho vidí ten, kdo na Odměny pletařkám nesmí;
-//  - pořadí: zaplacená → jiné číslo účtu → nesouhlas → platba → údaje → faktura
-//    → schválení. K platbě nic nevybízí po zaplacení, po změně účtu ani při nesouhlasu;
+//  - pořadí: zaplacená → jiné číslo účtu → platba k ověření → nesouhlas → platba
+//    → údaje → faktura → schválení. K platbě nic nevybízí po zaplacení, po změně
+//    účtu, při nesouhlasu, ani když už za zakázku v bance nějaká platba je;
 //  - kdy odměna na řadě není: před schvalitOd(), bez předání, bez nároku a když
 //    balík u otevřené zakázky dopravce nemá;
 //  - věta do připomínky nenese částku;
@@ -49,7 +50,7 @@ const zakazka = (data = {}) => ({
 /** Schválená nezaplacená odměna, jak ji nese řádek zakázky. */
 const odmena = (data = {}) => ({
   id: 9, public_id: '7f0c', stav: 'schvalena', druh: 'doklad', k_vyplate: 1500, splatnost: den(11), zaplaceno: null, jiny_ucet: false, vedena_zaplacena: false,
-  nesouhlas: false, ...data,
+  platba_v_bance: false, nesouhlas: false, ...data,
 });
 const PLATCE = Object.freeze({ platce_dph: true, potvrzeni: { cena: 1234, termin: den(20), prizeDo: den(-20), pletarkaPlatceDph: true } });
 
@@ -61,6 +62,7 @@ const krok = (z, { smiOdmeny = true, now = NOW } = {}) => dalsiKrok(z, { now, sm
 const SPLATNOST = cesky(den(11));
 const JINY_UCET = 'Pletařka mezitím změnila číslo účtu. Ověřte ho s ní, zrušte doklad a schvalte odměnu znovu.';
 const OVERTE = 'Faktura je vedená jako zaplacená, platba v bance ale chybí. Než zaplatíte, ověřte, jestli peníze už neodešly.';
+const PLATBA_V_BANCE = 'V bance už je za tuhle zakázku platba. Než zaplatíte, podívejte se na ni.';
 const NESEDI = 'Pletařka píše, že v dokladu něco nesedí.';
 /** [popis, čím se řádek liší, kód, věta, tlačítko, je na tahu obsluha, věta do připomínky (když je jiná)], v pořadí, ve kterém vyhrávají. */
 const KROKY = [
@@ -71,6 +73,7 @@ const KROKY = [
     'Zakázka je bez odměny. Označte poptávku jako Hotovou.', 'hotova', true],
   ['účet se od schválení změnil', { odmena: odmena({ jiny_ucet: true }) }, 'odmena-ucet', JINY_UCET, 'odmena', true],
   ['faktura vedená jako zaplacená, platba nikde', { odmena: odmena({ druh: 'faktura', vedena_zaplacena: true }) }, 'odmena-overit', OVERTE, 'odmena', true],
+  ['platba v bance, která k ní přiřazená není', { odmena: odmena({ platba_v_bance: true }) }, 'odmena-overit', PLATBA_V_BANCE, 'odmena', true],
   ['v dokladu něco nesedí', { odmena: odmena({ nesouhlas: true }) }, 'odmena-nesouhlas', `${NESEDI} Domluvte se s ní, zaplatit máte do ${SPLATNOST}.`, 'odmena', true, NESEDI],
   ['schválená', { odmena: odmena() }, 'odmena-platba', `Zaplaťte 1 500 Kč do ${SPLATNOST}. QR kód je u odměny.`, 'odmena', true,
     `Zaplaťte odměnu do ${SPLATNOST}. QR kód je u odměny.`],
@@ -114,12 +117,13 @@ describe('co teď s odměnou', () => {
   }
 
   test('pořadí: každá dvojice naráz, vyhraje dřívější', () => {
-    const [ZAPLACENA, , NENI, UCET, VEDENA, NESOUHLAS, PLATBA] = KROKY.map(([, data]) => data.odmena);
+    const [ZAPLACENA, , NENI, UCET, VEDENA, V_BANCE, NESOUHLAS, PLATBA] = KROKY.map(([, data]) => data.odmena);
     const spolu = (...odmeny) => krok(zakazka({ udaje_chybi: ['ucet'], doklad: 'faktura', odmena: Object.assign({}, ...odmeny.reverse()) })).kod;
     assert.equal(spolu({ ...PLATBA }), 'odmena-platba', 'schválené už nechybějící údaje ani druh dokladu nic nedělají');
-    const vsechno = { jiny_ucet: true, vedena_zaplacena: true, nesouhlas: true };
+    const vsechno = { jiny_ucet: true, vedena_zaplacena: true, platba_v_bance: true, nesouhlas: true };
     assert.equal(krok(zakazka({ odmena: { ...UCET, ...vsechno } })).kod, 'odmena-ucet');
-    assert.equal(krok(zakazka({ odmena: { ...VEDENA, nesouhlas: true } })).kod, 'odmena-overit');
+    assert.equal(krok(zakazka({ odmena: { ...VEDENA, platba_v_bance: true, nesouhlas: true } })).text, OVERTE);
+    assert.equal(krok(zakazka({ odmena: { ...V_BANCE, nesouhlas: true } })).kod, 'odmena-overit');
     assert.equal(krok(zakazka({ odmena: { ...NESOUHLAS, zaplaceno: den(-1) } })).kod, 'odmena-zaplacena', 'zaplaceno: k platbě ani k domluvě už nevybízí');
     assert.equal(krok(zakazka({ odmena: { ...ZAPLACENA, ...vsechno } })).kod, 'odmena-zaplacena');
     assert.equal(krok(zakazka({ odmena: { ...NENI, ...vsechno } })).kod, 'odmena-zaplacena');
@@ -302,6 +306,32 @@ describe('odměna na kartě proti serveru', { skip: PRESKOCIT }, () => {
     assert.equal((await zapsatPlatbu(sql, { id: druha.id, dne: DNES, duvod: 'Zkouška', now: NOW })).ok, true);
     assert.equal(await kodKroku(jinak), 'odmena-zaplacena');
     assert.equal((await nacti(jinak)).odmena.vedena_zaplacena, false);
+  });
+
+  test('platba v bance, kterou odměna za svou nemá: k druhé platbě karta nevybízí, ani po zrušení dokladu a schválení znovu', async () => {
+    const x = await od.zakazka(shop);
+    const { id } = await od.schval(x);
+    const prvni = await od.odmena(id);
+    const pohyb = await od.pohyb({ variable_symbol: prvni.vs });
+    assert.equal(await kodKroku(x), 'odmena-overit', 'platba se nespárovala');
+    assert.equal(krokOdmeny(await nacti(x), { now: NOW }).text, PLATBA_V_BANCE);
+    assert.equal((await zrusitOdmenu(sql, { id, duvod: 'Zkouška' })).ok, true);
+    assert.equal(await kodKroku(x), 'odmena', 'na platbu za zrušený doklad upozorní stránka schválení');
+    const druha = await od.odmena((await od.schval(x)).id);
+    assert.notEqual(druha.vs, prvni.vs);
+    assert.equal(await kodKroku(x), 'odmena-overit', 'nový doklad má jiný symbol, peníze ale odešly podle starého');
+    await sql`UPDATE accounting_bank_transactions SET amount = 799 WHERE id = ${pohyb}`;
+    assert.equal(await kodKroku(x), 'odmena-platba', 'jiná částka k odměně nepatří');
+    await sql`UPDATE accounting_bank_transactions SET amount = 800 WHERE id = ${pohyb}`;
+    // Jakmile je zaplacená, řeší druhou platbu detail odměny, karta zakázku uzavře.
+    await od.zaplat(druha);
+    assert.equal(await kodKroku(x), 'odmena-zaplacena');
+    assert.equal((await nacti(x)).odmena.platba_v_bance, false);
+
+    // Platba za jinou zakázku téže pletařky se neplete.
+    const jina = await od.zakazka(shop, { pl: x.pl });
+    await od.schval(jina);
+    assert.equal(await kodKroku(jina), 'odmena-platba');
   });
 
   test('zaplaceno i podle ručně zapsaného dne: k platbě už nic nevybízí', async () => {

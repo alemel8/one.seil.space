@@ -7,15 +7,16 @@
 // a platby v bance, o kterých odměna neví.
 //
 // Nejhorší, co obrazovka může způsobit, je druhá platba. Kdy se odměna zaplatit
-// nesmí, dokud se něco nevyjasní, proto říká na jednom místě procNeplatit().
-// Číslo účtu čte jen nactiOdmenu(), ostatní dotazy ho ven nedávají.
+// nesmí, dokud se něco nevyjasní, proto říká na jednom místě procNeplatit()
+// v src/pletarky-vyplata.js, stejně i kartě zakázky. Číslo účtu čte jen
+// nactiOdmenu(), ostatní dotazy ho ven nedávají.
 
 import { ceskeDatum, prazskeDatum } from './prazsky-cas.js';
 import { ctiUcet, konecUctu, uprav } from './cislo-uctu.js';
 import { dokladOdesel, keSchvaleni } from './pletarky-odmeny.js';
 import { ciselneId } from './pletarky-podminky.js';
 import { ZABOR_PLATI } from './pletarky-postup.js';
-import { vyplacenoSql } from './pletarky-vyplata.js';
+import { platbaVBanceSql, pohybOdmenySql, procNeplatit, vyplacenoSql } from './pletarky-vyplata.js';
 import { jmenoPletarky } from './pletarky-zakazky.js';
 
 /** Text, ve kterém se den ani částka nerozdělí na dva řádky: „1. 4. 2027“ a „1 500 Kč“ mají pevné mezery. */
@@ -55,11 +56,6 @@ function stavOdeslani(odm) {
 }
 
 // ── Platby v bance ─────────────────────────────────────────────
-
-/** Pohyb (alias t) se symbolem a částkou odměny (`odmena` = její alias), oběma směry: peníze se mohly i vrátit. */
-const pohybOdmenySql = (sql, odmena = 'odm') => sql`
-  t.currency = 'CZK' AND t.amount = ${sql(odmena)}.k_vyplate AND ${sql(odmena)}.vs <> ''
-  AND LTRIM(RIGHT(REGEXP_REPLACE(t.variable_symbol, '[^0-9]', '', 'g'), 10), '0') = ${sql(odmena)}.vs`;
 
 /** Účet, který stránka Banka ukáže bez ?ucet= (první aktivní, aktivniUcty()). */
 const vychoziUcetSql = (sql) => sql`(SELECT MIN(id) FROM accounting_bank_accounts WHERE active)`;
@@ -139,25 +135,8 @@ export function vetaJinehoUctu(protiucet, naDoklade) {
   return `Platba odešla na účet končící ${kam}, na dokladu je ${melo}. Ověřte to.`;
 }
 
-// ── Kdy se zaplatit nesmí ──────────────────────────────────────
-
 /** Číslo účtu v údajích (alias v) je teď jiné než ve snímku odměny (alias odm). */
 const jinyUcetSql = (sql) => sql`(v.ucet <> '' AND v.ucet <> odm.prijemce->>'ucet') IS TRUE`;
-
-export const VETY_NEPLATIT = Object.freeze({
-  ucet: 'Pletařka mezitím změnila číslo účtu. Ověřte ho s ní, zrušte doklad a schvalte odměnu znovu.',
-  zaplacena: 'Faktura je vedená jako zaplacená, platba v bance ale chybí. Než zaplatíte, ověřte, jestli peníze už neodešly.',
-  platba: 'V bance už je za tuhle zakázku platba. Než zaplatíte, podívejte se na ni.',
-  nesouhlas: 'Pletařka píše, že v dokladu něco nesedí. Než zaplatíte, domluvte se s ní.',
-});
-
-/**
- * Proč nezaplacenou odměnu teď neplatit, kódy z VETY_NEPLATIT, prázdné = zaplatit
- * jde. Bere { jiny_ucet, vedena_zaplacena, platba_v_bance, nesouhlas_at }.
- */
-export const procNeplatit = (odm) => [
-  odm.jiny_ucet && 'ucet', odm.vedena_zaplacena && 'zaplacena', odm.platba_v_bance && 'platba', odm.nesouhlas_at && 'nesouhlas',
-].filter(Boolean);
 
 // ── Přehled ────────────────────────────────────────────────────
 
@@ -170,8 +149,7 @@ export async function odmenyKVyplate(sql) {
     SELECT odm.id, odm.public_id, odm.poptavka_cislo, odm.nazev, odm.stav, odm.druh, odm.cislo, odm.k_vyplate, odm.nesouhlas_at,
            odm.splatnost::text AS splatnost, odm.prijemce->>'jmeno' AS jmeno, ${sloupceOdeslani(sql)},
            ${jinyUcetSql(sql)} AS jiny_ucet, (f.status = 'Zaplacena') IS TRUE AS vedena_zaplacena,
-           EXISTS (SELECT 1 FROM pletarky_odmeny tez JOIN accounting_bank_transactions t ON ${pohybOdmenySql(sql, 'tez')}
-                    WHERE tez.id = odm.id OR (tez.osloveni_id = odm.osloveni_id AND tez.stav = 'storno')) AS platba_v_bance
+           ${platbaVBanceSql(sql)} AS platba_v_bance
       FROM pletarky_odmeny odm
       LEFT JOIN pletarky_vyplatni_udaje v ON v.pletarka_id = odm.pletarka_id
       LEFT JOIN accounting_invoices f ON f.id = odm.invoice_id

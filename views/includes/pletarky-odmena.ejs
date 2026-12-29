@@ -1,0 +1,20 @@
+<%#
+  Řádek Odměna na kartě Pletařky: u vybrané pod balíkem (pletarky-zakazka.ejs),
+  u pletařky, která už zakázku nemá, v jejím řádku (views/pages/accounting/poptavka.ejs).
+
+    include('./pletarky-odmena', { odmena, nadpis, odkaz })
+
+  odmena   z odmenaNaKarte() v src/pletarky-karta.js; kdo na Odměny pletařkám nesmí, má jen stav
+  nadpis   true = s nadpisem Odměna, jinak začíná větou „Odměna 800 Kč, …“
+  odkaz    false = stejné tlačítko už je v rámečku Co teď
+%>
+<%
+  const { stav, vety = [], varovani, adresa, tlacitko } = odmena;
+  const veta = nadpis || stav === 'bez odměny' ? stav[0].toUpperCase() + stav.slice(1) : `Odměna ${stav}`;
+-%>
+<div class="pop-odmena" data-odmena>
+  <% if (nadpis) { %><h3 class="pop-dotazy-nadpis">Odměna</h3><% } %>
+  <div><%= veta %>.</div>
+  <% vety.forEach(function (v) { %><div class="<%= varovani ? 'pop-pletarky-chyba' : 'sekundarni' %>"><%= v %></div><% }) %>
+  <% if (adresa && odkaz) { %><div class="pop-osloveni-akce"><a class="btn btn-ghost btn-sm" href="<%= adresa %>"><%= tlacitko %></a></div><% } %>
+</div>

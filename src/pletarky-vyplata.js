@@ -1,5 +1,6 @@
-// Odměna pletařky: jaký doklad dostane, co k němu chybí, kolik přijde na účet
-// a jestli už je zaplaceno. Jen pravidla, bez zápisu, e-mailu a Fastify.
+// Odměna pletařky: jaký doklad dostane, co k němu chybí, kolik přijde na účet,
+// jestli už je zaplaceno a kdy ji zatím neplatit. Jen pravidla, bez zápisu,
+// e-mailu a Fastify.
 //
 // Zvlášť je kvůli src/pletarky-postup.js, který z nich skládá zakázku: tenhle
 // modul proto o něm neví. Kdo má na odměnu nárok a kdy ji jde schválit, je tam,
@@ -24,6 +25,40 @@ export const vyplacenoSql = (sql) => sql`COALESCE(
   (SELECT t.transaction_date FROM accounting_invoices d JOIN accounting_bank_transactions t ON t.id = d.bank_transaction_id
     WHERE d.id = odm.invoice_id),
   odm.vyplaceno_dne)`;
+
+// ── Kdy se zaplatit nesmí ──────────────────────────────────────
+
+/** Pohyb (alias t) se symbolem a částkou odměny (`odmena` = její alias), oběma směry: peníze se mohly i vrátit. */
+export const pohybOdmenySql = (sql, odmena = 'odm') => sql`
+  t.currency = 'CZK' AND t.amount = ${sql(odmena)}.k_vyplate AND ${sql(odmena)}.vs <> ''
+  AND LTRIM(RIGHT(REGEXP_REPLACE(t.variable_symbol, '[^0-9]', '', 'g'), 10), '0') = ${sql(odmena)}.vs`;
+
+/**
+ * Je v bance platba, kterou nezaplacená odměna (alias odm) za svou nemá? Se
+ * symbolem jejího dokladu, nebo zrušené odměny téže zakázky: nespárovala se,
+ * nebo odešla ještě podle dokladu, který už neplatí.
+ */
+export const platbaVBanceSql = (sql) => sql`EXISTS (
+  SELECT 1 FROM pletarky_odmeny tez JOIN accounting_bank_transactions t ON ${pohybOdmenySql(sql, 'tez')}
+   WHERE tez.id = odm.id OR (tez.osloveni_id = odm.osloveni_id AND tez.stav = 'storno'))`;
+
+/** Stejná slova má přehled i detail odměny a karta zakázky. */
+export const VETY_NEPLATIT = Object.freeze({
+  ucet: 'Pletařka mezitím změnila číslo účtu. Ověřte ho s ní, zrušte doklad a schvalte odměnu znovu.',
+  zaplacena: 'Faktura je vedená jako zaplacená, platba v bance ale chybí. Než zaplatíte, ověřte, jestli peníze už neodešly.',
+  platba: 'V bance už je za tuhle zakázku platba. Než zaplatíte, podívejte se na ni.',
+  nesouhlas: 'Pletařka píše, že v dokladu něco nesedí. Než zaplatíte, domluvte se s ní.',
+});
+
+/**
+ * Proč nezaplacenou odměnu teď neplatit, kódy z VETY_NEPLATIT, prázdné = zaplatit
+ * jde. Bere { jiny_ucet, vedena_zaplacena, platba_v_bance, nesouhlas_at }.
+ */
+export const procNeplatit = (odm) => [
+  odm.jiny_ucet && 'ucet', odm.vedena_zaplacena && 'zaplacena', odm.platba_v_bance && 'platba', odm.nesouhlas_at && 'nesouhlas',
+].filter(Boolean);
+
+// ── Doklad a částka ────────────────────────────────────────────
 
 /**
  * Jaký doklad k odměně patří podle dnešních údajů pletařky:

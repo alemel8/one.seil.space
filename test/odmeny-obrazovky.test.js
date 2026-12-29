@@ -31,10 +31,11 @@ import { vykresliStranku } from './pomocnici/render.js';
 import { behem } from './pomocnici/soubeh.js';
 import { IBAN, ICO, JINY_IBAN, JINY_UCET, UCET, UDAJE, odmenyKTestu } from './pomocnici/odmeny.js';
 import { MEDIA_DIR } from '../src/attachments.js';
-import { VETY_NEPLATIT, kc } from '../src/odmeny-prehled.js';
+import { kc } from '../src/odmeny-prehled.js';
 import {
   bezOdmeny, dokoncitDoklad, priraditFakturu, ulozNesouhlas, ulozUdaje, udajeKVyplate, uzVyplaceno, vzitPlatbuZpet, zapsatPlatbu, zrusitOdmenu,
 } from '../src/pletarky-odmeny.js';
+import { VETY_NEPLATIT } from '../src/pletarky-vyplata.js';
 import { ceskeDatum, prazskeDatum, pridejDny } from '../src/prazsky-cas.js';
 import { qrPlatbaDataUri } from '../src/qr-platba.js';
 
