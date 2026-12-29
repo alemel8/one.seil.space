@@ -755,6 +755,8 @@ export function startRozeslaniScheduler(log) {
   const tik = async () => {
     await tikRozeslani(log).catch((err) => log?.error?.({ err }, 'rozeslání pletařkám tick error'));
     await tikZakazek(log).catch((err) => log?.error?.({ err }, 'zakázky pletařek tick error'));
+    // Import až tady: odměny berou zámek poptávky odsud.
+    await import('./pletarky-odmeny.js').then(({ tikOdmen }) => tikOdmen(log)).catch((err) => log?.error?.({ err }, 'odměny pletařkám tick error'));
   };
   setTimeout(tik, 120_000);
   setInterval(tik, TIK_MS);

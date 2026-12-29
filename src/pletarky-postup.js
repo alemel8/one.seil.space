@@ -531,6 +531,13 @@ const POSLAT_POTVRZENI = Object.freeze({ kod: 'poslat-potvrzeni', text: 'Poslat 
 /** Adresa zakázky v účtu pletařky, nebo ''. */
 const adresaZakazky = (z) => (z.odkaz ? `${z.odkaz}/${z.osloveni_id}` : '');
 
+/**
+ * Co zpráva řekne o odměně: jaký doklad pletařka dostane, jestli chybí, kam peníze
+ * poslat, a adresa Peněženky v účtu ('' = e-shop ji nemá a zpráva o ní nemluví).
+ * Mění se nezávisle na zakázce, do snímku smlouvy proto nepatří (zapisVysledek()).
+ */
+const oVyplate = (z) => ({ doklad: z.doklad, udajeChybi: z.udaje_chybi.length > 0, penezenka: z.penezenka_odkaz });
+
 const najdiZpravu = (z, druh, klic) => z.zpravy.find((m) => m.druh === druh && m.klic === klic);
 
 /** Neprošla ani napotřetí, nebo třetí pokus skončil bez výsledku? Sama se zpráva už nepošle. */
@@ -567,6 +574,16 @@ function zpravaZbyva(z, duvod, klic) {
   return { druh: 'zbyva', klic, data };
 }
 
+/**
+ * Zpráva „Kam máme poslat odměnu?“, nebo null: na řadě není, už odešla, nebo
+ * e-shop Peněženku nemá. O části odměny ani o té, na které se mají teprve
+ * domluvit, nic neslibuje. Neposílá ji zpracujZakazky(), ale tikOdmen().
+ */
+export function zpravaUdaje(z, { now = new Date() } = {}) {
+  if (!z.penezenka_odkaz || krokOdmeny(z, { now })?.kod !== 'odmena-udaje' || najdiZpravu(z, 'zbyva', 'udaje')?.odeslano_at) return null;
+  return { druh: 'zbyva', klic: 'udaje', data: { duvod: 'udaje', cislo: z.cislo, coUplest: z.zadani.coUplest, ...oVyplate(z) } };
+}
+
 /** Co říct, dokud zákazník nezaplatil: jestli potvrzení odejde samo a co mu potom bude bránit. */
 function textCekaZaplaceni(z, now) {
   const dnes = prazskeDatum(now);
@@ -598,7 +615,8 @@ function textNabidky(z) {
 
 /**
  * Vybraná, které závazné potvrzení ještě neodešlo: co mu brání, nebo že se
- * posílá. Snímek smlouvy je v `zprava.data` a s ním adresa zakázky v účtu.
+ * posílá. Snímek smlouvy je v `zprava.data` a s ním adresa zakázky v účtu
+ * a oVyplate().
  */
 function krokPotvrzeni(z, now, krome = []) {
   const kod = prekazkaPotvrzeni(z, { now, krome });
@@ -655,7 +673,7 @@ function krokPotvrzeni(z, now, krome = []) {
         pletarkaPlatceDph: z.platce_dph, kdo: null,
       };
       return {
-        kod: 'potvrzeni', zprava: { druh: 'potvrzeni', klic: '', data: { ...snimek, odkaz: adresaZakazky(z) } },
+        kod: 'potvrzeni', zprava: { druh: 'potvrzeni', klic: '', data: { ...snimek, odkaz: adresaZakazky(z), ...oVyplate(z) } },
         ...stavZpravy(najdiZpravu(z, 'potvrzeni', ''), now, {
           ceka: 'Závazné potvrzení se posílá.', chyba: 'Nepodařilo se odeslat', tlacitko: POSLAT_POTVRZENI,
           pripominka: 'Závazné potvrzení pletařce se nepodařilo odeslat. Pošlete ho znovu.',
@@ -785,7 +803,7 @@ function krokBaliku(z, now) {
   const data = {
     cislo: z.cislo, coUplest: z.zadani.coUplest, zasilka: cislo, upleteno: z.upleteno_at !== null,
     stitek: z.stitek_v_emailu && balikNeseKus(z), bezIco: !z.ico, odkaz: adresaZakazky(z),
-    jineCislo: z.zpravy.some((m) => m.klic !== cislo && mohloOdejitCislo(m)),
+    jineCislo: z.zpravy.some((m) => m.klic !== cislo && mohloOdejitCislo(m)), ...oVyplate(z), fakturaKam: z.faktury_email,
   };
   return {
     kod: 'kod-neodesel', zprava: { druh: 'kod', klic: cislo, data },
@@ -846,7 +864,10 @@ export function krokOdmeny(z, { now = new Date() } = {}) {
   if (!od || (!kdyPrevzal(z) && (od > prazskeDatum(now) || (otevrena && nemaDopravce(z))))) return null;
 
   if (narok !== 'cela') return krokSOdmenou('odmena-cast', 'Domluvte se na části odměny a schvalte ji.', SCHVALIT_ODMENU);
-  if (z.udaje_chybi.length) return krokSOdmenou('odmena-udaje', 'Pletařka ještě nevyplnila, kam peníze poslat.', ZAPSAT_UDAJE, { naliehave: false });
+  if (z.udaje_chybi.length) {
+    const nevyplnila = 'Pletařka ještě nevyplnila, kam peníze poslat.';
+    return krokSOdmenou('odmena-udaje', nevyplnila + vetaZbyva(z, 'udaje', now), ZAPSAT_UDAJE, { bezCastky: nevyplnila, naliehave: false });
+  }
   const { cena } = platnaDohoda(z);
   if (z.doklad === 'faktura') {
     const naUcet = kVyplate(cena, z);
@@ -1302,7 +1323,7 @@ async function zapisVysledek(sql, z, m, { chyba, kdo }) {
       RETURNING id
     `;
     if (!zapsano || chyba || m.druh !== 'potvrzeni') return { pozde: false };
-    const { odkaz, ...snimek } = m.data;
+    const { odkaz, doklad, udajeChybi, penezenka, ...snimek } = m.data;
     const [poprve] = await tx`
       UPDATE poptavky_pletarky o
          SET potvrzeni = ${tx.json(snimek)}, potvrzeno_at = m.odeslano_at, podminky_verze = COALESCE(o.podminky_verze, ${snimek.verze}::date)
@@ -1335,19 +1356,18 @@ async function posliZabranou(sql, z, m, { kdo = m.data.kdo ?? null, posli, push,
 
 const klicZaznamu = (z, { klic }) => (z.osloveni_id ? `zakazka:${z.osloveni_id}:${klic}` : `poptavka:${z.poptavka_id}:${klic}`);
 
-/** Které z připomínek (klíče z klicZaznamu()) už obsluha dostala. */
-async function poslanePripominky(sql, klice) {
+/** Které z připomínek (event_key v notification_log) už obsluha dostala. `udalost` = event_type. */
+export async function poslanePripominky(sql, klice, { udalost = UDALOST_PRIPOMINKY } = {}) {
   const radky = klice.length ? await sql`
-    SELECT DISTINCT event_key FROM notification_log WHERE event_type = ${UDALOST_PRIPOMINKY} AND event_key = ANY(${klice})
+    SELECT DISTINCT event_key FROM notification_log WHERE event_type = ${udalost} AND event_key = ANY(${klice})
   ` : [];
   return new Set(radky.map((r) => r.event_key));
 }
 
 /** Zapíše připomínku pod zámkem poptávky, jen poprvé: true = poslat. */
-async function zapisPripominku(tx, z, pripominka) {
-  const klic = klicZaznamu(z, pripominka);
-  if ((await poslanePripominky(tx, [klic])).has(klic)) return false;
-  await tx`INSERT INTO notification_log (event_type, event_key, message) VALUES (${UDALOST_PRIPOMINKY}, ${klic}, ${pripominka.text.slice(0, 500)})`;
+export async function zapisPripominku(tx, klic, text, { udalost = UDALOST_PRIPOMINKY } = {}) {
+  if ((await poslanePripominky(tx, [klic], { udalost })).has(klic)) return false;
+  await tx`INSERT INTO notification_log (event_type, event_key, message) VALUES (${udalost}, ${klic}, ${text.slice(0, 500)})`;
   return true;
 }
 
@@ -1368,19 +1388,25 @@ async function najdiKVyrizeni(sql, dotaz, { now, sablony }) {
   return kroky.filter((k) => k.zprava || (k.klic && !poslane.has(k.klic))).map((k) => k.z);
 }
 
-/** Jedna zakázka: pod zámkem zapíše připomínku a zabere zprávu, po commitu je pošle. Vrací, jestli šel e-mail. */
-async function zpracujZakazku(sql, kandidat, { now, sablony, push, log, ...volby }) {
+/**
+ * Jedna zakázka: pod zámkem se zapíše připomínka a zabere zpráva, po commitu se
+ * pošlou. Jediná cesta, kterou zprávy odcházejí samy. Vrací, jestli šel e-mail.
+ *
+ * Co je na řadě, řekne rozhodni(tx, z) nad řádkem znovu přečteným pod zámkem:
+ * { zprava: { druh, klic, data }, pripominka }, obojí může chybět. Připomínku
+ * sama zapíše (zapisPripominku()) a vrátí jen tu, kterou má upozorni(z, pripominka)
+ * poslat obsluze.
+ */
+export async function zpracujZakazku(sql, kandidat, {
+  rozhodni, upozorni, posli = sendEmailPletarce, push = pushObsluze, znacka = znackaProPletarky, sablony = SABLONY_ZPRAV, stitek = podaciStitek, log = null,
+}) {
   const krok = await sql.begin(async (tx) => {
     const z = await zamkniZakazku(tx, kandidat);
-    const { zprava, pripominka } = (z && dalsiKrok(z, { now })) ?? {};
-    return {
-      z,
-      pripominka: pripominka && jeCasRozesilat(now) && await zapisPripominku(tx, z, pripominka) ? pripominka : null,
-      zabrana: sablony[zprava?.druh] ? await zaberZpravu(tx, z.osloveni_id, zprava) : null,
-    };
+    const { zprava, pripominka } = (z && await rozhodni(tx, z)) ?? {};
+    return { z, pripominka, zabrana: sablony[zprava?.druh] ? await zaberZpravu(tx, z.osloveni_id, zprava) : null };
   });
-  if (krok.pripominka) await upozorniObsluhu(sql, krok.z, krok.pripominka.text, { push, log });
-  if (krok.zabrana) await posliZabranou(sql, krok.z, krok.zabrana, { sablony, push, log, ...volby });
+  if (krok.pripominka) await upozorni(krok.z, krok.pripominka);
+  if (krok.zabrana) await posliZabranou(sql, krok.z, krok.zabrana, { posli, push, znacka, sablony, stitek, log });
   return Boolean(krok.zabrana);
 }
 
@@ -1400,6 +1426,11 @@ export async function zpracujZakazky(sql, {
   posli = sendEmailPletarce, push = pushObsluze, znacka = znackaProPletarky, sablony = SABLONY_ZPRAV, stitek = podaciStitek, log = null,
   odstupMs = ODSTUP_MS, cekej = pockej,
 } = {}) {
+  const rozhodni = async (tx, z) => {
+    const { zprava, pripominka } = dalsiKrok(z, { now }) ?? {};
+    return { zprava, pripominka: pripominka && jeCasRozesilat(now) && await zapisPripominku(tx, klicZaznamu(z, pripominka), pripominka.text) && pripominka };
+  };
+  const upozorni = (z, pripominka) => upozorniObsluhu(sql, z, pripominka.text, { push, log });
   let zakazky = [];
   try {
     zakazky = await najdiKVyrizeni(sql, { osloveniIds, orderId }, { now, sablony });
@@ -1408,7 +1439,7 @@ export async function zpracujZakazky(sql, {
   }
   for (const [i, z] of zakazky.entries()) {
     try {
-      const psalo = await zpracujZakazku(sql, z, { now, posli, push, znacka, sablony, stitek, log });
+      const psalo = await zpracujZakazku(sql, z, { rozhodni, upozorni, posli, push, znacka, sablony, stitek, log });
       if (psalo && i < zakazky.length - 1) await cekej(odstupMs);
     } catch (err) {
       log?.error?.({ poptavka: z.poptavka_id, osloveni: z.osloveni_id, chyba: textChyby(err) }, 'Zakázku pletařky nejde zpracovat');
@@ -1496,16 +1527,18 @@ export async function potvrditRucne(sql, osloveniId, {
     if (z.potvrzeno_at) {
       if (znovu !== true) return { bezeZmeny: true };
       const [{ poradi }] = await tx`SELECT COUNT(*)::int + 1 AS poradi FROM pletarky_zpravy WHERE osloveni_id = ${z.osloveni_id} AND druh = 'potvrzeni'`;
-      const data = { ...z.potvrzeni, odkaz: adresaZakazky(z), ...(z.zmeny.length ? { dohoda: platnaDohoda(z) } : {}) };
+      const data = { ...z.potvrzeni, odkaz: adresaZakazky(z), ...oVyplate(z), ...(z.zmeny.length ? { dohoda: platnaDohoda(z) } : {}) };
       return { z, znovu: true, zabrana: await zaberZpravu(tx, z.osloveni_id, { druh: 'potvrzeni', klic: String(poradi), data }) };
     }
     const slozeno = await slozRucne(tx, z, { prize, prizeDo, terminOveren, dobirka, potvrzeno, uzivatelId, now });
     if (slozeno.chyba) return slozeno;
     // Když předchozí pokus skončil bez jasného výsledku, jde týž obsah pod stejným klíčem: co pošta přijala, podruhé nepřijde.
+    // Co mezitím vyplnila k výplatě, smlouvu nemění, e-mail zůstane, jaký byl.
+    const mimoSmlouvu = ['kdo', ...Object.keys(oVyplate(z))];
     const [stejne] = await tx`
       UPDATE pletarky_zpravy SET pokusu = 0, pokus_at = NULL, chyba = '', data = data || ${tx.json({ kdo: uzivatelId })}::jsonb
        WHERE osloveni_id = ${z.osloveni_id} AND druh = 'potvrzeni' AND klic = '' AND odeslano_at IS NULL
-         AND chyba IN ('', ${NEJISTE}) AND data - 'kdo' = ${tx.json(slozeno.data)}::jsonb - 'kdo'
+         AND chyba IN ('', ${NEJISTE}) AND data - ${mimoSmlouvu}::text[] = ${tx.json(slozeno.data)}::jsonb - ${mimoSmlouvu}::text[]
       RETURNING id
     `;
     if (!stejne) await tx`DELETE FROM pletarky_zpravy WHERE osloveni_id = ${z.osloveni_id} AND druh = 'potvrzeni' AND odeslano_at IS NULL`;

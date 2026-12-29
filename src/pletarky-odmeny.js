@@ -31,6 +31,13 @@
 // zopakovat: zabere si odměnu na deset minut, hotové PDF podruhé netvoří
 // a e-mail má klíč opakování z čísla dokladu.
 //
+// ## Výzvy a připomínky
+//
+// Co je s odměnou na řadě, řekne krokOdmeny(). Plánovač (tikOdmen()) podle něj
+// napíše pletařce, že chybí, kam peníze poslat, a připomene obsluze schválení
+// a platbu. Obojí jednou a jen u e-shopu s odkazem do Peněženky. Upozornění
+// o odměnách chodí jen lidem s právem na ně a bez částky.
+//
 // ## Zámky
 //
 // Poptávka (zamkniPoptavku) → profil FOR SHARE → oslovení FOR UPDATE → údaje
@@ -51,8 +58,9 @@
 
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { generateId } from './db.js';
+import { generateId, getDb } from './db.js';
 import { sendEmailPletarce } from './email.js';
+import { sendPushOpravnenym } from './push.js';
 import { MEDIA_DIR, attachmentMissing, deleteAttachment, saveAttachment } from './attachments.js';
 import { ceskeDatum, prazskeDatum, prazskyCas, pridejDny } from './prazsky-cas.js';
 import { nactiPlatceDph, nactiZivnost } from './ares.js';
@@ -65,13 +73,14 @@ import { textPole } from './pletarky.js';
 import { ciselneId } from './pletarky-podminky.js';
 import { denZeVstupu, platnaDohoda } from './pletarky-dohoda.js';
 import { chybiUdaje, druhDokladu, kVyplate, vyplacenoSql } from './pletarky-vyplata.js';
-import { textChyby, zamkniPoptavku, znackaProPletarky } from './pletarky-rozeslani.js';
+import { ODSTUP_MS, jeCasRozesilat, textChyby, zamkniPoptavku, znackaProPletarky } from './pletarky-rozeslani.js';
 import { VETY_ZIVNOSTI } from './pletarky-zivnost.js';
 import { jednoradkove } from './pletarky-zadani.js';
 import { cenaPrace, jmenoPletarky } from './pletarky-zakazky.js';
-import { emailDokladu, emailZmenyUctu, emailZrusenehoDokladu } from './pletarky-emaily.js';
+import { SABLONY_ZPRAV, emailDokladu, emailZmenyUctu, emailZrusenehoDokladu } from './pletarky-emaily.js';
 import {
-  MAX_POKUSU, NEJISTE, ZABOR_PLATI, jeNejiste, kdyPrevzal, nactiZakazky, narokNaOdmenu, otiskAdresy, schvalitOd, splatnostOdmeny,
+  MAX_POKUSU, NEJISTE, ZABOR_PLATI, jeNejiste, kdyPrevzal, krokOdmeny, nactiZakazky, narokNaOdmenu, otiskAdresy, poslanePripominky,
+  schvalitOd, splatnostOdmeny, zapisPripominku, zpracujZakazku, zpravaUdaje,
 } from './pletarky-postup.js';
 
 // ── Údaje k výplatě ────────────────────────────────────────────
@@ -1474,4 +1483,151 @@ export async function vyriditNesouhlas(sql, { id, videno, uzivatelId = null, log
   });
   if (!vysledek.bezeZmeny) zapisDoLogu(log, vysledek, { userId: uzivatelId }, 'Nesouhlas pletařky s dokladem vyřízený');
   return vysledek;
+}
+
+// ── Upozornění obsluze ─────────────────────────────────────────
+
+/** Právo na Odměny pletařkám (src/access.js). Kdo ho nemá, upozornění o odměně nedostane. */
+const PRAVO_ODMENY = 'ucetnictvi.odmeny-pletarek';
+
+/**
+ * Upozornění na odměnu: v nadpisu číslo zakázky, odkaz na odměnu, bez ní na její
+ * schválení. `veta` je bez jména a částky, svítí i na zamčeném telefonu. Nevyhodí.
+ */
+async function upozorniNaOdmenu({ cislo, osloveniId, publicId = null }, veta, { push, log }) {
+  try {
+    const v = await push({ pravo: PRAVO_ODMENY, pref: 'nova_poptavka' }, {
+      title: `Odměna pletařce – ${cislo}`, body: veta,
+      url: `/ucetnictvi/odmeny-pletarek/${publicId ?? `schvalit/${osloveniId}`}`,
+    });
+    if (!v?.odeslano) log?.warn?.({ osloveni: Number(osloveniId), selhalo: v?.selhalo, duvod: v?.duvod }, 'Upozornění na odměnu pletařky neodešlo');
+  } catch (err) {
+    log?.error?.({ osloveni: Number(osloveniId), chyba: textChyby(err) }, 'Upozornění na odměnu pletařky selhalo');
+  }
+}
+
+/** Upozorní, že pletařka napsala Nesedí to. Volá, kdo to uložil, když ulozNesouhlas() vrátí bezeZmeny: false. Nevyhodí. */
+export async function oznamNesouhlas(sql, id, { push = sendPushOpravnenym, log = null } = {}) {
+  try {
+    const [odm] = await sql`SELECT public_id, osloveni_id, poptavka_cislo FROM pletarky_odmeny WHERE id = ${id}`;
+    const veta = 'Pletařka píše, že v dokladu něco nesedí.';
+    if (odm) await upozorniNaOdmenu({ cislo: odm.poptavka_cislo, osloveniId: odm.osloveni_id, publicId: odm.public_id }, veta, { push, log });
+  } catch (err) {
+    log?.error?.({ odmena: Number(id), chyba: textChyby(err) }, 'Upozornění na nesouhlas pletařky selhalo');
+  }
+}
+
+// ── Plánovač ───────────────────────────────────────────────────
+
+/** Druh připomínky v notification_log (event_type), klíč skládá klicPripominky(). */
+const UDALOST_ODMENY = 'pletarky_odmena';
+/** Kolik dnů předem připomenout splatnost. */
+const PRED_SPLATNOSTI_DNU = 3;
+/** Jak dlouho si pošta pamatuje klíč opakování (hodin). Potom by druhý stejný e-mail doručila. */
+const KLIC_POSTY_HODIN = 24;
+/** Doklad schválený před kratší dobou dokončuje obrazovka (minut). */
+const SCHVALENI_MINUT = 2;
+
+const pockej = (ms) => new Promise((res) => setTimeout(res, ms));
+
+const klicPripominky = (z, co) => `odmena:${z.osloveni_id}:${co}`;
+
+/**
+ * Co už mělo být u odměny připomenuto, od nejdřívějšího: konce klíčů. Schválit
+ * ode dne, kdy to jde, zaplatit tři dny před splatností a v den splatnosti,
+ * i když ještě něco chybí. U hotové zakázky bez zapsaného předání jen to, že chybí.
+ * Znění je vždycky to, co říká karta teď (krokOdmeny()).
+ */
+function pripominkyOdmeny(z, now) {
+  const krok = krokOdmeny(z, { now });
+  if (!krok || krok.kod === 'odmena-zaplacena') return [];
+  if (krok.kod === 'odmena-predani') return ['predani'];
+  const dnes = prazskeDatum(now);
+  const splatnost = z.odmena?.splatnost ?? splatnostOdmeny(z);
+  return [
+    ...(z.odmena ? [] : ['schvalit']),
+    ...(splatnost && dnes >= pridejDny(splatnost, -PRED_SPLATNOSTI_DNU) ? [`pred:${splatnost}`] : []),
+    ...(splatnost && dnes >= splatnost ? [`den:${splatnost}`] : []),
+  ];
+}
+
+/** Naše doklady, které se mají dokončit samy: [{ id }]. */
+const najdiNedokoncene = (sql, { now, shopId }) => sql`
+  SELECT id FROM pletarky_odmeny
+   WHERE stav = 'schvalena' AND druh = ANY(${NASE_DOKLADY}) AND odeslano_at IS NULL AND pokusu < ${MAX_POKUSU}
+     AND (pokus_at IS NULL OR chyba <> '' OR pokus_at <= NOW() - ${ZABOR_PLATI}::interval)
+     AND schvaleno_at <= ${new Date(now.getTime() - SCHVALENI_MINUT * 60_000)}
+     AND (pokusu = 0 OR schvaleno_at > ${new Date(now.getTime() - KLIC_POSTY_HODIN * 3_600_000)})
+     ${shopId ? sql`AND shop_id = ${shopId}` : sql``}
+   ORDER BY id
+`;
+
+/** Zakázky e-shopů s Peněženkou, u kterých odměna čeká na schválení nebo na platbu: řádky nactiZakazky(). */
+async function najdiCekajici(sql, { shopId }) {
+  const [penezenka] = await sql`SELECT 1 FROM shop_poptavky WHERE vyrobni_kroky AND penezenka_odkaz <> '' LIMIT 1`;
+  if (!penezenka) return [];
+  const kPlatbe = await sql`SELECT odm.osloveni_id AS id FROM pletarky_odmeny odm WHERE ${kVyplaceniSql(sql)} AND odm.osloveni_id IS NOT NULL ORDER BY odm.id`;
+  const zakazky = [
+    ...(await keSchvaleni(sql)).map((r) => r.z),
+    ...(kPlatbe.length ? await nactiZakazky(sql, { osloveniIds: kPlatbe.map((o) => o.id) }) : []),
+  ];
+  return zakazky.filter((z) => z.penezenka_odkaz && (!shopId || z.shop_id === shopId));
+}
+
+let beziOdmeny = false;
+
+/**
+ * Jeden tik plánovače nad odměnami, volá ho startRozeslaniScheduler().
+ *
+ *   • Náš doklad, kterému chybí PDF nebo e-mail, dokončí (dokoncitDoklad()). Znovu
+ *     ho zkouší jen KLIC_POSTY_HODIN od schválení: déle si pošta klíč opakování
+ *     nepamatuje a po nejistém pokusu by e-mail doručila podruhé. Potom jen ručně.
+ *   • Od 8 do 20 h u e-shopu s odkazem do Peněženky napíše pletařce, že chybí,
+ *     kam odměnu poslat (zpravaUdaje()), a lidem, kteří odměny vyřizují,
+ *     připomene, co je na řadě (pripominkyOdmeny()). Každé jednou; když se toho
+ *     sejde víc najednou, odejde jedno upozornění s tím, co platí teď.
+ *
+ * Chyba jedné odměny jde do logu a další pokračují. Volby pro testy: now, shopId
+ * (zúží výběr ve sdílené databázi), posli, znacka, sablony, pdf jako u ostatních,
+ * push (sendPushOpravnenym), odstupMs a cekej (pauza mezi e-maily).
+ */
+export async function tikOdmen(log, {
+  sql = getDb(), now = new Date(), shopId = null, posli = sendEmailPletarce, push = sendPushOpravnenym, znacka = znackaProPletarky,
+  sablony = SABLONY_ZPRAV, pdf = null, odstupMs = ODSTUP_MS, cekej = pockej,
+} = {}) {
+  if (beziOdmeny) return;
+  beziOdmeny = true;
+  /** prace(radek) vrací, jestli šel e-mail. */
+  const postupne = async (radky, prace, id) => {
+    for (const [i, radek] of radky.entries()) {
+      try {
+        if (await prace(radek) && i < radky.length - 1) await cekej(odstupMs);
+      } catch (err) {
+        log?.error?.({ ...id(radek), chyba: textChyby(err) }, 'Odměnu pletařky nejde zpracovat');
+      }
+    }
+  };
+  try {
+    await postupne(await najdiNedokoncene(sql, { now, shopId }), async ({ id }) => {
+      await dokoncitDoklad(sql, id, { pdf, posli, znacka, log });
+      return true;
+    }, ({ id }) => ({ odmena: Number(id) }));
+
+    if (!jeCasRozesilat(now)) return;
+    const cekajici = (await najdiCekajici(sql, { shopId })).map((z) => ({ z, klice: pripominkyOdmeny(z, now).map((co) => klicPripominky(z, co)) }));
+    const poslane = await poslanePripominky(sql, cekajici.flatMap((c) => c.klice), { udalost: UDALOST_ODMENY });
+    const kVyrizeni = cekajici.filter(({ z, klice }) => zpravaUdaje(z, { now }) || klice.some((klic) => !poslane.has(klic)));
+    await postupne(kVyrizeni, (kandidat) => zpracujZakazku(sql, kandidat.z, {
+      rozhodni: async (tx, z) => {
+        const veta = krokOdmeny(z, { now })?.textPripominky;
+        let nova = false;
+        for (const co of pripominkyOdmeny(z, now)) if (await zapisPripominku(tx, klicPripominky(z, co), veta, { udalost: UDALOST_ODMENY })) nova = true;
+        return { zprava: zpravaUdaje(z, { now }), pripominka: nova && veta };
+      },
+      upozorni: (z, veta) => upozorniNaOdmenu({ cislo: z.cislo, osloveniId: z.osloveni_id, publicId: z.odmena?.public_id }, veta, { push, log }),
+      posli, znacka, sablony, log,
+    }), ({ z }) => ({ osloveni: z.osloveni_id }));
+  } finally {
+    beziOdmeny = false;
+  }
 }

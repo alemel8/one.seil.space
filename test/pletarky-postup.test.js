@@ -96,6 +96,8 @@ const zakazka = (data = {}) => ({
 /** Závazně potvrzená dnes, příze ještě neodešla. */
 const potvrzena = (data = {}) => zakazka({ potvrzeni: SNIMEK, potvrzeno_at: NOW, prize: null, doplneni: null, predlohy: null, ...data });
 const zprava = (druh, klic, data = {}) => ({ id: '5', osloveni_id: '17', druh, klic, pokusu: 1, pokus_at: NOW, chyba: '', odeslano_at: null, ...data });
+/** Co jde se zprávou o odměně, když pletařka nemá IČO ani vyplněné údaje a e-shop nemá Peněženku. */
+const O_VYPLATE = Object.freeze({ doklad: 'doklad', udajeChybi: true, penezenka: '' });
 
 /** Mezera v částkách je nezlomitelná; v testu na ní nezáleží. */
 const mezery = (text) => text.replace(/\u00A0/g, ' ');
@@ -280,7 +282,7 @@ describe('co teď pro obsluhu', () => {
   test('potvrzení se posílá: snímek smlouvy ve zprávě, po chybě proč neodešlo, po třetí připomínka', () => {
     const k = krok(zakazka());
     assert.deepEqual(kratce(k), ceka('potvrzeni', 'Závazné potvrzení se posílá.', { zprava: 'potvrzeni:' }));
-    assert.deepEqual(k.zprava.data, { ...SNIMEK, odkaz: `${ODKAZ}/17` });
+    assert.deepEqual(k.zprava.data, { ...SNIMEK, odkaz: `${ODKAZ}/17`, ...O_VYPLATE });
     assert.equal(krok(zakazka({ odkaz: '' })).zprava.data.odkaz, '', 'bez účtu bez adresy');
     assert.equal(krok(zakazka({ platce_dph: true })).zprava.data.pletarkaPlatceDph, true);
 
@@ -429,7 +431,12 @@ describe('co teď pro obsluhu', () => {
     assert.deepEqual(kratce(k), ceka('kod-neodesel', 'Pletařka ještě nemá číslo zásilky.', { zprava: `kod:${CISLO_ZASILKY}` }));
     assert.deepEqual(k.zprava.data, {
       cislo: 'POP26-0042', coUplest: 'Svetr', zasilka: CISLO_ZASILKY, upleteno: true, stitek: true, bezIco: true, odkaz: `${ODKAZ}/17`, jineCislo: false,
+      ...O_VYPLATE, fakturaKam: '',
     });
+    const penezenka = `${ODKAZ}/penezenka`;
+    const sPenezenkou = krok(potvrzena({ ...cislo, ico: '27082440', doklad: 'faktura', udaje_chybi: [], penezenka_odkaz: penezenka, faktury_email: 'faktury@pletarky-test.cz' }));
+    assert.deepEqual((({ doklad, udajeChybi, penezenka: kam, fakturaKam }) => [doklad, udajeChybi, kam, fakturaKam])(sPenezenkou.zprava.data),
+      ['faktura', false, penezenka, 'faktury@pletarky-test.cz']);
     const sChybou = (data) => krok(potvrzena({ ...cislo, zpravy: [zprava('kod', CISLO_ZASILKY, data)] }));
     assert.deepEqual(kratce(sChybou({ chyba: 'výpadek' })), ceka('kod-neodesel', 'Číslo zásilky se zatím nepodařilo poslat: výpadek',
       { tlacitko: 'poslat-cislo', zprava: `kod:${CISLO_ZASILKY}` }));
@@ -882,14 +889,14 @@ describe('zakázky nad databází', { skip: PRESKOCIT }, () => {
    */
   let zarazka;
 
-  async function eshop(klic, { kroky = true, identita = true, podminky = PODMINKY } = {}) {
+  async function eshop(klic, { kroky = true, identita = true, podminky = PODMINKY, penezenka = '' } = {}) {
     const [s] = await sql`
       INSERT INTO shops (slug, name, url, active, email_from_name, email_from_address, email_reply_to)
       VALUES (${`test-post-${klic}-${r}`}, ${`Test Postup ${klic} ${r}`}, 'https://www.pletarky-test.cz', TRUE,
               ${identita ? `Dílna ${r}` : ''}, ${identita ? `dilna-${r}@pletarky-test.cz` : ''}, ${identita ? `obchod-${r}@pletarky-test.cz` : ''})
       RETURNING *`;
     shopIds.push(s.id);
-    await sql`INSERT INTO shop_poptavky (shop_id, vyrobni_kroky, pletarky_odkaz, podminky_odkaz) VALUES (${s.id}, ${kroky}, ${`${ODKAZ}/`}, ${podminky})`;
+    await sql`INSERT INTO shop_poptavky (shop_id, vyrobni_kroky, pletarky_odkaz, podminky_odkaz, penezenka_odkaz) VALUES (${s.id}, ${kroky}, ${`${ODKAZ}/`}, ${podminky}, ${penezenka})`;
     shop[klic] = s;
   }
 
@@ -1189,9 +1196,9 @@ describe('zakázky nad databází', { skip: PRESKOCIT }, () => {
     const [m, ...dalsi] = await zpravy(o);
     assert.equal(dalsi.length, 0);
     assert.deepEqual([m.druh, m.klic, m.pokusu, m.chyba], ['potvrzeni', '', 1, '']);
-    assert.deepEqual(m.data, { ...snimek, odkaz: `${ODKAZ}/${o}` });
+    assert.deepEqual(m.data, { ...snimek, odkaz: `${ODKAZ}/${o}`, ...O_VYPLATE });
     const x = await radek(o);
-    assert.deepEqual(x.potvrzeni, snimek, 've smlouvě adresa účtu není');
+    assert.deepEqual(x.potvrzeni, snimek, 've smlouvě adresa účtu ani výplata není');
     assert.equal(x.potvrzeno_at.getTime(), m.odeslano_at.getTime());
     assert.equal(x.podminky_verze.toISOString().slice(0, 10), ZNENI, 'nabídka bez znění ho dostane');
 
@@ -1210,6 +1217,33 @@ describe('zakázky nad databází', { skip: PRESKOCIT }, () => {
     assert.equal((await krokZakazky(o)).kod, 'poslat-prizi');
     assert.deepEqual(s.pushe, [[p.cislo, 'Pošlete přízi, ať dorazí do 20. 3. 2026. Přibalte štítek na výrobek.']]);
     bezOsob([s.zapsano, s.pushe, await udalosti(p), x.potvrzeni], pl, 'log, upozornění, historie a snímek');
+  });
+
+  test('s Peněženkou: potvrzení i číslo zásilky připomenou, kam odměnu poslat; poslané znovu už ne, když to mezitím vyplnila', async () => {
+    const penezenka = `${ODKAZ}/penezenka`;
+    await eshop('penezenka', { penezenka });
+    const vyplnila = (pl) => sql`INSERT INTO pletarky_vyplatni_udaje ${sql({ pletarka_id: pl.id, jmeno: 'Marie Smyšlená', ulice: 'Vymyšlená 12', mesto: 'Tajnov', psc: '19876', narozeni: '1979-11-23', ucet: '2000145399/0800', iban: 'CZ7908000000002000145399' })}`;
+    const s = schranka();
+    const chce = () => s.odeslane.at(-1).html.includes(`href="${penezenka}"`);
+
+    const { pl, o } = await zadana({ s: shop.penezenka });
+    await zpracuj(o, s);
+    assert.equal(chce(), true);
+    const { potvrzeni } = await radek(o);
+    assert.deepEqual(['doklad', 'udajeChybi', 'penezenka', 'odkaz'].filter((klic) => klic in potvrzeni), [], 'co platilo pro výplatu, do smlouvy nepatří');
+    const znovu = () => potvrditRucne(sql, o, { ...s.volby, znovu: true, uzivatelId: obsluha });
+    assert.equal((await znovu()).ok, true);
+    assert.equal(chce(), true, 'ještě nevyplnila');
+    await vyplnila(pl);
+    assert.equal((await znovu()).ok, true);
+    assert.equal(chce(), false);
+
+    const kus = await sCislem({ s: shop.penezenka });
+    await zpracuj(kus.o, s);
+    assert.equal(chce(), true);
+    await vyplnila(kus.pl);
+    assert.deepEqual(await poslatCisloZnovu(sql, kus.o, s.volby), { ok: true });
+    assert.equal(chce(), false);
   });
 
   test('znění u nabídky se potvrzením nemění, i když pletařka odsouhlasila novější', async () => {
@@ -2006,13 +2040,15 @@ describe('zakázky nad databází', { skip: PRESKOCIT }, () => {
   });
 
   test('pošta e-mail přijala a ohlásila chybu: karta to řekne a totéž poslané ručně jde pod stejným klíčem', async () => {
-    const { o } = await zadana();
+    const { pl, o } = await zadana();
     const chybaPosty = (statusCode) => Object.assign(new Error('Resend error: Internal server error'), { resendName: 'internal_server_error', statusCode });
     const s = schranka({ pred: async (_e, kolikaty) => { if (kolikaty === 1) throw chybaPosty(500); if (kolikaty === 2) throw chybaPosty(null); } });
     await zpracuj(o, s);
     assert.equal((await krokZakazky(o)).text, 'Nepodařilo se odeslat: pošta neodpověděla, e-mail možná odešel');
     const { prize, prizeDo } = podkladyPotvrzeni((await nactiZakazky(sql, { osloveniIds: [o] }))[0], { now: NOW });
     const rucne = () => potvrditRucne(sql, o, { ...s.volby, prize, prizeDo, uzivatelId: obsluha });
+    // Kam poslat odměnu, vyplnila mezitím. Smlouva je pořád táž.
+    await sql`INSERT INTO pletarky_vyplatni_udaje ${sql({ pletarka_id: pl.id, jmeno: 'Marie Smyšlená', ulice: 'Vymyšlená 12', mesto: 'Tajnov', psc: '19876', narozeni: '1979-11-23', ucet: '2000145399/0800', iban: 'CZ7908000000002000145399' })}`;
     assert.equal((await rucne()).chyba, 'email', 'spojení vypršelo i podruhé');
     assert.deepEqual(await rucne(), { ok: true, znovu: false, bezeZmeny: false });
     assert.equal(s.odeslane.length, 3);

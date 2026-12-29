@@ -4,8 +4,8 @@
 //   • po rozhodnutí obsluhy (výběr, vrácení, výměna, zrušení, co ke kusu ještě
 //     doplnit) emailRozhodnuti(), posílá src/pletarky-zakazky.js;
 //   • zprávy, které musí odejít právě jednou (závazné potvrzení, to, co mu
-//     brání, a číslo zásilky pro hotový kus), SABLONY_ZPRAV, posílá
-//     src/pletarky-postup.js;
+//     brání, číslo zásilky pro hotový kus a kam poslat odměnu), SABLONY_ZPRAV,
+//     posílá src/pletarky-postup.js;
 //   • kopie souhlasu, který zapsala obsluha, posílá src/pletarky-smlouva.js;
 //   • doklad o odměně, jeho zrušení a změna účtu pro výplatu, posílá
 //     src/pletarky-odmeny.js.
@@ -21,9 +21,11 @@
 // (e-shop stránky pro pletařky nemá) je e-mail bez tlačítka.
 //
 // Výběr a zrušení se posílaly dřív, než podmínky byly. Dokud e-shop nemá
-// vyplněný odkaz do účtu i odkaz na podmínky, zůstávají beze změny.
+// vyplněný odkaz do účtu i odkaz na podmínky, zůstávají beze změny. Stejně tak
+// potvrzení a číslo zásilky, dokud nemá odkaz do Peněženky (`penezenka`).
 
 import { cta, esc, infoBlock, infoRow } from './email-templates.js';
+import { brandReplyTo } from './brand.js';
 import { ceskeDatum } from './prazsky-cas.js';
 import { kc, vyporadani } from './pletarky-dohoda.js';
 import {
@@ -95,7 +97,16 @@ export function emailKopieSouhlasu({ brand, den, verze, podminkyOdkaz = '', proh
 
 const NAZEV_POTVRZENI = 'Závazné potvrzení';
 const NAZEV_ZBYVA = 'Zákazník zaplatil, zbývá jedna věc';
+const NAZEV_UDAJE = 'Kam máme poslat odměnu?';
 const NAZEV_KOD = 'Kus můžete poslat';
+
+const OTEVRIT_PENEZENKU = 'Otevřít Peněženku';
+/** Co k odměně stačí odepsat tomu, kdo účet nepoužívá, podle dokladu (druhDokladu()). */
+const UDAJE_EMAILEM = Object.freeze({
+  doklad: 'Bez účtu stačí odepsat jméno, adresu, datum narození a číslo účtu.',
+  vyuctovani: 'Bez účtu stačí odepsat jméno, sídlo a číslo účtu.',
+  faktura: 'Bez účtu stačí odepsat číslo účtu.',
+});
 
 /**
  * Závazné potvrzení. Bere jen snímek smlouvy (poptavky_pletarky.potvrzeni)
@@ -104,11 +115,12 @@ const NAZEV_KOD = 'Kus můžete poslat';
  * (2.5), přízi a kdy dorazí (4.1), štítek (5.1) a odpověď na fotky (5.2).
  * Bez `prizeDo` příze odešla už před potvrzením, e-mail pak o jejím příchodu
  * ani štítku nic neslibuje. `dohoda` ({ cena, termin }) = co platí po pozdější
- * změně, jen v potvrzení poslaném znovu.
+ * změně, jen v potvrzení poslaném znovu. S `penezenka` (adresa Peněženky v účtu)
+ * připomene údaje k výplatě, dokud chybí (`udajeChybi`).
  */
 export function emailPotvrzeni({
   brand, cena, termin, prize, prizeDo, zadani = {}, doplneni = [], predlohy = {}, verze, podminkyOdkaz, pletarkaPlatceDph = false, odkaz = '',
-  dohoda = null,
+  dohoda = null, penezenka = '', udajeChybi = false,
 }) {
   const subject = predmetZakazky(NAZEV_POTVRZENI, zadani);
   const telo = [
@@ -134,20 +146,36 @@ export function emailPotvrzeni({
       ? 'v účtu klepněte na Mám upleteno, nebo nám fotky pošlete v odpovědi na tento e-mail.'
       : 'fotky nám pošlete v odpovědi na tento e-mail.'} Do 2 pracovních dnů odpovíme, jestli ho můžete odeslat.`),
     ...(odkaz ? [tlacitkoDoUctu(brand, odkaz, 'Otevřít zakázku')] : []),
+    ...(penezenka && udajeChybi ? [odstavec(`Vyplňte si prosím ${odkazVeVete(brand, penezenka, 'v účtu')}, kam odměnu poslat.`)] : []),
     odstavec('Když v potvrzení něco nesedí, napište nám prosím hned. Stačí odepsat na tento e-mail.'),
   ].join('\n');
   return { subject, html: obalkaEmailuPletarce({ brand, subject, nadpis: NAZEV_POTVRZENI, podnadpis: zadani.cislo, telo, ton: 'green' }) };
 }
 
+/** Odměna je na řadě a pletařka ještě nevyplnila, kam ji poslat. `doklad` z druhDokladu(), `penezenka` = adresa Peněženky v účtu. */
+function emailUdaje({ brand, zadani, doklad, penezenka }) {
+  const telo = [
+    POZDRAV,
+    odstavec(`odměna za zakázku ${oznaceni(zadani)} je na řadě. Vyplňte si prosím v účtu, kam ji máme poslat.`),
+    tlacitkoDoUctu(brand, penezenka, OTEVRIT_PENEZENKU),
+    odstavec(UDAJE_EMAILEM[doklad]),
+  ].join('\n');
+  return { subject: NAZEV_UDAJE, html: obalkaEmailuPletarce({ brand, subject: NAZEV_UDAJE, nadpis: NAZEV_UDAJE, podnadpis: zadani.cislo, telo, ton: 'amber' }) };
+}
+
 /**
- * Zákazník zaplatil, ale závazné potvrzení ještě nemůže odejít:
+ * Pletařka má udělat ještě jednu věc. Zákazník zaplatil, ale závazné potvrzení
+ * nemůže odejít:
  *   duvod 'souhlas'  – chybí souhlas s podmínkami;
  *   duvod 'platnost' – nabídka pletařky (cena, termin) už neplatí (bod 2.3).
+ * Nebo je kus převzatý a duvod 'udaje' – nevíme, kam poslat odměnu (doklad, penezenka).
  */
 export function emailZbyva({
   brand, duvod, cislo, coUplest = '', cena = null, termin = null, pletarkaPlatceDph = false, odkaz = '', podminkyOdkaz, bezIco = false,
+  doklad = 'doklad', penezenka = '',
 }) {
   const zadani = { cislo, coUplest };
+  if (duvod === 'udaje') return emailUdaje({ brand, zadani, doklad, penezenka });
   const subject = predmetZakazky(NAZEV_ZBYVA, zadani);
   const casti = [POZDRAV];
   if (duvod === 'souhlas') {
@@ -170,14 +198,43 @@ export function emailZbyva({
 }
 
 /**
+ * Co má pletařka ke své odměně udělat, pro e-mail s číslem zásilky. Bez
+ * Peněženky jen podle IČO: kam peníze poslat, odepíše, nebo pošle fakturu.
+ */
+function castOOdmene({ brand, bezIco, odkaz, doklad, udajeChybi, penezenka, fakturaKam }) {
+  if (!penezenka) {
+    return [odstavec(bezIco
+      ? 'Odměnu pošleme převodem. Napište nám prosím v odpovědi jméno, adresu, datum narození a číslo účtu.'
+      : 'Fakturu nám prosím pošlete do 15 dnů od předání kusu.')];
+  }
+  return [
+    ...(udajeChybi ? [
+      odstavec('Vyplňte si prosím v účtu, kam máme odměnu poslat.'),
+      // Jak se přihlásit, stojí jednou, pod posledním tlačítkem.
+      odkaz ? cta(brand, penezenka, OTEVRIT_PENEZENKU) : tlacitkoDoUctu(brand, penezenka, OTEVRIT_PENEZENKU),
+      odstavec(UDAJE_EMAILEM[doklad]),
+    ] : []),
+    ...(doklad === 'faktura' ? [
+      odstavec(`Fakturu nám prosím pošlete na <strong>${esc(fakturaKam || brandReplyTo(brand))}</strong> do 15 dnů od předání kusu, na každou zakázku zvlášť.`),
+    ] : []),
+    ...(doklad === 'vyuctovani' ? [odstavec('Vyúčtování vystavíme za vás, vlastní fakturu neposílejte.')] : []),
+  ];
+}
+
+/**
  * Hotový kus může k zákazníkovi: číslo zásilky a co k němu patří (body 4.5, 5.2
  * až 5.5, 6.3, 6.6 a 12.1 podmínek). `upleteno` = fotky jsme viděli, bez nich
  * o nich nic. `stitek` = podací štítek je v příloze, přidá ho až odeslání.
  * `jineCislo` = dřív jí mohlo odejít jiné číslo. E-mail může výjimečně přijít
  * dvakrát, proto nikde neříká, že jde o novou zásilku.
+ *
+ * O odměně podle dokladu, který dostane (`doklad`), a toho, jestli chybí údaje
+ * k výplatě (`udajeChybi`). `penezenka` = adresa Peněženky v účtu, fakturaKam =
+ * e-mail pro vlastní faktury, '' = adresa pro odpovědi.
  */
 export function emailKod({
   brand, cislo, coUplest = '', zasilka, upleteno = false, stitek = false, bezIco = false, odkaz = '', jineCislo = false,
+  doklad = bezIco ? 'doklad' : 'faktura', udajeChybi = false, penezenka = '', fakturaKam = '',
 }) {
   const zadani = { cislo, coUplest };
   const subject = predmetZakazky(NAZEV_KOD, zadani);
@@ -190,9 +247,7 @@ export function emailKod({
       odstavec('Podací štítek je v příloze, vytiskněte ho a nalepte na balík. Je na něm jméno zákazníka, použijte ho jen k odeslání.'),
     ] : []),
     odstavec('Dopravu platíme my. Zbytek příze prosím přibalte. Když chcete, přidejte kartičku se svým jménem.'),
-    odstavec(bezIco
-      ? 'Odměnu pošleme převodem. Napište nám prosím v odpovědi jméno, adresu, datum narození a číslo účtu.'
-      : 'Fakturu nám prosím pošlete do 15 dnů od předání kusu.'),
+    ...castOOdmene({ brand, bezIco, odkaz, doklad, udajeChybi, penezenka, fakturaKam }),
     ...(odkaz ? [tlacitkoDoUctu(brand, odkaz, 'Otevřít zakázku')] : []),
     odstavec('Když něco nesedí, stačí odepsat na tento e-mail.'),
   ].join('\n');
