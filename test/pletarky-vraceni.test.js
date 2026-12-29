@@ -569,14 +569,15 @@ describe('výběr, vrácení a výměna nad databází', { skip: PRESKOCIT }, ()
     }
   });
 
-  test('nabídku vzala zpět: zakázku má odmítnutou, z nabídky zbude jen den odpovědi a nepíše se jí nic', async () => {
+  test('nabídku vzala zpět: zakázku má odmítnutou ke dni, kdy ji vzala zpět, z nabídky nezbude nic a nepíše se jí nic', async () => {
     const z = await pripad({ plati_do: den(25), zprava: 'Ráda upletu, bez zadní kapsy.', zivnost: sql.json({ ico: ICO, stav: 'plati', zjisteno: DNES }) });
     const jina = await nevybrana(z.p);
     const s = schranka();
     assert.deepEqual(await vrat(z, 'vzala-zpet', s), { ok: true, otevreno: 1, emaily: { odeslano: 0, chyby: [] } });
     assert.deepEqual(await stav(z.o), ['odmitla', null, null, null, false, '']);
     const o = await radek(z.o);
-    assert.deepEqual([o.zivnost, o.odpoved_at, o.zprava, o.podminky_verze], [null, kdy(-5), '', null]);
+    assert.deepEqual([o.zivnost, o.zprava, o.podminky_verze], [null, '', null]);
+    assert.ok(Date.now() - o.odpoved_at < 60_000, 'den nabídky by byl v archivu dnem odmítnutí');
     assert.deepEqual(await stavy(jina.o), ['nabidla']);
     assert.deepEqual((await udalosti(z.p)).map(([t, d]) => [t, d.duvod]), [['Výběr pletařky vrácený: nabídku vzala zpět, ostatních znovu otevřeno 1', 'vzala-zpet']]);
     assert.equal((await zaznam(z.p)).zhotovitel, '');

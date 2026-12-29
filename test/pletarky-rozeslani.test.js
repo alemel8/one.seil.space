@@ -1684,7 +1684,7 @@ describe('zakázky pletařek nad databází', { skip: PRESKOCIT }, () => {
       const [s, v] = await Promise.all([smazani, vyber]);
       assert.deepEqual(s, {
         ok: true, zachovanZaznam: false, archivovano: false, priloh: 0,
-        poptavky: [{ id: p.id, cislo: p.cislo, shop_id: shop.soubeh.id, vyrizuje: null, nabidka: true, dotaz: false }],
+        poptavky: [{ id: p.id, cislo: p.cislo, shop_id: shop.soubeh.id, vyrizuje: null, nabidka: true, dotaz: false, prize: false }],
       });
       assert.deepEqual(v, { chyba: 'nenalezeno' });
       assert.equal(posta.odeslane.length, 0, '„Zakázka je vaše“ neodešla');

@@ -202,7 +202,8 @@ const zacatekKObjednani = (o) => (o?.payment_method === 'Dobírka' ? 'Dobírka' 
  * i detail: stornovaná, bez zboží (z nabídky jen s prací a dopravou,
  * bezZboziSql v src/expedice.js: sklad nemá co balit; zakázka na míru, které
  * v balíku objednávky jede hotový kus, `o.nese_kus`, se vyřídí sama, pokud ji
- * automat už jednou nevyřídil), zaplacená přijatá
+ * automat už jednou nevyřídil, a se zrušenou poptávkou, `o.poptavka_zrusena`,
+ * se má stornovat), zaplacená přijatá
  * před spuštěním expedice (`o.pred_spustenim` ze SQL, predSpustenimSql
  * v src/expedice.js: pražská půlnoc a táž podmínka zaplacení), jinak
  * nezaplacená, i když je stará. E-shop bez skladu (`o.bez_skladu`) do
@@ -214,8 +215,8 @@ function popisMimoSkladu(o, { bezZbozi = Boolean(o?.bez_zbozi) } = {}) {
   const doSkladu = bezSkladu ? '' : ' – do skladu nejde';
   if (o.status === 'Stornována') return 'Stornováno' + doSkladu;
   if (bezZbozi) {
-    const vyrizeni = o.nese_kus && !o.auto_fulfilled_at
-      ? 'vyřídí se sama, až Zásilkovna převezme balík s hotovým kusem' : 'Vyřízenou ji označte ručně';
+    const vyrizeni = o.poptavka_zrusena ? 'poptávka je zrušená, stornujte i objednávku'
+      : o.nese_kus && !o.auto_fulfilled_at ? 'vyřídí se sama, až Zásilkovna převezme balík s hotovým kusem' : 'Vyřízenou ji označte ručně';
     return 'Bez zboží (jen práce nebo doprava)' + doSkladu + (o.status === 'Vyřízena' ? '' : `, ${vyrizeni}`);
   }
   if (o?.pred_spustenim) {

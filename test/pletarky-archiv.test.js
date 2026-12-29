@@ -7,6 +7,8 @@
 //     záznamem: co je v archivu, kde všude po ní něco zůstalo, soubory na disku
 //     a že se druhé pletařky u týchž poptávek nic netýká; druhé mazání;
 //   • kdo do archivu patří, do kdy se co drží a kdy už se neuloží;
+//   • co obsluha u zakázky zapíše až po smazání profilu, i ve chvíli, kdy se maže;
+//   • naše příze, kterou má pletařka po zrušené registraci ještě u sebe;
 //   • závazné potvrzení, které zrovna odchází, a zpráva po smazaném profilu.
 //
 // Proti serveru:
@@ -43,9 +45,12 @@ import { zalozNabidku } from '../src/nabidky.js';
 import { schvalitNabidku, udajeObjednavkyZFormulare } from '../src/nabidky-objednavka.js';
 import { platnaDohoda } from '../src/pletarky-dohoda.js';
 import { zapsatDohodu } from '../src/pletarky-smlouva.js';
+import { zapsatPredani, zapsatPrevzeti } from '../src/pletarky-kus.js';
 import { zpracujZakazky } from '../src/pletarky-postup.js';
-import { vymenitPletarku } from '../src/pletarky-vraceni.js';
+import { pushZrusenaRegistrace } from '../src/pletarky-rozeslani.js';
+import { prizeJeZpatky, vymenitPletarku } from '../src/pletarky-vraceni.js';
 import { poDokonceniPoptavky, vybratPletarku, zrusitOsloveni } from '../src/pletarky-zakazky.js';
+import { vytvorStitek } from '../src/stitky-pletarek.js';
 import { zapomenOvereni } from '../src/ares.js';
 import { pridejMesice, zalozPoptavku } from '../src/poptavky.js';
 import { MEDIA_DIR, deleteAttachment, saveAttachment } from '../src/attachments.js';
@@ -635,6 +640,7 @@ describe('archiv nad databází a proti serveru', { skip: PRESKOCIT }, () => {
     const pripady = {
       'potvrzení 31. 12. v 23:30': [smlouva({ potvrzeno_at: PRED }), 'smlouva 2036-12-31'],
       'potvrzení 1. 1. v 0:30': [smlouva({ potvrzeno_at: PO }), 'smlouva 2037-12-31'],
+      'upletení po Novém roce, předání nikdo nezapsal': [smlouva({ potvrzeno_at: RIJEN, upleteno_at: PO }), 'smlouva 2037-12-31'],
       'předání po Novém roce': [smlouva({ potvrzeno_at: RIJEN, predano_at: PO }), 'smlouva 2037-12-31'],
       'převzetí po Novém roce': [smlouva({ potvrzeno_at: RIJEN, predano_at: PRED, doruceno_at: PO }), 'smlouva 2037-12-31'],
       'převzetí, které dopravce ohlásil až po Hotové': [smlouva({ potvrzeno_at: RIJEN }), 'smlouva 2037-12-31', 'kus'],
@@ -663,6 +669,105 @@ describe('archiv nad databází a proti serveru', { skip: PRESKOCIT }, () => {
     };
     assert.deepEqual(await osud({}), [true, null]);
     assert.deepEqual(await osud({ prize_zpet_at: D('2026-12-01T10:00:00Z') }), [false, '2026-12-01T10:00:00.000Z']);
+  });
+
+  test('co obsluha zapíše u záznamu vyřazené až po smazání profilu, řekne i smlouva v archivu, a podle toho se drží ona i souhlas', async () => {
+    const pl = await pletarka({ stav: 'nespolupracuje' });
+    const [hotova, zrusena, jina] = [await poptavka({ stav: 'hotova' }), await poptavka({ stav: 'zrusena' }), await poptavka()];
+    const RIJEN = { potvrzeno_at: D('2026-10-05T09:00:00Z'), rozhodnuto_at: D('2026-10-04T09:00:00Z') };
+    const o = await osloveni(hotova, pl, smlouva({ ...RIJEN, predano_at: D('2026-12-29T07:15:00Z') }));
+    const oz = await osloveni(zrusena, pl, smlouva({ ...RIJEN, stav: 'zrusena', rozhodnuto_at: D('2026-11-02T09:00:00Z'), prize_prijata_dne: '2026-10-14' }));
+    await osloveni(jina, pl, { odpoved_at: D('2026-06-01T09:00:00Z') });
+    assert.equal((await smazatPletarku(sql, pl.id, { now: PO_ZAKAZCE })).zachovanZaznam, true);
+
+    // Smlouvy podle čísla poptávky, ostatní řádky podle druhu.
+    const vArchivu = async () => Object.fromEntries((await archiv(pl)).map(({ druh, poptavka_cislo: cislo, ...x }) => [druh === 'smlouva' ? cislo : druh, x]));
+    const pred = await vArchivu();
+    const dny = ({ data: d, uchovat_do: doKdy }) => [d.predano, d.prevzato, d.cekaSeNaPrizi, d.prizeZpet, doKdy];
+    const PREDANO = '2026-12-29T07:15:00.000Z';
+    assert.deepEqual([dny(pred[hotova.cislo]), dny(pred[zrusena.cislo])], [[PREDANO, null, false, null, '2036-12-31'], [null, null, true, null, '2036-12-31']]);
+
+    const kus = { osloveniId: o, uzivatelId: u.spravce.id, now: PO_ZAKAZCE, zpracuj: async () => {} };
+    const zapis = async (jak, dne, ceka, souhlasDo) => {
+      assert.deepEqual(await jak(sql, hotova.id, { ...kus, dne }), { ok: true, bezeZmeny: false });
+      const po = await vArchivu();
+      assert.deepEqual([dny(po[hotova.cislo]), po.souhlas.uchovat_do], [ceka, souhlasDo], String(dne));
+      // Nic jiného se nepřepsalo: snímek smlouvy, druhá smlouva ani nabídka.
+      const beze = ({ data: { predano, prevzato, ...data }, uchovat_do: _, ...x }) => ({ ...x, data });
+      assert.deepEqual([beze(po[hotova.cislo]), po[zrusena.cislo], po.nabidka], [beze(pred[hotova.cislo]), pred[zrusena.cislo], pred.nabidka]);
+    };
+    await zapis(zapsatPrevzeti, '2027-01-02', [PREDANO, '2027-01-02T12:00:00.000Z', false, null, '2037-12-31'], '2037-12-31');
+    await zapis(zapsatPrevzeti, null, [PREDANO, null, false, null, '2036-12-31'], '2036-12-31');
+    await zapis(zapsatPredani, null, [null, null, false, null, '2036-12-31'], '2036-12-31');
+
+    assert.deepEqual(await prizeJeZpatky(sql, { poptavkaId: zrusena.id, osloveniId: oz, uzivatelId: u.spravce.id }), { ok: true, bezeZmeny: false });
+    const [{ prize_zpet_at: zpet }] = await sql`SELECT prize_zpet_at FROM poptavky_pletarky WHERE id = ${oz}`;
+    const po = await vArchivu();
+    assert.deepEqual(dny(po[zrusena.cislo]), [null, null, false, zpet.toISOString(), '2036-12-31']);
+    assert.deepEqual(po[zrusena.cislo].data, { ...pred[zrusena.cislo].data, cekaSeNaPrizi: false, prizeZpet: zpet.toISOString() });
+  });
+
+  test('den předání ve chvíli, kdy se profil maže: smlouva ho má, nebo se obsluha dozví, že se zakázka změnila', async () => {
+    for (const vyrazena of [false, true]) for (const driv of ['den', 'profil']) {
+      const popis = `${vyrazena ? 'záznam zůstane' : 'celý profil'}, dřív ${driv}`;
+      const pl = await pletarka({ stav: vyrazena ? 'nespolupracuje' : 'spolupracuje' });
+      const p = await poptavka({ stav: 'hotova' });
+      const o = await osloveni(p, pl, smlouva({ rozhodnuto_at: kdy(-10), potvrzeno_at: kdy(-9) }));
+      const prace = {
+        den: (db) => zapsatPredani(db, p.id, { osloveniId: o, dne: den(-2), uzivatelId: u.spravce.id, now: NOW, zpracuj: async () => {} }),
+        profil: (db) => smazatPletarku(db, pl.id),
+      };
+      const fronta = driv === 'den' ? ['den', 'profil'] : ['profil', 'den'];
+      const v = await soubeh(sql, (tx) => tx`SELECT id FROM poptavky_pletarky WHERE id = ${o} FOR UPDATE`, fronta.map((x) => prace[x]));
+      const [zapis, mazani] = fronta[0] === 'den' ? v : [v[1], v[0]];
+      assert.equal(mazani.ok, true, popis);
+      const zmizela = driv === 'profil' && !vyrazena;
+      assert.deepEqual(zapis, zmizela ? { chyba: 'zmenila-se' } : { ok: true, bezeZmeny: false }, popis);
+      const { data } = (await archiv(pl)).find((z) => z.druh === 'smlouva');
+      assert.equal(prazskeDatum(data.predano), zmizela ? null : den(-2), popis);
+      const [{ n }] = await sql`SELECT COUNT(*)::int AS n FROM poptavky_udalosti WHERE poptavka_id = ${p.id} AND detail->>'akce' = 'predano'`;
+      assert.equal(n, zmizela ? 0 : 1, `${popis}: v historii jen to, co se zapsalo`);
+    }
+  });
+
+  test('naše příze u pletařky, která zruší registraci: řekne to historie poptávky i push, u zrušené poptávky taky', async () => {
+    const zeStavu = (p, na) => sql`UPDATE poptavky SET stav = ${na} WHERE id = ${p.id}`;
+    for (const stav of ['spolupracuje', 'nespolupracuje']) {
+      const pl = await pletarka({ stav });
+      const [vymenena, zrusena, vracena, jina] = [await poptavka(), await poptavka(), await poptavka(), await poptavka({ stav: 'zrusena' })];
+      const konec = smlouva({ stav: 'zrusena', prize_prijata_dne: DNES });
+      for (const p of [vymenena, zrusena]) await osloveni(p, pl, konec);
+      await osloveni(vracena, pl, { ...konec, prize_zpet_at: kdy(-1) });
+      await osloveni(jina, pl, { stav: 'zrusena' });
+      await zeStavu(zrusena, 'zrusena');
+      const v = await smazatPletarku(sql, pl.id);
+      assert.deepEqual(v.poptavky.map((p) => [p.cislo, p.prize]), [[vymenena.cislo, true], [zrusena.cislo, true], [vracena.cislo, false]], stav);
+      const historie = async (p) => (await sql`SELECT text FROM poptavky_udalosti WHERE poptavka_id = ${p.id} AND detail->>'akce' = 'smazani-profilu'`).map((x) => x.text);
+      const veta = 'Pletařka zrušila registraci, její oslovení už neplatí';
+      assert.deepEqual([await historie(vymenena), await historie(zrusena), await historie(vracena), await historie(jina)],
+        [[`${veta}. Naši přízi má ještě u sebe`], [`${veta}. Naši přízi má ještě u sebe`], [veta], []], stav);
+      const pushe = [];
+      assert.equal(await pushZrusenaRegistrace(sql, v.poptavky, { push: async (_, p, { body }) => pushe.push([p.cislo, body]) }), 2);
+      assert.deepEqual(pushe, [vymenena, zrusena].map((p) => [p.cislo, 'Pletařka zrušila registraci a naši přízi má ještě u sebe.']), stav);
+    }
+  });
+
+  test('štítek pro pletařku, která zrovna maže profil, nevznikne a její údaje se nevrátí', async () => {
+    for (const stav of ['spolupracuje', 'nespolupracuje']) {
+      const pl = await pletarka({ stav });
+      const o = await osloveni(await poptavka(), pl);
+      const udaje = {
+        klic: crypto.randomUUID(), poptavka_id: null, jmeno: 'Drahomíra', prijmeni: pl.prijmeni, email: pl.email, telefon: pl.telefon,
+        misto_id: '4321', misto_nazev: 'Jihlava', hodnota: 900, hmotnost: 1,
+      };
+      let volano = 0;
+      const [smazano, vysledek] = await soubeh(sql, (tx) => tx`SELECT id FROM poptavky_pletarky WHERE id = ${o} FOR UPDATE`, [
+        (db) => smazatPletarku(db, pl.id),
+        (db) => vytvorStitek(db, { pletarkaId: pl.id, udaje, user: { id: u.spravce.id }, env: { PACKETA_API_PASSWORD: 'x' }, fetchImpl: async () => { volano++; throw new Error('nemá se volat'); } }),
+      ]);
+      assert.deepEqual([smazano.ok, vysledek, volano], [true, { chyba: 'profil-smazan' }, 0], stav);
+      assert.equal((await sql`SELECT 1 FROM pletarky_stitky WHERE pletarka_id = ${pl.id}`).length, 0, stav);
+    }
   });
 
   test('co má lhůtu za sebou, se už neuloží', async () => {
@@ -814,9 +919,9 @@ describe('archiv nad databází a proti serveru', { skip: PRESKOCIT }, () => {
     await osloveni(p, pl, smlouva());
     const { order } = await zaplacena(p);
     await sql`UPDATE poptavky SET stav = 'hotova' WHERE id = ${p.id}`;
-    await nejdeSmazat(p, 'objednavka', 'Z poptávky vznikla objednávka a poptávka se teď řídí jí. Smazat nejde.');
+    await nejdeSmazat(p, 'objednavka', 'Z poptávky vznikla objednávka a poptávka se teď řídí jí.');
     await sql`UPDATE poptavky SET shop_order_id = NULL WHERE id = ${p.id}`;
-    await nejdeSmazat(p, 'nabidkaSchvalena', 'Zákazník schválil nabídku k této poptávce a poptávka se teď řídí jí. Smazat nejde.');
+    await nejdeSmazat(p, 'nabidkaSchvalena', 'Zákazník schválil nabídku k této poptávce a poptávka se teď řídí jí.');
     await sql`DELETE FROM nabidky WHERE poptavka_id = ${p.id}`;
     await sql`DELETE FROM shop_orders WHERE id = ${order}`;
     await sql`UPDATE poptavky SET stav = 'objednana' WHERE id = ${p.id}`;
@@ -1084,7 +1189,8 @@ describe('archiv nad databází a proti serveru', { skip: PRESKOCIT }, () => {
       druh: 'smlouva', jmeno, kdy: D('2026-10-06T09:00:00Z'), uchovat_do: '2036-12-31', created_at: kdy(-2),
       data: sql.json({
         potvrzeni: { ...potvrzeni, zadani: { cislo: 'POP26-0042', coUplest: 'Svetr', velikost: '', poznamka: '' }, doplneni: [], predlohy: { pocet: 0, otisky: [] }, prizeDo: null, pletarkaPlatceDph: false },
-        zmeny: [], dohoda: { cena: 1500, termin: '2026-12-01' }, vybrana: null, zivnost: null, objednavka: '', prizePrijata: null, upleteno: null, predano: null,
+        // Příze dorazila o pět dní později a termín se posunul s ní, obsluha nic neměnila.
+        zmeny: [], dohoda: { cena: 1500, termin: '2026-12-06' }, vybrana: null, zivnost: null, objednavka: '', prizePrijata: null, upleteno: null, predano: null,
         prevzato: null, zruseno: '2026-11-02T09:00:00Z', duvod: 'dohoda', prizeZpet: null, cekaSeNaPrizi: true,
       }),
     });
@@ -1107,8 +1213,9 @@ describe('archiv nad databází a proti serveru', { skip: PRESKOCIT }, () => {
       {
         radek: [jmeno, 'Smlouva', 'POP26-0042', '6. 10. 2026', '31. 12. 2036'], smazat: null,
         udaje: {
-          'E-mail': email, 'Cena a termín': '1 500 Kč, předat dopravci do 1. 12. 2026', 'Podmínky spolupráce': 've znění od 5. 1. 2026', 'Zadání': 'Svetr',
-          'Příze': 'Merino šedá 100 g × 6', 'Zrušeno': '2. 11. 2026, Ukončili jsme to po dohodě', 'Příze zpátky': 'Zatím ne, čeká se na ni.',
+          'E-mail': email, 'Cena a termín': '1 500 Kč, předat dopravci do 6. 12. 2026', 'V závazném potvrzení': '1 500 Kč, předat dopravci do 1. 12. 2026',
+          'Podmínky spolupráce': 've znění od 5. 1. 2026', 'Zadání': 'Svetr',
+          'Příze': 'Merino šedá 100 g × 6', 'Zrušeno': '2. 11. 2026, Ukončili jsme to po dohodě', 'Příze zpátky': 'Při smazání profilu byla ještě u pletařky.',
         },
         odkazy: [zneni],
       },
@@ -1182,7 +1289,8 @@ describe('archiv nad databází a proti serveru', { skip: PRESKOCIT }, () => {
     const vidi = async (kdo) => zaznamyStranky(await stranka(kdo, { q: jmeno })).map((z) => [z.radek[0].replace(`${jmeno} `, ''), z.smazat]);
     const adresa = (x) => `${CESTA}/${x}/smazat`;
     assert.deepEqual((await vidi(u.spravce)).sort(), [['cizí', adresa(id.cizi)], ['dnes', null], ['včera', adresa(id.vcera)]].sort());
-    // Omezený na první e-shop druhý nevidí ani nesmaže.
+    // Omezený na první e-shop druhý nevidí ani nesmaže, ani když vyřizuje jeho poptávky.
+    await sql`UPDATE shop_poptavky SET vyrizuje = ${u.omezeny.id} WHERE shop_id = ANY(${shopIds})`;
     assert.deepEqual((await vidi(u.omezeny)).sort(), [['dnes', null], ['včera', adresa(id.vcera)]].sort());
     assert.equal((await u.omezeny.post(adresa(id.cizi))).status, 404);
     // Pořadové číslo v adrese nikam nevede, neznámé id taky ne.
@@ -1206,6 +1314,34 @@ describe('archiv nad databází a proti serveru', { skip: PRESKOCIT }, () => {
     assert.deepEqual(await smazatZArchivu(sql, silvestr, { now: PRED }), { chyba: 'lhuta' });
     assert.equal((await smazatZArchivu(sql, silvestr, { now: PO })).ok, true);
     assert.equal(await smazatZArchivu(sql, silvestr, { now: PO }), null);
+  });
+
+  test('smlouvu a odpověď v archivu vidí jen ten, kdo smí vidět jejich poptávku, i když je smazaná; souhlas každý s právem Pletařky', async () => {
+    await uzivatel('jenPletarky', { zakazat: ['ucetnictvi.poptavky'] });
+    await uzivatel('bezny');
+    await uzivatel('vyrizuje');
+    await uzivatel('system');
+    await sql`UPDATE shop_poptavky SET vyrizuje = ${u.system.id} WHERE shop_id = ${shop.a.id}`;
+    // Přiřazená k druhému e-shopu, ale bez práva Přijaté poptávky, takže je nevidí.
+    await sql`UPDATE shop_poptavky SET vyrizuje = ${u.jenPletarky.id} WHERE shop_id = ${shop.b.id}`;
+    const jmeno = `Viditelná${r}`;
+    const p = await poptavka({ vyrizuje: u.vyrizuje.id });
+    await radekArchivu({ jmeno, druh: 'nabidka', poptavka_cislo: p.cislo });
+    await radekArchivu({ jmeno, druh: 'odmitnuti', poptavka_cislo: `${p.cislo}-smazana`, data: sql.json({}) });
+    await radekArchivu({ jmeno, druh: 'nabidka', shop_id: shop.b.id });
+    await radekArchivu({ jmeno, druh: 'souhlas', poptavka_cislo: '', data: sql.json({ verze: '2026-01-05', zdroj: 'ucet' }) });
+    const vidi = async (kdo) => {
+      const html = await stranka(u[kdo], { q: jmeno });
+      const druhy = zaznamyStranky(html).map((z) => z.radek[1]).sort();
+      assert.ok(html.includes(`<p>${druhy.length} záznam`), `${kdo}: počet nahoře sedí se seznamem`);
+      return druhy;
+    };
+    assert.deepEqual(await vidi('spravce'), ['Nabídka', 'Nabídka', 'Odmítnutí', 'Souhlas s podmínkami']);
+    assert.deepEqual(await vidi('system'), ['Nabídka', 'Odmítnutí', 'Souhlas s podmínkami'], 'poptávky svého systému, i smazané');
+    assert.deepEqual(await vidi('vyrizuje'), ['Nabídka', 'Souhlas s podmínkami'], 'jen poptávku, kterou vyřizuje');
+    assert.deepEqual(await vidi('bezny'), ['Souhlas s podmínkami'], 'poptávku nevidí ani na její kartě');
+    assert.deepEqual(await vidi('jenPletarky'), ['Souhlas s podmínkami']);
+    for (const kdo of ['bezny', 'jenPletarky']) assert.ok(!(await stranka(u[kdo], { q: jmeno })).includes('1 500 Kč'), kdo);
   });
 
   test('archiv bez práva na Pletařky nebo bez přihlášení neotevře ani nesmaže nikdo; seznam pletařek na něj odkazuje', async () => {

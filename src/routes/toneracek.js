@@ -4,7 +4,7 @@ import { brandForShopId } from '../brand.js';
 import { sendPushToAll } from '../push.js';
 import { renderSeriesNumber } from '../series-format.js';
 import { fetchPacketLabelPdf, fetchPacketLabelsNaSirku, otocStitekNaSirku, jePrevzataDopravcem, popisStavuZasilky } from '../packeta.js';
-import { DORUCENI_KUSU_DNI, SLEDOVAT_DNI } from '../sledovani-zasilek.js';
+import { SLEDOVAT_DNI, doplnZakazky } from '../sledovani-zasilek.js';
 import { popisPripominky } from '../pripominka-platby.js';
 import {
   DUVODY_POZASTAVENI, ExpediceBeziError, duvodZadrzeni, duvodyNaDetailu, kadenceEshopu, najdiObjednavkyKExpedici, normalizujCisloZasilky,
@@ -61,15 +61,14 @@ const PRAZSKY_CAS = new Intl.DateTimeFormat('cs-CZ', {
  * Stejné pravidlo jako najdiSledovaneZasilky(): faktura u nevyřízené
  * objednávky automat zastaví, kromě objednávky z nabídky, která fakturu
  * dostává už po zaplacení zálohovky. Zakázka na míru (`nese_kus`) do skladu
- * nejde, vyřídí ji balík s hotovým kusem (najdiZakazkyKVyrizeni()).
+ * nejde, vyřídí ji balík s hotovým kusem (doplnZakazky()).
  */
 function sledovaniZasilky(order, { maFakturu, zNabidky = false, now = new Date() }) {
   const sledovanaDo = order.warehouse_sent_at
     ? new Date(order.warehouse_sent_at).getTime() + SLEDOVAT_DNI * 86_400_000
     : 0;
   const sBalikem = order.nese_kus
-    ? !order.doruceno_at || now.getTime() < new Date(order.doruceno_at).getTime() + DORUCENI_KUSU_DNI * 86_400_000
-    : Boolean(order.warehouse_sent_at && order.tracking_number) && (!maFakturu || zNabidky) && now.getTime() < sledovanaDo;
+    || (Boolean(order.warehouse_sent_at && order.tracking_number) && (!maFakturu || zNabidky) && now.getTime() < sledovanaDo);
   return {
     stav: order.packet_status ? popisStavuZasilky(order.packet_status, order.packet_status_text) : '',
     kdy: order.packet_status_at ? PRAZSKY_CAS.format(new Date(order.packet_status_at)) : '',
@@ -1045,19 +1044,17 @@ export default async function toneracekRoutes(fastify) {
       pevne: shop ? { eshop: shop.slug } : {},
     });
     // Druh běhu kvůli tooltipu ve sloupci Sklad: ranní, nebo ruční. Zakázka
-    // na míru kvůli němu taky: její příze nejde zákazníkovi, ale pletařce,
-    // a s hotovým kusem v balíku (jako zakazkaPletarkySql) se vyřídí sama.
+    // na míru kvůli němu taky: její příze nejde zákazníkovi, ale pletařce.
     const orders = await sql`
       SELECT x.*, d.kind AS sklad_beh,
-             EXISTS (SELECT 1 FROM nabidky n WHERE n.shop_order_id = x.id AND n.na_miru) AS na_miru,
-             EXISTS (SELECT 1 FROM nabidky n
-                      WHERE n.shop_order_id = x.id AND n.stav = 'schvalena' AND n.na_miru AND n.doruceni = 'zakaznik') AS nese_kus
+             EXISTS (SELECT 1 FROM nabidky n WHERE n.shop_order_id = x.id AND n.na_miru) AS na_miru
       FROM (${zaklad}) x
       LEFT JOIN warehouse_dispatches d ON d.id = x.warehouse_dispatch_id
       ${skladWhere}
       ORDER BY x.created_at DESC, x.id DESC
       LIMIT ${strany.naStranku} OFFSET ${strany.offset}
     `;
+    await doplnZakazky(sql, orders);
     // Kód posledního podání balíku u objednávek bez čísla zásilky, které
     // nepodaný balík zadržel nebo čekají na expedici. Po nejistém výsledku
     // jiný text důvodu zadržení (duvodZadrzeni) a čekající nesmí slibovat,
@@ -1232,12 +1229,12 @@ export default async function toneracekRoutes(fastify) {
     // zálohovky, ne po vyřízení (src/nabidky-po-zaplaceni.js). Jen příznak,
     // číslo nabídky a odkaz ukazuje karta řetězu podle práv.
     const [zNabidky]   = await sql`
-      SELECT zaplaceno_at, doruceni, na_miru, stav = 'schvalena' AND na_miru AND doruceni = 'zakaznik' AS nese_kus,
+      SELECT zaplaceno_at, doruceni, na_miru,
              EXISTS (SELECT 1 FROM shop_poptavky sp WHERE sp.shop_id = ${order.shop_id} AND sp.vyrobni_kroky) AS vyrobni_kroky
         FROM nabidky WHERE shop_order_id = ${order.id} LIMIT 1`;
     // Zakázka na míru: příze jde pletařce, texty o skladu a balíku jsou jiné.
     order.na_miru      = Boolean(zNabidky?.na_miru);
-    order.nese_kus     = Boolean(zNabidky?.nese_kus);
+    await doplnZakazky(sql, [order]);
     // Vybraná pletařka plete i po stornu objednávky, dokud někdo nezruší poptávku.
     // Číslo a odkaz jen pro toho, kdo poptávku vidí. Jen e-shop s výrobními kroky.
     const zakazka      = zNabidky?.vyrobni_kroky ? await zakazkaObjednavky(sql, order.id) : null;

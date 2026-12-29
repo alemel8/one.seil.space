@@ -20,7 +20,7 @@ import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze } from './pomocnici/server.js';
 import { zakazkyKTestu } from './pomocnici/na-miru.js';
 import { sledovaniPoJednom, soubeh } from './pomocnici/soubeh.js';
-import { INTERVAL_DORUCENI_MIN, najdiZakazkyKVyrizeni, najdiZakazkyPletarek, tikSledovaniZasilek } from '../src/sledovani-zasilek.js';
+import { INTERVAL_DORUCENI_MIN, doplnZakazky, najdiZakazkyKVyrizeni, najdiZakazkyPletarek, tikSledovaniZasilek } from '../src/sledovani-zasilek.js';
 import { vyridObjednavku } from '../src/vyrizeni-objednavky.js';
 import * as S from '../src/sklad.js';
 import { formatujCisloZasilky } from '../src/expedice.js';
@@ -386,6 +386,39 @@ describe('sledování balíků s hotovým kusem', { skip: PRESKOCIT }, () => {
     assert.deepEqual(await krok(), ['podani', 'Pletařka má číslo zásilky, čekáme, až balík podá.', false, null]);
   });
 
+  test('číslo zapsané až po předání: všechny lhůty běží od něj, ne od předání té první zásilky', async () => {
+    const krok = async (x, n) => { const k = dalsiKrok(await zakazkaZDb(x), { now: cas(n) }); return [k.kod, k.pripominka?.klic ?? null]; };
+    // Od kdy ho objednávka má: to poslední, co se o něm ví.
+    const od = [];
+    for (const data of [{ podani: null }, { podani: { podano_at: cas(-3) } }, { podani: { podano_at: cas(-9), posledni_pokus_at: cas(-4) } }, { tracking_number: '' }]) {
+      od.push((await zakazkaZDb(await zakazka(data))).cislo_od);
+    }
+    assert.deepEqual(od, [cas(-20), cas(-3), cas(-4), null]);
+
+    const x = await zakazka({ stav: ODESLANA, packet_status: 'returned', osloveni: { predano_at: cas(-10) } });
+    assert.deepEqual(await krok(x, 0), ['na-ceste', 'vraceny']);
+    const cislo = noveCislo();
+    assert.deepEqual(await zapsatCisloZasilky(sql, x.p.id, { cislo, now: NOW, zpracuj: async () => {} }), { ok: true, bezeZmeny: false });
+    for (const [popis, odpoved, dnu, klic] of [
+      ['dopravce ho nezná', new Error('Packeta API: PacketIdFault'), 7, `neznama-zasilka:${cislo}`], ['balík zatím nemá', hlaseni('received data', NOW), 7, `nema:${cislo}`],
+      ['balík má', hlaseni('arrived', NOW), 16, 'nedoruceny'],
+    ]) {
+      await tik({ [cislo]: odpoved });
+      assert.deepEqual([await krok(x, dnu - 1), await krok(x, dnu)], [['na-ceste', null], ['na-ceste', klic]], popis);
+    }
+  });
+
+  test('dopravce balík nemá: obsluze se to připomene i potom, co zapsala předání, a u každého čísla jednou', async () => {
+    const x = await zakazka({ packet_status: 'received data', packet_checked_at: NOW });
+    await sql`INSERT INTO pletarky_zpravy ${sql({ osloveni_id: x.o, druh: 'kod', klic: x.cislo, data: sql.json({}), pokusu: 1, pokus_at: cas(-7), odeslano_at: cas(-7) })}`;
+    const pushe = [];
+    const zpracuj = (db, volby) => zpracujZakazky(db, { ...volby, push: async (_db, _poptavka, { body }) => { pushe.push(body.split('.')[0]); } });
+    const kolo = async (n) => { await zpracuj(sql, { orderId: x.id, now: cas(n) }); return pushe.splice(0); };
+    assert.deepEqual([await kolo(0), await kolo(1)], [[`Pletařka má číslo zásilky od ${ceskeDatum(den(-7)).split('.')[0]}`], []]);
+    assert.deepEqual(await zapsatPredani(sql, x.p.id, { osloveniId: x.o, dne: den(0), now: NOW, zpracuj }), { ok: true, bezeZmeny: false });
+    assert.deepEqual([await kolo(6), await kolo(7), await kolo(8)], [[], ['Zásilkovna balík zatím nemá'], []]);
+  });
+
   // ── Vyřízení objednávky ──────────────────────────────────────
 
   /** Zakázka, jak vypadá po zaplacení: převod, zaplacená zálohová faktura a vydaná konečná. */
@@ -580,6 +613,22 @@ describe('sledování balíků s hotovým kusem', { skip: PRESKOCIT }, () => {
     for (const [popis, x] of Object.entries(ne)) {
       if (x !== naCeste) assert.equal(ted.has(x.id), ['zkusilo se to před chvílí', 'starší než šedesát dní'].includes(popis), popis);
     }
+    // Texty detailu a seznamu (doplnZakazky) slibují vyřízení tomu, co se vyřídí nebo ještě může, a ničemu, co už ne.
+    const slib = async (x) => {
+      const o = { id: x.id, na_miru: true };
+      await doplnZakazky(sql, [o]);
+      return [o.nese_kus, o.poptavka_zrusena];
+    };
+    const ceka = await zakazka({ stav: 'prize_odeslana', tracking_number: '', podani: null });
+    for (const [popis, x] of [...Object.entries(ano), ['na cestě', naCeste], ['kus se teprve plete, bez čísla zásilky', ceka]]) assert.deepEqual(await slib(x), [true, false], popis);
+    const mimoBalik = await zakazka({ stav: 'hotova', tracking_number: '', podani: null });
+    for (const [popis, x] of [['Hotová, kus odešel mimo balík', mimoBalik], ...['starší než šedesát dní', 'v balíku byla příze pro pletařku'].map((p) => [p, ne[p]])]) {
+      assert.deepEqual(await slib(x), [false, false], popis);
+    }
+    assert.deepEqual(await slib(ne['zrušená poptávka']), [false, true]);
+    const bezna = { id: ne['zrušená poptávka'].id, na_miru: false };
+    await doplnZakazky(sql, [bezna]);
+    assert.deepEqual(Object.keys(bezna), ['id', 'na_miru'], 'co není na míru, zůstane beze změny');
     // Ať je nevyřizuje tik dalších testů.
     await sql`UPDATE shop_orders SET status = 'Stornována' WHERE id = ANY(${Object.values(ano).map((x) => x.id)})`;
   });

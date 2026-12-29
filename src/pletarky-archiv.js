@@ -25,6 +25,10 @@
 // Obojí v transakci mazání, dřív než se cokoli smaže, a s oslovením pod zámkem.
 // Tabulka nemá cizí klíče, takže zápis do ní nic dalšího nezamyká.
 //
+// U záznamu vyřazené zůstane oslovení na kartě poptávky a obsluha u něj dál zapíše
+// den předání a převzetí nebo přízi zpátky. Smlouvu v archivu po tom přepíše
+// doplnSmlouvu(), jinak by do konce lhůty tvrdila něco jiného než poptávka.
+//
 // ## Jak dlouho
 //
 // Bod 14.2 podmínek: smlouvy 10 let od konce roku, ve kterém zakázka skončila,
@@ -36,7 +40,9 @@
 
 import { ceskeDatum, jenDatum, prazskeDatum } from './prazsky-cas.js';
 import { escapujLike } from './hledani.js';
+import { isAllowed } from './access.js';
 import { vRozsahu } from './rozsah-eshopu.js';
+import { PRAVO_POPTAVKY, rozsahPoptavek } from './poptavky.js';
 import { adresaStranky } from './pletarky-zadani.js';
 import { kc, platnaDohoda } from './pletarky-dohoda.js';
 import { balikNeseKus, cekaSeNaPrizi, kdyPrevzal, nactiZakazky } from './pletarky-postup.js';
@@ -68,7 +74,7 @@ const kdyPrevzalJeji = (z) => (z.stav === 'zrusena' ? z.doruceno_at : kdyPrevzal
 /** Do kterého dne se smlouva nebo odpověď drží (YYYY-MM-DD). Bere řádek nactiZakazky(). */
 function uchovatDo(z) {
   const druh = druhRadku(z);
-  const okamziky = druh === 'smlouva' ? [z.potvrzeno_at, z.predano_at, kdyPrevzalJeji(z), kdyZrusena(z)] : [z.odpoved_at];
+  const okamziky = druh === 'smlouva' ? [z.potvrzeno_at, z.upleteno_at, z.predano_at, kdyPrevzalJeji(z), kdyZrusena(z)] : [z.odpoved_at];
   const roky = okamziky.filter(Boolean).map((kdy) => Number(prazskeDatum(kdy).slice(0, 4)));
   return `${Math.max(...roky) + DRZI_SE_LET[druh]}-12-31`;
 }
@@ -167,6 +173,27 @@ export async function archivujProfil(tx, pletarkaId, { now = new Date() } = {}) 
   return odpovedi + souhlasy > 0;
 }
 
+/**
+ * Obsluha u zakázky po smazaném profilu změnila den předání nebo převzetí, nebo
+ * zapsala přízi zpátky: totéž bude ve smlouvě a podle toho i do kdy držíme ji
+ * a souhlasy, které ji dokládají. Volat v transakci zápisu, hned po něm.
+ */
+export async function doplnSmlouvu(tx, osloveniId) {
+  const [z] = await nactiZakazky(tx, { osloveniIds: [osloveniId], iVypnute: true });
+  if (!z.potvrzeno_at) return;
+  // Že se čeká na přízi, se z oslovení už poznat nemusí: štítek a zprávy zmizely s profilem.
+  const zmena = { predano: z.predano_at, prevzato: kdyPrevzalJeji(z), ...(z.prize_zpet_at && { prizeZpet: z.prize_zpet_at, cekaSeNaPrizi: false }) };
+  await tx`
+    UPDATE pletarky_archiv SET data = data || ${tx.json(zmena)}, uchovat_do = ${uchovatDo(z)}
+     WHERE druh = 'smlouva' AND shop_id = ${z.shop_id} AND pletarka_id = ${z.pletarka_id} AND poptavka_cislo = ${z.cislo}
+  `;
+  await tx`
+    UPDATE pletarky_archiv s SET uchovat_do = d.uchovat_do
+      FROM (SELECT MAX(uchovat_do) AS uchovat_do FROM pletarky_archiv WHERE pletarka_id = ${z.pletarka_id} AND druh <> 'souhlas') d
+     WHERE s.pletarka_id = ${z.pletarka_id} AND s.druh = 'souhlas' AND d.uchovat_do IS NOT NULL
+  `;
+}
+
 /** Zůstane po smazání profilu něco v archivu? Pro otázku, jestli ho opravdu smazat. */
 export async function zustaneVArchivu(sql, pletarkaId) {
   const [{ zustane }] = await sql`
@@ -215,7 +242,8 @@ const UDAJE = {
     const bezDph = p.pletarkaPlatceDph;
     return [
       ['Cena a termín', cenaATermin(d.dohoda, bezDph)],
-      ['V závazném potvrzení', d.zmeny.length > 0 && cenaATermin(p, bezDph)],
+      // I bez změny od obsluhy: termín posune pozdní příze (platnaDohoda()).
+      ['V závazném potvrzení', (d.zmeny.length > 0 || p.termin !== d.dohoda.termin) && cenaATermin(p, bezDph)],
       ['Změny po potvrzení', d.zmeny.map((z) => `${den(z.kdy)}: ${cenaATermin(z, bezDph)}`).join('\n')],
       ['Podmínky spolupráce', zneni(p.verze), adresaStranky(p.podminkyOdkaz)],
       ['Zadání', [coUplest, velikost && `Velikost: ${velikost}`, poznamka].filter(Boolean).join('\n')],
@@ -231,7 +259,7 @@ const UDAJE = {
       ['Předáno dopravci', den(d.predano)],
       ['Převzato zákazníkem', den(d.prevzato)],
       ['Zrušeno', [den(d.zruseno), DUVODY_VYMENY[d.duvod]].filter(Boolean).join(', ')],
-      ['Příze zpátky', d.cekaSeNaPrizi ? 'Zatím ne, čeká se na ni.' : den(d.prizeZpet)],
+      ['Příze zpátky', d.cekaSeNaPrizi ? 'Při smazání profilu byla ještě u pletařky.' : den(d.prizeZpet)],
     ];
   },
   nabidka: ({ data: d }) => [['Cena a termín', cenaATermin(d)]],
@@ -246,9 +274,17 @@ const UDAJE = {
   ],
 };
 
-/** Podmínka seznamu: e-shopy v rozsahu uživatele a hledané jméno (u řádku bez jména e-mail, který místo něj stránka ukazuje). */
+/**
+ * Podmínka seznamu: e-shopy v rozsahu uživatele a hledané jméno (u řádku bez jména
+ * e-mail, který místo něj stránka ukazuje). Smlouvu a odpověď vidí jen ten, kdo smí
+ * vidět jejich poptávku (rozsahPoptavek()): je v nich zadání a cena práce. Smazanou
+ * poptávku už nikdo nevyřizuje, vidí ji ten, komu patří její systém.
+ */
 const vyberArchivu = (sql, { user, hledani = '' }) => sql`
   ${vRozsahu(sql, user, sql`a.shop_id`)}
+  AND (a.druh = 'souhlas' OR ${isAllowed(user, PRAVO_POPTAVKY) ? sql`EXISTS (
+    SELECT 1 FROM (SELECT a.shop_id, (SELECT q.vyrizuje FROM poptavky q WHERE q.shop_id = a.shop_id AND q.cislo = a.poptavka_cislo) AS vyrizuje) p
+     WHERE ${rozsahPoptavek(sql, user)})` : sql`FALSE`})
   ${hledani ? sql`AND COALESCE(NULLIF(a.jmeno, ''), a.email) ILIKE ${`%${escapujLike(hledani)}%`}` : sql``}
 `;
 

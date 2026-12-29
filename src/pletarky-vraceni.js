@@ -268,7 +268,7 @@ export async function vratitVyber(sql, {
       await tx`
         UPDATE poptavky_pletarky
            SET stav = 'odmitla', cena_prace = NULL, termin = NULL, plati_do = NULL, zprava = '', podminky_verze = NULL,
-               odpoved_at = COALESCE(odpoved_at, NOW()), rozhodnuto_at = NULL, zivnost = NULL
+               odpoved_at = NOW(), rozhodnuto_at = NULL, zivnost = NULL
          WHERE id = ${z.osloveni_id}
       `;
     }
@@ -428,6 +428,11 @@ export async function prizeJeZpatky(sql, { poptavkaId = null, osloveniId, uzivat
     if (z.prize_zpet_at) return { z, bezeZmeny: true };
     if (!cekaSeNaPrizi(z)) return { chyba: 'konflikt', duvod: 'prize' };
     await tx`UPDATE poptavky_pletarky SET prize_zpet_at = NOW() WHERE id = ${z.osloveni_id}`;
+    if (z.profil_smazan_at) {
+      // Až tady: ten modul bere důvody výměny odsud.
+      const { doplnSmlouvu } = await import('./pletarky-archiv.js');
+      await doplnSmlouvu(tx, z.osloveni_id);
+    }
     await zapisUdalost(tx, z.poptavka_id, 'pletarky', 'Příze od pletařky je zpátky',
       { akce: 'prize-zpet', pletarka_ids: [z.pletarka_id] }, uzivatelId);
     return { z, bezeZmeny: false };

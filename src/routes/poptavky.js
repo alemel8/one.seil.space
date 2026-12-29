@@ -263,8 +263,8 @@ const ULOZENO = {
 
 const PROC_NELZE_SMAZAT = {
   __proto__: null,
-  objednavka: 'Z poptávky vznikla objednávka a poptávka se teď řídí jí. Smazat nejde.',
-  nabidkaSchvalena: 'Zákazník schválil nabídku k této poptávce a poptávka se teď řídí jí. Smazat nejde.',
+  objednavka: 'Z poptávky vznikla objednávka a poptávka se teď řídí jí.',
+  nabidkaSchvalena: 'Zákazník schválil nabídku k této poptávce a poptávka se teď řídí jí.',
   nabidkaOdeslana: 'Poptávka má odeslanou nabídku. Nejdřív ji uzavřete: zrušte ji, nebo zapište, že ji zákazník odmítl.',
   nabidkaOdesilaSe: 'Nabídka k poptávce se právě odesílá zákazníkovi. Zkuste to za chvíli.',
   pletarky: 'Poptávka byla rozeslána pletařkám a některá z nich na ni čeká nebo ji plete. Nejdřív ji zrušte (stav Zrušená), pletařky dostanou zprávu.',

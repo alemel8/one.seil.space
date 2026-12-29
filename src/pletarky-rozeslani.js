@@ -283,13 +283,16 @@ export async function pushObsluze(sql, poptavka, { body = '' } = {}, { log = nul
 
 /**
  * Po zrušení registrace z účtu e-shopu: push ke každé poptávce, u které tím
- * zmizela nabídka nebo dotaz bez odpovědi. `poptavky` vrací smazatPletarku()
- * (src/pletarky.js). Nikdy nevyhodí; vrací počet poptávek, ke kterým push šel.
+ * zmizela nabídka nebo dotaz bez odpovědi, nebo od které má pletařka naši přízi.
+ * `poptavky` vrací smazatPletarku() (src/pletarky.js). Nikdy nevyhodí; vrací počet
+ * poptávek, ke kterým push šel.
  */
 export async function pushZrusenaRegistrace(sql, poptavky = [], { push = pushObsluze, log = null } = {}) {
-  const dotcene = poptavky.filter((p) => p.nabidka || p.dotaz);
+  const dotcene = poptavky.filter((p) => p.nabidka || p.dotaz || p.prize);
   for (const p of dotcene) {
-    await push(sql, p, { body: 'Pletařka zrušila registraci, její nabídka nebo dotaz u zakázky už neplatí.' }, { log });
+    await push(sql, p, {
+      body: p.prize ? 'Pletařka zrušila registraci a naši přízi má ještě u sebe.' : 'Pletařka zrušila registraci, její nabídka nebo dotaz u zakázky už neplatí.',
+    }, { log });
   }
   return dotcene.length;
 }

@@ -722,12 +722,32 @@ describe('detail přijaté objednávky proti serveru', { skip: PRESKOCIT }, () =
     };
     assert.ok((await vSeznamu(f.miruPrace)).includes(`title="${SKLAD}"`), 'seznam');
 
+    // Zrušenou poptávku ani kus předaný mimo balík (bez čísla zásilky) převzetí nevyřídí, nikde se to neslibuje.
+    const stavPoptavky = (o, stav) => sql`UPDATE poptavky SET stav = ${stav} WHERE id = ${`tst-det-${r}-${o.order_number}-q`}`;
+    const FAKTURA_SAMA = 'Faktura se vystaví a odešle zákazníkovi sama, jakmile Zásilkovna převezme zásilku.';
+    assert.ok((await html(u.A, f.miruDobirka, '?tab=doklady')).includes(FAKTURA_SAMA), 'dobírka čeká na balík');
+    for (const [stav, sklad] of [
+      ['zrusena', 'Bez zboží (jen práce nebo doprava), poptávka je zrušená, stornujte i objednávku'],
+      ['odeslana_zakaznikovi', SKLAD_RUCNE], ['hotova', SKLAD_RUCNE],
+    ]) {
+      for (const o of [f.miruPrace, f.miruDobirka]) {
+        await stavPoptavky(o, stav);
+        const t = await cti(o);
+        assert.deepEqual([t.vyrizeni, t.sklad], ['', sklad], `${stav}: ${o.order_number}`);
+        assert.ok((await vSeznamu(o)).includes(`title="${sklad}"`), `${stav}: seznam`);
+      }
+      assert.ok(!(await html(u.A, f.miruDobirka, '?tab=doklady')).includes(FAKTURA_SAMA), `${stav}: Doklady`);
+    }
+
     // S číslem zásilky storno řekne, že ji převzetí už nevyřídí.
     await sql`UPDATE shop_orders SET tracking_number = 'Z1234567890' WHERE id = ${f.miruPrace.id}`;
-    assert.match((await cti(f.miruPrace)).storno, /Po převzetí zásilky se už sama nevyřídí\./);
+    const sBalikem = await cti(f.miruPrace);
+    assert.match(sBalikem.storno, /Po převzetí zásilky se už sama nevyřídí\./);
+    assert.deepEqual([sBalikem.vyrizeni, sBalikem.sklad], [`${SAMA}. ${RUCNE}`, SKLAD], 'Hotová, kus jede v balíku');
     // Dávno doručený balík ji už nevyřídí a tu, kterou automat vyřídil a člověk vrátil, taky ne.
     await sql`UPDATE shop_orders SET doruceno_at = NOW() - INTERVAL '61 days' WHERE id = ${f.miruPrace.id}`;
-    assert.equal((await cti(f.miruPrace)).vyrizeni, '', 'doručená před víc než 60 dny');
+    const davno = await cti(f.miruPrace);
+    assert.deepEqual([davno.vyrizeni, davno.sklad], ['', SKLAD_RUCNE], 'doručená před víc než 60 dny');
     await sql`UPDATE shop_orders SET doruceno_at = NOW(), auto_fulfilled_at = '2026-12-16T09:00:00Z' WHERE id = ${f.miruPrace.id}`;
     const vracena = await cti(f.miruPrace);
     assert.match(vracena.vyrizeni, /^Vyřízena automaticky 16\. 12\. 2026/);

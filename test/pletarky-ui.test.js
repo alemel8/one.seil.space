@@ -817,7 +817,7 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
     assert.deepEqual((await souhlasy(p.id)).map((x) => ({ ...x })), [{
       verze: denPred(9), den: denPred(3), zdroj: 'email', zapsal: spravce.id, vlastnictvi: true, prohlaseni: true, ico: '', jmeno, email: p.email,
     }]);
-    assert.equal((await radek(p.id)).smazat_po_text, pridejMesice(prazskeDatum(new Date()), LHUTA_MESICU));
+    assert.equal((await radek(p.id)).smazat_po_text, pridejMesice(denPred(3), LHUTA_MESICU), 'dva roky od e-mailu, ne od zápisu');
     const html = await (await get(res.headers.get('location'))).text();
     assert.ok(html.includes('Souhlas s podmínkami je zapsaný, pletařce odešla kopie e-mailem.'));
 

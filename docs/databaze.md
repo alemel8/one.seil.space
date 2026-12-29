@@ -1335,6 +1335,9 @@ která odsouhlasila podmínky spolupráce:
   smlouvou smazat nejde, dokud smlouvu držíme, ať je u oslovení, nebo už tady
   (`smlouvaPoptavkyDo()`, podle `shop_id` a `poptavka_cislo`).
 
+Den předání, převzetí a vrácené příze se u smlouvy přepíše, když je obsluha změní
+až po smazání profilu (`doplnSmlouvu()`), a s ním i `uchovat_do`.
+
 Co má lhůtu za sebou, se neuloží. Samo odsud nemizí nic, řádek po `uchovat_do`
 smaže obsluha.
 
@@ -1348,7 +1351,7 @@ smaže obsluha.
 | `poptavka_cislo` | TEXT | Číslo poptávky, u souhlasu `''` |
 | `kdy` | TIMESTAMPTZ | Potvrzení smlouvy, odpověď nebo souhlas |
 | `data` | JSONB | Údaje podle druhu (níž), bez textu zpráv, bez fotek a bez údajů zákazníka |
-| `uchovat_do` | DATE | Do kterého dne řádek smazat nejde, vždy 31. 12.: smlouva 10 let od roku, ve kterém zakázka skončila (poslední z potvrzení, předání, převzetí a zrušení), nabídka a odmítnutí 5 let od roku odpovědi, souhlas nejpozdější z jejích ostatních řádků |
+| `uchovat_do` | DATE | Do kterého dne řádek smazat nejde, vždy 31. 12.: smlouva 10 let od roku, ve kterém zakázka skončila (poslední z potvrzení, upletení, předání, převzetí a zrušení), nabídka a odmítnutí 5 let od roku odpovědi, souhlas nejpozdější z jejích ostatních řádků |
 | `created_at` | TIMESTAMPTZ | |
 
 `data` podle druhu:
@@ -1357,7 +1360,8 @@ smaže obsluha.
   dotazy, viz `poptavky_pletarky.potvrzeni`), `zmeny`, `dohoda` `{ cena, termin }`
   (co platilo naposled), `vybrana`, `zivnost`, `objednavka` (číslo), `prizePrijata`,
   `upleteno`, `predano`, `prevzato`, `zruseno`, `duvod` (kód z `DUVODY_VYMENY`),
-  `prizeZpet`, `cekaSeNaPrizi` (má nám vrátit přízi). Stejně i u zrušené a vyměněné;
+  `prizeZpet`, `cekaSeNaPrizi` (při smazání profilu ji měla ještě u sebe). Stejně
+  i u zrušené a vyměněné;
 - `nabidka`: `cena`, `termin`; `odmitnuti`: nic;
 - `souhlas`: `verze`, `vlastnictvi`, `prohlaseni`, `zdroj`, `zapsal`, jako
   v `pletarky_podminky`. Jméno, e-mail a IČO jsou z chvíle souhlasu.

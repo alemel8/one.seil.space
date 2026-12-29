@@ -1199,9 +1199,13 @@ a u smlouvy závazné potvrzení a průběh zakázky, nikdy text zprávy, fotku 
 zákazníka. Drží se podle bodu 14.2 podmínek: smlouva 10 let od konce roku, ve
 kterém zakázka skončila, nabídka a odmítnutí 5 let od konce roku, ve kterém
 přišly, souhlas nejdéle z nich. Pak ho smaže obsluha, samo nezmizí nic. Smazat ho
-smí, kdo má `crm.pletarky`, jen u svých e-shopů. Otázka před smazáním profilu
+smí, kdo má `crm.pletarky`, jen u svých e-shopů. Smlouvy, nabídky a odmítnutí
+v archivu vidí jen ten, kdo smí vidět jejich poptávku (`rozsahPoptavek`), souhlasy
+každý s `crm.pletarky`. Otázka před smazáním profilu
 i hláška po něm říkají, že smlouvy a nabídky v archivu zůstaly, a stejně to
-e-shopu řekne `archivovano` v odpovědi na odvolání.
+e-shopu řekne `archivovano` v odpovědi na odvolání. Den předání a převzetí nebo
+přízi zpátky, které obsluha u záznamu vyřazené zapíše až potom, přepíše i ve
+smlouvě v archivu (`doplnSmlouvu()`).
 
 **Kontakty**: detail kontaktu má záložku **Pletařka** (jen ke čtení: stav,
 e-mail potvrzen, heslo podle zálohy, dovednosti, region a odkaz na detail
@@ -2491,9 +2495,9 @@ kartě a co s tím:
 | Číslo zásilky se zatím nepodařilo poslat | Zkusí se samo ještě dvakrát. Potom klepněte na **Poslat číslo znovu**, nebo pletařce číslo a štítek pošlete sami. Štítek k zásilce založené jinde než v našem účtu Zásilkovny One SEIL nemá |
 | Pletařka balík týden nepodala | Ozvěte se jí. Číslo zásilky má od dne, který karta píše |
 | Zásilkovna o zásilce nic neví | Porovnejte číslo se štítkem. Překlep v čísle, které jste zapsali sami, opravte přes **Opravit číslo zásilky…** |
-| Zásilkovna zásilku zrušila | Založte novou a zapište její číslo. Okno řekne, jestli ho pletařka dostane e-mailem, jinak jí ho pošlete |
+| Zásilkovna zásilku zrušila | Založte novou a zapište její číslo. Okno řekne, jestli ho pletařka dostane e-mailem, jinak jí ho pošlete. U poptávky, která už je Odeslaná zákazníkovi: když kus ještě neodešel, smažte den předání přes **Kus předán a převzat dne…**, vraťte poptávku tužkou na **Poslat zákazníkovi**, založte novou zásilku a zapište její číslo, pletařce odejde samo. Když ho poslala jinak, zapište, kdy ho zákazník převzal |
 | Chybí den, kdy pletařka kus předala | Zeptejte se jí a zapište ho přes **Kus předán a převzat dne…** |
-| Balík se vrací, nebo si ho zákazník nevyzvedl | Domluvte se se zákazníkem. Pletařce odměnu zaplaťte i tak, do dne, který karta píše |
+| Balík se vrací, nebo si ho zákazník nevyzvedl | Domluvte se se zákazníkem. Pletařce odměnu zaplaťte i tak, do dne, který karta píše. Když kus posíláte znovu, den si poznamenejte: dokud novou zásilku nemá dopravce, karta odměnu nepřipomene |
 | Termín uběhl, nebo na doplnění čekáme moc dlouho | Ozvěte se pletařce. Nový termín zapište přes **Zapsat jinou cenu nebo termín…** |
 | Zakázka se mezitím změnila a nic se nezapsalo | Mezitím něco zapsala pletařka, Zásilkovna nebo kolega. Přečtěte si, co karta říká teď, a pokračujte odtud |
 | Některou fotku nejde uložit | Uložte ji jako JPG, velkou zmenšete, a nahrajte znovu |

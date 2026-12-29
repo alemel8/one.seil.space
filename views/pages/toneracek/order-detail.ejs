@@ -210,13 +210,13 @@
 </div>
 <% } %>
 
-<%# Storno objednávky poptávku nezruší (vetaZrusteIPoptavku v src/stav-objednavky.js), odkaz jen s právem k poptávce. %>
+<%# Storno objednávky poptávku nezruší (vetaZrusteIPoptavku v src/stav-objednavky.js), odkaz jen s právem k poptávce. -%>
 <% if (locals.zrusitPoptavku) { %>
 <div class="hlaska hlaska-varovani" role="alert" data-zrusit-poptavku>
   ⚠ <%= zrusitPoptavku.veta %><% if (zrusitPoptavku.adresa) { %> <a href="<%= zrusitPoptavku.adresa %>">Otevřít poptávku</a><% } %>
 </div>
-<% } %>
 
+<% } -%>
 <%# Storno proběhlo, dobropis se ale nevystavil (?dobropis=<kód>, texty CHYBY_DOBROPISU). %>
 <% if (locals.chybaDobropisu) { %>
 <div class="hlaska hlaska-chyba" role="alert" data-chyba-dobropisu>
