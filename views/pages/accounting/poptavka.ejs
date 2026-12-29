@@ -48,6 +48,13 @@
   const poZruseni = locals.zakazka?.vybrana?.kroky && locals.zakazka.vybrana.potvrzeno
     ? 'Když zvolíte Zrušená, pletařce hned odejde e-mail, že zakázka končí a že jí zaplatíme, co má hotové.' : null;
   const poVyberuStavu = [bezPotvrzeni || poZruseni, locals.zakazka?.balik?.napoveda].filter(Boolean).join(' ') || null;
+  // Totéž jako otázka, než se úprava s takovým stavem uloží: e-mail pletařce ani balík vzít zpátky nejde.
+  const maKomuNapsat = (locals.osloveni || []).some(o => ['odeslano', 'nabidla', 'vybrana'].includes(o.stav));
+  const otazkyStavu = {
+    ...(locals.zakazka?.balik?.otazkaStavu ? { poslat_zakaznikovi: ['Poslat kus zákazníkovi?', locals.zakazka.balik.otazkaStavu, 'Uložit a poslat'] } : {}),
+    ...(kartaPletarek && p.stav !== 'hotova' && maKomuNapsat
+      ? { zrusena: ['Zrušit poptávku?', poZruseni ? 'Pletařce hned odejde e-mail, že zakázka končí a že jí zaplatíme, co má hotové.' : 'Pletařkám, kterých se týká, hned odejde e-mail, že zakázka skončila.', 'Uložit a zrušit'] } : {}),
+  };
   // Dotazy pletařek a společná upřesnění (kartaOtazek v src/pletarky-otazky.js).
   const dotazy = locals.dotazy || { ceka: 0, veHre: [], otazky: [], spolecne: [] };
   // Formulář karty Pletařky, který neprošel, s tím, co obsluha napsala
@@ -512,7 +519,7 @@
 <%
   };
 %>
-<div class="card pop-karta" id="pletarky" data-zivnost-adresa="<%= url %>/pletarky/zivnost">
+<div class="card pop-karta" id="pletarky" data-zivnost-adresa="<%= url %>/pletarky/zivnost" data-otazky-stavu="<%= JSON.stringify(otazkyStavu) %>">
   <div class="card-header pop-hlavicka">
     <h2 class="pop-nadpis">Pletařky</h2>
     <% if (osloveni.length) { %><span class="sekundarni" style="font-size:13px;"><%= osloveni.length %> <%= tvar(osloveni.length, 'oslovená', 'oslovené', 'oslovených') %></span><% } %>
@@ -972,6 +979,17 @@
   const karta = document.getElementById('pletarky');
   const formulare = [...karta.querySelectorAll('.pop-odpoved-form')];
   const textova = 'textarea, input[type="number"], input[type="date"], input[type="file"]';
+  // Stav zvolený tužkou se před uložením zeptá na totéž co tlačítka na kartě. Na window, ať to stihne dřív než potvrzeni.js.
+  const uprava = document.getElementById('<%= F %>');
+  const otazkyStavu = JSON.parse(karta.dataset.otazkyStavu);
+  window.addEventListener('submit', (e) => {
+    if (e.target !== uprava) return;
+    const stav = uprava.elements.stav?.value;
+    const [nadpis, otazka, ano] = (stav !== '<%= p.stav %>' && otazkyStavu[stav]) || [];
+    for (const [jmeno, text] of [['data-potvrdit', otazka], ['data-potvrdit-nadpis', nadpis], ['data-potvrdit-ano', ano]]) {
+      if (text) uprava.setAttribute(jmeno, text); else uprava.removeAttribute(jmeno);
+    }
+  }, true);
   // data-neodeslano: server formulář vrátil s textem, který ještě nikam neodešel.
   const rozepsany = (form) => [...form.elements].some((el) => el.matches(textova)
     && (el.value !== el.defaultValue || ('neodeslano' in form.dataset && el.value.trim() !== '')));

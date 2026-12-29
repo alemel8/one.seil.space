@@ -767,12 +767,21 @@ describe('poptávky po systémech proti serveru', { skip: PRESKOCIT }, () => {
       await vyber(x, 'prize_odeslana');
       assert.deepEqual(await kod(x), [prvni], 'zpátky nic neposílá ani nemaže');
       assert.equal(await vyber(x, 'poslat_zakaznikovi'), `${await kam(x, 'saved=1&balik=uz-ma')}#pletarky`);
-      const [druha, ...dalsi] = await kod(x);
-      assert.deepEqual([druha.klic, druha.odeslana, druha.id === prvni.id, dalsi.length, web.kolik(x.order)], [prvni.klic, true, false, 0, 1]);
+      const [stara, druha, ...dalsi] = (await kod(x)).sort((m, n) => m.id - n.id);
+      assert.deepEqual([stara, druha.klic, druha.odeslana, dalsi.length, web.kolik(x.order)], [{ ...prvni, klic: `${prvni.klic}|${prvni.id}` }, prvni.klic, true, 0, 1]);
       await vyber(x, 'odeslana_zakaznikovi');
       await vyber(x, 'poslat_zakaznikovi');
-      assert.deepEqual(await kod(x), [druha], 'kus jen ještě neodešel, číslo zná');
+      assert.deepEqual((await kod(x)).sort((m, n) => m.id - n.id), [stara, druha], 'kus jen ještě neodešel, číslo zná');
       assert.equal(dalsiKrok((await nactiZakazky(sql, { poptavkaIds: [x.id] }))[0]).kod, 'podani');
+    });
+
+    test('návrat z Odeslaná zákazníkovi na Poslat zákazníkovi balík sám nepodá: nabídne ho až karta', async () => {
+      const x = await zakazka();
+      await vyber(x, 'odeslana_zakaznikovi');
+      await vyber(x, 'poslat_zakaznikovi');
+      assert.equal(web.kolik(x.order), 0);
+      const [p] = await sql`SELECT stav FROM poptavky WHERE id = ${x.id}`;
+      assert.equal(p.stav, 'poslat_zakaznikovi');
     });
 
     test('předaná jinému zároveň s Poslat zákazníkovi: balík se podá a výsledek řekne seznam, bez čísla zásilky', async () => {

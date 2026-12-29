@@ -133,6 +133,7 @@
       if (s !== 100) seznam.push([`procent-${i}-0`, `Procenta u ${jmeno} dávají ${s}, musí jich být 100.`]);
     }
     if (!$('stitekZakazka').value.trim()) seznam.push(['stitekZakazka', 'Doplňte číslo zakázky.']);
+    if (!PECE.some((_, i) => $(`pece-${i}`).checked)) seznam.push(['pece-0', 'Zaškrtněte, jak se má kus prát. Najdete to na obalu příze.']);
     return seznam;
   }
 
@@ -162,7 +163,7 @@
       kam.textContent = s === 100 ? 'Součet 100 %, v pořádku.' : `Součet ${s} %, má být 100 %.`;
       kam.className = s > 100 ? 'pole-varovani' : 'sekundarni';
     }
-    const novy = stitek(!spatne.some(([id]) => id !== 'stitekZakazka'));
+    const novy = stitek(!spatne.some(([id]) => id !== 'stitekZakazka' && id !== 'pece-0'));
     novy.id = 'stitekUkazka';
     $('stitekUkazka').replaceWith(novy);
     for (const pismo of PISMA) {
@@ -193,11 +194,12 @@
   // Tiskne se jen obsah .stitek-tisk přímo v body, zbytek stránky je při tisku schovaný.
   const tisk = prvek('div', { className: 'stitek-tisk', ariaHidden: 'true' });
   document.body.append(tisk);
-  $('stitekVytisknout').addEventListener('click', () => {
+  /** Připraví arch podle formuláře. Když něco chybí, zůstane prázdný a vrátí false. */
+  function pripravTisk() {
+    tisk.replaceChildren();
     const spatne = chyby();
     ukazChyby(spatne);
-    if (spatne.length) { $(spatne[0][0]).focus(); return; }
-    if (!$('stitekPreteka').hidden) { $('stitekPreteka').scrollIntoView({ block: 'center' }); return; }
+    if (spatne.length || !$('stitekPreteka').hidden) return false;
     const kolik = Math.min(NA_STRANCE, Math.max(1, cele($('stitekPocet').value)));
     $('stitekPocet').value = String(kolik);
     tisk.replaceChildren(...Array.from({ length: kolik }, () => {
@@ -205,8 +207,15 @@
       p.style.fontSize = $('stitekUkazka').style.fontSize;
       return p;
     }));
-    window.print();
+    return true;
+  }
+  $('stitekVytisknout').addEventListener('click', () => {
+    if (pripravTisk()) { window.print(); return; }
+    const [prvni] = chyby();
+    if (prvni) $(prvni[0]).focus(); else $('stitekPreteka').scrollIntoView({ block: 'center' });
   });
+  // Tisk z nabídky prohlížeče nebo Ctrl+P: stejný arch, ne prázdný ani starý.
+  window.addEventListener('beforeprint', pripravTisk);
 
   pouzite().forEach(vykresliPrizi);
   obnov();

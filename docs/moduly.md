@@ -1605,7 +1605,7 @@ z formuláře) vrátí už uloženou poptávku, bez nového čísla, souborů a 
 | `POST /ucetnictvi/poptavky/:id/pletarky/poslat-zakaznikovi` | Poslat zákazníkovi i Zkusit znovu: přepne poptávku, podá balík a pletařce pošle číslo zásilky. Výsledek podání je v adrese (`?balik=`). `videno` = zakázka, jakou stránka ukazovala, `nejisty_pokus` = nejistý pokus o balík, před kterým varovala |
 | `POST /ucetnictvi/poptavky/:id/pletarky/cislo-zasilky` · `/vydejni-misto` | Číslo zásilky zapsané ručně (`cislo`) · výdejní místo zákazníka (`misto_id`, `misto_nazev`), dokud balík nevznikl |
 | `POST /ucetnictvi/poptavky/:id/pletarky/:oid/poslat-cislo` | Poslat pletařce číslo zásilky, které jí nepřišlo |
-| `POST /ucetnictvi/poptavky/:id/pletarky/:oid/prize` · `/predano` · `/prevzato` | Kdy k ní dorazila příze · kdy kus předala dopravci · kdy ho zákazník převzal (`dne`, prázdné zapsaný den smaže). `videno` = den, který stránka ukazovala: když ho mezitím změnila pletařka nebo dopravce, nic se nezapíše |
+| `POST /ucetnictvi/poptavky/:id/pletarky/:oid/prize` · `/predano` · `/prevzato` | Kdy k ní dorazila příze · kdy kus předala dopravci · kdy ho zákazník převzal (`dne`, prázdné zapsaný den smaže; `druhy_dne` a `druhy_videno` = i ten druhý den z předání a převzetí, zapíšou se oba, nebo žádný). `videno` = den, který stránka ukazovala: když ho mezitím změnila pletařka nebo dopravce, nic se nezapíše |
 | `POST /ucetnictvi/poptavky/:id/pletarky/:oid/upleteno` | Zapsat upleteno za pletařku (multipart, `fotky_kusu` a `fotky_stitku`) |
 | `POST /ucetnictvi/poptavky/:id/pletarky/:oid/fotky/:fid/smazat` | Smazat fotku hotového kusu, dokud pletařka nemá upleteno |
 | `POST /ucetnictvi/poptavky/:id/pletarky/:oid/doplnit` | Vrátit kus k doplnění (`text`, `videno`); text se kontroluje jako odpověď na dotaz (`potvrzeno`, `nalezy`) |
@@ -2084,7 +2084,9 @@ s rozepsaným textem se zeptá.
   a tlačítko Příze odeslaná, nic ale nezakážou;
 - u **hotové a zrušené poptávky** mluví rámeček jen o objednávce, která po ní
   zůstala otevřená (`krokUzavrene()`): u zrušené, že pořád platí a je potřeba ji
-  stornovat (zaplacenou i s vrácením peněz), u hotové, že ještě není vyřízená.
+  stornovat (zaplacenou i s vrácením peněz), a když je vyřízená nebo doručená, ať
+  se podívá, jestli kus nemá zákazník; u hotové, že ještě není vyřízená, čeká na
+  platbu, nebo se její balík vrací.
   Tlačítko Otevřít objednávku ji jen otevře. V seznamu má taková poptávka značku,
   upozornění nepřijde;
 - dotazy pletařek, které čekají na odpověď, pod zakázkou (níž, Dotazy
@@ -2550,8 +2552,7 @@ a napíše, co se stane. Když ho zavřete, nestane se nic.
    klepnutím zvětšíte.
    - Kus je v pořádku: pokračujte bodem 9.
    - Něco chybí: **Vrátit k doplnění…** a napište co. Pletařce to přijde e-mailem
-     tak, jak to napíšete. Fotky, které potom přidá, poznáte podle „Přibylo po
-     vrácení“.
+     tak, jak to napíšete. Fotky, které potom přidá, najdete na konci řady.
 9. **Pošlete kus zákazníkovi** tlačítkem **Poslat zákazníkovi**. Vznikne zásilka na
    jméno zákazníka a pletařce odejde e-mail „Kus můžete poslat“ s číslem zásilky
    a se štítkem. Balík zabalí a podá ona.
@@ -2590,13 +2591,16 @@ zapíšete za ni:
   Dostane e-mail, co s odměnou a s přízí, a vy hned vyberete jinou. U původní
   svítí „Čeká se na vrácení příze“, a když má kus hotový, „Čeká se na kus a zbytek
   příze“: až přijde, klepněte na **Příze je zpátky**.
+  Když už má balík číslo zásilky, napřed zásilku zrušte v Zásilkovně. Tlačítko se
+  na kartě objeví, jakmile to Zásilkovna nahlásí.
   Výměnu omylem vrátí **Vrátit zakázku téže pletařce**.
 - **Zákazník zakázku ruší.** Stornujte objednávku, a když zaplatil, vraťte mu
   peníze. Co teď pak nabídne **Zrušit poptávku** a pletařka dostane e-mail, že
-  zakázka končí a co bude s odměnou. Když zákazník odmítne dřív, než nabídku
-  schválí, přepněte poptávku tužkou na **Zrušená**. Pletařky, které čekají, i ta
-  vybraná dostanou e-mail. Zrušená poptávka objednávku nestornuje: dokud platí,
-  karta to nahoře připomíná.
+  zakázka končí a co bude s odměnou. Tu jí zaplaťte sami, karta ji u zrušené
+  zakázky nepřipomene. Když zákazník odmítne dřív, než nabídku schválí, přepněte
+  poptávku tužkou na **Zrušená**. Pletařky, které čekají, i ta vybraná dostanou
+  e-mail. Zrušená poptávka objednávku nestornuje: dokud platí, karta to nahoře
+  připomíná.
 - **Vybraná pletařka přestala spolupracovat**, nebo chce skončit úplně: hned ji
   v CRM přepněte na Nespolupracuje, nové poptávky jí přestanou chodit. Když
   zakázku dokončí, nic neměňte, jen závazné potvrzení, které jí ještě neodešlo,

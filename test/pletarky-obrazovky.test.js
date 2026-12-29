@@ -1586,7 +1586,7 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
     const nasledek = async (data) => (await radekBaliku(data)).zapsatCislo?.nasledek;
     assert.equal(await nasledek({}), 'Pletařka ho dostane, až poptávku přepnete na Poslat zákazníkovi.');
     assert.equal(await nasledek({ poptavka: { stav: 'poslat_zakaznikovi' } }), 'Pletařce hned odejde e-mail s tímhle číslem.');
-    assert.equal(await nasledek({ poptavka: { stav: 'odeslana_zakaznikovi' } }), '', 'kus už jede, číslo nepotřebuje');
+    assert.equal(await nasledek({ poptavka: { stav: 'odeslana_zakaznikovi' } }), 'Pletařce se nic nepošle. Jestli balík podává ona, pošlete jí číslo i štítek sami.');
 
     const napoveda = async (data) => (await radekBaliku(data)).napoveda;
     const NEUPLETENO = ' Pletařka ještě neoznámila, že má upleteno.';
@@ -2264,7 +2264,7 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
     assert.equal(await hlaska(x.p, chyba('fotky-chybi')), '⚠ Upleteno se nezapsalo. Přidejte aspoň jednu fotku hotového kusu.');
     assert.equal(await zapisUpleteno(x, { fotky_stitku: [stitek] }), chyba('fotky-chybi'), 'jen štítek nestačí');
     assert.equal(await zapisUpleteno(x, { fotky_kusu: [Buffer.from('%PDF-1.4 tohle fotka není'), prvni] }), chyba('fotky-nejde'));
-    assert.equal(await hlaska(x.p, chyba('fotky-nejde')), '⚠ Upleteno se nezapsalo, některou fotku nejde uložit. Nahrajte ji jako JPG nebo PNG. Když už taková je, zmenšete ji, třeba na polovinu. Ostatní fotky uložené jsou.');
+    assert.equal(await hlaska(x.p, chyba('fotky-nejde')), '⚠ Upleteno se nezapsalo, některou fotku nejde uložit, může být poškozená. Fotky, které vidíte dole u Hotového kusu, uložené jsou. Tu, která chybí, uložte znovu jako JPG, velkou zmenšete, a nahrajte ji.');
     assert.equal(await zapisUpleteno(x, { fotky_kusu: [druha, Buffer.alloc(21 * 1024 * 1024, 1)] }), chyba('fotky-velke'));
     assert.equal(await hlaska(x.p, chyba('fotky-velke')), '⚠ Upleteno se nezapsalo a žádná fotka se neuložila. Některá je moc velká, nejvýš může mít 20 MB.');
     let k = await kusNaKarte(x.p);
@@ -2416,7 +2416,7 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
     assert.equal(posledni, 'Zavolejte na 608 111 222.');
     assert.equal(await odesli(x.p, `/${x.o}/doplnit#pletarky`, { text: TEXT.replace('\n', '\r\n') }), ulozeno('doplnit'));
     assert.equal(await posli(x.p, cesta, { text: TEXT, videno: ted }), ulozeno('doplnit-stejne'));
-    assert.equal(await hlaska(x.p, ulozeno('doplnit-stejne')), '✓ Kus už je vrácený k doplnění, podruhé se nic neposlalo.');
+    assert.equal(await hlaska(x.p, ulozeno('doplnit-stejne')), '✓ Kus už je vrácený k doplnění se stejným textem, e-mail se znovu neposlal. Jestli ho pletařka nedostala, napište jí sami.');
     assert.equal((await radek(x.o)).doplnit_text, TEXT);
     assert.deepEqual((await historie(x.p, 'doplnit')).map(([text, , kdo]) => [text, kdo]), [['Kus vrácený pletařce k doplnění', u.vse.id], ['Kus vrácený pletařce k doplnění', u.vse.id]]);
 
@@ -2447,19 +2447,31 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
     assert.deepEqual([k.predano.den, k.prevzato.den, (await zaznam(x.p)).stav], [den(-2), null, 'odeslana_zakaznikovi']);
     assert.deepEqual((await historie(x.p, 'predano')).map(([, , kdo]) => kdo), [u.vse.id, u.vse.id]);
     assert.deepEqual((await historie(x.p, 'prevzato')).map(([text]) => text), [`Zákazník kus převzal ${ceskeDatum(DNES)}, zapsala obsluha`, 'Den převzetí kusu zákazníkem zrušený, zapsala obsluha']);
+
+    // Oba dny vyplněné spolu: zapíšou se oba, nebo žádný.
+    const oba = (co, telo) => posli(x.p, `pletarky/${x.o}/${co}`, telo);
+    assert.equal(await oba('predano', { dne: den(-1), videno: den(-2), druhy_dne: den(-3), druhy_videno: '' }), chyba('poradi-dnu'));
+    assert.equal(await oba('predano', { dne: den(-1), videno: den(-2), druhy_dne: DNES, druhy_videno: den(-3) }), chyba('zmenila-se'), 'druhý den mezitím někdo změnil');
+    k = await kusNaKarte(x.p);
+    assert.deepEqual([k.predano.den, k.prevzato.den], [den(-2), null]);
+    assert.equal(await oba('predano', { dne: den(-1), videno: den(-2), druhy_dne: DNES, druhy_videno: '' }), ulozeno('dny'));
+    assert.equal(await hlaska(x.p, ulozeno('dny')), '✓ Oba dny jsou zapsané.');
+    assert.equal(await oba('prevzato', { dne: den(-1), videno: DNES, druhy_dne: den(-3), druhy_videno: den(-1) }), ulozeno('dny'));
+    k = await kusNaKarte(x.p);
+    assert.deepEqual([k.predano.den, k.prevzato.den], [den(-3), den(-1)]);
     const drive = await potvrzena({ poptavka: { stav: 'prize_odeslana' }, upleteno_at: cas(-2) });
     assert.equal(await posli(drive.p, `pletarky/${drive.o}/predano`, { dne: DNES }), chyba('zmenila-se'), 'kus ještě nesmí k zákazníkovi');
 
     // Zakázka skončila, odměna se z těch dnů počítá pořád.
     await sql`UPDATE poptavky SET stav = 'hotova' WHERE id = ${x.p.id}`;
-    assert.equal(await zapis('prevzato', DNES), ulozeno('den'));
+    assert.equal(await zapis('prevzato', DNES, den(-1)), ulozeno('den'));
     assert.deepEqual([(await kusNaKarte(x.p)).prevzato.den, (await zaznam(x.p)).stav], [DNES, 'hotova']);
     const zrus = async ({ p, o }) => {
       await sql`UPDATE poptavky SET stav = 'zrusena' WHERE id = ${p.id}`;
       await sql`UPDATE poptavky_pletarky SET stav = 'zrusena', rozhodnuto_at = NOW() WHERE id = ${o}`;
     };
     await zrus(x);
-    assert.equal(await zapis('predano', den(-1), den(-2)), ulozeno('den'));
+    assert.equal(await zapis('predano', den(-1), den(-3)), ulozeno('den'));
     assert.equal(await hlaska(x.p, ulozeno('den')), '✓ Den je zapsaný.');
     assert.deepEqual([prazskeDatum((await radek(x.o)).predano_at), (await zaznam(x.p)).stav], [den(-1), 'zrusena']);
     await zrus(drive);
@@ -2588,7 +2600,7 @@ describe('zakázka na kartě: databáze a server', { skip: PRESKOCIT }, () => {
     const stitekPdf = async (x, kdo = u.vse) => { const res = await kdo.get(`${x.p.url}/stitek`); return [res.status, (await res.text()).split(':')[0]]; };
     const NENI = [404, 'Štítek nenalezen'];
     // Server nemá heslo do Zásilkovny: dál než ke stažení štítku se test nedostane.
-    const STAHUJE = [502, 'Štítek se nepodařilo stáhnout'];
+    const STAHUJE = [502, 'Štítek se nepodařilo stáhnout. Zkuste to za chvíli. Když jste zásilku založili jinde než v našem účtu Zásilkovny, stáhněte ho tam.'];
     const x = await kPodani({ poptavka: { stav: 'poslat_zakaznikovi', vyrizuje: u.bezObjednavek.id }, objednavka: { tracking_number: CISLO_ZASILKY } });
     assert.deepEqual(await stitekPdf(x), STAHUJE);
     assert.deepEqual(await stitekPdf(x, u.bezObjednavek), STAHUJE);

@@ -377,8 +377,8 @@ export const jeNaCeste = (z) => z.predano_at !== null || z.stav_poptavky === 'od
  */
 export const odeselDriv = (z) => balikNeseKus(z) && !z.cislo_rucne && cisloObjednavky(z) !== ''
   && z.stav_poptavky !== 'poslat_zakaznikovi' && !UZAVRENE.includes(z.stav_poptavky) && !jeNaCeste(z)
-  && (prevzalDopravce(z) || (!z.packet_status && z.order_status === VYRIZENA
-    && !z.zpravy?.some((m) => m.druh === 'kod' && m.klic === cisloObjednavky(z))));
+  && !z.zpravy?.some((m) => m.druh === 'kod' && m.klic === cisloObjednavky(z))
+  && (prevzalDopravce(z) || (!z.packet_status && z.order_status === VYRIZENA));
 
 /** Číslo zásilky, ve které jde hotový kus zákazníkovi, nebo ''. Když v balíku objednávky není, je to číslo zapsané obsluhou. */
 export const cisloKusu = (z) => {
@@ -721,11 +721,18 @@ const klicZrusene = (z) => `zrusena-zasilka:${normalizujCisloZasilky(z.tracking_
 function krokNaCeste(z, now) {
   const kod = 'na-ceste';
   if (kdyPrevzal(z)) return { kod, text: 'Zákazník balík převzal. Označte poptávku jako Hotovou.' };
-  if (vraciSe(z)) return { kod, text: 'Balík se od zákazníka vrací.', naliehave: true, klicPripominky: 'vraceny' };
+  if (vraciSe(z)) {
+    return {
+      kod, text: 'Balík se od zákazníka vrací. Domluvte se s ním, a když kus pošlete znovu, zapište nové číslo zásilky.',
+      naliehave: true, klicPripominky: `vraceny:${normalizujCisloZasilky(z.tracking_number)}`,
+    };
+  }
   if (nemaDopravce(z) && z.packet_status === 'cancelled') {
     return {
       kod, text: 'Zásilkovna zásilku zrušila. Když kus ještě neodešel, smažte den předání, vraťte poptávku na Poslat zákazníkovi a zapište číslo nové zásilky, pletařce odejde samo. Když ho poslala jinak, zapište na kartě, kdy ho zákazník převzal.',
-      naliehave: true, tlacitko: ZAPSAT_CISLO, klicPripominky: klicZrusene(z),
+      // V dřívějším stavu karta řádek Balík nemá a číslo zapsat nejde.
+      naliehave: true, tlacitko: [...PRED_POSLANIM, 'poslat_zakaznikovi', 'odeslana_zakaznikovi'].includes(z.stav_poptavky) ? ZAPSAT_CISLO : null,
+      klicPripominky: klicZrusene(z),
     };
   }
   const neznama = krokNezname(z, kod, z.predano_at, now);
@@ -739,12 +746,13 @@ function krokNaCeste(z, now) {
   }
   // Číslo zapsané až po předání (nová zásilka místo vrácené, opravený překlep) počítá znovu.
   const den = z.predano_at ?? (balikNeseKus(z) ? z.packet_status_at : null);
-  const od = den && balikNeseKus(z) && z.cislo_od > den ? z.cislo_od : den;
+  const noveCislo = Boolean(den) && balikNeseKus(z) && z.cislo_od > den;
+  const od = noveCislo ? z.cislo_od : den;
   const uz = (dnu) => Boolean(od) && prazskeDatum(now) >= pridejDny(prazskeDatum(od), dnu);
   if (nemaDopravce(z)) {
     const dlouho = uz(NEPODANY_PO_DNECH);
     return {
-      kod, text: 'Zásilkovna balík zatím nemá. Zeptejte se pletařky, jestli ho podala. Když kus poslala jinak, zapište na kartě, kdy ho zákazník převzal.',
+      kod, text: `Zásilkovna balík zatím nemá. ${noveCislo ? 'Podejte ho, nebo se zeptejte' : 'Zeptejte se'} pletařky, jestli ho podala. Když kus poslala jinak, zapište na kartě, kdy ho zákazník převzal.`,
       naliehave: dlouho, klicPripominky: dlouho && `nema:${cisloObjednavky(z)}`,
     };
   }
@@ -752,8 +760,12 @@ function krokNaCeste(z, now) {
     return {
       kod, text: balikNeseKus(z) && (cisloObjednavky(z) || !z.osloveni_id) ? `Zákazník balík nepřevzal ani po ${NEDORUCENY_PO_DNECH} dnech.`
         : 'Zjistěte, jestli zákazník balík převzal, a zapište ten den na kartě.',
-      naliehave: true, klicPripominky: 'nedoruceny',
+      naliehave: true, klicPripominky: ['nedoruceny', cisloKusu(z)].filter(Boolean).join(':'),
     };
+  }
+  // Zásilka založená místo vrácené nebo zrušené: dopravce o ní ještě nic neřekl a pletařce její číslo neodešlo.
+  if (noveCislo && !z.packet_status) {
+    return { kod, text: `Nové číslo zásilky je zapsané, čekáme, až balík převezme Zásilkovna.${z.osloveni_id ? ' Jestli ho podává pletařka, pošlete jí číslo i štítek.' : ''}` };
   }
   return { kod, text: 'Balík je na cestě k zákazníkovi.' };
 }
@@ -815,7 +827,7 @@ function krokBaliku(z, now) {
   const data = {
     cislo: z.cislo, coUplest: z.zadani.coUplest, zasilka: cislo, upleteno: z.upleteno_at !== null,
     stitek: z.stitek_v_emailu && balikNeseKus(z), bezIco: !z.ico, odkaz: adresaZakazky(z),
-    jineCislo: z.zpravy.some((m) => m.klic !== cislo && mohloOdejitCislo(m)), ...oVyplate(z), fakturaKam: z.faktury_email,
+    jineCislo: z.zpravy.some((m) => m.klic.split('|')[0] !== cislo && mohloOdejitCislo(m)), ...oVyplate(z), fakturaKam: z.faktury_email,
   };
   return {
     kod: 'kod-neodesel', zprava: { druh: 'kod', klic: cislo, data },
@@ -959,6 +971,12 @@ function poznamkaRucne(z) {
     : 'Zakázka běžela už před zavedením závazných potvrzení. Poslat ho můžete ručně.';
 }
 
+/**
+ * Je zakázka za závazným potvrzením? I kus, na který pletařka má přízi, který dodělala
+ * nebo předala: když obsluha vrátí stav na Objednaná, potvrzení se neposílá znovu.
+ */
+export const vyrabiSe = (z) => Boolean(z.potvrzeno_at || jeRucne(z) || z.prize_prijata_dne || z.upleteno_at || z.doplnit_text || z.predano_at || kdyPrevzal(z));
+
 function najdiKrok(z, now, smiOdmeny) {
   if (z.order_status === STORNO) {
     return {
@@ -970,36 +988,49 @@ function najdiKrok(z, now, smiOdmeny) {
     if (jeNaCeste(z)) return krokNaCeste(z, now);
     // Balík už jde k zákazníkovi, pletařku není komu vybírat.
     if (z.stav_poptavky === 'poslat_zakaznikovi' && balikNeseKus(z)) {
-      return cisloKusu(z) ? { kod: 'podani', text: 'Balík zákazníkovi je podaný, čekáme, až ho převezme dopravce.' }
-        : { kod: 'balik', naliehave: true, ...procNeniBalik(z, now) };
+      const cislo = cisloKusu(z);
+      if (!cislo) return { kod: 'balik', naliehave: true, ...procNeniBalik(z, now) };
+      const od = prazskeDatum(z.cislo_od);
+      return od && prazskeDatum(now) >= pridejDny(od, NEPODANY_PO_DNECH)
+        ? { kod: 'podani', text: `Balík zákazníkovi je podaný od ${ceskeDatum(od)} a dopravce ho ještě nemá. Zkontrolujte, kde je.`, naliehave: true, klicPripominky: `nepodano:${cislo}` }
+        : { kod: 'podani', text: 'Balík zákazníkovi je podaný, čekáme, až ho převezme dopravce.' };
     }
     return {
       kod: 'bez-pletarky', text: 'Zakázka je zaplacená a nemá pletařku. Vyberte ji, a když není z koho, poptávku rozešlete.',
       naliehave: true, klicPripominky: 'bez-pletarky',
     };
   }
-  return z.potvrzeno_at || jeRucne(z) ? krokVyroby(z, now, smiOdmeny) : krokPotvrzeni(z, now);
+  return vyrabiSe(z) ? krokVyroby(z, now, smiOdmeny) : krokPotvrzeni(z, now);
 }
 
 /**
  * Uzavřená poptávka, jejíž objednávka v e-shopu zůstala otevřená. U zrušené pořád
- * platí a zákazník čeká na kus, který nikdo neplete. U hotové se sama nevyřídila,
- * protože kus jel mimo její balík, a příze zůstává ve skladu rezervovaná. Jen
- * říká, co udělat na detailu objednávky. Jinak null, je hotovo.
+ * platí a zákazník čeká na kus, který nikdo neplete. Když je vyřízená nebo její
+ * balík převzal, kus už mít může a storno by bylo omylem: rozhodne obsluha. Odměnu
+ * u zrušené zakázky nic jiného nepřipomene. U hotové se objednávka sama nevyřídila,
+ * protože kus jel mimo její balík, balík se vrací nebo není zaplacená, a příze
+ * zůstává ve skladu rezervovaná. Jen říká, co udělat. Jinak null, je hotovo.
  */
 function krokUzavrene(z) {
   if (!z.order_id || z.order_status === STORNO) return null;
+  const vraciSe = balikNeseKus(z) && STAVY_ZPET.includes(z.packet_status);
   if (z.stav_poptavky === 'zrusena') {
+    const muzeHoMit = !vraciSe && (z.order_status === VYRIZENA || (balikNeseKus(z) && z.prevzato_at));
     return {
       kod: 'objednavka-plati', naliehave: true,
-      text: z.zaplaceno_at ? `Objednávka ${z.order_number} je zaplacená a pořád platí. Stornujte ji a vraťte zákazníkovi peníze.`
+      text: muzeHoMit ? `Když má zákazník kus u sebe, zkontrolujte, že pletařka dostala odměnu, a přepněte poptávku na Hotová. Když kus nemá, stornujte objednávku ${z.order_number} a vraťte mu, co zaplatil a ještě nemá zpátky.`
+        : z.zaplaceno_at ? `Objednávka ${z.order_number} je zaplacená a pořád platí. Stornujte ji a vraťte zákazníkovi peníze.`
         : `Objednávka ${z.order_number} pořád platí. Stornujte ji.`,
     };
   }
   if (z.order_status === VYRIZENA) return null;
+  // Platbu zná jen objednávka z nabídky, u připojené ručně je zaplaceno_at prázdné vždycky.
+  const cekaNaPlatbu = z.nabidka_id && z.payment_method === 'Bankovní převod' && !z.zaplaceno_at;
   return {
     kod: 'objednavka-nevyrizena', naliehave: true,
-    text: `Objednávka ${z.order_number} ještě není vyřízená. Otevřete ji a přepněte na Vyřízena.`,
+    text: vraciSe ? `Balík objednávky ${z.order_number} se od zákazníka vrací. Domluvte se s ním, a když kus nechce, objednávku stornujte.`
+      : cekaNaPlatbu ? `Objednávka ${z.order_number} čeká na platbu. Když zákazník zaplatil, přepněte její zálohovou fakturu na Zaplacena a objednávku na Vyřízena.`
+      : `Objednávka ${z.order_number} ještě není vyřízená. Otevřete ji a přepněte na Vyřízena.`,
   };
 }
 
