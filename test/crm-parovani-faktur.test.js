@@ -115,7 +115,7 @@ describe('Párování faktur k firmě podle IČO a DIČ', { skip: PRESKOCIT_ARES
     assert.equal(await firmaFaktury('f'), null, 'jiné IČO se nepáruje');
 
     const html = await (await api.get(res.headers.get('location'))).text();
-    assert.match(html, /✓ Uloženo\. K firmě se přiřadily dřívější faktury \(vydané i přijaté\) se stejným IČO nebo DIČ: 4/);
+    assert.match(html, /✓ Uloženo\. K firmě se přiřadily její dřívější faktury \(vydané i přijaté\): 4/);
     assert.match(html, new RegExp(`href="${await verejna(sql, `/crm/firmy/${id}`)}\\?tab=faktury"`));
   });
 
@@ -154,7 +154,7 @@ describe('Párování faktur k firmě podle IČO a DIČ', { skip: PRESKOCIT_ARES
       const html = await (await api.get(await verejna(sql, `/crm/firmy/${id}?saved=1&sparovano=${encodeURIComponent(hodnota)}`))).text();
       assert.match(html, /✓ Uloženo/);
       if (hodnota === '<b>5</b>') assert.doesNotMatch(html, /<b>5<\/b>/, 'do stránky jde jen číslo');
-      else assert.doesNotMatch(html, /se stejným IČO nebo DIČ:/, `?sparovano=${hodnota}`);
+      else assert.doesNotMatch(html, /dřívější faktury/, `?sparovano=${hodnota}`);
     }
   });
 
@@ -218,13 +218,13 @@ describe('Párování faktur k firmě podle IČO a DIČ', { skip: PRESKOCIT_ARES
     const vysledek = await sparujFaktury(sql);
     assert.ok(vysledek.podleIco >= 2 && vysledek.podleDic >= 2, JSON.stringify(vysledek));
     assert.ok(vysledek.vydanych >= 2 && vysledek.prijatych >= 2, JSON.stringify(vysledek));
-    assert.equal(vysledek.celkem, vysledek.podleIco + vysledek.podleDic);
+    assert.equal(vysledek.celkem, vysledek.podleIco + vysledek.podleDic + vysledek.podleNazvu);
     assert.equal(vysledek.celkem, vysledek.vydanych + vysledek.prijatych);
     assert.equal(await firmaFaktury('r'), sIco);
     assert.equal(await firmaFaktury('s'), sDic);
     assert.equal(await firmaFaktury('r2'), sIco);
     assert.equal(await firmaFaktury('s2'), sDic);
-    assert.deepEqual(await sparujFaktury(sql, { firmaId: sDic }), { podleIco: 0, podleDic: 0, celkem: 0, vydanych: 0, prijatych: 0 }, 'podruhé nic');
+    assert.deepEqual(await sparujFaktury(sql, { firmaId: sDic }), { podleIco: 0, podleDic: 0, podleNazvu: 0, celkem: 0, vydanych: 0, prijatych: 0 }, 'podruhé nic');
   });
 
   test('nová faktura bez IČO dostane firmu podle DIČ', async () => {

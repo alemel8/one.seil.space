@@ -39,7 +39,17 @@
 </div>
 
 <% if (saved) { %>
-<div data-hlaska class="jen-zobrazeni" style="background:#dcfce7;color:#166534;border:1px solid #bbf7d0;padding:10px 16px;border-radius:8px;margin-bottom:16px;">✓ Uloženo<% if (locals.sparovano) { %>. K firmě se přiřadily dřívější faktury (vydané i přijaté) se stejným IČO nebo DIČ: <%= sparovano %> (<a href="/crm/firmy/<%= company.id %>?tab=faktury" style="color:inherit">záložka Faktury</a>).<% } %></div>
+<div data-hlaska class="hlaska hlaska-ok jen-zobrazeni" role="status">✓ Uloženo<% if (sparovano) { %>. K firmě se přiřadily její dřívější faktury (vydané i přijaté): <%= sparovano %> (<a href="/crm/firmy/<%= company.id %>?tab=faktury" style="color:inherit">záložka Faktury</a>)<% } %><% if (doplneno) { %>. Chybějící DIČ nebo adresa se doplnily do přijatých faktur: <%= doplneno %><% } %><% if (prepsano) { %>. DIČ se přepsalo na přijatých fakturách: <%= prepsano %><% } %></div>
+<% } %>
+
+<% if (jineDic.length) { %>
+<div class="hlaska hlaska-varovani jen-zobrazeni" data-jine-dic>
+  Jiné DIČ než firma mají přijaté faktury, které ještě neodešly do POHODY:
+  <% jineDic.slice(0, 12).forEach((f, i) => { %><%= i ? ', ' : '' %><a href="/ucetnictvi/prijate-faktury/<%= f.id %>" class="mono" style="color:inherit;"><%= f.internal_number || f.number %></a> (<%= f.supplier_dic %>)<% }) %><% if (jineDic.length > 12) { %> a dalších <%= jineDic.length - 12 %><% } %>.
+  <form method="post" action="/crm/firmy/<%= company.id %>/dic-do-faktur" style="margin-top:8px;" data-potvrdit="Přepište ho jen tehdy, když bylo na fakturách špatně. Po vstupu firmy do skupiny DPH platí na starších dokladech dál původní DIČ." data-potvrdit-nadpis="Přepsat DIČ na <%= dicFirmy %>?" data-potvrdit-ano="Přepsat">
+    <button type="submit" class="btn btn-outline btn-sm">Přepsat na <%= dicFirmy %></button>
+  </form>
+</div>
 <% } %>
 
 <% if (locals.chyba) { %>
@@ -83,7 +93,10 @@
         <%- include('../../includes/pole', { pole: { label: 'Typ', name: 'company_type', typ: 'select', value: company.company_type || 'Zákazník', moznosti: ['Zákazník', 'Dodavatel', 'Partner', 'Jiný'], trida: 'jen-upravy' } }) %>
         <%- include('../../includes/pole', { pole: { label: 'Stav', name: 'company_status', value: company.company_status, trida: 'jen-upravy' } }) %>
         <%- include('../../includes/pole', { pole: { label: 'IČO', name: 'ico', value: company.ico, tridaHodnoty: 'pole-mono' } }) %>
-        <%- include('../../includes/pole', { pole: { label: 'DIČ', name: 'dic', value: company.dic, tridaHodnoty: 'pole-mono' } }) %>
+        <% const spatneDic = company.dic && !dicFirmy; %>
+        <%- include('../../includes/pole', { pole: { label: 'DIČ', name: 'dic', value: company.dic, tridaHodnoty: spatneDic ? 'pole-mono pole-varovani' : 'pole-mono',
+          zobraz: spatneDic ? `${company.dic} ⚠ do faktur se nepropíše` : undefined,
+          hint: 'S předponou státu, např. CZ12345678. Do přijatých faktur, kde chybí, se propíše samo.' } }) %>
         <%- include('../../includes/pole', { pole: { label: 'Právní forma', name: 'legal_form', value: company.legal_form, styl: 'grid-column:1/-1' } }) %>
         <%- include('../../includes/pole', { pole: { label: 'Spisová značka', name: 'registration_info', value: company.registration_info, tridaHodnoty: 'pole-mono' } }) %>
         <%- include('../../includes/pole', { pole: { label: 'Datum vzniku', name: 'founded_date', typ: 'date', value: company.founded_date } }) %>

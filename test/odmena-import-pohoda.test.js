@@ -64,6 +64,7 @@ describe('import z POHODY a odměny', { skip: PRESKOCIT }, () => {
     await symlink(path.join(STROM, 'scripts/lib'), path.join(slozka, 'scripts/lib'));
     for (const s of ['scripts/import-faktury-xlsx.js', 'src/doklad-odmeny.js']) await copyFile(path.join(STROM, s), path.join(slozka, s));
     await writeFile(path.join(slozka, 'src/parovani-faktur.js'), 'export const sparujFaktury = async () => ({ celkem: 0, podleIco: 0, podleDic: 0 });\n');
+    await writeFile(path.join(slozka, 'src/udaje-dodavatele.js'), 'export const propisUdaje = async () => [];\n');
     await writeFile(path.join(slozka, 'import/FAvyd.xlsx'), sesit([{ Číslo: '' }]));
   });
   after(async () => {

@@ -8,15 +8,16 @@
 // a dodavatel, od kterého chodily faktury, ve Firmách chyběl.
 //
 // Pravidla:
-// - Firma se hledá podle IČO (ico_klic), bez IČO podle DIČ (firmaPodleDic).
-//   Mají-li stejné IČO dvě firmy, faktura žádnou nedostane: nejde poznat, ke
-//   které patří. Faktura, která už firmu má, ji nemění.
+// - Firma se hledá podle IČO (ico_klic), bez českého IČO podle DIČ a bez obojího
+//   podle názvu (sparujFaktury): potvrzení o platbě od zahraniční služby DIČ
+//   dodavatele nemívá. Mají-li stejné IČO dvě firmy, faktura žádnou nedostane:
+//   nejde poznat, ke které patří. Faktura, která už firmu má, ji nemění.
 // - Založit firmu jde jen z ARES, tedy jen s platným českým IČO. Zahraniční
 //   dodavatel bez IČO (Meta, Google) se nezakládá, faktura se k němu přiřadí,
 //   až ho někdo do Firem přidá (párování po uložení firmy).
-// - Na faktuře se z ARES doplní jen prázdné údaje: DIČ a adresa jako celek
-//   (jen když ulice, město i PSČ chybí). Název dodavatele zůstává z dokladu.
-//   Když ARES neodpoví, poslouží údaje firmy v CRM.
+// - Na faktuře se doplní jen prázdné údaje (chybejiciUdaje v
+//   src/udaje-dodavatele.js) z ARES, a když neodpoví nebo DIČ nemá, z firmy
+//   v CRM. Název dodavatele zůstává z dokladu.
 // - Vlastní IČO (z Nastavení firmy) se přeskočí: to vytěžení spletlo
 //   odběratele s dodavatelem a ARES by na fakturu dal nás.
 // - Existující firmu to nemění (typ, údaje). Založení hlídá zámek na IČO,
@@ -25,7 +26,8 @@
 
 import { generateId } from './db.js';
 import { nactiFirmu, normalizujIco } from './ares.js';
-import { firmaPodleDic, sparujFakturyFirmy } from './parovani-faktur.js';
+import { sparujFaktury } from './parovani-faktur.js';
+import { chybejiciUdaje, udajeDoFaktur } from './udaje-dodavatele.js';
 
 /** Zdroj firmy založené z přijaté faktury (crm_companies.source, migrace 035). */
 export const ZDROJ_FIRMY = 'Přijatá faktura';
@@ -64,7 +66,7 @@ async function firmaPodleIco(tx, ico) {
  */
 export async function doplnDodavatele(sql, invoiceId, { log = null, uzivatelId = null, nacti = nactiFirmu } = {}) {
   const [f] = await sql`
-    SELECT id, supplier_ico, supplier_dic, supplier_address, supplier_city, supplier_zip, crm_company_id
+    SELECT id, supplier, supplier_ico, supplier_dic, supplier_address, supplier_city, supplier_zip, supplier_country, crm_company_id
       FROM accounting_invoices WHERE id = ${invoiceId} AND type = 'received'`;
   if (!f) return { firmaId: null, zalozena: false, ares: false, doplneno: [], duvod: 'faktura' };
 
@@ -83,7 +85,7 @@ export async function doplnDodavatele(sql, invoiceId, { log = null, uzivatelId =
     if (ares && (normalizujIco(ares.udaje?.ico) !== ico || prazdne(ares.udaje?.name))) ares = null;
   }
 
-  // Firma: ta, kterou faktura má, jinak podle IČO, podle DIČ, nebo nová z ARES.
+  // Firma: ta, kterou faktura má, jinak podle IČO nebo nová z ARES, bez IČO podle DIČ nebo názvu.
   let firmaId = f.crm_company_id;
   let zalozena = false;
   if (!firmaId && ico) {
@@ -107,26 +109,15 @@ export async function doplnDodavatele(sql, invoiceId, { log = null, uzivatelId =
       return id;
     });
   }
-  if (!firmaId && !ico && !prazdne(f.supplier_dic)) {
-    firmaId = await firmaPodleDic(sql, { dic: f.supplier_dic, ico: f.supplier_ico || '' });
+  if (!firmaId && !ico) {
+    await sparujFaktury(sql, { fakturaId: f.id });
+    [{ crm_company_id: firmaId }] = await sql`SELECT crm_company_id FROM accounting_invoices WHERE id = ${f.id}`;
   }
 
-  // Prázdné údaje faktury: z ARES, bez něj z firmy v CRM.
-  let zdroj = ares?.udaje ?? null;
-  if (!zdroj && firmaId) {
-    [zdroj] = await sql`SELECT dic, address, city, zip, country FROM crm_companies WHERE id = ${firmaId}`;
-  }
-  const zmeny = {};
-  if (zdroj) {
-    if (prazdne(f.supplier_dic) && !prazdne(zdroj.dic)) zmeny.supplier_dic = zdroj.dic;
-    if (prazdne(f.supplier_address) && prazdne(f.supplier_city) && prazdne(f.supplier_zip)
-        && (!prazdne(zdroj.address) || !prazdne(zdroj.city))) {
-      Object.assign(zmeny, {
-        supplier_address: zdroj.address || '', supplier_city: zdroj.city || '', supplier_zip: zdroj.zip || '',
-        ...(prazdne(zdroj.country) ? {} : { supplier_country: zdroj.country }),
-      });
-    }
-  }
+  // Prázdné údaje faktury: z ARES, bez něj z firmy v CRM. DIČ z ní i tehdy, když ho ARES nemá.
+  const [firma] = firmaId ? await sql`SELECT dic, address, city, zip, country FROM crm_companies WHERE id = ${firmaId}` : [];
+  const zdroj = ares ? { ...ares.udaje, dic: ares.udaje.dic || firma?.dic } : firma;
+  const zmeny = zdroj ? chybejiciUdaje(f, zdroj) : {};
 
   if (Object.keys(zmeny).length || (firmaId && !f.crm_company_id)) {
     // Sloupec bez změny zůstane, jak je v databázi (NULL = beze změny).
@@ -145,7 +136,7 @@ export async function doplnDodavatele(sql, invoiceId, { log = null, uzivatelId =
 
   // Nová firma si vezme i dřívější doklady téhož IČO (vydané i přijaté).
   if (zalozena) {
-    try { await sparujFakturyFirmy(sql, firmaId); }
+    try { await udajeDoFaktur(sql, firmaId); }
     catch (err) { log?.error?.({ err, firmaId }, 'párování faktur k firmě založené z přijaté faktury'); }
     log?.info?.({ invoiceId, firmaId, ico }, 'firma dodavatele založena z přijaté faktury');
   }
