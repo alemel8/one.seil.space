@@ -790,6 +790,7 @@
           <% if (u.dny.predano) { %><%- include('../../includes/pletarky-dny', { dny: u.dny, cesta: `${url}/pletarky/${o.id}`, trida: 'btn-ghost', stav: 'skoncila' }) %><% } %>
         </div>
         <% } %>
+        <% if (u.odmena) { %><%- include('../../includes/pletarky-odmena', { odmena: u.odmena, nadpis: false, odkaz: true }) %><% } %>
         <% if (lzeVybrat || lzeProdlouzit || lzeZnovu || lzeOdpovedet) { %>
         <div class="pop-osloveni-akce">
           <% if (lzeProdlouzit) { %>
@@ -922,7 +923,7 @@
 <%- include('../../includes/styl-dokladu') %>
 <% if (kartaPletarek) { %>
 <style>
-/* Zakázka vybrané pletařky: pruh kroků, Co teď, balík zákazníkovi, fotky kusu a Další možnosti (includes/pletarky-zakazka.ejs). */
+/* Zakázka vybrané pletařky: pruh kroků, Co teď, balík zákazníkovi, odměna, fotky kusu a Další možnosti (includes/pletarky-zakazka.ejs). */
 .pop-zakazka { display: flex; flex-direction: column; gap: 12px; font-size: 13.5px; }
 .pop-kroky { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; font-size: 12.5px; }
 .pop-kroky li { padding-top: 6px; border-top: 4px solid var(--border-strong); color: var(--text-muted); }
@@ -931,7 +932,7 @@
 .pop-co-ted { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid var(--border); border-left: 4px solid var(--ton-info-text); border-radius: 8px; }
 .pop-co-ted-hned { border-left-color: var(--ton-varovani-text); }
 .pop-co-ted-text { font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
-.pop-balik, .pop-kus { display: flex; flex-direction: column; gap: 6px; line-height: 1.5; overflow-wrap: anywhere; }
+.pop-balik, .pop-odmena, .pop-kus { display: flex; flex-direction: column; gap: 6px; line-height: 1.5; overflow-wrap: anywhere; }
 .pop-balik-cislo a { color: var(--link); }
 .pop-zakazka form[data-dlouhe] [type="submit"]:disabled { opacity: .6; cursor: progress; }
 .pop-osloveni-udaje { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }

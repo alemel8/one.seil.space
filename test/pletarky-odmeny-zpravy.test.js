@@ -33,7 +33,7 @@ import { ceskeDatum, prazskeDatum } from '../src/prazsky-cas.js';
 const PENEZENKA = 'https://www.na-miru-test.cz/muj-ucet/penezenka';
 const NEVYPLNILA = 'Pletařka ještě nevyplnila, kam peníze poslat.';
 const DOMLUVTE = 'Domluvte se na části odměny a schvalte ji.';
-const PREDANI = 'Zapište, kdy pletařka kus předala.';
+const PREDANI = 'Zapište, kdy pletařka kus předala, nebo kdy ho zákazník převzal.';
 const NESEDI = 'Pletařka píše, že v dokladu něco nesedí.';
 const OVERTE = 'Faktura je vedená jako zaplacená, platba v bance ale chybí. Než zaplatíte, ověřte, jestli peníze už neodešly.';
 const ZMENILA_UCET = 'Pletařka mezitím změnila číslo účtu. Ověřte ho s ní, zrušte doklad a schvalte odměnu znovu.';

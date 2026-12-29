@@ -6,15 +6,16 @@
 
     include('./pletarky-dny', { dny, cesta, trida, stav })
 
-  dny      { predano, prevzato, prevzalPodle } z dnyKusu() v src/pletarky-karta.js
+  dny      { predano, prevzato, prevzalPodle, odmena } z dnyKusu() v src/pletarky-karta.js
   cesta    adresa zakázky (…/pletarky/:oid)
   trida    vzhled tlačítka
   stav     'posune' = zapsaný den přepne poptávku na Odeslaná zákazníkovi, 'zustane' = nepřepne,
            'skoncila' = hotová poptávka nebo zakázka, kterou už pletařka nemá
 %>
 <%
-  const { predano, prevzato, prevzalPodle } = dny;
-  const potom = 'Podle toho dne se počítá, do kdy zaplatit odměnu. ' + {
+  // Když už je o odměně rozhodnuto, otázka to řekne místo toho, co se z dne spočítá.
+  const { predano, prevzato, prevzalPodle, odmena } = dny;
+  const potom = (odmena ? odmena.zapsat : 'Podle toho dne se počítá, do kdy zaplatit odměnu.') + ' ' + {
     posune: 'Stav poptávky se změní na Odeslaná zákazníkovi. ', zustane: '', skoncila: 'Stav poptávky se nezmění. ',
   }[stav] + 'Pletařce ani zákazníkovi nic neodejde.';
   // Den, který hlásí Zásilkovna, platí i bez zápisu: mazat u něj není co.
@@ -26,15 +27,14 @@
     <%- include('./pletarky-den', {
       adresa: cesta + '/predano', den: predano.den, od: predano.od, dokdy: predano.do, nePred: null, nePo: prevzato.den,
       popisek: 'Pletařka kus předala dopravci dne', napoveda: '', otazka: 'Zapsat, kdy pletařka kus předala? ' + potom,
-      smazat: 'Smazat den, kdy pletařka kus předala? Do kdy zaplatit odměnu se pak spočítá jen z převzetí zákazníkem. Stav poptávky se nezmění.',
+      smazat: `Smazat den, kdy pletařka kus předala? ${odmena ? odmena.smazat : 'Do kdy zaplatit odměnu se pak spočítá jen z převzetí zákazníkem.'} Stav poptávky se nezmění.`,
     }) %>
     <%- include('./pletarky-den', {
       adresa: cesta + '/prevzato', den: prevzato.den, od: prevzato.od, dokdy: prevzato.do, nePred: predano.den, nePo: null,
       popisek: 'Zákazník kus převzal dne', otazka: 'Zapsat, kdy zákazník kus převzal? ' + potom,
       napoveda: !prevzalPodle ? '' : `Podle Zásilkovny ho převzal ${ceskeDatum(prevzalPodle)}.${odDopravce ? '' : ' Jiný den zapište, jen když víte, že to bylo jinak.'}`,
-      smazat: odDopravce ? '' : 'Smazat den, kdy zákazník kus převzal? '
-        + (prevzalPodle ? `Zůstane den podle Zásilkovny, ${ceskeDatum(prevzalPodle)}.` : 'Do kdy zaplatit odměnu se pak spočítá jen z předání.')
-        + ' Stav poptávky se nezmění.',
+      smazat: odDopravce ? '' : ['Smazat den, kdy zákazník kus převzal?', prevzalPodle && `Zůstane den podle Zásilkovny, ${ceskeDatum(prevzalPodle)}.`,
+        odmena ? odmena.smazat : !prevzalPodle && 'Do kdy zaplatit odměnu se pak spočítá jen z předání.', 'Stav poptávky se nezmění.'].filter(Boolean).join(' '),
     }) %>
   </div>
 </details>

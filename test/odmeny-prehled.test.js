@@ -20,11 +20,12 @@ import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze } from './pomocnici/server.js';
 import { DNES, IBAN, ICO, JINY_IBAN, JINY_UCET, NOW, S_VYUCTOVANIM, UCET, UDAJE, den, kdy, odmenyKTestu } from './pomocnici/odmeny.js';
 import {
-  VETY_NEPLATIT, coSOdmenou, datum, kc, nactiOdmenu, odkazDoBanky, odmenyKVyplate, pevne, platbyNavic, platbyZaZrusene, procNeplatit, ukonceneOdmeny,
+  coSOdmenou, datum, kc, nactiOdmenu, odkazDoBanky, odmenyKVyplate, pevne, platbyNavic, platbyZaZrusene, ukonceneOdmeny,
   vetaJinehoUctu, vetaPlateb, vetaPlatebZaZrusene, vetaPrehledu, vyplaceneOdmeny, zakazkyKeSchvaleni, zaplaceneSNesouhlasem, zpravaPlatby,
 } from '../src/odmeny-prehled.js';
 import { bezOdmeny, dokoncitDoklad, priraditFakturu, ulozNesouhlas, uzVyplaceno, vyriditNesouhlas, zapsatPlatbu, zrusitOdmenu } from '../src/pletarky-odmeny.js';
 import { NEJISTE } from '../src/pletarky-postup.js';
+import { VETY_NEPLATIT, procNeplatit } from '../src/pletarky-vyplata.js';
 
 /** Mezera v částkách je nezlomitelná; v testu na ní nezáleží. */
 const mezery = (text) => text?.replace(/\u00a0/g, ' ') ?? null;

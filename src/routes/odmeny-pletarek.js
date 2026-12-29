@@ -29,7 +29,7 @@ import { prazskeDatum } from '../prazsky-cas.js';
 import { parametr } from '../strankovani.js';
 import { PRAVO_POPTAVKY, poptavkaViditelna } from '../poptavky.js';
 import { qrPlatbaDataUri } from '../qr-platba.js';
-import { fakturaDo } from '../pletarky-vyplata.js';
+import { VETY_NEPLATIT, fakturaDo, procNeplatit } from '../pletarky-vyplata.js';
 import { jmenoPletarky } from '../pletarky-zakazky.js';
 import { VETY_ZIVNOSTI } from '../pletarky-zivnost.js';
 import {
@@ -37,7 +37,7 @@ import {
   uzVyplaceno, vyriditNesouhlas, vzitPlatbuZpet, zapsatPlatbu, zrusitOdmenu,
 } from '../pletarky-odmeny.js';
 import {
-  VETY_NEPLATIT, coSOdmenou, datum, kc, nactiOdmenu, odkazDoBanky, odmenyKVyplate, pevne, platbyNavic, platbyZaZrusene, procNeplatit, ukonceneOdmeny,
+  coSOdmenou, datum, kc, nactiOdmenu, odkazDoBanky, odmenyKVyplate, pevne, platbyNavic, platbyZaZrusene, ukonceneOdmeny,
   vetaJinehoUctu, vetaPlateb, vetaPlatebZaZrusene, vetaPrehledu, vyplaceneOdmeny, zakazkyKeSchvaleni, zaplaceneSNesouhlasem, zpravaPlatby,
 } from '../odmeny-prehled.js';
 import { posliSoubor } from './documents.js';
