@@ -31,7 +31,7 @@ import { eshopyVRozsahu, jeOmezeny, rozsahEshopu, vidiEshop, vRozsahu } from '..
 import { cilPrijateFaktury, popisPravidel } from '../cil-prijate-faktury.js';
 import { doplnDodavateleTise, zmenaDodavatele } from '../dodavatel-faktury.js';
 import { dokladFaktury, dokladyPoplatku, zapocetDobropisu, zrusInterniDoklad } from '../interni-doklady.js';
-import { KODY_DOKLADU_ODMENY, VETY_DOKLADU_ODMENY, meniZamcene, vazbaFaktury, vazbaFakturySql } from '../doklad-odmeny.js';
+import { KODY_DOKLADU_ODMENY, VETY_DOKLADU_ODMENY, meniZamcene, odmenaDodavatele, vazbaFaktury, vazbaFakturySql } from '../doklad-odmeny.js';
 import { upravitFakturu } from '../pletarky-odmeny.js';
 import { balikPoPripojeniPohybu } from '../balik-po-zaplaceni.js';
 import { potvrzeniPoPripojeniPohybu } from '../potvrzeni-platby.js';
@@ -1840,6 +1840,7 @@ export default async function invoicesRoutes(fastify) {
       nelzeSmazat: PROC_NELZE_SMAZAT[await prekazkaSmazani(sql, invoice)] || null,
       chybaSmazani: PROC_NELZE_SMAZAT[request.query.smazatError] || null,
       vetaOdmeny: VETY_DOKLADU_ODMENY[invoice.vazba_odmeny] ?? null,
+      odmenaDodavatele: request.user.can('ucetnictvi.odmeny-pletarek') ? await odmenaDodavatele(sql, invoice) : null,
       // Zlikvidovat bankou platbou, která na odměnu nesedí (src/routes/accounting.js).
       nesediOdmena: jeVerejneId(parametr(request.query.nesedi)) ? parametr(request.query.nesedi) : null,
       rezimUprav: rezimUprav(request.query),

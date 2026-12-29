@@ -8,6 +8,9 @@
 //    stornovat ani jim změnit částku nebo měnu, dokud u odměny jsou. Opravené
 //    číslo vlastní faktury dostane i nezaplacená odměna, platí se podle něj;
 //  - doklad, který odměnou není, se chová jako dřív;
+//  - u faktury, která k odměně přiřazená není, se detail zeptá, jestli nejde o tutéž
+//    práci, když pletařka s jejím IČO odměnu v posledních 60 dnech dostala. Jen toho,
+//    kdo na odměny smí;
 //  - PDF Dokladu o odměně (datum narození, adresa) otevře jen ten, kdo má právo
 //    na Odměny pletařkám, a bez něj na něj nevede ani odkaz;
 //  - soubor z Google Disku ani ze schránky faktur se do vyúčtování nedostane
@@ -413,6 +416,50 @@ describe('doklad k odměně v účetnictví', { skip: PRESKOCIT }, () => {
       const seznam = (await stranka(spravce, `${PRIJATE}?q=${encodeURIComponent(cislo)}`)).split('<tbody>')[1].split('</tbody>')[0];
       assert.ok(seznam.includes('Nezaplacena') && !seznam.includes('<select'));
     });
+  });
+
+  // ── Faktura pletařky bez odměny ───────────────────────────────
+
+  test('faktura, která k odměně přiřazená není: detail se zeptá, jestli nejde o tutéž práci', async () => {
+    const ico = String(randomInt(1e7, 1e8));
+    const PREDCISLI = 'Tahle pletařka už má odměnu';
+    const otazka = async (id, kdo = sPravem) => {
+      const [, html] = (await stranka(kdo, cesta(id))).match(/data-odmena-dodavatele>([\s\S]*?)<\/div>/) ?? [];
+      return html && [html.replace(/<[^>]*>/g, ''), html.match(/href="([^"]*)"/)[1]];
+    };
+    const prvni = await od.zakazka(shop);
+    const druha = await od.zakazka(shop, { pl: prvni.pl, osloveni: smlouva({ cena: 950 }) });
+    const [o1, o2] = [await od.schval(prvni), await od.schval(druha, { castka: 950 })];
+    await sql`UPDATE pletarky SET ico = ${ico} WHERE id = ${prvni.pl.id}`;
+    const ceka = (x, o) => [`${PREDCISLI} ${o.cislo} za zakázku ${x.p.cislo}. Nejde o tutéž práci? Otevřít odměnu`, `/ucetnictvi/odmeny-pletarek/${o.publicId}`];
+
+    const stejna = await od.faktura({ supplier_ico: `CZ ${ico.slice(0, 3)} ${ico.slice(3)}` });
+    const jina = await od.faktura({ supplier_ico: ico, amount: 500, total_amount: 500 });
+    assert.deepEqual(await otazka(stejna.id), ceka(prvni, o1), 'odměna na stejnou částku má přednost');
+    assert.deepEqual(await otazka(jina.id), ceka(druha, o2), 'jinak poslední');
+    assert.equal((await sPravem.get(ceka(prvni, o1)[1])).status, 200);
+    for (const kdo of [bezPrava, spravce]) {
+      const html = await stranka(kdo, cesta(stejna.id));
+      assert.ok(html.includes(stejna.number) && !html.includes(PREDCISLI) && !html.includes(o1.cislo) && !html.includes(o1.publicId));
+    }
+
+    for (const [popis, sloupce] of [['cizí IČO', { supplier_ico: String(randomInt(1e7, 1e8)) }], ['bez IČO', { supplier_ico: null }], ['stornovaná', { supplier_ico: ico, status: 'Storno' }]]) {
+      assert.equal(await otazka((await od.faktura(sloupce)).id), undefined, popis);
+    }
+    // Faktura přiřazená k odměně se neptá, druhá od téže pletařky ano.
+    const treti = await od.zakazka(shop, { pl: prvni.pl });
+    const v = await priraditFakturu(sql, { osloveniId: treti.o, invoiceId: stejna.id, now: NOW });
+    assert.equal(v.ok, true, JSON.stringify(v));
+    assert.equal(await otazka(stejna.id), undefined);
+    assert.deepEqual(await otazka((await od.faktura({ supplier_ico: ico })).id), ceka(treti, v));
+
+    // Zrušená odměna ani starší než 60 dnů se nepočítá.
+    await sql`UPDATE pletarky_odmeny SET schvaleno_at = NOW() - INTERVAL '61 days' WHERE pletarka_id = ${prvni.pl.id}`;
+    assert.equal(await otazka(jina.id), undefined);
+    await sql`UPDATE pletarky_odmeny SET schvaleno_at = NOW() - INTERVAL '59 days' WHERE id = ${o1.id}`;
+    assert.deepEqual(await otazka(jina.id), ceka(prvni, o1));
+    assert.equal((await zrusitOdmenu(sql, { id: o1.id, duvod: 'Omyl', now: NOW, posli: async () => ({ id: 'naoko' }) })).ok, true);
+    assert.equal(await otazka(jina.id), undefined);
   });
 
   // ── Přiřazený doklad ──────────────────────────────────────────

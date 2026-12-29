@@ -71,6 +71,9 @@
 <% } else if (vetaOdmeny && !locals.chybaSmazani) { %>
 <div class="hlaska hlaska-info"><%= vetaOdmeny %></div>
 <% } %>
+<% if (locals.odmenaDodavatele) { %>
+<div class="hlaska hlaska-varovani" data-odmena-dodavatele>Tahle pletařka už má odměnu<%= odmenaDodavatele.cislo ? ` ${odmenaDodavatele.cislo}` : '' %> za zakázku <%= odmenaDodavatele.poptavka_cislo %>. Nejde o tutéž práci? <a href="/ucetnictvi/odmeny-pletarek/<%= odmenaDodavatele.public_id %>">Otevřít odměnu</a></div>
+<% } %>
 
 <%# Karty pod sebou přes celou šířku, nikdy dvě vedle sebe. %>
 <div style="display:flex;flex-direction:column;gap:20px;">

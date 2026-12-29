@@ -42,6 +42,16 @@ function vykresli(prepis = {}) {
   });
 }
 
+test('pletařka, která už odměnu má: otázka s číslem i bez něj, jinak nic', async () => {
+  const odm = { public_id: '7f0c', cislo: '2027-0801', poptavka_cislo: 'POP-12' };
+  const veta = async (odmenaDodavatele) => (await vykresli({ odmenaDodavatele })).match(/<div class="hlaska hlaska-varovani" data-odmena-dodavatele>(.*?)<\/div>/)?.[1];
+  const odkaz = '<a href="/ucetnictvi/odmeny-pletarek/7f0c">Otevřít odměnu</a>';
+  assert.equal(await veta(odm), `Tahle pletařka už má odměnu 2027-0801 za zakázku POP-12. Nejde o tutéž práci? ${odkaz}`);
+  assert.equal(await veta({ ...odm, cislo: null }), `Tahle pletařka už má odměnu za zakázku POP-12. Nejde o tutéž práci? ${odkaz}`);
+  assert.equal(await veta(null), undefined);
+  assert.ok(!(await vykresli()).includes('odmeny-pletarek'));
+});
+
 // Sloupce z UPDATE v POST /ucetnictvi/prijate-faktury/:id/upravit (src/routes/invoices.js)
 const SLOUPCE = ['number', 'supplier', 'supplier_ico', 'supplier_dic', 'supplier_address', 'supplier_city', 'supplier_zip', 'supplier_country',
   'amount', 'vat_amount', 'total_amount', 'currency', 'issue_date', 'due_date', 'notes', 'account_debit', 'account_credit', 'vat_deductible',

@@ -77,6 +77,31 @@ export async function jeDokladOOdmene(sql, cislo) {
   return Boolean(radek);
 }
 
+/** Jak daleko zpátky se hledá odměna, ke které by přijatá faktura mohla být druhým dokladem. */
+const DRUHY_DOKLAD_DNU = 60;
+
+/**
+ * Odměna, kterou pletařka s IČO z přijaté faktury už má, když faktura k žádné
+ * přiřazená není: { public_id, cislo (z Už vyplaceno bez dokladu null),
+ * poptavka_cislo }, nebo null. Detail faktury se podle ní zeptá, jestli nejde
+ * o tutéž práci, jinak by se mohla zaplatit dvakrát. Hledá se ve schválených za
+ * posledních DRUHY_DOKLAD_DNU dnů, přednost má ta na stejnou částku, jinak
+ * poslední. Stornovaná faktura se neplatí, u té se neptá.
+ *
+ * `faktura` je řádek accounting_invoices a k němu vazba_odmeny z vazbaFakturySql().
+ */
+export async function odmenaDodavatele(sql, faktura) {
+  if (faktura.vazba_odmeny || faktura.status === 'Storno') return null;
+  const [odm] = await sql`
+    SELECT odm.public_id, odm.cislo, odm.poptavka_cislo
+      FROM pletarky_odmeny odm JOIN pletarky p ON p.id = odm.pletarka_id
+     WHERE odm.stav = 'schvalena' AND odm.schvaleno_at > NOW() - make_interval(days => ${DRUHY_DOKLAD_DNU})
+       AND ico_klic(p.ico) = ico_klic(${faktura.supplier_ico})
+     ORDER BY odm.k_vyplate = ${faktura.total_amount} DESC NULLS LAST, odm.schvaleno_at DESC, odm.id DESC
+     LIMIT 1`;
+  return odm ?? null;
+}
+
 /**
  * Stornovaný doklad zrušené odměny. Do nákladů nepatří: žádný náklad nebyl
  * a nové schválení vystaví nový doklad. Jen tenhle, ostatní stornované doklady
