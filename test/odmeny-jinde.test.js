@@ -77,6 +77,9 @@ describe('Odměny pletařkám v CRM a v Bance proti serveru', { skip: PRESKOCIT 
     ]) assert.ok(t.includes(co), `${co}\n${t}`);
     assert.ok(!html.includes(IBAN));
     assert.equal(formular(html, '/vyplata').otevreny, false, 'zápis je sbalený');
+    assert.ok(t.includes('Pletařka je vyplní v účtu na webu. Když je pošle e-mailem nebo řekne do telefonu, zapište je tady.'));
+    assert.equal(dekoduj(/data-potvrdit="([^"]*)"/.exec(formular(html, '/vyplata').html)[1]),
+      'Uložit údaje k výplatě? Odměny pro pletařku Marie Smyšlená půjdou na zapsané číslo účtu. Když ho měníte, odejde jí o tom e-mail. Už vystavené doklady se nezmění.');
 
     const cizi = await detail(pl, '', bez);
     for (const co of ['vyplata', 'Údaje k výplatě', UCET, '2000145399', UDAJE.narozeni, '23. 11. 1979', UDAJE.ulice, UDAJE.psc, 'Drahomíra']) assert.ok(!cizi.html.includes(co), co);

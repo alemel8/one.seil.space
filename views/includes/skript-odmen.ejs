@@ -21,14 +21,23 @@
     if (odeslany.tlacitko) odeslany.tlacitko.textContent = odeslany.popisek;
     odeslany = null;
   };
+  // Na okně a v zachycení: dřív, než se potvrzovací okno (public/js/potvrzeni.js) zeptá podruhé.
+  window.addEventListener('submit', (e) => {
+    if (!odeslany) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
   document.addEventListener('submit', (e) => {
     if (e.defaultPrevented || e.target.method !== 'post') return;
-    if (odeslany) { e.preventDefault(); return; }
     const tlacitko = e.submitter ?? e.target.querySelector('button[type="submit"]');
     odeslany = { tlacitko, popisek: tlacitko?.textContent, casovac: setTimeout(pust, ZAMEK_MS) };
     if (tlacitko) tlacitko.textContent = 'Chvilku…';
   });
-  window.addEventListener('pageshow', pust);
+  // Po návratu zpět umí prohlížeč ukázat stránku z paměti, jak vypadala předtím. Zaplacená odměna by měla zase QR kód.
+  window.addEventListener('pageshow', (e) => {
+    pust();
+    if (e.persisted) location.reload();
+  });
 
   // Otázka v potvrzovacím okně řekne částku, kterou obsluha právě napsala.
   document.querySelectorAll('form[data-potvrdit-castka]').forEach((form) => {

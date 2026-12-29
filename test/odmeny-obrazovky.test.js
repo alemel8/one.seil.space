@@ -67,6 +67,15 @@ test('prázdný přehled řekne, kdy se tu něco objeví', async () => {
   assert.ok(!html.includes('data-ukoncene'), 'sbalená část jen s obsahem');
 });
 
+test('výběr dokladu bez dokladů řekne, co udělat', async () => {
+  const p = {
+    z: { ico: ICO, cislo: 'POP27-0001', zadani: {} }, udaje: { ucet: UCET, zmeneno: null }, jmeno: 'Marie Smyšlená', cena: 800, kVyplate: 800, odkazy: { schvaleni: `${CESTA}/schvalit/1` },
+  };
+  const vyber = async (ucel) => text(await vykresliStranku('accounting/odmena-doklady', { p, ucel, hledat: '', poChybe: null, doklady: [], prekazka: null, smi: {}, CHYBY_POLI: {}, NEUHRAZENA: '', UHRAZENA: '', kc, dnes: DNES }));
+  assert.ok((await vyber('faktura')).includes('Za posledních 90 dnů tu žádný volný doklad není Fakturu od pletařky napřed zapište do Přijatých faktur, potom se tu objeví.'));
+  assert.ok((await vyber('vyplaceno')).includes('Za posledních 90 dnů tu žádný volný doklad není Účtenku nebo fakturu napřed zapište do Účetnictví, potom se tu objeví.'));
+});
+
 describe('Odměny pletařkám proti serveru', { skip: PRESKOCIT }, () => {
   let sql; let od; let shop; let ucetni; let jen; let bez; let zarazka;
 
@@ -109,6 +118,7 @@ describe('Odměny pletařkám proti serveru', { skip: PRESKOCIT }, () => {
       potvrzeni: { cena: 800, termin: pred(14), prizeDo: pred(50), pletarkaPlatceDph: false }, predano_at: kdyPred(12), doruceno_at: kdyPred(8), ...osloveni,
     },
   });
+  const BEZ_CENY = { cena_prace: null, potvrzeno_at: null, potvrzeni: null };
   const VYUCTOVANI = { profil: { ico: ICO }, udaje: { narozeni: null, vyuctovani_at: kdyPred(50), vyuctovani_zneni: '2026-01-01' } };
   const VLASTNI = { profil: { ico: ICO }, udaje: { narozeni: null } };
   const fakturaOd = (sloupce = {}) => od.faktura({ issue_date: pred(6), due_date: pridejDny(DNES, 8), ...sloupce });
@@ -192,9 +202,11 @@ describe('Odměny pletařkám proti serveru', { skip: PRESKOCIT }, () => {
         await zakazka({ osloveni: { predano_at: kdyPred(1), doruceno_at: null } }),
         await zakazka({ stav: 'zrusena', osloveni: { stav: 'zrusena', rozhodnuto_at: kdyPred(3), predano_at: null, doruceno_at: null } }), await zakazka(VLASTNI),
       ];
+      const bezCeny = await zakazka({ osloveni: BEZ_CENY });
       const html = await stranka(CESTA);
       const radek = (x) => text(new RegExp(`<tr data-ke-schvaleni="${x.o}"[^>]*>[\\s\\S]*?</tr>`).exec(html)[0]);
-      assert.ok(radek(udaje).includes('Chybí, kam odměnu poslat.'));
+      assert.ok(radek(udaje).includes('Chybí, kam odměnu poslat. Zapište údaje za pletařku, nebo jí napište, ať je vyplní v účtu na webu.'));
+      assert.ok(radek(bezCeny).includes('Cena za práci chybí. Domluvte se na ní a odměnu schvalte.') && !radek(bezCeny).includes('Kč'));
       assert.ok(radek(predani).includes('Zapište na kartě zakázky, kdy pletařka kus předala.'));
       assert.match(radek(ceka), /Půjde schválit \d+\. \d+\. \d{4}, nebo hned, jak zákazník balík převezme\./);
       assert.ok(radek(cast).includes('Domluvte se na části odměny a schvalte ji.') && !radek(cast).includes('Kč'));
@@ -315,6 +327,7 @@ describe('Odměny pletařkám proti serveru', { skip: PRESKOCIT }, () => {
         [{ castka: 'osm set', duvod: 'menší kus' }, 'Částku napište v celých korunách, třeba 800.'],
         [{ castka: '700,50', duvod: 'menší kus' }, 'Částku napište v celých korunách, třeba 800.'],
         [{ castka: '-5', duvod: 'menší kus' }, 'Částku napište v celých korunách, třeba 800.'],
+        [{ castka: '999999999', duvod: 'překlep' }, 'Tahle částka je mimo rozsah. Zkontrolujte ji.'],
         [{ castka: '700', duvod: '   ' }, 'Napište důvod.'],
         [{ castka: '700', duvod: 'x'.repeat(501) }, 'Důvod je moc dlouhý, zkraťte ho na 500 znaků.'],
       ];
@@ -331,6 +344,29 @@ describe('Odměny pletařkám proti serveru', { skip: PRESKOCIT }, () => {
       const o = await od.odmena(id);
       assert.deepEqual([Number(o.k_vyplate), o.duvod], [1000, 'delší rukávy']);
       assert.ok(text(await stranka(`${CESTA}/${o.public_id}`)).includes('Důvod jiné částky delší rukávy'));
+    });
+
+    test('bez domluvené ceny: částku a důvod napíše obsluha, sama se nenabídne', async () => {
+      const x = await zakazka({ osloveni: BEZ_CENY });
+      const html = await stranka(naSchvaleni(x));
+      assert.ok(text(html).includes('Cena za práci chybí. Domluvte se na ní s pletařkou a odměnu schvalte.') && text(html).includes('Odměna podle domluvy'));
+      assert.equal(formulare(html).filter((f) => f.akce === naSchvaleni(x)).length, 1, 'jen formulář s částkou k vyplnění');
+      const f = formular(html, naSchvaleni(x), 'data-schvalit-jinou');
+      assert.deepEqual([Object.fromEntries(f.pole).castka, Object.fromEntries(f.pole).duvod], ['', '']);
+      kam(await odesli(f, { castka: '650', duvod: 'domluveno po telefonu' }));
+      const [{ id }] = await od.odmeny(x);
+      assert.equal(Number((await od.odmena(id)).k_vyplate), 650);
+    });
+
+    test('pletařka, která zakázku nedostala: nic k zaplacení ani k zapsání', async () => {
+      const x = await zakazka({ osloveni: { stav: 'nevybrana', predano_at: null, doruceno_at: null } });
+      const html = await stranka(naSchvaleni(x));
+      assert.ok(text(html).includes('Za tuhle zakázku pletařka odměnu nedostane.') && !html.includes('data-udaje') && !html.includes('/vyplaceno"') && !html.includes('/bez-odmeny"'));
+      const { zmeneno } = await udajeKVyplate(sql, x.pl.id);
+      for (const konec of ['', '/bez-odmeny', '/vyplaceno']) {
+        await neproslo(await ucetni.post(naSchvaleni(x, konec), { duvod: 'x', castka: '100', druh: 'doklad', zmeneno, ico: '' }), 'Za tuhle zakázku pletařka odměnu nedostane.');
+      }
+      assert.equal((await od.odmeny(x)).length, 0);
     });
 
     test('zrušená zakázka: část odměny podle domluvy, částka prázdná a důvod předvyplněný', async () => {
@@ -377,6 +413,7 @@ describe('Odměny pletařkám proti serveru', { skip: PRESKOCIT }, () => {
         assert.equal((await od.odmeny(x)).length, 0);
       }
       const udaje = await zakazka({ udaje: null });
+      assert.ok(text(await stranka(naSchvaleni(udaje))).includes('Pletařka je vyplní v účtu na webu, nebo je zapište za ni.'));
       assert.ok((await stranka(naSchvaleni(udaje))).includes(`href="/crm/pletarky/${(await sql`SELECT public_id FROM pletarky WHERE id = ${udaje.pl.id}`)[0].public_id}#vyplata"`), 'vede na kartu pletařky');
       const rozpracovana = await zakazka({ stav: 'objednana', osloveni: { predano_at: null, doruceno_at: null } });
       const html = await stranka(naSchvaleni(rozpracovana));
@@ -493,6 +530,8 @@ describe('Odměny pletařkám proti serveru', { skip: PRESKOCIT }, () => {
       const doklad = (id) => new RegExp(`<li data-doklad="faktura:${id}">[\\s\\S]*?</li>`).exec(html)[0];
       assert.ok(text(doklad(f.id)).includes('Sedí IČO Sedí jméno Sedí částka Nezaplacená'));
       assert.ok(html.indexOf(f.id) < html.indexOf('data-ostatni') && html.indexOf('data-ostatni') < html.indexOf(cizi.id), 'co nesedí v ničem, je sbalené');
+      assert.ok(text(html).includes(`Vyberte fakturu, kterou pletařka za tuhle zakázku poslala. Odměna se tím schválí a zaplatíte ji potom podle faktury na účet ${UCET}. Pletařce nic neodejde.`));
+      assert.ok(text(html).includes('Přijaté faktury za posledních 90 dnů') && text(html).includes('Starší doklad najdete podle čísla.'));
       const p = formular(html, '/faktura', f.id);
       assert.equal(p.potvrzeni, `Přiřadit fakturu ${f.supplier_number} na 800 Kč? Odměna pro pletařku Drahomíra Smyšlená bude schválená a zaplatíte ji podle téhle faktury. Pletařce nic neodejde.`);
       const adresa = kam(await odesli(p));
@@ -577,7 +616,13 @@ describe('Odměny pletařkám proti serveru', { skip: PRESKOCIT }, () => {
       const x = await zakazka();
       const u = await od.uctenka({ vendor: UDAJE.jmeno, receipt_date: pred(3) });
       const html = await stranka(naSchvaleni(x, '/vyplaceno'));
+      for (const veta of [
+        'Vyberte doklad, kterým už pletařka odměnu dostala.', 'Jen se zapíše, že je zaplacená. Žádný doklad nevznikne, nic se neplatí a pletařce nic neodejde.', 'Faktury a účtenky za posledních 90 dnů',
+      ]) assert.ok(text(html).includes(veta), veta);
       const f = formular(html, '/vyplaceno', `value="${u.id}"`);
+      assert.equal(dekoduj(/data-potvrdit-castka="([^"]*)"/.exec(f.html)[1]), `Zapsat {castka} jako vyplacenou odměnu? Pletařka Drahomíra Smyšlená už je dostala dokladem ${u.number}. Nic se neplatí ani neposílá.`);
+      assert.ok(text(f.html).includes('Doklad může být za víc zakázek, napište jen díl za tuhle. Zbývá na něm 800 Kč.'));
+      assert.ok(text(f.html).includes(`Doklad je z ${ceskeDatum(pred(3))}. Podle dne platby se počítá, kolik pletařka za rok dostala.`));
       assert.deepEqual([Object.fromEntries(f.pole).k_vyplate, Object.fromEntries(f.pole).dne], ['800', ''], 'den platby u účtenky nikdo neví');
       const PRIPADY = [
         [{ dne: '' }, 'Vyplňte den.'], [{ dne: pridejDny(DNES, 1) }, 'Vyplňte skutečný den, nejpozději dnešní.'], [{ dne: '2026-02-31' }, 'Vyplňte skutečný den, nejpozději dnešní.'],
@@ -597,6 +642,7 @@ describe('Odměny pletařkám proti serveru', { skip: PRESKOCIT }, () => {
       assert.deepEqual([po.odmeny - pred1.odmeny, po.uctenky - pred1.uctenky, po.faktury - pred1.faktury], [1, 0, 0]);
       const detail = await stranka(adresa);
       const t = text(detail);
+      assert.ok(t.includes('Odměna je zapsaná jako vyplacená. Nic se neplatí ani neposílá.'));
       assert.ok(t.includes(`Vyplaceno ${ceskeDatum(pred(2))}.`) && t.includes(`800 Kč dostala pletařka dokladem ${u.number}. One SEIL žádný doklad nevystavil.`));
       bezUctu(detail, 'už vyplaceno');
 
@@ -629,6 +675,7 @@ describe('Odměny pletařkám proti serveru', { skip: PRESKOCIT }, () => {
       assert.ok(text(p.html).includes(`Peníze odešly ${ceskeDatum(pred(4))}, podle banky.`));
       const zpet = await neproslo(await odesli(p, { castka: '1300' }), 'Zkontrolujte vyplněná pole.');
       assert.ok(text(zpet).includes('Částka bez DPH musí být v korunách a nejvýš tolik, kolik pletařka dostala.'));
+      assert.ok(text(await neproslo(await odesli(p, { castka: '' }), 'Zkontrolujte vyplněná pole.')).includes('Napište, kolik z toho je bez DPH.'));
       kam(await odesli(p));
       const [{ id }] = await od.odmeny(x);
       const o = await od.odmena(id);
@@ -697,6 +744,7 @@ describe('Odměny pletařkám proti serveru', { skip: PRESKOCIT }, () => {
       assert.equal(znacka(html, 'data-veta'), 'Pletařka píše, že v dokladu něco nesedí.');
       const poradi = ['data-nesouhlas', 'Nesedí částka, &lt;b&gt;bylo to&lt;/b&gt; 900 Kč.', 'Než zaplatíte, domluvte se s pletařkou. Když píše o jiném účtu, neměňte ho podle zprávy: změní si ho sama v účtu, nebo ho zapište až po zavolání na číslo, které máte z dřívějška.', 'Vyřízeno, doklad platí', 'data-platba'].map((co) => html.indexOf(co));
       assert.ok(poradi.every((x, i) => x > (poradi[i - 1] ?? 0)), JSON.stringify(poradi));
+      assert.ok(text(html).includes('Když doklad nesedí, zrušte ho dole a schvalte odměnu znovu.'));
       const f = formular(html, '/vyrizeno');
       assert.equal(f.potvrzeni, `Platí doklad ${o.o.cislo} na 800 Kč beze změny? Zapište to, až když jste se s pletařkou Drahomíra Smyšlená domluvili. Upozornění potom zmizí a odměna půjde zaplatit.`);
 
@@ -711,7 +759,7 @@ describe('Odměny pletařkám proti serveru', { skip: PRESKOCIT }, () => {
       assert.equal(kam(await nicSeNezmenilo(o, () => odesli(druhy))), `${o.url}?saved=vyrizeno`, 'podruhé nic');
       const po = await stranka(`${o.url}?saved=vyrizeno`);
       assert.ok(text(po).includes('Zapsáno, doklad platí.') && znacka(po, 'data-veta').startsWith('Zaplaťte 800 Kč do') && !po.includes('data-nesouhlas>'));
-      assert.ok(znacka(po, 'data-vyrizeny-nesouhlas').includes('Pletařka k dokladu psala, je to vyřízené'));
+      assert.ok(text(po).includes('Pletařka k dokladu psala, je to vyřízené:'));
     });
 
     test('kde se platit nesmí, není QR kód ani číslo účtu', async () => {
@@ -736,8 +784,13 @@ describe('Odměny pletařkám proti serveru', { skip: PRESKOCIT }, () => {
         assert.equal(znacka(html, 'data-veta'), veta);
         bezUctu(html, veta);
         assert.ok(!html.includes('data-platba') && !text(html).includes('Zaplaťte'), veta);
+        assert.equal(text(html).includes('Zaplacenou odměnu už zrušit nejde. Jen když je k ní omylem přiřazená cizí platba, zrušte párování v Bance.'), o === zBanky);
         if (hlavni) assert.ok(formular(html, hlavni).otevreny, 'čím se to vyřeší, je rovnou otevřené');
       }
+      const html = await stranka(vedena.url);
+      assert.ok(text(html).includes('Když peníze ještě neodešly, otevřete fakturu a změňte její stav na Nezaplacená. QR kód se tu potom objeví.'));
+      assert.ok(html.includes(`href="/ucetnictvi/prijate-faktury/${(await od.fakturaPodleId(vedena.o.invoice_id)).public_id}"`));
+      assert.ok(text(await stranka(vedena.url, jen)).includes('Když peníze ještě neodešly, požádejte toho, kdo má Přijaté faktury, ať změní stav faktury na Nezaplacená.'));
     });
 
     test('platba, která už v bance je: řekne to a QR kód je sbalený', async () => {
@@ -748,6 +801,7 @@ describe('Odměny pletařkám proti serveru', { skip: PRESKOCIT }, () => {
       assert.ok(znacka(html, 'data-platby-navic').startsWith('V bance je k téhle odměně ještě jiná platba: 800 Kč z 14. 5. 2018. Nešly peníze dvakrát, nebo se nevrátily?'));
       assert.match(html, new RegExp(`href="/ucetnictvi/banka\\?q=${o.o.vs}(&(amp;)?ucet=\\d+)?"`));
       assert.ok(html.indexOf('data-presto') < html.indexOf('data-platba>') && !/data-presto open/.test(html));
+      assert.ok(text(html).includes(`Když jsou to peníze za tuhle odměnu, přiřaďte platbu v Bance k dokladu ${o.o.cislo} a znovu neplaťte.`));
       // Odkaz opravdu najde platbu.
       const odkaz = dekoduj(/href="(\/ucetnictvi\/banka\?q=[^"]*)"/.exec(html)[1]);
       assert.ok((await (await ucetni.get(odkaz)).text()).includes(o.o.vs));
@@ -783,7 +837,7 @@ describe('Odměny pletařkám proti serveru', { skip: PRESKOCIT }, () => {
       const html = await stranka(o.url);
       const f = formular(html, '/zaplaceno-jinak');
       assert.equal(f.otevreny, false);
-      assert.ok(text(f.html).startsWith('Zapište, až když pletařka dostala celou částku.'));
+      assert.ok(text(f.html).startsWith('Zapište, až když pletařka dostala celou částku. Třeba v hotovosti, z jiného účtu nebo jednou platbou za dvě zakázky. Obyčejná platba z banky se přiřadí sama.'));
       assert.equal(f.potvrzeni, 'Zapsat odměnu 800 Kč jako zaplacenou? Pletařka Drahomíra Smyšlená už dostala celou částku. Nic se tím neplatí ani neposílá, jen zmizí výzva k zaplacení.');
       const zpet = await nicSeNezmenilo(o, async () => neproslo(await odesli(f, { dne: pridejDny(DNES, 1), duvod: '' }), 'Zkontrolujte vyplněná pole.'));
       const znovu = formular(zpet, '/zaplaceno-jinak');
@@ -798,7 +852,9 @@ describe('Odměny pletařkám proti serveru', { skip: PRESKOCIT }, () => {
       assert.ok(text(po).includes('800 Kč dostala pletařka jinak než platbou z banky. Zapsáno jako Zaplaceno jinak: v hotovosti při předání'));
       assert.ok(!po.includes('/zrusit"') && !po.includes('/zaplaceno-jinak"'), 'zaplacenou nejde rušit ani zapsat znovu');
 
+      assert.ok(text(po).includes('Zapsáno, odměna je zaplacená.'));
       const vzit = formular(po, '/zaplaceno-zpet');
+      assert.ok(text(vzit.html).startsWith('Jen když pletařka peníze nedostala. Odměna bude zase k zaplacení, potom půjde i zrušit.'));
       assert.equal(vzit.potvrzeni, 'Vzít zaplacení 800 Kč zpět? Odměna pro pletařku Drahomíra Smyšlená bude zase k zaplacení. Udělejte to, jen když peníze opravdu nedostala.');
       assert.equal(kam(await odesli(vzit)), `${o.url}?saved=zpet`);
       assert.equal(kam(await nicSeNezmenilo(o, () => odesli(vzit))), `${o.url}?saved=zpet`, 'podruhé nic');
@@ -831,6 +887,7 @@ describe('Odměny pletařkám proti serveru', { skip: PRESKOCIT }, () => {
       assert.ok(znacka(html, 'data-platby-navic').includes('Nešly peníze dvakrát, nebo se nevrátily?'));
       const f = formular(html, '/zaplaceno-zpet');
       assert.equal(f.potvrzeni, 'Vzít zaplacení 800 Kč zpět? Odměna pro pletařku Drahomíra Smyšlená zůstane vyplacená podle platby v bance.');
+      assert.ok(text(f.html).startsWith('Jen když ruční zápis nepatří sem. Odměna zůstane vyplacená podle platby v bance.'));
       const po = await stranka(kam(await odesli(f)));
       assert.ok(text(po).includes('Vráceno. Odměna je dál vyplacená, platí podle platby v bance.') && !po.includes('data-platby-navic'));
       bezUctu(po, 'zaplacená z banky');
@@ -958,7 +1015,9 @@ describe('Odměny pletařkám proti serveru', { skip: PRESKOCIT }, () => {
         assert.equal((await ucetni.get(`${o.url}/soubor`)).status, 404);
         assert.ok(!(await stranka(o.url)).includes(`${o.url}/soubor`));
       }
-      assert.ok((await stranka(ztracene.url)).includes('data-pdf-znovu'), 'ztracené jde vytvořit znovu');
+      const html = await stranka(ztracene.url);
+      assert.ok(html.includes('data-pdf-znovu'), 'ztracené jde vytvořit znovu');
+      assert.ok(text(html).includes('Soubor s dokladem chybí. Vytvoří se stejný, pletařce nic neodejde.'));
     });
 
     test('soubor mimo složku s doklady se neotevře, ani když na něj příloha faktury ukazuje', async () => {
@@ -1004,8 +1063,13 @@ describe('Odměny pletařkám proti serveru', { skip: PRESKOCIT }, () => {
       const html = await stranka(o.url);
       assert.equal(znacka(html, 'data-odeslani'), 'E-mail možná odešel. Zeptejte se pletařky, než ho pošlete znovu.');
       assert.ok(formular(html, '/znovu').potvrzeni.endsWith('E-mail možná odešel. Zeptejte se pletařky, než ho pošlete znovu.'));
+      assert.ok(text(await stranka(`${o.url}?saved=schvaleno`)).includes('Odměna je schválená. E-mail s dokladem možná neodešel, podívejte se níž.'));
+      assert.ok(text(new RegExp(`<tr data-k-vyplate="${o.o.public_id}"[^>]*>[\\s\\S]*?</tr>`).exec(await stranka(CESTA))[0]).includes('E-mail s dokladem možná odešel.'));
       // Právě se posílá: druhý pokus nezačne.
       await sql`UPDATE pletarky_odmeny SET pokus_at = NOW() WHERE id = ${o.id}`;
+      const posila = await stranka(`${o.url}?saved=schvaleno`);
+      assert.ok(text(posila).includes('Odměna je schválená. Doklad se pletařce právě posílá.') && !posila.includes('data-znovu'));
+      assert.equal(znacka(posila, 'data-odeslani'), 'doklad se právě posílá, za chvíli stránku obnovte');
       assert.equal(kam(await nicSeNezmenilo(o, () => ucetni.post(`${o.url}/znovu`))), `${o.url}?error=bezi`);
       assert.ok(text(await stranka(`${o.url}?error=bezi`)).includes('Doklad se právě posílá. Zkuste to za chvíli.'));
       await nicSeNezmenilo(o, async () => neproslo(await ucetni.post(`${o.url}/zrusit`, { duvod: 'omyl' }), 'Doklad se právě posílá. Zkuste to za chvíli.'));
@@ -1016,6 +1080,7 @@ describe('Odměny pletařkám proti serveru', { skip: PRESKOCIT }, () => {
       assert.equal(kam(await nicSeNezmenilo(neodeslany, () => ucetni.post(`${neodeslany.url}/pdf-znovu`))), `${neodeslany.url}?error=zmeneno`);
       const hotovy = await sPdf();
       assert.equal(kam(await nicSeNezmenilo(hotovy, () => ucetni.post(`${hotovy.url}/pdf-znovu`))), `${hotovy.url}?saved=pdf`);
+      assert.ok(text(await stranka(`${hotovy.url}?saved=pdf`)).includes('PDF dokladu je vytvořené. E-mail se neposílal.'));
     });
   });
 
