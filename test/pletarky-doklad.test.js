@@ -465,14 +465,18 @@ describe('dokončení dokladu', { skip: PRESKOCIT }, () => {
       assert.ok(t.includes(`odměnu 800 Kč za zakázku ${x.p.cislo} jsme vám zaplatili 12. 3. 2027 . Doklad je v příloze.`), t);
       assert.ok(t.includes('Když něco nesedí, napište nám.') && !t.includes('Nesedí to') && !t.includes('pošleme'), t);
     }
-    // Po nejistém pokusu jde totéž co minule: jiný obsah pod stejným klíčem by pošta odmítla.
+    // Po nejistém pokusu: totéž znění má tentýž klíč, po zaplacení jde pravdivé znění pod vlastním.
+    const nejista = () => naoko({ postaSpadne: Object.assign(new Error('x'), { resendName: 'application_error', statusCode: null }) });
     const { id } = await od.schval(await od.zakazka(sOdkazem));
-    const prvni = naoko({ postaSpadne: Object.assign(new Error('x'), { resendName: 'application_error', statusCode: null }) });
-    await dokonci(id, prvni);
-    await od.zaplat(await od.odmena(id));
-    const s = naoko();
-    await dokonci(id, s);
-    assert.deepEqual([s.zpravy[0].html, s.zpravy[0].idempotencyKey], [prvni.zpravy[0].html, prvni.zpravy[0].idempotencyKey]);
+    const pokusy = [];
+    for (const [s, pred] of [[nejista()], [nejista()], [nejista(), async () => od.zaplat(await od.odmena(id), { dne: den(2) })], [naoko()]]) {
+      await pred?.();
+      await dokonci(id, s, { znovu: true });
+      pokusy.push([s.zpravy[0].html, s.zpravy[0].idempotencyKey]);
+    }
+    assert.deepEqual([pokusy[1], pokusy[3]], [pokusy[0], pokusy[2]]);
+    assert.ok(text(pokusy[0][0]).includes('vám pošleme do') && text(pokusy[2][0]).includes('jsme vám zaplatili 12. 3. 2027'));
+    assert.equal(pokusy[2][1], `${pokusy[0][1]}-zaplaceno-2027-03-12`);
   });
 
   test('odkaz do Peněženky jen když je vyplněný a e-shop má výrobní kroky', async () => {

@@ -1409,7 +1409,8 @@ async function procNejdeDokoncit(sql, id) {
  *
  * Každý krok jde zopakovat a nic se nezdvojí. Odměnu si zabere na deset minut
  * (pokus_at), hotové PDF použije znovu a e-mail má klíč opakování z čísla
- * dokladu a otisku adresy. Zkusí to nejvýš třikrát, potom jen `znovu: true`
+ * dokladu, otisku adresy a dne zaplacení. Když se odměna zaplatí po nejistém
+ * pokusu, může tak přijít dvakrát, pokaždé s pravdivým zněním. Zkusí to nejvýš třikrát, potom jen `znovu: true`
  * („Zkusit znovu“), které počítá od začátku.
  *
  * U dokladu, který už odešel nebo je zrušený, `znovu: true` vytvoří PDF, které
@@ -1456,11 +1457,11 @@ export async function dokoncitDoklad(sql, id, {
     ...emailDokladu({
       brand, druh: odm.druh, cislo: odm.cislo, zakazka: odm.poptavka_cislo, kVyplate: Number(odm.k_vyplate), splatnost: odm.splatnost,
       ucetKonec: konecUctu(ctiUcet(odm.prijemce.ucet)), penezenka,
-      // Po nejistém pokusu totéž co minule: jiný obsah pod stejným klíčem by pošta odmítla.
-      zaplaceno: odm.nejisty ? null : odm.zaplaceno,
+      zaplaceno: odm.zaplaceno,
     }),
     attachments: [{ filename: nazevPdf(odm), content: soubor.toString('base64') }],
-    idempotencyKey: `odmena-${odm.cislo}-${otiskAdresy(email)}`,
+    // Znění o zaplacené odměně má vlastní klíč: jiný obsah pod stejným klíčem by pošta odmítla.
+    idempotencyKey: `odmena-${odm.cislo}-${otiskAdresy(email)}${odm.zaplaceno ? `-zaplaceno-${odm.zaplaceno}` : ''}`,
   }), { posli, znacka });
 
   if (chyba && odm.nejisty && chyba !== NEJISTE) chyba = `${NEJISTE}. Poslední pokus: ${chyba}`;
