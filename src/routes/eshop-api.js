@@ -400,7 +400,6 @@ const CHYBY_PLETAREK = Object.freeze({
   'priloha-nenalezena':  'Příloha nenalezena',
   'zakazka-uzavrena':    'Na zakázku už nejde odpovědět (pletařka je vybraná nebo poptávka uzavřená)',
   'podminky':            'S tímhle zněním podmínek spolupráce pletařka nesouhlasila, nebo jí chybí platné prohlášení',
-  'podminky-starsi':     'Pletařka už odsouhlasila novější znění podmínek spolupráce',
   'termin-uplynul':      'Termín z nabídky už uběhl, nabídka potřebuje nový',
   'mnoho-otazek':        `Na odpověď čeká už ${MAX_NEZODPOVEZENYCH} dotazů`,
   'reference-nenalezena': 'Práce nenalezena',
@@ -933,7 +932,7 @@ export default async function eshopApiRoutes(fastify) {
   });
 
   // Souhlas s Podmínkami spolupráce z účtu. Které znění zrovna platí, ví jen
-  // e-shop; tady se jen nesmí odsouhlasit starší než to poslední. Závazná
+  // e-shop, a jiné odmítne sám; tady platí poslední odsouhlasené. Závazná
   // potvrzení, která na souhlas čekala, odejdou na pozadí po odpovědi.
   fastify.post('/api/eshop/pletarky/:userId/podminky', { ...PLETARKY_ZAPIS, bodyLimit: ODPOVED_BODY_LIMIT }, async (request, reply) => {
     const p = await pletarkaProEshop(sql, request.eshop.id, request.params.userId);
@@ -945,7 +944,7 @@ export default async function eshopApiRoutes(fastify) {
     }
     if (v.chyba) {
       request.log.info({ pletarka: p.id, shop: request.eshop.slug, kod: v.chyba }, 'Souhlas pletařky z e-shopu odmítnut');
-      return chybaPletarky(reply, v.chyba === 'podminky-starsi' ? 409 : 404, v.chyba);
+      return chybaPletarky(reply, 404, v.chyba);
     }
     return reply.send({ podminky: podminkyProApi(p, v.podminky) });
   });

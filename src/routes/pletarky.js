@@ -128,7 +128,6 @@ const CHYBY_SOUHLASU = {
   verze: 'Vyplňte, které znění podmínek odsouhlasila. Nemůže být novější než její e-mail.',
   kdy: 'Vyplňte den jejího e-mailu, nejpozději dnešní.',
   policka: 'Souhlas platí, jen když v e-mailu potvrzuje všechno, co je ve formuláři. Když něco chybí, napište jí, ať to doplní.',
-  starsi: 'Pletařka už odsouhlasila novější znění, starší zapsat nejde.',
 };
 
 /** Proč pozvánka nemůže odejít ze strany One SEIL (prekazkaPozvanky). Tlačítko na detailu to řekne místo sebe. */
@@ -309,6 +308,9 @@ export default async function pletarkyRoutes(fastify) {
     const prekazka = zaznam ? null : await prekazkaPozvanky(sql, p.shop_id, request.log);
     const pozvanka = POZVANKA[request.query.pozvanka] || null;
     const poChybe = Boolean(stitek || souhlas);
+    // Odkaz z karty poptávky (?stitek=číslo): formulář štítku je otevřený a zakázka v něm vybraná.
+    const stitekZakazky = zaznam ? [] : await zakazkyProStitek(sql, p.id, request.user);
+    const proZakazku = stitekZakazky.find((z) => z.cislo === parametr(request.query.stitek));
 
     return reply.view('pages/crm/pletarka-detail.ejs', {
       pageTitle: [p.jmeno, p.prijmeni].filter(Boolean).join(' ') || p.email || 'Pletařka',
@@ -334,8 +336,9 @@ export default async function pletarkyRoutes(fastify) {
       souhlasFormular: souhlas ?? { hodnoty: {} },
       // Štítky Zásilkovny, balík pletařce (src/stitky-pletarek.js).
       stitky: zaznam ? [] : (await stitkyPletarky(sql, p.id)).map((s) => ({ ...s, nejisty: jeNejisty(s) })),
-      stitekZakazky: zaznam ? [] : await zakazkyProStitek(sql, p.id, request.user),
-      stitekFormular: stitek ? { ...stitek, klic: stitek.hodnoty.klic || novyKlic() } : { hodnoty: vychoziHodnotyStitku(p), klic: novyKlic() },
+      stitekZakazky,
+      stitekFormular: stitek ? { ...stitek, klic: stitek.hodnoty.klic || novyKlic() }
+        : { hodnoty: { ...vychoziHodnotyStitku(p), poptavka_id: proZakazku?.id }, klic: novyKlic(), otevreny: Boolean(proZakazku) },
       STAVY_STITKU, LIMITY_STITKU,
     }, { layout: 'layouts/base.ejs' });
   }
@@ -388,7 +391,6 @@ export default async function pletarkyRoutes(fastify) {
       podminky: hodnoty.podminky === '1', vlastnictvi: hodnoty.vlastnictvi === '1', prohlaseni: hodnoty.prohlaseni === '1',
     }, { zdroj: 'email', zapsal: request.user.id, kdy: hodnoty.kdy, log: request.log });
     if (vysledek.chyba === 'neplatna-data') return znovu(CHYBY_SOUHLASU[['kdy', 'verze'].find((k) => vysledek.chyby[k]) ?? 'policka']);
-    if (vysledek.chyba === 'podminky-starsi') return znovu(CHYBY_SOUHLASU.starsi);
     if (vysledek.chyba) return reply.redirect(adresa(id, 'error=profil-smazan'));
     return reply.redirect(adresa(id, vysledek.kopie ? 'saved=podminky' : 'error=podminky-kopie'));
   });

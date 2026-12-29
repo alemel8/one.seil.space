@@ -4,14 +4,17 @@
 // Bez databáze:
 //   • nejnižší a doporučená cena v celých korunách, i když SEIL není plátce DPH;
 //   • řádky PRACE proti ceně pletařky a termín dodání;
-//   • věty pro obsluhu doslova, s částkami i bez nich, a kde se vykreslí.
+//   • věty pro obsluhu doslova, s částkami i bez nich, a kde se vykreslí;
+//   • slibované dodání dřív, než to podle pletařky vyjde.
 //
 // Nad databází:
 //   • první nabídka dostane řádek práce a termín dodání, další jen nový termín;
-//   • uložené ceny se nikdy nezmění samy.
+//   • uložené ceny se nikdy nezmění samy;
+//   • slíbený termín je ten, který měl zákazník v e-mailu.
 //
 // Proti serveru: věty na detailu nabídky, v náhledu, u schválení a na kartě
-// poptávky, částky jen s právem Přijaté poptávky.
+// poptávky, částky jen s právem Přijaté poptávky, a co se zákazník o zakázce
+// na míru nedozvěděl, protože nabídka odešla před výběrem pletařky.
 //
 //   DATABASE_URL=postgresql://…@127.0.0.1/… TEST_BASE_URL=http://127.0.0.1:4022 \
 //   SESSION_SECRET=<stejný jako server> node --test --test-concurrency=1 test/prace-v-nabidce.test.js
@@ -26,11 +29,17 @@ import { vTransakci } from './pomocnici/migrace-obchod.js';
 import { PRACE, PRIZE, zakazkyKTestu } from './pomocnici/na-miru.js';
 import { REZERVA_DODANI_DNU, cenyPrace, praceVNabidce, stavPrace, terminDodani, varovaniUPletarky } from '../src/prace-v-nabidce.js';
 import { PRIZE_DORAZI_DNU, REZERVA_PLETENI_DNU } from '../src/pletarky-dohoda.js';
-import { PREKAZKY_ODESLANI } from '../src/nabidky-odeslani.js';
-import { nabidkaDetail, nabidkyPoptavky, seilPlatce, vetyKPletarkam, vetyKPraci, zakazkaNabidky, zalozNabidku } from '../src/nabidky.js';
+import { PREKAZKY_ODESLANI, odeslatNabidku } from '../src/nabidky-odeslani.js';
+import {
+  nabidkaDetail, nabidkyPoptavky, seilPlatce, vetyKPletarkam, vetyKPraci, zakazkaNabidky, zalozNabidku, zapisUdalostNabidky,
+} from '../src/nabidky.js';
+import { VETA_BEZ_POUCENI } from '../src/na-miru.js';
 import { osloveniPoptavky } from '../src/pletarky-rozeslani.js';
 import { ceskeDatum, jenDatum, prazskeDatum, pridejDny } from '../src/prazsky-cas.js';
 import { closeAll } from '../src/db.js';
+
+// Odeslání v procesu testu nesmí nikdy dojít do Resendu.
+delete process.env.RESEND_API_KEY;
 
 const DNES = prazskeDatum(new Date());
 const den = (n) => pridejDny(DNES, n);
@@ -147,6 +156,19 @@ describe('věty u otevřené nabídky', () => {
     assert.ok(!k({ platnost: null, vybrana: { termin: '2027-01-31' } }).varovani.includes(veta), 'bez platnosti poslední den není');
   });
 
+  test('slibujeme dodání dřív, než to podle pletařky vyjde, nebo den, který už byl', () => {
+    const s = (dodaniDo, prepis = {}) => k({ dodaniDo, dnes: '2027-01-01', ...prepis }).varovani;
+    const veta = (slib, vyjde) => [`Slibujeme dodání do ${slib}, podle pletařky to ale bude až ${vyjde}. Upravte termín dodání, nebo se s ní domluvte.`];
+    for (const den of ['2027-06-08', '2027-07-01']) assert.deepEqual(s(den), [], den);
+    assert.deepEqual(s('2027-06-07'), veta('7. 6. 2027', '8. 6. 2027'));
+    assert.deepEqual(s(new Date('2027-06-07T00:00:00Z')), veta('7. 6. 2027', '8. 6. 2027'), 'den ze sloupce databáze');
+    assert.deepEqual(s('2026-12-01'), veta('1. 12. 2026', '8. 6. 2027'));
+    const domluveny = { potvrzeni: { cena: 800, termin: '2027-06-01', prizeDo: '2027-01-20' }, zmeny: [{ cena: 800, termin: '2027-06-10' }] };
+    assert.deepEqual(s('2027-06-08', { vybrana: domluveny }), veta('8. 6. 2027', '17. 6. 2027'), 'termín domluvený až po potvrzení');
+    assert.deepEqual(s(null), [], 'bez termínu nic neslibujeme');
+    assert.deepEqual(s('2027-01-02', { vybrana: { termin: null } }), [], 'pletařka termín neřekla');
+  });
+
   test('platí cena a termín, na kterých jsme se domluvili, ne jen její nabídka', () => {
     const potvrzeni = { cena: 1000, termin: '2027-05-01', prizeDo: '2027-01-20' };
     assert.match(text(k({ vybrana: { potvrzeni } }).cena), /^Pletařka chce 1 000 Kč\. Nejnižší cena s DPH 1 210 Kč/);
@@ -163,7 +185,7 @@ describe('věty u otevřené nabídky', () => {
 describe('věty u pletařky na kartě poptávky', () => {
   const O = Object.freeze({ stav: 'vybrana', cena_prace: 800, termin: '2027-01-20', potvrzeni: null, zmeny: [], prize_prijata_dne: null });
 
-  test('vybraná s vyšší cenou, než kterou pokryje schválená nabídka', () => {
+  test('vybraná i ta, která teprve nabídla, s vyšší cenou, než kterou pokryje schválená nabídka', () => {
     const radky = [PRIZE_RADEK, prace(968)];
     assert.deepEqual(varovaniUPletarky(O, { radky }), []);
     assert.deepEqual(vety(varovaniUPletarky({ ...O, cena_prace: 900 }, { radky })),
@@ -172,7 +194,16 @@ describe('věty u pletařky na kartě poptávky', () => {
     assert.equal(varovaniUPletarky(poPotvrzeni, { radky }).length, 1, 'cena domluvená až po potvrzení');
     assert.deepEqual(varovaniUPletarky({ ...O, cena_prace: 900 }, { radky, seilPlatce: false }), []);
     assert.deepEqual(varovaniUPletarky({ ...O, cena_prace: 900 }, { radky: [] }), [], 'bez schválené nabídky není co porovnat');
-    assert.deepEqual(varovaniUPletarky({ ...O, stav: 'nabidla', cena_prace: 900 }, { radky }), [], 'cena nevybrané se teprve porovnává');
+    assert.equal(varovaniUPletarky({ ...O, stav: 'nabidla', cena_prace: 900 }, { radky }).length, 1, 'náhradnice ještě před výběrem');
+  });
+
+  test('schválená nabídka bez řádku práce: řekne to i dřív, než ji obsluha vybere', () => {
+    const veta = ['Ve schválené nabídce chybí řádek Práce pletařky. Ověřte, že ji zákazník zaplatí.'];
+    for (const stav of ['nabidla', 'vybrana']) {
+      assert.deepEqual(varovaniUPletarky({ ...O, stav }, { radky: [PRIZE_RADEK] }), veta, stav);
+      assert.deepEqual(varovaniUPletarky({ ...O, stav, cena_prace: null }, { radky: [PRIZE_RADEK] }), veta, `${stav}, cenu neřekla`);
+      assert.deepEqual(varovaniUPletarky({ ...O, stav }, { radky: [] }), [], `${stav}, schválená nabídka není`);
+    }
   });
 
   test('slíbené dodání: termín pletařky a sedm dnů přesáhnou den, který zákazník zná', () => {
@@ -239,6 +270,11 @@ describe('nabídka z poptávky', { skip: PRESKOCIT }, () => {
     .map((x) => [x.sku, x.nazev, x.pocet, x.cena_za_kus]);
   const dodani = async (id) => jenDatum((await sql`SELECT dodani_do FROM nabidky WHERE id = ${id}`)[0].dodani_do);
   const RADEK_PRIZE = ['Prize-1', 'Příze Merino', 3, 300];
+  /** Nabídka odeslaná zákazníkovi; `detail` = co měl v e-mailu. */
+  const odeslana = async (id, detail) => {
+    await sql`UPDATE nabidky SET stav = 'odeslana', odeslana_at = NOW() WHERE id = ${id}`;
+    await zapisUdalostNabidky(sql, id, 'odeslana', 'Odeslána', detail);
+  };
 
   before(async () => {
     sql = postgres(lokalniDatabaze(), { max: 4, onnotice: () => {} });
@@ -345,20 +381,22 @@ describe('nabídka z poptávky', { skip: PRESKOCIT }, () => {
       return [v[o] && vety(v[o]), v[k] && vety(v[k])];
     };
     const slib = `Zákazníkovi jsme slíbili ${ceskeDatum(den(37))}, napište mu.`;
-    const podCenou = 'Práce pletařky je v nabídce za 1 065 Kč, to je pod nejnižší cenou 1 210 Kč. Na zakázce proděláte.';
+    const podCenou = (nejnizsi) => `Práce pletařky je v nabídce za 1 065 Kč, to je pod nejnižší cenou ${nejnizsi} Kč. Na zakázce proděláte.`;
 
     await sql`UPDATE poptavky_pletarky SET cena_prace = 1000 WHERE id = ${o}`;
     assert.deepEqual(await karta(), [undefined, undefined], 'rozpracovaná nabídka zákazníkovi nic neslíbila');
-    await sql`UPDATE nabidky SET stav = 'odeslana', odeslana_at = NOW() WHERE id = ${n.id}`;
+    await odeslana(n.id, { na_miru: true, dodani_do: den(37) });
     assert.deepEqual(await karta(), [undefined, [slib]], 'cenu odeslané nabídky hlídá její detail');
-    await sql`UPDATE nabidky SET stav = 'schvalena', rozhodnuto_at = NOW() WHERE id = ${n.id}`;
-    assert.deepEqual(await karta(), [[podCenou], [slib]]);
+    await sql`UPDATE nabidky SET dodani_do = ${den(90)} WHERE id = ${n.id}`;
+    assert.deepEqual(await karta(), [undefined, [slib]], 'datum změněné až po odeslání zákazník nezná');
+    await sql`UPDATE nabidky SET stav = 'schvalena', rozhodnuto_at = NOW(), na_miru = TRUE, dodani_do = ${den(37)} WHERE id = ${n.id}`;
+    assert.deepEqual(await karta(), [[podCenou('1 210')], [podCenou('6 050'), slib]], 'i u té, která teprve nabídla');
     await sql`UPDATE poptavky_pletarky SET termin = ${den(31)} WHERE id = ${o}`;
-    assert.deepEqual(await karta(), [[podCenou, slib], [slib]]);
+    assert.deepEqual(await karta(), [[podCenou('1 210'), slib], [podCenou('6 050'), slib]]);
 
     for (const stav of ['poslat_zakaznikovi', 'odeslana_zakaznikovi']) {
       await sql`UPDATE poptavky SET stav = ${stav} WHERE id = ${p.id}`;
-      assert.deepEqual(await karta(), [[podCenou], undefined], `${stav}: hotový kus už jde zákazníkovi`);
+      assert.deepEqual(await karta(), [[podCenou('1 210')], [podCenou('6 050')]], `${stav}: hotový kus už jde zákazníkovi`);
     }
     for (const stav of ['hotova', 'zrusena']) {
       await sql`UPDATE poptavky SET stav = ${stav} WHERE id = ${p.id}`;
@@ -373,11 +411,27 @@ describe('nabídka z poptávky', { skip: PRESKOCIT }, () => {
       const [q] = await sql`SELECT * FROM poptavky WHERE id = ${p.id}`;
       return (await vetyKPletarkam(sql, { poptavka: q, nabidky: await nabidkyPoptavky(sql, p.id), osloveni: await osloveniPoptavky(sql, p.id) }))[o];
     };
-    await sql`UPDATE nabidky SET stav = 'schvalena', rozhodnuto_at = NOW(), dodani_do = ${den(20)} WHERE id = ${n.id}`;
-    await sql`UPDATE nabidky SET stav = 'odeslana', odeslana_at = NOW(), dodani_do = ${den(90)} WHERE id = ${druha.id}`;
+    await sql`UPDATE nabidky SET stav = 'schvalena', rozhodnuto_at = NOW(), na_miru = TRUE, dodani_do = ${den(20)} WHERE id = ${n.id}`;
+    await odeslana(druha.id, { na_miru: true, dodani_do: den(90) });
     assert.deepEqual(await slib(), [`Zákazníkovi jsme slíbili ${ceskeDatum(den(20))}, napište mu.`]);
     await sql`UPDATE nabidky SET dodani_do = NULL WHERE id = ${n.id}`;
     assert.equal(await slib(), undefined);
+  });
+
+  test('karta poptávky: termín, který zákazník v e-mailu neměl, jsme mu neslíbili', async () => {
+    const { p, n } = await z.nabidka(dilna);
+    const o = await z.oslov(p, await z.pletarka(dilna), { stav: 'nabidla', cena_prace: 800, termin: den(30) });
+    await sql`UPDATE nabidky SET dodani_do = ${den(20)} WHERE id = ${n.id}`;
+    const vety = async () => {
+      const [q] = await sql`SELECT * FROM poptavky WHERE id = ${p.id}`;
+      return (await vetyKPletarkam(sql, { poptavka: q, nabidky: await nabidkyPoptavky(sql, p.id), osloveni: await osloveniPoptavky(sql, p.id) }))[o];
+    };
+    await odeslana(n.id, {});
+    assert.equal(await vety(), undefined, 'jen zboží: e-mail termín dodání neuvádí');
+    await odeslana(n.id, { na_miru: true, dodani_do: den(20) });
+    assert.deepEqual(await vety(), [`Zákazníkovi jsme slíbili ${ceskeDatum(den(20))}, napište mu.`], 'poslední odeslání');
+    await sql`UPDATE nabidky SET stav = 'schvalena', rozhodnuto_at = NOW() WHERE id = ${n.id}`;
+    assert.deepEqual(await vety(), ['Ve schválené nabídce chybí řádek Práce pletařky. Ověřte, že ji zákazník zaplatí.'], 'schválená jako zboží termín nemá');
   });
 });
 
@@ -467,6 +521,38 @@ describe('věty na stránkách', { skip: PRESKOCIT }, () => {
     await sql`UPDATE nabidky SET stav = 'rozpracovana' WHERE id = ${n.id}`;
     await sql`UPDATE poptavky_pletarky SET stav = 'nabidla' WHERE id = ${o}`;
     assert.equal(await veta(), null);
+  });
+
+  test('nabídka odešla dřív, než byla pletařka vybraná: na nabídce, u schválení i v Co teď je, co zákazník neví; po vrácení výběru naopak', async () => {
+    const { p, n } = await z.nabidka(dilna);
+    const cesta = `/ucetnictvi/vydane-nabidky/${n.id}`;
+    const OPACNE = 'Zákazník má v nabídce, že od smlouvy nejde odstoupit, zakázka na míru to ale teď není. Vyberte pletařku, nebo mu nabídku pošlete znovu.';
+    const BEZ_PRACE = 'V nabídce, kterou má zákazník, chybí řádek Práce pletařky. Doplňte ho a nabídku pošlete znovu.';
+    const NEODESLANA = 'Zákazník nemá termín dodání ani poučení, že od smlouvy nejde odstoupit. Pošlete mu nabídku e-mailem, i když už souhlasil.';
+    const kolikrat = async (adresa, ...cim) => { const html = await stranka(spravce, adresa); return cim.map((v) => html.split(v).length - 1); };
+    const stav = async () => [await kolikrat(cesta, VETA_BEZ_POUCENI, OPACNE), await kolikrat(`/ucetnictvi/poptavky/${p.id}`, VETA_BEZ_POUCENI, BEZ_PRACE)];
+    const odeslat = async () => {
+      // Odeslaná před chvílí by se podruhé neposlala.
+      await sql`UPDATE nabidky SET odeslana_at = odeslana_at - INTERVAL '1 hour' WHERE id = ${n.id}`;
+      assert.deepEqual(await odeslatNabidku(sql, n.id), { ok: true });
+    };
+
+    await odeslat();
+    assert.deepEqual(await stav(), [[0, 0], [0, 0]], 'jen zboží');
+    const o = await z.oslov(p, await z.pletarka(dilna), { cena_prace: 800, termin: den(60) });
+    assert.deepEqual(await stav(), [[2, 0], [0, 1]], 'nahoře a u schválení, na kartě co s tím');
+    await sql`INSERT INTO nabidky_polozky (nabidka_id, poradi, nazev, sku, pocet, cena_za_kus) VALUES (${n.id}, 2, 'Práce pletařky', 'PRACE', 1, 1065)`;
+    assert.deepEqual(await stav(), [[2, 0], [1, 0]], 'práci už nabídka má, zákazník ale dostal starou');
+    await odeslat();
+    assert.deepEqual(await stav(), [[0, 0], [0, 0]], 'po novém odeslání');
+
+    const druha = await zalozNabidku(sql, p.id);
+    assert.deepEqual(await kolikrat(`/ucetnictvi/vydane-nabidky/${druha.id}`, NEODESLANA, VETA_BEZ_POUCENI, OPACNE), [1, 0, 0]);
+
+    await sql`UPDATE poptavky_pletarky SET stav = 'nabidla' WHERE id = ${o}`;
+    await sql`DELETE FROM nabidky_polozky WHERE nabidka_id = ANY(${[n.id, druha.id]}) AND sku = 'PRACE'`;
+    assert.deepEqual((await stav())[0], [0, 2], 'výběr se vrátil');
+    assert.deepEqual(await kolikrat(`/ucetnictvi/vydane-nabidky/${druha.id}`, NEODESLANA, OPACNE), [0, 0], 'neodeslaná nabídka na zboží nic neříká');
   });
 
   test('karta poptávky řekne, že vyšší cena pletařky schválenou nabídku přesáhla', async () => {

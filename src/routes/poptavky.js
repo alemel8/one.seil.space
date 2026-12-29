@@ -935,6 +935,11 @@ export default async function poptavkyRoutes(fastify) {
     const p = await akceKarty(request, reply, { jenSpolupracujici: true });
     if (!p) return reply;
     const zpet = (dotaz) => reply.redirect(naKartuPletarek(p.id, dotaz));
+    // Karta neslibovala, že výběrem hned vznikne smlouva. Když by teď vznikla, ať to obsluha napřed vidí.
+    if (request.body?.hned === '') {
+      const [z] = await nactiZakazky(sql, { osloveniIds: [ciselneId(request.params.oid)] });
+      if (z && dalsiKrok({ ...z, stav: 'vybrana' })?.kod === 'potvrzeni') return zpet('error=pletarky-zmenila-se');
+    }
     const v = await vybratPletarku(sql, {
       osloveniId: request.params.oid, poptavkaId: p.id, uzivatelId: request.user.id, log: request.log,
       videnaOdpoved: videnaOdpoved(request.body),
@@ -1067,11 +1072,16 @@ export default async function poptavkyRoutes(fastify) {
     const hodnoty = { cena: parametr(b.cena), termin: parametr(b.termin) };
     const znovu = (chyba, pole = [], stav = 422) => neproslo(request, reply, { co: 'dohoda', oid, hodnoty, chyba, pole }, stav);
     if (!p.vyrobni_kroky) return znovu(CHYBY['pletarky-bez-pletarek']);
-    const v = await zapsatDohodu(sql, { poptavkaId: p.id, osloveniId: oid, ...hodnoty, uzivatelId: request.user.id, log: request.log });
+    const v = await zapsatDohodu(sql, {
+      poptavkaId: p.id, osloveniId: oid, ...hodnoty, uzivatelId: request.user.id, log: request.log,
+      videna: b.videna_dohoda === undefined ? undefined : parametr(b.videna_dohoda),
+    });
     if (v.chyba === 'nenalezeno') return znovu(PREKAZKY_VYBERU['bez-vyberu'], [], 404);
     if (v.chyby) return znovu(Object.keys(v.chyby).map(k => CHYBY_ODPOVEDI[k]).join(' '), Object.keys(v.chyby));
     if (v.chyba) {
-      return znovu({ bezi: PREKAZKY_VYBERU.bezi, stav: PREKAZKY_VYBERU['bez-vyberu'] }[v.duvod ?? v.chyba] ?? CHYBY[`pletarky-${v.duvod ?? v.chyba}`]);
+      return znovu({
+        bezi: PREKAZKY_VYBERU.bezi, stav: PREKAZKY_VYBERU['bez-vyberu'], zmenena: CHYBY['pletarky-zmenila-se'],
+      }[v.duvod ?? v.chyba] ?? CHYBY[`pletarky-${v.duvod ?? v.chyba}`]);
     }
     const zpet = (dotaz) => reply.redirect(naKartuPletarek(p.id, dotaz));
     if (v.email === false) return zpet('error=pletarky-zmena-email');

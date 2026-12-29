@@ -298,7 +298,7 @@ describe('stažení přílohy', () => {
 
 describe('nabídka s přílohou', { skip: PRESKOCIT }, () => {
   const DODANI = '2099-01-27';
-  const VETA = 'Kus zhotovíme podle vašich požadavků, proto od smlouvy nejde do 14 dnů odstoupit bez udání důvodu. Práva z vad vám zůstávají.';
+  const VETA = 'Kus zhotovíme podle vašich požadavků, proto u něj nejde do 14 dnů odstoupit od smlouvy bez udání důvodu. Práva z vad vám zůstávají.';
   const VETA_PRILOHY = 'Platí pro něj část 11 přiložených obchodních podmínek. Poučení a formulář k odstoupení v příloze se týkají zboží z e-shopu, ne tohoto kusu.';
   let sql; let z; let dilna;
 

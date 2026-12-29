@@ -15,11 +15,12 @@
 
   Zakázka na míru (doruceni.naMiru) se platí jen předem a příze z ní jde
   pletařce, texty o skladu a dobírka pro ni proto neplatí. Upozornění navíc:
-  bez vybrané pletařky (bezPletarky) a co nevychází na práci (varovaniPrace,
-  src/prace-v-nabidce.js).
+  bez vybrané pletařky (bezPletarky), co nevychází na práci (varovaniPrace,
+  src/prace-v-nabidce.js) a co zákazník o zakázce na míru neví: nabídku nedostal
+  (naMiru), nebo odešla, když to ještě bylo jinak (vetaNaMiru, src/na-miru.js).
 
   Parametry: schvaleni { rezim, prekazka, upozorneni, udaje, otevrit,
-  bezPletarky, varovaniPrace,
+  bezPletarky, varovaniPrace, naMiru, vetaNaMiru,
   doruceni { naMiru, zapnuto, pletarka, duvod, kontakty, vychozi, smiPletarky },
   maZbozi, bezSku }, n, url, e (e-shop nebo SEIL), kc, soucet, polozky,
   PLATBY_OBJEDNAVKY, PREKAZKY_SCHVALENI, PREKAZKY_DORUCENI.
@@ -46,6 +47,8 @@
   <summary class="btn btn-primary btn-sm">Zákazník schválil…</summary>
   <% const varovani = [
        u.neodeslana && 'Nabídka zákazníkovi zatím neodešla. Schvalte ji jen tehdy, když zákazník souhlasil jinak (telefonem, osobně).',
+       u.neodeslana && s.naMiru && 'Zákazník nemá termín dodání ani poučení, že od smlouvy nejde odstoupit. Pošlete mu nabídku e-mailem, i když už souhlasil.',
+       s.vetaNaMiru,
        u.poPlatnosti && 'Nabídka je po platnosti. Schvalte ji, jen když cenu pořád držíte.',
        u.zmena && (u.dodani ? 'Řádky, součet nebo termín dodání' : 'Řádky nebo součet') + ' se od posledního odeslání změnily. Zákazník má v poště předchozí verzi.',
        s.bezPletarky && 'Poptávka nemá vybranou pletařku. Vyberte ji, jinak po zaplacení nebude mít kdo plést.',

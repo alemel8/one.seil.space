@@ -511,7 +511,7 @@ Společná pravidla:
 | `POST /api/eshop/pletarky/:userId/overeno` | `200 { "ok": true }` | `404`, `413`, `415` |
 | `GET /api/eshop/pletarky/:userId` | `200` profil | `404` |
 | `PATCH /api/eshop/pletarky/:userId` | `200` profil | `400`, `404`, `413`, `415` |
-| `POST /api/eshop/pletarky/:userId/podminky` | `200 { "podminky": { … } }` | `400`, `404`, `409 podminky-starsi`, `413`, `415` |
+| `POST /api/eshop/pletarky/:userId/podminky` | `200 { "podminky": { … } }` | `400`, `404`, `413`, `415` |
 | `POST /api/eshop/pletarky/:userId/odvolat` | `200 { "ok": true }` | `404`, `409 aktivni-zakazka`, `413`, `415` |
 | `GET /api/eshop/pletarky/:userId/poptavky` | `200 { "zakazky": [ … ] }` | `404 pletarka-nenalezena \| zakazky-nedostupne` |
 | `GET /api/eshop/pletarky/:userId/poptavky/:rid` | `200` zakázka | `404 pletarka-nenalezena \| zakazka-nenalezena` |
@@ -673,7 +673,7 @@ Souhlas s podmínkami spolupráce z účtu pletařky:
   `podminky` (souhlasí) a `vlastnictvi` (příze zůstává naše) musí být `true`,
   `prohlaseni` také, když pletařka nemá IČO. Řetězec `"true"` nestačí.
 - Každý souhlas je nový záznam se jménem, e-mailem a IČO z té chvíle, dřívější
-  se nemění. Opakovat jde kdykoli, starší znění než naposled odsouhlasené ne.
+  se nemění. Opakovat jde kdykoli a platí poslední, i se starším zněním.
 - Lhůta smazání profilu se posune na 2 roky ode dneška. Vybraným zakázkám,
   které čekaly jen na souhlas, odejde po odpovědi závazné potvrzení.
 - `200 { "podminky": { … } }` je stejný objekt jako v profilu. Kopii souhlasu
@@ -683,7 +683,6 @@ Souhlas s podmínkami spolupráce z účtu pletařky:
 |---|---|
 | `400` | `neplatna-data`: `error` vyjmenuje vadná pole („Neplatný souhlas: verze, prohlaseni“), nebo tělo není platný JSON |
 | `404` | `pletarka-nenalezena` |
-| `409` | `podminky-starsi`: už odsouhlasila novější znění |
 | `413` | `prilis-velke`: tělo nad 64 KB (před čtením těla) |
 | `415` | `nepodporovany-typ`: jiný `Content-Type` než `application/json` |
 
@@ -880,8 +879,10 @@ Položka jako v seznamu a navíc:
 - `zavazna` je závazné potvrzení, `null` = žádné nemá. `cena` a `termin` platí
   teď: `terminPosunuty: true`, když příze dorazila později než `prizeDo`
   a termín se o ty dny posunul, `terminDomluveny: true`, když jsme se na jiném
-  domluvili po potvrzení. `kdy` je čas potvrzení (ISO), `prize` text s řádky
-  oddělenými `\n`, `verze` znění podmínek, kterým se zakázka řídí.
+  domluvili po potvrzení. Domluvený termín se už neposouvá, změna jen ceny posun
+  nezruší. `kdy` je čas potvrzení (ISO), `prize` text s řádky oddělenými `\n`,
+  `prizeDo` den, do kdy příze dorazí (`null`, když už před potvrzením odešla),
+  `verze` znění podmínek, kterým se zakázka řídí.
 - `prizePrijata` je den, kdy příze dorazila, `upleteno` čas, kdy kus dokončila
   (ISO), `doplnit` text od Dílny, co má ke kusu doplnit (`""`, když nic).
   `stitekPovinny`: na kusu musí být štítek na výrobek, u zakázky bez závazného

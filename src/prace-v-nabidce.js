@@ -67,10 +67,12 @@ function vetaPodCenou(radky, cenaPletarky, { seilPlatce, smiCastky }) {
  * vybrana   – řádek vybrané pletařky (osloveniPoptavky()), nebo null
  * radky     – řádky nabídky
  * platnost  – dokdy platí nabídka zákazníkovi, null = bez omezení
+ * dodaniDo  – den, do kterého v ní slibujeme dodat, nebo null
+ * dnes      – pražské datum
  * smiCastky – smí ten, kdo se dívá, vidět částky (právo Přijaté poptávky)?
  * prirazka, seilPlatce – jako u cenyPrace()
  */
-export function praceVNabidce({ vybrana, radky, platnost, prirazka = 0, seilPlatce = true, smiCastky = false }) {
+export function praceVNabidce({ vybrana, radky, platnost, dodaniDo = null, dnes = '', prirazka = 0, seilPlatce = true, smiCastky = false }) {
   if (!vybrana) return null;
   const { cena, termin } = platnaDohoda(vybrana);
   const varovani = [];
@@ -87,6 +89,11 @@ export function praceVNabidce({ vybrana, radky, platnost, prirazka = 0, seilPlat
   if (termin && konec && termin < pridejDny(konec, PRIZE_DORAZI_DNU + REZERVA_PLETENI_DNU)) {
     varovani.push(`Když zákazník zaplatí až poslední den platnosti, pletařka termín ${ceskeDatum(termin)} nestihne. Domluvte s ní pozdější, nebo platnost zkraťte.`);
   }
+  const slib = jenDatum(dodaniDo);
+  const vychazi = terminDodani(termin, dnes);
+  if (slib && vychazi && slib < vychazi) {
+    varovani.push(`Slibujeme dodání do ${ceskeDatum(slib)}, podle pletařky to ale bude až ${ceskeDatum(vychazi)}. Upravte termín dodání, nebo se s ní domluvte.`);
+  }
 
   let veta = '';
   if (cena !== null && smiCastky) {
@@ -98,9 +105,10 @@ export function praceVNabidce({ vybrana, radky, platnost, prirazka = 0, seilPlat
 
 /**
  * Věty u jedné pletařky na kartě poptávky: [věta].
- *  - vybrané, že práce ve schválené nabídce její cenu nepokryje (domluvila se
- *    na vyšší až po schválení);
- *  - vybrané a té, která nabídla, že kus nestihneme dodat, jak jsme slíbili.
+ *  - že práce ve schválené nabídce chybí, nebo její cenu nepokryje (domluvila
+ *    se na vyšší až po schválení, nebo se vybírá náhradnice);
+ *  - že kus nestihneme dodat, jak jsme slíbili.
+ * Má je vybraná a dřív, než ji obsluha vybere, i ta, která nabídla.
  *
  * o       – řádek osloveniPoptavky()
  * radky   – řádky schválené nabídky, bez ní prázdné
@@ -110,9 +118,10 @@ export function varovaniUPletarky(o, { radky = [], slibeno = null, seilPlatce = 
   if (o.stav !== 'vybrana' && o.stav !== 'nabidla') return [];
   const { cena, termin } = platnaDohoda(o);
   const vety = [];
-  if (o.stav === 'vybrana' && stavPrace(radky, cena, { seilPlatce }) === 'pod') {
-    vety.push(vetaPodCenou(radky, cena, { seilPlatce, smiCastky: true }));
-  }
+  const stav = stavPrace(radky, cena, { seilPlatce });
+  // Bez schválené nabídky řádky nejsou, není s čím porovnat.
+  if (stav === 'chybi' && radky.length) vety.push('Ve schválené nabídce chybí řádek Práce pletařky. Ověřte, že ji zákazník zaplatí.');
+  if (stav === 'pod') vety.push(vetaPodCenou(radky, cena, { seilPlatce, smiCastky: true }));
   if (slibeno && termin && pridejDny(termin, REZERVA_DODANI_DNU) > slibeno) {
     vety.push(`Zákazníkovi jsme slíbili ${ceskeDatum(slibeno)}, napište mu.`);
   }

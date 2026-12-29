@@ -38,6 +38,7 @@ import {
   radkyNabidky, smiAkci, souhrnyEshopuNabidek, vetyKPraci, zakazkaNabidky, zamkniNabidky, zapisRadkyNabidky,
   zapisUdalostNabidky, zmenaOdOdeslani, zobrazenyStav, jePoPlatnosti,
 } from '../nabidky.js';
+import { vetaNaMiru } from '../na-miru.js';
 
 export { CESTA };
 
@@ -212,6 +213,8 @@ export default async function vydaneNabidkyRoutes(fastify) {
         await sql`SELECT id, stav FROM nabidky WHERE poptavka_id = ${n.poptavka_id}`),
       upozorneni: upozorneniSchvaleni(n, data.polozky, data.posledniOdeslani, dnes),
       bezPletarky: zakazka.naMiru && !zakazka.vybrana,
+      naMiru: zakazka.naMiru,
+      vetaNaMiru: n.stav === 'odeslana' ? vetaNaMiru(zakazka.naMiru, data.posledniOdeslani) : '',
       varovaniPrace: cenaPrace?.varovani ?? [],
       udaje: vychoziUdajeObjednavky(n),
       otevrit: Boolean(chybaSchvaleni),

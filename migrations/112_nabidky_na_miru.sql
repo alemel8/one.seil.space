@@ -14,10 +14,14 @@
 -- INSERT i UPDATE nabídky projdou. Čte ji ale i přes SELECT * (zamkniNabidky
 -- a nabidkaDetail v src/nabidky.js): na každém spojení, které měl připravené,
 -- mu první takový dotaz po migraci skončí chybou „cached plan must not change
--- result type“ (jev popsaný v src/poptavky.js). Mimo transakci ho postgres.js
--- hned zopakuje, v transakci se akce celá vrátí a druhé klepnutí projde.
+-- result type“ (jev popsaný v src/poptavky.js). Akce v transakci se tím celá
+-- vrátí, a to klidně víckrát po sobě, jednou na každém z až 10 spojení. Detail
+-- nabídky postgres.js zopakuje sám, při víc dotazech naráz ale může selhat
+-- i on. Nasazovat proto, když nikdo nepracuje s nabídkami a poptávkami.
 -- Nabídku, kterou starý kontejner schválí až po migraci, doplní tentýž UPDATE
--- spuštěný po nasazení ještě jednou; hotové řádky nechá být.
+-- spuštěný ještě jednou hned po nasazení, dřív než obsluha vybere další
+-- pletařku: výjimku pro objednávku, jejíž balík už odešel (oznacNaMiru()
+-- v src/pletarky-zakazky.js), nezná. Hotové řádky nechá být.
 --
 -- **Co zamyká:** jen nabidky, od prvního příkazu do konce i proti čtení
 -- (ACCESS EXCLUSIVE). Sloupce tabulku nepřepisují, doplnění projde schválené
@@ -36,7 +40,7 @@ ALTER TABLE nabidky ADD COLUMN IF NOT EXISTS na_miru   BOOLEAN NOT NULL DEFAULT 
 ALTER TABLE nabidky ADD COLUMN IF NOT EXISTS dodani_do DATE;
 
 -- ── Doplnění schválených nabídek ──────────────────────────────
--- Po nasazení zopakovat stejným příkazem (důvod v hlavičce).
+-- Hned po nasazení zopakovat stejným příkazem (důvod v hlavičce).
 UPDATE nabidky n SET na_miru = TRUE
   FROM poptavky q
   JOIN shop_poptavky sp ON sp.shop_id = q.shop_id

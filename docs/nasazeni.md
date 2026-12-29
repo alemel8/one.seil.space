@@ -114,6 +114,14 @@ Práce pletařek (migrace 107 a 108):
   v databázi, starý kód tabulku nezná. Dorovná to
   `DELETE FROM pletarky_reference r USING pletarky p WHERE p.id = r.pletarka_id AND p.profil_smazan_at IS NOT NULL`.
 
+Zakázky na míru (migrace 112):
+
+- Nasazovat, když nikdo nepracuje s nabídkami a poptávkami. Starému kontejneru
+  uložení nabídky po migraci skončí chybou, i víckrát po sobě; nic se nezapíše
+  napůl.
+- Hned po nasazení, dřív než někdo vybere pletařku, zopakovat UPDATE `na_miru`
+  z migrace. Doplní nabídky, které starý kontejner schválil až po ní.
+
 ---
 
 ## ⚠ Persistent volume na /app/data

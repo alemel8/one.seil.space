@@ -290,7 +290,7 @@ export async function seilPlatce(db) {
 export async function vetyKPraci(db, { nabidka: n, polozky, zakazka, smiCastky }) {
   if (!zakazka.vybrana || !smiAkci(n.stav, 'upravit')) return null;
   return praceVNabidce({
-    vybrana: zakazka.vybrana, radky: polozky, platnost: n.plati_do,
+    vybrana: zakazka.vybrana, radky: polozky, platnost: n.plati_do, dodaniDo: n.dodani_do, dnes: prazskeDatum(new Date()),
     prirazka: zakazka.nastaveni.prirazka_prace, seilPlatce: await seilPlatce(db), smiCastky,
   });
 }
@@ -524,11 +524,17 @@ export async function nabidkaDetail(sql, id) {
   return { nabidka, polozky, udalosti, posledniOdeslani, soucet: soucetRadku(polozky) };
 }
 
-/** Nabídky poptávky pro její detail (číslo, stav, součet, platnost), nejnovější první. */
+/**
+ * Nabídky poptávky pro její detail (číslo, stav, součet, platnost), nejnovější
+ * první. `slibeno` = dokdy jsme zákazníkovi slíbili dodat (YYYY-MM-DD): co měl
+ * v posledním e-mailu, u schválené zakázky na míru co v ní je. Jinak null.
+ */
 export async function nabidkyPoptavky(sql, poptavkaId) {
   return sql`
     SELECT n.id, n.cislo, n.stav, n.plati_do, n.odeslana_at, n.odesila_od, n.created_at, n.shop_order_id, n.zaplaceno_at,
-           n.dodani_do,
+           CASE WHEN n.stav = 'schvalena' THEN CASE WHEN n.na_miru THEN n.dodani_do::text END
+                ELSE (SELECT u.detail->>'dodani_do' FROM nabidky_udalosti u
+                       WHERE u.nabidka_id = n.id AND u.druh = 'odeslana' ORDER BY u.created_at DESC, u.id DESC LIMIT 1) END AS slibeno,
            (SELECT COALESCE(SUM(r.pocet * r.cena_za_kus), 0)::bigint FROM nabidky_polozky r WHERE r.nabidka_id = n.id) AS soucet
       FROM nabidky n WHERE n.poptavka_id = ${poptavkaId}
      ORDER BY n.created_at DESC, n.id DESC
@@ -554,7 +560,7 @@ export async function vetyKPletarkam(sql, { poptavka: p, nabidky, osloveni }) {
   if (!platna || p.stav === 'hotova' || p.stav === 'zrusena') return {};
   const volby = {
     radky: schvalena ? await sql`SELECT sku, pocet, cena_za_kus FROM nabidky_polozky WHERE nabidka_id = ${schvalena.id}` : [],
-    slibeno: KUS_NA_CESTE.has(p.stav) ? null : jenDatum(platna.dodani_do),
+    slibeno: KUS_NA_CESTE.has(p.stav) ? null : platna.slibeno,
     seilPlatce: await seilPlatce(sql),
   };
   return Object.fromEntries(osloveni.map((o) => [o.id, varovaniUPletarky(o, volby)]).filter(([, vety]) => vety.length));

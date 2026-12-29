@@ -304,6 +304,10 @@ async function doruceniPodZamkem(tx, { p, eshop, udaje, polozky, naMiru }) {
   if (!(await zakazkyZNabidky(tx, eshop.id))) return { chyba: 'pletarkaEshop' };
   if (udaje.platba !== 'transfer') return { chyba: 'pletarkaDobirka' };
   if (polozky.some((r) => !String(r.sku ?? '').trim())) return { chyba: 'pletarkaSku' };
+  // Profil první, jako smazání profilu a zrušení registrace: cizí klíč nabídky by ho zamkl až po oslovení a akce by se zasekly.
+  await tx`
+    SELECT 1 FROM pletarky WHERE id IN (SELECT pletarka_id FROM poptavky_pletarky WHERE poptavka_id = ${p.id} AND stav = 'vybrana') FOR SHARE
+  `;
   const pl = await pletarkaProDoruceni(tx, p.id, { zamknout: true });
   if (!pl) return { chyba: 'pletarkaVyber' };
   if (pl.profil_smazan_at) return { chyba: 'pletarkaSmazana' };

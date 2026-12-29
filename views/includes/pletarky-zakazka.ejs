@@ -31,7 +31,7 @@
   // Klíče jsou kódy tlačítek z dalsiKrok(). `trida` = vzhled: v rámečku hlavní, v Dalších možnostech obrysové.
   const TLACITKA = {
     'zrusit-poptavku': (trida) => {
-      const komu = vybrana ? `Pletařka ${jmeno} dostane e-mail, že zakázka končí. `
+      const komu = vybrana ? `Pletařka ${jmeno} dostane e-mail, že zakázka končí${prace && prace.potvrzeno ? ' a že jí zaplatíme, co má hotové' : ''}. `
         : cekajicich ? `Pletařky, které čekají (${cekajicich}), dostanou e-mail, že zakázka končí. ` : '';
 %>
           <form method="post" action="<%= cestaKarty %>/zrusit" data-potvrdit="Zrušit poptávku <%= poptavka.cislo %>? <%= komu %>Zákazníkovi se nic neposílá.">
@@ -66,6 +66,7 @@
           <details class="pop-odpoved" <%= n ? 'open' : '' %>>
             <summary class="btn <%= trida %> btn-sm">Zapsat jinou cenu nebo termín…</summary>
             <form method="post" action="<%= cestaZakazky %>/dohoda#pletarky" class="pop-odpoved-form" autocomplete="off" data-potvrdit="Zapsat jinou cenu nebo termín? <%= nasledek %>" <%= n ? 'data-neodeslano' : '' %>>
+              <input type="hidden" name="videna_dohoda" value="<%= prace.cena ?? '' %>|<%= prace.termin ?? '' %>">
               <% if (n) { %><%- include('./pletarky-chyba', { n, cas }) %><% } %>
               <div class="pop-dvojice">
                 <div class="form-group">
@@ -93,15 +94,18 @@
               <% if (n) { %><%- include('./pletarky-chyba', { n, cas }) %><% } %>
               <div class="form-group">
                 <label class="form-label" for="potvrzeniPrize">Jakou přízi jí pošleme</label>
-                <% if (pred.prizeKontrola) { %><small class="form-hint pop-pletarky-chyba">Z nabídky nejde poznat, co všechno je příze. Nechte tu jen tu, kterou pletařka dostane, a tři tečky (…) doplňte, nebo smažte.</small><% } %>
+                <% if (!pred.prize) { %><small class="form-hint pop-pletarky-chyba">V nabídce žádná příze není. Napište, jakou a kolik jí pošleme, třeba Merino šedá 50 g × 10. Jméno ani kontakt zákazníka sem nepište.</small>
+                <% } else if (pred.prizeKontrola) { %><small class="form-hint pop-pletarky-chyba">Z nabídky nejde poznat, co všechno je příze. Nechte tu jen tu, kterou pletařka dostane, a tři tečky (…) doplňte, nebo smažte.</small><% } %>
                 <textarea name="prize" id="potvrzeniPrize" class="form-control" rows="3" maxlength="<%= locals.MAX_PRIZE %>" required <%- chybne(n, 'prize') %>><%= h.prize %></textarea>
-                <small class="form-hint">Předvyplněné z nabídky pro zákazníka. Jeho jméno ani kontakt sem nepište.</small>
+                <% if (pred.prize) { %><small class="form-hint">Předvyplněné z nabídky pro zákazníka. Jeho jméno ani kontakt sem nepište.</small><% } %>
               </div>
+              <% if (pred.prizeDo) { %>
               <div class="form-group">
                 <label class="form-label" for="potvrzeniPrizeDo">Příze k ní dorazí do</label>
                 <input type="date" name="prize_do" id="potvrzeniPrizeDo" class="form-control" min="<%= pred.prizeOd %>" max="<%= pred.prizeDo %>" required value="<%= h.prizeDo %>" <%- chybne(n, 'prizeDo') %>>
                 <small class="form-hint">Tenhle den jí v potvrzení slíbíme.</small>
               </div>
+              <% } %>
               <% if (pred.terminTesny) { %>
               <div>
                 <label class="pop-souhlas"><input type="checkbox" name="termin_overen" value="1" <%= h.terminOveren ? 'checked' : '' %>> Pletařka termín potvrdila</label>
@@ -121,7 +125,7 @@
 <%  },
     stitek: (trida) => {
       if (kartaVCrm) { %>
-          <a class="btn <%= trida %> btn-sm" href="<%= kartaVCrm %>#stitky">Vytvořit štítek Zásilkovny</a>
+          <a class="btn <%= trida %> btn-sm" href="<%= kartaVCrm %>?stitek=<%= encodeURIComponent(poptavka.cislo) %>#novy-stitek">Vytvořit štítek Zásilkovny</a>
 <%    } else if (!vybrana.profil_smazan_at) { %>
           <span class="sekundarni">Štítek vytvoří ten, kdo má přístup k Pletařkám v CRM.</span>
 <%    }
@@ -162,7 +166,7 @@
 <%
   };
   const potvrzeniZnovu = (trida) => { %>
-          <form method="post" action="<%= cestaZakazky %>/potvrzeni" data-potvrdit="Poslat závazné potvrzení znovu? Pletařka dostane stejný e-mail jako poprvé, na smlouvě se nic nemění.">
+          <form method="post" action="<%= cestaZakazky %>/potvrzeni" data-potvrdit="Poslat závazné potvrzení znovu? Pletařka dostane stejný e-mail jako poprvé. Když jste potom domluvili jinou cenu nebo termín, bude v něm i to.">
             <input type="hidden" name="znovu" value="1">
             <button type="submit" class="btn <%= trida %> btn-sm">Poslat závazné potvrzení znovu</button>
           </form>

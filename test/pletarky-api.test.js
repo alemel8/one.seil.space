@@ -1022,7 +1022,7 @@ describe('API pletařek /api/eshop/pletarky', { skip: PRESKOCIT }, () => {
   const souhlas = (over = {}) => ({ verze: ZNENI, podminky: true, vlastnictvi: true, prohlaseni: true, ...over });
   const uprav = (o, sloupce) => sql`UPDATE poptavky_pletarky SET ${sql(sloupce)} WHERE id = ${o}`;
 
-  test('podmínky: souhlas z účtu 200, stejný v profilu i u zakázky; vadný, starší a cizí nic nezapíše', async () => {
+  test('podmínky: souhlas z účtu 200, stejný v profilu i u zakázky; starší znění projde, vadný a cizí nic nezapíše', async () => {
     const { id: pid, userId } = await pletarkaApi('podminky');
     const o = await oslov((await zakazka()).id, pid);
     const kam = `/${userId}/podminky`;
@@ -1057,17 +1057,19 @@ describe('API pletařek /api/eshop/pletarky', { skip: PRESKOCIT }, () => {
     });
     assert.deepEqual(await vUctu(), [podminky, podminky]);
 
-    // S IČO prohlášení nepotřebuje, dřívější ale zůstane. Starší znění už odsouhlasit nejde.
+    // S IČO prohlášení nepotřebuje, dřívější ale zůstane. Platí znění, které odsouhlasila naposled, i když je starší.
     assert.equal((await api(dilna, 'PATCH', `/${userId}`, { profil: { ico: PLATNE_ICO } })).body.podminky.bezIco, false);
     await sql`UPDATE pletarky SET platce_dph = TRUE WHERE id = ${pid}`;
     res = await api(dilna, 'POST', kam, souhlas({ verze: den(-10), prohlaseni: undefined }));
     assert.deepEqual([res.status, { ...res.body.podminky, potvrzeno: null }],
       [200, { verze: den(-10), potvrzeno: null, prohlaseni: false, prohlaseniDo: pridejMesice(DNES, 12), bezIco: false, platceDph: true }]);
     res = await api(dilna, 'POST', kam, souhlas());
-    assert.deepEqual([res.status, res.body], [409, { error: 'Pletařka už odsouhlasila novější znění podmínek spolupráce', kod: 'podminky-starsi' }]);
+    assert.deepEqual([res.status, res.body.podminky?.verze], [200, ZNENI], JSON.stringify(res.body));
+    assert.deepEqual((await vUctu()).map((p) => p.verze), [ZNENI, ZNENI]);
     const zUctu = { zdroj: 'ucet', zapsal: null, vlastnictvi: true };
     assert.deepEqual((await ulozene()).map((s) => ({ ...s })), [
       { verze: ZNENI, ...zUctu, prohlaseni: true, ico: '' }, { verze: den(-10), ...zUctu, prohlaseni: false, ico: PLATNE_ICO },
+      { verze: ZNENI, ...zUctu, prohlaseni: false, ico: PLATNE_ICO },
     ]);
   });
 
@@ -1197,7 +1199,7 @@ describe('API pletařek /api/eshop/pletarky', { skip: PRESKOCIT }, () => {
     await uprav(o, { zmeny: sql.json([{ cena: 1700, termin: den(50), kdy: kdy(0), kdo: null }]) });
     assert.deepEqual((await nacti()).zavazna, { ...puvodni, kdy: potvrzeno, cena: 1700, termin: den(50), terminDomluveny: true });
     await uprav(o, { zmeny: sql.json([{ cena: 1700, termin: den(40), kdy: kdy(0), kdo: null }]) });
-    assert.deepEqual((await nacti()).zavazna, { ...puvodni, kdy: potvrzeno, cena: 1700 }, 'jiná cena, termín zůstal');
+    assert.deepEqual((await nacti()).zavazna, { ...puvodni, kdy: potvrzeno, cena: 1700, termin: den(42), terminPosunuty: true }, 'jen jiná cena: termín dál posouvá příze');
 
     // Hotový kus: fotky čekají na Dílnu, doplnit je znovu na ní. Odměna do 14 dnů od převzetí.
     const upleteno = kdy(-2);

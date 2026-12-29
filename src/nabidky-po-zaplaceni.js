@@ -36,7 +36,10 @@
 //      platby, ať e-mail zákazníkovi na web e-shopu nečeká;
 //   5. zakázka pletařky (zpracujZakazky v src/pletarky-postup.js), jen
 //      u e-shopu s výrobními kroky: vybraná dostane závazné potvrzení, nebo
-//      zprávu, co k němu ještě chybí. Až nakonec, sama nikdy nevyhodí.
+//      zprávu, co k němu ještě chybí. Až nakonec, sama nikdy nevyhodí. Hned jen
+//      u jedné objednávky (ruční spárování a stav), po stažení z Fio
+//      a z webhooku ji do 5 minut vyřídí plánovač (tikZakazek
+//      v src/pletarky-rozeslani.js), ať banka nečeká na poštu.
 //
 // Když platby nepokryjí zálohovku, faktura nevznikne a objednávka nejde do
 // skladu (podminka v src/expedice.js hlídá zaplaceno_at). Obsluha dostane
@@ -358,10 +361,12 @@ async function balikyPoZaplaceni(sql, log, opts) {
 }
 
 /**
- * Zakázka pletařky po zaplacení (src/pletarky-postup.js). Nevyhodí.
- * Připomínka obsluze jde lidem s právem Poptávky, v testech přes `notify`.
+ * Zakázka pletařky po zaplacení (src/pletarky-postup.js). Nevyhodí. Bez
+ * `orderId` nic, viz bod 5 v hlavičce. Připomínka obsluze jde lidem s právem
+ * Poptávky, v testech přes `notify`.
  */
 function zakazkyPoZaplaceni(sql, log, { orderId = null, now, notify }) {
+  if (!orderId) return undefined;
   const push = notify ? (db, poptavka, zprava, volby) => pushObsluze(db, poptavka, zprava, {
     ...volby, odeslat: (_komu, payload) => notify(payload, 'nova_poptavka'),
   }) : undefined;

@@ -199,7 +199,7 @@ describe('detail pletařky', () => {
 
   test('potvrzení smazání profilu jmenuje právě to, co pletařka má: ukázky, práce, obojí, nebo nic', async () => {
     const pripady = [
-      ['spolupracuje', prazdna, {}, (s) => `Smazat profil pletařky${s}? Zákaznický účet v e-shopu zůstane.`],
+      ['spolupracuje', prazdna, {}, (s) => `Smazat profil pletařky${s}? Jestli má u sebe naši přízi, počkejte, až ji vrátí: s profilem zmizí i záznam o ní. Zákaznický účet v e-shopu zůstane.`],
       ['vyřazená', plna, {}, (s) => `Smazat profil${s}? Pletařka je vyřazená`],
       ['po lhůtě', plna, { poLhute: true }, (s) => `Lhůta uchování uplynula. Smazat profil celý${s}, bez záznamu?`],
     ];
@@ -239,7 +239,7 @@ describe('detail pletařky', () => {
     assert.match(potvrzena, /<form method="post" action="\/crm\/pletarky\/pletarka01\/smazat" class="jen-zobrazeni" data-potvrdit="Smazat profil[^"]*Pletařka je vyřazená[^"]*">/);
     assert.ok(potvrzena.includes('>Smazat profil</button>'));
     const spolupracuje = await detail(prazdna);
-    assert.match(spolupracuje, /data-potvrdit="Smazat profil pletařky\? Zákaznický účet v e-shopu zůstane\. Akce nejde vrátit\."/);
+    assert.match(spolupracuje, /data-potvrdit="Smazat profil pletařky\? Jestli má u sebe naši přízi, počkejte, až ji vrátí: s profilem zmizí i záznam o ní\. Zákaznický účet v e-shopu zůstane\. Akce nejde vrátit\."/);
     const poLhute = await detail(plna, { poLhute: true, ukazky });
     assert.match(poLhute, /data-potvrdit="Lhůta uchování uplynula\. Smazat profil celý i s ukázkami práce \(2\), bez záznamu\?/);
     assert.ok(poLhute.includes('badge badge-varovani">Po lhůtě'));
@@ -422,10 +422,11 @@ describe('podmínky spolupráce na detailu pletařky', () => {
   });
 
   test('potvrzení řekne následek: kopie e-mailem a závazné potvrzení zakázky, která na souhlas čeká', async () => {
+    const DATUM = 'Zapsat souhlas? Zkontrolujte datum znění: musí být stejné jako na stránce podmínek, není to den jejího e-mailu. ';
     const bez = potvrzeni(formular(await detail(plna, { podminky: podminky() }), FORMULAR));
-    assert.equal(bez, 'Zapsat souhlas? Pletařce odejde e-mail s kopií, co a kdy odsouhlasila. Zapsaný souhlas nejde smazat.');
+    assert.equal(bez, `${DATUM}Pletařce odejde e-mail s kopií, co a kdy odsouhlasila. Zapsaný souhlas nejde smazat.`);
     const ceka = potvrzeni(formular(await detail(plna, { podminky: podminky({ poSouhlasu: true }) }), FORMULAR));
-    assert.equal(ceka, 'Zapsat souhlas? Pletařce odejde e-mail s kopií, co a kdy odsouhlasila. '
+    assert.equal(ceka, `${DATUM}Pletařce odejde e-mail s kopií, co a kdy odsouhlasila. `
       + 'Hned potom jí odejde i závazné potvrzení zakázky, která na souhlas čeká, a vznikne smlouva. Zapsaný souhlas nejde smazat.');
   });
 

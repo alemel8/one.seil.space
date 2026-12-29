@@ -583,10 +583,10 @@ odpovědi, zrušení i Poslat znovu se řadí zámkem řádku poptávky.
 | `podminky_verze` | DATE | Znění podmínek spolupráce, se kterým nabídku poslala. NULL = bez znění (zapsala obsluha, starší nabídka); doplní se při závazném potvrzení a potom se už nemění |
 | `plati_do` | DATE | Do kdy nabídka platí; NULL = 30 dnů ode dne odpovědi (`platiDo()`) |
 | `potvrdit_samo` | BOOL | FALSE = zakázka rozjetá před migrací 111 (zaplacená, nebo už s přízí): závazné potvrzení jí smí poslat jen obsluha |
-| `potvrzeni`, `potvrzeno_at` | JSONB, TIMESTAMPTZ | Snímek smlouvy, jak odešel v závazném potvrzení, a kdy odešel. Nemění se a nenese jméno ani kontakt zákazníka |
+| `potvrzeni`, `potvrzeno_at` | JSONB, TIMESTAMPTZ | Snímek smlouvy, jak odešel v závazném potvrzení, a kdy odešel. Nemění se a nenese jméno ani kontakt zákazníka. `prizeDo` je `null`, když příze odešla už před potvrzením |
 | `zmeny` | JSONB | Změny domluvené po potvrzení od nejstarší, `[{ kdy, kdo, cena, termin }]`; platí poslední |
 | `zivnost` | JSONB | Živnost podle ARES ve chvíli výběru, `{ ico, stav, zjisteno }`; NULL = bez IČO, nebo výběr skončil jeho vrácením |
-| `prize_prijata_dne` | DATE | Den, kdy jí dorazila příze. O kolik je pozdější než den v potvrzení, o tolik se posouvá termín |
+| `prize_prijata_dne` | DATE | Den, kdy jí dorazila příze. O kolik je pozdější než den v potvrzení, o tolik se posouvá termín, dokud jsme se nedomluvili na jiném |
 | `upleteno_at` | TIMESTAMPTZ | Kdy oznámila, že má upleteno; po vrácení k doplnění zase NULL |
 | `doplnit_text`, `doplnit_at` | TEXT, TIMESTAMPTZ | Co má u hotového kusu doplnit a kdy jí ho obsluha vrátila; `''` = nic |
 | `zasilka_cislo` | TEXT | Číslo zásilky s hotovým kusem zapsané ručně, jen u doručení pletařce (tam je balík objednávky příze) |

@@ -136,14 +136,17 @@ describe('co jde s výběrem', () => {
     assert.deepEqual(varovani({ ...OBJEDNANA, doruceni: 'prijemce', prijemce_pletarka_id: 'p1', tracking_number: CISLO_ZASILKY }), [prize, naJmeno]);
   });
 
-  test('neozývá se: se závazným potvrzením řekne, od kdy jde odstoupit, a to podle platného termínu', () => {
+  test('se závazným potvrzením řekne, co e-mail slíbí o odměně, a u té, která se neozývá, od kdy jde odstoupit podle platného termínu', () => {
     const duvodu = (data) => moznosti({ ...OBJEDNANA, ...POTVRZENA, ...data }).varovaniDuvodu;
     const smlouva = (termin) => ({ potvrzeni: { cena: 1500, termin, prizeDo: den(-30) } });
-    assert.deepEqual(duvodu({}), { neozyva: `Podle podmínek můžete odstoupit až od ${ceskeDatum(den(55))}.` });
-    assert.deepEqual(duvodu(smlouva(den(-14))), { neozyva: `Podle podmínek můžete odstoupit až od ${ceskeDatum(den(1))}.` }, 'poslední den čekání');
-    assert.deepEqual(duvodu(smlouva(den(-15))), {}, 'od dneška smíme');
-    assert.deepEqual(duvodu({ ...smlouva(den(-15)), zmeny: [{ cena: 1500, termin: den(-10) }] }), { neozyva: `Podle podmínek můžete odstoupit až od ${ceskeDatum(den(5))}.` },
-      'rozhoduje domluvený termín');
+    const slibime = 'V e-mailu jí slíbíme část odměny podle toho, kolik má hotové, za dokončený kus celou.';
+    const domluva = 'V e-mailu bude, že odměna za hotovou část platí podle vaší domluvy. Domluvte se s ní dřív, než to potvrdíte.';
+    const vzdy = { vratila: domluva, dohoda: domluva, chyba: slibime };
+    const cekame = (n) => ({ ...vzdy, neozyva: `Podle podmínek můžete odstoupit až od ${ceskeDatum(den(n))}. ${slibime}` });
+    assert.deepEqual(duvodu({}), cekame(55));
+    assert.deepEqual(duvodu(smlouva(den(-14))), cekame(1), 'poslední den čekání');
+    assert.deepEqual(duvodu(smlouva(den(-15))), vzdy, 'od dneška smíme a odměnu e-mail neslíbí');
+    assert.deepEqual(duvodu({ ...smlouva(den(-15)), zmeny: [{ cena: 1500, termin: den(-10) }] }), cekame(5), 'rozhoduje domluvený termín');
     assert.deepEqual(duvodu({ potvrzeno_at: null, potvrzeni: null }), {}, 'bez potvrzení smlouva není');
   });
 
@@ -550,14 +553,14 @@ describe('výběr, vrácení a výměna nad databází', { skip: PRESKOCIT }, ()
     }
   });
 
-  test('nabídku vzala zpět: zakázku má odmítnutou, cena, termín i platnost zmizí a nepíše se jí nic', async () => {
-    const z = await pripad({ plati_do: den(25), zivnost: sql.json({ ico: ICO, stav: 'plati', zjisteno: DNES }) });
+  test('nabídku vzala zpět: zakázku má odmítnutou, z nabídky zbude jen den odpovědi a nepíše se jí nic', async () => {
+    const z = await pripad({ plati_do: den(25), zprava: 'Ráda upletu, bez zadní kapsy.', zivnost: sql.json({ ico: ICO, stav: 'plati', zjisteno: DNES }) });
     const jina = await nevybrana(z.p);
     const s = schranka();
     assert.deepEqual(await vrat(z, 'vzala-zpet', s), { ok: true, otevreno: 1, emaily: { odeslano: 0, chyby: [] } });
     assert.deepEqual(await stav(z.o), ['odmitla', null, null, null, false, '']);
     const o = await radek(z.o);
-    assert.deepEqual([o.zivnost, o.odpoved_at], [null, kdy(-5)]);
+    assert.deepEqual([o.zivnost, o.odpoved_at, o.zprava, o.podminky_verze], [null, kdy(-5), '', null]);
     assert.deepEqual(await stavy(jina.o), ['nabidla']);
     assert.deepEqual((await udalosti(z.p)).map(([t, d]) => [t, d.duvod]), [['Výběr pletařky vrácený: nabídku vzala zpět, ostatních znovu otevřeno 1', 'vzala-zpet']]);
     assert.equal((await zaznam(z.p)).zhotovitel, '');
@@ -914,6 +917,52 @@ describe('výběr, vrácení a výměna nad databází', { skip: PRESKOCIT }, ()
     const s = schranka();
     assert.equal((await navrat(z, s)).vybrana, true);
     assert.deepEqual([await stavy(z.o), dostaly(s, z.pl)], [['vybrana'], ['Původní: Zakázka pokračuje']]);
+  });
+
+  test('výměna omylem, když přízi už má: návrat vrátí i stav poptávky; bez odeslané příze, po vrácené a po zrušené poptávce ne', async () => {
+    for (const [pred, nazev] of [['prize_odeslana', 'Příze odeslaná'], ['poslat_zakaznikovi', 'Poslat zákazníkovi']]) {
+      const z = await potvrzena({ poptavka: { stav: pred } });
+      await vymen(z, 'chyba');
+      assert.equal((await zaznam(z.p)).stav, 'objednana');
+      assert.equal((await navrat(z)).vybrana, true);
+      assert.deepEqual([(await zaznam(z.p)).stav, await udalosti(z.p, 'stav')], [pred, [
+        [`Stav: ${nazev} → Objednaná`, { z: pred, na: 'objednana' }, obsluha],
+        [`Stav: Objednaná → ${nazev}`, { z: 'objednana', na: pred }, obsluha],
+      ]]);
+    }
+
+    const seStitkem = await potvrzena();
+    await stitek(seStitkem.p, seStitkem.pl);
+    await vymen(seStitkem, 'chyba');
+    const vracena = await potvrzena({ poptavka: { stav: 'prize_odeslana' } });
+    await vymen(vracena, 'chyba');
+    assert.equal((await prizeJeZpatky(sql, { poptavkaId: vracena.p.id, osloveniId: vracena.o, uzivatelId: obsluha })).ok, true);
+    // Zrušenou poptávku vrátila do práce obsluha a její volba platí.
+    const zrusena = await potvrzena({ poptavka: { stav: 'prize_odeslana' } });
+    await zrusPoptavku(zrusena.p);
+    await sql`UPDATE poptavky SET stav = 'objednana' WHERE id = ${zrusena.p.id}`;
+    for (const [popis, z] of Object.entries({ 'jen štítek, balík nikdo nepodal': seStitkem, 'příze je zpátky': vracena, 'zrušená poptávka': zrusena })) {
+      assert.deepEqual([(await navrat(z)).vybrana, (await zaznam(z.p)).stav], [true, 'objednana'], popis);
+    }
+  });
+
+  test('co zakázku drží, se obsluze připomene znovu i po návratu a novém výběru téže pletařky', async () => {
+    const z = await pripad({ ...ZAPLACENA, profil: { souhlas: false } });
+    const pripominky = [];
+    const s = schranka();
+    const { uzivatelId: _kdo, ...volby } = s.volby;
+    // V poledne: v noci se nepřipomíná.
+    const zpracuj = (db, data) => zpracujZakazky(db, {
+      ...data, ...volby, now: new Date(`${DNES}T11:00:00Z`), push: async (_sql, _p, { body }) => { pripominky.push(body); },
+    });
+    const text = 'Zákazník zaplatil, chybí ale souhlas pletařky s podmínkami.';
+    await zpracuj(sql, { osloveniIds: [z.o] });
+    await zpracuj(sql, { osloveniIds: [z.o] });
+    assert.deepEqual(pripominky, [text]);
+    await vymen(z, 'dohoda');
+    assert.equal((await navrat(z)).vybrana, false);
+    assert.equal((await vyber(z, s, { zpracuj })).ok, true);
+    assert.deepEqual(pripominky, [text, text]);
   });
 
   test('návrat nejde: jiná vybraná, jiný stav, bez nabídky, nespolupracuje; se smlouvou i ta, která přestala spolupracovat', async () => {

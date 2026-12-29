@@ -647,7 +647,7 @@
             <%- include('../../includes/pole', { pole: { label: 'Odkaz na podmínky spolupráce', name: 'podminky_odkaz', typ: 'url', value: np.podminky_odkaz,
               maxlength: 300, placeholder: (shop.url || 'https://www.example.cz').replace(/\/+$/, '') + '/podminky-spoluprace',
               zobraz: np.podminky_odkaz ? undefined : 'Nevyplněný: závazné potvrzení zakázky pletařkám neodchází',
-              hint: 'Vyplňte až po spuštění stránky s podmínkami na webu. Závazné potvrzení pak pletařce odejde samo, jakmile zákazník zaplatí.' } }) %>
+              hint: 'Vyplňte až po spuštění stránky s podmínkami na webu. Závazné potvrzení pak pletařce odejde samo, jakmile zákazník zaplatí. Vyplňte i Odkaz do účtu pletařky, bez něj jí to e-mail o výběru neřekne.' } }) %>
             <%- include('../../includes/pole', { pole: { label: 'Příloha nabídky (PDF)', name: 'nabidka_priloha', typ: 'url', value: np.nabidka_priloha,
               maxlength: 300, placeholder: (shop.url || 'https://www.example.cz').replace(/\/+$/, '') + '/dokumenty/obchodni-podminky.pdf',
               zobraz: np.nabidka_priloha ? undefined : 'Nevyplněná: nabídka odchází bez přílohy',
@@ -657,7 +657,7 @@
             <%- include('../../includes/pole', { pole: { label: 'Podací štítek', name: 'stitek_v_emailu', typ: 'toggle', value: np.stitek_v_emailu,
               popisek: 'Podací štítek posílat pletařce e-mailem',
               zobraz: np.stitek_v_emailu ? 'V příloze e-mailu s číslem zásilky' : 'Neposílá se, v e-mailu je jen číslo zásilky',
-              hint: 'Štítek na balík s hotovým kusem. Bez něj pletařce v Zásilkovně stačí číslo zásilky.' } }) %>
+              hint: 'Štítek na balík s hotovým kusem. Vypněte, až bude jisté, že pletařce v Zásilkovně stačí číslo zásilky.' } }) %>
             <% } %>
             <%- include('../../includes/pole', { pole: { label: 'Uchovat poptávku bez objednávky', name: 'uchovani_mesicu', typ: 'number', value: np.uchovani_mesicu,
               min: 1, max: 120, step: 1, required: true, zobraz: `${np.uchovani_mesicu} ${mesice(np.uchovani_mesicu)}`,

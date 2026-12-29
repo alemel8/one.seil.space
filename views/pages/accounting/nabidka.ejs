@@ -58,6 +58,9 @@
 <% if (poPlatnosti) { %>
 <div class="hlaska hlaska-varovani jen-zobrazeni" data-po-platnosti>Platnost nabídky skončila <%= ceskeDatum(n.plati_do) %>. Když zákazník pořád chce, posuňte datum tužkou a pošlete nabídku znovu, nebo zapište jeho rozhodnutí.</div>
 <% } %>
+<%_ if (locals.schvaleni && schvaleni.vetaNaMiru) { _%>
+<div class="hlaska hlaska-varovani jen-zobrazeni" data-zmena-na-miru><%= schvaleni.vetaNaMiru %></div>
+<%_ } _%>
 <% if (otevrena && zmenenaPoOdeslani) { %>
 <div class="hlaska hlaska-varovani jen-zobrazeni" data-zmena-po-odeslani><%= sTerminem ? 'Řádky, součet nebo termín dodání' : 'Řádky nebo součet' %> se od posledního odeslání změnily, zákazník má v poště předchozí verzi. Pošlete nabídku znovu, nebo při schválení potvrďte, že zákazník souhlasí s aktuálními položkami<%= sTerminem ? ', cenou a termínem dodání' : ' a cenou' %>.</div>
 <% } %>

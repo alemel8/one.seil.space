@@ -1007,7 +1007,7 @@ u Poptávek).
 |---|---|
 | `GET /crm/pletarky` | Seznam od nejnovější registrace: záložky Nové (registrace za 30 dní) / Spolupracuje / Nespolupracuje / Ke smazání (po lhůtě) / Všechny s počty, filtr dovednost, kapacita, region, „Nové (30 dní) s nákupem“ a `q` (jméno, e-mail, telefon i bez mezer, region), stránkování |
 | `POST /crm/pletarky/vytvorit` | Ruční založení (modal na seznamu); chyba vykreslí seznam s otevřeným modalem a vyplněnými údaji (400) |
-| `GET /crm/pletarky/:id` | Detail: Profil, Ukázky práce, Práce z účtu (jen když nějaká je), Oslovení poptávkami (jen s právem k Poptávkám), Štítky Zásilkovny, Účet v e-shopu, Spolupráce, Podmínky spolupráce |
+| `GET /crm/pletarky/:id` | Detail: Profil, Ukázky práce, Práce z účtu (jen když nějaká je), Oslovení poptávkami (jen s právem k Poptávkám), Štítky Zásilkovny, Účet v e-shopu, Spolupráce, Podmínky spolupráce. `?stitek=<číslo poptávky>` (odkaz z Co teď) otevře nový štítek s vybranou zakázkou |
 | `POST /crm/pletarky/:id` | Tužka → Uložit: jen `SLOUPCE_FORMULARE` (stav, dovednosti, kapacita, region, zkušenost, o sobě, IČO, plátce DPH, firma z ARES, výdejní místo, smazat nejpozději, poznámka obsluhy) |
 | `POST /crm/pletarky/:id/potvrdit-email` | Ruční potvrzení e-mailu, když pletařka adresu v e-shopu potvrdila, ale hlášení do One SEIL nedorazilo; slevu v e-shopu nezapíná (tu zapíná jen potvrzení adresy v e-shopu), vypnout nejde |
 | `POST /crm/pletarky/:id/podminky` | Zapsat souhlas s podmínkami, který přišel e-mailem; chyba vykreslí detail s otevřeným vyplněným formulářem (400) |
@@ -1067,11 +1067,12 @@ bez IČO (rok). Souhlas dává pletařka v účtu e-shopu. Když ho pošle e-mai
 tu **Zapsat souhlas z e-mailu…**: znění (výběr z těch, která už některá pletařka
 odsouhlasila v účtu, nebo jiné datum, s odkazem na stránku podmínek), den jejího
 e-mailu a políčka, co v něm píše. Žádné políčko není předem zaškrtnuté a bez
-všech se souhlas neuloží. Znění nesmí být novější než e-mail ani starší než to,
-které už odsouhlasila. Zapíše se i kdo ho zapsal, pletařce odejde kopie a její
+všech se souhlas neuloží. Znění nesmí být novější než e-mail, starší než dřív
+odsouhlasené být smí. Zapíše se i kdo ho zapsal, pletařce odejde kopie a její
 zaplaceným zakázkám, které na souhlas čekaly, hned odejde závazné potvrzení
 (potvrzovací okno to řekne předem). Když kopie neodejde, souhlas platí a hláška
-poradí zapsat ho znovu. Souhlasy se neopravují ani nemažou, platí poslední.
+poradí zapsat ho znovu. Souhlasy se neopravují ani nemažou, platí poslední podle
+dne souhlasu: dodatečně zapsaný starší e-mail pozdější souhlas nepřebije.
 Kartu nemá e-shop bez výrobních kroků ani záznam vyřazené pletařky.
 
 **Výdejní místo z mapy** (`views/includes/vyber-mista.ejs`,
@@ -1392,11 +1393,11 @@ z formuláře) vrátí už uloženou poptávku, bez nového čísla, souborů a 
 | `POST /ucetnictvi/poptavky/:id/pletarky/rozeslat` | Karta Pletařky: rozeslat pletařkám, které poptávku ještě nedostaly (na pozadí, bez okna 8–20 h a přepínače automatiky) |
 | `GET /ucetnictvi/poptavky/:id/pletarky/zivnost` | JSON `{ [id oslovení]: { stav, text, dph } }`: živnost pletařek s IČO podle ARES. Karta si ho vyžádá po načtení (`public/js/zivnost.js`), ať na registr nečeká |
 | `POST /ucetnictvi/poptavky/:id/pletarky/:oid/odpoved` | Zapsat odpověď za pletařku (`zajem` ano s `cena` a `termin`, nebo ne; `zprava`, `odpoved_dne`, `plati_do`) |
-| `POST /ucetnictvi/poptavky/:id/pletarky/:oid/vybrat` | Vybrat pletařku; ostatním čekajícím „Zakázku jsme zadali jinde“ |
+| `POST /ucetnictvi/poptavky/:id/pletarky/:oid/vybrat` | Vybrat pletařku; ostatním čekajícím „Zakázku jsme zadali jinde“. Když karta neřekla, že hned vznikne smlouva (`hned`), a mezitím to začalo platit, nic se nezapíše |
 | `POST /ucetnictvi/poptavky/:id/pletarky/:oid/vratit` · `/vymenit` | Vrátit výběr · vyměnit pletařku (`duvod`, `napsat_ostatnim`) |
 | `POST /ucetnictvi/poptavky/:id/pletarky/:oid/vratit-zakazku` · `/prize-zpet` | Vrátit zrušenou zakázku téže pletařce · příze od ní je zpátky |
 | `POST /ucetnictvi/poptavky/:id/pletarky/:oid/plati-dal` | Její nabídka platí dalších 30 dnů |
-| `POST /ucetnictvi/poptavky/:id/pletarky/:oid/dohoda` | Jiná cena nebo termín vybrané (`cena`, `termin`) |
+| `POST /ucetnictvi/poptavky/:id/pletarky/:oid/dohoda` | Jiná cena nebo termín vybrané (`cena`, `termin`). Nese i dohodu, kterou karta ukazovala (`videna_dohoda`): ze staré karty se nic nezapíše |
 | `POST /ucetnictvi/poptavky/:id/pletarky/:oid/potvrzeni` | Poslat závazné potvrzení (`prize`, `prize_do`, `termin_overen`, `dobirka`), nebo znovu totéž (`znovu`) |
 | `POST /ucetnictvi/poptavky/:id/pletarky/zrusit` · `/prize-odeslana` | Tlačítka rámečku Co teď: zrušit poptávku se stornovanou objednávkou · stav Příze odeslaná. Krok se spočítá znovu pod zámkem poptávky: když už je nenabízí, nic se nezapíše a hláška řekne, že se zakázka mezitím změnila |
 | `POST /ucetnictvi/poptavky/:id/pletarky/:oid/znovu` | Poslat znovu e-mail se zadáním, který neodešel |
@@ -1460,8 +1461,9 @@ a ostatní e-shopy nic z toho nemají:
   nová nabídka ho dostane znovu, termín vybrané pletařky + 7 dnů
   (`REZERVA_DODANI_DNU`), nejdřív dnešek; bez vybrané je prázdný. Bez data náhled
   upozorní, že ze zákona platí 30 dnů od objednávky.
-- *E-mail* pod platností řekne termín a že od smlouvy nejde do 14 dnů odstoupit
-  bez udání důvodu, s přílohou i to, která část podmínek pro kus platí.
+- *E-mail* pod platností řekne termín a že u kusu na míru nejde do 14 dnů
+  odstoupit od smlouvy bez udání důvodu, s přílohou i to, která část podmínek pro
+  kus platí.
 - *Příloha* `obchodni-podminky.pdf` (`src/priloha-nabidky.js`, adresa PDF
   v `shop_poptavky.nabidka_priloha`, prázdná = bez přílohy): jen z webu e-shopu,
   i po přesměrování, nejvýš 10 s a 5 MB, v paměti procesu hodinu. Stahuje se před
@@ -1472,6 +1474,9 @@ a ostatní e-shopy nic z toho nemají:
   než v posledním odeslání je změna jako jiné řádky: jde do historie a schválení
   chce souhlas zákazníka. Snímek bez termínu (nabídka jen se zbožím, nebo
   odeslaná před migrací 112) se bere jako beze změny.
+- *Výběr až po odeslání*: zákazník má nabídku na zboží, bez termínu a poučení.
+  Nabídka, schválení i Co teď proto chtějí poslat ji znovu, po vrácení výběru
+  upozorní na opak (`vetaNaMiru()`). Nic neblokují.
 - *Schválení*: dobírka nejde (`dobirka-zakazka`), doručení je předvolené
   zákazníkovi a bez vybrané pletařky formulář varuje, že po zaplacení nebude mít
   kdo plést.
@@ -1541,12 +1546,14 @@ které s pletařkou platí teď (`platnaDohoda()`). S doporučenou cenou se pře
 jen první nabídka k poptávce, ve které řádek `PRACE` není; další nabídka je kopie
 a uložené ceny se samy nikdy nezmění. Otevřená nabídka, její náhled a schválení
 varují, ale nic neblokují, když řádek práce chybí nebo nedá nejnižší cenu, když
-nabídka pletařky skončí dřív než nabídka zákazníkovi a když by po platbě
-v poslední den platnosti pletařka nestihla termín (příze 10 dnů, pletení 7 dnů).
+nabídka pletařky skončí dřív než nabídka zákazníkovi, když by po platbě
+v poslední den platnosti pletařka nestihla termín (příze 10 dnů, pletení 7 dnů)
+a když slibujeme dodání dřív než 7 dnů po jejím termínu.
 Částky vidí jen ten, kdo má Přijaté poptávky. Karta Pletařky na poptávce varuje
-u vybrané, že její cenu schválená nabídka nepokryje, a u vybrané i u těch, které
-nabídly, že jejich termín + 7 dnů přesáhne den, který jsme slíbili zákazníkovi
-(`vetyKPletarkam()` v `src/nabidky.js`).
+u vybrané i u těch, které nabídly, že jejich cenu schválená nabídka nepokryje
+nebo v ní řádek práce chybí a že jejich termín + 7 dnů přesáhne den, který jsme
+slíbili zákazníkovi (`vetyKPletarkam()` v `src/nabidky.js`). Slíbený den je ten
+z posledního odeslaného e-mailu, u schválené zakázky na míru ten v nabídce.
 
 **Konečná faktura hned po zaplacení zálohovky** (`src/nabidky-po-zaplaceni.js`,
 `vystavFakturuPoZaplaceni` v `src/vyrizeni-objednavky.js`; rozhodnutí majitele
@@ -1828,7 +1835,8 @@ s rozepsaným textem se zeptá.
   jméno, cena a termín, které platí teď (`platnaDohoda()`), pruh kroků
   Rezervace, Závazně potvrzeno, Příze, Upleteno, Balík, Doručeno
   (`postupZakazky()`) a rámeček **Co teď**: jedna věta z `dalsiKrok()` a nejvýš
-  jedno tlačítko. Když to, co krok chce, zatím nejde (potvrzení bez souhlasu,
+  jedno tlačítko. Když krok spěchá, je táž věta i hned pod záhlavím stránky jako
+  odkaz na kartu. Když to, co krok chce, zatím nejde (potvrzení bez souhlasu,
   prodloužení nabídky, jejíž termín už uběhl), rámeček řekne, co udělat nejdřív,
   a nabídne to. Ostatní je sbalené v **Dalších možnostech** a jen to, co v tu
   chvíli projde: Vrátit výběr, nebo Vyměnit pletařku (nikdy obojí), Zapsat jinou
@@ -1855,7 +1863,8 @@ s rozepsaným textem se zeptá.
   úprav): zájem s cenou za práci (celé Kč 1–100 000) a termínem, do kdy kus předá
   dopravci (ne v minulosti, nejvýš 12 měsíců dopředu), nebo nezájem, a zpráva do
   2000 znaků. Kdy odpověděla a do kdy nabídka platí, jde vyplnit taky, prázdné
-  znamená dnes a 30 dnů od odpovědi. Uložení beze změny platnost neposune.
+  znamená dnes a 30 dnů od odpovědi. Uložení beze změny ani oprava samotné zprávy
+  u platné nabídky den odpovědi a platnost neposunou.
   Zpráva není poznámka pro obsluhu, pletařka ji uvidí ve svém účtu.
   Zapíše se i kdo ji zapsal; změna názoru jde, dokud nikdo není vybraný;
 - **Vybrat** jen u té, která nabídla cenu a termín; u té, která neodpověděla, je
@@ -1938,7 +1947,9 @@ jinou jde hned potom. Cena pro zákazníka se nemění a nic se mu neposílá.
 **Zrušenou zakázku** (překlik, výměna omylem, nová domluva) vrátí téže pletařce
 `vratitZakazku()`, když je poptávka otevřená a nikdo není vybraný. Se závazným
 potvrzením je zase vybraná, smlouva platí beze změny a přijde jí „Zakázka
-pokračuje“; stav poptávky nastaví obsluha. Bez něj je zpátky mezi nabídkami
+pokračuje“. Po výměně se poptávka vrátí i na stav Příze odeslaná nebo Poslat
+zákazníkovi, dokud nikdo nezapsal, že je příze zpátky; po zrušení ho nastaví
+obsluha. Bez něj je zpátky mezi nabídkami
 a vybírá se znovu. Od pletařky, která přízi dostala a zakázku už nemá, se čeká
 na její vrácení (`cekaSeNaPrizi()`), dokud obsluha nezapíše, že je zpátky
 (`prizeJeZpatky()`, `prize_zpet_at`).
@@ -2045,33 +2056,42 @@ kroky (migrace 111).
 
 | Co ho zdrží | Co ho pustí |
 |---|---|
-| Zákazník nabídku ještě neschválil nebo nezaplatil | Zaplacená zálohovka, i přijatá nižší platba. U dobírky se samo nepošle nikdy, jde poslat ručně |
+| Zákazník nabídku ještě neschválil nebo nezaplatil, nebo se mu platba vrátila (zálohovka už není Zaplacena) | Zaplacená zálohovka, i přijatá nižší platba. U dobírky se samo nepošle nikdy, jde poslat ručně |
 | Pletařka je na Nespolupracuje, nebo zrušila registraci | Když zakázku dokončí, pošlete ho ručně, jinak ji zadejte jiné |
 | E-shop nemá v nastavení odkaz na podmínky (`podminky_odkaz`) | Vyplněný odkaz. Prázdný je vypínač: neodejde potvrzení ani zpráva pletařce, že k němu něco chybí |
+| Termín nevychází: příze dorazí do 10 dnů a na pletení zbude méně než 7 dnů. Nebo cena či termín chybí | Domluvená jiná cena nebo termín |
 | Chybí její souhlas s podmínkami, u pletařky bez IČO i prohlášení mladší než rok | Souhlas v účtu, nebo e-mailem, který zapíše obsluha |
 | Její nabídka vypršela (30 dnů od odpovědi) | Potvrdí v účtu nebo e-mailem, že platí dál |
-| Termín nevychází: příze dorazí do 10 dnů a na pletení zbude méně než 7 dnů. Nebo cena či termín chybí | Domluvená jiná cena nebo termín |
 | Z nabídky nejde poznat příze: není v ní, řádek nemá SKU, nebo je v názvu údaj zákazníka | Obsluha přízi zkontroluje a potvrzení pošle ručně |
 
-Stornovaná objednávka zastaví všechno a storno vzaté zpět to zase pustí. Každá
-z těch změn zakázku hned zpracuje (`zpracujZakazky()`): po zaplacení až za
-fakturou a balíkem (`poZaplaceniBezChyby`), po přijetí nižší platby, souhlasu,
-prodloužení nabídky, dohodě a výběru, tam až po e-mailu o něm. Co přinese jen čas
-a co nedoběhlo, dožene každých 5 minut týž plánovač jako rozesílání, nad všemi
-otevřenými zakázkami. Zakázku vybranou před chvílí nechá 2 minuty být, jinak by
-potvrzení mohlo e-mail o výběru předběhnout.
+Pořadí je stejné jako v účtu pletařky: chybí-li souhlas a zároveň nevychází
+termín, domluví se nejdřív termín.
 
-O každé překážce po zaplacení ví obsluha z jednoho pushe (8 až 20 h,
-`notification_log`, `pletarky_zakazka`). Když chybí souhlas nebo nabídka
-vypršela, dostane pletařka vybraná ještě před zaplacením jednou i e-mail
-„Zákazník zaplatil, zbývá jedna věc“. Té vybrané až potom to řekl už e-mail
-o výběru.
+Stornovaná objednávka zastaví všechno a storno vzaté zpět to zase pustí. Každá
+z těch změn zakázku hned zpracuje (`zpracujZakazky()`): po ručně spárované
+platbě až za fakturou a balíkem (`poZaplaceniBezChyby`), po přijetí nižší platby,
+souhlasu, prodloužení nabídky, dohodě a výběru, tam až po e-mailu o něm. Platbu ze
+stažení z banky a z webhooku, co přinese jen čas a co nedoběhlo, dožene každých
+5 minut týž plánovač jako rozesílání, nad všemi otevřenými zakázkami; stahování
+z banky tak na poštu pletařkám nečeká. Zakázku vybranou před chvílí nechá
+2 minuty být, jinak by potvrzení mohlo e-mail o výběru předběhnout.
+
+Co potvrzení zdrží, řekne Co teď už před zaplacením. O každé překážce po
+zaplacení ví obsluha z jednoho pushe (8 až 20 h, `notification_log`,
+`pletarky_zakazka`), po návratu nebo novém výběru téže pletařky znovu. Když chybí
+souhlas nebo nabídka vypršela, dostane pletařka vybraná ještě před zaplacením
+jednou i e-mail „Zákazník zaplatil, zbývá jedna věc“; když ani napotřetí neodejde,
+řekne to Co teď. Té vybrané až potom to řekl už e-mail o výběru.
 
 **Právě jednou.** Zpráva se nejdřív celá zapíše do `pletarky_zpravy`
 ([databaze.md](databaze.md)) a e-mail se složí jen z ní, takže každý další pokus
 pošle totéž se stejným klíčem opakování. Zkusí se nejvýš třikrát, potom to má
 obsluha. Znovu se skládá jen neodeslané potvrzení, když se mezitím změnila cena
-nebo termín, nebo když je starší než den (neseděl by den příchodu příze).
+nebo termín, nebo když je starší než den (neseděl by den příchodu příze). Když
+pošta neodpověděla nebo selhala u sebe, nevíme, jestli e-mail odešel: karta to
+řekne a totéž poslané ručně jde pod stejným klíčem, takže podruhé nepřijde.
+S jinou přízí, dnem, cenou nebo termínem přijde nové potvrzení, proto se
+pletařky nejdřív zeptejte.
 Teprve když e-mail odešel, uloží se k oslovení snímek smlouvy (`potvrzeni`,
 `potvrzeno_at`) a znění podmínek; snímek se už nemění a další dohody jsou ve
 `zmeny`. Zruší-li někdo poptávku ve chvíli, kdy e-mail odchází, potvrzení platí
@@ -2081,17 +2101,59 @@ a obsluha dostane „Potvrzení odešlo těsně před zrušením, napište pleta
 (kontaktní údaje zákazníka v ní neprojdou), slíbit ji dřív, přejít těsný termín,
 když ho pletařka potvrdila, a poslat ho i tehdy, když zákazník platí dobírkou
 nebo pletařka přestala spolupracovat. Termín dřív než příze neprojde nikdy.
-„Poslat znovu“ pošle uložený snímek a nic nepřepíše.
+„Poslat znovu“ pošle uložený snímek a nic nepřepíše. Když jsme se potom domluvili
+na jiné ceně nebo termínu, pod původními údaji stojí, co platí teď.
 
 **Zakázky rozjeté bez potvrzení**: zaplacené nebo s přízí ještě před migrací 111
 (`potvrdit_samo = FALSE`) a ty, u kterých obsluha odeslala přízi dřív. Samo
-potvrzení neodejde, jde jen poslat ručně, a zakázka pokračuje bez něj.
+potvrzení neodejde, jde jen poslat ručně, a zakázka pokračuje bez něj. Když už
+příze odešla, potvrzení den jejího příchodu, posun termínu ani štítek neslibuje
+(`prizeDo` ve snímku je `null`).
+
+**Opsané z Podmínek spolupráce.** Tyhle texty a čísla jsou v kódu opsané
+z podmínek. S novým zněním se musí změnit ve stejném nasazení:
+
+- bod 2.3, nabídka platí 30 dnů: `PLATNOST_NABIDKY_DNU` v `src/pletarky-dohoda.js`
+  a věty „30 dnů“ v `src/routes/poptavky.js`, `views/includes/pletarky-zakazka.ejs`
+  a `views/pages/accounting/poptavka.ejs`;
+- body 2.3 až 2.5, kdy je zakázka závazná: `teloRezervace()`
+  v `src/pletarky-emaily.js`;
+- bod 4.1, termín se posune, když příze dorazí později: `platnaDohoda()`
+  v `src/pletarky-dohoda.js` a `emailPotvrzeni()` v `src/pletarky-emaily.js`;
+- body 4.2 a 13.2, věta k odepsání: `souhlasKOdepsani()`
+  v `src/pletarky-zadani.js`, kopie souhlasu `emailKopieSouhlasu()`
+  v `src/pletarky-emaily.js` a políčka **Zapsat souhlas z e-mailu** ve
+  `views/pages/crm/pletarka-detail.ejs`;
+- body 5.1 a 5.2, štítek na hotový kus a odpověď na fotky do 2 pracovních dnů:
+  `emailPotvrzeni()` v `src/pletarky-emaily.js` a `ODPOVED_NA_FOTKY_DNU`
+  v `src/pletarky-postup.js`;
+- bod 6.2, odměna do 14 dnů od převzetí, nejpozději 30 dnů od předání:
+  `ODMENA_PO_PREVZETI_DNU` a `ODMENA_PO_PREDANI_DNU` v `src/pletarky-postup.js`;
+- body 6.2, 7.1, 7.2 a 8.2, odměna a příze po zrušení: `vyporadani()`
+  v `src/pletarky-dohoda.js`, `VETY_ODMENY` a `VETA_PRIZE_ZPET`
+  v `src/pletarky-emaily.js`;
+- bod 8.2, odstoupit smíme po 14 dnech od termínu: `CEKANI_PO_TERMINU_DNU`
+  v `src/pletarky-dohoda.js` a věta „ani do 14 dnů po termínu“ v `teloVymeny()`
+  (`src/pletarky-emaily.js`);
+- bod 13.1, bez IČO nejvýš 2 zakázky za 12 měsíců: `zakazek_bez_ico` v nastavení
+  e-shopu a `BEZ_ICO_MESICU` v `src/pletarky-zivnost.js`;
+- bod 13.2, prohlášení pletařky bez IČO: `PROHLASENI_BEZ_ICO`
+  v `src/pletarky-emaily.js`, platí rok (`stavPodminek()`
+  v `src/pletarky-dohoda.js`);
+- bod 15.1, první souhlas platí i pro dřívější nabídky: `verzeSmlouvySql()`
+  v `src/pletarky-dohoda.js`.
+
+Stejná políčka souhlasu má web e-shopu (`policka`
+v `src/content/podminkySpoluprace.ts` a krok s podmínkami
+`src/app/muj-ucet/zakazky/[rid]/KrokPodminek.tsx`), znění musí být slovo od slova
+shodné.
 
 ### Postup obsluhy s pletařkami
 
 Všechno je v detailu poptávky na kartě **Pletařky**. Jakmile je pletařka
-vybraná, je nahoře **Co teď**: co je na řadě a tlačítko, které to udělá.
-V seznamu poptávek má zakázka, která čeká na vás, značku.
+vybraná, je nahoře **Co teď**: co je na řadě, a když to jde, i tlačítko, které to
+udělá. V seznamu poptávek má zakázka, která čeká na vás, značku a po otevření je
+Co teď hned pod záhlavím.
 
 1. **Nabídky.** Pletařka odpoví ve svém účtu a nabídka se u ní ukáže sama. Když
    odpoví e-mailem, otevřete u jejího jména **Zapsat odpověď…** a vyplňte cenu za
@@ -2099,16 +2161,18 @@ V seznamu poptávek má zakázka, která čeká na vás, značku.
    i **Odpověděla dne**. Nabídka platí 30 dnů od odpovědi. Když vyprší, zeptejte
    se pletařky, a když platí dál, klepněte na **Nabídka platí dál**.
 2. **Výběr.** U každé nabídky je vidět, do kdy platí, jestli pletařka
-   odsouhlasila podmínky a jestli má platnou živnost. U té bez IČO je kolikátá
-   zakázka za 12 měsíců by to byla. Bez IČO nejvýš 2 (číslo je v nastavení
-   e-shopu), další dejte jen té, která si živnost založí. Vybrat jde teprve po
-   zapsání ceny a termínu, potvrzovací okno řekne, co se stane.
+   odsouhlasila podmínky a jestli má platnou živnost. U té bez IČO je vidět,
+   kolikátá zakázka za 12 měsíců by to byla. Bez IČO nejvýš 2 (číslo je
+   v nastavení e-shopu), další dejte jen té, která si živnost založí. Vybrat jde
+   teprve po zapsání ceny a termínu, potvrzovací okno řekne, co se stane.
 3. **Nabídka zákazníkovi.** Pletařku vyberte dřív, než mu nabídku pošlete.
    **Vytvořit nabídku** (Navázané doklady) ji pak založí i s cenou práce
    a termínem dodání a varuje, když byste na zakázce prodělali. Když nabídka
-   odešla dřív než výběr, pošlete ji zákazníkovi znovu. Omylem vybranou
-   pletařku vrátíte přes **Další možnosti → Vrátit výběr**, dokud zákazník
-   nabídku neschválí.
+   odešla dřív než výběr, práce v ní chybí: otevřete ji, klepněte na tužku,
+   přidejte řádek tlačítkem **Přidat práci pletařky** i s cenou, doplňte
+   **Dodáme nejpozději do**, uložte ji a pošlete zákazníkovi znovu. Omylem
+   vybranou pletařku vrátíte přes **Další možnosti → Vrátit výběr**, dokud
+   zákazník nabídku neschválí.
 4. **Zákazník zaplatil.** Závazné potvrzení pletařce odejde samo a vznikne tím
    smlouva. Když mu něco brání, řekne to Co teď (a přijde upozornění):
    - chybí souhlas s podmínkami: pletařka ho dá v účtu. Když ho pošle e-mailem,
@@ -2120,10 +2184,15 @@ V seznamu poptávek má zakázka, která čeká na vás, značku.
      termín…**;
    - z nabídky nejde poznat příze nebo zákazník platí dobírkou: klepněte na
      **Poslat závazné potvrzení…**, zkontrolujte přízi a den, kdy k ní dorazí,
-     a pošlete ho.
+     a pošlete ho;
+   - v nastavení chybí odkaz na podmínky: klepněte na **Otevřít nastavení**
+     a doplňte ho;
+   - potvrzení se nepodařilo odeslat: zkusí se samo ještě dvakrát, potom klepněte
+     na **Poslat závazné potvrzení…**.
 5. **Příze.** Pošlete ji až po závazném potvrzení, má dorazit do dne, který v něm
-   je. Štítek vytvoříte tlačítkem **Vytvořit štítek Zásilkovny**. Jakmile balík
-   podáte, klepněte na **Příze odeslaná**.
+   je. Štítek vytvoříte tlačítkem **Vytvořit štítek Zásilkovny**. Ve formuláři musí
+   být vybraná tahle zakázka. Jakmile balík podáte, klepněte na **Příze
+   odeslaná**.
 6. **Změna po potvrzení.** Na jiné ceně nebo termínu se napřed domluvte
    s pletařkou, potom ji zapište přes **Zapsat jinou cenu nebo termín…**. Změní se
    tím smlouva a pletařka o tom dostane e-mail. Cena pro zákazníka zůstává.
@@ -2133,22 +2202,26 @@ V seznamu poptávek má zakázka, která čeká na vás, značku.
    Výměnu omylem vrátí **Vrátit zakázku téže pletařce**.
 8. **Zákazník zakázku ruší.** Stornujte objednávku. Co teď pak nabídne **Zrušit
    poptávku** a pletařka dostane e-mail, že zakázka končí a co bude s odměnou.
+   Když zákazník odmítne dřív, než nabídku schválí, přepněte poptávku tužkou na
+   **Zrušená**. Pletařky, které čekají, i ta vybraná dostanou e-mail.
 9. **Vybraná pletařka přestala spolupracovat**, nebo chce skončit úplně: hned ji
    v CRM přepněte na Nespolupracuje, nové poptávky jí přestanou chodit. Potom:
    - když zakázku dokončí, nic neměňte. Závazné potvrzení, které jí ještě neodešlo,
      pošlete ručně;
    - když ji nedokončí, vyměňte ji (bod 7), nebo poptávku zrušte.
 
-   Když chce i zrušit registraci, smažte jí profil, až bude poptávka hotová nebo
-   zrušená (dřív to nejde), a těsně předtím ji vraťte na Spolupracuje. Bez
-   vrácení po ní zůstane záznam vyřazené a do konce lhůty se znovu
-   nezaregistruje. Napravit to už nejde.
+   Když chce i zrušit registraci, smažte jí profil, až u ní žádná zakázka neběží
+   a přízi máte zpátky, a těsně předtím ji vraťte na Spolupracuje. Bez vrácení po
+   ní zůstane záznam vyřazené a do konce lhůty se znovu nezaregistruje. Napravit
+   to už nejde.
 10. **Výplata, dokud není spuštěná Peněženka.** Podmínky spolupráce musí mít
     odsouhlasené každá pletařka, i ta s IČO. Pletařka s IČO pošle fakturu,
     zapište ji do Přijatých faktur. Od pletařky bez IČO potřebujete podepsaný
     doklad o odměně, zaplaťte převodem a doklad zapište do Účtenek s platbou
     Převodem. Ke každé platbě napište číslo poptávky, podle něj se později
-    doplní do Peněženky.
+    doplní do Peněženky. Odměnu zaplaťte do 14 dnů od převzetí zákazníkem,
+    nejpozději do 30 dnů od předání dopravci, a poptávku potom přepněte tužkou na
+    **Hotová**.
 11. **Co si nechat.** E-maily pletařky s cenou, termínem a souhlasem a doklad
     o platbě. Když zruší registraci, její nabídky a dotazy z One SEILu zmizí.
 
@@ -4611,7 +4684,9 @@ Jak to drží pohromadě:
   odesláním načte adresu tužky znovu a porovná výchozí hodnoty polí, které server
   vykreslil tehdy a teď. Když se liší, nic neodešle, načte stránku znovu, vrátí jen
   změněná pole a ukáže hlášku se jmény polí; když totéž pole změnili oba, řekne
-  i uloženou hodnotu. Druhé Uložit projde. Změna sloupce, který formulář nepíše
+  i uloženou hodnotu. Druhé Uložit projde. Formulář záznamu může ležet v obalu
+  s režimem i před ním, najde se podle tlačítka Uložit. Adresa tužky musí být celá,
+  když se detail vykresluje i z POST. Změna sloupce, který formulář nepíše
   (export do POHODY, příloha, stav faktury, kontrola Disku), poplach nevyvolá a uložení
   ji nepřepíše. Proto `xmin` ani `updated_at` nejsou lepší: hlásily by i tyto změny.
   Selhání kontroly uložení nezablokuje: chyba serveru a vypršený limit 5 s odešlou

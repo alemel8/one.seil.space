@@ -13,7 +13,8 @@
 // e-shopu, řádek bez SKU, výběr, smazaný profil, cizí e-shop, chybějící údaje;
 // dobírka bez zboží, odpis skladu po schválení dobírky). Zakázka na míru:
 // jen předem, výchozí doručení zákazníkovi, zápis na_miru i v souběhu
-// s výběrem pletařky, potvrzení změněného termínu dodání.
+// s výběrem pletařky, potvrzení změněného termínu dodání; schválení a smazání
+// profilu pletařky se nezaseknou.
 // Část C proti běžícímu serveru: routa, právo, rozsah, návrat na nabídku
 // a balík pletařce (kontakty jen s crm.pletarky, Příjemce balíku na
 // detailu objednávky).
@@ -28,7 +29,7 @@ import postgres from 'postgres';
 import { PRESKOCIT, lokalniDatabaze, serverBezi, prihlas, pozadavky } from './pomocnici/server.js';
 import { verejna } from './pomocnici/verejne.js';
 import { vykresliStranku } from './pomocnici/render.js';
-import { soubeh } from './pomocnici/soubeh.js';
+import { drzet, soubeh } from './pomocnici/soubeh.js';
 import {
   PLATBY_OBJEDNAVKY, PREKAZKY_DORUCENI, PREKAZKY_SCHVALENI, doruceniKFormulari, jeRadekZbozi, prekazkaSchvaleni,
   rezimSchvaleni, schvalitNabidku, udajeObjednavkyZFormulare, upozorneniSchvaleni, vychoziUdajeObjednavky, vystavZalohovou,
@@ -743,6 +744,29 @@ describe('balík pletařce', { skip: PRESKOCIT }, () => {
     const bezObjednavky = await zaloz(neaktivni, { polozky: [PRIZE] });
     assert.deepEqual(await soucasne(bezObjednavky, vyber(bezObjednavky), (s) => zaznamenatSchvaleni(s, bezObjednavky.n.id, { log })), { ok: true });
     assert.equal((await nabidka(bezObjednavky.n.id)).na_miru, true);
+  });
+
+  test('souběh se smazáním profilu: schválení zamyká nejdřív profil, potom oslovení, stejně jako smazání', async () => {
+    const pl = await pletarka(zap, 'zamek');
+    const { n } = await zaloz(zap, { vybrana: pl });
+    // Smazání má profil a teprve pak sáhne na oslovení.
+    const mazani = await drzet((tx) => tx`SELECT 1 FROM pletarky WHERE id = ${pl.id} FOR UPDATE`);
+    let schvaleni;
+    try {
+      const [{ pid }] = await mazani.tx`SELECT pg_backend_pid() AS pid`;
+      schvaleni = schval(n, pletarce());
+      for (let i = 0; !(await sql`SELECT 1 FROM pg_stat_activity WHERE ${pid} = ANY(pg_blocking_pids(pid))`).length; i++) {
+        assert.ok(i < 200, 'schválení čeká na profil');
+        await new Promise((res) => setTimeout(res, 50));
+      }
+      await mazani.tx`SELECT 1 FROM poptavky_pletarky WHERE pletarka_id = ${pl.id} FOR UPDATE NOWAIT`;
+      await mazani.pustit();
+      assert.equal((await schvaleni).ok, true);
+    } finally {
+      await mazani.konec();
+      await Promise.allSettled([schvaleni]);
+    }
+    assert.equal((await nabidka(n.id)).prijemce_pletarka_id, pl.id);
   });
 
   test('změněný termín dodání chce potvrzení zákazníka, nabídka odeslaná bez něj ne', async () => {

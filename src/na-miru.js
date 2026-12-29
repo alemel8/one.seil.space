@@ -27,3 +27,18 @@ export const jePraceSql = (sql, sku) => sql`upper(btrim(${sku})) = ${SKU_PRACE}`
 export function jeNaMiru({ nastaveni, radky = [], vybrana = false } = {}) {
   return Boolean(nastaveni?.vyrobni_kroky) && (Boolean(vybrana) || radky.some(jePrace));
 }
+
+/** Zákazník má nabídku na běžné zboží, ale je z ní zakázka na míru. */
+export const VETA_BEZ_POUCENI = 'Zákazník dostal nabídku bez termínu dodání a bez poučení, že od smlouvy nejde odstoupit. Pošlete mu ji znovu.';
+
+/**
+ * Věta pro obsluhu, když se od odeslání nabídky změnilo, jestli je zakázka na
+ * míru (výběr pletařky, jeho vrácení, řádek PRACE), jinak ''. `snimek` je
+ * detail poslední události 'odeslana', bez odeslání null.
+ */
+export function vetaNaMiru(naMiru, snimek) {
+  if (!snimek || (snimek.na_miru === true) === naMiru) return '';
+  return naMiru
+    ? VETA_BEZ_POUCENI
+    : 'Zákazník má v nabídce, že od smlouvy nejde odstoupit, zakázka na míru to ale teď není. Vyberte pletařku, nebo mu nabídku pošlete znovu.';
+}

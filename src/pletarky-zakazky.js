@@ -247,7 +247,8 @@ function textOdpovedi(stav, cena, termin, zmena) {
  * a po commitu push obsluze (jen číslo poptávky; kromě toho, kdo odpověď
  * zapsal).
  *
- * Nabídka platí 30 dnů ode dne odpovědi, nebo do dne, který zadá obsluha.
+ * Nabídka platí 30 dnů ode dne odpovědi, nebo do dne, který zadá obsluha. Když
+ * obsluha u platné nabídky opraví jen zprávu, den odpovědi i platnost zůstanou.
  * S verzí podmínek z účtu se pod zámkem ověří, že ji pletařka opravdu
  * odsouhlasila (souhlasPlati), a uloží se k nabídce. Bez verze (starší web,
  * zápis obsluhou) zůstane prázdná a doplní se až při závazném potvrzení.
@@ -332,10 +333,15 @@ export async function zapsatOdpoved(sql, {
     }
     // Až po shodě výš: dvojklik na kartě nese pořád původní čas, ale zapsal už totéž.
     if (odpovedZmenena(videnaOdpoved, pred.odpoved_at)) return { chyba: 'konflikt', duvod: 'zmenena' };
+    const jenZprava = zapsal !== null && !den && !doKdy && data.zajem && pred.cena_prace === data.cena && jenDatum(pred.termin) === data.termin
+      && platiDo(pred) >= dnes;
+    // Den odpovědi zůstává: posune se jen o milisekundu, ať karta otevřená předtím změnu pozná (odpovedZmenena()).
+    const tyzDen = jenZprava || (den !== null && den !== dnes && den === prazskeDatum(pred.odpoved_at));
     const [radek] = await tx`
       UPDATE poptavky_pletarky o
          SET stav = ${stav}, cena_prace = ${data.cena}, termin = ${data.termin}, zprava = ${data.zprava},
-             zapsal = ${zapsal}, odpoved_at = ${odpovedela}, podminky_verze = ${verze}, plati_do = ${novaPlatnost}
+             zapsal = ${zapsal}, odpoved_at = ${tyzDen ? tx`o.odpoved_at + INTERVAL '1 millisecond'` : odpovedela},
+             podminky_verze = ${verze}, plati_do = ${jenZprava ? platiDo(pred) : novaPlatnost}
        WHERE o.id = ${oid} AND o.stav IN ('odeslano', 'nabidla', 'odmitla')
          AND NOT EXISTS (SELECT 1 FROM poptavky_pletarky v WHERE v.poptavka_id = o.poptavka_id AND v.stav = 'vybrana')
       RETURNING ${SLOUPCE_ODPOVEDI(tx)}

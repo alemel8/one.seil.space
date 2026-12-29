@@ -4,6 +4,7 @@
 //    (Toneráček, SEIL);
 //  - s nimi stačí vybraná pletařka, nebo řádek PRACE;
 //  - SKU práce čte JavaScript stejně jako databáze;
+//  - věta pro obsluhu, když se pravidlo od odeslání nabídky obrátilo;
 //  - UPDATE v migraci 112 označí přesně tytéž nabídky;
 //  - náhled, odeslání, volba doručení, dobírka i zápis při schválení rozhodnou
 //    stejně jako pravidlo, po schválení už platí jen to, co se zapsalo.
@@ -17,7 +18,7 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import postgres from 'postgres';
-import { SKU_PRACE, jePrace, jePraceSql, jeNaMiru } from '../src/na-miru.js';
+import { SKU_PRACE, VETA_BEZ_POUCENI, jePrace, jePraceSql, jeNaMiru, vetaNaMiru } from '../src/na-miru.js';
 import { nabidkaDetail, zakazkaNabidky } from '../src/nabidky.js';
 import { nahledNabidky, odeslatNabidku } from '../src/nabidky-odeslani.js';
 import { doruceniKFormulari, schvalitNabidku, udajeObjednavkyZFormulare, zaznamenatSchvaleni } from '../src/nabidky-objednavka.js';
@@ -47,6 +48,20 @@ test('vybraná smí být i řádek oslovení a chybějící údaje znamenají ne
   assert.equal(jeNaMiru({ nastaveni: DILNA, vybrana: null }), false);
   assert.equal(jeNaMiru({ nastaveni: null, radky: PRACE, vybrana: true }), false);
   assert.equal(jeNaMiru(), false);
+});
+
+test('nabídka odešla, když to ještě bylo jinak: co zákazník neví, nebo co má v poště a neplatí', () => {
+  const opacne = 'Zákazník má v nabídce, že od smlouvy nejde odstoupit, zakázka na míru to ale teď není. Vyberte pletařku, nebo mu nabídku pošlete znovu.';
+  const dnes = (nastaveni, radky, vybrana) => jeNaMiru({ nastaveni, radky, vybrana });
+  for (const [popis, naMiru, snimek, veta] of [
+    ['neodeslaná', dnes(DILNA, PRACE, true), null, ''],
+    ['odešla jako zakázka na míru', dnes(DILNA, PRACE, true), { na_miru: true }, ''],
+    ['odešlo zboží a zboží to zůstalo', dnes(DILNA, ZBOZI, false), {}, ''],
+    ['pletařka vybraná až po odeslání', dnes(DILNA, ZBOZI, true), {}, VETA_BEZ_POUCENI],
+    ['odešla dřív, než se to zapisovalo', dnes(DILNA, PRACE, false), { radky: [] }, VETA_BEZ_POUCENI],
+    ['výběr se vrátil', dnes(DILNA, ZBOZI, false), { na_miru: true }, opacne],
+    ['e-shop bez výrobních kroků', dnes(TONERACEK, PRACE, true), {}, ''],
+  ]) assert.equal(vetaNaMiru(naMiru, snimek), veta, popis);
 });
 
 /** SKU, jak ho může mít uložený řádek nabídky; správné jsou jen první čtyři. */

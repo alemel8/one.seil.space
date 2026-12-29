@@ -865,12 +865,11 @@ describe('CRM → Pletařky proti serveru', { skip: PRESKOCIT }, () => {
     }
     assert.equal((await souhlasy(p.id)).length, 0);
 
-    // Starší znění, než jaké už odsouhlasila.
+    // Starší znění, než jaké už odsouhlasila, projde: platí, které odsouhlasila naposled.
     await sql`INSERT INTO pletarky_podminky (pletarka_id, verze, potvrzeno_at, zdroj, vlastnictvi, prohlaseni) VALUES (${p.id}, ${denPred(8)}, ${pred(8)}, 'ucet', TRUE, TRUE)`;
-    const res = await post(adr, dobre);
-    assert.equal(res.status, 400);
-    assert.ok((await res.text()).includes('Pletařka už odsouhlasila novější znění, starší zapsat nejde.'));
-    assert.equal((await souhlasy(p.id)).length, 1);
+    const res = await sIdentitou(() => post(adr, dobre));
+    assert.equal(res.headers.get('location'), `${detail(p.id)}?saved=podminky`);
+    assert.deepEqual((await souhlasy(p.id)).map((s) => s.verze), [denPred(8), denPred(9)]);
   });
 
   test('souhlas z e-mailu: kopie neodešla, smazaný profil, e-shop bez výrobních kroků, neznámá pletařka', async () => {

@@ -36,7 +36,7 @@
       ? 'Lhůta uchování uplynula. Smazat profil celý' + iSCim + ', bez záznamu? Pletařka se pak může z účtu registrovat znovu. Zákaznický účet v e-shopu zůstane. Akce nejde vrátit.'
       : (p.stav === 'nespolupracuje'
         ? 'Smazat profil' + iSCim + '? Pletařka je vyřazená, proto po ní zůstane záznam se stavem a lhůtou, bez osobních údajů profilu, a novou registraci se slevou nedostane. Zákaznický účet v e-shopu zůstane. Akce nejde vrátit.'
-        : 'Smazat profil pletařky' + iSCim + '? Zákaznický účet v e-shopu zůstane. Akce nejde vrátit.'));
+        : 'Smazat profil pletařky' + iSCim + '? Jestli má u sebe naši přízi, počkejte, až ji vrátí: s profilem zmizí i záznam o ní. Zákaznický účet v e-shopu zůstane. Akce nejde vrátit.'));
   const potvrzeniPozvanky = `Poslat na ${p.email} e-mail s odkazem k nastavení hesla? Odkaz platí 14 dní, dřívější odkazy přestanou platit.`;
 %>
 
@@ -66,7 +66,7 @@
     </form>
     <% } %>
     <% if (!zaznam) { %>
-    <%- include('../../includes/upravit', { formular: F, urlUpravit: '?upravit=1', urlZpet: url }) %>
+    <%- include('../../includes/upravit', { formular: F, urlUpravit: url + '?upravit=1', urlZpet: url }) %>
     <% } %>
   </div>
 </div>
@@ -314,7 +314,7 @@
         <p class="sekundarni" style="margin:0 0 12px;font-size:13.5px;">Zatím žádný štítek.</p>
         <% } %>
 
-        <details class="pop-prevod jen-zobrazeni plet-novy-stitek" id="novy-stitek" <%= sf.chyba ? 'open' : '' %>>
+        <details class="pop-prevod jen-zobrazeni plet-novy-stitek" id="novy-stitek" <%= sf.chyba || sf.otevreny ? 'open' : '' %>>
           <summary class="btn btn-primary btn-sm">Nový štítek…</summary>
           <% if (sf.chyba) { %>
           <div class="hlaska hlaska-chyba" role="alert" style="margin:0 0 12px;">⚠ <%= sf.chyba %></div>
@@ -457,7 +457,8 @@
          const so = locals.souhlasFormular || { hodnoty: {} };
          const hs = so.hodnoty;
          const zaskrtnuto = k => hs[k] ? ' checked' : '';
-         const nasledek = 'Pletařce odejde e-mail s kopií, co a kdy odsouhlasila.'
+         const nasledek = 'Zkontrolujte datum znění: musí být stejné jako na stránce podmínek, není to den jejího e-mailu.'
+           + ' Pletařce odejde e-mail s kopií, co a kdy odsouhlasila.'
            + (podminky.poSouhlasu ? ' Hned potom jí odejde i závazné potvrzení zakázky, která na souhlas čeká, a vznikne smlouva.' : '')
            + ' Zapsaný souhlas nejde smazat.'; %>
     <div class="card" id="podminky">
@@ -531,6 +532,7 @@
 /* Karty pod sebou přes celou šířku, nikdy dvě vedle sebe. */
 .plet-grid { display: flex; flex-direction: column; gap: 20px; }
 .plet-sloupec { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+#stitky, #novy-stitek, #podminky { scroll-margin-top: calc(var(--topbar-height) + 12px); }
 .plet-nadpis { font-size: 15px; font-weight: 600; margin: 0; }
 .plet-hlavicka { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .plet-telo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 16px; align-items: start; }

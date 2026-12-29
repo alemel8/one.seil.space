@@ -5,7 +5,7 @@
 //   • pravidla: kdo má souhlas, s IČO a bez něj, dokdy platí nabídka, jaká
 //     cena a termín platí po potvrzení, po změně a s pozdější přízí, kdy smíme
 //     odstoupit a na čem jsme, když zakázka skončí jinak než předáním;
-//   • souhlas: otisk jména, e-mailu a IČO, chyby políček, starší znění, zápis
+//   • souhlas: otisk jména, e-mailu a IČO, chyby políček, který platí, zápis
 //     obsluhou z e-mailu a kopie pletařce, lhůta profilu, co se stane po něm;
 //   • znění pro smlouvu a nabídka poslaná bez něj;
 //   • odpověď: se zněním jen s platným souhlasem, shodná jen se stejným zněním
@@ -31,7 +31,7 @@ import {
 } from '../src/pletarky-smlouva.js';
 import { odstoupitOd, vyporadani } from '../src/pletarky-dohoda.js';
 import { zpracujZakazky } from '../src/pletarky-postup.js';
-import { zapsatOdpoved } from '../src/pletarky-zakazky.js';
+import { vybratPletarku, zapsatOdpoved } from '../src/pletarky-zakazky.js';
 import { nastavStav, registrujUcetEshopu, smazatPletarku, zalozPletarku } from '../src/pletarky.js';
 import { zalozNabidku, zamkniNabidky } from '../src/nabidky.js';
 import { pletarkaProDoruceni } from '../src/nabidky-objednavka.js';
@@ -100,6 +100,12 @@ describe('pravidla dohody', () => {
     const zmeny = [{ kdy: 'x', kdo: 1, cena: 1700, termin: '2027-02-25' }, { kdy: 'y', kdo: 1, cena: 1800, termin: '2027-03-15' }];
     assert.deepEqual(platnaDohoda({ ...p, zmeny, prize_prijata_dne: den1('2027-01-20') }), { cena: 1800, termin: '2027-03-15', posunuty: false },
       'domluvený termín už se neposouvá');
+    // Změna jen ceny o termínu nic nedomluvila, příze, která dorazí až po ní, ho posune.
+    const jenCena = { ...p, zmeny: [{ kdy: '2027-01-08T09:00:00.000Z', kdo: 1, cena: 1700, termin: '2027-02-20' }] };
+    assert.deepEqual(platnaDohoda(jenCena), { cena: 1700, termin: '2027-02-20', posunuty: false }, 'příze ještě nedorazila');
+    assert.deepEqual(platnaDohoda({ ...jenCena, prize_prijata_dne: den1('2027-01-20') }), { cena: 1700, termin: '2027-03-02', posunuty: true });
+    const poPrizi = { ...p, zmeny: [{ ...jenCena.zmeny[0], kdy: '2027-01-20T09:00:00.000Z' }], prize_prijata_dne: den1('2027-01-20') };
+    assert.deepEqual(platnaDohoda(poPrizi), { cena: 1700, termin: '2027-02-20', posunuty: false }, 'zapsaná po příchodu příze: o zpoždění už ví');
     assert.deepEqual(potvrzeni, { cena: 1600, termin: '2027-02-20', prizeDo: '2027-01-10' }, 'snímek zůstal');
   });
 
@@ -339,7 +345,7 @@ describe('smlouva s pletařkou nad databází', { skip: PRESKOCIT }, () => {
     assert.deepEqual((await souhlasy(bez)).map((x) => [x.verze, x.jmeno]), [[ZNENI, 'Drahomíra Smyšlená'], [NOVE_ZNENI, 'Draha Přejmenovaná']]);
   });
 
-  test('souhlas: všechna políčka povinná, znění skutečné, ne budoucí a ne starší než odsouhlasené', async () => {
+  test('souhlas: všechna políčka povinná, znění skutečné a ne budoucí; starší znění projde a platí', async () => {
     const [bez, s] = [await pletarka(), await pletarka({ ico: '27082440' })];
     for (const [pl, data, chyby] of [
       [bez, { podminky: false }, { podminky: 'povinne' }],
@@ -357,9 +363,9 @@ describe('smlouva s pletařkou nad databází', { skip: PRESKOCIT }, () => {
       assert.equal((await souhlasy(pl)).length, 0, 'nic se neuložilo');
     }
     assert.equal((await souhlas(bez, { verze: DNES })).ok, true, 'znění platné ode dneška');
-    assert.deepEqual(await souhlas(bez, { verze: den(-1) }), { chyba: 'podminky-starsi' });
+    assert.equal((await souhlas(bez, { verze: den(-1) })).podminky?.verze, den(-1), 'e-shop se vrátil ke staršímu znění: platí poslední souhlas');
     assert.equal((await souhlas(bez, { verze: DNES })).ok, true, 'stejné znění znovu ano, prohlášení se opakuje každý rok');
-    assert.equal((await souhlasy(bez)).length, 2);
+    assert.equal((await souhlasy(bez)).length, 3);
 
     const smazana = await pletarka();
     await sql`UPDATE pletarky SET profil_smazan_at = NOW() WHERE id = ${smazana.id}`;
@@ -383,6 +389,9 @@ describe('smlouva s pletařkou nad databází', { skip: PRESKOCIT }, () => {
     assert.equal(v.podminky.prohlaseniDo, pridejMesice(den(-5), 12), 'prohlášení platí rok od e-mailu');
     assert.equal((await email({ verze: den(-5) }, {})).ok, true, 'bez dne platí dnešek');
     assert.equal(prazskeDatum((await souhlasy(pl))[1].potvrzeno_at), DNES);
+    // Dodatečně zapsaný starší e-mail pozdější souhlas nepřebije.
+    await souhlas(pl, { verze: NOVE_ZNENI });
+    assert.equal((await email({ verze: ZNENI }, { kdy: den(-20) })).podminky.verze, NOVE_ZNENI, 'platí ten s pozdějším dnem');
   });
 
   test('souhlas zapsaný obsluhou: pletařka dostane kopii; když neodejde, souhlas platí dál. Z účtu ji posílá web', async () => {
@@ -614,6 +623,39 @@ describe('smlouva s pletařkou nad databází', { skip: PRESKOCIT }, () => {
     assert.deepEqual([v.osloveni.stav, v.osloveni.plati_do, prazskeDatum(v.osloveni.odpoved_at)], ['odmitla', null, den(-1)]);
   });
 
+  test('oprava jen zprávy nechá den odpovědi i platnost, jiná nabídka je počítá znovu; stará karta změnu pozná vždycky', async () => {
+    const pl = await pletarka();
+    const o = await osloveni(await poptavka(), pl);
+    const zapis = (data) => odpovez(o, { zapsal: autor, ...data });
+    const stav = async (id = o) => { const x = await radek(id); return [x.zprava, x.cena_prace, prazskeDatum(x.odpoved_at), jenDatum(x.plati_do)]; };
+    const karta = async () => (await radek(o)).odpoved_at.toISOString();
+    const zeStareKarty = (kdy) => vybratPletarku(sql, { osloveniId: o, videnaOdpoved: kdy, posli: postak().posli });
+    const ZMENENA = { chyba: 'konflikt', duvod: 'zmenena' };
+
+    await zapis({ zprava: 'Rada upletu.', odpovedDne: den(-2), platiDo: den(9) });
+    let videna = await karta();
+    await zapis({ zprava: 'Ráda upletu.' });
+    assert.deepEqual(await stav(), ['Ráda upletu.', 1500, den(-2), den(9)], 'oprava překlepu');
+    assert.deepEqual(await zeStareKarty(videna), ZMENENA);
+    await zapis({ zprava: 'Ráda upletu.', cena: 1700 });
+    assert.deepEqual(await stav(), ['Ráda upletu.', 1700, DNES, ZA_30], 'jiná cena je nová nabídka');
+    await sql`UPDATE poptavky_pletarky SET plati_do = ${den(-1)} WHERE id = ${o}`;
+    await zapis({ zprava: 'Upletu ráda.', cena: 1700 });
+    assert.deepEqual(await stav(), ['Upletu ráda.', 1700, DNES, ZA_30], 'prošlá nabídka platí znovu');
+
+    // Dvě odpovědi zapsané se stejným minulým dnem: karta otevřená mezi nimi slibovala 1 500 Kč.
+    await zapis({ odpovedDne: den(-2) });
+    videna = await karta();
+    await zapis({ cena: 1800, odpovedDne: den(-2) });
+    assert.deepEqual(await stav(), ['', 1800, den(-2), den(28)]);
+    assert.deepEqual(await zeStareKarty(videna), ZMENENA);
+
+    // Pletařka z účtu odpovídá znovu: nová nabídka je to i s jinou zprávou.
+    const zUctu = await osloveni(await poptavka(), pl, 'nabidla', { odpoved_at: new Date(NOW.getTime() - 2 * 86_400_000), plati_do: den(5) });
+    await odpovez(zUctu, { zprava: 'Ráda upletu.' });
+    assert.deepEqual(await stav(zUctu), ['Ráda upletu.', 1500, DNES, ZA_30]);
+  });
+
   test('nabídka bez znění, potom souhlas a tatáž nabídka znovu: smlouva má své znění', async () => {
     const pl = await pletarka();
     const o = await osloveni(await poptavka(), pl);
@@ -806,6 +848,18 @@ describe('smlouva s pletařkou nad databází', { skip: PRESKOCIT }, () => {
     assert.equal(posta.odeslane[0].html, rozbity.odeslane[0].html, 'stejný klíč nese stejný obsah');
     assert.equal((await radek(o)).zmeny.length, 1);
     assert.ok(posta.odeslane[0].html.includes('bez DPH</strong>'), 'jako v potvrzení');
+  });
+
+  test('dohoda ze staré karty: předvyplněná dřívější cena novější domluvu nepřepíše, před potvrzením ani po něm', async () => {
+    const videna = `1500|${TERMIN}`;
+    for (const o of [await osloveni(await poptavka(), await pletarka(), 'vybrana'), (await potvrzena()).o]) {
+      assert.equal((await dohodni(o, { cena: 1700, termin: TERMIN, videna })).bezeZmeny, false);
+      const pred = await radek(o);
+      assert.deepEqual(await dohodni(o, { cena: 1500, termin: den(50), videna }), { chyba: 'konflikt', duvod: 'zmenena' });
+      assert.deepEqual(await radek(o), pred);
+      assert.equal((await dohodni(o, { cena: 1700, termin: TERMIN, videna })).bezeZmeny, true, 'dvojklik zapsal už totéž');
+      assert.equal((await dohodni(o, { cena: 1500, termin: den(50), videna: `1700|${TERMIN}` })).bezeZmeny, false, 'karta, která ukazuje poslední dohodu');
+    }
   });
 
   test('dohodu zapíše obsluha jen u vybrané, do předání kusu a s platnou cenou a termínem', async () => {

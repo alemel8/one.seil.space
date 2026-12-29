@@ -2,7 +2,8 @@
 // které render testy nevidí – hlídání rozepsaných změn, Esc vedle modalu
 // a hledání, návrat po chybě, pole přes form=, zámek odpočtu DPH po Zrušit,
 // pojistka proti dvojkliku, návrat tlačítkem Zpět, rozepsané hodnoty po chybě
-// a kontrola při Uložit, která nepřepíše cizí změnu.
+// a kontrola při Uložit, která nepřepíše cizí změnu, i když formulář leží
+// před obalem s režimem (poptávka, nabídka, pletařka v CRM).
 // Běží proti serveru a lokální databázi, fixtury si založí a uklidí.
 //
 //   DATABASE_URL=postgresql://…@127.0.0.1/… TEST_BASE_URL=http://127.0.0.1:3999 \
@@ -787,6 +788,107 @@ describe('režim úprav v prohlížeči', { skip: PRESKOCIT }, () => {
       assert.match(await hlaska(), /někdo smazal/);
       assert.equal(await hodnota('textarea[name="notes"]'), 'marná práce');
       assert.equal((await sql`SELECT id FROM receipts WHERE id = ${smazana.id}`).length, 0);
+    });
+
+    describe('formulář leží před obalem', () => {
+      const POZNAMKA = 'textarea[name="poznamka_obsluhy"]';
+      const [poptavkaId, nabidkaId, kontaktId, pletarkaId] = ['pop', 'nab', 'kon', 'ple'].map((x) => `rezim${x}${r}`);
+      let poptavkaAdr; let nabidkaAdr; let pletarkaAdr;
+      const radek = (tabulka, id, ...sloupce) => async () => ({ ...(await sql`SELECT ${sql(sloupce)} FROM ${sql(tabulka)} WHERE id = ${id}`)[0] });
+      const poptavka = radek('poptavky', poptavkaId, 'stav', 'ico', 'poznamka_obsluhy');
+      const nabidka = radek('nabidky', nabidkaId, 'nazev', 'poznamka_obsluhy');
+      const pletarka = radek('pletarky', pletarkaId, 'ico', 'platce_dph', 'poznamka_obsluhy');
+      const otevri = async (adresa, poznamka) => {
+        await jdi(adresa);
+        await otevrit();
+        await nastav(POZNAMKA, poznamka);
+      };
+
+      before(async () => {
+        await sql`INSERT INTO user_access (user_id, access_key, allowed) VALUES (${userId}, 'ucetnictvi.poptavky-vse', TRUE)`;
+        await sql`INSERT INTO shop_poptavky (shop_id, vyrobni_kroky, pletarky_automaticky) VALUES (${shopId}, TRUE, FALSE)`;
+        await sql`INSERT INTO poptavky (id, cislo, shop_id, zdroj, email, stav, prijato_at, smazat_po)
+          VALUES (${poptavkaId}, ${`RP-${r}`}, ${shopId}, 'rucne', ${`poptavka-${r}@example.invalid`}, 'objednana', NOW(), '2099-01-01')`;
+        await sql`INSERT INTO nabidky (id, cislo, poptavka_id, nazev, email)
+          VALUES (${nabidkaId}, ${`RN-${r}`}, ${poptavkaId}, 'Svetr', ${`poptavka-${r}@example.invalid`})`;
+        await sql`INSERT INTO crm_contacts (id, email, first_name, last_name) VALUES (${kontaktId}, ${`pletarka-${r}@example.invalid`}, 'Testovací', 'Pletařka')`;
+        await sql`INSERT INTO crm_contact_shops (contact_id, shop_id, is_registered) VALUES (${kontaktId}, ${shopId}, TRUE)`;
+        await sql`INSERT INTO pletarky (id, contact_id, shop_id, zdroj, smazat_po) VALUES (${pletarkaId}, ${kontaktId}, ${shopId}, 'obsluha', '2099-01-01')`;
+        [poptavkaAdr, nabidkaAdr, pletarkaAdr] = await Promise.all([
+          `/ucetnictvi/poptavky/${poptavkaId}`, `/ucetnictvi/vydane-nabidky/${nabidkaId}`, `/crm/pletarky/${pletarkaId}`,
+        ].map((adresa) => verejna(sql, adresa)));
+      });
+
+      after(async () => {
+        await sql`DELETE FROM poptavky WHERE id = ${poptavkaId}`;
+        await sql`DELETE FROM crm_contacts WHERE id = ${kontaktId}`;
+        await sql`DELETE FROM shop_poptavky WHERE shop_id = ${shopId}`;
+      });
+
+      test('poptávka: cizí změnu stavu první Uložit ukáže a druhé nepřepíše; bez cizí změny se uloží hned', async () => {
+        await otevri(poptavkaAdr, 'moje poznámka');
+        await sql`UPDATE poptavky SET stav = 'prize_odeslana' WHERE id = ${poptavkaId}`;
+        const pred = pocetPost();
+        await klikANavigace(ULOZIT);
+        assert.equal(pocetPost(), pred, 'bez odeslání');
+        assert.match(await hlaska(), /mezitím změnil \(možná v jiné kartě\): Stav\. Tato pole ukazují aktuální hodnotu/);
+        assert.deepEqual([await hodnota('select[name="stav"]'), await hodnota(POZNAMKA)], ['prize_odeslana', 'moje poznámka']);
+        await pauza(600);
+        await klikANavigace(ULOZIT);
+        assert.deepEqual(await poptavka(), { stav: 'prize_odeslana', ico: '', poznamka_obsluhy: 'moje poznámka' });
+
+        await otevri(poptavkaAdr, 'druhá poznámka');
+        await klikANavigace(ULOZIT);
+        assert.equal(pocetPost(), pred + 2);
+        assert.equal((await poptavka()).poznamka_obsluhy, 'druhá poznámka');
+      });
+
+      test('poptávka: po chybě formuláře zůstane, co bylo rozepsané', async () => {
+        await otevri(poptavkaAdr, 'dlouhá poznámka');
+        await nastav('input[name="ico"]', '123');
+        await klikANavigace(ULOZIT);
+        assert.match(await url(), /error=ico/);
+        assert.deepEqual([await hodnota('input[name="ico"]'), await hodnota(POZNAMKA)], ['123', 'dlouhá poznámka']);
+      });
+
+      test('nabídka: cizí změna názvu se nepřepíše', async () => {
+        await otevri(nabidkaAdr, 'moje poznámka');
+        await sql`UPDATE nabidky SET nazev = 'Svetr a čepice' WHERE id = ${nabidkaId}`;
+        await klikANavigace(ULOZIT);
+        assert.match(await hlaska(), /mezitím změnil/);
+        await pauza(600);
+        await klikANavigace(ULOZIT);
+        assert.deepEqual(await nabidka(), { nazev: 'Svetr a čepice', poznamka_obsluhy: 'moje poznámka' });
+      });
+
+      test('pletařka v CRM: údaje, které si mezitím doplnila, stará stránka nevrátí a hláška je jmenuje', async () => {
+        await otevri(pletarkaAdr, 'moje poznámka');
+        await sql`UPDATE pletarky SET ico = '12345679', platce_dph = TRUE WHERE id = ${pletarkaId}`;
+        await klikANavigace(ULOZIT);
+        const text = await hlaska();
+        assert.ok(['IČO', 'Plátce DPH'].every((x) => text.includes(x)) && !text.includes('platce_dph'), text);
+        await pauza(600);
+        await klikANavigace(ULOZIT);
+        assert.deepEqual(await pletarka(), { ico: '12345679', platce_dph: true, poznamka_obsluhy: 'moje poznámka' });
+      });
+
+      test('pletařka v CRM: na stránce po chybě jiného formuláře (z POST) Uložit uloží', async () => {
+        await jdi(pletarkaAdr);
+        await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), page.evaluate((cesta) => {
+          const f = document.createElement('form');
+          f.method = 'post';
+          f.action = `${cesta}/podminky`;
+          document.body.appendChild(f);
+          f.submit();
+        }, pletarkaAdr)]);
+        assert.equal(await url(), `${pletarkaAdr}/podminky`);
+        await otevrit();
+        await nastav(POZNAMKA, 'po chybě');
+        await page.click(ULOZIT);
+        await page.waitForFunction(() => location.search.includes('saved=1') || document.querySelector('[data-hlaska]'), { timeout: 8000 });
+        assert.equal(await url(), `${pletarkaAdr}?saved=1`, await hlaska());
+        assert.equal((await pletarka()).poznamka_obsluhy, 'po chybě');
+      });
     });
   });
 

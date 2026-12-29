@@ -102,6 +102,8 @@ describe('dotazy pletařek nad databází', { skip: PRESKOCIT }, () => {
       const ucet = await registrujUcetEshopu(tx, s, { email, jmeno, prijmeni, telefon });
       return zalozPletarku(tx, {
         contactId: ucet.contactId, shopId: s.id, zdroj: 'obsluha', stav: 'spolupracuje', emailOverenAt: new Date(),
+        // Osloví se od nejstarší registrace: dvě ve stejné milisekundě by řadilo náhodné id.
+        registrovanaAt: new Date(T0.getTime() + emaily.length),
         profil: { dovednosti: ['svetry'], kapacita: '1', region: 'Vysočina', ...profil },
       });
     });

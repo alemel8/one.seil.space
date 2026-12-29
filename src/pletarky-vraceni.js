@@ -126,6 +126,10 @@ function prekazkaNavratu(z, maVybranou) {
   return z.profil_smazan_at || (!z.potvrzeno_at && z.pletarka_stav !== 'spolupracuje') ? 'pletarka' : null;
 }
 
+// Co po výměně slíbí e-mail pletařce se závaznou smlouvou (vyporadani() v src/pletarky-dohoda.js).
+const SLIBIME_CAST = 'V e-mailu jí slíbíme část odměny podle toho, kolik má hotové, za dokončený kus celou.';
+const PODLE_DOMLUVY = 'V e-mailu bude, že odměna za hotovou část platí podle vaší domluvy. Domluvte se s ní dřív, než to potvrdíte.';
+
 const duvodyVymeny = (z) => Object.fromEntries(Object.entries(DUVODY_VYMENY).filter(([kod]) => kod !== 'vzala-zpet' || !z.potvrzeno_at));
 
 /**
@@ -153,10 +157,13 @@ export function moznostiVyberu(z, { now = new Date() } = {}) {
   else if (z.ma_stitek) varovani.push('K zakázce má vydaný štítek Zásilkovny. Jestli jste balík ještě nepodali, napřed štítek zrušte na kartě pletařky.');
   if (z.doruceni === 'prijemce') varovani.push('Balík s přízí je na jméno původní pletařky, přízi nové pošlete sami.');
   const smime = odstoupitOd(z);
-  const brzy = z.potvrzeno_at && smime && smime > prazskeDatum(now);
+  const brzy = smime && smime > prazskeDatum(now);
   return {
     ...nic, akce: 'vymenit', prekazka: null, duvody: duvodyVymeny(z), varovani,
-    varovaniDuvodu: brzy ? { neozyva: `Podle podmínek můžete odstoupit až od ${ceskeDatum(smime)}.` } : {},
+    varovaniDuvodu: z.potvrzeno_at ? {
+      vratila: PODLE_DOMLUVY, dohoda: PODLE_DOMLUVY, chyba: SLIBIME_CAST,
+      ...(brzy ? { neozyva: `Podle podmínek můžete odstoupit až od ${ceskeDatum(smime)}. ${SLIBIME_CAST}` } : {}),
+    } : {},
   };
 }
 
@@ -255,8 +262,8 @@ export async function vratitVyber(sql, {
     } else {
       await tx`
         UPDATE poptavky_pletarky
-           SET stav = 'odmitla', cena_prace = NULL, termin = NULL, plati_do = NULL, odpoved_at = COALESCE(odpoved_at, NOW()),
-               rozhodnuto_at = NULL, zivnost = NULL
+           SET stav = 'odmitla', cena_prace = NULL, termin = NULL, plati_do = NULL, zprava = '', podminky_verze = NULL,
+               odpoved_at = COALESCE(odpoved_at, NOW()), rozhodnuto_at = NULL, zivnost = NULL
          WHERE id = ${z.osloveni_id}
       `;
     }
@@ -340,8 +347,9 @@ export async function vymenitPletarku(sql, {
  * a nikdo není vybraný.
  *
  * Se závazným potvrzením je zase vybraná, smlouva platí beze změny a přijde jí
- * „Zakázka pokračuje“. Oslovení, která mezitím čekala, jsou nevybraná jako po
- * výběru, a to všechna ve stejném čase: jinak by je další výměna nenašla.
+ * „Zakázka pokračuje“. Po výměně se vrátí i stav poptávky, když přízi pořád má.
+ * Oslovení, která mezitím čekala, jsou nevybraná jako po výběru, a to všechna ve
+ * stejném čase: jinak by je další výměna nenašla.
  * Bez potvrzení je zpátky mezi nabídkami, vybere se znovu a nic se neposílá.
  * Příze, kterou mezitím vrátila, u ní už není.
  *
@@ -364,10 +372,17 @@ export async function vratitZakazku(sql, { poptavkaId = null, osloveniId, uzivat
         UPDATE poptavky_pletarky SET stav = 'nevybrana', rozhodnuto_at = NOW()
          WHERE poptavka_id = ${z.poptavka_id} AND id <> ${z.osloveni_id} AND stav IN ('odeslano', 'nabidla', 'nevybrana')
       `;
+      // Výměna vrátila poptávku na Objednaná. Příze zůstala u ní, takže je zase tam, kde byla.
+      const stav = z.duvod_zruseni && z.stav_poptavky === 'objednana' && !z.prize_zpet_at && VYROBNI_STAVY.has(z.stav_pred)
+        ? z.stav_pred : z.stav_poptavky;
       await tx`
-        UPDATE poptavky SET zhotovitel = ${await jmenoPletarky(tx, z.pletarka_id)}, modified_by = ${uzivatelId}, modified_at = NOW()
+        UPDATE poptavky SET zhotovitel = ${await jmenoPletarky(tx, z.pletarka_id)}, stav = ${stav}, modified_by = ${uzivatelId}, modified_at = NOW()
          WHERE id = ${z.poptavka_id}
       `;
+      if (stav !== z.stav_poptavky) {
+        await zapisUdalost(tx, z.poptavka_id, 'stav', `Stav: ${popisStavu(z.stav_poptavky)} → ${popisStavu(stav)}`,
+          { z: z.stav_poptavky, na: stav }, uzivatelId);
+      }
     } else await zapomenZpravy(tx, z.osloveni_id);
     await tx`
       UPDATE poptavky_pletarky

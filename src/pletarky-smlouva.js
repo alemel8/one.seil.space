@@ -88,8 +88,7 @@ async function posliKopiiSouhlasu(sql, p, { den, verze, prohlaseni }, { posli, z
  * Vrací { ok: true, podminky (hodnota ze stavPodminek), pozadi, kopie } nebo { chyba }:
  *   'pletarka-nenalezena' – profil není, nebo je smazaný;
  *   'neplatna-data' (chyby: podminky, vlastnictvi, prohlaseni 'povinne'; verze
- *     'neplatne' i pro den po souhlasu; kdy 'neplatne' i pro budoucí den);
- *   'podminky-starsi' – starší znění, než jaké odsouhlasila naposled.
+ *     'neplatne' i pro den po souhlasu; kdy 'neplatne' i pro budoucí den).
  *
  * `pozadi` je promise zpracování jejích vybraných zakázek bez závazného
  * potvrzení, nikdy nevyhodí. Souhlas z účtu na něj nečeká, zapsaný obsluhou ano.
@@ -122,8 +121,6 @@ export async function ulozSouhlas(sql, pletarka, { verze, podminky, vlastnictvi,
     if (!p) return { chyba: 'pletarka-nenalezena' };
     if (!p.ico && prohlaseni !== true) chyby.prohlaseni = 'povinne';
     if (Object.keys(chyby).length) return { chyba: 'neplatna-data', chyby };
-    const posledni = (await stavPodminek(tx, [p.id])).get(p.id);
-    if (posledni && zneni < posledni.verze) return { chyba: 'podminky-starsi' };
 
     await tx`
       INSERT INTO pletarky_podminky (pletarka_id, verze, potvrzeno_at, zdroj, zapsal, vlastnictvi, prohlaseni, ico, jmeno, email)
@@ -288,15 +285,17 @@ async function posliZmenu(sql, o, { brand, dohoda, poradi, platceDph, posli }) {
  * (stejný klíč, do 24 hodin dvakrát nepřijde).
  *
  * Parametry: osloveniId, poptavkaId (karta: musí sedět), cena, termin (jako
- * v odpovědi pletařky), uzivatelId, now, posli, znacka, zpracuj, log.
+ * v odpovědi pletařky), videna (karta: „cena|termín“, které ukazovala; když
+ * mezitím platí jiné, je to 'zmenena' a nic se nezapíše), uzivatelId, now, posli,
+ * znacka, zpracuj, log.
  *
  * Vrací { ok: true, bezeZmeny, poPotvrzeni, email (odešel? null = neposílá se) } nebo
  * { chyba: 'neplatna-data', chyby } | { chyba: 'nenalezeno' } | { chyba: 'bezi' }
  * | { chyba: 'znacka', chybi } (jen po potvrzení, bez e-mailu se dohoda nezapíše)
- * | { chyba: 'konflikt', duvod: 'uzavrena' | 'stav' | 'predano' }.
+ * | { chyba: 'konflikt', duvod: 'uzavrena' | 'stav' | 'zmenena' | 'predano' }.
  */
 export async function zapsatDohodu(sql, {
-  osloveniId, poptavkaId = null, cena, termin, uzivatelId = null, now = new Date(),
+  osloveniId, poptavkaId = null, cena, termin, videna, uzivatelId = null, now = new Date(),
   posli = sendEmailPletarce, znacka = znackaProPletarky, zpracuj = zpracujZakazky, log = null,
 } = {}) {
   const { data, chyby } = normalizujOdpoved({ zajem: true, cena, termin }, { now });
@@ -313,6 +312,10 @@ export async function zapsatDohodu(sql, {
     if (zamceno.chyba) return zamceno;
     const { p, r } = zamceno;
     if (r.stav !== 'vybrana') return { chyba: 'konflikt', duvod: 'stav' };
+    const plati = platnaDohoda(r);
+    const tataz = plati.cena === dohoda.cena && plati.termin === dohoda.termin;
+    // Stará karta má předvyplněnou dřívější cenu i termín, přepsala by novější. Dvojklik projde, zapsal už totéž.
+    if (videna !== undefined && videna !== `${plati.cena ?? ''}|${plati.termin ?? ''}` && !tataz) return { chyba: 'konflikt', duvod: 'zmenena' };
 
     if (!r.potvrzeno_at) {
       if (r.cena_prace === dohoda.cena && jenDatum(r.termin) === dohoda.termin && platiDo(r) >= dnes) return { bezeZmeny: true };
@@ -330,8 +333,7 @@ export async function zapsatDohodu(sql, {
 
     if (r.predano_at) return { chyba: 'konflikt', duvod: 'predano' };
     if (z.duvod) return { chyba: 'znacka', chybi: z.chybi || [] };
-    const plati = platnaDohoda(r);
-    const stejna = plati.cena === dohoda.cena && plati.termin === dohoda.termin && !plati.posunuty;
+    const stejna = tataz && !plati.posunuty;
     const smlouva = { poPotvrzeni: true, bezeZmeny: stejna, platceDph: Boolean(r.potvrzeni?.pletarkaPlatceDph) };
     if (stejna) return { ...smlouva, poradi: r.zmeny.length };
     await tx`

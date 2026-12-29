@@ -154,16 +154,19 @@ export function platiDo(o) {
  * Termín z potvrzení se posune o tolik dnů, o kolik příze dorazila později, než
  * v něm stojí (bod 4.1 podmínek), a `posunuty` je true. Dokud den příchodu
  * příze není zapsaný, platí beze změny. Termín domluvený po potvrzení už
- * o přízi ví a neposouvá se.
+ * o přízi ví a neposouvá se. Změna jen ceny ho nechá, jak byl.
  *
  * Bere řádek oslovení s cena_prace, termin, potvrzeni, zmeny a prize_prijata_dne.
  */
 export function platnaDohoda(o) {
   const zmena = o.zmeny?.at(-1);
-  if (zmena) return { cena: zmena.cena, termin: zmena.termin, posunuty: false };
-  if (!o.potvrzeni) return { cena: o.cena_prace, termin: jenDatum(o.termin), posunuty: false };
-  const { cena, termin, prizeDo } = o.potvrzeni;
   const prijata = jenDatum(o.prize_prijata_dne);
+  // Změna jen ceny, zapsaná dřív, než příze dorazila, o termínu nic nedomluvila.
+  const jenCena = zmena?.termin === o.potvrzeni?.termin && prijata && prazskeDatum(zmena?.kdy) < prijata;
+  if (zmena && !jenCena) return { cena: zmena.cena, termin: zmena.termin, posunuty: false };
+  if (!o.potvrzeni) return { cena: o.cena_prace, termin: jenDatum(o.termin), posunuty: false };
+  const { termin, prizeDo } = o.potvrzeni;
+  const cena = zmena?.cena ?? o.potvrzeni.cena;
   const pozdeji = prijata && prizeDo ? rozdilDni(prizeDo, prijata) : 0;
   return pozdeji > 0 ? { cena, termin: pridejDny(termin, pozdeji), posunuty: true } : { cena, termin, posunuty: false };
 }

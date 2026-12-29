@@ -34,6 +34,8 @@
     const tlacitko = obal.querySelector('.upravit-ulozit[form]');
     return (tlacitko && document.getElementById(tlacitko.getAttribute('form'))) || obal.querySelector('form.upravitelne');
   }
+  // Formulář může ležet i před obalem, jeho pole a Uložit na něj míří přes form=.
+  const obalFormulare = (form) => form.closest('[data-rezim]') || obaly.find(o => formular(o) === form);
   const serializuj = (form) => new URLSearchParams(new FormData(form)).toString();
   const jeZmeneny = (obal) => {
     const form = formular(obal);
@@ -101,7 +103,7 @@
   // Porovnává se proti snímku, ne proti defaultValue: prohlížeč hodnoty typu e-mail
   // a URL sám upravuje, takže by se lišily i bez zásahu uživatele.
   function zmenenaPole(form) {
-    const obal = form.closest('[data-rezim]');
+    const obal = obalFormulare(form);
     if (!snimky.has(obal)) return [];
     const pred = new URLSearchParams(snimky.get(obal));
     const ted = new URLSearchParams(serializuj(form));
@@ -188,10 +190,17 @@
     div.focus();
   }
 
-  const prvekPole = (form, jmeno) => { const el = form.elements[jmeno]; return el instanceof Element ? el : el?.[0]; };
+  // Skryté pole téhož jména jen posílá prázdnou hodnotu za nezaškrtnuté, popisek má až to viditelné.
+  const prvekPole = (form, jmeno) => { const el = form.elements[jmeno]; return el instanceof Element ? el : Array.from(el ?? []).find(x => x.type !== 'hidden') ?? el?.[0]; };
   function popisekPole(form, jmeno) {
     const el = prvekPole(form, jmeno);
-    return (el?.closest('.form-group')?.querySelector('.form-label')?.textContent || el?.labels?.[0]?.textContent || jmeno).trim();
+    return (el?.closest('.form-group')?.querySelector('.form-label')?.textContent || el?.labels?.[0]?.textContent
+      || el?.getAttribute('aria-label') || (el?.type === 'hidden' ? '' : jmeno)).trim();
+  }
+  /** „: IČO, Výdejní místo“. Jen skryté pole (verze záznamu) popisek nemá, pak nic. */
+  function vycetPoli(form, jmena) {
+    const pole = [...new Set(jmena.map(n => popisekPole(form, n)).filter(Boolean))];
+    return pole.length ? `: ${pole.join(', ')}` : '';
   }
   // Co je teď uložené: výchozí hodnota prvku čerstvě načtené stránky.
   function ulozenaHodnota(form, jmeno) {
@@ -205,13 +214,13 @@
     return v.length > 200 ? v.slice(0, 200) + '…' : v;
   }
   function ukazKonflikt(obal, form, r) {
-    const pole = r.konflikt.map(n => popisekPole(form, n));
+    const pole = vycetPoli(form, r.konflikt);
     const ted = new URLSearchParams(serializuj(form));
     const vychozi = vychoziStav(form);
     const kolize = r.konflikt.filter(n => r.zmenena.includes(n) && !stejne(ted.getAll(n), vychozi[n]));
-    let text = `Záznam se mezitím změnil (možná v jiné kartě): ${pole.join(', ')}. Tato pole ukazují aktuální hodnotu, vaše úpravy zůstaly.`;
+    let text = `Záznam se mezitím změnil (možná v jiné kartě)${pole}. ${pole ? 'Tato pole ukazují aktuální hodnotu' : 'Stránka ukazuje aktuální hodnoty'}, vaše úpravy zůstaly.`;
     if (kolize.length) {
-      text = `Záznam se mezitím změnil (možná v jiné kartě): ${pole.join(', ')}. Ostatní pole ukazují aktuální hodnotu, vaše úpravy zůstaly. `
+      text = `Záznam se mezitím změnil (možná v jiné kartě)${pole}. Ostatní pole ukazují aktuální hodnotu, vaše úpravy zůstaly. `
         + kolize.map(n => `${popisekPole(form, n)} jste měnili i vy: uloženo je „${ulozenaHodnota(form, n)}“, uložením ho přepíšete vaší hodnotou.`).join(' ');
     }
     hlaska(obal, `${text} Zkontrolujte údaje a klikněte znovu na Uložit.`);
@@ -323,7 +332,7 @@
     if (!form.classList?.contains('upravitelne') || e.defaultPrevented) return;
     // Kontrola běží nebo už odešel POST: další klik nic nepřidá.
     if (kontrola || performance.now() - odeslano < 5000) { e.preventDefault(); return; }
-    const obal = form.closest('[data-rezim]');
+    const obal = obalFormulare(form);
     const tuzka = obal?.querySelector('.upravit-otevrit');
     if (!tuzka) { pripravOdeslani(form); return; }
 
@@ -346,7 +355,7 @@
       const nacistZnovu = () => {
         if (!zapamatujRozepsane(form, true, { konflikt: zmeny, pocet })) {
           // Rozepsané nejde přenést přes načtení stránky (plné nebo vypnuté úložiště).
-          potvrdit(`Záznam se mezitím změnil: ${zmeny.map(n => popisekPole(form, n)).join(', ')}. Přesto uložit a přepsat to?`, { ano: 'Uložit a přepsat' })
+          potvrdit(`Záznam se mezitím změnil${vycetPoli(form, zmeny)}. Přesto uložit a přepsat to?`, { ano: 'Uložit a přepsat' })
             .then(ok => { if (ok) odesli(form); });
           return;
         }

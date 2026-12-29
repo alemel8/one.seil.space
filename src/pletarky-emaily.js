@@ -76,7 +76,7 @@ export function emailKopieSouhlasu({ brand, den, verze, podminkyOdkaz = '', proh
       infoRow('Dne', esc(ceskeDatum(den))),
       infoRow('Podmínky spolupráce', podminkyOdkaz ? odkazVeVete(brand, `${podminkyOdkaz}/${verze}`, zneni) : esc(zneni)),
     ].join('')),
-    odstavec('Váš souhlas zní:'),
+    odstavec('Zapsali jsme váš souhlas takto:'),
     seznam([
       `Souhlasím s Podmínkami spolupráce ${zneni}.`,
       'Souhlasím, že příze, rozpracovaný i hotový kus patří po celou dobu společnosti SEIL s.r.o. (bod 4.2).',
@@ -98,25 +98,34 @@ const NAZEV_ZBYVA = 'Zákazník zaplatil, zbývá jedna věc';
  * a adresu zakázky v účtu (`odkaz`, '' = bez účtu), aby opakované poslání
  * neslo totéž. Obsahuje, co podmínky k potvrzení slibují: cenu, termín a zadání
  * (2.5), přízi a kdy dorazí (4.1), štítek (5.1) a odpověď na fotky (5.2).
+ * Bez `prizeDo` příze odešla už před potvrzením, e-mail pak o jejím příchodu
+ * ani štítku nic neslibuje. `dohoda` ({ cena, termin }) = co platí po pozdější
+ * změně, jen v potvrzení poslaném znovu.
  */
 export function emailPotvrzeni({
   brand, cena, termin, prize, prizeDo, zadani = {}, doplneni = [], predlohy = {}, verze, podminkyOdkaz, pletarkaPlatceDph = false, odkaz = '',
+  dohoda = null,
 }) {
   const subject = predmetZakazky(NAZEV_POTVRZENI, zadani);
   const telo = [
     POZDRAV,
     odstavec(`závazně vám potvrzujeme zakázku ${oznaceni(zadani)}. Tímto potvrzením vzniká smlouva o dílo.`),
     infoBlock('Co platí', [
-      infoRow('Cena za hotový kus', esc(`${kc(cena)}${pletarkaPlatceDph ? ' bez DPH' : ''}`)),
+      infoRow('Cena za celou zakázku', esc(`${kc(cena)}${pletarkaPlatceDph ? ' bez DPH' : ''}`)),
       infoRow('Předat dopravci nejpozději', esc(ceskeDatum(termin))),
       infoRow('Příze', radky(prize)),
-      infoRow('Příze k vám dorazí nejpozději', esc(ceskeDatum(prizeDo))),
+      ...(prizeDo ? [infoRow('Příze k vám dorazí nejpozději', esc(ceskeDatum(prizeDo)))] : []),
       infoRow('Podmínky spolupráce', odkazVeVete(brand, podminkyOdkaz, `ve znění od ${ceskeDatum(verze)}`)),
     ].join('')),
+    ...(dohoda ? [
+      odstavec(`Potom jsme se domluvili na změně. Teď platí: cena <strong>${esc(kc(dohoda.cena))}${pletarkaPlatceDph ? ' bez DPH' : ''}</strong>, předat dopravci nejpozději <strong>${esc(ceskeDatum(dohoda.termin))}</strong>.`),
+    ] : []),
     blokZadani(zadani, { doplneni }),
-    ...(predlohy.pocet ? [odstavec('K zadání patří i předloha, kterou jsme vám poslali.')] : []),
-    odstavec('Když příze dorazí později, termín se o stejný počet dnů posouvá.'),
-    odstavec('K přízi přibalíme štítek, přišijte ho prosím na kus.'),
+    ...(predlohy.pocet ? [odstavec('K zadání patří i předloha od zákazníka. Když ji od nás ještě nemáte, napište nám prosím.')] : []),
+    ...(prizeDo ? [
+      odstavec('Když příze dorazí později, termín se o stejný počet dnů posouvá.'),
+      odstavec('K přízi přibalíme štítek, přišijte ho prosím na kus.'),
+    ] : [odstavec('Přízi jsme vám už poslali.')]),
     odstavec(`Až bude kus hotový, vyfoťte ho i se štítkem a ${odkaz
       ? 'v účtu klepněte na Mám upleteno, nebo nám fotky pošlete v odpovědi na tento e-mail.'
       : 'fotky nám pošlete v odpovědi na tento e-mail.'} Do 2 pracovních dnů odpovíme, jestli ho můžete odeslat.`),
@@ -132,7 +141,7 @@ export function emailPotvrzeni({
  *   duvod 'platnost' – nabídka pletařky (cena, termin) už neplatí (bod 2.3).
  */
 export function emailZbyva({
-  brand, duvod, cislo, coUplest = '', cena = null, termin = null, odkaz = '', podminkyOdkaz, bezIco = false,
+  brand, duvod, cislo, coUplest = '', cena = null, termin = null, pletarkaPlatceDph = false, odkaz = '', podminkyOdkaz, bezIco = false,
 }) {
   const zadani = { cislo, coUplest };
   const subject = predmetZakazky(NAZEV_ZBYVA, zadani);
@@ -146,7 +155,7 @@ export function emailZbyva({
     casti.push(
       odstavec(`zákazník zaplatil zakázku ${oznaceni(zadani)}. Potvrďte prosím, že vaše nabídka pořád platí, nebo nám napište jinou cenu či termín.`),
       ...(cena !== null && termin ? [
-        odstavec(`Vaše nabídka: <strong>${esc(kc(cena))}</strong>, předat dopravci nejpozději <strong>${esc(ceskeDatum(termin))}</strong>.`),
+        odstavec(`Vaše nabídka: <strong>${esc(kc(cena))}${pletarkaPlatceDph ? ' bez DPH' : ''}</strong>, předat dopravci nejpozději <strong>${esc(ceskeDatum(termin))}</strong>.`),
       ] : []),
       ...(odkaz ? [tlacitkoDoUctu(brand, odkaz, 'Otevřít zakázku')] : []),
       odstavec(`${odkaz ? 'Bez účtu stačí odepsat' : 'Stačí odepsat na tento e-mail'}: <strong>Nabídka platí dál.</strong> Závazné potvrzení vám pak pošleme.`),

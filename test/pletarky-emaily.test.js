@@ -201,11 +201,11 @@ describe('zprávy, které musí odejít právě jednou', () => {
     assert.equal(e.subject, 'Závazné potvrzení: Svetr <s límcem> (POP26-0042)');
     vPoradi(holyText(e.html), [
       'závazně vám potvrzujeme zakázku POP26-0042 (Svetr <s límcem>). Tímto potvrzením vzniká smlouva o dílo.',
-      'Cena za hotový kus 12 500 Kč Předat dopravci nejpozději 20. 2. 2027 Příze Merino <šedá> 100 g × 6 Knoflíky × 5 '
+      'Cena za celou zakázku 12 500 Kč Předat dopravci nejpozději 20. 2. 2027 Příze Merino <šedá> 100 g × 6 Knoflíky × 5 '
         + 'Příze k vám dorazí nejpozději 15. 1. 2027 Podmínky spolupráce ve znění od 2. 1. 2027',
       'Zadání', 'Velikost a míry M, hrudník 96 cm rukáv 62 cm', 'Prosím volnější střih.',
       'Upřesnění zadání', 'Dotaz: Jak dlouhý má být rukáv?', 'Odpověď: Dlouhý, 62 cm. <do zápěstí>',
-      'K zadání patří i předloha, kterou jsme vám poslali.',
+      'K zadání patří i předloha od zákazníka. Když ji od nás ještě nemáte, napište nám prosím.',
       'Když příze dorazí později, termín se o stejný počet dnů posouvá.',
       'K přízi přibalíme štítek, přišijte ho prosím na kus.',
       'Až bude kus hotový, vyfoťte ho i se štítkem a v účtu klepněte na Mám upleteno, nebo nám fotky pošlete v odpovědi na tento e-mail. '
@@ -218,10 +218,27 @@ describe('zprávy, které musí odejít právě jednou', () => {
   });
 
   test('potvrzení: plátce DPH, bez předlohy, bez upřesnění a bez účtu', () => {
-    assert.ok(holyText(potvrzeni({ pletarkaPlatceDph: true }).html).includes('Cena za hotový kus 12 500 Kč bez DPH'));
+    assert.ok(holyText(potvrzeni({ pletarkaPlatceDph: true }).html).includes('Cena za celou zakázku 12 500 Kč bez DPH'));
     const t = holyText(potvrzeni({ odkaz: '', predlohy: { pocet: 0, otisky: [] }, doplneni: [] }).html);
     for (const neni of ['předloha', 'Upřesnění', 'Otevřít zakázku', 'v účtu', VETA_PRIHLASENI]) assert.ok(!t.includes(neni), neni);
     assert.ok(t.includes('Až bude kus hotový, vyfoťte ho i se štítkem a fotky nám pošlete v odpovědi na tento e-mail. Do 2 pracovních dnů'), t);
+  });
+
+  test('potvrzení zakázky, které už příze odešla: den, posun termínu ani štítek neslibuje', () => {
+    const t = holyText(potvrzeni({ prizeDo: null }).html);
+    vPoradi(t, ['Příze Merino <šedá> 100 g × 6 Knoflíky × 5 Podmínky spolupráce ve znění od 2. 1. 2027', 'Přízi jsme vám už poslali.', 'Až bude kus hotový']);
+    for (const neni of ['dorazí', 'posouvá', 'přibalíme', 'null']) assert.ok(!t.includes(neni), neni);
+    assert.ok(!holyText(potvrzeni().html).includes('už poslali'), 's dnem příchodu příze teprve odejde');
+  });
+
+  test('potvrzení poslané znovu po změně: za původními údaji řekne, co platí teď', () => {
+    const dohoda = { cena: 13900, termin: '2027-03-05' };
+    vPoradi(holyText(potvrzeni({ dohoda }).html), [
+      'Cena za celou zakázku 12 500 Kč Předat dopravci nejpozději 20. 2. 2027',
+      'Potom jsme se domluvili na změně. Teď platí: cena 13 900 Kč, předat dopravci nejpozději 5. 3. 2027.', 'Zadání',
+    ]);
+    assert.ok(holyText(potvrzeni({ dohoda, pletarkaPlatceDph: true }).html).includes('Teď platí: cena 13 900 Kč bez DPH, předat dopravci'));
+    assert.ok(!holyText(potvrzeni().html).includes('na změně'), 'beze změny je to týž e-mail');
   });
 
   test('zbývá souhlas: tlačítko, věta k odepsání, bez IČO prohlášení', () => {
@@ -247,6 +264,7 @@ describe('zprávy, které musí odejít právě jednou', () => {
       'Bez účtu stačí odepsat: Nabídka platí dál. Závazné potvrzení vám pak pošleme.', 'Než potvrzení přijde, prosím nic nekupujte a nezačínejte plést.',
     ]);
     assert.ok(!e.html.includes('Souhlasím') && !e.html.includes(PODMINKY));
+    assert.ok(holyText(emailZbyva({ ...ZPRAVA_ZBYVA, duvod: 'platnost', pletarkaPlatceDph: true }).html).includes('Vaše nabídka: 12 500 Kč bez DPH, předat dopravci'));
     const bez = holyText(emailZbyva({ ...ZPRAVA_ZBYVA, duvod: 'platnost', odkaz: '', cena: null }).html);
     assert.ok(bez.includes('Stačí odepsat na tento e-mail: Nabídka platí dál.') && !bez.includes('Otevřít zakázku'), bez);
     assert.ok(!bez.includes('Vaše nabídka:') && !bez.includes('null'), 'cena chybí: nabídku nezopakuje');
@@ -257,7 +275,7 @@ describe('zprávy, které musí odejít právě jednou', () => {
     assert.equal(e.subject, 'Kopie vašeho souhlasu');
     vPoradi(holyText(e.html), [
       'děkujeme za souhlas s Podmínkami spolupráce. Uložili jsme ho a posíláme vám jeho kopii.', 'Dne 5. 1. 2027 Podmínky spolupráce ve znění od 2. 1. 2027',
-      'Souhlasím s Podmínkami spolupráce ve znění od 2. 1. 2027.',
+      'Zapsali jsme váš souhlas takto:', 'Souhlasím s Podmínkami spolupráce ve znění od 2. 1. 2027.',
       'Souhlasím, že příze, rozpracovaný i hotový kus patří po celou dobu společnosti SEIL s.r.o. (bod 4.2).',
       'Potvrzuji prohlášení z bodu 13.2.', ...PROHLASENI_BEZ_ICO, 'Když něco nesedí, stačí odepsat na tento e-mail.',
     ]);

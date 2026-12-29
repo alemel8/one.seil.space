@@ -1100,7 +1100,7 @@ const TEXTY_NABIDKY = {
     polozka: 'Položka', celkem: 'Celkem', soucet: 'Celkem s DPH',
     platnost: (d) => `Nabídka platí do ${d}.`, odpoved: 'Na tento e-mail můžete rovnou odpovědět.',
     dodani: (d) => `Hotový kus vám dodáme nejpozději do ${d}.`,
-    naMiru: 'Kus zhotovíme podle vašich požadavků, proto od smlouvy nejde do 14 dnů odstoupit bez udání důvodu. Práva z vad vám zůstávají.',
+    naMiru: 'Kus zhotovíme podle vašich požadavků, proto u něj nejde do 14 dnů odstoupit od smlouvy bez udání důvodu. Práva z vad vám zůstávají.',
     priloha: 'Platí pro něj část 11 přiložených obchodních podmínek. Poučení a formulář k odstoupení v příloze se týkají zboží z e-shopu, ne tohoto kusu.',
     kc: (n) => `${Number(n).toLocaleString('cs-CZ')} Kč`,
     datum: (d) => ceskeDatum(isoDen(d)),
@@ -1111,7 +1111,7 @@ const TEXTY_NABIDKY = {
     polozka: 'Item', celkem: 'Total', soucet: 'Total incl. VAT',
     platnost: (d) => `This quote is valid until ${d}.`, odpoved: 'You can reply directly to this email.',
     dodani: (d) => `We will deliver the finished piece by ${d}.`,
-    naMiru: 'The piece is made to your specifications, so you cannot withdraw from the contract within 14 days without giving a reason. Your rights in case of defects remain unaffected.',
+    naMiru: 'The piece is made to your specifications, so you cannot withdraw from the contract for it within 14 days without giving a reason. Your rights in case of defects remain unaffected.',
     priloha: 'Section 11 of the attached terms applies to it. The withdrawal instructions and form in the attachment concern goods from the shop, not this piece.',
     kc: (n) => `CZK ${Number(n).toLocaleString('en-GB')}`,
     datum: (d) => {

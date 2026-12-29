@@ -50,14 +50,20 @@ function udajBezIco(pocet, limit) {
 /** Jde nabídku prodloužit? Ne s termínem, který už uběhl: ten je potřeba domluvit nový. Bez nabídky (null) neprojde porovnání. */
 const lzeProdlouzit = (z, dnes) => z.cena_prace !== null && z.termin >= dnes && platiDo(z) < pridejDny(dnes, PLATNOST_NABIDKY_DNU);
 
-/** Co potvrzení výběru řekne o tom, co bude potom: jestli ho půjde vrátit a jestli hned vznikne smlouva. */
+/** Co potvrzení výběru řekne o tom, co bude potom: jestli ho půjde vrátit, co ve schválené nabídce chybí a jestli hned vznikne smlouva. */
 function vetyVyberu(z, now) {
   const vybrana = { ...z, stav: 'vybrana' };
   const vraceni = {
-    vratit: 'Vrátit ho půjde jen do schválení nabídky.', vymenit: 'Výběr už nepůjde vrátit, jen pletařku vyměnit.',
+    vratit: 'Výběr půjde vrátit jen do schválení nabídky.', vymenit: 'Výběr už nepůjde vrátit, jen pletařku vyměnit.',
   }[moznostiVyberu(vybrana, { now }).akce] ?? 'Výběr už nepůjde vrátit.';
-  if (!posleSePotvrzeni(vybrana, now)) return [vraceni];
-  return [vraceni, `Hned jí odejde závazné potvrzení za ${kc(z.cena_prace)} s termínem ${ceskeDatum(z.termin)} a vznikne smlouva.`];
+  const vety = [vraceni];
+  if (z.nabidka_id && !z.na_miru) {
+    vety.push('Ve schválené nabídce chybí řádek Práce pletařky a zákazník nedostal poučení, že od smlouvy nejde odstoupit. Nejdřív se s ním domluvte.');
+  }
+  if (posleSePotvrzeni(vybrana, now)) {
+    vety.push(`Hned jí odejde závazné potvrzení za ${kc(z.cena_prace)} s termínem ${ceskeDatum(z.termin)} a vznikne smlouva.`);
+  }
+  return vety;
 }
 
 /** Pletařka, která čeká na výběr. */
@@ -66,15 +72,15 @@ function nabidka(z, { dnes, now, bezIco, limit }) {
   if (z.termin < dnes) udaje.push(udaj('Termín už uběhl, domluvte nový a zapište ho', true));
   if (!z.ico) udaje.push(udajBezIco(bezIco.get(z.pletarka_id) ?? 0, limit));
   return {
-    udaje, zivnost: z.ico !== '', poVyberu: vetyVyberu(z, now),
+    udaje, zivnost: z.ico !== '', poVyberu: vetyVyberu(z, now), hned: posleSePotvrzeni({ ...z, stav: 'vybrana' }, now),
     // Dokud platí, není co prodlužovat.
     platiDal: platiDo(z) < dnes && lzeProdlouzit(z, dnes),
   };
 }
 
-/** Pletařka, která už zakázku nemá: jde jí vrátit, a čeká se od ní příze? */
+/** Pletařka, která už zakázku nemá: jde jí vrátit, na čem jsme byli domluvení a čeká se od ní příze? */
 const zrusena = (z, maVybranou) => ({
-  vratit: lzeVratitZakazku(z, maVybranou), potvrzeno: z.potvrzeno_at !== null, cekaNaPrizi: cekaSeNaPrizi(z),
+  vratit: lzeVratitZakazku(z, maVybranou), potvrzeno: z.potvrzeno_at !== null, dohoda: platnaDohoda(z), cekaNaPrizi: cekaSeNaPrizi(z),
 });
 
 /** Co udělat dřív, než obsluha pošle závazné potvrzení sama: kód z prekazkaRucne() → věta a tlačítko (kódy z dalsiKrok()). */
@@ -141,7 +147,8 @@ function vybranaZakazka(z, krok, { dnes, now }) {
  *              je null. Bez vybrané null;
  *   pletarky – { [id oslovení]: … }: u té, která nabídla, udaje [{ text,
  *              varovani }], zivnost (má IČO, doplní ji skript), poVyberu (věty do
- *              potvrzení výběru) a platiDal; u zrušené vratit, potvrzeno
+ *              potvrzení výběru), hned (výběrem by hned odešlo závazné potvrzení)
+ *              a platiDal; u zrušené vratit, potvrzeno, dohoda (platnaDohoda())
  *              a cekaNaPrizi.
  *
  * `limitBezIco` je shop_poptavky.zakazek_bez_ico.
@@ -187,8 +194,7 @@ export async function znackyPoptavek(sql, poptavkaIds, { now = new Date() } = {}
  *   souhlas      – poslední souhlas (hodnota ze stavPodminek()), nebo null;
  *   chybi        – nejde s ním závazně potvrdit zakázku (maSouhlas());
  *   zneni        – co nabídnout k zápisu souhlasu z e-mailu: znění, která už
- *                  některá pletařka e-shopu odsouhlasila v účtu, bez starších,
- *                  než jaké odsouhlasila naposled tahle;
+ *                  některá pletařka e-shopu odsouhlasila v účtu;
  *   odkaz        – podmínky na webu e-shopu, nebo '';
  *   poSouhlasu   – odešlo by po zapsaném souhlasu hned závazné potvrzení?
  *   bezPotvrzeni – { [id poptávky]: věta } u jejích zaplacených zakázek bez
@@ -208,7 +214,7 @@ export async function podminkyVCrm(sql, p, { now = new Date() } = {}) {
   const novy = { verze: dnes, potvrzeno: now, prohlaseni: true, prohlaseniDo: dnes };
   return {
     souhlas, chybi: !maSouhlas(souhlas, { ico: p.ico, dnes }), odkaz,
-    zneni: zneni.filter((v) => !souhlas || v >= souhlas.verze),
+    zneni,
     poSouhlasu: zakazky.some((z) => posleSePotvrzeni({ ...z, podminky: novy }, now)),
     bezPotvrzeni: Object.fromEntries(zakazky.map((z) => [z.poptavka_id, vetaBezPotvrzeni(z, { now })]).filter(([, veta]) => veta)),
   };

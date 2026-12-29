@@ -40,6 +40,9 @@
   const tvar = (n, jedna, dve, pet) => n === 1 ? jedna : n >= 2 && n <= 4 ? dve : pet;
   // Zaplacená zakázka bez závazného potvrzení: říct to dřív, než obsluha přepne na Příze odeslaná.
   const bezPotvrzeni = locals.zakazka?.vybrana?.bezPotvrzeni || null;
+  // Po závazném potvrzení má Zrušená následky pro pletařku, tužka se na ně neptá.
+  const poZruseni = locals.zakazka?.krok && locals.zakazka.vybrana?.potvrzeno
+    ? 'Když zvolíte Zrušená, pletařce hned odejde e-mail, že zakázka končí a že jí zaplatíme, co má hotové.' : null;
   // Dotazy pletařek a společná upřesnění (kartaOtazek v src/pletarky-otazky.js).
   const dotazy = locals.dotazy || { ceka: 0, veHre: [], otazky: [], spolecne: [] };
   // Formulář karty Pletařky, který neprošel, s tím, co obsluha napsala
@@ -73,6 +76,8 @@
 </div>
 <% if (kartaPletarek && dotazy.ceka) { %>
 <div class="hlaska hlaska-varovani" data-ceka-dotaz><a href="#pletarky">Čeká na odpověď: <%= dotazy.ceka %> <%= tvar(dotazy.ceka, 'dotaz pletařky', 'dotazy pletařek', 'dotazů pletařek') %></a></div>
+<% } %><% if (kartaPletarek && locals.zakazka?.krok?.naliehave) { %>
+<div class="hlaska hlaska-varovani" data-co-ted><a href="#pletarky">Co teď: <%= locals.zakazka.krok.text %></a></div>
 <% } %>
 <% if (neodeslano && !kartaPletarek) { %>
 <%- include('../../includes/pletarky-chyba', { n: neodeslano, cas: casPraha, jenText: true }) %>
@@ -274,7 +279,7 @@
           <% } else { %>
             <%- include('../../includes/pole', { pole: { label: 'E-shop', name: 'eshop_zobrazeni', stale: true, value: e.name } }) %>
           <% } %>
-          <%- include('../../includes/pole', { pole: { label: 'Stav', name: 'stav', typ: 'select', form: F, moznosti: stavMoznosti, value: p.stav, hint: bezPotvrzeni } }) %>
+          <%- include('../../includes/pole', { pole: { label: 'Stav', name: 'stav', typ: 'select', form: F, moznosti: stavMoznosti, value: p.stav, hint: bezPotvrzeni || poZruseni } }) %>
         </div>
         <div class="pop-dvojice">
           <%- include('../../includes/pole', { pole: { label: 'Typ', name: 'typ', form: F, value: p.typ, maxlength: 100 } }) %>
@@ -737,7 +742,7 @@
         ].join(' ').trim();
       %>
       <li class="pop-osloveni-radek">
-        <% hlavaPletarky(o); %>
+        <% hlavaPletarky(o, u.dohoda); %>
         <% podrobnostiPletarky(o, u); %>
         <% if (u.cekaNaPrizi || u.vratit) { %>
         <div class="pop-osloveni-akce">
@@ -764,6 +769,7 @@
           <% if (lzeVybrat) { %>
           <form method="post" action="<%= url %>/pletarky/<%= o.id %>/vybrat" data-potvrdit="<%= potvrzeniVyberu %>">
             <input type="hidden" name="videna_odpoved" value="<%= videnaOdpoved(o) %>">
+            <input type="hidden" name="hned" value="<%= u.hned ? '1' : '' %>">
             <button type="submit" class="btn <%= lzeProdlouzit ? 'btn-outline' : 'btn-primary' %> btn-sm">Vybrat</button>
           </form>
           <% } %>
@@ -814,7 +820,7 @@
                 <textarea name="zprava" id="odpZprava<%= o.id %>" class="form-control" rows="2" maxlength="2000" <%- chybne(nZmena, 'zprava') %>><%= h.zprava %></textarea>
                 <small class="form-hint">Pletařka ji uvidí ve svém účtu. Jméno zákazníka ani vlastní poznámky do ní nepište.</small>
               </div>
-              <small class="form-hint">Se zájmem vyplňte cenu za práci a termín. Odpověď jde měnit, dokud nikdo není vybraný.</small>
+              <small class="form-hint">Se zájmem vyplňte cenu za práci a termín. Odpověď jde měnit, dokud nikdo není vybraný.<% if (o.stav === 'nabidla') { %> Když u platné nabídky opravíte jen zprávu, den odpovědi i platnost zůstanou.<% } %></small>
               <div><button type="submit" class="btn btn-primary btn-sm" formaction="<%= url %>/pletarky/<%= o.id %>/odpoved#pletarky">Zapsat odpověď</button></div>
             </form>
           </details>
