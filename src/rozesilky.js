@@ -6,7 +6,7 @@
  * příjemců (SEGMENTY): pletařky e-shopu ve stavu Spolupracuje, všichni
  * zákazníci, kontakty se souhlasem s novinkami (migrace 089, publikum
  * v src/emailing-publikum.js) a zákazníci s registrovanými účty bez
- * pletařek (migrace 102).
+ * pletařek (migrace 102) nebo i s nimi (migrace 121).
  *
  * ## Text
  *
@@ -20,6 +20,8 @@
  *   > text               šalvějový box s informací (víc řádků za sebou)
  *   !> text              zvýrazněný box v barvě e-shopu
  *   [[Text|https://…]]   tlačítko (samostatný řádek)
+ *   [[produkt|Název|popis|https://stránka|https://obrázek]]
+ *                        karta produktu s obrázkem a tlačítkem (samostatný řádek)
  *   {web} {email} {eshop} adresa webu, adresa pro odpovědi a název e-shopu
  *
  * ## Odhlášení
@@ -28,6 +30,11 @@
  * s tokenem adresy (rozesilky_adresy) a hlavičky List-Unsubscribe. Odhlášená
  * adresa nedostane rozesílku ani e-mail po objednávce
  * (src/email-po-objednavce.js), transakční pošta chodí dál.
+ *
+ * ## Odkud přišla objednávka
+ *
+ * Odkazy na web e-shopu dostanou při odeslání UTM značky se jménem rozesílky
+ * (oznacOdkazy). Které objednávky k ní patří, počítá src/rozesilky-vysledky.js.
  *
  * ## Odeslání
  *
@@ -130,8 +137,18 @@ export function dosad(text, brand) {
   return String(text ?? '').replace(/\{web\}/g, web).replace(/\{email\}/g, email).replace(/\{eshop\}/g, String(brand?.name ?? ''));
 }
 
+/** Karta produktu [[produkt|Název|popis|stránka|obrázek]], nebo null. Popis smí být prázdný. */
+function produktZRadku(radek) {
+  const m = radek.trim().match(/^\[\[produkt\|(.+)\]\]$/i);
+  if (!m) return null;
+  const casti = m[1].split('|').map((c) => c.trim());
+  if (casti.length !== 4 || !casti[0]) return null;
+  const [nazev, popis, adresa, obrazek] = casti;
+  return { druh: 'produkt', nazev, popis, adresa, obrazek };
+}
+
 /**
- * Rozdělí text na bloky: odstavec, seznam, box, tlačítko. Box má uvnitř
+ * Rozdělí text na bloky: odstavec, seznam, box, tlačítko, produkt. Box má uvnitř
  * zase bloky (jen jedna úroveň, box v boxu se bere jako text).
  */
 export function bloky(text, { vBoxu = false } = {}) {
@@ -145,6 +162,13 @@ export function bloky(text, { vBoxu = false } = {}) {
   for (let i = 0; i < radky.length; i++) {
     const radek = radky[i].replace(/\s+$/, '');
     if (!radek.trim()) { uzavri(); continue; }
+
+    const produkt = produktZRadku(radek);
+    if (produkt) {
+      uzavri();
+      vysledek.push(produkt);
+      continue;
+    }
 
     const tlacitko = radek.trim().match(/^\[\[([^|\]]+)\|([^\]\s]+)\]\]$/);
     if (tlacitko) {
@@ -225,6 +249,30 @@ function tlacitkoHtml({ text, adresa, brand, posledni }) {
         </tr></table>`;
 }
 
+/** Popisek tlačítka na kartě produktu; příze se vybírá podle odstínu. */
+const TLACITKO_PRODUKTU = Object.freeze({ dilnavlnenka: 'Vybrat odstín' });
+
+/** Karta produktu: obrázek vlevo, vedle název, popis a odkaz na stránku. Tabulka drží i v Outlooku a na mobilu. */
+function produktHtml({ blok, brand, popisHtml }) {
+  const v = vzhledEmailu(brand);
+  const b = barvy(brand);
+  const adresa = BEZPECNA_ADRESA.test(blok.adresa) ? esc(blok.adresa) : '#';
+  // Obrázek jen přes https (pošta http obrázky blokuje); bez něj karta zůstane textová.
+  const obrazek = /^https:\/\//i.test(blok.obrazek)
+    ? `<td width="110" valign="middle" align="center" style="width:110px;padding:14px 0 14px 14px">
+            <a href="${adresa}" style="text-decoration:none"><img src="${esc(blok.obrazek)}" alt="${esc(blok.nazev)}" width="96" style="display:block;width:96px;height:auto;border:0;outline:none;border-radius:10px"></a>
+          </td>`
+    : '';
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 14px;border:1px solid ${v.ramecek ?? v.podklad};border-radius:${v.polomerBoxu};border-collapse:separate"><tr>
+          ${obrazek}
+          <td valign="middle" style="padding:16px 18px">
+            <a href="${adresa}" style="font-family:${v.pismoNadpisu};font-size:20px;line-height:1.2;color:${v.text};text-decoration:none">${esc(blok.nazev)}</a>
+            ${blok.popis ? `<p style="margin:6px 0 0;font-family:${v.pismo};font-size:14px;line-height:1.5;color:${v.textMekky}">${popisHtml}</p>` : ''}
+            <p style="margin:12px 0 0"><a href="${adresa}" style="display:inline-block;padding:8px 18px;white-space:nowrap;border-radius:${v.tlacitko.polomer};background:${b.akcent};font-family:${v.pismo};font-size:14px;color:#ffffff;text-decoration:none">${esc(TLACITKO_PRODUKTU[brand?.slug] ?? 'Zobrazit produkt')}</a></p>
+          </td>
+        </tr></table>`;
+}
+
 /** Bloky do HTML s inline styly (pošta CSS třídy nezná). */
 function blokyNaHtml(seznam, brand, { vBoxu = null } = {}) {
   const v = vzhledEmailu(brand);
@@ -254,6 +302,7 @@ function blokyNaHtml(seznam, brand, { vBoxu = null } = {}) {
         : `background:${v.infoPodklad};color:${v.infoText}`;
       return `<div style="margin:18px 0 ${posledni ? '0' : '18px'};padding:16px 20px;border-radius:${v.polomerBoxu};${styl}">${blokyNaHtml(blok.bloky, brand, { vBoxu: blok.ton })}</div>`;
     }
+    if (blok.druh === 'produkt') return produktHtml({ blok, brand, popisHtml: r(blok.popis) });
     if (blok.druh === 'tlacitko') {
       const adresa = BEZPECNA_ADRESA.test(blok.adresa) ? esc(blok.adresa) : '#';
       return tlacitkoHtml({ text: blok.text, adresa, brand, posledni });
@@ -274,6 +323,9 @@ export function textNaProstyText(text, brand) {
     if (blok.druh === 'odrazky') return blok.polozky.map((p) => `- ${radekNaText(p)}`).join('\n');
     if (blok.druh === 'cisla') return blok.polozky.map((p, i) => `${i + 1}. ${radekNaText(p)}`).join('\n');
     if (blok.druh === 'box') return ven(blok.bloky);
+    if (blok.druh === 'produkt') {
+      return [blok.nazev, blok.popis && radekNaText(blok.popis), BEZPECNA_ADRESA.test(blok.adresa) && blok.adresa].filter(Boolean).join('\n');
+    }
     if (blok.druh === 'tlacitko') return BEZPECNA_ADRESA.test(blok.adresa) ? `${blok.text}: ${blok.adresa}` : blok.text;
     return '';
   }).join('\n\n');
@@ -454,6 +506,35 @@ const ESHOP_S_UCTEM_NA_KONTAKTU = 'toneracek';
 /** Stav objednávky, která se nepočítá za nákup. */
 const STORNO = 'Stornována';
 
+/** Kdo u e-shopu nakoupil, a jeho registrované účty; `bezPletarek` vynechá každého s nesmazaným profilem pletařky. */
+function zakazniciAUcty(sql, shopId, { bezPletarek }) {
+  return sql`
+    SELECT email, BOOL_AND(nahrany) AS nahrany, TRUE AS overeno FROM (
+      SELECT LOWER(TRIM(o.email)) AS email, FALSE AS nahrany
+        FROM shop_orders o
+       WHERE o.shop_id = ${shopId} AND o.status <> ${STORNO} AND TRIM(o.email) LIKE '%_@_%'
+      UNION ALL
+      SELECT k.email, TRUE FROM emailing_kontakty k WHERE k.shop_id = ${shopId} AND k.objednavek > 0
+      UNION ALL
+      SELECT LOWER(TRIM(c.email)), FALSE
+        FROM crm_contacts c
+        JOIN shops s ON s.id = ${shopId} AND s.slug = ${ESHOP_S_UCTEM_NA_KONTAKTU}
+       WHERE c.is_registered AND c.active AND TRIM(COALESCE(c.email, '')) LIKE '%_@_%'
+      UNION ALL
+      SELECT LOWER(TRIM(c.email)), FALSE
+        FROM crm_contact_shops cs
+        JOIN crm_contacts c ON c.id = cs.contact_id
+        JOIN shops s ON s.id = cs.shop_id AND s.slug <> ${ESHOP_S_UCTEM_NA_KONTAKTU}
+       WHERE cs.shop_id = ${shopId} AND cs.is_registered AND cs.active
+         AND TRIM(COALESCE(c.email, '')) LIKE '%_@_%'
+    ) x
+    WHERE TRUE ${bezPletarek ? sql`AND NOT EXISTS (
+      SELECT 1 FROM pletarky p JOIN crm_contacts pc ON pc.id = p.contact_id
+       WHERE p.shop_id = ${shopId} AND p.profil_smazan_at IS NULL AND LOWER(TRIM(pc.email)) = x.email)` : sql``}
+    GROUP BY email
+    ORDER BY email`;
+}
+
 /**
  * Segmenty příjemců. `prijemci` vrací [{ email, overeno, nahrany }] bez
  * odhlášených (ty odečítá spustRozeslani), jeden řádek na adresu;
@@ -506,33 +587,14 @@ export const SEGMENTY = {
       + 'Bez pletařek a pletařů e-shopu (každý profil, který není smazaný), ti mají vlastní slevu. '
       + 'Registrovaným bez nákupu a bez souhlasu zásady e-shopu obchodní sdělení neslibují; segment vznikl na rozhodnutí majitele 23. 12. 2026.',
     proc: (brand) => `Tento e-mail dostáváte, protože jste nakupovali na ${hostitel(brand.url) || brand.name} nebo tam máte účet.`,
-    async prijemci(sql, shopId) {
-      return sql`
-        SELECT email, BOOL_AND(nahrany) AS nahrany, TRUE AS overeno FROM (
-          SELECT LOWER(TRIM(o.email)) AS email, FALSE AS nahrany
-            FROM shop_orders o
-           WHERE o.shop_id = ${shopId} AND o.status <> ${STORNO} AND TRIM(o.email) LIKE '%_@_%'
-          UNION ALL
-          SELECT k.email, TRUE FROM emailing_kontakty k WHERE k.shop_id = ${shopId} AND k.objednavek > 0
-          UNION ALL
-          SELECT LOWER(TRIM(c.email)), FALSE
-            FROM crm_contacts c
-            JOIN shops s ON s.id = ${shopId} AND s.slug = ${ESHOP_S_UCTEM_NA_KONTAKTU}
-           WHERE c.is_registered AND c.active AND TRIM(COALESCE(c.email, '')) LIKE '%_@_%'
-          UNION ALL
-          SELECT LOWER(TRIM(c.email)), FALSE
-            FROM crm_contact_shops cs
-            JOIN crm_contacts c ON c.id = cs.contact_id
-            JOIN shops s ON s.id = cs.shop_id AND s.slug <> ${ESHOP_S_UCTEM_NA_KONTAKTU}
-           WHERE cs.shop_id = ${shopId} AND cs.is_registered AND cs.active
-             AND TRIM(COALESCE(c.email, '')) LIKE '%_@_%'
-        ) x
-        WHERE NOT EXISTS (
-          SELECT 1 FROM pletarky p JOIN crm_contacts pc ON pc.id = p.contact_id
-           WHERE p.shop_id = ${shopId} AND p.profil_smazan_at IS NULL AND LOWER(TRIM(pc.email)) = x.email)
-        GROUP BY email
-        ORDER BY email`;
-    },
+    prijemci: (sql, shopId) => zakazniciAUcty(sql, shopId, { bezPletarek: true }),
+  },
+  vsichni: {
+    popis: 'Všichni: zákazníci, registrovaní i pletařky',
+    napoveda: 'Kdo u e-shopu nakoupil (i bez registrace) a všechny registrované účty e-shopu včetně pletařek, i bez nákupu a bez souhlasu s novinkami. '
+      + 'Registrovaným bez nákupu a bez souhlasu zásady e-shopu obchodní sdělení neslibují; segment vznikl na zadání majitele 29. 12. 2026.',
+    proc: (brand) => `Tento e-mail dostáváte, protože jste nakupovali na ${hostitel(brand.url) || brand.name} nebo tam máte účet.`,
+    prijemci: (sql, shopId) => zakazniciAUcty(sql, shopId, { bezPletarek: false }),
   },
   souhlas: {
     popis: 'Se souhlasem s novinkami',
@@ -668,19 +730,70 @@ export function nahledEmailu({ brand, issuer, obsah, proc }) {
   return obalkaRozesilky({ brand, issuer, obsah, proc, odhlasitUrl: '#' });
 }
 
+/** Začátek utm_content odkazů z rozesílky, za ním je její public_id. */
+export const ZNACKA_ROZESILKY = 'rozesilka-';
+
+/** Název kampaně do utm_campaign z předmětu: malá písmena bez diakritiky a spojovníky. */
+export function nazevKampane(predmet) {
+  return String(predmet ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-').slice(0, 60).replace(/^-+|-+$/g, '') || 'rozesilka';
+}
+
+/**
+ * Adresa na web e-shopu s UTM značkami rozesílky; cizí adresa a odhlášení
+ * beze změny. Zdroj, médium a kampaň napsané v textu mají přednost,
+ * utm_content patří vždy One SEILu (podle něj se pozná rozesílka).
+ */
+function oznacAdresu(adresa, web, kampan) {
+  let u;
+  try {
+    u = new URL(adresa);
+  } catch {
+    return adresa;
+  }
+  if (!/^https?:$/.test(u.protocol) || hostitel(u.href) !== hostitel(web) || /^\/(api\/)?odhlaseni\/?$/.test(u.pathname)) return adresa;
+  const p = u.searchParams;
+  if (!p.has('utm_source')) p.set('utm_source', 'email');
+  if (!p.has('utm_medium')) p.set('utm_medium', 'email');
+  if (!p.has('utm_campaign')) p.set('utm_campaign', kampan.nazev);
+  p.set('utm_content', kampan.znacka);
+  return u.toString();
+}
+
+/** UTM značky do všech odkazů hotového e-mailu (href v HTML, adresy v textu). Obrázky zůstanou. */
+export function oznacOdkazy({ html, text }, web, kampan) {
+  if (!kampan) return { html, text };
+  return {
+    html: html.replace(/href="([^"]+)"/g, (cele, h) => {
+      const puvodni = h.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+      const nova = oznacAdresu(puvodni, web, kampan);
+      return nova === puvodni ? cele : `href="${esc(nova)}"`;
+    }),
+    text: text.replace(/https?:\/\/[^\s)]+/g, (a) => oznacAdresu(a, web, kampan)),
+  };
+}
+
+/** Značky odkazů rozesílky; test má vlastní, ať se zkušební objednávka nepočítá. */
+export const kampanRozesilky = (r, { test = false } = {}) => ({
+  nazev: nazevKampane(r.predmet), znacka: `${test ? 'test-' : ''}${ZNACKA_ROZESILKY}${r.public_id}`,
+});
+
 /**
  * Zpráva pro sendEmailRozesilky: HTML, text a odkazy na odhlášení s tokenem
  * adresy. Založí řádek adresy, když ještě není (`sql` může být transakce).
+ * `kampan` (kampanRozesilky) označí odkazy na web e-shopu.
  */
-export async function sestavEmail({ sql, brand, issuer, obsah, proc, email, predmet = obsah.predmet }) {
+export async function sestavEmail({ sql, brand, issuer, obsah, proc, email, predmet = obsah.predmet, kampan = null }) {
   const token = await tokenAdresy(sql, brand.id, email);
   const web = String(brand.url).replace(/\/$/, '');
   const odhlasitUrl = `${web}/odhlaseni?t=${token}`;
   const odhlasitPost = `${web}/api/odhlaseni?t=${token}`;
-  return {
-    brand, to: normalizujEmail(email), subject: predmet,
+  const { html, text } = oznacOdkazy({
     html: obalkaRozesilky({ brand, issuer, obsah, proc, odhlasitUrl }),
     text: prostyTextRozesilky({ brand, issuer, obsah, proc, odhlasitUrl }),
+  }, web, kampan);
+  return {
+    brand, to: normalizujEmail(email), subject: predmet, html, text,
     odhlasitUrl, odhlasitPost,
   };
 }
@@ -706,13 +819,13 @@ export class ChybaRozesilky extends Error {
 }
 
 /** Testovací e-mail: stejný obsah, v předmětu „[Test]“, odhlášení příjemce neřeší. */
-export async function posliTest(sql, { shopId, obsah, proc, adresa, odeslat = sendEmailRozesilky }) {
+export async function posliTest(sql, { shopId, obsah, proc, adresa, kampan = null, odeslat = sendEmailRozesilky }) {
   const email = normalizujEmail(adresa);
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new ChybaRozesilky('adresa', 'Neplatná adresa pro test');
   const chyby = chybyObsahu(obsah);
   if (chyby.length) throw new ChybaRozesilky('obsah', chyby.join(' '));
   const brand = await shopBrand(shopId);
-  const zprava = await sestavEmail({ sql, brand, issuer: await vystavovatel(sql), obsah, proc, email, predmet: `[Test] ${obsah.predmet}` });
+  const zprava = await sestavEmail({ sql, brand, issuer: await vystavovatel(sql), obsah, proc, email, predmet: `[Test] ${obsah.predmet}`, kampan });
   return odeslat(zprava);
 }
 
@@ -772,7 +885,7 @@ export async function zkusitZnovu(sql, rozesilkaId) {
 export async function dorucJednomu(sql, { odeslat = sendEmailRozesilky, issuer = null, rozesilkaId = null } = {}) {
   return sql.begin(async (tx) => {
     const [p] = await tx`
-      SELECT p.id, p.email, r.id AS rozesilka_id, r.shop_id, r.segment, r.predmet, r.nadtitulek, r.nadpis, r.text
+      SELECT p.id, p.email, r.id AS rozesilka_id, r.public_id, r.shop_id, r.segment, r.predmet, r.nadtitulek, r.nadpis, r.text
         FROM rozesilky_prijemci p
         JOIN rozesilky r ON r.id = p.rozesilka_id
        WHERE p.stav = 'ceka' AND r.stav = 'odesila_se'
@@ -793,6 +906,7 @@ export async function dorucJednomu(sql, { odeslat = sendEmailRozesilky, issuer =
       const brand = await shopBrand(p.shop_id);
       const zprava = await sestavEmail({
         sql: tx, brand, issuer: issuer ?? await vystavovatel(tx), obsah: p, proc: SEGMENTY[p.segment].proc(brand), email: p.email,
+        kampan: kampanRozesilky(p),
       });
       const { id } = await odeslat(zprava);
       await tx`UPDATE rozesilky_prijemci SET stav = 'odeslano', resend_id = ${id || ''}, odeslano_at = NOW() WHERE id = ${p.id}`;

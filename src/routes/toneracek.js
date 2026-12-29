@@ -40,6 +40,7 @@ import { K_VYRIZENI, STAVY_PREHLEDU, stavPrehleduSql } from '../stav-prehledu.js
 import { rezimUprav } from '../upravy.js';
 import { sklademKObjednavce } from '../skladem-objednavky.js';
 import { escapujLike } from '../hledani.js';
+import { rozesilkaObjednavky } from '../rozesilky-vysledky.js';
 import { katalogProVyber, maKatalogObjednavky } from '../katalog-objednavky.js';
 import { shodaEtagu } from '../katalog.js';
 import {
@@ -1332,6 +1333,8 @@ export default async function toneracekRoutes(fastify) {
       pageTitle: `Objednávka #${order.order_number}`,
       currentPath: '/ucetnictvi/objednavky', user: request.user,
       order, items, invoice: invoice || null, proforma: proforma || null, skladem,
+      // Ze které rozesílky objednávka přišla (src/rozesilky-vysledky.js), v záhlaví.
+      zEmailu: await rozesilkaObjednavky(sql, order.id),
       // Storno s fakturou nabídne v okně storna dobropis na zbytek faktury
       // (src/dobropisy.js, rozhodnutí majitele 17. 12. 2026).
       dobropisPriStornu: oprava && oprava.zbyva > 0 ? { zbyva: oprava.zbyva, currency: invoice.currency }

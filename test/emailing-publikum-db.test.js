@@ -85,7 +85,7 @@ describe('publikum nad databází', { skip: PRESKOCIT }, () => {
       assert.equal(await pokus((sp) => sp`INSERT INTO emailing_kontakty (shop_id, email, zdroj, objednavek) VALUES (${shopId}, 'c@x.cz', 'A', -1)`), '23514');
       assert.equal(await pokus((sp) => sp`INSERT INTO rozesilky (shop_id, segment) VALUES (${shopId}, 'zakaznici')`), 'projde');
       assert.equal(await pokus((sp) => sp`INSERT INTO rozesilky (shop_id, segment) VALUES (${shopId}, 'souhlas')`), 'projde');
-      assert.equal(await pokus((sp) => sp`INSERT INTO rozesilky (shop_id, segment) VALUES (${shopId}, 'vsichni')`), '23514');
+      assert.equal(await pokus((sp) => sp`INSERT INTO rozesilky (shop_id, segment) VALUES (${shopId}, 'kdokoli')`), '23514');
       assert.equal(await pokus((sp) => sp`INSERT INTO rozesilky_adresy (shop_id, email, token, zdroj) VALUES (${shopId}, 'd@x.cz', ${`t-${r}`}, 'import')`), 'projde');
       assert.equal(await pokus((sp) => sp`INSERT INTO rozesilky_adresy (shop_id, email, token, zdroj) VALUES (${shopId}, 'e@x.cz', ${`u-${r}`}, 'web')`), '23514');
       throw Object.assign(new Error('rollback'), { rollback: true });
@@ -229,6 +229,10 @@ describe('publikum nad databází', { skip: PRESKOCIT }, () => {
     assert.equal(prijemci.find((p) => p.email === adresa('stary')).nahrany, true);
     assert.equal(prijemci.find((p) => p.email === adresa('registrovany')).nahrany, false);
 
+    // Segment vsichni (migrace 121): totéž i s pletařkami, neaktivní a cizí účet ani storno ne.
+    assert.deepEqual(emaily(await SEGMENTY.vsichni.prijemci(sql, shopId)),
+      [...emaily(prijemci), adresa('pletarka'), adresa('nespolupracuje')].sort());
+
     await odhlasitAdresu(sql, shopId, adresa('host'), 'pokladna');
     assert.deepEqual(await prehledPrijemcu(sql, shopId, 'zakaznici_a_ucty'), { celkem: 5, odhlaseno: 1, neovereno: 0, nahrano: 1, budou: 4 });
     const [x] = await sql`
@@ -257,7 +261,7 @@ describe('publikum nad databází', { skip: PRESKOCIT }, () => {
 
   test('nabídka segmentů: pletařky jen e-shopu, který je má', async () => {
     const shopId = await eshop();
-    assert.deepEqual(await dostupneSegmenty(sql, shopId), ['zakaznici', 'zakaznici_a_ucty', 'souhlas']);
-    assert.deepEqual(await dostupneSegmenty(sql, shopId, 'pletarky'), ['pletarky', 'zakaznici', 'zakaznici_a_ucty', 'souhlas'], 'uložená rozesílka si svůj segment nechá');
+    assert.deepEqual(await dostupneSegmenty(sql, shopId), ['zakaznici', 'zakaznici_a_ucty', 'vsichni', 'souhlas']);
+    assert.deepEqual(await dostupneSegmenty(sql, shopId, 'pletarky'), ['pletarky', 'zakaznici', 'zakaznici_a_ucty', 'vsichni', 'souhlas'], 'uložená rozesílka si svůj segment nechá');
   });
 });

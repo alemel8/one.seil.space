@@ -104,6 +104,7 @@
     <p style="margin-top:4px;font-size:13px;color:var(--text-muted);">
       <%= new Date(order.created_at).toLocaleString('cs-CZ') %>
       <% if (cisloFaktury) { %>&nbsp;·&nbsp;Faktura <%= cisloFaktury %><% } %>
+      <% if (locals.zEmailu) { const nazevEmailu = '„' + (zEmailu.predmet || 'Bez předmětu') + '“'; %>&nbsp;·&nbsp;<span data-z-emailu title="<%= zEmailu.zpusob === 'proklik' ? 'Zákazník přišel odkazem z tohoto e-mailu.' : 'Zákazník e-mail dostal nedávno před objednávkou, proklik doložený není.' %>"><%= zEmailu.zpusob === 'proklik' ? 'Z e-mailu' : 'Po e-mailu' %> <% if (user.can('marketing.rozesilky')) { %><a href="/marketing/rozesilky/<%= zEmailu.public_id %>" style="color:inherit;"><%= nazevEmailu %></a><% } else { %><%= nazevEmailu %><% } %></span><% } %>
     </p>
   </div>
   <%# V záhlaví ikona balíku a výběr stavu (požadavek majitele 16. 12. 2026).
