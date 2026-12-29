@@ -206,7 +206,7 @@ describe('odměny v uzávěrce', { skip: PRESKOCIT }, () => {
     assert.deepEqual([...(await uzavri(mesic)).doklady.keys()], [f.number]);
   });
 
-  test('po uzávěrce: přiřazení k odměně, platba ani Zaúčtována nic nehlásí, opravené číslo faktury, DUZP a DIČ ano', async () => {
+  test('po uzávěrce: přiřazení k odměně, platba ani Zaúčtována nic nehlásí, opravené číslo faktury a DUZP ano', async () => {
     const mesic = `${novyRok()}-02`;
     const doklad = await odmena(mesic);
     const ico = noveIco();
@@ -233,7 +233,7 @@ describe('odměny v uzávěrce', { skip: PRESKOCIT }, () => {
     const [{ id }] = await od.odmeny(x);
     assert.deepEqual([(await od.odmena(id)).cislo, (await od.odmena(id)).vs], [cislo, `${rok}12`], 'číslo i symbol dostane i odměna');
     assert.deepEqual(await uloz({ taxable_date: `${mesic}-02` }), ohlasi);
-    assert.deepEqual(await uloz({ supplier_dic: `CZ${ico}` }), ohlasi);
+    assert.deepEqual(await uloz({ supplier_dic: `CZ${ico}` }), [], 'DIČ na faktuře bez DPH do hlášení nepatří');
     assert.deepEqual(await uloz({}), [], 'oprava zpátky nic nehlásí');
   });
 
