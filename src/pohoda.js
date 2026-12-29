@@ -14,6 +14,7 @@
 
 import { invoiceVs } from './series-format.js';
 import { jenDatum } from './prazsky-cas.js';
+import { cizihoStatu, dicDoHlaseni, dicNaDoklad, jeCisloOss, kodStatu, maCiziPredponu } from './staty.js';
 
 function esc(str) {
   return String(str || '')
@@ -72,24 +73,6 @@ export function receiptAgenda(r) {
   return isCashReceipt(r) ? 'Pokladna' : 'Ostatní závazky';
 }
 
-// Země se v POHODĚ tahá z číselníku podle ISO kódu; tuzemsko je výchozí,
-// takže ho neposíláme vůbec a u zbytku vystačíme s tím, co reálně padá z ARESu.
-const COUNTRY_IDS = {
-  'ceska republika': null, 'cesko': null, 'cz': null,
-  'slovensko': 'SK', 'slovenska republika': 'SK', 'sk': 'SK',
-  'nemecko': 'DE', 'de': 'DE',
-  'polsko': 'PL', 'pl': 'PL',
-  'rakousko': 'AT', 'at': 'AT',
-};
-
-function countryIds(name) {
-  const key = String(name || '')
-    .toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '').trim();
-  if (!key) return null;
-  if (key in COUNTRY_IDS) return COUNTRY_IDS[key];
-  return /^[a-z]{2}$/.test(key) ? key.toUpperCase() : null;
-}
-
 // Variabilní symbol: jen číslice, nejvýše 10 znaků (limit bank i pro příkaz,
 // který POHODA z přijaté faktury vystaví). Podřetězec čísla dokladu zůstává.
 //
@@ -111,13 +94,15 @@ function predkontaceOf(doc, deductible, opts, fallbackKey) {
 
 // Členění DPH. Zkratka z dokladu nebo ze vzoru jde jako ids („bez“, „PD“,
 // „PDosDan“), ať doklad v POHODĚ vypadá jako ty, které účetní zadala ručně.
-// Bez zkratky posíláme jen doklad bez nároku na odpočet, který se do přiznání
-// nemá dostat vůbec; výchozí „inland“ doplní POHODA sama.
+// Bez zkratky posíláme „nezahrnovat do přiznání“ (v POHODĚ PN) dokladu bez
+// nároku na odpočet a faktuře ze zahraničí bez DPH: její daň nesou až interní
+// doklady z průvodce Vyměření DPH (src/samovymereni.js). Ostatním doplní POHODA
+// sama výchozí „inland“.
 function classificationVatXml(ns, doc, deductible, indent) {
   const zkratka = doc.pohoda_cleneni_dph || (deductible ? doc._vzor?.cleneni : '');
   const obsah = zkratka
     ? `<typ:ids>${esc(trunc(zkratka, 20))}</typ:ids>`
-    : !deductible ? '<typ:classificationVATType>nonSubsume</typ:classificationVATType>' : '';
+    : !deductible || kSamovymereni(doc) ? '<typ:classificationVATType>nonSubsume</typ:classificationVATType>' : '';
   if (!obsah) return '';
   return `\n${indent}<${ns}:classificationVAT>`
        + `\n${indent}  ${obsah}`
@@ -133,6 +118,22 @@ export function menaKod(m) {
   if (['$', 'US$'].includes(v)) return 'USD';
   return v;
 }
+
+/**
+ * Dodavatel mimo Česko: podle státu, DIČ nebo čísla OSS, a když nerozhodnou, bez
+ * českého IČO podle předpony DIČ v neplatném tvaru, neznámého státu nebo měny.
+ */
+export function zahranicniDodavatel(d) {
+  if (cizihoStatu(d) || jeCisloOss(d.supplier_dic)) return true;
+  if (dicNaDoklad(d.supplier_dic) || String(d.supplier_ico ?? '').replace(/\D/g, '').length === 8) return false;
+  return maCiziPredponu(d.supplier_dic) || Boolean(String(d.supplier_country ?? '').trim() && !kodStatu(d.supplier_country)) || menaKod(d.currency) !== 'CZK';
+}
+
+/** Zkratka členění, se kterou doklad do přiznání nejde. */
+export const mimoPriznani = (zkratka) => /^(bez|PN)$/i.test(String(zkratka ?? '').trim());
+
+/** Přijatá faktura ze zahraničí bez DPH: daň z ní přiznává odběratel (src/samovymereni.js). */
+export const kSamovymereni = (d) => d.type === 'received' && Number(d.vat_amount || 0) === 0 && zahranicniDodavatel(d);
 
 /** Adresa odběratele „ulice, PSČ město“ na části; jiný tvar zůstane celý v ulici. */
 function rozdelAdresu(text) {
@@ -171,8 +172,8 @@ function invoiceToXml(inv, items = [], idx = 1, opts = {}) {
     : total < 0 ? 'receivedCorrectiveTax' : 'receivedInvoice';
   const partnerName = issued ? (inv.client_name || '') : (inv.supplier || '');
   const partnerIco  = issued ? (inv.client_ico  || '') : (inv.supplier_ico || '');
-  // DIČ odběratele i dodavatele potřebuje kontrolní hlášení (A.4, B.2).
-  const partnerDic  = String((issued ? inv.client_dic : inv.supplier_dic) || '').replace(/\s/g, '');
+  // DIČ odběratele i dodavatele potřebuje kontrolní hlášení (A.4, B.2, u samovyměření A.2).
+  const partnerDic  = issued ? String(inv.client_dic || '').replace(/\s/g, '') : dicDoHlaseni(inv.supplier_dic);
   const adresa      = issued ? rozdelAdresu(inv.client_address)
     : { ulice: inv.supplier_address, mesto: inv.supplier_city, psc: inv.supplier_zip };
   const issueDate   = fmtDate(inv.issue_date);
@@ -182,15 +183,17 @@ function invoiceToXml(inv, items = [], idx = 1, opts = {}) {
   // do zářijového DPH. Starší a ruční doklady ho nemají a zůstávají u data
   // vystavení.
   // Přijatá faktura uplatněná až v pozdějším měsíci (došla po uzávěrce) nese
-  // v dateTax den uplatnění odpočtu (`_uplatnit`, src/uzaverka.js) a skutečné
-  // DUZP v dateKHDPH: do kontrolního hlášení patří datum z dokladu.
+  // v dateTax den uplatnění (`_uplatnit`, src/uzaverka.js) a skutečné DUZP
+  // v dateKHDPH: do kontrolního hlášení patří datum z dokladu. U faktury ze
+  // zahraničí si obojí převezmou interní doklady z průvodce Vyměření DPH.
   const duzp        = fmtDate(inv.taxable_date) || issueDate;
   const uplatnit    = !issued && inv._uplatnit ? fmtDate(inv._uplatnit) : '';
   const taxDate     = uplatnit || duzp;
   const deductible  = issued || isVatDeductible(inv);
   const vs          = symVar(inv.number);
   const symPar      = dobropis ? symVar(inv.opravuje_number) : '';
-  const country     = issued ? null : countryIds(inv.supplier_country);
+  // Zkratka země z číselníku POHODY (ISO kód). Tuzemsko je výchozí a neposílá se.
+  const country     = issued ? null : cizihoStatu(inv);
   const predkontace = predkontaceOf(inv, deductible, opts,
     issued && (inv.doklad_k_platbe || inv.opravuje_platbu) && opts.predkontaceAdvance ? 'predkontaceAdvance'
       : issued ? 'predkontaceIssued' : 'predkontaceReceived');

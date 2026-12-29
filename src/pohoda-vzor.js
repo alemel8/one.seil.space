@@ -6,7 +6,8 @@
  * do One SEIL přišla z Disku, tyhle zkratky nezná. Export do POHODY je proto
  * vezme z posledního dokladu téhož partnera, který je má (doplnil je import
  * exportu z POHODY, migrace 050). Bez vzoru POHODA nastaví svoji výchozí
- * předkontaci a doklad zaúčtuje jako tuzemský.
+ * předkontaci a doklad zaúčtuje jako tuzemský, fakturu ze zahraničí bez DPH
+ * mimo přiznání (src/pohoda.js).
  *
  * Partnera pozná podle IČO. Zahraniční dodavatel IČO nemá a jeho název se
  * v POHODĚ liší podle toho, kdo doklad zadal („Anthropic, PBC“ i „Anthropic,
@@ -15,6 +16,8 @@
  * dodavatele a odběratele (IM69EW9T-0034, 9BF0758D-12647992), ta spojí
  * i doklady, u kterých se název změnil (Anthropic, PBC → Anthropic Ireland).
  */
+
+import { kSamovymereni, mimoPriznani } from './pohoda.js';
 
 const str = (v) => String(v ?? '').trim();
 
@@ -61,17 +64,20 @@ const sDph = (doc) => Number(doc.vat_amount || 0) !== 0;
  *
  * Členění se převezme, jen když oba doklady stejně mají, nebo nemají DPH.
  * „bez“ od dodavatele, který dřív DPH neúčtoval, by jinak vyřadil z přiznání
- * doklad, na kterém DPH je.
+ * doklad, na kterém DPH je. Faktura ze zahraničí bez DPH do přiznání nepatří
+ * (src/samovymereni.js), ze vzoru proto vezme jen „bez“ nebo PN: Meta má
+ * v POHODĚ PD, Upwork PKslRegEU.
  *
  *   → { predkontace, cleneni, cislo } nebo null
  */
 export function najdiVzor(doc, historie) {
+  const plati = (h) => sDph(h) === sDph(doc) && (!kSamovymereni(doc) || mimoPriznani(h.pohoda_cleneni_dph));
   for (const h of historie) {
     if (h.id === doc.id || h.type !== doc.type || !str(h.pohoda_predkontace)) continue;
     if (!stejnyPartner(doc, h)) continue;
     return {
       predkontace: str(h.pohoda_predkontace),
-      cleneni: sDph(h) === sDph(doc) ? str(h.pohoda_cleneni_dph) : '',
+      cleneni: plati(h) ? str(h.pohoda_cleneni_dph) : '',
       cislo: h.internal_number || h.number,
     };
   }

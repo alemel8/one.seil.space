@@ -196,7 +196,7 @@ async function findCrmCompanyId(sql, ico, name, dic = '') {
     const [byIco] = await sql`SELECT id FROM crm_companies WHERE ico = ${ico} LIMIT 1`;
     if (byIco) return byIco.id;
   }
-  const byDic = await firmaPodleDic(sql, { dic, ico });
+  const byDic = await firmaPodleDic(sql, { dic, ico, nazev: name });
   if (byDic) return byDic;
   if (name) {
     const [byName] = await sql`SELECT id FROM crm_companies WHERE LOWER(name) = ${name.toLowerCase()} LIMIT 1`;
